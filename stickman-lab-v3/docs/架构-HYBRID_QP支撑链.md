@@ -491,3 +491,62 @@ tau 平滑
 hip/knee qRef 与 W 同源
 ContactState 失稳降级
 ```
+
+## 18. Stage 0 接触锚点首版（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/footGrip.ts
+FOOT_ANCHOR
+```
+
+规则：
+
+```text
+supportActive 时记录 foot 世界位置和脚关节参考
+支撑期间 FootPosture 使用 anchor qRef
+释放后清除 anchor
+```
+
+当前仍缺：
+
+```text
+完整 CWC
+yaw 约束
+非滑移加速度约束
+实际接触区域
+```
+
+实测默认 V2 + anchor：
+
+```text
+firstLift≈1.30s
+liftFrames≈131
+maxFootY≈0.376
+minFzTotal=0
+```
+
+结论：
+
+```text
+脚 qRef 已锚定
+支撑仍不稳
+抓地约束未完整
+```
+
+## 19. 论文结论对应实现
+
+```text
+Caron 2015 CWC：
+  需要摩擦锥 + CoP + yaw；当前缺 yaw/完整 CWC
+
+Kim 2020 / TOWR+：
+  支撑脚 Jc qdd + Jdot qd = 0；当前缺显式约束
+
+DLR 2019：
+  脚运动时加 wrench damping；当前未接
+
+Tako 2024：
+  部分接触需实际接触区域；当前未接
+```

@@ -27,7 +27,9 @@ export function proposeFootPosture(w: World, a: FootAnkleTargets, src: string): 
       const use6d = String(env.SQC_6D_FOOT_QREF ?? '0') === '1';
       const q6 = (globalThis as { __SQC_6D_QREF?: Record<string, { qRef?: Record<string, number> }> }).__SQC_6D_QREF?.[side]?.qRef;
       const rad6 = q6?.[`foot_${side}/${ax}`];
-      const rad = hold ? (w.body.dofs[i]?.angle ?? a.qRef[i]!) : (use6d && rad6 !== undefined ? rad6 : a.qRef[i]!);
+      const anc = (globalThis as { __SQC_FOOT_ANCHOR?: Record<string, Record<string, number>> }).__SQC_FOOT_ANCHOR?.[side];
+      const ancQ = anc ? (ax === 0 ? anc.foot0 : ax === 1 ? anc.foot1 : anc.foot2) : undefined;
+      const rad = hold ? (w.body.dofs[i]?.angle ?? a.qRef[i]!) : (ancQ !== undefined ? ancQ : use6d && rad6 !== undefined ? rad6 : a.qRef[i]!);
       propose({ dof: i, kind: 'angle', pri: PRI.direct, rad, kp, kd, src });
     }
   }

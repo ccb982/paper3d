@@ -36,6 +36,7 @@ import { getMuscleImpedance } from './muscleImpedance';
 import { captureShankLeg, hipLateralTarget, solveShankIK, solveShankIK2, solveShankIKTarget, solveShankIKToFoot, type ShankLegRef } from './shankIK';
 import { measureActualForceChain } from './actualForceChain';
 import { solveStaticLegTorques, type LegContactPoint } from './legInverseDynamics';
+import { updateFootAnchor, publishFootAnchors } from './footGrip';
 import { ankleSupportCommand } from './ankleSupportCommand';
 import { evalFootContactTask } from './footContactTask';
 import { evalContactState, type ContactState } from './contactState';
@@ -918,6 +919,10 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   _contactPhase.set(st, { l: contactStateL, r: contactStateR });
   (globalThis as { __SQC_CONTACT_STATE?: { l: ContactState; r: ContactState } }).__SQC_CONTACT_STATE = { l: contactStateL, r: contactStateR };
   const stage0Support = contactStateL.supportActive || contactStateR.supportActive;
+  const footAnchorOn = num('SQC_V2_FOOT_ANCHOR', 1) !== 0 && num('SQC_SUPPORT_CHAIN_V2', 1) !== 0;
+  updateFootAnchor(w, 'l', contactStateL.supportActive, footAnchorOn);
+  updateFootAnchor(w, 'r', contactStateR.supportActive, footAnchorOn);
+  publishFootAnchors(w);
   const supportChainV2On = num('SQC_SUPPORT_CHAIN_V2', 1) !== 0;
   const supportChainV2 = supportChainV2On
     ? (() => {
@@ -1232,6 +1237,15 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     });
     const qi = s === 'l' ? 0 : 1;
     const v2 = supportChainV2?.feasible ? supportChainV2.feet[qi]! : null;
+    if (v2) {
+      const anc = (globalThis as { __SQC_FOOT_ANCHOR?: Record<string, Record<string, number>> }).__SQC_FOOT_ANCHOR?.[s];
+      if (anc) {
+        for (const [name, rad] of [[`hip_${s}`, anc.hip2 ?? 0], [`knee_${s}`, anc.knee2 ?? 0]] as const) {
+          const j = w.body.dofByName(name, 2);
+          if (j >= 0) propose({ dof: j, kind: 'angle', pri: PRI.direct, rad, kp: Math.abs(num('SQC_V2_ANCHOR_KP', 300)), kd: Math.abs(num('SQC_V2_ANCHOR_KD', 30)), src: 'supportChainV2.qrefAnchor' });
+        }
+      }
+    }
     const fzUseBase = v2 ? v2.fy : useQp ? qp!.fz[qi]! : wrench.fz;
     const fzLoopOn = !v2 && num('SQC_SUPPORT_FZ_CLOSED_LOOP', 0) !== 0;
     let fzLoop = 0;
