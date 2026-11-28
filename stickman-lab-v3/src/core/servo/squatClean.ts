@@ -59,6 +59,7 @@ import type { SagittalBaseReference, SagittalTargets } from './sagittalIdTypes';
 import { computeFzBudget, resetFzBudget } from './fzBudget';
 import { solveSupport6d } from './support6dQp';
 import { support6dTau } from './support6dTau';
+import { qddQRef } from './qddQRef';
 import { solveSupportQp } from './supportQp';
 import { readContact, contactActiveFlat, gripOk } from './contactRead';
 import type { HipRightingFrame } from './hipRightingInput';
@@ -1242,9 +1243,22 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       const sf = s === 'l' ? sixShadow.feet[0] : sixShadow.feet[1];
       const tz = (sf.copX - fcS.footX) * sf.fy;
       const stau = support6dTau({ w, side: s, x: fcS.footX, y: fcS.footY, z: fcS.footZ, wrench: [sf.fx, sf.fy, 0, 0, 0, tz] });
+      const fsq = (globalThis as { __SQC_FULL_SHADOW?: { qdd?: number[]; dofNames?: string[] } }).__SQC_FULL_SHADOW;
+      if (fsq?.qdd && fsq.dofNames) {
+        const qr: Record<string, number> = {};
+        for (const n of [`hip_${s}/2`, `knee_${s}/2`, `foot_${s}/2`]) {
+          const i = fsq.dofNames.indexOf(n);
+          const di = w.body.dofByName(n.split('/')[0]!, 2);
+          if (i >= 0 && di >= 0) qr[n] = qddQRef(w.body.dofs[di]!.angle, w.body.dofs[di]!.vel, fsq.qdd[i] ?? 0, w.dt, Math.abs(num('SQC_6D_QREF_SCALE', 1)));
+        }
+        (globalThis as { __SQC_6D_QREF?: unknown }).__SQC_6D_QREF = { side: s, qRef: qr };
+      }
       const gt = globalThis as { __SQC_6D_TAU?: { l?: unknown; r?: unknown } };
       gt.__SQC_6D_TAU = { ...(gt.__SQC_6D_TAU ?? {}), [s]: { side: s, dofs: stau.dofs, tau: stau.tau } };
-      if (num('SQC_6D_TAU_HIPKNEE', 0) !== 0) {
+      if (num('SQC_6D_TAU_ALL', 0) !== 0) {
+        const find = (name: string): number => { const k = stau.dofs.findIndex((d) => w.body.dofs[d]?.name === name && w.body.dofs[d]?.axis === 2); return k >= 0 ? (stau.tau[k] ?? 0) : 0; };
+        idUse = { ...idUse, hip: find(`hip_${s}`), knee: find(`knee_${s}`), ankle: find(`foot_${s}`) };
+      } else if (num('SQC_6D_TAU_HIPKNEE', 0) !== 0) {
         const find = (name: string): number => { const k = stau.dofs.findIndex((d) => w.body.dofs[d]?.name === name && w.body.dofs[d]?.axis === 2); return k >= 0 ? (stau.tau[k] ?? 0) : 0; };
         idUse = { ...idUse, hip: find(`hip_${s}`), knee: find(`knee_${s}`) };
       }
