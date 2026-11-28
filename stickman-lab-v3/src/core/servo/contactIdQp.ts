@@ -26,6 +26,8 @@ export interface ContactIdQpInput {
   tauWeight?: number;
   wrenchWeight?: number;
   tasks?: ContactIdQpTask[];
+  contactBias?: number[][];
+  coriolis?: number[];
 }
 
 export interface ContactIdQpOutput {
@@ -86,7 +88,7 @@ export function solveContactIdQp(i: ContactIdQpInput): ContactIdQpOutput {
     for (let r = 0; r < 6; r++) {
       const row = new Array<number>(nv).fill(0);
       for (let a = 0; a < nq; a++) row[a] = i.contacts[ci]!.jacobian[r]?.[a] ?? 0;
-      add(row, 0);
+      add(row, -(i.contactBias?.[ci]?.[r] ?? 0));
     }
   }
   const meq = rows.length;
