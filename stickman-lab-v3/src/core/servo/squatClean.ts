@@ -685,6 +685,10 @@ function pickMostSevereShankSide(
 }
 
 function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
+  {
+    const sw = computeSupportWbc(w, ctl.sensors);
+    (globalThis as { __SQC_SUPPORT_WBC?: unknown }).__SQC_SUPPORT_WBC = sw;
+  }
   if (!_legRef.get(st)) {
     _legRef.set(st, { l: captureShankLeg(w, 'l'), r: captureShankLeg(w, 'r') });
   }
