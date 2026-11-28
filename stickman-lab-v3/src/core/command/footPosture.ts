@@ -5,6 +5,7 @@ import type { FootAnkleTargets } from '../servo/footAnkleModule';
 import { contactPostureHold } from './contactGate';
 
 export function proposeFootPosture(w: World, a: FootAnkleTargets, src: string): void {
+  if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_SUPPORT_ONLY_CHAIN ?? '0') === '1') return;
   const down = (globalThis as { __SQC_SQUAT_DOWN?: boolean }).__SQC_SQUAT_DOWN === true;
   const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
   const n = (k: string, d: number): number => { const v = Number(env[k]); return Number.isFinite(v) ? v : d; };

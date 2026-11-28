@@ -748,6 +748,20 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     (globalThis as { __SQC_SUPPORT_6D_SHADOW?: unknown }).__SQC_SUPPORT_6D_SHADOW = six;
   }
   const sixShadow = (globalThis as { __SQC_SUPPORT_6D_SHADOW?: ReturnType<typeof solveSupport6d> }).__SQC_SUPPORT_6D_SHADOW;
+  if (num('SQC_SUPPORT_ONLY_CHAIN', 0) !== 0) {
+    const fs = (globalThis as { __SQC_FULL_SHADOW?: { feasible?: boolean; tau?: number[]; dofNames?: string[] } }).__SQC_FULL_SHADOW;
+    if (fs?.feasible && fs.tau && fs.dofNames) {
+      for (let k = 0; k < w.body.dofs.length; k++) {
+        const d = w.body.dofs[k]!;
+        if (!/^(hip|knee|foot)_/.test(d.name)) continue;
+        propose({ dof: k, kind: 'angle', pri: PRI.direct, rad: d.angle, kp: 0, kd: 0, src: 'supportOnly.qrefHold' });
+        const i = fs.dofNames.indexOf(`${d.name}/${d.axis}`);
+        if (i >= 0 && Math.abs(fs.tau[i] ?? 0) > 1e-9) propose({ dof: k, kind: 'ext', pri: PRI.direct, channel: 'support', tau: fs.tau[i]!, src: 'supportOnly.tau' });
+      }
+      (globalThis as { __SQC_SUPPORT_ONLY_CHAIN?: unknown }).__SQC_SUPPORT_ONLY_CHAIN = { active: 1, t: w.clock };
+      return;
+    }
+  }
   if (num('SQC_PURE_QP', 0) !== 0 && sixShadow?.feasible) {
     const fsq = (globalThis as { __SQC_FULL_SHADOW?: { qdd?: number[]; dofNames?: string[] } }).__SQC_FULL_SHADOW;
     for (const side of ['l', 'r'] as const) {
