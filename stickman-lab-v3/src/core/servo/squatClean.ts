@@ -57,6 +57,7 @@ import { buildSagittalSensorFrame, type SagittalChainInput } from './sagittalSen
 import { solveSagittalId } from './sagittalIdSolver';
 import type { SagittalBaseReference, SagittalTargets } from './sagittalIdTypes';
 import { computeFzBudget, resetFzBudget } from './fzBudget';
+import { solveSupport6d } from './support6dQp';
 import { solveSupportQp } from './supportQp';
 import { readContact, contactActiveFlat, gripOk } from './contactRead';
 import type { HipRightingFrame } from './hipRightingInput';
@@ -730,6 +731,17 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     dt: w.dt,
   });
   (globalThis as { __FZ_BUDGET?: typeof fzBudget }).__FZ_BUDGET = fzBudget;
+  {
+    const aZShadow = Number((globalThis as { __ACC_OBS?: Record<string, number> }).__ACC_OBS?.obsComAccZ ?? 0);
+    const six = solveSupport6d({
+      mass: w.sk.massTotal, gravity: 9.81, aY: 0, aZ: aZShadow,
+      feet: [
+        { active: fcL.contact, x: fcL.footX, z: fcL.footZ, halfX: fcL.copHalfX, halfZ: fcL.copHalfZ, fyRef: fzBudget.fzLTarget, fxRef: 0, copXRef: fcL.copXFiltered, copZRef: fcL.copZFiltered, fzMin: 5, fzMax: w.sk.massTotal * 9.81, mu: 0.7 },
+        { active: fcR.contact, x: fcR.footX, z: fcR.footZ, halfX: fcR.copHalfX, halfZ: fcR.copHalfZ, fyRef: fzBudget.fzRTarget, fxRef: 0, copXRef: fcR.copXFiltered, copZRef: fcR.copZFiltered, fzMin: 5, fzMax: w.sk.massTotal * 9.81, mu: 0.7 },
+      ],
+    });
+    (globalThis as { __SQC_SUPPORT_6D_SHADOW?: unknown }).__SQC_SUPPORT_6D_SHADOW = six;
+  }
   const evalGrip = (side: 'l' | 'r', fc: ReturnType<typeof sampleFootContact>) => {
     const bi = w.body.indexByKey.get(`foot_${side}`);
     const target = ctl.footAnkle.world.pose.get(side);
