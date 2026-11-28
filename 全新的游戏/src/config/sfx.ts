@@ -36,6 +36,8 @@ export const SFX = {
   laserFire: [encodeURI('/sfx/激光发射.mp3'), encodeURI('/sfx/激光发射2.mp3')],
   /** ★ 舰船触地（重击 + 低频增强；1.55s） */
   shipLand: [encodeURI('/sfx/舰船着陆.mp3')],
+  /** ★ 燃油耗尽（紧急停靠）触地：曼.mp3 已离线裁为前 4.5s（末尾 0.12s 淡出） */
+  shipLandEmergency: [encodeURI('/sfx/燃油耗尽着陆.mp3')],
 } as const;
 
 export type SfxId = keyof typeof SFX;

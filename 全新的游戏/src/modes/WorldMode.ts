@@ -1755,8 +1755,11 @@ export class WorldMode implements IGameMode {
         // ★ 触地 → 转落稳段（镜头仍追舰船；完整看到接地）；无超时瞬移接地
         //   只在这一帧成立（beginSettle 立刻把 phase 切成 settle）→ 着陆音不会连播
         if (this.landingTouchdown) {
+          // ★ 燃油耗尽 = 紧急停靠：专属触地音（曼.mp3 已裁为前 4s）；正常停靠仍用原着陆音
+          const emergency = this.landing?.emergency ?? false;
           this.beginSettle();
-          playSfx('shipLand', 600);
+          if (emergency) playSfx('shipLandEmergency', 600);
+          else playSfx('shipLand', 600);
         }
       } else if (this.landing?.phase === 'settle') {
         this.updateSettle(dt);
