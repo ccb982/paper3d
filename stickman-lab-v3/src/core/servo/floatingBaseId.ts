@@ -234,7 +234,7 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
   }
   let contactBias: number[][] | undefined;
   let coriolis: number[] | undefined;
-  if (numEnv('SQC_CONTACT_FULL_SHADOW', 1) !== 0 && jcs.length > 0) {
+  if (numEnv('SQC_CONTACT_FULL_SHADOW', 0) !== 0 && jcs.length > 0) {
     const root = w.body.root();
     const lv = root.linvel();
     const av = root.angvel();
@@ -260,13 +260,13 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
     }
     _dynPrev.set(w, { t: w.clock, M, jcs });
   }
-  const fullShadowOn = numEnv('SQC_CONTACT_FULL_SHADOW', 1) !== 0;
+  const fullShadowOn = numEnv('SQC_CONTACT_FULL_SHADOW', 0) !== 0;
   (globalThis as { __SQC_FULL_DEBUG?: unknown }).__SQC_FULL_DEBUG = { on: fullShadowOn ? 1 : 0, contacts: jcs.length, t: w.clock };
   if (fullShadowOn && jcs.length > 0) {
     const full = solveContactIdQp({
       massMatrix: M,
       gravity: G,
-      qddTarget: (numEnv('SQC_SUPPORT_ONLY_QP', 1) !== 0 && numEnv('SQC_SUPPORT_ONLY_PLAN_QDD', 1) === 0) ? new Array<number>(nq).fill(0) : qdd.map((v, k) => (numEnv('SQC_FULL_QP_ZERO_BASE', 0) !== 0 && k < 6 ? 0 : v)),
+      qddTarget: (numEnv('SQC_SUPPORT_ONLY_QP', 0) !== 0 && numEnv('SQC_SUPPORT_ONLY_PLAN_QDD', 0) === 0) ? new Array<number>(nq).fill(0) : qdd.map((v, k) => (numEnv('SQC_FULL_QP_ZERO_BASE', 0) !== 0 && k < 6 ? 0 : v)),
       contacts: i.contacts.map((c, ci) => ({
         jacobian: jcs[ci]!,
         halfX: c.halfX ?? 0.12,
@@ -276,8 +276,8 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
         wrenchRef: Ws[ci],
       })),
       torqueMax: dofs.map((d) => Math.abs(d.tauMax)),
-      torqueRef: numEnv('SQC_SUPPORT_ONLY_QP', 1) !== 0 ? new Array<number>(dofs.length).fill(0) : undefined,
-      qddWeight: numEnv('SQC_SUPPORT_ONLY_QP', 1) !== 0 ? 10 : Math.abs(numEnv('SQC_FULL_QP_QDD_W', 100)),
+      torqueRef: numEnv('SQC_SUPPORT_ONLY_QP', 0) !== 0 ? new Array<number>(dofs.length).fill(0) : undefined,
+      qddWeight: numEnv('SQC_SUPPORT_ONLY_QP', 0) !== 0 ? 10 : Math.abs(numEnv('SQC_FULL_QP_QDD_W', 100)),
       tauWeight: Math.abs(numEnv('SQC_FULL_QP_TAU_W', 10)),
       contactBias, coriolis,
     });
