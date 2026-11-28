@@ -754,7 +754,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       for (let k = 0; k < w.body.dofs.length; k++) {
         const d = w.body.dofs[k]!;
         if (!/^(hip|knee|foot)_/.test(d.name)) continue;
-        propose({ dof: k, kind: 'angle', pri: PRI.direct, rad: d.angle, kp: 0, kd: 0, src: 'supportOnly.qrefHold' });
+        propose({ dof: k, kind: 'angle', pri: PRI.direct, rad: d.angle, kp: Math.abs(num('SQC_SUPPORT_ONLY_HOLD_KP', 20)), kd: Math.abs(num('SQC_SUPPORT_ONLY_HOLD_KD', 2)), src: 'supportOnly.qrefHold' });
         const i = fs.dofNames.indexOf(`${d.name}/${d.axis}`);
         if (i >= 0 && Math.abs(fs.tau[i] ?? 0) > 1e-9) propose({ dof: k, kind: 'ext', pri: PRI.direct, channel: 'support', tau: fs.tau[i]!, src: 'supportOnly.tau' });
       }
