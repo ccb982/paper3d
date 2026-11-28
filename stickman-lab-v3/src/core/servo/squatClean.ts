@@ -749,13 +749,15 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   }
   const sixShadow = (globalThis as { __SQC_SUPPORT_6D_SHADOW?: ReturnType<typeof solveSupport6d> }).__SQC_SUPPORT_6D_SHADOW;
   if (num('SQC_SUPPORT_ONLY_CHAIN', 0) !== 0) {
-    const fs = (globalThis as { __SQC_FULL_SHADOW?: { feasible?: boolean; tau?: number[]; dofNames?: string[] } }).__SQC_FULL_SHADOW;
+    const fs = (globalThis as { __SQC_FULL_SHADOW?: { feasible?: boolean; tau?: number[]; qdd?: number[]; dofNames?: string[] } }).__SQC_FULL_SHADOW;
     if (fs?.feasible && fs.tau && fs.dofNames) {
       for (let k = 0; k < w.body.dofs.length; k++) {
         const d = w.body.dofs[k]!;
         if (!/^(hip|knee|foot)_/.test(d.name)) continue;
-        propose({ dof: k, kind: 'angle', pri: PRI.direct, rad: d.angle, kp: Math.abs(num('SQC_SUPPORT_ONLY_HOLD_KP', 20)), kd: Math.abs(num('SQC_SUPPORT_ONLY_HOLD_KD', 2)), src: 'supportOnly.qrefHold' });
-        const i = fs.dofNames.indexOf(`${d.name}/${d.axis}`);
+        const qi = fs.dofNames.indexOf(`${d.name}/${d.axis}`);
+        const qr = qi >= 0 && fs.qdd ? qddQRef(d.angle, d.vel, fs.qdd[qi] ?? 0, w.dt, Math.abs(num('SQC_SUPPORT_ONLY_QREF_SCALE', 1))) : d.angle;
+        propose({ dof: k, kind: 'angle', pri: PRI.direct, rad: qr, kp: Math.abs(num('SQC_SUPPORT_ONLY_QREF_KP', 100)), kd: Math.abs(num('SQC_SUPPORT_ONLY_QREF_KD', 10)), src: 'supportOnly.qrefQp' });
+        const i = qi;
         if (i >= 0 && Math.abs(fs.tau[i] ?? 0) > 1e-9) propose({ dof: k, kind: 'ext', pri: PRI.direct, channel: 'support', tau: fs.tau[i]!, src: 'supportOnly.tau' });
       }
       (globalThis as { __SQC_SUPPORT_ONLY_CHAIN?: unknown }).__SQC_SUPPORT_ONLY_CHAIN = { active: 1, t: w.clock };
@@ -1303,7 +1305,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       }
     }
     if (num('SQC_SUPPORT_ONLY_APPLY', 0) !== 0) {
-      const fs = (globalThis as { __SQC_FULL_SHADOW?: { feasible?: boolean; tau?: number[]; dofNames?: string[] } }).__SQC_FULL_SHADOW;
+      const fs = (globalThis as { __SQC_FULL_SHADOW?: { feasible?: boolean; tau?: number[]; qdd?: number[]; dofNames?: string[] } }).__SQC_FULL_SHADOW;
       if (fs?.feasible && fs.tau && fs.dofNames) {
         const pick = (n: string): number => { const i = fs.dofNames!.indexOf(n); return i >= 0 ? (fs.tau![i] ?? 0) : 0; };
         idUse = { ...idUse, hip: pick(`hip_${s}/2`), knee: pick(`knee_${s}/2`), ankle: pick(`foot_${s}/2`) };
