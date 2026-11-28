@@ -62,9 +62,10 @@ try {
   await send('Page.enable');
   await send('Runtime.enable');
   await send('Page.navigate', { url: URL });
+  try { await send('Page.bringToFront'); } catch {}
   for (let i = 0; i < 150; i++) {
     await wait(200);
-    if (await evalJs(`!!document.querySelector('[data-act="squatdown"]') && !!document.querySelector('#hud') && !!globalThis.__SQC_PROBE`)) break;
+    if (await evalJs(`!!document.querySelector('[data-act="squatdown"]') && !!document.querySelector('#hud') && !!globalThis.__SQC_PROBE && ((globalThis.__SQC_FRAME_COUNT ?? 0) > 20)`)) break;
     if (i === 149) throw new Error('app not ready');
   }
   await wait(800);
