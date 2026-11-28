@@ -732,7 +732,10 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   });
   (globalThis as { __FZ_BUDGET?: typeof fzBudget }).__FZ_BUDGET = fzBudget;
   {
-    const aZShadow = Number((globalThis as { __ACC_OBS?: Record<string, number> }).__ACC_OBS?.obsComAccZ ?? 0);
+    const comZShadow = ctl.sensors.com[2]!;
+    const comVZShadow = ctl.sensors.comVel[2]!;
+    const targetZShadow = ctl.warner.getComTarget().z;
+    const aZShadow = Math.max(-3, Math.min(3, 6 * (targetZShadow - comZShadow) - 3 * comVZShadow));
     const six = solveSupport6d({
       mass: w.sk.massTotal, gravity: 9.81, aY: 0, aZ: aZShadow,
       feet: [
