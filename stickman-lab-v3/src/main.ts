@@ -178,6 +178,7 @@ async function boot(): Promise<void> {
       fullShadowDebug: JSON.stringify((globalThis as { __SQC_FULL_DEBUG?: unknown }).__SQC_FULL_DEBUG ?? null),
       supportWbc: JSON.stringify((globalThis as { __SQC_SUPPORT_WBC?: unknown }).__SQC_SUPPORT_WBC ?? null),
       support6dShadow: JSON.stringify((globalThis as { __SQC_SUPPORT_6D_SHADOW?: unknown }).__SQC_SUPPORT_6D_SHADOW ?? null),
+      sixdTau: JSON.stringify((globalThis as { __SQC_6D_TAU?: unknown }).__SQC_6D_TAU ?? null),
       floatingTau: JSON.stringify((globalThis as { __SQC_FLOATING_TAU?: Record<string, number> }).__SQC_FLOATING_TAU ?? {}),
       tsidMessage: (globalThis as { __SQC_FULL_TSID?: { message?: string } }).__SQC_FULL_TSID?.message ?? '',
       tsidBaseResidualMax: Math.max(0, ...((globalThis as { __SQC_FULL_TSID?: { baseResidual?: number[] } }).__SQC_FULL_TSID?.baseResidual ?? []).map(Math.abs)),

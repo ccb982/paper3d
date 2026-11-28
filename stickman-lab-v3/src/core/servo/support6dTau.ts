@@ -18,5 +18,6 @@ export interface Support6dTauOutput {
 export function support6dTau(i: Support6dTauInput): Support6dTauOutput {
   const j = buildLegJacobian6(i.w, i.side, i.x, i.y, i.z);
   const [fx, fy, fz, tx, ty, tz] = i.wrench;
-  return { dofs: j.dofs, tau: wrenchToJointTorques(j, { fx, fy, fz, tx, ty, tz }) };
+  const tau = wrenchToJointTorques(j, { fx, fy, fz, tx, ty, tz }).map((v) => -v);
+  return { dofs: j.dofs, tau };
 }

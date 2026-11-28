@@ -679,7 +679,8 @@ export class WorldMode implements IGameMode {
 
     // ★ 航行期：地图两级构建的【粗加载】——大半径铺粗块（硬边/纯色/无物理/无水面/无装饰）
     this.chunks.setCoarseMode(true);
-    // ★ 航行低耗渲染：水面隐藏（不渲染水/不跑水面 FFT 着色）+ 云流体/月亮离屏不推进
+    // ★ 航行渲染：水面隐藏（不渲染水/不跑水面 FFT 着色）；
+    //   云流体照常推进（2026-11-28 起，飞行时可看到并被机身速度搅动的云层）
     this.chunks.setWaterVisible(false);
     // ★ 环境基准复位（防上一局在舰内退出 → skyDome 还藏着）；
     //   phase 相关的其余副作用由下面的 setPhase('sail') 统一处理。
@@ -1750,6 +1751,16 @@ export class WorldMode implements IGameMode {
       } else if (!this.landing) {
         this.ship.stepFlight(dt);
       }
+      // ★ 云层交互（2026-11-28）：机身水平速度注入云流体（云被气流拖拽/拉伸）；
+      //   贴近云层时额外在云图对应位置留下尾迹（只改速度、不改颜色）
+      {
+        const fw = this.ship.forward;
+        const vx = fw.x * this.ship.speedValue;
+        const vz = fw.z * this.ship.speedValue;
+        renderManager.setCloudWind(vx, vz);
+        const shp = this.ship.position;
+        renderManager.setCloudWake(shp.x, shp.y, shp.z, vx, vz);
+      }
       this.entities.onEntityMoved(this.ship);
       if (this.landing?.phase === 'approach') {
         // ★ 触地 → 转落稳段（镜头仍追舰船；完整看到接地）；无超时瞬移接地
@@ -1938,6 +1949,9 @@ export class WorldMode implements IGameMode {
       const L = this.swarm.ledger;
       // ★ 左段只给玩家看「今日击杀 / 今日上限」（存活是引擎内部计数，不上 HUD）
       this.worldUIManager.setShipStatus(s.hp, s.maxHp, L.kills, L.total);
+      // ★ 航行油表（用户定 2026-11-28）：仅操船期显示；满油 60 = 60s 航程。
+      //   每次出击（= 每天，onReturn 时 meta.day++）在 enter 重置为满。
+      this.worldUIManager.setSailFuel(this.phase === 'sail' ? s.fuel : null, s.fuelMax);
       // ★ 账本镜像到存档（引擎直管；每 0.1s 回写）
       const e = this.session.dayProgress.enemies;
       if (e) {
@@ -3318,7 +3332,7 @@ export class WorldMode implements IGameMode {
     this.entities.onEntityMoved(this.ship); // 航行期索引未逐帧刷新 → 停靠后就位
     this.session.ship.position = { x: sp.x, z: sp.z };
     this.chunks.setWaterVisible(true);      // 停靠：恢复水面渲染
-    renderManager.setFlightMode(false);     // 停靠：恢复云/月亮更新
+    renderManager.setCloudWind(0, 0);       // 停靠：机身风场归零（云恢复自然漂移）
     // ★ 角色在下机点就位（舰船侧旁，不在飞机里）；控制权由镜头调度结束交还
     const exit = L && (L.exitX !== 0 || L.exitZ !== 0)
       ? { x: L.exitX, y: L.exitY, z: L.exitZ }
@@ -3631,11 +3645,15 @@ export class WorldMode implements IGameMode {
    *   漏一处就是一段时间状态不对（syncSceneBgm 曾因此散落 10 处调用）。
    *
    *   不变量一览（phase → 副作用）：
-   *   | phase    | 环境   | flightMode | 昼夜冻结 | 水面 | 粗块 | 涉水轨 |
-   *   |----------|--------|------------|----------|------|------|--------|
-   *   | sail     | world  | true       | false    | 隐藏 | true | 停     |
-   *   | explore  | world  | false      | false    | 显示 | false| 由 update 裁决 |
-   *   | interior | ship   | true       | **true** | 隐藏 | 保持 | **停** |
+   *   | phase    | 环境   | 室内低耗 | 昼夜冻结 | 水面 | 粗块 | 涉水轨 | 云风场 |
+   *   |----------|--------|----------|----------|------|------|--------|--------|
+   *   | sail     | world  | false    | false    | 隐藏 | true | 停     | 机身速度 |
+   *   | explore  | world  | false    | false    | 显示 | false| 由 update 裁决 | 0 |
+   *   | interior | ship   | **true** | **true** | 隐藏 | 保持 | **停** | 0 |
+   *
+   *   ★ 2026-11-28：航行期恢复云流体推进（低耗档只留给舰内），机身速度经
+   *     renderManager.setCloudWind 注入云速度场；世界空间云层（SkyDome deck）与
+   *     云流体高精度（10 次/秒）只在 sail 开启 —— 飞机可在云层上/下/中穿飞。
    *
    *   ★ 与 `shipDestroyed` 的冻结互不冲突：那条不是 phase 变化，单独维护。
    */
@@ -3647,7 +3665,9 @@ export class WorldMode implements IGameMode {
       this.envKind = env;
       renderManager.setEnvironment(env);   // 内部会重置云场 → 只在真的切换时调
     }
-    renderManager.setFlightMode(next !== 'explore');
+    renderManager.setInteriorLowCost(next === 'interior');
+    renderManager.setCloudFlight(next === 'sail');          // 云层/云流体高精度只给航行
+    if (next !== 'sail') renderManager.setCloudWind(0, 0); // 非航行：机身风场清零
     renderManager.setClockPaused(next === 'interior');
     if (next !== 'interior') {
       this.chunks.setWaterVisible(next === 'explore');

@@ -50,6 +50,7 @@ const SKY_FRAG = /* glsl */ `
   uniform float uCloudBlend;     // 0..1 过渡进度：prev → cur 插值权重
   uniform vec2 uCloudScroll;   // 云纹理水平滚动偏移（循环）
   uniform float uCloudDay;     // 云可见度（白天 1，夜晚 0）
+  uniform float uCloudOn;      // ★ 穹顶云总开关（飞行期 0：改由世界云层表现，2026-11-28）
 
   // ★ HSL → RGB（h:0..1，s:0..1，l:0..1）
   vec3 hsl2rgb(vec3 hsl) {
@@ -83,7 +84,7 @@ const SKY_FRAG = /* glsl */ `
     vec4 prevSample = texture2D(uCloudPrevTex, cuv);
     vec4 curSample = texture2D(uCloudCurTex, cuv);
     vec4 cloudSample = mix(prevSample, curSample, clamp(uCloudBlend, 0.0, 1.0));
-    float cloudDensity = cloudSample.a * cloudV * uCloudDay;
+    float cloudDensity = cloudSample.a * cloudV * uCloudDay * uCloudOn;
     // 云色 = 注入的 HSLA（采样得 H/S/L → 转 RGB）。白天注入近白，黄昏注入
     //   暖橙 → 云自然随时间染上晨昏色（CloudSolver 按 hour 调注入色）。
     vec3 cloudCol = hsl2rgb(cloudSample.rgb);   // r=H, g=S, b=L
@@ -96,6 +97,56 @@ const SKY_FRAG = /* glsl */ `
     gl_FragColor = vec4(col, 1.0);
     // ★ 输出色彩空间：必须与 clearColor 走同一转换管线，
     //   否则穹顶地平线色被 sRGB→线 暗化，与背景色在交界处出现色差
+    #include <colorspace_fragment>
+  }
+`;
+
+// ============================================================
+// ★ 飞机云层（2026-11-28）：世界空间水平云层
+//   - 世界锚定 UV：云固定在世界里，飞行时自然从机身上下掠过
+//   - 镜像平铺：ClampToEdge 的流体纹理也能无限铺开且接缝连续
+//   - 距离淡出：锚点跟随的有限大平板，边缘必须化开
+//   - 上/下/中都能看到（DoubleSide），三层薄板给出穿越时的厚度感
+// ============================================================
+const CLOUD_DECK_VERT = /* glsl */ `
+  varying vec3 vWorld;
+  void main() {
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorld = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const CLOUD_DECK_FRAG = /* glsl */ `
+  varying vec3 vWorld;
+  uniform sampler2D uPrevTex;
+  uniform sampler2D uCurTex;
+  uniform float uBlend;
+  uniform float uDay;
+  uniform float uAlpha;
+  uniform float uTile;
+  uniform float uFadeNear;
+  uniform float uFadeFar;
+
+  vec3 hsl2rgb(vec3 hsl) {
+    vec3 rgb = clamp(abs(mod(hsl.x * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+    return hsl.z + hsl.y * (rgb - 0.5) * (1.0 - abs(2.0 * hsl.z - 1.0));
+  }
+
+  void main() {
+    // ★ 世界锚定 UV + 镜像平铺（无缝）；各层是独立流体场，不需要偏移去相关
+    vec2 t = vWorld.xz / uTile;
+    vec2 uv = 1.0 - abs(1.0 - mod(t, 2.0));
+    vec4 s = mix(texture2D(uPrevTex, uv), texture2D(uCurTex, uv), clamp(uBlend, 0.0, 1.0));
+    // 远距淡出（平板有限大，边缘必须化开）
+    float d = length(vWorld.xz - cameraPosition.xz);
+    float fade = 1.0 - smoothstep(uFadeNear, uFadeFar, d);
+    float a = s.a * uDay * fade * uAlpha;
+    if (a < 0.004) discard;
+    vec3 col = hsl2rgb(s.rgb);
+    col = mix(vec3(1.0), col, clamp(s.g * 3.0, 0.0, 1.0));
+    col *= 0.82 + 0.18 * uDay;
+    gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
     #include <colorspace_fragment>
   }
 `;
@@ -205,6 +256,11 @@ export class SkyDome {
 
   /** ★ 统一特效运行时产出的月亮视图（VAT/扭曲/区域实体渲染） */
   private moonEffect: MoonView | null = null;
+
+  /** ★ 飞机云层（2026-11-28）：世界空间多层水平云层（每层独立材质、共享双缓冲云图） */
+  private deckLayers: { group: THREE.Group; mat: THREE.ShaderMaterial }[] = [];
+  /** 各层世界高度（由 RenderManager 按阶段设置） */
+  private deckWorldYs: number[] = [];
   /** 主渲染器引用（setup 先于 setMoonEffect 调用，保存此处用于延迟注入） */
   private _renderer: THREE.WebGLRenderer | null = null;
 
@@ -223,6 +279,7 @@ export class SkyDome {
         uCloudBlend: { value: 1 },
         uCloudScroll: { value: new THREE.Vector2(0, 0) },
         uCloudDay: { value: 1 },
+        uCloudOn: { value: 1 },
       },
       side: THREE.BackSide,
       depthWrite: false,
@@ -303,7 +360,71 @@ export class SkyDome {
     this.moonGlowMesh.visible = false;
 
     this.group = new THREE.Group();
-    this.group.add(this.skyMesh, this.sunMesh, this.moonGlowMesh, this.moonTexMesh);
+
+    // ---- ★ 飞机云层（2026-11-28）：世界空间多层水平云层，机身上下穿飞 ----
+    const deckGeo = new THREE.PlaneGeometry(3600, 3600);
+    deckGeo.rotateX(-Math.PI / 2);
+    // 三层云海：低层厚、高层薄（云形由各自独立流体场决定，天然不重合）
+    const deckSpec = [
+      { alpha: 0.5 },
+      { alpha: 0.42 },
+      { alpha: 0.34 },
+    ];
+    for (const spec of deckSpec) {
+      const mat = new THREE.ShaderMaterial({
+        vertexShader: CLOUD_DECK_VERT,
+        fragmentShader: CLOUD_DECK_FRAG,
+        uniforms: {
+          uPrevTex: { value: this.emptyCloudTex },
+          uCurTex: { value: this.emptyCloudTex },
+          uBlend: { value: 1 },
+          uDay: { value: 1 },
+          uAlpha: { value: spec.alpha },
+          uTile: { value: 1400 },
+          uFadeNear: { value: 900 },
+          uFadeFar: { value: 1750 },
+        },
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+        side: THREE.DoubleSide,
+        fog: false,
+      });
+      const g = new THREE.Group();
+      g.visible = false;
+      g.position.y = -9999;
+      // 每层两块薄板（±5m）：上下穿过时呈现厚度
+      for (const dy of [-5, 5]) {
+        const m = new THREE.Mesh(deckGeo, mat);
+        m.position.y = dy;
+        m.frustumCulled = false;
+        m.renderOrder = -60;
+        g.add(m);
+      }
+      this.deckLayers.push({ group: g, mat });
+    }
+
+    this.group.add(
+      this.skyMesh, this.sunMesh, this.moonGlowMesh, this.moonTexMesh,
+      ...this.deckLayers.map((l) => l.group),
+    );
+  }
+
+  /** ★ 穹顶云开关（2026-11-28）：飞行期关闭（云改由世界空间云层表现，避免"头顶天花板"），
+   *  落地/探索期恢复。 */
+  setDomeCloud(on: boolean): void {
+    (this.skyMat.uniforms.uCloudOn.value as number) = on ? 1 : 0;
+  }
+
+  /** ★ 飞机云层开关/参数（2026-11-28）：worldYs = 各层世界高度（从低到高）；tile = 云图世界边长（米）。
+   *  仅航行开启 → 探索/舰内隐藏（避免地面抬头看到"平板云"）。 */
+  setCloudDeck(active: boolean, worldYs: number[], tile: number): void {
+    this.deckWorldYs = worldYs;
+    for (let i = 0; i < this.deckLayers.length; i++) {
+      const L = this.deckLayers[i];
+      L.group.visible = active && i < worldYs.length;
+      (L.mat.uniforms.uTile.value as number) = tile;
+    }
   }
 
   /** ★ 注入大猫哥月亮素材包（特效播放器解码出的 base/residual 纹理）。
@@ -375,13 +496,21 @@ export class SkyDome {
   }
 
   /**
-   * 绑定云层双缓冲纹理 + 过渡进度（CloudSolver 每帧喂）。
-   * prev→cur 按 blend 插值，平滑 2 帧/秒结算的跳变。
+   * 绑定云层双缓冲纹理 + 过渡进度（CloudSolver 每帧喂；穹顶"天花板云"用最低层）。
    */
   setCloudTextures(prev: THREE.Texture | null, cur: THREE.Texture | null, blend: number): void {
     (this.skyMat.uniforms.uCloudPrevTex.value as THREE.Texture) = prev ?? this.emptyCloudTex;
     (this.skyMat.uniforms.uCloudCurTex.value as THREE.Texture) = cur ?? this.emptyCloudTex;
     (this.skyMat.uniforms.uCloudBlend.value as number) = blend;
+  }
+
+  /** ★ 单层云海纹理绑定（2026-11-28）：每层由各自独立的 CloudSolver 喂（纹理独立计算）。 */
+  setDeckCloudTextures(index: number, prev: THREE.Texture | null, cur: THREE.Texture | null, blend: number): void {
+    const L = this.deckLayers[index];
+    if (!L) return;
+    (L.mat.uniforms.uPrevTex.value as THREE.Texture) = prev ?? this.emptyCloudTex;
+    (L.mat.uniforms.uCurTex.value as THREE.Texture) = cur ?? this.emptyCloudTex;
+    (L.mat.uniforms.uBlend.value as number) = blend;
   }
 
   /** 空云纹理缓存（未启用云时兜底为全透明） */
@@ -416,6 +545,14 @@ export class SkyDome {
 
     // ---- 云：白昼可见，夜晚隐没（随 daylight 渐变） ----
     (this.skyMat.uniforms.uCloudDay.value as number) = sun.daylight;
+    // ---- ★ 飞机云层：group 锚定在 anchor（世界 y=anchor.y）→ 局部 y = 世界高度 - anchor.y ----
+    //   云层亮度保底 0.55：出发是清晨（daylight≈0.5），不能让云层跟着天色一起"消失"
+    const deckDay = 0.55 + 0.45 * sun.daylight;
+    for (let i = 0; i < this.deckLayers.length; i++) {
+      const L = this.deckLayers[i];
+      L.group.position.y = (this.deckWorldYs[i] ?? 0) - anchor.y;
+      (L.mat.uniforms.uDay.value as number) = deckDay;
+    }
 
     // ---- 太阳圆盘：沿 sun.dir 放置 + 白昼可见 ~ 仰角 ----
     // ★ 本 group 已锚定到 anchor（头顶罩着天空），子 mesh 只写相对偏移 →

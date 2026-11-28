@@ -23,11 +23,25 @@ import { FluidSolver, type FluidSolverConfig, type InjectionConfig } from '../..
 const CLOUD_W = 512;
 const CLOUD_H = 512;
 
-/** 每秒 step 次数（2 帧/秒） */
+/** 地面期 step 频率（2 次/秒） */
 const STEPS_PER_SECOND = 2;
+/** ★ 飞行期 step 频率（2026-11-28：三层各自独立计算 → 每层 8 次/秒，合计 24 次/秒） */
+const FLIGHT_STEPS_PER_SECOND = 8;
 
 /** 随机注入周期（秒）：每隔多久撒一团小云 */
 const INJECT_INTERVAL = 3.0;
+
+// ---- ★ 飞行风场（2026-11-28）：舰船速度 → 云流体速度注入 ----
+/** 风场速度上限（云图 px/s）：太大云会糊成一片/速度场撞限幅 */
+const WIND_MAX_PX = 260;
+/** 起效阈值（px/s）：低于此视为无风（停船/慢速不搅动） */
+const WIND_MIN_PX = 8;
+/** 风场脉冲节奏（次/秒）：与 step 频率解耦（提高精度时不会成倍加料） */
+const WIND_INJECT_RATE = 8;
+/** ★ 机身尾流落盘节奏（次/秒） */
+const WAKE_RATE = 12;
+/** 预置云团网格边长（PRESEED_GRID² 团，抖动铺开 → 进场即有适中云量，不致糊成白墙） */
+const PRESEED_GRID = 5;
 
 // ---- 云色随【时间】变化（纯 hour 推导，不依赖太阳采样）----
 /** 白天云：近白暖调 HSLA */
@@ -51,6 +65,26 @@ export class CloudSolver {
   private stepAccum = 0;
   /** 当前游戏时刻（小时 0..24；由 RenderManager 每帧喂） */
   private hour = 21;
+
+  /** ★ 飞行风场目标速度（云图 px/s，Y 向下为正）；update 内平滑逼近 */
+  private windTargetX = 0;
+  private windTargetY = 0;
+  /** ★ 当前（平滑后）风场速度 */
+  private windX = 0;
+  private windY = 0;
+  /** ★ 风场脉冲计时（秒，与 step 频率解耦） */
+  private windInjectAccum = 0;
+
+  /** ★ 飞行期高精度（10 次/秒；仅航行开启） */
+  private flightBoost = false;
+  /** ★ 机身尾流（世界云层局部扰动）：UV + 云图速度 px/s */
+  private wakeActive = false;
+  private wakeAccum = 0;
+  private wakeU = 0;
+  private wakeV = 0;
+  private wakeVX = 0;
+  private wakeVY = 0;
+  private wakeR = 0.06;
 
   private resolution: { w: number; h: number } = { w: CLOUD_W, h: CLOUD_H };
 
@@ -174,6 +208,58 @@ export class CloudSolver {
     this.hour = hour;
   }
 
+  /** ★ 飞行风场（2026-11-28）：由 RenderManager 每帧喂（云图 px/s，Y 向下为正）。
+   *  由舰船世界水平速度映射而来；0/0 = 无风。超上限自动缩比（防速度场撞限幅变糊）。 */
+  setWind(px: number, py: number): void {
+    if (!isFinite(px) || !isFinite(py)) {
+      this.windTargetX = 0;
+      this.windTargetY = 0;
+      return;
+    }
+    const m = Math.hypot(px, py);
+    const s = m > WIND_MAX_PX ? WIND_MAX_PX / m : 1;
+    this.windTargetX = px * s;
+    this.windTargetY = py * s;
+  }
+
+  /** ★ 飞行期高精度（2026-11-28）：step 频率 2 → 8 次/秒（仅航行；落地维持原速）。
+   *  起飞瞬间补一小批云 → 飞行期密度略增（地面密度不变）。 */
+  setFlightBoost(on: boolean): void {
+    if (on && !this.flightBoost) this.seedFlightPuffs();
+    this.flightBoost = on;
+  }
+
+  /** ★ 起飞补云：飞行期密度略增（一次性小批量，半径/强度都小，不改变地面云量） */
+  private seedFlightPuffs(): void {
+    for (let i = 0; i < 10; i++) {
+      this.solver.queueInjection({
+        enabled: true,
+        position: { x: Math.random(), y: Math.random() },
+        radius: 0.055 + Math.random() * 0.05,
+        velocity: { x: (Math.random() - 0.5) * 20, y: (Math.random() - 0.5) * 10 },
+        color: [DAY_TINT[0], DAY_TINT[1], DAY_TINT[2], CLOUD_ALPHA],
+        rate: 0.5 + Math.random() * 0.25,
+      });
+    }
+  }
+
+  /** ★ 机身尾流（云层局部扰动，2026-11-28）：云图 UV + 云图速度（px/s）+ 半径。
+   *  调用方每帧喂；内部按 WAKE_RATE 落盘（不会在 60Hz 每帧跑 pass）。
+   *  离云层远时调用 clearWake()。 */
+  setWake(u: number, v: number, vx: number, vy: number, radius: number): void {
+    this.wakeActive = true;
+    this.wakeU = u;
+    this.wakeV = v;
+    this.wakeVX = vx;
+    this.wakeVY = vy;
+    this.wakeR = radius;
+  }
+
+  /** ★ 关闭尾流（离开云层 / 停靠 / 进舰） */
+  clearWake(): void {
+    this.wakeActive = false;
+  }
+
   /** 把当前合成帧（cur）拷入 prevRT 冻结（供 crossfade 起点） */
   private freezePrev(): void {
     this.copyMat.uniforms.uTex.value = this.curTex;
@@ -185,40 +271,95 @@ export class CloudSolver {
   }
 
   /**
-   * 每帧推进（按实时 dt）。内部按 2 帧/秒节流 step、周期随机注入云团，
-   * 并在每次结算后把旧帧冻结、开启 prev→cur 的平滑 crossfade（消除低帧率跳变）。
+   * 每帧推进（按实时 dt）。
+   *  · step 频率：地面 2 次/秒、飞行 10 次/秒（setFlightBoost；2026-11-28）
+   *  · 风场脉冲：固定 8 次/秒（与 step 频率解耦）
+   *  · 机身尾流：固定 12 次/秒（仅贴近云层时由外部开启）
+   *  · 每次结算后冻结旧帧并开启 prev→cur crossfade（消除低帧率跳变）。
    * 由 RenderManager.update 调用。
    */
   update(dt: number): void {
     if (dt <= 0 || !isFinite(dt)) return;
-    const stepDt = 1 / STEPS_PER_SECOND;
+    const stepsPerSec = this.flightBoost ? FLIGHT_STEPS_PER_SECOND : STEPS_PER_SECOND;
+    const stepDt = 1 / stepsPerSec;
 
-    // 随机注入（只在实际结算云的那一半时间附近撒，避免过量）
+    // ★ 风场平滑逼近目标（停船/落地后自然衰减，不会硬切）
+    const wk = Math.min(1, dt * 3);
+    this.windX += (this.windTargetX - this.windX) * wk;
+    this.windY += (this.windTargetY - this.windY) * wk;
+    const windMag = Math.hypot(this.windX, this.windY);
+
+    // 随机注入（创造新云团）
     this.injectTimer += dt;
     if (this.injectTimer >= INJECT_INTERVAL) {
       this.injectTimer = 0;
-      // 每次撒 1~2 团
       this.injectPuff();
       if (Math.random() < 0.35) this.injectPuff();
     }
 
-    // 2 帧/秒 → 每 0.5s 累积到就 step 一次（每帧 dt=0.5s，CFL≈1 稳定）
+    // ★ 风场脉冲：固定 8Hz 落盘（只改速度、不改颜色；提高 step 精度不会成倍加料）
+    this.windInjectAccum += dt;
+    const windStep = 1 / WIND_INJECT_RATE;
+    while (this.windInjectAccum >= windStep) {
+      this.windInjectAccum -= windStep;
+      if (windMag > WIND_MIN_PX) {
+        const ang = Math.random() * Math.PI * 2;
+        const rr = Math.sqrt(Math.random()) * 0.5;
+        const jitter = 0.5 + Math.random() * 0.5;
+        this.solver.applyVelocityImpulse(
+          { x: 0.5 + Math.cos(ang) * rr, y: 0.5 + Math.sin(ang) * rr },
+          0.08 + Math.random() * 0.07,
+          { x: this.windX * jitter, y: this.windY * jitter },
+        );
+      }
+    }
+
+    // ★ 机身尾流：固定 12Hz 落盘（世界云层局部扰动，见 setWake）
+    if (this.wakeActive) {
+      this.wakeAccum += dt;
+      const wakeStep = 1 / WAKE_RATE;
+      while (this.wakeAccum >= wakeStep) {
+        this.wakeAccum -= wakeStep;
+        this.applyWake();
+      }
+    } else {
+      this.wakeAccum = 0;
+    }
+
+    // 结算：累积够一个 step → 冻结旧帧 → 结算新帧 → 重启 crossfade
     this.stepAccum += dt;
     let didStep = false;
     while (this.stepAccum >= stepDt) {
       this.stepAccum -= stepDt;
-      // ① 先把"当前帧"冻结进 prev（此刻 cur 还是旧帧）
-      this.freezePrev();
-      // ② 结算出新帧 → cur 变为新帧
-      this.solver.step(stepDt);
+      this.freezePrev();          // ① 旧帧冻结进 prev
+      this.solver.step(stepDt);   // ② 结算新帧
       didStep = true;
-      // ③ 过渡从 0 重新开始：prev(旧) → cur(新)，平滑 0.5s
-      this.blendProgress = 0;
+      this.blendProgress = 0;     // ③ 过渡重启：prev → cur
     }
     if (didStep) this.solver.composite();
 
     // 每帧推进过渡进度（结算后才需走；最高封到 1）
     this.blendProgress = Math.min(1, this.blendProgress + dt / stepDt);
+  }
+
+  /** ★ 尾流落盘：中心一口 + 沿反速度方向拖两段（连成一条尾迹） */
+  private applyWake(): void {
+    const s = this.solver;
+    s.applyVelocityImpulse(
+      { x: this.wakeU, y: this.wakeV }, this.wakeR,
+      { x: this.wakeVX, y: this.wakeVY },
+    );
+    // 偏移换算：px/s ÷ 512 = UV/s → 乘 0.22s ≈ 0.22 秒前的尾迹位置
+    const pu = (this.wakeVX / 512) * 0.22;
+    const pv = (this.wakeVY / 512) * 0.22;
+    s.applyVelocityImpulse(
+      { x: this.wakeU - pu, y: this.wakeV - pv }, this.wakeR * 0.8,
+      { x: this.wakeVX * 0.7, y: this.wakeVY * 0.7 },
+    );
+    s.applyVelocityImpulse(
+      { x: this.wakeU - pu * 2, y: this.wakeV - pv * 2 }, this.wakeR * 0.6,
+      { x: this.wakeVX * 0.45, y: this.wakeVY * 0.45 },
+    );
   }
 
   /** 旧帧纹理（crossfade 起点） */
@@ -241,10 +382,34 @@ export class CloudSolver {
     this.injectTimer = 0;
     this.stepAccum = 0;
     this.blendProgress = 1;
+    this.windTargetX = 0;
+    this.windTargetY = 0;
+    this.windX = 0;
+    this.windY = 0;
+    this.windInjectAccum = 0;
+    this.wakeActive = false;
+    this.wakeAccum = 0;
     this.solver.reset();
     // 重置后立即把空/初帧冻结为 prev，并更新 cur 引用
     this.curTex = this.solver.getCompositeTexture()!;
     this.freezePrev();
+    // ★ 预置云团（2026-11-28）：reset 后云场是空的，而自然随机注入要十几秒才铺开。
+    //   用"抖动网格"铺一层中等云量（相邻云团部分搭接）：进场不空、也不至于糊成白墙。
+    for (let gx = 0; gx < PRESEED_GRID; gx++) {
+      for (let gy = 0; gy < PRESEED_GRID; gy++) {
+        const px = (gx + 0.5 + (Math.random() - 0.5) * 0.8) / PRESEED_GRID;
+        const py = (gy + 0.5 + (Math.random() - 0.5) * 0.8) / PRESEED_GRID;
+        this.solver.queueInjection({
+          enabled: true,
+          position: { x: px, y: py },
+          radius: 0.07 + Math.random() * 0.06, // 0.07~0.13
+          velocity: { x: (Math.random() - 0.5) * 26, y: (Math.random() - 0.5) * 12 },
+          // 中性白（不依赖入场瞬间的 hour：避免出发时还是上一局的夜晚色）
+          color: [DAY_TINT[0], DAY_TINT[1], DAY_TINT[2], CLOUD_ALPHA],
+          rate: 0.65 + Math.random() * 0.25,
+        });
+      }
+    }
   }
 
   dispose(): void {

@@ -133,6 +133,11 @@ export class WorldUIManager extends BaseInteractionUI {
   private playerStatsProvider: (() => FinalStats) | null = null;
   /** ★ 航行期停靠按钮 */
   private dockBtn: HTMLButtonElement | null = null;
+  /** ★ 航行期油表（飞机仪表盘式；仅 sail 阶段显示；满油 = 60s 航程，用户定 2026-11-28） */
+  private sailFuelEl: HTMLDivElement | null = null;
+  private sailFuelNeedle: SVGLineElement | null = null;
+  private sailFuelVal: SVGTextElement | null = null;
+  private sailFuelLamp: SVGGElement | null = null;
   /** ★ 顶部状态条：左 = 敌人数量（击杀/当天总数），右 = 舰船生命（红字纯数字）
    *  素材《敌人数量和舰船生命》（644×68）等比缩到 46px 高、水平居中于屏幕最顶部。
    *  旧版"舰船 HP/油量"单行文本已废弃；油量改在舰内面板（ShipPanels）查看。 */
@@ -376,6 +381,102 @@ export class WorldUIManager extends BaseInteractionUI {
 
   setDockButtonVisible(v: boolean): void {
     if (this.dockBtn) this.dockBtn.style.display = v ? 'block' : 'none';
+  }
+
+  /** ★ 航行期油表（飞机仪表盘同款，用户定 2026-11-28）：fuel=null → 隐藏；否则刷新指针。
+   *  口径：满油 60 = 60 秒航程（travel.json fuelDrainPerSec = 1/s），表盘 E→F 覆盖 240°；
+   *  左端红色弧 = 低油区（0~15s），≤25% 指针转红 + LOW FUEL 灯闪。
+   *  每次出击（= 每天）在 WorldMode.enter 重置为满。 */
+  setSailFuel(fuel: number | null, fuelMax = 60): void {
+    if (fuel === null) {
+      if (this.sailFuelEl) this.sailFuelEl.style.display = 'none';
+      return;
+    }
+    if (!this.sailFuelEl) {
+      // ---- 一次性建表盘（刻度 / 红区 / 指针 / LCD / 低油灯 / 铆钉）----
+      const wrap = document.createElement('div');
+      wrap.style.cssText = [
+        'position:fixed', 'left:16px', 'bottom:16px',
+        'z-index:60', 'pointer-events:none',
+        'filter:drop-shadow(0 4px 10px rgba(0,0,0,0.55))',
+      ].join(';');
+      // 表盘坐标：中心 (64,64)；0 = -120°（左下 E），60 = +120°（右下 F）
+      const pt = (deg: number, r: number): [number, number] => {
+        const rad = (deg * Math.PI) / 180;
+        return [64 + r * Math.sin(rad), 64 - r * Math.cos(rad)];
+      };
+      let marks = '';
+      for (let v = 0; v <= 60; v += 5) {
+        const deg = -120 + 4 * v;
+        const major = v % 15 === 0;
+        const [x0, y0] = pt(deg, major ? 43 : 48.5);
+        const [x1, y1] = pt(deg, 54);
+        marks += `<line x1="${x0.toFixed(2)}" y1="${y0.toFixed(2)}" x2="${x1.toFixed(2)}" y2="${y1.toFixed(2)}"`
+          + ` stroke="${major ? '#cfe6ff' : '#5f7f9e'}" stroke-width="${major ? 1.7 : 0.9}" stroke-linecap="round"/>`;
+        if (major) {
+          const [tx, ty] = pt(deg, 35.5);
+          const txt = v === 0 ? 'E' : v === 60 ? 'F' : String(v);
+          const fill = v === 0 || v === 60 ? '#ffc24a' : '#9fc0dd';
+          marks += `<text x="${tx.toFixed(2)}" y="${(ty + 2.6).toFixed(2)}" text-anchor="middle"`
+            + ` font-size="${v === 0 || v === 60 ? 8.5 : 7.5}" font-family="sans-serif" fill="${fill}">${txt}</text>`;
+        }
+      }
+      // 低油红弧：0~15s 对应的 60° 扇段
+      const [ax, ay] = pt(-120, 56.5);
+      const [bx, by] = pt(-60, 56.5);
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 128 138');
+      svg.setAttribute('width', '174');
+      svg.setAttribute('height', '187.5');
+      svg.innerHTML =
+        `<defs><linearGradient id="fuelBezel" x1="0" y1="0" x2="1" y2="1">`
+        + `<stop offset="0" stop-color="#42658a"/><stop offset="1" stop-color="#142434"/></linearGradient></defs>`
+        + `<circle cx="64" cy="64" r="60" fill="url(#fuelBezel)" stroke="#0a1118" stroke-width="2.5"/>`
+        + `<circle cx="64" cy="64" r="55.5" fill="#0b1826" stroke="#35506b" stroke-width="1.2"/>`
+        + marks
+        + `<path d="M ${ax.toFixed(2)} ${ay.toFixed(2)} A 56.5 56.5 0 0 1 ${bx.toFixed(2)} ${by.toFixed(2)}"`
+        + ` fill="none" stroke="#ff5252" stroke-width="4.5" stroke-linecap="round" opacity="0.9"/>`
+        + `<text x="64" y="40" text-anchor="middle" font-size="6" letter-spacing="2.4" font-family="sans-serif" fill="#6f93b4">FUEL</text>`
+        + `<line id="fuelNeedle" x1="64" y1="72" x2="64" y2="20.5" stroke="#eaf6ff" stroke-width="2.4"`
+        + ` stroke-linecap="round" transform="rotate(-120 64 64)"/>`
+        + `<line x1="64" y1="64" x2="64" y2="75" stroke="#8fa9c2" stroke-width="3.2" stroke-linecap="round"/>`
+        + `<circle cx="64" cy="64" r="4.2" fill="#dce9f6" stroke="#243b52" stroke-width="0.8"/>`
+        + `<circle cx="64" cy="64" r="1.5" fill="#1a2a3a"/>`
+        + `<ellipse cx="50" cy="41" rx="25" ry="13" fill="#ffffff" opacity="0.05"/>`
+        + `<rect x="44" y="93" width="40" height="15" rx="3" fill="#06121a" stroke="#2b4a68"/>`
+        + `<text id="fuelVal" x="64" y="104.3" text-anchor="middle" font-size="9" font-family="monospace" fill="#7fe0a0">60s</text>`
+        + `<g id="fuelLamp" opacity="0.15">`
+        + `<rect x="38" y="114" width="52" height="12" rx="6" fill="#401012" stroke="#a33"/>`
+        + `<text x="64" y="122.6" text-anchor="middle" font-size="6.4" letter-spacing="1" font-family="sans-serif" fill="#ff9a9a">LOW FUEL</text>`
+        + `</g>`
+        + `<g fill="#3f5d7c">`
+        + `<circle cx="23.7" cy="23.7" r="1.7"/><circle cx="104.3" cy="23.7" r="1.7"/>`
+        + `<circle cx="23.7" cy="104.3" r="1.7"/><circle cx="104.3" cy="104.3" r="1.7"/>`
+        + `</g>`;
+      wrap.appendChild(svg);
+      document.body.appendChild(wrap);
+      this.sailFuelEl = wrap;
+      this.sailFuelNeedle = svg.querySelector('#fuelNeedle') as SVGLineElement | null;
+      this.sailFuelVal = svg.querySelector('#fuelVal') as SVGTextElement | null;
+      this.sailFuelLamp = svg.querySelector('#fuelLamp') as SVGGElement | null;
+    }
+    const max = fuelMax > 0 ? fuelMax : 60;
+    const ratio = Math.max(0, Math.min(1, fuel / max));
+    const low = ratio <= 0.25;
+    this.sailFuelEl.style.display = 'block';
+    // 指针：-120°（E）→ +120°（F）
+    this.sailFuelNeedle?.setAttribute('transform', `rotate(${(-120 + 240 * ratio).toFixed(1)} 64 64)`);
+    this.sailFuelNeedle?.setAttribute('stroke', low ? '#ff6b6b' : '#eaf6ff');
+    if (this.sailFuelVal) {
+      this.sailFuelVal.textContent = `${Math.ceil(fuel)}s`;
+      this.sailFuelVal.setAttribute('fill', low ? '#ff8a8a' : '#7fe0a0');
+    }
+    if (this.sailFuelLamp) {
+      // 低油灯：低油时按 ~1.3Hz 闪（10Hz 刷新节拍下采样足够）
+      this.sailFuelLamp.style.opacity = low
+        ? (Math.sin(performance.now() / 130) > 0 ? '1' : '0.2')
+        : '0.15';
+    }
   }
 
   /** ★ 顶部状态条刷新（左：今日击杀/今日上限；右：舰船生命红字纯数字）
@@ -1294,6 +1395,11 @@ export class WorldUIManager extends BaseInteractionUI {
     // ★ 舰船相关 DOM（停靠按钮/状态条/复活倒计时）跨局防残留
     this.dockBtn?.remove();
     this.dockBtn = null;
+    this.sailFuelEl?.remove();
+    this.sailFuelEl = null;
+    this.sailFuelNeedle = null;
+    this.sailFuelVal = null;
+    this.sailFuelLamp = null;
     // ★ 顶部状态条（敌人数量 / 舰船生命）跨局防残留
     this.enemyKillHud.dispose();
     this.dayClock.dispose();

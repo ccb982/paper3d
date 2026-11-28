@@ -659,6 +659,22 @@ export class FluidSolver {
     this.injectionQueue.push(config);
   }
 
+  /**
+   * ★ 纯速度脉冲注入（不改颜色/浓度；2026-11-28 为飞行云层风场新增）。
+   *   velocity 单位 px/s，语义同 injectVelocity：**直接叠加**到速度场。
+   *   与 queueInjection 的区别：只搅动速度、不写颜色 ⇒ 不会把云"擦"淡。
+   *   调用方负责控制每拍的量与范围（本方法不做 dt 缩放）。
+   */
+  applyVelocityImpulse(
+    position: { x: number; y: number },
+    radius: number,
+    velocity: { x: number; y: number },
+  ): void {
+    this.injector.injectVelocity(this.velocityGrid, velocity, {
+      position, radius, obstacle: this.obstacleTex || undefined,
+    });
+  }
+
   private processInjectionQueue(): void {
     if (this.injectionQueue.length === 0) return;
     const isScalar = this.config.advectionMode === 'scalar';
