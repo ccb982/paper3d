@@ -266,7 +266,7 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
     const full = solveContactIdQp({
       massMatrix: M,
       gravity: G,
-      qddTarget: numEnv('SQC_SUPPORT_ONLY_QP', 0) !== 0 ? new Array<number>(nq).fill(0) : qdd.map((v, k) => (numEnv('SQC_FULL_QP_ZERO_BASE', 0) !== 0 && k < 6 ? 0 : v)),
+      qddTarget: (numEnv('SQC_SUPPORT_ONLY_QP', 0) !== 0 && numEnv('SQC_SUPPORT_ONLY_PLAN_QDD', 0) === 0) ? new Array<number>(nq).fill(0) : qdd.map((v, k) => (numEnv('SQC_FULL_QP_ZERO_BASE', 0) !== 0 && k < 6 ? 0 : v)),
       contacts: i.contacts.map((c, ci) => ({
         jacobian: jcs[ci]!,
         halfX: c.halfX ?? 0.12,

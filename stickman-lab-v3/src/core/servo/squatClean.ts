@@ -755,8 +755,9 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         const d = w.body.dofs[k]!;
         if (!/^(hip|knee|foot)_/.test(d.name)) continue;
         const qi = fs.dofNames.indexOf(`${d.name}/${d.axis}`);
-        const qr = qi >= 0 && fs.qdd ? qddQRef(d.angle, d.vel, fs.qdd[qi] ?? 0, w.dt, Math.abs(num('SQC_SUPPORT_ONLY_QREF_SCALE', 1))) : d.angle;
-        propose({ dof: k, kind: 'angle', pri: PRI.direct, rad: qr, kp: Math.abs(num('SQC_SUPPORT_ONLY_QREF_KP', 100)), kd: Math.abs(num('SQC_SUPPORT_ONLY_QREF_KD', 10)), src: 'supportOnly.qrefQp' });
+        const hold = num('SQC_SUPPORT_ONLY_HOLD', 0) !== 0;
+        const qr = hold ? d.angle : (qi >= 0 && fs.qdd ? qddQRef(d.angle, d.vel, fs.qdd[qi] ?? 0, w.dt, Math.abs(num('SQC_SUPPORT_ONLY_QREF_SCALE', 1))) : d.angle);
+        propose({ dof: k, kind: 'angle', pri: PRI.direct, rad: qr, kp: Math.abs(num('SQC_SUPPORT_ONLY_QREF_KP', 100)), kd: Math.abs(num('SQC_SUPPORT_ONLY_QREF_KD', 10)), src: hold ? 'supportOnly.qrefHold' : 'supportOnly.qrefQp' });
         const i = qi;
         if (i >= 0 && Math.abs(fs.tau[i] ?? 0) > 1e-9) propose({ dof: k, kind: 'ext', pri: PRI.direct, channel: 'support', tau: fs.tau[i]!, src: 'supportOnly.tau' });
       }
