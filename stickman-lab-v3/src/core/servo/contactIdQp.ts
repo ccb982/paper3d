@@ -112,6 +112,15 @@ export function solveContactIdQp(i: ContactIdQpInput): ContactIdQpOutput {
     row2[nq + j] = -1;
     rows.push(row2); b.push(-Math.abs(i.torqueMax[j] ?? 0));
   }
+  for (let j = 0; j < ndof; j++) {
+    const mx = Math.abs(i.torqueMax[j] ?? 0);
+    const row = new Array<number>(nv).fill(0);
+    row[nq + j] = 1;
+    rows.push(row); b.push(-mx);
+    const row2 = new Array<number>(nv).fill(0);
+    row2[nq + j] = -1;
+    rows.push(row2); b.push(-mx);
+  }
   const Amat: number[][] = Array.from({ length: nv + 1 }, () => new Array<number>(rows.length + 1).fill(0));
   for (let k = 0; k < rows.length; k++) for (let a = 0; a < nv; a++) Amat[a + 1]![k + 1] = rows[k]![a]!;
   const qp = solveQP(D, d, Amat, [0, ...b], meq);
