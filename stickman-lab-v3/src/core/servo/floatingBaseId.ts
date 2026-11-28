@@ -260,7 +260,9 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
     }
     _dynPrev.set(w, { t: w.clock, M, jcs });
   }
-  if (numEnv('SQC_CONTACT_FULL_SHADOW', 0) !== 0 && jcs.length > 0) {
+  const fullShadowOn = numEnv('SQC_CONTACT_FULL_SHADOW', 0) !== 0;
+  (globalThis as { __SQC_FULL_DEBUG?: unknown }).__SQC_FULL_DEBUG = { on: fullShadowOn ? 1 : 0, contacts: jcs.length, t: w.clock };
+  if (fullShadowOn && jcs.length > 0) {
     const full = solveContactIdQp({
       massMatrix: M,
       gravity: G,
@@ -279,7 +281,7 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
     });
     const fbase = new Array<number>(6).fill(0);
     for (let a = 0; a < 6; a++) {
-      let v = (G[a] ?? 0) + (coriolis?.[a] ?? 0);
+      let v = -((G[a] ?? 0) + (coriolis?.[a] ?? 0));
       for (let c = 0; c < nq; c++) v += M[a]?.[c]! * (full.qdd[c] ?? 0);
       for (let ci = 0; ci < jcs.length; ci++) for (let r = 0; r < 6; r++) v -= (jcs[ci]![r]?.[a] ?? 0) * (full.wrenches[ci]?.[r] ?? 0);
       fbase[a] = v;
@@ -287,6 +289,7 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
     let fcwc = true;
     for (const W of full.wrenches) { const fy = W[1] ?? 0; if (fy < -1e-6 || Math.abs(W[0] ?? 0) > 0.7 * fy + 1e-6 || Math.abs(W[2] ?? 0) > 0.7 * fy + 1e-6) fcwc = false; }
     (globalThis as { __SQC_FULL_SHADOW?: unknown }).__SQC_FULL_SHADOW = { ...full, baseResidual: fbase, cwc: fcwc };
+    (globalThis as { __SQC_FULL_DEBUG?: unknown }).__SQC_FULL_DEBUG = { on: 1, contacts: jcs.length, t: w.clock, feasible: full.feasible ? 1 : 0, tau: full.tau.length };
   }
   if (i.baseCorrect && jcs.length > 0) {
     const nc = jcs.length;
