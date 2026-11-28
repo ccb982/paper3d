@@ -934,7 +934,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         return Math.max(footX - half, Math.min(footX + half, x));
       };
       const out = solveSupport6d({
-        mass: w.sk.massTotal, gravity: 9.81 * Math.abs(num('SQC_V2_FZ_SCALE', 1)), aY: 0, aZ: 0,
+        mass: w.sk.massTotal, gravity: 9.81 * Math.abs(num('SQC_V2_FZ_SCALE', 1.08)), aY: 0, aZ: 0,
         feet: [
           { active: contactStateL.supportActive, x: fcL.footX, z: fcL.footZ, halfX: fcL.copHalfX, halfZ: fcL.copHalfZ, fyRef: fzBudget.fzLTarget, fxRef: 0, copXRef: cop(fcL.footX, fcL.copHalfX), copZRef: fcL.footZ, fzMin: 5, fzMax: w.sk.massTotal * 9.81, mu: 0.7 },
           { active: contactStateR.supportActive, x: fcR.footX, z: fcR.footZ, halfX: fcR.copHalfX, halfZ: fcR.copHalfZ, fyRef: fzBudget.fzRTarget, fxRef: 0, copXRef: cop(fcR.footX, fcR.copHalfX), copZRef: fcR.footZ, fzMin: 5, fzMax: w.sk.massTotal * 9.81, mu: 0.7 },
