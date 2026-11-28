@@ -23,7 +23,7 @@ export function proposeFootPosture(w: World, a: FootAnkleTargets, src: string): 
         kd += Math.max(0, n('SQC_ANKLE_PAS_B', 6));
       }
       const hold = contactPostureHold(side);
-      const use6d = String(env.SQC_6D_FOOT_QREF ?? '0') === '1';
+      const use6d = String(env.SQC_6D_FOOT_QREF ?? '1') === '1';
       const q6 = (globalThis as { __SQC_6D_QREF?: Record<string, { qRef?: Record<string, number> }> }).__SQC_6D_QREF?.[side]?.qRef;
       const rad6 = q6?.[`foot_${side}/${ax}`];
       const rad = hold ? (w.body.dofs[i]?.angle ?? a.qRef[i]!) : (use6d && rad6 !== undefined ? rad6 : a.qRef[i]!);

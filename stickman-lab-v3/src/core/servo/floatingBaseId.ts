@@ -234,7 +234,7 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
   }
   let contactBias: number[][] | undefined;
   let coriolis: number[] | undefined;
-  if (numEnv('SQC_CONTACT_FULL_SHADOW', 0) !== 0 && jcs.length > 0) {
+  if (numEnv('SQC_CONTACT_FULL_SHADOW', 1) !== 0 && jcs.length > 0) {
     const root = w.body.root();
     const lv = root.linvel();
     const av = root.angvel();
@@ -260,7 +260,7 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
     }
     _dynPrev.set(w, { t: w.clock, M, jcs });
   }
-  const fullShadowOn = numEnv('SQC_CONTACT_FULL_SHADOW', 0) !== 0;
+  const fullShadowOn = numEnv('SQC_CONTACT_FULL_SHADOW', 1) !== 0;
   (globalThis as { __SQC_FULL_DEBUG?: unknown }).__SQC_FULL_DEBUG = { on: fullShadowOn ? 1 : 0, contacts: jcs.length, t: w.clock };
   if (fullShadowOn && jcs.length > 0) {
     const full = solveContactIdQp({
