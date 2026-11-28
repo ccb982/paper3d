@@ -288,7 +288,7 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
     }
     let fcwc = true;
     for (const W of full.wrenches) { const fy = W[1] ?? 0; if (fy < -1e-6 || Math.abs(W[0] ?? 0) > 0.7 * fy + 1e-6 || Math.abs(W[2] ?? 0) > 0.7 * fy + 1e-6) fcwc = false; }
-    (globalThis as { __SQC_FULL_SHADOW?: unknown }).__SQC_FULL_SHADOW = { ...full, baseResidual: fbase, cwc: fcwc };
+    (globalThis as { __SQC_FULL_SHADOW?: unknown }).__SQC_FULL_SHADOW = { ...full, baseResidual: fbase, cwc: fcwc, dofNames: dofs.map((d) => `${d.name}/${d.axis}`) };
     (globalThis as { __SQC_FULL_DEBUG?: unknown }).__SQC_FULL_DEBUG = { on: 1, contacts: jcs.length, t: w.clock, feasible: full.feasible ? 1 : 0, tau: full.tau.length };
   }
   if (i.baseCorrect && jcs.length > 0) {
