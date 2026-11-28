@@ -748,6 +748,29 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     (globalThis as { __SQC_SUPPORT_6D_SHADOW?: unknown }).__SQC_SUPPORT_6D_SHADOW = six;
   }
   const sixShadow = (globalThis as { __SQC_SUPPORT_6D_SHADOW?: ReturnType<typeof solveSupport6d> }).__SQC_SUPPORT_6D_SHADOW;
+  if (num('SQC_PURE_QP', 0) !== 0 && sixShadow?.feasible) {
+    const fsq = (globalThis as { __SQC_FULL_SHADOW?: { qdd?: number[]; dofNames?: string[] } }).__SQC_FULL_SHADOW;
+    for (const side of ['l', 'r'] as const) {
+      const sf = side === 'l' ? sixShadow.feet[0] : sixShadow.feet[1];
+      if (!sf.active) continue;
+      const foot = sampleFootContact(w, side);
+      const tz = (sf.copX - foot.footX) * sf.fy;
+      const stau = support6dTau({ w, side, x: foot.footX, y: foot.footY, z: foot.footZ, wrench: [sf.fx, sf.fy, 0, 0, 0, tz] });
+      for (let k = 0; k < stau.dofs.length; k++) {
+        const tau = stau.tau[k] ?? 0;
+        if (Math.abs(tau) > 1e-9) propose({ dof: stau.dofs[k]!, kind: 'ext', pri: PRI.direct, channel: 'support', tau, src: 'pureQp.tau' });
+      }
+      if (fsq?.qdd && fsq.dofNames) {
+        for (const n of [`hip_${side}/2`, `knee_${side}/2`]) {
+          const i = fsq.dofNames.indexOf(n);
+          const di = w.body.dofByName(n.split('/')[0]!, 2);
+          if (i >= 0 && di >= 0) propose({ dof: di, kind: 'angle', pri: PRI.direct, rad: qddQRef(w.body.dofs[di]!.angle, w.body.dofs[di]!.vel, fsq.qdd[i] ?? 0, w.dt, 1), kp: 200, kd: 20, src: 'pureQp.qref' });
+        }
+      }
+    }
+    (globalThis as { __SQC_PURE_QP_STATE?: unknown }).__SQC_PURE_QP_STATE = { active: 1, t: w.clock };
+    return;
+  }
   const evalGrip = (side: 'l' | 'r', fc: ReturnType<typeof sampleFootContact>) => {
     const bi = w.body.indexByKey.get(`foot_${side}`);
     const target = ctl.footAnkle.world.pose.get(side);
