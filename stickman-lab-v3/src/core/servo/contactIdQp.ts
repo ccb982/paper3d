@@ -82,6 +82,13 @@ export function solveContactIdQp(i: ContactIdQpInput): ContactIdQpOutput {
     for (let ci = 0; ci < nc; ci++) for (let r = 0; r < 6; r++) row[nq + ndof + ci * 6 + r] = -(i.contacts[ci]!.jacobian[r]?.[a] ?? 0);
     add(row, (i.gravity[a] ?? 0));
   }
+  for (let ci = 0; ci < nc; ci++) {
+    for (let r = 0; r < 6; r++) {
+      const row = new Array<number>(nv).fill(0);
+      for (let a = 0; a < nq; a++) row[a] = i.contacts[ci]!.jacobian[r]?.[a] ?? 0;
+      add(row, 0);
+    }
+  }
   const meq = rows.length;
   for (let ci = 0; ci < nc; ci++) {
     const base = nq + ndof + ci * 6;
