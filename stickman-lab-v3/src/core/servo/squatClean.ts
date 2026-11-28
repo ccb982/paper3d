@@ -1288,6 +1288,13 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         idUse = { ...idUse, hip: find(`hip_${s}`), knee: find(`knee_${s}`) };
       }
     }
+    if (num('SQC_SUPPORT_ONLY_APPLY', 0) !== 0) {
+      const fs = (globalThis as { __SQC_FULL_SHADOW?: { feasible?: boolean; tau?: number[]; dofNames?: string[] } }).__SQC_FULL_SHADOW;
+      if (fs?.feasible && fs.tau && fs.dofNames) {
+        const pick = (n: string): number => { const i = fs.dofNames!.indexOf(n); return i >= 0 ? (fs.tau![i] ?? 0) : 0; };
+        idUse = { ...idUse, hip: pick(`hip_${s}/2`), knee: pick(`knee_${s}/2`), ankle: pick(`foot_${s}/2`) };
+      }
+    }
     const fcDesired = { ...fcS, copX: fcS.footX, copZ: fcS.footZ };
 
     let jm = _supportJerk.get(st);
