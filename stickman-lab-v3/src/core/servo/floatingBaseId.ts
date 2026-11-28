@@ -266,7 +266,7 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
     const full = solveContactIdQp({
       massMatrix: M,
       gravity: G,
-      qddTarget: qdd,
+      qddTarget: qdd.map((v, k) => (numEnv('SQC_FULL_QP_ZERO_BASE', 0) !== 0 && k < 6 ? 0 : v)),
       contacts: i.contacts.map((c, ci) => ({
         jacobian: jcs[ci]!,
         halfX: c.halfX ?? 0.12,
@@ -276,8 +276,8 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
         wrenchRef: Ws[ci],
       })),
       torqueMax: dofs.map((d) => Math.abs(d.tauMax)),
-      qddWeight: 100,
-      tauWeight: Math.abs(numEnv('SQC_FULL_QP_TAU_W', 100)),
+      qddWeight: Math.abs(numEnv('SQC_FULL_QP_QDD_W', 100)),
+      tauWeight: Math.abs(numEnv('SQC_FULL_QP_TAU_W', 10)),
       contactBias, coriolis,
     });
     const fbase = new Array<number>(6).fill(0);
@@ -289,7 +289,7 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
     }
     let fcwc = true;
     for (const W of full.wrenches) { const fy = W[1] ?? 0; if (fy < -1e-6 || Math.abs(W[0] ?? 0) > 0.7 * fy + 1e-6 || Math.abs(W[2] ?? 0) > 0.7 * fy + 1e-6) fcwc = false; }
-    (globalThis as { __SQC_FULL_SHADOW?: unknown }).__SQC_FULL_SHADOW = { ...full, baseResidual: fbase, cwc: fcwc, dofNames: dofs.map((d) => `${d.name}/${d.axis}`), qddTarget: qdd, wrenchRef: Ws.map((w) => [...w]), tauWeight: Math.abs(numEnv('SQC_FULL_QP_TAU_W', 100)), contactBias, coriolis };
+    (globalThis as { __SQC_FULL_SHADOW?: unknown }).__SQC_FULL_SHADOW = { ...full, baseResidual: fbase, cwc: fcwc, dofNames: dofs.map((d) => `${d.name}/${d.axis}`), qddTarget: qdd, wrenchRef: Ws.map((w) => [...w]), tauWeight: Math.abs(numEnv('SQC_FULL_QP_TAU_W', 10)), contactBias, coriolis };
     (globalThis as { __SQC_FULL_DEBUG?: unknown }).__SQC_FULL_DEBUG = { on: 1, contacts: jcs.length, t: w.clock, feasible: full.feasible ? 1 : 0, tau: full.tau.length };
   }
   if (i.baseCorrect && jcs.length > 0) {
