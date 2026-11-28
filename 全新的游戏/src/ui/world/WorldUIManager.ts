@@ -138,6 +138,10 @@ export class WorldUIManager extends BaseInteractionUI {
   private sailFuelNeedle: SVGLineElement | null = null;
   private sailFuelVal: SVGTextElement | null = null;
   private sailFuelLamp: SVGGElement | null = null;
+  /** ★ 航行期高度表（飞机仪表盘式；现实合理高度 0~10000m；仅 sail 阶段显示，用户定 2026-11-28） */
+  private sailAltEl: HTMLDivElement | null = null;
+  private sailAltNeedle: SVGLineElement | null = null;
+  private sailAltVal: SVGTextElement | null = null;
   /** ★ 顶部状态条：左 = 敌人数量（击杀/当天总数），右 = 舰船生命（红字纯数字）
    *  素材《敌人数量和舰船生命》（644×68）等比缩到 46px 高、水平居中于屏幕最顶部。
    *  旧版"舰船 HP/油量"单行文本已废弃；油量改在舰内面板（ShipPanels）查看。 */
@@ -454,6 +458,17 @@ export class WorldUIManager extends BaseInteractionUI {
         + `<circle cx="23.7" cy="104.3" r="1.7"/><circle cx="104.3" cy="104.3" r="1.7"/>`
         + `</g>`;
       wrap.appendChild(svg);
+      // ★ 仪表标注（用户定 2026-11-28）：表盘上方的中文铭牌
+      const plate = document.createElement('div');
+      plate.textContent = '燃油';
+      plate.style.cssText = [
+        'position:absolute', 'top:-18px', 'left:50%', 'transform:translateX(-50%)',
+        'padding:1px 9px', 'border:1px solid rgba(90,130,170,0.55)', 'border-radius:3px',
+        'background:rgba(8,20,32,0.78)', 'color:#bcd8f2', 'font-size:10.5px',
+        'letter-spacing:3px', 'font-family:sans-serif', 'white-space:nowrap',
+        'text-shadow:0 1px 3px rgba(0,0,0,0.9)',
+      ].join(';');
+      wrap.appendChild(plate);
       document.body.appendChild(wrap);
       this.sailFuelEl = wrap;
       this.sailFuelNeedle = svg.querySelector('#fuelNeedle') as SVGLineElement | null;
@@ -478,6 +493,98 @@ export class WorldUIManager extends BaseInteractionUI {
         : '0.15';
     }
   }
+
+  /** ★ 航行期高度表（飞机仪表盘同款，用户定 2026-11-28）：agl=null → 隐藏。
+   *  口径：**现实合理高度**（调用方已按比例换算，1 游戏米 ≈ 25 仪表米），表盘 0~10000m；
+   *  刻度每 500m、每 2000m 标数字（单位 km）；>8000m 指针转黄；LCD 显示整数米。 */
+  setSailAlt(agl: number | null): void {
+    const ALT_MAX = 10000;
+    if (agl === null) {
+      if (this.sailAltEl) this.sailAltEl.style.display = 'none';
+      return;
+    }
+    if (!this.sailAltEl) {
+      // ---- 一次性建表盘（刻度 / 高空黄区 / 指针 / LCD / 气压基准 / 铆钉）----
+      const wrap = document.createElement('div');
+      wrap.style.cssText = [
+        'position:fixed', 'left:200px', 'bottom:16px',
+        'z-index:60', 'pointer-events:none',
+        'filter:drop-shadow(0 4px 10px rgba(0,0,0,0.55))',
+      ].join(';');
+      const pt = (deg: number, r: number): [number, number] => {
+        const rad = (deg * Math.PI) / 180;
+        return [64 + r * Math.sin(rad), 64 - r * Math.cos(rad)];
+      };
+      let marks = '';
+      for (let v = 0; v <= ALT_MAX; v += 500) {
+        const deg = -120 + (240 * v) / ALT_MAX;
+        const major = v % 2000 === 0;
+        const [x0, y0] = pt(deg, major ? 43 : 48.5);
+        const [x1, y1] = pt(deg, 54);
+        marks += `<line x1="${x0.toFixed(2)}" y1="${y0.toFixed(2)}" x2="${x1.toFixed(2)}" y2="${y1.toFixed(2)}"`
+          + ` stroke="${major ? '#cfe6ff' : '#5f7f9e'}" stroke-width="${major ? 1.7 : 0.9}" stroke-linecap="round"/>`;
+        if (major) {
+          const [tx, ty] = pt(deg, 34);
+          marks += `<text x="${tx.toFixed(2)}" y="${(ty + 2.4).toFixed(2)}" text-anchor="middle"`
+            + ` font-size="7" font-family="sans-serif" fill="#9fc0dd">${v / 1000}</text>`;
+        }
+      }
+      // 高空黄弧：8000~10000m（接近仪表上限）
+      const [ax, ay] = pt(-120 + (240 * 8000) / ALT_MAX, 56.5);
+      const [bx, by] = pt(120, 56.5);
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 128 138');
+      svg.setAttribute('width', '174');
+      svg.setAttribute('height', '187.5');
+      svg.innerHTML =
+        `<defs><linearGradient id="altBezel" x1="0" y1="0" x2="1" y2="1">`
+        + `<stop offset="0" stop-color="#42658a"/><stop offset="1" stop-color="#142434"/></linearGradient></defs>`
+        + `<circle cx="64" cy="64" r="60" fill="url(#altBezel)" stroke="#0a1118" stroke-width="2.5"/>`
+        + `<circle cx="64" cy="64" r="55.5" fill="#0b1826" stroke="#35506b" stroke-width="1.2"/>`
+        + marks
+        + `<path d="M ${ax.toFixed(2)} ${ay.toFixed(2)} A 56.5 56.5 0 0 1 ${bx.toFixed(2)} ${by.toFixed(2)}"`
+        + ` fill="none" stroke="#ffc24a" stroke-width="4.5" stroke-linecap="round" opacity="0.85"/>`
+        + `<text x="64" y="40" text-anchor="middle" font-size="6" letter-spacing="2.4" font-family="sans-serif" fill="#6f93b4">ALT</text>`
+        + `<text x="64" y="31.5" text-anchor="middle" font-size="4.6" letter-spacing="0.6" font-family="sans-serif" fill="#4f6f8d">×1000 m</text>`
+        + `<line id="altNeedle" x1="64" y1="72" x2="64" y2="20.5" stroke="#eaf6ff" stroke-width="2.4"`
+        + ` stroke-linecap="round" transform="rotate(-120 64 64)"/>`
+        + `<line x1="64" y1="64" x2="64" y2="75" stroke="#8fa9c2" stroke-width="3.2" stroke-linecap="round"/>`
+        + `<circle cx="64" cy="64" r="4.2" fill="#dce9f6" stroke="#243b52" stroke-width="0.8"/>`
+        + `<circle cx="64" cy="64" r="1.5" fill="#1a2a3a"/>`
+        + `<ellipse cx="50" cy="41" rx="25" ry="13" fill="#ffffff" opacity="0.05"/>`
+        + `<rect x="40" y="93" width="48" height="15" rx="3" fill="#06121a" stroke="#2b4a68"/>`
+        + `<text id="altVal" x="64" y="104.3" text-anchor="middle" font-size="8.4" font-family="monospace" fill="#7fe0a0">0m</text>`
+        + `<text x="64" y="122.6" text-anchor="middle" font-size="6.2" letter-spacing="0.4"`
+        + ` font-family="sans-serif" fill="#6f93b4">BARO 1013</text>`
+        + `<g fill="#3f5d7c">`
+        + `<circle cx="23.7" cy="23.7" r="1.7"/><circle cx="104.3" cy="23.7" r="1.7"/>`
+        + `<circle cx="23.7" cy="104.3" r="1.7"/><circle cx="104.3" cy="104.3" r="1.7"/>`
+        + `</g>`;
+      wrap.appendChild(svg);
+      // ★ 仪表标注（用户定 2026-11-28）：表盘上方的中文铭牌
+      const plate = document.createElement('div');
+      plate.textContent = '高度';
+      plate.style.cssText = [
+        'position:absolute', 'top:-18px', 'left:50%', 'transform:translateX(-50%)',
+        'padding:1px 9px', 'border:1px solid rgba(90,130,170,0.55)', 'border-radius:3px',
+        'background:rgba(8,20,32,0.78)', 'color:#bcd8f2', 'font-size:10.5px',
+        'letter-spacing:3px', 'font-family:sans-serif', 'white-space:nowrap',
+        'text-shadow:0 1px 3px rgba(0,0,0,0.9)',
+      ].join(';');
+      wrap.appendChild(plate);
+      document.body.appendChild(wrap);
+      this.sailAltEl = wrap;
+      this.sailAltNeedle = svg.querySelector('#altNeedle') as SVGLineElement | null;
+      this.sailAltVal = svg.querySelector('#altVal') as SVGTextElement | null;
+    }
+    const clamped = Math.max(0, Math.min(ALT_MAX, agl));
+    this.sailAltEl.style.display = 'block';
+    // 指针：-120°（0m）→ +120°（10000m）
+    this.sailAltNeedle?.setAttribute('transform', `rotate(${(-120 + (240 * clamped) / ALT_MAX).toFixed(1)} 64 64)`);
+    this.sailAltNeedle?.setAttribute('stroke', agl > 8000 ? '#ffd24a' : '#eaf6ff');
+    if (this.sailAltVal) this.sailAltVal.textContent = `${Math.round(agl)}m`;
+  }
+
 
   /** ★ 顶部状态条刷新（左：今日击杀/今日上限；右：舰船生命红字纯数字）
    *  —— 用户定调 2026-09-16：素材图放在屏幕最顶部；舰船生命**不要血条**、只显示数字，
@@ -1400,6 +1507,11 @@ export class WorldUIManager extends BaseInteractionUI {
     this.sailFuelNeedle = null;
     this.sailFuelVal = null;
     this.sailFuelLamp = null;
+    // ★ 航行高度表
+    this.sailAltEl?.remove();
+    this.sailAltEl = null;
+    this.sailAltNeedle = null;
+    this.sailAltVal = null;
     // ★ 顶部状态条（敌人数量 / 舰船生命）跨局防残留
     this.enemyKillHud.dispose();
     this.dayClock.dispose();

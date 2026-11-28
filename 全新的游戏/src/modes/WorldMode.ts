@@ -1952,6 +1952,15 @@ export class WorldMode implements IGameMode {
       // ★ 航行油表（用户定 2026-11-28）：仅操船期显示；满油 60 = 60s 航程。
       //   每次出击（= 每天，onReturn 时 meta.day++）在 enter 重置为满。
       this.worldUIManager.setSailFuel(this.phase === 'sail' ? s.fuel : null, s.fuelMax);
+      // ★ 航行高度表（用户定 2026-11-28）：**按现实合理高度显示**（1 游戏米 ≈ 25 仪表米：
+      //   三层云 95/155/215m → 约 2375/3875/5375m，符合真实云底/云顶），不吃原始游戏数值。
+      if (this.phase === 'sail') {
+        const sp = this.ship.position;
+        const ground = Math.max(0, this.raster.surfaceHeightAt(sp.x, sp.z));
+        this.worldUIManager.setSailAlt((sp.y - ground) * 25);
+      } else {
+        this.worldUIManager.setSailAlt(null);
+      }
       // ★ 账本镜像到存档（引擎直管；每 0.1s 回写）
       const e = this.session.dayProgress.enemies;
       if (e) {
