@@ -550,3 +550,66 @@ DLR 2019：
 Tako 2024：
   部分接触需实际接触区域；当前未接
 ```
+
+## 20. CoP 与踝控制（2026-11-29）
+
+结论：
+
+```text
+CoP 是脚底压力合力的作用点
+不是完整压力分布
+```
+
+抓地是前馈/锚点：
+
+```text
+接触锚点
+非滑移
+CWC
+```
+
+CoP 是反馈：
+
+```text
+copErr = copTarget − copActual
+踝 tau = sign · (fzDes·(copTarget−ankleX) + fz·(kp·copErr − kd·copVel))
+```
+
+当前 V2：
+
+```text
+W 只负责竖向支撑
+踝 ankleSupportCommand 负责 CoP
+ankleSupportCommand.copDes = V2 copXUse
+```
+
+新增：
+
+```text
+src/core/servo/copControlV2.ts
+SQC_V2_COP_FB=0 默认关闭 W 层 CoP 反馈
+```
+
+回读：
+
+```text
+target cop≈0.003
+actual cop≈0.026
+ankle tau≈-4.8Nm
+1.26s 后 fz 掉到 2/71N
+```
+
+结论：
+
+```text
+踝 CoP 通道已接 V2
+但 CoP 误差/权限/支撑保持仍不够
+```
+
+下一步：
+
+```text
+踝 CoP 增益/权限
+CWC yaw
+CoP 饱和时降载，不推 shank
+```
