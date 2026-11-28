@@ -277,3 +277,171 @@ tau 有限且限幅
 同一 tick 只有一个 tau 来源
 同一 tick 只有一个 qRef 来源
 ```
+
+## 13. 支撑力定义（2026-11-29 明确）
+
+### 13.1 目标
+
+支撑力首先是重力支撑：
+
+```text
+抵消重力
+保持脚接触
+尽量少产生加速度
+```
+
+不是：
+
+```text
+用支撑力主动把身体推起来
+用 hip 上顶维持姿态
+用 QP 动态加速度代替姿态控制
+```
+
+### 13.2 默认准静态
+
+默认：
+
+```text
+a_des ≈ 0
+Fz_total ≈ m g
+W_des = 准静态重力分配
+```
+
+只有在：
+
+```text
+slip
+lost
+recover
+单脚接触
+外力扰动
+```
+
+才允许短时动态支撑，且加速度必须限幅。
+
+### 13.3 支撑力与姿态分离
+
+```text
+支撑链：只负责 Fz / CoP / W
+姿态：由 qRef / FootPosture / ID 负责
+```
+
+禁止：
+
+```text
+支撑力通过 hip 上顶产生姿态
+```
+
+### 13.4 不引入 CoM 姿态约束
+
+```text
+CoM 只用于生成 Fz 目标
+CoM 不作为 QP 姿态约束
+QP 不输出 qdd/tau
+```
+
+## 14. 旧版本回看
+
+### 14.1 近期基线
+
+2026-11-27 ~ 2026-11-28 的旧链基线：
+
+```text
+5d6cc7bd 2026-11-27 23:29 保存写手收敛不抬脚基线
+ad2964e2 2026-11-27 21:13 保存小扰动抓地基线
+e898e653 2026-11-27 20:25 FrameCommand唯一执行基线
+dce7268b 2026-11-28 16:19 保存简化默认基线
+```
+
+这些基线的不抬脚回读：
+
+```text
+maxFootY≈0.077~0.083
+minFzTotal≈300~580N
+full≈0.4~1.4s
+```
+
+### 14.2 2.5s 左右记录
+
+git 中 2.5s 左右稳定记录出现在更早的 squat2：
+
+```text
+d5afb5c1 2026-11-12 23:48 蹲姿动力学QP基线：静态ID + qdd（2.59s）
+060c3214 2026-11-13 20:27 squat2：Phase I 可行起点 + Fz 下限（2.57s）
+```
+
+注意：
+
+```text
+这不是 2026-11-27/28 的旧支撑链
+且 squat2 含 CoM/姿态任务
+不能直接作为当前 HYBRID_QP 模板
+```
+
+### 14.3 回看结论
+
+```text
+近期旧链：稳定不抬脚，但 full 约 0.4~1.4s
+2.5s：来自更早 squat2，含 CoM，不能照搬
+```
+
+因此新链只复用：
+
+```text
+旧链的 qRef/ID/PD 执行方式
+旧链的重力支撑目标
+```
+
+不复用：
+
+```text
+CoM 姿态约束
+QP qdd/tau
+按比例混合
+```
+
+## 15. 新链最终方程
+
+```text
+fzDes = m (g + a_des),  a_des ≈ 0
+W_l, W_r = QP(fzDes, CoP_des, contact, CWC)
+tau = ID(q, qd, qdd_plan, W)
+qRef = FootPosture / squat plan
+tau_final = PD(qRef, q) + tau_ff
+```
+
+约束：
+
+```text
+QP 不输出 qdd
+QP 不输出 tau
+ID 是唯一 tau 来源
+qRef 是唯一姿态来源
+```
+
+## 16. 单一链路
+
+```text
+SUPPORT_CHAIN_V2
+  fzBudget（重力优先）
+  → QP W/CoP
+  → ID tau
+  → qRef
+  → PD
+```
+
+同一时刻：
+
+```text
+只允许 SUPPORT_CHAIN_V2 或 LEGACY
+```
+
+禁止：
+
+```text
+按比例混合
+左右脚不同链
+部分关节 QP
+部分关节旧支撑
+```
