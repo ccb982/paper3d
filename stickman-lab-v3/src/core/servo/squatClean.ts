@@ -918,7 +918,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   _contactPhase.set(st, { l: contactStateL, r: contactStateR });
   (globalThis as { __SQC_CONTACT_STATE?: { l: ContactState; r: ContactState } }).__SQC_CONTACT_STATE = { l: contactStateL, r: contactStateR };
   const stage0Support = contactStateL.supportActive || contactStateR.supportActive;
-  const supportChainV2On = num('SQC_SUPPORT_CHAIN_V2', 0) !== 0;
+  const supportChainV2On = num('SQC_SUPPORT_CHAIN_V2', 1) !== 0;
   const supportChainV2 = supportChainV2On
     ? (() => {
       const omega = Math.sqrt(9.81 / Math.max(0.3, ctl.sensors.com[1]!));
