@@ -175,6 +175,7 @@ async function boot(): Promise<void> {
       moduleAudit: JSON.stringify((globalThis as { __SQC_MODULE_AUDIT?: unknown }).__SQC_MODULE_AUDIT ?? null),
       floatingDebug: JSON.stringify((globalThis as { __SQC_FLOATING_DEBUG?: unknown }).__SQC_FLOATING_DEBUG ?? null),
       fullShadow: JSON.stringify((globalThis as { __SQC_FULL_SHADOW?: unknown }).__SQC_FULL_SHADOW ?? null),
+      fullShadowDebug: JSON.stringify((globalThis as { __SQC_FULL_DEBUG?: unknown }).__SQC_FULL_DEBUG ?? null),
       floatingTau: JSON.stringify((globalThis as { __SQC_FLOATING_TAU?: Record<string, number> }).__SQC_FLOATING_TAU ?? {}),
       tsidMessage: (globalThis as { __SQC_FULL_TSID?: { message?: string } }).__SQC_FULL_TSID?.message ?? '',
       tsidBaseResidualMax: Math.max(0, ...((globalThis as { __SQC_FULL_TSID?: { baseResidual?: number[] } }).__SQC_FULL_TSID?.baseResidual ?? []).map(Math.abs)),
