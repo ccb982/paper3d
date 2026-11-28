@@ -1242,7 +1242,12 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       const sf = s === 'l' ? sixShadow.feet[0] : sixShadow.feet[1];
       const tz = (sf.copX - fcS.footX) * sf.fy;
       const stau = support6dTau({ w, side: s, x: fcS.footX, y: fcS.footY, z: fcS.footZ, wrench: [sf.fx, sf.fy, 0, 0, 0, tz] });
-      (globalThis as { __SQC_6D_TAU?: unknown }).__SQC_6D_TAU = { side: s, dofs: stau.dofs, tau: stau.tau };
+      const gt = globalThis as { __SQC_6D_TAU?: { l?: unknown; r?: unknown } };
+      gt.__SQC_6D_TAU = { ...(gt.__SQC_6D_TAU ?? {}), [s]: { side: s, dofs: stau.dofs, tau: stau.tau } };
+      if (num('SQC_6D_TAU_HIPKNEE', 0) !== 0) {
+        const find = (name: string): number => { const k = stau.dofs.findIndex((d) => w.body.dofs[d]?.name === name && w.body.dofs[d]?.axis === 2); return k >= 0 ? (stau.tau[k] ?? 0) : 0; };
+        idUse = { ...idUse, hip: find(`hip_${s}`), knee: find(`knee_${s}`) };
+      }
     }
     const fcDesired = { ...fcS, copX: fcS.footX, copZ: fcS.footZ };
 
