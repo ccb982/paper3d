@@ -3,6 +3,8 @@ import { solveSupportWrenchQp } from './supportWrenchQp';
 import { solveContactIdWrenchQp, solveContactIdQp } from './contactIdQp';
 import { qMul, qRotateVec, qInvRotateVec, type Quat } from '../quat';
 
+const _dynPrev = new WeakMap<World, { t: number; M: number[][]; jcs: number[][][] }>();
+
 export interface FloatingContact {
   body: number;
   x: number;
@@ -230,6 +232,34 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
     const audit = { baseResidual, fzTotal, cwc, copOk, wrench: wq.wrenches };
     if (wq.feasible) return { tau: wq.tau, baseResidual, M, feasible: true, wrench: wq.wrenches, G, jacobians: jcs, qdd, contacts: i.contacts, baseTarget, audit };
   }
+  let contactBias: number[][] | undefined;
+  let coriolis: number[] | undefined;
+  if (numEnv('SQC_CONTACT_FULL_SHADOW', 0) !== 0 && jcs.length > 0) {
+    const root = w.body.root();
+    const lv = root.linvel();
+    const av = root.angvel();
+    const qdot = new Array<number>(nq).fill(0);
+    qdot[0] = lv.x; qdot[1] = lv.y; qdot[2] = lv.z;
+    qdot[3] = av.x; qdot[4] = av.y; qdot[5] = av.z;
+    for (let j = 0; j < dofs.length; j++) qdot[6 + j] = dofs[j]!.vel;
+    const prev = _dynPrev.get(w);
+    contactBias = jcs.map(() => new Array<number>(6).fill(0));
+    coriolis = new Array<number>(nq).fill(0);
+    if (prev && w.clock > prev.t + 1e-6) {
+      const dt = w.clock - prev.t;
+      for (let ci = 0; ci < jcs.length; ci++) for (let r = 0; r < 6; r++) {
+        let v = 0;
+        for (let a = 0; a < nq; a++) v += ((jcs[ci]![r]?.[a] ?? 0) - (prev.jcs[ci]?.[r]?.[a] ?? 0)) / dt * qdot[a]!;
+        contactBias[ci]![r] = v;
+      }
+      for (let a = 0; a < nq; a++) {
+        let v = 0;
+        for (let c = 0; c < nq; c++) v += ((M[a]?.[c] ?? 0) - (prev.M[a]?.[c] ?? 0)) / dt * qdot[c]!;
+        coriolis[a] = v;
+      }
+    }
+    _dynPrev.set(w, { t: w.clock, M, jcs });
+  }
   if (numEnv('SQC_CONTACT_FULL_SHADOW', 0) !== 0 && jcs.length > 0) {
     const full = solveContactIdQp({
       massMatrix: M,
@@ -245,6 +275,7 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
       })),
       torqueMax: dofs.map((d) => Math.abs(d.tauMax)),
       qddWeight: 100,
+      contactBias, coriolis,
     });
     (globalThis as { __SQC_FULL_SHADOW?: unknown }).__SQC_FULL_SHADOW = full;
   }
