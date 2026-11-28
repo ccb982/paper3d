@@ -277,6 +277,7 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
       })),
       torqueMax: dofs.map((d) => Math.abs(d.tauMax)),
       qddWeight: 100,
+      tauWeight: Math.abs(numEnv('SQC_FULL_QP_TAU_W', 100)),
       contactBias, coriolis,
     });
     const fbase = new Array<number>(6).fill(0);
