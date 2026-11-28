@@ -1246,12 +1246,14 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       const fsq = (globalThis as { __SQC_FULL_SHADOW?: { qdd?: number[]; dofNames?: string[] } }).__SQC_FULL_SHADOW;
       if (fsq?.qdd && fsq.dofNames) {
         const qr: Record<string, number> = {};
-        for (const n of [`hip_${s}/2`, `knee_${s}/2`, `foot_${s}/2`]) {
+        for (const n of [`hip_${s}/2`, `knee_${s}/2`, `foot_${s}/0`, `foot_${s}/1`, `foot_${s}/2`]) {
+          const [dn, ax] = n.split('/');
           const i = fsq.dofNames.indexOf(n);
-          const di = w.body.dofByName(n.split('/')[0]!, 2);
+          const di = w.body.dofByName(dn!, Number(ax));
           if (i >= 0 && di >= 0) qr[n] = qddQRef(w.body.dofs[di]!.angle, w.body.dofs[di]!.vel, fsq.qdd[i] ?? 0, w.dt, Math.abs(num('SQC_6D_QREF_SCALE', 1)));
         }
-        (globalThis as { __SQC_6D_QREF?: unknown }).__SQC_6D_QREF = { side: s, qRef: qr };
+        const gt = globalThis as { __SQC_6D_QREF?: { l?: unknown; r?: unknown } };
+        gt.__SQC_6D_QREF = { ...(gt.__SQC_6D_QREF ?? {}), [s]: { side: s, qRef: qr } };
       }
       const gt = globalThis as { __SQC_6D_TAU?: { l?: unknown; r?: unknown } };
       gt.__SQC_6D_TAU = { ...(gt.__SQC_6D_TAU ?? {}), [s]: { side: s, dofs: stau.dofs, tau: stau.tau } };
