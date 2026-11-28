@@ -1006,7 +1006,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   const floatingMix = Math.max(0, Math.min(1, num('SQC_FLOATING_MIX', 1)));
   let floating: ReturnType<typeof solveFloatingBaseId> | null = null;
   if (floatingOn && stage0Support) {
-    const hz = Math.max(1, Math.abs(num('SQC_FLOATING_HZ', 10)));
+    const hz = Math.max(1, Math.abs(num('SQC_FLOATING_HZ', num('SQC_SUPPORT_ONLY_CHAIN', 1) !== 0 ? 240 : 10)));
     const cached = _floatingCache.get(w);
     if (cached && w.clock - cached.t < 1 / hz) {
       floating = cached.out;
