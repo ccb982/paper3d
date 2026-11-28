@@ -58,6 +58,7 @@ import { solveSagittalId } from './sagittalIdSolver';
 import type { SagittalBaseReference, SagittalTargets } from './sagittalIdTypes';
 import { computeFzBudget, resetFzBudget } from './fzBudget';
 import { solveSupport6d } from './support6dQp';
+import { support6dTau } from './support6dTau';
 import { solveSupportQp } from './supportQp';
 import { readContact, contactActiveFlat, gripOk } from './contactRead';
 import type { HipRightingFrame } from './hipRightingInput';
@@ -745,6 +746,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     });
     (globalThis as { __SQC_SUPPORT_6D_SHADOW?: unknown }).__SQC_SUPPORT_6D_SHADOW = six;
   }
+  const sixShadow = (globalThis as { __SQC_SUPPORT_6D_SHADOW?: ReturnType<typeof solveSupport6d> }).__SQC_SUPPORT_6D_SHADOW;
   const evalGrip = (side: 'l' | 'r', fc: ReturnType<typeof sampleFootContact>) => {
     const bi = w.body.indexByKey.get(`foot_${side}`);
     const target = ctl.footAnkle.world.pose.get(side);
@@ -1235,6 +1237,12 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
           knee: idS.knee + (getTau(`knee_${s}`, 1) - idS.knee) * mixUse,
           ankle: idS.ankle + (getTau(`foot_${s}`, 2) - idS.ankle) * mixUse,
         };
+    }
+    if (sixShadow?.feasible) {
+      const sf = s === 'l' ? sixShadow.feet[0] : sixShadow.feet[1];
+      const tz = (sf.copX - fcS.footX) * sf.fy;
+      const stau = support6dTau({ w, side: s, x: fcS.footX, y: fcS.footY, z: fcS.footZ, wrench: [sf.fx, sf.fy, 0, 0, 0, tz] });
+      (globalThis as { __SQC_6D_TAU?: unknown }).__SQC_6D_TAU = { side: s, dofs: stau.dofs, tau: stau.tau };
     }
     const fcDesired = { ...fcS, copX: fcS.footX, copZ: fcS.footZ };
 
