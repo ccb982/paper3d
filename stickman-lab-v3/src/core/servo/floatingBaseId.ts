@@ -266,7 +266,7 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
     const full = solveContactIdQp({
       massMatrix: M,
       gravity: G,
-      qddTarget: qdd.map((v, k) => (numEnv('SQC_FULL_QP_ZERO_BASE', 0) !== 0 && k < 6 ? 0 : v)),
+      qddTarget: numEnv('SQC_SUPPORT_ONLY_QP', 0) !== 0 ? new Array<number>(nq).fill(0) : qdd.map((v, k) => (numEnv('SQC_FULL_QP_ZERO_BASE', 0) !== 0 && k < 6 ? 0 : v)),
       contacts: i.contacts.map((c, ci) => ({
         jacobian: jcs[ci]!,
         halfX: c.halfX ?? 0.12,
@@ -276,7 +276,8 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
         wrenchRef: Ws[ci],
       })),
       torqueMax: dofs.map((d) => Math.abs(d.tauMax)),
-      qddWeight: Math.abs(numEnv('SQC_FULL_QP_QDD_W', 100)),
+      torqueRef: numEnv('SQC_SUPPORT_ONLY_QP', 0) !== 0 ? new Array<number>(dofs.length).fill(0) : undefined,
+      qddWeight: numEnv('SQC_SUPPORT_ONLY_QP', 0) !== 0 ? 10 : Math.abs(numEnv('SQC_FULL_QP_QDD_W', 100)),
       tauWeight: Math.abs(numEnv('SQC_FULL_QP_TAU_W', 10)),
       contactBias, coriolis,
     });
