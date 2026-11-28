@@ -734,23 +734,6 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   });
   (globalThis as { __FZ_BUDGET?: typeof fzBudget }).__FZ_BUDGET = fzBudget;
 
-  const supportChainV2On = num('SQC_SUPPORT_CHAIN_V2', 0) !== 0;
-  const supportChainV2 = supportChainV2On
-    ? solveSupport6d({
-      mass: w.sk.massTotal, gravity: 9.81, aY: 0, aZ: 0,
-      feet: [
-        { active: fcL.contact, x: fcL.footX, z: fcL.footZ, halfX: fcL.copHalfX, halfZ: fcL.copHalfZ, fyRef: fzBudget.fzLTarget, fxRef: 0, copXRef: fcL.footX, copZRef: fcL.footZ, fzMin: 5, fzMax: w.sk.massTotal * 9.81, mu: 0.7 },
-        { active: fcR.contact, x: fcR.footX, z: fcR.footZ, halfX: fcR.copHalfX, halfZ: fcR.copHalfZ, fyRef: fzBudget.fzRTarget, fxRef: 0, copXRef: fcR.footX, copZRef: fcR.footZ, fzMin: 5, fzMax: w.sk.massTotal * 9.81, mu: 0.7 },
-      ],
-    })
-    : null;
-  if (supportChainV2) {
-    (globalThis as { __SQC_SUPPORT_CHAIN_V2?: unknown }).__SQC_SUPPORT_CHAIN_V2 = {
-      t: w.clock, feasible: supportChainV2.feasible ? 1 : 0,
-      fzL: supportChainV2.feet[0].fy, fzR: supportChainV2.feet[1].fy,
-      fxL: supportChainV2.feet[0].fx, fxR: supportChainV2.feet[1].fx,
-    };
-  }
   {
     const comZShadow = ctl.sensors.com[2]!;
     const comVZShadow = ctl.sensors.comVel[2]!;
@@ -935,6 +918,34 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   _contactPhase.set(st, { l: contactStateL, r: contactStateR });
   (globalThis as { __SQC_CONTACT_STATE?: { l: ContactState; r: ContactState } }).__SQC_CONTACT_STATE = { l: contactStateL, r: contactStateR };
   const stage0Support = contactStateL.supportActive || contactStateR.supportActive;
+  const supportChainV2On = num('SQC_SUPPORT_CHAIN_V2', 0) !== 0;
+  const supportChainV2 = supportChainV2On
+    ? (() => {
+      const omega = Math.sqrt(9.81 / Math.max(0.3, ctl.sensors.com[1]!));
+      const xcp = ctl.sensors.com[0]! + ctl.sensors.comVel[0]! / omega;
+      const blend = Math.max(0, Math.min(1, num('SQC_V2_COP_BLEND', 0)));
+      const cop = (footX: number, half: number): number => {
+        const x = footX + (xcp - footX) * blend;
+        return Math.max(footX - half, Math.min(footX + half, x));
+      };
+      const out = solveSupport6d({
+        mass: w.sk.massTotal, gravity: 9.81 * Math.abs(num('SQC_V2_FZ_SCALE', 1)), aY: 0, aZ: 0,
+        feet: [
+          { active: contactStateL.supportActive, x: fcL.footX, z: fcL.footZ, halfX: fcL.copHalfX, halfZ: fcL.copHalfZ, fyRef: fzBudget.fzLTarget, fxRef: 0, copXRef: cop(fcL.footX, fcL.copHalfX), copZRef: fcL.footZ, fzMin: 5, fzMax: w.sk.massTotal * 9.81, mu: 0.7 },
+          { active: contactStateR.supportActive, x: fcR.footX, z: fcR.footZ, halfX: fcR.copHalfX, halfZ: fcR.copHalfZ, fyRef: fzBudget.fzRTarget, fxRef: 0, copXRef: cop(fcR.footX, fcR.copHalfX), copZRef: fcR.footZ, fzMin: 5, fzMax: w.sk.massTotal * 9.81, mu: 0.7 },
+        ],
+      });
+      return out;
+    })()
+    : null;
+  if (supportChainV2) {
+    (globalThis as { __SQC_SUPPORT_CHAIN_V2?: unknown }).__SQC_SUPPORT_CHAIN_V2 = {
+      t: w.clock, feasible: supportChainV2.feasible ? 1 : 0,
+      fzL: supportChainV2.feet[0].fy, fzR: supportChainV2.feet[1].fy,
+      fxL: supportChainV2.feet[0].fx, fxR: supportChainV2.feet[1].fx,
+      copL: supportChainV2.feet[0].copX, copR: supportChainV2.feet[1].copX,
+    };
+  }
 
   if (!gripL || !gripR) postureOn = false;
   (globalThis as { __SQC_GRIP?: Record<string, number> }).__SQC_GRIP = {

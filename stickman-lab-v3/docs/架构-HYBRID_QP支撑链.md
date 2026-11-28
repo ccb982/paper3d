@@ -445,3 +445,49 @@ SUPPORT_CHAIN_V2
 部分关节 QP
 部分关节旧支撑
 ```
+
+## 17. V2 首轮实现状态（2026-11-29）
+
+已接入：
+
+```text
+SQC_SUPPORT_CHAIN_V2
+6D W/CoP 分配
+ContactState supportActive 门控
+W→旧 ID tau
+tau 限幅
+旧 qRef/FootPosture/PD
+```
+
+新增参数：
+
+```text
+SQC_V2_COP_BLEND=0    CoP 默认脚中心
+SQC_V2_FZ_SCALE=1     W 总力倍率
+```
+
+实测：
+
+```text
+默认关闭
+T=3s：0.79s 左右首次抬脚
+SQC_V2_FZ_SCALE=1.04：T=3s 无抬脚，minFz≈288N
+但 T=5s 仍失败，firstLift≈1.28s
+```
+
+结论：
+
+```text
+W/CoP 已接通
+ID/qRef/PD 执行仍不稳
+V2 暂不默认启用
+```
+
+下一步：
+
+```text
+ID qdd_plan
+tau 平滑
+hip/knee qRef 与 W 同源
+ContactState 失稳降级
+```
