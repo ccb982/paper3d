@@ -735,12 +735,12 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const comZShadow = ctl.sensors.com[2]!;
     const comVZShadow = ctl.sensors.comVel[2]!;
     const targetZShadow = ctl.warner.getComTarget().z;
-    const aZShadow = Math.max(-3, Math.min(3, 6 * (targetZShadow - comZShadow) - 3 * comVZShadow));
+    const aZShadow = -Math.max(-3, Math.min(3, 6 * (targetZShadow - comZShadow) - 3 * comVZShadow));
     const six = solveSupport6d({
       mass: w.sk.massTotal, gravity: 9.81, aY: 0, aZ: aZShadow,
       feet: [
-        { active: fcL.contact, x: fcL.footX, z: fcL.footZ, halfX: fcL.copHalfX, halfZ: fcL.copHalfZ, fyRef: fzBudget.fzLTarget, fxRef: 0, copXRef: fcL.copXFiltered, copZRef: fcL.copZFiltered, fzMin: 5, fzMax: w.sk.massTotal * 9.81, mu: 0.7 },
-        { active: fcR.contact, x: fcR.footX, z: fcR.footZ, halfX: fcR.copHalfX, halfZ: fcR.copHalfZ, fyRef: fzBudget.fzRTarget, fxRef: 0, copXRef: fcR.copXFiltered, copZRef: fcR.copZFiltered, fzMin: 5, fzMax: w.sk.massTotal * 9.81, mu: 0.7 },
+        { active: fcL.contact, x: fcL.footX, z: fcL.footZ, halfX: fcL.copHalfX, halfZ: fcL.copHalfZ, fyRef: fzBudget.fzLTarget, fxRef: 0, copXRef: fcL.copXFiltered, copZRef: 0, fzMin: 5, fzMax: w.sk.massTotal * 9.81, mu: 0.7 },
+        { active: fcR.contact, x: fcR.footX, z: fcR.footZ, halfX: fcR.copHalfX, halfZ: fcR.copHalfZ, fyRef: fzBudget.fzRTarget, fxRef: 0, copXRef: fcR.copXFiltered, copZRef: 0, fzMin: 5, fzMax: w.sk.massTotal * 9.81, mu: 0.7 },
       ],
     });
     (globalThis as { __SQC_SUPPORT_6D_SHADOW?: unknown }).__SQC_SUPPORT_6D_SHADOW = six;
