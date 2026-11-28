@@ -277,7 +277,16 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
       qddWeight: 100,
       contactBias, coriolis,
     });
-    (globalThis as { __SQC_FULL_SHADOW?: unknown }).__SQC_FULL_SHADOW = full;
+    const fbase = new Array<number>(6).fill(0);
+    for (let a = 0; a < 6; a++) {
+      let v = (G[a] ?? 0) + (coriolis?.[a] ?? 0);
+      for (let c = 0; c < nq; c++) v += M[a]?.[c]! * (full.qdd[c] ?? 0);
+      for (let ci = 0; ci < jcs.length; ci++) for (let r = 0; r < 6; r++) v -= (jcs[ci]![r]?.[a] ?? 0) * (full.wrenches[ci]?.[r] ?? 0);
+      fbase[a] = v;
+    }
+    let fcwc = true;
+    for (const W of full.wrenches) { const fy = W[1] ?? 0; if (fy < -1e-6 || Math.abs(W[0] ?? 0) > 0.7 * fy + 1e-6 || Math.abs(W[2] ?? 0) > 0.7 * fy + 1e-6) fcwc = false; }
+    (globalThis as { __SQC_FULL_SHADOW?: unknown }).__SQC_FULL_SHADOW = { ...full, baseResidual: fbase, cwc: fcwc };
   }
   if (i.baseCorrect && jcs.length > 0) {
     const nc = jcs.length;
