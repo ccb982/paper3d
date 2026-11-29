@@ -664,3 +664,44 @@ CWC 进入约束
 ankle authority → fz 降载/换脚
 CoP 饱和禁止推 shank
 ```
+
+## 22. Fz 预算与接触门控（2026-11-29）
+
+HUD 证据：
+
+```text
+支撑 none/double
+地面力=21%体重
+hip/knee/ankle tau≈0
+```
+
+说明不是支撑力太大，是支撑被 ContactState 关掉。
+
+修改：
+
+```text
+V2 W active = fc.contact || supportActive
+SQC_V2_FZ_SCALE 默认 1.0
+支撑总力 = mg
+左右由 fzBudget/CoP 分配
+不做 hip 高度→Fz
+不做 1.08 倍发力
+```
+
+原则：
+
+```text
+支撑只求稳
+Fz≈mg
+CoP 由踝调
+不靠 hip 顶
+```
+
+当前回读：
+
+```text
+firstLift≈1.22s
+minFzTotal=0
+```
+
+支撑仍未长时稳定。

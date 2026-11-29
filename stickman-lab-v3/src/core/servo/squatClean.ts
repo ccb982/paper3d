@@ -931,7 +931,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       const omega = Math.sqrt(9.81 / Math.max(0.3, ctl.sensors.com[1]!));
       const xcp = ctl.sensors.com[0]! + ctl.sensors.comVel[0]! / omega;
       const blend = Math.max(0, Math.min(1, num('SQC_V2_COP_BLEND', 0)));
-      const fzTotal = w.sk.massTotal * 9.81 * Math.max(0.5, Math.min(1.5, Math.abs(num('SQC_V2_FZ_SCALE', 1.08))));
+      const fzTotal = w.sk.massTotal * 9.81 * Math.max(0.5, Math.min(1.5, Math.abs(num('SQC_V2_FZ_SCALE', 1))));
       const copFor = (side: 'l' | 'r', footX: number, half: number, actual: number, actualVel: number, valid: boolean): { cop: number; auth: number; err: number; cmd: number } => {
         const ai = w.body.dofByName(`foot_${side}`, 2);
         const tauMax = ai >= 0 ? Math.max(1, w.body.dofs[ai]!.tauMax) : 1;
@@ -949,10 +949,10 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       const cl = copFor('l', fcL.footX, fcL.copHalfX, fcL.copXFiltered, fcL.copVelX, fcL.copValid);
       const cr = copFor('r', fcR.footX, fcR.copHalfX, fcR.copXFiltered, fcR.copVelX, fcR.copValid);
       const out = solveSupport6d({
-        mass: w.sk.massTotal, gravity: 9.81 * Math.max(0.5, Math.min(1.5, Math.abs(num('SQC_V2_FZ_SCALE', 1.08)))), aY: 0, aZ: 0,
+        mass: w.sk.massTotal, gravity: 9.81 * Math.max(0.5, Math.min(1.5, Math.abs(num('SQC_V2_FZ_SCALE', 1)))), aY: 0, aZ: 0,
         feet: [
-          { active: contactStateL.supportActive, x: fcL.footX, z: fcL.footZ, halfX: fcL.copHalfX, halfZ: fcL.copHalfZ, fyRef: fzBudget.fzLTarget, fxRef: 0, copXRef: cl.cop, copZRef: fcL.footZ, fzMin: 5, fzMax: w.sk.massTotal * 9.81, mu: 0.7 },
-          { active: contactStateR.supportActive, x: fcR.footX, z: fcR.footZ, halfX: fcR.copHalfX, halfZ: fcR.copHalfZ, fyRef: fzBudget.fzRTarget, fxRef: 0, copXRef: cr.cop, copZRef: fcR.footZ, fzMin: 5, fzMax: w.sk.massTotal * 9.81, mu: 0.7 },
+          { active: fcL.contact || contactStateL.supportActive, x: fcL.footX, z: fcL.footZ, halfX: fcL.copHalfX, halfZ: fcL.copHalfZ, fyRef: fzBudget.fzLTarget, fxRef: 0, copXRef: cl.cop, copZRef: fcL.footZ, fzMin: 5, fzMax: w.sk.massTotal * 9.81, mu: 0.7 },
+          { active: fcR.contact || contactStateR.supportActive, x: fcR.footX, z: fcR.footZ, halfX: fcR.copHalfX, halfZ: fcR.copHalfZ, fyRef: fzBudget.fzRTarget, fxRef: 0, copXRef: cr.cop, copZRef: fcR.footZ, fzMin: 5, fzMax: w.sk.massTotal * 9.81, mu: 0.7 },
         ],
       });
       (globalThis as { __SQC_SUPPORT_TARGET_V2?: unknown }).__SQC_SUPPORT_TARGET_V2 = { t: w.clock, xcp, authL: cl.auth, authR: cr.auth, copL: cl.cop, copR: cr.cop, errL: cl.err, errR: cr.err, fzTotal };
