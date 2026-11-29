@@ -1,4 +1,6 @@
+import type { World } from '../world';
 import type { Stage2State } from './stage2Detect';
+import { sampleFootContact } from './footContact';
 
 export interface Stage2Gain {
   kp: number;
@@ -13,7 +15,7 @@ const num = (k: string, d: number): number => {
 };
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
-export function updateStage2Gains(st: Stage2State, dt: number): void {
+export function updateStage2Gains(st: Stage2State, dt: number, w?: World): void {
   const pScale = Math.max(0.01, Math.abs(num('SQC_STAGE2_ERR_SCALE', 0.15)));
   const dScale = Math.max(0.01, Math.abs(num('SQC_STAGE2_VEL_SCALE', 1.5)));
   const pGain = Math.abs(num('SQC_STAGE2_KP_GAIN', 0.4));
@@ -54,12 +56,37 @@ export function updateStage2Gains(st: Stage2State, dt: number): void {
       next.set(name, v);
     }
   }
+  if (w) {
+    const fl = sampleFootContact(w, 'l');
+    const fr = sampleFootContact(w, 'r');
+    const fzL = fl.contact ? Math.max(0, fl.fzFiltered) : 0;
+    const fzR = fr.contact ? Math.max(0, fr.fzFiltered) : 0;
+    const sum = Math.max(1, fzL + fzR);
+    const imb = (fzL - fzR) / sum;
+    const hipErr = Math.max(Math.abs(st.l.hip.err), Math.abs(st.r.hip.err));
+    const hipVel = Math.max(Math.abs(st.l.hip.qd), Math.abs(st.r.hip.qd));
+    const hipBaseP = Math.max(0.2, Math.abs(num('SQC_STAGE2_HIP_P_GAIN', 0.3)));
+    const hipBaseD = Math.max(0.2, Math.abs(num('SQC_STAGE2_HIP_D_GAIN', 0.2)));
+    const hipMax = Math.max(1, Math.abs(num('SQC_STAGE2_HIP_K_MAX', 1.6)));
+    const hipDead = Math.max(0, Math.abs(num('SQC_STAGE2_HIP_DEAD', 0.03)));
+    const tp = hipErr > hipDead ? clamp(1 + hipBaseP * (Math.abs(imb) + hipErr / Math.max(0.01, pScale)), 1, hipMax) : 1;
+    const td = hipVel > deadD ? clamp(1 + hipBaseD * (Math.abs(imb) + hipVel / Math.max(0.01, dScale)), 1, hipMax) : 1;
+    for (const side of ['l', 'r'] as const) {
+      for (const name of [`hip_${side}`, `knee_${side}`]) {
+        const prev = _state.get(name) ?? { kp: 1, kd: 1 };
+        const kp = clamp(prev.kp + (tp - prev.kp) * a, Math.max(prev.kp - slewK * dt, 1), Math.min(prev.kp + slewK * dt, hipMax));
+        const kd = clamp(prev.kd + (td - prev.kd) * b, Math.max(prev.kd - slewD * dt, 1), Math.min(prev.kd + slewD * dt, hipMax));
+        const v = { kp, kd };
+        _state.set(name, v);
+        next.set(name, v);
+      }
+    }
+  }
   _gains.clear();
   for (const [k, v] of next) _gains.set(k, v);
   (globalThis as { __SQC_STAGE2_GAINS?: unknown }).__SQC_STAGE2_GAINS = Object.fromEntries(_gains);
 }
 
 export function stage2Gain(name: string, axis: number): Stage2Gain {
-  if (axis !== 2) return { kp: 1, kd: 1 };
   return _gains.get(name) ?? { kp: 1, kd: 1 };
 }

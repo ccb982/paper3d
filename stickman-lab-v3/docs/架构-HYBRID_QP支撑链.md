@@ -2798,3 +2798,36 @@ T=6s：firstLift≈1.39s
 ```
 
 T4 保持，T6 仍失稳。
+
+## 95. Stage2 髋差动增益（2026-11-29）
+
+新增：
+
+```text
+hip0/hip1/hip2 也接受 Stage2 增益
+```
+
+依据：
+
+```text
+左右 fz 差
+IK hip 误差
+hip 速度
+```
+
+规则：
+
+```text
+kp_eff/kd_eff 低通、限速
+每腿优先
+不写 Stage1 W
+```
+
+回读：
+
+```text
+T=4s：无抬脚，minFz=0（末段仍低）
+T=6s：firstLift≈2.21s，maxFootY≈0.103，minFz≈73N
+```
+
+髋差动增益比之前 T6 1.39s 更好。
