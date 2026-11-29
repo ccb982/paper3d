@@ -3303,3 +3303,36 @@ IK 连续参考
 观测 qdd 直接触发
 固定姿态参考
 ```
+
+## 78. Stage2 支撑投影模块（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/stage2SupportProjection.ts
+  ΔW = (J Jᵀ)⁻¹ J τ_stage2
+  ΔW 超 CoP/法向/力矩预算 → 缩放 τ
+```
+
+开关：
+
+```text
+SQC_STAGE2_PROJ=0 默认
+SQC_STAGE2_DW_LAT=0.05
+SQC_STAGE2_DW_N=0.1
+SQC_STAGE2_DW_M=0.15
+```
+
+投影开启：
+
+```text
+firstLift≈0.92s
+```
+
+说明：
+
+```text
+投影方向/预算还没校准
+硬投影会削掉 Stage2 有效力矩
+默认关闭
+```

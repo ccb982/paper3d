@@ -1,6 +1,8 @@
 import type { World } from '../world';
 import type { Stage2State } from './stage2Detect';
 import { propose, PRI } from '../proposalBus';
+import { projectStage2Torque } from './stage2SupportProjection';
+import { sampleFootContact } from './footContact';
 
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
@@ -38,18 +40,22 @@ export function applyStage2Ext(w: World, st: Stage2State): Stage2ExtOut {
     if (num('SQC_STAGE2_HIP_ON', 1) !== 0 && Math.abs(h.aErr) > hipAerr && h.aErr * h.err < 0) {
       const scale = clamp(Math.abs(h.err) / 0.1, 0.2, 1);
       const tau = impedance
-        ? -Math.abs(num('SQC_STAGE2_HIP_KP', 120)) * h.err * scale - Math.abs(num('SQC_STAGE2_HIP_KD', 12)) * h.qd
+        ? -Math.abs(num('SQC_STAGE2_HIP_KP', 120)) * h.err * scale - Math.abs(num('SQC_STAGE2_HIP_KD', 12)) * (h.qd - h.qdRef)
         : -hipGain * h.aErr * scale;
-      out[side].hip = push(`hip_${side}`, tau, impedance);
+      const f = sampleFootContact(w, side);
+      const proj = num('SQC_STAGE2_PROJ', 0) !== 0 ? projectStage2Torque({ w, side, footX: f.footX, footY: f.footY, footZ: f.footZ, tauHip: tau, tauKnee: 0, tauAnkle: 0, fz: f.fz, halfX: f.copHalfX }) : { tauHip: tau, tauKnee: 0, tauAnkle: 0, scale: 1, deltaW: [0,0,0,0,0,0] };
+      out[side].hip = push(`hip_${side}`, proj.tauHip, impedance);
       dbg[side + 'Hip'] = { err: h.err, aErr: h.aErr, tau, hit: Math.abs(out[side].hip) > 1e-9, impedance };
     }
     const a = leg.ankle;
     if (num('SQC_STAGE2_ANKLE_ON', 1) !== 0 && Math.abs(a.aErr) > ankleAerr && a.aErr * a.err < 0) {
       const scale = clamp(Math.abs(a.err) / 0.15, 0.2, 1);
       const tau = impedance
-        ? -Math.abs(num('SQC_STAGE2_ANKLE_KP', 50)) * a.err * scale - Math.abs(num('SQC_STAGE2_ANKLE_KD', 4)) * a.qd
+        ? -Math.abs(num('SQC_STAGE2_ANKLE_KP', 50)) * a.err * scale - Math.abs(num('SQC_STAGE2_ANKLE_KD', 4)) * (a.qd - a.qdRef)
         : -ankleGain * a.aErr * scale;
-      out[side].ankle = push(`foot_${side}`, tau, impedance);
+      const f = sampleFootContact(w, side);
+      const proj = num('SQC_STAGE2_PROJ', 0) !== 0 ? projectStage2Torque({ w, side, footX: f.footX, footY: f.footY, footZ: f.footZ, tauHip: 0, tauKnee: 0, tauAnkle: tau, fz: f.fz, halfX: f.copHalfX }) : { tauHip: 0, tauKnee: 0, tauAnkle: tau, scale: 1, deltaW: [0,0,0,0,0,0] };
+      out[side].ankle = push(`foot_${side}`, proj.tauAnkle, impedance);
       dbg[side + 'Ankle'] = { err: a.err, aErr: a.aErr, tau, hit: Math.abs(out[side].ankle) > 1e-9, impedance };
     }
   }
