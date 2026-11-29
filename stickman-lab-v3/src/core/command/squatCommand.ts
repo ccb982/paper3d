@@ -49,7 +49,7 @@ export class SquatCommand implements LowerBodyCommand {
       if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE1_EXT ?? '1') === '1') stage1Frame(ctx.world, getStage0(ctx.world, ctl), ctx.world.sk.massTotal, true);
       const st2 = detectStage2(ctx.world, ctl);
       (globalThis as { __SQC_STAGE2_STATE?: unknown }).__SQC_STAGE2_STATE = st2;
-      updateStage2Gains(st2);
+      updateStage2Gains(st2, ctx.dt);
       (globalThis as { __SQC_STAGE2_AUTHORITY?: unknown }).__SQC_STAGE2_AUTHORITY = authorityStage2(ctx.world);
       for (let i = 0; i < this.qRef.length; i++) this.qRef[i] = ctx.world.body.dofs[i]!.angle;
       return {

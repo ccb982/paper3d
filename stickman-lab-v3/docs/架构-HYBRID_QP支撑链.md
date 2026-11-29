@@ -2764,3 +2764,37 @@ t=1.09  fCorr≈3065N  fCop≈35N   fFz≈99N  authority≈15N
 ```
 
 所以 Stage2 纠偏上限不是关节力矩，而是 CoP/fz 权限。
+
+## 94. 论文式 Stage2 可变阻抗（2026-11-29）
+
+PoseRef 增益调度改为：
+
+```text
+死区
+低通
+限速
+单腿单关节优先
+```
+
+参数：
+
+```text
+DEAD_Q=0.03
+DEAD_QD=0.3
+K_TAU=0.25
+D_TAU=0.15
+K_SLEW=0.5
+D_SLEW=0.8
+K_MAX=1.5
+```
+
+不写第二套 PD，只调 PoseRef kp/kd。
+
+回读：
+
+```text
+T=4s：liftFrames=0，minFz≈256N
+T=6s：firstLift≈1.39s
+```
+
+T4 保持，T6 仍失稳。
