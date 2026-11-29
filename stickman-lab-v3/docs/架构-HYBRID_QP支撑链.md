@@ -3167,3 +3167,139 @@ firstLift≈0.90s
 Stage2 髋/踝策略是髋上顶的直接原因
 不是 Stage1 支撑
 ```
+
+## 77. 新 Stage2：围绕 IK 的削加速度（2026-11-29）
+
+### 77.1 参考源
+
+IK 必须输出完整参考：
+
+```text
+q_ref(t)
+qd_ref(t)
+qdd_ref(t)
+```
+
+不是只输出 qRef。
+
+Stage2 不用高度门控，不用固定姿态，不用观测 qdd 冒充规划 qdd。
+
+### 77.2 姿态误差
+
+```text
+e_q  = q_ref  − q_actual
+e_qd = qd_ref − qd_actual
+
+aIk = qdd_ref + Kp·e_q + Kd·e_qd
+e_a = qdd_actual − aIk
+```
+
+`q_ref` 连续变化是正常现象，Stage2 跟随连续 IK 参考。
+
+### 77.3 检测
+
+```text
+poseErr  = |e_q|
+poseVelErr = |e_qd|
+poseAccErr = |e_a|
+
+CoM / XCoM
+CoP
+copMargin
+ankleSat
+```
+
+扰动检测：
+
+```text
+disturbance = w1·poseErr
+            + w2·poseVelErr
+            + w3·poseAccErr
+            + w4·|XCoM − CoP|
+            + w5·(1 − copMargin)
+```
+
+### 77.4 髋策略
+
+```text
+τ_hip = −Kp_h·e_q,hip − Kd_h·e_qd,hip
+```
+
+激活：
+
+```text
+|e_q,hip| 或 |e_a,hip| 或 disturbance 超阈值
+```
+
+不是：
+
+```text
+髋高门控
+```
+
+### 77.5 踝策略
+
+```text
+τ_ankle = −Kp_a·e_q,ankle − Kd_a·e_qd,ankle
+          + CoP 修正
+```
+
+CoP：
+
+```text
+e_cop = cop_ref − cop_actual
+```
+
+### 77.6 权限
+
+```text
+Stage1：CoP/踝权限消费，保留 reserve
+Stage2：只用剩余权限
+Stage3：恢复权限
+```
+
+### 77.7 论文依据
+
+```text
+Sentis & Khatib
+  姿态任务加速度
+
+Kanoun / Del Prete
+  任务加速度跟踪
+
+Runge 1999 / Nashner 1985
+  ankle/hip strategy
+
+Koolen 2012 / Hof 2005
+  DCM/XCoM
+
+Caron 2015
+  CWC/CoP
+```
+
+### 77.8 当前代码差距
+
+```text
+PoseRef 只有 qRef/qdRef/qddPlan 差分，未做轨迹规划
+Stage2 仍有 aErr 触发和方向问题
+髋策略还没有严格围绕 e_q/e_qd
+CoP/踝权限预算未完整
+```
+
+目标：
+
+```text
+IK 连续参考
+→ e_q/e_qd/e_a
+→ 检测
+→ 髋/踝阻抗
+→ 仅用剩余权限
+```
+
+不使用：
+
+```text
+高度门控
+观测 qdd 直接触发
+固定姿态参考
+```
