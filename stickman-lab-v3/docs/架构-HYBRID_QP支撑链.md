@@ -2688,3 +2688,42 @@ t=0.66 trigger=ankle poseErrMax≈0.074 distN≈0.059 hipAErr≈−43.6
 T=1.1s：无抬脚，minFz≈587N。
 
 Stage2 现在只有检测，没有执行。
+
+## 92. Stage2 肌肉增益调度（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/stage2Gains.ts
+```
+
+只调：
+
+```text
+PoseRef kp/kd
+```
+
+不写：
+
+```text
+第二套 P/D torque
+qRef
+Stage1 W
+```
+
+规则：
+
+```text
+kp_eff = kp · (1 + 0.4·|e_q|/0.15)
+kd_eff = kd · (1 + 0.3·|e_qd|/1.5)
+上限 1.5
+```
+
+回读：
+
+```text
+T=4s：liftFrames=0，minFz≈286N
+T=6s：firstLift≈2.34s
+```
+
+比默认增益调度的 1.86s 更稳，T6 仍会掉。

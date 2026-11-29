@@ -7,6 +7,7 @@ import { poseFrame } from '../servo/poseFrame';
 import { getStage0 } from '../servo/stage0Frame';
 import { stage1Frame } from '../servo/stage1Frame';
 import { detectStage2 } from '../servo/stage2Detect';
+import { updateStage2Gains } from '../servo/stage2Gains';
 
 type KernelGlobals = {
   __V3_SQUAT_COURT?: CourtState | null;
@@ -45,7 +46,9 @@ export class SquatCommand implements LowerBodyCommand {
       if (footTargets) proposeFootPosture(ctx.world, footTargets, 'squat.footPosture');
       if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_POSEREF ?? '1') === '1') poseFrame(ctx.world);
       if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE1_EXT ?? '1') === '1') stage1Frame(ctx.world, getStage0(ctx.world, ctl), ctx.world.sk.massTotal, true);
-      (globalThis as { __SQC_STAGE2_STATE?: unknown }).__SQC_STAGE2_STATE = detectStage2(ctx.world, ctl);
+      const st2 = detectStage2(ctx.world, ctl);
+      (globalThis as { __SQC_STAGE2_STATE?: unknown }).__SQC_STAGE2_STATE = st2;
+      updateStage2Gains(st2);
       for (let i = 0; i < this.qRef.length; i++) this.qRef[i] = ctx.world.body.dofs[i]!.angle;
       return {
         qRef: this.qRef,

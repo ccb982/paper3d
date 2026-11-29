@@ -41,6 +41,7 @@ import { updateStage0 } from './stage0Frame';
 import { buildSupportTarget } from './stage1';
 import { applyStage1Ext } from './stage1Ext';
 import { setPoseRef } from './poseLayer';
+import { stage2Gain } from './stage2Gains';
 import { ankleSupportCommand } from './ankleSupportCommand';
 import { evalFootContactTask } from './footContactTask';
 import { evalContactState, type ContactState } from './contactState';
@@ -505,7 +506,8 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
   if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_PD_SPLIT ?? '1') === '1') {
     // Pose 只写角度参考；Support 只写 ff ext；Passive 已独立写入。
     const poseRad = target;
-    setPoseRef(w, { dof: i, rad: poseRad, kp: poseKpIn, kd: poseKdIn, src, pri });
+    const g = stage2Gain(name, axis);
+    setPoseRef(w, { dof: i, rad: poseRad, kp: poseKpIn * g.kp, kd: poseKdIn * g.kd, src, pri });
     if (Math.abs(ff) > 1e-9) propose({ dof: i, kind: 'ext', pri, channel: 'support', tau: ff, src });
     const gs = globalThis as { __PD_SPLIT?: Record<string, unknown> };
     gs.__PD_SPLIT = gs.__PD_SPLIT ?? {};
