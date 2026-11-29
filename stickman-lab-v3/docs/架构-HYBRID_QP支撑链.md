@@ -3000,3 +3000,49 @@ T=6s：firstLift≈1.29s
 ```
 
 T4 保持，T6 仍失稳。
+
+## 102. Stage3 最终门控（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/stage3Gate.ts
+```
+
+规则：
+
+```text
+poseErr > 0.10
+或 disturbanceNorm > 0.08
+或 ankleSat > 0.75
+→ unstable
+→ 停用 Stage2 姿态增益
+```
+
+门控只允许稳定后才开 Stage2 姿态修正；不实现回正力。
+
+回读：
+
+```text
+t=0.36 stable=false reason=ok
+t=0.72 stable=false reason=pose poseErr≈0.217
+t=1.08 stable=false reason=pose poseErr≈0.553
+t=1.44 stable=false reason=pose poseErr≈0.250
+```
+
+T=4s：firstLift≈1.17s。
+
+结论：
+
+```text
+门控生效
+但一直不稳定
+Stage2 被关
+```
+
+下一步：
+
+```text
+先让初始静止段满足 stable
+再讨论 Stage3 回正
+```
