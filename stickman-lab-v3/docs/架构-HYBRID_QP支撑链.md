@@ -878,3 +878,29 @@ SQC_V2_W=1 & FZ_SCALE=1.05：firstLift≈1.26s
 supportChainV2Frame → 完整旧链
 firstLift≈1.99s
 ```
+
+## 28. V2 fz 默认启用（2026-11-29）
+
+修复：
+
+```text
+V2 W active 用实际接触 || supportActive
+V2 fz 门控用实际接触
+SQC_V2_W=1 默认
+```
+
+回读：
+
+```text
+T=4s：liftFrames=0，minFz≈97N
+T=6s：firstLift≈1.70s
+```
+
+说明：
+
+```text
+V2 fz 可以接
+但长时支撑仍会掉
+```
+
+旧链其余执行全部保留。

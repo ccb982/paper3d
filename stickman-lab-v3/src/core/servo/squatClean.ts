@@ -929,7 +929,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   updateFootAnchor(w, 'l', contactStateL.supportActive, footAnchorOn);
   updateFootAnchor(w, 'r', contactStateR.supportActive, footAnchorOn);
   publishFootAnchors(w);
-  const supportChainV2On = num('SQC_V2_W', 0) !== 0;
+  const supportChainV2On = num('SQC_V2_W', 1) !== 0;
   const supportChainV2 = supportChainV2On
     ? solveSupportChainV2({
       mass: w.sk.massTotal,
@@ -1288,7 +1288,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const fzUseRawFinal = Math.max(0, fzUse0 + (s === 'l' ? fzCopShift : -fzCopShift));
     const supportGripNow = s === 'l' ? gripL : gripR;
     const supportGripGate = num('SQC_SUPPORT_GRIP_GATE', 0) !== 0;
-    const supportActiveNow = s === 'l' ? contactStateL.supportActive : contactStateR.supportActive;
+    const supportActiveNow = v2 ? fcS.contact : (s === 'l' ? contactStateL.supportActive : contactStateR.supportActive);
     const fzUse = supportActiveNow ? (supportGripGate && !supportGripNow ? 0 : fzUseRawFinal) : 0;
     const fxUse = useQp ? qp!.fx[qi]! : 0;
     const copXUse = useQp ? qp!.copX[qi]! : wrench.copX;
