@@ -1,6 +1,8 @@
 import type { World } from '../world';
 import type { Stage2State } from './stage2Detect';
 import { sampleFootContact } from './footContact';
+import { hipPolicy } from './stage2HipPolicy';
+import type { SupportBudget } from './supportBudget';
 
 export interface Stage2Gain {
   kp: number;
@@ -61,21 +63,14 @@ export function updateStage2Gains(st: Stage2State, dt: number, w?: World): void 
     const fr = sampleFootContact(w, 'r');
     const fzL = fl.contact ? Math.max(0, fl.fzFiltered) : 0;
     const fzR = fr.contact ? Math.max(0, fr.fzFiltered) : 0;
-    const sum = Math.max(1, fzL + fzR);
-    const imb = (fzL - fzR) / sum;
-    const hipErr = Math.max(Math.abs(st.l.hip.err), Math.abs(st.r.hip.err));
-    const hipVel = Math.max(Math.abs(st.l.hip.qd), Math.abs(st.r.hip.qd));
-    const hipBaseP = Math.max(0.2, Math.abs(num('SQC_STAGE2_HIP_P_GAIN', 0.3)));
-    const hipBaseD = Math.max(0.2, Math.abs(num('SQC_STAGE2_HIP_D_GAIN', 0.2)));
-    const hipMax = Math.max(1, Math.abs(num('SQC_STAGE2_HIP_K_MAX', 1.6)));
-    const hipDead = Math.max(0, Math.abs(num('SQC_STAGE2_HIP_DEAD', 0.03)));
-    const tp = hipErr > hipDead ? clamp(1 + hipBaseP * (Math.abs(imb) + hipErr / Math.max(0.01, pScale)), 1, hipMax) : 1;
-    const td = hipVel > deadD ? clamp(1 + hipBaseD * (Math.abs(imb) + hipVel / Math.max(0.01, dScale)), 1, hipMax) : 1;
+    const budget = (globalThis as { __SQC_SUPPORT_BUDGET?: SupportBudget }).__SQC_SUPPORT_BUDGET ?? null;
+    const pol = hipPolicy(st, budget, fzL, fzR);
     for (const side of ['l', 'r'] as const) {
+      const p = side === 'l' ? pol.l : pol.r;
       for (const name of [`hip_${side}`, `knee_${side}`]) {
         const prev = _state.get(name) ?? { kp: 1, kd: 1 };
-        const kp = clamp(prev.kp + (tp - prev.kp) * a, Math.max(prev.kp - slewK * dt, 1), Math.min(prev.kp + slewK * dt, hipMax));
-        const kd = clamp(prev.kd + (td - prev.kd) * b, Math.max(prev.kd - slewD * dt, 1), Math.min(prev.kd + slewD * dt, hipMax));
+        const kp = clamp(prev.kp + (p.kp - prev.kp) * a, Math.max(prev.kp - slewK * dt, 1), Math.min(prev.kp + slewK * dt, maxK));
+        const kd = clamp(prev.kd + (p.kd - prev.kd) * b, Math.max(prev.kd - slewD * dt, 1), Math.min(prev.kd + slewD * dt, maxK));
         const v = { kp, kd };
         _state.set(name, v);
         next.set(name, v);

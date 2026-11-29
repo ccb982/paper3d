@@ -2831,3 +2831,42 @@ T=6s：firstLift≈2.21s，maxFootY≈0.103，minFz≈73N
 ```
 
 髋差动增益比之前 T6 1.39s 更好。
+
+## 96. Stage2 HipPolicy + SupportBudget（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/supportBudget.ts
+src/core/servo/stage2HipPolicy.ts
+```
+
+Stage1 只给预算：
+
+```text
+fzTotal
+CoP box
+load box
+ankle/CoP reserve
+```
+
+HipPolicy：
+
+```text
+IK hip 误差
+hip 速度
+左右 fz 差
+CoP reserve
+→ hip kp/kd 目标
+```
+
+Stage2Gains 只做低通/限速，不直接写力矩。
+
+回读：
+
+```text
+T=4s：无抬脚，minFz≈540N
+T=6s：firstLift≈1.24s
+```
+
+T4 明显改善，T6 仍失稳。
