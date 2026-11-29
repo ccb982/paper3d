@@ -3095,3 +3095,38 @@ T=4s：无抬脚，minFz≈125N
 ```
 
 膝内收已消除。
+
+## 75. 根因：蹲姿 drive 丢了 angle servo（2026-11-29）
+
+drive.step 在蹲姿原来只输出：
+
+```text
+bd.ff + bd.act + td
+```
+
+`bd.servo = kp·(target − angle)` 被丢掉。
+
+所以：
+
+```text
+FrameCommand qRef/kp 再高
+→ manual/drive target 有
+→ drive.step 不输出 servo
+→ 实际关节不跟目标
+```
+
+修复：
+
+```text
+SQC_SQUAT_SERVO=1
+蹲姿 out = bd.ff + bd.act + bd.servo + td
+```
+
+回读：
+
+```text
+T=4s：无抬脚，minFz≈209N
+knee0 qRef/actual 差距明显减小
+```
+
+这是膝内收和“肌肉绵软”的真正执行层根因。
