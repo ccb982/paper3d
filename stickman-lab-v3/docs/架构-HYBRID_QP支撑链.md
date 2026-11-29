@@ -1008,3 +1008,70 @@ qRef
 kp
 kd
 ```
+
+## 31. IK 是参考，支撑用实际姿势
+
+必须区分：
+
+```text
+IK qRef = 目标姿势 / 参考
+q_actual = 实际关节角
+foot_actual = 实际脚世界位姿
+com_actual = 实际 CoM
+cop_actual = 实际 CoP
+```
+
+支撑计算输入必须是实际量：
+
+```text
+W = f(q_actual, qd_actual, foot_actual, contact_actual, com_actual)
+CoP = f(cop_actual, foot_actual, W)
+```
+
+不是：
+
+```text
+W = f(qRef)
+```
+
+IK 的作用：
+
+```text
+给出目标 qRef
+给 PD 提供参考
+给 Stage0 提供前馈目标
+```
+
+IK 不决定支撑：
+
+```text
+支撑看的是实际姿势
+目标姿势只用于跟踪
+```
+
+如果实际偏离目标：
+
+```text
+先记录误差
+由 PD / Stage0 修正
+支撑只按实际姿势分配压力
+```
+
+禁止：
+
+```text
+拿 qRef 当实际姿势算支撑
+拿目标 CoP 当实际 CoP
+拿目标脚位当实际脚位
+```
+
+正确层次：
+
+```text
+IK qRef：参考
+实际 q / foot / CoM：支撑输入
+支撑 W：基于实际姿势
+CoP：基于实际接触
+```
+
+否则支撑会建立在“理想姿势”上，实际脚一偏，W/CoP 全部失真。
