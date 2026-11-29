@@ -2963,3 +2963,40 @@ T=6s：firstLift≈1.92s
 ```
 
 上身反向角动量尚未接入。
+
+## 101. Stage2 重构为单 Policy（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/stage2Policy.ts
+```
+
+统一输出：
+
+```text
+hipKp/hipKd
+kneeKp/kneeKd
+hip2Bias
+```
+
+依据：
+
+```text
+IK hip/knee 误差
+hip/knee 速度
+骨盆角速度
+disturbanceNorm
+SupportBudget Cop reserve
+```
+
+Stage2Gains 只做低通/限速；foot 不应用。
+
+回读：
+
+```text
+T=4s：无抬脚，minFz≈435N
+T=6s：firstLift≈1.29s
+```
+
+T4 保持，T6 仍失稳。

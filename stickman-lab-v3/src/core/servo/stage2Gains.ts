@@ -1,7 +1,7 @@
 import type { World } from '../world';
 import type { Stage2State } from './stage2Detect';
 import { sampleFootContact } from './footContact';
-import { hipPolicy } from './stage2HipPolicy';
+import { stage2Policy } from './stage2Policy';
 import type { SupportBudget } from './supportBudget';
 
 export interface Stage2Gain {
@@ -59,30 +59,29 @@ export function updateStage2Gains(st: Stage2State, dt: number, w?: World): void 
     }
   }
   if (w) {
-    const fl = sampleFootContact(w, 'l');
-    const fr = sampleFootContact(w, 'r');
-    const fzL = fl.contact ? Math.max(0, fl.fzFiltered) : 0;
-    const fzR = fr.contact ? Math.max(0, fr.fzFiltered) : 0;
-    const budget = (globalThis as { __SQC_SUPPORT_BUDGET?: SupportBudget }).__SQC_SUPPORT_BUDGET ?? null;
-    const pol = hipPolicy(st, budget, fzL, fzR);
-    (globalThis as { __SQC_HIP_POLICY?: unknown }).__SQC_HIP_POLICY = pol;
     const ti = w.body.indexByKey.get('torso');
     const av = ti !== undefined ? w.body.bodies[ti]!.angvel() : { x: 0, y: 0, z: 0 };
     const pelvisOmega = Math.hypot(av.x, av.z);
-    const pelvisBoost = 1 + Math.abs(num('SQC_STAGE2_PELVIS_GAIN', 0.25)) * clamp(pelvisOmega / Math.max(0.1, Math.abs(num('SQC_STAGE2_PELVIS_SCALE', 1))), 0, 1);
-    const hipKMin = Math.max(1, Math.abs(num('SQC_STAGE2_HIP_PASSIVE_MIN', 1.15)));
+    const budget = (globalThis as { __SQC_SUPPORT_BUDGET?: SupportBudget }).__SQC_SUPPORT_BUDGET ?? null;
+    const pol = stage2Policy(st, budget, pelvisOmega);
+    (globalThis as { __SQC_HIP_POLICY?: unknown }).__SQC_HIP_POLICY = pol;
     for (const side of ['l', 'r'] as const) {
       const p = side === 'l' ? pol.l : pol.r;
-      for (const name of [`hip_${side}`, `knee_${side}`]) {
+      const pairs = [
+        [`hip_${side}`, p.hipKp, p.hipKd],
+        [`knee_${side}`, p.kneeKp, p.kneeKd],
+      ] as const;
+      for (const [name, tp, td] of pairs) {
         const prev = _state.get(name) ?? { kp: 1, kd: 1 };
-        const targetP = name.startsWith('hip_') ? p.kp * pelvisBoost : p.kp;
-        const targetD = p.kd * pelvisBoost;
-        const kp = clamp(prev.kp + (targetP - prev.kp) * a, Math.max(prev.kp - slewK * dt, name.startsWith('hip_') ? hipKMin : 1), Math.min(prev.kp + slewK * dt, maxK));
-        const kd = clamp(prev.kd + (targetD - prev.kd) * b, Math.max(prev.kd - slewD * dt, 1), Math.min(prev.kd + slewD * dt, maxK));
+        const kp = clamp(prev.kp + (tp - prev.kp) * a, Math.max(prev.kp - slewK * dt, 1), Math.min(prev.kp + slewK * dt, maxK));
+        const kd = clamp(prev.kd + (td - prev.kd) * b, Math.max(prev.kd - slewD * dt, 1), Math.min(prev.kd + slewD * dt, maxK));
         const v = { kp, kd };
         _state.set(name, v);
         next.set(name, v);
       }
+      const bias = _state.get(`hip_${side}.bias`) ?? { kp: 0, kd: 0 };
+      bias.kp = p.hip2Bias;
+      _state.set(`hip_${side}.bias`, bias);
     }
   }
   _gains.clear();
