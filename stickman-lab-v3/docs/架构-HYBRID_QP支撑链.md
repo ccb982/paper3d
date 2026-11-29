@@ -3657,3 +3657,49 @@ T=3s：firstLift≈0.81s
 P/D 已分离
 姿态层仍不稳
 ```
+
+## 86. 删除 Stage2 第二套 PD（2026-11-29）
+
+删除：
+
+```text
+stage2Ext.ts
+stage2SupportProjection.ts
+```
+
+原因：
+
+```text
+PoseRef/drive 已有唯一姿态 PD
+Stage2 再写 -Kp·e 是第二套 PD
+两者方向相反，互相抵消
+```
+
+现在：
+
+```text
+PoseRef/drive = 唯一姿态 PD
+Stage2 只剩检测
+支撑 = stage1.tau
+```
+
+回读：
+
+```text
+T=4s：firstLift≈0.95s
+maxFootY≈0.711
+```
+
+说明：
+
+```text
+双 PD 已移除
+但姿态/支撑仍不稳
+```
+
+下一步设计 Stage2 时：
+
+```text
+只调 kp/kd / CoP / 策略目标
+不再写第二套关节 P/D 力矩
+```
