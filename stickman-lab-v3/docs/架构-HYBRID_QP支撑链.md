@@ -3066,3 +3066,32 @@ SQC_STAGE1_QDD_PLAN=0
 ```
 
 接口已保留，下一步需要规划 qdd 低通/轨迹加速度。
+
+## 74. 膝内收修复：PoseRef anchor fallback（2026-11-29）
+
+诊断：
+
+```text
+某些帧 hip/knee PoseRef 没有发布
+→ FrameCommand 没有 hip/knee angle
+→ 膝只有支撑 ext，没有姿态控制
+→ 膝内收
+```
+
+修复：
+
+```text
+poseFrame：
+  若 hip2/knee2 没有 PoseRef
+  用 Stage0 anchor qRef 补位
+```
+
+回读：
+
+```text
+knee_l/0 qRef：0.0349 保持
+T=3s：无抬脚，minFz≈459N
+T=4s：无抬脚，minFz≈125N
+```
+
+膝内收已消除。
