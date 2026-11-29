@@ -128,3 +128,15 @@ src/core/servo/stage1Frame.ts
 ```
 
 SquatCommand 只调用一次，不再分别调用目标与 ext。
+
+## PoseRef 单一入口
+
+新增：
+
+```text
+src/core/servo/poseFrame.ts
+  poseFrame(w)
+    → publishPoseRefs
+```
+
+SquatCommand 不再直接调用 publishPoseRefs。
