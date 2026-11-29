@@ -10,6 +10,7 @@ export interface JointAccError {
   qRef: number;
   q: number;
   qd: number;
+  qdRef: number;
   qdd: number;
   aIk: number;
   err: number;
@@ -91,16 +92,17 @@ function one(w: World, side: 'l' | 'r', name: 'hip' | 'knee' | 'ankle', dt: numb
   const q = j >= 0 ? w.body.dofs[j]!.angle : 0;
   const qd = j >= 0 ? w.body.dofs[j]!.vel : 0;
   const qdd = jointAcc(w, j, dt);
-  const ref = j >= 0 ? getLastPoseRefs(w).get(j)?.rad : undefined;
-  const qRef = Number.isFinite(ref as number) ? ref as number : q;
+  const pr = j >= 0 ? getLastPoseRefs(w).get(j) : undefined;
+  const qRef = Number.isFinite(pr?.rad) ? pr!.rad : q;
+  const qdRef = Number.isFinite(pr?.qdRef) ? pr!.qdRef! : 0;
   const kp = Math.abs(num('SQC_STAGE2_IK_KP', 120));
   const kd = Math.abs(num('SQC_STAGE2_IK_KD', 12));
-  const qddPlan = num('SQC_STAGE2_QDD_PLAN', 0);
-  const aIk = qddPlan + kp * (qRef - q) - kd * qd;
+  const qddPlan = Number.isFinite(pr?.qddPlan) ? pr!.qddPlan! : 0;
+  const aIk = qddPlan + kp * (qRef - q) + kd * (qdRef - qd);
   const aErrRaw = qdd - aIk;
   const aErrDead = Math.abs(num('SQC_STAGE2_AERR_DEAD', 2.0));
   const aErr = Math.abs(aErrRaw) < aErrDead ? 0 : aErrRaw;
-  return { qRef, q, qd, qdd, aIk, err: qRef - q, aErr, aErrRaw };
+  return { qRef, q, qd, qdRef, qdd, aIk, err: qRef - q, aErr, aErrRaw };
 }
 
 function footAuthority(w: World, side: 'l' | 'r'): FootAuthority {
