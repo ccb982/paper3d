@@ -22,6 +22,7 @@ export function applyStage2Ext(w: World, st: Stage2State): Stage2ExtOut {
   const ankleGain = Math.abs(num('SQC_STAGE2_ANKLE_GAIN', 0.2));
   const ankleCap = Math.abs(num('SQC_STAGE2_ANKLE_CAP', 8));
   const out: Stage2ExtOut = { l: { hip: 0, ankle: 0 }, r: { hip: 0, ankle: 0 } };
+  const dbg: Record<string, unknown> = {};
   for (const side of ['l', 'r'] as const) {
     const leg = side === 'l' ? st.l : st.r;
     const push = (name: string, tau: number, passive = false): number => {
@@ -40,6 +41,7 @@ export function applyStage2Ext(w: World, st: Stage2State): Stage2ExtOut {
         ? -Math.abs(num('SQC_STAGE2_HIP_KP', 120)) * h.err * scale - Math.abs(num('SQC_STAGE2_HIP_KD', 12)) * h.qd
         : -hipGain * h.aErr * scale;
       out[side].hip = push(`hip_${side}`, tau, impedance);
+      dbg[side + 'Hip'] = { err: h.err, aErr: h.aErr, tau, hit: Math.abs(out[side].hip) > 1e-9, impedance };
     }
     const a = leg.ankle;
     if (Math.abs(a.aErr) > ankleAerr && a.aErr * a.err < 0) {
@@ -48,8 +50,10 @@ export function applyStage2Ext(w: World, st: Stage2State): Stage2ExtOut {
         ? -Math.abs(num('SQC_STAGE2_ANKLE_KP', 50)) * a.err * scale - Math.abs(num('SQC_STAGE2_ANKLE_KD', 4)) * a.qd
         : -ankleGain * a.aErr * scale;
       out[side].ankle = push(`foot_${side}`, tau, impedance);
+      dbg[side + 'Ankle'] = { err: a.err, aErr: a.aErr, tau, hit: Math.abs(out[side].ankle) > 1e-9, impedance };
     }
   }
   (globalThis as { __SQC_STAGE2_EXT?: unknown }).__SQC_STAGE2_EXT = out;
+  (globalThis as { __SQC_STAGE2_EXT_DEBUG?: unknown }).__SQC_STAGE2_EXT_DEBUG = dbg;
   return out;
 }

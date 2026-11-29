@@ -2941,3 +2941,50 @@ hip 仍未进入最终 writer
 方向判据已修
 hip ext 的触发/写手链还有问题
 ```
+
+## 71. Stage2 消融与调参（2026-11-29）
+
+开关消融（T=4s）：
+
+```text
+SQC_STAGE2_ON=0
+→ firstLift≈1.03s，maxFootY≈0.886
+
+SQC_STAGE2_ON=1
+→ 无抬脚，minFz≈98N
+```
+
+结论：
+
+```text
+Stage2 是正作用，不是副作用
+```
+
+髋阻抗：
+
+```text
+HIP_KP=60, KD=20  → T4 无抬脚，minFz=0
+HIP_KP=200,KD=30  → firstLift≈1.41s
+默认 120/12       → T4 无抬脚，minFz≈98N
+```
+
+踝阻抗：
+
+```text
+ANKLE_KP=30,KD=8  → firstLift≈1.31s
+ANKLE_KP=80,KD=16 → firstLift≈0.43s
+默认 50/4         → T4 无抬脚
+```
+
+当前默认保留：
+
+```text
+HIP_KP=120 KD=12
+ANKLE_KP=50 KD=4
+```
+
+T=6s 仍会掉：
+
+```text
+firstLift≈1.22s
+```

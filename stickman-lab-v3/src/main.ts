@@ -187,6 +187,7 @@ async function boot(): Promise<void> {
       fullDebug: JSON.stringify((globalThis as { __SQC_STAGE1_FULL_DEBUG?: unknown }).__SQC_STAGE1_FULL_DEBUG ?? null),
       poseDebug: JSON.stringify((globalThis as { __SQC_POSE_DEBUG?: unknown }).__SQC_POSE_DEBUG ?? null),
       stage2: JSON.stringify((globalThis as { __SQC_STAGE2_STATE?: unknown }).__SQC_STAGE2_STATE ?? null),
+      stage2ExtDebug: JSON.stringify((globalThis as { __SQC_STAGE2_EXT_DEBUG?: unknown }).__SQC_STAGE2_EXT_DEBUG ?? null),
       sixdTau: JSON.stringify((globalThis as { __SQC_6D_TAU?: unknown }).__SQC_6D_TAU ?? null),
       sixdQRef: JSON.stringify((globalThis as { __SQC_6D_QREF?: unknown }).__SQC_6D_QREF ?? null),
       floatingTau: JSON.stringify((globalThis as { __SQC_FLOATING_TAU?: Record<string, number> }).__SQC_FLOATING_TAU ?? {}),
