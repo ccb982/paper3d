@@ -2784,3 +2784,34 @@ IK 姿态误差和加速度误差已经可读
 Stage2-Hip 独立 ext
 Stage2-Ankle 独立 ext
 ```
+
+## 67. Stage2 检测滤波与触发（2026-11-29）
+
+qdd：
+
+```text
+SQC_STAGE2_QDD_LP=0.25
+SQC_STAGE2_QDD_DEAD=1.0
+SQC_STAGE2_AERR_DEAD=2.0
+```
+
+Stage2 触发只用：
+
+```text
+poseErrMax
+disturbanceNorm
+ankleSat
+```
+
+不再用 aErr 直接触发/控制。
+
+回读：
+
+```text
+t=0.21 poseMax≈0.084 distN≈0.154 trigger=hip
+t=0.41 poseMax≈0.094 distN≈0.122 trigger=hip
+t=0.62 poseMax≈0.157 distN≈0.038 trigger=hip
+t=0.83 poseMax≈0.214 distN≈0.059 trigger=hip
+```
+
+qdd/aErr 仍很脏，但只保留作调试；不参与触发。
