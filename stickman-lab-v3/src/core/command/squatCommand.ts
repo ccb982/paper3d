@@ -4,7 +4,7 @@ import type { CourtState } from '../court';
 import { squatFrame } from '../servo/squat';
 import { proposeFootPosture } from './footPosture';
 import { publishPoseRefs } from '../servo/poseLayer';
-import { buildStage0 } from '../servo/stage0';
+import { getStage0 } from '../servo/stage0Frame';
 import { buildSupportTarget } from '../servo/stage1';
 import { applyStage1Ext } from '../servo/stage1Ext';
 
@@ -44,7 +44,7 @@ export class SquatCommand implements LowerBodyCommand {
       const footTargets = ctl.footAnkle.getTargets();
       if (footTargets) proposeFootPosture(ctx.world, footTargets, 'squat.footPosture');
       if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_POSEREF ?? '1') === '1') publishPoseRefs(ctx.world);
-      if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE1_EXT ?? '1') === '1') { const st0 = buildStage0(ctx.world, ctl); applyStage1Ext(ctx.world, st0, buildSupportTarget(st0, ctx.world.sk.massTotal)); }
+      if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE1_EXT ?? '1') === '1') { const st0 = getStage0(ctx.world, ctl); applyStage1Ext(ctx.world, st0, buildSupportTarget(st0, ctx.world.sk.massTotal)); }
       for (let i = 0; i < this.qRef.length; i++) this.qRef[i] = ctx.world.body.dofs[i]!.angle;
       return {
         qRef: this.qRef,

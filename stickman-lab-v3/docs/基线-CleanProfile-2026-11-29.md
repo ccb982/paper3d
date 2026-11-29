@@ -65,3 +65,19 @@ Stage1 模块
 FrameCommand 组装
 旧链退出
 ```
+
+## 重构记录
+
+### Stage0 单一入口
+
+```text
+src/core/servo/stage0Frame.ts
+  updateStage0 / getStage0
+```
+
+```text
+squatClean 不再重复 buildStage0
+SquatCommand 通过 getStage0 复用同一份实际状态
+```
+
+行为未改，仍是当前 Clean Profile 基线。
