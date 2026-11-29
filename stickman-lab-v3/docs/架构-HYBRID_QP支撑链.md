@@ -1326,3 +1326,26 @@ SQC_PD_SPLIT=1：T=3s 无抬脚，minFz=0
 ```
 
 拆分通道已存在，默认未启用。
+
+## 37. pd split 默认切换实验（回退）
+
+```text
+SQC_PD_SPLIT=1 默认
+→ firstLift≈0.46s
+```
+
+结论：
+
+```text
+Pose angle 还没有被执行层完整接住
+Support ff 还不是 Stage1 完整输出
+不能默认切
+```
+
+已回退：
+
+```text
+SQC_PD_SPLIT=0 默认
+```
+
+下一步必须先做 PoseRef 唯一存储/发布，再切默认。
