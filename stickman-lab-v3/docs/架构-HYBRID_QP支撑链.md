@@ -3559,3 +3559,30 @@ SQC_STAGE2_PROJ=0
 先测 scale/ΔCoP/ΔFz，再决定 reserve
 不能直接默认投影
 ```
+
+## 83. Stage2 投影 scale 回读（2026-11-29）
+
+早期：
+
+```text
+t=0.17 rHip scale=1  dCopX≈-0.0006  dFz≈-9.4  dYaw≈-0.094
+t=0.34 rHip scale=1  dCopX≈0.0004   dFz≈3.8
+t=0.69 lHip scale=1  dCopX≈0.00005  dFz≈0.37
+t=0.86 rHip scale=0.338 dCopX≈-0.0096 dCopZ≈-0.0336 dFz≈43.7
+```
+
+结论：
+
+```text
+早期 scale 大多是 1
+投影没有把 Stage2 权限压没
+T3 失败不是统一 scale 造成
+```
+
+后期 rHip 因 ΔFz/ΔCoP 超预算被缩放。
+
+默认仍：
+
+```text
+SQC_STAGE2_PROJ=0
+```
