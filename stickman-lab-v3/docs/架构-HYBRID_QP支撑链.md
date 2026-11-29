@@ -2867,3 +2867,41 @@ T=6s：firstLift≈1.56s
 Stage2 ext 通道已打通
 但长时稳定性仍不稳
 ```
+
+## 69. Stage2 改为被动阻抗（2026-11-29）
+
+之前：
+
+```text
+tau = -gain * aErr
+channel = active
+```
+
+这是直接削加速度，不是被动刚度/阻尼。
+
+改为：
+
+```text
+tau_hip   = -Kp_hip·poseErr − Kd_hip·qd
+tau_ankle = -Kp_ankle·poseErr − Kd_ankle·qd
+channel = passive
+```
+
+aErr 只做：
+
+```text
+超过阈值
+且方向与 IK 偏差同向
+才启用该侧阻抗
+```
+
+不直接当力矩。
+
+回读：
+
+```text
+T=3s：firstLift≈1.35s
+stage2.ankle 以 passive ext 进入 writer
+```
+
+当前 hip 策略触发少，踝策略先参与。
