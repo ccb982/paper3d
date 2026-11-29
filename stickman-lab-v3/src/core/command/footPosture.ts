@@ -3,6 +3,7 @@ import { propose, PRI } from '../proposalBus';
 import { baseState } from '../servo/baseTable';
 import type { FootAnkleTargets } from '../servo/footAnkleModule';
 import { contactPostureHold } from './contactGate';
+import { setPoseRef } from '../servo/poseLayer';
 
 export function proposeFootPosture(w: World, a: FootAnkleTargets, src: string): void {
   if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_SUPPORT_ONLY_CHAIN ?? '0') === '1') return;
@@ -30,7 +31,8 @@ export function proposeFootPosture(w: World, a: FootAnkleTargets, src: string): 
       const anc = (globalThis as { __SQC_FOOT_ANCHOR?: Record<string, Record<string, number>> }).__SQC_FOOT_ANCHOR?.[side];
       const ancQ = anc ? (ax === 0 ? anc.foot0 : ax === 1 ? anc.foot1 : anc.foot2) : undefined;
       const rad = hold ? (w.body.dofs[i]?.angle ?? a.qRef[i]!) : (ancQ !== undefined ? ancQ : use6d && rad6 !== undefined ? rad6 : a.qRef[i]!);
-      propose({ dof: i, kind: 'angle', pri: PRI.direct, rad, kp, kd, src });
+      if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_POSEREF ?? '0') === '1') setPoseRef(w, { dof: i, rad, kp, kd, src, pri: PRI.direct });
+      else propose({ dof: i, kind: 'angle', pri: PRI.direct, rad, kp, kd, src });
     }
   }
 }

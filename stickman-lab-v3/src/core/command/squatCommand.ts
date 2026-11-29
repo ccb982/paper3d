@@ -3,6 +3,7 @@ import type { ControlModule } from '../control';
 import type { CourtState } from '../court';
 import { squatFrame } from '../servo/squat';
 import { proposeFootPosture } from './footPosture';
+import { publishPoseRefs } from '../servo/poseLayer';
 
 type KernelGlobals = {
   __V3_SQUAT_COURT?: CourtState | null;
@@ -39,6 +40,7 @@ export class SquatCommand implements LowerBodyCommand {
       squatFrame(ctx.world, ctl, court);
       const footTargets = ctl.footAnkle.getTargets();
       if (footTargets) proposeFootPosture(ctx.world, footTargets, 'squat.footPosture');
+      if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_POSEREF ?? '0') === '1') publishPoseRefs(ctx.world);
       for (let i = 0; i < this.qRef.length; i++) this.qRef[i] = ctx.world.body.dofs[i]!.angle;
       return {
         qRef: this.qRef,

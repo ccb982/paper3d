@@ -1349,3 +1349,50 @@ SQC_PD_SPLIT=0 默认
 ```
 
 下一步必须先做 PoseRef 唯一存储/发布，再切默认。
+
+## 38. PoseRef 唯一存储/发布（2026-09-29）
+
+新增：
+
+```text
+src/core/servo/poseLayer.ts
+  setPoseRef()
+  publishPoseRefs()
+```
+
+规则：
+
+```text
+pd split / FootPosture 不再直接 propose angle
+先写入 PoseRef
+每帧末尾统一 publish 一次
+```
+
+开关：
+
+```text
+SQC_POSEREF=1
+SQC_PD_SPLIT=1
+```
+
+默认仍关闭。
+
+回读：
+
+```text
+SQC_POSEREF=1 & SQC_PD_SPLIT=1
+firstLift≈1.41s
+```
+
+说明：
+
+```text
+qRef 单点发布已接
+执行层还没完全吃下 PoseRef
+```
+
+下一步：
+
+```text
+确认 PoseRef 发布的 hip/knee angle 实际进入 FrameCommand
+```

@@ -38,6 +38,7 @@ import { measureActualForceChain } from './actualForceChain';
 import { solveStaticLegTorques, type LegContactPoint } from './legInverseDynamics';
 import { updateFootAnchor, publishFootAnchors } from './footGrip';
 import { buildStage0 } from './stage0';
+import { setPoseRef } from './poseLayer';
 import { ankleSupportCommand } from './ankleSupportCommand';
 import { evalFootContactTask } from './footContactTask';
 import { evalContactState, type ContactState } from './contactState';
@@ -498,7 +499,7 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
 
   if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_PD_SPLIT ?? '0') === '1') {
     // Pose 只写角度参考；Support 只写 ff ext；Passive 已独立写入。
-    propose({ dof: i, kind: 'angle', pri, rad: target, kp, kd, src });
+    setPoseRef(w, { dof: i, rad: target, kp, kd, src, pri });
     if (Math.abs(ff) > 1e-9) propose({ dof: i, kind: 'ext', pri, channel: 'support', tau: ff, src });
     const gs = globalThis as { __PD_SPLIT?: Record<string, number> };
     gs.__PD_SPLIT = gs.__PD_SPLIT ?? {};
