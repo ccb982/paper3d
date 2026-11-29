@@ -2815,3 +2815,55 @@ t=0.83 poseMax≈0.214 distN≈0.059 trigger=hip
 ```
 
 qdd/aErr 仍很脏，但只保留作调试；不参与触发。
+
+## 68. Stage2 Hip/Ankle ext 初版（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/stage2Ext.ts
+```
+
+规则：
+
+```text
+|aErr| > 阈值
+且 aErr · poseErr > 0
+才削该侧
+```
+
+先髋：
+
+```text
+stage2.hip
+```
+
+再踝：
+
+```text
+stage2.ankle
+```
+
+只写：
+
+```text
+ext channel=active
+```
+
+不写 qRef，不碰 Stage1 W。
+
+回读：
+
+```text
+T=3s：无抬脚，minFz≈403N
+stage2.ankle 已进入最终 writer
+T=4s：firstLift≈0.47s
+T=6s：firstLift≈1.56s
+```
+
+结论：
+
+```text
+Stage2 ext 通道已打通
+但长时稳定性仍不稳
+```
