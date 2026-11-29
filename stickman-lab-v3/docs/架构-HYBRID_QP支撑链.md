@@ -1774,3 +1774,53 @@ maxFootY≈0.535
 ```
 
 这是 clean profile，不是稳定 profile。
+
+## 48. Clean profile 逐帧回读（2026-11-29）
+
+T=4s 失败过程：
+
+```text
+t≈0.90  hip_l/2 qRef≈1.736，support ext 还在
+t≈0.91  hip_l/2 qRef 跳到≈2.219，hip tau→0
+t≈0.92  fz→0
+t≈1.13  双足 fz≈0
+```
+
+同时：
+
+```text
+stage1Ext.proposals 一直=6
+```
+
+说明：
+
+```text
+Stage1 ext 不是没生成
+是 qRef 先跳，脚离地，contact 消失
+Stage1 按实际接触计算，于是停止出力
+```
+
+根因顺序：
+
+```text
+PoseRef/旧姿态目标跳变
+→ 髋 qRef 跳
+→ 支撑 ext 变 0
+→ 脚离地
+→ 实际接触消失
+→ Stage1 无法再支撑
+```
+
+结论：
+
+```text
+Clean profile 支撑链本身已经接上
+失败点在姿态参考跳变/实际接触丢失
+```
+
+下一步：
+
+```text
+PoseRef 必须来自稳定 IK/锚点
+不允许运行时跳变
+```
