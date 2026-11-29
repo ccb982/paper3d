@@ -410,7 +410,7 @@ export class ControlModule {
       const squatMode = baseState() === 'squat';
       const SQUAT_WRITERS = new Set([
         'squat.upperBase', 'squat.upperRighting', 'squat.spinePair', 'squat.hip0', 'squat.hip1', 'squat.hip1.passive', 'squat.hip2', 'squat.knee2',
-        'squat.knee0', 'squat.knee1', 'squat.foot2.cop', 'squat.foot2.base', 'squat.footPosture', 'supportOnly.tau', 'supportOnly.qref', 'supportOnly.qrefQp', 'supportOnly.qrefHold', 'supportChainV2.tau', 'supportChainV2.ikQRef', 'lowerCommand.ankleSupport',
+        'squat.knee0', 'squat.knee1', 'squat.foot2.cop', 'squat.foot2.base', 'squat.footPosture', 'supportOnly.tau', 'supportOnly.qref', 'supportOnly.qrefQp', 'supportOnly.qrefHold', 'supportChainV2.tau', 'supportChainV2.ikQRef', 'supportChainV2.anchorQRef', 'lowerCommand.ankleSupport',
       ]);
       const lowerExternalNow = (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD === true;
       const proposals = (squatMode

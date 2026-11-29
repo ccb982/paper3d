@@ -77,13 +77,17 @@ export function anchorQRef(w: World, a: FootAnchor): FootAnchorQRef | null {
 
 export function publishFootAnchors(w: World): void {
   const m = _anchors.get(w);
-  const out: Partial<Record<'l' | 'r', FootAnchorQRef & { active: number; t: number }>> = {};
+  const out: Partial<Record<'l' | 'r', FootAnchorQRef & { active: number; t: number; pos: FootAnchor['pos']; err: number }>> = {};
   if (m) {
     for (const side of ['l', 'r'] as const) {
       const a = m.get(side);
       if (!a) continue;
       const q = anchorQRef(w, a);
-      if (q) out[side] = { ...q, active: 1, t: a.t };
+      const fb = footBody(w, side);
+      if (q) out[side] = {
+        ...q, active: 1, t: a.t, pos: a.pos,
+        err: fb ? Math.hypot(fb.p.x - a.pos.x, fb.p.y - a.pos.y, fb.p.z - a.pos.z) : 0,
+      };
     }
   }
   (globalThis as { __SQC_FOOT_ANCHOR?: unknown }).__SQC_FOOT_ANCHOR = out;

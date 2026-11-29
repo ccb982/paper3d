@@ -904,3 +904,34 @@ V2 fz 可以接
 ```
 
 旧链其余执行全部保留。
+
+## 29. Stage0 全腿锚点实验（回退）
+
+尝试：
+
+```text
+anchor qRef → hip0/hip2/knee0/knee2
+W 误差大时降 fz
+```
+
+结果：
+
+```text
+firstLift≈0.39s
+```
+
+原因：
+
+```text
+旧链 qRef 与 anchor qRef 同时写
+仲裁冲突
+```
+
+已回退。当前仍只有 FootPosture 使用 anchor qRef。
+
+结论：
+
+```text
+Stage0 重构前必须先确定唯一 qRef 写手
+否则全腿 anchor qRef 会与旧链打架
+```

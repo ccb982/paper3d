@@ -1290,13 +1290,14 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const supportGripGate = num('SQC_SUPPORT_GRIP_GATE', 0) !== 0;
     const supportActiveNow = v2 ? fcS.contact : (s === 'l' ? contactStateL.supportActive : contactStateR.supportActive);
     const fzUse = supportActiveNow ? (supportGripGate && !supportGripNow ? 0 : fzUseRawFinal) : 0;
-    const fxUse = useQp ? qp!.fx[qi]! : 0;
-    const copXUse = useQp ? qp!.copX[qi]! : wrench.copX;
+    const v2Cop = v2 && num('SQC_V2_COP', 0) !== 0;
+    const fxUse = v2Cop ? v2!.fx : useQp ? qp!.fx[qi]! : 0;
+    const copXUse = v2Cop ? v2!.copX : useQp ? qp!.copX[qi]! : wrench.copX;
     // Support uses the measured CoP when valid; the target CoP is reserved for righting.
-    const copXSupport = num('SQC_SUPPORT_ACTUAL_COP', 1) !== 0 && fcS.copValid && fcS.contact ? fcS.copXFiltered : copXUse;
+    const copXSupport = !v2Cop && num('SQC_SUPPORT_ACTUAL_COP', 1) !== 0 && fcS.copValid && fcS.contact ? fcS.copXFiltered : copXUse;
     const copZSupport = num('SQC_SUPPORT_ACTUAL_COP', 1) !== 0 && fcS.copValid && fcS.contact ? fcS.copZFiltered : wrench.copZ;
     const fcUse = { ...fcS, copX: copXSupport, copZ: copZSupport };
-    const contacts = useQp ? [] : (num('SQC_SUPPORT_CONTACTS', 1) === 1 ? legContactPoints(w, s) : []);
+    const contacts = v2Cop || useQp ? [] : (num('SQC_SUPPORT_CONTACTS', 1) === 1 ? legContactPoints(w, s) : []);
     let cl = _contactLatch.get(st);
     if (!cl) { cl = { l: { active: false, since: 0, lostAt: -1, count: 0, fzLp: 0 }, r: { active: false, since: 0, lostAt: -1, count: 0, fzLp: 0 } }; _contactLatch.set(st, cl); }
     const contactState = updateContactLatch(cl[s], fcS.fzFiltered, contacts.length, w.clock, w.dt, {
