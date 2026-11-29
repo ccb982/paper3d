@@ -2870,3 +2870,23 @@ T=6s：firstLift≈1.24s
 ```
 
 T4 明显改善，T6 仍失稳。
+
+## 97. 关节 PD 优先级（2026-11-29）
+
+当前落地：
+
+```text
+Stage2 只管 hip / knee
+foot/ankle 归 Stage1 / FootPosture
+```
+
+不是硬分家，但最终关节 PD 只有一个来源。
+
+回读：
+
+```text
+T=4s：liftFrames=2，firstLift≈1.97s，maxFootY≈0.093
+T=6s：firstLift≈1.90s
+```
+
+T4 接近稳定，T6 仍失稳。
