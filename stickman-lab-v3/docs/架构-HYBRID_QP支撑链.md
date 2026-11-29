@@ -2732,3 +2732,55 @@ Stage3 恢复权限
 ```
 
 三者共享同一套 CoP/CoM/踝预算。
+
+## 66. Stage2 检测层（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/stage2Detect.ts
+```
+
+基于 IK/PoseRef：
+
+```text
+qRef ← poseLayer getLastPoseRefs
+qActual / qdActual
+qddActual ← __ACC_OBS
+
+aIk = Kp(qRef−q) − Kd qd
+aErr = qddActual − aIk
+```
+
+同时检测：
+
+```text
+CoM / XCoM
+CoP
+CoP margin
+ankle saturation
+disturbance = |XCoM − CoP|
+trigger = none / ankle / hip
+```
+
+回读：
+
+```text
+t≈0.22  hipErr=−0.092  hipAErr=10.54  copMargin=0.144
+t≈0.88  hipErr=+0.034  hipAErr=−8.44  copMargin=0.141
+```
+
+说明：
+
+```text
+IK 姿态误差和加速度误差已经可读
+当前 trigger 仍为 none
+真实阈值/hip/ankle 分配还未启用
+```
+
+下一步：
+
+```text
+Stage2-Hip 独立 ext
+Stage2-Ankle 独立 ext
+```

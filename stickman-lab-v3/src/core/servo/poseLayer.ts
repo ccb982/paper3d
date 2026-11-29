@@ -11,6 +11,7 @@ export interface PoseRefValue {
 }
 
 const _refs = new WeakMap<World, Map<number, PoseRefValue>>();
+const _last = new WeakMap<World, Map<number, PoseRefValue>>();
 
 function store(w: World): Map<number, PoseRefValue> {
   let m = _refs.get(w);
@@ -34,5 +35,10 @@ export function publishPoseRefs(w: World): void {
     if (!Number.isFinite(v.rad)) continue;
     propose({ dof: v.dof, kind: 'angle', pri: v.pri ?? PRI.direct, rad: v.rad, kp: v.kp, kd: v.kd, src: v.src });
   }
+  _last.set(w, new Map(m));
   resetPoseRefs(w);
+}
+
+export function getLastPoseRefs(w: World): Map<number, PoseRefValue> {
+  return _last.get(w) ?? new Map();
 }
