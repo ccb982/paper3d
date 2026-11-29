@@ -1735,3 +1735,42 @@ Stage0 实际状态
 ```
 
 不再启用 PoseRef 默认，避免同时引入姿势链风险。
+
+## 47. Clean Profile（2026-11-29）
+
+默认切到：
+
+```text
+SQC_SUPPORT_QP=0
+SQC_FLOATING_ID=0
+SQC_STAGE1_EXT=1
+SQC_STAGE1_ONLY=1
+SQC_POSEREF=1
+SQC_PD_SPLIT=1
+```
+
+目标：
+
+```text
+只保留 Stage0 实际
+→ PoseRef
+→ Stage1 目标支撑
+→ stage1.tau
+```
+
+回读：
+
+```text
+T=4s：firstLift≈1.29s
+maxFootY≈0.535
+```
+
+结论：
+
+```text
+旧 supportQp/floating 已停
+架构单链目标已切
+但 Stage1 ext 仍没有稳定接住
+```
+
+这是 clean profile，不是稳定 profile。

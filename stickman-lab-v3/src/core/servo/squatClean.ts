@@ -418,7 +418,7 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
   });
   kp = md.kp;
   kd = md.kd;
-  const splitMode = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_PD_SPLIT ?? '0') === '1';
+  const splitMode = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_PD_SPLIT ?? '1') === '1';
   const supportLegDamp = src === 'squat.hip2' || src === 'squat.knee2';
   if (supportLegDamp && !splitMode) kd = 0;
   {
@@ -501,7 +501,7 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
   // 被动组织只产生被动力矩，独立于主动 tau；Executor 的 passive 通道自封顶 τmax。
   if (Math.abs(passive) > 1e-9) w.executor.addPassiveTorque(i, passive);
 
-  if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_PD_SPLIT ?? '0') === '1') {
+  if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_PD_SPLIT ?? '1') === '1') {
     // Pose 只写角度参考；Support 只写 ff ext；Passive 已独立写入。
     setPoseRef(w, { dof: i, rad: target, kp, kd, src, pri });
     if (Math.abs(ff) > 1e-9) propose({ dof: i, kind: 'ext', pri, channel: 'support', tau: ff, src });
@@ -999,7 +999,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     fzL: crL.fz, fzR: crR.fz, speedL: crL.footSpeed, speedR: crR.footSpeed,
   };
   const copMargin = Math.abs(num('SQC_SUPPORT_COP_MARGIN', 0.02));
-  const qpOn = num('SQC_SUPPORT_QP', 1) === 1;
+  const qpOn = num('SQC_SUPPORT_QP', 0) === 1;
   const hipKp = Math.abs(num('SQC_SUPPORT_HIP_KP', 500));
   const hipKd = Math.abs(num('SQC_SUPPORT_HIP_KD', 20));
   const hipAccCap = Math.abs(num('SQC_SUPPORT_HIP_ACC_CAP', 3));
@@ -1036,7 +1036,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     contactR: contactR ? 1 : 0,
   };
   const floatingPressureRatio = qp && qp.fz[0] + qp.fz[1] > 1e-6 ? qp.fz[0] / (qp.fz[0] + qp.fz[1]) : 0.5;
-  const floatingOn = num('SQC_FLOATING_ID', 1) !== 0;
+  const floatingOn = num('SQC_FLOATING_ID', 0) !== 0;
   const floatingMix = Math.max(0, Math.min(1, num('SQC_FLOATING_MIX', 1)));
   let floating: ReturnType<typeof solveFloatingBaseId> | null = null;
   if (floatingOn && stage0Support) {
