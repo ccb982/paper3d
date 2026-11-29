@@ -188,3 +188,41 @@ ext support: stage1.tau
 ```
 
 FrameCommand 组装没有第二出口。
+
+## 2026-11-29 基线更新：Full Lower ID
+
+默认：
+
+```text
+SQC_STAGE1_FULL_ID=1
+SQC_STAGE1_FULL_SIGN=-1
+```
+
+Stage1：
+
+```text
+τ_l = h_l − J_c,lᵀW + M_ll q̈_plan
+q̈_plan = 0
+```
+
+回读：
+
+```text
+T=4s：firstLift≈1.38s
+maxFootY≈0.103
+minFzTotal≈78N
+```
+
+这是当前效果基线，不是稳定完成版。
+
+## 删除清单
+
+无引用旧模块已删除：
+
+```text
+baselineTone
+bilateralInverseDynamics
+rightingScheduler
+shankLateral
+supportController
+```
