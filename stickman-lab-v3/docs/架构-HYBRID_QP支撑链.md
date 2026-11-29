@@ -1287,3 +1287,42 @@ rawPd + ff + passive
 4. Stage1 只写 support ext
 5. 最后停旧 pdg 混合写手
 ```
+
+## 36. pd() 三分量拆分（2026-11-29）
+
+新增开关：
+
+```text
+SQC_PD_SPLIT=1
+```
+
+拆分：
+
+```text
+PosePD
+  kind=angle
+  target / kp / kd
+
+SupportExt
+  kind=ext
+  channel=support
+  只送 ff
+
+Passive
+  executor.addPassiveTorque
+```
+
+默认：
+
+```text
+SQC_PD_SPLIT=0
+```
+
+当前回读：
+
+```text
+SQC_PD_SPLIT=0：T=3s 无抬脚，minFz≈23N
+SQC_PD_SPLIT=1：T=3s 无抬脚，minFz=0
+```
+
+拆分通道已存在，默认未启用。

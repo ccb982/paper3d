@@ -496,6 +496,16 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
   // 被动组织只产生被动力矩，独立于主动 tau；Executor 的 passive 通道自封顶 τmax。
   if (Math.abs(passive) > 1e-9) w.executor.addPassiveTorque(i, passive);
 
+  if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_PD_SPLIT ?? '0') === '1') {
+    // Pose 只写角度参考；Support 只写 ff ext；Passive 已独立写入。
+    propose({ dof: i, kind: 'angle', pri, rad: target, kp, kd, src });
+    if (Math.abs(ff) > 1e-9) propose({ dof: i, kind: 'ext', pri, channel: 'support', tau: ff, src });
+    const gs = globalThis as { __PD_SPLIT?: Record<string, number> };
+    gs.__PD_SPLIT = gs.__PD_SPLIT ?? {};
+    gs.__PD_SPLIT[`${name}/${axis}`] = 1;
+    return;
+  }
+
   if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_SQUAT_DBG ?? '0') === '1') {
     const g = globalThis as unknown as { __PD_TAU?: Record<string, number> };
     const o = g.__PD_TAU ?? {};
