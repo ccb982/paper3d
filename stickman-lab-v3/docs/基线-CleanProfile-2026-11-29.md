@@ -140,3 +140,51 @@ src/core/servo/poseFrame.ts
 ```
 
 SquatCommand 不再直接调用 publishPoseRefs。
+
+## FrameCommand 收口 / 旧支撑退出
+
+FrameCommand 仍由唯一出口组装：
+
+```text
+proposalBus 仲裁
+→ createFrameCommand
+→ patchJoint
+→ PD / executor
+```
+
+Clean Profile 下：
+
+```text
+SQC_SUPPORT_QP=0
+SQC_FLOATING_ID=0
+SQC_STAGE1_ONLY=1
+```
+
+因此旧支撑链已退出：
+
+```text
+旧 supportQp：不写
+旧 floating：不写
+旧 hip2/knee2 support ff：清零
+lowerCommand.ankleSupport：关闭
+```
+
+仍然保留的旧底座：
+
+```text
+姿态 PD / IK qRef
+静态 ID
+FootPosture
+PD 执行
+```
+
+这些是姿态/执行底座，不是旧支撑链。
+
+当前写手：
+
+```text
+angle: PoseRef / FootPosture
+ext support: stage1.tau
+```
+
+FrameCommand 组装没有第二出口。
