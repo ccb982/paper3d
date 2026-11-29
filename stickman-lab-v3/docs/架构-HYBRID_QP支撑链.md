@@ -2592,3 +2592,30 @@ maxFootY≈0.112
 ```
 
 仍未稳定，但 PoseRef 增益不再抖。
+
+## 89. PoseRef 改用 IK 目标（2026-11-29）
+
+删除：
+
+```text
+poseRad = anchor.hip0/knee0/hip2/knee2
+```
+
+改为：
+
+```text
+poseRad = target（IK/姿态目标）
+```
+
+回读：
+
+```text
+T=4s：firstLift≈1.33s
+all writers 恢复 hip/knee angle
+```
+
+膝内收的随机目标问题：
+
+```text
+anchor 捕获值不再是膝0目标
+```

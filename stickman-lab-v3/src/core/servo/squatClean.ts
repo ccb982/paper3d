@@ -504,17 +504,7 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
 
   if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_PD_SPLIT ?? '1') === '1') {
     // Pose 只写角度参考；Support 只写 ff ext；Passive 已独立写入。
-    let poseRad = target;
-    if (num('SQC_STAGE1_ANCHOR_QREF', 1) !== 0 && /^(hip|knee)_/.test(name)) {
-      const side = name.endsWith('_l') ? 'l' : name.endsWith('_r') ? 'r' : '';
-      const anc = (globalThis as { __SQC_FOOT_ANCHOR?: Record<string, { hip0: number; hip2: number; knee0: number; knee2: number }> }).__SQC_FOOT_ANCHOR?.[side];
-      if (anc) {
-        if (name.startsWith('hip') && axis === 0) poseRad = anc.hip0;
-        else if (name.startsWith('hip') && axis === 2) poseRad = anc.hip2;
-        else if (name.startsWith('knee') && axis === 0) poseRad = anc.knee0;
-        else if (name.startsWith('knee') && axis === 2) poseRad = anc.knee2;
-      }
-    }
+    const poseRad = target;
     setPoseRef(w, { dof: i, rad: poseRad, kp: poseKpIn, kd: poseKdIn, src, pri });
     if (Math.abs(ff) > 1e-9) propose({ dof: i, kind: 'ext', pri, channel: 'support', tau: ff, src });
     const gs = globalThis as { __PD_SPLIT?: Record<string, unknown> };
