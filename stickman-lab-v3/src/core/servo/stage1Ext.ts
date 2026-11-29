@@ -30,6 +30,7 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
     const fc = sampleFootContact(w, side);
     let id = solveStaticLegTorques(w, side, { ...fc, copX: cop, copZ }, fz, {}, {}, [], 0);
     if (num('SQC_STAGE1_FULL_ID', 1) !== 0) {
+      const staticId = { ...id };
       const dyn = buildLowerBodyDynamics(w);
       const contact = new Array<number>(dyn.dofs.length).fill(0);
       for (const sd of ['l', 'r'] as const) {
@@ -52,6 +53,16 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
         hip: fs * (tauMap.get(`hip_${side}/2`) ?? id.hip),
         knee: fs * (tauMap.get(`knee_${side}/2`) ?? id.knee),
         ankle: fs * (tauMap.get(`foot_${side}/2`) ?? id.ankle),
+      };
+      const gdbg = globalThis as { __SQC_STAGE1_FULL_DEBUG?: Record<string, unknown> };
+      gdbg.__SQC_STAGE1_FULL_DEBUG = gdbg.__SQC_STAGE1_FULL_DEBUG ?? {};
+      gdbg.__SQC_STAGE1_FULL_DEBUG[side] = {
+        staticHip: staticId.hip, staticKnee: staticId.knee, staticAnkle: staticId.ankle,
+        fullHip: id.hip, fullKnee: id.knee, fullAnkle: id.ankle,
+        gravHip: dyn.gravity[dyn.names.indexOf(`hip_${side}/2`)] ?? 0,
+        gravKnee: dyn.gravity[dyn.names.indexOf(`knee_${side}/2`)] ?? 0,
+        contactHip: contact[dyn.names.indexOf(`hip_${side}/2`)] ?? 0,
+        contactKnee: contact[dyn.names.indexOf(`knee_${side}/2`)] ?? 0,
       };
     }
     if (num('SQC_STAGE1_NULL', 0) !== 0) {

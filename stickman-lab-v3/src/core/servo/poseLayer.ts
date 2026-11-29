@@ -22,6 +22,9 @@ export function resetPoseRefs(w: World): void { _refs.delete(w); }
 
 export function setPoseRef(w: World, v: PoseRefValue): void {
   store(w).set(v.dof, v);
+  const g = globalThis as { __SQC_POSE_DEBUG?: Record<string, unknown> };
+  g.__SQC_POSE_DEBUG = g.__SQC_POSE_DEBUG ?? {};
+  g.__SQC_POSE_DEBUG[String(v.dof)] = { rad: v.rad, src: v.src, kp: v.kp, kd: v.kd };
 }
 
 export function publishPoseRefs(w: World): void {
