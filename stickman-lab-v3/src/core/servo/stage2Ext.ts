@@ -43,7 +43,7 @@ export function applyStage2Ext(w: World, st: Stage2State): Stage2ExtOut {
         ? -Math.abs(num('SQC_STAGE2_HIP_KP', 120)) * h.err * scale - Math.abs(num('SQC_STAGE2_HIP_KD', 12)) * (h.qd - h.qdRef)
         : -hipGain * h.aErr * scale;
       const f = sampleFootContact(w, side);
-      const proj = num('SQC_STAGE2_PROJ', 0) !== 0 ? projectStage2Torque({ w, side, footX: f.footX, footY: f.footY, footZ: f.footZ, tauHip: tau, tauKnee: 0, tauAnkle: 0, fz: f.fz, halfX: f.copHalfX }) : { tauHip: tau, tauKnee: 0, tauAnkle: 0, scale: 1, deltaW: [0,0,0,0,0,0] };
+      const proj = num('SQC_STAGE2_PROJ', 0) !== 0 ? projectStage2Torque({ w, side, footX: f.footX, footY: f.footY, footZ: f.footZ, tauHip: tau, tauKnee: 0, tauAnkle: 0, fz: f.fz, halfX: f.copHalfX, halfZ: f.copHalfZ, copX: f.copXFiltered, copZ: f.copZFiltered }) : { tauHip: tau, tauKnee: 0, tauAnkle: 0, scale: 1, deltaW: [0,0,0,0,0,0] };
       out[side].hip = push(`hip_${side}`, proj.tauHip, impedance);
       dbg[side + 'Hip'] = { err: h.err, aErr: h.aErr, tau, hit: Math.abs(out[side].hip) > 1e-9, impedance };
     }
@@ -54,7 +54,7 @@ export function applyStage2Ext(w: World, st: Stage2State): Stage2ExtOut {
         ? -Math.abs(num('SQC_STAGE2_ANKLE_KP', 50)) * a.err * scale - Math.abs(num('SQC_STAGE2_ANKLE_KD', 4)) * (a.qd - a.qdRef)
         : -ankleGain * a.aErr * scale;
       const f = sampleFootContact(w, side);
-      const proj = num('SQC_STAGE2_PROJ', 0) !== 0 ? projectStage2Torque({ w, side, footX: f.footX, footY: f.footY, footZ: f.footZ, tauHip: 0, tauKnee: 0, tauAnkle: tau, fz: f.fz, halfX: f.copHalfX }) : { tauHip: 0, tauKnee: 0, tauAnkle: tau, scale: 1, deltaW: [0,0,0,0,0,0] };
+      const proj = num('SQC_STAGE2_PROJ', 0) !== 0 ? projectStage2Torque({ w, side, footX: f.footX, footY: f.footY, footZ: f.footZ, tauHip: 0, tauKnee: 0, tauAnkle: tau, fz: f.fz, halfX: f.copHalfX, halfZ: f.copHalfZ, copX: f.copXFiltered, copZ: f.copZFiltered }) : { tauHip: 0, tauKnee: 0, tauAnkle: tau, scale: 1, deltaW: [0,0,0,0,0,0] };
       out[side].ankle = push(`foot_${side}`, proj.tauAnkle, impedance);
       dbg[side + 'Ankle'] = { err: a.err, aErr: a.aErr, tau, hit: Math.abs(out[side].ankle) > 1e-9, impedance };
     }

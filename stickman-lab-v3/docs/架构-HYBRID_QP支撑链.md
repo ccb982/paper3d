@@ -3508,3 +3508,54 @@ SQC_STAGE2_PROJ=0
 ```
 
 下一步需要 Delta W 的 CoP/fz 分解更准确，不能只调放大系数。
+
+## 82. ΔW 分解投影（2026-11-29）
+
+`stage2SupportProjection` 现在分解：
+
+```text
+ΔCoP_x = ΔW_tz / fz
+ΔCoP_z = -ΔW_tx / fz
+ΔFz    = ΔW_fy
+ΔYaw   = ΔW_ty
+Lateral = hypot(ΔW_fx, ΔW_fz)
+```
+
+分别按：
+
+```text
+CoP x/z reserve
+Fz reserve
+Yaw reserve
+Lateral reserve
+```
+
+缩放。
+
+A/B：
+
+```text
+SQC_STAGE2_PROJ=1
+→ firstLift≈0.62s
+```
+
+原因：
+
+```text
+初始 CoP 已接近 reserve 边
+scale 被压得很小
+Stage2 权限消失
+```
+
+默认仍：
+
+```text
+SQC_STAGE2_PROJ=0
+```
+
+下一步：
+
+```text
+先测 scale/ΔCoP/ΔFz，再决定 reserve
+不能直接默认投影
+```

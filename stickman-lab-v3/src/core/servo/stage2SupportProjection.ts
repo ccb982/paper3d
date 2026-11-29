@@ -7,11 +7,14 @@ export interface Stage2ProjectionInput {
   footX: number;
   footY: number;
   footZ: number;
+  halfX: number;
+  halfZ: number;
+  copX: number;
+  copZ: number;
   tauHip: number;
   tauKnee: number;
   tauAnkle: number;
   fz: number;
-  halfX: number;
 }
 
 export interface Stage2ProjectionOutput {
@@ -20,6 +23,10 @@ export interface Stage2ProjectionOutput {
   tauAnkle: number;
   scale: number;
   deltaW: number[];
+  dCopX: number;
+  dCopZ: number;
+  dFz: number;
+  dYaw: number;
 }
 
 function solve6(A: number[][], b: number[]): number[] | null {
@@ -40,6 +47,11 @@ function solve6(A: number[][], b: number[]): number[] | null {
     }
   }
   return a.map((row) => row[n]!);
+}
+
+function num(k: string, d: number): number {
+  const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
+  return Number.isFinite(v) ? v : d;
 }
 
 export function projectStage2Torque(i: Stage2ProjectionInput): Stage2ProjectionOutput {
@@ -66,18 +78,30 @@ export function projectStage2Torque(i: Stage2ProjectionInput): Stage2ProjectionO
   }
   const dW = solve6(A, b) ?? [0, 0, 0, 0, 0, 0];
   const fz = Math.max(1, i.fz);
+  const dCopX = dW[5]! / fz;
+  const dCopZ = -dW[3]! / fz;
+  const dFz = dW[1]!;
+  const dYaw = dW[4]!;
   const lateral = Math.hypot(dW[0]!, dW[2]!);
-  const normal = Math.abs(dW[1]!);
-  const moment = Math.hypot(dW[3]!, dW[4]!);
-  const lateralMax = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE2_DW_LAT ?? 0.05)) * fz;
-  const normalMax = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE2_DW_N ?? 0.1)) * fz;
-  const momentMax = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE2_DW_M ?? 0.15)) * fz * Math.abs(i.halfX);
-  const scale = Math.min(1, lateralMax / Math.max(1e-6, lateral), normalMax / Math.max(1e-6, normal), momentMax / Math.max(1e-6, moment));
+  const reserveX = Math.max(0, Math.abs(i.halfX) * num('SQC_STAGE2_COP_X_FRAC', 0.7) - Math.abs(i.copX - i.footX));
+  const reserveZ = Math.max(0, Math.abs(i.halfZ) * num('SQC_STAGE2_COP_Z_FRAC', 0.7) - Math.abs(i.copZ - i.footZ));
+  const maxCopX = Math.max(0.001, reserveX);
+  const maxCopZ = Math.max(0.001, reserveZ);
+  const maxFz = Math.max(1, Math.abs(num('SQC_STAGE2_FZ_FRAC', 0.1)) * fz);
+  const maxYaw = Math.max(0.001, Math.abs(num('SQC_STAGE2_YAW_FRAC', 0.2)) * fz * Math.max(0.01, i.halfX));
+  const maxLat = Math.max(0.001, Math.abs(num('SQC_STAGE2_LAT_FRAC', 0.1)) * fz);
+  const scale = Math.min(
+    1,
+    maxCopX / Math.max(1e-9, Math.abs(dCopX)),
+    maxCopZ / Math.max(1e-9, Math.abs(dCopZ)),
+    maxFz / Math.max(1e-9, Math.abs(dFz)),
+    maxYaw / Math.max(1e-9, Math.abs(dYaw)),
+    maxLat / Math.max(1e-9, lateral),
+  );
   return {
     tauHip: i.tauHip * scale,
     tauKnee: i.tauKnee * scale,
     tauAnkle: i.tauAnkle * scale,
-    scale,
-    deltaW: dW,
+    scale, deltaW: dW, dCopX, dCopZ, dFz, dYaw,
   };
 }
