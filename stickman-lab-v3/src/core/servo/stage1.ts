@@ -11,25 +11,28 @@ export function buildSupportTarget(st: Stage0State, mass: number): SupportTarget
   const activeR = r.contact || r.anchorActive;
   const omega = Math.sqrt(g / Math.max(0.3, st.comY));
   const xcp = st.comX + st.comVX / omega;
+  const zcp = st.comZ + st.comVZ / omega;
   let fzL = 0;
   let fzR = 0;
   if (activeL && activeR) {
-    const dx = r.footX - l.footX;
-    const t = Math.abs(dx) > 1e-6 ? (r.footX - xcp) / dx : 0.5;
+    const dz = r.footZ - l.footZ;
+    const t = Math.abs(dz) > 1e-6 ? (r.footZ - zcp) / dz : 0.5;
     fzL = total * clamp(t, 0, 1);
     fzR = total - fzL;
   } else if (activeL) fzL = total;
   else if (activeR) fzR = total;
-  const copFor = (f: typeof l, fz: number): number => {
-    if (!f.contact || fz <= 1e-6) return f.footX;
-    const lo = f.footX - Math.abs(f.halfX);
-    const hi = f.footX + Math.abs(f.halfX);
-    return clamp(xcp, lo, hi);
+  const copFor = (f: typeof l, fz: number, want: number, axis: 'x' | 'z'): number => {
+    if (!f.contact || fz <= 1e-6) return axis === 'x' ? f.footX : f.footZ;
+    const center = axis === 'x' ? f.footX : f.footZ;
+    const half = axis === 'x' ? f.halfX : f.halfZ;
+    return clamp(want, center - Math.abs(half), center + Math.abs(half));
   };
   return {
     fzL, fzR,
-    copL: copFor(l, fzL),
-    copR: copFor(r, fzR),
+    copL: copFor(l, fzL, xcp, 'x'),
+    copR: copFor(r, fzR, xcp, 'x'),
+    copZL: copFor(l, fzL, zcp, 'z'),
+    copZR: copFor(r, fzR, zcp, 'z'),
     wrenches: [[0, fzL, 0, 0, 0, 0], [0, fzR, 0, 0, 0, 0]],
     feasible: activeL || activeR,
   };

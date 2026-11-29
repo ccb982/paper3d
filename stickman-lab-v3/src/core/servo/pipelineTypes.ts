@@ -37,6 +37,8 @@ export interface SupportTarget {
   fzR: number;
   copL: number;
   copR: number;
+  copZL: number;
+  copZR: number;
   wrenches: number[][];
   feasible: boolean;
 }

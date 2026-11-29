@@ -1968,3 +1968,30 @@ maxFootY≈0.554
 但整条 clean profile 仍不稳
 问题转到姿态/接触执行
 ```
+
+## 54. Stage1 横向坐标修正（2026-11-29）
+
+发现：
+
+```text
+Stage1 用 comX/footX 分左右 Fz
+```
+
+但左右方向是 z，`fzBudget` 一直用 comZ/zL/zR。
+
+修改：
+
+```text
+zcp = comZ + comVZ/ω
+FzL/FzR 按 zcp 在 footZ 之间投影
+CoP_z 用 zcp clamp 到支撑多边形
+Stage1Ext 传入 copZ
+```
+
+回读：
+
+```text
+T=4s：firstLift≈1.06s
+```
+
+侧翻方向已按正确轴向计算，但仍会失稳。
