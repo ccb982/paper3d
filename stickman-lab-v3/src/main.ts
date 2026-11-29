@@ -180,6 +180,8 @@ async function boot(): Promise<void> {
       support6dShadow: JSON.stringify((globalThis as { __SQC_SUPPORT_6D_SHADOW?: unknown }).__SQC_SUPPORT_6D_SHADOW ?? null),
       supportChainV2: JSON.stringify((globalThis as { __SQC_SUPPORT_CHAIN_V2?: unknown }).__SQC_SUPPORT_CHAIN_V2 ?? null),
       splitProbe: JSON.stringify((globalThis as { __PD_SPLIT?: unknown }).__PD_SPLIT ?? null),
+      stage1Ext: JSON.stringify((globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT ?? null),
+      lowerCmd: (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD ? 1 : 0,
       sixdTau: JSON.stringify((globalThis as { __SQC_6D_TAU?: unknown }).__SQC_6D_TAU ?? null),
       sixdQRef: JSON.stringify((globalThis as { __SQC_6D_QREF?: unknown }).__SQC_6D_QREF ?? null),
       floatingTau: JSON.stringify((globalThis as { __SQC_FLOATING_TAU?: Record<string, number> }).__SQC_FLOATING_TAU ?? {}),

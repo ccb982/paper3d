@@ -1625,7 +1625,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         ...((globalThis as { __SQC_SUPPORT_CMD?: Record<string, { fz: number; copX: number; tau: number; tauDes: number; tauAct: number; tauErr: number; fzErr: number; copErr: number; fzAct: number; copAct: number; gripOk: boolean; copMargin: number; copInside: boolean; rotErr: number; angVelErr: number; smallGrip: boolean; footStable: boolean; directScale: number; ankleTauNeed: number; ankleFeasible: boolean }> }).__SQC_SUPPORT_CMD ?? {}),
         [s]: { fz: fzUse, copX: copXUse, tau: ankleFf, tauDes: ankleFf, tauAct: 0, tauErr: 0, fzErr: fzUse - fcSNow.fzFiltered, copErr: copXUse - fcSNow.copXFiltered, fzAct: fcSNow.fzFiltered, copAct: fcSNow.copXFiltered, gripOk: gripNow, copMargin, copInside: fcSNow.copInside, rotErr: rotErrNow, angVelErr: footTask?.angVelErr ?? 0, smallGrip, footStable, directScale, ankleTauNeed, ankleFeasible: ankleSupportCmd?.feasible ?? false },
       };
-      if (ai >= 0 && Math.abs(ankleFf) > 1e-9) {
+      if (ai >= 0 && num('SQC_STAGE1_ONLY', 0) === 0 && Math.abs(ankleFf) > 1e-9) {
         const directSign = num('SQC_ANKLE_DIRECT_SIGN', 1);
         propose({ dof: ai, kind: 'ext', pri: PRI.direct, channel: 'support', tau: ankleFf * directSign * directScale, src: 'lowerCommand.ankleSupport' });
       }

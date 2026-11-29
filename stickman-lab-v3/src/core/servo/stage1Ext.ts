@@ -12,6 +12,7 @@ const num = (k: string, d: number): number => {
 
 export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget): void {
   const out: Record<string, unknown> = {};
+  let nProposal = 0;
   for (const side of ['l', 'r'] as const) {
     const f = side === 'l' ? st.feet[0] : st.feet[1];
     if (!f.contact) continue;
@@ -32,12 +33,12 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
       if (j < 0) return;
       const cap = Math.max(1, w.body.dofs[j]!.tauMax);
       const t = Math.max(-cap, Math.min(cap, tau));
-      if (Math.abs(t) > 1e-9) propose({ dof: j, kind: 'ext', pri: PRI.direct, channel: 'support', tau: t, src: 'stage1.tau' });
+      if (Math.abs(t) > 1e-9) { propose({ dof: j, kind: 'ext', pri: PRI.direct, channel: 'support', tau: t, src: 'stage1.tau' }); nProposal++; }
     };
     put(`hip_${side}`, id.hip);
     put(`knee_${side}`, id.knee);
     put(`foot_${side}`, id.ankle + ankle.tau);
     out[side] = { fz, cop, id, ankle: ankle.tau };
   }
-  (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = out;
+  (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = { ...out, proposals: nProposal };
 }

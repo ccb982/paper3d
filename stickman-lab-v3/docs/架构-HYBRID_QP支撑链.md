@@ -1661,3 +1661,40 @@ SQC_STAGE1_EXT=1 & SQC_STAGE1_ONLY=1
 ```text
 为什么 SQC_STAGE1_ONLY 时 stage1.tau 不进入仲裁
 ```
+
+## 45. Stage1-only 诊断（2026-11-29）
+
+不是白名单问题。
+
+回读：
+
+```text
+stage1Ext.proposals=6
+all writers:
+  hip_l/2  ext stage1.tau @100
+  hip_l/2  ext squat.hip2 @60
+  knee_l/2 ext stage1.tau @100
+  knee_l/2 ext squat.knee2 @60
+```
+
+结论：
+
+```text
+stage1.tau 已进入 proposalBus
+优先级 100，高于旧 support 60
+```
+
+旧 `ankleSupport` 仍会额外写脚，已加：
+
+```text
+SQC_STAGE1_ONLY=1 → 关闭 lowerCommand.ankleSupport ext
+```
+
+回读：
+
+```text
+T=2s：无抬脚，minFz≈580N
+T=4s：firstLift≈1.99s
+```
+
+旧 hip2/knee2 ext 还在提案列表，但仲裁后由 stage1.tau 覆盖。
