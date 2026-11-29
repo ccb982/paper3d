@@ -1396,3 +1396,44 @@ qRef 单点发布已接
 ```text
 确认 PoseRef 发布的 hip/knee angle 实际进入 FrameCommand
 ```
+
+## 39. PoseRef 已进入 FrameCommand（2026-11-29）
+
+回读：
+
+```text
+frameLower hip_l/2  qRef≈1.70
+frameLower knee_l/2 qRef≈−1.45
+kp/kd 来自 PoseRef
+```
+
+确认：
+
+```text
+PoseRef 发布的 hip/knee angle
+已经进入 FrameCommand
+```
+
+但默认未切：
+
+```text
+SQC_POSEREF=0
+SQC_PD_SPLIT=0
+```
+
+实验：
+
+```text
+SQC_POSEREF=1 & SQC_PD_SPLIT=0
+→ firstLift≈1.30s
+
+SQC_POSEREF=1 & SQC_PD_SPLIT=1
+→ firstLift≈1.41s
+```
+
+结论：
+
+```text
+PoseRef 链路通了
+但 PoseRef + SupportExt 还不能默认
+```
