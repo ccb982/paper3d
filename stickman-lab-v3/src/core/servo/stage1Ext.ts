@@ -4,6 +4,7 @@ import { sampleFootContact } from './footContact';
 import { solveStaticLegTorques } from './legInverseDynamics';
 import { ankleSupportCommand } from './ankleSupportCommand';
 import { propose, PRI, PROPOSALS, PROPOSAL_BUS_ID } from '../proposalBus';
+import { stage1PoseGuard } from './stage1PoseGuard';
 import { buildLegJacobian6, legMassMatrix, projectContactNullM } from './contact6d';
 
 const num = (k: string, d: number): number => {
@@ -15,10 +16,13 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
   if (!target.feasible) { (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = { feasible: 0 }; return; }
   const out: Record<string, unknown> = {};
   let nProposal = 0;
+  const guardOn = num('SQC_STAGE1_POSE_GUARD', 0) !== 0;
+  const guard = guardOn ? stage1PoseGuard({ w, st, margin: Math.abs(num('SQC_STAGE1_POSE_ERR', 0.12)) }) : { maxErr: 0, scale: 1, ok: true };
+  (globalThis as { __SQC_STAGE1_POSE_GUARD?: unknown }).__SQC_STAGE1_POSE_GUARD = guard;
   for (const side of ['l', 'r'] as const) {
     const f = side === 'l' ? st.feet[0] : st.feet[1];
     if (!f.contact) continue;
-    const fz = side === 'l' ? target.fzL : target.fzR;
+    const fz = (side === 'l' ? target.fzL : target.fzR) * guard.scale;
     const cop = side === 'l' ? target.copL : target.copR;
     const copZ = side === 'l' ? target.copZL : target.copZR;
     const fc = sampleFootContact(w, side);

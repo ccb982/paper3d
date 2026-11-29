@@ -2080,3 +2080,48 @@ CoP 越界
 ```
 
 不是“自由度不够”就自动降支撑。
+
+## 57. 支撑前后姿态校验（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/stage1PoseGuard.ts
+SQC_STAGE1_POSE_GUARD
+SQC_STAGE1_POSE_ERR
+```
+
+校验：
+
+```text
+|q_actual − anchor qRef|
+```
+
+结果：
+
+```text
+SQC_STAGE1_POSE_GUARD=1
+→ firstLift≈0.27s
+```
+
+原因：
+
+```text
+anchor qRef 不是整个蹲姿轨迹
+正常蹲姿运动也会被当成姿态漂移
+```
+
+默认关闭：
+
+```text
+SQC_STAGE1_POSE_GUARD=0
+```
+
+结论：
+
+```text
+支撑前后姿态校验存在
+但不能用固定 anchor 当全程目标
+```
+
+需要独立的“支撑期间姿态约束参考”，而不是 anchor 单点。
