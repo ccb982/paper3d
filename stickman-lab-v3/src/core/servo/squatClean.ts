@@ -372,6 +372,7 @@ export function squatResetLimits(w: World): void {
 /** 只消费接口目标，不生成文档外目标。 */
 function pd(w: World, name: string, axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, passive = 0): void {
   const i = di(w, name, axis);
+  const poseKpIn = kp, poseKdIn = kd;
   if (num('SQC_STAGE1_ONLY', 1) !== 0 && (src === 'squat.hip2' || src === 'squat.knee2')) ff = 0;
   if (i < 0) return;
   const d = w.body.dofs[i]!;
@@ -514,7 +515,7 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
         else if (name.startsWith('knee') && axis === 2) poseRad = anc.knee2;
       }
     }
-    setPoseRef(w, { dof: i, rad: poseRad, kp, kd, src, pri });
+    setPoseRef(w, { dof: i, rad: poseRad, kp: poseKpIn, kd: poseKdIn, src, pri });
     if (Math.abs(ff) > 1e-9) propose({ dof: i, kind: 'ext', pri, channel: 'support', tau: ff, src });
     const gs = globalThis as { __PD_SPLIT?: Record<string, unknown> };
     gs.__PD_SPLIT = gs.__PD_SPLIT ?? {};

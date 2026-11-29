@@ -2556,3 +2556,39 @@ minFzTotal≈78N
 ```
 
 full lower ID 已实装，但仍会在后段抬脚。
+
+## 64. 腿抖动探针结论（2026-11-29）
+
+full ID vs static ID：
+
+```text
+hip: static≈−45.3, full≈−45.3
+knee: static≈55.3, full≈57.2
+```
+
+两者差很小，full ID 符号/映射正确，不是腿抖动主因。
+
+PoseRef 探针：
+
+```text
+hip kp: 214 → 126 → 110 → 184 → 175
+knee kp: 89 → 58 → 85 → 99 → 58
+```
+
+PoseRef 使用了动态 kp/kd，导致姿态增益抖。
+
+修复：
+
+```text
+pd split 的 PoseRef 使用输入姿态 kp/kd
+不再用肌肉/支撑动态增益
+```
+
+回读：
+
+```text
+firstLift≈1.11s
+maxFootY≈0.112
+```
+
+仍未稳定，但 PoseRef 增益不再抖。
