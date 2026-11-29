@@ -1855,3 +1855,39 @@ footY≈0.646
 qRef 跳变已去掉
 失败点转为支撑/接触丢失
 ```
+
+## 50. 膝内收定位（2026-11-29）
+
+Stage1 只写：
+
+```text
+hip/2
+knee/2
+foot/2
+```
+
+不写 knee0/knee1。
+
+回读：
+
+```text
+knee_l/21 qRef 0.032 → 0.262
+```
+
+内收来自 PoseRef 的横向 IK 漂移，不是 support。
+
+修改：
+
+```text
+anchorQRef:
+  hip0/knee0 使用接触瞬间捕获值
+  不再每帧重算横向
+```
+
+回读：
+
+```text
+knee0 qRef 在支撑初期保持 ≈0.033
+```
+
+支撑/接触仍会在后段丢失。

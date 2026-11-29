@@ -65,9 +65,9 @@ export function anchorQRef(w: World, a: FootAnchor): FootAnchorQRef | null {
   const hip = { x: h[0]!, y: h[1]!, z: h[2]! };
   const sol = solveShankIKToFoot(w, a.ref, hip, a.pos);
   return {
-    hip0: sol.hip0,
+    hip0: a.ref.qHip0,
     hip2: sol.hip2,
-    knee0: sol.knee0,
+    knee0: a.ref.qKnee0,
     knee2: sol.knee2,
     foot0: sol.foot0,
     foot1: a.foot1,
