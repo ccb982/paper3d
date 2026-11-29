@@ -3130,3 +3130,40 @@ knee0 qRef/actual 差距明显减小
 ```
 
 这是膝内收和“肌肉绵软”的真正执行层根因。
+
+## 76. 髋上顶 A/B：Stage2 是直接原因（2026-11-29）
+
+Stage2 开关：
+
+```text
+OFF：hipY max≈0.573，不抬脚
+ON ：hipY max≈0.847，1.3s 内抬脚
+```
+
+拆 hip/ankle：
+
+```text
+HIP_ON=0（只踝）：hipY max≈0.867，0.73s 抬脚
+ANKLE_ON=0（只髋）：hipY max≈0.859，0.73s 抬脚
+HIP+ANKLE：T=2s 无抬脚，hipY max≈0.546
+```
+
+结论：
+
+```text
+单独 hip 或单独 ankle 都会顶髋/失稳
+两者一起才在短时抵消
+```
+
+当前组合 T=4s 仍会：
+
+```text
+firstLift≈0.90s
+```
+
+说明：
+
+```text
+Stage2 髋/踝策略是髋上顶的直接原因
+不是 Stage1 支撑
+```

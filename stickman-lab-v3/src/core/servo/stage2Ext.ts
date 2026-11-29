@@ -35,7 +35,7 @@ export function applyStage2Ext(w: World, st: Stage2State): Stage2ExtOut {
     };
     const impedance = num('SQC_STAGE2_IMPEDANCE', 1) !== 0;
     const h = leg.hip;
-    if (Math.abs(h.aErr) > hipAerr && h.aErr * h.err < 0) {
+    if (num('SQC_STAGE2_HIP_ON', 1) !== 0 && Math.abs(h.aErr) > hipAerr && h.aErr * h.err < 0) {
       const scale = clamp(Math.abs(h.err) / 0.1, 0.2, 1);
       const tau = impedance
         ? -Math.abs(num('SQC_STAGE2_HIP_KP', 120)) * h.err * scale - Math.abs(num('SQC_STAGE2_HIP_KD', 12)) * h.qd
@@ -44,7 +44,7 @@ export function applyStage2Ext(w: World, st: Stage2State): Stage2ExtOut {
       dbg[side + 'Hip'] = { err: h.err, aErr: h.aErr, tau, hit: Math.abs(out[side].hip) > 1e-9, impedance };
     }
     const a = leg.ankle;
-    if (Math.abs(a.aErr) > ankleAerr && a.aErr * a.err < 0) {
+    if (num('SQC_STAGE2_ANKLE_ON', 1) !== 0 && Math.abs(a.aErr) > ankleAerr && a.aErr * a.err < 0) {
       const scale = clamp(Math.abs(a.err) / 0.15, 0.2, 1);
       const tau = impedance
         ? -Math.abs(num('SQC_STAGE2_ANKLE_KP', 50)) * a.err * scale - Math.abs(num('SQC_STAGE2_ANKLE_KD', 4)) * a.qd
