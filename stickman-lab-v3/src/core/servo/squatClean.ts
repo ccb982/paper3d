@@ -372,7 +372,7 @@ export function squatResetLimits(w: World): void {
 /** 只消费接口目标，不生成文档外目标。 */
 function pd(w: World, name: string, axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, passive = 0): void {
   const i = di(w, name, axis);
-  if (num('SQC_STAGE1_ONLY', 0) !== 0 && (src === 'squat.hip2' || src === 'squat.knee2')) ff = 0;
+  if (num('SQC_STAGE1_ONLY', 1) !== 0 && (src === 'squat.hip2' || src === 'squat.knee2')) ff = 0;
   if (i < 0) return;
   const d = w.body.dofs[i]!;
   const inertia = Math.max(1e-6, (d as unknown as { inertiaLow?: number }).inertiaLow ?? 0.05);
@@ -947,7 +947,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   publishFootAnchors(w);
   (globalThis as { __SQC_STAGE0?: unknown }).__SQC_STAGE0 = buildStage0(w, ctl);
   { const st0 = buildStage0(w, ctl); (globalThis as { __SQC_STAGE1?: unknown }).__SQC_STAGE1 = buildSupportTarget(st0, w.sk.massTotal); }
-  if (num('SQC_STAGE1_EXT', 0) !== 0) { const st0 = buildStage0(w, ctl); applyStage1Ext(w, st0, buildSupportTarget(st0, w.sk.massTotal)); }
+  if (num('SQC_STAGE1_EXT', 1) !== 0) { const st0 = buildStage0(w, ctl); applyStage1Ext(w, st0, buildSupportTarget(st0, w.sk.massTotal)); }
   const supportChainV2On = num('SQC_V2_W', 1) !== 0;
   const supportChainV2 = supportChainV2On
     ? solveSupportChainV2({
@@ -1457,7 +1457,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const fcSNow = sampleFootContact(w, s);
     const gripOkNow = s === 'l' ? gripOkL : gripOkR;
     const copHalfUse = Math.max(0.005, fcS.copHalfX - copMargin);
-    const ankleSupportCmdOn = num('SQC_STAGE1_ONLY', 0) === 0 && num('SQC_ANKLE_SUPPORT_CMD', 1) !== 0;
+    const ankleSupportCmdOn = num('SQC_STAGE1_ONLY', 1) === 0 && num('SQC_ANKLE_SUPPORT_CMD', 1) !== 0;
     const ankleSupportCmd = ankleSupportCmdOn && supportContact && contactSupportActive(s) && (num('SQC_FOOT_GRIP_ANKLE_GATE', 0) === 0 || gripOkNow) && fcSNow.copValid
       ? ankleSupportCommand({
         fzDes: fzUse,
@@ -1625,7 +1625,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         ...((globalThis as { __SQC_SUPPORT_CMD?: Record<string, { fz: number; copX: number; tau: number; tauDes: number; tauAct: number; tauErr: number; fzErr: number; copErr: number; fzAct: number; copAct: number; gripOk: boolean; copMargin: number; copInside: boolean; rotErr: number; angVelErr: number; smallGrip: boolean; footStable: boolean; directScale: number; ankleTauNeed: number; ankleFeasible: boolean }> }).__SQC_SUPPORT_CMD ?? {}),
         [s]: { fz: fzUse, copX: copXUse, tau: ankleFf, tauDes: ankleFf, tauAct: 0, tauErr: 0, fzErr: fzUse - fcSNow.fzFiltered, copErr: copXUse - fcSNow.copXFiltered, fzAct: fcSNow.fzFiltered, copAct: fcSNow.copXFiltered, gripOk: gripNow, copMargin, copInside: fcSNow.copInside, rotErr: rotErrNow, angVelErr: footTask?.angVelErr ?? 0, smallGrip, footStable, directScale, ankleTauNeed, ankleFeasible: ankleSupportCmd?.feasible ?? false },
       };
-      if (ai >= 0 && num('SQC_STAGE1_ONLY', 0) === 0 && Math.abs(ankleFf) > 1e-9) {
+      if (ai >= 0 && num('SQC_STAGE1_ONLY', 1) === 0 && Math.abs(ankleFf) > 1e-9) {
         const directSign = num('SQC_ANKLE_DIRECT_SIGN', 1);
         propose({ dof: ai, kind: 'ext', pri: PRI.direct, channel: 'support', tau: ankleFf * directSign * directScale, src: 'lowerCommand.ankleSupport' });
       }

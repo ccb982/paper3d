@@ -1698,3 +1698,40 @@ T=4s：firstLift≈1.99s
 ```
 
 旧 hip2/knee2 ext 还在提案列表，但仲裁后由 stage1.tau 覆盖。
+
+## 46. 最新架构默认组合（2026-11-29）
+
+默认改为：
+
+```text
+SQC_STAGE1_EXT=1
+SQC_STAGE1_ONLY=1
+SQC_POSEREF=0
+SQC_PD_SPLIT=0
+```
+
+支撑最终由：
+
+```text
+Stage0 实际状态
+→ Stage1 目标支撑
+→ stage1.tau ext
+```
+
+旧 hip2/knee2 support 仍会提出，但优先级较低。
+
+回读：
+
+```text
+一次 T=4s：无抬脚，minFz≈520N
+重复 T=4s：firstLift≈0.99s
+```
+
+结论：
+
+```text
+最新支撑链路已默认
+但重复性仍不足
+```
+
+不再启用 PoseRef 默认，避免同时引入姿势链风险。
