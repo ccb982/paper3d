@@ -23,6 +23,8 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       copX: fc.copXFiltered,
       copZ: fc.copZFiltered,
       copValid: fc.copValid,
+      halfX: fc.copHalfX,
+      halfZ: fc.copHalfZ,
       fz: fc.fzFiltered,
       load: fc.fzFiltered,
       anchorActive: (a?.active ?? 0) === 1,

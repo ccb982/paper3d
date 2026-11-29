@@ -7,6 +7,8 @@ export interface Stage0FootState {
   copX: number;
   copZ: number;
   copValid: boolean;
+  halfX: number;
+  halfZ: number;
   fz: number;
   load: number;
   anchorActive: boolean;

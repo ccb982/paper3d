@@ -9,17 +9,22 @@ export function buildSupportTarget(st: Stage0State, mass: number): SupportTarget
   const [l, r] = st.feet;
   const activeL = l.contact || l.anchorActive;
   const activeR = r.contact || r.anchorActive;
-  const loadL = activeL ? Math.max(0, l.load) : 0;
-  const loadR = activeR ? Math.max(0, r.load) : 0;
-  const loadSum = loadL + loadR;
-  const shareL = !activeL ? 0 : !activeR ? 1 : loadSum > 1e-6 ? loadL / loadSum : 0.5;
-  const fzL = total * shareL;
-  const fzR = total - fzL;
   const omega = Math.sqrt(g / Math.max(0.3, st.comY));
   const xcp = st.comX + st.comVX / omega;
+  let fzL = 0;
+  let fzR = 0;
+  if (activeL && activeR) {
+    const dx = r.footX - l.footX;
+    const t = Math.abs(dx) > 1e-6 ? (r.footX - xcp) / dx : 0.5;
+    fzL = total * clamp(t, 0, 1);
+    fzR = total - fzL;
+  } else if (activeL) fzL = total;
+  else if (activeR) fzR = total;
   const copFor = (f: typeof l, fz: number): number => {
     if (!f.contact || fz <= 1e-6) return f.footX;
-    return clamp(xcp, f.footX - Math.abs(0.5 * (f.copX - f.footX)) - 0.02, f.footX + Math.abs(0.5 * (f.copX - f.footX)) + 0.02);
+    const lo = f.footX - Math.abs(f.halfX);
+    const hi = f.footX + Math.abs(f.halfX);
+    return clamp(xcp, lo, hi);
   };
   return {
     fzL, fzR,

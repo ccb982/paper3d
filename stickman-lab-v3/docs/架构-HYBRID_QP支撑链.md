@@ -1942,3 +1942,29 @@ FrameCommand 里 hip/knee tau 非零，也说明 Stage1 ext 实际生效。
 ```text
 修 __SQC_ALL_WRITERS 审计，显示所有 lower ext/angle 来源
 ```
+
+## 53. Stage1 目标分配修正（2026-11-29）
+
+`buildSupportTarget` 改为：
+
+```text
+总 Fz = mg
+左右分配 = CoM/XCoM 在双脚之间的投影
+目标 CoP = XCoM clamp 到支撑多边形
+实际 load/cop 不再进入目标
+```
+
+回读：
+
+```text
+T=4s：firstLift≈0.47s
+maxFootY≈0.554
+```
+
+结论：
+
+```text
+目标分配已按架构修正
+但整条 clean profile 仍不稳
+问题转到姿态/接触执行
+```
