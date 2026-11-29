@@ -37,7 +37,6 @@ import { captureShankLeg, hipLateralTarget, solveShankIK, solveShankIK2, solveSh
 import { measureActualForceChain } from './actualForceChain';
 import { solveStaticLegTorques, type LegContactPoint } from './legInverseDynamics';
 import { updateFootAnchor, publishFootAnchors } from './footGrip';
-import { solveSupportChainV2, supportChainV2Frame } from './supportChainV2';
 import { ankleSupportCommand } from './ankleSupportCommand';
 import { evalFootContactTask } from './footContactTask';
 import { evalContactState, type ContactState } from './contactState';
@@ -689,6 +688,12 @@ function pickMostSevereShankSide(
   return null;
 }
 
+import { solveSupportChainV2 } from './supportChainV2';
+
+function supportChainV2Frame(w: World, ctl: ControlModule, st: CS): void {
+  postureHoldFrame(w, ctl, st);
+}
+
 function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   {
     const sw = computeSupportWbc(w, ctl.sensors);
@@ -919,13 +924,12 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   }, w.clock);
   _contactPhase.set(st, { l: contactStateL, r: contactStateR });
   (globalThis as { __SQC_CONTACT_STATE?: { l: ContactState; r: ContactState } }).__SQC_CONTACT_STATE = { l: contactStateL, r: contactStateR };
-  if (num('SQC_SUPPORT_CHAIN_V2', 1) !== 0 && supportChainV2Frame(w, ctl, num('SQC_LEGACY_SUPPORT', 0) === 1)) return;
   const stage0Support = contactStateL.supportActive || contactStateR.supportActive;
   const footAnchorOn = num('SQC_V2_FOOT_ANCHOR', 1) !== 0 && num('SQC_SUPPORT_CHAIN_V2', 1) !== 0;
   updateFootAnchor(w, 'l', contactStateL.supportActive, footAnchorOn);
   updateFootAnchor(w, 'r', contactStateR.supportActive, footAnchorOn);
   publishFootAnchors(w);
-  const supportChainV2On = num('SQC_SUPPORT_CHAIN_V2', 1) !== 0;
+  const supportChainV2On = num('SQC_V2_W', 0) !== 0;
   const supportChainV2 = supportChainV2On
     ? solveSupportChainV2({
       mass: w.sk.massTotal,
@@ -1665,12 +1669,12 @@ export function squatFrame(w: World, ctl: ControlModule, st: CS): void {
       return;
   }
   if (num('SQC_POSTURE_HOLD', 1) === 1) {
-    postureHoldFrame(w, ctl, st);
+    supportChainV2Frame(w, ctl, st);
     return;
   }
   // 旧 supportWbc / sagittalBase 链只允许显式打开；默认归档，不参与主链。
   if (num('SQC_LEGACY_SUPPORT', 0) !== 1) {
-    postureHoldFrame(w, ctl, st);
+    supportChainV2Frame(w, ctl, st);
     return;
   }
   const pdg = getPdGroups(w);

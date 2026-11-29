@@ -819,3 +819,33 @@ minFzTotal=0
 ```
 
 V2 已独立，但 ID/IK 支撑仍不稳。
+
+## 26. V2 完整底座（2026-11-29）
+
+不再逐块搬。
+
+改为：
+
+```text
+supportChainV2Frame()
+  → 完整旧 postureHoldFrame
+```
+
+先保证 V2 和旧链一致。
+
+V2 新 W 暂不接：
+
+```text
+SQC_V2_W=0
+```
+
+回读：
+
+```text
+frames=990
+firstLift≈1.99s
+maxFootY≈0.103
+minFzTotal≈2
+```
+
+下一步只替换一个模块，不再半搬。
