@@ -3336,3 +3336,143 @@ firstLift≈0.92s
 硬投影会削掉 Stage2 有效力矩
 默认关闭
 ```
+
+## 79. Stage2 最终定义：肌肉阻抗 + 支撑投影 + IK（2026-11-29）
+
+### 79.1 输入
+
+```text
+Stage1:
+  W_support
+  CoP_support
+  CoP reserve
+  ankle reserve
+
+IK:
+  q_ref
+  qd_ref
+  qdd_ref
+
+Actual:
+  q_actual
+  qd_actual
+  qdd_actual
+```
+
+### 79.2 姿态误差
+
+```text
+e_q  = q_ref − q_actual
+e_qd = qd_ref − qd_actual
+```
+
+不使用：
+
+```text
+高度门控
+固定姿态
+观测 qdd 直接触发
+```
+
+### 79.3 肌肉阻抗
+
+```text
+τ_m = −K(e_q)·e_q − D(e_qd)·e_qd + τ_co
+```
+
+规则：
+
+```text
+e 小：软
+e 大：硬
+速度大：阻尼增强
+τ_co：基础共收缩，有限幅
+```
+
+输出：
+
+```text
+ext / passive
+```
+
+### 79.4 支撑投影
+
+```text
+τ_stage2 = N_support · τ_m
+```
+
+或：
+
+```text
+ΔW 必须在 CoP/fz reserve 内
+```
+
+超界：
+
+```text
+投影
+饱和
+拒绝
+```
+
+Stage2 不能：
+
+```text
+改 Stage1 W
+破坏 CWC
+把 CoP 推出 reserve
+```
+
+### 79.5 髋/踝
+
+```text
+髋：e_q,hip / e_qd,hip + 角动量阻尼
+踝：e_q,ankle / e_qd,ankle + CoP
+```
+
+### 79.6 Stage3
+
+```text
+回正
+允许改姿态
+恢复 CoP/CoM/踝权限
+```
+
+### 79.7 实施顺序
+
+```text
+1. 校准 Stage2 支撑投影 Jc/ΔW 预算
+2. Stage2 髋/踝肌肉阻抗围绕 e_q/e_qd
+3. 投影通过后再 propose
+4. 验证 Stage2 不改变 Stage1 W
+5. 最后 Stage3
+```
+
+### 79.8 完成标准
+
+```text
+Stage1 W/CoP 不被 Stage2 改变
+Stage2 只使用剩余权限
+IK 误差下降
+无高度门控
+```
+
+## 80. 接下来做什么
+
+只做四步：
+
+```text
+A. 校准 support projection
+B. Stage2 肌肉阻抗
+C. 验证不破坏支撑
+D. Stage3 独立
+```
+
+当前不要同时做：
+
+```text
+不要调 Stage1 fz
+不要恢复旧 QP
+不要加高度门控
+不要同时改 Stage3
+```
