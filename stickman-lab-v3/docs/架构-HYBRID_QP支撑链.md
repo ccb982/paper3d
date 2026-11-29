@@ -1572,3 +1572,59 @@ minFz=0
 ```text
 Stage1 目标支撑 → ext tau
 ```
+
+## 43. Stage1 目标支撑 → ext tau（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/stage1Ext.ts
+  applyStage1Ext()
+```
+
+输入：
+
+```text
+Stage0State
+SupportTarget
+```
+
+输出：
+
+```text
+hip/knee/ankle ext tau
+```
+
+只写：
+
+```text
+kind=ext
+channel=support
+src=stage1.tau
+```
+
+不写：
+
+```text
+angle
+qRef
+kp
+kd
+```
+
+开关：
+
+```text
+SQC_STAGE1_EXT=1
+```
+
+默认关闭。
+
+回读：
+
+```text
+T=2s：liftFrames=0，minFz≈362N
+T=4s：firstLift≈1.33s
+```
+
+旧支撑 ext 仍存在，但优先级较低；下一步需要停旧支撑 ext。
