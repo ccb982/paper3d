@@ -81,3 +81,37 @@ SquatCommand 通过 getStage0 复用同一份实际状态
 ```
 
 行为未改，仍是当前 Clean Profile 基线。
+
+## Stage1 隔离
+
+Clean Profile 下：
+
+```text
+SQC_STAGE1_ONLY=1
+→ 停用旧 V2 W/fZ 覆盖
+→ 停用旧 supportQp/floating
+```
+
+写手回读：
+
+```text
+hip/knee:
+  angle squat.hip2/knee2
+  ext stage1.tau @100
+
+foot:
+  angle squat.footPosture
+  ext stage1.tau @100
+```
+
+旧 support ext 已不再出现。
+
+回读：
+
+```text
+T=3s：无抬脚，minFz≈366N
+T=4s：firstLift≈1.00s
+T=6s：firstLift≈1.05s
+```
+
+结构干净，长时稳定仍未解决。
