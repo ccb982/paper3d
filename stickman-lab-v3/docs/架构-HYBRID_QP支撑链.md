@@ -2890,3 +2890,15 @@ T=6s：firstLift≈1.90s
 ```
 
 T4 接近稳定，T6 仍失稳。
+
+## 98. Stage1/Stage2 全下盘计算，按优先级取用
+
+```text
+Stage1：计算全下盘支撑 tau
+Stage2：计算全下盘 hip/knee/foot 增益
+应用：
+  hip/knee 取 Stage2
+  foot/ankle 取 Stage1
+```
+
+Stage2 不再只计算 hip/knee；它仍然估算 foot，但应用层把 foot 优先级给 Stage1。

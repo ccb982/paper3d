@@ -39,6 +39,7 @@ export function updateStage2Gains(st: Stage2State, dt: number, w?: World): void 
     const items = [
       [`hip_${side}`, leg.hip.err, leg.hip.qd] as const,
       [`knee_${side}`, leg.knee.err, leg.knee.qd] as const,
+      [`foot_${side}`, leg.ankle.err, leg.ankle.qd] as const,
     ];
     const hot = priority
       ? items.reduce((best, cur) => Math.abs(cur[1]) > Math.abs(best[1]) ? cur : best, items[0]!)[0]
