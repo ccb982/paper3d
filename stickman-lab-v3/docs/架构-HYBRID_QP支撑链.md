@@ -2036,3 +2036,47 @@ SQC_STAGE1_NULL=0
 ```text
 T=3s：无抬脚，minFz≈6N
 ```
+
+## 56. 最终执行定义：先抓地，再姿态，再静态支撑（2026-11-29）
+
+顺序固定：
+
+```text
+Stage 0：脚抓地
+  实际接触 / FootAnchor / 实际姿势 / 实际支撑
+
+姿态层：PoseRef / IK
+  目标姿势，只给 PD 参考
+
+Stage 1：支撑
+  用实际姿态求静态支撑
+```
+
+Stage1 只做：
+
+```text
+总 Fz = mg
+W_L + W_R = W_gravity
+内部差 ΔW 调整左右压力
+CoP 在脚掌支撑多边形内
+τ_support = static ID(q_actual, qd_actual, qdd=0, W)
+```
+
+禁止：
+
+```text
+QP qdd/tau
+CoM 姿态约束
+支撑写 qRef/angle/kp/kd
+支撑追 CoM
+```
+
+支撑不足的合法原因只有：
+
+```text
+力矩限幅
+CoP 越界
+接触丢失/滑移
+```
+
+不是“自由度不够”就自动降支撑。

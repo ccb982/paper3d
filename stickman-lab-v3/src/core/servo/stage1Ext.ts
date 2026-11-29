@@ -12,6 +12,7 @@ const num = (k: string, d: number): number => {
 };
 
 export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget): void {
+  if (!target.feasible) { (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = { feasible: 0 }; return; }
   const out: Record<string, unknown> = {};
   let nProposal = 0;
   for (const side of ['l', 'r'] as const) {

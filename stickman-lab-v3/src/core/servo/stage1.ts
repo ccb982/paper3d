@@ -27,6 +27,14 @@ export function buildSupportTarget(st: Stage0State, mass: number): SupportTarget
     const half = axis === 'x' ? f.halfX : f.halfZ;
     return clamp(want, center - Math.abs(half), center + Math.abs(half));
   };
+  const sum = fzL + fzR;
+  const sumOk = Math.abs(sum - total) <= 1e-6 * Math.max(1, total);
+  const copOk = (f: typeof l, cop: number, axis: 'x' | 'z'): boolean => {
+    const center = axis === 'x' ? f.footX : f.footZ;
+    const half = axis === 'x' ? f.halfX : f.halfZ;
+    return Math.abs(cop - center) <= Math.abs(half) + 1e-6;
+  };
+  const feasible = (activeL || activeR) && sumOk && copOk(l, copFor(l, fzL, xcp, 'x'), 'x') && copOk(r, copFor(r, fzR, xcp, 'x'), 'x');
   return {
     fzL, fzR,
     copL: copFor(l, fzL, xcp, 'x'),
@@ -34,6 +42,6 @@ export function buildSupportTarget(st: Stage0State, mass: number): SupportTarget
     copZL: copFor(l, fzL, zcp, 'z'),
     copZR: copFor(r, fzR, zcp, 'z'),
     wrenches: [[0, fzL, 0, 0, 0, 0], [0, fzR, 0, 0, 0, 0]],
-    feasible: activeL || activeR,
+    feasible,
   };
 }
