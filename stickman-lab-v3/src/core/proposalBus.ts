@@ -34,6 +34,7 @@ export interface DofProposal {
 }
 
 export const PROPOSALS: DofProposal[] = [];
+export const PROPOSAL_BUS_ID = Math.random().toString(36).slice(2);
 
 export function propose(p: DofProposal): void {
   PROPOSALS.push(p);
@@ -49,3 +50,5 @@ export const PRI = {
   action: 40,    // 动作层（默认）
   servo: 20,     // 伺服层（保持）
 } as const;
+
+(globalThis as { __SQC_PROPOSAL_BUS?: { id: string; arr: DofProposal[] } }).__SQC_PROPOSAL_BUS = { id: PROPOSAL_BUS_ID, arr: PROPOSALS };

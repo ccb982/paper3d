@@ -27,7 +27,7 @@ import { MomentumReg } from './servo/momentum';
 import type { Perception } from './perception';
 import type { LateralSense } from './lateralSense';
 import type { ManualControl } from './manual';
-import { PROPOSALS, propose, PRI } from './proposalBus';
+import { PROPOSALS, PROPOSAL_BUS_ID, propose, PRI } from './proposalBus';
 import { baseState } from './servo/baseTable';   // ★ 提案总线（用户："所有的写手都是提案制"）
 import { ConstraintLayer } from './constraints/constraintLayer';
 import { JointLimitConstraint } from './constraints/jointLimit';
@@ -413,6 +413,7 @@ export class ControlModule {
         'squat.knee0', 'squat.knee1', 'squat.foot2.cop', 'squat.foot2.base', 'squat.footPosture', 'supportOnly.tau', 'supportOnly.qref', 'supportOnly.qrefQp', 'supportOnly.qrefHold', 'supportChainV2.tau', 'supportChainV2.ikQRef', 'supportChainV2.anchorQRef', 'stage1.tau', 'lowerCommand.ankleSupport',
       ]);
       const lowerExternalNow = (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD === true;
+      (globalThis as { __SQC_CONTROL_BUS?: unknown }).__SQC_CONTROL_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length };
       const proposals = (squatMode
         ? PROPOSALS.filter((p) => SQUAT_WRITERS.has(p.src))
         : PROPOSALS).filter((p) => !lowerExternalNow || !/^(hip|knee|foot|ankle|spine|neck|shoulder)_/.test(this.world.body.dofs[p.dof]?.name ?? '') || !!p.src?.startsWith('lowerCommand'));

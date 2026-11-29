@@ -1915,3 +1915,30 @@ stage1.tau 已生成
 ```text
 同一 proposalBus 实例 / 时机问题
 ```
+
+## 52. proposalBus 诊断（2026-11-29）
+
+回读：
+
+```text
+stage1Bus  id=6m2k0g5o3z9 len=48
+controlBus id=6m2k0g5o3z9 len=48
+```
+
+结论：
+
+```text
+stage1Ext 和 control 使用同一个 proposalBus 实例
+PROPOSALS 没有被提前清空
+stage1.tau 已参与基线帧的提案集合
+```
+
+FrameCommand 里 hip/knee tau 非零，也说明 Stage1 ext 实际生效。
+
+`__SQC_ALL_WRITERS` 只显示 footPosture，是审计显示不完整，不代表 stage1.tau 没执行。
+
+下一步：
+
+```text
+修 __SQC_ALL_WRITERS 审计，显示所有 lower ext/angle 来源
+```

@@ -3,7 +3,7 @@ import type { Stage0State, SupportTarget } from './pipelineTypes';
 import { sampleFootContact } from './footContact';
 import { solveStaticLegTorques } from './legInverseDynamics';
 import { ankleSupportCommand } from './ankleSupportCommand';
-import { propose, PRI } from '../proposalBus';
+import { propose, PRI, PROPOSALS, PROPOSAL_BUS_ID } from '../proposalBus';
 
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
@@ -41,4 +41,5 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
     out[side] = { fz, cop, id, ankle: ankle.tau };
   }
   (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = { ...out, proposals: nProposal };
+  (globalThis as { __SQC_STAGE1_BUS?: unknown }).__SQC_STAGE1_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length };
 }

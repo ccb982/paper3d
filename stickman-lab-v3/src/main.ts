@@ -182,6 +182,8 @@ async function boot(): Promise<void> {
       splitProbe: JSON.stringify((globalThis as { __PD_SPLIT?: unknown }).__PD_SPLIT ?? null),
       stage1Ext: JSON.stringify((globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT ?? null),
       lowerCmd: (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD ? 1 : 0,
+      stage1Bus: JSON.stringify((globalThis as { __SQC_STAGE1_BUS?: unknown }).__SQC_STAGE1_BUS ?? null),
+      controlBus: JSON.stringify((globalThis as { __SQC_CONTROL_BUS?: unknown }).__SQC_CONTROL_BUS ?? null),
       sixdTau: JSON.stringify((globalThis as { __SQC_6D_TAU?: unknown }).__SQC_6D_TAU ?? null),
       sixdQRef: JSON.stringify((globalThis as { __SQC_6D_QREF?: unknown }).__SQC_6D_QREF ?? null),
       floatingTau: JSON.stringify((globalThis as { __SQC_FLOATING_TAU?: Record<string, number> }).__SQC_FLOATING_TAU ?? {}),
