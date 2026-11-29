@@ -2125,3 +2125,177 @@ SQC_STAGE1_POSE_GUARD=0
 ```
 
 需要独立的“支撑期间姿态约束参考”，而不是 anchor 单点。
+
+## 58. 论文式支撑定义：实际状态、内部力、qdd_plan（2026-11-29）
+
+这是支撑链的最终数学定义。
+
+### 输入
+
+```text
+q_actual
+qd_actual
+contact_actual
+foot_actual
+fz_actual
+CoP_actual
+load_actual
+CoM_actual
+```
+
+不输入：
+
+```text
+qRef
+目标姿势
+目标脚位
+```
+
+### 动力学
+
+```text
+M(q) q̈ + h(q,q̇) = Sᵀτ + JcᵀW
+Jc q̈ + J̇c q̇ = 0
+```
+
+支撑阶段：
+
+```text
+q̈ = q̈_plan
+```
+
+静态支撑：
+
+```text
+q̈_plan = 0
+```
+
+### 接触力
+
+```text
+W = W_gravity + Nλ
+Gᵀ N = 0
+```
+
+```text
+W_gravity：抵消重力
+Nλ：内部压力 / CoP 分配
+```
+
+因此：
+
+```text
+Nλ 不改变总 W
+不改变 CoM 加速度
+只改变左右 fz / CoP / 脚底压力
+```
+
+### 关节力矩
+
+```text
+τ_support = h(q,q̇) − JcᵀW + M(q)q̈_plan
+```
+
+不是：
+
+```text
+τ_support = 腿部静态 ID
+```
+
+支撑只出：
+
+```text
+τ_support
+W
+CoP
+```
+
+不写：
+
+```text
+qRef
+angle
+kp
+kd
+```
+
+### 约束
+
+```text
+CWC：摩擦锥 / CoP / yaw
+τ 限幅
+q̈_plan 与姿态层一致
+```
+
+### 姿态优先
+
+姿态由：
+
+```text
+q̈_plan
+PoseRef / IK
+```
+
+决定。
+
+支撑不产生额外 qdd。
+
+论文对应：
+
+```text
+Hybrid position/force (Raibert & Craig 1981)
+Task priority (Sentis & Khatib)
+HQP (Kanoun / Del Prete)
+Multi-contact balancing (Henze)
+CWC (Caron 2015)
+```
+
+## 59. Stage2 / Stage3 边界
+
+### Stage 1：支撑
+
+```text
+只做 internal force / CoP / fz
+不改 qdd_plan
+不改 qRef
+不改姿态
+```
+
+### Stage 2：削加速度
+
+方式：
+
+```text
+被动刚度
+被动阻尼
+关节阻抗
+```
+
+允许：
+
+```text
+通过被动/阻尼影响运动
+```
+
+不允许：
+
+```text
+支撑层绕过 Stage2 直接改 qRef
+```
+
+### Stage 3：回正
+
+```text
+允许改姿态目标
+允许改 qRef
+```
+
+所以：
+
+```text
+Stage1 支撑
+Stage2 阻尼/刚度
+Stage3 回正
+```
+
+顺序和权限固定。
