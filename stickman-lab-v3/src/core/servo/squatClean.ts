@@ -958,7 +958,6 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   publishFootAnchors(w);
   (globalThis as { __SQC_STAGE0?: unknown }).__SQC_STAGE0 = buildStage0(w, ctl);
   { const st0 = buildStage0(w, ctl); (globalThis as { __SQC_STAGE1?: unknown }).__SQC_STAGE1 = buildSupportTarget(st0, w.sk.massTotal); }
-  if (num('SQC_STAGE1_EXT', 1) !== 0) { const st0 = buildStage0(w, ctl); applyStage1Ext(w, st0, buildSupportTarget(st0, w.sk.massTotal)); }
   const supportChainV2On = num('SQC_V2_W', 1) !== 0;
   const supportChainV2 = supportChainV2On
     ? solveSupportChainV2({

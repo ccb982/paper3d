@@ -1891,3 +1891,27 @@ knee0 qRef 在支撑初期保持 ≈0.033
 ```
 
 支撑/接触仍会在后段丢失。
+
+## 51. Stage1 ext 调用位置（2026-11-29）
+
+把 `applyStage1Ext` 从 `postureHoldFrame` 移到 `SquatCommand.step` 末尾，确保在最终提案收口前提交。
+
+回读：
+
+```text
+stage1Ext.proposals=6
+但 __SQC_ALL_WRITERS 仍只有 footPosture
+```
+
+结论：
+
+```text
+stage1.tau 已生成
+但仍未进入控件的 proposals 审计
+```
+
+下一步：
+
+```text
+同一 proposalBus 实例 / 时机问题
+```
