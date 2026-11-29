@@ -37,6 +37,7 @@ import { captureShankLeg, hipLateralTarget, solveShankIK, solveShankIK2, solveSh
 import { measureActualForceChain } from './actualForceChain';
 import { solveStaticLegTorques, type LegContactPoint } from './legInverseDynamics';
 import { updateFootAnchor, publishFootAnchors } from './footGrip';
+import { buildStage0 } from './stage0';
 import { ankleSupportCommand } from './ankleSupportCommand';
 import { evalFootContactTask } from './footContactTask';
 import { evalContactState, type ContactState } from './contactState';
@@ -929,6 +930,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   updateFootAnchor(w, 'l', contactStateL.supportActive, footAnchorOn);
   updateFootAnchor(w, 'r', contactStateR.supportActive, footAnchorOn);
   publishFootAnchors(w);
+  (globalThis as { __SQC_STAGE0?: unknown }).__SQC_STAGE0 = buildStage0(w, ctl);
   const supportChainV2On = num('SQC_V2_W', 1) !== 0;
   const supportChainV2 = supportChainV2On
     ? solveSupportChainV2({

@@ -1188,3 +1188,39 @@ hip qRef
 hip angle
 hip 位置
 ```
+
+## 34. 重构 Phase 0-2（2026-11-29）
+
+Phase 0：
+
+```text
+删除未使用的 partial supportChainV2Frame
+保留单一 V2 入口
+```
+
+Phase 1：
+
+```text
+src/core/servo/pipelineTypes.ts
+  Stage0State
+  PoseRef
+  SupportTarget
+  FrameRefs
+```
+
+Phase 2：
+
+```text
+src/core/servo/stage0.ts
+  buildStage0()
+  实际 q/qd/com/foot/fz/cop/load
+  发布 __SQC_STAGE0
+```
+
+当前只建立实际状态，不接执行。
+
+下一步：
+
+```text
+Phase 3：qRef 唯一所有权
+```
