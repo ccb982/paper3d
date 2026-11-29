@@ -2592,3 +2592,143 @@ maxFootY≈0.112
 ```
 
 仍未稳定，但 PoseRef 增益不再抖。
+
+## 65. CoP / CoM / 踝权限预算（2026-11-29）
+
+### 65.1 权限定义
+
+```text
+CoP margin
+  copMargin = min(halfX − |copX − footX|,
+                  halfZ − |copZ − footZ|)
+
+CoM margin
+  XCoM 到支撑边界的距离
+  DCM/CoM 到稳定域的余量
+
+Ankle margin
+  τ_ankle_max − |τ_ankle|
+```
+
+### 65.2 三阶段权限
+
+Stage1 支撑：
+
+```text
+消费 CoP/踝权限
+但必须保留 reserve
+```
+
+Stage2 髋/踝策略：
+
+```text
+只使用 Stage1 剩余权限
+不能抢 Stage1 的支撑预算
+```
+
+Stage3 回正：
+
+```text
+恢复权限
+  CoP 回中心
+  CoM 回目标
+  踝 tau 回低饱和
+```
+
+### 65.3 预算规则
+
+```text
+CoP 总权限 = 支撑多边形 margin
+Stage1 使用 ≤ SQC_COP_SUPPORT_FRAC
+Stage2 使用剩余
+```
+
+例如：
+
+```text
+SQC_COP_SUPPORT_FRAC=0.7
+SQC_ANKLE_RESERVE=0.2
+```
+
+Stage1 目标 CoP：
+
+```text
+只允许落在脚掌中心的 70% 范围内
+```
+
+留 30% 给踝策略。
+
+### 65.4 支撑力边界
+
+Stage1：
+
+```text
+只做 W_gravity + 内部压力
+```
+
+但目标必须满足：
+
+```text
+CoP reserve
+ankle reserve
+CoM reserve
+```
+
+不能：
+
+```text
+CoP 用满
+踝力矩用满
+CoM 权限耗尽
+```
+
+### 65.5 Stage2
+
+```text
+踝策略：使用剩余 CoP/踝权限
+髋策略：使用 CoM/角动量权限
+```
+
+权限不足时：
+
+```text
+降低 Stage2 目标
+不是降低 Stage1 的 W
+```
+
+### 65.6 Stage3
+
+```text
+恢复 CoP 到中心
+恢复 CoM 到目标
+恢复踝/髋力矩余量
+```
+
+### 65.7 论文依据
+
+```text
+Caron 2015 CWC
+  CoP 必须在支撑多边形内，yaw 有限
+
+Hof 2005 / Pratt 2006
+  XCoM / capture point 权限
+
+Koolen 2012
+  DCM 稳定域
+
+Runge 1999 / Nashner 1985
+  ankle/hip 策略权限与切换
+
+Ding 2021 / DLR 2023
+  CoP-DCM 约束下分配踝/髋策略
+```
+
+结论：
+
+```text
+支撑力消费权限
+Stage2 使用剩余权限
+Stage3 恢复权限
+```
+
+三者共享同一套 CoP/CoM/踝预算。
