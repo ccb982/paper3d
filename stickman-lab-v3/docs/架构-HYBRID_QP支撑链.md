@@ -3046,3 +3046,28 @@ Stage2 被关
 先让初始静止段满足 stable
 再讨论 Stage3 回正
 ```
+
+## 103. Stage3 最终命令审计（2026-11-29）
+
+门控不再关闭 Stage2，而是审计 FrameCommand：
+
+```text
+if unstable:
+  对每个 lower joint：
+    若 command qRef 偏离 PoseRef/IK > 0.08
+    → 毙掉该 angle 命令
+    → qRef=actual, kp=kd=0, hasAngle=false
+```
+
+支撑 ext 不受影响；不做回正。
+
+回读：
+
+```text
+T=4s：无抬脚，minFz≈570N
+T=6s：firstLift≈2.19s
+maxFootY≈0.098
+stage3Audit rejected frames=0
+```
+
+说明当前命令 qRef 都在 IK 门限内，门控未误杀。

@@ -18,12 +18,6 @@ const num = (k: string, d: number): number => {
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
 export function updateStage2Gains(st: Stage2State, dt: number, w?: World): void {
-  const gate = (globalThis as { __SQC_STAGE3_GATE?: { stable?: boolean } }).__SQC_STAGE3_GATE;
-  if (gate && gate.stable === false) {
-    _gains.clear();
-    (globalThis as { __SQC_STAGE2_GAINS?: unknown }).__SQC_STAGE2_GAINS = {};
-    return;
-  }
   const pScale = Math.max(0.01, Math.abs(num('SQC_STAGE2_ERR_SCALE', 0.15)));
   const dScale = Math.max(0.01, Math.abs(num('SQC_STAGE2_VEL_SCALE', 1.5)));
   const pGain = Math.abs(num('SQC_STAGE2_KP_GAIN', 0.4));

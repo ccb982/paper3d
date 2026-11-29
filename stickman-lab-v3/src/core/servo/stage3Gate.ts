@@ -45,3 +45,30 @@ export function updateStage3Gate(w: World, st: Stage2State): Stage3Gate {
   (globalThis as { __SQC_STAGE3_GATE?: unknown }).__SQC_STAGE3_GATE = g;
   return g;
 }
+
+import type { FrameCommand } from '../command/frameCommand';
+import { getLastPoseRefs } from './poseLayer';
+
+export function auditStage3Commands(w: World, frame: FrameCommand): void {
+  const gate = _gate.get(w);
+  if (!gate || gate.stable) return;
+  const refs = getLastPoseRefs(w);
+  const errTh = Math.abs(num('SQC_STAGE3_COMMAND_IK_ERR', 0.08));
+  const rejected: Record<string, number> = {};
+  for (let i = 0; i < frame.joints.length; i++) {
+    const c = frame.joints[i]!;
+    const d = w.body.dofs[i]!;
+    if (!/^(hip|knee|foot|ankle)_/.test(d.name)) continue;
+    if (!c.hasAngle) continue;
+    const ref = refs.get(i);
+    if (!ref) continue;
+    if (Math.abs(c.qRef - ref.rad) > errTh) {
+      c.qRef = d.angle;
+      c.kp = 0;
+      c.kd = 0;
+      c.hasAngle = false;
+      rejected[`${d.name}/${d.axis}`] = 1;
+    }
+  }
+  (globalThis as { __SQC_STAGE3_AUDIT?: unknown }).__SQC_STAGE3_AUDIT = { rejected, t: w.clock };
+}
