@@ -1476,3 +1476,43 @@ external 为 0 是正常的，支撑走 tau 通道
 SQC_POSEREF=0
 SQC_PD_SPLIT=0
 ```
+
+## 41. kp/kd 对比结论（2026-11-29）
+
+同一帧对比：
+
+```text
+splitProbe hip_l/2:
+  target≈1.714
+  kp≈71.5
+  kd≈27~32
+  supportTau≈-43.7
+
+FrameCommand hip_l/2:
+  qRef≈1.714
+  kp≈71.6
+  kd≈32.7
+  tau≈-43.79
+```
+
+结论：
+
+```text
+Pose qRef/kp/kd 没有被下游改掉
+supportTau 进入 FrameCommand tau
+```
+
+之前看到的 kp 差异是跨帧/旧快照对比，不是同一帧。
+
+修复：
+
+```text
+split 模式下 hip2/knee2 不再强制 kd=0
+```
+
+当前默认仍关闭：
+
+```text
+SQC_POSEREF=0
+SQC_PD_SPLIT=0
+```
