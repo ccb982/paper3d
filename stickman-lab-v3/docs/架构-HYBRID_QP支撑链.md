@@ -3476,3 +3476,35 @@ D. Stage3 独立
 不要加高度门控
 不要同时改 Stage3
 ```
+
+## 81. Stage2 支撑投影预算校准（2026-11-29）
+
+A/B：
+
+```text
+PROJ=1 LAT/N/M=0.2/0.2/0.5
+→ T=3s 无抬脚，minFz≈256N
+→ T=4s firstLift≈0.79s
+
+PROJ=1 LAT/N/M=0.5/0.5/1.0
+→ T=3s firstLift≈0.84s
+
+PROJ=0
+→ T=3s firstLift≈1.08s
+```
+
+结论：
+
+```text
+0.2/0.2/0.5 是当前较好的投影预算
+T=3s 有正作用
+T=4s 仍不稳
+```
+
+默认仍：
+
+```text
+SQC_STAGE2_PROJ=0
+```
+
+下一步需要 Delta W 的 CoP/fz 分解更准确，不能只调放大系数。
