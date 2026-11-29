@@ -67,10 +67,10 @@ export function solveSupport6d(i: Support6dInput): Support6dOutput {
     const mu = Math.max(0, f.mu);
     const copX = clamp(f.copXRef, f.x - Math.abs(f.halfX), f.x + Math.abs(f.halfX));
     const copZ = clamp(f.copZRef, f.z - Math.abs(f.halfZ), f.z + Math.abs(f.halfZ));
-    const ok = f.active && fy >= f.fzMin - 1e-9 && fy <= f.fzMax + 1e-9 && Math.abs(fx) <= mu * fy + 1e-9;
+    const ok = !f.active || (fy >= f.fzMin - 1e-9 && fy <= f.fzMax + 1e-9 && Math.abs(fx) <= mu * fy + 1e-9);
     return { active: f.active, fx, fy, copX, copZ, feasible: ok };
   };
   const L = mk(i.feet[0], fL, fxL);
   const R = mk(i.feet[1], fR, fxR);
-  return { feet: [L, R], totalFy: fL + fR, totalFx: fxL + fxR, feasible: L.feasible && R.feasible };
+  return { feet: [L, R], totalFy: fL + fR, totalFx: fxL + fxR, feasible: (!L.active || L.feasible) && (!R.active || R.feasible) };
 }

@@ -37,7 +37,7 @@ import { captureShankLeg, hipLateralTarget, solveShankIK, solveShankIK2, solveSh
 import { measureActualForceChain } from './actualForceChain';
 import { solveStaticLegTorques, type LegContactPoint } from './legInverseDynamics';
 import { updateFootAnchor, publishFootAnchors } from './footGrip';
-import { solveSupportChainV2 } from './supportChainV2';
+import { solveSupportChainV2, supportChainV2Frame } from './supportChainV2';
 import { ankleSupportCommand } from './ankleSupportCommand';
 import { evalFootContactTask } from './footContactTask';
 import { evalContactState, type ContactState } from './contactState';
@@ -735,6 +735,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     dt: w.dt,
   });
   (globalThis as { __FZ_BUDGET?: typeof fzBudget }).__FZ_BUDGET = fzBudget;
+  if (num('SQC_SUPPORT_CHAIN_V2', 1) !== 0 && supportChainV2Frame(w, ctl, num('SQC_LEGACY_SUPPORT', 0) === 1)) return;
 
   {
     const comZShadow = ctl.sensors.com[2]!;

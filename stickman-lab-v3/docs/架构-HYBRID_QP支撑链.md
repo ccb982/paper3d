@@ -749,3 +749,43 @@ PD
 ```
 
 这些是 V2 的底座，不是散落覆盖。
+
+## 24. V2 独立入口（2026-11-29）
+
+新增：
+
+```text
+supportChainV2Frame()
+```
+
+包含：
+
+```text
+fzBudget
+W/CoP/CWC
+ID tau
+ankleSupportCommand
+IK qRef
+```
+
+主链：
+
+```text
+if (SQC_SUPPORT_CHAIN_V2) supportChainV2Frame(...); return;
+```
+
+旧支撑不再参与。
+
+修复：
+
+```text
+solveSupport6d 单脚接触时不再整体 infeasible
+```
+
+当前回读：
+
+```text
+firstLift≈0.53s
+```
+
+V2 已独立，但支撑稳定仍未完成。
