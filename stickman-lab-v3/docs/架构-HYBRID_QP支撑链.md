@@ -2503,3 +2503,31 @@ full lower ID 已接入
 ```
 
 默认仍是静态 ID 基线。
+
+## 62. Full Lower ID 符号校准（2026-11-29）
+
+A/B：
+
+```text
+SQC_STAGE1_FULL_SIGN=1
+→ firstLift≈0.03s
+
+SQC_STAGE1_FULL_SIGN=-1
+→ T=2s 无抬脚，minFz≈436N
+→ T=4s firstLift≈0.98s
+```
+
+结论：
+
+```text
+full lower ID 的符号约定正确方向是 -1
+```
+
+默认：
+
+```text
+SQC_STAGE1_FULL_ID=0
+SQC_STAGE1_FULL_SIGN=-1
+```
+
+full ID 仍作为 A/B，未默认启用。

@@ -46,11 +46,12 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
       }
       const tauMap = new Map<string, number>();
       for (let k = 0; k < dyn.dofs.length; k++) tauMap.set(dyn.names[k]!, dyn.gravity[k]! - contact[k]!);
+      const fs = num('SQC_STAGE1_FULL_SIGN', -1);
       id = {
         ...id,
-        hip: tauMap.get(`hip_${side}/2`) ?? id.hip,
-        knee: tauMap.get(`knee_${side}/2`) ?? id.knee,
-        ankle: tauMap.get(`foot_${side}/2`) ?? id.ankle,
+        hip: fs * (tauMap.get(`hip_${side}/2`) ?? id.hip),
+        knee: fs * (tauMap.get(`knee_${side}/2`) ?? id.knee),
+        ankle: fs * (tauMap.get(`foot_${side}/2`) ?? id.ankle),
       };
     }
     if (num('SQC_STAGE1_NULL', 0) !== 0) {
