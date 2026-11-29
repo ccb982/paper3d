@@ -29,7 +29,7 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
     const copZ = side === 'l' ? target.copZL : target.copZR;
     const fc = sampleFootContact(w, side);
     let id = solveStaticLegTorques(w, side, { ...fc, copX: cop, copZ }, fz, {}, {}, [], 0);
-    if (num('SQC_STAGE1_FULL_ID', 0) !== 0) {
+    if (num('SQC_STAGE1_FULL_ID', 1) !== 0) {
       const dyn = buildLowerBodyDynamics(w);
       const contact = new Array<number>(dyn.dofs.length).fill(0);
       for (const sd of ['l', 'r'] as const) {
@@ -89,7 +89,7 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
     put(`hip_${side}`, id.hip);
     put(`knee_${side}`, id.knee);
     put(`foot_${side}`, id.ankle + ankle.tau);
-    out[side] = { fz, cop, copZ, id, ankle: ankle.tau, nullProj: num('SQC_STAGE1_NULL', 0), fullId: num('SQC_STAGE1_FULL_ID', 0) };
+    out[side] = { fz, cop, copZ, id, ankle: ankle.tau, nullProj: num('SQC_STAGE1_NULL', 0), fullId: num('SQC_STAGE1_FULL_ID', 1) };
   }
   (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = { ...out, proposals: nProposal };
   (globalThis as { __SQC_STAGE1_BUS?: unknown }).__SQC_STAGE1_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length };

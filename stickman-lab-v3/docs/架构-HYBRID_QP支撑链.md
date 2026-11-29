@@ -2531,3 +2531,28 @@ SQC_STAGE1_FULL_SIGN=-1
 ```
 
 full ID 仍作为 A/B，未默认启用。
+
+## 63. Full Lower ID 默认启用（2026-11-29）
+
+默认：
+
+```text
+SQC_STAGE1_FULL_ID=1
+SQC_STAGE1_FULL_SIGN=-1
+```
+
+τ：
+
+```text
+τ_l = h_l − J_c,lᵀW + M_ll q̈_plan
+```
+
+回读：
+
+```text
+T=4s：firstLift≈1.38s
+maxFootY≈0.103
+minFzTotal≈78N
+```
+
+full lower ID 已实装，但仍会在后段抬脚。
