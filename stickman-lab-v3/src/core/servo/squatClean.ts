@@ -38,6 +38,7 @@ import { measureActualForceChain } from './actualForceChain';
 import { solveStaticLegTorques, type LegContactPoint } from './legInverseDynamics';
 import { updateFootAnchor, publishFootAnchors } from './footGrip';
 import { buildStage0 } from './stage0';
+import { buildSupportTarget } from './stage1';
 import { setPoseRef } from './poseLayer';
 import { ankleSupportCommand } from './ankleSupportCommand';
 import { evalFootContactTask } from './footContactTask';
@@ -943,6 +944,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   updateFootAnchor(w, 'r', contactStateR.supportActive, footAnchorOn);
   publishFootAnchors(w);
   (globalThis as { __SQC_STAGE0?: unknown }).__SQC_STAGE0 = buildStage0(w, ctl);
+  { const st0 = buildStage0(w, ctl); (globalThis as { __SQC_STAGE1?: unknown }).__SQC_STAGE1 = buildSupportTarget(st0, w.sk.massTotal); }
   const supportChainV2On = num('SQC_V2_W', 1) !== 0;
   const supportChainV2 = supportChainV2On
     ? solveSupportChainV2({

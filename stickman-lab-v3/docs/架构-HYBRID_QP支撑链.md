@@ -1516,3 +1516,59 @@ split 模式下 hip2/knee2 不再强制 kd=0
 SQC_POSEREF=0
 SQC_PD_SPLIT=0
 ```
+
+## 42. Stage1 目标支撑（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/stage1.ts
+  buildSupportTarget(Stage0State, mass)
+```
+
+只读实际状态：
+
+```text
+实际接触
+实际 foot
+实际 fz/load
+实际 CoM/CoM 速度
+```
+
+输出：
+
+```text
+总 Fz = mg
+左右 fz 按实际负载
+目标 CoP 由 XCoM 和实际支撑范围
+W
+```
+
+不读：
+
+```text
+qRef
+IK
+目标姿势
+```
+
+发布：
+
+```text
+__SQC_STAGE1
+```
+
+当前只生成目标支撑，不接执行。
+
+回读：
+
+```text
+T=3s 无抬脚
+minFz=0
+```
+
+下一步：
+
+```text
+Stage1 目标支撑 → ext tau
+```
