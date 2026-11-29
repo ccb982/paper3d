@@ -3027,3 +3027,42 @@ SQC_STAGE1_QDD_PLAN=0
 ```text
 T=4s：firstLift≈1.43s
 ```
+
+## 73. PoseRef qddPlan 接入（2026-11-29）
+
+PoseRef 增加：
+
+```text
+qdRef
+qddPlan
+```
+
+由 qRef 时间差分得到，作为 Stage1 规划加速度来源。
+
+Stage1：
+
+```text
+qddPlan ← poseLayer getLastPoseRefs
+```
+
+A/B：
+
+```text
+SQC_STAGE1_QDD_PLAN=1
+→ firstLift≈0.77s
+```
+
+原因：
+
+```text
+PoseRef qddPlan 仍抖
+不能直接进 full ID
+```
+
+默认：
+
+```text
+SQC_STAGE1_QDD_PLAN=0
+```
+
+接口已保留，下一步需要规划 qdd 低通/轨迹加速度。

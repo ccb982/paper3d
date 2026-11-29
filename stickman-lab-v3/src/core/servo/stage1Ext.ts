@@ -5,6 +5,7 @@ import { solveStaticLegTorques } from './legInverseDynamics';
 import { ankleSupportCommand } from './ankleSupportCommand';
 import { propose, PRI, PROPOSALS, PROPOSAL_BUS_ID } from '../proposalBus';
 import { stage1PoseGuard } from './stage1PoseGuard';
+import { getLastPoseRefs } from './poseLayer';
 import { buildLowerBodyDynamics } from './lowerBodyDynamics';
 import { support6dTau } from './support6dTau';
 import { buildLegJacobian6, legMassMatrix, projectContactNullM } from './contact6d';
@@ -46,15 +47,11 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
         }
       }
       const tauMap = new Map<string, number>();
-      const ma = (globalThis as { __MOTION_ACC?: Record<string, number> }).__MOTION_ACC ?? {};
       const planOn = num('SQC_STAGE1_QDD_PLAN', 0) !== 0;
-      const qddPlan = dyn.dofs.map((_, k) => {
+      const poseRefs = getLastPoseRefs(w);
+      const qddPlan = dyn.dofs.map((di, k) => {
         if (!planOn) return 0;
-        const n = dyn.names[k] ?? '';
-        if (n === `hip_${side}/2`) return ma.hip2Acc ?? 0;
-        if (n === `knee_${side}/2`) return ma.knee2Acc ?? 0;
-        if (n === `foot_${side}/2`) return ma.ankle2Acc ?? 0;
-        return 0;
+        return poseRefs.get(di)?.qddPlan ?? 0;
       });
       for (let k = 0; k < dyn.dofs.length; k++) {
         let mq = 0;
