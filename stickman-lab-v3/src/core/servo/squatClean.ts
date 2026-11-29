@@ -372,6 +372,7 @@ export function squatResetLimits(w: World): void {
 /** 只消费接口目标，不生成文档外目标。 */
 function pd(w: World, name: string, axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, passive = 0): void {
   const i = di(w, name, axis);
+  if (num('SQC_STAGE1_ONLY', 0) !== 0 && (src === 'squat.hip2' || src === 'squat.knee2')) ff = 0;
   if (i < 0) return;
   const d = w.body.dofs[i]!;
   const inertia = Math.max(1e-6, (d as unknown as { inertiaLow?: number }).inertiaLow ?? 0.05);
@@ -1456,7 +1457,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const fcSNow = sampleFootContact(w, s);
     const gripOkNow = s === 'l' ? gripOkL : gripOkR;
     const copHalfUse = Math.max(0.005, fcS.copHalfX - copMargin);
-    const ankleSupportCmdOn = num('SQC_ANKLE_SUPPORT_CMD', 1) !== 0;
+    const ankleSupportCmdOn = num('SQC_STAGE1_ONLY', 0) === 0 && num('SQC_ANKLE_SUPPORT_CMD', 1) !== 0;
     const ankleSupportCmd = ankleSupportCmdOn && supportContact && contactSupportActive(s) && (num('SQC_FOOT_GRIP_ANKLE_GATE', 0) === 0 || gripOkNow) && fcSNow.copValid
       ? ankleSupportCommand({
         fzDes: fzUse,

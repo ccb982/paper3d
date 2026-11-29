@@ -1628,3 +1628,36 @@ T=4s：firstLift≈1.33s
 ```
 
 旧支撑 ext 仍存在，但优先级较低；下一步需要停旧支撑 ext。
+
+## 44. Stage1-only 实验（默认关闭）
+
+新增：
+
+```text
+SQC_STAGE1_ONLY=1
+  清零旧 squat.hip2/knee2 support ff
+  关闭 lowerCommand.ankleSupport
+```
+
+组合：
+
+```text
+SQC_STAGE1_EXT=1 & SQC_STAGE1_ONLY=1
+→ firstLift≈1.21s
+```
+
+回读只看到 FootPosture angle，stage1.tau 没有被列入最终写手；说明 Stage1-only 的 ext 入口仍没打通。
+
+结论：
+
+```text
+旧支撑 ext 已能在开关下停
+但 Stage1 ext 还未成为唯一支撑
+默认关闭
+```
+
+下一步必须查：
+
+```text
+为什么 SQC_STAGE1_ONLY 时 stage1.tau 不进入仲裁
+```
