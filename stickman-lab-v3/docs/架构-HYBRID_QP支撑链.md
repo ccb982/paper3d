@@ -2934,3 +2934,32 @@ hip2 目标偏置把 T6 从 1.24~1.90s 提到 2.59s。
 ```text
 把 loadBias/copBias 接入 SupportBudget 分配
 ```
+
+## 100. 髋稳定补充（2026-11-29）
+
+已加：
+
+```text
+hip 角速度阻尼（通过 Stage2 kd）
+骨盆角速度反馈（torso angvel）
+hip 最小被动刚度
+```
+
+不直接写力矩。
+
+参数：
+
+```text
+SQC_STAGE2_PELVIS_GAIN=0.25
+SQC_STAGE2_PELVIS_SCALE=1
+SQC_STAGE2_HIP_PASSIVE_MIN=1.15
+```
+
+回读：
+
+```text
+T=4s：无抬脚，minFz≈494N
+T=6s：firstLift≈1.92s
+```
+
+上身反向角动量尚未接入。

@@ -66,12 +66,19 @@ export function updateStage2Gains(st: Stage2State, dt: number, w?: World): void 
     const budget = (globalThis as { __SQC_SUPPORT_BUDGET?: SupportBudget }).__SQC_SUPPORT_BUDGET ?? null;
     const pol = hipPolicy(st, budget, fzL, fzR);
     (globalThis as { __SQC_HIP_POLICY?: unknown }).__SQC_HIP_POLICY = pol;
+    const ti = w.body.indexByKey.get('torso');
+    const av = ti !== undefined ? w.body.bodies[ti]!.angvel() : { x: 0, y: 0, z: 0 };
+    const pelvisOmega = Math.hypot(av.x, av.z);
+    const pelvisBoost = 1 + Math.abs(num('SQC_STAGE2_PELVIS_GAIN', 0.25)) * clamp(pelvisOmega / Math.max(0.1, Math.abs(num('SQC_STAGE2_PELVIS_SCALE', 1))), 0, 1);
+    const hipKMin = Math.max(1, Math.abs(num('SQC_STAGE2_HIP_PASSIVE_MIN', 1.15)));
     for (const side of ['l', 'r'] as const) {
       const p = side === 'l' ? pol.l : pol.r;
       for (const name of [`hip_${side}`, `knee_${side}`]) {
         const prev = _state.get(name) ?? { kp: 1, kd: 1 };
-        const kp = clamp(prev.kp + (p.kp - prev.kp) * a, Math.max(prev.kp - slewK * dt, 1), Math.min(prev.kp + slewK * dt, maxK));
-        const kd = clamp(prev.kd + (p.kd - prev.kd) * b, Math.max(prev.kd - slewD * dt, 1), Math.min(prev.kd + slewD * dt, maxK));
+        const targetP = name.startsWith('hip_') ? p.kp * pelvisBoost : p.kp;
+        const targetD = p.kd * pelvisBoost;
+        const kp = clamp(prev.kp + (targetP - prev.kp) * a, Math.max(prev.kp - slewK * dt, name.startsWith('hip_') ? hipKMin : 1), Math.min(prev.kp + slewK * dt, maxK));
+        const kd = clamp(prev.kd + (targetD - prev.kd) * b, Math.max(prev.kd - slewD * dt, 1), Math.min(prev.kd + slewD * dt, maxK));
         const v = { kp, kd };
         _state.set(name, v);
         next.set(name, v);
