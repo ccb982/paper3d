@@ -37,8 +37,7 @@ import { captureShankLeg, hipLateralTarget, solveShankIK, solveShankIK2, solveSh
 import { measureActualForceChain } from './actualForceChain';
 import { solveStaticLegTorques, type LegContactPoint } from './legInverseDynamics';
 import { updateFootAnchor, publishFootAnchors } from './footGrip';
-import { copControlV2 } from './copControlV2';
-import { checkCwcV2 } from './cwcV2';
+import { solveSupportChainV2 } from './supportChainV2';
 import { ankleSupportCommand } from './ankleSupportCommand';
 import { evalFootContactTask } from './footContactTask';
 import { evalContactState, type ContactState } from './contactState';
@@ -927,37 +926,35 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   publishFootAnchors(w);
   const supportChainV2On = num('SQC_SUPPORT_CHAIN_V2', 1) !== 0;
   const supportChainV2 = supportChainV2On
-    ? (() => {
-      const omega = Math.sqrt(9.81 / Math.max(0.3, ctl.sensors.com[1]!));
-      const xcp = ctl.sensors.com[0]! + ctl.sensors.comVel[0]! / omega;
-      const blend = Math.max(0, Math.min(1, num('SQC_V2_COP_BLEND', 0)));
-      const fzTotal = w.sk.massTotal * 9.81 * Math.max(0.5, Math.min(1.5, Math.abs(num('SQC_V2_FZ_SCALE', 1))));
-      const copFor = (side: 'l' | 'r', footX: number, half: number, actual: number, actualVel: number, valid: boolean): { cop: number; auth: number; err: number; cmd: number } => {
-        const ai = w.body.dofByName(`foot_${side}`, 2);
-        const tauMax = ai >= 0 ? Math.max(1, w.body.dofs[ai]!.tauMax) : 1;
-        const fzEst = 0.5 * fzTotal;
-        const xWant = footX + (xcp - footX) * blend;
-        const out = copControlV2({
-          target: xWant, actual: valid ? actual : xWant, actualVel: valid ? actualVel : 0,
-          footX, halfX: half, fzEst, tauMax,
-          kp: Math.abs(num('SQC_V2_COP_KP', 0.8)),
-          kd: Math.abs(num('SQC_V2_COP_KD', 0.05)),
-          enabled: num('SQC_V2_COP_FB', 0) !== 0,
-        });
-        return { cop: out.command, auth: out.authority, err: out.error, cmd: out.command };
-      };
-      const cl = copFor('l', fcL.footX, fcL.copHalfX, fcL.copXFiltered, fcL.copVelX, fcL.copValid);
-      const cr = copFor('r', fcR.footX, fcR.copHalfX, fcR.copXFiltered, fcR.copVelX, fcR.copValid);
-      const out = solveSupport6d({
-        mass: w.sk.massTotal, gravity: 9.81 * Math.max(0.5, Math.min(1.5, Math.abs(num('SQC_V2_FZ_SCALE', 1)))), aY: 0, aZ: 0,
-        feet: [
-          { active: fcL.contact || contactStateL.supportActive, x: fcL.footX, z: fcL.footZ, halfX: fcL.copHalfX, halfZ: fcL.copHalfZ, fyRef: fzBudget.fzLTarget, fxRef: 0, copXRef: cl.cop, copZRef: fcL.footZ, fzMin: 5, fzMax: w.sk.massTotal * 9.81, mu: 0.7 },
-          { active: fcR.contact || contactStateR.supportActive, x: fcR.footX, z: fcR.footZ, halfX: fcR.copHalfX, halfZ: fcR.copHalfZ, fyRef: fzBudget.fzRTarget, fxRef: 0, copXRef: cr.cop, copZRef: fcR.footZ, fzMin: 5, fzMax: w.sk.massTotal * 9.81, mu: 0.7 },
-        ],
-      });
-      (globalThis as { __SQC_SUPPORT_TARGET_V2?: unknown }).__SQC_SUPPORT_TARGET_V2 = { t: w.clock, xcp, authL: cl.auth, authR: cr.auth, copL: cl.cop, copR: cr.cop, errL: cl.err, errR: cr.err, fzTotal };
-      return out;
-    })()
+    ? solveSupportChainV2({
+      mass: w.sk.massTotal,
+      comX: ctl.sensors.com[0]!,
+      comVX: ctl.sensors.comVel[0]!,
+      comY: ctl.sensors.com[1]!,
+      fzScale: Math.abs(num('SQC_V2_FZ_SCALE', 1)),
+      copBlend: Math.max(0, Math.min(1, num('SQC_V2_COP_BLEND', 0))),
+      copKp: Math.abs(num('SQC_V2_COP_KP', 0.8)),
+      copKd: Math.abs(num('SQC_V2_COP_KD', 0.05)),
+      copFeedback: num('SQC_V2_COP_FB', 0) !== 0,
+      mu: Math.abs(num('SQC_SUPPORT_MU', 0.7)),
+      fzMax: w.sk.massTotal * 9.81,
+      feet: [
+        {
+          active: fcL.contact || contactStateL.supportActive,
+          footX: fcL.footX, footZ: fcL.footZ, halfX: fcL.copHalfX, halfZ: fcL.copHalfZ,
+          copX: fcL.copXFiltered, copVelX: fcL.copVelX, copValid: fcL.copValid,
+          fzRef: fzBudget.fzLTarget,
+          tauMax: Math.max(1, w.body.dofs[w.body.dofByName('foot_l', 2)]?.tauMax ?? 1),
+        },
+        {
+          active: fcR.contact || contactStateR.supportActive,
+          footX: fcR.footX, footZ: fcR.footZ, halfX: fcR.copHalfX, halfZ: fcR.copHalfZ,
+          copX: fcR.copXFiltered, copVelX: fcR.copVelX, copValid: fcR.copValid,
+          fzRef: fzBudget.fzRTarget,
+          tauMax: Math.max(1, w.body.dofs[w.body.dofByName('foot_r', 2)]?.tauMax ?? 1),
+        },
+      ],
+    })
     : null;
   if (supportChainV2) {
     (globalThis as { __SQC_SUPPORT_CHAIN_V2?: unknown }).__SQC_SUPPORT_CHAIN_V2 = {
@@ -965,13 +962,11 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       fzL: supportChainV2.feet[0].fy, fzR: supportChainV2.feet[1].fy,
       fxL: supportChainV2.feet[0].fx, fxR: supportChainV2.feet[1].fx,
       copL: supportChainV2.feet[0].copX, copR: supportChainV2.feet[1].copX,
+      authL: supportChainV2.feet[0].auth, authR: supportChainV2.feet[1].auth,
+      copErrL: supportChainV2.feet[0].copErr, copErrR: supportChainV2.feet[1].copErr,
+      fzTotal: supportChainV2.fzTotal,
     };
-  }
-
-  if (supportChainV2) {
-    const cwcL = checkCwcV2({ fz: supportChainV2.feet[0].fy, fx: supportChainV2.feet[0].fx, copX: supportChainV2.feet[0].copX, footX: fcL.footX, halfX: fcL.copHalfX, mu: 0.7, yaw: 0 });
-    const cwcR = checkCwcV2({ fz: supportChainV2.feet[1].fy, fx: supportChainV2.feet[1].fx, copX: supportChainV2.feet[1].copX, footX: fcR.footX, halfX: fcR.copHalfX, mu: 0.7, yaw: 0 });
-    (globalThis as { __SQC_CWC_V2?: unknown }).__SQC_CWC_V2 = { l: cwcL, r: cwcR };
+    (globalThis as { __SQC_CWC_V2?: unknown }).__SQC_CWC_V2 = supportChainV2.cwc;
   }
   if (!gripL || !gripR) postureOn = false;
   (globalThis as { __SQC_GRIP?: Record<string, number> }).__SQC_GRIP = {

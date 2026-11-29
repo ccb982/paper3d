@@ -705,3 +705,47 @@ minFzTotal=0
 ```
 
 支撑仍未长时稳定。
+
+## 23. V2 代码收敛（2026-11-29）
+
+新增唯一入口：
+
+```text
+src/core/servo/supportChainV2.ts
+  solveSupportChainV2()
+```
+
+包含：
+
+```text
+mg 预算
+左右 fz 分配
+CoP 目标/反馈
+CWC 审计
+踝权限
+```
+
+`squatClean.ts` 现在只调用一次：
+
+```text
+solveSupportChainV2(...)
+```
+
+不再在旧支撑循环里内联：
+
+```text
+CoP 计算
+CWC 计算
+W 分配
+```
+
+保留在旧骨架里的：
+
+```text
+ID tau
+old qRef/IK
+ankleSupportCommand
+PD
+```
+
+这些是 V2 的底座，不是散落覆盖。
