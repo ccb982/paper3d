@@ -2655,3 +2655,36 @@ T=6s：firstLift≈1.11s
 ```
 
 膝内收根因：drive 没执行 angle servo，不是支撑力。
+
+## 91. 重做 Stage2 检测层（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/stage2Detect.ts
+```
+
+只读：
+
+```text
+IK qRef
+q/qd actual
+qdd（qd差分+低通+死区）
+CoM/XCoM
+CoP x/z margin
+ankle saturation
+```
+
+不写任何命令。
+
+回读：
+
+```text
+t=0.22 trigger=ankle poseErrMax≈0.059 distN≈0.069 hipAErr≈11.5
+t=0.44 trigger=ankle poseErrMax≈0.017 distN≈0.054 hipAErr≈−17.2
+t=0.66 trigger=ankle poseErrMax≈0.074 distN≈0.059 hipAErr≈−43.6
+```
+
+T=1.1s：无抬脚，minFz≈587N。
+
+Stage2 现在只有检测，没有执行。
