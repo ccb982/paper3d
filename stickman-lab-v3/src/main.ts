@@ -157,6 +157,7 @@ async function boot(): Promise<void> {
     const hip2Frame = frameCmd ? frameCmd.joints[b.dofByName('hip_l', 2)] : undefined;
     const knee2Frame = frameCmd ? frameCmd.joints[b.dofByName('knee_l', 2)] : undefined;
     probeFrames.push({
+      stage0: JSON.stringify((globalThis as { __SQC_STAGE0?: unknown }).__SQC_STAGE0 ?? null),
       frameStage: frameCmd?.stage ?? -1,
       frameFoot2QRef: foot2Frame?.qRef ?? 0,
       frameFoot2Kp: foot2Frame?.kp ?? 0,

@@ -564,7 +564,8 @@ export class Drive {
       const chAllow = chOnly ? new Set(chOnly.split(',')) : null;
       {
         // ★★★ 2026-10-21：蹲姿无 tex——只有基础力提案(ff)+唯一阻尼(td)
-        let out = baseState() === 'squat' ? bd.ff + bd.act + td : tex + td;   // 蹲姿：基础力(ff)+肌肉对(act)+唯一阻尼(td)
+        const squatServoOn = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_SQUAT_SERVO ?? '1') !== '0';
+        let out = baseState() === 'squat' ? bd.ff + bd.act + (squatServoOn ? bd.servo : 0) + td : tex + bd.servo + td;   // 蹲姿：基础力(ff)+肌肉对(act)+唯一阻尼(td)
         if (chAllow) {
           out = 0;
           if (chAllow.has('ff')) out += bd.ff;

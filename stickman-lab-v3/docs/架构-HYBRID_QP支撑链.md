@@ -2619,3 +2619,39 @@ all writers 恢复 hip/knee angle
 ```text
 anchor 捕获值不再是膝0目标
 ```
+
+## 90. 膝内收修复：drive servo（2026-11-29）
+
+17:25 版本 drive 蹲姿仍只输出：
+
+```text
+bd.ff + bd.act + td
+```
+
+丢掉了：
+
+```text
+bd.servo = kp(target − angle)
+```
+
+修复：
+
+```text
+蹲姿 out = bd.ff + bd.act + bd.servo + td
+```
+
+实际 knee0：
+
+```text
+修复前：0.028 → 0.093 漂移
+修复后：约 0.060，qRef≈0.040
+```
+
+回读：
+
+```text
+T=4s：无抬脚，minFz≈313N
+T=6s：firstLift≈1.11s
+```
+
+膝内收根因：drive 没执行 angle servo，不是支撑力。
