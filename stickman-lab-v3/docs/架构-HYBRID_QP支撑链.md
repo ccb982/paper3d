@@ -613,3 +613,54 @@ ankle tau≈-4.8Nm
 CWC yaw
 CoP 饱和时降载，不推 shank
 ```
+
+## 21. CoP 执行器与 CWC 审计（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/cwcV2.ts
+```
+
+实现：
+
+```text
+CWC 检查：摩擦 / CoP / yaw bound
+V2 踝 CoP 增益与 cap
+  SQC_V2_ANKLE_COP_KP=8
+  SQC_V2_ANKLE_COP_KD=0.3
+  SQC_V2_ANKLE_CAP=60Nm
+ankleSupportCommand.copDes = V2 copXUse
+```
+
+当前：
+
+```text
+W 只负责竖向支撑
+踝负责 CoP
+CWC 只审计，尚未作为硬约束
+踝饱和降载尚未完成
+```
+
+回读：
+
+```text
+firstLift≈1.55s
+maxFootY≈0.278
+minFzTotal=0
+```
+
+结论：
+
+```text
+CoP 执行器已接
+CWC/权限降载仍未闭合
+```
+
+下一步：
+
+```text
+CWC 进入约束
+ankle authority → fz 降载/换脚
+CoP 饱和禁止推 shank
+```

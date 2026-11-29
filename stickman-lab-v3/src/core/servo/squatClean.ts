@@ -38,6 +38,7 @@ import { measureActualForceChain } from './actualForceChain';
 import { solveStaticLegTorques, type LegContactPoint } from './legInverseDynamics';
 import { updateFootAnchor, publishFootAnchors } from './footGrip';
 import { copControlV2 } from './copControlV2';
+import { checkCwcV2 } from './cwcV2';
 import { ankleSupportCommand } from './ankleSupportCommand';
 import { evalFootContactTask } from './footContactTask';
 import { evalContactState, type ContactState } from './contactState';
@@ -967,6 +968,11 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     };
   }
 
+  if (supportChainV2) {
+    const cwcL = checkCwcV2({ fz: supportChainV2.feet[0].fy, fx: supportChainV2.feet[0].fx, copX: supportChainV2.feet[0].copX, footX: fcL.footX, halfX: fcL.copHalfX, mu: 0.7, yaw: 0 });
+    const cwcR = checkCwcV2({ fz: supportChainV2.feet[1].fy, fx: supportChainV2.feet[1].fx, copX: supportChainV2.feet[1].copX, footX: fcR.footX, halfX: fcR.copHalfX, mu: 0.7, yaw: 0 });
+    (globalThis as { __SQC_CWC_V2?: unknown }).__SQC_CWC_V2 = { l: cwcL, r: cwcR };
+  }
   if (!gripL || !gripR) postureOn = false;
   (globalThis as { __SQC_GRIP?: Record<string, number> }).__SQC_GRIP = {
     gripL: gripL ? 1 : 0, gripR: gripR ? 1 : 0,
@@ -1441,9 +1447,9 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         ankleX: fcS.footX,
         copMin: fcS.footX - copHalfUse,
         copMax: fcS.footX + copHalfUse,
-        tauMax: Math.abs(num('SQC_ANKLE_SUPPORT_CMD_CAP', 120)),
-        kp: Math.abs(num('SQC_ANKLE_SUPPORT_CMD_KP', 4)),
-        kd: Math.abs(num('SQC_ANKLE_SUPPORT_CMD_KD', 0.2)),
+        tauMax: Math.abs(num(supportChainV2?.feasible ? 'SQC_V2_ANKLE_CAP' : 'SQC_ANKLE_SUPPORT_CMD_CAP', supportChainV2?.feasible ? 60 : 120)),
+        kp: Math.abs(num(supportChainV2?.feasible ? 'SQC_V2_ANKLE_COP_KP' : 'SQC_ANKLE_SUPPORT_CMD_KP', supportChainV2?.feasible ? 8 : 4)),
+        kd: Math.abs(num(supportChainV2?.feasible ? 'SQC_V2_ANKLE_COP_KD' : 'SQC_ANKLE_SUPPORT_CMD_KD', supportChainV2?.feasible ? 0.3 : 0.2)),
         sign: num('SQC_ANKLE_SUPPORT_CMD_SIGN', -1),
       })
       : null;
