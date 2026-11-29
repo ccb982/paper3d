@@ -1387,6 +1387,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     let hipY0 = _postureHipYRef.get(st);
     if (hipY0 === undefined) { hipY0 = hipYNow; _postureHipYRef.set(st, hipY0); }
     const hipLift = hipYNow - hipY0;
+    const v2Active = supportChainV2?.feasible === true;
     const liftK = Math.abs(num('SQC_POSTURE_HIPY_K', 2.5));
     const hipLiftScale = Math.max(0.35, Math.min(1, 1 - liftK * Math.max(0, hipLift)));
     const kneeLiftK = Math.abs(num('SQC_POSTURE_HIPY_KNEE_K', 5));
@@ -1395,7 +1396,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const ankleLiftScale = Math.max(0.2, Math.min(1, 1 - ankleLiftK * Math.max(0, hipLift)));
     const hipDropK = Math.abs(num('SQC_POSTURE_HIPY_DROP_K', 3));
     const hipBoostMax = Math.max(1, Math.abs(num('SQC_POSTURE_HIPY_BOOST_MAX', 1.5)));
-    const hipHeightScale = Math.min(hipBoostMax, 1 + hipDropK * Math.max(0, -hipLift));
+    const hipHeightScale = v2Active ? 1 : Math.min(hipBoostMax, 1 + hipDropK * Math.max(0, -hipLift));
     const hipTarget = clampBudget(idUse.hip * hipLiftScale * hipHeightScale, hipTauMax);
     const kneeTarget = clampBudget(idUse.knee * kneeLiftScale * hipHeightScale, kneeTauMax);
     const ankleTarget = clampBudget(idUse.ankle * ankleLiftScale * hipHeightScale, ankleTauMax);
