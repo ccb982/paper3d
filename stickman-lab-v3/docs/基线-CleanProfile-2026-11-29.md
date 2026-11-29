@@ -1,0 +1,67 @@
+# 基线：Clean Profile（2026-11-29）
+
+## 定位
+
+以当前版本为基线，不回到旧支撑，不改架构方向。
+
+```text
+Stage 0 实际状态
+→ PoseRef
+→ Stage1 静态支撑
+→ FrameCommand
+→ PD
+```
+
+## 默认 profile
+
+```text
+SQC_STAGE1_EXT=1
+SQC_STAGE1_ONLY=1
+SQC_POSEREF=1
+SQC_PD_SPLIT=1
+SQC_SUPPORT_QP=0
+SQC_FLOATING_ID=0
+SQC_CONTACT_FULL_SHADOW=0
+SQC_SUPPORT_ONLY_QP=0
+SQC_SUPPORT_ONLY_CHAIN=0
+SQC_PURE_QP=0
+```
+
+## 当前行为
+
+```text
+Stage1 目标支撑：mg + comZ/footZ 分配 + XCoM CoP
+Stage1 校验：ΣW、CoP
+Stage1 ext：静态 ID，qdd=0
+PoseRef：anchor IK
+```
+
+## 已知
+
+```text
+支撑与接触长时保持仍不稳
+当前不是稳定性能基线
+```
+
+## 真实回读
+
+```text
+T=3s：无抬脚
+minFz≈6N
+```
+
+## 下一步
+
+```text
+代码结构重构，不改变本基线行为
+```
+
+顺序：
+
+```text
+Stage0 模块
+PoseRef 模块
+Stage1 模块
+FrameCommand 组装
+旧链退出
+```
