@@ -1224,3 +1224,66 @@ src/core/servo/stage0.ts
 ```text
 Phase 3：qRef 唯一所有权
 ```
+
+## 35. 统一动作流水线与 pdGroups 拆解
+
+实际状态可以独立存：
+
+```text
+Stage0State
+  q_actual
+  qd_actual
+  foot_actual
+  fz_actual
+  cop_actual
+  load_actual
+```
+
+但所有动作命令必须走唯一流水线：
+
+```text
+动作/回正/反射/支撑
+→ proposalBus
+→ 逐轴仲裁
+→ FrameCommand
+→ PD
+```
+
+禁止：
+
+```text
+绕过 proposalBus 直接写 drive/executor/manual
+回正自己开一条执行链
+支撑自己开一条执行链
+```
+
+pdGroups 下一步拆成三类：
+
+```text
+PosePD
+  目标角 → 姿态 PD
+
+PassivePD
+  被动刚度/阻尼 → ext passive
+
+SupportExt
+  支撑 W/CoP/ID → ext support
+```
+
+当前 `pd()` 把三者混在一个 ext 里：
+
+```text
+rawPd + ff + passive
+```
+
+所以暂时不能停旧 qRef。
+
+拆解顺序：
+
+```text
+1. 先把 pd 输出拆成 pose/passive/support 三个分量
+2. 再让 FrameCommand 分开通道
+3. 姿态层成为唯一 qRef
+4. Stage1 只写 support ext
+5. 最后停旧 pdg 混合写手
+```
