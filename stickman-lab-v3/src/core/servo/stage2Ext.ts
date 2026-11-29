@@ -15,10 +15,10 @@ export interface Stage2ExtOut {
 
 export function applyStage2Ext(w: World, st: Stage2State): Stage2ExtOut {
   if (num('SQC_STAGE2_ON', 1) === 0) return { l: { hip: 0, ankle: 0 }, r: { hip: 0, ankle: 0 } };
-  const hipAerr = Math.abs(num('SQC_STAGE2_HIP_AERR', 8));
+  const hipAerr = Math.abs(num('SQC_STAGE2_HIP_AERR', 4));
   const hipGain = Math.abs(num('SQC_STAGE2_HIP_GAIN', 0.25));
-  const hipCap = Math.abs(num('SQC_STAGE2_HIP_CAP', 20));
-  const ankleAerr = Math.abs(num('SQC_STAGE2_ANKLE_AERR', 12));
+  const hipCap = Math.abs(num('SQC_STAGE2_HIP_CAP', 30));
+  const ankleAerr = Math.abs(num('SQC_STAGE2_ANKLE_AERR', 8));
   const ankleGain = Math.abs(num('SQC_STAGE2_ANKLE_GAIN', 0.2));
   const ankleCap = Math.abs(num('SQC_STAGE2_ANKLE_CAP', 8));
   const out: Stage2ExtOut = { l: { hip: 0, ankle: 0 }, r: { hip: 0, ankle: 0 } };
@@ -34,18 +34,18 @@ export function applyStage2Ext(w: World, st: Stage2State): Stage2ExtOut {
     };
     const impedance = num('SQC_STAGE2_IMPEDANCE', 1) !== 0;
     const h = leg.hip;
-    if (Math.abs(h.aErr) > hipAerr && h.aErr * h.err > 0) {
+    if (Math.abs(h.aErr) > hipAerr && h.aErr * h.err < 0) {
       const scale = clamp(Math.abs(h.err) / 0.1, 0.2, 1);
       const tau = impedance
-        ? -Math.abs(num('SQC_STAGE2_HIP_KP', 80)) * h.err * scale - Math.abs(num('SQC_STAGE2_HIP_KD', 8)) * h.qd
+        ? -Math.abs(num('SQC_STAGE2_HIP_KP', 120)) * h.err * scale - Math.abs(num('SQC_STAGE2_HIP_KD', 12)) * h.qd
         : -hipGain * h.aErr * scale;
       out[side].hip = push(`hip_${side}`, tau, impedance);
     }
     const a = leg.ankle;
-    if (Math.abs(a.aErr) > ankleAerr && a.aErr * a.err > 0) {
+    if (Math.abs(a.aErr) > ankleAerr && a.aErr * a.err < 0) {
       const scale = clamp(Math.abs(a.err) / 0.15, 0.2, 1);
       const tau = impedance
-        ? -Math.abs(num('SQC_STAGE2_ANKLE_KP', 40)) * a.err * scale - Math.abs(num('SQC_STAGE2_ANKLE_KD', 4)) * a.qd
+        ? -Math.abs(num('SQC_STAGE2_ANKLE_KP', 50)) * a.err * scale - Math.abs(num('SQC_STAGE2_ANKLE_KD', 4)) * a.qd
         : -ankleGain * a.aErr * scale;
       out[side].ankle = push(`foot_${side}`, tau, impedance);
     }

@@ -2905,3 +2905,39 @@ stage2.ankle 以 passive ext 进入 writer
 ```
 
 当前 hip 策略触发少，踝策略先参与。
+
+## 70. Stage2 方向判据修正（2026-11-29）
+
+修正：
+
+```text
+加速度继续偏离 IK：aErr · poseErr < 0
+```
+
+之前写成 `>0`，髋策略方向反了。
+
+调参：
+
+```text
+HIP_AERR=4
+HIP_KP=120
+HIP_KD=12
+HIP_CAP=30
+ANKLE_AERR=8
+ANKLE_KP=50
+```
+
+回读：
+
+```text
+T=3s：firstLift≈1.28s
+stage2.ankle passive 已进入 writer
+hip 仍未进入最终 writer
+```
+
+结论：
+
+```text
+方向判据已修
+hip ext 的触发/写手链还有问题
+```
