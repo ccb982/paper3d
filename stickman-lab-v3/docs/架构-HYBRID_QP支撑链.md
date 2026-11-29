@@ -1437,3 +1437,42 @@ SQC_POSEREF=1 & SQC_PD_SPLIT=1
 PoseRef 链路通了
 但 PoseRef + SupportExt 还不能默认
 ```
+
+## 40. PoseRef / SupportExt 回读确认（2026-11-29）
+
+修复：
+
+```text
+pd() 在 split 模式下不再把 hip2/knee2 的 kd 清 0
+```
+
+回读：
+
+```text
+splitProbe hip_l/2:
+  target≈1.714
+  kp≈158.6
+  kd≈26.9
+  supportTau≈−54.25
+
+FrameCommand hip_l/2:
+  qRef≈1.714
+  kp≈71.6
+  kd≈32.7
+  tau≈−43.79
+```
+
+结论：
+
+```text
+Pose target/kp/kd 已进入 FrameCommand
+SupportTau 已进入 tau
+external 为 0 是正常的，支撑走 tau 通道
+```
+
+当前仍默认关闭：
+
+```text
+SQC_POSEREF=0
+SQC_PD_SPLIT=0
+```

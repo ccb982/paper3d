@@ -415,8 +415,9 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
   });
   kp = md.kp;
   kd = md.kd;
+  const splitMode = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_PD_SPLIT ?? '0') === '1';
   const supportLegDamp = src === 'squat.hip2' || src === 'squat.knee2';
-  if (supportLegDamp) kd = 0;
+  if (supportLegDamp && !splitMode) kd = 0;
   {
     const gm = globalThis as { __MUSCLE_PD?: Record<string, Record<string, number>> };
     gm.__MUSCLE_PD = gm.__MUSCLE_PD ?? {};
@@ -501,9 +502,9 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
     // Pose 只写角度参考；Support 只写 ff ext；Passive 已独立写入。
     setPoseRef(w, { dof: i, rad: target, kp, kd, src, pri });
     if (Math.abs(ff) > 1e-9) propose({ dof: i, kind: 'ext', pri, channel: 'support', tau: ff, src });
-    const gs = globalThis as { __PD_SPLIT?: Record<string, number> };
+    const gs = globalThis as { __PD_SPLIT?: Record<string, unknown> };
     gs.__PD_SPLIT = gs.__PD_SPLIT ?? {};
-    gs.__PD_SPLIT[`${name}/${axis}`] = 1;
+    gs.__PD_SPLIT[`${name}/${axis}`] = { dof: i, target, kp, kd, supportTau: ff, src };
     return;
   }
 
