@@ -8,6 +8,7 @@ import { getStage0 } from '../servo/stage0Frame';
 import { stage1Frame } from '../servo/stage1Frame';
 import { detectStage2 } from '../servo/stage2Detect';
 import { updateStage2Gains } from '../servo/stage2Gains';
+import { authorityStage2 } from '../servo/stage2Authority';
 
 type KernelGlobals = {
   __V3_SQUAT_COURT?: CourtState | null;
@@ -49,6 +50,7 @@ export class SquatCommand implements LowerBodyCommand {
       const st2 = detectStage2(ctx.world, ctl);
       (globalThis as { __SQC_STAGE2_STATE?: unknown }).__SQC_STAGE2_STATE = st2;
       updateStage2Gains(st2);
+      (globalThis as { __SQC_STAGE2_AUTHORITY?: unknown }).__SQC_STAGE2_AUTHORITY = authorityStage2(ctx.world);
       for (let i = 0; i < this.qRef.length; i++) this.qRef[i] = ctx.world.body.dofs[i]!.angle;
       return {
         qRef: this.qRef,

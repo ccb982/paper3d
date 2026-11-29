@@ -1,0 +1,82 @@
+import type { World } from '../world';
+import { buildLegJacobian6 } from './contact6d';
+import { sampleFootContact } from './footContact';
+
+export interface LegAuthority {
+  fCorrN: number;
+  fCopN: number;
+  fFzN: number;
+  authorityN: number;
+  copReserveX: number;
+  copReserveZ: number;
+  tauCapNorm: number;
+}
+
+export interface Stage2Authority {
+  l: LegAuthority;
+  r: LegAuthority;
+  authorityN: number;
+}
+
+function solve6(A: number[][], b: number[]): number[] | null {
+  const n = 6;
+  const a = A.map((row, r) => [...row, b[r]!]);
+  for (let col = 0; col < n; col++) {
+    let p = col;
+    for (let r = col + 1; r < n; r++) if (Math.abs(a[r]![col]!) > Math.abs(a[p]![col]!)) p = r;
+    if (Math.abs(a[p]![col]!) < 1e-10) return null;
+    if (p !== col) { const t = a[col]!; a[col] = a[p]!; a[p] = t; }
+    const d = a[col]![col]!;
+    for (let c = col; c <= n; c++) a[col]![c]! /= d;
+    for (let r = 0; r < n; r++) {
+      if (r === col) continue;
+      const f = a[r]![col]!;
+      if (Math.abs(f) < 1e-14) continue;
+      for (let c = col; c <= n; c++) a[r]![c]! -= f * a[col]![c]!;
+    }
+  }
+  return a.map((row) => row[n]!);
+}
+
+function legAuthority(w: World, side: 'l' | 'r'): LegAuthority {
+  const f = sampleFootContact(w, side);
+  if (!f.contact) return { fCorrN: 0, fCopN: 0, fFzN: 0, authorityN: 0, copReserveX: 0, copReserveZ: 0, tauCapNorm: 0 };
+  const jac = buildLegJacobian6(w, side, f.footX, f.footY, f.footZ);
+  const tau = new Array<number>(jac.dofs.length).fill(0);
+  for (let k = 0; k < jac.dofs.length; k++) {
+    const d = w.body.dofs[jac.dofs[k]!];
+    tau[k] = d ? Math.max(0, d.tauMax - Math.abs(w.executor.ledger[jac.dofs[k]!]?.applied ?? 0)) : 0;
+  }
+  const A = Array.from({ length: 6 }, () => new Array<number>(6).fill(0));
+  const b = new Array<number>(6).fill(0);
+  for (let r = 0; r < 6; r++) {
+    for (let c = 0; c < 6; c++) {
+      let s = 0;
+      for (let k = 0; k < jac.dofs.length; k++) s += jac.J[r]![k]! * jac.J[c]![k]!;
+      A[r]![c] = s + (r === c ? 1e-6 : 0);
+    }
+    let s = 0;
+    for (let k = 0; k < jac.dofs.length; k++) s += jac.J[r]![k]! * tau[k]!;
+    b[r] = s;
+  }
+  const dW = solve6(A, b) ?? [0, 0, 0, 0, 0, 0];
+  const fCorrN = Math.hypot(dW[0]!, dW[1]!, dW[2]!);
+  const fz = Math.max(1, f.fzFiltered);
+  const copReserveX = Math.abs(f.copHalfX) - Math.abs(f.copXFiltered - f.footX);
+  const copReserveZ = Math.abs(f.copHalfZ) - Math.abs(f.copZFiltered - f.footZ);
+  const lever = Math.max(0.05, Math.abs(f.footY - w.body.dofs[jac.dofs[0]!]?.anchorWorld[1]! ?? 0.1));
+  const fCopN = Math.max(0, copReserveX) / lever * fz;
+  const fFzN = Math.max(0, 0.2 * fz);
+  return {
+    fCorrN, fCopN, fFzN,
+    authorityN: Math.max(0, Math.min(fCorrN, fCopN, fFzN)),
+    copReserveX, copReserveZ,
+    tauCapNorm: Math.hypot(...tau),
+  };
+}
+
+export function authorityStage2(w: World): Stage2Authority {
+  const l = legAuthority(w, 'l');
+  const r = legAuthority(w, 'r');
+  return { l, r, authorityN: Math.min(l.authorityN, r.authorityN) };
+}

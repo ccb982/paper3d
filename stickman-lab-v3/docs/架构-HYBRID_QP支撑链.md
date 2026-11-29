@@ -2727,3 +2727,40 @@ T=6s：firstLift≈2.34s
 ```
 
 比默认增益调度的 1.86s 更稳，T6 仍会掉。
+
+## 93. Stage2 authorityN（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/stage2Authority.ts
+```
+
+计算：
+
+```text
+fCorrN  = 剩余关节 tau 映射到脚底力
+fCopN   = CoP reserve 对应的力
+fFzN    = fz reserve 对应的力
+authorityN = min(fCorrN, fCopN, fFzN)
+```
+
+回读：
+
+```text
+t=0.22  fCorr≈912N   fCop≈120N  fFz≈86N  authority≈65N
+t=0.44  fCorr≈1352N  fCop≈78N   fFz≈63N  authority≈63N
+t=0.65  fCorr≈697N   fCop≈79N   fFz≈62N  authority≈62N
+t=0.87  fCorr≈2517N  fCop≈38N   fFz≈38N  authority≈38N
+t=1.09  fCorr≈3065N  fCop≈35N   fFz≈99N  authority≈15N
+```
+
+结论：
+
+```text
+关节 tau 权限很大（fCorr 数百~数千 N）
+真正瓶颈是 CoP/fz authority
+早期约 65N，后段降到 15N
+```
+
+所以 Stage2 纠偏上限不是关节力矩，而是 CoP/fz 权限。

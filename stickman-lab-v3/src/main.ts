@@ -159,6 +159,7 @@ async function boot(): Promise<void> {
     probeFrames.push({
       stage0: JSON.stringify((globalThis as { __SQC_STAGE0?: unknown }).__SQC_STAGE0 ?? null),
       stage2: JSON.stringify((globalThis as { __SQC_STAGE2_STATE?: unknown }).__SQC_STAGE2_STATE ?? null),
+      stage2Auth: JSON.stringify((globalThis as { __SQC_STAGE2_AUTHORITY?: unknown }).__SQC_STAGE2_AUTHORITY ?? null),
       frameStage: frameCmd?.stage ?? -1,
       frameFoot2QRef: foot2Frame?.qRef ?? 0,
       frameFoot2Kp: foot2Frame?.kp ?? 0,
