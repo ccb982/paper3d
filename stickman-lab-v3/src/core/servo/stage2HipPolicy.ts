@@ -5,6 +5,9 @@ export interface HipPolicyLeg {
   kp: number;
   kd: number;
   authority: number;
+  hip2Bias: number;
+  loadBias: number;
+  copBias: number;
 }
 
 export interface HipPolicyResult {
@@ -32,7 +35,11 @@ export function hipPolicy(st: Stage2State, budget: SupportBudget | null, fzL: nu
     const v = Math.abs(leg.hip.qd);
     const kp = clamp(1 + kpGain * (e / errScale + imbalance) * reserve, 1, kMax);
     const kd = clamp(1 + kdGain * (v / velScale + imbalance) * reserve, 1, kMax);
-    return { kp, kd, authority: reserve };
+    const biasGain = Math.abs(num('SQC_STAGE2_HIP2_BIAS_GAIN', 0.15));
+    const biasCap = Math.abs(num('SQC_STAGE2_HIP2_BIAS_CAP', 0.12));
+    const hip2Bias = clamp(-biasGain * (leg.hip.err + 0.02) * reserve, -biasCap, biasCap);
+    const loadBias = clamp(imbalance * Math.abs(num('SQC_STAGE2_LOAD_BIAS_GAIN', 0.2)) * reserve, -0.2, 0.2);
+    return { kp, kd, authority: reserve, hip2Bias, loadBias, copBias: loadBias * 0.05 };
   };
   return { l: make(st.l), r: make(st.r) };
 }

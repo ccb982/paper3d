@@ -65,6 +65,7 @@ export function updateStage2Gains(st: Stage2State, dt: number, w?: World): void 
     const fzR = fr.contact ? Math.max(0, fr.fzFiltered) : 0;
     const budget = (globalThis as { __SQC_SUPPORT_BUDGET?: SupportBudget }).__SQC_SUPPORT_BUDGET ?? null;
     const pol = hipPolicy(st, budget, fzL, fzR);
+    (globalThis as { __SQC_HIP_POLICY?: unknown }).__SQC_HIP_POLICY = pol;
     for (const side of ['l', 'r'] as const) {
       const p = side === 'l' ? pol.l : pol.r;
       for (const name of [`hip_${side}`, `knee_${side}`]) {

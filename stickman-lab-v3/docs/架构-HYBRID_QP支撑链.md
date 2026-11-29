@@ -2902,3 +2902,35 @@ Stage2：计算全下盘 hip/knee/foot 增益
 ```
 
 Stage2 不再只计算 hip/knee；它仍然估算 foot，但应用层把 foot 优先级给 Stage1。
+
+## 99. Stage2 HipPolicy 输出 hip2 偏置 + load/cop 预算（2026-11-29）
+
+HipPolicy 新增：
+
+```text
+hip2Bias
+loadBias
+copBias
+```
+
+当前应用：
+
+```text
+hip2Bias → PoseRef hip2 目标偏置
+loadBias/copBias → 只发布预算，不直接改 Stage1 W
+```
+
+回读：
+
+```text
+T=4s：无抬脚，minFz≈496N
+T=6s：firstLift≈2.59s，maxFootY≈0.422
+```
+
+hip2 目标偏置把 T6 从 1.24~1.90s 提到 2.59s。
+
+下一步：
+
+```text
+把 loadBias/copBias 接入 SupportBudget 分配
+```

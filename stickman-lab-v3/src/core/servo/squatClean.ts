@@ -505,7 +505,11 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
 
   if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_PD_SPLIT ?? '1') === '1') {
     // Pose 只写角度参考；Support 只写 ff ext；Passive 已独立写入。
-    const poseRad = target;
+    let poseRad = target;
+    if (name === `hip_${name.endsWith('_l') ? 'l' : 'r'}` && axis === 2) {
+      const hp = (globalThis as { __SQC_HIP_POLICY?: Record<'l' | 'r', { hip2Bias?: number }> }).__SQC_HIP_POLICY;
+      poseRad += hp?.[name.endsWith('_l') ? 'l' : 'r']?.hip2Bias ?? 0;
+    }
     const g = stage2Gain(name, axis);
     setPoseRef(w, { dof: i, rad: poseRad, kp: poseKpIn * g.kp, kd: poseKdIn * g.kd, src, pri });
     if (Math.abs(ff) > 1e-9) propose({ dof: i, kind: 'ext', pri, channel: 'support', tau: ff, src });
