@@ -2299,3 +2299,174 @@ Stage3 回正
 ```
 
 顺序和权限固定。
+
+## 60. 当前版本兼容架构：上半身冻结 + 下半身 full dynamics（2026-11-29）
+
+### 60.1 范围
+
+```text
+上半身冻结
+  q_upper = 0
+  qd_upper = 0
+  qdd_upper = 0
+
+只解下半身
+  hip/knee/foot 6 轴 × 2
+```
+
+### 60.2 数学模型
+
+下半身动力学：
+
+\[
+M_{ll}\ddot q_l + h_l
+= S_l^T\tau_l + J_{c,l}^T W
+\]
+
+支撑阶段：
+
+```text
+q̈_l = q̈_plan
+```
+
+静态支撑：
+
+```text
+q̈_plan = 0
+```
+
+支撑力矩：
+
+\[
+\tau_l = h_l - J_{c,l}^T W + M_{ll}\ddot q_{plan}
+\]
+
+接触力：
+
+\[
+W = W_{gravity} + N\lambda
+\]
+
+\[
+G^T N = 0
+\]
+
+其中：
+
+```text
+W_gravity：抵消重力
+Nλ：左右 fz / CoP / 内部压力
+```
+
+### 60.3 姿态边界
+
+姿态由：
+
+```text
+PoseRef / IK
+qdd_plan
+```
+
+决定。
+
+支撑阶段：
+
+```text
+不写 qRef
+不写 angle
+不写 kp/kd
+不追 CoM
+```
+
+### 60.4 当前版本映射
+
+```text
+Stage 0
+  src/core/servo/stage0Frame.ts
+  updateStage0 / getStage0
+  buildStage0
+
+Pose
+  src/core/servo/poseFrame.ts
+  poseFrame
+  poseLayer
+
+Stage 1 目标
+  src/core/servo/stage1Frame.ts
+  stage1.ts
+  buildSupportTarget
+
+Stage 1 ext
+  src/core/servo/stage1Ext.ts
+  applyStage1Ext
+  当前：腿部静态 ID
+  目标：lowerBodyDynamics
+
+Stage 2 / 3
+  当前仍在旧 postureHoldFrame 底座
+  目标：独立分离
+
+FrameCommand
+  control.ts 单出口
+  createFrameCommand / patchJoint
+  PD
+```
+
+### 60.5 当前兼容默认
+
+```text
+SQC_STAGE1_EXT=1
+SQC_STAGE1_ONLY=1
+SQC_POSEREF=1
+SQC_PD_SPLIT=1
+SQC_SUPPORT_QP=0
+SQC_FLOATING_ID=0
+```
+
+### 60.6 与当前版本的兼容原则
+
+```text
+不引入 QP
+不引入 CoM 姿态约束
+不改 PoseRef 所有权
+不恢复旧 supportQp/floating
+Stage1 ext 仍是唯一支撑 ext
+```
+
+### 60.7 升级路径
+
+当前 Stage1：
+
+```text
+solveStaticLegTorques
+```
+
+目标：
+
+```text
+lowerBodyDynamics.ts
+  M_ll
+  h_l
+  J_c,l
+  qdd_plan
+  τ_l = h_l − J_c,lᵀW + M_ll q̈_plan
+```
+
+升级只替换 Stage1 内部力矩求解：
+
+```text
+输入不变
+输出仍只有 ext tau
+不新增 qRef/angle
+```
+
+### 60.8 验收
+
+```text
+Stage1 不写 angle/qRef
+W 只改内部压力
+qdd_plan 由姿态层决定
+支撑前后实际姿态由 PoseRef 监控
+```
+
+不满足时视为 Stage1 失败，不允许靠改姿态补救。
