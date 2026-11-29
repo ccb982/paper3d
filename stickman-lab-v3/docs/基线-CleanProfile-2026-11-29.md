@@ -115,3 +115,16 @@ T=6s：firstLift≈1.05s
 ```
 
 结构干净，长时稳定仍未解决。
+
+## Stage1 单一入口
+
+新增：
+
+```text
+src/core/servo/stage1Frame.ts
+  stage1Frame(w, Stage0State, mass)
+    → buildSupportTarget
+    → applyStage1Ext
+```
+
+SquatCommand 只调用一次，不再分别调用目标与 ext。
