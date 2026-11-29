@@ -25,7 +25,8 @@ export function buildSupportTarget(st: Stage0State, mass: number): SupportTarget
     if (!f.contact || fz <= 1e-6) return axis === 'x' ? f.footX : f.footZ;
     const center = axis === 'x' ? f.footX : f.footZ;
     const half = axis === 'x' ? f.halfX : f.halfZ;
-    return clamp(want, center - Math.abs(half), center + Math.abs(half));
+    const frac = Math.max(0.1, Math.min(1, Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_COP_SUPPORT_FRAC ?? 0.7)));
+    return clamp(want, center - Math.abs(half) * frac, center + Math.abs(half) * frac);
   };
   const sum = fzL + fzR;
   const sumOk = Math.abs(sum - total) <= 1e-6 * Math.max(1, total);

@@ -2988,3 +2988,42 @@ T=6s 仍会掉：
 ```text
 firstLift≈1.22s
 ```
+
+## 72. Stage1 qdd_plan / CoP reserve 实装尝试（2026-11-29）
+
+CoP reserve：
+
+```text
+SQC_COP_SUPPORT_FRAC=0.7
+```
+
+Stage1 目标 CoP 限制在脚掌 70% 内。
+
+qdd_plan A/B：
+
+```text
+SQC_STAGE1_QDD_PLAN=1
+  使用 __MOTION_ACC 作为 qdd_plan
+→ firstLift≈0.10s
+```
+
+结论：
+
+```text
+观测加速度不能当规划 qdd_plan
+必须使用 PoseRef 的规划 qdd
+```
+
+默认：
+
+```text
+SQC_STAGE1_QDD_PLAN=0
+```
+
+保留 qdd_plan 计算接口，等待 PoseRef 提供规划 qdd。
+
+回读：
+
+```text
+T=4s：firstLift≈1.43s
+```
