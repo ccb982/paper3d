@@ -849,3 +849,32 @@ minFzTotal≈2
 ```
 
 下一步只替换一个模块，不再半搬。
+
+## 27. 只替换 fz 来源实验（默认关闭）
+
+```text
+SQC_V2_W=0 默认
+SQC_V2_W=1 时只替换 fz 来源
+CoP/IK/jerk/handoff/ankle 全部沿用旧链
+```
+
+结果：
+
+```text
+SQC_V2_W=1：firstLift≈1.40s
+SQC_V2_W=1 & FZ_SCALE=1.05：firstLift≈1.26s
+```
+
+结论：
+
+```text
+只换 fz 来源仍不稳
+完整旧链底座保持默认
+```
+
+当前 V2 默认：
+
+```text
+supportChainV2Frame → 完整旧链
+firstLift≈1.99s
+```

@@ -1259,7 +1259,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const qi = s === 'l' ? 0 : 1;
     const v2 = supportChainV2?.feasible ? supportChainV2.feet[qi]! : null;
     const fzUseBase = v2 ? v2.fy : useQp ? qp!.fz[qi]! : wrench.fz;
-    const fzLoopOn = !v2 && num('SQC_SUPPORT_FZ_CLOSED_LOOP', 0) !== 0;
+    const fzLoopOn = num('SQC_SUPPORT_FZ_CLOSED_LOOP', 0) !== 0;
     let fzLoop = 0;
     if (fzLoopOn) {
       let m = _fzLoopState.get(w);
@@ -1270,7 +1270,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       fzLoop = m[s];
     }
     const fzScale = Math.abs(num('SQC_SUPPORT_FZ_SCALE', 1.1));
-    const fzUse0 = v2 ? Math.max(0, fzUseBase) : Math.max(0, (fzUseBase + fzLoop) * fzScale);
+    const fzUse0 = Math.max(0, (fzUseBase + fzLoop) * fzScale);
     let fzCopShift = 0;
     const fzShareOn = num('SQC_SUPPORT_FZ_COP_SHARE', 1) !== 0;
     const fzShareMax = Math.abs(num('SQC_SUPPORT_FZ_COP_SHARE_MAX', 5));
@@ -1278,25 +1278,25 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const fzActBoth = fcL.fzFiltered + fcR.fzFiltered;
     const fzShareMin = Math.abs(num('SQC_SUPPORT_FZ_COP_SHARE_MIN', 0.2)) * 0.5 * w.sk.massTotal * 9.81;
     const fzBothLoaded = Math.min(fcL.fzFiltered, fcR.fzFiltered) > fzShareMin;
-    if (!v2 && fzShareOn && fzShareTotal > 1 && fzBothLoaded && gripL && gripR && fcL.copInside && fcR.copInside && fcL.copValid && fcR.copValid) {
+    if (fzShareOn && fzShareTotal > 1 && fzBothLoaded && gripL && gripR && fcL.copInside && fcR.copInside && fcL.copValid && fcR.copValid) {
       const pAct = (fcL.copXFiltered * fcL.fzFiltered + fcR.copXFiltered * fcR.fzFiltered) / fzActBoth;
       const omegaShare = Math.sqrt(9.81 / Math.max(0.3, comY));
       const pDes = ctl.sensors.com[0]! + ctl.sensors.comVel[0]! / omegaShare;
       const dx = fcL.footX - fcR.footX;
       if (Math.abs(dx) > 1e-4) fzCopShift = Math.max(-fzShareMax, Math.min(fzShareMax, (pAct - pDes) * fzShareTotal / dx));
     }
-    const fzUseRawFinal = v2 ? Math.max(0, fzUseBase) : Math.max(0, fzUse0 + (s === 'l' ? fzCopShift : -fzCopShift));
+    const fzUseRawFinal = Math.max(0, fzUse0 + (s === 'l' ? fzCopShift : -fzCopShift));
     const supportGripNow = s === 'l' ? gripL : gripR;
     const supportGripGate = num('SQC_SUPPORT_GRIP_GATE', 0) !== 0;
     const supportActiveNow = s === 'l' ? contactStateL.supportActive : contactStateR.supportActive;
     const fzUse = supportActiveNow ? (supportGripGate && !supportGripNow ? 0 : fzUseRawFinal) : 0;
-    const fxUse = v2 ? v2.fx : useQp ? qp!.fx[qi]! : 0;
-    const copXUse = v2 ? v2.copX : useQp ? qp!.copX[qi]! : wrench.copX;
+    const fxUse = useQp ? qp!.fx[qi]! : 0;
+    const copXUse = useQp ? qp!.copX[qi]! : wrench.copX;
     // Support uses the measured CoP when valid; the target CoP is reserved for righting.
-    const copXSupport = !v2 && num('SQC_SUPPORT_ACTUAL_COP', 1) !== 0 && fcS.copValid && fcS.contact ? fcS.copXFiltered : copXUse;
-    const copZSupport = !v2 && num('SQC_SUPPORT_ACTUAL_COP', 1) !== 0 && fcS.copValid && fcS.contact ? fcS.copZFiltered : (v2 ? v2.copZ : wrench.copZ);
+    const copXSupport = num('SQC_SUPPORT_ACTUAL_COP', 1) !== 0 && fcS.copValid && fcS.contact ? fcS.copXFiltered : copXUse;
+    const copZSupport = num('SQC_SUPPORT_ACTUAL_COP', 1) !== 0 && fcS.copValid && fcS.contact ? fcS.copZFiltered : wrench.copZ;
     const fcUse = { ...fcS, copX: copXSupport, copZ: copZSupport };
-    const contacts = v2 || useQp ? [] : (num('SQC_SUPPORT_CONTACTS', 1) === 1 ? legContactPoints(w, s) : []);
+    const contacts = useQp ? [] : (num('SQC_SUPPORT_CONTACTS', 1) === 1 ? legContactPoints(w, s) : []);
     let cl = _contactLatch.get(st);
     if (!cl) { cl = { l: { active: false, since: 0, lostAt: -1, count: 0, fzLp: 0 }, r: { active: false, since: 0, lostAt: -1, count: 0, fzLp: 0 } }; _contactLatch.set(st, cl); }
     const contactState = updateContactLatch(cl[s], fcS.fzFiltered, contacts.length, w.clock, w.dt, {
