@@ -3625,3 +3625,35 @@ firstLift≈0.70s
 P 和 D 分开回读
 只保留朝 IK 的 P 项，单独调 D
 ```
+
+## 85. Stage2 P/D 分离（2026-11-29）
+
+已拆：
+
+```text
+tauP = -Kp·e_q
+tauD = -Kd·(qd − qdRef)
+tau  = tauP + tauD
+```
+
+分别限幅：
+
+```text
+SQC_STAGE2_HIP_P_CAP=25
+SQC_STAGE2_HIP_D_CAP=20
+SQC_STAGE2_ANKLE_P_CAP=8
+SQC_STAGE2_ANKLE_D_CAP=8
+```
+
+回读：
+
+```text
+T=3s：firstLift≈0.81s
+```
+
+结论：
+
+```text
+P/D 已分离
+姿态层仍不稳
+```
