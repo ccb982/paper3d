@@ -1824,3 +1824,34 @@ Clean profile 支撑链本身已经接上
 PoseRef 必须来自稳定 IK/锚点
 不允许运行时跳变
 ```
+
+## 49. PoseRef 锚点 qRef（2026-11-29）
+
+修改：
+
+```text
+pd split 的 hip/knee PoseRef 优先来自 Stage0 anchor IK
+不再直接用 worldIk 运行时目标
+```
+
+回读：
+
+```text
+hip_l/2 qRef:
+  1.71 → 1.68 → 1.61 → 1.53 → 1.39
+无单帧跳变
+```
+
+但仍失败：
+
+```text
+t≈1.30 fz=0/0
+footY≈0.646
+```
+
+结论：
+
+```text
+qRef 跳变已去掉
+失败点转为支撑/接触丢失
+```
