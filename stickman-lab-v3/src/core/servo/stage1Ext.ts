@@ -4,6 +4,7 @@ import { sampleFootContact } from './footContact';
 import { solveStaticLegTorques } from './legInverseDynamics';
 import { ankleSupportCommand } from './ankleSupportCommand';
 import { propose, PRI, PROPOSALS, PROPOSAL_BUS_ID } from '../proposalBus';
+import { buildLegJacobian6, legMassMatrix, projectContactNullM } from './contact6d';
 
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
@@ -20,7 +21,24 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
     const cop = side === 'l' ? target.copL : target.copR;
     const copZ = side === 'l' ? target.copZL : target.copZR;
     const fc = sampleFootContact(w, side);
-    const id = solveStaticLegTorques(w, side, { ...fc, copX: cop, copZ }, fz, {}, {}, [], 0);
+    let id = solveStaticLegTorques(w, side, { ...fc, copX: cop, copZ }, fz, {}, {}, [], 0);
+    if (num('SQC_STAGE1_NULL', 0) !== 0) {
+      const jac = buildLegJacobian6(w, side, f.footX, f.footY, f.footZ);
+      const mm = legMassMatrix(w, side);
+      const tauJoint = new Array<number>(jac.dofs.length).fill(0);
+      for (let k = 0; k < jac.dofs.length; k++) {
+        const n = jac.names[k] ?? '';
+        if (n === `hip_${side}/2`) tauJoint[k] = id.hip;
+        else if (n === `knee_${side}/2`) tauJoint[k] = id.knee;
+        else if (n === `foot_${side}/2`) tauJoint[k] = id.ankle;
+      }
+      const projected = projectContactNullM(jac, mm.M, tauJoint);
+      const pick = (name: string): number => {
+        const k = jac.names.findIndex((n) => n === name);
+        return k >= 0 ? projected[k]! : 0;
+      };
+      id = { ...id, hip: pick(`hip_${side}/2`), knee: pick(`knee_${side}/2`), ankle: pick(`foot_${side}/2`) };
+    }
     const ankle = ankleSupportCommand({
       fzDes: fz, fzAct: f.fz, copDes: cop, copAct: f.copX, copVel: 0,
       ankleX: f.footX, copMin: f.footX - Math.abs(fc.copHalfX), copMax: f.footX + Math.abs(fc.copHalfX),
@@ -39,7 +57,7 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
     put(`hip_${side}`, id.hip);
     put(`knee_${side}`, id.knee);
     put(`foot_${side}`, id.ankle + ankle.tau);
-    out[side] = { fz, cop, copZ, id, ankle: ankle.tau };
+    out[side] = { fz, cop, copZ, id, ankle: ankle.tau, nullProj: num('SQC_STAGE1_NULL', 0) };
   }
   (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = { ...out, proposals: nProposal };
   (globalThis as { __SQC_STAGE1_BUS?: unknown }).__SQC_STAGE1_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length };
