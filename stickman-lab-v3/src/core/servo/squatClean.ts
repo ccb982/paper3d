@@ -735,7 +735,6 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     dt: w.dt,
   });
   (globalThis as { __FZ_BUDGET?: typeof fzBudget }).__FZ_BUDGET = fzBudget;
-  if (num('SQC_SUPPORT_CHAIN_V2', 1) !== 0 && supportChainV2Frame(w, ctl, num('SQC_LEGACY_SUPPORT', 0) === 1)) return;
 
   {
     const comZShadow = ctl.sensors.com[2]!;
@@ -920,6 +919,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   }, w.clock);
   _contactPhase.set(st, { l: contactStateL, r: contactStateR });
   (globalThis as { __SQC_CONTACT_STATE?: { l: ContactState; r: ContactState } }).__SQC_CONTACT_STATE = { l: contactStateL, r: contactStateR };
+  if (num('SQC_SUPPORT_CHAIN_V2', 1) !== 0 && supportChainV2Frame(w, ctl, num('SQC_LEGACY_SUPPORT', 0) === 1)) return;
   const stage0Support = contactStateL.supportActive || contactStateR.supportActive;
   const footAnchorOn = num('SQC_V2_FOOT_ANCHOR', 1) !== 0 && num('SQC_SUPPORT_CHAIN_V2', 1) !== 0;
   updateFootAnchor(w, 'l', contactStateL.supportActive, footAnchorOn);

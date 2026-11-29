@@ -789,3 +789,33 @@ firstLift≈0.53s
 ```
 
 V2 已独立，但支撑稳定仍未完成。
+
+## 25. V2 SupportCommand 回读（2026-11-29）
+
+修正：
+
+```text
+V2 入口移到 ContactState 更新之后
+V2 写入 __SQC_SUPPORT_CMD
+```
+
+现在 HUD 能看到 V2 的：
+
+```text
+fz
+copX
+tau
+fzAct
+copAct
+gripOk
+```
+
+当前回读：
+
+```text
+firstLift≈0.86s
+maxFootY≈0.80
+minFzTotal=0
+```
+
+V2 已独立，但 ID/IK 支撑仍不稳。

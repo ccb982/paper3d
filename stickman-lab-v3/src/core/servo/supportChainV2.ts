@@ -177,6 +177,19 @@ export function supportChainV2Frame(w: World, ctl: SupportChainV2Ctl, legacy?: b
     put(`hip_${side}`, id.hip);
     put(`knee_${side}`, id.knee);
     put(`foot_${side}`, id.ankle + (ankle?.tau ?? 0));
+    const g = globalThis as { __SQC_SUPPORT_CMD?: Record<string, unknown>; __SQC_GRIP?: Record<string, number> };
+    const fs = g.__SQC_SUPPORT_CMD ?? {};
+    fs[side] = {
+      fz: sf.fy, copX: sf.copX, tau: id.ankle + (ankle?.tau ?? 0),
+      tauDes: ankle?.tau ?? 0, tauAct: 0, tauErr: 0,
+      fzErr: sf.fy - fc.fzFiltered, copErr: sf.copX - fc.copXFiltered,
+      fzAct: fc.fzFiltered, copAct: fc.copXFiltered,
+      gripOk: fc.contact && fc.copInside, copMargin: 0, copInside: fc.copInside,
+      rotErr: 0, angVelErr: 0, smallGrip: false, footStable: fc.contact,
+      directScale: 0, ankleTauNeed: ankle?.tau ?? 0, ankleFeasible: ankle?.feasible ?? false,
+    };
+    g.__SQC_SUPPORT_CMD = fs;
+    g.__SQC_GRIP = { ...(g.__SQC_GRIP ?? {}), [side]: fc.contact ? 1 : 0 };
   }
   (globalThis as { __SQC_SUPPORT_CHAIN_V2_STATE?: unknown }).__SQC_SUPPORT_CHAIN_V2_STATE = { active: 1, t: w.clock };
   return true;
