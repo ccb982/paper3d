@@ -2470,3 +2470,36 @@ qdd_plan 由姿态层决定
 ```
 
 不满足时视为 Stage1 失败，不允许靠改姿态补救。
+
+## 61. lowerBodyDynamics 接入 Stage1（A/B，默认关闭）
+
+新增开关：
+
+```text
+SQC_STAGE1_FULL_ID=1
+```
+
+计算：
+
+```text
+τ_l = h_l − J_c,lᵀW + M_ll q̈_plan
+q̈_plan = 0
+W ← Stage1 内部压力
+```
+
+当前结果：
+
+```text
+SQC_STAGE1_FULL_ID=1
+→ firstLift≈0.06s
+```
+
+说明：
+
+```text
+full lower ID 已接入
+但符号/接触力矩映射还未校准
+默认关闭
+```
+
+默认仍是静态 ID 基线。
