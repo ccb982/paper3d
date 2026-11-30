@@ -1,5 +1,6 @@
 import type { World } from '../world';
 import { propose, PRI } from '../proposalBus';
+import { limitPoseGain } from './humanLimits';
 
 export interface PoseRefValue {
   dof: number;

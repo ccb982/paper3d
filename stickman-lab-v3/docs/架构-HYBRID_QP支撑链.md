@@ -3110,3 +3110,28 @@ tau 幅度不一定超人体上限
 ```
 
 频率问题比峰值更严重。
+
+## 105. 人体水平增益上限（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/humanLimits.ts
+```
+
+默认上限：
+
+```text
+ankle kp ≤ 600  kd ≤ 40
+hip   kp ≤ 800  kd ≤ 50
+knee  kp ≤ 400  kd ≤ 30
+```
+
+回读：
+
+```text
+T=4s：无抬脚，minFz≈559N
+T=6s：firstLift≈2.18s
+```
+
+脚踝 kp 950 被压到 600，抖动下降，T4 保持。
