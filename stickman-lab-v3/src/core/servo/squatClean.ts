@@ -194,6 +194,7 @@ const _supportHandoffT = new WeakMap<CS, number>();
 const _supportHipYRef = new WeakMap<CS, number>();
 const _supportHipYPrev = new WeakMap<CS, number>();
 const _supportHipXZRef = new WeakMap<CS, { l: { x: number; z: number }; r: { x: number; z: number } }>();
+const _supportIkHipYRef = new WeakMap<CS, Map<'l' | 'r', number>>();
 const _supportPure = new WeakMap<CS, { t: number; stable: boolean }>();
 interface PostureHandoff { l: { hip: number; knee: number; ankle: number }; r: { hip: number; knee: number; ankle: number } }
 const _postureHandoff = new WeakMap<CS, PostureHandoff>();
@@ -1271,8 +1272,13 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const fzDownK = Math.abs(num('SQC_SUPPORT_FZ_DOWN_K', 0.0006));
     const fzDownCap = Math.abs(num('SQC_SUPPORT_FZ_DOWN_CAP', 0.06));
     const footTargetY = footTargetPose ? footTargetPose.p.y - Math.max(-fzDownCap, Math.min(fzDownCap, fzDownK * fzForceErr)) : 0;
-    const hipTargetIk = { x: hipXZ[s].x, y: legS.hip.y, z: hipXZ[s].z };
-    const ikFootTarget = footTargetPose ? { x: footTargetPose.p.x, y: footTargetY, z: footTargetPose.p.z } : null;
+    let ikHipYs = _supportIkHipYRef.get(st);
+    if (!ikHipYs) { ikHipYs = new Map(); _supportIkHipYRef.set(st, ikHipYs); }
+    if (!ikHipYs.has(s)) ikHipYs.set(s, legS.hip.y);
+    const lockIkHipY = num('SQC_IK_LOCK_HIP_Y', 1) !== 0;
+    const lockIkFootY = num('SQC_IK_LOCK_FOOT_Y', 1) !== 0;
+    const hipTargetIk = { x: hipXZ[s].x, y: lockIkHipY ? ikHipYs.get(s)! : legS.hip.y, z: hipXZ[s].z };
+    const ikFootTarget = footTargetPose ? { x: footTargetPose.p.x, y: lockIkFootY ? footTargetPose.p.y : footTargetY, z: footTargetPose.p.z } : null;
     const ikForVis = worldGripOn && ikFootTarget ? solveShankIKToFoot(w, legS, hipTargetIk, ikFootTarget) : null;
     const worldIk = postureOn ? ikForVis : null;
     if (ikForVis && ikFootTarget) {

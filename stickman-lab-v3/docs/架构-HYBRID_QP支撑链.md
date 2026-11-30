@@ -5071,3 +5071,37 @@ firstLift≈2.69s
 ```
 
 这是目前最有效的一版。
+
+## 179. IK 锁髋高/脚高（2026-11-30）
+
+新增：
+
+```text
+SQC_IK_LOCK_HIP_Y=1
+SQC_IK_LOCK_FOOT_Y=1
+```
+
+现在 IK 使用：
+
+```text
+captured hipY
+captured foot target Y
+```
+
+不是实际 hipY / fz 修正后的 footY。
+
+A/B：
+
+```text
+LOCK=0：T2 无抬脚
+LOCK=1：T2 0.29s 抬脚
+```
+
+结论：
+
+```text
+IK 目标可以锁死
+但当前支撑/姿态跟不上固定目标
+```
+
+下一步不是改 IK，而是修支撑/姿态让实际能贴住固定 IK。
