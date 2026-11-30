@@ -3863,3 +3863,59 @@ Stage2 应该做“最小 effort 收力”
 2. 删除多余髋/膝 tau
 3. 姿态误差只在必要范围修正
 ```
+
+## 121. hip2/膝支撑 tau 冗余实测（2026-11-29）
+
+对比：
+
+```text
+Stage1 fullDynamics 支撑 tau
+静态腿 ID（gravity + CoP 接触）
+```
+
+左腿：
+
+```text
+supHip    mean -48.8N  std 21.0
+staticHip mean -48.6N  std 21.8
+full-static hip: mean -0.18N  max 1.85N
+
+supKnee    mean 63.3N  std 4.98
+staticKnee mean 60.9N  std 7.39
+full-static knee: mean +2.42N  max 21.0N
+```
+
+右腿：
+
+```text
+supHip    mean -47.4N  std 17.1
+staticHip mean -44.8N  std 13.1
+full-static hip: mean -2.60N  max 9.69N
+
+supKnee    mean 42.4N  std 8.42
+staticKnee mean 39.9N  std 8.90
+full-static knee: mean +2.51N  max 4.18N
+```
+
+结论：
+
+```text
+hip2 支撑 tau 几乎没有动态冗余
+膝只有约 2.4N 的平均冗余
+```
+
+所以：
+
+```text
+不能靠裁 hip2/膝支撑 tau 收力
+裁掉的就是静态支撑需求
+```
+
+真正需要检查的是：
+
+```text
+足底左右力分配/内部力
+而不是 hip2/膝关节支撑 tau 本身
+```
+
+Stage2 收力只能收“内部力冗余”，不能收静态支撑 tau。
