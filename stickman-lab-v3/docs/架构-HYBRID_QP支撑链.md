@@ -3135,3 +3135,38 @@ T=6s：firstLift≈2.18s
 ```
 
 脚踝 kp 950 被压到 600，抖动下降，T4 保持。
+
+## 106. Stage1/Stage2 人体限幅（2026-11-29）
+
+Stage1：
+
+```text
+hip tau ≤ 150
+knee tau ≤ 220
+ankle tau ≤ 120
+```
+
+Stage2：
+
+```text
+ankle kp ≤ 600 kd ≤ 40
+hip kp ≤ 800 kd ≤ 50
+knee kp ≤ 400 kd ≤ 30
+```
+
+静态比例 A/B：
+
+```text
+0.8 → T4 1.24s
+0.9 → T4 1.31s
+1.0 → T4 无抬脚
+```
+
+结论：
+
+```text
+静态 Stage2 增益不能再低
+保持 1.0；限幅主要靠人体增益/tau 上限
+```
+
+T=4s：无抬脚，minFz≈543N

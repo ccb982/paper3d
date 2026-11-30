@@ -21,3 +21,12 @@ export function limitPoseGain(name: string, kp: number, kd: number): LimitedGain
   }
   return { kp, kd };
 }
+
+
+export function limitJointTorque(name: string, tau: number): number {
+  const cap = name.startsWith('hip_') ? Math.abs(num('SQC_HUMAN_HIP_TAU_MAX', 150))
+    : name.startsWith('knee_') ? Math.abs(num('SQC_HUMAN_KNEE_TAU_MAX', 220))
+    : name.startsWith('foot_') ? Math.abs(num('SQC_HUMAN_ANKLE_TAU_MAX', 120))
+    : Math.abs(num('SQC_HUMAN_JOINT_TAU_MAX', 150));
+  return clamp(tau, -cap, cap);
+}
