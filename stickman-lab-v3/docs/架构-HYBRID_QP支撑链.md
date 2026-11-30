@@ -4205,3 +4205,29 @@ IK 参考已修正
 但 Stage2 authority 还不够
 下一步要接支撑让权/trim
 ```
+
+## 127. 支撑动态 trim 试验（2026-11-29）
+
+尝试：
+
+```text
+hip/knee support tau 低通
+保留静态支撑
+削掉动态快变成分
+```
+
+A/B：
+
+```text
+TRIM=0：T4 无抬脚
+TRIM=1：T4 1.11s 抬脚
+```
+
+结论：
+
+```text
+动态低通也会破坏支撑
+默认关闭：SQC_SUPPORT_TRIM=0
+```
+
+不能把未验证的支撑 trim 留在主链路。

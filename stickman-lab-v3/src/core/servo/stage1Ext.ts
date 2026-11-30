@@ -8,6 +8,7 @@ import { stage1PoseGuard } from './stage1PoseGuard';
 import { buildLowerBodyDynamics } from './lowerBodyDynamics';
 import { support6dTau } from './support6dTau';
 import { limitJointTorque } from './humanLimits';
+import { trimSupportTau } from './supportTrim';
 import { buildLegJacobian6, legMassMatrix, projectContactNullM } from './contact6d';
 
 const num = (k: string, d: number): number => {
@@ -95,7 +96,7 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
       const j = w.body.dofByName(name, 2);
       if (j < 0) return;
       const cap = Math.max(1, w.body.dofs[j]!.tauMax);
-      const t = Math.max(-cap, Math.min(cap, limitJointTorque(name, tau)));
+      const t = trimSupportTau(w, name, Math.max(-cap, Math.min(cap, limitJointTorque(name, tau))));
       if (Math.abs(t) > 1e-9) { propose({ dof: j, kind: 'ext', pri: PRI.direct, channel: 'support', tau: t, src: 'stage1.tau' }); nProposal++; }
     };
     put(`hip_${side}`, id.hip);
