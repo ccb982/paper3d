@@ -27,7 +27,7 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
   (globalThis as { __SQC_STAGE1_POSE_GUARD?: unknown }).__SQC_STAGE1_POSE_GUARD = guard;
   for (const side of ['l', 'r'] as const) {
     const f = side === 'l' ? st.feet[0] : st.feet[1];
-    if (!f.contact && !f.anchorActive && f.footY >= Math.abs(num('SQC_SUPPORT_GROUND_Y', 0.09))) continue;
+    if (!f.contact && !f.anchorActive && f.footY >= Math.abs(num('SQC_SUPPORT_GROUND_Y', 0.15))) continue;
     const fz = (side === 'l' ? target.fzL : target.fzR) * guard.scale;
     const cop = side === 'l' ? target.copL : target.copR;
     const copZ = side === 'l' ? target.copZL : target.copZR;

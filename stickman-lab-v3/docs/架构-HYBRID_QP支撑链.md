@@ -5256,3 +5256,26 @@ footY < 0.09 仍视为可支撑
 不是磁铁
 是 Stage0 contact → Stage1 target 的瞬断
 ```
+
+## 184. 放宽接地门仍丢支撑（2026-11-30）
+
+把接地阈值从 0.09 放到 0.15 后：
+
+```text
+T0.7 仍 0.32s 抬脚
+```
+
+结论：
+
+```text
+不是 footY 阈值
+仍有别的链路把 Stage1 target/fz 清零
+```
+
+下一步必须直接查：
+
+```text
+stage1Pressure 输出的 fzL/fzR
+stage1Ext 收到的 fzL/fzR
+proposal 是否发出
+```
