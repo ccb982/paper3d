@@ -5258,3 +5258,77 @@ hipY 从 0.538 掉到 0.487
 
 这不是“髋稳定”，是髋在实际大幅移动。  
 Stage2 的 hip 目标没丢，但 authority 不够；Stage1 左右支撑仍有 10N 差。
+
+## 151. Stage2 左右髋协同（2026-11-30）
+
+### 论文依据
+
+```text
+Winter et al. 1996
+M/L balance 由左右髋 load/unload 控制
+左右髋力矩等幅反相
+```
+
+```text
+Kimura et al. 2021
+左右髋 moments 协同，不是独立控制
+```
+
+```text
+Boonstra et al. 2013
+健康人左右腿对稳定贡献约 0.5/0.5
+```
+
+```text
+Ting et al. 2007
+姿态响应由少数肌肉协同完成
+```
+
+```text
+Reimann & Schöner 2017
+各关节独立控制无法重现人体 joint covariance
+```
+
+### 实现
+
+新增：
+
+```text
+src/core/servo/stage2BilateralHip.ts
+```
+
+差模：
+
+```text
+lat = xcomZ - copZ
+dq = hip_l.qd - hip_r.qd
+diff = -Kp*lat - Kd*dq
+hip_l += diff
+hip_r -= diff
+```
+
+默认：
+
+```text
+SQC_S2_BILATERAL=1
+Kp=120
+Kd=18
+cap=15N
+```
+
+结果：
+
+```text
+T3：无抬脚
+T4 run1：无抬脚，minFz≈410N
+T4 run2：无抬脚，minFz≈291N
+T6：firstLift≈1.59s
+```
+
+结论：
+
+```text
+左右髋差模协同已接入
+T4 稳定
+T6 仍不稳
+```
