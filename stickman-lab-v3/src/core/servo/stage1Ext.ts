@@ -10,6 +10,7 @@ import { support6dTau } from './support6dTau';
 import { limitJointTorque } from './humanLimits';
 import { trimSupportTau } from './supportTrim';
 import { slewSupportTau } from './stage1SupportSlew';
+import { relaxKneeSupport } from './stage1KneeRelax';
 import { buildLegJacobian6, legMassMatrix, projectContactNullM } from './contact6d';
 
 const num = (k: string, d: number): number => {
@@ -99,6 +100,7 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
       const cap = Math.max(1, w.body.dofs[j]!.tauMax);
       let t = trimSupportTau(w, name, Math.max(-cap, Math.min(cap, limitJointTorque(name, tau))));
       if (/^(hip_|knee_)/.test(name)) t = slewSupportTau(w, name, t);
+      t = relaxKneeSupport(w, name, t);
       let authorityScale = 1;
       if (/^(hip_|knee_)/.test(name) && num('SQC_POSTURE_AUTHORITY', 1) !== 0) {
         const s2 = (globalThis as { __SQC_STAGE2_STATE?: { l?: Record<string, { err?: number }>; r?: Record<string, { err?: number }> } }).__SQC_STAGE2_STATE;

@@ -21,7 +21,9 @@ export function slewSupportTau(w: World, name: string, cmd: number): number {
     s.target = cmd;
     s.lastTarget = w.clock;
   }
-  const rate = Math.max(1, Math.abs(num('SQC_SUPPORT_SLEW_RATE', 3000)));
-  s.out += clamp(s.target - s.out, -rate * dt, rate * dt);
+  const up = Math.max(1, Math.abs(num('SQC_SUPPORT_SLEW_UP', 600)));
+  const down = Math.max(1, Math.abs(num('SQC_SUPPORT_SLEW_DOWN', 8000)));
+  const d = s.target - s.out;
+  s.out += d > 0 ? Math.min(d, up * dt) : Math.max(d, -down * dt);
   return s.out;
 }
