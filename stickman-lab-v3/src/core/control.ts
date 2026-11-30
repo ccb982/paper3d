@@ -43,6 +43,7 @@ import { advanceStage, createFrameCommand, patchJoint } from './command/frameCom
 import { auditStage3Commands } from './servo/stage3Gate';
 import { auditJointCommands, snapshotJointAudit } from './servo/jointAudit';
 import { applyStage2Damping } from './servo/stage2Damping';
+import { applyStage2JointTorque } from './servo/stage2JointDirection';
 import { supportClean } from './servo/supportClean';
 import { setMuscleImpedance, getMuscleImpedance, clearMuscleImpedance, type MuscleImpedanceCmd } from './servo/muscleImpedance';
 
@@ -483,7 +484,9 @@ export class ControlModule {
         }
         for (const [dof, tau] of antiG) if (lowerDofs.has(dof) && frame.joints[dof]!.driveTau === 0) frame.joints[dof]!.gravityTau += tau;
         applyStage2Damping(this.world, frame);
+        applyStage2JointTorque(this.world, frame);
         applyStage2Damping(this.world, frame);
+        applyStage2JointTorque(this.world, frame);
         auditStage3Commands(this.world, frame);
         auditJointCommands(this.world, frame);
         (globalThis as { __SQC_JOINT_AUDIT?: unknown }).__SQC_JOINT_AUDIT = snapshotJointAudit(this.world);

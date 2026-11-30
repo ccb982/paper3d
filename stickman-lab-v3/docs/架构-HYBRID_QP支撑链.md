@@ -4477,3 +4477,66 @@ knee maxerr 0.263 → 0.061
 
 膝不再是主要问题。  
 髋仍是真实跟踪失败。
+
+## 134. Stage2 关节朝向姿态力矩（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/stage2JointDirection.ts
+```
+
+输出：
+
+```text
+hip2/knee2 带符号姿态 tau
+axisWorld 回读
+```
+
+规则：
+
+```text
+err = qRef - q
+tau = Kp*err - Kd*qd
+按左右腿分别
+限幅
+```
+
+默认：
+
+```text
+SQC_S2_JOINT_TORQUE=1
+hip  Kp=80  Kd=20 cap=45
+knee Kp=100 Kd=20 cap=45
+```
+
+A/B：
+
+```text
+TORQUE=0：T4 无抬脚，minFz≈233N
+TORQUE=1：T4 无抬脚，minFz≈331N
+```
+
+误差：
+
+```text
+hip max err 0.048（之前 0.1–0.6）
+knee max err 0.086
+```
+
+T6：
+
+```text
+run1 firstLift≈2.53s
+run2 firstLift≈1.37s
+```
+
+结论：
+
+```text
+关节姿态力矩层有效
+髋误差明显下降
+T6 仍不够稳定
+```
+
+支撑未改。
