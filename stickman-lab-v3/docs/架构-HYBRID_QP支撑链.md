@@ -4688,3 +4688,49 @@ tau -8 → -25 → +22N
 但之后仍漂
 foot0/foot1 本身为0，说明不是简单关节角问题
 ```
+
+## 139. 架构建错审计：脚 roll 不属于 Stage2（2026-11-29）
+
+错误：
+
+```text
+Stage2 加踝 roll 回正伺服
+```
+
+脚 roll 是接触/抓地问题，不是髋膝姿态问题。
+
+### 正确分层
+
+```text
+Stage0：实际状态 + 脚底接触/抓地
+Stage1：支撑力/CoP
+Stage2：髋/膝姿态
+Stage3：最终命令门控
+```
+
+脚 roll 属于：
+
+```text
+Stage0 抓地
+FootContact / FootGrip
+```
+
+不属于 Stage2。
+
+### 当前审计
+
+```text
+foot0/foot1 关节角 = 0
+footRoll 仍从 -12° 漂到 -18°
+```
+
+说明抓地层没有真正锁住脚的朝向。
+
+### 处理
+
+```text
+SQC_S2_ANKLE_ROLL=0
+```
+
+Stage2 踝 roll 伺服已停用。  
+下一步应在 Stage0/FootGrip 增加脚朝向约束，而不是继续在 Stage2 回正脚。
