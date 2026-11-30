@@ -5071,3 +5071,106 @@ firstLift≈2.69s
 ```
 
 这是目前最有效的一版。
+
+## 147. 当前基线架构（2026-11-30）
+
+基线提交：
+
+```text
+1d9d2388
+```
+
+### 分层
+
+```text
+Stage0：
+  实际 q/qd
+  足底接触/CoP
+  FootGrip 脚朝向
+
+Stage1：
+  支撑力/CoP
+  hip2/knee2 支撑 tau
+  膝盖放松
+  非对称平滑调度
+
+Stage2：
+  hip2/knee2 姿态目标与力矩
+  IK 参考
+  姿态阻尼
+  髋膝横向保持
+
+Stage3：
+  最终命令审计
+```
+
+### Stage1 当前默认
+
+```text
+SQC_SUPPORT_SLEW=1
+SQC_SUPPORT_UPDATE_DT=0.05
+SQC_SUPPORT_SLEW_UP=600 N/s
+SQC_SUPPORT_SLEW_DOWN=8000 N/s
+
+SQC_KNEE_RELAX=1
+knee 支撑 activation → 0.35
+升高慢 0.8/s
+降低快 4.0/s
+
+SQC_SUPPORT_TRIM=0
+SQC_POSTURE_PROJECT=0
+```
+
+### Stage2 当前默认
+
+```text
+SQC_S2_JOINT_TORQUE=1
+hip  Kp=80  Kd=20 cap=45
+knee Kp=100 Kd=20 cap=45
+
+SQC_STAGE2_DAMP=1
+hip  Kd=18 cap=30
+knee Kd=10 cap=25
+
+SQC_S2_LATERAL_HOLD=1
+目标 = IK
+
+SQC_POSTURE_LOCK=1
+手写 bias 关闭
+```
+
+### Stage0 / FootGrip
+
+```text
+SQC_FOOT_GRIP_ROLL=1
+目标 = 抓地瞬间脚朝向
+Kp=50 Kd=5 cap=60
+
+SQC_GEOMETRY_LOCK=0
+```
+
+### 基线结果
+
+```text
+T4：两局无抬脚
+minFz：284–403N
+T6：firstLift≈2.69s
+
+knee 支撑 tau：60.6N → 19.3N
+hipY 基本不变
+```
+
+### 已知问题
+
+```text
+T6 仍会失稳
+footRoll 仍会漂
+hipY 上顶未完全消除
+Stage2 踝伺服已删除
+```
+
+### 封存
+
+```text
+git tag baseline-2026-11-30-stage1-relax
+```
