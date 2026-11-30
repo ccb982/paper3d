@@ -5136,3 +5136,45 @@ IK 目标已经固定
 ```
 
 不是再改 IK 目标。
+
+## 181. 支撑力崩：target 在，Fz 掉到 0（2026-11-30）
+
+```text
+t      fzL fzR  tgtL tgtR  hipY
+0.004  459 357  384  302   0.541
+0.088  314 303  387  299   0.545
+0.171  281 281  397  290   0.539
+0.237  178 163  400  287   0.518
+0.287    0  63  400  287   0.486
+0.304    0   9    0  687   0.470
+0.321    0   0    0  687   0.449
+```
+
+结论：
+
+```text
+Stage1 目标一直是 400/287N
+实际 Fz 从 816 → 0
+不是 target 降了
+是 actual contact 没把力送达
+```
+
+`hip2Support/knee2Support` 回读为 0，也提示当前基线里这两个字段/支撑提案没有真正进入 applied。
+
+真正的链路问题：
+
+```text
+Stage1 target
+→ 支撑 proposal
+→ applied
+→ 接触 Fz
+```
+
+中间断了。
+
+下一步：
+
+```text
+查 stage1Ext 的 support proposal 是否进 frame/executor
+查左右脚接触为什么同时卸载
+```
