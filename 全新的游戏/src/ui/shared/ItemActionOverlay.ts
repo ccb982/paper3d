@@ -73,8 +73,8 @@ const BTN_BASE = [
   'transition:background 0.12s,color 0.12s,border-color 0.12s',
 ].join(';');
 // ★ 物品使用页背景是黑色 FTX 素材 → 这层保持黑底白字（不跟随主 UI 白底）
-const BTN_IDLE = 'background:rgba(10,10,11,0.88);color:#e8e8e8;border:1px solid #3a3a3d;';
-const BTN_ACTIVE = 'background:#ffffff;color:#0a0a0b;border:1px solid #ffffff;';
+const BTN_IDLE = 'background:rgba(49,49,49,0.92);color:#e8e8e8;border:1px solid #3a3a3d;';
+const BTN_ACTIVE = 'background:#f9f9f9;color:#313131;border:1px solid #f9f9f9;';
 
 export interface ItemActionOverlayDeps {
   session: GameSession;
@@ -245,7 +245,7 @@ export class ItemActionOverlay {
       `aspect-ratio:${aspect}`,
       bgCache?.url
         ? `background-image:url(${bgCache.url});background-size:100% 100%;background-repeat:no-repeat;`
-        : 'background:#0a0a0b;border:1px solid #3a3a3d;border-top-color:#8a8a8f;border-radius:0;',
+        : 'background:#313131;border:1px solid #3a3a3d;border-top-color:#8a8a8f;border-radius:0;',
       'padding:0', 'box-shadow:0 12px 48px rgba(0,0,0,0.55)',
       'color:#eee',
     ].join(';');

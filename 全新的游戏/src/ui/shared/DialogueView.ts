@@ -62,9 +62,9 @@ export class DialogueView implements DialogueViewLike {
       'width:min(880px,92vw)', 'min-height:150px',
       'display:none', 'gap:18px', 'padding:16px 20px', 'box-sizing:border-box',
       'background:rgba(255,255,255,0.97)', 'border:1px solid #c4c4c8',
-      'border-left:3px solid #111111', 'border-radius:0',
+      'border-left:3px solid #313131', 'border-radius:0',
       'box-shadow:0 10px 38px rgba(0,0,0,0.35)',
-      'color:#141416', 'font:15px/1.7 "Microsoft YaHei",sans-serif',
+      'color:#313131', 'font:15px/1.7 "Microsoft YaHei",sans-serif',
       'z-index:280', 'pointer-events:auto', 'cursor:pointer', 'user-select:none',
     ].join(';');
 
@@ -93,10 +93,10 @@ export class DialogueView implements DialogueViewLike {
     const col = document.createElement('div');
     col.style.cssText = 'flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px;';
     this.speakerEl = document.createElement('div');
-    this.speakerEl.style.cssText = 'font-size:15px;font-weight:bold;color:#111111;letter-spacing:4px;'
+    this.speakerEl.style.cssText = 'font-size:15px;font-weight:bold;color:#313131;letter-spacing:4px;'
       + 'padding-bottom:6px;border-bottom:1px solid #c4c4c8;';
     this.textEl = document.createElement('div');
-    this.textEl.style.cssText = 'min-height:54px;white-space:pre-wrap;color:#2b2b2f;';
+    this.textEl.style.cssText = 'min-height:54px;white-space:pre-wrap;color:#313131;';
     this.choicesEl = document.createElement('div');
     this.choicesEl.style.cssText = 'display:flex;flex-direction:column;gap:6px;margin-top:2px;';
     this.hintEl = document.createElement('div');
@@ -160,18 +160,18 @@ export class DialogueView implements DialogueViewLike {
       btn.textContent = c.label;
       btn.style.cssText = [
         'text-align:left', 'padding:7px 14px', 'cursor:pointer',
-        'font:14px "Microsoft YaHei",sans-serif', 'color:#141416',
-        'background:#ffffff', 'border:1px solid #c4c4c8',
+        'font:14px "Microsoft YaHei",sans-serif', 'color:#313131',
+        'background:#f9f9f9', 'border:1px solid #c4c4c8',
         'border-radius:0', 'letter-spacing:1px',
       ].join(';');
       btn.addEventListener('mouseenter', () => {
-        btn.style.background = '#111111';
-        btn.style.color = '#ffffff';
-        btn.style.borderColor = '#111111';
+        btn.style.background = '#313131';
+        btn.style.color = '#f9f9f9';
+        btn.style.borderColor = '#313131';
       });
       btn.addEventListener('mouseleave', () => {
-        btn.style.background = '#ffffff';
-        btn.style.color = '#141416';
+        btn.style.background = '#f9f9f9';
+        btn.style.color = '#313131';
         btn.style.borderColor = '#c4c4c8';
       });
       btn.addEventListener('click', (e) => {

@@ -82,9 +82,9 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
     + 'background:rgba(0,0,0,0.5);pointer-events:auto';
   const card = document.createElement('div');
   card.style.cssText =
-    'width:352px;max-width:88vw;background:#ffffff;border:1px solid #c4c4c8;border-top-color:#111111;'
+    'width:352px;max-width:88vw;background:#f9f9f9;border:1px solid #c4c4c8;border-top-color:#313131;'
     + 'border-radius:0;box-shadow:0 24px 80px rgba(0,0,0,0.45);'
-    + 'color:#141416;font:14px "Microsoft YaHei",sans-serif;overflow:hidden';
+    + 'color:#313131;font:14px "Microsoft YaHei",sans-serif;overflow:hidden';
 
   // ★ 标题栏：统一「返回」按钮（左上角；与背包/加工台/抽卡页同一套 UI）
   const head = document.createElement('div');
@@ -93,7 +93,7 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
     + 'padding:10px 14px;background:#f2f2f3;border-bottom:1px solid #c4c4c8';
   const headTitle = document.createElement('div');
   headTitle.textContent = '设置';
-  headTitle.style.cssText = 'font-size:15px;font-weight:bold;letter-spacing:4px;color:#111111';
+  headTitle.style.cssText = 'font-size:15px;font-weight:bold;letter-spacing:4px;color:#313131';
   const backBtn = createBackButton({ onClick: () => setOpen(false), height: 30 });
   head.append(backBtn, headTitle);
 
@@ -110,7 +110,7 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
     left.style.cssText = 'display:flex;flex-direction:column;gap:3px;min-width:0';
     const t = document.createElement('div');
     t.textContent = title;
-    t.style.cssText = 'font-size:14px;font-weight:bold;color:#111111';
+    t.style.cssText = 'font-size:14px;font-weight:bold;color:#313131';
     const d = document.createElement('div');
     d.textContent = desc;
     d.style.cssText = 'font-size:12px;color:#5f5f66;line-height:1.55';
@@ -132,9 +132,9 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
   function syncPerf(): void {
     const on = deps.isHudVisible();
     perfBtn.textContent = on ? '关闭' : '开启';
-    perfBtn.style.background = on ? '#111111' : '#ffffff';
-    perfBtn.style.color = on ? '#ffffff' : '#141416';
-    perfBtn.style.borderColor = on ? '#111111' : '#c4c4c8';
+    perfBtn.style.background = on ? '#313131' : '#f9f9f9';
+    perfBtn.style.color = on ? '#f9f9f9' : '#313131';
+    perfBtn.style.borderColor = on ? '#313131' : '#c4c4c8';
   }
 
   // ---- 行 2：地图种子（显示 + 复制；2026-09-19） ----
@@ -143,7 +143,7 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
   seedWrap.style.cssText = 'display:flex;align-items:center;gap:8px';
   const seedVal = document.createElement('div');
   seedVal.style.cssText =
-    'font:13px Consolas,monospace;color:#141416;background:#f7f7f8;'
+    'font:13px Consolas,monospace;color:#313131;background:#f7f7f8;'
     + 'border:1px solid #c4c4c8;border-radius:0;padding:4px 8px;max-width:120px;'
     + 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
   const seedCopy = createButton({
@@ -170,7 +170,7 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
   seedInput.placeholder = '留空 = 随机';
   seedInput.style.cssText =
     'width:120px;box-sizing:border-box;font:13px Consolas,monospace;text-align:center;'
-    + 'color:#141416;background:#f7f7f8;border:1px solid #c4c4c8;border-radius:0;'
+    + 'color:#313131;background:#f7f7f8;border:1px solid #c4c4c8;border-radius:0;'
     + 'padding:5px 6px;outline:none';
   seedInput.addEventListener('keydown', (e) => e.stopPropagation()); // 输入不被全局按键拦截
   newSeedSlot.appendChild(seedInput);
@@ -186,7 +186,7 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
         armed = true;
         delBtn.textContent = '确认删除？';
         delBtn.style.background = '#d92c2c';
-        delBtn.style.color = '#ffffff';
+        delBtn.style.color = '#f9f9f9';
         armTimer = window.setTimeout(() => resetArm(), 3000);
         return;
       }
@@ -207,7 +207,7 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
   function resetArm(): void {
     armed = false;
     delBtn.textContent = '删除存档';
-    delBtn.style.background = '#ffffff';
+    delBtn.style.background = '#f9f9f9';
     delBtn.style.color = '#d92c2c';
     delBtn.style.borderColor = '#d92c2c';
   }

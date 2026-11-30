@@ -186,7 +186,7 @@ export class InventoryPanel {
         'align-items:center', 'justify-content:center',
         'font-size:9px', 'position:relative', 'cursor:pointer',
         itemId
-          ? 'background:#111111;border:1px solid #111111;'
+          ? 'background:#313131;border:1px solid #313131;'
           : 'background:transparent;border:1px dashed #c4c4c8;',
       ].join(';');
       if (itemId) {
@@ -201,7 +201,7 @@ export class InventoryPanel {
         }
         const label = document.createElement('span');
         label.textContent = this.opts.itemManager.getItemConfig(itemId)?.name ?? itemId;
-        label.style.cssText = 'position:absolute;bottom:2px;font-size:8px;color:#ffffff;';
+        label.style.cssText = 'position:absolute;bottom:2px;font-size:8px;color:#f9f9f9;';
         cell.appendChild(label);
         cell.draggable = true;
         cell.addEventListener('dragstart', (ev) => {
@@ -289,9 +289,9 @@ export class InventoryPanel {
       'z-index:500', 'pointer-events:none', 'white-space:pre-line',
       'padding:8px 18px', 'border-radius:0', 'font:13px/1.5 "Microsoft YaHei",sans-serif',
       'letter-spacing:1px',
-      `color:${ok ? '#141416' : '#c02626'}`,
+      `color:${ok ? '#313131' : '#c02626'}`,
       'background:rgba(255,255,255,0.96)',
-      `border:1px solid ${ok ? '#111111' : '#d92c2c'}`,
+      `border:1px solid ${ok ? '#313131' : '#d92c2c'}`,
       'box-shadow:0 4px 16px rgba(0,0,0,0.25)',
     ].join(';');
     document.body.appendChild(el);

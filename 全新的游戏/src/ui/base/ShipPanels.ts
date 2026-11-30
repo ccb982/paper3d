@@ -34,7 +34,7 @@ export class ActionPanel extends SidePanel<ActionPanelProps> {
     const div = document.createElement('div');
     // ★ 方舟风：白底黑字 + 浅灰卡片 + 细灰边 + 直角
     const cardStyle = 'margin-bottom:10px;padding:9px 10px;background:#f5f5f6;'
-      + 'border:1px solid #d4d4d8;border-radius:0;line-height:1.8;color:#2b2b2f;';
+      + 'border:1px solid #d4d4d8;border-radius:0;line-height:1.8;color:#313131;';
     div.innerHTML = `
       <div style="${cardStyle}">
         <div>📅 第 ${s.meta.day} 天</div>
@@ -55,7 +55,7 @@ export class ActionPanel extends SidePanel<ActionPanelProps> {
 
     if (s.dayProgress.hasDepartedToday) {
       const msg = document.createElement('div');
-      msg.style.cssText = 'color:#141416;padding:8px 10px;background:#f5f5f6;'
+      msg.style.cssText = 'color:#313131;padding:8px 10px;background:#f5f5f6;'
         + 'border:1px solid #d4d4d8;border-radius:0;margin-bottom:12px;';
       msg.textContent = '今日已出击，休息等明天吧';
       div.appendChild(msg);

@@ -54,12 +54,12 @@ export interface CharacterStatsSnapshot {
 }
 
 // ★ 2026-11-30 统一方舟风：黑白纯色 + 直角；主背景为白
-const ACCENT = '#111111';
+const ACCENT = '#313131';
 const LINE = '#c4c4c8';
 /** BOSS 区块描边（略深一档灰，靠文字标签区分而非颜色） */
 const BOSS_DIM = '#8a8a90';
 /** 局内装备临时加成色（黑；靠 +N 语义与图例区分） */
-const TEMP = '#111111';
+const TEMP = '#313131';
 const TEXT_DIM = '#5f5f66';
 /** ★ 遗物滚动区最大高度（px）：条目再多也只占这么高，内部滚动，不撑大背包页 */
 const RELIC_SCROLL_MAX_HEIGHT_PX = 188;
@@ -75,9 +75,9 @@ export class CharacterStatsPanel {
       'flex:0 0 232px', 'width:232px', 'box-sizing:border-box',
       'display:flex', 'flex-direction:column', 'gap:8px',
       'padding:10px 12px',
-      'background:#ffffff',
-      `border:1px solid ${LINE}`, 'border-top-color:#111111', 'border-radius:0',
-      'font-size:12px', 'color:#141416',
+      'background:#f9f9f9',
+      `border:1px solid ${LINE}`, 'border-top-color:#313131', 'border-radius:0',
+      'font-size:12px', 'color:#313131',
     ].join(';');
 
     // ---- 标题 ----
@@ -100,7 +100,7 @@ export class CharacterStatsPanel {
     const bar = document.createElement('div');
     bar.style.cssText = 'height:6px;background:#e7e7ea;border:1px solid #c4c4c8;border-radius:0;overflow:hidden;';
     const fill = document.createElement('div');
-    fill.style.cssText = 'height:100%;width:100%;background:#111111;';
+    fill.style.cssText = 'height:100%;width:100%;background:#313131;';
     bar.appendChild(fill);
     this.hpFill = fill;
     root.appendChild(bar);
@@ -234,7 +234,7 @@ export class CharacterStatsPanel {
       row.value.appendChild(t);
       const c = document.createElement('span');
       c.textContent = ` = ${+current.toFixed(2)}${suffix}`;
-      c.style.cssText = 'color:#111111;font-weight:bold;';
+      c.style.cssText = 'color:#313131;font-weight:bold;';
       row.value.appendChild(c);
     }
     return { el: row.el };
@@ -264,7 +264,7 @@ export class CharacterStatsPanel {
     iconBox.style.cssText = [
       'width:32px', 'height:32px', 'flex:none', 'display:flex',
       'align-items:center', 'justify-content:center',
-      'background:#ffffff', `border:1px solid ${dim}`,
+      'background:#f9f9f9', `border:1px solid ${dim}`,
       'border-radius:0', 'overflow:hidden',
     ].join(';');
     try {
@@ -281,7 +281,7 @@ export class CharacterStatsPanel {
     text.style.cssText = 'flex:1;min-width:0;';
     const name = document.createElement('div');
     const tag = isBoss
-      ? '<span style="font-size:10px;padding:0 4px;border:1px solid #111111;border-radius:0;margin-right:5px;vertical-align:1px;color:#111111;">BOSS</span>'
+      ? '<span style="font-size:10px;padding:0 4px;border:1px solid #313131;border-radius:0;margin-right:5px;vertical-align:1px;color:#313131;">BOSS</span>'
       : '';
     name.innerHTML = `${tag}${r.name} ×${r.count}`;
     name.style.cssText = `color:${bright};font-weight:bold;`;

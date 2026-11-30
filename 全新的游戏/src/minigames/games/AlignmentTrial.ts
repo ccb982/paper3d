@@ -93,15 +93,15 @@ export class AlignmentTrial implements MiniGame {
 
     // ---- 信息行 ----
     this.infoEl = document.createElement('div');
-    this.infoEl.style.cssText = 'font-size:13px;color:#141416;letter-spacing:2px;';
+    this.infoEl.style.cssText = 'font-size:13px;color:#313131;letter-spacing:2px;';
     this.updateInfo();
 
     // ---- 轨道（方舟风：白底 + 细灰边 + 直角）----
     const track = document.createElement('div');
     track.style.cssText = [
       'position:relative', 'width:100%', 'height:190px',
-      'background:linear-gradient(180deg,#ffffff,#f2f2f3)',
-      'border:1px solid #c4c4c8', 'border-top-color:#111111', 'border-radius:0',
+      'background:linear-gradient(180deg,#f9f9f9,#f2f2f3)',
+      'border:1px solid #c4c4c8', 'border-top-color:#313131', 'border-radius:0',
       'overflow:hidden', 'cursor:pointer',
     ].join(';');
     this.trackEl = track;
@@ -110,12 +110,12 @@ export class AlignmentTrial implements MiniGame {
     const axis = document.createElement('div');
     axis.style.cssText = [
       'position:absolute', 'left:50%', 'top:0', 'bottom:0', 'width:1px',
-      'background:rgba(17,17,17,0.18)', 'transform:translateX(-0.5px)',
+      'background:rgba(49,49,49,0.18)', 'transform:translateX(-0.5px)',
     ].join(';');
     track.appendChild(axis);
 
     // 上排（固定）
-    const top = this.makeStar('rgba(17,17,17,0.85)');
+    const top = this.makeStar('rgba(49,49,49,0.85)');
     top.style.cssText += 'position:absolute;left:50%;top:16px;transform:translateX(-50%);';
     this.topEl = top;
     track.appendChild(top);
@@ -131,7 +131,7 @@ export class AlignmentTrial implements MiniGame {
     const flash = document.createElement('div');
     flash.style.cssText = [
       'position:absolute', 'inset:0', 'pointer-events:none', 'opacity:0',
-      'background:radial-gradient(circle at 50% 60%, rgba(17,17,17,0.14), transparent 60%)',
+      'background:radial-gradient(circle at 50% 60%, rgba(49,49,49,0.14), transparent 60%)',
       'transition:opacity .12s ease',
     ].join(';');
     this.flashEl = flash;
@@ -151,7 +151,7 @@ export class AlignmentTrial implements MiniGame {
       void loadStarTexture().then((tex) => {
         for (const el of [this.topEl, this.movingEl]) {
           if (!el) continue;
-          const color = el.dataset.color ?? '#ffffff';
+          const color = el.dataset.color ?? '#f9f9f9';
           const img = el.querySelector('img');
           if (tex && img) {
             img.src = tex.dataUrl;
@@ -215,7 +215,7 @@ export class AlignmentTrial implements MiniGame {
     d.style.cssText = [
       'width:100%', 'text-align:center', 'font-size:26px', 'line-height:36px',
       `color:${color}`, 'letter-spacing:2px',
-      'text-shadow:0 0 8px rgba(17,17,17,0.25)',
+      'text-shadow:0 0 8px rgba(49,49,49,0.25)',
     ].join(';');
     slot.replaceChildren(d);
   }

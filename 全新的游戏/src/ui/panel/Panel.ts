@@ -63,7 +63,7 @@ export abstract class Panel<P = undefined> {
     head.appendChild(createBackButton({ onClick: () => this.close() }));
     const h = document.createElement('h3');
     // ★ 方舟风：白底黑字标题 + 宽字距
-    h.style.cssText = 'color:#111111;margin:0;flex:1;min-width:0;font-size:15px;'
+    h.style.cssText = 'color:#313131;margin:0;flex:1;min-width:0;font-size:15px;'
       + 'font-weight:bold;letter-spacing:4px;';
     h.textContent = title;
     head.appendChild(h);
@@ -72,11 +72,11 @@ export abstract class Panel<P = undefined> {
     for (const a of extraActions) {
       const btn = document.createElement('button');
       btn.textContent = a.label ?? '';
-      btn.style.cssText = 'padding:4px 14px;font-size:12px;background:#ffffff;color:#141416;'
+      btn.style.cssText = 'padding:4px 14px;font-size:12px;background:#f9f9f9;color:#313131;'
         + 'border:1px solid #c4c4c8;border-radius:0;letter-spacing:2px;cursor:pointer;'
         + 'font-family:"Microsoft YaHei",sans-serif;';
-      btn.addEventListener('mouseenter', () => { btn.style.background = '#111111'; btn.style.color = '#ffffff'; btn.style.borderColor = '#111111'; });
-      btn.addEventListener('mouseleave', () => { btn.style.background = '#ffffff'; btn.style.color = '#141416'; btn.style.borderColor = '#c4c4c8'; });
+      btn.addEventListener('mouseenter', () => { btn.style.background = '#313131'; btn.style.color = '#f9f9f9'; btn.style.borderColor = '#313131'; });
+      btn.addEventListener('mouseleave', () => { btn.style.background = '#f9f9f9'; btn.style.color = '#313131'; btn.style.borderColor = '#c4c4c8'; });
       btn.addEventListener('click', a.onClick);
       actions.appendChild(btn);
     }

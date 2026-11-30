@@ -93,7 +93,7 @@ export function createBackButton(opts: BackButtonOptions): HTMLButtonElement {
       // 降级：文字按钮（方舟风：直角 + 细边 + 黑白）
       btn.textContent = '← 返回';
       btn.style.cssText += ';width:auto;padding:5px 14px;font-size:12px;letter-spacing:2px;'
-        + 'color:#141416;background:#ffffff;border:1px solid #c4c4c8;border-radius:0;';
+        + 'color:#313131;background:#f9f9f9;border:1px solid #c4c4c8;border-radius:0;';
       return;
     }
     btn.style.backgroundImage = `url("${tex.dataUrl}")`;

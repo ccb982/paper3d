@@ -41,7 +41,7 @@ export class MiniGameOverlay {
       'position:fixed', 'inset:0', 'z-index:300',
       'display:flex', 'align-items:center', 'justify-content:center',
       'background:rgba(0,0,0,0.55)',
-      'font:15px/1.6 "Microsoft YaHei",sans-serif', 'color:#141416',
+      'font:15px/1.6 "Microsoft YaHei",sans-serif', 'color:#313131',
       'user-select:none', '-webkit-tap-highlight-color:transparent',
     ].join(';');
 
@@ -49,7 +49,7 @@ export class MiniGameOverlay {
     this.panel = document.createElement('div');
     this.panel.style.cssText = [
       'width:min(620px,94vw)', 'max-height:88vh', 'display:flex', 'flex-direction:column',
-      'background:#ffffff', 'border:1px solid #c4c4c8', 'border-top-color:#111111',
+      'background:#f9f9f9', 'border:1px solid #c4c4c8', 'border-top-color:#313131',
       'border-radius:0', 'box-shadow:0 24px 80px rgba(0,0,0,0.45)',
       'overflow:hidden',
     ].join(';');
@@ -66,7 +66,7 @@ export class MiniGameOverlay {
     titleCol.style.cssText = 'flex:1 1 auto;min-width:0;display:flex;flex-direction:column;';
     const title = document.createElement('div');
     title.textContent = this.game.title;
-    title.style.cssText = 'font-size:15px;font-weight:bold;color:#111111;letter-spacing:4px;';
+    title.style.cssText = 'font-size:15px;font-weight:bold;color:#313131;letter-spacing:4px;';
     titleCol.appendChild(title);
     if (this.game.hint) {
       const hint = document.createElement('div');

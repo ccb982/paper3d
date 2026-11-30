@@ -5,14 +5,15 @@
    ============================================================ */
 
 :root {
-  /* 方舟风调色板（与 src/ui/shared/UIConstants.ts 的 AK 常量保持同值） */
-  --ak-bg: #ffffff;
+  /* 方舟风调色板（与 src/ui/shared/UIConstants.ts 的 AK 常量保持同值）
+     ★ 默认 UI 黑 = RGB(49,49,49) #313131 */
+  --ak-bg: #f9f9f9;
   --ak-bg-soft: #f2f2f3;
   --ak-line: #c4c4c8;
-  --ak-line-strong: #111111;
-  --ak-text: #141416;
+  --ak-line-strong: #313131;
+  --ak-text: #313131;
   --ak-text-dim: #5f5f66;
-  --ak-accent: #111111;
+  --ak-accent: #313131;
 }
 
 /* ---- 全屏遮罩弹窗层 ---- */
@@ -62,7 +63,7 @@
   padding: 0 6px;
   box-sizing: border-box;
   background: var(--ak-accent);
-  color: #ffffff;
+  color: #f9f9f9;
   font: bold 13px/24px "Microsoft YaHei", sans-serif;
   letter-spacing: 0;
   text-align: center;
@@ -82,7 +83,7 @@
   align-items: center;
   gap: 14px;
   padding: 9px 34px 9px 9px;
-  background: #ffffff;
+  background: #f9f9f9;
   color: var(--ak-text);
   border: 1px solid var(--ak-line);
   border-left: 3px solid var(--ak-accent);
@@ -97,9 +98,9 @@
 }
 
 .ui-dock-btn:hover {
-  background: #111111;
-  color: #ffffff;
-  border-color: #111111;
+  background: #313131;
+  color: #f9f9f9;
+  border-color: #313131;
 }
 
 .ui-dock-btn .ak-key {
@@ -109,16 +110,16 @@
   height: 26px;
   padding: 0 7px;
   box-sizing: border-box;
-  background: #111111;
-  color: #ffffff;
+  background: #313131;
+  color: #f9f9f9;
   font: bold 14px/26px "Microsoft YaHei", sans-serif;
   letter-spacing: 0;
   text-align: center;
 }
 
 .ui-dock-btn:hover .ak-key {
-  background: #ffffff;
-  color: #111111;
+  background: #f9f9f9;
+  color: #313131;
 }
 
 /* ---- 浮动文字（拾取/伤害数值） ---- */
@@ -219,7 +220,7 @@
 /* ---- 标签按钮（激活态：黑底白字反色） ---- */
 .ui-tab-btn-active {
   background: var(--ak-accent);
-  color: #ffffff;
+  color: #f9f9f9;
   border-color: var(--ak-accent);
 }
 
@@ -252,7 +253,7 @@
   bottom: 1px;
   right: 3px;
   font-size: 9px;
-  color: #141416;
+  color: #313131;
   text-shadow: 0 0 3px rgba(255, 255, 255, 0.9);
 }
 
@@ -271,10 +272,10 @@
 
 /* ---- 物品格子闪烁（拾取反馈） ---- */
 @keyframes ui-slot-flash {
-  0%   { box-shadow: inset 0 0 0 0 rgba(17, 17, 17, 0); }
-  30%  { box-shadow: inset 0 0 12px 2px rgba(17, 17, 17, 0.55); }
-  70%  { box-shadow: inset 0 0 8px 1px rgba(17, 17, 17, 0.3); }
-  100% { box-shadow: inset 0 0 0 0 rgba(17, 17, 17, 0); }
+  0%   { box-shadow: inset 0 0 0 0 rgba(49, 49, 49, 0); }
+  30%  { box-shadow: inset 0 0 12px 2px rgba(49, 49, 49, 0.55); }
+  70%  { box-shadow: inset 0 0 8px 1px rgba(49, 49, 49, 0.3); }
+  100% { box-shadow: inset 0 0 0 0 rgba(49, 49, 49, 0); }
 }
 .ui-slot-flash {
   animation: ui-slot-flash 0.6s ease-out;

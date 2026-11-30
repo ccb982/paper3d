@@ -7,10 +7,10 @@ export type ButtonStyle = 'primary' | 'secondary' | 'danger' | 'ghost';
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
 const STYLE_MAP: Record<ButtonStyle, string> = {
-  primary: 'background:#111111;color:#ffffff;border:1px solid #111111;',
-  secondary: 'background:#ffffff;color:#141416;border:1px solid #c4c4c8;',
-  danger: 'background:#ffffff;color:#d92c2c;border:1px solid #d92c2c;',
-  ghost: 'background:transparent;color:#141416;border:1px solid #c4c4c8;',
+  primary: 'background:#313131;color:#f9f9f9;border:1px solid #313131;',
+  secondary: 'background:#f9f9f9;color:#313131;border:1px solid #c4c4c8;',
+  danger: 'background:#f9f9f9;color:#d92c2c;border:1px solid #d92c2c;',
+  ghost: 'background:transparent;color:#313131;border:1px solid #c4c4c8;',
 };
 
 const SIZE_MAP: Record<ButtonSize, string> = {
@@ -49,11 +49,11 @@ export function createButton(options: {
     btn.dataset.akBorder = btn.style.borderColor;
     if (styleType === 'danger') {
       btn.style.background = '#d92c2c';
-      btn.style.color = '#ffffff';
+      btn.style.color = '#f9f9f9';
     } else {
-      btn.style.background = '#111111';
-      btn.style.color = '#ffffff';
-      btn.style.borderColor = '#111111';
+      btn.style.background = '#313131';
+      btn.style.color = '#f9f9f9';
+      btn.style.borderColor = '#313131';
     }
   });
   btn.addEventListener('mouseleave', () => {

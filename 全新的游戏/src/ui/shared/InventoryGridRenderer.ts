@@ -99,13 +99,13 @@ export class InventoryGridRenderer {
       `border:1px solid ${slot ? '#a8a8ad' : '#d4d4d8'}`,
       'border-radius:0',
       'display:flex', 'align-items:center', 'justify-content:center',
-      'font-size:10px', 'color:#141416', 'position:relative',
+      'font-size:10px', 'color:#313131', 'position:relative',
       `cursor:${slot ? 'pointer' : 'default'}`,
       'overflow:hidden',
       'transition:border-color 0.1s,background 0.1s',
     ].join(';');
     if (slot) {
-      el.addEventListener('mouseenter', () => { el.style.borderColor = '#111111'; el.style.background = '#e7e7ea'; });
+      el.addEventListener('mouseenter', () => { el.style.borderColor = '#313131'; el.style.background = '#e7e7ea'; });
       el.addEventListener('mouseleave', () => { el.style.borderColor = '#a8a8ad'; el.style.background = '#f2f2f3'; });
     }
 
@@ -130,7 +130,7 @@ export class InventoryGridRenderer {
         const count = document.createElement('span');
         count.style.cssText = [
           'position:absolute', 'bottom:1px', 'right:3px',
-          'font-size:9px', 'color:#141416', 'text-shadow:0 0 3px rgba(255,255,255,0.9)',
+          'font-size:9px', 'color:#313131', 'text-shadow:0 0 3px rgba(255,255,255,0.9)',
         ].join(';');
         count.textContent = `x${slot.stackSize}`;
         el.appendChild(count);

@@ -10,7 +10,7 @@ export function mountKeyHints(): HTMLDivElement {
   el.style.cssText =
     'position:fixed;right:10px;bottom:8px;z-index:25;pointer-events:none;text-align:right;'
     + 'background:rgba(255,255,255,.88);border:1px solid #c4c4c8;border-radius:0;'
-    + 'padding:6px 12px;color:#2b2b2f;font:11.5px/1.7 "Microsoft YaHei",sans-serif;'
+    + 'padding:6px 12px;color:#313131;font:11.5px/1.7 "Microsoft YaHei",sans-serif;'
     + 'letter-spacing:1px;max-width:520px;user-select:none';
   el.innerHTML = [
     '<b>快捷键</b>',
