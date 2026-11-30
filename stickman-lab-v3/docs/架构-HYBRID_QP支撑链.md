@@ -3488,3 +3488,52 @@ SQC_STAGE2_KNEE_HOLD_KD=1.0
 ```
 
 T4 回到无抬脚，minFz≈601N。
+
+## 116. tau / 支撑 / 接触与 qd 相关性（2026-11-29）
+
+条件：默认 Stage1+Stage2，取 t>0.1s，488 帧。
+
+### tau / support ext vs qd
+
+```text
+tauH vs qdH: raw +0.16  diff -0.11
+tauK vs qdK: raw -0.43  diff -0.18
+supH vs qdH: raw +0.16  diff -0.11
+supK vs qdK: raw -0.43  diff -0.18
+```
+
+### 足底力 vs qd
+
+```text
+fzTotal vs qdH: raw +0.59  diff +0.46
+fzTotal vs qdK: raw -0.34  diff -0.37
+
+fzL-fzR vs qdH: raw -0.63 diff -0.78
+fzL-fzR vs qdK: raw +0.55 diff +0.85
+```
+
+滞后：
+
+```text
+fzL-fzR 与 qd 最强相关在 +1 帧
+即 qd 先动，足底力差随后响应
+```
+
+结论：
+
+```text
+tau/support ext 与 qd 相关性弱
+足底压力差与 qd 强相关
+但方向是 qd 领先，不是接触力先抖
+```
+
+所以当前不是“支撑力先把髋膝推抖”，而是髋/膝实际运动先出现，随后足底压力差跟随，再形成闭环。
+
+下一步查：
+
+```text
+qRef 稳定、q 抖
+→ 执行器/接触约束/脚底几何
+```
+
+不是继续加 tau。
