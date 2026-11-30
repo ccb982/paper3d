@@ -7,7 +7,7 @@ const num = (k: string, d: number): number => {
 };
 
 export function applyIkHardConstraint(w: World, frame: FrameCommand): void {
-  if (num('SQC_IK_HARD', 0) === 0) return;
+  if (num('SQC_IK_HARD', 1) === 0) return;
   const ik = (globalThis as { __SQC_WORLD_IK?: Record<string, { qRef?: { hip2?: number; knee2?: number } }> }).__SQC_WORLD_IK;
   if (!ik) return;
   const kp = Math.abs(num('SQC_IK_HARD_KP', 20000));
