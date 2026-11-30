@@ -45,9 +45,10 @@ export const ENGINEER_POLICY = {
   /** ★ 掩体密度门（用户定 2026-09-29）：该半径内掩体 ≥ 上限 → 改挖战壕 */
   COVER_DENSITY_R: 12,
   COVER_DENSITY_MAX: 3,
-  /** ★★ 每防区敌人掩体上限（用户定 2026-11-28）：达到后该区工兵**只允许挖战壕**，
-   *  防止长局掩体实体无限增加（8 区 × 10 = 全图最多 80 座敌方掩体，含懒物化待建）。 */
-  COVER_SECTOR_MAX: 10,
+  /** ★★ 每防区敌人掩体上限（用户定 2026-11-28；2026-11-30 改为 5）：
+   *  达到后该区工兵**只允许挖战壕**，防止长局掩体实体无限增加
+   *  （8 区 × 5 = 全图最多 40 座敌方掩体，含懒物化待建）。 */
+  COVER_SECTOR_MAX: 5,
   /** ★ 掩体施工时长（秒）= **真实建造时长**（用户定 2026-09-27：此前写死 6s，远超 0.6s 建造动画
    *  → 工兵"造得很快却站着"，净位移 <4m 被判官按卡死收）。单源 = COVER_DEPLOY_BUILD_TIME。 */
   COVER_TIME_S: 0.8,
@@ -584,7 +585,12 @@ export class EngineerManager extends RoleManager {
     }
     this.digs.set(id, digs);
     if (!canDig || t >= ENGINEER_POLICY.TRENCH_TIME_S || digs >= ENGINEER_POLICY.MAX_DIGS) {
-      this.built.add(keyOf(spot.x, spot.z));
+      // ★ 战壕点**正常不拉黑**（用户定 2026-11-30「允许工兵在一个位置附近反复挖」）：
+      //   能不能继续挖由 canDig（坑底硬阈值 FLOOR_MIN）与单件 MAX_DIGS 决定 ——
+      //   没到底就允许下一件在同一点/邻近点继续挖深。拉黑会让就近候选很快耗尽、
+      //   工兵被迫走远。只有「一层都没挖成」的件才拉黑（地形/状态拒绝施工的兜底，
+      //   防止下一件又在原地空转）；掩体点仍照常拉黑（同点叠实体无意义）。
+      if (digs === 0) this.built.add(keyOf(spot.x, spot.z));
       this.builtOnce.add(id);
       this.builtBy.set(id, (this.builtBy.get(id) ?? 0) + 1);
       this.fortDbg.trenchDigs += digs;   // ★ 分账：本件实际挖了几层（0 层 = 一点没挖就"完成"）

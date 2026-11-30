@@ -13,6 +13,7 @@ import { BulletEntity, type BulletEntityOptions, type BulletHitPayload } from '.
 export type { BulletHitPayload };
 import { BulletVisual } from './BulletVisual';
 import { BulletRenderer } from '../render/BulletRenderer';
+import { SharedSmokeTrail } from '../fx/SharedSmokeTrail';
 import { makeSilhouetteCanvas } from '../render/SilhouetteShadow';
 import type { EntityManager } from '../../entity/EntityManager';
 import type { EntityBase } from '../../entity/EntityBase';
@@ -72,6 +73,8 @@ export class BulletManager {
   private activeCount = 0;
   private visual: BulletVisual | null;
   private renderer: BulletRenderer;
+  /** ★ 共享流体烟雾尾迹（本池全部子弹共用一份流体；null = 无尾迹） */
+  private smoke: SharedSmokeTrail | null = null;
   /** ★ 地形命中特效（固定点播放列表：fx + 命中坐标；播完自回收） */
   private terrainFxViews: { fx: EntityEffect; x: number; y: number; z: number }[] = [];
   /** 击中特效形状定义（素材包 hit_effects.json；空 = 无矢量动画） */
@@ -90,7 +93,13 @@ export class BulletManager {
     onHit?: (payload: BulletHitPayload) => void,
     /** ★ 世界宽度（米）：高 = 本值 × 纹理宽高比。缺省 3.0（原口径）；
      *  程序化箭矢等细长弹道须给小数（如 0.28）→ 否则 4 倍长的方片 */
-    opts?: { baseWidth?: number },
+    opts?: {
+      baseWidth?: number;
+      /** ★ 平面纹理三角拆分 + 顶点摆动（火焰/法球类弹体） */
+      flameDeform?: boolean;
+      /** ★ 共享流体烟雾尾迹（本池全部子弹共用一份流体） */
+      smokeTrail?: boolean;
+    },
   ) {
     this.hitEffectShapes = hitEffectShapes;
     this.probeLabel = `bullet#${bulletProbe.pools.length + 1}`;
@@ -115,8 +124,16 @@ export class BulletManager {
 
     // ---- ③ 3D 渲染器（InstancedMesh；世界尺寸 = 基类函数计算）----
     const quadSize = BulletEntity.computeWorldSize(asset, opts?.baseWidth ?? 3.0);
-    this.renderer = new BulletRenderer(scene, capacity, quadSize);
+    this.renderer = new BulletRenderer(scene, capacity, {
+      ...quadSize,
+      // ★ 火焰类弹体：平面三角拆分（8×12 段）+ 顶点尾焰摆动
+      ...(opts?.flameDeform ? { subdiv: { segX: 8, segY: 12 } } : {}),
+    });
     this.renderer.setTexture(this.visual ? this.visual.getTexture() : null);
+    // ---- ④ 共享流体烟雾尾迹（一场一份流体；与渲染器解耦）----
+    if (opts?.smokeTrail && glRenderer) {
+      this.smoke = new SharedSmokeTrail(glRenderer, scene);
+    }
     // ★ 扭曲/纹理旋转参数（素材包 per_frame_data 携带；纯纹理包无 → 关闭）
     const anyBundle = asset as {
       getFrameRenderData?: (idx: number) => {
@@ -235,6 +252,8 @@ export class BulletManager {
       }
     }
     this.renderer.sync(this.allBullets, camera);
+    // ★ 共享烟雾尾迹：本池全部子弹共用一份流体（失活槽自动跳过）
+    this.smoke?.update(dt, camera, this.allBullets);
     // ★ 地形命中特效驱动（固定点：播完回收）
     for (let i = this.terrainFxViews.length - 1; i >= 0; i--) {
       const item = this.terrainFxViews[i];
@@ -307,5 +326,7 @@ export class BulletManager {
     this.visual?.dispose();
     this.visual = null;
     this.renderer.dispose();
+    this.smoke?.dispose();
+    this.smoke = null;
   }
 }

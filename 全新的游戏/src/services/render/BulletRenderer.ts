@@ -20,6 +20,58 @@ export interface BulletInstanceSource {
   isActive: boolean;
 }
 
+/** 构造参数：实例世界尺寸 + 可选的「平面纹理三角拆分」 */
+export interface BulletRendererOptions {
+  width: number;
+  height: number;
+  /** ★ 平面三角拆分：把 1×1 四边形细分成三角网格，在顶点着色器里做
+   *  尾焰摆动/拉伸（火焰、烟雾类弹体）。缺省 = 单四边形（原行为不变）。 */
+  subdiv?: { segX: number; segY: number };
+}
+
+/** ★ 顶点着色器（普通单四边形：不做任何形变） */
+const VERTEX_SHADER = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    // ★ 必须手动应用实例矩阵（three 对 ShaderMaterial 不自动乘 instanceMatrix，
+    //   否则所有实例都画在几何原点）
+    vec3 pos = (instanceMatrix * vec4(position, 1.0)).xyz;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+  }
+`;
+
+/** ★ 顶点着色器（三角拆分形变版）：尾部权重 w 沿 +Y→-Y 增大，
+ *  局部 X/Z 双轴正弦摆动 + 尾端纵向拉伸 + 尾端收窄 → 火焰舌状轮廓。 */
+const VERTEX_SHADER_DEFORM = /* glsl */ `
+  attribute float aSeed;
+  uniform float uTime;
+  uniform float uDeformAmp;
+  uniform float uDeformFreq;
+  uniform float uDeformSpeed;
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    vec3 p = position;
+    // 纹理 row0 = 弹头（映射到局部 +Y）⇒ uv.y=1 是头、0 是尾
+    float w = 1.0 - clamp(uv.y, 0.0, 1.0);
+    w *= w; // 越靠尾越夸张，弹头不动
+    float t = uTime * uDeformSpeed + aSeed * 6.2831853;
+    // 横向（局部 X）双频摆动：火舌左右扭曲
+    float sway = sin(uv.y * uDeformFreq + t)
+               + 0.45 * sin(uv.y * uDeformFreq * 2.17 - t * 1.63);
+    p.x += sway * uDeformAmp * w;
+    // 法线方向（局部 Z）起伏：平面离面抖动（billboard 看向相机时最明显）
+    p.z += cos(uv.y * uDeformFreq * 1.37 + t * 1.21) * uDeformAmp * 0.75 * w;
+    // 尾端纵向伸缩：拉出长短不一的尾焰
+    p.y -= w * uDeformAmp * 1.6 * (0.5 + 0.5 * sin(t * 1.7 + uv.x * 2.0));
+    // 尾端轮廓收窄（三角网格才能做的"收尖"）
+    p.x *= 1.0 - w * 0.30;
+    vec3 pos = (instanceMatrix * vec4(p, 1.0)).xyz;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+  }
+`;
+
 const FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D uTex;
   uniform float uTime;
@@ -89,24 +141,15 @@ export class BulletRenderer {
   constructor(
     scene: THREE.Scene,
     capacity: number,
-    opts: { width: number; height: number },
+    opts: BulletRendererOptions,
   ) {
     this.capacity = capacity;
-    this.size = { ...opts };
+    this.size = { width: opts.width, height: opts.height };
     this.matrices = new Float32Array(capacity * 16);
     this.dirs = new Float32Array(capacity * 3);
 
     this.material = new THREE.ShaderMaterial({
-      vertexShader: /* glsl */ `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          // ★ 必须手动应用实例矩阵（three 对 ShaderMaterial 不自动乘 instanceMatrix，
-          //   否则所有实例都画在几何原点）
-          vec3 pos = (instanceMatrix * vec4(position, 1.0)).xyz;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
-        }
-      `,
+      vertexShader: opts.subdiv ? VERTEX_SHADER_DEFORM : VERTEX_SHADER,
       fragmentShader: FRAGMENT_SHADER,
       uniforms: {
         uTex: { value: null as unknown as THREE.Texture },
@@ -118,6 +161,10 @@ export class BulletRenderer {
         uDistortRotation: { value: 0 },
         uTexRotation: { value: 0 },
         uFadeAlpha: { value: 1 },
+        // ★ 三角拆分形变参数（单四边形路径不读，留默认值即可）
+        uDeformAmp: { value: 0.16 },
+        uDeformFreq: { value: 6.0 },
+        uDeformSpeed: { value: 3.2 },
       },
       transparent: true,
       depthWrite: false,
@@ -127,8 +174,18 @@ export class BulletRenderer {
       polygonOffsetUnits: -2,
     });
 
+    const geometry = opts.subdiv
+      ? new THREE.PlaneGeometry(1, 1, opts.subdiv.segX, opts.subdiv.segY)
+      : new THREE.PlaneGeometry(1, 1);
+    if (opts.subdiv) {
+      // ★ 每实例随机相位（确定性取模 → 不同子弹的火焰不同步）
+      const seeds = new Float32Array(capacity);
+      for (let i = 0; i < capacity; i++) seeds[i] = (i * 0.6180339887498949) % 1;
+      geometry.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1));
+    }
+
     this.mesh = new THREE.InstancedMesh(
-      new THREE.PlaneGeometry(1, 1),
+      geometry,
       this.material,
       capacity,
     );

@@ -1115,13 +1115,15 @@ export class WorldMode implements IGameMode {
       { baseWidth: ARROW_BASE_WIDTH },
     );
     // ★ 敌方法球池（术士；正方形纹理 → 世界尺寸 = baseWidth 见方）
+    //   ★ 2026-11-30 重做战争术士弹道：平面纹理三角拆分（顶点尾焰摆动）
+    //     + 一份共享流体烟雾尾迹（全池子弹共用，见 SharedSmokeTrail）
     this.enemyBolts = new BulletManager(
       this.entities, this.scene,
       createFireballAsset(), 6,
       this.renderer,
       ctx.hitEffectAsset?.hitEffects ?? [],
       (payload) => this.combatSystem.resolveBulletHit(payload),
-      { baseWidth: FIREBALL_BASE_WIDTH },
+      { baseWidth: FIREBALL_BASE_WIDTH, flameDeform: true, smokeTrail: true },
     );
     // ★ 击中特效：进战场预热图集 + 出击天数变了换一组（详见 HitFxWarmup）
     ensureHitFxForDay(renderManager.fxRuntime, ctx.hitEffectAsset?.hitEffects ?? [], ctx.session.meta.day);
