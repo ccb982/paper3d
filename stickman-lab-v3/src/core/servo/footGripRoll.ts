@@ -19,7 +19,7 @@ export function applyFootGripRoll(w: World, frame: FrameCommand): void {
   const kp = Math.abs(num('SQC_FOOT_GRIP_ROLL_KP', 50));
   const kd = Math.abs(num('SQC_FOOT_GRIP_ROLL_KD', 5));
   const cap = Math.abs(num('SQC_FOOT_GRIP_ROLL_CAP', 60));
-  const out: Record<string, number> = {};
+  const out: Record<string, unknown> = {};
   for (const side of ['l', 'r'] as const) {
     const bi = w.body.indexByKey.get(`foot_${side}`);
     if (bi === undefined) continue;
@@ -42,7 +42,7 @@ export function applyFootGripRoll(w: World, frame: FrameCommand): void {
     const sgn = axisX >= 0 ? 1 : -1;
     const tau = Math.max(-cap, Math.min(cap, -sgn * (kp * roll + kd * wx)));
     frame.joints[best]!.driveTau += tau;
-    out[`foot_${side}/${w.body.dofs[best]!.axis}`] = +tau.toFixed(2);
+    out[`foot_${side}`] = { axis: w.body.dofs[best]!.axis, axisX, roll: +roll.toFixed(4), targetRoll: +targetRoll.toFixed(4), tau: +tau.toFixed(2), q0: +(w.body.dofByName(`foot_${side}`,0)>=0?w.body.dofs[w.body.dofByName(`foot_${side}`,0)]!.angle:0).toFixed(4), q1: +(w.body.dofByName(`foot_${side}`,1)>=0?w.body.dofs[w.body.dofByName(`foot_${side}`,1)]!.angle:0).toFixed(4) };
   }
   (globalThis as { __SQC_FOOT_GRIP_ROLL?: unknown }).__SQC_FOOT_GRIP_ROLL = out;
 }
