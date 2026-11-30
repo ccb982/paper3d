@@ -4148,3 +4148,60 @@ stage2SupportTrim.ts
 stage2PostureAuthority.ts
 stage2Arbitration.ts
 ```
+
+## 126. Stage2 控制结构补齐 + 纯 IK 参考（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/stage2PostureControl.ts
+```
+
+结构：
+
+```text
+IK 误差
+→ authority
+→ hip/knee 增益调度
+```
+
+同时修复：
+
+```text
+Stage2 之前读到的 qRef = 上一帧加偏置后的命令
+不是纯 IK
+```
+
+现在：
+
+```text
+poseLayer.recordIkRef 单独记录 IK
+stage2Detect 优先读 getLastIkRefs
+```
+
+回读：
+
+```text
+hip qRef 范围 1.134–1.662
+knee qRef 范围 -2.803–-1.444
+```
+
+说明之前“qRef 稳定”部分是命令参考被污染造成的假象。
+
+当前结果：
+
+```text
+T4：仍不稳定
+T6：仍不稳定
+hip err RMS≈0.18 max≈0.80
+knee err RMS≈0.018
+```
+
+结论：
+
+```text
+控制结构已补
+IK 参考已修正
+但 Stage2 authority 还不够
+下一步要接支撑让权/trim
+```

@@ -3,6 +3,7 @@ import type { Stage2State } from './stage2Detect';
 import { sampleFootContact } from './footContact';
 import { stage2Policy } from './stage2Policy';
 import { stage2HumanPosture } from './stage2HumanPosture';
+import { stage2PostureControl } from './stage2PostureControl';
 import type { SupportBudget } from './supportBudget';
 
 export interface Stage2Gain {
@@ -68,9 +69,14 @@ export function updateStage2Gains(st: Stage2State, dt: number, w?: World): void 
     const humanOn = num('SQC_STAGE2_HUMAN', 1) !== 0;
     if (humanOn) {
       const hp = stage2HumanPosture(st);
+      const pc = stage2PostureControl(st);
       pol.l.hip2Bias = hp.l.hipBias; pol.l.knee2Bias = hp.l.kneeBias;
       pol.r.hip2Bias = hp.r.hipBias; pol.r.knee2Bias = hp.r.kneeBias;
-      (globalThis as { __SQC_HUMAN_POSTURE?: unknown }).__SQC_HUMAN_POSTURE = hp;
+      pol.l.hipKp *= pc.l.hipKpScale; pol.l.hipKd *= pc.l.hipKdScale;
+      pol.l.kneeKp *= pc.l.kneeKpScale; pol.l.kneeKd *= pc.l.kneeKdScale;
+      pol.r.hipKp *= pc.r.hipKpScale; pol.r.hipKd *= pc.r.hipKdScale;
+      pol.r.kneeKp *= pc.r.kneeKpScale; pol.r.kneeKd *= pc.r.kneeKdScale;
+      (globalThis as { __SQC_HUMAN_POSTURE?: unknown }).__SQC_HUMAN_POSTURE = { ...hp, control: pc };
     }
     (globalThis as { __SQC_HIP_POLICY?: unknown }).__SQC_HIP_POLICY = pol;
     for (const side of ['l', 'r'] as const) {

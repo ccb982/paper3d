@@ -42,6 +42,7 @@ import { buildSupportTarget } from './stage1';
 import { applyStage1Ext } from './stage1Ext';
 import { setPoseRef } from './poseLayer';
 import { stage2Gain } from './stage2Gains';
+import { recordIkRef } from './poseLayer';
 import { ankleSupportCommand } from './ankleSupportCommand';
 import { evalFootContactTask } from './footContactTask';
 import { evalContactState, type ContactState } from './contactState';
@@ -507,6 +508,7 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
     // Pose 只写角度参考；Support 只写 ff ext；Passive 已独立写入。
     let poseRad = target;
     const ikRad = poseRad;
+    recordIkRef(w, i, ikRad);
     if (name === `hip_${name.endsWith('_l') ? 'l' : 'r'}` && axis === 2) {
       const hp = (globalThis as { __SQC_HIP_POLICY?: Record<'l' | 'r', { hip2Bias?: number }> }).__SQC_HIP_POLICY;
       poseRad += hp?.[name.endsWith('_l') ? 'l' : 'r']?.hip2Bias ?? 0;

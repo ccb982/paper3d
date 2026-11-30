@@ -13,6 +13,7 @@ export interface PoseRefValue {
 
 const _refs = new WeakMap<World, Map<number, PoseRefValue>>();
 const _last = new WeakMap<World, Map<number, PoseRefValue>>();
+const _ik = new WeakMap<World, Map<number, number>>();
 
 function store(w: World): Map<number, PoseRefValue> {
   let m = _refs.get(w);
@@ -20,7 +21,13 @@ function store(w: World): Map<number, PoseRefValue> {
   return m;
 }
 
-export function resetPoseRefs(w: World): void { _refs.delete(w); }
+export function resetPoseRefs(w: World): void { _refs.delete(w); _ik.delete(w); }
+export function recordIkRef(w: World, dof: number, rad: number): void {
+  let m = _ik.get(w);
+  if (!m) { m = new Map(); _ik.set(w, m); }
+  m.set(dof, rad);
+}
+export function getLastIkRefs(w: World): Map<number, number> { return _ik.get(w) ?? new Map(); }
 
 export function setPoseRef(w: World, v: PoseRefValue): void {
   store(w).set(v.dof, v);

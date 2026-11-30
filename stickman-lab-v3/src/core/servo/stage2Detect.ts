@@ -1,5 +1,5 @@
 import type { World } from '../world';
-import { getLastPoseRefs } from './poseLayer';
+import { getLastPoseRefs, getLastIkRefs } from './poseLayer';
 import { sampleFootContact } from './footContact';
 
 export interface Stage2DetectCtl {
@@ -74,8 +74,9 @@ function joint(w: World, name: string, dt: number): JointDetect {
   if (Math.abs(qdd) < Math.abs(num('SQC_STAGE2_QDD_DEAD', 1))) qdd = 0;
   ps.qd.set(j, qd);
   ps.qdd.set(j, qdd);
+  const ik = j >= 0 ? getLastIkRefs(w).get(j) : undefined;
   const ref = j >= 0 ? getLastPoseRefs(w).get(j) : undefined;
-  const qRef = Number.isFinite(ref?.rad) ? ref!.rad : q;
+  const qRef = Number.isFinite(ik) ? ik! : (Number.isFinite(ref?.rad) ? ref!.rad : q);
   const kp = Math.abs(num('SQC_STAGE2_IK_KP', 120));
   const kd = Math.abs(num('SQC_STAGE2_IK_KD', 12));
   const aIk = kp * (qRef - q) - kd * qd;
