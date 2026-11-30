@@ -4734,3 +4734,54 @@ SQC_S2_ANKLE_ROLL=0
 
 Stage2 踝 roll 伺服已停用。  
 下一步应在 Stage0/FootGrip 增加脚朝向约束，而不是继续在 Stage2 回正脚。
+
+## 140. 脚 roll 抓地保持放入 Stage0（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/footGripRoll.ts
+```
+
+位置：
+
+```text
+Stage0 / FootGrip
+```
+
+规则：
+
+```text
+测脚世界 roll
+选 axisWorld.x 最大的 foot 轴
+tau = -Kp*roll - Kd*rollRate
+```
+
+默认：
+
+```text
+SQC_FOOT_GRIP_ROLL=1
+Kp=50 Kd=5 cap=60
+```
+
+回读：
+
+```text
+roll: -11° → -4.3° → -10.7°
+tau:  -4 → -18 → -1.5N
+```
+
+结论：
+
+```text
+抓地层能短时压住 roll
+但之后仍漂
+```
+
+至少架构归位：
+
+```text
+脚 roll 不再归 Stage2
+```
+
+后续在 Stage0/FootGrip 内继续解，不再加 Stage2 踝伺服。
