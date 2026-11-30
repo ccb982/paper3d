@@ -7,6 +7,7 @@ export interface FootAnchor {
   pos: { x: number; y: number; z: number };
   ref: ShankLegRef;
   foot1: number;
+  q: { x: number; y: number; z: number; w: number };
 }
 
 export interface FootAnchorQRef {
@@ -53,6 +54,7 @@ export function updateFootAnchor(w: World, side: 'l' | 'r', supportActive: boole
     pos: fb.p,
     ref: captureShankLeg(w, side),
     foot1: f1 >= 0 ? w.body.dofs[f1]!.angle : 0,
+    q: { ...fb.q },
   };
   m.set(side, a);
   return a;
@@ -73,6 +75,10 @@ export function anchorQRef(w: World, a: FootAnchor): FootAnchorQRef | null {
     foot1: a.foot1,
     foot2: sol.foot2,
   };
+}
+
+export function getFootAnchor(w: World, side: 'l' | 'r'): FootAnchor | null {
+  return _anchors.get(w)?.get(side) ?? null;
 }
 
 export function publishFootAnchors(w: World): void {

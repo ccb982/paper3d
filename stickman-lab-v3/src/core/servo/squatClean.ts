@@ -43,6 +43,7 @@ import { applyStage1Ext } from './stage1Ext';
 import { setPoseRef } from './poseLayer';
 import { stage2Gain } from './stage2Gains';
 import { recordIkRef } from './poseLayer';
+import { lockHipKneeGeometry } from './stage2GeometryLock';
 import { ankleSupportCommand } from './ankleSupportCommand';
 import { evalFootContactTask } from './footContactTask';
 import { evalContactState, type ContactState } from './contactState';
@@ -507,7 +508,8 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
   if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_PD_SPLIT ?? '1') === '1') {
     // Pose 只写角度参考；Support 只写 ff ext；Passive 已独立写入。
     let poseRad = target;
-    const ikRad = poseRad;
+    const ikRad = lockHipKneeGeometry(w, i, poseRad);
+    poseRad = ikRad;
     recordIkRef(w, i, ikRad);
     if (name === `hip_${name.endsWith('_l') ? 'l' : 'r'}` && axis === 2) {
       const hp = (globalThis as { __SQC_HIP_POLICY?: Record<'l' | 'r', { hip2Bias?: number }> }).__SQC_HIP_POLICY;

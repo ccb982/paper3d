@@ -1,5 +1,6 @@
 import type { World } from '../world';
 import type { FrameCommand } from '../command/frameCommand';
+import { getFootAnchor } from './footGrip';
 
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
@@ -23,7 +24,10 @@ export function applyFootGripRoll(w: World, frame: FrameCommand): void {
     const bi = w.body.indexByKey.get(`foot_${side}`);
     if (bi === undefined) continue;
     const rb = w.body.bodies[bi]!;
-    const roll = tiltRoll(rb.rotation() as { x: number; y: number; z: number; w: number });
+    const actualQ = rb.rotation() as { x: number; y: number; z: number; w: number };
+    const anchor = getFootAnchor(w, side);
+    const targetRoll = anchor ? tiltRoll(anchor.q) : 0;
+    const roll = tiltRoll(actualQ) - targetRoll;
     const wx = rb.angvel().x;
     let best = -1;
     let bestAx = 0;

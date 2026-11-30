@@ -4872,3 +4872,50 @@ hipY 上顶主要由 knee 屈曲、hip2 角度变化造成
 ```
 
 不是先改支撑 tau。
+
+## 143. 几何锁与 FootGrip 目标朝向（2026-11-29）
+
+### 几何锁
+
+新增：
+
+```text
+stage2GeometryLock.ts
+```
+
+锁 hip2/knee2 到首帧几何。
+
+结果：
+
+```text
+GEOMETRY_LOCK=0：T2 无抬脚
+GEOMETRY_LOCK=1：T2 0.96s 抬脚
+```
+
+结论：
+
+```text
+直接锁死几何会阻止正常蹲姿
+默认关闭：SQC_GEOMETRY_LOCK=0
+```
+
+### FootGrip 目标朝向
+
+FootAnchor 现在保存抓地瞬间 foot q。
+
+footGripRoll：
+
+```text
+targetRoll = anchor.q 的 roll
+error = actualRoll - targetRoll
+tau = -Kp*error - Kd*wx
+```
+
+A/B：
+
+```text
+GRIP_ROLL=0：T2 无抬脚
+GRIP_ROLL=1：T2 无抬脚
+```
+
+FootGrip 已从“回正到 0”改为“保持抓地目标朝向”。
