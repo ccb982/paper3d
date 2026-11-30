@@ -4785,3 +4785,53 @@ tau:  -4 → -18 → -1.5N
 ```
 
 后续在 Stage0/FootGrip 内继续解，不再加 Stage2 踝伺服。
+
+## 141. hipY 上顶与脚 roll 审计（2026-11-29）
+
+T2：
+
+```text
+t     hipY  hipTau kneeTau fzTotal footRoll gripTau
+0.00  0.538 -45.6  61.7    831     -12.7    -0.6
+0.25  0.588 -53.7  47.8    669      -6.2    -7.2
+0.50  0.643 -44.8  52.1    697      -5.7   -11.6
+0.75  0.680 -27.3  44.5    679      -6.9   -10.0
+1.00  0.694 -13.6  30.1    708      -9.5   +10.8
+```
+
+相关：
+
+```text
+hipY 速度 vs hip2 支撑 tau：-0.81
+hipY 速度 vs knee2 支撑 tau：+0.73
+hipY 速度 vs fzL：-0.01
+hipY 速度 vs fzR：-0.11
+```
+
+结论：
+
+```text
+hipY 上顶不是脚底总力造成的
+和 hip2/knee2 支撑力矩强相关
+```
+
+脚 roll：
+
+```text
+roll -12.7° → -5° → -11.2°
+gripTau -6 → -12 → +14N
+```
+
+结论：
+
+```text
+FootGrip roll 力矩太小且方向会翻
+压不住由腿链带来的脚 roll
+```
+
+当前两个问题：
+
+```text
+1. hipY 上顶：hip/knee 支撑力矩在把髋抬高
+2. foot roll：grip 力矩不足且与腿链耦合
+```
