@@ -42,7 +42,7 @@ export function stage2Policy(st: Stage2State, budget: SupportBudget | null, pelv
     const hipKd = clamp(1 + hipDGain * (v / velScale + common) * reserve, 1, kMax);
     const kneeKp = clamp(1 + hipPGain * 0.5 * (Math.abs(leg.knee.err) / errScale + common) * reserve, 1, kMax);
     const kneeKd = clamp(1 + thighDGain * (kv / thighScale + common) * reserve, 1, kMax);
-    const hip2Bias = clamp(-Math.abs(num('SQC_STAGE2_HIP2_BIAS_GAIN', 0.15)) * leg.hip.err * reserve, -Math.abs(num('SQC_STAGE2_HIP2_BIAS_CAP', 0.12)), Math.abs(num('SQC_STAGE2_HIP2_BIAS_CAP', 0.12)));
+    const hip2Bias = clamp(-Math.abs(num('SQC_STAGE2_HIP2_BIAS_GAIN', 0.15)) * leg.hip.err * reserve, -Math.abs(num('SQC_STAGE2_HIP2_BIAS_CAP', 0.04)), Math.abs(num('SQC_STAGE2_HIP2_BIAS_CAP', 0.04)));
     return { hipKp, hipKd, kneeKp, kneeKd, hip2Bias };
   };
   return { l: make(st.l, 'l'), r: make(st.r, 'r'), authority: reserve };
