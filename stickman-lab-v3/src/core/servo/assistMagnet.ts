@@ -8,7 +8,7 @@ const num = (k: string, d: number): number => {
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
 export function applyAssistMagnet(w: World, frame: FrameCommand): void {
-  if (num('SQC_ASSIST_MAGNET', 1) === 0) return;
+  if (num('SQC_ASSIST_MAGNET', 0) === 0) return;
   const st = (globalThis as { __SQC_STAGE2_STATE?: { l?: Record<string, { qRef?: number; qd?: number }>; r?: Record<string, { qRef?: number; qd?: number }> } }).__SQC_STAGE2_STATE;
   const ik = (globalThis as { __SQC_WORLD_IK?: Record<string, { qRef?: { hip2?: number; knee2?: number } }> }).__SQC_WORLD_IK;
   if (!st && !ik) return;
