@@ -1,7 +1,7 @@
 import type { World } from '../world';
 import type { FrameCommand } from '../command/frameCommand';
+import { getLastIkRefs } from './poseLayer';
 
-const _ref = new WeakMap<World, Map<number, number>>();
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
   return Number.isFinite(v) ? v : d;
@@ -9,14 +9,13 @@ const num = (k: string, d: number): number => {
 
 export function applyStage2LateralHold(w: World, frame: FrameCommand): void {
   if (num('SQC_S2_LATERAL_HOLD', 1) === 0) return;
-  let refs = _ref.get(w);
-  if (!refs) { refs = new Map(); _ref.set(w, refs); }
+  const ikRefs = getLastIkRefs(w);
   const out: Record<string, number> = {};
   for (let i = 0; i < frame.joints.length; i++) {
     const d = w.body.dofs[i]!;
     if (!(/^(hip_|knee_)/.test(d.name)) || (d.axis !== 0 && d.axis !== 1)) continue;
-    if (!refs.has(i)) refs.set(i, d.angle);
-    const target = refs.get(i)!;
+    const target = ikRefs.get(i);
+    if (target === undefined || !Number.isFinite(target)) continue;
     const kp = Math.abs(num(d.name.startsWith('hip_') ? 'SQC_S2_LAT_HIP_KP' : 'SQC_S2_LAT_KNEE_KP', d.name.startsWith('hip_') ? 220 : 160));
     const kd = Math.abs(num(d.name.startsWith('hip_') ? 'SQC_S2_LAT_HIP_KD' : 'SQC_S2_LAT_KNEE_KD', 24));
     const cap = Math.abs(num(d.name.startsWith('hip_') ? 'SQC_S2_LAT_HIP_CAP' : 'SQC_S2_LAT_KNEE_CAP', 35));
