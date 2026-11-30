@@ -329,6 +329,8 @@ async function boot(): Promise<void> {
       projHip: dbg.projHip ?? 0, projKnee: dbg.projKnee ?? 0, projAnkle: dbg.projAnkle ?? 0,
       knee1Applied: ap('knee_l', 1), knee2Applied: ap('knee_l', 2), foot1Applied: ap('foot_l', 1), foot2Applied: ap('foot_l', 2), foot1AppliedR: ap('foot_r', 1), foot2AppliedR: ap('foot_r', 2),
       hip1A: an('hip_l', 1), knee1A: an('knee_l', 1), foot1A: an('foot_l', 1),
+      hip0A: an('hip_l', 0), knee0A: an('knee_l', 0),
+      hip0V: b.dofs[idx('hip_l', 0)]?.vel ?? 0, knee0V: b.dofs[idx('knee_l', 0)]?.vel ?? 0,
       hip1V: b.dofs[idx('hip_l', 1)]?.vel ?? 0, knee1V: b.dofs[idx('knee_l', 1)]?.vel ?? 0, foot1V: b.dofs[idx('foot_l', 1)]?.vel ?? 0,
       spine1Applied: ap('spine1', 2), spine2Applied: ap('spine2', 2), spine3Applied: ap('spine3', 2), neckApplied: ap('neck', 0),
       spine1A: an('spine1', 2), spine2A: an('spine2', 2), spine3A: an('spine3', 2), neckA: an('neck', 0),
