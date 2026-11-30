@@ -96,7 +96,14 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
       const j = w.body.dofByName(name, 2);
       if (j < 0) return;
       const cap = Math.max(1, w.body.dofs[j]!.tauMax);
-      const t = trimSupportTau(w, name, Math.max(-cap, Math.min(cap, limitJointTorque(name, tau))));
+      let t = trimSupportTau(w, name, Math.max(-cap, Math.min(cap, limitJointTorque(name, tau))));
+      if (/^(hip_|knee_)/.test(name) && num('SQC_POSTURE_PROJECT', 0) !== 0) {
+        const s2 = (globalThis as { __SQC_STAGE2_STATE?: { l?: Record<string, { err?: number }>; r?: Record<string, { err?: number }> } }).__SQC_STAGE2_STATE;
+        const leg = s2?.[name.endsWith('_l') ? 'l' : 'r'];
+        const key = name.startsWith('hip_') ? 'hip' : 'knee';
+        const err = leg?.[key]?.err ?? 0;
+        if (t * err < 0) t = 0;
+      }
       if (Math.abs(t) > 1e-9) { propose({ dof: j, kind: 'ext', pri: PRI.direct, channel: 'support', tau: t, src: 'stage1.tau' }); nProposal++; }
     };
     put(`hip_${side}`, id.hip);
