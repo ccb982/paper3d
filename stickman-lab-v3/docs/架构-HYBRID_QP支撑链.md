@@ -4968,3 +4968,54 @@ t=1.17 comZ -0.045 footRoll -11.7 shankRoll -1.7
 ```text
 FootGrip 必须真正锁住脚/小腿 roll
 ```
+
+## 145. Stage1 支撑平滑调度（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/stage1SupportSlew.ts
+```
+
+规则：
+
+```text
+target 每 50ms 更新一次
+输出每帧向 target 逼近
+变化率限制
+```
+
+默认：
+
+```text
+SQC_SUPPORT_SLEW=1
+SQC_SUPPORT_UPDATE_DT=0.05
+SQC_SUPPORT_SLEW_RATE=3000 N/s
+```
+
+作用范围：
+
+```text
+hip2/knee2 支撑 tau
+```
+
+A/B：
+
+```text
+SLEW=0：T2 无抬脚，minFz≈598N
+SLEW=1：T2 无抬脚，minFz≈632N
+```
+
+T4：
+
+```text
+run1：2 帧抬脚
+run2：仍不稳
+```
+
+结论：
+
+```text
+平滑调度改善 T2
+T4 还没解决
+```
