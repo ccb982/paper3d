@@ -5332,3 +5332,51 @@ T6：firstLift≈1.59s
 T4 稳定
 T6 仍不稳
 ```
+
+## 152. 左右腿偏离 IK 对比（2026-11-30）
+
+3 局 T4：
+
+### run1
+
+```text
+l hip : max 0.121 rms 0.058
+r hip : max 0.121 rms 0.058
+l knee: max 0.135 rms 0.019
+r knee: max 0.131 rms 0.025
+```
+
+### run2
+
+```text
+l hip : max 0.059 rms 0.035
+r hip : max 0.059 rms 0.035
+l knee: max 0.114 rms 0.019
+r knee: max 0.121 rms 0.019
+```
+
+### run3
+
+```text
+l hip : max 0.468 rms 0.118
+r hip : max 0.468 rms 0.118
+l knee: max 0.172 rms 0.023
+r knee: max 0.176 rms 0.024
+```
+
+结论：
+
+```text
+左右腿偏差几乎完全镜像
+不是左右不同步
+是两条腿一起偏离 IK
+```
+
+最大的问题：
+
+```text
+hip 一起漂，run3 到 0.468rad
+knee 一起漂，max 0.17rad
+```
+
+不是继续加左右协同，要先压住“共同偏离”。
