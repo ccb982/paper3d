@@ -168,7 +168,6 @@ async function boot(): Promise<void> {
       stage2Damping: JSON.stringify((globalThis as { __SQC_STAGE2_DAMPING?: unknown }).__SQC_STAGE2_DAMPING ?? null),
       jointDirection: JSON.stringify((globalThis as { __SQC_JOINT_DIRECTION?: unknown }).__SQC_JOINT_DIRECTION ?? null),
       assistMagnet: JSON.stringify((globalThis as { __SQC_ASSIST_MAGNET?: unknown }).__SQC_ASSIST_MAGNET ?? null),
-      ikHard: JSON.stringify((globalThis as { __SQC_IK_HARD_STATE?: unknown }).__SQC_IK_HARD_STATE ?? null),
       lateralHold: JSON.stringify((globalThis as { __SQC_LATERAL_HOLD?: unknown }).__SQC_LATERAL_HOLD ?? null),
       footGripRoll: JSON.stringify((globalThis as { __SQC_FOOT_GRIP_ROLL?: unknown }).__SQC_FOOT_GRIP_ROLL ?? null),
       jointAudit: JSON.stringify((globalThis as { __SQC_JOINT_AUDIT?: unknown }).__SQC_JOINT_AUDIT ?? null),
