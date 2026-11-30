@@ -10,13 +10,16 @@ const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.m
 export function applyAssistMagnet(w: World, frame: FrameCommand): void {
   if (num('SQC_ASSIST_MAGNET', 1) === 0) return;
   const st = (globalThis as { __SQC_STAGE2_STATE?: { l?: Record<string, { qRef?: number; qd?: number }>; r?: Record<string, { qRef?: number; qd?: number }> } }).__SQC_STAGE2_STATE;
-  if (!st) return;
+  const ik = (globalThis as { __SQC_WORLD_IK?: Record<string, { qRef?: { hip2?: number; knee2?: number } }> }).__SQC_WORLD_IK;
+  if (!st && !ik) return;
   const out: Record<string, number> = {};
   for (const key of ['hip', 'knee'] as const) {
     const dl = w.body.dofByName(`${key}_l`, 2);
     const dr = w.body.dofByName(`${key}_r`, 2);
     if (dl < 0 || dr < 0) continue;
-    const rl = st.l?.[key]?.qRef; const rr = st.r?.[key]?.qRef;
+    const ikL = ik?.l?.qRef; const ikR = ik?.r?.qRef;
+    const rl = key === 'hip' ? (ikL?.hip2 ?? st?.l?.hip?.qRef) : (ikL?.knee2 ?? st?.l?.knee?.qRef);
+    const rr = key === 'hip' ? (ikR?.hip2 ?? st?.r?.hip?.qRef) : (ikR?.knee2 ?? st?.r?.knee?.qRef);
     if (!Number.isFinite(rl) || !Number.isFinite(rr)) continue;
     const ref = ((rl ?? 0) + (rr ?? 0)) * 0.5;
     const q = (w.body.dofs[dl]!.angle + w.body.dofs[dr]!.angle) * 0.5;

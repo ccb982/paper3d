@@ -754,21 +754,22 @@ async function boot(): Promise<void> {
       if (magnetOverlay) { viewer.scene.remove(magnetOverlay); magnetOverlay.geometry.dispose(); magnetOverlay = null; }
     };
     if (!court || !court.released) { hide(); return; }
-    const mag = (globalThis as { __SQC_ASSIST_MAGNET?: Record<string, number> }).__SQC_ASSIST_MAGNET;
-    if (!mag) { hide(); return; }
+    const mag = (globalThis as { __SQC_ASSIST_MAGNET?: Record<string, number> }).__SQC_ASSIST_MAGNET ?? {};
     const pts: number[] = [];
     const line = (a: {x:number;y:number;z:number}, b: {x:number;y:number;z:number}): void => { pts.push(a.x,a.y,a.z,b.x,b.y,b.z); };
     for (const key of ['hip','knee'] as const) {
       const tau = mag[key] ?? 0;
-      if (Math.abs(tau) < 1e-3) continue;
       for (const side of ['l','r'] as const) {
         const i = sim.body.dofByName(`${key}_${side}`, 2);
         if (i < 0) continue;
         const d = sim.body.dofs[i]!;
         const a = d.anchorWorld;
         const ax = d.axisWorld;
+        const p0 = {x:a[0]!,y:a[1]!,z:a[2]!};
+        line({x:p0.x-0.025,y:p0.y,z:p0.z},{x:p0.x+0.025,y:p0.y,z:p0.z});
+        line({x:p0.x,y:p0.y-0.025,z:p0.z},{x:p0.x,y:p0.y+0.025,z:p0.z});
         const len = Math.max(-0.12, Math.min(0.12, tau * 0.0015));
-        line({x:a[0]!,y:a[1]!,z:a[2]!}, {x:a[0]!+ax[0]!*len,y:a[1]!+ax[1]!*len,z:a[2]!+ax[2]!*len});
+        if (Math.abs(len) > 1e-4) line(p0, {x:p0.x+ax[0]!*len,y:p0.y+ax[1]!*len,z:p0.z+ax[2]!*len});
       }
     }
     if (pts.length === 0) { hide(); return; }
