@@ -4257,3 +4257,50 @@ PROJECT=1：T4 0.24s 抬脚
 ```
 
 “强 IK”不能靠杀掉支撑来实现。
+
+## 129. 连续支撑让权实装（2026-11-29）
+
+实装：
+
+```text
+SQC_POSTURE_AUTHORITY=1
+```
+
+公式：
+
+```text
+err = |hip/knee IK err|
+scale = 1 - gain * max(0, err - dead)
+scale ∈ [min, 1]
+support tau *= scale
+```
+
+默认：
+
+```text
+dead=0.03
+gain=2
+min=0.8
+```
+
+回读：
+
+```text
+__SQC_POSTURE_AUTHORITY
+```
+
+A/B：
+
+```text
+AUTH=0：T4 1.23s 抬脚
+AUTH=1：T4 1.19s 抬脚
+```
+
+结论：
+
+```text
+连续让权没有解决 T4
+支撑保留 80% 以上仍不够
+```
+
+已实装并默认开启，但没有达到稳定。

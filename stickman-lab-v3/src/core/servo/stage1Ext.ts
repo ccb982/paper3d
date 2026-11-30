@@ -97,6 +97,21 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
       if (j < 0) return;
       const cap = Math.max(1, w.body.dofs[j]!.tauMax);
       let t = trimSupportTau(w, name, Math.max(-cap, Math.min(cap, limitJointTorque(name, tau))));
+      let authorityScale = 1;
+      if (/^(hip_|knee_)/.test(name) && num('SQC_POSTURE_AUTHORITY', 1) !== 0) {
+        const s2 = (globalThis as { __SQC_STAGE2_STATE?: { l?: Record<string, { err?: number }>; r?: Record<string, { err?: number }> } }).__SQC_STAGE2_STATE;
+        const leg = s2?.[name.endsWith('_l') ? 'l' : 'r'];
+        const key = name.startsWith('hip_') ? 'hip' : 'knee';
+        const err = Math.abs(leg?.[key]?.err ?? 0);
+        const dead = Math.abs(num('SQC_POSTURE_AUTHORITY_DEAD', 0.03));
+        const gain = Math.abs(num('SQC_POSTURE_AUTHORITY_GAIN', 2));
+        const minScale = Math.abs(num('SQC_POSTURE_AUTHORITY_MIN', 0.8));
+        authorityScale = Math.max(minScale, Math.min(1, 1 - gain * Math.max(0, err - dead)));
+        t *= authorityScale;
+        const g = globalThis as { __SQC_POSTURE_AUTHORITY?: Record<string, number> };
+        g.__SQC_POSTURE_AUTHORITY = g.__SQC_POSTURE_AUTHORITY ?? {};
+        g.__SQC_POSTURE_AUTHORITY[`${name}`] = +authorityScale.toFixed(3);
+      }
       if (/^(hip_|knee_)/.test(name) && num('SQC_POSTURE_PROJECT', 0) !== 0) {
         const s2 = (globalThis as { __SQC_STAGE2_STATE?: { l?: Record<string, { err?: number }>; r?: Record<string, { err?: number }> } }).__SQC_STAGE2_STATE;
         const leg = s2?.[name.endsWith('_l') ? 'l' : 'r'];
