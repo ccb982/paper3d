@@ -3678,3 +3678,188 @@ D 项只有几 N
 ```
 
 继续加噪声滤波不能解决 0.5s 后的失守。
+
+## 120. Stage2 收力职责与论文依据（2026-11-29）
+
+### 新职责
+
+Stage2 不再只做姿态增益，还负责：
+
+```text
+支撑多余力回收
+髋/膝内部力最小化
+把支撑冗余留给支撑预算
+```
+
+原则：
+
+```text
+姿态控制优先
+支撑只发必要力
+多余力不回正，直接收掉
+```
+
+### 测量：hip0/hip1
+
+当前静蹲回读：
+
+```text
+hip0Applied = 0
+hip1Applied = 0
+hip0 support tau = 0
+hip1 support tau = 0
+hip1 angle = 0
+hip1 vel = 0
+```
+
+结论：
+
+```text
+当前没有髋侧向支撑力矩
+hip0/hip1 不是在“顶髋”的执行器
+```
+
+髋2：
+
+```text
+hip2Applied mean≈-26N
+hip2Applied range≈-65..+17N
+```
+
+所以“支撑把髋顶侧偏”目前不是 hip0/hip1 支撑力矩造成的。  
+需要先查髋2/膝关节支撑力矩和接触力，而不是假设侧向髋在发力。
+
+### Stage2 收力设计
+
+输入：
+
+```text
+支撑 fz/CoP
+髋/膝支撑 tau
+髋/膝姿态误差与速度
+支撑预算
+```
+
+输出：
+
+```text
+tau_trim_hip
+tau_trim_knee
+```
+
+规则：
+
+```text
+先保证 fz/CoP
+在零空间里裁掉多余髋/膝 tau
+不通过增加姿态 tau 去对抗
+```
+
+不是：
+
+```text
+等髋偏了再回正
+```
+
+### 论文依据
+
+#### 人体平衡
+
+```text
+Winter et al. 1996
+Unified theory regarding A/P and M/L balance in quiet stance
+```
+
+结论：
+
+```text
+A/P 主要踝策略
+M/L 主要髋 load/unload
+```
+
+```text
+Winter et al. 1998
+Stiffness control of balance in quiet standing
+```
+
+结论：
+
+```text
+静站更像刚度控制，COP 与 COM 近似同相
+```
+
+#### 最小 effort
+
+```text
+Shiozawa et al. 2021 / 2024
+Frequency-dependent force direction / Human foot force
+```
+
+结论：
+
+```text
+人体静站最符合“最小控制 effort”
+踝优先，髋在高频/额状面参与
+```
+
+```text
+Versteeg, Ting, Allen 2016
+Hip and ankle responses ... effort and kinematic excursion
+```
+
+结论：
+
+```text
+踝/髋策略由 effort 与姿态偏差的权衡决定
+```
+
+#### 内部力/接触冗余
+
+```text
+Sentis, Park, Khatib 2010
+Compliant Control of Multicontact and CoM Behaviors
+```
+
+结论：
+
+```text
+内部力可以在不改变 CoM/接触运动的情况下单独控制
+```
+
+```text
+Lee et al. 2015
+Balancing of humanoid robot using contact force/moment control
+```
+
+结论：
+
+```text
+双支撑接触力存在冗余
+可在不产生额外运动的情况下重新分配
+```
+
+```text
+Khatib et al. 2022
+Constraint-consistent task-oriented whole-body formulation
+```
+
+结论：
+
+```text
+内部力/虚拟连杆模型适合处理多接触冗余
+```
+
+### 对本架构的结论
+
+```text
+Stage2 应该做“最小 effort 收力”
+不是“最大回正力”
+```
+
+优先：
+
+```text
+1. 保留 fz/CoP
+2. 删除多余髋/膝 tau
+3. 姿态误差只在必要范围修正
+```
