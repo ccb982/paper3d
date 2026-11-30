@@ -5200,3 +5200,36 @@ t     qL     qR     qdL   qdR   tauL   tauR
 ```
 
 这个不对称来自 Stage1 的 fz/CoP/左右支撑分配，不是 Stage2 左右髋目标不同。
+
+## 149. 左右髋支撑对称化（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/stage1HipSymmetry.ts
+```
+
+规则：
+
+```text
+共同分量 = (tauL + tauR)/2
+差分 = (tauL - tauR)/2
+差分限幅 ±5N
+```
+
+A/B：
+
+```text
+SYMMETRY=0：T3 无抬脚
+SYMMETRY=1：T3 无抬脚
+差分收到 ±2N：T3 1.60s 抬脚
+```
+
+结论：
+
+```text
+左右差不能完全抹平
+±5N 是当前安全上限
+```
+
+左右髋角仍是镜像，支撑 tau 现在受对称化约束。
