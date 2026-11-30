@@ -1280,7 +1280,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const hipTargetIk = { x: hipXZ[s].x, y: lockIkHipY ? ikHipYs.get(s)! : legS.hip.y, z: hipXZ[s].z };
     const ikFootTarget = footTargetPose ? { x: footTargetPose.p.x, y: lockIkFootY ? footTargetPose.p.y : footTargetY, z: footTargetPose.p.z } : null;
     const ikForVis = worldGripOn && ikFootTarget ? solveShankIKToFoot(w, legS, hipTargetIk, ikFootTarget) : null;
-    const worldIk = postureOn ? ikForVis : null;
+    const worldIk = ikForVis;
     if (ikForVis && ikFootTarget) {
       const H = hipTargetIk; const A = ikFootTarget;
       const ux = A.x - H.x, uy = A.y - H.y, uz = A.z - H.z;
