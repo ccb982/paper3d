@@ -3537,3 +3537,63 @@ qRef 稳定、q 抖
 ```
 
 不是继续加 tau。
+
+## 117. 执行器/约束/脚底几何审计（2026-11-29）
+
+新增回读：
+
+```text
+hip2ExecCmd
+knee2ExecCmd
+hip2Limit / knee2Limit
+hip2Pair / knee2Pair
+```
+
+结果：
+
+```text
+hip2ExecCmd = hip2Applied
+knee2ExecCmd = knee2Applied
+hip2Limit = 0
+knee2Limit = 0
+hip2Pair = 0
+knee2Pair = 0
+```
+
+```text
+hip2Applied: mean -40.0  std 5.7  dmean 1.12
+knee2Applied: mean 69.5  std 5.7  dmean 0.68
+```
+
+脚底几何：
+
+```text
+footX std 0.002m
+footY std 0.001m
+footPitch std 1.7°
+footRoll std 4.1°
+```
+
+结论：
+
+```text
+执行器没有饱和/限位/PAIR 修正
+PD 输出力矩变化不大
+脚底几何没有逐帧大跳
+```
+
+所以 q 抖不是：
+
+```text
+关节限位修正
+pairBank
+脚底几何每帧跳
+```
+
+而是：
+
+```text
+接触力高频变化 + 腿链闭环
+```
+
+tau 与 q 变化相关性仍弱。
