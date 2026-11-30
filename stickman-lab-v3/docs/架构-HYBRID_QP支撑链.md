@@ -3462,3 +3462,29 @@ hip hold 1.1/1.1  → T4 无抬脚
 SQC_STAGE2_HIP_HOLD_KP=1.1
 SQC_STAGE2_HIP_HOLD_KD=1.1
 ```
+
+## 115. 软保持回退（2026-11-29）
+
+继续实测：
+
+```text
+hip2 kp×1.1 kd×1.1：
+  T4 多次 1.12–1.38s 抬脚
+```
+
+结论：
+
+```text
+加强髋 PD 会产生新的扰动
+不能默认启用
+```
+
+处理：
+
+```text
+SQC_STAGE2_HIP_HOLD_KP=1.0
+SQC_STAGE2_HIP_HOLD_KD=1.0
+SQC_STAGE2_KNEE_HOLD_KD=1.0
+```
+
+T4 回到无抬脚，minFz≈601N。
