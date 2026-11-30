@@ -3071,3 +3071,42 @@ stage3Audit rejected frames=0
 ```
 
 说明当前命令 qRef 都在 IK 门限内，门控未误杀。
+
+## 104. 逐关节审计（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/jointAudit.ts
+```
+
+统计：
+
+```text
+tauPeak
+tauRms
+kpPeak/kdPeak
+changes
+rate
+```
+
+回读（约 2.23s）：
+
+```text
+knee_r/2: tauPeak=176.9  tauRms=21.8  kpPeak=45.8  changes=97  rate=92.2
+hip_r/2 : tauPeak=149.7  tauRms=28.1  kpPeak=21.6  changes=231 rate=103.5
+hip_l/2 : tauPeak=106.0  tauRms=15.6  kpPeak=22.1  changes=31  rate=53.5
+knee_l/2: tauPeak=71.7   tauRms=19.2  kpPeak=47.9  changes=19  rate=44.8
+foot_r/2: tauPeak=67.2   tauRms=5.3   kpPeak=950   changes=496 rate=134.4
+foot_l/2: tauPeak=58.5   tauRms=2.9   kpPeak=950   changes=441 rate=132.2
+```
+
+结论：
+
+```text
+tau 幅度不一定超人体上限
+但变化频率/变化率明显偏高
+脚踝 kp=950 且变化最频繁
+```
+
+频率问题比峰值更严重。
