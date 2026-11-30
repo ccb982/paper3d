@@ -188,6 +188,8 @@ async function boot(): Promise<void> {
       supportChainV2: JSON.stringify((globalThis as { __SQC_SUPPORT_CHAIN_V2?: unknown }).__SQC_SUPPORT_CHAIN_V2 ?? null),
       splitProbe: JSON.stringify((globalThis as { __PD_SPLIT?: unknown }).__PD_SPLIT ?? null),
       stage1Ext: JSON.stringify((globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT ?? null),
+      stage1Pressure: JSON.stringify((globalThis as { __SQC_STAGE1_PRESSURE?: unknown }).__SQC_STAGE1_PRESSURE ?? null),
+      stage1Legacy: JSON.stringify((globalThis as { __SQC_STAGE1_LEGACY?: unknown }).__SQC_STAGE1_LEGACY ?? null),
       lowerCmd: (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD ? 1 : 0,
       stage1Bus: JSON.stringify((globalThis as { __SQC_STAGE1_BUS?: unknown }).__SQC_STAGE1_BUS ?? null),
       controlBus: JSON.stringify((globalThis as { __SQC_CONTROL_BUS?: unknown }).__SQC_CONTROL_BUS ?? null),

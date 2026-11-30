@@ -3241,3 +3241,40 @@ hipY 在 Stage1 only 下也持续上升，说明支撑目标/姿态仍在推髋�
 关节 tau 激活/低通
 查 knee2a 前 0.5s 漂移来源
 ```
+
+## 108. Stage1 状态化压力分配（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/stage1Pressure.ts
+src/core/servo/stage1TauGovernor.ts
+```
+
+设计：
+
+```text
+总支撑力 = mg
+全局 CoP = 实际 CoM/捕获点
+左右负载由 CoP 解析分配
+每帧只允许有限压力变化
+tau 只限变化率
+```
+
+测试：
+
+```text
+限幅 40N/0.005m：T4 仍不稳
+限幅 80N/0.01m：T4 仍不稳
+无限幅：边缘抬脚
+```
+
+结论：
+
+```text
+压力分配模块已写入
+但当前开启会削弱实际支撑
+默认关闭：SQC_STAGE1_PRESSURE=0
+```
+
+不能为了“人体化”牺牲支撑有效性。
