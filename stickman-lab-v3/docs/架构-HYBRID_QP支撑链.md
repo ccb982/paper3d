@@ -5178,3 +5178,52 @@ Stage1 target
 查 stage1Ext 的 support proposal 是否进 frame/executor
 查左右脚接触为什么同时卸载
 ```
+
+## 182. 支撑崩根因：左脚 contact/anchor 先掉（2026-11-30）
+
+逐帧：
+
+```text
+t=0.281 L contact=true  anchor=true  fz 76
+t=0.283 L contact=true  anchor=true  fz 68
+t=0.285 L contact=false anchor=false fz 0
+t=0.287 L contact=false anchor=false fz 0
+       R contact=true  anchor=true  fz 59
+       Stage1 target: fzL=0 fzR=687
+```
+
+结论：
+
+```text
+左脚不是被 Stage3 杀
+不是磁铁杀
+是 Stage0 接触状态先翻 false
+```
+
+接触一翻：
+
+```text
+Stage1 target fzL=0
+左脚支撑提案消失
+总支撑掉一半
+右脚实际 Fz 也只有 59N
+```
+
+然后整体崩。
+
+关键：
+
+```text
+脚没离地
+但 fz 低于接触退出阈值
+contact/anchor 被判定丢失
+```
+
+所以是：
+
+```text
+接触检测滞后/阈值问题
+导致 Stage1 目标瞬断
+```
+
+不是 Stage3 闸门。
