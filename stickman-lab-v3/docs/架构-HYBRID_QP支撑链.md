@@ -3432,3 +3432,33 @@ knee err rms≈0.043 max≈0.100
 ```
 
 T4 稳定，T6 仍边缘。
+
+## 114. 髋/膝软保持（2026-11-29）
+
+不新增外部力，只在现有 PD 上加保持系数：
+
+```text
+hip2: kp×1.1 kd×1.1
+knee2: kp×1.0 kd×1.25
+```
+
+A/B：
+
+```text
+hip hold 1.15/1.5 → T4 1.49s 抬脚
+hip hold 1.1/1.1  → T4 无抬脚
+```
+
+结论：
+
+```text
+软保持只能小幅加强
+大增益会重新制造扰动
+```
+
+默认：
+
+```text
+SQC_STAGE2_HIP_HOLD_KP=1.1
+SQC_STAGE2_HIP_HOLD_KD=1.1
+```

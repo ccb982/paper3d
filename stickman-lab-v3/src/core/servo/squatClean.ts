@@ -514,7 +514,16 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
     const ikMaxDev = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE2_IK_MAX_DEV ?? 0.04));
     poseRad = Math.max(ikRad - ikMaxDev, Math.min(ikRad + ikMaxDev, poseRad));
     const g = stage2Gain(name, axis);
-    setPoseRef(w, { dof: i, rad: poseRad, kp: poseKpIn * g.kp, kd: poseKdIn * g.kd, src, pri });
+    let holdKp = 1;
+    let holdKd = 1;
+    if (name === `hip_${name.endsWith('_l') ? 'l' : 'r'}` && axis === 2) {
+      holdKp = Math.abs(num('SQC_STAGE2_HIP_HOLD_KP', 1.1));
+      holdKd = Math.abs(num('SQC_STAGE2_HIP_HOLD_KD', 1.1));
+    } else if (name === `knee_${name.endsWith('_l') ? 'l' : 'r'}` && axis === 2) {
+      holdKp = Math.abs(num('SQC_STAGE2_KNEE_HOLD_KP', 1.0));
+      holdKd = Math.abs(num('SQC_STAGE2_KNEE_HOLD_KD', 1.25));
+    }
+    setPoseRef(w, { dof: i, rad: poseRad, kp: poseKpIn * holdKp * g.kp, kd: poseKdIn * holdKd * g.kd, src, pri });
     if (Math.abs(ff) > 1e-9) propose({ dof: i, kind: 'ext', pri, channel: 'support', tau: ff, src });
     const gs = globalThis as { __PD_SPLIT?: Record<string, unknown> };
     gs.__PD_SPLIT = gs.__PD_SPLIT ?? {};
