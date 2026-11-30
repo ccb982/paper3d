@@ -45,6 +45,7 @@ import { auditJointCommands, snapshotJointAudit } from './servo/jointAudit';
 import { applyStage2Damping } from './servo/stage2Damping';
 import { applyStage2JointTorque } from './servo/stage2JointDirection';
 import { applyStage2LateralHold } from './servo/stage2LateralHold';
+import { applyStage2AnkleRoll } from './servo/stage2AnkleRoll';
 import { supportClean } from './servo/supportClean';
 import { setMuscleImpedance, getMuscleImpedance, clearMuscleImpedance, type MuscleImpedanceCmd } from './servo/muscleImpedance';
 
@@ -487,9 +488,11 @@ export class ControlModule {
         applyStage2Damping(this.world, frame);
         applyStage2JointTorque(this.world, frame);
         applyStage2LateralHold(this.world, frame);
+        applyStage2AnkleRoll(this.world, frame);
         applyStage2Damping(this.world, frame);
         applyStage2JointTorque(this.world, frame);
         applyStage2LateralHold(this.world, frame);
+        applyStage2AnkleRoll(this.world, frame);
         auditStage3Commands(this.world, frame);
         auditJointCommands(this.world, frame);
         (globalThis as { __SQC_JOINT_AUDIT?: unknown }).__SQC_JOINT_AUDIT = snapshotJointAudit(this.world);

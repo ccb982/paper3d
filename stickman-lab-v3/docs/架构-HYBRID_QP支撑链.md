@@ -4647,3 +4647,44 @@ shankRoll ≈ 3.5°
 
 不是膝轴0/1。  
 继续给膝关节加轴向限位没有意义，应该查踝/脚 roll。
+
+## 138. 踝 roll 主动伺服（2026-11-29）
+
+发现 foot0/foot1 关节角都是 0，但脚的世界 roll 从 -12° 漂到 -18°。
+
+新增：
+
+```text
+src/core/servo/stage2AnkleRoll.ts
+```
+
+规则：
+
+```text
+测量脚世界 roll
+选择 axisWorld.x 最大的 foot 轴
+tau = -Kp*roll - Kd*rollRate
+限幅
+```
+
+默认：
+
+```text
+SQC_S2_ANKLE_ROLL=1
+Kp=50 Kd=5 cap=60
+```
+
+回读：
+
+```text
+roll -11° → -4.5° → -15°
+tau -8 → -25 → +22N
+```
+
+结论：
+
+```text
+踝 roll 伺服能短时压 roll
+但之后仍漂
+foot0/foot1 本身为0，说明不是简单关节角问题
+```
