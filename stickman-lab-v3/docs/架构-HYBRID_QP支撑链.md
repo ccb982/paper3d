@@ -4018,3 +4018,42 @@ T6 仍不稳定
 ```
 
 支撑不变，Stage1 未修改。
+
+## 124. 膝回正接入（2026-11-29）
+
+最早膝 bias 用 knee.err，方向/耦合不稳，关闭。
+
+改为髋膝协同：
+
+```text
+kneeBias = clamp(-KtrunkKnee * trunkPitch, ±0.02)
+```
+
+默认：
+
+```text
+SQC_HUMAN_KNEE_TRUNK_GAIN=0.04
+SQC_HUMAN_KNEE_BIAS_CAP=0.02
+```
+
+A/B：
+
+```text
+0.02：T4 1.19s 抬脚
+0.04：T4 边缘/不稳定
+0     ：T4 无抬脚
+```
+
+T6：
+
+```text
+0.04：firstLift≈2.36s
+```
+
+结论：
+
+```text
+膝回正已接入主链路
+T6 有改善
+T4 仍受支撑/髋耦合影响
+```

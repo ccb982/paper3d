@@ -22,6 +22,7 @@ export function stage2HumanPosture(st: Stage2State): HumanPostureOut {
   const kneeCap = Math.abs(num('SQC_HUMAN_KNEE_BIAS_CAP', 0.02));
   const hipTrunk = Math.abs(num('SQC_HUMAN_HIP_TRUNK_GAIN', 0.08));
   const kneeErrG = Math.abs(num('SQC_HUMAN_KNEE_ERR_GAIN', 0));
+  const kneeTrunkG = Math.abs(num('SQC_HUMAN_KNEE_TRUNK_GAIN', 0.04));
   const deadTrunk = Math.abs(num('SQC_HUMAN_TRUNK_DEAD', 0.02));
   const deadKnee = Math.abs(num('SQC_HUMAN_KNEE_DEAD', 0.01));
   const make = (leg: Stage2State['l']): HumanLegPosture => {
@@ -29,7 +30,7 @@ export function stage2HumanPosture(st: Stage2State): HumanPostureOut {
     const kneeErr = Math.abs(leg.knee.err) < deadKnee ? 0 : leg.knee.err;
     if (Math.abs(trunk) > 1e-9) {
       const sign = Math.sign(num('SQC_HUMAN_HIP_TRUNK_SIGN', 1)) || 1;
-      return { hipBias: clamp(-sign * hipTrunk * trunk, -hipCap, hipCap), kneeBias: 0, state: 'hip' };
+      return { hipBias: clamp(-sign * hipTrunk * trunk, -hipCap, hipCap), kneeBias: clamp(-sign * kneeTrunkG * trunk, -kneeCap, kneeCap), state: 'hip' };
     }
     if (Math.abs(kneeErr) > 1e-9) {
       return { hipBias: 0, kneeBias: clamp(kneeErrG * kneeErr, -kneeCap, kneeCap), state: 'knee' };
