@@ -27,7 +27,8 @@ function safeBox(f: Stage0FootState, axis: 'x' | 'z'): { min: number; max: numbe
 }
 
 function active(f: Stage0FootState): boolean {
-  return f.contact || f.anchorActive;
+  if (f.contact || f.anchorActive) return true;
+  return f.footY < Math.abs(num('SQC_SUPPORT_GROUND_Y', 0.09));
 }
 
 function humanTarget(st: Stage0State, mass: number): Pick<PressureState, 'tgtFzL' | 'tgtFzR' | 'tgtCopL' | 'tgtCopR' | 'tgtCopZL' | 'tgtCopZR'> {

@@ -5227,3 +5227,32 @@ contact/anchor 被判定丢失
 ```
 
 不是 Stage3 闸门。
+
+## 183. 脚抓地却丢支撑：contact 判定死循环（2026-11-30）
+
+```text
+支撑变弱
+→ fz 下降
+→ contact=false
+→ Stage1 target fz=0
+→ 支撑彻底消失
+```
+
+这是死循环，不是脚离地。
+
+已尝试：
+
+```text
+footY < 0.09 仍视为可支撑
+不再只依赖 contact
+```
+
+但 T0.7 仍抬脚，说明还有第二条链路清支撑/目标。
+
+当前结论：
+
+```text
+不是 Stage3
+不是磁铁
+是 Stage0 contact → Stage1 target 的瞬断
+```
