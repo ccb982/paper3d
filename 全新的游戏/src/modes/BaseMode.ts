@@ -107,6 +107,9 @@ export class BaseMode implements IGameMode {
       this.interactionManager,
       this.iconRegistry,
       () => this.doDepart(),
+      // ★ 干员档案页立绘（与基地 3D 共用同一份素材，避免二次解码）
+      ctx.protagonistAsset ?? null,
+      ctx.bossAsset ?? null,
     );
 
     // ③ 基地内部 3D 剖切空间（三间打通 + 维维美行走 + 镜头跟随/缩放）

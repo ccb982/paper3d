@@ -13,10 +13,14 @@ import { InventoryPanel } from '../shared/InventoryPanel';
 import { renderDialogBubble } from '../components/DialogBubble';
 import type { CraftingOverlay } from './CraftingOverlay';
 import type { ItemIconRegistry } from '../../services/item/ItemIconRegistry';
-import { ActionPanel, OperatorPanel } from './ShipPanels';
+import { ActionPanel } from './ShipPanels';
 import { computeCombatStats } from '../../core/Session';
 import { RELIC_ITEM_CONFIG, relicKindOf } from '../../config/relics';
 import { CharacterStatsPanel, type CharacterStatsSnapshot } from '../shared/CharacterStatsPanel';
+import type { FtxAsset } from '../../vendor/player/FtxAsset';
+import type { FrameAssetSource } from '../../services/fx/AssetSource';
+import { compositeFrameToCanvas } from '../shared/ftxFrameToCanvas';
+import { loadFtxCached } from '../../services/fx/FtxAssetCache';
 
 type ShipPanel = 'action' | 'formation' | 'operator' | 'none';
 
@@ -29,6 +33,9 @@ export class ShipUIManager extends BaseInteractionUI {
   private inventoryPageOpen = false;
   /** ★ 背包页左栏（角色属性）挂载点：换装后就地刷新用 */
   private inventoryStatsRoot: HTMLDivElement | null = null;
+  /** ★ 干员档案页（2026-11-30 用户定）：角色页签（主角 / 普瑞赛斯 Boss 态），不含遗物 */
+  private operatorPageOpen = false;
+  private operatorCleanup: (() => void) | null = null;
   private root: HTMLDivElement;
   private panelContainer: HTMLDivElement;
   private titleEl: HTMLDivElement;
@@ -50,6 +57,9 @@ export class ShipUIManager extends BaseInteractionUI {
     _interactionManager: InteractionManager,
     private iconRegistry: ItemIconRegistry,
     private onDepart: (() => void) | null,
+    /** ★ 角色立绘素材（BaseMode 注入：与基地 3D 同一份，避免二次解码） */
+    private heroAsset: FtxAsset | null = null,
+    private bossAsset: FrameAssetSource | null = null,
   ) {
     super();
     // ★ 独立背包模块：舰船模式显示全部三层 + 支持"转移到基地"
@@ -134,6 +144,11 @@ export class ShipUIManager extends BaseInteractionUI {
       this.toggleInventoryPage();
       return;
     }
+    // ★ 干员 → 角色档案页（2026-11-30 用户定：不再是遗物清单）
+    if (panel === 'operator') {
+      this.toggleOperatorPage();
+      return;
+    }
     if (this.currentPanel === panel) {
       this.closeCurrentPanel();
       return;
@@ -161,18 +176,210 @@ export class ShipUIManager extends BaseInteractionUI {
         content = this.buildSidePanel(p);
         break;
       }
-      case 'operator': {
-        const p = new OperatorPanel({
-          session: this.session,
-          iconRegistry: this.iconRegistry,
-        });
-        content = this.buildSidePanel(p);
-        break;
-      }
       case 'none':
         break;
     }
     if (content) this.panelContainer.appendChild(content);
+  }
+
+  // ============================================================
+  // 干员 → 角色档案页（2026-11-30 用户定）
+  //   左：动态立绘（主角 / 普瑞赛斯）；右：角色介绍
+  //   「普瑞赛斯」页签仅在 Boss 态出现（已拥有且未通关）
+  //   页签 = 角色列表：后续新增友军只需往 defs 里追加一条
+  // ============================================================
+
+  private toggleOperatorPage(): void {
+    if (this.operatorPageOpen) {
+      this.closePanel('base-operator');
+      return;
+    }
+    this.ensureOperatorStyle();
+
+    const content = document.createElement('div');
+    content.style.cssText = 'width:min(94vw,1120px);box-sizing:border-box;';
+
+    const tabs = document.createElement('div');
+    tabs.style.cssText = 'display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;';
+    const bodyHost = document.createElement('div');
+    content.append(tabs, bodyHost);
+
+    type OpTab = 'hero' | 'boss';
+    const owned = this.session.outOfRun?.owned ?? {};
+    const bossActive = !!owned.priestess && !this.session.meta?.bossCleared;
+    const defs: { id: OpTab; label: string }[] = [
+      { id: 'hero', label: '维维美' },
+      ...(bossActive ? [{ id: 'boss' as const, label: '普瑞赛斯' }] : []),
+    ];
+
+    let cleanup: (() => void) | null = null;
+    const buttons: HTMLButtonElement[] = [];
+    const showTab = (id: OpTab) => {
+      cleanup?.();
+      cleanup = null;
+      bodyHost.innerHTML = '';
+      for (let i = 0; i < buttons.length; i++) {
+        const on = defs[i].id === id;
+        buttons[i].style.background = on ? 'rgba(74,122,196,0.55)' : 'rgba(255,255,255,0.05)';
+        buttons[i].style.borderColor = on ? '#6fa8e8' : '#33506e';
+        buttons[i].style.color = on ? '#f0f7ff' : '#9fb7d0';
+      }
+      const r = this.buildOperatorProfile(id);
+      bodyHost.appendChild(r.el);
+      cleanup = r.cleanup;
+    };
+
+    for (const d of defs) {
+      const btn = document.createElement('button');
+      btn.textContent = d.label;
+      btn.style.cssText = 'padding:6px 16px;border-radius:6px;border:1px solid #33506e;'
+        + 'background:rgba(255,255,255,0.05);color:#9fb7d0;font-size:13px;letter-spacing:2px;'
+        + 'font-family:Microsoft YaHei,sans-serif;cursor:pointer;';
+      btn.onclick = () => showTab(d.id);
+      buttons.push(btn);
+      tabs.appendChild(btn);
+    }
+
+    showTab('hero');
+    this.operatorPageOpen = true;
+    this.operatorCleanup = () => { cleanup?.(); cleanup = null; };
+    this.openPanel({
+      id: 'base-operator',
+      title: '干员',
+      render: () => content,
+      onClose: () => {
+        this.operatorPageOpen = false;
+        cleanup?.();
+        cleanup = null;
+        this.operatorCleanup = null;
+      },
+    });
+  }
+
+  /** 单个角色档案：左动态立绘舞台 + 右介绍 */
+  private buildOperatorProfile(kind: 'hero' | 'boss'): { el: HTMLElement; cleanup: () => void } {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:18px;align-items:stretch;min-height:460px;';
+
+    const stage = document.createElement('div');
+    stage.style.cssText = 'position:relative;flex:0 0 44%;min-width:300px;border-radius:10px;overflow:hidden;'
+      + 'border:1px solid #2c4a70;'
+      + 'background:radial-gradient(circle at 50% 62%, rgba(52,88,140,0.55), rgba(8,12,24,0.97) 72%);';
+
+    const floatWrap = document.createElement('div');
+    floatWrap.style.cssText = 'position:absolute;left:0;right:0;top:6%;bottom:3%;display:flex;'
+      + 'align-items:flex-end;justify-content:center;animation:opFloat 4.6s ease-in-out infinite;';
+    stage.appendChild(floatWrap);
+
+    const info = document.createElement('div');
+    info.style.cssText = 'flex:1 1 auto;min-width:0;padding:8px 4px 8px 6px;';
+    row.append(stage, info);
+
+    const isHero = kind === 'hero';
+    const accent = isHero ? 'rgba(96,168,255,0.6)' : 'rgba(255,96,96,0.55)';
+    const nameEl = document.createElement('div');
+    nameEl.textContent = isHero ? '维维美' : '普瑞赛斯';
+    nameEl.style.cssText = 'font-size:26px;font-weight:bold;letter-spacing:5px;color:#eef5ff;'
+      + `text-shadow:0 0 18px ${accent};`;
+    const subEl = document.createElement('div');
+    subEl.textContent = isHero ? '罗德岛本舰 · 干员' : '四维空间 · 唯一的 6★';
+    subEl.style.cssText = 'margin-top:6px;font-size:12px;letter-spacing:3px;color:#7fa6cc;';
+    const rule = document.createElement('div');
+    rule.style.cssText = `height:1px;margin:12px 0 14px;background:linear-gradient(90deg,${accent},rgba(255,255,255,0));`;
+    const descEl = document.createElement('div');
+    descEl.textContent = isHero
+      ? '罗德岛本舰的干员，也是你在这片废土上操控的人。\n\n'
+        + '话不多，枪很稳。比起说漂亮话，她更习惯先确保所有人都能活着回来。\n\n'
+        + '每天清晨，她都在同一张出击台前检查装备；每天夜里，她把还没打完的子弹一颗颗压回弹匣。'
+      : '四维空间的访客，这条路的尽头。\n\n'
+        + '她不会先动手——她只是把时间折成一条回廊，看着你一步一步走过来。\n\n'
+        + '击败她，这一场循环才会真正结束。';
+    descEl.style.cssText = 'white-space:pre-wrap;font-size:14.5px;line-height:1.95;color:#c9d6e6;';
+    info.append(nameEl, subEl, rule, descEl);
+    if (!isHero) {
+      const mech = document.createElement('div');
+      mech.textContent = RELIC_ITEM_CONFIG.priestess?.description ?? '';
+      mech.style.cssText = 'margin-top:14px;padding-top:10px;border-top:1px dashed rgba(255,120,110,0.35);'
+        + 'font-size:11.5px;line-height:1.7;color:#a8898a;';
+      info.appendChild(mech);
+    }
+
+    let alive = true;
+    let timer: number | null = null;
+    const putCanvas = (canvas: HTMLCanvasElement) => {
+      if (!alive) return;
+      canvas.style.cssText = 'height:100%;width:auto;max-width:96%;animation:opGlow 4.2s ease-in-out infinite;';
+      floatWrap.appendChild(canvas);
+    };
+
+    if (isHero) {
+      const paintHero = (asset: FtxAsset) => {
+        const i0 = asset.resolveFrame('前0') ?? asset.resolveFrame('前') ?? 0;
+        const i1 = asset.resolveFrame('前1') ?? i0;
+        let c0: HTMLCanvasElement;
+        let c1: HTMLCanvasElement;
+        try {
+          c0 = compositeFrameToCanvas(asset, i0);
+          c1 = i1 !== i0 ? compositeFrameToCanvas(asset, i1) : c0;
+        } catch (e) {
+          console.warn('[干员] 主角立绘合成失败:', e);
+          return;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = c0.width;
+        canvas.height = c0.height;
+        putCanvas(canvas);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        let f = 0;
+        const draw = () => {
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(f === 0 ? c0 : c1, 0, 0);
+        };
+        draw();
+        // ★ "动态"口径：待机两帧 2fps 交替 + CSS 浮动/呼吸光（与基地行走同一套帧）
+        timer = window.setInterval(() => { f ^= 1; draw(); }, 520);
+      };
+      if (this.heroAsset) paintHero(this.heroAsset);
+      else {
+        void loadFtxCached('/characters/protagonist/维维美.ftx3.gz')
+          .then((a) => { if (alive) paintHero(a); })
+          .catch((e) => console.warn('[干员] 主角素材载入失败:', e));
+      }
+    } else if (this.bossAsset) {
+      try {
+        const idx = this.bossAsset.resolveFrame('前') ?? 0;
+        putCanvas(compositeFrameToCanvas(this.bossAsset as unknown as FtxAsset, idx));
+      } catch (e) {
+        // 兜底：退回已注册的动态图标（小尺寸，等比放大）
+        console.warn('[干员] 普瑞赛斯立绘合成失败，回退图标:', e);
+        const icon = this.iconRegistry.createIconElement('priestess', 0);
+        icon.style.cssText = 'height:72%;width:auto;max-width:82%;animation:opGlow 4.2s ease-in-out infinite;';
+        if (alive) floatWrap.appendChild(icon);
+      }
+    }
+
+    return {
+      el: row,
+      cleanup: () => {
+        alive = false;
+        if (timer !== null) {
+          clearInterval(timer);
+          timer = null;
+        }
+        floatWrap.innerHTML = '';
+      },
+    };
+  }
+
+  private ensureOperatorStyle(): void {
+    if (document.getElementById('ship-operator-style')) return;
+    const st = document.createElement('style');
+    st.id = 'ship-operator-style';
+    st.textContent = '@keyframes opFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}'
+      + '@keyframes opGlow{0%,100%{filter:drop-shadow(0 12px 26px rgba(0,0,0,.55)) drop-shadow(0 0 14px rgba(110,170,255,.28))}'
+      + '50%{filter:drop-shadow(0 14px 30px rgba(0,0,0,.6)) drop-shadow(0 0 26px rgba(140,190,255,.5))}}';
+    document.head.appendChild(st);
   }
 
   /** 用统一 Panel 基类渲染侧边面板，返回其根元素 */
@@ -310,6 +517,9 @@ export class ShipUIManager extends BaseInteractionUI {
   override dispose(): void {
     super.dispose();
     this.inventoryPageOpen = false;
+    this.operatorPageOpen = false;
+    this.operatorCleanup?.();
+    this.operatorCleanup = null;
     if (this.root?.parentNode) this.root.parentNode.removeChild(this.root);
     this.panelContainer.innerHTML = '';
     this.keyHints?.parentNode?.removeChild(this.keyHints);
