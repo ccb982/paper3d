@@ -1273,8 +1273,9 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const footTargetY = footTargetPose ? footTargetPose.p.y - Math.max(-fzDownCap, Math.min(fzDownCap, fzDownK * fzForceErr)) : 0;
     const hipTargetIk = { x: hipXZ[s].x, y: legS.hip.y, z: hipXZ[s].z };
     const ikFootTarget = footTargetPose ? { x: footTargetPose.p.x, y: footTargetY, z: footTargetPose.p.z } : null;
-    const worldIk = postureOn && worldGripOn && ikFootTarget ? solveShankIKToFoot(w, legS, hipTargetIk, ikFootTarget) : null;
-    if (worldIk && ikFootTarget) {
+    const ikForVis = worldGripOn && ikFootTarget ? solveShankIKToFoot(w, legS, hipTargetIk, ikFootTarget) : null;
+    const worldIk = postureOn ? ikForVis : null;
+    if (ikForVis && ikFootTarget) {
       const H = hipTargetIk; const A = ikFootTarget;
       const ux = A.x - H.x, uy = A.y - H.y, uz = A.z - H.z;
       const dLen = Math.max(1e-5, Math.hypot(ux, uy, uz));
@@ -1291,7 +1292,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       const targetKnee = { x: H.x + u.x * along + nx * h, y: H.y + u.y * along + ny * h, z: H.z + u.z * along + nz * h };
       const gv = globalThis as { __SQC_WORLD_IK?: Record<string, unknown> };
       const ov = gv.__SQC_WORLD_IK ?? {};
-      ov[s] = { H, A, targetKnee, qRef: { hip2: worldIk.hip2, knee2: worldIk.knee2, foot2: worldIk.foot2 }, t: w.clock };
+      ov[s] = { H, A, targetKnee, qRef: { hip2: ikForVis.hip2, knee2: ikForVis.knee2, foot2: ikForVis.foot2 }, t: w.clock };
       gv.__SQC_WORLD_IK = ov;
     }
     const fzNom = Math.max(1, w.sk.massTotal * 9.81 * Math.max(0.1, Math.min(0.9, num('SQC_POSTURE_FZ_FRAC', 0.5))));
