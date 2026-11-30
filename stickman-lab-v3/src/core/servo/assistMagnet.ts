@@ -25,7 +25,7 @@ export function applyAssistMagnet(w: World, frame: FrameCommand): void {
     const q = (w.body.dofs[dl]!.angle + w.body.dofs[dr]!.angle) * 0.5;
     const err = ref - q;
     const kp = Math.abs(num(`SQC_ASSIST_${key.toUpperCase()}_KP`, key === 'knee' ? 400 : 200));
-    const cap = Math.abs(num(`SQC_ASSIST_${key.toUpperCase()}_CAP`, key === 'knee' ? 80 : 40));
+    const cap = Math.abs(num(`SQC_ASSIST_${key.toUpperCase()}_CAP`, Math.min(w.body.dofs[dl]!.tauMax, w.body.dofs[dr]!.tauMax)));
     const tau = clamp(kp * err, -cap, cap);
     if (Math.abs(tau) < 1e-9) continue;
     frame.joints[dl]!.driveTau += tau;
