@@ -4919,3 +4919,52 @@ GRIP_ROLL=1：T2 无抬脚
 ```
 
 FootGrip 已从“回正到 0”改为“保持抓地目标朝向”。
+
+## 144. 髋侧偏多局确认：不是髋关节（2026-11-29）
+
+3 局 T2：
+
+```text
+hip0A = 0
+hip1A = 0
+hipZ  = 0
+```
+
+COM 侧移：
+
+```text
+run1 comZ -0.054..0.022  std 0.027
+run2 comZ -0.012..0.004  std 0.005
+run3 comZ -0.031..0.000  std 0.009
+```
+
+run1 相关：
+
+```text
+comZ vs hip0A：0
+comZ vs hip1A：0
+comZ vs footRoll：+0.81
+comZ vs shankRoll：+0.96
+comZ vs fzL-fzR：+0.38
+```
+
+样本：
+
+```text
+t=0.50 comZ +0.020 footRoll -4.3 shankRoll +7.7
+t=1.00 comZ -0.045 footRoll -9.8 shankRoll +0.5
+t=1.17 comZ -0.045 footRoll -11.7 shankRoll -1.7
+```
+
+结论：
+
+```text
+髋关节没有侧偏
+髋侧偏其实是 shankRoll / footRoll 带动 COM z
+```
+
+所以下一步不是查 hip0/1，而是：
+
+```text
+FootGrip 必须真正锁住脚/小腿 roll
+```
