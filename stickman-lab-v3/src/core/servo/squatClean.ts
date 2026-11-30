@@ -517,11 +517,11 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
     let holdKp = 1;
     let holdKd = 1;
     if (name === `hip_${name.endsWith('_l') ? 'l' : 'r'}` && axis === 2) {
-      holdKp = Math.abs(num('SQC_STAGE2_HIP_HOLD_KP', 1.1));
-      holdKd = Math.abs(num('SQC_STAGE2_HIP_HOLD_KD', 1.1));
+      holdKp = Math.abs(num('SQC_STAGE2_HIP_HOLD_KP', 1.0));
+      holdKd = Math.abs(num('SQC_STAGE2_HIP_HOLD_KD', 1.0));
     } else if (name === `knee_${name.endsWith('_l') ? 'l' : 'r'}` && axis === 2) {
       holdKp = Math.abs(num('SQC_STAGE2_KNEE_HOLD_KP', 1.0));
-      holdKd = Math.abs(num('SQC_STAGE2_KNEE_HOLD_KD', 1.25));
+      holdKd = Math.abs(num('SQC_STAGE2_KNEE_HOLD_KD', 1.0));
     }
     setPoseRef(w, { dof: i, rad: poseRad, kp: poseKpIn * holdKp * g.kp, kd: poseKdIn * holdKd * g.kd, src, pri });
     if (Math.abs(ff) > 1e-9) propose({ dof: i, kind: 'ext', pri, channel: 'support', tau: ff, src });
