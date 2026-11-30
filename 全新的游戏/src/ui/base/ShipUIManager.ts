@@ -99,24 +99,25 @@ export class ShipUIManager extends BaseInteractionUI {
     this.titleEl = document.createElement('div');
     this.titleEl.style.cssText = [
       'position:absolute', 'top:12px', 'left:50%', 'transform:translateX(-50%)',
-      'color:#aac', 'font-size:20px', 'font-weight:bold',
-      'text-shadow:0 0 10px rgba(68,136,255,0.5)', 'pointer-events:none',
+      'color:#ffffff', 'font-size:18px', 'font-weight:bold', 'letter-spacing:5px',
+      'text-shadow:0 0 14px rgba(255,255,255,0.22)', 'pointer-events:none',
     ].join(';');
     this.titleEl.textContent = `罗德岛本舰 · 第 ${this.session.meta.day} 天`;
     this.root.appendChild(this.titleEl);
 
-    // 面板容器
+    // 面板容器（★ 方舟风：白底黑字 + 细灰边 + 顶部黑高光 + 直角）
     this.panelContainer = document.createElement('div');
     this.panelContainer.id = 'ship-panel-container';
     this.panelContainer.style.cssText = [
       'position:absolute', 'top:60px', 'left:50%', 'transform:translateX(-50%)',
       'width:600px', 'max-height:calc(100vh - 160px)', 'overflow-y:auto',
-      'background:rgba(20,20,40,0.92)', 'border:1px solid #4466aa',
-      'border-radius:8px', 'padding:16px', 'display:none',
-      'pointer-events:auto', 'color:#ccc',
-      // ★ 滚动条隐藏（内容仍可滚轮滚动；遗物面板等长列表不出现滚动条）
+      'background:#ffffff', 'border:1px solid #c4c4c8', 'border-top-color:#111111',
+      'border-radius:0', 'padding:16px', 'display:none',
+      'pointer-events:auto',
+      'color:#141416', 'box-shadow:0 24px 80px rgba(0,0,0,0.35)',
+      // ★ 滚动条隐藏（内容仍可滚轮滚动）
       'scrollbar-width:none', '-ms-overflow-style:none',
-    ].join(';');
+    ].join(';');;
     if (!document.getElementById('ship-panel-scroll-style')) {
       const st = document.createElement('style');
       st.id = 'ship-panel-scroll-style';
@@ -197,10 +198,11 @@ export class ShipUIManager extends BaseInteractionUI {
     this.ensureOperatorStyle();
 
     const content = document.createElement('div');
-    content.style.cssText = 'width:min(94vw,1120px);box-sizing:border-box;';
+    content.style.cssText = 'width:min(86vw,1120px);box-sizing:border-box;';
 
     const tabs = document.createElement('div');
-    tabs.style.cssText = 'display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;';
+    tabs.style.cssText = 'display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap;'
+      + 'padding-bottom:10px;border-bottom:1px solid #c4c4c8;';
     const bodyHost = document.createElement('div');
     content.append(tabs, bodyHost);
 
@@ -220,9 +222,11 @@ export class ShipUIManager extends BaseInteractionUI {
       bodyHost.innerHTML = '';
       for (let i = 0; i < buttons.length; i++) {
         const on = defs[i].id === id;
-        buttons[i].style.background = on ? 'rgba(74,122,196,0.55)' : 'rgba(255,255,255,0.05)';
-        buttons[i].style.borderColor = on ? '#6fa8e8' : '#33506e';
-        buttons[i].style.color = on ? '#f0f7ff' : '#9fb7d0';
+        // ★ 方舟风：选中 = 黑底白字反色；未选中 = 白底细灰边
+        buttons[i].dataset.active = on ? '1' : '';
+        buttons[i].style.background = on ? '#111111' : 'transparent';
+        buttons[i].style.borderColor = on ? '#111111' : '#c4c4c8';
+        buttons[i].style.color = on ? '#ffffff' : '#5f5f66';
       }
       const r = this.buildOperatorProfile(id);
       bodyHost.appendChild(r.el);
@@ -232,9 +236,20 @@ export class ShipUIManager extends BaseInteractionUI {
     for (const d of defs) {
       const btn = document.createElement('button');
       btn.textContent = d.label;
-      btn.style.cssText = 'padding:6px 16px;border-radius:6px;border:1px solid #33506e;'
-        + 'background:rgba(255,255,255,0.05);color:#9fb7d0;font-size:13px;letter-spacing:2px;'
-        + 'font-family:Microsoft YaHei,sans-serif;cursor:pointer;';
+      btn.style.cssText = 'padding:6px 20px;border-radius:0;border:1px solid #c4c4c8;'
+        + 'background:transparent;color:#5f5f66;font-size:12px;letter-spacing:3px;'
+        + 'font-family:"Microsoft YaHei",sans-serif;cursor:pointer;'
+        + 'transition:background 0.12s,color 0.12s,border-color 0.12s;';
+      btn.addEventListener('mouseenter', () => {
+        if (btn.dataset.active) return;
+        btn.style.borderColor = '#111111';
+        btn.style.color = '#141416';
+      });
+      btn.addEventListener('mouseleave', () => {
+        if (btn.dataset.active) return;
+        btn.style.borderColor = '#c4c4c8';
+        btn.style.color = '#5f5f66';
+      });
       btn.onclick = () => showTab(d.id);
       buttons.push(btn);
       tabs.appendChild(btn);
@@ -262,9 +277,10 @@ export class ShipUIManager extends BaseInteractionUI {
     row.style.cssText = 'display:flex;gap:18px;align-items:stretch;min-height:460px;';
 
     const stage = document.createElement('div');
-    stage.style.cssText = 'position:relative;flex:0 0 44%;min-width:300px;border-radius:10px;overflow:hidden;'
-      + 'border:1px solid #2c4a70;'
-      + 'background:radial-gradient(circle at 50% 62%, rgba(52,88,140,0.55), rgba(8,12,24,0.97) 72%);';
+    // ★ 方舟风立绘舞台：浅白底 + 细灰边 + 直角 + 顶部黑色高光条
+    stage.style.cssText = 'position:relative;flex:0 0 44%;min-width:300px;border-radius:0;overflow:hidden;'
+      + 'border:1px solid #c4c4c8;box-shadow:inset 0 2px 0 rgba(17,17,17,0.8);'
+      + 'background:linear-gradient(165deg,#f7f7f8 0%,#ededef 58%,#e3e3e6 100%);';
 
     const floatWrap = document.createElement('div');
     floatWrap.style.cssText = 'position:absolute;left:0;right:0;top:6%;bottom:3%;display:flex;'
@@ -276,16 +292,17 @@ export class ShipUIManager extends BaseInteractionUI {
     row.append(stage, info);
 
     const isHero = kind === 'hero';
-    const accent = isHero ? 'rgba(96,168,255,0.6)' : 'rgba(255,96,96,0.55)';
+    const accent = 'rgba(17,17,17,0.20)';
     const nameEl = document.createElement('div');
     nameEl.textContent = isHero ? '维维美' : '普瑞赛斯';
-    nameEl.style.cssText = 'font-size:26px;font-weight:bold;letter-spacing:5px;color:#eef5ff;'
-      + `text-shadow:0 0 18px ${accent};`;
+    nameEl.style.cssText = 'font-size:28px;font-weight:bold;letter-spacing:8px;color:#111111;'
+      + `text-shadow:0 0 16px ${accent};`;
     const subEl = document.createElement('div');
     subEl.textContent = isHero ? '罗德岛本舰 · 干员' : '四维空间 · 唯一的 6★';
-    subEl.style.cssText = 'margin-top:6px;font-size:12px;letter-spacing:3px;color:#7fa6cc;';
+    subEl.style.cssText = 'margin-top:8px;font-size:12px;letter-spacing:4px;color:#5f5f66;';
     const rule = document.createElement('div');
-    rule.style.cssText = `height:1px;margin:12px 0 14px;background:linear-gradient(90deg,${accent},rgba(255,255,255,0));`;
+    rule.style.cssText = 'height:1px;margin:12px 0 14px;'
+      + 'background:linear-gradient(90deg,rgba(17,17,17,0.85),rgba(17,17,17,0));';
     const descEl = document.createElement('div');
     descEl.textContent = isHero
       ? '罗德岛本舰的干员，也是你在这片废土上操控的人。\n\n'
@@ -294,13 +311,13 @@ export class ShipUIManager extends BaseInteractionUI {
       : '四维空间的访客，这条路的尽头。\n\n'
         + '她不会先动手——她只是把时间折成一条回廊，看着你一步一步走过来。\n\n'
         + '击败她，这一场循环才会真正结束。';
-    descEl.style.cssText = 'white-space:pre-wrap;font-size:14.5px;line-height:1.95;color:#c9d6e6;';
+    descEl.style.cssText = 'white-space:pre-wrap;font-size:14.5px;line-height:2;color:#2b2b2f;';
     info.append(nameEl, subEl, rule, descEl);
     if (!isHero) {
       const mech = document.createElement('div');
       mech.textContent = RELIC_ITEM_CONFIG.priestess?.description ?? '';
-      mech.style.cssText = 'margin-top:14px;padding-top:10px;border-top:1px dashed rgba(255,120,110,0.35);'
-        + 'font-size:11.5px;line-height:1.7;color:#a8898a;';
+      mech.style.cssText = 'margin-top:14px;padding-top:10px;border-top:1px dashed #c4c4c8;'
+        + 'font-size:11.5px;line-height:1.7;color:#5f5f66;';
       info.appendChild(mech);
     }
 
@@ -377,8 +394,8 @@ export class ShipUIManager extends BaseInteractionUI {
     const st = document.createElement('style');
     st.id = 'ship-operator-style';
     st.textContent = '@keyframes opFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}'
-      + '@keyframes opGlow{0%,100%{filter:drop-shadow(0 12px 26px rgba(0,0,0,.55)) drop-shadow(0 0 14px rgba(110,170,255,.28))}'
-      + '50%{filter:drop-shadow(0 14px 30px rgba(0,0,0,.6)) drop-shadow(0 0 26px rgba(140,190,255,.5))}}';
+      + '@keyframes opGlow{0%,100%{filter:drop-shadow(0 10px 20px rgba(0,0,0,.22)) drop-shadow(0 0 10px rgba(17,17,17,.10))}'
+      + '50%{filter:drop-shadow(0 14px 26px rgba(0,0,0,.28)) drop-shadow(0 0 20px rgba(17,17,17,.18))}}';
     document.head.appendChild(st);
   }
 
@@ -407,7 +424,7 @@ export class ShipUIManager extends BaseInteractionUI {
     // 左右分栏：左 = 角色属性（橙色）；右 = 背包 + 出击槽
     const columns = document.createElement('div');
     columns.style.cssText =
-      'display:flex;gap:12px;align-items:flex-start;width:min(94vw,1120px);box-sizing:border-box;';
+      'display:flex;gap:12px;align-items:flex-start;width:min(86vw,1120px);box-sizing:border-box;';
     const statsRoot = document.createElement('div');
     this.inventoryStatsRoot = statsRoot;
     this.characterStatsPanel.render(statsRoot, this.buildStatsSnapshot(), this.iconRegistry);

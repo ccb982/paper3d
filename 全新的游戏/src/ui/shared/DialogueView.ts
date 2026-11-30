@@ -61,9 +61,10 @@ export class DialogueView implements DialogueViewLike {
       'position:fixed', 'left:50%', 'bottom:36px', 'transform:translateX(-50%)',
       'width:min(880px,92vw)', 'min-height:150px',
       'display:none', 'gap:18px', 'padding:16px 20px', 'box-sizing:border-box',
-      'background:rgba(9,15,25,0.93)', 'border:1px solid rgba(120,180,255,0.45)',
-      'border-radius:12px', 'box-shadow:0 8px 34px rgba(0,0,0,0.55)',
-      'color:#e8f0fa', 'font:15px/1.7 "Microsoft YaHei",sans-serif',
+      'background:rgba(255,255,255,0.97)', 'border:1px solid #c4c4c8',
+      'border-left:3px solid #111111', 'border-radius:0',
+      'box-shadow:0 10px 38px rgba(0,0,0,0.35)',
+      'color:#141416', 'font:15px/1.7 "Microsoft YaHei",sans-serif',
       'z-index:280', 'pointer-events:auto', 'cursor:pointer', 'user-select:none',
     ].join(';');
 
@@ -71,8 +72,8 @@ export class DialogueView implements DialogueViewLike {
     this.portraitBox = document.createElement('div');
     this.portraitBox.style.cssText = [
       'flex:0 0 132px', 'width:132px', 'height:168px', 'align-self:flex-end',
-      'background:rgba(18,28,44,0.9)', 'border:1px solid rgba(110,160,220,0.35)',
-      'border-radius:8px', 'overflow:hidden', 'display:flex',
+      'background:#f2f2f3', 'border:1px solid #c4c4c8',
+      'border-radius:0', 'overflow:hidden', 'display:flex',
       'align-items:flex-end', 'justify-content:center',
     ].join(';');
     // ★ 头像 = 画布（含 UV 扭曲彩蛋：点头像框触发径向涟漪）
@@ -92,14 +93,15 @@ export class DialogueView implements DialogueViewLike {
     const col = document.createElement('div');
     col.style.cssText = 'flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px;';
     this.speakerEl = document.createElement('div');
-    this.speakerEl.style.cssText = 'font-size:16px;font-weight:bold;color:#8ac8ff;letter-spacing:1px;';
+    this.speakerEl.style.cssText = 'font-size:15px;font-weight:bold;color:#111111;letter-spacing:4px;'
+      + 'padding-bottom:6px;border-bottom:1px solid #c4c4c8;';
     this.textEl = document.createElement('div');
-    this.textEl.style.cssText = 'min-height:54px;white-space:pre-wrap;';
+    this.textEl.style.cssText = 'min-height:54px;white-space:pre-wrap;color:#2b2b2f;';
     this.choicesEl = document.createElement('div');
     this.choicesEl.style.cssText = 'display:flex;flex-direction:column;gap:6px;margin-top:2px;';
     this.hintEl = document.createElement('div');
     this.hintEl.textContent = '点击继续 ▸';
-    this.hintEl.style.cssText = 'align-self:flex-end;font-size:12px;color:#7fa8cd;';
+    this.hintEl.style.cssText = 'align-self:flex-end;font-size:12px;color:#5f5f66;letter-spacing:2px;';
     col.append(this.speakerEl, this.textEl, this.choicesEl, this.hintEl);
     this.root.append(this.portraitBox, col);
 
@@ -158,12 +160,20 @@ export class DialogueView implements DialogueViewLike {
       btn.textContent = c.label;
       btn.style.cssText = [
         'text-align:left', 'padding:7px 14px', 'cursor:pointer',
-        'font:14px "Microsoft YaHei",sans-serif', 'color:#dceaf8',
-        'background:rgba(26,44,68,0.9)', 'border:1px solid rgba(110,170,235,0.45)',
-        'border-radius:8px',
+        'font:14px "Microsoft YaHei",sans-serif', 'color:#141416',
+        'background:#ffffff', 'border:1px solid #c4c4c8',
+        'border-radius:0', 'letter-spacing:1px',
       ].join(';');
-      btn.addEventListener('mouseenter', () => { btn.style.background = 'rgba(40,66,98,0.95)'; });
-      btn.addEventListener('mouseleave', () => { btn.style.background = 'rgba(26,44,68,0.9)'; });
+      btn.addEventListener('mouseenter', () => {
+        btn.style.background = '#111111';
+        btn.style.color = '#ffffff';
+        btn.style.borderColor = '#111111';
+      });
+      btn.addEventListener('mouseleave', () => {
+        btn.style.background = '#ffffff';
+        btn.style.color = '#141416';
+        btn.style.borderColor = '#c4c4c8';
+      });
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         this.handlers?.onChoose(i);

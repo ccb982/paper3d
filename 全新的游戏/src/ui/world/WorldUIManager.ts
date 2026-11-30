@@ -28,7 +28,7 @@ import { RasterMap } from '../../services/map/RasterMap';
 import { renderDialogBubble } from '../components/DialogBubble';
 import { createButton } from '../components/Button';
 import { createBackButton } from '../components/BackButton';
-import { CSS } from '../shared/UIConstants';
+import { CSS, promptHTML } from '../shared/UIConstants';
 import { ItemIconRegistry } from '../../services/item/ItemIconRegistry';
 import type { FinalStats } from '../../services/combat/FinalStats';
 import { FtxAsset } from '../../vendor/player/FtxAsset';
@@ -223,7 +223,7 @@ export class WorldUIManager extends BaseInteractionUI {
     // 交互提示
     this.interactPrompt = document.createElement('div');
     this.interactPrompt.className = CSS.interactPrompt;
-    this.interactPrompt.textContent = '按 F 拾取';
+    this.interactPrompt.innerHTML = promptHTML('F', '拾取');
     document.body.appendChild(this.interactPrompt);
   }
 
@@ -287,8 +287,12 @@ export class WorldUIManager extends BaseInteractionUI {
 
     // 交互提示
     if (ctx.nearbyItem && ctx.nearbyItem.distance < 2) {
-      this.interactPrompt.textContent = `按 F 拾取 ${ctx.nearbyItem.itemId}`;
-      this.interactPrompt.style.display = 'block';
+      const label = `拾取 ${ctx.nearbyItem.itemId}`;
+      if (this.interactPrompt.dataset.label !== label) {
+        this.interactPrompt.dataset.label = label;
+        this.interactPrompt.innerHTML = promptHTML('F', label);
+      }
+      this.interactPrompt.style.display = 'inline-flex';
     } else {
       this.interactPrompt.style.display = 'none';
     }
@@ -365,26 +369,19 @@ export class WorldUIManager extends BaseInteractionUI {
     this.playerStatsProvider = fn;
   }
 
-  /** ★ 航行期停靠按钮（点击/按 F 停靠） */
+  /** ★ 航行期停靠按钮（点击/按 F 停靠）—— 方舟风：白底黑键帽，悬停反色 */
   setDockButton(onDock: () => void): void {
     if (this.dockBtn) return;
     const btn = document.createElement('button');
-    btn.textContent = '停靠 (F)';
-    btn.style.cssText = [
-      'position:fixed', 'left:50%', 'bottom:96px', 'transform:translateX(-50%)',
-      'z-index:60', 'padding:10px 34px', 'font-size:16px', 'font-weight:bold',
-      'color:#eaf6ff', 'background:rgba(24,44,72,0.85)',
-      'border:2px solid #6ab0ff', 'border-radius:10px', 'cursor:pointer',
-      'letter-spacing:2px', 'text-shadow:0 1px 3px #000',
-      'box-shadow:0 0 14px rgba(106,176,255,0.35)',
-    ].join(';');
+    btn.className = 'ui-dock-btn';
+    btn.innerHTML = promptHTML('F', '停靠');
     btn.addEventListener('click', () => onDock());
     document.body.appendChild(btn);
     this.dockBtn = btn;
   }
 
   setDockButtonVisible(v: boolean): void {
-    if (this.dockBtn) this.dockBtn.style.display = v ? 'block' : 'none';
+    if (this.dockBtn) this.dockBtn.style.display = v ? 'inline-flex' : 'none';
   }
 
   /** ★ 航行期油表（飞机仪表盘同款，用户定 2026-11-28）：fuel=null → 隐藏；否则刷新指针。
@@ -862,7 +859,7 @@ export class WorldUIManager extends BaseInteractionUI {
         panel.open(() => this.closePanel('map-panel'));
       },
       onClose: () => {
-        if (this.dockBtn) this.dockBtn.style.display = dockWasVisible ? 'block' : 'none';
+        if (this.dockBtn) this.dockBtn.style.display = dockWasVisible ? 'inline-flex' : 'none';
         panel.close();
       },
       render: () => panel.root,
@@ -870,27 +867,24 @@ export class WorldUIManager extends BaseInteractionUI {
   }
 
   /** ★ 交互提示（靠近舰船/事件 NPC 按 E；探索期显示，其余隐藏；文案由调用方给） */
-  setBoardPrompt(visible: boolean, text = 'F · 进入舰船'): void {
+  setBoardPrompt(visible: boolean, text = '进入舰船'): void {
     if (!visible) {
       if (this.boardPromptEl) this.boardPromptEl.style.display = 'none';
       return;
     }
     if (!this.boardPromptEl) {
       const el = document.createElement('div');
-      el.style.cssText = [
-        'position:fixed', 'left:50%', 'bottom:16%', 'transform:translateX(-50%)',
-        'z-index:65', 'pointer-events:none', 'white-space:pre',
-        'color:#cfe8ff', 'background:rgba(12,20,34,0.88)',
-        'border:1px solid rgba(106,176,255,0.7)', 'border-radius:8px',
-        'padding:6px 16px', 'font:14px "Microsoft YaHei",sans-serif',
-        'text-shadow:0 1px 3px #000',
-      ].join(';');
-      el.textContent = text;
+      el.className = 'ui-interact-prompt';
+      // 略低于交互提示的层级（面板打开时会被遮住）
+      el.style.zIndex = '65';
       document.body.appendChild(el);
       this.boardPromptEl = el;
     }
-    if (this.boardPromptEl.textContent !== text) this.boardPromptEl.textContent = text;
-    this.boardPromptEl.style.display = 'block';
+    if (this.boardPromptEl.dataset.label !== text) {
+      this.boardPromptEl.dataset.label = text;
+      this.boardPromptEl.innerHTML = promptHTML('F', text);
+    }
+    this.boardPromptEl.style.display = 'inline-flex';
   }
 
   /** ★ 舰船被摧毁面板（真结局触发；按钮"复活"回调，暂不删档） */

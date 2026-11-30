@@ -68,12 +68,13 @@ function qtyCss(e: { x: number; b: number; w: number; h: number }): string {
 }
 
 const BTN_BASE = [
-  'min-width:104px', 'padding:7px 12px', 'border-radius:6px',
-  'font:bold 13px "Microsoft YaHei",sans-serif', 'cursor:pointer',
-  'transition:background 0.12s,color 0.12s',
+  'min-width:104px', 'padding:7px 12px', 'border-radius:0',
+  'font:bold 13px "Microsoft YaHei",sans-serif', 'cursor:pointer', 'letter-spacing:2px',
+  'transition:background 0.12s,color 0.12s,border-color 0.12s',
 ].join(';');
-const BTN_IDLE = 'background:rgba(18,28,52,0.82);color:#9fc4ff;border:1px solid #4466aa;';
-const BTN_ACTIVE = 'background:#d9a441;color:#2a1a00;border:1px solid #f5d488;';
+// ★ 物品使用页背景是黑色 FTX 素材 → 这层保持黑底白字（不跟随主 UI 白底）
+const BTN_IDLE = 'background:rgba(10,10,11,0.88);color:#e8e8e8;border:1px solid #3a3a3d;';
+const BTN_ACTIVE = 'background:#ffffff;color:#0a0a0b;border:1px solid #ffffff;';
 
 export interface ItemActionOverlayDeps {
   session: GameSession;
@@ -244,7 +245,7 @@ export class ItemActionOverlay {
       `aspect-ratio:${aspect}`,
       bgCache?.url
         ? `background-image:url(${bgCache.url});background-size:100% 100%;background-repeat:no-repeat;`
-        : 'background:linear-gradient(135deg,rgba(20,20,40,0.98),rgba(40,40,70,0.98));border-radius:14px;',
+        : 'background:#0a0a0b;border:1px solid #3a3a3d;border-top-color:#8a8a8f;border-radius:0;',
       'padding:0', 'box-shadow:0 12px 48px rgba(0,0,0,0.55)',
       'color:#eee',
     ].join(';');
@@ -252,7 +253,7 @@ export class ItemActionOverlay {
     // ---- 透明热区（与加工模块数量窗同一套坐标）----
     const hit = (rect: { x: number; b: number; w: number; h: number }, onClick: () => void): HTMLDivElement => {
       const el = document.createElement('div');
-      el.style.cssText = `${qtyCss(rect)};cursor:pointer;border-radius:6px;transition:background 0.12s;`;
+      el.style.cssText = `${qtyCss(rect)};cursor:pointer;border-radius:0;transition:background 0.12s;`;
       el.addEventListener('click', onClick);
       el.addEventListener('pointerenter', () => { el.style.background = 'rgba(255,255,255,0.10)'; });
       el.addEventListener('pointerleave', () => { el.style.background = 'transparent'; });

@@ -40,17 +40,17 @@ export class MiniGameOverlay {
     this.root.style.cssText = [
       'position:fixed', 'inset:0', 'z-index:300',
       'display:flex', 'align-items:center', 'justify-content:center',
-      'background:rgba(4,8,14,0.72)',
-      'font:15px/1.6 "Microsoft YaHei",sans-serif', 'color:#e8f0fa',
+      'background:rgba(0,0,0,0.55)',
+      'font:15px/1.6 "Microsoft YaHei",sans-serif', 'color:#141416',
       'user-select:none', '-webkit-tap-highlight-color:transparent',
     ].join(';');
 
-    // ---- 面板 ----
+    // ---- 面板（方舟风：白底黑字 + 直角 + 细灰边）----
     this.panel = document.createElement('div');
     this.panel.style.cssText = [
       'width:min(620px,94vw)', 'max-height:88vh', 'display:flex', 'flex-direction:column',
-      'background:rgba(9,15,25,0.96)', 'border:1px solid rgba(120,180,255,0.45)',
-      'border-radius:12px', 'box-shadow:0 10px 40px rgba(0,0,0,0.6)',
+      'background:#ffffff', 'border:1px solid #c4c4c8', 'border-top-color:#111111',
+      'border-radius:0', 'box-shadow:0 24px 80px rgba(0,0,0,0.45)',
       'overflow:hidden',
     ].join(';');
 
@@ -58,20 +58,20 @@ export class MiniGameOverlay {
     const bar = document.createElement('div');
     bar.style.cssText = [
       'display:flex', 'align-items:center', 'gap:12px',
-      'padding:10px 14px', 'border-bottom:1px solid rgba(110,160,220,0.28)',
-      'background:rgba(18,30,48,0.9)',
+      'padding:10px 14px', 'border-bottom:1px solid #c4c4c8',
+      'background:#f2f2f3',
     ].join(';');
     const back = createBackButton({ onClick: () => this.cancel(), height: 30 });
     const titleCol = document.createElement('div');
     titleCol.style.cssText = 'flex:1 1 auto;min-width:0;display:flex;flex-direction:column;';
     const title = document.createElement('div');
     title.textContent = this.game.title;
-    title.style.cssText = 'font-size:16px;font-weight:bold;color:#8ac8ff;letter-spacing:1px;';
+    title.style.cssText = 'font-size:15px;font-weight:bold;color:#111111;letter-spacing:4px;';
     titleCol.appendChild(title);
     if (this.game.hint) {
       const hint = document.createElement('div');
       hint.textContent = this.game.hint;
-      hint.style.cssText = 'font-size:12px;color:#7fa8cd;margin-top:2px;';
+      hint.style.cssText = 'font-size:12px;color:#5f5f66;margin-top:2px;letter-spacing:1px;';
       titleCol.appendChild(hint);
     }
     bar.append(back, titleCol);

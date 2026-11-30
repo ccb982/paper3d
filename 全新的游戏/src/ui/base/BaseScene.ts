@@ -33,6 +33,7 @@ import {
 } from './RoomDecor';
 import { chamferRectProfile, extrudeProfile, wedgeProfile } from '../../services/render/RoomDecoGeo';
 import { createSpaceBackdrop, spinDome, type SpaceBackdrop } from '../../services/render/SpaceBackdrop';
+import { promptHTML } from '../shared/UIConstants';
 import { RoomPhysics, type KineticMover } from '../../services/physics/RoomPhysics';
 
 export interface RoomDef {
@@ -311,14 +312,10 @@ export class BaseScene {
       this.syncVehicle();
     }
 
-    // 交互站提示条（靠近站点时显示；极简配色：深底 + 发丝边 + 冷色文本）
+    // 交互站提示条（靠近站点时显示；方舟风：白底 + 黑键帽 + 直角切角）
     this.promptEl = document.createElement('div');
-    this.promptEl.style.cssText =
-      'position:fixed;left:50%;bottom:16%;transform:translateX(-50%);display:none;'
-      + 'color:#e8eef4;background:rgba(12,15,19,0.82);border:1px solid rgba(150,185,210,0.35);'
-      + 'padding:6px 16px;border-radius:6px;font:14px "Microsoft YaHei",sans-serif;'
-      + 'letter-spacing:0.06em;z-index:600;pointer-events:none;white-space:pre';
-    this.promptEl.textContent = this.promptKey.toUpperCase();
+    this.promptEl.className = 'ui-interact-prompt';
+    this.promptEl.innerHTML = promptHTML(this.promptKey, '');
     document.body.appendChild(this.promptEl);
 
     window.addEventListener('keydown', this.onKeyDown);
@@ -418,6 +415,8 @@ export class BaseScene {
    *  在世界侧按 E 进舱后，如果舱内也认 E，会出现"同一次按键既进舱又触发舱内站点"。 */
   setPromptKey(key: string): void {
     this.promptKey = key.toLowerCase();
+    // 键位变了 → 下次进站时重写键帽
+    delete this.promptEl.dataset.label;
   }
 
   /** UI 遮挡判定（BaseMode 注入：面板/覆盖层打开时为 true → 提示隐藏、按键禁用） */
@@ -1160,11 +1159,13 @@ export class BaseScene {
       const showPrompt = !!best && !(this.uiBlocking?.() ?? false);
       if (showPrompt !== this.promptShown) {
         this.promptShown = showPrompt;
-        this.promptEl.style.display = showPrompt ? 'block' : 'none';
+        this.promptEl.style.display = showPrompt ? 'inline-flex' : 'none';
       }
       if (best) {
-        const promptText = `${this.promptKey.toUpperCase()} · ${best.label}`;
-        if (this.promptEl.textContent !== promptText) this.promptEl.textContent = promptText;
+        if (this.promptEl.dataset.label !== best.label) {
+          this.promptEl.dataset.label = best.label;
+          this.promptEl.innerHTML = promptHTML(this.promptKey, best.label);
+        }
       }
     } else {
       this.wantJump = false;

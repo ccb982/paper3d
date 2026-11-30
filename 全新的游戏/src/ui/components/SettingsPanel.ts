@@ -82,18 +82,18 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
     + 'background:rgba(0,0,0,0.5);pointer-events:auto';
   const card = document.createElement('div');
   card.style.cssText =
-    'width:352px;max-width:88vw;background:rgba(12,22,36,0.97);border:1px solid #2a4a72;'
-    + 'border-radius:12px;box-shadow:0 16px 48px rgba(0,0,0,0.65);'
-    + 'color:#eaf6ff;font:14px "Microsoft YaHei",sans-serif;overflow:hidden';
+    'width:352px;max-width:88vw;background:#ffffff;border:1px solid #c4c4c8;border-top-color:#111111;'
+    + 'border-radius:0;box-shadow:0 24px 80px rgba(0,0,0,0.45);'
+    + 'color:#141416;font:14px "Microsoft YaHei",sans-serif;overflow:hidden';
 
   // ★ 标题栏：统一「返回」按钮（左上角；与背包/加工台/抽卡页同一套 UI）
   const head = document.createElement('div');
   head.style.cssText =
     'display:flex;align-items:center;gap:10px;'
-    + 'padding:10px 14px;background:rgba(30,60,100,0.35);border-bottom:1px solid #2a4a72';
+    + 'padding:10px 14px;background:#f2f2f3;border-bottom:1px solid #c4c4c8';
   const headTitle = document.createElement('div');
   headTitle.textContent = '设置';
-  headTitle.style.cssText = 'font-size:16px;font-weight:bold;letter-spacing:3px;color:#cfe6ff';
+  headTitle.style.cssText = 'font-size:15px;font-weight:bold;letter-spacing:4px;color:#111111';
   const backBtn = createBackButton({ onClick: () => setOpen(false), height: 30 });
   head.append(backBtn, headTitle);
 
@@ -105,15 +105,15 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
     const row = document.createElement('div');
     row.style.cssText =
       'display:flex;align-items:center;justify-content:space-between;gap:14px;'
-      + 'padding:13px 14px;border-bottom:1px solid rgba(42,74,114,0.45)';
+      + 'padding:13px 14px;border-bottom:1px solid #ececee';
     const left = document.createElement('div');
     left.style.cssText = 'display:flex;flex-direction:column;gap:3px;min-width:0';
     const t = document.createElement('div');
     t.textContent = title;
-    t.style.cssText = 'font-size:14px;font-weight:bold;color:#eaf6ff';
+    t.style.cssText = 'font-size:14px;font-weight:bold;color:#111111';
     const d = document.createElement('div');
     d.textContent = desc;
-    d.style.cssText = 'font-size:12px;color:#8fb0cd;line-height:1.55';
+    d.style.cssText = 'font-size:12px;color:#5f5f66;line-height:1.55';
     left.append(t, d);
     const right = document.createElement('div');
     right.style.cssText = 'flex:none';
@@ -132,7 +132,9 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
   function syncPerf(): void {
     const on = deps.isHudVisible();
     perfBtn.textContent = on ? '关闭' : '开启';
-    perfBtn.style.background = on ? '#4488ff' : '#4466aa';
+    perfBtn.style.background = on ? '#111111' : '#ffffff';
+    perfBtn.style.color = on ? '#ffffff' : '#141416';
+    perfBtn.style.borderColor = on ? '#111111' : '#c4c4c8';
   }
 
   // ---- 行 2：地图种子（显示 + 复制；2026-09-19） ----
@@ -141,8 +143,8 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
   seedWrap.style.cssText = 'display:flex;align-items:center;gap:8px';
   const seedVal = document.createElement('div');
   seedVal.style.cssText =
-    'font:13px Consolas,monospace;color:#cfe6ff;background:rgba(0,0,0,0.35);'
-    + 'border:1px solid #2a4a72;border-radius:6px;padding:4px 8px;max-width:120px;'
+    'font:13px Consolas,monospace;color:#141416;background:#f7f7f8;'
+    + 'border:1px solid #c4c4c8;border-radius:0;padding:4px 8px;max-width:120px;'
     + 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
   const seedCopy = createButton({
     label: '复制', style: 'secondary', size: 'sm',
@@ -168,7 +170,7 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
   seedInput.placeholder = '留空 = 随机';
   seedInput.style.cssText =
     'width:120px;box-sizing:border-box;font:13px Consolas,monospace;text-align:center;'
-    + 'color:#eaf6ff;background:rgba(0,0,0,0.35);border:1px solid #2a4a72;border-radius:6px;'
+    + 'color:#141416;background:#f7f7f8;border:1px solid #c4c4c8;border-radius:0;'
     + 'padding:5px 6px;outline:none';
   seedInput.addEventListener('keydown', (e) => e.stopPropagation()); // 输入不被全局按键拦截
   newSeedSlot.appendChild(seedInput);
@@ -183,7 +185,8 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
       if (!armed) {
         armed = true;
         delBtn.textContent = '确认删除？';
-        delBtn.style.background = '#ff2f2f';
+        delBtn.style.background = '#d92c2c';
+        delBtn.style.color = '#ffffff';
         armTimer = window.setTimeout(() => resetArm(), 3000);
         return;
       }
@@ -204,7 +207,9 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
   function resetArm(): void {
     armed = false;
     delBtn.textContent = '删除存档';
-    delBtn.style.background = '#cc4444';
+    delBtn.style.background = '#ffffff';
+    delBtn.style.color = '#d92c2c';
+    delBtn.style.borderColor = '#d92c2c';
   }
   delSlot.appendChild(delBtn);
 
@@ -216,7 +221,7 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
     open = v;
     mask.style.display = v ? 'flex' : 'none';
     gear.style.opacity = v ? '1' : '0.72';
-    gear.style.background = v ? 'rgba(20,80,200,0.7)' : 'rgba(0,0,0,0.45)';
+    gear.style.background = v ? 'rgba(20,20,20,0.85)' : 'rgba(0,0,0,0.45)';
     gear.style.transform = 'none';
     gear.title = v ? '关闭设置' : '设置';
     if (v) { syncPerf(); syncSeed(); resetArm(); }

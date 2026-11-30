@@ -173,7 +173,7 @@ export class InventoryPanel {
     slotPool.style.cssText = [
       'display:grid', `grid-template-columns:repeat(${SLOT_COLS},64px)`,
       'gap:6px', 'justify-content:center',
-      'padding:8px 0', 'border-bottom:1px solid rgba(255,255,255,0.08)',
+      'padding:8px 0', 'border-bottom:1px solid #d4d4d8',
       'margin-bottom:8px',
     ].join(';');
     const slots = this.opts.itemManager.getSlots();
@@ -182,12 +182,12 @@ export class InventoryPanel {
       const cell = document.createElement('div');
       cell.style.cssText = [
         `width:64px`, `height:64px`,
-        'border-radius:4px', 'display:flex', 'flex-direction:column',
+        'border-radius:0', 'display:flex', 'flex-direction:column',
         'align-items:center', 'justify-content:center',
         'font-size:9px', 'position:relative', 'cursor:pointer',
         itemId
-          ? 'background:rgba(90,120,220,0.18);border:1px solid #5599ff;'
-          : 'background:rgba(255,255,255,0.04);border:1px dashed #3a4a7a;',
+          ? 'background:#111111;border:1px solid #111111;'
+          : 'background:transparent;border:1px dashed #c4c4c8;',
       ].join(';');
       if (itemId) {
         // 已放入：图标 + 名称 + 可拖回背包
@@ -201,7 +201,7 @@ export class InventoryPanel {
         }
         const label = document.createElement('span');
         label.textContent = this.opts.itemManager.getItemConfig(itemId)?.name ?? itemId;
-        label.style.cssText = 'position:absolute;bottom:2px;font-size:8px;color:#9bf;';
+        label.style.cssText = 'position:absolute;bottom:2px;font-size:8px;color:#ffffff;';
         cell.appendChild(label);
         cell.draggable = true;
         cell.addEventListener('dragstart', (ev) => {
@@ -212,7 +212,7 @@ export class InventoryPanel {
         cell.addEventListener('click', () => this.actionOverlay.openEquipped(s));
       } else {
         cell.textContent = '空槽';
-        cell.style.cssText += 'color:#4a5a8a;';
+        cell.style.cssText += 'color:#8a8a90;';
       }
       // 接收拖入：背包物品 → 放入该槽；槽位物品 → 槽间移动/交换（一格一个，违规拒绝）
       cell.addEventListener('dragover', (ev) => ev.preventDefault());
@@ -287,11 +287,12 @@ export class InventoryPanel {
     el.style.cssText = [
       'position:fixed', 'left:50%', 'bottom:64px', 'transform:translateX(-50%)',
       'z-index:500', 'pointer-events:none', 'white-space:pre-line',
-      'padding:8px 18px', 'border-radius:6px', 'font:13px/1.5 "Microsoft YaHei",sans-serif',
-      `color:${ok ? '#d8ffd8' : '#ffd0c0'}`,
-      `background:${ok ? 'rgba(24,48,30,0.94)' : 'rgba(58,24,20,0.94)'}`,
-      `border:1px solid ${ok ? 'rgba(120,220,140,0.55)' : 'rgba(230,120,90,0.6)'}`,
-      'box-shadow:0 4px 16px rgba(0,0,0,0.5)',
+      'padding:8px 18px', 'border-radius:0', 'font:13px/1.5 "Microsoft YaHei",sans-serif',
+      'letter-spacing:1px',
+      `color:${ok ? '#141416' : '#c02626'}`,
+      'background:rgba(255,255,255,0.96)',
+      `border:1px solid ${ok ? '#111111' : '#d92c2c'}`,
+      'box-shadow:0 4px 16px rgba(0,0,0,0.25)',
     ].join(';');
     document.body.appendChild(el);
     setTimeout(() => el.remove(), 1400);

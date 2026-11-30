@@ -58,10 +58,13 @@ export abstract class Panel<P = undefined> {
    */
   protected header(title: string, extraActions: PanelAction[] = []): HTMLElement {
     const head = document.createElement('div');
-    head.style.cssText = 'display:flex;align-items:center;gap:10px;margin-bottom:12px;';
+    head.style.cssText = 'display:flex;align-items:center;gap:12px;margin-bottom:12px;'
+      + 'padding-bottom:8px;border-bottom:1px solid #c4c4c8;';
     head.appendChild(createBackButton({ onClick: () => this.close() }));
     const h = document.createElement('h3');
-    h.style.cssText = 'color:#8af;margin:0;flex:1;min-width:0;';
+    // ★ 方舟风：白底黑字标题 + 宽字距
+    h.style.cssText = 'color:#111111;margin:0;flex:1;min-width:0;font-size:15px;'
+      + 'font-weight:bold;letter-spacing:4px;';
     h.textContent = title;
     head.appendChild(h);
     const actions = document.createElement('div');
@@ -69,7 +72,11 @@ export abstract class Panel<P = undefined> {
     for (const a of extraActions) {
       const btn = document.createElement('button');
       btn.textContent = a.label ?? '';
-      btn.style.cssText = 'padding:4px 12px;font-size:12px;background:transparent;color:#8af;border:1px solid #4466aa;border-radius:6px;cursor:pointer;';
+      btn.style.cssText = 'padding:4px 14px;font-size:12px;background:#ffffff;color:#141416;'
+        + 'border:1px solid #c4c4c8;border-radius:0;letter-spacing:2px;cursor:pointer;'
+        + 'font-family:"Microsoft YaHei",sans-serif;';
+      btn.addEventListener('mouseenter', () => { btn.style.background = '#111111'; btn.style.color = '#ffffff'; btn.style.borderColor = '#111111'; });
+      btn.addEventListener('mouseleave', () => { btn.style.background = '#ffffff'; btn.style.color = '#141416'; btn.style.borderColor = '#c4c4c8'; });
       btn.addEventListener('click', a.onClick);
       actions.appendChild(btn);
     }

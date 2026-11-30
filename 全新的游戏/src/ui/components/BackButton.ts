@@ -90,10 +90,10 @@ export function createBackButton(opts: BackButtonOptions): HTMLButtonElement {
 
   void loadBackTexture().then((tex) => {
     if (!tex) {
-      // 降级：文字按钮（沿用旧「关闭」的观感，保证一定可见可点）
+      // 降级：文字按钮（方舟风：直角 + 细边 + 黑白）
       btn.textContent = '← 返回';
-      btn.style.cssText += ';width:auto;padding:6px 14px;font-size:13px;'
-        + 'color:#8af;background:rgba(20,20,40,0.6);border:1px solid #4466aa;border-radius:6px;';
+      btn.style.cssText += ';width:auto;padding:5px 14px;font-size:12px;letter-spacing:2px;'
+        + 'color:#141416;background:#ffffff;border:1px solid #c4c4c8;border-radius:0;';
       return;
     }
     btn.style.backgroundImage = `url("${tex.dataUrl}")`;

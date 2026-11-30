@@ -1,21 +1,22 @@
 // ============================================================
 // Button.ts —— 共享 UI 组件：统一按钮样式
+// ★ 2026-11-30 方舟风：直角方块 + 黑白反色（主按钮 = 白底黑字）
 // ============================================================
 
 export type ButtonStyle = 'primary' | 'secondary' | 'danger' | 'ghost';
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
 const STYLE_MAP: Record<ButtonStyle, string> = {
-  primary: 'background:#4488ff;color:#fff;border:none;',
-  secondary: 'background:#4466aa;color:#fff;border:none;',
-  danger: 'background:#cc4444;color:#fff;border:none;',
-  ghost: 'background:transparent;color:#8af;border:1px solid #4466aa;',
+  primary: 'background:#111111;color:#ffffff;border:1px solid #111111;',
+  secondary: 'background:#ffffff;color:#141416;border:1px solid #c4c4c8;',
+  danger: 'background:#ffffff;color:#d92c2c;border:1px solid #d92c2c;',
+  ghost: 'background:transparent;color:#141416;border:1px solid #c4c4c8;',
 };
 
 const SIZE_MAP: Record<ButtonSize, string> = {
-  sm: 'padding:4px 12px;font-size:12px;',
-  md: 'padding:8px 16px;font-size:14px;',
-  lg: 'padding:10px 24px;font-size:16px;',
+  sm: 'padding:4px 14px;font-size:12px;',
+  md: 'padding:7px 18px;font-size:14px;',
+  lg: 'padding:10px 26px;font-size:15px;',
 };
 
 export function createButton(options: {
@@ -32,15 +33,34 @@ export function createButton(options: {
   btn.style.cssText = [
     STYLE_MAP[styleType],
     SIZE_MAP[sizeType],
-    'border-radius:6px',
+    'border-radius:0',
+    'letter-spacing:2px',
     'cursor:pointer',
     'font-weight:bold',
-    'transition:opacity 0.2s',
+    'font-family:"Microsoft YaHei",sans-serif',
+    'transition:background 0.12s,color 0.12s,border-color 0.12s',
     options.fullWidth ? 'width:100%' : '',
   ].filter(Boolean).join(';');
 
-  btn.addEventListener('mouseenter', () => { btn.style.opacity = '0.85'; });
-  btn.addEventListener('mouseleave', () => { btn.style.opacity = '1'; });
+  // 悬停：主按钮压灰，其余反色为黑底白字，离开时恢复
+  btn.addEventListener('mouseenter', () => {
+    btn.dataset.akBg = btn.style.background;
+    btn.dataset.akColor = btn.style.color;
+    btn.dataset.akBorder = btn.style.borderColor;
+    if (styleType === 'danger') {
+      btn.style.background = '#d92c2c';
+      btn.style.color = '#ffffff';
+    } else {
+      btn.style.background = '#111111';
+      btn.style.color = '#ffffff';
+      btn.style.borderColor = '#111111';
+    }
+  });
+  btn.addEventListener('mouseleave', () => {
+    btn.style.background = btn.dataset.akBg ?? '';
+    btn.style.color = btn.dataset.akColor ?? '';
+    btn.style.borderColor = btn.dataset.akBorder ?? '';
+  });
 
   if (options.onClick) {
     btn.addEventListener('click', options.onClick);

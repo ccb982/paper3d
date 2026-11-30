@@ -1468,8 +1468,8 @@ export class WorldMode implements IGameMode {
         && this.phase === 'explore' && !this.player.dead
         && (p0.x - s0.x) ** 2 + (p0.z - s0.z) ** 2 <= WorldMode.REBOARD_RADIUS ** 2;
       if (talking) this.worldUIManager.setBoardPrompt(false);
-      else if (this.nearbyNpc) this.worldUIManager.setBoardPrompt(true, `F · 与${this.nearbyNpc.displayName}交谈`);
-      else if (this.nearbyVisitor) this.worldUIManager.setBoardPrompt(true, `F · 与${this.nearbyVisitor.displayName}交谈`);
+      else if (this.nearbyNpc) this.worldUIManager.setBoardPrompt(true, `与${this.nearbyNpc.displayName}交谈`);
+      else if (this.nearbyVisitor) this.worldUIManager.setBoardPrompt(true, `与${this.nearbyVisitor.displayName}交谈`);
       else this.worldUIManager.setBoardPrompt(nearShip);
     }
 

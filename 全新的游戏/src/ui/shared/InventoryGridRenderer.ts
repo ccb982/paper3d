@@ -92,16 +92,22 @@ export class InventoryGridRenderer {
     },
   ): HTMLElement {
     const el = document.createElement('div');
+    // ★ 方舟风：直角方块 + 细灰边；有物品时描边更深
     el.style.cssText = [
       `width:${size}px`, `height:${size}px`,
-      'background:rgba(255,255,255,0.05)',
-      `border:1px solid ${slot ? '#4466aa' : '#2a2a4a'}`,
-      'border-radius:2px',
+      `background:${slot ? '#f2f2f3' : 'transparent'}`,
+      `border:1px solid ${slot ? '#a8a8ad' : '#d4d4d8'}`,
+      'border-radius:0',
       'display:flex', 'align-items:center', 'justify-content:center',
-      'font-size:10px', 'color:#8af', 'position:relative',
+      'font-size:10px', 'color:#141416', 'position:relative',
       `cursor:${slot ? 'pointer' : 'default'}`,
       'overflow:hidden',
+      'transition:border-color 0.1s,background 0.1s',
     ].join(';');
+    if (slot) {
+      el.addEventListener('mouseenter', () => { el.style.borderColor = '#111111'; el.style.background = '#e7e7ea'; });
+      el.addEventListener('mouseleave', () => { el.style.borderColor = '#a8a8ad'; el.style.background = '#f2f2f3'; });
+    }
 
     if (slot) {
       // ★ 拾取闪烁：如果该格子物品匹配 flashItemId，添加闪烁类
@@ -124,7 +130,7 @@ export class InventoryGridRenderer {
         const count = document.createElement('span');
         count.style.cssText = [
           'position:absolute', 'bottom:1px', 'right:3px',
-          'font-size:9px', 'color:#6af', 'text-shadow:0 0 3px #000',
+          'font-size:9px', 'color:#141416', 'text-shadow:0 0 3px rgba(255,255,255,0.9)',
         ].join(';');
         count.textContent = `x${slot.stackSize}`;
         el.appendChild(count);

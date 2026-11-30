@@ -37,7 +37,7 @@ export class PanelManager {
     const z = opts.zIndex ?? 300;
     this.overlayRoot.style.cssText = [
       'position:fixed', 'top:0', 'left:0', 'width:100%', 'height:100%',
-      'background:rgba(0,0,0,0.5)', 'display:none', 'z-index:' + z,
+      'background:rgba(0,0,0,0.55)', 'display:none', 'z-index:' + z,
       'pointer-events:auto', 'align-items:center', 'justify-content:center',
     ].join(';');
   }
@@ -147,15 +147,20 @@ export class PanelManager {
     // 需要默认标题栏 → 包装内容
     if (top.title) {
       const wrapper = document.createElement('div');
-      wrapper.style.cssText = 'background:rgba(20,20,40,0.95);border:1px solid #4466aa;border-radius:8px;padding:16px;min-width:300px;max-width:90vw;max-height:90vh;overflow-y:auto;';
+      // ★ 方舟风：白底黑字 + 细灰边 + 直角 + 顶部黑色高光边
+      wrapper.style.cssText = 'background:#ffffff;border:1px solid #c4c4c8;border-top-color:#111111;'
+        + 'border-radius:0;padding:18px;min-width:300px;max-width:90vw;max-height:90vh;overflow-y:auto;'
+        + 'color:#141416;box-shadow:0 24px 80px rgba(0,0,0,0.45);';
       const head = document.createElement('div');
-      head.style.cssText = 'display:flex;align-items:center;gap:10px;margin-bottom:12px;';
+      head.style.cssText = 'display:flex;align-items:center;gap:12px;margin-bottom:12px;'
+        + 'padding-bottom:8px;border-bottom:1px solid #c4c4c8;';
       // ★ 统一返回按钮（面板左上角；取代旧的「✕ 关闭」文字按钮）
       if (top.closable) {
         head.appendChild(createBackButton({ onClick: () => this.close(top.id) }));
       }
       const t = document.createElement('h3');
-      t.style.cssText = 'color:#8af;margin:0;flex:1;min-width:0;';
+      t.style.cssText = 'color:#111111;margin:0;flex:1;min-width:0;font-size:15px;'
+        + 'font-weight:bold;letter-spacing:4px;';
       t.textContent = top.title;
       head.appendChild(t);
       const actions = document.createElement('div');
@@ -163,7 +168,11 @@ export class PanelManager {
       for (const a of top.actions ?? []) {
         const btn = document.createElement('button');
         btn.textContent = a.label ?? '';
-        btn.style.cssText = 'padding:4px 12px;font-size:12px;background:transparent;color:#8af;border:1px solid #4466aa;border-radius:6px;cursor:pointer;';
+        btn.style.cssText = 'padding:4px 14px;font-size:12px;background:#ffffff;color:#141416;'
+          + 'border:1px solid #c4c4c8;border-radius:0;letter-spacing:2px;cursor:pointer;'
+          + 'font-family:"Microsoft YaHei",sans-serif;';
+        btn.addEventListener('mouseenter', () => { btn.style.background = '#111111'; btn.style.color = '#ffffff'; btn.style.borderColor = '#111111'; });
+        btn.addEventListener('mouseleave', () => { btn.style.background = '#ffffff'; btn.style.color = '#141416'; btn.style.borderColor = '#c4c4c8'; });
         btn.addEventListener('click', a.onClick);
         actions.appendChild(btn);
       }

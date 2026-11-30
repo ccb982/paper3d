@@ -4,6 +4,32 @@
 // 提升可维护性，方便后续"换皮"。
 // ============================================================
 
+/**
+ * ★ 方舟风调色板（2026-11-30 统一 UI）：黑白纯色 + 直角方块，主背景为白。
+ *   与 ui-styles.css 的 :root 变量同值；内联样式的组件从这里取色，避免各写各的。
+ */
+export const AK = {
+  /** 面板底色（白） */
+  bg: '#ffffff',
+  /** 次级底色（分区块 / 输入槽，浅灰） */
+  bgSoft: '#f2f2f3',
+  /** 常规描边（浅灰） */
+  line: '#c4c4c8',
+  /** 强调描边 / 选中态（黑） */
+  lineStrong: '#111111',
+  /** 主文字（近黑） */
+  text: '#141416',
+  /** 次要文字（灰） */
+  textDim: '#5f5f66',
+  /** 强调色（黑；反色底用纯黑，白字） */
+  accent: '#111111',
+} as const;
+
+/** ★ 方舟风按键提示 HTML（黑键帽 + 白底文案；配 .ui-interact-prompt / .ui-dock-btn 使用） */
+export function promptHTML(key: string, label: string): string {
+  return `<span class="ak-key">${key.toUpperCase()}</span><span class="ak-label">${label}</span>`;
+}
+
 /** 基础 CSS 类名（通过 className 追加） */
 export const CSS = {
   /** 全屏遮罩弹窗层 */

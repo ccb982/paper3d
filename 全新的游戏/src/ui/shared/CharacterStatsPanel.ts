@@ -53,14 +53,14 @@ export interface CharacterStatsSnapshot {
   relics: RelicEntry[];
 }
 
-const ORANGE_BRIGHT = '#ffc06a';
-const ORANGE_DIM = 'rgba(240,162,74,0.55)';
-/** ★ BOSS 区块色（赤红；与「遗物」的暖金区分开） */
-const BOSS_BRIGHT = '#ff8a6a';
-const BOSS_DIM = 'rgba(255,86,64,0.55)';
-/** 局内装备临时加成色（青） */
-const TEMP = '#7fd4ff';
-const TEXT_DIM = '#b9a58c';
+// ★ 2026-11-30 统一方舟风：黑白纯色 + 直角；主背景为白
+const ACCENT = '#111111';
+const LINE = '#c4c4c8';
+/** BOSS 区块描边（略深一档灰，靠文字标签区分而非颜色） */
+const BOSS_DIM = '#8a8a90';
+/** 局内装备临时加成色（黑；靠 +N 语义与图例区分） */
+const TEMP = '#111111';
+const TEXT_DIM = '#5f5f66';
 /** ★ 遗物滚动区最大高度（px）：条目再多也只占这么高，内部滚动，不撑大背包页 */
 const RELIC_SCROLL_MAX_HEIGHT_PX = 188;
 
@@ -75,32 +75,32 @@ export class CharacterStatsPanel {
       'flex:0 0 232px', 'width:232px', 'box-sizing:border-box',
       'display:flex', 'flex-direction:column', 'gap:8px',
       'padding:10px 12px',
-      'background:linear-gradient(180deg, rgba(38,25,12,0.96), rgba(22,14,8,0.96))',
-      `border:1px solid ${ORANGE_DIM}`, 'border-radius:8px',
-      'font-size:12px', 'color:#f2e3d0',
+      'background:#ffffff',
+      `border:1px solid ${LINE}`, 'border-top-color:#111111', 'border-radius:0',
+      'font-size:12px', 'color:#141416',
     ].join(';');
 
     // ---- 标题 ----
     const title = document.createElement('div');
     title.textContent = '角色属性';
     title.style.cssText = [
-      `color:${ORANGE_BRIGHT}`, 'font-weight:bold', 'font-size:13px',
-      'letter-spacing:1px', 'font-style:italic',
-      `border-bottom:1px solid ${ORANGE_DIM}`, 'padding-bottom:6px',
+      `color:${ACCENT}`, 'font-weight:bold', 'font-size:13px',
+      'letter-spacing:3px',
+      `border-bottom:1px solid ${LINE}`, 'padding-bottom:6px',
     ].join(';');
     root.appendChild(title);
 
     // ---- 生命（实时）----
     const hpRow = this.statRow('生命');
     const hpValue = document.createElement('div');
-    hpValue.style.cssText = `color:${ORANGE_BRIGHT};font-weight:bold;`;
+    hpValue.style.cssText = `color:${ACCENT};font-weight:bold;`;
     this.hpText = hpValue;
     hpRow.value.appendChild(hpValue);
     root.appendChild(hpRow.el);
     const bar = document.createElement('div');
-    bar.style.cssText = 'height:8px;background:rgba(0,0,0,0.55);border:1px solid rgba(240,162,74,0.35);border-radius:3px;overflow:hidden;';
+    bar.style.cssText = 'height:6px;background:#e7e7ea;border:1px solid #c4c4c8;border-radius:0;overflow:hidden;';
     const fill = document.createElement('div');
-    fill.style.cssText = `height:100%;width:100%;background:linear-gradient(180deg,${ORANGE_BRIGHT},#d97d24);`;
+    fill.style.cssText = 'height:100%;width:100%;background:#111111;';
     bar.appendChild(fill);
     this.hpFill = fill;
     root.appendChild(bar);
@@ -113,7 +113,7 @@ export class CharacterStatsPanel {
     for (const ex of snapshot.extras ?? []) {
       root.appendChild(this.statRowComp(ex.label, ex.perm, ex.perm + ex.temp, ex.suffix).el);
     }
-    // 图例：青色 = 局内装备临时（会随穿脱消失）
+    // 图例：白色 +N = 局内装备临时（会随穿脱消失）
     const legend = document.createElement('div');
     legend.style.cssText = `color:${TEXT_DIM};font-size:10px;`;
     legend.innerHTML = `已含遗物永久加成；<span style="color:${TEMP}">+N</span> 为局内加成（装备/限时增益，实时）`;
@@ -121,7 +121,7 @@ export class CharacterStatsPanel {
 
     // ---- 局内进度 ----
     const sep = document.createElement('div');
-    sep.style.cssText = `border-top:1px solid ${ORANGE_DIM};margin:2px 0;`;
+    sep.style.cssText = `border-top:1px solid ${LINE};margin:2px 0;`;
     root.appendChild(sep);
     root.appendChild(this.plainRow('天数', String(snapshot.day)));
     root.appendChild(this.plainRow('累计死亡', String(snapshot.deaths)));
@@ -134,7 +134,7 @@ export class CharacterStatsPanel {
     //   不再把「角色属性」栏（及其所在的整个背包页）撑高。
     const total = relicEntries.length + bossEntries.length;
     if (total === 0) {
-      root.appendChild(this.sectionTitle('遗物', ORANGE_BRIGHT, ORANGE_DIM));
+      root.appendChild(this.sectionTitle('遗物', ACCENT, LINE));
       const empty = document.createElement('div');
       empty.textContent = '尚未拥有遗物';
       empty.style.cssText = `color:${TEXT_DIM};`;
@@ -142,12 +142,12 @@ export class CharacterStatsPanel {
     } else {
       const scroll = this.scrollBox(RELIC_SCROLL_MAX_HEIGHT_PX);
       if (relicEntries.length > 0) {
-        scroll.appendChild(this.sectionTitle('遗物', ORANGE_BRIGHT, ORANGE_DIM));
+        scroll.appendChild(this.sectionTitle('遗物', ACCENT, LINE));
         for (const r of relicEntries) scroll.appendChild(this.relicRow(r, iconRegistry));
       }
       // ---- BOSS（唯一 6★；牌子是「BOSS」不是「遗物」）----
       if (bossEntries.length > 0) {
-        scroll.appendChild(this.sectionTitle('BOSS', BOSS_BRIGHT, BOSS_DIM));
+        scroll.appendChild(this.sectionTitle('BOSS', ACCENT, BOSS_DIM));
         for (const r of bossEntries) scroll.appendChild(this.relicRow(r, iconRegistry));
       }
       root.appendChild(scroll);
@@ -193,7 +193,7 @@ export class CharacterStatsPanel {
     const title = document.createElement('div');
     title.textContent = text;
     title.style.cssText = [
-      `color:${bright}`, 'font-weight:bold', 'font-style:italic',
+      `color:${bright}`, 'font-weight:bold', 'font-style:italic', 'letter-spacing:2px',
       `border-bottom:1px solid ${dim}`, 'padding-bottom:4px', 'margin-top:2px',
     ].join(';');
     return title;
@@ -219,12 +219,12 @@ export class CharacterStatsPanel {
     return { el, value };
   }
 
-  /** 直接显示叠加遗物后的永久值；局内装备临时追加青色 `+N = 当前`（可带后缀如 % / /s） */
+  /** 直接显示叠加遗物后的永久值；局内装备临时追加白色 `+N = 当前`（可带后缀如 % / /s） */
   private statRowComp(label: string, perm: number, current: number, suffix = ''): { el: HTMLDivElement } {
     const row = this.statRow(label);
     const p = document.createElement('span');
     p.textContent = `${perm}${suffix}`;
-    p.style.cssText = 'color:#f2e3d0;font-weight:bold;';
+    p.style.cssText = 'color:#5f5f66;font-weight:bold;';
     row.value.appendChild(p);
     const temp = current - perm;
     if (temp > 0) {
@@ -234,7 +234,7 @@ export class CharacterStatsPanel {
       row.value.appendChild(t);
       const c = document.createElement('span');
       c.textContent = ` = ${+current.toFixed(2)}${suffix}`;
-      c.style.cssText = 'color:#e8f6ff;font-weight:bold;';
+      c.style.cssText = 'color:#111111;font-weight:bold;';
       row.value.appendChild(c);
     }
     return { el: row.el };
@@ -244,28 +244,28 @@ export class CharacterStatsPanel {
     const row = this.statRow(label);
     const v = document.createElement('span');
     v.textContent = value;
-    v.style.cssText = `color:${ORANGE_BRIGHT};font-weight:bold;`;
+    v.style.cssText = `color:${ACCENT};font-weight:bold;`;
     row.value.appendChild(v);
     return row.el;
   }
 
-  /** 局外条目行：图标 + 名称×件数 + 描述（遗物 / BOSS 共用，仅配色与牌子不同） */
+  /** 局外条目行：图标 + 名称×件数 + 描述（遗物 / BOSS 共用，方舟风直角细边） */
   private relicRow(r: RelicEntry, iconRegistry: ItemIconRegistry): HTMLDivElement {
     const isBoss = r.kind === 'boss';
-    const bright = isBoss ? BOSS_BRIGHT : ORANGE_BRIGHT;
-    const dim = isBoss ? BOSS_DIM : ORANGE_DIM;
+    const bright = ACCENT;
+    const dim = isBoss ? BOSS_DIM : LINE;
     const row = document.createElement('div');
     row.style.cssText = [
       'display:flex', 'align-items:center', 'gap:8px',
-      'padding:5px 7px', `background:${isBoss ? 'rgba(255,86,64,0.08)' : 'rgba(240,162,74,0.08)'}`,
-      `border:1px solid ${dim}`, 'border-radius:5px',
+      'padding:5px 7px', 'background:#f7f7f8',
+      `border:1px solid ${dim}`, 'border-radius:0',
     ].join(';');
     const iconBox = document.createElement('div');
     iconBox.style.cssText = [
       'width:32px', 'height:32px', 'flex:none', 'display:flex',
       'align-items:center', 'justify-content:center',
-      'background:rgba(12,10,6,0.8)', `border:1px solid ${dim}`,
-      'border-radius:5px', 'overflow:hidden',
+      'background:#ffffff', `border:1px solid ${dim}`,
+      'border-radius:0', 'overflow:hidden',
     ].join(';');
     try {
       const icon = iconRegistry.createIconElement(r.id, r.iconFrame);
@@ -281,7 +281,7 @@ export class CharacterStatsPanel {
     text.style.cssText = 'flex:1;min-width:0;';
     const name = document.createElement('div');
     const tag = isBoss
-      ? '<span style="font-size:10px;padding:0 4px;border:1px solid rgba(255,86,64,0.6);border-radius:3px;margin-right:5px;vertical-align:1px;">BOSS</span>'
+      ? '<span style="font-size:10px;padding:0 4px;border:1px solid #111111;border-radius:0;margin-right:5px;vertical-align:1px;color:#111111;">BOSS</span>'
       : '';
     name.innerHTML = `${tag}${r.name} ×${r.count}`;
     name.style.cssText = `color:${bright};font-weight:bold;`;
