@@ -18,6 +18,10 @@ const num = (k: string, d: number): number => {
 };
 
 export function stage2HumanPosture(st: Stage2State): HumanPostureOut {
+  if (num('SQC_POSTURE_LOCK', 1) !== 0) {
+    const zero: HumanLegPosture = { hipBias: 0, kneeBias: 0, state: 'hold' };
+    return { l: { ...zero }, r: { ...zero } };
+  }
   const hipCap = Math.abs(num('SQC_HUMAN_HIP_BIAS_CAP', 0.03));
   const kneeCap = Math.abs(num('SQC_HUMAN_KNEE_BIAS_CAP', 0.02));
   const hipTrunk = Math.abs(num('SQC_HUMAN_HIP_TRUNK_GAIN', 0.08));

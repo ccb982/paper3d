@@ -4304,3 +4304,42 @@ AUTH=1：T4 1.19s 抬脚
 ```
 
 已实装并默认开启，但没有达到稳定。
+
+## 130. 激进锁 IK 模式（2026-11-29）
+
+思路：
+
+```text
+髋/膝目标锁纯 IK
+停掉手写偏置
+停掉自适应增益
+保留强 PD
+支撑让权 min=0.5 gain=3
+```
+
+默认：
+
+```text
+SQC_POSTURE_LOCK=1
+SQC_POSTURE_AUTHORITY=1
+SQC_POSTURE_AUTHORITY_DEAD=0.03
+SQC_POSTURE_AUTHORITY_GAIN=3
+SQC_POSTURE_AUTHORITY_MIN=0.5
+```
+
+回读：
+
+```text
+T4 run1：无抬脚，minFz≈313N
+T4 run2：无抬脚，minFz≈328N
+T6：采样 1.14s 内无抬脚
+```
+
+说明：
+
+```text
+锁 IK 后短时稳定明显改善
+但 T6 还需更长采样/完整验证
+```
+
+支撑仍保留至少 50%。

@@ -104,8 +104,8 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
         const key = name.startsWith('hip_') ? 'hip' : 'knee';
         const err = Math.abs(leg?.[key]?.err ?? 0);
         const dead = Math.abs(num('SQC_POSTURE_AUTHORITY_DEAD', 0.03));
-        const gain = Math.abs(num('SQC_POSTURE_AUTHORITY_GAIN', 2));
-        const minScale = Math.abs(num('SQC_POSTURE_AUTHORITY_MIN', 0.8));
+        const gain = Math.abs(num('SQC_POSTURE_AUTHORITY_GAIN', 3));
+        const minScale = Math.abs(num('SQC_POSTURE_AUTHORITY_MIN', 0.5));
         authorityScale = Math.max(minScale, Math.min(1, 1 - gain * Math.max(0, err - dead)));
         t *= authorityScale;
         const g = globalThis as { __SQC_POSTURE_AUTHORITY?: Record<string, number> };

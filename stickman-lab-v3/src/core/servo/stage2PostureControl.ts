@@ -21,6 +21,10 @@ const num = (k: string, d: number): number => {
 };
 
 export function stage2PostureControl(st: Stage2State): PostureCmd {
+  if (num('SQC_POSTURE_LOCK', 1) !== 0) {
+    const one: PostureLegCmd = { authority: 0, hipKpScale: 1, hipKdScale: 1, kneeKpScale: 1, kneeKdScale: 1, state: 'hold' };
+    return { l: { ...one }, r: { ...one } };
+  }
   const hipDead = Math.abs(num('SQC_POSTURE_HIP_DEAD', 0.02));
   const kneeDead = Math.abs(num('SQC_POSTURE_KNEE_DEAD', 0.01));
   const hipScale = Math.abs(num('SQC_POSTURE_HIP_SCALE', 0.06));
