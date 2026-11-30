@@ -3961,3 +3961,60 @@ qd 峰值 -5.9rad/s
 ```
 
 而不是继续看高频滤波。
+
+## 123. 手写 Stage2 髋/膝姿态分支（2026-11-29）
+
+新增：
+
+```text
+src/core/servo/stage2HumanPosture.ts
+```
+
+结构：
+
+```text
+HOLD：误差在死区，偏置=0
+HIP：躯干倾角超死区，髋给目标偏置
+KNEE：膝误差分支（当前默认关闭偏置）
+```
+
+髋：
+
+```text
+hipBias = clamp(-Ktrunk * trunkPitch, ±0.03)
+```
+
+参数：
+
+```text
+SQC_STAGE2_HUMAN=1
+SQC_HUMAN_HIP_TRUNK_GAIN=0.08
+SQC_HUMAN_HIP_BIAS_CAP=0.03
+SQC_HUMAN_KNEE_ERR_GAIN=0
+```
+
+A/B：
+
+```text
+HUMAN=0：T4 无抬脚
+HUMAN=1：T4 无抬脚，minFz≈404N
+HUMAN=1 T6：仍会抬脚
+```
+
+膝：
+
+```text
+原先 knee bias 方向会导致更不稳
+默认先关闭膝 bias
+膝继续由独立屈曲/阻尼增益控制
+```
+
+结论：
+
+```text
+手写髋分支已进入主链路
+T4 可用
+T6 仍不稳定
+```
+
+支撑不变，Stage1 未修改。

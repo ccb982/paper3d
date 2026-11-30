@@ -7,6 +7,7 @@ export interface Stage2LegPolicy {
   kneeKp: number;
   kneeKd: number;
   hip2Bias: number;
+  knee2Bias: number;
 }
 
 export interface Stage2PolicyOut {
@@ -47,7 +48,7 @@ export function stage2Policy(st: Stage2State, budget: SupportBudget | null, pelv
     const kneeKd = clamp(1 + Math.abs(num('SQC_STAGE2_KNEE_D_GAIN', 0.5)) * kneeVel / thighScale * reserve, 1, kMax);
     const trunkGain = Math.abs(num('SQC_STAGE2_HIP_TRUNK_GAIN', 0));
     const hip2Bias = clamp(-trunkGain * trunkPitch, -Math.abs(num('SQC_STAGE2_HIP2_BIAS_CAP', 0.04)), Math.abs(num('SQC_STAGE2_HIP2_BIAS_CAP', 0.04)));
-    return { hipKp, hipKd, kneeKp, kneeKd, hip2Bias };
+    return { hipKp, hipKd, kneeKp, kneeKd, hip2Bias, knee2Bias: 0 };
   };
   return { l: make(st.l, 'l'), r: make(st.r, 'r'), authority: reserve };
 }

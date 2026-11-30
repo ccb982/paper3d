@@ -2,6 +2,7 @@ import type { World } from '../world';
 import type { Stage2State } from './stage2Detect';
 import { sampleFootContact } from './footContact';
 import { stage2Policy } from './stage2Policy';
+import { stage2HumanPosture } from './stage2HumanPosture';
 import type { SupportBudget } from './supportBudget';
 
 export interface Stage2Gain {
@@ -64,6 +65,13 @@ export function updateStage2Gains(st: Stage2State, dt: number, w?: World): void 
     const pelvisOmega = Math.hypot(av.x, av.z);
     const budget = (globalThis as { __SQC_SUPPORT_BUDGET?: SupportBudget }).__SQC_SUPPORT_BUDGET ?? null;
     const pol = stage2Policy(st, budget, pelvisOmega, st.trunkPitch);
+    const humanOn = num('SQC_STAGE2_HUMAN', 1) !== 0;
+    if (humanOn) {
+      const hp = stage2HumanPosture(st);
+      pol.l.hip2Bias = hp.l.hipBias; pol.l.knee2Bias = hp.l.kneeBias;
+      pol.r.hip2Bias = hp.r.hipBias; pol.r.knee2Bias = hp.r.kneeBias;
+      (globalThis as { __SQC_HUMAN_POSTURE?: unknown }).__SQC_HUMAN_POSTURE = hp;
+    }
     (globalThis as { __SQC_HIP_POLICY?: unknown }).__SQC_HIP_POLICY = pol;
     for (const side of ['l', 'r'] as const) {
       const p = side === 'l' ? pol.l : pol.r;
