@@ -8,7 +8,7 @@ const num = (k: string, d: number): number => {
 };
 
 export function applyStage2LateralHold(w: World, frame: FrameCommand): void {
-  if (num('SQC_S2_LATERAL_HOLD', 0) === 0) return;
+  if (num('SQC_S2_LATERAL_HOLD', 1) === 0) return;
   let refs = _ref.get(w);
   if (!refs) { refs = new Map(); _ref.set(w, refs); }
   const out: Record<string, number> = {};
