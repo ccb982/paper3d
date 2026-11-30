@@ -167,6 +167,7 @@ async function boot(): Promise<void> {
       postureAuthority: JSON.stringify((globalThis as { __SQC_POSTURE_AUTHORITY?: unknown }).__SQC_POSTURE_AUTHORITY ?? null),
       stage2Damping: JSON.stringify((globalThis as { __SQC_STAGE2_DAMPING?: unknown }).__SQC_STAGE2_DAMPING ?? null),
       jointDirection: JSON.stringify((globalThis as { __SQC_JOINT_DIRECTION?: unknown }).__SQC_JOINT_DIRECTION ?? null),
+      assistMagnet: JSON.stringify((globalThis as { __SQC_ASSIST_MAGNET?: unknown }).__SQC_ASSIST_MAGNET ?? null),
       lateralHold: JSON.stringify((globalThis as { __SQC_LATERAL_HOLD?: unknown }).__SQC_LATERAL_HOLD ?? null),
       footGripRoll: JSON.stringify((globalThis as { __SQC_FOOT_GRIP_ROLL?: unknown }).__SQC_FOOT_GRIP_ROLL ?? null),
       jointAudit: JSON.stringify((globalThis as { __SQC_JOINT_AUDIT?: unknown }).__SQC_JOINT_AUDIT ?? null),
@@ -654,6 +655,7 @@ async function boot(): Promise<void> {
   // ★ 用户：'用绘制的方式，绘制你设想中的关节'——纯 FK 画骨架（不跑物理）
   let overlay: THREE.LineSegments | null = null;
   let ikOverlay: THREE.LineSegments | null = null;
+  let magnetOverlay: THREE.LineSegments | null = null;
   const drawPoseOverlay = (): void => {
     const h = 1.5, k = -2.4, f = -0.3, h0 = -0.15, lean = 0.75;   // ★ 大腿抬到水平上方（躯干-大腿真45°）
     const th = 0.43, sh = 0.35, ft = 0.20;
@@ -690,7 +692,8 @@ async function boot(): Promise<void> {
       if (ikOverlay) { viewer.scene.remove(ikOverlay); ikOverlay.geometry.dispose(); ikOverlay = null; }
     };
     if (!court || !court.released) { hide(); return; }
-    const st = (globalThis as { __IK_STATE?: Record<string, Side> }).__IK_STATE;
+    const st = (globalThis as { __SQC_WORLD_IK?: Record<string, Side>; __IK_STATE?: Record<string, Side> }).__SQC_WORLD_IK
+      ?? (globalThis as { __IK_STATE?: Record<string, Side> }).__IK_STATE;
     if (!st) { hide(); return; }
     const pos: number[] = [];
     const col: number[] = [];
@@ -745,6 +748,36 @@ async function boot(): Promise<void> {
     ikOverlay = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false }));
     ikOverlay.renderOrder = 999;
     viewer.scene.add(ikOverlay);
+  };
+  const drawMagnetOverlay = (): void => {
+    const hide = (): void => {
+      if (magnetOverlay) { viewer.scene.remove(magnetOverlay); magnetOverlay.geometry.dispose(); magnetOverlay = null; }
+    };
+    if (!court || !court.released) { hide(); return; }
+    const mag = (globalThis as { __SQC_ASSIST_MAGNET?: Record<string, number> }).__SQC_ASSIST_MAGNET;
+    if (!mag) { hide(); return; }
+    const pts: number[] = [];
+    const line = (a: {x:number;y:number;z:number}, b: {x:number;y:number;z:number}): void => { pts.push(a.x,a.y,a.z,b.x,b.y,b.z); };
+    for (const key of ['hip','knee'] as const) {
+      const tau = mag[key] ?? 0;
+      if (Math.abs(tau) < 1e-3) continue;
+      for (const side of ['l','r'] as const) {
+        const i = sim.body.dofByName(`${key}_${side}`, 2);
+        if (i < 0) continue;
+        const d = sim.body.dofs[i]!;
+        const a = d.anchorWorld;
+        const ax = d.axisWorld;
+        const len = Math.max(-0.12, Math.min(0.12, tau * 0.0015));
+        line({x:a[0]!,y:a[1]!,z:a[2]!}, {x:a[0]!+ax[0]!*len,y:a[1]!+ax[1]!*len,z:a[2]!+ax[2]!*len});
+      }
+    }
+    if (pts.length === 0) { hide(); return; }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    if (magnetOverlay) { viewer.scene.remove(magnetOverlay); magnetOverlay.geometry.dispose(); }
+    magnetOverlay = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xff00ff, depthTest: false }));
+    magnetOverlay.renderOrder = 1000;
+    viewer.scene.add(magnetOverlay);
   };
   const pbBtn = (id: string): HTMLButtonElement | null => document.getElementById(id) as HTMLButtonElement | null;
   const setSpeed = (v: number): void => {
@@ -932,6 +965,7 @@ ${jointDump().join('\n')}`;
       }
     }
     drawIkOverlay();
+    drawMagnetOverlay();
     viewer.syncShowcase(sim, dt);
     viewer.render();
     updateHud(now);

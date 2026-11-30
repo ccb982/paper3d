@@ -1272,7 +1272,28 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const fzDownCap = Math.abs(num('SQC_SUPPORT_FZ_DOWN_CAP', 0.06));
     const footTargetY = footTargetPose ? footTargetPose.p.y - Math.max(-fzDownCap, Math.min(fzDownCap, fzDownK * fzForceErr)) : 0;
     const hipTargetIk = { x: hipXZ[s].x, y: legS.hip.y, z: hipXZ[s].z };
-    const worldIk = postureOn && worldGripOn && footTargetPose ? solveShankIKToFoot(w, legS, hipTargetIk, { x: footTargetPose.p.x, y: footTargetY, z: footTargetPose.p.z }) : null;
+    const ikFootTarget = footTargetPose ? { x: footTargetPose.p.x, y: footTargetY, z: footTargetPose.p.z } : null;
+    const worldIk = postureOn && worldGripOn && ikFootTarget ? solveShankIKToFoot(w, legS, hipTargetIk, ikFootTarget) : null;
+    if (worldIk && ikFootTarget) {
+      const H = hipTargetIk; const A = ikFootTarget;
+      const ux = A.x - H.x, uy = A.y - H.y, uz = A.z - H.z;
+      const dLen = Math.max(1e-5, Math.hypot(ux, uy, uz));
+      const u = { x: ux / dLen, y: uy / dLen, z: uz / dLen };
+      const along = (legS.l1 * legS.l1 - legS.l2 * legS.l2 + dLen * dLen) / (2 * dLen);
+      const h = Math.sqrt(Math.max(0, legS.l1 * legS.l1 - along * along));
+      const kdi = di(w, `knee_${s}`, 2);
+      const ka = kdi >= 0 ? w.body.dofs[kdi]!.anchorWorld : null;
+      const ax = ka ? ka[0]! - H.x : 0, ay = ka ? ka[1]! - H.y : 0, az = ka ? ka[2]! - H.z : 0;
+      const dot = ax * u.x + ay * u.y + az * u.z;
+      let nx = ax - dot * u.x, ny = ay - dot * u.y, nz = az - dot * u.z;
+      const nn = Math.hypot(nx, ny, nz) || 1;
+      nx /= nn; ny /= nn; nz /= nn;
+      const targetKnee = { x: H.x + u.x * along + nx * h, y: H.y + u.y * along + ny * h, z: H.z + u.z * along + nz * h };
+      const gv = globalThis as { __SQC_WORLD_IK?: Record<string, unknown> };
+      const ov = gv.__SQC_WORLD_IK ?? {};
+      ov[s] = { H, A, targetKnee, qRef: { hip2: worldIk.hip2, knee2: worldIk.knee2, foot2: worldIk.foot2 }, t: w.clock };
+      gv.__SQC_WORLD_IK = ov;
+    }
     const fzNom = Math.max(1, w.sk.massTotal * 9.81 * Math.max(0.1, Math.min(0.9, num('SQC_POSTURE_FZ_FRAC', 0.5))));
     const useActualLoad = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_POSTURE_ACTUAL_LOAD ?? '1') !== '0';
     const useActualFz = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_POSTURE_FZ_ACTUAL ?? '1') !== '0';
