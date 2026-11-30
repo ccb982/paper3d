@@ -21,7 +21,7 @@ const num = (k: string, d: number): number => {
 };
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
-export function stage2Policy(st: Stage2State, budget: SupportBudget | null, pelvisOmega: number): Stage2PolicyOut {
+export function stage2Policy(st: Stage2State, budget: SupportBudget | null, pelvisOmega: number, trunkPitch = 0): Stage2PolicyOut {
   const errScale = Math.max(0.01, Math.abs(num('SQC_STAGE2_HIP_ERR_SCALE', 0.12)));
   const velScale = Math.max(0.01, Math.abs(num('SQC_STAGE2_HIP_VEL_SCALE', 1.2)));
   const thighScale = Math.max(0.01, Math.abs(num('SQC_STAGE2_THIGH_VEL_SCALE', 2.0)));
@@ -33,16 +33,20 @@ export function stage2Policy(st: Stage2State, budget: SupportBudget | null, pelv
   const reserve = (budget ? clamp(budget.copReserve / 0.05, 0.2, 1) : 0.5) * staticScale;
   const disturbance = clamp(st.disturbanceNorm / Math.max(0.01, Math.abs(num('SQC_STAGE2_DIST_SCALE', 0.1))), 0, 1);
   const make = (leg: typeof st.l, side: 'l' | 'r'): Stage2LegPolicy => {
-    const e = Math.abs(leg.hip.err);
-    const v = Math.abs(leg.hip.qd);
-    const kv = Math.abs(leg.knee.qd);
-    const fzImb = clamp(Math.abs(st.copX - (side === 'l' ? st.copX : st.copX)) * 0, 0, 1);
-    const common = pelvisOmega / Math.max(0.1, Math.abs(num('SQC_STAGE2_PELVIS_SCALE', 1))) + disturbance + fzImb;
-    const hipKp = clamp(1 + hipPGain * (e / errScale + common) * reserve, 1, kMax);
-    const hipKd = clamp(1 + hipDGain * (v / velScale + common) * reserve, 1, kMax);
-    const kneeKp = clamp(1 + hipPGain * 0.5 * (Math.abs(leg.knee.err) / errScale + common) * reserve, 1, kMax);
-    const kneeKd = clamp(1 + thighDGain * (kv / thighScale + common) * reserve, 1, kMax);
-    const hip2Bias = clamp(-Math.abs(num('SQC_STAGE2_HIP2_BIAS_GAIN', 0.15)) * leg.hip.err * reserve, -Math.abs(num('SQC_STAGE2_HIP2_BIAS_CAP', 0.04)), Math.abs(num('SQC_STAGE2_HIP2_BIAS_CAP', 0.04)));
+    const hipErr = Math.abs(leg.hip.err);
+    const hipVel = Math.abs(leg.hip.qd);
+    const kneeErr = Math.abs(leg.knee.err);
+    const kneeVel = Math.abs(leg.knee.qd);
+    const pelvis = pelvisOmega / Math.max(0.1, Math.abs(num('SQC_STAGE2_PELVIS_SCALE', 1)));
+    const trunk = Math.abs(trunkPitch) / Math.max(0.01, Math.abs(num('SQC_STAGE2_TRUNK_SCALE', 0.15)));
+    const hipPosture = hipErr + pelvis + trunk;
+    const kneePosture = kneeErr + kneeVel / Math.max(0.1, Math.abs(num('SQC_STAGE2_KNEE_VEL_SCALE', 2)));
+    const hipKp = clamp(1 + hipPGain * (hipPosture / errScale + disturbance) * reserve, 1, kMax);
+    const hipKd = clamp(1 + hipDGain * (hipVel / velScale + pelvis) * reserve, 1, kMax);
+    const kneeKp = clamp(1 + Math.abs(num('SQC_STAGE2_KNEE_P_GAIN', 0.35)) * kneePosture / errScale * reserve, 1, kMax);
+    const kneeKd = clamp(1 + Math.abs(num('SQC_STAGE2_KNEE_D_GAIN', 0.5)) * kneeVel / thighScale * reserve, 1, kMax);
+    const trunkGain = Math.abs(num('SQC_STAGE2_HIP_TRUNK_GAIN', 0));
+    const hip2Bias = clamp(-trunkGain * trunkPitch, -Math.abs(num('SQC_STAGE2_HIP2_BIAS_CAP', 0.04)), Math.abs(num('SQC_STAGE2_HIP2_BIAS_CAP', 0.04)));
     return { hipKp, hipKd, kneeKp, kneeKd, hip2Bias };
   };
   return { l: make(st.l, 'l'), r: make(st.r, 'r'), authority: reserve };

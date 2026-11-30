@@ -3396,3 +3396,39 @@ SQC_STAGE2_IK_MAX_DEV=0.04
 ```
 
 所以下一步不是放宽目标，而是解决实际跟踪/支撑导致的实际角漂移。
+
+## 113. Stage2 髋/膝策略分离（2026-11-29）
+
+新增姿态量：
+
+```text
+trunkPitch / trunkRoll
+```
+
+策略：
+
+```text
+hipKp = 髋误差 + 骨盆速度 + 躯干倾角
+hipKd = 髋速度 + 骨盆速度
+kneeKp = 膝误差 + 膝速度（独立）
+kneeKd = 膝速度（独立）
+hip2Bias = 躯干倾角（默认 gain=0，先不猜符号）
+```
+
+不再：
+
+```text
+髋/膝共用 common gain
+hip2Bias 由 hip.err 驱动
+```
+
+回读：
+
+```text
+T4：无抬脚，minFz≈456N
+T6：firstLift≈1.30s
+hip err rms≈0.060 max≈0.081
+knee err rms≈0.043 max≈0.100
+```
+
+T4 稳定，T6 仍边缘。

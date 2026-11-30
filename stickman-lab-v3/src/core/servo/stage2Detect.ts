@@ -3,7 +3,7 @@ import { getLastPoseRefs } from './poseLayer';
 import { sampleFootContact } from './footContact';
 
 export interface Stage2DetectCtl {
-  sensors: { com: Float64Array; comVel: Float64Array };
+  sensors: { com: Float64Array; comVel: Float64Array; torsoTilt: Float64Array };
 }
 
 export interface JointDetect {
@@ -44,6 +44,8 @@ export interface Stage2State {
   disturbance: number;
   disturbanceNorm: number;
   poseErrMax: number;
+  trunkPitch: number;
+  trunkRoll: number;
   trigger: 'none' | 'ankle' | 'hip';
 }
 
@@ -92,6 +94,8 @@ export function detectStage2(w: World, ctl: Stage2DetectCtl): Stage2State {
   const comZ = ctl.sensors.com[2]!;
   const comVX = ctl.sensors.comVel[0]!;
   const comVZ = ctl.sensors.comVel[2]!;
+  const trunkPitch = ctl.sensors.torsoTilt[0] ?? 0;
+  const trunkRoll = ctl.sensors.torsoTilt[1] ?? 0;
   const xcomX = comX + comVX / omega;
   const xcomZ = comZ + comVZ / omega;
   const l = { hip: joint(w, 'hip_l', dt), knee: joint(w, 'knee_l', dt), ankle: joint(w, 'foot_l', dt) };
@@ -127,6 +131,6 @@ export function detectStage2(w: World, ctl: Stage2DetectCtl): Stage2State {
     l, r, hip: l.hip, knee: l.knee, ankle: l.ankle,
     comX, comY, comZ, comVX, comVZ, xcomX, xcomZ,
     copX, copZ, copMarginX: Number.isFinite(copMarginX) ? copMarginX : 0, copMarginZ: Number.isFinite(copMarginZ) ? copMarginZ : 0, copMargin: Number.isFinite(copMargin) ? copMargin : 0,
-    ankleSat, disturbance, disturbanceNorm, poseErrMax, trigger,
+    ankleSat, disturbance, disturbanceNorm, poseErrMax, trunkPitch, trunkRoll, trigger,
   };
 }

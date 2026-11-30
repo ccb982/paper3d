@@ -63,7 +63,7 @@ export function updateStage2Gains(st: Stage2State, dt: number, w?: World): void 
     const av = ti !== undefined ? w.body.bodies[ti]!.angvel() : { x: 0, y: 0, z: 0 };
     const pelvisOmega = Math.hypot(av.x, av.z);
     const budget = (globalThis as { __SQC_SUPPORT_BUDGET?: SupportBudget }).__SQC_SUPPORT_BUDGET ?? null;
-    const pol = stage2Policy(st, budget, pelvisOmega);
+    const pol = stage2Policy(st, budget, pelvisOmega, st.trunkPitch);
     (globalThis as { __SQC_HIP_POLICY?: unknown }).__SQC_HIP_POLICY = pol;
     for (const side of ['l', 'r'] as const) {
       const p = side === 'l' ? pol.l : pol.r;
