@@ -4057,3 +4057,94 @@ T6：
 T6 有改善
 T4 仍受支撑/髋耦合影响
 ```
+
+## 125. Stage2 支撑前馈修正与强姿态控制（2026-11-29）
+
+### 分层
+
+```text
+Stage1：支撑前馈力 tau_support_ff
+Stage2：支撑前馈修正 + 髋/膝强姿态控制
+Stage3：最终命令审计
+```
+
+Stage1 不再被视为“精确支撑求解”，而是：
+
+```text
+准的前馈 + 不精确的起点
+```
+
+### Stage2 支撑修正
+
+不重新求解完整支撑，只修 Stage1 前馈误差：
+
+```text
+tau_support = tau_support_ff + tau_trim
+```
+
+```text
+tau_trim = Kp_s * supportErr + Kd_s * supportErrRate
+```
+
+约束：
+
+```text
+fz 不丢
+CoP 不越界
+左右负载连续
+trim 限幅
+```
+
+### Stage2 强姿态控制
+
+髋/膝使用独立姿态 PD：
+
+```text
+tau_posture = Kp(qRef - q) + Kd(-qd)
+```
+
+特点：
+
+```text
+低频高刚度
+高阻尼
+高频不放大
+硬限幅
+```
+
+### 权限仲裁
+
+```text
+|hip/knee err| 大：
+  姿态优先
+  support trim 让权
+
+|hip/knee err| 小：
+  support trim 修正
+  姿态 PD 保持
+```
+
+### 关键边界
+
+```text
+不是 Stage2 重算一套支撑
+不是外部力
+不是 QP
+```
+
+而是：
+
+```text
+Stage1 前馈
+Stage2 修正前馈
+Stage2 压住髋/膝
+姿态优先，支撑让权
+```
+
+### 待实现文件
+
+```text
+stage2SupportTrim.ts
+stage2PostureAuthority.ts
+stage2Arbitration.ts
+```
