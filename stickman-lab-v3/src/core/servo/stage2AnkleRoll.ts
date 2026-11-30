@@ -14,7 +14,7 @@ function tiltRoll(q: { x: number; y: number; z: number; w: number }): number {
 }
 
 export function applyStage2AnkleRoll(w: World, frame: FrameCommand): void {
-  if (num('SQC_S2_ANKLE_ROLL', 1) === 0) return;
+  if (num('SQC_S2_ANKLE_ROLL', 0) === 0) return;
   const kp = Math.abs(num('SQC_S2_ANKLE_ROLL_KP', 50));
   const kd = Math.abs(num('SQC_S2_ANKLE_ROLL_KD', 5));
   const cap = Math.abs(num('SQC_S2_ANKLE_ROLL_CAP', 60));
