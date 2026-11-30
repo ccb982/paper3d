@@ -74,16 +74,18 @@ export function allocateStage1Pressure(w: World, st: Stage0State, mass: number):
     if (Math.abs(e) <= dead) return cur;
     return cur + clamp(e, -maxD, maxD);
   };
-  s.fzL = clamp(step(s.fzL, s.tgtFzL, maxDfz, deadFz), 0, total);
-  s.fzR = clamp(step(s.fzR, s.tgtFzR, maxDfz, deadFz), 0, total);
+  const snapFz = Math.abs(num('SQC_STAGE1_PRESSURE_SNAP_FZ', 30));
+  const snapCop = Math.abs(num('SQC_STAGE1_PRESSURE_SNAP_COP', 0.01));
+  s.fzL = clamp(Math.abs(s.fzL - s.tgtFzL) > snapFz ? s.tgtFzL : step(s.fzL, s.tgtFzL, maxDfz, deadFz), 0, total);
+  s.fzR = clamp(Math.abs(s.fzR - s.tgtFzR) > snapFz ? s.tgtFzR : step(s.fzR, s.tgtFzR, maxDfz, deadFz), 0, total);
   if (al && ar) {
     const sum = s.fzL + s.fzR;
     if (sum > 1e-6) { s.fzL = s.fzL / sum * total; s.fzR = s.fzR / sum * total; }
   }
-  s.copL = step(s.copL, s.tgtCopL, maxDcop, deadCop);
-  s.copR = step(s.copR, s.tgtCopR, maxDcop, deadCop);
-  s.copZL = step(s.copZL, s.tgtCopZL, maxDcop, deadCop);
-  s.copZR = step(s.copZR, s.tgtCopZR, maxDcop, deadCop);
+  s.copL = Math.abs(s.copL - s.tgtCopL) > snapCop ? s.tgtCopL : step(s.copL, s.tgtCopL, maxDcop, deadCop);
+  s.copR = Math.abs(s.copR - s.tgtCopR) > snapCop ? s.tgtCopR : step(s.copR, s.tgtCopR, maxDcop, deadCop);
+  s.copZL = Math.abs(s.copZL - s.tgtCopZL) > snapCop ? s.tgtCopZL : step(s.copZL, s.tgtCopZL, maxDcop, deadCop);
+  s.copZR = Math.abs(s.copZR - s.tgtCopZR) > snapCop ? s.tgtCopZR : step(s.copZR, s.tgtCopZR, maxDcop, deadCop);
   const bl = safeBox(l, 'x'); const br = safeBox(r, 'x');
   const bzl = safeBox(l, 'z'); const bzr = safeBox(r, 'z');
   s.copL = clamp(s.copL, bl.min, bl.max); s.copR = clamp(s.copR, br.min, br.max);
