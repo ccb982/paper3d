@@ -23,7 +23,10 @@ export function applyAssistMagnet(w: World, frame: FrameCommand): void {
     if (!Number.isFinite(rl) || !Number.isFinite(rr)) continue;
     const ref = ((rl ?? 0) + (rr ?? 0)) * 0.5;
     const q = (w.body.dofs[dl]!.angle + w.body.dofs[dr]!.angle) * 0.5;
-    const err = ref - q;
+    const rawErr = ref - q;
+    const dead = Math.abs(num(`SQC_ASSIST_${key.toUpperCase()}_DEAD`, 0.01));
+    const err = Math.sign(rawErr) * Math.max(0, Math.abs(rawErr) - dead);
+    if (Math.abs(err) < 1e-9) continue;
     const kp = Math.abs(num(`SQC_ASSIST_${key.toUpperCase()}_KP`, key === 'knee' ? 400 : 200));
     const cap = Math.abs(num(`SQC_ASSIST_${key.toUpperCase()}_CAP`, Math.min(w.body.dofs[dl]!.tauMax, w.body.dofs[dr]!.tauMax)));
     const tau = clamp(kp * err, -cap, cap);

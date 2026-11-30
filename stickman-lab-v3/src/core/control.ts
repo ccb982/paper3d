@@ -489,14 +489,9 @@ export class ControlModule {
         applyStage2Damping(this.world, frame);
         applyStage2JointTorque(this.world, frame);
         applyStage2LateralHold(this.world, frame);
-        applyAssistMagnet(this.world, frame);
-        applyFootGripRoll(this.world, frame);
-        applyStage2Damping(this.world, frame);
-        applyStage2JointTorque(this.world, frame);
-        applyStage2LateralHold(this.world, frame);
-        applyAssistMagnet(this.world, frame);
         applyFootGripRoll(this.world, frame);
         auditStage3Commands(this.world, frame);
+        applyAssistMagnet(this.world, frame);
         auditJointCommands(this.world, frame);
         (globalThis as { __SQC_JOINT_AUDIT?: unknown }).__SQC_JOINT_AUDIT = snapshotJointAudit(this.world);
         (globalThis as { __SQC_FRAME_COMMAND?: unknown }).__SQC_FRAME_COMMAND = frame;
