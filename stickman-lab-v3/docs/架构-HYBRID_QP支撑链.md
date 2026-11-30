@@ -4436,3 +4436,44 @@ hip2 跟踪 IK 能力不足
 支撑 tau 在 -30..-65N 之间变化
 阻尼只有 ±7N，压不住
 ```
+
+## 133. 多次逐帧回读：膝盖偏差其实是 IK qRef 跳变（2026-11-29）
+
+4 局 T4：
+
+```text
+run1 hip max 0.170 @1.98
+     knee max 0.263 @1.18
+run2 hip max 0.518 @1.58
+     knee max 0.061 @0.24
+run3 hip max 0.593 @1.59
+     knee max 0.059 @0.23
+run4 hip max 0.107 @1.99
+     knee max 0.065 @0.23
+```
+
+run1 knee 0.263 的根因：
+
+```text
+t=1.13  knee q=-1.843  qRef=-1.843
+t=1.16  knee q=-1.843  qRef=-1.587  ← 单帧跳变 0.256
+t=1.20  knee q=-1.834  qRef=-1.834
+```
+
+实际膝角没动，是 IK qRef 单帧伪跳变。
+
+处理：
+
+```text
+recordIkRef 增加限速
+|ΔqRef| > 0.03/frame 拒绝该帧
+```
+
+结果：
+
+```text
+knee maxerr 0.263 → 0.061
+```
+
+膝不再是主要问题。  
+髋仍是真实跟踪失败。

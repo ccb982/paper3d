@@ -25,6 +25,14 @@ export function resetPoseRefs(w: World): void { _refs.delete(w); _ik.delete(w); 
 export function recordIkRef(w: World, dof: number, rad: number): void {
   let m = _ik.get(w);
   if (!m) { m = new Map(); _ik.set(w, m); }
+  const prev = m.get(dof);
+  const maxStep = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_IK_REF_MAX_STEP ?? 0.03));
+  if (prev !== undefined && Math.abs(rad - prev) > maxStep) {
+    const g = globalThis as { __SQC_IK_REF_REJECT?: Record<string, number> };
+    g.__SQC_IK_REF_REJECT = g.__SQC_IK_REF_REJECT ?? {};
+    g.__SQC_IK_REF_REJECT[String(dof)] = rad - prev;
+    return;
+  }
   m.set(dof, rad);
 }
 export function getLastIkRefs(w: World): Map<number, number> { return _ik.get(w) ?? new Map(); }
