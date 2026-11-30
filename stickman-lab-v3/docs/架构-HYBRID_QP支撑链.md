@@ -3324,3 +3324,42 @@ maxFootY≈0.664
 
 已启用。  
 支撑有效性仍需继续修正。
+
+## 111. Stage1 压力分配姿态扰动实测（2026-11-29）
+
+条件：
+
+```text
+Stage2 kp/kd gain=0
+priority=0
+A: SQC_STAGE1_PRESSURE=0
+B: SQC_STAGE1_PRESSURE=1
+```
+
+前 0.8s：
+
+```text
+hipY std      A 0.0310  B 0.0333
+comY std      A 0.0087  B 0.0113
+footRoll std  A 9.03°   B 1.05°
+shankRoll std A 9.72°   B 0.32°
+```
+
+约 1.1–1.8s：
+
+```text
+hipY std      A 0.0249  B 0.0248
+comY std      A 0.0084  B 0.0093
+footRoll std  A 3.66°   B 4.39°
+shankRoll std A 0.91°   B 4.27°
+```
+
+结论：
+
+```text
+早期：压力分配反而明显降低脚/小腿姿态扰动
+后期：脚/小腿扰动略有增加
+髋高和 CoM 没有明显额外姿态扰动
+```
+
+Stage1 压力分配主要影响脚踝/小腿，不是髋部姿态。
