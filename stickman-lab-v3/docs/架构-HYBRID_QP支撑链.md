@@ -5988,3 +5988,149 @@ T4：0.65s 抬脚
 每腿 Fz 闭环能稳住前 0.8s
 不能解决后续失稳
 ```
+
+## 206. Stage2 重构设计（2026-11-30）
+
+### 边界
+
+```text
+Stage1：支撑力
+Stage2：姿态，参考 IK
+Stage3：门控通过后才允许辅助回正
+执行层：两套 PD
+```
+
+Stage2 只输出：
+
+```text
+qRef
+kp/kd
+authority
+```
+
+不输出：
+
+```text
+支撑 tau
+driveTau
+磁铁
+```
+
+### 当前 Stage2 问题
+
+```text
+stage2Policy：统一误差增益
+stage2HumanPosture：手写偏置
+stage2PostureControl：IK authority
+stage2Gains：乘 kp/kd
+```
+
+缺：
+
+```text
+明确的姿态状态机
+髋/膝独立策略
+人体肌肉刚度/阻尼表
+韧带被动项
+```
+
+### 目标结构
+
+```text
+stage2PostureState.ts
+  骨盆/躯干倾角
+  髋/膝实际角
+  IK 误差
+  CoM/CoP
+  状态：HOLD / HIP / KNEE / RECOVER
+
+stage2HipStrategy.ts
+  髋目标 = IK + 骨盆/躯干小修正
+  髋刚度/阻尼
+  限幅
+
+stage2KneeStrategy.ts
+  膝目标 = IK
+  屈曲/防塌
+  膝刚度/阻尼
+
+stage2Impedance.ts
+  人体刚度/阻尼范围
+  韧带 passive 刚度
+  共收缩
+  速率限制
+
+stage2Arbitration.ts
+  髋/膝/踝策略优先级
+  支撑不足时降权
+  Stage3 不稳定时冻结
+```
+
+### 手写策略
+
+```text
+HOLD：
+  误差在死区
+  qRef = IK
+  低修正
+
+HIP：
+  骨盆/躯干偏
+  髋目标小幅修正
+
+KNEE：
+  膝屈曲不足/过度
+  膝目标小幅修正
+
+RECOVER：
+  大扰动
+  只保稳定
+```
+
+### 人体参数
+
+```text
+髋：
+  kp 中高
+  kd 高
+  tau 上限人体范围
+
+膝：
+  kp 中
+  kd 高
+  屈曲范围限制
+
+踝：
+  kp/阻尼低
+  主要调 CoP
+```
+
+膝盖韧带：
+
+```text
+接近伸直：被动刚度升高
+正常屈曲：低被动刚度
+过屈：阻尼增加
+```
+
+韧带项作为独立 passive，不塞进 kp。
+
+### IK
+
+```text
+Stage2 唯一参考 = IK
+qRef 始终围绕 IK
+偏置限幅
+不跟随实际膝/髋漂移
+```
+
+### 验收
+
+```text
+Stage2 不写支撑
+Stage2 不写 driveTau
+髋/膝目标围绕 IK
+HOLD 状态无高频抖动
+HIP/KNEE 状态平滑切换
+Stage3 不稳定时 Stage2 不强行回正
+```
