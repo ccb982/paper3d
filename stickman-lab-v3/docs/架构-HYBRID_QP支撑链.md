@@ -6261,3 +6261,53 @@ hip/knee tauMax 足够（800/450）
 姿态回正在力矩上存在可行解
 但状态机/策略还没利用好
 ```
+
+## 210. Stage2 肌肉阻抗参数层（2026-11-30）
+
+新增：
+
+```text
+stage2Muscle.ts
+```
+
+只输出 PD 增益 scale：
+
+```text
+hip kp/kd
+knee kp/kd
+```
+
+人体基准：
+
+```text
+hip  kp1.15 kd1.35
+knee kp1.00 kd1.40
+```
+
+叠加激活/共收缩：
+
+```text
+activation = |err|/0.10 + |qd|/1.5
+scale 上限 1.8
+```
+
+不输出：
+
+```text
+tau
+driveTau
+支撑
+```
+
+回读：
+
+```text
+T0.8：8 帧抬脚，maxFootY≈0.096
+```
+
+结论：
+
+```text
+肌肉阻抗层已接入
+参数/状态还需继续修
+```
