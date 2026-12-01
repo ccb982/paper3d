@@ -5354,3 +5354,33 @@ squatFrame 没走到 worldIk 分支
 ```
 
 下一步查 `squatFrame` 的早期 return/分支，不再怀疑 footTargetPose。
+
+## 187. IK 已固定，qRef 在 0.52s 被别的写手覆盖（2026-11-30）
+
+```text
+t=0.431  worldIk kneeRef=-1.460  stage2 kneeRef=-1.458
+t=0.500  worldIk kneeRef=-1.460  stage2 kneeRef=-1.460
+t=0.521  worldIk kneeRef=-1.460  stage2 kneeRef=-1.114
+```
+
+H 在整个窗口固定：
+
+```text
+H = (-0.199, 0.536, 0.131)
+```
+
+结论：
+
+```text
+worldIk 现在已固定
+qRef 前半段也跟 IK
+0.521s 后 stage2 qRef 突跳
+```
+
+所以不是 IK 在变，是：
+
+```text
+另一个 pose/angle 写手覆盖了 Stage2 qRef
+```
+
+接下来查 0.52s 的最终 writer / `__PD_SPLIT`。
