@@ -6179,3 +6179,42 @@ T0.8：0.56s 抬脚
 结构已切换
 参数/状态阈值还没调好
 ```
+
+## 208. Stage2 五模块拆分（2026-11-30）
+
+新增：
+
+```text
+stage2PostureState.ts
+stage2HipStrategy.ts
+stage2KneeStrategy.ts
+stage2Impedance.ts
+stage2Arbitration.ts
+```
+
+职责：
+
+```text
+State：HOLD/HIP/KNEE/RECOVER
+HipStrategy：髋偏置
+KneeStrategy：膝偏置
+Impedance：髋/膝 kp/kd scale
+Arbitration：组合输出
+```
+
+控制器只做组装。
+
+结果：
+
+```text
+T0.8：无抬脚，minFz≈536N
+T2：0.64s 抬脚
+T4：0.58s 抬脚
+```
+
+结论：
+
+```text
+Stage2 模块边界清楚
+稳定性仍未解决
+```
