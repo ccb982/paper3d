@@ -42,9 +42,6 @@ import { applyLowerBodyPDDirect } from './command/lowerBodyPD';
 import { advanceStage, createFrameCommand, patchJoint } from './command/frameCommand';
 import { auditStage3Commands } from './servo/stage3Gate';
 import { auditJointCommands, snapshotJointAudit } from './servo/jointAudit';
-import { applyStage2Damping } from './servo/stage2Damping';
-import { applyStage2JointTorque } from './servo/stage2JointDirection';
-import { applyStage2LateralHold } from './servo/stage2LateralHold';
 import { applyAssistMagnet } from './servo/assistMagnet';
 import { applyFootGripRoll } from './servo/footGripRoll';
 import { supportClean } from './servo/supportClean';
@@ -486,9 +483,6 @@ export class ControlModule {
           } else if (p.kind === 'torque') frame.joints[p.dof]!.driveTau += p.tau ?? 0;
         }
         for (const [dof, tau] of antiG) if (lowerDofs.has(dof) && frame.joints[dof]!.driveTau === 0) frame.joints[dof]!.gravityTau += tau;
-        applyStage2Damping(this.world, frame);
-        applyStage2JointTorque(this.world, frame);
-        applyStage2LateralHold(this.world, frame);
         applyFootGripRoll(this.world, frame);
         auditStage3Commands(this.world, frame);
         applyAssistMagnet(this.world, frame);

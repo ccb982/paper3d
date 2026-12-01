@@ -5690,3 +5690,29 @@ Stage0.active
 → 左右分配
 → Stage1Ext ID
 ```
+
+## 197. 执行层两套 PD 收口（2026-11-30）
+
+Stage2 不再直接写 driveTau：
+
+```text
+stage2Damping
+stage2JointDirection
+stage2LateralHold
+```
+
+执行层只保留：
+
+```text
+姿态 PD：hip/thigh/knee
+支撑 PD：ankle/shin
+```
+
+Stage3 仍在最终命令审计之后，辅助磁铁默认关闭。
+
+```text
+Stage1：支撑力
+Stage2：姿态目标/增益/authority
+Stage3：门控 + 可选辅助
+执行层：两套 PD
+```
