@@ -201,6 +201,8 @@ async function boot(): Promise<void> {
       supportChainV2: JSON.stringify((globalThis as { __SQC_SUPPORT_CHAIN_V2?: unknown }).__SQC_SUPPORT_CHAIN_V2 ?? null),
       splitProbe: JSON.stringify((globalThis as { __PD_SPLIT?: unknown }).__PD_SPLIT ?? null),
       stage1Ext: JSON.stringify((globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT ?? null),
+      finalWriter: JSON.stringify((globalThis as { __SQC_FINAL_WRITER?: unknown }).__SQC_FINAL_WRITER ?? null),
+      allWriters: JSON.stringify((globalThis as { __SQC_ALL_WRITERS?: unknown }).__SQC_ALL_WRITERS ?? null),
       worldIk: JSON.stringify((globalThis as { __SQC_WORLD_IK?: unknown }).__SQC_WORLD_IK ?? null),
       ikGateWorld: JSON.stringify((globalThis as { __SQC_IK_GATE?: unknown }).__SQC_IK_GATE ?? null),
       postureGate: JSON.stringify((globalThis as { __SQC_POSTURE_GATE?: unknown }).__SQC_POSTURE_GATE ?? null),

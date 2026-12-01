@@ -5384,3 +5384,40 @@ qRef 前半段也跟 IK
 ```
 
 接下来查 0.52s 的最终 writer / `__PD_SPLIT`。
+
+## 188. 0.52s qRef 跳变：不是 writer 覆盖，是 PoseRef 缺失（2026-11-30）
+
+```text
+t=0.510 final: hip_l/2=ext:stage1.tau knee_l/2=ext:stage1.tau
+t=0.521 final: hip_l/2=ext:stage1.tau knee_l/2=ext:stage1.tau
+```
+
+所有提案：
+
+```text
+hip_l/2 : 只有 ext support stage1.tau
+knee_l/2: 只有 ext support stage1.tau
+```
+
+结论：
+
+```text
+0.52s 没有 angle/pose 写手
+qRef 不是被覆盖
+是 PoseRef 缺失后回退到实际角
+```
+
+即：
+
+```text
+Stage2/PoseRef 在 0.52s 消失
+qRef fallback = q
+```
+
+下一步：
+
+```text
+查为什么 pose/angle 写手在 0.52s 消失
+```
+
+不是 IK 目标。
