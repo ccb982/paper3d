@@ -5551,3 +5551,43 @@ Stage1 计算不是完全乱
 1. 查 fz target 330 → 687 → 319 的切换
 2. 查 idHip -35 时实际 Fz 为什么只有 260
 ```
+
+## 193. target 330→687 切换来源（2026-11-30）
+
+```text
+t=0.560 fz 114/187  ext 687/0  pressure 687/0  legacy 687/0
+t=0.571 fz 245/0    ext 687/0  pressure 687/0  legacy 687/0
+t=0.610 fz 0/56     ext 0/0    pressure 0/0    legacy 0/0
+```
+
+结论：
+
+```text
+不是 Stage1 ID 突然算错
+是 Stage1Pressure 先判定左脚 inactive
+→ 左脚 fz=0
+→ 全部负载给右脚
+→ target 687/0
+```
+
+后面：右脚也 inactive，target 0/0，支撑全灭。
+
+所以：
+
+```text
+target 切换 = 左右脚 active 状态切换
+active 掉 = contact/anchor/footY 判定
+```
+
+实际 Fz 低于 target 也是同一条链：
+
+```text
+目标只在一只脚
+实际接触/腿链送不到目标力
+```
+
+下一步：
+
+```text
+修 active/contact/anchor，不要修 Stage1 ID 公式
+```
