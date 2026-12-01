@@ -5591,3 +5591,28 @@ active 掉 = contact/anchor/footY 判定
 ```text
 修 active/contact/anchor，不要修 Stage1 ID 公式
 ```
+
+## 194. 单脚支撑回退（2026-11-30）
+
+问题：Stage0 判左脚 contact/anchor false 时，Stage1Pressure 把 fzL 清零。
+
+处理：
+
+```text
+footY < 0.15 且当前 fz=0
+执行器沿用上一帧该脚 fz
+```
+
+结果：
+
+```text
+T0.7：无抬脚，maxFootY≈0.079
+T2：仍 0.57s 抬脚
+```
+
+说明：
+
+```text
+单脚 fallback 能防瞬时断支
+但不能单独解决后续失稳
+```

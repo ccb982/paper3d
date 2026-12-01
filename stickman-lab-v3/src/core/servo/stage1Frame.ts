@@ -16,12 +16,15 @@ export function stage1Frame(w: World, st: Stage0State, mass: number, applyExt = 
   const pressureOn = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE1_PRESSURE ?? '1') !== '0';
   let target = pressureOn ? allocateStage1Pressure(w, st, mass) : buildSupportTarget(st, mass);
   if (target.feasible) _lastFeasible.set(w, target);
-  else {
-    const prev = _lastFeasible.get(w);
-    if (prev && String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE1_FALLBACK ?? '1') !== '0') {
-      target = { ...prev, feasible: true };
-      (globalThis as { __SQC_STAGE1_FALLBACK?: unknown }).__SQC_STAGE1_FALLBACK = { active: 1, fzL: prev.fzL, fzR: prev.fzR };
-    }
+  const prev = _lastFeasible.get(w);
+  if (prev && String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE1_FALLBACK ?? '1') !== '0') {
+    const yMax = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE1_FOOT_FALLBACK_Y ?? 0.15));
+    if (st.feet[0].footY < yMax && target.fzL < 1 && prev.fzL > 1) target = { ...target, fzL: prev.fzL, feasible: true };
+    if (st.feet[1].footY < yMax && target.fzR < 1 && prev.fzR > 1) target = { ...target, fzR: prev.fzR, feasible: true };
+  }
+  if (!target.feasible && prev) {
+    const body = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+    if (String(body.SQC_STAGE1_FALLBACK ?? '1') !== '0') target = { ...prev, feasible: true };
   }
   (globalThis as { __SQC_STAGE1?: unknown }).__SQC_STAGE1 = target;
   (globalThis as { __SQC_SUPPORT_BUDGET?: unknown }).__SQC_SUPPORT_BUDGET = buildSupportBudget(st, target, mass);
