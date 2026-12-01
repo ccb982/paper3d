@@ -5,7 +5,7 @@
 // 逐条件独立掷概率 → 产出掉落 {itemId,count} 列表。
 // 环境探测与背包落账都发生在调用方（WorldMode 组合层）：
 //   · 环境探测：ImpactReport（命中解析层一次性产出，见 ChunkManager.resolveImpact）
-//   · 落账+UI：ItemManager.addItem('player') + WorldUIManager 拾取提示
+//   · 落账+UI：ItemManager.grantItem(itemId, count, 'gather') + WorldUIManager 播报
 // 六种基础材料里三种由环境产出（设计定调 2026-09-08）：
 //   地面 → 固原岩 | 水面 → 酮凝集 | 耗尽原石晶体 → 异铁
 // ============================================================

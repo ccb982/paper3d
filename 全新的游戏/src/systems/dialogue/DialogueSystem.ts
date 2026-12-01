@@ -195,7 +195,7 @@ export class DialogueSystem {
           }
           // ★ 取 addItem 的返回值判成败（放不下 = false）→ 上层据此播报
           //   ★ 2026-12-01 用户：NPC 给的材料优先进飞船仓库，可用道具优先玩家背包
-          const ok = this.itemManager.storeByPreference(ef.id, count) !== null;
+          const ok = this.itemManager.grantItem(ef.id, count, 'npc').ok;
           this.onGrant?.({ kind: 'item', id: ef.id, count, success: ok });
           break;
         }
@@ -209,7 +209,7 @@ export class DialogueSystem {
               '已自动改走背包通道；请把配置改成 kind:\'item\'',
             );
             // ★ 2026-12-01：同上按偏好入账（材料→飞船仓库 / 可用道具→玩家背包）
-            const ok = this.itemManager.storeByPreference(ef.id, count) !== null;
+            const ok = this.itemManager.grantItem(ef.id, count, 'npc').ok;
             this.onGrant?.({ kind: 'item', id: ef.id, count, success: ok });
             break;
           }

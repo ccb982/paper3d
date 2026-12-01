@@ -797,16 +797,9 @@ export class WorldMode implements IGameMode {
     //   （用户定 2026-12-01：开局给的道具属于飞船物资）；**可放置的**（祖宗符/城墙/墙/无人机）
     //   仍优先玩家背包 —— 进图后要立刻能用到。飞船/背包满再依次回落。
     //   数量语义由各效果处理器决定（如 start_items：每件遗物 count × 拥有件数）
+    //   ★ 落层策略统一在 ItemManager.grantItem（可放置→玩家背包优先，材料→飞船仓优先）
     for (const g of relicGrantsFor(ctx.session, RELIC_ITEM_CONFIG, 'onRunStart')) {
-      const placeable = this.itemManager.isPlaceable(g.itemId);
-      for (const layer of placeable
-        ? (['player', 'ship', 'base'] as const)
-        : (['ship', 'player', 'base'] as const)) {
-        if (this.itemManager.hasSpace(layer, g.itemId, g.count)) {
-          this.itemManager.addItem(layer, g.itemId, g.count);
-          break;
-        }
-      }
+      this.itemManager.grantItem(g.itemId, g.count, 'relic_start');
     }
 
     // ---- ★ 死亡动画管线初始化 ----
@@ -1614,11 +1607,11 @@ export class WorldMode implements IGameMode {
     for (const t of this.timedRelics) {
       t.timer += dt;
       if (t.timer < t.interval) continue;
-      if (this.itemManager?.addItem('player', t.itemId, 1)) {
+      // ★ 周期补给严格进玩家背包（不进飞船仓）：满了保持就绪，下一帧重试
+      const g = this.itemManager?.grantItem(t.itemId, 1, 'relic_tick');
+      if (g?.ok) {
         t.timer -= t.interval;
-        // ★ 走右上角"获得物品"播报渠道（不再头顶浮字）
-        this.worldUIManager?.showPickupResult(t.itemId, true, 1);
-        this.worldUIManager?.flashItemAndRefresh(t.itemId);
+        this.announceGrant(true, g.itemId, g.count);
       } else {
         t.timer = t.interval; // 背包满：保持就绪，下一帧重试
       }
@@ -2454,9 +2447,8 @@ export class WorldMode implements IGameMode {
       const count = d.min + Math.floor(Math.random() * (d.max - d.min + 1));
       // ★ 敌人掉落（用户定 2026-12-01）：材料等不可用物资优先飞船仓库，
       //   可用道具（弹药/消耗品/装备）优先玩家背包；放不下才回落
-      const ok = this.itemManager.storeByPreference(d.itemId, count) !== null;
-      this.worldUIManager.showPickupResult(d.itemId, ok, count);
-      if (ok) this.worldUIManager.flashItemAndRefresh(d.itemId);
+      const g = this.itemManager.grantItem(d.itemId, count, 'enemy_drop');
+      this.announceGrant(g.ok, g.itemId, g.count);
     }
   }
 
@@ -2495,9 +2487,8 @@ export class WorldMode implements IGameMode {
     if (crystalIron > 0) drops.push({ itemId: 'iron_grain', count: crystalIron });
     for (const drop of drops) {
       // ★ 采集物默认进飞船仓库（用户定 2026-12-01）；飞船满了再回落到玩家背包
-      const ok = this.storeGatherDrop(drop.itemId, drop.count);
-      this.worldUIManager.showPickupResult(drop.itemId, ok, drop.count);
-      if (ok) this.worldUIManager.flashItemAndRefresh(drop.itemId);
+      const g = this.itemManager.grantItem(drop.itemId, drop.count, 'gather');
+      this.announceGrant(g.ok, g.itemId, g.count);
     }
   }
 
@@ -3469,12 +3460,23 @@ export class WorldMode implements IGameMode {
   }
 
   /**
+   * ★ 获得物品播报（唯一出口）：击杀掉落 / 采集 / 周期补给 都走这里。
+   *   · 成功 → 右上角「获得物品」+ 背包图标闪；
+   *   · 失败（背包满）→ 红字提示，不闪格子。
+   */
+  private announceGrant(ok: boolean, itemId: string, count: number): void {
+    this.worldUIManager?.showPickupResult(itemId, ok, count);
+    if (ok) this.worldUIManager?.flashItemAndRefresh(itemId);
+  }
+
+  /**
    * ★ 对话奖励上屏：对话/访客送物资或遗物时，走右上角「获得物品」播报。
    *   与击杀掉落、采集复用同一条渠道（WorldUIManager.showPickupResult），观感统一。
    *   · 背包满 → success=false → 红字「背包已满，无法拾取 X」；
    *   · 遗物不入背包 → 只播报、**不闪背包格子**（闪了也没有那个格子）。
    */
   private onDialogueGrant(g: DialogueGrant): void {
+    // ★ 遗物不入背包：播报照常（success 决定文案），但不闪背包格子（本来就没有那个格子）
     this.worldUIManager?.showPickupResult(g.id, g.success, g.count);
     if (g.success && g.kind === 'item') this.worldUIManager?.flashItemAndRefresh(g.id);
   }
@@ -3517,11 +3519,7 @@ export class WorldMode implements IGameMode {
   /** ★ 采集物入仓（用户定 2026-12-01）：默认进飞船仓库；飞船满了再回落到玩家背包。
    *  采集 / 采矿 / 砍伐等"从世界获取资源"的落点统一走这里（击杀掉落不在此列）。 */
   private storeGatherDrop(itemId: string, count: number): boolean {
-    if (!this.itemManager) return false;
-    if (this.itemManager.hasSpace('ship', itemId, count)
-      && this.itemManager.addItem('ship', itemId, count)) return true;
-    return this.itemManager.hasSpace('player', itemId, count)
-      && this.itemManager.addItem('player', itemId, count);
+    return this.itemManager?.grantItem(itemId, count, 'gather').ok === true;
   }
 
   /** ★ 采收（E 自动接触 / 子弹命中共享）：掉落入包 + 株采集次数 +1。
@@ -3543,10 +3541,9 @@ export class WorldMode implements IGameMode {
       this.chunks.advanceCollectible(c.cx, c.cz, c.index, cap);
       // ★ 采集粒子特效（金色飞散；替代原植株头顶飘字——获取提示走右上角播报）
       renderManager.fxRuntime?.spawn({ kind: 'pickupGlow', x: c.x, y: c.y + 0.35, z: c.z });
-      this.worldUIManager.showPickupResult(drop.itemId, true, count);
-      this.worldUIManager.flashItemAndRefresh(drop.itemId);
+      this.announceGrant(true, drop.itemId, count);
     } else if (!auto || this.autoPickToastCd <= 0) {
-      this.worldUIManager.showPickupResult(drop.itemId, false);
+      this.announceGrant(false, drop.itemId, count);
       if (auto) this.autoPickToastCd = 2;
     }
   }

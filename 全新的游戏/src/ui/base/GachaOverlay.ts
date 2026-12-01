@@ -14,7 +14,7 @@ import { Asset } from '../../vendor/player/index';
 import gachaPool from '../../config/gachaPool.json';
 import itemsJson from '../../config/items.json';
 import type { GameSession } from '../../core/Session';
-import { addItemToGrid } from '../../core/Session';
+import { ItemManager } from '../../systems/inventory/ItemManager';
 import { RELIC_ITEM_CONFIG } from '../../config/relics';
 import { ItemIconRegistry } from '../../services/item/ItemIconRegistry';
 
@@ -355,6 +355,8 @@ export class GachaOverlay {
     private session: GameSession,
     /** ★ 图标服务（与背包/加工台同一条绘制管线：色块兜底 / 六兄弟 FTX / 无人机动态 / 遗物 FTX） */
     private iconRegistry: ItemIconRegistry,
+    /** ★ 物品入账唯一入口（落层策略与掉落/采集/NPC 给物同口径） */
+    private itemManager: ItemManager,
   ) {
     // 根容器
     this.root = document.createElement('div');
@@ -1390,14 +1392,15 @@ export class GachaOverlay {
       }
 
       if (picked.kind === 'inRun') {
-        // 局内道具 → 入玩家背包（同层合并；背包满 → 白抽警示）
-        const added = addItemToGrid(s.inventories.player, picked.id, 1);
+        // 局内道具 → 走统一入账入口（按物品偏好落层：材料进飞船仓，可用道具进玩家背包）
+        //   ★ 池内目前全是消耗品/装备 → 仍是玩家背包优先；装满才回落，不再"白抽"
+        const granted = this.itemManager.grantItem(picked.id, 1, 'gacha');
         results.push({
           kind: 'inRun',
           id: picked.id,
           name: picked.name,
           rarity: picked.rarity,
-          description: added ? picked.description : picked.description + '（玩家背包已满，无法入账）',
+          description: granted.ok ? picked.description : picked.description + '（背包与仓库已满，无法入账）',
           isNew: false,
         });
       } else {

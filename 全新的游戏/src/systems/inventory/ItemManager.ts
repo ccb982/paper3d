@@ -23,6 +23,42 @@ export interface UseItemResult {
   healAmount?: number;
 }
 
+/** ★ 仓库层（base / ship / player） */
+export type InventoryLayer = keyof GameSession['inventories'];
+
+/** ★ 获得物品的「方式」——所有来源都必须声明这一个参数，
+ *  "放到哪里"由 GRANT_POLICY 统一决定，调用方不再写落层分支。 */
+export type ItemSource =
+  | 'enemy_drop'    // 击杀 / 实体掉落
+  | 'gather'        // 采集 / 采矿 / 砍伐（世界资源）
+  | 'npc'           // 对话 / NPC 给予
+  | 'relic_start'   // 出击开局 · 遗物发放
+  | 'relic_return'  // 返回基地 · 遗物发放
+  | 'relic_tick'    // 遗物周期补给（如祖宗发射器）
+  | 'gacha';        // 抽卡产出
+
+/** ★ 标准落层表（唯一真源）：获得方式 → 尝试顺序
+ *  'auto' = 按物品类型：材料等不可用物资 ship→player→base；
+ *           可用 / 可放置道具 player→ship→base（用户定 2026-12-01） */
+export const GRANT_POLICY: Record<ItemSource, 'auto' | readonly InventoryLayer[]> = {
+  enemy_drop: 'auto',
+  gather: ['ship', 'player'],
+  npc: 'auto',
+  relic_start: 'auto',
+  relic_return: 'auto',
+  relic_tick: ['player'],
+  gacha: 'auto',
+};
+
+/** ★ 获得物品结果（落账层 + 成败，供上层播报） */
+export interface GrantResult {
+  ok: boolean;
+  /** 实际落账层（全部放不下 = null） */
+  layer: InventoryLayer | null;
+  itemId: string;
+  count: number;
+}
+
 /** ★ 装备属性汇总（数值项全量；healProc 为 proc 配置而非数值，取单件生效） */
 export type EquipmentStatsTotal = Required<Omit<EquipmentStats, 'healProc'>> & { healProc: HealProcDef | null };
 
@@ -210,16 +246,24 @@ export class ItemManager {
     return !this.canUse(itemId) && !this.isPlaceable(itemId) && a.type !== 'ammo';
   }
 
-  /** ★ 按偏好入账（敌人掉落 / NPC 给予 / 采集等共用）：
-   *  候选层 ship→player→base 或 player→ship→base；全部放不下返回 null。 */
-  storeByPreference(itemId: string, count: number): 'player' | 'ship' | 'base' | null {
-    const order = this.prefersShipStorage(itemId)
-      ? (['ship', 'player', 'base'] as const)
-      : (['player', 'ship', 'base'] as const);
-    for (const layer of order) {
-      if (this.hasSpace(layer, itemId, count) && this.addItem(layer, itemId, count)) return layer;
+  /** ★ 获得物品统一入口：参数只表达"是什么 + 怎么获得的"，
+   *  "放到哪里"由 GRANT_POLICY 决定（材料→飞船仓，可用/可放置→玩家背包）。
+   *  · 合成产出不走这里：CraftingManager 的目标层由加工台 UI 明确选择。
+   *  · 返回实际落账层；全部放不下 = ok:false / layer:null */
+  grantItem(itemId: string, count: number, source: ItemSource): GrantResult {
+    if (count <= 0) return { ok: true, layer: null, itemId, count };
+    const policy = GRANT_POLICY[source];
+    const layers = policy === 'auto'
+      ? (this.prefersShipStorage(itemId)
+        ? (['ship', 'player', 'base'] as const)
+        : (['player', 'ship', 'base'] as const))
+      : policy;
+    for (const layer of layers) {
+      if (this.hasSpace(layer, itemId, count) && this.addItem(layer, itemId, count)) {
+        return { ok: true, layer, itemId, count };
+      }
     }
-    return null;
+    return { ok: false, layer: null, itemId, count };
   }
 
   /** 物品是否为可装备（items.json type === 'equip'） */

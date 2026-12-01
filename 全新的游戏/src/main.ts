@@ -888,9 +888,9 @@ function enterWorldMode(
       //   → 遗物"返回/天数"时机管线 → 推进天数 → BaseMode（内部 SaveSystem.save）
       if (currentSession) {
         const im = new ItemManager(currentSession);
-        // ★ 遗物「返回」时机（可授予道具；行囊落账）
+        // ★ 遗物「返回」时机（可授予道具；落层策略与开局发放同口径 → ItemManager.grantItem）
         for (const g of relicGrantsFor(currentSession, RELIC_ITEM_CONFIG, 'onRunEnd')) {
-          if (im.hasSpace('player', g.itemId, g.count)) im.addItem('player', g.itemId, g.count);
+          im.grantItem(g.itemId, g.count, 'relic_return');
         }
         currentSession.meta.day++;
         currentSession.meta.totalDaysSurvived++;
