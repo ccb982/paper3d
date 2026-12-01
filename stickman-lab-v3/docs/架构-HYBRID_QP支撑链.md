@@ -5328,3 +5328,29 @@ worldGripOn / footTargetPose / ikForVis
 ```
 
 不是改膝关节/支撑。
+
+## 186. 更正：footTargetPose 不是空（2026-11-30）
+
+之前探针没有 `worldIk` 字段，导致误判。
+
+实际：
+
+```text
+footTargetY ≈ 0.0686
+footTargetPose 存在
+```
+
+但：
+
+```text
+__SQC_WORLD_IK 仍为空
+```
+
+说明不是脚目标缺，而是：
+
+```text
+squatFrame 没走到 worldIk 分支
+或被前置 return 截断
+```
+
+下一步查 `squatFrame` 的早期 return/分支，不再怀疑 footTargetPose。
