@@ -5421,3 +5421,35 @@ qRef fallback = q
 ```
 
 不是 IK 目标。
+
+## 189. PoseRef 消失 writer 审计（2026-11-30）
+
+0.52s：
+
+```text
+final hip_l/2  = ext:stage1.tau
+final knee_l/2 = ext:stage1.tau
+```
+
+所有提案：
+
+```text
+hip_l/2  : ['ext:support:stage1.tau@100']
+knee_l/2 : ['ext:support:stage1.tau@100']
+```
+
+没有 angle/pose proposal。
+
+结论：
+
+```text
+不是 writer 覆盖
+是 PoseRef/angle writer 在 0.52s 不存在
+qRef 回退当前角
+```
+
+下一步：
+
+```text
+查 pdg/setPoseRef 为什么在 0.52s 不运行
+```
