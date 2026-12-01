@@ -6400,3 +6400,39 @@ tau util 仍≈0
 可行性检查已在线
 当前系统先丢 IK，再丢支撑
 ```
+
+## 213. Stage2 理论力矩/扰动提前量（2026-11-30）
+
+理论力矩：
+
+```text
+hip  kp=1200 kd=20
+knee kp=170  kd=8
+tauReq = kp*|err| + kd*|qd|
+```
+
+回读 T1：
+
+```text
+0.10  trig=ankle  IKerr=0.09  tauReq=138  util=0.17
+0.19  trig=hip    IKerr=0.24  tauReq=330  util=0.41
+0.28  IKerr=0.42  tauReq=541  util=0.68
+0.46  IKerr=0.59  tauReq=731  util=0.91
+0.74  Fz=0        tauReq=705  util=0.88
+```
+
+结论：
+
+```text
+扰动检测提前：0.10 ankle，0.19 hip
+IK 误差 0.28 时，力矩只用了 68%
+IK 误差 0.46 时，才接近 91%
+失效前存在力矩可行窗口
+```
+
+当前失败原因：
+
+```text
+不是没有理论力矩
+是实际 applied 没把理论力矩用出来
+```
