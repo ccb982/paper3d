@@ -5616,3 +5616,37 @@ T2：仍 0.57s 抬脚
 单脚 fallback 能防瞬时断支
 但不能单独解决后续失稳
 ```
+
+## 195. Stage1 单链重构（2026-11-30）
+
+Stage1 现在只走：
+
+```text
+hipY 目标/反馈
+→ FzDes
+→ CoPDes
+→ 左右脚力分配
+→ Stage1Ext ID
+```
+
+删除：
+
+```text
+Stage1Frame 的 pressure/legacy/fallback
+Stage1Ext 的 contact/footY gate
+```
+
+Stage1 不再判断 contact/anchor，也不看 IK。
+
+回读：
+
+```text
+T0.7：firstLift≈0.56s
+```
+
+结论：
+
+```text
+Stage1 链已收干净
+稳定性仍未解决
+```
