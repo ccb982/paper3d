@@ -5949,3 +5949,42 @@ T2 首次抬脚：
 ```text
 0.61s
 ```
+
+## 205. Stage1 每腿 Fz 力闭环（2026-11-30）
+
+在 Stage1Ext：
+
+```text
+forceErr = fzTarget - actualFz
+forceScale = 1 + Kp * clamp(forceErr/fzTarget, ±0.5)
+id.hip/knee/ankle *= forceScale
+```
+
+默认：
+
+```text
+SQC_STAGE1_FORCE_KP=0.4
+scale ∈ [0.5, 1.5]
+```
+
+A/B：
+
+```text
+KP=0   ：T0.8 0.59s 抬脚
+KP=0.4 ：T0.8 无抬脚
+KP=0.8 ：T0.8 无抬脚，minFz≈577N
+```
+
+但：
+
+```text
+T2：0.61s 抬脚
+T4：0.65s 抬脚
+```
+
+结论：
+
+```text
+每腿 Fz 闭环能稳住前 0.8s
+不能解决后续失稳
+```

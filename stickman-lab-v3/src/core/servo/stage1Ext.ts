@@ -70,6 +70,16 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
         contactKnee: contact[dyn.names.indexOf(`knee_${side}/2`)] ?? 0,
       };
     }
+    const forceErr = fzTarget - f.fz;
+    const forceScale = Math.max(
+      Math.abs(num('SQC_STAGE1_FORCE_SCALE_MIN', 0.5)),
+      Math.min(Math.abs(num('SQC_STAGE1_FORCE_SCALE_MAX', 1.5)),
+        1 + Math.abs(num('SQC_STAGE1_FORCE_KP', 0.4)) * Math.max(-0.5, Math.min(0.5, forceErr / Math.max(1, fzTarget)))));
+    id = { ...id, hip: id.hip * forceScale, knee: id.knee * forceScale, ankle: id.ankle * forceScale };
+    (globalThis as { __SQC_STAGE1_FORCE?: Record<string, number> }).__SQC_STAGE1_FORCE = {
+      ...((globalThis as { __SQC_STAGE1_FORCE?: Record<string, number> }).__SQC_STAGE1_FORCE ?? {}),
+      [side]: +forceScale.toFixed(3),
+    };
     if (num('SQC_STAGE1_NULL', 0) !== 0) {
       const jac = buildLegJacobian6(w, side, f.footX, f.footY, f.footZ);
       const mm = legMassMatrix(w, side);
