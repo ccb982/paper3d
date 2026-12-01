@@ -1,5 +1,6 @@
 export interface Stage0FootState {
   side: 'l' | 'r';
+  active: boolean;
   contact: boolean;
   footX: number;
   footY: number;

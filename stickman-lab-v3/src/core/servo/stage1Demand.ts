@@ -29,8 +29,8 @@ export function buildStage1Demand(w: World, st: Stage0State, mass: number): Supp
   s.copX += clamp(st.comX + st.comVX / omega - s.copX, -copRate * dt, copRate * dt);
   s.copZ += clamp(st.comZ + st.comVZ / omega - s.copZ, -copRate * dt, copRate * dt);
   const l = st.feet[0], r = st.feet[1];
-  const al = l.contact || l.anchorActive || l.footY < 0.15;
-  const ar = r.contact || r.anchorActive || r.footY < 0.15;
+  const al = l.active;
+  const ar = r.active;
   let fzL = 0, fzR = 0;
   if (al && ar) {
     const dz = r.footZ - l.footZ;

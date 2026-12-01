@@ -28,6 +28,7 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       fz: fc.fzFiltered,
       load: fc.fzFiltered,
       anchorActive: (a?.active ?? 0) === 1,
+      active: fc.contact || (a?.active ?? 0) === 1 || (Number.isFinite(fc.footY) && fc.footY < 0.15),
       anchorError: a?.err ?? 0,
     };
   };

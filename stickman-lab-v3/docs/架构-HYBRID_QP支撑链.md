@@ -5650,3 +5650,43 @@ T0.7：firstLift≈0.56s
 Stage1 链已收干净
 稳定性仍未解决
 ```
+
+## 196. Stage0/Stage1 职责收口（2026-11-30）
+
+Stage0 新增：
+
+```text
+Stage0FootState.active
+```
+
+判定：
+
+```text
+contact
+或 anchorActive
+或 footY < 0.15
+```
+
+Stage1Demand 只用：
+
+```text
+l.active / r.active
+```
+
+不再自己判断 contact/footY。
+
+删除：
+
+```text
+stage1Pressure.ts
+stage1KneeRelax.ts
+```
+
+Stage1 当前单链：
+
+```text
+Stage0.active
+→ hipY/Fz/CoP
+→ 左右分配
+→ Stage1Ext ID
+```
