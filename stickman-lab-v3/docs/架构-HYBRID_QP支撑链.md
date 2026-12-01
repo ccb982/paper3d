@@ -6572,3 +6572,38 @@ t=0.010 qdd=79   ok
 不能只看首帧
 当前不能只依赖 Stage2
 ```
+
+## 218. 伺服交接后首段加速度/权限（2026-11-30）
+
+交接后前几帧：
+
+```text
+t=0.004 qdd=0   auth=72N tauReq=0
+t=0.006 qdd=60  auth=73N tauReq=5
+t=0.008 qdd=74  auth=73N tauReq=7
+t=0.012 qdd=35  auth=71N tauReq=13
+t=0.033 qdd=42  auth=74N tauReq=29
+```
+
+结论：
+
+```text
+交接首段加速度 <= 80
+Stage2 authority≈72N
+tauReq < authority
+=> 交接时刻合格
+```
+
+但后面：
+
+```text
+tauReq 继续上升
+authority 只有约 72N
+```
+
+所以：
+
+```text
+交接首段：可以依赖 Stage2
+持续阶段：Stage2 权限还不够
+```
