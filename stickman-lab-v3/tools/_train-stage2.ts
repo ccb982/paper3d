@@ -13,6 +13,9 @@ const GEN = Number(process.env.TRAIN_GEN ?? 8);
 const ELITE = Math.max(2, Math.round(POP * 0.25));
 const T = Number(process.env.TRAIN_T ?? 1.2);
 const SIGMA0 = Number(process.env.TRAIN_SIGMA ?? 0.25);
+const W_ERR = Number(process.env.TRAIN_W_ERR ?? 8);
+const W_ACC = Number(process.env.TRAIN_W_ACC ?? 0.002);
+const W_SURV = Number(process.env.TRAIN_W_SURV ?? 1);
 
 const set = (w: number[]): void => {
   const p: Stage2PolicyWeights = { rows: STAGE2_POLICY_ROWS, cols: STAGE2_POLICY_COLS, w };
@@ -28,8 +31,9 @@ function episode(wts: number[]): number {
   w.reset();
   const court: CourtState | null = squatCourtSetup(w, ctl, 2.0);
   const ctx = { sensors: ctl.sensors, bal: ctl.warner, body: w.body };
-  let bad = 0;
+  let score = 0;
   let n = 0;
+  let alive = 0;
   const steps = Math.max(1, Math.round(T / w.dt));
   for (let s = 0; s < steps; s++) {
     supportClean(ctx, 'r');
@@ -40,13 +44,21 @@ function episode(wts: number[]): number {
     if (st) {
       const err = st.l.hip.err * st.l.hip.err + st.r.hip.err * st.r.hip.err
         + st.l.knee.err * st.l.knee.err + st.r.knee.err * st.r.knee.err;
-      bad += err;
+      const acc = st.l.hip.qddRaw ** 2 + st.r.hip.qddRaw ** 2
+        + st.l.knee.qddRaw ** 2 + st.r.knee.qddRaw ** 2;
+      score += W_SURV * w.dt - W_ERR * err * w.dt - W_ACC * acc * w.dt;
+      alive += w.dt;
       n++;
+      if (Math.max(Math.abs(st.l.hip.err), Math.abs(st.r.hip.err), Math.abs(st.l.knee.err), Math.abs(st.r.knee.err)) > 0.8) {
+        score -= 10;
+        break;
+      }
     }
-    if (court && court.fall >= 0) { bad += 20; break; }
+    if (court && court.fall >= 0) { score -= 20; break; }
+    const fz = w.body.footNormalForce('l', w.dt) + w.body.footNormalForce('r', w.dt);
+    if (fz < 50) { score -= 5; break; }
   }
-  const footLift = w.body.footNormalForce('l', w.dt) + w.body.footNormalForce('r', w.dt);
-  return -(bad / Math.max(1, n)) - (footLift < 100 ? 5 : 0) + (court && court.fall < 0 ? 1 : 0);
+  return score + (court && court.fall < 0 ? 2 : 0) + alive * 0.1;
 }
 
 const rndn = (): number => {

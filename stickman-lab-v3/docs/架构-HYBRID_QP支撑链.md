@@ -6666,3 +6666,52 @@ qddRaw（原始）
 ```text
 对 qddRaw 做更稳的估计/限幅
 ```
+
+## 220. Stage2 训练观测/动作/奖励（2026-11-30）
+
+观测归一化：
+
+```text
+IK err /0.30
+qd /3.0
+qddRaw /120
+trunk /0.30
+disturbance /0.50
+```
+
+动作限幅：
+
+```text
+hipBias ±0.08
+kneeBias ±0.06
+kp/kd scale 1.0–1.8
+```
+
+奖励：
+
+```text
++ 存活时间
+- IK 误差平方
+- 加速度平方
+```
+
+终止：
+
+```text
+IK err > 0.8
+fall
+Fz < 50
+```
+
+训练入口：
+
+```text
+TRAIN_POP=12 TRAIN_GEN=8 TRAIN_T=1.2 node tools/run.mjs _train-stage2
+```
+
+结论：
+
+```text
+观测、动作、奖励、终止已接上
+策略仍未训练稳定
+```

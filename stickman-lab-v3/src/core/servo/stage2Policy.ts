@@ -24,17 +24,19 @@ function weights(): Stage2PolicyWeights | null {
   } catch { return null; }
 }
 
+const nrm = (v: number, s: number): number => Math.max(-3, Math.min(3, v / Math.max(1e-6, s)));
+
 export function policyFeatures(st: Stage2State, reserve: number): number[] {
   return [
     1,
-    st.l.hip.err, st.r.hip.err,
-    st.l.knee.err, st.r.knee.err,
-    st.l.hip.qd, st.r.hip.qd,
-    st.l.knee.qd, st.r.knee.qd,
-    st.l.hip.qddRaw, st.r.hip.qddRaw,
-    st.l.knee.qddRaw, st.r.knee.qddRaw,
-    st.trunkPitch, st.trunkRoll,
-    st.disturbanceNorm, reserve,
+    nrm(st.l.hip.err, 0.30), nrm(st.r.hip.err, 0.30),
+    nrm(st.l.knee.err, 0.30), nrm(st.r.knee.err, 0.30),
+    nrm(st.l.hip.qd, 3.0), nrm(st.r.hip.qd, 3.0),
+    nrm(st.l.knee.qd, 3.0), nrm(st.r.knee.qd, 3.0),
+    nrm(st.l.hip.qddRaw, 120), nrm(st.r.hip.qddRaw, 120),
+    nrm(st.l.knee.qddRaw, 120), nrm(st.r.knee.qddRaw, 120),
+    nrm(st.trunkPitch, 0.30), nrm(st.trunkRoll, 0.30),
+    nrm(st.disturbanceNorm, 0.50), nrm(reserve, 1.0),
   ];
 }
 
