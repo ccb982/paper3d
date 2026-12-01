@@ -6311,3 +6311,53 @@ T0.8：8 帧抬脚，maxFootY≈0.096
 肌肉阻抗层已接入
 参数/状态还需继续修
 ```
+
+## 211. Stage2 学习策略接口（2026-11-30）
+
+新增：
+
+```text
+stage2Policy.ts
+tools/_train-stage2.ts
+```
+
+策略输出：
+
+```text
+hipBias L/R
+kneeBias L/R
+hipKpScale L/R
+kneeKpScale L/R
+```
+
+输入：
+
+```text
+IK err L/R
+hip/knee qd L/R
+trunkPitch/roll
+disturbanceNorm
+reserve
+```
+
+约束：
+
+```text
+只输出 bias + kp/kd scale
+不出 tau
+不出支撑
+仍由 PD 执行
+```
+
+训练入口：
+
+```text
+TRAIN_POP=12 TRAIN_GEN=8 TRAIN_T=1.2 node tools/run.mjs _train-stage2
+```
+
+当前：
+
+```text
+线性策略 + CEM 可运行
+尚未训练出稳定策略
+```

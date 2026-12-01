@@ -4,6 +4,7 @@ import { stage2PostureState, type PostureState } from './stage2PostureState';
 import { stage2Impedance } from './stage2Impedance';
 import { hipBias } from './stage2HipStrategy';
 import { kneeBias } from './stage2KneeStrategy';
+import { stage2Policy } from './stage2Policy';
 
 export interface Stage2LegCmd {
   hipBias: number;
@@ -23,13 +24,14 @@ export interface Stage2PostureCmd {
 export function stage2Arbitration(st: Stage2State, budget: SupportBudget | null): Stage2PostureCmd {
   const ctx = stage2PostureState(st, budget);
   const imp = stage2Impedance(st, ctx.reserve);
+  const learned = stage2Policy(st, ctx.reserve);
   const make = (leg: Stage2State['l'], g: typeof imp.l): Stage2LegCmd => ({
-    hipBias: hipBias(st, leg, ctx.state),
-    kneeBias: kneeBias(st, leg, ctx.state),
-    hipKpScale: g.hipKpScale,
-    hipKdScale: g.hipKdScale,
-    kneeKpScale: g.kneeKpScale,
-    kneeKdScale: g.kneeKdScale,
+    hipBias: learned ? (leg === st.l ? learned.l.hipBias : learned.r.hipBias) : hipBias(st, leg, ctx.state),
+    kneeBias: learned ? (leg === st.l ? learned.l.kneeBias : learned.r.kneeBias) : kneeBias(st, leg, ctx.state),
+    hipKpScale: learned ? (leg === st.l ? learned.l.hipKpScale : learned.r.hipKpScale) : g.hipKpScale,
+    hipKdScale: learned ? (leg === st.l ? learned.l.hipKdScale : learned.r.hipKdScale) : g.hipKdScale,
+    kneeKpScale: learned ? (leg === st.l ? learned.l.kneeKpScale : learned.r.kneeKpScale) : g.kneeKpScale,
+    kneeKdScale: learned ? (leg === st.l ? learned.l.kneeKdScale : learned.r.kneeKdScale) : g.kneeKdScale,
     authority: ctx.reserve,
   });
   return { l: make(st.l, imp.l), r: make(st.r, imp.r), state: ctx.state };

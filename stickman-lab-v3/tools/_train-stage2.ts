@@ -1,0 +1,79 @@
+import './_env-web';
+import './_boot';
+import { World } from '../src/core/world';
+import { ControlModule } from '../src/core/control';
+import { squatCourtSetup, squatFrame, type CourtState } from '../src/core/servo/squat';
+import { supportClean } from '../src/core/servo/supportClean';
+import { STAGE2_POLICY_COLS, STAGE2_POLICY_ROWS, type Stage2PolicyWeights } from '../src/core/servo/stage2Policy';
+import type { Stage2State } from '../src/core/servo/stage2Detect';
+
+const N = STAGE2_POLICY_ROWS * STAGE2_POLICY_COLS;
+const POP = Number(process.env.TRAIN_POP ?? 12);
+const GEN = Number(process.env.TRAIN_GEN ?? 8);
+const ELITE = Math.max(2, Math.round(POP * 0.25));
+const T = Number(process.env.TRAIN_T ?? 1.2);
+const SIGMA0 = Number(process.env.TRAIN_SIGMA ?? 0.25);
+
+const set = (w: number[]): void => {
+  const p: Stage2PolicyWeights = { rows: STAGE2_POLICY_ROWS, cols: STAGE2_POLICY_COLS, w };
+  (globalThis as { __SQC_STAGE2_POLICY_WEIGHTS?: unknown }).__SQC_STAGE2_POLICY_WEIGHTS = p;
+};
+
+function episode(wts: number[]): number {
+  set(wts);
+  const w = new World();
+  const ctl = new ControlModule(w, { postureTone: 8 });
+  ctl.actions.idleEnabled = false;
+  w.controller = ctl;
+  w.reset();
+  const court: CourtState | null = squatCourtSetup(w, ctl, 2.0);
+  const ctx = { sensors: ctl.sensors, bal: ctl.warner, body: w.body };
+  let bad = 0;
+  let n = 0;
+  const steps = Math.max(1, Math.round(T / w.dt));
+  for (let s = 0; s < steps; s++) {
+    supportClean(ctx, 'r');
+    supportClean(ctx, 'l');
+    w.advance(1);
+    if (court) squatFrame(w, ctl, court);
+    const st = (globalThis as { __SQC_STAGE2_STATE?: Stage2State }).__SQC_STAGE2_STATE;
+    if (st) {
+      const err = st.l.hip.err * st.l.hip.err + st.r.hip.err * st.r.hip.err
+        + st.l.knee.err * st.l.knee.err + st.r.knee.err * st.r.knee.err;
+      bad += err;
+      n++;
+    }
+    if (court && court.fall >= 0) { bad += 20; break; }
+  }
+  const footLift = w.body.footNormalForce('l', w.dt) + w.body.footNormalForce('r', w.dt);
+  return -(bad / Math.max(1, n)) - (footLift < 100 ? 5 : 0) + (court && court.fall < 0 ? 1 : 0);
+}
+
+const rndn = (): number => {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+};
+
+let mu = new Array<number>(N).fill(0);
+let sigma = new Array<number>(N).fill(SIGMA0);
+const best: { score: number; w: number[] } = { score: -Infinity, w: mu.slice() };
+for (let g = 0; g < GEN; g++) {
+  const pop: Array<{ score: number; w: number[] }> = [];
+  for (let p = 0; p < POP; p++) {
+    const w = mu.map((m, i) => m + sigma[i]! * rndn());
+    pop.push({ score: episode(w), w });
+  }
+  pop.sort((a, b) => b.score - a.score);
+  if (pop[0]!.score > best.score) { best.score = pop[0]!.score; best.w = pop[0]!.w; }
+  const elite = pop.slice(0, ELITE);
+  mu = new Array<number>(N).fill(0);
+  for (const e of elite) for (let i = 0; i < N; i++) mu[i]! += e.w[i]! / elite.length;
+  sigma = new Array<number>(N).fill(0);
+  for (const e of elite) for (let i = 0; i < N; i++) sigma[i]! += (e.w[i]! - mu[i]!) ** 2;
+  for (let i = 0; i < N; i++) sigma[i] = Math.max(0.02, Math.sqrt(sigma[i]! / elite.length));
+  console.log(`gen=${g} best=${best.score.toFixed(4)} cur=${pop[0]!.score.toFixed(4)}`);
+}
+set(best.w);
+console.log(`RESULT ${JSON.stringify({ rows: STAGE2_POLICY_ROWS, cols: STAGE2_POLICY_COLS, w: best.w })}`);

@@ -128,10 +128,12 @@ export function detectStage2(w: World, ctl: Stage2DetectCtl): Stage2State {
   const satTh = Math.abs(num('SQC_STAGE2_ANKLE_SAT', 0.7));
   const poseTh = Math.abs(num('SQC_STAGE2_POSE_ERR', 0.12));
   const trigger = ankleSat > satTh || disturbanceNorm > hipTh || poseErrMax > poseTh ? 'hip' : disturbanceNorm > ankleTh ? 'ankle' : 'none';
-  return {
+  const out: Stage2State = {
     l, r, hip: l.hip, knee: l.knee, ankle: l.ankle,
     comX, comY, comZ, comVX, comVZ, xcomX, xcomZ,
     copX, copZ, copMarginX: Number.isFinite(copMarginX) ? copMarginX : 0, copMarginZ: Number.isFinite(copMarginZ) ? copMarginZ : 0, copMargin: Number.isFinite(copMargin) ? copMargin : 0,
     ankleSat, disturbance, disturbanceNorm, poseErrMax, trunkPitch, trunkRoll, trigger,
   };
+  (globalThis as { __SQC_STAGE2_STATE?: unknown }).__SQC_STAGE2_STATE = out;
+  return out;
 }
