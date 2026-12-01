@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import './_env-web';
 import './_boot';
 import { World } from '../src/core/world';
@@ -88,4 +90,17 @@ for (let g = 0; g < GEN; g++) {
   console.log(`gen=${g} best=${best.score.toFixed(4)} cur=${pop[0]!.score.toFixed(4)}`);
 }
 set(best.w);
-console.log(`RESULT ${JSON.stringify({ rows: STAGE2_POLICY_ROWS, cols: STAGE2_POLICY_COLS, w: best.w })}`);
+const record = { time: new Date().toISOString(), source: 'tools/_train-stage2.ts', score: best.score, rows: STAGE2_POLICY_ROWS, cols: STAGE2_POLICY_COLS, w: best.w };
+const dir = path.resolve('data/stage2');
+fs.mkdirSync(dir, { recursive: true });
+const resultsPath = path.join(dir, 'results.json');
+let hist: unknown[] = [];
+try { hist = JSON.parse(fs.readFileSync(resultsPath, 'utf8')) as unknown[]; } catch {}
+hist.push(record);
+fs.writeFileSync(resultsPath, JSON.stringify(hist, null, 2));
+fs.writeFileSync(path.join(dir, 'best.json'), JSON.stringify(record, null, 2));
+fs.mkdirSync(path.resolve('public'), { recursive: true });
+fs.writeFileSync(path.resolve('public/stage2-policy.json'), JSON.stringify(record, null, 2));
+console.log(`RESULT ${JSON.stringify(record)}`);
+console.log('SAVED data/stage2/best.json');
+console.log('SAVED public/stage2-policy.json');

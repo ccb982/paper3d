@@ -6715,3 +6715,31 @@ TRAIN_POP=12 TRAIN_GEN=8 TRAIN_T=1.2 node tools/run.mjs _train-stage2
 观测、动作、奖励、终止已接上
 策略仍未训练稳定
 ```
+
+## 221. 网页 Stage2 训练按钮（2026-11-30）
+
+新增：
+
+```text
+index.html：Stage2训练按钮 + 日志面板
+main.ts：POST /api/stage2-train，轮询状态
+vite.config.ts：dev 中间件启动 tools/_train-stage2
+```
+
+保存：
+
+```text
+data/stage2/best.json       最新最优
+data/stage2/results.json    历史
+public/stage2-policy.json   网页可直接 fetch
+```
+
+使用：
+
+```text
+npm run dev
+打开网页
+点 Stage2训练
+```
+
+训练结束后面板显示日志和保存路径。

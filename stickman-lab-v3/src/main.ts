@@ -390,7 +390,7 @@ async function boot(): Promise<void> {
     for (const b of buttons) b.classList.toggle('active', b === btn);
   };
 
-  function act(name: string, btn: HTMLButtonElement): void {
+  async function act(name: string, btn: HTMLButtonElement): Promise<void> {
     if (name !== 'court' && name !== 'writerdbg') court = null;
     if (name !== 'squatdown') { pendingSquatDown = false; squatDownArmed = false; }
     switch (name) {
@@ -569,6 +569,38 @@ async function boot(): Promise<void> {
         squatDownArmed = false;
         setActive(btn);
         break;
+      case 's2train': {
+        const panel = document.getElementById('s2train');
+        if (panel) panel.style.display = 'block';
+        const setPanel = (t: string): void => { if (panel) panel.textContent = t; };
+        setPanel('Stage2训练：启动中…');
+        try {
+          const r = await fetch('/api/stage2-train', { method: 'POST' });
+          const j = await r.json() as { ok?: boolean; running?: boolean; error?: string };
+          if (!j.ok && !j.running) throw new Error(j.error ?? '启动失败');
+        } catch (e) {
+          setPanel(`Stage2训练：无法启动（需要 npm run dev）\n${String(e)}`);
+          break;
+        }
+        btn.textContent = 'Stage2训练：运行中';
+        const timer = window.setInterval(async () => {
+          try {
+            const r = await fetch('/api/stage2-train');
+            const j = await r.json() as { running: boolean; exitCode: number | null; log: string };
+            const lines = j.log.trim().split(/\r?\n/);
+            const tail = lines.slice(-18).join('\n');
+            setPanel(`Stage2训练：${j.running ? '运行中' : j.exitCode === 0 ? '完成' : '结束'}${j.exitCode === null ? '' : ` exit=${j.exitCode}`}\n保存：data/stage2/best.json\n网页：public/stage2-policy.json\n\n${tail}`);
+            if (!j.running) {
+              window.clearInterval(timer);
+              btn.textContent = 'Stage2训练：完成';
+            }
+          } catch (e) {
+            setPanel(`Stage2训练：读取状态失败\n${String(e)}`);
+            window.clearInterval(timer);
+          }
+        }, 1000);
+        break;
+      }
       case 'writerdbg': {
         const on = __ENV.WR_DBG !== '1';
         __ENV.WR_DBG = on ? '1' : '0';
@@ -590,7 +622,7 @@ async function boot(): Promise<void> {
     }
   }
   for (const b of buttons) {
-    b.addEventListener('click', () => act(b.dataset.act ?? '', b));
+    b.addEventListener('click', () => { void act(b.dataset.act ?? '', b); });
   }
 
   function maybeSquatHandoff(): void {

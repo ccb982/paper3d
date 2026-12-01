@@ -92,6 +92,14 @@
         padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px;
         background: #fff; color: var(--ink);
       }
+      #s2train {
+        left: 12px; bottom: 92px;
+        width: min(560px, calc(100vw - 24px));
+        max-height: 36vh; overflow: auto;
+        padding: 10px 12px; display: none;
+        white-space: pre-wrap; user-select: text;
+      }
+      #s2train b { color: var(--accent); }
       .hint {
         left: 12px; bottom: 12px; top: auto; right: auto;
         padding: 8px 12px;
@@ -111,6 +119,7 @@
       <button data-act="oneleg">单腿站立（右腿支撑）</button>
       <button data-act="court">法庭（单腿静置2s→放开判死）</button>
       <button data-act="squatdown">蹲下过程（stand→squat 交接）</button>
+      <button data-act="s2train">Stage2训练：打开</button>
       <button data-act="writerdbg">写手审计：关</button>
       <button data-act="noupper">上身重力：正常</button>
       <button data-act="push">蹬地挺腰（纯力矩）</button>
@@ -129,6 +138,9 @@
       <button data-act="limp">松手（纯被动）</button>
       <button data-act="reset">复位</button>
     </div>
+    <div class="panel" id="s2train">Stage2训练：未开始
+保存：data/stage2/best.json
+网页：public/stage2-policy.json</div>
     <div id="hud-tools">
       <button id="hud-copy">复制HUD</button>
     </div>
