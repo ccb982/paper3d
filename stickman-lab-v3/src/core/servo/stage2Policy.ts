@@ -31,6 +31,8 @@ export function policyFeatures(st: Stage2State, reserve: number): number[] {
     st.l.knee.err, st.r.knee.err,
     st.l.hip.qd, st.r.hip.qd,
     st.l.knee.qd, st.r.knee.qd,
+    st.l.hip.qddRaw, st.r.hip.qddRaw,
+    st.l.knee.qddRaw, st.r.knee.qddRaw,
     st.trunkPitch, st.trunkRoll,
     st.disturbanceNorm, reserve,
   ];
@@ -60,5 +62,5 @@ export function stage2Policy(st: Stage2State, reserve: number): Stage2PolicyActi
   return { l: mk(y[0]!, y[1]!, y[2]!, y[3]!), r: mk(y[4]!, y[5]!, y[6]!, y[7]!) };
 }
 
-export const STAGE2_POLICY_ROWS = 13;
+export const STAGE2_POLICY_ROWS = 17;
 export const STAGE2_POLICY_COLS = 8;

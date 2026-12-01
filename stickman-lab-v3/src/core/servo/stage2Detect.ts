@@ -11,6 +11,7 @@ export interface JointDetect {
   q: number;
   qd: number;
   qdd: number;
+  qddRaw: number;
   aIk: number;
   err: number;
   aErr: number;
@@ -82,7 +83,7 @@ function joint(w: World, name: string, dt: number): JointDetect {
   const aIk = kp * (qRef - q) - kd * qd;
   const aErrRaw = qdd - aIk;
   const aDead = Math.abs(num('SQC_STAGE2_AERR_DEAD', 2));
-  return { qRef, q, qd, qdd, aIk, err: qRef - q, aErr: Math.abs(aErrRaw) < aDead ? 0 : aErrRaw };
+  return { qRef, q, qd, qdd, qddRaw: raw, aIk, err: qRef - q, aErr: Math.abs(aErrRaw) < aDead ? 0 : aErrRaw };
 }
 
 export function detectStage2(w: World, ctl: Stage2DetectCtl): Stage2State {

@@ -6607,3 +6607,62 @@ authority 只有约 72N
 交接首段：可以依赖 Stage2
 持续阶段：Stage2 权限还不够
 ```
+
+## 219. IK 偏差与加速度准确性（2026-11-30）
+
+IK：
+
+```text
+err = qRef - q
+qRef 固定
+IK err 与 qRef-q 完全一致
+```
+
+结论：
+
+```text
+IK 偏差准
+```
+
+加速度：
+
+```text
+qdd 是低通+死区后的值
+qdd vs 原始 dqd/dt 差 2–10 倍
+```
+
+回读：
+
+```text
+t=0.006 qdd=12.5 raw=62.5
+t=0.006 qddK=-62 rawK=-310
+```
+
+结论：
+
+```text
+qdd 不准
+原始加速度噪声大
+```
+
+修改：
+
+```text
+JointDetect 增加 qddRaw
+Stage2 policy 输入加入 hip/knee qddRaw
+```
+
+现在 Stage2 看：
+
+```text
+IK err
+qd
+qdd（滤波）
+qddRaw（原始）
+```
+
+仍需：
+
+```text
+对 qddRaw 做更稳的估计/限幅
+```
