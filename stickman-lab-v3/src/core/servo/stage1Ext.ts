@@ -112,7 +112,7 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
       let t = trimSupportTau(w, name, Math.max(-cap, Math.min(cap, limitJointTorque(name, tau))));
       if (/^(hip_|knee_)/.test(name)) t = slewSupportTau(w, name, t);
       let authorityScale = 1;
-      if (/^(hip_|knee_)/.test(name) && num('SQC_POSTURE_AUTHORITY', 1) !== 0) {
+      if (/^(hip_|knee_)/.test(name) && num('SQC_POSTURE_AUTHORITY', 0) !== 0) {
         const s2 = (globalThis as { __SQC_STAGE2_STATE?: { l?: Record<string, { err?: number }>; r?: Record<string, { err?: number }> } }).__SQC_STAGE2_STATE;
         const leg = s2?.[name.endsWith('_l') ? 'l' : 'r'];
         const key = name.startsWith('hip_') ? 'hip' : 'knee';

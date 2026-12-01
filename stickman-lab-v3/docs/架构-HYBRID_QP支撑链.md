@@ -6513,3 +6513,36 @@ fzAct 843 → 549
 ```
 
 这是明显的执行链/支撑力失败，不是 Stage2 策略问题。
+
+## 216. Stage1 支撑不再被 Stage2 误差缩放（2026-11-30）
+
+发现：
+
+```text
+stage1Ext 中 SQC_POSTURE_AUTHORITY 默认 1
+hip/knee 支撑 tau 会按 Stage2 姿态误差缩小
+误差越大，支撑越小
+```
+
+这是 Stage2 抢 Stage1 支撑的直接冲突。
+
+修改：
+
+```text
+SQC_POSTURE_AUTHORITY 默认 0
+```
+
+结果：
+
+```text
+T0.8：无抬脚，minFz≈159
+T2：0.96s 抬脚（之前 0.65s）
+```
+
+判断：
+
+```text
+Stage1 支撑不再被 Stage2 误差削弱
+T2 改善
+但 Fz 仍然偏低
+```
