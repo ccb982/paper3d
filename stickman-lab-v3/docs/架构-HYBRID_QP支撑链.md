@@ -5899,3 +5899,53 @@ n = normalize(cross(worldZ, H→A))
 targetKnee 只由 H/A/l1/l2 决定
 T0.7：0.61s 抬脚
 ```
+
+## 204. Stage0/Stage1 审计（2026-11-30）
+
+前 0.55s（未失稳）：
+
+```text
+Stage0 左脚：active 100%  contact 100%
+Stage0 右脚：active 100%  contact 100%
+
+左脚 foot x std 0.8mm, y 1.4mm, z 2.4mm
+右脚 foot x std 0.7mm, y 0.8mm, z 1.6mm
+
+左脚 CoP x std 1.3mm, z 2.9mm
+右脚 CoP x std 1.3mm, z 1.9mm
+```
+
+结论：
+
+```text
+Stage0 抓地很牢
+脚没有滑
+CoP 摆动只有几 mm
+```
+
+Stage1：
+
+```text
+Fz target：633–725N
+Fz actual：403–898N
+hipY：0.508–0.544
+```
+
+结论：
+
+```text
+Stage1 target 稳定
+actual Fz 大幅偏离 target
+```
+
+所以当前主问题不是 Stage0，而是：
+
+```text
+Stage1 支撑力没有稳定跟随 target
+```
+
+T2 首次抬脚：
+
+```text
+0.61s
+```
