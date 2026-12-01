@@ -6134,3 +6134,48 @@ HOLD 状态无高频抖动
 HIP/KNEE 状态平滑切换
 Stage3 不稳定时 Stage2 不强行回正
 ```
+
+## 207. Stage2 状态机重构第一版（2026-11-30）
+
+新增：
+
+```text
+stage2PostureController.ts
+```
+
+状态：
+
+```text
+HOLD / HIP / KNEE / RECOVER
+```
+
+输出：
+
+```text
+hipBias / kneeBias
+hipKpScale / hipKdScale
+kneeKpScale / kneeKdScale
+authority
+state
+```
+
+`stage2Gains` 改为直接消费该控制器：
+
+```text
+不再使用 stage2Policy
+不再使用 stage2HumanPosture
+不再使用 stage2PostureControl
+```
+
+结果：
+
+```text
+T0.8：0.56s 抬脚
+```
+
+结论：
+
+```text
+结构已切换
+参数/状态阈值还没调好
+```
