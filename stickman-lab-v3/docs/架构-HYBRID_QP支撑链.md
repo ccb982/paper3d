@@ -5279,3 +5279,52 @@ stage1Pressure 输出的 fzL/fzR
 stage1Ext 收到的 fzL/fzR
 proposal 是否发出
 ```
+
+## 185. IK 根本没发布：worldIk 为空（2026-11-30）
+
+回读：
+
+```text
+__SQC_WORLD_IK = {}
+```
+
+逐帧：
+
+```text
+t=0.00 kref=-1.419 worldIk=null
+t=0.30 kref=-1.444 worldIk=null
+t=0.55 kref=-1.086 worldIk=null
+```
+
+结论：
+
+```text
+IK 没有运行
+当前 kneeRef 不是 IK
+是 pose/旧目标
+```
+
+所以：
+
+```text
+膝盖 qRef 会变
+绘制看不到
+支撑需求也不是 IK 支撑
+```
+
+根因在：
+
+```text
+worldGripOn / footTargetPose / ikForVis
+```
+
+任一为空，整个 IK 链都不发布。
+
+下一步：
+
+```text
+先保证 footTargetPose 存在
+再让 worldIk 发布
+```
+
+不是改膝关节/支撑。
