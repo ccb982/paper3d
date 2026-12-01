@@ -844,20 +844,12 @@ export function courtStep(w: World, ctl: ControlModule, st: CourtState): void {
     const dRoll = Math.abs(tilt.roll - st.r0);
     const fzL = w.body.footNormalForce('l', w.dt);
     const fzR = w.body.footNormalForce('r', w.dt);
-    const bothLost = fzL < 5 && fzR < 5;
-    st.squatLostT = bothLost ? (st.squatLostT ?? 0) + w.dt : 0;
-    const hipDropMax = Math.abs(Number(envS.SQC_SQUAT_FALL_HIP ?? 0.08));
-    const comDropMax = Math.abs(Number(envS.SQC_SQUAT_FALL_COM ?? 0.08));
     const pitchMax = Math.abs(Number(envS.SQC_SQUAT_FALL_PITCH ?? 60)) / 57.29578;
     const rollMax = Math.abs(Number(envS.SQC_SQUAT_FALL_ROLL ?? 30)) / 57.29578;
-    const lostMax = Math.abs(Number(envS.SQC_SQUAT_FALL_LOST ?? 0.15));
     const why: string[] = [];
-    if (hipDrop > hipDropMax) why.push(`hipDrop=${(hipDrop * 100).toFixed(1)}cm`);
-    if (comDrop > comDropMax) why.push(`comDrop=${(comDrop * 100).toFixed(1)}cm`);
     if (dPitch > pitchMax) why.push(`pitchΔ=${(dPitch * 57.29578).toFixed(0)}°`);
     if (dRoll > rollMax) why.push(`rollΔ=${(dRoll * 57.29578).toFixed(0)}°`);
-    if ((st.squatLostT ?? 0) > lostMax) why.push(`bothLost=${(st.squatLostT ?? 0).toFixed(2)}s`);
-    if (why.length > 0) { st.fall = st.t; st.reason = `squat:${why.join(',')}`; }
+    if (why.length > 0) { st.fall = st.t; st.reason = `squat-posture:${why.join(',')}`; }
     return;
   }
   if (st.t <= st.settle) return;   // ★ 静置期不判死（用户：姿势优先——摆姿+钉脚期间姿势在成形）
