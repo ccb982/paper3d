@@ -4,10 +4,12 @@ import type { Stage2State } from './stage2Detect';
 export interface Stage2Feasibility {
   ok: boolean;
   ik: boolean;
+  acc: boolean;
   tau: boolean;
   cop: boolean;
   fz: boolean;
   ikErr: number;
+  accMax: number;
   tauUtil: number;
   tauReq: number;
   tauReqUtil: number;
@@ -48,15 +50,21 @@ export function checkStage2Feasibility(w: World, st: Stage2State): Stage2Feasibi
     Math.abs(st.l.hip.err), Math.abs(st.r.hip.err),
     Math.abs(st.l.knee.err), Math.abs(st.r.knee.err),
   );
+  const accMax = Math.max(
+    Math.abs(st.l.hip.qdd), Math.abs(st.r.hip.qdd),
+    Math.abs(st.l.knee.qdd), Math.abs(st.r.knee.qdd),
+  );
   const fzTotal = Math.max(0, w.body.footNormalForce('l', w.dt)) + Math.max(0, w.body.footNormalForce('r', w.dt));
+  const acc = accMax <= Math.abs(num('SQC_S2_FEAS_ACC', 80));
   const ik = ikErr <= Math.abs(num('SQC_S2_FEAS_IK', 0.35));
   const tau = tauUtil <= Math.abs(num('SQC_S2_FEAS_TAU', 0.90)) && tauReqUtil <= Math.abs(num('SQC_S2_FEAS_REQ_TAU', 0.90));
   const cop = st.copMargin >= Math.abs(num('SQC_S2_FEAS_COP', 0.002));
   const fz = fzTotal >= Math.abs(num('SQC_S2_FEAS_FZ', 300));
   const reasons: string[] = [];
+  if (!acc) reasons.push('acc');
   if (!ik) reasons.push('ik');
   if (!tau) reasons.push('tau');
   if (!cop) reasons.push('cop');
   if (!fz) reasons.push('fz');
-  return { ok: ik && tau && cop && fz, ik, tau, cop, fz, ikErr, tauUtil, tauReq, tauReqUtil, copMargin: st.copMargin, fzTotal, reason: reasons.join(',') || 'ok' };
+  return { ok: acc && ik && tau && cop && fz, ik, acc, tau, cop, fz, ikErr, accMax, tauUtil, tauReq, tauReqUtil, copMargin: st.copMargin, fzTotal, reason: reasons.join(',') || 'ok' };
 }
