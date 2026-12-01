@@ -5805,3 +5805,31 @@ T4：0.73s 仍抬脚
 Fz 反馈改善前 0.7s
 不能解决后续失稳
 ```
+
+## 201. IK 纯矢状面重构（2026-11-30）
+
+`solveShankIKToFoot` 不再从当前 knee0/hip0 增量：
+
+```text
+hip0 = 0
+knee0 = 0
+foot0 = 0
+```
+
+只由固定 H、A、l1/l2 求 hip2/knee2。
+
+回读：
+
+```text
+worldIk knee2 ≈ -1.447 固定
+T0.7：无抬脚，minFz≈598N
+T2：0.95s 抬脚
+```
+
+结论：
+
+```text
+IK 已纯矢状面
+T0.7 稳
+T2 仍会失稳
+```
