@@ -6436,3 +6436,42 @@ IK 误差 0.46 时，才接近 91%
 不是没有理论力矩
 是实际 applied 没把理论力矩用出来
 ```
+
+## 214. Stage2 出力链路（2026-11-30）
+
+回读：
+
+```text
+stage3Gate：false，但 stage3Audit.rejected={}
+hip2 applied≈-50N
+knee2 applied≈+60N
+```
+
+结论：
+
+```text
+Stage3 没毙
+命令进了 PD
+但 hip2/knee2 基础 kp=50，cap=150
+Stage2 scale 上限 1.8，输出仍只有几十牛
+```
+
+提高基础出力：
+
+```text
+HIP2_KP=300 CAP=600 SUPPORT_KP=150 CAP=350
+T0.8 无抬脚，minFz≈425
+
+HIP2_KP=600 CAP=800 SUPPORT_KP=300 CAP=450
+T0.8 无抬脚，minFz≈303
+
+T2 反而 0.54–0.55s 抬脚
+```
+
+判断：
+
+```text
+Stage2 出力不是门控问题
+是 hip2/knee2 基础增益/上限太低
+但单纯加大基础增益会破坏 T2 支撑时序
+```
