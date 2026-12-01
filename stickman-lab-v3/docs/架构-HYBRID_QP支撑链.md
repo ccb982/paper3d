@@ -6475,3 +6475,41 @@ Stage2 出力不是门控问题
 是 hip2/knee2 基础增益/上限太低
 但单纯加大基础增益会破坏 T2 支撑时序
 ```
+
+## 215. Stage1 支撑力是否被利用（2026-11-30）
+
+回读：
+
+```text
+t=0.00  fzDes=743  fzAct=843  tauDes=-29 tauAct=39
+t=0.25  fzDes=753  fzAct=673  tauDes=4   tauAct=4
+t=0.42  fzDes=916  fzAct=530  tauDes=63  tauAct=1
+t=0.59  fzDes=1105 fzAct=549  tauDes=67  tauAct=1
+```
+
+结论：
+
+```text
+Fz 目标持续升高
+实际 Fz 持续下降
+Stage1 tauDes 到 67N
+Stage1 tauAct 只有约 1N
+Stage2 hip/knee applied 只有 -50/+60N
+```
+
+判断：
+
+```text
+不是 Stage2 不愿发力
+是 Stage1 支撑力没有真正发出来
+Stage2 没有可利用的支撑基线
+```
+
+Fz 反馈还在把目标越推越高：
+
+```text
+fzDes 743 → 1105
+fzAct 843 → 549
+```
+
+这是明显的执行链/支撑力失败，不是 Stage2 策略问题。
