@@ -1,6 +1,7 @@
 import type { World } from '../world';
 import type { Sensors } from '../sensors';
 import { baseState } from '../servo/baseTable';
+import { getSquatCourt } from '../squatCourtContext';
 
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
@@ -30,7 +31,7 @@ export class JointLimitConstraint {
       return;
     }
     if (this.limits.length === 0) this.capture(w);
-    const post = !!((globalThis as { __V3_SQUAT_COURT?: { handoff?: boolean } }).__V3_SQUAT_COURT?.handoff);
+    const post = !!getSquatCourt(w)?.court?.handoff;
     const frac = Math.abs(num('SQC_JOINT_LIMIT_FRAC', 0.25));
     const kp = Math.abs(num('SQC_JOINT_LIMIT_KP', 2000));
     const kd = Math.abs(num('SQC_JOINT_LIMIT_KD', 80));

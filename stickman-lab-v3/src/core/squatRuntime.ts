@@ -4,6 +4,7 @@ import { captureSquatCourt, type CourtState } from './court';
 import { squatFrame } from './servo/squat';
 import { supportClean } from './servo/supportClean';
 import { freezeUpperStep } from './servo/rescue';
+import { setHandoffTorque } from './squatHandoffContext';
 
 export interface SquatStepResult {
   court: CourtState | null;
@@ -16,13 +17,13 @@ export class SquatRuntime {
   handoffT = -1;
   private pending = false;
   private armed = false;
-  private readonly ctx: { sensors: ControlModule['sensors']; bal: ControlModule['warner']; body: World['body'] };
+  private readonly ctx: { sensors: ControlModule['sensors']; bal: ControlModule['warner']; body: World['body']; world: World };
 
   constructor(
     readonly world: World,
     readonly control: ControlModule,
   ) {
-    this.ctx = { sensors: control.sensors, bal: control.warner, body: world.body };
+    this.ctx = { sensors: control.sensors, bal: control.warner, body: world.body, world };
   }
 
   start(): void {
@@ -89,7 +90,7 @@ export class SquatRuntime {
       const i = body.dofByName(n, 2);
       holdTorques[n] = i >= 0 ? (w.executor.ledger[i]?.applied ?? 0) : 0;
     }
-    (globalThis as { __SQC_HANDOFF_TORQUE?: Record<string, number> }).__SQC_HANDOFF_TORQUE = holdTorques;
+    setHandoffTorque(w, holdTorques);
     ctl.manual.clear();
     this.court = captureSquatCourt(w, ctl);
     this.handoffT = w.clock;

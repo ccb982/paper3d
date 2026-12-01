@@ -326,11 +326,12 @@ export const TILE_ASH_FIELD = new TileDef(
   "灰烬地",
   "ground",
   {
-    // 底色继承 ash 材质（灰烬地；2026-09-05 抬 l 记录见材质表）
+    // 底色继承材质基调（灰烬地）
     jitter: { h: 0.008, s: 0.03, l: 0.05 },
     depression: false,
     borderLine: true,
-    material: { fnId: "ash" }, // ★ 灰烬材质（风积纹 + 余烬呼吸闪烁）
+    // ★ 2026-12-01 用户：灰烬地的高频噪点（灰粒/余烬/风积纹）不要了 —— 换成安静的水泥灰底
+    material: { fnId: "cement" }, // 原 ash（风积纹 + 余烬闪烁）
   },
   {
     height: 0,

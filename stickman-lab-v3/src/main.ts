@@ -20,7 +20,7 @@ import { measureJointLoads } from './core/servo/fullInverseDynamics';
 import { Viewer } from './render/viewer';
 import { TrainingReplay, type TrainingTrajectory } from './render/trainingReplay';
 import { SquatRuntime } from './core/squatRuntime';
-import { RealTrainer } from './train/realTrainer';
+import { WorkerABTrainer } from './train/workerABTrainer';
 import { setStage2Baseline } from './core/servo/stage2Baseline';
 
 const q = new URLSearchParams(location.search);
@@ -112,7 +112,7 @@ async function boot(): Promise<void> {
   (globalThis as { __SQC_MAIN_READY?: unknown }).__SQC_MAIN_READY = { t: performance.now(), reset: true };
   let court: CourtState | null = null;
   let squatRt: SquatRuntime | null = null;
-  let realTrainer: RealTrainer | null = null;
+  let realTrainer: WorkerABTrainer | null = null;
   const probeOn = __ENV.SQC_BROWSER_PROBE === '1';
   const probeFrames: Array<Record<string, number | string>> = [];
   if (probeOn) {
@@ -393,6 +393,18 @@ async function boot(): Promise<void> {
     squatRt = null;
   }
 
+  function createFreshCharacter(): { world: World; control: ControlModule } {
+    const next = makeSim();
+    sim = next.sim;
+    control = next.control;
+    stepCtx.sensors = control.sensors;
+    stepCtx.bal = control.warner;
+    stepCtx.body = sim.body;
+    stepCtx.world = sim;
+    squatRt = null;
+    return { world: sim, control };
+  }
+
   function resetCharacter(): void {
     for (const rb of sim.body.bodies) {
       rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
@@ -634,19 +646,14 @@ async function boot(): Promise<void> {
           setLog(lines.join('\n'));
         };
         appendLog(`真实环境：population=${population} elite=${elite} stage2=${duration}s descent=${descent}s`);
-        realTrainer = new RealTrainer({
-          world: sim,
-          control,
+        realTrainer = new WorkerABTrainer({
           population,
           elite,
           stage2Duration: duration,
           descentDuration: descent,
-          createCharacter: () => {
-            if (__ENV.STAGE2_NEW_CHARACTER === '1') rebuildSim();
-            else resetCharacter();
-            return { world: sim, control };
-          },
+          seed: Number(__ENV.STAGE2_SEED ?? 1337),
           onStatus: (info) => {
+            if (info.reason) appendLog(`AB状态：${info.reason}`);
             setHead(`Stage2真实训练：${info.phase === 'baseline' ? '评估默认基线' : info.phase === 'done' ? '完成' : '运行中'}`);
             setStats(`代数 ${info.generation} · 候选 ${info.candidate}/${info.population}
 基线 ${fmt(info.baselineScore)} · best ${fmt(info.bestScore)} · 当前 ${fmt(info.score)}
@@ -1064,11 +1071,7 @@ ${jointDump().join('\n')}`;
       for (let i = 0; i < k; i++) {
         if (posePreview) { const rb = sim.body.root(); rb.setLinvel({ x: 0, y: 0, z: 0 }, true); rb.setAngvel({ x: 0, y: 0, z: 0 }, true); }
         if (DRIVE_OFF) sim.driveEnabled = false;
-        if (realTrainer) {
-          realTrainer.step();
-          court = realTrainer.court;
-          physFrames++;
-        } else if (squatRt) {
+        if (squatRt) {
           squatRt.step();
           court = squatRt.court;
         } else {
@@ -1087,11 +1090,7 @@ ${jointDump().join('\n')}`;
       while (acc >= DT && n < MAX_STEPS) {
         acc -= DT; n++;
         if (DRIVE_OFF) sim.driveEnabled = false;
-        if (realTrainer) {
-          realTrainer.step();
-          court = realTrainer.court;
-          physFrames++;
-        } else if (squatRt) {
+        if (squatRt) {
           squatRt.step();
           court = squatRt.court;
         } else {

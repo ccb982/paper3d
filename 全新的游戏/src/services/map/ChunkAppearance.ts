@@ -367,15 +367,17 @@ export function assembleChunkMaps(albedoBuf: Uint8ClampedArray, lightBuf: Uint8C
   albedo.anisotropy = 4;
   albedo.wrapS = albedo.wrapT = THREE.ClampToEdgeWrapping;
 
-  // ---- lightmap：线性数据乘数，不做 sRGB 解码；低频光照不需要 mip ----
+  // ---- lightmap：线性数据乘数，不做 sRGB 解码 ----
+  // ★ 2026-12-01 用户要求：地块纹理统一开 mip（远处不闪）。
+  //   线性数据（R 直射 / G AO / B 伪 AO）做 mip 平均合法；每 chunk 独立纹理、非图集 ⇒ 无跨块渗色。
   const lRes = Math.sqrt(lightBuf.length / 4) | 0;
   const lCvs = document.createElement('canvas');
   lCvs.width = lCvs.height = lRes;
   lCvs.getContext('2d')!.putImageData(new ImageData(lightBuf, lRes, lRes), 0, 0);
   const lightmap = new THREE.CanvasTexture(lCvs);
   lightmap.flipY = false;                    // 与 albedo 同 UV 约定
-  lightmap.generateMipmaps = false;
-  lightmap.minFilter = THREE.LinearFilter;
+  lightmap.generateMipmaps = true;
+  lightmap.minFilter = THREE.LinearMipmapLinearFilter;
   lightmap.magFilter = THREE.LinearFilter;
   lightmap.wrapS = lightmap.wrapT = THREE.ClampToEdgeWrapping;
 

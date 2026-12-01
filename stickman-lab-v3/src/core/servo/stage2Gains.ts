@@ -3,6 +3,7 @@ import type { Stage2State } from './stage2Detect';
 import type { SupportBudget } from './supportBudget';
 import { stage2PostureController } from './stage2PostureController';
 import { checkStage2Feasibility } from './stage2Feasibility';
+import { getSupportBudget } from './supportBudgetContext';
 
 export interface Stage2Gain { kp: number; kd: number; }
 const _gains = new Map<string, Stage2Gain>();
@@ -11,7 +12,7 @@ const _hipPolicyByWorld = new WeakMap<World, Record<'l' | 'r', { hip2Bias: numbe
 const _postureByWorld = new WeakMap<World, unknown>();
 
 export function updateStage2Gains(st: Stage2State, _dt: number, w?: World): void {
-  const budget = (globalThis as { __SQC_SUPPORT_BUDGET?: SupportBudget }).__SQC_SUPPORT_BUDGET ?? null;
+  const budget = w ? getSupportBudget(w) : ((globalThis as { __SQC_SUPPORT_BUDGET?: SupportBudget }).__SQC_SUPPORT_BUDGET ?? null);
   const ctl = stage2PostureController(st, budget, w);
   const gains = w ? (() => { let m = _gainsByWorld.get(w); if (!m) { m = new Map(); _gainsByWorld.set(w, m); } m.clear(); return m; })() : _gains;
   _gains.clear();

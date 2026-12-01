@@ -10,6 +10,7 @@ import { detectStage2 } from '../servo/stage2Detect';
 import { updateStage2Gains } from '../servo/stage2Gains';
 import { authorityStage2 } from '../servo/stage2Authority';
 import { updateStage3Gate } from '../servo/stage3Gate';
+import { getSquatCourt } from '../squatCourtContext';
 
 type KernelGlobals = {
   __V3_SQUAT_COURT?: CourtState | null;
@@ -39,9 +40,8 @@ export class SquatCommand implements LowerBodyCommand {
   }
 
   step(ctx: LowerBodyContext): LowerBodyOutput {
-    const g = globalThis as KernelGlobals;
-    const court = g.__V3_SQUAT_COURT ?? null;
-    const ctl = g.__V3_SQUAT_CTL ?? null;
+    const court = getSquatCourt(ctx.world)?.court ?? null;
+    const ctl = getSquatCourt(ctx.world)?.control ?? null;
     if (court && ctl) {
       squatFrame(ctx.world, ctl, court);
       const footTargets = ctl.footAnkle.getTargets();

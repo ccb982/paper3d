@@ -209,6 +209,18 @@ export const MATERIAL_GLSL = /* glsl */ `
     float foot = max(fwidth(w.x), fwidth(w.y));
     return 1.0 - smoothstep(near, far, foot);
   }
+  /** ★ 4×4 地块交界描边（顶面 / 墙面共用）：
+   *   · fwidth AA：线宽随像素足迹变软（近处保持细黑线）；
+   *   · 远景淡出：足迹超过线宽后一条线的平均覆盖率趋近 0 ——
+   *     必须淡出，否则远处退化成"不停闪的点"（用户 2026-12-01 实测）。
+   *   ★ 导数取**连续量** tuv（fract 之前）：fract 边界处 fwidth 会尖峰。 */
+  float tileEdgeMask(vec2 tuv) {
+    vec2 buv = fract(tuv);
+    float dEdge = min(min(buv.x, 1.0 - buv.x), min(buv.y, 1.0 - buv.y));
+    float fw = max(fwidth(tuv.x), fwidth(tuv.y));
+    float edge = 1.0 - smoothstep(0.0, max(0.010, fw), dEdge);
+    return edge * (1.0 - smoothstep(0.012, 0.060, fw));
+  }
 
   // ==================== OKLab 伪造渲染库（感知均匀空间，见 colorLab.ts） ====================
   // OKLab(L,a,b) → 线性 RGB。★ 输出 linear——ACES/colorspace_fragment 全在 linear 域。
@@ -413,29 +425,36 @@ export const MATERIAL_GLSL = /* glsl */ `
     // ★ 远景早退：卵石细于像素后整体丢弃（省 3×3 邻格椭圆搜索的大额 ALU）
     float vis = detailVis(w, 0.10, 0.35);
     if (vis <= 0.002) return vec4(0.0);
-    float cs = 1.0 / max(matP(id, 0) * 140.0, 2.0);        // 卵石格尺度（米）（默认 ~8cm）
+    // ★ 2026-12-01 重写（只改本函数，不新增材质索引）：
+    //   原来 8cm 满铺卵石 → 现在"大片淤泥 + 零星大石"的大河床。
+    //   淤泥两级低频（10m / 3.5m）垫底，远景不再是一片碎点。
+    float silt = (vnoise2(w * 0.10) - 0.5) * 0.10 + (vnoise2(w * 0.28 + 5.0) - 0.5) * 0.05;
+    float cs = 1.0 / max(matP(id, 0) * 9.0, 0.8);         // 卵石格尺度（米）（默认 ~1.2m，稀疏）
     vec2 g = w / cs;
     vec2 gid = floor(g);
     vec2 lf = fract(g);
     // 逐像素搜 3×3 邻格：找覆盖本像素的椭圆（旋转+缩放 → 单位圆判定）
     float best = 1e9;
     float seedh = 0.0;
+    vec2 bestGi = gid;
     for (int i = -1; i <= 1; i++) {
       for (int j = -1; j <= 1; j++) {
         vec2 gi = gid + vec2(float(i), float(j));
         vec2 c = gi + (vec2(h21(gi + vec2(13.1, 7.7)), h21(gi + vec2(29.3, 17.1))) - 0.5) * matP(id, 1);
         float r1 = h21(gi + vec2(7.1, 3.3));
-        float a = 0.50 + r1 * 0.16;                              // 长半轴（格单位）
-        float b = a * (0.55 + h21(gi + vec2(41.7, 7.7)) * 0.20); // 短半轴（扁圆 1.5~1.8:1）
+        float a = 0.20 + r1 * 0.08;                              // 长半轴（格单位；稀疏大石）
+        float b = a * (0.58 + h21(gi + vec2(41.7, 7.7)) * 0.20); // 短半轴（扁圆 1.5~1.7:1）
         float th = h21(gi + vec2(91.3, 5.5)) * 6.28318530718;    // 随机朝向
         vec2 d = lf - (c - gid);
         float cth = cos(th), sth = sin(th);
         vec2 q = vec2(d.x * cth - d.y * sth, d.x * sth + d.y * cth);
         float rr = (q.x / a) * (q.x / a) + (q.y / b) * (q.y / b);
-        if (rr < best) { best = rr; seedh = h21(gi + vec2(63.1, 13.7)); }
+        if (rr < best) { best = rr; seedh = h21(gi + vec2(63.1, 13.7)); bestGi = gi; }
       }
     }
-    float stone = 1.0 - smoothstep(0.82, 1.04, best);   // 椭圆面掩码（软边）
+    // ★ 只有 ~38% 的格放石头，其余留淤泥：满铺 → 零星
+    float hasStone = step(0.62, h21(bestGi + vec2(77.3, 21.1)));
+    float stone = (1.0 - smoothstep(0.82, 1.04, best)) * hasStone;   // 椭圆面掩码（软边）
     float dome = max(0.0, 1.0 - sqrt(best) * 0.95);     // 石面微凸（湿润圆润感）
     float sh = seedh;
     float hueOff;
@@ -448,8 +467,8 @@ export const MATERIAL_GLSL = /* glsl */ `
     else                { hueOff = 0.00; toneMul =  1.5; }  // 浅白石
     float perTone = (seedh - 0.5) * matP(id, 2) * 2.0 + toneMul * matP(id, 2) * 0.5;
     float chroma = (sh < 0.14 || sh >= 0.90) ? 0.006 : 0.020 + seedh * 0.032;
-    float grain = (h21(floor(w * 120.0)) - 0.5) * matP(id, 3) * 0.9;
-    float dL = stone * (dome * 0.09 + perTone) - (1.0 - stone) * 0.07 + grain;
+    float grain = (h21(floor(w * 120.0)) - 0.5) * matP(id, 3) * 0.5;
+    float dL = stone * (dome * 0.09 + perTone) + (1.0 - stone) * (silt - 0.02) + grain;
     float dC = stone * chroma;
     float dH = hueOff;
     float reflect = stone * (dome * 0.22 + perTone * 0.06);  // 湿润中心光泽（delta）
@@ -597,7 +616,7 @@ export const MATERIAL_GLSL = /* glsl */ `
     //   提前于哈希门控/噪声前收敛（远景零后续 ALU）
     //   （foot 取 wt：连续坐标，避免 fract 边界处导数尖峰误杀）
     float foot = max(fwidth(wt.x), fwidth(wt.y));
-    amt *= 1.0 - smoothstep(0.24, 0.72, foot);
+    amt *= 1.0 - smoothstep(0.18, 0.55, foot);
     if (amt <= 0.001) return vec4(0.0, 0.0, 0.0, 0.0);
     float tileH = h21(tc);                              // 地块主哈希
     if (tileH > 0.20) return vec4(0.0, 0.0, 0.0, 0.0);  // ★ 20% 出现概率
@@ -659,7 +678,8 @@ export const MATERIAL_GLSL = /* glsl */ `
     //   提前于哈希门控/噪声前收敛（远景零后续 ALU）
     //   （foot 取 wt：连续坐标，避免 fract 边界处导数尖峰误杀）
     float foot = max(fwidth(wt.x), fwidth(wt.y));
-    amt *= 1.0 - smoothstep(0.30, 0.90, foot);
+    // ★ 2026-12-01 用户：远处「黑黄交错的边」不淡没，换成平均色（灰橄榄）
+    float far = smoothstep(0.18, 0.55, foot);
     if (amt <= 0.001) return vec4(0.0, 0.0, 0.0, 0.0);
     float tileH = h21(tc + 7.31);                         // ★ 独立盐：~10% 出现
     if (tileH > 0.10) return vec4(0.0, 0.0, 0.0, 0.0);
@@ -668,8 +688,21 @@ export const MATERIAL_GLSL = /* glsl */ `
     float q = max(abs(d.x), abs(d.y));                    // 旋转方距（正方形）
     const float OS = 1.55;                                // 外框半宽（贴画 3.1m）
     const float IS = 1.25;                                // 内部方形半宽（背景面板 2.5m）
+    // ★ 远景快捷：只算形状 + 黑黄平均色（跳过噪声/条纹 ALU，保远景帧率）
+    if (far >= 0.999) {
+      float mOutF = 1.0 - aaStep(q, OS, 0.005);
+      if (mOutF <= 0.001) return vec4(0.0, 0.0, 0.0, 0.0);
+      float mOutlineF = mOutF * aaStep(q, OS - 0.020, 0.012);
+      float mStripeF = mOutF * aaStep(q, IS, 0.02) * (1.0 - aaStep(q, OS - 0.022, 0.012));
+      float mInF = mOutF * (1.0 - aaStep(q, IS, 0.02));
+      vec3 avg = mix(vec3(0.015, 0.0, 0.0), vec3(0.85, 0.175, 0.24), 0.5);
+      vec3 ddF = (avg - baseLCH) * mStripeF * amt
+               + (vec3(0.6626, 0.1348, 0.2500) - baseLCH) * mInF * amt
+               + (vec3(0.015, 0.0, 0.0) * 0.85 - baseLCH) * mOutlineF * amt;
+      return vec4(ddF, 0.0);
+    }
     // 做旧① 边缘啃蚀：0~2cm（只蚀不胀，外缘向内缩）；fwidth AA
-    float wear = abs(vnoise2(lp * 5.0 + k * 17.0) - 0.5) * 0.04;
+    float wear = abs(vnoise2(lp * 5.0 + k * 17.0) - 0.5) * 0.04 * (1.0 - far);
     float mOut = 1.0 - aaStep(q, OS - wear, 0.005);
     if (mOut <= 0.001) return vec4(0.0, 0.0, 0.0, 0.0);
     // 外圈细黑描边：贴画最外 ~2.5cm 压近黑（q 靠近 OS 处为 1，画内部为 0）
@@ -702,12 +735,13 @@ export const MATERIAL_GLSL = /* glsl */ `
     vec3 black = vec3(0.015, 0.0, 0.0);                   // 黑
     // 内部黄色面板（手绘模板"纹理内部颜色"= rgb(179,142,3) → OKLCH(0.6626,0.1348,0.2500)）
     vec3 interior = vec3(0.6626, 0.1348, 0.2500) * inWear;
-    float worn = 1.0 + (mottle - 1.0) * yellowF + blackJit;
-    vec3 target = mix(black, yellow, yellowF) * worn;
+    float worn = 1.0 + ((mottle - 1.0) * yellowF + blackJit) * (1.0 - far);
+    // ★ 2026-12-01：远景把黑/黄交替收敛到平均色（mip 等价），贴画形状保留
+    vec3 target = mix(mix(black, yellow, yellowF), mix(black, yellow, 0.5), far) * worn;
     vec3 dd = (target - base) * mStripe * amt;            // 警示环：黑黄交替（不含描边带）
     dd += (interior - base) * mIn * amt;                  // 中间方形：黄色面板
     dd += (black * 0.85 - base) * mOutline * amt;         // 外圈描边压近黑
-    dd += (base * 0.9 - base) * scWeight * amt;           // 刮痕把 base 压暗 10%
+    dd += (base * 0.9 - base) * scWeight * (1.0 - far) * amt; // 刮痕把 base 压暗 10%
     // ★ reflect 贡献恒 0：oklchShade 里 sh = materialShade + stripeDeco + hazardDeco 的
     //   sh.w 是加性的，materialsShade 已约 1.0；这里若再加会导致贴画区 base×~2 过曝偏品。
     return vec4(dd, 0.0);                                  // 颜色只走 sh.xyz，不碰亮度
@@ -827,10 +861,8 @@ const FRAGMENT_MAIN = /* glsl */ `
           // ★ 4×4 地块边界描边（黑色分界线）：块内 UV 距边 → 向近黑混合
           //   （2026-08-29 二调：band 0.035 = 每块边缘 14cm（相邻合拢 ~28cm 细缝），
           //     强度 0.85 ≈ 全黑；用户要求"更细更黑"）
-          vec2 buv = fract(vUv * 15.0);
-          float dEdge = min(min(buv.x, 1.0 - buv.x), min(buv.y, 1.0 - buv.y));
-          float edge = 1.0 - smoothstep(0.0, 0.010, dEdge);
-          base = mix(base, vec3(0.02), edge * uMatSurface[id].w);
+          //   ★ 2026-12-01：AA + 远景淡出统一进 tileEdgeMask（远处不再退化成闪点）
+          base = mix(base, vec3(0.02), tileEdgeMask(vUv * 15.0) * uMatSurface[id].w);
 
           // 伪 AO：大尺度斑块暗谷（低频 patch 场已烘进 lightmap B；0.4~1.0）
           float ao = lm.b * 0.6 + 0.4;
@@ -1088,10 +1120,8 @@ const WALL_FRAG = /* glsl */ `
     }
 
     // ★ 4×4 地块边界描边（与顶面同款：分界线在墙面上延展）
-    vec2 buv = fract((isWaterWall ? vUvC : vUv) * 15.0);
-    float dEdge = min(min(buv.x, 1.0 - buv.x), min(buv.y, 1.0 - buv.y));
-    float edge = 1.0 - smoothstep(0.0, 0.010, dEdge);
-    base = mix(base, vec3(0.02), edge * uMatSurface[id].w);
+    //   ★ 2026-12-01：同上走 tileEdgeMask（AA + 远景淡出，远处不闪点）
+    base = mix(base, vec3(0.02), tileEdgeMask((isWaterWall ? vUvC : vUv) * 15.0) * uMatSurface[id].w);
 
     // 伪 AO：大尺度斑块暗谷（patch 负值 = 谷地 = 变暗；0.4~1.0）
     float ao = smoothstep(-0.3, 0.3, field.x) * 0.6 + 0.4;

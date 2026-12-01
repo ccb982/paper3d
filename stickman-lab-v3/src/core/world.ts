@@ -184,7 +184,7 @@ export class World {
     //   先恢复骨架原始值（快照），再按当前状态覆盖。站立无 joints 配置=原始值。
     this.applyJointLimits(state);
     this.drive.captureRest();          // ② 被动基准=当前姿态
-    supportCleanReset();               // ③ 回正力缓存全清
+    supportCleanReset();           // ③ 回正力缓存全清
     this.body.mirrorSymmetric = state === 'squat';   // ★ 蹲姿左右镜像（消不对称力——用户'受力让上身不居中'）
     this.body.groundUp = false;                      // ★ 互补子树在蹲姿乱振（正反馈）——暂关（用户：'基础力怎么可能往下'）
     this.body.flipUpper = state === 'squat' && String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SPINE_FLIP ?? '1') === '1';   // SPINE_FLIP=0 可关

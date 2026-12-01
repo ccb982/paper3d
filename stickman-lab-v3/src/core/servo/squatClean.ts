@@ -25,6 +25,7 @@ import type { ControlModule } from '../control';
 import type { CourtState as CS } from '../court';
 import { courtStep } from '../court';
 import { sampleFootContact, resetFootSensor } from './footContact';
+import { handoffState, setHandoff } from '../squatHandoffContext';
 import { sampleMotionAcceleration } from './motionAcceleration';
 import { supportDynTorque } from './supportDyn';
 import { supportJerkStep, type SupportJerkState } from './supportJerk';
@@ -436,7 +437,7 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
   const vPrev = vm.get(i) ?? d.vel;
   const vLp = vPrev + (d.vel - vPrev) * Math.max(0, Math.min(1, num('SQC_PD_VEL_LP', 0.2)));
   vm.set(i, vLp);
-  const h = (globalThis as { __SQC_HANDOFF?: { u: number; angles: Float64Array } | null }).__SQC_HANDOFF;
+  const h = handoffState(w).handoff;
   if (h && h.u < 1 && i < h.angles.length) {
     const u = h.u * h.u * (3 - 2 * h.u);
     target = h.angles[i]! + (target - h.angles[i]!) * u;
@@ -1485,7 +1486,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     let prevHip = 0;
     let prevKnee = 0;
     let prevAnkle = 0;
-    const hg = (globalThis as { __SQC_HANDOFF?: { u: number } | null }).__SQC_HANDOFF;
+    const hg = handoffState(w).handoff;
     if (st.handoff && hg && num('SQC_HANDOFF_CORR_ON', 1) === 1) {
       handoffU = Math.max(0, Math.min(1, hg.u));
       let ph = _postureHandoff.get(st);
@@ -1494,7 +1495,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         _postureHandoff.set(st, ph);
       }
       const p = s === 'l' ? ph.l : ph.r;
-      const htq = (globalThis as { __SQC_HANDOFF_TORQUE?: Record<string, number> }).__SQC_HANDOFF_TORQUE;
+      const htq = handoffState(w).torque;
       if (!Number.isFinite(p.hip)) p.hip = htq?.[`hip_${s}`] ?? (hi >= 0 ? (w.executor.ledger[hi]?.applied ?? 0) : 0);
       if (!Number.isFinite(p.knee)) p.knee = htq?.[`knee_${s}`] ?? (ki >= 0 ? (w.executor.ledger[ki]?.applied ?? 0) : 0);
       if (!Number.isFinite(p.ankle)) p.ankle = htq?.[`foot_${s}`] ?? (ai >= 0 ? (w.executor.ledger[ai]?.applied ?? 0) : 0);
@@ -1731,9 +1732,9 @@ export function squatFrame(w: World, ctl: ControlModule, st: CS): void {
       _handoff.set(st, h);
     }
     const u = Math.max(0, Math.min(1, (w.clock - h.t0) / 0.50));
-    (globalThis as { __SQC_HANDOFF?: { u: number; angles: Float64Array } | null }).__SQC_HANDOFF = { u, angles: h.angles };
+    setHandoff(w, { u, angles: h.angles });
   } else {
-    (globalThis as { __SQC_HANDOFF?: { u: number; angles: Float64Array } | null }).__SQC_HANDOFF = null;
+    setHandoff(w, null);
   }
   // 法庭已经判死后不再跑蹲下 PD，避免倒地把控制器带成高频抽搐
   if (st.fall >= 0) return;
@@ -2207,7 +2208,7 @@ export function squatFrame(w: World, ctl: ControlModule, st: CS): void {
         if (Math.abs(tau) > 1e-6) propose({ dof: h1p, kind: 'ext', pri: PRI.reflex, channel: 'passive', tau, src: 'squat.hip1.passive' });
       }
     }
-    const handoff = (globalThis as { __SQC_HANDOFF?: { u: number; angles: Float64Array } | null }).__SQC_HANDOFF;
+    const handoff = handoffState(w).handoff;
     let handoffHip = _handoffHipApplied.get(st);
     if (!handoffHip && handoff) {
       const il = di(w, 'hip_l', 2);

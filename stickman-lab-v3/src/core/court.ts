@@ -15,6 +15,7 @@ import { captureSquatIK } from './servo/squat';
 import { supportCleanReset } from './servo/supportClean';
 import { captureAngFrom, baseState } from './servo/baseTable';
 import { sampleFootContact } from './servo/footContact';
+import { setSquatCourt } from './squatCourtContext';
 
 type V3 = { x: number; y: number; z: number };
 type Q4 = { x: number; y: number; z: number; w: number };
@@ -644,6 +645,7 @@ export function captureSquatCourt(w: World, ctl: ControlModule): CourtState {
   };
   (globalThis as { __V3_SQUAT_COURT?: CourtState; __V3_SQUAT_CTL?: ControlModule }).__V3_SQUAT_COURT = st;
   (globalThis as { __V3_SQUAT_CTL?: ControlModule }).__V3_SQUAT_CTL = ctl;
+  setSquatCourt(w, st, ctl);
   return st;
 }
 
