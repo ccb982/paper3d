@@ -5768,3 +5768,40 @@ applied knee ≈ 58～62N
 ```
 
 不是 Stage2 drive；现在是执行层两套 PD 的真实输出。
+
+## 200. Stage1 支撑力反馈（2026-11-30）
+
+在 Stage1Ext 增加：
+
+```text
+fzErr = fzTarget - actualFz
+fzUse = fzTarget * (1 + Kfb * clamp(fzErr/fzTarget, -0.5, 0.5))
+```
+
+默认：
+
+```text
+SQC_STAGE1_FZ_FEEDBACK=0.2
+```
+
+A/B：
+
+```text
+FB=0   ：T0.7 0.67s 抬脚
+FB=0.2 ：T0.7 无抬脚，minFz≈541N
+FB=0.4 ：T0.7 无抬脚，minFz≈503N
+```
+
+但：
+
+```text
+T2：0.66s 仍抬脚
+T4：0.73s 仍抬脚
+```
+
+结论：
+
+```text
+Fz 反馈改善前 0.7s
+不能解决后续失稳
+```
