@@ -5517,3 +5517,37 @@ T0.7 抬脚从 0.51s 延后到 0.58s
 承重/高度判死是误杀源
 姿态判死后控制链保持运行
 ```
+
+## 192. Stage1 支撑计算回读（2026-11-30）
+
+```text
+t=0.48 tgt 330  idH -35.7 static -35.6 full -35.7 appH -41.9 fz 274/260
+t=0.52 tgt 326  idH -31.8 static -31.7 full -31.8 appH -31.8 fz 234/259
+t=0.56 tgt 687  idH -83.6 static -83.0 full -83.6 appH   8.1 fz 114/187
+t=0.57 tgt 319  idH -27.1 static -26.9 full -27.1 appH -13.4 fz   2/0
+t=0.60 tgt 687  idH -72.2 static -73.1 full -72.2 appH -55.5 fz   0/0
+```
+
+结论：
+
+```text
+static/full ID 基本一致
+applied 也基本跟 id
+靶 fz 330/330 时，实际只有 250–280
+```
+
+所以：
+
+```text
+Stage1 计算不是完全乱
+但实际 Fz 明显低于 target
+```
+
+另外 target 在 0.56s 跳到 687，再回 319，是另一个目标切换/回退问题。
+
+下一步：
+
+```text
+1. 查 fz target 330 → 687 → 319 的切换
+2. 查 idHip -35 时实际 Fz 为什么只有 260
+```
