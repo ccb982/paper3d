@@ -131,6 +131,13 @@ export class WorldUIManager extends BaseInteractionUI {
   private respawnEl: HTMLDivElement | null = null;
   /** ★ 玩家最终属性提供者（WorldMode 注入 queryFinalStats；面板实时显示含限时 buff） */
   private playerStatsProvider: (() => FinalStats) | null = null;
+  /** ★ 飞船仓库可见性判定（WorldMode 注入：舰内/航行或靠近舰船 → true）。
+   *  缺省 null = 恒可见（兼容旧调用）。 */
+  private shipStashProvider: (() => boolean) | null = null;
+  /** ★ 注入飞船仓库可见性判定（2026-12-01：战场远离舰船时只显示玩家背包） */
+  setShipStashProvider(fn: () => boolean): void {
+    this.shipStashProvider = fn;
+  }
   /** ★ 航行期停靠按钮 */
   private dockBtn: HTMLButtonElement | null = null;
   /** ★ 航行期油表（飞机仪表盘式；仅 sail 阶段显示；满油 = 60s 航程，用户定 2026-11-28） */
@@ -1363,10 +1370,14 @@ export class WorldUIManager extends BaseInteractionUI {
   private renderInventoryPanel(): void {
     const content = document.createElement('div');
     content.className = 'ui-panel-inner';
+    // ★ 2026-12-01：面板高度封顶 90vh 并内部滚动 —— 飞船仓库 30 行也不会溢出屏幕，
+    //   否则整块比视口还高、gridRoot 撑开不滚 → 卡在仓库页
+    content.style.cssText = 'display:flex;flex-direction:column;max-height:90vh;'
+      + 'overflow:hidden;box-sizing:border-box;';
 
     // ★ 标题栏：统一返回按钮（左上角）+ 标题
     const head = document.createElement('div');
-    head.style.cssText = 'display:flex;align-items:center;gap:10px;';
+    head.style.cssText = 'display:flex;align-items:center;gap:10px;flex:none;';
     head.appendChild(createBackButton({
       onClick: () => this.closePanel('inventory-panel'),
     }));
@@ -1379,24 +1390,36 @@ export class WorldUIManager extends BaseInteractionUI {
 
     // ★ 独立背包模块渲染（标签页 + 网格）—— 渲染进独立子容器，避免清空标题栏
     const gridRoot = document.createElement('div');
-    // ★ 无横向滚动条：宽度交给分栏总宽，纵向可滚
-    gridRoot.style.cssText = 'flex:1 1 auto;min-width:0;overflow-y:auto;overflow-x:hidden;';
+    // ★ 无横向滚动条：宽度交给分栏总宽，纵向可滚（min-height:0 才能在高面板里正常滚动）
+    gridRoot.style.cssText = 'flex:1 1 auto;min-width:0;min-height:0;'
+      + 'overflow-y:auto;overflow-x:hidden;padding-right:4px;';
 
     // ★ 左右分栏：左 = 角色属性（橘色），右 = 背包；总宽加宽，避免横向滑块
     const columns = document.createElement('div');
     columns.style.cssText = [
-      'display:flex', 'gap:12px', 'align-items:flex-start',
+      'display:flex', 'gap:12px', 'align-items:stretch',
+      'flex:1 1 auto', 'min-height:0', 'overflow:hidden',
       'width:min(94vw,1120px)', 'box-sizing:border-box',
     ].join(';');
     const statsRoot = document.createElement('div');
+    statsRoot.style.cssText = 'flex:0 0 auto;min-height:0;max-height:100%;overflow-y:auto;';
     this.iconRegistry ??= new ItemIconRegistry(this.itemManager);
     this.characterStatsPanel.render(statsRoot, this.buildStatsSnapshot(), this.iconRegistry);
     columns.appendChild(statsRoot);
     columns.appendChild(gridRoot);
     content.appendChild(columns);
 
-    this.inventoryPanel.render(gridRoot, this.flashItemId ?? undefined);
+    // ★ 2026-12-01 用户：战场里飞船仓库只在「舰内 / 航行中 / 舰船附近」可见，
+    //   其余时候背包只显示玩家层（转移选项由 layers 推导，自动同步消失）
+    const shipVisible = this.shipStashProvider?.() ?? true;
+    this.inventoryPanel.setLayers(shipVisible
+      ? [
+          { key: 'player', label: '🎒 玩家背包' },
+          { key: 'ship', label: '🚀 飞船仓库' },
+        ]
+      : [{ key: 'player', label: '🎒 玩家背包' }]);
 
+    this.inventoryPanel.render(gridRoot, this.flashItemId ?? undefined);
     this.openPanel({
       id: 'inventory-panel',
       onOpen: () => {},

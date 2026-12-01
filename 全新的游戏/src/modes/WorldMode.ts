@@ -465,6 +465,8 @@ export class WorldMode implements IGameMode {
   private sentinelAsset: Asset | FtxAsset | null = null;
   /** ★ 装备提供的友军每秒回血（黍姐的XX 等；refreshPlayerStats 汇总，无人机/祖宗每帧结算） */
   private allyRegen = 0;
+  /** ★ 友军伤害减免（鱼生萌萌香等装备汇总；每帧覆盖到所有友军） */
+  private allyDamageReduction = 0;
   /** ★ 当前选择的快捷弹药（'default' = 普通弹药；其余 = 弹药 itemId）
    *  **滚轮切换** / 点击切换；左键发射。消耗品不进快捷栏，在背包内使用 */
   private selectedQuickItem = 'default';
@@ -791,10 +793,15 @@ export class WorldMode implements IGameMode {
     // ★ 每次出击满血（上限含遗物/装备加成，不沿用上次剩余血量）
     this.player.hp = queryFinalStats(this.player).maxHp;
 
-    // ★ 开局遗物管线（onRunStart 时机；多遗物多效果聚合）→ 优先背包（行囊），满则货舱/基地仓
+    // ★ 开局遗物管线（onRunStart 时机；多遗物多效果聚合）→ 普通物资默认进飞船仓库
+    //   （用户定 2026-12-01：开局给的道具属于飞船物资）；**可放置的**（祖宗符/城墙/墙/无人机）
+    //   仍优先玩家背包 —— 进图后要立刻能用到。飞船/背包满再依次回落。
     //   数量语义由各效果处理器决定（如 start_items：每件遗物 count × 拥有件数）
     for (const g of relicGrantsFor(ctx.session, RELIC_ITEM_CONFIG, 'onRunStart')) {
-      for (const layer of ['player', 'ship', 'base'] as const) {
+      const placeable = this.itemManager.isPlaceable(g.itemId);
+      for (const layer of placeable
+        ? (['player', 'ship', 'base'] as const)
+        : (['ship', 'player', 'base'] as const)) {
         if (this.itemManager.hasSpace(layer, g.itemId, g.count)) {
           this.itemManager.addItem(layer, g.itemId, g.count);
           break;
@@ -984,6 +991,15 @@ export class WorldMode implements IGameMode {
     // ★ 共享图标服务（背包/加工台同一份）
     this.iconRegistry = new ItemIconRegistry(this.itemManager);
     this.worldUIManager.setIconRegistry(this.iconRegistry);
+    // ★ 飞船仓库可见性（用户定 2026-12-01）：舰内 / 航行中 = 在船上；探索期需在舰船附近。
+    //   不满足时背包只出现玩家层（转移选项随之消失）。
+    this.worldUIManager.setShipStashProvider(() => {
+      if (this.phase === 'interior' || this.phase === 'sail') return true;
+      const s = this.ship?.position;
+      const p = this.player?.position;
+      if (!s || !p) return false;
+      return (p.x - s.x) ** 2 + (p.z - s.z) ** 2 <= WorldMode.REBOARD_RADIUS ** 2;
+    });
     // ★ 战斗节奏导演：日节律（平时少量游荡 / 每天 1~2 波大举进攻）+ 预警播报 + 按天强化
     this.directorHooks.onWarning = (sec, label) => {
       const mm = String(Math.floor(sec / 60)).padStart(2, '0');
@@ -1734,11 +1750,12 @@ export class WorldMode implements IGameMode {
       });
       // ★ 留存站桩友军唤醒：玩家进入 10m → 启用（重新索敌/攻击/挖矿）并加入队友列表
       allySystem.wakeStationaryNear(dp.x, dp.z, SENTINEL_WAKE_R);
-      // ★ 友军回血（黍姐的XX）：装备汇总的每秒回复量 → 所有友军（无人机/祖宗）
-      if (this.allyRegen > 0) {
-        for (const d of allySystem.allies) {
-          if (d.hp > 0) applyHeal(d, this.allyRegen * dt);
-        }
+      // ★ 友军回血（黍姐的XX）/ 友军减伤（鱼生萌萌香）：装备汇总 → 所有友军（无人机/祖宗）
+      //   每帧直接覆盖减伤值（卸下装备即回落），回血按 dt 结算
+      for (const d of allySystem.allies) {
+        if (d.hp <= 0) continue;
+        d.damageReduction = this.allyDamageReduction;
+        if (this.allyRegen > 0) applyHeal(d, this.allyRegen * dt);
       }
     }
 
@@ -2435,8 +2452,9 @@ export class WorldMode implements IGameMode {
     for (const d of def.drops) {
       if (Math.random() >= d.chance) continue;
       const count = d.min + Math.floor(Math.random() * (d.max - d.min + 1));
-      const ok = this.itemManager.hasSpace('player', d.itemId, count)
-        && this.itemManager.addItem('player', d.itemId, count);
+      // ★ 敌人掉落（用户定 2026-12-01）：材料等不可用物资优先飞船仓库，
+      //   可用道具（弹药/消耗品/装备）优先玩家背包；放不下才回落
+      const ok = this.itemManager.storeByPreference(d.itemId, count) !== null;
       this.worldUIManager.showPickupResult(d.itemId, ok, count);
       if (ok) this.worldUIManager.flashItemAndRefresh(d.itemId);
     }
@@ -2476,8 +2494,8 @@ export class WorldMode implements IGameMode {
     });
     if (crystalIron > 0) drops.push({ itemId: 'iron_grain', count: crystalIron });
     for (const drop of drops) {
-      const ok = this.itemManager.hasSpace('player', drop.itemId, drop.count)
-        && this.itemManager.addItem('player', drop.itemId, drop.count);
+      // ★ 采集物默认进飞船仓库（用户定 2026-12-01）；飞船满了再回落到玩家背包
+      const ok = this.storeGatherDrop(drop.itemId, drop.count);
       this.worldUIManager.showPickupResult(drop.itemId, ok, drop.count);
       if (ok) this.worldUIManager.flashItemAndRefresh(drop.itemId);
     }
@@ -3035,8 +3053,9 @@ export class WorldMode implements IGameMode {
     }]);
     // ---- 装备层：加算 + 加法乘区（弹药/装备/消耗品 buff 由队列各自维护） ----
     const eq = this.itemManager.getEquipmentStats();
-    // ★ 友军回血（黍姐的XX）：装备汇总 → 无人机/祖宗每帧结算
+    // ★ 友军回血（黍姐的XX）/ 友军减伤（鱼生萌萌香）：装备汇总 → 无人机/祖宗每帧结算
     this.allyRegen = eq.allyRegen;
+    this.allyDamageReduction = eq.allyDamageReduction;
     effectSystem.setSourceEffects(this.player, 'equipment', [{
       id: 'equipment',
       duration: Infinity,
@@ -3495,6 +3514,16 @@ export class WorldMode implements IGameMode {
     return true;
   }
 
+  /** ★ 采集物入仓（用户定 2026-12-01）：默认进飞船仓库；飞船满了再回落到玩家背包。
+   *  采集 / 采矿 / 砍伐等"从世界获取资源"的落点统一走这里（击杀掉落不在此列）。 */
+  private storeGatherDrop(itemId: string, count: number): boolean {
+    if (!this.itemManager) return false;
+    if (this.itemManager.hasSpace('ship', itemId, count)
+      && this.itemManager.addItem('ship', itemId, count)) return true;
+    return this.itemManager.hasSpace('player', itemId, count)
+      && this.itemManager.addItem('player', itemId, count);
+  }
+
   /** ★ 采收（E 自动接触 / 子弹命中共享）：掉落入包 + 株采集次数 +1。
    *  · 株级冷却 → 不抽干（auto 接触每帧触发 / 快枪多弹都只按株节流）
    *  · 次数达 cap → 标记已采 + 重贴（株消失）；背包满 → 不消耗株 */
@@ -3508,8 +3537,7 @@ export class WorldMode implements IGameMode {
     //   都只让"每次经过"消费 1 次 → 株的 cap 不被一次贴脸/一发弹幕抽干。
     if (!plantDropTryClaim(c.cx, c.cz, c.index, (drop.cooldown ?? 0.35) * 1000)) return;
     const count = drop.min + Math.floor(Math.random() * (drop.max - drop.min + 1));
-    const ok = this.itemManager.hasSpace('player', drop.itemId, count)
-      && this.itemManager.addItem('player', drop.itemId, count);
+    const ok = this.storeGatherDrop(drop.itemId, count);
     if (ok) {
       // ★ 采集次数 +1；到 cap → 株消失（重贴，从渲染与查询索引中移除）
       this.chunks.advanceCollectible(c.cx, c.cz, c.index, cap);

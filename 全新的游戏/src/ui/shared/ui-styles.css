@@ -192,11 +192,17 @@
   font-size: 12px;
 }
 
-/* ---- 背包标签栏 ---- */
+/* ---- 背包标签栏（★ 2026-12-01：粘在滚动区顶部，仓库再长也不会把页签滚走） ---- */
 .ui-tab-bar {
   display: flex;
   gap: 6px;
   margin-bottom: 8px;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--ak-bg);
+  padding-top: 2px;
+  padding-bottom: 2px;
 }
 
 /* ---- 标签按钮（未选中：白底 + 细灰边） ---- */

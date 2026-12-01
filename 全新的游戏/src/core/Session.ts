@@ -396,9 +396,11 @@ export function dailySpawnPoint(mainSeed: number, day: number): { x: number; z: 
 /** ★ 新建存档（2026-09-19）：可指定主种子（新局手输/分享复现）；缺省 = 随机 */
 export function createNewSession(seedOverride?: number): GameSession {
   const player = createEmptyGrid(4, 6);
-  // 开荒种子：六区兄弟（六种基础材料）各一份，背包首行展示
+  // ★ 开荒种子：六区兄弟（六种基础材料）各一份 —— 2026-12-01 用户定：
+  //   默认物资进飞船仓库（玩家背包开局为空），仓库首行展示
+  const shipInv = createEmptyGrid(8, 10);
   SIX_BROTHER_MATERIAL_IDS.forEach((id, i) => {
-    player[0][i] = { itemId: id, stackSize: 1 };
+    shipInv[0][i] = { itemId: id, stackSize: 1 };
   });
   return {
     meta: {
@@ -415,7 +417,7 @@ export function createNewSession(seedOverride?: number): GameSession {
     player: { hp: 100, maxHp: 100, attackPower: 10, defense: 2, slots: Array<null>(SLOT_COUNT).fill(null) },
     inventories: {
       base: createEmptyGrid(30, 30),
-      ship: createEmptyGrid(8, 10),
+      ship: shipInv,
       player,
     },
     ship: {

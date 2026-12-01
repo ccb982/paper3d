@@ -55,6 +55,8 @@ export interface EquipmentStats {
   hpRegen?: number;
   /** ★ 友军生命回复（每秒；穿戴期间对所有友军生效，模式层每帧结算） */
   allyRegen?: number;
+  /** ★ 友军伤害减免（0-1；穿戴期间对所有友军生效，模式层每帧结算，取最高） */
+  allyDamageReduction?: number;
   /** 暴击率（0-1 加算） */
   critRate?: number;
   /** 暴击倍率加值（基础 1.5） */
@@ -117,6 +119,11 @@ export class ItemArchetype {
     const equipDef = data.effects?.find((e: any) => e?.type === 'equip');
     this.equipSlot = equipDef?.slot ?? null;
     this.stats = data.stats ?? null;
+  }
+
+  /** ★ 是否含指定效果（配置 effects 里 type 匹配；放置类判定用） */
+  hasEffect(type: string): boolean {
+    return this._effects.some((e) => e?.type === type);
   }
 
   /** ★ 背包中使用：遍历所有效果，逐条交给注册表执行 */

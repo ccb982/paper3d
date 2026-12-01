@@ -192,6 +192,36 @@ export class ItemManager {
     return this.archetypes.get(itemId)?.deployable === true;
   }
 
+  /** ★ 物品是否"可放置到世界"（祖宗符 / 城墙 / 墙 / 可部署无人机）。
+   *  开局遗物发放时这类物品优先塞进玩家背包（用户定 2026-12-01）。 */
+  isPlaceable(itemId: string): boolean {
+    const a = this.archetypes.get(itemId);
+    if (!a) return false;
+    if (a.deployable) return true;
+    return a.hasEffect('summon_cover') || a.hasEffect('summon_sentinel') || a.hasEffect('summon_drone');
+  }
+
+  /** ★ 入库层偏好（用户定 2026-12-01）：不可使用/不可放置的物资（材料等）
+   *  → 优先飞船仓库；可用道具（消耗品 / 装备 / 弹药 / 可放置）→ 优先玩家背包。 */
+  prefersShipStorage(itemId: string): boolean {
+    const a = this.archetypes.get(itemId);
+    if (!a) return false;
+    if (a.type === 'material') return true;
+    return !this.canUse(itemId) && !this.isPlaceable(itemId) && a.type !== 'ammo';
+  }
+
+  /** ★ 按偏好入账（敌人掉落 / NPC 给予 / 采集等共用）：
+   *  候选层 ship→player→base 或 player→ship→base；全部放不下返回 null。 */
+  storeByPreference(itemId: string, count: number): 'player' | 'ship' | 'base' | null {
+    const order = this.prefersShipStorage(itemId)
+      ? (['ship', 'player', 'base'] as const)
+      : (['player', 'ship', 'base'] as const);
+    for (const layer of order) {
+      if (this.hasSpace(layer, itemId, count) && this.addItem(layer, itemId, count)) return layer;
+    }
+    return null;
+  }
+
   /** 物品是否为可装备（items.json type === 'equip'） */
   isEquip(itemId: string): boolean {
     return this.archetypes.get(itemId)?.type === 'equip';
@@ -350,7 +380,7 @@ export class ItemManager {
     const out: EquipmentStatsTotal = {
       maxHp: 0, attackPower: 0, attackPct: 0,
       defense: 0, defensePct: 0,
-      attackSpeed: 0, damageReduction: 0, hpRegen: 0, allyRegen: 0,
+      attackSpeed: 0, damageReduction: 0, hpRegen: 0, allyRegen: 0, allyDamageReduction: 0,
       critRate: 0, critMult: 0, dodgeRate: 0, blockRate: 0, blockMult: 0,
       healProc: null,
       moveSpeedPct: 0, vehicle: false,
@@ -370,6 +400,7 @@ export class ItemManager {
       out.damageReduction = Math.max(out.damageReduction, s.damageReduction ?? 0);
       out.hpRegen += s.hpRegen ?? 0;
       out.allyRegen += s.allyRegen ?? 0;
+      out.allyDamageReduction = Math.max(out.allyDamageReduction, s.allyDamageReduction ?? 0);
       out.critRate += s.critRate ?? 0;
       out.critMult += s.critMult ?? 0;
       out.dodgeRate += s.dodgeRate ?? 0;

@@ -193,8 +193,9 @@ export class DialogueSystem {
             this.onGrant?.({ kind: 'relic', id: ef.id, count, success: true });
             break;
           }
-          // ★ 取 addItem 的返回值判成败（背包满 = false）→ 上层据此播报
-          const ok = this.itemManager.addItem('player', ef.id, count);
+          // ★ 取 addItem 的返回值判成败（放不下 = false）→ 上层据此播报
+          //   ★ 2026-12-01 用户：NPC 给的材料优先进飞船仓库，可用道具优先玩家背包
+          const ok = this.itemManager.storeByPreference(ef.id, count) !== null;
           this.onGrant?.({ kind: 'item', id: ef.id, count, success: ok });
           break;
         }
@@ -207,7 +208,8 @@ export class DialogueSystem {
               `[对话] ${ef.id} 不是遗物（relics.ts 未登记），却写成 kind:'relic' —— ` +
               '已自动改走背包通道；请把配置改成 kind:\'item\'',
             );
-            const ok = this.itemManager.addItem('player', ef.id, count);
+            // ★ 2026-12-01：同上按偏好入账（材料→飞船仓库 / 可用道具→玩家背包）
+            const ok = this.itemManager.storeByPreference(ef.id, count) !== null;
             this.onGrant?.({ kind: 'item', id: ef.id, count, success: ok });
             break;
           }

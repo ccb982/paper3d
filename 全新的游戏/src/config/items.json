@@ -295,10 +295,12 @@
       "id": "yusheng_mengmengxiang",
       "name": "鱼生萌萌香",
       "type": "equip",
-      "description": "遥的演出服头饰（幽隙栖萤）：攻击力+40%；受到治疗时，对周围最多3名敌人造成相当于治疗量200%的伤害",
+      "description": "遥的演出服头饰（幽隙栖萤）：攻击力+40%；主角与全部友军获得40%伤害减免；受到治疗时，对周围最多3名敌人造成相当于治疗量200%的伤害",
       "maxStack": 1,
       "stats": {
         "attackPct": 0.4,
+        "damageReduction": 0.4,
+        "allyDamageReduction": 0.4,
         "healProc": {
           "ratio": 2,
           "maxTargets": 3,

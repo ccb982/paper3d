@@ -88,6 +88,13 @@ export class InventoryPanel {
     return this.currentLayer;
   }
 
+  /** ★ 宿主动态调整可见层（2026-12-01：战场远离飞船时只留玩家背包）。
+   *  转移目标由 layers 推导 → 隐藏层自动从转移选项里消失。
+   *  当前选中层被隐藏时，渲染会自动回落到第一期层。 */
+  setLayers(layers: InventoryLayerOption[]): void {
+    this.opts.layers = layers;
+  }
+
   /**
    * 渲染完整背包视图（标签栏 + 网格）到指定容器。
    * @param container 宿主提供的挂载点（overlay 内容 或 嵌入式面板）
@@ -100,7 +107,6 @@ export class InventoryPanel {
     if (layers.length === 0) return;
 
     const defaultLayer = this.opts.defaultLayer ?? layers[0].key;
-    const currentLayer = this.currentLayer ?? defaultLayer;
     const resolveLayer = () => {
       const active = this.currentLayer ?? defaultLayer;
       return layers.some(l => l.key === active) ? active : defaultLayer;
@@ -113,7 +119,8 @@ export class InventoryPanel {
       const tab = document.createElement('button');
       tab.textContent = layer.label;
       tab.className = CSS.tabButton;
-      if (layer.key === currentLayer) tab.classList.add('ui-tab-btn-active');
+      // ★ 用 resolveLayer：当前层被隐藏（如远离飞船）时高亮回落到默认层
+      if (layer.key === resolveLayer()) tab.classList.add('ui-tab-btn-active');
       tab.addEventListener('click', () => {
         this.currentLayer = layer.key;
         showGrid(layer.key);
