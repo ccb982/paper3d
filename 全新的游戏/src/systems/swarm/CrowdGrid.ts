@@ -47,7 +47,26 @@ export class CrowdGrid {
   ): number {
     const dx = x1 - x0, dz = z1 - z0;
     const len2 = dx * dx + dz * dz;
-    if (len2 < 1e-8) return -1;
+    // ★ 零长度线段（几乎垂直开枪 / 悬停子弹）：退化为点查询。
+    //   旧实现直接 return -1 ⇒「从高处往下打 / 正上方往下打」永远打不中代理
+    //   （用户 2026-12-01 复现"打不中"）。
+    if (len2 < 1e-8) {
+      const cx = Math.floor(x0 / CELL), cz = Math.floor(z0 / CELL);
+      let near = -1, nearD = Infinity;
+      for (let ox = -1; ox <= 1; ox++) {
+        for (let oz = -1; oz <= 1; oz++) {
+          const arr = this.buckets.get(cellKey(cx + ox, cz + oz));
+          if (!arr) continue;
+          for (const j of arr) {
+            const rr = r + pool.scale[j] * 0.45;
+            const ddx = pool.x[j] - x0, ddz = pool.z[j] - z0;
+            const d2 = ddx * ddx + ddz * ddz;
+            if (d2 <= rr * rr && d2 < nearD) { nearD = d2; near = j; }
+          }
+        }
+      }
+      return near;
+    }
     const len = Math.sqrt(len2);
     const steps = Math.max(1, Math.ceil(len / (CELL / 2)));
     const seen = this.seen;

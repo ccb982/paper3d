@@ -1700,8 +1700,7 @@ export class WorldMode implements IGameMode {
       // ★ 自爆危急提醒（边框红晙）
       updateSuicideWarning(this.worldUIManager, this.swarm.pool, this.enemies, pp.x, pp.y, dt);
       entityPerf.swarmEntities = this.enemies.length;
-      // ---- ★ P2：玩家/友军子弹命中代理（线段 vs 人群网格；命中即结算） ----
-      this.combatSystem.updateAgentHits(dt);
+      // ★ 代理命中已并入 CombatSystem.updateGroundHits（与地形同段真实轨迹），此处不再单跑
       // ---- ★ 攻势播报（M3.5：节奏唯一来源 = PostureFn；这里只把姿态变化播给 UI） ----
       this.swarmDirector.announce(this.swarm.data.battlePosture, this.swarm.data.postureP);
       // ---- ★ 远距实体降格（0.25s 一拍）：实体超出 DEMOTE_RADIUS → 回代理池，

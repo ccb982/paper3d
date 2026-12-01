@@ -98,35 +98,28 @@ export class CombatSystem {
     if (!impact.capHit) this.deps.spawnItemDrops(impact); // 掉落：ground/water/crystal 全来自报告（洞顶不掉）
   }
 
-  /** ★ P2：玩家/友军子弹命中代理（线段 vs 人群网格；命中即结算并回收子弹）
-   *   ★ 远端代理无刚体：用上一帧位置 → 当前位置的线段扫（防高速穿透）。 */
-  updateAgentHits(dt: number): void {
-    const phys = this.deps.physics;
-    if (!phys || this.deps.swarm.count === 0) return;
-    this.deps.bullets.forEachActive((b) => {
-      if (!b.isActive || b.camp === 'enemy') return;
-      const p = b.entity.position;
-      let x0 = p.x, z0 = p.z;
-      const rb = b.entity.rigidBody;
-      if (rb) {
-        const v = phys.getLinearVelocity(rb.handle);
-        x0 -= v.x * dt;
-        z0 -= v.z * dt;
-      }
-      const idx = this.deps.swarm.hitTestSegment(x0, z0, p.x, p.z, b.hitRadius);
-      if (idx < 0) return;
-      const final = this.deps.swarm.damageAgent(idx, b.damageAtHit());
-      if (final > 0) {
-        this.deps.showAgentDamage(
-          this.deps.swarm.agentX(idx), this.deps.swarm.agentY(idx) + 1.4, this.deps.swarm.agentZ(idx),
-          final,
-        );
-      }
-      // ★ 命中反馈 + 正确回池：只 deactivate 不 recycle 会漏池（10 发池打空后无法开火）
-      b.hitFx?.(null);
-      b.deactivate();
-      b.recycle?.();
-    });
+  /** ★ P2：玩家/友军子弹命中代理 —— 与地形扫掠**同一段轨迹**（见 updateGroundHits）。
+   *   ★ 为什么并进地形扫掠（2026-12-01 用户复现"打不中"）：
+   *     原来单独在物理步之前用「当前速度 × 渲染 dt」反推起点：
+   *       · 渲染帧率 ≠ 固定物理步（120/144Hz 下扫掠段只有真实位移的一半）；
+   *       · 且那是上一帧的位移，本帧物理还没跑 → 段与真实弹道错位。
+   *     并入 prevPhysPos → cur（真实整帧位移）后，高刷/低帧一致，不再漏扫。 */
+  private hitAgentOnSegment(b: import('../../services/combat/BulletEntity').BulletEntity,
+    x0: number, z0: number, x1: number, z1: number): boolean {
+    if (b.camp === 'enemy' || this.deps.swarm.count === 0) return false;
+    const idx = this.deps.swarm.hitTestSegment(x0, z0, x1, z1, b.hitRadius);
+    if (idx < 0) return false;
+    const final = this.deps.swarm.damageAgent(idx, b.damageAtHit());
+    if (final > 0) {
+      this.deps.showAgentDamage(
+        this.deps.swarm.agentX(idx), this.deps.swarm.agentY(idx) + 1.4, this.deps.swarm.agentZ(idx),
+        final,
+      );
+    }
+    b.hitFx?.(null);
+    b.deactivate();
+    b.recycle?.();
+    return true;
   }
 
   /**
@@ -185,6 +178,12 @@ export class CombatSystem {
           // 刚发射（无上一物理步位置）→ 无轨迹段，记起点后返回
           b.prevPhysPos = { x: cur.x, y: cur.y, z: cur.z };
           b.prevGroundH = null;
+          return;
+        }
+        // ★ 代理命中：同一条真实轨迹段（上一帧末 → 本帧末）。
+        //   放在地形判定之前：同一段里先判敌人，避免"掠过敌人又穿地"只算挖地。
+        if (this.hitAgentOnSegment(b, prev.x, prev.z, cur.x, cur.z)) {
+          b.prevPhysPos = null;
           return;
         }
         // ★ 起点高度提示：上一步终点的高度（相邻步首尾相接 ⇒ 免一次重复采样）

@@ -166,31 +166,45 @@ export class SwarmBatch {
 
       const w1 = fFront.width, h1 = fFront.height;
       const w2 = fBack?.width ?? w1, h2 = fBack?.height ?? h1;
+      // ★ 远景 mipmap 需要留边（用户 2026-12-01）：正面/背面拼在同一张图上，
+      //   不留边的话低 mip 级别会把两格颜色互相渗进去（远景糊成一团）。
+      //   四周 + 两格之间各留 PAD 像素，用边缘像素复制填充（不要透明，否则远景色边发黑）。
+      const PAD = 8;
       const canvas = document.createElement('canvas');
-      canvas.width = w1 + w2;
-      canvas.height = Math.max(h1, h2);
+      canvas.width = PAD * 3 + w1 + w2;
+      canvas.height = Math.max(h1, h2) + PAD * 2;
       const ctx = canvas.getContext('2d');
       if (!ctx) {
         this.mobs.push(null);
         continue;
       }
-      ctx.putImageData(fFront, 0, 0);
-      if (fBack) ctx.putImageData(fBack, w1, 0);
+      const putTile = (img: ImageData, ox: number, oy: number, w: number, h: number) => {
+        ctx.putImageData(img, ox, oy);
+        // 左右/上下各复制 1px 边缘到 padding（含四角）
+        ctx.drawImage(canvas, ox, oy, 1, h, ox - PAD, oy, PAD, h);
+        ctx.drawImage(canvas, ox + w - 1, oy, 1, h, ox + w, oy, PAD, h);
+        ctx.drawImage(canvas, ox - PAD, oy, w + PAD * 2, 1, ox - PAD, oy - PAD, w + PAD * 2, PAD);
+        ctx.drawImage(canvas, ox - PAD, oy + h - 1, w + PAD * 2, 1, ox - PAD, oy + h, w + PAD * 2, PAD);
+      };
+      putTile(fFront, PAD, PAD, w1, h1);
+      if (fBack) putTile(fBack, PAD + w1 + PAD, PAD, w2, h2);
 
       const tex = new THREE.CanvasTexture(canvas);
-      tex.minFilter = THREE.LinearFilter;
+      // ★ 开 mip：远景/缩小采样走 mip 链（近处是放大采样，magFilter 不变、依旧锐利）
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
       tex.magFilter = THREE.LinearFilter;
+      tex.anisotropy = 2;
       tex.wrapS = THREE.ClampToEdgeWrapping;
       tex.wrapT = THREE.ClampToEdgeWrapping;
-      tex.generateMipmaps = false;
+      tex.generateMipmaps = true;
 
       const material = new THREE.ShaderMaterial({
         uniforms: {
           uAtlas: { value: tex },
           uTiles: {
             value: [
-              new THREE.Vector4(0, 0, w1 / canvas.width, h1 / canvas.height),
-              new THREE.Vector4(w1 / canvas.width, 0, w2 / canvas.width, h2 / canvas.height),
+              new THREE.Vector4(PAD / canvas.width, PAD / canvas.height, w1 / canvas.width, h1 / canvas.height),
+              new THREE.Vector4((PAD + w1 + PAD) / canvas.width, PAD / canvas.height, w2 / canvas.width, h2 / canvas.height),
             ],
           },
         },

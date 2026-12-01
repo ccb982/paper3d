@@ -6,27 +6,44 @@ import { checkStage2Feasibility } from './stage2Feasibility';
 
 export interface Stage2Gain { kp: number; kd: number; }
 const _gains = new Map<string, Stage2Gain>();
+const _gainsByWorld = new WeakMap<World, Map<string, Stage2Gain>>();
+const _hipPolicyByWorld = new WeakMap<World, Record<'l' | 'r', { hip2Bias: number; knee2Bias: number }>>();
+const _postureByWorld = new WeakMap<World, unknown>();
 
 export function updateStage2Gains(st: Stage2State, _dt: number, w?: World): void {
   const budget = (globalThis as { __SQC_SUPPORT_BUDGET?: SupportBudget }).__SQC_SUPPORT_BUDGET ?? null;
-  const ctl = stage2PostureController(st, budget);
+  const ctl = stage2PostureController(st, budget, w);
+  const gains = w ? (() => { let m = _gainsByWorld.get(w); if (!m) { m = new Map(); _gainsByWorld.set(w, m); } m.clear(); return m; })() : _gains;
   _gains.clear();
   const policy: Record<string, { hip2Bias: number; knee2Bias: number }> = {};
   for (const side of ['l', 'r'] as const) {
     const p = side === 'l' ? ctl.l : ctl.r;
-    _gains.set(`hip_${side}`, { kp: p.hipKpScale, kd: p.hipKdScale });
-    _gains.set(`knee_${side}`, { kp: p.kneeKpScale, kd: p.kneeKdScale });
+    gains.set(`hip_${side}`, { kp: p.hipKpScale, kd: p.hipKdScale });
+    gains.set(`knee_${side}`, { kp: p.kneeKpScale, kd: p.kneeKdScale });
     policy[side] = { hip2Bias: p.hipBias, knee2Bias: p.kneeBias };
+  }
+  if (w) {
+    _hipPolicyByWorld.set(w, policy);
+    _postureByWorld.set(w, ctl);
   }
   (globalThis as { __SQC_HIP_POLICY?: unknown }).__SQC_HIP_POLICY = policy;
   (globalThis as { __SQC_STAGE2_POSTURE?: unknown }).__SQC_STAGE2_POSTURE = ctl;
   if (w) {
-    (globalThis as { __SQC_STAGE2_GAINS?: unknown }).__SQC_STAGE2_GAINS = Object.fromEntries(_gains);
+    (globalThis as { __SQC_STAGE2_GAINS?: unknown }).__SQC_STAGE2_GAINS = Object.fromEntries(gains);
     (globalThis as { __SQC_STAGE2_FEAS?: unknown }).__SQC_STAGE2_FEAS = checkStage2Feasibility(w, st);
   }
 }
 
-export function stage2Gain(name: string, axis: number): Stage2Gain {
+export function stage2Gain(name: string, axis: number, w?: World): Stage2Gain {
   if (name.startsWith('foot_')) return { kp: 1, kd: 1 };
-  return _gains.get(name) ?? { kp: 1, kd: 1 };
+  const m = w ? _gainsByWorld.get(w) : _gains;
+  return m?.get(name) ?? { kp: 1, kd: 1 };
+}
+
+export function stage2HipPolicy(w?: World): Record<'l' | 'r', { hip2Bias: number; knee2Bias: number }> | undefined {
+  return w ? _hipPolicyByWorld.get(w) : undefined;
+}
+
+export function stage2PostureFor(w?: World): unknown {
+  return w ? _postureByWorld.get(w) : undefined;
 }

@@ -59,8 +59,41 @@ function lumbarAutoSave() {
  * Stage2 训练按钮中间件：
  *   POST /api/stage2-train 启动 tools/run.mjs _train-stage2
  *   GET  /api/stage2-train 返回实时日志/状态
- *   训练脚本自己写 data/stage2/best.json 与 public/stage2-policy.json
+ *   训练脚本自己写 data/stage2/best.json 与 public/stage2-baseline.json
  */
+
+function stage2BaselineSave() {
+  return {
+    name: 'stage2-baseline-save',
+    configureServer(server: {
+      config: { root: string };
+      middlewares: { use: (route: string, fn: (req: any, res: any) => void) => void };
+    }) {
+      server.middlewares.use('/api/stage2-baseline', (req: any, res: any) => {
+        if (req.method !== 'POST') { res.statusCode = 405; res.end('POST only'); return; }
+        const chunks: Buffer[] = [];
+        req.on('data', (d: Buffer) => chunks.push(Buffer.from(d)));
+        req.on('end', () => {
+          try {
+            const body = Buffer.concat(chunks).toString('utf8');
+            const out = path.resolve(server.config.root, 'public/stage2-baseline.json');
+            const best = path.resolve(server.config.root, 'data/stage2/best.json');
+            fs.mkdirSync(path.dirname(out), { recursive: true });
+            fs.mkdirSync(path.dirname(best), { recursive: true });
+            fs.writeFileSync(out, body);
+            fs.writeFileSync(best, body);
+            res.setHeader('content-type', 'application/json');
+            res.end(JSON.stringify({ ok: true }));
+          } catch (e) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ ok: false, error: String(e) }));
+          }
+        });
+      });
+    },
+  };
+}
+
 function stage2TrainServer() {
   let child: ReturnType<typeof spawn> | null = null;
   let log = '';
@@ -78,14 +111,24 @@ function stage2TrainServer() {
           res.end(JSON.stringify({ running: !!child, startedAt, exitCode, log }));
           return;
         }
-        if (req.method !== 'POST') { res.statusCode = 405; res.end(JSON.stringify({ ok: false, error: 'POST only' })); return; }
+        if (req.method === 'DELETE') {
+          if (child) {
+            child.kill('SIGTERM');
+            res.end(JSON.stringify({ ok: true, stopping: true, log }));
+          } else {
+            res.end(JSON.stringify({ ok: true, running: false, log }));
+          }
+          return;
+        }
+        if (req.method !== 'POST') { res.statusCode = 405; res.end(JSON.stringify({ ok: false, error: 'POST or DELETE only' })); return; }
         if (child) { res.end(JSON.stringify({ ok: true, running: true, log })); return; }
         log = '';
         startedAt = Date.now();
         exitCode = null;
+        const infinite = new URL(req.url ?? '/', 'http://localhost').searchParams.get('infinite') === '1';
         child = spawn(process.execPath, ['tools/run.mjs', '_train-stage2'], {
           cwd: server.config.root,
-          env: { ...process.env, ...(req.body ?? {}) },
+          env: { ...process.env, ...(infinite ? { TRAIN_GEN: '0' } : {}), ...(req.body ?? {}) },
           stdio: ['ignore', 'pipe', 'pipe'],
         });
         child.stdout?.on('data', (d) => { log += String(d); if (log.length > 200000) log = log.slice(-150000); });
@@ -98,7 +141,7 @@ function stage2TrainServer() {
 }
 
 export default defineConfig({
-  plugins: [wasm(), topLevelAwait(), lumbarAutoSave(), stage2TrainServer()],
+  plugins: [wasm(), topLevelAwait(), lumbarAutoSave(), stage2TrainServer(), stage2BaselineSave()],
   cacheDir: '.vite',
   server: {
     port: 5274,

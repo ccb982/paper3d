@@ -94,12 +94,37 @@
       }
       #s2train {
         left: 12px; bottom: 92px;
-        width: min(560px, calc(100vw - 24px));
-        max-height: 36vh; overflow: auto;
+        width: min(620px, calc(100vw - 24px));
+        max-height: 72vh; overflow: auto;
         padding: 10px 12px; display: none;
-        white-space: pre-wrap; user-select: text;
+        user-select: text;
       }
-      #s2train b { color: var(--accent); }
+      #s2train-head { font-weight: 700; color: var(--accent); margin-bottom: 6px; }
+      #s2-motion-head { color: var(--ink-dim); margin: 0 0 4px; }
+      #s2-motion {
+        display: block; width: 100%; height: 220px;
+        background: #f8fafc; border: 1px solid var(--line); border-radius: 8px;
+      }
+      #s2-replaybar {
+        height: 3px; margin: 4px 1px 0; border-radius: 2px;
+        background: #dfe5ea; overflow: hidden;
+      }
+      #s2-replayfill { height: 100%; width: 0; background: var(--accent); }
+      #s2-chart {
+        display: block; width: 100%; height: 100px;
+        background: #f8fafc; border: 1px solid var(--line); border-radius: 8px;
+        margin-top: 6px;
+      }
+      #s2-stats {
+        margin: 6px 0; color: var(--ink-dim);
+        display: flex; flex-wrap: wrap; gap: 4px 14px;
+      }
+      #s2-stats b { color: var(--ink); }
+      #s2-log {
+        margin: 0; max-height: 14vh; overflow: auto;
+        padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px;
+        background: #fff; white-space: pre-wrap;
+      }
       .hint {
         left: 12px; bottom: 12px; top: auto; right: auto;
         padding: 8px 12px;
@@ -119,7 +144,9 @@
       <button data-act="oneleg">单腿站立（右腿支撑）</button>
       <button data-act="court">法庭（单腿静置2s→放开判死）</button>
       <button data-act="squatdown">蹲下过程（stand→squat 交接）</button>
-      <button data-act="s2train">Stage2训练：打开</button>
+      <button data-act="s2train">Stage2持续训练</button>
+      <button data-act="s2replay">Stage2回放：上次</button>
+      <button data-act="s2stop">Stage2停止</button>
       <button data-act="writerdbg">写手审计：关</button>
       <button data-act="noupper">上身重力：正常</button>
       <button data-act="push">蹬地挺腰（纯力矩）</button>
@@ -138,9 +165,15 @@
       <button data-act="limp">松手（纯被动）</button>
       <button data-act="reset">复位</button>
     </div>
-    <div class="panel" id="s2train">Stage2训练：未开始
-保存：data/stage2/best.json
-网页：public/stage2-policy.json</div>
+    <div class="panel" id="s2train">
+      <div id="s2train-head">Stage2训练：未开始</div>
+      <div id="s2-motion-head">3D训练回放：等待完整蹲下轨迹（可拖动旋转）</div>
+      <canvas id="s2-motion"></canvas>
+      <div id="s2-replaybar"><div id="s2-replayfill"></div></div>
+      <canvas id="s2-chart"></canvas>
+      <div id="s2-stats">保存：data/stage2/best.json · 网页：public/stage2-baseline.json</div>
+      <pre id="s2-log">点按钮开始训练。</pre>
+    </div>
     <div id="hud-tools">
       <button id="hud-copy">复制HUD</button>
     </div>

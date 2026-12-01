@@ -14,6 +14,7 @@ import { captureSupportPose, swingColumnReset, setLiftDone } from './servo/suppo
 import { captureSquatIK } from './servo/squat';
 import { supportCleanReset } from './servo/supportClean';
 import { captureAngFrom, baseState } from './servo/baseTable';
+import { sampleFootContact } from './servo/footContact';
 
 type V3 = { x: number; y: number; z: number };
 type Q4 = { x: number; y: number; z: number; w: number };
@@ -835,21 +836,22 @@ export function courtStep(w: World, ctl: ControlModule, st: CourtState): void {
   if (st.judge === false) return;   // ★ 只保留状态，不判死
   if (st.judge === 'squat') {
     const envS = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
-    const li = w.body.dofByName('hip_l', 2);
-    const ri = w.body.dofByName('hip_r', 2);
-    const hipYNow = 0.5 * ((li >= 0 ? w.body.dofs[li]!.anchorWorld[1]! : 0) + (ri >= 0 ? w.body.dofs[ri]!.anchorWorld[1]! : 0));
-    const hipDrop = (st.hipY0 ?? st.y0) - hipYNow;
-    const comDrop = st.y0 - ctl.sensors.com[1]!;
-    const dPitch = Math.abs(tilt.pitch - st.p0);
-    const dRoll = Math.abs(tilt.roll - st.r0);
-    const fzL = w.body.footNormalForce('l', w.dt);
-    const fzR = w.body.footNormalForce('r', w.dt);
-    const pitchMax = Math.abs(Number(envS.SQC_SQUAT_FALL_PITCH ?? 60)) / 57.29578;
-    const rollMax = Math.abs(Number(envS.SQC_SQUAT_FALL_ROLL ?? 30)) / 57.29578;
-    const why: string[] = [];
-    if (dPitch > pitchMax) why.push(`pitchΔ=${(dPitch * 57.29578).toFixed(0)}°`);
-    if (dRoll > rollMax) why.push(`rollΔ=${(dRoll * 57.29578).toFixed(0)}°`);
-    if (why.length > 0) { st.fall = st.t; st.reason = `squat-posture:${why.join(',')}`; }
+    const grace = Math.max(0, Number(envS.SQC_SQUAT_GRIP_GRACE ?? 0.10));
+    if (st.t <= grace) return;
+    const l = sampleFootContact(w, 'l');
+    const r = sampleFootContact(w, 'r');
+    const lostMax = Math.max(0.01, Number(envS.SQC_SQUAT_GRIP_LOST_T ?? 0.12));
+    const grip = (f: typeof l): boolean => f.contact && f.state !== 'slipping';
+    const gl = grip(l);
+    const gr = grip(r);
+    st.squatLostT = gl && gr ? 0 : (st.squatLostT ?? 0) + w.dt;
+    if (st.squatLostT > lostMax) {
+      const why: string[] = [];
+      if (!gl) why.push(`L:${l.state}`);
+      if (!gr) why.push(`R:${r.state}`);
+      st.fall = st.t;
+      st.reason = `feet-grip:${why.join(',') || 'lost'}`;
+    }
     return;
   }
   if (st.t <= st.settle) return;   // ★ 静置期不判死（用户：姿势优先——摆姿+钉脚期间姿势在成形）

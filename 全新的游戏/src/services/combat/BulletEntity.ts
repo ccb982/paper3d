@@ -77,7 +77,13 @@ export const BULLET_BODY_RADIUS = 0.05;
 
 /** ★ 命中窗口放大（2026-09-14）：临近"投射落点"（准星收敛点）时的物理半径——
  *  补偿目标移动/弹道与准星的细微偏差：飞抵落点前放大 → 过点后缩回常规体积 */
-export const BULLET_BULGE_RADIUS = 1.5;
+export const BULLET_BULGE_RADIUS = 0.45;
+/** ★ 放大态的**逻辑**命中半径（代理线段判定用）。
+ *   ★ 必须与物理半径分开（2026-12-01 用户复现"远距离打不中"）：
+ *     物理球放大到 1.5m 时，枪口/弹道离地只有约 1.1~1.2m（敌人胸口高度），
+ *     球体先蹭到地面 → 物理层报静态命中 → 子弹在半路被回收，根本到不了敌人。
+ *     物理只放到 0.45（不蹭地），代理判定仍用 1.5 的宽容窗口。 */
+export const BULLET_BULGE_HIT_RADIUS = 1.5;
 /** ★ 命中窗口放大：距投射落点多近开始放大（米） */
 export const BULLET_BULGE_DIST = 5.0;
 /** ★ 近点小弹（2026-09-14）：投射落点离出生点 ≤ 本距离（米）→ 全程保持小体积
@@ -408,7 +414,7 @@ export class BulletEntity extends EntityBase {
 
   /** ★ 当前对敌判定半径（蜂群线段命中用）：逻辑口径 0.9 / 放大 1.5（与物理体积解耦） */
   get hitRadius(): number {
-    return this.bulged ? BULLET_BULGE_RADIUS : BULLET_HIT_RADIUS;
+    return this.bulged ? BULLET_BULGE_HIT_RADIUS : BULLET_HIT_RADIUS;
   }
 
   /** ★ 纯物理实体：不创建任何渲染器（绘制由 BulletRenderer 完成） */

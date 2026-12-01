@@ -19,10 +19,10 @@ const num = (k: string, d: number): number => {
 };
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
-export function stage2Impedance(st: Stage2State, reserve: number): ImpedanceOut {
+export function stage2Impedance(st: Stage2State, reserve: number, world?: object): ImpedanceOut {
   return {
-    l: muscleImpedance(st, 'l', reserve),
-    r: muscleImpedance(st, 'r', reserve),
+    l: muscleImpedance(st, 'l', reserve, world),
+    r: muscleImpedance(st, 'r', reserve, world),
   };
 }
 

@@ -41,7 +41,7 @@ import { updateStage0 } from './stage0Frame';
 import { buildSupportTarget } from './stage1';
 import { applyStage1Ext } from './stage1Ext';
 import { setPoseRef } from './poseLayer';
-import { stage2Gain } from './stage2Gains';
+import { stage2Gain, stage2HipPolicy } from './stage2Gains';
 import { recordIkRef } from './poseLayer';
 import { lockHipKneeGeometry } from './stage2GeometryLock';
 import { ankleSupportCommand } from './ankleSupportCommand';
@@ -513,16 +513,16 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
     poseRad = ikRad;
     recordIkRef(w, i, ikRad);
     if (name === `hip_${name.endsWith('_l') ? 'l' : 'r'}` && axis === 2) {
-      const hp = (globalThis as { __SQC_HIP_POLICY?: Record<'l' | 'r', { hip2Bias?: number }> }).__SQC_HIP_POLICY;
+      const hp = stage2HipPolicy(w) as Record<'l' | 'r', { hip2Bias?: number }> | undefined;
       poseRad += hp?.[name.endsWith('_l') ? 'l' : 'r']?.hip2Bias ?? 0;
     }
     if (name === `knee_${name.endsWith('_l') ? 'l' : 'r'}` && axis === 2) {
-      const hp = (globalThis as { __SQC_HIP_POLICY?: Record<'l' | 'r', { knee2Bias?: number }> }).__SQC_HIP_POLICY;
+      const hp = stage2HipPolicy(w) as Record<'l' | 'r', { knee2Bias?: number }> | undefined;
       poseRad += hp?.[name.endsWith('_l') ? 'l' : 'r']?.knee2Bias ?? 0;
     }
     const ikMaxDev = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE2_IK_MAX_DEV ?? 0.04));
     poseRad = Math.max(ikRad - ikMaxDev, Math.min(ikRad + ikMaxDev, poseRad));
-    const g = stage2Gain(name, axis);
+    const g = stage2Gain(name, axis, w);
     let holdKp = 1;
     let holdKd = 1;
     if (name === `hip_${name.endsWith('_l') ? 'l' : 'r'}` && axis === 2) {
