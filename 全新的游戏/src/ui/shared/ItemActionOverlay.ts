@@ -68,7 +68,8 @@ function qtyCss(e: { x: number; b: number; w: number; h: number }): string {
 }
 
 const BTN_BASE = [
-  'min-width:104px', 'padding:7px 12px', 'border-radius:0',
+  // ★ 2026-12-01 用户：物品操作动作按钮（使用/装备/转移到飞船…）改为圆角
+  'min-width:104px', 'padding:7px 12px', 'border-radius:6px',
   'font:bold 13px "Microsoft YaHei",sans-serif', 'cursor:pointer', 'letter-spacing:2px',
   'transition:background 0.12s,color 0.12s,border-color 0.12s',
 ].join(';');
