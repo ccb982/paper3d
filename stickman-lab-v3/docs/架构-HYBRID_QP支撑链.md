@@ -5873,3 +5873,29 @@ T0.7：0.60s 抬脚
 IK 已只依赖固定几何
 但当前稳定时间没有改善
 ```
+
+## 203. IK 绘制 targetKnee 改为固定矢状面（2026-11-30）
+
+之前 targetKnee 用实际膝选弯曲方向：
+
+```text
+ka = actual knee
+n = actual knee 去掉 H-A 分量
+```
+
+实际膝侧偏时，绘制目标膝也会转。
+
+现在：
+
+```text
+n = normalize(cross(worldZ, H→A))
+```
+
+不再读实际膝。
+
+结果：
+
+```text
+targetKnee 只由 H/A/l1/l2 决定
+T0.7：0.61s 抬脚
+```

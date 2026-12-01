@@ -1291,13 +1291,10 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       const u = { x: ux / dLen, y: uy / dLen, z: uz / dLen };
       const along = (legS.l1 * legS.l1 - legS.l2 * legS.l2 + dLen * dLen) / (2 * dLen);
       const h = Math.sqrt(Math.max(0, legS.l1 * legS.l1 - along * along));
-      const kdi = di(w, `knee_${s}`, 2);
-      const ka = kdi >= 0 ? w.body.dofs[kdi]!.anchorWorld : null;
-      const ax = ka ? ka[0]! - H.x : 0, ay = ka ? ka[1]! - H.y : 0, az = ka ? ka[2]! - H.z : 0;
-      const dot = ax * u.x + ay * u.y + az * u.z;
-      let nx = ax - dot * u.x, ny = ay - dot * u.y, nz = az - dot * u.z;
+      let nx = -u.y, ny = u.x, nz = 0;
       const nn = Math.hypot(nx, ny, nz) || 1;
       nx /= nn; ny /= nn; nz /= nn;
+      if (nx < 0) { nx = -nx; ny = -ny; nz = -nz; }
       const targetKnee = { x: H.x + u.x * along + nx * h, y: H.y + u.y * along + ny * h, z: H.z + u.z * along + nz * h };
       const gv = globalThis as { __SQC_WORLD_IK?: Record<string, unknown> };
       const ov = gv.__SQC_WORLD_IK ?? {};
