@@ -24,7 +24,7 @@ export interface BehaviorContext {
   target: { x: number; z: number } | null;
   /** 索敌回调（camp → 目标位置；WorldMode 注入：敌人找玩家） */
   findTarget: (camp: string) => { x: number; z: number } | null;
-  /** ★ 候选目标（按优先级从高到低；如 祖宗[吸仇恨] > 玩家 > 友军）。
+  /** ★ 候选目标（按优先级从高到低；城墙 > 祖宗 > 墙/玩家/舰船 > 无人机）。
    *  条件按序取第一个"在有效半径内"的候选；未提供时回退 findTarget。 */
   targetCandidates?: (entity: EnemyBase) => TargetCandidate[];
   /** ★ 攻击意图入口（模式层注入 = executeAttack——近战/远程/范围统一分派） */

@@ -1,19 +1,26 @@
 // ============================================================
 // TargetCandidates —— 敌人索敌候选构建（从 WorldMode 拆出；2026-09-19）
 // ============================================================
-// 优先级：① 祖宗（TAUNT 半径内，吸仇恨）② 舰船 ③ 玩家 ④ 一般友军（最近无人机）。
-// ★ 返回活对象（引用）；slots[0] 带 radius=嘲讽半径，其余 radius 必须 undefined
-//   （retarget 用 c.radius === undefined 区分"普通目标"与"吸仇恨目标"）。
+// ★ 优先级（2026-12-01 用户定调，从高到低）：
+//   ① 城墙（玩家 cover；自身 TAUNT 半径内，吸仇恨）
+//   ② 祖宗（玩家站桩友军；TAUNT 半径内，吸仇恨）
+//   ③ 墙 / 玩家 / 舰船 —— 同优先级，三者按距离近→远排队
+//   ④ 无人机（跟随友军，最低）
+// ★ 返回活对象（引用）；带 radius 的槽位 = "吸仇恨目标"（retarget 依此强制切目标），
+//   其余 radius 必须 undefined（普通目标）。
 // ============================================================
 
 import type { AllyBase } from '../../entity/ally/AllyBase';
+import type { CoverEntity } from '../../entity/CoverEntity';
 import type { EnemyBase } from '../../entity/EnemyBase';
 import type { ShipEntity } from '../../entity/ShipEntity';
 import type { Player } from '../../entity/player/Player';
 import type { TargetCandidate } from '../../systems/ai/behaviors';
-import { SENTINEL_TAUNT_RADIUS } from '../../systems/spawn/WorldSpawner';
+import { COVER_TAUNT_RADIUS, SENTINEL_TAUNT_RADIUS } from '../../systems/spawn/WorldSpawner';
 
 export interface TargetCandidateHost {
+  /** 玩家所有建造物（城墙 / 墙）；只统计 hp > 0 的 */
+  covers: CoverEntity[];
   drones: AllyBase[];
   ship: ShipEntity | null;
   player: Player | null;
@@ -42,27 +49,68 @@ export function buildEnemyTargetCandidates(
       ally = d;
     }
   }
-  // ★ 祖宗最高优先（TAUNT 半径内；吸仇恨）：radius = 自身嘲讽半径，
-  //   seePlayer/retarget 用该半径判定，不走敌人通用视野半径
-  const taunt2 = SENTINEL_TAUNT_RADIUS * SENTINEL_TAUNT_RADIUS;
-  if (sentinel && sentinelD2 <= taunt2) {
+
+  // ---- ① 城墙（最高优先；TAUNT 半径内）----
+  let wallCover: CoverEntity | null = null, coverD2 = Infinity;
+  let solidWall: CoverEntity | null = null, solidD2 = Infinity;
+  for (const c of host.covers) {
+    if (c.hp <= 0) continue;
+    const dx = c.position.x - ep.x, dz = c.position.z - ep.z;
+    const d2 = dx * dx + dz * dz;
+    if (c.variant === 'cover') {
+      if (d2 < coverD2) { coverD2 = d2; wallCover = c; }
+    } else if (d2 < solidD2) {
+      solidD2 = d2; solidWall = c;
+    }
+  }
+  if (wallCover && coverD2 <= COVER_TAUNT_RADIUS * COVER_TAUNT_RADIUS) {
     const s = slots[0];
+    s.x = wallCover.position.x; s.z = wallCover.position.z;
+    out.push(s);
+  }
+
+  // ---- ② 祖宗（TAUNT 半径内）----
+  if (sentinel && sentinelD2 <= SENTINEL_TAUNT_RADIUS * SENTINEL_TAUNT_RADIUS) {
+    const s = slots[1];
     s.x = sentinel.position.x; s.z = sentinel.position.z;
     out.push(s);
   }
-  // ★ 其次舰船（仅探索阶段存在；hp<=0 由结算接管不再嘲讽）
-  if (host.explore && host.ship && host.ship.hp > 0) {
-    const s = slots[1];
-    s.x = host.ship.position.x; s.z = host.ship.position.z;
+
+  // ---- ③ 墙 / 玩家 / 舰船：同优先级，按距离升序入队 ----
+  const midStart = out.length;
+  if (solidWall) {
+    const s = slots[2];
+    s.x = solidWall.position.x; s.z = solidWall.position.z;
     out.push(s);
   }
   if (host.player) {
-    const s = slots[2];
+    const s = slots[3];
     s.x = host.player.position.x; s.z = host.player.position.z;
     out.push(s);
   }
+  // 舰船仅探索阶段参与（hp<=0 由结算接管）
+  if (host.explore && host.ship && host.ship.hp > 0) {
+    const s = slots[4];
+    s.x = host.ship.position.x; s.z = host.ship.position.z;
+    out.push(s);
+  }
+  // 同优先级内部按距离排序（原位插入排序；n ≤ 3，零分配）
+  for (let i = midStart + 1; i < out.length; i++) {
+    const c = out[i];
+    const cdx = c.x - ep.x, cdz = c.z - ep.z;
+    const cd2 = cdx * cdx + cdz * cdz;
+    let j = i - 1;
+    for (; j >= midStart; j--) {
+      const pdx = out[j].x - ep.x, pdz = out[j].z - ep.z;
+      if (pdx * pdx + pdz * pdz <= cd2) break;
+      out[j + 1] = out[j];
+    }
+    out[j + 1] = c;
+  }
+
+  // ---- ④ 无人机（最低；最近的跟随友军）----
   if (ally) {
-    const s = slots[3];
+    const s = slots[5];
     s.x = ally.position.x; s.z = ally.position.z;
     out.push(s);
   }

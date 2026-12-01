@@ -135,6 +135,7 @@ import { scatterDir } from '../services/combat/Scatter';
 import { applyHeal } from '../services/combat/Healing';
 import { effectSystem } from '../services/combat/EffectSystem';
 import { queryFinalStats } from '../services/combat/FinalStats';
+import { deployableHp } from '../config/deployableHp';
 import { eventBus } from '../core/EventBus';
 import { computeRelicModifiers, dailySpawnPoint } from '../core/Session';
 import type { AmmoEntryView } from '../services/ui/AmmoPanel';
@@ -156,7 +157,7 @@ import { InteractionManager } from '../systems/interaction/InteractionManager';
 import { WorldUIManager } from '../ui/world/WorldUIManager';
 import { rollDrops } from '../services/item/ItemDropPipeline';
 import { startMiniGame, closeMiniGame, isMiniGameRunning } from '../minigames';
-import { WorldSpawner, type SpawnDeps, type MobDef, SENTINEL_TAUNT_RADIUS, AGENT_SOURCE } from '../systems/spawn/WorldSpawner';
+import { WorldSpawner, type SpawnDeps, type MobDef, SENTINEL_TAUNT_RADIUS, COVER_TAUNT_RADIUS, AGENT_SOURCE } from '../systems/spawn/WorldSpawner';
 
 // ★ 复活倒计时阶梯 / 血量保底已下沉 systems/player/PlayerPipeline.ts（架构 §7）
 
@@ -2494,6 +2495,10 @@ export class WorldMode implements IGameMode {
     drone.slotIndex = slotIndex;
     drone.itemId = itemId;
     drone.owner = this.player; // ★ 攻击时实时查询主人最终攻击力
+    // ★ 血量口径（2026-12-01 用户定调）：基础血量 + 主角生命上限 × 比例
+    const droneHp = deployableHp('drone', queryFinalStats(this.player).maxHp);
+    drone.maxHp = droneHp;
+    drone.hp = droneHp;
     allySystem.add(drone);
     // ★ 注入主渲染器：翅膀 VAT 离屏 RT 需与主渲染器共享 WebGL 上下文（同 MoonEffect）
     if (this.renderer) drone.setRenderer(this.renderer);
@@ -2513,6 +2518,10 @@ export class WorldMode implements IGameMode {
     s.stationaryBaseY = py;
     // ★ 世界端口（远程/代理/挖矿）由 AllySystem 统一注入，不再逐个体绑定回调
     s.owner = this.player; // ★ 攻击时实时查询主人最终攻击力
+    // ★ 血量口径（2026-12-01 用户定调）：基础血量 + 主角生命上限 × 比例
+    const sentinelHp = deployableHp('sentinel', queryFinalStats(this.player).maxHp);
+    s.maxHp = sentinelHp;
+    s.hp = sentinelHp;
     allySystem.add(s);
     if (this.renderer) {
       s.setRenderer(this.renderer);
@@ -2571,13 +2580,13 @@ export class WorldMode implements IGameMode {
   }
 
 
-  /** ★ 放置面高度：地形 / 墙顶 / 舰船甲板 取最高（墙上加墙用） */
+  /** ★ 放置面高度：地形 / 墙顶 取最高（墙上加墙用）
+   *  ★ 2026-12-01 用户：**飞船不参与放置判定** —— 在飞船下方/附近放置时，
+   *    不再把舰船甲板当成放置面（否则落点会吸到船上）。 */
   private deploySurfaceAt(x: number, z: number, y: number): number {
     let h = this.raster.surfaceHeightAtFor(x, z, y);
     const wallTop = coverTopAt(x, z);
     if (wallTop !== null && wallTop > h) h = wallTop;
-    const deck = this.ship?.deckTopAt(x, z);
-    if (deck !== null && deck !== undefined && deck > h) h = deck;
     return h;
   }
 
@@ -2707,10 +2716,14 @@ export class WorldMode implements IGameMode {
   private playerCovers: CoverEntity[] = [];
   private spawnCoverAt(x: number, z: number, heading: number, variant: 'cover' | 'wall' = 'cover'): void {
     if (!this.scene) return;
-    // ★ 放置面 = 地形 / 墙顶 / 舰船甲板 取最高（允许墙上加墙、允许穿模）
+    // ★ 放置面 = 地形 / 墙顶 取最高（允许墙上加墙、允许穿模；飞船不参与判定）
     const y = this.deploySurfaceAt(x, z, this.raster.surfaceHeightAt(x, z) + 1);
+    // ★ 血量口径（2026-12-01 用户定调）：基础血量 + 主角生命上限 × 比例
+    //   （player 尚未创建时按 0 计 → 只取基础值）
+    const playerMaxHp = this.player ? queryFinalStats(this.player).maxHp : 0;
     const cover = new CoverEntity(this.entities, this.scene, {
       x, y, z, heading, owner: 'player', buildTime: COVER_DEPLOY_BUILD_TIME, variant,
+      hp: deployableHp(variant === 'wall' ? 'wall' : 'cover', playerMaxHp),
     });
     this.playerCovers.push(cover);   // ★ 不设上限（用户定 2026-09-29）：永不挤掉旧墙
   }
@@ -2801,7 +2814,7 @@ export class WorldMode implements IGameMode {
     return null;
   }
 
-  /** ★★ 敌人索敌候选的**活对象槽**（4 个：祖宗 / 舰船 / 玩家 / 友军；复用零分配）。
+  /** ★★ 敌人索敌候选的**活对象槽**（6 个：城墙 / 祖宗 / 墙 / 玩家 / 舰船 / 友军；复用零分配）。
    *
    *  ★★ 不变量：这里返回的候选**必须是"每帧原地更新 x/z 的活对象"**。
    *   `conditions.seePlayer` 把候选对象**引用**直接写进 `ctx.target`，而 seePlayer
@@ -2816,32 +2829,36 @@ export class WorldMode implements IGameMode {
    *       近战兵只是"侥幸"能靠 `attackFinished → patrol` 重新索敌，同样在追鬼影。
    *
    *  ⚠️ 改这里请保持"活对象"语义；别再写 `{ x: …, z: … }`。
-   *  （slots[0] 带 radius=祖宗嘲讽半径，其余 radius 必须为 undefined ——
+   *  （slots[0] 城墙 / slots[1] 祖宗 带 radius = 嘲讽半径；其余 radius 必须为 undefined ——
    *    `retarget` 用 `c.radius === undefined` 区分"普通目标"与"吸仇恨目标"。）
    */
   private readonly candSlots: TargetCandidate[] = [
-    { x: 0, z: 0, radius: SENTINEL_TAUNT_RADIUS }, // 0 祖宗
-    { x: 0, z: 0, radius: undefined },             // 1 舰船
-    { x: 0, z: 0, radius: undefined },             // 2 玩家
-    { x: 0, z: 0, radius: undefined },             // 3 友军（无人机）
+    { x: 0, z: 0, radius: COVER_TAUNT_RADIUS },    // 0 城墙（最高优先·吸仇恨）
+    { x: 0, z: 0, radius: SENTINEL_TAUNT_RADIUS }, // 1 祖宗（吸仇恨）
+    { x: 0, z: 0, radius: undefined },             // 2 墙
+    { x: 0, z: 0, radius: undefined },             // 3 玩家
+    { x: 0, z: 0, radius: undefined },             // 4 舰船
+    { x: 0, z: 0, radius: undefined },             // 5 友军（无人机）
   ];
   /** ★ 复用输出数组（同上：零分配；targetCandidates 不会重入） */
   private candOut: TargetCandidate[] = [];
   /** ★ 复用宿主（零分配；实现拆至 modes/world/TargetCandidates.ts） */
   private readonly candHost = {
+    covers: [] as CoverEntity[],
     drones: [] as AllyBase[],
     ship: null as ShipEntity | null,
     player: null as Player | null,
     explore: false,
   };
 
-  /** ★ 敌人索敌候选（优先级从高到低，2026-09-12 用户定调）：
-   *  ① 祖宗（站桩·吸仇恨；TAUNT 半径内——有索敌效果，优先级最高）
-   *  ② 舰船（停靠后）③ 玩家 ④ 一般友军（最近无人机）
+  /** ★ 敌人索敌候选（优先级从高到低，2026-12-01 用户定调）：
+   *  ① 城墙（TAUNT 半径内）② 祖宗（TAUNT 半径内）
+   *  ③ 墙 / 玩家 / 舰船（同优先级，按距离近→远）④ 无人机（最低）
    *  条件侧按序取第一个"在该敌视野半径内"的候选 → 实现攻击优先级队列
    *  ★★ 返回的是**活对象**（引用），见 candSlots 的不变量说明。 */
   private enemyTargetCandidates(enemy: EnemyBase): TargetCandidate[] {
     const h = this.candHost;
+    h.covers = this.playerCovers;
     h.drones = this.drones;
     h.ship = this.ship;
     h.player = this.player;

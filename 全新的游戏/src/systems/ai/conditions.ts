@@ -20,7 +20,7 @@ export function registerCondition(name: string, fn: ConditionFn): void {
 /**
  * ★★ 索敌：视野半径内找到目标（camp 参数指定阵营，逗号分隔多选）→ 写入 ctx.target。
  *
- * ★ 若模式层提供 targetCandidates（优先级队列：祖宗 > 舰船 > 玩家 > 友军），
+ * ★ 若模式层提供 targetCandidates（优先级队列：城墙 > 祖宗 > 墙/玩家/舰船 > 无人机），
  *   按序取第一个"在有效半径内"的候选；候选自带 radius（如祖宗嘲讽半径）优先于通用视野半径。
  *
  * ★★ 写进 ctx.target 的是**候选对象本身**（引用），不是坐标拷贝 —— 而 seePlayer
@@ -69,9 +69,9 @@ registerCondition('seePlayer', (entity, ctx, params) => {
   return true;
 });
 
-/** ★ 嘲讽重索敌（祖宗吸仇恨）：只认"自带 radius"的候选（如祖宗）。
+/** ★ 嘲讽重索敌（城墙/祖宗吸仇恨）：只认"自带 radius"的候选（城墙、祖宗）。
  *  在半径内 → 强制把目标切过去（即使正在追玩家）；否则保留当前目标（不丢仇）。
- *  挂到 chase / attack 的转移表首位：追人途中祖宗落地也能拉走仇恨 */
+ *  挂到 chase / attack 的转移表首位：追人途中祖宗落地/城墙就位也能拉走仇恨 */
 registerCondition('retarget', (entity, ctx) => {
   const cands = ctx.targetCandidates?.(entity);
   if (!cands || cands.length === 0) return false;

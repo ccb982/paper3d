@@ -115,8 +115,11 @@ export const AGENT_SOURCE = {
 } as unknown as EntityBase;
 
 /** ★ 祖宗吸仇恨半径（米）：敌人与祖宗在此范围内时，索敌优先级压过玩家 */
-/** ★ 祖宗吸仇恨半径（米）：敌人与祖宗在此范围内时，索敌优先级压过玩家 */
 export const SENTINEL_TAUNT_RADIUS = 40;
+
+/** ★ 城墙吸仇恨半径（米，2026-12-01 用户定调）：城墙优先级最高——
+ *  敌人与玩家城墙在此范围内时，索敌/追击都会被拉去拆墙（压过祖宗）。 */
+export const COVER_TAUNT_RADIUS = 20;
 
 // ============================================================
 // ★ SpawnDeps —— WorldMode 提供给 Spawner 的一切（含共享可变状态）
