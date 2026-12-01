@@ -6361,3 +6361,42 @@ TRAIN_POP=12 TRAIN_GEN=8 TRAIN_T=1.2 node tools/run.mjs _train-stage2
 线性策略 + CEM 可运行
 尚未训练出稳定策略
 ```
+
+## 212. Stage2 在线可行性检查（2026-11-30）
+
+新增：
+
+```text
+stage2Feasibility.ts
+```
+
+检查：
+
+```text
+IK：hip/knee err <= 0.35
+tau：髋/膝/踝 util <= 0.90
+CoP：margin >= 0.002
+Fz：总支撑 >= 300N
+```
+
+输出：
+
+```text
+__SQC_STAGE2_FEAS
+```
+
+T0.8 回读：
+
+```text
+0.00–0.20：ok
+0.30：IK 先失效（err≈0.44）
+0.59：Fz 也失效
+tau util 仍≈0
+```
+
+结论：
+
+```text
+可行性检查已在线
+当前系统先丢 IK，再丢支撑
+```

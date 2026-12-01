@@ -2,6 +2,7 @@ import type { World } from '../world';
 import type { Stage2State } from './stage2Detect';
 import type { SupportBudget } from './supportBudget';
 import { stage2PostureController } from './stage2PostureController';
+import { checkStage2Feasibility } from './stage2Feasibility';
 
 export interface Stage2Gain { kp: number; kd: number; }
 const _gains = new Map<string, Stage2Gain>();
@@ -19,7 +20,10 @@ export function updateStage2Gains(st: Stage2State, _dt: number, w?: World): void
   }
   (globalThis as { __SQC_HIP_POLICY?: unknown }).__SQC_HIP_POLICY = policy;
   (globalThis as { __SQC_STAGE2_POSTURE?: unknown }).__SQC_STAGE2_POSTURE = ctl;
-  if (w) (globalThis as { __SQC_STAGE2_GAINS?: unknown }).__SQC_STAGE2_GAINS = Object.fromEntries(_gains);
+  if (w) {
+    (globalThis as { __SQC_STAGE2_GAINS?: unknown }).__SQC_STAGE2_GAINS = Object.fromEntries(_gains);
+    (globalThis as { __SQC_STAGE2_FEAS?: unknown }).__SQC_STAGE2_FEAS = checkStage2Feasibility(w, st);
+  }
 }
 
 export function stage2Gain(name: string, axis: number): Stage2Gain {
