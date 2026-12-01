@@ -2048,6 +2048,9 @@ export class WorldMode implements IGameMode {
         this.acc -= FIXED;
         steps++;
       }
+      // ★ 防死亡螺旋：卡帧后积压的步数不再带入下一帧。
+      //   否则一帧超时 → 下帧跑满 5 步 → 更慢 → 积压更多，表现为"隔一会儿就卡一下"。
+      if (this.acc > FIXED * 5) this.acc = FIXED * 5;
       // ★ 地形命中兜底（数据层高度场扫掠）：
       //   2026-11-28 用户定调：从"每个物理步一次"合并为"每帧一次"——
       //   轨迹段变成整帧位移，扫掠照样能抓穿越；掉帧追 5 步时省 4 次全池遍历与
@@ -2413,6 +2416,12 @@ export class WorldMode implements IGameMode {
     let dx = dir.x, dy = dir.y, dz = dir.z;
     const assisted = this.aimAssist(muzzle, dx, dy, dz);
     dx = assisted.x; dy = assisted.y; dz = assisted.z;
+    // ★ 自瞄命中点与弹道同口径：有自瞄目标时，落点也改用该目标（否则放大窗口/收敛
+    //   还停在"原本要打的地面点"，子弹朝敌人飞、判定窗口却在敌人身后）。
+    //   没有任何目标可自瞄 → 保持原落点（正常子弹，照常吃地形/掩体碰撞）。
+    const tx = assisted.tx ?? aim.x;
+    const ty = assisted.ty ?? aim.y;
+    const tz = assisted.tz ?? aim.z;
     // ★ 子弹伤害在命中瞬间按角色最终攻击力现算（攻击公式：遗物/装备/限时效果全实时）
     executeAttack(this.entities, this.bullets, {
       type: 'projectile', source: this.player,
@@ -2420,7 +2429,7 @@ export class WorldMode implements IGameMode {
       dirX: dx, dirY: dy, dirZ: dz,
       speed: PLAYER_BULLET_SPEED, camp: 'player', lifetime: PLAYER_BULLET_LIFETIME,
       attackFormula: { min: PLAYER_BULLET_MIN_DAMAGE, ratio: PLAYER_BULLET_ATK_RATIO },
-      targetX: aim.x, targetY: aim.y, targetZ: aim.z,
+      targetX: tx, targetY: ty, targetZ: tz,
       lockUid: lock?.uid ?? 0,
       // ★ 城墙背面豁免玩家弹（用户定 2026-09-29）
       ignoreOwnCovers: !ownCoverBlocksFrom(this.player.position.x, this.player.position.z, dx, dz, 'player'),
@@ -2941,9 +2950,11 @@ export class WorldMode implements IGameMode {
   private aimAssist(
     muzzle: { x: number; y: number; z: number },
     dx: number, dy: number, dz: number,
-  ): { x: number; y: number; z: number } {
-    if (this.enemies.length === 0) return { x: dx, y: dy, z: dz };
+  ): { x: number; y: number; z: number; tx?: number; ty?: number; tz?: number } {
+    if (this.enemies.length === 0 && this.swarm.count === 0) return { x: dx, y: dy, z: dz };
     let bx = 0, by = 0, bz = 0;
+    // ★ 自瞄目标的脖子点（一并返回给调用方做"落点"；无目标留 undefined）
+    let tx = 0, ty = 0, tz = 0;
     let bestAng = AIM_ASSIST_ANGLE;
     for (const e of this.enemies) {
       if (e.hp <= 0) continue;
@@ -2957,6 +2968,25 @@ export class WorldMode implements IGameMode {
       if (ang < bestAng) {
         bestAng = ang;
         bx = ex / len; by = ey / len; bz = ez / len;
+        tx = e.position.x; ty = e.aimAnchorY(); tz = e.position.z;
+      }
+    }
+    // ★ 蜂群代理（L2 远层 / 刚出视锥）同样参与自瞄：
+    //   它们没有实体碰撞体，若不参与，同一发子弹打实体能中、打代理就从身边擦过去
+    //   （用户 2026-12-01："友军能打到、玩家打不到，转视角回来才能打"）。
+    for (let i = 0; i < this.swarm.count; i++) {
+      if (this.swarm.pool.hp[i] <= 0) continue;
+      const ex = this.swarm.agentX(i) - muzzle.x;
+      const ey = this.swarm.agentAimY(i) - muzzle.y;
+      const ez = this.swarm.agentZ(i) - muzzle.z;
+      const len = Math.hypot(ex, ey, ez);
+      if (len < 0.6 || len > AIM_ASSIST_RANGE) continue;
+      const dot = (ex * dx + ey * dy + ez * dz) / len;
+      const ang = Math.acos(Math.max(-1, Math.min(1, dot)));
+      if (ang < bestAng) {
+        bestAng = ang;
+        bx = ex / len; by = ey / len; bz = ez / len;
+        tx = this.swarm.agentX(i); ty = this.swarm.agentAimY(i); tz = this.swarm.agentZ(i);
       }
     }
     if (bestAng >= AIM_ASSIST_ANGLE) return { x: dx, y: dy, z: dz };
@@ -2977,7 +3007,7 @@ export class WorldMode implements IGameMode {
       ml = Math.hypot(mx, my, mz) || 1;
       mx /= ml; my /= ml; mz /= ml;
     }
-    return { x: mx, y: my, z: mz };
+    return { x: mx, y: my, z: mz, tx, ty, tz };
   }
 
   /** ★ 锁定追击（2026-11-28）：只追开火时锁定的那一个 uid——
@@ -2990,7 +3020,9 @@ export class WorldMode implements IGameMode {
       const uid = b.lockUid;
       let tx = 0, ty = 0, tz = 0;
       const e = this.spawner.entityByUid(uid);
-      if (e && !e.dead && e.hp > 0) {
+      // ★ 已 L1 收纳的实体是"冻结的停车位"（位置停在收纳那一刻），不能当追击目标；
+      //   byUid 在收纳时不清，直接取它会朝死点拐（用户 2026-12-01 报的"子弹拐弯飞走"）。
+      if (e && !e.dead && e.hp > 0 && !e.tierStashed) {
         tx = e.position.x; ty = e.aimAnchorY(); tz = e.position.z;
       } else {
         const i = this.swarm.agentIndexByUid(uid);

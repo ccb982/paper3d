@@ -160,6 +160,8 @@ async function boot(): Promise<void> {
       stage0: JSON.stringify((globalThis as { __SQC_STAGE0?: unknown }).__SQC_STAGE0 ?? null),
       stage2: JSON.stringify((globalThis as { __SQC_STAGE2_STATE?: unknown }).__SQC_STAGE2_STATE ?? null),
       stage2Auth: JSON.stringify((globalThis as { __SQC_STAGE2_AUTHORITY?: unknown }).__SQC_STAGE2_AUTHORITY ?? null),
+      stage2Posture: JSON.stringify((globalThis as { __SQC_STAGE2_POSTURE?: unknown }).__SQC_STAGE2_POSTURE ?? null),
+      stage2Gains: JSON.stringify((globalThis as { __SQC_STAGE2_GAINS?: unknown }).__SQC_STAGE2_GAINS ?? null),
       supportBudget: JSON.stringify((globalThis as { __SQC_SUPPORT_BUDGET?: unknown }).__SQC_SUPPORT_BUDGET ?? null),
       stage3Gate: JSON.stringify((globalThis as { __SQC_STAGE3_GATE?: unknown }).__SQC_STAGE3_GATE ?? null),
       stage3Audit: JSON.stringify((globalThis as { __SQC_STAGE3_AUDIT?: unknown }).__SQC_STAGE3_AUDIT ?? null),

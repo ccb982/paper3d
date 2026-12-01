@@ -406,7 +406,15 @@ export class WorldSpawner implements SwarmTierPort {
         this.deps.swarm.syncMember(e.swarmUid, e.hp, e.maxHp, e.position.x, e.position.z, e.lastSeenAt);
       }
       if (vis) {
-        // ★ 同源判据（同高 VIS_BODY_H）：出视锥 或 超出降格半径 → 降格
+        // ★ 交火圈内（≤ L3_RADIUS）不看视锥：敌人在身后 / 视野外但仍在射程内时，
+        //   按视锥降格会与「被击升格」（damageAgent.forcePromote ≤ L3_RADIUS）形成升降乒乓——
+        //   每次换载体都要停用/重建刚体，正好在那一帧穿过该位置的子弹会直接漏掉
+        //   （用户 2026-12-01："子弹穿过敌人，转视角回来才能打"）。
+        //   视锥降格从此只作用于交火圈外的远层，与升格半径同源。
+        const dxp = e.position.x - px;
+        const dzp = e.position.z - pz;
+        if (dxp * dxp + dzp * dzp <= SWARM.L3_RADIUS ** 2) continue;
+        // 圈外：出视锥 或 超出降格半径 → 降格
         if (vis.shouldBeEntity(e.position.x, e.position.z, true, e.position.y + VIS_BODY_H)) continue;
       } else {
         const dx = e.position.x - px, dz = e.position.z - pz;

@@ -622,8 +622,34 @@ async function boot() {
   let epSwarmSum = 0, epSwarmSepSum = 0, epSwarmRenderSum = 0;
   const cameraPos = camera.position;
 
+  let lastFrameWall = 0;
   function animate() {
     requestAnimationFrame(animate);
+    // ★ 长帧自检（用户 2026-12-01：来袭后偶发周期性卡死，仅遇到两次，无法复现）：
+    //   相邻两帧的墙钟间隔 > 800ms 就记一条现场（阶段/实体数/代理数/模拟时钟），
+    //   存到 window.__ppStutter 并在控制台告警 —— 下次卡住后把这条发出来即可定位。
+    const wall = performance.now();
+    const gap = lastFrameWall > 0 ? wall - lastFrameWall : 0;
+    lastFrameWall = wall;
+    if (gap > 800) {
+      const m = currentMode as unknown as
+        { phase?: string; enemies?: unknown[]; swarm?: { count?: number }; simT?: number } | null;
+      // simT=0 是进世界前的加载阻塞（地图生成），不是游戏中卡顿 → 不记
+      if ((m?.simT ?? 0) > 1) {
+        const rec = {
+          gapMs: Math.round(gap),
+          phase: m?.phase ?? null,
+          enemies: m?.enemies?.length ?? null,
+          proxies: m?.swarm?.count ?? null,
+          simT: m?.simT ?? null,
+          at: Date.now(),
+        };
+        const w = globalThis as unknown as { __ppStutter?: typeof rec[] };
+        (w.__ppStutter ??= []).push(rec);
+        if (w.__ppStutter.length > 20) w.__ppStutter.shift();
+        console.warn('[长帧]', JSON.stringify(rec));
+      }
+    }
     const dt = Math.min(clock.getDelta(), 0.1);
 
     // 角色世界坐标 HUD（世界米，与 chunk 原点 0,0 同系）
