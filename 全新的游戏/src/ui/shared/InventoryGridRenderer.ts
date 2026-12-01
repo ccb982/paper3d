@@ -9,6 +9,32 @@
 import type { InventoryGrid, ItemInstance } from '../../core/Session';
 import type { ItemManager } from '../../systems/inventory/ItemManager';
 import { ItemIconRegistry } from '../../services/item/ItemIconRegistry';
+import { FtxAsset } from '../../vendor/player/FtxAsset';
+import { compositeFrameToCanvas } from '../../fx/tex/ftxComposite';
+
+/** ★ 统一格子尺寸（用户 2026-12-01）：所有仓库层都用背包的格子大小，
+ *  放不下就按整格换行往下延（不缩小）。 */
+export const SLOT_CELL_SIZE = 84;
+/** 格子间距（px）；与 render 里 grid 的 gap 保持一致 */
+const SLOT_GAP = 4;
+
+/**
+ * ★ 背包格子美术（用户 2026-12-01 提供）：/ui/背包格子ui.ftx3.gz
+ *   单帧 254×256：顶部深色带 = 物品名、中部浅色区 = 图标、底部深色带 = 数量。
+ *   整张位图只解码一次，写进 CSS 变量 --ak-slot-img，所有格子（含多面板）共享。
+ */
+const SLOT_ART_URL = '/ui/背包格子ui.ftx3.gz';
+let slotArtStarted = false;
+function ensureSlotArt(): void {
+  if (slotArtStarted) return;
+  slotArtStarted = true;
+  void FtxAsset.load(SLOT_ART_URL)
+    .then((asset) => {
+      const canvas = compositeFrameToCanvas(asset, 0);
+      document.documentElement.style.setProperty('--ak-slot-img', `url(${canvas.toDataURL()})`);
+    })
+    .catch((err) => console.warn('[背包格子] 美术加载失败，降级为纯色格:', err));
+}
 
 export interface InventorySlotClickEvent {
   layer: string;
@@ -19,8 +45,10 @@ export interface InventorySlotClickEvent {
 
 export class InventoryGridRenderer {
   private iconRegistry: ItemIconRegistry;
+  private itemManager: ItemManager;
 
   constructor(itemManager: ItemManager, iconRegistry?: ItemIconRegistry) {
+    this.itemManager = itemManager;
     // ★ 共享图标服务：注入则与加工台同路径；缺省内部自建（战斗 UI 体系）
     this.iconRegistry = iconRegistry ?? new ItemIconRegistry(itemManager);
   }
@@ -40,7 +68,7 @@ export class InventoryGridRenderer {
     grid: InventoryGrid,
     layerName: string,
     onSlotClick?: (e: InventorySlotClickEvent) => void,
-    cellSize = 48,
+    cellSize = SLOT_CELL_SIZE,
     flashItemId?: string,
     opts?: {
       dragItemIds?: Set<string>;
@@ -51,11 +79,24 @@ export class InventoryGridRenderer {
     },
   ): void {
     container.innerHTML = '';
+    ensureSlotArt();
     const rows = grid.length;
     const cols = grid[0]?.length || 0;
 
     const gridDiv = document.createElement('div');
-    gridDiv.style.cssText = `display:grid;grid-template-columns:repeat(${cols},${cellSize}px);gap:2px;justify-content:center;`;
+    // ★ 固定整格尺寸（用户 2026-12-01）：本层原本有多少列就最多占多少列宽；
+    //   面板放不下时按整格换行、整体往下延，绝不缩小格子。
+    //   auto-fill 按容器实际宽度装列 —— 背包 6 列、飞船 10 列各自保持原布局，
+    //   基地 30 列则自动折成每行可容纳的列数（纵向滚动）。
+    const maxW = cols * cellSize + Math.max(0, cols - 1) * SLOT_GAP;
+    gridDiv.style.cssText = [
+      'display:grid',
+      `grid-template-columns:repeat(auto-fill,${cellSize}px)`,
+      `gap:${SLOT_GAP}px`,
+      'justify-content:center',
+      `max-width:${maxW}px`,
+      'margin:0 auto',
+    ].join(';');
 
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
@@ -91,23 +132,13 @@ export class InventoryGridRenderer {
       onSlotContextMenu?: (e: InventorySlotClickEvent) => void;
     },
   ): HTMLElement {
+    const itemName = slot ? this.itemManager.getItemConfig(slot.itemId)?.name ?? slot.itemId : '';
     const el = document.createElement('div');
-    // ★ 方舟风：直角方块 + 细灰边；有物品时描边更深
-    el.style.cssText = [
-      `width:${size}px`, `height:${size}px`,
-      `background:${slot ? '#f2f2f3' : 'transparent'}`,
-      `border:1px solid ${slot ? '#a8a8ad' : '#d4d4d8'}`,
-      'border-radius:0',
-      'display:flex', 'align-items:center', 'justify-content:center',
-      'font-size:10px', 'color:#313131', 'position:relative',
-      `cursor:${slot ? 'pointer' : 'default'}`,
-      'overflow:hidden',
-      'transition:border-color 0.1s,background 0.1s',
-    ].join(';');
-    if (slot) {
-      el.addEventListener('mouseenter', () => { el.style.borderColor = '#313131'; el.style.background = '#e7e7ea'; });
-      el.addEventListener('mouseleave', () => { el.style.borderColor = '#a8a8ad'; el.style.background = '#f2f2f3'; });
-    }
+    // ★ 格子外观全部交给美术（.ui-slot 背景 = 背包格子ui.ftx3.gz）：
+    //   顶部深色带放物品名、中部浅色区放图标、底部深色带放数量。
+    el.className = slot ? 'ui-slot ui-slot--filled' : 'ui-slot ui-slot--empty';
+    el.style.width = `${size}px`;
+    el.style.height = `${size}px`;
 
     if (slot) {
       // ★ 拾取闪烁：如果该格子物品匹配 flashItemId，添加闪烁类
@@ -115,25 +146,36 @@ export class InventoryGridRenderer {
         el.classList.add('ui-slot-flash');
       }
 
-      // ★ 显示物品图标（统一出口 createIconElement：静态 img / 无人机活动画布）
+      // ★ 中部浅色区 = 物品图标（统一出口 createIconElement：静态 img / 无人机活动画布）
+      const iconBox = document.createElement('div');
+      iconBox.className = 'ui-slot-art';
       try {
         const iconEl = this.iconRegistry.createIconElement(slot.itemId);
-        iconEl.style.cssText = 'width:80%;height:80%;object-fit:contain;';
-        el.appendChild(iconEl);
+        iconEl.classList.add('ui-slot-icon');
+        iconEl.style.cssText = 'width:100%;height:100%;object-fit:contain;';
+        iconBox.appendChild(iconEl);
       } catch {
         // 降级显示文字缩写
-        el.textContent = slot.itemId.slice(0, 3);
+        iconBox.textContent = slot.itemId.slice(0, 3);
       }
+      el.appendChild(iconBox);
 
-      // 数量角标
-      if (slot.stackSize > 1) {
-        const count = document.createElement('span');
-        count.style.cssText = [
-          'position:absolute', 'bottom:1px', 'right:3px',
-          'font-size:9px', 'color:#313131', 'text-shadow:0 0 3px rgba(255,255,255,0.9)',
-        ].join(';');
+      // ★ 底部深色带 = 数量（白字；只有 1 个时不显示）
+      if (slot.stackSize > 1 && size >= 40) {
+        const count = document.createElement('div');
+        count.className = 'ui-slot-count';
+        count.style.fontSize = `${Math.max(9, Math.round(size * 0.12))}px`;
         count.textContent = `x${slot.stackSize}`;
         el.appendChild(count);
+      }
+
+      // ★ 顶部深色带 = 物品名（白字；格子太小时不画，避免糊成噪点）
+      if (size >= 56) {
+        const name = document.createElement('div');
+        name.className = 'ui-slot-name';
+        name.style.fontSize = `${Math.max(8, Math.round(size * 0.11))}px`;
+        name.textContent = itemName;
+        el.appendChild(name);
       }
 
       el.addEventListener('click', () => {
@@ -141,7 +183,7 @@ export class InventoryGridRenderer {
       });
 
       // ★ 左键 / 右键 = 打开物品操作窗（使用/装备/转移/卸载，统一加工模块 UI）
-      el.title = '点击：使用 / 装备 / 转移';
+      el.title = itemName ? `${itemName}（点击：使用 / 装备 / 转移）` : '点击：使用 / 装备 / 转移';
       el.addEventListener('contextmenu', (ev) => {
         ev.preventDefault();
         opts?.onSlotContextMenu?.({ layer, row, col, item: slot });

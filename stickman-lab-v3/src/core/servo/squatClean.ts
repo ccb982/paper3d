@@ -740,6 +740,7 @@ function supportChainV2Frame(w: World, ctl: ControlModule, st: CS): void {
 }
 
 function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
+  (globalThis as { __SQC_POSTURE_GATE?: unknown }).__SQC_POSTURE_GATE = { t: w.clock, at: 'start' };
   {
     const sw = computeSupportWbc(w, ctl.sensors);
     (globalThis as { __SQC_SUPPORT_WBC?: unknown }).__SQC_SUPPORT_WBC = sw;
@@ -1280,6 +1281,8 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const hipTargetIk = { x: hipXZ[s].x, y: lockIkHipY ? ikHipYs.get(s)! : legS.hip.y, z: hipXZ[s].z };
     const ikFootTarget = footTargetPose ? { x: footTargetPose.p.x, y: lockIkFootY ? footTargetPose.p.y : footTargetY, z: footTargetPose.p.z } : null;
     const ikForVis = worldGripOn && ikFootTarget ? solveShankIKToFoot(w, legS, hipTargetIk, ikFootTarget) : null;
+    (globalThis as { __SQC_IK_GATE?: unknown }).__SQC_IK_GATE = { worldGripOn, hasFoot: !!ikFootTarget, ikForVis: !!ikForVis, t: w.clock };
+    (globalThis as { __SQC_POSTURE_GATE?: unknown }).__SQC_POSTURE_GATE = { t: w.clock, at: 'before-worldIk' };
     const worldIk = ikForVis;
     if (ikForVis && ikFootTarget) {
       const H = hipTargetIk; const A = ikFootTarget;

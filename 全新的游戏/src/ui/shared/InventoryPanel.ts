@@ -13,7 +13,7 @@ import type { GameSession, InventoryGrid } from '../../core/Session';
 import type { ItemManager, UseItemResult } from '../../systems/inventory/ItemManager';
 import { SLOT_COUNT, SLOT_COLS } from '../../systems/inventory/ItemManager';
 import type { ItemIconRegistry } from '../../services/item/ItemIconRegistry';
-import { InventoryGridRenderer } from './InventoryGridRenderer';
+import { InventoryGridRenderer, SLOT_CELL_SIZE } from './InventoryGridRenderer';
 import { ItemActionOverlay } from './ItemActionOverlay';
 import { CSS } from './UIConstants';
 
@@ -36,7 +36,8 @@ export interface InventoryPanelOptions {
   transferTargets?: Partial<Record<keyof GameSession['inventories'], Array<keyof GameSession['inventories']>>>;
   /** ★ 可选注入共享图标服务（与加工台同路径）；缺省网格内部自建 */
   iconRegistry?: ItemIconRegistry;
-  /** 网格区最小宽度（格子自适应：min(48, minWidth/cols)） */
+  /** ★ 已废弃（2026-12-01）：格子尺寸固定为背包规格 SLOT_CELL_SIZE，不再按面板宽度缩小；
+   *  仓库列多时由网格整格换行往下延。保留字段仅为兼容旧调用。 */
   minWidth?: number;
   /** 物品变更（使用/转移/丢弃）后宿主如何刷新 */
   onDataChanged: () => void;
@@ -135,9 +136,8 @@ export class InventoryPanel {
     const showGrid = (layer: keyof GameSession['inventories']) => {
       const grid = inv[layer];
       if (!Array.isArray(grid)) return;
-      const cols = grid[0]?.length ?? 0;
-      const minWidth = this.opts.minWidth ?? 540;
-      const cellSize = Math.min(48, Math.floor(minWidth / cols));
+      // ★ 固定格子尺寸（用户 2026-12-01）：所有仓库层与背包同规格，放不下就往下延，不缩小
+      const cellSize = SLOT_CELL_SIZE;
       this.gridRenderer.render(gridView, grid, layer, (e) => {
         // ★ 点击图标 = 打开物品操作窗（复用加工模块 UI：图标/数量/取消·确定 + 动作选择）
         this.actionOverlay.openItem(
