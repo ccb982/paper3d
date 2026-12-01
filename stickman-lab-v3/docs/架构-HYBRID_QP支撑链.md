@@ -5833,3 +5833,43 @@ IK 已纯矢状面
 T0.7 稳
 T2 仍会失稳
 ```
+
+## 202. IK 固定 offset 重构（2026-11-30）
+
+ShankLegRef 增加：
+
+```text
+hip2Offset
+knee2Offset
+```
+
+只在捕获时计算一次。
+
+IK：
+
+```text
+knee2 = -bend + knee2Offset
+hip2  = hipGeo + hip2Offset
+```
+
+不再每帧使用：
+
+```text
+ref.qKnee2
+ref.qHip2
+ref.kneeBend
+ref.hipGeo
+```
+
+结果：
+
+```text
+T0.7：0.60s 抬脚
+```
+
+结论：
+
+```text
+IK 已只依赖固定几何
+但当前稳定时间没有改善
+```

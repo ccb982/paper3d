@@ -23,6 +23,8 @@ export interface ShankLegRef {
   qHip2: number;
   qKnee0: number;
   qKnee2: number;
+  hip2Offset: number;
+  knee2Offset: number;
   qFoot0: number;
   qFoot2: number;
 }
@@ -72,6 +74,8 @@ export function captureShankLeg(w: World, side: 'l' | 'r'): ShankLegRef {
     kneeBend: kneeBendOf(d, l1, l2),
     qHip0: hip0D.angle, qHip2: hipD.angle,
     qKnee0: knee0D.angle, qKnee2: kneeD.angle,
+    hip2Offset: hipD.angle - Math.atan2(ankle.x - hip.x, hip.y - ankle.y),
+    knee2Offset: kneeD.angle + kneeBendOf(d, l1, l2),
     qFoot0: foot0D.angle, qFoot2: ankleD.angle,
   };
 }
@@ -104,8 +108,8 @@ export function solveShankIK(w: World, ref: ShankLegRef, hipTarget: HipTarget = 
   const bend = kneeBendOf(d, ref.l1, ref.l2);
   const hipGeo = Math.atan2(ankle.x - ref.hip.x, ref.hip.y - ankle.y);
   // 膝矢状角在屈膝时为负；髋角随腿链前倾。释放姿势只做一次标定。
-  const knee2 = ref.qKnee2 - (bend - ref.kneeBend);
-  const hip2 = ref.qHip2 + (hipGeo - ref.hipGeo);
+  const knee2 = -bend + ref.knee2Offset;
+  const hip2 = hipGeo + ref.hip2Offset;
   // 侧向：脚踝相对目标髋的外翻/内收，每帧重新解出 hip/knee/foot 目标。
   const hipGeoZ = Math.atan2(ankle.z - hipTarget.z, hipTarget.y - ankle.y);
   const dz = hipGeoZ - ref.hipGeoZ;
@@ -132,8 +136,8 @@ export function solveShankIKTarget(w: World, ref: ShankLegRef, hipTarget: HipTar
   const d = clamp(dist(hipTarget, ankle), Math.abs(ref.l1 - ref.l2) + 1e-4, ref.l1 + ref.l2 - 1e-4);
   const bend = kneeBendOf(d, ref.l1, ref.l2);
   const hipGeo = Math.atan2(ankle.x - hipTarget.x, hipTarget.y - ankle.y);
-  const knee2 = ref.qKnee2 - (bend - ref.kneeBend);
-  const hip2 = ref.qHip2 + (hipGeo - ref.hipGeo);
+  const knee2 = -bend + ref.knee2Offset;
+  const hip2 = hipGeo + ref.hip2Offset;
   const hipGeoZ = Math.atan2(ankle.z - hipTarget.z, hipTarget.y - ankle.y);
   const dz = hipGeoZ - ref.hipGeoZ;
   const sign = ref.side === 'l' ? 1 : -1;
@@ -153,8 +157,8 @@ export function solveShankIKToFoot(
   const d = clamp(dist(hipTarget, footTarget), Math.abs(ref.l1 - ref.l2) + 1e-4, ref.l1 + ref.l2 - 1e-4);
   const bend = kneeBendOf(d, ref.l1, ref.l2);
   const hipGeo = Math.atan2(footTarget.x - hipTarget.x, hipTarget.y - footTarget.y);
-  const knee2 = ref.qKnee2 - (bend - ref.kneeBend);
-  const hip2 = ref.qHip2 + (hipGeo - ref.hipGeo);
+  const knee2 = -bend + ref.knee2Offset;
+  const hip2 = hipGeo + ref.hip2Offset;
   return {
     hip0: 0,
     hip2,
