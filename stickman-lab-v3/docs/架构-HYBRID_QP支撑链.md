@@ -6218,3 +6218,46 @@ T4：0.58s 抬脚
 Stage2 模块边界清楚
 稳定性仍未解决
 ```
+
+## 209. Stage2 可行性审计（2026-11-30）
+
+```text
+IQ qRef：固定
+hipRef ≈1.70  kneeRef≈-1.45
+实际 hip q 漂到 2.34，err 0.64
+disturbanceNorm≈0.29
+poseErrMax≈0.65
+ankleSat≈0
+```
+
+结论：
+
+```text
+IK 参考固定
+扰动/加速度有读数
+但进入 recover 后曾把 hip/knee bias 清零
+Stage2 等于停止回正
+```
+
+已修：
+
+```text
+recover 不再清零 hip/knee bias
+只在 hold 时停
+```
+
+结果：
+
+```text
+T0.8：0.76s 抬脚
+T2：0.71s 抬脚
+```
+
+可行性：
+
+```text
+hip/knee tauMax 足够（800/450）
+当前 PD 远未饱和
+姿态回正在力矩上存在可行解
+但状态机/策略还没利用好
+```
