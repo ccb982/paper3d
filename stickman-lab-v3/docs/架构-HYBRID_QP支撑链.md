@@ -5453,3 +5453,35 @@ qRef 回退当前角
 ```text
 查 pdg/setPoseRef 为什么在 0.52s 不运行
 ```
+
+## 190. 0.52s pdg消失根因：fall 被判死（2026-11-30）
+
+```text
+t=0.460  fall=-1     footY=0.0779  hipY=0.473  fz=524
+t=0.471  fall=-1     footY=0.0782  hipY=0.467  fz=503
+t=0.510  fall=0.477  footY=0.0780  hipY=0.448  fz=568
+t=0.521  fall=0.477  footY=0.0789  hipY=0.444  fz=854
+```
+
+`fall>=0` 后：
+
+```text
+squatFrame:
+  if (st.fall >= 0) return;
+```
+
+所以：
+
+```text
+pdg 不再运行
+PoseRef 不再写入
+qRef 回退当前角
+```
+
+不是 IK，不是 Stage1 support，是 **法庭提前判死**。
+
+下一步查：
+
+```text
+court fall 检测为什么在脚还接地时触发
+```
