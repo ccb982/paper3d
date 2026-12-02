@@ -6,6 +6,7 @@ import { hipBias } from './stage2HipStrategy';
 import { kneeBias } from './stage2KneeStrategy';
 import { stage2Policy } from './stage2Policy';
 import { getStage2PhaseTable, stage2PhaseOf } from './stage2PhaseTable';
+import { projectFlex, projectFlexBlend } from './bilateralModal';
 
 export interface Stage2LegCmd {
   hipBias: number;
@@ -40,5 +41,21 @@ export function stage2Arbitration(st: Stage2State, budget: SupportBudget | null,
       authority: ctx.reserve,
     };
   };
-  return { l: make(st.l, imp.l), r: make(st.r, imp.r), state: ctx.state };
+  const outL = make(st.l, imp.l);
+  const outR = make(st.r, imp.r);
+  const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+  if (String(env.SQC_STAGE2_BILATERAL ?? '1') !== '0') {
+    const diffScale = Number(env.SQC_STAGE2_GAIN_DIFF_SCALE ?? '0.25');
+    const hip = projectFlexBlend(outL.hipBias, outR.hipBias, diffScale);
+    outL.hipBias = hip.l; outR.hipBias = hip.r;
+    if (String(env.SQC_STAGE2_BILATERAL_GAIN ?? '1') !== '0') {
+      const hkp = projectFlexBlend(outL.hipKpScale, outR.hipKpScale, diffScale);
+      const hkd = projectFlexBlend(outL.hipKdScale, outR.hipKdScale, diffScale);
+      outL.hipKpScale = hkp.l; outR.hipKpScale = hkp.r;
+      outL.hipKdScale = hkd.l; outR.hipKdScale = hkd.r;
+    }
+    const auth = 0.5 * (outL.authority + outR.authority);
+    outL.authority = auth; outR.authority = auth;
+  }
+  return { l: outL, r: outR, state: ctx.state };
 }

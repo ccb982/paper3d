@@ -17,6 +17,8 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     return {
       side,
       contact: fc.contact,
+      state: fc.state,
+      sensor: fc,
       footX: fc.footX,
       footY: fc.footY,
       footZ: fc.footZ,

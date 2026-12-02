@@ -1,6 +1,5 @@
 import type { World } from '../world';
 import type { Stage0State, SupportTarget } from './pipelineTypes';
-import { sampleFootContact } from './footContact';
 import { solveStaticLegTorques } from './legInverseDynamics';
 import { ankleSupportCommand } from './ankleSupportCommand';
 import { propose, PRI, PROPOSALS, PROPOSAL_BUS_ID } from '../proposalBus';
@@ -32,7 +31,7 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
     const fz = fzTarget * (1 + fzFb * Math.max(-0.5, Math.min(0.5, fzErr / Math.max(1, fzTarget))));
     const cop = side === 'l' ? target.copL : target.copR;
     const copZ = side === 'l' ? target.copZL : target.copZR;
-    const fc = sampleFootContact(w, side);
+    const fc = st.feet[side === 'l' ? 0 : 1].sensor;
     let id = solveStaticLegTorques(w, side, { ...fc, copX: cop, copZ }, fz, {}, {}, [], 0);
     if (num('SQC_STAGE1_FULL_ID', 1) !== 0) {
       const staticId = { ...id };
@@ -135,10 +134,18 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
       }
       if (Math.abs(t) > 1e-9) { propose({ dof: j, kind: 'ext', pri: PRI.direct, channel: 'support', tau: t, src: 'stage1.tau' }); nProposal++; }
     };
-    put(`hip_${side}`, id.hip);
-    put(`knee_${side}`, id.knee);
-    put(`foot_${side}`, id.ankle + ankle.tau);
-    out[side] = { fz, cop, copZ, id, ankle: ankle.tau, nullProj: num('SQC_STAGE1_NULL', 0), fullId: num('SQC_STAGE1_FULL_ID', 1) };
+    const feasibleGate = num('SQC_STAGE1_FEASIBLE_GATE', 1) !== 0;
+    const sideOk = !feasibleGate || (fc.contact && id.feasible !== false);
+    (globalThis as { __SQC_STAGE1_GATE?: Record<string, unknown> }).__SQC_STAGE1_GATE = {
+      ...((globalThis as { __SQC_STAGE1_GATE?: Record<string, unknown> }).__SQC_STAGE1_GATE ?? {}),
+      [side]: { contact: fc.contact, idFeasible: id.feasible, sideOk },
+    };
+    if (sideOk) {
+      put(`hip_${side}`, id.hip);
+      put(`knee_${side}`, id.knee);
+      put(`foot_${side}`, id.ankle + ankle.tau);
+    }
+    out[side] = { fz, cop, copZ, id, ankle: ankle.tau, nullProj: num('SQC_STAGE1_NULL', 0), fullId: num('SQC_STAGE1_FULL_ID', 1), sideOk };
   }
   (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = { ...out, proposals: nProposal };
   (globalThis as { __SQC_STAGE1_BUS?: unknown }).__SQC_STAGE1_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length };

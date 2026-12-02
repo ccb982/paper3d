@@ -503,15 +503,20 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
       const tp = -Math.sign(d.angle) * k * over + damp;
       passive += Math.max(-capP, Math.min(capP, tp));
     }
+  }
+  if (/^hip_/.test(name)) {
     const otherName = name.endsWith('_l') ? 'hip_r' : 'hip_l';
-    const oi = di(w, otherName, 2);
+    const oi = di(w, otherName, axis);
     if (oi >= 0) {
       const od = w.body.dofs[oi]!;
       const envC = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
-      const kc = Math.abs(Number.isFinite(Number(envC.SQC_HIP2_COUPLE_K)) ? Number(envC.SQC_HIP2_COUPLE_K) : 300);
-      const bc = Math.abs(Number.isFinite(Number(envC.SQC_HIP2_COUPLE_B)) ? Number(envC.SQC_HIP2_COUPLE_B) : 30);
-      const cc = Math.abs(Number.isFinite(Number(envC.SQC_HIP2_COUPLE_CAP)) ? Number(envC.SQC_HIP2_COUPLE_CAP) : 250);
-      const tc = -0.5 * kc * (d.angle - od.angle) - 0.5 * bc * (d.vel - od.vel);
+      const mirror = axis === 0 || axis === 1;
+      const e = mirror ? d.angle + od.angle : d.angle - od.angle;
+      const dv = mirror ? d.vel + od.vel : d.vel - od.vel;
+      const kc = Math.abs(Number.isFinite(Number(envC.SQC_HIP_LINK_K)) ? Number(envC.SQC_HIP_LINK_K) : 2000);
+      const bc = Math.abs(Number.isFinite(Number(envC.SQC_HIP_LINK_B)) ? Number(envC.SQC_HIP_LINK_B) : 50);
+      const cc = Math.abs(Number.isFinite(Number(envC.SQC_HIP_LINK_CAP)) ? Number(envC.SQC_HIP_LINK_CAP) : 300);
+      const tc = -0.5 * kc * e - 0.5 * bc * dv;
       passive += Math.max(-cc, Math.min(cc, tc));
     }
   }

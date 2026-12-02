@@ -1,7 +1,11 @@
+import type { FootSensorReading } from './footContact';
+
 export interface Stage0FootState {
   side: 'l' | 'r';
   active: boolean;
   contact: boolean;
+  state: 'airborne' | 'touchdown' | 'loaded' | 'slipping';
+  sensor: FootSensorReading;
   footX: number;
   footY: number;
   footZ: number;

@@ -1,0 +1,92 @@
+import type { World } from '../world';
+import type { Stage0State, SupportTarget } from './pipelineTypes';
+
+interface State {
+  t: number;
+  hipY: number;
+  targetY: number;
+  fz: number;
+  diff: number;
+  copX: number;
+  copZ: number;
+}
+
+const _state = new WeakMap<World, State>();
+const num = (k: string, d: number): number => {
+  const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
+  return Number.isFinite(v) ? v : d;
+};
+const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+
+export function buildStage1Target(w: World, st: Stage0State, mass: number): SupportTarget {
+  const mg = Math.max(1, mass * 9.81);
+  const hipYL = w.body.dofs[w.body.dofByName('hip_l', 0)]?.anchorWorld[1] ?? st.comY;
+  const hipYR = w.body.dofs[w.body.dofByName('hip_r', 0)]?.anchorWorld[1] ?? st.comY;
+  const hipY = 0.5 * (hipYL + hipYR);
+  const now = w.clock;
+  let s = _state.get(w);
+  if (!s) { s = { t: now, hipY, targetY: hipY, fz: mg, diff: 0, copX: st.comX, copZ: st.comZ }; _state.set(w, s); }
+  const dt = Math.max(1e-4, now - s.t);
+  s.t = now;
+  const vy = (hipY - s.hipY) / dt;
+  s.hipY = hipY;
+  const kp = Math.abs(num('SQC_STAGE1_HIP_KP', 120));
+  const kd = Math.abs(num('SQC_STAGE1_HIP_KD', 20));
+  const a = clamp(kp * (s.targetY - hipY) - kd * vy, -3, 3);
+  const fzDes = clamp(mg * (1 + a / 9.81), mg * 0.8, mg * 1.08);
+  const rate = Math.abs(num('SQC_STAGE1_DEMAND_FZ_RATE', 200));
+  s.fz += clamp(fzDes - s.fz, -rate * dt, rate * dt);
+  const omega = Math.sqrt(9.81 / Math.max(0.3, st.comY));
+  const copRate = Math.abs(num('SQC_STAGE1_DEMAND_COP_RATE', 0.01));
+  s.copX += clamp(st.comX + st.comVX / omega - s.copX, -copRate * dt, copRate * dt);
+  s.copZ += clamp(st.comZ + st.comVZ / omega - s.copZ, -copRate * dt, copRate * dt);
+
+  const l = st.feet[0];
+  const r = st.feet[1];
+  const al = l.active && l.contact;
+  const ar = r.active && r.contact;
+  let fzL = 0;
+  let fzR = 0;
+  if (al && ar) {
+    const kH = Math.abs(num('SQC_STAGE1_FZ_DIFF_K', 4000));
+    const diffCap = Math.abs(num('SQC_STAGE1_FZ_DIFF_CAP_FRAC', 0.35)) * s.fz;
+    const diffTarget = clamp(kH * (hipYL - hipYR), -diffCap, diffCap);
+    const diffRate = Math.abs(num('SQC_STAGE1_FZ_DIFF_RATE', 1200));
+    s.diff += clamp(diffTarget - s.diff, -diffRate * dt, diffRate * dt);
+    const diff = s.diff;
+    fzL = 0.5 * s.fz - diff;
+    fzR = 0.5 * s.fz + diff;
+    const minFrac = Math.abs(num('SQC_STAGE1_FZ_MIN_FRAC', 0.10));
+    const minFz = Math.min(0.45 * s.fz, minFrac * s.fz);
+    fzL = clamp(fzL, minFz, s.fz - minFz);
+    fzR = s.fz - fzL;
+  } else if (al) {
+    s.diff += clamp(-s.diff, -Math.abs(num('SQC_STAGE1_FZ_DIFF_RATE', 1200)) * dt, Math.abs(num('SQC_STAGE1_FZ_DIFF_RATE', 1200)) * dt);
+    fzL = s.fz * Math.abs(num('SQC_STAGE1_LOST_SUPPORT_FRAC', 0.5));
+  } else if (ar) {
+    s.diff += clamp(-s.diff, -Math.abs(num('SQC_STAGE1_FZ_DIFF_RATE', 1200)) * dt, Math.abs(num('SQC_STAGE1_FZ_DIFF_RATE', 1200)) * dt);
+    fzR = s.fz * Math.abs(num('SQC_STAGE1_LOST_SUPPORT_FRAC', 0.5));
+  }
+
+  const cop = (f: typeof l, want: number, axis: 'x' | 'z'): number => {
+    const half = axis === 'x' ? f.halfX : f.halfZ;
+    const c = axis === 'x' ? f.footX : f.footZ;
+    return clamp(want, c - Math.abs(half), c + Math.abs(half));
+  };
+  const target: SupportTarget = {
+    fzL, fzR,
+    copL: cop(l, s.copX, 'x'), copR: cop(r, s.copX, 'x'),
+    copZL: cop(l, s.copZ, 'z'), copZR: cop(r, s.copZ, 'z'),
+    wrenches: [[0, fzL, 0, 0, 0, 0], [0, fzR, 0, 0, 0, 0]],
+    feasible: al || ar,
+  };
+  (globalThis as { __SQC_STAGE1_DEMAND?: unknown }).__SQC_STAGE1_DEMAND = {
+    hipY: +hipY.toFixed(4), hipYL: +hipYL.toFixed(4), hipYR: +hipYR.toFixed(4),
+    targetY: +s.targetY.toFixed(4), vy: +vy.toFixed(3), fz: +s.fz.toFixed(1), fzDes: +fzDes.toFixed(1),
+  };
+  (globalThis as { __SQC_STAGE1_MODAL?: unknown }).__SQC_STAGE1_MODAL = {
+    common: +((fzL + fzR) * 0.5).toFixed(2), differential: +((fzL - fzR) * 0.5).toFixed(2), diff: +s.diff.toFixed(2),
+    contactL: al ? 1 : 0, contactR: ar ? 1 : 0, stateL: l.state, stateR: r.state,
+  };
+  return target;
+}

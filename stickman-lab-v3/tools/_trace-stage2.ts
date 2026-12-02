@@ -84,8 +84,38 @@ function run(label: string, phase: number[]): void {
       `ext=${num(ext?.l?.id.hip)}/${num(ext?.r?.id.hip)} ${num(ext?.l?.id.knee)}/${num(ext?.r?.id.knee)} ${num(ext?.l?.id.ankle)}/${num(ext?.r?.id.ankle)}`,
       `com=${num(c[0])}/${num(c[2])} vz=${num(v[2])}`,
       `q=${st?.trigger ?? '-'} ${st ? `${st.l.hip.err.toFixed(3)}/${st.l.knee.err.toFixed(3)} ${st.trunkPitch.toFixed(3)}` : '-'}`,
-      `ang=${rad2deg(w.body.dofs[w.body.dofByName('hip_l', 2)]?.angle ?? 0)}/${rad2deg(w.body.dofs[w.body.dofByName('knee_l', 2)]?.angle ?? 0)}/${rad2deg(w.body.dofs[w.body.dofByName('foot_l', 2)]?.angle ?? 0)}`,
+      `angH=${rad2deg(w.body.dofs[w.body.dofByName('hip_l', 2)]?.angle ?? 0)}/${rad2deg(w.body.dofs[w.body.dofByName('hip_r', 2)]?.angle ?? 0)}`,
+      `angK=${rad2deg(w.body.dofs[w.body.dofByName('knee_l', 2)]?.angle ?? 0)}/${rad2deg(w.body.dofs[w.body.dofByName('knee_r', 2)]?.angle ?? 0)}`,
+      `angA=${rad2deg(w.body.dofs[w.body.dofByName('foot_l', 2)]?.angle ?? 0)}/${rad2deg(w.body.dofs[w.body.dofByName('foot_r', 2)]?.angle ?? 0)}`,
+      `footX=${((w.body.bodies[w.body.indexByKey.get('foot_l')!]?.translation().x ?? 0) * 100).toFixed(1)}/${((w.body.bodies[w.body.indexByKey.get('foot_r')!]?.translation().x ?? 0) * 100).toFixed(1)}`,
+      `footZ=${((w.body.bodies[w.body.indexByKey.get('foot_l')!]?.translation().z ?? 0) * 100).toFixed(1)}/${((w.body.bodies[w.body.indexByKey.get('foot_r')!]?.translation().z ?? 0) * 100).toFixed(1)}`,
+      `footY=${((w.body.bodies[w.body.indexByKey.get('foot_l')!]?.translation().y ?? 0) * 100).toFixed(1)}/${((w.body.bodies[w.body.indexByKey.get('foot_r')!]?.translation().y ?? 0) * 100).toFixed(1)}`,
     ].join(' '));
+    if (process.env.TRACE_DUMP === '1' && (rel >= 0.8 || (rt.court?.fall !== undefined && rt.court.fall >= 0))) {
+      const G = globalThis as Record<string, unknown>;
+      const applied = (name: string, ax: number): number => {
+        const i = w.body.dofByName(name, ax);
+        return i >= 0 ? (w.body.executor.ledger[i]?.applied ?? 0) : 0;
+      };
+      const lf = w.body.bodies[w.body.indexByKey.get('foot_l')!]?.translation();
+      const rf = w.body.bodies[w.body.indexByKey.get('foot_r')!]?.translation();
+      console.log('DUMP', JSON.stringify({
+        rel,
+        fall: rt.court?.fall ?? -1,
+        reason: rt.court?.reason ?? '',
+        footL: { x: lf?.x, y: lf?.y, z: lf?.z, fz: st0?.feet[0]?.fz, contact: st0?.feet[0]?.contact, cop: st0?.feet[0]?.copX },
+        footR: { x: rf?.x, y: rf?.y, z: rf?.z, fz: st0?.feet[1]?.fz, contact: st0?.feet[1]?.contact, cop: st0?.feet[1]?.copX },
+        target: G.__SQC_STAGE1,
+        stage1: G.__SQC_STAGE1_EXT,
+        bilateral: G.__SQC_BILATERAL,
+        supportQp: G.__SQC_SUPPORT_QP,
+        stage2: G.__SQC_STAGE2_POSTURE,
+        contact: G.__SQC_CONTACT_STATE,
+        applied: { hipL: applied('hip_l',2), hipR: applied('hip_r',2), kneeL: applied('knee_l',2), kneeR: applied('knee_r',2), ankleL: applied('foot_l',2), ankleR: applied('foot_r',2) },
+        writers: G.__SQC_ALL_WRITERS,
+        finalWriter: G.__SQC_FINAL_WRITER,
+      }));
+    }
     if (rt.court?.fall !== undefined && rt.court.fall >= 0) break;
   }
   console.log(`TRACE_END ${label} fall=${rt.court && rt.court.fall >= 0 ? (rt.court.fall - rt.court.settle).toFixed(3) + 's ' + rt.court.reason : 'none'} handoff=${handoff.toFixed(3)}`);
