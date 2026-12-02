@@ -149,13 +149,13 @@
 }
 
 /* ---- 背包内部面板容器 ----
-   ★ 2026-12-02 用户定调「仿明日方舟」：背包页改成方舟仓库页的浅灰渐变底
-     （顶部亮 → 底部略深 + 一道斜向柔光），与深色筛选条形成"黑白相间"。 */
+   ★ 2026-12-03 用户定调：背景改成【固定统一纯色】。
+     原来的灰渐变在基地仓库（30×30 格、页面很高）和玩家背包（4×6 格、页面很矮）上
+     被拉成完全不同的明暗分布 —— 同一个渐变，高面板拉长、矮面板压缩，
+     看着就是"三个仓库亮度不一致"。固定纯色后三个仓库共用同一底色，切页签不再变亮变暗。 */
 .ui-panel-inner {
   padding: 10px;
-  background:
-    linear-gradient(148deg, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0) 44%),
-    linear-gradient(180deg, #ededee 0%, #d8d8dd 100%);
+  background: #e4e4e7;
   border: 1px solid var(--ak-line);
   border-top: 2px solid var(--ak-line-strong);
   border-radius: 0;
@@ -249,10 +249,11 @@
   margin-left: auto;
 }
 
-/* ---- 标签按钮（未选中：暗底白字 + 细边） ---- */
+/* ---- 标签按钮（未选中：暗底白字 + 细边；只比深条略亮一点，
+     好让「选中 = 白底黑字」一眼可辨） ---- */
 .ui-tab-btn {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid #4c4c55;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid #45454d;
   color: #d8d8dd;
   padding: 5px 14px;
   border-radius: 0;
@@ -262,8 +263,11 @@
   transition: background 0.12s, color 0.12s, box-shadow 0.12s;
 }
 
+/* ★ 悬停**不改背景色** —— 改了就会"某个页签比另外几个亮"，
+   看着像选中态。悬停只提亮文字 + 描边，选中态（白底黑字）才是唯一的"亮"。 */
 .ui-tab-btn:hover {
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.05);
+  border-color: #6a6a75;
   color: #fff;
 }
 
@@ -273,6 +277,15 @@
   color: #313131;
   border-color: #f2f2f3;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+/* ★ 悬停已选中的页签时保持白底黑字
+   （.ui-tab-btn:hover 特异度 0,2,0 > .ui-tab-btn-active 的 0,1,0，
+     不加这条的话鼠标一放上去白底就会翻回暗底白字） */
+.ui-tab-btn-active:hover {
+  background: #ffffff;
+  color: #313131;
+  border-color: #ffffff;
 }
 
 /* ---- 物品格子（2026-12-01 换成 背包格子ui.ftx3.gz 美术） ----
@@ -442,4 +455,122 @@
   border: 1px dashed #a9a9b0;
   color: #8a8a90;
 }
+
+/* ============================================================
+   ★ 方舟风干员页（角色档案页）—— 2026-12-02
+   与背包页同一套视觉语言：浅灰渐变底 + 深色筛选条 + 卡片下方模糊阴影
+   ============================================================ */
+
+/* 干员页主体：与背包页（.ui-panel-inner）同一套浅灰渐变 */
+.ak-op-page {
+  width: min(86vw, 1120px);
+  box-sizing: border-box;
+  padding: 10px;
+  background:
+    linear-gradient(148deg, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0) 44%),
+    linear-gradient(180deg, #ededee 0%, #d8d8dd 100%);
+  border: 1px solid var(--ak-line);
+  border-top: 2px solid var(--ak-line-strong);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+}
+
+/* 立绘舞台：浅底 + 顶部黑高光条 + 底部深色渐隐 + 卡片下方模糊阴影 */
+.ak-op-stage {
+  position: relative;
+  flex: 0 0 44%;
+  min-width: 300px;
+  overflow: hidden;
+  border: 1px solid var(--ak-line);
+  box-shadow: inset 0 2px 0 rgba(49, 49, 49, 0.85), 0 10px 26px rgba(0, 0, 0, 0.35);
+  background:
+    radial-gradient(120% 78% at 50% 6%, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0) 62%),
+    linear-gradient(168deg, #f7f7f8 0%, #ececef 56%, #dedee2 100%);
+}
+
+/* 舞台底部渐隐（压住立绘底部 → 黑白对比） */
+.ak-op-stage::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 24%;
+  background: linear-gradient(180deg, rgba(30, 30, 36, 0) 0%, rgba(30, 30, 36, 0.82) 100%);
+  pointer-events: none;
+}
+
+/* 角色名 */
+.ak-op-name {
+  font-size: 28px;
+  font-weight: bold;
+  letter-spacing: 8px;
+  color: var(--ak-text);
+}
+
+/* 身份标签（黑底白字；BOSS 用深红） */
+.ak-op-badge {
+  display: inline-block;
+  margin-left: 14px;
+  padding: 3px 10px;
+  background: var(--ak-accent);
+  color: #f9f9f9;
+  font-size: 11px;
+  font-weight: bold;
+  letter-spacing: 3px;
+  vertical-align: 6px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.32);
+}
+.ak-op-badge--boss {
+  background: #a32a22;
+}
+
+/* 副标题 */
+.ak-op-sub {
+  margin-top: 10px;
+  font-size: 12px;
+  letter-spacing: 4px;
+  color: var(--ak-text-dim);
+}
+
+/* 粗黑分隔条（方舟的粗黑条） */
+.ak-op-rule {
+  height: 3px;
+  margin: 14px 0 16px;
+  background: var(--ak-accent);
+}
+
+/* 正文 */
+.ak-op-desc {
+  white-space: pre-wrap;
+  font-size: 14px;
+  line-height: 1.95;
+  color: var(--ak-text);
+}
+
+/* 档案卡（BOSS 机制说明）：白色卡片 + 黑色标题条 + 下方阴影 */
+.ak-op-card {
+  margin-top: 20px;
+  background: #f9f9f9;
+  border: 1px solid var(--ak-line);
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.35);
+}
+
+.ak-op-card-head {
+  padding: 5px 12px;
+  background: var(--ak-accent);
+  color: #f9f9f9;
+  font-size: 11px;
+  font-weight: bold;
+  letter-spacing: 4px;
+}
+
+.ak-op-card-body {
+  padding: 12px 14px;
+  font-size: 11.5px;
+  line-height: 1.8;
+  color: var(--ak-text-dim);
+  white-space: pre-wrap;
+}
+
+
 

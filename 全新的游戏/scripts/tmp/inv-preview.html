@@ -64,7 +64,55 @@ const ITEMS = [
   ['yuandeng', 1], ['kaltsit_drone', 1], ['zuzong', 24], ['raw_rock', 2], ['sugar', 1],
 ];
 
-const COLS = 10, CELL = 84, GAP = 4;
+// ★ ?mode=base = 模拟基地仓库（30 列 × 10 行 = 300 格，只有十几件物品）
+const BASE_MODE = new URLSearchParams(location.search).get('mode') === 'base';
+const CELL = 84, GAP = 4;
+const TOTAL_SLOTS = BASE_MODE ? 300 : 18;
+const CELL_ITEMS = BASE_MODE
+  ? [['raw_rock', 12], ['sugar', 8], ['iron_grain', 36], ['berry', 9], ['herb', 15],
+     ['wood', 5], ['flower', 22], ['polyester', 4], ['ketone', 7], ['device', 3]]
+  : [['raw_rock', 12], ['polyester', 4], ['sugar', 8], ['iron_grain', 36], ['ketone', 7],
+     ['device', 3], ['herb', 15], ['flower', 22], ['berry', 9], ['wood', 5],
+     ['gummy_honey_candy', 3], ['frostnova_spicy_candy', 2], ['shu_jie_xx', 1],
+     ['yuandeng', 1], ['kaltsit_drone', 1], ['zuzong', 24], ['raw_rock', 2], ['sugar', 1]];
+
+function makeSlotEl(id, count) {
+  const el = document.createElement('div');
+  el.className = 'ui-slot ui-slot--filled';
+  el.style.width = `${CELL}px`;
+  el.style.height = `${CELL}px`;
+  const art = document.createElement('div');
+  art.className = 'ui-slot-art';
+  const c = iconOf.get(id);
+  if (c) {
+    const canvas = document.createElement('canvas');
+    canvas.width = c.width; canvas.height = c.height;
+    canvas.getContext('2d').drawImage(c, 0, 0);
+    canvas.className = 'ui-slot-icon';
+    canvas.style.cssText = 'width:100%;height:100%;object-fit:contain;';
+    art.appendChild(canvas);
+  }
+  el.appendChild(art);
+  const countEl = document.createElement('div');
+  countEl.className = 'ui-slot-count';
+  countEl.style.fontSize = `${Math.max(9, Math.round(CELL * 0.12))}px`;
+  countEl.textContent = `x${count}`;
+  el.appendChild(countEl);
+  const nameEl = document.createElement('div');
+  nameEl.className = 'ui-slot-name';
+  nameEl.style.fontSize = `${Math.max(8, Math.round(CELL * 0.11))}px`;
+  nameEl.textContent = NAMES[id] ?? id;
+  el.appendChild(nameEl);
+  return el;
+}
+
+function makeEmptyEl() {
+  const el = document.createElement('div');
+  el.className = 'ui-slot ui-slot--empty';
+  el.style.width = `${CELL}px`;
+  el.style.height = `${CELL}px`;
+  return el;
+}
 
 const page = document.createElement('div');
 page.className = 'ui-panel-inner';
@@ -77,11 +125,19 @@ bar.innerHTML = `
   <div class="ui-tab-mark">▦</div>
   <div class="ui-tab-label">仓库</div>
   <div class="ui-tab-list">
-    <button class="ui-tab-btn ui-tab-btn-active">🎒 玩家背包</button>
-    <button class="ui-tab-btn">🚀 飞船仓库</button>
     <button class="ui-tab-btn">🏠 基地仓库</button>
+    <button class="ui-tab-btn">🚀 飞船仓库</button>
+    <button class="ui-tab-btn ui-tab-btn-active">🎒 玩家背包</button>
   </div>`;
 page.appendChild(bar);
+
+// ★ 复刻真实交互：点页签 → 白色高亮跟着走（修的就是这个）
+const tabButtons = Array.from(bar.querySelectorAll('.ui-tab-btn'));
+tabButtons.forEach((btn, i) => {
+  btn.addEventListener('click', () => {
+    tabButtons.forEach((b, j) => b.classList.toggle('ui-tab-btn-active', i === j));
+  });
+});
 
 // ---- 出击槽池 ----
 const pool = document.createElement('div');
@@ -113,40 +169,18 @@ for (const id of POOL) {
 page.appendChild(pool);
 
 // ---- 物品网格 ----
-const grid = document.createElement('div');
-grid.style.cssText = `display:grid;grid-template-columns:repeat(${COLS},${CELL}px);gap:${GAP}px;justify-content:center;`;
-for (const [id, count] of ITEMS) {
-  const el = document.createElement('div');
-  el.className = 'ui-slot ui-slot--filled';
-  el.style.width = `${CELL}px`;
-  el.style.height = `${CELL}px`;
-
-  const art = document.createElement('div');
-  art.className = 'ui-slot-art';
+// ★ 预载图标
+const iconOf = new Map();
+for (const [id] of CELL_ITEMS) {
   const c = await getIcon(id);
-  if (c) {
-    const canvas = document.createElement('canvas');
-    canvas.width = c.width; canvas.height = c.height;
-    canvas.getContext('2d').drawImage(c, 0, 0);
-    canvas.className = 'ui-slot-icon';
-    canvas.style.cssText = 'width:100%;height:100%;object-fit:contain;';
-    art.appendChild(canvas);
-  }
-  el.appendChild(art);
-
-  const countEl = document.createElement('div');
-  countEl.className = 'ui-slot-count';
-  countEl.style.fontSize = `${Math.max(9, Math.round(CELL * 0.12))}px`;
-  countEl.textContent = `x${count}`;
-  el.appendChild(countEl);
-
-  const nameEl = document.createElement('div');
-  nameEl.className = 'ui-slot-name';
-  nameEl.style.fontSize = `${Math.max(8, Math.round(CELL * 0.11))}px`;
-  nameEl.textContent = NAMES[id] ?? id;
-  el.appendChild(nameEl);
-
-  grid.appendChild(el);
+  if (c) iconOf.set(id, c);
+}
+// ★ 与真实渲染一致：grid 用 auto-fill 自适应列数（基地仓库 30 列也会折成容器宽度）
+const grid = document.createElement('div');
+grid.style.cssText = `display:grid;grid-template-columns:repeat(auto-fill,${CELL}px);gap:${GAP}px;justify-content:center;`;
+for (let i = 0; i < TOTAL_SLOTS; i++) {
+  if (i < CELL_ITEMS.length) grid.appendChild(makeSlotEl(CELL_ITEMS[i][0], CELL_ITEMS[i][1]));
+  else grid.appendChild(makeEmptyEl());
 }
 page.appendChild(grid);
 root.appendChild(page);

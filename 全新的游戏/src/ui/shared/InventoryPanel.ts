@@ -94,6 +94,15 @@ export class InventoryPanel {
     return this.currentLayer;
   }
 
+  /**
+   * ★ 重置回默认层（每次**打开**背包页时调用）。
+   * 页内转移/丢弃后的刷新**不要**调用 —— 那会让用户操作完就跳回默认层。
+   * 用途：避免"关掉再打开时，上次点的那个仓库（基地仓库）莫名其妙是选中态"。
+   */
+  resetLayer(): void {
+    this.currentLayer = null;
+  }
+
   /** ★ 宿主动态调整可见层（2026-12-01：战场远离飞船时只留玩家背包）。
    *  转移目标由 layers 推导 → 隐藏层自动从转移选项里消失。
    *  当前选中层被隐藏时，渲染会自动回落到第一期层。 */
@@ -133,18 +142,28 @@ export class InventoryPanel {
     const tabList = document.createElement('div');
     tabList.className = CSS.tabList;
     tabBar.appendChild(tabList);
+    // ★ 选中态（白底黑字）跟着点击走。
+    //   之前只在 render 时算一次 → 点页签只换网格、白色高亮钉在原地不动。
+    const tabButtons: { key: keyof GameSession['inventories']; el: HTMLButtonElement }[] = [];
+    const updateTabState = (activeKey: keyof GameSession['inventories']) => {
+      for (const t of tabButtons) {
+        t.el.classList.toggle('ui-tab-btn-active', t.key === activeKey);
+      }
+    };
     for (const layer of layers) {
       const tab = document.createElement('button');
       tab.textContent = layer.label;
       tab.className = CSS.tabButton;
-      // ★ 用 resolveLayer：当前层被隐藏（如远离飞船）时高亮回落到默认层
-      if (layer.key === resolveLayer()) tab.classList.add('ui-tab-btn-active');
       tab.addEventListener('click', () => {
         this.currentLayer = layer.key;
+        updateTabState(layer.key);   // ★ 高亮跟随点击
         showGrid(layer.key);
       });
+      tabButtons.push({ key: layer.key, el: tab });
       tabList.appendChild(tab);
     }
+    // ★ 用 resolveLayer：当前层被隐藏（如远离飞船）时高亮回落到默认层
+    updateTabState(resolveLayer());
 
     // 网格容器
     const gridView = document.createElement('div');

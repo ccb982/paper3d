@@ -156,6 +156,21 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
         (globalThis as { __SQC_ANKLE_ROLL?: unknown }).__SQC_ANKLE_ROLL = { t: w.clock, side, err: footPose.footRollError, rate, tau: tr };
       }
     }
+    if (footPose.contact && Math.abs(footPose.footPitchError) > Math.abs(num('SQC_STAGE1_ANKLE_PITCH_DEAD', 0.03))) {
+      const j2 = w.body.dofByName(`foot_${side}`, 2);
+      if (j2 >= 0) {
+        const fb = w.body.bodies[w.body.indexByKey.get(`foot_${side}`)!];
+        const av = fb ? fb.angvel() : { x: 0, y: 0, z: 0 };
+        const kpP = Math.abs(num('SQC_STAGE1_ANKLE_PITCH_KP', 30));
+        const kdP = Math.abs(num('SQC_STAGE1_ANKLE_PITCH_KD', 2));
+        const capP = Math.abs(num('SQC_STAGE1_ANKLE_PITCH_CAP', 40));
+        const d2 = w.body.dofs[j2]!;
+        const rate = av.x * d2.axisWorld[0]! + av.y * d2.axisWorld[1]! + av.z * d2.axisWorld[2]!;
+        const tp = Math.max(-capP, Math.min(capP, -kpP * footPose.footPitchError - kdP * rate));
+        if (Math.abs(tp) > 1e-9) propose({ dof: j2, kind: 'ext', pri: PRI.direct, channel: 'support', tau: tp, src: 'stage1.anklePitch' });
+        (globalThis as { __SQC_ANKLE_PITCH?: unknown }).__SQC_ANKLE_PITCH = { t: w.clock, side, err: footPose.footPitchError, rate, tau: tp };
+      }
+    }
     const put = (name: string, tau: number): void => {
       const j = w.body.dofByName(name, 2);
       if (j < 0) return;

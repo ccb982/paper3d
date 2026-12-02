@@ -203,11 +203,22 @@ export class ShipUIManager extends BaseInteractionUI {
     this.ensureOperatorStyle();
 
     const content = document.createElement('div');
-    content.style.cssText = 'width:min(86vw,1120px);box-sizing:border-box;';
+    content.className = 'ak-op-page';
 
+    // ★ 方舟风筛选条（与背包页同一套）：左 = 小方块 + 「干员」，右 = 角色页签
     const tabs = document.createElement('div');
-    tabs.style.cssText = 'display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap;'
-      + 'padding-bottom:10px;border-bottom:1px solid #c4c4c8;';
+    tabs.className = 'ui-tab-bar';
+    const tabMark = document.createElement('div');
+    tabMark.className = 'ui-tab-mark';
+    tabMark.textContent = '▦';
+    tabs.appendChild(tabMark);
+    const tabLabel = document.createElement('div');
+    tabLabel.className = 'ui-tab-label';
+    tabLabel.textContent = '干员';
+    tabs.appendChild(tabLabel);
+    const tabList = document.createElement('div');
+    tabList.className = 'ui-tab-list';
+    tabs.appendChild(tabList);
     const bodyHost = document.createElement('div');
     content.append(tabs, bodyHost);
 
@@ -226,12 +237,8 @@ export class ShipUIManager extends BaseInteractionUI {
       cleanup = null;
       bodyHost.innerHTML = '';
       for (let i = 0; i < buttons.length; i++) {
-        const on = defs[i].id === id;
-        // ★ 方舟风：选中 = 黑底白字反色；未选中 = 白底细灰边
-        buttons[i].dataset.active = on ? '1' : '';
-        buttons[i].style.background = on ? '#313131' : 'transparent';
-        buttons[i].style.borderColor = on ? '#313131' : '#c4c4c8';
-        buttons[i].style.color = on ? '#f9f9f9' : '#5f5f66';
+        // ★ 方舟风：选中 = 白底黑字反色（与背包筛选条一致）；未选中 = 暗底白字
+        buttons[i].classList.toggle('ui-tab-btn-active', defs[i].id === id);
       }
       const r = this.buildOperatorProfile(id);
       bodyHost.appendChild(r.el);
@@ -241,23 +248,10 @@ export class ShipUIManager extends BaseInteractionUI {
     for (const d of defs) {
       const btn = document.createElement('button');
       btn.textContent = d.label;
-      btn.style.cssText = 'padding:6px 20px;border-radius:0;border:1px solid #c4c4c8;'
-        + 'background:transparent;color:#5f5f66;font-size:12px;letter-spacing:3px;'
-        + 'font-family:"Microsoft YaHei",sans-serif;cursor:pointer;'
-        + 'transition:background 0.12s,color 0.12s,border-color 0.12s;';
-      btn.addEventListener('mouseenter', () => {
-        if (btn.dataset.active) return;
-        btn.style.borderColor = '#313131';
-        btn.style.color = '#313131';
-      });
-      btn.addEventListener('mouseleave', () => {
-        if (btn.dataset.active) return;
-        btn.style.borderColor = '#c4c4c8';
-        btn.style.color = '#5f5f66';
-      });
+      btn.className = 'ui-tab-btn';
       btn.onclick = () => showTab(d.id);
       buttons.push(btn);
-      tabs.appendChild(btn);
+      tabList.appendChild(btn);
     }
 
     showTab('hero');
@@ -282,10 +276,8 @@ export class ShipUIManager extends BaseInteractionUI {
     row.style.cssText = 'display:flex;gap:18px;align-items:stretch;min-height:460px;';
 
     const stage = document.createElement('div');
-    // ★ 方舟风立绘舞台：浅白底 + 细灰边 + 直角 + 顶部黑色高光条
-    stage.style.cssText = 'position:relative;flex:0 0 44%;min-width:300px;border-radius:0;overflow:hidden;'
-      + 'border:1px solid #c4c4c8;box-shadow:inset 0 2px 0 rgba(49,49,49,0.8);'
-      + 'background:linear-gradient(165deg,#f7f7f8 0%,#ededef 58%,#e3e3e6 100%);';
+    // ★ 方舟风立绘舞台：浅底 + 顶部黑高光条 + 底部深色渐隐 + 卡片下方模糊阴影
+    stage.className = 'ak-op-stage';
 
     const floatWrap = document.createElement('div');
     floatWrap.style.cssText = 'position:absolute;left:0;right:0;top:6%;bottom:3%;display:flex;'
@@ -293,22 +285,25 @@ export class ShipUIManager extends BaseInteractionUI {
     stage.appendChild(floatWrap);
 
     const info = document.createElement('div');
-    info.style.cssText = 'flex:1 1 auto;min-width:0;padding:8px 4px 8px 6px;';
+    info.style.cssText = 'flex:1 1 auto;min-width:0;padding:8px 4px 8px 10px;';
     row.append(stage, info);
 
     const isHero = kind === 'hero';
-    const accent = 'rgba(49,49,49,0.20)';
     const nameEl = document.createElement('div');
+    nameEl.className = 'ak-op-name';
     nameEl.textContent = isHero ? '维维美' : '普瑞赛斯';
-    nameEl.style.cssText = 'font-size:28px;font-weight:bold;letter-spacing:8px;color:#313131;'
-      + `text-shadow:0 0 16px ${accent};`;
+    // ★ 身份标签：干员 = 黑底白字；BOSS = 深红底（与抽卡结果卡 / 遗物面板的 BOSS 标识一致）
+    const badge = document.createElement('span');
+    badge.className = isHero ? 'ak-op-badge' : 'ak-op-badge ak-op-badge--boss';
+    badge.textContent = isHero ? '干员' : 'BOSS';
+    nameEl.appendChild(badge);
     const subEl = document.createElement('div');
+    subEl.className = 'ak-op-sub';
     subEl.textContent = isHero ? '罗德岛本舰 · 干员' : '四维空间 · 唯一的 6★';
-    subEl.style.cssText = 'margin-top:8px;font-size:12px;letter-spacing:4px;color:#5f5f66;';
     const rule = document.createElement('div');
-    rule.style.cssText = 'height:1px;margin:12px 0 14px;'
-      + 'background:linear-gradient(90deg,rgba(49,49,49,0.85),rgba(49,49,49,0));';
+    rule.className = 'ak-op-rule';
     const descEl = document.createElement('div');
+    descEl.className = 'ak-op-desc';
     descEl.textContent = isHero
       ? '罗德岛本舰的干员，也是你在这片废土上操控的人。\n\n'
         + '话不多，枪很稳。比起说漂亮话，她更习惯先确保所有人都能活着回来。\n\n'
@@ -316,14 +311,19 @@ export class ShipUIManager extends BaseInteractionUI {
       : '四维空间的访客，这条路的尽头。\n\n'
         + '她不会先动手——她只是把时间折成一条回廊，看着你一步一步走过来。\n\n'
         + '击败她，这一场循环才会真正结束。';
-    descEl.style.cssText = 'white-space:pre-wrap;font-size:14.5px;line-height:2;color:#313131;';
     info.append(nameEl, subEl, rule, descEl);
     if (!isHero) {
-      const mech = document.createElement('div');
-      mech.textContent = RELIC_ITEM_CONFIG.priestess?.description ?? '';
-      mech.style.cssText = 'margin-top:14px;padding-top:10px;border-top:1px dashed #c4c4c8;'
-        + 'font-size:11.5px;line-height:1.7;color:#5f5f66;';
-      info.appendChild(mech);
+      // ★ 档案卡：黑底标题条 + 白底正文 + 下方模糊阴影
+      const card = document.createElement('div');
+      card.className = 'ak-op-card';
+      const cardHead = document.createElement('div');
+      cardHead.className = 'ak-op-card-head';
+      cardHead.textContent = '档案';
+      const cardBody = document.createElement('div');
+      cardBody.className = 'ak-op-card-body';
+      cardBody.textContent = RELIC_ITEM_CONFIG.priestess?.description ?? '';
+      card.append(cardHead, cardBody);
+      info.appendChild(card);
     }
 
     let alive = true;
@@ -423,6 +423,8 @@ export class ShipUIManager extends BaseInteractionUI {
       this.closePanel('base-inventory');
       return;
     }
+    // ★ 每次打开都回到默认层（玩家背包）；否则会留着上次点的那个仓库当选中态
+    this.inventoryPanel.resetLayer();
     const content = document.createElement('div');
     content.className = 'ui-panel-inner';
 

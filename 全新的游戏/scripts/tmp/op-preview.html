@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>干员页 预览（方舟风）</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #202024; }
+</style>
+</head>
+<body>
+<div id="root" style="padding:24px;"></div>
+<script type="module">
+import '/src/ui/shared/ui-styles.css';
+import { FtxAsset } from '/src/vendor/player/FtxAsset.ts';
+import { compositeFrameToCanvas } from '/src/fx/tex/ftxComposite.ts';
+
+const root = document.getElementById('root');
+
+const page = document.createElement('div');
+page.className = 'ak-op-page';
+
+// ---- 顶栏（方舟深色筛选条）----
+const bar = document.createElement('div');
+bar.className = 'ui-tab-bar';
+bar.innerHTML = `
+  <div class="ui-tab-mark">▦</div>
+  <div class="ui-tab-label">干员</div>
+  <div class="ui-tab-list">
+    <button class="ui-tab-btn ui-tab-btn-active">维维美</button>
+    <button class="ui-tab-btn">普瑞赛斯</button>
+  </div>`;
+page.appendChild(bar);
+
+// ---- 档案主体 ----
+const row = document.createElement('div');
+row.style.cssText = 'display:flex;gap:18px;align-items:stretch;min-height:460px;';
+
+const stage = document.createElement('div');
+stage.className = 'ak-op-stage';
+const floatWrap = document.createElement('div');
+floatWrap.style.cssText = 'position:absolute;left:0;right:0;top:6%;bottom:3%;display:flex;'
+  + 'align-items:flex-end;justify-content:center;animation:opFloat 4.6s ease-in-out infinite;';
+stage.appendChild(floatWrap);
+
+const info = document.createElement('div');
+info.style.cssText = 'flex:1 1 auto;min-width:0;padding:8px 4px 8px 10px;';
+
+const nameEl = document.createElement('div');
+nameEl.className = 'ak-op-name';
+nameEl.textContent = '维维美';
+const badge = document.createElement('span');
+badge.className = 'ak-op-badge';
+badge.textContent = '干员';
+nameEl.appendChild(badge);
+
+const subEl = document.createElement('div');
+subEl.className = 'ak-op-sub';
+subEl.textContent = '罗德岛本舰 · 干员';
+
+const rule = document.createElement('div');
+rule.className = 'ak-op-rule';
+
+const descEl = document.createElement('div');
+descEl.className = 'ak-op-desc';
+descEl.textContent = '罗德岛本舰的干员，也是你在这片废土上操控的人。\n\n'
+  + '话不多，枪很稳。比起说漂亮话，她更习惯先确保所有人都能活着回来。\n\n'
+  + '每天清晨，她都在同一张出击台前检查装备；每天夜里，她把还没打完的子弹一颗颗压回弹匣。';
+
+info.append(nameEl, subEl, rule, descEl);
+row.append(stage, info);
+page.appendChild(row);
+root.appendChild(page);
+
+// ---- 立绘（真实素材，前 0/前 1 两帧交替）----
+const asset = await FtxAsset.load('/characters/protagonist/维维美.ftx3.gz');
+const i0 = asset.resolveFrame('前0') ?? asset.resolveFrame('前') ?? 0;
+const i1 = asset.resolveFrame('前1') ?? i0;
+const c0 = compositeFrameToCanvas(asset, i0);
+const c1 = i1 !== i0 ? compositeFrameToCanvas(asset, i1) : c0;
+const canvas = document.createElement('canvas');
+canvas.width = c0.width; canvas.height = c0.height;
+canvas.style.cssText = 'height:100%;width:auto;max-width:96%;';
+floatWrap.appendChild(canvas);
+const ctx = canvas.getContext('2d');
+let f = 0;
+const draw = () => { ctx.clearRect(0, 0, canvas.width, canvas.height); ctx.drawImage(f === 0 ? c0 : c1, 0, 0); };
+draw();
+setInterval(() => { f ^= 1; draw(); }, 520);
+
+// 动效 keyframes（与 ShipUIManager.ensureOperatorStyle 同款）
+const st = document.createElement('style');
+st.textContent = '@keyframes opFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}'
+  + '@keyframes opGlow{0%,100%{filter:drop-shadow(0 10px 20px rgba(0,0,0,.22)) drop-shadow(0 0 10px rgba(49,49,49,.10))}'
+  + '50%{filter:drop-shadow(0 14px 26px rgba(0,0,0,.28)) drop-shadow(0 0 20px rgba(49,49,49,.18))}}';
+document.head.appendChild(st);
+
+window.__previewReady = true;
+</script>
+</body>
+</html>

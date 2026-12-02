@@ -1358,6 +1358,8 @@ export class WorldUIManager extends BaseInteractionUI {
     if (this.isInventoryOpen) {
       this.closePanel('inventory-panel');
     } else {
+      // ★ 每次打开都回到默认层（玩家背包）；页内刷新不重置
+      this.inventoryPanel.resetLayer();
       this.renderInventoryPanel();
     }
   }

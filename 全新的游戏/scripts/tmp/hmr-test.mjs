@@ -1,0 +1,11 @@
+import puppeteer from 'puppeteer-core';
+const CHROME = 'C://Users//22641//AppData//Local//Google//Chrome//Application//chrome.exe';
+const b = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--disable-gpu'] });
+const p = await b.newPage();
+await p.goto('http://localhost:5173/scripts/tmp/inv-preview.html', { waitUntil: 'networkidle0' });
+await p.evaluate(() => { window.__marker = 'alive'; });
+console.log('page loaded, marker set');
+await new Promise(r => setTimeout(r, 4000));
+const marker = await p.evaluate(() => window.__marker);
+console.log(marker === 'alive' ? 'RESULT: 未重载（full-reload 没送达）' : 'RESULT: 已重载（full-reload 送达）');
+await b.close();
