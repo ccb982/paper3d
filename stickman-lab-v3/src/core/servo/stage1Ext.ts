@@ -108,6 +108,8 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
       const j = w.body.dofByName(name, 2);
       if (j < 0) return;
       const cap = Math.max(1, w.body.dofs[j]!.tauMax);
+      const dampK = name.startsWith('hip_') ? Math.abs(num('SQC_STAGE1_HIP_DAMP', 2)) : name.startsWith('knee_') ? Math.abs(num('SQC_STAGE1_KNEE_DAMP', 2)) : Math.abs(num('SQC_STAGE1_ANKLE_DAMP', 0.5));
+      tau -= dampK * w.body.dofs[j]!.vel;
       let t = trimSupportTau(w, name, Math.max(-cap, Math.min(cap, limitJointTorque(name, tau))));
       if (/^(hip_|knee_)/.test(name)) t = slewSupportTau(w, name, t);
       let authorityScale = 1;

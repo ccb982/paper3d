@@ -51,7 +51,6 @@ import { evalContactState, type ContactState } from './contactState';
 import { contactSafe, contactSupportActive, contactRecoverActive } from '../command/contactGate';
 import { footPoseRecovery } from './footPoseRecovery';
 import { solveFloatingBaseId } from './floatingBaseId';
-import { solveBilateral } from './bilateralSolver';
 import { solveSagittalInverseDynamics } from './sagittalInverseDynamics';
 import { computeSupportWbc } from './supportWbc';
 import { estimateExternalBoundary, resetExternalBoundary } from './externalBoundary';
@@ -2487,24 +2486,6 @@ export function squatFrame(w: World, ctl: ControlModule, st: CS): void {
     const hR = w.body.dofs[w.body.dofByName('hip_r', 0)]?.anchorWorld[1] ?? 0;
     const vL = w.body.dofs[w.body.dofByName('hip_l', 0)]?.vel ?? 0;
     const vR = w.body.dofs[w.body.dofByName('hip_r', 0)]?.vel ?? 0;
-    const b = solveBilateral(w, {
-      fcL: fcS.l, fcR: fcS.r, hL, hR, vL, vR,
-      kneeOutL, kneeOutR,
-      kneeOutTarget: num('SQC_BID_KNEE_OUT_TARGET', 0.005),
-      fLatL: fL.fLat, fLatR: fR.fLat,
-      fPerpSagL: fL.fPerpSag, fPerpSagR: fR.fPerpSag,
-      pParallelL: fL.fParallel, pParallelR: fR.fParallel,
-      pelvisRoll: pelvisSense.roll,
-      kHeight: num('SQC_BID_HEIGHT_K', 80),
-      kHeightV: num('SQC_BID_HEIGHT_D', 0),
-      deltaCap: Math.abs(num('SQC_BID_DELTA_CAP', w.sk.massTotal * 9.81 * 0.35)),
-      kKneeOut: num('SQC_BID_KNEE_OUT_K', 1200),
-      kneeOutCap: num('SQC_BID_KNEE_OUT_CAP', 60),
-      kneeOutAngleCap: num('SQC_BID_KNEE_OUT_ANGLE_CAP', 0.12),
-      hipStableEps: Math.abs(num('SQC_BID_HIP_STABLE', 0.01)),
-      hipMoveCap: Math.abs(num('SQC_BID_HIP_MOVE_CAP', 0.04)),
-    });
-    (globalThis as unknown as { __BS?: unknown }).__BS = b;
   }
   {
     const g = globalThis as unknown as { __HIP_LEDGER?: Record<string, unknown> };

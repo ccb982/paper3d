@@ -50,7 +50,9 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number): Supp
   if (al && ar) {
     const kH = Math.abs(num('SQC_STAGE1_FZ_DIFF_K', 4000));
     const diffCap = Math.abs(num('SQC_STAGE1_FZ_DIFF_CAP_FRAC', 0.35)) * s.fz;
-    const diffTarget = clamp(kH * (hipYL - hipYR), -diffCap, diffCap);
+    const anchorK = Math.abs(num('SQC_STAGE1_ANCHOR_K', 2000));
+    const anchorBias = clamp(anchorK * (l.anchorError - r.anchorError), -diffCap, diffCap);
+    const diffTarget = clamp(kH * (hipYL - hipYR) + anchorBias, -diffCap, diffCap);
     const diffRate = Math.abs(num('SQC_STAGE1_FZ_DIFF_RATE', 1200));
     s.diff += clamp(diffTarget - s.diff, -diffRate * dt, diffRate * dt);
     const diff = s.diff;
@@ -85,7 +87,7 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number): Supp
     targetY: +s.targetY.toFixed(4), vy: +vy.toFixed(3), fz: +s.fz.toFixed(1), fzDes: +fzDes.toFixed(1),
   };
   (globalThis as { __SQC_STAGE1_MODAL?: unknown }).__SQC_STAGE1_MODAL = {
-    common: +((fzL + fzR) * 0.5).toFixed(2), differential: +((fzL - fzR) * 0.5).toFixed(2), diff: +s.diff.toFixed(2),
+    common: +((fzL + fzR) * 0.5).toFixed(2), differential: +((fzL - fzR) * 0.5).toFixed(2), diff: +s.diff.toFixed(2), anchorBias: +(clamp(Math.abs(num('SQC_STAGE1_ANCHOR_K', 2000)) * (l.anchorError - r.anchorError), -Math.abs(num('SQC_STAGE1_FZ_DIFF_CAP_FRAC', 0.35)) * s.fz, Math.abs(num('SQC_STAGE1_FZ_DIFF_CAP_FRAC', 0.35)) * s.fz)).toFixed(2),
     contactL: al ? 1 : 0, contactR: ar ? 1 : 0, stateL: l.state, stateR: r.state,
   };
   return target;
