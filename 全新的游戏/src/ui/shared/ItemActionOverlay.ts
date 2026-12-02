@@ -71,7 +71,9 @@ const BTN_BASE = [
   // ★ 2026-12-01 用户：物品操作动作按钮（使用/装备/转移到飞船…）改为圆角
   'min-width:104px', 'padding:7px 12px', 'border-radius:6px',
   'font:bold 13px "Microsoft YaHei",sans-serif', 'cursor:pointer', 'letter-spacing:2px',
-  'transition:background 0.12s,color 0.12s,border-color 0.12s',
+  // ★ 2026-12-02：按钮下方模糊阴影（方舟风）
+  'box-shadow:0 3px 9px rgba(0,0,0,0.5)',
+  'transition:background 0.12s,color 0.12s,border-color 0.12s,box-shadow 0.12s',
 ].join(';');
 // ★ 物品使用页背景是黑色 FTX 素材 → 这层保持黑底白字（不跟随主 UI 白底）
 const BTN_IDLE = 'background:rgba(49,49,49,0.92);color:#e8e8e8;border:1px solid #3a3a3d;';

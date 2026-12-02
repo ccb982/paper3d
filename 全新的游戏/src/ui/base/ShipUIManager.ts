@@ -40,6 +40,8 @@ export class ShipUIManager extends BaseInteractionUI {
   private panelContainer: HTMLDivElement;
   private titleEl: HTMLDivElement;
   private inventoryPanel: InventoryPanel;
+  /** ★ 方舟风筛选条挂载点（横跨背包页整宽；2026-12-02） */
+  private inventoryTopbar: HTMLDivElement;
   private _craftingOverlay: CraftingOverlay | null = null;
 
   /** 设置加工台覆盖层（替代原简单合成台弹窗） */
@@ -64,10 +66,13 @@ export class ShipUIManager extends BaseInteractionUI {
     super();
     // ★ 独立背包模块：舰船模式显示全部三层 + 支持"转移到基地"
     //   图标服务注入共享实例（与加工台同一路径）
+    // ★ 方舟风筛选条挂载点（同一个 DOM 节点，每次开页把它挪进新 content）
+    this.inventoryTopbar = document.createElement('div');
     this.inventoryPanel = new InventoryPanel({
       session,
       itemManager,
       iconRegistry,
+      topbarRoot: this.inventoryTopbar,
       layers: [
         { key: 'base', label: '🏠 基地仓库' },
         { key: 'ship', label: '🚀 飞船仓库' },
@@ -420,6 +425,9 @@ export class ShipUIManager extends BaseInteractionUI {
     }
     const content = document.createElement('div');
     content.className = 'ui-panel-inner';
+
+    // ★ 方舟风深色筛选条：横跨背包页整宽（上方是面板标题栏，下方是左右分栏）
+    content.appendChild(this.inventoryTopbar);
 
     // 左右分栏：左 = 角色属性（橙色）；右 = 背包 + 出击槽
     const columns = document.createElement('div');

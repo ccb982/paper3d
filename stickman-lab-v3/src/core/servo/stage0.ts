@@ -11,6 +11,16 @@ export interface Stage0Ctl {
   sensors: { com: Float64Array; comVel: Float64Array };
 }
 
+const bodyTilt = (w: World): { roll: number; pitch: number; normal: [number, number, number] } => {
+  const bi = w.body.indexByKey.get('torso') ?? w.body.indexByKey.get('spine4');
+  const q = bi === undefined ? { x: 0, y: 0, z: 0, w: 1 } : w.body.bodies[bi]!.rotation();
+  const up: [number, number, number] = [2 * (q.x * q.y - q.w * q.z), 1 - 2 * (q.x * q.x + q.z * q.z), 2 * (q.w * q.x + q.y * q.z)];
+  const nn = Math.hypot(up[0], up[1], up[2]) || 1;
+  const n: [number, number, number] = [up[0] / nn, up[1] / nn, up[2] / nn];
+  if (n[1] < 0) { n[0] = -n[0]; n[1] = -n[1]; n[2] = -n[2]; }
+  return { roll: Math.atan2(n[0], n[1]), pitch: Math.atan2(n[2], n[1]), normal: n };
+};
+
 export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
   const q = new Float64Array(w.body.dofs.length);
   const qd = new Float64Array(w.body.dofs.length);
@@ -74,10 +84,33 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       footRefReady: !!ref,
     };
   };
+  const poseL = estimateFootPose(w, 'l');
+  const poseR = estimateFootPose(w, 'r');
+  const supportNormal: [number, number, number] = [
+    poseL.soleNormal[0] + poseR.soleNormal[0],
+    poseL.soleNormal[1] + poseR.soleNormal[1],
+    poseL.soleNormal[2] + poseR.soleNormal[2],
+  ];
+  const sn = Math.hypot(supportNormal[0], supportNormal[1], supportNormal[2]) || 1;
+  supportNormal[0] /= sn; supportNormal[1] /= sn; supportNormal[2] /= sn;
+  if (supportNormal[1] < 0) { supportNormal[0] = -supportNormal[0]; supportNormal[1] = -supportNormal[1]; supportNormal[2] = -supportNormal[2]; }
+  const supportRoll = Math.atan2(supportNormal[0], supportNormal[1]);
+  const supportPitch = Math.atan2(supportNormal[2], supportNormal[1]);
+  const pelvis = bodyTilt(w);
+  const frameRollError = pelvis.roll - supportRoll;
+  const framePitchError = pelvis.pitch - supportPitch;
+  (globalThis as { __SQC_SUPPORT_FRAME?: unknown }).__SQC_SUPPORT_FRAME = { supportNormal, supportRoll, supportPitch, pelvisRoll: pelvis.roll, pelvisPitch: pelvis.pitch, frameRollError, framePitchError };
   return {
     q, qd,
     comX: ctl.sensors.com[0]!, comY: ctl.sensors.com[1]!, comZ: ctl.sensors.com[2]!,
     comVX: ctl.sensors.comVel[0]!, comVY: ctl.sensors.comVel[1]!, comVZ: ctl.sensors.comVel[2]!,
     feet: [foot('l'), foot('r')],
+    supportNormal,
+    supportRoll,
+    supportPitch,
+    pelvisRoll: pelvis.roll,
+    pelvisPitch: pelvis.pitch,
+    frameRollError,
+    framePitchError,
   };
 }

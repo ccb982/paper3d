@@ -43,6 +43,13 @@ export interface Stage0State {
   comVY: number;
   comVZ: number;
   feet: [Stage0FootState, Stage0FootState];
+  supportNormal: [number, number, number];
+  supportRoll: number;
+  supportPitch: number;
+  pelvisRoll: number;
+  pelvisPitch: number;
+  frameRollError: number;
+  framePitchError: number;
 }
 
 export interface PoseRef {

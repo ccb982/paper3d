@@ -241,11 +241,17 @@ export class FootPad {
       for (const f of this.feet) {
         const idx = f.side === 'l' ? 0 : 1;
         const sense = s.feet[idx]!;
-        const loaded = sense.fz >= Math.max(this.opt.minFz, 0.25 * (this.world.body as { sk: { massTotal: number } }).sk.massTotal * 9.81);
+        const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ fz: number; contact: boolean; copValid: boolean; copX: number; copZ: number; flat: boolean; copPermit: boolean }> } }).__SQC_STAGE0?.feet?.[idx];
+        const fz = st0?.fz ?? sense.fz;
+        const contact = st0?.contact ?? sense.fz > 1;
+        const copValid = st0?.copValid ?? sense.copValid;
+        const copX = st0?.copX ?? sense.copX;
+        const copZ = st0?.copZ ?? sense.copZ;
+        const loaded = contact && fz >= Math.max(this.opt.minFz, 0.25 * (this.world.body as { sk: { massTotal: number } }).sk.massTotal * 9.81);
         const tx = f.side === 'l' ? target?.copL : target?.copR;
         const tz = f.side === 'l' ? target?.copZL : target?.copZR;
-        const dx = Number.isFinite(tx) && copActive(sense) ? Math.max(-this.opt.copBack, Math.min(this.opt.copFwd, tx! - sense.copX)) : 0;
-        const dz = Number.isFinite(tz) && copActive(sense) ? Math.max(-this.opt.copSide, Math.min(this.opt.copSide, tz! - sense.copZ)) : 0;
+        const dx = loaded && copValid && Number.isFinite(tx) ? Math.max(-this.opt.copBack, Math.min(this.opt.copFwd, tx! - copX)) : 0;
+        const dz = loaded && copValid && Number.isFinite(tz) ? Math.max(-this.opt.copSide, Math.min(this.opt.copSide, tz! - copZ)) : 0;
         f.dx = dx; f.dz = dz;
         const maxStep = this.opt.archRate * dt;
         const want = loaded ? this.opt.archGain * dz * f.medialSign : 0;
@@ -256,7 +262,7 @@ export class FootPad {
         if (f.mfoot >= 0) body.setEngineMotorTarget(f.mfoot, f.mfootNow);
         (globalThis as { __SQC_SQUAT_FOOTPAD?: unknown }).__SQC_SQUAT_FOOTPAD = {
           ...((globalThis as { __SQC_SQUAT_FOOTPAD?: Record<string, unknown> }).__SQC_SQUAT_FOOTPAD ?? {}),
-          [f.side]: { dx, dz, arch: f.archNow, mfoot: f.mfootNow, fz: sense.fz, loaded: loaded ? 1 : 0 },
+          [f.side]: { dx, dz, arch: f.archNow, mfoot: f.mfootNow, fz, loaded: loaded ? 1 : 0, contact: contact ? 1 : 0, flat: st0?.flat ? 1 : 0 },
         };
       }
       return;

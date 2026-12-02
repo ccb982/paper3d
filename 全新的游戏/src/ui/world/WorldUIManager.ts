@@ -109,6 +109,8 @@ export class WorldUIManager extends BaseInteractionUI {
     speed: number;    // 上浮速度
   }[] = [];
   private inventoryPanel: InventoryPanel;
+  /** ★ 方舟风筛选条挂载点（横跨背包页整宽；2026-12-02） */
+  private inventoryTopbar: HTMLDivElement;
   /** ★ 角色属性栏（背包面板左栏；橘色方舟风） */
   private characterStatsPanel = new CharacterStatsPanel();
   private flashItemId: string | null = null;
@@ -193,9 +195,12 @@ export class WorldUIManager extends BaseInteractionUI {
   ) {
     super();
     // ★ 独立背包模块：地图模式只暴露玩家背包 + 飞船仓库（隐藏基地层）
+    // ★ 方舟风筛选条挂载点（同一个 DOM 节点，每次刷新把它挪进新 content）
+    this.inventoryTopbar = document.createElement('div');
     this.inventoryPanel = new InventoryPanel({
       session,
       itemManager,
+      topbarRoot: this.inventoryTopbar,
       layers: [
         { key: 'player', label: '🎒 玩家背包' },
         { key: 'ship', label: '🚀 飞船仓库' },
@@ -1387,6 +1392,9 @@ export class WorldUIManager extends BaseInteractionUI {
     title.textContent = '背包';
     head.appendChild(title);
     content.appendChild(head);
+
+    // ★ 方舟风深色筛选条：横跨背包页整宽（标题栏下方、左右分栏上方）
+    content.appendChild(this.inventoryTopbar);
 
     // ★ 独立背包模块渲染（标签页 + 网格）—— 渲染进独立子容器，避免清空标题栏
     const gridRoot = document.createElement('div');

@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>背包 UI 预览（方舟风）</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #202024; }
+</style>
+</head>
+<body>
+<div id="root" style="padding:24px;"></div>
+<script type="module">
+import '/src/ui/shared/ui-styles.css';
+import { FtxAsset } from '/src/vendor/player/FtxAsset.ts';
+import { compositeFrameToCanvas } from '/src/fx/tex/ftxComposite.ts';
+import { loadSixBrotherIcons } from '/src/services/item/BasicMaterialsIcons.ts';
+import { loadGatherIcons } from '/src/services/item/GatherIcons.ts';
+
+const root = document.getElementById('root');
+
+// ---- 背包格子美术（与 InventoryGridRenderer 同一条路径）----
+const slotAsset = await FtxAsset.load('/ui/背包格子ui.ftx3.gz');
+document.documentElement.style.setProperty(
+  '--ak-slot-img', `url(${compositeFrameToCanvas(slotAsset, 0).toDataURL()})`,
+);
+
+// ---- 真实物品图标（六兄弟 + 采集物 + FTX 直绘）----
+const iconCache = new Map();
+async function getIcon(id) {
+  if (iconCache.has(id)) return iconCache.get(id);
+  const six = await loadSixBrotherIcons();
+  const gather = await loadGatherIcons();
+  if (six.has(id)) { const c = six.get(id); iconCache.set(id, c); return c; }
+  if (gather.has(id)) { const c = gather.get(id); iconCache.set(id, c); return c; }
+  const ftxMap = {
+    yuandeng: '/fx/圆凳.ftx3.gz',
+    shu_jie_xx: '/fx/黍姐的XX.ftx3.gz',
+    gummy_honey_candy: '/fx/古米的蜂蜜糖.ftx3.gz',
+    frostnova_spicy_candy: '/fx/霜星的辣味糖.ftx3.gz',
+  };
+  const url = ftxMap[id];
+  if (url) {
+    try {
+      const a = await FtxAsset.load(encodeURI(url));
+      const c = compositeFrameToCanvas(a, 0);
+      iconCache.set(id, c);
+      return c;
+    } catch (e) { /* 忽略 */ }
+  }
+  return null;
+}
+
+const NAMES = {
+  raw_rock: '固原岩', polyester: '聚酯纤维', sugar: '糖', iron_grain: '铁砂',
+  ketone: '酮体', device: '装置', herb: '草药', flower: '花', berry: '浆果', wood: '木',
+  gummy_honey_candy: '古米的蜂蜜糖', frostnova_spicy_candy: '霜星的辣味糖',
+  shu_jie_xx: '黍姐的XX', yuandeng: '逻各斯的圆凳', kaltsit_drone: '可露希尔的无人机',
+  zuzong: '祖宗',
+};
+const ITEMS = [
+  ['raw_rock', 12], ['polyester', 4], ['sugar', 8], ['iron_grain', 36], ['ketone', 7],
+  ['device', 3], ['herb', 15], ['flower', 22], ['berry', 9], ['wood', 5],
+  ['gummy_honey_candy', 3], ['frostnova_spicy_candy', 2], ['shu_jie_xx', 1],
+  ['yuandeng', 1], ['kaltsit_drone', 1], ['zuzong', 24], ['raw_rock', 2], ['sugar', 1],
+];
+
+const COLS = 10, CELL = 84, GAP = 4;
+
+const page = document.createElement('div');
+page.className = 'ui-panel-inner';
+page.style.cssText = 'width:min(1120px,92vw);box-sizing:border-box;';
+
+// ---- 顶栏（方舟深色筛选条）----
+const bar = document.createElement('div');
+bar.className = 'ui-tab-bar';
+bar.innerHTML = `
+  <div class="ui-tab-mark">▦</div>
+  <div class="ui-tab-label">仓库</div>
+  <div class="ui-tab-list">
+    <button class="ui-tab-btn ui-tab-btn-active">🎒 玩家背包</button>
+    <button class="ui-tab-btn">🚀 飞船仓库</button>
+    <button class="ui-tab-btn">🏠 基地仓库</button>
+  </div>`;
+page.appendChild(bar);
+
+// ---- 出击槽池 ----
+const pool = document.createElement('div');
+pool.className = 'ak-inv-pool';
+pool.style.gridTemplateColumns = 'repeat(6,64px)';
+const pt = document.createElement('div');
+pt.className = 'ak-inv-pool-title';
+pt.textContent = '出击槽 · 友军 / 装备';
+pool.appendChild(pt);
+const POOL = ['kaltsit_drone', 'shu_jie_xx', null, 'yuandeng', null, null];
+for (const id of POOL) {
+  const cell = document.createElement('div');
+  cell.className = id ? 'ak-inv-pool-cell ak-inv-pool-cell--filled' : 'ak-inv-pool-cell ak-inv-pool-cell--empty';
+  if (id) {
+    const c = await getIcon(id);
+    if (c) {
+      const img = c.cloneNode();
+      const canvas = document.createElement('canvas');
+      canvas.width = c.width; canvas.height = c.height;
+      canvas.getContext('2d').drawImage(c, 0, 0);
+      canvas.style.cssText = 'width:84%;height:84%;object-fit:contain;';
+      cell.appendChild(canvas);
+    }
+  } else {
+    cell.textContent = '空';
+  }
+  pool.appendChild(cell);
+}
+page.appendChild(pool);
+
+// ---- 物品网格 ----
+const grid = document.createElement('div');
+grid.style.cssText = `display:grid;grid-template-columns:repeat(${COLS},${CELL}px);gap:${GAP}px;justify-content:center;`;
+for (const [id, count] of ITEMS) {
+  const el = document.createElement('div');
+  el.className = 'ui-slot ui-slot--filled';
+  el.style.width = `${CELL}px`;
+  el.style.height = `${CELL}px`;
+
+  const art = document.createElement('div');
+  art.className = 'ui-slot-art';
+  const c = await getIcon(id);
+  if (c) {
+    const canvas = document.createElement('canvas');
+    canvas.width = c.width; canvas.height = c.height;
+    canvas.getContext('2d').drawImage(c, 0, 0);
+    canvas.className = 'ui-slot-icon';
+    canvas.style.cssText = 'width:100%;height:100%;object-fit:contain;';
+    art.appendChild(canvas);
+  }
+  el.appendChild(art);
+
+  const countEl = document.createElement('div');
+  countEl.className = 'ui-slot-count';
+  countEl.style.fontSize = `${Math.max(9, Math.round(CELL * 0.12))}px`;
+  countEl.textContent = `x${count}`;
+  el.appendChild(countEl);
+
+  const nameEl = document.createElement('div');
+  nameEl.className = 'ui-slot-name';
+  nameEl.style.fontSize = `${Math.max(8, Math.round(CELL * 0.11))}px`;
+  nameEl.textContent = NAMES[id] ?? id;
+  el.appendChild(nameEl);
+
+  grid.appendChild(el);
+}
+page.appendChild(grid);
+root.appendChild(page);
+
+// 给截图脚本一个信号
+window.__previewReady = true;
+</script>
+</body>
+</html>

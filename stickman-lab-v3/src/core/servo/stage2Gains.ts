@@ -8,7 +8,7 @@ import { getSupportBudget } from './supportBudgetContext';
 export interface Stage2Gain { kp: number; kd: number; acc: number; }
 const _gains = new Map<string, Stage2Gain>();
 const _gainsByWorld = new WeakMap<World, Map<string, Stage2Gain>>();
-const _hipPolicyByWorld = new WeakMap<World, Record<'l' | 'r', { hip2Bias: number; knee2Bias: number }>>();
+const _hipPolicyByWorld = new WeakMap<World, Record<'l' | 'r', { hip2Bias: number; knee2Bias: number; hip0Bias: number; hip1Bias: number }>>();
 const _postureByWorld = new WeakMap<World, unknown>();
 
 export function updateStage2Gains(st: Stage2State, _dt: number, w?: World): void {
@@ -16,12 +16,12 @@ export function updateStage2Gains(st: Stage2State, _dt: number, w?: World): void
   const ctl = stage2PostureController(st, budget, w);
   const gains = w ? (() => { let m = _gainsByWorld.get(w); if (!m) { m = new Map(); _gainsByWorld.set(w, m); } m.clear(); return m; })() : _gains;
   _gains.clear();
-  const policy: Record<string, { hip2Bias: number; knee2Bias: number }> = {};
+  const policy: Record<string, { hip2Bias: number; knee2Bias: number; hip0Bias: number; hip1Bias: number }> = {};
   for (const side of ['l', 'r'] as const) {
     const p = side === 'l' ? ctl.l : ctl.r;
     gains.set(`hip_${side}`, { kp: p.hipKpScale, kd: p.hipKdScale, acc: p.hipAccDamp });
     gains.set(`knee_${side}`, { kp: p.kneeKpScale, kd: p.kneeKdScale, acc: p.kneeAccDamp });
-    policy[side] = { hip2Bias: p.hipBias, knee2Bias: p.kneeBias };
+    policy[side] = { hip2Bias: p.hipBias, knee2Bias: p.kneeBias, hip0Bias: p.hip0Bias, hip1Bias: p.hip1Bias };
   }
   if (w) {
     _hipPolicyByWorld.set(w, policy);
@@ -46,7 +46,7 @@ export function stage2AccDamp(name: string, axis: number, w?: World): number {
   return stage2Gain(name, axis, w).acc;
 }
 
-export function stage2HipPolicy(w?: World): Record<'l' | 'r', { hip2Bias: number; knee2Bias: number }> | undefined {
+export function stage2HipPolicy(w?: World): Record<'l' | 'r', { hip2Bias: number; knee2Bias: number; hip0Bias: number; hip1Bias: number }> | undefined {
   return w ? _hipPolicyByWorld.get(w) : undefined;
 }
 

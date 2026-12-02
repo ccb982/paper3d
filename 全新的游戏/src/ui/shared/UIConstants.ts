@@ -40,8 +40,14 @@ export const CSS = {
   floatingText: 'ui-floating-text',
   /** 深色面板 */
   panel: 'ui-panel',
-  /** 背包标签栏 */
+  /** 背包标签栏（方舟风深色筛选条） */
   tabBar: 'ui-tab-bar',
+  /** 筛选条左侧小方块 */
+  tabMark: 'ui-tab-mark',
+  /** 筛选条标题 */
+  tabLabel: 'ui-tab-label',
+  /** 筛选标签组 */
+  tabList: 'ui-tab-list',
   /** 标签按钮 */
   tabButton: 'ui-tab-btn',
   /** 标签按钮激活态 */

@@ -22,6 +22,8 @@ export interface Stage2LegCmd {
   kneeKdScale: number;
   hipAccDamp: number;
   kneeAccDamp: number;
+  hip0Bias: number;
+  hip1Bias: number;
   authority: number;
 }
 export interface Stage2PostureCmd {
@@ -44,6 +46,14 @@ export function stage2Arbitration(st: Stage2State, budget: SupportBudget | null,
     const kneeIkErr = Math.max(Math.abs(st.l.knee.err), Math.abs(st.r.knee.err));
     const kneeIkPriority = kneeIkErr > Math.abs(num('SQC_STAGE2_KNEE_IK_ERR', 0.08));
     const accBase = Math.abs(num('SQC_STAGE2_ACC_DAMP', 0.20));
+    const frameRollKp = Math.abs(num('SQC_STAGE2_FRAME_ROLL_KP', 0.002));
+    const framePitchKp = Math.abs(num('SQC_STAGE2_FRAME_PITCH_KP', 0.0));
+    const frameCap = Math.abs(num('SQC_STAGE2_FRAME_CAP', 0.10));
+    const rollSign = Math.sign(num('SQC_STAGE2_FRAME_ROLL_SIGN', 1));
+    const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ contact: boolean; flat: boolean }> } }).__SQC_STAGE0;
+    const frameAllowed = !!st0?.feet?.[0]?.contact && !!st0?.feet?.[1]?.contact && !!st0?.feet?.[0]?.flat && !!st0?.feet?.[1]?.flat;
+    const hip0Bias = frameAllowed ? Math.max(-frameCap, Math.min(frameCap, rollSign * -frameRollKp * st.frameRollError)) : 0;
+    const hip1Bias = frameAllowed ? Math.max(-frameCap, Math.min(frameCap, -framePitchKp * st.framePitchError)) : 0;
     const accScale = ikPriority ? Math.abs(num('SQC_STAGE2_ACC_DAMP_IK_SCALE', 0.2)) : 1;
     return {
       hipBias: hipBias(st, leg, ctx.state, world) + phase.hip.bias + (lr?.hipBias ?? 0),
@@ -54,6 +64,8 @@ export function stage2Arbitration(st: Stage2State, budget: SupportBudget | null,
       kneeKdScale: (g.kneeKdScale * phase.knee.kdScale + (lr?.kneeKdScale ?? 0)) * (kneeIkPriority ? Math.abs(num('SQC_STAGE2_KNEE_IK_KD_BOOST', 1.0)) : 1),
       hipAccDamp: accBase * accScale,
       kneeAccDamp: accBase * accScale * (kneeIkPriority ? Math.abs(num('SQC_STAGE2_KNEE_ACC_IK_SCALE', 1.0)) : 1),
+      hip0Bias,
+      hip1Bias,
       authority: ctx.reserve,
     };
   };

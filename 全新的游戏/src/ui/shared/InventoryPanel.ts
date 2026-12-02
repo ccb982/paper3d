@@ -41,6 +41,12 @@ export interface InventoryPanelOptions {
   minWidth?: number;
   /** 物品变更（使用/转移/丢弃）后宿主如何刷新 */
   onDataChanged: () => void;
+  /**
+   * ★ 方舟风深色筛选条的独立挂载点（可选，2026-12-02）。
+   * 提供 = 筛选条横跨整个背包页宽（方舟仓库页那样顶到左右两边）；
+   * 不提供 = 筛选条画在主容器顶部。
+   */
+  topbarRoot?: HTMLElement;
 }
 
 export class InventoryPanel {
@@ -112,9 +118,21 @@ export class InventoryPanel {
       return layers.some(l => l.key === active) ? active : defaultLayer;
     };
 
-    // 标签栏
+    // ★ 方舟风筛选条（深色横条）：左 = 小方块 + 「仓库」，右 = 筛选标签
+    //   选中态白底黑字（方舟「全部」标签），未选中暗底白字。
     const tabBar = document.createElement('div');
     tabBar.className = CSS.tabBar;
+    const tabMark = document.createElement('div');
+    tabMark.className = CSS.tabMark;
+    tabMark.textContent = '▦';
+    tabBar.appendChild(tabMark);
+    const tabLabel = document.createElement('div');
+    tabLabel.className = CSS.tabLabel;
+    tabLabel.textContent = '仓库';
+    tabBar.appendChild(tabLabel);
+    const tabList = document.createElement('div');
+    tabList.className = CSS.tabList;
+    tabBar.appendChild(tabList);
     for (const layer of layers) {
       const tab = document.createElement('button');
       tab.textContent = layer.label;
@@ -125,7 +143,7 @@ export class InventoryPanel {
         this.currentLayer = layer.key;
         showGrid(layer.key);
       });
-      tabBar.appendChild(tab);
+      tabList.appendChild(tab);
     }
 
     // 网格容器
@@ -175,41 +193,34 @@ export class InventoryPanel {
     // ★ 出击槽池（SLOT_COUNT 格，2 行 × SLOT_COLS 列）：友军/装备任意混放。
     //   · 背包里的可部署/可装备物品拖入空槽 = 放入（装备在格即已穿戴，贴片全量叠加）
     //   · 槽位内物品拖回网格 = 放回玩家背包
+    //   ★ 2026-12-02：改成方舟式模块卡片（白底黑边 + 下方模糊阴影；空槽虚线无阴影）
     const slotPool = document.createElement('div');
+    slotPool.className = 'ak-inv-pool';
+    slotPool.style.gridTemplateColumns = `repeat(${SLOT_COLS},64px)`;
     slotPool.title = `出击槽（${SLOT_COUNT} 格，2 行 × ${SLOT_COLS} 列：可部署友军 / 装备任意混放；在槽装备即已穿戴）`;
-    slotPool.style.cssText = [
-      'display:grid', `grid-template-columns:repeat(${SLOT_COLS},64px)`,
-      'gap:6px', 'justify-content:center',
-      'padding:8px 0', 'border-bottom:1px solid #d4d4d8',
-      'margin-bottom:8px',
-    ].join(';');
+    const poolTitle = document.createElement('div');
+    poolTitle.className = 'ak-inv-pool-title';
+    poolTitle.textContent = '出击槽 · 友军 / 装备';
+    slotPool.appendChild(poolTitle);
     const slots = this.opts.itemManager.getSlots();
     for (let s = 0; s < SLOT_COUNT; s++) {
       const itemId = slots[s];
       const cell = document.createElement('div');
-      cell.style.cssText = [
-        `width:64px`, `height:64px`,
-        'border-radius:0', 'display:flex', 'flex-direction:column',
-        'align-items:center', 'justify-content:center',
-        'font-size:9px', 'position:relative', 'cursor:pointer',
-        itemId
-          ? 'background:#313131;border:1px solid #313131;'
-          : 'background:transparent;border:1px dashed #c4c4c8;',
-      ].join(';');
+      cell.className = itemId
+        ? 'ak-inv-pool-cell ak-inv-pool-cell--filled'
+        : 'ak-inv-pool-cell ak-inv-pool-cell--empty';
       if (itemId) {
-        // 已放入：图标 + 名称 + 可拖回背包
+        // 已放入：只显示图标（★ 2026-12-02 用户定调：装备的物品不显示名字）；
+        //   名字挪到 hover 提示里，图标占满整格。
         try {
           // ★ 统一图标出口（与网格一致）：无人机 → 活动画布（翅膀持续抖动，非随机帧快照）
           const iconEl = this.gridRenderer.createIconElement(itemId);
-          iconEl.style.cssText = 'width:70%;height:70%;object-fit:contain;';
+          iconEl.style.cssText = 'width:84%;height:84%;object-fit:contain;';
           cell.appendChild(iconEl);
         } catch {
           cell.textContent = itemId.slice(0, 4);
         }
-        const label = document.createElement('span');
-        label.textContent = this.opts.itemManager.getItemConfig(itemId)?.name ?? itemId;
-        label.style.cssText = 'position:absolute;bottom:2px;font-size:8px;color:#f9f9f9;';
-        cell.appendChild(label);
+        cell.title = this.opts.itemManager.getItemConfig(itemId)?.name ?? itemId;
         cell.draggable = true;
         cell.addEventListener('dragstart', (ev) => {
           ev.dataTransfer?.setData('text/x-slot', String(s));
@@ -218,8 +229,7 @@ export class InventoryPanel {
         // ★ 点击已装备物品 = 打开同一物品操作窗（可选择卸载）
         cell.addEventListener('click', () => this.actionOverlay.openEquipped(s));
       } else {
-        cell.textContent = '空槽';
-        cell.style.cssText += 'color:#8a8a90;';
+        cell.textContent = '空';
       }
       // 接收拖入：背包物品 → 放入该槽；槽位物品 → 槽间移动/交换（一格一个，违规拒绝）
       cell.addEventListener('dragover', (ev) => ev.preventDefault());
@@ -268,7 +278,15 @@ export class InventoryPanel {
     showGrid(resolveLayer());
 
     container.innerHTML = '';
-    container.appendChild(tabBar);
+    // ★ 筛选条：给了 topbarRoot 就横跨整页宽（方舟仓库页那样顶到左右两边），
+    //   否则退回画在主容器顶部。
+    const topHost = this.opts.topbarRoot;
+    if (topHost) {
+      topHost.innerHTML = '';
+      topHost.appendChild(tabBar);
+    } else {
+      container.appendChild(tabBar);
+    }
     container.appendChild(slotPool);
     container.appendChild(gridView);
   }
