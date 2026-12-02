@@ -8,6 +8,11 @@ import { stage2Policy } from './stage2Policy';
 import { getStage2PhaseTable, stage2PhaseOf } from './stage2PhaseTable';
 import { projectFlex, projectFlexBlend } from './bilateralModal';
 
+const num = (k: string, d: number): number => {
+  const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
+  return Number.isFinite(v) ? v : d;
+};
+
 export interface Stage2LegCmd {
   hipBias: number;
   kneeBias: number;
@@ -15,6 +20,8 @@ export interface Stage2LegCmd {
   hipKdScale: number;
   kneeKpScale: number;
   kneeKdScale: number;
+  hipAccDamp: number;
+  kneeAccDamp: number;
   authority: number;
 }
 export interface Stage2PostureCmd {
@@ -31,6 +38,11 @@ export function stage2Arbitration(st: Stage2State, budget: SupportBudget | null,
   const make = (leg: Stage2State['l'], g: typeof imp.l): Stage2LegCmd => {
     const side = leg === st.l ? 'l' : 'r';
     const lr = learned?.[side];
+    const ikErr = Math.max(Math.abs(st.l.hip.err), Math.abs(st.r.hip.err), Math.abs(st.l.knee.err), Math.abs(st.r.knee.err));
+    const accMax = Math.max(Math.abs(st.l.hip.qdd), Math.abs(st.r.hip.qdd), Math.abs(st.l.knee.qdd), Math.abs(st.r.knee.qdd));
+    const ikPriority = ikErr > Math.abs(num('SQC_STAGE2_IK_PRIORITY_ERR', 0.10));
+    const accBase = Math.abs(num('SQC_STAGE2_ACC_DAMP', 0.20));
+    const accScale = ikPriority ? Math.abs(num('SQC_STAGE2_ACC_DAMP_IK_SCALE', 0.2)) : 1;
     return {
       hipBias: hipBias(st, leg, ctx.state, world) + phase.hip.bias + (lr?.hipBias ?? 0),
       kneeBias: kneeBias(st, leg, ctx.state, world) + phase.knee.bias + (lr?.kneeBias ?? 0),
@@ -38,6 +50,8 @@ export function stage2Arbitration(st: Stage2State, budget: SupportBudget | null,
       hipKdScale: g.hipKdScale * phase.hip.kdScale + (lr?.hipKdScale ?? 0),
       kneeKpScale: g.kneeKpScale * phase.knee.kpScale + (lr?.kneeKpScale ?? 0),
       kneeKdScale: g.kneeKdScale * phase.knee.kdScale + (lr?.kneeKdScale ?? 0),
+      hipAccDamp: accBase * accScale,
+      kneeAccDamp: accBase * accScale,
       authority: ctx.reserve,
     };
   };
@@ -57,5 +71,10 @@ export function stage2Arbitration(st: Stage2State, budget: SupportBudget | null,
     const auth = 0.5 * (outL.authority + outR.authority);
     outL.authority = auth; outR.authority = auth;
   }
+  (globalThis as { __SQC_STAGE2_DETECT?: unknown }).__SQC_STAGE2_DETECT = {
+    ikErr: Math.max(Math.abs(st.l.hip.err), Math.abs(st.r.hip.err), Math.abs(st.l.knee.err), Math.abs(st.r.knee.err)),
+    accMax: Math.max(Math.abs(st.l.hip.qdd), Math.abs(st.r.hip.qdd), Math.abs(st.l.knee.qdd), Math.abs(st.r.knee.qdd)),
+    state: ctx.state,
+  };
   return { l: outL, r: outR, state: ctx.state };
 }

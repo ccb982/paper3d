@@ -42,7 +42,7 @@ import { updateStage0 } from './stage0Frame';
 import { buildSupportTarget } from './stage1';
 import { applyStage1Ext } from './stage1Ext';
 import { setPoseRef } from './poseLayer';
-import { stage2Gain, stage2HipPolicy } from './stage2Gains';
+import { stage2Gain, stage2HipPolicy, stage2AccDamp } from './stage2Gains';
 import { recordIkRef } from './poseLayer';
 import { lockHipKneeGeometry } from './stage2GeometryLock';
 import { ankleSupportCommand } from './ankleSupportCommand';
@@ -479,7 +479,9 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
       owDamp = Math.max(-owCap, Math.min(owCap, owDamp));
     }
   }
-  const rawPd0 = posTerm + dampUse + owDamp + md.tauAcc * supportGate;
+  const s2Acc = /^hip_|^knee_/.test(name) ? stage2AccDamp(name, axis, w) : 0;
+  const accDampTerm = s2Acc > 0 ? Math.max(-30, Math.min(30, -s2Acc * qdd)) : 0;
+  const rawPd0 = posTerm + dampUse + owDamp + md.tauAcc * supportGate + accDampTerm;
   const legJoint = /^squat\.(knee0|foot0|foot2)$/.test(src);
   const dead = Math.abs(legJoint ? num('SQC_LEG_DEAD', 0.5) : num('SQC_PD_DEADBAND', 4));
   const rawPd = Math.abs(rawPd0) < dead ? 0 : rawPd0;

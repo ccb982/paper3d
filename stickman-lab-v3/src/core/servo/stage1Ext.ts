@@ -10,6 +10,7 @@ import { limitJointTorque } from './humanLimits';
 import { trimSupportTau } from './supportTrim';
 import { slewSupportTau } from './stage1SupportSlew';
 import { buildLegJacobian6, legMassMatrix, projectContactNullM } from './contact6d';
+import { handoffState } from '../squatHandoffContext';
 
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
@@ -96,14 +97,49 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
       };
       id = { ...id, hip: pick(`hip_${side}/2`), knee: pick(`knee_${side}/2`), ankle: pick(`foot_${side}/2`) };
     }
+    const ankleInput = { fzDes: fz, fzAct: f.fz, copDes: cop, copAct: f.copX, copVel: 0 };
     const ankle = ankleSupportCommand({
       fzDes: fz, fzAct: f.fz, copDes: cop, copAct: f.copX, copVel: 0,
       ankleX: f.footX, copMin: f.footX - Math.abs(fc.copHalfX), copMax: f.footX + Math.abs(fc.copHalfX),
-      tauMax: Math.abs(num('SQC_STAGE1_ANKLE_CAP', 320)),
-      kp: Math.abs(num('SQC_STAGE1_ANKLE_KP', 8)),
-      kd: Math.abs(num('SQC_STAGE1_ANKLE_KD', 0.3)),
+      tauMax: Math.abs(num('SQC_STAGE1_ANKLE_CAP', 600)),
+      kp: Math.abs(num('SQC_STAGE1_ANKLE_KP', 12)),
+      kd: Math.abs(num('SQC_STAGE1_ANKLE_KD', 0.6)),
       sign: num('SQC_ANKLE_SUPPORT_CMD_SIGN', -1),
     });
+    let footFlatPitch = 0;
+    if (fc.contact && !fc.flat && fc.footTilt > Math.abs(num('SQC_STAGE1_FLAT_DEAD', 0.03))) {
+      const n = fc.soleNormal;
+      let ax = n[1] * 0 - n[2] * 1;
+      let ay = n[2] * 0 - n[0] * 0;
+      let az = n[0] * 1 - n[1] * 0;
+      const an = Math.hypot(ax, ay, az);
+      if (an > 1e-9) {
+        ax /= an; ay /= an; az /= an;
+        const fb = w.body.bodies[w.body.indexByKey.get(`foot_${side}`)!];
+        const av = fb ? fb.angvel() : { x: 0, y: 0, z: 0 };
+        const kpF = Math.abs(num('SQC_STAGE1_FLAT_KP', 0));
+        const kdF = Math.abs(num('SQC_STAGE1_FLAT_KD', 0));
+        const capF = Math.abs(num('SQC_STAGE1_FLAT_TAU_CAP', 0));
+        const sg = Number.isFinite(Number(num('SQC_STAGE1_FLAT_SIGN', 1))) ? Number(num('SQC_STAGE1_FLAT_SIGN', 1)) : 1;
+        const tx = sg * kpF * fc.footTilt * ax - kdF * av.x;
+        const ty = sg * kpF * fc.footTilt * ay - kdF * av.y;
+        const tz = sg * kpF * fc.footTilt * az - kdF * av.z;
+        for (const axis of [0, 1, 2] as const) {
+          const j = w.body.dofByName(`foot_${side}`, axis);
+          if (j < 0) continue;
+          const d = w.body.dofs[j]!;
+          const tau = Math.max(-capF, Math.min(capF, tx * d.axisWorld[0]! + ty * d.axisWorld[1]! + tz * d.axisWorld[2]!));
+          if (Math.abs(tau) < 1e-9) continue;
+          if (axis === 2) footFlatPitch += tau;
+          else propose({ dof: j, kind: 'ext', pri: PRI.direct, channel: 'support', tau, src: 'stage1.flat' });
+        }
+      }
+    }
+    id = { ...id, ankle: id.ankle + footFlatPitch };
+    (globalThis as { __SQC_ANKLE_CMD?: Record<string, unknown> }).__SQC_ANKLE_CMD = {
+      ...((globalThis as { __SQC_ANKLE_CMD?: Record<string, unknown> }).__SQC_ANKLE_CMD ?? {}),
+      [side]: { ...ankleInput, ankleX: f.footX, min: f.footX - Math.abs(fc.copHalfX), max: f.footX + Math.abs(fc.copHalfX), tau: ankle.tau, need: ankle.tauNeed, sat: ankle.saturated, feasible: ankle.feasible },
+    };
     const put = (name: string, tau: number): void => {
       const j = w.body.dofByName(name, 2);
       if (j < 0) return;
@@ -137,10 +173,21 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
       if (Math.abs(t) > 1e-9) { propose({ dof: j, kind: 'ext', pri: PRI.direct, channel: 'support', tau: t, src: 'stage1.tau' }); nProposal++; }
     };
     const feasibleGate = num('SQC_STAGE1_FEASIBLE_GATE', 1) !== 0;
-    const sideOk = !feasibleGate || (fc.contact && id.feasible !== false);
+    const baseSideOk = !feasibleGate || (fc.contact && id.feasible !== false);
+    const h = handoffState(w).handoff;
+    const graceU = Math.abs(num('SQC_STAGE1_HANDOFF_GRACE', 0.35));
+    const inHandoffGrace = !!h && h.u < graceU;
+    const sideOk = baseSideOk || (inHandoffGrace && fc.contact);
+    if (!baseSideOk && inHandoffGrace && fc.contact) {
+      (globalThis as { __SQC_STAGE1_SHOCK?: unknown }).__SQC_STAGE1_SHOCK = {
+        t: w.clock, side, idFeasible: id.feasible, contact: fc.contact,
+        fz: fc.fzFiltered, targetFz: side === 'l' ? target.fzL : target.fzR,
+        supportAllowed: 1, handoffU: h.u,
+      };
+    }
     (globalThis as { __SQC_STAGE1_GATE?: Record<string, unknown> }).__SQC_STAGE1_GATE = {
       ...((globalThis as { __SQC_STAGE1_GATE?: Record<string, unknown> }).__SQC_STAGE1_GATE ?? {}),
-      [side]: { contact: fc.contact, idFeasible: id.feasible, sideOk },
+      [side]: { contact: fc.contact, idFeasible: id.feasible, sideOk, baseSideOk, handoffU: h?.u ?? -1 },
     };
     if (sideOk) {
       put(`hip_${side}`, id.hip);

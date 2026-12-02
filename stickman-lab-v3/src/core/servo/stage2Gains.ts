@@ -5,7 +5,7 @@ import { stage2PostureController } from './stage2PostureController';
 import { checkStage2Feasibility } from './stage2Feasibility';
 import { getSupportBudget } from './supportBudgetContext';
 
-export interface Stage2Gain { kp: number; kd: number; }
+export interface Stage2Gain { kp: number; kd: number; acc: number; }
 const _gains = new Map<string, Stage2Gain>();
 const _gainsByWorld = new WeakMap<World, Map<string, Stage2Gain>>();
 const _hipPolicyByWorld = new WeakMap<World, Record<'l' | 'r', { hip2Bias: number; knee2Bias: number }>>();
@@ -19,8 +19,8 @@ export function updateStage2Gains(st: Stage2State, _dt: number, w?: World): void
   const policy: Record<string, { hip2Bias: number; knee2Bias: number }> = {};
   for (const side of ['l', 'r'] as const) {
     const p = side === 'l' ? ctl.l : ctl.r;
-    gains.set(`hip_${side}`, { kp: p.hipKpScale, kd: p.hipKdScale });
-    gains.set(`knee_${side}`, { kp: p.kneeKpScale, kd: p.kneeKdScale });
+    gains.set(`hip_${side}`, { kp: p.hipKpScale, kd: p.hipKdScale, acc: p.hipAccDamp });
+    gains.set(`knee_${side}`, { kp: p.kneeKpScale, kd: p.kneeKdScale, acc: p.kneeAccDamp });
     policy[side] = { hip2Bias: p.hipBias, knee2Bias: p.kneeBias };
   }
   if (w) {
@@ -36,9 +36,14 @@ export function updateStage2Gains(st: Stage2State, _dt: number, w?: World): void
 }
 
 export function stage2Gain(name: string, axis: number, w?: World): Stage2Gain {
-  if (name.startsWith('foot_')) return { kp: 1, kd: 1 };
+  if (name.startsWith('foot_')) return { kp: 1, kd: 1, acc: 0 };
   const m = w ? _gainsByWorld.get(w) : _gains;
-  return m?.get(name) ?? { kp: 1, kd: 1 };
+  return m?.get(name) ?? { kp: 1, kd: 1, acc: 0 };
+}
+
+export function stage2AccDamp(name: string, axis: number, w?: World): number {
+  if (name.startsWith('foot_') || axis !== 2) return 0;
+  return stage2Gain(name, axis, w).acc;
 }
 
 export function stage2HipPolicy(w?: World): Record<'l' | 'r', { hip2Bias: number; knee2Bias: number }> | undefined {

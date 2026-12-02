@@ -127,7 +127,7 @@ export const BASE_TABLE: Record<string, BasePose> = {
       tauMax: [
         ['^hip_', 800],
         ['^knee_', 450],
-        ['^(foot|ankle)_', 320],   // ★ 用户（'踝的力不到位撑不起身体'）：踝预算 170→320（地面路径的主力）
+        ['^(foot|ankle)_', 600],   // ★ 踝：提高到人类峰值力矩档（Stage1 支撑/CoP 主力）
         ['^spine', 320],
         ['^neck', 150],
         ['^(shoulder|elbow)', 160],

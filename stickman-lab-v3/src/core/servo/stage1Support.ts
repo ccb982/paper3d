@@ -7,6 +7,9 @@ interface State {
   targetY: number;
   fz: number;
   diff: number;
+  lastFzL: number;
+  lastFzR: number;
+  lastLoadT: number;
   copX: number;
   copZ: number;
 }
@@ -25,7 +28,7 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number): Supp
   const hipY = 0.5 * (hipYL + hipYR);
   const now = w.clock;
   let s = _state.get(w);
-  if (!s) { s = { t: now, hipY, targetY: hipY, fz: mg, diff: 0, copX: st.comX, copZ: st.comZ }; _state.set(w, s); }
+  if (!s) { s = { t: now, hipY, targetY: hipY, fz: mg, diff: 0, lastFzL: st.feet[0].fz, lastFzR: st.feet[1].fz, lastLoadT: now, copX: st.comX, copZ: st.comZ }; _state.set(w, s); }
   const dt = Math.max(1e-4, now - s.t);
   s.t = now;
   const vy = (hipY - s.hipY) / dt;
@@ -43,6 +46,15 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number): Supp
 
   const l = st.feet[0];
   const r = st.feet[1];
+  const loadDt = Math.max(1e-4, now - s.lastLoadT);
+  const fzRateL = (l.fz - s.lastFzL) / loadDt;
+  const fzRateR = (r.fz - s.lastFzR) / loadDt;
+  const loadRate = Math.max(Math.abs(fzRateL), Math.abs(fzRateR), Math.abs((l.fz - r.fz) - (s.lastFzL - s.lastFzR)) / loadDt);
+  s.lastFzL = l.fz; s.lastFzR = r.fz; s.lastLoadT = now;
+  const loadShockTh = Math.abs(num('SQC_STAGE1_LOAD_SHOCK_TH', 1500));
+  (globalThis as { __SQC_STAGE1_LOAD_SHOCK?: unknown }).__SQC_STAGE1_LOAD_SHOCK = {
+    t: now, fzL: +l.fz.toFixed(1), fzR: +r.fz.toFixed(1), rateL: +fzRateL.toFixed(1), rateR: +fzRateR.toFixed(1), loadRate: +loadRate.toFixed(1), shock: loadRate > loadShockTh ? 1 : 0,
+  };
   const al = l.active && l.contact;
   const ar = r.active && r.contact;
   let fzL = 0;
@@ -77,8 +89,10 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number): Supp
   };
   const target: SupportTarget = {
     fzL, fzR,
-    copL: cop(l, s.copX, 'x'), copR: cop(r, s.copX, 'x'),
-    copZL: cop(l, s.copZ, 'z'), copZR: cop(r, s.copZ, 'z'),
+    copL: l.copPermit ? cop(l, s.copX, 'x') : l.copX,
+    copR: r.copPermit ? cop(r, s.copX, 'x') : r.copX,
+    copZL: l.copPermit ? cop(l, s.copZ, 'z') : l.copZ,
+    copZR: r.copPermit ? cop(r, s.copZ, 'z') : r.copZ,
     wrenches: [[0, fzL, 0, 0, 0, 0], [0, fzR, 0, 0, 0, 0]],
     feasible: al || ar,
   };
@@ -89,6 +103,7 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number): Supp
   (globalThis as { __SQC_STAGE1_MODAL?: unknown }).__SQC_STAGE1_MODAL = {
     common: +((fzL + fzR) * 0.5).toFixed(2), differential: +((fzL - fzR) * 0.5).toFixed(2), diff: +s.diff.toFixed(2), anchorBias: +(clamp(Math.abs(num('SQC_STAGE1_ANCHOR_K', 2000)) * (l.anchorError - r.anchorError), -Math.abs(num('SQC_STAGE1_FZ_DIFF_CAP_FRAC', 0.35)) * s.fz, Math.abs(num('SQC_STAGE1_FZ_DIFF_CAP_FRAC', 0.35)) * s.fz)).toFixed(2),
     contactL: al ? 1 : 0, contactR: ar ? 1 : 0, stateL: l.state, stateR: r.state,
+    copPermitL: l.copPermit ? 1 : 0, copPermitR: r.copPermit ? 1 : 0, copReasonL: l.copPermitReason, copReasonR: r.copPermitReason,
   };
   return target;
 }

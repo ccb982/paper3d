@@ -14,6 +14,17 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
   const foot = (side: 'l' | 'r'): Stage0FootState => {
     const fc = sampleFootContact(w, side);
     const a = anchors?.[side];
+    const anchorError = a?.err ?? 0;
+    const copMargin = fc.contact
+      ? Math.min(fc.copHalfX - Math.abs(fc.copXFiltered - fc.footX), fc.copHalfZ - Math.abs(fc.copZFiltered - fc.footZ))
+      : -1;
+    const permitReason: string[] = [];
+    if (!fc.contact) permitReason.push('no-contact');
+    if (fc.state !== 'loaded') permitReason.push(`state:${fc.state}`);
+    if (!fc.copValid) permitReason.push('cop-invalid');
+    if (!fc.flat) permitReason.push('foot-not-flat');
+    if (anchorError > 0.02) permitReason.push('anchor-err');
+    if (copMargin < 0.005) permitReason.push('cop-margin');
     return {
       side,
       contact: fc.contact,
@@ -31,7 +42,12 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       load: fc.fzFiltered,
       anchorActive: (a?.active ?? 0) === 1,
       active: fc.contact || (a?.active ?? 0) === 1 || (Number.isFinite(fc.footY) && fc.footY < 0.15),
-      anchorError: a?.err ?? 0,
+      anchorError,
+      copPermit: permitReason.length === 0,
+      copPermitReason: permitReason.join(',') || 'ok',
+      flat: fc.flat,
+      footTilt: fc.footTilt,
+      contactArea: fc.contactArea,
     };
   };
   return {

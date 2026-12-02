@@ -18,6 +18,11 @@ export interface Stage0FootState {
   load: number;
   anchorActive: boolean;
   anchorError: number;
+  copPermit: boolean;
+  copPermitReason: string;
+  flat: boolean;
+  footTilt: number;
+  contactArea: number;
 }
 
 export interface Stage0State {

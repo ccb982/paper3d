@@ -42,6 +42,11 @@ export interface FootSensorReading {
   parts: { foot: number; arch: number; mfoot: number };
   contactEnterFz: number;
   contactExitFz: number;
+  contactCount: number;
+  contactArea: number;
+  footTilt: number;
+  soleNormal: [number, number, number];
+  flat: boolean;
 }
 
 interface SensorState {
@@ -134,6 +139,27 @@ export function sampleFootContact(w: World, side: 'l' | 'r'): FootSensorReading 
     minZ = Math.min(minZ, c.z); maxZ = Math.max(maxZ, c.z);
   }
   const hasPoly = contactSamples.length > 0 && Number.isFinite(minX);
+  const contactCount = contactSamples.length;
+  const contactArea = hasPoly ? Math.max(0, maxX - minX) * Math.max(0, maxZ - minZ) : 0;
+  let soleNormal: [number, number, number] = [0, 1, 0];
+  let footTilt = 0;
+  if (contactSamples.length >= 1) {
+    let nx = 0, ny = 0, nz = 0;
+    for (const c of contactSamples) {
+      const w = Math.max(1e-6, c.jn || c.fz || 0);
+      nx += c.nx * w; ny += c.ny * w; nz += c.nz * w;
+    }
+    const nn = Math.hypot(nx, ny, nz);
+    if (nn > 1e-9) {
+      nx /= nn; ny /= nn; nz /= nn;
+      if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; }
+      soleNormal = [nx, ny, nz];
+      footTilt = Math.acos(Math.max(-1, Math.min(1, ny)));
+    }
+  }
+  const flatTilt = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_FLAT_TILT ?? 0.12));
+  const flatArea = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_FLAT_AREA ?? 0.0015));
+  const flat = s.contact && contactCount >= 3 && contactArea >= flatArea && footTilt <= flatTilt;
   const copHalfX = hasPoly ? Math.max(0.02, Math.max(p.x - minX, maxX - p.x)) : COP_HALF_X;
   const copHalfZ = hasPoly ? Math.max(0.02, Math.max(p.z - minZ, maxZ - p.z)) : COP_HALF_Z;
   const hull = hasPoly ? convexHull(contactSamples.map((c) => ({ x: c.x, z: c.z }))) : [];
@@ -242,6 +268,11 @@ export function sampleFootContact(w: World, side: 'l' | 'r'): FootSensorReading 
     parts,
     contactEnterFz: enter,
     contactExitFz: exit,
+    contactCount,
+    contactArea,
+    footTilt,
+    soleNormal,
+    flat,
   };
   cm.set(side, { clock: w.clock, reading });
   return reading;
