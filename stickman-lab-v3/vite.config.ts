@@ -147,6 +147,10 @@ export default defineConfig({
     port: 5274,
     open: false,
   },
+  worker: {
+    format: 'es',
+    plugins: () => [wasm(), topLevelAwait()],
+  },
   build: {
     target: 'es2020',
     chunkSizeWarningLimit: 2000,

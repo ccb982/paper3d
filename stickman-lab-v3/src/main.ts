@@ -20,8 +20,11 @@ import { measureJointLoads } from './core/servo/fullInverseDynamics';
 import { Viewer } from './render/viewer';
 import { TrainingReplay, type TrainingTrajectory } from './render/trainingReplay';
 import { SquatRuntime } from './core/squatRuntime';
+import { supportCleanReset } from './core/servo/supportClean';
+import { resetRescueState } from './core/servo/rescue';
 import { WorkerABTrainer } from './train/workerABTrainer';
 import { setStage2Baseline } from './core/servo/stage2Baseline';
+import { setStage2PhaseTable, stage2PhaseFromVector } from './core/servo/stage2PhaseTable';
 
 const q = new URLSearchParams(location.search);
 const GRAV_OFF = q.get('grav') === 'off';
@@ -76,10 +79,11 @@ async function boot(): Promise<void> {
     void fetch('/stage2-baseline.json', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((p: unknown) => {
-        const pr = p as { params?: Record<string, number> } | null;
-        if (!pr?.params) return;
-        setStage2Baseline(pr.params, sim);
-        console.log('[Stage2Baseline] loaded trained baseline params');
+        const pr = p as { params?: Record<string, number>; phaseParams?: Parameters<typeof setStage2PhaseTable>[0]; phaseVector?: number[] } | null;
+        if (pr?.params) setStage2Baseline(pr.params, sim);
+        if (pr?.phaseVector) setStage2PhaseTable(stage2PhaseFromVector(pr.phaseVector), sim);
+        else if (pr?.phaseParams) setStage2PhaseTable(pr.phaseParams, sim);
+        if (pr?.params || pr?.phaseParams || pr?.phaseVector) console.log('[Stage2Baseline] loaded trained stage2 params');
       })
       .catch(() => {});
   }
@@ -113,6 +117,7 @@ async function boot(): Promise<void> {
   let court: CourtState | null = null;
   let squatRt: SquatRuntime | null = null;
   let realTrainer: WorkerABTrainer | null = null;
+  let trainingA: SquatRuntime | null = null;
   const probeOn = __ENV.SQC_BROWSER_PROBE === '1';
   const probeFrames: Array<Record<string, number | string>> = [];
   if (probeOn) {
@@ -401,6 +406,8 @@ async function boot(): Promise<void> {
     stepCtx.bal = control.warner;
     stepCtx.body = sim.body;
     stepCtx.world = sim;
+    supportCleanReset();
+    resetRescueState();
     squatRt = null;
     return { world: sim, control };
   }
@@ -602,9 +609,10 @@ async function boot(): Promise<void> {
         setActive(btn);
         break;
       case 'squatdown': {
-        // ★ 默认重置同一个角色；STAGE2_NEW_CHARACTER=1 时改成新建角色
-        if (__ENV.STAGE2_NEW_CHARACTER === '1') rebuildSim();
-        else resetCharacter();
+        // ★ 每次蹲下都新建角色，彻底清掉 clock/steps/controller/drive/action/support 状态
+        rebuildSim();
+        supportCleanReset();
+        resetRescueState();
         squatRt = new SquatRuntime(sim, control);
         squatRt.start();
         setActive(btn);
@@ -632,9 +640,13 @@ async function boot(): Promise<void> {
         if (s2MotionRaf !== null) { cancelAnimationFrame(s2MotionRaf); s2MotionRaf = null; }
         squatRt = null;
         court = null;
-        if (motion) motion.style.display = 'none';
+        if (motion) motion.style.display = 'block';
         if (chart) chart.style.display = 'none';
-        setMotionHead('实际环境训练：主画布就是当前候选的真实 3D');
+        if (s2Replay) { s2Replay.dispose(); s2Replay = null; }
+        if (motion) {
+          try { s2Replay = new TrainingReplay(motion); } catch {}
+        }
+        setMotionHead('B 视图：等待 Worker B 轨迹');
         const population = Math.max(1, Math.floor(Number(__ENV.STAGE2_POP ?? 12)));
         const elite = Math.max(2, Math.round(population * 0.25));
         const duration = Math.max(0.2, Number(__ENV.STAGE2_T ?? 1.2));
@@ -652,6 +664,12 @@ async function boot(): Promise<void> {
           stage2Duration: duration,
           descentDuration: descent,
           seed: Number(__ENV.STAGE2_SEED ?? 1337),
+          onResetA: () => {
+            const c = createFreshCharacter();
+            trainingA = new SquatRuntime(c.world, c.control);
+            trainingA.start();
+            court = trainingA.court;
+          },
           onStatus: (info) => {
             if (info.reason) appendLog(`AB状态：${info.reason}`);
             setHead(`Stage2真实训练：${info.phase === 'baseline' ? '评估默认基线' : info.phase === 'done' ? '完成' : '运行中'}`);
@@ -666,9 +684,26 @@ async function boot(): Promise<void> {
           onGeneration: (info) => {
             appendLog(`第 ${info.generation} 代完成 · best=${fmt(info.bestScore)} · baseline=${fmt(info.baselineScore)}`);
           },
+          onBState: (state) => {
+            if (!s2Replay || !state.keys || !state.points) return;
+            s2Replay.setTrajectory({
+              gen: 0,
+              total: 0,
+              score: state.score,
+              alive: state.alive,
+              handoffT: state.handoffT,
+              fallT: state.fallT,
+              reason: state.reason,
+              keys: state.keys,
+              frames: [{ t: state.clock, p: state.points, fzL: 0, fzR: 0, fall: state.fallT >= 0 ? state.fallT : -1, reason: state.reason }],
+            });
+            setMotionHead(`B 视图 · score ${fmt(state.score)} · 存活 ${fmt(state.alive)}s · ${state.reason || 'running'}`);
+          },
           onBest: (record, baseline) => {
             setStage2Baseline(record.params, sim);
-            appendLog(`新 best ${fmt(record.score)} (baseline ${fmt(baseline)}) · 参数已立即启用`);
+            if (record.phaseVector) setStage2PhaseTable(stage2PhaseFromVector(record.phaseVector), sim);
+            else if (record.phaseParams) setStage2PhaseTable(record.phaseParams, sim);
+            appendLog(`新 best ${fmt(record.score)} (baseline ${fmt(baseline)}) · stage2 residual 已立即启用`);
             void fetch('/api/stage2-baseline', {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
@@ -685,6 +720,7 @@ async function boot(): Promise<void> {
         if (realTrainer) {
           realTrainer.stop();
           realTrainer = null;
+          trainingA = null;
           squatRt = null;
           court = null;
           sim.reset();
@@ -1071,7 +1107,10 @@ ${jointDump().join('\n')}`;
       for (let i = 0; i < k; i++) {
         if (posePreview) { const rb = sim.body.root(); rb.setLinvel({ x: 0, y: 0, z: 0 }, true); rb.setAngvel({ x: 0, y: 0, z: 0 }, true); }
         if (DRIVE_OFF) sim.driveEnabled = false;
-        if (squatRt) {
+        if (realTrainer && trainingA) {
+          trainingA.step();
+          court = trainingA.court;
+        } else if (squatRt) {
           squatRt.step();
           court = squatRt.court;
         } else {
@@ -1090,7 +1129,10 @@ ${jointDump().join('\n')}`;
       while (acc >= DT && n < MAX_STEPS) {
         acc -= DT; n++;
         if (DRIVE_OFF) sim.driveEnabled = false;
-        if (squatRt) {
+        if (realTrainer && trainingA) {
+          trainingA.step();
+          court = trainingA.court;
+        } else if (squatRt) {
           squatRt.step();
           court = squatRt.court;
         } else {
@@ -1107,6 +1149,7 @@ ${jointDump().join('\n')}`;
     drawMagnetOverlay();
     viewer.syncShowcase(sim, dt);
     viewer.render();
+    if (s2Replay) s2Replay.render(performance.now());
     updateHud(now);
     requestAnimationFrame(frame);
   }

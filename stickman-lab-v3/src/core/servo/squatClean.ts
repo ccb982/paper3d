@@ -490,6 +490,31 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
   const slew = Math.abs(num('SQC_TAU_SLEW', 3));
   const pdVal = prev === undefined ? rawPd : Math.max(prev - slew, Math.min(prev + slew, rawPd));
   m.set(i, pdVal);
+  if (src === 'squat.hip2' && axis === 2) {
+    const envH = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+    const softDeg = Number.isFinite(Number(envH.SQC_HIP2_SOFT_DEG)) ? Number(envH.SQC_HIP2_SOFT_DEG) : 115;
+    const soft = Math.abs(softDeg) * Math.PI / 180;
+    const over = Math.abs(d.angle) - soft;
+    if (over > 0) {
+      const k = Math.abs(Number.isFinite(Number(envH.SQC_HIP2_PASSIVE_K)) ? Number(envH.SQC_HIP2_PASSIVE_K) : 1200);
+      const b = Math.abs(Number.isFinite(Number(envH.SQC_HIP2_PASSIVE_B)) ? Number(envH.SQC_HIP2_PASSIVE_B) : 40);
+      const capP = Math.abs(Number.isFinite(Number(envH.SQC_HIP2_PASSIVE_CAP)) ? Number(envH.SQC_HIP2_PASSIVE_CAP) : 500);
+      const damp = -b * d.vel * Math.min(1, over / 0.05);
+      const tp = -Math.sign(d.angle) * k * over + damp;
+      passive += Math.max(-capP, Math.min(capP, tp));
+    }
+    const otherName = name.endsWith('_l') ? 'hip_r' : 'hip_l';
+    const oi = di(w, otherName, 2);
+    if (oi >= 0) {
+      const od = w.body.dofs[oi]!;
+      const envC = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+      const kc = Math.abs(Number.isFinite(Number(envC.SQC_HIP2_COUPLE_K)) ? Number(envC.SQC_HIP2_COUPLE_K) : 300);
+      const bc = Math.abs(Number.isFinite(Number(envC.SQC_HIP2_COUPLE_B)) ? Number(envC.SQC_HIP2_COUPLE_B) : 30);
+      const cc = Math.abs(Number.isFinite(Number(envC.SQC_HIP2_COUPLE_CAP)) ? Number(envC.SQC_HIP2_COUPLE_CAP) : 250);
+      const tc = -0.5 * kc * (d.angle - od.angle) - 0.5 * bc * (d.vel - od.vel);
+      passive += Math.max(-cc, Math.min(cc, tc));
+    }
+  }
   const split = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_PD_FF_SPLIT ?? '0') === '1';
   const qpUse = (globalThis as { __SQC_SUPPORT_QP?: { useQp?: number } }).__SQC_SUPPORT_QP?.useQp === 1;
   let tau: number;
@@ -521,7 +546,15 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
       const hp = stage2HipPolicy(w) as Record<'l' | 'r', { knee2Bias?: number }> | undefined;
       poseRad += hp?.[name.endsWith('_l') ? 'l' : 'r']?.knee2Bias ?? 0;
     }
-    const ikMaxDev = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE2_IK_MAX_DEV ?? 0.04));
+    const banned = globalThis as { process?: { env?: Record<string, string> } };
+    const envS2 = banned.process?.env ?? {};
+    const ikMaxDevBase = Math.abs(Number.isFinite(Number(envS2.SQC_STAGE2_IK_MAX_DEV))
+      ? Number(envS2.SQC_STAGE2_IK_MAX_DEV) : 0.10);
+    const auth = (globalThis as { __SQC_STAGE2_AUTHORITY?: { authorityN?: number } }).__SQC_STAGE2_AUTHORITY;
+    const authFullN = Math.max(1, w.sk.massTotal * 9.81 * Math.abs(Number.isFinite(Number(envS2.SQC_STAGE2_AUTH_FRAC))
+      ? Number(envS2.SQC_STAGE2_AUTH_FRAC) : 0.15));
+    const authScale = auth?.authorityN === undefined ? 0.5 : Math.max(0, Math.min(1, auth.authorityN / authFullN));
+    const ikMaxDev = ikMaxDevBase * (0.4 + 0.6 * authScale);
     poseRad = Math.max(ikRad - ikMaxDev, Math.min(ikRad + ikMaxDev, poseRad));
     const g = stage2Gain(name, axis, w);
     let holdKp = 1;

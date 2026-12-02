@@ -3,6 +3,7 @@ import type { ControlModule } from '../core/control';
 import type { CourtState } from '../core/court';
 import { SquatRuntime } from '../core/squatRuntime';
 import type { Stage2State } from '../core/servo/stage2Detect';
+import type { Stage2PhaseTable } from '../core/servo/stage2PhaseTable';
 import {
   DEFAULT_STAGE2_BASELINE_VECTOR,
   STAGE2_BASELINE_BOUNDS,
@@ -33,6 +34,8 @@ export interface RealTrainerRecord {
   handoffT: number;
   params: Stage2BaselineParams;
   vector: number[];
+  phaseParams?: Stage2PhaseTable;
+  phaseVector?: number[];
 }
 
 export interface RealTrainerOptions {

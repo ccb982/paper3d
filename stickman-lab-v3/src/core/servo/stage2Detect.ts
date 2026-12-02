@@ -56,6 +56,7 @@ const num = (k: string, d: number): number => {
 };
 
 const _prev = new WeakMap<World, { t: number; qd: Map<number, number>; qdd: Map<number, number> }>();
+const _trunkRef = new WeakMap<World, { pitch: number; roll: number }>();
 function prevState(w: World): { t: number; qd: Map<number, number>; qdd: Map<number, number> } {
   let s = _prev.get(w);
   if (!s) { s = { t: -1, qd: new Map(), qdd: new Map() }; _prev.set(w, s); }
@@ -96,8 +97,13 @@ export function detectStage2(w: World, ctl: Stage2DetectCtl): Stage2State {
   const comZ = ctl.sensors.com[2]!;
   const comVX = ctl.sensors.comVel[0]!;
   const comVZ = ctl.sensors.comVel[2]!;
-  const trunkPitch = ctl.sensors.torsoTilt[0] ?? 0;
-  const trunkRoll = ctl.sensors.torsoTilt[1] ?? 0;
+  const rawTrunkPitch = ctl.sensors.torsoTilt[0] ?? 0;
+  const rawTrunkRoll = ctl.sensors.torsoTilt[1] ?? 0;
+  let trunkRef = _trunkRef.get(w);
+  if (!trunkRef) { trunkRef = { pitch: rawTrunkPitch, roll: rawTrunkRoll }; _trunkRef.set(w, trunkRef); }
+  const trunkPitch = rawTrunkPitch - trunkRef.pitch;
+  const trunkRoll = rawTrunkRoll - trunkRef.roll;
+  (globalThis as { __SQC_STAGE2_TRUNK?: unknown }).__SQC_STAGE2_TRUNK = { rawPitch: rawTrunkPitch, rawRoll: rawTrunkRoll, pitch: trunkPitch, roll: trunkRoll };
   const xcomX = comX + comVX / omega;
   const xcomZ = comZ + comVZ / omega;
   const l = { hip: joint(w, 'hip_l', dt), knee: joint(w, 'knee_l', dt), ankle: joint(w, 'foot_l', dt) };

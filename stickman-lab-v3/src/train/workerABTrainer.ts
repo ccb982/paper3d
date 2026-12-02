@@ -1,10 +1,11 @@
+import { DEFAULT_STAGE2_BASELINE } from '../core/servo/stage2Baseline';
 import {
-  DEFAULT_STAGE2_BASELINE_VECTOR,
-  STAGE2_BASELINE_BOUNDS,
-  STAGE2_BASELINE_KEYS,
-  stage2BaselineFromVector,
-  type Stage2BaselineParams,
-} from '../core/servo/stage2Baseline';
+  DEFAULT_STAGE2_PHASE_VECTOR,
+  STAGE2_PHASE_BASE_SIGMA,
+  STAGE2_PHASE_TABLE_LEN,
+  clampStage2PhaseVector,
+  stage2PhaseFromVector,
+} from '../core/servo/stage2PhaseTable';
 import type { RealTrainerInfo, RealTrainerRecord } from './realTrainer';
 
 interface WorkerState {
@@ -15,6 +16,15 @@ interface WorkerState {
   reason: string;
   done: boolean;
   clock: number;
+  court: boolean;
+  keys?: string[];
+  points?: number[];
+  base?: string;
+  lower?: string;
+  phase?: string;
+  active?: number;
+  hip?: number;
+  knee?: number;
 }
 
 export interface WorkerABOptions {
@@ -27,14 +37,12 @@ export interface WorkerABOptions {
   onCandidate?: (info: RealTrainerInfo) => void;
   onGeneration?: (info: RealTrainerInfo) => void;
   onBest?: (record: RealTrainerRecord, baseline: number) => void;
+  onBState?: (state: WorkerState) => void;
+  onResetA?: () => void;
+  onStepA?: (steps: number) => void;
 }
 
-const BASE_SIGMA = [0.020, 0.008, 0.008, 0.004, 0.10, 0.10, 0.10, 0.10, 0.05, 0.10];
-
-const clampVector = (v: number[]): number[] => STAGE2_BASELINE_KEYS.map((k, i) => {
-  const [lo, hi] = STAGE2_BASELINE_BOUNDS[k];
-  return Math.max(lo, Math.min(hi, Number.isFinite(v[i]) ? v[i]! : DEFAULT_STAGE2_BASELINE_VECTOR[i]!));
-});
+const clampVector = (v: number[]): number[] => clampStage2PhaseVector(v);
 
 const rndn = (): number => {
   let u = 0;
@@ -71,12 +79,12 @@ class WorkerClient {
     };
   }
 
-  init(params: number[], seed: number, duration: number, descent: number): Promise<void> {
+  init(phaseParams: number[], seed: number, duration: number, descent: number): Promise<void> {
     return new Promise((resolve, reject) => {
       this.readyResolve = resolve;
       this.errors.push(reject);
       console.log('[AB] send init');
-      this.worker.postMessage({ type: 'init', params, seed, duration, descentDuration: descent });
+      this.worker.postMessage({ type: 'init', phaseParams, seed, duration, descentDuration: descent });
     });
   }
 
@@ -99,10 +107,10 @@ export class WorkerABTrainer {
   private baselineScore = -Infinity;
   private bestScore = -Infinity;
   private bestParams: number[] | null = null;
-  private mu = DEFAULT_STAGE2_BASELINE_VECTOR.slice();
-  private sigma = BASE_SIGMA.slice();
+  private mu = DEFAULT_STAGE2_PHASE_VECTOR.slice();
+  private sigma = STAGE2_PHASE_BASE_SIGMA.slice();
   private pop: Array<{ score: number; vector: number[]; alive: number }> = [];
-  private currentVector = DEFAULT_STAGE2_BASELINE_VECTOR.slice();
+  private currentVector = DEFAULT_STAGE2_PHASE_VECTOR.slice();
   private readonly seed: number;
   private pair: { a: WorkerClient; b: WorkerClient; scoreA: number; scoreB: number; clockA: number; clockB: number } | null = null;
 
@@ -123,7 +131,7 @@ export class WorkerABTrainer {
       alive: 0,
       handoffT: -1,
       reason: '',
-      params: this.bestParams ? stage2BaselineFromVector(this.bestParams) : null,
+      params: this.bestParams ? DEFAULT_STAGE2_BASELINE : null,
     };
   }
 
@@ -134,8 +142,8 @@ export class WorkerABTrainer {
     this.baselineScore = -Infinity;
     this.bestScore = -Infinity;
     this.bestParams = null;
-    this.mu = DEFAULT_STAGE2_BASELINE_VECTOR.slice();
-    this.sigma = BASE_SIGMA.slice();
+    this.mu = DEFAULT_STAGE2_PHASE_VECTOR.slice();
+    this.sigma = STAGE2_PHASE_BASE_SIGMA.slice();
     this.pop = [];
     void this.runPair();
   }
@@ -154,14 +162,15 @@ export class WorkerABTrainer {
     const seed = this.seed + this.generation * 1000 + this.candidate * 17;
     const a = new WorkerClient();
     const b = new WorkerClient();
+    this.opts.onResetA?.();
     const pair = { a, b, scoreA: 0, scoreB: 0, clockA: 0, clockB: 0 };
     this.pair = pair;
     try {
       await Promise.all([
-        a.init(DEFAULT_STAGE2_BASELINE_VECTOR, seed, this.opts.stage2Duration, this.opts.descentDuration ?? 5),
+        a.init(DEFAULT_STAGE2_PHASE_VECTOR, seed, this.opts.stage2Duration, this.opts.descentDuration ?? 5),
         b.init(vector, seed, this.opts.stage2Duration, this.opts.descentDuration ?? 5),
       ]);
-      const maxBatches = Math.max(40, Math.ceil((2 + (this.opts.descentDuration ?? 5) + 1 + this.opts.stage2Duration) / (64 * 0.002)) + 20);
+      const maxBatches = Math.max(40, Math.ceil((2 + (this.opts.descentDuration ?? 5) + 1 + this.opts.stage2Duration) / (32 * 0.002)) + 20);
       let batches = 0;
       for (;;) {
         if (!this.active) return;
@@ -169,13 +178,13 @@ export class WorkerABTrainer {
           console.warn('[AB] pair timeout, force finish', batches);
           break;
         }
-        console.log('[AB] run batch', batches);
-        const [sa, sb] = await Promise.all([a.run(64), b.run(64)]);
-        console.log('[AB] state', sa.clock, sb.clock, sa.done, sb.done);
+        const [sa, sb] = await Promise.all([a.run(32), b.run(32)]);
+        console.log('[AB] state', sa.clock, 'base', sa.base, 'lower', sa.lower, 'court', sa.court, 'phase', sa.phase, 'active', sa.active, 'hip', sa.hip, 'knee', sa.knee);
         pair.scoreA = sa.score;
         pair.scoreB = sb.score;
         pair.clockA = sa.clock;
         pair.clockB = sb.clock;
+        this.opts.onBState?.(sb);
         this.opts.onStatus?.({
           ...this.info,
           score: sb.score,
@@ -231,15 +240,17 @@ export class WorkerABTrainer {
         score: top.score,
         alive: this.pop[0]!.alive,
         handoffT: -1,
-        params: stage2BaselineFromVector(top.vector),
+        params: DEFAULT_STAGE2_BASELINE,
         vector: top.vector.slice(),
+        phaseParams: stage2PhaseFromVector(top.vector),
+        phaseVector: top.vector.slice(),
       };
       this.opts.onBest?.(record, this.baselineScore);
     }
     const elite = this.pop.slice(0, this.opts.elite);
-    this.mu = new Array<number>(STAGE2_BASELINE_KEYS.length).fill(0);
+    this.mu = new Array<number>(STAGE2_PHASE_TABLE_LEN).fill(0);
     for (const e of elite) for (let i = 0; i < this.mu.length; i++) this.mu[i]! += e.vector[i]! / elite.length;
-    this.sigma = new Array<number>(STAGE2_BASELINE_KEYS.length).fill(0);
+    this.sigma = new Array<number>(STAGE2_PHASE_TABLE_LEN).fill(0);
     for (let i = 0; i < this.sigma.length; i++) {
       for (const e of elite) this.sigma[i]! += (e.vector[i]! - this.mu[i]!) ** 2;
       this.sigma[i] = Math.max(0.002, Math.sqrt(this.sigma[i]! / elite.length));

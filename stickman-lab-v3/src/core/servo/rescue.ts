@@ -134,6 +134,23 @@ export function freezeUpperStep(
   }
 }
 
+export function resetRescueState(): void {
+  _sgPrev = null;
+  _ltPrev = null;
+  _dyPrev = null;
+  _comZ0 = null;
+  _comX0r = null;
+  _prLp = 0;
+  _rrLp = 0;
+  standardPose.ready = false;
+  standardPose.comX0 = 0;
+  standardPose.comZ0 = 0;
+  standardPose.roll0W = 0;
+  standardPose.pitch0W = 0;
+  standardPose.sp0L = [0, 0, 0];
+  standardPose.sp0P = [0, 0, 0];
+}
+
 export function rescueOffsets(ctx: ServoRefs, dt: number): RescuePair {
   const pitch = ctx.sensors.torsoTilt[0]!;
   const roll = ctx.sensors.torsoTilt[1]!;

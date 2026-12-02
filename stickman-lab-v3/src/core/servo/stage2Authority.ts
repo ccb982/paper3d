@@ -64,7 +64,8 @@ function legAuthority(w: World, side: 'l' | 'r'): LegAuthority {
   const fz = Math.max(1, f.fzFiltered);
   const copReserveX = Math.abs(f.copHalfX) - Math.abs(f.copXFiltered - f.footX);
   const copReserveZ = Math.abs(f.copHalfZ) - Math.abs(f.copZFiltered - f.footZ);
-  const lever = Math.max(0.05, Math.abs(f.footY - w.body.dofs[jac.dofs[0]!]?.anchorWorld[1]! ?? 0.1));
+  const hipY = w.body.dofs[jac.dofs[0]!]?.anchorWorld[1] ?? 0.1;
+  const lever = Math.max(0.05, Math.abs(f.footY - hipY));
   const fCopN = Math.max(0, copReserveX) / lever * fz;
   const fFzN = Math.max(0, 0.2 * fz);
   return {
