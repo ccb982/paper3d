@@ -140,11 +140,27 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
       ...((globalThis as { __SQC_ANKLE_CMD?: Record<string, unknown> }).__SQC_ANKLE_CMD ?? {}),
       [side]: { ...ankleInput, ankleX: f.footX, min: f.footX - Math.abs(fc.copHalfX), max: f.footX + Math.abs(fc.copHalfX), tau: ankle.tau, need: ankle.tauNeed, sat: ankle.saturated, feasible: ankle.feasible },
     };
+    const footPose = st.feet[side === 'l' ? 0 : 1];
+    if (footPose.contact && Math.abs(footPose.footRollError) > Math.abs(num('SQC_STAGE1_ANKLE_ROLL_DEAD', 0.03))) {
+      const j0 = w.body.dofByName(`foot_${side}`, 0);
+      if (j0 >= 0) {
+        const fb = w.body.bodies[w.body.indexByKey.get(`foot_${side}`)!];
+        const av = fb ? fb.angvel() : { x: 0, y: 0, z: 0 };
+        const kpR = Math.abs(num('SQC_STAGE1_ANKLE_ROLL_KP', 30));
+        const kdR = Math.abs(num('SQC_STAGE1_ANKLE_ROLL_KD', 2));
+        const capR = Math.abs(num('SQC_STAGE1_ANKLE_ROLL_CAP', 40));
+        const d0 = w.body.dofs[j0]!;
+        const rate = av.x * d0.axisWorld[0]! + av.y * d0.axisWorld[1]! + av.z * d0.axisWorld[2]!;
+        const tr = Math.max(-capR, Math.min(capR, -kpR * footPose.footRollError - kdR * rate));
+        if (Math.abs(tr) > 1e-9) propose({ dof: j0, kind: 'ext', pri: PRI.direct, channel: 'support', tau: tr, src: 'stage1.ankleRoll' });
+        (globalThis as { __SQC_ANKLE_ROLL?: unknown }).__SQC_ANKLE_ROLL = { t: w.clock, side, err: footPose.footRollError, rate, tau: tr };
+      }
+    }
     const put = (name: string, tau: number): void => {
       const j = w.body.dofByName(name, 2);
       if (j < 0) return;
       const cap = Math.max(1, w.body.dofs[j]!.tauMax);
-      const dampK = name.startsWith('hip_') ? Math.abs(num('SQC_STAGE1_HIP_DAMP', 2)) : name.startsWith('knee_') ? Math.abs(num('SQC_STAGE1_KNEE_DAMP', 2)) : Math.abs(num('SQC_STAGE1_ANKLE_DAMP', 0.5));
+      const dampK = name.startsWith('hip_') ? Math.abs(num('SQC_STAGE1_HIP_DAMP', 2)) : name.startsWith('knee_') ? Math.abs(num('SQC_STAGE1_KNEE_DAMP', 8)) : Math.abs(num('SQC_STAGE1_ANKLE_DAMP', 0.5));
       tau -= dampK * w.body.dofs[j]!.vel;
       let t = trimSupportTau(w, name, Math.max(-cap, Math.min(cap, limitJointTorque(name, tau))));
       if (/^(hip_|knee_)/.test(name)) t = slewSupportTau(w, name, t);

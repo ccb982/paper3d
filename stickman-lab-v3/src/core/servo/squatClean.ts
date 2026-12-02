@@ -39,6 +39,7 @@ import { measureActualForceChain } from './actualForceChain';
 import { solveStaticLegTorques, type LegContactPoint } from './legInverseDynamics';
 import { updateFootAnchor, publishFootAnchors } from './footGrip';
 import { updateStage0 } from './stage0Frame';
+import { resetFootPoseRefs } from './stage0';
 import { buildSupportTarget } from './stage1';
 import { applyStage1Ext } from './stage1Ext';
 import { setPoseRef } from './poseLayer';
@@ -1769,6 +1770,7 @@ export function squatFrame(w: World, ctl: ControlModule, st: CS): void {
       for (let i = 0; i < angles.length; i++) angles[i] = w.body.dofs[i]!.angle;
       h = { t0: w.clock, angles };
       _handoff.set(st, h);
+      resetFootPoseRefs(w);
     }
     const u = Math.max(0, Math.min(1, (w.clock - h.t0) / 0.50));
     setHandoff(w, { u, angles: h.angles });

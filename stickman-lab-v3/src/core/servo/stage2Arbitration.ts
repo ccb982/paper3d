@@ -41,6 +41,8 @@ export function stage2Arbitration(st: Stage2State, budget: SupportBudget | null,
     const ikErr = Math.max(Math.abs(st.l.hip.err), Math.abs(st.r.hip.err), Math.abs(st.l.knee.err), Math.abs(st.r.knee.err));
     const accMax = Math.max(Math.abs(st.l.hip.qdd), Math.abs(st.r.hip.qdd), Math.abs(st.l.knee.qdd), Math.abs(st.r.knee.qdd));
     const ikPriority = ikErr > Math.abs(num('SQC_STAGE2_IK_PRIORITY_ERR', 0.10));
+    const kneeIkErr = Math.max(Math.abs(st.l.knee.err), Math.abs(st.r.knee.err));
+    const kneeIkPriority = kneeIkErr > Math.abs(num('SQC_STAGE2_KNEE_IK_ERR', 0.08));
     const accBase = Math.abs(num('SQC_STAGE2_ACC_DAMP', 0.20));
     const accScale = ikPriority ? Math.abs(num('SQC_STAGE2_ACC_DAMP_IK_SCALE', 0.2)) : 1;
     return {
@@ -48,10 +50,10 @@ export function stage2Arbitration(st: Stage2State, budget: SupportBudget | null,
       kneeBias: kneeBias(st, leg, ctx.state, world) + phase.knee.bias + (lr?.kneeBias ?? 0),
       hipKpScale: g.hipKpScale * phase.hip.kpScale + (lr?.hipKpScale ?? 0),
       hipKdScale: g.hipKdScale * phase.hip.kdScale + (lr?.hipKdScale ?? 0),
-      kneeKpScale: g.kneeKpScale * phase.knee.kpScale + (lr?.kneeKpScale ?? 0),
-      kneeKdScale: g.kneeKdScale * phase.knee.kdScale + (lr?.kneeKdScale ?? 0),
+      kneeKpScale: (g.kneeKpScale * phase.knee.kpScale + (lr?.kneeKpScale ?? 0)) * (kneeIkPriority ? Math.abs(num('SQC_STAGE2_KNEE_IK_KP_BOOST', 1.0)) : 1),
+      kneeKdScale: (g.kneeKdScale * phase.knee.kdScale + (lr?.kneeKdScale ?? 0)) * (kneeIkPriority ? Math.abs(num('SQC_STAGE2_KNEE_IK_KD_BOOST', 1.0)) : 1),
       hipAccDamp: accBase * accScale,
-      kneeAccDamp: accBase * accScale,
+      kneeAccDamp: accBase * accScale * (kneeIkPriority ? Math.abs(num('SQC_STAGE2_KNEE_ACC_IK_SCALE', 1.0)) : 1),
       authority: ctx.reserve,
     };
   };

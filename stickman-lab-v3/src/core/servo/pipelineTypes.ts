@@ -23,6 +23,14 @@ export interface Stage0FootState {
   flat: boolean;
   footTilt: number;
   contactArea: number;
+  soleNormalWorld: [number, number, number];
+  footWorldRoll: number;
+  footWorldPitch: number;
+  footRelRoll: number;
+  footRelPitch: number;
+  footRollError: number;
+  footPitchError: number;
+  footRefReady: boolean;
 }
 
 export interface Stage0State {
