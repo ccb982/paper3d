@@ -1,6 +1,6 @@
 import type { World } from '../world';
 import { sampleFootContact } from './footContact';
-import type { Stage0FootState, Stage0State } from './pipelineTypes';
+import type { Stage0FootState, Stage0GripLevel, Stage0State } from './pipelineTypes';
 import { estimateFootPose } from './footPose';
 
 const _footRef = new WeakMap<World, Partial<Record<'l' | 'r', { roll: number; pitch: number }>>>();
@@ -51,6 +51,12 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     if (ref && Math.abs(footPitchError) > rollGate) permitReason.push('ankle-pitch');
     if (anchorError > 0.02) permitReason.push('anchor-err');
     if (copMargin < 0.005) permitReason.push('cop-margin');
+    const gripSpeedOk = fc.footSpeed <= 0.15;
+    const gripOk = permitReason.length === 0 && gripSpeedOk;
+    const gripLevel: Stage0GripLevel = !fc.contact || fc.state === 'airborne'
+      ? 'lost'
+      : gripOk ? 'ok' : 'degraded';
+    const gripReason = gripOk ? 'ok' : ([...permitReason, ...(gripSpeedOk ? [] : ['foot-speed'])].join(',') || `state:${fc.state}`);
     return {
       side,
       contact: fc.contact,
@@ -71,6 +77,9 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       anchorError,
       copPermit: permitReason.length === 0,
       copPermitReason: permitReason.join(',') || 'ok',
+      gripLevel,
+      gripOk,
+      gripReason,
       flat: fc.flat && pose.worldTilt <= Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_WORLD_TILT ?? 0.30)) && (!ref || (Math.abs(footRollError) <= rollGate && Math.abs(footPitchError) <= rollGate)),
       footTilt: Math.max(fc.footTilt, pose.worldTilt),
       contactArea: fc.contactArea,

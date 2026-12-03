@@ -237,7 +237,11 @@ export class FootPad {
     const squat = baseState() === 'squat';
     const squatPad = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_SQUAT_FOOTPAD ?? '0') !== '0';
     if (squat && squatPad) {
-      const target = (globalThis as { __SQC_STAGE1?: { copL: number; copR: number; copZL: number; copZR: number } }).__SQC_STAGE1;
+      const gStage1 = globalThis as {
+        __SQC_STAGE1?: { copL: number; copR: number; copZL: number; copZR: number };
+        __SQC_STAGE1_LEGACY?: { copL: number; copR: number; copZL: number; copZR: number };
+      };
+      const target = gStage1.__SQC_STAGE1_LEGACY ?? gStage1.__SQC_STAGE1;
       for (const f of this.feet) {
         const idx = f.side === 'l' ? 0 : 1;
         const sense = s.feet[idx]!;

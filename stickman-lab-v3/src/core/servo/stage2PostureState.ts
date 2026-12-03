@@ -18,10 +18,14 @@ export function stage2PostureState(st: Stage2State, budget: SupportBudget | null
   const dead = Math.abs(num('SQC_S2_POSTURE_DEAD', 0.03));
   const reserve = budget ? clamp(budget.copReserve / 0.05, 0.2, 1) : 0.5;
   const legErr = Math.max(Math.abs(st.l.hip.err), Math.abs(st.r.hip.err), Math.abs(st.l.knee.err), Math.abs(st.r.knee.err));
-  const state: PostureState = legErr > Math.abs(num('SQC_S2_RECOVER_ERR', 0.20))
+  let state: PostureState = legErr > Math.abs(num('SQC_S2_RECOVER_ERR', 0.20))
     ? 'recover'
     : Math.abs(st.trunkPitch) > Math.abs(num('SQC_S2_HIP_TRUNK', 0.08))
       ? 'hip'
       : Math.max(Math.abs(st.l.knee.err), Math.abs(st.r.knee.err)) > dead ? 'knee' : 'hold';
+  if (num('SQC_STAGE2_TRIGGER_STAGE1', 0) !== 0 && state === 'hold') {
+    if (st.trigger === 'hip') state = 'hip';
+    else if (st.trigger === 'ankle') state = 'knee';
+  }
   return { state, reserve };
 }

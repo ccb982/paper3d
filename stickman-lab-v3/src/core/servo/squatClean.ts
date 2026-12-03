@@ -1017,7 +1017,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   updateFootAnchor(w, 'r', contactStateR.supportActive, footAnchorOn);
   publishFootAnchors(w);
   const st0 = updateStage0(w, ctl);
-  (globalThis as { __SQC_STAGE1?: unknown }).__SQC_STAGE1 = buildSupportTarget(st0, w.sk.massTotal);
+  (globalThis as { __SQC_STAGE1_LEGACY?: unknown }).__SQC_STAGE1_LEGACY = buildSupportTarget(st0, w.sk.massTotal);
   const supportChainV2On = num('SQC_V2_W', 0) !== 0 && num('SQC_STAGE1_ONLY', 1) === 0;
   const supportChainV2 = supportChainV2On
     ? solveSupportChainV2({

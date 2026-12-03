@@ -26,6 +26,8 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
   (globalThis as { __SQC_STAGE1_POSE_GUARD?: unknown }).__SQC_STAGE1_POSE_GUARD = guard;
   for (const side of ['l', 'r'] as const) {
     const f = side === 'l' ? st.feet[0] : st.feet[1];
+    const grip = f.gripLevel ?? 'ok';
+    const gripScale = grip === 'lost' ? 0 : 1;
     const fzTarget = (side === 'l' ? target.fzL : target.fzR) * guard.scale;
     const fzErr = fzTarget - f.fz;
     const fzFb = Math.abs(num('SQC_STAGE1_FZ_FEEDBACK', 0.2));
@@ -220,14 +222,14 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
     }
     (globalThis as { __SQC_STAGE1_GATE?: Record<string, unknown> }).__SQC_STAGE1_GATE = {
       ...((globalThis as { __SQC_STAGE1_GATE?: Record<string, unknown> }).__SQC_STAGE1_GATE ?? {}),
-      [side]: { contact: fc.contact, idFeasible: id.feasible, sideOk, baseSideOk, handoffU: h?.u ?? -1 },
+      [side]: { contact: fc.contact, idFeasible: id.feasible, sideOk, baseSideOk, handoffU: h?.u ?? -1, grip, gripScale },
     };
     if (sideOk) {
       put(`hip_${side}`, id.hip);
       put(`knee_${side}`, id.knee);
-      put(`foot_${side}`, id.ankle + ankle.tau);
+      put(`foot_${side}`, id.ankle + ankle.tau * gripScale);
     }
-    out[side] = { fz, cop, copZ, id, ankle: ankle.tau, nullProj: num('SQC_STAGE1_NULL', 0), fullId: num('SQC_STAGE1_FULL_ID', 1), sideOk };
+    out[side] = { fz, cop, copZ, id, ankle: ankle.tau * gripScale, ankleRaw: ankle.tau, grip, gripScale, nullProj: num('SQC_STAGE1_NULL', 0), fullId: num('SQC_STAGE1_FULL_ID', 1), sideOk };
   }
   (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = { ...out, proposals: nProposal };
   (globalThis as { __SQC_STAGE1_BUS?: unknown }).__SQC_STAGE1_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length };

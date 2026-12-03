@@ -1,5 +1,7 @@
 import type { FootSensorReading } from './footContact';
 
+export type Stage0GripLevel = 'ok' | 'degraded' | 'lost';
+
 export interface Stage0FootState {
   side: 'l' | 'r';
   active: boolean;
@@ -20,6 +22,9 @@ export interface Stage0FootState {
   anchorError: number;
   copPermit: boolean;
   copPermitReason: string;
+  gripLevel: Stage0GripLevel;
+  gripOk: boolean;
+  gripReason: string;
   flat: boolean;
   footTilt: number;
   contactArea: number;
