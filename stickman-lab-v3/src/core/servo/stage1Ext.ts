@@ -147,9 +147,9 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
       if (j0 >= 0) {
         const fb = w.body.bodies[w.body.indexByKey.get(`foot_${side}`)!];
         const av = fb ? fb.angvel() : { x: 0, y: 0, z: 0 };
-        const kpR = Math.abs(num('SQC_STAGE1_ANKLE_ROLL_KP', 40));
+        const kpR = Math.abs(num('SQC_STAGE1_ANKLE_ROLL_KP', 30));
         const kdR = Math.abs(num('SQC_STAGE1_ANKLE_ROLL_KD', 3));
-        const capR = Math.abs(num('SQC_STAGE1_ANKLE_ROLL_CAP', 100));
+        const capR = Math.abs(num('SQC_STAGE1_ANKLE_ROLL_CAP', 40));
         const d0 = w.body.dofs[j0]!;
         const rate = av.x * d0.axisWorld[0]! + av.y * d0.axisWorld[1]! + av.z * d0.axisWorld[2]!;
         const tr = Math.max(-capR, Math.min(capR, -kpR * footPose.footRollError - kdR * rate));
@@ -162,9 +162,9 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
       if (j2 >= 0) {
         const fb = w.body.bodies[w.body.indexByKey.get(`foot_${side}`)!];
         const av = fb ? fb.angvel() : { x: 0, y: 0, z: 0 };
-        const kpP = Math.abs(num('SQC_STAGE1_ANKLE_PITCH_KP', 60));
+        const kpP = Math.abs(num('SQC_STAGE1_ANKLE_PITCH_KP', 0));
         const kdP = Math.abs(num('SQC_STAGE1_ANKLE_PITCH_KD', 4));
-        const capP = Math.abs(num('SQC_STAGE1_ANKLE_PITCH_CAP', 150));
+        const capP = Math.abs(num('SQC_STAGE1_ANKLE_PITCH_CAP', 0));
         const d2 = w.body.dofs[j2]!;
         const rate = av.x * d2.axisWorld[0]! + av.y * d2.axisWorld[1]! + av.z * d2.axisWorld[2]!;
         const tp = Math.max(-capP, Math.min(capP, -kpP * footPose.footPitchError - kdP * rate));

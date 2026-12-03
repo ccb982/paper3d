@@ -235,7 +235,7 @@ export class FootPad {
     // 自动模式由调用方先设置 com 目标（setComTarget 语义）
     if (this.auto) this.autoFromCom(s, this.comTargetX, this.comTargetZ, this.autoKp, this.autoKd, gAbs);
     const squat = baseState() === 'squat';
-    const squatPad = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_SQUAT_FOOTPAD ?? '1') !== '0';
+    const squatPad = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_SQUAT_FOOTPAD ?? '0') !== '0';
     if (squat && squatPad) {
       const target = (globalThis as { __SQC_STAGE1?: { copL: number; copR: number; copZL: number; copZR: number } }).__SQC_STAGE1;
       for (const f of this.feet) {
