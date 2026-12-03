@@ -266,6 +266,23 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
     } else {
       command.hipR = hipCmd; command.kneeR = kneeCmd; command.footR = [foot0Cmd, foot1Cmd, ankleCmd]; command.gripR = grip;
     }
+    const hState = handoffState(w);
+    if (num('SQC_HANDOFF_TORQUE', 0) !== 0 && hState.torque && hState.handoff && hState.handoff.u < 1) {
+      const blend = Math.max(0, Math.min(1, 1 - hState.handoff.u / Math.max(1e-6, Math.abs(num('SQC_HANDOFF_TORQUE_T', 0.5)))));
+      const hHip = hState.torque[`hip_${side}`];
+      const hKnee = hState.torque[`knee_${side}`];
+      const hAnkle = hState.torque[`foot_${side}`];
+      const mix = (hold: number | undefined, cur: number): number => hold === undefined ? cur : hold + (cur - hold) * (1 - blend);
+      if (side === 'l') {
+        command.hipL = mix(hHip, command.hipL); command.kneeL = mix(hKnee, command.kneeL); command.footL[2] = mix(hAnkle, command.footL[2]);
+      } else {
+        command.hipR = mix(hHip, command.hipR); command.kneeR = mix(hKnee, command.kneeR); command.footR[2] = mix(hAnkle, command.footR[2]);
+      }
+      (globalThis as { __SQC_HANDOFF_BLEND?: Record<string, unknown> }).__SQC_HANDOFF_BLEND = {
+        ...((globalThis as { __SQC_HANDOFF_BLEND?: Record<string, unknown> }).__SQC_HANDOFF_BLEND ?? {}),
+        [side]: { u: hState.handoff.u, blend, hold: { hHip, hKnee, hAnkle }, cmd: { hip: command[side === 'l' ? 'hipL' : 'hipR'], knee: command[side === 'l' ? 'kneeL' : 'kneeR'], ankle: command[side === 'l' ? 'footL' : 'footR'][2] } },
+      };
+    }
     out[side] = { fz, cop, copZ, id, baseAnkle, fullAnkle, footWrench, anklePdOn, anklePdActive, ankle: ankle.tau * gripScale, ankleRaw: ankle.tau, grip, gripScale, hipCmd, kneeCmd, ankleCmd, foot0Cmd, foot1Cmd, nullProj: num('SQC_STAGE1_NULL', 0), fullId: num('SQC_STAGE1_FULL_ID', 1), sideOk };
   }
   command.valid = true;

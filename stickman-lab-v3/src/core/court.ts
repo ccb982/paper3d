@@ -553,9 +553,11 @@ export function captureSquatCourt(w: World, ctl: ControlModule): CourtState {
   // 与 squatCourtSetup 的捕获顺序一致，但不做任何运动学摆姿。
   w.switchPoseState('squat');
   // 交接缓冲：动作层的残余速度清掉，避免把抖动带进 squat 伺服。
-  for (const rb of body.bodies) {
-    rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
-    rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_HANDOFF_ZERO_VEL ?? '1') !== '0') {
+    for (const rb of body.bodies) {
+      rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    }
   }
   // ★ 状态切换会改变读数口径（蹲姿 mirrorSymmetric=几何 knee/hip + 左右平均）。
   //   必须先用新口径刷新一次，再捕获目标/基础姿态；否则捕到的是动作层旧口径角，

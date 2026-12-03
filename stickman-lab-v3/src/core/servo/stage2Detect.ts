@@ -146,5 +146,8 @@ export function detectStage2(w: World, ctl: Stage2DetectCtl): Stage2State {
     frameRollError: frame?.frameRollError ?? 0, framePitchError: frame?.framePitchError ?? 0,
   };
   (globalThis as { __SQC_STAGE2_STATE?: unknown }).__SQC_STAGE2_STATE = out;
+  (globalThis as { __SQC_DISTURBANCE?: unknown }).__SQC_DISTURBANCE = {
+    comX, comZ, xcomX, xcomZ, copX, copZ, copMargin, disturbance, disturbanceNorm, ankleSat, trigger,
+  };
   return out;
 }
