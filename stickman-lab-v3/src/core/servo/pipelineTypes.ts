@@ -36,6 +36,7 @@ export interface Stage0FootState {
   footRollError: number;
   footPitchError: number;
   footRefReady: boolean;
+  footTarget: [number, number, number];
 }
 
 export interface Stage0State {

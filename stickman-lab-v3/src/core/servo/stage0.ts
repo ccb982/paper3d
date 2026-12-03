@@ -57,6 +57,14 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       ? 'lost'
       : gripOk ? 'ok' : 'degraded';
     const gripReason = gripOk ? 'ok' : ([...permitReason, ...(gripSpeedOk ? [] : ['foot-speed'])].join(',') || `state:${fc.state}`);
+    const footTarget: [number, number, number] = [0, 0, 0];
+    if (fc.contact && ref) {
+      const rollGain = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE0_FOOT_ROLL_GAIN ?? 0.10));
+      const pitchGain = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE0_FOOT_PITCH_GAIN ?? 0.0));
+      const cap = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE0_FOOT_TARGET_CAP ?? 0.15));
+      footTarget[0] = Math.max(-cap, Math.min(cap, -rollGain * footRollError));
+      footTarget[2] = Math.max(-cap, Math.min(cap, -pitchGain * footPitchError));
+    }
     return {
       side,
       contact: fc.contact,
@@ -91,6 +99,7 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       footRollError,
       footPitchError,
       footRefReady: !!ref,
+      footTarget,
     };
   };
   const poseL = estimateFootPose(w, 'l');

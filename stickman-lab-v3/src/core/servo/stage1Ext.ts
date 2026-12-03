@@ -134,73 +134,10 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
       kd: Math.abs(num('SQC_STAGE1_ANKLE_KD', 0.6)),
       sign: num('SQC_ANKLE_SUPPORT_CMD_SIGN', -1),
     });
-    const footFlat: [number, number, number] = [0, 0, 0];
-    if (fc.contact && !fc.flat && fc.footTilt > Math.abs(num('SQC_STAGE1_FLAT_DEAD', 0.03))) {
-      const n = fc.soleNormal;
-      let ax = n[1] * 0 - n[2] * 1;
-      let ay = n[2] * 0 - n[0] * 0;
-      let az = n[0] * 1 - n[1] * 0;
-      const an = Math.hypot(ax, ay, az);
-      if (an > 1e-9) {
-        ax /= an; ay /= an; az /= an;
-        const fb = w.body.bodies[w.body.indexByKey.get(`foot_${side}`)!];
-        const av = fb ? fb.angvel() : { x: 0, y: 0, z: 0 };
-        const kpF = Math.abs(num('SQC_STAGE1_FLAT_KP', 0));
-        const kdF = Math.abs(num('SQC_STAGE1_FLAT_KD', 0));
-        const capF = Math.abs(num('SQC_STAGE1_FLAT_TAU_CAP', 0));
-        const sg = Number.isFinite(Number(num('SQC_STAGE1_FLAT_SIGN', 1))) ? Number(num('SQC_STAGE1_FLAT_SIGN', 1)) : 1;
-        const tx = sg * kpF * fc.footTilt * ax - kdF * av.x;
-        const ty = sg * kpF * fc.footTilt * ay - kdF * av.y;
-        const tz = sg * kpF * fc.footTilt * az - kdF * av.z;
-        for (const axis of [0, 1, 2] as const) {
-          const j = w.body.dofByName(`foot_${side}`, axis);
-          if (j < 0) continue;
-          const d = w.body.dofs[j]!;
-          const tau = Math.max(-capF, Math.min(capF, tx * d.axisWorld[0]! + ty * d.axisWorld[1]! + tz * d.axisWorld[2]!));
-          if (Math.abs(tau) < 1e-9) continue;
-          footFlat[axis] = tau;
-        }
-      }
-    }
-    id = { ...id, ankle: id.ankle + footFlat[2] };
     (globalThis as { __SQC_ANKLE_CMD?: Record<string, unknown> }).__SQC_ANKLE_CMD = {
       ...((globalThis as { __SQC_ANKLE_CMD?: Record<string, unknown> }).__SQC_ANKLE_CMD ?? {}),
       [side]: { ...ankleInput, ankleX: f.footX, min: f.footX - Math.abs(fc.copHalfX), max: f.footX + Math.abs(fc.copHalfX), tau: ankle.tau, need: ankle.tauNeed, sat: ankle.saturated, feasible: ankle.feasible },
     };
-    const footPose = st.feet[side === 'l' ? 0 : 1];
-    let ankleRoll = 0;
-    let footPitchCorr = 0;
-    if (footPose.contact && Math.abs(footPose.footRollError) > Math.abs(num('SQC_STAGE1_ANKLE_ROLL_DEAD', 0.03))) {
-      const j0 = w.body.dofByName(`foot_${side}`, 0);
-      if (j0 >= 0) {
-        const fb = w.body.bodies[w.body.indexByKey.get(`foot_${side}`)!];
-        const av = fb ? fb.angvel() : { x: 0, y: 0, z: 0 };
-        const kpR = Math.abs(num('SQC_STAGE1_ANKLE_ROLL_KP', 30));
-        const kdR = Math.abs(num('SQC_STAGE1_ANKLE_ROLL_KD', 3));
-        const capR = Math.abs(num('SQC_STAGE1_ANKLE_ROLL_CAP', 40));
-        const d0 = w.body.dofs[j0]!;
-        const rate = av.x * d0.axisWorld[0]! + av.y * d0.axisWorld[1]! + av.z * d0.axisWorld[2]!;
-        const tr = Math.max(-capR, Math.min(capR, -kpR * footPose.footRollError - kdR * rate));
-        ankleRoll = tr;
-        (globalThis as { __SQC_ANKLE_ROLL?: unknown }).__SQC_ANKLE_ROLL = { t: w.clock, side, err: footPose.footRollError, rate, tau: tr };
-      }
-    }
-    if (footPose.contact && Math.abs(footPose.footPitchError) > Math.abs(num('SQC_STAGE1_ANKLE_PITCH_DEAD', 0.03))) {
-      const j2 = w.body.dofByName(`foot_${side}`, 2);
-      if (j2 >= 0) {
-        const fb = w.body.bodies[w.body.indexByKey.get(`foot_${side}`)!];
-        const av = fb ? fb.angvel() : { x: 0, y: 0, z: 0 };
-        const kpP = Math.abs(num('SQC_STAGE1_ANKLE_PITCH_KP', 0));
-        const kdP = Math.abs(num('SQC_STAGE1_ANKLE_PITCH_KD', 4));
-        const capP = Math.abs(num('SQC_STAGE1_ANKLE_PITCH_CAP', 0));
-        const d2 = w.body.dofs[j2]!;
-        const rate = av.x * d2.axisWorld[0]! + av.y * d2.axisWorld[1]! + av.z * d2.axisWorld[2]!;
-        const tp = Math.max(-capP, Math.min(capP, -kpP * footPose.footPitchError - kdP * rate));
-        footPitchCorr = tp;
-        (globalThis as { __SQC_ANKLE_PITCH?: unknown }).__SQC_ANKLE_PITCH = { t: w.clock, side, err: footPose.footPitchError, rate, tau: tp };
-      }
-    }
-    id = { ...id, ankle: id.ankle + footPitchCorr };
     const shape = (name: string, tau: number): number => {
       const j = w.body.dofByName(name, 2);
       if (j < 0) return 0;
@@ -259,8 +196,6 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
       hipCmd = shape(`hip_${side}`, id.hip);
       kneeCmd = shape(`knee_${side}`, id.knee);
       ankleCmd = shape(`foot_${side}`, id.ankle + ankle.tau * gripScale);
-      foot0Cmd = shape(`foot_${side}`, footFlat[0] + ankleRoll);
-      foot1Cmd = shape(`foot_${side}`, footFlat[1]);
     }
     if (side === 'l') {
       command.hipL = hipCmd; command.kneeL = kneeCmd; command.footL = [foot0Cmd, foot1Cmd, ankleCmd]; command.gripL = grip;

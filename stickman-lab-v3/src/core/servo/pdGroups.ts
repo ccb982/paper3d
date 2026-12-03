@@ -62,6 +62,10 @@ export class HipTaskPD {
     this.apply(side, 'hip', 2, target, kp, kd, cap, src, ff, pri);
   }
 
+  feedforward(side: 'l' | 'r', joint: 'hip' | 'knee', axis: number, ff: number, cap: number, src: string, pri: number = PRI.direct): void {
+    writeFf(this.w, `${joint}_${side}`, axis, ff, cap, src, pri);
+  }
+
   tension(side: 'l' | 'r', joint: 'hip' | 'knee'): number {
     return getState(this.w, `${side}:${joint}:2`).tension;
   }
@@ -73,7 +77,6 @@ export class HipTaskPD {
     const angle = d?.angle ?? 0;
     const vel = d?.vel ?? 0;
     const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
-    const dt = Math.max(0, Math.min(0.05, this.w.dt));
     const err = target - angle;
     const u = clamp(0.85 + 0.15 * (Math.abs(err) / 0.35 + Math.abs(ff) / Math.max(1, cap)), 0.85, 1.05);
     const toneCo = Math.max(0, Math.min(0.2, Number(env.SQC_TONE_CO_HIP ?? 0)));
@@ -111,6 +114,14 @@ export class ShankTaskPD {
     this.apply(side, 'knee', 2, target, kp, kd, cap, src, ff, pri);
   }
 
+  foot(side: 'l' | 'r', axis: 0 | 1 | 2, target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex): void {
+    this.apply(side, 'foot', axis, target, kp, kd, cap, src, ff, pri);
+  }
+
+  feedforward(side: 'l' | 'r', joint: 'knee' | 'foot', axis: number, ff: number, cap: number, src: string, pri: number = PRI.direct): void {
+    writeFf(this.w, `${joint}_${side}`, axis, ff, cap, src, pri);
+  }
+
   tension(side: 'l' | 'r', joint: 'knee' | 'foot'): number {
     return getState(this.w, `${side}:${joint}:0`).tension;
   }
@@ -134,30 +145,7 @@ export class ShankTaskPD {
   }
 }
 
-const _ffLp = new WeakMap<World, Map<number, number>>();
-export function muscleFootFf(
-  w: World, side: 'l' | 'r', axis: 0 | 1 | 2, ff: number, cap: number, src: string, pri: number = PRI.direct,
-): void {
-  const i = w.body.dofByName(`foot_${side}`, axis);
-  if (i < 0) return;
-  let tau = Math.max(-Math.abs(cap), Math.min(Math.abs(cap), ff));
-  const lp = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_MUSCLE_FOOT_LP ?? 0));
-  if (lp > 1e-6) {
-    let m = _ffLp.get(w);
-    if (!m) { m = new Map(); _ffLp.set(w, m); }
-    const prev = m.get(i);
-    if (prev === undefined) m.set(i, tau);
-    else {
-      const a = 1 - Math.exp(-w.dt / lp);
-      tau = prev + (tau - prev) * a;
-      m.set(i, tau);
-    }
-  }
-  if (Math.abs(tau) <= 1e-9) return;
-  propose({ dof: i, kind: 'ext', pri, channel: 'support', tau, src });
-}
-
-export function muscleJointFf(
+function writeFf(
   w: World, name: string, axis: number, ff: number, cap: number, src: string, pri: number = PRI.direct,
 ): void {
   const i = w.body.dofByName(name, axis);
