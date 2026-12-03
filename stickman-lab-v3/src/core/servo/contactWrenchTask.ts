@@ -27,10 +27,13 @@ export function footOrientationWrench(
   rollRate: number,
   pitchRate: number,
 ): FootWrenchTaskOutput {
-  if (num('SQC_WRENCH_FOOT_TASK', 1) === 0 || f.rightingMode !== 'foot' || !f.contact) {
+  if (num('SQC_WRENCH_FOOT_TASK', 1) === 0 || !f.contact) {
     return { active: false, mx: 0, mz: 0, residual: 0, scale: 0, requestShank: false };
   }
-  const kp = Math.abs(num('SQC_WRENCH_FOOT_KP', 8));
+  const kpBase = Math.abs(num('SQC_WRENCH_FOOT_KP', 4));
+  const kpBig = Math.abs(num('SQC_WRENCH_FOOT_KP_BIG', 8));
+  const errNorm = Math.min(1, Math.max(Math.abs(f.footRollTargetError), Math.abs(f.footPitchTargetError)) / Math.max(1e-6, Math.abs(num('SQC_WRENCH_FOOT_ERR_SCALE', 0.15))));
+  const kp = kpBase + kpBig * errNorm;
   const kd = Math.abs(num('SQC_WRENCH_FOOT_KD', 0.5));
   const sign = num('SQC_WRENCH_FOOT_SIGN', 1);
   const scale = 1;
