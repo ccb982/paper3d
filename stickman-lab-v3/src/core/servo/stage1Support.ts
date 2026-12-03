@@ -95,13 +95,20 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number): Supp
     const m = Math.max(0, Math.min(0.01, (hi - lo) * 0.1));
     return clamp(want, lo + m, hi - m);
   };
+  const targetCopL = l.copPermit ? cop(l, s.copX, 'x') : l.copX;
+  const targetCopR = r.copPermit ? cop(r, s.copX, 'x') : r.copX;
+  const targetCopZL = l.copPermit ? cop(l, s.copZ, 'z') : l.copZ;
+  const targetCopZR = r.copPermit ? cop(r, s.copZ, 'z') : r.copZ;
   const target: SupportTarget = {
     fzL, fzR,
-    copL: l.copPermit ? cop(l, s.copX, 'x') : l.copX,
-    copR: r.copPermit ? cop(r, s.copX, 'x') : r.copX,
-    copZL: l.copPermit ? cop(l, s.copZ, 'z') : l.copZ,
-    copZR: r.copPermit ? cop(r, s.copZ, 'z') : r.copZ,
-    wrenches: [[0, fzL, 0, 0, 0, 0], [0, fzR, 0, 0, 0, 0]],
+    copL: targetCopL,
+    copR: targetCopR,
+    copZL: targetCopZL,
+    copZR: targetCopZR,
+    wrenches: [
+      [0, fzL, 0, 0, 0, (targetCopL - l.footX) * fzL],
+      [0, fzR, 0, 0, 0, (targetCopR - r.footX) * fzR],
+    ],
     feasible: al || ar,
   };
   (globalThis as { __SQC_STAGE1_DEMAND?: unknown }).__SQC_STAGE1_DEMAND = {

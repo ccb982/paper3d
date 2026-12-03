@@ -3,6 +3,15 @@ import type { World } from '../world';
 
 export type FootContactState = 'airborne' | 'touchdown' | 'loaded' | 'slipping';
 
+export interface FootContactPoint {
+  x: number; y: number; z: number;
+  lx: number; ly: number; lz: number;
+  fx: number; fy: number; fz: number;
+  nx: number; ny: number; nz: number;
+  jn: number; jt: number;
+  fn: number;
+}
+
 export interface FootSensorReading {
   side: 'l' | 'r';
   time: number;
@@ -39,6 +48,10 @@ export interface FootSensorReading {
   supportMaxX: number;
   supportMinZ: number;
   supportMaxZ: number;
+  supportPolygon: Array<{ x: number; z: number }>;
+  supportPolygonArea: number;
+  contactPoints: FootContactPoint[];
+  contactWrench: { fx: number; fy: number; fz: number; mx: number; my: number; mz: number };
   footX: number;
   footY: number;
   footZ: number;
@@ -96,6 +109,28 @@ function convexHull(points: P2[]): P2[] {
   lower.pop(); upper.pop();
   return lower.concat(upper);
 }
+function qInvRotate(q: { x: number; y: number; z: number; w: number }, v: [number, number, number]): [number, number, number] {
+  const tx = 2 * (-q.y * v[2] + q.z * v[1]);
+  const ty = 2 * (-q.z * v[0] + q.x * v[2]);
+  const tz = 2 * (-q.x * v[1] + q.y * v[0]);
+  return [
+    v[0] - q.w * tx - q.y * tz + q.z * ty,
+    v[1] - q.w * ty - q.z * tx + q.x * tz,
+    v[2] - q.w * tz - q.x * ty + q.y * tx,
+  ];
+}
+
+function polygonArea(points: P2[]): number {
+  if (points.length < 3) return 0;
+  let a = 0;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i]!;
+    const q = points[(i + 1) % points.length]!;
+    a += p.x * q.z - q.x * p.z;
+  }
+  return Math.abs(a) * 0.5;
+}
+
 function insideConvex(p: P2, hull: P2[]): boolean {
   if (hull.length < 3) return false;
   let sign = 0;
@@ -232,6 +267,28 @@ export function sampleFootContact(w: World, side: 'l' | 'r'): FootSensorReading 
     arch: w.body.footPartNormalForce(side, 'arch', w.dt),
     mfoot: w.body.footPartNormalForce(side, 'mfoot', w.dt),
   };
+  const footQ = rb ? rb.rotation() : { x: 0, y: 0, z: 0, w: 1 };
+  const contactPoints: FootContactPoint[] = contactSamples.map((c) => {
+    const l = qInvRotate(footQ, [c.x - p.x, c.y - p.y, c.z - p.z]);
+    return {
+      x: c.x, y: c.y, z: c.z,
+      lx: l[0], ly: l[1], lz: l[2],
+      fx: c.fx, fy: c.fy, fz: c.fz,
+      nx: c.nx, ny: c.ny, nz: c.nz,
+      jn: c.jn, jt: c.jt,
+      fn: Math.max(0, c.jn),
+    };
+  });
+  const supportPolygonArea = polygonArea(hull);
+  let wfx = 0, wfy = 0, wfz = 0, wmx = 0, wmy = 0, wmz = 0;
+  for (const c of contactPoints) {
+    wfx += c.fx; wfy += c.fy; wfz += c.fz;
+    const rx = c.x - p.x, ry = c.y - p.y, rz = c.z - p.z;
+    wmx += ry * c.fz - rz * c.fy;
+    wmy += rz * c.fx - rx * c.fz;
+    wmz += rx * c.fy - ry * c.fx;
+  }
+  const contactWrench = { fx: wfx, fy: wfy, fz: wfz, mx: wmx, my: wmy, mz: wmz };
   const vals = [fz, s.fzLp, p.x, p.y, p.z, v.x, v.z, copValid ? cop[0] : 0, copValid ? cop[1] : 0, copMarginX, copMarginZ, copMarginNorm, s.copVXLp, s.copVZLp, parts.foot, parts.arch, parts.mfoot];
   const reading: FootSensorReading = {
     side,
@@ -269,6 +326,10 @@ export function sampleFootContact(w: World, side: 'l' | 'r'): FootSensorReading 
     supportMaxX: hasPoly ? maxX : p.x + copHalfX,
     supportMinZ: hasPoly ? minZ : p.z - copHalfZ,
     supportMaxZ: hasPoly ? maxZ : p.z + copHalfZ,
+    supportPolygon: hull,
+    supportPolygonArea,
+    contactPoints,
+    contactWrench,
     footX: p.x,
     footY: p.y,
     footZ: p.z,

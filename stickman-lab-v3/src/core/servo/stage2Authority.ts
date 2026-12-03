@@ -1,6 +1,7 @@
 import type { World } from '../world';
 import { buildLegJacobian6 } from './contact6d';
 import { sampleFootContact } from './footContact';
+import type { Stage1Out } from './pipelineTypes';
 
 export interface LegAuthority {
   fCorrN: number;
@@ -79,5 +80,20 @@ function legAuthority(w: World, side: 'l' | 'r'): LegAuthority {
 export function authorityStage2(w: World): Stage2Authority {
   const l = legAuthority(w, 'l');
   const r = legAuthority(w, 'r');
-  return { l, r, authorityN: Math.min(l.authorityN, r.authorityN) };
+  const st1 = (globalThis as { __SQC_STAGE1_OUT?: Stage1Out }).__SQC_STAGE1_OUT;
+  const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+  const gateOn = Number(env.SQC_STAGE2_SUPPORT_GATE ?? 1) !== 0;
+  const gateDead = Math.max(0, Math.min(0.99, Number(env.SQC_STAGE2_SUPPORT_GATE_DEAD ?? 0.7)));
+  const rawSupport = st1 ? Math.max(0, Math.min(1, st1.supportScale)) : 1;
+  const soft = rawSupport >= gateDead || gateDead <= 1e-9 ? 1 : rawSupport / gateDead;
+  const supportScale = gateOn ? soft : 1;
+  const scaleLeg = (a: LegAuthority): LegAuthority => ({
+    ...a,
+    fCorrN: a.fCorrN * supportScale,
+    fCopN: a.fCopN * supportScale,
+    fFzN: a.fFzN * supportScale,
+    authorityN: a.authorityN * supportScale,
+  });
+  (globalThis as { __SQC_STAGE2_AUTHORITY_GATE?: unknown }).__SQC_STAGE2_AUTHORITY_GATE = { supportScale, rawSupport, gateDead, copResidual: st1?.copResidual ?? 0, ankleReserveUsed: st1?.ankleReserveUsed ?? 0 };
+  return { l: scaleLeg(l), r: scaleLeg(r), authorityN: Math.min(l.authorityN, r.authorityN) * supportScale };
 }

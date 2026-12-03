@@ -2,6 +2,18 @@ import type { FootSensorReading } from './footContact';
 
 export type Stage0GripLevel = 'ok' | 'degraded' | 'lost';
 
+export interface ContactWrenchCone {
+  mu: number;
+  copMinX: number;
+  copMaxX: number;
+  copMinZ: number;
+  copMaxZ: number;
+  fzMin: number;
+  fzMax: number;
+  feasible: boolean;
+  reason: string;
+}
+
 export interface Stage0FootState {
   side: 'l' | 'r';
   active: boolean;
@@ -31,12 +43,30 @@ export interface Stage0FootState {
   soleNormalWorld: [number, number, number];
   footWorldRoll: number;
   footWorldPitch: number;
+  groundNormalWorld: [number, number, number];
+  groundRoll: number;
+  groundPitch: number;
+  footRollTarget: number;
+  footPitchTarget: number;
+  footRollTargetError: number;
+  footPitchTargetError: number;
+  footOrientationWeight: number;
   footRelRoll: number;
   footRelPitch: number;
   footRollError: number;
   footPitchError: number;
   footRefReady: boolean;
   footTarget: [number, number, number];
+  footOrientationTarget: [number, number];
+  footTargetWeight: number;
+  supportPolygon: Array<{ x: number; z: number }>;
+  contactPatch: FootSensorReading['contactPoints'];
+  contactWrench: FootSensorReading['contactWrench'];
+  supportPolygonArea: number;
+  contactAreaRatio: number;
+  contactConfidence: number;
+  edgeLoad: { medial: number; lateral: number; toe: number; heel: number };
+  cwc: ContactWrenchCone;
   supportMinX: number;
   supportMaxX: number;
   supportMinZ: number;
@@ -91,4 +121,32 @@ export interface SupportTarget {
 export interface FrameRefs {
   pose: PoseRef;
   support: SupportTarget;
+}
+
+export interface ContactWrench {
+  fx: number;
+  fy: number;
+  fz: number;
+  mx: number;
+  my: number;
+  mz: number;
+}
+
+export interface Stage1Out {
+  W_L: ContactWrench;
+  W_R: ContactWrench;
+  fzL: number;
+  fzR: number;
+  copL: number;
+  copR: number;
+  copZL: number;
+  copZR: number;
+  tauSupport: {
+    hipL: number; kneeL: number; ankleL: number;
+    hipR: number; kneeR: number; ankleR: number;
+  };
+  supportScale: number;
+  copResidual: number;
+  ankleReserveUsed: number;
+  feasible: boolean;
 }

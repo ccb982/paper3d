@@ -102,6 +102,31 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       footTarget[0] = Math.max(-cap, Math.min(cap, -rollGain * footRollError));
       footTarget[2] = Math.max(-cap, Math.min(cap, -pitchGain * footPitchError));
     }
+    const footTargetWeight = targetActive
+      ? Math.max(0, Math.min(1, cwcOk ? Math.min(1, fc.copMarginNorm / 0.03) : 0))
+      : 0;
+    const edgeLoad = { medial: 0, lateral: 0, toe: 0, heel: 0 };
+    for (const c of fc.contactPoints) {
+      if (c.lx < 0) edgeLoad.medial += c.fn; else edgeLoad.lateral += c.fn;
+      if (c.lz > 0) edgeLoad.toe += c.fn; else edgeLoad.heel += c.fn;
+    }
+    const contactAreaRatio = Math.max(0, Math.min(1, fc.supportPolygonArea / 0.018));
+    const forceConf = Math.max(0, Math.min(1, fc.fzFiltered / (0.1 * w.sk.massTotal * 9.81)));
+    const areaConf = Math.max(0, Math.min(1, fc.supportPolygonArea / 0.002));
+    const normalConf = Math.max(0, Math.min(1, (fc.soleNormal[1] - 0.5) / 0.5));
+    const contactConfidence = forceConf * areaConf * normalConf * (fc.copValid ? 1 : 0.5);
+    const mu = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_CWC_MU ?? 0.7));
+    const cwc = {
+      mu,
+      copMinX: fc.supportMinX + margin,
+      copMaxX: fc.supportMaxX - margin,
+      copMinZ: fc.supportMinZ + margin,
+      copMaxZ: fc.supportMaxZ - margin,
+      fzMin: 0.02 * w.sk.massTotal * 9.81,
+      fzMax: Math.max(0.5 * w.sk.massTotal * 9.81, fc.fzFiltered * 1.5),
+      feasible: cwcOk,
+      reason: cwcReason.join(',') || 'ok',
+    };
     return {
       side,
       contact: fc.contact,
@@ -131,12 +156,30 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       soleNormalWorld: pose.soleNormal,
       footWorldRoll: pose.worldRoll,
       footWorldPitch: pose.worldPitch,
+      groundNormalWorld: [0, 1, 0],
+      groundRoll: 0,
+      groundPitch: 0,
+      footRollTarget: 0,
+      footPitchTarget: 0,
+      footRollTargetError: 0,
+      footPitchTargetError: 0,
+      footOrientationWeight: 0,
       footRelRoll: pose.relRoll,
       footRelPitch: pose.relPitch,
       footRollError,
       footPitchError,
       footRefReady: !!ref,
       footTarget,
+      footOrientationTarget: [footTarget[0], footTarget[2]],
+      footTargetWeight,
+      supportPolygon: fc.supportPolygon,
+      contactPatch: fc.contactPoints,
+      contactWrench: fc.contactWrench,
+      supportPolygonArea: fc.supportPolygonArea,
+      contactAreaRatio,
+      contactConfidence,
+      edgeLoad,
+      cwc,
       supportMinX: fc.supportMinX,
       supportMaxX: fc.supportMaxX,
       supportMinZ: fc.supportMinZ,
@@ -165,6 +208,33 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
   if (supportNormal[1] < 0) { supportNormal[0] = -supportNormal[0]; supportNormal[1] = -supportNormal[1]; supportNormal[2] = -supportNormal[2]; }
   const supportRoll = Math.atan2(supportNormal[0], supportNormal[1]);
   const supportPitch = Math.atan2(supportNormal[2], supportNormal[1]);
+  const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+  const feet: [Stage0FootState, Stage0FootState] = [foot('l'), foot('r')];
+  // ground normal must come from the contact/terrain, not from the foot sole.
+  // Using the foot sole as "ground" makes a tilted foot look level.
+  const gn: [number, number, number] = [0, 1, 0];
+  for (const f of feet) {
+    if (!f.contact) continue;
+    const n = f.sensor.soleNormal;
+    gn[0] += n[0]; gn[1] += n[1] - 1; gn[2] += n[2];
+  }
+  const gnn = Math.hypot(gn[0], gn[1], gn[2]) || 1;
+  gn[0] /= gnn; gn[1] /= gnn; gn[2] /= gnn;
+  if (gn[1] < 0) { gn[0] = -gn[0]; gn[1] = -gn[1]; gn[2] = -gn[2]; }
+  const groundRoll = Math.atan2(gn[0], gn[1]);
+  const groundPitch = Math.atan2(gn[2], gn[1]);
+  for (const f of feet) {
+    f.groundNormalWorld = gn;
+    f.groundRoll = groundRoll;
+    f.groundPitch = groundPitch;
+    f.footRollTarget = groundRoll;
+    f.footPitchTarget = groundPitch;
+    f.footRollTargetError = wrap(groundRoll - f.footWorldRoll);
+    f.footPitchTargetError = wrap(groundPitch - f.footWorldPitch);
+    f.footOrientationWeight = f.contact && f.cwcOk
+      ? Math.max(0, Math.min(1, f.copMarginNorm / 0.1))
+      : 0;
+  }
   const pelvis = bodyTilt(w);
   const frameRollError = pelvis.roll - supportRoll;
   const framePitchError = pelvis.pitch - supportPitch;
@@ -173,7 +243,7 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     q, qd,
     comX: ctl.sensors.com[0]!, comY: ctl.sensors.com[1]!, comZ: ctl.sensors.com[2]!,
     comVX: ctl.sensors.comVel[0]!, comVY: ctl.sensors.comVel[1]!, comVZ: ctl.sensors.comVel[2]!,
-    feet: [foot('l'), foot('r')],
+    feet,
     supportNormal,
     supportRoll,
     supportPitch,
