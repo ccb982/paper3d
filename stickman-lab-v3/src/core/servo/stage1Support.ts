@@ -85,9 +85,15 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number): Supp
   }
 
   const cop = (f: typeof l, want: number, axis: 'x' | 'z'): number => {
-    const half = axis === 'x' ? f.halfX : f.halfZ;
-    const c = axis === 'x' ? f.footX : f.footZ;
-    return clamp(want, c - Math.abs(half), c + Math.abs(half));
+    const lo = axis === 'x' ? f.supportMinX : f.supportMinZ;
+    const hi = axis === 'x' ? f.supportMaxX : f.supportMaxZ;
+    if (!(lo < hi)) {
+      const half = axis === 'x' ? f.halfX : f.halfZ;
+      const c = axis === 'x' ? f.footX : f.footZ;
+      return clamp(want, c - Math.abs(half), c + Math.abs(half));
+    }
+    const m = Math.max(0, Math.min(0.01, (hi - lo) * 0.1));
+    return clamp(want, lo + m, hi - m);
   };
   const target: SupportTarget = {
     fzL, fzR,

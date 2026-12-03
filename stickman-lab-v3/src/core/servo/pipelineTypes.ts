@@ -37,6 +37,20 @@ export interface Stage0FootState {
   footPitchError: number;
   footRefReady: boolean;
   footTarget: [number, number, number];
+  supportMinX: number;
+  supportMaxX: number;
+  supportMinZ: number;
+  supportMaxZ: number;
+  frictionUse: number;
+  slip: boolean;
+  footAngVel: number;
+  cwcOk: boolean;
+  cwcReason: string;
+  supportOk: boolean;
+  allowedCoPX: number;
+  allowedCoPZ: number;
+  copMarginNorm: number;
+  ankleReserve: number;
 }
 
 export interface Stage0State {

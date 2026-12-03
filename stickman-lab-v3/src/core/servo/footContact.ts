@@ -35,6 +35,10 @@ export interface FootSensorReading {
   copSpeed: number;
   copHalfX: number;
   copHalfZ: number;
+  supportMinX: number;
+  supportMaxX: number;
+  supportMinZ: number;
+  supportMaxZ: number;
   footX: number;
   footY: number;
   footZ: number;
@@ -261,6 +265,10 @@ export function sampleFootContact(w: World, side: 'l' | 'r'): FootSensorReading 
     copSpeed: Math.hypot(s.copVXLp, s.copVZLp),
     copHalfX,
     copHalfZ,
+    supportMinX: hasPoly ? minX : p.x - copHalfX,
+    supportMaxX: hasPoly ? maxX : p.x + copHalfX,
+    supportMinZ: hasPoly ? minZ : p.z - copHalfZ,
+    supportMaxZ: hasPoly ? maxZ : p.z + copHalfZ,
     footX: p.x,
     footY: p.y,
     footZ: p.z,

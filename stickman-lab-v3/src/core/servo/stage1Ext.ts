@@ -128,7 +128,7 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
     const ankleInput = { fzDes: fz, fzAct: f.fz, copDes: cop, copAct: f.copX, copVel: 0 };
     const ankle = ankleSupportCommand({
       fzDes: fz, fzAct: f.fz, copDes: cop, copAct: f.copX, copVel: 0,
-      ankleX: f.footX, copMin: f.footX - Math.abs(fc.copHalfX), copMax: f.footX + Math.abs(fc.copHalfX),
+      ankleX: f.footX, copMin: f.supportMinX, copMax: f.supportMaxX,
       tauMax: Math.abs(num('SQC_STAGE1_ANKLE_CAP', 600)),
       kp: Math.abs(num('SQC_STAGE1_ANKLE_KP', 12)),
       kd: Math.abs(num('SQC_STAGE1_ANKLE_KD', 0.6)),
