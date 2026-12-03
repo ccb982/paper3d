@@ -27,5 +27,11 @@ export function stage2PostureState(st: Stage2State, budget: SupportBudget | null
     if (st.trigger === 'hip') state = 'hip';
     else if (st.trigger === 'ankle') state = 'knee';
   }
+  const st1 = (globalThis as { __SQC_STAGE1_OUT?: { shankRequest?: number; cwcMargin?: number } }).__SQC_STAGE1_OUT;
+  const shankReq = st1?.shankRequest ?? 0;
+  if (num('SQC_STAGE2_SHANK_REQUEST', 0) !== 0 && shankReq > 0.5 && reserve >= 0.2 && state !== 'recover') {
+    state = legErr > Math.abs(num('SQC_S2_RECOVER_ERR', 0.20)) ? 'recover' : 'hip';
+  }
+  (globalThis as { __SQC_STAGE2_SHANK?: unknown }).__SQC_STAGE2_SHANK = { request: shankReq, cwcMargin: st1?.cwcMargin ?? 0, state, reserve };
   return { state, reserve };
 }

@@ -8,6 +8,9 @@ export interface FootPose {
   relTilt: number;
   relRoll: number;
   relPitch: number;
+  shankNormal: [number, number, number];
+  shankWorldRoll: number;
+  shankWorldPitch: number;
 }
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
@@ -43,11 +46,15 @@ export function estimateFootPose(w: World, side: 'l' | 'r'): FootPose {
   const worldTilt = Math.acos(clamp(soleNormal[1], -1, 1));
   const worldRoll = Math.atan2(soleNormal[0], soleNormal[1]);
   const worldPitch = Math.atan2(soleNormal[2], soleNormal[1]);
+  const shankRaw = qRot(sq, [0, 1, 0]);
+  const shankNormal = shankRaw[1] < 0 ? norm([-shankRaw[0], -shankRaw[1], -shankRaw[2]]) : norm(shankRaw);
+  const shankWorldRoll = Math.atan2(shankNormal[0], shankNormal[1]);
+  const shankWorldPitch = Math.atan2(shankNormal[2], shankNormal[1]);
   const qRel = qMul(qInv(sq), fq);
   const rRaw = qRot(qRel, [0, 1, 0]);
   const relNormal = rRaw[1] < 0 ? norm([-rRaw[0], -rRaw[1], -rRaw[2]]) : norm(rRaw);
   const relTilt = Math.acos(clamp(relNormal[1], -1, 1));
   const relRoll = Math.atan2(relNormal[0], relNormal[1]);
   const relPitch = Math.atan2(relNormal[2], relNormal[1]);
-  return { soleNormal, worldTilt, worldRoll, worldPitch, relTilt, relRoll, relPitch };
+  return { soleNormal, worldTilt, worldRoll, worldPitch, relTilt, relRoll, relPitch, shankNormal, shankWorldRoll, shankWorldPitch };
 }

@@ -16,6 +16,9 @@ function tiltRoll(q: { x: number; y: number; z: number; w: number }): number {
 
 export function applyFootGripRoll(w: World, frame: FrameCommand): void {
   if (num('SQC_FOOT_GRIP_ROLL', 1) === 0) return;
+  const anklePd = (globalThis as { __SQC_ANKLE_PD?: Record<string, unknown> }).__SQC_ANKLE_PD;
+  const wrenchFoot = (globalThis as { __SQC_WRENCH_FOOT?: Record<string, unknown> }).__SQC_WRENCH_FOOT;
+  if (num('SQC_LEG_TASK_SOLVER', 0) !== 0) return;
   const kp = Math.abs(num('SQC_FOOT_GRIP_ROLL_KP', 50));
   const kd = Math.abs(num('SQC_FOOT_GRIP_ROLL_KD', 5));
   const cap = Math.abs(num('SQC_FOOT_GRIP_ROLL_CAP', 60));
@@ -24,6 +27,8 @@ export function applyFootGripRoll(w: World, frame: FrameCommand): void {
     const bi = w.body.indexByKey.get(`foot_${side}`);
     if (bi === undefined) continue;
     const rb = w.body.bodies[bi]!;
+    const footTask = (globalThis as { __SQC_STAGE1_FOOT_TASK?: Record<string, unknown> }).__SQC_STAGE1_FOOT_TASK?.[side];
+    if (num('SQC_STAGE1_FOOT_TASK', 0) !== 0 && footTask) continue;
     const actualQ = rb.rotation() as { x: number; y: number; z: number; w: number };
     const anchor = getFootAnchor(w, side);
     const targetRoll = anchor ? tiltRoll(anchor.q) : 0;

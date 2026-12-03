@@ -46,6 +46,7 @@ export function stage1Frame(w: World, st: Stage0State, mass: number, applyExt = 
     supportScale,
     copResidual,
     ankleReserveUsed: Math.max(0, Math.min(1, 1 - minReserve)),
+    shankRequest: Math.max(st.feet[0].rightingMode === 'shank' ? 1 : 0, st.feet[1].rightingMode === 'shank' ? 1 : 0),
     feasible: target.feasible,
   };
   (globalThis as { __SQC_STAGE1_OUT?: unknown }).__SQC_STAGE1_OUT = out;

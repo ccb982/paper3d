@@ -1,6 +1,7 @@
 import type { FootSensorReading } from './footContact';
 
 export type Stage0GripLevel = 'ok' | 'degraded' | 'lost';
+export type Stage0RightingMode = 'hold' | 'foot' | 'shank' | 'recover';
 
 export interface ContactWrenchCone {
   mu: number;
@@ -53,6 +54,15 @@ export interface Stage0FootState {
   footOrientationWeight: number;
   footRelRoll: number;
   footRelPitch: number;
+  shankWorldRoll: number;
+  shankWorldPitch: number;
+  shankRefReady: boolean;
+  shankRollError: number;
+  shankPitchError: number;
+  shankOrientationWeight: number;
+  ankleRefReady: boolean;
+  ankleRef0: number;
+  ankleRef2: number;
   footRollError: number;
   footPitchError: number;
   footRefReady: boolean;
@@ -65,6 +75,10 @@ export interface Stage0FootState {
   supportPolygonArea: number;
   contactAreaRatio: number;
   contactConfidence: number;
+  cwcMargin: number;
+  cwcMarginReason: string;
+  rightingMode: Stage0RightingMode;
+  rightingReason: string;
   edgeLoad: { medial: number; lateral: number; toe: number; heel: number };
   cwc: ContactWrenchCone;
   supportMinX: number;
@@ -100,6 +114,7 @@ export interface Stage0State {
   pelvisPitch: number;
   frameRollError: number;
   framePitchError: number;
+  rightingMode: Stage0RightingMode;
 }
 
 export interface PoseRef {
@@ -148,5 +163,6 @@ export interface Stage1Out {
   supportScale: number;
   copResidual: number;
   ankleReserveUsed: number;
+  shankRequest: number;
   feasible: boolean;
 }

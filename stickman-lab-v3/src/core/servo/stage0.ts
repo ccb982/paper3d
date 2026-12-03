@@ -5,8 +5,10 @@ import { estimateFootPose } from './footPose';
 
 const _footRef = new WeakMap<World, Partial<Record<'l' | 'r', { roll: number; pitch: number }>>>();
 const _footTargetActive = new WeakMap<World, Partial<Record<'l' | 'r', boolean>>>();
+const _shankRef = new WeakMap<World, Partial<Record<'l' | 'r', { roll: number; pitch: number }>>>();
+const _ankleRef = new WeakMap<World, Partial<Record<'l' | 'r', { a0: number; a2: number }>>>();
 
-export function resetFootPoseRefs(w: World): void { _footRef.delete(w); _footTargetActive.delete(w); }
+export function resetFootPoseRefs(w: World): void { _footRef.delete(w); _footTargetActive.delete(w); _shankRef.delete(w); _ankleRef.delete(w); }
 
 export interface Stage0Ctl {
   sensors: { com: Float64Array; comVel: Float64Array };
@@ -34,6 +36,18 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     if (!refs) { refs = {}; _footRef.set(w, refs); }
     if (!refs[side] && fc.flat) refs[side] = { roll: pose.worldRoll, pitch: pose.worldPitch };
     const ref = refs[side];
+    let shankRefs = _shankRef.get(w);
+    if (!shankRefs) { shankRefs = {}; _shankRef.set(w, shankRefs); }
+    if (!shankRefs[side] && fc.flat) shankRefs[side] = { roll: pose.shankWorldRoll, pitch: pose.shankWorldPitch };
+    const shankRef = shankRefs[side];
+    const shankRollError = shankRef ? pose.shankWorldRoll - shankRef.roll : 0;
+    const shankPitchError = shankRef ? pose.shankWorldPitch - shankRef.pitch : 0;
+    let ankleRefs = _ankleRef.get(w);
+    if (!ankleRefs) { ankleRefs = {}; _ankleRef.set(w, ankleRefs); }
+    const ai0 = w.body.dofByName(`foot_${side}`, 0);
+    const ai2 = w.body.dofByName(`foot_${side}`, 2);
+    if (!ankleRefs[side] && fc.flat) ankleRefs[side] = { a0: ai0 >= 0 ? w.body.dofs[ai0]!.angle : 0, a2: ai2 >= 0 ? w.body.dofs[ai2]!.angle : 0 };
+    const ankleRef = ankleRefs[side];
     const footRollError = ref ? pose.worldRoll - ref.roll : 0;
     const footPitchError = ref ? pose.worldPitch - ref.pitch : 0;
     const a = anchors?.[side];
@@ -127,6 +141,23 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       feasible: cwcOk,
       reason: cwcReason.join(',') || 'ok',
     };
+    const cwcMarginReason: string[] = [];
+    let cwcMargin = 0;
+    if (fc.contact && fc.fzFiltered > 1) {
+      const fzN = Math.max(1, fc.fzFiltered);
+      const tangent = Math.hypot(fc.contactWrench.fx, fc.contactWrench.fz);
+      const frictionM = (mu * fzN - tangent) / Math.max(1, mu * fzN);
+      const rollM = (Math.abs(fc.copHalfZ) * fzN - Math.abs(fc.contactWrench.mx)) / Math.max(1e-6, Math.abs(fc.copHalfZ) * fzN);
+      const pitchM = (Math.abs(fc.copHalfX) * fzN - Math.abs(fc.contactWrench.mz)) / Math.max(1e-6, Math.abs(fc.copHalfX) * fzN);
+      const copM = fc.copMarginNorm;
+      cwcMargin = Math.max(0, Math.min(1, Math.min(frictionM, rollM, pitchM, copM)));
+      if (frictionM < 0.2) cwcMarginReason.push('friction');
+      if (rollM < 0.2) cwcMarginReason.push('roll-moment');
+      if (pitchM < 0.2) cwcMarginReason.push('pitch-moment');
+      if (copM < 0.2) cwcMarginReason.push('cop');
+    } else {
+      cwcMarginReason.push('no-contact');
+    }
     return {
       side,
       contact: fc.contact,
@@ -166,6 +197,15 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       footOrientationWeight: 0,
       footRelRoll: pose.relRoll,
       footRelPitch: pose.relPitch,
+      shankWorldRoll: pose.shankWorldRoll,
+      shankWorldPitch: pose.shankWorldPitch,
+      shankRefReady: !!shankRef,
+      shankRollError,
+      shankPitchError,
+      shankOrientationWeight: fc.contact && cwcOk ? Math.max(0, Math.min(1, fc.copMarginNorm / 0.1)) : 0,
+      ankleRefReady: !!ankleRef,
+      ankleRef0: ankleRef?.a0 ?? 0,
+      ankleRef2: ankleRef?.a2 ?? 0,
       footRollError,
       footPitchError,
       footRefReady: !!ref,
@@ -178,6 +218,10 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       supportPolygonArea: fc.supportPolygonArea,
       contactAreaRatio,
       contactConfidence,
+      cwcMargin,
+      cwcMarginReason: cwcMarginReason.join(',') || 'ok',
+      rightingMode: 'hold',
+      rightingReason: 'init',
       edgeLoad,
       cwc,
       supportMinX: fc.supportMinX,
@@ -223,6 +267,9 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
   if (gn[1] < 0) { gn[0] = -gn[0]; gn[1] = -gn[1]; gn[2] = -gn[2]; }
   const groundRoll = Math.atan2(gn[0], gn[1]);
   const groundPitch = Math.atan2(gn[2], gn[1]);
+  const confGate = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_RIGHTING_CONF ?? 0.35));
+  const errGate = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_RIGHTING_ERR ?? 0.05));
+  const reserveGate = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_RIGHTING_RESERVE ?? 0.15));
   for (const f of feet) {
     f.groundNormalWorld = gn;
     f.groundRoll = groundRoll;
@@ -234,7 +281,30 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     f.footOrientationWeight = f.contact && f.cwcOk
       ? Math.max(0, Math.min(1, f.copMarginNorm / 0.1))
       : 0;
+    const err = Math.max(Math.abs(f.footRollTargetError), Math.abs(f.footPitchTargetError));
+    if (!f.contact) {
+      f.rightingMode = 'hold';
+      f.rightingReason = 'no-contact';
+    } else if (f.contactConfidence < confGate) {
+      f.rightingMode = 'hold';
+      f.rightingReason = `confidence:${f.contactConfidence.toFixed(2)}`;
+    } else if (err > errGate) {
+      if (f.cwcOk && f.cwcMargin >= Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_RIGHTING_CWC ?? 0.2)) && f.ankleReserve >= reserveGate) {
+        f.rightingMode = 'foot';
+        f.rightingReason = `err:${err.toFixed(3)}`;
+      } else {
+        f.rightingMode = 'shank';
+        f.rightingReason = `err:${err.toFixed(3)},cwc:${f.cwcOk ? 1 : 0},cwcM:${f.cwcMargin.toFixed(2)},reserve:${f.ankleReserve.toFixed(2)}`;
+      }
+    } else {
+      f.rightingMode = 'hold';
+      f.rightingReason = 'within-deadband';
+    }
   }
+  const modeRank: Record<string, number> = { recover: 3, shank: 2, foot: 1, hold: 0 };
+  let rightingMode: Stage0State['rightingMode'] = 'hold';
+  for (const f of feet) if (modeRank[f.rightingMode]! > modeRank[rightingMode]!) rightingMode = f.rightingMode;
+  (globalThis as { __SQC_RIGHTING?: unknown }).__SQC_RIGHTING = { mode: rightingMode, feet: feet.map((f) => ({ side: f.side, mode: f.rightingMode, reason: f.rightingReason, rollErr: f.footRollTargetError, pitchErr: f.footPitchTargetError, conf: f.contactConfidence })) };
   const pelvis = bodyTilt(w);
   const frameRollError = pelvis.roll - supportRoll;
   const framePitchError = pelvis.pitch - supportPitch;
@@ -251,5 +321,6 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     pelvisPitch: pelvis.pitch,
     frameRollError,
     framePitchError,
+    rightingMode,
   };
 }
