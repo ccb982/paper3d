@@ -12,6 +12,7 @@ export function proposeFootPosture(w: World, a: FootAnkleTargets, src: string): 
   const n = (k: string, d: number): number => { const v = Number(env[k]); return Number.isFinite(v) ? v : d; };
   for (const side of ['l', 'r'] as const) {
     for (const ax of [0, 1, 2] as const) {
+      if (baseState() === 'squat' && ax === 2 && String(env.SQC_STAGE1_OWNS_FOOT2 ?? '1') !== '0') continue;
       const i = w.body.dofByName(`foot_${side}`, ax);
       if (i < 0) continue;
       let kp = a.kp[i]!;

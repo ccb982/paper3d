@@ -95,10 +95,17 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number): Supp
     const m = Math.max(0, Math.min(0.01, (hi - lo) * 0.1));
     return clamp(want, lo + m, hi - m);
   };
-  const targetCopL = l.copPermit ? cop(l, s.copX, 'x') : l.copX;
-  const targetCopR = r.copPermit ? cop(r, s.copX, 'x') : r.copX;
-  const targetCopZL = l.copPermit ? cop(l, s.copZ, 'z') : l.copZ;
-  const targetCopZR = r.copPermit ? cop(r, s.copZ, 'z') : r.copZ;
+  const recenterOn = Math.abs(num('SQC_GRIP_COP_RECENTER', 0));
+  const rockScale = Math.abs(num('SQC_GRIP_RECENTER_ROCK', 1));
+  const recenter = (f: typeof l): number => f.gripState === 'rocking' ? recenterOn * rockScale : f.gripState === 'partial' ? 0.5 * recenterOn : 0;
+  const wantXL = s.copX + (l.supportCenterX - s.copX) * recenter(l);
+  const wantXR = s.copX + (r.supportCenterX - s.copX) * recenter(r);
+  const wantZL = s.copZ + (l.supportCenterZ - s.copZ) * recenter(l);
+  const wantZR = s.copZ + (r.supportCenterZ - s.copZ) * recenter(r);
+  const targetCopL = l.copPermit ? cop(l, wantXL, 'x') : l.copX;
+  const targetCopR = r.copPermit ? cop(r, wantXR, 'x') : r.copX;
+  const targetCopZL = l.copPermit ? cop(l, wantZL, 'z') : l.copZ;
+  const targetCopZR = r.copPermit ? cop(r, wantZR, 'z') : r.copZ;
   const target: SupportTarget = {
     fzL, fzR,
     copL: targetCopL,

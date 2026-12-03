@@ -7,6 +7,8 @@ import { poseFrame } from '../servo/poseFrame';
 import { detectStage2 } from '../servo/stage2Detect';
 import { updateStage2Gains } from '../servo/stage2Gains';
 import { authorityStage2 } from '../servo/stage2Authority';
+import { planStep } from '../servo/stepPlanner';
+import { updateSquatStep } from '../servo/squatStepController';
 import { updateStage3Gate } from '../servo/stage3Gate';
 import { getSquatCourt } from '../squatCourtContext';
 
@@ -41,12 +43,15 @@ export class SquatCommand implements LowerBodyCommand {
     const court = getSquatCourt(ctx.world)?.court ?? null;
     const ctl = getSquatCourt(ctx.world)?.control ?? null;
     if (court && ctl) {
+      const prevPlan = (globalThis as { __SQC_STEP_PLAN?: any }).__SQC_STEP_PLAN;
+      updateSquatStep(ctx.world, ctl, prevPlan);
       squatFrame(ctx.world, ctl, court);
       const footTargets = ctl.footAnkle.getTargets();
       if (footTargets) proposeFootPosture(ctx.world, footTargets, 'squat.footPosture');
       if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_POSEREF ?? '1') === '1') poseFrame(ctx.world);
       const st2 = detectStage2(ctx.world, ctl);
       (globalThis as { __SQC_STAGE2_STATE?: unknown }).__SQC_STAGE2_STATE = st2;
+      (globalThis as { __SQC_STEP_PLAN?: unknown }).__SQC_STEP_PLAN = planStep((globalThis as { __SQC_STAGE0?: any }).__SQC_STAGE0, st2);
       updateStage3Gate(ctx.world, st2);
       updateStage2Gains(st2, ctx.dt, ctx.world);
       (globalThis as { __SQC_STAGE2_AUTHORITY?: unknown }).__SQC_STAGE2_AUTHORITY = authorityStage2(ctx.world);

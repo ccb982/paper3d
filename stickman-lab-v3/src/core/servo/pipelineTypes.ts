@@ -2,6 +2,7 @@ import type { FootSensorReading } from './footContact';
 
 export type Stage0GripLevel = 'ok' | 'degraded' | 'lost';
 export type Stage0RightingMode = 'hold' | 'foot' | 'shank' | 'recover';
+export type Stage0GripState = 'stable' | 'partial' | 'rocking' | 'slipping' | 'lost';
 
 export interface ContactWrenchCone {
   mu: number;
@@ -51,6 +52,8 @@ export interface Stage0FootState {
   footPitchTarget: number;
   footRollTargetError: number;
   footPitchTargetError: number;
+  footPoseError: [number, number, number];
+  footAngularVelocity: [number, number, number];
   footOrientationWeight: number;
   footRelRoll: number;
   footRelPitch: number;
@@ -67,8 +70,19 @@ export interface Stage0FootState {
   contactPatch: FootSensorReading['contactPoints'];
   contactWrench: FootSensorReading['contactWrench'];
   supportPolygonArea: number;
+  supportAreaRatio: number;
+  supportAreaTrend: number;
+  supportCenterX: number;
+  supportCenterZ: number;
   contactAreaRatio: number;
   contactConfidence: number;
+  frictionMargin: number;
+  slipSpeed: number;
+  footRotationRate: number;
+  gripState: Stage0GripState;
+  gripStateReason: string;
+  footOrientationAllowed: boolean;
+  gripFootWeight: number;
   cwcMargin: number;
   cwcMarginReason: string;
   rightingMode: Stage0RightingMode;
@@ -157,5 +171,7 @@ export interface Stage1Out {
   supportScale: number;
   copResidual: number;
   ankleReserveUsed: number;
+  gripBudget: number;
+  footPoseBudget: number;
   feasible: boolean;
 }

@@ -36,6 +36,7 @@ type Stage0Foot = {
   flat: boolean; footTilt: number; copPermit: boolean; copPermitReason: string;
   footRollError: number; footPitchError: number; footWorldRoll: number; footWorldPitch: number;
   sensor: { copMarginX: number; copMarginZ: number; copInside: boolean; footSpeed: number; fzFiltered: number };
+  supportAreaRatio?: number; supportAreaTrend?: number; supportPolygonArea?: number; gripState?: string; gripStateReason?: string; footPoseError?: number[]; footRotationRate?: number;
 };
 type Stage0 = { feet: [Stage0Foot, Stage0Foot] };
 type Stage1 = { fzL: number; fzR: number; copL: number; copR: number; feasible: boolean };
@@ -128,6 +129,12 @@ const run = (): void => {
       `ackIn=fzd${f(ac?.l?.fzDes, 0)}/${f(ac?.r?.fzDes, 0)} fza${f(ac?.l?.fzAct, 0)}/${f(ac?.r?.fzAct, 0)} cd${f(ac?.l?.copDes, 3)}/${f(ac?.r?.copDes, 3)} ca${f(ac?.l?.copAct, 3)}/${f(ac?.r?.copAct, 3)}`,
       `dem=${JSON.stringify((globalThis as { __SQC_STAGE1_DEMAND?: unknown }).__SQC_STAGE1_DEMAND)}`,
       `footX=${f(st0?.feet[0].sensor.footX, 3)}/${f(st0?.feet[1].sensor.footX, 3)}`,
+      `footZ=${f(st0?.feet[0].sensor.footZ, 3)}/${f(st0?.feet[1].sensor.footZ, 3)}`,
+      `area=${f(st0?.feet[0].supportAreaRatio, 3)}/${f(st0?.feet[1].supportAreaRatio, 3)}`,
+      `trend=${f(st0?.feet[0].supportAreaTrend, 3)}/${f(st0?.feet[1].supportAreaTrend, 3)}`,
+      `gst=${st0?.feet[0].gripState}/${st0?.feet[1].gripState}`,
+      `gwhy=${st0?.feet[0].gripStateReason}/${st0?.feet[1].gripStateReason}`,
+      `rotR=${f(st0?.feet[0].footRotationRate, 2)}/${f(st0?.feet[1].footRotationRate, 2)}`,
       `idA=${f(ext?.l?.id.ankle, 0)}/${f(ext?.r?.id.ankle, 0)} supA=${f(ext?.l?.ankle, 0)}/${f(ext?.r?.ankle, 0)}`,
       `rollE=${f(st0?.feet[0].footRollError, 2)}/${f(st0?.feet[1].footRollError, 2)}`,
       `pitE=${f(st0?.feet[0].footPitchError, 2)}/${f(st0?.feet[1].footPitchError, 2)}`,
@@ -135,6 +142,11 @@ const run = (): void => {
       `fzTot=${f(fzTot, 0)}`,
       `task=${ft?.l?.gripOk ? 1 : 0}${ft?.r?.gripOk ? 1 : 0} pe=${f(ft?.l?.posErr, 3)}/${f(ft?.r?.posErr, 3)} re=${f(ft?.l?.rotErr, 2)}/${f(ft?.r?.rotErr, 2)} ae=${f(ft?.l?.angVelErr, 2)}/${f(ft?.r?.angVelErr, 2)}`,
       `tilt=${f(st0?.feet[0].footTilt, 3)}/${f(st0?.feet[1].footTilt, 3)}`,
+      `ftg=${JSON.stringify((globalThis as { __SQC_STAGE0_FOOT_TARGET?: unknown }).__SQC_STAGE0_FOOT_TARGET ?? null)}`,
+      `rgt=${JSON.stringify((globalThis as { __SQC_RIGHTING?: unknown }).__SQC_RIGHTING ?? null)}`,
+      `ankpd=${JSON.stringify((globalThis as { __SQC_ANKLE_PD?: unknown }).__SQC_ANKLE_PD ?? null)}`,
+      `bud=${JSON.stringify((globalThis as { __SQC_ANKLE_BUDGET?: unknown }).__SQC_ANKLE_BUDGET ?? null)}`,
+      `wf=${JSON.stringify((globalThis as { __SQC_WRENCH_FOOT?: unknown }).__SQC_WRENCH_FOOT ?? null)}`,
       `flatq=${JSON.stringify((globalThis as { __SQC_FOOT_FLAT_QREF?: unknown }).__SQC_FOOT_FLAT_QREF ?? null)}`,
       `cmd=${JSON.stringify((globalThis as { __SQC_STAGE1_CMD?: unknown }).__SQC_STAGE1_CMD ?? null)}`,
       `fw=${JSON.stringify((globalThis as { __SQC_FINAL_WRITER?: unknown }).__SQC_FINAL_WRITER ?? null)}`,

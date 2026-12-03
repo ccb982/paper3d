@@ -25,6 +25,8 @@ export function stage1Frame(w: World, st: Stage0State, mass: number, applyExt = 
   };
   const copResidual = Math.max(Math.abs(st.feet[0].copX - target.copL), Math.abs(st.feet[1].copX - target.copR));
   const minReserve = Math.min(st.feet[0].ankleReserve, st.feet[1].ankleReserve);
+  const gripBudget = Math.max(0, Math.min(1, Math.min(st.feet[0].gripFootWeight, st.feet[1].gripFootWeight)));
+  const footPoseBudget = Math.max(0, Math.min(1, Math.min(st.feet[0].cwcMargin, st.feet[1].cwcMargin)));
   const supportScale = target.feasible ? Math.max(0, Math.min(1, minReserve / 0.15)) : 0;
   const out: Stage1Out = {
     W_L: W(0),
@@ -46,6 +48,8 @@ export function stage1Frame(w: World, st: Stage0State, mass: number, applyExt = 
     supportScale,
     copResidual,
     ankleReserveUsed: Math.max(0, Math.min(1, 1 - minReserve)),
+    gripBudget,
+    footPoseBudget,
     feasible: target.feasible,
   };
   (globalThis as { __SQC_STAGE1_OUT?: unknown }).__SQC_STAGE1_OUT = out;

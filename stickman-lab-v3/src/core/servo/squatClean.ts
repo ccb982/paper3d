@@ -761,12 +761,36 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     if (!ikHipYs) { ikHipYs = new Map(); _supportIkHipYRef.set(st, ikHipYs); }
     if (!ikHipYs.has(s)) ikHipYs.set(s, legS.hip.y);
     const lockIkHipY = num('SQC_IK_LOCK_HIP_Y', 1) !== 0;
-    const hipTargetIk = { x: hipXZ[s].x, y: lockIkHipY ? ikHipYs.get(s)! : legS.hip.y, z: hipXZ[s].z };
-    const ikFootTarget = footTargetPose ? { x: footTargetPose.p.x, y: footTargetPose.p.y, z: footTargetPose.p.z } : null;
+    let hipTargetIk = { x: hipXZ[s].x, y: lockIkHipY ? ikHipYs.get(s)! : legS.hip.y, z: hipXZ[s].z };
+    if (num('SQC_SHANK_STRATEGY', 0) !== 0) {
+      const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ gripState: string; supportAreaTrend: number; supportCenterX: number; supportCenterZ: number }> } }).__SQC_STAGE0;
+      const feet0 = st0?.feet;
+      const need = !!feet0?.some((f) => f.gripState === 'rocking' || f.gripState === 'slipping' || f.supportAreaTrend < -Math.abs(num('SQC_SHANK_AREA_TREND', 0.02)));
+      if (need && feet0 && feet0.length > 0) {
+        const scx = feet0.reduce((a, f) => a + f.supportCenterX, 0) / feet0.length;
+        const scz = feet0.reduce((a, f) => a + f.supportCenterZ, 0) / feet0.length;
+        const gain = num('SQC_SHANK_COM_K', 0.5);
+        const cap = Math.abs(num('SQC_SHANK_COM_CAP', 0.08));
+        const dx = Math.max(-cap, Math.min(cap, gain * (scx - ctl.sensors.com[0]!)));
+        const dz = Math.max(-cap, Math.min(cap, gain * (scz - ctl.sensors.com[2]!)));
+        hipTargetIk = { ...hipTargetIk, x: hipTargetIk.x + dx, z: hipTargetIk.z + dz };
+        (globalThis as { __SQC_SHANK_STRATEGY?: unknown }).__SQC_SHANK_STRATEGY = { t: w.clock, dx, dz, need, scx, scz };
+      }
+    }
+    const footBody = w.body.bodies[w.body.indexByKey.get(`foot_${s}`) ?? -1];
+    const actualFoot = footBody ? footBody.translation() : null;
+    const ikFootTarget = actualFoot ? { x: actualFoot.x, y: actualFoot.y, z: actualFoot.z } : null;
     const ikForVis = worldGripOn && ikFootTarget ? solveShankIKToFoot(w, legS, hipTargetIk, ikFootTarget) : null;
+    const targetFoot = footTargetPose ? { x: footTargetPose.p.x, y: footTargetPose.p.y, z: footTargetPose.p.z } : null;
+    const footLock = Math.max(0, Math.min(1, num('SQC_IK_FOOT_LOCK', 1)));
+    const controlFoot = actualFoot && targetFoot
+      ? { x: actualFoot.x + footLock * (targetFoot.x - actualFoot.x), y: actualFoot.y + footLock * (targetFoot.y - actualFoot.y), z: actualFoot.z + footLock * (targetFoot.z - actualFoot.z) }
+      : actualFoot;
+    const ikControl = worldGripOn && controlFoot ? solveShankIKToFoot(w, legS, hipTargetIk, controlFoot) : null;
+    (globalThis as { __SQC_IK_CTRL?: unknown }).__SQC_IK_CTRL = { actualFoot, targetFoot, controlFoot, footLock, ikControl: !!ikControl, t: w.clock };
     (globalThis as { __SQC_IK_GATE?: unknown }).__SQC_IK_GATE = { worldGripOn, hasFoot: !!ikFootTarget, ikForVis: !!ikForVis, t: w.clock };
     (globalThis as { __SQC_POSTURE_GATE?: unknown }).__SQC_POSTURE_GATE = { t: w.clock, at: 'before-worldIk' };
-    const worldIk = ikForVis;
+    const worldIk = ikControl;
     if (ikForVis && ikFootTarget) {
       const H = hipTargetIk; const A = ikFootTarget;
       const ux = A.x - H.x, uy = A.y - H.y, uz = A.z - H.z;
@@ -784,7 +808,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       ov[s] = { H, A, targetKnee, qRef: { hip2: ikForVis.hip2, knee2: ikForVis.knee2, foot2: ikForVis.foot2 }, t: w.clock };
       gv.__SQC_WORLD_IK = ov;
     }
-    const supportPdScale = Math.abs(num('SQC_SUPPORT_PD_SCALE', 0.3));
+    const supportPdScale = Math.abs(num('SQC_SUPPORT_PD_SCALE', 0.2));
     const kneeCap = Math.abs(num('SQC_SUPPORT_CAP', 250));
     if (hi >= 0) {
       const q = w.body.dofs[hi]!.angle;
@@ -795,13 +819,13 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       const maxStep = Math.abs(num('SQC_HIP2_TARGET_SLEW', 0));
       const target = Math.max(prevTarget - maxStep, Math.min(prevTarget + maxStep, targetRaw));
       if (s === 'l') hipHold.l = target; else hipHold.r = target;
-      pdg.hip.hip2(s, target, Math.abs(num('SQC_HIP2_KP', 50)) * supportPdScale, Math.abs(num('SQC_HIP2_KD', 2)) * supportPdScale, Math.abs(num('SQC_HIP2_CAP', 400)), 'squat.hip2', 0);
+      pdg.hip.hip2(s, target, Math.abs(num('SQC_HIP2_KP', 30)) * supportPdScale, Math.abs(num('SQC_HIP2_KD', 2)) * supportPdScale, Math.abs(num('SQC_HIP2_CAP', 400)), 'squat.hip2', 0);
       if (useStage1) pdg.hip.feedforward(s, 'hip', 2, s === 'l' ? stage1Cmd!.hipL : stage1Cmd!.hipR, Math.abs(num('SQC_HIP2_CAP', 400)), 'muscle.hip');
     }
     if (ki >= 0) {
       const q = w.body.dofs[ki]!.angle;
       const target = worldIk ? worldIk.knee2 : q;
-      const kp = Math.abs(num('SQC_SUPPORT_KP', 50) + num('SQC_KNEE_PAS_K', 120));
+      const kp = Math.abs(num('SQC_SUPPORT_KP', 30) + num('SQC_KNEE_PAS_K', 120));
       const kd = Math.abs(num('SQC_KNEE_KD', 8) + num('SQC_KNEE_PAS_B', 6));
       pdg.shank.knee2(s, target, kp * supportPdScale, kd * supportPdScale, Math.min(kneeCap, kneeCap), 'squat.knee2', 0);
       if (useStage1) pdg.shank.feedforward(s, 'knee', 2, s === 'l' ? stage1Cmd!.kneeL : stage1Cmd!.kneeR, kneeCap, 'muscle.knee');
@@ -820,11 +844,47 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   }
 }
 
+const qMul = (a: { x: number; y: number; z: number; w: number }, b: { x: number; y: number; z: number; w: number }): { x: number; y: number; z: number; w: number } => ({
+  x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+  y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+  z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+  w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+});
+
+function levelFootTargets(ctl: ControlModule): void {
+  const mode = num('SQC_FOOT_TARGET_FLAT', 1);
+  if (mode === 0) return;
+  for (const s of ['l', 'r'] as const) {
+    const t = ctl.footAnkle.world.pose.get(s);
+    if (!t) continue;
+    if (mode === 2) { t.q = { x: 0, y: 0, z: 0, w: 1 }; continue; }
+    const q = t.q;
+    const nx = 2 * (q.y * 0 - q.z * 1);
+    const ny = 2 * (q.z * 0 - q.x * 0);
+    const nz = 2 * (q.x * 1 - q.y * 0);
+    const nRaw = { x: 0 + q.w * nx + q.y * nz - q.z * ny, y: 1 + q.w * ny + q.z * nx - q.x * nz, z: 0 + q.w * nz + q.x * ny - q.y * nx };
+    const flip = nRaw.y < 0 ? -1 : 1;
+    const n = { x: flip * nRaw.x, y: flip * nRaw.y, z: flip * nRaw.z };
+    const len = Math.hypot(n.x, n.y, n.z) || 1;
+    const ux = n.x / len, uy = n.y / len, uz = n.z / len;
+    const angle = Math.acos(Math.max(-1, Math.min(1, uy)));
+    if (angle < 1e-6) continue;
+    const ax = { x: uz, y: 0, z: -ux };
+    const al = Math.hypot(ax.x, ax.y, ax.z);
+    if (al < 1e-9) continue;
+    const h = angle * 0.5;
+    const sh = Math.sin(h);
+    const qc = { x: ax.x / al * sh, y: ax.y / al * sh, z: ax.z / al * sh, w: Math.cos(h) };
+    t.q = qMul(qc, q);
+  }
+}
+
 export function squatFrame(w: World, ctl: ControlModule, st: CS): void {
   const g = globalThis as { __V3_SQUAT_FRAME_CLOCK?: number };
   if (g.__V3_SQUAT_FRAME_CLOCK === w.clock) return;
   g.__V3_SQUAT_FRAME_CLOCK = w.clock;
   sampleMotionAcceleration(w);
+  levelFootTargets(ctl);
   courtStep(w, ctl, st);
   if (st.handoff) {
     let h = _handoff.get(st);
@@ -834,6 +894,15 @@ export function squatFrame(w: World, ctl: ControlModule, st: CS): void {
       h = { t0: w.clock, angles };
       _handoff.set(st, h);
       resetFootPoseRefs(w);
+      for (const s of ['l', 'r'] as const) {
+        const t = ctl.footAnkle.world.pose.get(s);
+        const bi = w.body.indexByKey.get(`foot_${s}`);
+        if (!t || bi === undefined) continue;
+        const p = w.body.bodies[bi]!.translation();
+        const q = w.body.bodies[bi]!.rotation();
+        t.p = { x: p.x, y: p.y, z: p.z };
+        t.q = { x: q.x, y: q.y, z: q.z, w: q.w };
+      }
     }
     const u = Math.max(0, Math.min(1, (w.clock - h.t0) / 0.50));
     setHandoff(w, { u, angles: h.angles });

@@ -82,7 +82,18 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
         const wTask = sd === side && footWrench.active ? footWrench : null;
         const tz = (c2 - f2.footX) * fz2 + (wTask?.mz ?? 0);
         const tx = wTask?.mx ?? 0;
-        const stau = support6dTau({ w, side: sd, x: f2.footX, y: f2.footY, z: f2.footZ, wrench: [0, fz2, 0, tx, 0, tz] });
+        const slipDamp = Math.abs(num('SQC_SLIP_DAMP', 0));
+        let fxD = 0;
+        let fzD = 0;
+        if (slipDamp > 0 && f2.gripState === 'slipping') {
+          const bi = w.body.indexByKey.get(`foot_${sd}`);
+          if (bi !== undefined) {
+            const fv = w.body.bodies[bi]!.linvel();
+            fxD = Math.max(-100, Math.min(100, -slipDamp * fv.x));
+            fzD = Math.max(-100, Math.min(100, -slipDamp * fv.z));
+          }
+        }
+        const stau = support6dTau({ w, side: sd, x: f2.footX, y: f2.footY, z: f2.footZ, wrench: [fxD, fz2, fzD, tx, 0, tz] });
         for (let k = 0; k < stau.dofs.length; k++) {
           const di = dyn.dofs.indexOf(stau.dofs[k]!);
           if (di >= 0) contact[di]! += stau.tau[k]!;
@@ -225,15 +236,19 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
         const rollLim = Math.abs(num('SQC_ANKLE_ROLL_LIMIT', 20 * Math.PI / 180));
         const pitchMin = -Math.abs(num('SQC_ANKLE_PITCH_MIN', 40 * Math.PI / 180));
         const pitchMax = Math.abs(num('SQC_ANKLE_PITCH_MAX', 30 * Math.PI / 180));
-        pd0 = kpA * (f.ankleRef0 - q0) - kdA * v0;
-        pd2 = kpA * (f.ankleRef2 - q2) - kdA * v2;
+        const footOff0 = f.footTarget?.[0] ?? 0;
+        const footOff2 = f.footTarget?.[2] ?? 0;
+        const ref0 = f.ankleRef0 + footOff0;
+        const ref2 = f.ankleRef2 + footOff2;
+        pd0 = kpA * (ref0 - q0) - kdA * v0;
+        pd2 = kpA * (ref2 - q2) - kdA * v2;
         if (q0 > rollLim) pd0 -= limK * (q0 - rollLim);
         if (q0 < -rollLim) pd0 -= limK * (q0 + rollLim);
         if (q2 > pitchMax) pd2 -= limK * (q2 - pitchMax);
         if (q2 < pitchMin) pd2 -= limK * (q2 - pitchMin);
         (globalThis as { __SQC_ANKLE_PD?: Record<string, unknown> }).__SQC_ANKLE_PD = {
           ...((globalThis as { __SQC_ANKLE_PD?: Record<string, unknown> }).__SQC_ANKLE_PD ?? {}),
-          [side]: { q0, q2, ref0: f.ankleRef0, ref2: f.ankleRef2, pd0, pd2, supportAnkle },
+          [side]: { q0, q2, ref0, ref2, pd0, pd2, supportAnkle },
         };
       }
       const budgetOn = num('SQC_ANKLE_BUDGET', 1) !== 0;
@@ -253,6 +268,23 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
         ankleCmd = shape(`foot_${side}`, supportAnkle);
         foot0Cmd = Math.max(-capA, Math.min(capA, pd0));
         ankleCmd = Math.max(-capA, Math.min(capA, ankleCmd + pd2));
+      }
+      if (num('SQC_GRIP_DAMP', 0) !== 0 && f.gripState === 'slipping') {
+        const j0 = w.body.dofByName(`foot_${side}`, 0);
+        const j2 = w.body.dofByName(`foot_${side}`, 2);
+        const v0 = j0 >= 0 ? w.body.dofs[j0]!.vel : 0;
+        const v2 = j2 >= 0 ? w.body.dofs[j2]!.vel : 0;
+        const kd0 = Math.abs(num('SQC_GRIP_DAMP_KD0', 5));
+        const kd2 = Math.abs(num('SQC_GRIP_DAMP_KD2', 5));
+        const capD = Math.abs(num('SQC_GRIP_DAMP_CAP', 30));
+        const d0 = Math.max(-capD, Math.min(capD, -kd0 * v0));
+        const d2 = Math.max(-capD, Math.min(capD, -kd2 * v2));
+        foot0Cmd = Math.max(-capD, Math.min(capD, foot0Cmd + d0));
+        ankleCmd = Math.max(-capD, Math.min(capD, ankleCmd + d2));
+        (globalThis as { __SQC_GRIP_DAMP?: Record<string, unknown> }).__SQC_GRIP_DAMP = {
+          ...((globalThis as { __SQC_GRIP_DAMP?: Record<string, unknown> }).__SQC_GRIP_DAMP ?? {}),
+          [side]: { state: f.gripState, v0, v2, d0, d2 },
+        };
       }
       if (footWrench.active) {
         (globalThis as { __SQC_WRENCH_FOOT?: Record<string, unknown> }).__SQC_WRENCH_FOOT = {

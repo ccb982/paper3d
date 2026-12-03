@@ -27,7 +27,8 @@ export function footOrientationWrench(
   rollRate: number,
   pitchRate: number,
 ): FootWrenchTaskOutput {
-  if (num('SQC_WRENCH_FOOT_TASK', 1) === 0 || !f.contact) {
+  const gripOn = num('SQC_GRIP_GATE', 0) !== 0;
+  if (num('SQC_WRENCH_FOOT_TASK', 1) === 0 || !f.contact || (gripOn && (!f.footOrientationAllowed || f.gripFootWeight <= 0))) {
     return { active: false, mx: 0, mz: 0, residual: 0, scale: 0, requestShank: false };
   }
   const kpBase = Math.abs(num('SQC_WRENCH_FOOT_KP', 4));
@@ -36,7 +37,7 @@ export function footOrientationWrench(
   const kp = kpBase + kpBig * errNorm;
   const kd = Math.abs(num('SQC_WRENCH_FOOT_KD', 0.5));
   const sign = num('SQC_WRENCH_FOOT_SIGN', 1);
-  const scale = 1;
+  const scale = gripOn ? Math.max(0, Math.min(1, f.gripFootWeight)) : 1;
   // x moment -> pitch (normal tilts in z), z moment -> roll (normal tilts in x).
   const mxDes = sign * scale * (kp * f.footPitchTargetError - kd * pitchRate);
   const mzDes = sign * scale * (kp * f.footRollTargetError - kd * rollRate);

@@ -1,13 +1,13 @@
 import type { World } from '../world';
 import { sampleFootContact } from './footContact';
-import type { Stage0FootState, Stage0GripLevel, Stage0State } from './pipelineTypes';
+import type { Stage0FootState, Stage0GripLevel, Stage0GripState, Stage0State } from './pipelineTypes';
 import { estimateFootPose } from './footPose';
 
 const _footRef = new WeakMap<World, Partial<Record<'l' | 'r', { roll: number; pitch: number }>>>();
 const _footTargetActive = new WeakMap<World, Partial<Record<'l' | 'r', boolean>>>();
-const _ankleRef = new WeakMap<World, Partial<Record<'l' | 'r', { a0: number; a2: number }>>>();
+const _gripArea = new WeakMap<World, Partial<Record<'l' | 'r', { area: number; t: number }>>>();
 
-export function resetFootPoseRefs(w: World): void { _footRef.delete(w); _footTargetActive.delete(w); _ankleRef.delete(w); }
+export function resetFootPoseRefs(w: World): void { _footRef.delete(w); _footTargetActive.delete(w); _gripArea.delete(w); }
 
 export interface Stage0Ctl {
   sensors: { com: Float64Array; comVel: Float64Array };
@@ -27,6 +27,7 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
   const q = new Float64Array(w.body.dofs.length);
   const qd = new Float64Array(w.body.dofs.length);
   for (let i = 0; i < q.length; i++) { q[i] = w.body.dofs[i]!.angle; qd[i] = w.body.dofs[i]!.vel; }
+  const gripModeOn = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_GRIP_MODE ?? 0) !== 0;
   const anchors = (globalThis as { __SQC_FOOT_ANCHOR?: Record<string, { active?: number; err?: number }> }).__SQC_FOOT_ANCHOR;
   const foot = (side: 'l' | 'r'): Stage0FootState => {
     const fc = sampleFootContact(w, side);
@@ -35,12 +36,10 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     if (!refs) { refs = {}; _footRef.set(w, refs); }
     if (!refs[side] && fc.flat) refs[side] = { roll: pose.worldRoll, pitch: pose.worldPitch };
     const ref = refs[side];
-    let ankleRefs = _ankleRef.get(w);
-    if (!ankleRefs) { ankleRefs = {}; _ankleRef.set(w, ankleRefs); }
     const ai0 = w.body.dofByName(`foot_${side}`, 0);
     const ai2 = w.body.dofByName(`foot_${side}`, 2);
-    if (!ankleRefs[side] && fc.flat) ankleRefs[side] = { a0: ai0 >= 0 ? w.body.dofs[ai0]!.angle : 0, a2: ai2 >= 0 ? w.body.dofs[ai2]!.angle : 0 };
-    const ankleRef = ankleRefs[side];
+    const ankleNow0 = ai0 >= 0 ? w.body.dofs[ai0]!.angle : 0;
+    const ankleNow2 = ai2 >= 0 ? w.body.dofs[ai2]!.angle : 0;
     const footRollError = ref ? pose.worldRoll - ref.roll : 0;
     const footPitchError = ref ? pose.worldPitch - ref.pitch : 0;
     const a = anchors?.[side];
@@ -92,8 +91,8 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     if (fc.contact && ref) {
       const enterMargin = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE0_FOOT_ENTER_MARGIN ?? 0.02));
       const exitMargin = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE0_FOOT_EXIT_MARGIN ?? 0.03));
-      const enterTilt = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE0_FOOT_ENTER_TILT ?? 0.15));
-      const exitTilt = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE0_FOOT_EXIT_TILT ?? 0.10));
+      const enterTilt = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE0_FOOT_ENTER_TILT ?? 0.05));
+      const exitTilt = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE0_FOOT_EXIT_TILT ?? 0.03));
       let activeMap = _footTargetActive.get(w);
       if (!activeMap) { activeMap = {}; _footTargetActive.set(w, activeMap); }
       const prev = activeMap[side] ?? false;
@@ -103,11 +102,11 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       activeMap[side] = targetActive;
     }
     if (targetActive && fc.contact && ref) {
-      const rollGain = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE0_FOOT_ROLL_GAIN ?? 0.10));
-      const pitchGain = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE0_FOOT_PITCH_GAIN ?? 0.0));
+      const rollGain = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE0_FOOT_ROLL_GAIN ?? 0.3));
+      const pitchGain = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE0_FOOT_PITCH_GAIN ?? 0.3));
       const cap = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE0_FOOT_TARGET_CAP ?? 0.15));
-      footTarget[0] = Math.max(-cap, Math.min(cap, -rollGain * footRollError));
-      footTarget[2] = Math.max(-cap, Math.min(cap, -pitchGain * footPitchError));
+      footTarget[0] = Math.max(-cap, Math.min(cap, -rollGain * pose.worldRoll));
+      footTarget[2] = Math.max(-cap, Math.min(cap, -pitchGain * pose.worldPitch));
     }
     const footTargetWeight = targetActive
       ? Math.max(0, Math.min(1, cwcOk ? Math.min(1, fc.copMarginNorm / 0.03) : 0))
@@ -118,6 +117,9 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       if (c.lz > 0) edgeLoad.toe += c.fn; else edgeLoad.heel += c.fn;
     }
     const contactAreaRatio = Math.max(0, Math.min(1, fc.supportPolygonArea / 0.018));
+    const supportAreaRatio = Math.max(0, fc.supportPolygonArea / 0.018);
+    const supportCenterX = fc.supportPolygon.length > 0 ? fc.supportPolygon.reduce((a, p) => a + p.x, 0) / fc.supportPolygon.length : fc.footX;
+    const supportCenterZ = fc.supportPolygon.length > 0 ? fc.supportPolygon.reduce((a, p) => a + p.z, 0) / fc.supportPolygon.length : fc.footZ;
     const forceConf = Math.max(0, Math.min(1, fc.fzFiltered / (0.1 * w.sk.massTotal * 9.81)));
     const areaConf = Math.max(0, Math.min(1, fc.supportPolygonArea / 0.002));
     const normalConf = Math.max(0, Math.min(1, (fc.soleNormal[1] - 0.5) / 0.5));
@@ -136,10 +138,12 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     };
     const cwcMarginReason: string[] = [];
     let cwcMargin = 0;
+    let frictionMargin = 0;
     if (fc.contact && fc.fzFiltered > 1) {
       const fzN = Math.max(1, fc.fzFiltered);
       const tangent = Math.hypot(fc.contactWrench.fx, fc.contactWrench.fz);
       const frictionM = (mu * fzN - tangent) / Math.max(1, mu * fzN);
+      frictionMargin = frictionM;
       const rollM = (Math.abs(fc.copHalfZ) * fzN - Math.abs(fc.contactWrench.mx)) / Math.max(1e-6, Math.abs(fc.copHalfZ) * fzN);
       const pitchM = (Math.abs(fc.copHalfX) * fzN - Math.abs(fc.contactWrench.mz)) / Math.max(1e-6, Math.abs(fc.copHalfX) * fzN);
       const copM = fc.copMarginNorm;
@@ -151,6 +155,25 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     } else {
       cwcMarginReason.push('no-contact');
     }
+    let gripAreas = _gripArea.get(w);
+    if (!gripAreas) { gripAreas = {}; _gripArea.set(w, gripAreas); }
+    const prevArea = gripAreas[side];
+    const supportAreaTrend = prevArea ? (fc.supportPolygonArea - prevArea.area) / Math.max(1e-4, w.clock - prevArea.t) / 0.018 : 0;
+    gripAreas[side] = { area: fc.supportPolygonArea, t: w.clock };
+    const slipSpeed = fc.footSpeed;
+    const footRotationRate = footAngVel;
+    const gripStateReason: string[] = [];
+    let gripState: Stage0GripState = 'stable';
+    if (!fc.contact) { gripState = 'lost'; gripStateReason.push('no-contact'); }
+    else if (slip || frictionUse > 1 || frictionMargin <= 0.02 || slipSpeed > Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_GRIP_SLIP_V ?? 0.12))) { gripState = 'slipping'; gripStateReason.push('slip/friction'); }
+    else if (footRotationRate > Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_GRIP_ROCK_V ?? 1.5)) || fc.footTilt > Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_GRIP_ROCK_TILT ?? 0.35)) || supportAreaTrend < -Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_GRIP_AREA_TREND ?? 0.02))) { gripState = 'rocking'; gripStateReason.push('rocking/area-trend'); }
+    else if (supportAreaRatio < Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_GRIP_PARTIAL_AREA ?? 0.8)) || cwcMargin < Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_GRIP_PARTIAL_CWC ?? 0.25))) { gripState = 'partial'; gripStateReason.push('partial-support'); }
+    const footOrientationAllowed = !gripModeOn || gripState === 'stable' || gripState === 'partial';
+    const gripFootWeight = gripState === 'stable'
+      ? 1
+      : gripState === 'partial'
+        ? Math.max(0, Math.min(0.5, Math.min(1, supportAreaRatio / Math.max(1e-6, Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_GRIP_PARTIAL_AREA ?? 0.8)))) * 0.5))
+        : 0;
     return {
       side,
       contact: fc.contact,
@@ -187,12 +210,14 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       footPitchTarget: 0,
       footRollTargetError: 0,
       footPitchTargetError: 0,
+      footPoseError: [0, 0, 0],
+      footAngularVelocity: [0, 0, 0],
       footOrientationWeight: 0,
       footRelRoll: pose.relRoll,
       footRelPitch: pose.relPitch,
-      ankleRefReady: !!ankleRef,
-      ankleRef0: ankleRef?.a0 ?? 0,
-      ankleRef2: ankleRef?.a2 ?? 0,
+      ankleRefReady: fc.contact,
+      ankleRef0: ankleNow0,
+      ankleRef2: ankleNow2,
       footRollError,
       footPitchError,
       footRefReady: !!ref,
@@ -203,8 +228,19 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       contactPatch: fc.contactPoints,
       contactWrench: fc.contactWrench,
       supportPolygonArea: fc.supportPolygonArea,
+      supportAreaRatio,
+      supportAreaTrend,
+      supportCenterX,
+      supportCenterZ,
       contactAreaRatio,
       contactConfidence,
+      frictionMargin,
+      slipSpeed,
+      footRotationRate,
+      gripState,
+      gripStateReason: gripStateReason.join(',') || 'stable',
+      footOrientationAllowed,
+      gripFootWeight,
       cwcMargin,
       cwcMarginReason: cwcMarginReason.join(',') || 'ok',
       rightingMode: 'hold',
@@ -265,18 +301,23 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     f.footPitchTarget = groundPitch;
     f.footRollTargetError = wrap(groundRoll - f.footWorldRoll);
     f.footPitchTargetError = wrap(groundPitch - f.footWorldPitch);
-    f.footOrientationWeight = f.contact && f.cwcOk
-      ? Math.max(0, Math.min(1, f.copMarginNorm / 0.1))
-      : 0;
+    f.footPoseError = [f.footRollTargetError, f.footPitchTargetError, 0];
+    f.footAngularVelocity = [0, 0, f.footAngVel];
+    f.footOrientationWeight = gripModeOn
+      ? (f.footOrientationAllowed ? Math.min(f.gripFootWeight, f.cwcOk ? Math.max(0, Math.min(1, f.copMarginNorm / 0.1)) : 0) : 0)
+      : (f.contact && f.cwcOk ? Math.max(0, Math.min(1, f.copMarginNorm / 0.1)) : 0);
     const err = Math.max(Math.abs(f.footRollTargetError), Math.abs(f.footPitchTargetError));
     if (!f.contact) {
       f.rightingMode = 'hold';
       f.rightingReason = 'no-contact';
+    } else if (gripModeOn && (f.gripState === 'rocking' || f.gripState === 'slipping')) {
+      f.rightingMode = 'shank';
+      f.rightingReason = `grip:${f.gripState}`;
     } else if (f.contactConfidence < confGate) {
       f.rightingMode = 'hold';
       f.rightingReason = `confidence:${f.contactConfidence.toFixed(2)}`;
     } else if (err > errGate) {
-      if (f.cwcOk && f.cwcMargin >= Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_RIGHTING_CWC ?? 0.2)) && f.ankleReserve >= reserveGate) {
+      if ((!gripModeOn || f.footOrientationAllowed) && f.cwcOk && f.cwcMargin >= Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_RIGHTING_CWC ?? 0.2)) && f.ankleReserve >= reserveGate) {
         f.rightingMode = 'foot';
         f.rightingReason = `err:${err.toFixed(3)}`;
       } else {
