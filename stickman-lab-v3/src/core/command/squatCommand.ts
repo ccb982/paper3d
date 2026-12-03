@@ -4,8 +4,6 @@ import type { CourtState } from '../court';
 import { squatFrame } from '../servo/squat';
 import { proposeFootPosture } from './footPosture';
 import { poseFrame } from '../servo/poseFrame';
-import { getStage0 } from '../servo/stage0Frame';
-import { stage1Frame } from '../servo/stage1Frame';
 import { detectStage2 } from '../servo/stage2Detect';
 import { updateStage2Gains } from '../servo/stage2Gains';
 import { authorityStage2 } from '../servo/stage2Authority';
@@ -47,7 +45,6 @@ export class SquatCommand implements LowerBodyCommand {
       const footTargets = ctl.footAnkle.getTargets();
       if (footTargets) proposeFootPosture(ctx.world, footTargets, 'squat.footPosture');
       if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_POSEREF ?? '1') === '1') poseFrame(ctx.world);
-      if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE1_EXT ?? '1') === '1') stage1Frame(ctx.world, getStage0(ctx.world, ctl), ctx.world.sk.massTotal, true);
       const st2 = detectStage2(ctx.world, ctl);
       (globalThis as { __SQC_STAGE2_STATE?: unknown }).__SQC_STAGE2_STATE = st2;
       updateStage3Gate(ctx.world, st2);

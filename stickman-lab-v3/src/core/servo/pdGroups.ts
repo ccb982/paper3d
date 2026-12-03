@@ -50,15 +50,15 @@ function stepState(
 export class HipTaskPD {
   constructor(private readonly w: World, private readonly write: PdWriter) {}
 
-  hip0(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri = PRI.reflex, passiveScale = 1): void {
+  hip0(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, passiveScale = 1): void {
     this.apply(side, 'hip', 0, target, kp, kd, cap, src, ff, pri, passiveScale);
   }
 
-  hip1(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri = PRI.reflex): void {
+  hip1(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex): void {
     this.apply(side, 'hip', 1, target, kp, kd, cap, src, ff, pri);
   }
 
-  hip2(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri = PRI.reflex): void {
+  hip2(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex): void {
     this.apply(side, 'hip', 2, target, kp, kd, cap, src, ff, pri);
   }
 
@@ -99,15 +99,15 @@ export class HipTaskPD {
 export class ShankTaskPD {
   constructor(private readonly w: World, private readonly write: PdWriter) {}
 
-  knee0(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri = PRI.reflex, passive = 0): void {
+  knee0(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, passive = 0): void {
     this.apply(side, 'knee', 0, target, kp, kd, cap, src, ff, pri, passive);
   }
 
-  knee1(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri = PRI.reflex): void {
+  knee1(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex): void {
     this.apply(side, 'knee', 1, target, kp, kd, cap, src, ff, pri);
   }
 
-  knee2(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri = PRI.reflex): void {
+  knee2(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex): void {
     this.apply(side, 'knee', 2, target, kp, kd, cap, src, ff, pri);
   }
 
@@ -132,4 +132,37 @@ export class ShankTaskPD {
     const driveFf = ff * (ffScaleOn ? gain : 1);
     this.write(this.w, `${joint}_${side}`, axis, target, kp * gain, kd * gain, cap, src, driveFf, pri, supportP2 + passive);
   }
+}
+
+const _ffLp = new WeakMap<World, Map<number, number>>();
+export function muscleFootFf(
+  w: World, side: 'l' | 'r', axis: 0 | 1 | 2, ff: number, cap: number, src: string, pri: number = PRI.direct,
+): void {
+  const i = w.body.dofByName(`foot_${side}`, axis);
+  if (i < 0) return;
+  let tau = Math.max(-Math.abs(cap), Math.min(Math.abs(cap), ff));
+  const lp = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_MUSCLE_FOOT_LP ?? 0));
+  if (lp > 1e-6) {
+    let m = _ffLp.get(w);
+    if (!m) { m = new Map(); _ffLp.set(w, m); }
+    const prev = m.get(i);
+    if (prev === undefined) m.set(i, tau);
+    else {
+      const a = 1 - Math.exp(-w.dt / lp);
+      tau = prev + (tau - prev) * a;
+      m.set(i, tau);
+    }
+  }
+  if (Math.abs(tau) <= 1e-9) return;
+  propose({ dof: i, kind: 'ext', pri, channel: 'support', tau, src });
+}
+
+export function muscleJointFf(
+  w: World, name: string, axis: number, ff: number, cap: number, src: string, pri: number = PRI.direct,
+): void {
+  const i = w.body.dofByName(name, axis);
+  if (i < 0) return;
+  const tau = Math.max(-Math.abs(cap), Math.min(Math.abs(cap), ff));
+  if (Math.abs(tau) <= 1e-9) return;
+  propose({ dof: i, kind: 'ext', pri, channel: 'support', tau, src });
 }

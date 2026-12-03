@@ -414,7 +414,7 @@ export class ControlModule {
       const squatMode = baseState() === 'squat';
       const SQUAT_WRITERS = new Set([
         'squat.upperBase', 'squat.upperRighting', 'squat.spinePair', 'squat.hip0', 'squat.hip1', 'squat.hip2', 'squat.knee0', 'squat.knee1', 'squat.knee2',
-        'squat.footPosture', 'stage1.tau', 'stage1.flat', 'stage1.ankleRoll',
+        'squat.footPosture', 'muscle.hip', 'muscle.knee', 'muscle.foot0', 'muscle.foot1', 'muscle.foot2',
       ]);
       const lowerExternalNow = (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD === true;
       (globalThis as { __SQC_CONTROL_BUS?: unknown }).__SQC_CONTROL_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length };

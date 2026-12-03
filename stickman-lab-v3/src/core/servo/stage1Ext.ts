@@ -2,7 +2,7 @@ import type { World } from '../world';
 import type { Stage0State, SupportTarget } from './pipelineTypes';
 import { solveStaticLegTorques } from './legInverseDynamics';
 import { ankleSupportCommand } from './ankleSupportCommand';
-import { propose, PRI, PROPOSALS, PROPOSAL_BUS_ID } from '../proposalBus';
+import { PROPOSALS, PROPOSAL_BUS_ID } from '../proposalBus';
 import { stage1PoseGuard } from './stage1PoseGuard';
 import { buildLowerBodyDynamics } from './lowerBodyDynamics';
 import { support6dTau } from './support6dTau';
@@ -17,10 +17,36 @@ const num = (k: string, d: number): number => {
   return Number.isFinite(v) ? v : d;
 };
 
+export interface Stage1MuscleCommand {
+  valid: boolean;
+  hipL: number;
+  hipR: number;
+  kneeL: number;
+  kneeR: number;
+  footL: [number, number, number];
+  footR: [number, number, number];
+  gripL: 'ok' | 'degraded' | 'lost';
+  gripR: 'ok' | 'degraded' | 'lost';
+}
+
+export function emptyStage1Command(): Stage1MuscleCommand {
+  return {
+    valid: false,
+    hipL: 0, hipR: 0, kneeL: 0, kneeR: 0,
+    footL: [0, 0, 0], footR: [0, 0, 0],
+    gripL: 'lost', gripR: 'lost',
+  };
+}
+
+const _cmd = new WeakMap<World, Stage1MuscleCommand>();
+export function getStage1MuscleCommand(w: World): Stage1MuscleCommand | null { return _cmd.get(w) ?? null; }
+export function setStage1MuscleCommand(w: World, cmd: Stage1MuscleCommand): void { _cmd.set(w, cmd); (globalThis as { __SQC_STAGE1_CMD?: unknown }).__SQC_STAGE1_CMD = cmd; }
+export function resetStage1MuscleCommand(w: World): void { _cmd.set(w, emptyStage1Command()); }
+
 export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget): void {
-  if (!target.feasible) { (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = { feasible: 0 }; return; }
+  if (!target.feasible) { resetStage1MuscleCommand(w); (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = { feasible: 0 }; return; }
   const out: Record<string, unknown> = {};
-  let nProposal = 0;
+  const command = emptyStage1Command();
   const guardOn = num('SQC_STAGE1_POSE_GUARD', 0) !== 0;
   const guard = guardOn ? stage1PoseGuard({ w, st, margin: Math.abs(num('SQC_STAGE1_POSE_ERR', 0.12)) }) : { maxErr: 0, scale: 1, ok: true };
   (globalThis as { __SQC_STAGE1_POSE_GUARD?: unknown }).__SQC_STAGE1_POSE_GUARD = guard;
@@ -108,7 +134,7 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
       kd: Math.abs(num('SQC_STAGE1_ANKLE_KD', 0.6)),
       sign: num('SQC_ANKLE_SUPPORT_CMD_SIGN', -1),
     });
-    let footFlatPitch = 0;
+    const footFlat: [number, number, number] = [0, 0, 0];
     if (fc.contact && !fc.flat && fc.footTilt > Math.abs(num('SQC_STAGE1_FLAT_DEAD', 0.03))) {
       const n = fc.soleNormal;
       let ax = n[1] * 0 - n[2] * 1;
@@ -132,17 +158,17 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
           const d = w.body.dofs[j]!;
           const tau = Math.max(-capF, Math.min(capF, tx * d.axisWorld[0]! + ty * d.axisWorld[1]! + tz * d.axisWorld[2]!));
           if (Math.abs(tau) < 1e-9) continue;
-          if (axis === 2) footFlatPitch += tau;
-          else propose({ dof: j, kind: 'ext', pri: PRI.direct, channel: 'support', tau, src: 'stage1.flat' });
+          footFlat[axis] = tau;
         }
       }
     }
-    id = { ...id, ankle: id.ankle + footFlatPitch };
+    id = { ...id, ankle: id.ankle + footFlat[2] };
     (globalThis as { __SQC_ANKLE_CMD?: Record<string, unknown> }).__SQC_ANKLE_CMD = {
       ...((globalThis as { __SQC_ANKLE_CMD?: Record<string, unknown> }).__SQC_ANKLE_CMD ?? {}),
       [side]: { ...ankleInput, ankleX: f.footX, min: f.footX - Math.abs(fc.copHalfX), max: f.footX + Math.abs(fc.copHalfX), tau: ankle.tau, need: ankle.tauNeed, sat: ankle.saturated, feasible: ankle.feasible },
     };
     const footPose = st.feet[side === 'l' ? 0 : 1];
+    let ankleRoll = 0;
     let footPitchCorr = 0;
     if (footPose.contact && Math.abs(footPose.footRollError) > Math.abs(num('SQC_STAGE1_ANKLE_ROLL_DEAD', 0.03))) {
       const j0 = w.body.dofByName(`foot_${side}`, 0);
@@ -155,7 +181,7 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
         const d0 = w.body.dofs[j0]!;
         const rate = av.x * d0.axisWorld[0]! + av.y * d0.axisWorld[1]! + av.z * d0.axisWorld[2]!;
         const tr = Math.max(-capR, Math.min(capR, -kpR * footPose.footRollError - kdR * rate));
-        if (Math.abs(tr) > 1e-9) propose({ dof: j0, kind: 'ext', pri: PRI.direct, channel: 'support', tau: tr, src: 'stage1.ankleRoll' });
+        ankleRoll = tr;
         (globalThis as { __SQC_ANKLE_ROLL?: unknown }).__SQC_ANKLE_ROLL = { t: w.clock, side, err: footPose.footRollError, rate, tau: tr };
       }
     }
@@ -175,9 +201,9 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
       }
     }
     id = { ...id, ankle: id.ankle + footPitchCorr };
-    const put = (name: string, tau: number): void => {
+    const shape = (name: string, tau: number): number => {
       const j = w.body.dofByName(name, 2);
-      if (j < 0) return;
+      if (j < 0) return 0;
       const cap = Math.max(1, w.body.dofs[j]!.tauMax);
       const dampK = name.startsWith('hip_') ? Math.abs(num('SQC_STAGE1_HIP_DAMP', 2)) : name.startsWith('knee_') ? Math.abs(num('SQC_STAGE1_KNEE_DAMP', 8)) : Math.abs(num('SQC_STAGE1_ANKLE_DAMP', 0.5));
       tau -= dampK * w.body.dofs[j]!.vel;
@@ -205,7 +231,7 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
         const err = leg?.[key]?.err ?? 0;
         if (t * err < 0) t = 0;
       }
-      if (Math.abs(t) > 1e-9) { propose({ dof: j, kind: 'ext', pri: PRI.direct, channel: 'support', tau: t, src: 'stage1.tau' }); nProposal++; }
+      return Math.abs(t) > 1e-9 ? t : 0;
     };
     const feasibleGate = num('SQC_STAGE1_FEASIBLE_GATE', 1) !== 0;
     const baseSideOk = !feasibleGate || (fc.contact && id.feasible !== false);
@@ -224,13 +250,27 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
       ...((globalThis as { __SQC_STAGE1_GATE?: Record<string, unknown> }).__SQC_STAGE1_GATE ?? {}),
       [side]: { contact: fc.contact, idFeasible: id.feasible, sideOk, baseSideOk, handoffU: h?.u ?? -1, grip, gripScale },
     };
+    let hipCmd = 0;
+    let kneeCmd = 0;
+    let ankleCmd = 0;
+    let foot0Cmd = 0;
+    let foot1Cmd = 0;
     if (sideOk) {
-      put(`hip_${side}`, id.hip);
-      put(`knee_${side}`, id.knee);
-      put(`foot_${side}`, id.ankle + ankle.tau * gripScale);
+      hipCmd = shape(`hip_${side}`, id.hip);
+      kneeCmd = shape(`knee_${side}`, id.knee);
+      ankleCmd = shape(`foot_${side}`, id.ankle + ankle.tau * gripScale);
+      foot0Cmd = shape(`foot_${side}`, footFlat[0] + ankleRoll);
+      foot1Cmd = shape(`foot_${side}`, footFlat[1]);
     }
-    out[side] = { fz, cop, copZ, id, ankle: ankle.tau * gripScale, ankleRaw: ankle.tau, grip, gripScale, nullProj: num('SQC_STAGE1_NULL', 0), fullId: num('SQC_STAGE1_FULL_ID', 1), sideOk };
+    if (side === 'l') {
+      command.hipL = hipCmd; command.kneeL = kneeCmd; command.footL = [foot0Cmd, foot1Cmd, ankleCmd]; command.gripL = grip;
+    } else {
+      command.hipR = hipCmd; command.kneeR = kneeCmd; command.footR = [foot0Cmd, foot1Cmd, ankleCmd]; command.gripR = grip;
+    }
+    out[side] = { fz, cop, copZ, id, ankle: ankle.tau * gripScale, ankleRaw: ankle.tau, grip, gripScale, hipCmd, kneeCmd, ankleCmd, foot0Cmd, foot1Cmd, nullProj: num('SQC_STAGE1_NULL', 0), fullId: num('SQC_STAGE1_FULL_ID', 1), sideOk };
   }
-  (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = { ...out, proposals: nProposal };
+  command.valid = true;
+  setStage1MuscleCommand(w, command);
+  (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = { ...out, proposals: 0 };
   (globalThis as { __SQC_STAGE1_BUS?: unknown }).__SQC_STAGE1_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length };
 }

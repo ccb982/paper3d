@@ -136,6 +136,9 @@ const run = (): void => {
       `task=${ft?.l?.gripOk ? 1 : 0}${ft?.r?.gripOk ? 1 : 0} pe=${f(ft?.l?.posErr, 3)}/${f(ft?.r?.posErr, 3)} re=${f(ft?.l?.rotErr, 2)}/${f(ft?.r?.rotErr, 2)} ae=${f(ft?.l?.angVelErr, 2)}/${f(ft?.r?.angVelErr, 2)}`,
       `tilt=${f(st0?.feet[0].footTilt, 3)}/${f(st0?.feet[1].footTilt, 3)}`,
       `flatq=${JSON.stringify((globalThis as { __SQC_FOOT_FLAT_QREF?: unknown }).__SQC_FOOT_FLAT_QREF ?? null)}`,
+      `cmd=${JSON.stringify((globalThis as { __SQC_STAGE1_CMD?: unknown }).__SQC_STAGE1_CMD ?? null)}`,
+      `fw=${JSON.stringify((globalThis as { __SQC_FINAL_WRITER?: unknown }).__SQC_FINAL_WRITER ?? null)}`,
+      `aw=${JSON.stringify((()=>{const a=(globalThis as {__SQC_ALL_WRITERS?:Record<string,string[]>}).__SQC_ALL_WRITERS??{};return {f0:a['foot_l/0'],f2:a['foot_l/2'],h2:a['hip_l/2']};})())}`,
       `reason=${st0?.feet[0].copPermitReason}/${st0?.feet[1].copPermitReason}`,
     ].join(' '));
     void q; void ext;

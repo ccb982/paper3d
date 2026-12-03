@@ -33,11 +33,13 @@ import { projectSupportWrench } from './supportWrench';
 import { computeSupportDesired } from './supportDesired';
 import { computeMuscleDamping, computeSoftGate } from './muscleDamping';
 import { getMuscleImpedance } from './muscleImpedance';
+import { getStage1MuscleCommand, resetStage1MuscleCommand } from './stage1Ext';
 import { captureShankLeg, solveShankIKToFoot, type ShankLegRef } from './shankIK';
 import { measureActualForceChain } from './actualForceChain';
 import { solveStaticLegTorques, type LegContactPoint } from './legInverseDynamics';
 import { updateFootAnchor, publishFootAnchors } from './footGrip';
-import { updateStage0 } from './stage0Frame';
+import { updateStage0, getStage0 } from './stage0Frame';
+import { stage1Frame } from './stage1Frame';
 import { resetFootPoseRefs } from './stage0';
 import { solveSupportChainV2 } from './supportChainV2';
 import { setPoseRef } from './poseLayer';
@@ -57,7 +59,7 @@ import { computeFzBudget, resetFzBudget } from './fzBudget';
 import { solveSupportQp } from './supportQp';
 import { readContact, contactActiveFlat, gripOk } from './contactRead';
 import { resetHipTask2 } from './hipTaskPD';
-import { HipTaskPD, ShankTaskPD, resetPdGroups } from './pdGroups';
+import { HipTaskPD, ShankTaskPD, resetPdGroups, muscleFootFf, muscleJointFf } from './pdGroups';
 
 /** 仅保存释放时的姿态目标；不在文档外新增目标。 */
 const _tauPrev = new WeakMap<World, Map<number, number>>();
@@ -182,6 +184,7 @@ export function squatResetLimits(w: World): void {
   _idMode.delete(w as unknown as CS);
   resetFzBudget(w);
   resetHipTask2(w);
+  resetStage1MuscleCommand(w);
   _ikBase.delete(w);
   resetFootSensor(w);
   resetExternalBoundary(w);
@@ -192,7 +195,6 @@ export function squatResetLimits(w: World): void {
 function pd(w: World, name: string, axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, passive = 0): void {
   const i = di(w, name, axis);
   const poseKpIn = kp, poseKdIn = kd;
-  if (num('SQC_STAGE1_ONLY', 1) !== 0 && (src === 'squat.hip2' || src === 'squat.knee2')) ff = 0;
   if (i < 0) return;
   const d = w.body.dofs[i]!;
   const inertia = Math.max(1e-6, (d as unknown as { inertiaLow?: number }).inertiaLow ?? 0.05);
@@ -624,6 +626,9 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   updateFootAnchor(w, 'r', contactStateR.supportActive, footAnchorOn);
   publishFootAnchors(w);
   updateStage0(w, ctl);
+  stage1Frame(w, getStage0(w, ctl), w.sk.massTotal, true);
+  const stage1Cmd = getStage1MuscleCommand(w);
+  const useStage1 = !!stage1Cmd?.valid;
   const supportChainV2On = num('SQC_V2_W', 0) !== 0 && num('SQC_STAGE1_ONLY', 1) === 0;
   const supportChainV2 = supportChainV2On
     ? solveSupportChainV2({
@@ -1218,17 +1223,21 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       const target = Math.max(prevTarget - maxStep, Math.min(prevTarget + maxStep, targetRaw));
       if (s === 'l') hipHold.l = target; else hipHold.r = target;
       hipT = target;
-      hipFf = supportContact ? Math.max(-hipBudget, Math.min(hipBudget, hipBase + proj[0]!)) : 0;
+      const ownHipFf = supportContact ? Math.max(-hipBudget, Math.min(hipBudget, hipBase + proj[0]!)) : 0;
+      hipFf = num('SQC_STAGE1_ONLY', 1) !== 0 ? 0 : ownHipFf;
       pdg.hip.hip2(s, target, Math.abs(num('SQC_HIP2_KP', 50)) * supportPdScale, Math.abs(num('SQC_HIP2_KD', 2)) * supportPdScale, Math.abs(num('SQC_HIP2_CAP', 400)), 'squat.hip2', hipFf);
+      if (useStage1) muscleJointFf(w, `hip_${s}`, 2, s === 'l' ? stage1Cmd!.hipL : stage1Cmd!.hipR, Math.abs(num('SQC_HIP2_CAP', 400)), 'muscle.hip');
     }
     if (ki >= 0) {
       const q = w.body.dofs[ki]!.angle;
       const target = worldIk ? worldIk.knee2 : q;
       kneeT = target;
-      kneeFf = supportContact ? Math.max(-kneeBudget, Math.min(kneeBudget, kneeBase + proj[1]!)) : 0;
+      const ownKneeFf = supportContact ? Math.max(-kneeBudget, Math.min(kneeBudget, kneeBase + proj[1]!)) : 0;
+      kneeFf = num('SQC_STAGE1_ONLY', 1) !== 0 ? 0 : ownKneeFf;
       const kp = Math.abs(num('SQC_SUPPORT_KP', 50) + num('SQC_KNEE_PAS_K', 120));
       const kd = Math.abs(num('SQC_KNEE_KD', 8) + num('SQC_KNEE_PAS_B', 6));
       pdg.shank.knee2(s, target, kp * supportPdScale, kd * supportPdScale, Math.min(Math.abs(num('SQC_SUPPORT_CAP', 250)), kneeBudget), 'squat.knee2', kneeFf);
+      if (useStage1) muscleJointFf(w, `knee_${s}`, 2, s === 'l' ? stage1Cmd!.kneeL : stage1Cmd!.kneeR, Math.min(Math.abs(num('SQC_SUPPORT_CAP', 250)), kneeBudget), 'muscle.knee');
     }
     let ankleFf = 0;
     if (num('SQC_ANKLE_BASE_ON', 1) === 1 && supportContact && contactSupportActive(s) && (num('SQC_FOOT_GRIP_ANKLE_GATE', 0) === 0 || gripOkNow)) {
@@ -1257,6 +1266,20 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       if (ai >= 0 && num('SQC_STAGE1_ONLY', 1) === 0 && Math.abs(ankleFf) > 1e-9) {
         const directSign = num('SQC_ANKLE_DIRECT_SIGN', 1);
         propose({ dof: ai, kind: 'ext', pri: PRI.direct, channel: 'support', tau: ankleFf * directSign * directScale, src: 'lowerCommand.ankleSupport' });
+      }
+    }
+    if (useStage1) {
+      const gate = num('SQC_STAGE1_FOOT_GRIP_GATE', 0) !== 0;
+      const gripNow = s === 'l' ? stage1Cmd!.gripL : stage1Cmd!.gripR;
+      const ff = s === 'l' ? stage1Cmd!.footL : stage1Cmd!.footR;
+      for (const ax of [0, 1, 2] as const) {
+        if (gate && gripNow !== 'ok') continue;
+        const j = w.body.dofByName(`foot_${s}`, ax);
+        if (j < 0) continue;
+        const v = ff[ax] ?? 0;
+        if (Math.abs(v) < 1e-9) continue;
+        const d = w.body.dofs[j]!;
+        muscleFootFf(w, s, ax, v, Math.max(1, d.tauMax), `muscle.foot${ax}`);
       }
     }
     {

@@ -5,6 +5,7 @@ import { squatFrame } from './servo/squat';
 import { supportClean } from './servo/supportClean';
 import { freezeUpperStep } from './servo/rescue';
 import { setHandoffTorque } from './squatHandoffContext';
+import { resetStage1MuscleCommand } from './servo/stage1Ext';
 
 export interface SquatStepResult {
   court: CourtState | null;
@@ -38,6 +39,7 @@ export class SquatRuntime {
     w.controller = ctl;
     w.driveEnabled = true;
     w.reset();
+    resetStage1MuscleCommand(w);
     w.switchPoseState('stand');
     ctl.resetCourt();
     ctl.actions.play('squatDown');
@@ -91,6 +93,7 @@ export class SquatRuntime {
       holdTorques[n] = i >= 0 ? (w.executor.ledger[i]?.applied ?? 0) : 0;
     }
     setHandoffTorque(w, holdTorques);
+    resetStage1MuscleCommand(w);
     ctl.manual.clear();
     this.court = captureSquatCourt(w, ctl);
     this.handoffT = w.clock;
