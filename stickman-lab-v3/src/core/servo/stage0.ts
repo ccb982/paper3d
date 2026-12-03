@@ -5,10 +5,9 @@ import { estimateFootPose } from './footPose';
 
 const _footRef = new WeakMap<World, Partial<Record<'l' | 'r', { roll: number; pitch: number }>>>();
 const _footTargetActive = new WeakMap<World, Partial<Record<'l' | 'r', boolean>>>();
-const _shankRef = new WeakMap<World, Partial<Record<'l' | 'r', { roll: number; pitch: number }>>>();
 const _ankleRef = new WeakMap<World, Partial<Record<'l' | 'r', { a0: number; a2: number }>>>();
 
-export function resetFootPoseRefs(w: World): void { _footRef.delete(w); _footTargetActive.delete(w); _shankRef.delete(w); _ankleRef.delete(w); }
+export function resetFootPoseRefs(w: World): void { _footRef.delete(w); _footTargetActive.delete(w); _ankleRef.delete(w); }
 
 export interface Stage0Ctl {
   sensors: { com: Float64Array; comVel: Float64Array };
@@ -36,12 +35,6 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     if (!refs) { refs = {}; _footRef.set(w, refs); }
     if (!refs[side] && fc.flat) refs[side] = { roll: pose.worldRoll, pitch: pose.worldPitch };
     const ref = refs[side];
-    let shankRefs = _shankRef.get(w);
-    if (!shankRefs) { shankRefs = {}; _shankRef.set(w, shankRefs); }
-    if (!shankRefs[side] && fc.flat) shankRefs[side] = { roll: pose.shankWorldRoll, pitch: pose.shankWorldPitch };
-    const shankRef = shankRefs[side];
-    const shankRollError = shankRef ? pose.shankWorldRoll - shankRef.roll : 0;
-    const shankPitchError = shankRef ? pose.shankWorldPitch - shankRef.pitch : 0;
     let ankleRefs = _ankleRef.get(w);
     if (!ankleRefs) { ankleRefs = {}; _ankleRef.set(w, ankleRefs); }
     const ai0 = w.body.dofByName(`foot_${side}`, 0);
@@ -197,12 +190,6 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       footOrientationWeight: 0,
       footRelRoll: pose.relRoll,
       footRelPitch: pose.relPitch,
-      shankWorldRoll: pose.shankWorldRoll,
-      shankWorldPitch: pose.shankWorldPitch,
-      shankRefReady: !!shankRef,
-      shankRollError,
-      shankPitchError,
-      shankOrientationWeight: fc.contact && cwcOk ? Math.max(0, Math.min(1, fc.copMarginNorm / 0.1)) : 0,
       ankleRefReady: !!ankleRef,
       ankleRef0: ankleRef?.a0 ?? 0,
       ankleRef2: ankleRef?.a2 ?? 0,

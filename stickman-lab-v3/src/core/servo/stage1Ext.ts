@@ -12,7 +12,6 @@ import { slewSupportTau } from './stage1SupportSlew';
 import { buildLegJacobian6, legMassMatrix, projectContactNullM } from './contact6d';
 import { handoffState } from '../squatHandoffContext';
 import { footOrientationWrench } from './contactWrenchTask';
-import { shankHoldTask } from './shankHoldTask';
 import { allocateAnkleBudget } from './ankleBudget';
 
 const num = (k: string, d: number): number => {
@@ -69,9 +68,6 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
     const fbi = w.body.indexByKey.get(`foot_${side}`);
     const fav = fbi === undefined ? { x: 0, y: 0, z: 0 } : w.body.bodies[fbi]!.angvel();
     const footWrench = footOrientationWrench(f, fz, fav.z, fav.x);
-    const sbi = w.body.indexByKey.get(`shin_${side}`);
-    const sav = sbi === undefined ? { x: 0, y: 0, z: 0 } : w.body.bodies[sbi]!.angvel();
-    const shankHold = shankHoldTask(f, sav.z, Math.abs(num('SQC_HIP2_CAP', 400)), Math.abs(num('SQC_SUPPORT_CAP', 250)));
     let id = solveStaticLegTorques(w, side, { ...fc, copX: cop, copZ }, fz, {}, {}, [], 0);
     const baseAnkle = id.ankle;
     if (num('SQC_STAGE1_FULL_ID', 1) !== 0) {
@@ -140,13 +136,6 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
       id = { ...id, hip: pick(`hip_${side}/2`), knee: pick(`knee_${side}/2`), ankle: pick(`foot_${side}/2`) };
     }
     const fullAnkle = id.ankle;
-    if (shankHold.active && (Math.abs(shankHold.hip) > 1e-9 || Math.abs(shankHold.knee) > 1e-9)) {
-      id = { ...id, hip: id.hip + shankHold.hip, knee: id.knee + shankHold.knee };
-      (globalThis as { __SQC_SHANK_HOLD?: Record<string, unknown> }).__SQC_SHANK_HOLD = {
-        ...((globalThis as { __SQC_SHANK_HOLD?: Record<string, unknown> }).__SQC_SHANK_HOLD ?? {}),
-        [side]: { ...shankHold, pitchErr: f.shankPitchError, rollErr: f.shankRollError },
-      };
-    }
     const ankleInput = { fzDes: fz, fzAct: f.fz, copDes: cop, copAct: f.copX, copVel: 0 };
     const ankle = ankleSupportCommand({
       fzDes: fz, fzAct: f.fz, copDes: cop, copAct: f.copX, copVel: 0,
@@ -277,7 +266,7 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
     } else {
       command.hipR = hipCmd; command.kneeR = kneeCmd; command.footR = [foot0Cmd, foot1Cmd, ankleCmd]; command.gripR = grip;
     }
-    out[side] = { fz, cop, copZ, id, baseAnkle, fullAnkle, footWrench, shankHold, anklePdOn, anklePdActive, ankle: ankle.tau * gripScale, ankleRaw: ankle.tau, grip, gripScale, hipCmd, kneeCmd, ankleCmd, foot0Cmd, foot1Cmd, nullProj: num('SQC_STAGE1_NULL', 0), fullId: num('SQC_STAGE1_FULL_ID', 1), sideOk };
+    out[side] = { fz, cop, copZ, id, baseAnkle, fullAnkle, footWrench, anklePdOn, anklePdActive, ankle: ankle.tau * gripScale, ankleRaw: ankle.tau, grip, gripScale, hipCmd, kneeCmd, ankleCmd, foot0Cmd, foot1Cmd, nullProj: num('SQC_STAGE1_NULL', 0), fullId: num('SQC_STAGE1_FULL_ID', 1), sideOk };
   }
   command.valid = true;
   setStage1MuscleCommand(w, command);

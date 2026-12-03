@@ -34,10 +34,7 @@ export interface Stage2PostureCmd {
 
 export function stage2Arbitration(st: Stage2State, budget: SupportBudget | null, world?: object): Stage2PostureCmd {
   const ctx = stage2PostureState(st, budget);
-  const st1 = (globalThis as { __SQC_STAGE1_OUT?: { shankRequest?: number } }).__SQC_STAGE1_OUT;
-  const shankReq = st1?.shankRequest ?? 0;
-  const shankTaskOn = num('SQC_STAGE2_SHANK_TASK', 0) !== 0 && shankReq > 0.5;
-  const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ contact: boolean; flat: boolean; cwcMargin: number; footRollTargetError: number; footPitchTargetError: number; rightingMode: string }> } }).__SQC_STAGE0;
+  const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ contact: boolean; flat: boolean }> } }).__SQC_STAGE0;
   const imp = stage2Impedance(st, ctx.reserve, world);
   const learned = stage2Policy(st, ctx.reserve, ctx.state);
   const phase = getStage2PhaseTable(world)[stage2PhaseOf(ctx.state)];
@@ -57,28 +54,18 @@ export function stage2Arbitration(st: Stage2State, budget: SupportBudget | null,
     const frameAllowed = !!st0?.feet?.[0]?.contact && !!st0?.feet?.[1]?.contact && !!st0?.feet?.[0]?.flat && !!st0?.feet?.[1]?.flat;
     const hip0Bias = frameAllowed ? Math.max(-frameCap, Math.min(frameCap, rollSign * -frameRollKp * st.frameRollError)) : 0;
     const hip1Bias = frameAllowed ? Math.max(-frameCap, Math.min(frameCap, -framePitchKp * st.framePitchError)) : 0;
-    const sf = st0?.feet?.[side === 'l' ? 0 : 1];
-    const shankCwcScale = shankTaskOn && sf?.rightingMode === 'shank'
-      ? Math.max(0, Math.min(1, (sf.cwcMargin ?? 0) / Math.max(1e-6, Math.abs(num('SQC_STAGE2_SHANK_CWC', 0.3)))))
-      : 0;
-    const shankRoll = shankCwcScale * (sf?.footRollTargetError ?? 0);
-    const shankPitch = shankCwcScale * (sf?.footPitchTargetError ?? 0);
-    const shankHip0 = shankRoll * num('SQC_STAGE2_SHANK_HIP0_K', 0.1);
-    const shankHip1 = shankRoll * num('SQC_STAGE2_SHANK_HIP1_K', 0.1);
-    const shankHip2 = shankPitch * num('SQC_STAGE2_SHANK_HIP2_K', -0.1);
-    const shankKnee2 = shankPitch * num('SQC_STAGE2_SHANK_KNEE2_K', -0.1);
     const accScale = ikPriority ? Math.abs(num('SQC_STAGE2_ACC_DAMP_IK_SCALE', 0.2)) : 1;
     return {
-      hipBias: hipBias(st, leg, ctx.state, world) + phase.hip.bias + (lr?.hipBias ?? 0) + shankHip2,
-      kneeBias: kneeBias(st, leg, ctx.state, world) + phase.knee.bias + (lr?.kneeBias ?? 0) + shankKnee2,
+      hipBias: hipBias(st, leg, ctx.state, world) + phase.hip.bias + (lr?.hipBias ?? 0),
+      kneeBias: kneeBias(st, leg, ctx.state, world) + phase.knee.bias + (lr?.kneeBias ?? 0),
       hipKpScale: g.hipKpScale * phase.hip.kpScale + (lr?.hipKpScale ?? 0),
       hipKdScale: g.hipKdScale * phase.hip.kdScale + (lr?.hipKdScale ?? 0),
       kneeKpScale: (g.kneeKpScale * phase.knee.kpScale + (lr?.kneeKpScale ?? 0)) * (kneeIkPriority ? Math.abs(num('SQC_STAGE2_KNEE_IK_KP_BOOST', 1.0)) : 1),
       kneeKdScale: (g.kneeKdScale * phase.knee.kdScale + (lr?.kneeKdScale ?? 0)) * (kneeIkPriority ? Math.abs(num('SQC_STAGE2_KNEE_IK_KD_BOOST', 1.0)) : 1),
       hipAccDamp: accBase * accScale,
       kneeAccDamp: accBase * accScale * (kneeIkPriority ? Math.abs(num('SQC_STAGE2_KNEE_ACC_IK_SCALE', 1.0)) : 1),
-      hip0Bias: hip0Bias + shankHip0,
-      hip1Bias: hip1Bias + shankHip1,
+      hip0Bias,
+      hip1Bias,
       authority: ctx.reserve,
     };
   };
@@ -98,7 +85,6 @@ export function stage2Arbitration(st: Stage2State, budget: SupportBudget | null,
     const auth = 0.5 * (outL.authority + outR.authority);
     outL.authority = auth; outR.authority = auth;
   }
-  (globalThis as { __SQC_STAGE2_SHANK_TASK?: unknown }).__SQC_STAGE2_SHANK_TASK = { req: shankReq, on: shankTaskOn, feet: st0?.feet?.map((f) => ({ mode: f.rightingMode, cwc: f.cwcMargin, roll: f.footRollTargetError, pitch: f.footPitchTargetError })) };
   (globalThis as { __SQC_STAGE2_DETECT?: unknown }).__SQC_STAGE2_DETECT = {
     ikErr: Math.max(Math.abs(st.l.hip.err), Math.abs(st.r.hip.err), Math.abs(st.l.knee.err), Math.abs(st.r.knee.err)),
     accMax: Math.max(Math.abs(st.l.hip.qdd), Math.abs(st.r.hip.qdd), Math.abs(st.l.knee.qdd), Math.abs(st.r.knee.qdd)),

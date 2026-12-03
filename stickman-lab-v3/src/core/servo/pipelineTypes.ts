@@ -54,12 +54,6 @@ export interface Stage0FootState {
   footOrientationWeight: number;
   footRelRoll: number;
   footRelPitch: number;
-  shankWorldRoll: number;
-  shankWorldPitch: number;
-  shankRefReady: boolean;
-  shankRollError: number;
-  shankPitchError: number;
-  shankOrientationWeight: number;
   ankleRefReady: boolean;
   ankleRef0: number;
   ankleRef2: number;
@@ -163,6 +157,5 @@ export interface Stage1Out {
   supportScale: number;
   copResidual: number;
   ankleReserveUsed: number;
-  shankRequest: number;
   feasible: boolean;
 }
