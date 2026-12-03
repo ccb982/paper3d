@@ -49,7 +49,6 @@ type FootTask = Record<string, { gripOk?: boolean; posErr?: number; rotErr?: num
 const g = globalThis as {
   __SQC_STAGE0?: Stage0;
   __SQC_STAGE1?: Stage1;
-  __SQC_STAGE1_LEGACY?: Stage1;
   __SQC_STAGE1_EXT?: Ext;
   __SQC_STAGE1_GATE?: Gate;
   __SQC_GRIP?: Grip;
@@ -98,7 +97,6 @@ const run = (): void => {
     lastRel = rel;
     const st0 = g.__SQC_STAGE0;
     const st1 = g.__SQC_STAGE1;
-    const st1L = g.__SQC_STAGE1_LEGACY;
     const ext = g.__SQC_STAGE1_EXT;
     const gate = g.__SQC_STAGE1_GATE;
     const grip = g.__SQC_GRIP;
@@ -114,7 +112,6 @@ const run = (): void => {
       `fzT=${f(st1?.fzL, 0)}/${f(st1?.fzR, 0)}`,
       `cop=${f(st0?.feet[0].copX, 3)}/${f(st0?.feet[1].copX, 3)}`,
       `copT=${f(st1?.copL, 3)}/${f(st1?.copR, 3)}`,
-      `xcom=${f(st1L?.copL, 3)}/${f(st1L?.copR, 3)}`,
       `mg=${f(st0?.feet[0].sensor.copMarginX, 3)}/${f(st0?.feet[1].sensor.copMarginX, 3)}`,
       `in=${st0?.feet[0].sensor.copInside ? 1 : 0}${st0?.feet[1].sensor.copInside ? 1 : 0}`,
       `flat=${st0?.feet[0].flat ? 1 : 0}${st0?.feet[1].flat ? 1 : 0}`,

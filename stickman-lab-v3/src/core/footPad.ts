@@ -21,7 +21,6 @@
 
 import type { World } from './world';
 import type { Sensors } from './sensors';
-import { supportCmd } from './servo/supportReg';
 import type { ManualControl } from './manual';
 import { baseState } from './servo/baseTable';
 import { ankleCoPTarget } from './servo/ankleCoP';
@@ -99,8 +98,6 @@ interface FootState {
   effDx: number;
   effDz: number;
 }
-
-const copActive = (f: { copValid?: boolean; fz: number }): boolean => !!f.copValid && f.fz > 1;
 
 export class FootPad {
   readonly opt: FootPadOptions;
@@ -235,42 +232,6 @@ export class FootPad {
     // 自动模式由调用方先设置 com 目标（setComTarget 语义）
     if (this.auto) this.autoFromCom(s, this.comTargetX, this.comTargetZ, this.autoKp, this.autoKd, gAbs);
     const squat = baseState() === 'squat';
-    const squatPad = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_SQUAT_FOOTPAD ?? '0') !== '0';
-    if (squat && squatPad) {
-      const gStage1 = globalThis as {
-        __SQC_STAGE1?: { copL: number; copR: number; copZL: number; copZR: number };
-        __SQC_STAGE1_LEGACY?: { copL: number; copR: number; copZL: number; copZR: number };
-      };
-      const target = gStage1.__SQC_STAGE1_LEGACY ?? gStage1.__SQC_STAGE1;
-      for (const f of this.feet) {
-        const idx = f.side === 'l' ? 0 : 1;
-        const sense = s.feet[idx]!;
-        const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ fz: number; contact: boolean; copValid: boolean; copX: number; copZ: number; flat: boolean; copPermit: boolean }> } }).__SQC_STAGE0?.feet?.[idx];
-        const fz = st0?.fz ?? sense.fz;
-        const contact = st0?.contact ?? sense.fz > 1;
-        const copValid = st0?.copValid ?? sense.copValid;
-        const copX = st0?.copX ?? sense.copX;
-        const copZ = st0?.copZ ?? sense.copZ;
-        const loaded = contact && fz >= Math.max(this.opt.minFz, 0.25 * (this.world.body as { sk: { massTotal: number } }).sk.massTotal * 9.81);
-        const tx = f.side === 'l' ? target?.copL : target?.copR;
-        const tz = f.side === 'l' ? target?.copZL : target?.copZR;
-        const dx = loaded && copValid && Number.isFinite(tx) ? Math.max(-this.opt.copBack, Math.min(this.opt.copFwd, tx! - copX)) : 0;
-        const dz = loaded && copValid && Number.isFinite(tz) ? Math.max(-this.opt.copSide, Math.min(this.opt.copSide, tz! - copZ)) : 0;
-        f.dx = dx; f.dz = dz;
-        const maxStep = this.opt.archRate * dt;
-        const want = loaded ? this.opt.archGain * dz * f.medialSign : 0;
-        f.archNow += Math.max(-maxStep, Math.min(maxStep, want - f.archNow));
-        if (f.arch >= 0) body.setEngineMotorTarget(f.arch, f.archNow);
-        const wantM = loaded ? this.opt.archGain * 0.35 * dx : 0;
-        f.mfootNow += Math.max(-maxStep, Math.min(maxStep, wantM - f.mfootNow));
-        if (f.mfoot >= 0) body.setEngineMotorTarget(f.mfoot, f.mfootNow);
-        (globalThis as { __SQC_SQUAT_FOOTPAD?: unknown }).__SQC_SQUAT_FOOTPAD = {
-          ...((globalThis as { __SQC_SQUAT_FOOTPAD?: Record<string, unknown> }).__SQC_SQUAT_FOOTPAD ?? {}),
-          [f.side]: { dx, dz, arch: f.archNow, mfoot: f.mfootNow, fz, loaded: loaded ? 1 : 0, contact: contact ? 1 : 0, flat: st0?.flat ? 1 : 0 },
-        };
-      }
-      return;
-    }
     if (squat) return;
 
     for (const f of this.feet) {

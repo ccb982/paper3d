@@ -413,8 +413,8 @@ export class ControlModule {
       //   文档 §112；其它层即使还活着也不能再写蹲姿执行器。
       const squatMode = baseState() === 'squat';
       const SQUAT_WRITERS = new Set([
-        'squat.upperBase', 'squat.upperRighting', 'squat.spinePair', 'squat.hip0', 'squat.hip1', 'squat.hip1.passive', 'squat.hip2', 'squat.knee2',
-        'squat.knee0', 'squat.knee1', 'squat.foot2.cop', 'squat.foot2.base', 'squat.footPosture', 'supportOnly.tau', 'supportOnly.qref', 'supportOnly.qrefQp', 'supportOnly.qrefHold', 'supportChainV2.tau', 'supportChainV2.ikQRef', 'supportChainV2.anchorQRef', 'stage1.tau', 'stage1.flat', 'stage1.ankleRoll', 'stage1.anklePitch', 'lowerCommand.ankleSupport',
+        'squat.upperBase', 'squat.upperRighting', 'squat.spinePair', 'squat.hip0', 'squat.hip1', 'squat.hip2', 'squat.knee0', 'squat.knee1', 'squat.knee2',
+        'squat.footPosture', 'stage1.tau', 'stage1.flat', 'stage1.ankleRoll',
       ]);
       const lowerExternalNow = (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD === true;
       (globalThis as { __SQC_CONTROL_BUS?: unknown }).__SQC_CONTROL_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length };
