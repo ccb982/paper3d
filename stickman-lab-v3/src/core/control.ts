@@ -251,7 +251,9 @@ export class ControlModule {
       };
       setD(`thigh_${side}`, 1.5, 2);
       setD(`shin_${side}`, 2, 3);
-      setD(`foot_${side}`, 5, 40);
+      const footLinDamp = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_LIN_DAMP ?? 5);
+      const footAngDamp = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_ANG_DAMP ?? 40);
+      setD(`foot_${side}`, footLinDamp, footAngDamp);
       setD(`arm_${side}`, 1, 1.5);
       setD(`hand_${side}`, 0.8, 1.2);
     }
