@@ -6,9 +6,8 @@ import { estimateFootPose } from './footPose';
 const _footRef = new WeakMap<World, Partial<Record<'l' | 'r', { roll: number; pitch: number }>>>();
 const _footTargetActive = new WeakMap<World, Partial<Record<'l' | 'r', boolean>>>();
 const _gripArea = new WeakMap<World, Partial<Record<'l' | 'r', { area: number; t: number }>>>();
-const _ankleRef = new WeakMap<World, Partial<Record<'l' | 'r', { a0: number; a2: number }>>>();
 
-export function resetFootPoseRefs(w: World): void { _footRef.delete(w); _footTargetActive.delete(w); _gripArea.delete(w); _ankleRef.delete(w); }
+export function resetFootPoseRefs(w: World): void { _footRef.delete(w); _footTargetActive.delete(w); _gripArea.delete(w); }
 
 export interface Stage0Ctl {
   sensors: { com: Float64Array; comVel: Float64Array };
@@ -30,8 +29,6 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
   for (let i = 0; i < q.length; i++) { q[i] = w.body.dofs[i]!.angle; qd[i] = w.body.dofs[i]!.vel; }
   const gripModeOn = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_GRIP_MODE ?? 0) !== 0;
   const contactCenterOn = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_CONTACT_CENTER ?? 0) !== 0;
-  const ankleRefFlatOn = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_ANKLE_REF_FLAT ?? 0) !== 0;
-  const footSymmetryOn = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_SYMMETRY ?? 0) !== 0;
   const footArchitectureOn = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_ARCH ?? 1) !== 0;
   const gripMirrorOn = footArchitectureOn && String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_GRIP_MIRROR ?? '1') !== '0';
   const anchors = (globalThis as { __SQC_FOOT_ANCHOR?: Record<string, { active?: number; err?: number }> }).__SQC_FOOT_ANCHOR;
@@ -46,10 +43,6 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     const ai2 = w.body.dofByName(`foot_${side}`, 2);
     const ankleNow0 = ai0 >= 0 ? w.body.dofs[ai0]!.angle : 0;
     const ankleNow2 = ai2 >= 0 ? w.body.dofs[ai2]!.angle : 0;
-    let ankleRefs = _ankleRef.get(w);
-    if (!ankleRefs) { ankleRefs = {}; _ankleRef.set(w, ankleRefs); }
-    if (ankleRefFlatOn && fc.flat) ankleRefs[side] = { a0: ankleNow0, a2: ankleNow2 };
-    const ankleRef = ankleRefs[side];
     const footRollError = ref ? pose.worldRoll - ref.roll : 0;
     const footPitchError = ref ? pose.worldPitch - ref.pitch : 0;
     const a = anchors?.[side];
@@ -230,9 +223,9 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       footOrientationWeight: 0,
       footRelRoll: pose.relRoll,
       footRelPitch: pose.relPitch,
-      ankleRefReady: fc.contact && (!ankleRefFlatOn || !!ankleRef),
-      ankleRef0: ankleRefFlatOn ? (ankleRef?.a0 ?? ankleNow0) : ankleNow0,
-      ankleRef2: ankleRefFlatOn ? (ankleRef?.a2 ?? ankleNow2) : ankleNow2,
+      ankleRefReady: fc.contact,
+      ankleRef0: ankleNow0,
+      ankleRef2: ankleNow2,
       gripPose: { side, roll: 0, pitch: 0, arch: 0, mfoot: 0, contactMode: 'hold', weight: 0, source: 'hold' },
       footRollError,
       footPitchError,
@@ -345,7 +338,6 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     f.footPoseError = [f.footRollTargetError, f.footPitchTargetError, 0];
     f.footAngularVelocity = [0, 0, f.footAngVel];
     const cwcFootOk = f.cwcOk
-      || (footSymmetryOn && f.cwcReason === 'cop-outside' && f.gripState !== 'slipping' && f.gripState !== 'lost' && f.copMarginNorm > 0.05)
       || (footArchitectureOn && f.contact && f.copMarginNorm > 0.02 && f.gripState !== 'slipping' && f.gripState !== 'lost');
     f.footOrientationWeight = gripModeOn
       ? (f.footOrientationAllowed ? Math.min(f.gripFootWeight, cwcFootOk ? Math.max(0, Math.min(1, f.copMarginNorm / 0.1)) : 0) : 0)
@@ -371,21 +363,6 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     } else {
       f.rightingMode = 'hold';
       f.rightingReason = 'within-deadband';
-    }
-  }
-  if (footSymmetryOn) {
-    const ri0 = w.body.dofByName('foot_r', 0);
-    const ri2 = w.body.dofByName('foot_r', 2);
-    if (ri0 >= 0 && ri2 >= 0) {
-      const q0R = w.body.dofs[ri0]!.angle;
-      const q2R = w.body.dofs[ri2]!.angle;
-      feet[0].ankleRef0 = -q0R;
-      feet[0].ankleRef2 = q2R;
-      feet[0].ankleRefReady = feet[1].contact && feet[1].flat;
-      (globalThis as { __SQC_FOOT_SYM?: unknown }).__SQC_FOOT_SYM = {
-        l: { q0: -q0R, q2: q2R, valid: feet[1].contact && feet[1].flat },
-        r: { q0: q0R, q2: q2R, valid: feet[1].contact && feet[1].flat },
-      };
     }
   }
   const modeRank: Record<string, number> = { recover: 3, shank: 2, foot: 1, hold: 0 };

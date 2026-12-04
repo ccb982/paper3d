@@ -68,7 +68,6 @@ export class SquatDownCommand implements LowerBodyCommand {
     if (both) this.t += ctx.dt;
     const descentT = Math.max(0.1, num('SQD_T', 5.0));
     const p = smooth(Math.min(1, this.t / descentT));
-    (globalThis as { __SQC_SQUAT_P?: number }).__SQC_SQUAT_P = p;
     const k = samplePPath(p);
     const n = body.dofs.length;
     if (!this.q0Valid) {
@@ -107,7 +106,6 @@ export class SquatDownCommand implements LowerBodyCommand {
       comY: ctx.sensors.com[1]!,
       targetX: k.comX,
     });
-    const pitchBiasL = num('V3_SQUAT_ANKLE_PITCH_BIAS_L', 0);
     const hipCorr = Math.max(-num('HIP_COM_MAX', 0.15), Math.min(num('HIP_COM_MAX', 0.15), -num('HIP_COM_K', 0) * comErr));
     const kneeCorr = Math.max(-num('KNEE_COM_MAX', 0.15), Math.min(num('KNEE_COM_MAX', 0.15), -num('KNEE_COM_K', 0) * comErr));
 
@@ -115,12 +113,7 @@ export class SquatDownCommand implements LowerBodyCommand {
       setAng(`hip_${sd}`, 2, k.hip + hipCorr, 300, 0.02 * Math.max(10, body.dofByName(`hip_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`hip_${sd}`, 2)]!.tauMax : 220));
       setAng(`knee_${sd}`, 2, k.knee + kneeCorr, 550, 0.02 * Math.max(10, body.dofByName(`knee_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`knee_${sd}`, 2)]!.tauMax : 220));
       setAng(`shoulder_${sd}`, 2, k.shoulder, 80, 10);
-      setAng(`foot_${sd}`, 2, ankleTgt + (sd === 'l' ? pitchBiasL : 0), 300, 0.02 * Math.max(10, body.dofByName(`foot_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`foot_${sd}`, 2)]!.tauMax : 220));
-    }
-    const foot0L = body.dofByName('foot_l', 0);
-    const rollBiasL = num('V3_SQUAT_FOOT0_BIAS_L', 0);
-    if (foot0L >= 0 && rollBiasL !== 0) {
-      setAng('foot_l', 0, this.q0[foot0L]! + rollBiasL, 300, 0.02 * Math.max(10, body.dofs[foot0L]!.tauMax));
+      setAng(`foot_${sd}`, 2, ankleTgt, 300, 0.02 * Math.max(10, body.dofByName(`foot_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`foot_${sd}`, 2)]!.tauMax : 220));
     }
     setAng('spine1', 2, k.sp1, 300, 40);
     setAng('spine2', 2, k.sp2, 300, 40);

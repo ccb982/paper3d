@@ -44,9 +44,7 @@ import { auditStage3Commands } from './servo/stage3Gate';
 import { auditJointCommands, snapshotJointAudit } from './servo/jointAudit';
 import { applyAssistMagnet } from './servo/assistMagnet';
 import { applyFootGripRoll } from './servo/footGripRoll';
-import { applyLegMirror } from './servo/legMirror';
 import { supportClean } from './servo/supportClean';
-import { handoffState } from './squatHandoffContext';
 import { setMuscleImpedance, getMuscleImpedance, clearMuscleImpedance, type MuscleImpedanceCmd } from './servo/muscleImpedance';
 
 export interface ControlOptions {
@@ -96,7 +94,6 @@ export class ControlModule {
   private ankleLpInit = false;
   private readonly ankleVelLp = new Float64Array(2);
   private readonly ankleAngLp = new Float64Array(2);
-  private readonly ankleLatTarget = new Float64Array(2);
   padEnabled = String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).PAD ?? '1') !== '0';   // pad=踝 CoM 唯一执行器（关掉全灭实测）；PAD=0 对照
   /** 最近一拍的整合输入（回读：预警提案） */
   lastProposal: StabilityProposal | null = null;
@@ -207,30 +204,11 @@ export class ControlModule {
       if (!this.ankleLpInit) {
         this.ankleAngLp[k] = d.angle;
         this.ankleVelLp[k] = d.vel;
-        this.ankleLatTarget[k] = String(env.V3_ANKLE_LAT_HOLD ?? '0') === '1' ? d.angle : 0;
       } else {
         this.ankleAngLp[k]! += (d.angle - this.ankleAngLp[k]!) * a;
         this.ankleVelLp[k]! += (d.vel - this.ankleVelLp[k]!) * a;
       }
-      if (String(env.V3_ANKLE_LAT_SYM ?? '0') === '1') {
-        const sym = (globalThis as { __SQC_FOOT_SYM?: Record<'l' | 'r', { q0?: number; valid?: boolean }> }).__SQC_FOOT_SYM?.[side];
-        if (sym?.valid && Number.isFinite(sym.q0)) this.ankleLatTarget[k] = sym.q0!;
-      }
-      const biasKey = side === 'l' ? 'V3_ANKLE_LAT_BIAS_L' : 'V3_ANKLE_LAT_BIAS_R';
-      let bias = Number(env[biasKey] ?? 0);
-      const pAct = Number((globalThis as { __SQC_SQUAT_P?: number }).__SQC_SQUAT_P ?? 1);
-      const p0 = Number(env.V3_ANKLE_LAT_BIAS_P0 ?? 1);
-      const pre = pAct >= 1 ? 0 : pAct <= p0 ? 1 : Math.max(0, (1 - pAct) / Math.max(1e-6, 1 - p0));
-      if (p0 < 1) bias *= pre;
-      const h = handoffState(this.world).handoff;
-      if (h && bias !== 0) {
-        const fs = Number(env.V3_ANKLE_LAT_BIAS_FADE_START ?? 0.1);
-        const fe = Math.max(fs + 1e-6, Number(env.V3_ANKLE_LAT_BIAS_FADE_END ?? 0.3));
-        const fade = h.u <= fs ? 1 : Math.max(0, 1 - (h.u - fs) / (fe - fs));
-        const residual = Number(env[side === 'l' ? 'V3_ANKLE_LAT_BIAS_RESIDUAL_L' : 'V3_ANKLE_LAT_BIAS_RESIDUAL_R'] ?? 0);
-        bias = residual + (bias - residual) * fade;
-      }
-      let tau = -K * (this.ankleAngLp[k]! - this.ankleLatTarget[k]!) - B * this.ankleVelLp[k]! + bias;
+      let tau = -K * this.ankleAngLp[k]! - B * this.ankleVelLp[k]!;
       tau = Math.max(-CAP, Math.min(CAP, tau));
       if (Math.abs(tau) > 1e-6) this.world.executor.addPassiveTorque(i, tau);
     }
@@ -424,18 +402,6 @@ export class ControlModule {
       this.pad.autoKd = this.warner.opt.comKd;
       this.pad.step(dt, this.sensors);
     }
-    {
-      const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
-      const pre = Number(env.ARCH_PRELOAD ?? 0);
-      if (pre !== 0) {
-        const signL = Number(env.ARCH_SIGN_L ?? 1);
-        for (const side of ['l', 'r'] as const) {
-          const i = this.world.body.dofByName(`arch_${side}`, 0);
-          if (i >= 0) this.world.body.setEngineMotorTarget(i, pre * (side === 'l' ? signL : 1));
-        }
-      }
-    }
-
     // ⑦ 平衡基建（重力补偿 + 姿势张力；跳过直控/动作接管/踝）
     //   ★ 2026-10-16 用户："对抗重力的力用关节发力，要走审批，别凭空发力"——移到仲裁前：gcomp 走提案总线（PRI.servo）
     this.warner.contributeBaseline(progSet);
@@ -519,7 +485,6 @@ export class ControlModule {
         applyFootGripRoll(this.world, frame);
         auditStage3Commands(this.world, frame);
         applyAssistMagnet(this.world, frame);
-        applyLegMirror(this.world, frame);
         auditJointCommands(this.world, frame);
         (globalThis as { __SQC_JOINT_AUDIT?: unknown }).__SQC_JOINT_AUDIT = snapshotJointAudit(this.world);
         (globalThis as { __SQC_FRAME_COMMAND?: unknown }).__SQC_FRAME_COMMAND = frame;

@@ -414,12 +414,7 @@ export class Body implements BodyRuntime {
             joint.configureMotorModel(RAPIER.MotorModel.ForceBased);
             // ★ §2.201 mfoot（趶头）让位顺从：与 arch 共用220/40 时落地受力顶出驼螺±47rad/s
             const isMfoot = j.name.startsWith('mfoot_');
-            const envArch = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
-            const archSign = j.name.endsWith('_l') ? Number(envArch.ARCH_SIGN_L ?? 1) : 1;
-            const archTgt = Number(envArch.ARCH_TARGET ?? 0) * archSign;
-            const archK = Number(envArch.ARCH_STIFF ?? this.opt.archStiffness);
-            const archC = Number(envArch.ARCH_DAMP ?? this.opt.archDamping);
-            joint.configureMotorPosition(archTgt, isMfoot ? 40 : archK, isMfoot ? 8 : archC);
+            joint.configureMotorPosition(0, isMfoot ? 40 : this.opt.archStiffness, isMfoot ? 8 : this.opt.archDamping);
           }
           const dof: Dof = {
             dofIndex: this.dofs.length,

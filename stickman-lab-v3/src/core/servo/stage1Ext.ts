@@ -247,8 +247,8 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget,
         const rollLim = Math.abs(num('SQC_ANKLE_ROLL_LIMIT', 20 * Math.PI / 180));
         const pitchMin = -Math.abs(num('SQC_ANKLE_PITCH_MIN', 40 * Math.PI / 180));
         const pitchMax = Math.abs(num('SQC_ANKLE_PITCH_MAX', 30 * Math.PI / 180));
-        const footOff0 = (f.footTarget?.[0] ?? 0) + (righting?.active ? righting.ankleRollOffset : 0);
-        const footOff2 = (f.footTarget?.[2] ?? 0) + (righting?.active ? righting.anklePitchOffset : 0);
+        const footOff0 = f.footTarget?.[0] ?? 0;
+        const footOff2 = f.footTarget?.[2] ?? 0;
         const ref0 = f.ankleRef0 + footOff0;
         const ref2 = f.ankleRef2 + footOff2;
         pd0 = kpA * (ref0 - q0) - kdA * v0;
@@ -264,11 +264,6 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget,
       }
       if (righting?.active) {
         pd0 += righting.tauRoll;
-        pd2 += righting.tauPitch;
-        if (Math.abs(righting.archTarget) > 1e-9 && num('SQC_FOOT_ARCH_WRITE', 1) !== 0) {
-          const ai = w.body.dofByName(`arch_${side}`, 0);
-          if (ai >= 0) w.body.setEngineMotorTarget(ai, righting.archTarget);
-        }
         const gr = globalThis as { __SQC_FOOT_RIGHTING?: Record<string, unknown> };
         gr.__SQC_FOOT_RIGHTING = gr.__SQC_FOOT_RIGHTING ?? {};
         gr.__SQC_FOOT_RIGHTING[side] = righting;
