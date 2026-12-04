@@ -4,15 +4,16 @@ import { buildStage1Target } from './stage1Support';
 import { applyStage1Ext, getStage1MuscleCommand } from './stage1Ext';
 import { buildSupportBudget } from './supportBudget';
 import { setSupportBudget } from './supportBudgetContext';
-import { allocateFootLoads } from './footLoadAllocator';
+import { allocateFootLoads, type FootLoadPlan } from './footLoadAllocator';
 
 export interface Stage1FrameOutput {
   target: SupportTarget;
   applied: boolean;
   out: Stage1Out;
+  plan: FootLoadPlan;
 }
 
-export function stage1Frame(w: World, st: Stage0State, mass: number, applyExt = true): Stage1FrameOutput {
+export function stage1Frame(w: World, st: Stage0State, mass: number, applyExt = false): Stage1FrameOutput {
   const base = buildStage1Target(w, st, mass);
   const plan = allocateFootLoads(w, st, base, mass);
   const target = plan.target;
@@ -56,5 +57,5 @@ export function stage1Frame(w: World, st: Stage0State, mass: number, applyExt = 
     feasible: target.feasible,
   };
   (globalThis as { __SQC_STAGE1_OUT?: unknown }).__SQC_STAGE1_OUT = out;
-  return { target, applied: applyExt && target.feasible, out };
+  return { target, applied: applyExt && target.feasible, out, plan };
 }

@@ -33,6 +33,7 @@ import { captureShankLeg, solveShankIKToFoot, type ShankLegRef } from './shankIK
 import { updateFootAnchor, publishFootAnchors } from './footGrip';
 import { updateStage0, getStage0 } from './stage0Frame';
 import { stage1Frame } from './stage1Frame';
+import { applyStage1Ext } from './stage1Ext';
 import { resetFootPoseRefs } from './stage0';
 import { solveSupportChainV2 } from './supportChainV2';
 import { setPoseRef } from './poseLayer';
@@ -554,7 +555,9 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   updateFootAnchor(w, 'r', contactStateR.supportActive, footAnchorOn);
   publishFootAnchors(w);
   updateStage0(w, ctl);
-  stage1Frame(w, getStage0(w, ctl), w.sk.massTotal, true);
+  const st0 = getStage0(w, ctl);
+  const stage1 = stage1Frame(w, st0, w.sk.massTotal, false);
+  if (stage1.target.feasible) applyStage1Ext(w, st0, stage1.target, stage1.plan);
   const stage1Cmd = getStage1MuscleCommand(w);
   const useStage1 = !!stage1Cmd?.valid;
   const supportChainV2On = num('SQC_V2_W', 0) !== 0 && num('SQC_STAGE1_ONLY', 1) === 0;
