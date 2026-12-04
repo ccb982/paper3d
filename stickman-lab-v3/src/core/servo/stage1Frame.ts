@@ -1,7 +1,7 @@
 import type { World } from '../world';
 import type { Stage0State, Stage1Out, SupportTarget } from './pipelineTypes';
 import { buildStage1Target } from './stage1Support';
-import { getStage1MuscleCommand } from './footForcePipeline';
+import { getStage1MuscleCommand } from './stage1Ext';
 import { buildSupportBudget } from './supportBudget';
 import { setSupportBudget } from './supportBudgetContext';
 import { allocateFootLoads, type FootLoadPlan } from './footLoadAllocator';
