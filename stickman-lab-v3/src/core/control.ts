@@ -192,7 +192,7 @@ export class ControlModule {
     const g = globalThis as { __V3_FOOT0_PASSIVE?: boolean };
     if (String(env.V3_ANKLE_LAT_ON ?? '1') === '0') { this.ankleLpInit = false; g.__V3_FOOT0_PASSIVE = false; return; }
     g.__V3_FOOT0_PASSIVE = true;
-    const K = Number(env.V3_ANKLE_LAT_K ?? 600);
+    const K = Number(env.V3_ANKLE_LAT_K ?? 1200);
     const B = Number(env.V3_ANKLE_LAT_B ?? 60);
     const CAP = Math.abs(Number(env.V3_ANKLE_LAT_CAP ?? 80));
     const tauF = Math.max(1e-4, Number(env.V3_ANKLE_LAT_TAU ?? 0.05));

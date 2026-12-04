@@ -47,6 +47,10 @@ export const WEB_DEFAULTS: Record<string, string> = {
   SQC_ANKLE_PD_KP: '40',
   SQC_ANKLE_PD_KD: '2',
   // Stage0/Stage1 脚架构基线（2026-12-04）：grip pose + 每脚负载/回正
+  V3_ANKLE_LAT_ON: '1',
+  V3_ANKLE_LAT_K: '1200',
+  V3_ANKLE_LAT_B: '60',
+  V3_ANKLE_LAT_CAP: '80',
   SQC_FOOT_ARCH: '1',
   SQC_FOOT_GRIP_MIRROR: '1',
   SQC_FOOT_ARCH_NO_MIRROR: '0',
