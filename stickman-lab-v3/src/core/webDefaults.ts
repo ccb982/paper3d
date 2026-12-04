@@ -51,6 +51,8 @@ export const WEB_DEFAULTS: Record<string, string> = {
   V3_ANKLE_LAT_K: '1200',
   V3_ANKLE_LAT_B: '60',
   V3_ANKLE_LAT_CAP: '80',
+  SQC_STAGE1_HIP_KP: '120',
+  SQC_STAGE1_HIP_KD: '100',
   SQC_RIGID_ARCH: '0',
   SQC_SUPPORT_GUARD: '0',
   SQC_STAGE0_ARCH_STAB: '0',

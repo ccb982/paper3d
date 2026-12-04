@@ -35,7 +35,7 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number): Supp
   const vy = (hipY - s.hipY) / dt;
   s.hipY = hipY;
   const kp = Math.abs(num('SQC_STAGE1_HIP_KP', 120));
-  const kd = Math.abs(num('SQC_STAGE1_HIP_KD', 20));
+  const kd = Math.abs(num('SQC_STAGE1_HIP_KD', 100));
   const a = clamp(kp * (s.targetY - hipY) - kd * vy, -3, 3);
   const fzMinFrac = Math.abs(num('SQC_STAGE1_FZ_TOTAL_MIN_FRAC', 0.8));
   const fzMaxFrac = Math.abs(num('SQC_STAGE1_FZ_TOTAL_MAX_FRAC', 1.08));
