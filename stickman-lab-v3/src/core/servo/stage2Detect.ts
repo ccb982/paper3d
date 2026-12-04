@@ -135,7 +135,7 @@ export function detectStage2(w: World, ctl: Stage2DetectCtl): Stage2State {
   const disturbanceNorm = disturbance / Math.max(0.01, (Number.isFinite(copMargin) ? copMargin : 0) + 0.05);
   const ankleTh = Math.abs(num('SQC_STAGE2_ANKLE_DIST', 0.04));
   const hipTh = Math.abs(num('SQC_STAGE2_HIP_DIST', 0.12));
-  const satTh = Math.abs(num('SQC_STAGE2_ANKLE_SAT', 0.7));
+  const satTh = Math.abs(num('SQC_STAGE2_ANKLE_SAT', 0.6));
   const poseTh = Math.abs(num('SQC_STAGE2_POSE_ERR', 0.12));
   const frame = (globalThis as { __SQC_SUPPORT_FRAME?: { frameRollError?: number; framePitchError?: number } }).__SQC_SUPPORT_FRAME;
   const trigger = ankleSat > satTh || disturbanceNorm > hipTh || poseErrMax > poseTh ? 'hip' : disturbanceNorm > ankleTh ? 'ankle' : 'none';

@@ -242,10 +242,10 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget,
         const v2 = j2 >= 0 ? w.body.dofs[j2]!.vel : 0;
         const kpA = Math.abs(num('SQC_ANKLE_PD_KP', 40));
         const kdA = Math.abs(num('SQC_ANKLE_PD_KD', 2));
-        const limK = Math.abs(num('SQC_ANKLE_LIMIT_K', 500));
-        const rollLim = Math.abs(num('SQC_ANKLE_ROLL_LIMIT', 20 * Math.PI / 180));
-        const pitchMin = -Math.abs(num('SQC_ANKLE_PITCH_MIN', 40 * Math.PI / 180));
-        const pitchMax = Math.abs(num('SQC_ANKLE_PITCH_MAX', 30 * Math.PI / 180));
+        const limK = Math.abs(num('SQC_ANKLE_LIMIT_K', 600));
+        const rollLim = Math.abs(num('SQC_ANKLE_ROLL_LIMIT', 10 * Math.PI / 180));
+        const pitchMin = -Math.abs(num('SQC_ANKLE_PITCH_MIN', 25 * Math.PI / 180));
+        const pitchMax = Math.abs(num('SQC_ANKLE_PITCH_MAX', 25 * Math.PI / 180));
         const footOff0 = f.footTarget?.[0] ?? 0;
         const footOff2 = f.footTarget?.[2] ?? 0;
         const ref0 = f.ankleRef0 + footOff0;
