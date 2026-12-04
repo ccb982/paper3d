@@ -32,6 +32,10 @@ const data = await page.evaluate((errors) => {
     gripL: +(x.gripRollL ?? 0).toFixed(3),
     planL: +(x.planFzL ?? 0).toFixed(1), planR: +(x.planFzR ?? 0).toFixed(1),
     rhL: +(x.rhTauL ?? 0).toFixed(1), rhR: +(x.rhTauR ?? 0).toFixed(1),
+    q0L: +(x.q0L ?? 0).toFixed(4), q2L: +(x.q2L ?? 0).toFixed(4),
+    q0R: +(x.q0R ?? 0).toFixed(4), q2R: +(x.q2R ?? 0).toFixed(4),
+    ar0L: +(x.ar0L ?? 0).toFixed(4), ar2L: +(x.ar2L ?? 0).toFixed(4),
+    ar0R: +(x.ar0R ?? 0).toFixed(4), ar2R: +(x.ar2R ?? 0).toFixed(4),
     hU: +(x.handoffU ?? 0).toFixed(2), comZ: +(x.comZ ?? 0).toFixed(3),
   });
   let lossT = -1;
@@ -46,8 +50,27 @@ const data = await page.evaluate((errors) => {
   const end = firstBoth >= 0 ? Math.min(f.length, firstBoth + 960) : Math.min(f.length, 240);
   const seq = f.slice(start, end).map(pick);
   const step = Math.max(1, Math.floor(seq.length / 40));
+  const k0 = firstBoth >= 0 ? f[firstBoth] : null;
+  let maxDrift0L = 0, maxDrift2L = 0, maxDrift0R = 0, maxDrift2R = 0;
+  let rollMinL = Infinity, rollMaxL = -Infinity, rollMinR = Infinity, rollMaxR = -Infinity;
+  const stop = lossT >= 0 ? Math.min(f.length, firstBoth + Math.round(Math.max(0.1, lossT) / Math.max(1e-6, f[1]?.t - f[0]?.t || 1/240))) : f.length;
+  for (let i = firstBoth; i < Math.min(f.length, stop); i++) {
+    const x = f[i];
+    if ((x.t ?? 0) > 2.0) break;
+    if (k0) {
+      maxDrift0L = Math.max(maxDrift0L, Math.abs((x.q0L ?? 0) - (k0.q0L ?? 0)));
+      maxDrift2L = Math.max(maxDrift2L, Math.abs((x.q2L ?? 0) - (k0.q2L ?? 0)));
+      maxDrift0R = Math.max(maxDrift0R, Math.abs((x.q0R ?? 0) - (k0.q0R ?? 0)));
+      maxDrift2R = Math.max(maxDrift2R, Math.abs((x.q2R ?? 0) - (k0.q2R ?? 0)));
+    }
+    rollMinL = Math.min(rollMinL, x.footRollL ?? 0); rollMaxL = Math.max(rollMaxL, x.footRollL ?? 0);
+    rollMinR = Math.min(rollMinR, x.footRollR ?? 0); rollMaxR = Math.max(rollMaxR, x.footRollR ?? 0);
+  }
   return {
     frames: f.length, firstBoth, lastBoth, lossT, lossSide, totalT: f.length ? f[f.length - 1].t : 0,
+    maxDrift0L, maxDrift2L, maxDrift0R, maxDrift2R,
+    rollRangeL: [Number.isFinite(rollMinL) ? rollMinL : 0, Number.isFinite(rollMaxL) ? rollMaxL : 0],
+    rollRangeR: [Number.isFinite(rollMinR) ? rollMinR : 0, Number.isFinite(rollMaxR) ? rollMaxR : 0],
     first: f.slice(0, 8).map(pick),
     seq: seq.filter((_, i) => i % step === 0),
     last: f.slice(-8).map(pick),
