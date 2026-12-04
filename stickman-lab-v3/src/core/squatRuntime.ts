@@ -5,7 +5,7 @@ import { squatFrame } from './servo/squat';
 import { supportClean } from './servo/supportClean';
 import { freezeUpperStep } from './servo/rescue';
 import { setHandoffTorque } from './squatHandoffContext';
-import { resetStage1MuscleCommand } from './servo/stage1Ext';
+import { resetStage1MuscleCommand } from './servo/footForcePipeline';
 
 export interface SquatStepResult {
   court: CourtState | null;

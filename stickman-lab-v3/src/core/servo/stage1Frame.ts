@@ -1,7 +1,7 @@
 import type { World } from '../world';
 import type { Stage0State, Stage1Out, SupportTarget } from './pipelineTypes';
 import { buildStage1Target } from './stage1Support';
-import { applyStage1Ext, getStage1MuscleCommand } from './stage1Ext';
+import { getStage1MuscleCommand } from './footForcePipeline';
 import { buildSupportBudget } from './supportBudget';
 import { setSupportBudget } from './supportBudgetContext';
 import { allocateFootLoads, type FootLoadPlan } from './footLoadAllocator';
@@ -13,7 +13,7 @@ export interface Stage1FrameOutput {
   plan: FootLoadPlan;
 }
 
-export function stage1Frame(w: World, st: Stage0State, mass: number, applyExt = false): Stage1FrameOutput {
+export function stage1Frame(w: World, st: Stage0State, mass: number): Stage1FrameOutput {
   const base = buildStage1Target(w, st, mass);
   const plan = allocateFootLoads(w, st, base, mass);
   const target = plan.target;
@@ -21,7 +21,6 @@ export function stage1Frame(w: World, st: Stage0State, mass: number, applyExt = 
   const budget = buildSupportBudget(st, target, mass);
   (globalThis as { __SQC_SUPPORT_BUDGET?: unknown }).__SQC_SUPPORT_BUDGET = budget;
   setSupportBudget(w, budget);
-  if (applyExt) applyStage1Ext(w, st, target, plan);
   const cmd = getStage1MuscleCommand(w);
   const W = (k: number): { fx: number; fy: number; fz: number; mx: number; my: number; mz: number } => {
     const v = target.wrenches[k] ?? [0, 0, 0, 0, 0, 0];
@@ -57,5 +56,5 @@ export function stage1Frame(w: World, st: Stage0State, mass: number, applyExt = 
     feasible: target.feasible,
   };
   (globalThis as { __SQC_STAGE1_OUT?: unknown }).__SQC_STAGE1_OUT = out;
-  return { target, applied: applyExt && target.feasible, out, plan };
+  return { target, applied: false, out, plan };
 }
