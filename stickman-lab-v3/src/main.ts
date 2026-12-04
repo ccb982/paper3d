@@ -183,6 +183,8 @@ async function boot(): Promise<void> {
     const s0p = (globalThis as { __SQC_STAGE0?: any }).__SQC_STAGE0;
     const planP = (globalThis as { __SQC_FOOT_LOAD_PLAN?: any }).__SQC_FOOT_LOAD_PLAN;
     const rightP = (globalThis as { __SQC_FOOT_RIGHTING?: any }).__SQC_FOOT_RIGHTING;
+    const apdP = (globalThis as { __SQC_ANKLE_PD?: any }).__SQC_ANKLE_PD;
+    const budgetP = (globalThis as { __SQC_ANKLE_BUDGET?: any }).__SQC_ANKLE_BUDGET;
     probeFrames.push({
       stage0: JSON.stringify((globalThis as { __SQC_STAGE0?: unknown }).__SQC_STAGE0 ?? null),
       stage2: JSON.stringify((globalThis as { __SQC_STAGE2_STATE?: unknown }).__SQC_STAGE2_STATE ?? null),
@@ -392,7 +394,17 @@ async function boot(): Promise<void> {
       archL: s0p?.feet?.[0]?.sensor?.parts?.arch ?? 0, archR: s0p?.feet?.[1]?.sensor?.parts?.arch ?? 0,
       mfootL: s0p?.feet?.[0]?.sensor?.parts?.mfoot ?? 0, mfootR: s0p?.feet?.[1]?.sensor?.parts?.mfoot ?? 0,
       planFzL: planP?.l?.fz ?? 0, planFzR: planP?.r?.fz ?? 0, planArchDefL: planP?.l?.archDeficit ?? 0, planArchDefR: planP?.r?.archDeficit ?? 0,
-      rhTauL: rightP?.l?.tauRoll ?? 0, rhTauR: rightP?.r?.tauRoll ?? 0, rhRollL: rightP?.l?.rollError ?? 0, rhPitchL: rightP?.l?.pitchError ?? 0,
+      rhTauL: rightP?.l?.tauRoll ?? 0, rhTauR: rightP?.r?.tauRoll ?? 0, rhRollL: rightP?.l?.rollError ?? 0,
+      gripPitchR: s0p?.feet?.[1]?.gripPose?.pitch ?? 0,
+      q0L: an('foot_l', 0), q2L: an('foot_l', 2), q0R: an('foot_r', 0), q2R: an('foot_r', 2),
+      ar0L: s0p?.feet?.[0]?.ankleRef0 ?? 0, ar2L: s0p?.feet?.[0]?.ankleRef2 ?? 0,
+      ar0R: s0p?.feet?.[1]?.ankleRef0 ?? 0, ar2R: s0p?.feet?.[1]?.ankleRef2 ?? 0,
+      pdQ0L: apdP?.l?.q0 ?? 0, pdQ2L: apdP?.l?.q2 ?? 0, pdRef0L: apdP?.l?.ref0 ?? 0, pdRef2L: apdP?.l?.ref2 ?? 0,
+      pdT0L: apdP?.l?.pd0 ?? 0, pdT2L: apdP?.l?.pd2 ?? 0,
+      pdQ0R: apdP?.r?.q0 ?? 0, pdQ2R: apdP?.r?.q2 ?? 0, pdRef0R: apdP?.r?.ref0 ?? 0, pdRef2R: apdP?.r?.ref2 ?? 0,
+      pdT0R: apdP?.r?.pd0 ?? 0, pdT2R: apdP?.r?.pd2 ?? 0,
+      budFootL: budgetP?.l?.footOnly ?? 0, budPdL: budgetP?.l?.pd2 ?? 0, budTotL: budgetP?.l?.ankleCmd ?? 0, budBlkL: budgetP?.l?.alloc?.footBlocked ? 1 : 0,
+      budFootR: budgetP?.r?.footOnly ?? 0, budPdR: budgetP?.r?.pd2 ?? 0, budTotR: budgetP?.r?.ankleCmd ?? 0, budBlkR: budgetP?.r?.alloc?.footBlocked ? 1 : 0,
     });
     if (probeFrames.length > 6000) probeFrames.shift();
   };
