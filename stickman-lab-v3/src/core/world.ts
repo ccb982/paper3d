@@ -68,7 +68,7 @@ export class World {
     };
     this.dt = 1 / this.opt.physicsHz;
     const skCfg = { ...DEFAULT_CONFIG };
-    const rigidArch = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_RIGID_ARCH ?? '1') === '1';
+    const rigidArch = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_RIGID_ARCH ?? '0') === '1';
     if (rigidArch) skCfg.flexibleArch = false;
     this.sk = buildSkeleton(skCfg);
 
