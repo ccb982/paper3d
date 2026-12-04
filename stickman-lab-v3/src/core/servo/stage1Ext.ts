@@ -13,6 +13,8 @@ import { buildLegJacobian6, legMassMatrix, projectContactNullM } from './contact
 import { handoffState } from '../squatHandoffContext';
 import { footOrientationWrench } from './contactWrenchTask';
 import { allocateAnkleBudget } from './ankleBudget';
+import { footRighting } from './footRighting';
+import type { FootLoadPlan } from './footLoadAllocator';
 
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
@@ -45,10 +47,11 @@ export function getStage1MuscleCommand(w: World): Stage1MuscleCommand | null { r
 export function setStage1MuscleCommand(w: World, cmd: Stage1MuscleCommand): void { _cmd.set(w, cmd); (globalThis as { __SQC_STAGE1_CMD?: unknown }).__SQC_STAGE1_CMD = cmd; }
 export function resetStage1MuscleCommand(w: World): void { _cmd.set(w, emptyStage1Command()); }
 
-export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget): void {
+export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget, plan?: FootLoadPlan): void {
   (globalThis as { __SQC_WRENCH_FOOT?: unknown }).__SQC_WRENCH_FOOT = {};
   (globalThis as { __SQC_ANKLE_PD?: unknown }).__SQC_ANKLE_PD = {};
   if (!target.feasible) { resetStage1MuscleCommand(w); (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = { feasible: 0 }; return; }
+  const contactCenterOn = num('SQC_CONTACT_CENTER', 0) !== 0;
   const out: Record<string, unknown> = {};
   const command = emptyStage1Command();
   const guardOn = num('SQC_STAGE1_POSE_GUARD', 0) !== 0;
@@ -58,16 +61,22 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
     const f = side === 'l' ? st.feet[0] : st.feet[1];
     const grip = f.gripLevel ?? 'ok';
     const gripScale = grip === 'lost' ? 0 : 1;
-    const fzTarget = (side === 'l' ? target.fzL : target.fzR) * guard.scale;
+    const fzTarget = side === 'l' ? target.fzL : target.fzR;
     const fzErr = fzTarget - f.fz;
     const fzFb = Math.abs(num('SQC_STAGE1_FZ_FEEDBACK', 0.2));
     const fz = fzTarget * (1 + fzFb * Math.max(-0.5, Math.min(0.5, fzErr / Math.max(1, fzTarget))));
+    const righting = plan ? footRighting(w, st, plan, side) : null;
     const cop = side === 'l' ? target.copL : target.copR;
     const copZ = side === 'l' ? target.copZL : target.copZR;
     const fc = st.feet[side === 'l' ? 0 : 1].sensor;
     const fbi = w.body.indexByKey.get(`foot_${side}`);
     const fav = fbi === undefined ? { x: 0, y: 0, z: 0 } : w.body.bodies[fbi]!.angvel();
     const footWrench = footOrientationWrench(f, fz, fav.z, fav.x);
+    if (side === 'l' && num('SQC_WRENCH_FOOT_MIRROR_L', 0) !== 0) footWrench.mz *= -1;
+    if (guardOn) {
+      footWrench.mx *= guard.scale;
+      footWrench.mz *= guard.scale;
+    }
     let id = solveStaticLegTorques(w, side, { ...fc, copX: cop, copZ }, fz, {}, {}, [], 0);
     const baseAnkle = id.ankle;
     if (num('SQC_STAGE1_FULL_ID', 1) !== 0) {
@@ -80,7 +89,9 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
         const fz2 = sd === 'l' ? target.fzL : target.fzR;
         const c2 = sd === 'l' ? target.copL : target.copR;
         const wTask = sd === side && footWrench.active ? footWrench : null;
-        const tz = (c2 - f2.footX) * fz2 + (wTask?.mz ?? 0);
+        const ccX = contactCenterOn ? f2.supportCenterX : f2.footX;
+        const ccZ = contactCenterOn ? f2.supportCenterZ : f2.footZ;
+        const tz = (c2 - ccX) * fz2 + (wTask?.mz ?? 0);
         const tx = wTask?.mx ?? 0;
         const slipDamp = Math.abs(num('SQC_SLIP_DAMP', 0));
         let fxD = 0;
@@ -93,7 +104,7 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
             fzD = Math.max(-100, Math.min(100, -slipDamp * fv.z));
           }
         }
-        const stau = support6dTau({ w, side: sd, x: f2.footX, y: f2.footY, z: f2.footZ, wrench: [fxD, fz2, fzD, tx, 0, tz] });
+        const stau = support6dTau({ w, side: sd, x: ccX, y: f2.footY, z: ccZ, wrench: [fxD, fz2, fzD, tx, 0, tz] });
         for (let k = 0; k < stau.dofs.length; k++) {
           const di = dyn.dofs.indexOf(stau.dofs[k]!);
           if (di >= 0) contact[di]! += stau.tau[k]!;
@@ -230,14 +241,14 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
         const q2 = j2 >= 0 ? w.body.dofs[j2]!.angle : 0;
         const v0 = j0 >= 0 ? w.body.dofs[j0]!.vel : 0;
         const v2 = j2 >= 0 ? w.body.dofs[j2]!.vel : 0;
-        const kpA = Math.abs(num('SQC_ANKLE_PD_KP', 80));
-        const kdA = Math.abs(num('SQC_ANKLE_PD_KD', 0.2));
+        const kpA = Math.abs(num('SQC_ANKLE_PD_KP', 40));
+        const kdA = Math.abs(num('SQC_ANKLE_PD_KD', 2));
         const limK = Math.abs(num('SQC_ANKLE_LIMIT_K', 500));
         const rollLim = Math.abs(num('SQC_ANKLE_ROLL_LIMIT', 20 * Math.PI / 180));
         const pitchMin = -Math.abs(num('SQC_ANKLE_PITCH_MIN', 40 * Math.PI / 180));
         const pitchMax = Math.abs(num('SQC_ANKLE_PITCH_MAX', 30 * Math.PI / 180));
-        const footOff0 = f.footTarget?.[0] ?? 0;
-        const footOff2 = f.footTarget?.[2] ?? 0;
+        const footOff0 = (f.footTarget?.[0] ?? 0) + (righting?.active ? righting.ankleRollOffset : 0);
+        const footOff2 = (f.footTarget?.[2] ?? 0) + (righting?.active ? righting.anklePitchOffset : 0);
         const ref0 = f.ankleRef0 + footOff0;
         const ref2 = f.ankleRef2 + footOff2;
         pd0 = kpA * (ref0 - q0) - kdA * v0;
@@ -251,13 +262,24 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
           [side]: { q0, q2, ref0, ref2, pd0, pd2, supportAnkle },
         };
       }
+      if (righting?.active) {
+        pd0 += righting.tauRoll;
+        pd2 += righting.tauPitch;
+        if (Math.abs(righting.archTarget) > 1e-9 && num('SQC_FOOT_ARCH_WRITE', 1) !== 0) {
+          const ai = w.body.dofByName(`arch_${side}`, 0);
+          if (ai >= 0) w.body.setEngineMotorTarget(ai, righting.archTarget);
+        }
+        const gr = globalThis as { __SQC_FOOT_RIGHTING?: Record<string, unknown> };
+        gr.__SQC_FOOT_RIGHTING = gr.__SQC_FOOT_RIGHTING ?? {};
+        gr.__SQC_FOOT_RIGHTING[side] = righting;
+      }
       const budgetOn = num('SQC_ANKLE_BUDGET', 1) !== 0;
       const capA = Math.max(1, Math.abs(num('SQC_ANKLE_PD_CAP', 80)));
       const budgetCap = Math.max(capA, Math.abs(num('SQC_ANKLE_BUDGET_CAP', 600)));
       if (budgetOn) {
         const supportOnly = baseAnkle + ankle.tau * gripScale;
         const footOnly = fullAnkle - baseAnkle;
-        const alloc = allocateAnkleBudget({ support: supportOnly, foot: footOnly, pd: anklePdActive ? pd2 : 0, cap: budgetCap });
+        const alloc = allocateAnkleBudget({ support: supportOnly, foot: footOnly, pd: pd2, cap: budgetCap, keepSupport: num('SQC_ANKLE_BUDGET_KEEP_SUPPORT', 1) !== 0, footReserve: Math.abs(num('SQC_ANKLE_FOOT_RESERVE', 0)) });
         ankleCmd = shape(`foot_${side}`, alloc.total);
         foot0Cmd = Math.max(-capA, Math.min(capA, pd0));
         (globalThis as { __SQC_ANKLE_BUDGET?: Record<string, unknown> }).__SQC_ANKLE_BUDGET = {
@@ -315,7 +337,7 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget)
         [side]: { u: hState.handoff.u, blend, hold: { hHip, hKnee, hAnkle }, cmd: { hip: command[side === 'l' ? 'hipL' : 'hipR'], knee: command[side === 'l' ? 'kneeL' : 'kneeR'], ankle: command[side === 'l' ? 'footL' : 'footR'][2] } },
       };
     }
-    out[side] = { fz, cop, copZ, id, baseAnkle, fullAnkle, footWrench, anklePdOn, anklePdActive, ankle: ankle.tau * gripScale, ankleRaw: ankle.tau, grip, gripScale, hipCmd, kneeCmd, ankleCmd, foot0Cmd, foot1Cmd, nullProj: num('SQC_STAGE1_NULL', 0), fullId: num('SQC_STAGE1_FULL_ID', 1), sideOk };
+    out[side] = { fz, cop, copZ, id, baseAnkle, fullAnkle, footWrench, righting, anklePdOn, anklePdActive, ankle: ankle.tau * gripScale, ankleRaw: ankle.tau, grip, gripScale, hipCmd, kneeCmd, ankleCmd, foot0Cmd, foot1Cmd, nullProj: num('SQC_STAGE1_NULL', 0), fullId: num('SQC_STAGE1_FULL_ID', 1), sideOk };
   }
   command.valid = true;
   setStage1MuscleCommand(w, command);

@@ -300,6 +300,12 @@ export interface SkeletonConfig {
   forefootAtFrac: number;
 
   /**
+   * 踝在足长上的相对位置（0 = 足跟端，1 = 脚尖端）。
+   * 人类约 0.25–0.30；旧模型 0.5（踝在足长正中，足跟过长、前足过短）。
+   */
+  footAnkleAtFrac: number;
+
+  /**
    * ★ 中足关节（距下关节）的**旋前/旋后行程**（度，±对称）。
    *
    *   人体被动 ROM：内翻 ~35°、外翻 ~14°（见 `JOINT_LIMITS_XY_DEG` 的踝条目注释）。
@@ -490,6 +496,7 @@ export const DEFAULT_CONFIG: SkeletonConfig = {
   ankleLimitDeg: [-38, 30],   // ★ 背屈 -28→-38（跡背屈撞限位→胸塔塌；人体背屈 ~20-30°，放宽保重建链）   // ★ 原 [-12,18]（防崴脚的紧限位）挡住了背屈=趾抬不起来！人体背屈 ~20°/跖屈 ~40°
   // ★ 中足关节位置（足长相对）：0.5 = 几何中心（两段等长、力臂对称）
   forefootAtFrac: 0.5,
+  footAnkleAtFrac: 0.5,
   // ★ 中足（距下关节）旋前/旋后行程 ±12°（人体被动 ROM 是内翻 35°/外翻 14°）
   // ★ 中足（距下关节）旋前/旋后行程。
   //   ⚠ 2026-10-04 实测：**12° 不够**。要让内侧缘**离地**（从而卸载内侧柱、
@@ -1294,6 +1301,14 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
       //   66 mm 宽、长宽比只剩 2.4（人类参考脚 30/10 = 3.0）
       //   ⇒ 额状 CoP 权限不足，踝扛不住 mg×站距半宽 ⇒ 表现为「崴脚」。
       const hz = (SOLE_WIDTH_TARGET / 2) * sfx;
+      const ankleAtFrac = Math.max(0.2, Math.min(0.8, Number(
+        (globalThis as { process?: { env?: Record<string, string> } }).process?.env?.FOOT_ANKLE_AT
+        ?? cfg.footAnkleAtFrac ?? 0.5)));
+      const footShiftX = hx * (1 - 2 * ankleAtFrac);
+      const footYaw = restYawOf(spec.key === 'shin_l' ? 'foot_l' : 'foot_r');
+      const stanceLock = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.FOOT_STANCE_LOCK ?? '0') === '1';
+      const footShiftZ = stanceLock ? footShiftX * Math.tan(footYaw) : 0;
+      (globalThis as { __FOOT_GEOM?: unknown }).__FOOT_GEOM = { ankleAtFrac, footShiftX, footShiftZ, stanceLock, hx, hz };
       // ★ 盒心横向 = **膝锚点正下方**（膝到脚尖铅垂），不是画出来的靴心：
       //   素材靴心比膝锚点外偏 60~100px，那正是"外八"；盒心挂靴心 ⇒ 膝到脚尖朝外。
       //   脚尖朝向由 `footSplayDeg`（外八）单独控制，两者互不干涉。
@@ -1429,7 +1444,7 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
           //   （实测脚埋进地下）。画布 y 向下、世界 y 向上，故取负号：
           //     plateOffset.y = mapY(part.cy) − mapY(anklePx[1])
           //                 = (anklePx[1] − part.cy) × px2m
-          plateOffset: [0, (anklePx[1] - part.cy) * px2m, 0],
+          plateOffset: [footShiftX, (anklePx[1] - part.cy) * px2m, footShiftZ],
           plateUv: footUv,
           length: soleDrop,
           radius: 0,
@@ -1484,7 +1499,9 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
             //   几何：弓区在内侧（fz 0.40..1.00），承重窄条在外侧（fz ≈−63mm），
             //   两者间距 126mm ⇒ 要让弓落地需旋前 `sinθ = rise/126`。
             //   rise=22mm ⇒ θ≈10°，超过实测可达的旋前量。
-            const archRise = cfg.archRise;
+            const archRise = Math.max(0, Number(
+              (globalThis as { process?: { env?: Record<string, string> } }).process?.env?.ARCH_RISE
+              ?? cfg.archRise ?? 0));
             interface Blk extends ColliderDef { _vol: number; _label: string }
             const L = cfg.soleFootScale * hx;
             const HW = (SOLE_WIDTH_TARGET / 2) * cfg.soleFootScale;
@@ -1510,7 +1527,7 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
               const gap = (cfg.soleBlockGap ?? 0) / 2;
               const hxm = Math.max(1e-4, ((fx1 - fx0) * L) / 2 - gap);
               const hzm = Math.max(1e-4, ((fz1 - fz0) * HW) / 2 - gap);
-              const cxm = ((fx0 + fx1) / 2) * L, czm = ((fz0 + fz1) / 2) * HW;
+              const cxm = ((fx0 + fx1) / 2) * L + footShiftX, czm = ((fz0 + fz1) / 2) * HW + footShiftZ;
               const vol = 4 * hxm * hzm * hy;   // = (2hx)(2hz)(2hy)/2
               return {
                 shape: 'cuboid', halfHeight: 0, radius: 0,
@@ -1576,10 +1593,10 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
             }
             ARCH_OUT.mfootBlocks = mfootBlocks;
             ARCH_OUT.mfootMass = mfootMass;
-            ARCH_OUT.mfootCx = 0.145 * L;   // 弓的远端（内侧前足与弓的连接靠这一点）
+            ARCH_OUT.mfootCx = 0.145 * L + footShiftX;   // 弓的远端（内侧前足与弓的连接靠这一点）
             ARCH_OUT.archBlocks = archBlocks;
             ARCH_OUT.archRise = archRise;
-            ARCH_OUT.archCx = ((-0.435 + 0.145) / 2) * L;
+            ARCH_OUT.archCx = ((-0.435 + 0.145) / 2) * L + footShiftX;
             ARCH_OUT.archCz = ((0.40 + 1.00) / 2) * HW;
             ARCH_OUT.archMass = archMass;
 
@@ -1742,15 +1759,15 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
             //   直接当世界用会让锚点落到体心下方 263mm（`arch_l.C 局部 y=−263`）。
             //   这是本任务里第**三**次栽在“局部/世界混用”上（前两次：`wy=archRise`、
             //   `local[1]` 推导），所以这里把三个分量一次性写全。
-            wx: 0,                        // 脚体 cx = 0
+            wx: footShiftX,               // 脚体 cx = 0 + 足长前移
             wy: rollY,                    // 鞋底底面（旋前轴的高度）
-            wz: rollZ,                    // 外侧接地棱（旋前轴的侧向位置）
+            wz: rollZ + footShiftZ,       // 外侧接地棱（旋前轴的侧向位置）
             massFrac: ARCH_OUT.archMass / Math.max(1e-6, soleMass),
             // ★ 内侧前足接在弓的远侧端：弓的远端 fx = +0.145
             mfootKey: isL ? 'mfoot_l' : 'mfoot_r',
             mwx: ARCH_OUT.mfootCx,
             mwy: rollY,
-            mwz: rollZ,
+            mwz: rollZ + footShiftZ,
           });
         }
 

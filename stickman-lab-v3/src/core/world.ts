@@ -185,7 +185,11 @@ export class World {
     this.applyJointLimits(state);
     this.drive.captureRest();          // ② 被动基准=当前姿态
     supportCleanReset();           // ③ 回正力缓存全清
-    this.body.mirrorSymmetric = state === 'squat';   // ★ 蹲姿左右镜像（消不对称力——用户'受力让上身不居中'）
+    const mirrorEnv = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+    const footArchNoMirror = String(mirrorEnv.SQC_FOOT_ARCH_NO_MIRROR ?? '0') !== '0';
+    this.body.mirrorSymmetric = state === 'squat'
+      && !footArchNoMirror
+      && String(mirrorEnv.SQC_MIRROR ?? '1') !== '0';   // 蹲姿左右镜像；SQC_FOOT_ARCH_NO_MIRROR=1 时关读数平均，左右实际状态分开
     this.body.groundUp = false;                      // ★ 互补子树在蹲姿乱振（正反馈）——暂关（用户：'基础力怎么可能往下'）
     this.body.flipUpper = state === 'squat' && String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SPINE_FLIP ?? '1') === '1';   // SPINE_FLIP=0 可关
 

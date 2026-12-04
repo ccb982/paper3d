@@ -63,8 +63,13 @@ function legAuthority(w: World, side: 'l' | 'r'): LegAuthority {
   const dW = solve6(A, b) ?? [0, 0, 0, 0, 0, 0];
   const fCorrN = Math.hypot(dW[0]!, dW[1]!, dW[2]!);
   const fz = Math.max(1, f.fzFiltered);
-  const copReserveX = Math.abs(f.copHalfX) - Math.abs(f.copXFiltered - f.footX);
-  const copReserveZ = Math.abs(f.copHalfZ) - Math.abs(f.copZFiltered - f.footZ);
+  const contactCenterOn = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_CONTACT_CENTER ?? 0) !== 0;
+  const copReserveX = contactCenterOn
+    ? Math.min(f.copXFiltered - f.supportMinX, f.supportMaxX - f.copXFiltered)
+    : Math.abs(f.copHalfX) - Math.abs(f.copXFiltered - f.footX);
+  const copReserveZ = contactCenterOn
+    ? Math.min(f.copZFiltered - f.supportMinZ, f.supportMaxZ - f.copZFiltered)
+    : Math.abs(f.copHalfZ) - Math.abs(f.copZFiltered - f.footZ);
   const hipY = w.body.dofs[jac.dofs[0]!]?.anchorWorld[1] ?? 0.1;
   const lever = Math.max(0.05, Math.abs(f.footY - hipY));
   const fCopN = Math.max(0, copReserveX) / lever * fz;

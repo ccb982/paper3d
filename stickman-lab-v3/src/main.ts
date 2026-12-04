@@ -180,6 +180,9 @@ async function boot(): Promise<void> {
     const foot2Frame = frameCmd ? frameCmd.joints[b.dofByName('foot_l', 2)] : undefined;
     const hip2Frame = frameCmd ? frameCmd.joints[b.dofByName('hip_l', 2)] : undefined;
     const knee2Frame = frameCmd ? frameCmd.joints[b.dofByName('knee_l', 2)] : undefined;
+    const s0p = (globalThis as { __SQC_STAGE0?: any }).__SQC_STAGE0;
+    const planP = (globalThis as { __SQC_FOOT_LOAD_PLAN?: any }).__SQC_FOOT_LOAD_PLAN;
+    const rightP = (globalThis as { __SQC_FOOT_RIGHTING?: any }).__SQC_FOOT_RIGHTING;
     probeFrames.push({
       stage0: JSON.stringify((globalThis as { __SQC_STAGE0?: unknown }).__SQC_STAGE0 ?? null),
       stage2: JSON.stringify((globalThis as { __SQC_STAGE2_STATE?: unknown }).__SQC_STAGE2_STATE ?? null),
@@ -228,6 +231,8 @@ async function boot(): Promise<void> {
       supportChainV2: JSON.stringify((globalThis as { __SQC_SUPPORT_CHAIN_V2?: unknown }).__SQC_SUPPORT_CHAIN_V2 ?? null),
       splitProbe: JSON.stringify((globalThis as { __PD_SPLIT?: unknown }).__PD_SPLIT ?? null),
       stage1Ext: JSON.stringify((globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT ?? null),
+      footLoadPlan: JSON.stringify((globalThis as { __SQC_FOOT_LOAD_PLAN?: unknown }).__SQC_FOOT_LOAD_PLAN ?? null),
+      footRighting: JSON.stringify((globalThis as { __SQC_FOOT_RIGHTING?: unknown }).__SQC_FOOT_RIGHTING ?? null),
       finalWriter: JSON.stringify((globalThis as { __SQC_FINAL_WRITER?: unknown }).__SQC_FINAL_WRITER ?? null),
       allWriters: JSON.stringify((globalThis as { __SQC_ALL_WRITERS?: unknown }).__SQC_ALL_WRITERS ?? null),
       worldIk: JSON.stringify((globalThis as { __SQC_WORLD_IK?: unknown }).__SQC_WORLD_IK ?? null),
@@ -381,6 +386,13 @@ async function boot(): Promise<void> {
       foot0v: b.dofs[idx('foot_l', 0)]?.vel ?? 0, foot1v: b.dofs[idx('foot_l', 1)]?.vel ?? 0, foot2v: b.dofs[idx('foot_l', 2)]?.vel ?? 0,
       hip0v: b.dofs[idx('hip_l', 0)]?.vel ?? 0, hip2v: b.dofs[idx('hip_l', 2)]?.vel ?? 0,
       fzL: b.footNormalForce('l', sim.dt), fzR: b.footNormalForce('r', sim.dt),
+      footRollL: s0p?.feet?.[0]?.footWorldRoll ?? 0, footRollR: s0p?.feet?.[1]?.footWorldRoll ?? 0,
+      footPitchL: s0p?.feet?.[0]?.footWorldPitch ?? 0, footPitchR: s0p?.feet?.[1]?.footWorldPitch ?? 0,
+      gripRollL: s0p?.feet?.[0]?.gripPose?.roll ?? 0, gripPitchL: s0p?.feet?.[0]?.gripPose?.pitch ?? 0,
+      archL: s0p?.feet?.[0]?.sensor?.parts?.arch ?? 0, archR: s0p?.feet?.[1]?.sensor?.parts?.arch ?? 0,
+      mfootL: s0p?.feet?.[0]?.sensor?.parts?.mfoot ?? 0, mfootR: s0p?.feet?.[1]?.sensor?.parts?.mfoot ?? 0,
+      planFzL: planP?.l?.fz ?? 0, planFzR: planP?.r?.fz ?? 0, planArchDefL: planP?.l?.archDeficit ?? 0, planArchDefR: planP?.r?.archDeficit ?? 0,
+      rhTauL: rightP?.l?.tauRoll ?? 0, rhTauR: rightP?.r?.tauRoll ?? 0, rhRollL: rightP?.l?.rollError ?? 0, rhPitchL: rightP?.l?.pitchError ?? 0,
     });
     if (probeFrames.length > 6000) probeFrames.shift();
   };

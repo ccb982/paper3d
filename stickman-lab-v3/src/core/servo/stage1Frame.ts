@@ -4,6 +4,7 @@ import { buildStage1Target } from './stage1Support';
 import { applyStage1Ext, getStage1MuscleCommand } from './stage1Ext';
 import { buildSupportBudget } from './supportBudget';
 import { setSupportBudget } from './supportBudgetContext';
+import { allocateFootLoads } from './footLoadAllocator';
 
 export interface Stage1FrameOutput {
   target: SupportTarget;
@@ -12,12 +13,14 @@ export interface Stage1FrameOutput {
 }
 
 export function stage1Frame(w: World, st: Stage0State, mass: number, applyExt = true): Stage1FrameOutput {
-  const target = buildStage1Target(w, st, mass);
-  (globalThis as { __SQC_STAGE1?: unknown }).__SQC_STAGE1 = target;
+  const base = buildStage1Target(w, st, mass);
+  const plan = allocateFootLoads(w, st, base, mass);
+  const target = plan.target;
+  (globalThis as { __SQC_STAGE1?: unknown }).__SQC_STAGE1 = { ...target, footLoadActive: plan.active ? 1 : 0 };
   const budget = buildSupportBudget(st, target, mass);
   (globalThis as { __SQC_SUPPORT_BUDGET?: unknown }).__SQC_SUPPORT_BUDGET = budget;
   setSupportBudget(w, budget);
-  if (applyExt) applyStage1Ext(w, st, target);
+  if (applyExt) applyStage1Ext(w, st, target, plan);
   const cmd = getStage1MuscleCommand(w);
   const W = (k: number): { fx: number; fy: number; fz: number; mx: number; my: number; mz: number } => {
     const v = target.wrenches[k] ?? [0, 0, 0, 0, 0, 0];

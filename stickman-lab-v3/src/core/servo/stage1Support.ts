@@ -1,5 +1,6 @@
 import type { World } from '../world';
 import type { Stage0State, SupportTarget } from './pipelineTypes';
+import { handoffState } from '../squatHandoffContext';
 
 interface State {
   t: number;
@@ -59,11 +60,16 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number): Supp
   };
   const al = l.active && l.contact;
   const ar = r.active && r.contact;
+  const h = handoffState(w).handoff;
+  const handoffDiff = !!h && h.u < Math.abs(num('SQC_STAGE1_HANDOFF_DIFF_U', 0.4));
+  const diffFrac = handoffDiff
+    ? Math.abs(num('SQC_STAGE1_HANDOFF_FZ_DIFF_CAP_FRAC', 0.10))
+    : Math.abs(num('SQC_STAGE1_FZ_DIFF_CAP_FRAC', 0.35));
+  const diffCap = diffFrac * s.fz;
   let fzL = 0;
   let fzR = 0;
   if (al && ar) {
     const kH = Math.abs(num('SQC_STAGE1_FZ_DIFF_K', 4000));
-    const diffCap = Math.abs(num('SQC_STAGE1_FZ_DIFF_CAP_FRAC', 0.35)) * s.fz;
     const anchorK = Math.abs(num('SQC_STAGE1_ANCHOR_K', 2000));
     const anchorBias = clamp(anchorK * (l.anchorError - r.anchorError), -diffCap, diffCap);
     const diffTarget = clamp(kH * (hipYL - hipYR) + anchorBias, -diffCap, diffCap);
@@ -106,6 +112,9 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number): Supp
   const targetCopR = r.copPermit ? cop(r, wantXR, 'x') : r.copX;
   const targetCopZL = l.copPermit ? cop(l, wantZL, 'z') : l.copZ;
   const targetCopZR = r.copPermit ? cop(r, wantZR, 'z') : r.copZ;
+  const contactCenterOn = num('SQC_CONTACT_CENTER', 0) !== 0;
+  const cxL = contactCenterOn ? l.supportCenterX : l.footX;
+  const cxR = contactCenterOn ? r.supportCenterX : r.footX;
   const target: SupportTarget = {
     fzL, fzR,
     copL: targetCopL,
@@ -113,8 +122,8 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number): Supp
     copZL: targetCopZL,
     copZR: targetCopZR,
     wrenches: [
-      [0, fzL, 0, 0, 0, (targetCopL - l.footX) * fzL],
-      [0, fzR, 0, 0, 0, (targetCopR - r.footX) * fzR],
+      [0, fzL, 0, 0, 0, (targetCopL - cxL) * fzL],
+      [0, fzR, 0, 0, 0, (targetCopR - cxR) * fzR],
     ],
     feasible: al || ar,
   };
@@ -123,7 +132,8 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number): Supp
     targetY: +s.targetY.toFixed(4), vy: +vy.toFixed(3), fz: +s.fz.toFixed(1), fzDes: +fzDes.toFixed(1),
   };
   (globalThis as { __SQC_STAGE1_MODAL?: unknown }).__SQC_STAGE1_MODAL = {
-    common: +((fzL + fzR) * 0.5).toFixed(2), differential: +((fzL - fzR) * 0.5).toFixed(2), diff: +s.diff.toFixed(2), anchorBias: +(clamp(Math.abs(num('SQC_STAGE1_ANCHOR_K', 2000)) * (l.anchorError - r.anchorError), -Math.abs(num('SQC_STAGE1_FZ_DIFF_CAP_FRAC', 0.35)) * s.fz, Math.abs(num('SQC_STAGE1_FZ_DIFF_CAP_FRAC', 0.35)) * s.fz)).toFixed(2),
+    common: +((fzL + fzR) * 0.5).toFixed(2), differential: +((fzL - fzR) * 0.5).toFixed(2), diff: +s.diff.toFixed(2), anchorBias: +(clamp(Math.abs(num('SQC_STAGE1_ANCHOR_K', 2000)) * (l.anchorError - r.anchorError), -diffCap, diffCap)).toFixed(2),
+    handoffDiff: handoffDiff ? 1 : 0, diffFrac, diffCap: +diffCap.toFixed(2),
     contactL: al ? 1 : 0, contactR: ar ? 1 : 0, stateL: l.state, stateR: r.state,
     copPermitL: l.copPermit ? 1 : 0, copPermitR: r.copPermit ? 1 : 0, copReasonL: l.copPermitReason, copReasonR: r.copPermitReason,
   };

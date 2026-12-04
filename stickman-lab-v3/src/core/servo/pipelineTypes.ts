@@ -3,6 +3,22 @@ import type { FootSensorReading } from './footContact';
 export type Stage0GripLevel = 'ok' | 'degraded' | 'lost';
 export type Stage0RightingMode = 'hold' | 'foot' | 'shank' | 'recover';
 export type Stage0GripState = 'stable' | 'partial' | 'rocking' | 'slipping' | 'lost';
+export type Stage0ContactMode = 'flat' | 'heel' | 'lateral' | 'medial' | 'toe' | 'edge' | 'hold';
+
+/**
+ * Stage0 feed-forward grip pose. This is a geometric contact reference,
+ * not a load target: Stage1 decides how much load each foot carries.
+ */
+export interface Stage0GripPose {
+  side: 'l' | 'r';
+  roll: number;
+  pitch: number;
+  arch: number;
+  mfoot: number;
+  contactMode: Stage0ContactMode;
+  weight: number;
+  source: 'feedforward' | 'terrain' | 'hold';
+}
 
 export interface ContactWrenchCone {
   mu: number;
@@ -60,6 +76,7 @@ export interface Stage0FootState {
   ankleRefReady: boolean;
   ankleRef0: number;
   ankleRef2: number;
+  gripPose: Stage0GripPose;
   footRollError: number;
   footPitchError: number;
   footRefReady: boolean;

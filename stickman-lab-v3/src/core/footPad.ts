@@ -232,7 +232,19 @@ export class FootPad {
     // 自动模式由调用方先设置 com 目标（setComTarget 语义）
     if (this.auto) this.autoFromCom(s, this.comTargetX, this.comTargetZ, this.autoKp, this.autoKd, gAbs);
     const squat = baseState() === 'squat';
-    if (squat) return;
+    if (squat) {
+      const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+      const pre = Number(env.ARCH_PRELOAD ?? 0);
+      const signL = Number(env.ARCH_SIGN_L ?? 1);
+      if (pre !== 0) {
+        for (const f of this.feet) {
+          const tgt = pre * (f.side === 'l' ? signL : 1);
+          f.archNow = tgt;
+          if (f.arch >= 0) body.setEngineMotorTarget(f.arch, tgt);
+        }
+      }
+      return;
+    }
 
     for (const f of this.feet) {
       // ★ §2.462 用户：单腿期间非承重脚只受主动控制（零伺服/零反射）——硬屏蔽，不靠让位条件。

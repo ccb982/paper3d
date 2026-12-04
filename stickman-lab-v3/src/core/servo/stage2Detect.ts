@@ -117,10 +117,11 @@ export function detectStage2(w: World, ctl: Stage2DetectCtl): Stage2State {
   const sum = wl + wr;
   const copX = sum > 1e-6 ? (fl.copXFiltered * wl + fr.copXFiltered * wr) / sum : 0;
   const copZ = sum > 1e-6 ? (fl.copZFiltered * wl + fr.copZFiltered * wr) / sum : 0;
-  const mX = fl.contact ? fl.copHalfX - Math.abs(fl.copXFiltered - fl.footX) : Number.POSITIVE_INFINITY;
-  const mXr = fr.contact ? fr.copHalfX - Math.abs(fr.copXFiltered - fr.footX) : Number.POSITIVE_INFINITY;
-  const mZ = fl.contact ? fl.copHalfZ - Math.abs(fl.copZFiltered - fl.footZ) : Number.POSITIVE_INFINITY;
-  const mZr = fr.contact ? fr.copHalfZ - Math.abs(fr.copZFiltered - fr.footZ) : Number.POSITIVE_INFINITY;
+  const ccOn = num('SQC_CONTACT_CENTER', 0) !== 0;
+  const mX = fl.contact ? (ccOn ? Math.min(fl.copXFiltered - fl.supportMinX, fl.supportMaxX - fl.copXFiltered) : fl.copHalfX - Math.abs(fl.copXFiltered - fl.footX)) : Number.POSITIVE_INFINITY;
+  const mXr = fr.contact ? (ccOn ? Math.min(fr.copXFiltered - fr.supportMinX, fr.supportMaxX - fr.copXFiltered) : fr.copHalfX - Math.abs(fr.copXFiltered - fr.footX)) : Number.POSITIVE_INFINITY;
+  const mZ = fl.contact ? (ccOn ? Math.min(fl.copZFiltered - fl.supportMinZ, fl.supportMaxZ - fl.copZFiltered) : fl.copHalfZ - Math.abs(fl.copZFiltered - fl.footZ)) : Number.POSITIVE_INFINITY;
+  const mZr = fr.contact ? (ccOn ? Math.min(fr.copZFiltered - fr.supportMinZ, fr.supportMaxZ - fr.copZFiltered) : fr.copHalfZ - Math.abs(fr.copZFiltered - fr.footZ)) : Number.POSITIVE_INFINITY;
   const copMarginX = Math.min(mX, mXr);
   const copMarginZ = Math.min(mZ, mZr);
   const copMargin = Math.min(copMarginX, copMarginZ);
