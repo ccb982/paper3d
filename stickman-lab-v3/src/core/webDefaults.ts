@@ -53,9 +53,6 @@ export const WEB_DEFAULTS: Record<string, string> = {
   V3_ANKLE_LAT_CAP: '80',
   SQC_STAGE1_HIP_KP: '120',
   SQC_STAGE1_HIP_KD: '100',
-  SQC_RIGID_ARCH: '0',
-  SQC_SUPPORT_GUARD: '0',
-  SQC_STAGE0_ARCH_STAB: '0',
   SQC_ANKLE_ROLL_LIMIT: '0.1745',
   SQC_ANKLE_PITCH_MIN: '-0.4363',
   SQC_ANKLE_PITCH_MAX: '0.4363',
@@ -63,7 +60,6 @@ export const WEB_DEFAULTS: Record<string, string> = {
   SQC_STAGE2_ANKLE_SAT: '0.6',
   SQC_FOOT_ARCH: '1',
   SQC_FOOT_GRIP_MIRROR: '1',
-  SQC_FOOT_ARCH_NO_MIRROR: '0',
   SQC_FOOT_LOAD_K_RIGHT: '0',
   SQC_FOOT_LOAD_K_ARCH: '10',
   SQC_FOOT_LOAD_K_COP: '0',
@@ -76,9 +72,6 @@ export const WEB_DEFAULTS: Record<string, string> = {
   SQC_TASKPD: '1',
   SQC_HIP_TASK: '1',
   // 柔性足压力层：始终开启 arch 目标（不是第三个 PD）
-  SQC_SQUAT_ARCH: '0',
-  SQC_SQUAT_ARCH_K: '400',
-  SQC_SQUAT_ARCH_MAX: '6',
   SQC_HIP_DEAD_CM: '0',
   SQC_TP_KCOP: '0.2',   // 用基础 Fz 换 CoP 权限
   // 髋软限位：仅超过解剖范围后单向弹簧+阻尼，不维持姿态

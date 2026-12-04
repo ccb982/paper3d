@@ -43,7 +43,6 @@ export function emptyStage1Command(): Stage1MuscleCommand {
 }
 
 const _cmd = new WeakMap<World, Stage1MuscleCommand>();
-const _supportGuard = new WeakMap<World, Record<'l' | 'r', { scale: number; badT: number; goodT: number }>>();
 export function getStage1MuscleCommand(w: World): Stage1MuscleCommand | null { return _cmd.get(w) ?? null; }
 export function setStage1MuscleCommand(w: World, cmd: Stage1MuscleCommand): void { _cmd.set(w, cmd); (globalThis as { __SQC_STAGE1_CMD?: unknown }).__SQC_STAGE1_CMD = cmd; }
 export function resetStage1MuscleCommand(w: World): void { _cmd.set(w, emptyStage1Command()); }
@@ -66,23 +65,6 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget,
     const fzErr = fzTarget - f.fz;
     const fzFb = Math.abs(num('SQC_STAGE1_FZ_FEEDBACK', 0.2));
     let fz = fzTarget * (1 + fzFb * Math.max(-0.5, Math.min(0.5, fzErr / Math.max(1, fzTarget))));
-    const guardOn = num('SQC_SUPPORT_GUARD', 0) !== 0;
-    let guardScale = 1;
-    if (guardOn) {
-      let m = _supportGuard.get(w);
-      if (!m) { m = { l: { scale: 1, badT: 0, goodT: 0 }, r: { scale: 1, badT: 0, goodT: 0 } }; _supportGuard.set(w, m); }
-      const sg = m[side];
-      const bad = f.gripState === 'slipping' || f.gripState === 'rocking' || f.cwcReason.includes('slip') || f.cwcReason.includes('cop-outside') || f.fz > 1.25 * Math.max(1, fzTarget);
-      if (bad) { sg.badT += w.dt; sg.goodT = 0; } else { sg.goodT += w.dt; sg.badT = 0; }
-      const want = sg.badT > Math.abs(num('SQC_SUPPORT_GUARD_BAD_T', 0.008)) ? 0 : sg.goodT > Math.abs(num('SQC_SUPPORT_GUARD_GOOD_T', 0.15)) ? 1 : sg.scale;
-      const ramp = Math.max(1e-3, Math.abs(num('SQC_SUPPORT_GUARD_RAMP', 0.12)));
-      sg.scale += Math.max(-w.dt / ramp, Math.min(w.dt / ramp, want - sg.scale));
-      guardScale = sg.scale;
-      (globalThis as { __SQC_SUPPORT_GUARD?: Record<string, unknown> }).__SQC_SUPPORT_GUARD = {
-        ...((globalThis as { __SQC_SUPPORT_GUARD?: Record<string, unknown> }).__SQC_SUPPORT_GUARD ?? {}),
-        [side]: { scale: +sg.scale.toFixed(3), badT: +sg.badT.toFixed(3), goodT: +sg.goodT.toFixed(3), bad },
-      };
-    }
     const righting = plan ? footRighting(w, st, plan, side) : null;
     const cop = side === 'l' ? target.copL : target.copR;
     const copZ = side === 'l' ? target.copZL : target.copZR;
@@ -90,10 +72,6 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget,
     const fbi = w.body.indexByKey.get(`foot_${side}`);
     const fav = fbi === undefined ? { x: 0, y: 0, z: 0 } : w.body.bodies[fbi]!.angvel();
     const footWrench = footOrientationWrench(f, fz, fav.z, fav.x);
-    if (guardOn) {
-      footWrench.mx *= guard.scale;
-      footWrench.mz *= guard.scale;
-    }
     let id = solveStaticLegTorques(w, side, { ...fc, copX: cop, copZ }, fz, {}, {}, [], 0);
     const baseAnkle = id.ankle;
     if (num('SQC_STAGE1_FULL_ID', 1) !== 0) {
@@ -239,7 +217,7 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget,
     };
     const anklePdOn = num('SQC_ANKLE_PD', 1) !== 0;
     const handoffA = handoffState(w).handoff;
-    const anklePdActive = anklePdOn && guardScale > 0.5 && f.ankleRefReady && !!handoffA && handoffA.u >= Math.abs(num('SQC_ANKLE_PD_HANDOFF', 0.5));
+    const anklePdActive = anklePdOn && f.ankleRefReady && !!handoffA && handoffA.u >= Math.abs(num('SQC_ANKLE_PD_HANDOFF', 0.5));
     let hipCmd = 0;
     let kneeCmd = 0;
     let ankleCmd = 0;

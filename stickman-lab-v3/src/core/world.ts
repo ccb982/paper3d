@@ -67,10 +67,7 @@ export class World {
       drive: { ...DEFAULT_WORLD_OPTIONS.drive, ...(opt.drive ?? {}) },
     };
     this.dt = 1 / this.opt.physicsHz;
-    const skCfg = { ...DEFAULT_CONFIG };
-    const rigidArch = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_RIGID_ARCH ?? '0') === '1';
-    if (rigidArch) skCfg.flexibleArch = false;
-    this.sk = buildSkeleton(skCfg);
+    this.sk = buildSkeleton(DEFAULT_CONFIG);
 
     const w = new RAPIER.World({ x: 0, y: this.opt.gravityY, z: 0 });
     w.timestep = this.dt;
@@ -189,10 +186,8 @@ export class World {
     this.drive.captureRest();          // ② 被动基准=当前姿态
     supportCleanReset();           // ③ 回正力缓存全清
     const mirrorEnv = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
-    const footArchNoMirror = String(mirrorEnv.SQC_FOOT_ARCH_NO_MIRROR ?? '0') !== '0';
     this.body.mirrorSymmetric = state === 'squat'
-      && !footArchNoMirror
-      && String(mirrorEnv.SQC_MIRROR ?? '1') !== '0';   // 蹲姿左右镜像；SQC_FOOT_ARCH_NO_MIRROR=1 时关读数平均，左右实际状态分开
+      && String(mirrorEnv.SQC_MIRROR ?? '1') !== '0';   // 蹲姿左右镜像
     this.body.groundUp = false;                      // ★ 互补子树在蹲姿乱振（正反馈）——暂关（用户：'基础力怎么可能往下'）
     this.body.flipUpper = state === 'squat' && String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SPINE_FLIP ?? '1') === '1';   // SPINE_FLIP=0 可关
 
