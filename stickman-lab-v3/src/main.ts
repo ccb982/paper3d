@@ -126,41 +126,13 @@ async function boot(): Promise<void> {
       clear: () => { probeFrames.length = 0; },
     };
   }
-  const descentFrames: Array<Record<string, number>> = [];
-  (globalThis as { __SQC_DESCENT?: Array<Record<string, number>> }).__SQC_DESCENT = descentFrames;
   const probeStep = (): void => {
-    if (!probeOn) return;
+    if (!probeOn || !court || !court.released) return;
     const b = sim.body as unknown as {
       dofByName(n: string, a: number): number;
       dofs: Array<{ name: string; angle: number; vel: number; anchorWorld: Float64Array }>;
       footNormalForce(s: 'l' | 'r', dt: number): number;
-      footCoP(s: 'l' | 'r', dt: number, out: Float64Array): boolean;
-      indexByKey: Map<string, number>;
-      bodies: Array<{ translation(): { x: number; y: number; z: number }; linvel(): { x: number; y: number; z: number }; angvel(): { x: number; y: number; z: number } }>;
     };
-    {
-      const at = (s: 'l' | 'r') => {
-        const bi = b.indexByKey.get(`foot_${s}`);
-        if (bi === undefined) return null;
-        const rb = b.bodies[bi]!;
-        const p = rb.translation(); const v = rb.linvel(); const w = rb.angvel();
-        const j0 = b.dofByName(`foot_${s}`, 0); const j2 = b.dofByName(`foot_${s}`, 2);
-        return { x: p.x, z: p.z, vx: v.x, vz: v.z, wx: w.x, wy: w.y, wz: w.z, q0: j0 >= 0 ? b.dofs[j0]!.angle : 0, q2: j2 >= 0 ? b.dofs[j2]!.angle : 0, q0v: j0 >= 0 ? b.dofs[j0]!.vel : 0, q2v: j2 >= 0 ? b.dofs[j2]!.vel : 0 };
-      };
-      const l = at('l'); const r = at('r');
-      const copL = new Float64Array(3); const copR = new Float64Array(3);
-      b.footCoP('l', sim.dt, copL); b.footCoP('r', sim.dt, copR);
-      if (l && r) {
-        descentFrames.push({
-          copLx: copL[0]!, copLz: copL[1]!, copRx: copR[0]!, copRz: copR[1]!,
-          t: sim.clock, fzL: b.footNormalForce('l', sim.dt), fzR: b.footNormalForce('r', sim.dt),
-          lx: l.x, lz: l.z, lvx: l.vx, lvz: l.vz, lwx: l.wx, lwy: l.wy, lwz: l.wz, lq0: l.q0, lq2: l.q2, lq0v: l.q0v, lq2v: l.q2v,
-          rx: r.x, rz: r.z, rvx: r.vx, rvz: r.vz, rwx: r.wx, rwy: r.wy, rwz: r.wz, rq0: r.q0, rq2: r.q2, rq0v: r.q0v, rq2v: r.q2v,
-        });
-        if (descentFrames.length > 6000) descentFrames.shift();
-      }
-    }
-    if (!court || !court.released) return;
     const led = sim.executor.ledger;
     const idx = (n: string, a: number): number => b.dofByName(n, a);
     const ap = (n: string, a: number): number => { const i = idx(n, a); return i >= 0 ? (led[i]?.applied ?? 0) : 0; };

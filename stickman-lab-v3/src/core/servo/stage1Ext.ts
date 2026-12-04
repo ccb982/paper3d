@@ -72,7 +72,6 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget,
     const fbi = w.body.indexByKey.get(`foot_${side}`);
     const fav = fbi === undefined ? { x: 0, y: 0, z: 0 } : w.body.bodies[fbi]!.angvel();
     const footWrench = footOrientationWrench(f, fz, fav.z, fav.x);
-    if (side === 'l' && num('SQC_WRENCH_FOOT_MIRROR_L', 0) !== 0) footWrench.mz *= -1;
     if (guardOn) {
       footWrench.mx *= guard.scale;
       footWrench.mz *= guard.scale;
