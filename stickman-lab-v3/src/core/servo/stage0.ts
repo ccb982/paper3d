@@ -31,6 +31,10 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
   const contactCenterOn = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_CONTACT_CENTER ?? 0) !== 0;
   const footArchitectureOn = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_ARCH ?? 1) !== 0;
   const gripMirrorOn = footArchitectureOn && String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_GRIP_MIRROR ?? '1') !== '0';
+  const archStabOn = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE0_ARCH_STAB ?? '0') !== '0';
+  const archHoldTarget = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE0_ARCH_HOLD ?? '0') !== '0';
+  const archStabK = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE0_ARCH_K ?? 80);
+  const archStabC = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE0_ARCH_C ?? 60);
   const anchors = (globalThis as { __SQC_FOOT_ANCHOR?: Record<string, { active?: number; err?: number }> }).__SQC_FOOT_ANCHOR;
   const foot = (side: 'l' | 'r'): Stage0FootState => {
     const fc = sampleFootContact(w, side);
@@ -364,6 +368,20 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       f.rightingMode = 'hold';
       f.rightingReason = 'within-deadband';
     }
+  }
+  if (archStabOn) {
+    const dbg: Record<string, unknown> = {};
+    for (const f of feet) {
+      if (!f.contact) continue;
+      for (const part of ['arch', 'mfoot'] as const) {
+        const i = w.body.dofByName(`${part}_${f.side}`, 0);
+        if (i < 0) continue;
+        const tgt = archHoldTarget ? w.body.dofs[i]!.angle : 0;
+        w.body.setEngineMotorTarget(i, tgt, archStabK, archStabC);
+        dbg[`${part}_${f.side}`] = { tgt, k: archStabK, c: archStabC, q: w.body.dofs[i]!.angle };
+      }
+    }
+    (globalThis as { __SQC_ARCH_STAB?: unknown }).__SQC_ARCH_STAB = dbg;
   }
   const modeRank: Record<string, number> = { recover: 3, shank: 2, foot: 1, hold: 0 };
   let rightingMode: Stage0State['rightingMode'] = 'hold';
