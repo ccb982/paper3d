@@ -43,7 +43,7 @@ export const WEB_DEFAULTS: Record<string, string> = {
   SQC_ANKLE_ASSIST: '0',
   // 踝矢状前馈：按脚 GRF 把 CoP 推到 CoM 下（不是反馈）
   SQC_ANKLE_FF: '1',
-  SQC_ANKLE_PD: '1',
+  SQC_ANKLE_PD: '0',
   SQC_ANKLE_PD_KP: '40',
   SQC_ANKLE_PD_KD: '2',
   // Stage0/Stage1 脚架构基线（2026-12-04）：grip pose + 每脚负载/回正
@@ -51,6 +51,7 @@ export const WEB_DEFAULTS: Record<string, string> = {
   V3_ANKLE_LAT_K: '1200',
   V3_ANKLE_LAT_B: '60',
   V3_ANKLE_LAT_CAP: '80',
+  SQC_RIGID_ARCH: '1',
   SQC_SUPPORT_GUARD: '0',
   SQC_STAGE0_ARCH_STAB: '0',
   SQC_ANKLE_ROLL_LIMIT: '0.1745',

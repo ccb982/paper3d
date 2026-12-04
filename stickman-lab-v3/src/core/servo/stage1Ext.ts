@@ -237,7 +237,7 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget,
       ...((globalThis as { __SQC_STAGE1_GATE?: Record<string, unknown> }).__SQC_STAGE1_GATE ?? {}),
       [side]: { contact: fc.contact, idFeasible: id.feasible, sideOk, baseSideOk, handoffU: h?.u ?? -1, grip, gripScale },
     };
-    const anklePdOn = num('SQC_ANKLE_PD', 1) !== 0;
+    const anklePdOn = num('SQC_ANKLE_PD', 0) !== 0;
     const handoffA = handoffState(w).handoff;
     const anklePdActive = anklePdOn && guardScale > 0.5 && f.ankleRefReady && !!handoffA && handoffA.u >= Math.abs(num('SQC_ANKLE_PD_HANDOFF', 0.5));
     let hipCmd = 0;

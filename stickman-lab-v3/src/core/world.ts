@@ -67,7 +67,10 @@ export class World {
       drive: { ...DEFAULT_WORLD_OPTIONS.drive, ...(opt.drive ?? {}) },
     };
     this.dt = 1 / this.opt.physicsHz;
-    this.sk = buildSkeleton(DEFAULT_CONFIG);
+    const skCfg = { ...DEFAULT_CONFIG };
+    const rigidArch = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_RIGID_ARCH ?? '1') === '1';
+    if (rigidArch) skCfg.flexibleArch = false;
+    this.sk = buildSkeleton(skCfg);
 
     const w = new RAPIER.World({ x: 0, y: this.opt.gravityY, z: 0 });
     w.timestep = this.dt;
