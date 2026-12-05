@@ -20,9 +20,16 @@ export interface SupportBudget {
   supportScaleL: number;
   supportScaleR: number;
   supportScale: number;
+  preLossScaleL: number;
+  preLossScaleR: number;
+  preLossCopL: number;
+  preLossCopR: number;
 }
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+
+interface PreLossState { l: number; r: number; cl: number; cr: number; t: number }
+const _preLoss = new WeakMap<World, PreLossState>();
 
 export function buildSupportBudget(w: World, st: Stage0State, mass: number): SupportBudget {
   const mg = Math.max(1, mass * 9.81);
@@ -81,6 +88,22 @@ export function buildSupportBudget(w: World, st: Stage0State, mass: number): Sup
     r.contact ? Math.max(minScale, rb.scale) : Infinity,
   ].filter((v) => Number.isFinite(v));
   const supportScale = contactScales.length ? Math.min(...contactScales) : 0;
+  const bothContact = !!l.contact && !!r.contact;
+  let pre = _preLoss.get(w);
+  if (!pre) { pre = { l: 1, r: 1, cl: 1, cr: 1, t: w.clock }; _preLoss.set(w, pre); }
+  const preRecover = Math.max(0.1, Math.abs(Number(env.SQC_PRE_LOSS_RECOVER ?? 1.0)));
+  const preA = 1 - Math.exp(-Math.max(1e-4, w.dt) / preRecover);
+  if (bothContact) {
+    pre.l = Math.min(lb.scale, pre.l + (1 - pre.l) * preA);
+    pre.r = Math.min(rb.scale, pre.r + (1 - pre.r) * preA);
+    pre.cl = Math.min(lb.copReserve, pre.cl + (1 - pre.cl) * preA);
+    pre.cr = Math.min(rb.copReserve, pre.cr + (1 - pre.cr) * preA);
+  }
+  pre.t = w.clock;
+  (globalThis as { __SQC_PRE_LOSS?: unknown }).__SQC_PRE_LOSS = {
+    t: w.clock, bothContact, l: pre.l, r: pre.r, cl: pre.cl, cr: pre.cr,
+    nowL: lb.scale, nowR: rb.scale,
+  };
   return {
     fzTotal: mg,
     fzMin: 0,
@@ -98,5 +121,9 @@ export function buildSupportBudget(w: World, st: Stage0State, mass: number): Sup
     supportScaleL: lb.scale,
     supportScaleR: rb.scale,
     supportScale,
+    preLossScaleL: pre.l,
+    preLossScaleR: pre.r,
+    preLossCopL: pre.cl,
+    preLossCopR: pre.cr,
   };
 }

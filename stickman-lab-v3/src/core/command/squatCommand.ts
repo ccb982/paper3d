@@ -51,7 +51,16 @@ export class SquatCommand implements LowerBodyCommand {
       if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_POSEREF ?? '1') === '1') poseFrame(ctx.world);
       const st2 = detectStage2(ctx.world, ctl);
       (globalThis as { __SQC_STAGE2_STATE?: unknown }).__SQC_STAGE2_STATE = st2;
-      (globalThis as { __SQC_STEP_PLAN?: unknown }).__SQC_STEP_PLAN = planStep((globalThis as { __SQC_STAGE0?: any }).__SQC_STAGE0, st2);
+      const plan = planStep((globalThis as { __SQC_STAGE0?: any }).__SQC_STAGE0, st2);
+      const stepReq = (globalThis as { __SQC_STEP_REQUEST?: { request?: boolean; side?: 'l' | 'r'; reason?: string } }).__SQC_STEP_REQUEST;
+      if (stepReq?.request) {
+        plan.request = true;
+        plan.side = stepReq.side === 'l' || stepReq.side === 'r' ? stepReq.side : plan.side;
+        plan.reason = stepReq.reason ?? 'pre-loss-budget';
+        if (Number.isFinite(plan.cpX)) plan.targetX = plan.cpX;
+        if (Number.isFinite(plan.cpZ)) plan.targetZ = plan.cpZ;
+      }
+      (globalThis as { __SQC_STEP_PLAN?: unknown }).__SQC_STEP_PLAN = plan;
       updateStage3Gate(ctx.world, st2);
       updateStage2Gains(st2, ctx.dt, ctx.world);
       (globalThis as { __SQC_STAGE2_AUTHORITY?: unknown }).__SQC_STAGE2_AUTHORITY = authorityStage2(ctx.world);

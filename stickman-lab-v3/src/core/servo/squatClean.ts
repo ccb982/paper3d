@@ -84,6 +84,18 @@ const num = (k: string, d: number): number => {
   return Number.isFinite(v) ? v : d;
 };
 const di = (w: World, n: string, a: number): number => w.body.dofByName(n, a);
+const _footFfLp = new WeakMap<World, Map<string, number>>();
+function smoothFootFf(w: World, key: string, tau: number, dt: number): number {
+  const tauF = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_LP_TAU ?? 0.008));
+  if (tauF <= 1e-6) return tau;
+  let m = _footFfLp.get(w);
+  if (!m) { m = new Map(); _footFfLp.set(w, m); }
+  const prev = m.get(key) ?? tau;
+  const a = 1 - Math.exp(-Math.max(0, dt) / tauF);
+  const out = prev + (tau - prev) * a;
+  m.set(key, out);
+  return out;
+}
 
 function projectSecondaryToSupport(base: number, sec: number, lo: number, hi: number): number {
   const b = Math.max(lo, Math.min(hi, base));
@@ -359,7 +371,11 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
           if (d.angle < pitchMin) pdForce -= limK * (d.angle - pitchMin);
         }
       }
-      const tau = pdForce + ff;
+      let tau = pdForce + ff;
+      // 踝力高频抖动：deadband + 限速（支撑力低频环），不改 td。
+      const footDead = Math.abs(num('SQC_FOOT_DEAD', 0.5));
+      if (Math.abs(tau) < footDead) tau = 0;
+      else tau = smoothFootFf(w, `${name}/${axis}`, tau, w.dt);
       if (Math.abs(tau) > 1e-9) propose({ dof: i, kind: 'ext', pri, channel: 'support', tau, src });
       const gs = globalThis as { __PD_SPLIT?: Record<string, unknown> };
       gs.__PD_SPLIT = gs.__PD_SPLIT ?? {};

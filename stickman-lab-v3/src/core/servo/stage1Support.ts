@@ -91,16 +91,24 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
     fzR = s.fz * Math.abs(num('SQC_STAGE1_LOST_SUPPORT_FRAC', 0.5));
   }
 
-  // 丢接触前负载转移：真实 budget 差 → 把负载平滑移向弱侧，保持接触。
+  // 丢接触前决策：用双支撑期间的最小 per-leg 预算，而不是等 fz 已经掉。
   const transferOn = num('SQC_SUPPORT_TRANSFER', 1) !== 0;
   let transfer = 0;
+  (globalThis as { __SQC_STEP_REQUEST?: unknown }).__SQC_STEP_REQUEST = null;
   if (transferOn && budget && al && ar) {
-    const sl = Math.max(0, Math.min(1, budget.supportScaleL));
-    const sr = Math.max(0, Math.min(1, budget.supportScaleR));
+    const sl = Math.max(0, Math.min(1, budget.preLossScaleL));
+    const sr = Math.max(0, Math.min(1, budget.preLossScaleR));
     const gap = Math.abs(sl - sr);
-    const k = Math.abs(num('SQC_SUPPORT_TRANSFER_K', 0.25));
-    const maxFrac = Math.abs(num('SQC_SUPPORT_TRANSFER_MAX_FRAC', 0.10));
-    const sign = num('SQC_SUPPORT_TRANSFER_SIGN', -1) >= 0 ? 1 : -1;
+    const weakL = sl < sr;
+    const weakScale = Math.min(sl, sr);
+    const strongScale = Math.max(sl, sr);
+    const preTh = Math.abs(num('SQC_SUPPORT_TRANSFER_PRELOSS_TH', 0.60));
+    const otherMin = Math.abs(num('SQC_SUPPORT_TRANSFER_OTHER_MIN', 0.60));
+    const trigger = weakScale < preTh && strongScale >= otherMin;
+    const k = Math.abs(num(trigger ? 'SQC_SUPPORT_TRANSFER_STEP_K' : 'SQC_SUPPORT_TRANSFER_K', trigger ? 0.50 : 0.25));
+    const maxFrac = Math.abs(num(trigger ? 'SQC_SUPPORT_TRANSFER_STEP_MAX_FRAC' : 'SQC_SUPPORT_TRANSFER_MAX_FRAC', trigger ? 0.15 : 0.10));
+    const envSign = num('SQC_SUPPORT_TRANSFER_SIGN', -1) >= 0 ? 1 : -1;
+    const sign = trigger ? 1 : envSign;
     transfer = sign * Math.min(maxFrac * s.fz, k * gap * s.fz);
     if (sl < sr) { fzL -= transfer; fzR += transfer; }
     else if (sr < sl) { fzR -= transfer; fzL += transfer; }
@@ -110,9 +118,12 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
     fzL = clamp(fzL, minFz, s.fz - minFz);
     fzR = s.fz - fzL;
     (globalThis as { __SQC_SUPPORT_TRANSFER?: unknown }).__SQC_SUPPORT_TRANSFER = {
-      t: now, on: 1, scaleL: +sl.toFixed(3), scaleR: +sr.toFixed(3),
+      t: now, on: 1, trigger, weakL, scaleL: +sl.toFixed(3), scaleR: +sr.toFixed(3),
       gap: +gap.toFixed(3), transfer: +transfer.toFixed(1), fzL: +fzL.toFixed(1), fzR: +fzR.toFixed(1),
     };
+    (globalThis as { __SQC_STEP_REQUEST?: unknown }).__SQC_STEP_REQUEST = trigger
+      ? { request: true, side: weakL ? 'l' : 'r', reason: 'pre-loss-budget', t: now }
+      : null;
   }
 
   const cop = (f: typeof l, want: number, axis: 'x' | 'z'): number => {
