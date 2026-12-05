@@ -326,7 +326,9 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
     const auth = (globalThis as { __SQC_STAGE2_AUTHORITY?: { authorityN?: number } }).__SQC_STAGE2_AUTHORITY;
     const authFullN = Math.max(1, w.sk.massTotal * 9.81 * Math.abs(Number.isFinite(Number(envS2.SQC_STAGE2_AUTH_FRAC))
       ? Number(envS2.SQC_STAGE2_AUTH_FRAC) : 0.15));
-    const authScale = auth?.authorityN === undefined ? 0.5 : Math.max(0, Math.min(1, auth.authorityN / authFullN));
+    const authFloor = Math.max(0, Math.min(1, Number.isFinite(Number(envS2.SQC_STAGE2_IK_AUTH_FLOOR))
+      ? Number(envS2.SQC_STAGE2_IK_AUTH_FLOOR) : 0.5));
+    const authScale = Math.max(authFloor, auth?.authorityN === undefined ? 0.5 : Math.max(0, Math.min(1, auth.authorityN / authFullN)));
     const ikMaxDev = ikMaxDevBase * (0.4 + 0.6 * authScale);
     poseRad = Math.max(ikRad - ikMaxDev, Math.min(ikRad + ikMaxDev, poseRad));
     const g = stage2Gain(name, axis, w);
@@ -790,8 +792,9 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   }
   {
   const stage2DampOn = num('SQC_STAGE2_DAMP_ON', 1) !== 0;
+    // 阻尼是支撑稳定器：不被 support budget 衰减；grip/pose 仍可限。
     const auth = stage2DampOn
-      ? Math.max(0, Math.min(1, Math.min(stage1.out.supportScale, stage1.out.gripBudget, stage1.out.footPoseBudget)))
+      ? Math.max(0, Math.min(1, Math.min(stage1.out.gripBudget, stage1.out.footPoseBudget)))
       : 0;
     (globalThis as { __SQC_STAGE2_DAMP_AUTH?: { l: number; r: number } }).__SQC_STAGE2_DAMP_AUTH = { l: auth, r: auth };
   }
