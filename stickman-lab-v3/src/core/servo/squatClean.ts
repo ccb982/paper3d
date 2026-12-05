@@ -29,7 +29,8 @@ import { sampleMotionAcceleration } from './motionAcceleration';
 import { computeMuscleDamping, computeSoftGate } from './muscleDamping';
 import { getMuscleImpedance } from './muscleImpedance';
 import { buildPdSupportFeedforward, emptyPdSupportFeedforward } from './pdSupportFeedforward';
-import { captureShankLeg, solveShankIKToFoot, type ShankLegRef } from './shankIK';
+import { captureShankLeg, type ShankLegRef } from './shankIK';
+import { stage2PostureTarget } from './stage2IK';
 import { updateFootAnchor, publishFootAnchors } from './footGrip';
 import { updateStage0, getStage0 } from './stage0Frame';
 import { stage1Frame } from './stage1Frame';
@@ -814,13 +815,12 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const footBody = w.body.bodies[w.body.indexByKey.get(`foot_${s}`) ?? -1];
     const actualFoot = footBody ? footBody.translation() : null;
     const ikFootTarget = actualFoot ? { x: actualFoot.x, y: actualFoot.y, z: actualFoot.z } : null;
-    const ikForVis = worldGripOn && ikFootTarget ? solveShankIKToFoot(w, legS, hipTargetIk, ikFootTarget) : null;
     const targetFoot = footTargetPose ? { x: footTargetPose.p.x, y: footTargetPose.p.y, z: footTargetPose.p.z } : null;
     const footLock = Math.max(0, Math.min(1, num('SQC_IK_FOOT_LOCK', 1)));
-    const controlFoot = actualFoot && targetFoot
-      ? { x: actualFoot.x + footLock * (targetFoot.x - actualFoot.x), y: actualFoot.y + footLock * (targetFoot.y - actualFoot.y), z: actualFoot.z + footLock * (targetFoot.z - actualFoot.z) }
-      : actualFoot;
-    const ikControl = worldGripOn && controlFoot ? solveShankIKToFoot(w, legS, hipTargetIk, controlFoot) : null;
+    const st2 = stage2PostureTarget({ w, ref: legS, hipTarget: hipTargetIk, actualFoot, targetFoot, footLock, worldGripOn });
+    const ikForVis = st2.ikForVis;
+    const ikControl = st2.ikControl;
+    const controlFoot = st2.controlFoot;
     (globalThis as { __SQC_IK_CTRL?: unknown }).__SQC_IK_CTRL = { actualFoot, targetFoot, controlFoot, footLock, ikControl: !!ikControl, t: w.clock };
     (globalThis as { __SQC_IK_GATE?: unknown }).__SQC_IK_GATE = { worldGripOn, hasFoot: !!ikFootTarget, ikForVis: !!ikForVis, t: w.clock };
     (globalThis as { __SQC_POSTURE_GATE?: unknown }).__SQC_POSTURE_GATE = { t: w.clock, at: 'before-worldIk' };
