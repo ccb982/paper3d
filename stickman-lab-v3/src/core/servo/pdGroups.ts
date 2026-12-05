@@ -1,5 +1,5 @@
 import type { World } from '../world';
-import { PRI, propose } from '../proposalBus';
+import { PRI } from '../proposalBus';
 
 export type PdWriter = (
   w: World,
@@ -18,7 +18,6 @@ export type PdWriter = (
 interface MuscleState {
   a: number;
   co: number;
-  tension: number;
 }
 
 const _state = new WeakMap<World, Map<string, MuscleState>>();
@@ -29,7 +28,7 @@ function getState(w: World, key: string): MuscleState {
   let m = _state.get(w);
   if (!m) { m = new Map(); _state.set(w, m); }
   let s = m.get(key);
-  if (!s) { s = { a: 1, co: 0, tension: 0 }; m.set(key, s); }
+  if (!s) { s = { a: 1, co: 0 }; m.set(key, s); }
   return s;
 }
 
@@ -43,7 +42,6 @@ function stepState(
   s.co += (coTarget - s.co) * Math.min(1, dt / 0.12);
   const fL = clamp(1 - 0.1 * Math.pow(Math.abs(angle) / 1.2, 2), 0.9, 1.05);
   const fV = clamp(1 - 0.1 * Math.abs(vel), 0.9, 1.05);
-  s.tension = Math.abs(ff) + Math.abs(kp * err) + Math.abs(kd * vel);
   return s.a * fL * fV * (1 + s.co);
 }
 
@@ -58,19 +56,11 @@ export class HipTaskPD {
     this.apply(side, 'hip', 1, target, kp, kd, cap, src, ff, pri);
   }
 
-  hip2(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex): void {
-    this.apply(side, 'hip', 2, target, kp, kd, cap, src, ff, pri);
+  hip2(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, supportFf = 0): void {
+    this.apply(side, 'hip', 2, target, kp, kd, cap, src, ff, pri, 1, supportFf);
   }
 
-  feedforward(side: 'l' | 'r', joint: 'hip' | 'knee', axis: number, ff: number, cap: number, src: string, pri: number = PRI.direct): void {
-    writeFf(this.w, `${joint}_${side}`, axis, ff, cap, src, pri);
-  }
-
-  tension(side: 'l' | 'r', joint: 'hip' | 'knee'): number {
-    return getState(this.w, `${side}:${joint}:2`).tension;
-  }
-
-  private apply(side: 'l' | 'r', joint: 'hip' | 'knee', axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff: number, pri: number, passiveScale = 1): void {
+  private apply(side: 'l' | 'r', joint: 'hip' | 'knee', axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff: number, pri: number, passiveScale = 1, supportFf = 0): void {
     const s = getState(this.w, `${side}:${joint}:${axis}`);
     const i = this.w.body.dofByName(`${joint}_${side}`, axis);
     const d = i >= 0 ? this.w.body.dofs[i] : undefined;
@@ -95,7 +85,7 @@ export class HipTaskPD {
     // 默认先关（SQC_MUSCLE_FF_SCALE=1 开），避免新环路和旧增益叠加后抖动。
     const ffScaleOn = String(env.SQC_MUSCLE_FF_SCALE ?? '0') !== '0';
     const driveFf = ff * (ffScaleOn ? gain : 1);
-    this.write(this.w, `${joint}_${side}`, axis, target, kp * gain, kd * gain + (joint === 'hip' ? bMuscle : 0), cap, src, driveFf, pri, supportP2);
+    this.write(this.w, `${joint}_${side}`, axis, target, kp * gain, kd * gain + (joint === 'hip' ? bMuscle : 0), cap, src, driveFf + supportFf, pri, supportP2);
   }
 }
 
@@ -110,23 +100,15 @@ export class ShankTaskPD {
     this.apply(side, 'knee', 1, target, kp, kd, cap, src, ff, pri);
   }
 
-  knee2(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex): void {
-    this.apply(side, 'knee', 2, target, kp, kd, cap, src, ff, pri);
+  knee2(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, supportFf = 0): void {
+    this.apply(side, 'knee', 2, target, kp, kd, cap, src, ff, pri, 1, supportFf);
   }
 
   foot(side: 'l' | 'r', axis: 0 | 1 | 2, target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex): void {
     this.apply(side, 'foot', axis, target, kp, kd, cap, src, ff, pri);
   }
 
-  feedforward(side: 'l' | 'r', joint: 'knee' | 'foot', axis: number, ff: number, cap: number, src: string, pri: number = PRI.direct): void {
-    writeFf(this.w, `${joint}_${side}`, axis, ff, cap, src, pri);
-  }
-
-  tension(side: 'l' | 'r', joint: 'knee' | 'foot'): number {
-    return getState(this.w, `${side}:${joint}:0`).tension;
-  }
-
-  private apply(side: 'l' | 'r', joint: 'knee' | 'foot', axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff: number, pri: number, passive = 0): void {
+  private apply(side: 'l' | 'r', joint: 'knee' | 'foot', axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff: number, pri: number, passive = 0, supportFf = 0): void {
     const s = getState(this.w, `${side}:${joint}:${axis}`);
     const i = this.w.body.dofByName(`${joint}_${side}`, axis);
     const d = i >= 0 ? this.w.body.dofs[i] : undefined;
@@ -141,16 +123,8 @@ export class ShankTaskPD {
     // 神经 ff 进肌肉后按收缩状态缩放（架构 §11.4）；默认关，A/B 用 SQC_MUSCLE_FF_SCALE=1。
     const ffScaleOn = String(env.SQC_MUSCLE_FF_SCALE ?? '0') !== '0';
     const driveFf = ff * (ffScaleOn ? gain : 1);
-    this.write(this.w, `${joint}_${side}`, axis, target, kp * gain, kd * gain, cap, src, driveFf, pri, supportP2 + passive);
+    this.write(this.w, `${joint}_${side}`, axis, target, kp * gain, kd * gain, cap, src, driveFf + supportFf, pri, supportP2 + passive);
   }
 }
 
-function writeFf(
-  w: World, name: string, axis: number, ff: number, cap: number, src: string, pri: number = PRI.direct,
-): void {
-  const i = w.body.dofByName(name, axis);
-  if (i < 0) return;
-  const tau = Math.max(-Math.abs(cap), Math.min(Math.abs(cap), ff));
-  if (Math.abs(tau) <= 1e-9) return;
-  propose({ dof: i, kind: 'ext', pri, channel: 'support', tau, src });
-}
+

@@ -133,9 +133,6 @@ export class Drive {
   readonly pairCTarget: Float64Array;   // ★ §2.314 基线让位检查用（public）
   readonly pairBase: Float64Array;      // ★ 基础力矩（pair 的净力矩基线；经 ref 偏移外的直接项）
   pairDampGlobal = 1.0;   // ★ §2.525 CoM速度限速环的全局阻尼倍率（supportReg 每帧写）
-  /** ★ §2.530 跨节肌肉（装配层定义：背部多节段肌）：每条 = {节点集, C, 合角参考λ} */
-  readonly spanMuscles: Array<{ dofs: number[]; c: number; ref: number }> = [];
-  commandSpanMuscles(list: Array<{ dofs: number[]; c: number; ref: number }>): void { this.spanMuscles.length = 0; for (const m of list) this.spanMuscles.push(m); }
   readonly pairVelPrev: Float64Array;   // ★ §2.515 加速度阻尼前帧速度
   /** ★ 2026-10-15 两段式平滑档（用户："承重腿输出的力应该是稳定的……不需要莫名其妙的突变力矩"）：
    *  kStage/dStage 由阶跃改为低通滑变（PAIR_STAGE_SLEW=时间常数 s；0=旧行为）。 */
@@ -579,7 +576,10 @@ export class Drive {
         //   但旧写法对**每个**自由度每步无条件写一次（实测 ≈34 次/帧），
         //   把 `ledger.writes` 淹成常数，任何"谁写了这个关节"的审计都失效。
         //   用严格 `!== 0`（不是阈值）以保证含住极小非零力矩 ⇒ 物理逐位不变。
-        const tauOut = out * this.outputScale;
+        // 蹲姿 PD 前馈不走 release 总闸：B 路径（ff 进 drive）在放开瞬间
+        // 会被 outputScale 掐掉，脚突然卸载。只对 squat 的 bd.ff 放行。
+        const ffUnscaled = baseState() === 'squat' && String(envV.SQC_FF_UNSCALED ?? '1') !== '0' ? bd.ff : 0;
+        const tauOut = (out - ffUnscaled) * this.outputScale + ffUnscaled;
         if (tauOut !== 0) this.executor.addTorque(i, tauOut);
       }
 
@@ -612,23 +612,6 @@ export class Drive {
         } else {
           d.impulseMax = 0;
         }
-      }
-    }
-    // ★ §2.530 跨节肌肉（装配层定义、控制层接口）：合角弹簧，力均分到各节（背部多节段肌）
-    for (const m of this.spanMuscles) {
-      if (m.c < 1e-3 || m.dofs.length < 2) continue;
-      let sum = 0;
-      for (const di of m.dofs) sum += this.body.dofs[di]!.angle;
-      // ★ §2.534 用户：新肌肉也要走申请制（不得悬空发力）：各节受自身 pairCap 封顶
-      const tq = (-(this.opt.musclePairK * (baseParams().drivePair ?? 1)) * m.c * (sum - m.ref)) / m.dofs.length;   // ★ 状态隔离
-      for (const di of m.dofs) {
-        const dsc = this.body.dofs[di]!;
-        const capS = this.pairCap[di]!;
-        const dt2 = Math.max(-capS, Math.min(capS, Math.max(-0.5 * dsc.tauMax, Math.min(0.5 * dsc.tauMax, tq))));
-        this.executor.addTorque(di, dt2);
-        s.active += Math.abs(dt2);
-        const bd = this.lastBreakdown[di];
-        if (bd) bd.act += dt2;
       }
     }
   }

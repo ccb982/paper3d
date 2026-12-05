@@ -181,10 +181,6 @@ export interface Stage1Out {
   copR: number;
   copZL: number;
   copZR: number;
-  tauSupport: {
-    hipL: number; kneeL: number; ankleL: number;
-    hipR: number; kneeR: number; ankleR: number;
-  };
   supportScale: number;
   copResidual: number;
   ankleReserveUsed: number;

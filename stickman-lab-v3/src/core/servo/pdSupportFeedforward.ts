@@ -21,7 +21,8 @@ const num = (k: string, d: number): number => {
   return Number.isFinite(v) ? v : d;
 };
 
-export interface Stage1MuscleCommand {
+/** PD 层消费的支撑前馈；Stage1 命令层只出 target/plan，不持有力矩状态。 */
+export interface PdSupportFeedforward {
   valid: boolean;
   hipL: number;
   hipR: number;
@@ -33,7 +34,7 @@ export interface Stage1MuscleCommand {
   gripR: 'ok' | 'degraded' | 'lost';
 }
 
-export function emptyStage1Command(): Stage1MuscleCommand {
+export function emptyPdSupportFeedforward(): PdSupportFeedforward {
   return {
     valid: false,
     hipL: 0, hipR: 0, kneeL: 0, kneeR: 0,
@@ -42,18 +43,16 @@ export function emptyStage1Command(): Stage1MuscleCommand {
   };
 }
 
-const _cmd = new WeakMap<World, Stage1MuscleCommand>();
-export function getStage1MuscleCommand(w: World): Stage1MuscleCommand | null { return _cmd.get(w) ?? null; }
-export function setStage1MuscleCommand(w: World, cmd: Stage1MuscleCommand): void { _cmd.set(w, cmd); (globalThis as { __SQC_STAGE1_CMD?: unknown }).__SQC_STAGE1_CMD = cmd; }
-export function resetStage1MuscleCommand(w: World): void { _cmd.set(w, emptyStage1Command()); }
-
-export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget, plan?: FootLoadPlan): void {
+export function buildPdSupportFeedforward(w: World, st: Stage0State, target: SupportTarget, plan?: FootLoadPlan): PdSupportFeedforward {
   (globalThis as { __SQC_WRENCH_FOOT?: unknown }).__SQC_WRENCH_FOOT = {};
   (globalThis as { __SQC_ANKLE_PD?: unknown }).__SQC_ANKLE_PD = {};
-  if (!target.feasible) { resetStage1MuscleCommand(w); (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = { feasible: 0 }; return; }
+  if (!target.feasible) {
+    (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = { feasible: 0 };
+    return emptyPdSupportFeedforward();
+  }
   const contactCenterOn = num('SQC_CONTACT_CENTER', 0) !== 0;
   const out: Record<string, unknown> = {};
-  const command = emptyStage1Command();
+  const command = emptyPdSupportFeedforward();
   const guardOn = num('SQC_STAGE1_POSE_GUARD', 0) !== 0;
   const guard = guardOn ? stage1PoseGuard({ w, st, margin: Math.abs(num('SQC_STAGE1_POSE_ERR', 0.12)) }) : { maxErr: 0, scale: 1, ok: true };
   (globalThis as { __SQC_STAGE1_POSE_GUARD?: unknown }).__SQC_STAGE1_POSE_GUARD = guard;
@@ -330,7 +329,7 @@ export function applyStage1Ext(w: World, st: Stage0State, target: SupportTarget,
     out[side] = { fz, cop, copZ, id, baseAnkle, fullAnkle, footWrench, righting, anklePdOn, anklePdActive, ankle: ankle.tau * gripScale, ankleRaw: ankle.tau, grip, gripScale, hipCmd, kneeCmd, ankleCmd, foot0Cmd, foot1Cmd, nullProj: num('SQC_STAGE1_NULL', 0), fullId: num('SQC_STAGE1_FULL_ID', 1), sideOk };
   }
   command.valid = true;
-  setStage1MuscleCommand(w, command);
   (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = { ...out, proposals: 0 };
   (globalThis as { __SQC_STAGE1_BUS?: unknown }).__SQC_STAGE1_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length };
+  return command;
 }

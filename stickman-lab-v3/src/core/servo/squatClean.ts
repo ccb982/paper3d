@@ -28,12 +28,11 @@ import { handoffState, setHandoff } from '../squatHandoffContext';
 import { sampleMotionAcceleration } from './motionAcceleration';
 import { computeMuscleDamping, computeSoftGate } from './muscleDamping';
 import { getMuscleImpedance } from './muscleImpedance';
-import { getStage1MuscleCommand, resetStage1MuscleCommand } from './stage1Ext';
+import { buildPdSupportFeedforward, emptyPdSupportFeedforward } from './pdSupportFeedforward';
 import { captureShankLeg, solveShankIKToFoot, type ShankLegRef } from './shankIK';
 import { updateFootAnchor, publishFootAnchors } from './footGrip';
 import { updateStage0, getStage0 } from './stage0Frame';
 import { stage1Frame } from './stage1Frame';
-import { applyStage1Ext } from './stage1Ext';
 import { resetFootPoseRefs } from './stage0';
 import { solveSupportChainV2 } from './supportChainV2';
 import { setPoseRef } from './poseLayer';
@@ -125,7 +124,6 @@ export function squatResetLimits(w: World): void {
   _idMode.delete(w as unknown as CS);
   resetFzBudget(w);
   resetHipTask2(w);
-  resetStage1MuscleCommand(w);
   _ikBase.delete(w);
   resetFootSensor(w);
   resetExternalBoundary(w);
@@ -331,7 +329,12 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
       holdKd = Math.abs(num('SQC_STAGE2_KNEE_HOLD_KD', 1.0));
     }
     setPoseRef(w, { dof: i, rad: poseRad, kp: poseKpIn * holdKp * g.kp, kd: poseKdIn * holdKd * g.kd, src, pri });
-    if (Math.abs(ff) > 1e-9) propose({ dof: i, kind: 'ext', pri, channel: 'support', tau: ff, src });
+    if (Math.abs(ff) > 1e-9) {
+      // 基线：hip/knee 前馈走 drive.ff，与 pose PD 合成同一次力矩；foot 无 drive 通道，仍走 ext。
+      const ffToDrive = num('SQC_PD_FF_DRIVE', 1) !== 0 && !/^foot_/.test(name);
+      if (ffToDrive) propose({ dof: i, kind: 'torque', pri, tau: ff, src });
+      else propose({ dof: i, kind: 'ext', pri, channel: 'support', tau: ff, src });
+    }
     const gs = globalThis as { __PD_SPLIT?: Record<string, unknown> };
     gs.__PD_SPLIT = gs.__PD_SPLIT ?? {};
     gs.__PD_SPLIT[`${name}/${axis}`] = { dof: i, target, kp, kd, supportTau: ff, src };
@@ -557,9 +560,10 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   updateStage0(w, ctl);
   const st0 = getStage0(w, ctl);
   const stage1 = stage1Frame(w, st0, w.sk.massTotal);
-  if (stage1.target.feasible) applyStage1Ext(w, st0, stage1.target, stage1.plan);
-  const stage1Cmd = getStage1MuscleCommand(w);
-  const useStage1 = !!stage1Cmd?.valid;
+  const stage1Cmd = stage1.target.feasible
+    ? buildPdSupportFeedforward(w, st0, stage1.target, stage1.plan)
+    : emptyPdSupportFeedforward();
+  const useStage1 = stage1Cmd.valid;
   const supportChainV2On = num('SQC_V2_W', 0) !== 0 && num('SQC_STAGE1_ONLY', 1) === 0;
   const supportChainV2 = supportChainV2On
     ? solveSupportChainV2({
@@ -822,16 +826,14 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       const maxStep = Math.abs(num('SQC_HIP2_TARGET_SLEW', 0));
       const target = Math.max(prevTarget - maxStep, Math.min(prevTarget + maxStep, targetRaw));
       if (s === 'l') hipHold.l = target; else hipHold.r = target;
-      pdg.hip.hip2(s, target, Math.abs(num('SQC_HIP2_KP', 30)) * supportPdScale, Math.abs(num('SQC_HIP2_KD', 2)) * supportPdScale, Math.abs(num('SQC_HIP2_CAP', 400)), 'squat.hip2', 0);
-      if (useStage1) pdg.hip.feedforward(s, 'hip', 2, s === 'l' ? stage1Cmd!.hipL : stage1Cmd!.hipR, Math.abs(num('SQC_HIP2_CAP', 400)), 'muscle.hip');
+      pdg.hip.hip2(s, target, Math.abs(num('SQC_HIP2_KP', 30)) * supportPdScale, Math.abs(num('SQC_HIP2_KD', 2)) * supportPdScale, Math.abs(num('SQC_HIP2_CAP', 400)), 'squat.hip2', 0, PRI.reflex, useStage1 ? (s === 'l' ? stage1Cmd.hipL : stage1Cmd.hipR) : 0);
     }
     if (ki >= 0) {
       const q = w.body.dofs[ki]!.angle;
       const target = worldIk ? worldIk.knee2 : q;
       const kp = Math.abs(num('SQC_SUPPORT_KP', 30) + num('SQC_KNEE_PAS_K', 120));
       const kd = Math.abs(num('SQC_KNEE_KD', 8) + num('SQC_KNEE_PAS_B', 6));
-      pdg.shank.knee2(s, target, kp * supportPdScale, kd * supportPdScale, Math.min(kneeCap, kneeCap), 'squat.knee2', 0);
-      if (useStage1) pdg.shank.feedforward(s, 'knee', 2, s === 'l' ? stage1Cmd!.kneeL : stage1Cmd!.kneeR, kneeCap, 'muscle.knee');
+      pdg.shank.knee2(s, target, kp * supportPdScale, kd * supportPdScale, Math.min(kneeCap, kneeCap), 'squat.knee2', 0, PRI.reflex, useStage1 ? (s === 'l' ? stage1Cmd.kneeL : stage1Cmd.kneeR) : 0);
     }
     if (useStage1) {
       const ff = s === 'l' ? stage1Cmd!.footL : stage1Cmd!.footR;
