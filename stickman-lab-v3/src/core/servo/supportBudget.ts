@@ -1,3 +1,4 @@
+import type { World } from '../world';
 import type { Stage0State, SupportTarget } from './pipelineTypes';
 
 export interface SupportBudget {
@@ -12,11 +13,18 @@ export interface SupportBudget {
   loadFracR: { min: number; max: number };
   ankleReserve: number;
   copReserve: number;
+  ankleTauReserveL: number;
+  ankleTauReserveR: number;
+  ankleCopReserveL: number;
+  ankleCopReserveR: number;
+  supportScaleL: number;
+  supportScaleR: number;
+  supportScale: number;
 }
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
-export function buildSupportBudget(st: Stage0State, target: SupportTarget, mass: number): SupportBudget {
+export function buildSupportBudget(w: World, st: Stage0State, target: SupportTarget, mass: number): SupportBudget {
   const mg = Math.max(1, mass * 9.81);
   const l = st.feet[0];
   const r = st.feet[1];
@@ -33,6 +41,46 @@ export function buildSupportBudget(st: Stage0State, target: SupportTarget, mass:
     l.contact ? Math.abs(l.halfX) - Math.abs(l.copX - l.footX) : 0,
     r.contact ? Math.abs(r.halfX) - Math.abs(r.copX - r.footX) : 0,
   ));
+  const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+  const reqX = Math.abs(Number(env.SQC_SUPPORT_BUDGET_COP_REQ ?? 0.03));
+  const reqZ = Math.abs(Number(env.SQC_SUPPORT_BUDGET_COP_REQ_Z ?? 0.02));
+  const legBudget = (side: 'l' | 'r', f: typeof l): {
+    tauReserve: number; copReserve: number; scaleX: number; scaleZ: number; scale: number;
+  } => {
+    const i2 = w.body.dofByName(`foot_${side}`, 2);
+    const i0 = w.body.dofByName(`foot_${side}`, 0);
+    const d2 = i2 >= 0 ? w.body.dofs[i2] : undefined;
+    const d0 = i0 >= 0 ? w.body.dofs[i0] : undefined;
+    const a2 = i2 >= 0 ? Math.abs(w.executor.ledger[i2]?.applied ?? 0) : 0;
+    const a0 = i0 >= 0 ? Math.abs(w.executor.ledger[i0]?.applied ?? 0) : 0;
+    const t2 = d2 ? Math.max(0, Math.abs(d2.tauMax) - a2) : 0;
+    const t0 = d0 ? Math.max(0, Math.abs(d0.tauMax) - a0) : 0;
+    const fz = Math.max(10, f.fz);
+    // 用脚掌半宽/半长做几何余量（与 stage2Authority 同口径），
+    // 不用 contact patch 的 supportMin/Max（接触点估计会偶发把 CoP 算到框外）。
+    const copX = Math.max(0, Math.abs(f.halfX) - Math.abs(f.copX - f.footX));
+    const copZ = Math.max(0, Math.abs(f.halfZ) - Math.abs(f.copZ - f.footZ));
+    const tauCopX = t2 / fz;
+    const tauCopZ = t0 / fz;
+    const reserveX = Math.min(copX, tauCopX);
+    const reserveZ = Math.min(copZ, tauCopZ);
+    const scaleX = reqX > 1e-9 ? Math.max(0, Math.min(1, reserveX / reqX)) : 1;
+    const scaleZ = reqZ > 1e-9 ? Math.max(0, Math.min(1, reserveZ / reqZ)) : 1;
+    return {
+      tauReserve: Math.min(t2, t0),
+      copReserve: Math.min(reserveX, reserveZ),
+      scaleX, scaleZ,
+      scale: Math.min(scaleX, scaleZ),
+    };
+  };
+  const lb = legBudget('l', l);
+  const rb = legBudget('r', r);
+  const minScale = Math.max(0, Math.min(1, Math.abs(Number(env.SQC_SUPPORT_BUDGET_MIN ?? 0.2))));
+  const contactScales = [
+    l.contact ? Math.max(minScale, lb.scale) : Infinity,
+    r.contact ? Math.max(minScale, rb.scale) : Infinity,
+  ].filter((v) => Number.isFinite(v));
+  const supportScale = contactScales.length ? Math.min(...contactScales) : 0;
   return {
     fzTotal: mg,
     fzMin: 0,
@@ -41,7 +89,14 @@ export function buildSupportBudget(st: Stage0State, target: SupportTarget, mass:
     copZL: boxZ(l), copZR: boxZ(r),
     loadFracL: { min: 0, max: 1 },
     loadFracR: { min: 0, max: 1 },
-    ankleReserve: Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_ANKLE_RESERVE ?? 0.2)),
+    ankleReserve: Math.max(0, Math.min(1, Math.min(lb.scale, rb.scale))),
     copReserve: margin,
+    ankleTauReserveL: lb.tauReserve,
+    ankleTauReserveR: rb.tauReserve,
+    ankleCopReserveL: lb.copReserve,
+    ankleCopReserveR: rb.copReserve,
+    supportScaleL: lb.scale,
+    supportScaleR: rb.scale,
+    supportScale,
   };
 }

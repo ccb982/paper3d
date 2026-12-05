@@ -11,12 +11,17 @@ export interface Stage1FrameOutput {
   plan: FootLoadPlan;
 }
 
+const num = (k: string, d: number): number => {
+  const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
+  return Number.isFinite(v) ? v : d;
+};
+
 export function stage1Frame(w: World, st: Stage0State, mass: number): Stage1FrameOutput {
   const base = buildStage1Target(w, st, mass);
   const plan = allocateFootLoads(w, st, base, mass);
   const target = plan.target;
   (globalThis as { __SQC_STAGE1?: unknown }).__SQC_STAGE1 = { ...target, footLoadActive: plan.active ? 1 : 0 };
-  const budget = buildSupportBudget(st, target, mass);
+  const budget = buildSupportBudget(w, st, target, mass);
   (globalThis as { __SQC_SUPPORT_BUDGET?: unknown }).__SQC_SUPPORT_BUDGET = budget;
   setSupportBudget(w, budget);
   const W = (k: number): { fx: number; fy: number; fz: number; mx: number; my: number; mz: number } => {
@@ -27,7 +32,12 @@ export function stage1Frame(w: World, st: Stage0State, mass: number): Stage1Fram
   const minReserve = Math.min(st.feet[0].ankleReserve, st.feet[1].ankleReserve);
   const gripBudget = Math.max(0, Math.min(1, Math.min(st.feet[0].gripFootWeight, st.feet[1].gripFootWeight)));
   const footPoseBudget = Math.max(0, Math.min(1, Math.min(st.feet[0].cwcMargin, st.feet[1].cwcMargin)));
-  const supportScale = target.feasible ? Math.max(0, Math.min(1, minReserve / 0.15)) : 0;
+  const realBudget = num('SQC_SUPPORT_BUDGET_REAL', 1) !== 0;
+  const supportScale = !target.feasible
+    ? 0
+    : realBudget
+      ? Math.max(0, Math.min(1, budget.supportScale))
+      : Math.max(0, Math.min(1, minReserve / 0.15));
   const out: Stage1Out = {
     W_L: W(0),
     W_R: W(1),
@@ -39,7 +49,9 @@ export function stage1Frame(w: World, st: Stage0State, mass: number): Stage1Fram
     copZR: target.copZR,
     supportScale,
     copResidual,
-    ankleReserveUsed: Math.max(0, Math.min(1, 1 - minReserve)),
+    ankleReserveUsed: realBudget
+      ? Math.max(0, Math.min(1, 1 - budget.ankleReserve))
+      : Math.max(0, Math.min(1, 1 - minReserve)),
     gripBudget,
     footPoseBudget,
     feasible: target.feasible,
