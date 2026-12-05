@@ -84,6 +84,16 @@ const num = (k: string, d: number): number => {
   return Number.isFinite(v) ? v : d;
 };
 const di = (w: World, n: string, a: number): number => w.body.dofByName(n, a);
+const _stage2DampSlew = new WeakMap<World, Map<string, number>>();
+function slewStage2Damp(w: World, key: string, target: number, dt: number): number {
+  const maxStep = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE2_DAMP_SLEW ?? 300)) * Math.max(0, dt);
+  let m = _stage2DampSlew.get(w);
+  if (!m) { m = new Map(); _stage2DampSlew.set(w, m); }
+  const prev = m.get(key) ?? target;
+  const out = prev + Math.max(-maxStep, Math.min(maxStep, target - prev));
+  m.set(key, out);
+  return out;
+}
 const _footFfLp = new WeakMap<World, Map<string, number>>();
 function smoothFootFf(w: World, key: string, tau: number, dt: number): number {
   const tauF = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_LP_TAU ?? 0.008));
@@ -254,12 +264,17 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
   const accDampTerm = s2Acc > 0 ? Math.max(-30, Math.min(30, -s2Acc * qdd)) : 0;
   // Stage2 阻尼：split 模式下 pdVal 会被丢弃，所以必须单独加进实际 ff。
   const sideKey = name.endsWith('_l') ? 'l' : 'r';
-    const stage2DampOn = num('SQC_STAGE2_DAMP_ON', 1) !== 0;
+  const stage2DampOn = num('SQC_STAGE2_DAMP_ON', 1) !== 0;
   const stage2DampAuth = (globalThis as { __SQC_STAGE2_DAMP_AUTH?: { l: number; r: number } }).__SQC_STAGE2_DAMP_AUTH?.[sideKey] ?? 0;
-  const stage2VelK = Math.abs(num('SQC_STAGE2_VEL_DAMP', 10));
-  const stage2Damp = stage2DampOn && /^hip_|^knee_/.test(name) && axis === 2
+  const stage2VelK = Math.abs(num('SQC_STAGE2_VEL_DAMP', 5));
+  const stage2DampRaw = stage2DampOn && /^hip_|^knee_/.test(name) && axis === 2
     ? stage2DampAuth * (accDampTerm - stage2VelK * vLp)
     : 0;
+  // 只做小幅、低频的加速度阻尼：deadband + slew，防止频繁反号破坏支撑。
+  const stage2DampDead = Math.abs(num('SQC_STAGE2_DAMP_DEAD', 0.5));
+  const stage2Damp = Math.abs(stage2DampRaw) < stage2DampDead
+    ? 0
+    : slewStage2Damp(w, `${name}/${axis}`, stage2DampRaw, w.dt);
   const rawPd0 = posTerm + dampUse + owDamp + md.tauAcc * supportGate + accDampTerm;
   const legJoint = /^squat\.(knee0|foot0|foot2)$/.test(src);
   const dead = Math.abs(legJoint ? num('SQC_LEG_DEAD', 0.5) : num('SQC_PD_DEADBAND', 4));

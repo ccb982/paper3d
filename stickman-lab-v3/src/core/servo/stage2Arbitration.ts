@@ -2,7 +2,7 @@ import type { Stage2State } from './stage2Detect';
 import type { SupportBudget } from './supportBudget';
 import { stage2PostureState, type PostureState } from './stage2PostureState';
 import { stage2Impedance } from './stage2Impedance';
-import { hipBias } from './stage2HipStrategy';
+import { hipBias, hipLevelBias } from './stage2HipStrategy';
 import { kneeBias } from './stage2KneeStrategy';
 import { stage2Policy } from './stage2Policy';
 import { getStage2PhaseTable, stage2PhaseOf } from './stage2PhaseTable';
@@ -38,6 +38,7 @@ export function stage2Arbitration(st: Stage2State, budget: SupportBudget | null,
   const imp = stage2Impedance(st, ctx.reserve, world);
   const learned = stage2Policy(st, ctx.reserve, ctx.state);
   const phase = getStage2PhaseTable(world)[stage2PhaseOf(ctx.state)];
+  const level = hipLevelBias(st, budget, world);
   const make = (leg: Stage2State['l'], g: typeof imp.l): Stage2LegCmd => {
     const side = leg === st.l ? 'l' : 'r';
     const lr = learned?.[side];
@@ -52,7 +53,8 @@ export function stage2Arbitration(st: Stage2State, budget: SupportBudget | null,
     const frameCap = Math.abs(num('SQC_STAGE2_FRAME_CAP', 0.10));
     const rollSign = Math.sign(num('SQC_STAGE2_FRAME_ROLL_SIGN', 1));
     const frameAllowed = !!st0?.feet?.[0]?.contact && !!st0?.feet?.[1]?.contact && !!st0?.feet?.[0]?.flat && !!st0?.feet?.[1]?.flat;
-    const hip0Bias = frameAllowed ? Math.max(-frameCap, Math.min(frameCap, rollSign * -frameRollKp * st.frameRollError)) : 0;
+    const hip0Bias = (frameAllowed ? Math.max(-frameCap, Math.min(frameCap, rollSign * -frameRollKp * st.frameRollError)) : 0)
+      + (side === 'l' ? level.l : level.r);
     const hip1Bias = frameAllowed ? Math.max(-frameCap, Math.min(frameCap, -framePitchKp * st.framePitchError)) : 0;
     const accScale = ikPriority ? Math.abs(num('SQC_STAGE2_ACC_DAMP_IK_SCALE', 0.2)) : 1;
     return {
