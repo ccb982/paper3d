@@ -240,6 +240,14 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
   }
   const s2Acc = /^hip_|^knee_/.test(name) ? stage2AccDamp(name, axis, w) : 0;
   const accDampTerm = s2Acc > 0 ? Math.max(-30, Math.min(30, -s2Acc * qdd)) : 0;
+  // Stage2 阻尼：split 模式下 pdVal 会被丢弃，所以必须单独加进实际 ff。
+  const sideKey = name.endsWith('_l') ? 'l' : 'r';
+    const stage2DampOn = num('SQC_STAGE2_DAMP_ON', 1) !== 0;
+  const stage2DampAuth = (globalThis as { __SQC_STAGE2_DAMP_AUTH?: { l: number; r: number } }).__SQC_STAGE2_DAMP_AUTH?.[sideKey] ?? 0;
+  const stage2VelK = Math.abs(num('SQC_STAGE2_VEL_DAMP', 10));
+  const stage2Damp = stage2DampOn && /^hip_|^knee_/.test(name) && axis === 2
+    ? stage2DampAuth * (accDampTerm - stage2VelK * vLp)
+    : 0;
   const rawPd0 = posTerm + dampUse + owDamp + md.tauAcc * supportGate + accDampTerm;
   const legJoint = /^squat\.(knee0|foot0|foot2)$/.test(src);
   const dead = Math.abs(legJoint ? num('SQC_LEG_DEAD', 0.5) : num('SQC_PD_DEADBAND', 4));
@@ -357,10 +365,16 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
       return;
     }
     setPoseRef(w, { dof: i, rad: poseRad, kp: poseKpIn * holdKp * g.kp, kd: poseKdIn * holdKd * g.kd, src, pri });
-    if (Math.abs(ff) > 1e-9) {
+    const ffOut = ff + stage2Damp;
+    if (Math.abs(ffOut) > 1e-9) {
       // hip/knee 前馈走 drive.ff，与 pose PD 合成同一次力矩；foot 无 drive 通道，暂时仍走 ext。
-      if (/^foot_/.test(name)) propose({ dof: i, kind: 'ext', pri, channel: 'support', tau: ff, src });
-      else propose({ dof: i, kind: 'torque', pri, tau: ff, src });
+      if (/^foot_/.test(name)) propose({ dof: i, kind: 'ext', pri, channel: 'support', tau: ffOut, src });
+      else propose({ dof: i, kind: 'torque', pri, tau: ffOut, src });
+    }
+    if (stage2DampOn && Math.abs(stage2Damp) > 1e-9) {
+      const gd = globalThis as { __SQC_STAGE2_DAMP?: Record<string, unknown> };
+      gd.__SQC_STAGE2_DAMP = gd.__SQC_STAGE2_DAMP ?? {};
+      gd.__SQC_STAGE2_DAMP[`${name}/${axis}`] = { auth: stage2DampAuth, acc: accDampTerm, velK: stage2VelK, vel: -stage2VelK * vLp, total: stage2Damp, src };
     }
     const gs = globalThis as { __PD_SPLIT?: Record<string, unknown> };
     gs.__PD_SPLIT = gs.__PD_SPLIT ?? {};
@@ -773,6 +787,13 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       copXL: qp.copX[0], copXR: qp.copX[1], totalFz: qp.totalFz,
       fzRefL, fzRefR, aY, qpFzTotal, contactL: contactL ? 1 : 0, contactR: contactR ? 1 : 0,
     };
+  }
+  {
+  const stage2DampOn = num('SQC_STAGE2_DAMP_ON', 1) !== 0;
+    const auth = stage2DampOn
+      ? Math.max(0, Math.min(1, Math.min(stage1.out.supportScale, stage1.out.gripBudget, stage1.out.footPoseBudget)))
+      : 0;
+    (globalThis as { __SQC_STAGE2_DAMP_AUTH?: { l: number; r: number } }).__SQC_STAGE2_DAMP_AUTH = { l: auth, r: auth };
   }
   for (const s of ['l', 'r'] as const) {
     const hi = di(w, `hip_${s}`, 2);

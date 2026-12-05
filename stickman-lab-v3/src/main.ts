@@ -241,6 +241,8 @@ async function boot(): Promise<void> {
       latRef: JSON.stringify((globalThis as { __SQC_LAT_REF?: unknown }).__SQC_LAT_REF ?? null),
       footAnchor: JSON.stringify((globalThis as { __SQC_FOOT_ANCHOR?: unknown }).__SQC_FOOT_ANCHOR ?? null),
       ikSane: JSON.stringify((globalThis as { __SQC_IK_SANE?: unknown }).__SQC_IK_SANE ?? null),
+      stage2Damp: JSON.stringify((globalThis as { __SQC_STAGE2_DAMP?: unknown }).__SQC_STAGE2_DAMP ?? null),
+      stage2DampAuth: JSON.stringify((globalThis as { __SQC_STAGE2_DAMP_AUTH?: unknown }).__SQC_STAGE2_DAMP_AUTH ?? null),
       ikGateWorld: JSON.stringify((globalThis as { __SQC_IK_GATE?: unknown }).__SQC_IK_GATE ?? null),
       postureGate: JSON.stringify((globalThis as { __SQC_POSTURE_GATE?: unknown }).__SQC_POSTURE_GATE ?? null),
       stage1Pressure: JSON.stringify((globalThis as { __SQC_STAGE1_PRESSURE?: unknown }).__SQC_STAGE1_PRESSURE ?? null),

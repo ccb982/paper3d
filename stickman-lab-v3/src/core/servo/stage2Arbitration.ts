@@ -46,7 +46,7 @@ export function stage2Arbitration(st: Stage2State, budget: SupportBudget | null,
     const ikPriority = ikErr > Math.abs(num('SQC_STAGE2_IK_PRIORITY_ERR', 0.10));
     const kneeIkErr = Math.max(Math.abs(st.l.knee.err), Math.abs(st.r.knee.err));
     const kneeIkPriority = kneeIkErr > Math.abs(num('SQC_STAGE2_KNEE_IK_ERR', 0.08));
-    const accBase = Math.abs(num('SQC_STAGE2_ACC_DAMP', 0.20));
+    const accBase = Math.abs(num('SQC_STAGE2_ACC_DAMP', 5));
     const frameRollKp = Math.abs(num('SQC_STAGE2_FRAME_ROLL_KP', 0.0));
     const framePitchKp = Math.abs(num('SQC_STAGE2_FRAME_PITCH_KP', 0.0));
     const frameCap = Math.abs(num('SQC_STAGE2_FRAME_CAP', 0.10));
