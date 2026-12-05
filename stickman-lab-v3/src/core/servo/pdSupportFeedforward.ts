@@ -22,14 +22,24 @@ const num = (k: string, d: number): number => {
 };
 
 /** PD 层消费的支撑前馈；Stage1 命令层只出 target/plan，不持有力矩状态。 */
+export interface PdFootPd {
+  ref0: number;
+  ref2: number;
+  kp: number;
+  kd: number;
+}
+
 export interface PdSupportFeedforward {
   valid: boolean;
   hipL: number;
   hipR: number;
   kneeL: number;
   kneeR: number;
+  /** 只含支撑/回正/抓地阻尼；踝 PD 由 ShankTaskPD 自己算。 */
   footL: [number, number, number];
   footR: [number, number, number];
+  footPdL: PdFootPd | null;
+  footPdR: PdFootPd | null;
   gripL: 'ok' | 'degraded' | 'lost';
   gripR: 'ok' | 'degraded' | 'lost';
 }
@@ -39,6 +49,7 @@ export function emptyPdSupportFeedforward(): PdSupportFeedforward {
     valid: false,
     hipL: 0, hipR: 0, kneeL: 0, kneeR: 0,
     footL: [0, 0, 0], footR: [0, 0, 0],
+    footPdL: null, footPdR: null,
     gripL: 'lost', gripR: 'lost',
   };
 }
@@ -217,11 +228,15 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
     const anklePdOn = num('SQC_ANKLE_PD', 1) !== 0;
     const handoffA = handoffState(w).handoff;
     const anklePdActive = anklePdOn && f.ankleRefReady && !!handoffA && handoffA.u >= Math.abs(num('SQC_ANKLE_PD_HANDOFF', 0.5));
+    const footPdOn = num('SQC_FOOT_FORCE_PD', 1) !== 0;
     let hipCmd = 0;
     let kneeCmd = 0;
     let ankleCmd = 0;
     let foot0Cmd = 0;
     let foot1Cmd = 0;
+    let footPd: PdFootPd | null = null;
+    let pd0Pd = 0;
+    let pd2Pd = 0;
     if (sideOk) {
       hipCmd = shape(`hip_${side}`, id.hip);
       kneeCmd = shape(`knee_${side}`, id.knee);
@@ -251,6 +266,9 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         if (q0 < -rollLim) pd0 -= limK * (q0 + rollLim);
         if (q2 > pitchMax) pd2 -= limK * (q2 - pitchMax);
         if (q2 < pitchMin) pd2 -= limK * (q2 - pitchMin);
+        pd0Pd = pd0;
+        pd2Pd = pd2;
+        if (footPdOn) footPd = { ref0, ref2, kp: kpA, kd: kdA };
         (globalThis as { __SQC_ANKLE_PD?: Record<string, unknown> }).__SQC_ANKLE_PD = {
           ...((globalThis as { __SQC_ANKLE_PD?: Record<string, unknown> }).__SQC_ANKLE_PD ?? {}),
           [side]: { q0, q2, ref0, ref2, pd0, pd2, supportAnkle },
@@ -297,6 +315,11 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
           [side]: { state: f.gripState, v0, v2, d0, d2 },
         };
       }
+      // PD 层负责踝关节 PD；这里只留它不负责的前馈部分。
+      if (footPdOn) {
+        foot0Cmd -= pd0Pd;
+        ankleCmd -= pd2Pd;
+      }
       if (footWrench.active) {
         (globalThis as { __SQC_WRENCH_FOOT?: Record<string, unknown> }).__SQC_WRENCH_FOOT = {
           ...((globalThis as { __SQC_WRENCH_FOOT?: Record<string, unknown> }).__SQC_WRENCH_FOOT ?? {}),
@@ -305,9 +328,9 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
       }
     }
     if (side === 'l') {
-      command.hipL = hipCmd; command.kneeL = kneeCmd; command.footL = [foot0Cmd, foot1Cmd, ankleCmd]; command.gripL = grip;
+      command.hipL = hipCmd; command.kneeL = kneeCmd; command.footL = [foot0Cmd, foot1Cmd, ankleCmd]; command.footPdL = footPd; command.gripL = grip;
     } else {
-      command.hipR = hipCmd; command.kneeR = kneeCmd; command.footR = [foot0Cmd, foot1Cmd, ankleCmd]; command.gripR = grip;
+      command.hipR = hipCmd; command.kneeR = kneeCmd; command.footR = [foot0Cmd, foot1Cmd, ankleCmd]; command.footPdR = footPd; command.gripR = grip;
     }
     const hState = handoffState(w);
     if (num('SQC_HANDOFF_TORQUE', 0) !== 0 && hState.torque && hState.handoff && hState.handoff.u < 1) {

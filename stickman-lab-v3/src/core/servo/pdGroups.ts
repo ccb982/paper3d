@@ -13,6 +13,7 @@ export type PdWriter = (
   ff?: number,
   pri?: number,
   passive?: number,
+  forcePd?: boolean,
 ) => void;
 
 interface MuscleState {
@@ -104,11 +105,11 @@ export class ShankTaskPD {
     this.apply(side, 'knee', 2, target, kp, kd, cap, src, ff, pri, 1, supportFf);
   }
 
-  foot(side: 'l' | 'r', axis: 0 | 1 | 2, target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex): void {
-    this.apply(side, 'foot', axis, target, kp, kd, cap, src, ff, pri);
+  foot(side: 'l' | 'r', axis: 0 | 1 | 2, target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, forcePd = false): void {
+    this.apply(side, 'foot', axis, target, kp, kd, cap, src, ff, pri, 0, 0, forcePd);
   }
 
-  private apply(side: 'l' | 'r', joint: 'knee' | 'foot', axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff: number, pri: number, passive = 0, supportFf = 0): void {
+  private apply(side: 'l' | 'r', joint: 'knee' | 'foot', axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff: number, pri: number, passive = 0, supportFf = 0, forcePd = false): void {
     const s = getState(this.w, `${side}:${joint}:${axis}`);
     const i = this.w.body.dofByName(`${joint}_${side}`, axis);
     const d = i >= 0 ? this.w.body.dofs[i] : undefined;
@@ -123,7 +124,10 @@ export class ShankTaskPD {
     // 神经 ff 进肌肉后按收缩状态缩放（架构 §11.4）；默认关，A/B 用 SQC_MUSCLE_FF_SCALE=1。
     const ffScaleOn = String(env.SQC_MUSCLE_FF_SCALE ?? '0') !== '0';
     const driveFf = ff * (ffScaleOn ? gain : 1);
-    this.write(this.w, `${joint}_${side}`, axis, target, kp * gain, kd * gain, cap, src, driveFf + supportFf, pri, supportP2 + passive);
+    // forcePd：踝 PD 是 stage1 原公式的搬迁，必须用原始 kp/kd，不能再乘肌肉激活 gain。
+    const kpOut = forcePd ? kp : kp * gain;
+    const kdOut = forcePd ? kd : kd * gain;
+    this.write(this.w, `${joint}_${side}`, axis, target, kpOut, kdOut, cap, src, driveFf + supportFf, pri, supportP2 + passive, forcePd);
   }
 }
 
