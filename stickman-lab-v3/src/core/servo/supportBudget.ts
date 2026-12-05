@@ -1,5 +1,5 @@
 import type { World } from '../world';
-import type { Stage0State, SupportTarget } from './pipelineTypes';
+import type { Stage0State } from './pipelineTypes';
 
 export interface SupportBudget {
   fzTotal: number;
@@ -24,7 +24,7 @@ export interface SupportBudget {
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
-export function buildSupportBudget(w: World, st: Stage0State, target: SupportTarget, mass: number): SupportBudget {
+export function buildSupportBudget(w: World, st: Stage0State, mass: number): SupportBudget {
   const mg = Math.max(1, mass * 9.81);
   const l = st.feet[0];
   const r = st.feet[1];

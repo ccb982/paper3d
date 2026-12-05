@@ -17,11 +17,11 @@ const num = (k: string, d: number): number => {
 };
 
 export function stage1Frame(w: World, st: Stage0State, mass: number): Stage1FrameOutput {
-  const base = buildStage1Target(w, st, mass);
+  const budget = buildSupportBudget(w, st, mass);
+  const base = buildStage1Target(w, st, mass, budget);
   const plan = allocateFootLoads(w, st, base, mass);
   const target = plan.target;
   (globalThis as { __SQC_STAGE1?: unknown }).__SQC_STAGE1 = { ...target, footLoadActive: plan.active ? 1 : 0 };
-  const budget = buildSupportBudget(w, st, target, mass);
   (globalThis as { __SQC_SUPPORT_BUDGET?: unknown }).__SQC_SUPPORT_BUDGET = budget;
   setSupportBudget(w, budget);
   const W = (k: number): { fx: number; fy: number; fz: number; mx: number; my: number; mz: number } => {

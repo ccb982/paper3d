@@ -1,5 +1,6 @@
 import type { World } from '../world';
 import type { Stage0State, SupportTarget } from './pipelineTypes';
+import type { SupportBudget } from './supportBudget';
 import { handoffState } from '../squatHandoffContext';
 
 interface State {
@@ -22,7 +23,7 @@ const num = (k: string, d: number): number => {
 };
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
-export function buildStage1Target(w: World, st: Stage0State, mass: number): SupportTarget {
+export function buildStage1Target(w: World, st: Stage0State, mass: number, budget?: SupportBudget): SupportTarget {
   const mg = Math.max(1, mass * 9.81);
   const hipYL = w.body.dofs[w.body.dofByName('hip_l', 0)]?.anchorWorld[1] ?? st.comY;
   const hipYR = w.body.dofs[w.body.dofByName('hip_r', 0)]?.anchorWorld[1] ?? st.comY;
@@ -90,6 +91,30 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number): Supp
     fzR = s.fz * Math.abs(num('SQC_STAGE1_LOST_SUPPORT_FRAC', 0.5));
   }
 
+  // 丢接触前负载转移：真实 budget 差 → 把负载平滑移向弱侧，保持接触。
+  const transferOn = num('SQC_SUPPORT_TRANSFER', 1) !== 0;
+  let transfer = 0;
+  if (transferOn && budget && al && ar) {
+    const sl = Math.max(0, Math.min(1, budget.supportScaleL));
+    const sr = Math.max(0, Math.min(1, budget.supportScaleR));
+    const gap = Math.abs(sl - sr);
+    const k = Math.abs(num('SQC_SUPPORT_TRANSFER_K', 0.25));
+    const maxFrac = Math.abs(num('SQC_SUPPORT_TRANSFER_MAX_FRAC', 0.10));
+    const sign = num('SQC_SUPPORT_TRANSFER_SIGN', -1) >= 0 ? 1 : -1;
+    transfer = sign * Math.min(maxFrac * s.fz, k * gap * s.fz);
+    if (sl < sr) { fzL -= transfer; fzR += transfer; }
+    else if (sr < sl) { fzR -= transfer; fzL += transfer; }
+    else transfer = 0;
+    const minFrac = Math.abs(num('SQC_STAGE1_FZ_MIN_FRAC', 0.10));
+    const minFz = Math.min(0.45 * s.fz, minFrac * s.fz);
+    fzL = clamp(fzL, minFz, s.fz - minFz);
+    fzR = s.fz - fzL;
+    (globalThis as { __SQC_SUPPORT_TRANSFER?: unknown }).__SQC_SUPPORT_TRANSFER = {
+      t: now, on: 1, scaleL: +sl.toFixed(3), scaleR: +sr.toFixed(3),
+      gap: +gap.toFixed(3), transfer: +transfer.toFixed(1), fzL: +fzL.toFixed(1), fzR: +fzR.toFixed(1),
+    };
+  }
+
   const cop = (f: typeof l, want: number, axis: 'x' | 'z'): number => {
     const lo = axis === 'x' ? f.supportMinX : f.supportMinZ;
     const hi = axis === 'x' ? f.supportMaxX : f.supportMaxZ;
@@ -104,10 +129,18 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number): Supp
   const recenterOn = Math.abs(num('SQC_GRIP_COP_RECENTER', 0));
   const rockScale = Math.abs(num('SQC_GRIP_RECENTER_ROCK', 1));
   const recenter = (f: typeof l): number => f.gripState === 'rocking' ? recenterOn * rockScale : f.gripState === 'partial' ? 0.5 * recenterOn : 0;
-  const wantXL = s.copX + (l.supportCenterX - s.copX) * recenter(l);
-  const wantXR = s.copX + (r.supportCenterX - s.copX) * recenter(r);
-  const wantZL = s.copZ + (l.supportCenterZ - s.copZ) * recenter(l);
-  const wantZR = s.copZ + (r.supportCenterZ - s.copZ) * recenter(r);
+  const budgetCopK = Math.abs(num('SQC_SUPPORT_TRANSFER_COP', 0.5));
+  const budgetRecenter = (side: 'l' | 'r'): number => {
+    if (!transferOn || !budget) return 0;
+    const scale = side === 'l' ? budget.supportScaleL : budget.supportScaleR;
+    return Math.max(0, Math.min(0.8, (1 - scale) * budgetCopK));
+  };
+  const recL = Math.max(recenter(l), budgetRecenter('l'));
+  const recR = Math.max(recenter(r), budgetRecenter('r'));
+  const wantXL = s.copX + (l.supportCenterX - s.copX) * recL;
+  const wantXR = s.copX + (r.supportCenterX - s.copX) * recR;
+  const wantZL = s.copZ + (l.supportCenterZ - s.copZ) * recL;
+  const wantZR = s.copZ + (r.supportCenterZ - s.copZ) * recR;
   const targetCopL = l.copPermit ? cop(l, wantXL, 'x') : l.copX;
   const targetCopR = r.copPermit ? cop(r, wantXR, 'x') : r.copX;
   const targetCopZL = l.copPermit ? cop(l, wantZL, 'z') : l.copZ;
