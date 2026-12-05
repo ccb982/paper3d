@@ -933,18 +933,19 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const kneeCap = Math.abs(num('SQC_SUPPORT_CAP', 250));
     if (hi >= 0) {
       const q = w.body.dofs[hi]!.angle;
-      const targetRaw = worldIk ? worldIk.hip2 : q;
+      const actualTarget = num('SQC_HIP_TARGET_ACTUAL', 0) !== 0;
+      const targetRaw = actualTarget ? q : worldIk ? worldIk.hip2 : q;
       let hipHold = _supportHipTarget.get(st);
       if (!hipHold) { hipHold = { l: targetRaw, r: targetRaw }; _supportHipTarget.set(st, hipHold); }
       const prevTarget = s === 'l' ? hipHold.l : hipHold.r;
-      const maxStep = Math.abs(num('SQC_HIP2_TARGET_SLEW', 0));
-      const target = Math.max(prevTarget - maxStep, Math.min(prevTarget + maxStep, targetRaw));
+      const maxStep = actualTarget ? Infinity : Math.abs(num('SQC_HIP2_TARGET_SLEW', 0));
+      const target = actualTarget ? q : Math.max(prevTarget - maxStep, Math.min(prevTarget + maxStep, targetRaw));
       if (s === 'l') hipHold.l = target; else hipHold.r = target;
       pdg.hip.hip2(s, target, Math.abs(num('SQC_HIP2_KP', 30)) * supportPdScale, Math.abs(num('SQC_HIP2_KD', 2)) * supportPdScale, Math.abs(num('SQC_HIP2_CAP', 400)), 'squat.hip2', 0, PRI.reflex, useStage1 ? (s === 'l' ? stage1Cmd.hipL : stage1Cmd.hipR) : 0);
     }
     if (ki >= 0) {
       const q = w.body.dofs[ki]!.angle;
-      const target = worldIk ? worldIk.knee2 : q;
+      const target = num('SQC_KNEE_TARGET_ACTUAL', 0) !== 0 ? q : worldIk ? worldIk.knee2 : q;
       const kp = Math.abs(num('SQC_SUPPORT_KP', 30) + num('SQC_KNEE_PAS_K', 120));
       const kd = Math.abs(num('SQC_KNEE_KD', 8) + num('SQC_KNEE_PAS_B', 6));
       pdg.shank.knee2(s, target, kp * supportPdScale, kd * supportPdScale, Math.min(kneeCap, kneeCap), 'squat.knee2', 0, PRI.reflex, useStage1 ? (s === 'l' ? stage1Cmd.kneeL : stage1Cmd.kneeR) : 0);

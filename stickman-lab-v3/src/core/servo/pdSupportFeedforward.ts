@@ -162,6 +162,27 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
       };
       id = { ...id, hip: pick(`hip_${side}/2`), knee: pick(`knee_${side}/2`), ankle: pick(`foot_${side}/2`) };
     }
+    const hipSupScale = Math.abs(num('SQC_STAGE1_HIP_TAU_SCALE', 1));
+    const kneeSupScale = Math.abs(num('SQC_STAGE1_KNEE_TAU_SCALE', 1));
+    if (hipSupScale !== 1 || kneeSupScale !== 1) {
+      id = { ...id, hip: id.hip * hipSupScale, knee: id.knee * kneeSupScale };
+    }
+    if (num('SQC_STAGE1_KNEE_FLOOR', 0) !== 0) {
+      const hi = w.body.dofByName(`hip_${side}`, 2);
+      const q = hi >= 0 ? Math.abs(w.body.dofs[hi]!.angle) : 0;
+      const from = Math.abs(num('SQC_STAGE1_KNEE_FLOOR_FROM', 1.85));
+      const ramp = Math.max(1e-3, Math.abs(num('SQC_STAGE1_KNEE_FLOOR_RAMP', 0.10)));
+      const gate = Math.max(0, Math.min(1, (q - from) / ramp));
+      const floorNm = Math.abs(num('SQC_STAGE1_KNEE_FLOOR_NM_KG', 0.85)) * Math.max(1, w.sk.massTotal);
+      const floorBlend = Math.max(0, Math.min(1, Math.abs(num('SQC_STAGE1_KNEE_FLOOR_BLEND', 1))));
+      const desired = Math.max(id.knee, floorNm);
+      const add = (desired - id.knee) * gate * floorBlend;
+      id = { ...id, knee: id.knee + add };
+      (globalThis as { __SQC_STAGE1_KNEE_FLOOR?: Record<string, unknown> }).__SQC_STAGE1_KNEE_FLOOR = {
+        ...((globalThis as { __SQC_STAGE1_KNEE_FLOOR?: Record<string, unknown> }).__SQC_STAGE1_KNEE_FLOOR ?? {}),
+        [side]: { q: +q.toFixed(3), gate: +gate.toFixed(3), floorNm: +floorNm.toFixed(1), before: +((id.knee - add)).toFixed(1), after: +id.knee.toFixed(1) },
+      };
+    }
     const fullAnkle = id.ankle;
     const ankleInput = { fzDes: fz, fzAct: f.fz, copDes: cop, copAct: f.copX, copVel: 0 };
     const ankle = ankleSupportCommand({
