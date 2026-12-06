@@ -236,6 +236,8 @@ async function boot(): Promise<void> {
       stage1Ext: JSON.stringify((globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT ?? null),
       stage1Constraint: JSON.stringify((globalThis as { __SQC_STAGE1_CONSTRAINT?: unknown }).__SQC_STAGE1_CONSTRAINT ?? null),
       anklePosture: JSON.stringify((globalThis as { __SQC_ANKLE_POSTURE?: unknown }).__SQC_ANKLE_POSTURE ?? null),
+      supportFirst: JSON.stringify((globalThis as { __SQC_STAGE2_SUPPORT_FIRST?: unknown }).__SQC_STAGE2_SUPPORT_FIRST ?? null),
+      ankleIk: JSON.stringify((globalThis as { __SQC_ANKLE_IK?: unknown }).__SQC_ANKLE_IK ?? null),
       footLoadPlan: JSON.stringify((globalThis as { __SQC_FOOT_LOAD_PLAN?: unknown }).__SQC_FOOT_LOAD_PLAN ?? null),
       footRighting: JSON.stringify((globalThis as { __SQC_FOOT_RIGHTING?: unknown }).__SQC_FOOT_RIGHTING ?? null),
       finalWriter: JSON.stringify((globalThis as { __SQC_FINAL_WRITER?: unknown }).__SQC_FINAL_WRITER ?? null),

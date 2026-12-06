@@ -397,7 +397,18 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
       gs.__PD_SPLIT[`${name}/${axis}`] = { dof: i, target, forceTarget, angle: d.angle, vel: d.vel, poseKpIn, poseKdIn, supportTau: ff, pdForce, src, forcePd: 1 };
       return;
     }
-    setPoseRef(w, { dof: i, rad: poseRad, kp: poseKpIn * holdKp * g.kp, kd: poseKdIn * holdKd * g.kd, src, pri });
+    const supportFirstOn = num('SQC_STAGE2_SUPPORT_FIRST', 1) !== 0 && /^squat\.(hip2|knee2)$/.test(src);
+    const supportFrac = Math.min(1, Math.abs(ff) / Math.max(1, cap));
+    const postureScale = supportFirstOn
+      ? Math.max(Math.abs(num('SQC_STAGE2_SUPPORT_FIRST_MIN', 0.25)), 1 - supportFrac * Math.abs(num('SQC_STAGE2_SUPPORT_FIRST_GAIN', 0.8)))
+      : 1;
+    if (supportFirstOn) {
+      (globalThis as { __SQC_STAGE2_SUPPORT_FIRST?: Record<string, unknown> }).__SQC_STAGE2_SUPPORT_FIRST = {
+        ...((globalThis as { __SQC_STAGE2_SUPPORT_FIRST?: Record<string, unknown> }).__SQC_STAGE2_SUPPORT_FIRST ?? {}),
+        [`${name}/${axis}`]: { supportTau: +ff.toFixed(1), cap: +cap.toFixed(1), supportFrac: +supportFrac.toFixed(3), postureScale: +postureScale.toFixed(3) },
+      };
+    }
+    setPoseRef(w, { dof: i, rad: poseRad, kp: poseKpIn * holdKp * g.kp * postureScale, kd: poseKdIn * holdKd * g.kd * postureScale, src, pri });
     const ffOut = ff + stage2Damp;
     if (Math.abs(ffOut) > 1e-9) {
       // hip/knee 前馈走 drive.ff，与 pose PD 合成同一次力矩；foot 无 drive 通道，暂时仍走 ext。

@@ -61,6 +61,21 @@ export function getAnklePosture(w: World, st: Stage0State, side: 'l' | 'r'): Ank
 
   let ref0 = f.ankleRef0 + (f.footTarget?.[0] ?? 0);
   let ref2 = f.ankleRef2 + (f.footTarget?.[2] ?? 0);
+  const ikOn = num('SQC_ANKLE_IK', 1) !== 0;
+  const worldIk = (globalThis as {
+    __SQC_WORLD_IK?: Record<string, { qRef?: { foot2?: number } }>;
+  }).__SQC_WORLD_IK?.[side]?.qRef?.foot2;
+  if (ikOn && Number.isFinite(worldIk) && active) {
+    ref2 = worldIk!;
+    if (j2 >= 0) {
+      const d2 = w.body.dofs[j2]!;
+      ref2 = clamp(ref2, d2.min, d2.max);
+    }
+    (globalThis as { __SQC_ANKLE_IK?: unknown }).__SQC_ANKLE_IK = {
+      ...((globalThis as { __SQC_ANKLE_IK?: Record<string, unknown> }).__SQC_ANKLE_IK ?? {}),
+      [side]: { ref2: +ref2.toFixed(4), q2: +q2.toFixed(4), src: 'worldIk' },
+    };
+  }
   if (holdOn) {
     let hm = _hold.get(w);
     if (!hm) { hm = new Map(); _hold.set(w, hm); }
@@ -77,6 +92,13 @@ export function getAnklePosture(w: World, st: Stage0State, side: 'l' | 'r'): Ank
     }
     ref0 = held.ref0;
     ref2 = held.ref2;
+  }
+  if (ikOn && Number.isFinite(worldIk) && active) {
+    ref2 = worldIk!;
+    if (j2 >= 0) {
+      const d2 = w.body.dofs[j2]!;
+      ref2 = clamp(ref2, d2.min, d2.max);
+    }
   }
 
   const kpPd = Math.abs(num('SQC_ANKLE_PD_KP', 120));
