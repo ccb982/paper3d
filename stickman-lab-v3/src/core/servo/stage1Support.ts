@@ -177,10 +177,12 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   };
   const recL = Math.max(recenter(l), budgetRecenter('l'));
   const recR = Math.max(recenter(r), budgetRecenter('r'));
+  const midZ = al && ar ? 0.5 * (l.footZ + r.footZ) : al ? l.footZ : r.footZ;
+  const dzCom = clamp(s.copZ - midZ, -0.04, 0.04);
   let wantXL = s.copX + (l.supportCenterX - s.copX) * recL;
   let wantXR = s.copX + (r.supportCenterX - s.copX) * recR;
-  let wantZL = s.copZ + (l.supportCenterZ - s.copZ) * recL;
-  let wantZR = s.copZ + (r.supportCenterZ - s.copZ) * recR;
+  let wantZL = l.footZ + dzCom * (1 - recL) + (l.supportCenterZ - l.footZ) * recL;
+  let wantZR = r.footZ + dzCom * (1 - recR) + (r.supportCenterZ - r.footZ) * recR;
   if (num('SQC_STAGE1_HUMAN_COP', 0) !== 0) {
     const frac = Math.max(0, Math.min(1, num('SQC_STAGE1_AP_COP', 0.50)));
     const blend = Math.max(0, Math.min(1, num('SQC_STAGE1_COP_BLEND', 1)));

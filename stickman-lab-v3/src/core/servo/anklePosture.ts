@@ -24,6 +24,7 @@ export interface AnklePosture {
 interface Hold {
   ref0: number;
   ref2: number;
+  pitch0: number;
   t: number;
 }
 interface Cache {
@@ -63,19 +64,16 @@ export function getAnklePosture(w: World, st: Stage0State, side: 'l' | 'r'): Ank
   let ref2 = f.ankleRef2 + (f.footTarget?.[2] ?? 0);
   const ikOn = num('SQC_ANKLE_IK', 1) !== 0;
   const worldIk = (globalThis as {
-    __SQC_WORLD_IK?: Record<string, { qRef?: { foot2?: number } }>;
+    __SQC_WORLD_IK?: Record<string, { qRef?: { foot0?: number; foot2?: number } }>;
   }).__SQC_WORLD_IK?.[side]?.qRef?.foot2;
-  if (ikOn && Number.isFinite(worldIk) && active) {
-    ref2 = worldIk!;
-    if (j2 >= 0) {
-      const d2 = w.body.dofs[j2]!;
-      ref2 = clamp(ref2, d2.min, d2.max);
-    }
-    (globalThis as { __SQC_ANKLE_IK?: unknown }).__SQC_ANKLE_IK = {
-      ...((globalThis as { __SQC_ANKLE_IK?: Record<string, unknown> }).__SQC_ANKLE_IK ?? {}),
-      [side]: { ref2: +ref2.toFixed(4), q2: +q2.toFixed(4), src: 'worldIk' },
-    };
-  }
+  const k2Dof = w.body.dofs[w.body.dofByName(`knee_${side}`, 2)];
+  const a2Dof = j2 >= 0 ? w.body.dofs[j2] : undefined;
+  const kx = k2Dof ? k2Dof.anchorWorld[0]! : 0;
+  const ky = k2Dof ? k2Dof.anchorWorld[1]! : 1;
+  const ax = a2Dof ? a2Dof.anchorWorld[0]! : 0;
+  const ay = a2Dof ? a2Dof.anchorWorld[1]! : 0;
+  const nowPitch = Math.atan2(ax - kx, Math.max(1e-4, ky - ay));
+
   if (holdOn) {
     let hm = _hold.get(w);
     if (!hm) { hm = new Map(); _hold.set(w, hm); }
@@ -87,18 +85,27 @@ export function getAnklePosture(w: World, st: Stage0State, side: 'l' | 'r'): Ank
       held = undefined;
     }
     if (held === undefined) {
-      held = { ref0: q0, ref2: q2, t: w.clock };
+      held = { ref0: q0, ref2: q2, pitch0: nowPitch, t: w.clock };
       hm.set(side, held);
     }
     ref0 = held.ref0;
     ref2 = held.ref2;
   }
-  if (ikOn && Number.isFinite(worldIk) && active) {
-    ref2 = worldIk!;
+  if (ikOn && active) {
+    if (Number.isFinite(worldIk)) {
+      ref2 = worldIk!;
+    } else if (holdOn) {
+      const held = _hold.get(w)?.get(side);
+      if (held) ref2 = held.ref2 + (nowPitch - held.pitch0);
+    }
     if (j2 >= 0) {
       const d2 = w.body.dofs[j2]!;
       ref2 = clamp(ref2, d2.min, d2.max);
     }
+    (globalThis as { __SQC_ANKLE_IK?: unknown }).__SQC_ANKLE_IK = {
+      ...((globalThis as { __SQC_ANKLE_IK?: Record<string, unknown> }).__SQC_ANKLE_IK ?? {}),
+      [side]: { ref0: +ref0.toFixed(4), q0: +q0.toFixed(4), ref2: +ref2.toFixed(4), q2: +q2.toFixed(4), src: Number.isFinite(worldIk) ? 'worldIk' : 'sameFramePitch' },
+    };
   }
 
   const kpPd = Math.abs(num('SQC_ANKLE_PD_KP', 120));

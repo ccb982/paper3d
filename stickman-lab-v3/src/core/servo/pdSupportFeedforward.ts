@@ -418,10 +418,11 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         const copX = side === 'l' ? target.copL : target.copR;
         const copZ = side === 'l' ? target.copZL : target.copZR;
         const fz = side === 'l' ? target.fzL : target.fzR;
+        const copRollOn = num('SQC_ANKLE_COP_PD_ROLL', 0) !== 0;
         footPd = {
           ...footPd,
           ref2: footPd.ref2 + (copX - f.footX) * fz / kp,
-          ref0: footPd.ref0 + (copZ - f.footZ) * fz / kp,
+          ref0: copRollOn ? footPd.ref0 + (copZ - f.footZ) * fz / kp : footPd.ref0,
         };
         (globalThis as { __SQC_ANKLE_COP_PD?: unknown }).__SQC_ANKLE_COP_PD = {
           ...((globalThis as { __SQC_ANKLE_COP_PD?: Record<string, unknown> }).__SQC_ANKLE_COP_PD ?? {}),

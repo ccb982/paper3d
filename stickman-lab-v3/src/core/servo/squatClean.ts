@@ -950,7 +950,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       const targetKnee = { x: H.x + u.x * along + nx * h, y: H.y + u.y * along + ny * h, z: H.z + u.z * along + nz * h };
       const gv = globalThis as { __SQC_WORLD_IK?: Record<string, unknown> };
       const ov = gv.__SQC_WORLD_IK ?? {};
-      ov[s] = { H, A, targetKnee, qRef: { hip2: ikForVis.hip2, knee2: ikForVis.knee2, foot2: ikForVis.foot2 }, t: w.clock };
+      ov[s] = { H, A, targetKnee, qRef: { hip0: ikForVis.hip0, hip2: ikForVis.hip2, knee0: ikForVis.knee0, knee2: ikForVis.knee2, foot0: ikForVis.foot0, foot2: ikForVis.foot2 }, t: w.clock };
       gv.__SQC_WORLD_IK = ov;
     }
     const supportPdScale = Math.abs(num('SQC_SUPPORT_PD_SCALE', 0.2));
