@@ -195,19 +195,10 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
       wantL: +wantXL.toFixed(4), wantR: +wantXR.toFixed(4),
     };
   }
-  let targetCopL = l.copPermit ? cop(l, wantXL, 'x') : l.copX;
-  let targetCopR = r.copPermit ? cop(r, wantXR, 'x') : r.copX;
-  let targetCopZL = l.copPermit ? cop(l, wantZL, 'z') : l.copZ;
-  let targetCopZR = r.copPermit ? cop(r, wantZR, 'z') : r.copZ;
-  const apFrac = num('SQC_STAGE1_COP_AP', 0);
-  if (apFrac > 0) {
-    const apOf = (f: typeof l): number => f.supportMinX + apFrac * (f.supportMaxX - f.supportMinX);
-    if (l.copPermit) targetCopL = cop(l, apOf(l), 'x');
-    if (r.copPermit) targetCopR = cop(r, apOf(r), 'x');
-    (globalThis as { __SQC_STAGE1_COP_AP?: unknown }).__SQC_STAGE1_COP_AP = {
-      frac: apFrac, copL: +targetCopL.toFixed(4), copR: +targetCopR.toFixed(4),
-    };
-  }
+  const targetCopL = l.copPermit ? cop(l, wantXL, 'x') : l.copX;
+  const targetCopR = r.copPermit ? cop(r, wantXR, 'x') : r.copX;
+  const targetCopZL = l.copPermit ? cop(l, wantZL, 'z') : l.copZ;
+  const targetCopZR = r.copPermit ? cop(r, wantZR, 'z') : r.copZ;
   const contactCenterOn = num('SQC_CONTACT_CENTER', 0) !== 0;
   const cxL = contactCenterOn ? l.supportCenterX : l.footX;
   const cxR = contactCenterOn ? r.supportCenterX : r.footX;
