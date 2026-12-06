@@ -634,7 +634,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   publishFootAnchors(w);
   updateStage0(w, ctl);
   const st0 = getStage0(w, ctl);
-  const stage1 = stage1Frame(w, st0, w.sk.massTotal, ctl.warner.getComTarget());
+  const stage1 = stage1Frame(w, st0, w.sk.massTotal);
   const stage1Cmd = stage1.target.feasible
     ? buildPdSupportFeedforward(w, st0, stage1.target, stage1.plan)
     : emptyPdSupportFeedforward();
