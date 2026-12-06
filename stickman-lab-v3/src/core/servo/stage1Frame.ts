@@ -13,6 +13,7 @@ import { buildSquatSupportPlan } from './squatSupportPlan';
 import { projectSupportWrench, rateLimitProject, type ProjectFoot } from './supportWrenchProject';
 import { stage1BackwardGuard } from './stage1BackwardGuard';
 import { classifyContactPhase } from './stage1ContactPhase';
+import { solveStage1Support } from './stage1SupportSolution';
 
 export interface Stage1FrameOutput {
   target: SupportTarget;
@@ -23,6 +24,7 @@ export interface Stage1FrameOutput {
 const _p0Prev = new WeakMap<World, [ProjectFoot, ProjectFoot]>();
 const _lastStage1Target = new WeakMap<World, SupportTarget>();
 const _lastDoubleTarget = new WeakMap<World, SupportTarget>();
+const _lastFeasibleSolverTarget = new WeakMap<World, SupportTarget>();
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
   return Number.isFinite(v) ? v : d;
@@ -244,6 +246,17 @@ export function stage1Frame(w: World, st: Stage0State, mass: number): Stage1Fram
       _lastStage1Target.set(w, target);
       (globalThis as { __SQC_STAGE1_NO_BACK?: unknown }).__SQC_STAGE1_NO_BACK = { guard, held: false };
     }
+  }
+  if (num('SQC_STAGE1_SOLVER', 0) !== 0) {
+    const solution = solveStage1Support(w, st, mass, budget, target);
+    if (solution.feasible) {
+      target = solution.target;
+      _lastFeasibleSolverTarget.set(w, target);
+    } else {
+      const prev = _lastFeasibleSolverTarget.get(w);
+      if (prev) target = prev;
+    }
+    (globalThis as { __SQC_STAGE1_SOLVER?: unknown }).__SQC_STAGE1_SOLVER = { solution, applied: solution.feasible ? 1 : 0 };
   }
   if (num('SQC_STAGE1_DOUBLE_ONLY', 0) !== 0) {
     if (contactPhase.phase === 'double') {

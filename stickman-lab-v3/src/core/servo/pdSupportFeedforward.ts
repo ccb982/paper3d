@@ -260,6 +260,17 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         };
       }
     }
+    if (num('SQC_STAGE1_SOLUTION_TAU', 0) !== 0) {
+      const sol = (globalThis as { __SQC_STAGE1_SOLUTION?: { tau?: Record<string, { hip: number; knee: number; ankle: number }> } }).__SQC_STAGE1_SOLUTION;
+      const t = sol?.tau?.[side];
+      if (t) {
+        id = { ...id, hip: t.hip, knee: t.knee, ankle: t.ankle };
+        (globalThis as { __SQC_STAGE1_SOLUTION_TAU?: unknown }).__SQC_STAGE1_SOLUTION_TAU = {
+          ...((globalThis as { __SQC_STAGE1_SOLUTION_TAU?: Record<string, unknown> }).__SQC_STAGE1_SOLUTION_TAU ?? {}),
+          [side]: t,
+        };
+      }
+    }
     const fullAnkle = id.ankle;
     const ankleInput = { fzDes: fz, fzAct: f.fz, copDes: cop, copAct: f.copX, copVel: 0 };
     const ankle = ankleSupportCommand({

@@ -1,7 +1,12 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+if (String(process.env.WP_ALLOW_PROBE ?? '0') !== '1') {
+  console.error('probe disabled: set WP_ALLOW_PROBE=1 to run');
+  process.exit(0);
+}
 
 const CHROME = process.env.WP_CHROME ?? 'C:/Users/22641/AppData/Local/Google/Chrome/Application/chrome.exe';
 const PORT = Number(process.env.WP_PORT ?? 5274);
@@ -148,4 +153,8 @@ try {
   process.exitCode = 1;
 } finally {
   kill();
+  if (String(process.env.WP_KEEP_PROFILE ?? '0') !== '1') {
+    await wait(300);
+    try { rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); } catch {}
+  }
 }
