@@ -408,13 +408,8 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
         [`${name}/${axis}`]: { supportTau: +ff.toFixed(1), cap: +cap.toFixed(1), supportFrac: +supportFrac.toFixed(3), postureScale: +postureScale.toFixed(3) },
       };
     }
-    setPoseRef(w, { dof: i, rad: poseRad, kp: poseKpIn * holdKp * g.kp * postureScale, kd: poseKdIn * holdKd * g.kd * postureScale, src, pri });
     const ffOut = ff + stage2Damp;
-    if (Math.abs(ffOut) > 1e-9) {
-      // hip/knee 前馈走 drive.ff，与 pose PD 合成同一次力矩；foot 无 drive 通道，暂时仍走 ext。
-      if (/^foot_/.test(name)) propose({ dof: i, kind: 'ext', pri, channel: 'support', tau: ffOut, src });
-      else propose({ dof: i, kind: 'torque', pri, tau: ffOut, src });
-    }
+    setPoseRef(w, { dof: i, rad: poseRad, kp: poseKpIn * holdKp * g.kp * postureScale, kd: poseKdIn * holdKd * g.kd * postureScale, src, pri, ff: ffOut });
     if (stage2DampOn && Math.abs(stage2Damp) > 1e-9) {
       const gd = globalThis as { __SQC_STAGE2_DAMP?: Record<string, unknown> };
       gd.__SQC_STAGE2_DAMP = gd.__SQC_STAGE2_DAMP ?? {};

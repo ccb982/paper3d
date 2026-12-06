@@ -490,8 +490,10 @@ export class ControlModule {
           const d = this.world.body.dofs[p.dof];
           if (!d || !lowerDofs.has(p.dof)) continue;
           frameSkip.add(p);
-          if (p.kind === 'angle') patchJoint(frame, p.dof, { qRef: p.rad ?? d.angle, kp: p.kp ?? 0, kd: p.kd ?? 0, hasAngle: true });
-          else if (p.kind === 'ext') {
+          if (p.kind === 'angle' || p.kind === 'pd') {
+            patchJoint(frame, p.dof, { qRef: p.rad ?? d.angle, kp: p.kp ?? 0, kd: p.kd ?? 0, hasAngle: true });
+            if (p.kind === 'pd') frame.joints[p.dof]!.driveTau += p.tau ?? 0;
+          } else if (p.kind === 'ext') {
             const c = frame.joints[p.dof]!;
             if (p.channel === 'passive') c.passive += p.tau ?? 0;
             else if (p.channel === 'external') { c.external += p.tau ?? 0; c.externalCap = Math.max(c.externalCap, p.cap ?? 0); }

@@ -9,6 +9,7 @@ export interface PoseRefValue {
   kd: number;
   src: string;
   pri: number;
+  ff?: number;
 }
 
 const _refs = new WeakMap<World, Map<number, PoseRefValue>>();
@@ -61,7 +62,8 @@ export function publishPoseRefs(w: World): void {
   if (!m) return;
   for (const v of m.values()) {
     if (!Number.isFinite(v.rad)) continue;
-    propose({ dof: v.dof, kind: 'angle', pri: v.pri ?? PRI.direct, rad: v.rad, kp: v.kp, kd: v.kd, src: v.src });
+    const pd = v.ff !== undefined && Math.abs(v.ff) > 1e-9;
+    propose({ dof: v.dof, kind: pd ? 'pd' : 'angle', pri: v.pri ?? PRI.direct, rad: v.rad, kp: v.kp, kd: v.kd, tau: v.ff, src: v.src });
   }
   _last.set(w, new Map(m));
   resetPoseRefs(w);
