@@ -976,7 +976,18 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
           [`hip_${s}`]: { q, target, world: worldIk?.hip2 ?? null },
         };
       }
-      pdg.hip.hip2(s, target, Math.abs(num('SQC_HIP2_KP', 30)) * supportPdScale, Math.abs(num('SQC_HIP2_KD', 2)) * supportPdScale, Math.abs(num('SQC_HIP2_CAP', 400)), 'squat.hip2', 0, PRI.reflex, useStage1 ? (s === 'l' ? stage1Cmd.hipL : stage1Cmd.hipR) : 0);
+      const hipPd = {
+        target, kp: Math.abs(num('SQC_HIP2_KP', 30)) * supportPdScale,
+        kd: Math.abs(num('SQC_HIP2_KD', 2)) * supportPdScale,
+        cap: Math.abs(num('SQC_HIP2_CAP', 400)),
+        ff: useStage1 ? (s === 'l' ? stage1Cmd.hipL : stage1Cmd.hipR) : 0,
+        src: 'squat.hip2', pri: PRI.reflex,
+      };
+      pdg.hip.hip2Command(s, hipPd);
+      (globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND = {
+        ...((globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND ?? {}),
+        [`hip_${s}`]: { ...hipPd, q: w.body.dofs[hi]!.angle },
+      };
     }
     if (ki >= 0) {
       const q = w.body.dofs[ki]!.angle;
@@ -992,7 +1003,16 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       }
       const kp = Math.abs(num('SQC_SUPPORT_KP', 30) + num('SQC_KNEE_PAS_K', 120));
       const kd = Math.abs(num('SQC_KNEE_KD', 8) + num('SQC_KNEE_PAS_B', 6));
-      pdg.shank.knee2(s, target, kp * supportPdScale, kd * supportPdScale, Math.min(kneeCap, kneeCap), 'squat.knee2', 0, PRI.reflex, useStage1 ? (s === 'l' ? stage1Cmd.kneeL : stage1Cmd.kneeR) : 0);
+      const kneePd = {
+        target, kp: kp * supportPdScale, kd: kd * supportPdScale, cap: kneeCap,
+        ff: useStage1 ? (s === 'l' ? stage1Cmd.kneeL : stage1Cmd.kneeR) : 0,
+        src: 'squat.knee2', pri: PRI.reflex,
+      };
+      pdg.shank.knee2Command(s, kneePd);
+      (globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND = {
+        ...((globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND ?? {}),
+        [`knee_${s}`]: { ...kneePd, q: w.body.dofs[ki]!.angle },
+      };
     }
     if (useStage1) {
       const ff = s === 'l' ? stage1Cmd!.footL : stage1Cmd!.footR;
@@ -1006,7 +1026,15 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         if (!hasPd && Math.abs(v) < 1e-9) continue;
         const d = w.body.dofs[j]!;
         const pdTarget = hasPd ? (ax === 0 ? legPd!.ref0 : legPd!.ref2) : d.angle;
-        pdg.shank.foot(s, ax, pdTarget, hasPd ? legPd!.kp : 0, hasPd ? legPd!.kd : 0, Math.max(1, d.tauMax), `muscle.foot${ax}`, v, PRI.direct, footForcePd);
+        const footPdCmd = {
+          target: pdTarget, kp: hasPd ? legPd!.kp : 0, kd: hasPd ? legPd!.kd : 0,
+          cap: Math.max(1, d.tauMax), ff: v, src: `muscle.foot${ax}`, pri: PRI.direct,
+        };
+        pdg.shank.footCommand(s, ax, footPdCmd, footForcePd);
+        (globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND = {
+          ...((globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND ?? {}),
+          [`foot_${s}/${ax}`]: { ...footPdCmd, q: d.angle },
+        };
       }
     }
   }

@@ -16,6 +16,17 @@ export type PdWriter = (
   forcePd?: boolean,
 ) => void;
 
+/** 命令层唯一 PD 输入。支撑前馈也在这里，不另开 torque/ext 写手。 */
+export interface PDCommand {
+  target: number;
+  kp: number;
+  kd: number;
+  cap: number;
+  ff?: number;
+  src: string;
+  pri?: number;
+}
+
 interface MuscleState {
   a: number;
   co: number;
@@ -57,11 +68,11 @@ export class HipTaskPD {
     this.apply(side, 'hip', 1, target, kp, kd, cap, src, ff, pri);
   }
 
-  hip2(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, supportFf = 0): void {
-    this.apply(side, 'hip', 2, target, kp, kd, cap, src, ff, pri, 1, supportFf);
+  hip2Command(side: 'l' | 'r', cmd: PDCommand): void {
+    this.apply(side, 'hip', 2, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff ?? 0, cmd.pri ?? PRI.reflex, 1);
   }
 
-  private apply(side: 'l' | 'r', joint: 'hip' | 'knee', axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff: number, pri: number, passiveScale = 1, supportFf = 0): void {
+  private apply(side: 'l' | 'r', joint: 'hip' | 'knee', axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff: number, pri: number, passiveScale = 1): void {
     const s = getState(this.w, `${side}:${joint}:${axis}`);
     const i = this.w.body.dofByName(`${joint}_${side}`, axis);
     const d = i >= 0 ? this.w.body.dofs[i] : undefined;
@@ -86,7 +97,7 @@ export class HipTaskPD {
     // 默认先关（SQC_MUSCLE_FF_SCALE=1 开），避免新环路和旧增益叠加后抖动。
     const ffScaleOn = String(env.SQC_MUSCLE_FF_SCALE ?? '0') !== '0';
     const driveFf = ff * (ffScaleOn ? gain : 1);
-    this.write(this.w, `${joint}_${side}`, axis, target, kp * gain, kd * gain + (joint === 'hip' ? bMuscle : 0), cap, src, driveFf + supportFf, pri, supportP2);
+    this.write(this.w, `${joint}_${side}`, axis, target, kp * gain, kd * gain + (joint === 'hip' ? bMuscle : 0), cap, src, driveFf, pri, supportP2);
   }
 }
 
@@ -101,15 +112,15 @@ export class ShankTaskPD {
     this.apply(side, 'knee', 1, target, kp, kd, cap, src, ff, pri);
   }
 
-  knee2(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, supportFf = 0): void {
-    this.apply(side, 'knee', 2, target, kp, kd, cap, src, ff, pri, 1, supportFf);
+  knee2Command(side: 'l' | 'r', cmd: PDCommand): void {
+    this.apply(side, 'knee', 2, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff ?? 0, cmd.pri ?? PRI.reflex, 1);
   }
 
-  foot(side: 'l' | 'r', axis: 0 | 1 | 2, target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, forcePd = false): void {
-    this.apply(side, 'foot', axis, target, kp, kd, cap, src, ff, pri, 0, 0, forcePd);
+  footCommand(side: 'l' | 'r', axis: 0 | 1 | 2, cmd: PDCommand, forcePd = false): void {
+    this.apply(side, 'foot', axis, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff ?? 0, cmd.pri ?? PRI.reflex, 0, forcePd);
   }
 
-  private apply(side: 'l' | 'r', joint: 'knee' | 'foot', axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff: number, pri: number, passive = 0, supportFf = 0, forcePd = false): void {
+  private apply(side: 'l' | 'r', joint: 'knee' | 'foot', axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff: number, pri: number, passive = 0, forcePd = false): void {
     const s = getState(this.w, `${side}:${joint}:${axis}`);
     const i = this.w.body.dofByName(`${joint}_${side}`, axis);
     const d = i >= 0 ? this.w.body.dofs[i] : undefined;
@@ -127,7 +138,7 @@ export class ShankTaskPD {
     // forcePd：踝 PD 是 stage1 原公式的搬迁，必须用原始 kp/kd，不能再乘肌肉激活 gain。
     const kpOut = forcePd ? kp : kp * gain;
     const kdOut = forcePd ? kd : kd * gain;
-    this.write(this.w, `${joint}_${side}`, axis, target, kpOut, kdOut, cap, src, driveFf + supportFf, pri, supportP2 + passive, forcePd);
+    this.write(this.w, `${joint}_${side}`, axis, target, kpOut, kdOut, cap, src, driveFf, pri, supportP2 + passive, forcePd);
   }
 }
 
