@@ -19,7 +19,7 @@ import { allocateAnkleBudget } from './ankleBudget';
 import { footRighting } from './footRighting';
 import type { FootLoadPlan } from './footLoadAllocator';
 
-const _ankleHold = new WeakMap<World, Map<string, { ref: number; t: number }>>();
+const _ankleHold = new WeakMap<World, Map<string, { ref0: number; ref2: number; t: number }>>();
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
   return Number.isFinite(v) ? v : d;
@@ -339,7 +339,8 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
     };
     const anklePdOn = num('SQC_ANKLE_PD', 1) !== 0;
     const handoffA = handoffState(w).handoff;
-    const anklePdActive = anklePdOn && f.ankleRefReady && !!handoffA && handoffA.u >= Math.abs(num('SQC_ANKLE_PD_HANDOFF', 0.5));
+    const anklePdHandoff = Math.abs(num('SQC_ANKLE_PD_HANDOFF', 0));
+    const anklePdActive = anklePdOn && f.ankleRefReady && (anklePdHandoff <= 1e-9 || (!!handoffA && handoffA.u >= anklePdHandoff));
     const footPdOn = num('SQC_FOOT_FORCE_PD', 1) !== 0 && num('SQC_ANKLE_DIRECT', 0) === 0;
     let hipCmd = 0;
     let kneeCmd = 0;
@@ -363,13 +364,24 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         const target = num('SQC_ANKLE_HUMAN_FF_SIGN', -1) * Math.abs(num('SQC_ANKLE_HUMAN_FF_NM_KG', 0.20)) * Math.max(1, w.sk.massTotal) * depth * depth;
         humanAnkleFf = Math.max(-Math.abs(num('SQC_ANKLE_HUMAN_FF_CAP', 30)), Math.min(Math.abs(num('SQC_ANKLE_HUMAN_FF_CAP', 30)), target));
       }
-      const supportAnkle = id.ankle + ankle.tau * gripScale + copFf + humanAnkleFf;
+      const anklePosOnly = num('SQC_ANKLE_PD_POS_ONLY', 1) !== 0
+        && num('SQC_FOOT_FORCE_PD', 1) !== 0
+        && num('SQC_ANKLE_DIRECT', 0) === 0;
+      // 用户定调：先让踝牢牢控制位置。位置环开启时，踝不再被 Stage1 的
+      // 支撑力矩/Cop 前馈拖走；支撑仍由 fz + hip/knee 承担。
+      const supportAnkle = anklePosOnly ? 0 : id.ankle + ankle.tau * gripScale + copFf + humanAnkleFf;
       (globalThis as { __SQC_ANKLE_COP_FF?: Record<string, unknown> }).__SQC_ANKLE_COP_FF = {
         ...((globalThis as { __SQC_ANKLE_COP_FF?: Record<string, unknown> }).__SQC_ANKLE_COP_FF ?? {}),
         [side]: { fz, copFf, idAnkle: id.ankle, cmd: ankle.tau, total: supportAnkle },
       };
       let pd0 = 0;
       let pd2 = 0;
+      let posRef0 = 0;
+      let posRef2 = 0;
+      let posQ0 = 0;
+      let posQ2 = 0;
+      let posV0 = 0;
+      let posV2 = 0;
       if (anklePdActive) {
         const j0 = w.body.dofByName(`foot_${side}`, 0);
         const j2 = w.body.dofByName(`foot_${side}`, 2);
@@ -390,7 +402,7 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         if (num('SQC_ANKLE_HOLD', 0) !== 0) {
           const hq = w.body.dofByName(`hip_${side}`, 2);
           const hipQ = hq >= 0 ? Math.abs(w.body.dofs[hq]!.angle) : 0;
-          const releaseHip = Math.abs(num('SQC_ANKLE_HOLD_RELEASE_HIP', 1.45));
+          const releaseHip = Math.abs(num('SQC_ANKLE_HOLD_RELEASE_HIP', 3.14));
           let hm = _ankleHold.get(w);
           if (!hm) { hm = new Map(); _ankleHold.set(w, hm); }
           let held = hm.get(side);
@@ -400,13 +412,20 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
             hm.delete(side);
             held = undefined;
           }
-          if (held === undefined) { held = { ref: ref2, t: w.clock }; hm.set(side, held); }
-          ref2 = held.ref;
+          if (held === undefined) { held = { ref0: q0, ref2: q2, t: w.clock }; hm.set(side, held); }
+          ref0 = held.ref0;
+          ref2 = held.ref2;
           (globalThis as { __SQC_ANKLE_HOLD?: Record<string, unknown> }).__SQC_ANKLE_HOLD = {
             ...((globalThis as { __SQC_ANKLE_HOLD?: Record<string, unknown> }).__SQC_ANKLE_HOLD ?? {}),
-            [side]: { held: +held.ref.toFixed(3), q2, hipQ: +hipQ.toFixed(3), ref2: +ref2.toFixed(3), age: +(w.clock - held.t).toFixed(2) },
+            [side]: { ref0: +held.ref0.toFixed(3), ref2: +held.ref2.toFixed(3), q0: +q0.toFixed(3), q2: +q2.toFixed(3), hipQ: +hipQ.toFixed(3), age: +(w.clock - held.t).toFixed(2) },
           };
         }
+        posRef0 = ref0;
+        posRef2 = ref2;
+        posQ0 = q0;
+        posQ2 = q2;
+        posV0 = v0;
+        posV2 = v2;
         pd0 = kpA * (ref0 - q0) - kdA * v0;
         pd2 = kpA * (ref2 - q2) - kdA * v2;
         if (q0 > rollLim) pd0 -= limK * (q0 - rollLim);
@@ -431,8 +450,8 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
       const capA = Math.max(1, Math.abs(num('SQC_ANKLE_PD_CAP', 80)));
       const budgetCap = Math.max(capA, Math.abs(num('SQC_ANKLE_BUDGET_CAP', 600)));
       if (budgetOn) {
-        const supportOnly = baseAnkle + ankle.tau * gripScale + copFf + humanAnkleFf;
-        const footOnly = fullAnkle - baseAnkle;
+        const supportOnly = anklePosOnly ? 0 : baseAnkle + ankle.tau * gripScale + copFf + humanAnkleFf;
+        const footOnly = anklePosOnly ? 0 : fullAnkle - baseAnkle;
         const alloc = allocateAnkleBudget({ support: supportOnly, foot: footOnly, pd: pd2, cap: budgetCap, keepSupport: num('SQC_ANKLE_BUDGET_KEEP_SUPPORT', 1) !== 0, footReserve: Math.abs(num('SQC_ANKLE_FOOT_RESERVE', 0)) });
         ankleCmd = shape(`foot_${side}`, alloc.total);
         foot0Cmd = Math.max(-capA, Math.min(capA, pd0));
@@ -443,7 +462,7 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
       } else {
         ankleCmd = shape(`foot_${side}`, supportAnkle);
         foot0Cmd = Math.max(-capA, Math.min(capA, pd0));
-        ankleCmd = Math.max(-capA, Math.min(capA, ankleCmd + pd2));
+        if (!anklePosOnly) ankleCmd = Math.max(-capA, Math.min(capA, ankleCmd + pd2));
       }
       if (num('SQC_GRIP_DAMP', 0) !== 0 && f.gripState === 'slipping') {
         const j0 = w.body.dofByName(`foot_${side}`, 0);
@@ -460,6 +479,28 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         (globalThis as { __SQC_GRIP_DAMP?: Record<string, unknown> }).__SQC_GRIP_DAMP = {
           ...((globalThis as { __SQC_GRIP_DAMP?: Record<string, unknown> }).__SQC_GRIP_DAMP ?? {}),
           [side]: { state: f.gripState, v0, v2, d0, d2 },
+        };
+      }
+      // direct 模式：踝位置伺服。只写踝关节角保持，不把 Stage1 的支撑/
+      // CoP 力矩混进来；这是用户要求的“踝牢牢控制小腿”。
+      if (num('SQC_ANKLE_POS_HOLD', 1) !== 0
+        && num('SQC_ANKLE_DIRECT', 0) !== 0
+        && anklePdActive) {
+        const kpPos = Math.abs(num('SQC_ANKLE_POS_KP', 300));
+        const kdPos = Math.abs(num('SQC_ANKLE_POS_KD', 10));
+        const capPos = Math.max(1, Math.abs(num('SQC_ANKLE_POS_CAP', 400)));
+        const tau2 = kpPos * (posRef2 - posQ2) - kdPos * posV2;
+        const tau0 = kpPos * (posRef0 - posQ0) - kdPos * posV0;
+        ankleCmd = Math.max(-capPos, Math.min(capPos, tau2));
+        foot0Cmd = Math.max(-capPos, Math.min(capPos, tau0));
+        (globalThis as { __SQC_ANKLE_POS_HOLD?: unknown }).__SQC_ANKLE_POS_HOLD = {
+          ...((globalThis as { __SQC_ANKLE_POS_HOLD?: Record<string, unknown> }).__SQC_ANKLE_POS_HOLD ?? {}),
+          [side]: {
+            ref0: +posRef0.toFixed(4), ref2: +posRef2.toFixed(4),
+            q0: +posQ0.toFixed(4), q2: +posQ2.toFixed(4),
+            e0: +(posRef0 - posQ0).toFixed(4), e2: +(posRef2 - posQ2).toFixed(4),
+            tau0: +tau0.toFixed(2), tau2: +tau2.toFixed(2), ankleCmd, foot0Cmd,
+          },
         };
       }
       // PD 层负责踝关节 PD；这里只留它不负责的前馈部分。

@@ -39,9 +39,21 @@ export function getLastIkRefs(w: World): Map<number, number> { return _ik.get(w)
 
 export function setPoseRef(w: World, v: PoseRefValue): void {
   store(w).set(v.dof, v);
-  const g = globalThis as { __SQC_POSE_DEBUG?: Record<string, unknown> };
+  const g = globalThis as {
+    __SQC_POSE_DEBUG?: Record<string, unknown>;
+    __SQC_CMD_AUDIT?: { t: number; items: Record<string, Array<Record<string, unknown>>> };
+  };
   g.__SQC_POSE_DEBUG = g.__SQC_POSE_DEBUG ?? {};
   g.__SQC_POSE_DEBUG[String(v.dof)] = { rad: v.rad, src: v.src, kp: v.kp, kd: v.kd };
+  let audit = g.__SQC_CMD_AUDIT;
+  if (!audit || audit.t !== w.clock) {
+    audit = { t: w.clock, items: {} };
+    g.__SQC_CMD_AUDIT = audit;
+  }
+  const key = String(v.dof);
+  (audit.items[key] ??= []).push({
+    src: v.src, rad: v.rad, kp: v.kp, kd: v.kd, pri: v.pri, kind: 'pose',
+  });
 }
 
 export function publishPoseRefs(w: World): void {

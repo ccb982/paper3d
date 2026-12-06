@@ -634,11 +634,19 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   publishFootAnchors(w);
   updateStage0(w, ctl);
   const st0 = getStage0(w, ctl);
-  const stage1 = stage1Frame(w, st0, w.sk.massTotal);
+  const stage1 = stage1Frame(w, st0, w.sk.massTotal, ctl.warner.getComTarget());
   const stage1Cmd = stage1.target.feasible
     ? buildPdSupportFeedforward(w, st0, stage1.target, stage1.plan)
     : emptyPdSupportFeedforward();
   const useStage1 = stage1Cmd.valid;
+  (globalThis as { __SQC_USE_STAGE1?: unknown }).__SQC_USE_STAGE1 = {
+    valid: stage1Cmd.valid ? 1 : 0,
+    use: useStage1 ? 1 : 0,
+    targetFeasible: stage1.target.feasible ? 1 : 0,
+    hipL: stage1Cmd.hipL, hipR: stage1Cmd.hipR,
+    kneeL: stage1Cmd.kneeL, kneeR: stage1Cmd.kneeR,
+    t: w.clock,
+  };
   const supportChainV2On = num('SQC_V2_W', 0) !== 0 && num('SQC_STAGE1_ONLY', 1) === 0;
   const supportChainV2 = supportChainV2On
     ? solveSupportChainV2({

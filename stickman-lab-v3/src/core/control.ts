@@ -453,6 +453,20 @@ export class ControlModule {
         }
         (globalThis as { __SQC_FINAL_WRITER?: Record<string, string> }).__SQC_FINAL_WRITER = audit;
         (globalThis as { __SQC_ALL_WRITERS?: Record<string, string[]> }).__SQC_ALL_WRITERS = all;
+        const ca = (globalThis as {
+          __SQC_CMD_AUDIT?: { t: number; items: Record<string, Array<Record<string, unknown>>> };
+        }).__SQC_CMD_AUDIT ?? { t: this.world.clock, items: {} };
+        if (ca.t !== this.world.clock) { ca.t = this.world.clock; ca.items = {}; }
+        for (const p of proposals) {
+          const d = this.world.body.dofs[p.dof];
+          if (!d || !/^(hip|knee|foot|ankle)_/.test(d.name)) continue;
+          const key = `${d.name}/${d.axis}`;
+          (ca.items[key] ??= []).push({
+            src: p.src, kind: p.kind, channel: p.channel ?? 'default', pri: p.pri,
+            rad: p.rad ?? null, tau: p.tau ?? null, kp: p.kp ?? null, kd: p.kd ?? null,
+          });
+        }
+        (globalThis as { __SQC_CMD_AUDIT?: unknown }).__SQC_CMD_AUDIT = ca;
       }
       const frameSkip = new Set<typeof list[number]>();
       {

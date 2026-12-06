@@ -195,29 +195,22 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
       wantL: +wantXL.toFixed(4), wantR: +wantXR.toFixed(4),
     };
   }
-  const targetCopL = l.copPermit ? cop(l, wantXL, 'x') : l.copX;
-  const targetCopR = r.copPermit ? cop(r, wantXR, 'x') : r.copX;
-  const targetCopZL = l.copPermit ? cop(l, wantZL, 'z') : l.copZ;
-  const targetCopZR = r.copPermit ? cop(r, wantZR, 'z') : r.copZ;
+  let targetCopL = l.copPermit ? cop(l, wantXL, 'x') : l.copX;
+  let targetCopR = r.copPermit ? cop(r, wantXR, 'x') : r.copX;
+  let targetCopZL = l.copPermit ? cop(l, wantZL, 'z') : l.copZ;
+  let targetCopZR = r.copPermit ? cop(r, wantZR, 'z') : r.copZ;
+  const apFrac = num('SQC_STAGE1_COP_AP', 0);
+  if (apFrac > 0) {
+    const apOf = (f: typeof l): number => f.supportMinX + apFrac * (f.supportMaxX - f.supportMinX);
+    if (l.copPermit) targetCopL = cop(l, apOf(l), 'x');
+    if (r.copPermit) targetCopR = cop(r, apOf(r), 'x');
+    (globalThis as { __SQC_STAGE1_COP_AP?: unknown }).__SQC_STAGE1_COP_AP = {
+      frac: apFrac, copL: +targetCopL.toFixed(4), copR: +targetCopR.toFixed(4),
+    };
+  }
   const contactCenterOn = num('SQC_CONTACT_CENTER', 0) !== 0;
   const cxL = contactCenterOn ? l.supportCenterX : l.footX;
   const cxR = contactCenterOn ? r.supportCenterX : r.footX;
-  let fxL = 0;
-  let fxR = 0;
-  if (num('SQC_STAGE1_FX', 0) !== 0) {
-    const kp = Math.abs(num('SQC_STAGE1_FX_KP', 20));
-    const kd = Math.abs(num('SQC_STAGE1_FX_KD', 4));
-    const cap = Math.abs(num('SQC_STAGE1_FX_ACC_CAP', 3));
-    const aX = clamp(-kp * st.comX - kd * st.comVX, -cap, cap);
-    const fxTotal = mass * aX;
-    const share = fzL + fzR > 1e-6 ? fzL / (fzL + fzR) : 0.5;
-    const mu = Math.abs(num('SQC_SUPPORT_MU', 0.7));
-    fxL = clamp(fxTotal * share, -mu * Math.max(0, fzL), mu * Math.max(0, fzL));
-    fxR = clamp(fxTotal - fxL, -mu * Math.max(0, fzR), mu * Math.max(0, fzR));
-    (globalThis as { __SQC_STAGE1_FX?: unknown }).__SQC_STAGE1_FX = {
-      aX: +aX.toFixed(3), fxTotal: +fxTotal.toFixed(1), fxL: +fxL.toFixed(1), fxR: +fxR.toFixed(1),
-    };
-  }
   const target: SupportTarget = {
     fzL, fzR,
     copL: targetCopL,
@@ -225,8 +218,8 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
     copZL: targetCopZL,
     copZR: targetCopZR,
     wrenches: [
-      [fxL, fzL, 0, 0, 0, (targetCopL - cxL) * fzL],
-      [fxR, fzR, 0, 0, 0, (targetCopR - cxR) * fzR],
+      [0, fzL, 0, 0, 0, (targetCopL - cxL) * fzL],
+      [0, fzR, 0, 0, 0, (targetCopR - cxR) * fzR],
     ],
     feasible: al || ar,
   };

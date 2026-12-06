@@ -164,6 +164,7 @@ async function boot(): Promise<void> {
     const shinBody = sbi !== undefined ? body.bodies[sbi]! : null;
     const fp = footBody?.translation();
     const fq = footBody?.rotation();
+    const fv = (footBody as unknown as { linvel?: () => { x: number; y: number; z: number } } | null)?.linvel?.();
     const sq = shinBody?.rotation();
     const footTgt = control.footAnkle.world.pose.get('l');
     const tilt = (q: { x: number; y: number; z: number; w: number } | undefined): [number, number] => {
@@ -233,6 +234,7 @@ async function boot(): Promise<void> {
       supportChainV2: JSON.stringify((globalThis as { __SQC_SUPPORT_CHAIN_V2?: unknown }).__SQC_SUPPORT_CHAIN_V2 ?? null),
       splitProbe: JSON.stringify((globalThis as { __PD_SPLIT?: unknown }).__PD_SPLIT ?? null),
       stage1Ext: JSON.stringify((globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT ?? null),
+      stage1FxFF: JSON.stringify((globalThis as { __SQC_STAGE1_FX_FF?: unknown }).__SQC_STAGE1_FX_FF ?? null),
       footLoadPlan: JSON.stringify((globalThis as { __SQC_FOOT_LOAD_PLAN?: unknown }).__SQC_FOOT_LOAD_PLAN ?? null),
       footRighting: JSON.stringify((globalThis as { __SQC_FOOT_RIGHTING?: unknown }).__SQC_FOOT_RIGHTING ?? null),
       finalWriter: JSON.stringify((globalThis as { __SQC_FINAL_WRITER?: unknown }).__SQC_FINAL_WRITER ?? null),
@@ -248,10 +250,13 @@ async function boot(): Promise<void> {
       stage1Pressure: JSON.stringify((globalThis as { __SQC_STAGE1_PRESSURE?: unknown }).__SQC_STAGE1_PRESSURE ?? null),
       stage1Legacy: JSON.stringify((globalThis as { __SQC_STAGE1_LEGACY?: unknown }).__SQC_STAGE1_LEGACY ?? null),
       lowerCmd: (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD ? 1 : 0,
+      useStage1: JSON.stringify((globalThis as { __SQC_USE_STAGE1?: unknown }).__SQC_USE_STAGE1 ?? null),
       stage1Bus: JSON.stringify((globalThis as { __SQC_STAGE1_BUS?: unknown }).__SQC_STAGE1_BUS ?? null),
       controlBus: JSON.stringify((globalThis as { __SQC_CONTROL_BUS?: unknown }).__SQC_CONTROL_BUS ?? null),
       fullDebug: JSON.stringify((globalThis as { __SQC_STAGE1_FULL_DEBUG?: unknown }).__SQC_STAGE1_FULL_DEBUG ?? null),
       poseDebug: JSON.stringify((globalThis as { __SQC_POSE_DEBUG?: unknown }).__SQC_POSE_DEBUG ?? null),
+      cmdAudit: JSON.stringify((globalThis as { __SQC_CMD_AUDIT?: unknown }).__SQC_CMD_AUDIT ?? null),
+      anklePos: JSON.stringify((globalThis as { __SQC_ANKLE_POS_HOLD?: unknown }).__SQC_ANKLE_POS_HOLD ?? null),
       sixdTau: JSON.stringify((globalThis as { __SQC_6D_TAU?: unknown }).__SQC_6D_TAU ?? null),
       sixdQRef: JSON.stringify((globalThis as { __SQC_6D_QREF?: unknown }).__SQC_6D_QREF ?? null),
       floatingTau: JSON.stringify((globalThis as { __SQC_FLOATING_TAU?: Record<string, number> }).__SQC_FLOATING_TAU ?? {}),
@@ -316,6 +321,10 @@ async function boot(): Promise<void> {
       tsidKnee2Tau: (globalThis as { __SQC_FULL_TSID?: { tau: number[] } }).__SQC_FULL_TSID?.tau?.[b.dofByName('knee_l', 2)] ?? 0,
       squatFrameLowerJson: (globalThis as { __SQC_SQUAT_FRAME?: { joints: Array<{ qRef: number; kp: number; kd: number; tau: number; passive: number; external: number; driveTau: number; gravityTau: number; muscleTau: number; contact?: boolean; locked?: boolean }> } }).__SQC_SQUAT_FRAME ? JSON.stringify((globalThis as { __SQC_SQUAT_FRAME?: { joints: Array<{ qRef: number; kp: number; kd: number; tau: number; passive: number; external: number; driveTau: number; gravityTau: number; muscleTau: number; contact?: boolean; locked?: boolean }> } }).__SQC_SQUAT_FRAME!.joints.map((c, i) => ({ dof: i, name: b.dofs[i]?.name ?? '', qRef: c.qRef, kp: c.kp, kd: c.kd, tau: c.tau, passive: c.passive, external: c.external, driveTau: c.driveTau, gravityTau: c.gravityTau, muscleTau: c.muscleTau, contact: c.contact, locked: c.locked })).filter((c) => /^(hip|knee|foot|ankle)_/.test(c.name))) : '',
       footWorldX: fp?.x ?? 0, footWorldY: fp?.y ?? 0, footWorldZ: fp?.z ?? 0,
+      footWorldVX: fv?.x ?? 0, footWorldVY: fv?.y ?? 0,
+      contactFxL: s0p?.feet?.[0]?.contactWrench?.fx ?? 0, contactFxR: s0p?.feet?.[1]?.contactWrench?.fx ?? 0,
+      contactJtL: (s0p?.feet?.[0]?.contactPatch ?? []).reduce((a: number, c: { jt?: number }) => a + (c.jt ?? 0), 0),
+      contactJtR: (s0p?.feet?.[1]?.contactPatch ?? []).reduce((a: number, c: { jt?: number }) => a + (c.jt ?? 0), 0),
       footPitch, footRoll, shankPitch, shankRoll,
       footTargetX: footTgt?.p.x ?? 0, footTargetY: footTgt?.p.y ?? 0, footTargetZ: footTgt?.p.z ?? 0,
       footTargetPitch, footTargetRoll,
