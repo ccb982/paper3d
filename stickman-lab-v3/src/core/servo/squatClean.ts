@@ -939,21 +939,38 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     }
     const supportPdScale = Math.abs(num('SQC_SUPPORT_PD_SCALE', 0.2));
     const kneeCap = Math.abs(num('SQC_SUPPORT_CAP', 250));
+    const governor = num('SQC_STAGE2_TARGET_GOVERNOR', 0) !== 0;
     if (hi >= 0) {
       const q = w.body.dofs[hi]!.angle;
       const actualTarget = num('SQC_HIP_TARGET_ACTUAL', 0) !== 0;
-      const targetRaw = actualTarget ? q : worldIk ? worldIk.hip2 : q;
+      const hipActual = actualTarget || governor;
+      const targetRaw = hipActual ? q : worldIk ? worldIk.hip2 : q;
       let hipHold = _supportHipTarget.get(st);
       if (!hipHold) { hipHold = { l: targetRaw, r: targetRaw }; _supportHipTarget.set(st, hipHold); }
       const prevTarget = s === 'l' ? hipHold.l : hipHold.r;
-      const maxStep = actualTarget ? Infinity : Math.abs(num('SQC_HIP2_TARGET_SLEW', 0));
-      const target = actualTarget ? q : Math.max(prevTarget - maxStep, Math.min(prevTarget + maxStep, targetRaw));
+      const maxStep = hipActual ? Infinity : Math.abs(num('SQC_HIP2_TARGET_SLEW', 0));
+      const target = hipActual ? q : Math.max(prevTarget - maxStep, Math.min(prevTarget + maxStep, targetRaw));
       if (s === 'l') hipHold.l = target; else hipHold.r = target;
+      if (governor) {
+        (globalThis as { __SQC_TARGET_GOVERNOR?: Record<string, unknown> }).__SQC_TARGET_GOVERNOR = {
+          ...((globalThis as { __SQC_TARGET_GOVERNOR?: Record<string, unknown> }).__SQC_TARGET_GOVERNOR ?? {}),
+          [`hip_${s}`]: { q, target, world: worldIk?.hip2 ?? null },
+        };
+      }
       pdg.hip.hip2(s, target, Math.abs(num('SQC_HIP2_KP', 30)) * supportPdScale, Math.abs(num('SQC_HIP2_KD', 2)) * supportPdScale, Math.abs(num('SQC_HIP2_CAP', 400)), 'squat.hip2', 0, PRI.reflex, useStage1 ? (s === 'l' ? stage1Cmd.hipL : stage1Cmd.hipR) : 0);
     }
     if (ki >= 0) {
       const q = w.body.dofs[ki]!.angle;
-      const target = num('SQC_KNEE_TARGET_ACTUAL', 0) !== 0 ? q : worldIk ? worldIk.knee2 : q;
+      const targetRaw = num('SQC_KNEE_TARGET_ACTUAL', 0) !== 0 ? q : worldIk ? worldIk.knee2 : q;
+      const kneeMin = -Math.abs(num('SQC_STAGE2_KNEE_TARGET_MIN', 1.80));
+      const kneeMax = -Math.abs(num('SQC_STAGE2_KNEE_TARGET_MAX', 1.20));
+      const target = governor ? Math.max(kneeMin, Math.min(kneeMax, targetRaw)) : targetRaw;
+      if (governor) {
+        (globalThis as { __SQC_TARGET_GOVERNOR?: Record<string, unknown> }).__SQC_TARGET_GOVERNOR = {
+          ...((globalThis as { __SQC_TARGET_GOVERNOR?: Record<string, unknown> }).__SQC_TARGET_GOVERNOR ?? {}),
+          [`knee_${s}`]: { q, target, world: worldIk?.knee2 ?? null, min: kneeMin, max: kneeMax },
+        };
+      }
       const kp = Math.abs(num('SQC_SUPPORT_KP', 30) + num('SQC_KNEE_PAS_K', 120));
       const kd = Math.abs(num('SQC_KNEE_KD', 8) + num('SQC_KNEE_PAS_B', 6));
       pdg.shank.knee2(s, target, kp * supportPdScale, kd * supportPdScale, Math.min(kneeCap, kneeCap), 'squat.knee2', 0, PRI.reflex, useStage1 ? (s === 'l' ? stage1Cmd.kneeL : stage1Cmd.kneeR) : 0);

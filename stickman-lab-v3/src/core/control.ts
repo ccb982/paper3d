@@ -44,6 +44,7 @@ import { auditStage3Commands } from './servo/stage3Gate';
 import { auditJointCommands, snapshotJointAudit } from './servo/jointAudit';
 import { applyAssistMagnet } from './servo/assistMagnet';
 import { applyFootGripRoll } from './servo/footGripRoll';
+import { applyFootGripPitch } from './servo/footGripPitch';
 import { supportClean } from './servo/supportClean';
 import { setMuscleImpedance, getMuscleImpedance, clearMuscleImpedance, type MuscleImpedanceCmd } from './servo/muscleImpedance';
 
@@ -485,6 +486,7 @@ export class ControlModule {
         }
         for (const [dof, tau] of antiG) if (lowerDofs.has(dof) && frame.joints[dof]!.driveTau === 0) frame.joints[dof]!.gravityTau += tau;
         applyFootGripRoll(this.world, frame);
+        applyFootGripPitch(this.world, frame);
         auditStage3Commands(this.world, frame);
         applyAssistMagnet(this.world, frame);
         auditJointCommands(this.world, frame);

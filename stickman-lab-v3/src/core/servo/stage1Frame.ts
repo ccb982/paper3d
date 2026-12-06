@@ -12,6 +12,7 @@ import { buildCentroidalNet } from './centroidalSupport';
 import { buildSquatSupportPlan } from './squatSupportPlan';
 import { projectSupportWrench, rateLimitProject, type ProjectFoot } from './supportWrenchProject';
 import { stage1BackwardGuard } from './stage1BackwardGuard';
+import { classifyContactPhase } from './stage1ContactPhase';
 
 export interface Stage1FrameOutput {
   target: SupportTarget;
@@ -21,12 +22,15 @@ export interface Stage1FrameOutput {
 
 const _p0Prev = new WeakMap<World, [ProjectFoot, ProjectFoot]>();
 const _lastStage1Target = new WeakMap<World, SupportTarget>();
+const _lastDoubleTarget = new WeakMap<World, SupportTarget>();
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
   return Number.isFinite(v) ? v : d;
 };
 
 export function stage1Frame(w: World, st: Stage0State, mass: number): Stage1FrameOutput {
+  const contactPhase = classifyContactPhase(st);
+  (globalThis as { __SQC_CONTACT_PHASE?: unknown }).__SQC_CONTACT_PHASE = contactPhase;
   const budget = buildSupportBudget(w, st, mass);
   const base = buildStage1Target(w, st, mass, budget);
   const plan = allocateFootLoads(w, st, base, mass);
@@ -239,6 +243,16 @@ export function stage1Frame(w: World, st: Stage0State, mass: number): Stage1Fram
     } else {
       _lastStage1Target.set(w, target);
       (globalThis as { __SQC_STAGE1_NO_BACK?: unknown }).__SQC_STAGE1_NO_BACK = { guard, held: false };
+    }
+  }
+  if (num('SQC_STAGE1_DOUBLE_ONLY', 0) !== 0) {
+    if (contactPhase.phase === 'double') {
+      _lastDoubleTarget.set(w, target);
+      (globalThis as { __SQC_STAGE1_DOUBLE?: unknown }).__SQC_STAGE1_DOUBLE = { phase: contactPhase, held: false };
+    } else {
+      const prev = _lastDoubleTarget.get(w);
+      if (prev) target = prev;
+      (globalThis as { __SQC_STAGE1_DOUBLE?: unknown }).__SQC_STAGE1_DOUBLE = { phase: contactPhase, held: !!prev };
     }
   }
   (globalThis as { __SQC_STAGE1?: unknown }).__SQC_STAGE1 = { ...target, footLoadActive: plan.active ? 1 : 0 };

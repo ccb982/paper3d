@@ -142,6 +142,19 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
       ...alloc, total: s.fz, netCopX: s.copX, fzL, fzR,
     };
   }
+  const keepBoth = num('SQC_STAGE1_KEEP_BOTH_FZ', 0) !== 0;
+  const maxY = Math.abs(num('SQC_STAGE1_KEEP_BOTH_MAX_Y', 0.13));
+  const nearL = l.active && Math.abs(l.footY) < maxY;
+  const nearR = r.active && Math.abs(r.footY) < maxY;
+  if (keepBoth && nearL && nearR && !(al && ar)) {
+    const minFrac = Math.max(0, Math.min(0.45, Math.abs(num('SQC_STAGE1_FZ_MIN_FRAC', 0.35))));
+    const minFz = Math.min(0.45 * s.fz, minFrac * s.fz);
+    fzL = clamp(0.5 * s.fz, minFz, s.fz - minFz);
+    fzR = s.fz - fzL;
+    (globalThis as { __SQC_STAGE1_KEEP_BOTH?: unknown }).__SQC_STAGE1_KEEP_BOTH = {
+      t: now, nearL, nearR, al, ar, fzL: +fzL.toFixed(1), fzR: +fzR.toFixed(1),
+    };
+  }
   const cop = (f: typeof l, want: number, axis: 'x' | 'z'): number => {
     const lo = axis === 'x' ? f.supportMinX : f.supportMinZ;
     const hi = axis === 'x' ? f.supportMaxX : f.supportMaxZ;

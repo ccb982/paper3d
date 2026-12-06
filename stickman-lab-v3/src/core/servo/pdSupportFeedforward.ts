@@ -86,9 +86,17 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
     const fc = st.feet[side === 'l' ? 0 : 1].sensor;
     const fbi = w.body.indexByKey.get(`foot_${side}`);
     const fav = fbi === undefined ? { x: 0, y: 0, z: 0 } : w.body.bodies[fbi]!.angvel();
-    const footWrench = footOrientationWrench(f, fz, fav.z, fav.x);
+    const fv = fbi === undefined ? { x: 0, y: 0, z: 0 } : w.body.bodies[fbi]!.linvel();
+    const fzDampK = Math.abs(num('SQC_STAGE1_FZ_VEL_DAMP', 0));
+    const fzDamp = fzDampK > 0 ? -fzDampK * fv.y : 0;
+    const fzUse = Math.max(0, Math.min(fz * 1.3, fz + fzDamp));
+    (globalThis as { __SQC_STAGE1_FZ_DAMP?: Record<string, unknown> }).__SQC_STAGE1_FZ_DAMP = {
+      ...((globalThis as { __SQC_STAGE1_FZ_DAMP?: Record<string, unknown> }).__SQC_STAGE1_FZ_DAMP ?? {}),
+      [side]: { fz, fzUse, vy: +fv.y.toFixed(3), damp: +fzDamp.toFixed(1), k: fzDampK },
+    };
+    const footWrench = footOrientationWrench(f, fzUse, fav.z, fav.x);
     const fxTarget = target.wrenches[side === 'l' ? 0 : 1]?.[0] ?? 0;
-    let id = solveStaticLegTorques(w, side, { ...fc, copX: cop, copZ }, fz, {}, {}, [], fxTarget);
+    let id = solveStaticLegTorques(w, side, { ...fc, copX: cop, copZ }, fzUse, {}, {}, [], fxTarget);
     const baseAnkle = id.ankle;
     if (num('SQC_STAGE1_FULL_ID', 1) !== 0) {
       const staticId = { ...id };
@@ -97,7 +105,10 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
       for (const sd of ['l', 'r'] as const) {
         const f2 = sd === 'l' ? st.feet[0] : st.feet[1];
         if (!f2.contact) continue;
-        const fz2 = sd === 'l' ? target.fzL : target.fzR;
+        const fzBase = sd === 'l' ? target.fzL : target.fzR;
+        const fbi2 = w.body.indexByKey.get(`foot_${sd}`);
+        const fv2 = fbi2 === undefined ? { x: 0, y: 0, z: 0 } : w.body.bodies[fbi2]!.linvel();
+        const fz2 = Math.max(0, Math.min(fzBase * 1.3, fzBase - fzDampK * fv2.y));
         const c2 = sd === 'l' ? target.copL : target.copR;
         const wTask = sd === side && footWrench.active ? footWrench : null;
         const ccX = contactCenterOn ? f2.supportCenterX : f2.footX;
@@ -296,7 +307,10 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
       return Math.abs(t) > 1e-9 ? t : 0;
     };
     const feasibleGate = num('SQC_STAGE1_FEASIBLE_GATE', 1) !== 0;
-    const baseSideOk = !feasibleGate || (fc.contact && id.feasible !== false);
+    const nearSupport = num('SQC_STAGE1_NEAR_SUPPORT', 0) !== 0
+      && f.active
+      && Math.abs(f.footY) < Math.abs(num('SQC_STAGE1_NEAR_SUPPORT_Y', 0.13));
+    const baseSideOk = !feasibleGate || (fc.contact && id.feasible !== false) || nearSupport;
     const h = handoffState(w).handoff;
     const graceU = Math.abs(num('SQC_STAGE1_HANDOFF_GRACE', 0.35));
     const inHandoffGrace = !!h && h.u < graceU;

@@ -53,6 +53,8 @@ export const WEB_DEFAULTS: Record<string, string> = {
   V3_ANKLE_LAT_CAP: '80',
   // 2026-12-06 用户指定基线：forward-fall 组
   SQC_STAGE1_CENTROIDAL: '1',
+  SQC_STAGE2_TARGET_GOVERNOR: '1',
+  SQC_STAGE1_DOUBLE_ONLY: '1',
   SQC_STAGE1_HIP_DEEP_FLOOR: '1',
   SQC_STAGE2_SERIAL: '1',
   SQC_ANKLE_HOLD: '1',
