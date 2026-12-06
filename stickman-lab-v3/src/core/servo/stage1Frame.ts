@@ -14,6 +14,7 @@ export interface Stage1FrameOutput {
 }
 
 const _lastDoubleTarget = new WeakMap<World, SupportTarget>();
+const _lastFeasibleTarget = new WeakMap<World, SupportTarget>();
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
   return Number.isFinite(v) ? v : d;
@@ -27,6 +28,16 @@ export function stage1Frame(w: World, st: Stage0State, mass: number): Stage1Fram
   const plan = allocateFootLoads(w, st, base, mass);
   const constrained = constrainStage1Support(w, st, plan.target);
   let target = constrained.target;
+  if (constrained.feasible) _lastFeasibleTarget.set(w, target);
+  else {
+    const prev = _lastFeasibleTarget.get(w);
+    if (prev) target = prev;
+  }
+  if (constrained.stepSide) {
+    (globalThis as { __SQC_STEP_REQUEST?: unknown }).__SQC_STEP_REQUEST = {
+      request: true, side: constrained.stepSide, reason: constrained.reason, t: w.clock,
+    };
+  }
   if (num('SQC_STAGE1_DOUBLE_ONLY', 0) !== 0) {
     if (contactPhase.phase === 'double') {
       _lastDoubleTarget.set(w, target);
@@ -54,7 +65,7 @@ export function stage1Frame(w: World, st: Stage0State, mass: number): Stage1Fram
     : realBudget
       ? Math.max(0, Math.min(1, budget.supportScale))
       : Math.max(0, Math.min(1, minReserve / 0.15));
-  const supportScale = baseSupportScale;
+  const supportScale = constrained.feasible ? baseSupportScale : 0;
   const out: Stage1Out = {
     W_L: W(0),
     W_R: W(1),

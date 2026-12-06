@@ -19,9 +19,14 @@ export interface Stage1ConstraintOutput {
   clippedX: boolean;
   clippedZ: boolean;
   gripScale: number;
+  reason: string;
+  stepSide: 'l' | 'r' | null;
 }
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+
+interface GripSmooth { t: number; l: number; r: number; }
+const _grip = new WeakMap<World, GripSmooth>();
 
 export function constrainStage1Support(w: World, st: Stage0State, target: SupportTarget): Stage1ConstraintOutput {
   const feet = [st.feet[0], st.feet[1]] as const;
@@ -55,10 +60,19 @@ export function constrainStage1Support(w: World, st: Stage0State, target: Suppor
     const warn = Math.max(0, Math.min(0.99, Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE1_GRIP_WARN ?? 0.6))));
     const minGrip = Math.max(0, Math.min(1, Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE1_GRIP_MIN ?? 0.45))));
     const gripUse = Math.abs(f.contactFxEst) / Math.max(1, mu * fzUse);
-    let gripScale = 1;
-    if (gripUse > warn) gripScale = Math.max(minGrip, 1 - (gripUse - warn) / Math.max(1e-6, 1 - warn));
-    if (f.gripLevel === 'degraded') gripScale = Math.min(gripScale, 0.65);
-    if (f.gripLevel === 'lost') gripScale = 0;
+    let gripRaw = 1;
+    if (gripUse > warn) gripRaw = Math.max(minGrip, 1 - (gripUse - warn) / Math.max(1e-6, 1 - warn));
+    if (f.gripLevel === 'degraded') gripRaw = Math.min(gripRaw, 0.65);
+    if (f.gripLevel === 'lost') gripRaw = 0;
+    let gs = _grip.get(w);
+    if (!gs) { gs = { t: w.clock, l: 1, r: 1 }; _grip.set(w, gs); }
+    const dtG = Math.max(1e-4, Math.min(0.05, w.clock - gs.t));
+    gs.t = w.clock;
+    const tauG = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE1_GRIP_TAU ?? 0.12));
+    const alphaG = tauG <= 1e-6 ? 1 : 1 - Math.exp(-dtG / tauG);
+    const prevG = k === 0 ? gs.l : gs.r;
+    const gripScale = prevG + (gripRaw - prevG) * alphaG;
+    if (k === 0) gs.l = gripScale; else gs.r = gripScale;
     gripScales[k] = gripScale;
     if (gripScale < 1) {
       nextX = f.footX + (nextX - f.footX) * gripScale;
@@ -75,16 +89,21 @@ export function constrainStage1Support(w: World, st: Stage0State, target: Suppor
       copX: +nextX.toFixed(4), copZ: +nextZ.toFixed(4),
       tauAvail0: +ap.tauAvail0.toFixed(1), tauAvail2: +ap.tauAvail2.toFixed(1),
       posTau0: +ap.posTau0.toFixed(1), posTau2: +ap.posTau2.toFixed(1),
-      fxEst: +f.contactFxEst.toFixed(1), gripUse: +gripUse.toFixed(3), gripScale: +gripScale.toFixed(3), gripLevel: f.gripLevel,
+      fxEst: +f.contactFxEst.toFixed(1), gripUse: +gripUse.toFixed(3), gripScale: +gripScale.toFixed(3), gripRaw: +gripRaw.toFixed(3), gripLevel: f.gripLevel,
     };
   }
 
+  const bothLost = gripScales[0]! <= 0.05 && gripScales[1]! <= 0.05;
+  const oneLost = (gripScales[0]! <= 0.05) !== (gripScales[1]! <= 0.05);
+  const stepSide: 'l' | 'r' | null = oneLost ? (gripScales[0]! <= 0.05 ? 'l' : 'r') : null;
+  const feasible = target.feasible && !bothLost;
+  const reason = !target.feasible ? 'contact' : bothLost ? 'both-grip-lost' : oneLost ? 'one-grip-lost' : 'ok';
   const totalFz = fz[0]! + fz[1]!;
   const minFz = 0.15 * totalFz;
   let fzL = fz[0]!;
   let fzR = fz[1]!;
-  const loadK = Math.max(0, Math.min(1, Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE1_GRIP_LOAD_K ?? 0))));
-  const loadMax = Math.max(0, Math.min(0.3, Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE1_GRIP_LOAD_MAX_FRAC ?? 0.15))));
+  const loadK = Math.max(0, Math.min(1, Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE1_GRIP_LOAD_K ?? 0.2))));
+  const loadMax = Math.max(0, Math.min(0.3, Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE1_GRIP_LOAD_MAX_FRAC ?? 0.05))));
   if (gripScales[0] !== gripScales[1] && totalFz > 1e-6) {
     const weakL = gripScales[0]! < gripScales[1]!;
     const delta = Math.min(loadMax * totalFz, loadK * Math.abs(gripScales[0]! - gripScales[1]!) * totalFz);
@@ -104,7 +123,7 @@ export function constrainStage1Support(w: World, st: Stage0State, target: Suppor
     ],
   };
   (globalThis as { __SQC_STAGE1_CONSTRAINT?: unknown }).__SQC_STAGE1_CONSTRAINT = {
-    clippedX: clippedX ? 1 : 0, clippedZ: clippedZ ? 1 : 0, gripScale: Math.min(gripScales[0]!, gripScales[1]!), fzL: +fzL.toFixed(1), fzR: +fzR.toFixed(1), feet: dbg,
+    clippedX: clippedX ? 1 : 0, clippedZ: clippedZ ? 1 : 0, gripScale: Math.min(gripScales[0]!, gripScales[1]!), fzL: +fzL.toFixed(1), fzR: +fzR.toFixed(1), feasible: feasible ? 1 : 0, reason, stepSide, feet: dbg,
   };
-  return { target: next, feasible: target.feasible, clippedX, clippedZ, gripScale: Math.min(gripScales[0]!, gripScales[1]!) };
+  return { target: next, feasible, clippedX, clippedZ, gripScale: Math.min(gripScales[0]!, gripScales[1]!), reason, stepSide };
 }
