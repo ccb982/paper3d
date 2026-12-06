@@ -5,6 +5,9 @@ import { ankleSupportCommand } from './ankleSupportCommand';
 import { PROPOSALS, PROPOSAL_BUS_ID } from '../proposalBus';
 import { stage1PoseGuard } from './stage1PoseGuard';
 import { buildLowerBodyDynamics } from './lowerBodyDynamics';
+import { buildStage1Dynamics } from './stage1Dynamics';
+import { distributeHumanSupportTau } from './humanSupportDistribution';
+import { solveHumanJointSupport } from './humanJointSupport';
 import { support6dTau } from './support6dTau';
 import { limitJointTorque } from './humanLimits';
 import { trimSupportTau } from './supportTrim';
@@ -16,6 +19,7 @@ import { allocateAnkleBudget } from './ankleBudget';
 import { footRighting } from './footRighting';
 import type { FootLoadPlan } from './footLoadAllocator';
 
+const _ankleHold = new WeakMap<World, Map<string, { ref: number; t: number }>>();
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
   return Number.isFinite(v) ? v : d;
@@ -64,6 +68,7 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
   const contactCenterOn = num('SQC_CONTACT_CENTER', 0) !== 0;
   const out: Record<string, unknown> = {};
   const command = emptyPdSupportFeedforward();
+  const stage1Dyn = num('SQC_STAGE1_DYNAMICS', 0) !== 0 ? buildStage1Dynamics(w) : null;
   const guardOn = num('SQC_STAGE1_POSE_GUARD', 0) !== 0;
   const guard = guardOn ? stage1PoseGuard({ w, st, margin: Math.abs(num('SQC_STAGE1_POSE_ERR', 0.12)) }) : { maxErr: 0, scale: 1, ok: true };
   (globalThis as { __SQC_STAGE1_POSE_GUARD?: unknown }).__SQC_STAGE1_POSE_GUARD = guard;
@@ -82,11 +87,12 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
     const fbi = w.body.indexByKey.get(`foot_${side}`);
     const fav = fbi === undefined ? { x: 0, y: 0, z: 0 } : w.body.bodies[fbi]!.angvel();
     const footWrench = footOrientationWrench(f, fz, fav.z, fav.x);
-    let id = solveStaticLegTorques(w, side, { ...fc, copX: cop, copZ }, fz, {}, {}, [], 0);
+    const fxTarget = target.wrenches[side === 'l' ? 0 : 1]?.[0] ?? 0;
+    let id = solveStaticLegTorques(w, side, { ...fc, copX: cop, copZ }, fz, {}, {}, [], fxTarget);
     const baseAnkle = id.ankle;
     if (num('SQC_STAGE1_FULL_ID', 1) !== 0) {
       const staticId = { ...id };
-      const dyn = buildLowerBodyDynamics(w);
+      const dyn = stage1Dyn?.dyn ?? buildLowerBodyDynamics(w);
       const contact = new Array<number>(dyn.dofs.length).fill(0);
       for (const sd of ['l', 'r'] as const) {
         const f2 = sd === 'l' ? st.feet[0] : st.feet[1];
@@ -99,7 +105,7 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         const tz = (c2 - ccX) * fz2 + (wTask?.mz ?? 0);
         const tx = wTask?.mx ?? 0;
         const slipDamp = Math.abs(num('SQC_SLIP_DAMP', 0));
-        let fxD = 0;
+        let fxD = sd === side ? fxTarget : (target.wrenches[sd === 'l' ? 0 : 1]?.[0] ?? 0);
         let fzD = 0;
         if (slipDamp > 0 && f2.gripState === 'slipping') {
           const bi = w.body.indexByKey.get(`foot_${sd}`);
@@ -116,7 +122,11 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         }
       }
       const tauMap = new Map<string, number>();
-      for (let k = 0; k < dyn.dofs.length; k++) tauMap.set(dyn.names[k]!, dyn.gravity[k]! - contact[k]!);
+      const dynSign = num('SQC_STAGE1_DYN_SIGN', 1);
+      for (let k = 0; k < dyn.dofs.length; k++) {
+        const dynTerm = stage1Dyn ? dynSign * stage1Dyn.total[k]! : 0;
+        tauMap.set(dyn.names[k]!, dyn.gravity[k]! - contact[k]! + dynTerm);
+      }
       const fs = num('SQC_STAGE1_FULL_SIGN', -1);
       id = {
         ...id,
@@ -133,6 +143,9 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         gravKnee: dyn.gravity[dyn.names.indexOf(`knee_${side}/2`)] ?? 0,
         contactHip: contact[dyn.names.indexOf(`hip_${side}/2`)] ?? 0,
         contactKnee: contact[dyn.names.indexOf(`knee_${side}/2`)] ?? 0,
+        dynHip: stage1Dyn ? (stage1Dyn.total[dyn.names.indexOf(`hip_${side}/2`)] ?? 0) : 0,
+        dynKnee: stage1Dyn ? (stage1Dyn.total[dyn.names.indexOf(`knee_${side}/2`)] ?? 0) : 0,
+        dynSource: stage1Dyn?.source ?? 'off',
       };
     }
     const forceErr = fzTarget - f.fz;
@@ -182,6 +195,59 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         ...((globalThis as { __SQC_STAGE1_KNEE_FLOOR?: Record<string, unknown> }).__SQC_STAGE1_KNEE_FLOOR ?? {}),
         [side]: { q: +q.toFixed(3), gate: +gate.toFixed(3), floorNm: +floorNm.toFixed(1), before: +((id.knee - add)).toFixed(1), after: +id.knee.toFixed(1) },
       };
+    }
+    if (num('SQC_STAGE1_HUMAN_TORQUE', 0) !== 0) {
+      const hipRatio = num('SQC_STAGE1_HUMAN_HIP_RATIO', -0.77);
+      const kneeRatio = num('SQC_STAGE1_HUMAN_KNEE_RATIO', 0.85);
+      const ankleRatio = num('SQC_STAGE1_HUMAN_ANKLE_RATIO', 0.20);
+      const blend = Math.max(0, Math.min(1, Math.abs(num('SQC_STAGE1_HUMAN_TORQUE_BLEND', 0.5))));
+      const dist = distributeHumanSupportTau({
+        w, side, foot: { x: f.footX, y: f.footY, z: f.footZ },
+        tau: [id.hip, id.knee, id.ankle], hipRatio, kneeRatio, ankleRatio, blend,
+        lambda: Math.abs(num('SQC_STAGE1_HUMAN_TORQUE_LAMBDA', 1e-3)),
+      });
+      id = { ...id, hip: dist.tau[0], knee: dist.tau[1], ankle: dist.tau[2] };
+      (globalThis as { __SQC_STAGE1_HUMAN_TORQUE?: Record<string, unknown> }).__SQC_STAGE1_HUMAN_TORQUE = {
+        ...((globalThis as { __SQC_STAGE1_HUMAN_TORQUE?: Record<string, unknown> }).__SQC_STAGE1_HUMAN_TORQUE ?? {}),
+        [side]: { base: [id.hip, id.knee, id.ankle], target: dist.target, correction: dist.correction, blend, feasible: dist.feasible },
+      };
+    }
+    if (num('SQC_STAGE1_HUMAN_JOINT_SOLVE', 0) !== 0) {
+      const hi = w.body.dofByName(`hip_${side}`, 2);
+      const q = hi >= 0 ? Math.abs(w.body.dofs[hi]!.angle) : 0;
+      const hs = solveHumanJointSupport({
+        w, side, foot: { x: f.footX, y: f.footY, z: f.footZ }, mass: w.sk.massTotal,
+        hipAngle: q, fzTarget: fz, copX: cop, copMin: f.supportMinX, copMax: f.supportMaxX,
+        depthTop: num('SQC_STAGE1_HUMAN_JOINT_TOP', 1.65),
+        depthBottom: num('SQC_STAGE1_HUMAN_JOINT_BOTTOM', 2.05),
+        wHuman: Math.abs(num('SQC_STAGE1_HUMAN_JOINT_W', 0.2)),
+        wContact: Math.abs(num('SQC_STAGE1_HUMAN_JOINT_WC', 1)),
+      });
+      const blend = Math.max(0, Math.min(1, Math.abs(num('SQC_STAGE1_HUMAN_JOINT_BLEND', 1))));
+      id = {
+        ...id,
+        hip: id.hip + (hs.tau[0] - id.hip) * blend,
+        knee: id.knee + (hs.tau[1] - id.knee) * blend,
+        ankle: id.ankle + (hs.tau[2] - id.ankle) * blend,
+      };
+      (globalThis as { __SQC_STAGE1_HUMAN_JOINT?: Record<string, unknown> }).__SQC_STAGE1_HUMAN_JOINT = {
+        ...((globalThis as { __SQC_STAGE1_HUMAN_JOINT?: Record<string, unknown> }).__SQC_STAGE1_HUMAN_JOINT ?? {}),
+        [side]: { base: { hip: +id.hip.toFixed(1), knee: +id.knee.toFixed(1), ankle: +id.ankle.toFixed(1) }, tau: hs.tau, wrench: hs.wrench, depth: hs.depth, feasible: hs.feasible, reason: hs.reason, blend },
+      };
+    }
+    if (num('SQC_STAGE1_HIP_DEEP_FLOOR', 0) !== 0) {
+      const hi = w.body.dofByName(`hip_${side}`, 2);
+      const q = hi >= 0 ? Math.abs(w.body.dofs[hi]!.angle) : 0;
+      const from = Math.abs(num('SQC_STAGE1_HIP_DEEP_FROM', 1.85));
+      if (q >= from && fc.contact) {
+        const floor = -Math.abs(num('SQC_STAGE1_HIP_DEEP_NM_KG', 0.85)) * Math.max(1, w.sk.massTotal);
+        const before = id.hip;
+        if (id.hip > floor) id.hip = floor;
+        (globalThis as { __SQC_STAGE1_HIP_DEEP?: unknown }).__SQC_STAGE1_HIP_DEEP = {
+          ...((globalThis as { __SQC_STAGE1_HIP_DEEP?: Record<string, unknown> }).__SQC_STAGE1_HIP_DEEP ?? {}),
+          [side]: { q: +q.toFixed(3), floor: +floor.toFixed(1), before: +before.toFixed(1), after: +id.hip.toFixed(1) },
+        };
+      }
     }
     const fullAnkle = id.ankle;
     const ankleInput = { fzDes: fz, fzAct: f.fz, copDes: cop, copAct: f.copX, copVel: 0 };
@@ -249,7 +315,7 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
     const anklePdOn = num('SQC_ANKLE_PD', 1) !== 0;
     const handoffA = handoffState(w).handoff;
     const anklePdActive = anklePdOn && f.ankleRefReady && !!handoffA && handoffA.u >= Math.abs(num('SQC_ANKLE_PD_HANDOFF', 0.5));
-    const footPdOn = num('SQC_FOOT_FORCE_PD', 1) !== 0;
+    const footPdOn = num('SQC_FOOT_FORCE_PD', 1) !== 0 && num('SQC_ANKLE_DIRECT', 0) === 0;
     let hipCmd = 0;
     let kneeCmd = 0;
     let ankleCmd = 0;
@@ -261,7 +327,22 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
     if (sideOk) {
       hipCmd = shape(`hip_${side}`, id.hip);
       kneeCmd = shape(`knee_${side}`, id.knee);
-      const supportAnkle = id.ankle + ankle.tau * gripScale;
+      const copFf = Math.max(-100, Math.min(100, num('SQC_ANKLE_COP_FF_SIGN', 1) * num('SQC_ANKLE_COP_FF', 0) * fz));
+      let humanAnkleFf = 0;
+      if (num('SQC_ANKLE_HUMAN_FF', 0) !== 0) {
+        const hi = w.body.dofByName(`hip_${side}`, 2);
+        const q = hi >= 0 ? Math.abs(w.body.dofs[hi]!.angle) : 0;
+        const top = Math.abs(num('SQC_ANKLE_HUMAN_FF_TOP', 1.65));
+        const bottom = Math.abs(num('SQC_ANKLE_HUMAN_FF_BOTTOM', 2.05));
+        const depth = Math.max(0, Math.min(1, (q - top) / Math.max(1e-6, bottom - top)));
+        const target = num('SQC_ANKLE_HUMAN_FF_SIGN', -1) * Math.abs(num('SQC_ANKLE_HUMAN_FF_NM_KG', 0.20)) * Math.max(1, w.sk.massTotal) * depth * depth;
+        humanAnkleFf = Math.max(-Math.abs(num('SQC_ANKLE_HUMAN_FF_CAP', 30)), Math.min(Math.abs(num('SQC_ANKLE_HUMAN_FF_CAP', 30)), target));
+      }
+      const supportAnkle = id.ankle + ankle.tau * gripScale + copFf + humanAnkleFf;
+      (globalThis as { __SQC_ANKLE_COP_FF?: Record<string, unknown> }).__SQC_ANKLE_COP_FF = {
+        ...((globalThis as { __SQC_ANKLE_COP_FF?: Record<string, unknown> }).__SQC_ANKLE_COP_FF ?? {}),
+        [side]: { fz, copFf, idAnkle: id.ankle, cmd: ankle.tau, total: supportAnkle },
+      };
       let pd0 = 0;
       let pd2 = 0;
       if (anklePdActive) {
@@ -279,8 +360,28 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         const pitchMax = Math.abs(num('SQC_ANKLE_PITCH_MAX', 25 * Math.PI / 180));
         const footOff0 = f.footTarget?.[0] ?? 0;
         const footOff2 = f.footTarget?.[2] ?? 0;
-        const ref0 = f.ankleRef0 + footOff0;
-        const ref2 = f.ankleRef2 + footOff2;
+        let ref0 = f.ankleRef0 + footOff0;
+        let ref2 = f.ankleRef2 + footOff2;
+        if (num('SQC_ANKLE_HOLD', 0) !== 0) {
+          const hq = w.body.dofByName(`hip_${side}`, 2);
+          const hipQ = hq >= 0 ? Math.abs(w.body.dofs[hq]!.angle) : 0;
+          const releaseHip = Math.abs(num('SQC_ANKLE_HOLD_RELEASE_HIP', 1.45));
+          let hm = _ankleHold.get(w);
+          if (!hm) { hm = new Map(); _ankleHold.set(w, hm); }
+          let held = hm.get(side);
+          const holdMax = Math.abs(num('SQC_ANKLE_HOLD_MAX_T', 0));
+          const expired = holdMax > 0 && held !== undefined && w.clock - held.t > holdMax;
+          if (!fc.contact || hipQ < releaseHip || expired) {
+            hm.delete(side);
+            held = undefined;
+          }
+          if (held === undefined) { held = { ref: ref2, t: w.clock }; hm.set(side, held); }
+          ref2 = held.ref;
+          (globalThis as { __SQC_ANKLE_HOLD?: Record<string, unknown> }).__SQC_ANKLE_HOLD = {
+            ...((globalThis as { __SQC_ANKLE_HOLD?: Record<string, unknown> }).__SQC_ANKLE_HOLD ?? {}),
+            [side]: { held: +held.ref.toFixed(3), q2, hipQ: +hipQ.toFixed(3), ref2: +ref2.toFixed(3), age: +(w.clock - held.t).toFixed(2) },
+          };
+        }
         pd0 = kpA * (ref0 - q0) - kdA * v0;
         pd2 = kpA * (ref2 - q2) - kdA * v2;
         if (q0 > rollLim) pd0 -= limK * (q0 - rollLim);
@@ -305,7 +406,7 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
       const capA = Math.max(1, Math.abs(num('SQC_ANKLE_PD_CAP', 80)));
       const budgetCap = Math.max(capA, Math.abs(num('SQC_ANKLE_BUDGET_CAP', 600)));
       if (budgetOn) {
-        const supportOnly = baseAnkle + ankle.tau * gripScale;
+        const supportOnly = baseAnkle + ankle.tau * gripScale + copFf + humanAnkleFf;
         const footOnly = fullAnkle - baseAnkle;
         const alloc = allocateAnkleBudget({ support: supportOnly, foot: footOnly, pd: pd2, cap: budgetCap, keepSupport: num('SQC_ANKLE_BUDGET_KEEP_SUPPORT', 1) !== 0, footReserve: Math.abs(num('SQC_ANKLE_FOOT_RESERVE', 0)) });
         ankleCmd = shape(`foot_${side}`, alloc.total);

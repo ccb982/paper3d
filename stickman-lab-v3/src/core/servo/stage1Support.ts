@@ -2,6 +2,7 @@ import type { World } from '../world';
 import type { Stage0State, SupportTarget } from './pipelineTypes';
 import type { SupportBudget } from './supportBudget';
 import { handoffState } from '../squatHandoffContext';
+import { allocateDoubleSupportFz } from './supportWrenchAllocator';
 
 interface State {
   t: number;
@@ -130,6 +131,17 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
       : null;
   }
 
+  if (num('SQC_STAGE1_ALLOC', 0) !== 0 && al && ar) {
+    const alloc = allocateDoubleSupportFz(s.fz, s.copX, [
+      { side: 'l', active: true, x: l.footX, fzMin: 0, fzMax: s.fz, weight: Math.abs(num('SQC_STAGE1_ALLOC_W_L', 1)) },
+      { side: 'r', active: true, x: r.footX, fzMin: 0, fzMax: s.fz, weight: Math.abs(num('SQC_STAGE1_ALLOC_W_R', 1)) },
+    ], Math.abs(num('SQC_STAGE1_ALLOC_LAMBDA', 1e-6)));
+    fzL = alloc.fz[0];
+    fzR = alloc.fz[1];
+    (globalThis as { __SQC_STAGE1_ALLOC?: unknown }).__SQC_STAGE1_ALLOC = {
+      ...alloc, total: s.fz, netCopX: s.copX, fzL, fzR,
+    };
+  }
   const cop = (f: typeof l, want: number, axis: 'x' | 'z'): number => {
     const lo = axis === 'x' ? f.supportMinX : f.supportMinZ;
     const hi = axis === 'x' ? f.supportMaxX : f.supportMaxZ;
@@ -152,10 +164,24 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   };
   const recL = Math.max(recenter(l), budgetRecenter('l'));
   const recR = Math.max(recenter(r), budgetRecenter('r'));
-  const wantXL = s.copX + (l.supportCenterX - s.copX) * recL;
-  const wantXR = s.copX + (r.supportCenterX - s.copX) * recR;
-  const wantZL = s.copZ + (l.supportCenterZ - s.copZ) * recL;
-  const wantZR = s.copZ + (r.supportCenterZ - s.copZ) * recR;
+  let wantXL = s.copX + (l.supportCenterX - s.copX) * recL;
+  let wantXR = s.copX + (r.supportCenterX - s.copX) * recR;
+  let wantZL = s.copZ + (l.supportCenterZ - s.copZ) * recL;
+  let wantZR = s.copZ + (r.supportCenterZ - s.copZ) * recR;
+  if (num('SQC_STAGE1_HUMAN_COP', 0) !== 0) {
+    const frac = Math.max(0, Math.min(1, num('SQC_STAGE1_AP_COP', 0.50)));
+    const blend = Math.max(0, Math.min(1, num('SQC_STAGE1_COP_BLEND', 1)));
+    const ap = (f: typeof l): number => f.supportMinX + frac * (f.supportMaxX - f.supportMinX);
+    const ml = (f: typeof l): number => 0.5 * (f.supportMinZ + f.supportMaxZ);
+    wantXL += (ap(l) - wantXL) * blend;
+    wantXR += (ap(r) - wantXR) * blend;
+    wantZL += (ml(l) - wantZL) * blend;
+    wantZR += (ml(r) - wantZR) * blend;
+    (globalThis as { __SQC_STAGE1_HUMAN_COP?: unknown }).__SQC_STAGE1_HUMAN_COP = {
+      frac, blend, apL: +ap(l).toFixed(4), apR: +ap(r).toFixed(4),
+      wantL: +wantXL.toFixed(4), wantR: +wantXR.toFixed(4),
+    };
+  }
   const targetCopL = l.copPermit ? cop(l, wantXL, 'x') : l.copX;
   const targetCopR = r.copPermit ? cop(r, wantXR, 'x') : r.copX;
   const targetCopZL = l.copPermit ? cop(l, wantZL, 'z') : l.copZ;
@@ -163,6 +189,22 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   const contactCenterOn = num('SQC_CONTACT_CENTER', 0) !== 0;
   const cxL = contactCenterOn ? l.supportCenterX : l.footX;
   const cxR = contactCenterOn ? r.supportCenterX : r.footX;
+  let fxL = 0;
+  let fxR = 0;
+  if (num('SQC_STAGE1_FX', 0) !== 0) {
+    const kp = Math.abs(num('SQC_STAGE1_FX_KP', 20));
+    const kd = Math.abs(num('SQC_STAGE1_FX_KD', 4));
+    const cap = Math.abs(num('SQC_STAGE1_FX_ACC_CAP', 3));
+    const aX = clamp(-kp * st.comX - kd * st.comVX, -cap, cap);
+    const fxTotal = mass * aX;
+    const share = fzL + fzR > 1e-6 ? fzL / (fzL + fzR) : 0.5;
+    const mu = Math.abs(num('SQC_SUPPORT_MU', 0.7));
+    fxL = clamp(fxTotal * share, -mu * Math.max(0, fzL), mu * Math.max(0, fzL));
+    fxR = clamp(fxTotal - fxL, -mu * Math.max(0, fzR), mu * Math.max(0, fzR));
+    (globalThis as { __SQC_STAGE1_FX?: unknown }).__SQC_STAGE1_FX = {
+      aX: +aX.toFixed(3), fxTotal: +fxTotal.toFixed(1), fxL: +fxL.toFixed(1), fxR: +fxR.toFixed(1),
+    };
+  }
   const target: SupportTarget = {
     fzL, fzR,
     copL: targetCopL,
@@ -170,8 +212,8 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
     copZL: targetCopZL,
     copZR: targetCopZR,
     wrenches: [
-      [0, fzL, 0, 0, 0, (targetCopL - cxL) * fzL],
-      [0, fzR, 0, 0, 0, (targetCopR - cxR) * fzR],
+      [fxL, fzL, 0, 0, 0, (targetCopL - cxL) * fzL],
+      [fxR, fzR, 0, 0, 0, (targetCopR - cxR) * fzR],
     ],
     feasible: al || ar,
   };

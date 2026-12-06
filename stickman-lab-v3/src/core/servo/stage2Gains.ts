@@ -4,6 +4,7 @@ import type { SupportBudget } from './supportBudget';
 import { stage2PostureController } from './stage2PostureController';
 import { checkStage2Feasibility } from './stage2Feasibility';
 import { getSupportBudget } from './supportBudgetContext';
+import { optimizeStage2Serial } from './stage2SerialOptimizer';
 
 export interface Stage2Gain { kp: number; kd: number; acc: number; }
 const _gains = new Map<string, Stage2Gain>();
@@ -13,7 +14,7 @@ const _postureByWorld = new WeakMap<World, unknown>();
 
 export function updateStage2Gains(st: Stage2State, _dt: number, w?: World): void {
   const budget = w ? getSupportBudget(w) : ((globalThis as { __SQC_SUPPORT_BUDGET?: SupportBudget }).__SQC_SUPPORT_BUDGET ?? null);
-  const ctl = stage2PostureController(st, budget, w);
+  const ctl = optimizeStage2Serial(st, stage2PostureController(st, budget, w), budget, w);
   const gains = w ? (() => { let m = _gainsByWorld.get(w); if (!m) { m = new Map(); _gainsByWorld.set(w, m); } m.clear(); return m; })() : _gains;
   _gains.clear();
   const policy: Record<string, { hip2Bias: number; knee2Bias: number; hip0Bias: number; hip1Bias: number }> = {};

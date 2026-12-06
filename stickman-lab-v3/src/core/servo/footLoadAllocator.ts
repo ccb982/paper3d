@@ -111,8 +111,8 @@ export function allocateFootLoads(w: World, st: Stage0State, base: SupportTarget
     copZL: copL,
     copZR: copR,
     wrenches: [
-      [0, fzL, 0, 0, 0, (base.copL - cxL) * fzL],
-      [0, fzR, 0, 0, 0, (base.copR - cxR) * fzR],
+      [base.wrenches[0]?.[0] ?? 0, fzL, 0, 0, 0, (base.copL - cxL) * fzL],
+      [base.wrenches[1]?.[0] ?? 0, fzR, 0, 0, 0, (base.copR - cxR) * fzR],
     ],
   };
   const plan: FootLoadPlan = { active: true, target, feet: [fl, fr] };
