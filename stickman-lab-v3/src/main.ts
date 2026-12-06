@@ -239,6 +239,7 @@ async function boot(): Promise<void> {
       supportFirst: JSON.stringify((globalThis as { __SQC_STAGE2_SUPPORT_FIRST?: unknown }).__SQC_STAGE2_SUPPORT_FIRST ?? null),
       ankleIk: JSON.stringify((globalThis as { __SQC_ANKLE_IK?: unknown }).__SQC_ANKLE_IK ?? null),
       pdCommand: JSON.stringify((globalThis as { __SQC_PD_COMMAND?: unknown }).__SQC_PD_COMMAND ?? null),
+      footGripPush: JSON.stringify((globalThis as { __SQC_FOOT_GRIP_PUSH?: unknown }).__SQC_FOOT_GRIP_PUSH ?? null),
       footLoadPlan: JSON.stringify((globalThis as { __SQC_FOOT_LOAD_PLAN?: unknown }).__SQC_FOOT_LOAD_PLAN ?? null),
       footRighting: JSON.stringify((globalThis as { __SQC_FOOT_RIGHTING?: unknown }).__SQC_FOOT_RIGHTING ?? null),
       finalWriter: JSON.stringify((globalThis as { __SQC_FINAL_WRITER?: unknown }).__SQC_FINAL_WRITER ?? null),

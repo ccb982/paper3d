@@ -49,11 +49,12 @@ export function stage1Frame(w: World, st: Stage0State, mass: number): Stage1Fram
   const gripBudget = Math.max(0, Math.min(1, Math.min(st.feet[0].gripFootWeight, st.feet[1].gripFootWeight)));
   const footPoseBudget = Math.max(0, Math.min(1, Math.min(st.feet[0].cwcMargin, st.feet[1].cwcMargin)));
   const realBudget = num('SQC_SUPPORT_BUDGET_REAL', 1) !== 0;
-  const supportScale = !target.feasible
+  const baseSupportScale = !target.feasible
     ? 0
     : realBudget
       ? Math.max(0, Math.min(1, budget.supportScale))
       : Math.max(0, Math.min(1, minReserve / 0.15));
+  const supportScale = baseSupportScale;
   const out: Stage1Out = {
     W_L: W(0),
     W_R: W(1),

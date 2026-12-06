@@ -10,6 +10,9 @@ export interface FootContactPoint {
   nx: number; ny: number; nz: number;
   jn: number; jt: number;
   fn: number;
+  friction?: number;
+  solverContacts?: number;
+  colliderFriction?: number;
 }
 
 export interface FootSensorReading {
@@ -277,6 +280,9 @@ export function sampleFootContact(w: World, side: 'l' | 'r'): FootSensorReading 
       nx: c.nx, ny: c.ny, nz: c.nz,
       jn: c.jn, jt: c.jt,
       fn: Math.max(0, c.jn),
+      friction: c.friction,
+      solverContacts: c.solverContacts,
+      colliderFriction: c.colliderFriction,
     };
   });
   const supportPolygonArea = polygonArea(hull);

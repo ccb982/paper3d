@@ -1154,8 +1154,8 @@ export class Body implements BodyRuntime {
   }
 
   /** 逐接触点采样（世界坐标）。 */
-  footContactSamples(side: 'l' | 'r', dt: number): Array<{ x:number;y:number;z:number; fx:number;fy:number;fz:number; nx:number;ny:number;nz:number; jn:number; jt:number }> {
-    const out: Array<{ x:number;y:number;z:number; fx:number;fy:number;fz:number; nx:number;ny:number;nz:number; jn:number; jt:number }> = [];
+  footContactSamples(side: 'l' | 'r', dt: number): Array<{ x:number;y:number;z:number; fx:number;fy:number;fz:number; nx:number;ny:number;nz:number; jn:number; jt:number; friction:number; solverContacts:number; colliderFriction:number }> {
+    const out: Array<{ x:number;y:number;z:number; fx:number;fy:number;fz:number; nx:number;ny:number;nz:number; jn:number; jt:number; friction:number; solverContacts:number; colliderFriction:number }> = [];
     const keys = [`foot_${side}`, `arch_${side}`, `mfoot_${side}`];
     for (const key of keys) {
       const bi = this.indexByKey.get(key); if (bi === undefined) continue;
@@ -1174,7 +1174,9 @@ export class Body implements BodyRuntime {
               const jn=Number.isFinite(jnRaw)?jnRaw:0, jt=Number.isFinite(jtRaw)?jtRaw:0;
               let fxi=n.x*jn, fyi=n.y*jn, fzi=n.z*jn;
               if (jt>1e-9) { const vt=m.solverContactTangentVelocity(i); const vn=Math.hypot(vt.x,vt.y,vt.z); if (vn>1e-9) { fxi-=vt.x/vn*jt; fyi-=vt.y/vn*jt; fzi-=vt.z/vn*jt; } }
-              out.push({x:wx,y:wy,z:wz,fx:fxi,fy:fyi,fz:fzi,nx:n.x,ny:n.y,nz:n.z,jn,jt});
+              const solverContacts = m.numSolverContacts();
+              const friction = i < solverContacts ? m.solverContactFriction(i) : 0;
+              out.push({x:wx,y:wy,z:wz,fx:fxi,fy:fyi,fz:fzi,nx:n.x,ny:n.y,nz:n.z,jn,jt,friction,solverContacts,colliderFriction:col.friction()});
             }
           });
         });

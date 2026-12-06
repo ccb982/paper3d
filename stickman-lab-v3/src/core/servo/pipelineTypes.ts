@@ -94,6 +94,7 @@ export interface Stage0FootState {
   contactAreaRatio: number;
   contactConfidence: number;
   frictionMargin: number;
+  contactFxEst: number;
   slipSpeed: number;
   footRotationRate: number;
   gripState: Stage0GripState;
@@ -131,6 +132,7 @@ export interface Stage0State {
   comVX: number;
   comVY: number;
   comVZ: number;
+  contactFx: number;
   feet: [Stage0FootState, Stage0FootState];
   supportNormal: [number, number, number];
   supportRoll: number;

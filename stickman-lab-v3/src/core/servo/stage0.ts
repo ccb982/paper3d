@@ -2,6 +2,7 @@ import type { World } from '../world';
 import { sampleFootContact } from './footContact';
 import type { Stage0ContactMode, Stage0FootState, Stage0GripLevel, Stage0GripState, Stage0State } from './pipelineTypes';
 import { estimateFootPose } from './footPose';
+import { estimateContactFx } from './contactFxEstimate';
 
 const _footRef = new WeakMap<World, Partial<Record<'l' | 'r', { roll: number; pitch: number }>>>();
 const _footTargetActive = new WeakMap<World, Partial<Record<'l' | 'r', boolean>>>();
@@ -32,6 +33,10 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
   const footArchitectureOn = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_ARCH ?? 1) !== 0;
   const gripMirrorOn = footArchitectureOn && String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_GRIP_MIRROR ?? '1') !== '0';
   const anchors = (globalThis as { __SQC_FOOT_ANCHOR?: Record<string, { active?: number; err?: number }> }).__SQC_FOOT_ANCHOR;
+  const contactFx = estimateContactFx(w, w.sk.massTotal);
+  const fzL0 = w.body.footNormalForce('l', w.dt);
+  const fzR0 = w.body.footNormalForce('r', w.dt);
+  const fzSum0 = Math.max(1, fzL0 + fzR0);
   const foot = (side: 'l' | 'r'): Stage0FootState => {
     const fc = sampleFootContact(w, side);
     const pose = estimateFootPose(w, side);
@@ -73,8 +78,12 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       : gripOk ? 'ok' : 'degraded';
     const gripReason = gripOk ? 'ok' : ([...permitReason, ...(gripSpeedOk ? [] : ['foot-speed'])].join(',') || `state:${fc.state}`);
     const fper = w.perception.feet[side === 'l' ? 0 : 1];
-    const frictionUse = fper?.frictionUse ?? 0;
-    const slip = fper?.slip ?? false;
+    const contactFxEst = fc.contact ? contactFx * (fc.fzFiltered / fzSum0) : 0;
+    const muCwc = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_CWC_MU ?? 0.7));
+    const useFxGrip = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_CONTACT_FX_GRIP ?? 1) !== 0;
+    const frictionUseEst = fc.contact ? Math.abs(contactFxEst) / Math.max(1, muCwc * fc.fzFiltered) : 0;
+    const frictionUse = useFxGrip ? Math.max(fper?.frictionUse ?? 0, frictionUseEst) : (fper?.frictionUse ?? 0);
+    const slip = (fper?.slip ?? false) || (useFxGrip && frictionUseEst > 1);
     const fbi = w.body.indexByKey.get(`foot_${side}`);
     const fv = fbi === undefined ? { x: 0, y: 0, z: 0 } : w.body.bodies[fbi]!.angvel();
     const footAngVel = Math.hypot(fv.x, fv.y, fv.z);
@@ -244,6 +253,7 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       contactAreaRatio,
       contactConfidence,
       frictionMargin,
+      contactFxEst,
       slipSpeed,
       footRotationRate,
       gripState,
@@ -377,6 +387,7 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     q, qd,
     comX: ctl.sensors.com[0]!, comY: ctl.sensors.com[1]!, comZ: ctl.sensors.com[2]!,
     comVX: ctl.sensors.comVel[0]!, comVY: ctl.sensors.comVel[1]!, comVZ: ctl.sensors.comVel[2]!,
+    contactFx,
     feet,
     supportNormal,
     supportRoll,

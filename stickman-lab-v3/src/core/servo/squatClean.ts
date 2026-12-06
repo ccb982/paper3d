@@ -34,6 +34,7 @@ import { stage2PostureTarget } from './stage2IK';
 import { updateFootAnchor, publishFootAnchors } from './footGrip';
 import { updateStage0, getStage0 } from './stage0Frame';
 import { stage1Frame } from './stage1Frame';
+import { footGripPerturbation } from './footGripPerturbation';
 import { resetFootPoseRefs } from './stage0';
 import { solveSupportChainV2 } from './supportChainV2';
 import { setPoseRef } from './poseLayer';
@@ -467,6 +468,7 @@ function supportChainV2Frame(w: World, ctl: ControlModule, st: CS): void {
 }
 
 function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
+  footGripPerturbation(w, st.t);
   (globalThis as { __SQC_POSTURE_GATE?: unknown }).__SQC_POSTURE_GATE = { t: w.clock, at: 'start' };
   {
     const sw = computeSupportWbc(w, ctl.sensors);
