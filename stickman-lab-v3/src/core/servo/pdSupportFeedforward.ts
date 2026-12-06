@@ -341,7 +341,7 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
     const handoffA = handoffState(w).handoff;
     const anklePdHandoff = Math.abs(num('SQC_ANKLE_PD_HANDOFF', 0));
     const anklePdActive = anklePdOn && f.ankleRefReady && (anklePdHandoff <= 1e-9 || (!!handoffA && handoffA.u >= anklePdHandoff));
-    const footPdOn = num('SQC_FOOT_FORCE_PD', 1) !== 0 && num('SQC_ANKLE_DIRECT', 0) === 0;
+    const footPdOn = num('SQC_FOOT_FORCE_PD', 1) !== 0;
     let hipCmd = 0;
     let kneeCmd = 0;
     let ankleCmd = 0;
@@ -364,11 +364,8 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         const target = num('SQC_ANKLE_HUMAN_FF_SIGN', -1) * Math.abs(num('SQC_ANKLE_HUMAN_FF_NM_KG', 0.20)) * Math.max(1, w.sk.massTotal) * depth * depth;
         humanAnkleFf = Math.max(-Math.abs(num('SQC_ANKLE_HUMAN_FF_CAP', 30)), Math.min(Math.abs(num('SQC_ANKLE_HUMAN_FF_CAP', 30)), target));
       }
-      const anklePosOnly = num('SQC_ANKLE_PD_POS_ONLY', 1) !== 0
-        && num('SQC_FOOT_FORCE_PD', 1) !== 0
-        && num('SQC_ANKLE_DIRECT', 0) === 0;
-      // 用户定调：先让踝牢牢控制位置。位置环开启时，踝不再被 Stage1 的
-      // 支撑力矩/Cop 前馈拖走；支撑仍由 fz + hip/knee 承担。
+      // 踝也走 PD；Stage1 支撑力矩转换成 PD 目标偏置，不再走独立 ext。
+      const anklePosOnly = num('SQC_ANKLE_PD_POS_ONLY', 1) !== 0 && footPdOn;
       const supportAnkle = anklePosOnly ? 0 : id.ankle + ankle.tau * gripScale + copFf + humanAnkleFf;
       (globalThis as { __SQC_ANKLE_COP_FF?: Record<string, unknown> }).__SQC_ANKLE_COP_FF = {
         ...((globalThis as { __SQC_ANKLE_COP_FF?: Record<string, unknown> }).__SQC_ANKLE_COP_FF ?? {}),
@@ -455,25 +452,6 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         (globalThis as { __SQC_GRIP_DAMP?: Record<string, unknown> }).__SQC_GRIP_DAMP = {
           ...((globalThis as { __SQC_GRIP_DAMP?: Record<string, unknown> }).__SQC_GRIP_DAMP ?? {}),
           [side]: { state: f.gripState, v0, v2, d0, d2 },
-        };
-      }
-      // direct 模式：踝位置伺服。只写踝关节角保持，不把 Stage1 的支撑/
-      // CoP 力矩混进来；这是用户要求的“踝牢牢控制小腿”。
-      if (num('SQC_ANKLE_POS_HOLD', 1) !== 0
-        && num('SQC_ANKLE_DIRECT', 0) !== 0
-        && anklePdActive) {
-        const tau2 = posture!.posTau2;
-        const tau0 = posture!.posTau0;
-        ankleCmd = tau2;
-        foot0Cmd = tau0;
-        (globalThis as { __SQC_ANKLE_POS_HOLD?: unknown }).__SQC_ANKLE_POS_HOLD = {
-          ...((globalThis as { __SQC_ANKLE_POS_HOLD?: Record<string, unknown> }).__SQC_ANKLE_POS_HOLD ?? {}),
-          [side]: {
-            ref0: +posRef0.toFixed(4), ref2: +posRef2.toFixed(4),
-            q0: +posQ0.toFixed(4), q2: +posQ2.toFixed(4),
-            e0: +(posRef0 - posQ0).toFixed(4), e2: +(posRef2 - posQ2).toFixed(4),
-            tau0: +tau0.toFixed(2), tau2: +tau2.toFixed(2), ankleCmd, foot0Cmd,
-          },
         };
       }
       // PD 层负责踝关节 PD；这里只留它不负责的前馈部分。
