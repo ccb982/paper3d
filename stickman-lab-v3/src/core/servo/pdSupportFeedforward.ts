@@ -413,6 +413,21 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
           [side]: { q0, q2, ref0, ref2, pd0, pd2, supportAnkle, posTau0: posture.posTau0, posTau2: posture.posTau2, tauAvail0: posture.tauAvail0, tauAvail2: posture.tauAvail2 },
         };
       }
+      if (footPd && num('SQC_ANKLE_COP_PD', 1) !== 0) {
+        const kp = Math.max(1, footPd.kp);
+        const copX = side === 'l' ? target.copL : target.copR;
+        const copZ = side === 'l' ? target.copZL : target.copZR;
+        const fz = side === 'l' ? target.fzL : target.fzR;
+        footPd = {
+          ...footPd,
+          ref2: footPd.ref2 + (copX - f.footX) * fz / kp,
+          ref0: footPd.ref0 + (copZ - f.footZ) * fz / kp,
+        };
+        (globalThis as { __SQC_ANKLE_COP_PD?: unknown }).__SQC_ANKLE_COP_PD = {
+          ...((globalThis as { __SQC_ANKLE_COP_PD?: Record<string, unknown> }).__SQC_ANKLE_COP_PD ?? {}),
+          [side]: { copX: +copX.toFixed(4), copZ: +copZ.toFixed(4), fz: +fz.toFixed(1), ref0: +footPd.ref0.toFixed(4), ref2: +footPd.ref2.toFixed(4) },
+        };
+      }
       if (righting?.active) {
         pd0 += righting.tauRoll;
         const gr = globalThis as { __SQC_FOOT_RIGHTING?: Record<string, unknown> };

@@ -47,6 +47,7 @@ export const WEB_DEFAULTS: Record<string, string> = {
   SQC_ANKLE_PD_KP: '1000',
   SQC_ANKLE_PD_KD: '2',
   SQC_ANKLE_PD_POS_ONLY: '1',
+  SQC_ANKLE_COP_PD: '1',
   SQC_ANKLE_PD_CAP: '300',
   SQC_ANKLE_POS_HOLD: '1',
   SQC_ANKLE_IK: '1',
