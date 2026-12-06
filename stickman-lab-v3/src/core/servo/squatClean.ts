@@ -852,6 +852,14 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     if (!ikHipYs.has(s)) ikHipYs.set(s, legS.hip.y);
     const lockIkHipY = num('SQC_IK_LOCK_HIP_Y', 1) !== 0;
     let hipTargetIk = { x: hipXZ[s].x, y: lockIkHipY ? ikHipYs.get(s)! : legS.hip.y, z: hipXZ[s].z };
+    if (num('SQC_HIP_TARGET_TRACK_ACTUAL', 0) !== 0 && hi >= 0) {
+      const hp = w.body.dofs[hi]!.anchorWorld;
+      hipTargetIk = { x: hp[0]!, y: hp[1]!, z: hp[2]! };
+      (globalThis as { __SQC_HIP_TARGET_TRACK?: unknown }).__SQC_HIP_TARGET_TRACK = {
+        ...((globalThis as { __SQC_HIP_TARGET_TRACK?: Record<string, unknown> }).__SQC_HIP_TARGET_TRACK ?? {}),
+        [s]: { x: hp[0], y: hp[1], z: hp[2] },
+      };
+    }
     if (num('SQC_SHANK_STRATEGY', 0) !== 0) {
       const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ gripState: string; supportAreaTrend: number; supportCenterX: number; supportCenterZ: number }> } }).__SQC_STAGE0;
       const feet0 = st0?.feet;
