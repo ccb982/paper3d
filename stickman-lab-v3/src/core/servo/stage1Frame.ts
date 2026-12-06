@@ -5,6 +5,7 @@ import { buildSupportBudget } from './supportBudget';
 import { setSupportBudget } from './supportBudgetContext';
 import { allocateFootLoads, type FootLoadPlan } from './footLoadAllocator';
 import { classifyContactPhase } from './stage1ContactPhase';
+import { constrainStage1Support } from './stage1Constraints';
 
 export interface Stage1FrameOutput {
   target: SupportTarget;
@@ -24,7 +25,8 @@ export function stage1Frame(w: World, st: Stage0State, mass: number): Stage1Fram
   const budget = buildSupportBudget(w, st, mass);
   const base = buildStage1Target(w, st, mass, budget);
   const plan = allocateFootLoads(w, st, base, mass);
-  let target = plan.target;
+  const constrained = constrainStage1Support(w, st, plan.target);
+  let target = constrained.target;
   if (num('SQC_STAGE1_DOUBLE_ONLY', 0) !== 0) {
     if (contactPhase.phase === 'double') {
       _lastDoubleTarget.set(w, target);

@@ -17,9 +17,9 @@ import { handoffState } from '../squatHandoffContext';
 import { footOrientationWrench } from './contactWrenchTask';
 import { allocateAnkleBudget } from './ankleBudget';
 import { footRighting } from './footRighting';
+import { getAnklePosture } from './anklePosture';
 import type { FootLoadPlan } from './footLoadAllocator';
 
-const _ankleHold = new WeakMap<World, Map<string, { ref0: number; ref2: number; t: number }>>();
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
   return Number.isFinite(v) ? v : d;
@@ -382,44 +382,20 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
       let posQ2 = 0;
       let posV0 = 0;
       let posV2 = 0;
-      if (anklePdActive) {
-        const j0 = w.body.dofByName(`foot_${side}`, 0);
-        const j2 = w.body.dofByName(`foot_${side}`, 2);
-        const q0 = j0 >= 0 ? w.body.dofs[j0]!.angle : 0;
-        const q2 = j2 >= 0 ? w.body.dofs[j2]!.angle : 0;
-        const v0 = j0 >= 0 ? w.body.dofs[j0]!.vel : 0;
-        const v2 = j2 >= 0 ? w.body.dofs[j2]!.vel : 0;
-        const kpA = Math.abs(num('SQC_ANKLE_PD_KP', 40));
-        const kdA = Math.abs(num('SQC_ANKLE_PD_KD', 2));
+      const posture = anklePdActive ? getAnklePosture(w, st, side) : null;
+      if (posture) {
+        const q0 = posture.q0;
+        const q2 = posture.q2;
+        const v0 = posture.v0;
+        const v2 = posture.v2;
+        const ref0 = posture.ref0;
+        const ref2 = posture.ref2;
+        const kpA = posture.kpPd;
+        const kdA = posture.kdPd;
         const limK = Math.abs(num('SQC_ANKLE_LIMIT_K', 600));
         const rollLim = Math.abs(num('SQC_ANKLE_ROLL_LIMIT', 10 * Math.PI / 180));
         const pitchMin = -Math.abs(num('SQC_ANKLE_PITCH_MIN', 25 * Math.PI / 180));
         const pitchMax = Math.abs(num('SQC_ANKLE_PITCH_MAX', 25 * Math.PI / 180));
-        const footOff0 = f.footTarget?.[0] ?? 0;
-        const footOff2 = f.footTarget?.[2] ?? 0;
-        let ref0 = f.ankleRef0 + footOff0;
-        let ref2 = f.ankleRef2 + footOff2;
-        if (num('SQC_ANKLE_HOLD', 0) !== 0) {
-          const hq = w.body.dofByName(`hip_${side}`, 2);
-          const hipQ = hq >= 0 ? Math.abs(w.body.dofs[hq]!.angle) : 0;
-          const releaseHip = Math.abs(num('SQC_ANKLE_HOLD_RELEASE_HIP', 3.14));
-          let hm = _ankleHold.get(w);
-          if (!hm) { hm = new Map(); _ankleHold.set(w, hm); }
-          let held = hm.get(side);
-          const holdMax = Math.abs(num('SQC_ANKLE_HOLD_MAX_T', 0));
-          const expired = holdMax > 0 && held !== undefined && w.clock - held.t > holdMax;
-          if (!fc.contact || hipQ < releaseHip || expired) {
-            hm.delete(side);
-            held = undefined;
-          }
-          if (held === undefined) { held = { ref0: q0, ref2: q2, t: w.clock }; hm.set(side, held); }
-          ref0 = held.ref0;
-          ref2 = held.ref2;
-          (globalThis as { __SQC_ANKLE_HOLD?: Record<string, unknown> }).__SQC_ANKLE_HOLD = {
-            ...((globalThis as { __SQC_ANKLE_HOLD?: Record<string, unknown> }).__SQC_ANKLE_HOLD ?? {}),
-            [side]: { ref0: +held.ref0.toFixed(3), ref2: +held.ref2.toFixed(3), q0: +q0.toFixed(3), q2: +q2.toFixed(3), hipQ: +hipQ.toFixed(3), age: +(w.clock - held.t).toFixed(2) },
-          };
-        }
         posRef0 = ref0;
         posRef2 = ref2;
         posQ0 = q0;
@@ -437,7 +413,7 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         if (footPdOn) footPd = { ref0, ref2, kp: kpA, kd: kdA };
         (globalThis as { __SQC_ANKLE_PD?: Record<string, unknown> }).__SQC_ANKLE_PD = {
           ...((globalThis as { __SQC_ANKLE_PD?: Record<string, unknown> }).__SQC_ANKLE_PD ?? {}),
-          [side]: { q0, q2, ref0, ref2, pd0, pd2, supportAnkle },
+          [side]: { q0, q2, ref0, ref2, pd0, pd2, supportAnkle, posTau0: posture.posTau0, posTau2: posture.posTau2, tauAvail0: posture.tauAvail0, tauAvail2: posture.tauAvail2 },
         };
       }
       if (righting?.active) {
@@ -486,13 +462,10 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
       if (num('SQC_ANKLE_POS_HOLD', 1) !== 0
         && num('SQC_ANKLE_DIRECT', 0) !== 0
         && anklePdActive) {
-        const kpPos = Math.abs(num('SQC_ANKLE_POS_KP', 300));
-        const kdPos = Math.abs(num('SQC_ANKLE_POS_KD', 10));
-        const capPos = Math.max(1, Math.abs(num('SQC_ANKLE_POS_CAP', 400)));
-        const tau2 = kpPos * (posRef2 - posQ2) - kdPos * posV2;
-        const tau0 = kpPos * (posRef0 - posQ0) - kdPos * posV0;
-        ankleCmd = Math.max(-capPos, Math.min(capPos, tau2));
-        foot0Cmd = Math.max(-capPos, Math.min(capPos, tau0));
+        const tau2 = posture!.posTau2;
+        const tau0 = posture!.posTau0;
+        ankleCmd = tau2;
+        foot0Cmd = tau0;
         (globalThis as { __SQC_ANKLE_POS_HOLD?: unknown }).__SQC_ANKLE_POS_HOLD = {
           ...((globalThis as { __SQC_ANKLE_POS_HOLD?: Record<string, unknown> }).__SQC_ANKLE_POS_HOLD ?? {}),
           [side]: {
