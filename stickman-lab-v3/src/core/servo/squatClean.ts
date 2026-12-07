@@ -31,7 +31,7 @@ import { getMuscleImpedance } from './muscleImpedance';
 import { buildPdSupportFeedforward, emptyPdSupportFeedforward } from './pdSupportFeedforward';
 import { captureShankLeg, type ShankLegRef } from './shankIK';
 import { stage2PostureTarget } from './stage2IK';
-import { updateFootAnchor, publishFootAnchors } from './footGrip';
+import { updateFootAnchor, publishFootAnchors, getFootAnchor } from './footGrip';
 import { updateStage0, getStage0 } from './stage0Frame';
 import { stage1Frame } from './stage1Frame';
 import { footGripPerturbation } from './footGripPerturbation';
@@ -867,8 +867,9 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     if (!ikHipYs) { ikHipYs = new Map(); _supportIkHipYRef.set(st, ikHipYs); }
     if (!ikHipYs.has(s)) ikHipYs.set(s, legS.hip.y);
     const lockIkHipY = num('SQC_IK_LOCK_HIP_Y', 1) !== 0;
+    const localHipTarget = num('SQC_STAGE2_LOCAL_HIP_TARGET', 1) !== 0;
     let hipTargetIk = { x: hipXZ[s].x, y: lockIkHipY ? ikHipYs.get(s)! : legS.hip.y, z: hipXZ[s].z };
-    if (num('SQC_HIP_TARGET_TRACK_ACTUAL', 0) !== 0 && hi >= 0) {
+    if ((localHipTarget || num('SQC_HIP_TARGET_TRACK_ACTUAL', 0) !== 0) && hi >= 0) {
       const hp = w.body.dofs[hi]!.anchorWorld;
       hipTargetIk = { x: hp[0]!, y: hp[1]!, z: hp[2]! };
       (globalThis as { __SQC_HIP_TARGET_TRACK?: unknown }).__SQC_HIP_TARGET_TRACK = {
@@ -894,7 +895,10 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const footBody = w.body.bodies[w.body.indexByKey.get(`foot_${s}`) ?? -1];
     const actualFoot = footBody ? footBody.translation() : null;
     const ikFootTarget = actualFoot ? { x: actualFoot.x, y: actualFoot.y, z: actualFoot.z } : null;
-    const targetFoot = footTargetPose ? { x: footTargetPose.p.x, y: footTargetPose.p.y, z: footTargetPose.p.z } : null;
+    const localFootTarget = num('SQC_STAGE2_LOCAL_FOOT_TARGET', 1) !== 0;
+    const targetFoot = localFootTarget
+      ? actualFoot ? { x: actualFoot.x, y: actualFoot.y, z: actualFoot.z } : null
+      : footTargetPose ? { x: footTargetPose.p.x, y: footTargetPose.p.y, z: footTargetPose.p.z } : null;
     const footLock = Math.max(0, Math.min(1, num('SQC_IK_FOOT_LOCK', 1)));
     const st2 = stage2PostureTarget({ w, ref: legS, hipTarget: hipTargetIk, actualFoot, targetFoot, footLock, worldGripOn });
     const ikForVis = st2.ikForVis;
@@ -973,9 +977,10 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
           [`hip_${s}`]: { q, target, world: worldIk?.hip2 ?? null },
         };
       }
+      const hipPostureScale = Math.abs(num('SQC_HIP2_POSTURE_SCALE', 1));
       const hipPd = {
-        target, kp: Math.abs(num('SQC_HIP2_KP', 30)) * supportPdScale,
-        kd: Math.abs(num('SQC_HIP2_KD', 2)) * supportPdScale,
+        target, kp: Math.abs(num('SQC_HIP2_KP', 30)) * hipPostureScale,
+        kd: Math.abs(num('SQC_HIP2_KD', 2)) * hipPostureScale,
         cap: Math.abs(num('SQC_HIP2_CAP', 400)),
         ff: useStage1 ? (s === 'l' ? stage1Cmd.hipL : stage1Cmd.hipR) : 0,
         src: 'squat.hip2', pri: PRI.reflex,

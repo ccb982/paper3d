@@ -188,5 +188,13 @@ export interface Stage1Out {
   ankleReserveUsed: number;
   gripBudget: number;
   footPoseBudget: number;
+  hipTauReserveL: number;
+  hipTauReserveR: number;
+  kneeTauReserveL: number;
+  kneeTauReserveR: number;
+  hipScaleL: number;
+  hipScaleR: number;
+  kneeScaleL: number;
+  kneeScaleR: number;
   feasible: boolean;
 }

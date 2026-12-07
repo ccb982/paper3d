@@ -82,6 +82,14 @@ export function stage1Frame(w: World, st: Stage0State, mass: number): Stage1Fram
       : Math.max(0, Math.min(1, 1 - minReserve)),
     gripBudget,
     footPoseBudget,
+    hipTauReserveL: budget.hipTauReserveL,
+    hipTauReserveR: budget.hipTauReserveR,
+    kneeTauReserveL: budget.kneeTauReserveL,
+    kneeTauReserveR: budget.kneeTauReserveR,
+    hipScaleL: budget.hipScaleL,
+    hipScaleR: budget.hipScaleR,
+    kneeScaleL: budget.kneeScaleL,
+    kneeScaleR: budget.kneeScaleR,
     feasible: target.feasible,
   };
   (globalThis as { __SQC_STAGE1_OUT?: unknown }).__SQC_STAGE1_OUT = out;
