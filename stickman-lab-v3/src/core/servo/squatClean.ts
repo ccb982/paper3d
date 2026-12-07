@@ -901,6 +901,16 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const footBody = w.body.bodies[w.body.indexByKey.get(`foot_${s}`) ?? -1];
     const actualFoot = footBody ? footBody.translation() : null;
     const ikFootTarget = actualFoot ? { x: actualFoot.x, y: actualFoot.y, z: actualFoot.z } : null;
+    const latK = Math.abs(num('SQC_STAGE2_IK_LAT_K', 0.35));
+    const latCap = Math.abs(num('SQC_STAGE2_IK_LAT_CAP', 0.025));
+    const latSign = num('SQC_STAGE2_IK_LAT_SIGN', 1) >= 0 ? 1 : -1;
+    const latErr = Number.isFinite(st0.frameRollError) ? st0.frameRollError : 0;
+    const latCorr = Math.max(-latCap, Math.min(latCap, latSign * latK * latErr));
+    if (Math.abs(latCorr) > 1e-9) hipTargetIk = { ...hipTargetIk, z: hipTargetIk.z + latCorr };
+    (globalThis as { __SQC_STAGE2_IK_LAT?: unknown }).__SQC_STAGE2_IK_LAT = {
+      ...((globalThis as { __SQC_STAGE2_IK_LAT?: Record<string, unknown> }).__SQC_STAGE2_IK_LAT ?? {}),
+      [s]: { roll: +latErr.toFixed(4), corr: +latCorr.toFixed(4), t: w.clock },
+    };
     const localFootTarget = num('SQC_STAGE2_LOCAL_FOOT_TARGET', 0) !== 0;
     const footAnchor = getFootAnchor(w, s);
     const targetFoot = localFootTarget
