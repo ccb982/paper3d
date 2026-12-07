@@ -96,7 +96,7 @@ export function constrainStage1Support(w: World, st: Stage0State, target: Suppor
   const bothLost = gripScales[0]! <= 0.05 && gripScales[1]! <= 0.05;
   const oneLost = (gripScales[0]! <= 0.05) !== (gripScales[1]! <= 0.05);
   const stepSide: 'l' | 'r' | null = oneLost ? (gripScales[0]! <= 0.05 ? 'l' : 'r') : null;
-  const feasible = target.feasible && !bothLost;
+  const feasible = target.feasible && !bothLost && !oneLost;
   const reason = !target.feasible ? 'contact' : bothLost ? 'both-grip-lost' : oneLost ? 'one-grip-lost' : 'ok';
   const totalFz = fz[0]! + fz[1]!;
   const minFz = 0.15 * totalFz;

@@ -141,6 +141,19 @@ async function boot(): Promise<void> {
     const hx = (n: string): number => { const i = idx(n, 2); return i >= 0 ? (b.dofs[i]?.anchorWorld[0] ?? 0) : 0; };
     const hy = (n: string): number => { const i = idx(n, 2); return i >= 0 ? (b.dofs[i]?.anchorWorld[1] ?? 0) : 0; };
     const hz = (n: string): number => { const i = idx(n, 2); return i >= 0 ? (b.dofs[i]?.anchorWorld[2] ?? 0) : 0; };
+    const hipTarget = (globalThis as { __SQC_HIP_TARGET_TRACK?: Record<'l' | 'r', { x: number; y: number; z: number }> }).__SQC_HIP_TARGET_TRACK;
+    const hipLX = hx('hip_l'), hipLY = hy('hip_l'), hipLZ = hz('hip_l');
+    const hipRX = hx('hip_r'), hipRY = hy('hip_r'), hipRZ = hz('hip_r');
+    const hipSep = hipLZ - hipRZ;
+    const pelvisX = 0.5 * (hipLX + hipRX);
+    const pelvisY = 0.5 * (hipLY + hipRY);
+    const pelvisZ = 0.5 * (hipLZ + hipRZ);
+    const tgtHipL = hipTarget?.l;
+    const tgtHipR = hipTarget?.r;
+    const pelvisTargetX = tgtHipL && tgtHipR ? 0.5 * (tgtHipL.x + tgtHipR.x) : 0;
+    const pelvisTargetY = tgtHipL && tgtHipR ? 0.5 * (tgtHipL.y + tgtHipR.y) : 0;
+    const pelvisTargetZ = tgtHipL && tgtHipR ? 0.5 * (tgtHipL.z + tgtHipR.z) : 0;
+    const hipTargetSep = tgtHipL && tgtHipR ? tgtHipL.z - tgtHipR.z : 0;
     const dbg = (globalThis as { __SQC_KNEE_FOOT_DBG?: Record<string, Record<string, number>> }).__SQC_KNEE_FOOT_DBG?.l ?? {};
     const dbgR = (globalThis as { __SQC_KNEE_FOOT_DBG?: Record<string, Record<string, number>> }).__SQC_KNEE_FOOT_DBG?.r ?? {};
     const fzb = (globalThis as { __FZ_BUDGET?: { fzLTarget?: number; fzRTarget?: number; valid?: boolean } }).__FZ_BUDGET ?? {};
@@ -379,6 +392,16 @@ async function boot(): Promise<void> {
       hipX: hx('hip_l'), kneeX: hx('knee_l'), footX: hx('foot_l'),
       hipY: hy('hip_l'), kneeY: hy('knee_l'), footY: hy('foot_l'),
       hipZ: hz('hip_l'), kneeZ: hz('knee_l'), footZ: hz('foot_l'),
+      hipLX, hipLY, hipLZ, hipRX, hipRY, hipRZ,
+      hipSep, stanceWidth: Math.abs(hipSep),
+      pelvisX, pelvisY, pelvisZ,
+      hipTargetLX: tgtHipL?.x ?? 0, hipTargetLY: tgtHipL?.y ?? 0, hipTargetLZ: tgtHipL?.z ?? 0,
+      hipTargetRX: tgtHipR?.x ?? 0, hipTargetRY: tgtHipR?.y ?? 0, hipTargetRZ: tgtHipR?.z ?? 0,
+      hipTargetSep, pelvisTargetX, pelvisTargetY, pelvisTargetZ,
+      pelvisCenterErrX: pelvisX - pelvisTargetX,
+      pelvisCenterErrY: pelvisY - pelvisTargetY,
+      pelvisCenterErrZ: pelvisZ - pelvisTargetZ,
+      hipSepErr: hipSep - hipTargetSep,
       hip2: ap('hip_l', 2), knee2: ap('knee_l', 2), foot2: ap('foot_l', 2),
       hip2w: wr('hip_l', 2), knee2w: wr('knee_l', 2), foot2w: wr('foot_l', 2),
       hip2a: an('hip_l', 2), knee2a: an('knee_l', 2), foot2a: an('foot_l', 2),

@@ -29,10 +29,7 @@ export function stage1Frame(w: World, st: Stage0State, mass: number): Stage1Fram
   const constrained = constrainStage1Support(w, st, plan.target);
   let target = constrained.target;
   if (constrained.feasible) _lastFeasibleTarget.set(w, target);
-  else {
-    const prev = _lastFeasibleTarget.get(w);
-    if (prev) target = prev;
-  }
+  else target = { ...target, feasible: false };
   if (constrained.stepSide) {
     (globalThis as { __SQC_STEP_REQUEST?: unknown }).__SQC_STEP_REQUEST = {
       request: true, side: constrained.stepSide, reason: constrained.reason, t: w.clock,
