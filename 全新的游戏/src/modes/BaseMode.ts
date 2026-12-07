@@ -32,6 +32,7 @@ import { DialogueView } from '../ui/shared/DialogueView';
 import { DialogueSystem } from '../systems/dialogue/DialogueSystem';
 import { EventSystem } from '../systems/events/EventSystem';
 import { getPlatformAdapter } from '../platform';
+import { CharacterFxManager } from '../services/fx/CharacterFxManager';
 
 /**
  * ★ 出击提示音（点击「开始行动」/「开始突袭」后播放）
@@ -89,6 +90,16 @@ export class BaseMode implements IGameMode {
     this.renderer = ctx.renderer;
     this.session = ctx.session;
     this.onDepart = ctx.onDepart;
+
+    // ★★ 死亡特效图集：**在基地按天预烘**（用户 2026-12-07）。
+    //   每帧只推进 1~2 帧（<1ms），几乎无额外开销；出击时 WorldMode 只拿图集建实例。
+    CharacterFxManager.init(ctx.scene, ctx.renderer);
+    if (ctx.enemyAssets) {
+      CharacterFxManager.bakeClipsForDay(
+        ctx.enemyAssets.map((e) => e.asset),
+        ctx.session.meta.day,
+      );
+    }
 
     // ① 初始化业务逻辑层（共享模块）
     this.itemManager = new ItemManager(ctx.session);
@@ -219,6 +230,8 @@ export class BaseMode implements IGameMode {
   update(dt: number): void {
     // 基地：角色行走 + 帧动画 + 镜头跟随/缩放（UI 仍为事件驱动）
     this.baseScene?.update(dt);
+    // ★ 死亡特效图集：每帧烘 1~2 帧（跨帧增量，不卡基地）
+    CharacterFxManager.bakeClipStep();
   }
 
   /** 是否有 UI 遮挡（模态面板 / 抽卡 / 加工台 / 全屏背包页 / 对话） */

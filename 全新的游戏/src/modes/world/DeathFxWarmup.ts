@@ -24,9 +24,12 @@ let warmedDay = -1;
  * @returns 待建实例数（0 = 同一天重复进战场，或资产不支持）
  */
 export function prewarmDeathFxForDay(assets: readonly unknown[], today: number): number {
-  if (today === warmedDay) return 0;
+  // ★ 同一天二次进战场：World 退出时池已被 dispose，这里要**重铺**（图集缓存仍在）
+  if (today === warmedDay && CharacterFxManager.hasPools()) return 0;
   warmedDay = today;
   CharacterFxManager.resetPools();
+  // ★ 若基地没烘（或换日时人在战场），这里补上烘焙队列；战场会继续烘（见 WorldMode.update）
+  CharacterFxManager.bakeClipsForDay(assets, today);
   return CharacterFxManager.beginPrewarm(assets);
 }
 

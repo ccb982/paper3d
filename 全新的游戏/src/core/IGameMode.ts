@@ -25,6 +25,8 @@ export interface IGameModeContext {
   protagonistAsset?: FtxAsset;
   /** ★ 基地盟友立绘素材（无人机）：出击槽带槽即跟随绘制（祖宗是弹药消耗品，不进基地） */
   droneAsset?: FrameAssetSource;
+  /** ★ 敌军素材（死亡特效按天烘焙用；基地入场时预烘、世界入场时只建实例） */
+  enemyAssets?: readonly { asset: unknown }[];
   /** ★ 普瑞赛斯素材（Boss）：基地彩蛋用（地球转满 100 圈 → 出现在地球上） */
   bossAsset?: FrameAssetSource;
   /** 返回回调：WorldMode 按 E 键时触发 → main 进入 BaseMode */

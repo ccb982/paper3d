@@ -200,6 +200,14 @@ export class FluidEffect {
   getCompositeTexture(): THREE.Texture | null {
     return this.solver.getCompositeTexture();
   }
+  /** ★ 烘焙用：合成 RT 尺寸（回读缓冲按 w*h*4 分配） */
+  get compositeSize(): { w: number; h: number } {
+    return this.solver.compositeSize;
+  }
+  /** ★ 烘焙用：回读当前合成结果（RGBA8，须先 step/composite） */
+  captureComposite(out: Uint8Array): boolean {
+    return this.solver.captureComposite(out);
+  }
 
   dispose(): void {
     this.solver.dispose();

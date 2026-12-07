@@ -381,7 +381,10 @@ export class Asset implements CharacterFxAssetSource {
       ...(this.frames[frameIndex].physics ?? {}),
       enableAdvection: true,
       enablePressure: true,
-      pressureIterations: 30,
+      // ★★ 2026-12-07 与 FtxAsset.createDeathFluidEffect 统一：30 → 12。
+      //  死亡是稀疏爆发，迭代不是运行期瓶颈（真正持续跑的是受击染料，那边已降到 10）；
+      //  这里降只是顺手压峰值，闸门 CharacterFxManager.MAX_DEATH=6 才是死亡的主控。
+      pressureIterations: 12,
       advectionMode: 'vector',
       gravity: { x: 0, y: 20 },
       velocityScale: 0.98,

@@ -1436,6 +1436,33 @@ export class FluidSolver {
     return this.compositeTarget ? this.compositeTarget.texture : null;
   }
 
+  /** 合成 RT 尺寸（回读缓冲按 w*h*4 分配） */
+  get compositeSize(): { w: number; h: number } {
+    const rt = this.compositeTarget;
+    return rt ? { w: rt.width, h: rt.height } : { w: 0, h: 0 };
+  }
+
+  /**
+   * ★★ 烘焙用：把当前合成结果回读进 `out`（RGBA8，长度 = w*h*4，行序 = GL 底→顶）。
+   *  返回 false = 还没合成过（compositeTarget 为空）或缓冲太小。
+   *  ★ 调用前必须先 `composite()`；先解绑主渲染目标再读，避免 feedback。
+   *  ★ 这是**同步**的（readRenderTargetPixels），只能在加载期逐帧摊用，别在战斗里调。
+   */
+  captureComposite(out: Uint8Array): boolean {
+    const rt = this.compositeTarget;
+    if (!rt) return false;
+    const need = rt.width * rt.height * 4;
+    if (out.length < need) return false;
+    const prev = this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(null);
+    try {
+      this.renderer.readRenderTargetPixels(rt, 0, 0, rt.width, rt.height, out);
+    } finally {
+      this.renderer.setRenderTarget(prev);
+    }
+    return true;
+  }
+
   // ==================== 重置 ====================
 
   reset(): void {

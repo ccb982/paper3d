@@ -19,6 +19,7 @@
 import * as THREE from 'three';
 import type { CharacterFxAssetSource } from './AssetSource';
 import type { FluidEffect } from '../../vendor/player/fluid/FluidEffect';
+import type { DeathClip } from './DeathClip';
 
 /** ★ 死亡动画力度常量
  *  ★★ 推力为什么是 20：`step` 里是 `v ← (v + g·dt) × velocityScale(0.98)`
@@ -60,6 +61,32 @@ const DEATH_EXPLODE_DURATION = 0.25; // 秒（包络指数衰减，默认 decay 
  *  ★ 从 1.0 起推是错的 —— 那等于"先完整、再快速缩成一个圆"，观感像闪一下。 */
 const VIGNETTE_START = 0.62;
 
+/** ★★ 每兵种稳定的"炸开方向 / 收圈形状"档案（2026-12-07 用户："随机性大点，但别过大"）。
+ *  方向：每个兵种一个基准角，每次播放 ±30° 抖动 ⇒ **兵种之间方向不同**、同一兵种大致一致。
+ *  ★★ 力度 / 时长 / 散度强度**一律不动**（用户反复强调：参数太大会把雾吹出 uv 边界 =
+ *    看起来"没有死亡特效"）。随机性只放在**方向**与 **composite 收圈参数**（不进求解器）。 */
+interface DeathTypeProfile {
+  /** 基准炸开方向（rad） */
+  dir: number;
+  /** 外圈半径基准（0.58~0.66，纯 alpha 裁切） */
+  vignetteOuter: number;
+  /** 内圈目标基准（0.38~0.46，纯 alpha 裁切） */
+  vignetteTarget: number;
+}
+const _typeProfile = new WeakMap<object, DeathTypeProfile>();
+function typeProfile(asset: object): DeathTypeProfile {
+  let p = _typeProfile.get(asset);
+  if (!p) {
+    p = {
+      dir: Math.random() * Math.PI * 2,
+      vignetteOuter: 0.58 + Math.random() * 0.08,
+      vignetteTarget: 0.38 + Math.random() * 0.08,
+    };
+    _typeProfile.set(asset, p);
+  }
+  return p;
+}
+
 export interface DeathAnimOptions {
   /** 世界尺寸（quad 边长，默认 2.0；角色贴片约 2m 高） */
   worldSize?: number;
@@ -88,6 +115,11 @@ export class DeathAnimEffect {
   private mesh: THREE.Mesh;
   private material: THREE.ShaderMaterial;
   private fluid: FluidEffect | null;
+  /** ★ 烘焙模式：预解算好的灰度帧图集（有则跳过流体，纯采样播放） */
+  private clip: DeathClip | null;
+  /** ★ 烘焙模式：当前已绑定的图集纹理索引 / 通道（避免每帧重复写 uniform） */
+  private lastClipTexIndex = -1;
+  private lastClipChannel = -1;
   /** 已播放时长（秒；**公开**：死亡特效池「抢最接近播完的实例」用） */
   elapsed = 0;
   private fadeStart: number;
@@ -128,8 +160,11 @@ export class DeathAnimEffect {
     frameIndex: number,
     renderer: THREE.WebGLRenderer,
     opts?: DeathAnimOptions,
+    /** ★ 烘焙模式：传入预解算好的图集则跳过流体（纯采样播放） */
+    clip?: DeathClip | null,
   ) {
     this.frameIndex = frameIndex;
+    this.clip = clip ?? null;
     this.worldSize = opts?.worldSize ?? 2.0;
     this.fadeDuration = opts?.fadeDuration ?? 1.2;
     this.maxLifetime = opts?.maxLifetime ?? 2.5;
@@ -142,7 +177,8 @@ export class DeathAnimEffect {
     this.pushDuration = opts?.pushDuration ?? 0.3;
 
     // ★ 独立流体实例（矢量模式：残差缓慢流动 → 纹理缓缓漂离）
-    this.fluid = asset.createDeathFluidEffect(renderer, frameIndex);
+    // ★★ 烘焙模式：有 clip 就不建流体（运行期零解算）
+    this.fluid = this.clip ? null : asset.createDeathFluidEffect(renderer, frameIndex);
 
     // ★ 世界宽高比：按死亡帧 bbox 比例（与角色贴片 setScaleKeepAspect 一致，
     //   竖长/横长纹理不被压扁）。worldSize 作为贴片高度，宽 = 高 × 宽高比
@@ -158,6 +194,10 @@ export class DeathAnimEffect {
         uUseFluid: { value: this.fluid ? 1 : 0 },
         uOpacity: { value: 1 },
         uColorTex: { value: null as THREE.Texture | null },
+        // ★ 烘焙模式：图集纹理 + 通道索引（4 帧打包在 RGBA 四通道）
+        uClipTex: { value: (this.clip?.textures[0] ?? null) },
+        uClipChannel: { value: 0 },
+        uUseClip: { value: this.clip ? 1 : 0 },
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -169,6 +209,9 @@ export class DeathAnimEffect {
       fragmentShader: /* glsl */ `
         uniform sampler2D uFluidTex;
         uniform sampler2D uColorTex;
+        uniform sampler2D uClipTex;
+        uniform float uClipChannel;
+        uniform float uUseClip;
         uniform float uUseFluid;
         uniform float uOpacity;
         varying vec2 vUv;
@@ -176,7 +219,14 @@ export class DeathAnimEffect {
           // ★ 纹理数据 row0=顶部（flipY=false）→ quad UV v=0 在底部，翻转 v
           vec2 uv = vec2(vUv.x, 1.0 - vUv.y);
           vec4 c;
-          if (uUseFluid > 0.5) {
+          if (uUseClip > 0.5) {
+            // 烘焙模式：4 帧打包进 RGBA，按通道取灰度；黑雾用 alpha（灰度=透明度）作黑+透明
+            vec4 p = texture2D(uClipTex, uv);
+            float v = uClipChannel < 0.5 ? p.r
+                    : uClipChannel < 1.5 ? p.g
+                    : uClipChannel < 2.5 ? p.b : p.a;
+            c = vec4(0.0, 0.0, 0.0, v);
+          } else if (uUseFluid > 0.5) {
             c = texture2D(uFluidTex, uv);
           } else {
             c = texture2D(uColorTex, uv);
@@ -198,7 +248,8 @@ export class DeathAnimEffect {
     scene.add(this.mesh);
 
     // 无流体兜底：用死亡帧的静态纹理对（残差仍可显示，只是不流动）
-    if (!this.fluid) {
+    // ★ 烘焙模式有 clip，不走这个兜底
+    if (!this.fluid && !this.clip) {
       const pair = asset.getFramePair(frameIndex);
       if (pair) {
         this.material.uniforms.uColorTex.value = pair.base;
@@ -216,17 +267,18 @@ export class DeathAnimEffect {
     this.position.set(x, y + this.scaleY / 2, z);
     this.mesh.position.copy(this.position);
 
-    // ★ PUSH：随机方向推力（全向随机，把纹理整体**缓缓**推离）
-    //  ★★ 小力度（2026-09-18）：4000 → 20 px/s²（稳态流速 v_eq ≈ 33 px/s，上限已放宽到 200）。
-    const angle = Math.random() * Math.PI * 2;
+    // ★ PUSH：沿"兵种基准方向 ± 30°"的推力（把纹理整体**缓缓**推离）
+    //   ★ 力度不变（pushForce）；只随机方向 ⇒ 不同兵种往不同方向散，但不会被吹出边界。
+    const profile = typeProfile(this.asset as unknown as object);
+    const dir = profile.dir + (Math.random() - 0.5) * (Math.PI / 3);
     const force = this.pushForce;
     this.fluid?.solver.updateConfig({
-      gravity: { x: Math.cos(angle) * force, y: Math.sin(angle) * force },
+      gravity: { x: Math.cos(dir) * force, y: Math.sin(dir) * force },
     });
 
-    // ★ 随机速度冲击（一次性**轻推**；死亡特效池 3 档随机范围，速度可大可小）
+    // ★ 随机速度冲击（方向 = 基准 ± 15°；速度范围仍由资产声明，不放大）
     const speed = this.impulseMin + Math.random() * Math.max(0, this.impulseMax - this.impulseMin);
-    const vAngle = Math.random() * Math.PI * 2; // 随机方向
+    const vAngle = dir + (Math.random() - 0.5) * (Math.PI / 6);
     // ★ 炸开中心固定 0.5：**不偏移** —— 散度源位置一变，压力场解就不同，
     //   用户明确"求解器不稳定，力度/时间不要动"。方向随机已由 vAngle + gravity 提供。
     this.fluid?.solver.queueInjection({
@@ -244,10 +296,11 @@ export class DeathAnimEffect {
     //   如果收圈曲线固定不变，多死几个就能看出"同一个模板"。
     //   ★ 2026-11-14 收敛：目标内径只 0.38~0.46（只软化边界），起点固定 0.62；
     //     外圈 0.58~0.66（决定"淡出到哪"，这是唯一真正改变形状的量）。
-    this.vignetteTarget = 0.38 + Math.random() * 0.08;
+    // ★ 收圈参数：兵种基准 ± 0.02（纯 composite alpha，不进求解器）⇒ 形状有兵种差异，但不会缩没
+    this.vignetteTarget = Math.max(0.34, Math.min(0.50, profile.vignetteTarget + (Math.random() - 0.5) * 0.04));
     if (this.fluid) {
       this.fluid.solver.vignetteInner = VIGNETTE_START;
-      this.fluid.solver.vignetteOuter = 0.58 + Math.random() * 0.08;
+      this.fluid.solver.vignetteOuter = Math.max(0.55, Math.min(0.72, profile.vignetteOuter + (Math.random() - 0.5) * 0.04));
     }
 
     // ★★ 散度爆炸（2026-09-18 用户定调"加比较大的散度注入"）
@@ -271,6 +324,23 @@ export class DeathAnimEffect {
     return this.fluid?.estimatedBytes ?? 0;
   }
 
+  /** ★ 烘焙：是否有可解算的流体（baker 判断能不能烘） */
+  get hasFluid(): boolean {
+    return this.fluid !== null;
+  }
+  /** ★ 烘焙：合成 RT 尺寸（0,0 = 无流体） */
+  get fluidSize(): { w: number; h: number } {
+    return this.fluid?.compositeSize ?? { w: 0, h: 0 };
+  }
+  /** ★ 烘焙：回读当前合成结果（须先 update/composite） */
+  captureComposite(out: Uint8Array): boolean {
+    return this.fluid?.captureComposite(out) ?? false;
+  }
+  /** ★ 烘焙模式（有 clip = 纯采样播放，无流体解算） */
+  get isBaked(): boolean {
+    return this.clip !== null;
+  }
+
   /** ★ 探针：已播放时长（秒）与预计总时长，配合 `?fxdbg=1` 排查"播得太快" */
   get age(): number {
     return this.elapsed;
@@ -290,7 +360,9 @@ export class DeathAnimEffect {
    *  返回 false = 该实例不可安全复用（无流体/资产无原始帧）→ 调用方走新建兜底。 */
   replay(frameIndex: number, x: number, y: number, z: number, opts?: DeathAnimOptions): boolean {
     const frame = this.asset.getFluidFrame?.(frameIndex) ?? null;
-    if (this.fluid && frame) {
+    if (this.clip) {
+      // ★ 烘焙模式：图集固定，不换流体；下面统一复位计时/透明
+    } else if (this.fluid && frame) {
       this.fluid.resetFrame(frame);
     } else if (!this.fluid) {
       // 静态兜底：换死亡帧纹理对
@@ -316,8 +388,11 @@ export class DeathAnimEffect {
     }
     this.fadeStart = this.pushDuration + 0.15;
     // ★ 尺寸随新死亡帧比例重算（贴片一致：竖长/横长不压扁）
+    // ★ 烘焙模式用图集自身的宽高比（图集是从烘焙帧烘的，不随本次 frameIndex 变）
     const ftxFrame = this.asset.getFtxFrame(frameIndex);
-    const aspect = ftxFrame ? ftxFrame.bbox.w / Math.max(1, ftxFrame.bbox.h) : 1;
+    const aspect = this.clip
+      ? this.clip.width / Math.max(1, this.clip.height)
+      : (ftxFrame ? ftxFrame.bbox.w / Math.max(1, ftxFrame.bbox.h) : 1);
     this.scaleY = this.worldSize;
     this.scaleX = this.worldSize * aspect;
     this.mesh.scale.set(this.scaleX, this.scaleY, 1);
@@ -325,6 +400,8 @@ export class DeathAnimEffect {
     // 复位计时/透明/合成纹理
     this.elapsed = 0;
     this.solveAccum = 0;
+    this.lastClipTexIndex = -1;
+    this.lastClipChannel = -1;
     this.material.uniforms.uOpacity.value = 1;
     // ★ 池复用：轮廓淡出 / 径向柔化复位（上一发结束时分别是 0 和 ~0.49）
     if (this.fluid) {
@@ -343,6 +420,30 @@ export class DeathAnimEffect {
     const step = Math.min(dt, 0.1);
     this.elapsed += step;
     if (this.elapsed >= this.maxLifetime) return true;
+
+    // ★★ 烘焙模式：纯图集播放（零解算）。帧 → 纹理索引 + 通道（4 帧/张 RGBA）。
+    if (this.clip) {
+      const clip = this.clip;
+      const frame = Math.min(clip.frameCount - 1, Math.floor(this.elapsed * clip.fps));
+      const texIndex = frame >> 2;
+      const channel = frame & 3;
+      if (texIndex !== this.lastClipTexIndex || channel !== this.lastClipChannel) {
+        const u = this.material.uniforms;
+        u.uClipTex.value = clip.textures[texIndex] ?? clip.textures[0] ?? null;
+        u.uClipChannel.value = channel;
+        this.lastClipTexIndex = texIndex;
+        this.lastClipChannel = channel;
+      }
+      let opacity = 1;
+      if (this.elapsed >= this.fadeStart) {
+        const t = Math.min(1, (this.elapsed - this.fadeStart) / this.fadeDuration);
+        opacity = 1 - t;
+        if (opacity <= 0.02) return true;
+      }
+      this.material.uniforms.uOpacity.value = opacity;
+      this.mesh.quaternion.copy(camera.quaternion);
+      return false;
+    }
 
     // 流体推进（★ 降频：按 solveStep 累积后再 step；有实例才 step，静态兜底直接走淡出）
     if (this.fluid) {
@@ -393,5 +494,7 @@ export class DeathAnimEffect {
     this.material.dispose();
     this.fluid?.dispose();
     this.fluid = null;
+    // ★ clip 归 CharacterFxManager 的按天图集缓存所有（实例只引用），这里**不 dispose**
+    this.clip = null;
   }
 }

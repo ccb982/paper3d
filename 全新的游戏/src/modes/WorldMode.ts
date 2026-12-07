@@ -2002,7 +2002,7 @@ export class WorldMode implements IGameMode {
       this.updateSentinelShots(dt);
       // ★ 治疗转伤害 proc（鱼生萌萌香/遥·幽隙栖萤）
       this.updateHealProc();
-      CharacterFxManager.update(dt, this.camera); stepDeathFxWarmup(); // 死亡特效池异步预建：每帧建 1 个
+      CharacterFxManager.update(dt, this.camera); stepDeathFxWarmup(); CharacterFxManager.bakeClipStep(); // 死亡特效：池推进 + 基地没烘完则战场继续烘
     }
 
     const _t6 = performance.now();

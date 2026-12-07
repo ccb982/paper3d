@@ -196,7 +196,14 @@ export class FtxAsset implements CharacterFxAssetSource {
     const physics: PhysicsConfig = {
       enableAdvection: true,
       enablePressure: true,
-      pressureIterations: 30,
+      // ★★ 2026-12-07 性能（用户定）：压力迭代 30 → 12。
+      //  死亡是"黑雾消散"，不需要精确无散度；压力投影本体 = 迭代 × 红黑两趟
+      //  ⇒ 30 迭代 = 60 个 pass/步，占死亡流体每步 ~72 pass 的 83%。
+      //  降到 12 ⇒ 24 pass/步 + 其余 ~12 ⇒ 每步 ~36 pass（成本砍半）。
+      //  ★ 12 是"仍然无散度、但收敛更松"的下限：再低（<8）会开始出现可见的
+      //    漩涡/堆积，与 maxVelocity=200 搭配时流体会略"肉"，但黑雾观感不受影响。
+      //  ★ 受击染料另有独立一处（20→10，见 createHitDyeEffect）；抽卡背景(30)/祖宗流体(Σ)不动。
+      pressureIterations: 12,
       advectionMode: 'vector',
       gravity: { x: 0, y: 20 },
       velocityScale: 0.98,
@@ -250,7 +257,13 @@ export class FtxAsset implements CharacterFxAssetSource {
       //    `step = 1/30` 降频抵消（解算次数本来就砍半）。
       //    （历史：此处曾为 false，因为那时注入 velocity = {0,0} ⇒ ∇·u ≡ 0 ⇒ 投影纯白烧。）
       enablePressure: true,
-      pressureIterations: 20,
+      // ★★ 2026-12-07 性能（用户定）：20 → 10。
+      //  这是**唯一持续解算**的特效：最多 4 套（3 敌人 + 玩家豁免）、战斗里几乎一直在跑，
+      //  且分辨率**未压缩**（帧 bbox 原尺寸，约为死亡 181² 的 4 倍）⇒ 填充率是大头。
+      //  压力投影 = 迭代 × 红黑两趟 ⇒ 20 迭代 = 40 pass/步；降到 10 = 20 pass/步，
+      //  整步 ~50 → ~30 pass（省 40%）。死亡特效那边相反 —— 稀疏爆发，迭代不是瓶颈。
+      //  ★ 8 是下限：再低压力收敛不足，注入速度会堆出可见的"鼓包"，不再无散。
+      pressureIterations: 10,
       advectionMode: 'vector',
       gravity: { x: 0, y: 0 },
       // 速度阻尼（★ 语义：FluidSolver.step 里**每 step 乘一次**，不按 dt 折算）。

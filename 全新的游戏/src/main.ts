@@ -847,6 +847,7 @@ function enterBaseMode(
       session: currentSession!,
       protagonistAsset, // ★ 基地内部行走立绘（维维美）
       droneAsset: droneAsset ?? undefined, // 基地盟友跟随（无人机；祖宗为弹药消耗品不绘制）
+      enemyAssets: mobAssets,              // ★ 死亡特效图集按天在基地预烘
       bossAsset: enemyAsset,              // ★ 普瑞赛斯：基地星空彩蛋用
       onDepart: (day: number) => {
         // ★ 出击瞬间：点亮预创建粗块（几何已在基地阶段分帧建好）。
