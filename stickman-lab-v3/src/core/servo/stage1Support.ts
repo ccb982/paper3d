@@ -98,8 +98,9 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   let copAssist = false;
   (globalThis as { __SQC_STEP_REQUEST?: unknown }).__SQC_STEP_REQUEST = null;
   if (transferOn && budget && al && ar) {
-    const sl = Math.max(0, Math.min(1, budget.preLossScaleL));
-    const sr = Math.max(0, Math.min(1, budget.preLossScaleR));
+    // 支撑转移看脚/踝 CoP 预算；hip/knee 预算由 preLoss 单独负责。
+    const sl = Math.max(0, Math.min(1, budget.footScaleL));
+    const sr = Math.max(0, Math.min(1, budget.footScaleR));
     const gap = Math.abs(sl - sr);
     const weakL = sl < sr;
     const weakScale = Math.min(sl, sr);
@@ -172,7 +173,7 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   const budgetCopK = Math.abs(num('SQC_SUPPORT_TRANSFER_COP', 0.5));
   const budgetRecenter = (side: 'l' | 'r'): number => {
     if (!copAssist || !budget) return 0;
-    const scale = side === 'l' ? budget.preLossScaleL : budget.preLossScaleR;
+    const scale = side === 'l' ? budget.footScaleL : budget.footScaleR;
     return Math.max(0, Math.min(0.8, (1 - scale) * budgetCopK));
   };
   const recL = Math.max(recenter(l), budgetRecenter('l'));

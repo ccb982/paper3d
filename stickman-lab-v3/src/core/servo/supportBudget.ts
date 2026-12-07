@@ -26,6 +26,10 @@ export interface SupportBudget {
   hipScaleR: number;
   kneeScaleL: number;
   kneeScaleR: number;
+  footScaleL: number;
+  footScaleR: number;
+  jointScaleL: number;
+  jointScaleR: number;
   supportScaleL: number;
   supportScaleR: number;
   supportScale: number;
@@ -62,6 +66,7 @@ export function buildSupportBudget(w: World, st: Stage0State, mass: number): Sup
   const reqZ = Math.abs(Number(env.SQC_SUPPORT_BUDGET_COP_REQ_Z ?? 0.02));
   const legBudget = (side: 'l' | 'r', f: typeof l): {
     tauReserve: number; copReserve: number; scaleX: number; scaleZ: number; scale: number;
+    footScale: number; jointScale: number;
     hipTauReserve: number; kneeTauReserve: number; hipScale: number; kneeScale: number;
   } => {
     const i2 = w.body.dofByName(`foot_${side}`, 2);
@@ -109,6 +114,8 @@ export function buildSupportBudget(w: World, st: Stage0State, mass: number): Sup
       copReserve: Math.min(reserveX, reserveZ),
       scaleX, scaleZ,
       scale: Math.min(scaleX, scaleZ, hipScale, kneeScale),
+      footScale: Math.min(scaleX, scaleZ),
+      jointScale: Math.min(hipScale, kneeScale),
       hipTauReserve, kneeTauReserve, hipScale, kneeScale,
     };
   };
@@ -126,8 +133,9 @@ export function buildSupportBudget(w: World, st: Stage0State, mass: number): Sup
   const preRecover = Math.max(0.1, Math.abs(Number(env.SQC_PRE_LOSS_RECOVER ?? 1.0)));
   const preA = 1 - Math.exp(-Math.max(1e-4, w.dt) / preRecover);
   if (bothContact) {
-    pre.l = Math.min(lb.scale, pre.l + (1 - pre.l) * preA);
-    pre.r = Math.min(rb.scale, pre.r + (1 - pre.r) * preA);
+    // preLoss 只跟 hip/knee 力矩预算走；脚/踝 CoP 预算单独用于 CoP/接触管理。
+    pre.l = Math.min(lb.jointScale, pre.l + (1 - pre.l) * preA);
+    pre.r = Math.min(rb.jointScale, pre.r + (1 - pre.r) * preA);
     pre.cl = Math.min(lb.copReserve, pre.cl + (1 - pre.cl) * preA);
     pre.cr = Math.min(rb.copReserve, pre.cr + (1 - pre.cr) * preA);
   }
@@ -135,6 +143,8 @@ export function buildSupportBudget(w: World, st: Stage0State, mass: number): Sup
   (globalThis as { __SQC_PRE_LOSS?: unknown }).__SQC_PRE_LOSS = {
     t: w.clock, bothContact, l: pre.l, r: pre.r, cl: pre.cl, cr: pre.cr,
     nowL: lb.scale, nowR: rb.scale,
+    footL: lb.footScale, footR: rb.footScale,
+    jointL: lb.jointScale, jointR: rb.jointScale,
     hipL: lb.hipScale, hipR: rb.hipScale, kneeL: lb.kneeScale, kneeR: rb.kneeScale,
   };
   return {
@@ -159,6 +169,10 @@ export function buildSupportBudget(w: World, st: Stage0State, mass: number): Sup
     hipScaleR: rb.hipScale,
     kneeScaleL: lb.kneeScale,
     kneeScaleR: rb.kneeScale,
+    footScaleL: lb.footScale,
+    footScaleR: rb.footScale,
+    jointScaleL: lb.jointScale,
+    jointScaleR: rb.jointScale,
     supportScaleL: lb.scale,
     supportScaleR: rb.scale,
     supportScale,
