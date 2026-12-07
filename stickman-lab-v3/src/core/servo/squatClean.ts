@@ -75,6 +75,7 @@ const _supportHandoffT = new WeakMap<CS, number>();
 const _supportHipYRef = new WeakMap<CS, number>();
 const _supportHipYPrev = new WeakMap<CS, number>();
 const _supportHipXZRef = new WeakMap<CS, { l: { x: number; z: number }; r: { x: number; z: number } }>();
+const _stage2PelvisRef = new WeakMap<CS, { x: number; y: number; z: number; halfW: number }>();
 const _supportIkHipYRef = new WeakMap<CS, Map<'l' | 'r', number>>();
 const _supportPure = new WeakMap<CS, { t: number; stable: boolean }>();
 /** 释放瞬间捕获的稳定力链基线（fPerp0/fParallel0），侧向回正只追相对偏差。 */
@@ -879,20 +880,35 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     if (!ikHipYs.has(s)) ikHipYs.set(s, legS.hip.y);
     const lockIkHipY = num('SQC_IK_LOCK_HIP_Y', 1) !== 0;
     const localHipTarget = num('SQC_STAGE2_LOCAL_HIP_TARGET', 0) !== 0;
-    let hipTargetIk = { x: hipXZ[s].x, y: lockIkHipY ? ikHipYs.get(s)! : legS.hip.y, z: hipXZ[s].z };
+    let pelvis = _stage2PelvisRef.get(st);
+    if (!pelvis) {
+      const lRef = _legRef.get(st)?.l ?? legS;
+      const rRef = _legRef.get(st)?.r ?? legS;
+      const halfRaw = 0.5 * Math.abs(lRef.hip.z - rRef.hip.z);
+      pelvis = {
+        x: 0.5 * (lRef.hip.x + rRef.hip.x),
+        y: 0.5 * (lRef.hip.y + rRef.hip.y),
+        z: 0.5 * (lRef.hip.z + rRef.hip.z),
+        halfW: Math.max(0.08, Math.min(0.16, halfRaw)),
+      };
+      _stage2PelvisRef.set(st, pelvis);
+    }
+    let hipTargetIk = {
+      x: pelvis.x,
+      y: lockIkHipY ? pelvis.y : legS.hip.y,
+      z: pelvis.z + (s === 'l' ? pelvis.halfW : -pelvis.halfW),
+    };
     if (hi >= 0) {
       const hp = w.body.dofs[hi]!.anchorWorld;
       if (localHipTarget || num('SQC_HIP_TARGET_TRACK_ACTUAL', 0) !== 0) {
         hipTargetIk = { x: hp[0]!, y: hp[1]!, z: hp[2]! };
-      } else {
-        // 世界参考：x/y/z 锁理想 hip anchor；actual 低于参考时 PD 才抬髋。
-        hipTargetIk = { x: hipXZ[s].x, y: ikHipYs.get(s)!, z: hipXZ[s].z };
       }
       (globalThis as { __SQC_HIP_TARGET_TRACK?: unknown }).__SQC_HIP_TARGET_TRACK = {
         ...((globalThis as { __SQC_HIP_TARGET_TRACK?: Record<string, unknown> }).__SQC_HIP_TARGET_TRACK ?? {}),
         [s]: { x: hipTargetIk.x, y: hipTargetIk.y, z: hipTargetIk.z, local: localHipTarget ? 1 : 0 },
       };
     }
+    (globalThis as { __SQC_STAGE2_PELVIS?: unknown }).__SQC_STAGE2_PELVIS = { ...pelvis, side: s, t: w.clock };
     if (num('SQC_SHANK_STRATEGY', 0) !== 0) {
       const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ gripState: string; supportAreaTrend: number; supportCenterX: number; supportCenterZ: number }> } }).__SQC_STAGE0;
       const feet0 = st0?.feet;
