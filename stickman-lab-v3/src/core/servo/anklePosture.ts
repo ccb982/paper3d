@@ -1,5 +1,7 @@
 import type { World } from '../world';
 import type { Stage0State } from './pipelineTypes';
+import { getFootAnchor } from './footGrip';
+import { qConj, qMul, qToRotVec, type Quat } from '../quat';
 
 export interface AnklePosture {
   active: boolean;
@@ -102,9 +104,23 @@ export function getAnklePosture(w: World, st: Stage0State, side: 'l' | 'r'): Ank
       const d2 = w.body.dofs[j2]!;
       ref2 = clamp(ref2, d2.min, d2.max);
     }
+    const anchor = getFootAnchor(w, side);
+    if (anchor && j0 >= 0) {
+      const fi = w.body.indexByKey.get(`foot_${side}`);
+      if (fi !== undefined) {
+        const qFoot = w.body.bodies[fi]!.rotation() as Quat;
+        const qErr = qMul(qConj(qFoot), anchor.q as Quat);
+        const rv = new Float64Array(3);
+        qToRotVec(qErr, rv);
+        const gain = Math.abs(num('SQC_ANKLE_ROLL_ERR_GAIN', 0.8));
+        const cap = Math.abs(num('SQC_ANKLE_ROLL_ERR_CAP', 0.12));
+        const d0 = w.body.dofs[j0]!;
+        ref0 = clamp(q0 + clamp(gain * rv[0]!, -cap, cap), d0.min, d0.max);
+      }
+    }
     (globalThis as { __SQC_ANKLE_IK?: unknown }).__SQC_ANKLE_IK = {
       ...((globalThis as { __SQC_ANKLE_IK?: Record<string, unknown> }).__SQC_ANKLE_IK ?? {}),
-      [side]: { ref0: +ref0.toFixed(4), q0: +q0.toFixed(4), ref2: +ref2.toFixed(4), q2: +q2.toFixed(4), src: Number.isFinite(worldIk) ? 'worldIk' : 'sameFramePitch' },
+      [side]: { ref0: +ref0.toFixed(4), q0: +q0.toFixed(4), ref2: +ref2.toFixed(4), q2: +q2.toFixed(4), src: Number.isFinite(worldIk) ? 'worldIk+roll' : 'pitch+roll' },
     };
   }
 

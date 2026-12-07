@@ -37,9 +37,9 @@ function footBody(w: World, side: 'l' | 'r'): { p: { x: number; y: number; z: nu
   return { p: { x: p.x, y: p.y, z: p.z }, q: { x: q.x, y: q.y, z: q.z, w: q.w } };
 }
 
-export function updateFootAnchor(w: World, side: 'l' | 'r', supportActive: boolean, enabled: boolean): FootAnchor | null {
+export function updateFootAnchor(w: World, side: 'l' | 'r', supportActive: boolean, enabled: boolean, flat = true): FootAnchor | null {
   const m = store(w);
-  if (!enabled || !supportActive) {
+  if (!enabled || !supportActive || (!flat && !m.has(side))) {
     m.delete(side);
     return null;
   }

@@ -637,8 +637,8 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   (globalThis as { __SQC_CONTACT_STATE?: { l: ContactState; r: ContactState } }).__SQC_CONTACT_STATE = { l: contactStateL, r: contactStateR };
   const stage0Support = contactStateL.supportActive || contactStateR.supportActive;
   const footAnchorOn = num('SQC_V2_FOOT_ANCHOR', 1) !== 0 && num('SQC_SUPPORT_CHAIN_V2', 1) !== 0;
-  updateFootAnchor(w, 'l', contactStateL.supportActive, footAnchorOn);
-  updateFootAnchor(w, 'r', contactStateR.supportActive, footAnchorOn);
+  updateFootAnchor(w, 'l', contactStateL.supportActive, footAnchorOn, fcL.flat);
+  updateFootAnchor(w, 'r', contactStateR.supportActive, footAnchorOn, fcR.flat);
   publishFootAnchors(w);
   updateStage0(w, ctl);
   const st0 = getStage0(w, ctl);
