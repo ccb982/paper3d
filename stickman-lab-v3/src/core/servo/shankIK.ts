@@ -157,17 +157,14 @@ export function solveShankIKToFoot(
   const d = clamp(dist(hipTarget, footTarget), Math.abs(ref.l1 - ref.l2) + 1e-4, ref.l1 + ref.l2 - 1e-4);
   const bend = kneeBendOf(d, ref.l1, ref.l2);
   const hipGeo = Math.atan2(footTarget.x - hipTarget.x, hipTarget.y - footTarget.y);
-  const hipGeoZ = Math.atan2(footTarget.z - hipTarget.z, hipTarget.y - footTarget.y);
-  const dz = hipGeoZ - ref.hipGeoZ;
-  const sign = ref.side === 'l' ? 1 : -1;
   const knee2 = -bend + ref.knee2Offset;
   const hip2 = hipGeo + ref.hip2Offset;
   return {
-    hip0: ref.qHip0 + dz * sign,
+    hip0: 0,
     hip2,
-    knee0: ref.qKnee0 + dz * sign,
+    knee0: 0,
     knee2,
-    foot0: ref.qFoot0 + 0.5 * dz * sign,
+    foot0: 0,
     foot2: ref.qFoot2,
   };
 }

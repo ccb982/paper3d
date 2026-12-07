@@ -75,7 +75,6 @@ const _supportHandoffT = new WeakMap<CS, number>();
 const _supportHipYRef = new WeakMap<CS, number>();
 const _supportHipYPrev = new WeakMap<CS, number>();
 const _supportHipXZRef = new WeakMap<CS, { l: { x: number; z: number }; r: { x: number; z: number } }>();
-const _stage2PelvisRef = new WeakMap<CS, { x: number; y: number; z: number; halfW: number }>();
 const _supportIkHipYRef = new WeakMap<CS, Map<'l' | 'r', number>>();
 const _supportPure = new WeakMap<CS, { t: number; stable: boolean }>();
 /** 释放瞬间捕获的稳定力链基线（fPerp0/fParallel0），侧向回正只追相对偏差。 */
@@ -853,32 +852,11 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const lr = s === 'l' ? lat.l : lat.r;
     const lrHip0 = lr.hip0;
     const lrHip1 = lr.hip1;
-    let pelvis = _stage2PelvisRef.get(st);
-    if (!pelvis) {
-      const lRef = _legRef.get(st)?.l ?? captureShankLeg(w, 'l');
-      const rRef = _legRef.get(st)?.r ?? captureShankLeg(w, 'r');
-      const halfRaw = 0.5 * Math.abs(lRef.hip.z - rRef.hip.z);
-      pelvis = {
-        x: 0.5 * (lRef.hip.x + rRef.hip.x),
-        y: 0.5 * (lRef.hip.y + rRef.hip.y),
-        z: 0.5 * (lRef.hip.z + rRef.hip.z),
-        halfW: Math.max(0.08, Math.min(0.16, halfRaw)),
-      };
-      _stage2PelvisRef.set(st, pelvis);
-    }
     const hp0 = (stage2HipPolicy(w) as Record<'l' | 'r', { hip0Bias?: number }> | undefined)?.[s]?.hip0Bias ?? 0;
-    const latErr = Number.isFinite(st0.frameRollError) ? st0.frameRollError : 0;
-    const latSign = num('SQC_STAGE2_HIP0_ROLL_SIGN', 1) >= 0 ? 1 : -1;
-    const latMirror = num('SQC_STAGE2_HIP0_ROLL_MIRROR', 1) !== 0;
-    const sideSign = latMirror ? (s === 'l' ? 1 : -1) : 1;
-    const hip0Lat = Math.max(-Math.abs(num('SQC_STAGE2_HIP0_ROLL_CAP', 0.025)), Math.min(Math.abs(num('SQC_STAGE2_HIP0_ROLL_CAP', 0.025)), sideSign * latSign * Math.abs(num('SQC_STAGE2_HIP0_ROLL_K', 0.3)) * latErr));
-    const knee0Lat = Math.max(-Math.abs(num('SQC_STAGE2_KNEE0_ROLL_CAP', 0.0)), Math.min(Math.abs(num('SQC_STAGE2_KNEE0_ROLL_CAP', 0.0)), sideSign * latSign * Math.abs(num('SQC_STAGE2_KNEE0_ROLL_K', 0.0)) * latErr));
+    pdg.hip.hip0(s, lrHip0 + hp0, Math.abs(num('SQC_HIP0_KP', 1200)), Math.abs(num('SQC_HIP0_KD', 20)), Math.abs(num('SQC_HIP0_CAP', 150)), 'squat.hip0', 0, PRI.reflex, 1);
     const hp1 = (stage2HipPolicy(w) as Record<'l' | 'r', { hip1Bias?: number }> | undefined)?.[s]?.hip1Bias ?? 0;
     pdg.hip.hip1(s, lrHip1 + hp1, Math.abs(num('SQC_HIP1_ROLL_KP', 600)), Math.abs(num('SQC_HIP1_ROLL_KD', 30)), Math.abs(num('SQC_HIP1_CAP', 80)), 'squat.hip1', 0);
-    (globalThis as { __SQC_STAGE2_HIP0_LAT?: unknown }).__SQC_STAGE2_HIP0_LAT = {
-      ...((globalThis as { __SQC_STAGE2_HIP0_LAT?: Record<string, unknown> }).__SQC_STAGE2_HIP0_LAT ?? {}),
-      [s]: { roll: +latErr.toFixed(4), hip0: +hip0Lat.toFixed(4), knee0: +knee0Lat.toFixed(4), t: w.clock },
-    };
+    pdg.shank.knee0(s, lr.knee0, 300, 12, Math.abs(num('SQC_KNEE0_CAP', 100)), 'squat.knee0');
     pdg.shank.knee1(s, lr.knee1, Math.abs(num('SQC_KNEE1_ROLL_KP', 400)), Math.abs(num('SQC_KNEE1_ROLL_KD', 20)), Math.abs(num('SQC_KNEE1_CAP', 80)), 'squat.knee1');
     const legS = _legRef.get(st)?.[s] ?? captureShankLeg(w, s);
     let hipXZ = _supportHipXZRef.get(st);
@@ -891,22 +869,20 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     if (!ikHipYs.has(s)) ikHipYs.set(s, legS.hip.y);
     const lockIkHipY = num('SQC_IK_LOCK_HIP_Y', 1) !== 0;
     const localHipTarget = num('SQC_STAGE2_LOCAL_HIP_TARGET', 0) !== 0;
-    let hipTargetIk = {
-      x: pelvis.x,
-      y: lockIkHipY ? pelvis.y : legS.hip.y,
-      z: pelvis.z + (s === 'l' ? pelvis.halfW : -pelvis.halfW),
-    };
+    let hipTargetIk = { x: hipXZ[s].x, y: lockIkHipY ? ikHipYs.get(s)! : legS.hip.y, z: hipXZ[s].z };
     if (hi >= 0) {
       const hp = w.body.dofs[hi]!.anchorWorld;
       if (localHipTarget || num('SQC_HIP_TARGET_TRACK_ACTUAL', 0) !== 0) {
         hipTargetIk = { x: hp[0]!, y: hp[1]!, z: hp[2]! };
+      } else {
+        // 世界参考：x/y/z 锁理想 hip anchor；actual 低于参考时 PD 才抬髋。
+        hipTargetIk = { x: hipXZ[s].x, y: ikHipYs.get(s)!, z: hipXZ[s].z };
       }
       (globalThis as { __SQC_HIP_TARGET_TRACK?: unknown }).__SQC_HIP_TARGET_TRACK = {
         ...((globalThis as { __SQC_HIP_TARGET_TRACK?: Record<string, unknown> }).__SQC_HIP_TARGET_TRACK ?? {}),
         [s]: { x: hipTargetIk.x, y: hipTargetIk.y, z: hipTargetIk.z, local: localHipTarget ? 1 : 0 },
       };
     }
-    (globalThis as { __SQC_STAGE2_PELVIS?: unknown }).__SQC_STAGE2_PELVIS = { ...pelvis, side: s, t: w.clock };
     if (num('SQC_SHANK_STRATEGY', 0) !== 0) {
       const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ gripState: string; supportAreaTrend: number; supportCenterX: number; supportCenterZ: number }> } }).__SQC_STAGE0;
       const feet0 = st0?.feet;
@@ -925,6 +901,16 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const footBody = w.body.bodies[w.body.indexByKey.get(`foot_${s}`) ?? -1];
     const actualFoot = footBody ? footBody.translation() : null;
     const ikFootTarget = actualFoot ? { x: actualFoot.x, y: actualFoot.y, z: actualFoot.z } : null;
+    const latK = Math.abs(num('SQC_STAGE2_IK_LAT_K', 0.35));
+    const latCap = Math.abs(num('SQC_STAGE2_IK_LAT_CAP', 0.025));
+    const latSign = num('SQC_STAGE2_IK_LAT_SIGN', 1) >= 0 ? 1 : -1;
+    const latErr = Number.isFinite(st0.frameRollError) ? st0.frameRollError : 0;
+    const latCorr = Math.max(-latCap, Math.min(latCap, latSign * latK * latErr));
+    if (Math.abs(latCorr) > 1e-9) hipTargetIk = { ...hipTargetIk, z: hipTargetIk.z + latCorr };
+    (globalThis as { __SQC_STAGE2_IK_LAT?: unknown }).__SQC_STAGE2_IK_LAT = {
+      ...((globalThis as { __SQC_STAGE2_IK_LAT?: Record<string, unknown> }).__SQC_STAGE2_IK_LAT ?? {}),
+      [s]: { roll: +latErr.toFixed(4), corr: +latCorr.toFixed(4), t: w.clock },
+    };
     const localFootTarget = num('SQC_STAGE2_LOCAL_FOOT_TARGET', 0) !== 0;
     const footAnchor = getFootAnchor(w, s);
     const targetFoot = localFootTarget
@@ -994,21 +980,13 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const governor = num('SQC_STAGE2_TARGET_GOVERNOR', 0) !== 0;
     const qHipNow = hi >= 0 ? w.body.dofs[hi]!.angle : 0;
     const qKneeNow = ki >= 0 ? w.body.dofs[ki]!.angle : 0;
-    const h0Dof = di(w, `hip_${s}`, 0);
-    const k0Dof = di(w, `knee_${s}`, 0);
-    const qHip0Now = h0Dof >= 0 ? w.body.dofs[h0Dof]!.angle : 0;
-    const qKnee0Now = k0Dof >= 0 ? w.body.dofs[k0Dof]!.angle : 0;
     const ikHip = worldIk ? worldIk.hip2 : qHipNow;
     const ikKnee = worldIk ? worldIk.knee2 : qKneeNow;
-    const ikHip0 = worldIk ? worldIk.hip0 : qHip0Now;
-    const ikKnee0 = worldIk ? worldIk.knee0 : qKnee0Now;
     const refCmd = governStage2Ref(
-      w, s, ikHip, ikKnee, ikHip0, ikKnee0,
+      w, s, ikHip, ikKnee,
       s === 'l' ? stage1.out.hipScaleL : stage1.out.hipScaleR,
       s === 'l' ? stage1.out.kneeScaleL : stage1.out.kneeScaleR,
     );
-    pdg.hip.hip0(s, refCmd.hip0 + hp0 + hip0Lat, Math.abs(num('SQC_HIP0_KP', 1200)), Math.abs(num('SQC_HIP0_KD', 20)), Math.abs(num('SQC_HIP0_CAP', 150)), 'squat.hip0', 0, PRI.reflex, 1);
-    pdg.shank.knee0(s, refCmd.knee0 + knee0Lat, 300, 12, Math.abs(num('SQC_KNEE0_CAP', 100)), 'squat.knee0');
     if (hi >= 0) {
       const q = w.body.dofs[hi]!.angle;
       const actualTarget = num('SQC_HIP_TARGET_ACTUAL', 0) !== 0;

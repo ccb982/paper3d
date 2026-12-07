@@ -379,7 +379,6 @@ async function boot(): Promise<void> {
       hipX: hx('hip_l'), kneeX: hx('knee_l'), footX: hx('foot_l'),
       hipY: hy('hip_l'), kneeY: hy('knee_l'), footY: hy('foot_l'),
       hipZ: hz('hip_l'), kneeZ: hz('knee_l'), footZ: hz('foot_l'),
-      hipRX: hx('hip_r'), hipRY: hy('hip_r'), hipRZ: hz('hip_r'),
       hip2: ap('hip_l', 2), knee2: ap('knee_l', 2), foot2: ap('foot_l', 2),
       hip2w: wr('hip_l', 2), knee2w: wr('knee_l', 2), foot2w: wr('foot_l', 2),
       hip2a: an('hip_l', 2), knee2a: an('knee_l', 2), foot2a: an('foot_l', 2),
