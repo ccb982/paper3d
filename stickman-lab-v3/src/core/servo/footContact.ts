@@ -260,7 +260,7 @@ export function sampleFootContact(w: World, side: 'l' | 'r'): FootSensorReading 
   const copInside = copValid && (hull.length >= 3 ? insideConvex({ x: copXCtrl, z: copZCtrl }, hull) : (copMarginX > 0 && copMarginZ > 0));
   const state: FootContactState = !s.contact
     ? 'airborne'
-    : (!copInside || footSpeed > 0.08)
+    : (!copInside || footSpeed > Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_SLIP_SPEED ?? 0.15)))
       ? 'slipping'
       : fz > W * 0.15
         ? 'loaded'
