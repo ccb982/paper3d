@@ -321,7 +321,9 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
     const nearSupport = num('SQC_STAGE1_NEAR_SUPPORT', 0) !== 0
       && f.active
       && Math.abs(f.footY) < Math.abs(num('SQC_STAGE1_NEAR_SUPPORT_Y', 0.13));
-    const baseSideOk = !feasibleGate || (fc.contact && id.feasible !== false) || nearSupport;
+    const baseSideOk = !feasibleGate
+      || (fc.contact && fzUse > 1 && grip !== 'lost')
+      || nearSupport;
     const h = handoffState(w).handoff;
     const graceU = Math.abs(num('SQC_STAGE1_HANDOFF_GRACE', 0.35));
     const inHandoffGrace = !!h && h.u < graceU;
