@@ -1,5 +1,6 @@
 import type { World } from '../world';
 import { captureShankLeg, solveShankIKToFoot, type ShankLegRef } from './shankIK';
+import { qInvRotateVec, qRotateVec } from '../quat';
 
 export interface FootAnchor {
   side: 'l' | 'r';
@@ -79,6 +80,18 @@ export function anchorQRef(w: World, a: FootAnchor): FootAnchorQRef | null {
 
 export function getFootAnchor(w: World, side: 'l' | 'r'): FootAnchor | null {
   return _anchors.get(w)?.get(side) ?? null;
+}
+
+/** anchor.pos 是脚刚体位置；腿 IK 目标是踝点，先转换到 anchor.q 下的脚局部偏移。 */
+export function anchorAnklePos(a: FootAnchor): { x: number; y: number; z: number } {
+  const dx = a.ref.ankle.x - a.pos.x;
+  const dy = a.ref.ankle.y - a.pos.y;
+  const dz = a.ref.ankle.z - a.pos.z;
+  const local = new Float64Array(3);
+  qInvRotateVec(a.q, dx, dy, dz, local);
+  const rot = new Float64Array(3);
+  qRotateVec(a.q, local[0]!, local[1]!, local[2]!, rot);
+  return { x: a.pos.x + rot[0]!, y: a.pos.y + rot[1]!, z: a.pos.z + rot[2]! };
 }
 
 export function publishFootAnchors(w: World): void {
