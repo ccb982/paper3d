@@ -1,5 +1,6 @@
 import type { World } from '../world';
 import type { Stage0State } from './pipelineTypes';
+import { solveStaticLegTorques } from './legInverseDynamics';
 
 export interface SupportBudget {
   fzTotal: number;
@@ -17,6 +18,14 @@ export interface SupportBudget {
   ankleTauReserveR: number;
   ankleCopReserveL: number;
   ankleCopReserveR: number;
+  hipTauReserveL: number;
+  hipTauReserveR: number;
+  kneeTauReserveL: number;
+  kneeTauReserveR: number;
+  hipScaleL: number;
+  hipScaleR: number;
+  kneeScaleL: number;
+  kneeScaleR: number;
   supportScaleL: number;
   supportScaleR: number;
   supportScale: number;
@@ -53,6 +62,7 @@ export function buildSupportBudget(w: World, st: Stage0State, mass: number): Sup
   const reqZ = Math.abs(Number(env.SQC_SUPPORT_BUDGET_COP_REQ_Z ?? 0.02));
   const legBudget = (side: 'l' | 'r', f: typeof l): {
     tauReserve: number; copReserve: number; scaleX: number; scaleZ: number; scale: number;
+    hipTauReserve: number; kneeTauReserve: number; hipScale: number; kneeScale: number;
   } => {
     const i2 = w.body.dofByName(`foot_${side}`, 2);
     const i0 = w.body.dofByName(`foot_${side}`, 0);
@@ -73,11 +83,33 @@ export function buildSupportBudget(w: World, st: Stage0State, mass: number): Sup
     const reserveZ = Math.min(copZ, tauCopZ);
     const scaleX = reqX > 1e-9 ? Math.max(0, Math.min(1, reserveX / reqX)) : 1;
     const scaleZ = reqZ > 1e-9 ? Math.max(0, Math.min(1, reserveZ / reqZ)) : 1;
+    // Stage1 现在同时估算 hip/knee 的支撑力矩预算，不再只看踝/CoP。
+    const id = solveStaticLegTorques(w, side, f.sensor, fz, {}, {}, [], 0);
+    const hip2 = w.body.dofByName(`hip_${side}`, 2);
+    const knee2 = w.body.dofByName(`knee_${side}`, 2);
+    const hipD = hip2 >= 0 ? w.body.dofs[hip2] : undefined;
+    const kneeD = knee2 >= 0 ? w.body.dofs[knee2] : undefined;
+    const hipApplied = hip2 >= 0 ? Math.abs(w.executor.ledger[hip2]?.applied ?? 0) : 0;
+    const kneeApplied = knee2 >= 0 ? Math.abs(w.executor.ledger[knee2]?.applied ?? 0) : 0;
+    const hipMax = hipD ? Math.max(1, Math.abs(hipD.tauMax)) : 1;
+    const kneeMax = kneeD ? Math.max(1, Math.abs(kneeD.tauMax)) : 1;
+    const hipUse = Math.max(hipApplied, Math.abs(id.hip));
+    const kneeUse = Math.max(kneeApplied, Math.abs(id.knee));
+    const hipTauReserve = Math.max(0, hipMax - hipUse);
+    const kneeTauReserve = Math.max(0, kneeMax - kneeUse);
+    const budgetDead = Math.max(0, Math.min(0.9, Math.abs(Number(env.SQC_JOINT_BUDGET_DEAD ?? 0.2))));
+    const jointScale = (reserve: number, max: number): number => {
+      const frac = reserve / Math.max(1, max);
+      return Math.max(0, Math.min(1, (frac - budgetDead) / Math.max(1e-6, 1 - budgetDead)));
+    };
+    const hipScale = jointScale(hipTauReserve, hipMax);
+    const kneeScale = jointScale(kneeTauReserve, kneeMax);
     return {
       tauReserve: Math.min(t2, t0),
       copReserve: Math.min(reserveX, reserveZ),
       scaleX, scaleZ,
-      scale: Math.min(scaleX, scaleZ),
+      scale: Math.min(scaleX, scaleZ, hipScale, kneeScale),
+      hipTauReserve, kneeTauReserve, hipScale, kneeScale,
     };
   };
   const lb = legBudget('l', l);
@@ -103,6 +135,7 @@ export function buildSupportBudget(w: World, st: Stage0State, mass: number): Sup
   (globalThis as { __SQC_PRE_LOSS?: unknown }).__SQC_PRE_LOSS = {
     t: w.clock, bothContact, l: pre.l, r: pre.r, cl: pre.cl, cr: pre.cr,
     nowL: lb.scale, nowR: rb.scale,
+    hipL: lb.hipScale, hipR: rb.hipScale, kneeL: lb.kneeScale, kneeR: rb.kneeScale,
   };
   return {
     fzTotal: mg,
@@ -118,6 +151,14 @@ export function buildSupportBudget(w: World, st: Stage0State, mass: number): Sup
     ankleTauReserveR: rb.tauReserve,
     ankleCopReserveL: lb.copReserve,
     ankleCopReserveR: rb.copReserve,
+    hipTauReserveL: lb.hipTauReserve,
+    hipTauReserveR: rb.hipTauReserve,
+    kneeTauReserveL: lb.kneeTauReserve,
+    kneeTauReserveR: rb.kneeTauReserve,
+    hipScaleL: lb.hipScale,
+    hipScaleR: rb.hipScale,
+    kneeScaleL: lb.kneeScale,
+    kneeScaleR: rb.kneeScale,
     supportScaleL: lb.scale,
     supportScaleR: rb.scale,
     supportScale,
