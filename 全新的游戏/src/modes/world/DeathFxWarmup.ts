@@ -33,12 +33,7 @@ export function prewarmDeathFxForDay(assets: readonly unknown[], today: number):
   return CharacterFxManager.beginPrewarm(assets);
 }
 
-/** ★ 每帧调用：建 1 个待建实例（33 个 ≈ 0.5s 摊完，不卡单帧） */
-export function stepDeathFxWarmup(): void {
-  CharacterFxManager.prewarmStep();
-}
-
-/** 探针/测试用：重置记忆（跨局测试避免互相影响） */
-export function resetDeathFxWarmup(): void {
-  warmedDay = -1;
+/** ★ 每帧调用：建 1 个待建实例；返回剩余数量（0 = 建完） */
+export function stepDeathFxWarmup(): number {
+  return CharacterFxManager.prewarmStep();
 }

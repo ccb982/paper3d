@@ -652,22 +652,30 @@ export class WaterMaterial extends THREE.ShaderMaterial {
    *
    * @param strength 波幅（米；步行入水 ~0.28~0.55，角色入水 0.8，敌人入水 0.8，
    *                     跳跃落水 ≤1.6，子弹落水 1.4）
+   * @param fromPlayer ★★ 玩家产生（涉水/入水/玩家子弹）：**不设上限** —— 跨全 10 槽放置、
+   *   满了就踢最旧，绝不会因为"比最弱还弱"被丢掉。敌人产生：沿用分池 + 强弱判定（有上限）。
    */
-  addImpact(x: number, z: number, strength: number): void {
+  addImpact(x: number, z: number, strength: number, fromPlayer = false): void {
     // ★ 视锥 + 距离剔除（先裁剪，再谈 LOD）
     if (!this.rippleInView(x, z)) return;
     const now = performance.now() * 0.001;
+    // ★★ 玩家：无上限（全槽可用 + 强制放置）
+    if (fromPlayer) {
+      this.placeImpact(0, IMPACT_SLOTS, x, z, strength, now, true);
+      return;
+    }
+    // 敌人：有上限（事件/涉水分池 + 比最弱还弱则放弃）
     const isEvent = strength >= IMPACT_EVENT_MIN_STRENGTH;
     // ★★ 分池（2026-11-13）：事件专用尾部 IMPACT_EVENT_SLOTS 个槽，涉水只能用前面
     const eventLo = IMPACT_SLOTS - IMPACT_EVENT_SLOTS;
     if (isEvent) {
       // 先只试事件槽；挤不进（专属槽都被更强的事件占了）→ 退回涉水区保底，
       // 事件（子弹落水/入水/跳跃）绝不能悄无声息地丢掉。
-      if (this.placeImpact(eventLo, IMPACT_SLOTS, x, z, strength, now)) return;
-      this.placeImpact(0, eventLo, x, z, strength, now);
+      if (this.placeImpact(eventLo, IMPACT_SLOTS, x, z, strength, now, false)) return;
+      this.placeImpact(0, eventLo, x, z, strength, now, false);
       return;
     }
-    this.placeImpact(0, eventLo, x, z, strength, now);
+    this.placeImpact(0, eventLo, x, z, strength, now, false);
   }
 
   /**
@@ -677,6 +685,8 @@ export class WaterMaterial extends THREE.ShaderMaterial {
   private placeImpact(
     lo: number, hi: number,
     x: number, z: number, strength: number, now: number,
+    /** ★ 玩家涟漪 = true：不做"比最弱还弱就放弃"，一定放（踢最旧/最弱） */
+    force = false,
   ): boolean {
     const arr = this.uniforms.uImpact.value as THREE.Vector4[];
     /** 与 shader 的 2s 衰减一致 + 余量 */
@@ -701,8 +711,9 @@ export class WaterMaterial extends THREE.ShaderMaterial {
       else if (s === weakestStrength && arr[i].w < oldest) { oldest = arr[i].w; weakest = i; }
     }
     if (weakest < 0) return false;
-    // ★ 比最弱的还弱 ⇒ 放弃（不挤掉更强的涟漪）
-    if (strength < weakestStrength) return false;
+    // ★ 敌人涟漪：比最弱的还弱 ⇒ 放弃（不挤掉更强的）
+    // ★ 玩家涟漪（force）：一定放，直接踢最弱/最旧 —— 玩家那边"无上限"
+    if (!force && strength < weakestStrength) return false;
     arr[weakest].set(x, z, strength, now);
     return true;
   }

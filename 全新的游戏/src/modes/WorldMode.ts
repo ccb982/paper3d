@@ -211,6 +211,8 @@ export const worldPerf = {
 
 /** ★ 水面 program 是否已预载（模块级：同一页面只做一次，符合「每天预载」语义） */
 let waterProgramPrewarmed = false;
+/** ★ 死亡实例预热完成后，补一次全场景 program 预热（死亡材质晚于航行期那次 compileAsync） */
+let deathShaderPrewarmed = false;
 /** ★ 卡顿取证日志节流（1s 最多一条） */
 let spikeLogAt = 0;
 /** ★ 进场时刻的 program 名单（落地时对比，定位"落地新编译了哪些材质"） */
@@ -1168,7 +1170,7 @@ export class WorldMode implements IGameMode {
       chunks: this.chunks,
       spawnSentinelAt: (x, z) => this.spawnSentinelAt(x, z),
       spawnItemDrops: (impact) => this.spawnItemDrops(impact),
-      agitateWaterNear: (x, z) => this.waterFx.agitateNear(x, z),
+      agitateWaterNear: (x, z, fromPlayer) => this.waterFx.agitateNear(x, z, 0.6, fromPlayer),
       showAgentDamage: (x, y, z, dmg) => this.showFloatingAt(x, y, z, String(dmg), 'normal'),
       // ★ 地形高度采样（数据层唯一真源；角色贴地走同一份高度场）
       //   未加载的 chunk → null（判为未知，不判命中）
@@ -2002,7 +2004,16 @@ export class WorldMode implements IGameMode {
       this.updateSentinelShots(dt);
       // ★ 治疗转伤害 proc（鱼生萌萌香/遥·幽隙栖萤）
       this.updateHealProc();
-      CharacterFxManager.update(dt, this.camera); stepDeathFxWarmup(); CharacterFxManager.bakeClipStep(); // 死亡特效：池推进 + 基地没烘完则战场继续烘
+      CharacterFxManager.update(dt, this.camera);
+      // ★ 死亡实例预热完成（队列空）→ 补一次全场景 program 预热：
+      //   死亡材质是 die 前才第一次渲染的，晚于航行期那次 compileAsync ⇒ 不补就会在第一次死亡时现场编译。
+      //   compileAsync 遍历 scene（含隐藏对象）、灯光取真实 scene ⇒ 键与实战一致。
+      const deathRemain = stepDeathFxWarmup();
+      if (deathRemain === 0 && !deathShaderPrewarmed && this.renderer && this.camera) {
+        deathShaderPrewarmed = true;
+        void this.renderer.compileAsync(this.scene!, this.camera).catch(() => { /* 失败不阻塞 */ });
+      }
+      CharacterFxManager.bakeClipStep(); // 死亡特效：池推进 + 基地没烘完则战场继续烘
     }
 
     const _t6 = performance.now();

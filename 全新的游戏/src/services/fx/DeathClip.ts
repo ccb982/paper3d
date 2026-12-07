@@ -195,17 +195,3 @@ export class DeathClipJob {
     this.finished = true;
   }
 }
-
-/** 同步烘焙（探针/测试用；游戏内请用 DeathClipJob 增量推进） */
-export function bakeDeathClip(
-  renderer: THREE.WebGLRenderer,
-  asset: CharacterFxAssetSource,
-  frameIndex: number,
-  variant?: DeathAnimOptions,
-  opts?: BakeOptions,
-): DeathClip | null {
-  const job = DeathClipJob.tryCreate(renderer, asset, frameIndex, variant, opts);
-  if (!job) return null;
-  while (!job.step(1)) { /* 烘完 */ }
-  return job.finish();
-}

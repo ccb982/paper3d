@@ -48,7 +48,10 @@ export function resolveTargetLock(
 ): TargetLock | null {
   const hit = aimRaycast(em, {
     origin: ray.origin, dir: ray.dir, maxDist, exclude,
-    filter: (e) => e.camp === 'enemy',
+    // ★★ 2026-12-07 修："只追人，不追敌人的子弹"。
+    //   敌方子弹 camp 也是 'enemy'，只按 camp 过滤会把飞行中的弹体也锁进来 ⇒
+    //   玩家子弹被"追着敌方子弹"走，手感发飘。按 kind 排除 bullet（与 aimRaycast 默认过滤一致）。
+    filter: (e) => e.camp === 'enemy' && e.entity.kind !== 'bullet',
     skipPhysics,
   });
 

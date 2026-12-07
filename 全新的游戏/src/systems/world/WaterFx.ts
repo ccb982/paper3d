@@ -56,7 +56,7 @@ export class WaterFx {
     // 走进水面（方块由非水 → 水，且脚底在水面以下 0.5m 内才算真正入水）
     if (liquid && !prevLiquid && p.y < 0.5) {
       rec.rippleMs = performance.now();
-      sharedWaterMaterial.addImpact(p.x, p.z, 0.8);
+      sharedWaterMaterial.addImpact(p.x, p.z, 0.8, isPlayer);
       if (isPlayer) playSfx('waterEnter', 400);
       return;
     }
@@ -64,12 +64,12 @@ export class WaterFx {
     if (liquid && prevY > 0.08 && p.y <= 0.08) {
       rec.rippleMs = performance.now();
       const vy = Math.max(0, (prevY - p.y) / Math.max(dt, 1e-3));
-      sharedWaterMaterial.addImpact(p.x, p.z, Math.min(1.6, 0.7 + vy * 0.15));
+      sharedWaterMaterial.addImpact(p.x, p.z, Math.min(1.6, 0.7 + vy * 0.15), isPlayer);
       if (isPlayer) playSfx('waterEnter', 400);
       return;
     }
     // ★ 在水中移动 → 脚下周期性泛波（按【实际位移速度】：静止不泛波——载具圆凳悬停时不再高频溅波）
-    //   ★★ 仅玩家：几十个敌人持续泛波 = 视觉噪音 + 抢占涟漪槽（6 槽会被瞬间刷满 ⇒
+    //   ★★ 仅玩家：几十个敌人持续泛波 = 视觉噪音 + 抢占涟漪槽（10 槽会被瞬间刷满 ⇒
     //   敌人入水/子弹落水的强涟漪被挤掉，看起来"完全没反应"）。
     //   敌人只在**入水瞬间**给一次波纹（见上），后续涉水不再冒泡。
     const movedSpeed = dt > 1e-3 ? Math.hypot(p.x - prevX, p.z - prevZ) / dt : 0;
@@ -78,7 +78,7 @@ export class WaterFx {
       const gap = 340 - Math.min(movedSpeed, 10) * 28; // 慢走 0.3s 一泛，快跑 ~0.2s
       if (now - rec.rippleMs >= gap) {
         rec.rippleMs = now;
-        sharedWaterMaterial.addImpact(p.x, p.z, Math.min(0.55, 0.28 + movedSpeed * 0.06));
+        sharedWaterMaterial.addImpact(p.x, p.z, Math.min(0.55, 0.28 + movedSpeed * 0.06), true);
         // ★ 涉水声不再按节拍点播（0.73s 素材 @330ms = 多层叠着响的糊声）→ 改走
         //   连续循环轨，见 wade（慢放比例每次入水随机）。
       }
@@ -129,11 +129,12 @@ export class WaterFx {
     stopLoopSfx('waterSwim');
   }
 
-  /** ★ 命中点附近水面剧烈波动（子弹落水；原 WorldMode.agitateWaterNear） */
-  agitateNear(x: number, z: number, r = 0.6): void {
+  /** ★ 命中点附近水面剧烈波动（子弹落水；原 WorldMode.agitateWaterNear）
+   *  @param fromPlayer 玩家侧产生（玩家/友军子弹、祖宗挖矿）⇒ 涟漪不设上限 */
+  agitateNear(x: number, z: number, r = 0.6, fromPlayer = true): void {
     const hit = this.waterPointWithin(x, z, r);
     if (!hit) return;
-    sharedWaterMaterial.addImpact(hit.x, hit.z, 1.4);
+    sharedWaterMaterial.addImpact(hit.x, hit.z, 1.4, fromPlayer);
   }
 
   /** 命中点及半径 r 的十字采样内找水面；返回最近水面点，无则 null */

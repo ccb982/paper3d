@@ -38,8 +38,8 @@ export interface CombatSystemDeps {
   spawnSentinelAt(x: number, z: number): void;
   /** 静态命中掉落结算（WorldMode.spawnItemDrops） */
   spawnItemDrops(impact: ImpactReport): void;
-  /** 命中点附近水面波动（WaterFx.agitateNear） */
-  agitateWaterNear(x: number, z: number): void;
+  /** 命中点附近水面波动（WaterFx.agitateNear）★ fromPlayer=false ⇒ 敌人涟漪有上限 */
+  agitateWaterNear(x: number, z: number, fromPlayer: boolean): void;
   /** 代理命中伤害数字（世界飘字） */
   showAgentDamage(x: number, y: number, z: number, dmg: number): void;
   /**
@@ -87,14 +87,22 @@ export class CombatSystem {
     }
     // ★ 敌方弹（弩箭等）打地形：不改造地形、不掉落 —— 否则玩家能靠敌人弹"挖矿"
     //   （命中特效仍由 BulletEntity.hitFx 播放，反馈不缺）
-    if (self.camp === 'enemy') return;
+    // ★★ 2026-12-07：敌方弹**也要水面涟漪**（只是有上限），所以这里不再直接 return，
+    //   先 resolveImpact（只读）判水面，再决定要不要动地形。
+    const enemyBullet = self.camp === 'enemy';
     const impact = this.deps.chunks.resolveImpact(point.x, point.y, point.z);
+    if (enemyBullet) {
+      // hit = 真打在水面；edge = 落在岸边（涟漪点会就近吸附到水面）⇒ 两者都给涟漪
+      if (impact.water !== 'none') this.deps.agitateWaterNear(point.x, point.z, false);
+      return;
+    }
     this.deps.chunks.playBulletImpact(impact); // 地形修改：消费解析结果（含地块资格门；capHit 走挖洞顶）
     // ★ 击地 / 击水音：water='hit' = 真打在水面上 → 水花；
     //   'edge'（岸边地块）和 'none' 都算打到实地 → 击地音（水面另有波动，不重复响）
     if (impact.water === 'hit') playSfx('bulletWater', 70);
     else playSfx('bulletGround');
-    this.deps.agitateWaterNear(point.x, point.z); // 水面波动
+    // ★ 玩家/友军子弹的涟漪**不设上限**（fromPlayer=true）
+    this.deps.agitateWaterNear(point.x, point.z, true); // 水面波动
     if (!impact.capHit) this.deps.spawnItemDrops(impact); // 掉落：ground/water/crystal 全来自报告（洞顶不掉）
   }
 
