@@ -34,6 +34,7 @@ import { stage2PostureTarget } from './stage2IK';
 import { governStage2Ref } from './stage2RefGovernor';
 import { updateFootAnchor, publishFootAnchors, getFootAnchor, anchorAnklePos } from './footGrip';
 import { updateStage0, getStage0 } from './stage0Frame';
+import { getAnklePosture } from './anklePosture';
 import { stage1Frame } from './stage1Frame';
 import { footGripPerturbation } from './footGripPerturbation';
 import { resetFootPoseRefs } from './stage0';
@@ -71,6 +72,8 @@ const _handoff = new WeakMap<CS, { t0: number; angles: Float64Array }>();
 const _supportHipTarget = new WeakMap<CS, { l: number; r: number }>();
 const _contactPhase = new WeakMap<CS, { l: ContactState; r: ContactState }>();
 const _postureLatRef = new WeakMap<CS, { l: { hip0: number; hip1: number; knee0: number; knee1: number }; r: { hip0: number; hip1: number; knee0: number; knee1: number } }>();
+const _hip0Load = new WeakMap<CS, { bias: number; t: number; eLp: number }>();
+const _footYawRef = new WeakMap<CS, { l: number; r: number }>();
 const _supportHandoffT = new WeakMap<CS, number>();
 const _supportHipYRef = new WeakMap<CS, number>();
 const _supportHipYPrev = new WeakMap<CS, number>();
@@ -643,7 +646,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   publishFootAnchors(w);
   updateStage0(w, ctl);
   const st0 = getStage0(w, ctl);
-  const stage1 = stage1Frame(w, st0, w.sk.massTotal);
+  const stage1 = stage1Frame(w, st0, w.sk.massTotal, fzBudget);
   const stage1Cmd = stage1.target.feasible
     ? buildPdSupportFeedforward(w, st0, stage1.target, stage1.plan)
     : emptyPdSupportFeedforward();
@@ -846,6 +849,48 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       : 0;
     (globalThis as { __SQC_STAGE2_DAMP_AUTH?: { l: number; r: number } }).__SQC_STAGE2_DAMP_AUTH = { l: auth, r: auth };
   }
+  const hip0LoadOn = num('SQC_HIP0_LOAD_CTL', 0) !== 0;
+  let hip0LoadBias = 0;
+  let hip0LoadFF = 0;
+  if (hip0LoadOn) {
+    const fzDeltaAct = fcL.fzFiltered - fcR.fzFiltered;
+    const stage1Delta = stage1.target.feasible ? stage1.target.fzL - stage1.target.fzR : null;
+    const fromStage1 = num('SQC_HIP0_LOAD_FROM_STAGE1', 0) !== 0 && stage1Delta !== null;
+    const fzDeltaTgt = fromStage1 ? stage1Delta! : (fzBudget.valid ? fzBudget.delta : 0);
+    const dead = Math.abs(num('SQC_HIP0_LOAD_DEAD', 20));
+    const eRaw = fzDeltaTgt - fzDeltaAct;
+    const e = Math.abs(eRaw) < dead ? 0 : eRaw;
+    const mZL = fcL.copHalfZ - Math.abs(fcL.copZFiltered - fcL.footZ);
+    const mZR = fcR.copHalfZ - Math.abs(fcR.copZFiltered - fcR.footZ);
+    const mZ = Math.min(mZL, mZR);
+    const marginAuth = Math.max(0, Math.min(1, mZ / Math.abs(num('SQC_HIP0_LOAD_MARGIN', 0.02))));
+    const supportAuth = Math.max(0, Math.min(1, stage1.out.supportScale));
+    const hipAuth = Math.max(0, Math.min(1, Math.min(stage1.out.hipTauReserveL, stage1.out.hipTauReserveR) / Math.abs(num('SQC_HIP0_LOAD_HIP_TAU', 20))));
+    const auth = marginAuth * supportAuth * hipAuth;
+    const sign = num('SQC_HIP0_LOAD_SIGN', 1) >= 0 ? 1 : -1;
+    let stLd = _hip0Load.get(st);
+    if (!stLd) { stLd = { bias: 0, t: w.clock, eLp: 0 }; _hip0Load.set(st, stLd); }
+    const dtL = Math.max(1e-4, Math.min(0.05, w.clock - stLd.t));
+    stLd.t = w.clock;
+    const tauE = Math.abs(num('SQC_HIP0_LOAD_TAU', 0.12));
+    stLd.eLp += (e - stLd.eLp) * (tauE > 1e-6 ? 1 - Math.exp(-dtL / tauE) : 1);
+    const eUse = stLd.eLp;
+    const raw = auth * sign * Math.abs(num('SQC_HIP0_LOAD_K', 0.0002)) * eUse;
+    const cap = Math.abs(num('SQC_HIP0_LOAD_CAP', 0.08));
+    const want = Math.max(-cap, Math.min(cap, raw));
+    const slew = Math.abs(num('SQC_HIP0_LOAD_SLEW', 1.5)) * dtL;
+    stLd.bias += Math.max(-slew, Math.min(slew, want - stLd.bias));
+    hip0LoadBias = stLd.bias;
+    const ffK = Math.abs(num('SQC_HIP0_LOAD_FF_K', 0.05));
+    const ffCap = Math.abs(num('SQC_HIP0_LOAD_FF_CAP', 40));
+    hip0LoadFF = Math.max(-ffCap, Math.min(ffCap, auth * sign * ffK * eUse));
+    (globalThis as { __SQC_HIP0_LOAD?: unknown }).__SQC_HIP0_LOAD = {
+      t: w.clock, tgtDelta: +fzDeltaTgt.toFixed(1), actDelta: +fzDeltaAct.toFixed(1),
+      e: +e.toFixed(1), eUse: +eUse.toFixed(1), bias: +hip0LoadBias.toFixed(4), ff: +hip0LoadFF.toFixed(1), auth: +auth.toFixed(3),
+      margin: +mZ.toFixed(4), support: +stage1.out.supportScale.toFixed(3),
+      src: fromStage1 ? 'stage1' : 'budget',
+    };
+  }
   for (const s of ['l', 'r'] as const) {
     const hi = di(w, `hip_${s}`, 2);
     const ki = di(w, `knee_${s}`, 2);
@@ -859,13 +904,16 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const sideSign = latMirror ? (s === 'l' ? 1 : -1) : 1;
     const hip0Lat = Math.max(-Math.abs(num('SQC_STAGE2_HIP0_ROLL_CAP', 0.025)), Math.min(Math.abs(num('SQC_STAGE2_HIP0_ROLL_CAP', 0.025)), sideSign * latSign * Math.abs(num('SQC_STAGE2_HIP0_ROLL_K', 0.3)) * latErr));
     const knee0Lat = Math.max(-Math.abs(num('SQC_STAGE2_KNEE0_ROLL_CAP', 0.0)), Math.min(Math.abs(num('SQC_STAGE2_KNEE0_ROLL_CAP', 0.0)), sideSign * latSign * Math.abs(num('SQC_STAGE2_KNEE0_ROLL_K', 0.0)) * latErr));
-    pdg.hip.hip0(s, lrHip0 + hp0 + hip0Lat, Math.abs(num('SQC_HIP0_KP', 1200)), Math.abs(num('SQC_HIP0_KD', 20)), Math.abs(num('SQC_HIP0_CAP', 150)), 'squat.hip0', 0, PRI.reflex, 1);
+    const rollBias = hip0LoadOn ? 0 : hip0Lat;
+    const loadBias = hip0LoadOn ? sideSign * hip0LoadBias : 0;
+    const loadFf = hip0LoadOn ? sideSign * hip0LoadFF : 0;
+    pdg.hip.hip0(s, lrHip0 + hp0 + rollBias + loadBias, Math.abs(num('SQC_HIP0_KP', 1200)), Math.abs(num('SQC_HIP0_KD', 20)), Math.abs(num('SQC_HIP0_CAP', 150)), 'squat.hip0', loadFf, PRI.reflex, 1);
     const hp1 = (stage2HipPolicy(w) as Record<'l' | 'r', { hip1Bias?: number }> | undefined)?.[s]?.hip1Bias ?? 0;
     pdg.hip.hip1(s, lrHip1 + hp1, Math.abs(num('SQC_HIP1_ROLL_KP', 600)), Math.abs(num('SQC_HIP1_ROLL_KD', 30)), Math.abs(num('SQC_HIP1_CAP', 80)), 'squat.hip1', 0);
     pdg.shank.knee0(s, lr.knee0 + knee0Lat, 300, 12, Math.abs(num('SQC_KNEE0_CAP', 100)), 'squat.knee0');
     (globalThis as { __SQC_STAGE2_HIP0_LAT?: unknown }).__SQC_STAGE2_HIP0_LAT = {
       ...((globalThis as { __SQC_STAGE2_HIP0_LAT?: Record<string, unknown> }).__SQC_STAGE2_HIP0_LAT ?? {}),
-      [s]: { roll: +latErr.toFixed(4), hip0: +hip0Lat.toFixed(4), knee0: +knee0Lat.toFixed(4), t: w.clock },
+      [s]: { roll: +latErr.toFixed(4), hip0: +hip0Lat.toFixed(4), knee0: +knee0Lat.toFixed(4), load: +loadBias.toFixed(4), t: w.clock },
     };
     pdg.shank.knee1(s, lr.knee1, Math.abs(num('SQC_KNEE1_ROLL_KP', 400)), Math.abs(num('SQC_KNEE1_ROLL_KD', 20)), Math.abs(num('SQC_KNEE1_CAP', 80)), 'squat.knee1');
     const legS = _legRef.get(st)?.[s] ?? captureShankLeg(w, s);
@@ -1063,6 +1111,61 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         (globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND = {
           ...((globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND ?? {}),
           [`foot_${s}/${ax}`]: { ...footPdCmd, q: d.angle },
+        };
+      }
+      if (num('SQC_STAGE1_FOOT_YAW_HOLD', 0) !== 0) {
+        const j1 = w.body.dofByName(`foot_${s}`, 1);
+        if (j1 >= 0) {
+          let yaw = _footYawRef.get(st);
+          if (!yaw) { yaw = { l: Number.NaN, r: Number.NaN }; _footYawRef.set(st, yaw); }
+          const cur = w.body.dofs[j1]!;
+          if (s === 'l' && !Number.isFinite(yaw.l)) yaw.l = cur.angle;
+          if (s === 'r' && !Number.isFinite(yaw.r)) yaw.r = cur.angle;
+          const footYawCmd = {
+            target: s === 'l' ? yaw.l : yaw.r,
+            kp: Math.abs(num('SQC_FOOT_YAW_KP', 40)),
+            kd: Math.abs(num('SQC_FOOT_YAW_KD', 10)),
+            cap: Math.max(1, cur.tauMax), ff: 0, src: 'stage1.foot1', pri: PRI.direct,
+          };
+          pdg.shank.footCommand(s, 1, footYawCmd, true);
+          (globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND = {
+            ...((globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND ?? {}),
+            [`foot_${s}/1`]: { ...footYawCmd, q: cur.angle },
+          };
+        }
+      }
+    }
+    if (!useStage1 && num('SQC_STAGE1_FOOT_FALLBACK', 0) !== 0) {
+      const ap = getAnklePosture(w, st0, s);
+      for (const ax of [0, 2] as const) {
+        const j = w.body.dofByName(`foot_${s}`, ax);
+        if (j < 0) continue;
+        const d = w.body.dofs[j]!;
+        const target = ax === 0 ? ap.ref0 : ap.ref2;
+        const cmd = {
+          target,
+          kp: Math.abs(num(ax === 0 ? 'SQC_FOOT_FALLBACK_KP0' : 'SQC_FOOT_FALLBACK_KP2', ax === 0 ? 400 : 800)),
+          kd: Math.abs(num(ax === 0 ? 'SQC_FOOT_FALLBACK_KD0' : 'SQC_FOOT_FALLBACK_KD2', ax === 0 ? 40 : 80)),
+          cap: Math.max(1, d.tauMax), ff: 0, src: `stage1.foot${ax}`, pri: PRI.direct,
+        };
+        pdg.shank.footCommand(s, ax, cmd, true);
+        (globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND = {
+          ...((globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND ?? {}),
+          [`foot_${s}/${ax}`]: { ...cmd, q: d.angle },
+        };
+      }
+      const j1 = w.body.dofByName(`foot_${s}`, 1);
+      if (j1 >= 0) {
+        let yaw = _footYawRef.get(st);
+        if (!yaw) { yaw = { l: Number.NaN, r: Number.NaN }; _footYawRef.set(st, yaw); }
+        const cur = w.body.dofs[j1]!;
+        if (s === 'l' && !Number.isFinite(yaw.l)) yaw.l = cur.angle;
+        if (s === 'r' && !Number.isFinite(yaw.r)) yaw.r = cur.angle;
+        const cmd = { target: s === 'l' ? yaw.l : yaw.r, kp: 40, kd: 10, cap: Math.max(1, cur.tauMax), ff: 0, src: 'stage1.foot1', pri: PRI.direct };
+        pdg.shank.footCommand(s, 1, cmd, true);
+        (globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND = {
+          ...((globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND ?? {}),
+          [`foot_${s}/1`]: { ...cmd, q: cur.angle },
         };
       }
     }
