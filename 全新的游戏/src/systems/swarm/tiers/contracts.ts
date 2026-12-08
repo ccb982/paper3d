@@ -14,10 +14,7 @@ import type { AgentSnapshot, AgentSpawnData } from '../AgentPool';
 import type { MobRole } from '../engine/contracts';
 import type { SquadType } from '../../../entity/SwarmUnit';
 
-export type TierId = 'L1' | 'L2' | 'L3';
-
-/** 成员名册项（未物化也可存在；uid = 0 → 物化时由池/注册口分配） */
-export interface TierCarryMember {
+/** 成员名册项（未物化也可存在；uid = 0 → 物化时由池/注册口分配） */export interface TierCarryMember {
   uid: number;
   hp: number;
   maxHp: number;
@@ -40,14 +37,10 @@ export interface TierCarry {
   members: TierCarryMember[];
 }
 
-/** 档间转换唯一接口：返回 = 是否成功（实现见 Flux；接线在 main） */
+/** 档间转换唯一接口：返回 = 是否成功（实现见 Flux；接线在 main）
+ *  ★ 2026-12-08 清理：只剩**活的** L1→L2 展开；
+ *    L3↔L2 的换载体走 SwarmTierPort.promote/demote（SwarmSystem → WorldSpawner）。 */
 export interface TierHandover {
-  /** L3→L2：实体回收成代理（成员逐个回池） */
-  demoteToL2(c: TierCarry): boolean;
-  /** L2→L3：代理升格成实体（队长 + 名册逐个） */
-  promoteToL3(c: TierCarry): boolean;
-  /** L2→L1：收缩为队长单点（成员转名册；聚合信息已在名册里） */
-  collapseToL1(c: TierCarry): boolean;
   /** L1→L2：按预留槽位物化成员代理（挂回既有队） */
   expandFromL1(c: TierCarry): boolean;
 }

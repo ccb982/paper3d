@@ -320,6 +320,16 @@ export class SwarmBatch {
       //   末尾 mesh.count = counters[m] 就会把「空槽」也画出来（错位 + 闪烁）。
       const w = Math.max(0.05, pool.scale[i]);
       const h = w * batch.aspect;
+      // ★★ 2026-12-08 收敛：**先距离/视锥，后采样地面/飞行高度**。
+      //   高度提示用上一帧的 pool.y（地面/悬停高度都已写回）；被裁掉的代理不再白跑 groundAt。
+      if (vis) {
+        if (vis.distance(pool.x[i], pool.z[i]) > maxDist) continue;
+        if (!vis.isVisible(pool.x[i], pool.y[i] + h * 0.5, pool.z[i])) continue;
+      } else {
+        const dxp = pool.x[i] - focusX;
+        const dzp = pool.z[i] - focusZ;
+        if (dxp * dxp + dzp * dzp > maxDist2) continue;
+      }
       const gy = groundAt(pool.x[i], pool.z[i], pool.y[i]); // ★ y 提示选层（浮空洞顶）
       // ★ 空中层（2026-09-18）：飞行兵**不贴地** —— 以地表高 + 悬停高度（+ 个体相位错开的
       //   上下浮动）定位；地面兵照旧贴地回写（渲染与逻辑同源）。
@@ -335,17 +345,6 @@ export class SwarmBatch {
           + Math.sin(time * AIR_BOB_RATE + pool.phase[i] * 6.2831853) * AIR_BOB_AMP;
       }
       pool.y[i] = baseY;
-      // ★★ 视锥判定（与实体共用同一份判据 services/visibility.ts）：
-      //   · 距离粗筛（**相机**距离，与实体路径同口径；血条另用玩家焦点半径）
-      //   · 真 3D 视锥（含 y；飞行兵用其实际高度）
-      if (vis) {
-        if (vis.distance(pool.x[i], pool.z[i]) > maxDist) continue;
-        if (!vis.isVisible(pool.x[i], baseY + h / 2, pool.z[i])) continue;
-      } else {
-        const dxp = pool.x[i] - focusX;
-        const dzp = pool.z[i] - focusZ;
-        if (dxp * dxp + dzp * dzp > maxDist2) continue;
-      }
       const idx = counters[mob]++;
       // ★ 接地补偿：底透明余量 → 实例整体下沉（与 L3 实体 FTXQuad.setGroundSink 同口径）
       const sinkWorld = batch.sink > 0 ? batch.sink : batch.sinkFrac * h;

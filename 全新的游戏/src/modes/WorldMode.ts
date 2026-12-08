@@ -69,6 +69,7 @@ import { GroundStationaryAlly } from '../entity/ally/GroundStationaryAlly';
 import { allySystem } from '../systems/ally/AllySystem';
 import { WaterFx } from '../systems/world/WaterFx';
 import { CharacterClamp } from '../systems/world/CharacterClamp';
+import { auditLodBodies } from '../systems/world/LodAuthority';
 import { CombatSystem } from '../systems/combat/CombatSystem';
 import { BaseScene, type BaseStation } from '../ui/base/BaseScene';
 import { RoomPostFx } from '../services/render/RoomPostFx';
@@ -211,8 +212,6 @@ export const worldPerf = {
 
 /** ★ 水面 program 是否已预载（模块级：同一页面只做一次，符合「每天预载」语义） */
 let waterProgramPrewarmed = false;
-/** ★ LOD 不变量审计节拍（可见实体必须刚体启用；0.5s 一次） */
-let bodyAuditAcc = 0;
 /** ★ 死亡实例预热完成后，补一次全场景 program 预热（死亡材质晚于航行期那次 compileAsync） */
 let deathShaderPrewarmed = false;
 /** ★ 卡顿取证日志节流（1s 最多一条） */
@@ -907,12 +906,17 @@ export class WorldMode implements IGameMode {
     //     ⇒ 125~220m 带内两者结论相反 ⇒ 敌人反复升降 ⇒ 实体贴片与代理贴片交替出现
     //     ⇒ 「真身不知道在哪」+ 「一闪一闪」。
     //   现在：升格与降格共用同一个判据 + 滞回半径（PROMOTE 110 / DEMOTE 125）。
-    this.swarmHooks.inView = (x: number, z: number): boolean => {
+    this.swarmHooks.inView = (x: number, y: number, z: number): boolean => {
       const vis = this.vis;
       if (!vis) return false;
-      // ★ 与实体裁剪同高（VIS_BODY_H）——三者高度必须一致，否则边界上结论打架 ⇒ 反复升降
-      const y = this.raster.surfaceHeightAtFor(x, z, 0) + VIS_BODY_H;
+      // ★ y 由代理自己给（地面 = 脚底+1；空中 = 悬停高度+1）——别用地面高度判飞行兵
       return vis.shouldBeEntity(x, z, false, y);
+    };
+    // ★ 纯视锥（不含距离/升格）：出视锥 → L1 冻结，不渲染/不锁定/不可命中
+    this.swarmHooks.inFrustum = (x: number, y: number, z: number): boolean => {
+      const vis = this.vis;
+      if (!vis) return true;   // 未构建时不要误冻
+      return vis.isVisible(x, y, z);
     };
     // ★ 步骤 5：队长标记镜像（池侧选举/接任 → L3 实体）
     this.swarmHooks.onLeaderChanged = (uid, isLeader) => this.spawner.setLeaderFlag(uid, isLeader);
@@ -1167,6 +1171,7 @@ export class WorldMode implements IGameMode {
       physics: this.physics,
       swarm: this.swarm,
       enemies: () => this.enemies,   // ★ LOD 兜底：可见但刚体未启用的实体
+      vis: () => this.vis,           // ★ 统一可见性（锁定/命中/批量渲染同源）
       bullets: this.bullets,
       // ★ 全部子弹池（地形兜底扫掠用；玩家/友军/敌方弹走同一条判据）
       allBulletPools: [this.bullets, this.enemyBullets, this.enemyBolts],
@@ -2017,17 +2022,8 @@ export class WorldMode implements IGameMode {
         void this.renderer.compileAsync(this.scene!, this.camera).catch(() => { /* 失败不阻塞 */ });
       }
       CharacterFxManager.bakeClipStep(); // 死亡特效：池推进 + 基地没烘完则战场继续烘
-      // ★ LOD 不变量审计：可见实体必须刚体启用（否则"看得见、子弹打不中"）
-      bodyAuditAcc += dt;
-      if (bodyAuditAcc >= 0.5) {
-        bodyAuditAcc = 0;
-        for (const e of this.enemies) {
-          if (e.visible && !e.bodyActive && !e.dead) {
-            e.setBodyActive(true);
-            console.warn('[LOD] 可见实体刚体未启用 → 已自动修复');
-          }
-        }
-      }
+      // ★ LOD 载体权威审计（可见⇔刚体；隐藏+代理⇒让出刚体）—— 0.5s 节流在模块内
+      auditLodBodies(this.enemies, this.swarm, dt);
     }
 
     const _t6 = performance.now();
@@ -2362,6 +2358,7 @@ export class WorldMode implements IGameMode {
       // ★ 城墙/墙不影响射击判定线（2026-09-19）：准星射线跳过墙（含遮挡校验），
       //   与"我方近墙射击无视墙"同一口径；子弹物理仍按实心处理（敌弹照常被挡）
       (e) => e.camp === 'player' || e.camp === 'ally' || e instanceof CoverEntity,
+      this.vis,
     );
   }
 

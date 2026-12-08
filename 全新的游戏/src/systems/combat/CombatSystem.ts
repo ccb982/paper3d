@@ -16,6 +16,7 @@ import type { ChunkManager, ImpactReport } from '../../services/map/ChunkManager
 import { playSfx } from '../../services/audio/Sfx';
 import type { SwarmSystem } from '../swarm/SwarmSystem';
 import type { EntityBase } from '../../entity/EntityBase';
+import type { Visibility } from '../../services/visibility';
 import { sweepTerrainCrossing, terrainNormalAt } from '../../services/combat/TerrainSweep';
 
 /**
@@ -29,6 +30,8 @@ export interface CombatSystemDeps {
   swarm: SwarmSystem;
   /** ★ LOD 兜底：可见实体列表（只在"可见但刚体未启用"的脱钩状态用） */
   enemies?: () => readonly EntityBase[];
+  /** ★ 统一可见性判据（锁定/命中/批量渲染唯一口径）；返回 null = 本帧未构建 */
+  vis?: () => Visibility | null;
   /** 玩家/友军子弹池（代理线段判定只扫这个池；敌方弹不参与） */
   bullets: BulletManager;
   /**
@@ -118,8 +121,13 @@ export class CombatSystem {
   private hitAgentOnSegment(b: import('../../services/combat/BulletEntity').BulletEntity,
     x0: number, z0: number, x1: number, z1: number, y0: number, y1: number): boolean {
     if (b.camp === 'enemy') return false;
+    const vis = this.deps.vis?.() ?? null;
+    // ★ 只允许"可渲染/可锁定"的 L2 代理参战（>140m 或出视锥的 L1 不再被命中）
+    const filter = vis
+      ? (i: number) => this.deps.swarm.agentTargetable(i, vis)
+      : undefined;
     const idx = this.deps.swarm.count > 0
-      ? this.deps.swarm.hitTestSegment(x0, z0, x1, z1, b.hitRadius)
+      ? this.deps.swarm.hitTestSegment(x0, z0, x1, z1, b.hitRadius, filter)
       : -1;
 
     // ★★ 实体兜底（2026-12-08）——只兜两类，正常实体不参与，避免双命中：
@@ -135,6 +143,7 @@ export class CombatSystem {
       for (let i = 0; i < list.length; i++) {
         const e = list[i];
         if (!e.visible || e.dead) continue;
+        if (vis && !vis.renderable(e.position.x, e.position.y + 1.0, e.position.z)) continue;
         const isAir = (e as unknown as { isAir?: boolean }).isAir === true;
         if (!isAir && e.bodyActive) continue;
         const sh = (e.collisionVolume as unknown as {

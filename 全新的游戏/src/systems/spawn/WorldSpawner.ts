@@ -859,16 +859,6 @@ export class WorldSpawner implements SwarmTierPort {
     return this.byUid.get(uid) ?? null;
   }
 
-  /** L3→L2：隐藏（停渲染，不销毁不搬池）
-   *  ★ 2026-12-08：**不动刚体**。L3→L2 后实体仍可能是碰撞权威（并非每个成员都有代理）；
-   *    停刚体会造成"看得见但子弹穿过"。刚体由 `tierStash`（L1）负责停用。 */
-  hideByUid(uid: number): boolean {
-    const e = this.byUid.get(uid);
-    if (!e) return false;
-    e.visible = false;
-    return true;
-  }
-
   /** L2→L3：显示（复用既有对象，不重建）
    *  ★ 刚体必须同步启用并重定位：否则"看得见、子弹直接穿过"（远程术士穿模根因）。 */
   showByUid(uid: number): boolean {
@@ -880,19 +870,6 @@ export class WorldSpawner implements SwarmTierPort {
     e.visible = true;
     e.setBodyActive(true);
     return true;
-  }
-
-  /** L1 收纳：移出在场名单、存进对象仓（纹理/血条保留）；返回血量供名册回填。
-   *  ★ 必须走 `tierStash()`（2026-10-01）：冻结模拟 + **停用刚体**——
-   *  否则停车位留下看不见的实心刚体，子弹被它挡下（命中按静态世界结算）。 */
-  stashByUid(uid: number): { hp: number; maxHp: number } | null {
-    const e = this.byUid.get(uid);
-    if (!e) return null;
-    const idx = this.deps.enemies.indexOf(e);
-    if (idx >= 0) this.deps.enemies.splice(idx, 1);
-    e.tierStash();
-    this.tierStash.set(uid, e);
-    return { hp: e.hp, maxHp: e.maxHp };
   }
 
   /** 离开 L1：取出复用（原地复活；无 → false，调用方物化）。

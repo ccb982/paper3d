@@ -44,6 +44,7 @@ export class CrowdGrid {
   segmentHit(
     pool: AgentPool,
     x0: number, z0: number, x1: number, z1: number, r: number,
+    filter?: (i: number) => boolean,
   ): number {
     const dx = x1 - x0, dz = z1 - z0;
     const len2 = dx * dx + dz * dz;
@@ -58,6 +59,7 @@ export class CrowdGrid {
           const arr = this.buckets.get(cellKey(cx + ox, cz + oz));
           if (!arr) continue;
           for (const j of arr) {
+            if (filter && !filter(j)) continue;
             const rr = r + pool.scale[j] * 0.45;
             const ddx = pool.x[j] - x0, ddz = pool.z[j] - z0;
             const d2 = ddx * ddx + ddz * ddz;
@@ -84,6 +86,7 @@ export class CrowdGrid {
           for (const j of arr) {
             if (seen.has(j)) continue;
             seen.add(j);
+            if (filter && !filter(j)) continue;
             const rr = r + pool.scale[j] * 0.45;
             const px = pool.x[j], pz = pool.z[j];
             const tp = Math.max(0, Math.min(1, ((px - x0) * dx + (pz - z0) * dz) / len2));

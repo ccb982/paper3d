@@ -150,12 +150,9 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
   });
   setTierHandover(new Flux({
     hasEntity: (uid) => (spawner.entityByUid(uid) ?? null) !== null,
-    hideEntity: (uid) => spawner.hideByUid(uid),
     showEntity: (uid) => spawner.showByUid(uid),
-    stashEntity: (uid) => spawner.stashByUid(uid),
     unstashEntity: (uid) => spawner.unstashByUid(uid),
     hasInPool: (uid) => { const pl = swarm.pool; for (let i = 0; i < pl.count; i++) if (pl.swarmUid[i] === uid) return true; return false; },
-    takeFromPool: (uid) => swarm.takeAgent(uid),
     putToPool: (data) => swarm.spawn(data as never, false) >= 0,
   }));
 

@@ -8,6 +8,7 @@
 
 import { RasterMap } from '../../services/map/RasterMap';
 import type { Visibility } from '../../services/visibility';
+import { TIER_DEMOTE_DIST } from '../../services/visibility';
 import { simNow } from '../../services/SimClock';
 import { entityPerf } from '../../entity/EntityPerf';
 import { eventBus } from '../../core/EventBus';
@@ -73,7 +74,10 @@ export interface SwarmHooks {
   melee: (targetKind: number, dmg: number, x: number, z: number) => void;
   /** ★ 升格可见性钩子（2026-09-25 用户定："玩家视野内变实体"）：给了就用它判升格；
    *  未给 → 回退原口径（离焦点 playerX/Z < L3_RADIUS）。降格由模式层 tickDemote 判。 */
-  inView?: (x: number, z: number) => boolean;
+  inView?: (x: number, y: number, z: number) => boolean;
+  /** ★ 纯视锥判据（不含距离/升格逻辑）：出视锥 → L1 冻结（不渲染/不锁定/不可命中）
+   *  y 由代理自己给（地面 = pool.y+1；空中 = 悬停高度+1），避免飞行兵用地面高度判错。 */
+  inFrustum?: (x: number, y: number, z: number) => boolean;
   /** ★ 相机位置（分层 LOD 第二参照；用户定 2026-09-27） */
   camX?: number;
   camZ?: number;
@@ -99,6 +103,10 @@ export interface SwarmHooks {
 const _flow = { x: 0, z: 0 };
 /** ★ 统一决策内核输出 scratch（零分配） */
 const _run: DirectiveRun = { moveIdx: 255, move: 'hold', fire: false, inRange: false };
+/** ★ 实体名额里预留给"击中升格"的数量：距离升格不得占用这批名额，
+ *  否则被击中的 L2 代理排不上队（只有白闪、没有实体反馈）。 */
+const HIT_PROMOTE_RESERVE = 2;
+
 export class SwarmSystem {
   /** ★ 蜂群伤亡账本（引擎直管）：敌人总数 / 击杀 / 回收的唯一口径（2026-09-20） */
   readonly ledger = new SwarmLedger();
@@ -215,20 +223,6 @@ export class SwarmSystem {
     this.squads.syncMember(data.uid, this.pool.hp[i], this.pool.maxHp[i], data.x, data.z, 0);
     this.syncLeaderFlags(squad.id);
     return i;
-  }
-
-  /** 降格：实体 → 代理（模式层回收实体时调用） */
-  /** ★ 档间交接（P-Flux，用户定 2026-09-27）：**取走**池代理（换载体：不计回收、不销编制）。
-   *  升格到 L3 时调用——人还在（同 uid 变实体），小队归属保留。 */
-  takeAgent(uid: number): AgentSnapshot | null {
-    const p = this.pool;
-    for (let i = 0; i < p.count; i++) {
-      if (p.swarmUid[i] !== uid) continue;
-      const snap = p.snapshot(i);
-      this.removeAgent(i, false);   // 换载体：保留小队归属/队长
-      return snap;
-    }
-    return null;
   }
 
   /** 降格：实体 → 代理（模式层回收实体时调用；返回 false = 池满未入池——
@@ -421,8 +415,10 @@ export class SwarmSystem {
       }
 
       // ---- 升格（可见性/近焦点 + 实体空位 + 帧预算）----
-      const visible = hooks.inView ? hooks.inView(p.x[i], p.z[i]) : dFocus2 < nearR2;
-      if (visible && hooks.entityCount + promotes < l3Cap && promotes < promoteBudget) {
+      const visible = hooks.inView ? hooks.inView(p.x[i], p.y[i] + 1.0, p.z[i]) : dFocus2 < nearR2;
+      // ★ 给"击中升格"预留名额：距离升格不能把实体名额占满，
+      //   否则"被击中的 L2"排不上队（只白闪、不升格）——命中反馈优先级更高。
+      if (visible && hooks.entityCount + promotes < l3Cap - HIT_PROMOTE_RESERVE && promotes < promoteBudget) {
         const snap = p.snapshot(i);
         this.removeAgent(i, false);   // ★ 升格 = 换载体：保留小队归属/队长
         hooks.tierPort?.promote(snap);
@@ -439,8 +435,12 @@ export class SwarmSystem {
         { x: hooks.shipX, z: hooks.shipZ },
         { x: hooks.playerX, z: hooks.playerZ },
         { x: hooks.camX ?? hooks.playerX, z: hooks.camZ ?? hooks.playerZ },
-      ]);
+      ], hooks.inFrustum ? hooks.inFrustum(p.x[i], p.y[i] + 1.0, p.z[i]) : true);
       p.tier[i] = tier;
+      // ★★ L1（>140 或出视锥）：**只冻结渲染与命中/锁定**，逻辑照常低频跑
+      //   （0.5Hz think / 1Hz move，见 SWARM.THINK_HZ / MOVE_HZ）——
+      //   行军、小队策略、远程开火不受影响，只是你看不见、打不到它。
+      //   ★ 不要在这里 `continue`：那会把整支远群钉死（波次从 144~170m 刷出）。
       // ---- 脑 tick（降频 + 个体相位抖动） ----
       p.thinkAcc[i] += dt;
       const thinkGap = 1 / SWARM.THINK_HZ[tier];
@@ -867,10 +867,14 @@ export class SwarmSystem {
   // 对外：子弹命中 / 承伤 / 警戒（P2）
   // ============================================================
 
-  /** 子弹线段命中代理（返回代理下标；-1 = 未命中） */
-  hitTestSegment(x0: number, z0: number, x1: number, z1: number, r: number): number {
+  /** 子弹线段命中代理（返回代理下标；-1 = 未命中）
+   *  ★ filter：调用方按 `Visibility.renderable` 过滤（只允许可渲染/可锁定的 L2 代理参战）。 */
+  hitTestSegment(
+    x0: number, z0: number, x1: number, z1: number, r: number,
+    filter?: (i: number) => boolean,
+  ): number {
     if (this.pool.count === 0) return -1;
-    return this.grid.segmentHit(this.pool, x0, z0, x1, z1, r);
+    return this.grid.segmentHit(this.pool, x0, z0, x1, z1, r, filter);
   }
 
   /** 代理承伤（防御减法 + 取整，与实体伤害管线同口径；死亡在下一帧 update 顶部结算） */
@@ -884,10 +888,11 @@ export class SwarmSystem {
       const now = simNow();   // ★ 模拟时钟（倍速同步）
       this.pool.noDemoteUntil[i] = now + AUTONOMY.UNIT_HOLD_S;
       this.noteHit(this.pool.squadId[i], now);
-      // ★ 步骤 6：被击升格（限 L3 范围）：近处代理挨打 → 本帧立即升格（下一帧生效）
+      // ★ 步骤 6：被击 → **升格**（L2 命中必须变成实体，否则只有白闪、没有实体表现/血条）。
+      //   门槛用**降格半径 125**（不是升格半径 110）：升完下一帧才不会被立刻降回去（不闪烁）。
       const dxp = this.pool.x[i] - this.lastPlayerX;
       const dzp = this.pool.z[i] - this.lastPlayerZ;
-      if (dxp * dxp + dzp * dzp <= SWARM.L3_RADIUS * SWARM.L3_RADIUS) {
+      if (dxp * dxp + dzp * dzp <= TIER_DEMOTE_DIST * TIER_DEMOTE_DIST) {
         this.pool.forcePromote[i] = 1;
       }
     }
@@ -898,6 +903,14 @@ export class SwarmSystem {
   agentX(i: number): number { return this.pool.x[i]; }
   agentY(i: number): number { return this.pool.y[i]; }
   agentZ(i: number): number { return this.pool.z[i]; }
+
+  /** ★★ 子弹/锁定统一入口：该代理是否可作为目标（与批量渲染同源判据）。
+   *  可锁定 = 距离 ≤ 140 ∧ 真 3D 视锥内；L1 远群 / 出视锥的代理一律不可锁定、不可命中。
+   *  ★ 锁定（TargetLock）与命中（CombatSystem）都走这里，避免两处各写一套判据再次脱钩。 */
+  agentTargetable(i: number, vis: Visibility | null | undefined): boolean {
+    if (!vis) return true;
+    return vis.renderable(this.pool.x[i], this.pool.y[i] + 1.0, this.pool.z[i]);
+  }
 
   /** ★ 代理稳定 uid（锁定用；升降格往返不变） */
   agentUid(i: number): number { return this.pool.swarmUid[i]; }

@@ -13,6 +13,7 @@
 import type { EntityManager } from '../../entity/EntityManager';
 import type { EntityBase } from '../../entity/EntityBase';
 import type { SwarmSystem } from '../../systems/swarm/SwarmSystem';
+import type { Visibility } from '../visibility';
 import { aimRaycast, raySphereHit } from './Targeting';
 import { BULLET_HIT_RADIUS } from './BulletEntity';
 
@@ -45,6 +46,8 @@ export function resolveTargetLock(
   exclude: EntityBase,
   maxDist: number,
   skipPhysics: (e: EntityBase) => boolean,
+  /** ★ 统一可见性：代理必须 renderable（≤140m ∧ 视锥内）才允许被锁定 */
+  vis?: Visibility | null,
 ): TargetLock | null {
   const hit = aimRaycast(em, {
     origin: ray.origin, dir: ray.dir, maxDist, exclude,
@@ -52,7 +55,8 @@ export function resolveTargetLock(
     //   L3→L2 只是 visible=false，实体仍留在 EntityManager 里（位置冻结）；
     //   只按 camp/kind 过滤会把**看不见的 L2 实体**锁进来 ⇒ 子弹追着冻结坐标飞，
     //   从可见代理身上穿过去。必须排除 !visible。
-    filter: (e) => e.camp === 'enemy' && e.entity.kind !== 'bullet' && e.visible,
+    filter: (e) => e.camp === 'enemy' && e.entity.kind !== 'bullet' && e.visible
+      && (!vis || vis.renderable(e.position.x, e.position.y + 1.0, e.position.z)),
     skipPhysics,
   });
 
@@ -72,6 +76,8 @@ export function resolveTargetLock(
   let bestIdx = -1;
   for (let i = 0; i < swarm.count; i++) {
     if (swarm.pool.hp[i] <= 0) continue;
+    // ★ 只锁可渲染/可命中的 L2 代理（L1 冻结层不参与锁定）
+    if (!swarm.agentTargetable(i, vis)) continue;
     const t = raySphereHit(
       ray.origin, ray.dir,
       { x: swarm.agentX(i), y: swarm.agentAimY(i), z: swarm.agentZ(i) },

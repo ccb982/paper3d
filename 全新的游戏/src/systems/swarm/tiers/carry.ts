@@ -7,7 +7,6 @@
 //   · 名册项 ← 载体：uid/hp/maxHp/slotRank。
 // ============================================================
 
-import type { AgentSnapshot } from '../AgentPool';
 import { formationOffset } from '../squad/Formation';
 import type { TierCarry, TierCarryMember, TierSpawnData } from './contracts';
 
@@ -51,11 +50,4 @@ export function spawnFromMember(c: TierCarry, m: TierCarryMember): TierSpawnData
     wanderSpeed: base.wanderSpeed ?? 2,
     tier: base.tier ?? 1,
   };
-}
-
-/** 快照 → 携带（调用方给队级信息与名册；队长项固定 rank 0） */
-export function carryFrom(
-  squadId: number, leader: AgentSnapshot, members: TierCarryMember[], role: TierCarry['role'], squadType: TierCarry['squadType'],
-): TierCarry {
-  return { squadId, role, squadType, mobIndex: leader.mobIndex, alive: members.length, leader, members };
 }

@@ -162,6 +162,15 @@ export class Visibility {
     return this.frustum.intersectsSphere(this.sphere);
   }
 
+  /**
+   * ★★ 统一"可作为目标/可渲染"判据（锁定、命中、批量渲染唯一入口）：
+   *   距离 ≤ LOD_MAX_DIST（140m）∧ 真 3D 视锥内。
+   *   L1（>140 或出视锥）**不渲染、不锁定、不可命中** —— 规则只有这一条。
+   */
+  renderable(x: number, y: number, z: number, r = VIS_RADIUS): boolean {
+    return this.distance(x, z) <= LOD_MAX_DIST && this.isVisible(x, y, z, r);
+  }
+
   /** 水平距离（xz 平面） */
   distance(x: number, z: number): number {
     return Math.hypot(x - this.camX, z - this.camZ);

@@ -371,7 +371,7 @@ export abstract class EntityBase {
    *  ★ 刚体必须同步停用（2026-10-01 修"子弹穿透代理"根因）：收纳后实体不在 `bases`，
    *  碰撞事件按 userData 查不到实体 → 命中被当成静态世界（挡弹/挖地形）——
    *  即"看不见的停车位刚体吃子弹"。停用后子弹直达可见代理（线段判定）。
-   *  ★ 同理 L1 收纳（`stashByUid`）也必须走本方法（冻结+停刚体）。 */
+   *  ★ 同理 L1 收纳（对象仓）也必须走本方法（冻结+停刚体）。 */
   private _tierStashed = false;
   /** ★ 刚体当前是否启用（不变量：可见实体必须为 true；由 setBodyActive/tierStash 维护） */
   private _bodyActive = true;

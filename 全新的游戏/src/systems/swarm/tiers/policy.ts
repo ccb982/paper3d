@@ -17,8 +17,14 @@ export interface TierRef {
   z: number;
 }
 
-/** 分档：同时检查全部参照，取半径内等级最大（→ 最近参照决定；都不在 → L1） */
-export function agentTierAt(x: number, z: number, refs: readonly (TierRef | null | undefined)[]): number {
+/** 分档：先看视锥（不可见 → L1 冻结），再按参照距离（都不在半径 → L1） */
+export function agentTierAt(
+  x: number, z: number,
+  refs: readonly (TierRef | null | undefined)[],
+  visible = true,
+): number {
+  // ★ 2026-12-08 收敛：不在视锥 = 不渲染/不锁定/不可命中 ⇒ 直接 L1 冻结。
+  if (!visible) return AGENT_TIER_FAR;
   const r2 = SWARM.L2_RADIUS * SWARM.L2_RADIUS;
   for (const ref of refs) {
     if (!ref) continue;
