@@ -222,81 +222,10 @@ export function squatPhases(depth = -0.9, descentT = 1.2, holdT = 0.6, riseT = 1
   ];
 }
 
-/** 蹲下过渡（动作层）——stand 伺服状态 → squat 伺服状态。
- *  只负责“过程”，不负责蹲底保持：
- *   - 动作层接管髋/膝/踝/脊柱/肩，平滑走到蹲姿目标；
- *   - 到位后清 pin 结束，主程序再捕获 CourtState 交给 squatHold 伺服。
- *  不把蹲姿保持逻辑写进这里。 */
-/** 蹲下 p 路径（squatCourtSetup 按参数路径的关节角，文献：髋/膝/躯干同步）。
- *  目标：CoM 全程在脚掌内（标定路径实测 ±2cm），踝只做伺服残差。 */
-interface PPathPoint {
-  p: number; hip: number; knee: number; ankle: number;
-  sp1: number; sp2: number; sp3: number; neck: number; shoulder: number;
-  comX: number;
-}
-const PDEG = Math.PI / 180;
-const PPATH_RAW: PPathPoint[] = [
-  { p: 0.0, hip: 0, knee: 0, ankle: 0, sp1: -4.0, sp2: 5.7, sp3: -4.7, neck: 2.3, shoulder: 0, comX: 0.005 },
-  { p: 0.1, hip: 11.5, knee: -11.3, ankle: 0, sp1: -6.4, sp2: 3.3, sp3: -7.1, neck: 2.3, shoulder: 2.9, comX: -0.002 },
-  { p: 0.2, hip: 22.9, knee: -22.7, ankle: 0, sp1: -8.8, sp2: 0.9, sp3: -9.5, neck: 2.3, shoulder: 5.7, comX: -0.009 },
-  { p: 0.3, hip: 34.4, knee: -34.0, ankle: 0, sp1: -11.2, sp2: -1.5, sp3: -11.9, neck: 2.3, shoulder: 8.6, comX: -0.014 },
-  { p: 0.4, hip: 45.8, knee: -45.4, ankle: 0, sp1: -13.6, sp2: -3.9, sp3: -14.3, neck: 2.3, shoulder: 11.5, comX: -0.017 },
-  { p: 0.5, hip: 57.3, knee: -56.7, ankle: 0, sp1: -16.0, sp2: -6.3, sp3: -16.7, neck: 2.3, shoulder: 14.3, comX: -0.019 },
-  { p: 0.6, hip: 68.8, knee: -68.1, ankle: 0, sp1: -18.5, sp2: -8.7, sp3: -19.1, neck: 2.3, shoulder: 17.2, comX: -0.017 },
-  { p: 0.7, hip: 80.2, knee: -79.4, ankle: 0, sp1: -20.9, sp2: -11.1, sp3: -21.5, neck: 2.3, shoulder: 20.1, comX: -0.012 },
-  { p: 0.8, hip: 91.7, knee: -90.8, ankle: 0, sp1: -23.3, sp2: -13.5, sp3: -24.0, neck: 2.3, shoulder: 22.9, comX: -0.003 },
-  { p: 0.9, hip: 103.1, knee: -102.1, ankle: 0, sp1: -25.7, sp2: -15.9, sp3: -26.4, neck: 2.3, shoulder: 25.8, comX: 0.010 },
-  { p: 1.0, hip: 103.1, knee: -102.1, ankle: 0, sp1: -25.7, sp2: -15.9, sp3: -26.4, neck: 2.3, shoulder: 25.8, comX: 0.010 },   // ★ 正常蹲下标准：comY≈55.5cm
-];
-const PPATH: PPathPoint[] = PPATH_RAW.map((k) => ({
-  ...k,
-  hip: k.hip * PDEG, knee: k.knee * PDEG, ankle: k.ankle * PDEG,
-  sp1: k.sp1 * PDEG, sp2: k.sp2 * PDEG, sp3: k.sp3 * PDEG,
-  neck: k.neck * PDEG, shoulder: k.shoulder * PDEG,
-}));
-export const samplePPath = (p: number): PPathPoint => {
-  const u = Math.max(0, Math.min(1, p));
-  if (u <= 0) return PPATH[0]!;
-  for (let i = 0; i < PPATH.length - 1; i++) {
-    const a = PPATH[i]!, b = PPATH[i + 1]!;
-    if (u > b.p) continue;
-    const s = (u - a.p) / Math.max(1e-9, b.p - a.p);
-    const mix = (x: number, y: number): number => x + (y - x) * s;
-    return {
-      p: u,
-      hip: mix(a.hip, b.hip), knee: mix(a.knee, b.knee), ankle: mix(a.ankle, b.ankle),
-      sp1: mix(a.sp1, b.sp1), sp2: mix(a.sp2, b.sp2), sp3: mix(a.sp3, b.sp3),
-      neck: mix(a.neck, b.neck), shoulder: mix(a.shoulder, b.shoulder),
-      comX: mix(a.comX, b.comX),
-    };
-  }
-  return PPATH[PPATH.length - 1]!;
-};
-
+/** 蹲下过渡（动作层）——stand 伺服状态 → squat 伺服状态。 */
 /** 蹲下过渡（动作层）——p 路径 + 支撑层；平衡/踝归 supportClean。
  *  文献：髋/膝/躯干同步（Escamilla 2001；Fry 2003）；CoM 在脚内是踝策略的前提
  *  （Horak & Nashner 1986；Kuo 1995；Hof 2005）。 */
-/** 起立过渡（动作层）：只触发/收尾，实际手写路径在 SquatRiseCommand。 */
-export function squatRisePhases(riseT = Number(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).SQR_T ?? 1.5)): Phase[] {
-  let t = 0;
-  return [
-    {
-      name: '站起',
-      timeout: riseT + 1.5,
-      enter: (ctx) => { t = 0; ctx.bal.opt.gravityComp = false; },
-      update: (_ctx, dt) => { t += dt; },
-      done: () => t >= riseT,
-    },
-    {
-      name: '收尾',
-      timeout: 0.8,
-      enter: (ctx) => { ctx.bal.opt.gravityComp = true; },
-      update: (_ctx, dt) => { t += dt; },
-      done: () => true,
-    },
-  ];
-}
-
 export function squatDownPhases(descentT = Number(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).SQD_T ?? 5.0)): Phase[] {
   let t = 0;
   let settleT = 0;

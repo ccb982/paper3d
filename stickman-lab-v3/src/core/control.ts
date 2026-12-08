@@ -36,7 +36,6 @@ import { PredictionLayer } from './prediction/predictionLayer';
 import type { LowerBodyCommand } from './command/lowerBody';
 import { StandCommand } from './command/standCommand';
 import { SquatDownCommand } from './command/squatDownCommand';
-import { SquatRiseCommand } from './command/squatRiseCommand';
 import { SquatCommand } from './command/squatCommand';
 import { proposeFootPosture } from './command/footPosture';
 import { applyLowerBodyPDDirect } from './command/lowerBodyPD';
@@ -89,11 +88,9 @@ export class ControlModule {
   /** 下盘命令层：状态切换只换这个实例；PD 执行层不换。 */
   lowerCommand: LowerBodyCommand;
   private readonly squatDownCommand: SquatDownCommand;
-  private readonly squatRiseCommand: SquatRiseCommand;
   private readonly squatCommand: SquatCommand;
   private readonly standCommand: StandCommand;
   private prevSquatDownMode = false;
-  private prevSquatRiseMode = false;
   private prevSquatMode = false;
   private ankleLpInit = false;
   private readonly ankleVelLp = new Float64Array(2);
@@ -132,7 +129,6 @@ export class ControlModule {
     this.standCommand = new StandCommand(world.body.dofs.length);
     this.lowerCommand = this.standCommand;
     this.squatDownCommand = new SquatDownCommand(world.body.dofs.length);
-    this.squatRiseCommand = new SquatRiseCommand(world.body.dofs.length);
     this.squatCommand = new SquatCommand(world.body.dofs.length);
   }
 
@@ -153,7 +149,6 @@ export class ControlModule {
     this.prediction.reset();
     this.lowerCommand.reset();
     this.squatDownCommand.reset();
-    this.squatRiseCommand.reset();
     this.kneeGuard.reset();
     this.ankleLpInit = false;
     clearMuscleImpedance(this.world.body);
@@ -284,7 +279,6 @@ export class ControlModule {
     const upperOnly = this.actions.status.active && !actionUsesLower;
     const lowerExternal = lowerRequested && baseState() === 'stand' && (!this.actions.status.active || upperOnly);
     const squatDownMode = this.actions.status.id === 'squatDown' && this.actions.status.phase === '手下蹲';
-    const squatRiseMode = this.actions.status.id === 'squatRise' && this.actions.status.active && baseState() === 'squat';
     const squatMode = baseState() === 'squat';
     if (squatDownMode && !this.prevSquatDownMode) {
       this.squatDownCommand.reset();
@@ -293,16 +287,14 @@ export class ControlModule {
     } else if (!squatDownMode && this.prevSquatDownMode) {
       this.setAnkleWide(false);
     }
-    if (squatRiseMode && !this.prevSquatRiseMode) this.squatRiseCommand.reset();
     if (squatMode && !this.prevSquatMode) this.lowerCommand = this.squatCommand;
     else if (!squatMode && this.prevSquatMode) this.lowerCommand = this.standCommand;
     this.prevSquatDownMode = squatDownMode;
-    this.prevSquatRiseMode = squatRiseMode;
     this.prevSquatMode = squatMode;
-    const commandActive = lowerExternal || squatDownMode || squatRiseMode || squatMode;
+    const commandActive = lowerExternal || squatDownMode || squatMode;
     (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD = commandActive;
     if (commandActive) {
-      const cmd = squatRiseMode ? this.squatRiseCommand : squatDownMode ? this.squatDownCommand : squatMode ? this.squatCommand : this.lowerCommand;
+      const cmd = squatDownMode ? this.squatDownCommand : squatMode ? this.squatCommand : this.lowerCommand;
       const out = cmd.step({ world: this.world, sensors: this.sensors, dt, upperOnly, setComTarget: (x, z) => this.warner.setComTarget(x, z), supportClean: (side) => supportClean({ sensors: this.sensors, bal: this.warner, body: this.world.body, world: this.world }, side) });
       if (out.delegate) (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD = false;
       else applyLowerBodyPDDirect(this.world, out);

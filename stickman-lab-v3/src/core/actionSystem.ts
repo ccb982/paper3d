@@ -19,10 +19,9 @@ import type { Sensors } from './sensors';
 import type { StabilityWarner } from './stability';
 import type { Keyframe } from './manual';
 import { ProgramRunner } from './program';
-import { BOW, PUSH_RISE, squatPhases, squatRisePhases, squatDownPhases, idlePhases, partPhases, evalComTrack, jitterScript, type ActionScript } from './actions';
+import { BOW, PUSH_RISE, squatPhases, squatDownPhases, idlePhases, partPhases, evalComTrack, jitterScript, type ActionScript } from './actions';
 import { stepPhases } from './step/stepPhases';
 import { fallProtectPhases } from './step/fallProtect';
-import { baseState } from './servo/baseTable';
 
 export type ActionId = 'stand' | 'bow' | 'singleLegR' | 'pushRise' | 'squatRise' | 'squatDown' | 'idle' | 'fallProtect';
 
@@ -78,8 +77,7 @@ export class ActionSystem {
       return;
     }
     if (id === 'squatRise') {
-      // 蹲姿下走新的独立手写起立命令；站立按下仍走旧的完整下蹲-起立相位，避免无下盘命令。
-      this.runner.play(baseState() === 'squat' ? squatRisePhases() : squatPhases());
+      this.runner.play(squatPhases());
       return;
     }
     if (id === 'squatDown') {

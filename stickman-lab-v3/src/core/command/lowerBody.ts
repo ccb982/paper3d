@@ -26,7 +26,7 @@ export interface LowerBodyOutput {
 }
 
 export interface LowerBodyCommand {
-  readonly id: 'stand' | 'squatDown' | 'squatRise' | 'squat';
+  readonly id: 'stand' | 'squatDown' | 'squat';
   step(ctx: LowerBodyContext): LowerBodyOutput;
   reset(): void;
 }

@@ -1,6 +1,6 @@
 import type { LowerBodyCommand, LowerBodyContext, LowerBodyOutput } from './lowerBody';
 // pose helper is used by the command layer; support remains separate.
-import { samplePPath } from '../actions';
+import { samplePPath, axialBaselines, foot1AxialTarget, footMidZ } from './squatCommon';
 import { computeSquatSupport } from './squatSupport';
 import { ankleLocalTarget } from '../servo/ankleLocal';
 
@@ -126,8 +126,7 @@ export class SquatDownCommand implements LowerBodyCommand {
     const a = 1 - Math.exp(-ctx.dt / 0.05);
     this.fzLp += (fzL - this.fzLp) * a;
     this.fzRp += (fzR - this.fzRp) * a;
-    const foot = (sd: 'l' | 'r'): { z: number } => body.bodies[body.indexByKey.get(`foot_${sd}`)!]!.translation();
-    this.footMidZ = (foot('l').z + foot('r').z) / 2;
+    this.footMidZ = footMidZ(body);
     this.latLocked = p > 0.55;
 
     if (this.latLocked) {
@@ -213,10 +212,10 @@ export class SquatDownCommand implements LowerBodyCommand {
     const h1l = body.dofByName('hip_l',1), h1r = body.dofByName('hip_r',1);
     const k1l = body.dofByName('knee_l',1), k1r = body.dofByName('knee_r',1);
     const f1l = body.dofByName('foot_l',1), f1r = body.dofByName('foot_r',1);
-    const common = (a: number, b: number): number => (a >= 0 && b >= 0 ? 0.5 * (this.q0[a]! + this.q0[b]!) : 0);
-    const commonHip1 = common(h1l, h1r);
-    const commonKnee1 = common(k1l, k1r);
-    const commonFoot1 = common(f1l, f1r);
+    const axial = axialBaselines(this.q0, body);
+    const commonHip1 = axial.hip1;
+    const commonKnee1 = axial.knee1;
+    const commonFoot1 = axial.foot1;
     for (const side of ['l', 'r'] as const) {
       for (const [jn, kpV, kdV, capV] of [
         ['hip', 300, 10, 120],
@@ -244,7 +243,7 @@ export class SquatDownCommand implements LowerBodyCommand {
       if (h1 < 0 || f1 < 0) continue;
       const hRel = this.qRef[h1]! - commonHip1;
       const kRel = k1 >= 0 ? this.qRef[k1]! - commonKnee1 : 0;
-      this.qRef[f1] = Math.max(-0.09, Math.min(0.09, commonFoot1 - hRel - kRel));
+      this.qRef[f1] = foot1AxialTarget(commonFoot1, hRel, kRel);
       this.kp[f1] = Math.abs(num('SQC_FOOT1_LOCK_KP', 300));
       this.kd[f1] = Math.abs(num('SQC_FOOT1_LOCK_KD', 20));
     }
