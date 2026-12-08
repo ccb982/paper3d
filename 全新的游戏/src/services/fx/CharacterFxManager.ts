@@ -52,10 +52,11 @@ const DEATH_POOL_SIZE = DEATH_VARIANTS.length;
  *    休眠不 step ⇒ 每帧 GPU 时间为 0。这条闸门省的是 GPU pass，不是内存。 */
 const MAX_DEATH = 6;
 
-/** ★★ 烘焙模式开关（2026-12-07）：`?bakeDeath=1` 时死亡特效改为**预烘焙图集**播放。
- *  默认关 = 走实时流体（行为与之前完全一致）；开启后运行期零解算（见 DeathClip.ts）。
- *  ★ 烘焙是 GPU 回读；**在基地按天做**（BaseMode），每帧只推进 1~2 帧，几乎无额外开销。 */
-const BAKE_DEATH = typeof location !== 'undefined' && /[?&]bakeDeath=1/.test(location.search);
+/** ★★ 烘焙模式（2026-12-08 起**默认开**；`?bakeDeath=0` 才回退实时流体）。
+ *  死亡特效改为**预烘焙图集**播放：基地按天烘、战场没烘完继续烘，运行期零解算。
+ *  ★ 烘焙是 GPU 回读；每帧只推进 1~2 帧，几乎无额外开销。 */
+const _BAKE_Q = typeof location !== 'undefined' ? location.search : '';
+const BAKE_DEATH = !/[?&]bakeDeath=0/.test(_BAKE_Q);
 /** 烘焙帧率 / 最多帧数（2.0s，覆盖完整淡出）/ 图集单边上限
  *  ★ 原来 42 帧(1.4s) 太短 ⇒ 雾没散完就断 ⇒ 观感"播放太快"。60 帧对齐寿命。 */
 const BAKE_FPS = 30;
@@ -367,7 +368,7 @@ export class CharacterFxManager {
     const mb = (b: number): string => (b / 1048576).toFixed(1);
     console.info(
       `[DeathBake] 烘焙 ${s.clips} 份图集｜${s.frames} 帧｜灰度 ${mb(s.bytes)} MB`
-      + `｜运行期零解算（?bakeDeath=1）`,
+      + `｜运行期零解算（默认开；?bakeDeath=0 回退实时流体）`,
     );
     inst.bakeStats = { clips: 0, bytes: 0, frames: 0 };
   }

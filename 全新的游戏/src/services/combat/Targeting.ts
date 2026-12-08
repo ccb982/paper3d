@@ -41,7 +41,7 @@ export function aimRaycast(em: EntityManager, opts: AimOptions): AimHit | null {
   const maxDist = opts.maxDist ?? 200;
   const o = opts.origin;
   const d = opts.dir;
-  const filter = opts.filter ?? ((e) => e.entity.kind !== 'bullet');
+  const filter = opts.filter ?? ((e) => e.entity.kind !== 'bullet' && e.visible);
 
   // ① 实体优先（分块遍历射线路径上的块 → 3D 射线-碰撞体测试）
   let bestPoint: { x: number; y: number; z: number } | null = null;

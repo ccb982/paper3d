@@ -15,6 +15,7 @@ import type { PhysicsWorld } from '../../services/physics/PhysicsWorld';
 import type { ChunkManager, ImpactReport } from '../../services/map/ChunkManager';
 import { playSfx } from '../../services/audio/Sfx';
 import type { SwarmSystem } from '../swarm/SwarmSystem';
+import type { EntityBase } from '../../entity/EntityBase';
 import { sweepTerrainCrossing, terrainNormalAt } from '../../services/combat/TerrainSweep';
 
 /**
@@ -26,6 +27,8 @@ const BULLET_GROUND_LIFT = 0.02;
 export interface CombatSystemDeps {
   physics: PhysicsWorld | null;
   swarm: SwarmSystem;
+  /** ★ LOD 兜底：可见实体列表（只在"可见但刚体未启用"的脱钩状态用） */
+  enemies?: () => readonly EntityBase[];
   /** 玩家/友军子弹池（代理线段判定只扫这个池；敌方弹不参与） */
   bullets: BulletManager;
   /**
@@ -113,9 +116,65 @@ export class CombatSystem {
    *       · 且那是上一帧的位移，本帧物理还没跑 → 段与真实弹道错位。
    *     并入 prevPhysPos → cur（真实整帧位移）后，高刷/低帧一致，不再漏扫。 */
   private hitAgentOnSegment(b: import('../../services/combat/BulletEntity').BulletEntity,
-    x0: number, z0: number, x1: number, z1: number): boolean {
-    if (b.camp === 'enemy' || this.deps.swarm.count === 0) return false;
-    const idx = this.deps.swarm.hitTestSegment(x0, z0, x1, z1, b.hitRadius);
+    x0: number, z0: number, x1: number, z1: number, y0: number, y1: number): boolean {
+    if (b.camp === 'enemy') return false;
+    const idx = this.deps.swarm.count > 0
+      ? this.deps.swarm.hitTestSegment(x0, z0, x1, z1, b.hitRadius)
+      : -1;
+
+    // ★★ 实体兜底（2026-12-08）——只兜两类，正常实体不参与，避免双命中：
+    //   ① 可见但刚体未启用（LOD 脱钩，Rapier 打不到）；
+    //   ② 空中单位（碰撞体在 3.2m 高空，3D 弹道与碰撞体容易错层 ⇒ 用 2D 线段 + 垂直容差）。
+    if (idx < 0 && this.deps.enemies) {
+      const list = this.deps.enemies();
+      const dx = x1 - x0, dz = z1 - z0;
+      const len2 = dx * dx + dz * dz;
+      let best: EntityBase | null = null;
+      let bestAir = false;
+      let bestT = Infinity;
+      for (let i = 0; i < list.length; i++) {
+        const e = list[i];
+        if (!e.visible || e.dead) continue;
+        const isAir = (e as unknown as { isAir?: boolean }).isAir === true;
+        if (!isAir && e.bodyActive) continue;
+        const sh = (e.collisionVolume as unknown as {
+          shape?: { hx?: number; hy?: number; hz?: number };
+        } | null)?.shape;
+        const er = Math.max(0.5, Math.max(sh?.hx ?? 0.5, sh?.hz ?? 0.5));
+        const px = e.position.x, pz = e.position.z;
+        const t = len2 > 1e-8
+          ? Math.max(0, Math.min(1, ((px - x0) * dx + (pz - z0) * dz) / len2))
+          : 0;
+        if (isAir) {
+          // 垂直容差：以贴片中心（脚底 + 半高）为基准，允许 ±半高
+          const halfH = Math.max(1, sh?.hy ?? 1);
+          const cy = e.position.y + halfH;
+          const by = y0 + (y1 - y0) * t;
+          if (Math.abs(by - cy) > halfH + b.hitRadius) continue;
+        }
+        const qx = x0 + dx * t, qz = z0 + dz * t;
+        const ddx = px - qx, ddz = pz - qz;
+        const rr = er + b.hitRadius;
+        if (ddx * ddx + ddz * ddz <= rr * rr && t < bestT) {
+          bestT = t; best = e; bestAir = isAir;
+        }
+      }
+      if (best) {
+        if (!bestAir) {
+          console.warn(
+            `[LOD] 子弹命中"可见但刚体未启用"的实体 → 兜底结算（${best.constructor.name}）`,
+          );
+        }
+        applyDamage(b.damageAtHit(), b, best, {
+          hitPoint: { x: best.position.x, y: best.aimAnchorY(), z: best.position.z },
+        });
+        b.hitFx?.(null);
+        b.deactivate();
+        b.recycle?.();
+        return true;
+      }
+    }
+
     if (idx < 0) return false;
     const final = this.deps.swarm.damageAgent(idx, b.damageAtHit());
     if (final > 0) {
@@ -190,7 +249,7 @@ export class CombatSystem {
         }
         // ★ 代理命中：同一条真实轨迹段（上一帧末 → 本帧末）。
         //   放在地形判定之前：同一段里先判敌人，避免"掠过敌人又穿地"只算挖地。
-        if (this.hitAgentOnSegment(b, prev.x, prev.z, cur.x, cur.z)) {
+        if (this.hitAgentOnSegment(b, prev.x, prev.z, cur.x, cur.z, prev.y, cur.y)) {
           b.prevPhysPos = null;
           return;
         }

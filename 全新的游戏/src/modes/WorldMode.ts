@@ -211,6 +211,8 @@ export const worldPerf = {
 
 /** ★ 水面 program 是否已预载（模块级：同一页面只做一次，符合「每天预载」语义） */
 let waterProgramPrewarmed = false;
+/** ★ LOD 不变量审计节拍（可见实体必须刚体启用；0.5s 一次） */
+let bodyAuditAcc = 0;
 /** ★ 死亡实例预热完成后，补一次全场景 program 预热（死亡材质晚于航行期那次 compileAsync） */
 let deathShaderPrewarmed = false;
 /** ★ 卡顿取证日志节流（1s 最多一条） */
@@ -1164,6 +1166,7 @@ export class WorldMode implements IGameMode {
     this.combatSystem = new CombatSystem({
       physics: this.physics,
       swarm: this.swarm,
+      enemies: () => this.enemies,   // ★ LOD 兜底：可见但刚体未启用的实体
       bullets: this.bullets,
       // ★ 全部子弹池（地形兜底扫掠用；玩家/友军/敌方弹走同一条判据）
       allBulletPools: [this.bullets, this.enemyBullets, this.enemyBolts],
@@ -2014,6 +2017,17 @@ export class WorldMode implements IGameMode {
         void this.renderer.compileAsync(this.scene!, this.camera).catch(() => { /* 失败不阻塞 */ });
       }
       CharacterFxManager.bakeClipStep(); // 死亡特效：池推进 + 基地没烘完则战场继续烘
+      // ★ LOD 不变量审计：可见实体必须刚体启用（否则"看得见、子弹打不中"）
+      bodyAuditAcc += dt;
+      if (bodyAuditAcc >= 0.5) {
+        bodyAuditAcc = 0;
+        for (const e of this.enemies) {
+          if (e.visible && !e.bodyActive && !e.dead) {
+            e.setBodyActive(true);
+            console.warn('[LOD] 可见实体刚体未启用 → 已自动修复');
+          }
+        }
+      }
     }
 
     const _t6 = performance.now();

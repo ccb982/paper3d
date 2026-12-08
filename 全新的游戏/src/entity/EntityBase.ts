@@ -373,7 +373,10 @@ export abstract class EntityBase {
    *  即"看不见的停车位刚体吃子弹"。停用后子弹直达可见代理（线段判定）。
    *  ★ 同理 L1 收纳（`stashByUid`）也必须走本方法（冻结+停刚体）。 */
   private _tierStashed = false;
+  /** ★ 刚体当前是否启用（不变量：可见实体必须为 true；由 setBodyActive/tierStash 维护） */
+  private _bodyActive = true;
   get tierStashed(): boolean { return this._tierStashed; }
+  get bodyActive(): boolean { return this._bodyActive; }
   tierStash(): void {
     if (this._tierStashed || this._life !== 'active') return;
     this._tierStashed = true;
@@ -381,6 +384,7 @@ export abstract class EntityBase {
     this.em.unregister(this);
     const rb = this.entity.rigidBody;
     if (rb) this.em.physics?.setBodyEnabled(rb.handle, false);
+    this._bodyActive = false;
   }
   tierRestore(): void {
     if (!this._tierStashed) return;
@@ -398,8 +402,25 @@ export abstract class EntityBase {
         const p = this.entity.position;
         physics.setPosition(rb.handle, p.x, p.y + this.physicsBodyOffsetY(), p.z);
         physics.setBodyEnabled(rb.handle, true);
+        this._bodyActive = true;
       }
     }
+  }
+
+  /** ★★ 显隐与刚体成对（层级切换用）：
+   *  - 可见 → 必须启用刚体（否则"看得见、子弹直接穿过"）；
+   *  - 不可见 → 必须停用刚体（否则"看不见的停车位刚体吃子弹"）。
+   *  ★ 与 `tierStash/tierRestore` 同一口径，但可单独调用（L2/L3 显隐不搬池）。 */
+  setBodyActive(active: boolean): void {
+    const rb = this.entity.rigidBody;
+    const physics = this.em.physics;
+    if (!rb || !physics) return;
+    if (active) {
+      const p = this.entity.position;
+      physics.setPosition(rb.handle, p.x, p.y + this.physicsBodyOffsetY(), p.z);
+    }
+    physics.setBodyEnabled(rb.handle, active);
+    this._bodyActive = active;
   }
 
   /** ★ 统一退役入口（幂等）：标记状态 → 子类业务钩子 → 资源释放。

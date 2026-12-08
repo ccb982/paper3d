@@ -48,10 +48,11 @@ export function resolveTargetLock(
 ): TargetLock | null {
   const hit = aimRaycast(em, {
     origin: ray.origin, dir: ray.dir, maxDist, exclude,
-    // ★★ 2026-12-07 修："只追人，不追敌人的子弹"。
-    //   敌方子弹 camp 也是 'enemy'，只按 camp 过滤会把飞行中的弹体也锁进来 ⇒
-    //   玩家子弹被"追着敌方子弹"走，手感发飘。按 kind 排除 bullet（与 aimRaycast 默认过滤一致）。
-    filter: (e) => e.camp === 'enemy' && e.entity.kind !== 'bullet',
+    // ★★ 2026-12-08 修："只锁看得见的敌人"。
+    //   L3→L2 只是 visible=false，实体仍留在 EntityManager 里（位置冻结）；
+    //   只按 camp/kind 过滤会把**看不见的 L2 实体**锁进来 ⇒ 子弹追着冻结坐标飞，
+    //   从可见代理身上穿过去。必须排除 !visible。
+    filter: (e) => e.camp === 'enemy' && e.entity.kind !== 'bullet' && e.visible,
     skipPhysics,
   });
 
