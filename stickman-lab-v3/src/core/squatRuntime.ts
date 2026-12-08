@@ -18,6 +18,8 @@ export class SquatRuntime {
   handoffT = -1;
   private pending = false;
   private armed = false;
+  private autoRise = false;
+  private squatHoldT = -1;
   private readonly ctx: { sensors: ControlModule['sensors']; bal: ControlModule['warner']; body: World['body']; world: World };
 
   constructor(
@@ -33,6 +35,10 @@ export class SquatRuntime {
     this.handoffT = -1;
     this.pending = true;
     this.armed = false;
+    this.autoRise = false;
+    this.squatHoldT = -1;
+    const envS = (globalThis as { process?: { env?: Record<string, string> } }).process?.env;
+    if (envS) envS.SQC_RISE_HOLD_T = '999';   // 旧 court 自动起立让位给新的独立起立命令
     ctl.actions.abort();
     ctl.actions.idleEnabled = false;
     ctl.manual.clear();
@@ -52,6 +58,18 @@ export class SquatRuntime {
     supportClean(this.ctx, 'l');
     w.advance(1);
     this.maybeHandoff();
+    if (this.court?.released && this.squatHoldT < 0) this.squatHoldT = w.clock;
+    if (this.court && !this.autoRise && this.squatHoldT >= 0) {
+      const autoT = Math.max(0.1, Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_AUTO_RISE_T ?? 1.5));
+      if (w.clock - this.squatHoldT >= autoT) {
+        this.autoRise = true;
+        this.court = null;
+        ctl.actions.play('squatRise');
+        (globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE = {
+          t: +w.clock.toFixed(3), handoffT: +this.handoffT.toFixed(3), holdT: +this.squatHoldT.toFixed(3), autoT,
+        };
+      }
+    }
     if (this.court) squatFrame(w, ctl, this.court);
     (globalThis as { __SQC_COURT_STATE?: { exists: boolean; released: boolean } }).__SQC_COURT_STATE = {
       exists: !!this.court,

@@ -1,16 +1,63 @@
-# VFX 特效语法与格式设计（v0.2）
+# VFX 特效语法与格式设计（v0.3）
 
 > 归属：`另起的绘画网页` / 目标消费方：`全新的游戏` 运行时
 > 状态：草案（先跑通一个标杆爆炸，再补全）
-> 更新：2026-12-08 · v0.2
+> 更新：2026-12-08 · **v0.3**（新增：目标定位与 Elemental Sandbox 对标、离线烘焙契约、多阶段编排、受限表达式、性能对标账；实现顺序调整）
 
 ---
 
-## 0. 本版三个硬要求
+## 0.0 术语表（v0.3 新增）
+
+| 术语 | 全称 / 出处 | 含义 | 在本项目里的角色 |
+|---|---|---|---|
+| **VFX** | Visual Effects | 视觉特效（泛称） | 本设计的领域 |
+| **Elemental Sandbox** | 参考项目仓库名 `LinearAbiltyCastingThreeJS`（缩写 LAC = Linear Ability Casting） | Three.js + **手写 GLSL** 的技能施放特效沙盒：5 个技能、**938 个实时滑条**、**全程序化**（磁盘上没有贴图/精灵图，碎片由 CPU 断裂平面算出、闪电由顶点着色器摆出、裂纹与烧灼由 SDF 画出） | **观感对标对象**（§0.1 / §0.2 / §11.9） |
+| **ability** | Elemental Sandbox 里的一个技能 | 一个完整技能的编排：蓄力 → 释放 → 持续 → 收尾 | 对应我们的 `seq`（§13） |
+| **FTX** | 自研纹理格式（`ftx3.gz`） | `base`(HSL) + `residual` 双通道纹理集 | 我们的核心资产 |
+| **uber-shader** | 固定大 shader + 数据分支 | 类型封闭 ⇒ **不做 per-effect shader** | 运行时形态 |
+| **bake** | 离线烘焙 | 把程序化效果在**编辑期**算成纹理帧序列 | 观感上限的来源（§12） |
+| **实例化 / instanced** | 一次 draw 画多个 quad | 粒子用 CPU 更新 + 一次 draw | 手机上的粒子实现方式 |
+
+> ★ 文档里凡是写 "Elemental Sandbox" 的地方，指的都是**那个参考项目**；
+> 写 "我们 / 本设计" 指的是本项目。缩写 LAC 只在本表出现一次，避免读者以为是通用术语。
+
+## 0.1 目标定位（v0.3 新增）
+
+**一句话**（成本拆账见 §22）：用 **参考项目 Elemental Sandbox 级别的观感**，做 **远低于它的运行开销**；
+观感上限靠**离线烘焙**补，运行时只播**纹理 + 少量实例化几何**。
+
+| 维度 | 参考项目 Elemental Sandbox | 本设计 |
+|---|---|---|
+| 观感来源 | 手写 GLSL / raymarch / SDF / GPU 粒子 / 程序化几何 | **FTX 纹理 + 曲线 + 少量 SDF 环 + instanced 粒子** |
+| 运行时开销 | 高（多 pass、raymarch、GPU 粒子、compute） | **≤3 draw、≤6 层、overdraw ≤8**（§11） |
+| 资产 | 无（全程序化） | FTX 双通道 + 图集 + 遮罩层 |
+| 目标平台 | 桌面 WebGL | **微信小程序 / 移动 WebGL**（无 compute、无 transform feedback） |
+| 批量生产 | 不可复用（一个 ability = 一堆手写 shader） | **preset/use/variant + FTX 变体** ⇒ 同模板出 30 个不同但都好看的特效 |
+
+**为什么对标 Elemental Sandbox 而不是"更真实"**：Elemental Sandbox 的观感来自"程序化 + 实时参数"，
+而程序化在移动端跑不起。**我们把程序化整体搬到编辑期（离线烘焙成 FTX）**，
+运行时只负责"播" —— 于是**观感保住了、开销塌下来了**。
+
+## 0.2 效果对标表（v0.3 新增）
+
+| Elemental Sandbox 的手法 | 我们的等价物 | 代价 | 妥协？ |
+|---|---|---|---|
+| 冲击环（SDF 环 + noise 扭曲） | `type ring` + `warp{noise}` | 0 额外 draw（§4.2） | ❌ 不妥协 |
+| 核心闪光（additive + 色带） | `type flash` + `color ramp` + `residualGain` | 0 | ❌ 不妥协 |
+| 烟 / 火（raymarch 燃烧气体） | **离线烘焙**（Level Set 流体 → FTX 帧序列）→ `mode ftx` + `frameCurve` | 烘焙是离线成本；运行时 = 1 个贴片 | ⚠️ 换路径 |
+| 地面烧灼 / 熔岩裂纹（SDF 生长） | `type decal` + FTX `frameCurve` 翻页（裂纹生长烘成帧） | 1 draw | ⚠️ 换路径 |
+| 火星 / 碎片（GPU 粒子） | `type spark` / `debris`（**instanced quad**，CPU 更新） | instances ≤64 | ✅ 主动换实现（手机不需要 GPU 粒子） |
+| 结晶刀刃 / 碎裂岩块（程序化几何） | **主动放弃**（贴片化 `debris` / `sheet`） | — | ✅ 主动放弃 |
+| 双半径参数化 beam / ribbon 顶点动画 | `type ribbon`（路径带 + `atlas` 沿长度采样） | 1 draw | ⚠️ 简化 |
+| 938 个实时滑条（暂停时雕形态） | `params` 受限表达式（§14）+ 曲线 | 编译期展开 | ⚠️ 简化 |
+| 蓄力→释放→持续→收尾 四阶段 | **多阶段编排 `sequence`**（§13） | 0 | ❌ 补齐 |
+
+## 0.3 本版四个硬要求
 
 1. **旧特效格式全兼容**：现有 `hit-effect` / `.scene.zip` 资产不改、不迁移、不重导，旧路径零改动。
 2. **纹理优先**：运行时以 shader + 自研 FTX 纹理为核心，语法必须能发挥 base/residual/atlas/通道 的优势。
 3. **吸收成熟格式的优点**：MaterialX 的 `valuecurve`、Lottie 的关键帧/遮罩、USD 的 variant、Effekseer 的 renderer 类型、SPARK 的模块划分。
+4. **程序化前移（v0.3 新增）**：**观感靠离线烘焙补上限，运行时不跑程序化**（§12 烘焙契约、§15 几何取舍）。
 
 ---
 
@@ -30,7 +77,8 @@ xxx.scene.zip
 ├── textures/frames.ftx3.gz     ← 旧成员，不动
 ├── per_frame_data/frame_N.json ← 旧成员，不动
 ├── annotations.json            ← 旧成员，不动
-└── vfx.json                    ← ★ 新增可选成员（没有它 = 旧资产）
+├── vfx.json                    ← ★ 新增可选成员（没有它 = 旧资产）
+└── bake.json                   ← ★ 新增可选成员（离线烘焙清单；见 §12.3）
 ```
 
 运行时按 `type` 分派：
@@ -48,6 +96,7 @@ else playLegacy();                      // 旧 hit-effect / 原 FTX 播放，一
 | `hit-effect` | `version: 1` | **冻结** |
 | `mainCanvasPackage` | `manifest.v…` | **冻结** |
 | `vfx`（本设计） | `v: 2` | 演进 |
+| `bake`（离线烘焙清单） | `v: 1` | 演进（见 §12.3） |
 
 `vfx.json` 的 `v` 只增不减；旧解释器遇到更高 `v` → 拒绝并回退旧路径，不崩。
 
@@ -121,6 +170,7 @@ vfx 2 "<name>" {
 
   node <id> { ... }
   group <id> { at (...) rot (...) scale (...) node ... }
+  seq <id> { at <s>  life <s>  node ... }   # ★ 多阶段编排（见 §13）
 }
 ```
 
@@ -235,6 +285,11 @@ world = M_spawn(position, rotation, scale)
 | `decal` | 地面贴片 | `groundAlign` `fade` | `ftx` |
 
 > 新增 type = uber-shader 加固定分支 + 更新本表，**不允许自定义 shader**。
+
+> ★ **预留 type（v0.3）**：`shape` —— **矢量轮廓 + 外扩/扭曲/自旋**（编辑器 `EffectShapeDef` 那套）。
+> **默认不实现**：轮廓动画按 §12 **烘成 FTX 帧序列**，落在 `sheet` / `decal` 上（零额外 draw、零额外采样）。
+> 仅当出现"**运行时改轮廓**"的真实需求时才实现它：轮廓烘成 **SDF 距离场** + VS 缩放/旋转/flow 位移。
+> 理由：§3 纹理优先 + §15 不做真几何 + 编辑器已有区域检测 ⇒ 烘焙是默认解，type 是后手。
 
 ---
 
@@ -529,9 +584,185 @@ magFilter = LinearFilter
 **最低成本落地版**：先只做"**节点开关 LOD**"——L2 关 `matte`/`flow`、减层，纹理仍共用。
 这省的是填充和采样指令，不省纹理缓存；等真的卡了再拆纹理档。
 
+### 11.9 对标 Elemental Sandbox 的开销账（v0.3 新增，完整拆账见 §22）
+
+Elemental Sandbox 一个 ability（Cinder Fall）的运行时账单大致是：
+
+| 项 | Elemental Sandbox | 我们（烘焙版爆炸） |
+|---|---|---|
+| raymarch 尾焰 | 每次光线步进 N 步 × 近屏级像素 | **0**（烘成纹理） |
+| GPU 粒子（火星/碎块） | compute pass + 粒子 buffer | **instanced quad ×12**（CPU 更新） |
+| 断裂平面裂纹（CPU 切几何） | CPU 网格重建 | **0**（烘成 decal 帧序列） |
+| draw / pass | 多 pass 叠加 | **2 draw**（add 组 + normal 组，见 §10） |
+| 每像素采样 | SDF + 噪声 + 粒子多层 | **2~3 次**（base+residual / +mask） |
+| 满屏时 GPU 时间 | 毫秒级（raymarch） | **1.5~2ms**（§11.3 满屏烟行） |
+
+★ 结论：**观感等价不是靠"更强的运行时"，而是靠"把强运算挪到编辑期"**。
+这条是本设计相对 Elemental Sandbox 的**唯一根本优势**，也是它能上微信小游戏的原因。
+
 ---
 
-## 12. `vfx.json` v2
+## 12. 离线烘焙契约（bake）（v0.3 新增）
+
+### 12.1 为什么需要它
+
+Elemental Sandbox 的观感天花板来自**程序化 + 实时 shader**，而这两样在移动端都跑不动（§2 硬约束）。
+于是把计算**整体前移到编辑期**：编辑期算好 → 烘成纹理 → 运行时只播。
+
+> **观感靠烘焙补上限，开销靠纹理塌下来。** 这是本设计相对 Elemental Sandbox 的核心机制。
+
+### 12.2 烘什么
+
+| 烘焙源 | 产出 | 已有能力 |
+|---|---|---|
+| Level Set 流体（烟/火/墨） | 逐帧 FTX（HSL base + 残差） | ✅ 编辑器已有流体求解器 |
+| SDF / 噪声场（裂纹/烧灼/霜） | 逐帧 FTX（alpha = 形状生长） | 需新增（编辑期离线跑，成本不限） |
+| 区域检测 / 色块提取 | FTX 调色板 + 区域 | ✅ 编辑器已有 |
+| 程序化碎块 | atlas 子帧 | ✅ 已有 FTX 图集打包 |
+
+### 12.3 产物格式（新增 zip 成员，不破坏旧格式）
+
+```
+xxx.scene.zip
+├── ...（旧成员，一律不动）
+├── textures/baked_frames.ftx3.gz   ← ★ 烘焙帧序列（新成员）
+└── bake.json                      ← ★ 烘焙清单（新成员）
+```
+
+```jsonc
+// bake.json
+{
+  "v": 1,
+  "bake": [
+    {
+      "id": "flame",                             // 对应节点
+      "frames": 24,
+      "fps": 24,
+      "tex": "textures/baked_frames.ftx3.gz",
+      "atlas": [0.25, 0.25, 0.5, 0.5],          // 图集格子（归一化）
+      "motion": "per_frame_data/frame_N.json"   // 可选：每帧位移/速度（运行时做拉伸与拖尾）
+    }
+  ]
+}
+```
+
+### 12.4 运行时怎么用（零额外成本）
+
+```
+node flame {
+  type sheet
+  tex { mode ftx  base atlas(0.25,0.25,0.5,0.5)  frameCurve valuecurve(0:0, 1:23) }
+  uv  { scroll valuecurve(...) }
+}
+```
+
+- 烘焙帧 = **图集子帧**（`atlas` + `frameCurve`）→ **0 额外 draw、0 额外采样**（只换 UV 偏移）。
+- 若 bake 带 `motion`（每帧速度/位移）→ 运行时用它做**速度拉伸**
+  （把静态帧拉成运动模糊尾巴）—— 这正是 Elemental Sandbox"燃烧尾焰"在贴片化后的等价物，
+  成本 = 1 次 UV 偏移 + 1 次拉伸矩阵。
+
+### 12.5 烘焙的纪律
+
+- 烘焙是**离线**成本：允许跑几分钟、允许慢算法、允许高分辨率（再由 §11.8 分档降级）。
+- 烘焙必须**可复现**：固定 seed ⇒ 同一份源 ⇒ 同一份字节（沿用 v2 的"整文件 cp + diff"纪律）。
+- 烘焙产物**只进新成员**；旧成员不动（§1 红线）。
+- 烘焙帧数与时长要**在编译期**折算进 §11.7 的 `samples` / `fillPx` 预算。
+
+---
+
+## 13. 多阶段编排（sequence）（v0.3 新增）
+
+Elemental Sandbox 的 ability = 蓄力 → 释放 → 持续 → 收尾，四个阶段协同。
+v0.2 只有单段 `time start/life`，编多阶段要靠 group + 曲线硬凑，很难受。
+
+### 13.1 语法
+
+```
+vfx 2 "lance_a" {
+  duration 2.4
+  seq charge {
+    at 0.00  life 0.55
+    node ...        # 蓄力：地面刻线 + 聚光
+  }
+  seq release {
+    at 0.55  life 0.30
+    node ...        # 释放：冲击环 + 火花
+  }
+  seq sustain {
+    at 0.85  life 1.20
+    node ...        # 持续：光柱 + 电弧 + 地面灼烧
+  }
+  seq fade {
+    at 2.05  life 0.35
+    node ...        # 收尾：余烬 + 熄灭
+  }
+}
+```
+
+### 13.2 规则
+
+- `seq` 内部与 `group` 同构（节点树 + 局部坐标），**额外多一个 `at/life`（阶段时间窗）**。
+- 阶段可重叠（`at` 自由）；总时长 = `duration`。
+- 阶段内节点仍受 §6 公共头约束（曲线、色带、matte…）。
+- 成本：**0 额外 draw**（阶段只是"同一批节点的时间窗"）；编译期按 blend 合并 draw。
+- 阶段数 ≤ 8；每阶段节点数 ≤ 12（编译期检查，超限拒绝导出）。
+
+---
+
+## 14. `params` 受限表达式（v0.3 新增）
+
+Elemental Sandbox 的 938 个滑条 = 极大的参数空间。v0.2 的 `params` 是**枚举标量**，
+美术只能选"密度 0.8"这种固定档位 → 做不出 Elemental Sandbox 那种"调形态"的活。
+
+### 14.1 折中：受限表达式（不是脚本）
+
+```
+params {
+  density  expr(0.8)
+  rise     expr(@ring.scale * 1.4)              # 引用同 effect 内已声明节点
+  swirl    expr(noise(freq 3, speed 2.2))       # 噪声（编译成 LUT + 1 次采样）
+  flare    expr(ramp(0.0, 1.0, t))              # 复用色带
+}
+```
+
+### 14.2 白名单（编译期展开成 GLSL 表达式，**不做运行时解释器**）
+
+| 形式 | 语义 |
+|---|---|
+| 数字 | 常量 |
+| `@<nodeId>.<field>` | 引用同 effect 内**已声明**节点的值（编译期查环） |
+| `noise(freq, speed)` | 时间噪声（预烘 1D LUT，运行时 1 次采样） |
+| `ramp(...)` | 色带采样 |
+| `+ - * /`、括号 | 有限四则运算 |
+| `min max abs smoothstep` | 白名单函数 |
+
+**不抄**：任意脚本、任意表达式求值器（VFX Graph / Niagara 的自定义节点）。
+理由：微信小程序 + 无 compute + 预算可算 ⇒ **编译期必须能静态算出成本**。
+
+### 14.3 成本
+
+- 表达式**编译期**展开为 uber-shader 分支里的常量/少量 uniform（每节点 ≤4 个表达式槽）。
+- 表达式引入的采样（noise/ramp）计入 §11.7 的 `samples` 预算。
+
+---
+
+## 15. 程序化几何的取舍（v0.3 新增）
+
+Elemental Sandbox 用了**真程序化几何**（断裂平面切出的碎岩、参数化双半径管束、晶体刀刃）。
+本设计**主动放弃**这一类：真几何 = 真 draw + 真顶点 + 真碰撞，撞 §11 的硬账。
+
+| Elemental Sandbox | 本设计 | 替代手段 |
+|---|---|---|
+| 碎裂岩块（CPU 断裂平面） | `debris`（atlas 子帧 + instanced + 自旋/重力） | 烘成子帧，形状走预设 |
+| 结晶刀刃（程序化几何） | `sheet`（弯曲面片）+ FTX 贴图 | 烘成纹理 |
+| 双半径 beam（参数化管束画三遍） | `ribbon`（路径带 + atlas 沿长度采样） | 1 draw 贴片带 |
+
+★ 代价：Elemental Sandbox 的碎块"每块形状都不同"，我们是"同一批预设形状的随机组合"。
+★ 取舍判断：**移动端先要"整体观感对"，再要"局部多样性"** —— 后者靠 atlas 子帧数量补。
+
+---
+
+## 16. `vfx.json` v2
 
 ```jsonc
 {
@@ -575,7 +806,7 @@ magFilter = LinearFilter
 
 ---
 
-## 13. 旧格式如何共存（loader 伪代码）
+## 17. 旧格式如何共存（loader 伪代码）
 
 ```ts
 function playAsset(zip) {
@@ -594,7 +825,7 @@ function playAsset(zip) {
 
 ---
 
-## 14. 编辑器 UI（v0.2 增补纹理面板）
+## 18. 编辑器 UI（v0.2 增补纹理面板）
 
 ```
 ┌────────────────────────────────────────────────────┐
@@ -619,21 +850,32 @@ function playAsset(zip) {
 
 ---
 
-## 15. 实现顺序
+## 19. 实现顺序（v0.3 调整）
 
 | 阶段 | 内容 | 验收 |
 |---|---|---|
 | **P0** | 手写 `vfx.json` v2 + 运行时解释器（只做 `rgba` + 曲线 + 色带） | 游戏能播，与手写一致 |
-| **P1** | `mode: ftx`（base+residual 在 shader 内合成） | 同一特效用 FTX 播，颜色正确 |
-| **P2** | `uv` 动画 + `atlas/frameCurve` + `matte` | 烟雾有流动、有形状裁切 |
-| **P3** | WebGL 编辑器预览（同 shader/exposure）+ 时间轴 scrub | 编辑器与游戏逐帧一致 |
-| **P4** | `preset/use/variant`、预算检查、预设库 | 复用与成本门生效 |
+| **P0.5** | **FTX 通道提前**（原 P1 前移）：`mode ftx`（base+residual 在 shader 内合成） | 同一特效用 FTX 播，颜色正确 |
+| **P1** | `uv` 动画 + `atlas/frameCurve` + `matte` | 烟雾有流动、有形状裁切 |
+| **P1.5** | **烘焙管道**（`bake.json` + 烘焙帧 FTX + 运行时零成本接入） | 流体烘出的烟能被 DSL 播 |
+| **P2** | WebGL 编辑器预览（同 shader/exposure）+ 时间轴 scrub | 编辑器与游戏逐帧一致 |
+| **P3** | `sequence` 多阶段 + `params` 受限表达式 | 能编"蓄力→释放→持续→收尾" |
+| **P4** | `preset/use/variant` + 预算检查 + 预设库 | 复用与成本门生效 |
+| **P5** | 重要性 LOD（§11.8）三档纹理 + 滞回 | 远处特效开销降 4~16× |
 
 **P0 不开编辑器。**
 
+★ **为什么 FTX 提前到 P0.5**：P0 只有 rgba + 曲线 + 色带 = 一个渐变方块，
+根本"看起来不像特效"；而 FTX 双通道（底形 + 残差）是我们**唯一能承载厚度/细节/流场**的手段，
+也是烘焙管道（P1.5）的产物格式。**FTX 是地基，不该排在 P1。**
+
+★ **为什么烘焙排在 P1.5 而不是最后**：烘焙是"低成本拿高观感"的**唯一杠杆**，
+越早接上，后面所有特效的观感天花板越高；而且它复用编辑器**已有的**流体求解器与 FTX 打包，
+边际成本最低。
+
 ---
 
-## 16. 参考对照（v0.2）
+## 20. 参考对照（v0.3）
 
 | 我们的设计 | 来源 | 抄了什么 |
 |---|---|---|
@@ -646,16 +888,180 @@ function playAsset(zip) {
 | `atlas/frameCurve` | Effekseer / Lottie | 子帧 UV 动画 |
 | `channel` 通道当参数 | 纹理打包通用实践 | 1 次采样拿 4 个控制量 |
 | 固定 shader + 数据 | PopcornFX / Effekseer | 不做 per-effect shader |
+| `seq` 多阶段 | **参考项目 Elemental Sandbox** | ability 的蓄力/释放/持续/收尾编排 |
+| **离线烘焙 → FTX** | **Elemental Sandbox** | 把它的实时程序化整体前移到编辑期（核心借鉴） |
+| 受限表达式 `expr` | Elemental Sandbox 的实时滑条 / Unity 的参数 | 给美术自由度，但编译期可算成本 |
 
 **不抄**：VFX Graph / Niagara 的"每图编译 shader + GPU compute"执行模型。
+**不抄**：Elemental Sandbox 的 raymarch / 程序化几何（撞 §2 硬约束与 §11 成本账）。
 
 ---
 
-## 17. 未决问题
+## 21. 未决问题（v0.3 收敛）
 
-1. `ribbon.path` 局部坐标还是世界坐标？
-2. `matte` 是否允许跨 `group` 引用？（建议：只允许同层）
-3. LUT 精度：8bit 还是 half float（色带是否需要 HDR）？
-4. `spark.count` 上限（建议 64/节点）。
-5. FTX `base` 是否统一量化成 RGBA8（省显存）还是保留 Float32（保色相精度）？
-6. `variant` 是否允许嵌套（建议：不允许）。
+| # | 问题 | 结论（v0.3） |
+|---|---|---|
+| 1 | `ribbon.path` 局部还是世界坐标？ | **局部**（走 §6.1 变换链；path 是节点局部坐标的一段折线） |
+| 2 | `matte` 是否允许跨 `group` 引用？ | **不允许跨 group**；同 effect 内可用 `"<nodeId>"`；需要跨层时用编译期解析的 `"<groupId>.<nodeId>"` |
+| 3 | LUT 精度：8bit 还是 half float？ | **8bit**（色带只做外观，HDR 交给 blend 累加；手机带宽优先） |
+| 4 | `spark.count` 上限？ | **64/节点**（编译期拒绝；实例化 quad 的顶点量可忽略，**填充才是成本**） |
+| 5 | FTX `base` 是否统一量化成 RGBA8？ | **统一 RGBA8**（省显存 4×；色相精度损失由 `residual` 补） |
+| 6 | `variant` 是否允许嵌套？ | **不允许**（只允许一层 variant 覆盖 preset） |
+| 7 | （新）烘焙帧的图集布局？ | 2×2 / 4×4 / 8×8 按帧数选；不够则拆多张 FTX |
+| 8 | （新）`sequence` 阶段数上限？ | **8 阶段**，每阶段 ≤12 节点 |
+| 9 | （新）烘焙产物是否要单独版本号？ | 是：`bake.json` 带 `v`，版本过新 → 该节点退回"无烘焙"（贴片基形），不崩 |
+
+## 22. 参考项目的成本拆账 + 抄什么 / 放弃什么（v0.3 新增）
+
+> 对象 = `Elemental Sandbox`（术语见 §0.0）。本节把它**实测**的成本结构拆开，
+> 并给出"我们的等价物"。**结论先行：它 ~90% 的手段我们都能抄，
+> 真正抄不了的只有两笔（72 步 raymarch、全屏后处理链）—— 而这两笔恰好是微信小程序必须放弃的。**
+
+### 22.1 三笔账
+
+**① 全局后处理链 —— 每帧固定付，与场上有没有特效无关**
+
+```
+RenderPass → DistortionPass(半分辨率 RT) → UnrealBloomPass → OutputPass → GradePass
+```
+
+| 项 | 实测 |
+|---|---|
+| draw | `UnrealBloomPass` = 5 级降采样 + 5 级上采样 ≈ **10 个 draw**；整链 **≈ 15 个 draw** |
+| 显存/带宽 | 额外 **2 个半分辨率 RT**（depth / distortion），1080p 下半分辨率 ≈ 50 万像素 × 读+写 |
+| 触发条件 | **无条件**，最小技能也照付 |
+
+**② 体积火焰 raymarch —— 唯一真正不可移植的一项**
+
+```
+float steps = clamp(uSteps, 6.0, 72.0);     // 最多 72 步/像素
+for (int i = 0; i < 72; i++) { ... 域扭曲 fbm ... }
+```
+
+每步 = 域扭曲 1 次 + 多倍频 fbm ⇒ **每像素最多 ~150~200 次噪声采样**；
+300×300 的尾焰 ⇒ **每帧约 1500 万次噪声采样**。
+
+**③ 单技能本体 —— 便宜，而且几乎全是 GPU**
+
+| 项 | 实测 |
+|---|---|
+| 材质/pass | 8 个材质（Beam/FrostField/Glacier/Ice/Lightning/Meteor/Snare/VolumetricFire）；每个 ability 1~3 个 ⇒ **一个技能 2~4 个 draw** |
+| 粒子 | `ParticleSystem`：**"pooled, GPU-simulated"** —— 运动（速度/重力/阻力/湍流/涡流）、尺寸曲线、颜色、alpha **全在 VS/FS 算**；**CPU 只写 spawn 数据**，主线程每帧不模拟；`InstancedBufferGeometry` + 环形缓冲 |
+| 几何 | `MeteorAbility`：**"fracture cuts and craters displace real vertices"** —— 顶点位移在 **VS** 里按 `aSeed`/`aHeat` 算，**CPU 不重建网格** |
+| 938 滑条 | **不是运行时成本**（编辑器 uniform）；但它暴露了"每个技能手工雕一套 shader + 一套参数"⇒ **不可批量生产** |
+
+### 22.2 逐项对标：抄什么 / 换什么 / 放弃什么
+
+| 参考项目的做法 | 我们的等价物 | 结论 |
+|---|---|---|
+| VS 里算粒子运动（CPU 零模拟） | **照抄**，见 §22.3 的规格 | ✅ 抄（移动端友好） |
+| VS 里位移真实顶点（碎块/裂纹） | 照抄进 `debris`/`sheet` 的 VS 分支，或贴片化 | ✅ 抄 / ⚠️ 简化 |
+| SDF 着色（裂纹/烧灼） | `warp{noise}` + `decal`；或**烘成查找图**（1~2 次采样） | ⚠️ 换路径 |
+| raymarch 体积火焰（72 步） | **烘焙成 FTX 帧序列**（§12）⇒ 运行时 2 次采样 | ⚠️ 换路径（**唯一必须换的**） |
+| 全屏后处理链（bloom / distortion / grade） | **纹理层替代**，见 §22.4 | ✅ 换（**必须换**） |
+| 每个技能一套手写 shader | `type` 枚举 + uber-shader（§7）⇒ **一个 type 一套实现** | ✅ 抄思想（这是我们的优势） |
+| 938 个实时滑条 | `params` 受限表达式（§14）+ 曲线 + preset/variant | ⚠️ 简化 |
+
+### 22.3 规格：VS 解析轨迹（粒子）
+
+**目标：CPU 每帧成本 ≈ 0（只更新一个 `uTime`）。**
+
+```
+// per-instance 属性（发射时写一次，之后不变）
+aOrigin vec3   aVel0 vec3   aBirth float
+aSeed  float   aLife  float  aSize0 float   aTint vec3
+
+// 顶点着色器
+float age = uTime - aBirth;
+if (age < 0.0 || age > aLife) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }  // 过期 → 退化（不回收）
+float t = age / aLife;
+vec3 p = aOrigin + aVel0 * age + 0.5 * g * age * age;      // 重力闭式解
+// 线性阻力也闭式：p = aOrigin + aVel0 * (1 - exp(-k*age)) / k
+// 湍流/涡流：**不进闭式** ⇒ 烘成 1D LUT（按 aSeed 采样），仍 0 CPU
+// 尺寸/颜色/alpha：t 经曲线 LUT 采样
+gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+```
+
+| 项 | 成本 |
+|---|---|
+| CPU | 每帧 **1 个 uniform**（`uTime`）；发射时写 N 个实例属性（一次性） |
+| GPU | 覆盖像素 × 1 次采样 + VS 算术 |
+| 回收 | **不回收**：过期粒子在 VS 里画成零面积 ⇒ CPU 完全不参与生命周期 |
+
+**代价**：做不了粒子间碰撞 / 流体耦合 —— **特效不需要**。
+
+### 22.4 规格：不用全屏 RT 的替代方案
+
+| 参考项目用后处理做 | 我们的替代 | 代价 |
+|---|---|---|
+| UnrealBloom（发光溢出） | **纹理层光晕**：叠一层放大 + 低透明度的同色贴片（glow sprite），可被 LOD 降级（§11.8） | 覆盖像素更大，但只有 1~2 层 |
+| Distortion（屏幕扭曲） | **局部扭曲**：受影响区域叠一层带 `flow` 的贴片做本层内形变 | 不能扭曲 UI 与后层 |
+| Grade（全屏调色/暗角） | 调色靠节点 `color ramp` + `hue`；暗角靠贴地渐变贴片，或不做 | 无全屏统一调色 |
+| Depth（读深度做软边） | 不需要 | — |
+
+★ 原则（§2 硬约束的延伸）：**任何"必须全屏 RT 才能做"的特性，一律降级成"局部贴片"或"不做"。**
+
+### 22.5 移动端真正的杀手（不是 raymarch）
+
+| 风险 | 说明 | 我们的防线 |
+|---|---|---|
+| ★ **1080p 全屏覆盖 + 全屏后处理链** | 每帧固定 ~15 draw + 2 个半分辨率 RT 读写；手机 GPU 共享，可能吃掉大半帧预算 | 不做全屏 RT（§22.4）+ 全屏特效必须可被 LOD 降级（§11.8）+ **全屏特效数量设上限**（编译期检查） |
+| raymarch 72 步 | 可控：能烘、能降级 | §12 烘焙 |
+| 粒子 CPU 更新 | 可控 | §22.3 VS 解析轨迹 |
+| 纹理缓存 | 短命特效复用同一批纹理 | §11.8 重要性 LOD + 全局噪声常驻 |
+
+## 23. 编辑期 → vfx 的导出映射（v0.3 新增）
+
+> 一个特效包 = **一个 effect、多个不同 type 的节点**（§10 标杆爆炸即 4 种 type）。
+> DSL 侧已支持（§6 `type` / §7 清单 / §10）；**要补的是导出器**（`exportVfx()`）。
+
+### 23.1 编辑器数据 → vfx type 映射表
+
+| 编辑器里的数据 | → vfx type | 关键参数 / 备注 |
+|---|---|---|
+| 纯色块闪一下 | `flash` | `color ramp` + `params.intensity` |
+| EffectShape（solid 填充） | `sheet` | **烘成 FTX 帧序列** + `frameCurve`（§7 预留说明） |
+| EffectShape（ftx 填充） | `sheet` | `mode ftx`（base + residual 两通道） |
+| 流体烘焙的烟/火 | `smoke` | `mode ftx` + `flow` + `uv scroll` + `matte` |
+| 圆环注记 | `ring` | `params.width/softness/segments` + `warp{noise}` |
+| 散点 / 碎片层 | `spark` / `debris` | `count` + `atlas` + `frameCurve` + `params` |
+| 地面烧灼 / 霜 | `decal` | `params.groundAlign/fade` |
+| 闪电折线 | `lightning` | `params.segments/jitter/branch/taper` |
+| 飘带 | `ribbon` | `path[]` + `atlas` 沿长度采样 |
+
+### 23.2 导出器必须做的四件事
+
+1. **图层顺序重排**：draw 按 blend 合并（§10）⇒ 导出前把 `add` 的节点归一组、`normal` 归一组，
+   否则同一特效的 draw 数会翻倍。
+2. **顶层参数推导**：
+   - `duration` = 所有节点的 `max(start + life)`
+   - `size` = 全部节点在局部空间的包围盒（标称高度，§6.1）
+   - `space` = 作者选定（`billboard` / `ground` / `axis`）
+3. **预算核算**（§11.7）：`draws / instances / samples / fillPx / overdraw` 由导出器算，
+   **超限直接拒绝导出**（不等到运行时报错）。
+4. **纹理打包**：所有节点的帧纹理合并进**一份 FTX**（节点用 `atlas` 指帧）⇒ 一个包一份纹理。
+
+### 23.3 与旧格式的关系（红线不变）
+
+- 导出器**新增**一条产物线（`vfx.json` + FTX），**旧导出器（`mainCanvasPackage` / `hit-effect`）一个字节不动**。
+- 新包按 §1.2 共存：运行时 `type` 分派，没有 `vfx.json` → 走旧路径。
+- **不做"旧包 → type 节点"的自动转换**（§1.3 红线）：旧资产要转，由编辑器**重新导出**为新格式。
+
+## 24. v0.3 变更摘要
+
+| 章节 | 变更 |
+|---|---|
+| §0.1 / §0.2 | **新增**：目标定位（Elemental Sandbox 观感 / 低开销）+ 效果对标表 |
+| §0.3 | 硬要求从 3 条 → 4 条（加"程序化前移"） |
+| §11.9 | **新增**：对标 Elemental Sandbox 的开销账（raymarch/GPU 粒子/几何 → 烘焙/贴片） |
+| §12 | **新增**：离线烘焙契约（bake.json 成员、motion 通道、可复现纪律） |
+| §13 | **新增**：多阶段编排 `sequence`（蓄力/释放/持续/收尾） |
+| §14 | **新增**：`params` 受限表达式（白名单 + 编译期展开） |
+| §15 | **新增**：程序化几何的取舍（主动放弃清单） |
+| §16~§18 | 原 §12~§14 顺延（vfx.json / loader / 编辑器 UI） |
+| §19 | 实现顺序重排：FTX 提前到 **P0.5**，烘焙管道 **P1.5**，新增 P5 LOD |
+| §20 | 参考对照补 Elemental Sandbox 来源与"不抄"清单 |
+| §21 | 未决问题收敛 + 新增 3 条 |
+| §22 | **新增**：参考项目的**实测成本拆账**（三笔账）+ 抄/换/放弃逐项对标 + **VS 解析轨迹规格** + **无全屏 RT 的替代方案** + 移动端真正的杀手 |
+| §23 | **新增**：编辑期 → vfx 的**导出映射表** + 导出器必做的四件事（顺序重排 / 顶层参数推导 / 预算核算 / 纹理合并）+ 与旧格式红线的关系 |
+| §7 | type 清单补 **`shape` 为预留 type**（默认走烘焙，运行时可调轮廓才实现） |

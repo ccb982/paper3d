@@ -276,6 +276,27 @@ export const samplePPath = (p: number): PPathPoint => {
 /** 蹲下过渡（动作层）——p 路径 + 支撑层；平衡/踝归 supportClean。
  *  文献：髋/膝/躯干同步（Escamilla 2001；Fry 2003）；CoM 在脚内是踝策略的前提
  *  （Horak & Nashner 1986；Kuo 1995；Hof 2005）。 */
+/** 起立过渡（动作层）：只触发/收尾，实际手写路径在 SquatRiseCommand。 */
+export function squatRisePhases(riseT = Number(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).SQR_T ?? 1.5)): Phase[] {
+  let t = 0;
+  return [
+    {
+      name: '站起',
+      timeout: riseT + 1.5,
+      enter: (ctx) => { t = 0; ctx.bal.opt.gravityComp = false; },
+      update: (_ctx, dt) => { t += dt; },
+      done: () => t >= riseT,
+    },
+    {
+      name: '收尾',
+      timeout: 0.8,
+      enter: (ctx) => { ctx.bal.opt.gravityComp = true; },
+      update: (_ctx, dt) => { t += dt; },
+      done: () => true,
+    },
+  ];
+}
+
 export function squatDownPhases(descentT = Number(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).SQD_T ?? 5.0)): Phase[] {
   let t = 0;
   let settleT = 0;
