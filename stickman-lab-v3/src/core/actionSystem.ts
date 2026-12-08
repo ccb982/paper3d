@@ -22,6 +22,8 @@ import { ProgramRunner } from './program';
 import { BOW, PUSH_RISE, squatPhases, squatDownPhases, idlePhases, partPhases, evalComTrack, jitterScript, type ActionScript } from './actions';
 import { stepPhases } from './step/stepPhases';
 import { fallProtectPhases } from './step/fallProtect';
+import { squatRisePhases } from './command/squatRiseAction';
+import { baseState } from './servo/baseTable';
 
 export type ActionId = 'stand' | 'bow' | 'singleLegR' | 'pushRise' | 'squatRise' | 'squatDown' | 'idle' | 'fallProtect';
 
@@ -77,7 +79,7 @@ export class ActionSystem {
       return;
     }
     if (id === 'squatRise') {
-      this.runner.play(squatPhases());
+      this.runner.play(baseState() === 'squat' ? squatRisePhases() : squatPhases());
       return;
     }
     if (id === 'squatDown') {
