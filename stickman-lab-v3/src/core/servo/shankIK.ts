@@ -8,6 +8,7 @@
 import type { World } from '../world';
 import { buildKneeForceChain, type KneeForceChain } from './forceChain';
 import { buildIkEquilibrium, type IkEquilibrium } from './ikEquilibrium';
+import { qRotateVec } from '../quat';
 
 export interface ShankLegRef {
   side: 'l' | 'r';
@@ -167,6 +168,67 @@ export function solveShankIKToFoot(
     foot0: 0,
     foot2: ref.qFoot2,
   };
+}
+
+
+
+/**
+ * 小腿轴向目标：只由 IK 的腿平面决定，不用世界 yaw 约束。
+ *
+ * 取当前膝1轴为小腿长轴 u；用 hipTarget→knee→ankle 定义腿平面法向 n；
+ * 让小腿局部 X（侧向轴）对齐 n，返回需要绕 u 转的角度。
+ * 调用方只把该角度加到现有 knee1 PD 目标上；不改支撑链。
+ */
+export function shankTwistError(
+  w: World,
+  side: 'l' | 'r',
+  hipTarget: { x: number; y: number; z: number },
+): number | null {
+  const kneeD = w.body.dofs[w.body.dofByName(`knee_${side}`, 2)];
+  const ankleD = w.body.dofs[w.body.dofByName(`foot_${side}`, 2)];
+  const knee1 = w.body.dofByName(`knee_${side}`, 1);
+  const shin = w.body.indexByKey.get(`shin_${side}`);
+  if (!kneeD || !ankleD || knee1 < 0 || shin === undefined) return null;
+  const k = { x: kneeD.anchorWorld[0]!, y: kneeD.anchorWorld[1]!, z: kneeD.anchorWorld[2]! };
+  const a = { x: ankleD.anchorWorld[0]!, y: ankleD.anchorWorld[1]!, z: ankleD.anchorWorld[2]! };
+  const axis = w.body.dofs[knee1]!.axisWorld;
+  let ux = axis[0]!, uy = axis[1]!, uz = axis[2]!;
+  let un = Math.hypot(ux, uy, uz);
+  if (un < 1e-8) {
+    ux = a.x - k.x; uy = a.y - k.y; uz = a.z - k.z;
+    un = Math.hypot(ux, uy, uz);
+    if (un < 1e-8) return null;
+  }
+  ux /= un; uy /= un; uz /= un;
+
+  // 腿平面法向：目标髋 → 当前膝 → 当前踝。
+  let nx = (hipTarget.y - k.y) * (a.z - k.z) - (hipTarget.z - k.z) * (a.y - k.y);
+  let ny = (hipTarget.z - k.z) * (a.x - k.x) - (hipTarget.x - k.x) * (a.z - k.z);
+  let nz = (hipTarget.x - k.x) * (a.y - k.y) - (hipTarget.y - k.y) * (a.x - k.x);
+  const nd = nx * ux + ny * uy + nz * uz;
+  nx -= nd * ux; ny -= nd * uy; nz -= nd * uz;
+  const nn = Math.hypot(nx, ny, nz);
+  if (nn < 1e-8) return null;
+  nx /= nn; ny /= nn; nz /= nn;
+
+  const q = w.body.bodies[shin]!.rotation();
+  const lx = new Float64Array(3);
+  qRotateVec(q, 1, 0, 0, lx);
+  const xd = lx[0]! * ux + lx[1]! * uy + lx[2]! * uz;
+  let xx = lx[0]! - xd * ux, xy = lx[1]! - xd * uy, xz = lx[2]! - xd * uz;
+  const xn = Math.hypot(xx, xy, xz);
+  if (xn < 1e-8) return null;
+  xx /= xn; xy /= xn; xz /= xn;
+
+  // 选与当前局部 X 同侧的腿平面法向，避免 180° 翻转。
+  if (xx * nx + xy * ny + xz * nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
+  const cross = new Float64Array(3);
+  cross[0] = xy * nz - xz * ny;
+  cross[1] = xz * nx - xx * nz;
+  cross[2] = xx * ny - xy * nx;
+  const sin = cross[0]! * ux + cross[1]! * uy + cross[2]! * uz;
+  const cos = xx * nx + xy * ny + xz * nz;
+  return Math.atan2(sin, cos);
 }
 
 export function solveShankIK2(

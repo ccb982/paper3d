@@ -29,7 +29,7 @@ import { sampleMotionAcceleration } from './motionAcceleration';
 import { computeMuscleDamping, computeSoftGate } from './muscleDamping';
 import { getMuscleImpedance } from './muscleImpedance';
 import { buildPdSupportFeedforward, emptyPdSupportFeedforward } from './pdSupportFeedforward';
-import { captureShankLeg, type ShankLegRef } from './shankIK';
+import { captureShankLeg, shankTwistError, type ShankLegRef } from './shankIK';
 import { stage2PostureTarget } from './stage2IK';
 import { governStage2Ref } from './stage2RefGovernor';
 import { updateFootAnchor, publishFootAnchors, getFootAnchor, anchorAnklePos } from './footGrip';
@@ -894,6 +894,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   for (const s of ['l', 'r'] as const) {
     const hi = di(w, `hip_${s}`, 2);
     const ki = di(w, `knee_${s}`, 2);
+    const ki1 = di(w, `knee_${s}`, 1);
     const lr = s === 'l' ? lat.l : lat.r;
     const lrHip0 = lr.hip0;
     const lrHip1 = lr.hip1;
@@ -915,7 +916,6 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       ...((globalThis as { __SQC_STAGE2_HIP0_LAT?: Record<string, unknown> }).__SQC_STAGE2_HIP0_LAT ?? {}),
       [s]: { roll: +latErr.toFixed(4), hip0: +hip0Lat.toFixed(4), knee0: +knee0Lat.toFixed(4), load: +loadBias.toFixed(4), t: w.clock },
     };
-    pdg.shank.knee1(s, lr.knee1, Math.abs(num('SQC_KNEE1_ROLL_KP', 400)), Math.abs(num('SQC_KNEE1_ROLL_KD', 20)), Math.abs(num('SQC_KNEE1_CAP', 80)), 'squat.knee1');
     const legS = _legRef.get(st)?.[s] ?? captureShankLeg(w, s);
     let hipXZ = _supportHipXZRef.get(st);
     if (!hipXZ) { hipXZ = { l: { x: Number.NaN, z: Number.NaN }, r: { x: Number.NaN, z: Number.NaN } }; _supportHipXZRef.set(st, hipXZ); }
@@ -1006,6 +1006,29 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       },
     };
     const worldIk = ikSaneOn && !ikSane ? null : ikControl;
+    // Stage2 姿态：小腿轴向只跟随 IK 腿平面，不再锁死 handoff 的 knee1 角；支撑 Stage1 不动。
+    if (ki1 >= 0) {
+      const twOn = num('SQC_SHANK_TWIST', 1) !== 0;
+      const tw = twOn ? shankTwistError(w, s, hipTargetIk) : null;
+      const kp = Math.abs(num('SQC_KNEE1_ROLL_KP', 400));
+      const kd = Math.abs(num('SQC_KNEE1_ROLL_KD', 20));
+      const cap = Math.abs(num('SQC_KNEE1_CAP', 80));
+      if (tw !== null) {
+        const cur = w.body.dofs[ki1]!.angle;
+        const gain = Math.abs(num('SQC_SHANK_TWIST_GAIN', 0.8));
+        const maxStep = Math.abs(num('SQC_SHANK_TWIST_MAX', 0.6));
+        const sign = num('SQC_SHANK_TWIST_SIGN', 1) >= 0 ? 1 : -1;
+        const corr = Math.max(-maxStep, Math.min(maxStep, gain * tw));
+        const target = cur + sign * corr;
+        pdg.shank.knee1(s, target, kp, kd, cap, 'squat.knee1.twist');
+        (globalThis as { __SQC_SHANK_TWIST?: unknown }).__SQC_SHANK_TWIST = {
+          ...((globalThis as { __SQC_SHANK_TWIST?: Record<string, unknown> }).__SQC_SHANK_TWIST ?? {}),
+          [s]: { err: +tw.toFixed(4), cur: +cur.toFixed(4), target: +target.toFixed(4), corr: +corr.toFixed(4), t: w.clock },
+        };
+      } else {
+        pdg.shank.knee1(s, lr.knee1, kp, kd, cap, 'squat.knee1');
+      }
+    }
     if (ikForVis && ikFootTarget) {
       const H = hipTargetIk; const A = ikFootTarget;
       const ux = A.x - H.x, uy = A.y - H.y, uz = A.z - H.z;
