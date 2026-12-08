@@ -108,8 +108,8 @@ export class ShankTaskPD {
     this.apply(side, 'knee', 0, target, kp, kd, cap, src, ff, pri, passive);
   }
 
-  knee1(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex): void {
-    this.apply(side, 'knee', 1, target, kp, kd, cap, src, ff, pri);
+  knee1(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, passive = 0): void {
+    this.apply(side, 'knee', 1, target, kp, kd, cap, src, ff, pri, passive);
   }
 
   knee2Command(side: 'l' | 'r', cmd: PDCommand): void {

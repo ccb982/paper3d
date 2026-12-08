@@ -1013,6 +1013,12 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       const kp = Math.abs(num('SQC_KNEE1_ROLL_KP', 400));
       const kd = Math.abs(num('SQC_KNEE1_ROLL_KD', 20));
       const cap = Math.abs(num('SQC_KNEE1_CAP', 80));
+      const pasK = Math.abs(num('SQC_SHANK_PAS_K', 80));
+      const pasB = Math.abs(num('SQC_SHANK_PAS_B', 4));
+      const pasCap = Math.abs(num('SQC_SHANK_PAS_CAP', 40));
+      const kq = w.body.dofs[ki1]!.angle;
+      const kvel = w.body.dofs[ki1]!.vel;
+      const passive = pasK > 0 ? Math.max(-pasCap, Math.min(pasCap, -pasK * (kq - lr.knee1) - pasB * kvel)) : 0;
       if (tw !== null) {
         const cur = w.body.dofs[ki1]!.angle;
         const gain = Math.abs(num('SQC_SHANK_TWIST_GAIN', 0.8));
@@ -1020,13 +1026,13 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         const sign = num('SQC_SHANK_TWIST_SIGN', 1) >= 0 ? 1 : -1;
         const corr = Math.max(-maxStep, Math.min(maxStep, gain * tw));
         const target = cur + sign * corr;
-        pdg.shank.knee1(s, target, kp, kd, cap, 'squat.knee1.twist');
+        pdg.shank.knee1(s, target, kp, kd, cap, 'squat.knee1.twist', 0, PRI.reflex, passive);
         (globalThis as { __SQC_SHANK_TWIST?: unknown }).__SQC_SHANK_TWIST = {
           ...((globalThis as { __SQC_SHANK_TWIST?: Record<string, unknown> }).__SQC_SHANK_TWIST ?? {}),
-          [s]: { err: +tw.toFixed(4), cur: +cur.toFixed(4), target: +target.toFixed(4), corr: +corr.toFixed(4), t: w.clock },
+          [s]: { err: +tw.toFixed(4), cur: +cur.toFixed(4), target: +target.toFixed(4), corr: +corr.toFixed(4), pas: +passive.toFixed(1), t: w.clock },
         };
       } else {
-        pdg.shank.knee1(s, lr.knee1, kp, kd, cap, 'squat.knee1');
+        pdg.shank.knee1(s, lr.knee1, kp, kd, cap, 'squat.knee1', 0, PRI.reflex, passive);
       }
     }
     if (ikForVis && ikFootTarget) {
