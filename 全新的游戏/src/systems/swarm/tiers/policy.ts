@@ -17,14 +17,14 @@ export interface TierRef {
   z: number;
 }
 
-/** 分档：先看视锥（不可见 → L1 冻结），再按参照距离（都不在半径 → L1） */
+/** 分档：**纯距离**（与视锥无关）。≤ L2_RADIUS(140) = L2；否则 L1。
+ *  ★ 视锥只决定"要不要渲染/锁定"，不决定档位（用户定 2026-12-08）：
+ *    出视锥但近的单位 = **L2**（逻辑照跑，只是不画）；
+ *    L3 由"视锥内 ∧ 距离够"或"被击中"决定（升格路径，不在本函数）。 */
 export function agentTierAt(
   x: number, z: number,
   refs: readonly (TierRef | null | undefined)[],
-  visible = true,
 ): number {
-  // ★ 2026-12-08 收敛：不在视锥 = 不渲染/不锁定/不可命中 ⇒ 直接 L1 冻结。
-  if (!visible) return AGENT_TIER_FAR;
   const r2 = SWARM.L2_RADIUS * SWARM.L2_RADIUS;
   for (const ref of refs) {
     if (!ref) continue;

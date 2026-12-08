@@ -171,6 +171,16 @@ export class Visibility {
     return this.distance(x, z) <= LOD_MAX_DIST && this.isVisible(x, y, z, r);
   }
 
+  /**
+   * ★ L2 档（近）：**只看距离**，不看视锥。
+   *   命中口径用它——出视锥但近的单位照样能被子弹打中（用户定 2026-12-08：
+   *   L2 被击中直接升格给反馈；L1 命中无反馈 ⇒ 不参战）。
+   *   锁定/渲染仍用 `renderable`（要看得见才锁、才画）。
+   */
+  withinL2(x: number, z: number): boolean {
+    return this.distance(x, z) <= LOD_MAX_DIST;
+  }
+
   /** 水平距离（xz 平面） */
   distance(x: number, z: number): number {
     return Math.hypot(x - this.camX, z - this.camZ);

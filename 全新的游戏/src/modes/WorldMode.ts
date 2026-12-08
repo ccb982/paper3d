@@ -912,12 +912,6 @@ export class WorldMode implements IGameMode {
       // ★ y 由代理自己给（地面 = 脚底+1；空中 = 悬停高度+1）——别用地面高度判飞行兵
       return vis.shouldBeEntity(x, z, false, y);
     };
-    // ★ 纯视锥（不含距离/升格）：出视锥 → L1 冻结，不渲染/不锁定/不可命中
-    this.swarmHooks.inFrustum = (x: number, y: number, z: number): boolean => {
-      const vis = this.vis;
-      if (!vis) return true;   // 未构建时不要误冻
-      return vis.isVisible(x, y, z);
-    };
     // ★ 步骤 5：队长标记镜像（池侧选举/接任 → L3 实体）
     this.swarmHooks.onLeaderChanged = (uid, isLeader) => this.spawner.setLeaderFlag(uid, isLeader);
     // ★ 步骤 9b：命令/指令 → L3 实体（池侧写列；实体走 uid 映射推送）

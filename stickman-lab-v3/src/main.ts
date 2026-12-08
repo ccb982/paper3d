@@ -347,6 +347,7 @@ async function boot(): Promise<void> {
       footTargetX: footTgt?.p.x ?? 0, footTargetY: footTgt?.p.y ?? 0, footTargetZ: footTgt?.p.z ?? 0,
       footTargetPitch, footTargetRoll,
       t: court.t, fall: court.fall, stale: court.t < 0.01 ? 1 : 0,
+      phase: court.phase ?? 'hold', riseU: court.riseU ?? 0, standHipY: court.standHipY ?? 0,
       knee2T: dbg.knee2T ?? 0, knee2Cmd: dbg.knee2Cmd ?? 0, kneeFf: dbg.kneeFf ?? 0, kneeBudget: dbg.kneeBudget ?? 0,
       contactLatch: dbg.contactLatch ?? 0, contactLatchSince: dbg.contactLatchSince ?? 0, contactLatchLost: dbg.contactLatchLost ?? 0, contactFzLp: dbg.contactFzLp ?? 0,
       hip2T: dbg.hip2T ?? 0, hip2Cmd: dbg.hip2Cmd ?? 0, hipFf: dbg.hipFf ?? 0,
@@ -1164,10 +1165,13 @@ ${jointDump().join('\n')}`;
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     // ★ §2.670 刚体上身（任何时刻切换都生效：世界冻结+脊柱超刚锁，独立于控制器）
-    freezeUpperStep(
-      sim.body as unknown as { indexByKey: Map<string, number>; bodies: Array<unknown>; dofByName(j: string, a: number): number },
-      control.warner.manual as unknown as { setAngle(j: string, a: number, r: number, kp?: number, kd?: number): void; pin(j: string, a: number, v: boolean): void; clearAngle(j: string, a: number): void },
-    );
+    const squatCmd = (globalThis as { __SQC_SQUAT_CMD?: { upperFreeze?: boolean } }).__SQC_SQUAT_CMD;
+    if (!squatCmd || squatCmd.upperFreeze !== false) {
+      freezeUpperStep(
+        sim.body as unknown as { indexByKey: Map<string, number>; bodies: Array<unknown>; dofByName(j: string, a: number): number },
+        control.warner.manual as unknown as { setAngle(j: string, a: number, r: number, kp?: number, kd?: number): void; pin(j: string, a: number, v: boolean): void; clearAngle(j: string, a: number): void },
+      );
+    }
     if (stepRemain > 0) {
       const k = Math.min(stepRemain, MAX_STEPS);
       for (let i = 0; i < k; i++) {

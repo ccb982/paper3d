@@ -56,6 +56,10 @@ export interface CourtState {
   /** 蹲下全流程：释放瞬间髋高/双脚失接触累计 */
   hipY0?: number;
   squatLostT?: number;
+  phase?: 'hold' | 'rise' | 'done';
+  riseT?: number;
+  riseU?: number;
+  standHipY?: number;
   armed?: boolean;        // ★ 释放前预武装感知（ref 在静置末捕获，warmup 覆盖释放瞬态）
   c0: { x: number; z: number };
   hipRefL?: number;       // ★ 髋任务：释放瞬间 hip_l 锚点 z
@@ -625,6 +629,9 @@ export function captureSquatCourt(w: World, ctl: ControlModule): CourtState {
       return 0.5 * ((li >= 0 ? body.dofs[li]!.anchorWorld[1]! : 0) + (ri >= 0 ? body.dofs[ri]!.anchorWorld[1]! : 0));
     })(),
     squatLostT: 0,
+    phase: 'hold',
+    riseT: 0,
+    riseU: 0,
     armed: true,
     c0: { x: ctl.sensors.com[0]!, z: ctl.sensors.com[2]! },
     hipRefL,
@@ -854,6 +861,26 @@ export function courtStep(w: World, ctl: ControlModule, st: CourtState): void {
       st.fall = st.t;
       st.reason = `feet-grip:${why.join(',') || 'lost'}`;
     }
+    if (st.fall < 0) {
+      const envR = envS;
+      if (!st.phase) st.phase = 'hold';
+      const holdT = Math.max(0, Number(envR.SQC_RISE_HOLD_T ?? 1.0));
+      const dur = Math.max(0.2, Number(envR.SQC_RISE_T ?? 1.2));
+      if (st.phase === 'hold' && st.released && st.t >= holdT) {
+        const gripOk = l.contact && r.contact && l.state !== 'slipping' && r.state !== 'slipping';
+        if (gripOk) {
+          st.phase = 'rise';
+          st.riseT = 0;
+          st.riseU = 0;
+        }
+      }
+      if (st.phase === 'rise') {
+        const gripNow = gl && gr;
+        st.riseT = Math.max(0, (st.riseT ?? 0) + (gripNow ? w.dt : -0.5 * w.dt));
+        st.riseU = Math.max(0, Math.min(1, st.riseT / dur));
+        if (st.riseU >= 1) st.phase = 'done';
+      }
+    }
     return;
   }
   if (st.t <= st.settle) return;   // ★ 静置期不判死（用户：姿势优先——摆姿+钉脚期间姿势在成形）
@@ -911,4 +938,5 @@ export function courtStep(w: World, ctl: ControlModule, st: CourtState): void {
     st.fall = st.t;
     st.reason = why.join(' + ');
   }
+
 }

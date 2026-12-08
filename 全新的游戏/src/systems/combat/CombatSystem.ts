@@ -122,9 +122,10 @@ export class CombatSystem {
     x0: number, z0: number, x1: number, z1: number, y0: number, y1: number): boolean {
     if (b.camp === 'enemy') return false;
     const vis = this.deps.vis?.() ?? null;
-    // ★ 只允许"可渲染/可锁定"的 L2 代理参战（>140m 或出视锥的 L1 不再被命中）
+    // ★ 只允许"L2 档内"的代理参战（距离 ≤140）：L1 远群命中无反馈 ⇒ 不参战；
+    //   L2（近，出视锥也算）被击中 ⇒ 立刻升格给反馈。
     const filter = vis
-      ? (i: number) => this.deps.swarm.agentTargetable(i, vis)
+      ? (i: number) => this.deps.swarm.agentHittable(i, vis)
       : undefined;
     const idx = this.deps.swarm.count > 0
       ? this.deps.swarm.hitTestSegment(x0, z0, x1, z1, b.hitRadius, filter)

@@ -75,9 +75,6 @@ export interface SwarmHooks {
   /** ★ 升格可见性钩子（2026-09-25 用户定："玩家视野内变实体"）：给了就用它判升格；
    *  未给 → 回退原口径（离焦点 playerX/Z < L3_RADIUS）。降格由模式层 tickDemote 判。 */
   inView?: (x: number, y: number, z: number) => boolean;
-  /** ★ 纯视锥判据（不含距离/升格逻辑）：出视锥 → L1 冻结（不渲染/不锁定/不可命中）
-   *  y 由代理自己给（地面 = pool.y+1；空中 = 悬停高度+1），避免飞行兵用地面高度判错。 */
-  inFrustum?: (x: number, y: number, z: number) => boolean;
   /** ★ 相机位置（分层 LOD 第二参照；用户定 2026-09-27） */
   camX?: number;
   camZ?: number;
@@ -435,11 +432,12 @@ export class SwarmSystem {
         { x: hooks.shipX, z: hooks.shipZ },
         { x: hooks.playerX, z: hooks.playerZ },
         { x: hooks.camX ?? hooks.playerX, z: hooks.camZ ?? hooks.playerZ },
-      ], hooks.inFrustum ? hooks.inFrustum(p.x[i], p.y[i] + 1.0, p.z[i]) : true);
+      ]);
       p.tier[i] = tier;
-      // ★★ L1（>140 或出视锥）：**只冻结渲染与命中/锁定**，逻辑照常低频跑
+      // ★★ L1（距离 >140 的远群）：**只冻结渲染与命中/锁定**，逻辑照常低频跑
       //   （0.5Hz think / 1Hz move，见 SWARM.THINK_HZ / MOVE_HZ）——
       //   行军、小队策略、远程开火不受影响，只是你看不见、打不到它。
+      //   ★ 出视锥但**近**的单位仍是 L2（档位只看距离），只是不渲染、不锁定。
       //   ★ 不要在这里 `continue`：那会把整支远群钉死（波次从 144~170m 刷出）。
       // ---- 脑 tick（降频 + 个体相位抖动） ----
       p.thinkAcc[i] += dt;
@@ -904,12 +902,19 @@ export class SwarmSystem {
   agentY(i: number): number { return this.pool.y[i]; }
   agentZ(i: number): number { return this.pool.z[i]; }
 
-  /** ★★ 子弹/锁定统一入口：该代理是否可作为目标（与批量渲染同源判据）。
-   *  可锁定 = 距离 ≤ 140 ∧ 真 3D 视锥内；L1 远群 / 出视锥的代理一律不可锁定、不可命中。
-   *  ★ 锁定（TargetLock）与命中（CombatSystem）都走这里，避免两处各写一套判据再次脱钩。 */
+  /** ★★ **锁定**入口：该代理是否可被锁定 = 看得见（距离 ≤140 ∧ 视锥内）。
+   *  锁定（TargetLock）用这个：看不见的东西不锁。 */
   agentTargetable(i: number, vis: Visibility | null | undefined): boolean {
     if (!vis) return true;
     return vis.renderable(this.pool.x[i], this.pool.y[i] + 1.0, this.pool.z[i]);
+  }
+
+  /** ★★ **命中**入口：该代理是否可被命中 = 在 L2 距离内（≤140，**不看视锥**）。
+   *  ★ 用户定 2026-12-08：L1（>140）命中无反馈 ⇒ 不参战；
+   *    L2（近，出视锥也算）被击中 ⇒ 立刻升格给反馈。 */
+  agentHittable(i: number, vis: Visibility | null | undefined): boolean {
+    if (!vis) return true;
+    return vis.withinL2(this.pool.x[i], this.pool.z[i]);
   }
 
   /** ★ 代理稳定 uid（锁定用；升降格往返不变） */

@@ -24,7 +24,7 @@ const num = (k: string, d: number): number => {
 };
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
-export function buildStage1Target(w: World, st: Stage0State, mass: number, budget?: SupportBudget): SupportTarget {
+export function buildStage1Target(w: World, st: Stage0State, mass: number, budget?: SupportBudget, hipYTarget?: number): SupportTarget {
   const mg = Math.max(1, mass * 9.81);
   const hipYL = w.body.dofs[w.body.dofByName('hip_l', 0)]?.anchorWorld[1] ?? st.comY;
   const hipYR = w.body.dofs[w.body.dofByName('hip_r', 0)]?.anchorWorld[1] ?? st.comY;
@@ -34,6 +34,7 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   if (!s) { s = { t: now, hipY, targetY: hipY, fz: mg, diff: 0, lastFzL: st.feet[0].fz, lastFzR: st.feet[1].fz, lastLoadT: now, copX: st.comX, copZ: st.comZ }; _state.set(w, s); }
   const dt = Math.max(1e-4, now - s.t);
   s.t = now;
+  if (Number.isFinite(hipYTarget)) s.targetY = hipYTarget!;
   const vy = (hipY - s.hipY) / dt;
   s.hipY = hipY;
   const kp = Math.abs(num('SQC_STAGE1_HIP_KP', 120));
