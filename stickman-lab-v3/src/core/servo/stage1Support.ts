@@ -1,6 +1,7 @@
 import type { World } from '../world';
 import type { Stage0State, SupportTarget } from './pipelineTypes';
 import type { SupportBudget } from './supportBudget';
+import type { FzBudgetOutput } from './fzBudget';
 import { handoffState } from '../squatHandoffContext';
 import { allocateDoubleSupportFz } from './supportWrenchAllocator';
 
@@ -24,7 +25,7 @@ const num = (k: string, d: number): number => {
 };
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
-export function buildStage1Target(w: World, st: Stage0State, mass: number, budget?: SupportBudget, hipYTarget?: number): SupportTarget {
+export function buildStage1Target(w: World, st: Stage0State, mass: number, budget?: SupportBudget, fzb?: FzBudgetOutput | null): SupportTarget {
   const mg = Math.max(1, mass * 9.81);
   const hipYL = w.body.dofs[w.body.dofByName('hip_l', 0)]?.anchorWorld[1] ?? st.comY;
   const hipYR = w.body.dofs[w.body.dofByName('hip_r', 0)]?.anchorWorld[1] ?? st.comY;
@@ -34,7 +35,6 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   if (!s) { s = { t: now, hipY, targetY: hipY, fz: mg, diff: 0, lastFzL: st.feet[0].fz, lastFzR: st.feet[1].fz, lastLoadT: now, copX: st.comX, copZ: st.comZ }; _state.set(w, s); }
   const dt = Math.max(1e-4, now - s.t);
   s.t = now;
-  if (Number.isFinite(hipYTarget)) s.targetY = hipYTarget!;
   const vy = (hipY - s.hipY) / dt;
   s.hipY = hipY;
   const kp = Math.abs(num('SQC_STAGE1_HIP_KP', 120));
@@ -72,10 +72,25 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   let fzL = 0;
   let fzR = 0;
   if (al && ar) {
-    const kH = Math.abs(num('SQC_STAGE1_FZ_DIFF_K', 4000));
-    const anchorK = Math.abs(num('SQC_STAGE1_ANCHOR_K', 2000));
-    const anchorBias = clamp(anchorK * (l.anchorError - r.anchorError), -diffCap, diffCap);
-    const diffTarget = clamp(kH * (hipYL - hipYR) + anchorBias, -diffCap, diffCap);
+    const fzBudgetOn = num('SQC_STAGE1_FZ_BUDGET', 0) !== 0 && !!fzb?.valid;
+    let diffTarget: number;
+    if (fzBudgetOn) {
+      const scale = Math.abs(num('SQC_STAGE1_FZ_BUDGET_SCALE', 1));
+      const supPow = Math.abs(num('SQC_STAGE1_FZ_BUDGET_SUPPORT_SCALE', 1));
+      const budgetScale = Math.pow(clamp(budget?.supportScale ?? 1, 0, 1), supPow);
+      const deltaRaw = fzb!.delta * scale * budgetScale;
+      const deltaUse = clamp(deltaRaw, -diffCap, diffCap);
+      diffTarget = -0.5 * deltaUse;
+      (globalThis as { __SQC_STAGE1_FZ_BUDGET?: unknown }).__SQC_STAGE1_FZ_BUDGET = {
+        t: now, valid: fzb!.valid ? 1 : 0, delta: +fzb!.delta.toFixed(1), deltaUse: +deltaUse.toFixed(1),
+        scale, budgetScale: +budgetScale.toFixed(3), supportScale: +(budget?.supportScale ?? 1).toFixed(3),
+      };
+    } else {
+      const kH = Math.abs(num('SQC_STAGE1_FZ_DIFF_K', 4000));
+      const anchorK = Math.abs(num('SQC_STAGE1_ANCHOR_K', 2000));
+      const anchorBias = clamp(anchorK * (l.anchorError - r.anchorError), -diffCap, diffCap);
+      diffTarget = clamp(kH * (hipYL - hipYR) + anchorBias, -diffCap, diffCap);
+    }
     const diffRate = Math.abs(num('SQC_STAGE1_FZ_DIFF_RATE', 1200));
     s.diff += clamp(diffTarget - s.diff, -diffRate * dt, diffRate * dt);
     const diff = s.diff;

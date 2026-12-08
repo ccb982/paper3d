@@ -14,11 +14,13 @@ export function proposeFootPosture(w: World, a: FootAnkleTargets, src: string): 
   const stage1Target = (globalThis as { __SQC_STAGE1?: { feasible?: boolean } }).__SQC_STAGE1;
   const stage1OwnsFoot2 = String(env.SQC_STAGE1_OWNS_FOOT2 ?? '1') !== '0'
     && (baseState() === 'squat' || stage1Use?.use === 1 || !!stage1Target);
-  const stage1OwnsFoot0 = String(env.SQC_STAGE1_OWNS_FOOT0 ?? '1') !== '0';
+  const stage1OwnsFoot0 = String(env.SQC_STAGE1_OWNS_FOOT0 ?? '0') !== '0';
+  const stage1OwnsFoot1 = String(env.SQC_STAGE1_OWNS_FOOT1 ?? '0') !== '0';
   for (const side of ['l', 'r'] as const) {
     for (const ax of [0, 1, 2] as const) {
       if (ax === 2 && stage1OwnsFoot2) continue;
       if (ax === 0 && stage1OwnsFoot0) continue;
+      if (ax === 1 && stage1OwnsFoot1) continue;
       const i = w.body.dofByName(`foot_${side}`, ax);
       if (i < 0) continue;
       let kp = a.kp[i]!;

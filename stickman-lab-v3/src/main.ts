@@ -346,17 +346,7 @@ async function boot(): Promise<void> {
       footPitch, footRoll, shankPitch, shankRoll,
       footTargetX: footTgt?.p.x ?? 0, footTargetY: footTgt?.p.y ?? 0, footTargetZ: footTgt?.p.z ?? 0,
       footTargetPitch, footTargetRoll,
-      torsoPitch: control.sensors.torsoTilt[0] ?? 0, torsoRoll: control.sensors.torsoTilt[1] ?? 0,
-      upperTorsoAngle: (globalThis as { __UPPER_DBG?: { torsoAngle?: number } }).__UPPER_DBG?.torsoAngle ?? 0,
-      upperTorsoTarget: (globalThis as { __UPPER_DBG?: { torsoTarget?: number } }).__UPPER_DBG?.torsoTarget ?? 0,
-      upperTorsoErr: (globalThis as { __UPPER_DBG?: { torsoErr?: number } }).__UPPER_DBG?.torsoErr ?? 0,
-      upperTorsoTorque: (globalThis as { __UPPER_DBG?: { torsoTorque?: number } }).__UPPER_DBG?.torsoTorque ?? 0,
-      upperFirm: (globalThis as { __SQC_UPPER_FIRM?: { firm?: boolean } }).__SQC_UPPER_FIRM?.firm ? 1 : 0,
-      upperFirmErr: (globalThis as { __SQC_UPPER_FIRM?: { err?: number } }).__SQC_UPPER_FIRM?.err ?? 0,
-      upperFirmVel: (globalThis as { __SQC_UPPER_FIRM?: { vel?: number } }).__SQC_UPPER_FIRM?.vel ?? 0,
-      spine1a: an('spine1', 2), spine2a: an('spine2', 2), spine3a: an('spine3', 2),
       t: court.t, fall: court.fall, stale: court.t < 0.01 ? 1 : 0,
-      phase: court.phase ?? 'hold', riseU: court.riseU ?? 0, standHipY: court.standHipY ?? 0,
       knee2T: dbg.knee2T ?? 0, knee2Cmd: dbg.knee2Cmd ?? 0, kneeFf: dbg.kneeFf ?? 0, kneeBudget: dbg.kneeBudget ?? 0,
       contactLatch: dbg.contactLatch ?? 0, contactLatchSince: dbg.contactLatchSince ?? 0, contactLatchLost: dbg.contactLatchLost ?? 0, contactFzLp: dbg.contactFzLp ?? 0,
       hip2T: dbg.hip2T ?? 0, hip2Cmd: dbg.hip2Cmd ?? 0, hipFf: dbg.hipFf ?? 0,
@@ -1174,13 +1164,10 @@ ${jointDump().join('\n')}`;
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     // ★ §2.670 刚体上身（任何时刻切换都生效：世界冻结+脊柱超刚锁，独立于控制器）
-    const squatCmd = (globalThis as { __SQC_SQUAT_CMD?: { upperFreeze?: boolean } }).__SQC_SQUAT_CMD;
-    if (!squatCmd || squatCmd.upperFreeze !== false) {
-      freezeUpperStep(
-        sim.body as unknown as { indexByKey: Map<string, number>; bodies: Array<unknown>; dofByName(j: string, a: number): number },
-        control.warner.manual as unknown as { setAngle(j: string, a: number, r: number, kp?: number, kd?: number): void; pin(j: string, a: number, v: boolean): void; clearAngle(j: string, a: number): void },
-      );
-    }
+    freezeUpperStep(
+      sim.body as unknown as { indexByKey: Map<string, number>; bodies: Array<unknown>; dofByName(j: string, a: number): number },
+      control.warner.manual as unknown as { setAngle(j: string, a: number, r: number, kp?: number, kd?: number): void; pin(j: string, a: number, v: boolean): void; clearAngle(j: string, a: number): void },
+    );
     if (stepRemain > 0) {
       const k = Math.min(stepRemain, MAX_STEPS);
       for (let i = 0; i < k; i++) {

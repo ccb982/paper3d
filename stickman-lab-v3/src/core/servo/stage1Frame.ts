@@ -1,5 +1,6 @@
 import type { World } from '../world';
 import type { Stage0State, Stage1Out, SupportTarget } from './pipelineTypes';
+import type { FzBudgetOutput } from './fzBudget';
 import { buildStage1Target } from './stage1Support';
 import { buildSupportBudget } from './supportBudget';
 import { setSupportBudget } from './supportBudgetContext';
@@ -20,11 +21,11 @@ const num = (k: string, d: number): number => {
   return Number.isFinite(v) ? v : d;
 };
 
-export function stage1Frame(w: World, st: Stage0State, mass: number, hipYTarget?: number): Stage1FrameOutput {
+export function stage1Frame(w: World, st: Stage0State, mass: number, fzb?: FzBudgetOutput | null): Stage1FrameOutput {
   const contactPhase = classifyContactPhase(st);
   (globalThis as { __SQC_CONTACT_PHASE?: unknown }).__SQC_CONTACT_PHASE = contactPhase;
   const budget = buildSupportBudget(w, st, mass);
-  const base = buildStage1Target(w, st, mass, budget, hipYTarget);
+  const base = buildStage1Target(w, st, mass, budget, fzb);
   const plan = allocateFootLoads(w, st, base, mass);
   const constrained = constrainStage1Support(w, st, plan.target);
   let target = constrained.target;
