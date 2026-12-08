@@ -50,6 +50,12 @@ export function proposeFootPosture(w: World, a: FootAnkleTargets, src: string): 
           g.__SQC_STAGE0_FOOT_TARGET[`${side}/${ax}`] = { off, rad, min: d.min, max: d.max, t: w.clock };
         }
       }
+      const fp = globalThis as { __SQC_FOOT_POSTURE?: Record<string, unknown> };
+      fp.__SQC_FOOT_POSTURE = fp.__SQC_FOOT_POSTURE ?? {};
+      fp.__SQC_FOOT_POSTURE[`${side}/${ax}`] = {
+        rad: +rad.toFixed(5), kp: +kp.toFixed(1), kd: +kd.toFixed(1),
+        hold: hold ? 1 : 0, ancQ: ancQ ?? null, base: +(a.qRef[i] ?? 0).toFixed(5), t: w.clock,
+      };
       if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_POSEREF ?? '1') === '1') setPoseRef(w, { dof: i, rad, kp, kd, src, pri: PRI.direct });
       else propose({ dof: i, kind: 'angle', pri: PRI.direct, rad, kp, kd, src });
     }
