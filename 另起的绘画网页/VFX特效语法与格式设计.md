@@ -2,7 +2,7 @@
 
 > 归属：`另起的绘画网页` / 目标消费方：`全新的游戏` 运行时
 > 状态：草案（先跑通一个标杆爆炸，再补全）
-> 更新：2026-12-08 · **v0.3**（新增：目标定位与 Elemental Sandbox 对标、离线烘焙契约、多阶段编排、受限表达式、性能对标账；实现顺序调整）
+> 更新：2026-12-08 · **v0.4**（新增：§25 编辑器升级设计（定稿）；修正 §10 / §11.7 / §11.8 / §23.2）
 
 ---
 
@@ -450,6 +450,10 @@ vfx 2 "explosion_a" {
 
 编译结果：`add` 组（core + shock + sparks）+ `normal` 组（smoke）= **2 draw**。
 
+> ★ **v0.4 修正**：`sparks` 是 instanced，不能和普通 quad 同 draw。
+> 实际是 **3 draw**（`add` 平铺组 1 + instanced spark 1 + `normal` 组 1）。
+> 合批规则：**普通 quad 按 blend 分组；instanced 类型（spark / debris）各自独立 draw**。详见 §25.8-3。
+
 ---
 
 ## 11. 性能开销模型（设计核心）
@@ -531,7 +535,7 @@ CPU 时间   ≈ draw 数 × 3~5μs + uniform 更新
 draws     = 去重(blend) 的数量
 instances = Σ(count) + Σ(节点)
 samples   = Σ(tex.base + tex.residual + mask + flow + matte)   # 每像素采样数
-fillPx    = 最大覆盖像素（编辑期按 size × 屏幕占比估算）
+fillPx    = 最大覆盖像素（编辑期按 size × 标称相机距离估算；★ 不是编译期真值）
 overdraw  = 同时可见层数
 ```
 
@@ -541,11 +545,29 @@ overdraw  = 同时可见层数
 
 任一超限 → 编辑器拒绝导出。
 
+> ★ **v0.4 修正**：`draws / instances / samples / overdraw` 可按上述公式**编译期判定**并拒绝导出；
+> 但 `fillPx` 依赖 spawn 时的相机距离，**编译期无法确定**。
+> 处理方式：编辑器按**标称相机距离**估算，超限只给**警告**（不拒绝）；
+> 运行时在 spawn 后按真实屏幕占比再做一次守卫（超限则关 `matte`/`flow` 或降层）。详见 §25.8-2。
+
 ### 11.8 本项目选择：不做 mipmap，用"重要性 LOD + 分档纹理"
+
+> ★ **v0.4 修正（口径以本框为准）**："不做 mipmap"的真实含义是
+> **L2（远处 + 无事件）的敌人直接不生成特效** —— 不 spawn、不 draw、0 采样、0 填充，
+> **不是**"用 25% 分辨率的纹理继续播"。
+>
+> 因此：
+> - 只剩 **L0 / L1** 两档，且两档**共用同一份纹理**（不预创建分档纹理）；
+> - 降档只做"**关 `matte` / 关 `flow` / 减层**"的指令级节省；
+> - 下表的分档纹理与 1.31× 显存/体积结论**作废**，仅保留备查。
+> - 导出器只需给节点标 `importance`，由运行时决定"生成 / 不生成"。
+> 详见 §25.8-4。
 
 **为什么不用 mipmap**：mip 只按**距离**降采样，它不懂"远处那个敌人正在被我打，必须有反馈"。
 特效又是短寿命、局部、一次性的，生成 mip 的 CPU/显存成本换不来同等收益。
 所以改用**事件驱动的重要性 LOD**：远处的被击中 → 升 L1；远处没被打的 → 留 L2。
+
+> ⚠️ **以下表格为 v0.3 旧口径，已作废，仅备查**（L2 不再播特效，见上方修正框）。
 
 | 档 | 触发条件 | 纹理边长 | 节点/层 | 每像素采样 | 预期占比 |
 |---|---|---|---|---|---|
@@ -1039,7 +1061,10 @@ gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
    - `space` = 作者选定（`billboard` / `ground` / `axis`）
 3. **预算核算**（§11.7）：`draws / instances / samples / fillPx / overdraw` 由导出器算，
    **超限直接拒绝导出**（不等到运行时报错）。
-4. **纹理打包**：所有节点的帧纹理合并进**一份 FTX**（节点用 `atlas` 指帧）⇒ 一个包一份纹理。
+4. **纹理打包**：所有节点的帧纹理合并进**一份 VFX 专用 FTX**（节点用 `atlas` 指帧）⇒ 一个包一份 VFX 纹理。
+   ★ **v0.4 修正**：这份 FTX 是**新成员** `textures/vfx.ftx3.gz`，
+   **不能**并入已冻结的 `textures/frames.ftx3.gz`（并入会改旧成员语义，撞 §1.1 红线）。
+   `vfx.json` 的 `texture` 字段指向新成员。详见 §25.7。
 
 ### 23.3 与旧格式的关系（红线不变）
 
@@ -1047,7 +1072,9 @@ gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 - 新包按 §1.2 共存：运行时 `type` 分派，没有 `vfx.json` → 走旧路径。
 - **不做"旧包 → type 节点"的自动转换**（§1.3 红线）：旧资产要转，由编辑器**重新导出**为新格式。
 
-## 24. v0.3 变更摘要
+## 24. 变更摘要
+
+### v0.3
 
 | 章节 | 变更 |
 |---|---|
@@ -1065,3 +1092,216 @@ gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 | §22 | **新增**：参考项目的**实测成本拆账**（三笔账）+ 抄/换/放弃逐项对标 + **VS 解析轨迹规格** + **无全屏 RT 的替代方案** + 移动端真正的杀手 |
 | §23 | **新增**：编辑期 → vfx 的**导出映射表** + 导出器必做的四件事（顺序重排 / 顶层参数推导 / 预算核算 / 纹理合并）+ 与旧格式红线的关系 |
 | §7 | type 清单补 **`shape` 为预留 type**（默认走烘焙，运行时可调轮廓才实现） |
+
+### v0.4
+
+| 章节 | 变更 |
+|---|---|
+| §10 | 修正合批结论：instanced（spark/debris）不能与普通 quad 同 draw，标杆爆炸实际 **3 draw** |
+| §11.7 | `fillPx` 改为"编辑期估算 + 运行时守卫"，不再声称编译期可判定 |
+| §11.8 | 口径澄清：**L2 直接不生成特效**，分档纹理与 1.31× 结论作废 |
+| §23.2 | 纹理打包改用**新成员** `textures/vfx.ftx3.gz`，不得并入旧 `frames.ftx3.gz` |
+| §25 | **新增**：编辑器升级设计（模块结构 / 数据模型 / 5 type / shader 契约 / 导出产物 / 分步落地） |
+
+---
+
+## 25. 编辑器升级设计（v0.4 定稿）
+
+### 25.0 一句话
+
+把 `另起的绘画网页` 里现在的「**一个图层 = 一个特效形状**」升级为「**一个 effect = 节点树 + 时间轴 + 纹理池**」，
+新增一条产物线（`vfx.json` v2 + `textures/vfx.ftx3.gz`），**旧导出路径一个字节不动**。
+
+### 25.1 现状与差距
+
+| 维度 | 现状 | 升级后 |
+|---|---|---|
+| 单位 | 图层 → 一个 `EffectShapeDef` | effect → `VfxDoc` + `nodes[]` |
+| 类型 | 只有一种（轮廓 + NV 扭曲 + 外扩） | `flash / ring / sheet / spark / decal` |
+| 时间 | 一次性外扩动画 | 每节点 `start / life` + 曲线 |
+| 纹理 | 被动绑定该图层的 FTX | **纹理池**，节点按帧 / 图集引用 |
+| 产物 | `hit_effects.json` v1 | **新增** `vfx.json` v2 + `textures/vfx.ftx3.gz` |
+
+涉及但**不改动**的现有文件：
+
+- `src/effectShape/EffectShapePanel.tsx`（旧面板保留，作为 hit-effect 编辑器）
+- `src/effectShape/export.ts`（`hit-effect` v1，冻结）
+- `src/assetBundle/assetBundleExport.ts`（只新增可选成员，旧产物逐字节不变）
+
+### 25.2 四个锁定选择
+
+| 项 | 决定 | 理由 |
+|---|---|---|
+| VFX 纹理 | 新成员 `textures/vfx.ftx3.gz` | 并入旧 `frames.ftx3.gz` 会改冻结成员语义 |
+| 首批 type | `flash / ring / sheet / spark / decal` | 覆盖现有能力 + 标杆爆炸 |
+| 预览 | three WebGL，`shader.ts` + `player.ts` 与游戏共用 | 避免"编辑器好看、游戏发灰" |
+| mipmap / LOD | 不做 mip；**L2 不生成特效**；只标 `importance` | 见 §11.8 修正 |
+
+### 25.3 模块结构（全部新建，不动旧目录）
+
+```
+src/vfx/
+├── model.ts            类型、默认值、校验（MAX_NODES、samples/overdraw 上限）
+├── curves.ts           关键帧 ↔ 32 点采样；运行时求值
+├── texturePool.ts      纹理槽（layerFtx / fluidBake / imported）+ atlas 排布
+├── packVfxFtx.ts       槽 + atlas → textures/vfx.ftx3.gz（复用 multiFrameExport / zipStore）
+├── fromEffectShape.ts  现有 EffectShapeDef → sheet 节点（迁移，不丢配置）
+├── exportVfx.ts        VfxDoc → vfx.json v2（分组 / 顶层推导 / 预算门）
+├── shader.ts           纯 GLSL 字符串（uber-shader，类型封闭）
+├── runtime/player.ts   VfxDoc + t → 顶点属性缓冲 + uniforms
+├── preview/PreviewRenderer.ts
+└── VfxEditor.tsx + panels/{NodeTree,Inspector,Timeline}.tsx
+```
+
+★ 设计顺序：**纹理池 → 数据模型/导出器 → 预览解释器 → UI**。
+预览器就是运行时的第一份实现，`shader.ts` / `player.ts` 原样搬进 `全新的游戏`（three 0.185 只吃字符串）。
+
+### 25.4 数据模型
+
+```ts
+type NodeType = 'flash'|'ring'|'sheet'|'smoke'|'spark'|'debris'|'decal'|'lightning'|'ribbon';
+
+interface Keyframe { t: number; v: number; i?: [number, number]; o?: [number, number] }
+interface Curve { keys: Keyframe[]; easing?: 'linear'|'easeIn'|'easeOut'|'expoOut' }
+
+interface TexRef {
+  slot: string;                        // 纹理池槽 id
+  mode: 'ftx'|'rgba'|'sdf';
+  base?: { frame?: number; atlas?: [number, number, number, number] };
+  residual?: { frame?: number };
+  mask?: { frame: number; channel: 'r'|'g'|'b'|'a' };
+  flow?: { frame: number };
+  frameCurve?: Curve;                  // flipbook 第几帧
+  uv?: { scroll?: Curve; rot?: Curve; scale?: Curve };
+}
+
+interface VfxNode {
+  id: string; type: NodeType;
+  start: number; life: number;
+  at: [number, number, number];
+  blend: 'add'|'normal'|'screen'|'multiply';
+  tex?: TexRef;
+  scale?: Curve; scale2?: [Curve, Curve];
+  alpha?: Curve; rot?: Curve; hue?: Curve; residualGain?: Curve;
+  color?: [number, number, number, number][];   // ramp
+  matte?: string;                               // 仅可引用"已声明且更早"的节点
+  softness?: number; depth?: boolean;
+  params?: Record<string, number>;
+  importance?: 0 | 1;                           // 运行时决定是否生成（L2 不生成）
+}
+
+interface VfxDoc {
+  v: 2; type: 'vfx'; name: string;
+  size: number;                                 // 标称高度（米）
+  space: 'billboard'|'ground'|'axis';
+  nodes: VfxNode[];                             // 导出前按 blend 分组合批
+  post: { shake: number; hitstop: number; flash: number };
+  budget: { draws: 3; instances: 64; samples: 8; overdraw: 8 };
+}
+```
+
+- 编辑器内部存**关键帧**（贝塞尔手柄），导出时按 §8.1 采成 `{valuerange, valuecurve}`，**固定 32 点**。
+- `preset / variant / group / seq` 导出时全部展开，JSON 只有扁平 `nodes`（阶段时间窗并进 `start/life`）。
+
+### 25.5 五种 type 的封闭参数
+
+| type | params | 每像素采样 | 合批 |
+|---|---|---|---|
+| `flash` | `intensity` | rgba 1 / ftx 2 | 按 blend 组 |
+| `ring` | `width softness segments innerFade` | **0**（纯 SDF） | 按 blend 组 |
+| `sheet` | `bend` | rgba 1 / ftx 2 | 按 blend 组 |
+| `spark` | `count speed spread gravity drag streak` | atlas 1 | **独立 draw（instanced，count ≤ 64）** |
+| `decal` | `groundAlign fade` | ftx 2 | 按 blend 组（强制 `space: ground`） |
+
+★ `sheet` 是现有 `EffectShapeDef` 的落点（§23.1）：solid 填充先按 §12 烘成帧序列，ftx 填充直接走 base+residual。
+
+### 25.6 Uber-shader 契约
+
+| 项 | 决定 |
+|---|---|
+| 节点上限 | `MAX_NODES` 在组装 shader 时**按实际节点数注入**（不恒为 6） |
+| 静态量 | `at / scale / rot / atlasRect / nodeType / blend / frame` 挂**顶点属性**（每节点 4 顶点一份，不占 uniform） |
+| 时变量 | `alpha / hue / residualGain / uvScroll / uvRot / uvScale` 走 uniform 数组（≈ 6 节点 × 8 标量 ≈ 12 vec4） |
+| 曲线求值 | **CPU 侧求值**后写标量 uniform ⇒ 0 额外采样、不怕 uniform 超限 |
+| 合批 | 非 instanced 节点按 blend 分组，每组 1 draw；`spark` / `debris` 每种独立 1 draw |
+
+★ 曲线求值放 CPU 是对 §11.6-7（"LUT 一次上传、每帧只传 uTime"）的务实替代：
+后者会 +1 采样，与 `samples ≤ 8` 冲突；CPU 每帧约 60 次插值，成本可忽略。LUT 方案保留为备选。
+
+### 25.7 导出产物
+
+```
+xxx.scene.zip
+├── manifest.json                     ← 旧成员，不动
+├── textures/frames.ftx3.gz           ← 旧成员，一个字节不动
+├── per_frame_data/frame_N.json       ← 旧成员，不动
+├── annotations.json                  ← 旧成员，不动
+├── hit_effects.json                  ← 旧成员，不动
+├── textures/vfx.ftx3.gz              ← ★ 新成员（VFX 纹理池）
+└── vfx.json                          ← ★ 新成员（type: "vfx", v: 2）
+```
+
+```jsonc
+{
+  "v": 2, "type": "vfx", "name": "hit_fire",
+  "duration": 0.9, "size": 1.6, "space": "billboard",
+  "texture": "textures/vfx.ftx3.gz",
+  "nodes": [
+    { "id": "shock", "type": "ring", "start": 0, "life": 0.28, "blend": "add",
+      "at": [0, 0, 0],
+      "scale": { "valuerange": [0, 31], "valuecurve": [0.1, 0.6, "..."] },
+      "alpha": { "valuerange": [0, 31], "valuecurve": [1, 0.6, "..."] },
+      "params": { "width": 0.12, "softness": 0.4, "segments": 48, "innerFade": 0.6 },
+      "importance": 1 },
+    { "id": "body", "type": "sheet", "start": 0.02, "life": 0.6, "blend": "normal",
+      "at": [0, 0.05, 0], "matte": "shock",
+      "tex": {
+        "mode": "ftx",
+        "base": { "atlas": [0, 0, 0.5, 0.5] }, "residual": { "frame": 0 },
+        "frameCurve": { "valuerange": [0, 31], "valuecurve": [0, 4, "..."] },
+        "uv": { "scroll": { "valuerange": [0, 31], "valuecurve": [0, 0.004, "..."] } }
+      },
+      "color": [[1, 0.8, 0.4, 1], [0.3, 0.1, 0.05, 0]],
+      "importance": 1 }
+  ],
+  "post": { "shake": 0.3, "hitstop": 0.02, "flash": 0.1 },
+  "budget": { "draws": 2, "instances": 0, "samples": 3, "overdraw": 2 }
+}
+```
+
+导出器仍做 §23.2 的四件事，其中第 4 件按本版修正：
+
+1. **按 blend 分组重排**（instanced 单独成组）；
+2. **顶层推导**：`duration = max(start + life)`；`size` 作者填、导出时用包围盒校验；
+3. **预算核算**：`draws / instances / samples / overdraw` 超限**拒绝导出**；`fillPx` 只警告；
+4. **纹理打包** → `textures/vfx.ftx3.gz`（新成员）。
+
+### 25.8 对前文的四处修正（编号被正文引用）
+
+| # | 位置 | 旧口径 | v0.4 口径 |
+|---|---|---|---|
+| 1 | §23.2-4 | 合并进"一份 FTX" | 合并进**新成员** `textures/vfx.ftx3.gz`，旧 FTX 不动 |
+| 2 | §11.7 | `fillPx` 编译期判定 | 编辑期按标称相机距离**估算 + 警告**，运行时按真实占比守卫 |
+| 3 | §10 | core+shock+sparks = 2 draw | spark 是 instanced ⇒ 实际 **3 draw**；instanced 各自独立 draw |
+| 4 | §11.8 | 三档纹理 + 降采样 | **L2 直接不生成特效**；只剩 L0/L1，共用一份纹理，只关 `matte`/`flow`/减层 |
+
+### 25.9 落地顺序与验收
+
+| 步 | 内容 | 验收 |
+|---|---|---|
+| **S0** | `model / curves / shader / player` + 最小纹理池 + `exportVfx` + 预览 | ring+sheet+flash 三节点能播、能 scrub；**预览加载的是导出后的 vfx.json + vfx.ftx3.gz**，不读内存模型 |
+| **S1** | `spark`（instanced）+ `decal` | 粒子数量进入预算；地面贴片正确贴 XZ |
+| **S2** | 全屏编辑器 UI：节点树 / 检查器 / 时间轴 | 可视化编出 5 节点爆炸 |
+| **S3** | `seq` 多阶段 + `preset/variant` + 预算实时灯 | 能编"蓄力→释放→持续→收尾" |
+| **S4** | 烘焙管道（流体 → `baked_frames.ftx3.gz` + `bake.json`） | 流体烘出的烟由 `sheet` + `frameCurve` 播放 |
+
+★ S0 的硬验收是"**预览吃导出产物**"：导出器有 bug 会立刻暴露，同时天然验证包能被运行时读取。
+
+### 25.10 未决项
+
+1. `spark` 的 `streak` 拉伸：S1 先用 instanced quad 拉长 UV，不做顶点轨迹。
+2. `decal` 的 `groundAlign`：本质是固定朝向 uniform，不需要额外几何。
+3. `size`：作者手填 + 包围盒校验（不一致给警告），不做自动覆盖。
+4. `preset / variant` 的 UI 形态（内联展开 vs 独立库）留到 S3 再定。
+5. 与游戏共享 `shader.ts / player.ts` 的方式：先**手动复制**，等稳定再考虑共享包。
+
