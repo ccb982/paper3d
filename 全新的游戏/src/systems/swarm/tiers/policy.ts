@@ -33,3 +33,9 @@ export function agentTierAt(
   }
   return AGENT_TIER_FAR;
 }
+
+export function tierForDistance(d: number): 'L1' | 'L2' | 'L3' {
+  if (d <= SWARM.L3_RADIUS) return 'L3';
+  if (d <= SWARM.L2_RADIUS) return 'L2';
+  return 'L1';
+}

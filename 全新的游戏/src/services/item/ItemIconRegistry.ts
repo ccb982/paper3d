@@ -33,14 +33,7 @@ export function registerDynamicIcon(itemId: string, asset: Asset | FtxAsset, fra
   dynamicIconSources.set(itemId, { asset, frameIndex });
 }
 
-export interface ItemIconConfig {
-  /** 色调 0-1 */
-  h: number;
-  /** 饱和度 0-1 */
-  s: number;
-  /** 明度 0-1 */
-  l: number;
-}
+
 
 /** ★ 直绘 FTX 图标源（itemId → .ftx3 URL；解包后第 0 帧合成，ID→画布失效则回退色块）
  *

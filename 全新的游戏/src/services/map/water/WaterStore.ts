@@ -48,35 +48,7 @@ function blockKey(bx: number, bz: number): number {
 function keyToX(k: number): number { return Math.floor(k / 8192) - 4096; }
 function keyToZ(k: number): number { return (k % 8192) - 4096; }
 
-/**
- * ★ 把一批块按 **4 邻域连通**分组（2026-11-08）
- *   用途：chunk 内**不同水体**不该合成一体（否则 body.L=min ⇒ 一个湖被拉到另一个湖水位
- *   ⇒ 视觉「高低两层水」）。洞（岛）由 WaterStore.mergeEnclosedBodies 单独处理。
- */
-export function connectedComponents(blocks: number[]): number[][] {
-  const set = new Set(blocks);
-  const seen = new Set<number>();
-  const out: number[][] = [];
-  for (const bk of blocks) {
-    if (seen.has(bk)) continue;
-    const comp: number[] = [];
-    const stack = [bk];
-    seen.add(bk);
-    while (stack.length) {
-      const cur = stack.pop()!;
-      comp.push(cur);
-      const bx = keyToX(cur), bz = keyToZ(cur);
-      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-        const nk = blockKey(bx + dx, bz + dz);
-        if (!set.has(nk) || seen.has(nk)) continue;
-        seen.add(nk);
-        stack.push(nk);
-      }
-    }
-    out.push(comp);
-  }
-  return out;
-}
+
 
 export class WaterStore {
   /** ★ 独立容器（挂 scene；**不属于任何 chunk group** ⇒ chunk 卸载不牵连水） */

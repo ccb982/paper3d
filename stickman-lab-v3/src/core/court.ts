@@ -56,10 +56,17 @@ export interface CourtState {
   /** 蹲下全流程：释放瞬间髋高/双脚失接触累计 */
   hipY0?: number;
   squatLostT?: number;
-  phase?: 'hold' | 'rise' | 'done';
+  phase?: 'hold' | 'upper' | 'hip' | 'leg' | 'stabilize' | 'done';
+  phaseT?: number;
+  phaseU?: number;
   riseT?: number;
   riseU?: number;
   standHipY?: number;
+  standSpine?: { spine1: number; spine2: number; spine3: number };
+  standNeck?: number;
+  squatSpine?: { spine1: number; spine2: number; spine3: number };
+  squatNeck?: number;
+  footGate?: boolean;
   armed?: boolean;        // ★ 释放前预武装感知（ref 在静置末捕获，warmup 覆盖释放瞬态）
   c0: { x: number; z: number };
   hipRefL?: number;       // ★ 髋任务：释放瞬间 hip_l 锚点 z
@@ -630,8 +637,11 @@ export function captureSquatCourt(w: World, ctl: ControlModule): CourtState {
     })(),
     squatLostT: 0,
     phase: 'hold',
+    phaseT: 0,
+    phaseU: 0,
     riseT: 0,
     riseU: 0,
+    footGate: true,
     armed: true,
     c0: { x: ctl.sensors.com[0]!, z: ctl.sensors.com[2]! },
     hipRefL,
@@ -865,21 +875,93 @@ export function courtStep(w: World, ctl: ControlModule, st: CourtState): void {
       const envR = envS;
       if (!st.phase) st.phase = 'hold';
       const holdT = Math.max(0, Number(envR.SQC_RISE_HOLD_T ?? 1.0));
-      const dur = Math.max(0.2, Number(envR.SQC_RISE_T ?? 1.2));
-      if (st.phase === 'hold' && st.released && st.t >= holdT) {
-        const gripOk = l.contact && r.contact && l.state !== 'slipping' && r.state !== 'slipping';
-        if (gripOk) {
-          st.phase = 'rise';
-          st.riseT = 0;
-          st.riseU = 0;
+      const upperT = Math.max(0.05, Number(envR.SQC_RISE_UPPER_T ?? 0.2));
+      const hipT = Math.max(0.05, Number(envR.SQC_RISE_HIP_T ?? 0.4));
+      const legT = Math.max(0.1, Number(envR.SQC_RISE_LEG_T ?? 0.5));
+      const stabT = Math.max(0.05, Number(envR.SQC_RISE_STAB_T ?? 0.3));
+      const copGate = Math.abs(Number(envR.SQC_RISE_COP_MARGIN ?? 0.005));
+      const mZ = Math.min(l.copMarginZ, r.copMarginZ);
+      const footGate = gl && gr && mZ >= copGate;
+      st.footGate = footGate;
+      const advance = (phaseT: number): number => Math.max(0, phaseT + (footGate ? w.dt : -0.5 * w.dt));
+      if (st.phase === 'hold') {
+        if (st.released && st.t >= holdT && footGate) { st.phase = 'upper'; st.phaseT = 0; st.phaseU = 0; }
+      } else if (st.phase === 'upper') {
+        st.phaseT = advance(st.phaseT ?? 0);
+        st.phaseU = Math.min(1, st.phaseT / upperT);
+        const upTarget = st.standSpine;
+        const upNeck = st.standNeck;
+        let firm = true;
+        if (upTarget) {
+          const errs: number[] = [];
+          const vels: number[] = [];
+          for (const n of ['spine1', 'spine2', 'spine3'] as const) {
+            const i = w.body.dofByName(n, 2);
+            if (i >= 0) {
+              errs.push(Math.abs(w.body.dofs[i]!.angle - upTarget[n]));
+              vels.push(Math.abs(w.body.dofs[i]!.vel));
+            }
+          }
+          if (upNeck !== undefined) {
+            const i = w.body.dofByName('neck', 2);
+            if (i >= 0) {
+              errs.push(Math.abs(w.body.dofs[i]!.angle - upNeck));
+              vels.push(Math.abs(w.body.dofs[i]!.vel));
+            }
+          }
+          const err = Math.max(0, ...errs);
+          const vel = Math.max(0, ...vels);
+          const maxErr = Math.abs(Number(envR.SQC_RISE_UPPER_ERR ?? 0.06));
+          const maxVel = Math.abs(Number(envR.SQC_RISE_UPPER_VEL ?? 0.3));
+          firm = err <= maxErr && vel <= maxVel;
+          (globalThis as { __SQC_UPPER_FIRM?: unknown }).__SQC_UPPER_FIRM = {
+            err, vel, firm, phaseT: st.phaseT, phaseU: st.phaseU, t: w.clock,
+          };
         }
+        const extra = Math.abs(Number(envR.SQC_RISE_UPPER_MAX ?? 0.6));
+        if (st.phaseU >= 1 && (firm || st.phaseT >= upperT + extra)) { st.phase = 'hip'; st.phaseT = 0; st.phaseU = 0; }
+      } else if (st.phase === 'hip') {
+        st.phaseT = advance(st.phaseT ?? 0);
+        st.phaseU = Math.min(1, st.phaseT / hipT);
+        if (st.phaseU >= 1) { st.phase = 'leg'; st.phaseT = 0; st.phaseU = 0; }
+      } else if (st.phase === 'leg') {
+        st.phaseT = advance(st.phaseT ?? 0);
+        st.phaseU = Math.min(1, st.phaseT / legT);
+        if (st.phaseU >= 1) { st.phase = 'stabilize'; st.phaseT = 0; st.phaseU = 0; }
+      } else if (st.phase === 'stabilize') {
+        st.phaseT = advance(st.phaseT ?? 0);
+        st.phaseU = Math.min(1, st.phaseT / stabT);
+        let finalFirm = true;
+        if (st.standSpine) {
+          const errs: number[] = [];
+          const vels: number[] = [];
+          for (const n of ['spine1', 'spine2', 'spine3'] as const) {
+            const i = w.body.dofByName(n, 2);
+            if (i >= 0) {
+              errs.push(Math.abs(w.body.dofs[i]!.angle - st.standSpine[n]));
+              vels.push(Math.abs(w.body.dofs[i]!.vel));
+            }
+          }
+          if (st.standNeck !== undefined) {
+            const i = w.body.dofByName('neck', 2);
+            if (i >= 0) {
+              errs.push(Math.abs(w.body.dofs[i]!.angle - st.standNeck));
+              vels.push(Math.abs(w.body.dofs[i]!.vel));
+            }
+          }
+          const err = Math.max(0, ...errs);
+          const vel = Math.max(0, ...vels);
+          const maxErr = Math.abs(Number(envR.SQC_RISE_FINAL_ERR ?? 0.08));
+          const maxVel = Math.abs(Number(envR.SQC_RISE_FINAL_VEL ?? 0.35));
+          finalFirm = err <= maxErr && vel <= maxVel;
+          (globalThis as { __SQC_FINAL_FIRM?: unknown }).__SQC_FINAL_FIRM = {
+            err, vel, firm: finalFirm, phaseT: st.phaseT, phaseU: st.phaseU, t: w.clock,
+          };
+        }
+        const extra = Math.abs(Number(envR.SQC_RISE_FINAL_MAX ?? 0.6));
+        if (st.phaseU >= 1 && (finalFirm || st.phaseT >= stabT + extra)) st.phase = 'done';
       }
-      if (st.phase === 'rise') {
-        const gripNow = gl && gr;
-        st.riseT = Math.max(0, (st.riseT ?? 0) + (gripNow ? w.dt : -0.5 * w.dt));
-        st.riseU = Math.max(0, Math.min(1, st.riseT / dur));
-        if (st.riseU >= 1) st.phase = 'done';
-      }
+      st.riseU = st.phase === 'upper' ? 0 : st.phase === 'hip' ? 0.5 * (st.phaseU ?? 0) : st.phase === 'leg' ? 0.5 + 0.5 * (st.phaseU ?? 0) : 1;
     }
     return;
   }

@@ -58,8 +58,7 @@ export interface SquadOrderState {
   stallD?: number;
 }
 
-/** 命令 TTL（默认，游戏分钟） */
-export const ORDER_TTL_DEFAULT = 30 * GAME_MIN;
+
 /** 个体指令 TTL（游戏分钟） */
 export const DIRECTIVE_TTL = 6 * GAME_MIN;
 /** 队内保命线：个体 hpRatio 低于此值 → `fallback` 撤出 */

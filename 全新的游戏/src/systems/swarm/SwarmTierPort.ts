@@ -11,8 +11,10 @@ import type { AgentSnapshot } from './AgentPool';
 import type { EnemyBase } from '../../entity/EnemyBase';
 
 export interface SwarmTierPort {
-  /** 升格：代理 → L3 实体（模式层创建并注册；快照全量回灌） */
-  promote(snap: AgentSnapshot): void;
+  /** 升格：代理 → L3 实体（模式层创建并注册；快照全量回灌）
+   *  ★ 返回 false = 升格失败（模式层没建出实体）——调用方**必须保留代理**，
+   *    否则单位凭空消失（用户 2026-12-08：升格漏判 → 子弹打不到）。 */
+  promote(snap: AgentSnapshot): boolean;
   /** 降格：L3 实体 → 代理（快照抽干回池 + 实体退役；不算击杀） */
   demote(enemy: EnemyBase): void;
 }

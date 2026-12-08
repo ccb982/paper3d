@@ -38,7 +38,4 @@ export function stopBgm(): void {
   getPlatformAdapter()?.audio.stopBgm();
 }
 
-/** 当前曲目（调试用） */
-export function currentBgmKey(): BgmKey | null {
-  return currentKey;
-}
+

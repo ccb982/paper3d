@@ -29,13 +29,7 @@ export interface CollectibleDrop {
   cooldown?: number;
 }
 
-/** 采集物显示名（提示文案用） */
-export const COLLECTIBLE_LABELS: Record<string, string> = {
-  herb_grass: '药草丛',
-  flower_bloom: '野花',
-  berry_bush: '浆果丛',
-  young_tree: '小树',
-};
+
 
 /** 采集掉落表（key → 产出）
  *  cap：每株采收次数上限（0 = 不可采）。cooldown 缺省 0.35s。 */
@@ -59,9 +53,7 @@ export function collectibleCapOf(key: string): number {
   return COLLECTIBLE_DROPS[key]?.cap ?? 0;
 }
 
-export function collectibleLabelOf(key: string): string {
-  return COLLECTIBLE_LABELS[key] ?? key;
-}
+
 
 // ============================================================
 // 植被声明（全部 foundation 组 = 任意风格 chunk 都可出现；只长在地面角色）

@@ -72,8 +72,7 @@ export type ScoreWeights = Record<WeightField, number>;
 /** 事态曲线：p 锚点（前缀和 = 与旧 PHASE 口径同锚） */
 export type Curve = ReadonlyArray<readonly [number, number]>;
 
-/** 曲线 p 锚点（事件插值） */
-export const CURVE_P: readonly number[] = [0.05, 0.25, 0.45, 0.65, 0.9];
+
 
 /** 该兵种的战术系数（**决策表**，写在各兵种管理器里） */
 export interface UnitTactics {

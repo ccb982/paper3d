@@ -377,6 +377,12 @@ export abstract class EntityBase {
   private _bodyActive = true;
   get tierStashed(): boolean { return this._tierStashed; }
   get bodyActive(): boolean { return this._bodyActive; }
+  /** ★ 受击半径（0 = 用碰撞体半径推算）。
+   *  敌人 = 贴片 scale × 0.45，**与蜂群代理同一口径**——
+   *  ★ 为什么要它：代理命中半径是 scale×0.45，实体碰撞体只有 0.28×scale 宽（贴片正反面扁）。
+   *    升格后命中体积反而变小 ⇒ 同一发子弹"打得到代理、打不到实体"（用户 2026-12-01/12-08）。
+   *  ★ 命名避开 `hitRadius`（BulletEntity 已占用该名 = **子弹自己**的命中半径）。 */
+  proxyHitRadius = 0;
   tierStash(): void {
     if (this._tierStashed || this._life !== 'active') return;
     this._tierStashed = true;

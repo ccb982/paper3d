@@ -83,8 +83,6 @@ export interface TerrainProbe {
   canStep?(x: number, z: number, dx: number, dz: number): boolean;
   /** ★ 上坡点（表预处理；连续性段中心、坡面前 2m）——凭证式上坡的"点位" */
   climbPoint?(x: number, z: number, dx: number, dz: number): { x: number; z: number; ux: number; uz: number; width?: number; rise?: number; lx?: number; lz?: number } | null;
-  /** ★ 被动爬掩体（用户定 2026-09-27）：正前方可攀工事 → 爬越段（免凭证；单查询，不进 8 向扫描） */
-  coverClimbPoint?(x: number, z: number, dx: number, dz: number): { x: number; z: number; ux: number; uz: number; lx?: number; lz?: number; top?: number; passive?: boolean } | null;
 }
 
 export interface StepInput {
@@ -147,7 +145,6 @@ export const CLIMB_STATS = {
   landed: 0,      // 到落点完成会话数
   abandoned: 0,   // 被拉离现场弃约数
   buryFrames: 0,  // 爬升中脚低于表面 >0.3m 的帧数（“卡地里”指标）
-  passive: 0,     // ★ 被动爬掩体抓取次数（用户定 2026-09-27；探针验证用）
 };
 
 export class CharacterCore {
@@ -250,13 +247,11 @@ export class CharacterCore {
         if (crossed) { CLIMB_STATS.forced++; this.forcedEver = true; }
       } else { this.nearKey = null; this.nearS = 0; }
     } else { this.nearKey = null; this.nearS = 0; }
-    // ★ 被动爬掩体（用户定 2026-09-27）：无凭证也抓——"靠近就爬"（与地形爬坡点同一传送带）
-    const passiveRun = !committed && !forced && !owned && !inp.climbPt && probe.coverClimbPoint
-      ? probe.coverClimbPoint(inp.x, inp.z, inp.dirX, inp.dirZ) : null;
-    const passive = passiveRun !== null && (passiveRun as { passive?: boolean }).passive === true;
-    if (!inp.climbAnyTerrain && (committed || forced || (inp.blockCliffClimb && inp.climbOrdered) || (passive && moving))) {
+    // ★ 爬坡点（**只地形坡点**；掩体"被动爬/靠近就爬"已整条删除 ——
+    //   2026-12-08 用户定：靠近墙不被吸附；玩家翻墙一律按键，见 CharacterBase 攀爬门）
+    if (!inp.climbAnyTerrain && (committed || forced || (inp.blockCliffClimb && inp.climbOrdered))) {
       const run = committed ? this.session!.run
-        : (forced ?? owned ?? inp.climbPt ?? passiveRun ?? (probe.climbPoint ? probe.climbPoint(inp.x, inp.z, inp.dirX, inp.dirZ) : null));
+        : (forced ?? owned ?? inp.climbPt ?? (probe.climbPoint ? probe.climbPoint(inp.x, inp.z, inp.dirX, inp.dirZ) : null));
       if (!committed) { CLIMB_STATS.cred++; if (!run) CLIMB_STATS.noRun++; }
       if (run) {
         const tx = -run.uz, tz = run.ux;
@@ -270,9 +265,7 @@ export class CharacterCore {
         // ★ 到达（用户定 2026-09-26）：到落点附近（或已越过法向坐标）**且 脚已着地**
         //   （脚底贴到当前位置的最高表面；埋在体内/悬空都不算爬完）。
         const footTop = probe.topAt ? probe.topAt(inp.x, inp.z) : probe.heightAt(inp.x, inp.z, inp.y);
-        const runTop = (run as { top?: number }).top;
-        const footOn = (Number.isFinite(footTop) && Math.abs(footTop - inp.y) <= 0.25)
-          || (runTop !== undefined && Number.isFinite(runTop) && Math.abs(runTop - inp.y) <= 0.3);
+        const footOn = Number.isFinite(footTop) && Math.abs(footTop - inp.y) <= 0.25;
         const atLand = (Math.hypot(inp.x - lx, inp.z - lz) <= 1.0 || sOff >= dl - 0.6) && footOn;
         // ★ 承诺续爬（不可中断）：不再复核 atBase/硬边；
         //   仅在被明显拉离现场（回收/传送）时弃约。到落点 = 完成。
@@ -301,17 +294,11 @@ export class CharacterCore {
           //   · 抓上后不可中断（ClimbCommit），到**落点（脚着地）**才释放；已在顶上者不再抓（防拽回）。
           CLIMB_STATS.run++;
           const topY = probe.heightAt(lx, lz, inp.y);
-          const coverTop = (run as { top?: number }).top;
-          const onTop = (coverTop !== undefined && Number.isFinite(coverTop) && inp.y >= coverTop - 0.3)
-            || (Number.isFinite(topY) && inp.y >= topY - 0.6 && sOff > 0.3
-              && Math.hypot(inp.x - lx, inp.z - lz) <= 3);
+          const onTop = Number.isFinite(topY) && inp.y >= topY - 0.6 && sOff > 0.3
+            && Math.hypot(inp.x - lx, inp.z - lz) <= 3;
           if (!atLand && !onTop) {
             const inZone = Math.abs(tOff) <= halfSpan && sOff >= -BASE_NEAR && sOff <= dl + 0.5;
-            // ★ 被动掩体跑（用户定 2026-09-27）：**不再要求地形坡点**（probe.climbPoint 对掩体必 null
-            //   → 被动冲掩体永远抓不上）；own 直接用 run 本身。
-            const own = (run as { passive?: boolean }).passive === true
-              ? run
-              : (probe.climbPoint ? probe.climbPoint(inp.x, inp.z, run.ux, run.uz) : run);
+            const own = probe.climbPoint ? probe.climbPoint(inp.x, inp.z, run.ux, run.uz) : run;
             // ★ 兜底报抢放宽：到点附近（≤6m）也强制抓（只在 forced 时）
             const okIn = inZone || (forced !== null && Math.hypot(inp.x - run.x, inp.z - run.z) <= 6);   // 兜底：走近即抓
             if (okIn && own !== null) {
@@ -322,10 +309,9 @@ export class CharacterCore {
               CLIMB_TRACE.push(tr);
               if (CLIMB_TRACE.length > 48) CLIMB_TRACE.shift();
               this.session = { run, lx, lz, tr };
-              if ((run as { passive?: boolean }).passive !== true) climbBook.claim(uid, run);   // ★ 认领：该点独属（被动掩体免认领）
+              climbBook.claim(uid, run);   // ★ 认领：该上坡点独属
               this.nearKey = null; this.nearS = 0;
               CLIMB_STATS.sessions++;
-              if ((run as { passive?: boolean }).passive === true) CLIMB_STATS.passive++;
               out.climbing = true;
               CLIMB_STATS.climbSteps++;
               if (!this.everClimbed) { this.everClimbed = true; CLIMB_STATS.units++; }

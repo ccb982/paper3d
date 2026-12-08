@@ -20,4 +20,4 @@ export const GATHER_ICONS: GatherIconEntry[] = [
   { id: 'berry', name: '浆果', frame: 3 },
 ];
 
-export const GATHER_ICON_IDS = GATHER_ICONS.map((g) => g.id);
+

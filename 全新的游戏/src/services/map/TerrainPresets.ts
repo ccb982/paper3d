@@ -104,9 +104,7 @@ export function presetByKey(key: string): TerrainPreset | undefined {
   return REGISTRY.get(key);
 }
 
-export function allPresets(): TerrainPreset[] {
-  return ORDER.map((k) => REGISTRY.get(k)!);
-}
+
 
 // ============ 区域抽取（预设 + 种子） ============
 

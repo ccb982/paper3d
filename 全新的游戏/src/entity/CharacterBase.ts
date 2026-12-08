@@ -89,7 +89,7 @@ export abstract class CharacterBase extends EntityBase {
   static readonly CLIMB_MAX = COVER_CLIMB_MAX;   // ★ 单源（与被动爬掩体同值；用户定 2026-09-27）
   /** ★ 坑深容差：脚底可低于墙基多少仍允许翻墙（打坑系统会把人挖到墙基以下） */
   static readonly CLIMB_PIT_MAX = COVER_CLIMB_PIT_MAX;
-  /** 持续顶住时长（秒）→ 触发攀爬（防误触） */
+  /** 持续顶住时长（秒）→ 触发攀爬（玩家按键触发，敌人用这条自动翻） */
   private static readonly CLIMB_HOLD = 0.25;
   /** 攀爬时长（秒） */
   private static readonly CLIMB_TIME = 0.45;
@@ -242,11 +242,22 @@ export abstract class CharacterBase extends EntityBase {
     }
     // ★ 地图装饰物/工事推挤（碎石、城墙、墙等 fixed cuboid 障碍）
     if (!this.airborne) this.separateFromStatics();   // ★ 飞行不吃地面障碍推挤
-    // ★ 攀爬：持续顶住可攀工事（climbCand）→ 自动翻上去；★ 过掩体优化：翻完加冷却，防反复翻/来回翻
-    if (this.climbCand && !this.controller.isAirborne() && !this.airborne
-      && performance.now() >= this.climbCdUntil) {
-      this.climbContactT += dt;
-      if (this.climbContactT >= CharacterBase.CLIMB_HOLD) this.beginClimb(this.climbCand);
+    // ★ 攀爬口径（2026-12-08 用户定）：
+    //   · **玩家：所有墙都按键触发**——按住跳跃键才翻越；不按就只是被正常挡住
+    //     （修"墙吸附玩家、贴住走不动"：走过去不再被自动拽上墙顶）。
+    //   · **敌人/其它单位：自动翻墙**（顶住 CLIMB_HOLD 秒）——保持老口径不变。
+    //   ★ 按键读 `held.jump`（持续态、不被消费；控制器起跳也用它）。
+    const isPlayer = this.entity.kind === 'player';
+    const climbKey = !!input?.held?.jump;
+    if (this.climbCand && performance.now() >= this.climbCdUntil) {
+      if (isPlayer) {
+        if (climbKey) this.beginClimb(this.climbCand);   // 玩家：按跳跃键才翻
+      } else if (!this.controller.isAirborne() && !this.airborne) {
+        this.climbContactT += dt;
+        if (this.climbContactT >= CharacterBase.CLIMB_HOLD) this.beginClimb(this.climbCand);
+      } else {
+        this.climbContactT = 0;
+      }
     } else {
       this.climbContactT = 0;
     }
@@ -341,6 +352,8 @@ export abstract class CharacterBase extends EntityBase {
           const climbFrom = Math.max(p.y, base);
           const rise = top - climbFrom;
           const sunk = base - p.y;   // 脚底低于墙基多少（打坑深度）
+          // ★ 2026-12-08：候选照旧产生（这里只判"面前有可攀工事"）；
+          //   **是否真的翻过去**由上面的按键门决定（玩家按跳跃键才翻）。
           if (this.canClimbCovers && o.walkableTop && rise > 0.4 && rise <= CharacterBase.CLIMB_MAX
             && sunk <= CharacterBase.CLIMB_PIT_MAX) {
             const len = Math.hypot(push.dx, push.dz) || 1;

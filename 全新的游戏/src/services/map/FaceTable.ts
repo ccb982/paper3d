@@ -298,120 +298,13 @@ export function buildFaceTable(
   return t;
 }
 
-// ------------------------------------------------------------
-// 查询（跨 chunk：调用方给邻表 provider）
-// ------------------------------------------------------------
 
-export type TableProvider = (ccx: number, ccz: number) => FaceTable | null;
 
-export class FaceQuery {
-  private readonly getTable: TableProvider;
-  private readonly src: BlockSource;
-  constructor(getTable: TableProvider, src: BlockSource) {
-    this.getTable = getTable;
-    this.src = src;
-  }
 
-  tableOf(wx: number, wz: number): FaceTable | null {
-    return this.getTable(Math.floor(wx / BPS), Math.floor(wz / BPS));
-  }
 
-  cell(wx: number, wz: number): FaceCell | null {
-    const t = this.tableOf(wx, wz);
-    if (!t) return null;
-    const lbx = wx - t.cx * BPS;
-    const lbz = wz - t.cz * BPS;
-    if (lbx < 0 || lbz < 0 || lbx >= BPS || lbz >= BPS) return null;
-    return t.cells[lbz * BPS + lbx];
-  }
 
-  side(wx: number, wz: number, dir: number): FaceSide | null {
-    return this.cell(wx, wz)?.sides[dir as 0 | 1 | 2 | 3] ?? null;
-  }
 
-  /** 邻块（永远移动一格；跨界走邻表，无表回落 null） */
-  neighbor(wx: number, wz: number, dir: number): FaceCell | null {
-    return this.cell(wx + DIR4[dir].dx, wz + DIR4[dir].dz);
-  }
 
-  /** ★ 邻居共享边顶高（邻块视角；邻表就绪用之，否则 src 同公式现算） */
-  neighborEdgeTop(wx: number, wz: number, dir: number): number {
-    const nbx = wx + DIR4[dir].dx;
-    const nbz = wz + DIR4[dir].dz;
-    const nb = this.cell(nbx, nbz);
-    if (nb) {
-      const od = oppositeDir(dir) as 0 | 1 | 2 | 3;
-      return nb.sides[od].topEdgeY;
-    }
-    const [[ax, az], [bx2, bz2]] = edgeEndpoints(nbx, nbz, oppositeDir(dir));
-    return Math.max(viewTopAt(this.src, nbx, nbz, ax, az), viewTopAt(this.src, nbx, nbz, bx2, bz2));
-  }
-
-  /** 邻块朝本块的边（dir^1，只翻一次） */
-  oppositeSide(wx: number, wz: number, dir: number): FaceSide | null {
-    return this.neighbor(wx, wz, dir)?.sides[oppositeDir(dir) as 0 | 1 | 2 | 3] ?? null;
-  }
-}
-
-// ------------------------------------------------------------
-// 检验（Pass2 内/后）
-// ------------------------------------------------------------
-
-export interface TableCheckReport {
-  errors: string[];
-  stats: {
-    kind: Record<string, number>;
-    /** 有计算量（非纯保底）的侧壁边数 */
-    calcSides: number;
-    /** 两侧组合统计（成对标注），如 "hard,hard" */
-    pairStats: Record<string, number>;
-    bevelCount: number;
-  };
-}
-
-/** 表合理性检验：① 弧边左右邻边非坡 ② 材质默认一致 ③ 恒保底 + 两侧组合统计 */
-export function checkTable(table: FaceTable): TableCheckReport {
-  const errors: string[] = [];
-  const stats = {
-    kind: { hard: 0, weld: 0, bevel: 0 },
-    calcSides: 0,
-    pairStats: {} as Record<string, number>,
-    bevelCount: 0,
-  };
-  const push = (m: string) => { if (errors.length < 24) errors.push(m); };
-  for (const cell of table.cells) {
-    for (let dir = 0; dir < 4; dir++) {
-      const side = cell.sides[dir as 0 | 1 | 2 | 3];
-      stats.kind[side.kind]++;
-      // 恒有侧壁：depth == calc + WALL_MIN_DEPTH（平地 calc=0 → 0+保底）
-      if (Math.abs(side.depth - (side.calcDepth + WALL_MIN_DEPTH)) > 1e-6) {
-        push(`深度非 calc+保底 块idx=${cell.idx} d${dir} calc=${side.calcDepth.toFixed(2)} depth=${side.depth.toFixed(2)}`);
-      }
-      if (side.calcDepth > 0) stats.calcSides++;
-      // 两侧组合（本侧,对侧）成对统计
-      const pair = `${side.kind},${side.oppKind}`;
-      stats.pairStats[pair] = (stats.pairStats[pair] ?? 0) + 1;
-      if (side.kind === "bevel") {
-        stats.bevelCount++;
-        const [da, db] = edgeEndAdjacentDirs(dir);
-        for (const d of [da, db]) {
-          if (cell.sides[d as 0 | 1 | 2 | 3].kind === "weld") {
-            push(`弧边左右邻边为坡 (${table.cx * 15 + Math.floor(cell.idx % 15)},${table.cz * 15 + Math.floor(cell.idx / 15)}) d${dir} 邻d${d}`);
-          }
-        }
-        // 左右端点邻边标注一致性复核
-        if (cell.sides[da as 0 | 1 | 2 | 3].kind !== side.leftKind ||
-            cell.sides[db as 0 | 1 | 2 | 3].kind !== side.rightKind) {
-          push(`左右端标注不一致 块idx=${cell.idx} d${dir}`);
-        }
-      }
-      if (side.sideTileId !== cell.topTileId) {
-        push(`材质不一致 块idx=${cell.idx} d${dir}`);
-      }
-    }
-  }
-  return { errors, stats };
-}
 
 // ============================================================
 // ★ 补丁分区（表驱动；2026-09-08 —— 破坏重建只重生成受影响区块）

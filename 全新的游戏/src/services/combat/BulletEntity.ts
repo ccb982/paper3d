@@ -220,6 +220,7 @@ export class BulletEntity extends EntityBase {
     this.visible = true;
     // ★ 池化复用：清掉上一发残留的状态（否则首帧就被误判为「物理层已命中」）
     this.hitStaticByPhysics = false;
+    this.hitEntityByPhysics = false;
     this.prevPhysPos = { x: opts.x, y: opts.y, z: opts.z };
     this.prevGroundH = null; // ★ 池化复用：上一发的地表高度提示作废
     this.em.register(this);
@@ -289,6 +290,14 @@ export class BulletEntity extends EntityBase {
   hitStaticByPhysics = false;
 
   /**
+   * ★ 本帧是否已被物理层命中**实体**。
+   *  用途：数据层的实体兜底命中（2D 线段，同代理口径）据此让位 ——
+   *   子弹命中敌人后是**弹开**（不是消失），同一帧的轨迹段仍穿过该实体，
+   *   不让位会对同一目标结算两次伤害。
+   */
+  hitEntityByPhysics = false;
+
+  /**
    * ★ 上一物理步结束时的位置（数据层高度场扫掠的线段起点）。
    *   为什么不用「当前速度 × dt」反推：反弹后速度方向已变，反推的起点是错的
    *   ⇒ 会算出根本不存在的弹道段。直接记位置 = 弹道段恒等于真实轨迹。
@@ -319,6 +328,9 @@ export class BulletEntity extends EntityBase {
     // ★ 静态命中标记（供数据层扫掠去重；other===null 即静态世界）
     if (other === null) this.hitStaticByPhysics = true;
     if (other && sameTeam(other.camp, this.camp)) return; // ★ 友军过滤（唯一真源：player/ally 互免）
+    // ★ 本帧已**物理命中实体**（供数据层兜底命中让位：子弹命中后是弹开、不是消失，
+    //   同一帧的轨迹段仍穿过该实体 ⇒ 不让位会对同一目标结算两次伤害）
+    if (other) this.hitEntityByPhysics = true;
     this.hitFx?.(other);
     this.onHit?.({
       self: this,

@@ -33,25 +33,9 @@ export function srgbToOklab(r0: number, g0: number, b0: number): Oklab {
   };
 }
 
-/** OKLab → sRGB(0~1)。内部经线性，输出 sRGB 显示空间分量。 */
-export function oklabToSrgb(lab: Oklab): [number, number, number] {
-  const [r, g, b] = oklabToLinearSrgb(lab);
-  return [linearToSrgb(r), linearToSrgb(g), linearToSrgb(b)];
-}
 
-/** OKLab → 线性 sRGB(0~1)。★ 进渲染管线用这个（ACES/colorspace 全在 linear 域）。 */
-export function oklabToLinearSrgb(lab: Oklab): [number, number, number] {
-  const l_ = lab.L + 0.3963377774 * lab.A + 0.2158037573 * lab.B;
-  const m_ = lab.L - 0.1055613458 * lab.A - 0.0638541728 * lab.B;
-  const s_ = lab.L - 0.0894841775 * lab.A - 1.2914855480 * lab.B;
-  const l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
-  // M1⁻¹（对称形式；数值求逆校验过）
-  return [
-     4.0767416613 * l - 3.3077115904 * m + 0.2309699287 * s,
-    -1.2684380041 * l + 2.6097574007 * m - 0.3413193963 * s,
-    -0.0041960865 * l - 0.7034186145 * m + 1.7076147009 * s,
-  ];
-}
+
+
 
 /** OKLab → OKLCH（L 原样；C=√(a²+b²)；H 归一 0~1 缠绕） */
 export function oklabToOklch(lab: Oklab): Oklch {

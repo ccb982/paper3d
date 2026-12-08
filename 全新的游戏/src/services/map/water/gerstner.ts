@@ -60,11 +60,7 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-/** 单波的相速度（深水色散）：c = √(g/k) */
-export function phaseSpeed(wavelength: number): number {
-  const k = (2 * Math.PI) / wavelength;
-  return Math.sqrt(G / k);
-}
+
 
 /** 单波的角频率：ω = √(g·k) */
 export function angularFreq(wavelength: number): number {
@@ -186,32 +182,4 @@ export function packWaves(waves: GerstnerWave[]): { a: Float32Array; b: Float32A
   return { a, b };
 }
 
-/**
- * ★ CPU 侧参考实现（与 shader 公式一致）—— 供探针对账 / 需要水面高度时用
- *   （如角色浮沉、物体漂浮）。
- */
-export function sampleGerstner(
-  waves: GerstnerWave[],
-  x: number,
-  z: number,
-  time: number,
-): { y: number; nx: number; ny: number; nz: number } {
-  let py = 0;
-  let nx = 0, ny = 1, nz = 0;
-  for (const w of waves) {
-    if (w.weight <= 0) continue;
-    const k = (2 * Math.PI) / w.wavelength;
-    const om = angularFreq(w.wavelength);
-    const A = w.amplitude * w.weight;
-    const Q = w.steepness;
-    const f = k * (w.dirX * x + w.dirZ * z) - om * time;
-    const cf = Math.cos(f), sf = Math.sin(f);
-    py += A * sf;
-    // 解析法线（GPU Gems Eq.6b）
-    nx += -w.dirX * k * A * cf;
-    ny += -Q * k * A * sf;
-    nz += -w.dirZ * k * A * cf;
-  }
-  const len = Math.hypot(nx, ny, nz) || 1;
-  return { y: py, nx: nx / len, ny: ny / len, nz: nz / len };
-}
+

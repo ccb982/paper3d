@@ -107,9 +107,7 @@ export function decalByKey(key: string): TileDecalBase | undefined {
   return REGISTRY.get(key);
 }
 
-export function allDecals(): TileDecalBase[] {
-  return [...REGISTRY.values()];
-}
+
 
 /** 按组取可用贴图（组面板消费；空组声明 = 通用；foundation = 兜底通用） */
 export function decalsForGroup(groupKey: string): TileDecalBase[] {

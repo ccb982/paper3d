@@ -18,6 +18,8 @@ export class SquatRuntime {
   court: CourtState | null = null;
   handoffT = -1;
   private standHipY = 0;
+  private standSpine = { spine1: 0, spine2: 0, spine3: 0 };
+  private standNeck = 0;
   private pending = false;
   private armed = false;
   private readonly ctx: { sensors: ControlModule['sensors']; bal: ControlModule['warner']; body: World['body']; world: World };
@@ -47,6 +49,12 @@ export class SquatRuntime {
       const ri = w.body.dofByName('hip_r', 2);
       this.standHipY = 0.5 * ((li >= 0 ? w.body.dofs[li]!.anchorWorld[1]! : 0) + (ri >= 0 ? w.body.dofs[ri]!.anchorWorld[1]! : 0));
     }
+    {
+      const spine = (n: string): number => { const i = w.body.dofByName(n, 2); return i >= 0 ? w.body.dofs[i]!.angle : 0; };
+      this.standSpine = { spine1: spine('spine1'), spine2: spine('spine2'), spine3: spine('spine3') };
+      this.standNeck = spine('neck');
+    }
+
     ctl.resetCourt();
     ctl.actions.play('squatDown');
   }
@@ -54,6 +62,12 @@ export class SquatRuntime {
   step(): SquatStepResult {
     const { world: w, control: ctl } = this;
     const handoffBefore = this.handoffT;
+    if (!this.court && ctl.actions.status.id === 'squatDown' && ctl.actions.status.active) {
+      const up = (n: string): number => { const i = w.body.dofByName(n, 2); return i >= 0 ? w.body.dofs[i]!.angle : 0; };
+      const g = globalThis as { __SQC_DESCENT_UPPER?: Array<{ spine1: number; spine2: number; spine3: number; neck: number }> };
+      g.__SQC_DESCENT_UPPER = g.__SQC_DESCENT_UPPER ?? [];
+      g.__SQC_DESCENT_UPPER.push({ spine1: up('spine1'), spine2: up('spine2'), spine3: up('spine3'), neck: up('neck') });
+    }
     const squatCmd = (globalThis as { __SQC_SQUAT_CMD?: { upperFreeze?: boolean } }).__SQC_SQUAT_CMD;
     if (!squatCmd || squatCmd.upperFreeze !== false) {
       freezeUpperStep(w.body as never, ctl.warner.manual as never);
@@ -116,6 +130,13 @@ export class SquatRuntime {
     ctl.manual.clear();
     this.court = captureSquatCourt(w, ctl);
     this.court.standHipY = this.standHipY;
+    this.court.standSpine = this.standSpine;
+    this.court.standNeck = this.standNeck;
+    {
+      const sp = (n: string): number => { const i = w.body.dofByName(n, 2); return i >= 0 ? w.body.dofs[i]!.angle : 0; };
+      this.court.squatSpine = { spine1: sp('spine1'), spine2: sp('spine2'), spine3: sp('spine3') };
+      this.court.squatNeck = sp('neck');
+    }
     this.handoffT = w.clock;
   }
 }

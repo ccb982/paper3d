@@ -150,21 +150,6 @@ export function obstacleBlocksCharacter(o: StaticObstacle, footY: number, halfH:
   return true;
 }
 
-// ============================================================
-// ★ 被动爬掩体（用户定 2026-09-27）：与地形爬坡点同构、**无需凭证**——靠近就爬。
-//   消费方：L2 代理经 RasterProbe.climbPoint 兜底（CharacterCore 传送带直接抓）；
-//           L3 实体已有"顶住 0.25s 自动翻"（CharacterBase.climbCand），同一条口径。
-// ============================================================
-
-/** 爬越段（与地形 ClimbRun 同构；top = 顶面世界高，passive 标记免凭证/免认领） */
-export interface CoverClimbRun {
-  x: number; z: number;
-  ux: number; uz: number;
-  lx: number; lz: number;
-  top: number;
-  passive: true;
-}
-
 /** 可攀工事最大高差（米；单源 = 掩体高 + 容差）
  *  ★ 2026-09-29：掩体加高到 COVER_H=4.5 后写死的旧值会导致"爬不上去"。
  *  ★ 2026-11-28：**必须留容差**——墙正好是 COVER_H 高，只要墙基比脚底高一点点
@@ -175,61 +160,3 @@ export const COVER_CLIMB_MAX = COVER_H + 0.75;
 /** ★ 坑深容差（米）：打坑后脚底可低于墙基多少仍算"贴着墙根"，可按墙基起算高差翻墙。
  *  否则站进坑里 rise = 墙高 + 坑深 > 上限 → 不触发攀爬 → 只能贴着墙走。 */
 export const COVER_CLIMB_PIT_MAX = 3.0;
-
-const _coverBuf: StaticObstacle[] = [];
-
-/** 被动爬掩体查询：单位正前方接触区若有可站顶工事（高差 0.4~COVER_CLIMB_MAX）→ 返回爬越段。
- *  法线 = 单位当前前进方向（越到对侧）；起点的 sOff 基准 = 单位当前位置（P2 传送带口径）。 */
-export function coverClimbAt(
-  px: number, pz: number, py: number, dirX: number, dirZ: number, reach = 1.6,
-): CoverClimbRun | null {
-  const dl = Math.hypot(dirX, dirZ);
-  if (dl < 1e-3) return null;
-  const ux = dirX / dl, uz = dirZ / dl;
-  queryStaticObstaclesInto(px, pz, reach + 1.5, _coverBuf);
-  let best: CoverClimbRun | null = null;
-  let bestD = Infinity;
-  for (const o of _coverBuf) {
-    if (!o.walkableTop) continue;                       // 只爬可站顶工事（掩体/船体）
-    const top = o.y + o.hy;
-    const base = o.y - o.hy;
-    const rise = top - Math.max(py, base);              // ★ 坑里按墙基起算（打坑后脚底低于墙基）
-    if (rise < 0.4 || rise > COVER_CLIMB_MAX) continue; // 太低不爬 / 太高（规划绕行）
-    if (base - py > COVER_CLIMB_PIT_MAX) continue;      // 离墙基太深（深坑底）不爬
-    if (py >= top - 0.2) continue;                      // 已在顶上
-    // ★ 最近点（OBB 局部夹取 / 圆沿连线）：长墙也能在前方接触区被识别（中心可能很远）
-    let cx: number, cz: number, thick = o.r;
-    if (o.hw !== undefined && o.hl !== undefined && o.yaw !== undefined) {
-      const fx = Math.sin(o.yaw), fz = Math.cos(o.yaw);   // 局部 +z（正面）
-      const rx2 = fz, rz2 = -fx;                          // 局部 +x
-      const vx = px - o.x, vz = pz - o.z;
-      const lx = vx * rx2 + vz * rz2, lz = vx * fx + vz * fz;
-      const clx = Math.max(-o.hw, Math.min(o.hw, lx));
-      const clz = Math.max(-o.hl, Math.min(o.hl, lz));
-      cx = o.x + clx * rx2 + clz * fx;
-      cz = o.z + clx * rz2 + clz * fz;
-      thick = Math.abs(o.hw * (ux * rx2 + uz * rz2)) + Math.abs(o.hl * (ux * fx + uz * fz));
-    } else {
-      const vx = px - o.x, vz = pz - o.z;
-      const d = Math.hypot(vx, vz) || 1;
-      const cl = Math.min(d, o.r);
-      cx = o.x + (vx / d) * cl;
-      cz = o.z + (vz / d) * cl;
-    }
-    const wx = cx - px, wz = cz - pz;
-    const along = wx * ux + wz * uz;
-    const lat = wx * (-uz) + wz * ux;
-    const dist = Math.hypot(wx, wz);
-    if (along < 0.1 || dist > reach) continue;          // 正前方接触区（靠得够近就爬）
-    if (Math.abs(lat) > 1.0) continue;                  // 不偏路
-    const d2 = Math.hypot(o.x - px, o.z - pz);
-    if (d2 < bestD) {
-      bestD = d2;
-      best = { x: px, z: pz, ux, uz,
-        lx: cx + ux * (thick + 0.8), lz: cz + uz * (thick + 0.8),
-        top, passive: true };
-    }
-  }
-  return best;
-}
-

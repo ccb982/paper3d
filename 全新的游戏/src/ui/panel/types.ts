@@ -13,8 +13,7 @@ export interface PanelRenderOptions {
   close: () => void;
 }
 
-/** 面板唯一 id */
-export type PanelId = string;
+
 
 /** 面板标题栏动作（右上角） */
 export interface PanelAction {

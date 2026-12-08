@@ -11,8 +11,7 @@
 
 export type CoverLazyVariant = 'cover' | 'wall';
 
-/** ★ D5：战术件正面朝向点（岗哨斜件 45°/封口横向；缺省 = 模式层朝舰） */
-export type CoverFace = { x: number; z: number } | undefined;
+
 
 export class CoverLazy {
   /** 待物化（只存数据：位置+类型+朝向） */

@@ -69,8 +69,11 @@ export function fadeForDistance(d: number): number {
  *     · 降格：shouldBeEntity(..., curIsEntity=true)  → 出视锥 或 距离 > DEMOTE_DIST
  *     · DEMOTE_DIST > PROMOTE_DIST ⇒ 中间形成滞回带，边界不抖
  */
-export const TIER_PROMOTE_DIST = 110;   // 升格上限（米）
-export const TIER_DEMOTE_DIST = 125;    // 降格下限（米；> PROMOTE ⇒ 滞回带 15m）
+/** 升格上限（米）——★ 2026-12-08 收到 **70**：L3 只留给"眼前近的"，其余一律 L2 代理。
+ *  （原 110 → 战斗中实体太多，大多数单位应该停在 L2） */
+export const TIER_PROMOTE_DIST = 70;
+/** 降格下限（米；> PROMOTE ⇒ 滞回带 15m，避免边界抖动反复升降） */
+export const TIER_DEMOTE_DIST = 85;
 
 // ============================================================
 // 可见性判据（每帧一份；相机变一次算一次）

@@ -112,14 +112,40 @@ export class CombatSystem {
     if (!impact.capHit) this.deps.spawnItemDrops(impact); // 掉落：ground/water/crystal 全来自报告（洞顶不掉）
   }
 
-  /** ★ P2：玩家/友军子弹命中代理 —— 与地形扫掠**同一段轨迹**（见 updateGroundHits）。
+  /**
+   * ★★ 子弹**反弹**（用户定 2026-12-08）：命中敌人后**不清除**，按法线反射速度继续飞。
+   *  ★ 为什么要自己算：蜂群代理**没有刚体** ⇒ 物理层不会反弹（穿过去）；
+   *    实体虽然有刚体，但那是 Rapier 的接触响应，和这里的数据层命中不是同一套。
+   *  @param cx,cz 命中目标的中心（xz）——法线 = 弹着点 → 目标中心
+   */
+  private bounceBullet(
+    b: import('../../services/combat/BulletEntity').BulletEntity,
+    cx: number, cz: number,
+  ): void {
+    const phys = this.deps.physics;
+    const rb = b.entity.rigidBody;
+    if (!phys || !rb) return;
+    const p = phys.getPosition(rb.handle);
+    let nx = p.x - cx, nz = p.z - cz;
+    const len = Math.hypot(nx, nz);
+    if (len > 1e-4) { nx /= len; nz /= len; }
+    else { nx = 1; nz = 0; }
+    const v = phys.getLinearVelocity(rb.handle);
+    const dot = v.x * nx + v.z * nz;
+    // 反射（水平面）+ 竖直分量不动（撞的是竖直贴片，不是地面）
+    phys.setLinearVelocity(rb.handle, v.x - 2 * dot * nx, v.y, v.z - 2 * dot * nz);
+  }
+
+  /**
+   * ★ P2：玩家/友军子弹命中代理 —— 与地形扫掠**同一段轨迹**（见 updateGroundHits）。
    *   ★ 为什么并进地形扫掠（2026-12-01 用户复现"打不中"）：
    *     原来单独在物理步之前用「当前速度 × 渲染 dt」反推起点：
    *       · 渲染帧率 ≠ 固定物理步（120/144Hz 下扫掠段只有真实位移的一半）；
    *       · 且那是上一帧的位移，本帧物理还没跑 → 段与真实弹道错位。
    *     并入 prevPhysPos → cur（真实整帧位移）后，高刷/低帧一致，不再漏扫。 */
   private hitAgentOnSegment(b: import('../../services/combat/BulletEntity').BulletEntity,
-    x0: number, z0: number, x1: number, z1: number, y0: number, y1: number): boolean {
+    x0: number, z0: number, x1: number, z1: number, y0: number, y1: number,
+    physHitEntity = false): boolean {
     if (b.camp === 'enemy') return false;
     const vis = this.deps.vis?.() ?? null;
     // ★ 只允许"L2 档内"的代理参战（距离 ≤140）：L1 远群命中无反馈 ⇒ 不参战；
@@ -131,56 +157,61 @@ export class CombatSystem {
       ? this.deps.swarm.hitTestSegment(x0, z0, x1, z1, b.hitRadius, filter)
       : -1;
 
-    // ★★ 实体兜底（2026-12-08）——只兜两类，正常实体不参与，避免双命中：
-    //   ① 可见但刚体未启用（LOD 脱钩，Rapier 打不到）；
-    //   ② 空中单位（碰撞体在 3.2m 高空，3D 弹道与碰撞体容易错层 ⇒ 用 2D 线段 + 垂直容差）。
-    if (idx < 0 && this.deps.enemies) {
+    // ★★ 实体兜底（2026-12-08 严格补丁）——命中半径与**代理同口径**：
+    //   代理命中半径 = scale×0.45，实体的物理碰撞体只有 0.28×scale 宽（贴片正反面扁）
+    //   ⇒ 升格后同一发子弹"打得到代理、打不到实体"（用户 2026-12-01 / 12-08 复现）。
+    //   本段用**同一条轨迹**做 2D 线段判定，半径取「碰撞体 vs 代理口径」的较大者。
+    //   守门：① 实体必须可见（visible）② 子弹在该点的 y 必须落在碰撞体竖直范围内
+    //        ③ 子弹不得在地形以下（否则等于隔山打牛；地形 collider 是懒建的，不可靠）。
+    //   ★ 物理层已在同一帧之前结算过（Rapier 命中会停弹）⇒ 本段只补"物理没打中"的漏网，
+    //     不会双命中（子弹已 inactive 的不会被遍历到）。
+    if (idx < 0 && !physHitEntity && this.deps.enemies) {
       const list = this.deps.enemies();
       const dx = x1 - x0, dz = z1 - z0;
       const len2 = dx * dx + dz * dz;
       let best: EntityBase | null = null;
-      let bestAir = false;
       let bestT = Infinity;
       for (let i = 0; i < list.length; i++) {
         const e = list[i];
         if (!e.visible || e.dead) continue;
         if (vis && !vis.renderable(e.position.x, e.position.y + 1.0, e.position.z)) continue;
-        const isAir = (e as unknown as { isAir?: boolean }).isAir === true;
-        if (!isAir && e.bodyActive) continue;
-        const sh = (e.collisionVolume as unknown as {
+        const cv = e.collisionVolume as unknown as {
           shape?: { hx?: number; hy?: number; hz?: number };
-        } | null)?.shape;
-        const er = Math.max(0.5, Math.max(sh?.hx ?? 0.5, sh?.hz ?? 0.5));
+          offsetY?: number;
+        } | null;
+        const sh = cv?.shape;
+        const halfH = Math.max(0.5, sh?.hy ?? 1);
+        const cOff = cv?.offsetY ?? halfH;
+        const colliderR = Math.max(0.5, Math.max(sh?.hx ?? 0.5, sh?.hz ?? 0.5));
+        // ★ 命中半径取大者：物理碰撞体 vs 代理同口径（scale×0.45）
+        const er = Math.max(colliderR, e.proxyHitRadius);
         const px = e.position.x, pz = e.position.z;
         const t = len2 > 1e-8
           ? Math.max(0, Math.min(1, ((px - x0) * dx + (pz - z0) * dz) / len2))
           : 0;
-        if (isAir) {
-          // 垂直容差：以贴片中心（脚底 + 半高）为基准，允许 ±半高
-          const halfH = Math.max(1, sh?.hy ?? 1);
-          const cy = e.position.y + halfH;
-          const by = y0 + (y1 - y0) * t;
-          if (Math.abs(by - cy) > halfH + b.hitRadius) continue;
-        }
+        if (t >= bestT) continue;
         const qx = x0 + dx * t, qz = z0 + dz * t;
         const ddx = px - qx, ddz = pz - qz;
         const rr = er + b.hitRadius;
-        if (ddx * ddx + ddz * ddz <= rr * rr && t < bestT) {
-          bestT = t; best = e; bestAir = isAir;
-        }
+        if (ddx * ddx + ddz * ddz > rr * rr) continue;
+        // ② 竖直范围：子弹必须在碰撞体的竖直区间内（±子弹半径）
+        const by = y0 + (y1 - y0) * t;
+        const lo = e.position.y + cOff - halfH;
+        const hi = e.position.y + cOff + halfH;
+        if (by < lo - b.hitRadius || by > hi + b.hitRadius) continue;
+        // ③ 地形以下不命中（隔山打牛）；地形未加载（null）→ 不拦
+        const th = this.deps.terrainHeightAt(qx, qz);
+        if (th !== null && by < th + 0.15) continue;
+        bestT = t; best = e;
       }
       if (best) {
-        if (!bestAir) {
-          console.warn(
-            `[LOD] 子弹命中"可见但刚体未启用"的实体 → 兜底结算（${best.constructor.name}）`,
-          );
-        }
         applyDamage(b.damageAtHit(), b, best, {
           hitPoint: { x: best.position.x, y: best.aimAnchorY(), z: best.position.z },
         });
         b.hitFx?.(null);
-        b.deactivate();
-        b.recycle?.();
+        // ★ 反弹（不清除子弹）：本路径只在"物理没打中"时触发（速度还是入射的），
+        //   所以这里手动反射即可；物理已命中的情况由 Rapier 的接触响应负责。
+        this.bounceBullet(b, best.position.x, best.position.z);
         return true;
       }
     }
@@ -194,8 +225,9 @@ export class CombatSystem {
       );
     }
     b.hitFx?.(null);
-    b.deactivate();
-    b.recycle?.();
+    // ★ 反弹（用户定 2026-12-08）：**不清除子弹**——代理没有刚体，物理层不会弹，
+    //   这里按"弹着点 → 代理中心"的法线手动反射速度，子弹继续飞。
+    this.bounceBullet(b, this.deps.swarm.agentX(idx), this.deps.swarm.agentZ(idx));
     return true;
   }
 
@@ -259,7 +291,10 @@ export class CombatSystem {
         }
         // ★ 代理命中：同一条真实轨迹段（上一帧末 → 本帧末）。
         //   放在地形判定之前：同一段里先判敌人，避免"掠过敌人又穿地"只算挖地。
-        if (this.hitAgentOnSegment(b, prev.x, prev.z, cur.x, cur.z, prev.y, cur.y)) {
+        // ★ 本帧已物理命中实体 → 实体兜底让位（子弹命中后是弹开，轨迹段仍穿过它 ⇒ 会双伤害）
+        const physHitEntity = b.hitEntityByPhysics;
+        b.hitEntityByPhysics = false;
+        if (this.hitAgentOnSegment(b, prev.x, prev.z, cur.x, cur.z, prev.y, cur.y, physHitEntity)) {
           b.prevPhysPos = null;
           return;
         }

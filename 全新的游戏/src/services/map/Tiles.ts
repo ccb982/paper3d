@@ -653,15 +653,7 @@ export function tileByKey(key: string): TileDef | undefined {
 /**
  * ★ 扩展点：注册自定义地块（更丰富的地块走这里）。
  * id 必须未占用；key 必须未占用。
- */
-export function registerTile(def: TileDef): void {
-  if (REGISTRY.has(def.id))
-    throw new Error(`[Tiles] 地块 id 已存在: ${def.id} (${def.key})`);
-  if (KEY_INDEX.has(def.key))
-    throw new Error(`[Tiles] 地块 key 已存在: ${def.key}`);
-  REGISTRY.set(def.id, def);
-  KEY_INDEX.set(def.key, def);
-}
+
 
 /** 全部已注册地块（遍历用） */
 export function allTiles(): TileDef[] {

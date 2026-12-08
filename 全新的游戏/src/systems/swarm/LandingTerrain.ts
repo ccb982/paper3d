@@ -180,10 +180,7 @@ function buildScan(raster: RasterMap, cx: number, cz: number, radius: number): S
 }
 
 
-/** ★ 从扫描体做战术分析（切分点：扫描可在触地期预算化，分析在此一次完成） */
-export function analyzeScan(scan: Scan): DefensePlan {
-  return analyzeScanBody(scan);
-}
+
 
 /** ★ 舰船落地周边地形检测 + 战术分析（v2）
  *  @param preferX,preferZ 战术轴偏好（★ 玩家位置）：给了就以此为主来向（仍需落点可站）

@@ -45,9 +45,7 @@ import {
 import {
   AGENT_TARGET_SENTINEL, AGENT_TARGET_SHIP, AGENT_TIER_FAR, type AgentSnapshot,
 } from '../../systems/swarm/AgentPool';
-import { tierForDistance, tierHandover } from '../../systems/swarm/tiers/Flux';   // ★ 创建分档阈值单源 + 交接编排（用户定 2026-09-27）
-import { agentTierAt } from '../../systems/swarm/tiers/policy';   // ★ 公共分档口径（舰心/玩家/相机，取最大；用户定 2026-09-27）
-import type { TierCarry, TierCarryMember } from '../../systems/swarm/tiers/contracts';
+import { agentTierAt } from '../../systems/swarm/tiers/policy';   // ★ 公共分档口径（舰心/玩家/相机，取最大）
 import { WorldUIManager } from '../../ui/world/WorldUIManager';
 // ★ 贴片接地补偿（底部透明余量 → 下沉；与 L2 代理同口径）
 import { footSinkRatioOf } from '../../services/fx/FootAnchor';
@@ -164,6 +162,8 @@ export class WorldSpawner implements SwarmTierPort {
   static readonly SPAWN_BAND_HI = 170;
   /** ★ 远距实体降格节拍（0.25s 一拍；超出 DEMOTE_RADIUS → 回代理池） */
   static readonly ENEMY_CULL_INTERVAL = 0.25;
+  /** ★ 每拍最多降格几只（换载体=小队重算+寻路，代价高 ⇒ 摊平到后续几拍） */
+  static readonly DEMOTE_PER_TICK = 4;
   private cullAccum = 0;
   /** ★ 舰船遇围警示（顶部红色横幅）：近舰敌军持续超标才播报 */
   private groupWarnAccum = 0;
@@ -178,7 +178,6 @@ export class WorldSpawner implements SwarmTierPort {
   static readonly SHIP_GROUP_SUSTAIN = 0.6;
   /** 意图通道迟滞：扑向舰船的代理 ≤ 此数 才可清除 */
   /** 意图通道持续时长（秒；比近距更快，扑舰波次换位期间不错过） */
-
 
   /** 已完成波次的 chunk（避免重复铺；换局由 reset() 清空） */
   /** 祖宗嘲讽查询的复用对象（零分配） */
@@ -399,6 +398,9 @@ export class WorldSpawner implements SwarmTierPort {
    */
   demoteFarEnemies(px: number, pz: number, vis?: Visibility): void {
     const r2 = SWARM.DEMOTE_RADIUS ** 2;
+    // ★ 2026-12-08：降格 = 换载体（回池 + 小队重算 + 寻路），代价高。
+    //   一拍里降格几十只 ⇒ 小队寻路风暴 ⇒ 单帧尖峰几秒。**每拍限量**，摊平到后续几拍。
+    let demoted = 0;
     for (let i = this.deps.enemies.length - 1; i >= 0; i--) {
       const e = this.deps.enemies[i];
       // ★ 步骤 9：实体成员状态喂给小队表（0.25s 节拍；评级/选举/目击用）
@@ -427,7 +429,9 @@ export class WorldSpawner implements SwarmTierPort {
       // ★ 步骤 10：被击 / 小队警觉 / 倾盆而出期间不降格（交火中的不许降频）
       const now10 = performance.now() / 1000;
       if (e.noDemoteUntil > now10 || this.deps.swarm.holdDemote(e.squadId, now10)) continue;
+      if (demoted >= WorldSpawner.DEMOTE_PER_TICK) break;   // ★ 每拍降格限量（摊平寻路尖峰）
       this.demote(e);
+      demoted++;
     }
   }
 
@@ -486,50 +490,10 @@ export class WorldSpawner implements SwarmTierPort {
     }
   }
 
-  /** ★ 步骤 8：升格（SwarmTierPort.promote；委托 promoteAgent） */
-  promote(snap: AgentSnapshot): void {
-    this.promoteAgent(snap);
-  }
-
-  private reservedAccum = 0;
-
-  /** ★ P-L1 预留物化（用户定 2026-09-27；1s 拍）：预留队**走近（≤L2_RADIUS）**→
-   *  按名册在队长旁物化成员代理（就近并入本队）；未走近 → 维持队长单点。 */
-  tickReserved(dt: number, px: number, pz: number): void {
-    this.reservedAccum += dt;
-    if (this.reservedAccum < 1) return;
-    this.reservedAccum = 0;
-    const pool = this.deps.swarm.pool;
-    for (const s of this.deps.swarm.squads.all()) {
-      const r = s.reserved ?? 0;
-      if (r <= 0) continue;
-      let lx = 0, lz = 0, leaderIdx = -1;
-      for (let i = 0; i < pool.count; i++) {
-        if (pool.swarmUid[i] !== s.leaderUid) continue;
-        lx = pool.x[i]; lz = pool.z[i]; leaderIdx = i; break;
-      }
-      if (leaderIdx < 0) continue;                              // 队长不在池（实体/已亡）：等下一拍
-      if (Math.hypot(lx - px, lz - pz) > SWARM.L2_RADIUS) continue;   // 仍在 L1 → 保持预留
-      const { n, hp } = this.deps.swarm.squads.takeReserved(s.id);
-      if (n <= 0) continue;
-      // ★ Flux 收单源（用户定 2026-09-27）：L1→L2 物化走 **TierHandover.expandFromL1**——
-      //   按预留槽位出人（对象仓取出复用优先）；失败 → **回补预留**（下拍再试，绝不半途丢人）。
-      const h = tierHandover();
-      const leadSnap = pool.snapshot(leaderIdx);
-      const members: TierCarryMember[] = [
-        { uid: s.leaderUid, hp: leadSnap.hp, maxHp: leadSnap.maxHp, slotRank: 0 },
-      ];
-      for (let k = 0; k < n; k++) {
-        const mh = hp > 0 ? hp : leadSnap.maxHp;
-        members.push({ uid: 0, hp: mh, maxHp: mh, slotRank: k + 1 });
-      }
-      const role = s.builders ? 'engineer' : s.type === 'ranged' ? 'ranged' : s.type === 'flyer' ? 'flyer' : 'melee';
-      const carry: TierCarry = { squadId: s.id, role, squadType: s.type, mobIndex: s.mobKind, alive: n + 1, leader: leadSnap, members };
-      if (!h || !h.expandFromL1(carry)) {
-        this.deps.swarm.squads.reserve(s.id, n, hp);   // 回补：下拍重试
-        continue;
-      }
-    }
+  /** ★ 步骤 8：升格（SwarmTierPort.promote；委托 promoteAgent）
+   *  ★ 返回 false = 升格失败 ⇒ 调用方必须保留代理（单位不许凭空消失）。 */
+  promote(snap: AgentSnapshot): boolean {
+    return this.promoteAgent(snap);
   }
 
   /** ★ 舰船遇围警示播报（**无条件开启**：探索期照常盯，航行期舰船活着也盯，
@@ -725,7 +689,6 @@ export class WorldSpawner implements SwarmTierPort {
     return { speed, damage, range, wanderSpeed, aggro, ranged, skin, shotSpeed, shotLife };
   }
 
-
   /** ★ 生成一"窝"杂兵（《RTS架构.md》：全部先入蜂群代理池，近处自动升格为实体）。
    *   以落点为中心放 def.pack 只（原石虫 = 一整窝），同伴围绕中心 ±1.6m 散布。
    *   ★ 当日兵力计划（引擎账本 total）在此消耗；额度满 → spawn 返回 -1，本窝停止。
@@ -740,7 +703,6 @@ export class WorldSpawner implements SwarmTierPort {
     // ★ P-L1（用户定 2026-09-27）：**L1 档只放队长**——落点在 L2 半径外时，
     //   其余成员记**预留名册**（不物化、不占算力）；走近（≤L2_RADIUS）由 tickReserved 物化。
     const sp0 = this.deps.ship?.position;
-    const farL1 = !force && !!sp0 && tierForDistance(Math.hypot(x - sp0.x, z - sp0.z)) === 'L1';   // ★ 舰心口径
     let any = false;
     for (let k = 0; k < def.pack; k++) {
       let sx = x, sz = z;
@@ -753,12 +715,6 @@ export class WorldSpawner implements SwarmTierPort {
       }
       if (this.spawnSingle(def, sx, _y, sz, assaultIndex, force)) {
         any = true;
-        if (farL1 && k === 0 && this.lastAgentIdx >= 0) {
-          const sid = this.deps.swarm.pool.squadId[this.lastAgentIdx];
-          const hp = this.deps.swarm.pool.hp[this.lastAgentIdx];
-          this.deps.swarm.squads.reserve(sid, def.pack - 1, hp);
-          break;   // L1：只放队长
-        }
       }
     }
     return any;
@@ -859,31 +815,6 @@ export class WorldSpawner implements SwarmTierPort {
     return this.byUid.get(uid) ?? null;
   }
 
-  /** L2→L3：显示（复用既有对象，不重建）
-   *  ★ 刚体必须同步启用并重定位：否则"看得见、子弹直接穿过"（远程术士穿模根因）。 */
-  showByUid(uid: number): boolean {
-    // ★ 若还在 L1 收纳仓（刚体停用、不在 enemies），必须走完整取出流程；
-    //   只改 visible 会得到"看得见、没碰撞体"的鬼影（远程术士穿模根因）。
-    if (this.tierStash.has(uid)) return this.unstashByUid(uid);
-    const e = this.byUid.get(uid);
-    if (!e) return false;
-    e.visible = true;
-    e.setBodyActive(true);
-    return true;
-  }
-
-  /** 离开 L1：取出复用（原地复活；无 → false，调用方物化）。
-   *  ★ 走 `tierRestore()`：恢复模拟 + 重新启用刚体（与收纳成对）。 */
-  unstashByUid(uid: number): boolean {
-    const e = this.tierStash.get(uid);
-    if (!e) return false;
-    this.tierStash.delete(uid);
-    this.deps.enemies.push(e);
-    e.tierRestore();
-    if (e.swarmUid > 0) this.byUid.set(e.swarmUid, e);
-    return true;
-  }
-
   /** ★ 步骤 9：实体销毁 → 注销 uid 映射（阵亡/降格；小队注销由 swarm.onEntityKilled 负责） */
   forgetEntity(e: EnemyBase): void {
     if (e.swarmUid > 0) this.byUid.delete(e.swarmUid);
@@ -922,10 +853,10 @@ export class WorldSpawner implements SwarmTierPort {
   }
 
   /** ★ 升格：代理 → L3 实体（蜂群 hooks.promote；同步创建 EnemyBase） */
-  promoteAgent(snap: AgentSnapshot): void {
-    if (!this.deps.scene || !this.deps.camera) return;
+  promoteAgent(snap: AgentSnapshot): boolean {
+    if (!this.deps.scene || !this.deps.camera) return false;
     const def = this.deps.mobDefs[snap.mobIndex];
-    if (!def) return;
+    if (!def) return false;
     // ★ 懒加载（用户定 2026-09-27）：对象仓有 → **取出复用**（纹理/血条不重建），快照回灌后复活
     const uid0 = snap.uid ?? 0;
     const stashed = uid0 > 0 ? this.tierStash.get(uid0) : undefined;
@@ -938,10 +869,10 @@ export class WorldSpawner implements SwarmTierPort {
       stashed.hydrate(snap);
       stashed.tierRestore();   // 显示 + 重新注册（模拟/渲染恢复）
       this.byUid.set(uid0, stashed);
-      return;
+      return true;
     }
     const enemy = this.createEnemyEntity(def, snap.x, snap.y, snap.z, snap.hp, snap.maxHp);
-    if (!enemy) return;
+    if (!enemy) return false;
     const stats = this.mobAgentStats(def);
     enemy.defense = snap.defense;
     // ★ 实体近战 = AI 基础挥击（behavior.damage）+ attackPower → 反推 attackPower 保持同口径
@@ -951,6 +882,7 @@ export class WorldSpawner implements SwarmTierPort {
     enemy.hydrate(snap);
     // ★ 步骤 5：注册 uid → 实体（队长标记镜像用）
     if (enemy.swarmUid > 0) this.byUid.set(enemy.swarmUid, enemy);
+    return true;
   }
 
   /** ★ 创建 L3 实体（升格路径；统一在此维护 animMap/掉落映射） */

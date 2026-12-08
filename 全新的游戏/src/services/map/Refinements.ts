@@ -750,72 +750,11 @@ export function setHeight(
   return { edgeOverrides: new Map(ref.edgeOverrides), heights: next };
 }
 
-// ============================================================
-// 确定性侵蚀（连续、克制；默认关闭——构建器不被 planRefinements 自动引用）
-// ============================================================
-export type BlockReader = (bx: number, bz: number) => BlockInfo | undefined;
 
-export interface CarveOpts {
-  maxBlocks?: number;
-  maxDepth?: number;
-  maxSteps?: number;
-}
 
-/**
- * ① 低处沟壑（梯度切蚀）：确定性撒少量种子块，BFS 沿更低邻块下行压深。
- *    因沿高度梯度向低处蔓延 → 成连续条带沟壑，而非孤立坑。
- */
-export function carveGradientErosion(
-  seed: number,
-  read: BlockReader,
-  opts: CarveOpts = {},
-): Refinements {
-  const maxBlocks = opts.maxBlocks ?? 24;
-  const maxDepth = opts.maxDepth ?? 0.5;
-  const maxSteps = opts.maxSteps ?? 8;
-  const half = 32;
-  let ref: Refinements = EMPTY_REFINEMENTS;
-  const seedCount = 2 + (Math.abs(seed) % 3);
-  let carved = 0;
-  const nbr = [
-    [1, 0],
-    [-1, 0],
-    [0, 1],
-    [0, -1],
-  ] as const;
-  for (let s = 0; s < seedCount && carved < maxBlocks; s++) {
-    const u = pseudo(s, seed);
-    const v = pseudo(s * 7 + 13, seed);
-    const sx = Math.floor(u * (half * 2) - half);
-    const sz = Math.floor(v * (half * 2) - half);
-    const start = read(sx, sz);
-    if (!start) continue;
-    if (pseudo(s + 99, seed) > 0.35) continue;
-    const queue: [number, number, number][] = [[sx, sz, 0]];
-    const seen = new Set<number>([sx * 4096 + sz]);
-    while (queue.length > 0 && carved < maxBlocks) {
-      const [cx, cz, step] = queue.shift()!;
-      if (step > maxSteps) break;
-      const b = read(cx, cz);
-      if (!b) continue;
-      ref = setHeight(ref, cx, cz, b.h - maxDepth, b.h - maxDepth);
-      carved++;
-      const lower = nbr
-        .map(([dx, dz]) => read(cx + dx, cz + dz))
-        .map((bb, k) => ({ bb, dx: nbr[k][0], dz: nbr[k][1] }))
-        .filter(({ bb }) => bb && bb.h <= b.h + 1e-9)
-        .sort((x, y) => x.bb!.h - y.bb!.h);
-      for (const { bb, dx, dz } of lower) {
-        const k = (cx + dx) * 4096 + (cz + dz);
-        if (bb && !seen.has(k)) {
-          seen.add(k);
-          queue.push([cx + dx, cz + dz, step + 1]);
-        }
-      }
-    }
-  }
-  return ref;
-}
+
+
+
 
 function pseudo(i: number, seed: number): number {
   let x = (i + 1) * 31 + seed * 2654435761;

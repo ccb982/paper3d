@@ -138,6 +138,10 @@ export class CoverRenderer extends FxRendererBase {
       this.ownMats.push(pm);
       const poster = new THREE.Mesh(new THREE.PlaneGeometry(posterSize, posterSize), pm);
       poster.position.set(0, posterY, COVER_T / 2 + 0.02);
+      // ★ 2026-12-08 修：海报是**透明**贴片且不写深度 ⇒ 默认 renderOrder=0 会在透明 pass 里
+      //   **先于水面**（renderOrder=10）绘制 ⇒ 被水盖住（"墙前面的纹理深度比水低"）。
+      //   按项目约定排到水之后（子弹/血条/预览都是 19~21 档；renderOrder 挂在 Object3D 上）。
+      poster.renderOrder = 20;
       g.add(poster);
       this.parts.push(poster);
       loadIconTexture(iconUrl, (tex) => {

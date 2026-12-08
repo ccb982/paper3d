@@ -97,5 +97,3 @@ class OceanBakerService {
   }
 }
 
-/** 全局唯一实例（与 renderManager/eventBus 同款单例风格） */
-export const oceanBaker = new OceanBakerService();

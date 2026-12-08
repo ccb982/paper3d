@@ -8,7 +8,6 @@
 
 import { RasterMap } from '../../services/map/RasterMap';
 import type { Visibility } from '../../services/visibility';
-import { TIER_DEMOTE_DIST } from '../../services/visibility';
 import { simNow } from '../../services/SimClock';
 import { entityPerf } from '../../entity/EntityPerf';
 import { eventBus } from '../../core/EventBus';
@@ -403,11 +402,16 @@ export class SwarmSystem {
 
       // ---- ★ 步骤 6：被击升格（本帧立即；仍受上限/预算约束） ----
       if (p.forcePromote[i] === 1 && hooks.entityCount + promotes < l3Cap && promotes < promoteBudget) {
-        p.forcePromote[i] = 0;
         const snap = p.snapshot(i);
-        this.removeAgent(i, false);
-        hooks.tierPort?.promote(snap);
-        promotes++;
+        // ★★ 先升格、**成功才移除代理**：升格失败 ⇒ 单位不丢（继续当 L2），下一帧重试。
+        //   旧顺序（先删代理再升格）会在升格失败时让单位凭空消失 ⇒ 子弹打不到（漏升格）。
+        if (hooks.tierPort?.promote(snap) === true) {
+          p.forcePromote[i] = 0;
+          this.removeAgent(i, false);
+          promotes++;
+          continue;
+        }
+        p.forcePromote[i] = 1;   // 保留请求（下帧再试）
         continue;
       }
 
@@ -417,9 +421,10 @@ export class SwarmSystem {
       //   否则"被击中的 L2"排不上队（只白闪、不升格）——命中反馈优先级更高。
       if (visible && hooks.entityCount + promotes < l3Cap - HIT_PROMOTE_RESERVE && promotes < promoteBudget) {
         const snap = p.snapshot(i);
-        this.removeAgent(i, false);   // ★ 升格 = 换载体：保留小队归属/队长
-        hooks.tierPort?.promote(snap);
-        promotes++;
+        if (hooks.tierPort?.promote(snap) === true) {
+          this.removeAgent(i, false);   // ★ 升格 = 换载体：保留小队归属/队长
+          promotes++;
+        }
         continue;
       }
       // ---- 层级 ----
@@ -886,13 +891,10 @@ export class SwarmSystem {
       const now = simNow();   // ★ 模拟时钟（倍速同步）
       this.pool.noDemoteUntil[i] = now + AUTONOMY.UNIT_HOLD_S;
       this.noteHit(this.pool.squadId[i], now);
-      // ★ 步骤 6：被击 → **升格**（L2 命中必须变成实体，否则只有白闪、没有实体表现/血条）。
-      //   门槛用**降格半径 125**（不是升格半径 110）：升完下一帧才不会被立刻降回去（不闪烁）。
-      const dxp = this.pool.x[i] - this.lastPlayerX;
-      const dzp = this.pool.z[i] - this.lastPlayerZ;
-      if (dxp * dxp + dzp * dzp <= TIER_DEMOTE_DIST * TIER_DEMOTE_DIST) {
-        this.pool.forcePromote[i] = 1;
-      }
+      // ★ 步骤 6：被击 → **升格成 L3**（用户定 2026-12-08：**不管视锥不视锥**）。
+      //   距离也不设门槛：命中必然发生在交火距离内；
+      //   升上去后靠 `noDemoteUntil`（UNIT_HOLD_S = 6s）粘住 ⇒ 不会下一帧就降回去（不闪烁）。
+      this.pool.forcePromote[i] = 1;
     }
     return final;
   }

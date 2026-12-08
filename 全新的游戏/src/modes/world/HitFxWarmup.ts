@@ -39,7 +39,4 @@ export function ensureHitFxForDay(
   bakedDay = today;
 }
 
-/** 探针/测试用：重置记忆（跨局测试避免互相影响） */
-export function resetHitFxWarmup(): void {
-  bakedDay = -1;
-}
+

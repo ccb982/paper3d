@@ -390,6 +390,8 @@ export class EnemyBase extends CharacterBase implements SwarmCarrier {
     });
     // ★ 推挤/偏移逻辑读取的碰撞体积 = 实际物理形状（super 后字段可写）
     this.collisionVolume = { shape, offsetY };
+    // ★ 受击半径 = 代理同口径（scale × 0.45）：升格**不得**让目标比代理更难打
+    this.proxyHitRadius = Math.max(0.45, scale * 0.45);
     this.camp = 'enemy';
     // ★ 2026-09-14 用户定调：敌人只能从插值坡上高台（禁止贴墙瞬移攀爬）
     this.blockCliffClimb = true;

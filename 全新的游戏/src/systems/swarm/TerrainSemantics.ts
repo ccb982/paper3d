@@ -76,7 +76,7 @@ export const SLOPE_DIR = {
 } as const;
 export type SlopeDir = typeof SLOPE_DIR[keyof typeof SLOPE_DIR];
 
-export const SLOPE_DIR_NAMES: readonly string[] = ['平/侧', '迎舰', '背舰'];
+
 
 /** 事实表统计（回读/评估用） */
 export interface L1Stats {

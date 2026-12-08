@@ -35,10 +35,7 @@ export function playSfx(id: SfxId, minGapMs = 90, rate?: number): boolean {
   return true;
 }
 
-/** 清空节流记录（换局/退模式时用） */
-export function resetSfxThrottle(): void {
-  lastAt.clear();
-}
+
 
 // ============================================================
 // ★ 循环音效（独立通道，与 BGM 同时响）

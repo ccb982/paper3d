@@ -30,32 +30,3 @@ export interface WorldEventState {
   data: Record<string, unknown>;
 }
 
-/**
- * 天级事件状态注册表。
- * 生命周期：WorldMode enter 时 new 一个 → 地图重建/模式退出时整表丢弃；
- * 需要跨天保留的已完成标记由调用方自行写入 Session。
- */
-export class WorldEventRegistry {
-  private states = new Map<number, WorldEventState>();
-
-  get(cx: number, cz: number): WorldEventState | undefined {
-    return this.states.get(chunkKeyOf(cx, cz));
-  }
-
-  register(cx: number, cz: number, state: WorldEventState): WorldEventState {
-    const key = chunkKeyOf(cx, cz);
-    const existing = this.states.get(key);
-    if (existing) return existing;
-    this.states.set(key, state);
-    return state;
-  }
-
-  /** 已注册的 chunkKey 集合（遍历/调试用） */
-  keys(): number[] {
-    return [...this.states.keys()];
-  }
-
-  clear(): void {
-    this.states.clear();
-  }
-}

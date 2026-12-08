@@ -176,6 +176,8 @@ export const worldPerf = {
   drones: 0, ent: 0, water: 0, clamp: 0,
   /** ★ 蜂群数据面 / 指挥链耗时（ms；用户定 2026-09-30） */
   swarmMs: 0, engineMs: 0,
+  /** ★ ai 桶细分（ms）：实体 AI（EnemyBrain）/ 降格搬运 —— 定位"AI 爆 3 秒"用 */
+  aiEntMs: 0, demoteMs: 0,
   /** ★ 掩体数量（网格索引）；代理数见 nAgents */
   nCovers: 0,
   /** ★ 着陆收尾（finishDock）与 planDefense 耗时（ms；F 卡顿定位用） */
@@ -878,7 +880,7 @@ export class WorldMode implements IGameMode {
     this.swarm.data.buildCover = (x, z, v, face) => {
       const ship = this.ship.position;
       const cam = this.camera?.position ?? ship;
-      this.coverLazy!.queueOrBuild(x, z, v, ship.x, ship.z, cam.x, cam.z, SWARM.L3_RADIUS, face);
+      this.coverLazy!.queueOrBuild(x, z, v, ship.x, ship.z, cam.x, cam.z, SWARM.COVER_LAZY_RADIUS, face);
     };
     // ★ 每防区敌人掩体数量（工兵上限的唯一统计口；用户定 2026-11-28）：
     //   存活实体（含读档恢复的）+ 懒物化待建全部计入 —— 达上限后该区只挖战壕，防实体爆炸。
@@ -1111,7 +1113,10 @@ export class WorldMode implements IGameMode {
     // ---- 子弹池 ----
     this.bullets = new BulletManager(
       this.entities, this.scene,
-      ctx.bulletAsset ?? createSolidBulletAsset(), 10, // ★ 池 100 → 10（用户定调：10 颗足够；同时省 90 个记录/刚体）
+      // ★ 2026-12-08：子弹改为**命中反弹、不清除**（用户定）⇒ 槽位只在**寿命到期**时归还
+      //   （PLAYER_BULLET_LIFETIME = 3s）⇒ 池必须能装下"3 秒内的连射量"，否则会打空。
+      //   10 → 24（≈8 发/秒 × 3s）。刚体很便宜（Rapier kinematic/dynamic 球体）。
+      ctx.bulletAsset ?? createSolidBulletAsset(), 24,
       this.renderer,
       ctx.hitEffectAsset?.hitEffects ?? [],
       // ★ 命中解析层入口：每次碰撞开始，所有命中（敌人 / 装饰物 / 地块）都进这里分类结算
@@ -1131,7 +1136,8 @@ export class WorldMode implements IGameMode {
     //     + 一份共享流体烟雾尾迹（全池子弹共用，见 SharedSmokeTrail）
     this.enemyBolts = new BulletManager(
       this.entities, this.scene,
-      createFireballAsset(), 6,
+      createFireballAsset(), 12,   // ★ 6 → 12：火球命中玩家后是**弹开**（不清除），
+      //   槽位只在寿命到期（3s）归还 ⇒ 6 颗会被"齐射"瞬间占满 ⇒ 术士直接停火
       this.renderer,
       ctx.hitEffectAsset?.hitEffects ?? [],
       (payload) => this.combatSystem.resolveBulletHit(payload),
@@ -1645,7 +1651,9 @@ export class WorldMode implements IGameMode {
 
     // ---- AI / 波次：仅探索阶段（航行期不刷怪、不打船） ----
     if (this.phase === 'explore') {
+      const _tAiEnt = performance.now();
       aiSystem.updateAll(dt, this.aiCtx);
+      worldPerf.aiEntMs = performance.now() - _tAiEnt;
       // ---- ★ 蜂群（《敌人管线设计.md》）：远层代理升/降格 + 降频决策/移动 ----
       const camF = this.cameraCtrl.getFrame().forward;
       const hooks = this.swarmHooks;
@@ -1709,7 +1717,9 @@ export class WorldMode implements IGameMode {
       this.swarmDirector.announce(this.swarm.data.battlePosture, this.swarm.data.postureP);
       // ---- ★ 远距实体降格（0.25s 一拍）：实体超出 DEMOTE_RADIUS → 回代理池，
       //   代理的远距回收由 SwarmSystem 统一处理。节拍与实现都在 WorldSpawner ----
+      const _tDm = performance.now();
       this.spawner.tickDemote(dt, pp.x, pp.y, this.vis ?? undefined);
+      worldPerf.demoteMs = performance.now() - _tDm;
       // ---- ★ 兵力计划耗尽 → 一次性提示（否则"野外一只敌人都没有"看着就是 bug） ----
       this.spawner.notifyForceExhausted(dt);
     }
@@ -2028,7 +2038,7 @@ export class WorldMode implements IGameMode {
       this.swarmHooks.camX = this.camera?.position.x ?? 0;
       this.swarmHooks.camZ = this.camera?.position.z ?? 0;
       // ★ 工事懒物化：走近物化（rts 口径）
-      this.coverLazy?.realize(this.player.position.x, this.player.position.z, this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, SWARM.L3_RADIUS);
+      this.coverLazy?.realize(this.player.position.x, this.player.position.z, this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, SWARM.COVER_LAZY_RADIUS);
       // ★ 实体互推（H2 闸门；rts 口径）：重叠对推 + 可移位校验
       if (this.sepProbe) {
         const refs: EnemyBase[] = [];
@@ -2094,7 +2104,10 @@ export class WorldMode implements IGameMode {
         `[spike] total=${worldPerf.total.toFixed(1)} chunks=${worldPerf.chunks.toFixed(1)}`
         + ` ui=${worldPerf.ui.toFixed(1)} combat=${worldPerf.combat.toFixed(1)} ai=${worldPerf.ai.toFixed(1)}`
         + ` ent=${worldPerf.entity.toFixed(1)} post=${worldPerf.post.toFixed(1)} phys=${worldPerf.phys.toFixed(1)}`
-        + ` asm=${worldPerf.assembly.toFixed(1)}`,
+        + ` asm=${worldPerf.assembly.toFixed(1)}`
+        // ★ ai 桶细分：实体AI / 蜂群 / 引擎拍 / 降格搬运 —— 定位"AI 爆几秒"用
+        + ` | aiEnt=${worldPerf.aiEntMs.toFixed(1)} swarm=${worldPerf.swarmMs.toFixed(1)}`
+        + ` engine=${worldPerf.engineMs.toFixed(1)} demote=${worldPerf.demoteMs.toFixed(1)}`,
       );
     }
   }

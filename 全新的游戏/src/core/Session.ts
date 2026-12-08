@@ -148,10 +148,7 @@ export function createEmptyGrid(rows: number, cols: number): InventoryGrid {
   return Array.from({ length: rows }, () => Array(cols).fill(null));
 }
 
-/** 深拷贝网格 */
-export function cloneGrid(grid: InventoryGrid): InventoryGrid {
-  return grid.map((row) => row.map((slot) => (slot ? { ...slot } : null)));
-}
+
 
 /** 统计网格中的物品总数 */
 export function countItemsInGrid(grid: InventoryGrid): number {

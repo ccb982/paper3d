@@ -26,8 +26,7 @@ import { queryFinalStats } from '../../services/combat/FinalStats';
 import type { ShadowFrameSource } from '../../services/render/SilhouetteShadow';
 import { playSfx } from '../../services/audio/Sfx';
 
-/** 友军 AI 状态（跟随类使用；站桩类不进入此状态机） */
-export type AllyState = 'follow' | 'approach' | 'attack' | 'return';
+
 
 /** 友军通用参数 */
 export interface AllyOptions extends Omit<EntityBaseOptions, 'kind'> {

@@ -22,7 +22,6 @@ import { EngineBridge, type LiveSquad } from '../../systems/swarm/engine/EngineB
 import { CharacterFxManager } from '../../services/fx/CharacterFxManager';
 import { SquadRegistry } from '../../systems/swarm/squad/SquadRegistry';
 import { setLiveOrderSource, currentTargetOf } from '../../systems/swarm/squad/Anchor';
-import { setTierHandover, Flux } from '../../systems/swarm/tiers/Flux';
 import { SectorBuilder } from '../../systems/swarm/tactics/SectorBuilder';
 import { BattalionManager } from '../../systems/swarm/tactics/BattalionManager';
 
@@ -148,13 +147,6 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
     bridge?.writer.release(id);
     bridge?.squads.remove(id);
   });
-  setTierHandover(new Flux({
-    hasEntity: (uid) => (spawner.entityByUid(uid) ?? null) !== null,
-    showEntity: (uid) => spawner.showByUid(uid),
-    unstashEntity: (uid) => spawner.unstashByUid(uid),
-    hasInPool: (uid) => { const pl = swarm.pool; for (let i = 0; i < pl.count; i++) if (pl.swarmUid[i] === uid) return true; return false; },
-    putToPool: (data) => swarm.spawn(data as never, false) >= 0,
-  }));
 
   // ---------- LiveView → EngineBridge ----------
   bridge = new EngineBridge({
@@ -417,7 +409,6 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
       setLiveOrderSource(null);
       swarm.setFireGate(() => true);
       swarm.setSquadStateSource(null);
-      setTierHandover(null);
     },
   };
 }

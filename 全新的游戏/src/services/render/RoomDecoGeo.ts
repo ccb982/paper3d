@@ -187,43 +187,4 @@ export function arcLayout(
   return out;
 }
 
-/** 常用：合并多个几何到一个 BufferGeometry（同材质批量件的 draw call 优化；可选） */
-export function mergeSimple(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  let vc = 0;
-  let ic = 0;
-  for (const g of geos) {
-    vc += g.getAttribute('position').count;
-    ic += g.getIndex()?.count ?? 0;
-  }
-  const pos = new Float32Array(vc * 3);
-  const uv = new Float32Array(vc * 2);
-  const nor = new Float32Array(vc * 3);
-  const idx = new Uint32Array(ic);
-  let vo = 0;
-  let io = 0;
-  let po = 0;
-  let uo = 0;
-  let no = 0;
-  for (const g of geos) {
-    const p = g.getAttribute('position') as THREE.BufferAttribute;
-    const t = g.getAttribute('uv') as THREE.BufferAttribute | undefined;
-    const nrm = g.getAttribute('normal') as THREE.BufferAttribute | undefined;
-    pos.set(p.array as Float32Array, po);
-    po += p.count * 3;
-    if (t) { uv.set(t.array as Float32Array, uo); uo += t.count * 2; }
-    if (nrm) { nor.set(nrm.array as Float32Array, no); no += nrm.count * 3; }
-    const gi = g.getIndex();
-    if (gi) {
-      for (let i = 0; i < gi.count; i++) idx[io++] = gi.getX(i) + vo;
-    }
-    vo += p.count;
-    g.dispose();
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  geo.setIndex(new THREE.BufferAttribute(idx, 1));
-  geo.computeBoundingSphere();
-  return geo;
-}
+

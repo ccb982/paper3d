@@ -314,11 +314,7 @@ export function consumeMinimapWarmup(
   };
 }
 
-/** 清空预热（换局/换天/回基地时调用；在途分帧任务随之作废） */
-export function clearMinimapWarmup(): void {
-  build = null;
-  generation++;
-}
+
 
 /** 预热状态（调试用） */
 export function minimapWarmupState(): {

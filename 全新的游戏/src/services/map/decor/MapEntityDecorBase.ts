@@ -172,9 +172,7 @@ export function mapDecorByKey(key: string): MapEntityDecorBase | undefined {
   return REGISTRY.get(key);
 }
 
-export function allMapDecors(): MapEntityDecorBase[] {
-  return [...REGISTRY.values()];
-}
+
 
 /** 按组取可用装饰实体（组面板消费；空组声明 = 通用；foundation = 兜底通用） */
 export function propsForGroup(groupKey: string): MapEntityDecorBase[] {

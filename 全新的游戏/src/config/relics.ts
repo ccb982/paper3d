@@ -146,7 +146,3 @@ export function ownedRelicIds(owned: Record<string, number> | undefined): string
   return Object.keys(owned ?? {}).filter((id) => !!RELIC_ITEM_CONFIG[id] && relicKindOf(id) === 'relic');
 }
 
-/** 已拥有的 **BOSS** id（普瑞赛斯等）：抽卡结果与面板单独标识 */
-export function ownedBossIds(owned: Record<string, number> | undefined): string[] {
-  return Object.keys(owned ?? {}).filter((id) => !!RELIC_ITEM_CONFIG[id] && relicKindOf(id) === 'boss');
-}

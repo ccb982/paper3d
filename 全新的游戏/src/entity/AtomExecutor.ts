@@ -169,15 +169,9 @@ export class AtomExecutor {
   }
 }
 
-/** 掷移动原子下标（供实体侧自持承诺状态使用） */
-export function rollMove(weights: number[]): number {
-  return rollIndex(weights);
-}
 
-/** 掷开火（二元；供实体侧自持承诺状态使用） */
-export function rollFire(p: number): boolean {
-  return Math.random() < p;
-}
+
+
 
 // ============================================================
 // ★ 统一决策内核（2026-09-21）：L3 实体与代理共用同一条

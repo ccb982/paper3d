@@ -31,9 +31,6 @@ export const SHIP_HULL_SEGMENTS: HullSegment[] = [
   { cz: 11.1,  hz: 1.9, hw: 0.6, cy: 0.35, hy: 0.45 }, // 首段（sx≈0.08~0.46）
 ];
 
-/** 甲板站立面 = 最高分段（中段）的顶面（相对实体位置，米） */
-export const SHIP_DECK_TOP = SHIP_HULL_SEGMENTS[2]!.cy + SHIP_HULL_SEGMENTS[2]!.hy;
-
 /** 船体俯视投影内？返回命中段（局部坐标换算由调用方负责；这里给世界坐标 + 航向） */
 export function hullSegmentAt(
   x: number, z: number, shipX: number, shipZ: number, heading: number,

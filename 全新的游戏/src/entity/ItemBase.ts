@@ -15,12 +15,7 @@ import { FTXQuad } from '../services/render/FTXQuad';
 import { HealthBar } from '../services/fx/HealthBar';
 import { createSolidBulletAsset } from '../services/fx/SolidBulletAsset';
 
-export interface ItemOptions extends Omit<EntityBaseOptions, 'kind'> {
-  /** 是否受物理影响（掉落物 true / 静态装饰/资源点 false） */
-  physical?: boolean;
-  /** 生命值（可被打烂；默认 20 = 2 发子弹） */
-  hp?: number;
-}
+
 
 export class ItemBase extends EntityBase {
   readonly archetype: ItemArchetype;

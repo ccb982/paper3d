@@ -73,13 +73,9 @@ export function registerTileMaterial(def: TileMaterialDef): void {
   REGISTRY.set(def.fnId, def);
 }
 
-export function tileMaterialByKey(fnId: string): TileMaterialDef | undefined {
-  return REGISTRY.get(fnId);
-}
 
-export function allTileMaterials(): TileMaterialDef[] {
-  return [...REGISTRY.values()];
-}
+
+
 
 // ============================================================
 // ★ 统一读取出口（两级模型）：底色 + 细节材质/参数

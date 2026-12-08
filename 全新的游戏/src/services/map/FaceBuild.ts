@@ -106,50 +106,7 @@ export interface PatchOverlay {
  * 否则小坑中心永远到不了满深 → 子弹坑不可见）。
  * 距离 < 坡面宽 1m 内 smoothstep 坡降 → 坑口线 = 0，与原地面连续；
  * 跨 chunk 边界视作未补丁 → seam 两侧各自收口 0（封死不悬空）。
- */
-export function buildPatchOverlay(
-  patched: Uint8Array,
-  cx: number,
-  cz: number,
-  depth: number = PATCH_DEPTH,
-  color: readonly [number, number, number] = PATCH_COLOR,
-): PatchOverlay {
-  const chunkSize = Math.round(Math.sqrt(patched.length));
-  const ox = cx * chunkSize, oz = cz * chunkSize;
-  const isPatched = (lx: number, lz: number): boolean =>
-    lx >= 0 && lz >= 0 && lx < chunkSize && lz < chunkSize && patched[lz * chunkSize + lx] === 1;
-  const isPatchedAtWorld = (wx: number, wz: number): boolean =>
-    isPatched(Math.floor(wx) - ox, Math.floor(wz) - oz);
-  const depthOf = (wx: number, wz: number): number => {
-    const px = wx - ox, pz = wz - oz;
-    const lx = Math.floor(px), lz = Math.floor(pz);
-    if (!isPatched(lx, lz)) return 0;
-    // 四方向射线：沿 ±x / ±z 逐个 cell 外走，碰到未补丁/出界的 cell 即为坑口线，
-    // 记录点到该 cell 内边界平面的距离（m），取四向最小 → 坑口线 0，向内满深
-    let minD = Infinity;
-    for (let k = 1; k <= chunkSize; k++) {
-      // +x
-      if (!isPatched(lx + k, lz)) { minD = Math.min(minD, lx + k - px); break; }
-    }
-    for (let k = 1; k <= chunkSize; k++) {
-      // -x
-      if (!isPatched(lx - k, lz)) { minD = Math.min(minD, px - (lx - k + 1)); break; }
-    }
-    for (let k = 1; k <= chunkSize; k++) {
-      // +z
-      if (!isPatched(lx, lz + k)) { minD = Math.min(minD, lz + k - pz); break; }
-    }
-    for (let k = 1; k <= chunkSize; k++) {
-      // -z
-      if (!isPatched(lx, lz - k)) { minD = Math.min(minD, pz - (lz - k + 1)); break; }
-    }
-    if (minD === Infinity) return depth; // 整 chunk 全补丁（理论不可达；兜底满深）
-    const t = Math.min(minD / PATCH_SLOPE_CELLS, 1); // 0=坑口线 → 1=坑内满深
-    const s = t * t * (3 - 2 * t);                   // smoothstep 坡面插值
-    return depth * s;
-  };
-  return { isPatched, isPatchedAtWorld, depthOf, color: color.slice() as [number, number, number], decor: { ...DEFAULT_PATCH_DECOR } };
-}
+
 
 // ------------------------------------------------------------
 // ★ 层数覆盖（§14.11 无限修补）：逐 1m cell 深度计数 + 连续包络场
@@ -304,15 +261,7 @@ export function topYView(
   return base - (BEVEL_R - Math.sqrt(Math.max(0, 2 * BEVEL_R * dMin - dMin * dMin)));
 }
 
-/** 按点所属块视角的顶面高度（查询用；几何构建请用 topYView 显式视角） */
-export function topYAt(
-  table: FaceTable,
-  src: BlockSource,
-  x: number,
-  z: number,
-): number {
-  return topYView(table, src, Math.floor(x / 4), Math.floor(z / 4), x, z);
-}
+
 
 // ------------------------------------------------------------
 // 顶面网格（coarse 1m + fine 0.25m 拼 bevel 弧 / weld 坡脚角脊；坑/裂已废弃）
@@ -676,11 +625,7 @@ export function emitTopCellFine(
 }
 
 export const TOP_COARSE_TRI = 2;       // coarse cell 三角形数
-/** fine cell 三角形数（按当前档位） */
-export function topFineTri(): number {
-  const FS = getFineS();
-  return FS * FS * 2;
-}
+
 
 /** 顶面 cell 索引（coarse 6 / fine 384；相对 base；供 full 构建累加） */
 export function pushTopIndices(idx: number[], base: number, fine: boolean): void {
