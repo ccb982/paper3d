@@ -54,14 +54,15 @@ import { computeFzBudget, resetFzBudget } from './fzBudget';
 import { solveSupportQp } from './supportQp';
 import { readContact, gripOk } from './contactRead';
 import { resetHipTask2 } from './hipTaskPD';
-import { HipTaskPD, ShankTaskPD, resetPdGroups } from './pdGroups';
+import { HipTaskPD, ShankTaskPD, resetPdGroups, type PDCommand } from './pdGroups';
+import type { LowerBodyOutput } from '../command/lowerBody';
 
 /** 仅保存释放时的姿态目标；不在文档外新增目标。 */
 const _tauPrev = new WeakMap<World, Map<number, number>>();
 const _velLp = new WeakMap<World, Map<number, number>>();
 const _owState = new WeakMap<World, Map<number, { t: number; hold: number; target: number }>>();
 const _legRef = new WeakMap<CS, { l: ShankLegRef; r: ShankLegRef }>();
-const _pdGroups = new WeakMap<World, { hip: HipTaskPD; shank: ShankTaskPD }>();
+const _pdGroups = new WeakMap<World, Map<string, { hip: HipTaskPD; shank: ShankTaskPD }>>();
 const _upperPd = new WeakMap<World, UpperTaskPD>();
 /** 力链模式滞回（上一帧是否 FORCE_CHAIN） */
 /** 神经命令淡入淡出（0..1）：力链模式 / 回正模式切换用 */
@@ -157,10 +158,25 @@ export function squatResetLimits(w: World): void {
   resetExternalBoundary(w);
 }
 
+function recordRiseProp(w: World, src: string, i: number, tau: number, pri: number, target: number, kp: number, kd: number, ff: number): void {
+  if (!src.startsWith('rise.')) return;
+  const g = globalThis as unknown as { __SQC_RISE_PROP?: Record<string, unknown>; __SQC_RISE_PROP_TRAIL?: Array<Record<string, unknown>> };
+  const rec = { t: +w.clock.toFixed(3), src, i, tau: +tau.toFixed(2), pri, target: +target.toFixed(3), kp: +kp.toFixed(1), kd: +kd.toFixed(1), ff: +ff.toFixed(2) };
+  g.__SQC_RISE_PROP = { ...(g.__SQC_RISE_PROP ?? {}), [src]: rec };
+  const tr = g.__SQC_RISE_PROP_TRAIL ?? (g.__SQC_RISE_PROP_TRAIL = []);
+  tr.push(rec); if (tr.length > 60000) tr.shift();
+}
+
 /** 关节 PD 执行器；只消费 target，不生成新目标。 */
 /** 只消费接口目标，不生成文档外目标。 */
 function pd(w: World, name: string, axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, passive = 0, forcePd = false): void {
   const i = di(w, name, axis);
+  if (src.startsWith('rise.')) {
+    const g = globalThis as unknown as { __SQC_RISE_PD_CALL?: Record<string, unknown>; __SQC_RISE_PD_CALL_TRAIL?: Array<Record<string, unknown>> };
+    g.__SQC_RISE_PD_CALL = { t: +w.clock.toFixed(3), src, i, forcePd: forcePd ? 1 : 0, target: +target.toFixed(3), kp: +kp.toFixed(1), kd: +kd.toFixed(1), ff: +ff.toFixed(2) };
+    const tr = g.__SQC_RISE_PD_CALL_TRAIL ?? (g.__SQC_RISE_PD_CALL_TRAIL = []);
+    tr.push(g.__SQC_RISE_PD_CALL); if (tr.length > 60000) tr.shift();
+  }
   const poseKpIn = kp, poseKdIn = kd;
   if (i < 0) return;
   const d = w.body.dofs[i]!;
@@ -375,7 +391,25 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
     }
     if (forcePd) {
       // foot 没有 drive 角度通道：PD 与支撑前馈合成同一条 ext，由 ShankTaskPD 独占该 dof。
-      let pdForce = poseKpIn * (forceTarget - d.angle) - poseKdIn * d.vel;
+      const risePd = src.startsWith('rise.');
+      const vMax = Math.abs(num('SQR_RISE_PD_VEL_MAX', 2.0));
+      const velUse = risePd ? Math.max(-vMax, Math.min(vMax, d.vel)) : d.vel;
+      let pdForce = poseKpIn * (forceTarget - d.angle) - poseKdIn * velUse;
+      if (src === 'rise.hip2') {
+        const g = globalThis as unknown as { __SQC_FORCE_RAW?: Record<string, unknown>; __SQC_FORCE_RAW_TRAIL?: Array<Record<string, unknown>> };
+        const rec = { t: +w.clock.toFixed(3), target, forceTarget, angle: d.angle, vel: d.vel, velUse, poseKpIn, poseKdIn, kpArg: kp, kdArg: kd, ff, cap, pdForce };
+        g.__SQC_FORCE_RAW = rec;
+        const tr = g.__SQC_FORCE_RAW_TRAIL ?? (g.__SQC_FORCE_RAW_TRAIL = []);
+        tr.push(rec); if (tr.length > 60000) tr.shift();
+      }
+      if (risePd) {
+        const rh = (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF?.t;
+        const hold = Math.abs(num('SQR_RISE_PD_HOLD_T', 0.10));
+        if (rh !== undefined && hold > 1e-9) {
+          const u = Math.max(0, Math.min(1, (w.clock - rh) / hold));
+          pdForce *= u * u * (3 - 2 * u);
+        }
+      }
       // 限位只在踝 PD 真正激活时生效；kd/kp 都为 0 时这里必须是纯前馈。
       if (poseKpIn > 0 || poseKdIn > 0) {
         if (axis === 0) {
@@ -396,7 +430,9 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
       const footDead = Math.abs(num('SQC_FOOT_DEAD', 0.5));
       if (Math.abs(tau) < footDead) tau = 0;
       else tau = smoothFootFf(w, `${name}/${axis}`, tau, w.dt);
+      if (risePd) tau = Math.max(-Math.min(cap, Math.abs(num('SQR_RISE_TAU_CAP', 220))), Math.min(Math.min(cap, Math.abs(num('SQR_RISE_TAU_CAP', 220))), tau));
       if (Math.abs(tau) > 1e-9) propose({ dof: i, kind: 'ext', pri, channel: 'support', tau, src });
+      recordRiseProp(w, src, i, tau, pri, target, kp, kd, ff);
       const gs = globalThis as { __PD_SPLIT?: Record<string, unknown> };
       gs.__PD_SPLIT = gs.__PD_SPLIT ?? {};
       gs.__PD_SPLIT[`${name}/${axis}`] = { dof: i, target, forceTarget, angle: d.angle, vel: d.vel, poseKpIn, poseKdIn, supportTau: ff, pdForce, src, forcePd: 1 };
@@ -440,6 +476,7 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
     g.__PD_PARTS = o;
   }
   propose({ dof: i, kind: 'ext', pri, tau, src, channel: 'support' });
+  recordRiseProp(w, src, i, tau, pri, target, kp, kd, ff);
 }
 
 function getUpperPd(w: World): UpperTaskPD {
@@ -448,13 +485,67 @@ function getUpperPd(w: World): UpperTaskPD {
   return p;
 }
 
-function getPdGroups(w: World): { hip: HipTaskPD; shank: ShankTaskPD } {
-  let g = _pdGroups.get(w);
+function getPdGroups(w: World, layer = 'squat'): { hip: HipTaskPD; shank: ShankTaskPD } {
+  let m = _pdGroups.get(w);
+  if (!m) { m = new Map(); _pdGroups.set(w, m); }
+  let g = m.get(layer);
   if (!g) {
-    g = { hip: new HipTaskPD(w, pd), shank: new ShankTaskPD(w, pd) };
-    _pdGroups.set(w, g);
+    g = { hip: new HipTaskPD(w, pd, layer), shank: new ShankTaskPD(w, pd, layer) };
+    m.set(layer, g);
   }
   return g;
+}
+
+/** 起立命令层只接入唯一两组 PD：HipTaskPD(hip/knee) + ShankTaskPD(foot/ankle)，不产生第三套 PD。 */
+export function applyRiseCommand(w: World, out: LowerBodyOutput): void {
+  const pdg = getPdGroups(w, 'rise');
+  const dbg: Record<string, unknown> = { t: +w.clock.toFixed(3), calls: 0, skips: 0 };
+  try {
+    const hw = (pdg.hip as unknown as { write?: unknown }).write;
+    const sw = (pdg.shank as unknown as { write?: unknown }).write;
+    dbg.hipWriteSame = hw === (pd as unknown);
+    dbg.shankWriteSame = sw === (pd as unknown);
+    dbg.hipWriteName = (hw as { name?: string })?.name ?? null;
+    dbg.shankWriteName = (sw as { name?: string })?.name ?? null;
+  } catch { /* debug only */ }
+  for (const side of ['l', 'r'] as const) {
+    for (const ax of [0, 1, 2] as const) {
+      const i = w.body.dofByName(`hip_${side}`, ax);
+      if (i >= 0 && !out.noPd?.has(i)) {
+        dbg.calls = Number(dbg.calls) + 1;
+        const d = w.body.dofs[i]!;
+        const cmd: PDCommand = {
+          target: out.qRef[i]!, kp: out.kp?.[i] ?? 0, kd: out.kd?.[i] ?? 0,
+          cap: Math.max(1, d.tauMax), ff: out.ff[i] ?? 0, src: `rise.hip${ax}`, pri: PRI.direct,
+        };
+        pd(w, `hip_${side}`, ax, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff, cmd.pri, 0, true);
+      }
+      const ki = w.body.dofByName(`knee_${side}`, ax);
+      if (ki >= 0 && !out.noPd?.has(ki)) {
+        dbg.calls = Number(dbg.calls) + 1;
+        const d = w.body.dofs[ki]!;
+        const cmd: PDCommand = {
+          target: out.qRef[ki]!, kp: out.kp?.[ki] ?? 0, kd: out.kd?.[ki] ?? 0,
+          cap: Math.max(1, d.tauMax), ff: out.ff[ki] ?? 0, src: `rise.knee${ax}`, pri: PRI.direct,
+        };
+        pd(w, `knee_${side}`, ax, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff, cmd.pri, 0, true);
+      }
+      const fi = w.body.dofByName(`foot_${side}`, ax);
+      if (fi >= 0 && !out.noPd?.has(fi)) {
+        dbg.calls = Number(dbg.calls) + 1;
+        const d = w.body.dofs[fi]!;
+        const cmd: PDCommand = {
+          target: out.qRef[fi]!, kp: out.kp?.[fi] ?? 0, kd: out.kd?.[fi] ?? 0,
+          cap: Math.max(1, d.tauMax), ff: out.ff[fi] ?? 0, src: `rise.foot${ax}`, pri: PRI.direct,
+        };
+        pd(w, `foot_${side}`, ax, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff, cmd.pri, 0, true);
+      }
+    }
+  }
+  const g = globalThis as unknown as { __SQC_RISE_PD_IN?: unknown; __SQC_RISE_PD_IN_TRAIL?: unknown[] };
+  g.__SQC_RISE_PD_IN = dbg;
+  const tr = g.__SQC_RISE_PD_IN_TRAIL ?? (g.__SQC_RISE_PD_IN_TRAIL = []);
+  tr.push(dbg); if (tr.length > 60000) tr.shift();
 }
 
 function armSupportCurrent(w: World, ctl: ControlModule): void {

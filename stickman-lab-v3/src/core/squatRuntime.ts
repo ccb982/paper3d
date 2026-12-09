@@ -48,6 +48,11 @@ export class SquatRuntime {
       if (Array.isArray(g.__SQC_RISE_TRAIL)) g.__SQC_RISE_TRAIL.length = 0;
       delete (globalThis as { __SQC_CMD_PD?: unknown }).__SQC_CMD_PD;
       (globalThis as unknown as { __SQC_CMD_PD_TRAIL?: unknown[] }).__SQC_CMD_PD_TRAIL = [];
+      delete (globalThis as { __SQC_RISE_SUPPORT?: unknown }).__SQC_RISE_SUPPORT;
+      delete (globalThis as { __SQC_RISE_STAGE0?: unknown }).__SQC_RISE_STAGE0;
+      delete (globalThis as { __SQC_RISE_STAGE1?: unknown }).__SQC_RISE_STAGE1;
+      (globalThis as unknown as { __SQC_RISE_SUPPORT_TRAIL?: unknown[] }).__SQC_RISE_SUPPORT_TRAIL = [];
+      (globalThis as unknown as { __SQC_RISE_STAGE0_TRAIL?: unknown[] }).__SQC_RISE_STAGE0_TRAIL = [];
     }
     const envS = (globalThis as { process?: { env?: Record<string, string> } }).process?.env;
     if (envS) envS.SQC_RISE_HOLD_T = '999';
@@ -67,8 +72,12 @@ export class SquatRuntime {
     const { world: w, control: ctl } = this;
     const handoffBefore = this.handoffT;
     freezeUpperStep(w.body as never, ctl.warner.manual as never);
-    supportClean(this.ctx, 'r');
-    supportClean(this.ctx, 'l');
+    // 交接松弛：squat supportClean 继续托住抓地，直到 rise stage1 确认 supportOk。
+    // handoff 后 rise 自己接管；squat supportClean 不再写入 rise 段。
+    if (!this.autoRise) {
+      supportClean(this.ctx, 'r');
+      supportClean(this.ctx, 'l');
+    }
     w.advance(1);
     if (this.autoRise && this.court) {
       const rs = (globalThis as { __SQC_RISE_SUPPORT?: { supportOk?: boolean; contactL?: number; contactR?: number } }).__SQC_RISE_SUPPORT;

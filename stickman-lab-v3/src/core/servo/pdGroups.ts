@@ -58,22 +58,22 @@ function stepState(
 }
 
 export class HipTaskPD {
-  constructor(private readonly w: World, private readonly write: PdWriter) {}
+  constructor(private readonly w: World, private readonly write: PdWriter, private readonly layer = 'squat') {}
 
-  hip0(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, passiveScale = 1): void {
-    this.apply(side, 'hip', 0, target, kp, kd, cap, src, ff, pri, passiveScale);
+  hip0(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, passiveScale = 1, forcePd = false): void {
+    this.apply(side, 'hip', 0, target, kp, kd, cap, src, ff, pri, passiveScale, forcePd);
   }
 
-  hip1(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex): void {
-    this.apply(side, 'hip', 1, target, kp, kd, cap, src, ff, pri);
+  hip1(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, forcePd = false): void {
+    this.apply(side, 'hip', 1, target, kp, kd, cap, src, ff, pri, 1, forcePd);
   }
 
-  hip2Command(side: 'l' | 'r', cmd: PDCommand): void {
-    this.apply(side, 'hip', 2, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff ?? 0, cmd.pri ?? PRI.reflex, 1);
+  hip2Command(side: 'l' | 'r', cmd: PDCommand, forcePd = false): void {
+    this.apply(side, 'hip', 2, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff ?? 0, cmd.pri ?? PRI.reflex, 1, forcePd);
   }
 
-  private apply(side: 'l' | 'r', joint: 'hip' | 'knee', axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff: number, pri: number, passiveScale = 1): void {
-    const s = getState(this.w, `${side}:${joint}:${axis}`);
+  private apply(side: 'l' | 'r', joint: 'hip' | 'knee', axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff: number, pri: number, passiveScale = 1, forcePd = false): void {
+    const s = getState(this.w, `${this.layer}:${side}:${joint}:${axis}`);
     const i = this.w.body.dofByName(`${joint}_${side}`, axis);
     const d = i >= 0 ? this.w.body.dofs[i] : undefined;
     const angle = d?.angle ?? 0;
@@ -97,23 +97,23 @@ export class HipTaskPD {
     // 默认先关（SQC_MUSCLE_FF_SCALE=1 开），避免新环路和旧增益叠加后抖动。
     const ffScaleOn = String(env.SQC_MUSCLE_FF_SCALE ?? '0') !== '0';
     const driveFf = ff * (ffScaleOn ? gain : 1);
-    this.write(this.w, `${joint}_${side}`, axis, target, kp * gain, kd * gain + (joint === 'hip' ? bMuscle : 0), cap, src, driveFf, pri, supportP2);
+    this.write(this.w, `${joint}_${side}`, axis, target, kp * gain, kd * gain + (joint === 'hip' ? bMuscle : 0), cap, src, driveFf, pri, supportP2, forcePd);
   }
 }
 
 export class ShankTaskPD {
-  constructor(private readonly w: World, private readonly write: PdWriter) {}
+  constructor(private readonly w: World, private readonly write: PdWriter, private readonly layer = 'squat') {}
 
-  knee0(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, passive = 0): void {
-    this.apply(side, 'knee', 0, target, kp, kd, cap, src, ff, pri, passive);
+  knee0(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, passive = 0, forcePd = false): void {
+    this.apply(side, 'knee', 0, target, kp, kd, cap, src, ff, pri, passive, forcePd);
   }
 
-  knee1(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, passive = 0): void {
-    this.apply(side, 'knee', 1, target, kp, kd, cap, src, ff, pri, passive);
+  knee1(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, passive = 0, forcePd = false): void {
+    this.apply(side, 'knee', 1, target, kp, kd, cap, src, ff, pri, passive, forcePd);
   }
 
-  knee2Command(side: 'l' | 'r', cmd: PDCommand): void {
-    this.apply(side, 'knee', 2, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff ?? 0, cmd.pri ?? PRI.reflex, 1);
+  knee2Command(side: 'l' | 'r', cmd: PDCommand, forcePd = false): void {
+    this.apply(side, 'knee', 2, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff ?? 0, cmd.pri ?? PRI.reflex, 1, forcePd);
   }
 
   footCommand(side: 'l' | 'r', axis: 0 | 1 | 2, cmd: PDCommand, forcePd = false): void {
@@ -121,7 +121,7 @@ export class ShankTaskPD {
   }
 
   private apply(side: 'l' | 'r', joint: 'knee' | 'foot', axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff: number, pri: number, passive = 0, forcePd = false): void {
-    const s = getState(this.w, `${side}:${joint}:${axis}`);
+    const s = getState(this.w, `${this.layer}:${side}:${joint}:${axis}`);
     const i = this.w.body.dofByName(`${joint}_${side}`, axis);
     const d = i >= 0 ? this.w.body.dofs[i] : undefined;
     const angle = d?.angle ?? 0;

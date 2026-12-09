@@ -58,16 +58,17 @@ export class SquatRiseCommand implements LowerBodyCommand {
 
     const st0 = riseStage0(w);
     const st1 = riseStage1(w, st0);
-    const supportReady = st0.both && st1.feasible;
-    if (supportReady && !this.done) this.pathT = Math.min(100, this.pathT + Math.max(0, Math.min(0.02, ctx.dt)));
+    // 无状态机，但 command 必须消费 stage0/1：抓地和支撑可行时才推进路径。
+    const pathOk = st0.gripBoth && st1.feasible;
+    if (pathOk && !this.done) this.pathT = Math.min(100, this.pathT + Math.max(0, Math.min(0.02, ctx.dt)));
 
     const riseT = Math.max(0.3, num('SQR_T', 1.5));
+    const pdHoldT = Math.max(0, num('SQR_RISE_PD_HOLD_T', 0.10));
+    const tPath = Math.max(0, this.pathT - pdHoldT);
+    const entry = smooth(tPath / 0.35);
     const holdT = clamp(num('SQR_HOLD_T', 0.4), 0.05, riseT * 0.7);
-    const settleT = clamp(num('SQR_SETTLE_T', 0.3), 0, riseT * 0.4);
-    const legT = Math.max(holdT + 1e-3, riseT - settleT);
-    const entry = smooth(this.pathT / 0.35);
-    const upU = smooth(this.pathT / holdT);
-    const legU = smooth((this.pathT - holdT) / (legT - holdT));
+    const upU = smooth(tPath / riseT);
+    const legU = smooth((tPath - holdT) / Math.max(1e-3, riseT - holdT));
     const k = samplePPath(1 - legU);
     const kUp = samplePPath(1 - upU);
 
@@ -104,6 +105,10 @@ export class SquatRiseCommand implements LowerBodyCommand {
         this.qRef[f1] = foot1AxialTarget(axial.foot1, hRel, kRel);
         this.kp[f1] = 300; this.kd[f1] = 20;
       }
+      const grip = sd === 'l' ? st0.gripL : st0.gripR;
+      if (f0 >= 0) this.qRef[f0] = this.qRef[f0]! + grip.footTarget[0] * grip.targetWeight;
+      const f2 = body.dofByName(`foot_${sd}`, 2);
+      if (f2 >= 0) this.qRef[f2] = this.qRef[f2]! + grip.footTarget[2] * grip.targetWeight;
     }
     setAng('spine1', 2, kUp.sp1, 300, 40); setAng('spine2', 2, kUp.sp2, 300, 40);
     setAng('spine3', 2, kUp.sp3, 300, 40); setAng('neck', 2, kUp.neck, 60, 8);
@@ -116,51 +121,55 @@ export class SquatRiseCommand implements LowerBodyCommand {
     }
     const suppRise = st1;
     const copMargin = suppRise.minMargin;
-    const feetOk = supportReady;
+    const feetOk = pathOk;
     const copAuth = feetOk
       ? clamp((copMargin - Math.abs(num('SQR_COP_MIN', 0.02))) / Math.max(1e-6, Math.abs(num('SQR_COP_SPAN', 0.10))), 0, 1)
       : 0;
-    const ext = smooth((this.pathT - holdT) / Math.max(1e-3, legT - holdT)) * (0.5 + 0.5 * copAuth);
+    const ext = clamp(legU, 0, 1) * (0.5 + 0.5 * copAuth);
     const mass = Math.max(1, w.sk.massTotal);
     const ffHip = -Math.abs(num('SQR_HIP_FF_NM_KG', 0.58)) * mass * ext;
     const ffKnee = Math.abs(num('SQR_KNEE_FF_NM_KG', 0.95)) * mass * ext;
     const ffAnkle = Math.abs(num('SQR_ANKLE_FF_NM_KG', 0.30)) * mass * ext;
     for (const sd of ['l', 'r'] as const) { addFf(`hip_${sd}`, 2, ffHip); addFf(`knee_${sd}`, 2, ffKnee); addFf(`foot_${sd}`, 2, ffAnkle); }
-    if (suppRise.contactL || suppRise.contactR) {
-      addFf('hip_l', 2, suppRise.hipL); addFf('hip_r', 2, suppRise.hipR);
-      addFf('knee_l', 2, suppRise.kneeL); addFf('knee_r', 2, suppRise.kneeR);
-      addFf('foot_l', 2, suppRise.ankleL); addFf('foot_r', 2, suppRise.ankleR);
+    const supportScale = suppRise.supportScale;
+    if (supportScale > 0 && (suppRise.contactL || suppRise.contactR)) {
+      addFf('hip_l', 2, suppRise.hipL * supportScale); addFf('hip_r', 2, suppRise.hipR * supportScale);
+      addFf('hip_l', 0, suppRise.hip0L * supportScale); addFf('hip_r', 0, suppRise.hip0R * supportScale);
+      addFf('knee_l', 2, suppRise.kneeL * supportScale); addFf('knee_r', 2, suppRise.kneeR * supportScale);
+      addFf('foot_l', 2, suppRise.ankleL * supportScale); addFf('foot_r', 2, suppRise.ankleR * supportScale);
+    }
+
+    // support-only 首段：只保留 stage1 支撑 FF 和当前 qRef，不跑 rise PD 力学。
+    if (this.pathT < Math.max(0, num('SQR_RISE_PD_HOLD_T', 0.10))) {
+      for (const sd of ['l', 'r'] as const) {
+        for (const jn of ['hip', 'knee', 'foot'] as const) {
+          for (const ax of [0, 1, 2] as const) {
+            const i = body.dofByName(`${jn}_${sd}`, ax);
+            if (i >= 0) { this.kp[i] = 0; this.kd[i] = 0; }
+          }
+        }
+      }
     }
 
     // 交接力连续：前 0.25s 从 court 的 applied 力矩平滑过渡到起立命令的力。
     const hand = (globalThis as { __SQC_RISE_HANDOFF?: { torques?: Record<string, number> } }).__SQC_RISE_HANDOFF;
     const handT = Math.abs(num('SQR_HANDOFF_T', 0.25));
     const hu = hand && handT > 1e-6 ? smooth(this.t / handT) : 1;
-    if (hand?.torques && hu < 1) {
-      // 交接第一段只保留捕获的 applied 力矩；PD 增益/重力支撑从 0 平滑升，
-      // 防止第一帧全增益把脚弹飞。
-      for (const sd of ['l', 'r'] as const) {
-        for (const jn of ['hip', 'knee', 'foot'] as const) {
-          for (const ax of [1, 2] as const) {
-            const i = body.dofByName(`${jn}_${sd}`, ax);
-            if (i >= 0) { this.kp[i] = this.kp[i]! * hu; this.kd[i] = this.kd[i]! * hu; this.tauGravity[i] = this.tauGravity[i]! * hu; }
-          }
-        }
-      }
-    }
-    if (hand?.torques && hu < 1) {
-      // support FF 是基底，必须从第一帧生效；captured court torque 作为残余叠加并 ramp 掉。
+    const supportOnlyNow = this.pathT < Math.max(0, num('SQR_RISE_PD_HOLD_T', 0.10));
+    if (hand?.torques && hu < 1 && !supportOnlyNow) {
+      // support FF 是基底；captured court torque 作为残余 ramp 掉，slip 时一起撤掉。
+      const handoffSafe = suppRise.supportScale;
       for (const sd of ['l', 'r'] as const) {
         for (const [jn, ax] of [['hip', 2], ['knee', 2], ['foot', 2]] as const) {
           const i = body.dofByName(`${jn}_${sd}`, ax);
           const src = hand.torques[`${jn}_${sd}`] ?? 0;
-          if (i >= 0) this.ff[i] = this.ff[i]! + (1 - hu) * src;
+          if (i >= 0) this.ff[i] = this.ff[i]! + (1 - hu) * src * handoffSafe;
         }
       }
     }
     ctx.setComTarget?.(k.comX, footMidZ(body));
 
-    if (this.pathT >= riseT && feetOk && !this.done) { this.done = true; w.switchPoseState('stand'); }
+    if (this.pathT >= riseT + pdHoldT && feetOk && !this.done) { this.done = true; w.switchPoseState('stand'); }
     (globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD = {
       t: +this.pathT.toFixed(3), p: +legU.toFixed(3), pUp: +upU.toFixed(3), done: this.done ? 1 : 0,
       feetOk: feetOk ? 1 : 0, copMargin: +copMargin.toFixed(3), copAuth: +copAuth.toFixed(3),

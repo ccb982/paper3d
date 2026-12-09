@@ -40,6 +40,7 @@ import { SquatRiseCommand } from './command/squatRiseCommand';
 import { SquatCommand } from './command/squatCommand';
 import { proposeFootPosture } from './command/footPosture';
 import { applyLowerBodyPDDirect } from './command/lowerBodyPD';
+import { applyRiseCommand } from './servo/squatClean';
 import { advanceStage, createFrameCommand, patchJoint } from './command/frameCommand';
 import { auditStage3Commands } from './servo/stage3Gate';
 import { auditJointCommands, snapshotJointAudit } from './servo/jointAudit';
@@ -313,6 +314,7 @@ export class ControlModule {
       const cmd = squatRiseMode ? this.squatRiseCommand : squatDownMode ? this.squatDownCommand : squatMode ? this.squatCommand : this.lowerCommand;
       const out = cmd.step({ world: this.world, sensors: this.sensors, dt, upperOnly, setComTarget: (x, z) => this.warner.setComTarget(x, z), supportClean: (side) => supportClean({ sensors: this.sensors, bal: this.warner, body: this.world.body, world: this.world }, side) });
       if (out.delegate) (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD = false;
+      else if (squatRiseMode) applyRiseCommand(this.world, out);
       else applyLowerBodyPDDirect(this.world, out);
       {
         const b = this.world.body;
@@ -341,7 +343,7 @@ export class ControlModule {
         (globalThis as { __SQC_CMD_PD?: unknown }).__SQC_CMD_PD = rec;
         const g = globalThis as unknown as { __SQC_CMD_PD_TRAIL?: Array<typeof rec> };
         const tr = g.__SQC_CMD_PD_TRAIL ?? (g.__SQC_CMD_PD_TRAIL = []);
-        tr.push(rec); if (tr.length > 12000) tr.shift();
+        tr.push(rec); if (tr.length > 60000) tr.shift();
       }
     }
     // ①.05 踝侧向被动刚度：蹲下/蹲姿期间常开（脚抓地后的骨性止挡）
@@ -463,11 +465,16 @@ export class ControlModule {
         'squat.upperBase', 'squat.upperRighting', 'squat.spinePair', 'squat.hip0', 'squat.hip1', 'squat.hip2', 'squat.knee0', 'squat.knee1', 'squat.knee2',
         'squat.footPosture', 'muscle.foot0', 'muscle.foot1', 'muscle.foot2',
       ]);
+      const RISE_WRITERS = new Set([
+        'rise.hip0', 'rise.hip1', 'rise.hip2', 'rise.knee0', 'rise.knee1', 'rise.knee2',
+        'rise.foot0', 'rise.foot1', 'rise.foot2',
+      ]);
       const lowerExternalNow = (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD === true;
+      const activeWriters = squatMode ? (squatRiseMode ? RISE_WRITERS : SQUAT_WRITERS) : null;
       (globalThis as { __SQC_CONTROL_BUS?: unknown }).__SQC_CONTROL_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length };
-      const proposals = (squatMode
-        ? PROPOSALS.filter((p) => SQUAT_WRITERS.has(p.src))
-        : PROPOSALS).filter((p) => !lowerExternalNow || !/^(hip|knee|foot|ankle|spine|neck|shoulder)_/.test(this.world.body.dofs[p.dof]?.name ?? '') || !!p.src?.startsWith('lowerCommand'));
+      const proposals = (activeWriters
+        ? PROPOSALS.filter((p) => activeWriters.has(p.src))
+        : PROPOSALS).filter((p) => !lowerExternalNow || !/^(hip|knee|foot|ankle|spine|neck|shoulder)_/.test(this.world.body.dofs[p.dof]?.name ?? '') || !!p.src?.startsWith('lowerCommand') || (squatRiseMode && !!p.src?.startsWith('rise.')));
       // ★ 2026-10-16 antiG（抗重力）：**叠加通道，不参与仲裁**——力矩物理叠加
       const antiG = new Map<number, number>();
       for (const p of proposals) {
@@ -498,6 +505,12 @@ export class ControlModule {
         }
         (globalThis as { __SQC_FINAL_WRITER?: Record<string, string> }).__SQC_FINAL_WRITER = audit;
         (globalThis as { __SQC_ALL_WRITERS?: Record<string, string[]> }).__SQC_ALL_WRITERS = all;
+        {
+          const g = globalThis as unknown as { __SQC_FINAL_WRITER_TRAIL?: Array<Record<string, unknown>> };
+          const tr = g.__SQC_FINAL_WRITER_TRAIL ?? (g.__SQC_FINAL_WRITER_TRAIL = []);
+          tr.push({ t: +this.world.clock.toFixed(3), w: audit, a: all });
+          if (tr.length > 60000) tr.shift();
+        }
         const ca = (globalThis as {
           __SQC_CMD_AUDIT?: { t: number; items: Record<string, Array<Record<string, unknown>>> };
         }).__SQC_CMD_AUDIT ?? { t: this.world.clock, items: {} };

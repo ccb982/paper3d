@@ -61,6 +61,6 @@ export function solveRiseSupport(w: World, comX: number, mass: number): RiseSupp
   const g = globalThis as unknown as { __SQC_RISE_SUPPORT_TRAIL?: Array<Record<string, number | boolean>> };
   const st = g.__SQC_RISE_SUPPORT_TRAIL ?? (g.__SQC_RISE_SUPPORT_TRAIL = []);
   st.push({ t: dbg.t, ok: dbg.supportOk ? 1 : 0, cL: dbg.contactL, cR: dbg.contactR, fzL: +dbg.fzL.toFixed(0), fzR: +dbg.fzR.toFixed(0), mL: dbg.marginL, mR: dbg.marginR });
-  if (st.length > 12000) st.shift();
+  if (st.length > 60000) st.shift();
   return out;
 }
