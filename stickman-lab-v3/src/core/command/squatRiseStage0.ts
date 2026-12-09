@@ -1,6 +1,8 @@
 import type { World } from '../world';
 import { sampleFootContact, type FootSensorReading } from '../servo/footContact';
 import { estimateFootPose } from '../servo/footPose';
+import { FootWorldTarget } from '../servo/footWorldTarget';
+import { AnkleComp } from '../servo/ankleComp';
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 const num = (k: string, d: number): number => {
@@ -29,8 +31,12 @@ export interface RiseFootGrip {
   copPermit: boolean;
   poseError: number;
   gripState: 'ok' | 'degraded' | 'lost';
-  /** [roll, yaw, pitch] 增量，由命令层叠加到 foot0/foot1/foot2。 */
+  /** [roll, yaw, pitch] CoP 微调增量（仅调试/叠加）。 */
   footTarget: [number, number, number];
+  /** 由 FootAnkleModule 计算出的脚关节绝对目标（世界足姿保持）。 */
+  footQRef: [number, number, number];
+  footKp: [number, number, number];
+  footKd: [number, number, number];
   targetWeight: number;
 }
 
@@ -55,7 +61,7 @@ export interface RiseStage0Out {
 
 const finite = (v: number, d = 0): number => Number.isFinite(v) ? v : d;
 
-function gripOf(w: World, side: 'l' | 'r', fc: FootSensorReading): RiseFootGrip {
+function gripOf(w: World, side: 'l' | 'r', fc: FootSensorReading, ank: { qRef: Float64Array; kp: Float64Array; kd: Float64Array }): RiseFootGrip {
   const pose = estimateFootPose(w, side);
   const fp = w.perception.feet[side === 'l' ? 0 : 1];
   const frictionUse = finite(fp?.frictionUse ?? 0);
@@ -67,36 +73,39 @@ function gripOf(w: World, side: 'l' | 'r', fc: FootSensorReading): RiseFootGrip 
   const marginOk = copMargin >= Math.abs(num('SQR_STAGE0_COP_MIN', 0.005));
   const gripOk = fc.contact && fc.flat && frictionUse <= 1 && marginOk;
   const level: RiseGripLevel = !fc.contact || fc.state === 'airborne' ? 'lost' : gripOk ? 'ok' : 'degraded';
-  const active = fc.contact && (!fc.flat
-    || copMargin < Math.abs(num('SQR_STAGE0_TARGET_MARGIN', 0.02))
-    || tilt > Math.abs(num('SQR_STAGE0_TARGET_TILT', 0.05))
-    || frictionUse > 0.8);
-  const cap = Math.abs(num('SQR_STAGE0_FOOT_CAP', 0.15));
-  const gain = Math.abs(num('SQR_STAGE0_FOOT_GAIN', 0.30));
+  const cap = Math.abs(num('SQR_STAGE0_FOOT_CAP', 0.35));
   const target: [number, number, number] = [0, 0, 0];
-  const copCx = (finite(fc.supportMinX) + finite(fc.supportMaxX, finite(fc.supportMinX) + 0.1)) / 2;
-  const copCz = (finite(fc.supportMinZ) + finite(fc.supportMaxZ, finite(fc.supportMinZ) + 0.2)) / 2;
+  // Stage1 决定支撑 CoP；Stage0 负责把实际 CoP 驱动到同一个目标，避免两层各管一个 CoP。
+  const st1 = (globalThis as { __SQC_RISE_SUPPORT?: { copL?: number; copR?: number; copZL?: number; copZR?: number } }).__SQC_RISE_SUPPORT;
+  const desX = side === 'l' ? st1?.copL : st1?.copR;
+  const desZ = side === 'l' ? st1?.copZL : st1?.copZR;
+  const copCx = Number.isFinite(desX) ? Number(desX)
+    : (finite(fc.supportMinX) + finite(fc.supportMaxX, finite(fc.supportMinX) + 0.1)) / 2;
+  const copCz = Number.isFinite(desZ) ? Number(desZ)
+    : (finite(fc.supportMinZ) + finite(fc.supportMaxZ, finite(fc.supportMinZ) + 0.2)) / 2;
   const copErrX = finite(fc.copXFiltered) - copCx;
   const copErrZ = finite(fc.copZFiltered) - copCz;
-  const copGainX = Math.abs(num('SQR_STAGE0_COP_ROLL_GAIN', 0.10));
-  const copGainZ = Math.abs(num('SQR_STAGE0_COP_PITCH_GAIN', 0.10));
+  const copGainX = Math.abs(num('SQR_STAGE0_COP_ROLL_GAIN', 2.0));
+  const copGainZ = Math.abs(num('SQR_STAGE0_COP_PITCH_GAIN', 2.0));
   const footSlip = slip || frictionUse > 0.8;
-  if (active) {
-    target[0] = clamp(-gain * roll, -cap, cap);
-    target[2] = clamp(-gain * pitch, -cap, cap);
-  } else if (fc.contact) {
-    // 预载：脚已经 flat 也先给一点抓地目标，不等 slip 才从 0 跳变。
-    target[2] = clamp(num('SQR_STAGE0_PRELOAD_PITCH', 0.04), -cap, cap);
+  if (fc.contact) {
+    // Stage0 负责抓地：世界足姿由 FootAnkleModule 保持；这里只叠 CoP 微调。
+    const copDead = Math.abs(num('SQR_STAGE0_COP_DEAD', 0.003));
+    const copSign = num('SQR_STAGE0_COP_SIGN', 1) >= 0 ? 1 : -1;
+    if (Math.abs(copErrX) > copDead) target[2] = clamp(copSign * copGainZ * copErrX, -cap, cap);
+    if (Math.abs(copErrZ) > copDead) target[0] = clamp(copSign * copGainX * copErrZ, -cap, cap);
   }
-  if (fc.contact && footSlip) {
-    // CoP 反馈：CoP 偏前/偏侧时用踝 roll/pitch 把压力中心拉回支撑中心。
-    target[0] = clamp(target[0] - copGainX * copErrX, -cap, cap);
-    target[2] = clamp(target[2] - copGainZ * copErrZ, -cap, cap);
+  const targetWeight = fc.contact ? 1 : 0;
+  const footQRef: [number, number, number] = [0, 0, 0];
+  const footKp: [number, number, number] = [0, 0, 0];
+  const footKd: [number, number, number] = [0, 0, 0];
+  for (const ax of [0, 1, 2] as const) {
+    const i = w.body.dofByName(`foot_${side}`, ax);
+    const add = ax === 0 ? target[0] : ax === 2 ? target[2] : 0;
+    footQRef[ax] = i >= 0 ? finite(ank.qRef[i]!) + add : 0;
+    footKp[ax] = i >= 0 ? finite(ank.kp[i]!) : 0;
+    footKd[ax] = i >= 0 ? finite(ank.kd[i]!) : 0;
   }
-  const marginDef = 1 - clamp(copMargin / 0.03, 0, 1);
-  const activeWeight = active ? clamp(Math.max(marginDef, fc.flat ? 0 : 1), 0, 1) : 0;
-  const preload = fc.contact ? clamp(num('SQR_STAGE0_GRIP_PRELOAD', 0.70), 0, 1) : 0;
-  const targetWeight = fc.contact ? clamp(Math.max(preload, activeWeight, footSlip ? 1 : 0), 0, 1) : 0;
   const anchors = (globalThis as { __SQC_FOOT_ANCHOR?: Record<'l' | 'r', { err?: number }> }).__SQC_FOOT_ANCHOR;
   const anchorError = finite(anchors?.[side]?.err ?? 0);
   const cwcMargin = clamp(copMargin / Math.max(0.005, Math.abs(num('SQR_STAGE0_CWC_NORM', 0.03))), 0, 1);
@@ -106,15 +115,24 @@ function gripOf(w: World, side: 'l' | 'r', fc: FootSensorReading): RiseFootGrip 
     slip, frictionUse, footSpeed, footTilt: finite(fc.footTilt),
     copMargin, copInside: fc.copInside, cwcMargin, ankleReserve: clamp(copMargin, 0, 1),
     anchorError, footPoseBudget: fc.flat ? 1 : 0, copPermit, poseError: finite(fc.footTilt),
-    gripState: level, footTarget: target, targetWeight,
+    gripState: level, footTarget: target, footQRef, footKp, footKd, targetWeight,
   };
 }
 
+interface RiseFootModule { runId: number; fw: FootWorldTarget; ac: AnkleComp }
+const _footModules = new WeakMap<World, RiseFootModule>();
 export function riseStage0(w: World): RiseStage0Out {
+  const runId = Number((globalThis as { __SQC_RISE_RUN?: number }).__SQC_RISE_RUN ?? 0);
+  let fm = _footModules.get(w);
+  if (!fm || fm.runId !== runId) {
+    fm = { runId, fw: new FootWorldTarget(), ac: new AnkleComp(w.body.dofs.length) };
+    _footModules.set(w, fm);
+  }
+  const ank = fm.ac.step(w, fm.fw);
   const l = sampleFootContact(w, 'l');
   const r = sampleFootContact(w, 'r');
-  const gripL = gripOf(w, 'l', l);
-  const gripR = gripOf(w, 'r', r);
+  const gripL = gripOf(w, 'l', l, ank);
+  const gripR = gripOf(w, 'r', r, ank);
   let m = 0, cx = 0, cz = 0;
   for (const rb of w.body.bodies) {
     const c = rb.worldCom();
@@ -141,6 +159,7 @@ export function riseStage0(w: World): RiseStage0Out {
     slipL: gripL.slip ? 1 : 0, slipR: gripR.slip ? 1 : 0,
     muL: +gripL.frictionUse.toFixed(2), muR: +gripR.frictionUse.toFixed(2),
     tgtL: gripL.footTarget.map((v) => +v.toFixed(3)), tgtR: gripR.footTarget.map((v) => +v.toFixed(3)),
+    qL: gripL.footQRef.map((v) => +v.toFixed(3)), qR: gripR.footQRef.map((v) => +v.toFixed(3)),
     wL: +gripL.targetWeight.toFixed(2), wR: +gripR.targetWeight.toFixed(2),
     copL: +l.copMarginNorm.toFixed(3), copR: +r.copMarginNorm.toFixed(3),
     comX: +out.comX.toFixed(4), comZ: +out.comZ.toFixed(4),

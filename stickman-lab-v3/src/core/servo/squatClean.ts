@@ -320,7 +320,8 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
       passive += Math.max(-capP, Math.min(capP, tp));
     }
   }
-  if (/^hip_/.test(name)) {
+  // rise 段不叠 hip 左右硬耦合：保持段 qRef 跟随实际时它会变成看不到的推leg力矩。
+  if (/^hip_/.test(name) && !src.startsWith('rise.')) {
     const otherName = name.endsWith('_l') ? 'hip_r' : 'hip_l';
     const oi = di(w, otherName, axis);
     if (oi >= 0) {
@@ -392,7 +393,7 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
     if (forcePd) {
       // foot 没有 drive 角度通道：PD 与支撑前馈合成同一条 ext，由 ShankTaskPD 独占该 dof。
       const risePd = src.startsWith('rise.');
-      const vMax = Math.abs(num('SQR_RISE_PD_VEL_MAX', 2.0));
+      const vMax = Math.abs(num('SQR_RISE_PD_VEL_MAX', 20.0));
       const velUse = risePd ? Math.max(-vMax, Math.min(vMax, d.vel)) : d.vel;
       let pdForce = poseKpIn * (forceTarget - d.angle) - poseKdIn * velUse;
       if (src === 'rise.hip2') {
@@ -402,16 +403,11 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
         const tr = g.__SQC_FORCE_RAW_TRAIL ?? (g.__SQC_FORCE_RAW_TRAIL = []);
         tr.push(rec); if (tr.length > 60000) tr.shift();
       }
-      if (risePd) {
-        const rh = (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF?.t;
-        const hold = Math.abs(num('SQR_RISE_PD_HOLD_T', 0.10));
-        if (rh !== undefined && hold > 1e-9) {
-          const u = Math.max(0, Math.min(1, (w.clock - rh) / hold));
-          pdForce *= u * u * (3 - 2 * u);
-        }
-      }
-      // 限位只在踝 PD 真正激活时生效；kd/kp 都为 0 时这里必须是纯前馈。
-      if (poseKpIn > 0 || poseKdIn > 0) {
+      // rise PD 不再延迟 0.1s：q0 就是交接姿态，PD 从第一帧直接承担姿态保持；
+      // 交接力连续由命令层 court FF 交叉淡出完成，不能靠撤掉 PD 换稳定。
+      // 限位只在踝 PD 真正激活时生效；必须限定在踝关节：
+      // hip/knee 的 axis=2 是屈伸轴，不是踝 pitch，不能被踝限位放大成上千 Nm。
+      if ((poseKpIn > 0 || poseKdIn > 0) && /^(foot_|ankle_)/.test(name)) {
         if (axis === 0) {
           const limK = Math.abs(num('SQC_ANKLE_LIMIT_K', 600));
           const rollLim = Math.abs(num('SQC_ANKLE_ROLL_LIMIT', 10 * Math.PI / 180));
@@ -425,12 +421,12 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
           if (d.angle < pitchMin) pdForce -= limK * (d.angle - pitchMin);
         }
       }
-      let tau = pdForce + ff;
       // 踝力高频抖动：deadband + 限速（支撑力低频环），不改 td。
+      let tau = pdForce + ff;
       const footDead = Math.abs(num('SQC_FOOT_DEAD', 0.5));
       if (Math.abs(tau) < footDead) tau = 0;
       else tau = smoothFootFf(w, `${name}/${axis}`, tau, w.dt);
-      if (risePd) tau = Math.max(-Math.min(cap, Math.abs(num('SQR_RISE_TAU_CAP', 220))), Math.min(Math.min(cap, Math.abs(num('SQR_RISE_TAU_CAP', 220))), tau));
+      if (risePd) tau = Math.max(-Math.min(cap, Math.abs(num('SQR_RISE_TAU_CAP', 500))), Math.min(Math.min(cap, Math.abs(num('SQR_RISE_TAU_CAP', 500))), tau));
       if (Math.abs(tau) > 1e-9) propose({ dof: i, kind: 'ext', pri, channel: 'support', tau, src });
       recordRiseProp(w, src, i, tau, pri, target, kp, kd, ff);
       const gs = globalThis as { __PD_SPLIT?: Record<string, unknown> };
@@ -518,7 +514,9 @@ export function applyRiseCommand(w: World, out: LowerBodyOutput): void {
           target: out.qRef[i]!, kp: out.kp?.[i] ?? 0, kd: out.kd?.[i] ?? 0,
           cap: Math.max(1, d.tauMax), ff: out.ff[i] ?? 0, src: `rise.hip${ax}`, pri: PRI.direct,
         };
-        pd(w, `hip_${side}`, ax, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff, cmd.pri, 0, true);
+        if (ax === 0) pdg.hip.hip0(side, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff, cmd.pri, 0, true);
+        else if (ax === 1) pdg.hip.hip1(side, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff, cmd.pri, 0, true);
+        else pdg.hip.hip2Command(side, cmd, true, 0);
       }
       const ki = w.body.dofByName(`knee_${side}`, ax);
       if (ki >= 0 && !out.noPd?.has(ki)) {
@@ -528,7 +526,9 @@ export function applyRiseCommand(w: World, out: LowerBodyOutput): void {
           target: out.qRef[ki]!, kp: out.kp?.[ki] ?? 0, kd: out.kd?.[ki] ?? 0,
           cap: Math.max(1, d.tauMax), ff: out.ff[ki] ?? 0, src: `rise.knee${ax}`, pri: PRI.direct,
         };
-        pd(w, `knee_${side}`, ax, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff, cmd.pri, 0, true);
+        if (ax === 0) pdg.shank.knee0(side, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff, cmd.pri, 0, true);
+        else if (ax === 1) pdg.shank.knee1(side, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff, cmd.pri, 0, true);
+        else pdg.shank.knee2Command(side, cmd, true);
       }
       const fi = w.body.dofByName(`foot_${side}`, ax);
       if (fi >= 0 && !out.noPd?.has(fi)) {
@@ -538,7 +538,7 @@ export function applyRiseCommand(w: World, out: LowerBodyOutput): void {
           target: out.qRef[fi]!, kp: out.kp?.[fi] ?? 0, kd: out.kd?.[fi] ?? 0,
           cap: Math.max(1, d.tauMax), ff: out.ff[fi] ?? 0, src: `rise.foot${ax}`, pri: PRI.direct,
         };
-        pd(w, `foot_${side}`, ax, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff, cmd.pri, 0, true);
+        pdg.shank.footCommand(side, ax, cmd, true);
       }
     }
   }

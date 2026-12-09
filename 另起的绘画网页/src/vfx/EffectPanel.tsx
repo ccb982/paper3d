@@ -9,6 +9,7 @@ import { useState } from 'react';
 import { EffectShapePanel } from '../effectShape/EffectShapePanel';
 import { PresetPanel } from './PresetPanel';
 import { PRESETS, type PresetId } from './presets';
+import type { PreviewKind } from './VfxStage';
 
 const CHIP: React.CSSProperties = {
   padding: '4px 8px', borderRadius: '4px', border: 'none', cursor: 'pointer',
@@ -22,7 +23,12 @@ const TABS: { id: Tab; name: string }[] = [
   ...PRESETS.map(p => ({ id: p.id as Tab, name: p.name })),
 ];
 
-export function EffectPanel() {
+interface EffectPanelProps {
+  /** 在右侧大区域打开特效预览（复用当前纹理） */
+  onOpenPreview?: (kind: PreviewKind) => void;
+}
+
+export function EffectPanel({ onOpenPreview }: EffectPanelProps = {}) {
   const [tab, setTab] = useState<Tab>('shape');
 
   return (
@@ -48,10 +54,25 @@ export function EffectPanel() {
         ))}
       </div>
 
+      <button
+        onClick={() => onOpenPreview?.(tab)}
+        style={{
+          width: '100%', marginTop: '8px', padding: '7px 10px',
+          background: onOpenPreview ? '#00b894' : '#333',
+          color: onOpenPreview ? '#fff' : '#888',
+          border: 'none', borderRadius: '4px',
+          cursor: onOpenPreview ? 'pointer' : 'default',
+          fontSize: '12px', fontWeight: 600,
+        }}
+        title="在右侧大区域预览当前特效，自动复用右侧纹理"
+      >
+        ⤢ 在右侧大预览「{TABS.find(t => t.id === tab)?.name}」
+      </button>
+
       <div style={{ marginTop: '8px' }}>
         {tab === 'shape'
-          ? <EffectShapePanel embedded />
-          : <PresetPanel embedded active={tab} hideTabs />}
+          ? <EffectShapePanel embedded onOpenPreview={onOpenPreview ? () => onOpenPreview('shape') : undefined} />
+          : <PresetPanel embedded active={tab} hideTabs onOpenPreview={onOpenPreview ? (id) => onOpenPreview(id) : undefined} />}
       </div>
     </div>
   );

@@ -64,12 +64,12 @@ export class HipTaskPD {
     this.apply(side, 'hip', 0, target, kp, kd, cap, src, ff, pri, passiveScale, forcePd);
   }
 
-  hip1(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, forcePd = false): void {
-    this.apply(side, 'hip', 1, target, kp, kd, cap, src, ff, pri, 1, forcePd);
+  hip1(side: 'l' | 'r', target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, passiveScale = 1, forcePd = false): void {
+    this.apply(side, 'hip', 1, target, kp, kd, cap, src, ff, pri, passiveScale, forcePd);
   }
 
-  hip2Command(side: 'l' | 'r', cmd: PDCommand, forcePd = false): void {
-    this.apply(side, 'hip', 2, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff ?? 0, cmd.pri ?? PRI.reflex, 1, forcePd);
+  hip2Command(side: 'l' | 'r', cmd: PDCommand, forcePd = false, passiveScale = 1): void {
+    this.apply(side, 'hip', 2, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff ?? 0, cmd.pri ?? PRI.reflex, passiveScale, forcePd);
   }
 
   private apply(side: 'l' | 'r', joint: 'hip' | 'knee', axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff: number, pri: number, passiveScale = 1, forcePd = false): void {
@@ -84,20 +84,23 @@ export class HipTaskPD {
     const toneCo = Math.max(0, Math.min(0.2, Number(env.SQC_TONE_CO_HIP ?? 0)));
     const gain = stepState(this.w, s, u, err, ff, cap, angle, vel, kp, kd, toneCo);
     const supportP2 = i >= 0 ? this.w.drive.supportTorque(i) * passiveScale : 0;
-    const bNum = (k: string, d: number): number => {
+    const nf = (k: string, d: number): number => {
       const v = Number(env[k]);
       return Number.isFinite(v) ? v : d;
     };
-    const bBase = bNum('SQC_HIP_B_MUSCLE', 2);
-    const bAct = bNum('SQC_HIP_B_MUSCLE_ACT', 0);
-    const bForce = bNum('SQC_HIP_B_MUSCLE_FF', 0);
-    const bMax = Math.abs(bNum('SQC_HIP_B_MUSCLE_MAX', 30));
+    const bBase = nf('SQC_HIP_B_MUSCLE', 2);
+    const bAct = nf('SQC_HIP_B_MUSCLE_ACT', 0);
+    const bForce = nf('SQC_HIP_B_MUSCLE_FF', 0);
+    const bMax = Math.abs(nf('SQC_HIP_B_MUSCLE_MAX', 30));
     const bMuscle = Math.max(-bMax, Math.min(bMax, bBase + bAct * Math.abs(s.a) + bForce * Math.min(1, Math.abs(ff) / Math.max(1, cap))));
     // 神经 ff 是下行驱动：进入肌肉后按收缩状态缩放（a·fL·fV·(1+co)），
     // 默认先关（SQC_MUSCLE_FF_SCALE=1 开），避免新环路和旧增益叠加后抖动。
     const ffScaleOn = String(env.SQC_MUSCLE_FF_SCALE ?? '0') !== '0';
     const driveFf = ff * (ffScaleOn ? gain : 1);
-    this.write(this.w, `${joint}_${side}`, axis, target, kp * gain, kd * gain + (joint === 'hip' ? bMuscle : 0), cap, src, driveFf, pri, supportP2, forcePd);
+    // forcePd：rise 直控必须使用命令原始 kp/kd，不能再乘肌肉激活 gain / 叠肌肉阻尼。
+    const kpOut = forcePd ? kp : kp * gain;
+    const kdOut = forcePd ? kd : kd * gain + (joint === 'hip' ? bMuscle : 0);
+    this.write(this.w, `${joint}_${side}`, axis, target, kpOut, kdOut, cap, src, driveFf, pri, supportP2, forcePd);
   }
 }
 

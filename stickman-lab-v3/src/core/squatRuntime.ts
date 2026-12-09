@@ -21,6 +21,7 @@ export class SquatRuntime {
   private autoRise = false;
   private squatHoldT = -1;
   private riseSupportSince = -1;
+  private riseReadySince = -1;
   private readonly ctx: { sensors: ControlModule['sensors']; bal: ControlModule['warner']; body: World['body']; world: World };
 
   constructor(
@@ -39,6 +40,7 @@ export class SquatRuntime {
     this.autoRise = false;
     this.squatHoldT = -1;
     this.riseSupportSince = -1;
+    this.riseReadySince = -1;
     this.riseSupportSince = -1;
     // 起立专属状态跨局清空，避免上一局 handoff/trail 让新命令用旧相位启动。
     {
@@ -93,19 +95,45 @@ export class SquatRuntime {
     this.maybeHandoff();
     if (this.court?.released && this.squatHoldT < 0) this.squatHoldT = w.clock;
     if (this.court && !this.autoRise && this.squatHoldT >= 0) {
-      const autoT = Math.max(0.1, Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_AUTO_RISE_T ?? 1.5));
+      const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+      const autoT = Math.max(0.1, Number(env.SQC_AUTO_RISE_T ?? 0.2));
       if (w.clock - this.squatHoldT >= autoT) {
-        this.autoRise = true;
-        const hand: Record<string, number> = {};
-        for (const n of ['hip_l', 'hip_r', 'knee_l', 'knee_r', 'foot_l', 'foot_r']) {
-          const i = w.body.dofByName(n, 2);
-          hand[n] = i >= 0 ? (w.executor.ledger[i]?.applied ?? 0) : 0;
+        // 交接只看抓地/稳定是否成立：双脚有载荷、下肢速度收敛，不按时间硬切进起立。
+        const minFz = Math.max(5, Number(env.SQR_RISE_MIN_FZ ?? 30));
+        const vMax = Math.max(0.2, Number(env.SQR_RISE_MAX_VEL ?? 3));
+        const fzL = w.body.footNormalForce('l', w.dt);
+        const fzR = w.body.footNormalForce('r', w.dt);
+        const velMax = Math.max(
+          ...['hip_l', 'hip_r', 'knee_l', 'knee_r', 'foot_l', 'foot_r'].map((n) => {
+            const i = w.body.dofByName(n, 2);
+            return i >= 0 ? Math.abs(w.body.dofs[i]!.vel) : 0;
+          }),
+        );
+        const ready = fzL >= minFz && fzR >= minFz && velMax <= vMax;
+        if (ready) { if (this.riseReadySince < 0) this.riseReadySince = w.clock; }
+        else this.riseReadySince = -1;
+        const readyHold = Math.max(0.02, Number(env.SQR_RISE_READY_HOLD ?? 0.10));
+        const readyNow = ready && this.riseReadySince >= 0 && w.clock - this.riseReadySince >= readyHold;
+        (globalThis as { __SQC_RISE_WAIT?: unknown }).__SQC_RISE_WAIT = {
+          t: +w.clock.toFixed(3), fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0),
+          velMax: +velMax.toFixed(2), ready: readyNow ? 1 : 0, hold: +Math.max(0, w.clock - this.riseReadySince).toFixed(2),
+        };
+        if (readyNow) {
+          this.autoRise = true;
+          const hand: Record<string, number> = {};
+          for (const n of ['hip_l', 'hip_r', 'knee_l', 'knee_r', 'foot_l', 'foot_r']) {
+            const i = w.body.dofByName(n, 2);
+            hand[n] = i >= 0 ? (w.executor.ledger[i]?.applied ?? 0) : 0;
+          }
+          (globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF = { torques: hand, t: w.clock };
+          // 交接后立刻交给 rise 自己的抓地/支撑层；court 已 released，不再保留。
+          this.court = null;
+          ctl.actions.play('squatRise');
+          (globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE = {
+            t: +w.clock.toFixed(3), handoffT: +this.handoffT.toFixed(3), holdT: +this.squatHoldT.toFixed(3), autoT,
+            fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0), velMax: +velMax.toFixed(2),
+          };
         }
-        (globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF = { torques: hand, t: w.clock };
-        // 交接后立刻交给 rise 自己的抓地/支撑层；court 已 released，不再保留。
-        this.court = null;
-        ctl.actions.play('squatRise');
-        (globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE = { t: +w.clock.toFixed(3), handoffT: +this.handoffT.toFixed(3), holdT: +this.squatHoldT.toFixed(3), autoT };
       }
     }
     if (this.court) squatFrame(w, ctl, this.court);

@@ -2,6 +2,7 @@ import { useAppStore } from '../stores/useAppStore';
 import { useShallow } from 'zustand/react/shallow';
 import { useState, useCallback, useRef } from 'react';
 import type { ToolType } from '../types';
+import { saveExportFile } from '../vfx/exportFolder';
 
 // 预设颜色
 const presetColors = [
@@ -516,14 +517,13 @@ export function Toolbar() {
                 if (result) {
                   console.log('[压缩结果]', result);
                   // 下载 JSON 文件
-                  const json = JSON.stringify(result, null, 2);
-                  const blob = new Blob([json], { type: 'application/json' });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = `color_compression_${Date.now()}.json`;
-                  a.click();
-                  URL.revokeObjectURL(url);
+                  const fileName = `color_compression_${Date.now()}.json`;
+                  void saveExportFile(
+                    `json/${fileName}`,
+                    fileName,
+                    new TextEncoder().encode(JSON.stringify(result, null, 2)),
+                    'application/json',
+                  );
                   alert(`压缩完成！共 ${result.regionCount} 个区域`);
                   // 新增：刷新区域实体
                   useAppStore.getState().refreshRegionEntities(activeLayerId!);
@@ -562,12 +562,9 @@ export function Toolbar() {
                   const gzippedBlob = await compressToGzip(binaryData);
 
                   // 3. 下载
-                  const url = URL.createObjectURL(gzippedBlob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = `color_compression_${Date.now()}.ftx.gz`;
-                  a.click();
-                  URL.revokeObjectURL(url);
+                  const fileName = `color_compression_${Date.now()}.ftx.gz`;
+                  const bytes = new Uint8Array(await gzippedBlob.arrayBuffer());
+                  await saveExportFile(fileName, fileName, bytes);
 
                   console.log('[极致压缩] 导出成功', result);
                   alert(`极致压缩完成！共 ${result.regionCount} 个区域`);
@@ -686,12 +683,9 @@ export function Toolbar() {
                   const binary = packMultiFrameToBinary(exportedPalette, exportFrames, enableFramePrediction);
                   const compressToGzip = (await import('../utils/binaryCompression')).compressToGzip;
                   const gzipped = await compressToGzip(binary);
-                  const url = URL.createObjectURL(gzipped);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = `multiframe_export_${Date.now()}.ftx3.gz`;
-                  a.click();
-                  URL.revokeObjectURL(url);
+                  const fileName = `multiframe_export_${Date.now()}.ftx3.gz`;
+                  const bytes = new Uint8Array(await gzipped.arrayBuffer());
+                  await saveExportFile(fileName, fileName, bytes);
                   alert(`导出成功！${exportFrames.length} 帧，${exportedPalette.length} 色，预测: ${enableFramePrediction ? '启用' : '禁用'}`);
                 } catch (err) {
                   console.error('[多帧导出] 失败:', err);

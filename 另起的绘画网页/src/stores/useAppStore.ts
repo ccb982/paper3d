@@ -15,6 +15,7 @@ import { mergeTinyRegions } from '../core/refineResiduals';
 import { parseImportedFluidConfig, serializeFluidConfigToJSON, defaultFluidRuntime, mapSourcesIntoRegion, inverseMapSourcesFromRegion, transformSourcesToBboxLocal } from '../fluid/fluidConfigIO';
 import { regionWorkerPool } from './regionWorkerPool';
 import type { RegionDetectionRequest, RegionDetectionResponse } from '../types/regionWorker';
+import { saveExportFile } from '../vfx/exportFolder';
 
 export interface SharedBaseColor {
   id: number;
@@ -1969,17 +1970,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       regionEntities: [],
     };
 
-    const blob = new Blob([JSON.stringify(exportData, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `drawing-export-${Date.now()}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    const fileName = `drawing-export-${Date.now()}.json`;
+    void saveExportFile(
+      `json/${fileName}`,
+      fileName,
+      new TextEncoder().encode(JSON.stringify(exportData, null, 2)),
+      'application/json',
+    );
   },
 
   /** 纯导出区域注释数据的 JSON（按图层分组，不含图形/点注释等） */
@@ -2031,21 +2028,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       })),
     };
 
-    const blob = new Blob([JSON.stringify(exportData, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
     // ★ 文件名：自定义（清洗非法字符 + 补 .json 后缀）；缺省 = 时间戳自动命名
     const clean = (filename ?? '').replace(/[\\/:*?"<>|\x00-\x1f]/g, '').trim();
-    a.download = clean.length > 0
+    const fileName = clean.length > 0
       ? (clean.toLowerCase().endsWith('.json') ? clean : `${clean}.json`)
       : `region-annotations-export-${Date.now()}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    void saveExportFile(
+      `json/${fileName}`,
+      fileName,
+      new TextEncoder().encode(JSON.stringify(exportData, null, 2)),
+      'application/json',
+    );
   },
 
   importRegionAnnotationsJson: (jsonText) => {

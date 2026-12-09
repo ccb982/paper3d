@@ -1,8 +1,8 @@
-# VFX 特效语法与格式设计（v0.3）
+# VFX 特效语法与格式设计（v0.8）
 
 > 归属：`另起的绘画网页` / 目标消费方：`全新的游戏` 运行时
 > 状态：草案（先跑通一个标杆爆炸，再补全）
-> 更新：2026-12-09 · **v0.6**（新增：§26 生产工作流（原子 / 预设 / 特效包）与开工计划）
+> 更新：2026-12-09 · **v0.8**（新增：§28 发射与生命周期 / §29 力场与碰撞 / §30 对齐与排序 / §31 编辑器操作层；统一节点上限与 type 口径）
 
 ---
 
@@ -221,9 +221,22 @@ node <id> {
   color         ramp(t:#rrggbbaa, ...)
   warp          { mode noise|flow|radial  amount valuecurve(...)  freq <n>  speed <n> }
   blend         add | normal | screen | multiply
-  matte         "<layerId>"              # 轨道遮罩：用另一层的 alpha 裁切
+  matte         "<layerId>"              # 轨道遮罩：用另一层的 alpha/luma 裁切
+  matteMode     alpha | luma              # 默认 alpha（§9.1）
   softness      <0..1>
-  depth         on | off
+  depth         on | off                 # on = 深度测试开、深度写关（§30）
+  axis          (x, y, z)                # 仅 space axis 必填（§6.1）
+
+  # 行为通道（全部可选；详见 §28–§30）
+  play          { ... }                  # once|loop|pingpong / rate / startDelay / prewarm
+  emit          { ... }                  # 发射率 / 距离 / 爆发 / maxAlive
+  events        { on birth|death|collision spawn "<presetId>" }
+  force         { ... }                  # 重力 / 风 / 涡旋 / 湍流
+  collide       { ... }                  # 平面 / 球体碰撞
+  align         view | world | local | facing | velocity
+  sort          distance | oldest | newest
+  bounds        { center (x,y,z)  radius <m> }
+  modifiers     [ glow | blur | echo | displace ]   # 固定效果栈，见 §31.5
 
   params { ... }
 }
@@ -258,7 +271,7 @@ world = M_spawn(position, rotation, scale)
 - **朝向**（quad 的 facing）在位置之后决定：
   - `space billboard`：朝向替换为**面向相机**；位置仍走链。
   - `space ground`：朝向固定为 XZ 平面（+Y 法线）；位置走链。
-  - `space axis`：朝向由 `params.axis` 指定；位置走链。
+  - `space axis`：朝向由节点 `axis` 字段指定（§6 公共头）；位置走链。
 - `node.rot` 是**绕节点自身朝向轴**的旋转，在 billboard/ground 之后应用。
   （所以烟绕视线转、地面贴片绕 Y 转，不会因为 billboard 而变成绕世界轴。）
 
@@ -297,6 +310,8 @@ world = M_spawn(position, rotation, scale)
 | `decal` | 地面贴片 | `groundAlign` `fade` | `ftx` |
 
 > 新增 type = uber-shader 加固定分支 + 更新本表，**不允许自定义 shader**。
+> **权威清单**：以 §25.4 的 `NodeType` 联合类型 + §27.2 的节点模型为准；本表为能力说明。
+> `shape` 仍是预留 type，**不进入** `NodeType` 联合类型（默认走烘焙，见下方预留说明）。
 
 > ★ **预留 type（v0.3）**：`shape` —— **矢量轮廓 + 外扩/扭曲/自旋**（编辑器 `EffectShapeDef` 那套）。
 > **默认不实现**：轮廓动画按 §12 **烘成 FTX 帧序列**，落在 `sheet` / `decal` 上（零额外 draw、零额外采样）。
@@ -383,6 +398,7 @@ node ring {
 - 被引用层必须**先声明**；编译器按声明顺序建依赖，成环直接报错。
 - 成本：+1 次采样，0 额外 draw。
 - 用途：环形烟、能量罩、被形状约束的火焰。
+- `matteMode alpha | luma`（§6 公共头）：默认 `alpha`；`luma` 用被引用层的亮度当遮罩，适合"用火焰自身形状裁烟"。
 
 ### 9.2 分组
 
@@ -574,6 +590,7 @@ overdraw  = 同时可见层数
 > - 下表的分档纹理与 1.31× 显存/体积结论**作废**，仅保留备查。
 > - 导出器只需给节点标 `importance`，由运行时决定"生成 / 不生成"。
 > 详见 §25.8-4。
+> `importance` 只有 `0 | 1`：`0` = L2（**不生成**），`1` = L0/L1（生成）。L0/L1 由运行时按"距离 + 是否受击"在生成后内部选择，**不写进文件**。
 
 **为什么不用 mipmap**：mip 只按**距离**降采样，它不懂"远处那个敌人正在被我打，必须有反馈"。
 特效又是短寿命、局部、一次性的，生成 mip 的 CPU/显存成本换不来同等收益。
@@ -739,7 +756,7 @@ vfx 2 "lance_a" {
 - 阶段可重叠（`at` 自由）；总时长 = `duration`。
 - 阶段内节点仍受 §6 公共头约束（曲线、色带、matte…）。
 - 成本：**0 额外 draw**（阶段只是"同一批节点的时间窗"）；编译期按 blend 合并 draw。
-- 阶段数 ≤ 8；每阶段节点数 ≤ 12（编译期检查，超限拒绝导出）。
+- 阶段数 ≤ 8；每阶段节点数 ≤ 6；一个 effect 合计 ≤ 12 节点（与 §26.4 的 `MAX_NODES` 一致，编译期检查，超限拒绝导出）。
 
 ---
 
@@ -1130,6 +1147,24 @@ gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 | §26 | **新增**：生产工作流（形状原子 / 类型预设 / 特效包三层）+ 数据契约 + 合并规则 + 开工计划（A1→C） |
 | §23.2 | 多特效包的纹理改为**按 effect 拆卷**（`textures/vfx_<effectId>.ftx3.gz`），一份卷仍 ≤254 色 |
 
+### v0.7
+
+| 章节 | 变更 |
+|---|---|
+| §27 | **新增**：几何通道 + 纹理通道（参数型特效也能贴纹理；UV 映射表；采样预算；编辑器与运行时契约） |
+| §26.1 / §26.6 | 修正"preset 无纹理"的口径：preset 可带**纹理槽**，但不携带独立帧，只引用共享纹理 / atom 槽 |
+
+### v0.8
+
+| 章节 | 变更 |
+|---|---|
+| §28 | **新增**：发射与生命周期（emit / play / events 子发射器 / shape 发射形状 / 继承速度） |
+| §29 | **新增**：力场与碰撞（force / collide；平面、球体近似；湍流 LUT） |
+| §30 | **新增**：渲染对齐与排序（align / stretch / sort / pivot / bounds） |
+| §31 | **新增**：编辑器操作层（曲线编辑器 / 时间轴 / precomp / 遮罩 / 效果栈 / 预设库 / 成本仪表） |
+| §6 / §6.1 / §7 / §9.1 | 统一公共头：`matteMode`、`axis`、`depth` 语义；type 权威清单指向 `NodeType` |
+| §13.2 / §25.4 / §26.4 / §27.2 | 统一节点上限为 **effect ≤ 12、单阶段 ≤ 6**；§27 节点模型补 `flash`；`shape` 明确为预留 |
+
 ---
 
 ## 25. 编辑器升级设计（v0.4 定稿 · v0.5 补预算模型）
@@ -1186,7 +1221,7 @@ src/vfx/
 ### 25.4 数据模型
 
 ```ts
-type NodeType = 'flash'|'ring'|'sheet'|'smoke'|'spark'|'debris'|'decal'|'lightning'|'ribbon';
+type NodeType = 'flash'|'ring'|'sheet'|'smoke'|'spark'|'debris'|'decal'|'lightning'|'ribbon';  // 9 种；'shape' 为预留，不进入联合类型
 
 interface Keyframe { t: number; v: number; i?: [number, number]; o?: [number, number] }
 interface Curve { keys: Keyframe[]; easing?: 'linear'|'easeIn'|'easeOut'|'expoOut' }
@@ -1246,7 +1281,7 @@ interface VfxDoc {
 
 | 项 | 决定 |
 |---|---|
-| 节点上限 | `MAX_NODES` 在组装 shader 时**按实际节点数注入**（不恒为 6） |
+| 节点上限 | `MAX_NODES` 在组装 shader 时**按实际节点数注入**（不恒为 12） |
 | 静态量 | `at / scale / rot / atlasRect / nodeType / blend / frame` 挂**顶点属性**（每节点 4 顶点一份，不占 uniform） |
 | 时变量 | `alpha / hue / residualGain / uvScroll / uvRot / uvScale` 走 uniform 数组（≈ 6 节点 × 8 标量 ≈ 12 vec4） |
 | 曲线求值 | **CPU 侧求值**后写标量 uniform ⇒ 0 额外采样、不怕 uniform 超限 |
@@ -1417,11 +1452,13 @@ xxx.scene.zip
 | 概念 | 在哪做 | 含什么 | 有纹理？ | 运行时是否保留 |
 |---|---|---|---|---|
 | **形状原子 atom** | 基础页面 | 轮廓 + FTX 帧 + 默认 scale/alpha/color | **有**（自己的帧） | ❌ 导出时展开成 `node` |
-| **类型预设 preset** | 基础页面 | `type` + 参数模板（环宽、条带路径、尾气参数） | **无**，或共享图集 | ❌ 只在编辑器内存在 |
-| **特效 effect** | 新页面 | 节点序列 + `start/life` + 曲线 + `post` | 引用 atom 的纹理 | ✅ `vfx.json.effects[]` |
+| **类型预设 preset** | 基础页面 | `type` + 参数模板（环宽、条带路径、尾气参数）+ **纹理槽** | **可选**：共享噪声条 / 图集 / atom 槽；不各带独立帧 | ❌ 只在编辑器内存在 |
+| **特效 effect** | 新页面 | 节点序列 + `start/life` + 曲线 + `post` | 引用 atom / 共享纹理 | ✅ `vfx.json.effects[]` |
 
 ★ **"环状 / 条带尾气"是 preset，不是 atom**。它们是 `ring` / `ribbon` 的参数模板，
-不该各带一张纹理；否则摆 20 个环就多 20 份图。对应 §8.4 的 `preset/use/variant`。
+**不该各带一张独立帧**；否则摆 20 个环就多 20 份图。
+但它们**可以共用一张可平铺纹理**（v0.7 修正，见 §27）——共享的是同一份纹理，不是每个实例一份。
+对应 §8.4 的 `preset/use/variant`。
 
 ### 26.2 职责边界
 
@@ -1528,7 +1565,7 @@ interface VfxPreset {
 1. **帧布局**：按统一 cell（256² / 512²）排图集，2×2 / 4×4 / 8×8；
 2. **重写引用**：`tex.base.frame` → `tex.base.atlas (u,v,w,h)`，`residual` / `flow` / `mask` 同理；
 3. **调色板合并**：同 effect 内原子调色板求并集；**超 254 色 → 拒绝导出**并提示拆 effect；
-4. **节点上限**：一个 effect ≤ 6 节点（`MAX_NODES`），原子 + 预设合计超限 → 拒绝；
+4. **节点上限**：一个 effect ≤ 12 节点（`MAX_NODES`），单阶段 ≤ 6 节点（§13.2）；原子 + 预设合计超限 → 拒绝；
 5. **时间换算**：时间轴上的放置位置 → `node.start`；原子自带 `life` 可拉伸；
 6. **blend 分组**：同一 effect 内按 `blend` 归组（instanced 单独），产出 `budget.draws`。
 
@@ -1557,7 +1594,7 @@ interface VfxPreset {
 |---|---|---|
 | 1 | **atom 不作为运行时概念**，导出时展开成扁平 `node` | 运行时零新增语义，不违反 §16；atom 只活在编辑器 |
 | 2 | **纹理按 effect 拆卷**，不按包共用 | 254 色上限；也避免跨技能抢色位 |
-| 3 | **环 / 条带尾气是 preset，不是 atom** | 它们不需要独立纹理，走 `type` + 参数 |
+| 3 | **环 / 条带尾气是 preset，不是 atom** | 它们不携带独立帧，但可绑定共享纹理槽（v0.7，§27） |
 | 4 | **预览读导出产物** | 导出器有 bug 会立刻暴露，同时验证包能被运行时读取 |
 
 ### 26.7 验收基线（观感下限，性能优先）
@@ -1579,6 +1616,527 @@ interface VfxPreset {
 | 多 effect 同屏 | 单个 budget 管不到全局 | 运行时另设"同时最多 N 个特效实例"，不写进 `vfx.json` |
 | 曲线固定 32 点 | 短 life 也采 32 点 | 无害；后续可按 life 自适应，不改格式 |
 | 预设与原子职责漂移 | 把"带纹理的东西"做成 preset | 代码评审用 §26.1 的表判定 |
+
+---
+
+## 27. 几何通道 + 纹理通道（v0.7）
+
+### 27.0 一句话
+
+**参数型与纹理型不是两类特效，而是同一节点的两个正交通道**：
+`type` 决定几何与 UV，`tex` 决定外观；两者可以独立开关。
+
+### 27.1 为什么要修正 v0.6
+
+v0.6 把 preset 定义成"无纹理，走 type + 参数"，结果是环 / 火花 / 条带只能画纯色，观感简陋。
+实测：环加一张可平铺噪声条，成本 **+1 采样、0 额外 draw、0 调色板占用**（rgba 不进 FTX 调色板）。
+所以纹理不是"纹理型专属"，而是**每个节点的可选通道**。
+
+| 错误口径（v0.6） | 修正（v0.7） |
+|---|---|
+| 参数型 = 无纹理 | 参数型 = 默认无纹理，但随时可贴 |
+| 纹理型 / 参数型 二选一 | 同一节点：几何 + 纹理 两个通道 |
+| preset 不带纹理 | preset 带**纹理槽**（可为 `none`），但不带独立帧 |
+
+### 27.2 节点模型
+
+```
+node <id> {
+  type  flash | ring | sheet | ribbon | spark | lightning | smoke | decal | debris
+
+  # 几何通道：type 专属参数
+  params { width / segments / path / count / ... }
+
+  # 纹理通道：可选
+  tex {
+    mode  none | rgba | atlas | ftx      # none = 纯几何，0 采样
+    uv    auto | polar | length | instance | planar
+    slot  "<textureId>"                  # 共享纹理 / atom 纹理槽
+    atlas (cols, rows)                   # mode = atlas
+    tile  (u, v)                         # 平铺次数
+    tint  #rrggbbaa
+    scroll / rot / scale valuecurve(...) # 复用 §6 的 UV 动画
+  }
+}
+```
+
+- `mode: none`：纯 SDF / 几何，零采样（环可先这样，再逐步加纹理）；
+- `mode: rgba | atlas`：**1 采样**，不进调色板；
+- `mode: ftx`：**2 采样**，走 `base + residual` 解算（§4.1）；
+- `type` 只决定"怎么长"，`tex` 决定"长什么样"，两者互不排斥。
+
+### 27.3 UV 映射表（type 决定，纹理只负责内容）
+
+| type | UV 生成 | 建议纹理 | 额外采样 | 额外 draw |
+|---|---|---|---|---|
+| `ring` | u = 角度，v = 径向 | 横向可平铺噪声条 / 裂纹条 | +1（rgba） | 0 |
+| `ribbon` | u = 沿长度，v = 横向 | 可平铺拖尾条 | +1 | 0 |
+| `lightning` | u = 沿折线，v = 横向 | 电弧亮带 | +1 | 0 |
+| `spark` | 实例索引 → 图集格子 | 4×4 小图集 | +1 | 0 |
+| `sheet` | u, v 平面 | FTX 原子 / 常规贴图 | +2（ftx） | 0 |
+| `decal` | u, v = XZ 平面 | 地面 FTX | +2 | 0 |
+| `smoke` | u, v 平面 + `flow` | FTX 帧序列 | +2~3 | 0 |
+
+★ **一张噪声条可以同时给环、条带、闪电用**：1 份纹理、3 个节点、+3 采样、0 额外 draw。
+这就是"参数型美化"最省的做法——共享纹理，而不是每个特效各烘一张。
+
+### 27.4 采样预算（与 §11.3 / §11.4 对齐）
+
+实测组合示例：
+
+```
+ring(1) + ribbon(1) + spark(1) + sheet(2) + decal(2) = 7 ≤ 8   ✅
+```
+
+规则：
+
+1. **参数型默认 `rgba / atlas`**（1 采样）；只有需要颜色解算 / 换色时才用 `ftx`；
+2. 一个 effect 内 **`ftx` 节点最多 3 个**（3×2 = 6，留 2 采样给参数型）；
+3. `mode: none` 的节点不占采样，可以放心做纯几何底；
+4. 超预算 → 导出器拒绝，并指出是哪个节点（§26.4）。
+
+### 27.5 三层概念的修正
+
+| 概念 | v0.6 | v0.7 |
+|---|---|---|
+| **atom** | 纹理卷 + 固定 `sheet` 节点 | 纹理卷 + **可选骨架**；纹理可被任意 `type` 绑定，`sheet` 只是默认 |
+| **preset** | `type` + 参数，无纹理 | `type` + 参数 + **纹理槽**（`none / 共享 / atom 槽`），仍不携带独立帧 |
+| **effect** | 节点序列 | 节点序列 + **绑定关系**（哪个节点用哪份纹理） |
+
+纪律不变：**不各带独立帧**；共享的是同一张可平铺纹理 / 图集，不是每个实例一份。
+
+### 27.6 编辑期数据（TS 草案）
+
+```ts
+export type TexMode = 'none' | 'rgba' | 'atlas' | 'ftx';
+export type UvMode = 'auto' | 'polar' | 'length' | 'instance' | 'planar';
+
+export interface NodeTexture {
+  mode: TexMode;
+  uv: UvMode;
+  slot?: string;                       // 共享纹理 id / atom 槽
+  atlas?: [number, number];            // cols, rows
+  tile?: [number, number];
+  tint?: [number, number, number, number];
+}
+
+export interface VfxPreset {
+  id: string;
+  name: string;
+  type: NodeType;                      // 几何通道
+  params: Record<string, number>;
+  texture: NodeTexture;                // ★ 纹理通道（v0.7 新增）
+  curves?: { scale?: Curve; alpha?: Curve; rot?: Curve };
+}
+```
+
+type 切换时的默认 UV：
+
+```ts
+const DEFAULT_UV: Record<NodeType, UvMode> = {
+  ring: 'polar', ribbon: 'length', lightning: 'length',
+  spark: 'instance', debris: 'instance',
+  sheet: 'planar', decal: 'planar', smoke: 'planar', flash: 'planar',
+};
+```
+
+### 27.7 运行时契约（共享 uber-shader）
+
+- **顶点阶段**：几何通道决定布局——环做极坐标展开、条带沿路径采样、火花读实例属性；
+- **片元阶段**：
+  ```
+  if (mode == none)        { 纯几何/程序化 }
+  else if (mode == rgba || mode == atlas) { 采样 1 次 }
+  else                     { FTX_COMPOSITE_GLSL（base + residual，2 采样） }
+  ```
+- UV 由 `type` 生成后传给片元，**纹理层不关心几何**；
+- 全部走固定分支，不新增 per-effect shader（§2）。
+
+### 27.8 编辑器落地（最小增量）
+
+| 步 | 文件 | 改动 |
+|---|---|---|
+| 1 | `src/vfx/model.ts` | 加 `TexMode / UvMode / NodeTexture / DEFAULT_UV`；`VfxPreset` 加 `texture` |
+| 2 | `src/vfx/presets.ts` | 每个预设加 `texture` 默认：环/条带/闪电 → 共享噪声条 `rgba`；火花 → `atlas`；烟雾/灼烧 → `ftx` |
+| 3 | `src/vfx/PresetPanel.tsx` | 预览按 UV 采样真实纹理；加「纹理」小节（mode / 来源 / 平铺 / 着色） |
+| 4 | `src/vfx/atomExport.ts` | 原子纹理卷加 `tileable` 与 `uvHint`，供任意 type 绑定 |
+| 5 | B1 检查器 | 形态 / 纹理**两段**，缺一不可 |
+
+### 27.9 验收
+
+1. 环、条带、闪电贴同一张噪声条后，视觉明显不再是纯色线；
+2. 采样数 ≤ 8，draw 数不变；
+3. `mode: none` 能退回纯几何，帧率一致；
+4. 同一张共享纹理在不同 type 上 UV 正确：环首尾无缝、条带沿长度流动、火花按格子取帧。
+
+### 27.10 共享 RGBA 纹理的打包（新增成员）
+
+参数型贴的是 **RGBA 纹理**，不属于 FTX 调色板体系，需要单独的成员：
+
+| 项 | 规则 |
+|---|---|
+| 文件 | `textures/vfx_rgba.png` —— 一张图集，包内所有 effect 共用 |
+| 索引 | `textures/vfx_rgba.json`：`{ "<slotId>": { "rect": [x,y,w,h], "tileable": true } }` |
+| 为什么不用 FTX | 参数型只要 1 采样、不需要调色板与换色；PNG 图集更直接，也不占 254 色 |
+| 换色 | 用节点 `tex.tint` 乘色（火环 → 冰环），仍不新增纹理 |
+| 红线 | **新成员**，不改旧 `frames.ftx3.gz`；运行时读不到就走旧路径 |
+| 尺寸 | 单张 ≤1024²；噪声条 256×64 即可，一张图集能放几十条 |
+
+加载顺序：`vfx_rgba.png` 只加载一次 → 绑定到 uber-shader 的 `uRgbaAtlas` → 每个节点用 `uv` 矩形采样。
+`vfx.json` 的每个 effect 增加可选字段 `"texAtlas": "textures/vfx_rgba.png"`。
+
+### 27.11 与 §26 的关系
+
+- **修正** §26.1 的 preset 行与 §26.6 决策 3（见上）；
+- **A2 升级**：从"无纹理预设"变为"带纹理槽的预设"，预览按 UV 采样；
+- **B1 硬要求**：检查器必须同时暴露几何与纹理两段，否则等于没支持两种类型；
+- **B2 增量**：导出时除 FTX 卷外，额外收集共享 RGBA 纹理并打成 `vfx_rgba.png` + 索引。
+
+---
+
+## 28. 发射与生命周期（v0.8）
+
+### 28.0 一句话
+
+节点可以只是一个"贴片在 `start/life` 内播曲线"，也可以是一个**发射器**：
+按速率 / 距离 / 爆发持续生成粒子，支持循环、预热、生命周期事件；事件可再触发子特效。
+
+### 28.1 现状与缺口
+
+| 能力 | v0.7 现状 | 后果 |
+|---|---|---|
+| 持续发射 | 只有 `spark/debris` 的固定 `count` | 做不了火焰、雨、持续法阵 |
+| 爆发 / 多段 | 只能靠 `seq` 时间窗 | 做不了"命中瞬间 12 颗火星" |
+| 循环 / 预热 | 无 | 做不了开局就有的火焰、无缝循环 |
+| 生命周期事件 | 无 | 做不了"爆炸 → 烟 + 余烬"的因果链 |
+| 发射形状 / 方向 | 只有 `at` + `spread` | 做不了枪口、锥形喷发、地面环形爆发 |
+| 继承速度 | 无 | 命中特效不会跟随攻击方向 |
+
+### 28.2 发射器
+
+```
+node embers {
+  type spark
+  life rand(0.4, 0.8)
+  emit {
+    mode continuous            # burst | continuous | distance
+    rate 40                    # continuous：个/秒
+    distance 2                 # distance：个/米
+    bursts [ (0, 12), (0.08, 6) ]   # burst：t 秒 + 数量
+    loop on
+    prewarm 0.5                # 仅 loop；生成时先跑 0.5s
+    startDelay 0
+    maxAlive 64
+  }
+  shape {
+    kind cone                  # point | sphere | cone | box | line | mesh
+    radius 0.15
+    angle 25deg                # cone 半角
+    direction (0, 1, 0)        # 发射主轴
+  }
+  inheritVelocity 0.5          # 0..1，继承 spawn 传入的速度
+}
+```
+
+- `count` 保留：等价于 `mode burst + bursts[(0, count)]`，旧写法不破坏。
+- `maxAlive` 必须写；超出后**先杀最老**，不新增 draw。
+- `shape.mesh` 只允许引用包内预制小网格；没有网格时退化为 `sphere`。
+- `life` 在发射器里允许 `rand(a, b)`（逐粒子随机），在普通贴片节点里仍是标量。
+
+### 28.3 播放时间语义
+
+```
+play {
+  mode once | loop | pingpong   # 默认 once
+  rate 1                        # 时间缩放
+  startDelay 0
+  prewarm 0                     # 仅 loop
+}
+duration 0.9                    # once：总生命周期；loop：一轮时长
+```
+
+- `once`：`duration` 后销毁。
+- `loop`：按 `duration` 循环，`prewarm` 让生成瞬间已在循环中段。
+- `pingpong`：正放-倒放，适合呼吸 / 脉冲。
+- 节点级 `life` 仍表示单个粒子 / 贴片的寿命；与 `duration / loop` 不冲突。
+
+### 28.4 生命周期事件（子发射器）
+
+```
+events {
+  on birth      spawn "muzzle_flash"
+  on death      spawn "ember_puff"
+  on collision  spawn "decal_scorch"
+}
+```
+
+规则：
+
+- `spawn` 只能引用 `preset` 或 `atom`；展开后仍是本 effect 内的扁平节点。
+- 子发射器继承父实例的世界变换与 `inheritVelocity` 比例。
+- **递归深度 ≤ 2**（爆炸 → 烟 → 余烬，不能再往下），编译期检查，防成本爆炸。
+- 事件不新增 draw 类型；子发射器按自身 `blend` 组归并。
+- `on collision` 只在 §29 开启 `collide` 时有效。
+
+### 28.5 成本
+
+```
+maxAlive   = rate × life              # continuous
+           = Σ bursts.count + count   # burst
+instances  = Σ maxAlive（所有发射器）
+overdraw   = 最大同时可见粒子覆盖面积 × 层数
+```
+
+- 粒子预算按 `maxAlive` 计，不按 `rate`；`rate` 高但 `life` 短不炸预算。
+- 子发射器按**父 maxAlive × 子 maxAlive × 深度**估算，深度 ≤2 是硬门。
+- 超限拒绝导出，并指出节点名（§26.4）。
+
+### 28.6 对标
+
+| AE / Unity | 我们的字段 |
+|---|---|
+| Unity Emission（rate / distance / bursts） | `emit.mode / rate / distance / bursts` |
+| Unity Main（looping / prewarm / start delay / simulation speed） | `play.mode / prewarm / startDelay / rate` |
+| Unity Sub Emitters（birth / death / collision / trigger） | `events.on ... spawn` |
+| Unity Shape（sphere / cone / box / mesh / edge） | `shape.kind / radius / angle / direction` |
+| Unity Inherit Velocity | `inheritVelocity` |
+| Particular birth rate + burst + aux particles | `emit` + `events` |
+
+---
+
+## 29. 力场与碰撞（v0.8）
+
+### 29.0 一句话
+
+粒子运动 = **初速 + 力场 + 碰撞**。v0.7 只有重力和阻力标量，做不出风、涡旋、湍流和落地反弹。
+
+### 29.1 力场
+
+```
+force {
+  gravity (0, -9.81, 0)
+  wind (1, 0, 0)
+  drag 0.1
+  vortex { axis (0,1,0) strength 2 radius 0.6 }
+  attractor { at (0,1,0) strength 3 }
+  turbulence { strength 1.5 freq 3 octaves 2 scroll (0.1,0.2) }
+  limitSpeed 20
+}
+```
+
+- `gravity / wind / drag` 是常量项，VS 闭式解，CPU 零模拟。
+- `vortex / attractor / turbulence` 是空间相关项，不能闭式：
+  - 粒子数 ≤ 32：CPU 每帧积分（仍便宜）；
+  - 粒子数 > 32：预烘 3D 噪声 LUT（§29.5），VS 采样。
+- `limitSpeed` 夹住速度，防止湍流把粒子吹飞。
+
+### 29.2 碰撞
+
+```
+collide {
+  mode plane | sphere | none      # 默认 none
+  plane { normal (0,1,0) offset 0 }
+  sphere { at (0,1,0) radius 1 }
+  bounce 0.4
+  dampen 0.2
+  lifetimeLoss 0.1
+  minKillSpeed 0.5
+  spawnOnHit "decal_scorch"
+}
+```
+
+- 只做**平面 / 球体**，不做 mesh / world 碰撞（移动端不引物理引擎）。
+- `debris.bounce` 参数废弃，统一走 `collide.bounce`（§29.4）。
+- `spawnOnHit` 复用 §28.4 的事件规则，递归深度同样 ≤2。
+
+### 29.3 取舍
+
+| 不做 | 原因 | 替代 |
+|---|---|---|
+| mesh / 世界碰撞 | 需要物理 / 加速结构，超预算 | 平面 + 球体近似 |
+| 粒子间碰撞 | O(n²) 或 GPU compute | 不做 |
+| 刚体联动 | 需要物理世界 | 只做视觉反弹 / 消散 |
+| 软粒子（深度淡出） | 需要深度 RT | 不做（§22.4） |
+
+### 29.4 兼容修正
+
+- `debris.bounce` 保留为**只读别名**：导出时映射到 `collide.bounce`，新文件不再写这个字段。
+- 未写 `collide` 的旧文件行为不变（无碰撞，仅重力）。
+
+### 29.5 成本
+
+| 项 | 成本 | 控制 |
+|---|---|---|
+| 常量力场 | VS 算术，0 采样 | 免费 |
+| 湍流 LUT | +1 采样/粒子 | 只在 >32 粒子时开 |
+| CPU 积分 | ≤32 粒子 × 常数 | 可忽略 |
+| 碰撞 | 每粒子 1 次平面 / 球体判定 | 只对 `collide.mode != none` 的节点 |
+
+### 29.6 对标
+
+| AE / Unity | 我们的字段 |
+|---|---|
+| Unity Force over Lifetime | `force.gravity / wind` |
+| Unity Noise | `force.turbulence` |
+| Unity External Forces（风区） | `force.wind` |
+| Particular Physics（gravity / wind / spherical / bounce） | `force` + `collide` |
+| Unity Collision（plane / world / bounce / dampen） | `collide.mode = plane` |
+
+---
+
+## 30. 渲染对齐与排序（v0.8）
+
+### 30.0 一句话
+
+同一个粒子，**怎么朝向、按什么顺序画、剔除边界多大**，决定它是"火花"还是"方块"。
+
+### 30.1 对齐
+
+```
+align view | world | local | facing | velocity
+stretch valuecurve(...)     # 仅 align velocity：0=不拉长，1=按速度拉满
+pivot (0.5, 0.5)            # 0..1，贴片旋转中心
+```
+
+| align | 行为 | 典型用途 |
+|---|---|---|
+| `view` | 面向相机（默认） | 烟雾、闪光 |
+| `world` | 固定世界朝向 | 地面贴片、碎片 |
+| `local` | 跟随节点旋转 | 挂点特效 |
+| `facing` | 朝向速度方向但保持上方向 | 火焰、喷射 |
+| `velocity` | 沿速度拉伸（stretched billboard） | 火花、雨、拖尾 |
+
+### 30.2 排序与深度
+
+```
+sort distance | oldest | newest    # 默认 distance
+sortingFudge 0                     # 越小越先画
+depth on | off                     # on = 深度测试开、深度写关；off = 不测不写
+```
+
+- 透明对象**永远不写深度**；`depth` 只控制"是否做深度测试"。
+- 同一发射器内按 `sort` 排序；跨节点按 `blend` 分组后再按 `sortingFudge`。
+- 跨 effect 的全局排序不保证；需要严格前后关系时用 `renderQueue`（可选扩展）。
+
+### 30.3 边界与剔除
+
+```
+bounds { center (0, 0.5, 0)  radius 1.2 }
+```
+
+- 有粒子的节点必须给 `bounds`；不给则导出器按 `emit` 的最大位移自动估算。
+- 边界参与视锥剔除；粒子飞出边界会**提前消失**，所以宁大勿小。
+- `bounds` 不计入 draw / 采样预算。
+
+### 30.4 对标
+
+| AE / Unity | 我们的字段 |
+|---|---|
+| Unity Renderer：Render Alignment | `align` |
+| Unity Renderer：Stretched Billboard | `align velocity` + `stretch` |
+| Unity Renderer：Sort Mode / Sorting Fudge | `sort` / `sortingFudge` |
+| Unity Renderer：Pivot | `pivot` |
+| Unity Renderer：Bounds | `bounds` |
+| AE：Motion Blur / Frame Blending | `align velocity + stretch`（局部替代，不做全屏） |
+
+---
+
+## 31. 编辑器操作层（v0.8）
+
+### 31.0 一句话
+
+前面写的是"格式和运行时"；这一节写"编辑器怎么让人做得快"。
+目标是 **AE 的操作手感、Unity 的模块化参数**，但只保留能进预算的部分。
+
+### 31.1 曲线编辑器（Graph Editor）
+
+- 关键帧手柄：`i/o` 贝塞尔（数据已在 §8.2）。
+- 支持 `hold`（阶跃）、`linear`、`ease`；支持**分轴曲线**（位置 / 缩放 / 旋转 / 颜色各自独立）。
+- 复制 / 粘贴曲线、曲线预设（先做 `expoOut`、`bounce`）。
+- 曲线编辑器实时显示"当前时间 → 值"，并同步到预览。
+
+### 31.2 时间轴
+
+| 能力 | 说明 |
+|---|---|
+| loop 预览 | 整段循环播放，不等 `duration` 结束 |
+| markers | 标记蓄力 / 释放 / 持续 / 收尾，可吸附 |
+| snap | 节点起止、markers、播放头互相吸附 |
+| onion skin | 前后帧半透明叠加，调节奏用 |
+| region playback | 只播选中时间段 |
+| time remap | 节点级时间重映射（曲线） |
+| playback rate | 0.25x / 0.5x / 1x，调细节用 |
+
+### 31.3 图层 / 节点操作
+
+- solo / mute / lock，颜色标签。
+- 多选、复制、批量改 `blend` / `importance`。
+- **precomp（预合成）**：把一组节点封装成可复用的 `group` / `preset`，双击进入编辑；导出时展开。
+- 对齐 / 分布（多选节点按包围盒对齐）。
+
+### 31.4 遮罩
+
+- `matteMode alpha | luma`（§9.1）。
+- feather（软边）、expansion（扩张 / 收缩）。
+- 遮罩来源必须是"已声明且更早"的节点；跨 group 用 `groupId.nodeId`（§21-2）。
+
+### 31.5 每节点效果栈（固定 modifier）
+
+```
+modifiers [
+  { kind glow   intensity 0.6  radius 0.08 }
+  { kind blur   radius 0.02 }
+  { kind echo   count 3  delay 0.03  alpha 0.4 }
+  { kind displace { mode noise  amount 0.1 } }
+]
+```
+
+- **封闭列表**：`glow / blur / echo / displace` 四种，不做自定义 shader。
+- 每个 modifier 计入 §11.7 预算：`glow / echo` 各 +1 层（overdraw），`blur / displace` 各 +1 采样。
+- 默认全关；不做全屏版本（§22.4）。
+
+### 31.6 预设库
+
+- 搜索、标签、收藏、缩略图。
+- 导入 / 导出单个 `preset` / `atom`（JSON + 纹理卷）。
+- 预设卡片直接显示采样 / draw 成本，超预算标红。
+
+### 31.7 成本仪表
+
+- 实时显示 `draws / instances / samples / overdraw`。
+- 超限时高亮具体节点，并给"一键关闭 `matte` / `flow` / 减层"的建议。
+- 预算门在导出前再算一次（§11.7 / §26.4）。
+
+### 31.8 预览
+
+- 背景：黑 / 棋盘 / 亮（已有）。
+- 曝光 / ACES、相机距离、安全框、地面网格。
+- **预览必须吃导出产物**（§25.9 S0 硬验收），不读内存模型。
+
+### 31.9 工程能力
+
+- 撤销 / 重做、自动保存、版本历史。
+- 节点 / 预设 / effect 的复制、重命名、删除确认。
+- 导入旧 `atom.json` 时做版本校验，过新则拒绝（§1.3）。
+
+### 31.10 落地优先级
+
+| 阶段 | 内容 | 验收 |
+|---|---|---|
+| **M0** | 曲线编辑器 + 时间轴 loop / markers / snap | 能改曲线、能循环预览 |
+| **M1** | 图层操作 + precomp + 遮罩 alpha/luma | 能复用一组节点、能做 luma 裁切 |
+| **M2** | 效果栈 + 预设库搜索 / 标签 | 能叠 glow/echo 且预算正确 |
+| **M3** | 成本仪表 + 预览安全框 | 超限能定位到节点 |
+
+### 31.11 验收
+
+1. 改一条曲线能即时看到预览变化；
+2. loop 预览不闪断；
+3. precomp 展开后与直接摆节点结果一致；
+4. luma matte 与 alpha matte 都能正确裁切；
+5. 打开 glow/echo 后预算数字同步增加，超限拒绝导出；
+6. 成本仪表能指出具体节点。
+
 
 
 

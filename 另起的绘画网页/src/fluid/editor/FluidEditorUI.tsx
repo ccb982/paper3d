@@ -6,6 +6,7 @@ import { useAppStore } from '../../stores/useAppStore';
 import { getAdaptiveBlockIndex, getRangeForBlock, unpackRGB565, uint8ToBase64 } from '../../core/ftxCore';
 import { hslToRgb } from '../../utils/colorCompressor';
 import { buildRegionWallMask, packToBits } from './regionWallMask';
+import { saveExportFile } from '../../vfx/exportFolder';
 
 // ============================================================
 // 子组件：操作面板（鼠标点击注入模式）
@@ -4394,16 +4395,13 @@ export const FluidEditorUI: React.FC = () => {
               }
             }
 
-            const json = JSON.stringify(recipe, null, 2);
-            const blob = new Blob([json], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `fluid-config-${Date.now()}.json`;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
+            const fileName = `fluid-config-${Date.now()}.json`;
+            void saveExportFile(
+              `json/${fileName}`,
+              fileName,
+              new TextEncoder().encode(JSON.stringify(recipe, null, 2)),
+              'application/json',
+            );
           }}
         />
 

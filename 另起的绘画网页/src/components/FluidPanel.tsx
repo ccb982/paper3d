@@ -3,6 +3,7 @@ import { useAppStore } from '../stores/useAppStore';
 import { useShallow } from 'zustand/react/shallow';
 import type { InjectionConfig } from '../fluid/FluidSolver';
 import { defaultFluidConfig } from '../fluid/FluidSolver';
+import { saveExportFile } from '../vfx/exportFolder';
 
 // ============================================================
 // FluidPanel —— 侧边栏流体控制面板
@@ -139,13 +140,12 @@ export function FluidPanel() {
       .sort((a: import('../types').Layer, b: import('../types').Layer) => (a.displayId || 0) - (b.displayId || 0));
 
     const download = (payload: any, filename: string) => {
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
+      void saveExportFile(
+        `json/${filename}`,
+        filename,
+        new TextEncoder().encode(JSON.stringify(payload, null, 2)),
+        'application/json',
+      );
     };
 
     if (frameLayers.length > 1) {

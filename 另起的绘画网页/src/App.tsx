@@ -8,7 +8,35 @@ import { FluidEditorUI } from './fluid';
 import { BaseColorEditor } from './components/BaseColorEditor';
 import { FluidPanel } from './components/FluidPanel';
 import { EffectPanel } from './vfx/EffectPanel';
+import { VfxStage, type PreviewKind } from './vfx/VfxStage';
+import { saveExportFile } from './vfx/exportFolder';
 import { exportMainCanvasAssetBundle } from './assetBundle/assetBundleExport';
+
+/** 抓取右侧主画布（2D + WebGL 叠加层）合成快照，供大预览复用 */
+async function captureMainCanvasSnapshot(): Promise<HTMLImageElement | null> {
+  const base = document.getElementById('main-canvas') as HTMLCanvasElement | null;
+  if (!base || !base.width || !base.height) return null;
+  const w = base.width, h = base.height;
+  const composite = document.createElement('canvas');
+  composite.width = w;
+  composite.height = h;
+  const ctx = composite.getContext('2d');
+  if (!ctx) return null;
+  try {
+    ctx.drawImage(base, 0, 0);
+    const gl = document.getElementById('main-webgl-canvas') as HTMLCanvasElement | null;
+    if (gl) ctx.drawImage(gl, 0, 0, w, h);
+    const img = new Image();
+    await new Promise<void>(resolve => {
+      img.onload = () => resolve();
+      img.onerror = () => resolve();
+      img.src = composite.toDataURL('image/png');
+    });
+    return img.width > 0 ? img : null;
+  } catch {
+    return null;
+  }
+}
 
 function App() {
   const { layerVisibility, loadFromStorage } = useAppStore();
@@ -16,6 +44,18 @@ function App() {
   const [showBaseColorEditor, setShowBaseColorEditor] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportFileName, setExportFileName] = useState('scene_package');
+  // 右侧主区域视图：纹理编辑 / 特效大预览
+  const [mainView, setMainView] = useState<'texture' | 'vfx'>('texture');
+  const [previewKind, setPreviewKind] = useState<PreviewKind>('shape');
+  const [snapshot, setSnapshot] = useState<HTMLImageElement | null>(null);
+
+  /** 点击左侧特效预览 → 抓当前右侧纹理快照，切换到右侧大预览 */
+  const openPreview = async (kind: PreviewKind) => {
+    const img = await captureMainCanvasSnapshot();
+    setSnapshot(img);
+    setPreviewKind(kind);
+    setMainView('vfx');
+  };
 
   useEffect(() => {
     console.log('[App] 初始化加载数据...');
@@ -27,15 +67,15 @@ function App() {
     try {
       const state = useAppStore.getState();
       const result = await exportMainCanvasAssetBundle(state, { enablePrediction: true });
-      const blob = new Blob([result.bytes], { type: 'application/zip' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
       const name = exportFileName.trim() || 'scene_package';
-      a.href = url;
-      a.download = `${name}.scene.zip`;
-      a.click();
-      URL.revokeObjectURL(url);
-      const msg = `素材包导出成功！${result.frameCount} 个图层（含 ${result.textureFrameCount} 个纹理帧），${result.paletteCount} 色${result.annotationCount > 0 ? `，${result.annotationCount} 个独立区域注释` : ''}`;
+      const fileName = `${name}.scene.zip`;
+      const target = await saveExportFile(fileName, fileName, result.bytes, 'application/zip');
+      const where = target === 'project'
+        ? `已保存到 exports/${fileName}`
+        : target === 'folder'
+          ? `已保存到所选文件夹：${fileName}`
+          : '已改为浏览器下载';
+      const msg = `素材包导出成功！${result.frameCount} 个图层（含 ${result.textureFrameCount} 个纹理帧），${result.paletteCount} 色${result.annotationCount > 0 ? `，${result.annotationCount} 个独立区域注释` : ''}\n${where}`;
       alert(result.skippedLayers.length > 0
         ? `${msg}\n\n跳过的空图层/仅物理/仅注释层: ${result.skippedLayers.join(', ')}`
         : msg);
@@ -157,7 +197,7 @@ function App() {
         {/* 流体特效控制面板（残差平流，直接绘制在区域实体模板缓冲之上） */}
         <FluidPanel />
         {/* ★ 特效编辑器（击中形状 + 特效预设，标签切换） */}
-        <EffectPanel />
+        <EffectPanel onOpenPreview={openPreview} />
         {/* 流体模拟控制按钮 */}
         <div style={{ padding: '10px', borderTop: '1px solid #333' }}>
           <button
@@ -239,8 +279,19 @@ function App() {
         </div>
       </aside>
       <div className="canvas-container" style={{ position: 'relative' }}>
-        <Toolbar />
-        <MainCanvas />
+        {mainView === 'texture' ? (
+          <>
+            <Toolbar />
+            <MainCanvas />
+          </>
+        ) : (
+          <VfxStage
+            kind={previewKind}
+            onKindChange={setPreviewKind}
+            onClose={() => setMainView('texture')}
+            snapshot={snapshot}
+          />
+        )}
       </div>
     </div>
   );

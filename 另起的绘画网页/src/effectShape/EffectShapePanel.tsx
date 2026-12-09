@@ -14,6 +14,7 @@ import { useAppStore } from '../stores/useAppStore';
 import { generateVariant, randomSeed, shapeSeed, tickVariant, variantDuration } from './variantGenerator';
 import type { EffectShapeDef, EffectShapeParams } from './types';
 import { exportAtom } from '../vfx/atomExport';
+import { downloadBytes, hasProjectExport, loadSavedFolder, pickFolder, saveToFolder, saveToProjectFolder, supportsFolderSave } from '../vfx/exportFolder';
 
 const DEFAULT_PARAMS: EffectShapeParams = {
   distortion: { amplitude: 0.03, frequency: 8, randomRange: 0.6 },
@@ -59,7 +60,7 @@ const BTN: React.CSSProperties = {
   fontSize: '12px', background: '#6c5ce7', color: '#fff',
 };
 
-export function EffectShapePanel({ embedded = false }: { embedded?: boolean } = {}) {
+export function EffectShapePanel({ embedded = false, onOpenPreview }: { embedded?: boolean; onOpenPreview?: () => void } = {}) {
   const layers = useAppStore(s => s.layers);
   const regionEntities = useAppStore(s => s.regionEntities);
   const imageState = useAppStore(s => s.imageState);
@@ -73,6 +74,24 @@ export function EffectShapePanel({ embedded = false }: { embedded?: boolean } = 
   const sharedBaseColors = useAppStore(s => s.sharedBaseColors);
   const [playing, setPlaying] = useState(false);
   const [exportingAtom, setExportingAtom] = useState<string | null>(null);
+  const [folderName, setFolderName] = useState<string | null>(null);
+  const [projectReady, setProjectReady] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    loadSavedFolder().then(h => {
+      if (alive && h) setFolderName(h.name);
+    });
+    hasProjectExport().then(ok => {
+      if (alive) setProjectReady(ok);
+    });
+    return () => { alive = false; };
+  }, []);
+
+  const chooseFolder = async () => {
+    const h = await pickFolder();
+    if (h) setFolderName(h.name);
+  };
   const [seed, setSeed] = useState(() => randomSeed());
   const [showPanel, setShowPanel] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
@@ -224,17 +243,29 @@ export function EffectShapePanel({ embedded = false }: { embedded?: boolean } = 
         frame: frameDataMap[layerId],
         palette: sharedBaseColors,
       });
-      const blob = new Blob([result.bytes], { type: 'application/zip' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = result.fileName;
-      a.click();
-      URL.revokeObjectURL(url);
+      const projectPath = projectReady
+        ? await saveToProjectFolder(result.fileName, result.bytes)
+        : null;
+
+      let where: string;
+      if (projectPath) {
+        where = `已保存到 ${projectPath}`;
+      } else {
+        const save = await saveToFolder(result.fileName, result.bytes);
+        if (save !== 'saved') {
+          downloadBytes(result.fileName, result.bytes, 'application/zip');
+        }
+        where = save === 'saved'
+          ? `已保存到「${folderName ?? '导出目录'}」/${result.fileName}`
+          : save === 'denied'
+            ? '导出目录权限被拒绝，已改为浏览器下载'
+            : '未设置导出目录，已改为浏览器下载';
+      }
       alert(
         `原子导出成功：${result.atom.name}\n` +
         `纹理 ${result.atom.tex.width}×${result.atom.tex.height}，${result.atom.tex.palette.length} 色\n` +
-        `FTX ${(result.ftxCompressedByteLength / 1024).toFixed(1)} KB`,
+        `FTX ${(result.ftxCompressedByteLength / 1024).toFixed(1)} KB\n` +
+        where,
       );
     } catch (err: any) {
       console.error('[原子导出] 失败:', err);
@@ -335,8 +366,38 @@ export function EffectShapePanel({ embedded = false }: { embedded?: boolean } = 
             </button>
           </div>
 
-          <canvas ref={canvasRef} width={260} height={180}
-            style={{ width: '100%', background: '#12121f', borderRadius: '4px', marginTop: '8px', border: '1px solid #333' }} />
+          {(projectReady || supportsFolderSave()) && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px', fontSize: '11px', color: '#888' }}>
+              <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                导出位置：{projectReady ? '项目 exports/' : (folderName ?? '未设置（导出时会下载）')}
+              </span>
+              {!projectReady && supportsFolderSave() && (
+                <button style={{ ...BTN, background: '#444', padding: '2px 8px', fontSize: '11px' }} onClick={chooseFolder}>
+                  📁 选择
+                </button>
+              )}
+            </div>
+          )}
+
+          <div
+            style={{ position: 'relative', marginTop: '8px' }}
+            onClick={() => onOpenPreview?.()}
+            title={onOpenPreview ? '点击在右侧大区域预览（自动复用当前纹理）' : undefined}
+          >
+            <canvas ref={canvasRef} width={260} height={200}
+              style={{
+                width: '100%', background: '#12121f', borderRadius: '4px',
+                border: '1px solid #333',
+                cursor: onOpenPreview ? 'zoom-in' : 'default',
+              }} />
+            {onOpenPreview && (
+              <span style={{
+                position: 'absolute', right: '6px', bottom: '6px',
+                fontSize: '10px', color: '#ddd', background: 'rgba(0,0,0,0.55)',
+                padding: '2px 6px', borderRadius: '3px', pointerEvents: 'none',
+              }}>⤢ 点击放大</span>
+            )}
+          </div>
 
           {layerShapes.length === 0 && (
             <p style={{ fontSize: '11px', color: '#777', marginTop: '6px' }}>

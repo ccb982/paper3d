@@ -25,6 +25,7 @@ import type { SharedBaseColor } from '../stores/useAppStore';
 import { packMultiFrameToBinary } from '../utils/multiFrameExport';
 import { compressToGzip } from '../utils/binaryCompression';
 import { refineResidualsAndColors, createMissingBaseColors, mergeTinyRegions } from '../core/refineResiduals';
+import { saveExportFile } from '../vfx/exportFolder';
 
 // ========== 贝塞尔曲线辅助函数 ==========
 function sampleQuadraticBezier(p0: Point, p1: Point, ctrl: Point, segments = 20): Point[] {
@@ -3443,20 +3444,17 @@ export const BaseColorEditor: React.FC = () => {
             console.log('[多帧导出] 调色板数:', (binary[8] | (binary[9] << 8)));
             const gzipped = await compressToGzip(binary);
             console.log('[多帧导出] Gzip压缩完成，大小:', gzipped.size, '字节');
-            const url = URL.createObjectURL(gzipped);
-            const a = document.createElement('a');
-            a.href = url;
             // ★ 自定义文件名：去除非法字符 / : * ? " < > | 和首尾空格，
             //   并去除用户可能输入的 .ftx3/.gz 扩展名（统一追加），留空则用时间戳
             const cleanedName = exportFileName.trim()
               .replace(/[\\/:*?"<>|]/g, '_')
               .replace(/\.ftx3(\.gz)?$/i, '')
               .replace(/\.gz$/i, '');
-            a.download = cleanedName
+            const fileName = cleanedName
               ? `${cleanedName}.ftx3.gz`
               : `multiframe_export_${Date.now()}.ftx3.gz`;
-            a.click();
-            URL.revokeObjectURL(url);
+            const bytes = new Uint8Array(await gzipped.arrayBuffer());
+            await saveExportFile(fileName, fileName, bytes);
           } catch (err) {
             alert('导出失败: ' + (err as Error).message);
           }

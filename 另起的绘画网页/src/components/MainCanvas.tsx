@@ -429,6 +429,7 @@ export function MainCanvas() {
 
     // 创建 WebGL canvas 并插入到容器（覆盖在主 canvas 上方，居中对齐）
     const webglCanvas = document.createElement('canvas');
+    webglCanvas.id = 'main-webgl-canvas';
     webglCanvas.style.position = 'absolute';
     webglCanvas.style.top = '50%';
     webglCanvas.style.left = '50%';
@@ -4584,6 +4585,7 @@ useEffect(() => {
         <div ref={canvasWrapperRef} style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', width: '100%', height: '100%', position: 'relative', boxShadow: '0 2px 8px rgba(0,0,0,0.2)' }}>
           <canvas
             ref={canvasRef}
+            id="main-canvas"
             width={canvasWidth}
             height={canvasHeight}
             style={{
