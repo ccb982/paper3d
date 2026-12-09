@@ -544,7 +544,7 @@ async function boot(): Promise<void> {
         setActive(btn);
         break;
       case 'squat':
-        control.actions.play('squatRise');
+        control.actions.play('squatDown');
         setActive(btn);
         break;
       case 'g:对折': case 'g:举手': case 'g:叉腰': case 'g:抱胸': case 'g:摸头': case 'g:摸脸':

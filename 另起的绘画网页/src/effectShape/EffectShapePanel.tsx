@@ -13,6 +13,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../stores/useAppStore';
 import { generateVariant, randomSeed, shapeSeed, tickVariant, variantDuration } from './variantGenerator';
 import type { EffectShapeDef, EffectShapeParams } from './types';
+import { exportAtom } from '../vfx/atomExport';
 
 const DEFAULT_PARAMS: EffectShapeParams = {
   distortion: { amplitude: 0.03, frequency: 8, randomRange: 0.6 },
@@ -58,7 +59,7 @@ const BTN: React.CSSProperties = {
   fontSize: '12px', background: '#6c5ce7', color: '#fff',
 };
 
-export function EffectShapePanel() {
+export function EffectShapePanel({ embedded = false }: { embedded?: boolean } = {}) {
   const layers = useAppStore(s => s.layers);
   const regionEntities = useAppStore(s => s.regionEntities);
   const imageState = useAppStore(s => s.imageState);
@@ -69,9 +70,11 @@ export function EffectShapePanel() {
   const frameDataMap = useAppStore(s => s.frameDataMap);
   const effectShapes = useAppStore(s => s.effectShapes);
   const setEffectShape = useAppStore(s => s.setEffectShape);
+  const sharedBaseColors = useAppStore(s => s.sharedBaseColors);
   const [playing, setPlaying] = useState(false);
+  const [exportingAtom, setExportingAtom] = useState<string | null>(null);
   const [seed, setSeed] = useState(() => randomSeed());
-  const [showPanel, setShowPanel] = useState(false);
+  const [showPanel, setShowPanel] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const residualCanvasCache = useRef<Map<string, HTMLCanvasElement>>(new Map());
@@ -209,6 +212,38 @@ export function EffectShapePanel() {
     setPlaying(true);
   };
 
+  /** ★ 导出形状原子（atom.json + 原子 FTX）→ 供新页面装配 */
+  const handleExportAtom = async (layerId: string, layerName: string, outline: { x: number; y: number }[]) => {
+    if (exportingAtom) return;
+    setExportingAtom(layerId);
+    try {
+      const result = await exportAtom({
+        def: defOf(layerId, outline),
+        layerId,
+        layerName,
+        frame: frameDataMap[layerId],
+        palette: sharedBaseColors,
+      });
+      const blob = new Blob([result.bytes], { type: 'application/zip' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = result.fileName;
+      a.click();
+      URL.revokeObjectURL(url);
+      alert(
+        `原子导出成功：${result.atom.name}\n` +
+        `纹理 ${result.atom.tex.width}×${result.atom.tex.height}，${result.atom.tex.palette.length} 色\n` +
+        `FTX ${(result.ftxCompressedByteLength / 1024).toFixed(1)} KB`,
+      );
+    } catch (err: any) {
+      console.error('[原子导出] 失败:', err);
+      alert('原子导出失败：' + (err?.message || '未知错误'));
+    } finally {
+      setExportingAtom(null);
+    }
+  };
+
 
 
   // ★ 预览动画：所有图层同时变形（每层独立种子），叠加播放
@@ -277,18 +312,21 @@ export function EffectShapePanel() {
     return () => cancelAnimationFrame(raf);
   }, [playing, layerShapes, effectShapes, seed]);
 
+  const open = embedded || showPanel;
   return (
-    <div style={{ padding: '10px', borderTop: '1px solid #333' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <strong style={{ color: '#a29bfe' }}>✦ 击中特效形状</strong>
-        <button style={{ ...BTN, background: '#444' }} onClick={() => setShowPanel(!showPanel)}>
-          {showPanel ? '收起' : '展开'}
-        </button>
-      </div>
+    <div style={embedded ? undefined : { padding: '10px', borderTop: '1px solid #333' }}>
+      {!embedded && (
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <strong style={{ color: '#a29bfe' }}>✦ 击中特效形状</strong>
+          <button style={{ ...BTN, background: '#444' }} onClick={() => setShowPanel(!showPanel)}>
+            {showPanel ? '收起' : '展开'}
+          </button>
+        </div>
+      )}
       <p style={{ fontSize: '11px', color: '#888', marginTop: '4px' }}>
         每个图层 = 一个特效形状（模板边界自动绑定）；多图层同时变形、叠加播放
       </p>
-      {showPanel && (
+      {open && (
         <>
           <div style={{ display: 'flex', gap: '6px', marginTop: '8px' }}>
             <button style={{ ...BTN, flex: 1 }} onClick={refresh}>🔄 刷新图层</button>
@@ -330,6 +368,12 @@ export function EffectShapePanel() {
                       onClick={() => patchShape(s.layerId, s.outline, { fill: { ...def.fill, a: def.fill.a < 1 ? 1 : def.fill.a } })}
                       title="给区域内部填充纯色（当前 H/S/L；不透明度滑杆控制浓度）">
                       🎨 填充
+                    </button>
+                    <button style={{ ...BTN, background: '#0984e3', color: '#fff', padding: '2px 8px', fontSize: '11px' }}
+                      disabled={exportingAtom === s.layerId}
+                      onClick={() => handleExportAtom(s.layerId, s.name, s.outline)}
+                      title="导出为形状原子（atom.json + 原子 FTX），供新页面装配">
+                      {exportingAtom === s.layerId ? '导出中…' : '📦 原子'}
                     </button>
                     <button style={{ ...BTN, background: (def.visible ?? true) ? '#52c41a' : '#333', color: '#fff', padding: '2px 8px', fontSize: '11px' }}
                       onClick={() => patchShape(s.layerId, s.outline, { visible: !(def.visible ?? true) })}>

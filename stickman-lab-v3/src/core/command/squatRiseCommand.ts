@@ -22,6 +22,7 @@ export class SquatRiseCommand implements LowerBodyCommand {
   private readonly q0: Float64Array;
   private q0Valid = false;
   private t = 0;
+  private startClock = -1;
   private done = false;
   private gBuf: Float64Array | null = null;
   private sBuf: Float64Array | null = null;
@@ -33,7 +34,7 @@ export class SquatRiseCommand implements LowerBodyCommand {
   }
 
   reset(): void {
-    this.t = 0; this.done = false; this.q0Valid = false;
+    this.t = 0; this.startClock = -1; this.done = false; this.q0Valid = false;
     this.qRef.fill(0); this.tauGravity.fill(0); this.ff.fill(0);
     this.kp.fill(0); this.kd.fill(0); this.q0.fill(0);
   }
@@ -42,7 +43,15 @@ export class SquatRiseCommand implements LowerBodyCommand {
     const w = ctx.world; const body = w.body; const n = body.dofs.length;
     // 相位跟随共享交接时钟；物理状态不重置，只把起立相位从交接瞬间开始。
     const handoff = (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF;
-    const phase = handoff && Number.isFinite(handoff.t) ? Math.max(0, w.clock - handoff.t!) : 0;
+    if (!handoff) {
+      // 交接前 rise 命令不得接管；保持蹲下侧现有控制。
+      return {
+        qRef: this.qRef, noPd: new Set<number>(), tauGravity: this.tauGravity, ff: this.ff,
+        support: w.perception.support, mode: this.id, kp: this.kp, kd: this.kd, latLocked: false, delegate: true,
+      };
+    }
+    if (this.startClock < 0) this.startClock = w.clock;
+    const phase = Math.max(0, w.clock - this.startClock);
     this.t = phase;
     if (!this.q0Valid) { for (let i = 0; i < n; i++) this.q0[i] = body.dofs[i]!.angle; this.q0Valid = true; }
 

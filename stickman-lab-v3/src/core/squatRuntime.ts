@@ -37,6 +37,13 @@ export class SquatRuntime {
     this.armed = false;
     this.autoRise = false;
     this.squatHoldT = -1;
+    // 起立专属状态跨局清空，避免上一局 handoff/trail 让新命令用旧相位启动。
+    {
+      const g = globalThis as { __SQC_RISE_HANDOFF?: unknown; __SQC_RISE_CMD?: unknown; __SQC_RISE_TRAIL?: unknown[] };
+      delete g.__SQC_RISE_HANDOFF;
+      delete g.__SQC_RISE_CMD;
+      if (Array.isArray(g.__SQC_RISE_TRAIL)) g.__SQC_RISE_TRAIL.length = 0;
+    }
     const envS = (globalThis as { process?: { env?: Record<string, string> } }).process?.env;
     if (envS) envS.SQC_RISE_HOLD_T = '999';
     ctl.actions.abort();
