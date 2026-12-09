@@ -127,7 +127,12 @@ async function boot(): Promise<void> {
     };
   }
   const probeStep = (): void => {
-    if (!probeOn || !court || !court.released) return;
+    if (!probeOn) return;
+    const riseDbg = (globalThis as { __SQC_RISE_CMD?: { t?: number; done?: number } }).__SQC_RISE_CMD;
+    const liveCourt = !!court && court.released;
+    if (!liveCourt && !riseDbg) return;
+    const probeT = liveCourt ? court!.t : (riseDbg?.t ?? 0);
+    const probeFall = liveCourt ? court!.fall : -1;
     const b = sim.body as unknown as {
       dofByName(n: string, a: number): number;
       dofs: Array<{ name: string; angle: number; vel: number; anchorWorld: Float64Array }>;
@@ -346,7 +351,11 @@ async function boot(): Promise<void> {
       footPitch, footRoll, shankPitch, shankRoll,
       footTargetX: footTgt?.p.x ?? 0, footTargetY: footTgt?.p.y ?? 0, footTargetZ: footTgt?.p.z ?? 0,
       footTargetPitch, footTargetRoll,
-      t: court.t, fall: court.fall, stale: court.t < 0.01 ? 1 : 0,
+      t: probeT, fall: probeFall, stale: probeT < 0.01 ? 1 : 0,
+      riseT: (globalThis as { __SQC_RISE_CMD?: { t?: number } }).__SQC_RISE_CMD?.t ?? 0,
+      riseP: (globalThis as { __SQC_RISE_CMD?: { p?: number } }).__SQC_RISE_CMD?.p ?? 0,
+      riseFeetOk: (globalThis as { __SQC_RISE_CMD?: { feetOk?: number } }).__SQC_RISE_CMD?.feetOk ?? 0,
+      riseCop: (globalThis as { __SQC_RISE_CMD?: { copMargin?: number } }).__SQC_RISE_CMD?.copMargin ?? 0,
       knee2T: dbg.knee2T ?? 0, knee2Cmd: dbg.knee2Cmd ?? 0, kneeFf: dbg.kneeFf ?? 0, kneeBudget: dbg.kneeBudget ?? 0,
       contactLatch: dbg.contactLatch ?? 0, contactLatchSince: dbg.contactLatchSince ?? 0, contactLatchLost: dbg.contactLatchLost ?? 0, contactFzLp: dbg.contactFzLp ?? 0,
       hip2T: dbg.hip2T ?? 0, hip2Cmd: dbg.hip2Cmd ?? 0, hipFf: dbg.hipFf ?? 0,

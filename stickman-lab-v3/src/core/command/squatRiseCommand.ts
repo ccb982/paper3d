@@ -2,6 +2,7 @@ import type { LowerBodyCommand, LowerBodyContext, LowerBodyOutput } from './lowe
 import { samplePPath, axialBaselines, foot1AxialTarget, footMidZ } from './squatCommon';
 import { computeSquatSupport } from './squatSupport';
 import { sampleFootContact } from '../servo/footContact';
+import { solveRiseSupport } from './squatRiseSupport';
 
 const smooth = (u: number): number => { const x = Math.max(0, Math.min(1, u)); return x * x * (3 - 2 * x); };
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
@@ -39,7 +40,10 @@ export class SquatRiseCommand implements LowerBodyCommand {
 
   step(ctx: LowerBodyContext): LowerBodyOutput {
     const w = ctx.world; const body = w.body; const n = body.dofs.length;
-    this.t += ctx.dt;
+    // 相位跟随共享交接时钟；物理状态不重置，只把起立相位从交接瞬间开始。
+    const handoff = (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF;
+    const phase = handoff && Number.isFinite(handoff.t) ? Math.max(0, w.clock - handoff.t!) : 0;
+    this.t = phase;
     if (!this.q0Valid) { for (let i = 0; i < n; i++) this.q0[i] = body.dofs[i]!.angle; this.q0Valid = true; }
 
     const riseT = Math.max(0.3, num('SQR_T', 1.5));
@@ -92,8 +96,15 @@ export class SquatRiseCommand implements LowerBodyCommand {
     computeSquatSupport(body, this.gBuf, this.sBuf!, this.tauGravity);
 
     const fcl = sampleFootContact(w, 'l'); const fcr = sampleFootContact(w, 'r');
-    const copMargin = Math.min(fcl.copMarginNorm, fcr.copMarginNorm);
-    const feetOk = fcl.contact && fcr.contact && copMargin >= Math.abs(num('SQR_FEET_COP_MIN', 0.01));
+    {
+      const g = globalThis as { __SQC_RISE_TRAIL?: Array<Record<string, number | string>> };
+      const trail = g.__SQC_RISE_TRAIL ?? (g.__SQC_RISE_TRAIL = []);
+      trail.push({ t: +this.t.toFixed(3), p: +legU.toFixed(3), fzL: +fcl.fzFiltered.toFixed(1), fzR: +fcr.fzFiltered.toFixed(1), footYL: +fcl.footY.toFixed(3), footYR: +fcr.footY.toFixed(3), stL: fcl.state, stR: fcr.state, copL: +fcl.copMarginNorm.toFixed(3), copR: +fcr.copMarginNorm.toFixed(3) });
+      if (trail.length > 400) trail.shift();
+    }
+    const suppRise = solveRiseSupport(w, k.comX, w.sk.massTotal);
+    const copMargin = suppRise.minMargin;
+    const feetOk = suppRise.supportOk;
     const copAuth = feetOk
       ? clamp((copMargin - Math.abs(num('SQR_COP_MIN', 0.02))) / Math.max(1e-6, Math.abs(num('SQR_COP_SPAN', 0.10))), 0, 1)
       : 0;
@@ -103,6 +114,25 @@ export class SquatRiseCommand implements LowerBodyCommand {
     const ffKnee = Math.abs(num('SQR_KNEE_FF_NM_KG', 0.95)) * mass * ext;
     const ffAnkle = Math.abs(num('SQR_ANKLE_FF_NM_KG', 0.30)) * mass * ext;
     for (const sd of ['l', 'r'] as const) { addFf(`hip_${sd}`, 2, ffHip); addFf(`knee_${sd}`, 2, ffKnee); addFf(`foot_${sd}`, 2, ffAnkle); }
+    if (suppRise.supportOk) {
+      addFf('hip_l', 2, suppRise.hipL); addFf('hip_r', 2, suppRise.hipR);
+      addFf('knee_l', 2, suppRise.kneeL); addFf('knee_r', 2, suppRise.kneeR);
+      addFf('foot_l', 2, suppRise.ankleL); addFf('foot_r', 2, suppRise.ankleR);
+    }
+
+    // 交接力连续：前 0.25s 从 court 的 applied 力矩平滑过渡到起立命令的力。
+    const hand = (globalThis as { __SQC_RISE_HANDOFF?: { torques?: Record<string, number> } }).__SQC_RISE_HANDOFF;
+    const handT = Math.abs(num('SQR_HANDOFF_T', 0.25));
+    const hu = hand && handT > 1e-6 ? smooth(this.t / handT) : 1;
+    if (hand?.torques && hu < 1) {
+      for (const sd of ['l', 'r'] as const) {
+        for (const [jn, ax] of [['hip', 2], ['knee', 2], ['foot', 2]] as const) {
+          const i = body.dofByName(`${jn}_${sd}`, ax);
+          const src = hand.torques[`${jn}_${sd}`] ?? 0;
+          if (i >= 0) this.ff[i] = (1 - hu) * src + hu * this.ff[i]!;
+        }
+      }
+    }
     ctx.setComTarget?.(k.comX, footMidZ(body));
 
     if (this.t >= riseT && feetOk && !this.done) { this.done = true; w.switchPoseState('stand'); }

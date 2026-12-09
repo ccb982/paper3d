@@ -2,7 +2,7 @@
 
 > 归属：`另起的绘画网页` / 目标消费方：`全新的游戏` 运行时
 > 状态：草案（先跑通一个标杆爆炸，再补全）
-> 更新：2026-12-08 · **v0.5**（修正：FTX 通道的真实字节与显存模型（§4.1 / §25.11）；结论：纹理不进账）
+> 更新：2026-12-09 · **v0.6**（新增：§26 生产工作流（原子 / 预设 / 特效包）与开工计划）
 
 ---
 
@@ -1077,6 +1077,7 @@ gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
    ★ **v0.4 修正**：这份 FTX 是**新成员** `textures/vfx.ftx3.gz`，
    **不能**并入已冻结的 `textures/frames.ftx3.gz`（并入会改旧成员语义，撞 §1.1 红线）。
    `vfx.json` 的 `texture` 字段指向新成员。详见 §25.7。
+   ★ **v0.6 修正**：多特效包（`effects[]`）改为**按 effect 拆卷** `textures/vfx_<effectId>.ftx3.gz`（见 §26.3.4）。
 
 ### 23.3 与旧格式的关系（红线不变）
 
@@ -1121,6 +1122,13 @@ gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
 |---|---|
 | §4.1 | 修正 FTX 存储格式：`base` 是 **8bit 调色板 id**、`residual` 是 **RGB565**；颜色由调色板解算 |
 | §25.11 | **新增**：FTX 预算模型（3 B/px、显存表、动态解算的四个免费项、四条真实约束） |
+
+### v0.6
+
+| 章节 | 变更 |
+|---|---|
+| §26 | **新增**：生产工作流（形状原子 / 类型预设 / 特效包三层）+ 数据契约 + 合并规则 + 开工计划（A1→C） |
+| §23.2 | 多特效包的纹理改为**按 effect 拆卷**（`textures/vfx_<effectId>.ftx3.gz`），一份卷仍 ≤254 色 |
 
 ---
 
@@ -1256,9 +1264,11 @@ xxx.scene.zip
 ├── per_frame_data/frame_N.json       ← 旧成员，不动
 ├── annotations.json                  ← 旧成员，不动
 ├── hit_effects.json                  ← 旧成员，不动
-├── textures/vfx.ftx3.gz              ← ★ 新成员（VFX 纹理池）
+├── textures/vfx.ftx3.gz              ← ★ 新成员（单特效包；多特效按 effect 拆卷，见 §26.3.4）
 └── vfx.json                          ← ★ 新成员（type: "vfx", v: 2）
 ```
+
+> v0.6：多特效包的纹理卷为 `textures/vfx_<effectId>.ftx3.gz`，每个 effect 一份、各自 ≤254 色。
 
 ```jsonc
 {
@@ -1380,5 +1390,195 @@ xxx.scene.zip
 2. **观感账**：颜色 / 变体免费，贵的是 **id 图分辨率 + residual 精度**；
 3. **性能账**：仍然花在 **层数 × 采样 × 填充率**（§11.3），这三样才是要卡的；
 4. 因此"性能优先"与"不偏离参考项目"不冲突 —— 只要 residual 与调色板设计到位，而不是堆帧数。同时，L2 不播的策略顺手消掉了"无 mip 远景闪烁"这个坑。
+
+---
+
+## 26. 生产工作流：零件工厂 → 装配车间（v0.6）
+
+### 26.0 一句话
+
+**基础页面**画形状、做基类预设，导出「小特效」（原子）；
+**新页面**把原子摆到时间轴上组装，导出「包含多个特效的特效包」。
+
+```
+基础页面（已有绘制 / 区域 / FTX / 流体）
+   ├─ 画形状 → 区域 → FTX 帧        ──► 导出「形状原子」atom
+   └─ 环 / 条带尾气 / 火花 预设      ──► 导出「类型预设」preset
+                 │
+                 ▼
+新页面（VfxEditor）
+   时间轴摆原子 + 预设 → 曲线 / 色带 / 遮罩 → 预算核算
+                 ▼
+        vfx.json（多个 effect）+ textures/vfx_<effectId>.ftx3.gz
+```
+
+### 26.1 三层概念（必须先分清）
+
+| 概念 | 在哪做 | 含什么 | 有纹理？ | 运行时是否保留 |
+|---|---|---|---|---|
+| **形状原子 atom** | 基础页面 | 轮廓 + FTX 帧 + 默认 scale/alpha/color | **有**（自己的帧） | ❌ 导出时展开成 `node` |
+| **类型预设 preset** | 基础页面 | `type` + 参数模板（环宽、条带路径、尾气参数） | **无**，或共享图集 | ❌ 只在编辑器内存在 |
+| **特效 effect** | 新页面 | 节点序列 + `start/life` + 曲线 + `post` | 引用 atom 的纹理 | ✅ `vfx.json.effects[]` |
+
+★ **"环状 / 条带尾气"是 preset，不是 atom**。它们是 `ring` / `ribbon` 的参数模板，
+不该各带一张纹理；否则摆 20 个环就多 20 份图。对应 §8.4 的 `preset/use/variant`。
+
+### 26.2 职责边界
+
+| 页面 | 负责 | 明确不负责 |
+|---|---|---|
+| 基础页面 | 绘制、区域检测、FTX 打包、流体烘焙、**原子导出**、**预设库** | 时间轴、多节点组合、预算门、运行时格式 |
+| 新页面 `VfxEditor` | 装配、时间轴、曲线 / 色带 / 遮罩、预算核算、**导出包**、预览 | 绘制、区域检测、纹理烘焙 |
+
+这样 `App.tsx` 只需要加两个挂载点（一个全屏视图、一个导出按钮），不重写主界面。
+
+### 26.3 数据契约
+
+#### 26.3.1 `atom.json`（基础页面导出）
+
+```jsonc
+{
+  "v": 1,
+  "kind": "atom",
+  "id": "fire_shock",
+  "name": "火冲击",
+  "size": 1.2,
+  "space": "billboard",              // 默认落点；组合时可覆盖
+  "blend": "add",                    // 默认混合
+  "node": {                          // 单节点骨架
+    "type": "sheet",
+    "at": [0, 0, 0],
+    "start": 0, "life": 0.35,
+    "scale": { "valuerange": [0, 31], "valuecurve": [0.2, 0.7, "…"] },
+    "alpha": { "valuerange": [0, 31], "valuecurve": [1, 0.5, "…"] },
+    "color": [[1, 0.8, 0.4, 1], [0.3, 0.1, 0.05, 0]],
+    "tex": { "mode": "ftx", "base": { "frame": 0 }, "residual": { "frame": 0 } },
+    "params": {}
+  },
+  "tex": {
+    "width": 256, "height": 256, "frames": 1,
+    "palette": [{ "h": 0.08, "s": 0.9, "l": 0.6 }],
+    "ftx": "atoms/fire_shock.ftx3.gz"   // 原子的独立纹理卷（≤254 色）
+  }
+}
+```
+
+- 原子只描述**一个** node 骨架 + 自己的帧；
+- `node.tex.base.frame` 是**原子内部帧号**；合并进 effect 卷时由合并器重写为 `atlas`（见 §26.4）；
+- 原子的 `palette` 独立，不与场景调色板混用。
+
+#### 26.3.2 preset（编辑器内部，不导出）
+
+```ts
+interface VfxPreset {
+  id: string; name: string;
+  type: 'ring' | 'ribbon' | 'spark' | 'decal';
+  thumb?: string;                       // 基础页面缩略图（可选）
+  params: Record<string, number>;       // width / softness / segments / path…
+  curves?: { scale?: Curve; alpha?: Curve; rot?: Curve };
+  color?: [number, number, number, number][];
+  texHint: 'none' | 'sharedAtlas' | 'atom';
+}
+```
+
+内置三种（可扩展）：
+
+| preset | type | 关键参数 | 纹理 |
+|---|---|---|---|
+| 环 | `ring` | `width / softness / segments / innerFade` | 无（纯 SDF） |
+| 条带尾气 | `ribbon` | `path[] / widthCurve / taper / uvTiling` | 共享图集 |
+| 火花 | `spark` | `count / speed / spread / gravity / drag / streak` | 共享图集 |
+
+#### 26.3.3 `vfx.json`：多特效容器（兼容单特效）
+
+```jsonc
+{
+  "v": 2, "type": "vfx", "name": "hero_fire",
+  "effects": [
+    { "id": "hit", "name": "普通命中",
+      "duration": 0.6, "size": 1.2, "space": "billboard",
+      "texture": "textures/vfx_hit.ftx3.gz",
+      "nodes": [ /* 扁平节点，atom 已展开 */ ],
+      "post": { "shake": 0.15, "hitstop": 0.02, "flash": 0.05 },
+      "budget": { "draws": 2, "instances": 0, "samples": 4, "overdraw": 3 } },
+
+    { "id": "skill_fire", "name": "烈焰技能",
+      "duration": 2.4, "size": 2.0, "space": "billboard",
+      "texture": "textures/vfx_skill_fire.ftx3.gz",
+      "nodes": [ /* … */ ] }
+  ]
+}
+```
+
+- **单特效包**仍可写成 §16 的顶层形态（`duration/size/space/nodes`）；
+- 运行时先读 `effects`，没有则把自身当作一个 effect ⇒ **v2 不升版**；
+- atom / preset **不出现在 `vfx.json` 里**，导出时全部展开。
+
+#### 26.3.4 纹理卷：按 effect 拆卷（修正 §23.2）
+
+| 项 | 规则 |
+|---|---|
+| 卷数 | **每个 effect 一卷** `textures/vfx_<effectId>.ftx3.gz` |
+| 每卷调色板 | 独立，**≤254 色**（8bit id 上限） |
+| 为什么不共用 | 多 atom 合并时各自调色板会撞 254 上限；独立卷也让换色 / variant 互不干扰（§25.11） |
+| 同 effect 内复用 | 同一个 atom 多次使用 → **只存一份帧**，节点共享 `atlas` |
+
+### 26.4 合并规则（导出器必须做）
+
+1. **帧布局**：按统一 cell（256² / 512²）排图集，2×2 / 4×4 / 8×8；
+2. **重写引用**：`tex.base.frame` → `tex.base.atlas (u,v,w,h)`，`residual` / `flow` / `mask` 同理；
+3. **调色板合并**：同 effect 内原子调色板求并集；**超 254 色 → 拒绝导出**并提示拆 effect；
+4. **节点上限**：一个 effect ≤ 6 节点（`MAX_NODES`），原子 + 预设合计超限 → 拒绝；
+5. **时间换算**：时间轴上的放置位置 → `node.start`；原子自带 `life` 可拉伸；
+6. **blend 分组**：同一 effect 内按 `blend` 归组（instanced 单独），产出 `budget.draws`。
+
+### 26.5 开工计划
+
+> 顺序原则：**先定契约（A），再装配（B），最后预览（C）**。
+> 没有 atom 契约，新页面没东西可装；预览一上来就吃导出产物。
+
+| 步 | 页面 | 产物 | 验收 | 明确不做 |
+|---|---|---|---|---|
+| **A1** | 基础页面 | `src/vfx/model.ts`（Atom/Preset/Node/Curve 类型 + 校验）<br>`src/vfx/curves.ts`（关键帧 ↔ 32 点）<br>`src/vfx/atomExport.ts`（`EffectShapeDef` + `FrameData` → `atom.json` + 原子 FTX） | 对一个带 FTX 的图层导出 atom，新页面列表能显示、缩略图正确 | 不做组合、不做预览、不动旧导出器 |
+| **A2** | 基础页面 | `src/vfx/presets.ts`（内置 环 / 条带尾气 / 火花）<br>`src/vfx/PresetPanel.tsx`（卡片 + 参数 + 缩略）<br>存入现有 store 并持久化 | 改参数能保存，刷新后还在；点卡片生成可用的节点模板 | 不做自定义 preset 的导入导出 |
+| **B1** | 新页面 | `src/vfx/VfxEditor.tsx`（全屏视图，`App.tsx` 加 `showVfxEditor`）<br>`src/vfx/store.ts`（atoms / presets / effects / timeline）<br>`panels/AtomLibrary.tsx`、`panels/Timeline.tsx` | 能把 2~3 个原子摆上时间轴、改 `start/life`、保存组合 | 不做检查器、不做预览 |
+| **B2** | 新页面 | `src/vfx/exportVfx.ts`（合并 / 图集 / 调色板 / 预算 / `effects[]`）<br>`src/vfx/packVfxFtx.ts`（写 `textures/vfx_<effectId>.ftx3.gz`）<br>接入 `assetBundleExport` 的可选成员 | 导出合法的 `vfx.json` + 各 effect 纹理卷；超预算时拒绝并给出节点名 | 不做运行时、不改 `hit_effects.json` |
+| **C** | 新页面 | `src/vfx/shader.ts`、`runtime/player.ts`、`preview/PreviewRenderer.ts` | 预览**加载导出产物**（不是内存模型）能播、能 scrub；shader 字符串与游戏共用 | 不做 spark/decal（S1） |
+
+**Scope guard（每一步都适用）**
+
+- 旧成员 `manifest.json` / `textures/frames.ftx3.gz` / `per_frame_data/*` / `annotations.json` / `hit_effects.json` **逐字节不变**；
+- 新代码只落在 `src/vfx/`；`App.tsx` 只加视图挂载点，`assetBundleExport.ts` 只加可选成员；
+- 单步没验收通过，不进入下一步。
+
+### 26.6 已确认的决策
+
+| # | 决策 | 原因 |
+|---|---|---|
+| 1 | **atom 不作为运行时概念**，导出时展开成扁平 `node` | 运行时零新增语义，不违反 §16；atom 只活在编辑器 |
+| 2 | **纹理按 effect 拆卷**，不按包共用 | 254 色上限；也避免跨技能抢色位 |
+| 3 | **环 / 条带尾气是 preset，不是 atom** | 它们不需要独立纹理，走 `type` + 参数 |
+| 4 | **预览读导出产物** | 导出器有 bug 会立刻暴露，同时验证包能被运行时读取 |
+
+### 26.7 验收基线（观感下限，性能优先）
+
+每个导出的 effect 至少满足 5 条中的 4 条，才算"不偏离"（细节见 §25.11）：
+
+1. **剪影对**：环在扩 / 烟在升 / 粒子朝重力掉；
+2. **亮暗两层**：接近白的核心 + 暗烟 / 残影；
+3. **时间有力度**：起爆 ≤0.08s，余韵 ≥0.4s；
+4. **有接触痕迹**：地面 / 墙面留 `decal`；
+5. **有屏幕反馈**：`shake / hitstop / flash` 至少一项非零。
+
+### 26.8 风险
+
+| 风险 | 说明 | 处理 |
+|---|---|---|
+| 原子尺寸不一 | 图集 cell 浪费或细节损失 | 统一 cell（256² 默认），超尺寸才升 512² |
+| 254 色撞爆 | 单 effect 内多个高彩原子 | 合并器检测并拒绝；提示拆 effect |
+| 多 effect 同屏 | 单个 budget 管不到全局 | 运行时另设"同时最多 N 个特效实例"，不写进 `vfx.json` |
+| 曲线固定 32 点 | 短 life 也采 32 点 | 无害；后续可按 life 自适应，不改格式 |
+| 预设与原子职责漂移 | 把"带纹理的东西"做成 preset | 代码评审用 §26.1 的表判定 |
+
 
 

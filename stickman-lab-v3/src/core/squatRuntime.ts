@@ -63,6 +63,12 @@ export class SquatRuntime {
       const autoT = Math.max(0.1, Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_AUTO_RISE_T ?? 1.5));
       if (w.clock - this.squatHoldT >= autoT) {
         this.autoRise = true;
+        const hand: Record<string, number> = {};
+        for (const n of ['hip_l', 'hip_r', 'knee_l', 'knee_r', 'foot_l', 'foot_r']) {
+          const i = w.body.dofByName(n, 2);
+          hand[n] = i >= 0 ? (w.executor.ledger[i]?.applied ?? 0) : 0;
+        }
+        (globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF = { torques: hand, t: w.clock };
         this.court = null;
         ctl.actions.play('squatRise');
         (globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE = { t: +w.clock.toFixed(3), handoffT: +this.handoffT.toFixed(3), holdT: +this.squatHoldT.toFixed(3), autoT };
