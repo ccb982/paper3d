@@ -284,9 +284,17 @@ export class ControlModule {
     const upperOnly = this.actions.status.active && !actionUsesLower;
     const lowerExternal = lowerRequested && baseState() === 'stand' && (!this.actions.status.active || upperOnly);
     const squatDownMode = this.actions.status.id === 'squatDown' && this.actions.status.phase === '手下蹲';
-    const squatRiseMode = this.actions.status.id === 'squatRise' && this.actions.status.active && baseState() === 'squat';
+    const riseHandoff = (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF;
+    const riseDone = (globalThis as { __SQC_RISE_CMD?: { done?: number } }).__SQC_RISE_CMD?.done === 1;
+    // 交接后 rise 命令必须持续接管到 done；不能依赖 action 状态瞬时闪断。
+    const squatRiseMode = !!riseHandoff && !riseDone;
     const squatMode = baseState() === 'squat';
-    if (squatRiseMode && !this.prevSquatRiseMode) this.squatRiseCommand.reset();
+    if (squatRiseMode && !this.prevSquatRiseMode) {
+      (globalThis as { __SQC_RISE_MODE?: unknown }).__SQC_RISE_MODE = { t: +this.world.clock.toFixed(3), id: this.actions.status.id, base: baseState(), phase: this.actions.status.phase, handoff: (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF?.t ?? null };
+      const gt = globalThis as unknown as { __SQC_RISE_TRAIL?: unknown[] };
+      if (Array.isArray(gt.__SQC_RISE_TRAIL)) gt.__SQC_RISE_TRAIL.length = 0;
+      this.squatRiseCommand.reset();
+    }
     if (squatDownMode && !this.prevSquatDownMode) {
       this.squatDownCommand.reset();
       this.kneeGuard.reset();
@@ -306,6 +314,35 @@ export class ControlModule {
       const out = cmd.step({ world: this.world, sensors: this.sensors, dt, upperOnly, setComTarget: (x, z) => this.warner.setComTarget(x, z), supportClean: (side) => supportClean({ sensors: this.sensors, bal: this.warner, body: this.world.body, world: this.world }, side) });
       if (out.delegate) (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD = false;
       else applyLowerBodyPDDirect(this.world, out);
+      {
+        const b = this.world.body;
+        const pick = (arr: Float64Array | undefined, n: string): number | null => {
+          if (!arr) return null; const i = b.dofByName(n, 2); return i >= 0 ? +arr[i]!.toFixed(2) : null;
+        };
+        const applied = (n: string): number => { const i = b.dofByName(n, 2); return i >= 0 ? +((this.world.executor.ledger[i]?.applied ?? 0)).toFixed(2) : 0; };
+        const cmdOf = (n: string): number => { const i = b.dofByName(n, 2); return i >= 0 ? +((this.world.executor.ledger[i]?.cmd ?? 0)).toFixed(2) : 0; };
+        const qOf = (n: string): number => { const i = b.dofByName(n, 2); return i >= 0 ? +(b.dofs[i]!.angle).toFixed(3) : 0; };
+        const fl = sampleFootContact(this.world, 'l'), fr = sampleFootContact(this.world, 'r');
+        const rec = {
+          t: +this.world.clock.toFixed(3), cmd: cmd.id, mode: out.mode, delegate: out.delegate ? 1 : 0,
+          riseMode: squatRiseMode ? 1 : 0, downMode: squatDownMode ? 1 : 0, squatMode: squatMode ? 1 : 0,
+          handoff: (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF?.t ?? null,
+          court: (globalThis as { __SQC_COURT_STATE?: { released?: boolean } }).__SQC_COURT_STATE ?? null,
+          qRefHipL: pick(out.qRef, 'hip_l'), qRefKneeL: pick(out.qRef, 'knee_l'), qRefFootL: pick(out.qRef, 'foot_l'),
+          kpHipL: pick(out.kp, 'hip_l'), kpKneeL: pick(out.kp, 'knee_l'), kpFootL: pick(out.kp, 'foot_l'),
+          ffHipL: pick(out.ff, 'hip_l'), ffKneeL: pick(out.ff, 'knee_l'), ffFootL: pick(out.ff, 'foot_l'),
+          apHipL: applied('hip_l'), apKneeL: applied('knee_l'), apFootL: applied('foot_l'),
+          apHipR: applied('hip_r'), apKneeR: applied('knee_r'), apFootR: applied('foot_r'),
+          cmdHipL: cmdOf('hip_l'), cmdKneeL: cmdOf('knee_l'), cmdFootL: cmdOf('foot_l'),
+          cmdHipR: cmdOf('hip_r'), cmdKneeR: cmdOf('knee_r'), cmdFootR: cmdOf('foot_r'),
+          qHipL: qOf('hip_l'), qKneeL: qOf('knee_l'), qFootL: qOf('foot_l'),
+          cL: fl.contact ? 1 : 0, cR: fr.contact ? 1 : 0, fzL: +fl.fzFiltered.toFixed(0), fzR: +fr.fzFiltered.toFixed(0),
+        };
+        (globalThis as { __SQC_CMD_PD?: unknown }).__SQC_CMD_PD = rec;
+        const g = globalThis as unknown as { __SQC_CMD_PD_TRAIL?: Array<typeof rec> };
+        const tr = g.__SQC_CMD_PD_TRAIL ?? (g.__SQC_CMD_PD_TRAIL = []);
+        tr.push(rec); if (tr.length > 12000) tr.shift();
+      }
     }
     // ①.05 踝侧向被动刚度：蹲下/蹲姿期间常开（脚抓地后的骨性止挡）
     if (squatDownMode || squatMode) this.applyAnkleLateralPassive(dt);

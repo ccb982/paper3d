@@ -20,6 +20,7 @@ export class SquatRuntime {
   private armed = false;
   private autoRise = false;
   private squatHoldT = -1;
+  private riseSupportSince = -1;
   private readonly ctx: { sensors: ControlModule['sensors']; bal: ControlModule['warner']; body: World['body']; world: World };
 
   constructor(
@@ -37,12 +38,16 @@ export class SquatRuntime {
     this.armed = false;
     this.autoRise = false;
     this.squatHoldT = -1;
+    this.riseSupportSince = -1;
+    this.riseSupportSince = -1;
     // 起立专属状态跨局清空，避免上一局 handoff/trail 让新命令用旧相位启动。
     {
       const g = globalThis as { __SQC_RISE_HANDOFF?: unknown; __SQC_RISE_CMD?: unknown; __SQC_RISE_TRAIL?: unknown[] };
       delete g.__SQC_RISE_HANDOFF;
       delete g.__SQC_RISE_CMD;
       if (Array.isArray(g.__SQC_RISE_TRAIL)) g.__SQC_RISE_TRAIL.length = 0;
+      delete (globalThis as { __SQC_CMD_PD?: unknown }).__SQC_CMD_PD;
+      (globalThis as unknown as { __SQC_CMD_PD_TRAIL?: unknown[] }).__SQC_CMD_PD_TRAIL = [];
     }
     const envS = (globalThis as { process?: { env?: Record<string, string> } }).process?.env;
     if (envS) envS.SQC_RISE_HOLD_T = '999';
@@ -52,6 +57,7 @@ export class SquatRuntime {
     w.controller = ctl;
     w.driveEnabled = true;
     w.reset();
+    (globalThis as { __SQC_RISE_WORLD?: unknown }).__SQC_RISE_WORLD = w;
     w.switchPoseState('stand');
     ctl.resetCourt();
     ctl.actions.play('squatDown');
@@ -64,6 +70,17 @@ export class SquatRuntime {
     supportClean(this.ctx, 'r');
     supportClean(this.ctx, 'l');
     w.advance(1);
+    if (this.autoRise && this.court) {
+      const rs = (globalThis as { __SQC_RISE_SUPPORT?: { supportOk?: boolean; contactL?: number; contactR?: number } }).__SQC_RISE_SUPPORT;
+      const ok = rs?.supportOk === true && Number(rs.contactL) >= 1 && Number(rs.contactR) >= 1;
+      if (ok) {
+        if (this.riseSupportSince < 0) this.riseSupportSince = w.clock;
+        const hold = Math.max(0.05, Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQR_COURT_HOLD_T ?? 0.2));
+        if (w.clock - this.riseSupportSince >= hold) this.court = null;
+      } else {
+        this.riseSupportSince = -1;
+      }
+    }
     this.maybeHandoff();
     if (this.court?.released && this.squatHoldT < 0) this.squatHoldT = w.clock;
     if (this.court && !this.autoRise && this.squatHoldT >= 0) {
@@ -76,6 +93,7 @@ export class SquatRuntime {
           hand[n] = i >= 0 ? (w.executor.ledger[i]?.applied ?? 0) : 0;
         }
         (globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF = { torques: hand, t: w.clock };
+        // 交接后立刻交给 rise 自己的抓地/支撑层；court 已 released，不再保留。
         this.court = null;
         ctl.actions.play('squatRise');
         (globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE = { t: +w.clock.toFixed(3), handoffT: +this.handoffT.toFixed(3), holdT: +this.squatHoldT.toFixed(3), autoT };

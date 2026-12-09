@@ -10,6 +10,9 @@ const num = (k: string, d: number): number => {
 
 export interface RiseSupportOut {
   supportOk: boolean;
+  both: boolean;
+  contactL: boolean;
+  contactR: boolean;
   minMargin: number;
   fzL: number; fzR: number;
   copL: number; copR: number;
@@ -34,7 +37,7 @@ export function solveRiseSupport(w: World, comX: number, mass: number): RiseSupp
     return clamp(f.footX + (comX - f.footX) * 0.5, f.supportMinX + margin, f.supportMaxX - margin);
   };
   // 论文：STS 起身 CoP 向前掌移动，但必须留在支撑面内并留 margin。
-  const fwd = clamp(Math.abs(num('SQR_COP_FWD_FRAC', 0.60)), 0, 1);
+  const fwd = clamp(Math.abs(num('SQR_COP_FWD_FRAC', 0.30)), 0, 1);
   const copZ = (f: typeof l): number => f.contact
     ? clamp(f.supportMinZ + (f.supportMaxZ - f.supportMinZ) * fwd, f.supportMinZ + margin, f.supportMaxZ - margin)
     : f.footZ;
@@ -45,14 +48,19 @@ export function solveRiseSupport(w: World, comX: number, mass: number): RiseSupp
   const minMargin = Math.min(l.copMarginNorm, r.copMarginNorm);
   const supportOk = both && minMargin >= Math.abs(num('SQR_SUPPORT_COP_MIN', 0.01));
   const out: RiseSupportOut = {
-    supportOk, minMargin, fzL, fzR, copL: cL, copR: cR,
+    supportOk, both, contactL: l.contact, contactR: r.contact, minMargin, fzL, fzR, copL: cL, copR: cR,
     hipL: idL.hip, hipR: idR.hip, kneeL: idL.knee, kneeR: idR.knee,
     ankleL: idL.ankle, ankleR: idR.ankle,
   };
-  (globalThis as { __SQC_RISE_SUPPORT?: unknown }).__SQC_RISE_SUPPORT = {
+  const dbg = {
     ...out,
     marginL: +l.copMarginNorm.toFixed(3), marginR: +r.copMarginNorm.toFixed(3),
     contactL: l.contact ? 1 : 0, contactR: r.contact ? 1 : 0, t: +w.clock.toFixed(3),
   };
+  (globalThis as { __SQC_RISE_SUPPORT?: unknown }).__SQC_RISE_SUPPORT = dbg;
+  const g = globalThis as unknown as { __SQC_RISE_SUPPORT_TRAIL?: Array<Record<string, number | boolean>> };
+  const st = g.__SQC_RISE_SUPPORT_TRAIL ?? (g.__SQC_RISE_SUPPORT_TRAIL = []);
+  st.push({ t: dbg.t, ok: dbg.supportOk ? 1 : 0, cL: dbg.contactL, cR: dbg.contactR, fzL: +dbg.fzL.toFixed(0), fzR: +dbg.fzR.toFixed(0), mL: dbg.marginL, mR: dbg.marginR });
+  if (st.length > 12000) st.shift();
   return out;
 }

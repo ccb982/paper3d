@@ -29,7 +29,7 @@ export function EffectPanel() {
     <div style={{ padding: '10px', borderTop: '1px solid #333' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <strong style={{ color: '#a29bfe' }}>✦ 特效预设</strong>
-        <span style={{ fontSize: '10px', color: '#666' }}>形状 / 环 / 条带 / 火花 / 灼烧</span>
+        <span style={{ fontSize: '10px', color: '#666' }}>形状 / 环 / 条带 / 烟雾 / 火花 / 灼烧</span>
       </div>
 
       <div style={{ display: 'flex', gap: '4px', marginTop: '8px', flexWrap: 'wrap' }}>

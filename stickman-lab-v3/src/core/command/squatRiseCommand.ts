@@ -1,8 +1,7 @@
 import type { LowerBodyCommand, LowerBodyContext, LowerBodyOutput } from './lowerBody';
 import { samplePPath, axialBaselines, foot1AxialTarget, footMidZ } from './squatCommon';
-import { computeSquatSupport } from './squatSupport';
-import { sampleFootContact } from '../servo/footContact';
-import { solveRiseSupport } from './squatRiseSupport';
+import { riseStage0 } from './squatRiseStage0';
+import { riseStage1 } from './squatRiseStage1';
 
 const smooth = (u: number): number => { const x = Math.max(0, Math.min(1, u)); return x * x * (3 - 2 * x); };
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
@@ -22,10 +21,10 @@ export class SquatRiseCommand implements LowerBodyCommand {
   private readonly q0: Float64Array;
   private q0Valid = false;
   private t = 0;
+  private pathT = 0;
   private startClock = -1;
+  private runId = 0;
   private done = false;
-  private gBuf: Float64Array | null = null;
-  private sBuf: Float64Array | null = null;
 
   constructor(n: number) {
     this.qRef = new Float64Array(n); this.tauGravity = new Float64Array(n);
@@ -34,7 +33,9 @@ export class SquatRiseCommand implements LowerBodyCommand {
   }
 
   reset(): void {
-    this.t = 0; this.startClock = -1; this.done = false; this.q0Valid = false;
+    const rg = globalThis as unknown as { __SQC_RISE_RUN?: number };
+    this.runId = (rg.__SQC_RISE_RUN ?? 0) + 1; rg.__SQC_RISE_RUN = this.runId;
+    this.t = 0; this.pathT = 0; this.startClock = -1; this.done = false; this.q0Valid = false;
     this.qRef.fill(0); this.tauGravity.fill(0); this.ff.fill(0);
     this.kp.fill(0); this.kd.fill(0); this.q0.fill(0);
   }
@@ -55,13 +56,18 @@ export class SquatRiseCommand implements LowerBodyCommand {
     this.t = phase;
     if (!this.q0Valid) { for (let i = 0; i < n; i++) this.q0[i] = body.dofs[i]!.angle; this.q0Valid = true; }
 
+    const st0 = riseStage0(w);
+    const st1 = riseStage1(w, st0);
+    const supportReady = st0.both && st1.feasible;
+    if (supportReady && !this.done) this.pathT = Math.min(100, this.pathT + Math.max(0, Math.min(0.02, ctx.dt)));
+
     const riseT = Math.max(0.3, num('SQR_T', 1.5));
     const holdT = clamp(num('SQR_HOLD_T', 0.4), 0.05, riseT * 0.7);
     const settleT = clamp(num('SQR_SETTLE_T', 0.3), 0, riseT * 0.4);
     const legT = Math.max(holdT + 1e-3, riseT - settleT);
-    const entry = smooth(this.t / 0.35);
-    const upU = smooth(this.t / holdT);
-    const legU = smooth((this.t - holdT) / (legT - holdT));
+    const entry = smooth(this.pathT / 0.35);
+    const upU = smooth(this.pathT / holdT);
+    const legU = smooth((this.pathT - holdT) / (legT - holdT));
     const k = samplePPath(1 - legU);
     const kUp = samplePPath(1 - upU);
 
@@ -101,29 +107,26 @@ export class SquatRiseCommand implements LowerBodyCommand {
     }
     setAng('spine1', 2, kUp.sp1, 300, 40); setAng('spine2', 2, kUp.sp2, 300, 40);
     setAng('spine3', 2, kUp.sp3, 300, 40); setAng('neck', 2, kUp.neck, 60, 8);
-    if (!this.gBuf || this.gBuf.length !== n) { this.gBuf = new Float64Array(n); this.sBuf = new Float64Array(n); }
-    computeSquatSupport(body, this.gBuf, this.sBuf!, this.tauGravity);
-
-    const fcl = sampleFootContact(w, 'l'); const fcr = sampleFootContact(w, 'r');
+    const fcl = st0.l; const fcr = st0.r;
     {
       const g = globalThis as { __SQC_RISE_TRAIL?: Array<Record<string, number | string>> };
       const trail = g.__SQC_RISE_TRAIL ?? (g.__SQC_RISE_TRAIL = []);
-      trail.push({ t: +this.t.toFixed(3), p: +legU.toFixed(3), fzL: +fcl.fzFiltered.toFixed(1), fzR: +fcr.fzFiltered.toFixed(1), footYL: +fcl.footY.toFixed(3), footYR: +fcr.footY.toFixed(3), stL: fcl.state, stR: fcr.state, copL: +fcl.copMarginNorm.toFixed(3), copR: +fcr.copMarginNorm.toFixed(3) });
+      trail.push({ t: +this.pathT.toFixed(3), p: +legU.toFixed(3), fzL: +fcl.fzFiltered.toFixed(1), fzR: +fcr.fzFiltered.toFixed(1), footYL: +fcl.footY.toFixed(3), footYR: +fcr.footY.toFixed(3), stL: fcl.state, stR: fcr.state, copL: +fcl.copMarginNorm.toFixed(3), copR: +fcr.copMarginNorm.toFixed(3) });
       if (trail.length > 400) trail.shift();
     }
-    const suppRise = solveRiseSupport(w, k.comX, w.sk.massTotal);
+    const suppRise = st1;
     const copMargin = suppRise.minMargin;
-    const feetOk = suppRise.supportOk;
+    const feetOk = supportReady;
     const copAuth = feetOk
       ? clamp((copMargin - Math.abs(num('SQR_COP_MIN', 0.02))) / Math.max(1e-6, Math.abs(num('SQR_COP_SPAN', 0.10))), 0, 1)
       : 0;
-    const ext = smooth((this.t - holdT) / Math.max(1e-3, legT - holdT)) * (0.5 + 0.5 * copAuth);
+    const ext = smooth((this.pathT - holdT) / Math.max(1e-3, legT - holdT)) * (0.5 + 0.5 * copAuth);
     const mass = Math.max(1, w.sk.massTotal);
     const ffHip = -Math.abs(num('SQR_HIP_FF_NM_KG', 0.58)) * mass * ext;
     const ffKnee = Math.abs(num('SQR_KNEE_FF_NM_KG', 0.95)) * mass * ext;
     const ffAnkle = Math.abs(num('SQR_ANKLE_FF_NM_KG', 0.30)) * mass * ext;
     for (const sd of ['l', 'r'] as const) { addFf(`hip_${sd}`, 2, ffHip); addFf(`knee_${sd}`, 2, ffKnee); addFf(`foot_${sd}`, 2, ffAnkle); }
-    if (suppRise.supportOk) {
+    if (suppRise.contactL || suppRise.contactR) {
       addFf('hip_l', 2, suppRise.hipL); addFf('hip_r', 2, suppRise.hipR);
       addFf('knee_l', 2, suppRise.kneeL); addFf('knee_r', 2, suppRise.kneeR);
       addFf('foot_l', 2, suppRise.ankleL); addFf('foot_r', 2, suppRise.ankleR);
@@ -134,19 +137,32 @@ export class SquatRiseCommand implements LowerBodyCommand {
     const handT = Math.abs(num('SQR_HANDOFF_T', 0.25));
     const hu = hand && handT > 1e-6 ? smooth(this.t / handT) : 1;
     if (hand?.torques && hu < 1) {
+      // 交接第一段只保留捕获的 applied 力矩；PD 增益/重力支撑从 0 平滑升，
+      // 防止第一帧全增益把脚弹飞。
+      for (const sd of ['l', 'r'] as const) {
+        for (const jn of ['hip', 'knee', 'foot'] as const) {
+          for (const ax of [1, 2] as const) {
+            const i = body.dofByName(`${jn}_${sd}`, ax);
+            if (i >= 0) { this.kp[i] = this.kp[i]! * hu; this.kd[i] = this.kd[i]! * hu; this.tauGravity[i] = this.tauGravity[i]! * hu; }
+          }
+        }
+      }
+    }
+    if (hand?.torques && hu < 1) {
+      // support FF 是基底，必须从第一帧生效；captured court torque 作为残余叠加并 ramp 掉。
       for (const sd of ['l', 'r'] as const) {
         for (const [jn, ax] of [['hip', 2], ['knee', 2], ['foot', 2]] as const) {
           const i = body.dofByName(`${jn}_${sd}`, ax);
           const src = hand.torques[`${jn}_${sd}`] ?? 0;
-          if (i >= 0) this.ff[i] = (1 - hu) * src + hu * this.ff[i]!;
+          if (i >= 0) this.ff[i] = this.ff[i]! + (1 - hu) * src;
         }
       }
     }
     ctx.setComTarget?.(k.comX, footMidZ(body));
 
-    if (this.t >= riseT && feetOk && !this.done) { this.done = true; w.switchPoseState('stand'); }
+    if (this.pathT >= riseT && feetOk && !this.done) { this.done = true; w.switchPoseState('stand'); }
     (globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD = {
-      t: +this.t.toFixed(3), p: +legU.toFixed(3), pUp: +upU.toFixed(3), done: this.done ? 1 : 0,
+      t: +this.pathT.toFixed(3), p: +legU.toFixed(3), pUp: +upU.toFixed(3), done: this.done ? 1 : 0,
       feetOk: feetOk ? 1 : 0, copMargin: +copMargin.toFixed(3), copAuth: +copAuth.toFixed(3),
       ffHip: +ffHip.toFixed(1), ffKnee: +ffKnee.toFixed(1), tSim: +w.clock.toFixed(3),
     };

@@ -7,7 +7,7 @@
 //
 // 本文件只放数据（参数定义 + 默认值 + 本地持久化），不含绘制。
 
-export type PresetId = 'ring' | 'ribbon' | 'spark' | 'decal';
+export type PresetId = 'ring' | 'ribbon' | 'smoke' | 'spark' | 'decal';
 
 export interface PresetParamDef {
   key: string;
@@ -64,6 +64,23 @@ export const PRESETS: PresetDef[] = [
     defaults: {
       length: 1.6, width: 0.18, bend: 0.5, taper: 0.7,
       scroll: 1, life: 0.8, hue: 0.55, alpha: 0.9,
+    },
+  },
+  {
+    id: 'smoke',
+    name: '烟雾',
+    desc: '贴片 + 流场：上升 / 扩散 / 消散，1 层 2 采样',
+    params: [
+      { key: 'density', label: '密度', min: 0.1, max: 1, step: 0.01 },
+      { key: 'rise', label: '上升', min: 0.1, max: 1.5, step: 0.05 },
+      { key: 'spread', label: '扩散', min: 0.2, max: 2, step: 0.05 },
+      { key: 'swirl', label: '涡旋', min: 0, max: 1, step: 0.01 },
+      { key: 'dissipation', label: '消散', min: 0, max: 1, step: 0.01 },
+      LIFE, HUE, ALPHA,
+    ],
+    defaults: {
+      density: 0.7, rise: 0.8, spread: 1, swirl: 0.35,
+      dissipation: 0.6, life: 1.4, hue: 0.58, alpha: 0.7,
     },
   },
   {

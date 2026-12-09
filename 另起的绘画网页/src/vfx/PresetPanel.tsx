@@ -29,6 +29,13 @@ function colorOf(hue: number, alpha: number): string {
   return `rgba(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)},${a.toFixed(3)})`;
 }
 
+/** 烟雾用低饱和 + 可调明度，避免看起来像发光球 */
+function colorOfSmoke(hue: number, alpha: number, light: number): string {
+  const [r, g, b] = hslToRgb01(hue, 0.35, light);
+  const a = Math.max(0, Math.min(1, alpha));
+  return `rgba(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)},${a.toFixed(3)})`;
+}
+
 /** 确定性噪声（同一 i/salt 每帧一致，避免预览闪烁） */
 function hash01(i: number, salt: number): number {
   let x = Math.imul(i + 1, 374761393) + Math.imul(salt + 1, 668265263);
@@ -111,6 +118,36 @@ function drawRibbon(ctx: CanvasRenderingContext2D, W: number, H: number, p: Reco
   ctx.restore();
 }
 
+function drawSmoke(ctx: CanvasRenderingContext2D, W: number, H: number, p: Record<string, number>, t: number) {
+  const life = Math.max(0.2, p.life);
+  const count = Math.max(4, Math.round(6 + p.density * 10));
+  const cx = W / 2, cy = H * 0.62;
+
+  ctx.save();
+  for (let i = 0; i < count; i++) {
+    const age = ((t / life) + hash01(i, 3)) % 1;
+    const drift = (hash01(i, 1) - 0.5) * p.spread * 80 * age;
+    const sway = Math.sin(age * Math.PI * 2 + i) * p.swirl * 14 * age;
+    const x = cx + drift + sway;
+    const y = cy - age * p.rise * 95;
+    const r = (0.3 + age * 1.1) * p.spread * 34 * (0.55 + hash01(i, 2) * 0.7);
+    const a = p.alpha * p.density
+      * Math.pow(1 - age, 1 + p.dissipation * 2)
+      * (0.6 + 0.4 * hash01(i, 4));
+    if (a <= 0.01 || r <= 0.5) continue;
+
+    const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, colorOfSmoke(p.hue, a, 0.56));
+    grad.addColorStop(0.55, colorOfSmoke(p.hue, a * 0.5, 0.46));
+    grad.addColorStop(1, colorOfSmoke(p.hue, 0, 0.4));
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawSpark(ctx: CanvasRenderingContext2D, W: number, H: number, p: Record<string, number>, t: number) {
   const life = Math.max(0.1, p.life);
   const count = Math.max(1, Math.round(p.count));
@@ -180,6 +217,7 @@ function drawPreset(
   switch (id) {
     case 'ring': drawRing(ctx, W, H, params, time); break;
     case 'ribbon': drawRibbon(ctx, W, H, params, time); break;
+    case 'smoke': drawSmoke(ctx, W, H, params, time); break;
     case 'spark': drawSpark(ctx, W, H, params, time); break;
     case 'decal': drawDecal(ctx, W, H, params, time); break;
   }
