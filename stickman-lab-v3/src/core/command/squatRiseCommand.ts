@@ -191,8 +191,10 @@ export class SquatRiseCommand implements LowerBodyCommand {
     }
     // 保持段直接沿用 court 已验证的力矩；路径推进 (legU) 后再交给 Stage1 实时支撑。
     const hand = (globalThis as { __SQC_RISE_HANDOFF?: { torques?: Record<string, number> } }).__SQC_RISE_HANDOFF;
-    const useCourtFF = num('SQR_USE_COURT_FF', 1) !== 0;
-    const handW = useCourtFF ? 1 - smooth(Math.min(1, legU * 3)) : 0;
+    // court 捕获力矩只做短时力连续；不能按 legU 淡出——legU 会被支撑门卡在 0，导致 Stage1 永远接不上。
+    const useCourtFF = num('SQR_USE_COURT_FF', 0) !== 0;
+    const handT = Math.max(0.02, Math.abs(num('SQR_HANDOFF_T', 0.15)));
+    const handW = useCourtFF ? 1 - smooth(this.t / handT) : 0;
     if (hand?.torques && handW > 1e-6) {
       for (const sd of ['l', 'r'] as const) {
         if (!(sd === 'l' ? suppRise.contactL : suppRise.contactR)) continue;

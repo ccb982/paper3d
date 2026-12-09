@@ -57,6 +57,9 @@ export interface RiseStage0Out {
   comX: number;
   comZ: number;
   mass: number;
+  fzAct: number;
+  loadRatio: number;
+  supportScale: number;
 }
 
 const finite = (v: number, d = 0): number => Number.isFinite(v) ? v : d;
@@ -119,18 +122,28 @@ function gripOf(w: World, side: 'l' | 'r', fc: FootSensorReading, ank: { qRef: F
   };
 }
 
-interface RiseFootModule { runId: number; fw: FootWorldTarget; ac: AnkleComp }
+interface RiseFootModule { runId: number; fw: FootWorldTarget; ac: AnkleComp; lastT: number; loadScale: number }
 const _footModules = new WeakMap<World, RiseFootModule>();
 export function riseStage0(w: World): RiseStage0Out {
   const runId = Number((globalThis as { __SQC_RISE_RUN?: number }).__SQC_RISE_RUN ?? 0);
   let fm = _footModules.get(w);
   if (!fm || fm.runId !== runId) {
-    fm = { runId, fw: new FootWorldTarget(), ac: new AnkleComp(w.body.dofs.length) };
+    fm = { runId, fw: new FootWorldTarget(), ac: new AnkleComp(w.body.dofs.length), lastT: w.clock, loadScale: 1 };
     _footModules.set(w, fm);
   }
   const ank = fm.ac.step(w, fm.fw);
   const l = sampleFootContact(w, 'l');
   const r = sampleFootContact(w, 'r');
+  // 接触力闭环放在 Stage0：用实测总 fz 直接产生 supportScale；Stage1 只执行支撑力。
+  const mg0 = Math.max(1, w.sk.massTotal * 9.81);
+  const dt0 = Math.max(1e-4, w.clock - fm.lastT);
+  fm.lastT = w.clock;
+  const fzAct0 = l.fzFiltered + r.fzFiltered;
+  const loadRatio0 = fzAct0 / mg0;
+  const loadKi0 = Math.abs(num('SQR_STAGE0_LOAD_I', 2.0));
+  const loadRate0 = Math.abs(num('SQR_STAGE0_LOAD_SCALE_RATE', 6.0));
+  const dScale0 = clamp((loadKi0 * (mg0 - fzAct0) / mg0) * dt0, -loadRate0 * dt0, loadRate0 * dt0);
+  fm.loadScale = clamp(fm.loadScale + dScale0, 0.5, 2.0);
   const gripL = gripOf(w, 'l', l, ank);
   const gripR = gripOf(w, 'r', r, ank);
   let m = 0, cx = 0, cz = 0;
@@ -149,6 +162,9 @@ export function riseStage0(w: World): RiseStage0Out {
     comX: m > 1e-9 ? finite(cx / m) : 0,
     comZ: m > 1e-9 ? finite(cz / m) : 0,
     mass: Math.max(1, m),
+    fzAct: fzAct0,
+    loadRatio: loadRatio0,
+    supportScale: fm.loadScale,
   };
   (globalThis as { __SQC_RISE_STAGE0?: unknown }).__SQC_RISE_STAGE0 = {
     t: out.t, contactL: out.contactL ? 1 : 0, contactR: out.contactR ? 1 : 0,
@@ -163,6 +179,7 @@ export function riseStage0(w: World): RiseStage0Out {
     wL: +gripL.targetWeight.toFixed(2), wR: +gripR.targetWeight.toFixed(2),
     copL: +l.copMarginNorm.toFixed(3), copR: +r.copMarginNorm.toFixed(3),
     comX: +out.comX.toFixed(4), comZ: +out.comZ.toFixed(4),
+    fzAct: +out.fzAct.toFixed(0), loadRatio: +out.loadRatio.toFixed(3), supportScale: +out.supportScale.toFixed(3),
   };
   const g = globalThis as unknown as { __SQC_RISE_STAGE0_TRAIL?: Array<Record<string, unknown>> };
   const tr = g.__SQC_RISE_STAGE0_TRAIL ?? (g.__SQC_RISE_STAGE0_TRAIL = []);

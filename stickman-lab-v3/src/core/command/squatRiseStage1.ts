@@ -4,6 +4,7 @@ import { computeSquatSupport } from './squatSupport';
 import type { RiseStage0Out } from './squatRiseStage0';
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+const smooth = (u: number): number => { const x = Math.max(0, Math.min(1, u)); return x * x * (3 - 2 * x); };
 const finite = (v: number, d = 0): number => Number.isFinite(v) ? v : d;
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
@@ -14,10 +15,12 @@ interface RiseSupportState {
   t: number;
   hipY: number;
   targetY: number;
+  holdY: number;
   fz: number;
   diff: number;
   copX: number;
   copZ: number;
+  loadReadyT: number;
 }
 const _state = new WeakMap<World, RiseSupportState>();
 interface SquatSupportBufs { g: Float64Array; s: Float64Array; t: Float64Array }
@@ -69,22 +72,22 @@ export function riseStage1(w: World, st0: RiseStage0Out, opts: { riseU?: number 
   const hipY = 0.5 * (hipL + hipR);
   let s = _state.get(w);
   if (!s) {
-    s = { t: w.clock, hipY, targetY: hipY, fz: mg, diff: 0, copX: finite(st0.comX), copZ: finite(st0.comZ) };
+    s = { t: w.clock, hipY, targetY: hipY, holdY: hipY, fz: mg, diff: 0, copX: finite(st0.comX), copZ: finite(st0.comZ), loadReadyT: 0 };
     _state.set(w, s);
   }
   const dt = Math.max(1e-4, w.clock - s.t);
   s.t = w.clock;
   const hipVy = (hipY - s.hipY) / dt;
   s.hipY = hipY;
-
-  // 高度目标跟随实际髋高慢速滑动：只保留速度阻尼与短期居中，不再把身体拉回交接蹲高。
-  const targetTau = Math.max(0.05, Math.abs(num('SQR_STAGE1_HIP_TARGET_TAU', 0.35)));
-  s.targetY += (hipY - s.targetY) * Math.min(1, dt / targetTau);
-  const hkp = Math.abs(num('SQR_STAGE1_HIP_KP', 120));
-  const hkd = Math.abs(num('SQR_STAGE1_HIP_KD', 100));
-  const hipA = clamp(hkp * (s.targetY - hipY) - hkd * hipVy, -3, 3);
-  const fzDes = clamp(mg * (1 + hipA / 9.81), mg * Math.abs(num('SQR_STAGE1_FZ_MIN_FRAC', 0.95)), mg * Math.abs(num('SQR_STAGE1_FZ_MAX_FRAC', 1.15)));
-  const fzRate = Math.abs(num('SQR_STAGE1_FZ_RATE', 900));
+  // 载荷 ready 用滞回，不用瞬时 loadOk 门控：>0.9 持续 50ms 才算支撑已建立。
+  if (loadRatio >= Math.abs(num('SQR_STAGE1_LOAD_READY_HI', 0.90))) s.loadReadyT += dt;
+  else if (loadRatio < Math.abs(num('SQR_STAGE1_LOAD_READY_LO', 0.70))) s.loadReadyT = 0;
+  const loadReady = s.loadReadyT >= Math.abs(num('SQR_STAGE1_LOAD_READY_T', 0.05));
+  // 接触力/CoP 闭环归 Stage0；Stage1 只按 Stage0 的 supportScale 执行支撑，并保持 mg 前馈。
+  const loadScale = clamp(finite(st0.supportScale, 1), 0.5, 2.0);
+  s.targetY = hipY;
+  const fzDes = mg;
+  const fzRate = Math.abs(num('SQR_STAGE1_FZ_RATE', 1500));
   s.fz += clamp(fzDes - s.fz, -fzRate * dt, fzRate * dt);
 
   const omega = Math.sqrt(9.81 / Math.max(0.3, finite(st0.comZ, 0.5)));
@@ -113,11 +116,9 @@ export function riseStage1(w: World, st0: RiseStage0Out, opts: { riseU?: number 
   } else if (st0.contactR) {
     fzRTarget = s.fz;
   }
-  const fzErr = mg - fzAct;
-  // 只允许补载、不允许减载：fz 冲击/滤波上冲不能被解释成“支撑够了”而削掉体重前馈。
-  const loadBoost = clamp(1 + Math.abs(num('SQR_STAGE1_LOAD_K', 0.25)) * Math.max(0, fzErr / mg), 1.0, 1.15);
   // 总 fz 来自 mg；左右差由 s.diff（髋高 + 实测 fz 差）决定，不用实测 fz 直接当目标。
-  const boostUse = loadBoost;
+  const loadBoost = 1;
+  const boostUse = 1;
   const fzL = finite(fzLTarget * boostUse);
   const fzR = finite(fzRTarget * boostUse);
 
@@ -158,13 +159,17 @@ export function riseStage1(w: World, st0: RiseStage0Out, opts: { riseU?: number 
   const idKneeR = idR ? finite(idR.knee) - kneeDamp * vel('knee_r', 2) : 0;
   const ankleL2 = idL ? finite(idL.ankle) - ankleDamp * vel('foot_l', 2) : 0;
   const ankleR2 = idR ? finite(idR.ankle) - ankleDamp * vel('foot_r', 2) : 0;
-  // 保持段 court 力矩由命令层接管；推进段以蹲下支撑为基座，叠加 Stage1 左右差和 fz/CoP 修正。
-  const avgHip = 0.5 * (idHipL + idHipR);
-  const avgKnee = 0.5 * (idKneeL + idKneeR);
-  const hipL2 = l.contact ? (1 - riseU) * (sqTorque('hip_l') + idHipL - avgHip) + riseU * idHipL : 0;
-  const hipR2 = r.contact ? (1 - riseU) * (sqTorque('hip_r') + idHipR - avgHip) + riseU * idHipR : 0;
-  const kneeL2 = l.contact ? (1 - riseU) * (sqTorque('knee_l') + idKneeL - avgKnee) + riseU * idKneeL : 0;
-  const kneeR2 = r.contact ? (1 - riseU) * (sqTorque('knee_r') + idKneeR - avgKnee) + riseU * idKneeR : 0;
+  // 保持段不要用 ID 去“解释”支撑：court 捕获力矩就是已验证的支撑基底；
+  // 接触力积分只缩放这个基底。ID 仅用于 riseU 真正推进后的姿态支撑。
+  const hand = (globalThis as { __SQC_RISE_HANDOFF?: { torques?: Record<string, number> } }).__SQC_RISE_HANDOFF?.torques;
+  const hasCourt = !!hand;
+  const holdW = hasCourt ? 1 - smooth(Math.min(1, riseU * 3)) : 0;
+  const cHipL = hand?.hip_l ?? 0, cHipR = hand?.hip_r ?? 0;
+  const cKneeL = hand?.knee_l ?? 0, cKneeR = hand?.knee_r ?? 0;
+  const hipL2 = l.contact ? loadScale * (holdW * cHipL + (1 - holdW) * idHipL) : 0;
+  const hipR2 = r.contact ? loadScale * (holdW * cHipR + (1 - holdW) * idHipR) : 0;
+  const kneeL2 = l.contact ? loadScale * (holdW * cKneeL + (1 - holdW) * idKneeL) : 0;
+  const kneeR2 = r.contact ? loadScale * (holdW * cKneeR + (1 - holdW) * idKneeR) : 0;
 
   const loadErr = both && mg > 1e-6 ? (fzLm - fzRm) / mg : 0;
   const hipLoadK = Math.abs(num('SQR_STAGE1_HIP_LOAD_K', 120));
@@ -176,7 +181,7 @@ export function riseStage1(w: World, st0: RiseStage0Out, opts: { riseU?: number 
   const loadOk = loadRatio >= Math.abs(num('SQR_STAGE1_FZ_MIN_LOAD_FRAC', 0.65));
   const copOk = st0.gripL.copPermit && st0.gripR.copPermit;
   // loadOk 只做诊断：交接/起步瞬间的 fz 滤波下冲不能成为 command 的总开关。
-  const feasible = st0.both && st0.gripBoth && copOk && !slip && minMargin >= copMin;
+  const feasible = st0.both && st0.gripBoth && copOk && !slip && minMargin >= copMin && loadReady;
   const supportScale = !st0.any ? 0 : slip ? Math.abs(num('SQR_STAGE1_SLIP_SCALE', 0.5)) : 1;
   const out: RiseStage1Out = {
     feasible, supportScale, loadOk, loadRatio, minMargin,
@@ -194,9 +199,9 @@ export function riseStage1(w: World, st0: RiseStage0Out, opts: { riseU?: number 
     kneeL: +kneeL2.toFixed(2), kneeR: +kneeR2.toFixed(2), ankleL: +ankleL2.toFixed(2), ankleR: +ankleR2.toFixed(2),
     contactL: out.contactL ? 1 : 0, contactR: out.contactR ? 1 : 0,
     supportScale: out.supportScale, slip: slip ? 1 : 0, frictionMax: +frictionMax.toFixed(2),
-    loadRatio: +loadRatio.toFixed(3), loadOk: loadOk ? 1 : 0, t: +w.clock.toFixed(3),
+    loadRatio: +loadRatio.toFixed(3), loadOk: loadOk ? 1 : 0, loadReady: loadReady ? 1 : 0, t: +w.clock.toFixed(3),
     fzAct: +fzAct.toFixed(0), loadBoost: +loadBoost.toFixed(3), targetY: +s.targetY.toFixed(3), hipY: +hipY.toFixed(3),
-    riseU: +riseU.toFixed(3),
+    riseU: +riseU.toFixed(3), loadScale: +loadScale.toFixed(3),
   };
   (globalThis as { __SQC_RISE_STAGE1?: unknown }).__SQC_RISE_STAGE1 = out;
   {
