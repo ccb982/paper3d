@@ -543,10 +543,17 @@ async function boot(): Promise<void> {
         control.actions.play('pushRise');   // ★ 旧路径（新层腿力矩实测侧向失稳——腿发力需蹲的专项）
         setActive(btn);
         break;
-      case 'squat':
-        control.actions.play('squatDown');
+      case 'squat': {
+        // 起立按钮：显式跑「蹲下→起立」全流程。
+        rebuildSim();
+        supportCleanReset();
+        resetRescueState();
+        __ENV.SQC_AUTO_RISE_ENABLE = '1';
+        squatRt = new SquatRuntime(sim, control);
+        squatRt.start();
         setActive(btn);
         break;
+      }
       case 'g:对折': case 'g:举手': case 'g:叉腰': case 'g:抱胸': case 'g:摸头': case 'g:摸脸':
       case 'g:甩头': case 'g:晃臂': case 'g:转体': case 'g:重心移':
         control.actions.playPart(name.slice(2));
@@ -688,6 +695,7 @@ async function boot(): Promise<void> {
         rebuildSim();
         supportCleanReset();
         resetRescueState();
+        __ENV.SQC_AUTO_RISE_ENABLE = '0';
         squatRt = new SquatRuntime(sim, control);
         squatRt.start();
         setActive(btn);

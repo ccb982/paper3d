@@ -90,8 +90,8 @@ export class SquatRuntime {
     }
     this.maybeHandoff();
     if (this.court?.released && this.squatHoldT < 0) this.squatHoldT = w.clock;
-    if (this.court && !this.autoRise && this.squatHoldT >= 0) {
-      const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+    const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+    if (this.court && !this.autoRise && this.squatHoldT >= 0 && env.SQC_AUTO_RISE_ENABLE !== '0') {
       const autoT = Math.max(0.1, Number(env.SQC_AUTO_RISE_T ?? 0.2));
       if (w.clock - this.squatHoldT >= autoT) {
         // 交接只看抓地/稳定是否成立：双脚有载荷、下肢速度收敛，不按时间硬切进起立。
