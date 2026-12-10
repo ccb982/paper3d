@@ -28,6 +28,10 @@ const hipY = (): number => {
   const i = w.body.dofByName('hip_l', 0);
   return i >= 0 ? (w.body.dofs[i]!.anchorWorld[1] ?? 0) : 0;
 };
+const ang = (n: string, ax: number): number => {
+  const i = w.body.dofByName(n, ax);
+  return i >= 0 ? w.body.dofs[i]!.angle : 0;
+};
 
 let handoff = -1;
 let next = -1e9;
@@ -42,8 +46,16 @@ for (let i = 0; i < steps; i++) {
   if (rel < next) continue;
   next = rel + PRINT_DT;
   const cmd = (globalThis as { __SQC_RISE_CMD?: { p?: number; done?: number; exit?: string } }).__SQC_RISE_CMD;
+  const dyn = (globalThis as { __SQC_STAGE1_DYNAMIC?: { phase?: string; gate?: number; aY?: number; fzTotal?: number; loadRatio?: number } }).__SQC_STAGE1_DYNAMIC;
   const fzL = w.body.footNormalForce('l', w.dt);
   const fzR = w.body.footNormalForce('r', w.dt);
+  const st1 = (globalThis as { __SQC_STAGE1?: { fzL?: number; fzR?: number; copL?: number; copR?: number; feasible?: boolean } }).__SQC_STAGE1;
+  const bud = (globalThis as { __SQC_SUPPORT_BUDGET?: { supportScale?: number; footScaleL?: number; footScaleR?: number } }).__SQC_SUPPORT_BUDGET;
+  const ct = (globalThis as { __SQC_CONTACT_STATE?: { l?: { phase?: string; supportActive?: boolean }; r?: { phase?: string; supportActive?: boolean } } }).__SQC_CONTACT_STATE;
+  const tr = (globalThis as { __SQC_SUPPORT_TRANSFER?: { trigger?: boolean; transfer?: number } }).__SQC_SUPPORT_TRANSFER;
+  const plan = (globalThis as { __SQC_STEP_PLAN?: { request?: boolean; side?: string; reason?: string } }).__SQC_STEP_PLAN;
+  const com = ctl.sensors.com;
+  const comV = ctl.sensors.comVel;
   console.log('PORT ' + JSON.stringify({
     rel: +rel.toFixed(3), t: +w.clock.toFixed(3),
     p: +(cmd?.p ?? 0).toFixed(3), done: cmd?.done ?? 0, exit: cmd?.exit ?? '',
@@ -51,6 +63,15 @@ for (let i = 0; i < steps; i++) {
     fzL: Math.round(fzL), fzR: Math.round(fzR), load: +((fzL + fzR) / (w.sk.massTotal * 9.81)).toFixed(3),
     hipY: +hipY().toFixed(3),
     hip: +applied('hip_l', 2).toFixed(1), knee: +applied('knee_l', 2).toFixed(1),
+    ha: +ang('hip_l', 2).toFixed(2), ka: +ang('knee_l', 2).toFixed(2), fa: +ang('foot_l', 2).toFixed(2),
+    ph: dyn?.phase ?? '', gate: +(dyn?.gate ?? 0).toFixed(2), aY: +(dyn?.aY ?? 0).toFixed(2), fzT: +(dyn?.fzTotal ?? 0).toFixed(0),
+    s1L: +(st1?.fzL ?? 0).toFixed(0), s1R: +(st1?.fzR ?? 0).toFixed(0), s1ok: st1?.feasible ? 1 : 0,
+    cpL: +(st1?.copL ?? 0).toFixed(3), cpR: +(st1?.copR ?? 0).toFixed(3),
+    sc: +(bud?.supportScale ?? 0).toFixed(2), fscL: +(bud?.footScaleL ?? 0).toFixed(2), fscR: +(bud?.footScaleR ?? 0).toFixed(2),
+    ctL: ct?.l?.phase ?? '', ctR: ct?.r?.phase ?? '', saL: ct?.l?.supportActive ? 1 : 0, saR: ct?.r?.supportActive ? 1 : 0,
+    trg: tr?.trigger ? 1 : 0, trf: +(tr?.transfer ?? 0).toFixed(0),
+    req: plan?.request ? 1 : 0, rside: plan?.side ?? '', rwhy: plan?.reason ?? '',
+    comX: +(com[0] ?? 0).toFixed(3), comZ: +(com[2] ?? 0).toFixed(3), vX: +(comV[0] ?? 0).toFixed(2), vZ: +(comV[2] ?? 0).toFixed(2),
   }));
   if (rel >= WINDOW) break;
 }

@@ -79,7 +79,9 @@ export class SquatRiseCommand implements LowerBodyCommand {
     const ctl = courtCtx?.control ?? null;
     if (court && ctl) {
       const prevPlan = (globalThis as { __SQC_STEP_PLAN?: any }).__SQC_STEP_PLAN;
-      updateSquatStep(ctx.world, ctl, prevPlan);
+      // 起立初期保持双支撑：不执行步态，否则 CoP 一出界就抬脚，支撑立刻丢。
+      const allowStep = num('SQR_RISE_ALLOW_STEP', 0) !== 0;
+      if (allowStep) updateSquatStep(ctx.world, ctl, prevPlan);
       squatFrame(ctx.world, ctl, court);
       const footTargets = ctl.footAnkle.getTargets();
       if (footTargets) proposeFootPosture(ctx.world, footTargets, 'squat.footPosture');
@@ -87,8 +89,9 @@ export class SquatRiseCommand implements LowerBodyCommand {
       const st2 = detectStage2(ctx.world, ctl);
       (globalThis as { __SQC_STAGE2_STATE?: unknown }).__SQC_STAGE2_STATE = st2;
       const plan = planStep((globalThis as { __SQC_STAGE0?: any }).__SQC_STAGE0, st2);
+      if (!allowStep) plan.request = false;
       const stepReq = (globalThis as { __SQC_STEP_REQUEST?: { request?: boolean; side?: 'l' | 'r'; reason?: string } }).__SQC_STEP_REQUEST;
-      if (stepReq?.request) {
+      if (allowStep && stepReq?.request) {
         plan.request = true;
         plan.side = stepReq.side === 'l' || stepReq.side === 'r' ? stepReq.side : plan.side;
         plan.reason = stepReq.reason ?? 'pre-loss-budget';
@@ -103,10 +106,13 @@ export class SquatRiseCommand implements LowerBodyCommand {
     const fzL = body.footNormalForce('l', ctx.dt);
     const fzR = body.footNormalForce('r', ctx.dt);
     const both = fzL > 5 && fzR > 5;
-    if (both) this.t += ctx.dt;
+    const dynGateRaw = Number((globalThis as { __SQC_STAGE1_DYNAMIC?: { gate?: number } }).__SQC_STAGE1_DYNAMIC?.gate);
+    const dynGate = Number.isFinite(dynGateRaw) ? Math.max(0, Math.min(1, dynGateRaw)) : 1;
+    if (both) this.t += ctx.dt * dynGate;
     const riseT = Math.max(0.3, num('SQR_T', 3.0));
     // 起立是蹲下的反向路径：p=1 蹲，p=0 站。
-    const p = 1 - smooth(Math.min(1, this.t / riseT));
+    let p = 1 - smooth(Math.min(1, this.t / riseT));
+    p = Math.max(p, num('SQR_P_SUPPORT_MIN', 0.0));
     const k = samplePPath(p);
     const n = body.dofs.length;
     if (!this.q0Valid) {

@@ -22,12 +22,12 @@ const MAX_CONCURRENT = 3;
 const _activeDyes = new Set<CharacterHitDye>();
 
 /** ★★ 视觉限幅：每发受击随机化的速度上限（px/s）。
- *  持续注入（每解算步 +40）会把流速直接顶到 `maxVelocity` ⇒
+ *  持续注入（每解算步 +70）会把流速直接顶到 `maxVelocity` ⇒
  *  随机"上限"才是观众能看到的"这次晕开快/慢"；随机注入速度本身无效
- *  （40 与 50 的观感一样，几个解算步内都顶格）。
- *  上限取 40~50：不超过资产 `maxVelocity`（现为 50），仍保持 1 个平流子步。 */
-const HIT_DYE_VIS_CAP_MIN = 40;
-const HIT_DYE_VIS_CAP_MAX = 50;
+ *  （几个解算步内都顶格）。
+ *  上限取 70~90：不超过资产 `maxVelocity`（现为 90），仍保持 1 个平流子步。 */
+const HIT_DYE_VIS_CAP_MIN = 70;
+const HIT_DYE_VIS_CAP_MAX = 90;
 
 export class CharacterHitDye {
   /** 受击染料开关（不需要的角色可关，默认开） */
@@ -36,13 +36,13 @@ export class CharacterHitDye {
    *  任何时候挨打都必须有反馈 ⇒ 不占 `MAX_CONCURRENT` 名额，也不会被 3 个敌人挤掉。
    *  总流体数 = MAX_CONCURRENT（敌人）+ 1（玩家）。 */
   bypassQuota = false;
-  /** 受击染料时长（秒，默认 1.2） */
-  duration = 1.2;
+  /** 受击染料时长（秒，默认 2.2） */
+  duration = 2.2;
   /** ★ 渐入时长（秒）：染料从"无"过渡到满强度，避免受击瞬间整体颜色突变 */
   fadeIn = 0.12;
   /** ★ 渐出时长（秒）：**包含在 duration 内** —— 计时结束那一帧 mix 已降到 0，
    *  随后 dispose 恢复原纹理时视觉上没有跳变。 */
-  fadeOut = 0.35;
+  fadeOut = 0.55;
   /** ★ 受击染料注入目标（写进 **残差场** colorGrid —— 0.5 才是"不变"，不是最终颜色！）
    *  合成公式（FluidSolver.buildCompositeMat / FTXQuad 同款）：
    *    finalH = fract(baseH + (h−0.5))、finalS/L = clamp(baseS/L + (s/l−0.5))、
@@ -66,8 +66,8 @@ export class CharacterHitDye {
    *      60 步/s 一秒剩 2.5%、30 步/s 剩 15.7%（**6.4×**）；
    *    · `vector`（主角/普通敌人）：无衰减项 ⇒ 降频**只省算**。
    *  ★ 失稳风险：平流是半拉格朗日（无条件稳定）；子步数 = ceil(maxVel·dt / minGrid)。
-   *    hit-dye 的 `maxVelocity` 现为 **50 px/s**（vector 路径，2026-09-18 由 3000 压下来）
-   *    ⇒ 阈值 minGrid ≥ 50/30 ≈ **1.7px**，任何贴片都远大于它 ⇒ **恒定 1 个子步**，
+   *    hit-dye 的 `maxVelocity` 现为 **90 px/s**（vector 路径，2026-12-10 由 50 提速）
+   *    ⇒ 90×(1/30) = 3px，仍小于任何贴片 minGrid（≥40px）⇒ **恒定 1 个子步**，
    *      降频不会再换来额外子步 ⇒ 净收益 = 纯粹的 pass 减半。
    *  ⇒ 1/30 是安全点，与 `WorldMode` 祖宗流体、图标动画、死亡动画共用同一约定。 */
   step = 1 / 30;
@@ -205,6 +205,9 @@ export class CharacterHitDye {
       rate: 1.0,     // 中心直接走到目标残差（拿到最大变化量）
       // ★★ 只在"有颜色的地方"注入（base.a = 形状存在度）
       alphaMask: this.alphaMask ?? undefined,
+      // ★★ 只写 alpha 当染料掩码，保留原始残差 RGB ⇒ 血红有丰富的明暗/色相层次
+      //    （颜色由 FluidSolver 的 dyeTint 红色带重映射，不覆盖残差）
+      colorChannels: { r: false, g: false, b: false, a: true },
     });
   }
 

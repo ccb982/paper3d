@@ -681,6 +681,13 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   const hipYPos = 0.5 * ((hipLi >= 0 ? w.body.dofs[hipLi]!.anchorWorld[1]! : 0) + (hipRi >= 0 ? w.body.dofs[hipRi]!.anchorWorld[1]! : 0));
   let hipYTarget = _supportHipYRef.get(st);
   if (hipYTarget === undefined) { hipYTarget = hipYPos; _supportHipYRef.set(st, hipYTarget); }
+  {
+    // 只有当前帧处于 rise 命令时才吃动态 hip 目标；否则纯蹲下会被上一次 rise 的全局残留污染。
+    const riseCmd = (globalThis as { __SQC_RISE_CMD?: { p?: number } }).__SQC_RISE_CMD;
+    const dyn = (globalThis as { __SQC_STAGE1_DYNAMIC?: { hipYTarget?: number } }).__SQC_STAGE1_DYNAMIC;
+    const t = Number(dyn?.hipYTarget);
+    if (riseCmd && Number.isFinite(t)) { hipYTarget = t; _supportHipYRef.set(st, t); }
+  }
   const prevHipY = _supportHipYPrev.get(st);
   const hipVY = prevHipY === undefined ? 0 : (hipYPos - prevHipY) / Math.max(1e-6, w.dt);
   _supportHipYPrev.set(st, hipYPos);

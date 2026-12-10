@@ -7,6 +7,7 @@ import { setSupportBudget } from './supportBudgetContext';
 import { allocateFootLoads, type FootLoadPlan } from './footLoadAllocator';
 import { classifyContactPhase } from './stage1ContactPhase';
 import { constrainStage1Support } from './stage1Constraints';
+import { stage1DynamicTarget } from './stage1Dynamic';
 
 export interface Stage1FrameOutput {
   target: SupportTarget;
@@ -25,7 +26,10 @@ export function stage1Frame(w: World, st: Stage0State, mass: number, fzb?: FzBud
   const contactPhase = classifyContactPhase(st);
   (globalThis as { __SQC_CONTACT_PHASE?: unknown }).__SQC_CONTACT_PHASE = contactPhase;
   const budget = buildSupportBudget(w, st, mass);
-  const base = buildStage1Target(w, st, mass, budget, fzb);
+  const riseCmd = (globalThis as { __SQC_RISE_CMD?: { p?: number } }).__SQC_RISE_CMD;
+  const riseP = Number(riseCmd?.p);
+  const dyn = Number.isFinite(riseP) ? stage1DynamicTarget(w, st, mass, Math.max(0, Math.min(1, riseP))) : null;
+  const base = buildStage1Target(w, st, mass, budget, fzb, dyn);
   const plan = allocateFootLoads(w, st, base, mass);
   const constrained = constrainStage1Support(w, st, plan.target);
   let target = constrained.target;

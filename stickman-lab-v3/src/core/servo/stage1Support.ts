@@ -4,6 +4,7 @@ import type { SupportBudget } from './supportBudget';
 import type { FzBudgetOutput } from './fzBudget';
 import { handoffState } from '../squatHandoffContext';
 import { allocateDoubleSupportFz } from './supportWrenchAllocator';
+import type { Stage1DynamicOutput } from './stage1Dynamic';
 
 interface State {
   t: number;
@@ -25,7 +26,7 @@ const num = (k: string, d: number): number => {
 };
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
-export function buildStage1Target(w: World, st: Stage0State, mass: number, budget?: SupportBudget, fzb?: FzBudgetOutput | null): SupportTarget {
+export function buildStage1Target(w: World, st: Stage0State, mass: number, budget?: SupportBudget, fzb?: FzBudgetOutput | null, dyn?: Stage1DynamicOutput | null): SupportTarget {
   const mg = Math.max(1, mass * 9.81);
   const hipYL = w.body.dofs[w.body.dofByName('hip_l', 0)]?.anchorWorld[1] ?? st.comY;
   const hipYR = w.body.dofs[w.body.dofByName('hip_r', 0)]?.anchorWorld[1] ?? st.comY;
@@ -37,18 +38,25 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   s.t = now;
   const vy = (hipY - s.hipY) / dt;
   s.hipY = hipY;
+  if (dyn?.active && Number.isFinite(dyn.hipYTarget)) s.targetY = dyn.hipYTarget;
   const kp = Math.abs(num('SQC_STAGE1_HIP_KP', 120));
   const kd = Math.abs(num('SQC_STAGE1_HIP_KD', 100));
   const a = clamp(kp * (s.targetY - hipY) - kd * vy, -3, 3);
   const fzMinFrac = Math.abs(num('SQC_STAGE1_FZ_TOTAL_MIN_FRAC', 0.8));
   const fzMaxFrac = Math.abs(num('SQC_STAGE1_FZ_TOTAL_MAX_FRAC', 1.08));
-  const fzDes = clamp(mg * (1 + a / 9.81), mg * fzMinFrac, mg * fzMaxFrac);
+  let fzDes = clamp(mg * (1 + a / 9.81), mg * fzMinFrac, mg * fzMaxFrac);
+  if (dyn?.active) fzDes = clamp(fzDes + mass * dyn.aY + dyn.fzBoost, mg * fzMinFrac, mg * fzMaxFrac);
   const rate = Math.abs(num('SQC_STAGE1_DEMAND_FZ_RATE', 200));
   s.fz += clamp(fzDes - s.fz, -rate * dt, rate * dt);
   const omega = Math.sqrt(9.81 / Math.max(0.3, st.comY));
-  const copRate = Math.abs(num('SQC_STAGE1_DEMAND_COP_RATE', 0.01));
-  s.copX += clamp(st.comX + st.comVX / omega - s.copX, -copRate * dt, copRate * dt);
-  s.copZ += clamp(st.comZ + st.comVZ / omega - s.copZ, -copRate * dt, copRate * dt);
+  // rise 段 CoP 必须跟得上 DCM；静态蹲下的 1cm/s 限速会把 CoP 留在后面，身体前冲。
+  const copRate = dyn?.active
+    ? Math.abs(num('SQR_DYN_COP_RATE', 1.20))
+    : Math.abs(num('SQC_STAGE1_DEMAND_COP_RATE', 0.01));
+  const copWantX = dyn?.active ? dyn.copX : st.comX + st.comVX / omega;
+  const copWantZ = dyn?.active ? dyn.copZ : st.comZ + st.comVZ / omega;
+  s.copX += clamp(copWantX - s.copX, -copRate * dt, copRate * dt);
+  s.copZ += clamp(copWantZ - s.copZ, -copRate * dt, copRate * dt);
 
   const l = st.feet[0];
   const r = st.feet[1];

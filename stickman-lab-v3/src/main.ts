@@ -11,7 +11,7 @@ import { ControlModule } from './core/control';
 import { setBaseState, baseState, baseParams, resetBaseTable } from './core/servo/baseTable';
 import { WEB_DEFAULTS } from './core/webDefaults';
 import { upperOff, setUpperOff, setRigidUpper, rigidUpperOn, freezeUpperStep, lastRescueDbg } from './core/servo/rescue';   // ★ §2.669-671 上身力开关 + 刚体上身 + 方向力矩 UI
-import { captureSquatCourt, courtSetup, type CourtState } from './core/court';
+import type { CourtState } from './core/court';
 import { squatFrame } from './core/servo/squat';
 import { estimateHipLevel } from './core/servo/squatHipLevel';
 import { supportClean } from './core/servo/supportClean';
@@ -835,7 +835,7 @@ async function boot(): Promise<void> {
         const fmt = (v: number): string => (Number.isFinite(v) ? v.toFixed(3) : '-');
         let replayAlive = -1;
         setHead('Stage2回放：加载上次轨迹…');
-        setStats('可拖动旋转 · 完整蹲下 → CourtState → Stage2');
+        setStats('可拖动旋转 · 完整蹲下 → Stage2');
         if (!motion) { setHead('Stage2回放：缺少画布'); break; }
         try { s2Replay = new TrainingReplay(motion); }
         catch (e) { setHead(`3D 回放不可用：${String(e)}`); break; }
@@ -874,17 +874,6 @@ async function boot(): Promise<void> {
         console.log(`[WRITER] WR_DBG=${__ENV.WR_DBG}`);
         break;
       }
-      case 'court':
-        rebuildSim();
-        // ★ 法庭：①reset 分腿站 → ②运动学摆左腿 → ③绕踝回正 → ④零速捕获 → ⑤静置2s→放开→判死
-        control.actions.abort();
-        control.manual.clear();
-        sim.controller = control;
-        sim.driveEnabled = true;
-        sim.reset();
-        court = courtSetup(sim, control, 2.0);
-        setActive(btn);
-        break;
     }
   }
   for (const b of buttons) {

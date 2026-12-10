@@ -29,6 +29,10 @@ export interface InjectionConfig {
   /** ★★ 形状存在度掩码（采 alpha 通道）：0 = 透明区不注入。
    *  受击染料等"贴片内颜料"必须传当前帧的 base 纹理，否则染料会渗进纹理的透明边角。 */
   alphaMask?: THREE.Texture;
+  /** ★ 只影响**颜色注入**的通道掩码（缺省 = 全局 channels）。
+   *  受击染料传 `{ r:false, g:false, b:false, a:true }` ⇒ 只写 alpha 当染料掩码，
+   *  保留注入点原有的残差 RGB 细节，红色由 composite 的红带重映射生成。 */
+  colorChannels?: { r: boolean; g: boolean; b: boolean; a: boolean };
 }
 
 /**
@@ -244,10 +248,12 @@ export class FluidSolver {
    *      · 区域内非染料 alpha = 1 → 掩码 0；
    *      · 染料持续注入 alpha = 0.4 → 掩码 1；
    *      · 两者之间平流过渡 → 掩码平滑渐变。
-   *  ⇒ 只有"染料流到的地方"变红，原纹理其它部分保持原色。 */
+   *  ⇒ 只有"染料流到的地方"变红，原纹理其它部分保持原色。
+   *  ★ 红色不是平涂：合成时把原贴片的 H/S/L 压进"红色附近的色相带"，
+   *    保留明暗与残差层次（见 fragmentShader 里的 hBlood/sBlood/lBlood）。 */
   dyeTintStrength = 0;
-  /** 血红目标色（sRGB 0~1）。默认偏暗红，避免混出来发粉。 */
-  dyeTintColor: [number, number, number] = [0.62, 0.04, 0.05];
+  /** 血红主色相（0 = 正红；0.02 偏橙红，0.98 偏品红）。 */
+  dyeTintHue = 0.0;
   private frameCount = 0;
 
   // 路径点状态（按源 id 索引）
@@ -653,7 +659,7 @@ export class FluidSolver {
           { h: config.color[0], s: config.color[1], l: config.color[2], a: config.color[3] },
           config.rate ?? 1.0,
           opts,
-          ch,
+          config.colorChannels ?? ch,
         );
       }
       // 速度注入
@@ -1266,9 +1272,7 @@ export class FluidSolver {
     // ★★ 受击染料血红着色（复用同一 pass，零额外 draw call）
     if (u.uDyeTint) {
       u.uDyeTint.value = this.dyeTintStrength;
-      (u.uDyeColor.value as THREE.Vector3).set(
-        this.dyeTintColor[0], this.dyeTintColor[1], this.dyeTintColor[2],
-      );
+      u.uDyeHue.value = this.dyeTintHue;
     }
 
     const prev = this.renderer.getRenderTarget();
@@ -1386,7 +1390,7 @@ export class FluidSolver {
         uVignetteOuter: { value: 0.7 },
         /** ★★ 受击染料血红着色（0 = 关闭）：见 FluidSolver.dyeTintStrength */
         uDyeTint: { value: 0 },
-        uDyeColor: { value: new THREE.Vector3(0.62, 0.04, 0.05) },
+        uDyeHue: { value: 0 },
       },
       vertexShader,
       fragmentShader: /* glsl */ `
@@ -1411,7 +1415,7 @@ export class FluidSolver {
         uniform float uVignetteOuter;
         /** ★★ 受击染料血红着色（0 = 关闭） */
         uniform float uDyeTint;
-        uniform vec3 uDyeColor;
+        uniform float uDyeHue;
         varying vec2 vUv;
 
         ${FTX_HSL2RGB_GLSL}
@@ -1436,12 +1440,17 @@ export class FluidSolver {
           // ★★ 受击染料血红（零额外 draw call）：残差 alpha 当染料掩码。
           //   区域内非染料 alpha=1 → 0；染料 alpha≈0.4 → 1；区域外 alpha=0（不可见）。
           //   0.55~0.85 的平滑过渡让平流边缘自然淡出，不出现硬边。
-          //   ★ 血红用亮度调制而不是平涂：保留贴片明暗（高光/阴影），否则像一块红卡纸。
+          //   ★★ 红带内重映射（2026-12-10）：不再平涂一个固定红，而是把原有的
+          //     色相/饱和度/明度**压进红色附近的一条带**：
+          //       · 色相在正红 ± 小范围抖动（残差越丰富，红越有层次）；
+          //       · 明度跟随原贴片明暗 ⇒ 阴影是暗红、高光是亮红，不是一块红卡纸。
           if (uDyeTint > 0.0) {
             float dye = (1.0 - smoothstep(0.55, 0.85, residual.a)) * uDyeTint;
-            float lum = dot(rgb, vec3(0.299, 0.587, 0.114));
-            vec3 blood = uDyeColor * (0.5 + lum * 1.6);
-            rgb = mix(rgb, clamp(blood, 0.0, 1.0), dye);
+            float hBlood = fract(uDyeHue + (finalH - 0.5) * 0.12 + (residual.r - 0.5) * 0.03);
+            float sBlood = clamp(0.70 + (finalS - 0.5) * 0.5 + (residual.g - 0.5) * 0.5, 0.40, 1.0);
+            float lBlood = clamp(0.10 + finalL * 0.58 + (residual.b - 0.5) * 0.20, 0.03, 0.55);
+            vec3 blood = ftxHsl2rgb(hBlood, sBlood, lBlood);
+            rgb = mix(rgb, blood, dye);
           }
           gl_FragColor = vec4(rgb, finalA);
 

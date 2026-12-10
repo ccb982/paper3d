@@ -239,12 +239,13 @@ export class FtxAsset implements CharacterFxAssetSource {
    *  "贴片中心 → 命中点"方向取用，并在每个解算步持续注入。
    *  ★ 只有本类（vector 路径）声明它；scalar 的 `Asset.createHitDyeEffect` 不声明
    *    ⇒ `hitDyeSpreadSpeed === undefined` ⇒ 那条路径不注入速度（保持它自己的浓度扩散）。 */
-  readonly hitDyeSpreadSpeed = 40;
+  readonly hitDyeSpreadSpeed = 70;
 
   /**
    * ★ 创建独立受击染料流体（角色受伤时注入 FTX 残差染料；矢量平流 + 压力投影，
    * 染料从注入点被水流带走 → "晕开"；dispose 即恢复原纹理）
-   * ★★ 2026-09-18 起从"静态印章"改成"真晕开"：注入速度 + 恢复压力投影 + 限速 50。
+   * ★★ 2026-09-18 起从"静态印章"改成"真晕开"：注入速度 + 恢复压力投影 + 限速；
+   *   2026-12-10 提速：注入 70、限速 90（仍 1 个平流子步）。
    */
   createHitDyeEffect(renderer: THREE.WebGLRenderer, frameIndex: number): FluidEffect | null {
     const frame = this.frames[frameIndex];
@@ -270,10 +271,10 @@ export class FtxAsset implements CharacterFxAssetSource {
       // 0.85 → 0.97：0.85 @30 步/s 一秒后只剩 0.76%，染料刚注入就被刹住 = 看不到晕开；
       // 0.97 留出"拖尾"的时间尺度（同时持续注入速度会把流速稳定顶在 maxVelocity）。
       velocityScale: 0.97,
-      // ★ 3000 → 50（2026-09-18）：与 scalar 路径对齐，把"晕开"限制成可见的缓慢扩散。
-      //   副作用（正向）：子步数 substeps = ceil(maxVel·dt/minGrid) 恒为 1
-      //   ⇒ 降频不会再换来额外平流子步（见 CharacterHitDye.step 注释）。
-      maxVelocity: 50,
+      // ★ 3000 → 50（2026-09-18）→ 90（2026-12-10）：把"晕开"从缓慢扩散提速；
+      //   子步数 substeps = ceil(maxVel·dt/minGrid)，90×(1/30)≈3px 仍远小于
+      //   贴片 minGrid（≥40px）⇒ 依然恒定 1 个子步，不提 GPU 成本。
+      maxVelocity: 90,
     };
     const effect = new FluidEffect(renderer, physics, frame, this.palette, []);
     // ★★ 受击染料血红：复用既有 composite pass 按残差 alpha 掩码混向血红色
