@@ -40,7 +40,6 @@ import { SquatRiseCommand } from './command/squatRiseCommand';
 import { SquatCommand } from './command/squatCommand';
 import { proposeFootPosture } from './command/footPosture';
 import { applyLowerBodyPDDirect } from './command/lowerBodyPD';
-import { applyRiseCommand } from './servo/squatClean';
 import { advanceStage, createFrameCommand, patchJoint } from './command/frameCommand';
 import { auditStage3Commands } from './servo/stage3Gate';
 import { auditJointCommands, snapshotJointAudit } from './servo/jointAudit';
@@ -95,6 +94,7 @@ export class ControlModule {
   private readonly standCommand: StandCommand;
   private prevSquatDownMode = false;
   private prevSquatRiseMode = false;
+  private riseBlend = 0;
   private prevSquatMode = false;
   private ankleLpInit = false;
   private readonly ankleVelLp = new Float64Array(2);
@@ -295,12 +295,19 @@ export class ControlModule {
       const gt = globalThis as unknown as { __SQC_RISE_TRAIL?: unknown[] };
       if (Array.isArray(gt.__SQC_RISE_TRAIL)) gt.__SQC_RISE_TRAIL.length = 0;
       this.squatRiseCommand.reset();
+      this.riseBlend = 0;
     }
     if (squatDownMode && !this.prevSquatDownMode) {
       this.squatDownCommand.reset();
       this.kneeGuard.reset();
       this.setAnkleWide(true);
     } else if (!squatDownMode && this.prevSquatDownMode) {
+      this.setAnkleWide(false);
+    }
+    if (squatRiseMode && !this.prevSquatRiseMode) {
+      this.kneeGuard.reset();
+      this.setAnkleWide(true);
+    } else if (!squatRiseMode && this.prevSquatRiseMode) {
       this.setAnkleWide(false);
     }
     if (squatMode && !this.prevSquatMode) this.lowerCommand = this.squatCommand;
@@ -314,7 +321,21 @@ export class ControlModule {
       const cmd = squatRiseMode ? this.squatRiseCommand : squatDownMode ? this.squatDownCommand : squatMode ? this.squatCommand : this.lowerCommand;
       const out = cmd.step({ world: this.world, sensors: this.sensors, dt, upperOnly, setComTarget: (x, z) => this.warner.setComTarget(x, z), supportClean: (side) => supportClean({ sensors: this.sensors, bal: this.warner, body: this.world.body, world: this.world }, side) });
       if (out.delegate) (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD = false;
-      else if (squatRiseMode) applyRiseCommand(this.world, out);
+      else if (squatRiseMode) {
+        // 命令层无缝切换：rise PD 权限从 0 渐入，支撑链先继续托住。
+        const blendT = Math.max(0.02, Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQR_CMD_BLEND_T ?? 0.30)));
+        this.riseBlend = Math.min(1, this.riseBlend + dt / blendT);
+        const w = this.riseBlend;
+        const scaled = {
+          ...out,
+          kp: out.kp ? new Float64Array(out.kp.length).map((_, i) => (out.kp![i] ?? 0) * w) : undefined,
+          kd: out.kd ? new Float64Array(out.kd.length).map((_, i) => (out.kd![i] ?? 0) * w) : undefined,
+          tauGravity: new Float64Array(out.tauGravity.length).map((_, i) => (out.tauGravity[i] ?? 0) * w),
+          ff: new Float64Array(out.ff.length).map((_, i) => (out.ff[i] ?? 0) * w),
+        };
+        applyLowerBodyPDDirect(this.world, scaled);
+        (globalThis as { __SQC_RISE_BLEND?: number }).__SQC_RISE_BLEND = w;
+      }
       else applyLowerBodyPDDirect(this.world, out);
       {
         const b = this.world.body;
@@ -347,10 +368,10 @@ export class ControlModule {
       }
     }
     // ①.05 踝侧向被动刚度：蹲下/蹲姿期间常开（脚抓地后的骨性止挡）
-    if (squatDownMode || squatMode) this.applyAnkleLateralPassive(dt);
+    if (squatDownMode || squatRiseMode || squatMode) this.applyAnkleLateralPassive(dt);
     else { this.ankleLpInit = false; (globalThis as { __V3_FOOT0_PASSIVE?: boolean }).__V3_FOOT0_PASSIVE = false; }
     // ①.06 膝横向约束：额状面 kneeZ = footZ（v3 虚拟接触层，不写 qRef）
-    if (squatDownMode || squatMode) this.kneeGuard.step(this.world, dt);
+    if (squatDownMode || squatRiseMode || squatMode) this.kneeGuard.step(this.world, dt);
     // ①.1 只读预测层：CoM/CoP/DCM
     this.prediction.update(this.world, this.sensors, this.perception, dt);
     // 柔性足始终启用：FootPad 是独立抓地层，不随 LowerBodyCommand 开关。
@@ -465,16 +486,17 @@ export class ControlModule {
         'squat.upperBase', 'squat.upperRighting', 'squat.spinePair', 'squat.hip0', 'squat.hip1', 'squat.hip2', 'squat.knee0', 'squat.knee1', 'squat.knee2',
         'squat.footPosture', 'muscle.foot0', 'muscle.foot1', 'muscle.foot2',
       ]);
-      const RISE_WRITERS = new Set([
-        'rise.hip0', 'rise.hip1', 'rise.hip2', 'rise.knee0', 'rise.knee1', 'rise.knee2',
-        'rise.foot0', 'rise.foot1', 'rise.foot2',
+      // rise 段直接用蹲下伺服的支撑写手；不再是独立 rise Stage1。
+      const RISE_SUPPORT_WRITERS = new Set([
+        ...SQUAT_WRITERS,
+        'supportClean', 'supportClean.arm', 'squat.risePosture',
       ]);
       const lowerExternalNow = (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD === true;
-      const activeWriters = squatMode ? (squatRiseMode ? RISE_WRITERS : SQUAT_WRITERS) : null;
+      const activeWriters = squatMode ? (squatRiseMode ? RISE_SUPPORT_WRITERS : SQUAT_WRITERS) : null;
       (globalThis as { __SQC_CONTROL_BUS?: unknown }).__SQC_CONTROL_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length };
       const proposals = (activeWriters
         ? PROPOSALS.filter((p) => activeWriters.has(p.src))
-        : PROPOSALS).filter((p) => !lowerExternalNow || !/^(hip|knee|foot|ankle|spine|neck|shoulder)_/.test(this.world.body.dofs[p.dof]?.name ?? '') || !!p.src?.startsWith('lowerCommand') || (squatRiseMode && !!p.src?.startsWith('rise.')));
+        : PROPOSALS).filter((p) => !lowerExternalNow || !/^(hip|knee|foot|ankle|spine|neck|shoulder)_/.test(this.world.body.dofs[p.dof]?.name ?? '') || !!p.src?.startsWith('lowerCommand') || (squatRiseMode && !!p.src?.startsWith('supportClean')));
       // ★ 2026-10-16 antiG（抗重力）：**叠加通道，不参与仲裁**——力矩物理叠加
       const antiG = new Map<number, number>();
       for (const p of proposals) {

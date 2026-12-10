@@ -513,10 +513,13 @@ export abstract class CharacterBase extends EntityBase {
     mesh.worldToLocal(_hitLocal);
     const u = 0.5 + _hitLocal.x;
     const v = 0.5 - _hitLocal.y;
-    return {
-      x: Math.min(0.88, Math.max(0.12, u)),
-      y: Math.min(0.85, Math.max(0.08, v)),
-    };
+    // ★★ 2026-12-10：命中点在贴片内时**保持原值**（只夹到 0.02~0.98），
+    //   否则打脚会被旧上限 0.85 抬到膝盖以上；只有落在体外的点（远处射手/
+    //   挥击中心）才回退到身体近侧边缘的保守区间。
+    const inside = u >= 0 && u <= 1 && v >= 0 && v <= 1;
+    return inside
+      ? { x: Math.min(0.98, Math.max(0.02, u)), y: Math.min(0.98, Math.max(0.02, v)) }
+      : { x: Math.min(0.88, Math.max(0.12, u)), y: Math.min(0.85, Math.max(0.08, v)) };
   }
 
   /** ★ 受击锚点高度：贴片竖直 65% 处（胸口）。

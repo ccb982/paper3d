@@ -21,6 +21,14 @@ const MAX_CONCURRENT = 3;
 /** 当前持有配额的实例（先到先得；已持有者受击只续期、不重复占位） */
 const _activeDyes = new Set<CharacterHitDye>();
 
+/** ★★ 视觉限幅：每发受击随机化的速度上限（px/s）。
+ *  持续注入（每解算步 +40）会把流速直接顶到 `maxVelocity` ⇒
+ *  随机"上限"才是观众能看到的"这次晕开快/慢"；随机注入速度本身无效
+ *  （40 与 50 的观感一样，几个解算步内都顶格）。
+ *  上限取 40~50：不超过资产 `maxVelocity`（现为 50），仍保持 1 个平流子步。 */
+const HIT_DYE_VIS_CAP_MIN = 40;
+const HIT_DYE_VIS_CAP_MAX = 50;
+
 export class CharacterHitDye {
   /** 受击染料开关（不需要的角色可关，默认开） */
   enabled = true;
@@ -39,14 +47,12 @@ export class CharacterHitDye {
    *  合成公式（FluidSolver.buildCompositeMat / FTXQuad 同款）：
    *    finalH = fract(baseH + (h−0.5))、finalS/L = clamp(baseS/L + (s/l−0.5))、
    *    finalA = max(base.a, a)
-   *  ⇒ 现值含义：
-   *    h=0    → 色相 **−180°**（对任何底色都是最剧烈的反转，所以不需要"红"）；
-   *    s=1    → 饱和度 **+0.5**（拉满）；
-   *    l=0.8  → 明度 **+0.3**（显著提亮）；
-   *    a=0.4  → ★ **只压"溢出体外"的色雾**：体内 base.a 恒为 1 → `max(1,0.4)=1`，
-   *             染色强度不受影响；体外 base.a=0 → 色雾淡一档，不再糊一大团。
-   *  ★ 目标不是"变红"而是"受击处最大对比"——色相反转 + 提饱和 + 提亮已是极限组合。 */
-  color: [number, number, number, number] = [0.0, 1.0, 0.8, 0.4];
+   *  ★★ 2026-12-10 血红化：h/s/l 全部取中性 0.5（残差本身不改色），
+   *    红色由 FluidSolver 的 `dyeTint` 在 composite 里按残差 alpha 掩码混色完成
+   *    （零额外 draw call）；这样边缘过渡是"原色 → 血红"，不会出现反转色。
+   *    a=0.4 → ① 染料掩码（≠ 区域内的 1.0）；② 体外色雾淡一档。
+   *  ★ 历史：曾用 h=0/s=1/l=0.8 的"色相反转+提饱和提亮"制造最大对比。 */
+  color: [number, number, number, number] = [0.5, 0.5, 0.5, 0.4];
   /** 受击染料注入半径（bbox 归一化）。
    *  ★ 0.45 → 0.13：原来 `smoothstep(0.45, 0, d)` 覆盖 ≈90% 贴片宽 ⇒ 变化被摊薄成一大片淡染
    *    （这才是"不明显"的主因）。收到 0.13 后中心满染、边缘羽化 ⇒ 局部高对比"受击斑"。
@@ -154,6 +160,12 @@ export class CharacterHitDye {
         this.vel.x = Math.cos(a) * speed;
         this.vel.y = Math.sin(a) * speed;
       }
+      // ★★ 视觉限幅（2026-12-10）：每发随机速度上限（40~50）。
+      //  持续注入会一直顶到上限 ⇒ 随机它才有"晕开快慢"的视觉差异；
+      //  且不低于注入速度 40，保证方向向量不会被立即钳短。
+      this.effect?.solver.updateConfig({
+        maxVelocity: HIT_DYE_VIS_CAP_MIN + Math.random() * (HIT_DYE_VIS_CAP_MAX - HIT_DYE_VIS_CAP_MIN),
+      });
     } else {
       this.vel.x = 0;
       this.vel.y = 0;

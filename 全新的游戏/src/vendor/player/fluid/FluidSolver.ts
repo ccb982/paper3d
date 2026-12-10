@@ -237,6 +237,17 @@ export class FluidSolver {
   /** ★ 径向柔化外半径（alpha 归零点；默认 0.70 = 角落 0.707 处基本消失）。
    *  死亡特效每次死亡随机取 0.64~0.74 ⇒ 每次"消失的形状"都不一样，避免看出同一个模板。 */
   vignetteOuter = 0.7;
+  /** ★★ 受击染料血红着色（0 = 关闭，1 = 满强度）。
+   *  ★ 性能：**不加 draw call、不加纹理、不加 pass** —— 只在既有的 composite 片元里
+   *    多做一次 `mix`。掩码直接复用已经采样出来的残差 alpha：
+   *      · 区域外残差 alpha = 0（不可见，掩码值不影响画面）；
+   *      · 区域内非染料 alpha = 1 → 掩码 0；
+   *      · 染料持续注入 alpha = 0.4 → 掩码 1；
+   *      · 两者之间平流过渡 → 掩码平滑渐变。
+   *  ⇒ 只有"染料流到的地方"变红，原纹理其它部分保持原色。 */
+  dyeTintStrength = 0;
+  /** 血红目标色（sRGB 0~1）。默认偏暗红，避免混出来发粉。 */
+  dyeTintColor: [number, number, number] = [0.62, 0.04, 0.05];
   private frameCount = 0;
 
   // 路径点状态（按源 id 索引）
@@ -1252,6 +1263,13 @@ export class FluidSolver {
     // ★ 径向柔化（死亡消散；烘进 composite 纹理）
     if (u.uVignetteInner) u.uVignetteInner.value = this.vignetteInner;
     if (u.uVignetteOuter) u.uVignetteOuter.value = this.vignetteOuter;
+    // ★★ 受击染料血红着色（复用同一 pass，零额外 draw call）
+    if (u.uDyeTint) {
+      u.uDyeTint.value = this.dyeTintStrength;
+      (u.uDyeColor.value as THREE.Vector3).set(
+        this.dyeTintColor[0], this.dyeTintColor[1], this.dyeTintColor[2],
+      );
+    }
 
     const prev = this.renderer.getRenderTarget();
     // ★ 透明底：compositeTarget 区域外必须 alpha=0（用渲染器当前 clear color
@@ -1366,6 +1384,9 @@ export class FluidSolver {
         uVignetteInner: { value: 1 },
         /** ★ 径向柔化外半径（alpha 归零点） */
         uVignetteOuter: { value: 0.7 },
+        /** ★★ 受击染料血红着色（0 = 关闭）：见 FluidSolver.dyeTintStrength */
+        uDyeTint: { value: 0 },
+        uDyeColor: { value: new THREE.Vector3(0.62, 0.04, 0.05) },
       },
       vertexShader,
       fragmentShader: /* glsl */ `
@@ -1388,6 +1409,9 @@ export class FluidSolver {
         uniform float uVignetteInner;
         /** ★ 径向柔化外半径（alpha 归零点） */
         uniform float uVignetteOuter;
+        /** ★★ 受击染料血红着色（0 = 关闭） */
+        uniform float uDyeTint;
+        uniform vec3 uDyeColor;
         varying vec2 vUv;
 
         ${FTX_HSL2RGB_GLSL}
@@ -1409,6 +1433,16 @@ export class FluidSolver {
           //   vector 模式无通道分支，与编辑器 ShaderLibrary 合成公式一致。
 
           vec3 rgb = ftxHsl2rgb(finalH, finalS, finalL);
+          // ★★ 受击染料血红（零额外 draw call）：残差 alpha 当染料掩码。
+          //   区域内非染料 alpha=1 → 0；染料 alpha≈0.4 → 1；区域外 alpha=0（不可见）。
+          //   0.55~0.85 的平滑过渡让平流边缘自然淡出，不出现硬边。
+          //   ★ 血红用亮度调制而不是平涂：保留贴片明暗（高光/阴影），否则像一块红卡纸。
+          if (uDyeTint > 0.0) {
+            float dye = (1.0 - smoothstep(0.55, 0.85, residual.a)) * uDyeTint;
+            float lum = dot(rgb, vec3(0.299, 0.587, 0.114));
+            vec3 blood = uDyeColor * (0.5 + lum * 1.6);
+            rgb = mix(rgb, clamp(blood, 0.0, 1.0), dye);
+          }
           gl_FragColor = vec4(rgb, finalA);
 
           // ★ Level Set alpha 裁切（表面羽化）

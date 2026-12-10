@@ -205,8 +205,14 @@ export class CombatSystem {
         bestT = t; best = e;
       }
       if (best) {
+        // ★ 命中点 = 本段轨迹的真实交点（用最近命中的 bestT 还原）。
+        //   ★★ 2026-12-10 修复：此前用 best.aimAnchorY()（脖子 85%）⇒
+        //      打脚/打腿也会在脖子处流血；受击染料必须落在真正击中的部位。
+        const qx = x0 + dx * bestT;
+        const qz = z0 + dz * bestT;
+        const by = y0 + (y1 - y0) * bestT;
         applyDamage(b.damageAtHit(), b, best, {
-          hitPoint: { x: best.position.x, y: best.aimAnchorY(), z: best.position.z },
+          hitPoint: { x: qx, y: by, z: qz },
         });
         b.hitFx?.(null);
         // ★ 反弹（不清除子弹）：本路径只在"物理没打中"时触发（速度还是入射的），

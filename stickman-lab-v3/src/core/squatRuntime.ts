@@ -74,23 +74,19 @@ export class SquatRuntime {
     const { world: w, control: ctl } = this;
     const handoffBefore = this.handoffT;
     freezeUpperStep(w.body as never, ctl.warner.manual as never);
-    // 交接松弛：squat supportClean 继续托住抓地，直到 rise stage1 确认 supportOk。
-    // handoff 后 rise 自己接管；squat supportClean 不再写入 rise 段。
-    if (!this.autoRise) {
-      supportClean(this.ctx, 'r');
-      supportClean(this.ctx, 'l');
+    // 起立初期就是蹲下伺服：supportClean 全程继续托住。
+    {
+      const riseCmd = (globalThis as { __SQC_RISE_CMD?: { done?: number } }).__SQC_RISE_CMD;
+      if (!(this.autoRise && riseCmd?.done === 1)) {
+        supportClean(this.ctx, 'r');
+        supportClean(this.ctx, 'l');
+      }
     }
     w.advance(1);
     if (this.autoRise && this.court) {
-      const rs = (globalThis as { __SQC_RISE_SUPPORT?: { supportOk?: boolean; contactL?: number; contactR?: number } }).__SQC_RISE_SUPPORT;
-      const ok = rs?.supportOk === true && Number(rs.contactL) >= 1 && Number(rs.contactR) >= 1;
-      if (ok) {
-        if (this.riseSupportSince < 0) this.riseSupportSince = w.clock;
-        const hold = Math.max(0.05, Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQR_COURT_HOLD_T ?? 0.2));
-        if (w.clock - this.riseSupportSince >= hold) this.court = null;
-      } else {
-        this.riseSupportSince = -1;
-      }
+      const riseCmd = (globalThis as { __SQC_RISE_CMD?: { done?: number } }).__SQC_RISE_CMD;
+      // 起立完成前 court 不释放：初期起立就是蹲下伺服。
+      if (riseCmd?.done === 1) this.court = null;
     }
     this.maybeHandoff();
     if (this.court?.released && this.squatHoldT < 0) this.squatHoldT = w.clock;
@@ -126,10 +122,11 @@ export class SquatRuntime {
             const i = w.body.dofByName(n, 2);
             hand[n] = i >= 0 ? (w.executor.ledger[i]?.applied ?? 0) : 0;
           }
-          (globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF = { torques: hand, t: w.clock };
-          // 交接后立刻交给 rise 自己的抓地/支撑层；court 已 released，不再保留。
-          this.court = null;
-          ctl.actions.play('squatRise');
+          const handAngles = new Array<number>(w.body.dofs.length);
+          for (let i = 0; i < handAngles.length; i++) handAngles[i] = w.body.dofs[i]!.angle;
+          (globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF = { torques: hand, angles: handAngles, t: w.clock };
+          // H1：交接后 court/supportClean 继续托住，等 Stage2 真正开始再释放。
+          // 这里不置空 court；释放条件见下方 riseSupportSince 段。
           (globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE = {
             t: +w.clock.toFixed(3), handoffT: +this.handoffT.toFixed(3), holdT: +this.squatHoldT.toFixed(3), autoT,
             fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0), velMax: +velMax.toFixed(2),

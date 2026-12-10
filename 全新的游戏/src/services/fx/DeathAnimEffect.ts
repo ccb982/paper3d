@@ -31,6 +31,20 @@ const DEATH_PUSH_FORCE = 20; // px/s²，随机方向；原 4000
 const DEATH_IMPULSE_MIN = 20; // px/s，一次性冲量（一次轻推后随 0.98 衰减）
 const DEATH_IMPULSE_MAX = 40; // px/s
 
+/** ★★ 视觉限幅：一次性冲量的上界（px/s）。
+ *  冲量只是"定向小漂移"，上界压到资产硬上限（maxVelocity=200）的 60% ⇒
+ *    · 避免「冲量 + 推力」叠加后贴顶被钳平，随机差异消失；
+ *    · 保证每发都能看出方向/大小差异，而不是"全都一样快"。
+ *  ★ 硬上限见资产 `createDeathFluidEffect` 的 `maxVelocity`。 */
+const DEATH_VIS_IMPULSE_MAX = 120;
+
+/** ★★ 视觉限幅：每发随机化的速度上限区间（px/s）。
+ *  死亡视觉的主速度是散度爆炸，最终被 `maxVelocity` 钳住 ⇒
+ *  随机这个上限 = 随机"这一发炸开多快"，比随机冲量更直观。
+ *  取硬上限的 80%~100%（160~200），始终不越界。 */
+const DEATH_VIS_MAX_VELOCITY_MIN = 160;
+const DEATH_VIS_MAX_VELOCITY_MAX = 200;
+
 /** ★★ 散度爆炸（走 `FluidSolver.explode()`；在 step 3.6 写 divergenceGrid，**压力投影之前**）
  *  ★ 符号：**strength 必须为负才是"向外"**。两处证据：
  *    · `ExplosionConfig.strength` 文档："负 = 向外爆炸（源），正 = 向内收缩（汇）"；
@@ -272,12 +286,22 @@ export class DeathAnimEffect {
     const profile = typeProfile(this.asset as unknown as object);
     const dir = profile.dir + (Math.random() - 0.5) * (Math.PI / 3);
     const force = this.pushForce;
+    // ★★ 视觉限幅（2026-12-10）：每发随机速度上限（硬上限的 80%~100%）。
+    //  散度爆炸最终会把流速顶到这个上限 ⇒ 随机它 = 每发"炸开快慢"肉眼可辨；
+    //  同时保证不超过资产声明的 maxVelocity（现为 200）。
+    const hardCap = this.fluid?.solver.config.maxVelocity ?? DEATH_VIS_MAX_VELOCITY_MAX;
+    const capHi = Math.min(DEATH_VIS_MAX_VELOCITY_MAX, hardCap);
+    const capLo = Math.min(DEATH_VIS_MAX_VELOCITY_MIN, capHi);
+    const visCap = capLo + Math.random() * Math.max(0, capHi - capLo);
     this.fluid?.solver.updateConfig({
       gravity: { x: Math.cos(dir) * force, y: Math.sin(dir) * force },
+      maxVelocity: visCap,
     });
 
-    // ★ 随机速度冲击（方向 = 基准 ± 15°；速度范围仍由资产声明，不放大）
-    const speed = this.impulseMin + Math.random() * Math.max(0, this.impulseMax - this.impulseMin);
+    // ★ 随机速度冲击（方向 = 基准 ± 15°；上界压到视觉限幅 120，避免贴顶被钳平）
+    const impMax = Math.min(this.impulseMax, DEATH_VIS_IMPULSE_MAX);
+    const impMin = Math.max(0, Math.min(this.impulseMin, impMax));
+    const speed = impMin + Math.random() * Math.max(0, impMax - impMin);
     const vAngle = dir + (Math.random() - 0.5) * (Math.PI / 6);
     // ★ 炸开中心固定 0.5：**不偏移** —— 散度源位置一变，压力场解就不同，
     //   用户明确"求解器不稳定，力度/时间不要动"。方向随机已由 vAngle + gravity 提供。

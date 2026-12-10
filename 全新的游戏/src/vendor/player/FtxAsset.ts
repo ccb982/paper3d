@@ -275,7 +275,11 @@ export class FtxAsset implements CharacterFxAssetSource {
       //   ⇒ 降频不会再换来额外平流子步（见 CharacterHitDye.step 注释）。
       maxVelocity: 50,
     };
-    return new FluidEffect(renderer, physics, frame, this.palette, []);
+    const effect = new FluidEffect(renderer, physics, frame, this.palette, []);
+    // ★★ 受击染料血红：复用既有 composite pass 按残差 alpha 掩码混向血红色
+    //   —— 不加 draw call / 纹理 / pass，只多一次片元 mix。
+    effect.solver.dyeTintStrength = 0.85;
+    return effect;
   }
 
   /** 第 index 帧的 FTX 帧数据 */

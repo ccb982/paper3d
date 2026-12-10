@@ -1,17 +1,29 @@
 import type { LowerBodyCommand, LowerBodyContext, LowerBodyOutput } from './lowerBody';
+// pose helper is used by the command layer; support remains separate.
 import { samplePPath, axialBaselines, foot1AxialTarget, footMidZ } from './squatCommon';
-import { riseStage0 } from './squatRiseStage0';
-import { riseStage1 } from './squatRiseStage1';
-import { riseStage1V2 } from './squatRiseStage1V2';
+import { ankleLocalTarget } from '../servo/ankleLocal';
+import { squatFrame } from '../servo/squat';
+import { proposeFootPosture } from './footPosture';
+import { poseFrame } from '../servo/poseFrame';
+import { detectStage2 } from '../servo/stage2Detect';
+import { updateStage2Gains } from '../servo/stage2Gains';
+import { authorityStage2 } from '../servo/stage2Authority';
+import { planStep } from '../servo/stepPlanner';
+import { updateSquatStep } from '../servo/squatStepController';
+import { updateStage3Gate } from '../servo/stage3Gate';
+import { getSquatCourt } from '../squatCourtContext';
+import { propose, PRI } from '../proposalBus';
+import { getLastPoseRefs } from '../servo/poseLayer';
 
-const smooth = (u: number): number => { const x = Math.max(0, Math.min(1, u)); return x * x * (3 - 2 * x); };
-const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
-const num = (k: string, d: number): number => {
-  const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
-  return Number.isFinite(v) ? v : d;
+
+const smooth = (u: number): number => u * u * (3 - 2 * u);
+const env = (): Record<string, string | undefined> =>
+  ((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {});
+const num = (key: string, def: number): number => {
+  const v = Number(env()[key]);
+  return Number.isFinite(v) ? v : def;
 };
 
-/** 独立起立命令：只复用 squatCommon 纯函数和只读接触检测；不读 squat/court/stage1 状态。 */
 export class SquatRiseCommand implements LowerBodyCommand {
   readonly id = 'squatRise' as const;
   private readonly qRef: Float64Array;
@@ -19,238 +31,282 @@ export class SquatRiseCommand implements LowerBodyCommand {
   private readonly ff: Float64Array;
   private readonly kp: Float64Array;
   private readonly kd: Float64Array;
+  private t = 0;
+  private output: LowerBodyOutput | null = null;
+  private gBuf: Float64Array | null = null;
+  private sBuf: Float64Array | null = null;
+  private fzLp = 350;
+  private fzRp = 350;
+  private footMidZ = 0;
+  private latLocked = false;
   private readonly q0: Float64Array;
   private q0Valid = false;
-  private t = 0;
-  private pathT = 0;
-  private startClock = -1;
-  private runId = 0;
-  private done = false;
-  private prevRiseU = 0;
-  private exit: 'run' | 'success' | 'timeout' = 'run';
+  private latRef: { kneeL: number; kneeR: number } | null = null;
+  private hipInRandom: number | null = null;
 
   constructor(n: number) {
-    this.qRef = new Float64Array(n); this.tauGravity = new Float64Array(n);
-    this.ff = new Float64Array(n); this.kp = new Float64Array(n);
-    this.kd = new Float64Array(n); this.q0 = new Float64Array(n);
+    this.qRef = new Float64Array(n);
+    this.tauGravity = new Float64Array(n);
+    this.ff = new Float64Array(n);
+    this.kp = new Float64Array(n);
+    this.kd = new Float64Array(n);
+    this.q0 = new Float64Array(n);
   }
 
   reset(): void {
-    const rg = globalThis as unknown as { __SQC_RISE_RUN?: number };
-    this.runId = (rg.__SQC_RISE_RUN ?? 0) + 1; rg.__SQC_RISE_RUN = this.runId;
-    this.t = 0; this.pathT = 0; this.startClock = -1; this.done = false; this.q0Valid = false;
-    this.prevRiseU = 0; this.exit = 'run';
-    this.qRef.fill(0); this.tauGravity.fill(0); this.ff.fill(0);
-    this.kp.fill(0); this.kd.fill(0); this.q0.fill(0);
+    this.t = 0;
+    this.qRef.fill(0);
+    this.tauGravity.fill(0);
+    this.ff.fill(0);
+    this.kp.fill(0);
+    this.kd.fill(0);
+    this.fzLp = 350;
+    this.fzRp = 350;
+    this.footMidZ = 0;
+    this.latLocked = false;
+    this.latRef = null;
+    this.hipInRandom = null;
+    this.q0.fill(0);
+    this.q0Valid = false;
+    this.output = null;
   }
 
   step(ctx: LowerBodyContext): LowerBodyOutput {
-    const w = ctx.world; const body = w.body; const n = body.dofs.length;
-    // 相位跟随共享交接时钟；物理状态不重置，只把起立相位从交接瞬间开始。
-    const handoff = (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF;
-    if (!handoff) {
-      // 交接前 rise 命令不得接管；保持蹲下侧现有控制。
-      return {
-        qRef: this.qRef, noPd: new Set<number>(), tauGravity: this.tauGravity, ff: this.ff,
-        support: w.perception.support, mode: this.id, kp: this.kp, kd: this.kd, latLocked: false, delegate: true,
-      };
+    const body = ctx.world.body;
+    // 只切命令层时，共享的蹲下更新序列必须继续跑；否则姿态/力链状态停在交接帧。
+    const courtCtx = getSquatCourt(ctx.world);
+    const court = courtCtx?.court ?? null;
+    const ctl = courtCtx?.control ?? null;
+    if (court && ctl) {
+      const prevPlan = (globalThis as { __SQC_STEP_PLAN?: any }).__SQC_STEP_PLAN;
+      updateSquatStep(ctx.world, ctl, prevPlan);
+      squatFrame(ctx.world, ctl, court);
+      const footTargets = ctl.footAnkle.getTargets();
+      if (footTargets) proposeFootPosture(ctx.world, footTargets, 'squat.footPosture');
+      if (String(env().SQC_POSEREF ?? '1') === '1') poseFrame(ctx.world);
+      const st2 = detectStage2(ctx.world, ctl);
+      (globalThis as { __SQC_STAGE2_STATE?: unknown }).__SQC_STAGE2_STATE = st2;
+      const plan = planStep((globalThis as { __SQC_STAGE0?: any }).__SQC_STAGE0, st2);
+      const stepReq = (globalThis as { __SQC_STEP_REQUEST?: { request?: boolean; side?: 'l' | 'r'; reason?: string } }).__SQC_STEP_REQUEST;
+      if (stepReq?.request) {
+        plan.request = true;
+        plan.side = stepReq.side === 'l' || stepReq.side === 'r' ? stepReq.side : plan.side;
+        plan.reason = stepReq.reason ?? 'pre-loss-budget';
+        if (Number.isFinite(plan.cpX)) plan.targetX = plan.cpX;
+        if (Number.isFinite(plan.cpZ)) plan.targetZ = plan.cpZ;
+      }
+      (globalThis as { __SQC_STEP_PLAN?: unknown }).__SQC_STEP_PLAN = plan;
+      updateStage3Gate(ctx.world, st2);
+      updateStage2Gains(st2, ctx.dt, ctx.world);
+      (globalThis as { __SQC_STAGE2_AUTHORITY?: unknown }).__SQC_STAGE2_AUTHORITY = authorityStage2(ctx.world);
     }
-    if (this.startClock < 0) this.startClock = w.clock;
-    const phase = Math.max(0, w.clock - this.startClock);
-    this.t = phase;
-    if (!this.q0Valid) { for (let i = 0; i < n; i++) this.q0[i] = body.dofs[i]!.angle; this.q0Valid = true; }
-
-    const st0 = riseStage0(w);
-    const st1 = num('SQR_STAGE1_V2', 0) !== 0
-      ? riseStage1V2(w, st0, { riseU: this.prevRiseU, comVel: ctx.sensors.comVel })
-      : riseStage1(w, st0, { riseU: this.prevRiseU });
-    // 无状态机，但 command 必须消费 stage0/1：抓地和支撑可行时才推进路径。
-    const pathOk = st0.gripBoth && st1.feasible;
-    if (pathOk && !this.done) this.pathT = Math.min(100, this.pathT + Math.max(0, Math.min(0.02, ctx.dt)));
-
-    const riseT = Math.max(0.3, num('SQR_T', 2.5));
-    const pdHoldT = Math.max(0, num('SQR_RISE_PD_HOLD_T', 0.02));
-    const tPath = Math.max(0, this.pathT - pdHoldT);
-    const entry = smooth(tPath / 0.35);
-    const holdT = clamp(num('SQR_HOLD_T', 0.05), 0.0, riseT * 0.7);
-    const upU = smooth(tPath / riseT);
-    const legU = smooth((tPath - holdT) / Math.max(1e-3, riseT - holdT));
-    const k = samplePPath(1 - legU);
-    const kUp = samplePPath(1 - upU);
-    this.prevRiseU = legU;
+    const fzL = body.footNormalForce('l', ctx.dt);
+    const fzR = body.footNormalForce('r', ctx.dt);
+    const both = fzL > 5 && fzR > 5;
+    if (both) this.t += ctx.dt;
+    const riseT = Math.max(0.3, num('SQR_T', 3.0));
+    // 起立是蹲下的反向路径：p=1 蹲，p=0 站。
+    const p = 1 - smooth(Math.min(1, this.t / riseT));
+    const k = samplePPath(p);
+    const n = body.dofs.length;
+    if (!this.q0Valid) {
+      for (let i = 0; i < n; i++) this.q0[i] = body.dofs[i]!.angle;
+      this.q0Valid = true;
+    }
 
     for (let i = 0; i < n; i++) {
-      const d = body.dofs[i]!; const lim = Math.max(Math.abs(d.min), Math.abs(d.max), 0.3);
-      this.qRef[i] = d.angle; this.tauGravity[i] = 0; this.ff[i] = 0;
-      this.kp[i] = (0.5 * d.tauMax) / lim; this.kd[i] = 0.02 * Math.max(10, d.tauMax);
+      const d = body.dofs[i]!;
+      const lim = Math.max(Math.abs(d.min), Math.abs(d.max), 0.3);
+      this.qRef[i] = d.angle;
+      this.tauGravity[i] = 0;
+      this.ff[i] = 0;
+      this.kp[i] = (0.5 * d.tauMax) / lim;
+      this.kd[i] = 0.02 * Math.max(10, d.tauMax);
     }
-    // 保持段用交接快照（q0）做路径起点：路径没启动时不允许 q0 跟随当前角，
-    // 否则保持段会一边漂一边改目标，路径推进时从已塌的姿态开始。
-    const holding = legU < 0.02;
-    // V2 的支撑 FF 是连续的；路径 PD 若一上来就全增益，会在路径刚推进时
-    // 和支撑叠加蹬飞。按路径进度缓慢接管。
-    const useV2 = num('SQR_STAGE1_V2', 0) !== 0;
-    const pdRamp = Math.abs(num('SQR_RISE_PD_RAMP', 0.35));
-    const pdGain = useV2 && pdRamp > 1e-6 ? smooth(tPath / pdRamp) : 1;
+
     const setAng = (name: string, axis: number, v: number, kp: number, kd: number): void => {
-      const i = body.dofByName(name, axis); if (i < 0) return;
-      this.qRef[i] = v; this.kp[i] = kp; this.kd[i] = kd;
+      const i = body.dofByName(name, axis);
+      if (i < 0) return;
+      this.qRef[i] = v;
+      this.kp[i] = kp;
+      this.kd[i] = kd;
     };
-    const addFf = (name: string, axis: number, v: number): void => {
-      const i = body.dofByName(name, axis); if (i >= 0) this.ff[i] = this.ff[i]! + v;
+    const setTorque = (name: string, axis: number, v: number): void => {
+      const i = body.dofByName(name, axis);
+      if (i >= 0) this.ff[i] = this.ff[i]! + v;
     };
 
+    const comErr = k.comX - ctx.sensors.com[0]!;
+    // 基础支撑和 XCoM 回正共用一个 ankle 目标。
+    const ankleTgt = ankleLocalTarget({
+      p,
+      comX: ctx.sensors.com[0]!,
+      comVX: ctx.sensors.comVel[0]!,
+      comY: ctx.sensors.com[1]!,
+      targetX: k.comX,
+    });
+    const hipCorr = Math.max(-num('HIP_COM_MAX', 0.15), Math.min(num('HIP_COM_MAX', 0.15), -num('HIP_COM_K', 0) * comErr));
+    const kneeCorr = Math.max(-num('KNEE_COM_MAX', 0.15), Math.min(num('KNEE_COM_MAX', 0.15), -num('KNEE_COM_K', 0) * comErr));
+
+    for (const sd of ['l', 'r'] as const) {
+      setAng(`hip_${sd}`, 2, k.hip + hipCorr, 300, 0.02 * Math.max(10, body.dofByName(`hip_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`hip_${sd}`, 2)]!.tauMax : 220));
+      setAng(`knee_${sd}`, 2, k.knee + kneeCorr, 550, 0.02 * Math.max(10, body.dofByName(`knee_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`knee_${sd}`, 2)]!.tauMax : 220));
+      setAng(`shoulder_${sd}`, 2, k.shoulder, 80, 10);
+      setAng(`foot_${sd}`, 2, ankleTgt, 300, 0.02 * Math.max(10, body.dofByName(`foot_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`foot_${sd}`, 2)]!.tauMax : 220));
+    }
+    setAng('spine1', 2, k.sp1, 300, 40);
+    setAng('spine2', 2, k.sp2, 300, 40);
+    setAng('spine3', 2, k.sp3, 300, 40);
+    setAng('neck', 2, k.neck, 60, 8);
+
+    // command 层只出姿态 PD；支撑由 squat court/supportClean 共享链负责。
+    // 这里不能再叠 computeSquatSupport，否则与支撑链双算（实测 hip 会从 -50 变 -100）。
+
+    const a = 1 - Math.exp(-ctx.dt / 0.05);
+    this.fzLp += (fzL - this.fzLp) * a;
+    this.fzRp += (fzR - this.fzRp) * a;
+    this.footMidZ = footMidZ(body);
+    this.latLocked = p > 0.55;
+
+    if (this.latLocked) {
+      if (!this.latRef) {
+        const g0 = (name: string, axis: number): number => { const i = body.dofByName(name, axis); return i >= 0 ? body.dofs[i]!.angle : 0; };
+        this.latRef = { kneeL: g0('knee_l', 0), kneeR: g0('knee_r', 0) };
+      }
+      setAng('knee_l', 0, this.latRef.kneeL, 200, 0.02 * Math.max(10, body.dofs[body.dofByName('knee_l', 0)]!.tauMax));
+      setAng('knee_r', 0, this.latRef.kneeR, 200, 0.02 * Math.max(10, body.dofs[body.dofByName('knee_r', 0)]!.tauMax));
+    } else {
+      const e = (this.fzLp - this.fzRp) / Math.max(1, this.fzLp + this.fzRp);
+      const hipExcess = Math.abs(e) - num('HIP_TH', 0.10);
+      let m = 0;
+      if (hipExcess > num('LAT_DEAD', 0.02)) m = Math.max(-num('LAT_MAX', 35), Math.min(num('LAT_MAX', 35), num('LAT_K', 80) * hipExcess * Math.sign(e)));
+      m *= num('LAT_SIGN', -1);
+      void m;
+      const k0l = body.dofByName('knee_l', 0), k0r = body.dofByName('knee_r', 0);
+      if (k0l >= 0) setAng('knee_l', 0, this.q0[k0l]!, 200, 0.02 * Math.max(10, body.dofs[k0l]!.tauMax));
+      if (k0r >= 0) setAng('knee_r', 0, this.q0[k0r]!, 200, 0.02 * Math.max(10, body.dofs[k0r]!.tauMax));
+    }
+
+    const entryT = Math.max(0.01, num('SQD_ENTRY', 0.35));
+    const blend = smooth(Math.min(1, this.t / entryT));
+    for (let i = 0; i < n; i++) {
+      const d = body.dofs[i]!;
+      if (!/^(hip|knee|foot|ankle|spine|neck|shoulder)_/.test(d.name)) continue;
+      // 只混 qRef；PD 权限保持满，交接帧目标就是 q0，不会跳。
+      this.qRef[i] = this.q0[i]! + (this.qRef[i]! - this.q0[i]!) * blend;
+      if (d.axis === 0 && /^(hip|knee|foot)_/.test(d.name)) {
+        this.kp[i] = d.name.startsWith('hip') ? 800 : d.name.startsWith('knee') ? 800 : 300;
+        this.kd[i] = 0.02 * Math.max(10, d.tauMax);
+        if (d.name.startsWith('hip')) this.ff[i] = 0;
+      }
+    }
+    // 被动刚度并入同一个 PD：foot2/knee2 加 KpPas/Bpas，不新增写手。
+    const footPasK = Math.abs(num('SQC_SQD_FOOT_PAS_K', 80));
+    const footPasB = Math.abs(num('SQC_SQD_FOOT_PAS_B', 2));
+    const kneePasK = Math.abs(num('SQC_SQD_KNEE_PAS_K', 80));
+    const kneePasB = Math.abs(num('SQC_SQD_KNEE_PAS_B', 2));
+    for (const sd of ['l', 'r'] as const) {
+      const fi = body.dofByName(`foot_${sd}`, 2);
+      if (fi >= 0) { this.kp[fi] = this.kp[fi]! + footPasK; this.kd[fi] = this.kd[fi]! + footPasB; }
+      const ki = body.dofByName(`knee_${sd}`, 2);
+      if (ki >= 0) { this.kp[ki] = this.kp[ki]! + kneePasK; this.kd[ki] = this.kd[ki]! + kneePasB; }
+    }
+    // 大腿根侧向虚拟锁：高刚度目标，不做物理硬约束。
+    // 膝内收作为随机变量：每次蹲下抽一次 hip0 偏置（0..amp），保持旧交接目标结构。
+    const hipLockKp = Math.abs(num('SQC_HIP0_LOCK_KP', 1000));
+    const hipLockKd = Math.abs(num('SQC_HIP0_LOCK_KD', 30));
+    // 起立不再重抽新的内收偏置：保持交接时的 q0。
+    this.hipInRandom = 0;
+    const hipIn = this.hipInRandom * smooth(Math.max(0, Math.min(1, (p - 0.25) / 0.45)));
+    for (const side of ['l', 'r'] as const) {
+      const i = body.dofByName(`hip_${side}`, 0);
+      if (i < 0) continue;
+      const sign = side === 'l' ? 1 : -1;
+      // 交接前保持与旧基线相同的 hip0 目标结构，避免锁定后目标突变。
+      this.qRef[i] = this.q0[i]! + sign * hipIn;
+      this.kp[i] = hipLockKp;
+      this.kd[i] = hipLockKd;
+      this.ff[i] = 0;
+    }
+
+    // 轴向基线取左右 q0 的公共值：保留支撑，不再把左右各自的 q0 差异带进去。
+    const h1l = body.dofByName('hip_l',1), h1r = body.dofByName('hip_r',1);
+    const k1l = body.dofByName('knee_l',1), k1r = body.dofByName('knee_r',1);
+    const f1l = body.dofByName('foot_l',1), f1r = body.dofByName('foot_r',1);
     const axial = axialBaselines(this.q0, body);
-    for (const sd of ['l', 'r'] as const) {
-      const f0 = body.dofByName(`foot_${sd}`, 0);
-      if (f0 >= 0) { this.qRef[f0] = this.q0[f0]! * (1 - entry); this.kp[f0] = Math.abs(num('SQR_FOOT0_KP', 600)); this.kd[f0] = Math.abs(num('SQR_FOOT0_KD', 60)); }
-      const h0 = body.dofByName(`hip_${sd}`, 0);
-      if (h0 >= 0) { this.qRef[h0] = this.q0[h0]! * (1 - entry); this.kp[h0] = Math.abs(num('SQR_HIP0_KP', 800)); this.kd[h0] = Math.abs(num('SQR_HIP0_KD', 30)); }
-      const k0 = body.dofByName(`knee_${sd}`, 0);
-      if (k0 >= 0) { this.qRef[k0] = this.q0[k0]! * (1 - entry); this.kp[k0] = Math.abs(num('SQR_KNEE0_KP', 500)); this.kd[k0] = Math.abs(num('SQR_KNEE0_KD', 20)); }
-      const hipTgt = this.q0[body.dofByName(`hip_${sd}`, 2)]! * (1 - entry) + k.hip * entry;
-      const kneeTgt = this.q0[body.dofByName(`knee_${sd}`, 2)]! * (1 - entry) + k.knee * entry;
-      setAng(`hip_${sd}`, 2, hipTgt, Math.abs(num('SQR_HIP_KP', 300)) * pdGain, Math.abs(num('SQR_HIP_KD', 20)) * pdGain);
-      setAng(`knee_${sd}`, 2, kneeTgt, Math.abs(num('SQR_KNEE_KP', 500)) * pdGain, Math.abs(num('SQR_KNEE_KD', 25)) * pdGain);
-      setAng(`foot_${sd}`, 2, this.q0[body.dofByName(`foot_${sd}`, 2)]! * (1 - entry) + k.ankle * entry, Math.abs(num('SQR_ANKLE_KP', 300)), Math.abs(num('SQR_ANKLE_KD', 30)));
-      setAng(`shoulder_${sd}`, 2, kUp.shoulder, 80, 10);
-      const h1 = body.dofByName(`hip_${sd}`, 1); const k1 = body.dofByName(`knee_${sd}`, 1); const f1 = body.dofByName(`foot_${sd}`, 1);
-      const axialK = 1 - entry;
-      if (h1 >= 0) { this.qRef[h1] = axial.hip1 * axialK; this.kp[h1] = 300; this.kd[h1] = 10; }
-      if (k1 >= 0) { this.qRef[k1] = axial.knee1 * axialK; this.kp[k1] = 300; this.kd[k1] = 10; }
-      if (f1 >= 0 && h1 >= 0) {
-        const hRel = this.qRef[h1]! - axial.hip1 * axialK;
-        const kRel = k1 >= 0 ? this.qRef[k1]! - axial.knee1 * axialK : 0;
-        this.qRef[f1] = foot1AxialTarget(axial.foot1 * axialK, hRel, kRel);
-        this.kp[f1] = 300; this.kd[f1] = 20;
-      }
-      const grip = sd === 'l' ? st0.gripL : st0.gripR;
-      if (grip.targetWeight > 0) {
-        // Stage0 抓地：直接消费 FootAnkleModule 的脚绝对目标（世界足姿保持 + CoP 微调）。
-        for (const ax of [0, 1, 2] as const) {
-          const fi = body.dofByName(`foot_${sd}`, ax);
-          if (fi >= 0) {
-            this.qRef[fi] = grip.footQRef[ax];
-            this.kp[fi] = Math.max(1, grip.footKp[ax]);
-            this.kd[fi] = Math.max(0, grip.footKd[ax]);
-          }
-        }
-      }
-      if (num('SQR_RISE_FOOT_PD', 1) === 0) {
-        for (const ax of [0, 1, 2] as const) {
-          const fi = body.dofByName(`foot_${sd}`, ax);
-          if (fi >= 0) { this.kp[fi] = 0; this.kd[fi] = 0; }
-        }
-      }
-    }
-    setAng('spine1', 2, kUp.sp1, 300, 40); setAng('spine2', 2, kUp.sp2, 300, 40);
-    setAng('spine3', 2, kUp.sp3, 300, 40); setAng('neck', 2, kUp.neck, 60, 8);
-    const fcl = st0.l; const fcr = st0.r;
-    {
-      const g = globalThis as { __SQC_RISE_TRAIL?: Array<Record<string, number | string>> };
-      const trail = g.__SQC_RISE_TRAIL ?? (g.__SQC_RISE_TRAIL = []);
-      trail.push({ t: +this.pathT.toFixed(3), tSim: +w.clock.toFixed(3), p: +legU.toFixed(3), fzL: +fcl.fzFiltered.toFixed(1), fzR: +fcr.fzFiltered.toFixed(1), footYL: +fcl.footY.toFixed(3), footYR: +fcr.footY.toFixed(3), stL: fcl.state, stR: fcr.state, copL: +fcl.copMarginNorm.toFixed(3), copR: +fcr.copMarginNorm.toFixed(3), comVy: +(ctx.sensors.comVel?.[1] ?? 0).toFixed(3), hipYL: +(w.body.dofs[w.body.dofByName('hip_l',0)]?.anchorWorld[1] ?? 0).toFixed(3) });
-      if (trail.length > 400) trail.shift();
-    }
-    const suppRise = st1;
-    const copMargin = suppRise.minMargin;
-    const feetOk = pathOk;
-    const copAuth = feetOk
-      ? clamp((copMargin - Math.abs(num('SQR_COP_MIN', 0.02))) / Math.max(1e-6, Math.abs(num('SQR_COP_SPAN', 0.10))), 0, 1)
-      : 0;
-    const ext = clamp(legU, 0, 1) * (0.5 + 0.5 * copAuth);
-    const mass = Math.max(1, w.sk.massTotal);
-    const ffHip = -Math.abs(num('SQR_HIP_FF_NM_KG', 0.58)) * mass * ext;
-    const ffKnee = Math.abs(num('SQR_KNEE_FF_NM_KG', 0.95)) * mass * ext;
-    const ffAnkle = Math.abs(num('SQR_ANKLE_FF_NM_KG', 0.30)) * mass * ext;
-    for (const sd of ['l', 'r'] as const) { addFf(`hip_${sd}`, 2, ffHip); addFf(`knee_${sd}`, 2, ffKnee); addFf(`foot_${sd}`, 2, ffAnkle); }
-    // 支撑 FF 按脚接触逐侧写入：单脚丢失时只让保留脚托住，绝不给离地脚继续加支撑。
-    const supportScale = suppRise.supportScale;
-    // court 捕获的是“瞬时 applied”，含交接瞬间的 PD/速度分量；直接回放会过托（实测 fz 118%mg）。
-    // 先给一个可标定的比例，避免保持段自己把身体蹬起来。
-    const supportFfScale = Math.abs(num('SQR_RISE_SUPPORT_SCALE', 1.0));
-    const fzScale = supportFfScale;
-    if (supportScale > 0) {
-      for (const sd of ['l', 'r'] as const) {
-        const contact = sd === 'l' ? suppRise.contactL : suppRise.contactR;
-        if (!contact) continue;
-        addFf(`hip_${sd}`, 2, (sd === 'l' ? suppRise.hipL : suppRise.hipR) * supportScale * fzScale);
-        addFf(`hip_${sd}`, 0, (sd === 'l' ? suppRise.hip0L : suppRise.hip0R) * supportScale);
-        addFf(`knee_${sd}`, 2, (sd === 'l' ? suppRise.kneeL : suppRise.kneeR) * supportScale * fzScale);
-        addFf(`foot_${sd}`, 2, (sd === 'l' ? suppRise.ankleL : suppRise.ankleR) * supportScale * fzScale);
+    const commonHip1 = axial.hip1;
+    const commonKnee1 = axial.knee1;
+    const commonFoot1 = axial.foot1;
+    for (const side of ['l', 'r'] as const) {
+      for (const [jn, kpV, kdV, capV] of [
+        ['hip', 300, 10, 120],
+        ['knee', 300, 10, 90],
+        ['foot', 300, 10, 50],
+      ] as const) {
+        const i = body.dofByName(`${jn}_${side}`, 1);
+        if (i < 0) continue;
+        const axialEnv = 0.35 + 0.65 * smooth(Math.max(0, Math.min(1, p / 0.25)));
+        const active = jn === 'hip' ? Math.abs(num('SQC_HIP1_ACTIVE_ROT', 0)) * axialEnv * (side === 'l' ? 1 : -1) : 0;
+        const base = jn === 'hip' ? commonHip1 : jn === 'knee' ? commonKnee1 : commonFoot1;
+        this.qRef[i] = base + active;
+        this.kp[i] = Math.abs(num(`SQC_${jn.toUpperCase()}1_LOCK_KP`, kpV));
+        this.kd[i] = Math.abs(num(`SQC_${jn.toUpperCase()}1_LOCK_KD`, kdV));
+        this.ff[i] = 0;
+        void capV;
       }
     }
 
-    // 离地腿不追蹲姿/内收目标，只保留阻尼；双脚都离地时也不再往内拽。
-    for (const sd of ['l', 'r'] as const) {
-      const contact = sd === 'l' ? st0.contactL : st0.contactR;
-      if (contact) continue;
-      const flightKd = Math.abs(num('SQR_FLIGHT_KD', 20));
-      for (const jn of ['hip', 'knee', 'foot'] as const) {
-        for (const ax of [0, 1, 2] as const) {
-          const i = body.dofByName(`${jn}_${sd}`, ax);
-          if (i >= 0) {
-            this.kp[i] = 0;
-            this.kd[i] = flightKd;
-            this.qRef[i] = body.dofs[i]!.angle;
-            this.ff[i] = 0;
-          }
-        }
-      }
+    // 轴向配平：用命令目标相对公共基线，并 clamp。
+    for (const side of ['l', 'r'] as const) {
+      const h1 = body.dofByName(`hip_${side}`,1);
+      const k1 = body.dofByName(`knee_${side}`,1);
+      const f1 = body.dofByName(`foot_${side}`,1);
+      if (h1 < 0 || f1 < 0) continue;
+      const hRel = this.qRef[h1]! - commonHip1;
+      const kRel = k1 >= 0 ? this.qRef[k1]! - commonKnee1 : 0;
+      this.qRef[f1] = foot1AxialTarget(commonFoot1, hRel, kRel);
+      this.kp[f1] = Math.abs(num('SQC_FOOT1_LOCK_KP', 300));
+      this.kd[f1] = Math.abs(num('SQC_FOOT1_LOCK_KD', 20));
     }
-    // 保持段 support-only：hip/knee 前馈由 Stage1 出，PD 必须让位，否则 -kd*vel
-    // 会在交接后几毫秒内把支撑前馈抵消（实测髋净力矩 6ms 从 -51 变 -2）。
-    if (holding && num('SQR_RISE_HOLD_PD', 0) === 0) {
-      const holdKd = Math.abs(num('SQR_RISE_HOLD_KD', num('SQR_STAGE1_V2', 0) !== 0 ? 5 : 0));
-      for (const sd of ['l', 'r'] as const) {
-        if (!(sd === 'l' ? st0.contactL : st0.contactR)) continue; // 离地腿保留 flight damping
-        for (const jn of ['hip', 'knee'] as const) {
-          const i = body.dofByName(`${jn}_${sd}`, 2);
-          if (i >= 0) { this.kp[i] = 0; this.kd[i] = holdKd; }
-        }
-      }
-    }
-    // 保持段直接沿用 court 已验证的力矩；路径推进 (legU) 后再交给 Stage1 实时支撑。
-    const hand = (globalThis as { __SQC_RISE_HANDOFF?: { torques?: Record<string, number> } }).__SQC_RISE_HANDOFF;
-    // court 捕获力矩只做短时力连续；不能按 legU 淡出——legU 会被支撑门卡在 0，导致 Stage1 永远接不上。
-    const useCourtFF = num('SQR_USE_COURT_FF', 0) !== 0;
-    const handT = Math.max(0.02, Math.abs(num('SQR_HANDOFF_T', 0.15)));
-    const handW = useCourtFF ? 1 - smooth(this.t / handT) : 0;
-    if (hand?.torques && handW > 1e-6) {
-      for (const sd of ['l', 'r'] as const) {
-        if (!(sd === 'l' ? suppRise.contactL : suppRise.contactR)) continue;
-        const safe = suppRise.supportScale;
-        if (safe <= 0) continue;
-        for (const [jn, ax] of [['hip', 2], ['knee', 2], ['foot', 2]] as const) {
-          const i = body.dofByName(`${jn}_${sd}`, ax);
-          const src = hand.torques[`${jn}_${sd}`] ?? 0;
-          if (i >= 0) {
-            const base = this.ff[i]!;
-            this.ff[i] = base * (1 - handW) + src * handW * safe;
-          }
-        }
-      }
-    }
-    ctx.setComTarget?.(k.comX, footMidZ(body));
 
-    // 失败出口：路径长期无法推进时也要交还 authority，不能永久锁在 rise。
-    const success = this.pathT >= riseT + pdHoldT && feetOk;
-    const failT = riseT + pdHoldT + Math.max(0.5, Math.abs(num('SQR_RISE_TIMEOUT', 3.0)));
-    if (!this.done && (success || this.t >= failT)) {
-      this.done = true;
-      this.exit = success ? 'success' : 'timeout';
-      w.switchPoseState('stand');
+    // 不覆盖蹲下共享链自己的 CoM 目标；路径只改姿态角。
+    // 命令层只覆盖姿态 PD；支撑 ext 仍由 squat 共享链出。
+    // 用 direct 提案盖过 squat.hip2/knee2 的 reflex PD，但不碰 support ext。
+    const lastRefs = getLastPoseRefs(ctx.world);
+    for (let i = 0; i < n; i++) {
+      const d = body.dofs[i]!;
+      if (d.axis !== 2) continue;
+      if (!/^(hip|knee|spine|neck|shoulder)_/.test(d.name)) continue;
+      // PD 不变：沿用蹲下共享链这一帧的 kp/kd/ff，只替换目标角 rad。
+      const ref = lastRefs.get(i);
+      propose({
+        dof: i, kind: 'pd', pri: ref?.pri ?? PRI.direct, rad: this.qRef[i]!,
+        kp: ref?.kp ?? this.kp[i]!, kd: ref?.kd ?? this.kd[i]!,
+        tau: ref?.ff ?? 0, src: 'squat.risePosture',
+      });
     }
+    const done = p <= 0.01;
     (globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD = {
-      t: +this.pathT.toFixed(3), p: +legU.toFixed(3), pUp: +upU.toFixed(3), done: this.done ? 1 : 0,
-      feetOk: feetOk ? 1 : 0, copMargin: +copMargin.toFixed(3), copAuth: +copAuth.toFixed(3),
-      ffHip: +ffHip.toFixed(1), ffKnee: +ffKnee.toFixed(1), tSim: +w.clock.toFixed(3),
-      exit: this.exit, gripBoth: st0.gripBoth ? 1 : 0, feasible: st1.feasible ? 1 : 0,
-      contactL: st1.contactL ? 1 : 0, contactR: st1.contactR ? 1 : 0, elapsed: +this.t.toFixed(3),
+      p: +p.toFixed(3), done: done ? 1 : 0, exit: done ? 'success' : 'run', elapsed: +this.t.toFixed(3),
     };
-    return {
-      qRef: this.qRef, noPd: new Set<number>(), tauGravity: this.tauGravity, ff: this.ff,
-      support: w.perception.support, mode: this.id, kp: this.kp, kd: this.kd, latLocked: false,
+    if (done) ctx.world.switchPoseState('stand');
+    const noPd = new Set<number>();
+    for (const sd of ['l', 'r'] as const) {
+      const i = body.dofByName(`foot_${sd}`, 0);
+      if (i >= 0) noPd.add(i);
+    }
+    this.output = {
+      qRef: this.qRef,
+      noPd,
+      tauGravity: this.tauGravity,
+      ff: this.ff,
+      support: ctx.world.perception.support,
+      mode: this.id,
+      delegate: true,
+      kp: this.kp,
+      kd: this.kd,
+      latLocked: this.latLocked,
     };
+    return this.output;
   }
 }
