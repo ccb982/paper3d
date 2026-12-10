@@ -157,7 +157,11 @@ export function supportClean(ctx: ServoRefs, side: 'l' | 'r'): void {
     if (ctx.bal.manual.hasAngle(di) || ctx.bal.manual.torqueOf(di) !== 0) continue;
     const key = `${jn}_${side}:${ax}`;
     if (!_ref.has(key)) _ref.set(key, baseAng(jn, ax) ?? d.angle);   // ★ v3：目标角度表优先（缺省=初态捕获）
-    const dev = _ref.get(key)! - d.angle;
+    // 膝轴向：优先回矢状零位，避免蹲下时被脚/髋带着侧转。
+    const refTarget = jn === 'knee' && ax === 1 && String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_KNEE1_SAG ?? '1') !== '0'
+      ? 0
+      : _ref.get(key)!;
+    const dev = refTarget - d.angle;
     // ★ 2026-10-16 v2 人类版 Loop 2（Peterka 2002 Fig.9）：e' = e + Ktorq·LP(Tc)，Tc=上帧回正力矩
     // ★ 2026-10-20 用户（'把站立重构/只提取'）：Loop2 改走共享内核（参数/默认值原样，行为逐位一致）
     // ★ 2026-10-26 **已恢复**：这一处不是废码——ktorq 现在是 0 所以恒等，但它是标定 Peterka
@@ -295,7 +299,11 @@ export function supportClean(ctx: ServoRefs, side: 'l' | 'r'): void {
     //   但本循环上面第 246 行的蹲姿分支已经 `continue`，走到这里 state 必然不是 'squat'
     //   ⇒ isSquatS 恒为 false，它保护的三处（baseAng 目标 / 几何俯仰偏差 / kpArmSquat）全是死代码。
     if (!_ref.has(key)) _ref.set(key, d.angle);
-    const dev = _ref.get(key)! - d.angle;
+    // 膝轴向：优先回矢状零位，避免蹲下时被脚/髋带着侧转。
+    const refTarget = jn === 'knee' && ax === 1 && String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_KNEE1_SAG ?? '1') !== '0'
+      ? 0
+      : _ref.get(key)!;
+    const dev = refTarget - d.angle;
     const lim = d.tauMax ?? 200;
     const kpArm = kpArmEnv > 0 ? kpArmEnv : kpNorm(d);
     const tau = clamp(kpArm * dev, lim);
