@@ -571,7 +571,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     _postureLatRef.set(st, lat);
   }
   (globalThis as { __SQC_LAT_REF?: unknown }).__SQC_LAT_REF = lat;
-  const upperCmd = upperBodyCommand(w, st);
+  const upperCmd = upperBodyCommand(w, st, (globalThis as { __SQC_STAGE1_UPPER?: import('./upperBodyCommand').UpperSupportCommand }).__SQC_STAGE1_UPPER);
   let postureOn = !(num('SQC_SUPPORT_PURE', 1) === 1) || (_supportPure.get(st)?.stable ?? false);
   const upperTargets = new Map(upperCmd.targets);
   for (const n of ['spine1', 'spine2', 'spine3'] as const) {

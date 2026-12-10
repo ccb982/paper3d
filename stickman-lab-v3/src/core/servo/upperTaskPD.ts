@@ -108,6 +108,18 @@ export class UpperTaskPD {
         let right = 0;
         if (ax === 2 && n !== 'neck') {
           right = (torsoTorque * (torsoW[n] ?? 0)) / wSum;
+          const sup = cmd.support;
+          const auth = Math.max(0, Math.min(1, sup?.authority ?? 0));
+          if (sup && auth > 0) {
+            const ff = Number(sup.torsoPitchFF ?? 0);
+            const skp = Number(sup.kp ?? NaN);
+            const skd = Number(sup.kd ?? NaN);
+            const e = (cmd.targets.get(i) ?? d.angle) - d.angle;
+            const useKp = Number.isFinite(skp) ? skp : kp;
+            const useKd = Number.isFinite(skd) ? skd : kdSag;
+            right = right * (1 - auth) + auth * clamp(useKp * e - useKd * v, -cap, cap);
+            right += (ff * auth) / 3;
+          }
         } else if (ax === 2 && n === 'neck') {
           right = clamp(Math.abs(num('SQC_UPPER_NECK_KP', 40)) * e - Math.abs(num('SQC_UPPER_NECK_KD', 6)) * v, -cap, cap) * cmd.ramp;
         } else {
