@@ -142,8 +142,14 @@ export function riseStage0(w: World): RiseStage0Out {
   const loadRatio0 = fzAct0 / mg0;
   const loadKi0 = Math.abs(num('SQR_STAGE0_LOAD_I', 2.0));
   const loadRate0 = Math.abs(num('SQR_STAGE0_LOAD_SCALE_RATE', 6.0));
-  const dScale0 = clamp((loadKi0 * (mg0 - fzAct0) / mg0) * dt0, -loadRate0 * dt0, loadRate0 * dt0);
-  fm.loadScale = clamp(fm.loadScale + dScale0, 0.5, 2.0);
+  // 无接触时必须冻结/回收，否则离地后 fzAct=0 会把 scale 一路积分到 2.0，
+  // 恢复接触时按 2 倍支撑前馈蹬飞。
+  if (l.contact || r.contact) {
+    const dScale0 = clamp((loadKi0 * (mg0 - fzAct0) / mg0) * dt0, -loadRate0 * dt0, loadRate0 * dt0);
+    fm.loadScale = clamp(fm.loadScale + dScale0, 0.5, 2.0);
+  } else {
+    fm.loadScale = clamp(fm.loadScale + clamp(1 - fm.loadScale, -loadRate0 * dt0, loadRate0 * dt0), 0.5, 2.0);
+  }
   const gripL = gripOf(w, 'l', l, ank);
   const gripR = gripOf(w, 'r', r, ank);
   let m = 0, cx = 0, cz = 0;
@@ -196,6 +202,13 @@ export function riseStage0(w: World): RiseStage0Out {
     muL: +gripL.frictionUse.toFixed(2), muR: +gripR.frictionUse.toFixed(2),
     copL: +l.copMarginNorm.toFixed(3), copR: +r.copMarginNorm.toFixed(3),
     fzL: +l.fzFiltered.toFixed(0), fzR: +r.fzFiltered.toFixed(0),
+    comX: +out.comX.toFixed(4), comZ: +out.comZ.toFixed(4),
+    footZL: +l.footZ.toFixed(4), footZR: +r.footZ.toFixed(4),
+    footYL: +l.footY.toFixed(4), footYR: +r.footY.toFixed(4),
+    h0L: +(w.body.dofs[w.body.dofByName('hip_l', 0)]?.angle ?? 0).toFixed(4),
+    h0R: +(w.body.dofs[w.body.dofByName('hip_r', 0)]?.angle ?? 0).toFixed(4),
+    copXfL: +finite(l.copXFiltered).toFixed(4), copZfL: +finite(l.copZFiltered).toFixed(4),
+    copXfR: +finite(r.copXFiltered).toFixed(4), copZfR: +finite(r.copZFiltered).toFixed(4),
   });
   if (tr.length > 60000) tr.shift();
   return out;

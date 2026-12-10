@@ -117,6 +117,7 @@ export class SquatRuntime {
         (globalThis as { __SQC_RISE_WAIT?: unknown }).__SQC_RISE_WAIT = {
           t: +w.clock.toFixed(3), fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0),
           velMax: +velMax.toFixed(2), ready: readyNow ? 1 : 0, hold: +Math.max(0, w.clock - this.riseReadySince).toFixed(2),
+          comVy: +(ctl.sensors.comVel?.[1] ?? 0).toFixed(3), comY: +(ctl.sensors.com?.[1] ?? 0).toFixed(3),
         };
         if (readyNow) {
           this.autoRise = true;

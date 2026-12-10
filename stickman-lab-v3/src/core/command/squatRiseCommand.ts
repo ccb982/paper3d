@@ -2,13 +2,10 @@ import type { LowerBodyCommand, LowerBodyContext, LowerBodyOutput } from './lowe
 import { samplePPath, axialBaselines, foot1AxialTarget, footMidZ } from './squatCommon';
 import { riseStage0 } from './squatRiseStage0';
 import { riseStage1 } from './squatRiseStage1';
+import { riseStage1V2 } from './squatRiseStage1V2';
 
 const smooth = (u: number): number => { const x = Math.max(0, Math.min(1, u)); return x * x * (3 - 2 * x); };
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
-const q = (body: { dofByName: (n: string, a: number) => number; dofs: Array<{ angle: number }> }, n: string, a: number): number => {
-  const i = body.dofByName(n, a);
-  return i >= 0 ? body.dofs[i]!.angle : 0;
-};
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
   return Number.isFinite(v) ? v : d;
@@ -64,7 +61,9 @@ export class SquatRiseCommand implements LowerBodyCommand {
     if (!this.q0Valid) { for (let i = 0; i < n; i++) this.q0[i] = body.dofs[i]!.angle; this.q0Valid = true; }
 
     const st0 = riseStage0(w);
-    const st1 = riseStage1(w, st0, { riseU: this.prevRiseU });
+    const st1 = num('SQR_STAGE1_V2', 0) !== 0
+      ? riseStage1V2(w, st0, { riseU: this.prevRiseU, comVel: ctx.sensors.comVel })
+      : riseStage1(w, st0, { riseU: this.prevRiseU });
     // 无状态机，但 command 必须消费 stage0/1：抓地和支撑可行时才推进路径。
     const pathOk = st0.gripBoth && st1.feasible;
     if (pathOk && !this.done) this.pathT = Math.min(100, this.pathT + Math.max(0, Math.min(0.02, ctx.dt)));
@@ -85,14 +84,14 @@ export class SquatRiseCommand implements LowerBodyCommand {
       this.qRef[i] = d.angle; this.tauGravity[i] = 0; this.ff[i] = 0;
       this.kp[i] = (0.5 * d.tauMax) / lim; this.kd[i] = 0.02 * Math.max(10, d.tauMax);
     }
-    // 保持段不让 PD 把关节拉向交接快照：目标跟随当前角，支撑由 Stage1 负责，避免“托不住→PD 猛推→跳起”。
+    // 保持段用交接快照（q0）做路径起点：路径没启动时不允许 q0 跟随当前角，
+    // 否则保持段会一边漂一边改目标，路径推进时从已塌的姿态开始。
     const holding = legU < 0.02;
-    if (holding) {
-      // 保持段把路径起点持续更新为当前实际姿态，路径推进时不会从旧快照突然跳目标。
-      for (const i of [body.dofByName('hip_l', 2), body.dofByName('hip_r', 2), body.dofByName('knee_l', 2), body.dofByName('knee_r', 2), body.dofByName('foot_l', 2), body.dofByName('foot_r', 2)]) {
-        if (i >= 0) this.q0[i] = body.dofs[i]!.angle;
-      }
-    }
+    // V2 的支撑 FF 是连续的；路径 PD 若一上来就全增益，会在路径刚推进时
+    // 和支撑叠加蹬飞。按路径进度缓慢接管。
+    const useV2 = num('SQR_STAGE1_V2', 0) !== 0;
+    const pdRamp = Math.abs(num('SQR_RISE_PD_RAMP', 0.35));
+    const pdGain = useV2 && pdRamp > 1e-6 ? smooth(tPath / pdRamp) : 1;
     const setAng = (name: string, axis: number, v: number, kp: number, kd: number): void => {
       const i = body.dofByName(name, axis); if (i < 0) return;
       this.qRef[i] = v; this.kp[i] = kp; this.kd[i] = kd;
@@ -109,10 +108,10 @@ export class SquatRiseCommand implements LowerBodyCommand {
       if (h0 >= 0) { this.qRef[h0] = this.q0[h0]! * (1 - entry); this.kp[h0] = Math.abs(num('SQR_HIP0_KP', 800)); this.kd[h0] = Math.abs(num('SQR_HIP0_KD', 30)); }
       const k0 = body.dofByName(`knee_${sd}`, 0);
       if (k0 >= 0) { this.qRef[k0] = this.q0[k0]! * (1 - entry); this.kp[k0] = Math.abs(num('SQR_KNEE0_KP', 500)); this.kd[k0] = Math.abs(num('SQR_KNEE0_KD', 20)); }
-      const hipTgt = holding ? q(body, `hip_${sd}`, 2) : this.q0[body.dofByName(`hip_${sd}`, 2)]! * (1 - entry) + k.hip * entry;
-      const kneeTgt = holding ? q(body, `knee_${sd}`, 2) : this.q0[body.dofByName(`knee_${sd}`, 2)]! * (1 - entry) + k.knee * entry;
-      setAng(`hip_${sd}`, 2, hipTgt, Math.abs(num('SQR_HIP_KP', 300)), Math.abs(num('SQR_HIP_KD', 20)));
-      setAng(`knee_${sd}`, 2, kneeTgt, Math.abs(num('SQR_KNEE_KP', 500)), Math.abs(num('SQR_KNEE_KD', 25)));
+      const hipTgt = this.q0[body.dofByName(`hip_${sd}`, 2)]! * (1 - entry) + k.hip * entry;
+      const kneeTgt = this.q0[body.dofByName(`knee_${sd}`, 2)]! * (1 - entry) + k.knee * entry;
+      setAng(`hip_${sd}`, 2, hipTgt, Math.abs(num('SQR_HIP_KP', 300)) * pdGain, Math.abs(num('SQR_HIP_KD', 20)) * pdGain);
+      setAng(`knee_${sd}`, 2, kneeTgt, Math.abs(num('SQR_KNEE_KP', 500)) * pdGain, Math.abs(num('SQR_KNEE_KD', 25)) * pdGain);
       setAng(`foot_${sd}`, 2, this.q0[body.dofByName(`foot_${sd}`, 2)]! * (1 - entry) + k.ankle * entry, Math.abs(num('SQR_ANKLE_KP', 300)), Math.abs(num('SQR_ANKLE_KD', 30)));
       setAng(`shoulder_${sd}`, 2, kUp.shoulder, 80, 10);
       const h1 = body.dofByName(`hip_${sd}`, 1); const k1 = body.dofByName(`knee_${sd}`, 1); const f1 = body.dofByName(`foot_${sd}`, 1);
@@ -137,6 +136,12 @@ export class SquatRiseCommand implements LowerBodyCommand {
           }
         }
       }
+      if (num('SQR_RISE_FOOT_PD', 1) === 0) {
+        for (const ax of [0, 1, 2] as const) {
+          const fi = body.dofByName(`foot_${sd}`, ax);
+          if (fi >= 0) { this.kp[fi] = 0; this.kd[fi] = 0; }
+        }
+      }
     }
     setAng('spine1', 2, kUp.sp1, 300, 40); setAng('spine2', 2, kUp.sp2, 300, 40);
     setAng('spine3', 2, kUp.sp3, 300, 40); setAng('neck', 2, kUp.neck, 60, 8);
@@ -144,7 +149,7 @@ export class SquatRiseCommand implements LowerBodyCommand {
     {
       const g = globalThis as { __SQC_RISE_TRAIL?: Array<Record<string, number | string>> };
       const trail = g.__SQC_RISE_TRAIL ?? (g.__SQC_RISE_TRAIL = []);
-      trail.push({ t: +this.pathT.toFixed(3), p: +legU.toFixed(3), fzL: +fcl.fzFiltered.toFixed(1), fzR: +fcr.fzFiltered.toFixed(1), footYL: +fcl.footY.toFixed(3), footYR: +fcr.footY.toFixed(3), stL: fcl.state, stR: fcr.state, copL: +fcl.copMarginNorm.toFixed(3), copR: +fcr.copMarginNorm.toFixed(3) });
+      trail.push({ t: +this.pathT.toFixed(3), tSim: +w.clock.toFixed(3), p: +legU.toFixed(3), fzL: +fcl.fzFiltered.toFixed(1), fzR: +fcr.fzFiltered.toFixed(1), footYL: +fcl.footY.toFixed(3), footYR: +fcr.footY.toFixed(3), stL: fcl.state, stR: fcr.state, copL: +fcl.copMarginNorm.toFixed(3), copR: +fcr.copMarginNorm.toFixed(3), comVy: +(ctx.sensors.comVel?.[1] ?? 0).toFixed(3), hipYL: +(w.body.dofs[w.body.dofByName('hip_l',0)]?.anchorWorld[1] ?? 0).toFixed(3) });
       if (trail.length > 400) trail.shift();
     }
     const suppRise = st1;
@@ -161,14 +166,18 @@ export class SquatRiseCommand implements LowerBodyCommand {
     for (const sd of ['l', 'r'] as const) { addFf(`hip_${sd}`, 2, ffHip); addFf(`knee_${sd}`, 2, ffKnee); addFf(`foot_${sd}`, 2, ffAnkle); }
     // 支撑 FF 按脚接触逐侧写入：单脚丢失时只让保留脚托住，绝不给离地脚继续加支撑。
     const supportScale = suppRise.supportScale;
+    // court 捕获的是“瞬时 applied”，含交接瞬间的 PD/速度分量；直接回放会过托（实测 fz 118%mg）。
+    // 先给一个可标定的比例，避免保持段自己把身体蹬起来。
+    const supportFfScale = Math.abs(num('SQR_RISE_SUPPORT_SCALE', 1.0));
+    const fzScale = supportFfScale;
     if (supportScale > 0) {
       for (const sd of ['l', 'r'] as const) {
         const contact = sd === 'l' ? suppRise.contactL : suppRise.contactR;
         if (!contact) continue;
-        addFf(`hip_${sd}`, 2, sd === 'l' ? suppRise.hipL * supportScale : suppRise.hipR * supportScale);
+        addFf(`hip_${sd}`, 2, (sd === 'l' ? suppRise.hipL : suppRise.hipR) * supportScale * fzScale);
         addFf(`hip_${sd}`, 0, (sd === 'l' ? suppRise.hip0L : suppRise.hip0R) * supportScale);
-        addFf(`knee_${sd}`, 2, (sd === 'l' ? suppRise.kneeL : suppRise.kneeR) * supportScale);
-        addFf(`foot_${sd}`, 2, (sd === 'l' ? suppRise.ankleL : suppRise.ankleR) * supportScale);
+        addFf(`knee_${sd}`, 2, (sd === 'l' ? suppRise.kneeL : suppRise.kneeR) * supportScale * fzScale);
+        addFf(`foot_${sd}`, 2, (sd === 'l' ? suppRise.ankleL : suppRise.ankleR) * supportScale * fzScale);
       }
     }
 
@@ -186,6 +195,18 @@ export class SquatRiseCommand implements LowerBodyCommand {
             this.qRef[i] = body.dofs[i]!.angle;
             this.ff[i] = 0;
           }
+        }
+      }
+    }
+    // 保持段 support-only：hip/knee 前馈由 Stage1 出，PD 必须让位，否则 -kd*vel
+    // 会在交接后几毫秒内把支撑前馈抵消（实测髋净力矩 6ms 从 -51 变 -2）。
+    if (holding && num('SQR_RISE_HOLD_PD', 0) === 0) {
+      const holdKd = Math.abs(num('SQR_RISE_HOLD_KD', num('SQR_STAGE1_V2', 0) !== 0 ? 5 : 0));
+      for (const sd of ['l', 'r'] as const) {
+        if (!(sd === 'l' ? st0.contactL : st0.contactR)) continue; // 离地腿保留 flight damping
+        for (const jn of ['hip', 'knee'] as const) {
+          const i = body.dofByName(`${jn}_${sd}`, 2);
+          if (i >= 0) { this.kp[i] = 0; this.kd[i] = holdKd; }
         }
       }
     }

@@ -163,13 +163,28 @@ export function riseStage1(w: World, st0: RiseStage0Out, opts: { riseU?: number 
   // 接触力积分只缩放这个基底。ID 仅用于 riseU 真正推进后的姿态支撑。
   const hand = (globalThis as { __SQC_RISE_HANDOFF?: { torques?: Record<string, number> } }).__SQC_RISE_HANDOFF?.torques;
   const hasCourt = !!hand;
-  const holdW = hasCourt ? 1 - smooth(Math.min(1, riseU * 3)) : 0;
+  // courtW 可 A/B：1 = 交接瞬间用 court 捕获力矩做力连续（默认），0 = 直接用静态 leg ID 支撑。
+  const courtW = clamp(num('SQR_STAGE1_COURT_W', 1), 0, 1);
+  const holdW = hasCourt ? courtW * (1 - smooth(Math.min(1, riseU * 3))) : 0;
   const cHipL = hand?.hip_l ?? 0, cHipR = hand?.hip_r ?? 0;
   const cKneeL = hand?.knee_l ?? 0, cKneeR = hand?.knee_r ?? 0;
-  const hipL2 = l.contact ? loadScale * (holdW * cHipL + (1 - holdW) * idHipL) : 0;
-  const hipR2 = r.contact ? loadScale * (holdW * cHipR + (1 - holdW) * idHipR) : 0;
-  const kneeL2 = l.contact ? loadScale * (holdW * cKneeL + (1 - holdW) * idKneeL) : 0;
-  const kneeR2 = r.contact ? loadScale * (holdW * cKneeR + (1 - holdW) * idKneeR) : 0;
+  const cAnkleL = hand?.foot_l ?? 0, cAnkleR = hand?.foot_r ?? 0;
+  // 竖直高度闭环：court 捕获的是瞬时 applied，不是静载平衡点；保持段用交接髋高做
+  // 目标，hip 高于目标/上冲 → 减支撑，低于/下落 → 加支撑，避免开环 FF 把身体蹬离地。
+  const holdYOn = num('SQR_STAGE1_HOLD_Y', 0) !== 0;
+  const holdYKp = Math.abs(num('SQR_STAGE1_HOLD_Y_KP', 500));
+  const holdYKd = Math.abs(num('SQR_STAGE1_HOLD_Y_KD', 20));
+  const aYMax = Math.abs(num('SQR_STAGE1_HOLD_Y_A', 3));
+  const aY = clamp(holdYKp * (s.holdY - hipY) - holdYKd * hipVy, -aYMax, aYMax);
+  const heightScale = holdYOn ? clamp(1 + aY / 9.81, 0.25, 1.6) : 1;
+  const hipL2 = l.contact ? loadScale * heightScale * (holdW * cHipL + (1 - holdW) * idHipL) : 0;
+  const hipR2 = r.contact ? loadScale * heightScale * (holdW * cHipR + (1 - holdW) * idHipR) : 0;
+  const kneeL2 = l.contact ? loadScale * heightScale * (holdW * cKneeL + (1 - holdW) * idKneeL) : 0;
+  const kneeR2 = r.contact ? loadScale * heightScale * (holdW * cKneeR + (1 - holdW) * idKneeR) : 0;
+  // 踝也必须进支撑链：ID 解出的 foot2 力矩不写，hip/knee 的支撑链就少一环，
+  // 脚底力/CoP 无法按目标建立，身体会靠髋膝 FF 硬顶起来。
+  const ankleOutL = idL ? loadScale * heightScale * (holdW * cAnkleL + (1 - holdW) * ankleL2) : 0;
+  const ankleOutR = idR ? loadScale * heightScale * (holdW * cAnkleR + (1 - holdW) * ankleR2) : 0;
 
   const loadErr = both && mg > 1e-6 ? (fzLm - fzRm) / mg : 0;
   const hipLoadK = Math.abs(num('SQR_STAGE1_HIP_LOAD_K', 120));
@@ -181,33 +196,35 @@ export function riseStage1(w: World, st0: RiseStage0Out, opts: { riseU?: number 
   const loadOk = loadRatio >= Math.abs(num('SQR_STAGE1_FZ_MIN_LOAD_FRAC', 0.65));
   const copOk = st0.gripL.copPermit && st0.gripR.copPermit;
   // loadOk 只做诊断：交接/起步瞬间的 fz 滤波下冲不能成为 command 的总开关。
-  const feasible = st0.both && st0.gripBoth && copOk && !slip && minMargin >= copMin && loadReady;
+  // loadReady 是支撑产生的结果，却又用来放行支撑/路径（死锁）。
+  // 默认保留旧行为；A/B 验证时 SQR_STAGE1_NEED_READY=0 只做诊断。
+  const needReady = num('SQR_STAGE1_NEED_READY', 1) !== 0;
+  const feasible = st0.both && st0.gripBoth && copOk && !slip && minMargin >= copMin && (!needReady || loadReady);
   const supportScale = !st0.any ? 0 : slip ? Math.abs(num('SQR_STAGE1_SLIP_SCALE', 0.5)) : 1;
   const out: RiseStage1Out = {
     feasible, supportScale, loadOk, loadRatio, minMargin,
     contactL: st0.contactL, contactR: st0.contactR,
     fzL, fzR, copL: txL, copR: txR, copZL: tzL, copZR: tzR,
     hipL: hipL2, hipR: hipR2, hip0L, hip0R, kneeL: kneeL2, kneeR: kneeR2,
-    // 踝/足由 Stage0 抓地 + foot PD 管；Stage1 只出 hip/knee 支撑，不再叠加踝力矩。
-    ankleL: 0, ankleR: 0,
+    ankleL: ankleOutL, ankleR: ankleOutR,
   };
   (globalThis as { __SQC_RISE_SUPPORT?: unknown }).__SQC_RISE_SUPPORT = {
     supportOk: feasible ? 1 : 0, minMargin: +minMargin.toFixed(3),
     fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0),
     copL: +txL.toFixed(3), copR: +txR.toFixed(3), copZL: +tzL.toFixed(3), copZR: +tzR.toFixed(3),
     hipL: +hipL2.toFixed(2), hipR: +hipR2.toFixed(2), hip0L: +hip0L.toFixed(2), hip0R: +hip0R.toFixed(2),
-    kneeL: +kneeL2.toFixed(2), kneeR: +kneeR2.toFixed(2), ankleL: +ankleL2.toFixed(2), ankleR: +ankleR2.toFixed(2),
+    kneeL: +kneeL2.toFixed(2), kneeR: +kneeR2.toFixed(2), ankleL: +ankleOutL.toFixed(2), ankleR: +ankleOutR.toFixed(2),
     contactL: out.contactL ? 1 : 0, contactR: out.contactR ? 1 : 0,
     supportScale: out.supportScale, slip: slip ? 1 : 0, frictionMax: +frictionMax.toFixed(2),
     loadRatio: +loadRatio.toFixed(3), loadOk: loadOk ? 1 : 0, loadReady: loadReady ? 1 : 0, t: +w.clock.toFixed(3),
-    fzAct: +fzAct.toFixed(0), loadBoost: +loadBoost.toFixed(3), targetY: +s.targetY.toFixed(3), hipY: +hipY.toFixed(3),
+    fzAct: +fzAct.toFixed(0), loadBoost: +loadBoost.toFixed(3), targetY: +s.targetY.toFixed(3), hipY: +hipY.toFixed(3), holdY: +s.holdY.toFixed(3), heightScale: +heightScale.toFixed(3),
     riseU: +riseU.toFixed(3), loadScale: +loadScale.toFixed(3),
   };
   (globalThis as { __SQC_RISE_STAGE1?: unknown }).__SQC_RISE_STAGE1 = out;
   {
     const g = globalThis as unknown as { __SQC_RISE_SUPPORT_TRAIL?: Array<Record<string, number | boolean>> };
     const tr = g.__SQC_RISE_SUPPORT_TRAIL ?? (g.__SQC_RISE_SUPPORT_TRAIL = []);
-    tr.push({ t: +w.clock.toFixed(3), ok: feasible ? 1 : 0, cL: st0.contactL ? 1 : 0, cR: st0.contactR ? 1 : 0, slip: slip ? 1 : 0, scale: +supportScale.toFixed(2), load: +loadRatio.toFixed(3), loadOk: loadOk ? 1 : 0, fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0) });
+    tr.push({ t: +w.clock.toFixed(3), ok: feasible ? 1 : 0, cL: st0.contactL ? 1 : 0, cR: st0.contactR ? 1 : 0, slip: slip ? 1 : 0, scale: +supportScale.toFixed(2), load: +loadRatio.toFixed(3), loadOk: loadOk ? 1 : 0, fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0), fzAct: +fzAct.toFixed(0), hipY: +hipY.toFixed(3) });
     if (tr.length > 60000) tr.shift();
   }
   return out;
