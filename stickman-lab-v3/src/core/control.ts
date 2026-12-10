@@ -287,8 +287,8 @@ export class ControlModule {
     const squatDownMode = this.actions.status.id === 'squatDown' && this.actions.status.phase === '手下蹲';
     const riseHandoff = (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF;
     const riseDone = (globalThis as { __SQC_RISE_CMD?: { done?: number } }).__SQC_RISE_CMD?.done === 1;
-    // 交接后 rise 命令必须持续接管到 done；不能依赖 action 状态瞬时闪断。
-    const squatRiseMode = !!riseHandoff && !riseDone;
+    // handoff 还是入口；纯蹲下启动时会在 SquatRuntime.start 清空，避免残留污染。
+    const squatRiseMode = !!riseHandoff && !riseDone && baseState() === 'squat';
     const squatMode = baseState() === 'squat';
     if (squatRiseMode && !this.prevSquatRiseMode) {
       (globalThis as { __SQC_RISE_MODE?: unknown }).__SQC_RISE_MODE = { t: +this.world.clock.toFixed(3), id: this.actions.status.id, base: baseState(), phase: this.actions.status.phase, handoff: (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF?.t ?? null };
@@ -371,7 +371,7 @@ export class ControlModule {
     if (squatDownMode || squatRiseMode || squatMode) this.applyAnkleLateralPassive(dt);
     else { this.ankleLpInit = false; (globalThis as { __V3_FOOT0_PASSIVE?: boolean }).__V3_FOOT0_PASSIVE = false; }
     // ①.06 膝横向约束：额状面 kneeZ = footZ（v3 虚拟接触层，不写 qRef）
-    if (squatDownMode || squatRiseMode || squatMode) this.kneeGuard.step(this.world, dt);
+    if (squatDownMode || squatMode) this.kneeGuard.step(this.world, dt);
     // ①.1 只读预测层：CoM/CoP/DCM
     this.prediction.update(this.world, this.sensors, this.perception, dt);
     // 柔性足始终启用：FootPad 是独立抓地层，不随 LowerBodyCommand 开关。

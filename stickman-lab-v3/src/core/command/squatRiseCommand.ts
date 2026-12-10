@@ -41,7 +41,6 @@ export class SquatRiseCommand implements LowerBodyCommand {
   private latLocked = false;
   private readonly q0: Float64Array;
   private q0Valid = false;
-  private latRef: { kneeL: number; kneeR: number } | null = null;
   private hipInRandom: number | null = null;
 
   constructor(n: number) {
@@ -64,7 +63,6 @@ export class SquatRiseCommand implements LowerBodyCommand {
     this.fzRp = 350;
     this.footMidZ = 0;
     this.latLocked = false;
-    this.latRef = null;
     this.hipInRandom = null;
     this.q0.fill(0);
     this.q0Valid = false;
@@ -152,11 +150,10 @@ export class SquatRiseCommand implements LowerBodyCommand {
       targetX: k.comX,
     });
     const hipCorr = Math.max(-num('HIP_COM_MAX', 0.15), Math.min(num('HIP_COM_MAX', 0.15), -num('HIP_COM_K', 0) * comErr));
-    const kneeCorr = Math.max(-num('KNEE_COM_MAX', 0.15), Math.min(num('KNEE_COM_MAX', 0.15), -num('KNEE_COM_K', 0) * comErr));
 
     for (const sd of ['l', 'r'] as const) {
       setAng(`hip_${sd}`, 2, k.hip + hipCorr, 300, 0.02 * Math.max(10, body.dofByName(`hip_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`hip_${sd}`, 2)]!.tauMax : 220));
-      setAng(`knee_${sd}`, 2, k.knee + kneeCorr, 550, 0.02 * Math.max(10, body.dofByName(`knee_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`knee_${sd}`, 2)]!.tauMax : 220));
+      setAng(`knee_${sd}`, 2, k.knee, 300, 0.02 * Math.max(10, body.dofByName(`knee_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`knee_${sd}`, 2)]!.tauMax : 220));
       setAng(`shoulder_${sd}`, 2, k.shoulder, 80, 10);
       setAng(`foot_${sd}`, 2, ankleTgt, 300, 0.02 * Math.max(10, body.dofByName(`foot_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`foot_${sd}`, 2)]!.tauMax : 220));
     }
@@ -172,26 +169,7 @@ export class SquatRiseCommand implements LowerBodyCommand {
     this.fzLp += (fzL - this.fzLp) * a;
     this.fzRp += (fzR - this.fzRp) * a;
     this.footMidZ = footMidZ(body);
-    this.latLocked = p > 0.55;
-
-    if (this.latLocked) {
-      if (!this.latRef) {
-        const g0 = (name: string, axis: number): number => { const i = body.dofByName(name, axis); return i >= 0 ? body.dofs[i]!.angle : 0; };
-        this.latRef = { kneeL: g0('knee_l', 0), kneeR: g0('knee_r', 0) };
-      }
-      setAng('knee_l', 0, this.latRef.kneeL, 200, 0.02 * Math.max(10, body.dofs[body.dofByName('knee_l', 0)]!.tauMax));
-      setAng('knee_r', 0, this.latRef.kneeR, 200, 0.02 * Math.max(10, body.dofs[body.dofByName('knee_r', 0)]!.tauMax));
-    } else {
-      const e = (this.fzLp - this.fzRp) / Math.max(1, this.fzLp + this.fzRp);
-      const hipExcess = Math.abs(e) - num('HIP_TH', 0.10);
-      let m = 0;
-      if (hipExcess > num('LAT_DEAD', 0.02)) m = Math.max(-num('LAT_MAX', 35), Math.min(num('LAT_MAX', 35), num('LAT_K', 80) * hipExcess * Math.sign(e)));
-      m *= num('LAT_SIGN', -1);
-      void m;
-      const k0l = body.dofByName('knee_l', 0), k0r = body.dofByName('knee_r', 0);
-      if (k0l >= 0) setAng('knee_l', 0, this.q0[k0l]!, 200, 0.02 * Math.max(10, body.dofs[k0l]!.tauMax));
-      if (k0r >= 0) setAng('knee_r', 0, this.q0[k0r]!, 200, 0.02 * Math.max(10, body.dofs[k0r]!.tauMax));
-    }
+    this.latLocked = false;
 
     const entryT = Math.max(0.01, num('SQD_ENTRY', 0.35));
     const blend = smooth(Math.min(1, this.t / entryT));
@@ -209,13 +187,9 @@ export class SquatRiseCommand implements LowerBodyCommand {
     // 被动刚度并入同一个 PD：foot2/knee2 加 KpPas/Bpas，不新增写手。
     const footPasK = Math.abs(num('SQC_SQD_FOOT_PAS_K', 80));
     const footPasB = Math.abs(num('SQC_SQD_FOOT_PAS_B', 2));
-    const kneePasK = Math.abs(num('SQC_SQD_KNEE_PAS_K', 80));
-    const kneePasB = Math.abs(num('SQC_SQD_KNEE_PAS_B', 2));
     for (const sd of ['l', 'r'] as const) {
       const fi = body.dofByName(`foot_${sd}`, 2);
       if (fi >= 0) { this.kp[fi] = this.kp[fi]! + footPasK; this.kd[fi] = this.kd[fi]! + footPasB; }
-      const ki = body.dofByName(`knee_${sd}`, 2);
-      if (ki >= 0) { this.kp[ki] = this.kp[ki]! + kneePasK; this.kd[ki] = this.kd[ki]! + kneePasB; }
     }
     // 大腿根侧向虚拟锁：高刚度目标，不做物理硬约束。
     // 膝内收作为随机变量：每次蹲下抽一次 hip0 偏置（0..amp），保持旧交接目标结构。
@@ -246,14 +220,13 @@ export class SquatRiseCommand implements LowerBodyCommand {
     for (const side of ['l', 'r'] as const) {
       for (const [jn, kpV, kdV, capV] of [
         ['hip', 300, 10, 120],
-        ['knee', 300, 10, 90],
         ['foot', 300, 10, 50],
       ] as const) {
         const i = body.dofByName(`${jn}_${side}`, 1);
         if (i < 0) continue;
         const axialEnv = 0.35 + 0.65 * smooth(Math.max(0, Math.min(1, p / 0.25)));
         const active = jn === 'hip' ? Math.abs(num('SQC_HIP1_ACTIVE_ROT', 0)) * axialEnv * (side === 'l' ? 1 : -1) : 0;
-        const base = jn === 'hip' ? commonHip1 : jn === 'knee' ? commonKnee1 : commonFoot1;
+        const base = jn === 'hip' ? commonHip1 : commonFoot1;
         this.qRef[i] = base + active;
         this.kp[i] = Math.abs(num(`SQC_${jn.toUpperCase()}1_LOCK_KP`, kpV));
         this.kd[i] = Math.abs(num(`SQC_${jn.toUpperCase()}1_LOCK_KD`, kdV));

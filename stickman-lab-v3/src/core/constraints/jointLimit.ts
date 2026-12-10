@@ -19,11 +19,9 @@ export class JointLimitConstraint {
   readonly id = 'joint-limit';
   readonly priority = 10;
   private limits: LimitState[] = [];
-  private mode: 'squat' | 'rise' | null = null;
 
   reset(): void {
     this.limits = [];
-    this.mode = null;
   }
 
   step(w: World, _sensors: Sensors, _dt: number): void {
@@ -32,10 +30,7 @@ export class JointLimitConstraint {
       this.reset();
       return;
     }
-    const rise = !!(globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF;
-    const want: 'squat' | 'rise' = rise ? 'rise' : 'squat';
-    if (this.mode !== want) { this.limits = []; this.mode = want; }
-    if (this.limits.length === 0) this.capture(w, want === 'rise');
+    if (this.limits.length === 0) this.capture(w);
     const post = !!getSquatCourt(w)?.court?.handoff;
     const frac = Math.abs(num('SQC_JOINT_LIMIT_FRAC', 0.25));
     const kp = Math.abs(num('SQC_JOINT_LIMIT_KP', 2000));
@@ -54,7 +49,7 @@ export class JointLimitConstraint {
     }
   }
 
-  private capture(w: World, hard = false): void {
+  private capture(w: World): void {
     const frac = Math.abs(num('SQC_JOINT_LIMIT_FRAC', 0.25));
     const list: LimitState[] = [];
     const includeFoot = num('SQC_JOINT_LIMIT_FOOT', 1) === 1;
@@ -69,8 +64,8 @@ export class JointLimitConstraint {
           list.push({
             i,
             ref: d.angle,
-            lo: hard ? d.min : Math.max(d.min, d.angle - band),
-            hi: hard ? d.max : Math.min(d.max, d.angle + band),
+            lo: Math.max(d.min, d.angle - band),
+            hi: Math.min(d.max, d.angle + band),
           });
         }
       }

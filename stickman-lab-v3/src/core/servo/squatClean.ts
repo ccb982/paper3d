@@ -320,8 +320,7 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
       passive += Math.max(-capP, Math.min(capP, tp));
     }
   }
-  // rise 段不叠 hip 左右硬耦合：保持段 qRef 跟随实际时它会变成看不到的推leg力矩。
-  if (/^hip_/.test(name) && !src.startsWith('rise.')) {
+  if (/^hip_/.test(name)) {
     const otherName = name.endsWith('_l') ? 'hip_r' : 'hip_l';
     const oi = di(w, otherName, axis);
     if (oi >= 0) {
@@ -392,17 +391,7 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
     }
     if (forcePd) {
       // foot 没有 drive 角度通道：PD 与支撑前馈合成同一条 ext，由 ShankTaskPD 独占该 dof。
-      const risePd = src.startsWith('rise.');
-      const vMax = Math.abs(num('SQR_RISE_PD_VEL_MAX', 20.0));
-      const velUse = risePd ? Math.max(-vMax, Math.min(vMax, d.vel)) : d.vel;
-      let pdForce = poseKpIn * (forceTarget - d.angle) - poseKdIn * velUse;
-      if (src === 'rise.hip2') {
-        const g = globalThis as unknown as { __SQC_FORCE_RAW?: Record<string, unknown>; __SQC_FORCE_RAW_TRAIL?: Array<Record<string, unknown>> };
-        const rec = { t: +w.clock.toFixed(3), target, forceTarget, angle: d.angle, vel: d.vel, velUse, poseKpIn, poseKdIn, kpArg: kp, kdArg: kd, ff, cap, pdForce };
-        g.__SQC_FORCE_RAW = rec;
-        const tr = g.__SQC_FORCE_RAW_TRAIL ?? (g.__SQC_FORCE_RAW_TRAIL = []);
-        tr.push(rec); if (tr.length > 60000) tr.shift();
-      }
+      let pdForce = poseKpIn * (forceTarget - d.angle) - poseKdIn * d.vel;
       // rise PD 不再延迟 0.1s：q0 就是交接姿态，PD 从第一帧直接承担姿态保持；
       // 交接力连续由命令层 court FF 交叉淡出完成，不能靠撤掉 PD 换稳定。
       // 限位只在踝 PD 真正激活时生效；必须限定在踝关节：
@@ -426,7 +415,6 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
       const footDead = Math.abs(num('SQC_FOOT_DEAD', 0.5));
       if (Math.abs(tau) < footDead) tau = 0;
       else tau = smoothFootFf(w, `${name}/${axis}`, tau, w.dt);
-      if (risePd) tau = Math.max(-Math.min(cap, Math.abs(num('SQR_RISE_TAU_CAP', 500))), Math.min(Math.min(cap, Math.abs(num('SQR_RISE_TAU_CAP', 500))), tau));
       if (Math.abs(tau) > 1e-9) propose({ dof: i, kind: 'ext', pri, channel: 'support', tau, src });
       recordRiseProp(w, src, i, tau, pri, target, kp, kd, ff);
       const gs = globalThis as { __PD_SPLIT?: Record<string, unknown> };
