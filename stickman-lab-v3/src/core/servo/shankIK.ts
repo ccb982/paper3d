@@ -231,6 +231,55 @@ export function shankTwistError(
   return Math.atan2(sin, cos);
 }
 
+/**
+ * 小腿轴向目标：让膝关节侧向轴对齐世界 z（矢状面），而不是跟随腿平面。
+ * 膝盖始终朝前，蹲下/起立共用。
+ */
+export function shankTwistErrorSagittal(w: World, side: 'l' | 'r'): number | null {
+  const kneeD = w.body.dofs[w.body.dofByName(`knee_${side}`, 2)];
+  const ankleD = w.body.dofs[w.body.dofByName(`foot_${side}`, 2)];
+  const knee1 = w.body.dofByName(`knee_${side}`, 1);
+  const shin = w.body.indexByKey.get(`shin_${side}`);
+  if (!kneeD || !ankleD || knee1 < 0 || shin === undefined) return null;
+  const k = { x: kneeD.anchorWorld[0]!, y: kneeD.anchorWorld[1]!, z: kneeD.anchorWorld[2]! };
+  const a = { x: ankleD.anchorWorld[0]!, y: ankleD.anchorWorld[1]!, z: ankleD.anchorWorld[2]! };
+  const axis = w.body.dofs[knee1]!.axisWorld;
+  let ux = axis[0]!, uy = axis[1]!, uz = axis[2]!;
+  let un = Math.hypot(ux, uy, uz);
+  if (un < 1e-8) {
+    ux = a.x - k.x; uy = a.y - k.y; uz = a.z - k.z;
+    un = Math.hypot(ux, uy, uz);
+    if (un < 1e-8) return null;
+  }
+  ux /= un; uy /= un; uz /= un;
+
+  // 期望膝侧向轴 = 世界 z 在垂直于小腿长轴平面内的投影。
+  let nx = -ux * uz;
+  let ny = -uy * uz;
+  let nz = 1 - uz * uz;
+  const nn = Math.hypot(nx, ny, nz);
+  if (nn < 1e-8) return null;
+  nx /= nn; ny /= nn; nz /= nn;
+
+  const q = w.body.bodies[shin]!.rotation();
+  const lx = new Float64Array(3);
+  qRotateVec(q, 1, 0, 0, lx);
+  const xd = lx[0]! * ux + lx[1]! * uy + lx[2]! * uz;
+  let xx = lx[0]! - xd * ux, xy = lx[1]! - xd * uy, xz = lx[2]! - xd * uz;
+  const xn = Math.hypot(xx, xy, xz);
+  if (xn < 1e-8) return null;
+  xx /= xn; xy /= xn; xz /= xn;
+
+  if (xx * nx + xy * ny + xz * nz < 0) { nx = -nx; ny = -ny; nz = -nz; }
+  const cross = new Float64Array(3);
+  cross[0] = xy * nz - xz * ny;
+  cross[1] = xz * nx - xx * nz;
+  cross[2] = xx * ny - xy * nx;
+  const sin = cross[0]! * ux + cross[1]! * uy + cross[2]! * uz;
+  const cos = xx * nx + xy * ny + xz * nz;
+  return Math.atan2(sin, cos);
+}
+
 export function solveShankIK2(
   w: World,
   ref: ShankLegRef,

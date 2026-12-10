@@ -29,7 +29,7 @@ import { sampleMotionAcceleration } from './motionAcceleration';
 import { computeMuscleDamping, computeSoftGate } from './muscleDamping';
 import { getMuscleImpedance } from './muscleImpedance';
 import { buildPdSupportFeedforward, emptyPdSupportFeedforward } from './pdSupportFeedforward';
-import { captureShankLeg, shankTwistError, type ShankLegRef } from './shankIK';
+import { captureShankLeg, shankTwistError, shankTwistErrorSagittal, type ShankLegRef } from './shankIK';
 import { stage2PostureTarget } from './stage2IK';
 import { governStage2Ref } from './stage2RefGovernor';
 import { updateFootAnchor, publishFootAnchors, getFootAnchor, anchorAnklePos } from './footGrip';
@@ -1095,7 +1095,8 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     // Stage2 姿态：小腿轴向只跟随 IK 腿平面，不再锁死 handoff 的 knee1 角；支撑 Stage1 不动。
     if (ki1 >= 0) {
       const twOn = num('SQC_SHANK_TWIST', 1) !== 0;
-      const tw = twOn ? shankTwistError(w, s, hipTargetIk) : null;
+      const sagittal = num('SQC_KNEE_SAGITTAL', 1) !== 0;
+      const tw = twOn ? (sagittal ? shankTwistErrorSagittal(w, s) : shankTwistError(w, s, hipTargetIk)) : null;
       const kp = Math.abs(num('SQC_KNEE1_ROLL_KP', 400));
       const kd = Math.abs(num('SQC_KNEE1_ROLL_KD', 20));
       const cap = Math.abs(num('SQC_KNEE1_CAP', 80));
@@ -1115,7 +1116,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         pdg.shank.knee1(s, target, kp, kd, cap, 'squat.knee1.twist', 0, PRI.reflex, passive);
         (globalThis as { __SQC_SHANK_TWIST?: unknown }).__SQC_SHANK_TWIST = {
           ...((globalThis as { __SQC_SHANK_TWIST?: Record<string, unknown> }).__SQC_SHANK_TWIST ?? {}),
-          [s]: { err: +tw.toFixed(4), cur: +cur.toFixed(4), target: +target.toFixed(4), corr: +corr.toFixed(4), pas: +passive.toFixed(1), t: w.clock },
+          [s]: { err: +tw.toFixed(4), cur: +cur.toFixed(4), target: +target.toFixed(4), corr: +corr.toFixed(4), pas: +passive.toFixed(1), mode: sagittal ? 'sagittal' : 'plane', t: w.clock },
         };
       } else {
         pdg.shank.knee1(s, lr.knee1, kp, kd, cap, 'squat.knee1', 0, PRI.reflex, passive);
