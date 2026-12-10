@@ -95,29 +95,5 @@ export function stage1Frame(w: World, st: Stage0State, mass: number, fzb?: FzBud
     feasible: target.feasible,
   };
   (globalThis as { __SQC_STAGE1_OUT?: unknown }).__SQC_STAGE1_OUT = out;
-  {
-    const riseCmd = (globalThis as { __SQC_RISE_CMD?: { p?: number; done?: number } }).__SQC_RISE_CMD;
-    const p = Number(riseCmd?.p);
-    if (riseCmd && riseCmd.done !== 1 && Number.isFinite(p)) {
-      const auth = Math.max(0, Math.min(1, (1 - p) / 0.30));
-      // 先保持当前躯干目标；真正起立目标要由关键帧提供，不能硬顶到 0。
-      let torsoPitchTarget: number | undefined;
-      let sum = 0, cnt = 0;
-      for (const n of ['spine1', 'spine2', 'spine3'] as const) {
-        const i = w.body.dofByName(n, 2);
-        if (i >= 0) { sum += w.body.dofs[i]!.angle; cnt++; }
-      }
-      if (cnt > 0) torsoPitchTarget = sum / cnt;
-      (globalThis as { __SQC_STAGE1_UPPER?: unknown }).__SQC_STAGE1_UPPER = {
-        torsoPitchTarget,
-        torsoPitchFF: 0,
-        kp: Math.abs(num('SQC_STAGE1_UPPER_KP', 220)),
-        kd: Math.abs(num('SQC_STAGE1_UPPER_KD', 36)),
-        authority: 0,
-      };
-    } else {
-      delete (globalThis as { __SQC_STAGE1_UPPER?: unknown }).__SQC_STAGE1_UPPER;
-    }
-  }
   return { target, out, plan };
 }

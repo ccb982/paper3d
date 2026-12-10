@@ -52,7 +52,6 @@ export class SquatRuntime {
       (globalThis as unknown as { __SQC_CMD_PD_TRAIL?: unknown[] }).__SQC_CMD_PD_TRAIL = [];
       delete (globalThis as { __SQC_RISE_SUPPORT?: unknown }).__SQC_RISE_SUPPORT;
       delete (globalThis as { __SQC_STAGE1_DYNAMIC?: unknown }).__SQC_STAGE1_DYNAMIC;
-      delete (globalThis as { __SQC_STAGE1_UPPER?: unknown }).__SQC_STAGE1_UPPER;
       delete (globalThis as { __SQC_STAGE1_DYNAMIC_PHASE?: unknown }).__SQC_STAGE1_DYNAMIC_PHASE;
       delete (globalThis as { __SQC_RISE_STAGE0?: unknown }).__SQC_RISE_STAGE0;
       delete (globalThis as { __SQC_RISE_STAGE1?: unknown }).__SQC_RISE_STAGE1;

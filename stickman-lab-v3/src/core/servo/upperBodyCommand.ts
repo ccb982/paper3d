@@ -16,20 +16,11 @@ const num = (k: string, d: number): number => {
 };
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
-export interface UpperSupportCommand {
-  torsoPitchTarget?: number;
-  torsoPitchFF?: number;
-  kp?: number;
-  kd?: number;
-  authority?: number;
-}
-
 export interface UpperCommand {
   base: Map<number, number>;
   targets: Map<number, number>;
   hCorr: number;
   ramp: number;
-  support?: UpperSupportCommand;
 }
 
 function targetsOf(w: World, st: CS): Map<number, number> {
@@ -46,7 +37,7 @@ function targetsOf(w: World, st: CS): Map<number, number> {
   return m;
 }
 
-export function upperBodyCommand(w: World, st: CS, support?: UpperSupportCommand): UpperCommand {
+export function upperBodyCommand(w: World, st: CS): UpperCommand {
   const tgt = targetsOf(w, st);
   if (num('SQC_UPPER_SAG_HOLD', 0) === 0) {
     const sagOff = num('SQC_UPPER_SAG_OFFSET', -0.05);
@@ -100,17 +91,5 @@ export function upperBodyCommand(w: World, st: CS, support?: UpperSupportCommand
       }
     }
   }
-  if (support) {
-    const auth = clamp(support.authority ?? 0, 0, 1);
-    if (auth > 0) {
-      for (const n of ['spine1', 'spine2', 'spine3'] as const) {
-        const i = w.body.dofByName(n, 2);
-        if (i < 0) continue;
-        const cur = tgt.get(i) ?? w.body.dofs[i]!.angle;
-        const want = Number.isFinite(support.torsoPitchTarget) ? support.torsoPitchTarget! : cur;
-        tgt.set(i, cur + (want - cur) * auth);
-      }
-    }
-  }
-  return { base, targets: tgt, hCorr, ramp, support };
+  return { base, targets: tgt, hCorr, ramp };
 }
