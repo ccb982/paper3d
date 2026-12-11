@@ -1,0 +1,105 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import puppeteer from 'puppeteer-core';
+
+const CHROME = process.env.WEB_CHROME ?? 'C:/Users/22641/AppData/Local/Google/Chrome/Application/chrome.exe';
+const BASE = process.env.WEB_URL ?? 'http://localhost:5274/';
+const SEED = process.env.SEED ? Number(process.env.SEED) : null;
+const BUTTON = process.env.BUTTON ?? 'squatdown';
+const DURATION = Number(process.env.DURATION ?? 14000);
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const profile = mkdtempSync(join(tmpdir(), 'chrome-squat-read-'));
+
+const browser = await puppeteer.launch({
+  executablePath: CHROME,
+  headless: false,
+  userDataDir: profile,
+  defaultViewport: { width: 1280, height: 900 },
+  args: [
+    '--no-first-run', '--no-default-browser-check', '--window-size=1280,900',
+    '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding', '--disable-features=CalculateNativeWinOcclusion',
+  ],
+});
+const page = await browser.newPage();
+const errors = [];
+page.on('pageerror', (e) => errors.push(String(e)));
+page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+
+const query = new URLSearchParams({ SQC_BROWSER_PROBE: '1', SQC_AUTO_RISE_ENABLE: BUTTON === 'squat' ? '1' : '0' });
+if (SEED !== null) query.set('seed', String(SEED));
+const url = `${BASE}?${query.toString()}`;
+await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+await page.waitForFunction(() => !!globalThis.__SQC_MAIN_READY, { timeout: 60000 });
+await wait(1200);
+await page.click(`[data-act="${BUTTON}"]`);
+
+const pick = () => {
+  const g = globalThis;
+  const dump = g.__jointDump?.() ?? [];
+  const row = (n, a) => dump.find((l) => l.startsWith(`${n}/${a}\t`)) ?? '';
+  const val = (n, a) => {
+    const r = row(n, a);
+    const cols = r.split('\t');
+    return cols.length > 3 ? { angle: Number(cols[1]), vel: Number(cols[2]), tau: Number(cols[3]) } : null;
+  };
+  const st0 = g.__SQC_STAGE0;
+  const st1 = g.__SQC_STAGE1;
+  const st2 = g.__SQC_STAGE2_STATE;
+  const bud = g.__SQC_ANKLE_BUDGET;
+  const hud = document.getElementById('hud')?.textContent ?? '';
+  const fr = g.__SQC_PROBE?.frames ?? [];
+  const last = fr[fr.length - 1];
+  return {
+    t: last ? +last.t.toFixed(2) : -1,
+    hud: hud.split('\n').slice(0, 4).join(' | '),
+    court: g.__SQC_COURT_STATE ?? null,
+    rise: g.__SQC_RISE_CMD ?? null,
+    riseWait: g.__SQC_RISE_WAIT ?? null,
+    squatHandoff: g.__SQC_SQUAT_HANDOFF ? {
+      keep: g.__SQC_SQUAT_HANDOFF.keep, fzL: +(g.__SQC_SQUAT_HANDOFF.fzL ?? 0).toFixed(0), fzR: +(g.__SQC_SQUAT_HANDOFF.fzR ?? 0).toFixed(0),
+      copL: +(g.__SQC_SQUAT_HANDOFF.copL ?? 0).toFixed(3), copR: +(g.__SQC_SQUAT_HANDOFF.copR ?? 0).toFixed(3),
+    } : null,
+    riseHandoff: g.__SQC_RISE_HANDOFF ? {
+      fzL: +(g.__SQC_RISE_HANDOFF.fzL ?? 0).toFixed(0), fzR: +(g.__SQC_RISE_HANDOFF.fzR ?? 0).toFixed(0),
+      copL: +(g.__SQC_RISE_HANDOFF.copL ?? 0).toFixed(3), copR: +(g.__SQC_RISE_HANDOFF.copR ?? 0).toFixed(3),
+    } : null,
+    hip1: val('hip_l', 1), knee1: val('knee_l', 1), foot1: val('foot_l', 1),
+    hip0: val('hip_l', 0), knee0: val('knee_l', 0), foot0: val('foot_l', 0),
+    hip2: val('hip_l', 2), knee2: val('knee_l', 2), foot2: val('foot_l', 2),
+    feet: st0?.feet?.map((f) => ({
+      copX: +(f.copX * 100).toFixed(2), fz: +f.fz.toFixed(0), contact: f.contact,
+      grip: f.gripState, reserve: +(f.ankleReserve ?? 0).toFixed(2), cwc: +(f.cwcMargin ?? 0).toFixed(2),
+    })) ?? null,
+    stage1: st1 ? { fzL: +(st1.fzL ?? 0).toFixed(0), fzR: +(st1.fzR ?? 0).toFixed(0), copL: +((st1.copL ?? 0) * 100).toFixed(2), copR: +((st1.copR ?? 0) * 100).toFixed(2), ok: st1.feasible } : null,
+    stage2: st2 ? { comX: +((st2.comX ?? 0) * 100).toFixed(2), comZ: +((st2.comZ ?? 0) * 100).toFixed(2), trunkP: +((st2.trunkPitch ?? 0) * 57.3).toFixed(0), trunkR: +((st2.trunkRoll ?? 0) * 57.3).toFixed(0) } : null,
+    budget: bud ? {
+      l: bud.l ? { lock: +(bud.l.footLockReserve ?? 0).toFixed(0), sup: +(bud.l.alloc?.support ?? 0).toFixed(0), cmd: +(bud.l.ankleCmd ?? 0).toFixed(0), cap: +(bud.l.remainCap ?? 0).toFixed(0) } : null,
+      r: bud.r ? { lock: +(bud.r.footLockReserve ?? 0).toFixed(0), sup: +(bud.r.alloc?.support ?? 0).toFixed(0), cmd: +(bud.r.ankleCmd ?? 0).toFixed(0), cap: +(bud.r.remainCap ?? 0).toFixed(0) } : null,
+    } : null,
+  };
+};
+
+const start = Date.now();
+let lastPrint = 0;
+while (Date.now() - start < DURATION) {
+  await wait(100);
+  const s = await page.evaluate(pick);
+  const wall = (Date.now() - start) / 1000;
+  if (wall - lastPrint < 0.25) continue;
+  lastPrint = wall;
+  const j = (v) => (v ? `${v.angle.toFixed(1)}°/${v.vel.toFixed(2)}` : '-');
+  console.log(
+    `W=${wall.toFixed(2)} t=${s.t.toFixed(2)} fall=${s.court ? (s.court.fall ?? '-') : '-'} ` +
+    `knee1=${j(s.knee1)} foot1=${j(s.foot1)} hip1=${j(s.hip1)} ` +
+    `knee2=${j(s.knee2)} foot2=${j(s.foot2)} hip2=${j(s.hip2)} ` +
+    `fz=${s.feet?.map((f) => f.fz).join('/') ?? '-'} cop=${s.feet?.map((f) => f.copX).join('/') ?? '-'} grip=${s.feet?.map((f) => f.grip).join('/') ?? '-'} ` +
+    `trunk=${s.stage2 ? `${s.stage2.trunkP}/${s.stage2.trunkR}` : '-'} ` +
+    `rise=${s.rise ? JSON.stringify(s.rise) : '-'} sh=${s.squatHandoff ? JSON.stringify(s.squatHandoff) : '-'} rh=${s.riseHandoff ? JSON.stringify(s.riseHandoff) : '-'} hud="${s.hud.slice(-160)}"`,
+  );
+  if (s.hud.includes('倒下@')) break;
+}
+console.log('ERRORS ' + JSON.stringify(errors.slice(0, 5)));
+await browser.close();
+try { rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); } catch {}

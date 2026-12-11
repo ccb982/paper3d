@@ -107,14 +107,18 @@ export class SquatRuntime {
             return i >= 0 ? Math.abs(w.body.dofs[i]!.vel) : 0;
           }),
         );
-        const ready = fzL >= minFz && fzR >= minFz && velMax <= vMax;
+        const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ contact: boolean; gripState: string }> } }).__SQC_STAGE0;
+        const feet = st0?.feet ?? [];
+        const gripOk = feet.length >= 2 && feet.every((f) => f.contact && (f.gripState === 'stable' || f.gripState === 'partial'));
+        const ready = fzL >= minFz && fzR >= minFz && velMax <= vMax && gripOk;
         if (ready) { if (this.riseReadySince < 0) this.riseReadySince = w.clock; }
         else this.riseReadySince = -1;
         const readyHold = Math.max(0.02, Number(env.SQR_RISE_READY_HOLD ?? 0.10));
         const readyNow = ready && this.riseReadySince >= 0 && w.clock - this.riseReadySince >= readyHold;
         (globalThis as { __SQC_RISE_WAIT?: unknown }).__SQC_RISE_WAIT = {
           t: +w.clock.toFixed(3), fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0),
-          velMax: +velMax.toFixed(2), ready: readyNow ? 1 : 0, hold: +Math.max(0, w.clock - this.riseReadySince).toFixed(2),
+          velMax: +velMax.toFixed(2), gripOk: gripOk ? 1 : 0, gripL: feet[0]?.gripState ?? '-', gripR: feet[1]?.gripState ?? '-',
+          ready: readyNow ? 1 : 0, hold: +Math.max(0, w.clock - this.riseReadySince).toFixed(2),
           comVy: +(ctl.sensors.comVel?.[1] ?? 0).toFixed(3), comY: +(ctl.sensors.com?.[1] ?? 0).toFixed(3),
         };
         if (readyNow) {
@@ -125,8 +129,26 @@ export class SquatRuntime {
             hand[n] = i >= 0 ? (w.executor.ledger[i]?.applied ?? 0) : 0;
           }
           const handAngles = new Array<number>(w.body.dofs.length);
-          for (let i = 0; i < handAngles.length; i++) handAngles[i] = w.body.dofs[i]!.angle;
-          (globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF = { torques: hand, angles: handAngles, t: w.clock };
+          const handQd = new Float64Array(w.body.dofs.length);
+          for (let i = 0; i < handAngles.length; i++) {
+            handAngles[i] = w.body.dofs[i]!.angle;
+            handQd[i] = w.body.dofs[i]!.vel;
+          }
+          const cop = new Float64Array(3);
+          const copOkL = w.body.footCoP('l', w.dt, cop);
+          const copL = copOkL ? cop[0]! : Number.NaN;
+          const copZL = copOkL ? cop[1]! : Number.NaN;
+          const copOkR = w.body.footCoP('r', w.dt, cop);
+          const copR = copOkR ? cop[0]! : Number.NaN;
+          const support: Record<string, number> = {};
+          for (const n of ['hip_l', 'hip_r', 'knee_l', 'knee_r', 'foot_l', 'foot_r']) {
+            const i = w.body.dofByName(n, 2);
+            support[n] = i >= 0 ? (w.executor.ledger[i]?.applied ?? 0) : 0;
+          }
+          (globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF = {
+            torques: hand, angles: handAngles, qd: handQd, fzL, fzR, copL, copR, copZL,
+            support, t: w.clock,
+          };
           // H1：交接后 court/supportClean 继续托住，等 Stage2 真正开始再释放。
           // 这里不置空 court；释放条件见下方 riseSupportSince 段。
           (globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE = {
@@ -174,13 +196,30 @@ export class SquatRuntime {
     const envS = (globalThis as { process?: { env?: Record<string, string> } }).process?.env;
     if (envS) envS.SQC_RISE_HOLD_T = '999';
     ctl.actions.abort();
+    ctl.manual.clear();
     const holdTorques: Record<string, number> = {};
     for (const n of ['hip_l', 'hip_r', 'knee_l', 'knee_r', 'foot_l', 'foot_r']) {
       const i = body.dofByName(n, 2);
       holdTorques[n] = i >= 0 ? (w.executor.ledger[i]?.applied ?? 0) : 0;
     }
     setHandoffTorque(w, holdTorques);
-    ctl.manual.clear();
+    const qd = new Float64Array(body.dofs.length);
+    for (let i = 0; i < qd.length; i++) qd[i] = body.dofs[i]!.vel;
+    const cop = new Float64Array(3);
+    const copOkL = body.footCoP('l', w.dt, cop);
+    const copL = copOkL ? cop[0]! : Number.NaN;
+    const copZel = copOkL ? cop[1]! : Number.NaN;
+    const copOkR = body.footCoP('r', w.dt, cop);
+    const copR = copOkR ? cop[0]! : Number.NaN;
+    const support: Record<string, number> = {};
+    for (const n of ['hip_l', 'hip_r', 'knee_l', 'knee_r', 'foot_l', 'foot_r']) {
+      const i = body.dofByName(n, 2);
+      support[n] = i >= 0 ? (w.executor.ledger[i]?.applied ?? 0) : 0;
+    }
+    (globalThis as { __SQC_SQUAT_HANDOFF?: unknown }).__SQC_SQUAT_HANDOFF = {
+      keep: 0, qd, fzL: body.footNormalForce('l', w.dt), fzR: body.footNormalForce('r', w.dt),
+      copL, copR, copZL: copZel, support, torques: holdTorques, t: w.clock,
+    };
     this.court = captureSquatCourt(w, ctl);
     this.handoffT = w.clock;
   }

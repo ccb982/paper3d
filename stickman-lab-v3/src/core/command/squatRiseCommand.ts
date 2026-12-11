@@ -106,7 +106,36 @@ export class SquatRiseCommand implements LowerBodyCommand {
     const both = fzL > 5 && fzR > 5;
     const dynGateRaw = Number((globalThis as { __SQC_STAGE1_DYNAMIC?: { gate?: number } }).__SQC_STAGE1_DYNAMIC?.gate);
     const dynGate = Number.isFinite(dynGateRaw) ? Math.max(0, Math.min(1, dynGateRaw)) : 1;
-    if (both) this.t += ctx.dt * dynGate;
+    const mg = Math.max(1, ctx.world.sk.massTotal * 9.81);
+    const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ contact: boolean; gripState: string }> } }).__SQC_STAGE0;
+    const feet = st0?.feet ?? [];
+    const gripOk = feet.length >= 2 && !!feet[0]?.contact && !!feet[1]?.contact
+      && feet.every((f) => f.gripState === 'stable' || f.gripState === 'partial');
+    const supportGateOn = num('SQR_RISE_SUPPORT_GATE', 1) !== 0;
+    const supportOk = !supportGateOn || (gripOk && fzL > 0.2 * mg && fzR > 0.2 * mg);
+    if (both && supportOk) this.t += ctx.dt * dynGate;
+    (globalThis as { __SQC_RISE_GATE?: unknown }).__SQC_RISE_GATE = {
+      t: +ctx.world.clock.toFixed(3), fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0),
+      gripL: feet[0]?.gripState ?? '-', gripR: feet[1]?.gripState ?? '-',
+      gripOk: gripOk ? 1 : 0, supportOk: supportOk ? 1 : 0, riseT: +this.t.toFixed(3),
+    };
+    const n0 = body.dofs.length;
+    if (supportGateOn && !supportOk) {
+      for (let i = 0; i < n0; i++) {
+        this.qRef[i] = body.dofs[i]!.angle;
+        this.tauGravity[i] = 0;
+        this.ff[i] = 0;
+        this.kp[i] = 0;
+        this.kd[i] = 0;
+      }
+      (globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD = { p: 1, done: 0, exit: 'wait-support', elapsed: +this.t.toFixed(3) };
+      this.output = {
+        qRef: this.qRef, noPd: undefined, tauGravity: this.tauGravity, ff: this.ff,
+        support: ctx.world.perception.support, mode: this.id, delegate: true,
+        kp: this.kp, kd: this.kd, latLocked: false,
+      };
+      return this.output;
+    }
     const riseT = Math.max(0.3, num('SQR_T', 3.0));
     // 起立是蹲下的反向路径：p=1 蹲，p=0 站。
     let p = 1 - smooth(Math.min(1, this.t / riseT));
