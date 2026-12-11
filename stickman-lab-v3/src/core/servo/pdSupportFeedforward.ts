@@ -443,12 +443,15 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
       if (budgetOn) {
         const supportOnly = anklePosOnly ? 0 : baseAnkle + ankle.tau * gripScale + copFf + humanAnkleFf;
         const footOnly = anklePosOnly ? 0 : fullAnkle - baseAnkle;
-        const alloc = allocateAnkleBudget({ support: supportOnly, foot: footOnly, pd: pd2, cap: budgetCap, keepSupport: num('SQC_ANKLE_BUDGET_KEEP_SUPPORT', 1) !== 0, footReserve: Math.abs(num('SQC_ANKLE_FOOT_RESERVE', 0)) });
-        ankleCmd = shape(`foot_${side}`, alloc.total);
+        const footFirst = num('SQC_ANKLE_FOOT_FIRST', 1) !== 0;
+        const footLockTau = footFirst ? pd2 : 0;
+        const remainCap = footFirst ? Math.max(1, budgetCap - Math.abs(footLockTau)) : budgetCap;
+        const alloc = allocateAnkleBudget({ support: supportOnly, foot: footOnly, pd: footFirst ? 0 : pd2, cap: remainCap, keepSupport: num('SQC_ANKLE_BUDGET_KEEP_SUPPORT', 1) !== 0, footReserve: Math.abs(num('SQC_ANKLE_FOOT_RESERVE', 0)) });
+        ankleCmd = shape(`foot_${side}`, footFirst ? footLockTau + alloc.total : alloc.total);
         foot0Cmd = Math.max(-capA, Math.min(capA, pd0));
         (globalThis as { __SQC_ANKLE_BUDGET?: Record<string, unknown> }).__SQC_ANKLE_BUDGET = {
           ...((globalThis as { __SQC_ANKLE_BUDGET?: Record<string, unknown> }).__SQC_ANKLE_BUDGET ?? {}),
-          [side]: { supportOnly, footOnly, pd2, alloc, ankleCmd, pd0, foot0Cmd },
+          [side]: { supportOnly, footOnly, pd2, footFirst, footLockTau, remainCap, alloc, ankleCmd, pd0, foot0Cmd },
         };
       } else {
         ankleCmd = shape(`foot_${side}`, supportAnkle);
