@@ -90,7 +90,7 @@ export class VehicleRide {
   /** 载具贴图高宽比（高/宽；加载后回填，用于精确算凳面高度） */
   private stoolAspect = 0;
   private shadow: SilhouetteShadow | null = null;
-  private shadowSrc: { base: { width: number; height: number; data: Float32Array } } | null = null;
+  private shadowSrc: { base: { width: number; height: number; data: Float32Array | Uint8Array } } | null = null;
   /** 基础抬升 / 移动附加抬升（平滑；移动时整体抬高 MOVE_LIFT） */
   private baseLift = 0;
   private moveLift = 0;
@@ -194,7 +194,7 @@ export class VehicleRide {
 
     // 贴地剪影影子（贴图 alpha 剪影源；与装备贴片同款）
     const img = asset.getFramePair(0)?.base?.image as unknown as
-      | { data?: Float32Array; width: number; height: number }
+      | { data?: Float32Array | Uint8Array; width: number; height: number }
       | undefined;
     if (img?.data) {
       this.shadowSrc = { base: { width: img.width, height: img.height, data: img.data } };

@@ -58,11 +58,13 @@ export function ftxHsl2rgb(h: number, s: number, l: number): [number, number, nu
 }
 
 /**
- * 核心像素循环：base HSL(Float32×4) + residual(Uint8×4) → RGBA8。
+ * 核心像素循环：base HSL + residual(Uint8×4) → RGBA8。
+ * ★ base 允许 Float32（历史路径）或 Uint8（2026-12-11 起的 GPU 上传格式），
+ *   Uint8 时按 /255 归一化，公式保持不变。
  * @param residual null = 无残差（按中性偏移 0 处理，等价于只显示 base）
  */
 export function compositeHslResidualToRgba(
-  baseHsl: Float32Array,
+  baseHsl: Float32Array | Uint8Array,
   residual: Uint8Array | null,
   width: number,
   height: number,
@@ -72,13 +74,14 @@ export function compositeHslResidualToRgba(
   const rangeSL = options.rangeSL ?? FTX_RESIDUAL_RANGE;
   const alphaMode = options.alpha ?? 'binary';
   const threshold = options.alphaThreshold ?? 0;
+  const baseScale = baseHsl instanceof Uint8Array ? 1 / 255 : 1;
 
   const n = width * height;
   const out = new Uint8ClampedArray(n * 4);
 
   for (let i = 0; i < n; i++) {
     const o = i * 4;
-    const a = baseHsl[o + 3];
+    const a = baseHsl[o + 3] * baseScale;
 
     if (alphaMode === 'binary') {
       // ★ 两个条件都要：threshold=0 时退化为 `a > 0`（图标口径）；
@@ -96,9 +99,9 @@ export function compositeHslResidualToRgba(
     const dS = residual ? (residual[o + 1] / 255) * 2 - 1 : 0;
     const dL = residual ? (residual[o + 2] / 255) * 2 - 1 : 0;
 
-    const H = fract(baseHsl[o] + dH * rangeH);
-    const S = clamp01(baseHsl[o + 1] + dS * rangeSL);
-    const L = clamp01(baseHsl[o + 2] + dL * rangeSL);
+    const H = fract(baseHsl[o] * baseScale + dH * rangeH);
+    const S = clamp01(baseHsl[o + 1] * baseScale + dS * rangeSL);
+    const L = clamp01(baseHsl[o + 2] * baseScale + dL * rangeSL);
 
     const [r, g, b] = ftxHsl2rgb(H, S, L);
     // ★ 必须显式 Math.round：Uint8ClampedArray 的赋值是 banker's rounding（.5 → 偶数），

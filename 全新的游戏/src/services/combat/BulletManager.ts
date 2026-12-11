@@ -111,7 +111,7 @@ export class BulletManager {
     if (asset) {
       try {
         const pair0 = asset.getFramePair(0);
-        const raw = pair0?.base?.image?.data as unknown as Float32Array | undefined;
+        const raw = pair0?.base?.image?.data as unknown as Float32Array | Uint8Array | undefined;
         if (raw) {
           silhouette = makeSilhouetteCanvas(
             raw, pair0!.base!.image.width, pair0!.base!.image.height, 16,

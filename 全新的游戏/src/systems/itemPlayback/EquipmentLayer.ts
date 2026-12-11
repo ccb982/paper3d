@@ -76,7 +76,7 @@ interface MountedEquip {
   /** ★ 贴地剪影影子（首次获得帧数据时惰性创建；与角色同款太阳投影） */
   shadow: SilhouetteShadow | null;
   /** 剪影源包装（跨帧复用零分配；SilhouetteShadow 按 data 引用去重） */
-  fd: { base: { width: number; height: number; data: Float32Array } } | null;
+  fd: { base: { width: number; height: number; data: Float32Array | Uint8Array } } | null;
   worldPos: THREE.Vector3;
   worldScale: THREE.Vector3;
 }
@@ -190,7 +190,7 @@ export class EquipmentLayer {
     if (!mesh) return;
     const pair = m.asset.getFramePair(frameIndex);
     const img = pair?.base?.image as unknown as
-      | { data?: Float32Array; width: number; height: number }
+      | { data?: Float32Array | Uint8Array; width: number; height: number }
       | undefined;
     const raw = img?.data;
     if (!raw) {

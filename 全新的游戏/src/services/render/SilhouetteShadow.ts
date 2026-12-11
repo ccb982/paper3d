@@ -23,7 +23,7 @@ import * as THREE from 'three';
  *   - { base }  FTX 帧 DataTexture 数据（每帧提取，内部去重）
  *   - { canvas} 现成剪影画布（多实例共享，如子弹共享一张） */
 export type ShadowFrameSource =
-  | { base: { width: number; height: number; data: Float32Array } }
+  | { base: { width: number; height: number; data: Float32Array | Uint8Array } }
   | { canvas: HTMLCanvasElement };
 
 /** 剪影像素（黑色 + alpha 裁形，可直接 putImageData） */
@@ -37,7 +37,7 @@ export interface SilhouettePixels {
  *  全项目唯一实现。阈值 0.5 与 FTXQuad 的 alpha<0.5 discard 对齐
  *  → 影子形状 = 实际可见像素轮廓。 */
 export function extractSilhouette(
-  raw: Float32Array,
+  raw: Float32Array | Uint8Array,
   bw: number,
   bh: number,
   targetW = 20,
@@ -45,12 +45,14 @@ export function extractSilhouette(
   const SW = targetW;
   const SH = Math.max(2, Math.round(SW * bh / bw)) || 2;
   const data = new Uint8ClampedArray(SW * SH * 4);
+  // ★ 2026-12-11：base 已改为 RGBA8，alpha 是 0~255；Float32 路径仍是 0~1
+  const aScale = raw instanceof Uint8Array ? 1 / 255 : 1;
   for (let sy = 0; sy < SH; sy++) {
     const ay = Math.min(bh - 1, Math.floor((sy / SH) * bh));
     for (let sx = 0; sx < SW; sx++) {
       const ax = Math.min(bw - 1, Math.floor((sx / SW) * bw));
       const o = (ay * bw + ax) * 4;
-      const a = Math.max(0, Math.min(1, raw[o + 3]));
+      const a = Math.max(0, Math.min(1, raw[o + 3] * aScale));
       const di = (sy * SW + sx) * 4;
       data[di]     = 0;                          // R=黑（影子色）
       data[di + 1] = 0;                          // G=黑
@@ -63,7 +65,7 @@ export function extractSilhouette(
 
 /** ★ 公共工具：提取 → 独立画布（供多实例共享一张剪影，如子弹池） */
 export function makeSilhouetteCanvas(
-  raw: Float32Array,
+  raw: Float32Array | Uint8Array,
   bw: number,
   bh: number,
   targetW = 16,
@@ -117,7 +119,7 @@ export class SilhouetteShadow {
   private lastSource: unknown = null;
   /** ★ 去重标记：同一份原始像素数据不重复提取（外层包装对象每帧新建，
    *  身份去重必须落在 data 引用上） */
-  private lastRawData: Float32Array | null = null;
+  private lastRawData: Float32Array | Uint8Array | null = null;
   private baseOpacity: number;
 
   constructor(

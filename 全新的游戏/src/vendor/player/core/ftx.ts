@@ -180,6 +180,25 @@ export function buildBaseHslData(
 }
 
 /**
+ * ★★ 8bit 版基础色（GPU 上传用；2026-12-11）：
+ *   base 只是调色板色块，Nearest 采样、无插值需求 ⇒ Float32(16 B/px) 纯浪费。
+ *   量化到 RGBA8(4 B/px)：色相步进 ≈ 1.4°、S/L ≈ 0.4%，像素风不可见。
+ *   ★ 不能直接存 HSL 到块压缩格式（H 循环会在块内插值出青色），所以这里只做 8bit 线性量化。
+ */
+export function buildBaseHslDataU8(
+  frame: FrameTextureData,
+  palette: PaletteColor[],
+  targetW?: number,
+  targetH?: number,
+): { data: Uint8Array; width: number; height: number } | null {
+  const f = buildBaseHslData(frame, palette, targetW, targetH);
+  if (!f) return null;
+  const data = new Uint8Array(f.data.length);
+  for (let i = 0; i < data.length; i++) data[i] = Math.round(f.data[i]! * 255);
+  return { data, width: f.width, height: f.height };
+}
+
+/**
  * 生成残差纹理（Uint8，每通道 1 字节，统一 0.5 范围）。
  * 0.25 范围的块转换为 0.5 等价值（与编辑器 adjustResidualForUniformRange 一致）：
  *   8bit 空间: val' = val * 0.5 + 64
@@ -260,13 +279,14 @@ export function buildFrameTexture(
   frame: FrameTextureData,
   palette: PaletteColor[],
 ): { base: THREE.DataTexture; residual: THREE.DataTexture } {
-  const baseHsl = buildBaseHslData(frame, palette);
+  // ★★ 2026-12-11：与 FtxAsset 一致，base 上传用 RGBA8（4 B/px），不再 Float32
+  const baseHsl = buildBaseHslDataU8(frame, palette);
   const residual = buildResidualData(frame);
   if (!baseHsl || !residual) throw new Error('无法构建 HSL/残差数据');
 
   const baseTex = new THREE.DataTexture(
     baseHsl.data, baseHsl.width, baseHsl.height,
-    THREE.RGBAFormat, THREE.FloatType,
+    THREE.RGBAFormat, THREE.UnsignedByteType,
   );
   baseTex.flipY = false;
   baseTex.needsUpdate = true;

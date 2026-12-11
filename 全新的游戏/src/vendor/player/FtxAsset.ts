@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { CharacterFxAssetSource } from '../../services/fx/AssetSource';
-import { decodeMultiFrame, buildBaseHslData, buildResidualData } from './core/ftx';
+import { decodeMultiFrame, buildBaseHslDataU8, buildResidualData } from './core/ftx';
 import { FTX_COMPOSITE_GLSL } from './core/ftxGlsl';
 import { FrameResolver, type FrameNameEntry } from './core/frameResolver';
 import type { FrameTextureData, PaletteColor, PhysicsConfig } from './core/types';
@@ -15,7 +15,9 @@ import { FramePlaybackController, type PlaybackConfig, type FramePlaybackCallbac
 // manifest/per_frame_data/regionEntities 等特效包结构。
 //
 // 合成策略：GPU 合成（webgl shader 每帧合成），CPU 只保留原始数据。
-//   - 每帧持有 base(HSL Float32) + residual(Uint8) 两个 DataTexture
+//   - 每帧持有 base(RGBA8 HSL) + residual(Uint8) 两个 DataTexture
+//     ★ 2026-12-11：base 从 Float32(16 B/px) 降为 RGBA8(4 B/px)，显存/上传 4×
+//       （base 只是调色板色块 + Nearest 采样，8bit 精度足够；残差仍是 8bit）
 //   - getCompositeMaterial() 返回合成 shader（base+residual → RGB）
 //   - 后续可对 residual 纹理做流体平流等操作（残差纹理保留可访问）
 //
@@ -65,13 +67,15 @@ export class FtxAsset implements CharacterFxAssetSource {
     const frame = this.frames[index];
     if (!frame) return null;
 
-    const baseHsl = buildBaseHslData(frame, this.palette);
+    // ★★ 2026-12-11：base 从 HSL Float32（16 B/px）降到 RGBA8（4 B/px）。
+    //   base 只是调色板色块 + Nearest 采样，8bit 精度足够；显存/上传带宽直接 4×。
+    const baseHsl = buildBaseHslDataU8(frame, this.palette);
     const residualData = buildResidualData(frame);
     if (!baseHsl || !residualData) return null;
 
     const base = new THREE.DataTexture(
       baseHsl.data, baseHsl.width, baseHsl.height,
-      THREE.RGBAFormat, THREE.FloatType,
+      THREE.RGBAFormat, THREE.UnsignedByteType,
     );
     base.flipY = false;
     base.needsUpdate = true;
@@ -94,7 +98,7 @@ export class FtxAsset implements CharacterFxAssetSource {
     return { base, residual };
   }
 
-  /** 第 i 帧的 base 纹理（HSL Float32，0~1） */
+  /** 第 i 帧的 base 纹理（RGBA8，HSL 归一化 0~1） */
   getBaseTexture(index: number): THREE.DataTexture | null {
     return this._frameTextures[index]?.base ?? null;
   }

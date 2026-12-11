@@ -512,12 +512,12 @@ export abstract class EntityBase {
    * 非 FTX 资产（共享画布等）才需覆写。每帧调用，内部按 data 引用去重。
    * 包装对象跨帧复用（零分配）；真正的去重键是 base.data 引用。
    */
-  private _gsFd: { base: { width: number; height: number; data: Float32Array } } | null = null;
+  private _gsFd: { base: { width: number; height: number; data: Float32Array | Uint8Array } } | null = null;
   protected getShadowFrameData(): ShadowFrameSource | null {
     if (!this.anim?.source || !this.state) return null;
     const pair = this.anim.source.getFramePair(this.state.frameIndex);
     if (!pair?.base?.image) return null;
-    const data = (pair.base.image as unknown as { data?: Float32Array }).data;
+    const data = (pair.base.image as unknown as { data?: Float32Array | Uint8Array }).data;
     if (!data) return null;
     if (!this._gsFd) this._gsFd = { base: { width: 0, height: 0, data } };
     this._gsFd.base.width = pair.base.image.width;

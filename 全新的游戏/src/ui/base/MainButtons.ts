@@ -160,7 +160,9 @@ export class MainButtons {
         // sRGB → 线性转换
         const srgbToLinear = (v: number) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
         // 将 HSL 数据 + 残差转成 Canvas 纹理（线性空间）
-        const baseData = pair.base.image.data as unknown as Float32Array;
+        const baseData = pair.base.image.data as unknown as Float32Array | Uint8Array;
+        // ★ 2026-12-11：base 上传已改为 RGBA8，读取时统一归一化到 0~1
+        const baseScale = baseData instanceof Uint8Array ? 1 / 255 : 1;
         const bw = pair.base.image.width;
         const bh = pair.base.image.height;
         const resTex = pair.residual;
@@ -180,10 +182,10 @@ export class MainButtons {
         for (let y = 0; y < h; y++) {
           for (let x = 0; x < w; x++) {
             const idx = (y * w + x) * 4;
-            let hVal = baseData[idx];
-            let sVal = baseData[idx + 1];
-            let lVal = baseData[idx + 2];
-            const aVal = baseData[idx + 3];
+            let hVal = baseData[idx] * baseScale;
+            let sVal = baseData[idx + 1] * baseScale;
+            let lVal = baseData[idx + 2] * baseScale;
+            const aVal = baseData[idx + 3] * baseScale;
             // 应用残差（如果尺寸匹配）
             if (bw === rw && bh === rh) {
               const dH = (resData[idx] / 255 * 2 - 1) * 0.5;

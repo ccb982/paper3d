@@ -52,7 +52,7 @@ function isEmptyImage(img: ImageData): boolean {
 function bakeFrame(asset: FrameAssetSource, frameIndex: number): ImageData | null {
   const pair = asset.getFramePair(frameIndex);
   const base = pair?.base?.image as unknown as
-    | { data?: Float32Array; width: number; height: number }
+    | { data?: Float32Array | Uint8Array; width: number; height: number }
     | undefined;
   if (!base?.data) return null;
   const res = pair?.residual?.image as unknown as

@@ -283,12 +283,14 @@ export abstract class AllyBase extends EntityBase {
     const data = new Float32Array(W * H * 4);
     for (let i = 0; i < 3; i++) {
       const f = source.getFtxFrame(i);
-      const img = source.getFramePair(i)?.base?.image as { width?: number; height?: number; data?: Float32Array } | undefined;
+      const img = source.getFramePair(i)?.base?.image as { width?: number; height?: number; data?: Float32Array | Uint8Array } | undefined;
       if (!f || !img?.data) continue;
       const bw = img.width ?? 0, bh = img.height ?? 0;
+      // ★ 2026-12-11：base 已改为 RGBA8（0~255），归一化后再比较
+      const aScale = img.data instanceof Uint8Array ? 1 / 255 : 1;
       for (let y = 0; y < bh; y++) {
         for (let x = 0; x < bw; x++) {
-          const a = img.data[(y * bw + x) * 4 + 3];
+          const a = img.data[(y * bw + x) * 4 + 3] * aScale;
           if (a <= 0.5) continue;
           const px = f.bbox.x + x, py = f.bbox.y + y;
           if (px >= 0 && py >= 0 && px < W && py < H) data[(py * W + px) * 4 + 3] = a;

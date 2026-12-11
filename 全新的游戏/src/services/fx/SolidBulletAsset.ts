@@ -33,12 +33,13 @@ function mockBulletController(): FramePlaybackController {
 
 /** ★ 单帧程序化资产封装（width/height 由调用方决定；residual 恒 128 = 无残差） */
 function makeSingleFrameAsset(
-  baseData: Float32Array,
+  baseData: Uint8Array,
   resData: Uint8Array,
   width: number,
   height: number,
 ): FrameAssetSource {
-  const base = new THREE.DataTexture(baseData, width, height, THREE.RGBAFormat, THREE.FloatType);
+  // ★ 2026-12-11：base 与 FTX 资产统一为 RGBA8（4 B/px），shader 采样仍是 0~1
+  const base = new THREE.DataTexture(baseData, width, height, THREE.RGBAFormat, THREE.UnsignedByteType);
   const residual = new THREE.DataTexture(resData, width, height, THREE.RGBAFormat, THREE.UnsignedByteType);
   base.needsUpdate = true;
   residual.needsUpdate = true;
@@ -56,8 +57,8 @@ function makeSingleFrameAsset(
 /** 生成发光圆点子弹资产（size=纹理边长像素；h/s/l=HSL 颜色） */
 export function createSolidBulletAsset(size = 64, h = 0.0, s = 0.9, l = 0.6): FrameAssetSource {
   const n = size * size;
-  // base：HSL float（r=H, g=S, b=L, a=Alpha）；residual：8bit（128=无残差）
-  const baseData = new Float32Array(n * 4);
+  // base：HSL 8bit（r=H, g=S, b=L, a=Alpha）；residual：8bit（128=无残差）
+  const baseData = new Uint8Array(n * 4);
   const resData = new Uint8Array(n * 4);
   const r = size * 0.45;
   for (let y = 0; y < size; y++) {
@@ -66,10 +67,10 @@ export function createSolidBulletAsset(size = 64, h = 0.0, s = 0.9, l = 0.6): Fr
       const dy = y - size / 2 + 0.5;
       const i = (y * size + x) * 4;
       const inCircle = dx * dx + dy * dy <= r * r;
-      baseData[i] = h;
-      baseData[i + 1] = inCircle ? s : 0;
-      baseData[i + 2] = inCircle ? l : 0;
-      baseData[i + 3] = inCircle ? 1 : 0;
+      baseData[i] = Math.round(h * 255);
+      baseData[i + 1] = inCircle ? Math.round(s * 255) : 0;
+      baseData[i + 2] = inCircle ? Math.round(l * 255) : 0;
+      baseData[i + 3] = inCircle ? 255 : 0;
       resData[i] = 128;
       resData[i + 1] = 128;
       resData[i + 2] = 128;
@@ -96,7 +97,7 @@ const ARROW_FLETCH: readonly [number, number, number] = [0.98, 0.72, 0.48]; // �
 /** 生成程序化箭矢资产（size=纹理宽像素，length=纹理高像素） */
 export function createArrowAsset(size = 24, length = 96): FrameAssetSource {
   const n = size * length;
-  const baseData = new Float32Array(n * 4);
+  const baseData = new Uint8Array(n * 4);
   const resData = new Uint8Array(n * 4);
   const HEAD_END = 0.20;      // 箭头段占比（row 0 → HEAD_END）
   const FLETCH_START = 0.82;  // 尾羽起始占比
@@ -125,10 +126,10 @@ export function createArrowAsset(size = 24, length = 96): FrameAssetSource {
         else if (ax >= FLETCH_GAP && ax <= bladeHw) col = ARROW_FLETCH;
       }
       const i = (y * size + x) * 4;
-      baseData[i] = col ? col[0] : 0;
-      baseData[i + 1] = col ? col[1] : 0;
-      baseData[i + 2] = col ? col[2] : 0;
-      baseData[i + 3] = col ? 1 : 0;
+      baseData[i] = col ? Math.round(col[0] * 255) : 0;
+      baseData[i + 1] = col ? Math.round(col[1] * 255) : 0;
+      baseData[i + 2] = col ? Math.round(col[2] * 255) : 0;
+      baseData[i + 3] = col ? 255 : 0;
       resData[i] = 128;
       resData[i + 1] = 128;
       resData[i + 2] = 128;
@@ -170,7 +171,7 @@ function mixHsl(
 /** 生成程序化法球资产（size=纹理边长像素） */
 export function createFireballAsset(size = 64): FrameAssetSource {
   const n = size * size;
-  const baseData = new Float32Array(n * 4);
+  const baseData = new Uint8Array(n * 4);
   const resData = new Uint8Array(n * 4);
   const c = size / 2;
   // ★ 火舌轮廓：半径按角度起伏（确定性谐波，非随机）
@@ -202,10 +203,10 @@ export function createFireballAsset(size = 64): FrameAssetSource {
         col = mixHsl(BOLT_OUT, BOLT_RIM, (rr - 0.82) / 0.18);
       }
       const i = (y * size + x) * 4;
-      baseData[i] = col ? col[0] : 0;
-      baseData[i + 1] = col ? col[1] : 0;
-      baseData[i + 2] = col ? col[2] : 0;
-      baseData[i + 3] = col ? 1 : 0;
+      baseData[i] = col ? Math.round(col[0] * 255) : 0;
+      baseData[i + 1] = col ? Math.round(col[1] * 255) : 0;
+      baseData[i + 2] = col ? Math.round(col[2] * 255) : 0;
+      baseData[i + 3] = col ? 255 : 0;
       resData[i] = 128;
       resData[i + 1] = 128;
       resData[i + 2] = 128;
