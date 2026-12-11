@@ -55,8 +55,11 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
     : Math.abs(num('SQC_STAGE1_DEMAND_COP_RATE', 0.01));
   const copWantX = dyn?.active ? dyn.copX : st.comX + st.comVX / omega;
   const copWantZ = dyn?.active ? dyn.copZ : st.comZ + st.comVZ / omega;
-  s.copX += clamp(copWantX - s.copX, -copRate * dt, copRate * dt);
-  s.copZ += clamp(copWantZ - s.copZ, -copRate * dt, copRate * dt);
+  const copDead = Math.abs(num('SQC_STAGE1_COP_DEAD', 0));
+  const dx = copWantX - s.copX;
+  const dz = copWantZ - s.copZ;
+  s.copX += Math.abs(dx) < copDead ? 0 : clamp(dx, -copRate * dt, copRate * dt);
+  s.copZ += Math.abs(dz) < copDead ? 0 : clamp(dz, -copRate * dt, copRate * dt);
 
   const l = st.feet[0];
   const r = st.feet[1];

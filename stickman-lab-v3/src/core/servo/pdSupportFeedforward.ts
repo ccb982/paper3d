@@ -450,12 +450,24 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         const remainCap = footFirst ? Math.max(1, budgetCap - footLockReserve) : budgetCap;
         const copFbOn = num('SQC_ANKLE_COP_FB', 0) !== 0;
         const copStep = num('SQC_ANKLE_COP_STEP', 0);
-        const copErr = (side === 'l' ? target.copL : target.copR) + copStep - f.copX;
+        const copTargetRaw = (side === 'l' ? target.copL : target.copR) + copStep;
+        const copMax = Math.abs(num('SQC_ANKLE_COP_MAX', 0.10));
+        const copCenter = f.footX;
+        const copTarget = copCenter + Math.max(-copMax, Math.min(copMax, copTargetRaw - copCenter));
+        const copResidual = copTargetRaw - copTarget;
+        const copDead = Math.abs(num('SQC_ANKLE_COP_DEAD', 0.004));
+        const copErrRaw = copTarget - f.copX;
+        const copErr = Math.abs(copErrRaw) < copDead ? 0 : copErrRaw;
         const copVel = 0;
         const copSign = num('SQC_ANKLE_COP_SIGN', -1) >= 0 ? 1 : -1;
-        const copKp = Math.abs(num('SQC_ANKLE_COP_KP', 2.0));
+        const copKp = Math.abs(num('SQC_ANKLE_COP_KP', 1.0));
         const copKd = Math.abs(num('SQC_ANKLE_COP_KD', 0.2));
-        const tauCop = copFbOn ? copSign * Math.max(0, f.fz) * (copKp * copErr - copKd * copVel) : 0;
+        const copGripOk = f.contact && f.copValid
+          && f.gripState !== 'slipping' && f.gripState !== 'lost'
+          && f.gripLevel !== 'lost' && f.gripLevel !== 'degraded';
+        const copGateOn = num('SQC_ANKLE_COP_GRIP_GATE', 0) !== 0;
+        const copGate = copGateOn && !copGripOk ? 0 : 1;
+        const tauCop = copFbOn ? copSign * Math.max(0, f.fz) * (copKp * copErr - copKd * copVel) * copGate : 0;
         const baseSupport = anklePosOnly ? 0 : baseAnkle + copFf + humanAnkleFf;
         const supportWithCop = copFbOn ? baseSupport + tauCop : supportOnly;
         const alloc = allocateAnkleBudget({ support: supportWithCop, foot: footOnly, pd: footFirst ? 0 : pd2, cap: remainCap, keepSupport: num('SQC_ANKLE_BUDGET_KEEP_SUPPORT', 1) !== 0, footReserve: Math.abs(num('SQC_ANKLE_FOOT_RESERVE', 0)) });
@@ -463,11 +475,11 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         foot0Cmd = Math.max(-capA, Math.min(capA, pd0));
         (globalThis as { __SQC_ANKLE_BUDGET?: Record<string, unknown> }).__SQC_ANKLE_BUDGET = {
           ...((globalThis as { __SQC_ANKLE_BUDGET?: Record<string, unknown> }).__SQC_ANKLE_BUDGET ?? {}),
-          [side]: { supportOnly, footOnly, pd2, footFirst, footLockCmd, footLockReserve, remainCap, copFbOn, copErr, tauCop, supportWithCop, alloc, ankleCmd, pd0, foot0Cmd },
+          [side]: { supportOnly, footOnly, pd2, footFirst, footLockCmd, footLockReserve, remainCap, copFbOn, copTarget, copResidual, copErr, tauCop, supportWithCop, alloc, ankleCmd, pd0, foot0Cmd },
         };
         (globalThis as { __SQC_ANKLE_COP_FB?: unknown }).__SQC_ANKLE_COP_FB = {
           ...((globalThis as { __SQC_ANKLE_COP_FB?: Record<string, unknown> }).__SQC_ANKLE_COP_FB ?? {}),
-          [side]: { on: copFbOn ? 1 : 0, copStep: +copStep.toFixed(4), copErr: +copErr.toFixed(4), tauCop: +tauCop.toFixed(1), sign: copSign, kp: copKp, kd: copKd, remainCap: +remainCap.toFixed(1) },
+          [side]: { on: copFbOn ? 1 : 0, copStep: +copStep.toFixed(4), copTarget: +copTarget.toFixed(4), copResidual: +copResidual.toFixed(4), copErr: +copErr.toFixed(4), dead: copDead, tauCop: +tauCop.toFixed(1), sign: copSign, kp: copKp, kd: copKd, gate: copGate, gripOk: copGripOk ? 1 : 0, remainCap: +remainCap.toFixed(1) },
         };
       } else {
         ankleCmd = shape(`foot_${side}`, supportAnkle);
