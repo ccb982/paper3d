@@ -29,7 +29,8 @@ page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 
 const query = new URLSearchParams({ SQC_BROWSER_PROBE: '1', SQC_AUTO_RISE_ENABLE: BUTTON === 'squat' ? '1' : '0' });
 if (SEED !== null) query.set('seed', String(SEED));
-const url = `${BASE}?${query.toString()}`;
+const EXTRA = process.env.EXTRA ?? '';
+const url = `${BASE}?${query.toString()}${EXTRA}`;
 await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
 await page.waitForFunction(() => !!globalThis.__SQC_MAIN_READY, { timeout: 60000 });
 await wait(1200);
@@ -44,6 +45,20 @@ const pick = () => {
     const cols = r.split('\t');
     return cols.length > 3 ? { angle: Number(cols[1]), vel: Number(cols[2]), tau: Number(cols[3]) } : null;
   };
+  const rowIdx = (n, a) => dump.findIndex((l) => l.startsWith(`${n}/${a}\t`));
+  const frameOf = (n, a) => {
+    const i = rowIdx(n, a);
+    const c = i > 0 ? g.__SQC_FRAME_COMMAND?.joints?.[i - 1] : null;
+    if (!c) return null;
+    return { qRef: +(c.qRef ?? 0).toFixed(4), kp: +(c.kp ?? 0).toFixed(1), kd: +(c.kd ?? 0).toFixed(1), tau: +(c.tau ?? 0).toFixed(1), mus: +(c.muscleTau ?? 0).toFixed(1), pas: +(c.passive ?? 0).toFixed(1), ext: +(c.external ?? 0).toFixed(1), drv: +(c.driveTau ?? 0).toFixed(1), grav: +(c.gravityTau ?? 0).toFixed(1), c: c.contact ? 1 : 0, lk: c.locked ? 1 : 0 };
+  };
+  const full = (n, a) => {
+    const c = row(n, a).split('\t');
+    if (c.length < 18) return null;
+    return { a: +c[1], v: +c[2], tau: +c[3], cmd: +c[4], ap: +c[5], max: +c[6], sat: +c[7], wr: +c[8], act: +c[9], srv: +c[10], stf: +c[11], dmp: +c[12], ff: +c[13], bj: +c[17] };
+  };
+  const writerOf = (n, a) => (g.__SQC_FINAL_WRITER ?? {})[`${n}/${a}`] ?? '-';
+  const allOf = (n, a) => (g.__SQC_ALL_WRITERS ?? {})[`${n}/${a}`] ?? [];
   const st0 = g.__SQC_STAGE0;
   const st1 = g.__SQC_STAGE1;
   const st2 = g.__SQC_STAGE2_STATE;
@@ -66,6 +81,10 @@ const pick = () => {
       copL: +(g.__SQC_RISE_HANDOFF.copL ?? 0).toFixed(3), copR: +(g.__SQC_RISE_HANDOFF.copR ?? 0).toFixed(3),
     } : null,
     hip1: val('hip_l', 1), knee1: val('knee_l', 1), foot1: val('foot_l', 1),
+    hip1f: frameOf('hip_l', 1), knee1f: frameOf('knee_l', 1), foot1f: frameOf('foot_l', 1),
+    hip1w: writerOf('hip_l', 1), knee1w: writerOf('knee_l', 1), foot1w: writerOf('foot_l', 1),
+    hip1all: allOf('hip_l', 1), knee1all: allOf('knee_l', 1), foot1all: allOf('foot_l', 1),
+    knee1d: full('knee_l', 1), foot1d: full('foot_l', 1), hip1d: full('hip_l', 1),
     hip0: val('hip_l', 0), knee0: val('knee_l', 0), foot0: val('foot_l', 0),
     hip2: val('hip_l', 2), knee2: val('knee_l', 2), foot2: val('foot_l', 2),
     feet: st0?.feet?.map((f) => ({
@@ -83,6 +102,7 @@ const pick = () => {
 
 const start = Date.now();
 let lastPrint = 0;
+let lastAx = 0;
 while (Date.now() - start < DURATION) {
   await wait(100);
   const s = await page.evaluate(pick);
@@ -98,6 +118,10 @@ while (Date.now() - start < DURATION) {
     `trunk=${s.stage2 ? `${s.stage2.trunkP}/${s.stage2.trunkR}` : '-'} ` +
     `rise=${s.rise ? JSON.stringify(s.rise) : '-'} sh=${s.squatHandoff ? JSON.stringify(s.squatHandoff) : '-'} rh=${s.riseHandoff ? JSON.stringify(s.riseHandoff) : '-'} hud="${s.hud.slice(-160)}"`,
   );
+  if (wall - lastAx >= 0.5) { lastAx = wall;
+    console.log(`AX W=${wall.toFixed(2)} t=${s.t.toFixed(2)} hip1=${JSON.stringify(s.hip1d)} knee1=${JSON.stringify(s.knee1d)} foot1=${JSON.stringify(s.foot1d)}`);
+    if (s.knee1w !== '-' || s.foot1w !== '-' || s.hip1w !== '-') console.log(`AXW W=${wall.toFixed(2)} hip1=${s.hip1w} knee1=${s.knee1w} foot1=${s.foot1w} | kneeAll=${JSON.stringify(s.knee1all.slice(-3))} footAll=${JSON.stringify(s.foot1all.slice(-3))}`);
+  }
   if (s.hud.includes('倒下@')) break;
 }
 console.log('ERRORS ' + JSON.stringify(errors.slice(0, 5)));
