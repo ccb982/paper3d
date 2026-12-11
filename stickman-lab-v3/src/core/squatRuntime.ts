@@ -159,7 +159,10 @@ export class SquatRuntime {
         }
       }
     }
-    if (this.court) squatFrame(w, ctl, this.court);
+    const riseEnv = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+    const newRiseCmd = String(riseEnv.SQR_OLD_RISE ?? '0') !== '1' && String(riseEnv.SQR_NEW_CMD ?? '1') !== '0';
+    const riseHandoffNow = (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF;
+    if (this.court && !(newRiseCmd && !!riseHandoffNow)) squatFrame(w, ctl, this.court);
     (globalThis as { __SQC_COURT_STATE?: { exists: boolean; released: boolean } }).__SQC_COURT_STATE = {
       exists: !!this.court,
       released: !!this.court?.released,

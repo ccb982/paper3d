@@ -83,8 +83,11 @@ const pick = () => {
     hip1: val('hip_l', 1), knee1: val('knee_l', 1), foot1: val('foot_l', 1),
     hip1f: frameOf('hip_l', 1), knee1f: frameOf('knee_l', 1), foot1f: frameOf('foot_l', 1),
     hip1w: writerOf('hip_l', 1), knee1w: writerOf('knee_l', 1), foot1w: writerOf('foot_l', 1),
+    hip2w: writerOf('hip_l', 2), knee2w: writerOf('knee_l', 2), foot2w: writerOf('foot_l', 2),
     hip1all: allOf('hip_l', 1), knee1all: allOf('knee_l', 1), foot1all: allOf('foot_l', 1),
     knee1d: full('knee_l', 1), foot1d: full('foot_l', 1), hip1d: full('hip_l', 1),
+    hip2f: frameOf('hip_l', 2), knee2f: frameOf('knee_l', 2), foot2f: frameOf('foot_l', 2),
+    hip2d: full('hip_l', 2), knee2d: full('knee_l', 2), foot2d: full('foot_l', 2),
     hip0: val('hip_l', 0), knee0: val('knee_l', 0), foot0: val('foot_l', 0),
     hip2: val('hip_l', 2), knee2: val('knee_l', 2), foot2: val('foot_l', 2),
     feet: st0?.feet?.map((f) => ({
@@ -120,6 +123,7 @@ while (Date.now() - start < DURATION) {
   );
   if (wall - lastAx >= 0.5) { lastAx = wall;
     console.log(`AX W=${wall.toFixed(2)} t=${s.t.toFixed(2)} hip1=${JSON.stringify(s.hip1d)} knee1=${JSON.stringify(s.knee1d)} foot1=${JSON.stringify(s.foot1d)}`);
+    console.log(`LEG W=${wall.toFixed(2)} t=${s.t.toFixed(2)} hip2=${JSON.stringify(s.hip2f ?? s.hip2d)} knee2=${JSON.stringify(s.knee2f ?? s.knee2d)} foot2=${JSON.stringify(s.foot2f ?? s.foot2d)} | w=${s.hip2w}/${s.knee2w}/${s.foot2w}`);
     if (s.knee1w !== '-' || s.foot1w !== '-' || s.hip1w !== '-') console.log(`AXW W=${wall.toFixed(2)} hip1=${s.hip1w} knee1=${s.knee1w} foot1=${s.foot1w} | kneeAll=${JSON.stringify(s.knee1all.slice(-3))} footAll=${JSON.stringify(s.foot1all.slice(-3))}`);
   }
   if (s.hud.includes('倒下@')) break;

@@ -113,29 +113,16 @@ export class SquatRiseCommand implements LowerBodyCommand {
       && feet.every((f) => f.gripState === 'stable' || f.gripState === 'partial');
     const supportGateOn = num('SQR_RISE_SUPPORT_GATE', 1) !== 0;
     const supportOk = !supportGateOn || (gripOk && fzL > 0.2 * mg && fzR > 0.2 * mg);
+    const waitSupport = supportGateOn && !supportOk;
     if (both && supportOk) this.t += ctx.dt * dynGate;
     (globalThis as { __SQC_RISE_GATE?: unknown }).__SQC_RISE_GATE = {
       t: +ctx.world.clock.toFixed(3), fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0),
       gripL: feet[0]?.gripState ?? '-', gripR: feet[1]?.gripState ?? '-',
-      gripOk: gripOk ? 1 : 0, supportOk: supportOk ? 1 : 0, riseT: +this.t.toFixed(3),
+      gripOk: gripOk ? 1 : 0, supportOk: supportOk ? 1 : 0, wait: waitSupport ? 1 : 0,
+      riseT: +this.t.toFixed(3),
     };
-    const n0 = body.dofs.length;
-    if (supportGateOn && !supportOk) {
-      for (let i = 0; i < n0; i++) {
-        this.qRef[i] = body.dofs[i]!.angle;
-        this.tauGravity[i] = 0;
-        this.ff[i] = 0;
-        this.kp[i] = 0;
-        this.kd[i] = 0;
-      }
-      (globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD = { p: 1, done: 0, exit: 'wait-support', elapsed: +this.t.toFixed(3) };
-      this.output = {
-        qRef: this.qRef, noPd: undefined, tauGravity: this.tauGravity, ff: this.ff,
-        support: ctx.world.perception.support, mode: this.id, delegate: true,
-        kp: this.kp, kd: this.kd, latLocked: false,
-      };
-      return this.output;
-    }
+    // 启动和过程走同一条路径：t=0 时 p=1、blend=0，qRef=q0，输出就是交接帧。
+    // support gate 只冻结 t，不再走单独 wait-support 分支。
     const riseT = Math.max(0.3, num('SQR_T', 3.0));
     // 起立是蹲下的反向路径：p=1 蹲，p=0 站。
     let p = 1 - smooth(Math.min(1, this.t / riseT));
@@ -242,20 +229,23 @@ export class SquatRiseCommand implements LowerBodyCommand {
     const h1l = body.dofByName('hip_l',1), h1r = body.dofByName('hip_r',1);
     const k1l = body.dofByName('knee_l',1), k1r = body.dofByName('knee_r',1);
     const f1l = body.dofByName('foot_l',1), f1r = body.dofByName('foot_r',1);
-    const axial = axialBaselines(this.q0, body);
-    const commonHip1 = axial.hip1;
-    const commonKnee1 = axial.knee1;
-    const commonFoot1 = axial.foot1;
+    const axial0 = axialBaselines(this.q0, body);
+    // 交接时先把当前轴向保持住（不突变），随 rise 推进把 shank 轴向目标收回 0。
+    const axialRamp = smooth(Math.min(1, this.t / Math.max(0.01, num('SQD_ENTRY', 0.35))));
+    const commonHip1 = axial0.hip1 * (1 - axialRamp);
+    const commonKnee1 = axial0.knee1 * (1 - axialRamp);
+    const commonFoot1 = axial0.foot1 * (1 - axialRamp);
     for (const side of ['l', 'r'] as const) {
       for (const [jn, kpV, kdV, capV] of [
         ['hip', 300, 10, 120],
+        ['knee', 300, 10, 90],
         ['foot', 300, 10, 50],
       ] as const) {
         const i = body.dofByName(`${jn}_${side}`, 1);
         if (i < 0) continue;
         const axialEnv = 0.35 + 0.65 * smooth(Math.max(0, Math.min(1, p / 0.25)));
         const active = jn === 'hip' ? Math.abs(num('SQC_HIP1_ACTIVE_ROT', 0)) * axialEnv * (side === 'l' ? 1 : -1) : 0;
-        const base = jn === 'hip' ? commonHip1 : commonFoot1;
+        const base = jn === 'hip' ? commonHip1 : jn === 'knee' ? commonKnee1 : commonFoot1;
         this.qRef[i] = base + active;
         this.kp[i] = Math.abs(num(`SQC_${jn.toUpperCase()}1_LOCK_KP`, kpV));
         this.kd[i] = Math.abs(num(`SQC_${jn.toUpperCase()}1_LOCK_KD`, kdV));
@@ -280,22 +270,45 @@ export class SquatRiseCommand implements LowerBodyCommand {
     // 不覆盖蹲下共享链自己的 CoM 目标；路径只改姿态角。
     // 命令层只覆盖姿态 PD；支撑 ext 仍由 squat 共享链出。
     // 用 direct 提案盖过 squat.hip2/knee2 的 reflex PD，但不碰 support ext。
+    // 文献支撑：STS 峰 vGRF≈1.2-1.3BW，髋伸≈1.0、膝伸≈0.8、踝跖屈≈0.3 Nm/kg；
+    // 髋+膝峰值和需 >1.53 Nm/kg。这里在 rise 中段给下盘持续伸展 FF，PD 仍跟参考。
+    const massKg = Math.max(1, ctx.world.sk.massTotal);
+    const extPhase = supportOk && !waitSupport
+      ? Math.max(0, Math.sin(Math.PI * Math.min(1, Math.max(0, (1 - p) / 0.9))))
+      : 0;
+    const extHip = -massKg * Math.abs(num('SQR_EXT_HIP_NPK', 0.55)) * extPhase;
+    const extKnee = massKg * Math.abs(num('SQR_EXT_KNEE_NPK', 0.40)) * extPhase;
+    (globalThis as { __SQC_RISE_EXT?: unknown }).__SQC_RISE_EXT = {
+      phase: +extPhase.toFixed(2), hip: +extHip.toFixed(1), knee: +extKnee.toFixed(1),
+    };
     const lastRefs = getLastPoseRefs(ctx.world);
     for (let i = 0; i < n; i++) {
       const d = body.dofs[i]!;
-      if (d.axis !== 2) continue;
-      if (!/^(hip|knee|spine|neck|shoulder)_/.test(d.name)) continue;
-      // PD 不变：沿用蹲下共享链这一帧的 kp/kd/ff，只替换目标角 rad。
-      const ref = lastRefs.get(i);
+      const sagittal = d.axis === 2 && /^(hip|knee|spine|neck|shoulder)_/.test(d.name);
+      const axial = d.axis === 1 && /^(hip|knee|foot)_/.test(d.name);
+      if (!sagittal && !axial) continue;
+      const ref = sagittal ? lastRefs.get(i) : undefined;
+      // rise 姿态必须赢过 squat 支撑链的姿态提案，否则下盘不会伸。
+      // 支撑仍走 supportClean/ext，和这里的姿态 PD 分开，不双算。
+      const kp = Math.max(ref?.kp ?? 0, this.kp[i] ?? 0);
+      const kd = Math.max(ref?.kd ?? 0, this.kd[i] ?? 0);
+      // 下盘伸展 FF 单独走 torque 通道，不跟姿态 PD 抢同一条仲裁：
+      // 姿态谁赢都无所谓，支撑/伸展力都要持续加上去。
+      if (sagittal && d.name.startsWith('hip') && Math.abs(extHip) > 0.01) {
+        propose({ dof: i, kind: 'torque', channel: 'support', pri: PRI.direct, tau: extHip, src: 'squat.risePosture' });
+      } else if (sagittal && d.name.startsWith('knee') && Math.abs(extKnee) > 0.01) {
+        propose({ dof: i, kind: 'torque', channel: 'support', pri: PRI.direct, tau: extKnee, src: 'squat.risePosture' });
+      }
       propose({
-        dof: i, kind: 'pd', pri: ref?.pri ?? PRI.direct, rad: this.qRef[i]!,
-        kp: ref?.kp ?? this.kp[i]!, kd: ref?.kd ?? this.kd[i]!,
-        tau: ref?.ff ?? 0, src: 'squat.risePosture',
+        dof: i, kind: 'pd', pri: Math.max(PRI.direct, ref?.pri ?? 0), rad: this.qRef[i]!,
+        kp, kd, tau: sagittal ? (ref?.ff ?? 0) : 0, src: 'squat.risePosture',
       });
     }
     const done = p <= 0.01;
     (globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD = {
-      p: +p.toFixed(3), done: done ? 1 : 0, exit: done ? 'success' : 'run', elapsed: +this.t.toFixed(3),
+      p: +p.toFixed(3), done: done ? 1 : 0,
+      exit: waitSupport ? 'wait-support' : done ? 'success' : 'run',
+      elapsed: +this.t.toFixed(3),
     };
     if (done) ctx.world.switchPoseState('stand');
     const noPd = new Set<number>();

@@ -37,6 +37,7 @@ import type { LowerBodyCommand } from './command/lowerBody';
 import { StandCommand } from './command/standCommand';
 import { SquatDownCommand } from './command/squatDownCommand';
 import { SquatRiseCommand } from './command/squatRiseCommand';
+import { RiseCommand } from './command/riseCommand';
 import { SquatCommand } from './command/squatCommand';
 import { proposeFootPosture } from './command/footPosture';
 import { applyLowerBodyPDDirect } from './command/lowerBodyPD';
@@ -90,6 +91,7 @@ export class ControlModule {
   lowerCommand: LowerBodyCommand;
   private readonly squatDownCommand: SquatDownCommand;
   private readonly squatRiseCommand: SquatRiseCommand;
+  private readonly riseCommand: RiseCommand;
   private readonly squatCommand: SquatCommand;
   private readonly standCommand: StandCommand;
   private prevSquatDownMode = false;
@@ -134,6 +136,7 @@ export class ControlModule {
     this.lowerCommand = this.standCommand;
     this.squatDownCommand = new SquatDownCommand(world.body.dofs.length);
     this.squatRiseCommand = new SquatRiseCommand(world.body.dofs.length);
+    this.riseCommand = new RiseCommand(world.body.dofs.length);
     this.squatCommand = new SquatCommand(world.body.dofs.length);
   }
 
@@ -155,6 +158,7 @@ export class ControlModule {
     this.lowerCommand.reset();
     this.squatDownCommand.reset();
     this.squatRiseCommand.reset();
+    this.riseCommand.reset();
     this.kneeGuard.reset();
     this.ankleLpInit = false;
     clearMuscleImpedance(this.world.body);
@@ -295,6 +299,7 @@ export class ControlModule {
       const gt = globalThis as unknown as { __SQC_RISE_TRAIL?: unknown[] };
       if (Array.isArray(gt.__SQC_RISE_TRAIL)) gt.__SQC_RISE_TRAIL.length = 0;
       this.squatRiseCommand.reset();
+    this.riseCommand.reset();
       this.riseBlend = 0;
     }
     if (squatDownMode && !this.prevSquatDownMode) {
@@ -318,10 +323,16 @@ export class ControlModule {
     const commandActive = lowerExternal || squatDownMode || squatRiseMode || squatMode;
     (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD = commandActive;
     if (commandActive) {
-      const cmd = squatRiseMode ? this.squatRiseCommand : squatDownMode ? this.squatDownCommand : squatMode ? this.squatCommand : this.lowerCommand;
+      const riseEnv = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+      const useNewRise = String(riseEnv.SQR_OLD_RISE ?? '0') !== '1' && String(riseEnv.SQR_NEW_CMD ?? '1') !== '0';
+      const cmd = squatRiseMode ? (useNewRise ? this.riseCommand : this.squatRiseCommand) : squatDownMode ? this.squatDownCommand : squatMode ? this.squatCommand : this.lowerCommand;
       const out = cmd.step({ world: this.world, sensors: this.sensors, dt, upperOnly, setComTarget: (x, z) => this.warner.setComTarget(x, z), supportClean: (side) => supportClean({ sensors: this.sensors, bal: this.warner, body: this.world.body, world: this.world }, side) });
       if (out.delegate) (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD = false;
       else if (squatRiseMode) {
+        if (useNewRise) {
+          applyLowerBodyPDDirect(this.world, out);
+          this.riseBlend = 1;
+        } else {
         // 命令层无缝切换：rise PD 权限从 0 渐入，支撑链先继续托住。
         const blendT = Math.max(0.02, Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQR_CMD_BLEND_T ?? 0.30)));
         this.riseBlend = Math.min(1, this.riseBlend + dt / blendT);
@@ -335,6 +346,7 @@ export class ControlModule {
         };
         applyLowerBodyPDDirect(this.world, scaled);
         (globalThis as { __SQC_RISE_BLEND?: number }).__SQC_RISE_BLEND = w;
+        }
       }
       else applyLowerBodyPDDirect(this.world, out);
       {
