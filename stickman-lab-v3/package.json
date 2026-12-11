@@ -13,8 +13,10 @@
     "idle": "node tools/run.mjs probe-idle",
     "authority": "node tools/run.mjs probe-authority",
     "stand": "node tools/run.mjs probe-stand",
-    "squat": "node tools/run.mjs _probe-squat-fall",
-    "assist": "node tools/run.mjs _probe-assist-monitor"
+    "squat": "node tools/probe-web-squat-hold.mjs",
+    "squat:headless": "node tools/run.mjs probe-squat-hold",
+    "handoff": "node tools/run.mjs _probe-handoff-spike",
+    "rise": "node tools/run.mjs _probe-rise-support"
   },
   "dependencies": {
     "@dimforge/rapier3d": "0.14.0",

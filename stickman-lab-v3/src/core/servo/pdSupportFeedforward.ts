@@ -98,7 +98,7 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
     const fxTarget = target.wrenches[side === 'l' ? 0 : 1]?.[0] ?? 0;
     let id = solveStaticLegTorques(w, side, { ...fc, copX: cop, copZ }, fzUse, {}, {}, [], fxTarget);
     const baseAnkle = id.ankle;
-    if (num('SQC_STAGE1_FULL_ID', 1) !== 0) {
+    if (num('SQC_STAGE1_FULL_ID', 0) !== 0) {
       const staticId = { ...id };
       const dyn = stage1Dyn?.dyn ?? buildLowerBodyDynamics(w);
       const contact = new Array<number>(dyn.dofs.length).fill(0);
@@ -163,7 +163,7 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
     const forceScale = Math.max(
       Math.abs(num('SQC_STAGE1_FORCE_SCALE_MIN', 0.5)),
       Math.min(Math.abs(num('SQC_STAGE1_FORCE_SCALE_MAX', 1.5)),
-        1 + Math.abs(num('SQC_STAGE1_FORCE_KP', 0.4)) * Math.max(-0.5, Math.min(0.5, forceErr / Math.max(1, fzTarget)))));
+        1 + Math.abs(num('SQC_STAGE1_FORCE_KP', 0.1)) * Math.max(-0.5, Math.min(0.5, forceErr / Math.max(1, fzTarget)))));
     id = { ...id, hip: id.hip * forceScale, knee: id.knee * forceScale, ankle: id.ankle * forceScale };
     (globalThis as { __SQC_STAGE1_FORCE?: Record<string, number> }).__SQC_STAGE1_FORCE = {
       ...((globalThis as { __SQC_STAGE1_FORCE?: Record<string, number> }).__SQC_STAGE1_FORCE ?? {}),
@@ -506,7 +506,7 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         [side]: { u: hState.handoff.u, blend, hold: { hHip, hKnee, hAnkle }, cmd: { hip: command[side === 'l' ? 'hipL' : 'hipR'], knee: command[side === 'l' ? 'kneeL' : 'kneeR'], ankle: command[side === 'l' ? 'footL' : 'footR'][2] } },
       };
     }
-    out[side] = { fz, cop, copZ, id, baseAnkle, fullAnkle, footWrench, righting, anklePdOn, anklePdActive, ankle: ankle.tau * gripScale, ankleRaw: ankle.tau, grip, gripScale, hipCmd, kneeCmd, ankleCmd, foot0Cmd, foot1Cmd, nullProj: num('SQC_STAGE1_NULL', 0), fullId: num('SQC_STAGE1_FULL_ID', 1), sideOk };
+    out[side] = { fz, cop, copZ, id, baseAnkle, fullAnkle, footWrench, righting, anklePdOn, anklePdActive, ankle: ankle.tau * gripScale, ankleRaw: ankle.tau, grip, gripScale, hipCmd, kneeCmd, ankleCmd, foot0Cmd, foot1Cmd, nullProj: num('SQC_STAGE1_NULL', 0), fullId: num('SQC_STAGE1_FULL_ID', 0), sideOk };
   }
   command.valid = true;
   (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = { ...out, proposals: 0 };

@@ -69,7 +69,9 @@ function runSeed(seed: number): void {
   ctl.actions.idleEnabled = false;
   const rt = new SquatRuntime(w, ctl);
   const old = process.env.SQD_T;
+  const oldRise = process.env.SQC_AUTO_RISE_ENABLE;
   process.env.SQD_T = String(DESCENT);
+  process.env.SQC_AUTO_RISE_ENABLE = '0';
   rt.start();
   process.env.SQD_T = old;
   const steps = Math.max(1, Math.round((2 + DESCENT + 2 + T) / w.dt));
@@ -209,6 +211,8 @@ function runSeed(seed: number): void {
     });
     if (rt.court && rt.court.fall >= 0) break;
   }
+  if (oldRise === undefined) delete process.env.SQC_AUTO_RISE_ENABLE;
+  else process.env.SQC_AUTO_RISE_ENABLE = oldRise;
   if (handoff < 0) {
     console.log(`seed=${seed} handoff=none`);
     return;
