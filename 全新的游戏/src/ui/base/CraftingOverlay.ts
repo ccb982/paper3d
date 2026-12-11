@@ -12,6 +12,7 @@ import type { CraftingManager } from '../../systems/inventory/CraftingManager';
 import type { ItemIconRegistry } from '../../services/item/ItemIconRegistry';
 import { CraftModule, slotCss } from './CraftModule';
 import { FtxAsset } from '../../vendor/player/FtxAsset';
+import { registerBaseAsset } from '../../services/fx/baseAssetScope';
 import { compositeFrameToCanvas } from '../shared/ftxFrameToCanvas';
 import { createBackButton } from '../components/BackButton';
 import { applyShaderDebug } from '../../services/render/GameRenderer';
@@ -271,11 +272,13 @@ export class CraftingOverlay {
   /** 实际素材加载（背景 FTX → 背景网格；加工模块 FTX → 槽位底图 dataURL） */
   private async doLoad(): Promise<void> {
     const bg = await FtxAsset.load('/ui/加工台背景ui.ftx3.gz');
+    registerBaseAsset(bg);
     this.buildBackground(bg);
 
     // 加工模块按钮底图（frame 0 合成 → dataURL）
     try {
       const moduleAsset = await FtxAsset.load('/ui/加工模块.ftx3.gz');
+      registerBaseAsset(moduleAsset);
       // ★ FTX 素材行序 = 页面底部在上（像素回读确认：名字条在本应处于底部的页面 y0.63，
       //   却落在画布第 14 行）→ 垂直翻转后才是绘制页的正确朝向（下半部分不再跑顶部）。
       const raw = compositeFrameToCanvas(moduleAsset, 0);
@@ -298,6 +301,7 @@ export class CraftingOverlay {
     //   ★ 不翻转：本素材解码出来是正的（底部按钮在下），与 moduleBg 那张不同。
     try {
       const qtyAsset = await FtxAsset.load('/ui/物品使用页面ui.ftx3.gz');
+      registerBaseAsset(qtyAsset);
       const raw = compositeFrameToCanvas(qtyAsset, 0);
       this.qtyBgDataURL = raw.toDataURL();
       this.qtyBgAspect = raw.width / raw.height;

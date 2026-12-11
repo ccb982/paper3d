@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { CharacterFxAssetSource } from '../../services/fx/AssetSource';
-import { decodeMultiFrame, buildBaseHslDataU8, buildResidualData } from './core/ftx';
+import { decodeMultiFrame, buildBaseHslData, buildBaseHslDataU8, buildResidualData } from './core/ftx';
 import { FTX_COMPOSITE_GLSL } from './core/ftxGlsl';
 import { FrameResolver, type FrameNameEntry } from './core/frameResolver';
 import type { FrameTextureData, PaletteColor, PhysicsConfig } from './core/types';
@@ -15,14 +15,22 @@ import { FramePlaybackController, type PlaybackConfig, type FramePlaybackCallbac
 // manifest/per_frame_data/regionEntities 等特效包结构。
 //
 // 合成策略：GPU 合成（webgl shader 每帧合成），CPU 只保留原始数据。
-//   - 每帧持有 base(RGBA8 HSL) + residual(Uint8) 两个 DataTexture
-//     ★ 2026-12-11：base 从 Float32(16 B/px) 降为 RGBA8(4 B/px)，显存/上传 4×
-//       （base 只是调色板色块 + Nearest 采样，8bit 精度足够；残差仍是 8bit）
+//   - 每帧持有 base + residual 两个 DataTexture
+//     ★ base 格式按使用场景选择：基地默认 Float32（基地不吃缓存）；
+//       世界模式传 baseFormat:'u8' → RGBA8(4 B/px)，显存/上传 4×
+//     ★ residual 始终 Uint8（流体平流/残差合成需要）
 //   - getCompositeMaterial() 返回合成 shader（base+residual → RGB）
 //   - 后续可对 residual 纹理做流体平流等操作（残差纹理保留可访问）
 //
 // ★ 帧名解析：解码时已读取每帧 name，FrameResolver 提供
 //   getFrameNames()/resolveFrame(name) 等按名字取帧接口。
+
+export type FtxBaseFormat = 'f32' | 'u8';
+
+export interface FtxLoadOptions {
+  /** base 纹理格式：'f32'（基地默认）| 'u8'（世界模式省显存） */
+  baseFormat?: FtxBaseFormat;
+}
 
 export class FtxAsset implements CharacterFxAssetSource {
   readonly frames: FrameTextureData[];
@@ -36,8 +44,10 @@ export class FtxAsset implements CharacterFxAssetSource {
   private _frameTextures: { base: THREE.DataTexture; residual: THREE.DataTexture }[] = [];
   private _fluidEffects: Map<number, FluidEffect> = new Map();
   private _controllers: Set<FramePlaybackController> = new Set();
+  private _baseFormat: FtxBaseFormat;
 
-  constructor(buffer: ArrayBuffer) {
+  constructor(buffer: ArrayBuffer, options: FtxLoadOptions = {}) {
+    this._baseFormat = options.baseFormat ?? 'f32';
     const decoded = decodeMultiFrame(buffer);
     this.frames = decoded.frames;
     this.palette = decoded.palette;
@@ -50,7 +60,7 @@ export class FtxAsset implements CharacterFxAssetSource {
     }
   }
 
-  static async load(input: ArrayBuffer | Uint8Array | string): Promise<FtxAsset> {
+  static async load(input: ArrayBuffer | Uint8Array | string, options: FtxLoadOptions = {}): Promise<FtxAsset> {
     let buf: ArrayBuffer;
     if (typeof input === 'string') {
       buf = await (await fetch(input)).arrayBuffer();
@@ -59,7 +69,7 @@ export class FtxAsset implements CharacterFxAssetSource {
     } else {
       buf = input;
     }
-    return new FtxAsset(await maybeGunzip(buf));
+    return new FtxAsset(await maybeGunzip(buf), options);
   }
 
   /** 构建第 i 帧的 base + residual 纹理（数据保留，合成在 GPU） */
@@ -67,15 +77,17 @@ export class FtxAsset implements CharacterFxAssetSource {
     const frame = this.frames[index];
     if (!frame) return null;
 
-    // ★★ 2026-12-11：base 从 HSL Float32（16 B/px）降到 RGBA8（4 B/px）。
-    //   base 只是调色板色块 + Nearest 采样，8bit 精度足够；显存/上传带宽直接 4×。
-    const baseHsl = buildBaseHslDataU8(frame, this.palette);
+    // ★ 基地资产用 Float32（不吃缓存），世界模式用 RGBA8 省显存
+    const baseHsl = this._baseFormat === 'u8'
+      ? buildBaseHslDataU8(frame, this.palette)
+      : buildBaseHslData(frame, this.palette);
     const residualData = buildResidualData(frame);
     if (!baseHsl || !residualData) return null;
 
     const base = new THREE.DataTexture(
       baseHsl.data, baseHsl.width, baseHsl.height,
-      THREE.RGBAFormat, THREE.UnsignedByteType,
+      THREE.RGBAFormat,
+      this._baseFormat === 'u8' ? THREE.UnsignedByteType : THREE.FloatType,
     );
     base.flipY = false;
     base.needsUpdate = true;
@@ -339,6 +351,19 @@ export class FtxAsset implements CharacterFxAssetSource {
     if (eff) {
       eff.dispose();
       this._fluidEffects.delete(index);
+    }
+  }
+
+  /**
+   * ★ 只释放 GPU 显存，保留 CPU 数据与资产对象。
+   *   用于「进战场时清掉基地资产」：下次在基地渲染时 three 会自动重新上传。
+   */
+  releaseGpuMemory(): void {
+    for (const pair of this._frameTextures) {
+      pair.base.dispose();
+      pair.residual.dispose();
+      pair.base.needsUpdate = true;
+      pair.residual.needsUpdate = true;
     }
   }
 

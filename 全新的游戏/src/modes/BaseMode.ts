@@ -28,6 +28,7 @@ import { CraftingOverlay } from '../ui/base/CraftingOverlay';
 import { BaseScene } from '../ui/base/BaseScene';
 import { RoomPostFx } from '../services/render/RoomPostFx';
 import { MainButtons, type ButtonId } from '../ui/base/MainButtons';
+import { releaseBaseAssets } from '../services/fx/baseAssetScope';
 import { DialogueView } from '../ui/shared/DialogueView';
 import { DialogueSystem } from '../systems/dialogue/DialogueSystem';
 import { EventSystem } from '../systems/events/EventSystem';
@@ -196,7 +197,6 @@ export class BaseMode implements IGameMode {
     // ⓪ 退订出击槽变动
     this.deploymentUnsub?.();
     this.deploymentUnsub = null;
-
     // ① 销毁主页面按钮
     this.mainButtons?.dispose();
     this.mainButtons = null;
@@ -225,6 +225,9 @@ export class BaseMode implements IGameMode {
     // ⑤ 清空引用
     this.session = null;
     this.onDepart = undefined;
+
+    // ⑥ ★ 出击后释放基地 UI 资产的 GPU 纹理（CPU 数据保留，回基地自动重传）
+    releaseBaseAssets();
   }
 
   update(dt: number): void {

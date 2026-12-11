@@ -278,15 +278,19 @@ export function buildResidualData(
 export function buildFrameTexture(
   frame: FrameTextureData,
   palette: PaletteColor[],
+  /** base 上传格式：世界模式传 'u8' 省显存；基地默认 'f32'（基地不吃缓存） */
+  baseFormat: 'f32' | 'u8' = 'f32',
 ): { base: THREE.DataTexture; residual: THREE.DataTexture } {
-  // ★★ 2026-12-11：与 FtxAsset 一致，base 上传用 RGBA8（4 B/px），不再 Float32
-  const baseHsl = buildBaseHslDataU8(frame, palette);
+  const baseHsl = baseFormat === 'u8'
+    ? buildBaseHslDataU8(frame, palette)
+    : buildBaseHslData(frame, palette);
   const residual = buildResidualData(frame);
   if (!baseHsl || !residual) throw new Error('无法构建 HSL/残差数据');
 
   const baseTex = new THREE.DataTexture(
     baseHsl.data, baseHsl.width, baseHsl.height,
-    THREE.RGBAFormat, THREE.UnsignedByteType,
+    THREE.RGBAFormat,
+    baseFormat === 'u8' ? THREE.UnsignedByteType : THREE.FloatType,
   );
   baseTex.flipY = false;
   baseTex.needsUpdate = true;

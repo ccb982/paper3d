@@ -336,17 +336,17 @@ async function boot() {
   }
 
   // ---- 3. 加载资产 ----
-  protagonistAsset = await FtxAsset.load(encodeURI('/characters/protagonist/维维美.ftx3.gz'));
+  protagonistAsset = await FtxAsset.load(encodeURI('/characters/protagonist/维维美.ftx3.gz'), { baseFormat: 'u8' });
 
   try {
-    bulletAsset = await Asset.load(encodeURI('/fx/bullets/维什戴尔子弹.scene.zip'));
+    bulletAsset = await Asset.load(encodeURI('/fx/bullets/维什戴尔子弹.scene.zip'), { baseFormat: 'u8' });
   } catch {
-    bulletAsset = await FtxAsset.load(encodeURI('/fx/bullets/维什戴尔子弹.ftx3.gz'));
+    bulletAsset = await FtxAsset.load(encodeURI('/fx/bullets/维什戴尔子弹.ftx3.gz'), { baseFormat: 'u8' });
   }
   // ★ 常规子弹动态图标：统一走 DynamicIconAnimator（VAT + 流体离屏 + 循环）
   registerDynamicIcon('bullet_default', bulletAsset);
 
-  enemyAsset = await Asset.load(encodeURI('/characters/enemies/普瑞赛斯.scene.zip'));
+  enemyAsset = await Asset.load(encodeURI('/characters/enemies/普瑞赛斯.scene.zip'), { baseFormat: 'u8' });
   registerDynamicIcon('priestess', enemyAsset); // ★ 6★ 普瑞赛斯图标（卡池/遗物面板）
 
   // ---- ★ 敌军名册（唯一真源 src/config/enemyRoster.ts）：地图大量随机生成用 ----
@@ -355,7 +355,7 @@ async function boot() {
   const loadedMobs = await Promise.all(
     ENEMY_ROSTER.map(async (spec): Promise<EnemyAssetEntry | null> => {
       try {
-        return { id: spec.id, asset: await FtxAsset.load(enemyAssetUrl(spec)) };
+        return { id: spec.id, asset: await FtxAsset.load(enemyAssetUrl(spec), { baseFormat: 'u8' }) };
       } catch (err) {
         console.warn(`[boot] 敌军素材缺失：${enemyAssetUrl(spec)}（${spec.name} / ${spec.id} 本次不生成）`, err);
         return null;
@@ -374,23 +374,23 @@ async function boot() {
     ['berry_bush', '浆果丛'], ['young_tree', '树'],
   ] as const) {
     try {
-      plantAssets[key] = await FtxAsset.load(encodeURI(`/textures/${file}.ftx3.gz`));
+      plantAssets[key] = await FtxAsset.load(encodeURI(`/textures/${file}.ftx3.gz`), { baseFormat: 'u8' });
     } catch {
       console.warn(`[boot] 采集物纹理缺失：/textures/${file}.ftx3.gz（${key} 将不生成）`);
     }
   }
 
   try {
-    hitEffectAsset = await Asset.load(encodeURI('/fx/bullets/主角子弹击中特效.scene.zip'));
+    hitEffectAsset = await Asset.load(encodeURI('/fx/bullets/主角子弹击中特效.scene.zip'), { baseFormat: 'u8' });
   } catch {
     hitEffectAsset = null;
   }
 
   // ---- ★ 可露希尔的无人机（特效包优先；回退纯纹理包） ----
   try {
-    droneAsset = await Asset.load(encodeURI('/fx/可露希尔的无人机.scene.zip'));
+    droneAsset = await Asset.load(encodeURI('/fx/可露希尔的无人机.scene.zip'), { baseFormat: 'u8' });
   } catch {
-    droneAsset = await FtxAsset.load(encodeURI('/fx/可露希尔的无人机.ftx3.gz'));
+    droneAsset = await FtxAsset.load(encodeURI('/fx/可露希尔的无人机.ftx3.gz'), { baseFormat: 'u8' });
   }
   // ★ 预热无人机动态图标（主渲染器离屏烘焙；背包/加工台从 this 取动画帧）
   getDroneIconAnimator().warm(droneAsset);
@@ -398,10 +398,10 @@ async function boot() {
   // ---- ★ 祖宗素材（站桩友军）：特效包优先 → 纯纹理包 → 无人机素材占位 ----
   //   路径约定：public/fx/祖宗.scene.zip（或 .ftx3.gz）；素材到位只放文件即可
   try {
-    sentinelAsset = await Asset.load(encodeURI('/fx/祖宗.scene.zip'));
+    sentinelAsset = await Asset.load(encodeURI('/fx/祖宗.scene.zip'), { baseFormat: 'u8' });
   } catch {
     try {
-      sentinelAsset = await FtxAsset.load(encodeURI('/fx/祖宗.ftx3.gz'));
+      sentinelAsset = await FtxAsset.load(encodeURI('/fx/祖宗.ftx3.gz'), { baseFormat: 'u8' });
     } catch {
       console.warn('[boot] 祖宗素材缺失，暂用无人机素材占位（放入 public/fx/祖宗.scene.zip 或 .ftx3.gz 即生效）');
       sentinelAsset = droneAsset;
@@ -412,7 +412,7 @@ async function boot() {
 
   // ---- ★ 鱼生萌萌香（头部装备）：3 帧动态图标统一走 DynamicIconAnimator 通用线 ----
   try {
-    const yushengAsset = await FtxAsset.load(encodeURI('/fx/鱼生萌萌香.ftx3.gz'));
+    const yushengAsset = await FtxAsset.load(encodeURI('/fx/鱼生萌萌香.ftx3.gz'), { baseFormat: 'u8' });
     registerDynamicIcon('yusheng_mengmengxiang', yushengAsset);
   } catch {
     console.warn('[boot] 鱼生萌萌香素材缺失，图标回退色块');
@@ -420,7 +420,7 @@ async function boot() {
 
   // ---- ★ 月亮贴图：加载大猫哥月亮素材包（特效播放器解码），替换天空程序化月相 ----
   try {
-    const moonAsset = await Asset.load(encodeURI('/characters/大猫哥的月亮.scene.zip'));
+    const moonAsset = await Asset.load(encodeURI('/characters/大猫哥的月亮.scene.zip'), { baseFormat: 'u8' });
     const pair = moonAsset.getFramePair(0);
     const ftx = moonAsset.getFtxFrame(0);
     if (pair && ftx && moonAsset.frameCount > 0) {

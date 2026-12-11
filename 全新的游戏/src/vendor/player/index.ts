@@ -33,6 +33,8 @@ export type { EffectShapeDef, EffectShapeParams } from './hitEffect/types';
 export interface LoadOptions {
   resolution?: number;
   verifyHashes?: boolean;
+  /** base 纹理格式：'f32'（基地默认）| 'u8'（世界模式省显存） */
+  baseFormat?: 'f32' | 'u8';
 }
 
 /**
@@ -65,7 +67,7 @@ export class Asset implements CharacterFxAssetSource {
   private _controllers: Set<FramePlaybackController> = new Set();
   private _fluidEffects: Map<number, FluidEffect> = new Map();
 
-  constructor(raw: BundleLoadResult, options: { resolution: number }) {
+  constructor(raw: BundleLoadResult, options: { resolution: number; baseFormat?: 'f32' | 'u8' }) {
     const resolution = options.resolution ?? 512;
     const multiFrame = decodeMultiFrame(raw.ftxBinary.buffer);
     const { palette, frames: ftxFrames } = multiFrame;
@@ -96,7 +98,7 @@ export class Asset implements CharacterFxAssetSource {
     const baseTextures: THREE.DataTexture[] = [];
     const residualTextures: THREE.DataTexture[] = [];
     for (const ftxFrame of ftxFrames) {
-      const { base, residual } = buildFrameTexture(ftxFrame, palette);
+      const { base, residual } = buildFrameTexture(ftxFrame, palette, options.baseFormat);
       baseTextures.push(base);
       residualTextures.push(residual);
     }
@@ -161,7 +163,7 @@ export class Asset implements CharacterFxAssetSource {
   static async load(input: ArrayBuffer | Uint8Array | string, options: LoadOptions = {}): Promise<Asset> {
     const buf = typeof input === 'string' ? await (await fetch(input)).arrayBuffer() : input;
     const raw = await loadBundle(buf, options.verifyHashes);
-    return new Asset(raw, { resolution: options.resolution ?? 512 });
+    return new Asset(raw, { resolution: options.resolution ?? 512, baseFormat: options.baseFormat });
   }
 
   createController(config?: PlaybackConfig, callbacks?: FramePlaybackCallbacks): FramePlaybackController {
@@ -482,6 +484,21 @@ export class Asset implements CharacterFxAssetSource {
     // ★★ 受击染料血红：同 vector 路径，复用 composite pass 混色（零额外 draw call）
     effect.solver.dyeTintStrength = 0.85;
     return effect;
+  }
+
+  /**
+   * ★ 只释放 GPU 显存，保留 CPU 数据与资产对象。
+   *   用于「进战场时清掉基地资产」：下次在基地渲染时 three 会自动重新上传。
+   */
+  releaseGpuMemory(): void {
+    for (const tex of this.baseTextures) {
+      tex.dispose();
+      tex.needsUpdate = true;
+    }
+    for (const tex of this.residualTextures) {
+      tex.dispose();
+      tex.needsUpdate = true;
+    }
   }
 
   dispose(): void {

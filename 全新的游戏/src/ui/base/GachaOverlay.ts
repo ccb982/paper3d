@@ -23,6 +23,7 @@ import { applyShaderDebug } from '../../services/render/GameRenderer';
 import { FTX_COMPOSITE_GLSL } from '../../vendor/player/core/ftxGlsl';
 import { warmupMinimap } from '../../services/ui/MinimapWarmup';
 import { FluidEffect } from '../../vendor/player/fluid/FluidEffect';
+import { registerBaseAsset } from '../../services/fx/baseAssetScope';
 import type { PhysicsConfig } from '../../vendor/player/core/types';
 
 // ============================================================
@@ -432,12 +433,15 @@ export class GachaOverlay {
   async load(): Promise<void> {
     const bg = await FtxAsset.load('/ui/抽卡背景页面.ftx3.gz');
     const ui = await FtxAsset.load('/ui/抽卡和资源显示ui.ftx3.gz');
+    registerBaseAsset(bg);
+    registerBaseAsset(ui);
     let charAsset: Asset | FtxAsset | null = null;
     try {
       charAsset = await Asset.load('/characters/enemies/普瑞赛斯.scene.zip');
     } catch {
       charAsset = null;
     }
+    registerBaseAsset(charAsset);
 
     this.initBgFluidEffect(bg);
     if (charAsset) this.renderCharacter(charAsset);
@@ -475,6 +479,7 @@ export class GachaOverlay {
     // ★ 行动按钮资源（抽完卡后替换抽卡按钮；缺资源时降级为不替换）
     try {
       this._departAsset = await FtxAsset.load('/ui/行动按钮.ftx3.gz');
+      registerBaseAsset(this._departAsset);
     } catch {
       this._departAsset = null;
       console.warn('[GachaOverlay] 行动按钮素材缺失，抽完卡后不替换按钮（放入 public/ui/行动按钮.ftx3.gz 即生效）');
@@ -483,6 +488,8 @@ export class GachaOverlay {
     // 第三层：累积抽卡数字 + 六颗星星 + 问号
     const stars = await FtxAsset.load('/ui/六颗星星.ftx3.gz');
     const questionMark = await FtxAsset.load('/ui/问号.ftx3.gz');
+    registerBaseAsset(stars);
+    registerBaseAsset(questionMark);
     this.renderThirdLayer(stars, questionMark);
 
     // 概率显示透明按钮（JSON 区域：x:0.140~0.201, y:0.131~0.162）
@@ -497,10 +504,12 @@ export class GachaOverlay {
 
     // 预加载概率显示纹理
     this._probAsset = await FtxAsset.load('/ui/概率显示.ftx3.gz');
+    registerBaseAsset(this._probAsset);
 
     // ★ 返回按钮（左上角；点击回到基地主页面，不触发出击）
     try {
       this._backAsset = await FtxAsset.load('/ui/返回按钮.ftx3.gz');
+      registerBaseAsset(this._backAsset);
       this.renderBackButton();
     } catch {
       this._backAsset = null;
