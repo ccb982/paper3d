@@ -257,6 +257,19 @@ class TerrainPatchService {
   }
 
   /**
+   * ★ 按块释放基座缓存（2026-12-12 内存取证）：chunk 被销毁时调用。
+   *   基座几何每台 Worker 各持一份（实测 5.2MB/chunk）⇒ 不释放的话，
+   *   worker 侧内存只增不减（W缓存实测封顶 235MB/143 块）。
+   *   回程重建走正常 compute（miss ⇒ 重算），不影响正确性。
+   */
+  dropChunk(seed: number, cx: number, cz: number): void {
+    for (let i = 0; i < TerrainPatchService.WORKER_COUNT; i++) {
+      const w = this.workers[i];
+      if (w) w.postMessage({ type: "dropChunk", seed, cx, cz });
+    }
+  }
+
+  /**
    * 计算带补丁层数表的 chunk 几何（并行：不同 chunk 由不同 worker 处理）。
    * @param req.dirty 本次 dig 直接挖到的世界 4m 块 key 列表；缺省 = 全量。
    *   ★ 2026-09-16：waterMode:'none' 时几何侧【不消费】dirty（不求解水体）；

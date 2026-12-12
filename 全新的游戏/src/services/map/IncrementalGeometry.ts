@@ -281,6 +281,26 @@ export function incrementalDropCache(): void {
 }
 
 /**
+ * ★ 按块释放基座缓存（2026-12-12 内存取证）：chunk 被销毁时调用。
+ *   背景：基座几何**每台 Worker 各持一份**（上限 80MB/台），实测 **5.2MB/chunk**；
+ *   只靠 LRU 淘汰 ⇒ 走远的 chunk 仍占着 worker 侧内存（W缓存实测封顶 235MB/143 块）。
+ *   释放后回程重建走正常 compute（miss ⇒ 重算），不影响正确性。
+ * @returns 释放的条目数
+ */
+export function dropBaseChunk(seed: number, cx: number, cz: number): number {
+  let removed = 0;
+  let freed = 0;
+  for (const [key, b] of [...baseCache]) {
+    if (b.seed !== seed || b.cx !== cx || b.cz !== cz) continue;
+    freed += b.bytes;
+    removed++;
+    baseCache.delete(key);
+  }
+  cacheBytes -= freed;
+  return removed;
+}
+
+/**
  * ★ 内存审计：基座几何缓存现状（**本上下文**口径）。
  *   每台 Worker / 主线程回退各持一份模块级缓存，上限 CACHE_MAX_BYTES=80MB；
  *   这里只报调用方所在上下文的那一份（主线程 HUD 只能看到自己这份）。

@@ -71,6 +71,10 @@ export interface VramScan {
   cpuProbes?: { name: string; bytes: number }[];
   /** ★ CPU 侧计数探针（MemProbe.memCounters；量"个数"而非字节） */
   cpuCounters?: { name: string; n: number }[];
+  /** ★★ 增长榜：各字节探针相对上一次快照（≥15s 前）的净增，只留正的、从大到小。
+   *  用途：抓"GC 后的最小值在慢慢往上爬"的慢性泄漏——总量大不等于在涨，
+   *  净增持续为正的那一项才是漏点。 */
+  cpuGrowth?: { name: string; bytes: number }[];
 }
 
 /** 生成显存统计文本（一行总量 + 可选第二行几何明细；供性能 HUD 直接拼接） */
@@ -167,10 +171,29 @@ export function formatVramLine(renderer: THREE.WebGLRenderer, scan?: VramScan): 
   if (probes && probes.length > 0) {
     text += `\nCPU ${probes.map((p) => `${p.name} ${mb(p.bytes)}`).join('  ')}`;
   }
+  // ★ 增长榜：谁在涨（不是谁最大）。总量大可能是常驻，净增才是泄漏。
+  const growth = scan?.cpuGrowth;
+  if (growth && growth.length > 0) {
+    text += `\n增长 ${growth.map((g) => `${g.name} +${mb(g.bytes)}`).join('  ')}`;
+  } else if (growth) {
+    text += `\n增长 （近 15s 无净增）`;
+  }
   // ★ 计数行：容器条目数/遍历节点数（字节探针看不出的"无界堆积"靠这行）
+  // ★★ 每行最多 4 项（2026-12-12 用户反馈"看不到内存那行"）：
+  //   计数项的名字里带「字段路径 + 字节 + 实例数」（如
+  //   `FTXQuad._frameSize 89.2MB×120`），十几项挤一行能有几百字符；
+  //   HUD 又是右对齐的，超宽部分会在左边被裁掉。这里主动折成多行
+  //   （续行用全角空格对齐，仍然读成一整段）。
   const counters = scan?.cpuCounters;
   if (counters && counters.length > 0) {
-    text += `\n计数 ${counters.map((c) => `${c.name} ${c.n}`).join('  ')}`;
+    const PER_LINE = 4;
+    for (let i = 0; i < counters.length; i += PER_LINE) {
+      const seg = counters
+        .slice(i, i + PER_LINE)
+        .map((c) => `${c.name} ${c.n}`)
+        .join('  ');
+      text += `\n${i === 0 ? '计数' : '　　'} ${seg}`;
+    }
   }
   return text;
 }

@@ -147,6 +147,21 @@ export class PhysicsWorld {
     this.eventQueue = new RAPIER.EventQueue(true);
   }
 
+  /** ★ 诊断（2026-12-12 内存取证）：刚体/碰撞体计数 + WASM 堆字节。
+   *  用途：确认"物理世界是否随区块加载膨胀"（不释放 = WASM 堆只增不减 = 手机上先炸的那块）。 */
+  stats(): { bodies: number; colliders: number; tileColliders: number; wasmBytes: number } {
+    let bodies = 0;
+    let colliders = 0;
+    this.world.forEachRigidBody(() => { bodies++; });
+    this.world.forEachCollider(() => { colliders++; });
+    // rapier3d-compat 的 WASM 线性内存：从 world 取不到时按 heap 上界估
+    let wasmBytes = 0;
+    const raw = (this.world as unknown as { raw?: () => { memory?: { buffer?: ArrayBuffer } } }).raw?.();
+    const buf = raw?.memory?.buffer;
+    if (buf) wasmBytes = buf.byteLength;
+    return { bodies, colliders, tileColliders: this.tileColliders.size, wasmBytes };
+  }
+
   /** 注册刚体到自管映射（返回稳定 id） */
   private registerBody(body: RAPIER.RigidBody): number {
     const id = this.nextBodyId++;
@@ -262,6 +277,27 @@ export class PhysicsWorld {
     const desc = RAPIER.ColliderDesc.trimesh(vertices, indices);
     desc.setActiveEvents(ActiveEvents.COLLISION_EVENTS);
     this.tileColliders.set(key, this.world.createCollider(desc, body));
+  }
+
+  /**
+   * ★ 移除某刚体名下的**全部分区 collider**（2026-12-12 内存取证）：
+   *   地形按 `PHYS_GRID=3` 拆 3×3=9 个 trimesh 分区，每个分区在 Rapier 里要拷一份
+   *   顶点 + 建 QBVH（实测 ~0.5MB/分区 ⇒ ~5MB/chunk）。
+   *   远处 chunk 的分区是"玩家靠近才补建"（见 ChunkManager.LAZY_GROUND_RADIUS），
+   *   补建后**从不回收** ⇒ 物理世界的 collider 只增不减（实测 78 秒涨到 457 个）。
+   *   封存 chunk 时调用本方法把分区从物理世界摘掉（刚体本身保留，句柄/索引不丢）；
+   *   回程用 `updateGroundCell` 逐分区重建（帧预算摊开，见 GROUND_CELL_PER_FRAME）。
+   * @returns 摘掉的分区数
+   */
+  removeTileColliders(bodyId: number): number {
+    let n = 0;
+    for (const [key, col] of [...this.tileColliders]) {
+      if (Math.floor(key / 1024) !== bodyId) continue;
+      this.world.removeCollider(col, true);
+      this.tileColliders.delete(key);
+      n++;
+    }
+    return n;
   }
 
   /** 强制设刚体位置（初始位置修正/边界同步） */

@@ -78,8 +78,10 @@ export class SquatRuntime {
     freezeUpperStep(w.body as never, ctl.warner.manual as never);
     // 起立初期就是蹲下伺服：supportClean 全程继续托住。
     {
-      const riseCmd = (globalThis as { __SQC_RISE_CMD?: { done?: number } }).__SQC_RISE_CMD;
-      if (!(this.autoRise && riseCmd?.done === 1)) {
+      // 起立阶段 sole owner 是 RiseCommand：handoff 或 Stage1 一旦 valid，
+      // 旧 supportClean 必须立刻停写，不能和 RiseCommand 抢同一批 DOF。
+      const riseHandoff = !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF);
+      if (!this.autoRise && !riseHandoff) {
         supportClean(this.ctx, 'r');
         supportClean(this.ctx, 'l');
       }
@@ -147,8 +149,10 @@ export class SquatRuntime {
             const i = w.body.dofByName(n, 2);
             support[n] = i >= 0 ? (w.executor.ledger[i]?.applied ?? 0) : 0;
           }
+          const applied = new Array<number>(w.body.dofs.length);
+          for (let i = 0; i < applied.length; i++) applied[i] = w.executor.ledger[i]?.applied ?? 0;
           (globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF = {
-            torques: hand, angles: handAngles, qd: handQd, fzL, fzR, copL, copR, copZL,
+            torques: hand, applied, angles: handAngles, qd: handQd, fzL, fzR, copL, copR, copZL,
             support, t: w.clock,
           };
           // H1：交接后 court/supportClean 继续托住，等 Stage2 真正开始再释放。

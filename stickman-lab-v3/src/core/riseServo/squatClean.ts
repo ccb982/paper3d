@@ -224,7 +224,7 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
   kp = md.kp;
   kd = md.kd;
   const splitMode = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_PD_SPLIT ?? '1') === '1';
-  const supportLegDamp = src === 'squat.hip2' || src === 'squat.knee2';
+  const supportLegDamp = src === 'stage1.hip2' || src === 'stage1.knee2';
   if (supportLegDamp && !splitMode) kd = 0;
   {
     const gm = globalThis as { __MUSCLE_PD?: Record<string, Record<string, number>> };
@@ -306,7 +306,7 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
   const slew = Math.abs(num('SQC_TAU_SLEW', 3));
   const pdVal = prev === undefined ? rawPd : Math.max(prev - slew, Math.min(prev + slew, rawPd));
   m.set(i, pdVal);
-  if (src === 'squat.hip2' && axis === 2) {
+  if (src === 'stage1.hip2' && axis === 2) {
     const envH = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
     const softDeg = Number.isFinite(Number(envH.SQC_HIP2_SOFT_DEG)) ? Number(envH.SQC_HIP2_SOFT_DEG) : 115;
     const soft = Math.abs(softDeg) * Math.PI / 180;
@@ -350,8 +350,10 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
   } else {
     tau = projectSecondaryToSupport(ff, pdVal, -cap, cap);
   }
-  // 被动组织只产生被动力矩，独立于主动 tau；Executor 的 passive 通道自封顶 τmax。
-  if (Math.abs(passive) > 1e-9) w.executor.addPassiveTorque(i, passive);
+  // Stage1-owned sagittal joint 不生成任何 passive/soft-limit 力矩；
+  // 清零必须放在 pd 生成端，不能靠 executor 事后清。
+  const stage1NoPassive = /^stage1\./.test(src) && /^(hip|knee|spine|neck)_/.test(name) && axis === 2;
+  if (!stage1NoPassive && Math.abs(passive) > 1e-9) w.executor.addPassiveTorque(i, passive);
 
   if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_PD_SPLIT ?? '1') === '1') {
     // Pose 只写角度参考；Support 只写 ff ext；Passive 已独立写入。
@@ -1232,7 +1234,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         kd: Math.abs(num('SQC_HIP2_KD', 2)) * hipPostureScale,
         cap: Math.abs(num('SQC_HIP2_CAP', 400)),
         ff: useStage1 ? (s === 'l' ? stage1Cmd.hipL : stage1Cmd.hipR) : 0,
-        src: 'squat.hip2', pri: PRI.reflex,
+        src: 'stage1.hip2', pri: PRI.reflex,
       };
       if (stage1OwnHip) {
         // Stage1 support 主导：髋姿态 PD 只保留很小/零刚度，主要输出是 ID 的 τ_ff。
@@ -1250,7 +1252,8 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         const e = (globalThis as { __SQC_RISE_EXT?: { hip?: number } }).__SQC_RISE_EXT;
         if (Number.isFinite(e?.hip)) hipPd.ff = (hipPd.ff ?? 0) + e!.hip!;
       }
-      pdg.hip.hip2Command(s, hipPd, false, stage1OwnHip ? 0 : 1);
+      // Stage1 hip 必须是纯 support torque：走 forcePd，不能再让 pd split 叠加 pose kp。
+      pdg.hip.hip2Command(s, hipPd, stage1OwnHip, stage1OwnHip ? 0 : 1);
       (globalThis as { __SQC_STAGE1_OWN?: Record<string, unknown> }).__SQC_STAGE1_OWN = {
         ...((globalThis as { __SQC_STAGE1_OWN?: Record<string, unknown> }).__SQC_STAGE1_OWN ?? {}),
         [s]: {
@@ -1283,7 +1286,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       const kneePd = {
         target, kp: kp * supportPdScale, kd: kd * supportPdScale, cap: kneeCap,
         ff: useStage1 ? (s === 'l' ? stage1Cmd.kneeL : stage1Cmd.kneeR) : 0,
-        src: 'squat.knee2', pri: PRI.reflex,
+        src: 'stage1.knee2', pri: PRI.reflex,
       };
       const riseRefKnee = (globalThis as { __SQR_RISE_REF?: { qRef?: Float64Array; active?: number } }).__SQR_RISE_REF;
       if (riseRefKnee?.active === 1 && riseRefKnee.qRef && Number.isFinite(riseRefKnee.qRef[ki])) {
@@ -1313,7 +1316,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         const pdTarget = hasPd ? (ax === 0 ? legPd!.ref0 : legPd!.ref2) : d.angle;
         const footPdCmd = {
           target: pdTarget, kp: hasPd ? legPd!.kp : 0, kd: hasPd ? legPd!.kd : 0,
-          cap: Math.max(1, d.tauMax), ff: v, src: `muscle.foot${ax}`, pri: PRI.direct,
+          cap: Math.max(1, d.tauMax), ff: v, src: `stage1.foot${ax}`, pri: PRI.direct,
         };
         pdg.shank.footCommand(s, ax, footPdCmd, footForcePd);
         (globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND = {

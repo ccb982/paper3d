@@ -14,13 +14,13 @@ import { walkGeometryBytes, walkGeometryStats, walkTextureStats, type GeoStats, 
 // ★ 内存审计（HUD 第三行）：主线程地形基座缓存字节
 import { incrementalCacheStats } from './services/map/IncrementalGeometry';
 import { workerMemTotals } from './services/map/WorkerMem';
-import { memProbes, memCounters, registerMemProbe, registerMemCounter, deepBytes, deepAuditRoots } from './services/map/MemProbe';
+import { memProbes, memCounters, registerMemProbe, registerMemCounter, deepBytes, deepAuditRoots, tallyTypedArrays } from './services/map/MemProbe';
 import { WebAdapter } from './platform/WebAdapter';
 import { setPlatformAdapter } from './platform';
 import { ensureRapierReady } from './services/physics/PhysicsWorld';
 import { FtxAsset } from './vendor/player/FtxAsset';
 import { Asset } from './vendor/player';
-import { loadAssetCached, loadFtxCached } from './services/fx/AssetCache';
+import { loadAssetCached, loadFtxCached, decodeStats } from './services/fx/AssetCache';
 import { createMoonSource } from './fx';
 import type { IGameMode } from './core/IGameMode';
 import { BaseMode } from './modes/BaseMode';
@@ -153,28 +153,161 @@ registerMemProbe('资产', () => deepBytes([
 //     节点数才是找"海量小对象"的钥匙（deepBytes 不计普通对象自身开销）。
 interface SubAudit { name: string; bytes: number; nodes: number; }
 let subAudits: SubAudit[] = [];
+let subAudits2: SubAudit[] = [];
+let drill2: SubAudit[] = [];
+let drill3: SubAudit[] = [];
+/** ★ 实体数组归因（类名.字段 + 字节 × 实例数；见 tallyTypedArrays） */
+let entTally: { path: string; bytes: number; count: number }[] = [];
+let drill1Top = '';
+let drill2Top = '';
+let drill3Top = '';
 let modeRootAt = 0;
 let modeRootBytes = 0;
 let modeRootNodes = 0;
 let modeRootTrunc = 0;
 
+/**
+ * ★★ 深遍历总开关（默认**关**，URL 带 `?mem` 才开）。
+ *
+ * 为什么默认关（2026-12-12 用户问"探针内存开销大不大"——很大）：
+ *   · `deepAuditRoots` 每 10s 建一个 `Set<object>` 装 **80~90 万个对象引用**
+ *     （≈20~30MB 临时），且遍历期间**钉住整棵对象图**不让 GC；
+ *   · `tallyTypedArrays` 对每个对象 `Object.keys()` 一次 ⇒ 十几 MB 临时垃圾；
+ *   · 90 万节点的走查本身是几十毫秒的主线程尖峰。
+ *   ⇒ 它既制造"堆锯齿"，又制造"峰值 44ms"，还会把采样到的堆读数一起抬高。
+ *
+ * 用法：
+ *   · 常态跑图 → 不带参数（只剩 资产/地形数据/烘焙缓存 这类算术探针，零开销）；
+ *   · 要按成分拆 → `?mem`（模式根 + 计数行 + 实体数组）；
+ *   · 还要真实存活 → `?mem&memgc`（配合 Chrome `--js-flags=--expose-gc`）。
+ */
+const DEEP_AUDIT = new URLSearchParams(location.search).has('mem');
+
 function auditModeRoot(): void {
   if (!currentMode) return;
+  const mode = currentMode as unknown as Record<string, unknown>;
   // ★ 桥接对象黑名单：SpawnDeps 全是 getter（`get entities() { return self.entities }`），
   //   不跳过它，遍历会顺着 getter 钻进整个世界，归属全归给排在第一的 spawner 字段。
   const bridges = new Set<object>();
   const sp = (currentMode as unknown as { spawner?: { deps?: object } }).spawner;
   if (sp?.deps && typeof sp.deps === 'object') bridges.add(sp.deps);
-  const a = deepAuditRoots(currentMode as unknown as object, 1500000, 8, bridges);
+  // ★ 小地图稀疏探索位图：几十万个 Map 键，会一个字段吃掉全部节点预算、遮住后面的
+  //   十几个子系统（实测 110 万 / 上限 150 万）。已知泄漏（ExploredMask.sparse 只增
+  //   不删），单列出来单独修，审计时只算 1 个节点不展开。
+  const mm = (mode.worldUIManager as { minimap?: { explored?: { sparse?: object } } } | undefined)?.minimap;
+  const sparseBits = mm?.explored?.sparse;
+  if (sparseBits && typeof sparseBits === 'object') bridges.add(sparseBits);
+  // ★ 顶层子系统根集合：这些对象跨字段被互相引用（WorldUIManager 的构造参数里就有
+  //   raster/session/itemManager），不封住就会"谁先走到谁认领"，归属取决于字段顺序。
+  const roots = new Set<object>();
+  for (const k of Object.keys(mode)) {
+    const v = mode[k];
+    if (v != null && typeof v === 'object') roots.add(v as object);
+  }
+  // ★★ 深度 8 → 14（2026-12-12）：实测节点数只有 46~54 万（预算 400 万）却报截断
+  //   ⇒ 截断来自 **maxDepth**，不是预算。深链（physics → world → ... 这类
+  //   多层包装）走不下去，`模式根` 只是下限，"可达 vs JS 堆"的差额就没意义。
+  //   放宽到 14 后，若字节数明显上跳 ⇒ 差额里有一部分其实是**可达但没走完**。
+  const a = deepAuditRoots(currentMode as unknown as object, 4000000, 14, bridges, roots);
+  // 下钻时把「顶层子系统根」一并当桥接跳过：实体/渲染器里常回指 `_scene`、`em`、`raster`
+  //  （等于整个世界），不封住的话曾层永远显示 367MB 的 scene 而不是实体自己的数据。
+  const skipAll = new Set<object>([...bridges, ...roots]);
   subAudits = a.items
     .map((it) => ({ name: it.name, bytes: it.bytes, nodes: it.nodes }))
     .sort((x, y) => y.nodes - x.nodes);
   modeRootBytes = a.bytes;
   modeRootNodes = a.nodes;
   modeRootTrunc = a.truncated ? 1 : 0;
+  // 第二轮：把「字节最大的字段」往下拆一层，再拆一层（省几轮往返）。
+  //   ★ 按**字节**而不是节点选：这一层要找的是几百 MB 的 typed array 归属，
+  //     节点多但字节为 0 的（小地图稀疏位图那种）在这一层让位。
+  const byBytes = [...subAudits].sort((x, y) => y.bytes - x.bytes);
+  const top = byBytes[0];
+  subAudits2 = [];
+  drill2 = [];
+  drill1Top = top?.name ?? '';
+  drill2Top = '';
+  if (top) {
+    const v = mode[top.name];
+    if (v != null && typeof v === 'object') {
+      const b = deepAuditRoots(v as object, 900000, 12, skipAll, roots);
+      subAudits2 = b.items
+        .map((it) => ({ name: it.name, bytes: it.bytes, nodes: it.nodes }))
+        .sort((x, y) => y.bytes - x.bytes);
+      const top2 = subAudits2[0];
+      if (top2) {
+        const v2 = (v as Record<string, unknown>)[top2.name];
+        drill2Top = `${top.name}.${top2.name}`;
+        if (v2 != null && typeof v2 === 'object') {
+          // 数组（实体列表）按元素下钻：标签带上构造器名，直接看出是谁在吃字节
+          // ★ 实体表实际是 Map（bases = Map<number, EntityBase>）→ 必须先摊成对象，
+          //   否则 Object.keys(Map) 恒为空、孙层永远读 0。
+          let target: object | null = null;
+          const nameOf = (x: unknown): string => {
+            const c = (x as { constructor?: { name?: string } } | null)?.constructor?.name;
+            // ★ 名字 + 子节点数：场景对象几乎都没起名，光看 "Group" 认不出是谁；
+            //   带上 name（有的话）和 children.length（如 `Group#2401`）才能定位。
+            const nm = (x as { name?: unknown } | null)?.name;
+            const kids = (x as { children?: unknown } | null)?.children;
+            const tag = typeof nm === 'string' && nm.length > 0 ? `(${nm})` : '';
+            const n = Array.isArray(kids) ? `#${kids.length}` : '';
+            return `${c ?? '空'}${tag}${n}`;
+          };
+          if (Array.isArray(v2)) {
+            const tmp: Record<string, unknown> = {};
+            for (let i = 0; i < v2.length; i++) tmp[`${i}:${nameOf(v2[i])}`] = v2[i];
+            target = tmp;
+          } else if (v2 instanceof Map) {
+            const tmp: Record<string, unknown> = {};
+            for (const [k, val] of v2) tmp[`${String(k)}:${nameOf(val)}`] = val;
+            target = tmp;
+          } else if (v2 instanceof Set) {
+            const tmp: Record<string, unknown> = {};
+            let i = 0;
+            for (const val of v2) tmp[`${i++}:${nameOf(val)}`] = val;
+            target = tmp;
+          } else {
+            target = v2 as object;
+          }
+          if (target) {
+            const c = deepAuditRoots(target, 700000, 12, skipAll, roots);
+            drill2 = c.items
+              .map((it) => ({ name: it.name, bytes: it.bytes, nodes: it.nodes }))
+              .sort((x, y) => y.bytes - x.bytes);
+            // 第四层：把字节最大的那个实体/子对象再拆开（看清是哪个字段吃掉的）
+            drill3 = [];
+            drill3Top = '';
+            const t1 = drill2[0];
+            if (t1) {
+              const el = (target as Record<string, unknown>)[t1.name];
+              if (el != null && typeof el === 'object') {
+                const cname = (el as { constructor?: { name?: string } }).constructor?.name ?? t1.name;
+                drill3Top = cname;
+                const d = deepAuditRoots(el as object, 500000, 14, skipAll, roots);
+                drill3 = d.items
+                  .map((it) => ({ name: it.name, bytes: it.bytes, nodes: it.nodes }))
+                  .sort((x, y) => y.bytes - x.bytes);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // ⑤ 实体数组归因（2026-12-12）：单实例下钻会被**共享资产**污染——
+  //    「从这个实体出发可达多少字节」会把同兵种共用的动画帧像素/剪影纹理
+  //    在每个实体上各算一遍，于是出现"每个实体 5.7MB"的假读数。
+  //    这里改成按**真正持有者**聚合：谁对象上直接挂着 typed array 就记谁，
+  //    结果是「类名.字段 字节×实例数」——count>1 且字节大的才是每实例真开销。
+  entTally = [];
+  const em = mode.entities as unknown as { bases?: Map<number, object> } | undefined;
+  if (em?.bases instanceof Map) {
+    entTally = tallyTypedArrays(em.bases.values(), skipAll, 5, 600000).slice(0, 4);
+  }
 }
 
-registerMemProbe('模式根', () => {
+if (DEEP_AUDIT) registerMemProbe('模式根', () => {
   const now = performance.now();
   if (now - modeRootAt > 10000) {
     modeRootAt = now;
@@ -182,6 +315,9 @@ registerMemProbe('模式根', () => {
   }
   return modeRootBytes;
 });
+// ★ 以下计数探针全部依赖深遍历 ⇒ 只在 `?mem` 下注册。
+//   不注册的话 `计数` 整行不会出现（VramHud 见空数组就跳过），常态零开销。
+if (DEEP_AUDIT) {
 registerMemCounter('根节点', () => modeRootNodes);
 registerMemCounter('根截断', () => modeRootTrunc);
 // 前 6 大子系统：标签 = 字段名 + 字节；数值 = 节点数（对象个数）
@@ -196,7 +332,58 @@ for (let i = 0; i < 6; i++) {
     },
   );
 }
+// 字节最大字段的内部拆分（标签 = 字段.子字段 + 字节）
+for (let i = 0; i < 4; i++) {
+  const slot = i;
+  registerMemCounter(
+    `子${slot + 1}`,
+    () => subAudits2[slot]?.nodes ?? 0,
+    () => {
+      const s = subAudits2[slot];
+      return s ? `${drill1Top}.${s.name} ${(s.bytes / 1048576).toFixed(1)}MB` : `子${slot + 1}`;
+    },
+  );
+}
+// 再下一层（标签 = 字段.子字段.孙字段 + 字节）
+for (let i = 0; i < 3; i++) {
+  const slot = i;
+  registerMemCounter(
+    `孙${slot + 1}`,
+    () => drill2[slot]?.nodes ?? 0,
+    () => {
+      const s = drill2[slot];
+      return s ? `${drill2Top}.${s.name} ${(s.bytes / 1048576).toFixed(1)}MB` : `孙${slot + 1}`;
+    },
+  );
+}
+// 第四层：单个实体内部（标签 = 类名.字段 + 字节）
+for (let i = 0; i < 4; i++) {
+  const slot = i;
+  registerMemCounter(
+    `曾${slot + 1}`,
+    () => drill3[slot]?.nodes ?? 0,
+    () => {
+      const s = drill3[slot];
+      return s ? `${drill3Top}.${s.name} ${(s.bytes / 1048576).toFixed(1)}MB` : `曾${slot + 1}`;
+    },
+  );
+}
 
+
+// ★ 实体数组归因（`类名.字段 字节×实例数`）：孙/曾两层是"单实例可达"口径，
+//   会被共享资产污染；这一行按「谁对象上直接挂着 typed array」聚合 ⇒
+//   count>1 且字节大的项才是**每实例真开销**（例如 `SentinelAlly._shdBase 2.1MB×17`）。
+registerMemCounter(
+  '实体数组',
+  () => entTally[0]?.count ?? 0,
+  () => {
+    if (entTally.length === 0) return '实体数组';
+    return entTally
+      .map((t) => `${t.path} ${(t.bytes / 1048576).toFixed(1)}MB×${t.count}`)
+      .join('  ');
+  },
+);
+}
 
 // ============================================================
 // 启动引导
@@ -648,16 +835,37 @@ async function boot() {
   applySettingsVisible();
 
   // ★ 帧率技术统计（FPS / 帧时峰值 / 主渲染器绘制调用与三角数 / 更新与渲染耗时）
+  // ★★ 换行（2026-12-12 用户反馈"看不到内存那行了"）：原来是 `white-space:pre`，
+  //   而 HUD 是**右对齐**在右上角的 —— 长行（几何拆/纹理拆/计数，带探针标签能有
+  //   几百字符）不折行就一路往左伸，超出屏幕的部分直接被裁掉，
+  //   于是"整行消失"（内存那行最长，最先没）。
+  //   改成 pre-wrap + max-width + overflow-wrap：保留我发的 \n，超宽自动折行。
   const fpsEl = document.createElement('div');
   fpsEl.style.cssText =
     'color:#9fe8ff;background:rgba(0,0,0,0.55);'
-    + 'padding:6px 10px;font:13px Consolas,monospace;white-space:pre;border-radius:6px';
+    + 'padding:6px 10px;font:13px Consolas,monospace;white-space:pre-wrap;'
+    + 'overflow-wrap:anywhere;max-width:calc(100vw - 24px);line-height:1.35;border-radius:6px';
   fpsEl.textContent = '-- FPS';
 
   /** ★ 地形重建速率（次/秒）跨帧状态（2026-11-15「整个 chunk 都闪」取证）：
    *  挖掘重建只会改坑附近；档位换档会**整块几何全变**。
    *  看这两个速率谁在涨，就能定死闪的是哪一类。 */
   const rebuildRate = { rb: 0, detail: 0, t: performance.now() };
+  /** ★★ 增长榜快照（2026-12-12）：用户反馈「GC 后最小值一路 800→900 在爬」⇒
+   *  不是"谁最大"，而是"谁在涨"。每 ≥15s 存一版探针读数，下次报正的差额。 */
+  let probeSnap = new Map<string, number>();
+  let probeSnapAt = 0;
+  /**
+   * ★★ `?memgc` 强制 GC（2026-12-12）：回答"JS 堆 1.5GB 到底是活对象还是垃圾"。
+   *   需要 Chrome 带 `--js-flags=--expose-gc` 启动（否则 globalThis.gc 不存在，本开关静默无效）。
+   *   开了之后每次读堆前先跑一次完整 GC ⇒ HUD 的 `JS堆` 就是**真正存活**：
+   *     · 掉到 ~400MB ⇒ 之前那些是垃圾，不是泄漏，别在 JS 层面继续找；
+   *     · 仍停在 1.2GB+ ⇒ 有活引用在，按堆快照继续查。
+   *   ★ 2s 节流：完整 GC 是同步的、几十到上百 ms，每次刷新都做会把帧率打坏。
+   */
+  const wantGc = new URLSearchParams(location.search).has('memgc');
+  const gcFn = (globalThis as { gc?: () => void }).gc;
+  let lastGcAt = 0;
   hudWrap.prepend(fpsEl);
 
   /** 帧率统计窗口（0.25s 聚合一次；_FPS_HUD=false 可隐藏文本） */
@@ -854,6 +1062,21 @@ async function boot() {
           vramScanSceneGeo = vramGeoStats.total;
           vramTexStats = walkTextureStats(scene);
         }
+        // ★ ?memgc：读堆之前强制一次完整 GC（2s 节流）⇒ JS堆 = 真正存活
+        if (wantGc && gcFn && _tR - lastGcAt > 2000) { lastGcAt = _tR; gcFn(); }
+        // ★★ 增长榜：只报**净增**（≥15s 窗口、单项 ≥256KB）。
+        //   常驻大项（资产/烘焙缓存）一直就在，涨不涨才是泄漏判据。
+        const probesNow = memProbes();
+        const growth: { name: string; bytes: number }[] = [];
+        if (probeSnapAt > 0 && _tR - probeSnapAt >= 15000) {
+          for (const p of probesNow) {
+            const d = p.bytes - (probeSnap.get(p.name) ?? p.bytes);
+            if (d > 262144) growth.push({ name: p.name, bytes: d });
+          }
+          growth.sort((a, b) => b.bytes - a.bytes);
+          probeSnap = new Map(probesNow.map((p) => [p.name, p.bytes]));
+          probeSnapAt = _tR;
+        }
         if ((globalThis as { __PP_FPS_HUD?: boolean }).__PP_FPS_HUD !== false) {
           fpsEl.textContent =
             `${(fpsFrames / fpsAcc).toFixed(1)} FPS   ${((fpsAcc / fpsFrames) * 1000).toFixed(1)} ms (峰值 ${(fpsWorstMs * 1000).toFixed(0)})\n`
@@ -863,7 +1086,8 @@ async function boot() {
               tex: vramTexStats ?? undefined,
               ...(() => { const s = incrementalCacheStats(); return { geoCacheBytes: s.bytes, geoCacheCount: s.count }; })(),
               workerMem: workerMemTotals(),
-              cpuProbes: memProbes(),
+              cpuProbes: probesNow,
+              cpuGrowth: growth,
               cpuCounters: memCounters(),
             }) + '\n'
             + `更新 ${(updMsSum / fpsFrames).toFixed(2)} ms(峰 ${updMaxMs.toFixed(0)})   渲染 ${(rendMsSum / fpsFrames).toFixed(2)} ms(峰 ${rendMaxMs.toFixed(0)})\n`
@@ -876,6 +1100,9 @@ async function boot() {
             + `数据面 ${(wpSwarmSum / fpsFrames).toFixed(2)}  指挥链(引擎+队长核+战术) ${(wpEngineSum / fpsFrames).toFixed(2)}  挖改通知 ${worldPerf.digNoteMs.toFixed(1)}ms 工事重建 ${worldPerf.holeRebuildMs.toFixed(0)}ms\n`
             + `区块拆 前段 ${(wpPreSum / fpsFrames).toFixed(2)} 世界 ${(wpWorldSum / fpsFrames).toFixed(2)} 管线 ${(cuSum.total / fpsFrames).toFixed(2)} 帧首杂 ${(cuSum.head / fpsFrames).toFixed(2)}\n`
             + `管线拆 水巡检 ${(cuSum.waterTier / fpsFrames).toFixed(2)} 水重建 ${(cuSum.waterRebuild / fpsFrames).toFixed(2)} 坑 ${(cuSum.patch / fpsFrames).toFixed(2)} 同步 ${(cuSum.sync / fpsFrames).toFixed(2)} 预烘 ${(cuSum.prefetch / fpsFrames).toFixed(2)} 装配 ${(cuSum.drain / fpsFrames).toFixed(2)} 分区 ${(cuSum.ground / fpsFrames).toFixed(2)} 装饰 ${(cuSum.decor / fpsFrames).toFixed(2)} 粗块 ${(cuSum.coarse / fpsFrames).toFixed(2)} LOD ${(cuSum.lod / fpsFrames).toFixed(2)} 封存 ${(cuSum.sweep / fpsFrames).toFixed(2)}\n`
+            + (decodeStats.length > 0
+              ? `解码 ${decodeStats.map((s) => `${s.name.replace(/\.(ftx3|scene)\.(gz|zip)$/, '').slice(0, 6)} ${(s.peak / 1048576).toFixed(0)}/${(s.keep / 1048576).toFixed(0)}`).join('  ')}\n`
+              : '')
             + (inWorldEnv
               ? `实体数 ${worldPerf.nBases} (敌 ${worldPerf.nEnemies} 代理 ${worldPerf.nAgents} 掩体 ${worldPerf.nCovers} 机 ${worldPerf.nDrones})  重建 ${rbRate.toFixed(1)}/s 换档 ${dtRate.toFixed(1)}/s  收尾 ${worldPerf.dockMs.toFixed(0)}/布置 ${worldPerf.planMs.toFixed(0)}/选点 ${worldPerf.pickMs.toFixed(0)}ms  `
                 + `刚体记录 ${worldPerf.nEntities} = 地形 ${worldPerf.nGround} + 装饰/友军 ${worldPerf.nDecor}`

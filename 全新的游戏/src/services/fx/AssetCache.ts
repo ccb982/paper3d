@@ -36,12 +36,64 @@ function bundleKey(url: string, opts?: LoadOptions): string {
     + `&verifyHashes=${opts?.verifyHashes ? 1 : 0}`;
 }
 
+/** 取文件名（日志用） */
+function shortName(url: string): string {
+  const s = url.split('/').pop() ?? url;
+  return decodeURIComponent(s);
+}
+
+/**
+ * ★ 解码采样结果（HUD「解码」行直接读它）：
+ *   用户通常只贴 HUD、不开控制台，所以这份数据必须能出现在 HUD 上。
+ *   每项 = 某次解包的「期间峰值 / 结束后保留」（字节）。
+ */
+export const decodeStats: { name: string; peak: number; keep: number }[] = [];
+
+/**
+ * ★★ 解码期堆峰值采样（2026-12-12）：查"基地模式 32 个三角形、可达 25MB，
+ *  JS 堆却是 1.7GB"。
+ *
+ * 为什么必须单独量峰值：HUD 读的是 `usedJSHeapSize` 的**当前值**，而解包一个
+ * FTX/scene 包时会在中间生成**整帧原尺寸的像素拷贝**（getImageData / ImageBitmap /
+ * 合成画布），解包结束就全变成孤儿。桌面 V8 堆上限 4GB、离顶很远 ⇒ 它**不回收**，
+ * 这些孤儿就一直躺在堆里，表现为"什么都没加载，堆已经 1.7GB"。
+ *
+ * 做法：加载期间每 50ms 取一次堆读数（只在启动期跑十几次，开销可忽略），
+ * 结束后打一行：
+ *   [MEM] 维维美.ftx3.gz 峰值 1740MB 保留 58MB
+ * 峰值 ≫ 保留 ⇒ 那一步就是垃圾的来源；两者接近 ⇒ 这块资产是真占内存。
+ */
+function trackHeap<T>(label: string, p: Promise<T>): Promise<T> {
+  const m = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+  if (!m) return p;
+  let peak = m.usedJSHeapSize;
+  const id = setInterval(() => {
+    if (m.usedJSHeapSize > peak) peak = m.usedJSHeapSize;
+  }, 50);
+  const done = (): void => {
+    clearInterval(id);
+    const keep = m.usedJSHeapSize;
+    const i = decodeStats.findIndex((s) => s.name === label);
+    const rec = { name: label, peak, keep };
+    if (i >= 0) decodeStats[i] = rec;
+    else decodeStats.push(rec);
+    console.log(
+      `[MEM] ${label} 峰值 ${(peak / 1048576).toFixed(0)}MB`
+      + ` 保留 ${(keep / 1048576).toFixed(0)}MB`,
+    );
+  };
+  return p.then(
+    (v) => { done(); return v; },
+    (e) => { done(); throw e; },
+  );
+}
+
 /** 按 URL + baseFormat 缓存加载 FTX 纹理包（同一 key 只解包一次） */
 export function loadFtxCached(url: string, opts?: FtxLoadOptions): Promise<FtxAsset> {
   const key = ftxKey(url, opts);
   let p = ftxCache.get(key);
   if (!p) {
-    p = FtxAsset.load(normalizeUrl(url), opts);
+    p = trackHeap(shortName(url), FtxAsset.load(normalizeUrl(url), opts));
     p.catch(() => ftxCache.delete(key));
     ftxCache.set(key, p);
   }
@@ -53,7 +105,7 @@ export function loadAssetCached(url: string, opts?: LoadOptions): Promise<Asset>
   const key = bundleKey(url, opts);
   let p = bundleCache.get(key);
   if (!p) {
-    p = Asset.load(normalizeUrl(url), opts);
+    p = trackHeap(shortName(url), Asset.load(normalizeUrl(url), opts));
     p.catch(() => bundleCache.delete(key));
     bundleCache.set(key, p);
   }

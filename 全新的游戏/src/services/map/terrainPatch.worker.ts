@@ -11,7 +11,7 @@ import {
   computeTableGeometry, incrementalDropCache, dropPatchSourceCache, warmBaseCache,
   type PatchGeomResult,
 } from "./PatchCompute";
-import { setGeometryCacheWindow } from "./IncrementalGeometry";
+import { setGeometryCacheWindow, dropBaseChunk } from "./IncrementalGeometry";
 import { CHUNK_SIZE } from "./ChunkGenerator";
 
 interface PatchChunkMsg {
@@ -75,6 +75,13 @@ ctx.onmessage = (ev: MessageEvent) => {
   if (type === "clearCache") {
     incrementalDropCache();
     dropPatchSourceCache();
+    return;
+  }
+  // ★ 按块释放基座缓存（2026-12-12 内存取证）：chunk 销毁时广播 ⇒ worker 侧
+  //   不再替"已经走远的块"留着基座几何（实测 5.2MB/chunk，W缓存封顶 235MB）。
+  if (type === "dropChunk") {
+    const m = ev.data as { seed: number; cx: number; cz: number };
+    dropBaseChunk(m.seed, m.cx, m.cz);
     return;
   }
   // ★ 缓存窗口（2026-11-14「只存舰船周围的 chunk」）：主线程每次跨 chunk 广播一次

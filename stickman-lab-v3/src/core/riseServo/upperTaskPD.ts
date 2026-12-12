@@ -81,7 +81,7 @@ export class UpperTaskPD {
         const baseOn = envN('SQC_UPPER_BASE_ON', 1) !== 0;
         const spinePairOn = n !== 'neck' && envN('SQC_SPINE_PAIR', 0) === 1 && (ax === 0 || envN('SQC_SPINE_PAIR_ALL', 0) === 1);
         if (baseOn && base !== 0 && !spinePairOn) {
-          propose({ dof: i, kind: 'ext', pri: PRI.servo, channel: 'support', tau: base, src: 'squat.upperBase' });
+          propose({ dof: i, kind: 'ext', pri: PRI.servo, channel: 'support', tau: base, src: 'stage1.upperBase' });
         }
         if (baseOnly) continue;
         if (spinePairOn) {
@@ -93,7 +93,7 @@ export class UpperTaskPD {
           };
           const m = spinePair(w, `${n}:${ax}`).step(d.angle, d.vel, w.dt, cfg);
           if (Math.abs(m.torque) > 1e-6) {
-            propose({ dof: i, kind: 'ext', pri: PRI.servo, channel: 'support', tau: m.torque, src: 'squat.spinePair' });
+            propose({ dof: i, kind: 'ext', pri: PRI.servo, channel: 'support', tau: m.torque, src: 'stage2.spinePair' });
           }
           continue;
         }
@@ -120,7 +120,7 @@ export class UpperTaskPD {
           right = clamp(right + hCorr, -d.tauMax, d.tauMax);
         }
         if (right !== 0) {
-          propose({ dof: i, kind: 'ext', pri: PRI.servo, channel: 'active', tau: right, src: 'squat.upperRighting' });
+          propose({ dof: i, kind: 'ext', pri: PRI.servo, channel: 'active', tau: right, src: 'stage2.upperRighting' });
         }
       }
     }

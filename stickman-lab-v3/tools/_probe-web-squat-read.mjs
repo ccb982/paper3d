@@ -93,12 +93,20 @@ const pick = () => {
     hip2d: full('hip_l', 2), knee2d: full('knee_l', 2), foot2d: full('foot_l', 2),
     hip2R: frameOf('hip_r', 2), knee2R: frameOf('knee_r', 2), hip2dR: full('hip_r', 2), knee2dR: full('knee_r', 2),
     foot2dL: full('foot_l', 2), foot2dR: full('foot_r', 2),
+    hip2allL: allOf('hip_l', 2), hip2allR: allOf('hip_r', 2),
+    hip2wL: writerOf('hip_l', 2), hip2wR: writerOf('hip_r', 2),
+    execDetail: g.__SQC_EXEC_DETAIL ?? null,
+    hip2cmdL: (g.__SQC_PD_COMMAND ?? {})['hip_l'] ?? null,
+    hip2cmdR: (g.__SQC_PD_COMMAND ?? {})['hip_r'] ?? null,
+    hip2splitL: (g.__PD_SPLIT ?? {})['hip_l/2'] ?? null,
+    hip2splitR: (g.__PD_SPLIT ?? {})['hip_r/2'] ?? null,
     foot2wL: writerOf('foot_l', 2), foot2wR: writerOf('foot_r', 2),
     foot2allL: allOf('foot_l', 2), foot2allR: allOf('foot_r', 2),
     cmdPd: g.__SQC_CMD_PD ?? null,
     stage1Ext: g.__SQC_STAGE1_EXT ?? null,
     stage1Own: g.__SQC_STAGE1_OWN ?? null,
     wb: g.__SQC_STAGE1_WB ?? null,
+    stage1Use: g.__SQC_USE_STAGE1 ?? null,
     fzBudget: g.__FZ_BUDGET ?? null,
     supportQp: g.__SQC_SUPPORT_QP ?? null,
     contactWrench: g.__SQC_CONTACT_WRENCH ?? null,
@@ -144,7 +152,10 @@ while (Date.now() - start < DURATION) {
     if (s.hip2d || s.knee2d) console.log(`FRC W=${wall.toFixed(2)} t=${s.t.toFixed(2)} hipL=${JSON.stringify({tgt:s.hip2f?.qRef,kp:s.hip2f?.kp,drv:s.hip2f?.drv,ap:s.hip2d?.ap,cmd:s.hip2d?.cmd,sat:s.hip2d?.sat,ff:s.hip2d?.ff})} kneeL=${JSON.stringify({tgt:s.knee2f?.qRef,kp:s.knee2f?.kp,drv:s.knee2f?.drv,ap:s.knee2d?.ap,cmd:s.knee2d?.cmd,sat:s.knee2d?.sat,ff:s.knee2d?.ff})} hipR=${JSON.stringify({tgt:s.hip2R?.qRef,kp:s.hip2R?.kp,drv:s.hip2R?.drv,ap:s.hip2dR?.ap,cmd:s.hip2dR?.cmd,sat:s.hip2dR?.sat,ff:s.hip2dR?.ff})} kneeR=${JSON.stringify({tgt:s.knee2R?.qRef,kp:s.knee2R?.kp,drv:s.knee2R?.drv,ap:s.knee2dR?.ap,cmd:s.knee2dR?.cmd,sat:s.knee2dR?.sat,ff:s.knee2dR?.ff})} fz=${s.feet?.map((f)=>f.fz).join('/')}`);
     if (s.hipCorrDbg || s.hip0ComDbg) console.log(`CORR W=${wall.toFixed(2)} hip=${JSON.stringify(s.hipCorrDbg)} hip0=${JSON.stringify(s.hip0ComDbg)}`);
     console.log(`FOOT W=${wall.toFixed(2)} t=${s.t.toFixed(2)} L=${JSON.stringify(s.foot2dL)} R=${JSON.stringify(s.foot2dR)} w=${s.foot2wL}/${s.foot2wR} allL=${JSON.stringify(s.foot2allL)} allR=${JSON.stringify(s.foot2allR)}`);
+    console.log(`HIP W=${wall.toFixed(2)} t=${s.t.toFixed(2)} w=${s.hip2wL}/${s.hip2wR} allL=${JSON.stringify(s.hip2allL)} allR=${JSON.stringify(s.hip2allR)} splitL=${JSON.stringify(s.hip2splitL)} splitR=${JSON.stringify(s.hip2splitR)} cmdL=${JSON.stringify(s.hip2cmdL)} cmdR=${JSON.stringify(s.hip2cmdR)}`);
+    if (s.execDetail) console.log(`EXEC W=${wall.toFixed(2)} t=${s.t.toFixed(2)} hipL=${JSON.stringify(s.execDetail['hip_l/2'])} hipR=${JSON.stringify(s.execDetail['hip_r/2'])}`);
     if (s.stage1Own) console.log(`OWN W=${wall.toFixed(2)} ${JSON.stringify(s.stage1Own)}`);
+    if (s.stage1Use) console.log(`USE W=${wall.toFixed(2)} ${JSON.stringify(s.stage1Use)}`);
     if (s.wb) console.log(`WB W=${wall.toFixed(2)} ${JSON.stringify(s.wb)}`);
     console.log(`AX W=${wall.toFixed(2)} t=${s.t.toFixed(2)} hip1=${JSON.stringify(s.hip1d)} knee1=${JSON.stringify(s.knee1d)} foot1=${JSON.stringify(s.foot1d)}`);
     console.log(`LEG W=${wall.toFixed(2)} t=${s.t.toFixed(2)} hip2=${JSON.stringify(s.hip2f ?? s.hip2d)} knee2=${JSON.stringify(s.knee2f ?? s.knee2d)} foot2=${JSON.stringify(s.foot2f ?? s.foot2d)} | w=${s.hip2w}/${s.knee2w}/${s.foot2w}`);

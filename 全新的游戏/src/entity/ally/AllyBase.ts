@@ -36,6 +36,18 @@ export interface AllyOptions extends Omit<EntityBaseOptions, 'kind'> {
 
 /** 攻击瞄准高度：敌人身体（脚部 + 0.9m 躯干），不追脚、不擦角 */
 export const ALLY_ATTACK_AIM_Y = 0.9;
+
+/**
+ * ★★ 共享剪影合成缓冲（2026-12-12 内存修正）。
+ *   合成结果只取决于「资产前 3 帧的 alpha + frame0 的 bbox」——与实体身份 /
+ *   位置 / 血量全无关 ⇒ 同一兵种的 N 个友军本该共用一份。
+ *   ★ 原实现每个友军各持一份 `Float32Array(W*H*4)`（441×300×4 ≈ **2.1MB/实体**），
+ *     而下游 `extractSilhouette` 只把它压成 20px 宽的影子剪影（远处 8px）
+ *     ⇒ 纯白占。改为：① 按资产共享（WeakMap 键 = FrameAssetSource）；
+ *     ② 存储降为 RGBA8（只读 alpha，float 完全没必要）⇒ 单份 2.1MB → 0.53MB。
+ *   所有权：归本缓存常驻（键随资产一起回收），实体 dispose 不得释放。
+ */
+const _shdBaseCache = new WeakMap<object, { width: number; height: number; data: Uint8Array }>();
 /** 激光音效的听距（米；玩家超出这个距离就不响） */
 const LASER_SFX_RANGE = 40;
 
@@ -265,22 +277,23 @@ export abstract class AllyBase extends EntityBase {
   }
 
   /** ★ 剪影源：多层（主体 + 双翼）alpha 按各自 bbox 合成到整画布 →
-   *  影子包含翅膀，不再只有主体轮廓。一次性构建（引用稳定 → 零重采）。 */
-  private _shdBase: { width: number; height: number; data: Float32Array } | null = null;
+   *  影子包含翅膀，不再只有主体轮廓。合成结果**按资产共享**（见 _shdBaseCache），
+   *  引用稳定 → SilhouetteShadow 侧零重采。 */
   protected override getShadowFrameData(): ShadowFrameSource | null {
     const source = this.anim?.source as unknown as {
       getFtxFrame?: (i: number) => { bbox: { x: number; y: number; w: number; h: number } } | null;
       getFramePair?: (i: number) => { base?: { image?: unknown } } | null;
     } | null;
     if (!source?.getFtxFrame || !source.getFramePair) return null;
-    if (this._shdBase) return { base: this._shdBase };
+    const cached = _shdBaseCache.get(source);
+    if (cached) return { base: cached };
 
     const f0 = source.getFtxFrame(0);
     if (!f0) return null;
     // 画布尺寸（与渲染器同源：frame0 的 width/height）
     const W = (f0 as { width?: number }).width ?? 441;
     const H = (f0 as { height?: number }).height ?? 300;
-    const data = new Float32Array(W * H * 4);
+    const data = new Uint8Array(W * H * 4);
     for (let i = 0; i < 3; i++) {
       const f = source.getFtxFrame(i);
       const img = source.getFramePair(i)?.base?.image as { width?: number; height?: number; data?: Float32Array | Uint8Array } | undefined;
@@ -293,12 +306,13 @@ export abstract class AllyBase extends EntityBase {
           const a = img.data[(y * bw + x) * 4 + 3] * aScale;
           if (a <= 0.5) continue;
           const px = f.bbox.x + x, py = f.bbox.y + y;
-          if (px >= 0 && py >= 0 && px < W && py < H) data[(py * W + px) * 4 + 3] = a;
+          if (px >= 0 && py >= 0 && px < W && py < H) data[(py * W + px) * 4 + 3] = Math.round(a * 255);
         }
       }
     }
-    this._shdBase = { width: W, height: H, data };
-    return { base: this._shdBase };
+    const base = { width: W, height: H, data };
+    _shdBaseCache.set(source, base);
+    return { base };
   }
 
   override dispose(): void {

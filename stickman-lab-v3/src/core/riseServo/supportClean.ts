@@ -91,7 +91,9 @@ export function supportClean(ctx: ServoRefs, side: 'l' | 'r'): void {
   // ★ 2026-10-17 合并：trunkClean 已并入本写手（ARM_AXES 含脊柱/颈）——不再调用独立写手
   const e = envOf();
   // Stage1 WB 接管时，这个旧支撑写手不能再写髋/膝/踝/脊柱，否则同一 DOF 多个 writer。
-  const st1Owner = (globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1
+  const riseOwned = !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF);
+  const st1Owner = riseOwned
+    && (globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1
     && String((e as { SQC_STAGE1_OWNER?: string }).SQC_STAGE1_OWNER ?? '1') !== '0';
   // 支撑模式：双支撑（both/none）两腿都是支撑腿；单腿（l/r）只有支撑侧（对侧=摆动）
   const mode = ctx.bal.supportState.mode;

@@ -669,6 +669,18 @@ export class WorldMode implements IGameMode {
       },
       // ★ 远处 chunk 封存：停用/恢复刚体（保留对象，回程零重建）
       setBodyEnabled: (id, enabled) => this.physics?.setBodyEnabled(id, enabled),
+      // ★ 封存时把地形分区 collider 从物理世界摘掉（2026-12-12 内存取证）：
+      //   分区 trimesh 在 Rapier 里约 0.5MB/个 × 9 分区 ≈ 5MB/chunk，
+      //   而"玩家靠近才补建"的分区补建后从不回收 ⇒ 物理世界只增不减。
+      //   刚体保留（句柄不丢），回程由 ChunkManager 逐分区重建。
+      removeTileColliders: (id) => { this.physics?.removeTileColliders(id); },
+      // ★ 封存锚点 = 舰船所在 chunk（2026-12-12 内存取证，用户定"只封存舰船周围"）：
+      //   玩家走过、且不在舰船保留区的地方直接销毁 ⇒ 内存不随行走距离增长。
+      parkAnchorChunk: () => {
+        const s = this.ship?.position;
+        if (!s) return null;
+        return { cx: Math.floor(s.x / CHUNK_SIZE), cz: Math.floor(s.z / CHUNK_SIZE) };
+      },
       // ★ 装饰物碰撞体：fixed cuboid（挡住玩家/子弹；y 为体积中心）
       //   ★ 同步登记 JS 空间索引（角色静态推挤不再走 rapier 查询）
       createPropBody: (x, y, z, r, h) => {

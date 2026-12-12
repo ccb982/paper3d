@@ -25,6 +25,7 @@ import { allocateContactWrench, type ContactFootDomain } from './contactWrenchAl
 import type { FootLoadPlan } from './footLoadAllocator';
 
 const _qRefHist = new WeakMap<World, { t: number; qRef: Float64Array; qd: Float64Array }>();
+const _footForceI = new WeakMap<World, { l: number; r: number; t: number }>();
 
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
@@ -622,13 +623,16 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
   }
   const wbSupportOn = num('SQC_STAGE1_WB_SUPPORT', 1) !== 0;
   if (wbSupportOn) {
+    const riseContactOwner = !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF);
     const domains: ContactFootDomain[] = st.feet.map((f) => {
       const body = w.body.indexByKey.get(`foot_${f.side}`) ?? -1;
       return {
         side: f.side, body, footX: f.footX, footZ: f.footZ, footY: f.footY,
         minX: f.supportMinX, maxX: f.supportMaxX, minZ: f.supportMinZ, maxZ: f.supportMaxZ,
         mu: Math.abs(num('SQC_SUPPORT_MU', 0.7)), fzMax: Math.max(1, w.sk.massTotal * 9.81),
-        active: body >= 0 && (f.contact || f.fz > Math.max(5, 0.005 * w.sk.massTotal * 9.81)),
+        // rise 双支撑：RiseCommand 接管期间期望接触始终保留双脚；
+        // Stage0 airborne 只表示 actual，不删除期望接触。
+        active: body >= 0 && (riseContactOwner || f.state !== 'airborne'),
       };
     });
     // 接触 wrench 由期望接触/CoP 分配；关节力矩由 floating-base ID 用期望 qdd 计算。
@@ -642,15 +646,39 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
       fz: 0,
       copX, copZ,
     });
-    const contacts: FloatingContact[] = alloc.contacts.map((c) => ({
+    const hand = (globalThis as { __SQC_RISE_HANDOFF?: {
+      applied?: number[];
+      torques?: Record<string, number>;
+      support?: Record<string, number>;
+      fzL?: number; fzR?: number; copL?: number; copR?: number; copZL?: number; copZR?: number;
+    } }).__SQC_RISE_HANDOFF;
+    let contacts: FloatingContact[] = alloc.contacts.map((c) => ({
       body: c.body, x: c.x, y: c.y, z: c.z,
       fx: c.fx, fy: c.fy, fz: c.fz, tx: 0, ty: 0, tz: 0,
       halfX: 0.08, halfZ: 0.04, mu: c.mu, fzMin: 0,
     }));
+    // contact source 是单一决策：allocator 只要不是“2 脚且 feasible”，
+    // 就整体替换成 handoff 的双脚 contact，不保留单脚解。
+    let contactSource: 'alloc' | 'handoff' | 'none' = contacts.length === 2 && alloc.feasible ? 'alloc' : 'none';
+    if (contactSource === 'none' && hand && (hand.fzL ?? 0) > 5 && (hand.fzR ?? 0) > 5) {
+      contacts = [];
+      contactSource = 'handoff';
+      for (const side of ['l', 'r'] as const) {
+        const body = w.body.indexByKey.get(`foot_${side}`);
+        if (body === undefined) continue;
+        const p = w.body.bodies[body]!.translation();
+        const fz = side === 'l' ? hand.fzL! : hand.fzR!;
+        const cx = side === 'l' ? (hand.copL ?? p.x) : (hand.copR ?? p.x);
+        const cz = side === 'l' ? (hand.copZL ?? p.z) : (hand.copZR ?? p.z);
+        contacts.push({ body, x: cx, y: p.y, z: cz, fx: 0, fy: fz, fz: 0, tx: 0, ty: 0, tz: 0, halfX: 0.08, halfZ: 0.04, mu: 0.7, fzMin: 0 });
+      }
+    }
     const riseRef = (globalThis as { __SQR_RISE_REF?: { qRef?: Float64Array; active?: number } }).__SQR_RISE_REF;
     const nDof = w.body.dofs.length;
     const qdd = new Array<number>(6 + nDof).fill(0);
     let qddPeak = 0;
+    let qddSpineDbg: { q: number; prev: number; qd: number; acc: number; raw: number } | null = null;
+    const spineI = w.body.dofByName('spine1', 2);
     if (riseRef?.active === 1 && riseRef.qRef) {
       const prev = _qRefHist.get(w);
       if (prev) {
@@ -660,8 +688,10 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
           if (!Number.isFinite(q)) continue;
           const qd = (q - (prev.qRef[i] ?? q)) / dtRef;
           const acc = (qd - (prev.qd[i] ?? 0)) / dtRef;
+          const raw = acc;
           qdd[6 + i] = Math.max(-6, Math.min(6, acc));
           qddPeak = Math.max(qddPeak, Math.abs(qdd[6 + i]!));
+          if (i === spineI) qddSpineDbg = { q: q, prev: prev.qRef[i] ?? q, qd, acc: qdd[6 + i]!, raw };
         }
       }
       const qdNext = new Float64Array(nDof);
@@ -677,28 +707,114 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
     // baseCorrect: 由 qdd_ref 的 floating-base 方程反解脚端 contact wrench，
     // 同一套 qdd/CoM 同时决定 contact 和 τ，而不是 target fz/CoP 单独分配。
     const fb = contacts.length > 0 ? solveFloatingBaseId({ w, qdd, contacts, baseCorrect: true, baseWeight: Math.abs(num('SQC_STAGE1_WB_BASE_W', 1000)), ankleWeight: Math.abs(num('SQC_STAGE1_WB_ANKLE_W', 0.2)), pressureWeight: Math.abs(num('SQC_STAGE1_WB_PRESSURE_W', 20)) }) : null;
-    if (fb?.feasible) {
+    const handAt = (name: string, axis = 2): number => {
+      const i = w.body.dofByName(name, axis);
+      return i >= 0 ? (hand?.applied?.[i] ?? 0) : 0;
+    };
+    const handFoot = (name: string): number => {
+      const v = hand?.support?.[name] ?? hand?.torques?.[name];
+      return Number.isFinite(v) ? v! : handAt(name);
+    };
+    const stage1Valid = contactSource !== 'none' && contacts.length === 2 && !!fb?.feasible;
+    if (stage1Valid) {
       const tq = (name: string, axis = 2): number => {
         const i = w.body.dofByName(name, axis);
         return i >= 0 ? (fb.tau[i] ?? 0) : 0;
       };
       command.hipL = tq('hip_l');
       command.hipR = tq('hip_r');
-      // Stage1 contact wrench 必须执行到脚端：ankle ff 用 floating-base ID 的输出，
-      // 不再让旧 support6dTau 的脚端力单独跑。
-      command.footL[2] = tq('foot_l');
-      command.footR[2] = tq('foot_r');
+      // 真正的脚端接触力闭环：fzTarget - fzActual → 期望 contact wrench
+      // → 支撑腿 Jacobian/ID → ankle torque（同一个 stage1.foot2 writer）。
+      const mg = w.sk.massTotal * 9.81;
+      const fzK = Math.abs(num('SQC_STAGE1_FOOT_FZ_KP', 0.35));
+      const fzCap = 0.6 * mg;
+      const copK = Math.abs(num('SQC_STAGE1_FOOT_COP_KP', 0.25));
+      const forceLeg = (side: 'l' | 'r', fzTgt: number, copX: number, copZ: number): { hip: number; knee: number; ankle: number; fzCmd: number } => {
+        const f = w.body.indexByKey.get(`foot_${side}`);
+        const fi = w.body.dofByName(`foot_${side}`, 2);
+        const hi = w.body.dofByName(`hip_${side}`, 2);
+        const kneeI = w.body.dofByName(`knee_${side}`, 2);
+        if (f === undefined || fi < 0) return { hip: 0, knee: 0, ankle: 0, fzCmd: 0 };
+        const p = w.body.bodies[f]!.translation();
+        const sf = side === 'l' ? st.feet[0] : st.feet[1];
+        const fzAct = sf?.fz ?? 0;
+        let stI = _footForceI.get(w);
+        if (!stI) { stI = { l: 0, r: 0, t: w.clock }; _footForceI.set(w, stI); }
+        const dtI = Math.max(1e-4, Math.min(0.05, w.clock - stI.t));
+        stI.t = w.clock;
+        const eFz = fzTgt - fzAct;
+        const iRaw = (side === 'l' ? stI.l : stI.r) + eFz * dtI;
+        const iCap = 1.5 * mg;
+        const iUse = Math.max(-iCap, Math.min(iCap, iRaw));
+        if (side === 'l') stI.l = iUse; else stI.r = iUse;
+        const kiFz = Math.abs(num('SQC_STAGE1_FOOT_FZ_KI', 0.20));
+        const fzCmd = Math.max(0, Math.min(1.5 * mg, fzTgt + fzK * eFz + kiFz * iUse));
+        const cx = Math.max(sf?.supportMinX ?? (p.x - 0.06), Math.min(sf?.supportMaxX ?? (p.x + 0.06), (sf?.copX ?? copX) + copK * (copX - (sf?.copX ?? p.x))));
+        const cz = Math.max(sf?.supportMinZ ?? (p.z - 0.04), Math.min(sf?.supportMaxZ ?? (p.z + 0.04), (sf?.copZ ?? copZ) + copK * (copZ - (sf?.copZ ?? p.z))));
+        const tz = (cx - p.x) * fzCmd;
+        const mx = (cz - p.z) * fzCmd;
+        const leg = support6dTau({ w, side, x: p.x, y: p.y, z: p.z, wrench: [0, fzCmd, 0, mx, 0, tz] });
+        const at = (dof: number): number => { const k = leg.dofs.indexOf(dof); return k >= 0 ? (leg.tau[k] ?? 0) : 0; };
+        return { hip: at(hi), knee: at(kneeI), ankle: at(fi), fzCmd };
+      };
+      if (contactSource === 'handoff') {
+        command.hipL = handFoot('hip_l');
+        command.hipR = handFoot('hip_r');
+        command.kneeL = handFoot('knee_l');
+        command.kneeR = handFoot('knee_r');
+        command.footL[2] = handFoot('foot_l');
+        command.footR[2] = handFoot('foot_r');
+      } else {
+        const legL = forceLeg('l', target.fzL, target.copL, target.copZL);
+        const legR = forceLeg('r', target.fzR, target.copR, target.copZR);
+        // 整腿 contact 支撑：fz/CoP 误差 → wrench → hip/knee/ankle 分配。
+        command.hipL = legL.hip;
+        command.hipR = legR.hip;
+        command.kneeL = legL.knee;
+        command.kneeR = legR.knee;
+        command.footL[2] = legL.ankle;
+        command.footR[2] = legR.ankle;
+        (globalThis as { __SQC_STAGE1_LEG_SUPPORT?: unknown }).__SQC_STAGE1_LEG_SUPPORT = {
+          t: w.clock, l: legL, r: legR,
+        };
+      }
       command.footPdL = null;
       command.footPdR = null;
       command.trunkFf = [tq('spine1'), tq('spine2'), tq('spine3')];
+      (globalThis as { __SQC_STAGE1_FOOT_FORCE?: unknown }).__SQC_STAGE1_FOOT_FORCE = {
+        t: w.clock, fzTgtL: +target.fzL.toFixed(1), fzTgtR: +target.fzR.toFixed(1),
+        fzActL: +(st.feet[0]?.fz ?? 0).toFixed(1), fzActR: +(st.feet[1]?.fz ?? 0).toFixed(1),
+        cmdL: +command.footL[2].toFixed(1), cmdR: +command.footR[2].toFixed(1),
+        hipL: +command.hipL.toFixed(1), hipR: +command.hipR.toFixed(1),
+        kneeL: +command.kneeL.toFixed(1), kneeR: +command.kneeR.toFixed(1),
+        k: fzK, copK, src: contactSource === 'handoff' ? 'handoff' : 'force-leg',
+      };
+    } else if (hand?.applied) {
+      // Stage1 不可行：同一个 RiseCommand 保持 handoff 的 applied torque，不允许脚端变成 0。
+      command.hipL = handAt('hip_l');
+      command.hipR = handAt('hip_r');
+      command.footL[2] = handFoot('foot_l');
+      command.footR[2] = handFoot('foot_r');
+      command.footPdL = null;
+      command.footPdR = null;
+      command.trunkFf = [handAt('spine1'), handAt('spine2'), handAt('spine3')];
     }
     (globalThis as { __SQC_STAGE1_WB?: unknown }).__SQC_STAGE1_WB = {
       t: w.clock, fzTotal: totalFz, copX: +copX.toFixed(3), copZ: +copZ.toFixed(3),
       allocFeasible: alloc.feasible ? 1 : 0, allocReason: alloc.reason,
       allocResidualF: +alloc.residualForce.y.toFixed(1), allocResidualM: +alloc.residualMoment.x.toFixed(2),
-      fbFeasible: fb?.feasible ? 1 : 0,
+      fbFeasible: fb?.feasible ? 1 : 0, contactSource, stage1Valid: stage1Valid ? 1 : 0, holdHandoff: !stage1Valid && hand?.applied ? 1 : 0, contactCount: contacts.length,
       baseResidual: fb ? +fb.baseResidual.reduce((a, b) => a + Math.abs(b), 0).toFixed(2) : -1,
+      baseVec: fb ? fb.baseResidual.map((v) => +v.toFixed(1)) : null,
       qddPeak: +qddPeak.toFixed(1), qddCap: 6,
+      qddHipL: +(qdd[6 + Math.max(0, w.body.dofByName('hip_l', 2))] ?? 0).toFixed(2),
+      qddKneeL: +(qdd[6 + Math.max(0, w.body.dofByName('knee_l', 2))] ?? 0).toFixed(2),
+      qddSpine1: +(qdd[6 + Math.max(0, w.body.dofByName('spine1', 2))] ?? 0).toFixed(2),
+      qddSpineDbg, domains: domains.map((d) => ({ side: d.side, active: d.active })),
+      allocContacts: alloc.contacts.map((c) => ({ side: c.side, fz: +c.fy.toFixed(1), x: +c.x.toFixed(3), z: +c.z.toFixed(3) })),
+      fbFootL: fb ? +(fb.tau[Math.max(0, w.body.dofByName('foot_l', 2))] ?? 0).toFixed(1) : null,
+      fbFootR: fb ? +(fb.tau[Math.max(0, w.body.dofByName('foot_r', 2))] ?? 0).toFixed(1) : null,
+      cmdFootL: +command.footL[2].toFixed(1), cmdFootR: +command.footR[2].toFixed(1),
       hipL: +command.hipL.toFixed(1), hipR: +command.hipR.toFixed(1),
       kneeL: +command.kneeL.toFixed(1), kneeR: +command.kneeR.toFixed(1),
       trunk: command.trunkFf.map((v) => +v.toFixed(1)), src: 'contactAlloc+floatingBaseID(expectedQdd)',

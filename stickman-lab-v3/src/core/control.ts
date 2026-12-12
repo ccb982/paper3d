@@ -497,18 +497,36 @@ export class ControlModule {
       const SQUAT_WRITERS = new Set([
         'squat.upperBase', 'squat.upperRighting', 'squat.spinePair', 'squat.hip0', 'squat.hip1', 'squat.hip2', 'squat.knee0', 'squat.knee1', 'squat.knee2',
         'squat.footPosture', 'muscle.foot0', 'muscle.foot1', 'muscle.foot2',
+        'stage1.hip2', 'stage1.knee2', 'stage1.foot0', 'stage1.foot1', 'stage1.foot2',
+        'stage1.upperBase', 'stage2.upperRighting', 'stage2.spinePair',
       ]);
       // rise 段直接用蹲下伺服的支撑写手；不再是独立 rise Stage1。
       const RISE_SUPPORT_WRITERS = new Set([
         ...SQUAT_WRITERS,
         'supportClean', 'supportClean.arm', 'squat.risePosture',
+        'stage1.hip2', 'stage1.knee2', 'stage1.foot0', 'stage1.foot1', 'stage1.foot2',
+        'stage1.upperBase', 'stage2.upperRighting', 'stage2.spinePair',
       ]);
       const lowerExternalNow = (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD === true;
       const activeWriters = squatMode ? (squatRiseMode ? RISE_SUPPORT_WRITERS : SQUAT_WRITERS) : null;
       (globalThis as { __SQC_CONTROL_BUS?: unknown }).__SQC_CONTROL_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length };
-      const proposals = (activeWriters
+      const proposalsRaw = (activeWriters
         ? PROPOSALS.filter((p) => activeWriters.has(p.src))
-        : PROPOSALS).filter((p) => !lowerExternalNow || !/^(hip|knee|foot|ankle|spine|neck|shoulder)_/.test(this.world.body.dofs[p.dof]?.name ?? '') || !!p.src?.startsWith('lowerCommand') || (squatRiseMode && !!p.src?.startsWith('supportClean')));
+        : PROPOSALS).filter((p) => !lowerExternalNow || !/^(hip|knee|foot|ankle|spine|neck|shoulder)_/.test(this.world.body.dofs[p.dof]?.name ?? '') || !!p.src?.startsWith('lowerCommand') || (squatRiseMode && !!p.src?.startsWith('supportClean')) || !!p.src?.startsWith('stage1.') || !!p.src?.startsWith('stage2.'));
+      // Stage1 valid 后，rise-owned DOF 只允许 Stage1/Stage2 提案；旧 supportClean/risePosture/pose 一律过滤。
+      const st1OwnedOn = !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF)
+        && (globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1;
+      const proposals = proposalsRaw.filter((p) => {
+        if (!st1OwnedOn) return true;
+        const d = this.world.body.dofs[p.dof];
+        if (!d) return true;
+        const owned = (/^(hip|knee)_/.test(d.name) && d.axis === 2)
+          || (/^(foot|ankle)_/.test(d.name) && d.axis === 2)
+          || /^(spine|neck)/.test(d.name);
+        if (!owned) return true;
+        const src = p.src ?? '';
+        return src.startsWith('stage1.') || src.startsWith('stage2.');
+      });
       // ★ 2026-10-16 antiG（抗重力）：**叠加通道，不参与仲裁**——力矩物理叠加
       const antiG = new Map<number, number>();
       for (const p of proposals) {

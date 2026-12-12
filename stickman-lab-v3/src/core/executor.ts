@@ -249,7 +249,10 @@ export class Executor {
         }
       }
       // Stage1 接管后，这个 dof 只允许 Stage1/其 PD 的最终提案；pair/passive/external 旧通道全部清零。
-      if (stage1Own) { l.pair = 0; l.passive = 0; l.external = 0; t = l.cmd; }
+      // 直接用 __SQC_USE_STAGE1.use，不依赖上面 pair 块的局部布尔；handoff 后这个全局就是 owner。
+      const stage1Use = (globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1;
+      const stage1OwnedDof = stage1Use && (/^(hip_|knee_|spine|neck)_/.test(d.name) && d.axis === 2);
+      if (stage1OwnedDof) { l.pair = 0; l.passive = 0; l.external = 0; t = l.cmd; }
       if (t > d.tauMax) { t = d.tauMax; l.saturated = true; }
       else if (t < -d.tauMax) { t = -d.tauMax; l.saturated = true; }
       // ★ 被动并联（不受肌肉 τmax）：自封顶 ±τmax，加在钳位之外
@@ -260,6 +263,16 @@ export class Executor {
       t += tE;
       l.external = tE;
       l.applied = t;
+      if (/^(hip|knee|foot|ankle|spine|neck)_/.test(d.name) && d.axis === 2) {
+        const gd = globalThis as { __SQC_EXEC_DETAIL?: Record<string, unknown> };
+        gd.__SQC_EXEC_DETAIL = gd.__SQC_EXEC_DETAIL ?? {};
+        gd.__SQC_EXEC_DETAIL[`${d.name}/${d.axis}`] = {
+          cmd: +l.cmd.toFixed(2), prePair: +(l.cmd - (l.pair ?? 0)).toFixed(2),
+          pair: +(l.pair ?? 0).toFixed(2), passive: +(l.passive ?? 0).toFixed(2),
+          external: +(l.external ?? 0).toFixed(2), applied: +l.applied.toFixed(2),
+          stage1Own: stage1OwnedDof ? 1 : 0, t,
+        };
+      }
       sum += Math.abs(t);
       const impMain = t * dt;
       const jl = l.limit > d.impulseMax ? d.impulseMax : l.limit < -d.impulseMax ? -d.impulseMax : l.limit;

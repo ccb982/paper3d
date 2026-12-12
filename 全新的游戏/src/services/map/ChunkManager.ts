@@ -36,6 +36,7 @@ import {
 } from './ChunkAppearance';
 import { terrainBaker, type BakeResult } from './TerrainBaker';
 import { terrainPatch } from './TerrainPatch';
+import { ChunkPhysicsTier } from './ChunkPhysicsTier';
 import { waterSolve } from './WaterSolve'; // ★ 水体异步慢算（破坏/水体解耦）
 import { coarsePatch } from './CoarsePatch';
 import { collectPrewarmed, COARSE_CHUNK_FLAG } from './CoarsePrewarm';
@@ -331,6 +332,15 @@ export class ChunkManager {
    *    距离 > PARK_RADIUS 的结果 ⇒ 烘 ±4 的纹理/几何到不了装配，纯浪费 worker。 */
   private static readonly BUILD_RADIUS = 2;
   private static readonly PREFETCH_RADIUS = 3;
+  /**
+   * ★★ Worker 侧基座几何缓存的窗口半径（chunk 数，2026-12-13 用户定 B："按挖坑窗口裁剪"）。
+   *   背景：基座几何**每台 Worker 各持一份**（实测 ≈0.9MB/条，一条 = 一个 chunk 的 f8+f4 两档），
+   *   实测 W缓存封顶 177MB/6 台。窗口 3 环 = 49 块 × 2 档 ≈ 98 条，而条数上限只有 48
+   *   ⇒ **窗口装不下**（老坑："每跨一块就整批淘汰重算，体感 = 跨 chunk 卡"）。
+   *   收成 2 环 = 25 块 × 2 档 ≈ 50 条 ≈ 装得下 ⇒ 内存降、且不再整批淘汰重算。
+   *   ★ 代价：窗口外的块回程要重算基座（比"整批淘汰"温和，因为窗口是跟着玩家走的）。
+   */
+  private static readonly WORKER_CACHE_RADIUS = 2;
   /** ★ 烘焙在途上限（构建请求）：防跨区/接缝批量时把多个烘焙任务同时塞进 worker
    *  ★ 2026-09-11：2 → 1（用户定调"减少同时计算 chunk 的数量"）——同一时刻只算一块 */
   private static readonly BUILD_INFLIGHT_MAX = 1;
@@ -503,6 +513,13 @@ export class ChunkManager {
    *  ★ 2026-11-14：4 → **3**。场景雾 Fog(80, 200) 在 200m 全遮蔽（60m/格 = 3.3 格），
    *    第 4 环（210~270m）整环落在雾外 —— 不可见却仍在渲染（81 块 → 49 块，省 32 块）。 */
   private static readonly PARK_RADIUS = 3;
+  /**
+   * ★ 舰船保留半径（chunk 数，2026-12-12 用户定"只封存舰船所在周围的 chunk"）：
+   *   离舰船 ≤ 该半径的 chunk 封存保留（回程看得见岛）；离玩家远、离舰船也远的
+   *   ⇒ 直接销毁（不留封存缓冲）⇒ 内存不随行走距离增长。
+   *   ★ 销毁判定仍锚**玩家**（玩家脚下 DESTROY_RADIUS 内永不销毁）—— 玩家脚下不能空。
+   */
+  private static readonly SHIP_PARK_RADIUS = 3;
   /** ★ 弧面双档（2026-09-14 用户定）：**≤60m 0.125m 细弧；≥70m 0.25m 粗弧；
    *  60~70m 为 10m 滞回带（保持现状，防边界抖动反复重建）**。
    *  ★ 物理恒用粗档（见 PatchCompute）：档位切换只需换视觉，物理分区不动。 */
@@ -577,6 +594,12 @@ export class ChunkManager {
   private static readonly GROUND_CELL_BUDGET_MS = 1.5;
 
   /**
+   * ★★ 物理档（2026-12-12 内存取证）：分区几何留存 + "圈外摘除 / 进圈重建"。
+   *   逻辑独立成模块（ChunkPhysicsTier），本类只调用它 —— 见该文件的头注释。
+   */
+  private readonly physTier = new ChunkPhysicsTier();
+
+  /**
    * ★ 远期 chunk 物理分区延迟建（2026-09-15，针对实测 5.5~5.7ms/个的 collider）：
    *   原先每块 chunk 建成都把 9 个分区里的 8 个塞进 groundCellQueue →
    *   5×5 构建环 = 200 个待补 collider，按 1 个/帧排 = 约 2 秒的 5.7ms/帧尾巴
@@ -587,6 +610,14 @@ export class ChunkManager {
    *   远期 chunk 只影响"那边掉落的动态物"，且玩家真走过去时会立刻补建。
    */
   private static readonly LAZY_GROUND_RADIUS = 1;
+  /**
+   * ★★ 是否为 chunk 建地形物理（Rapier trimesh 分区）——**默认关**
+   *   （2026-12-13 用户定："chunk 的物理不要进入游戏后自动创建了，物理没那么重要"）。
+   *   关掉后物理世界不再随区块加载膨胀（实测：分区 collider 457 个 / WASM 262MB）。
+   *   代价见 createChunkGround 处的注释（子弹不落地 / 无击中地面特效 / 远处掉落物不落地）。
+   *   ★ 要开回来改 true 即可（物理档的摘除/重建逻辑仍完整）。
+   */
+  private static readonly CHUNK_GROUND_PHYSICS = false;
   /** 待补分区（key → 该 chunk 尚未建 collider 的分区） */
   private lazyGround = new Map<number, {
     cx: number; cz: number; bodyId: number; cells: PatchGroundCell[];
@@ -743,7 +774,10 @@ export class ChunkManager {
     //   1 秒一个 chunk 足够」）：窗口固定在出生点，不再随玩家平移；
     //   填充交给独立的后台预热（pumpBaseWarm，1 块/秒），渲染路径只被动命中。
     if (!this.boss4D && ChunkManager.CHUNK_CACHE_ENABLED) {
-      terrainPatch.setCacheWindow(scx, scz, ChunkManager.PREFETCH_RADIUS);
+      // ★ 窗口半径用 WORKER_CACHE_RADIUS（2 环）而不是 PREFETCH_RADIUS（3 环）：
+      //   基座几何每 worker 一份（≈0.9MB/条），窗口 3 环 = 98 条 > 条数上限 48
+      //   ⇒ 装不下 ⇒ 整批淘汰重算（"跨 chunk 卡"的老坑）；收成 2 环后装得下。
+      terrainPatch.setCacheWindow(scx, scz, ChunkManager.WORKER_CACHE_RADIUS);
       this.startBaseWarm(scx, scz);
     }
   }
@@ -1732,7 +1766,14 @@ export class ChunkManager {
     this.parkedKeys.add(key);
     // ★ 水面已独立存储（不在 chunk group 里）⇒ 封存**只隐藏、不删几何** ⇒ 回程瞬时恢复
     this.water.setChunkVisible(key, false);
-    this.host.setBodyEnabled?.(this.bodies.get(key) ?? -1, false);
+    const bodyId = this.bodies.get(key);
+    if (bodyId !== undefined) {
+      this.host.setBodyEnabled?.(bodyId, false);
+      // ★ 把地形分区从物理世界摘掉（2026-12-12 内存取证）：分区 trimesh 在 Rapier 里
+      //   ≈0.5MB/个 × 9 ≈ 5MB/chunk；"玩家靠近才补建"的分区补建后从不回收
+      //   ⇒ 物理世界 collider 只增不减（实测 78 秒涨到 457 个）。顶点数据留在 chunkCells。
+      this.host.removeTileColliders?.(bodyId);
+    }
     const props = this.propBodies.get(key);
     if (props) for (const id of props) this.host.setBodyEnabled?.(id, false);
     const apron = this.apronBodies.get(key);
@@ -1754,6 +1795,9 @@ export class ChunkManager {
     this.water.setChunkVisible(key, true);
     const body = this.bodies.get(key);
     if (body !== undefined) this.host.setBodyEnabled?.(body, true);
+    // ★ 地形分区不在这里重建：**由物理档统一管**（parkFarChunks 里
+    //   d ≤ PHYS_ACTIVE_RADIUS 才 rebuildTileColliders）——避免解封时把
+    //   远处 chunk 的分区又塞回物理世界。
     const props = this.propBodies.get(key);
     if (props) for (const id of props) this.host.setBodyEnabled?.(id, true);
     const apron = this.apronBodies.get(key);
@@ -1917,9 +1961,19 @@ export class ChunkManager {
     this.decorDirty.delete(key);
     this.activated.delete(key);
     this.pendingDecorJobs.delete(key);
+    // ★ 释放留存的分区几何（chunk 已销毁 ⇒ 回程会重新烘焙）
+    this.physTier.drop(key);
     // 在途请求作废
     this.queuedKeys.delete(key);
     this.geoInflight.delete(key);
+    // ★ 释放 worker 侧基座几何缓存（2026-12-12 内存取证）：基座每台 Worker 一份
+    //   （实测 5.2MB/chunk）⇒ 不释放则 worker 内存只增不减（W缓存实测封顶 235MB/143 块）。
+    //   回程重建走正常 compute（miss ⇒ 重算）。
+    {
+      const cz = (key % 8192) - 4096;
+      const cx = Math.floor(key / 8192) - 4096;
+      terrainPatch.dropChunk(this.raster.worldSeed, cx, cz);
+    }
     for (let i = this.assembleQueue.length - 1; i >= 0; i--) {
       if (this.assembleQueue[i].key === key) this.assembleQueue.splice(i, 1);
     }
@@ -2108,6 +2162,15 @@ export class ChunkManager {
   private static readonly COARSE_TIER_PER_SWEEP = 4;
   /** ★ 解封预算（回程回填视觉；超限下拍继续） */
   private static readonly UNPARK_PER_SWEEP = 3;
+  /**
+   * ★★ 物理活跃半径（chunk 数）：**只有玩家脚下这一圈保留地形分区 collider**，
+   *   圈外的分区从物理世界摘掉（"较远处的不启用"，用户定 2026-12-12）。
+   *   理由：分区 trimesh ≈0.5MB/个 × 9 分区 ≈ 5MB/chunk；视觉封存半径 3 环（49 块）
+   *   若都带物理 ⇒ 常驻 ~250MB WASM，且补建后从不回收 ⇒ 只增不减。
+   *   ★ 安全性同 LAZY_GROUND：角色 Y 由 clampCharacter 按 raster 高度场驱动，
+   *   **不依赖地面刚体** ⇒ 摘掉远处分区不会让人掉下去；回程/走近时逐分区重建。
+   */
+  private static readonly PHYS_ACTIVE_RADIUS = 1;
 
   /** ★ 远处全量 chunk 封存/解封/销毁（探索期由 sweepChunks 每 0.5s 调用；
    *  飞行粗块期每帧调用）：按距离降序 + 每拍预算化，防单帧批量 dispose 尖峰 */
@@ -2115,6 +2178,8 @@ export class ChunkManager {
     this.updateChunkDetail(px, pz); // ★ 分环双档巡检（先于封存：只处理存活网格）
     const pcx = Math.floor(px / CHUNK_SIZE);
     const pcz = Math.floor(pz / CHUNK_SIZE);
+    // ★ 封存锚点 = 舰船（host 提供；缺省 = 锚玩家 ⇒ 退化成旧行为）
+    const anchor = this.host.parkAnchorChunk?.() ?? null;
     const parkR = ChunkManager.PARK_RADIUS;
     const destroyR = ChunkManager.DESTROY_RADIUS;
     const destroys: { key: number; d: number }[] = [];
@@ -2124,10 +2189,52 @@ export class ChunkManager {
       const cz = (key % 8192) - 4096;
       const cx = Math.floor(key / 8192) - 4096;
       const d = Math.max(Math.abs(cx - pcx), Math.abs(cz - pcz));
+      // ★ 物理档（与视觉档解耦）：**玩家脚下 PHYS_ACTIVE_RADIUS 圈 + 舰船周围同半径**
+      //   保留地形分区，其余圈外摘掉（"较远处的不启用"，用户定 2026-12-12）。
+      //   理由：分区 trimesh ≈0.5MB/个 × 9 分区 ≈ 5MB/chunk；补建后从不回收
+      //   ⇒ 物理世界 collider 只增不减（实测 78 秒涨到 457 个）。
+      //   ★ 够用的依据（2026-12-12 核实）：Rapier 地形 collider 只被两处消费
+      //   ——① 子弹**落地**的碰撞事件（只需覆盖玩家与敌人的活动范围）
+      //   ——② 索敌遮挡射线（只关心墙/掩体这类 fixed cuboid，不依赖地形）。
+      //   玩家/敌人高度查询走 raster 高度场，子弹命中敌人/装饰物走逻辑判定 ⇒ 不依赖地形刚体。
+      const inPhys = d <= ChunkManager.PHYS_ACTIVE_RADIUS
+        || (anchor !== null
+          && Math.max(Math.abs(cx - anchor.cx), Math.abs(cz - anchor.cz)) <= ChunkManager.PHYS_ACTIVE_RADIUS);
+      if (inPhys) {
+        if (this.physTier.isOff(key)) {
+          const bodyId = this.bodies.get(key);
+          if (bodyId !== undefined) this.physTier.markOn(key, bodyId, this.groundCellQueue);
+        }
+      } else if (!this.physTier.isOff(key)) {
+        const bodyId = this.bodies.get(key);
+        if (bodyId !== undefined) {
+          this.host.removeTileColliders?.(bodyId);
+          // ★★ 同时清掉队列里该 body 的**待补分区**：否则排空时又把它们建回来
+          //   ⇒ 摘了又建，永远摘不干净（实测 238 个分区下不来）。
+          const base = bodyId * 1024;
+          for (const qk of [...this.groundCellQueue.keys()]) {
+            if (qk >= base && qk < base + 1024) this.groundCellQueue.delete(qk);
+          }
+          // ★ 也清掉"待补分区"表：否则玩家再走近时 flushLazyGround 又把它塞回队列
+          //   （重建由 markOn 从 chunkCells 负责，不依赖 lazyGround）。
+          this.lazyGround.delete(key);
+          this.physTier.markOff(key);
+        }
+      }
       if (d > destroyR) {
         destroys.push({ key, d });
       } else if (d > parkR) {
-        if (!this.parkedKeys.has(key)) parks.push({ key, d });
+        // ★ 封存锚在**舰船**（用户定 2026-12-12："只封存舰船所在周围的 chunk"）：
+        //   玩家走过、且不在舰船保留区的地方 → **直接销毁**（不留封存缓冲），
+        //   这样内存不随行走距离增长。舰船周围的那一圈才封存保留（回程看得见岛）。
+        const da = anchor
+          ? Math.max(Math.abs(cx - anchor.cx), Math.abs(cz - anchor.cz))
+          : 0;
+        if (anchor && da > ChunkManager.SHIP_PARK_RADIUS) {
+          destroys.push({ key, d });
+        } else if (!this.parkedKeys.has(key)) {
+          parks.push({ key, d });
+        }
       } else if (this.parkedKeys.has(key)) {
         unparks.push({ key, d });
       }
@@ -3028,8 +3135,11 @@ const key2 = chunkKeyOf(cx, cz);
     const entry = this.terrainVisuals.get(key);
     const group = this.meshes.get(key) as THREE.Group | undefined;
     const bodyId = this.bodies.get(key);
-    if (!entry || !group || bodyId === undefined) return false;
-    if (!this.host.updateGroundCell) return false;
+    // ★ 2026-12-13：地形物理默认关闭（CHUNK_GROUND_PHYSICS=false）⇒ chunk 可能**没有刚体**。
+    //   这时**只做视觉增量**（挖坑照常快），不返回 false（否则会回退整块重建 ⇒ 卡顿）。
+    if (!entry || !group) return false;
+    const hasPhys = bodyId !== undefined && !!this.host.updateGroundCell;
+    if (hasPhys && bodyId === undefined) return false;
 
     // ① 视觉（先视觉后物理：失败即回退，物理不动）
     if (!this.applyGeoInPlace(entry.top, topG, bounds?.top)) return false;
@@ -3048,12 +3158,17 @@ const key2 = chunkKeyOf(cx, cz);
     this.replaceWaterMesh(key, waterG);
     // ② 物理：受影响分区入队（帧预算排空；同 slot 最新覆盖，其余分区不动）
     //   ★ 本块若还压着"远期待补分区" → 交互已发生，立刻补齐（不再偷懒）
-    this.flushLazyChunk(key);
-    for (const c of cells) {
-      this.groundCellQueue.set(bodyId * 1024 + c.slot, {
-        bodyId, slot: c.slot, vertices: c.vertices, indices: c.indices,
-      });
+    //   ★ 没有刚体（地形物理关闭）⇒ 跳过物理段，只做视觉/装饰/水。
+    if (hasPhys && bodyId !== undefined) {
+      this.flushLazyChunk(key);
+      for (const c of cells) {
+        this.groundCellQueue.set(bodyId * 1024 + c.slot, {
+          bodyId, slot: c.slot, vertices: c.vertices, indices: c.indices,
+        });
+      }
     }
+    // ★ 留存更新后的分区几何（挖坑改了分区 ⇒ 封存/解封要用最新的一份）
+    this.physTier.remember(key, cells);
     return true;
   }
 
@@ -3883,7 +3998,20 @@ const key2 = chunkKeyOf(cx, cz);
     pv: Float32Array, pi: Uint32Array, cells?: PatchGroundCell[],
   ): void {
     const _tg = performance.now();
-    if (cells && cells.length > 0 && this.host.createGroundCells) {
+    // ★★ 是否为 chunk 建**地形物理**（Rapier trimesh 分区）
+    //   2026-12-13 用户定：**进游戏不自动建**（"chunk 的物理不要进入游戏后自动创建了，
+    //   物理没那么重要"）。
+    //   ★ 代价（已知且接受）：
+    //     · 子弹不再撞地形 ⇒ 不落地、无"击中地面"特效、不反弹、射程由寿命决定；
+    //     · 远处掉落的动态物不再落地（直接消失）；
+    //     · 挖坑时不再原位换地面 collider（视觉照常变）。
+    //   ★ 不受影响（本来就不依赖物理）：角色/敌人高度与移动（raster 高度场）、
+    //     子弹命中敌人/装饰物/掩体（逻辑判定 + 掩体等 fixed cuboid）、索敌遮挡（墙/掩体）。
+    //   ★ 要开回来：把这里改回 true（物理档的摘除/重建逻辑仍在，见 physTier）。
+    if (ChunkManager.CHUNK_GROUND_PHYSICS
+      && cells && cells.length > 0 && this.host.createGroundCells) {
+      // ★ 留存分区几何（封存时摘 collider ⇒ 回程要能重建）
+      this.physTier.remember(key, cells);
       const hot = key === this.hotChunkKey;
       // ★ 2026-09-15 修「按 F 停靠单帧 150ms」最大的一笔：
       //   热点 chunk 原先 `first = cells`（全 9 个分区）→ WorldMode.createGroundCells
@@ -3925,7 +4053,12 @@ const key2 = chunkKeyOf(cx, cz);
         return;
       }
     }
-    this.bodies.set(key, this.host.createGround(cx, cz, pv, pi));
+    // ★★ 整块合并 trimesh 同样**不建**（2026-12-13 用户定："chunk 的物理不要进入游戏后
+    //   自动创建了"）—— 这条比 9 个小分区更肥：整块几十万顶点 ⇒ Rapier 侧 QBVH 单块就能
+    //   吃掉几十 MB（WASM 实测涨到 644MB 的真凶）。开关同 CHUNK_GROUND_PHYSICS。
+    if (ChunkManager.CHUNK_GROUND_PHYSICS) {
+      this.bodies.set(key, this.host.createGround(cx, cz, pv, pi));
+    }
     digPerf.chunkGround += performance.now() - _tg;
   }
 

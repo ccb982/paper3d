@@ -1598,6 +1598,16 @@ export interface ChunkGroundHost {
   updateGroundCell?(id: number, slot: number, vertices: Float32Array, indices: Uint32Array): void;
   /** ★ 停用/恢复刚体（远处 chunk 封存：停用 = 不参与模拟、保留句柄；回程瞬间恢复） */
   setBodyEnabled?(id: number, enabled: boolean): void;
+  /** ★ 摘掉某刚体名下的**全部分区地面 collider**（2026-12-12 内存取证）：
+   *   封存 chunk 时把地形 trimesh 从物理世界释放（刚体保留，回程逐分区重建）。
+   *   缺省 = 不支持（则封存时只停用不摘除）。 */
+  removeTileColliders?(id: number): void;
+  /**
+   * ★ 封存锚点（舰船所在 chunk 坐标）：**封存区锚在舰船而不是玩家**
+   *   （用户定 2026-12-12）——玩家走过、且不在舰船保留区的地方直接销毁
+   *   ⇒ 内存不随行走距离增长。缺省 = 没有锚点（退化成锚玩家）。
+   */
+  parkAnchorChunk?(): { cx: number; cz: number } | null;
 }
 
 /** ★ 地面分区 trimesh（slot = pcz*grid+pcx；每分区含若干 4m 块） */
