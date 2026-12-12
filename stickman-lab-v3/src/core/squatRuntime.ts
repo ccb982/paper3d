@@ -78,8 +78,10 @@ export class SquatRuntime {
     freezeUpperStep(w.body as never, ctl.warner.manual as never);
     // 起立初期就是蹲下伺服：supportClean 全程继续托住。
     {
-      const riseCmd = (globalThis as { __SQC_RISE_CMD?: { done?: number } }).__SQC_RISE_CMD;
-      if (!(this.autoRise && riseCmd?.done === 1)) {
+      const riseCmd = (globalThis as { __SQC_RISE_CMD?: { done?: number; source?: string } }).__SQC_RISE_CMD;
+      // 干净 rise 命令层自己出支撑；旧 supportClean 让位，避免双写爆掉。
+      const cleanRise = riseCmd?.source === 'riseCommandClean';
+      if (!cleanRise && !(this.autoRise && riseCmd?.done === 1)) {
         supportClean(this.ctx, 'r');
         supportClean(this.ctx, 'l');
       }

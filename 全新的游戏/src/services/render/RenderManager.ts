@@ -74,8 +74,9 @@ class RenderManager {
     this.skyDome.setMoonEffectRenderer(renderer);
     if (!this.fx) this.fx = new FxRuntime({ scene });
     if (this.cloudSolvers.length === 0) {
-      // 每层云海一份独立求解器（独立云形/独立风场/独立尾流）
-      for (let i = 0; i < CLOUD_DECK_YS.length; i++) this.cloudSolvers.push(new CloudSolver(renderer));
+      // ★ 地面只建最低层；航行（setCloudFlight(true)）才懒创建另外两层，
+      //   落地后释放 → 地面战斗少占 ~17MB 显存。
+      this.cloudSolvers.push(new CloudSolver(renderer));
       // ★ 最底层云图作为特效的可选噪声源（只读；特效只加一次采样）
       setCloudNoiseTexture(this.cloudSolvers[0]?.getDensityTexture() ?? null);
     }
@@ -111,12 +112,34 @@ class RenderManager {
   private cloudFlight = false;
   setCloudFlight(on: boolean): void {
     this.cloudFlight = on;
+    // ★ 航行才需要 3 层：起飞懒创建上层，落地释放（地面只占 1 套 RT）
+    if (on) this.ensureCloudDecks(CLOUD_DECK_YS.length);
+    else this.releaseUpperCloudDecks();
     for (const s of this.cloudSolvers) {
       s.setFlightBoost(on);
       if (!on) s.clearWake();
     }
     this.skyDome.setCloudDeck(on, CLOUD_DECK_YS, CLOUD_DECK_TILE);
     this.skyDome.setDomeCloud(!on);   // 飞行：不画穹顶"天花板云"；落地/探索：恢复
+  }
+
+  /** ★ 懒创建上层云海（航行期才需要 3 层；地面不占这 2 套 RT） */
+  private ensureCloudDecks(count: number): void {
+    if (!this.renderer) return;
+    while (this.cloudSolvers.length < count) {
+      this.cloudSolvers.push(new CloudSolver(this.renderer));
+    }
+  }
+
+  /** ★ 落地释放上层云海：只留最低层（穹顶云），显存回到 1 层 */
+  private releaseUpperCloudDecks(): void {
+    while (this.cloudSolvers.length > 1) {
+      this.cloudSolvers.pop()?.dispose();
+    }
+    // 解除穹顶对已释放纹理的引用，避免采样已销毁的 RT
+    for (let i = 1; i < CLOUD_DECK_YS.length; i++) {
+      this.skyDome.setDeckCloudTextures(i, null, null, 0);
+    }
   }
 
   /** ★ 机身尾流（2026-11-28）：只在"机身贴近的那一层"注入云图对应位置的速度，
