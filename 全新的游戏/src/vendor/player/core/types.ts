@@ -85,6 +85,8 @@ export interface PhysicsConfig {
   viscosity?: number;
   colorBoundaryMode?: 'clamp' | 'repeat' | 'zero';
   resolution?: { w: number; h: number };
+  /** ★ 调试 HUD 显存分类（默认 'fluid'） */
+  vramCategory?: string;
   continuousSources?: Array<{
     enabled?: boolean;
     position?: { x: number; y: number };

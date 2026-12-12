@@ -407,6 +407,11 @@ export class WorldMode implements IGameMode {
   /** ★ 地图流式管理器（chunk 扩张队列/异步烘焙/看门狗/风格切换，services/map） */
   private chunks!: ChunkManager;
 
+  /** ★ 显存 HUD：水体对象树（几何体字节按树现扫；未进世界 / 已退出时为 null） */
+  get waterRoot(): THREE.Object3D | null {
+    return this.chunks ? this.chunks.water.group : null;
+  }
+
   // ★ 业务逻辑层（共享模块）
   private itemManager!: ItemManager;
   private craftingManager!: CraftingManager;

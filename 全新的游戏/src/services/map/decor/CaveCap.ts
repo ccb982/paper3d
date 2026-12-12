@@ -17,6 +17,7 @@
 import * as THREE from 'three';
 import { BLOCKS_PER_SIDE, CHUNK_SIZE } from '../ChunkGenerator';
 import { vnoise } from '../TerrainNoise';
+import { toU8, toU16, POS_XZ_OFF, POS_XZ_SPAN, POS_Y_OFF, POS_Y_SPAN } from '../FaceBuild';
 
 /** 岩板基础厚度（米；洞内净高 = cap - floor - 本值 ± 起伏） */
 export const CAVE_CAP_THICK = 0.6;
@@ -173,13 +174,32 @@ export function buildCaveCaps(
     meshPos[i + 2] = vertices[i + 2] + HALF;
   }
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(meshPos, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
+  if (terrainMaterial) {
+    // ★ 借用地形材质 → 位置必须与地形同款 16 位归一（着色器 decPos 统一解码）。
+    //   本网格坐标是 chunk 角坐标 0..60，正好落在量化窗口 [-30,90] 内 → 无需平移。
+    const pos16 = new Uint16Array(vCount * 3);
+    for (let i = 0; i < vCount; i++) {
+      pos16[i * 3] = toU16((meshPos[i * 3] - POS_XZ_OFF) / POS_XZ_SPAN);
+      pos16[i * 3 + 1] = toU16((meshPos[i * 3 + 1] - POS_Y_OFF) / POS_Y_SPAN);
+      pos16[i * 3 + 2] = toU16((meshPos[i * 3 + 2] - POS_XZ_OFF) / POS_XZ_SPAN);
+    }
+    geo.setAttribute('position', new THREE.BufferAttribute(pos16, 3, true));
+  } else {
+    // 兜底标准材质（不做量化解码）→ 直接用浮点坐标
+    geo.setAttribute('position', new THREE.BufferAttribute(meshPos, 3));
+  }
+  // ★ 顶点色 RGBA8（normalized）：RGB 补丁色乘数（此处中性/压暗色），A = 补丁权重恒 0
+  //   （地形材质已把 color+apw 合并成 RGBA8，见 FaceBuild.FaceGeometry）
+  const col8 = new Uint8Array(vCount * 4);
+  for (let i = 0; i < vCount; i++) {
+    col8[i * 4] = toU8(col[i * 3]);
+    col8[i * 4 + 1] = toU8(col[i * 3 + 1]);
+    col8[i * 4 + 2] = toU8(col[i * 3 + 2]);
+    col8[i * 4 + 3] = 0;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col8, 4, true));
   geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uv), 2));
-  // ★ 地形材质声明 attribute float apw（补丁权重）：无补丁恒 0（显式提供更稳）
-  geo.setAttribute('apw', new THREE.BufferAttribute(new Float32Array(vCount), 1));
   geo.setIndex(new THREE.BufferAttribute(indices, 1));
-  geo.computeVertexNormals();
   geo.computeBoundingSphere();
   const mesh = new THREE.Mesh(geo, terrainMaterial ?? FALLBACK_MAT);
   // ★ 借用材质标记：disposeVisual 不得释放（材质归地形顶面网格所有）

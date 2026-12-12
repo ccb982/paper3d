@@ -37,6 +37,22 @@
 import * as THREE from 'three';
 import { PATCH_DECOR_GLSL } from './PatchDecor';
 import { LOD_RANGES } from '../visibility';
+import { POS_XZ_OFF, POS_XZ_SPAN, POS_Y_OFF, POS_Y_SPAN } from './FaceBuild';
+
+/**
+ * ★ 顶点位置 16 位量化解码（与 FaceBuild.quantizePositions 的窗口逐字对应）。
+ *   几何 position 属性是 Uint16 normalized → 着色器里读到的已是 0..1，这里还原
+ *   成 chunk 局部坐标（x/z ∈ [-30,30] 地形 / [0,60] 洞顶岩板，统一用 120m 窗口）。
+ *   ★ 地形与洞顶共用同一份材质 → 解码式必须只有这一处。
+ */
+const POS_DECODE_GLSL = /* glsl */ `
+  vec3 decPos(vec3 p) {
+    return vec3(
+      p.x * ${POS_XZ_SPAN.toFixed(1)} + ${POS_XZ_OFF.toFixed(1)},
+      p.y * ${POS_Y_SPAN.toFixed(1)} + ${POS_Y_OFF.toFixed(1)},
+      p.z * ${POS_XZ_SPAN.toFixed(1)} + ${POS_XZ_OFF.toFixed(1)});
+  }
+`;
 
 /** 地形光照调参入口。
  *  ★ 光照哲学（定稿）：默认整个地面是暗的，光是把亮度"加上去"的——
@@ -831,7 +847,7 @@ const FRAGMENT_MAIN = /* glsl */ `
         varying vec2 vUv;
         varying vec2 vWorld;
         varying vec3 vColor;
-        varying vec3 vNw;    // ★ 世界法线（顶面 vertex 同名 varying）
+        varying vec3 vWp;    // ★ 世界坐标（法线由屏幕导数重建）
         varying float vPw;   // ★ 补丁权重（补丁装饰纹理驱动）
         #include <common>
         #include <fog_pars_fragment>
@@ -878,7 +894,11 @@ const FRAGMENT_MAIN = /* glsl */ `
           //   距离 30m 内全强度、90m 外平滑淡回纯烘焙（远场保持静态阴影形状）。
           //   clamp 幅度防背光死黑/顺光过曝。L 提前声明（下方镜面高光共用）。
           vec3 L = normalize(uSunDir);
-          float dirMod = clamp(max(dot(vNw, L), 0.12) / max(L.y, 0.12),
+          // ★ 世界法线 = 屏幕空间导数重建（几何不再带 normal 属性，省 12B/顶点）：
+          //   cross(dFdx, dFdy) 与 three 内置 flatShading 同式；地形/侧壁网格均为
+          //   正面朝外的 CCW 绕序 → 结果即外法线，无需 gl_FrontFacing 翻转。
+          vec3 Nw = normalize(cross(dFdx(vWp), dFdy(vWp)));
+          float dirMod = clamp(max(dot(Nw, L), 0.12) / max(L.y, 0.12),
             ${SUN_DIR_MOD_MIN.toFixed(2)}, ${SUN_DIR_MOD_MAX.toFixed(2)});
           float distCam = length(cameraPosition - vec3(vWorld.x, 0.0, vWorld.y));
           float lodW = smoothstep(${SUN_DIR_LOD_FAR.toFixed(1)}, ${SUN_DIR_LOD_NEAR.toFixed(1)}, distCam);
@@ -959,9 +979,15 @@ const FRAGMENT_MAIN = /* glsl */ `
 
 export class TerrainMaterial extends THREE.ShaderMaterial {
   constructor(albedo: THREE.Texture, lightmap: THREE.Texture, matLow: THREE.Texture, cfg?: TileRenderConfig, useVertexColor = false) {
-    // ★ 补丁顶点色通道（§14.10）：中性白(1,1,1)=原样；非中性色=乘性焦土染色（albedo × vColor）
-    //   useVertexColor=true 时必须由 geometry 提供 'color' 属性（或缺省置信白）
-    const vcVar = useVertexColor ? 'vColor = color;' : 'vColor = vec3(1.0);';
+    // ★ 顶点色 + 补丁权重打包在同一个 RGBA8 里（§14.10 + 2026-12-12 显存优化）：
+    //   useVertexColor=true 时必须由 geometry 提供 'color' 属性（itemSize=4, normalized）：
+    //   RGB = 补丁染色乘数（白=原样），A = 补丁权重（原独立 apw 属性已并入）
+    const vcVar = useVertexColor
+      ? 'vColor = color.rgb;\n          vPw = color.a;'
+      : 'vColor = vec3(1.0);\n          vPw = 0.0;';
+    const vcAttr = useVertexColor
+      ? 'attribute vec4 color;  // ★ RGBA8：RGB=补丁色乘数，A=补丁权重'
+      : '';
     super({
       uniforms: Object.assign(THREE.UniformsUtils.clone(THREE.UniformsLib.fog), {
         uAlbedo: { value: albedo },
@@ -986,19 +1012,20 @@ export class TerrainMaterial extends THREE.ShaderMaterial {
         varying vec2 vUv;
         varying vec2 vWorld;
         varying vec3 vColor;
-        varying vec3 vNw;    // ★ 世界法线（LOD 内实时太阳方向重映射用）
-        attribute float apw; // ★ 补丁权重（补丁装饰纹理驱动；无补丁 geometry 恒 0）
+        varying vec3 vWp;    // ★ 世界坐标（片元用屏幕导数重建法线：删 normal 属性省 12B/顶点）
         varying float vPw;
+        ${vcAttr}
         #include <common>
         #include <fog_pars_vertex>
+        ${POS_DECODE_GLSL}
         void main() {
           vUv = uv;
           ${vcVar}
-          vPw = apw;
-          vNw = normalize(mat3(modelMatrix) * normal);  // 地块群仅平移 → 本地=世界
-          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);   // ★ fog_vertex 依赖它
-          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vec3 lp = decPos(position);   // ★ 16 位归一位置 → chunk 局部坐标
+          vec4 wp = modelMatrix * vec4(lp, 1.0);
           vWorld = wp.xz;
+          vWp = wp.xyz;
+          vec4 mvPosition = modelViewMatrix * vec4(lp, 1.0);   // ★ fog_vertex 依赖它
           gl_Position = projectionMatrix * mvPosition;
           #include <fog_vertex>
         }
@@ -1006,7 +1033,9 @@ export class TerrainMaterial extends THREE.ShaderMaterial {
       fragmentShader: MATERIAL_GLSL + PATCH_DECOR_GLSL + FRAGMENT_MAIN,
       fog: true, // ★ 场景有 THREE.Fog——必须参与雾，否则远端地形浮在背景外
     });
-    this.vertexColors = useVertexColor; // 供 three 注入 attribute color（配 geometry color 属性）
+    // ★ 必须 false：vertexColors=true 时 three 会注入 `attribute vec3 color`（USE_COLOR），
+    //   与本着色器自己声明的 `attribute vec4 color` 冲突（重复声明 → 编译失败）
+    this.vertexColors = false;
     registry.add(this);
   }
 
@@ -1041,38 +1070,28 @@ export function unregisterWallLightTarget(m: WallLightTarget): void {
   wallRegistry.delete(m);
 }
 
-const WALL_VERT = (vcVar: string) => /* glsl */ `
+const WALL_VERT = (useVertexColor: boolean) => /* glsl */ `
   varying vec2 vUv;      // 地块中心 uv（采样 uTileIds 得所属 tile id）
   varying vec2 vUvC;     // chunk 连续 uv（采样 uAlbedo/uLightmap，与顶面同约定）
-  varying vec2 vTex;     // ★ 墙面 2D 纹理坐标（沿墙水平距离 × 绝对高度）
   varying vec3 vColor;   // ★ 补丁色通道（§14.10；无补丁 = vec3(1.0)）
-  varying vec3 vNw;      // ★ 世界法线（LOD 内实时太阳方向重映射用）
-  varying vec3 vWpos;    // ★ 世界坐标（LOD 距离衰减用）
-  attribute float apw;   // ★ 补丁权重（补丁装饰纹理驱动；无补丁 geometry 恒 0）
-  varying float vPw;
+  varying vec3 vWpos;    // ★ 世界坐标（导数重建法线 + LOD 距离衰减）
+  varying float vPw;     // ★ 补丁权重（补丁装饰纹理驱动）
+  ${useVertexColor ? 'attribute vec4 color;  // ★ RGBA8：RGB=补丁色乘数，A=补丁权重' : ''}
   #include <common>
   #include <fog_pars_vertex>
+  ${POS_DECODE_GLSL}
   void main() {
     vUv = uv;
-    vColor = ${vcVar};
-    vPw = apw;
-    vUvC = position.xz / 60.0 + 0.5;   // 局部坐标（中心原点）→ chunk 0..1
-    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vColor = ${useVertexColor ? 'color.rgb' : 'vec3(1.0)'};
+    vPw = ${useVertexColor ? 'color.a' : '0.0'};
+    vec3 lp = decPos(position);        // ★ 16 位归一位置 → chunk 局部坐标
+    vUvC = lp.xz / 60.0 + 0.5;         // 局部坐标（中心原点）→ chunk 0..1
+    vec4 wp = modelMatrix * vec4(lp, 1.0);
     vWpos = wp.xyz;
-    // ★ 不能直接用 wp.xz 当纹理坐标：墙面是竖直面，法线水平分量几乎恒定 →
-    //   沿墙体内方向 w 不随墙高变化，纹理压成竖条纹（2026-09-01 用户反馈）。
-    //   改成墙面自己的切平面坐标：(沿墙水平距离, 墙高)，两方向都随像素变 →
-    //   与顶面同款 dirt/brick/grass 等 2D 材质纹理，且沿墙排布规则。
-    // ★ 法线必须用世界方向（mat3(modelMatrix)），绝不能乘 normalMatrix——
-    //   normalMatrix = 模型视图法线矩阵，随相机转向变化，会把纹理方向带偏
-    //   （相机转动 → 侧壁纹理水平漂移，2026-09-01 用户反馈）。地块群仅平移
-    //   无旋转，mat3(modelMatrix) 恒等 → 本地法线即世界方向，结果与视角无关。
-    vec3 N = normalize(mat3(modelMatrix) * normal);
-    vNw = N;
-    vec2 hor = normalize(vec2(N.x, N.z) + 1e-4);
-    vec2 along = vec2(-hor.y, hor.x);   // 沿墙水平方向（与法线水平投影正交）
-    vTex = vec2(dot(wp.xz, along), wp.y);
-    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    // ★ 墙面 2D 纹理坐标（沿墙水平距离, 绝对高度）改在片元里由重建法线现算：
+    //   几何已不带 normal 属性（省 12B/顶点），墙面为平面 → 每面法线恒定，
+    //   逐像素算出的 (hor, along) 与旧顶点版逐值一致（纹理不漂移）。
+    vec4 mvPosition = modelViewMatrix * vec4(lp, 1.0);
     gl_Position = projectionMatrix * mvPosition;
     #include <fog_vertex>
   }
@@ -1088,16 +1107,22 @@ const WALL_FRAG = /* glsl */ `
   uniform vec3 uSunDir;        // ★ 实时太阳方向（LOD 内方向重映射用）
   varying vec2 vUv;
   varying vec2 vUvC;
-  varying vec2 vTex;
   varying vec3 vColor;   // ★ 补丁色通道（乘性染色；白=原样）
-  varying vec3 vNw;      // ★ 世界法线（WALL_VERT 同名 varying）
-  varying vec3 vWpos;    // ★ 世界坐标（LOD 距离衰减用）
+  varying vec3 vWpos;    // ★ 世界坐标（法线重建 + LOD 距离衰减）
   varying float vPw;     // ★ 补丁权重（补丁装饰纹理驱动）
   #include <common>
   #include <fog_pars_fragment>
   void main() {
     int id = int(texture2D(uTileIds, vUv).r * 255.0 + 0.5);
     bool isWaterWall = (id == 4);   // ★ 水体侧壁（id 4 = water）独立路径
+
+    // ★ 法线由屏幕空间导数重建（几何无 normal 属性）；墙面坐标 (沿墙距, 高度) 由此现算：
+    //   不能直接用世界 xz 当纹理坐标——竖直面上 xz 内积恒定 → 纹理压成竖条纹
+    //   （2026-09-01 用户反馈）。导数法线是每面恒定的世界方向，与旧顶点版一致。
+    vec3 Nw = normalize(cross(dFdx(vWpos), dFdy(vWpos)));
+    vec2 hor = normalize(vec2(Nw.x, Nw.z) + 1e-4);
+    vec2 along = vec2(-hor.y, hor.x);   // 沿墙水平方向（与法线水平投影正交）
+    vec2 vTex = vec2(dot(vWpos.xz, along), vWpos.y);
 
     // ★ 光照/装饰采样点（2026-09-02 修正"侧壁与顶部颜色不一致"）：
     //   墙面是竖直面，vUvC（xz 投影）塌缩到墙脚线一个点——烘焙光图里墙脚是
@@ -1143,7 +1168,7 @@ const WALL_FRAG = /* glsl */ `
     //   是专调观感，不随方向变亮）
     {
       vec3 Lw = normalize(uSunDir);
-      float dirMod = clamp(max(dot(vNw, Lw), 0.12) / max(Lw.y, 0.12),
+      float dirMod = clamp(max(dot(Nw, Lw), 0.12) / max(Lw.y, 0.12),
         ${SUN_DIR_MOD_MIN.toFixed(2)}, ${SUN_DIR_MOD_MAX.toFixed(2)});
       float lodW = smoothstep(${SUN_DIR_LOD_FAR.toFixed(1)}, ${SUN_DIR_LOD_NEAR.toFixed(1)},
         length(cameraPosition - vWpos));
@@ -1195,12 +1220,14 @@ export class WallMaterial extends THREE.ShaderMaterial {
     });
     super({
       uniforms: u,
-      vertexShader: WALL_VERT(useVertexColor ? 'color' : 'vec3(1.0)'),
+      vertexShader: WALL_VERT(useVertexColor),
       fragmentShader: MATERIAL_GLSL + PATCH_DECOR_GLSL + WALL_FRAG,
       fog: true,
     });
     wallRegistry.add(this);
-    this.vertexColors = useVertexColor; // 供 three 注入 attribute color
+    // ★ 必须 false：vertexColors=true 时 three 注入 `attribute vec3 color`（USE_COLOR），
+    //   与本着色器声明的 `attribute vec4 color` 冲突（重复声明 → 编译失败）
+    this.vertexColors = false;
   }
 
   override dispose(): void {

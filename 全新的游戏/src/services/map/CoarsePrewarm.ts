@@ -284,20 +284,25 @@ export function collectPrewarmed(scene: THREE.Scene): Map<number, THREE.Group> {
 
 /** 由粗几何建粗网格（纯色顶点色 + MeshBasic；不含水面 —— 水面由细化层接管） */
 function buildCoarseGroup(
-  g: { top: { vertices: Float32Array; colors?: Float32Array; indices: Uint32Array }; wall: { vertices: Float32Array; colors?: Float32Array; indices: Uint32Array } },
+  g: { top: { vertices: Float32Array; colors?: Uint8Array; indices: Uint16Array | Uint32Array }; wall: { vertices: Float32Array; colors?: Uint8Array; indices: Uint16Array | Uint32Array } },
   mat: THREE.Material,
   cx: number,
   cz: number,
 ): THREE.Group {
   const group = new THREE.Group();
-  const addPart = (part: { vertices: Float32Array; colors?: Float32Array; indices: Uint32Array }): void => {
+  const addPart = (part: { vertices: Float32Array; colors?: Uint8Array; indices: Uint16Array | Uint32Array }): void => {
     if (!part.indices || part.indices.length === 0) return;
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(part.vertices, 3));
     const n = part.vertices.length / 3;
-    geo.setAttribute('color', new THREE.BufferAttribute(
-      part.colors && part.colors.length === n * 3 ? part.colors : new Float32Array(n * 3).fill(0.7), 3,
-    ));
+    // ★ 顶点色 RGBA8（normalized）；缺失时填中性白（RGB=1, A=0 无补丁）
+    if (part.colors && part.colors.length === n * 4) {
+      geo.setAttribute('color', new THREE.BufferAttribute(part.colors, 4, true));
+    } else {
+      const fill = new Uint8Array(n * 4);
+      for (let i = 0; i < n; i++) { fill[i * 4] = 255; fill[i * 4 + 1] = 255; fill[i * 4 + 2] = 255; }
+      geo.setAttribute('color', new THREE.BufferAttribute(fill, 4, true));
+    }
     geo.setIndex(new THREE.BufferAttribute(part.indices, 1));
     geo.computeBoundingSphere();
     group.add(new THREE.Mesh(geo, mat));

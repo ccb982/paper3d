@@ -33,6 +33,9 @@ import {
   buildWallGeometry,
   buildLevelOverlay,
   setFineS,
+  writeU8,
+  writeU16,
+  packIndices,
   TOP_COARSE_TRI,
   type FaceGeometry,
   type PatchOverlay,
@@ -197,10 +200,8 @@ function wallNodes(fine: Uint8Array, lbx: number, lbz: number, dir: number, FS: 
 /** 基座常驻字节（几何 + 布局表；字节预算口径，非 GPU 侧精确计量） */
 function baseBytes(b: ChunkBase): number {
   const g = (f: FaceGeometry): number =>
-    f.vertices.byteLength + f.normals.byteLength +
-    (f.uvs?.byteLength ?? 0) + (f.colors?.byteLength ?? 0) +
-    (f.shade?.byteLength ?? 0) + (f.patchW?.byteLength ?? 0) +
-    f.indices.byteLength;
+    f.vertices.byteLength + (f.uvs?.byteLength ?? 0) +
+    (f.colors?.byteLength ?? 0) + f.indices.byteLength;
   return (
     g(b.top) + g(b.wall) + b.baseFine.byteLength +
     b.topV.byteLength + b.topVPre.byteLength + b.topIPre.byteLength +
@@ -350,13 +351,13 @@ function buildTopIncremental(
   const FS = base.fineS;
   const FINE_V = fineV(FS);
   const TOP_FINE_TRI = FS * FS * 2; // 本档位 fine cell 三角数
-  // ① 受影响 cell → 预发到 scratch（emitTopCellFine base=0：法线相对自身）
+  // ① 受影响 cell → 预发到 scratch（emitTopCellFine base=0）
   const aff = new Map<number, TopAccum>();
   for (let lz = 0; lz < N; lz++) {
     for (let lx = 0; lx < N; lx++) {
       const c = lz * N + lx;
       if (!mask[c]) continue;
-      const a: TopAccum = { pos: [], nor: [], uv: [], col: [], pw: [] };
+      const a: TopAccum = { pos: [], uv: [], col: [] };
       const vbx = table.cx * BPS + Math.floor(lx / 4);
       const vbz = table.cz * BPS + Math.floor(lz / 4);
       emitTopCellFine(a, table, src, patch, lx, lz, vbx, vbz, table.cx * N, table.cz * N, 0);
@@ -369,13 +370,13 @@ function buildTopIncremental(
     totalV += FINE_V - base.topV[c];
     totalI += TOP_FINE_TRI * 3 - (base.baseFine[c] ? TOP_FINE_TRI * 3 : TOP_COARSE_TRI * 3);
   }
-  // ③ 最终缓冲
+  // ③ 最终缓冲（顶点数 ≤ 65536 → 索引降 Uint16）
   const vertices = new Float32Array(totalV * 3);
-  const normals = new Float32Array(totalV * 3);
-  const uvs = new Float32Array(totalV * 2);
-  const colors = new Float32Array(totalV * 3);
-  const patchW = new Float32Array(totalV);
-  const indices = new Uint32Array(totalI);
+  const uvs = new Uint16Array(totalV * 2);
+  const colors = new Uint8Array(totalV * 4);
+  const indices: Uint16Array | Uint32Array = totalV <= 65536
+    ? new Uint16Array(totalI)
+    : new Uint32Array(totalI);
   // ④ 填充：cell 序遍历，受影响写 scratch、未受影响拷基座段
   //   ★ 同步收集受影响区间 + 布局漂移判定（stable=false → 主线程整块上传兜底）
   const bt = base.top;
@@ -394,10 +395,8 @@ function buildTopIncremental(
       if (mask[c]) {
         const a = aff.get(c)!;
         vertices.set(a.pos, vi * 3);
-        normals.set(a.nor, vi * 3);
-        uvs.set(a.uv, vi * 2);
-        colors.set(a.col, vi * 3);
-        patchW.set(a.pw, vi);
+        writeU16(uvs, vi * 2, a.uv);
+        writeU8(colors, vi * 4, a.col);
         writeTopIndices(indices, ii, vi, true);
         vertexRanges.push({ start: vi, count: FINE_V });
         indexRanges.push({ start: ii, count: TOP_FINE_TRI * 3 });
@@ -408,10 +407,8 @@ function buildTopIncremental(
       } else {
         const vc = base.topV[c];
         vertices.set(bt.vertices.subarray(bVPre * 3, bVPre * 3 + vc * 3), vi * 3);
-        normals.set(bt.normals.subarray(bVPre * 3, bVPre * 3 + vc * 3), vi * 3);
         uvs.set(bt.uvs!.subarray(bVPre * 2, bVPre * 2 + vc * 2), vi * 2);
-        colors.set(bt.colors!.subarray(bVPre * 3, bVPre * 3 + vc * 3), vi * 3);
-        patchW.set(bt.patchW!.subarray(bVPre, bVPre + vc), vi);
+        colors.set(bt.colors!.subarray(bVPre * 4, bVPre * 4 + vc * 4), vi * 4);
         const ic = base.baseFine[c] ? TOP_FINE_TRI * 3 : TOP_COARSE_TRI * 3;
         const delta = vi - bVPre;
         const is = bt.indices.subarray(bIPre, bIPre + ic);
@@ -425,7 +422,7 @@ function buildTopIncremental(
   }
   return {
     geom: {
-      vertices, normals, uvs, colors, patchW, indices,
+      vertices, uvs, colors, indices,
       topTriCount: indices.length / 3,
       updateRanges: stable ? { vertex: vertexRanges, index: indexRanges } : undefined,
     },
@@ -446,7 +443,7 @@ function buildWallIncremental(
     for (let lbx = 0; lbx < BPS; lbx++) {
       for (let dir = 0; dir < 4; dir++, s++) {
         if (!sideMask[s]) continue;
-        const a: WallAccum = { pos: [], nor: [], uv: [], col: [], shd: [], pw: [] };
+        const a: WallAccum = { pos: [], uv: [], col: [] };
         const idx: number[] = [];
         const nv = emitWallSide(a, table, src, patch, fineE, lbx, lbz, dir, 0, idx);
         aff.set(s, { s, a, idx, nv });
@@ -460,12 +457,11 @@ function buildWallIncremental(
     totalI += e.nv / 4 * 6 - (base.wallV[e.s] / 4 * 6);
   }
   const vertices = new Float32Array(totalV * 3);
-  const normals = new Float32Array(totalV * 3);
-  const uvs = new Float32Array(totalV * 2);
-  const colors = new Float32Array(totalV * 3);
-  const shade = new Float32Array(totalV);
-  const patchW = new Float32Array(totalV);
-  const indices = new Uint32Array(totalI);
+  const uvs = new Uint16Array(totalV * 2);
+  const colors = new Uint8Array(totalV * 4);
+  const indices: Uint16Array | Uint32Array = totalV <= 65536
+    ? new Uint16Array(totalI)
+    : new Uint32Array(totalI);
   // ④ 填充：边序遍历，受影响写 scratch、未受影响拷基座段
   //   ★ 同步收集受影响区间 + 布局漂移判定（stable=false → 主线程整块上传兜底）
   const bw = base.wall;
@@ -485,11 +481,8 @@ function buildWallIncremental(
         if (sideMask[s]) {
           const e = aff.get(s)!;
           vertices.set(e.a.pos, vi * 3);
-          normals.set(e.a.nor, vi * 3);
-          uvs.set(e.a.uv, vi * 2);
-          colors.set(e.a.col, vi * 3);
-          shade.set(e.a.shd, vi);
-          patchW.set(e.a.pw, vi);
+          writeU16(uvs, vi * 2, e.a.uv);
+          writeU8(colors, vi * 4, e.a.col);
           for (let k = 0; k < e.idx.length; k++) indices[ii + k] = e.idx[k] + vi;
           vertexRanges.push({ start: vi, count: e.nv });
           indexRanges.push({ start: ii, count: e.idx.length });
@@ -500,11 +493,8 @@ function buildWallIncremental(
         } else {
           const vc = base.wallV[s];
           vertices.set(bw.vertices.subarray(bVPre * 3, bVPre * 3 + vc * 3), vi * 3);
-          normals.set(bw.normals.subarray(bVPre * 3, bVPre * 3 + vc * 3), vi * 3);
           uvs.set(bw.uvs!.subarray(bVPre * 2, bVPre * 2 + vc * 2), vi * 2);
-          colors.set(bw.colors!.subarray(bVPre * 3, bVPre * 3 + vc * 3), vi * 3);
-          shade.set(bw.shade!.subarray(bVPre, bVPre + vc), vi);
-          patchW.set(bw.patchW!.subarray(bVPre, bVPre + vc), vi);
+          colors.set(bw.colors!.subarray(bVPre * 4, bVPre * 4 + vc * 4), vi * 4);
           const ic = vc / 4 * 6;
           const delta = vi - bVPre;
           const is = bw.indices.subarray(bIPre, bIPre + ic);
@@ -519,7 +509,7 @@ function buildWallIncremental(
   }
   return {
     geom: {
-      vertices, normals, uvs, colors, shade, patchW, indices,
+      vertices, uvs, colors, indices,
       topTriCount: 0,
       updateRanges: stable ? { vertex: vertexRanges, index: indexRanges } : undefined,
     },

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { textureBytes, vramAdd, vramRemove } from '../../services/debug/VramMeter';
 import type { CharacterFxAssetSource } from '../../services/fx/AssetSource';
 import { decodeMultiFrame, buildBaseHslData, buildBaseHslDataU8, buildResidualData } from './core/ftx';
 import { FTX_COMPOSITE_GLSL } from './core/ftxGlsl';
@@ -58,6 +59,14 @@ export class FtxAsset implements CharacterFxAssetSource {
       const pair = this.buildFramePair(i);
       if (pair) this._frameTextures.push(pair);
     }
+
+    // ★ 显存记账：base + residual（HUD 用）
+    let vram = 0;
+    for (const pair of this._frameTextures) {
+      vram += textureBytes(pair.base, pair.base.type === THREE.FloatType);
+      vram += textureBytes(pair.residual);
+    }
+    vramAdd('assets', this, vram);
   }
 
   static async load(input: ArrayBuffer | Uint8Array | string, options: FtxLoadOptions = {}): Promise<FtxAsset> {
@@ -211,6 +220,7 @@ export class FtxAsset implements CharacterFxAssetSource {
     if (!frame) return null;
     const physics: PhysicsConfig = {
       enableAdvection: true,
+      vramCategory: 'death',
       enablePressure: true,
       // ★★ 2026-12-07 性能（用户定）：压力迭代 30 → 12。
       //  死亡是"黑雾消散"，不需要精确无散度；压力投影本体 = 迭代 × 红黑两趟
@@ -268,6 +278,7 @@ export class FtxAsset implements CharacterFxAssetSource {
     if (!frame) return null;
     const physics: PhysicsConfig = {
       enableAdvection: true,
+      vramCategory: 'dye',
       // ★★ 恢复压力投影（2026-09-18）：现在**有注入速度**了，速度场不再恒 0
       //    ⇒ 必须投影出无散场，否则局部推速会堆出"吹气球"式的假流动。
       //    代价：20 迭代 × 红黑两趟 = 40 趟 GPU pass/step —— 由 CharacterHitDye 的
@@ -368,6 +379,7 @@ export class FtxAsset implements CharacterFxAssetSource {
   }
 
   dispose(): void {
+    vramRemove('assets', this);
     for (const ctrl of this._controllers) ctrl.dispose();
     this._controllers.clear();
     for (const pair of this._frameTextures) {

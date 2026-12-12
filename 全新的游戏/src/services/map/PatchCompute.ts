@@ -20,6 +20,8 @@ import {
   buildLevelOverlay,
   topFineCells,
   topFineCellsFor,
+  toU8,
+  quantizePositions,
   type FaceGeometry,
   type GeoUpdateRanges,
   type LevelAtWorld,
@@ -49,29 +51,26 @@ export interface PatchGroundCell {
   indices: Uint32Array;
 }
 
-/** Worker ↔ 主线程传输的几何结果（typed arrays；buffer 可 transfer） */
+/** Worker ↔ 主线程传输的几何结果（typed arrays；buffer 可 transfer）
+ *  ★ 顶点属性已打包：colors = RGBA8（RGB 补丁色 + A 补丁权重），无 normal（片元导数重建） */
 export interface PatchGeomRaw {
   top: {
     vertices: Float32Array;
-    normals: Float32Array;
-    uvs: Float32Array;
-    colors: Float32Array;
-    /** ★ 补丁权重（补丁装饰纹理驱动通道；→ attribute "apw"） */
-    patchW: Float32Array;
-    indices: Uint32Array;
+    /** ★ 量化顶点（Uint16 normalized ×3）；粗块路径不产（MeshBasic 不认解码） */
+    vertices16?: Uint16Array;
+    uvs: Uint16Array;
+    colors: Uint8Array;
+    indices: Uint16Array | Uint32Array;
     topTriCount: number;
     /** ★ 增量局部更新区间（缺省 = 整块上传；主线程只拷/传这些区间） */
     updateRanges?: GeoUpdateRanges;
   };
   wall: {
     vertices: Float32Array;
-    normals: Float32Array;
-    uvs: Float32Array;
-    colors: Float32Array;
-    shade: Float32Array;
-    /** ★ 补丁权重（坑壁碎屑装饰；补丁墙恒 1） */
-    patchW: Float32Array;
-    indices: Uint32Array;
+    vertices16?: Uint16Array;
+    uvs: Uint16Array;
+    colors: Uint8Array;
+    indices: Uint16Array | Uint32Array;
     topTriCount: number;
     /** ★ 增量局部更新区间（缺省 = 整块上传） */
     updateRanges?: GeoUpdateRanges;
@@ -142,7 +141,7 @@ function srgbToLinear(c: number): number {
 /** ★ 粗块底色化（材质一级）——无细节渲染路径：
  *   顶点色 = 地块一级底色（地块覆盖 → 材质底色）+ 组调色板 + 逐 4m 抖动，
  *   与细化基底（uMatBaseLCH + uMatJitter）同规则同盐 → 粗/细切换不跳色；
- *   侧壁压暗一档（着色器侧壁 shade 同义）。 */
+ *   侧壁压暗一档。★ 顶点色 = RGBA8（A 通道保留补丁权重，此处不动）。 */
 function colorizeCoarse(
   g: FaceGeometry, table: FaceTable, src: BlockSource,
   darken: boolean, palette: GroupPalette | undefined, seed: number,
@@ -177,7 +176,8 @@ function colorizeCoarse(
       const rgb = hslToRgb(h, s, l);
       r = srgbToLinear(rgb[0]); gr = srgbToLinear(rgb[1]); b = srgbToLinear(rgb[2]);
     }
-    col[i] = r; col[i + 1] = gr; col[i + 2] = b;
+    const o = (i / 3) * 4;
+    col[o] = toU8(r); col[o + 1] = toU8(gr); col[o + 2] = toU8(b);
   }
 }
 
@@ -227,14 +227,12 @@ export function computeTableGeometry(
     colorizeCoarse(wall, table, src, true, palette, seed);
     return {
       top: {
-        vertices: top.vertices, normals: top.normals, uvs: top.uvs as Float32Array,
-        colors: top.colors as Float32Array, patchW: top.patchW as Float32Array,
-        indices: top.indices, topTriCount: top.topTriCount,
+        vertices: top.vertices, uvs: top.uvs as Uint16Array,
+        colors: top.colors as Uint8Array, indices: top.indices, topTriCount: top.topTriCount,
       },
       wall: {
-        vertices: wall.vertices, normals: wall.normals, uvs: wall.uvs as Float32Array,
-        colors: wall.colors as Float32Array, shade: wall.shade as Float32Array,
-        patchW: wall.patchW as Float32Array, indices: wall.indices, topTriCount: wall.topTriCount,
+        vertices: wall.vertices, uvs: wall.uvs as Uint16Array,
+        colors: wall.colors as Uint8Array, indices: wall.indices, topTriCount: wall.topTriCount,
       },
       water: null,   // ★ 2026-10-27：粗块路径**不再产水面**（旧实现「每 4m 一张 quad」已删）
                      //   远景水面改由 WaterStore 按**水体**出（一张大 quad，body 级）——
@@ -294,24 +292,25 @@ export function computeTableGeometry(
     setFineS(fineS); // 还原视觉档
     cells = partitionGroundCells(topP, wallP, fineE, FINE_S_FAR, PHYS_GRID, affectedCells);
   }
+  // ★ 顶点位置 16 位量化（只给 GPU 上传用；浮点 vertices 仍保留给物理分区/包围球）
+  //   必须在 partitionGroundCells / yBoundsOf **之后**（它们都读浮点顶点）
+  top.vertices16 = quantizePositions(top);
+  wall.vertices16 = quantizePositions(wall);
   return {
     top: {
       vertices: top.vertices,
-      normals: top.normals,
-      uvs: top.uvs as Float32Array,
-      colors: top.colors as Float32Array,
-      patchW: top.patchW as Float32Array,
+      vertices16: top.vertices16,
+      uvs: top.uvs as Uint16Array,
+      colors: top.colors as Uint8Array,
       indices: top.indices,
       topTriCount: top.topTriCount,
       updateRanges: top.updateRanges,
     },
     wall: {
       vertices: wall.vertices,
-      normals: wall.normals,
-      uvs: wall.uvs as Float32Array,
-      colors: wall.colors as Float32Array,
-      shade: wall.shade as Float32Array,
-      patchW: wall.patchW as Float32Array,
+      vertices16: wall.vertices16,
+      uvs: wall.uvs as Uint16Array,
+      colors: wall.colors as Uint8Array,
       indices: wall.indices,
       topTriCount: wall.topTriCount,
       updateRanges: wall.updateRanges,
@@ -481,7 +480,7 @@ function yBoundsOf(vertices: Float32Array): GeomBounds {
 
 /** 增量/全量逐字节对比（仅自检用） */
 function bytesDiff(a: FaceGeometry, b: FaceGeometry): boolean {
-  const bytes = (v: Float32Array | Uint32Array | undefined): Uint8Array | null =>
+  const bytes = (v: Float32Array | Uint16Array | Uint32Array | Uint8Array | undefined): Uint8Array | null =>
     v ? new Uint8Array(v.buffer, v.byteOffset, v.byteLength) : null;
   const same = (x: Uint8Array | null, y: Uint8Array | null): boolean => {
     if (!x || !y) return x !== y;
@@ -491,11 +490,8 @@ function bytesDiff(a: FaceGeometry, b: FaceGeometry): boolean {
   };
   return !(
     same(bytes(a.vertices), bytes(b.vertices)) &&
-    same(bytes(a.normals), bytes(b.normals)) &&
-    same(bytes(a.uvs as Float32Array), bytes(b.uvs as Float32Array)) &&
-    same(bytes(a.colors as Float32Array), bytes(b.colors as Float32Array)) &&
-    same(bytes(a.shade as Float32Array), bytes(b.shade as Float32Array)) &&
-    same(bytes(a.patchW as Float32Array), bytes(b.patchW as Float32Array)) &&
+    same(bytes(a.uvs), bytes(b.uvs)) &&
+    same(bytes(a.colors), bytes(b.colors)) &&
     same(bytes(a.indices), bytes(b.indices))
   );
 }

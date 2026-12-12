@@ -75,6 +75,7 @@ export class FluidEffect {
     const { w: rw, h: rh } = this.resolution;
 
     const cfg = buildFullConfig(physics, this.resolution);
+    cfg.vramCategory = physics.vramCategory ?? 'fluid';
     this.solver = new FluidSolver(renderer, cfg, this.resolution);
 
     // 1+2. 残差 → colorGrid、基础色 → MCSDA（都按 resolution 降采样后上传）

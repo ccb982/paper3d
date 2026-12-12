@@ -18,6 +18,7 @@
 // ============================================================
 
 import * as THREE from 'three';
+import { vramAdd, vramRemove } from '../debug/VramMeter';
 import type { CharacterFxAssetSource } from './AssetSource';
 import type { DeathAnimOptions } from './DeathAnimEffect';
 import { DeathAnimEffect } from './DeathAnimEffect';
@@ -176,17 +177,21 @@ export class DeathClipJob {
       t.needsUpdate = true;
       textures.push(t);
     }
-    return {
+    const clip: DeathClip = {
       width: this.tw,
       height: this.th,
       frameCount: baked,
       fps: this.fps,
       textures,
       dispose(): void {
+        vramRemove('deathClip', clip);
         for (const t of textures) t.dispose();
         textures.length = 0;
       },
     };
+    // ★ 显存记账
+    vramAdd('deathClip', clip, textures.length * this.tw * this.th * 4);
+    return clip;
   }
 
   cancel(): void {

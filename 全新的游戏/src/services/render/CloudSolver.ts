@@ -18,6 +18,7 @@
 
 import * as THREE from 'three';
 import { FluidSolver, type FluidSolverConfig, type InjectionConfig } from '../../vendor/player/fluid/FluidSolver';
+import { vramAdd, vramRemove } from '../debug/VramMeter';
 
 /** 云场分辨率（512×512，规格定死） */
 const CLOUD_W = 512;
@@ -133,6 +134,7 @@ export class CloudSolver {
         compensateWaterPhi: false, waterCompensationRate: 0,
       },
       continuousSources: [],
+      vramCategory: 'cloud',
     };
     this.renderer = renderer;
     this.solver = new FluidSolver(renderer, cfg, this.resolution);
@@ -150,6 +152,8 @@ export class CloudSolver {
     });
     // curTex = solver 的实时合成纹理（结算时更新）
     this.curTex = this.solver.getCompositeTexture()!;
+    // ★ 显存记账：prevRT
+    vramAdd('cloud', this, CLOUD_W * CLOUD_H * 4);
     // 全屏复制：把 cur 拷入 prev（冻结旧帧）
     this.copyMat = new THREE.ShaderMaterial({
       uniforms: { uTex: { value: this.curTex } },
@@ -421,6 +425,7 @@ export class CloudSolver {
   }
 
   dispose(): void {
+    vramRemove('cloud', this);
     this.solver.dispose();
     this.prevRT.dispose();
     this.copyMat.dispose();

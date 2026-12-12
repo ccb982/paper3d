@@ -44,7 +44,7 @@ import { tileById } from './Tiles';
 import { groupByKey, applyGroupTintHsl, type GroupPalette } from './TileGroups';
 import { resolveTileLook } from './TileMaterials';
 import { srgbHslToOklch, srgbHslJitterAmp } from './colorLab';
-import { circleCells, PATCH_LEVEL_WIDTH, type FaceGeometry } from './FaceBuild';
+import { circleCells, PATCH_LEVEL_WIDTH, POS_Y_SPAN, type FaceGeometry } from './FaceBuild';
 import { computeTableGeometry, type PatchGeomResult, type PatchGroundCell, type GeomBounds } from './PatchCompute';
 import type { WaterSurfaceRaw } from './WaterSurface';
 import { worldBlockKey, PLANE_Y_EPS } from './WaterSurface';
@@ -2444,14 +2444,19 @@ export class ChunkManager {
     if (this.coarseMeshes.has(key) || this.meshes.has(key) || this.voidKeys.has(key)) return;
     const mat = this.coarseMat();
     const group = new THREE.Group();
-    const addPart = (part: { vertices: Float32Array; colors?: Float32Array; indices: Uint32Array }): void => {
+    const addPart = (part: { vertices: Float32Array; colors?: Uint8Array; indices: Uint16Array | Uint32Array }): void => {
       if (!part.indices || part.indices.length === 0) return;
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(part.vertices, 3));
       const n = part.vertices.length / 3;
-      geo.setAttribute('color', new THREE.BufferAttribute(
-        part.colors && part.colors.length === n * 3 ? part.colors : new Float32Array(n * 3).fill(0.7), 3,
-      ));
+      // ★ 顶点色 RGBA8（normalized）；缺失时填中性白（RGB=1, A=0 无补丁）
+      if (part.colors && part.colors.length === n * 4) {
+        geo.setAttribute('color', new THREE.BufferAttribute(part.colors, 4, true));
+      } else {
+        const fill = new Uint8Array(n * 4);
+        for (let i = 0; i < n; i++) { fill[i * 4] = 255; fill[i * 4 + 1] = 255; fill[i * 4 + 2] = 255; }
+        geo.setAttribute('color', new THREE.BufferAttribute(fill, 4, true));
+      }
       geo.setIndex(new THREE.BufferAttribute(part.indices, 1));
       geo.computeBoundingSphere();
       group.add(new THREE.Mesh(geo, mat));
@@ -2947,9 +2952,9 @@ const key2 = chunkKeyOf(cx, cz);
     if (!this.host.updateGroundCell) return false;
 
     // ① 视觉（先视觉后物理：失败即回退，物理不动）
-    if (!this.applyGeoInPlace(entry.top, topG, false, bounds?.top)) return false;
+    if (!this.applyGeoInPlace(entry.top, topG, bounds?.top)) return false;
     if (wallG.indices.length > 0) {
-      if (!entry.wall || !this.applyGeoInPlace(entry.wall, wallG, true, bounds?.wall)) return false;
+      if (!entry.wall || !this.applyGeoInPlace(entry.wall, wallG, bounds?.wall)) return false;
     } else if (entry.wall) {
       return false; // 防御：墙消失（现管线不发生）→ 回退全量
     }
@@ -2979,27 +2984,29 @@ const key2 = chunkKeyOf(cx, cz);
    *  Tier B 布局漂移（fine 区扩张 → 顶点数变化）→ 整体换 geometry（Mesh/材质保留，
    *  旧 GPU 缓冲 dispose，新缓冲渲染时惰性上传） */
   private applyGeoInPlace(
-    mesh: THREE.Mesh, g: FaceGeometry, withShade: boolean, bounds?: GeomBounds,
+    mesh: THREE.Mesh, g: FaceGeometry, bounds?: GeomBounds,
   ): boolean {
     const geo = mesh.geometry as THREE.BufferGeometry;
     const pos = geo.getAttribute("position") as THREE.BufferAttribute | undefined;
+    const col = geo.getAttribute("color") as THREE.BufferAttribute | undefined;
     const idx = geo.getIndex();
-    const shade = withShade ? (geo.getAttribute("shade") as THREE.BufferAttribute | undefined) : undefined;
-    // Tier A 前提：顶点/索引布局一致（其余属性长度随顶点数；shade 随壁顶点数）
+    // ★ 上传用的位置缓冲（量化优先，与 toGeo 同一口径）
+    const vtx = g.vertices16 ?? g.vertices;
+    // Tier A 前提：顶点/索引布局一致（其余属性长度随顶点数）
+    //   ★ 位置属性类型也必须一致（量化 Uint16 normalized vs 旧 Float32）——
+    //     只比长度会漏：两者都是 verts*3，误判后 set 会把 0..1 写进浮点缓冲
     const stable = !!pos && !!idx &&
-      pos.array.length === g.vertices.length &&
+      pos.array.length === vtx.length &&
+      pos.normalized === !!g.vertices16 &&
       idx.array.length === g.indices.length &&
-      (!withShade || (!!g.shade && !!shade && shade.array.length === g.shade.length));
+      (!g.colors || (!!col && col.array.length === g.colors.length));
     // ★ 局部区间上传（增量未漂移时）：只动受影响顶点/索引段
     if (stable && g.updateRanges && g.updateRanges.vertex.length > 0) {
       const ur = g.updateRanges;
       const ok =
-        this.copyAttrRanges(geo, "position", g.vertices, ur.vertex) &&
-        this.copyAttrRanges(geo, "normal", g.normals, ur.vertex) &&
+        this.copyAttrRanges(geo, "position", vtx, ur.vertex) &&
         this.copyAttrRanges(geo, "uv", g.uvs, ur.vertex) &&
         this.copyAttrRanges(geo, "color", g.colors, ur.vertex) &&
-        this.copyAttrRanges(geo, "apw", g.patchW, ur.vertex) &&
-        (!withShade || this.copyAttrRanges(geo, "shade", g.shade, ur.vertex)) &&
         this.copyAttrRanges(geo, "index", g.indices, ur.index, true);
       if (ok) {
         if (bounds) this.setPaddedSphere(geo, bounds);
@@ -3008,7 +3015,7 @@ const key2 = chunkKeyOf(cx, cz);
       // 局部失败（异常属性缺失）→ 落入下方整块兜底
     }
     if (stable) {
-      const setArr = (name: string, arr: Float32Array | undefined): boolean => {
+      const setArr = (name: string, arr: Float32Array | Uint8Array | Uint16Array | undefined): boolean => {
         if (!arr) return true; // 属性可缺省（未产出不消费）
         const a = geo.getAttribute(name) as THREE.BufferAttribute | undefined;
         if (!a || a.array.length !== arr.length) return false;
@@ -3017,11 +3024,9 @@ const key2 = chunkKeyOf(cx, cz);
         return true;
       };
       if (
-        setArr("position", g.vertices) && setArr("normal", g.normals) &&
-        setArr("uv", g.uvs) && setArr("color", g.colors) && setArr("apw", g.patchW) &&
-        (!withShade || setArr("shade", g.shade))
+        setArr("position", vtx) && setArr("uv", g.uvs) && setArr("color", g.colors)
       ) {
-        (idx.array as Uint32Array).set(g.indices);
+        (idx.array as Uint16Array).set(g.indices);
         idx.needsUpdate = true;
         if (bounds) this.setPaddedSphere(geo, bounds);
         return true;
@@ -3030,12 +3035,11 @@ const key2 = chunkKeyOf(cx, cz);
     }
     // Tier B：整体换 geometry（Mesh/材质/物理保留；原地路径存活 → 下次仍走增量）
     const ng = new THREE.BufferGeometry();
-    ng.setAttribute("position", new THREE.BufferAttribute(g.vertices, 3));
-    ng.setAttribute("normal", new THREE.BufferAttribute(g.normals, 3));
-    if (g.uvs) ng.setAttribute("uv", new THREE.BufferAttribute(g.uvs, 2));
-    if (g.colors) ng.setAttribute("color", new THREE.BufferAttribute(g.colors, 3));
-    if (g.patchW) ng.setAttribute("apw", new THREE.BufferAttribute(g.patchW, 1));
-    if (withShade && g.shade) ng.setAttribute("shade", new THREE.BufferAttribute(g.shade, 1));
+    if (g.vertices16) ng.setAttribute("position", new THREE.BufferAttribute(g.vertices16, 3, true));
+    else ng.setAttribute("position", new THREE.BufferAttribute(g.vertices, 3));
+    if (g.uvs) ng.setAttribute("uv", new THREE.BufferAttribute(g.uvs, 2, true));
+    // ★ 顶点色 = RGBA8（normalized）：RGB 补丁色 + A 补丁权重
+    if (g.colors) ng.setAttribute("color", new THREE.BufferAttribute(g.colors, 4, true));
     ng.setIndex(new THREE.BufferAttribute(g.indices, 1));
     this.setPaddedSphere(ng, bounds);
     mesh.geometry = ng;
@@ -3048,7 +3052,7 @@ const key2 = chunkKeyOf(cx, cz);
    *  isIndex=true 时处理索引属性（name 传 "index"）。属性缺省规则与整块路径一致。 */
   private copyAttrRanges(
     geo: THREE.BufferGeometry, name: string,
-    src: Float32Array | Uint32Array | undefined,
+    src: Float32Array | Uint8Array | Uint16Array | Uint32Array | undefined,
     ranges: { start: number; count: number }[],
     isIndex = false,
   ): boolean {
@@ -3056,7 +3060,7 @@ const key2 = chunkKeyOf(cx, cz);
     if (!src) return true; // 属性可缺省（未产出不消费）
     if (!a) return false;
     if (a.array.length !== src.length) return false;
-    const dst = a.array as Float32Array | Uint32Array;
+    const dst = a.array as Float32Array;
     const stride = a.itemSize;
     for (const r of ranges) {
       const start = r.start * stride, count = r.count * stride;
@@ -3725,14 +3729,15 @@ const key2 = chunkKeyOf(cx, cz);
     bounds?: { top: GeomBounds; wall: GeomBounds },
   ): { meshes: THREE.Object3D[]; pv: Float32Array; pi: Uint32Array } {
     const _tb = performance.now();
-    const toGeo = (g: FaceGeometry, withColor: boolean, b?: GeomBounds): THREE.BufferGeometry => {
+    const toGeo = (g: FaceGeometry, b?: GeomBounds): THREE.BufferGeometry => {
       const geo = new THREE.BufferGeometry();
-      geo.setAttribute("position", new THREE.BufferAttribute(g.vertices, 3));
-      geo.setAttribute("normal", new THREE.BufferAttribute(g.normals, 3));
-      if (g.uvs) geo.setAttribute("uv", new THREE.BufferAttribute(g.uvs, 2));
-      if (g.colors) geo.setAttribute("color", new THREE.BufferAttribute(g.colors, 3));
-      if (g.patchW) geo.setAttribute("apw", new THREE.BufferAttribute(g.patchW, 1));
-      if (withColor && g.shade) geo.setAttribute("shade", new THREE.BufferAttribute(g.shade, 1));
+      // ★ 位置优先走 16 位量化（normalized；着色器 decPos 还原 chunk 局部坐标）
+      if (g.vertices16) geo.setAttribute("position", new THREE.BufferAttribute(g.vertices16, 3, true));
+      else geo.setAttribute("position", new THREE.BufferAttribute(g.vertices, 3));
+      if (g.uvs) geo.setAttribute("uv", new THREE.BufferAttribute(g.uvs, 2, true));
+      // ★ 顶点色 = RGBA8（normalized 读取）：RGB 补丁色 + A 补丁权重（原 color+apw 两属性已合并）
+      if (g.colors) geo.setAttribute("color", new THREE.BufferAttribute(g.colors, 4, true));
+      // ★ 无 normal 属性：法线由片元着色器 cross(dFdx, dFdy) 重建
       geo.setIndex(new THREE.BufferAttribute(g.indices, 1));
       this.setPaddedSphere(geo, b);
       return geo;
@@ -3743,11 +3748,11 @@ const key2 = chunkKeyOf(cx, cz);
     const mat = new TerrainMaterial(maps.albedo, maps.lightmap, maps.matLow, matCfg, true);
     (mat as unknown as { userData: { lightMap?: THREE.Texture; tileIds?: THREE.Texture; cached?: boolean } }).userData =
       { lightMap: maps.lightmap, tileIds: matCfg?.tileIds, cached: true };
-    const topMesh = new THREE.Mesh(toGeo(topG, false, bounds?.top), mat);
+    const topMesh = new THREE.Mesh(toGeo(topG, bounds?.top), mat);
     const meshes: THREE.Object3D[] = [topMesh];
     let wallMesh: THREE.Mesh | null = null;
     if (wallG.indices.length > 0) {
-      wallMesh = new THREE.Mesh(toGeo(wallG, true, bounds?.wall), new WallMaterial(maps.albedo, maps.lightmap, matCfg, true));
+      wallMesh = new THREE.Mesh(toGeo(wallG, bounds?.wall), new WallMaterial(maps.albedo, maps.lightmap, matCfg, true));
       meshes.push(wallMesh);
     }
     // ★ 2026-10-27：水面网格**不再**由这里建、也不再挂 chunk group ——
@@ -3770,8 +3775,8 @@ const key2 = chunkKeyOf(cx, cz);
    *  （mesh 原点=chunk 中心，全部顶点 |x|,|z| ≤ S/2、y∈[minY,maxY] → 精确覆盖）；
    *  bounds 缺失（旧数据兜底）→ 主线程 computeBoundingSphere +6m */
   private setPaddedSphere(geo: THREE.BufferGeometry, b?: GeomBounds): void {
+    const half = CHUNK_SIZE / 2;
     if (b) {
-      const half = CHUNK_SIZE / 2;
       const mid = (b.minY + b.maxY) * 0.5;
       const dy = (b.maxY - b.minY) * 0.5;
       geo.boundingSphere = new THREE.Sphere(
@@ -3779,8 +3784,13 @@ const key2 = chunkKeyOf(cx, cz);
         Math.sqrt(half * half * 2 + dy * dy) + 6,
       );
     } else {
-      geo.computeBoundingSphere();
-      if (geo.boundingSphere) geo.boundingSphere.radius += 6;
+      // ★ bounds 缺失（旧数据兜底）不能用 computeBoundingSphere：position 可能是
+      //   16 位量化数据（0..1 域）→ 算出来的球只有 ~1m，会整块被视锥裁掉。
+      //   这里取保守球（水平 ±30 + 垂直量化窗口半幅 + 6m 余量）。
+      geo.boundingSphere = new THREE.Sphere(
+        new THREE.Vector3(0, 0, 0),
+        Math.sqrt(half * half * 2 + POS_Y_SPAN * POS_Y_SPAN * 0.25) + 6,
+      );
     }
   }
 

@@ -31,15 +31,15 @@ const ctx = self as unknown as {
 
 function transferOf(r: PatchGeomResult): ArrayBuffer[] {
   const out: ArrayBuffer[] = [];
-  const push = (a: ArrayBuffer | ArrayBufferView | null) => {
+  const push = (a: ArrayBuffer | ArrayBufferView | null | undefined) => {
     if (a && (a as ArrayBufferView).buffer !== undefined) {
       out.push((a as ArrayBufferView).buffer as ArrayBuffer);
     } else if (a) out.push(a as ArrayBuffer);
   };
-  push(r.top.vertices); push(r.top.normals); push(r.top.uvs);
-  push(r.top.colors); push(r.top.patchW); push(r.top.indices);
-  push(r.wall.vertices); push(r.wall.normals); push(r.wall.uvs);
-  push(r.wall.colors); push(r.wall.shade); push(r.wall.patchW); push(r.wall.indices);
+  push(r.top.vertices); push(r.top.vertices16); push(r.top.uvs);
+  push(r.top.colors); push(r.top.indices);
+  push(r.wall.vertices); push(r.wall.vertices16); push(r.wall.uvs);
+  push(r.wall.colors); push(r.wall.indices);
   // ★ 2026-10-27：粗块路径**不再产水面**（旧实现 buildCoarseWater 已删）——
   //   远景水面改由 WaterStore 按**水体**出（每 chunk 一张 60×60 quad，按 body 合并）。
   //   ⇒ r.water 恒为 null，这里不再传输水数据。

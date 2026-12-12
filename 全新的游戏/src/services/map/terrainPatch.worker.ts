@@ -46,15 +46,15 @@ const ctx = self as unknown as {
 
 function transferOf(r: PatchGeomResult): ArrayBuffer[] {
   const out: ArrayBuffer[] = [];
-  const push = (a: ArrayBuffer | ArrayBufferView | null) => {
+  const push = (a: ArrayBuffer | ArrayBufferView | null | undefined) => {
     if (a && (a as ArrayBufferView).buffer !== undefined) {
       out.push((a as ArrayBufferView).buffer as ArrayBuffer);
     } else if (a) out.push(a as ArrayBuffer);
   };
-  push(r.top.vertices); push(r.top.normals); push(r.top.uvs);
-  push(r.top.colors); push(r.top.patchW); push(r.top.indices);
-  push(r.wall.vertices); push(r.wall.normals); push(r.wall.uvs);
-  push(r.wall.colors); push(r.wall.shade); push(r.wall.patchW); push(r.wall.indices);
+  push(r.top.vertices); push(r.top.vertices16); push(r.top.uvs);
+  push(r.top.colors); push(r.top.indices);
+  push(r.wall.vertices); push(r.wall.vertices16); push(r.wall.uvs);
+  push(r.wall.colors); push(r.wall.indices);
   // ★ waterMode:'none' → water 为 null（本次不产水面），无水面缓冲可转移
   if (r.water) {
     push(r.water.vertices); push(r.water.normals); push(r.water.uvs);

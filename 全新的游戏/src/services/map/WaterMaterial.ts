@@ -26,6 +26,7 @@ import { WATER_MAX_DEEP } from "./WaterSurface";
 import type { WaterSurfaceRaw } from "./WaterSurface";
 import { NormalDetailRT } from './water/normalRT';
 import { makeWaveSet, updateWaveSet, packWaves, type GerstnerWave, type WaveGenOpts } from './water/gerstner';
+import { rtBytes, vramAdd, vramRemove } from '../debug/VramMeter';
 
 // ------------------------------------------------------------
 // 预计算 FFT 贴图（启动烘焙一次；Worker 后台跑 FFT，主线程只打包 DataTexture）
@@ -591,6 +592,8 @@ export class WaterMaterial extends THREE.ShaderMaterial {
       this.uniforms.uGerstnerB.value as THREE.Vector4[],
     );
     this.uniforms.uDetailNormal.value = this.detailRT.texture;
+    // ★ 显存 HUD：离屏细节法线图（512² RGBA8，无深度）计入「水体」
+    vramAdd('water', this.detailRT, rtBytes(this.detailRT.target.width, this.detailRT.target.height));
   }
 
   /** 海况场就绪后热插 12 张 FFT 贴图（字节全部来自 OceanBaker worker）；
@@ -628,6 +631,7 @@ export class WaterMaterial extends THREE.ShaderMaterial {
 
   override dispose(): void {
     this.disposed = true;
+    if (this.detailRT) vramRemove('water', this.detailRT);
     unregisterWallLightTarget(this);
     super.dispose();
   }

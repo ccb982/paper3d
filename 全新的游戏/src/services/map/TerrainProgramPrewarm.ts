@@ -81,12 +81,11 @@ export function prewarmTerrainPrograms(
   //   program 缓存键含 geometry 派生位 —— 位 23 vertexNormals（有无 normal 属性）、
   //   位 11 vertexAlphas（color 属性 itemSize==4）。少一个属性就换一份 program
   //   → 预热白费、落地照旧卡。这里按真实 chunk 的完整属性集构造。
+  //   ★ 2026-12-12：地形已删 normal 属性、color 改为 RGBA8（itemSize=4）→ 此处同步。
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(9), 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(6), 2));
-  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(9), 3));
-  geo.setAttribute('apw', new THREE.BufferAttribute(new Float32Array(3), 1));
+  geo.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(12), 4, true));
   warmScene.add(new THREE.Mesh(geo, top));
   warmScene.add(new THREE.Mesh(geo, wall));
 

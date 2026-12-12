@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { CharacterFxAssetSource } from '../../services/fx/AssetSource';
 import { loadBundle, type BundleLoadResult } from './core/bundle';
 import { decodeMultiFrame, buildFrameTexture, type DecodedMultiFrame } from './core/ftx';
+import { textureBytes, vramAdd, vramRemove } from '../../services/debug/VramMeter';
 import { buildDisplacementTextureData } from './core/entity';
 import { buildEntityMesh, type EntityMeshData } from './gl/renderer';
 import { FramePlaybackController } from './core/controller';
@@ -154,6 +155,12 @@ export class Asset implements CharacterFxAssetSource {
     this.frames = raw.frames;
     this.baseTextures = baseTextures;
     this.residualTextures = residualTextures;
+
+    // ★ 显存记账（HUD 用）
+    let vram = 0;
+    for (const t of baseTextures) vram += textureBytes(t, t.type === THREE.FloatType);
+    for (const t of residualTextures) vram += textureBytes(t);
+    vramAdd('assets', this, vram);
     this.annotations = raw.annotations?.annotations ?? [];
     this.resolution = resolution;
     this.frameCount = raw.manifest.totalFrames;
@@ -502,6 +509,7 @@ export class Asset implements CharacterFxAssetSource {
   }
 
   dispose(): void {
+    vramRemove('assets', this);
     for (const ctrl of this._controllers) ctrl.dispose();
     this._controllers.clear();
     for (const tex of this.baseTextures) tex.dispose();

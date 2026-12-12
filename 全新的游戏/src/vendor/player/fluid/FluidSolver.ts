@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { vramAdd, vramRemove } from '../../../services/debug/VramMeter';
 import { FluidGrid, type AdvectionMask } from './core/FluidGrid';
 import { GPUOps } from './core/GPUOps';
 import { AdvectionSolver } from './solvers/AdvectionSolver';
@@ -117,6 +118,8 @@ export interface FluidSolverConfig {
   };
   continuousSources: InjectionConfig[];
   obstacle?: { width: number; height: number; data: string };
+  /** ★ 调试 HUD 显存分类（默认 'fluid'） */
+  vramCategory?: string;
 }
 
 export const defaultFluidConfig: FluidSolverConfig = {
@@ -269,6 +272,27 @@ export class FluidSolver {
   noiseHi = 0.18;
 
   /** ★ 可选噪声绑定：只加一次采样，不改解算频率/不加 pass */
+  /** ★ 显存记账（调试 HUD） */
+  private _vramBytes = 0;
+  private get vramCategory(): string {
+    return this.config.vramCategory ?? 'fluid';
+  }
+
+  private updateVram(): void {
+    if (this._vramBytes > 0) vramRemove(this.vramCategory, this);
+    const { w, h } = this.config.resolution;
+    const px = w * h;
+    // color(4B×2) + velocity(2ch×2B×2) + pressure(1ch×2B×2)
+    // + density(1B×2) + divergence(1ch×2B×2) + composite(4B)
+    let b = px * (8 + 8 + 4 + 2 + 4 + 4);
+    if (this._phiGrid) b += px * 4;
+    if (this.baseHslTex) {
+      b += px * (this.baseHslTex.type === THREE.FloatType ? 16 : 4);
+    }
+    this._vramBytes = b;
+    vramAdd(this.vramCategory, this, b);
+  }
+
   setNoiseTexture(
     tex: THREE.Texture | null,
     strength = 0.55,
@@ -368,6 +392,7 @@ export class FluidSolver {
       depthBuffer: false,
       stencilBuffer: false,
     });
+    this.updateVram();
   }
 
   // ==================== 数据加载 ====================
@@ -429,6 +454,7 @@ export class FluidSolver {
     this.baseHslTex.magFilter = THREE.LinearFilter;
     this.baseHslTex.flipY = false;
     this.baseHslTex.needsUpdate = true;
+    this.updateVram();
   }
 
   /** ★★ 量化版 base（RGBA8，4 B/px 而非 16）：灰度/低精度场景用。
@@ -449,12 +475,14 @@ export class FluidSolver {
     this.baseHslTex.magFilter = THREE.LinearFilter;
     this.baseHslTex.flipY = false;
     this.baseHslTex.needsUpdate = true;
+    this.updateVram();
   }
 
   /** 清除基础色纹理，使 composite 退化为 direct 模式（colorGrid 即合成色） */
   clearBaseHsl(): void {
     this.baseHslTex?.dispose();
     this.baseHslTex = null;
+    this.updateVram();
   }
 
   /** 设置障碍物纹理（R 通道：0=流体，255=墙）。null 表示无墙体。 */
@@ -1702,6 +1730,7 @@ export class FluidSolver {
   // ==================== 生命周期 ====================
 
   dispose(): void {
+    if (this._vramBytes > 0) vramRemove(this.vramCategory, this);
     this.colorGrid?.dispose();
     this.velocityGrid?.dispose();
     this.pressureGrid?.dispose();

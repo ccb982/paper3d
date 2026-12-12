@@ -9,6 +9,8 @@
 // ============================================================
 
 import * as THREE from 'three';
+import { formatVramLine } from './services/debug/VramHud';
+import { walkGeometryBytes, walkGeometryStats, type GeoStats } from './services/debug/VramMeter';
 import { WebAdapter } from './platform/WebAdapter';
 import { setPlatformAdapter } from './platform';
 import { ensureRapierReady } from './services/physics/PhysicsWorld';
@@ -147,8 +149,8 @@ async function boot() {
   setGameRenderer(rendererLocal);
   rendererLocal.setSize(window.innerWidth, window.innerHeight);
   // ★ 像素比上限：高 DPI 屏（dpr=2）全渲染 = 4 倍像素，是低帧率最大单点开销；
-  //   压到 1.5 视觉几乎无差（画布由 CSS 拉伸）
-  rendererLocal.setPixelRatio(Math.min(adapter.info.dpr, 1.5));
+  //   压到 1.25（原 1.5）→ 像素数再降约 30%，画布由 CSS 拉伸，观感几乎无差
+  rendererLocal.setPixelRatio(Math.min(adapter.info.dpr, 1.25));
   rendererLocal.setClearColor(0xcccccc, 1);
   // ★ 实时光照包：电影级色调滚降（所有颜色统一进 ACES 管线）
   rendererLocal.toneMapping = THREE.ACESFilmicToneMapping;
@@ -622,6 +624,14 @@ async function boot() {
   let epSwarmSum = 0, epSwarmSepSum = 0, epSwarmRenderSum = 0;
   const cameraPos = camera.position;
 
+  // ★ 显存扫描（约每秒一次）：几何体 VBO/IBO 只能按对象树现扫
+  //  （chunk/水体的几何体创建销毁点太多，逐个记账必漏）；遍历开销不进每帧
+  let vramScanAt = 0;
+  let vramScanSceneGeo = 0;
+  let vramScanWaterGeo = 0;
+  /** ★ 场景几何体明细（属性拆分；1Hz 扫描结果，供"几何拆"那行） */
+  let vramGeoStats: GeoStats | null = null;
+
   let lastFrameWall = 0;
   function animate() {
     requestAnimationFrame(animate);
@@ -760,10 +770,19 @@ async function boot() {
         const rbRate = (worldPerf.rebuilds - rebuildRate.rb) / _dtR;
         const dtRate = (worldPerf.detailRebuilds - rebuildRate.detail) / _dtR;
         rebuildRate.rb = worldPerf.rebuilds; rebuildRate.detail = worldPerf.detailRebuilds; rebuildRate.t = _tR;
+        // ★ 显存：几何体按树现扫（1Hz）；水体单列（水面几何 vs 场景其余几何）
+        if (_tR - vramScanAt > 900) {
+          vramScanAt = _tR;
+          const waterRoot = currentMode instanceof WorldMode ? currentMode.waterRoot : null;
+          vramScanWaterGeo = walkGeometryBytes(waterRoot);
+          vramGeoStats = walkGeometryStats(scene);
+          vramScanSceneGeo = vramGeoStats.total;
+        }
         if ((globalThis as { __PP_FPS_HUD?: boolean }).__PP_FPS_HUD !== false) {
           fpsEl.textContent =
             `${(fpsFrames / fpsAcc).toFixed(1)} FPS   ${((fpsAcc / fpsFrames) * 1000).toFixed(1)} ms (峰值 ${(fpsWorstMs * 1000).toFixed(0)})\n`
             + `绘制 ${Math.round(callsSum / fpsFrames)} 调用   三角 ${Math.round(trisSum / fpsFrames)}\n`
+            + formatVramLine(rendererLocal, { sceneGeo: vramScanSceneGeo, waterGeo: vramScanWaterGeo, geo: vramGeoStats ?? undefined }) + '\n'
             + `更新 ${(updMsSum / fpsFrames).toFixed(2)} ms(峰 ${updMaxMs.toFixed(0)})   渲染 ${(rendMsSum / fpsFrames).toFixed(2)} ms(峰 ${rendMaxMs.toFixed(0)})\n`
             + `区块 ${(wpChunksSum / fpsFrames).toFixed(1)}  装配峰 ${wpAsmMax.toFixed(1)}  界面 ${(wpUiSum / fpsFrames).toFixed(1)}  贴片 ${(wpCombatSum / fpsFrames).toFixed(1)}  AI ${(wpAiSum / fpsFrames).toFixed(1)}\n`
             + `实体 ${(wpEntSum / fpsFrames).toFixed(1)}  后段 ${(wpPostSum / fpsFrames).toFixed(1)}  物理 ${(wpPhysSum / fpsFrames).toFixed(1)}\n`

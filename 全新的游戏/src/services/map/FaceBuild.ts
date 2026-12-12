@@ -39,18 +39,111 @@ export interface GeoUpdateRanges {
   index: { start: number; count: number }[];
 }
 
+/**
+ * ★ 顶点属性显存优化（2026-12-12）：
+ *   · color 与 apw 合并成一个 RGBA8（RGB = 补丁染色乘数，A = 补丁权重）——
+ *     原 Float32×3 + Float32×1 = 16B → 4B；
+ *   · normal 属性删除：法线由片元着色器用 cross(dFdx, dFdy) 重建（见 TerrainMaterial）；
+ *   · shade 属性删除：无着色器读取（emitWallSide 恒写 1.0），纯冗余；
+ *   · 索引按顶点数 ≤ 65536 降为 Uint16（12B/三角 → 6B）。
+ *   ⇒ 每顶点 52B → 25B（position 12 + uv 8 + RGBA8 4 + 索引分摊 1~2）。
+ */
 export interface FaceGeometry {
+  /** ★ 浮点顶点（Worker 侧构建/物理分区/包围球/粗块沿用；GPU 上传优先用 vertices16） */
   vertices: Float32Array;
-  normals: Float32Array;
-  uvs?: Float32Array;
-  colors?: Float32Array;
-  shade?: Float32Array;
-  /** ★ 补丁权重（逐顶点 0..1，= depthOf/PATCH_DEPTH；补丁装饰纹理的驱动通道） */
-  patchW?: Float32Array;
-  indices: Uint32Array;
+  /** ★ 量化顶点（Uint16 normalized ×3，normalized 上传）；见 quantizePositions */
+  vertices16?: Uint16Array;
+  /** ★ uv：Uint16 normalized（0..1 够用；着色器仍按 float 读，无需解码） */
+  uvs?: Uint16Array;
+  /** ★ 顶点色 RGBA8（normalized 上传）：RGB = 补丁色乘数，A = 补丁权重 */
+  colors?: Uint8Array;
+  indices: Uint16Array | Uint32Array;
   topTriCount: number;
   /** ★ 增量局部更新区间（缺省 = 整块上传；布局漂移时缺省） */
   updateRanges?: GeoUpdateRanges;
+}
+
+// ------------------------------------------------------------
+// ★ 顶点位置 16 位量化（2026-12-12 第二轮显存优化）
+// ------------------------------------------------------------
+// 顶点 position 原为 Float32×3（12B/顶点，占几何显存一半）。chunk 局部坐标
+// 的取值窗极小 → 用 Uint16 归一（0..1 → 窗口）编码，GPU 侧在顶点着色器一行
+// 还原，省 6B/顶点。
+//   · x/z 窗口 = [-30, 90]（跨度 120m，1.83mm 步长）：既覆盖地形自身的
+//     [-30,30]（chunk 中心坐标系），也覆盖洞顶岩板沿用 decor 层的 [0,60]
+//     角坐标 —— 两套几何共用同一个地形材质，窗口必须都能装下。
+//   · y 窗口 = [-32, 32]（跨度 64m，0.98mm 步长）：地形高度实测在 ±8m 内
+//     （Tiles.ts 最高 3.4 + 抖动），留 4 倍余量；超窗被 clamp 并告警一次。
+//   ★ 着色器里的解码式必须与这里逐字一致（见 TerrainMaterial 的 decPos）。
+export const POS_XZ_OFF = -30;
+export const POS_XZ_SPAN = 120;
+export const POS_Y_OFF = -32;
+export const POS_Y_SPAN = 64;
+
+/** 0..1 浮点 → Uint16（四舍五入 + clamp） */
+export function toU16(v: number): number {
+  return v <= 0 ? 0 : v >= 1 ? 65535 : (v * 65535 + 0.5) | 0;
+}
+
+/** 浮点 uv 累加缓冲 → Uint16Array（normalized 0..1） */
+export function packU16(src: number[]): Uint16Array {
+  const out = new Uint16Array(src.length);
+  for (let i = 0; i < src.length; i++) out[i] = toU16(src[i]);
+  return out;
+}
+
+/** 浮点累加缓冲写入目标 Uint16Array 指定元素偏移处 */
+export function writeU16(dst: Uint16Array, off: number, src: number[]): void {
+  for (let i = 0; i < src.length; i++) dst[off + i] = toU16(src[i]);
+}
+
+let posRangeWarned = false;
+
+/** 浮点顶点 → 量化顶点（Uint16 normalized；窗口见 POS_* 常量） */
+export function quantizePositions(g: FaceGeometry): Uint16Array {
+  const v = g.vertices;
+  const out = new Uint16Array(v.length);
+  const kx = 65535 / POS_XZ_SPAN, ky = 65535 / POS_Y_SPAN;
+  let minY = Infinity, maxY = -Infinity;
+  for (let i = 0; i < v.length; i += 3) {
+    const x = (v[i] - POS_XZ_OFF) * kx;
+    const y = (v[i + 1] - POS_Y_OFF) * ky;
+    const z = (v[i + 2] - POS_XZ_OFF) * kx;
+    if (v[i + 1] < minY) minY = v[i + 1];
+    if (v[i + 1] > maxY) maxY = v[i + 1];
+    out[i] = x <= 0 ? 0 : x >= 65535 ? 65535 : (x + 0.5) | 0;
+    out[i + 1] = y <= 0 ? 0 : y >= 65535 ? 65535 : (y + 0.5) | 0;
+    out[i + 2] = z <= 0 ? 0 : z >= 65535 ? 65535 : (z + 0.5) | 0;
+  }
+  if (!posRangeWarned && (minY < POS_Y_OFF || maxY > POS_Y_OFF + POS_Y_SPAN)) {
+    posRangeWarned = true;
+    console.warn(
+      `[FaceBuild] 顶点量化 y 超出窗口 [${POS_Y_OFF}, ${POS_Y_OFF + POS_Y_SPAN}]（实测 ${minY.toFixed(2)}~${maxY.toFixed(2)}）—— 已 clamp，需放宽 POS_Y_*`,
+    );
+  }
+  return out;
+}
+
+/** 0..1 浮点 → Uint8（四舍五入 + clamp） */
+export function toU8(v: number): number {
+  return v <= 0 ? 0 : v >= 1 ? 255 : (v * 255 + 0.5) | 0;
+}
+
+/** 浮点累加缓冲 → Uint8Array（color 的 RGBA 通道打包用） */
+export function packU8(src: number[]): Uint8Array {
+  const out = new Uint8Array(src.length);
+  for (let i = 0; i < src.length; i++) out[i] = toU8(src[i]);
+  return out;
+}
+
+/** 浮点累加缓冲写入目标 Uint8Array 指定顶点偏移处 */
+export function writeU8(dst: Uint8Array, off: number, src: number[]): void {
+  for (let i = 0; i < src.length; i++) dst[off + i] = toU8(src[i]);
+}
+
+/** 索引打包：顶点数装得进 16 位就用 Uint16（显存减半） */
+export function packIndices(idx: number[], vertCount: number): Uint16Array | Uint32Array {
+  return vertCount <= 65536 ? Uint16Array.from(idx) : Uint32Array.from(idx);
 }
 
 // ------------------------------------------------------------
@@ -523,9 +616,10 @@ export function dirEdgeCells(dir: number, lbx: number, lbz: number, fineE: Uint8
   return out;
 }
 
-/** 顶面构建缓冲（number[] 累加；full 与 incremental 共用） */
+/** 顶面构建缓冲（number[] 累加；full 与 incremental 共用）
+ *  col 每顶点 4 个值 = RGBA（RGB 补丁色乘数 + A 补丁权重） */
 export interface TopAccum {
-  pos: number[]; nor: number[]; uv: number[]; col: number[]; pw: number[];
+  pos: number[]; uv: number[]; col: number[];
 }
 
 // ------------------------------------------------------------
@@ -562,14 +656,17 @@ export function emitTopCellCoarse(
   const h01 = topYView(table, src, vbx, vbz, wx0, wz0 + 1) - d01;
   a.pos.push(x0, h00, z0, x0 + 1, h10, z0, x0 + 1, h11, z0 + 1, x0, h01, z0 + 1);
   const c00 = tint(d00), c10 = tint(d10), c11 = tint(d11), c01 = tint(d01);
-  a.nor.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
-  a.col.push(c00[0], c00[1], c00[2], c10[0], c10[1], c10[2], c11[0], c11[1], c11[2], c01[0], c01[1], c01[2]);
-  a.pw.push(Math.min(1, d00 / PATCH_DEPTH), Math.min(1, d10 / PATCH_DEPTH),
-    Math.min(1, d11 / PATCH_DEPTH), Math.min(1, d01 / PATCH_DEPTH));
+  // ★ RGBA 打包：RGB=补丁色、A=补丁权重
+  a.col.push(
+    c00[0], c00[1], c00[2], Math.min(1, d00 / PATCH_DEPTH),
+    c10[0], c10[1], c10[2], Math.min(1, d10 / PATCH_DEPTH),
+    c11[0], c11[1], c11[2], Math.min(1, d11 / PATCH_DEPTH),
+    c01[0], c01[1], c01[2], Math.min(1, d01 / PATCH_DEPTH),
+  );
   a.uv.push(lx / N, lz / N, (lx + 1) / N, lz / N, (lx + 1) / N, (lz + 1) / N, lx / N, (lz + 1) / N);
 }
 
-/** fine 顶面 cell（81 顶点：顶点 y = topYView − depthOf，法线用中差） */
+/** fine 顶面 cell（81 顶点：顶点 y = topYView − depthOf） */
 export function emitTopCellFine(
   a: TopAccum,
   table: FaceTable, src: BlockSource, patch: PatchOverlay | undefined,
@@ -581,45 +678,21 @@ export function emitTopCellFine(
   // ★ 补丁 fine cell：逐顶点深度场下挖 + 补丁色（细分不变 → 无 T 结）
   const pcell = patch && patch.isPatched(lx, lz);
   const cc = pcell ? patch!.color : W;
-  // fine：0.25m 网格，顶点 y = topYView − depthOf，法线用中差
+  // fine：0.25m 网格，顶点 y = topYView − depthOf（法线由片元导数重建，不再逐顶点算）
   const FS = getFineS();
   const G = FS + 1;
-  const yt = new Float64Array(G * G);
-  const dv = new Float64Array(G * G); // 深度场（补丁色权重同源）
   for (let gy = 0; gy < G; gy++) {
     for (let gx = 0; gx < G; gx++) {
       const wx = wx0 + gx / FS;
       const wz = wz0 + gy / FS;
       const dV = patch ? patch.depthOf(wx, wz) : 0;
-      dv[gy * G + gx] = dV;
-      yt[gy * G + gx] = topYView(table, src, vbx, vbz, wx, wz) - dV;
+      const y = topYView(table, src, vbx, vbz, wx, wz) - dV;
       const lxx = wx - ox - HALF;
       const lzz = wz - oz - HALF;
-      a.pos.push(lxx, yt[gy * G + gx], lzz);
+      a.pos.push(lxx, y, lzz);
       a.uv.push((wx - ox) / N, (wz - oz) / N);
       const u = Math.min(dV / PATCH_DEPTH, PATCH_COLOR_MAX_LAYERS);
-      a.col.push(Math.pow(cc[0], u), Math.pow(cc[1], u), Math.pow(cc[2], u));
-      a.pw.push(Math.min(1, dV / PATCH_DEPTH));
-    }
-  }
-  // 顶点先占位法线，后差分
-  for (let c = 0; c < G * G; c++) a.nor.push(0, 0, 0);
-  const step = 1 / FS;
-  for (let gy = 0; gy < G; gy++) {
-    for (let gx = 0; gx < G; gx++) {
-      const yC = yt[gy * G + gx];
-      const yL = gx > 0 ? yt[gy * G + gx - 1] : yC;
-      const yR = gx < G - 1 ? yt[gy * G + gx + 1] : yC;
-      const yD = gy > 0 ? yt[(gy - 1) * G + gx] : yC;
-      const yU = gy < G - 1 ? yt[(gy + 1) * G + gx] : yC;
-      const nx2 = -(yR - yL);
-      const nz2 = -(yU - yD);
-      const ny = 2 * step;
-      const il = 1 / Math.hypot(nx2, ny, nz2);
-      const io = (base + gy * G + gx) * 3;
-      a.nor[io] = nx2 * il;
-      a.nor[io + 1] = ny * il;
-      a.nor[io + 2] = nz2 * il;
+      a.col.push(Math.pow(cc[0], u), Math.pow(cc[1], u), Math.pow(cc[2], u), Math.min(1, dV / PATCH_DEPTH));
     }
   }
 }
@@ -646,9 +719,9 @@ export function pushTopIndices(idx: number[], base: number, fine: boolean): void
   }
 }
 
-/** 顶面 cell 索引写入目标 Uint32Array（incremental 装配用） */
+/** 顶面 cell 索引写入目标索引缓冲（incremental 装配用；Uint16/Uint32 皆可） */
 export function writeTopIndices(
-  dst: Uint32Array, off: number, base: number, fine: boolean,
+  dst: Uint16Array | Uint32Array, off: number, base: number, fine: boolean,
 ): void {
   if (!fine) {
     dst[off] = base; dst[off + 1] = base + 3; dst[off + 2] = base + 1;
@@ -673,7 +746,7 @@ export function buildTopGeometry(
   src: BlockSource,
   patch?: PatchOverlay,
 ): FaceGeometry {
-  const a: TopAccum = { pos: [], nor: [], uv: [], col: [], pw: [] };
+  const a: TopAccum = { pos: [], uv: [], col: [] };
   const idx: number[] = [];
   const ox = table.cx * N, oz = table.cz * N;
   let vi = 0;
@@ -698,11 +771,9 @@ export function buildTopGeometry(
   }
   return {
     vertices: new Float32Array(a.pos),
-    normals: new Float32Array(a.nor),
-    uvs: new Float32Array(a.uv),
-    colors: new Float32Array(a.col),
-    patchW: new Float32Array(a.pw),
-    indices: new Uint32Array(idx),
+    uvs: packU16(a.uv),
+    colors: packU8(a.col),
+    indices: packIndices(idx, vi),
     topTriCount: idx.length / 3,
   };
 }
@@ -711,9 +782,10 @@ export function buildTopGeometry(
 // 侧壁（每边恒壁：顶沿采样贴顶面，深度 = 表 calc+保底）
 // ------------------------------------------------------------
 
-/** 侧壁构建缓冲（number[] 累加；full 与 incremental 共用） */
+/** 侧壁构建缓冲（number[] 累加；full 与 incremental 共用）
+ *  col 每顶点 4 个值 = RGBA（RGB 补丁色乘数 + A 补丁权重） */
 export interface WallAccum {
-  pos: number[]; nor: number[]; uv: number[]; col: number[]; shd: number[]; pw: number[];
+  pos: number[]; uv: number[]; col: number[];
 }
 
 // ------------------------------------------------------------
@@ -753,7 +825,6 @@ export function emitWallSide(
   else if (dir === 1) { ax = x0; az = z0; bx2 = x0; bz2 = z0 + 4; }
   else if (dir === 2) { ax = x0; az = z0 + 4; bx2 = x0 + 4; bz2 = z0 + 4; }
   else { ax = x0; az = z0; bx2 = x0 + 4; bz2 = z0; }
-  const nrm = DIRS[dir];
   // ★ 补丁感知：本边每段(span)两侧 coarse cell 的状态（§14.10）。
   //   坑缘壁顶沿 = 原地面（边界线 depth 0，与坡面起点同高 → 坑底落地不悬空）；
   //   两侧都补丁 → 坑内隔断壁整段剔除（坑是一个连贯凹陷，无内部隔墙）；
@@ -849,25 +920,24 @@ export function emitWallSide(
     const ownP2 = patchedOwn(sa);
     const nbP2 = patchedNb(sa);
     const pc = P && (ownP2 || nbP2) ? P.color : null;
-    for (let c = 0; c < 4; c++) {
-      a.nor.push(nrm.dx, 0, nrm.dz);
-      a.uv.push(uU, uV);
-      a.shd.push(1);
-    }
+    for (let c = 0; c < 4; c++) a.uv.push(uU, uV);
     if (pc) {
       // ★ 补丁墙材质/装饰权重沿高度渐变（2026-09-05 用户：坑底已有过渡，
       //   侧壁没有——墙面原为恒定满染，与坑外原地面交界处硬跳）。顶沿取
       //   壁线深度比（wallU：坑缘线=0 同白、台阶线=邻面同值 → 无缝），
       //   底沿满染（埋地不可见）。顶点序 = 0顶A / 1顶B / 2底B / 3底A。
       const uA = wallU[i], uB = wallU[i + 1];
-      a.col.push(Math.pow(pc[0], uA), Math.pow(pc[1], uA), Math.pow(pc[2], uA));
-      a.col.push(Math.pow(pc[0], uB), Math.pow(pc[1], uB), Math.pow(pc[2], uB));
-      a.col.push(pc[0], pc[1], pc[2], pc[0], pc[1], pc[2]);
-      a.pw.push(Math.min(1, uA), Math.min(1, uB), 1, 1);
+      a.col.push(
+        Math.pow(pc[0], uA), Math.pow(pc[1], uA), Math.pow(pc[2], uA), Math.min(1, uA),
+        Math.pow(pc[0], uB), Math.pow(pc[1], uB), Math.pow(pc[2], uB), Math.min(1, uB),
+        pc[0], pc[1], pc[2], 1,
+        pc[0], pc[1], pc[2], 1,
+      );
     } else {
-      // 中性白：顶点色=材质替换开关（不染色不装饰）
-      a.col.push(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1);
-      a.pw.push(0, 0, 0, 0);
+      // 中性白：顶点色=材质替换开关（不染色不装饰）；A=0 无补丁装饰
+      a.col.push(
+        1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0,
+      );
     }
     // ★ 绕序朝外（正面可见）：dir1/-x 与 dir2/+z 的墙法线因采样方向
     //   朝内，翻转索引；dir0/dir3 保持（2026-09-04 修正）
@@ -886,7 +956,7 @@ export function buildWallGeometry(
   src: BlockSource,
   patch?: PatchOverlay,
 ): FaceGeometry {
-  const a: WallAccum = { pos: [], nor: [], uv: [], col: [], shd: [], pw: [] };
+  const a: WallAccum = { pos: [], uv: [], col: [] };
   const idx: number[] = [];
   const fineE = topFineCellsFor(table, src, patch);
   let vi = 0;
@@ -900,12 +970,9 @@ export function buildWallGeometry(
   }
   return {
     vertices: new Float32Array(a.pos),
-    normals: new Float32Array(a.nor),
-    uvs: new Float32Array(a.uv),
-    colors: new Float32Array(a.col),
-    shade: new Float32Array(a.shd),
-    patchW: new Float32Array(a.pw),
-    indices: new Uint32Array(idx),
+    uvs: packU16(a.uv),
+    colors: packU8(a.col),
+    indices: packIndices(idx, vi),
     topTriCount: 0,
   };
 }
