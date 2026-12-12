@@ -48,6 +48,11 @@ function transferOf(r: PatchGeomResult): ArrayBuffer[] {
   return out;
 }
 
+// ★ 内存审计：粗块 Worker 无基座缓存，只回传堆用量
+import { startWorkerMemReporter } from "./WorkerMem";
+
+startWorkerMemReporter(ctx);
+
 ctx.onmessage = (ev: MessageEvent) => {
   if ((ev.data as { type?: string }).type === "clearCache") {
     dropPatchSourceCache();

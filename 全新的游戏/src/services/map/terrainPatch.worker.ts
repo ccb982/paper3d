@@ -64,6 +64,12 @@ function transferOf(r: PatchGeomResult): ArrayBuffer[] {
   return out;
 }
 
+// ★ 内存审计：每 1s 把本上下文的堆用量 + 基座缓存字节回传主线程（HUD 第三行）
+import { startWorkerMemReporter } from "./WorkerMem";
+import { incrementalCacheStats } from "./IncrementalGeometry";
+
+startWorkerMemReporter(ctx, incrementalCacheStats);
+
 ctx.onmessage = (ev: MessageEvent) => {
   const type = (ev.data as { type?: string }).type;
   if (type === "clearCache") {

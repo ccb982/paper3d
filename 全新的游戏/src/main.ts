@@ -11,6 +11,9 @@
 import * as THREE from 'three';
 import { formatVramLine } from './services/debug/VramHud';
 import { walkGeometryBytes, walkGeometryStats, type GeoStats } from './services/debug/VramMeter';
+// ★ 内存审计（HUD 第三行）：主线程地形基座缓存字节
+import { incrementalCacheStats } from './services/map/IncrementalGeometry';
+import { workerMemTotals } from './services/map/WorkerMem';
 import { WebAdapter } from './platform/WebAdapter';
 import { setPlatformAdapter } from './platform';
 import { ensureRapierReady } from './services/physics/PhysicsWorld';
@@ -782,7 +785,11 @@ async function boot() {
           fpsEl.textContent =
             `${(fpsFrames / fpsAcc).toFixed(1)} FPS   ${((fpsAcc / fpsFrames) * 1000).toFixed(1)} ms (峰值 ${(fpsWorstMs * 1000).toFixed(0)})\n`
             + `绘制 ${Math.round(callsSum / fpsFrames)} 调用   三角 ${Math.round(trisSum / fpsFrames)}\n`
-            + formatVramLine(rendererLocal, { sceneGeo: vramScanSceneGeo, waterGeo: vramScanWaterGeo, geo: vramGeoStats ?? undefined }) + '\n'
+            + formatVramLine(rendererLocal, {
+              sceneGeo: vramScanSceneGeo, waterGeo: vramScanWaterGeo, geo: vramGeoStats ?? undefined,
+              ...(() => { const s = incrementalCacheStats(); return { geoCacheBytes: s.bytes, geoCacheCount: s.count }; })(),
+              workerMem: workerMemTotals(),
+            }) + '\n'
             + `更新 ${(updMsSum / fpsFrames).toFixed(2)} ms(峰 ${updMaxMs.toFixed(0)})   渲染 ${(rendMsSum / fpsFrames).toFixed(2)} ms(峰 ${rendMaxMs.toFixed(0)})\n`
             + `区块 ${(wpChunksSum / fpsFrames).toFixed(1)}  装配峰 ${wpAsmMax.toFixed(1)}  界面 ${(wpUiSum / fpsFrames).toFixed(1)}  贴片 ${(wpCombatSum / fpsFrames).toFixed(1)}  AI ${(wpAiSum / fpsFrames).toFixed(1)}\n`
             + `实体 ${(wpEntSum / fpsFrames).toFixed(1)}  后段 ${(wpPostSum / fpsFrames).toFixed(1)}  物理 ${(wpPhysSum / fpsFrames).toFixed(1)}\n`

@@ -136,7 +136,15 @@ export class RiseCommand implements LowerBodyCommand {
     const copOk = feet.length >= 2 && feet.every((f) => (f.cwcMargin ?? 1) > copMarginMin && (f.fz ?? 0) > 0);
     const supportOk = !supportGateOn || (stageFeasible && fzL > 0.15 * mg && fzR > 0.15 * mg && copOk && (!gripStrict || gripOk));
     const waitSupport = supportGateOn && !supportOk;
-    if (both && supportOk) this.t += ctx.dt * dynGate;
+    const marginMin = feet.length > 0 ? Math.min(...feet.map((f) => f.cwcMargin ?? 1)) : 1;
+    const marginLo = Math.abs(num('SQR_RISE_MARGIN_MIN', 0.008));
+    const marginHi = Math.max(marginLo + 1e-4, Math.abs(num('SQR_RISE_MARGIN_SOFT', 0.025)));
+    const marginScale = Math.max(0.1, Math.min(1, (marginMin - marginLo) / (marginHi - marginLo)));
+    if (both && supportOk) this.t += ctx.dt * dynGate * marginScale;
+    (globalThis as { __SQR_RISE_MARGIN?: unknown }).__SQR_RISE_MARGIN = {
+      t: +ctx.world.clock.toFixed(3), min: +marginMin.toFixed(4), scale: +marginScale.toFixed(2),
+      lo: +marginLo.toFixed(3), hi: +marginHi.toFixed(3),
+    };
     (globalThis as { __SQC_RISE_GATE?: unknown }).__SQC_RISE_GATE = {
       t: +ctx.world.clock.toFixed(3), fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0),
       gripL: feet[0]?.gripState ?? '-', gripR: feet[1]?.gripState ?? '-',

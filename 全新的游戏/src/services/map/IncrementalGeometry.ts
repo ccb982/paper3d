@@ -260,6 +260,15 @@ export function incrementalDropCache(): void {
   cacheBytes = 0;
 }
 
+/**
+ * ★ 内存审计：基座几何缓存现状（**本上下文**口径）。
+ *   每台 Worker / 主线程回退各持一份模块级缓存，上限 CACHE_MAX_BYTES=80MB；
+ *   这里只报调用方所在上下文的那一份（主线程 HUD 只能看到自己这份）。
+ */
+export function incrementalCacheStats(): { bytes: number; count: number } {
+  return { bytes: cacheBytes, count: baseCache.size };
+}
+
 export interface IncrementalResult {
   top: FaceGeometry;
   wall: FaceGeometry;

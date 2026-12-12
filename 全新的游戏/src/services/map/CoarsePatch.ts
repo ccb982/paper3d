@@ -12,6 +12,9 @@ import type { GroupPalette } from "./TileGroups";
 
 const NEI = [-1, 0, 1];
 
+// ★ 内存审计：Worker 回传的堆用量登记（HUD 第三行）
+import { reportWorkerMem } from "./WorkerMem";
+
 interface CoarseChunkData {
   ccx: number;
   ccz: number;
@@ -38,6 +41,11 @@ class CoarsePatchService {
       this.pendings[i] = pending;
       w.onmessage = (ev: MessageEvent) => {
         const msg = ev.data as { type: string; id: number } & PatchGeomResult;
+        if (msg.type === "mem") {
+          const m = ev.data as { heap: number; limit: number; cache: number; cacheCount: number };
+          reportWorkerMem(`cp${i}`, m);
+          return;
+        }
         if (msg.type !== "result") return;
         const cb = pending.get(msg.id);
         pending.delete(msg.id);

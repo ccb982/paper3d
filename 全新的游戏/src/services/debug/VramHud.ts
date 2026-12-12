@@ -51,6 +51,12 @@ export interface VramScan {
   waterGeo?: number;
   /** 场景几何体明细（属性拆分；用于第二行"几何拆"） */
   geo?: GeoStats;
+  /** ★ CPU 侧审计：主线程地形基座几何缓存字节（IncrementalGeometry.incrementalCacheStats） */
+  geoCacheBytes?: number;
+  /** 对应的缓存块数 */
+  geoCacheCount?: number;
+  /** ★ CPU 侧审计：全部 Worker 的堆/缓存汇总（WorkerMem.workerMemTotals） */
+  workerMem?: { heap: number; limit: number; cache: number; cacheCount: number; n: number };
 }
 
 /** 生成显存统计文本（一行总量 + 可选第二行几何明细；供性能 HUD 直接拼接） */
@@ -96,5 +102,31 @@ export function formatVramLine(renderer: THREE.WebGLRenderer, scan?: VramScan): 
     text += `\n几何拆 几何体 ${g.count} 顶点 ${(g.verts / 1e6).toFixed(2)}M 三角 ${(g.tris / 1e6).toFixed(2)}M`
       + `  ${per.toFixed(1)}B/顶点  ${items.join('  ')}`;
   }
+
+  // ★ 第三行：内存审计（CPU 侧）—— 显存只是总账的一半。
+  //   手机 OOM 通常死在「总进程内存」，不是 VRAM 打满；而 JS 堆 + 地形缓存正是
+  //   显存表里完全看不见的那部分。JS 堆只能取主线程（Chromium 的 performance.memory，
+  //   Worker 各有独立堆且无外查 API）；地形缓存是本模块自计，每台 Worker 各持一份。
+  const pm = (performance as unknown as {
+    memory?: { usedJSHeapSize: number; totalJSHeapSize: number; jsHeapSizeLimit: number };
+  }).memory;
+  const memItems: string[] = [];
+  if (pm) {
+    memItems.push(`JS堆 ${mb(pm.usedJSHeapSize)}/${mb(pm.jsHeapSizeLimit)}(上限)`);
+    memItems.push(`已分配 ${mb(pm.totalJSHeapSize)}`);
+  } else {
+    memItems.push('JS堆 不可查');
+  }
+  if (scan?.geoCacheBytes !== undefined) {
+    memItems.push(`地形缓存 ${mb(scan.geoCacheBytes)}(${scan.geoCacheCount ?? 0}块)`);
+  }
+  const wm = scan?.workerMem;
+  if (wm && wm.n > 0) {
+    // ★ Worker 侧 performance.memory 是 Window 专属 API，WorkerGlobalScope 里根本
+    //   不存在（实测恒 undefined）→ 拿不到就明说，别显示 0.0 误导成"Worker 不占内存"。
+    memItems.push(wm.heap > 0 ? `W堆 ${mb(wm.heap)}(${wm.n}台)` : `W堆 不可查(${wm.n}台)`);
+    memItems.push(`W缓存 ${mb(wm.cache)}(${wm.cacheCount}块)`);
+  }
+  text += `\n内存 ${memItems.join('  ')}`;
   return text;
 }

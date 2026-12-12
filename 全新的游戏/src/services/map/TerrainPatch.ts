@@ -43,6 +43,8 @@ import type { ChunkDataLite } from "./Refinements";
 import type { LevelAtWorld } from "./FaceBuild";
 import { FINE_S_NEAR } from "./FaceBuild";
 import { CHUNK_SIZE } from "./ChunkGenerator";
+// ★ 内存审计：Worker 回传的堆用量登记（HUD 第三行）
+import { reportWorkerMem } from "./WorkerMem";
 
 interface PatchChunkData {
   ccx: number;
@@ -146,6 +148,12 @@ class TerrainPatchService {
       this.pendings[i] = pending;
       w.onmessage = (ev: MessageEvent) => {
         const msg = ev.data as { type: string; id: number } & PatchGeomResult;
+        // ★ 内存审计回传（Worker 自己 1s 一次）：按 Worker 槽位存最新值
+        if (msg.type === "mem") {
+          const m = ev.data as { heap: number; limit: number; cache: number; cacheCount: number };
+          reportWorkerMem(`tp${i}`, m);
+          return;
+        }
         if (msg.type === "warmResult") { this.warmBusy = false; return; }
         if (msg.type !== "result") return;
         const cb = pending.get(msg.id);
