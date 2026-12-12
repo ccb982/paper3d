@@ -13,7 +13,7 @@ import type * as THREE from 'three';
 import type { GameSession } from '../../core/Session';
 import type { EntityManager } from '../../entity/EntityManager';
 import { VisitorNpcBase, type VisitorDef } from '../../entity/VisitorNpc';
-import { loadFtxCached } from '../../services/fx/FtxAssetCache';
+import { loadFtxCached } from '../../services/fx/AssetCache';
 import { RasterMap } from '../../services/map/RasterMap';
 import type { CameraFrame } from '../../services/camera/CameraController';
 import { hash2 } from '../../services/map/TerrainNoise';

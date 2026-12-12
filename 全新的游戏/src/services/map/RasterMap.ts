@@ -17,6 +17,8 @@ import type { EntityBase } from "../../entity/EntityBase";
 import * as THREE from "three";
 import { tileById, type TileDef } from "./Tiles";
 import { generateChunk, type ChunkData, CHUNK_SIZE, BLOCK_SIZE, BLOCKS_PER_SIDE } from "./ChunkGenerator";
+// ★ CPU 内存探针（HUD「CPU」行）：地形数据 + 各类缓存的自计字节
+import { deepBytes, registerMemProbe } from "./MemProbe";
 import {
   makeChunkSource,
   refineChunkSource,
@@ -97,6 +99,24 @@ export class RasterMap {
    *  ★ 与采集状态同生命周期：本次出击内跨 chunk 卸载保留，**每天重置**（换天钩子 beginDay）；
    *  累计达到该颗晶体的总量（60~100，见 ChunkManager.mineCrystalProp）时视为采空不渲染。 */
   private crystalCollected = new Map<number, Map<number, number>>();
+
+  /**
+   * ★ CPU 内存探针：本对象的驻留字节（近似口径，deepBytes 遍历）。
+   *   地形数据是主线程唯一「随跑图无界增长」的东西（chunks / levels / mapRecords
+   *   都按被加载过的块累积），HUD 上要能单独看见它，否则无法判断"该丢谁"。
+   */
+  memBytes(): number {
+    return deepBytes(this.chunks) + deepBytes(this.chunkSourceCache)
+      + deepBytes(this.levelsStore) + deepBytes(this.mapRecords)
+      + deepBytes(this.apronEdgeCache) + deepBytes(this.plinthTileCache)
+      + deepBytes(this.surfaceCornerCache) + deepBytes(this.harvestedStore)
+      + deepBytes(this.propHarvestCounts) + deepBytes(this.crystalCollected);
+  }
+
+  /** 注册探针（类定义期执行一次；闭包内取当前实例，构造函数/换代都不影响） */
+  static {
+    registerMemProbe("地形数据", () => RasterMap.current?.memBytes() ?? 0);
+  }
   /** 上次 beginDay 的天数（同一天重复进入不重置晶体；换天才清） */
   private dayStamp = -1;
   /** ★ 距离卸载外扩边距：数据环 radius + 此值之外的 chunk 释放（回程确定性重生成） */

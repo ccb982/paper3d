@@ -6,7 +6,7 @@
 // 合成数学复用 BasicMaterialsIcons.compositeFrameToCanvas（与游戏内 shader 同源）。
 // ============================================================
 
-import { FtxAsset } from '../../vendor/player/FtxAsset';
+import { loadFtxCached } from '../fx/AssetCache';
 import { compositeFrameToCanvas } from './BasicMaterialsIcons';
 import { GATHER_ICONS } from '../../config/gatherIcons';
 
@@ -19,7 +19,7 @@ let sharedPromise: Promise<Map<string, HTMLCanvasElement>> | null = null;
 export function loadGatherIcons(): Promise<Map<string, HTMLCanvasElement>> {
   if (sharedPromise) return sharedPromise;
   sharedPromise = (async () => {
-    const asset = await FtxAsset.load(GATHER_ICONS_URL);
+    const asset = await loadFtxCached(GATHER_ICONS_URL);
     const map = new Map<string, HTMLCanvasElement>();
     for (const entry of GATHER_ICONS) {
       map.set(entry.id, compositeFrameToCanvas(asset, entry.frame));

@@ -13,6 +13,7 @@
 
 import * as THREE from 'three';
 import { FtxAsset } from '../../vendor/player/FtxAsset';
+import { loadFtxCached } from '../../services/fx/AssetCache';
 import { FTXQuad } from '../../services/render/FTXQuad';
 import { SilhouetteShadow } from '../../services/render/SilhouetteShadow';
 import { renderManager } from '../../services/render/RenderManager';
@@ -136,7 +137,7 @@ export class EquipmentLayer {
   }
 
   private async mount(itemId: string, visual: EquipVisual, depthIndex = 0): Promise<void> {
-    const asset = await FtxAsset.load(encodeURI(visual.asset));
+    const asset = await loadFtxCached(visual.asset);
     const quad = new FTXQuad(this.scene, asset);
     // ★ 子贴片：移除出 scene 根，挂到主角 mesh（继承 billboard/翻转/变换）
     const mesh = (quad as unknown as { mesh: THREE.Mesh }).mesh;

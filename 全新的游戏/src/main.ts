@@ -14,11 +14,13 @@ import { walkGeometryBytes, walkGeometryStats, type GeoStats } from './services/
 // ★ 内存审计（HUD 第三行）：主线程地形基座缓存字节
 import { incrementalCacheStats } from './services/map/IncrementalGeometry';
 import { workerMemTotals } from './services/map/WorkerMem';
+import { memProbes, registerMemProbe, deepBytes } from './services/map/MemProbe';
 import { WebAdapter } from './platform/WebAdapter';
 import { setPlatformAdapter } from './platform';
 import { ensureRapierReady } from './services/physics/PhysicsWorld';
 import { FtxAsset } from './vendor/player/FtxAsset';
 import { Asset } from './vendor/player';
+import { loadAssetCached, loadFtxCached } from './services/fx/AssetCache';
 import { createMoonSource } from './fx';
 import type { IGameMode } from './core/IGameMode';
 import { BaseMode } from './modes/BaseMode';
@@ -126,6 +128,16 @@ const plantAssets: Record<string, FtxAsset> = {};
 let testChunk = false;
 /** ★ P0 蜂群压测：?enemies=N 开局铺 N 只代理（0 = 关；《敌人管线设计.md》） */
 let enemyStress = 0;
+
+// ★ CPU 内存探针：启动期资产（HUD「CPU」行回读成分；2026-12-12）。
+//   量的是**本模块长期持有的 Asset / FtxAsset 实例**——
+//   这里统一走 services/fx/AssetCache（同一 URL + 同一 baseFormat 全进程只解包一次），
+//   实例由缓存表持有，boot 这批是它们的首批使用者。
+//   未加载完（undefined）时按 0 计，不会抛。
+registerMemProbe('资产', () => deepBytes([
+  protagonistAsset, bulletAsset, enemyAsset, mobAssets,
+  hitEffectAsset, droneAsset, sentinelAsset, plantAssets,
+]));
 
 
 // ============================================================
@@ -341,17 +353,17 @@ async function boot() {
   }
 
   // ---- 3. 加载资产 ----
-  protagonistAsset = await FtxAsset.load(encodeURI('/characters/protagonist/维维美.ftx3.gz'), { baseFormat: 'u8' });
+  protagonistAsset = await loadFtxCached('/characters/protagonist/维维美.ftx3.gz', { baseFormat: 'u8' });
 
   try {
-    bulletAsset = await Asset.load(encodeURI('/fx/bullets/维什戴尔子弹.scene.zip'), { baseFormat: 'u8' });
+    bulletAsset = await loadAssetCached('/fx/bullets/维什戴尔子弹.scene.zip', { baseFormat: 'u8' });
   } catch {
-    bulletAsset = await FtxAsset.load(encodeURI('/fx/bullets/维什戴尔子弹.ftx3.gz'), { baseFormat: 'u8' });
+    bulletAsset = await loadFtxCached('/fx/bullets/维什戴尔子弹.ftx3.gz', { baseFormat: 'u8' });
   }
   // ★ 常规子弹动态图标：统一走 DynamicIconAnimator（VAT + 流体离屏 + 循环）
   registerDynamicIcon('bullet_default', bulletAsset);
 
-  enemyAsset = await Asset.load(encodeURI('/characters/enemies/普瑞赛斯.scene.zip'), { baseFormat: 'u8' });
+  enemyAsset = await loadAssetCached('/characters/enemies/普瑞赛斯.scene.zip', { baseFormat: 'u8' });
   registerDynamicIcon('priestess', enemyAsset); // ★ 6★ 普瑞赛斯图标（卡池/遗物面板）
 
   // ---- ★ 敌军名册（唯一真源 src/config/enemyRoster.ts）：地图大量随机生成用 ----
@@ -360,7 +372,7 @@ async function boot() {
   const loadedMobs = await Promise.all(
     ENEMY_ROSTER.map(async (spec): Promise<EnemyAssetEntry | null> => {
       try {
-        return { id: spec.id, asset: await FtxAsset.load(enemyAssetUrl(spec), { baseFormat: 'u8' }) };
+        return { id: spec.id, asset: await loadFtxCached(enemyAssetUrl(spec), { baseFormat: 'u8' }) };
       } catch (err) {
         console.warn(`[boot] 敌军素材缺失：${enemyAssetUrl(spec)}（${spec.name} / ${spec.id} 本次不生成）`, err);
         return null;
@@ -379,23 +391,23 @@ async function boot() {
     ['berry_bush', '浆果丛'], ['young_tree', '树'],
   ] as const) {
     try {
-      plantAssets[key] = await FtxAsset.load(encodeURI(`/textures/${file}.ftx3.gz`), { baseFormat: 'u8' });
+      plantAssets[key] = await loadFtxCached(`/textures/${file}.ftx3.gz`, { baseFormat: 'u8' });
     } catch {
       console.warn(`[boot] 采集物纹理缺失：/textures/${file}.ftx3.gz（${key} 将不生成）`);
     }
   }
 
   try {
-    hitEffectAsset = await Asset.load(encodeURI('/fx/bullets/主角子弹击中特效.scene.zip'), { baseFormat: 'u8' });
+    hitEffectAsset = await loadAssetCached('/fx/bullets/主角子弹击中特效.scene.zip', { baseFormat: 'u8' });
   } catch {
     hitEffectAsset = null;
   }
 
   // ---- ★ 可露希尔的无人机（特效包优先；回退纯纹理包） ----
   try {
-    droneAsset = await Asset.load(encodeURI('/fx/可露希尔的无人机.scene.zip'), { baseFormat: 'u8' });
+    droneAsset = await loadAssetCached('/fx/可露希尔的无人机.scene.zip', { baseFormat: 'u8' });
   } catch {
-    droneAsset = await FtxAsset.load(encodeURI('/fx/可露希尔的无人机.ftx3.gz'), { baseFormat: 'u8' });
+    droneAsset = await loadFtxCached('/fx/可露希尔的无人机.ftx3.gz', { baseFormat: 'u8' });
   }
   // ★ 预热无人机动态图标（主渲染器离屏烘焙；背包/加工台从 this 取动画帧）
   getDroneIconAnimator().warm(droneAsset);
@@ -403,10 +415,10 @@ async function boot() {
   // ---- ★ 祖宗素材（站桩友军）：特效包优先 → 纯纹理包 → 无人机素材占位 ----
   //   路径约定：public/fx/祖宗.scene.zip（或 .ftx3.gz）；素材到位只放文件即可
   try {
-    sentinelAsset = await Asset.load(encodeURI('/fx/祖宗.scene.zip'), { baseFormat: 'u8' });
+    sentinelAsset = await loadAssetCached('/fx/祖宗.scene.zip', { baseFormat: 'u8' });
   } catch {
     try {
-      sentinelAsset = await FtxAsset.load(encodeURI('/fx/祖宗.ftx3.gz'), { baseFormat: 'u8' });
+      sentinelAsset = await loadFtxCached('/fx/祖宗.ftx3.gz', { baseFormat: 'u8' });
     } catch {
       console.warn('[boot] 祖宗素材缺失，暂用无人机素材占位（放入 public/fx/祖宗.scene.zip 或 .ftx3.gz 即生效）');
       sentinelAsset = droneAsset;
@@ -417,7 +429,7 @@ async function boot() {
 
   // ---- ★ 鱼生萌萌香（头部装备）：3 帧动态图标统一走 DynamicIconAnimator 通用线 ----
   try {
-    const yushengAsset = await FtxAsset.load(encodeURI('/fx/鱼生萌萌香.ftx3.gz'), { baseFormat: 'u8' });
+    const yushengAsset = await loadFtxCached('/fx/鱼生萌萌香.ftx3.gz', { baseFormat: 'u8' });
     registerDynamicIcon('yusheng_mengmengxiang', yushengAsset);
   } catch {
     console.warn('[boot] 鱼生萌萌香素材缺失，图标回退色块');
@@ -425,7 +437,7 @@ async function boot() {
 
   // ---- ★ 月亮贴图：加载大猫哥月亮素材包（特效播放器解码），替换天空程序化月相 ----
   try {
-    const moonAsset = await Asset.load(encodeURI('/characters/大猫哥的月亮.scene.zip'), { baseFormat: 'u8' });
+    const moonAsset = await loadAssetCached('/characters/大猫哥的月亮.scene.zip', { baseFormat: 'u8' });
     const pair = moonAsset.getFramePair(0);
     const ftx = moonAsset.getFtxFrame(0);
     if (pair && ftx && moonAsset.frameCount > 0) {
@@ -789,6 +801,7 @@ async function boot() {
               sceneGeo: vramScanSceneGeo, waterGeo: vramScanWaterGeo, geo: vramGeoStats ?? undefined,
               ...(() => { const s = incrementalCacheStats(); return { geoCacheBytes: s.bytes, geoCacheCount: s.count }; })(),
               workerMem: workerMemTotals(),
+              cpuProbes: memProbes(),
             }) + '\n'
             + `更新 ${(updMsSum / fpsFrames).toFixed(2)} ms(峰 ${updMaxMs.toFixed(0)})   渲染 ${(rendMsSum / fpsFrames).toFixed(2)} ms(峰 ${rendMaxMs.toFixed(0)})\n`
             + `区块 ${(wpChunksSum / fpsFrames).toFixed(1)}  装配峰 ${wpAsmMax.toFixed(1)}  界面 ${(wpUiSum / fpsFrames).toFixed(1)}  贴片 ${(wpCombatSum / fpsFrames).toFixed(1)}  AI ${(wpAiSum / fpsFrames).toFixed(1)}\n`

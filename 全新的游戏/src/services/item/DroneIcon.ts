@@ -13,6 +13,7 @@
 
 import * as THREE from 'three';
 import { FtxAsset, Asset } from '../../vendor/player';
+import { loadAssetCached } from '../fx/AssetCache';
 import { FrameAnimatorBase } from '../fx/FrameAnimatorBase';
 import { DroneCompositeRender } from '../render/DroneCompositeRender';
 import { OffscreenBake } from '../render/OffscreenBake';
@@ -117,7 +118,8 @@ export class DroneIconAnimator {
   private warmIfAvailable(): void {
     if (!this.asset && getGameRenderer()) {
       // 素材还没由 boot 预热（异常路径）：自行加载
-      Asset.load(encodeURI('/fx/可露希尔的无人机.scene.zip'))
+      // ★ 走统一缓存，且与 main.ts 同 baseFormat(u8) ⇒ 命中同一份资产，不重复解包
+      loadAssetCached('/fx/可露希尔的无人机.scene.zip', { baseFormat: 'u8' })
         .then((a) => { this.asset = a; this.warm(a); })
         .catch((e) => { this.errText = String(e); });
     }

@@ -12,6 +12,7 @@ import { loadGatherIcons } from './GatherIcons';
 import { getDroneIconAnimator, DroneIconAnimator } from './DroneIcon';
 import { getFluidIconAnimator } from './FluidIconAnimator';
 import { getDynamicIconAnimator } from './DynamicIconAnimator';
+import { loadFtxCached } from '../fx/AssetCache';
 import { FtxAsset } from '../../vendor/player/FtxAsset';
 import type { Asset } from '../../vendor/player';
 
@@ -65,6 +66,37 @@ const FTX_ICON_SOURCES: Record<string, string> = {
   tumu_laojie: '/fx/土木老姐.ftx3.gz',
 };
 
+/** ★ 直绘 FTX 图标资产（itemId → FtxAsset）：**全模块共享，只解包一次**。
+ *  范式与「六区兄弟 / 采集物」一致（模块级共享 Promise）。
+ *  ItemIconRegistry 会被反复 new（WorldMode / BaseMode / AmmoPanel / AllyHud /
+ *  WorldUIManager / InventoryGridRenderer），以前每个实例都在构造函数里
+ *  解包这 18 份 FTX，是 JS 堆的主要来源之一。 */
+let sharedFtxIconsPromise: Promise<Map<string, FtxAsset>> | null = null;
+
+function loadSharedFtxIcons(): Promise<Map<string, FtxAsset>> {
+  if (sharedFtxIconsPromise) return sharedFtxIconsPromise;
+  const entries = Object.entries(FTX_ICON_SOURCES);
+  sharedFtxIconsPromise = Promise.all(
+    entries.map(async (entry): Promise<[string, FtxAsset] | null> => {
+      const [id, url] = entry;
+      try {
+        // ★ 同一 URL（如「不许笑」同时给 grudge_hatred / cover 两个 key）共享一次解包
+        return [id, await loadFtxCached(url)];
+      } catch (err) {
+        console.warn(`[ItemIconRegistry] ${id} FTX 图标载入失败，回退色块:`, err);
+        return null;
+      }
+    }),
+  ).then((list) => {
+    const map = new Map<string, FtxAsset>();
+    for (const e of list) if (e) map.set(e[0], e[1]);
+    return map;
+  });
+  // 失败后允许下次重试
+  sharedFtxIconsPromise.catch(() => { sharedFtxIconsPromise = null; });
+  return sharedFtxIconsPromise;
+}
+
 export class ItemIconRegistry {
   /** ★ 探针（__iconDbg）：图标动画器的烘焙次数/耗时/活跃画布（用户定 2026-09-30） */
   static iconDbg(): { fluid: unknown; dynamic: unknown } {
@@ -77,8 +109,9 @@ export class ItemIconRegistry {
   private gatherIcons: Map<string, HTMLCanvasElement> | null = null;
   /** 无人机动态图标动画器（播放器路径：离屏 VAT 渲染） */
   private droneAnimator: DroneIconAnimator | null = null;
-  /** ★ 直绘 FTX 图标源（解包完的 FtxAsset；getIcon 按需取帧渲染） */
-  private ftxAssets = new Map<string, FtxAsset>();
+  /** ★ 直绘 FTX 图标源（解包完的 FtxAsset；getIcon 按需取帧渲染）
+   *  ★ 指向**模块级共享 Map**（只读，不要在此增删） */
+  private ftxAssets: Map<string, FtxAsset> = new Map<string, FtxAsset>();
   /** (id:frame) → 渲染画布缓存 */
   private ftxFrameCache = new Map<string, HTMLCanvasElement>();
   /** ★ FTX 素材未加载完成时创建的占位 img（加载完成后自动替换 src，避免"开面板早=永远色块"） */
@@ -96,22 +129,21 @@ export class ItemIconRegistry {
       loadGatherIcons()
         .then((map) => { this.gatherIcons = map; this.cache.delete('herb'); this.cache.delete('flower'); this.cache.delete('wood'); this.cache.delete('berry'); })
         .catch((err) => console.warn('[ItemIconRegistry] 采集物图标载入失败，回退色块:', err));
-      for (const [id, url] of Object.entries(FTX_ICON_SOURCES)) {
-        FtxAsset.load(encodeURI(url))
-          .then((asset) => {
-            this.ftxAssets.set(id, asset);
-            this.cache.delete(id);
-            // ★ 升级早先创建的占位图标（背包面板可能在素材加载完成前就已渲染）
-            const pending = this.pendingFtxImgs.get(id);
-            if (pending) {
-              for (const p of pending) {
-                try { p.img.src = this.getIcon(id, p.frameIndex).toDataURL(); } catch { /* 保持占位 */ }
-              }
-              this.pendingFtxImgs.delete(id);
+      // ★ 18 份直绘 FTX 图标：模块级共享解包（多实例复用同一批 FtxAsset）
+      loadSharedFtxIcons()
+        .then((map) => {
+          this.ftxAssets = map;
+          for (const id of map.keys()) this.cache.delete(id);
+          // ★ 升级早先创建的占位图标（背包面板可能在素材加载完成前就已渲染）
+          for (const [id, pending] of this.pendingFtxImgs) {
+            if (!map.has(id)) continue;
+            for (const p of pending) {
+              try { p.img.src = this.getIcon(id, p.frameIndex).toDataURL(); } catch { /* 保持占位 */ }
             }
-          })
-          .catch((err) => console.warn(`[ItemIconRegistry] ${id} FTX 图标载入失败，回退色块:`, err));
-      }
+          }
+          this.pendingFtxImgs.clear();
+        })
+        .catch((err) => console.warn('[ItemIconRegistry] FTX 图标载入失败，回退色块:', err));
     }, 400);
   }
 

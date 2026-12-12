@@ -42,9 +42,15 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   const kp = Math.abs(num('SQC_STAGE1_HIP_KP', 120));
   const kd = Math.abs(num('SQC_STAGE1_HIP_KD', 100));
   const a = clamp(kp * (s.targetY - hipY) - kd * vy, -3, 3);
-  const fzMinFrac = Math.abs(num('SQC_STAGE1_FZ_TOTAL_MIN_FRAC', 0.8));
+  const fzMinFrac = Math.abs(num('SQC_STAGE1_FZ_TOTAL_MIN_FRAC', 1.0));
   const fzMaxFrac = Math.abs(num('SQR_RISE_FZ_MAX_FRAC', num('SQC_STAGE1_FZ_TOTAL_MAX_FRAC', 1.25)));
-  let fzDes = clamp(mg * (1 + a / 9.81), mg * fzMinFrac, mg * fzMaxFrac);
+  // 人体 STS 支撑 profile：1.0mg 起，峰值 1.22mg，末端回落。
+  const riseCmdNow = (globalThis as { __SQC_RISE_CMD?: { p?: number } }).__SQC_RISE_CMD;
+  const risePNow = Number.isFinite(Number(riseCmdNow?.p)) ? Number(riseCmdNow?.p) : 1;
+  const riseS = Math.max(0, Math.min(1, 1 - risePNow));
+  const fzBump = Math.sin(Math.PI * Math.max(0, Math.min(1, riseS / 0.95)));
+  const fzProfile = num('SQC_STAGE1_RISE_FZ_PROFILE', 0) !== 0 ? 1 + 0.22 * fzBump : 1;
+  let fzDes = clamp(mg * fzProfile * (1 + a / 9.81), mg * fzMinFrac, mg * fzMaxFrac);
   if (dyn?.active) fzDes = clamp(fzDes + mass * dyn.aY + dyn.fzBoost, mg * fzMinFrac, mg * fzMaxFrac);
   const rate = Math.abs(num('SQC_STAGE1_DEMAND_FZ_RATE', 200));
   s.fz += clamp(fzDes - s.fz, -rate * dt, rate * dt);

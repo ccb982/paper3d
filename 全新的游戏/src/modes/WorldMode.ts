@@ -147,7 +147,7 @@ import { addStaticObstacle, removeStaticObstacle } from '../services/physics/Sta
 import { DialogueView } from '../ui/shared/DialogueView';
 import { DialogueSystem, type DialogueGrant } from '../systems/dialogue/DialogueSystem';
 import { EventSystem } from '../systems/events/EventSystem';
-import { loadFtxCached } from '../services/fx/FtxAssetCache';
+import { loadFtxCached } from '../services/fx/AssetCache';
 import { hash2 } from '../services/map/TerrainNoise';
 import { sharedWaterMaterial } from '../services/map/WaterMaterial';
 import { CombatDirector } from '../services/combat/CombatDirector';

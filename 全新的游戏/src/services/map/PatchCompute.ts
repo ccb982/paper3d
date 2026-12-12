@@ -366,6 +366,9 @@ export function computeWaterOnly(
 // ------------------------------------------------------------
 interface PatchSourceEntry { src: BlockSource; table: FaceTable; cx: number; cz: number }
 const patchSourceCache = new Map<string, PatchSourceEntry>();
+// ★ CPU 内存探针：补丁源缓存（3×3 邻域快照：heights/blockTypes/FaceTable）
+import { registerMemProbe, deepBytes } from './MemProbe';
+registerMemProbe('补丁源缓存', () => deepBytes(patchSourceCache));
 /**
  * ★ 容量按 **per-worker 口径**（2026-11-14 修内存爆炸）：
  *   粘性路由后每台 Worker 只服务约 1/3 缓存窗口（半径 3 ⇒ 7×7 = 49 块

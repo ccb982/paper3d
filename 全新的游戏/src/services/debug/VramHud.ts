@@ -39,6 +39,14 @@ const ATTR_LABELS: Record<string, string> = {
 const ATTR_ORDER = ['position', 'normal', 'uv', 'color', 'apw', 'shade', 'index', 'instMatrix', 'instColor'];
 const _size = new THREE.Vector2();
 
+/**
+ * ★ 峰值棘轮（泄漏判据，2026-12-12）：纹理/几何体/JS 堆的历史峰值**只增不减**。
+ *   作用：把「一个瞬间快照」变成「趋势」——如果峰值每分钟都在往上爬，就是没释放；
+ *   如果跑十分钟峰值不动，那当前大数字只是水位，不是漏。
+ *   放在本模块里自维护（本函数每秒被调一次），不需要往 scan 里加字段。
+ */
+const peaks = { tex: 0, geo: 0, heap: 0 };
+
 function mb(bytes: number): string {
   return (bytes / 1048576).toFixed(1);
 }
@@ -57,6 +65,8 @@ export interface VramScan {
   geoCacheCount?: number;
   /** ★ CPU 侧审计：全部 Worker 的堆/缓存汇总（WorkerMem.workerMemTotals） */
   workerMem?: { heap: number; limit: number; cache: number; cacheCount: number; n: number };
+  /** ★ CPU 侧审计：各模块自计的内存探针（MemProbe.memProbes，已按大小降序） */
+  cpuProbes?: { name: string; bytes: number }[];
 }
 
 /** 生成显存统计文本（一行总量 + 可选第二行几何明细；供性能 HUD 直接拼接） */
@@ -128,5 +138,17 @@ export function formatVramLine(renderer: THREE.WebGLRenderer, scan?: VramScan): 
     memItems.push(`W缓存 ${mb(wm.cache)}(${wm.cacheCount}块)`);
   }
   text += `\n内存 ${memItems.join('  ')}`;
+  // ★ 峰值棘轮：纹理/几何体/JS 堆的趋势（只增不减；不再爬升 = 水位稳定，不是漏）
+  if (mem.textures > peaks.tex) peaks.tex = mem.textures;
+  if (mem.geometries > peaks.geo) peaks.geo = mem.geometries;
+  const heapNow = pm?.usedJSHeapSize ?? 0;
+  if (heapNow > peaks.heap) peaks.heap = heapNow;
+  text += `  峰值 纹理 ${peaks.tex} 几何 ${peaks.geo}`
+    + (peaks.heap > 0 ? ` JS堆 ${mb(peaks.heap)}` : '');
+  // ★ 再一行：CPU 侧成分（探针自计；主线程 JS 堆里"到底是谁"就靠这行）
+  const probes = scan?.cpuProbes;
+  if (probes && probes.length > 0) {
+    text += `\nCPU ${probes.map((p) => `${p.name} ${mb(p.bytes)}`).join('  ')}`;
+  }
   return text;
 }

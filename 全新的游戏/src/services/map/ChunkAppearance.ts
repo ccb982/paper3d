@@ -436,6 +436,9 @@ export function bakeChunkMaps(
 //     绝不 dispose 在用纹理。
 interface BakeCacheEntry { maps: ChunkMaps; cx: number; cz: number }
 const bakeCache = new Map<string, BakeCacheEntry>();
+// ★ CPU 内存探针：烘焙缓存（每块的贴图/颜色表，HUD「CPU」行回读成分）
+import { registerMemProbe, deepBytes } from './MemProbe';
+registerMemProbe('烘焙缓存', () => deepBytes(bakeCache));
 const mapsCacheKey = (seed: number, cx: number, cz: number) => `${seed}|${cx}|${cz}`;
 
 /** 缓存命中则返回纹理组（调用方直接装配，跳过烘焙） */

@@ -17,7 +17,7 @@ import type { CharacterFxAssetSource, FrameAssetSource } from '../../services/fx
 import { EquipmentLayer } from '../../systems/itemPlayback/EquipmentLayer';
 import { VehicleRide } from '../../systems/itemPlayback/VehicleRide';
 import type { ItemManager } from '../../systems/inventory/ItemManager';
-import { loadFtxCached } from '../../services/fx/FtxAssetCache';
+import { loadFtxCached } from '../../services/fx/AssetCache';
 import { VisitorBodyRenderer, type VisitorBodyStyle } from '../../services/render/VisitorBodyRenderer';
 import { VisitorModelRenderer, type VisitorModelStyle } from '../../services/render/VisitorModelRenderer';
 import type { VisitorBodyLike } from '../../services/render/VisitorBodyLike';

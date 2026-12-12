@@ -13,7 +13,7 @@
 // ============================================================
 
 import { compositeFrameToDataURL } from './ftxFrameToCanvas';
-import { loadFtxCached } from '../../services/fx/FtxAssetCache';
+import { loadFtxCached } from '../../services/fx/AssetCache';
 import type {
   DialogueViewHandlers,
   DialogueViewLike,

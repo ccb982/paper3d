@@ -31,7 +31,7 @@ import { createBackButton } from '../components/BackButton';
 import { CSS, promptHTML } from '../shared/UIConstants';
 import { ItemIconRegistry } from '../../services/item/ItemIconRegistry';
 import type { FinalStats } from '../../services/combat/FinalStats';
-import { FtxAsset } from '../../vendor/player/FtxAsset';
+import { loadFtxCached } from '../../services/fx/AssetCache';
 import { compositeFrameToCanvas } from '../shared/ftxFrameToCanvas';
 
 export type FloatingTextType = 'normal' | 'crit' | 'heal' | 'miss' | 'pickup';
@@ -68,7 +68,7 @@ interface PickupToastRec {
 let _pickupPlatePromise: Promise<string | null> | null = null;
 let _pickupPlateUrl: string | null = null;
 function loadPickupPlate(): Promise<string | null> {
-  _pickupPlatePromise ??= FtxAsset.load(encodeURI('/ui/获得物品.ftx3.gz'))
+  _pickupPlatePromise ??= loadFtxCached('/ui/获得物品.ftx3.gz')
     .then((asset) => {
       _pickupPlateUrl = compositeFrameToCanvas(asset, 0).toDataURL();
       return _pickupPlateUrl;

@@ -93,6 +93,7 @@ const pick = () => {
     hip2d: full('hip_l', 2), knee2d: full('knee_l', 2), foot2d: full('foot_l', 2),
     hip2R: frameOf('hip_r', 2), knee2R: frameOf('knee_r', 2), hip2dR: full('hip_r', 2), knee2dR: full('knee_r', 2),
     cmdPd: g.__SQC_CMD_PD ?? null,
+    stage1Ext: g.__SQC_STAGE1_EXT ?? null,
     hip0: val('hip_l', 0), knee0: val('knee_l', 0), foot0: val('foot_l', 0),
     hip2: val('hip_l', 2), knee2: val('knee_l', 2), foot2: val('foot_l', 2),
     feet: st0?.feet?.map((f) => ({
@@ -128,6 +129,10 @@ while (Date.now() - start < DURATION) {
   );
   if (wall - lastAx >= 0.5) { lastAx = wall;
     if (s.height) console.log(`HEIGHT W=${wall.toFixed(2)} ${JSON.stringify(s.height)}`);
+    if (s.stage1Ext?.l || s.stage1Ext?.r) {
+      const z = (v) => v ? { hip: v.id?.hip !== undefined ? +v.id.hip.toFixed(1) : null, knee: v.id?.knee !== undefined ? +v.id.knee.toFixed(1) : null, ankle: v.id?.ankle !== undefined ? +v.id.ankle.toFixed(1) : null, hipCmd: v.hipCmd !== undefined ? +v.hipCmd.toFixed(1) : null, kneeCmd: v.kneeCmd !== undefined ? +v.kneeCmd.toFixed(1) : null, fz: v.fz !== undefined ? +v.fz.toFixed(0) : null, grip: v.grip } : null;
+      console.log(`STG W=${wall.toFixed(2)} t=${s.t.toFixed(2)} l=${JSON.stringify(z(s.stage1Ext.l))} r=${JSON.stringify(z(s.stage1Ext.r))} fzTgt=${s.stage1?.fzL ?? '-'}/${s.stage1?.fzR ?? '-'} copTgt=${s.stage1?.copL ?? '-'}/${s.stage1?.copR ?? '-'} ok=${s.stage1?.ok}`);
+    }
     if (s.hip2d || s.knee2d) console.log(`FRC W=${wall.toFixed(2)} t=${s.t.toFixed(2)} hipL=${JSON.stringify({tgt:s.hip2f?.qRef,kp:s.hip2f?.kp,drv:s.hip2f?.drv,ap:s.hip2d?.ap,cmd:s.hip2d?.cmd,sat:s.hip2d?.sat,ff:s.hip2d?.ff})} kneeL=${JSON.stringify({tgt:s.knee2f?.qRef,kp:s.knee2f?.kp,drv:s.knee2f?.drv,ap:s.knee2d?.ap,cmd:s.knee2d?.cmd,sat:s.knee2d?.sat,ff:s.knee2d?.ff})} hipR=${JSON.stringify({tgt:s.hip2R?.qRef,kp:s.hip2R?.kp,drv:s.hip2R?.drv,ap:s.hip2dR?.ap,cmd:s.hip2dR?.cmd,sat:s.hip2dR?.sat,ff:s.hip2dR?.ff})} kneeR=${JSON.stringify({tgt:s.knee2R?.qRef,kp:s.knee2R?.kp,drv:s.knee2R?.drv,ap:s.knee2dR?.ap,cmd:s.knee2dR?.cmd,sat:s.knee2dR?.sat,ff:s.knee2dR?.ff})} fz=${s.feet?.map((f)=>f.fz).join('/')}`);
     if (s.hipCorrDbg || s.hip0ComDbg) console.log(`CORR W=${wall.toFixed(2)} hip=${JSON.stringify(s.hipCorrDbg)} hip0=${JSON.stringify(s.hip0ComDbg)}`);
     console.log(`AX W=${wall.toFixed(2)} t=${s.t.toFixed(2)} hip1=${JSON.stringify(s.hip1d)} knee1=${JSON.stringify(s.knee1d)} foot1=${JSON.stringify(s.foot1d)}`);

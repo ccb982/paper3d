@@ -13,7 +13,7 @@
 //   · 素材缺失时降级为文字按钮（绝不留下一个看不见的空白按钮）。
 // ============================================================
 
-import { FtxAsset } from '../../vendor/player/FtxAsset';
+import { loadFtxCached } from '../../services/fx/AssetCache';
 import { compositeFrameToCanvas } from '../shared/ftxFrameToCanvas';
 
 const BACK_ASSET_URL = '/ui/返回按钮.ftx3.gz';
@@ -30,7 +30,7 @@ let _texPromise: Promise<BackTexture | null> | null = null;
 /** 载入并合成返回按钮纹理（模块级单例；失败返回 null） */
 function loadBackTexture(): Promise<BackTexture | null> {
   if (!_texPromise) {
-    _texPromise = FtxAsset.load(BACK_ASSET_URL)
+    _texPromise = loadFtxCached(BACK_ASSET_URL)
       .then((asset) => {
         const size = asset.getFrameSize(0);
         const canvas = compositeFrameToCanvas(asset, 0);

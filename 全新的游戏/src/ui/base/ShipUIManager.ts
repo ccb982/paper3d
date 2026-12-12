@@ -20,7 +20,7 @@ import { CharacterStatsPanel, type CharacterStatsSnapshot } from '../shared/Char
 import type { FtxAsset } from '../../vendor/player/FtxAsset';
 import type { FrameAssetSource } from '../../services/fx/AssetSource';
 import { compositeFrameToCanvas } from '../shared/ftxFrameToCanvas';
-import { loadFtxCached } from '../../services/fx/FtxAssetCache';
+import { loadFtxCached } from '../../services/fx/AssetCache';
 
 type ShipPanel = 'action' | 'formation' | 'operator' | 'none';
 

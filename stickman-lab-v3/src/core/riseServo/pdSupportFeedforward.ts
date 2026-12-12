@@ -18,6 +18,7 @@ import { footOrientationWrench } from './contactWrenchTask';
 import { allocateAnkleBudget } from './ankleBudget';
 import { footRighting } from './footRighting';
 import { getAnklePosture } from './anklePosture';
+import { measureJointLoads } from './fullInverseDynamics';
 import type { FootLoadPlan } from './footLoadAllocator';
 
 const num = (k: string, d: number): number => {
@@ -44,6 +45,7 @@ export interface PdSupportFeedforward {
   footR: [number, number, number];
   footPdL: PdFootPd | null;
   footPdR: PdFootPd | null;
+  trunkFf: [number, number, number];
   gripL: 'ok' | 'degraded' | 'lost';
   gripR: 'ok' | 'degraded' | 'lost';
 }
@@ -54,6 +56,7 @@ export function emptyPdSupportFeedforward(): PdSupportFeedforward {
     hipL: 0, hipR: 0, kneeL: 0, kneeR: 0,
     footL: [0, 0, 0], footR: [0, 0, 0],
     footPdL: null, footPdR: null,
+    trunkFf: [0, 0, 0],
     gripL: 'lost', gripR: 'lost',
   };
 }
@@ -260,6 +263,23 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         };
       }
     }
+    if (num('SQC_STAGE1_CONTACT_WRENCH_ID', 0) !== 0) {
+      const fx = target.wrenches[side === 'l' ? 0 : 1]?.[0] ?? 0;
+      const fzW = side === 'l' ? target.fzL : target.fzR;
+      const copW = side === 'l' ? target.copL : target.copR;
+      const tz = (copW - f.footX) * fzW;
+      const st = support6dTau({ w, side, x: f.footX, y: f.footY, z: f.footZ, wrench: [fx, fzW, 0, 0, 0, tz] });
+      const at = (name: string): number => {
+        const di = w.body.dofByName(name, 2);
+        const k = di >= 0 ? st.dofs.indexOf(di) : -1;
+        return k >= 0 ? st.tau[k]! : 0;
+      };
+      id = { ...id, hip: at(`hip_${side}/2`), knee: at(`knee_${side}/2`), ankle: at(`foot_${side}/2`) };
+      (globalThis as { __SQC_STAGE1_CONTACT_ID?: unknown }).__SQC_STAGE1_CONTACT_ID = {
+        ...((globalThis as { __SQC_STAGE1_CONTACT_ID?: Record<string, unknown> }).__SQC_STAGE1_CONTACT_ID ?? {}),
+        [side]: { fx, fz: +fzW.toFixed(0), cop: +copW.toFixed(3), tz: +tz.toFixed(1), hip: +id.hip.toFixed(1), knee: +id.knee.toFixed(1), ankle: +id.ankle.toFixed(1) },
+      };
+    }
     if (num('SQC_STAGE1_SOLUTION_TAU', 0) !== 0) {
       const sol = (globalThis as { __SQC_STAGE1_SOLUTION?: { tau?: Record<string, { hip: number; knee: number; ankle: number }> } }).__SQC_STAGE1_SOLUTION;
       const t = sol?.tau?.[side];
@@ -355,6 +375,19 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
     if (sideOk) {
       hipCmd = shape(`hip_${side}`, id.hip);
       kneeCmd = shape(`knee_${side}`, id.knee);
+      // Stage1 contact wrench 闭环：脚端 fz 误差直接修正 hip/knee 伸展。
+      if (num('SQC_STAGE1_FZ_CLOSED_LOOP', 0) !== 0) {
+        const fzErrNow = fz - f.fz;
+        const fzKp = Math.abs(num('SQC_STAGE1_FZ_CLOSED_KP', 0.25));
+        const fzCap = Math.abs(num('SQC_STAGE1_FZ_CLOSED_CAP', 50));
+        const corr = Math.max(-fzCap, Math.min(fzCap, fzKp * fzErrNow));
+        hipCmd -= 0.5 * corr;
+        kneeCmd += corr;
+        (globalThis as { __SQC_STAGE1_FZ_LOOP?: unknown }).__SQC_STAGE1_FZ_LOOP = {
+          ...((globalThis as { __SQC_STAGE1_FZ_LOOP?: Record<string, unknown> }).__SQC_STAGE1_FZ_LOOP ?? {}),
+          [side]: { fzTgt: +fz.toFixed(0), fz: +f.fz.toFixed(0), err: +fzErrNow.toFixed(0), corr: +corr.toFixed(1) },
+        };
+      }
       const copFf = Math.max(-100, Math.min(100, num('SQC_ANKLE_COP_FF_SIGN', 1) * num('SQC_ANKLE_COP_FF', 0) * fz));
       let humanAnkleFf = 0;
       if (num('SQC_ANKLE_HUMAN_FF', 0) !== 0) {
@@ -540,6 +573,54 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
     out[side] = { fz, cop, copZ, id, baseAnkle, fullAnkle, footWrench, righting, anklePdOn, anklePdActive, ankle: ankle.tau * gripScale, ankleRaw: ankle.tau, grip, gripScale, hipCmd, kneeCmd, ankleCmd, foot0Cmd, foot1Cmd, nullProj: num('SQC_STAGE1_NULL', 0), fullId: num('SQC_STAGE1_FULL_ID', 0), sideOk };
   }
   command.valid = true;
+  // Stage1 rise 力 profile：hip-first、左右对称、按 Nm/kg 限幅；接触/CoP 不满足则冻结。
+  const riseProfileOn = num('SQC_STAGE1_RISE_PROFILE', 0) !== 0;
+  if (riseProfileOn) {
+    const riseCmd = (globalThis as { __SQC_RISE_CMD?: { p?: number } }).__SQC_RISE_CMD;
+    const pNow = Number.isFinite(Number(riseCmd?.p)) ? Number(riseCmd?.p) : 1;
+    const sNow = Math.max(0, Math.min(1, 1 - pNow));
+    const bump = Math.sin(Math.PI * Math.max(0, Math.min(1, sNow / 0.95)));
+    const contactOk = target.feasible && st.feet.length >= 2
+      && st.feet.every((f) => f.contact && f.fz > 5 && f.cwcMargin > 0.005 && f.gripState !== 'lost');
+    const mass = Math.max(1, w.sk.massTotal);
+    const hipCap = Math.abs(num('SQC_STAGE1_RISE_HIP_NPK', 0.95)) * mass;
+    const kneeCap = Math.abs(num('SQC_STAGE1_RISE_KNEE_NPK', 0.75)) * mass;
+    const hipTau = contactOk ? -Math.min(hipCap, hipCap * bump) : 0;
+    const kneeTau = contactOk ? Math.min(kneeCap, kneeCap * bump) : 0;
+    if (contactOk) {
+      command.hipL = hipTau;
+      command.hipR = hipTau;
+      command.kneeL = kneeTau;
+      command.kneeR = kneeTau;
+    }
+    (globalThis as { __SQC_STAGE1_RISE_PROFILE?: unknown }).__SQC_STAGE1_RISE_PROFILE = {
+      t: w.clock, p: +pNow.toFixed(3), s: +sNow.toFixed(3), bump: +bump.toFixed(2),
+      contactOk: contactOk ? 1 : 0, hip: +hipTau.toFixed(1), knee: +kneeTau.toFixed(1),
+      hipNpk: +(hipTau / mass).toFixed(2), kneeNpk: +(kneeTau / mass).toFixed(2),
+    };
+  }
+  if (num('SQC_STAGE1_WHOLE_BODY_ID', 0) !== 0) {
+    const loads = measureJointLoads(w);
+    const tq = (n: string): number => loads.find((l) => l.name === n)?.torque ?? 0;
+    command.hipL = tq('hip_l');
+    command.hipR = tq('hip_r');
+    command.kneeL = tq('knee_l');
+    command.kneeR = tq('knee_r');
+    command.trunkFf = [tq('spine1'), tq('spine2'), tq('spine3')];
+    (globalThis as { __SQC_STAGE1_WHOLE_BODY?: unknown }).__SQC_STAGE1_WHOLE_BODY = {
+      t: w.clock, hipL: +command.hipL.toFixed(1), hipR: +command.hipR.toFixed(1),
+      kneeL: +command.kneeL.toFixed(1), kneeR: +command.kneeR.toFixed(1),
+      spine: command.trunkFf.map((v) => +v.toFixed(1)),
+    };
+  }
+  const hipSumFf = command.hipL + command.hipR;
+  const trunkSign = num('SQC_STAGE1_TRUNK_SIGN', 1) >= 0 ? 1 : -1;
+  const trunkRatio = Math.abs(num('SQC_STAGE1_TRUNK_RATIO', 0.25));
+  const trunkBase = -trunkSign * trunkRatio * hipSumFf;
+  command.trunkFf = [trunkBase, trunkBase * 0.6, trunkBase * 0.4];
+  (globalThis as { __SQC_STAGE1_TRUNK?: unknown }).__SQC_STAGE1_TRUNK = {
+    t: w.clock, hipL: +command.hipL.toFixed(1), hipR: +command.hipR.toFixed(1), hipSum: +hipSumFf.toFixed(1), trunk: command.trunkFf.map((v) => +v.toFixed(1)),
+  };
   (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = { ...out, proposals: 0 };
   (globalThis as { __SQC_STAGE1_BUS?: unknown }).__SQC_STAGE1_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length };
   return command;

@@ -15,7 +15,7 @@
 // ============================================================
 
 import * as THREE from 'three';
-import { FtxAsset } from '../../vendor/player/FtxAsset';
+import { loadFtxCached } from '../../services/fx/AssetCache';
 import { FTXQuad } from '../../services/render/FTXQuad';
 import { SilhouetteShadow } from '../../services/render/SilhouetteShadow';
 import { renderManager } from '../../services/render/RenderManager';
@@ -174,7 +174,7 @@ export class VehicleRide {
     const v = this.visual;
     if (!v) return;
     const token = ++this.loadToken;
-    const asset = await FtxAsset.load(encodeURI(v.asset));
+    const asset = await loadFtxCached(v.asset);
     if (token !== this.loadToken) return; // 过期加载丢弃（开关已翻转/销毁）
 
     const quad = new FTXQuad(this.scene, asset);

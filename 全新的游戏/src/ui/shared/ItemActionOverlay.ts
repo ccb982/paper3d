@@ -11,7 +11,7 @@
 import type { GameSession } from '../../core/Session';
 import type { ItemManager, UseItemResult } from '../../systems/inventory/ItemManager';
 import { QTY_UI } from '../base/CraftModule';
-import { FtxAsset } from '../../vendor/player/FtxAsset';
+import { loadFtxCached } from '../../services/fx/AssetCache';
 import { compositeFrameToCanvas } from './ftxFrameToCanvas';
 
 type LayerKey = keyof GameSession['inventories'];
@@ -45,7 +45,7 @@ function ensureQtyBg(): Promise<void> {
   if (bgCache) return Promise.resolve();
   if (!bgLoading) {
     bgLoading = (async () => {
-      const asset = await FtxAsset.load('/ui/物品使用页面ui.ftx3.gz');
+      const asset = await loadFtxCached('/ui/物品使用页面ui.ftx3.gz');
       const raw = compositeFrameToCanvas(asset, 0);
       bgCache = { url: raw.toDataURL(), aspect: raw.width / raw.height };
     })().catch((err) => {

@@ -17,7 +17,6 @@ import { getLastPoseRefs } from '../riseServo/poseLayer';
 
 
 const smooth = (u: number): number => u * u * (3 - 2 * u);
-const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 const env = (): Record<string, string | undefined> =>
   ((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {});
 const num = (key: string, def: number): number => {
@@ -123,32 +122,22 @@ export class RiseCommand implements LowerBodyCommand {
     const dynGateRaw = Number((globalThis as { __SQC_STAGE1_DYNAMIC?: { gate?: number } }).__SQC_STAGE1_DYNAMIC?.gate);
     const dynGate = Number.isFinite(dynGateRaw) ? Math.max(0, Math.min(1, dynGateRaw)) : 1;
     const mg = Math.max(1, ctx.world.sk.massTotal * 9.81);
-    const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ contact: boolean; gripState: string; copX?: number; cwcMargin?: number; fz?: number }> } }).__SQC_STAGE0;
+    const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ contact: boolean; gripState: string }> } }).__SQC_STAGE0;
     const feet = st0?.feet ?? [];
     const gripOk = feet.length >= 2 && !!feet[0]?.contact && !!feet[1]?.contact
       && feet.every((f) => f.gripState === 'stable' || f.gripState === 'partial');
     const supportGateOn = num('SQR_RISE_SUPPORT_GATE', 1) !== 0;
-    const gripStrict = num('SQR_RISE_GRIP_STRICT', 0) !== 0;
+    const gripStrict = num('SQR_RISE_GRIP_STRICT', 1) !== 0;
     const st1 = (globalThis as { __SQC_STAGE1?: { feasible?: boolean } }).__SQC_STAGE1;
     const stageFeasible = st1?.feasible !== false;
-    // 支撑门改用 CoP 余量 + 足载：gripState 只留调试，不再用它冻结 p。
-    const copMarginMin = Math.abs(num('SQR_RISE_COP_MARGIN', 0.004));
-    const copOk = feet.length >= 2 && feet.every((f) => (f.cwcMargin ?? 1) > copMarginMin && (f.fz ?? 0) > 0);
-    const supportOk = !supportGateOn || (stageFeasible && fzL > 0.15 * mg && fzR > 0.15 * mg && copOk && (!gripStrict || gripOk));
+    // 默认只看足载；gripState 噪声大，严格抓地可 env 开；Stage1 不可行也冻结 p。
+    const supportOk = !supportGateOn || (stageFeasible && fzL > 0.2 * mg && fzR > 0.2 * mg && (!gripStrict || gripOk));
     const waitSupport = supportGateOn && !supportOk;
-    const marginMin = feet.length > 0 ? Math.min(...feet.map((f) => f.cwcMargin ?? 1)) : 1;
-    const marginLo = Math.abs(num('SQR_RISE_MARGIN_MIN', 0.008));
-    const marginHi = Math.max(marginLo + 1e-4, Math.abs(num('SQR_RISE_MARGIN_SOFT', 0.025)));
-    const marginScale = Math.max(0.1, Math.min(1, (marginMin - marginLo) / (marginHi - marginLo)));
-    if (both && supportOk) this.t += ctx.dt * dynGate * marginScale;
-    (globalThis as { __SQR_RISE_MARGIN?: unknown }).__SQR_RISE_MARGIN = {
-      t: +ctx.world.clock.toFixed(3), min: +marginMin.toFixed(4), scale: +marginScale.toFixed(2),
-      lo: +marginLo.toFixed(3), hi: +marginHi.toFixed(3),
-    };
+    if (both && supportOk) this.t += ctx.dt * dynGate;
     (globalThis as { __SQC_RISE_GATE?: unknown }).__SQC_RISE_GATE = {
       t: +ctx.world.clock.toFixed(3), fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0),
       gripL: feet[0]?.gripState ?? '-', gripR: feet[1]?.gripState ?? '-',
-      gripOk: gripOk ? 1 : 0, copOk: copOk ? 1 : 0, supportOk: supportOk ? 1 : 0, stageFeasible: stageFeasible ? 1 : 0, wait: waitSupport ? 1 : 0,
+      gripOk: gripOk ? 1 : 0, supportOk: supportOk ? 1 : 0, stageFeasible: stageFeasible ? 1 : 0, wait: waitSupport ? 1 : 0,
       riseT: +this.t.toFixed(3),
     };
     // 启动和过程走同一条路径：t=0 时 p=1、blend=0，qRef=q0，输出就是交接帧。
@@ -196,13 +185,6 @@ export class RiseCommand implements LowerBodyCommand {
       targetX: k.comX,
     });
     const hipCorr = Math.max(-num('HIP_COM_MAX', 0.15), Math.min(num('HIP_COM_MAX', 0.15), -num('HIP_COM_K', 0) * comErr));
-    const f0 = ctx.sensors.feet[0]!;
-    const f1 = ctx.sensors.feet[1]!;
-    const copErr = 0.5 * ((f0.copX - f0.x) + (f1.copX - f1.x));
-    const copAnkle = clamp(-num('SQR_COP_ANK_K', 1.5) * copErr, -0.12, 0.12);
-    (globalThis as { __SQR_COP_ANK?: unknown }).__SQR_COP_ANK = {
-      t: +ctx.world.clock.toFixed(3), copErr: +copErr.toFixed(3), corr: +copAnkle.toFixed(3),
-    };
     (globalThis as { __SQC_RISE_HIP_CORR?: unknown }).__SQC_RISE_HIP_CORR = {
       t: +ctx.world.clock.toFixed(3), comX: +ctx.sensors.com[0]!.toFixed(4),
       targetX: +k.comX.toFixed(4), err: +comErr.toFixed(4), corr: +hipCorr.toFixed(4),
@@ -213,7 +195,7 @@ export class RiseCommand implements LowerBodyCommand {
       setAng(`hip_${sd}`, 2, k.hip + hipCorr, 300, 0.02 * Math.max(10, body.dofByName(`hip_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`hip_${sd}`, 2)]!.tauMax : 220));
       setAng(`knee_${sd}`, 2, k.knee, 300, 0.02 * Math.max(10, body.dofByName(`knee_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`knee_${sd}`, 2)]!.tauMax : 220));
       setAng(`shoulder_${sd}`, 2, k.shoulder, 80, 10);
-      setAng(`foot_${sd}`, 2, clamp(ankleTgt + copAnkle, -0.45, 0.45), 300, 0.02 * Math.max(10, body.dofByName(`foot_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`foot_${sd}`, 2)]!.tauMax : 220));
+      setAng(`foot_${sd}`, 2, ankleTgt, 300, 0.02 * Math.max(10, body.dofByName(`foot_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`foot_${sd}`, 2)]!.tauMax : 220));
     }
     setAng('spine1', 2, k.sp1, 300, 40);
     setAng('spine2', 2, k.sp2, 300, 40);
@@ -323,26 +305,10 @@ export class RiseCommand implements LowerBodyCommand {
       ? Math.max(0, Math.sin(Math.PI * Math.min(1, this.t / Math.max(0.1, num('SQR_EXT_T', 0.6)))))
       : 0;
     const extPhase = Math.max(pExt, 0.85 * tExt);
-    // 顶高保护：hip 超过 p 对应的高度就收伸展，避免冲过头后倒。
-    const hDbg = (globalThis as { __SQR_RISE_HEIGHT?: { startHipY?: number } }).__SQR_RISE_HEIGHT;
-    const hLi = body.dofByName('hip_l', 2);
-    const hRi = body.dofByName('hip_r', 2);
-    const hipNow = 0.5 * ((hLi >= 0 ? body.dofs[hLi]!.anchorWorld[1]! : 0) + (hRi >= 0 ? body.dofs[hRi]!.anchorWorld[1]! : 0));
-    const hip0 = hDbg?.startHipY ?? hipNow;
-    const sProg = Math.max(0, Math.min(1, 1 - p));
-    const hipTarget = hip0 + (Math.abs(num('SQR_STAND_HIP', 0.85)) - hip0) * sProg;
-    const heightGuard = clamp(1 - (hipNow - hipTarget) / Math.abs(num('SQR_HEIGHT_GUARD', 0.06)), 0.05, 1);
-    // 足端支撑预算：fz 超过预算就收伸展，避免脚被顶飞。
-    const fzTotal = fzL + fzR;
-    const fzBudget = mg * Math.abs(num('SQR_FZ_BUDGET_FRAC', 1.15));
-    const fzOver = Math.max(0, fzTotal - fzBudget);
-    const fzScale = clamp(1 - fzOver / Math.max(1, mg * Math.abs(num('SQR_FZ_BUDGET_SLOPE', 0.6))), 0.05, 1);
-    const extHip = -massKg * Math.abs(num('SQR_EXT_HIP_NPK', 2.2)) * extPhase * heightGuard * fzScale;
-    const extKnee = massKg * Math.abs(num('SQR_EXT_KNEE_NPK', 0.6)) * extPhase * heightGuard * fzScale;
+    const extHip = -massKg * Math.abs(num('SQR_EXT_HIP_NPK', 1.0)) * extPhase;
+    const extKnee = massKg * Math.abs(num('SQR_EXT_KNEE_NPK', 0.75)) * extPhase;
     (globalThis as { __SQC_RISE_EXT?: unknown }).__SQC_RISE_EXT = {
-      phase: +extPhase.toFixed(2), hip: +extHip.toFixed(1), knee: +extKnee.toFixed(1),
-      hipNow: +hipNow.toFixed(3), hipTarget: +hipTarget.toFixed(3), guard: +heightGuard.toFixed(2),
-      fz: +fzTotal.toFixed(0), fzBudget: +fzBudget.toFixed(0), fzScale: +fzScale.toFixed(2), supportOwns: 1,
+      phase: +extPhase.toFixed(2), hip: +extHip.toFixed(1), knee: +extKnee.toFixed(1), supportOwns: 1,
     };
     const lastRefs = getLastPoseRefs(ctx.world);
     for (let i = 0; i < n; i++) {

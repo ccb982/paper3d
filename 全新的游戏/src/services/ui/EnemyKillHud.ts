@@ -26,7 +26,7 @@
 //       素材缺失时降级为纯 CSS 半透明条（绝不留下看不见的空白）。
 // ============================================================
 
-import { FtxAsset } from '../../vendor/player/FtxAsset';
+import { loadFtxCached } from '../fx/AssetCache';
 import { compositeFrameToCanvas } from '../../ui/shared/ftxFrameToCanvas';
 
 const HUD_ASSET_URL = '/ui/敌人数量和舰船生命.ftx3.gz';
@@ -77,7 +77,7 @@ let _texPromise: Promise<HudTexture | null> | null = null;
 /** 载入并合成状态条纹理（模块级单例；失败返回 null） */
 function loadHudTexture(): Promise<HudTexture | null> {
   if (!_texPromise) {
-    _texPromise = FtxAsset.load(encodeURI(HUD_ASSET_URL))
+    _texPromise = loadFtxCached(HUD_ASSET_URL)
       .then((asset) => {
         const size = asset.getFrameSize(0);
         const canvas = compositeFrameToCanvas(asset, 0);

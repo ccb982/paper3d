@@ -15,8 +15,8 @@
 // ============================================================
 
 import * as THREE from 'three';
-import { FtxAsset } from '../../vendor/player/FtxAsset';
 import { registerBaseAsset } from '../../services/fx/baseAssetScope';
+import { loadFtxCached } from '../../services/fx/AssetCache';
 
 // ============================================================
 // 主页面按钮标注（屏幕坐标 0-1，Y=0 底部，Y=1 顶部）
@@ -123,7 +123,7 @@ export class MainButtons {
     this.dispose();
     this.renderer = renderer;
 
-    const btnAsset = await FtxAsset.load('/ui/主界面三个按钮.ftx3.gz');
+    const btnAsset = await loadFtxCached('/ui/主界面三个按钮.ftx3.gz');
     registerBaseAsset(btnAsset);
     // ★ 加载期间模式可能已退出（dispose 置空 renderer）：静默放弃本次构建
     if (!this.renderer) return;

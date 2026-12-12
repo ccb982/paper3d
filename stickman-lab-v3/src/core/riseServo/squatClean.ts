@@ -716,10 +716,6 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   pure.t = stableNow ? pure.t + w.dt : 0;
   pure.stable = pure.t >= stableT;
   postureOn = !pureOn || pure.stable;
-  const riseActiveUpper = (globalThis as { __SQR_RISE_REF?: { active?: number } }).__SQR_RISE_REF?.active === 1
-    || (globalThis as { __SQC_RISE_CMD?: { source?: string } }).__SQC_RISE_CMD?.source === 'riseCommand';
-  // rise 不允许把上身 PD 关掉：支撑力到不了躯干就是这里被 squat/pure 分支切了。
-  if (riseActiveUpper) postureOn = true;
   (globalThis as { __SQC_SUPPORT_PURE?: Record<string, number> }).__SQC_SUPPORT_PURE = {
     pureOn: pureOn ? 1 : 0, postureOn: postureOn ? 1 : 0, stable: pure.stable ? 1 : 0,
     stableT: pure.t, stableNow: stableNow ? 1 : 0, fzErrL, fzErrR,
@@ -762,24 +758,17 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   const stage1Cmd = stage1.target.feasible
     ? buildPdSupportFeedforward(w, st0, stage1.target, stage1.plan)
     : emptyPdSupportFeedforward();
-  const fzNowCap = fcL.fzFiltered + fcR.fzFiltered;
-  const fzBudgetCap = w.sk.massTotal * 9.81 * Math.abs(num('SQR_FZ_BUDGET_FRAC', 1.15));
-  const fzForceCap = Math.max(0.05, Math.min(1, fzBudgetCap / Math.max(1, fzNowCap)));
-  (globalThis as { __SQR_FORCE_CAP?: unknown }).__SQR_FORCE_CAP = {
-    t: w.clock, fz: +fzNowCap.toFixed(0), budget: +fzBudgetCap.toFixed(0), cap: +fzForceCap.toFixed(2),
-  };
-  // Stage1 upper budget：把 hip 支撑的一部分转成 spine/trunk 支撑 FF。
-  const riseStage1Upper = (globalThis as { __SQR_RISE_REF?: { active?: number } }).__SQR_RISE_REF?.active === 1
-    || (globalThis as { __SQC_RISE_CMD?: { source?: string } }).__SQC_RISE_CMD?.source === 'riseCommand';
-  if (riseStage1Upper && stage1Cmd.valid) {
-    const hipSup = 0.5 * ((stage1Cmd.hipL ?? 0) + (stage1Cmd.hipR ?? 0));
-    const spineFf = -Math.abs(num('SQR_STAGE1_SPINE_FF', 0.35)) * Math.sign(num('SQR_STAGE1_SPINE_SIGN', -1)) * hipSup;
-    for (const n of ['spine1', 'spine2', 'spine3'] as const) {
-      const i = w.body.dofByName(n, 2);
-      if (i >= 0) propose({ dof: i, kind: 'torque', pri: PRI.direct, tau: spineFf, src: 'squat.risePosture' });
+  const riseTrunkActive = !!((globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD);
+  if (riseTrunkActive && stage1Cmd.valid) {
+    const trunkBase = new Map<number, number>();
+    for (let k = 0; k < 3; k++) {
+      const i = w.body.dofByName(`spine${k + 1}`, 2);
+      if (i >= 0) trunkBase.set(i, stage1Cmd.trunkFf[k]!);
     }
-    (globalThis as { __SQC_STAGE1_UPPER?: unknown }).__SQC_STAGE1_UPPER = {
-      t: w.clock, hipSup: +hipSup.toFixed(1), spineFf: +spineFf.toFixed(1), sign: Math.sign(num('SQR_STAGE1_SPINE_SIGN', -1)),
+    // 复用现有 UpperTaskPD 的 baseOnly 通道，不新建 PD。
+    getUpperPd(w).step(w, { base: trunkBase, targets: upperTargets, hCorr: 0, ramp: 1 }, true);
+    (globalThis as { __SQC_RISE_TRUNK?: unknown }).__SQC_RISE_TRUNK = {
+      t: w.clock, trunk: stage1Cmd.trunkFf.map((v) => +v.toFixed(1)), via: 'UpperTaskPD.baseOnly',
     };
   }
   const useStage1 = stage1Cmd.valid;
@@ -1246,20 +1235,8 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         hipPd.target = riseRefHip.qRef[hi]!;
         hipPd.kp = Math.abs(num('SQR_RISE_HIP_KP', 300));
         hipPd.kd = Math.abs(num('SQR_RISE_HIP_KD', 16));
-        // rise 伸展/支撑左右对称，避免 L/R 力偏。
-        if (useStage1) hipPd.ff = 0.5 * (stage1Cmd.hipL + stage1Cmd.hipR);
         const e = (globalThis as { __SQC_RISE_EXT?: { hip?: number } }).__SQC_RISE_EXT;
         if (Number.isFinite(e?.hip)) hipPd.ff = (hipPd.ff ?? 0) + e!.hip!;
-        // Stage1 余量：脚端超过预算的 fz 转成 hip/knee 伸展，不再继续顶脚。
-        const fzTotalNow = fcL.fzFiltered + fcR.fzFiltered;
-        const fzBudgetNow = w.sk.massTotal * 9.81 * Math.abs(num('SQR_FZ_BUDGET_FRAC', 1.15));
-        const fzExcess = Math.max(0, fzTotalNow - fzBudgetNow);
-        const hipExcessFf = -Math.abs(num('SQR_HIP_EXCESS_FF', 0.12)) * fzExcess;
-        if (Number.isFinite(hipExcessFf)) hipPd.ff = (hipPd.ff ?? 0) + hipExcessFf;
-        hipPd.ff = (hipPd.ff ?? 0) * fzForceCap;
-        (globalThis as { __SQC_RISE_ALLOC?: unknown }).__SQC_RISE_ALLOC = {
-          t: w.clock, fz: +fzTotalNow.toFixed(0), budget: +fzBudgetNow.toFixed(0), excess: +fzExcess.toFixed(0), hipFf: +hipExcessFf.toFixed(1), cap: +fzForceCap.toFixed(2),
-        };
       }
       pdg.hip.hip2Command(s, hipPd);
       (globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND = {
@@ -1291,14 +1268,8 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         kneePd.target = riseRefKnee.qRef[ki]!;
         kneePd.kp = Math.abs(num('SQR_RISE_KNEE_KP', 550));
         kneePd.kd = Math.abs(num('SQR_RISE_KNEE_KD', 10));
-        if (useStage1) kneePd.ff = 0.5 * (stage1Cmd.kneeL + stage1Cmd.kneeR);
         const e = (globalThis as { __SQC_RISE_EXT?: { knee?: number } }).__SQC_RISE_EXT;
         if (Number.isFinite(e?.knee)) kneePd.ff = (kneePd.ff ?? 0) + e!.knee!;
-        const fzTotalK = fcL.fzFiltered + fcR.fzFiltered;
-        const fzBudgetK = w.sk.massTotal * 9.81 * Math.abs(num('SQR_FZ_BUDGET_FRAC', 1.15));
-        const kneeExcessFf = Math.abs(num('SQR_KNEE_EXCESS_FF', 0.08)) * Math.max(0, fzTotalK - fzBudgetK);
-        if (Number.isFinite(kneeExcessFf)) kneePd.ff = (kneePd.ff ?? 0) + kneeExcessFf;
-        kneePd.ff = (kneePd.ff ?? 0) * fzForceCap;
       }
       pdg.shank.knee2Command(s, kneePd);
       (globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND = {
@@ -1313,9 +1284,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       for (const ax of [0, 1, 2] as const) {
         const j = w.body.dofByName(`foot_${s}`, ax);
         if (j < 0) continue;
-        const riseFootScale = (globalThis as { __SQR_RISE_REF?: { active?: number } }).__SQR_RISE_REF?.active === 1
-          ? Math.abs(num('SQR_RISE_FOOT_FF_SCALE', 0.3)) : 1;
-        const v = (ff[ax] ?? 0) * riseFootScale * fzForceCap;
+        const v = ff[ax] ?? 0;
         const hasPd = footForcePd && legPd !== null && (ax === 0 || ax === 2);
         if (!hasPd && Math.abs(v) < 1e-9) continue;
         const d = w.body.dofs[j]!;

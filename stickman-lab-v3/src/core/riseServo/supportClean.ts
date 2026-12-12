@@ -119,7 +119,7 @@ export function supportClean(ctx: ServoRefs, side: 'l' | 'r'): void {
   const Kz = Number(2500) * Number(1);   // ★ v3：旧版验证值 2500（=旧 kCom）
   const Kx = Number(2500) * Number(1);
   const Ky = Number(2500) * Number(-1);   // ★ 符号标定：−1（站立后仰漂移的修复）
-  const kCopSag = Number(100) * Number(1);   // ★ 符号标定：+1
+  const kCopSag = Number(250) * Number(1);   // ★ 符号标定：+1
   // ★ 2026-10-26 删废：`const kCopLat = Number(0) * Number(-1);` 恒 0（原侧向 CoP 项，2026-10-17 已归零）。
   // ── 预算（基于脚上力；用户："预算要基于脚上的力"）──
   const cr = ctx.world ? readContact(ctx.world, side, 0) : null;

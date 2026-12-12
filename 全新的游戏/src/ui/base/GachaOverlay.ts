@@ -24,6 +24,7 @@ import { FTX_COMPOSITE_GLSL } from '../../vendor/player/core/ftxGlsl';
 import { warmupMinimap } from '../../services/ui/MinimapWarmup';
 import { FluidEffect } from '../../vendor/player/fluid/FluidEffect';
 import { registerBaseAsset } from '../../services/fx/baseAssetScope';
+import { loadAssetCached, loadFtxCached } from '../../services/fx/AssetCache';
 import type { PhysicsConfig } from '../../vendor/player/core/types';
 
 // ============================================================
@@ -431,13 +432,15 @@ export class GachaOverlay {
   // ============================================================
 
   async load(): Promise<void> {
-    const bg = await FtxAsset.load('/ui/抽卡背景页面.ftx3.gz');
-    const ui = await FtxAsset.load('/ui/抽卡和资源显示ui.ftx3.gz');
+    const bg = await loadFtxCached('/ui/抽卡背景页面.ftx3.gz');
+    const ui = await loadFtxCached('/ui/抽卡和资源显示ui.ftx3.gz');
     registerBaseAsset(bg);
     registerBaseAsset(ui);
     let charAsset: Asset | FtxAsset | null = null;
     try {
-      charAsset = await Asset.load('/characters/enemies/普瑞赛斯.scene.zip');
+      // ★ 与 main.ts 的敌军素材同 URL；但这里是 f32（大尺寸立绘，保持原有精度），
+      //   key 含 baseFormat ⇒ 与战场那份 u8 各自只解包一次，互不污染。
+      charAsset = await loadAssetCached('/characters/enemies/普瑞赛斯.scene.zip');
     } catch {
       charAsset = null;
     }
@@ -478,7 +481,7 @@ export class GachaOverlay {
 
     // ★ 行动按钮资源（抽完卡后替换抽卡按钮；缺资源时降级为不替换）
     try {
-      this._departAsset = await FtxAsset.load('/ui/行动按钮.ftx3.gz');
+      this._departAsset = await loadFtxCached('/ui/行动按钮.ftx3.gz');
       registerBaseAsset(this._departAsset);
     } catch {
       this._departAsset = null;
@@ -486,8 +489,8 @@ export class GachaOverlay {
     }
 
     // 第三层：累积抽卡数字 + 六颗星星 + 问号
-    const stars = await FtxAsset.load('/ui/六颗星星.ftx3.gz');
-    const questionMark = await FtxAsset.load('/ui/问号.ftx3.gz');
+    const stars = await loadFtxCached('/ui/六颗星星.ftx3.gz');
+    const questionMark = await loadFtxCached('/ui/问号.ftx3.gz');
     registerBaseAsset(stars);
     registerBaseAsset(questionMark);
     this.renderThirdLayer(stars, questionMark);
@@ -503,12 +506,12 @@ export class GachaOverlay {
     };
 
     // 预加载概率显示纹理
-    this._probAsset = await FtxAsset.load('/ui/概率显示.ftx3.gz');
+    this._probAsset = await loadFtxCached('/ui/概率显示.ftx3.gz');
     registerBaseAsset(this._probAsset);
 
     // ★ 返回按钮（左上角；点击回到基地主页面，不触发出击）
     try {
-      this._backAsset = await FtxAsset.load('/ui/返回按钮.ftx3.gz');
+      this._backAsset = await loadFtxCached('/ui/返回按钮.ftx3.gz');
       registerBaseAsset(this._backAsset);
       this.renderBackButton();
     } catch {
@@ -1745,7 +1748,8 @@ export class GachaOverlay {
     this._departGlowDef = null;
     this._departHit = null;
     this._departMode = false;
-    this._departAsset?.dispose();
+    // ★ 资产来自统一缓存（services/fx/AssetCache）：可能被其它面板/模式共享，
+    //   这里**只丢引用**；GPU 纹理由 registerBaseAsset/releaseBaseAssets 统一释放。
     this._departAsset = null;
     // ★ 返回按钮（左上角）
     if (this._backMesh) {
@@ -1756,7 +1760,7 @@ export class GachaOverlay {
     this._backDefaultScale = null;
     this._backHit = null;
     this._isHoverBack = false;
-    this._backAsset?.dispose();
+    // ★ 同上：共享缓存资产不在这里 dispose，只丢引用
     this._backAsset = null;
     if (this._btnAnimId !== null) {
       cancelAnimationFrame(this._btnAnimId);

@@ -9,7 +9,7 @@
 import type { InventoryGrid, ItemInstance } from '../../core/Session';
 import type { ItemManager } from '../../systems/inventory/ItemManager';
 import { ItemIconRegistry } from '../../services/item/ItemIconRegistry';
-import { FtxAsset } from '../../vendor/player/FtxAsset';
+import { loadFtxCached } from '../../services/fx/AssetCache';
 import { compositeFrameToCanvas } from '../../fx/tex/ftxComposite';
 
 /** ★ 统一格子尺寸（用户 2026-12-01）：所有仓库层都用背包的格子大小，
@@ -28,7 +28,7 @@ let slotArtStarted = false;
 function ensureSlotArt(): void {
   if (slotArtStarted) return;
   slotArtStarted = true;
-  void FtxAsset.load(SLOT_ART_URL)
+  void loadFtxCached(SLOT_ART_URL)
     .then((asset) => {
       const canvas = compositeFrameToCanvas(asset, 0);
       document.documentElement.style.setProperty('--ak-slot-img', `url(${canvas.toDataURL()})`);

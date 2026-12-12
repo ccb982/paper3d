@@ -13,7 +13,7 @@
 //   err <= 0.04 → 100（完美区）；否则 100×(1-err) 线性到 0。
 // ============================================================
 
-import { FtxAsset } from '../../vendor/player/FtxAsset';
+import { loadFtxCached } from '../../services/fx/AssetCache';
 import { compositeFrameToCanvas } from '../../ui/shared/ftxFrameToCanvas';
 import { registerMiniGame } from '../registry';
 import type { MiniGame, MiniGameHost } from '../MiniGameTypes';
@@ -42,7 +42,7 @@ let starTexPromise: Promise<StarTexture | null> | null = null;
 function loadStarTexture(): Promise<StarTexture | null> {
   if (starTex) return Promise.resolve(starTex);
   if (!starTexPromise) {
-    starTexPromise = FtxAsset.load(STAR_ASSET_URL)
+    starTexPromise = loadFtxCached(STAR_ASSET_URL)
       .then((asset) => {
         const size = asset.getFrameSize(0);
         const canvas = compositeFrameToCanvas(asset, 0);

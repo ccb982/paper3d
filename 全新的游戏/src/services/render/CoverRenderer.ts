@@ -9,7 +9,7 @@
 
 import * as THREE from 'three';
 import { FxRendererBase } from './FxRendererBase';
-import { FtxAsset } from '../../vendor/player/FtxAsset';
+import { loadFtxCached } from '../fx/AssetCache';
 import { compositeFrameToCanvas } from '../item/BasicMaterialsIcons';
 
 /** ★ 背面道具图标贴图缓存（按 URL；异步加载完成后回填材质） */
@@ -17,7 +17,7 @@ const _iconTexCache = new Map<string, THREE.CanvasTexture>();
 function loadIconTexture(url: string, onReady: (tex: THREE.CanvasTexture) => void): void {
   const cached = _iconTexCache.get(url);
   if (cached) { onReady(cached); return; }
-  FtxAsset.load(encodeURI(url))
+  loadFtxCached(url)
     .then((asset) => {
       const canvas = compositeFrameToCanvas(asset, 0);
       const tex = new THREE.CanvasTexture(canvas);

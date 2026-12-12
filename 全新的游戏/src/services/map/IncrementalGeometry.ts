@@ -36,6 +36,8 @@ import {
   writeU8,
   writeU16,
   packIndices,
+  quantizePositions,
+  dequantizePositions,
   TOP_COARSE_TRI,
   type FaceGeometry,
   type PatchOverlay,
@@ -52,6 +54,15 @@ const NBS = BPS * BPS * 4; // 侧壁 4m 边数
 function fineV(FS: number): number { return (FS + 1) * (FS + 1); }
 
 /** 基座几何缓存（每 chunk 一份；LRU 封顶） */
+/**
+ * ★ 基座几何的常驻形态（2026-12-12）：位置改存 Uint16 量化（6B/顶点，原 Float32
+ *   12B/顶点）。基座是长期驻留 + 每台 Worker 各一份的大头，量化后常驻字节近乎减半。
+ *   · 反量化在拷进增量输出缓冲时做（dequantizePositions）→ 输出仍是 Float32，
+ *     `PatchCompute` 的对外契约（yBounds / 物理分区 / 自行量化上 GPU）不变；
+ *   · `quantize(dequantize(q)) === q` ⇒ GPU 侧字节与改前逐位一致，位置仅 ≤1.8mm 偏移。
+ */
+type BaseGeo = Omit<FaceGeometry, "vertices"> & { verts16: Uint16Array };
+
 interface ChunkBase {
   seed: number;
   cx: number;
@@ -59,8 +70,8 @@ interface ChunkBase {
   /** ★ 构建档位（8=0.125m 近环 / 4=0.25m 远环）：布局/增量输出必须同档 */
   fineS: number;
   baseFine: Uint8Array;       // 无补丁 fine 掩码（= topFineCells）
-  top: FaceGeometry;          // 无补丁顶面全量字节
-  wall: FaceGeometry;         // 无补丁侧壁全量字节
+  top: BaseGeo;               // 无补丁顶面全量字节（位置已量化）
+  wall: BaseGeo;              // 无补丁侧壁全量字节（位置已量化）
   /** 顶面逐 cell 顶点数（4 | 81；cell 序 = buildTopGeometry 遍历序） */
   topV: Int32Array;
   /** 顶面逐 cell 顶点前缀偏移（长度 NC+1） */
@@ -199,14 +210,21 @@ function wallNodes(fine: Uint8Array, lbx: number, lbz: number, dir: number, FS: 
 
 /** 基座常驻字节（几何 + 布局表；字节预算口径，非 GPU 侧精确计量） */
 function baseBytes(b: ChunkBase): number {
-  const g = (f: FaceGeometry): number =>
-    f.vertices.byteLength + (f.uvs?.byteLength ?? 0) +
+  // ★ 位置按量化后的 verts16 计（基座已不持有 Float32 vertices）
+  const g = (f: BaseGeo): number =>
+    f.verts16.byteLength + (f.uvs?.byteLength ?? 0) +
     (f.colors?.byteLength ?? 0) + f.indices.byteLength;
   return (
     g(b.top) + g(b.wall) + b.baseFine.byteLength +
     b.topV.byteLength + b.topVPre.byteLength + b.topIPre.byteLength +
     b.wallV.byteLength + b.wallVPre.byteLength + b.wallIPre.byteLength
   );
+}
+
+/** 全量 Float32 几何 → 基座常驻形态（位置量化 + 丢掉 Float32 vertices） */
+function toBaseGeo(g: FaceGeometry): BaseGeo {
+  const { vertices, ...rest } = g;
+  return { ...rest, verts16: quantizePositions(g) };
 }
 
 /** 基座是否已在缓存（预热去重用：命中即跳过，不重算） */
@@ -231,7 +249,9 @@ export function seedBaseGeometry(
   const tv = topLayout(baseFine, fineS);
   const wl = wallLayout(baseFine, fineS);
   const base: ChunkBase = {
-    seed, cx, cz, fineS, baseFine, top, wall,
+    seed, cx, cz, fineS, baseFine,
+    // ★ 入参仍是 Float32 全量几何（对外签名不变），此处量化后丢弃浮点 positions
+    top: toBaseGeo(top), wall: toBaseGeo(wall),
     topV: tv.v, topVPre: tv.vPre, topIPre: tv.iPre,
     wallV: wl.v, wallVPre: wl.vPre, wallIPre: wl.iPre,
     bytes: 0,
@@ -415,7 +435,8 @@ function buildTopIncremental(
         outIPre[c + 1] = outIPre[c] + TOP_FINE_TRI * 3;
       } else {
         const vc = base.topV[c];
-        vertices.set(bt.vertices.subarray(bVPre * 3, bVPre * 3 + vc * 3), vi * 3);
+        // ★ 基座位置为 Uint16 量化 → 反量化写进 Float32 输出（保持像素级等价，见 BaseGeo）
+        dequantizePositions(bt.verts16.subarray(bVPre * 3), vertices, vi, vc);
         uvs.set(bt.uvs!.subarray(bVPre * 2, bVPre * 2 + vc * 2), vi * 2);
         colors.set(bt.colors!.subarray(bVPre * 4, bVPre * 4 + vc * 4), vi * 4);
         const ic = base.baseFine[c] ? TOP_FINE_TRI * 3 : TOP_COARSE_TRI * 3;
@@ -501,7 +522,8 @@ function buildWallIncremental(
           outIPre[s + 1] = outIPre[s] + e.idx.length;
         } else {
           const vc = base.wallV[s];
-          vertices.set(bw.vertices.subarray(bVPre * 3, bVPre * 3 + vc * 3), vi * 3);
+          // ★ 同顶面：基座量化位置反量化写进 Float32 输出
+          dequantizePositions(bw.verts16.subarray(bVPre * 3), vertices, vi, vc);
           uvs.set(bw.uvs!.subarray(bVPre * 2, bVPre * 2 + vc * 2), vi * 2);
           colors.set(bw.colors!.subarray(bVPre * 4, bVPre * 4 + vc * 4), vi * 4);
           const ic = vc / 4 * 6;

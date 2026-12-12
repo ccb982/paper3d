@@ -7,7 +7,7 @@
 // ★ 不要再在这里写合成数学。
 // ============================================================
 
-import { FtxAsset } from '../../vendor/player/FtxAsset';
+import { loadFtxCached } from '../fx/AssetCache';
 import { SIX_BROTHERS } from '../../config/sixBrothers';
 import { compositeFrameToCanvas } from '../../fx/tex/ftxComposite';
 
@@ -22,7 +22,7 @@ let sharedPromise: Promise<Map<string, HTMLCanvasElement>> | null = null;
 export function loadSixBrotherIcons(): Promise<Map<string, HTMLCanvasElement>> {
   if (sharedPromise) return sharedPromise;
   sharedPromise = (async () => {
-    const asset = await FtxAsset.load(FIX_BROTHERS_URL);
+    const asset = await loadFtxCached(FIX_BROTHERS_URL);
     const map = new Map<string, HTMLCanvasElement>();
     for (const mat of SIX_BROTHERS) {
       map.set(mat.id, compositeFrameToCanvas(asset, mat.frame));

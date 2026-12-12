@@ -124,6 +124,28 @@ export function quantizePositions(g: FaceGeometry): Uint16Array {
   return out;
 }
 
+/**
+ * ★ 量化顶点 → 浮点顶点（`quantizePositions` 的逆变换，2026-12-12）：
+ *   q = round((v - off) / span * 65535)  ⇒  v' = q / 65535 * span + off
+ *   取值恒落在量化桶的重构点上 → `quantize(dequantize(q)) === q` 逐位成立
+ *   （浮点误差远小于 0.5 个量化步长），故"A 处量化、B 处反量化、再量化上 GPU"
+ *   与"全程 Float32 后再量化"产出的 GPU 字节完全一致。
+ *   `src` 从第 0 个顶点读 `vertCount` 个（源段不是基座开头时，调用方先对 src 取
+ *   subarray 对齐），`dst` 从 `vertOffset` 顶点处写 —— 两边偏移各自独立。
+ */
+export function dequantizePositions(
+  src: Uint16Array, dst: Float32Array, vertOffset: number, vertCount: number,
+): void {
+  const kx = POS_XZ_SPAN / 65535, ky = POS_Y_SPAN / 65535;
+  const d = vertOffset * 3;
+  const end = d + vertCount * 3;
+  for (let s = 0, i = d; i < end; s += 3, i += 3) {
+    dst[i] = src[s] * kx + POS_XZ_OFF;
+    dst[i + 1] = src[s + 1] * ky + POS_Y_OFF;
+    dst[i + 2] = src[s + 2] * kx + POS_XZ_OFF;
+  }
+}
+
 /** 0..1 浮点 → Uint8（四舍五入 + clamp） */
 export function toU8(v: number): number {
   return v <= 0 ? 0 : v >= 1 ? 255 : (v * 255 + 0.5) | 0;
