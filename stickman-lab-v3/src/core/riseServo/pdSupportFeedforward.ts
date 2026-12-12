@@ -20,6 +20,7 @@ import { footRighting } from './footRighting';
 import { getAnklePosture } from './anklePosture';
 import { measureJointLoads } from './fullInverseDynamics';
 import { computeWholeBodySupportID } from './wholeBodySupportID';
+import { solveSupportWrenchQp } from './supportWrenchQp';
 import { solveFloatingBaseId, type FloatingContact } from './floatingBaseId';
 import { allocateContactWrench, type ContactFootDomain } from './contactWrenchAllocator';
 import type { FootLoadPlan } from './footLoadAllocator';
@@ -757,6 +758,52 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         const at = (dof: number): number => { const k = leg.dofs.indexOf(dof); return k >= 0 ? (leg.tau[k] ?? 0) : 0; };
         return { hip: at(hi), knee: at(kneeI), ankle: at(fi), fzCmd };
       };
+      // Stage1 contact QP：只在双脚之间分配 6D contact wrench，约束 friction/CoP/fz。
+      const qpFeet = domains.map((d) => {
+        const f = w.body.indexByKey.get(`foot_${d.side}`);
+        const p = f !== undefined ? w.body.bodies[f]!.translation() : { x: d.footX, y: d.footY, z: d.footZ };
+        return {
+          x: p.x, y: p.y, z: p.z,
+          fx: 0, fy: 0, fz: 0, tx: 0, ty: 0, tz: 0,
+          halfX: Math.max(0.01, (d.maxX - d.minX) * 0.5),
+          halfZ: Math.max(0.01, (d.maxZ - d.minZ) * 0.5),
+          mu: d.mu, fzMin: 0,
+        };
+      });
+      const nW = qpFeet.length * 6;
+      const qpBaseA = Array.from({ length: 6 }, () => new Array<number>(nW).fill(0));
+      for (let fi = 0; fi < qpFeet.length; fi++) {
+        const f = qpFeet[fi]!;
+        const b = fi * 6;
+        qpBaseA[0]![b] = 1; qpBaseA[1]![b + 1] = 1; qpBaseA[2]![b + 2] = 1;
+        qpBaseA[3]![b + 1] = -f.z; qpBaseA[3]![b + 2] = f.y; qpBaseA[3]![b + 3] = 1;
+        qpBaseA[4]![b] = f.z; qpBaseA[4]![b + 2] = -f.x; qpBaseA[4]![b + 4] = 1;
+        qpBaseA[5]![b] = -f.y; qpBaseA[5]![b + 1] = f.x; qpBaseA[5]![b + 5] = 1;
+      }
+      const fzTotal = target.fzL + target.fzR;
+      const fzActTot = (st.feet[0]?.fz ?? 0) + (st.feet[1]?.fz ?? 0);
+      const fzCmdTot = Math.max(0, Math.min(1.5 * mg, fzTotal + fzK * (fzTotal - fzActTot)));
+      const copXTgt = totalFz > 1e-6 ? (target.copL * target.fzL + target.copR * target.fzR) / totalFz : 0;
+      const copZTgt = totalFz > 1e-6 ? (target.copZL * target.fzL + target.copZR * target.fzR) / totalFz : 0;
+      const copXAct = fzActTot > 1e-6 ? ((st.feet[0]?.copX ?? 0) * (st.feet[0]?.fz ?? 0) + (st.feet[1]?.copX ?? 0) * (st.feet[1]?.fz ?? 0)) / fzActTot : copXTgt;
+      const copZAct = fzActTot > 1e-6 ? ((st.feet[0]?.copZ ?? 0) * (st.feet[0]?.fz ?? 0) + (st.feet[1]?.copZ ?? 0) * (st.feet[1]?.fz ?? 0)) / fzActTot : copZTgt;
+      const copXCmd = copXTgt + copK * (copXTgt - copXAct);
+      const copZCmd = copZTgt + copK * (copZTgt - copZAct);
+      const qpBaseB = [0, fzCmdTot, 0, -copZCmd * fzCmdTot, 0, copXCmd * fzCmdTot];
+      const qpW = qpFeet.length === 2
+        ? solveSupportWrenchQp({ feet: qpFeet, baseA: qpBaseA, baseB: qpBaseB, baseWeight: 1000, ankleWeight: 0.2, pressureWeight: 2, pressureRatio: 0.5 })
+        : null;
+      let qpResidual = 0;
+      if (qpW) for (let r = 0; r < 6; r++) { let v = qpBaseB[r]!; for (let c = 0; c < nW; c++) v -= qpBaseA[r]![c]! * qpW[c]!; qpResidual = Math.max(qpResidual, Math.abs(v)); }
+      const legQp = (side: 'l' | 'r', idx: number): { hip: number; knee: number; ankle: number } => {
+        const fi = w.body.indexByKey.get(`foot_${side}`);
+        if (fi === undefined || !qpW) return { hip: 0, knee: 0, ankle: 0 };
+        const p = w.body.bodies[fi]!.translation();
+        const ww = qpW.slice(idx * 6, idx * 6 + 6) as [number, number, number, number, number, number];
+        const leg = support6dTau({ w, side, x: p.x, y: p.y, z: p.z, wrench: ww });
+        const at = (n: string): number => { const i = w.body.dofByName(n, 2); const k = leg.dofs.indexOf(i); return k >= 0 ? (leg.tau[k] ?? 0) : 0; };
+        return { hip: at(`hip_${side}`), knee: at(`knee_${side}`), ankle: at(`foot_${side}`) };
+      };
       if (contactSource === 'handoff') {
         command.hipL = handFoot('hip_l');
         command.hipR = handFoot('hip_r');
@@ -764,18 +811,30 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         command.kneeR = handFoot('knee_r');
         command.footL[2] = handFoot('foot_l');
         command.footR[2] = handFoot('foot_r');
+      } else if (qpW && qpResidual < 0.25 * mg) {
+        const qpL = legQp('l', 0);
+        const qpR = legQp('r', 1);
+        command.hipL = qpL.hip;
+        command.hipR = qpR.hip;
+        command.kneeL = qpL.knee;
+        command.kneeR = qpR.knee;
+        command.footL[2] = qpL.ankle;
+        command.footR[2] = qpR.ankle;
+        (globalThis as { __SQC_STAGE1_CONTACT_QP?: unknown }).__SQC_STAGE1_CONTACT_QP = {
+          t: w.clock, residual: +qpResidual.toFixed(2), fzCmdTot: +fzCmdTot.toFixed(1),
+          fzActTot: +fzActTot.toFixed(1), copXCmd: +copXCmd.toFixed(3), copZCmd: +copZCmd.toFixed(3),
+          w: qpW.map((v) => +v.toFixed(1)),
+        };
       } else {
-        const legL = forceLeg('l', target.fzL, target.copL, target.copZL);
-        const legR = forceLeg('r', target.fzR, target.copR, target.copZR);
-        // 整腿 contact 支撑：fz/CoP 误差 → wrench → hip/knee/ankle 分配。
-        command.hipL = legL.hip;
-        command.hipR = legR.hip;
-        command.kneeL = legL.knee;
-        command.kneeR = legR.knee;
-        command.footL[2] = legL.ankle;
-        command.footR[2] = legR.ankle;
-        (globalThis as { __SQC_STAGE1_LEG_SUPPORT?: unknown }).__SQC_STAGE1_LEG_SUPPORT = {
-          t: w.clock, l: legL, r: legR,
+        // QP 不可行：保持 handoff/上一帧，不能把脚端清零。
+        command.hipL = handFoot('hip_l');
+        command.hipR = handFoot('hip_r');
+        command.kneeL = handFoot('knee_l');
+        command.kneeR = handFoot('knee_r');
+        command.footL[2] = handFoot('foot_l');
+        command.footR[2] = handFoot('foot_r');
+        (globalThis as { __SQC_STAGE1_CONTACT_QP?: unknown }).__SQC_STAGE1_CONTACT_QP = {
+          t: w.clock, residual: +qpResidual.toFixed(2), fallback: 1,
         };
       }
       command.footPdL = null;

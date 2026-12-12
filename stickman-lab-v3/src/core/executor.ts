@@ -251,7 +251,8 @@ export class Executor {
       // Stage1 接管后，这个 dof 只允许 Stage1/其 PD 的最终提案；pair/passive/external 旧通道全部清零。
       // 直接用 __SQC_USE_STAGE1.use，不依赖上面 pair 块的局部布尔；handoff 后这个全局就是 owner。
       const stage1Use = (globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1;
-      const stage1OwnedDof = stage1Use && (/^(hip_|knee_|spine|neck)_/.test(d.name) && d.axis === 2);
+      const riseOwned = !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF);
+      const stage1OwnedDof = (stage1Use || riseOwned) && (/^(hip_|knee_|spine|neck)_/.test(d.name) && d.axis === 2);
       if (stage1OwnedDof) { l.pair = 0; l.passive = 0; l.external = 0; t = l.cmd; }
       if (t > d.tauMax) { t = d.tauMax; l.saturated = true; }
       else if (t < -d.tauMax) { t = -d.tauMax; l.saturated = true; }
