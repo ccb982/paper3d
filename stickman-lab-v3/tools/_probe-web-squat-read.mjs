@@ -94,6 +94,7 @@ const pick = () => {
     hip2R: frameOf('hip_r', 2), knee2R: frameOf('knee_r', 2), hip2dR: full('hip_r', 2), knee2dR: full('knee_r', 2),
     cmdPd: g.__SQC_CMD_PD ?? null,
     stage1Ext: g.__SQC_STAGE1_EXT ?? null,
+    stage1Own: g.__SQC_STAGE1_OWN ?? null,
     hip0: val('hip_l', 0), knee0: val('knee_l', 0), foot0: val('foot_l', 0),
     hip2: val('hip_l', 2), knee2: val('knee_l', 2), foot2: val('foot_l', 2),
     feet: st0?.feet?.map((f) => ({
@@ -135,6 +136,7 @@ while (Date.now() - start < DURATION) {
     }
     if (s.hip2d || s.knee2d) console.log(`FRC W=${wall.toFixed(2)} t=${s.t.toFixed(2)} hipL=${JSON.stringify({tgt:s.hip2f?.qRef,kp:s.hip2f?.kp,drv:s.hip2f?.drv,ap:s.hip2d?.ap,cmd:s.hip2d?.cmd,sat:s.hip2d?.sat,ff:s.hip2d?.ff})} kneeL=${JSON.stringify({tgt:s.knee2f?.qRef,kp:s.knee2f?.kp,drv:s.knee2f?.drv,ap:s.knee2d?.ap,cmd:s.knee2d?.cmd,sat:s.knee2d?.sat,ff:s.knee2d?.ff})} hipR=${JSON.stringify({tgt:s.hip2R?.qRef,kp:s.hip2R?.kp,drv:s.hip2R?.drv,ap:s.hip2dR?.ap,cmd:s.hip2dR?.cmd,sat:s.hip2dR?.sat,ff:s.hip2dR?.ff})} kneeR=${JSON.stringify({tgt:s.knee2R?.qRef,kp:s.knee2R?.kp,drv:s.knee2R?.drv,ap:s.knee2dR?.ap,cmd:s.knee2dR?.cmd,sat:s.knee2dR?.sat,ff:s.knee2dR?.ff})} fz=${s.feet?.map((f)=>f.fz).join('/')}`);
     if (s.hipCorrDbg || s.hip0ComDbg) console.log(`CORR W=${wall.toFixed(2)} hip=${JSON.stringify(s.hipCorrDbg)} hip0=${JSON.stringify(s.hip0ComDbg)}`);
+    if (s.stage1Own) console.log(`OWN W=${wall.toFixed(2)} ${JSON.stringify(s.stage1Own)}`);
     console.log(`AX W=${wall.toFixed(2)} t=${s.t.toFixed(2)} hip1=${JSON.stringify(s.hip1d)} knee1=${JSON.stringify(s.knee1d)} foot1=${JSON.stringify(s.foot1d)}`);
     console.log(`LEG W=${wall.toFixed(2)} t=${s.t.toFixed(2)} hip2=${JSON.stringify(s.hip2f ?? s.hip2d)} knee2=${JSON.stringify(s.knee2f ?? s.knee2d)} foot2=${JSON.stringify(s.foot2f ?? s.foot2d)} | w=${s.hip2w}/${s.knee2w}/${s.foot2w}`);
     if (s.knee1w !== '-' || s.foot1w !== '-' || s.hip1w !== '-') console.log(`AXW W=${wall.toFixed(2)} hip1=${s.hip1w} knee1=${s.knee1w} foot1=${s.foot1w} | kneeAll=${JSON.stringify(s.knee1all.slice(-3))} footAll=${JSON.stringify(s.foot1all.slice(-3))}`);

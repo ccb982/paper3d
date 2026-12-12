@@ -66,7 +66,8 @@ export function allocateFootLoads(w: World, st: Stage0State, base: SupportTarget
   const fl = footLoad(l, 'l');
   const fr = footLoad(r, 'r');
   const total = base.fzL + base.fzR;
-  const on = Math.abs(num('SQC_FOOT_ARCH', 1)) > 0 && l.contact && r.contact && base.feasible && total > 1e-6;
+  const riseSymFz = num('SQC_STAGE1_RISE_SYM_FZ', 1) !== 0;
+  const on = !riseSymFz && Math.abs(num('SQC_FOOT_ARCH', 1)) > 0 && l.contact && r.contact && base.feasible && total > 1e-6;
   if (!on) {
     return {
       active: false,

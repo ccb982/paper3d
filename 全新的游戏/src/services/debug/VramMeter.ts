@@ -121,3 +121,83 @@ export function walkGeometryStats(root: THREE.Object3D | null | undefined): GeoS
   });
   return st;
 }
+
+// ============================================================
+// 纹理统计（场景可达去重；按「来源类型 + 尺寸」分类）
+// ============================================================
+// 为什么要分类：renderer.info.memory.textures 只给一个总数（HUD「纹理 833」），
+// 但 833 里可能是 121 块地形的 albedo/lightmap/matLow/tileIds、几十张实体剪影、
+// 几十张装饰图集……不知道成分就没法判断"涨的是谁"。
+// 尺寸 + 图像类型天然可分：地形 albedo 512²、lightmap 256²、matLow 128²、
+// tileIds 15² 数据纹理、剪影 20×n 画布 —— 一眼对号入座。
+//
+// ★ 口径差异（关键）：本扫描只数**场景可达**的纹理；renderer.info 数的是
+//   "已上传且未 dispose"的全部纹理。两者之差 = 场景外的缓存/泄漏
+//   （烘焙缓存、资产缓存、模块级贴图表……），HUD 单列「场景外」。
+
+export interface TexBucket {
+  /** 分类键（如 "画布 512×512"） */
+  key: string;
+  /** 纹理张数 */
+  count: number;
+  /** 像素字节（w×h×4；不含 mip 链） */
+  bytes: number;
+}
+
+export interface TexStats {
+  /** 场景可达纹理张数（uuid 去重） */
+  reachable: number;
+  /** 场景可达纹理的像素字节 */
+  bytes: number;
+  /** 按张数降序的分组 */
+  buckets: TexBucket[];
+}
+
+/** 纹理分类键：图像类型 + 尺寸 */
+function texBucketKey(tex: THREE.Texture): string {
+  const img = tex.image as { width?: number; height?: number } | undefined;
+  const w = img?.width ?? 0;
+  const h = img?.height ?? 0;
+  let kind = '其他';
+  if (img instanceof HTMLCanvasElement) kind = '画布';
+  else if (img instanceof ImageData) kind = '像素';
+  else if (img instanceof HTMLImageElement) kind = '图片';
+  else if (w > 0) kind = '数据';
+  return `${kind} ${w}×${h}`;
+}
+
+/** 递归统计场景里**当前挂载**材质引用的纹理（去重 + 分类 + 像素字节） */
+export function walkTextureStats(root: THREE.Object3D | null | undefined): TexStats {
+  const st: TexStats = { reachable: 0, bytes: 0, buckets: [] };
+  if (!root) return st;
+  const seen = new Set<string>();
+  const groups = new Map<string, TexBucket>();
+  const hit = (t: THREE.Texture): void => {
+    if (seen.has(t.uuid)) return;
+    seen.add(t.uuid);
+    const img = t.image as { width?: number; height?: number } | undefined;
+    const bytes = (img?.width ?? 0) * (img?.height ?? 0) * 4;
+    const key = texBucketKey(t);
+    let b = groups.get(key);
+    if (!b) { b = { key, count: 0, bytes: 0 }; groups.set(key, b); }
+    b.count++;
+    b.bytes += bytes;
+    st.reachable++;
+    st.bytes += bytes;
+  };
+  // 材质里的纹理可能藏在浅层容器（userData.lightMap / ShaderMaterial.uniforms.x.value）
+  const collect = (v: unknown, depth: number): void => {
+    if (v == null || typeof v !== 'object') return;
+    if (v instanceof THREE.Texture) { hit(v); return; }
+    if (depth >= 2 || Array.isArray(v)) return;
+    for (const k in v as Record<string, unknown>) collect((v as Record<string, unknown>)[k], depth + 1);
+  };
+  root.traverse((o) => {
+    const mat = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+    if (!mat) return;
+    if (Array.isArray(mat)) { for (const m of mat) collect(m, 0); return; }
+    collect(mat, 0);
+  });
+  st.buckets = [...groups.values()].sort((a, b) => b.count - a.count);
+  return st;
+}

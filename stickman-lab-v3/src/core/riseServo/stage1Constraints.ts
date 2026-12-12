@@ -102,7 +102,8 @@ export function constrainStage1Support(w: World, st: Stage0State, target: Suppor
   const minFz = 0.15 * totalFz;
   let fzL = fz[0]!;
   let fzR = fz[1]!;
-  const loadK = Math.max(0, Math.min(1, Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE1_GRIP_LOAD_K ?? 0.2))));
+  const riseSymFz = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE1_RISE_SYM_FZ ?? 1)) !== 0;
+  const loadK = riseSymFz ? 0 : Math.max(0, Math.min(1, Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE1_GRIP_LOAD_K ?? 0.2))));
   const loadMax = Math.max(0, Math.min(0.3, Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAGE1_GRIP_LOAD_MAX_FRAC ?? 0.05))));
   if (gripScales[0] !== gripScales[1] && totalFz > 1e-6) {
     const weakL = gripScales[0]! < gripScales[1]!;

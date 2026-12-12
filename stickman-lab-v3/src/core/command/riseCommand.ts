@@ -311,11 +311,16 @@ export class RiseCommand implements LowerBodyCommand {
       phase: +extPhase.toFixed(2), hip: +extHip.toFixed(1), knee: +extKnee.toFixed(1), supportOwns: 1,
     };
     const lastRefs = getLastPoseRefs(ctx.world);
+    const st1Use = (globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1;
+    const ownHip = num('SQC_STAGE1_OWN_HIP', 1) !== 0;
+    const ownTrunk = num('SQC_STAGE1_OWN_TRUNK', 1) !== 0;
     for (let i = 0; i < n; i++) {
       const d = body.dofs[i]!;
       const sagittal = d.axis === 2 && /^(hip|knee|spine|neck|shoulder)_/.test(d.name);
       const axial = d.axis === 1 && /^(hip|knee|foot)_/.test(d.name);
       if (!sagittal && !axial) continue;
+      // Stage1 已经接管髋/脊柱的 support target+PD；命令层不能再以 direct 姿态提案盖掉它。
+      if (st1Use && ((/^(hip|knee)_/.test(d.name) && ownHip) || (/^(spine|neck)_/.test(d.name) && ownTrunk))) continue;
       const ref = sagittal ? lastRefs.get(i) : undefined;
       // rise 姿态必须赢过 squat 支撑链的姿态提案，否则下盘不会伸。
       // 支撑仍走 supportClean/ext，和这里的姿态 PD 分开，不双算。

@@ -29,6 +29,8 @@ export interface GroundShadowHost {
   farCull(): number;
   /** 剪影源（无 = 不画） */
   frameData(): ShadowFrameSource | null;
+  /** 到相机的水平距离（米；cull 每帧算好，直接复用 → 影子剪影分辨率分档用） */
+  distance(): number;
   /** 贴片右向量的地面投影（近共线时返回 null 退化） */
   basisX(): { x: number; z: number } | null;
   position(): { x: number; y: number; z: number };
@@ -71,7 +73,7 @@ export class GroundShadowController {
     if (!this.shadow) {
       this.shadow = new SilhouetteShadow(scene, shape.w, shape.alpha ?? 0.38);
     }
-    this.shadow.setSource(fd);
+    this.shadow.setSource(fd, this.host.distance());
 
     // ★ 性能：逐顶点贴地采样（77→15 点/次）是实体更新的最大单点开销，
     //   不可见/最远档直接隐藏跳过；中远档（lod≥1）降频到 80ms 一次（位置差不可感）

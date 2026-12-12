@@ -10,11 +10,11 @@
 
 import * as THREE from 'three';
 import { formatVramLine } from './services/debug/VramHud';
-import { walkGeometryBytes, walkGeometryStats, type GeoStats } from './services/debug/VramMeter';
+import { walkGeometryBytes, walkGeometryStats, walkTextureStats, type GeoStats, type TexStats } from './services/debug/VramMeter';
 // ★ 内存审计（HUD 第三行）：主线程地形基座缓存字节
 import { incrementalCacheStats } from './services/map/IncrementalGeometry';
 import { workerMemTotals } from './services/map/WorkerMem';
-import { memProbes, registerMemProbe, deepBytes } from './services/map/MemProbe';
+import { memProbes, memCounters, registerMemProbe, registerMemCounter, deepBytes, deepAuditRoots } from './services/map/MemProbe';
 import { WebAdapter } from './platform/WebAdapter';
 import { setPlatformAdapter } from './platform';
 import { ensureRapierReady } from './services/physics/PhysicsWorld';
@@ -138,6 +138,64 @@ registerMemProbe('资产', () => deepBytes([
   protagonistAsset, bulletAsset, enemyAsset, mobAssets,
   hitEffectAsset, droneAsset, sentinelAsset, plantAssets,
 ]));
+
+// ★ CPU 内存探针：**模式根可达总量**（2026-12-12，查"JS 堆 1.6GB 到底可归属多少"）。
+//   口径 = 从当前 mode 实例出发深遍历到的字节（场景图/几何体/材质/区块容器/实体表/
+//   烘焙缓存……凡是挂在模式对象上的都算）。
+//   判据：
+//     · 模式根 ≈ usedJSHeapSize  → 内存确实是"活对象"，按成分继续往下拆；
+//     · 模式根 ≪ usedJSHeapSize  → 差额是**已经脱离引用但没回收**的孤儿
+//       （典型：闭包/事件监听/定时器持有、或 V8 未及时 GC 的临时大数组）。
+//   深遍历较重：10s 节流一次，读数在两次之间复用（不进每帧）。
+//   ★ 实测（2026-12-12）：单次遍历撞满 1.2M 节点上限且被截断 ⇒ 总量不可信、更不可当
+//     上限用。改为**一次遍历按顶层字段归属**（deepAuditRoots）：HUD「计数」行直接显示
+//     前 6 大子系统的「字段名 + 节点数 + 字节」——
+//     节点数才是找"海量小对象"的钥匙（deepBytes 不计普通对象自身开销）。
+interface SubAudit { name: string; bytes: number; nodes: number; }
+let subAudits: SubAudit[] = [];
+let modeRootAt = 0;
+let modeRootBytes = 0;
+let modeRootNodes = 0;
+let modeRootTrunc = 0;
+
+function auditModeRoot(): void {
+  if (!currentMode) return;
+  // ★ 桥接对象黑名单：SpawnDeps 全是 getter（`get entities() { return self.entities }`），
+  //   不跳过它，遍历会顺着 getter 钻进整个世界，归属全归给排在第一的 spawner 字段。
+  const bridges = new Set<object>();
+  const sp = (currentMode as unknown as { spawner?: { deps?: object } }).spawner;
+  if (sp?.deps && typeof sp.deps === 'object') bridges.add(sp.deps);
+  const a = deepAuditRoots(currentMode as unknown as object, 1500000, 8, bridges);
+  subAudits = a.items
+    .map((it) => ({ name: it.name, bytes: it.bytes, nodes: it.nodes }))
+    .sort((x, y) => y.nodes - x.nodes);
+  modeRootBytes = a.bytes;
+  modeRootNodes = a.nodes;
+  modeRootTrunc = a.truncated ? 1 : 0;
+}
+
+registerMemProbe('模式根', () => {
+  const now = performance.now();
+  if (now - modeRootAt > 10000) {
+    modeRootAt = now;
+    auditModeRoot();
+  }
+  return modeRootBytes;
+});
+registerMemCounter('根节点', () => modeRootNodes);
+registerMemCounter('根截断', () => modeRootTrunc);
+// 前 6 大子系统：标签 = 字段名 + 字节；数值 = 节点数（对象个数）
+for (let i = 0; i < 6; i++) {
+  const slot = i;
+  registerMemCounter(
+    `根${slot + 1}`,
+    () => subAudits[slot]?.nodes ?? 0,
+    () => {
+      const s = subAudits[slot];
+      return s ? `${s.name} ${(s.bytes / 1048576).toFixed(1)}MB` : `根${slot + 1}`;
+    },
+  );
+}
 
 
 // ============================================================
@@ -646,6 +704,8 @@ async function boot() {
   let vramScanWaterGeo = 0;
   /** ★ 场景几何体明细（属性拆分；1Hz 扫描结果，供"几何拆"那行） */
   let vramGeoStats: GeoStats | null = null;
+  /** ★ 场景纹理明细（按类型+尺寸分类；1Hz 扫描结果，供"纹理拆"那行） */
+  let vramTexStats: TexStats | null = null;
 
   let lastFrameWall = 0;
   function animate() {
@@ -792,6 +852,7 @@ async function boot() {
           vramScanWaterGeo = walkGeometryBytes(waterRoot);
           vramGeoStats = walkGeometryStats(scene);
           vramScanSceneGeo = vramGeoStats.total;
+          vramTexStats = walkTextureStats(scene);
         }
         if ((globalThis as { __PP_FPS_HUD?: boolean }).__PP_FPS_HUD !== false) {
           fpsEl.textContent =
@@ -799,9 +860,11 @@ async function boot() {
             + `绘制 ${Math.round(callsSum / fpsFrames)} 调用   三角 ${Math.round(trisSum / fpsFrames)}\n`
             + formatVramLine(rendererLocal, {
               sceneGeo: vramScanSceneGeo, waterGeo: vramScanWaterGeo, geo: vramGeoStats ?? undefined,
+              tex: vramTexStats ?? undefined,
               ...(() => { const s = incrementalCacheStats(); return { geoCacheBytes: s.bytes, geoCacheCount: s.count }; })(),
               workerMem: workerMemTotals(),
               cpuProbes: memProbes(),
+              cpuCounters: memCounters(),
             }) + '\n'
             + `更新 ${(updMsSum / fpsFrames).toFixed(2)} ms(峰 ${updMaxMs.toFixed(0)})   渲染 ${(rendMsSum / fpsFrames).toFixed(2)} ms(峰 ${rendMaxMs.toFixed(0)})\n`
             + `区块 ${(wpChunksSum / fpsFrames).toFixed(1)}  装配峰 ${wpAsmMax.toFixed(1)}  界面 ${(wpUiSum / fpsFrames).toFixed(1)}  贴片 ${(wpCombatSum / fpsFrames).toFixed(1)}  AI ${(wpAiSum / fpsFrames).toFixed(1)}\n`

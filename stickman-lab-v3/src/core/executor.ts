@@ -197,6 +197,7 @@ export class Executor {
         continue;
       }
       let t = l.cmd;
+      let stage1Own = false;
       // ★ 2026-10-21 用户（'pair放进执行层'）：肌肉对=执行器；每步一次，受 τmax
       {
         const envP = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
@@ -205,7 +206,12 @@ export class Executor {
         const ch = this.pairBank.channel(i);
         // 蹲姿基础力只保留矢状面；侧向 hip/0 等由 HipTaskPD 独占，不能再被 pairBank 叠加
         const pairAxis = baseState() !== 'squat' && ((/^(hip_|knee_|foot_|ankle_)/.test(d.name) && (d.axis === 2 || d.axis === 0)) || (/^(spine|neck)/.test(d.name) && (d.axis === 0 || d.axis === 2)));
-        if (pairAxis && cNow > 1e-3) {
+        // Stage1 接管 rise 的髋/膝/脊柱后，executor 的 pairBank 不能再偷偷加一层基础力矩。
+        const envOwn = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+        stage1Own = Number(envOwn.SQC_STAGE1_OWN_PAIR ?? 1) !== 0
+          && ((globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1)
+          && (/^(hip_|knee_|spine|neck)_/.test(d.name) && d.axis === 2);
+        if (pairAxis && !stage1Own && cNow > 1e-3) {
           const accObs = (globalThis as { __ACC_OBS?: Record<string, number> }).__ACC_OBS ?? {};
           const acc = /^hip_/.test(d.name) ? (accObs.qddHip ?? 0) : /^knee_/.test(d.name) ? (accObs.qddKnee ?? 0) : /^(foot_|ankle_)/.test(d.name) ? (accObs.qddAnkle ?? 0) : 0;
           const isAnkle = /^(foot_|ankle_)/.test(d.name);
@@ -242,6 +248,8 @@ export class Executor {
           t += pqc;
         }
       }
+      // Stage1 接管后，这个 dof 只允许 Stage1/其 PD 的最终提案；pair/passive/external 旧通道全部清零。
+      if (stage1Own) { l.pair = 0; l.passive = 0; l.external = 0; t = l.cmd; }
       if (t > d.tauMax) { t = d.tauMax; l.saturated = true; }
       else if (t < -d.tauMax) { t = -d.tauMax; l.saturated = true; }
       // ★ 被动并联（不受肌肉 τmax）：自封顶 ±τmax，加在钳位之外

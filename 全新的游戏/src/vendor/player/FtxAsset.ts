@@ -351,6 +351,13 @@ export class FtxAsset implements CharacterFxAssetSource {
     return ctrl;
   }
 
+  /** ★ 释放并**从集合移除**控制器（与 `Asset.disposeController` 同口径）：
+   *  否则实体销毁后控制器仍被本资产持有 ⇒ 每个曾经存在的实体留一份残留。 */
+  disposeController(ctrl: FramePlaybackController): void {
+    ctrl.dispose();
+    this._controllers.delete(ctrl);
+  }
+
   /** 清除某帧（或全部）流体效果（重新注入参数后调用） */
   clearFluidEffect(index?: number): void {
     if (index === undefined) {

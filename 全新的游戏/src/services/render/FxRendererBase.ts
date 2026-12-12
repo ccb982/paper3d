@@ -18,6 +18,9 @@ export class FxRendererBase {
   /** 贴片网格（子类构造） */
   protected mesh: THREE.Mesh | null = null;
   protected lodLevel = 0;
+  /** ★ 几何体是否为**跨实例共享**的常量（true = 销毁实例时不得 dispose，
+   *  否则会打断其它实例；共享几何体的所有权归模块级缓存）。默认 false = 实例独占。 */
+  protected geometryShared = false;
   /** 基准缩放（flipX/flipY 在此之上取反） */
   protected baseScale = new THREE.Vector3(1, 1, 1);
   protected flipXState = false;
@@ -100,7 +103,8 @@ export class FxRendererBase {
   dispose(): void {
     if (this.mesh) {
       this.mesh.parent?.remove(this.mesh);
-      this.mesh.geometry.dispose();
+      // ★ 共享几何体不释放（模块级缓存常驻；释放会让其它实例掉 buffer）
+      if (!this.geometryShared) this.mesh.geometry.dispose();
       (this.mesh.material as THREE.Material | undefined)?.dispose();
       this.mesh = null;
     }

@@ -179,7 +179,13 @@ export class FrameAnimatorBase {
   }
 
   dispose(): void {
-    this.controller.dispose();
+    // ★★ 必须走资产的释放口：`createController` 把控制器登记在**共享资产**的集合里，
+    //  只调 `controller.dispose()` 会让它永远留在那份集合里 ⇒ 每死一个实体就在共享
+    //  资产里永久残留一个控制器（JS 堆随"曾经存在的实体数"单调增长，
+    //  `FtxAsset.gotoFrame` 还会遍历全部历史控制器）。资产不支持该接口时才退回旧路径。
+    const src = this.source as { disposeController?: (c: FramePlaybackController) => void };
+    if (typeof src.disposeController === 'function') src.disposeController(this.controller);
+    else this.controller.dispose();
     this.onAnimationComplete = null;
   }
 }

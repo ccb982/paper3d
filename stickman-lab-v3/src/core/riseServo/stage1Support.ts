@@ -86,6 +86,8 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
     ? Math.abs(num('SQC_STAGE1_HANDOFF_FZ_DIFF_CAP_FRAC', 0.10))
     : Math.abs(num('SQC_STAGE1_FZ_DIFF_CAP_FRAC', 0.35));
   const diffCap = diffFrac * s.fz;
+  // riseServo 的 Stage1 只服务起立；默认对称分 fz，横向由 CoP/CoM 闭环修正。
+  const riseSymFz = num('SQC_STAGE1_RISE_SYM_FZ', 1) !== 0;
   let fzL = 0;
   let fzR = 0;
   if (al && ar) {
@@ -109,8 +111,6 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
       diffTarget = clamp(kH * (hipYL - hipYR) + anchorBias, -diffCap, diffCap);
     }
     // rise 段默认左右对称分 fz；横向只由 CoP/CoM 闭环修正，不让 hip 高度差直接偏载。
-    const riseStage1Now = !!((globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD);
-    const riseSymFz = riseStage1Now && num('SQC_STAGE1_RISE_SYM_FZ', 1) !== 0;
     if (riseSymFz) diffTarget = 0;
     const diffRate = Math.abs(num('SQC_STAGE1_FZ_DIFF_RATE', 1200));
     s.diff += clamp(diffTarget - s.diff, -diffRate * dt, diffRate * dt);
@@ -130,7 +130,7 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   }
 
   // 丢接触前决策：用双支撑期间的最小 per-leg 预算，而不是等 fz 已经掉。
-  const transferOn = num('SQC_SUPPORT_TRANSFER', 1) !== 0;
+  const transferOn = num('SQC_SUPPORT_TRANSFER', 1) !== 0 && !riseSymFz;
   let transfer = 0;
   let copAssist = false;
   (globalThis as { __SQC_STEP_REQUEST?: unknown }).__SQC_STEP_REQUEST = null;
@@ -179,6 +179,10 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
     (globalThis as { __SQC_STAGE1_ALLOC?: unknown }).__SQC_STAGE1_ALLOC = {
       ...alloc, total: s.fz, netCopX: s.copX, fzL, fzR,
     };
+  }
+  if (riseSymFz && al && ar) {
+    fzL = 0.5 * s.fz;
+    fzR = s.fz - fzL;
   }
   const keepBoth = num('SQC_STAGE1_KEEP_BOTH_FZ', 0) !== 0;
   const maxY = Math.abs(num('SQC_STAGE1_KEEP_BOTH_MAX_Y', 0.13));
@@ -249,8 +253,8 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
     copZL: targetCopZL,
     copZR: targetCopZR,
     wrenches: [
-      [0, fzL, 0, 0, 0, (targetCopL - cxL) * fzL],
-      [0, fzR, 0, 0, 0, (targetCopR - cxR) * fzR],
+      [0, fzL, 0, (targetCopZL - l.footZ) * fzL, 0, (targetCopL - cxL) * fzL],
+      [0, fzR, 0, (targetCopZR - r.footZ) * fzR, 0, (targetCopR - cxR) * fzR],
     ],
     feasible: al || ar,
   };

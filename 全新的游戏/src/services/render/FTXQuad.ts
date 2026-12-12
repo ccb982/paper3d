@@ -19,6 +19,17 @@ const _lieQ = new THREE.Quaternion();
 const _LOCAL_Y = new THREE.Vector3(0, 1, 0);
 const _LOCAL_Z = new THREE.Vector3(0, 0, 1);
 
+/** ★★ 共享平面几何（2026-12-12）：所有 FTXQuad 共用同一份 `PlaneGeometry(1,1)`。
+ *  为什么可以共享：贴片的形状永远是 1×1 单位平面，**逐实例差异全在 mesh 的变换
+ *  （position/quaternion/scale）与材质 uniform 上**，几何体本身从未被任何实例改写。
+ *  收益：每个角色实体少一个 GPU 几何体 + 一份 JS BufferAttribute（升格/降格频繁
+ *  创建销毁时尤其明显）。所有权归本模块常量 ⇒ dispose 时**不得释放**。 */
+let _sharedQuadGeo: THREE.PlaneGeometry | null = null;
+function sharedQuadGeometry(): THREE.PlaneGeometry {
+  if (!_sharedQuadGeo) _sharedQuadGeo = new THREE.PlaneGeometry(1, 1);
+  return _sharedQuadGeo;
+}
+
 const VERTEX_SHADER = /* glsl */ `
   varying vec2 vUv;
   void main() {
@@ -251,8 +262,9 @@ export class FTXQuad extends FxRendererBase {
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -2,
     });
-    const geometry = new THREE.PlaneGeometry(1, 1);
-    this.mesh = new THREE.Mesh(geometry, this.material);
+    // ★ 几何体共享（模块级常量）；材质仍逐实例（uniform 逐实例：帧纹理/渐隐/扭曲）
+    this.mesh = new THREE.Mesh(sharedQuadGeometry(), this.material);
+    this.geometryShared = true;
     this.mesh.position.set(0, 0, 0);
     // ★ 渲染剔除由**统一可见性判据**决定（services/visibility.ts 的真 3D 视锥，
     //   经 EntityBase.setCulled → renderer.setVisible），

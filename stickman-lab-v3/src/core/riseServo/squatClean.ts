@@ -600,13 +600,16 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       sp3: riseRefUpper.qRef[w.body.dofByName('spine3', 2)] ?? null,
     };
   }
-  if (!postureOn) {
+  const riseActiveNow = !!((globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD);
+  const stage1OwnTrunk = riseActiveNow && num('SQC_STAGE1_OWN_TRUNK', 1) !== 0;
+  // rise 时上身目标由 rise/Stage1 持有；不能因为 postureOn=false 又退回当前角度。
+  if (!postureOn && !stage1OwnTrunk) {
     for (const n of ['spine1', 'spine2', 'spine3', 'neck'] as const) {
       const i = w.body.dofByName(n, 2);
       if (i >= 0) upperTargets.set(i, w.body.dofs[i]!.angle);
     }
   }
-  getUpperPd(w).step(w, { ...upperCmd, targets: upperTargets });
+  getUpperPd(w).step(w, { ...upperCmd, targets: upperTargets, ramp: stage1OwnTrunk ? 1 : (upperCmd.ramp ?? 1) });
   const fcL = sampleFootContact(w, 'l');
   const fcR = sampleFootContact(w, 'r');
   const zL = w.body.bodies[w.body.indexByKey.get('foot_l') ?? 0]?.translation().z ?? 0;
@@ -1223,6 +1226,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         };
       }
       const hipPostureScale = Math.abs(num('SQC_HIP2_POSTURE_SCALE', 1));
+      const stage1OwnHip = useStage1 && num('SQC_STAGE1_OWN_HIP', 1) !== 0;
       const hipPd = {
         target, kp: Math.abs(num('SQC_HIP2_KP', 30)) * hipPostureScale,
         kd: Math.abs(num('SQC_HIP2_KD', 2)) * hipPostureScale,
@@ -1230,15 +1234,33 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         ff: useStage1 ? (s === 'l' ? stage1Cmd.hipL : stage1Cmd.hipR) : 0,
         src: 'squat.hip2', pri: PRI.reflex,
       };
+      if (stage1OwnHip) {
+        // Stage1 own: target+ff 必须走同一条 pd 提案；不能 target 走 pose、ff 走 ext 两个通道。
+        hipPd.target = target;
+        hipPd.kp = Math.abs(num('SQR_RISE_HIP_KP', 300));
+        hipPd.kd = Math.abs(num('SQR_RISE_HIP_KD', 16));
+        const re = (globalThis as { __SQC_RISE_EXT?: { hip?: number } }).__SQC_RISE_EXT;
+        if (Number.isFinite(re?.hip)) hipPd.ff = (hipPd.ff ?? 0) + re!.hip!;
+      }
       const riseRefHip = (globalThis as { __SQR_RISE_REF?: { qRef?: Float64Array; active?: number } }).__SQR_RISE_REF;
-      if (riseRefHip?.active === 1 && riseRefHip.qRef && Number.isFinite(riseRefHip.qRef[hi])) {
+      if (!stage1OwnHip && riseRefHip?.active === 1 && riseRefHip.qRef && Number.isFinite(riseRefHip.qRef[hi])) {
         hipPd.target = riseRefHip.qRef[hi]!;
         hipPd.kp = Math.abs(num('SQR_RISE_HIP_KP', 300));
         hipPd.kd = Math.abs(num('SQR_RISE_HIP_KD', 16));
         const e = (globalThis as { __SQC_RISE_EXT?: { hip?: number } }).__SQC_RISE_EXT;
         if (Number.isFinite(e?.hip)) hipPd.ff = (hipPd.ff ?? 0) + e!.hip!;
       }
-      pdg.hip.hip2Command(s, hipPd);
+      pdg.hip.hip2Command(s, hipPd, false, stage1OwnHip ? 0 : 1);
+      (globalThis as { __SQC_STAGE1_OWN?: Record<string, unknown> }).__SQC_STAGE1_OWN = {
+        ...((globalThis as { __SQC_STAGE1_OWN?: Record<string, unknown> }).__SQC_STAGE1_OWN ?? {}),
+        [s]: {
+          use: useStage1 ? 1 : 0, own: stage1OwnHip ? 1 : 0,
+          stage1Hip: +(stage1Cmd?.hipL ?? 0).toFixed(1),
+          stage1HipR: +(stage1Cmd?.hipR ?? 0).toFixed(1),
+          pdFf: +(hipPd.ff ?? 0).toFixed(1), pdTarget: +hipPd.target.toFixed(3), pdKp: +hipPd.kp.toFixed(1),
+          q: +q.toFixed(3), t: w.clock,
+        },
+      };
       (globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND = {
         ...((globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND ?? {}),
         [`hip_${s}`]: { ...hipPd, q: w.body.dofs[hi]!.angle },

@@ -10,7 +10,7 @@
 //     （chunk/水体的几何体创建销毁点太多，逐个登记必漏；扫描才是真实驻留量）
 
 import * as THREE from 'three';
-import { vramTotals, type GeoStats } from './VramMeter';
+import { vramTotals, type GeoStats, type TexStats } from './VramMeter';
 
 const LABELS: Record<string, string> = {
   assets: '资产',
@@ -45,7 +45,7 @@ const _size = new THREE.Vector2();
  *   如果跑十分钟峰值不动，那当前大数字只是水位，不是漏。
  *   放在本模块里自维护（本函数每秒被调一次），不需要往 scan 里加字段。
  */
-const peaks = { tex: 0, geo: 0, heap: 0 };
+const peaks = { tex: 0, geo: 0, heap: 0, out: 0 };
 
 function mb(bytes: number): string {
   return (bytes / 1048576).toFixed(1);
@@ -59,6 +59,8 @@ export interface VramScan {
   waterGeo?: number;
   /** 场景几何体明细（属性拆分；用于第二行"几何拆"） */
   geo?: GeoStats;
+  /** ★ 场景纹理明细（按来源类型+尺寸分类；用于"纹理拆"那行） */
+  tex?: TexStats;
   /** ★ CPU 侧审计：主线程地形基座几何缓存字节（IncrementalGeometry.incrementalCacheStats） */
   geoCacheBytes?: number;
   /** 对应的缓存块数 */
@@ -67,6 +69,8 @@ export interface VramScan {
   workerMem?: { heap: number; limit: number; cache: number; cacheCount: number; n: number };
   /** ★ CPU 侧审计：各模块自计的内存探针（MemProbe.memProbes，已按大小降序） */
   cpuProbes?: { name: string; bytes: number }[];
+  /** ★ CPU 侧计数探针（MemProbe.memCounters；量"个数"而非字节） */
+  cpuCounters?: { name: string; n: number }[];
 }
 
 /** 生成显存统计文本（一行总量 + 可选第二行几何明细；供性能 HUD 直接拼接） */
@@ -113,6 +117,17 @@ export function formatVramLine(renderer: THREE.WebGLRenderer, scan?: VramScan): 
       + `  ${per.toFixed(1)}B/顶点  ${items.join('  ')}`;
   }
 
+  // ★ 纹理拆：把第一行的「纹理 N」拆成成分（按图像类型+尺寸），并对账场景内外。
+  //   场景外 = renderer.info 总数 - 场景可达 ⇒ 这批是"没挂在任何材质上"的纹理
+  //   （烘焙缓存 / 资产缓存 / 模块级贴图表）——若它持续上涨就是真泄漏。
+  const t = scan?.tex;
+  let outsideTex = 0;
+  if (t) {
+    const top = t.buckets.slice(0, 6).map((b) => `${b.key} ${b.count}`).join('  ');
+    outsideTex = Math.max(0, mem.textures - t.reachable);
+    text += `\n纹理拆 ${top || '-'}  | 场景内 ${t.reachable} 画布 ${mb(t.bytes)}MB  场景外 ${outsideTex}`;
+  }
+
   // ★ 第三行：内存审计（CPU 侧）—— 显存只是总账的一半。
   //   手机 OOM 通常死在「总进程内存」，不是 VRAM 打满；而 JS 堆 + 地形缓存正是
   //   显存表里完全看不见的那部分。JS 堆只能取主线程（Chromium 的 performance.memory，
@@ -143,12 +158,19 @@ export function formatVramLine(renderer: THREE.WebGLRenderer, scan?: VramScan): 
   if (mem.geometries > peaks.geo) peaks.geo = mem.geometries;
   const heapNow = pm?.usedJSHeapSize ?? 0;
   if (heapNow > peaks.heap) peaks.heap = heapNow;
+  if (outsideTex > peaks.out) peaks.out = outsideTex;
   text += `  峰值 纹理 ${peaks.tex} 几何 ${peaks.geo}`
+    + (peaks.out > 0 ? ` 纹理外 ${peaks.out}` : '')
     + (peaks.heap > 0 ? ` JS堆 ${mb(peaks.heap)}` : '');
   // ★ 再一行：CPU 侧成分（探针自计；主线程 JS 堆里"到底是谁"就靠这行）
   const probes = scan?.cpuProbes;
   if (probes && probes.length > 0) {
     text += `\nCPU ${probes.map((p) => `${p.name} ${mb(p.bytes)}`).join('  ')}`;
+  }
+  // ★ 计数行：容器条目数/遍历节点数（字节探针看不出的"无界堆积"靠这行）
+  const counters = scan?.cpuCounters;
+  if (counters && counters.length > 0) {
+    text += `\n计数 ${counters.map((c) => `${c.name} ${c.n}`).join('  ')}`;
   }
   return text;
 }

@@ -201,6 +201,10 @@ export abstract class EntityBase {
    *   子类据此降级表现（受击染料/扭曲等只在高档启用） */
   viewLod = 0;
 
+  /** ★ 到相机的水平距离（米；cull 每帧算好后写入，影子剪影分辨率分档直接复用，
+   *  不额外遍历/不重复算距离） */
+  viewDistance = 0;
+
   /** ★ 是否在视锥内（EntityManager.cull 每帧写入；**本帧**判据）。
    *  视锥外的实体跳过影子计算（viewLod 对视锥外实体是过期值，不可依赖） */
   inFrustum = false;
@@ -268,6 +272,7 @@ export abstract class EntityBase {
   applyViewDistance(distance: number): void {
     const lv = levelForDistance(distance);
     this.viewLod = lv;
+    this.viewDistance = distance;      // 影子剪影分辨率分档消费（零额外计算）
     this.anim?.setLodLevel(lv);       // 动画管线：节流（全速 / 半速 / 四分之一速）
     this.renderer?.setLodLevel(lv);   // 渲染管线：细节降级
     this.renderer?.setFade(fadeForDistance(distance));   // 渲染管线：连续渐隐
@@ -481,6 +486,7 @@ export abstract class EntityBase {
       lod: () => this.viewLod,
       farCull: () => this.shadowFarCull,
       frameData: () => this.getShadowFrameData(),
+      distance: () => this.viewDistance,
       basisX: () => this.rendererGroundBasisX(),
       position: () => this.entity.position,
     };
