@@ -22,6 +22,8 @@ import {
   topFineCellsFor,
   toU8,
   quantizePositions,
+  buildCoarseGeometry,
+  COARSE_CELL,
   type FaceGeometry,
   type GeoUpdateRanges,
   type LevelAtWorld,
@@ -213,16 +215,17 @@ export function computeTableGeometry(
    *   —— 坑洞几何（top/wall/物理分区）恒优先产出，不再被水体拖住。
    */
   waterMode: 'full' | 'none' = 'full',
+  /** ★ 粗块 cell 边长（m）：航行期用细一档（无细块兜底）、落地后用最粗档 */
+  coarseCell: number = COARSE_CELL,
 ): PatchGeomResult {
   setFineS(fineS); // ★ 档位注入：顶面/侧壁/增量布局统一按此档位
   // ★ 每 chunk 静态数据缓存：refined src + FaceTable 只依赖 heights/blockTypes
   //   （与 levels 无关）→ 同一 chunk 连打不必每枪重跑 planRefinements/buildFaceTable
   const { src, table: baseTable } = getRefinedSource(readChunk, seed, cx, cz);
   if (coarse) {
-    // ★ 粗块：硬边表 + 纯色化；无补丁/增量/水面/物理
+    // ★ 粗块：硬边表 + 4m cell 粗粒度几何 + 纯色化（无补丁/增量/水面/物理）
     const table = coarseFaceTable(baseTable);
-    const top = buildTopGeometry(table, src);
-    const wall = buildWallGeometry(table, src);
+    const { top, wall } = buildCoarseGeometry(table, src, coarseCell);
     colorizeCoarse(top, table, src, false, palette, seed);
     colorizeCoarse(wall, table, src, true, palette, seed);
     return {

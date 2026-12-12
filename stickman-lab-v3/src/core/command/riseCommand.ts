@@ -188,6 +188,13 @@ export class RiseCommand implements LowerBodyCommand {
       targetX: k.comX,
     });
     const hipCorr = Math.max(-num('HIP_COM_MAX', 0.15), Math.min(num('HIP_COM_MAX', 0.15), -num('HIP_COM_K', 0) * comErr));
+    const f0 = ctx.sensors.feet[0]!;
+    const f1 = ctx.sensors.feet[1]!;
+    const copErr = 0.5 * ((f0.copX - f0.x) + (f1.copX - f1.x));
+    const copAnkle = clamp(-num('SQR_COP_ANK_K', 1.5) * copErr, -0.12, 0.12);
+    (globalThis as { __SQR_COP_ANK?: unknown }).__SQR_COP_ANK = {
+      t: +ctx.world.clock.toFixed(3), copErr: +copErr.toFixed(3), corr: +copAnkle.toFixed(3),
+    };
     (globalThis as { __SQC_RISE_HIP_CORR?: unknown }).__SQC_RISE_HIP_CORR = {
       t: +ctx.world.clock.toFixed(3), comX: +ctx.sensors.com[0]!.toFixed(4),
       targetX: +k.comX.toFixed(4), err: +comErr.toFixed(4), corr: +hipCorr.toFixed(4),
@@ -198,7 +205,7 @@ export class RiseCommand implements LowerBodyCommand {
       setAng(`hip_${sd}`, 2, k.hip + hipCorr, 300, 0.02 * Math.max(10, body.dofByName(`hip_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`hip_${sd}`, 2)]!.tauMax : 220));
       setAng(`knee_${sd}`, 2, k.knee, 300, 0.02 * Math.max(10, body.dofByName(`knee_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`knee_${sd}`, 2)]!.tauMax : 220));
       setAng(`shoulder_${sd}`, 2, k.shoulder, 80, 10);
-      setAng(`foot_${sd}`, 2, ankleTgt, 300, 0.02 * Math.max(10, body.dofByName(`foot_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`foot_${sd}`, 2)]!.tauMax : 220));
+      setAng(`foot_${sd}`, 2, clamp(ankleTgt + copAnkle, -0.45, 0.45), 300, 0.02 * Math.max(10, body.dofByName(`foot_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`foot_${sd}`, 2)]!.tauMax : 220));
     }
     setAng('spine1', 2, k.sp1, 300, 40);
     setAng('spine2', 2, k.sp2, 300, 40);

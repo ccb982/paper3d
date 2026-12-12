@@ -84,10 +84,10 @@ class CoarsePatchService {
   /** ★ 请求粗块几何（3×3 邻域拷贝 → worker/主线程同函数 coarse=true）；
    *  palette = 本 chunk 的组调色板（粗块顶点色与细化 uMatBase 同源） */
   compute(
-    req: { seed: number; cx: number; cz: number; palette?: GroupPalette },
+    req: { seed: number; cx: number; cz: number; palette?: GroupPalette; coarseCell?: number },
     readChunk: (ccx: number, ccz: number) => ChunkDataLite | undefined,
   ): Promise<PatchGeomResult | null> {
-    const { seed, cx, cz, palette } = req;
+    const { seed, cx, cz, palette, coarseCell } = req;
     const chunks: CoarseChunkData[] = [];
     for (const dz of NEI) {
       for (const dx of NEI) {
@@ -106,7 +106,7 @@ class CoarsePatchService {
     if (!w) {
       // 主线程回退：同一纯函数（粗模式）
       return Promise.resolve(
-        computeTableGeometry(readChunk, seed, cx, cz, undefined, null, null, undefined, true, palette),
+        computeTableGeometry(readChunk, seed, cx, cz, undefined, null, null, undefined, true, palette, undefined, 'full', coarseCell),
       );
     }
     const id = this.nextIds[i] = (this.nextIds[i] ?? 0) + 1;
@@ -116,7 +116,7 @@ class CoarsePatchService {
       pending.set(id, resolve);
       const transfer: ArrayBuffer[] = [];
       for (const c of chunks) transfer.push(c.heights.buffer, c.blockTypes.buffer);
-      w.postMessage({ type: "coarseBuild", id, seed, cx, cz, chunks, palette }, transfer);
+      w.postMessage({ type: "coarseBuild", id, seed, cx, cz, chunks, palette, coarseCell }, transfer);
     });
   }
 }

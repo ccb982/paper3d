@@ -768,6 +768,20 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   (globalThis as { __SQR_FORCE_CAP?: unknown }).__SQR_FORCE_CAP = {
     t: w.clock, fz: +fzNowCap.toFixed(0), budget: +fzBudgetCap.toFixed(0), cap: +fzForceCap.toFixed(2),
   };
+  // Stage1 upper budget：把 hip 支撑的一部分转成 spine/trunk 支撑 FF。
+  const riseStage1Upper = (globalThis as { __SQR_RISE_REF?: { active?: number } }).__SQR_RISE_REF?.active === 1
+    || (globalThis as { __SQC_RISE_CMD?: { source?: string } }).__SQC_RISE_CMD?.source === 'riseCommand';
+  if (riseStage1Upper && stage1Cmd.valid) {
+    const hipSup = 0.5 * ((stage1Cmd.hipL ?? 0) + (stage1Cmd.hipR ?? 0));
+    const spineFf = -Math.abs(num('SQR_STAGE1_SPINE_FF', 0.35)) * Math.sign(num('SQR_STAGE1_SPINE_SIGN', -1)) * hipSup;
+    for (const n of ['spine1', 'spine2', 'spine3'] as const) {
+      const i = w.body.dofByName(n, 2);
+      if (i >= 0) propose({ dof: i, kind: 'torque', pri: PRI.direct, tau: spineFf, src: 'squat.risePosture' });
+    }
+    (globalThis as { __SQC_STAGE1_UPPER?: unknown }).__SQC_STAGE1_UPPER = {
+      t: w.clock, hipSup: +hipSup.toFixed(1), spineFf: +spineFf.toFixed(1), sign: Math.sign(num('SQR_STAGE1_SPINE_SIGN', -1)),
+    };
+  }
   const useStage1 = stage1Cmd.valid;
   (globalThis as { __SQC_USE_STAGE1?: unknown }).__SQC_USE_STAGE1 = {
     valid: stage1Cmd.valid ? 1 : 0,

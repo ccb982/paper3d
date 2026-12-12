@@ -22,6 +22,8 @@ interface CoarseChunkMsg {
   }[];
   /** 组调色板（粗块底色与细化 uMatBase 同源） */
   palette?: GroupPalette;
+  /** ★ 粗块 cell 边长（m）：航行档更细（缺省 4m 最粗档） */
+  coarseCell?: number;
 }
 
 const ctx = self as unknown as {
@@ -66,6 +68,9 @@ ctx.onmessage = (ev: MessageEvent) => {
     undefined,
     true,
     msg.palette,
+    undefined,
+    'full',
+    msg.coarseCell,
   );
   ctx.postMessage({ type: "result", id: msg.id, ...out }, transferOf(out));
 };

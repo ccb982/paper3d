@@ -44,7 +44,7 @@ import { tileById } from './Tiles';
 import { groupByKey, applyGroupTintHsl, type GroupPalette } from './TileGroups';
 import { resolveTileLook } from './TileMaterials';
 import { srgbHslToOklch, srgbHslJitterAmp } from './colorLab';
-import { circleCells, PATCH_LEVEL_WIDTH, POS_Y_SPAN, type FaceGeometry } from './FaceBuild';
+import { circleCells, PATCH_LEVEL_WIDTH, POS_Y_SPAN, COARSE_CELL, type FaceGeometry } from './FaceBuild';
 import { computeTableGeometry, type PatchGeomResult, type PatchGroundCell, type GeomBounds } from './PatchCompute';
 import type { WaterSurfaceRaw } from './WaterSurface';
 import { worldBlockKey, PLANE_Y_EPS } from './WaterSurface';
@@ -74,6 +74,15 @@ import { buildCaveCaps, disposeCaveCapShared, CAVE_CAP_THICK, type CaveCapPhysic
 import { disposeTileLabelCache } from './debug/TileLabels';
 import { buildPlatformAprons, type ApronPhysics } from './decor/PlatformApron';
 import { buildCementPlinths, disposeCementPlinthShared, type CementPlinthPhysics } from './decor/CementPlinth';
+
+/**
+ * ★ 粗块两档（2026-12-12 用户定调「航行期粗块高一档，落地后最低档」）：
+ *   · 落地/探索：4m cell —— 远景 LOD，画面由细块主导，粗块越省越好；
+ *   · 航行：2m cell —— 此时整片世界**没有细块**，粗块就是玩家脚下的地面，
+ *     4m 的近距轮廓太方；2m 顶点数 ×4（单块 4.5k → 18k），仅航行期付出。
+ */
+const COARSE_CELL_LAND = COARSE_CELL;   // 4m
+const COARSE_CELL_FLIGHT = 2;           // 2m
 
 /** 命中解析：装饰实体探测半径（m）——耗尽原石晶体碰撞半径 ~1.15×scale */
 const PROP_PROBE_R = 3.0;
@@ -755,6 +764,8 @@ export class ChunkManager {
   // ============================================================
   /** 粗块专属模式（航行期）：只走粗块管线，不投细化 */
   private coarseOnly = false;
+  /** ★ 当前已建粗块用的 cell 边长（m；切换档位时整批重建） */
+  private coarseCellNow = COARSE_CELL_LAND;
   /** 粗块半径（±8 = 约 480m 视距；2026-11-14 用户定调「放宽粗块创建阈值」）
    *  ★ 同时是**预创建**范围（prewarmCoarse 铺 ±8 方环 = 出生点周围一大片）。 */
   private static readonly COARSE_RADIUS = 8;
@@ -870,6 +881,8 @@ export class ChunkManager {
   private coarseQueue: (() => void)[] = [];
   /** 粗块数据代（切风格/dispose 递增 → 丢弃迟到结果） */
   private coarseEpoch = 0;
+  /** ★ 正在按「新档位」重算的粗块 key（旧网格仍可见，算好后同帧替换） */
+  private coarseTierInflight = new Set<number>();
   /** ★ 烘焙缓存 LRU 上限（块数；在用块不淘汰）与节拍 */
   private static readonly BAKE_CACHE_CAP = 32;
   private bakeTrimAccum = 0;
@@ -881,6 +894,16 @@ export class ChunkManager {
 
   setCoarseMode(v: boolean): void {
     this.coarseOnly = v;
+    // ★ 粗块档位（航行 2m / 落地 4m）：变了就整批作废重建——已建网格的
+    //   cell 粒度固定在几何里，不重建就会出现两种粒度混排（近处反而更方）
+    const wantCell = v ? COARSE_CELL_FLIGHT : COARSE_CELL_LAND;
+    if (wantCell !== this.coarseCellNow) {
+      this.coarseCellNow = wantCell;
+      this.coarseEpoch++;      // 在途结果作废（旧档几何不再装配）
+      // ★ 不做整批清空（2026-12-12 用户定调）：F 之后近处由细化管线升成细块、
+      //   远处粗块按每拍迁移 pass 渐进降档、更远处交给范围剔除回收 ——
+      //   一次性清空会让远景先"空一拍"再重铺，观感是整片地形闪一下。
+    }
     // ★ 航行：前方延伸开启（半径由 update 每帧按飞行速度上限动态给足，
     //   见 dynamicCoarseFwd）——故此处不写死数值，避免覆盖动态阈值；
     //   落地：关闭前向锥（coarseFwd=0）。
@@ -897,7 +920,11 @@ export class ChunkManager {
     }
     // ★ 雾距过渡（2026-11-15 用户定调「航行期间雾大点，按 F 后再缩回去、不要一瞬间」）
     //   起飞 2.5s：粗块要先把 ±6 环铺出来，雾放太快会先露出没铺满的边缘（空洞感）。
-    this.startFogBlend(v, v ? 2.5 : 1.2);
+    //   ★ 落地（2026-12-12 修）：**降落期不收雾** —— 按 F 时相机还在空中，此时把
+    //     雾拉到 200m、可见环收到 ±4，整片地面瞬间白掉/消失（用户：按 F 全没了）。
+    //     真正收雾放到落地完成（endLandingPhase）。
+    if (v) this.startFogBlend(true, 2.5);
+    else if (!this.landingWarmup) this.startFogBlend(false, 1.2);
   }
 
   /** ★ 雾距两档 —— 只动 near/far，颜色归昼夜系统（main.ts 的 horizon 插值）。
@@ -1023,6 +1050,8 @@ export class ChunkManager {
   /** ★ 降落期结束（落地完成 → explore）：恢复粗块+细块正常创建流程 */
   endLandingPhase(): void {
     this.landingWarmup = false;
+    // ★ 真正落地才收雾/收可见环（降落途中收会让整片地面白掉，见 setCoarseMode）
+    this.startFogBlend(false, 1.2);
   }
 
   private coarseMat(): THREE.MeshBasicMaterial {
@@ -2075,6 +2104,8 @@ export class ChunkManager {
 
   /** ★ 每拍卸载预算：远的优先（销毁/封存），防跨区一步销毁十几块的帧尖峰 */
   private static readonly UNLOAD_PER_SWEEP = 3;
+  /** ★ 每拍迁移多少个「档位不对」的粗块（航行 2m ↔ 落地 4m 的渐进重建） */
+  private static readonly COARSE_TIER_PER_SWEEP = 4;
   /** ★ 解封预算（回程回填视觉；超限下拍继续） */
   private static readonly UNPARK_PER_SWEEP = 3;
 
@@ -2124,12 +2155,57 @@ export class ChunkManager {
       // ★ 各向异性：基准方环 + 航行前向锥内都保留；锥外（含正后方）超出才丢
       const rdx = cx - pcx, rdz = cz - pcz;
       // ★ 探索期只保留 ±(EXPLORE+1)：落地后不再维持航行期的 ±8 大范围粗块
-      const keepR = this.coarseOnly
+      const keepR = this.coarseOnly || this.landingWarmup
         ? ChunkManager.COARSE_RADIUS + 1
         : ChunkManager.COARSE_RADIUS_EXPLORE + 1;
       if (!this.inCoarseRing(rdx, rdz) && Math.max(Math.abs(rdx), Math.abs(rdz)) > keepR) {
         this.dropCoarse(key);
         coarseBudget--;
+      }
+    }
+    // ★ 档位迁移（航行 2m ↔ 落地 4m）：**先算好新档几何，再同帧替换** ——
+    //   绝不能「先丢后建」（那是十几次 worker 往返的空洞，观感就是整片地形没了）。
+    //   旧网格在新几何到达前一直可见，替换发生在同一帧 → 不露缝。
+    //   方向：升档（cell 变小）近的先行（脚下先变细）；降档远的先行（近处马上
+    //   被细化块盖掉，不值得重建）。
+    {
+      const want = this.coarseCellNow;
+      const stale: { key: number; cx: number; cz: number; d: number; from: number }[] = [];
+      for (const [key, g] of this.coarseMeshes) {
+        // 预创建块没打档位标 → 视为落地最粗档（它就是在落地态预建的）
+        const cell = (g.userData.coarseCell as number | undefined) ?? COARSE_CELL_LAND;
+        if (cell === want) continue;
+        if (this.coarseTierInflight.has(key)) continue;   // 已在换档途中
+        const cz = (key % 8192) - 4096;
+        const cx = Math.floor(key / 8192) - 4096;
+        stale.push({ key, cx, cz, d: Math.max(Math.abs(cx - pcx), Math.abs(cz - pcz)), from: cell });
+      }
+      if (stale.length > 0) {
+        const up = want < stale[0].from;
+        stale.sort((a, b) => (up ? a.d - b.d : b.d - a.d));
+        const n = Math.min(ChunkManager.COARSE_TIER_PER_SWEEP, stale.length);
+        for (let i = 0; i < n; i++) {
+          const s = stale[i];
+          this.coarseTierInflight.add(s.key);
+          coarsePatch
+            .compute(
+              {
+                seed: this.raster.worldSeed, cx: s.cx, cz: s.cz,
+                palette: this.chunkPalette(s.cx, s.cz), coarseCell: want,
+              },
+              (a, b) => this.raster.getChunkData(a, b),
+            )
+            .then((geom) => {
+              this.coarseTierInflight.delete(s.key);
+              if (!geom) return;
+              // 旧网格此刻仍在场景里 → 入队到装配帧里「丢旧的 + 建新的」同帧完成
+              this.coarseQueue.push(() => {
+                if (!this.coarseMeshes.has(s.key)) return;
+                this.dropCoarse(s.key);
+                this.buildCoarseMesh(s.cx, s.cz, geom);
+              });
+            });
+        }
       }
     }
     // ★ 粗块可见性按雾距收紧（每拍一次）：预创建 ±8 全可见时 578 次绘制，
@@ -2370,7 +2446,7 @@ export class ChunkManager {
     this.coarseInflight.add(key);
     coarsePatch
       .compute(
-        { seed: this.raster.worldSeed, cx, cz, palette: this.chunkPalette(cx, cz) },
+        { seed: this.raster.worldSeed, cx, cz, palette: this.chunkPalette(cx, cz), coarseCell: this.coarseCellNow },
         (a, b) => this.raster.getChunkData(a, b),
       )
       .then((geom) => {
@@ -2433,7 +2509,9 @@ export class ChunkManager {
       //   139→211、帧 26→19）。现在建块范围仍是前向锥（不虚空），
       //   但**只绘制雾距 240m 内的块**。
       const on = Math.max(Math.abs(rdx), Math.abs(rdz))
-        <= (this.coarseOnly ? ChunkManager.COARSE_VISIBLE_RADIUS_FLIGHT : vr);
+        <= (this.coarseOnly || this.landingWarmup
+          ? ChunkManager.COARSE_VISIBLE_RADIUS_FLIGHT
+          : vr);
       if (g.visible !== on) g.visible = on;
     }
   }
@@ -2444,6 +2522,8 @@ export class ChunkManager {
     if (this.coarseMeshes.has(key) || this.meshes.has(key) || this.voidKeys.has(key)) return;
     const mat = this.coarseMat();
     const group = new THREE.Group();
+    // ★ 记录本块几何的 cell 档位（迁移 pass 据此判定要不要按新档重建）
+    group.userData.coarseCell = this.coarseCellNow;
     const addPart = (part: { vertices: Float32Array; colors?: Uint8Array; indices: Uint16Array | Uint32Array }): void => {
       if (!part.indices || part.indices.length === 0) return;
       const geo = new THREE.BufferGeometry();

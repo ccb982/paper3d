@@ -951,6 +951,96 @@ export function emitWallSide(
   return vi - base;
 }
 
+/** 粗块档 cell 边长（m）——远景 LOD 专用（一个 FaceTable 视角块 = 4m） */
+export const COARSE_CELL = 4;
+
+/**
+ * ★ 粗块档几何（4m cell）：远景 LOD 专用，2026-12-12。
+ *
+ * 语义：粗块是 200m 外、**纯色无贴图**的兜底 LOD —— 1m 网格纯属浪费：一块 60m
+ * chunk 有 2.88 万顶点，而 240m 处一个 1m cell 只占约 4 像素。这里直接按 4m
+ * 视角块出图：顶面 15×15 张 quad、侧壁每条 4m 边恒一张 quad（1m 档是 4 张）
+ * ⇒ 每块 ~4.5k 顶点，比 1m 档少 16 倍（全环省 ~90MB 显存）。
+ *
+ * 不含：bevel 弧带细分 / weld 坡脚细分 / 补丁 / uv（粗块无贴图）/ 物理。
+ * 侧壁恒发（与 1m 档「每边恒壁」同语义）：等高处壁埋在土里不可见，但保证
+ * 高度台阶处不会漏空。
+ */
+export function buildCoarseGeometry(
+  table: FaceTable, src: BlockSource, cell: number = COARSE_CELL,
+): { top: FaceGeometry; wall: FaceGeometry } {
+  const tp: TopAccum = { pos: [], uv: [], col: [] };
+  const wp: WallAccum = { pos: [], uv: [], col: [] };
+  const ti: number[] = [];
+  const wi: number[] = [];
+  const ox = table.cx * N, oz = table.cz * N;
+  const L = cell;
+  const n = N / L;   // 每边 cell 数（4m → 15 / 2m → 30 / 1m → 60）
+  // 视角块（4m 粒度）由世界坐标反推：cell 细化时同一视角块内会有多个 cell
+  const viewB = (wx: number): number => Math.floor(wx / 4);
+  let tv = 0, wv = 0;
+
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const x0 = ox + i * L, z0 = oz + j * L;
+      const bx = viewB(x0), bz = viewB(z0);
+      const lx = x0 - ox - HALF, lz = z0 - oz - HALF;
+      // 顶面：4 角各采样一次（视角 = 本块，与 1m 档同规则）
+      tp.pos.push(
+        lx, topYView(table, src, bx, bz, x0, z0), lz,
+        lx + L, topYView(table, src, bx, bz, x0 + L, z0), lz,
+        lx + L, topYView(table, src, bx, bz, x0 + L, z0 + L), lz + L,
+        lx, topYView(table, src, bx, bz, x0, z0 + L), lz + L,
+      );
+      for (let k = 0; k < 4; k++) tp.col.push(1, 1, 1, 0);
+      ti.push(tv, tv + 3, tv + 1, tv + 1, tv + 3, tv + 2);
+      tv += 4;
+
+      // 侧壁：每 4m 边一张 quad；底沿 = min(自己, 邻居) − 保底深度
+      for (let dir = 0; dir < 4; dir++) {
+        let ax: number, az: number, ex: number, ez: number;
+        if (dir === 0) { ax = x0 + L; az = z0; ex = x0 + L; ez = z0 + L; }
+        else if (dir === 1) { ax = x0; az = z0; ex = x0; ez = z0 + L; }
+        else if (dir === 2) { ax = x0; az = z0 + L; ex = x0 + L; ez = z0 + L; }
+        else { ax = x0; az = z0; ex = x0 + L; ez = z0; }
+        const tA = topYView(table, src, bx, bz, ax, az);
+        const tB = topYView(table, src, bx, bz, ex, ez);
+        const nbx = viewB(x0 + DIRS[dir].dx * L), nbz = viewB(z0 + DIRS[dir].dz * L);
+        const bA = Math.min(tA, surfaceHeightCore(src, nbx, nbz, ax, az)) - WALL_EPS - WALL_MIN_DEPTH;
+        const bB = Math.min(tB, surfaceHeightCore(src, nbx, nbz, ex, ez)) - WALL_EPS - WALL_MIN_DEPTH;
+        // 顶点序与 1m 档一致：0顶A / 1顶B / 2底B / 3底A
+        wp.pos.push(
+          ax - ox - HALF, tA, az - oz - HALF,
+          ex - ox - HALF, tB, ez - oz - HALF,
+          ex - ox - HALF, bB, ez - oz - HALF,
+          ax - ox - HALF, bA, az - oz - HALF,
+        );
+        for (let k = 0; k < 4; k++) wp.col.push(1, 1, 1, 0);
+        // 绕序朝外：dir1/-x 与 dir2/+z 翻转（与 emitWallSide 同规则）
+        if (dir === 1 || dir === 2) wi.push(wv, wv + 3, wv + 2, wv, wv + 2, wv + 1);
+        else wi.push(wv, wv + 2, wv + 3, wv, wv + 1, wv + 2);
+        wv += 4;
+      }
+    }
+  }
+  return {
+    top: {
+      vertices: new Float32Array(tp.pos),
+      uvs: new Uint16Array(0),   // ★ 粗块无贴图 → 不产 uv（buildCoarseMesh 不设此属性）
+      colors: packU8(tp.col),
+      indices: packIndices(ti, tv),
+      topTriCount: ti.length / 3,
+    },
+    wall: {
+      vertices: new Float32Array(wp.pos),
+      uvs: new Uint16Array(0),
+      colors: packU8(wp.col),
+      indices: packIndices(wi, wv),
+      topTriCount: 0,
+    },
+  };
+}
+
 export function buildWallGeometry(
   table: FaceTable,
   src: BlockSource,
