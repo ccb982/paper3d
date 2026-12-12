@@ -110,7 +110,8 @@ export class SquatRuntime {
         const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ contact: boolean; gripState: string }> } }).__SQC_STAGE0;
         const feet = st0?.feet ?? [];
         const gripOk = feet.length >= 2 && feet.every((f) => f.contact && (f.gripState === 'stable' || f.gripState === 'partial'));
-        const gripGate = String(env.SQR_READY_GRIP ?? '1') !== '0';
+        // 网页默认必须能进起立；grip 状态抖动不作为硬门槛，脚载/速度已经由 ready 检查。
+        const gripGate = String(env.SQR_READY_GRIP ?? '0') !== '0';
         const ready = fzL >= minFz && fzR >= minFz && velMax <= vMax && (!gripGate || gripOk);
         if (ready) { if (this.riseReadySince < 0) this.riseReadySince = w.clock; }
         else this.riseReadySince = -1;

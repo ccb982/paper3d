@@ -90,6 +90,9 @@ export function supportClean(ctx: ServoRefs, side: 'l' | 'r'): void {
   rescueOffsets(ctx, 1 / 240);   // standardPose 捕获（保留旧链）
   // ★ 2026-10-17 合并：trunkClean 已并入本写手（ARM_AXES 含脊柱/颈）——不再调用独立写手
   const e = envOf();
+  // Stage1 WB 接管时，这个旧支撑写手不能再写髋/膝/踝/脊柱，否则同一 DOF 多个 writer。
+  const st1Owner = (globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1
+    && String((e as { SQC_STAGE1_OWNER?: string }).SQC_STAGE1_OWNER ?? '1') !== '0';
   // 支撑模式：双支撑（both/none）两腿都是支撑腿；单腿（l/r）只有支撑侧（对侧=摆动）
   const mode = ctx.bal.supportState.mode;
   const sup = mode === 'both' || mode === 'none' ? true : mode === side;
@@ -147,6 +150,7 @@ export function supportClean(ctx: ServoRefs, side: 'l' | 'r'): void {
   // 站立腿 PD；蹲姿腿由 squat.pairBase 唯一写手，本函数在蹲姿不 propose 腿。
   for (const [jn, ax] of AXES) {
     if (isSquat) continue;
+    if (st1Owner && ((/^(hip|knee)$/.test(jn) && ax === 2) || /^(foot|ankle)$/.test(jn))) continue;
     const di = body.dofByName(`${jn}_${side}`, ax);
     if (di < 0) continue;
     const d = body.dofs[di]!;
@@ -255,6 +259,7 @@ export function supportClean(ctx: ServoRefs, side: 'l' | 'r'): void {
   }
   const kpArmEnv = Number(baseParams().armKp ?? 0);   // ★ 状态表（0=kpNorm）   // 0=逐关节量程归一化
   for (const [jn, ax] of ARM_AXES) {
+    if (st1Owner && /^(spine|neck)$/.test(jn)) continue;
     const di = body.dofByName(jn, ax);
     if (di < 0) continue;
     const d = body.dofs[di]!;

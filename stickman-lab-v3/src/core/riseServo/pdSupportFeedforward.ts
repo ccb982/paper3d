@@ -19,9 +19,12 @@ import { allocateAnkleBudget } from './ankleBudget';
 import { footRighting } from './footRighting';
 import { getAnklePosture } from './anklePosture';
 import { measureJointLoads } from './fullInverseDynamics';
-import { computeWholeBodySupportID, computeWholeBodyContactDemand } from './wholeBodySupportID';
+import { computeWholeBodySupportID } from './wholeBodySupportID';
+import { solveFloatingBaseId, type FloatingContact } from './floatingBaseId';
 import { allocateContactWrench, type ContactFootDomain } from './contactWrenchAllocator';
 import type { FootLoadPlan } from './footLoadAllocator';
+
+const _qRefHist = new WeakMap<World, { t: number; qRef: Float64Array; qd: Float64Array }>();
 
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
@@ -617,7 +620,7 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
       spine: command.trunkFf.map((v) => +v.toFixed(1)),
     };
   }
-  const wbSupportOn = num('SQC_STAGE1_WB_SUPPORT', 0) !== 0;
+  const wbSupportOn = num('SQC_STAGE1_WB_SUPPORT', 1) !== 0;
   if (wbSupportOn) {
     const domains: ContactFootDomain[] = st.feet.map((f) => {
       const body = w.body.indexByKey.get(`foot_${f.side}`) ?? -1;
@@ -625,30 +628,80 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         side: f.side, body, footX: f.footX, footZ: f.footZ, footY: f.footY,
         minX: f.supportMinX, maxX: f.supportMaxX, minZ: f.supportMinZ, maxZ: f.supportMaxZ,
         mu: Math.abs(num('SQC_SUPPORT_MU', 0.7)), fzMax: Math.max(1, w.sk.massTotal * 9.81),
-        active: f.contact && f.gripLevel !== 'lost' && body >= 0,
+        active: body >= 0 && (f.contact || f.fz > Math.max(5, 0.005 * w.sk.massTotal * 9.81)),
       };
     });
-    const demand = computeWholeBodyContactDemand(w);
+    // 接触 wrench 由期望接触/CoP 分配；关节力矩由 floating-base ID 用期望 qdd 计算。
+    const totalFz = Math.max(0, target.fzL + target.fzR);
+    const wsum = Math.max(1e-9, totalFz);
+    const copX = (target.copL * target.fzL + target.copR * target.fzR) / wsum;
+    const copZ = (target.copZL * target.fzL + target.copZR * target.fzR) / wsum;
     const alloc = allocateContactWrench(w, domains, {
-      fx: demand.fx, fy: demand.fy, fz: demand.fz, copX: demand.copX, copZ: demand.copZ,
-      mx: 0, my: demand.my, mz: 0,
+      fx: (target.wrenches[0]?.[0] ?? 0) + (target.wrenches[1]?.[0] ?? 0),
+      fy: totalFz,
+      fz: 0,
+      copX, copZ,
     });
-    const wb = computeWholeBodySupportID(w, alloc.contacts, { dynamic: true });
-    const tq = (n: string): number => wb.byName.get(n)?.torque ?? 0;
-    command.hipL = tq('hip_l');
-    command.hipR = tq('hip_r');
-    command.kneeL = tq('knee_l');
-    command.kneeR = tq('knee_r');
-    command.trunkFf = [tq('spine1'), tq('spine2'), tq('spine3')];
+    const contacts: FloatingContact[] = alloc.contacts.map((c) => ({
+      body: c.body, x: c.x, y: c.y, z: c.z,
+      fx: c.fx, fy: c.fy, fz: c.fz, tx: 0, ty: 0, tz: 0,
+      halfX: 0.08, halfZ: 0.04, mu: c.mu, fzMin: 0,
+    }));
+    const riseRef = (globalThis as { __SQR_RISE_REF?: { qRef?: Float64Array; active?: number } }).__SQR_RISE_REF;
+    const nDof = w.body.dofs.length;
+    const qdd = new Array<number>(6 + nDof).fill(0);
+    let qddPeak = 0;
+    if (riseRef?.active === 1 && riseRef.qRef) {
+      const prev = _qRefHist.get(w);
+      if (prev) {
+        const dtRef = Math.max(1e-4, w.clock - prev.t);
+        for (let i = 0; i < nDof; i++) {
+          const q = riseRef.qRef[i];
+          if (!Number.isFinite(q)) continue;
+          const qd = (q - (prev.qRef[i] ?? q)) / dtRef;
+          const acc = (qd - (prev.qd[i] ?? 0)) / dtRef;
+          qdd[6 + i] = Math.max(-6, Math.min(6, acc));
+          qddPeak = Math.max(qddPeak, Math.abs(qdd[6 + i]!));
+        }
+      }
+      const qdNext = new Float64Array(nDof);
+      const prevRef = _qRefHist.get(w);
+      const dtRef2 = Math.max(1e-4, prevRef ? w.clock - prevRef.t : w.dt);
+      for (let i = 0; i < nDof; i++) {
+        const q = riseRef.qRef[i];
+        qdNext[i] = prevRef ? (q - (prevRef.qRef[i] ?? q)) / dtRef2 : 0;
+      }
+      // qRef 是命令层复用的 Float64Array；必须存快照，否则差分永远为 0。
+      _qRefHist.set(w, { t: w.clock, qRef: riseRef.qRef.slice(), qd: qdNext });
+    }
+    // baseCorrect: 由 qdd_ref 的 floating-base 方程反解脚端 contact wrench，
+    // 同一套 qdd/CoM 同时决定 contact 和 τ，而不是 target fz/CoP 单独分配。
+    const fb = contacts.length > 0 ? solveFloatingBaseId({ w, qdd, contacts, baseCorrect: true, baseWeight: Math.abs(num('SQC_STAGE1_WB_BASE_W', 1000)), ankleWeight: Math.abs(num('SQC_STAGE1_WB_ANKLE_W', 0.2)), pressureWeight: Math.abs(num('SQC_STAGE1_WB_PRESSURE_W', 20)) }) : null;
+    if (fb?.feasible) {
+      const tq = (name: string, axis = 2): number => {
+        const i = w.body.dofByName(name, axis);
+        return i >= 0 ? (fb.tau[i] ?? 0) : 0;
+      };
+      command.hipL = tq('hip_l');
+      command.hipR = tq('hip_r');
+      // Stage1 contact wrench 必须执行到脚端：ankle ff 用 floating-base ID 的输出，
+      // 不再让旧 support6dTau 的脚端力单独跑。
+      command.footL[2] = tq('foot_l');
+      command.footR[2] = tq('foot_r');
+      command.footPdL = null;
+      command.footPdR = null;
+      command.trunkFf = [tq('spine1'), tq('spine2'), tq('spine3')];
+    }
     (globalThis as { __SQC_STAGE1_WB?: unknown }).__SQC_STAGE1_WB = {
-      t: w.clock, fzTotal: +wb.fzTotal.toFixed(1), weight: +wb.weight.toFixed(1),
-      demandFy: +demand.fy.toFixed(1), demandCopX: +demand.copX.toFixed(3), demandCopZ: +demand.copZ.toFixed(3),
-      copX: +demand.copX.toFixed(3), copZ: +demand.copZ.toFixed(3), allocFeasible: alloc.feasible ? 1 : 0, allocReason: alloc.reason,
+      t: w.clock, fzTotal: totalFz, copX: +copX.toFixed(3), copZ: +copZ.toFixed(3),
+      allocFeasible: alloc.feasible ? 1 : 0, allocReason: alloc.reason,
       allocResidualF: +alloc.residualForce.y.toFixed(1), allocResidualM: +alloc.residualMoment.x.toFixed(2),
-      residualF: +wb.residualForce.y.toFixed(1), residualM: +wb.residualMoment.x.toFixed(2),
+      fbFeasible: fb?.feasible ? 1 : 0,
+      baseResidual: fb ? +fb.baseResidual.reduce((a, b) => a + Math.abs(b), 0).toFixed(2) : -1,
+      qddPeak: +qddPeak.toFixed(1), qddCap: 6,
       hipL: +command.hipL.toFixed(1), hipR: +command.hipR.toFixed(1),
       kneeL: +command.kneeL.toFixed(1), kneeR: +command.kneeR.toFixed(1),
-      trunk: command.trunkFf.map((v) => +v.toFixed(1)), src: 'contactAlloc+wholeBodyID',
+      trunk: command.trunkFf.map((v) => +v.toFixed(1)), src: 'contactAlloc+floatingBaseID(expectedQdd)',
     };
   } else {
     const hipSumFf = command.hipL + command.hipR;

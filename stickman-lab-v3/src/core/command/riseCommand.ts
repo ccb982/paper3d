@@ -133,7 +133,9 @@ export class RiseCommand implements LowerBodyCommand {
     // 默认只看足载；gripState 噪声大，严格抓地可 env 开；Stage1 不可行也冻结 p。
     const supportOk = !supportGateOn || (stageFeasible && fzL > 0.2 * mg && fzR > 0.2 * mg && (!gripStrict || gripOk));
     const waitSupport = supportGateOn && !supportOk;
-    if (both && supportOk) this.t += ctx.dt * dynGate;
+    // 起立姿态参考按时间推进；support gate 只能冻结支撑 FF，不能把整个人冻结在蹲姿。
+    // 之前的 p 冻结会导致 qRef 一直是 squat 目标（hip≈1.82, knee≈-2.03），Stage1 再算也算不到站起。
+    if (both) this.t += ctx.dt;
     (globalThis as { __SQC_RISE_GATE?: unknown }).__SQC_RISE_GATE = {
       t: +ctx.world.clock.toFixed(3), fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0),
       gripL: feet[0]?.gripState ?? '-', gripR: feet[1]?.gripState ?? '-',
@@ -142,7 +144,7 @@ export class RiseCommand implements LowerBodyCommand {
     };
     // 启动和过程走同一条路径：t=0 时 p=1、blend=0，qRef=q0，输出就是交接帧。
     // support gate 只冻结 t，不再走单独 wait-support 分支。
-    const riseT = Math.max(0.3, num('SQR_T', 3.0));
+    const riseT = Math.max(0.3, num('SQR_T', 1.4));
     // 起立是蹲下的反向路径：p=1 蹲，p=0 站。
     let p = 1 - smooth(Math.min(1, this.t / riseT));
     p = Math.max(p, num('SQR_P_SUPPORT_MIN', 0.0));

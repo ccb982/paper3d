@@ -1235,10 +1235,10 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         src: 'squat.hip2', pri: PRI.reflex,
       };
       if (stage1OwnHip) {
-        // Stage1 own: target+ff 必须走同一条 pd 提案；不能 target 走 pose、ff 走 ext 两个通道。
-        hipPd.target = target;
-        hipPd.kp = Math.abs(num('SQR_RISE_HIP_KP', 300));
-        hipPd.kd = Math.abs(num('SQR_RISE_HIP_KD', 16));
+        // Stage1 support 主导：髋姿态 PD 只保留很小/零刚度，主要输出是 ID 的 τ_ff。
+        hipPd.target = q;
+        hipPd.kp = Math.abs(num('SQC_STAGE1_OWN_HIP_KP', 0));
+        hipPd.kd = Math.abs(num('SQC_STAGE1_OWN_HIP_KD', 4));
         const re = (globalThis as { __SQC_RISE_EXT?: { hip?: number } }).__SQC_RISE_EXT;
         if (Number.isFinite(re?.hip)) hipPd.ff = (hipPd.ff ?? 0) + re!.hip!;
       }

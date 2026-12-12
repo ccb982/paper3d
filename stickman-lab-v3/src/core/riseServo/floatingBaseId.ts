@@ -156,7 +156,10 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
     for (let c = 0; c < nq; c++) s += M[a]![c]! * (qdd[c] ?? 0);
     rhs[a] = s;
   }
-  const baseTarget = rhs.slice(0, 6);
+  // rhs 在加脚端 contact 之前是 G + M qdd；baseCorrect 需要的是
+  // -(G + M qdd)_base，而不是已经包含初始 wrench 的 rhs。
+  const baseNoContact = rhs.slice(0, 6);
+  const baseTarget = baseNoContact.map((v) => -v);
   const jcs: number[][][] = [];
   const Ws: number[][] = [];
   for (const c of i.contacts) {
