@@ -254,6 +254,34 @@ export class FluidSolver {
   dyeTintStrength = 0;
   /** 血红主色相（0 = 正红；0.02 偏橙红，0.98 偏品红）。 */
   dyeTintHue = 0.0;
+
+  // ==================== ★ 特效噪声（云密度侵蚀，可选） ====================
+  /** 云密度纹理（alpha = 密度）；null = 不启用 */
+  noiseTexture: THREE.Texture | null = null;
+  /** 侵蚀强度 0..1；0 = 关闭（默认，其它流体不受影响） */
+  noiseStrength = 0;
+  /** 噪声平铺倍数（越大细节越碎） */
+  noiseScale = 1.5;
+  /** 噪声滚动偏移（UV） */
+  noiseOffset = new THREE.Vector2(0, 0);
+  /** 密度重映射区间：云图 alpha 普遍偏低，用 lo/hi 把它拉成 0..1 */
+  noiseLo = 0.03;
+  noiseHi = 0.18;
+
+  /** ★ 可选噪声绑定：只加一次采样，不改解算频率/不加 pass */
+  setNoiseTexture(
+    tex: THREE.Texture | null,
+    strength = 0.55,
+    scale = 1.5,
+    lo = 0.03,
+    hi = 0.18,
+  ): void {
+    this.noiseTexture = tex;
+    this.noiseStrength = tex ? strength : 0;
+    this.noiseScale = scale;
+    this.noiseLo = lo;
+    this.noiseHi = hi;
+  }
   private frameCount = 0;
 
   // 路径点状态（按源 id 索引）
@@ -1274,6 +1302,15 @@ export class FluidSolver {
       u.uDyeTint.value = this.dyeTintStrength;
       u.uDyeHue.value = this.dyeTintHue;
     }
+    // ★ 云密度噪声（只有真的绑了纹理才开启采样）
+    if (u.uNoiseTex) {
+      u.uNoiseTex.value = this.noiseTexture;
+      u.uNoiseStrength.value = this.noiseTexture ? this.noiseStrength : 0;
+      u.uNoiseScale.value = this.noiseScale;
+      (u.uNoiseOffset.value as THREE.Vector2).copy(this.noiseOffset);
+      u.uNoiseLo.value = this.noiseLo;
+      u.uNoiseHi.value = this.noiseHi;
+    }
 
     const prev = this.renderer.getRenderTarget();
     // ★ 透明底：compositeTarget 区域外必须 alpha=0（用渲染器当前 clear color
@@ -1391,6 +1428,13 @@ export class FluidSolver {
         /** ★★ 受击染料血红着色（0 = 关闭）：见 FluidSolver.dyeTintStrength */
         uDyeTint: { value: 0 },
         uDyeHue: { value: 0 },
+        /** ★ 云密度噪声（可选） */
+        uNoiseTex: { value: null as THREE.Texture | null },
+        uNoiseStrength: { value: 0 },
+        uNoiseScale: { value: 1.5 },
+        uNoiseOffset: { value: new THREE.Vector2(0, 0) },
+        uNoiseLo: { value: 0.03 },
+        uNoiseHi: { value: 0.18 },
       },
       vertexShader,
       fragmentShader: /* glsl */ `
@@ -1416,6 +1460,13 @@ export class FluidSolver {
         /** ★★ 受击染料血红着色（0 = 关闭） */
         uniform float uDyeTint;
         uniform float uDyeHue;
+        /** ★ 云密度噪声（可选侵蚀；uNoiseStrength=0 时完全不采样） */
+        uniform sampler2D uNoiseTex;
+        uniform float uNoiseStrength;
+        uniform float uNoiseScale;
+        uniform vec2 uNoiseOffset;
+        uniform float uNoiseLo;
+        uniform float uNoiseHi;
         varying vec2 vUv;
 
         ${FTX_HSL2RGB_GLSL}
@@ -1466,6 +1517,15 @@ export class FluidSolver {
           if (uVignetteInner < 0.99) {
             float r = length(vUv - 0.5);   // 中心 0 → 边中点 0.5 → 角落 0.707
             gl_FragColor.a *= 1.0 - smoothstep(uVignetteInner, uVignetteOuter, r);
+          }
+          // ★ 云密度侵蚀（可选）：把云图 alpha 重映射成 0..1，再按强度侵蚀 alpha。
+          //   只加一次采样，不改云解算频率，也不增加 pass。
+          if (uNoiseStrength > 0.0) {
+            // ★ cloud 场本身是 repeat 边界，这里用 fract 平铺，避免 scale>1 时 clamp 拉丝
+            vec2 nuv = fract(vUv * uNoiseScale + uNoiseOffset);
+            float n = texture2D(uNoiseTex, nuv).a;
+            float e = smoothstep(uNoiseLo, uNoiseHi, n);
+            gl_FragColor.a *= mix(1.0, 0.25 + 0.75 * e, uNoiseStrength);
           }
         }
       `,

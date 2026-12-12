@@ -170,6 +170,17 @@ export class FluidEffect {
     this.solver.resetLevelSet();
   }
 
+  /** ★ 可选：绑定云密度纹理做 alpha 侵蚀（strength=0 或 tex=null = 关闭） */
+  setNoiseTexture(
+    tex: THREE.Texture | null,
+    strength = 0.55,
+    scale = 1.5,
+    lo = 0.03,
+    hi = 0.18,
+  ): void {
+    this.solver.setNoiseTexture(tex, strength, scale, lo, hi);
+  }
+
   step(dt: number): void {
     if (dt <= 0) return;
     this.solver.step(dt);

@@ -578,18 +578,24 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const i = w.body.dofByName(n, 2);
     if (i >= 0) upperTargets.set(i, upperCmd.targets.get(i) ?? w.body.dofs[i]!.angle);
   }
-  // rise 上身与髋同一套参考：spine/neck/shoulder 也吃 rise qRef。
-  const riseRefUpper = (globalThis as { __SQR_RISE_REF?: { qRef?: Float64Array; active?: number } }).__SQR_RISE_REF;
+  // 文献相位：先躯干前倾/动量，后转髋膝伸展，最后躯干直立。
+  // rise 上身目标按 s=1-p 延迟进入；早段保留 squat 的前倾基座。
+  const riseRefUpper = (globalThis as { __SQR_RISE_REF?: { qRef?: Float64Array; active?: number; p?: number } }).__SQR_RISE_REF;
   if (riseRefUpper?.active === 1 && riseRefUpper.qRef) {
+    const pNow = Number((globalThis as { __SQC_RISE_CMD?: { p?: number } }).__SQC_RISE_CMD?.p ?? riseRefUpper.p ?? 1);
+    const sPhase = Math.max(0, Math.min(1, 1 - pNow));
+    const upperBlend = Math.max(0, Math.min(1, (sPhase - 0.30) / 0.45));
+    const ub = upperBlend * upperBlend * (3 - 2 * upperBlend);
     for (const n of ['spine1', 'spine2', 'spine3', 'neck', 'shoulder_l', 'shoulder_r'] as const) {
       const i = w.body.dofByName(n, 2);
       if (i >= 0 && Number.isFinite(riseRefUpper.qRef[i])) {
         const base = upperTargets.get(i) ?? w.body.dofs[i]!.angle;
-        upperTargets.set(i, base + (riseRefUpper.qRef[i]! - base) * 0.5);
+        upperTargets.set(i, base + (riseRefUpper.qRef[i]! - base) * ub);
       }
     }
     (globalThis as { __SQC_RISE_UPPER_REF?: unknown }).__SQC_RISE_UPPER_REF = {
-      t: w.clock, sp1: riseRefUpper.qRef[w.body.dofByName('spine1', 2)] ?? null,
+      t: w.clock, p: pNow, s: +sPhase.toFixed(3), blend: +ub.toFixed(3),
+      sp1: riseRefUpper.qRef[w.body.dofByName('spine1', 2)] ?? null,
       sp2: riseRefUpper.qRef[w.body.dofByName('spine2', 2)] ?? null,
       sp3: riseRefUpper.qRef[w.body.dofByName('spine3', 2)] ?? null,
     };
@@ -951,7 +957,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       : 0;
     (globalThis as { __SQC_STAGE2_DAMP_AUTH?: { l: number; r: number } }).__SQC_STAGE2_DAMP_AUTH = { l: auth, r: auth };
   }
-  const hip0LoadOn = num('SQC_HIP0_LOAD_CTL', 0) !== 0;
+  const hip0LoadOn = num('SQC_HIP0_LOAD_CTL', 1) !== 0;
   let hip0LoadBias = 0;
   let hip0LoadFF = 0;
   if (hip0LoadOn) {
@@ -1010,7 +1016,14 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const rollBias = hip0LoadOn ? 0 : hip0Lat;
     const loadBias = hip0LoadOn ? sideSign * hip0LoadBias : 0;
     const loadFf = hip0LoadOn ? sideSign * hip0LoadFF : 0;
-    pdg.hip.hip0(s, lrHip0 + hp0 + rollBias + loadBias, Math.abs(num('SQC_HIP0_KP', 1200)), Math.abs(num('SQC_HIP0_KD', 20)), Math.abs(num('SQC_HIP0_CAP', 150)), 'squat.hip0', loadFf, PRI.reflex, 1);
+    const comZErr = ctl.sensors.com[2]! - (ctl.warner.getComTarget().z ?? 0);
+    const hip0Com = Math.max(-Math.abs(num('SQR_RISE_HIP0_COM_CAP', 0.035)), Math.min(Math.abs(num('SQR_RISE_HIP0_COM_CAP', 0.035)), -num('SQR_RISE_HIP0_COM_K', 0) * comZErr));
+    pdg.hip.hip0(s, lrHip0 + hp0 + rollBias + loadBias + hip0Com, Math.abs(num('SQC_HIP0_KP', 1200)), Math.abs(num('SQC_HIP0_KD', 20)), Math.abs(num('SQC_HIP0_CAP', 150)), 'squat.hip0', loadFf, PRI.reflex, 1);
+    (globalThis as { __SQC_RISE_HIP0_COM?: unknown }).__SQC_RISE_HIP0_COM = {
+      t: +w.clock.toFixed(3), side: s, comZ: +ctl.sensors.com[2]!.toFixed(4),
+      targetZ: +(ctl.warner.getComTarget().z ?? 0).toFixed(4), err: +comZErr.toFixed(4),
+      corr: +hip0Com.toFixed(4), k: num('SQR_RISE_HIP0_COM_K', 0),
+    };
     const hp1 = (stage2HipPolicy(w) as Record<'l' | 'r', { hip1Bias?: number }> | undefined)?.[s]?.hip1Bias ?? 0;
     pdg.hip.hip1(s, lrHip1 + hp1, Math.abs(num('SQC_HIP1_ROLL_KP', 600)), Math.abs(num('SQC_HIP1_ROLL_KD', 30)), Math.abs(num('SQC_HIP1_CAP', 80)), 'squat.hip1', 0);
     pdg.shank.knee0(s, lr.knee0 + knee0Lat, 300, 12, Math.abs(num('SQC_KNEE0_CAP', 100)), 'squat.knee0');

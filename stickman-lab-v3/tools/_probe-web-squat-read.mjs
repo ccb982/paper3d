@@ -72,6 +72,9 @@ const pick = () => {
     court: g.__SQC_COURT_STATE ?? null,
     rise: g.__SQC_RISE_CMD ?? null,
     riseWait: g.__SQC_RISE_WAIT ?? null,
+    height: g.__SQR_RISE_HEIGHT ?? null,
+    hipCorrDbg: g.__SQC_RISE_HIP_CORR ?? null,
+    hip0ComDbg: g.__SQC_RISE_HIP0_COM ?? null,
     squatHandoff: g.__SQC_SQUAT_HANDOFF ? {
       keep: g.__SQC_SQUAT_HANDOFF.keep, fzL: +(g.__SQC_SQUAT_HANDOFF.fzL ?? 0).toFixed(0), fzR: +(g.__SQC_SQUAT_HANDOFF.fzR ?? 0).toFixed(0),
       copL: +(g.__SQC_SQUAT_HANDOFF.copL ?? 0).toFixed(3), copR: +(g.__SQC_SQUAT_HANDOFF.copR ?? 0).toFixed(3),
@@ -122,6 +125,8 @@ while (Date.now() - start < DURATION) {
     `rise=${s.rise ? JSON.stringify(s.rise) : '-'} sh=${s.squatHandoff ? JSON.stringify(s.squatHandoff) : '-'} rh=${s.riseHandoff ? JSON.stringify(s.riseHandoff) : '-'} hud="${s.hud.slice(-160)}"`,
   );
   if (wall - lastAx >= 0.5) { lastAx = wall;
+    if (s.height) console.log(`HEIGHT W=${wall.toFixed(2)} ${JSON.stringify(s.height)}`);
+    if (s.hipCorrDbg || s.hip0ComDbg) console.log(`CORR W=${wall.toFixed(2)} hip=${JSON.stringify(s.hipCorrDbg)} hip0=${JSON.stringify(s.hip0ComDbg)}`);
     console.log(`AX W=${wall.toFixed(2)} t=${s.t.toFixed(2)} hip1=${JSON.stringify(s.hip1d)} knee1=${JSON.stringify(s.knee1d)} foot1=${JSON.stringify(s.foot1d)}`);
     console.log(`LEG W=${wall.toFixed(2)} t=${s.t.toFixed(2)} hip2=${JSON.stringify(s.hip2f ?? s.hip2d)} knee2=${JSON.stringify(s.knee2f ?? s.knee2d)} foot2=${JSON.stringify(s.foot2f ?? s.foot2d)} | w=${s.hip2w}/${s.knee2w}/${s.foot2w}`);
     if (s.knee1w !== '-' || s.foot1w !== '-' || s.hip1w !== '-') console.log(`AXW W=${wall.toFixed(2)} hip1=${s.hip1w} knee1=${s.knee1w} foot1=${s.foot1w} | kneeAll=${JSON.stringify(s.knee1all.slice(-3))} footAll=${JSON.stringify(s.foot1all.slice(-3))}`);

@@ -19,6 +19,7 @@ import { SunCycle, type SunSample, type MoonSample, type SkyGradient } from './S
 import { gameLights, LIGHT_TUNING } from './GameLights';
 import { SkyDome } from './SkyDome';
 import { CloudSolver } from './CloudSolver';
+import { setCloudNoiseTexture } from '../fx/cloudNoise';
 import { updateTerrainLighting, updateWallMaterialsLighting as updateWallLighting } from '../map/TerrainMaterial';
 import { sharedWaterMaterial } from '../map/WaterMaterial';
 import { updateApronLighting } from '../map/decor/PlatformApron';
@@ -75,6 +76,8 @@ class RenderManager {
     if (this.cloudSolvers.length === 0) {
       // 每层云海一份独立求解器（独立云形/独立风场/独立尾流）
       for (let i = 0; i < CLOUD_DECK_YS.length; i++) this.cloudSolvers.push(new CloudSolver(renderer));
+      // ★ 最底层云图作为特效的可选噪声源（只读；特效只加一次采样）
+      setCloudNoiseTexture(this.cloudSolvers[0]?.getDensityTexture() ?? null);
     }
   }
 

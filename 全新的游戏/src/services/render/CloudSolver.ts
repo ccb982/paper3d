@@ -40,8 +40,10 @@ const WIND_MIN_PX = 8;
 const WIND_INJECT_RATE = 8;
 /** ★ 机身尾流落盘节奏（次/秒） */
 const WAKE_RATE = 12;
-/** 预置云团网格边长（PRESEED_GRID² 团，抖动铺开 → 进场即有适中云量，不致糊成白墙） */
-const PRESEED_GRID = 5;
+/** 预置云团网格边长（PRESEED_GRID² 团，抖动铺开 → 进场即有适中云量，不致糊成白墙）
+ *  ★ 2026-12-12：5 → 7（探针实测：云图 alpha 中位数 0.012 → 0.10 左右，
+ *    才能当特效的低频噪声源；仍保持"中等云量"，不糊成白墙） */
+const PRESEED_GRID = 7;
 
 // ---- 云色随【时间】变化（纯 hour 推导，不依赖太阳采样）----
 /** 白天云：近白暖调 HSLA */
@@ -52,8 +54,9 @@ const DUSK_TINT: [number, number, number] = [0.06, 0.40, 0.78];
 const TWILIGHT_WINDOW = 1.5;
 const SUNRISE_H = 6;
 const SUNSET_H = 18;
-/** 云遮盖度基准（alpha） */
-const CLOUD_ALPHA = 0.5;
+/** 云遮盖度基准（alpha）★ 2026-12-12：0.5 → 0.7（配合 PRESEED_GRID=7，
+ *  把云图 alpha 抬到可用的噪声范围；天空仍是中等云量，不是全阴） */
+const CLOUD_ALPHA = 0.7;
 
 export class CloudSolver {
   readonly solver: FluidSolver;
@@ -258,6 +261,11 @@ export class CloudSolver {
   /** ★ 关闭尾流（离开云层 / 停靠 / 进舰） */
   clearWake(): void {
     this.wakeActive = false;
+  }
+
+  /** ★ 云密度纹理（alpha = 遮盖度）：供特效做可选噪声源，只读不改 */
+  getDensityTexture(): THREE.Texture {
+    return this.curTex;
   }
 
   /** 把当前合成帧（cur）拷入 prevRT 冻结（供 crossfade 起点） */

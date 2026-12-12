@@ -101,6 +101,21 @@ export class RiseCommand implements LowerBodyCommand {
       updateStage2Gains(st2, ctx.dt, ctx.world);
       (globalThis as { __SQC_STAGE2_AUTHORITY?: unknown }).__SQC_STAGE2_AUTHORITY = authorityStage2(ctx.world);
     }
+    // 身高回读：交接后 CoM/hip 抬了多少，掉支撑时记录终点。
+    {
+      const comY = ctx.sensors.com[1]!;
+      const hLi = body.dofByName('hip_l', 2);
+      const hRi = body.dofByName('hip_r', 2);
+      const hipY = 0.5 * ((hLi >= 0 ? body.dofs[hLi]!.anchorWorld[1]! : comY) + (hRi >= 0 ? body.dofs[hRi]!.anchorWorld[1]! : comY));
+      type H = { started: boolean; startComY: number; startHipY: number; maxComY: number; maxHipY: number; endComY: number | null; endHipY: number | null; fallAt: number | null };
+      const g = globalThis as { __SQR_RISE_HEIGHT?: H };
+      const h = g.__SQR_RISE_HEIGHT ?? (g.__SQR_RISE_HEIGHT = { started: false, startComY: comY, startHipY: hipY, maxComY: comY, maxHipY: hipY, endComY: null, endHipY: null, fallAt: null });
+      if (!h.started) { h.started = true; h.startComY = comY; h.startHipY = hipY; h.maxComY = comY; h.maxHipY = hipY; }
+      h.maxComY = Math.max(h.maxComY, comY);
+      h.maxHipY = Math.max(h.maxHipY, hipY);
+      const court = getSquatCourt(ctx.world)?.court ?? null;
+      if (court && court.fall >= 0 && h.fallAt == null) { h.fallAt = +court.fall.toFixed(3); h.endComY = comY; h.endHipY = hipY; }
+    }
     const fzL = body.footNormalForce('l', ctx.dt);
     const fzR = body.footNormalForce('r', ctx.dt);
     const both = fzL > 5 && fzR > 5;
@@ -170,6 +185,11 @@ export class RiseCommand implements LowerBodyCommand {
       targetX: k.comX,
     });
     const hipCorr = Math.max(-num('HIP_COM_MAX', 0.15), Math.min(num('HIP_COM_MAX', 0.15), -num('HIP_COM_K', 0) * comErr));
+    (globalThis as { __SQC_RISE_HIP_CORR?: unknown }).__SQC_RISE_HIP_CORR = {
+      t: +ctx.world.clock.toFixed(3), comX: +ctx.sensors.com[0]!.toFixed(4),
+      targetX: +k.comX.toFixed(4), err: +comErr.toFixed(4), corr: +hipCorr.toFixed(4),
+      k: num('HIP_COM_K', 0), p: +p.toFixed(3),
+    };
 
     for (const sd of ['l', 'r'] as const) {
       setAng(`hip_${sd}`, 2, k.hip + hipCorr, 300, 0.02 * Math.max(10, body.dofByName(`hip_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`hip_${sd}`, 2)]!.tauMax : 220));
