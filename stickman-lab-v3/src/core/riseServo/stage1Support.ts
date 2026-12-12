@@ -108,6 +108,10 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
       const anchorBias = clamp(anchorK * (l.anchorError - r.anchorError), -diffCap, diffCap);
       diffTarget = clamp(kH * (hipYL - hipYR) + anchorBias, -diffCap, diffCap);
     }
+    // rise 段默认左右对称分 fz；横向只由 CoP/CoM 闭环修正，不让 hip 高度差直接偏载。
+    const riseStage1Now = !!((globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD);
+    const riseSymFz = riseStage1Now && num('SQC_STAGE1_RISE_SYM_FZ', 1) !== 0;
+    if (riseSymFz) diffTarget = 0;
     const diffRate = Math.abs(num('SQC_STAGE1_FZ_DIFF_RATE', 1200));
     s.diff += clamp(diffTarget - s.diff, -diffRate * dt, diffRate * dt);
     const diff = s.diff;

@@ -274,7 +274,7 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         const k = di >= 0 ? st.dofs.indexOf(di) : -1;
         return k >= 0 ? st.tau[k]! : 0;
       };
-      id = { ...id, hip: at(`hip_${side}/2`), knee: at(`knee_${side}/2`), ankle: at(`foot_${side}/2`) };
+      id = { ...id, hip: at(`hip_${side}`), knee: at(`knee_${side}`), ankle: at(`foot_${side}`) };
       (globalThis as { __SQC_STAGE1_CONTACT_ID?: unknown }).__SQC_STAGE1_CONTACT_ID = {
         ...((globalThis as { __SQC_STAGE1_CONTACT_ID?: Record<string, unknown> }).__SQC_STAGE1_CONTACT_ID ?? {}),
         [side]: { fx, fz: +fzW.toFixed(0), cop: +copW.toFixed(3), tz: +tz.toFixed(1), hip: +id.hip.toFixed(1), knee: +id.knee.toFixed(1), ankle: +id.ankle.toFixed(1) },
