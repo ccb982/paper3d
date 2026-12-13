@@ -118,6 +118,12 @@ const pick = () => {
     trace: g.__SQC_TRACE ?? null,
     stage1Upper: g.__SQC_STAGE1_UPPER ?? null,
     stage1C: g.__SQC_STAGE1C ?? null,
+    worldIk: g.__SQC_WORLD_IK ?? null,
+    ikSane: g.__SQC_IK_SANE ?? null,
+    stage1B: g.__SQC_STAGE1B_ID ?? null,
+    hipTarget: g.__SQC_STAGE1_HIP_TARGET ?? null,
+    ankleCop: g.__SQC_ANKLE_COP_FB ?? null,
+    anklePd: g.__SQC_ANKLE_PD ?? null,
     cmdRate: g.__SQC_STAGE1_CMD_RATE ?? null,
     dyn1: g.__SQC_STAGE1_DYNAMIC ?? null,
     fzBudget: g.__FZ_BUDGET ?? null,
@@ -178,6 +184,11 @@ while (Date.now() - start < DURATION) {
     if (s.trace) console.log(`TRACE W=${wall.toFixed(2)} ${JSON.stringify(s.trace.slice(-18))}`);
     if (s.stage1Upper) console.log(`UPPER W=${wall.toFixed(2)} ${JSON.stringify(s.stage1Upper)}`);
     if (s.stage1C) console.log(`S1C W=${wall.toFixed(2)} ${JSON.stringify(s.stage1C)}`);
+    if (s.worldIk) console.log(`IK W=${wall.toFixed(2)} ${JSON.stringify(s.worldIk)} sane=${JSON.stringify(s.ikSane)}`);
+    if (s.stage1B) console.log(`S1B W=${wall.toFixed(2)} ${JSON.stringify(s.stage1B)}`);
+    if (s.hipTarget) console.log(`HT W=${wall.toFixed(2)} ${JSON.stringify(s.hipTarget)}`);
+    if (s.ankleCop) console.log(`AC W=${wall.toFixed(2)} ${JSON.stringify(s.ankleCop)}`);
+    if (s.anklePd) console.log(`AP W=${wall.toFixed(2)} ${JSON.stringify(s.anklePd)}`);
     if (s.pdCmd) console.log(`PD W=${wall.toFixed(2)} footL=${JSON.stringify(s.pdCmd['foot_l/2'])} footR=${JSON.stringify(s.pdCmd['foot_r/2'])}`);
     if (s.cmdRate) console.log(`RATE W=${wall.toFixed(2)} ${JSON.stringify(s.cmdRate)}`);
     if (s.dyn1) console.log(`DYN W=${wall.toFixed(2)} ${JSON.stringify(s.dyn1)}`);

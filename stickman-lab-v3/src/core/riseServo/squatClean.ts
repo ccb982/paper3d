@@ -1271,11 +1271,17 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         src: 'stage1.hip2', pri: PRI.reflex,
       };
       if (stage1OwnHip) {
-        // Stage1B foot-anchor/IK loop: use the IK hip target from Stage0 foot anchor,
-        // with small posture gains; support τ_ff still comes from Stage1B.
-        hipPd.target = Number.isFinite(refCmd.hip) ? refCmd.hip : q;
-        hipPd.kp = Math.abs(num('SQC_STAGE1_IK_HIP_KP', 25));
-        hipPd.kd = Math.abs(num('SQC_STAGE1_IK_HIP_KD', 6));
+        // Stage1B must follow the raw foot-anchor IK, not the Stage2-governed
+        // refCmd (which was clamping hip 1.738 -> 1.288).
+        const ikTarget = ikForVis ? ikForVis.hip2 : (Number.isFinite(refCmd.hip) ? refCmd.hip : q);
+        hipPd.target = ikTarget;
+        hipPd.kp = Math.abs(num('SQC_STAGE1_IK_HIP_KP', 120));
+        hipPd.kd = Math.abs(num('SQC_STAGE1_IK_HIP_KD', 12));
+        (globalThis as { __SQC_STAGE1_HIP_TARGET?: unknown }).__SQC_STAGE1_HIP_TARGET = {
+          t: w.clock, side: s, ikForVis: ikForVis ? +ikForVis.hip2.toFixed(4) : null,
+          worldIk: worldIk ? +worldIk.hip2.toFixed(4) : null, refCmd: +refCmd.hip.toFixed(4),
+          pdTarget: +hipPd.target.toFixed(4), q: +q.toFixed(4),
+        };
       }
       const riseRefHip = (globalThis as { __SQR_RISE_REF?: { qRef?: Float64Array; active?: number } }).__SQR_RISE_REF;
       if (!stage1OwnHip && riseRefHip?.active === 1 && riseRefHip.qRef && Number.isFinite(riseRefHip.qRef[hi])) {
@@ -1323,10 +1329,10 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       };
       const riseRefKnee = (globalThis as { __SQR_RISE_REF?: { qRef?: Float64Array; active?: number } }).__SQR_RISE_REF;
       if (useStage1) {
-        // Stage1B foot-anchor/IK loop for the knee too.
-        kneePd.target = Number.isFinite(refCmd.knee) ? refCmd.knee : kneePd.target;
-        kneePd.kp = Math.abs(num('SQC_STAGE1_IK_KNEE_KP', 35));
-        kneePd.kd = Math.abs(num('SQC_STAGE1_IK_KNEE_KD', 7));
+        // Stage1B must follow raw foot-anchor IK for the knee too.
+        kneePd.target = ikForVis ? ikForVis.knee2 : (Number.isFinite(refCmd.knee) ? refCmd.knee : kneePd.target);
+        kneePd.kp = Math.abs(num('SQC_STAGE1_IK_KNEE_KP', 90));
+        kneePd.kd = Math.abs(num('SQC_STAGE1_IK_KNEE_KD', 10));
       } else if (riseRefKnee?.active === 1 && riseRefKnee.qRef && Number.isFinite(riseRefKnee.qRef[ki])) {
         kneePd.target = riseRefKnee.qRef[ki]!;
         kneePd.kp = Math.abs(num('SQR_RISE_KNEE_KP', 550));

@@ -517,7 +517,7 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         const copErr = Math.abs(copErrRaw) < copDead ? 0 : copErrRaw;
         const copVel = 0;
         const copSign = num('SQC_ANKLE_COP_SIGN', -1) >= 0 ? 1 : -1;
-        const copKp = Math.abs(num('SQC_ANKLE_COP_KP', 1.0));
+        const copKp = Math.abs(num('SQC_STAGE1_ANKLE_COP_KP', 2.0));
         const copKd = Math.abs(num('SQC_ANKLE_COP_KD', 0.2));
         const copGripOk = f.contact && f.copValid
           && f.gripState !== 'slipping' && f.gripState !== 'lost'

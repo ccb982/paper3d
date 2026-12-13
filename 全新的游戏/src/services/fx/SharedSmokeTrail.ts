@@ -1,41 +1,27 @@
 // ============================================================
-// SharedSmokeTrail —— 共享流体烟雾尾迹（单实例 · 多子弹共用）
+// SharedSmokeTrail —— 共享烟雾尾迹（单实例 · 多子弹共用 · 采样天空云）
 // ============================================================
-// 需求（用户定 2026-11-30）：术士子弹背后拖一条烟雾，且所有子弹
-//   **共用同一份流体**（不是每颗子弹各建一份求解器）。
+// 需求（用户定 2026-11-30 / 2026-12-13）：
+//   术士子弹背后拖一条烟雾，所有子弹共用一份；烟形**直接采样天空的云**，
+//   不再维护自己的流体场（天上一直有云，云即噪声源）。
 //
-// 结构（三层，互不依赖）：
-//   ① 一份 FluidSolver（160×160，vector 模式）持续演化烟团
-//      —— 环境注入 + 全局淡出（把整场朝透明混合），产出 HSLA 纹理
-//   ② puff 环池：子弹每飞一小段就在尾后落一个 billboard，
-//      采样①的同一个烟场（各自 seed → 不同区域/旋转/相位）
-//   ③ 单个 InstancedMesh（一次 draw call）
+// 结构：
+//   ① puff 环池：子弹每飞一小段就在尾后落一个 billboard
+//   ② 单个 InstancedMesh（一次 draw call）
+//   ③ 片元里采样 512² 云密度图（多团共用同一张纹理，零模拟开销）
 //
-// 开销：只在本帧「有弹在飞 或 还有烟没散」时步进流体；两者皆无 → 零开销。
-// 坐标系：流体 UV 0~1、Y 向下为正（与 FluidSolver 约定一致）。
+// 开销：只在本帧「有弹在飞 或 还有烟没散」时更新 puff；两者皆无 → 零开销。
+// 坐标系：云图 UV 0~1。
 // ============================================================
 
 import * as THREE from 'three';
-import {
-  FluidSolver,
-  defaultFluidConfig,
-  type FluidSolverConfig,
-} from '../../vendor/player/fluid/FluidSolver';
 import { getCloudNoiseTexture } from './cloudNoise';
 
 /** 烟场分辨率（够糊出烟形；再高只是白烧显存） */
-const SMOKE_RES = 160;
-/** 固定模拟步长（与 BulletVisual 同口径：模拟推进与帧率解耦） */
-const SIM_DT = 1 / 60;
-/** 单帧最大补步数（卡顿帧不追平，宁可时间轻微膨胀） */
-const MAX_STEPS = 2;
-
 /** puff 池容量（环形覆盖：最老的先丢） */
 const PUFF_CAP = 256;
-/** 同一帧内多颗子弹共用一个喷烟节拍（秒）：稀一点 + 每团更大，避免叠加成一整根实心管子 */
-const SPAWN_INTERVAL = 0.035;
-/** 环境烟注入间隔（秒）：让共享烟场持续有料，不至于被淡出吃空 */
-const AMBIENT_INTERVAL = 0.12;
+/** 同一帧内多颗子弹共用一个喷烟节拍（秒） */
+const SPAWN_INTERVAL = 0.045;
 
 /** puff 采样源（子弹快照；BulletEntity 结构性满足） */
 export interface SmokeTrailSource {
@@ -61,9 +47,7 @@ const VERTEX_SHADER = /* glsl */ `
 `;
 
 const FRAGMENT_SHADER = /* glsl */ `
-  uniform sampler2D uSmoke;
   uniform sampler2D uCloud;
-  uniform float uUseCloud;
   uniform float uTime;
   varying vec2 vUv;
   varying float vSeed;
@@ -77,49 +61,31 @@ const FRAGMENT_SHADER = /* glsl */ `
     float s = sin(ang);
     vec2 rq = vec2(q.x * c - q.y * s, q.x * s + q.y * c);
 
-    // ★ 形状必须由「云」决定，而不是一个固定圆：
-    //   同一张云图取两层（高频絮状 + 低频渍染），相乘后空洞自然出现；
-    //   仍然只有一张纹理，zero 模拟。
-    float dens;
-    if (uUseCloud > 0.5) {
-      // ★ 云图 alpha 实测 ∈ [0, 0.57]，先归一化，否则一乘增益就全饱和成灰盘。
-      const float CLOUD_MAX = 0.57;
-      // 云图是「整片天空」，不能平铺：每团随机取一块。
-      //  形状层：14%~26% 窗口 → 一团烟跨过 3~5 朵云，外轮廓天然多瓣，不会是一整朵圆云
-      float winBig = 0.14 + fract(vSeed * 13.73) * 0.12;
-      vec2 org = vec2(fract(vSeed * 7.13), fract(vSeed * 3.71) * 0.7 + 0.15);
-      vec2 drift = vec2(0.0, -uTime * 0.006);
-      float shape = texture2D(uCloud, clamp(org + rq * winBig + drift, 0.0, 1.0)).a / CLOUD_MAX;
-      // 细节层：同一张云图，用「微偏移差分」做高通 → 从低频云里造出丝缕纹理
-      vec2 o2 = org + vec2(0.31, 0.17) + drift * 1.3;
-      vec2 duv = rq * (winBig * 0.55);
-      float d1 = texture2D(uCloud, clamp(o2 + duv, 0.0, 1.0)).a / CLOUD_MAX;
-      float d2 = texture2D(uCloud, clamp(o2 + duv + vec2(0.006, 0.005), 0.0, 1.0)).a / CLOUD_MAX;
-      float detail = clamp(0.5 + (d1 - d2) * 7.0, 0.0, 1.0);
-      // 形状 × 明暗 × 细节 → 内部有层次
-      dens = clamp(shape * (0.55 + 0.80 * d1) * (0.70 + 0.65 * detail) * 1.25, 0.0, 1.0);
-    } else {
-      vec2 suv = fract(rq + 0.5 + vec2(vSeed * 7.13, vSeed * 3.71) + vec2(0.0, -uTime * 0.035));
-      dens = texture2D(uSmoke, suv).a;
-    }
+    // ★ 烟形完全来自天空的云：每团随机取一块（14%~26%）做轮廓，
+    //   再用同一张云的微偏移差分做内部丝缕。只有一张纹理，零模拟。
+    float winBig = 0.14 + fract(vSeed * 13.73) * 0.12;
+    vec2 org = vec2(fract(vSeed * 7.13), fract(vSeed * 3.71) * 0.7 + 0.15);
+    vec2 drift = vec2(0.0, -uTime * 0.006);
+    float shape = texture2D(uCloud, clamp(org + rq * winBig + drift, 0.0, 1.0)).a / 0.57;
+    vec2 o2 = org + vec2(0.31, 0.17) + drift * 1.3;
+    vec2 duv = rq * (winBig * 0.55);
+    float d1 = texture2D(uCloud, clamp(o2 + duv, 0.0, 1.0)).a / 0.57;
+    float d2 = texture2D(uCloud, clamp(o2 + duv + vec2(0.006, 0.005), 0.0, 1.0)).a / 0.57;
+    float detail = clamp(0.5 + (d1 - d2) * 7.0, 0.0, 1.0);
+    float dens = clamp(shape * (0.55 + 0.80 * d1) * (0.70 + 0.65 * detail) * 1.25, 0.0, 1.0);
 
-    // ★ 不再用几何圆做软边（那会留下明显的圆边）：只裁贴片四角，
-    //   软边完全来自密度梯度 —— 云薄的地方自然透明，云厚的地方自然实。
-    float radial = 1.0 - smoothstep(0.48, 0.50, length(q));
-    // ★ 轮廓 = 密度等值线，且只保留内部浓芯（外圈直接透明）：
-    //   小团 + 内浓外透 → 边界是碎的不规则形状，不是一个圆盘
-    float alpha = smoothstep(0.44, 0.70, dens) * 1.9 * radial * vFade;
+    // 圆形软边：四角不留硬矩形（烟场本身也软，双保险）
+    float soft = 1.0 - smoothstep(0.26, 0.50, length(q));
+    float alpha = dens * vFade * soft * 1.3;
     if (alpha < 0.012) discard;
 
-    // 亮度跟随密度（有明暗层次），而不是清一色中灰
-    vec3 col = mix(vec3(0.05, 0.05, 0.06), vec3(0.55, 0.56, 0.60), clamp(0.30 + dens * 0.8, 0.0, 1.0));
+    vec3 col = mix(vec3(0.04, 0.04, 0.05), vec3(0.44, 0.45, 0.50), dens);
     gl_FragColor = vec4(col, alpha);
   }
 `;
 
 export class SharedSmokeTrail {
   private readonly renderer: THREE.WebGLRenderer;
-  private readonly solver: FluidSolver;
   private readonly mesh: THREE.InstancedMesh;
   private readonly material: THREE.ShaderMaterial;
   private readonly fadeAttr: THREE.InstancedBufferAttribute;
@@ -142,35 +108,12 @@ export class SharedSmokeTrail {
 
   // ---- 节拍/累加器 ----
   private spawnAccum = 0;
-  private ambientAccum = 0;
-  private simAccum = 0;
   private time = 0;
   /** 上一帧是否还有存活 puff（无弹无烟时整段更新直接跳过） */
   private hasAlive = false;
-  /** 云密度可用时直接采样天空的云，整套烟雾流体停摆（世界模式常态） */
-  private useCloud = false;
 
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
     this.renderer = renderer;
-    const cfg: FluidSolverConfig = {
-      ...defaultFluidConfig,
-      resolution: { w: SMOKE_RES, h: SMOKE_RES },
-      channels: { r: true, g: true, b: true, a: true },
-      enableAdvection: true,
-      // ★ 烟只做平流 + 速度场（不开压力投影）：省掉一半求解开销，
-      //   烟团靠速度注入/重力自卷，不需要不可压约束
-      enablePressure: false,
-      pressureIterations: 0,
-      gravity: { x: 0, y: -18 },     // Y 向下为正 → 负值 = 缓慢上浮
-      velocityScale: 0.994,          // 速度阻尼：烟不会一直飞
-      maxVelocity: 420,
-      viscosity: 0,
-      colorBoundaryMode: 'clamp',
-      advectionMode: 'vector',
-      combineMode: 'add',
-      continuousSources: [],
-    };
-    this.solver = new FluidSolver(renderer, cfg, { w: SMOKE_RES, h: SMOKE_RES });
 
     const geo = new THREE.PlaneGeometry(1, 1);
     const seeds = new Float32Array(PUFF_CAP);
@@ -183,9 +126,7 @@ export class SharedSmokeTrail {
       vertexShader: VERTEX_SHADER,
       fragmentShader: FRAGMENT_SHADER,
       uniforms: {
-        uSmoke: { value: this.solver.getCompositeTexture() },
         uCloud: { value: getCloudNoiseTexture() },
-        uUseCloud: { value: getCloudNoiseTexture() ? 1 : 0 },
         uTime: { value: 0 },
       },
       transparent: true,
@@ -203,9 +144,6 @@ export class SharedSmokeTrail {
     this.mesh.instanceMatrix.needsUpdate = true;
     scene.add(this.mesh);
 
-    // ★ 构造期预热：把流体内核的惰性 shader 编译挪到进世界阶段
-    this.warmup();
-
     // ★ 开发探针（DEV）：控制台 __fxProbe() 回读尾烟实际采样的那张纹理
     const dev = (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV;
     if (dev) {
@@ -218,7 +156,7 @@ export class SharedSmokeTrail {
   /** 最后一条 puff 拖尾的采样探针 */
   probeCloud(): string {
     const tex = this.material.uniforms.uCloud.value as THREE.Texture | null;
-    const head = `uUseCloud=${this.material.uniforms.uUseCloud.value} hasAlive=${this.hasAlive ? 1 : 0}`;
+    const head = `hasAlive=${this.hasAlive ? 1 : 0}`;
     if (!tex) return `${head}\nuCloud = null（没有绑定云纹理）`;
 
     const N = 32;
@@ -359,35 +297,6 @@ export class SharedSmokeTrail {
   }
 
   /**
-   * ★ 预热（2026-11-30）：FluidSolver 的注入/平流/限速/合成材质都是首次 step
-   *   才编译的 —— 不预热的话第一发法球会卡一帧。这里空跑几步把 shader 全编译掉，
-   *   再把场清回「透明 + 静止」，不影响第一发的实际观感。
-   */
-  private warmup(): void {
-    // 1. 空跑：覆盖重力(速度注入)/颜色注入/平流/边界/限速/合成
-    for (let i = 0; i < 3; i++) {
-      this.queueFieldDecay();
-      this.queueAmbientSmoke();
-      this.solver.step(SIM_DT);
-    }
-    // 2. 清场：整场朝透明黑混合（半径 4 → 边角 mask≈0.92，重复 3 次基本归零）
-    for (let i = 0; i < 3; i++) {
-      this.solver.queueInjection({
-        enabled: true,
-        position: { x: 0.5, y: 0.5 },
-        radius: 4.0,
-        velocity: { x: 0, y: 0 },
-        color: [0, 0, 0, 0],
-        rate: 1.0,
-      });
-    }
-    this.solver.step(SIM_DT);
-    // 3. 速度/压力归零（reset 内部会重新 composite；色场已在上一步清零）
-    this.solver.reset();
-    this.ambientAccum = 0;
-  }
-
-  /**
    * 每帧驱动。
    * @param sources 子弹快照（含 active 标记；失活槽跳过）
    */
@@ -396,11 +305,8 @@ export class SharedSmokeTrail {
     this.time += dt;
     this.material.uniforms.uTime.value = this.time;
 
-    // ★ 有云就采样云：省掉整套烟雾流体步进；没有云（编辑器/基地）退回原流体路径
-    const cloud = getCloudNoiseTexture();
-    this.useCloud = !!cloud;
-    this.material.uniforms.uCloud.value = cloud;
-    this.material.uniforms.uUseCloud.value = cloud ? 1 : 0;
+    // ★ 每帧刷新云纹理引用（天空云随昼夜/风场更新）
+    this.material.uniforms.uCloud.value = getCloudNoiseTexture();
 
     // ---- ① 子弹尾后落烟 ----
     let anyActive = false;
@@ -420,25 +326,9 @@ export class SharedSmokeTrail {
     }
 
     // ---- ② puff 演化 → 实例矩阵/透明度 ----
-    // ★ 无弹且烟已散尽：整段（含流体步进）完全跳过 → 待机零开销
+    // ★ 无弹且烟已散尽：整段完全跳过 → 待机零开销
     if (!anyActive && !this.hasAlive) return;
-    const anyAlive = this.updatePuffs(dt, camera);
-    this.hasAlive = anyAlive;
-
-    // ---- ③ 共享流体步进（有弹或有烟才推进；采样云时整套跳过）----
-    if (!this.useCloud && (anyActive || anyAlive)) {
-      this.simAccum += Math.min(Math.max(dt, 0), 0.1);
-      let n = 0;
-      while (this.simAccum >= SIM_DT && n < MAX_STEPS) {
-        this.queueFieldDecay();
-        this.queueAmbientSmoke();
-        this.solver.step(SIM_DT);
-        this.simAccum -= SIM_DT;
-        n++;
-      }
-      if (this.simAccum > SIM_DT) this.simAccum = 0;
-      this.solver.composite();
-    }
+    this.hasAlive = this.updatePuffs(dt, camera);
   }
 
   /** 在子弹尾后生成一个 puff（环形池，最老的自然被覆盖） */
@@ -456,11 +346,9 @@ export class SharedSmokeTrail {
     this.vz[i] = -vz * 0.12 + (Math.random() - 0.5) * 0.9;
     this.age[i] = 0;
     this.life[i] = 1.0 + Math.random() * 0.55;
-    this.size0[i] = 0.26 + Math.random() * 0.12;
-    this.size1[i] = 0.95 + Math.random() * 0.45;
-    // ★ 单团不透明度必须低：浓度靠多团叠加堆出来。
-    //   原来 0.50~0.70 使每团都接近不透明 → 内部云纹理细节被盖住，只剩灰圆
-    this.baseAlpha[i] = 0.34 + Math.random() * 0.16;
+    this.size0[i] = 0.32 + Math.random() * 0.16;
+    this.size1[i] = 1.25 + Math.random() * 0.65;
+    this.baseAlpha[i] = 0.50 + Math.random() * 0.20;
     this.alive[i] = 1;
   }
 
@@ -524,43 +412,9 @@ export class SharedSmokeTrail {
     return anyAlive;
   }
 
-  /** 整场朝「透明黑」缓慢混合 = 烟雾自然消散（vector 模式没有 density 衰减） */
-  private queueFieldDecay(): void {
-    this.solver.queueInjection({
-      enabled: true,
-      position: { x: 0.5, y: 0.5 },
-      radius: 2.0,
-      velocity: { x: 0, y: 0 },
-      color: [0, 0, 0, 0],
-      rate: 0.014,
-    });
-  }
-
-  /** 环境烟：随机点补一团，保证共享烟场里始终有可采样烟形 */
-  private queueAmbientSmoke(): void {
-    this.ambientAccum += SIM_DT;
-    if (this.ambientAccum < AMBIENT_INTERVAL) return;
-    this.ambientAccum = 0;
-    this.solver.queueInjection({
-      enabled: true,
-      position: {
-        x: 0.15 + Math.random() * 0.7,
-        y: 0.15 + Math.random() * 0.7,
-      },
-      radius: 0.11 + Math.random() * 0.05,
-      velocity: {
-        x: (Math.random() - 0.5) * 30,
-        y: -20 - Math.random() * 20,
-      },
-      color: [0.60, 0.10, 0.30, 0.50],
-      rate: 0.45,
-    });
-  }
-
   dispose(): void {
     this.mesh.parent?.remove(this.mesh);
     this.mesh.geometry.dispose();
     this.material.dispose();
-    this.solver.dispose();
   }
 }
