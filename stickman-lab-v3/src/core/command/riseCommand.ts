@@ -355,11 +355,15 @@ export class RiseCommand implements LowerBodyCommand {
     } else {
       // Stage1 invalid: keep the handoff torque in the same RiseCommand writer.
       // No old squat.risePosture/hip2/knee2/foot2 takeover.
-      const hand = (globalThis as { __SQC_RISE_HANDOFF?: { applied?: number[] } }).__SQC_RISE_HANDOFF;
+      const hand = (globalThis as { __SQC_RISE_HANDOFF?: {
+        applied?: number[];
+        support?: Record<string, number>;
+        torques?: Record<string, number>;
+      } }).__SQC_RISE_HANDOFF;
       const putHold = (name: string): void => {
         const di = body.dofByName(name, 2);
-        if (di < 0 || !hand?.applied) return;
-        const tau = hand.applied[di] ?? 0;
+        if (di < 0) return;
+        const tau = hand?.applied?.[di] ?? hand?.support?.[name] ?? hand?.torques?.[name] ?? 0;
         if (!Number.isFinite(tau) || Math.abs(tau) < 1e-9) return;
         propose({ dof: di, kind: 'ext', pri: PRI.direct, channel: 'support', tau, src: 'stage1.hold' });
       };

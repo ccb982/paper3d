@@ -102,8 +102,9 @@ export interface VfxAtom {
 
 // ---------------- 纹理通道（文档 §27.2 / §27.6） ----------------
 
-/** 纹理通道：none = 纯几何零采样；rgba = 1 采样；ftx = base+residual 两采样 */
-export type TexMode = 'none' | 'rgba' | 'ftx';
+/** 纹理通道：none = 纯几何零采样；rgba = 1 采样；ftx = base+residual 两采样；
+ *  cloud = 1 采样，直接取游戏同参数的云密度（fbm）——烟/尘的首选 */
+export type TexMode = 'none' | 'rgba' | 'ftx' | 'cloud';
 
 /** UV 生成方式：由 type 决定（§27.3），纹理只负责"长什么样" */
 export type UvMode = 'auto' | 'polar' | 'length' | 'instance' | 'planar';

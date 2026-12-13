@@ -1271,12 +1271,11 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         src: 'stage1.hip2', pri: PRI.reflex,
       };
       if (stage1OwnHip) {
-        // Stage1 support 主导：髋姿态 PD 只保留很小/零刚度，主要输出是 ID 的 τ_ff。
-        hipPd.target = q;
-        hipPd.kp = Math.abs(num('SQC_STAGE1_OWN_HIP_KP', 0));
-        hipPd.kd = Math.abs(num('SQC_STAGE1_OWN_HIP_KD', 4));
-        // Stage1 owns hip support; RiseCommand extHip is a second feedforward and must not be added here.
-        // The QP/ID already contains the expected hip torque.
+        // Stage1B foot-anchor/IK loop: use the IK hip target from Stage0 foot anchor,
+        // with small posture gains; support τ_ff still comes from Stage1B.
+        hipPd.target = Number.isFinite(refCmd.hip) ? refCmd.hip : q;
+        hipPd.kp = Math.abs(num('SQC_STAGE1_IK_HIP_KP', 25));
+        hipPd.kd = Math.abs(num('SQC_STAGE1_IK_HIP_KD', 6));
       }
       const riseRefHip = (globalThis as { __SQR_RISE_REF?: { qRef?: Float64Array; active?: number } }).__SQR_RISE_REF;
       if (!stage1OwnHip && riseRefHip?.active === 1 && riseRefHip.qRef && Number.isFinite(riseRefHip.qRef[hi])) {
@@ -1323,11 +1322,15 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         src: 'stage1.knee2', pri: PRI.reflex,
       };
       const riseRefKnee = (globalThis as { __SQR_RISE_REF?: { qRef?: Float64Array; active?: number } }).__SQR_RISE_REF;
-      if (riseRefKnee?.active === 1 && riseRefKnee.qRef && Number.isFinite(riseRefKnee.qRef[ki])) {
+      if (useStage1) {
+        // Stage1B foot-anchor/IK loop for the knee too.
+        kneePd.target = Number.isFinite(refCmd.knee) ? refCmd.knee : kneePd.target;
+        kneePd.kp = Math.abs(num('SQC_STAGE1_IK_KNEE_KP', 35));
+        kneePd.kd = Math.abs(num('SQC_STAGE1_IK_KNEE_KD', 7));
+      } else if (riseRefKnee?.active === 1 && riseRefKnee.qRef && Number.isFinite(riseRefKnee.qRef[ki])) {
         kneePd.target = riseRefKnee.qRef[ki]!;
         kneePd.kp = Math.abs(num('SQR_RISE_KNEE_KP', 550));
         kneePd.kd = Math.abs(num('SQR_RISE_KNEE_KD', 10));
-        // Stage1 owns knee support; do not add the command-layer extKnee on top of QP/ID.
       }
       pdg.shank.knee2Command(s, kneePd);
       (globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND = {

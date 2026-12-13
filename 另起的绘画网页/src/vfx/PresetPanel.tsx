@@ -11,8 +11,11 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../stores/useAppStore';
-import { PreviewRenderer } from './preview/PreviewRenderer';
+import { PreviewRenderer, type PreviewTexture } from './preview/PreviewRenderer';
 import { getFtxTextures, listTextureSlots } from './texturePool';
+import {
+  getCloudTexture, loadCloudParams, saveCloudParams, type CloudNoiseParams,
+} from './cloudNoise';
 import type { NodeTexture, TexMode } from './model';
 import {
   loadPresetValues, savePresetValues, resetPresetValue,
@@ -40,7 +43,20 @@ const MODE_LABEL: Record<TexMode, string> = {
   none: '无纹理',
   rgba: '解码色',
   ftx: 'FTX 双通道',
+  cloud: '云噪声',
 };
+
+/** 云参数滑条定义（与游戏 CloudSolver / cloudNoise 同口径） */
+const CLOUD_SLIDERS: { key: keyof CloudNoiseParams; label: string; min: number; max: number; step: number }[] = [
+  { key: 'scale', label: '频率', min: 0.5, max: 10, step: 0.1 },
+  { key: 'octaves', label: '层数', min: 1, max: 6, step: 1 },
+  { key: 'persistence', label: '衰减', min: 0.2, max: 0.8, step: 0.05 },
+  { key: 'warp', label: '翻卷', min: 0, max: 3, step: 0.05 },
+  { key: 'coverage', label: '云缝', min: 0, max: 0.8, step: 0.02 },
+  { key: 'contrast', label: '对比', min: 0.5, max: 4, step: 0.1 },
+  { key: 'density', label: '密度', min: 0.1, max: 1, step: 0.05 },
+  { key: 'wind', label: '风速', min: 0, max: 2, step: 0.05 },
+];
 
 interface PresetPanelProps {
   embedded?: boolean;
@@ -60,6 +76,7 @@ export function PresetPanel({
   const active = activeProp ?? activeState;
   const [values, setValues] = useState<PresetValues>(() => loadPresetValues());
   const [textures, setTextures] = useState<Record<PresetId, NodeTexture>>(() => loadPresetTextures());
+  const [cloud, setCloud] = useState<CloudNoiseParams>(() => loadCloudParams());
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<PreviewRenderer | null>(null);
 
@@ -88,6 +105,17 @@ export function PresetPanel({
     () => (resolvedSlot ? getFtxTextures(resolvedSlot, frameDataMap[resolvedSlot]) : null),
     [resolvedSlot, frameDataMap],
   );
+
+  // 云噪声纹理：参数一变就重建（CPU 生成，几毫秒），动画靠 shader 滚动 UV
+  const cloudTex = useMemo(() => getCloudTexture(cloud), [cloud]);
+
+  const setCloudPatch = (patch: Partial<CloudNoiseParams>) => {
+    setCloud(prev => {
+      const next = { ...prev, ...patch };
+      saveCloudParams(next);
+      return next;
+    });
+  };
 
   const setParam = (key: string, v: number) => {
     setValues(prev => {
@@ -124,8 +152,14 @@ export function PresetPanel({
   // 渲染循环（参数/纹理走 ref，改滑块不重建渲染器）
   const currentRef = useRef(current);
   currentRef.current = current;
-  const texRef = useRef({ mode: texCfg.mode, tex: ftxTex, tile: texCfg.tile, gain: texCfg.gain });
-  texRef.current = { mode: texCfg.mode, tex: ftxTex, tile: texCfg.tile, gain: texCfg.gain };
+  const texRef = useRef<PreviewTexture>({
+    mode: texCfg.mode, tex: ftxTex, tile: texCfg.tile, gain: texCfg.gain,
+    cloud: { tex: cloudTex, scale: cloud.scale, wind: cloud.wind },
+  });
+  texRef.current = {
+    mode: texCfg.mode, tex: ftxTex, tile: texCfg.tile, gain: texCfg.gain,
+    cloud: { tex: cloudTex, scale: cloud.scale, wind: cloud.wind },
+  };
   const activeRef = useRef(active);
   activeRef.current = active;
 
@@ -229,7 +263,7 @@ export function PresetPanel({
             </div>
 
             <div style={{ display: 'flex', gap: '4px', marginTop: '6px', flexWrap: 'wrap' }}>
-              {(['none', 'rgba', 'ftx'] as TexMode[]).map(m => (
+              {(['none', 'rgba', 'ftx', 'cloud'] as TexMode[]).map(m => (
                 <button
                   key={m}
                   style={{
@@ -240,34 +274,60 @@ export function PresetPanel({
                   onClick={() => setTex({ mode: m })}
                   title={m === 'ftx'
                     ? 'base(HSL) + residual 两采样，与游戏 FTXQuad 同一段 GLSL 解算'
-                    : m === 'rgba' ? '1 采样：用已解码的显示色，不再解算残差' : '纯几何 / 程序化，零采样'}
+                    : m === 'rgba' ? '1 采样：用已解码的显示色，不再解算残差'
+                      : m === 'cloud' ? '1 采样：分形杂色密度（与游戏天上的云同参数），烟/尘首选'
+                        : '纯几何 / 程序化，零采样'}
                 >
                   {MODE_LABEL[m]}
                 </button>
               ))}
             </div>
 
-            <div style={{ ...LABEL, marginTop: '8px' }}>
-              <span>来源图层</span>
-              <select
-                value={texCfg.slot ?? ''}
-                onChange={e => setTex({ slot: e.target.value === '' ? null : e.target.value })}
-                style={{
-                  flex: 1, marginLeft: '8px', background: '#1c1c2a', color: '#ddd',
-                  border: '1px solid #333', borderRadius: '3px', fontSize: '11px', padding: '2px 4px',
-                }}
-              >
-                <option value="auto">自动（当前图层）</option>
-                <option value="">不绑定</option>
-                {slots.map(s => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}{s.hasFtx ? '' : '（无残差）'}
-                  </option>
+            {texCfg.mode === 'cloud' && (
+              <div style={{ marginTop: '6px', borderLeft: '2px solid #00b894', paddingLeft: '6px' }}>
+                <p style={{ fontSize: '10px', color: '#777', margin: '0 0 2px', lineHeight: 1.5 }}>
+                  fbm + 域扭曲 → 阈值侵蚀；rgb/a 都是密度，消费方一次采样
+                </p>
+                {CLOUD_SLIDERS.map(s => (
+                  <div key={s.key} style={{ ...LABEL, marginTop: '3px' }}>
+                    <span>{s.label}</span>
+                    <input
+                      type="range" min={s.min} max={s.max} step={s.step}
+                      value={cloud[s.key] as number}
+                      style={{ flex: 1, margin: '0 6px' }}
+                      onChange={e => setCloudPatch({ [s.key]: parseFloat(e.target.value) } as Partial<CloudNoiseParams>)}
+                    />
+                    <span style={{ width: '34px', textAlign: 'right', color: '#888' }}>
+                      {(cloud[s.key] as number).toFixed(s.step >= 1 ? 0 : 2)}
+                    </span>
+                  </div>
                 ))}
-              </select>
-            </div>
+              </div>
+            )}
 
-            {slots.length === 0 && (
+            {texCfg.mode !== 'cloud' && (
+              <div style={{ ...LABEL, marginTop: '8px' }}>
+                <span>来源图层</span>
+                <select
+                  value={texCfg.slot ?? ''}
+                  onChange={e => setTex({ slot: e.target.value === '' ? null : e.target.value })}
+                  style={{
+                    flex: 1, marginLeft: '8px', background: '#1c1c2a', color: '#ddd',
+                    border: '1px solid #333', borderRadius: '3px', fontSize: '11px', padding: '2px 4px',
+                  }}
+                >
+                  <option value="auto">自动（当前图层）</option>
+                  <option value="">不绑定</option>
+                  {slots.map(s => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}{s.hasFtx ? '' : '（无残差）'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {texCfg.mode !== 'cloud' && slots.length === 0 && (
               <p style={{ fontSize: '10px', color: '#e17055', margin: '6px 0 0', lineHeight: 1.6 }}>
                 还没有可用的帧纹理：先在图层里导入/绘制并完成区域绑定，
                 面板会自动列出可选图层。
@@ -301,7 +361,9 @@ export function PresetPanel({
                 ? `FTX：base HSL + 残差合成（${ftxTex?.frame?.base ? '已就绪' : '缺 base'} / ${ftxTex?.frame?.residual ? '残差就绪' : '缺残差'}）`
                 : texCfg.mode === 'rgba'
                   ? `解码色：1 采样（${ftxTex?.color ? '已就绪' : '该图层无显示色'}）`
-                  : '纯几何：环/灼烧为片元 SDF，烟/火花为程序化着色'}
+                  : texCfg.mode === 'cloud'
+                    ? `云噪声：fbm 密度 ${cloud.size}²·${cloud.octaves} 层（与游戏云同参数）`
+                    : '纯几何：环/灼烧为片元 SDF，烟/火花为程序化着色'}
             </p>
           </div>
 

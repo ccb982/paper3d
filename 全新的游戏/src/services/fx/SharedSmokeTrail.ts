@@ -21,6 +21,7 @@ import {
   defaultFluidConfig,
   type FluidSolverConfig,
 } from '../../vendor/player/fluid/FluidSolver';
+import { getCloudNoiseTexture } from './cloudNoise';
 
 /** 烟场分辨率（够糊出烟形；再高只是白烧显存） */
 const SMOKE_RES = 160;
@@ -31,8 +32,8 @@ const MAX_STEPS = 2;
 
 /** puff 池容量（环形覆盖：最老的先丢） */
 const PUFF_CAP = 256;
-/** 同一帧内多颗子弹共用一个喷烟节拍（秒） */
-const SPAWN_INTERVAL = 0.045;
+/** 同一帧内多颗子弹共用一个喷烟节拍（秒）：稀一点 + 每团更大，避免叠加成一整根实心管子 */
+const SPAWN_INTERVAL = 0.035;
 /** 环境烟注入间隔（秒）：让共享烟场持续有料，不至于被淡出吃空 */
 const AMBIENT_INTERVAL = 0.12;
 
@@ -61,36 +62,63 @@ const VERTEX_SHADER = /* glsl */ `
 
 const FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D uSmoke;
+  uniform sampler2D uCloud;
+  uniform float uUseCloud;
   uniform float uTime;
   varying vec2 vUv;
   varying float vSeed;
   varying float vFade;
 
   void main() {
-    // 每个 puff 自己的旋转/漂移相位（同一张烟场，各有各的形态）
-    vec2 uv = vUv - 0.5;
+    // 每个 puff 自己的旋转/漂移相位（同一张云图，各有各的形态）
+    vec2 q = vUv - 0.5;
     float ang = vSeed * 6.2831853 + uTime * (0.15 + vSeed * 0.45);
     float c = cos(ang);
     float s = sin(ang);
-    uv = vec2(uv.x * c - uv.y * s, uv.x * s + uv.y * c) + 0.5;
+    vec2 rq = vec2(q.x * c - q.y * s, q.x * s + q.y * c);
 
-    // 烟场采样：种子偏移 + 缓慢流动（避免所有 puff 采样同一处）
-    vec2 suv = fract(uv + vec2(vSeed * 7.13, vSeed * 3.71) + vec2(0.0, -uTime * 0.035));
-    // 流体合成纹理是 HSLA（direct 模式）→ 灰度烟取 L，浓淡取 A
-    vec4 sm = texture2D(uSmoke, suv);
+    // ★ 形状必须由「云」决定，而不是一个固定圆：
+    //   同一张云图取两层（高频絮状 + 低频渍染），相乘后空洞自然出现；
+    //   仍然只有一张纹理，zero 模拟。
+    float dens;
+    if (uUseCloud > 0.5) {
+      // ★ 云图 alpha 实测 ∈ [0, 0.57]，先归一化，否则一乘增益就全饱和成灰盘。
+      const float CLOUD_MAX = 0.57;
+      // 云图是「整片天空」，不能平铺：每团随机取一块。
+      //  形状层：14%~26% 窗口 → 一团烟跨过 3~5 朵云，外轮廓天然多瓣，不会是一整朵圆云
+      float winBig = 0.14 + fract(vSeed * 13.73) * 0.12;
+      vec2 org = vec2(fract(vSeed * 7.13), fract(vSeed * 3.71) * 0.7 + 0.15);
+      vec2 drift = vec2(0.0, -uTime * 0.006);
+      float shape = texture2D(uCloud, clamp(org + rq * winBig + drift, 0.0, 1.0)).a / CLOUD_MAX;
+      // 细节层：同一张云图，用「微偏移差分」做高通 → 从低频云里造出丝缕纹理
+      vec2 o2 = org + vec2(0.31, 0.17) + drift * 1.3;
+      vec2 duv = rq * (winBig * 0.55);
+      float d1 = texture2D(uCloud, clamp(o2 + duv, 0.0, 1.0)).a / CLOUD_MAX;
+      float d2 = texture2D(uCloud, clamp(o2 + duv + vec2(0.006, 0.005), 0.0, 1.0)).a / CLOUD_MAX;
+      float detail = clamp(0.5 + (d1 - d2) * 7.0, 0.0, 1.0);
+      // 形状 × 明暗 × 细节 → 内部有层次
+      dens = clamp(shape * (0.55 + 0.80 * d1) * (0.70 + 0.65 * detail) * 1.25, 0.0, 1.0);
+    } else {
+      vec2 suv = fract(rq + 0.5 + vec2(vSeed * 7.13, vSeed * 3.71) + vec2(0.0, -uTime * 0.035));
+      dens = texture2D(uSmoke, suv).a;
+    }
 
-    // 圆形软边：四角不留硬矩形（烟场本身也软，双保险）
-    float d = distance(vUv, vec2(0.5));
-    float soft = 1.0 - smoothstep(0.26, 0.5, d);
-    float alpha = sm.a * vFade * soft * 1.3;
+    // ★ 不再用几何圆做软边（那会留下明显的圆边）：只裁贴片四角，
+    //   软边完全来自密度梯度 —— 云薄的地方自然透明，云厚的地方自然实。
+    float radial = 1.0 - smoothstep(0.48, 0.50, length(q));
+    // ★ 轮廓 = 密度等值线，且只保留内部浓芯（外圈直接透明）：
+    //   小团 + 内浓外透 → 边界是碎的不规则形状，不是一个圆盘
+    float alpha = smoothstep(0.44, 0.70, dens) * 1.9 * radial * vFade;
     if (alpha < 0.012) discard;
 
-    vec3 col = mix(vec3(0.04, 0.04, 0.05), vec3(0.44, 0.45, 0.50), sm.b);
+    // 亮度跟随密度（有明暗层次），而不是清一色中灰
+    vec3 col = mix(vec3(0.05, 0.05, 0.06), vec3(0.55, 0.56, 0.60), clamp(0.30 + dens * 0.8, 0.0, 1.0));
     gl_FragColor = vec4(col, alpha);
   }
 `;
 
 export class SharedSmokeTrail {
+  private readonly renderer: THREE.WebGLRenderer;
   private readonly solver: FluidSolver;
   private readonly mesh: THREE.InstancedMesh;
   private readonly material: THREE.ShaderMaterial;
@@ -119,8 +147,11 @@ export class SharedSmokeTrail {
   private time = 0;
   /** 上一帧是否还有存活 puff（无弹无烟时整段更新直接跳过） */
   private hasAlive = false;
+  /** 云密度可用时直接采样天空的云，整套烟雾流体停摆（世界模式常态） */
+  private useCloud = false;
 
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
+    this.renderer = renderer;
     const cfg: FluidSolverConfig = {
       ...defaultFluidConfig,
       resolution: { w: SMOKE_RES, h: SMOKE_RES },
@@ -153,6 +184,8 @@ export class SharedSmokeTrail {
       fragmentShader: FRAGMENT_SHADER,
       uniforms: {
         uSmoke: { value: this.solver.getCompositeTexture() },
+        uCloud: { value: getCloudNoiseTexture() },
+        uUseCloud: { value: getCloudNoiseTexture() ? 1 : 0 },
         uTime: { value: 0 },
       },
       transparent: true,
@@ -172,6 +205,157 @@ export class SharedSmokeTrail {
 
     // ★ 构造期预热：把流体内核的惰性 shader 编译挪到进世界阶段
     this.warmup();
+
+    // ★ 开发探针（DEV）：控制台 __fxProbe() 回读尾烟实际采样的那张纹理
+    const dev = (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV;
+    if (dev) {
+      (globalThis as unknown as Record<string, unknown>).__fxProbe = () => this.probeCloud();
+    }
+  }
+
+  /** 探针取景种子（每次调用换一个，便于对比不同 puff） */
+  private probeSeed = 0.37;
+  /** 最后一条 puff 拖尾的采样探针 */
+  probeCloud(): string {
+    const tex = this.material.uniforms.uCloud.value as THREE.Texture | null;
+    const head = `uUseCloud=${this.material.uniforms.uUseCloud.value} hasAlive=${this.hasAlive ? 1 : 0}`;
+    if (!tex) return `${head}\nuCloud = null（没有绑定云纹理）`;
+
+    const N = 32;
+    const rt = new THREE.WebGLRenderTarget(N, N, { depthBuffer: false, stencilBuffer: false });
+    // ★ 按「一个 puff 实际看到的视野」采样：与主 shader 同一套公式（取景窗口 + 双层相乘）
+    const seed = this.probeSeed;
+    // 每次调用换一个取景，连续调用几次就能看出「不同 puff 是否长得不一样」
+    this.probeSeed = (this.probeSeed + 0.271) % 1;
+    const winBig = 0.14 + ((seed * 13.73) % 1) * 0.12;
+    const orgX = (seed * 7.13) % 1;
+    const orgY = ((seed * 3.71) % 1) * 0.7 + 0.15;
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        t: { value: tex },
+        uOrg: { value: new THREE.Vector2(orgX, orgY) },
+        uWinBig: { value: winBig },
+      },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: `
+        uniform sampler2D t;
+        uniform vec2 uOrg;
+        uniform float uWinBig;
+        varying vec2 vUv;
+        void main() {
+          vec2 rq = vUv - 0.5;
+          float shape = texture2D(t, clamp(uOrg + rq * uWinBig, 0.0, 1.0)).a / 0.57;
+          vec2 o2 = uOrg + vec2(0.31, 0.17);
+          vec2 duv = rq * (uWinBig * 0.55);
+          float d1 = texture2D(t, clamp(o2 + duv, 0.0, 1.0)).a / 0.57;
+          float d2 = texture2D(t, clamp(o2 + duv + vec2(0.006, 0.005), 0.0, 1.0)).a / 0.57;
+          float detail = clamp(0.5 + (d1 - d2) * 7.0, 0.0, 1.0);
+          float dens = clamp(shape * (0.55 + 0.80 * d1) * (0.70 + 0.65 * detail) * 1.25, 0.0, 1.0);
+          gl_FragColor = vec4(vec3(dens), dens);
+        }`,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
+    const probeScene = new THREE.Scene();
+    probeScene.add(quad);
+    const r = this.renderer;
+    const prevRT = r.getRenderTarget();
+    const prevClear = new THREE.Color();
+    r.getClearColor(prevClear);
+    const prevAlpha = r.getClearAlpha();
+    r.setRenderTarget(rt);
+    r.setClearColor(0x000000, 0);
+    r.clear(true, true, true);
+    r.render(probeScene, new THREE.Camera());
+    const buf = new Uint8Array(N * N * 4);
+    r.readRenderTargetPixels(rt, 0, 0, N, N, buf);
+    r.setRenderTarget(prevRT);
+    r.setClearColor(prevClear, prevAlpha);
+    quad.geometry.dispose();
+    mat.dispose();
+    rt.dispose();
+    probeScene.clear();
+
+    // ---- 第二步：用**真实材质**渲染「一串 puff」（模拟实际尾迹）并回读 ----
+    //   单团看不出问题：实际观感是十几团叠加的结果，必须按串渲染才诚实。
+    const TRAIL_N = 8;
+    const rt2 = new THREE.WebGLRenderTarget(N, N, { depthBuffer: false, stencilBuffer: false });
+    const parent = this.mesh.parent;
+    const prevCount = this.mesh.count;
+    const prevMats = new Float32Array(this.mesh.instanceMatrix.array as Float32Array);
+    const prevFades = new Float32Array(this.fadeAttr.array as Float32Array);
+    this.mesh.count = TRAIL_N;
+    for (let i = 0; i < TRAIL_N; i++) {
+      const s = 1.5;
+      const m4 = new THREE.Matrix4().makeScale(s, s, s);
+      m4.setPosition((i - (TRAIL_N - 1) / 2) * 1.1, 0, 0);
+      this.mesh.setMatrixAt(i, m4);
+      this.fadeAttr.setX(i, 0.38);   // 按游戏内单团实际不透明度（baseAlpha 中值）
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.fadeAttr.needsUpdate = true;
+    const puffScene = new THREE.Scene();
+    puffScene.add(this.mesh);
+    const puffCam = new THREE.OrthographicCamera(-4, 4, 4, -4, -1, 1);
+    r.setRenderTarget(rt2);
+    r.setClearColor(0x000000, 0);
+    r.clear(true, true, true);
+    r.render(puffScene, puffCam);
+    const buf2 = new Uint8Array(N * N * 4);
+    r.readRenderTargetPixels(rt2, 0, 0, N, N, buf2);
+    r.setRenderTarget(prevRT);
+    r.setClearColor(prevClear, prevAlpha);
+    // 还原 mesh 状态（必须）
+    if (parent) parent.add(this.mesh);
+    this.mesh.count = prevCount;
+    (this.mesh.instanceMatrix.array as Float32Array).set(prevMats);
+    this.mesh.instanceMatrix.needsUpdate = true;
+    (this.fadeAttr.array as Float32Array).set(prevFades);
+    this.fadeAttr.needsUpdate = true;
+    rt2.dispose();
+
+    let aMin = 255;
+    let aMax = 0;
+    let aSum = 0;
+    let aZero = 0;
+    const aRows: string[] = [];
+    for (let y = N - 1; y >= 0; y--) {
+      let line = '';
+      for (let x = 0; x < N; x++) {
+        const a = buf2[(y * N + x) * 4 + 3];
+        aMin = Math.min(aMin, a);
+        aMax = Math.max(aMax, a);
+        aSum += a;
+        if (a < 4) aZero += 1;
+        line += a > 192 ? '#' : a > 128 ? '+' : a > 64 ? '-' : a > 24 ? '.' : ' ';
+      }
+      aRows.push(line);
+    }
+
+    let min = 255;
+    let max = 0;
+    let sum = 0;
+    const bins = [0, 0, 0, 0, 0, 0, 0, 0];
+    const rows: string[] = [];
+    for (let y = N - 1; y >= 0; y--) {
+      let line = '';
+      for (let x = 0; x < N; x++) {
+        const a = buf[(y * N + x) * 4 + 3];
+        min = Math.min(min, a);
+        max = Math.max(max, a);
+        sum += a;
+        bins[Math.min(7, a >> 5)] += 1;
+        line += a > 192 ? '#' : a > 128 ? '+' : a > 64 ? '-' : a > 24 ? '.' : ' ';
+      }
+      rows.push(line);
+    }
+    const img = tex.image as { width?: number; height?: number } | undefined;
+    const stat = `云纹理 ${img?.width ?? '?'}x${img?.height ?? '?'}  puff视野 winBig=${winBig.toFixed(3)} org=(${orgX.toFixed(2)},${orgY.toFixed(2)})`;
+    const stat2 = `dens min=${(min / 255).toFixed(2)} max=${(max / 255).toFixed(2)} mean=${(sum / (N * N) / 255).toFixed(2)}`;
+    const hist = bins.map((v, i) => `${(i * 32 / 255).toFixed(2)}+:${Math.round((v / (N * N)) * 100)}%`).join(' ');
+    const real = `实际材质 alpha min=${(aMin / 255).toFixed(2)} max=${(aMax / 255).toFixed(2)} mean=${(aSum / (N * N) / 255).toFixed(2)} 透明像素=${Math.round((aZero / (N * N)) * 100)}%`;
+    return `${head}\n${stat}\n${stat2}\n${hist}\n${rows.join('\n')}\n--- 实际材质渲染 ---\n${real}\n${aRows.join('\n')}`;
   }
 
   /**
@@ -212,6 +396,12 @@ export class SharedSmokeTrail {
     this.time += dt;
     this.material.uniforms.uTime.value = this.time;
 
+    // ★ 有云就采样云：省掉整套烟雾流体步进；没有云（编辑器/基地）退回原流体路径
+    const cloud = getCloudNoiseTexture();
+    this.useCloud = !!cloud;
+    this.material.uniforms.uCloud.value = cloud;
+    this.material.uniforms.uUseCloud.value = cloud ? 1 : 0;
+
     // ---- ① 子弹尾后落烟 ----
     let anyActive = false;
     this.spawnAccum += dt;
@@ -235,8 +425,8 @@ export class SharedSmokeTrail {
     const anyAlive = this.updatePuffs(dt, camera);
     this.hasAlive = anyAlive;
 
-    // ---- ③ 共享流体步进（有弹或有烟才推进，否则完全停摆）----
-    if (anyActive || anyAlive) {
+    // ---- ③ 共享流体步进（有弹或有烟才推进；采样云时整套跳过）----
+    if (!this.useCloud && (anyActive || anyAlive)) {
       this.simAccum += Math.min(Math.max(dt, 0), 0.1);
       let n = 0;
       while (this.simAccum >= SIM_DT && n < MAX_STEPS) {
@@ -266,9 +456,11 @@ export class SharedSmokeTrail {
     this.vz[i] = -vz * 0.12 + (Math.random() - 0.5) * 0.9;
     this.age[i] = 0;
     this.life[i] = 1.0 + Math.random() * 0.55;
-    this.size0[i] = 0.32 + Math.random() * 0.16;
-    this.size1[i] = 1.25 + Math.random() * 0.65;
-    this.baseAlpha[i] = 0.50 + Math.random() * 0.20;
+    this.size0[i] = 0.26 + Math.random() * 0.12;
+    this.size1[i] = 0.95 + Math.random() * 0.45;
+    // ★ 单团不透明度必须低：浓度靠多团叠加堆出来。
+    //   原来 0.50~0.70 使每团都接近不透明 → 内部云纹理细节被盖住，只剩灰圆
+    this.baseAlpha[i] = 0.34 + Math.random() * 0.16;
     this.alive[i] = 1;
   }
 

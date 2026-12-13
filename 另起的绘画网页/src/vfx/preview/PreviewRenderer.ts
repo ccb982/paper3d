@@ -38,6 +38,8 @@ export interface PreviewTexture {
   tex: FtxTextures | null;
   tile: number;
   gain: number;
+  /** 云噪声源（mode = 'cloud' 时用；与游戏 getCloudNoiseTexture 同构：alpha = 密度） */
+  cloud?: { tex: THREE.Texture; scale: number; wind: number } | null;
 }
 
 const SMOKE_COUNT = 40;
@@ -129,6 +131,10 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D uColorTex;
   uniform sampler2D uBaseTex;
   uniform sampler2D uResidualTex;
+  uniform sampler2D uCloudTex;    // 云密度（alpha = 密度，与游戏 getCloudNoiseTexture 同构）
+  uniform sampler2D uNoiseTex;    // ★ 分形杂色唯一来源（同一张云密度图）
+  uniform float uCloudScale;
+  uniform float uCloudWind;
   uniform vec4 uBbox;             // 全帧像素矩形 x,y,w,h
   uniform vec2 uFrameSize;        // 全帧像素尺寸
   uniform float uTile;
@@ -155,31 +161,11 @@ const FRAGMENT_SHADER = /* glsl */ `
 
   ${FTX_COMPOSITE_GLSL}
 
-  float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-  }
-
-  float vnoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
-      mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
-      f.y
-    );
-  }
-
-  float fbm(vec2 p) {
-    float f = 0.0, amp = 0.5;
-    for (int i = 0; i < 3; i++) {
-      f += amp * vnoise(p);
-      p *= 2.13;
-      amp *= 0.5;
-    }
-    return f;
+  // ★ 分形杂色唯一来源：天上的云（uNoiseTex）。所有"形状调制"（侵蚀/拉丝/烟纹）
+  //   都从这里取，不再在 shader 里现算 fbm —— 省掉每像素 3 层 × 4 次 hash，
+  //   并且保证全工程只有这一处噪声来源。
+  float cloudNoise(vec2 uv) {
+    return texture2D(uNoiseTex, fract(uv + vec2(uTime * uCloudWind, uTime * uCloudWind * 0.35) * 0.25)).a;
   }
 
   /** 纹理通道：UV 平铺 + 动画 + 三分支（none / rgba / ftx） */
@@ -199,6 +185,12 @@ const FRAGMENT_SHADER = /* glsl */ `
       res = clamp(0.5 + (res - 0.5) * uResidualGain, 0.0, 1.0);
       vec3 rgb = ftxCompositeRgb(vec4(fract(b.r + uHueShift), b.g, b.b, b.a), res, 0.5, 0.5);
       return vec4(rgb, b.a * uTexGain);
+    }
+    if (uTexMode == 3) {
+      // 云噪声：一次采样，密度来自 alpha；沿风向滚动（上下各带一点剪切，避免整体平移感）
+      vec2 cuv2 = cuv * uCloudScale + vec2(uTime * uCloudWind, uTime * uCloudWind * 0.35);
+      float d = texture2D(uCloudTex, cuv2).a;
+      return vec4(vec3(d), d * uTexGain);
     }
     return vec4(1.0);
   }
@@ -224,7 +216,7 @@ const FRAGMENT_SHADER = /* glsl */ `
       float dash = smoothstep(0.0, gap, s01) * smoothstep(0.0, gap, 1.0 - s01);
       dash = mix(1.0, dash, 0.45);
       // 放射拉丝（速度线）：环外侧的角向噪声
-      float streak = pow(vnoise(vec2(ang * 18.0, r * 2.0 - uTime * 1.5)), 3.0)
+      float streak = pow(cloudNoise(vec2(ang * 2.6, (r - center) * 1.6)), 3.0)
         * smoothstep(center + hw, center + hw * 5.0, r) * 0.7;
       vec2 puv = vec2(ang / TAU + 0.5, clamp((r - center) / (hw * 4.0) + 0.5, 0.0, 1.0));
       vec4 t = sampleTex(puv);
@@ -246,21 +238,24 @@ const FRAGMENT_SHADER = /* glsl */ `
       float head = smoothstep(0.0, 0.14, vUv.x);
       vec4 t = sampleTex(vec2(vUv.x, vUv.y));
       vec3 tint = ftxHsl2rgb(fract(uHue), 0.9, 0.66);
-      vec3 rgb = useTex ? t.rgb : tint;
+      // 云模式只借密度做调制，颜色仍走 tint（云是噪声，不是贴图）
+      vec3 rgb = (uTexMode == 1 || uTexMode == 2) ? t.rgb : tint;
       float tA = useTex ? clamp(0.35 + t.a, 0.0, 1.0) : 1.0;
       col = rgb * (0.5 + 0.5 * edge) * head;
       col += vec3(1.0) * smoothstep(0.5, 0.0, abs(vUv.y - 0.5) * 2.6) * 0.55 * head;
       a = edge * head * tA;
     } else if (uNodeType == 2) {
-      // ---- 烟：贴片 × 噪声侵蚀 × 生命周期 ----
-      float soft = 1.0 - smoothstep(0.22, 0.5, length(vUv - 0.5));
-      float n = fbm(vUv * 3.0 + vec2(0.0, -uTime * 0.3));
+      // ---- 烟：形状由云决定（两层同源），只留很宽的径向衰减 ----
+      float radial = 1.0 - smoothstep(0.30, 0.5, length(vUv - 0.5));
+      float n1 = cloudNoise(vUv * 0.14 + 0.37);
+      float n2 = cloudNoise(vUv * 0.34 + 0.41);
+      float dens = clamp(n1 * (0.55 + 0.95 * n2) * 2.2 + 0.10, 0.0, 1.0);
+      float mask = smoothstep(0.06, 0.5, dens);
       vec4 t = sampleTex(vUv * 0.86 + 0.07);
       vec3 tint = ftxHsl2rgb(fract(uHue), 0.3, mix(0.24, 0.6, uLight));
-      vec3 rgb = useTex ? mix(tint, t.rgb * 1.25, 0.85) : tint;
-      float tA = useTex ? (0.3 + 0.7 * t.a) : (0.35 + 0.65 * n);
-      a = vAlpha * soft * tA * (0.7 + 0.3 * n);
-      col = rgb * (0.85 + 0.3 * n);
+      vec3 rgb = (uTexMode == 1 || uTexMode == 2) ? mix(tint, t.rgb * 1.25, 0.85) : tint;
+      a = vAlpha * (mask * 0.9 + dens * 0.1) * radial * 1.6;
+      col = rgb * (0.55 + 0.6 * dens);
     } else if (uNodeType == 3) {
       // ---- 火花：拖尾剖面 + 头部辉光 ----
       float across = abs(vUv.y - 0.5) * 2.0;
@@ -268,7 +263,7 @@ const FRAGMENT_SHADER = /* glsl */ `
       float tail = smoothstep(0.0, 0.45, vUv.x);
       vec4 t = sampleTex(vUv);
       vec3 tint = ftxHsl2rgb(fract(uHue + 0.03), 0.95, mix(0.62, 0.92, vUv.x));
-      vec3 rgb = useTex ? mix(tint, t.rgb, 0.8) : tint;
+      vec3 rgb = (uTexMode == 1 || uTexMode == 2) ? mix(tint, t.rgb, 0.8) : tint;
       float head = smoothstep(0.62, 1.0, vUv.x);
       col = rgb * core * tail * 2.4;
       col += vec3(1.0) * head * head * (1.0 - across) * 1.4;
@@ -276,13 +271,13 @@ const FRAGMENT_SHADER = /* glsl */ `
     } else {
       // ---- 地面灼烧：噪声咬边 + 焦芯 + 热环 ----
       float d = length(vLocal);
-      float n = fbm(vLocal * 2.6 + 11.3);
+      float n = cloudNoise(vLocal * 0.45 + 0.37);
       float burn = 1.0 - smoothstep(0.35, 0.95 + (n - 0.5) * 0.25, d);
       float rim = exp(-pow((d - 0.72 - (n - 0.5) * 0.12) / 0.1, 2.0)) * (0.35 + 0.65 * n);
       vec4 t = sampleTex(vUv * 0.9 + 0.05);
       vec3 charCol = ftxHsl2rgb(fract(uHue), 0.42, 0.09);
       vec3 hotCol = ftxHsl2rgb(fract(uHue), 0.95, 0.56);
-      vec3 rgb = useTex ? mix(charCol, t.rgb, 0.85) : charCol;
+      vec3 rgb = uTexMode == 2 ? mix(charCol, t.rgb, 0.85) : charCol;
       col = mix(rgb, hotCol, clamp(rim * 0.9, 0.0, 1.0));
       a = burn * (0.45 + 0.55 * n) * (useTex ? clamp(0.3 + 0.7 * t.a, 0.0, 1.0) : 1.0);
       a = clamp(a + rim * 0.3, 0.0, 1.0);
@@ -320,6 +315,10 @@ const BASE_UNIFORMS = () => ({
   uColorTex: { value: null as THREE.Texture | null },
   uBaseTex: { value: null as THREE.Texture | null },
   uResidualTex: { value: null as THREE.Texture | null },
+  uCloudTex: { value: null as THREE.Texture | null },
+  uNoiseTex: { value: null as THREE.Texture | null },
+  uCloudScale: { value: 1 },
+  uCloudWind: { value: 0.5 },
   uBbox: { value: new THREE.Vector4(0, 0, 1, 1) },
   uFrameSize: { value: new THREE.Vector2(1, 1) },
   uTile: { value: 1 },
@@ -530,9 +529,12 @@ export class PreviewRenderer {
   private syncTexture(tex: PreviewTexture | null) {
     const slot = tex?.tex ?? null;
     const frame = slot?.frame ?? null;
+    const cloud = tex?.cloud ?? null;
     const mode = tex?.mode === 'ftx' && frame
       ? 2
-      : (tex?.mode !== 'none' && slot?.color ? 1 : 0);
+      : tex?.mode === 'cloud' && cloud
+        ? 3
+        : (tex?.mode !== 'none' && slot?.color ? 1 : 0);
     for (const m of this.materials) {
       const u = m.uniforms as Uniforms;
       u.uTexMode.value = mode;
@@ -541,6 +543,11 @@ export class PreviewRenderer {
       u.uColorTex.value = slot?.color ?? null;
       u.uBaseTex.value = frame?.base ?? null;
       u.uResidualTex.value = frame?.residual ?? null;
+      u.uCloudTex.value = cloud?.tex ?? null;
+      // ★ 形状调制的唯一噪声源：即使纹理模式不是 cloud，也把云挂在这里
+      u.uNoiseTex.value = cloud?.tex ?? null;
+      u.uCloudScale.value = cloud?.scale ?? 1;
+      u.uCloudWind.value = cloud?.wind ?? 0.5;
       if (frame) {
         // ★ 与游戏同口径：base 与 residual 都是 bbox 尺寸 ⇒ 帧内 UV 直接采样（映射为恒等）。
         //   将来接图集时这里换成 cell 矩形（uBbox = cell 原点 + 尺寸，uFrameSize = 整张卷尺寸），

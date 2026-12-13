@@ -14,6 +14,7 @@ import { useAppStore } from '../stores/useAppStore';
 import { PRESETS, loadPresetValues, loadPresetTextures, type PresetId } from './presets';
 import { PreviewRenderer } from './preview/PreviewRenderer';
 import { getFtxTextures } from './texturePool';
+import { getCloudTexture, loadCloudParams } from './cloudNoise';
 import { hslToRgb01 } from './model';
 import {
   generateVariant, randomSeed, shapeSeed, tickVariant, variantDuration,
@@ -93,6 +94,7 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
   const elapsedRef = useRef(0);
   const presetValuesRef = useRef(loadPresetValues());
   const presetTexRef = useRef(loadPresetTextures());
+  const cloudParamsRef = useRef(loadCloudParams());
   const lastReadRef = useRef(0);
 
   /** ImageData → canvas（带缓存，避免每帧 putImageData） */
@@ -271,6 +273,7 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
       if (now - lastReadRef.current > 400) {
         presetValuesRef.current = loadPresetValues();
         presetTexRef.current = loadPresetTextures();
+        cloudParamsRef.current = loadCloudParams();
         lastReadRef.current = now;
       }
 
@@ -295,12 +298,15 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
             ? (activeLayerId && frameDataMap[activeLayerId] ? activeLayerId : (firstSlot ?? null))
             : cfg.slot;
         const tex = slotId ? getFtxTextures(slotId, frameDataMap[slotId]) : null;
+        const cp = cloudParamsRef.current;
         const time = loop ? elapsedRef.current : Math.min(elapsedRef.current, 4);
         glRendererRef.current?.render(pid, params, time, {
           mode: cfg?.mode ?? 'none',
           tex,
           tile: cfg?.tile ?? 1,
           gain: cfg?.gain ?? 1,
+          // ★ 云纹理恒定绑定（分形杂色唯一来源），纹理模式只决定可见颜色
+          cloud: { tex: getCloudTexture(cp), scale: cp.scale, wind: cp.wind },
         });
       }
       raf = requestAnimationFrame(tick);

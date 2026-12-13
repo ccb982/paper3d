@@ -733,11 +733,10 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   updateStage0(w, ctl);
   const st0 = getStage0(w, ctl);
   const stage1 = stage1Frame(w, st0, w.sk.massTotal, fzBudget);
-  // This is the old servo copy. It must never run Stage1: Stage1 belongs to
-  // RiseCommand (riseServo). Keeping this build alive made the duplicate
-  // servo/squatClean write -214..-235 before RiseCommand even started.
-  const stage1Cmd = emptyPdSupportFeedforward();
-  const useStage1 = false;
+  const stage1Cmd = stage1.target.feasible
+    ? buildPdSupportFeedforward(w, st0, stage1.target, stage1.plan)
+    : emptyPdSupportFeedforward();
+  const useStage1 = stage1Cmd.valid;
   (globalThis as { __SQC_USE_STAGE1?: unknown }).__SQC_USE_STAGE1 = {
     valid: stage1Cmd.valid ? 1 : 0,
     use: useStage1 ? 1 : 0,
@@ -1325,12 +1324,6 @@ function levelFootTargets(ctl: ControlModule): void {
 }
 
 export function squatFrame(w: World, ctl: ControlModule, st: CS): void {
-  (globalThis as { __SQC_SQUATFRAME_ENTRY?: unknown }).__SQC_SQUATFRAME_ENTRY = { who: 'servo', t: w.clock };
-  // New RiseCommand owns the frame. The old servo squatFrame must not run in the
-  // same clock and steal the shared guard / propose old squat.hip2 writers.
-  if ((globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE
-    || (globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD
-    || (globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF) return;
   const g = globalThis as { __V3_SQUAT_FRAME_CLOCK?: number };
   if (g.__V3_SQUAT_FRAME_CLOCK === w.clock) return;
   g.__V3_SQUAT_FRAME_CLOCK = w.clock;

@@ -358,9 +358,16 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
     const nearSupport = num('SQC_STAGE1_NEAR_SUPPORT', 0) !== 0
       && f.active
       && Math.abs(f.footY) < Math.abs(num('SQC_STAGE1_NEAR_SUPPORT_Y', 0.13));
+    // Contact can be momentarily lost while the foot anchor is still valid.
+    // Do not zero the whole leg in that frame; keep the support force so the
+    // foot can re-establish contact.
+    const anchorGate = num('SQC_STAGE1_ANCHOR_GATE', 1) !== 0
+      && f.anchorActive
+      && Math.abs(f.anchorError) <= Math.abs(num('SQC_STAGE1_ANCHOR_ERR', 0.08));
     const baseSideOk = !feasibleGate
       || (fc.contact && fzUse > 1 && grip !== 'lost')
-      || nearSupport;
+      || nearSupport
+      || anchorGate;
     const h = handoffState(w).handoff;
     const graceU = Math.abs(num('SQC_STAGE1_HANDOFF_GRACE', 0.35));
     const inHandoffGrace = !!h && h.u < graceU;
@@ -752,6 +759,12 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
       return Number.isFinite(v) ? v! : handAt(name);
     };
     const stage1Valid = contactSource !== 'none' && contacts.length === 2 && !!fb?.feasible;
+    const legacyCommand = {
+      hipL: command.hipL, hipR: command.hipR, kneeL: command.kneeL, kneeR: command.kneeR,
+      footL: [...command.footL] as [number, number, number], footR: [...command.footR] as [number, number, number],
+      footPdL: command.footPdL, footPdR: command.footPdR,
+      trunkFf: [...command.trunkFf] as [number, number, number],
+    };
     if (stage1Valid) {
       const tq = (name: string, axis = 2): number => {
         const i = w.body.dofByName(name, axis);
@@ -912,6 +925,14 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
           t: w.clock, residual: +qpResidual.toFixed(2), fallback: 1,
         };
       }
+      if (num('SQC_STAGE1_QP_CONTACT_ONLY', 0) !== 0) {
+        // QP is contact allocation only; keep Stage1B leg/ankle τ.
+        command.hipL = legacyCommand.hipL; command.hipR = legacyCommand.hipR;
+        command.kneeL = legacyCommand.kneeL; command.kneeR = legacyCommand.kneeR;
+        command.footL = [...legacyCommand.footL]; command.footR = [...legacyCommand.footR];
+        command.footPdL = legacyCommand.footPdL; command.footPdR = legacyCommand.footPdR;
+        command.trunkFf = [...legacyCommand.trunkFf];
+      }
       command.footPdL = null;
       command.footPdR = null;
       command.trunkFf = [tq('spine1'), tq('spine2'), tq('spine3')];
@@ -989,6 +1010,64 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
     const trunkRatio = Math.abs(num('SQC_STAGE1_TRUNK_RATIO', 0.25));
     const trunkBase = -trunkSign * trunkRatio * hipSumFf;
     command.trunkFf = [trunkBase, trunkBase * 0.6, trunkBase * 0.4];
+    // Stage1 upper-body control: trunk/spine PD on the rise qRef, in the same
+    // Stage1 output. This is not a second writer.
+    {
+      const riseRef = (globalThis as { __SQR_RISE_REF?: { qRef?: Float64Array; active?: number } }).__SQR_RISE_REF;
+      const kp = Math.abs(num('SQC_STAGE1_TRUNK_KP', 60));
+      const kd = Math.abs(num('SQC_STAGE1_TRUNK_KD', 6));
+      const taus: number[] = [];
+      for (const name of ['spine1', 'spine2', 'spine3'] as const) {
+        const di = w.body.dofByName(name, 2);
+        if (di < 0) { taus.push(0); continue; }
+        const q = st.q[di] ?? 0;
+        const qd = st.qd[di] ?? 0;
+        const qT = riseRef?.active === 1 && riseRef.qRef && Number.isFinite(riseRef.qRef[di]) ? riseRef.qRef[di]! : 0;
+        taus.push(kp * (qT - q) - kd * qd);
+      }
+      command.trunkFf[0] += taus[0] ?? 0;
+      command.trunkFf[1] += taus[1] ?? 0;
+      command.trunkFf[2] += taus[2] ?? 0;
+      (globalThis as { __SQC_STAGE1_UPPER?: unknown }).__SQC_STAGE1_UPPER = {
+        t: w.clock, kp, kd, tau: taus.map((v) => +v.toFixed(1)),
+        trunk: command.trunkFf.map((v) => +v.toFixed(1)),
+      };
+    }
+    // Stage1C: whole-body ID supplements hip/spine/trunk only.
+    // It must not touch foot/ankle or knee support.
+    if (num('SQC_STAGE1C', 0) !== 0 && target.feasible) {
+      const cs: Array<{ body: number; x: number; y: number; z: number; fx: number; fy: number; fz: number; mx?: number; my?: number; mz?: number }> = [];
+      for (const side of ['l', 'r'] as const) {
+        const body = w.body.indexByKey.get(`foot_${side}`);
+        if (body === undefined) continue;
+        const p = w.body.bodies[body]!.translation();
+        cs.push({
+          body, x: side === 'l' ? target.copL : target.copR, y: p.y,
+          z: side === 'l' ? target.copZL : target.copZR,
+          fx: 0, fy: side === 'l' ? target.fzL : target.fzR, fz: 0,
+        });
+      }
+      if (cs.length === 2) {
+        const wb = computeWholeBodySupportID(w, cs);
+        const jt = (n: string): number => wb.byName.get(n)?.torque ?? 0;
+        const blend = Math.max(0, Math.min(1, num('SQC_STAGE1C_BLEND', 0.5)));
+        const hL = jt('hip_l'), hR = jt('hip_r');
+        const s1 = jt('spine1'), s2 = jt('spine2'), s3 = jt('spine3');
+        command.hipL = command.hipL * (1 - blend) + hL * blend;
+        command.hipR = command.hipR * (1 - blend) + hR * blend;
+        command.trunkFf = [
+          command.trunkFf[0] * (1 - blend) + s1 * blend,
+          command.trunkFf[1] * (1 - blend) + s2 * blend,
+          command.trunkFf[2] * (1 - blend) + s3 * blend,
+        ];
+        (globalThis as { __SQC_STAGE1C?: unknown }).__SQC_STAGE1C = {
+          t: w.clock, blend, idHipL: +hL.toFixed(1), idHipR: +hR.toFixed(1),
+          idSpine: [s1, s2, s3].map((v) => +v.toFixed(1)),
+          outHipL: +command.hipL.toFixed(1), outHipR: +command.hipR.toFixed(1),
+          outTrunk: command.trunkFf.map((v) => +v.toFixed(1)),
+        };
+      }
+    }
   }
   (globalThis as { __SQC_STAGE1_TRUNK?: unknown }).__SQC_STAGE1_TRUNK = {
     t: w.clock, hipL: +command.hipL.toFixed(1), hipR: +command.hipR.toFixed(1),

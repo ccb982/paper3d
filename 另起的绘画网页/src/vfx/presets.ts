@@ -52,7 +52,7 @@ export const PRESETS: PresetDef[] = [
       width: 0.12, softness: 0.5, segments: 48, innerFade: 0.6,
       startSize: 0.15, endSize: 1.6, duration: 0.45, hue: 0.06, alpha: 1,
     },
-    texture: { mode: 'rgba', uv: 'polar', slot: 'auto', tile: 2, gain: 1 },
+    texture: { mode: 'cloud', uv: 'polar', slot: 'auto', tile: 2, gain: 1 },
   },
   {
     id: 'ribbon',
@@ -70,7 +70,7 @@ export const PRESETS: PresetDef[] = [
       length: 1.6, width: 0.18, bend: 0.5, taper: 0.7,
       scroll: 1, life: 0.8, hue: 0.55, alpha: 0.9,
     },
-    texture: { mode: 'rgba', uv: 'length', slot: 'auto', tile: 1, gain: 1 },
+    texture: { mode: 'cloud', uv: 'length', slot: 'auto', tile: 1, gain: 1 },
   },
   {
     id: 'smoke',
@@ -88,7 +88,7 @@ export const PRESETS: PresetDef[] = [
       density: 0.7, rise: 0.8, spread: 1, swirl: 0.35,
       dissipation: 0.6, life: 1.4, hue: 0.58, alpha: 0.7,
     },
-    texture: { mode: 'ftx', uv: 'planar', slot: 'auto', tile: 1, gain: 1 },
+    texture: { mode: 'cloud', uv: 'planar', slot: 'auto', tile: 1, gain: 1 },
   },
   {
     id: 'spark',
@@ -107,7 +107,7 @@ export const PRESETS: PresetDef[] = [
       count: 24, speed: 6, spread: 300, gravity: 9, drag: 0.1,
       streak: 0.06, life: 0.7, hue: 0.09, alpha: 1,
     },
-    texture: { mode: 'rgba', uv: 'instance', slot: 'auto', tile: 1, gain: 1 },
+    texture: { mode: 'cloud', uv: 'instance', slot: 'auto', tile: 1, gain: 1 },
   },
   {
     id: 'decal',
@@ -122,7 +122,7 @@ export const PRESETS: PresetDef[] = [
     defaults: {
       radius: 1.2, grow: 0.6, fade: 0.8, life: 1.2, hue: 0.05, alpha: 0.8,
     },
-    texture: { mode: 'ftx', uv: 'planar', slot: 'auto', tile: 1, gain: 1 },
+    texture: { mode: 'cloud', uv: 'planar', slot: 'auto', tile: 1, gain: 1 },
   },
 ];
 
