@@ -7,6 +7,8 @@
 //
 // 本文件只放数据（参数定义 + 默认值 + 本地持久化），不含绘制。
 
+import type { NodeTexture } from './model';
+
 export type PresetId = 'ring' | 'ribbon' | 'smoke' | 'spark' | 'decal';
 
 export interface PresetParamDef {
@@ -23,6 +25,8 @@ export interface PresetDef {
   desc: string;
   params: PresetParamDef[];
   defaults: Record<string, number>;
+  /** 纹理通道默认值（文档 §27.8-2：环/条带 rgba，烟雾/灼烧 ftx，火花 rgba） */
+  texture: NodeTexture;
 }
 
 const HUE: PresetParamDef = { key: 'hue', label: '色相', min: 0, max: 1, step: 0.01 };
@@ -48,6 +52,7 @@ export const PRESETS: PresetDef[] = [
       width: 0.12, softness: 0.5, segments: 48, innerFade: 0.6,
       startSize: 0.15, endSize: 1.6, duration: 0.45, hue: 0.06, alpha: 1,
     },
+    texture: { mode: 'rgba', uv: 'polar', slot: 'auto', tile: 2, gain: 1 },
   },
   {
     id: 'ribbon',
@@ -65,6 +70,7 @@ export const PRESETS: PresetDef[] = [
       length: 1.6, width: 0.18, bend: 0.5, taper: 0.7,
       scroll: 1, life: 0.8, hue: 0.55, alpha: 0.9,
     },
+    texture: { mode: 'rgba', uv: 'length', slot: 'auto', tile: 1, gain: 1 },
   },
   {
     id: 'smoke',
@@ -82,6 +88,7 @@ export const PRESETS: PresetDef[] = [
       density: 0.7, rise: 0.8, spread: 1, swirl: 0.35,
       dissipation: 0.6, life: 1.4, hue: 0.58, alpha: 0.7,
     },
+    texture: { mode: 'ftx', uv: 'planar', slot: 'auto', tile: 1, gain: 1 },
   },
   {
     id: 'spark',
@@ -100,6 +107,7 @@ export const PRESETS: PresetDef[] = [
       count: 24, speed: 6, spread: 300, gravity: 9, drag: 0.1,
       streak: 0.06, life: 0.7, hue: 0.09, alpha: 1,
     },
+    texture: { mode: 'rgba', uv: 'instance', slot: 'auto', tile: 1, gain: 1 },
   },
   {
     id: 'decal',
@@ -114,6 +122,7 @@ export const PRESETS: PresetDef[] = [
     defaults: {
       radius: 1.2, grow: 0.6, fade: 0.8, life: 1.2, hue: 0.05, alpha: 0.8,
     },
+    texture: { mode: 'ftx', uv: 'planar', slot: 'auto', tile: 1, gain: 1 },
   },
 ];
 
@@ -153,4 +162,44 @@ export function savePresetValues(values: PresetValues): void {
 
 export function resetPresetValue(id: PresetId): Record<string, number> {
   return defaultsFor(id);
+}
+
+// ---------------- 纹理通道（持久化，与参数分开存） ----------------
+
+const TEX_KEY = 'vfx-preset-tex-v1';
+
+export type PresetTextures = Partial<Record<PresetId, NodeTexture>>;
+
+function defaultTextureFor(id: PresetId): NodeTexture {
+  return { ...(PRESETS.find(p => p.id === id)?.texture ?? {
+    mode: 'none', uv: 'planar', slot: null, tile: 1, gain: 1,
+  }) };
+}
+
+/** 读取本地纹理绑定（缺失的预设用默认值补齐） */
+export function loadPresetTextures(): Record<PresetId, NodeTexture> {
+  let stored: PresetTextures = {};
+  try {
+    const raw = localStorage.getItem(TEX_KEY);
+    if (raw) stored = JSON.parse(raw) as PresetTextures;
+  } catch {
+    stored = {};
+  }
+  const out = {} as Record<PresetId, NodeTexture>;
+  for (const p of PRESETS) {
+    out[p.id] = { ...defaultTextureFor(p.id), ...(stored[p.id] ?? {}) };
+  }
+  return out;
+}
+
+export function savePresetTextures(values: Record<PresetId, NodeTexture>): void {
+  try {
+    localStorage.setItem(TEX_KEY, JSON.stringify(values));
+  } catch {
+    // 存储失败不阻塞编辑
+  }
+}
+
+export function resetPresetTexture(id: PresetId): NodeTexture {
+  return defaultTextureFor(id);
 }

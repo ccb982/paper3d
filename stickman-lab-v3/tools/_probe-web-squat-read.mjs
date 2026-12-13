@@ -115,6 +115,7 @@ const pick = () => {
     proposeDbg: g.__SQC_STAGE1_PROPOSE_DBG ?? null,
     controlBus: g.__SQC_CONTROL_BUS ?? null,
     squatFrameEntry: g.__SQC_SQUATFRAME_ENTRY ?? null,
+    trace: g.__SQC_TRACE ?? null,
     cmdRate: g.__SQC_STAGE1_CMD_RATE ?? null,
     dyn1: g.__SQC_STAGE1_DYNAMIC ?? null,
     fzBudget: g.__FZ_BUDGET ?? null,
@@ -172,6 +173,7 @@ while (Date.now() - start < DURATION) {
     if (s.targetFz) console.log(`TFZ W=${wall.toFixed(2)} ${JSON.stringify(s.targetFz)}`);
     if (s.proposeDbg) console.log(`PROP W=${wall.toFixed(2)} ${JSON.stringify(s.proposeDbg)} bus=${JSON.stringify(s.controlBus)}`);
     if (s.squatFrameEntry) console.log(`SF W=${wall.toFixed(2)} ${JSON.stringify(s.squatFrameEntry)}`);
+    if (s.trace) console.log(`TRACE W=${wall.toFixed(2)} ${JSON.stringify(s.trace.slice(-18))}`);
     if (s.pdCmd) console.log(`PD W=${wall.toFixed(2)} footL=${JSON.stringify(s.pdCmd['foot_l/2'])} footR=${JSON.stringify(s.pdCmd['foot_r/2'])}`);
     if (s.cmdRate) console.log(`RATE W=${wall.toFixed(2)} ${JSON.stringify(s.cmdRate)}`);
     if (s.dyn1) console.log(`DYN W=${wall.toFixed(2)} ${JSON.stringify(s.dyn1)}`);

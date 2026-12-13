@@ -585,7 +585,8 @@ export class Drive {
         // Rise owns support DOFs even when Stage1 is temporarily invalid (stage1.hold).
         const riseActive = (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE === 1
           || !!((globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD)
-          || !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF);
+          || !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF)
+          || !!((globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE);
         const st1Owned = riseActive && (/^(hip|knee|foot|ankle)_/.test(d.name) || (/^(spine|neck)/.test(d.name) && d.axis === 2));
         if (!st1Owned && tauOut !== 0) this.executor.addTorque(i, tauOut);
       }

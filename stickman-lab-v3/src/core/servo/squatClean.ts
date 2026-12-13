@@ -733,10 +733,11 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   updateStage0(w, ctl);
   const st0 = getStage0(w, ctl);
   const stage1 = stage1Frame(w, st0, w.sk.massTotal, fzBudget);
-  const stage1Cmd = stage1.target.feasible
-    ? buildPdSupportFeedforward(w, st0, stage1.target, stage1.plan)
-    : emptyPdSupportFeedforward();
-  const useStage1 = stage1Cmd.valid;
+  // This is the old servo copy. It must never run Stage1: Stage1 belongs to
+  // RiseCommand (riseServo). Keeping this build alive made the duplicate
+  // servo/squatClean write -214..-235 before RiseCommand even started.
+  const stage1Cmd = emptyPdSupportFeedforward();
+  const useStage1 = false;
   (globalThis as { __SQC_USE_STAGE1?: unknown }).__SQC_USE_STAGE1 = {
     valid: stage1Cmd.valid ? 1 : 0,
     use: useStage1 ? 1 : 0,

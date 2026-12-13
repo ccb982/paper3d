@@ -1,15 +1,22 @@
 // ============================================================
-// PresetPanel —— 主页面「特效预设库」（环 / 条带尾气 / 火花 / 地面灼烧）
+// PresetPanel —— 主页面「特效预设库」（环 / 条带尾气 / 烟雾 / 火花 / 地面灼烧）
 // ============================================================
-// 对应文档 §26.1 / §26.2：基础页面负责维护类型预设，
+// 对应文档 §26.1 / §26.2 / §27.8：基础页面维护类型预设，
 // 新页面（VfxEditor）把它们当节点模板使用。
-// 本面板只做参数编辑 + 2D 预览 + 本地持久化，不产出运行时资产。
-// 绘制函数已抽到 previewDraw.ts，供右侧大预览复用（含纹理贴图）。
+//
+// v0.9 变更：
+//   · 预览从 Canvas2D 换成 GPU（preview/PreviewRenderer）：真的跑 FTX 双通道解算；
+//   · 新增「纹理」小节：mode（无 / 解码色 / FTX 双通道）+ 来源图层 + 平铺 + 增益，
+//     解决"不知道怎么给我的 ftx 纹理"——选来源图层即可，UV 由 type 决定。
 
-import { useEffect, useRef, useState } from 'react';
-import { drawPreset } from './previewDraw';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useAppStore } from '../stores/useAppStore';
+import { PreviewRenderer } from './preview/PreviewRenderer';
+import { getFtxTextures, listTextureSlots } from './texturePool';
+import type { NodeTexture, TexMode } from './model';
 import {
   loadPresetValues, savePresetValues, resetPresetValue,
+  loadPresetTextures, savePresetTextures, resetPresetTexture,
   PRESETS,
   type PresetId, type PresetValues,
 } from './presets';
@@ -22,6 +29,17 @@ const BTN: React.CSSProperties = {
 const LABEL: React.CSSProperties = {
   display: 'flex', justifyContent: 'space-between', alignItems: 'center',
   fontSize: '12px', color: '#aaa', marginTop: '6px',
+};
+
+const CHIP: React.CSSProperties = {
+  padding: '3px 8px', borderRadius: '4px', border: 'none', cursor: 'pointer',
+  fontSize: '11px', background: '#2d2d44', color: '#ddd',
+};
+
+const MODE_LABEL: Record<TexMode, string> = {
+  none: '无纹理',
+  rgba: '解码色',
+  ftx: 'FTX 双通道',
 };
 
 interface PresetPanelProps {
@@ -41,10 +59,35 @@ export function PresetPanel({
   const [activeState, setActiveState] = useState<PresetId>('ring');
   const active = activeProp ?? activeState;
   const [values, setValues] = useState<PresetValues>(() => loadPresetValues());
+  const [textures, setTextures] = useState<Record<PresetId, NodeTexture>>(() => loadPresetTextures());
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const rendererRef = useRef<PreviewRenderer | null>(null);
+
+  const frameDataMap = useAppStore(s => s.frameDataMap);
+  const layers = useAppStore(s => s.layers);
+  const activeLayerId = useAppStore(s => s.activeLayerId);
 
   const preset = PRESETS.find(p => p.id === active)!;
   const current = values[active] ?? preset.defaults;
+  const texCfg = textures[active] ?? preset.texture;
+
+  const slots = useMemo(
+    () => listTextureSlots(frameDataMap, layers.map(l => ({ id: l.id, name: l.name }))),
+    [frameDataMap, layers],
+  );
+
+  /** 解析纹理槽：'auto' = 当前激活图层 → 退化为第一个有纹理的图层 */
+  const resolvedSlot = useMemo(() => {
+    if (texCfg.slot === null) return null;
+    if (texCfg.slot !== 'auto') return texCfg.slot;
+    if (activeLayerId && frameDataMap[activeLayerId]) return activeLayerId;
+    return slots[0]?.id ?? null;
+  }, [texCfg.slot, activeLayerId, frameDataMap, slots]);
+
+  const ftxTex = useMemo(
+    () => (resolvedSlot ? getFtxTextures(resolvedSlot, frameDataMap[resolvedSlot]) : null),
+    [resolvedSlot, frameDataMap],
+  );
 
   const setParam = (key: string, v: number) => {
     setValues(prev => {
@@ -57,30 +100,65 @@ export function PresetPanel({
     });
   };
 
+  const setTex = (patch: Partial<NodeTexture>) => {
+    setTextures(prev => {
+      const next = { ...prev, [active]: { ...(prev[active] ?? preset.texture), ...patch } };
+      savePresetTextures(next);
+      return next;
+    });
+  };
+
   const resetActive = () => {
     setValues(prev => {
       const next: PresetValues = { ...prev, [active]: resetPresetValue(active) };
       savePresetValues(next);
       return next;
     });
+    setTextures(prev => {
+      const next = { ...prev, [active]: resetPresetTexture(active) };
+      savePresetTextures(next);
+      return next;
+    });
   };
 
-  // 预览循环
+  // 渲染循环（参数/纹理走 ref，改滑块不重建渲染器）
+  const currentRef = useRef(current);
+  currentRef.current = current;
+  const texRef = useRef({ mode: texCfg.mode, tex: ftxTex, tile: texCfg.tile, gain: texCfg.gain });
+  texRef.current = { mode: texCfg.mode, tex: ftxTex, tile: texCfg.tile, gain: texCfg.gain };
+  const activeRef = useRef(active);
+  activeRef.current = active;
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    const renderer = new PreviewRenderer(canvas);
+    rendererRef.current = renderer;
+
+    const resize = () => {
+      const rect = canvas.getBoundingClientRect();
+      renderer.setSize(Math.max(1, rect.width), Math.max(1, rect.height));
+    };
+    resize();
+    const ro = new ResizeObserver(resize);
+    ro.observe(canvas);
+
     let raf = 0;
     const start = performance.now();
     const tick = (now: number) => {
       const time = (now - start) / 1000;
-      drawPreset(ctx, canvas.width, canvas.height, active, current, time);
+      renderer.render(activeRef.current, currentRef.current, time, texRef.current);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [active, current]);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      renderer.dispose();
+      rendererRef.current = null;
+    };
+  }, []);
 
   const open = embedded || showPanel;
   return (
@@ -94,7 +172,7 @@ export function PresetPanel({
         </div>
       )}
       <p style={{ fontSize: '11px', color: '#888', marginTop: '4px' }}>
-        环 / 条带尾气 / 火花 / 地面灼烧；参数会保存，供新页面装配时使用
+        环 / 条带尾气 / 烟雾 / 火花 / 地面灼烧；参数与纹理绑定会保存
       </p>
 
       {open && (
@@ -121,14 +199,13 @@ export function PresetPanel({
           <div
             style={{ position: 'relative', marginTop: '8px' }}
             onClick={() => onOpenPreview?.(active)}
-            title={onOpenPreview ? '点击在右侧大区域预览（自动复用当前纹理）' : undefined}
+            title={onOpenPreview ? '点击在右侧大区域预览' : undefined}
           >
             <canvas
               ref={canvasRef}
-              width={260}
-              height={180}
               style={{
-                width: '100%', background: '#12121f', borderRadius: '4px',
+                width: '100%', height: '150px', display: 'block',
+                background: '#12121f', borderRadius: '4px',
                 border: '1px solid #333',
                 cursor: onOpenPreview ? 'zoom-in' : 'default',
               }}
@@ -144,7 +221,91 @@ export function PresetPanel({
 
           <p style={{ fontSize: '11px', color: '#666', margin: '6px 0 0' }}>{preset.desc}</p>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '4px' }}>
+          {/* ---------- 纹理通道 ---------- */}
+          <div style={{ marginTop: '8px', borderTop: '1px solid #333', paddingTop: '6px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: '12px', color: '#8fd6ff' }}>纹理</strong>
+              <span style={{ fontSize: '10px', color: '#666' }}>UV 由类型决定：{texCfg.uv}</span>
+            </div>
+
+            <div style={{ display: 'flex', gap: '4px', marginTop: '6px', flexWrap: 'wrap' }}>
+              {(['none', 'rgba', 'ftx'] as TexMode[]).map(m => (
+                <button
+                  key={m}
+                  style={{
+                    ...CHIP,
+                    background: texCfg.mode === m ? '#00b894' : '#2d2d44',
+                    color: texCfg.mode === m ? '#111' : '#ddd',
+                  }}
+                  onClick={() => setTex({ mode: m })}
+                  title={m === 'ftx'
+                    ? 'base(HSL) + residual 两采样，与游戏 FTXQuad 同一段 GLSL 解算'
+                    : m === 'rgba' ? '1 采样：用已解码的显示色，不再解算残差' : '纯几何 / 程序化，零采样'}
+                >
+                  {MODE_LABEL[m]}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ ...LABEL, marginTop: '8px' }}>
+              <span>来源图层</span>
+              <select
+                value={texCfg.slot ?? ''}
+                onChange={e => setTex({ slot: e.target.value === '' ? null : e.target.value })}
+                style={{
+                  flex: 1, marginLeft: '8px', background: '#1c1c2a', color: '#ddd',
+                  border: '1px solid #333', borderRadius: '3px', fontSize: '11px', padding: '2px 4px',
+                }}
+              >
+                <option value="auto">自动（当前图层）</option>
+                <option value="">不绑定</option>
+                {slots.map(s => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}{s.hasFtx ? '' : '（无残差）'}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {slots.length === 0 && (
+              <p style={{ fontSize: '10px', color: '#e17055', margin: '6px 0 0', lineHeight: 1.6 }}>
+                还没有可用的帧纹理：先在图层里导入/绘制并完成区域绑定，
+                面板会自动列出可选图层。
+              </p>
+            )}
+
+            <div style={LABEL}>
+              <span>平铺</span>
+              <input
+                type="range" min={1} max={4} step={0.5}
+                value={texCfg.tile}
+                style={{ flex: 1, margin: '0 6px' }}
+                onChange={e => setTex({ tile: parseFloat(e.target.value) })}
+              />
+              <span style={{ width: '30px', textAlign: 'right', color: '#888' }}>{texCfg.tile}</span>
+            </div>
+
+            <div style={LABEL}>
+              <span>增益</span>
+              <input
+                type="range" min={0} max={2} step={0.05}
+                value={texCfg.gain}
+                style={{ flex: 1, margin: '0 6px' }}
+                onChange={e => setTex({ gain: parseFloat(e.target.value) })}
+              />
+              <span style={{ width: '30px', textAlign: 'right', color: '#888' }}>{texCfg.gain.toFixed(2)}</span>
+            </div>
+
+            <p style={{ fontSize: '10px', color: '#666', margin: '6px 0 0', lineHeight: 1.5 }}>
+              {texCfg.mode === 'ftx'
+                ? `FTX：base HSL + 残差合成（${ftxTex?.frame?.base ? '已就绪' : '缺 base'} / ${ftxTex?.frame?.residual ? '残差就绪' : '缺残差'}）`
+                : texCfg.mode === 'rgba'
+                  ? `解码色：1 采样（${ftxTex?.color ? '已就绪' : '该图层无显示色'}）`
+                  : '纯几何：环/灼烧为片元 SDF，烟/火花为程序化着色'}
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '6px' }}>
             <button style={{ ...BTN, background: '#444', padding: '2px 8px', fontSize: '11px' }} onClick={resetActive}>
               重置参数
             </button>

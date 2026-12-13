@@ -292,7 +292,10 @@ export class ControlModule {
     const riseHandoff = (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF;
     const riseDone = (globalThis as { __SQC_RISE_CMD?: { done?: number } }).__SQC_RISE_CMD?.done === 1;
     // handoff 还是入口；纯蹲下启动时会在 SquatRuntime.start 清空，避免残留污染。
-    const squatRiseMode = !!riseHandoff && !riseDone && baseState() === 'squat';
+    const autoRiseNow = !!((globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE);
+    // Enter the single RiseCommand on handoff OR auto-rise intent, before the
+    // old passive/PD has time to inject -400 into the hip.
+    const squatRiseMode = (!!riseHandoff || autoRiseNow) && !riseDone && baseState() === 'squat';
     (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE = squatRiseMode ? 1 : 0;
     const squatMode = baseState() === 'squat';
     if (squatRiseMode && !this.prevSquatRiseMode) {
@@ -505,7 +508,7 @@ export class ControlModule {
         'squat.upperBase', 'squat.upperRighting', 'squat.spinePair', 'squat.hip0', 'squat.hip1', 'squat.hip2', 'squat.knee0', 'squat.knee1', 'squat.knee2',
         'squat.footPosture', 'muscle.foot0', 'muscle.foot1', 'muscle.foot2',
         'stage1.hip2', 'stage1.knee2', 'stage1.foot0', 'stage1.foot1', 'stage1.foot2',
-        'stage1.upperBase', 'stage2.upperRighting', 'stage2.spinePair',
+        'stage1.upperBase', 'stage1.hold', 'stage2.upperRighting', 'stage2.spinePair',
       ]);
       // rise 段直接用蹲下伺服的支撑写手；不再是独立 rise Stage1。
       const RISE_SUPPORT_WRITERS = new Set([
@@ -532,7 +535,9 @@ export class ControlModule {
       // proposals are deleted here, regardless of Stage1 valid/invalid.
       const riseOwnedNow = (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE === 1
         || !!((globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD)
-        || !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF);
+        || !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF)
+        || !!((globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE);
+      const traceCtl = (globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE ?? ((globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE = []);
       const proposals = proposalsRaw.filter((p) => {
         const d = this.world.body.dofs[p.dof];
         if (!d) return true;
@@ -556,6 +561,14 @@ export class ControlModule {
         if (!cur || p.pri >= cur.pri) best.set(k, p);
       }
       const list = [...best.values()].sort((a, b) => a.pri - b.pri);
+      traceCtl.push({
+        t: +this.world.clock.toFixed(3), stage: 'control',
+        raw: proposalsRaw.length, rawStage1: proposalsRaw.filter((p) => (p.src ?? '').startsWith('stage1.')).length,
+        filtered: proposals.length, filteredStage1: proposals.filter((p) => (p.src ?? '').startsWith('stage1.')).length,
+        list: list.length, listStage1: list.filter((p) => (p.src ?? '').startsWith('stage1.')).length,
+        riseOwned: riseOwnedNow ? 1 : 0,
+      });
+      if (traceCtl.length > 300) traceCtl.shift();
       {
         const audit: Record<string, string> = {};
         const all: Record<string, string[]> = {};

@@ -96,7 +96,8 @@ export class SquatRuntime {
     if (this.court?.released && this.squatHoldT < 0) this.squatHoldT = w.clock;
     const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
     if (this.court && !this.autoRise && this.squatHoldT >= 0 && env.SQC_AUTO_RISE_ENABLE !== '0') {
-      const autoT = Math.max(0.1, Number(env.SQC_AUTO_RISE_T ?? 0.2));
+      const forceRiseNow = String(env.SQR_FORCE_RISE ?? '0') === '1';
+      const autoT = forceRiseNow ? 0 : Math.max(0.1, Number(env.SQC_AUTO_RISE_T ?? 0.2));
       if (w.clock - this.squatHoldT >= autoT) {
         // 交接只看抓地/稳定是否成立：双脚有载荷、下肢速度收敛，不按时间硬切进起立。
         const minFz = Math.max(5, Number(env.SQR_RISE_MIN_FZ ?? 30));
@@ -119,7 +120,7 @@ export class SquatRuntime {
         else this.riseReadySince = -1;
         const readyHold = Math.max(0.02, Number(env.SQR_RISE_READY_HOLD ?? 0.10));
         const readyNow = ready && this.riseReadySince >= 0 && w.clock - this.riseReadySince >= readyHold;
-        const forceRise = String(env.SQR_FORCE_RISE ?? '0') === '1';
+        const forceRise = forceRiseNow;
         (globalThis as { __SQC_RISE_WAIT?: unknown }).__SQC_RISE_WAIT = {
           t: +w.clock.toFixed(3), fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0),
           velMax: +velMax.toFixed(2), gripOk: gripOk ? 1 : 0, gripL: feet[0]?.gripState ?? '-', gripR: feet[1]?.gripState ?? '-',

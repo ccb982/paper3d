@@ -763,6 +763,11 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   const stage1Cmd = stage1.target.feasible
     ? buildPdSupportFeedforward(w, st0, stage1.target, stage1.plan)
     : emptyPdSupportFeedforward();
+  {
+    const tr = (globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE ?? ((globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE = []);
+    tr.push({ t: +w.clock.toFixed(3), stage: 'squat-publish', valid: stage1Cmd.valid ? 1 : 0, hipL: +stage1Cmd.hipL.toFixed(1), footL: +stage1Cmd.footL[2].toFixed(1), targetFeasible: stage1.target.feasible ? 1 : 0 });
+    if (tr.length > 300) tr.shift();
+  }
   (globalThis as { __SQC_STAGE1_CMD?: unknown }).__SQC_STAGE1_CMD = {
     t: w.clock, valid: stage1Cmd.valid ? 1 : 0,
     hipL: stage1Cmd.hipL, hipR: stage1Cmd.hipR,

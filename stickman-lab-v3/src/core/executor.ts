@@ -254,7 +254,8 @@ export class Executor {
       const riseOwned = !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF);
       const riseActive = (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE === 1
         || !!((globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD)
-        || !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF);
+        || !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF)
+        || !!((globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE);
       // Rise owns support DOFs from the first rise frame, even before Stage1 is valid.
       const stage1OwnedDof = (riseActive || stage1Use || riseOwned) && (/^(hip_|knee_|foot_|ankle_|spine|neck)_/.test(d.name) && d.axis === 2);
       if (stage1OwnedDof) { l.pair = 0; l.passive = 0; l.external = 0; t = l.cmd; }
@@ -271,6 +272,11 @@ export class Executor {
       if (/^(hip|knee|foot|ankle|spine|neck)_/.test(d.name) && d.axis === 2) {
         const gd = globalThis as { __SQC_EXEC_DETAIL?: Record<string, unknown> };
         gd.__SQC_EXEC_DETAIL = gd.__SQC_EXEC_DETAIL ?? {};
+        if (d.name === 'hip_l' && d.axis === 2) {
+          const tr = (globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE ?? ((globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE = []);
+          tr.push({ t: -1, stage: 'executor', cmd: +l.cmd.toFixed(1), applied: +l.applied.toFixed(1), stage1Own: stage1OwnedDof ? 1 : 0, pair: +(l.pair ?? 0).toFixed(1) });
+          if (tr.length > 300) tr.shift();
+        }
         gd.__SQC_EXEC_DETAIL[`${d.name}/${d.axis}`] = {
           cmd: +l.cmd.toFixed(2), prePair: +(l.cmd - (l.pair ?? 0)).toFixed(2),
           pair: +(l.pair ?? 0).toFixed(2), passive: +(l.passive ?? 0).toFixed(2),

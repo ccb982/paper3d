@@ -319,15 +319,29 @@ export class RiseCommand implements LowerBodyCommand {
     // Stage1 command is published by riseServo/squatClean in this same step.
     // Emit it here (before control merge) as the single support writer.
     const stg = (globalThis as { __SQC_STAGE1_CMD?: {
-      valid?: number; hipL?: number; hipR?: number; kneeL?: number; kneeR?: number;
+      t?: number; valid?: number; hipL?: number; hipR?: number; kneeL?: number; kneeR?: number;
       footL?: number; footR?: number; trunk?: number[];
     } }).__SQC_STAGE1_CMD;
+    // A stale stage1Cmd from a previous frame is worse than no command: it can inject
+    // the -178/+71 hip spike after the feet have already lost contact.
+    const stgFresh = !!stg && Number.isFinite(stg.t) && Math.abs((stg.t ?? -1) - ctx.world.clock) <= Math.max(1e-4, ctx.dt * 1.5);
+    // First Stage1 frames must not be asymmetrically twisted. The QP once produced
+    // hip L=-66.5 R=+66.5 in one frame, which killed both feet immediately.
+    const mgSym = Math.max(1, ctx.world.sk.massTotal * 9.81);
+    const hL = stg?.hipL ?? 0, hR = stg?.hipR ?? 0;
+    const stgSym = hL * hR >= 0 && Math.abs(hL - hR) <= 0.18 * mgSym;
+    const stgUse = stg?.valid === 1 && stgFresh && stgSym;
     const put = (name: string, tau: number, src: string): void => {
       const di = body.dofByName(name, 2);
       if (di < 0 || !Number.isFinite(tau) || Math.abs(tau) < 1e-9) return;
       propose({ dof: di, kind: 'ext', pri: PRI.direct, channel: 'support', tau, src });
     };
-    if (stg?.valid === 1) {
+    {
+      const tr = (globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE ?? ((globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE = []);
+      tr.push({ t: +ctx.world.clock.toFixed(3), stage: 'rise-cmd', valid: stg?.valid ?? -1, fresh: stgFresh ? 1 : 0, sym: stgSym ? 1 : 0, stgT: stg?.t ?? null, hipL: stg?.hipL ?? null, hipR: stg?.hipR ?? null, footL: stg?.footL ?? null, propLen: (globalThis as { __SQC_PROP_LEN?: () => number }).__SQC_PROP_LEN?.() ?? null });
+      if (tr.length > 300) tr.shift();
+    }
+    if (stgUse) {
       put('hip_l', stg.hipL ?? 0, 'stage1.hip2');
       put('hip_r', stg.hipR ?? 0, 'stage1.hip2');
       put('knee_l', stg.kneeL ?? 0, 'stage1.knee2');
@@ -349,7 +363,13 @@ export class RiseCommand implements LowerBodyCommand {
         if (!Number.isFinite(tau) || Math.abs(tau) < 1e-9) return;
         propose({ dof: di, kind: 'ext', pri: PRI.direct, channel: 'support', tau, src: 'stage1.hold' });
       };
-      for (const n of ['hip_l', 'hip_r', 'knee_l', 'knee_r', 'foot_l', 'foot_r', 'spine1', 'spine2', 'spine3']) putHold(n);
+      let nHold = 0;
+      for (const n of ['hip_l', 'hip_r', 'knee_l', 'knee_r', 'foot_l', 'foot_r', 'spine1', 'spine2', 'spine3']) { putHold(n); nHold++; }
+      {
+        const tr = (globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE ?? ((globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE = []);
+        tr.push({ t: +ctx.world.clock.toFixed(3), stage: 'rise-hold', hasHand: !!hand, appliedLen: hand?.applied?.length ?? 0, nHold, hipApplied: hand?.applied ? +(hand.applied[body.dofByName('hip_l', 2)] ?? 0).toFixed(1) : null });
+        if (tr.length > 300) tr.shift();
+      }
       (globalThis as { __SQC_STAGE1_HOLD?: unknown }).__SQC_STAGE1_HOLD = { t: ctx.world.clock, reason: 'stage1-invalid' };
     }
     // 把 rise 的姿态参考交给 riseServo；支撑/姿态共用同一套 qRef。

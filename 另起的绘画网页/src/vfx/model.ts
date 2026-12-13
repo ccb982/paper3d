@@ -100,6 +100,33 @@ export interface VfxAtom {
   tex: VfxAtomTex;
 }
 
+// ---------------- 纹理通道（文档 §27.2 / §27.6） ----------------
+
+/** 纹理通道：none = 纯几何零采样；rgba = 1 采样；ftx = base+residual 两采样 */
+export type TexMode = 'none' | 'rgba' | 'ftx';
+
+/** UV 生成方式：由 type 决定（§27.3），纹理只负责"长什么样" */
+export type UvMode = 'auto' | 'polar' | 'length' | 'instance' | 'planar';
+
+/** 节点的纹理通道（预设级默认值，装配时可覆盖） */
+export interface NodeTexture {
+  mode: TexMode;
+  uv: UvMode;
+  /** 纹理槽：'auto' = 当前激活图层；null/undefined = 不绑定 */
+  slot: 'auto' | string | null;
+  /** UV 平铺次数 */
+  tile: number;
+  /** 纹理增益（ftx 走残差增益，rgba 走 alpha 强度） */
+  gain: number;
+}
+
+/** type → 默认 UV（文档 §27.6 的 DEFAULT_UV） */
+export const DEFAULT_UV: Record<NodeType, UvMode> = {
+  ring: 'polar', ribbon: 'length', lightning: 'length',
+  spark: 'instance', debris: 'instance',
+  sheet: 'planar', decal: 'planar', smoke: 'planar', flash: 'planar',
+};
+
 // ---------------- 预设（编辑器内部，不导出） ----------------
 
 export interface VfxPreset {

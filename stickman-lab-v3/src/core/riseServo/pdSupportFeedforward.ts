@@ -630,7 +630,9 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
       spine: command.trunkFf.map((v) => +v.toFixed(1)),
     };
   }
-  const wbSupportOn = num('SQC_STAGE1_WB_SUPPORT', 1) !== 0;
+  // Default Stage1B is the proven per-leg support path (solveStaticLegTorques/
+  // support6dTau + ankle/foot PD). The QP/full path remains opt-in for experiments.
+  const wbSupportOn = num('SQC_STAGE1_WB_SUPPORT', 0) !== 0;
   if (wbSupportOn) {
     const actualFootOk = (f: typeof st.feet[number]): boolean => f.contact && f.state !== 'airborne' && f.fz > 1;
     const domains: ContactFootDomain[] = st.feet.map((f) => {
@@ -992,6 +994,18 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
     t: w.clock, hipL: +command.hipL.toFixed(1), hipR: +command.hipR.toFixed(1),
     hipSum: +(command.hipL + command.hipR).toFixed(1), trunk: command.trunkFf.map((v) => +v.toFixed(1)),
   };
+  // Stage1 must never hand the executor a single-frame 178Nm hip spike while
+  // the support controller is still proving itself. Clamp to STS support scale.
+  {
+    const mass = Math.max(1, w.sk.massTotal);
+    const cap = (npk: number, d0: number): number => mass * Math.abs(num('SQC_STAGE1_HARD_CAP_NPK', npk));
+    command.hipL = Math.max(-cap(0.95, 0), Math.min(cap(0.95, 0), command.hipL));
+    command.hipR = Math.max(-cap(0.95, 0), Math.min(cap(0.95, 0), command.hipR));
+    command.kneeL = Math.max(-cap(0.8, 0), Math.min(cap(0.8, 0), command.kneeL));
+    command.kneeR = Math.max(-cap(0.8, 0), Math.min(cap(0.8, 0), command.kneeR));
+    command.footL[2] = Math.max(-cap(0.35, 0), Math.min(cap(0.35, 0), command.footL[2]));
+    command.footR[2] = Math.max(-cap(0.35, 0), Math.min(cap(0.35, 0), command.footR[2]));
+  }
   // Airborne foot must not keep an ankle feedforward/PD pushing into the air.
   // This is the foot that the user sees "bouncing"; contact is the only source of ankle force.
   for (const side of ['l', 'r'] as const) {

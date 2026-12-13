@@ -11,8 +11,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../stores/useAppStore';
-import { PRESETS, loadPresetValues, type PresetId } from './presets';
-import { drawPreset } from './previewDraw';
+import { PRESETS, loadPresetValues, loadPresetTextures, type PresetId } from './presets';
+import { PreviewRenderer } from './preview/PreviewRenderer';
+import { getFtxTextures } from './texturePool';
 import { hslToRgb01 } from './model';
 import {
   generateVariant, randomSeed, shapeSeed, tickVariant, variantDuration,
@@ -86,9 +87,12 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const glCanvasRef = useRef<HTMLCanvasElement>(null);
+  const glRendererRef = useRef<PreviewRenderer | null>(null);
   const texCache = useRef(new Map<ImageData, HTMLCanvasElement>());
   const elapsedRef = useRef(0);
   const presetValuesRef = useRef(loadPresetValues());
+  const presetTexRef = useRef(loadPresetTextures());
   const lastReadRef = useRef(0);
 
   /** ImageData → canvas（带缓存，避免每帧 putImageData） */
@@ -111,22 +115,6 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
     const img = fd.boundResidualTexture ?? fd.boundBaseTexture ?? fd.residualTexture ?? fd.baseTexture;
     return img ? toCanvas(img) : null;
   };
-
-  /** 预设模式：当前图层纹理 → 任一图层纹理 → 画布快照 */
-  const stageTexture = useMemo(() => {
-    if (!useTexture) return null;
-    const order = [
-      ...(activeLayerId ? [activeLayerId] : []),
-      ...Object.keys(frameDataMap),
-    ];
-    for (const id of order) {
-      const fd = frameDataMap[id];
-      if (!fd) continue;
-      const img = fd.boundResidualTexture ?? fd.boundBaseTexture ?? fd.residualTexture ?? fd.baseTexture;
-      if (img) return toCanvas(img);
-    }
-    return snapshot ?? null;
-  }, [useTexture, activeLayerId, frameDataMap, snapshot]);
 
   const layerShapes = useMemo(() => {
     return layers
@@ -203,9 +191,6 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
     const totalShapeTime = defs.length > 0
       ? Math.max(...defs.map(d => variantDuration(d))) + 0.6
       : 1;
-    const presetParams = presetValuesRef.current[kind as PresetId]
-      ?? PRESETS.find(p => p.id === kind)?.defaults
-      ?? {};
 
     const drawShapes = (time: number) => {
       if (defs.length === 0) return;
@@ -282,9 +267,10 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
       const dt = Math.min(0.25, (now - last) / 1000);
       last = now;
 
-      // 预设参数：边改边看（低频读 localStorage）
+      // 预设参数 / 纹理绑定：边改边看（低频读 localStorage）
       if (now - lastReadRef.current > 400) {
         presetValuesRef.current = loadPresetValues();
+        presetTexRef.current = loadPresetTextures();
         lastReadRef.current = now;
       }
 
@@ -296,27 +282,32 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
           : Math.min(elapsedRef.current, totalShapeTime);
         drawShapes(t);
       } else {
-        const params = presetValuesRef.current[kind as PresetId]
-          ?? PRESETS.find(p => p.id === kind)?.defaults
+        // 预设走 GPU 预览（renderer.render），这里只准备参数与纹理槽
+        const pid = kind as PresetId;
+        const params = presetValuesRef.current[pid]
+          ?? PRESETS.find(p => p.id === pid)?.defaults
           ?? {};
+        const cfg = presetTexRef.current[pid];
+        const firstSlot = Object.keys(frameDataMap).find(k => !!frameDataMap[k]);
+        const slotId = !useTexture || !cfg || cfg.mode === 'none'
+          ? null
+          : cfg.slot === 'auto'
+            ? (activeLayerId && frameDataMap[activeLayerId] ? activeLayerId : (firstSlot ?? null))
+            : cfg.slot;
+        const tex = slotId ? getFtxTextures(slotId, frameDataMap[slotId]) : null;
         const time = loop ? elapsedRef.current : Math.min(elapsedRef.current, 4);
-        drawPreset(ctx, cssW, cssH, kind as PresetId, params, time, {
-          texture: stageTexture,
-          clear: true,
+        glRendererRef.current?.render(pid, params, time, {
+          mode: cfg?.mode ?? 'none',
+          tex,
+          tile: cfg?.tile ?? 1,
+          gain: cfg?.gain ?? 1,
         });
       }
       raf = requestAnimationFrame(tick);
     };
 
-    // 首帧先清屏，保证暂停时也有画面
-    if (kind !== 'shape') {
-      drawPreset(ctx, cssW, cssH, kind as PresetId, presetParams, elapsedRef.current, {
-        texture: stageTexture,
-        clear: true,
-      });
-    } else {
-      drawShapes(elapsedRef.current);
-    }
+    // 首帧先清屏，保证暂停时也有画面（形状预览走 2D；预设由 GPU 渲染器自身出图）
+    if (kind === 'shape') drawShapes(elapsedRef.current);
 
     raf = requestAnimationFrame(tick);
     return () => {
@@ -324,7 +315,28 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
       ro.disconnect();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, playing, loop, useTexture, seed, defs, variants, layerShapes, stageTexture, snapshot, canvasWidth, canvasHeight, frameDataMap]);
+  }, [kind, playing, loop, useTexture, seed, defs, variants, layerShapes, snapshot, canvasWidth, canvasHeight, frameDataMap, activeLayerId]);
+
+  // GPU 预览渲染器（预设用；与 2D 形状预览并存，只切显隐）
+  useEffect(() => {
+    const canvas = glCanvasRef.current;
+    const wrap = wrapRef.current;
+    if (!canvas || !wrap) return;
+    const renderer = new PreviewRenderer(canvas);
+    glRendererRef.current = renderer;
+    const resize = () => {
+      const rect = wrap.getBoundingClientRect();
+      renderer.setSize(Math.max(1, rect.width), Math.max(1, rect.height));
+    };
+    resize();
+    const ro = new ResizeObserver(resize);
+    ro.observe(wrap);
+    return () => {
+      ro.disconnect();
+      renderer.dispose();
+      glRendererRef.current = null;
+    };
+  }, []);
 
   const restart = () => {
     elapsedRef.current = 0;
@@ -336,7 +348,9 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
     elapsedRef.current = 0;
   };
 
-  const textureLabel = kind === 'shape' ? shapeTextureSource : (stageTexture ? '已复用纹理' : '无纹理');
+  const textureLabel = kind === 'shape'
+    ? shapeTextureSource
+    : (useTexture ? 'GPU 预览（纹理在左侧「纹理」小节绑定）' : '纹理已关闭');
 
   return (
     <div
@@ -352,6 +366,13 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
       <canvas
         ref={canvasRef}
         style={{ position: 'absolute', inset: 0, display: 'block' }}
+      />
+      <canvas
+        ref={glCanvasRef}
+        style={{
+          position: 'absolute', inset: 0, display: kind === 'shape' ? 'none' : 'block',
+          width: '100%', height: '100%', pointerEvents: 'none',
+        }}
       />
 
       {/* 顶部工具条 */}
