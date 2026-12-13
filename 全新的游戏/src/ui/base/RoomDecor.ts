@@ -97,13 +97,36 @@ export interface DecorMats {
   structLocal: THREE.Material;
 }
 
+/**
+ * ★★ 房间材质套装**模块级共享**（2026-07-13 修「进基地反复编译 shader」）：
+ *   背景：three 0.185 的 `_customShaders` 是 WeakMap<材质实例, id> ⇒
+ *   **每 new 一个 ShaderMaterial 就分配一个新 shaderID** ⇒ program 缓存键随之不同 ⇒
+ *   同一段源码的多个材质实例 = **多个 program = 多次驱动编译**
+ *   （实测：蒸汽材质被建 3 次 ⇒ 3 个 program ⇒ 每次都要重新 link）。
+ *   而 `createDecorMats` 每进一次基地就整套新建 ⇒ 旧套装的材质随 root 遍历被 dispose
+ *   ⇒ program 被释放 ⇒ 下次进基地全部重编译（落地/进基地各卡一次，实测单帧 36.5ms）。
+ *   ★ 修法：同一 cockpit 值复用同一套材质（材质常驻 ⇒ program 常驻 ⇒ 只编译一次）。
+ *   ★ 代价：材质不再随房间销毁而 dispose（几十个材质，内存可忽略）；
+ *     共享材质的 dispose 由 BaseScene.dispose 跳过（见 userData.shared 标记）。
+ */
+const decorMatsCache = new Map<boolean, DecorMats>();
+
 export function createDecorMats(cockpit: boolean): DecorMats {
+  let m = decorMatsCache.get(cockpit);
+  if (!m) {
+    m = buildDecorMats(cockpit);
+    decorMatsCache.set(cockpit, m);
+  }
+  return m;
+}
+
+function buildDecorMats(cockpit: boolean): DecorMats {
   // ★ 极简色板：表面全部中性石墨灰，accent 只出现在功能位——
   //   基地 = 冷青（屏幕/灯带），舰内 = 琥珀（仪表/灯带）。
   const strip = cockpit ? 0xffc07a : 0xcfe6ff;
   const stripWarm = cockpit ? 0xffa84f : 0xffc98a;
   const stripVert = cockpit ? 0xffd6a0 : 0xa8d8f0;
-  return {
+  const mats: DecorMats = {
     floor: createRoomSurfaceMaterial({ preset: cockpit ? 'cockpitFloor' : 'floor' }),
     wall: createRoomSurfaceMaterial({ preset: cockpit ? 'cockpit' : 'wall' }),
     ceil: createRoomSurfaceMaterial({ preset: 'ceil' }),
@@ -125,6 +148,11 @@ export function createDecorMats(cockpit: boolean): DecorMats {
     wallLocal: createRoomSurfaceMaterial({ preset: cockpit ? 'cockpit' : 'wall', local: true }),
     structLocal: createRoomSurfaceMaterial({ preset: 'struct', local: true }),
   };
+  // ★ 标记共享 ⇒ BaseScene.dispose 跳过（否则 program 被释放 ⇒ 下次又重编译）
+  for (const mat of Object.values(mats)) {
+    (mat as THREE.Material).userData.shared = true;
+  }
+  return mats;
 }
 
 /** 每帧喂一次时间即可驱动全部房间材质（所有材质共享同一个 clock uniform） */

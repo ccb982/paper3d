@@ -652,6 +652,10 @@ export class BaseScene {
         o.geometry.dispose();
         const mats = Array.isArray(o.material) ? o.material : [o.material];
         for (const m of mats) {
+          // ★ 共享材质（房间装饰套装，模块级缓存）**不释放**：
+          //   释放会让 three 释放对应 shader program ⇒ 下次进基地全部重新编译
+          //   （three 0.185 每材质实例一个 shaderID ⇒ 同一源码多实例 = 多次编译）。
+          if (m.userData.shared === true) continue;
           const std = m as THREE.MeshStandardMaterial;
           // ★ userData.keep：缓存贴图（如彩蛋数字）跨房间复用，不随房间销毁
           if (std.map && (std.map as THREE.Texture).userData.keep !== true) std.map.dispose();

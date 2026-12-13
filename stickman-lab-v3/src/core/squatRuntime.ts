@@ -119,13 +119,14 @@ export class SquatRuntime {
         else this.riseReadySince = -1;
         const readyHold = Math.max(0.02, Number(env.SQR_RISE_READY_HOLD ?? 0.10));
         const readyNow = ready && this.riseReadySince >= 0 && w.clock - this.riseReadySince >= readyHold;
+        const forceRise = String(env.SQR_FORCE_RISE ?? '0') === '1';
         (globalThis as { __SQC_RISE_WAIT?: unknown }).__SQC_RISE_WAIT = {
           t: +w.clock.toFixed(3), fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0),
           velMax: +velMax.toFixed(2), gripOk: gripOk ? 1 : 0, gripL: feet[0]?.gripState ?? '-', gripR: feet[1]?.gripState ?? '-',
           ready: readyNow ? 1 : 0, hold: +Math.max(0, w.clock - this.riseReadySince).toFixed(2),
           comVy: +(ctl.sensors.comVel?.[1] ?? 0).toFixed(3), comY: +(ctl.sensors.com?.[1] ?? 0).toFixed(3),
         };
-        if (readyNow) {
+        if (readyNow || forceRise) {
           this.autoRise = true;
           const hand: Record<string, number> = {};
           for (const n of ['hip_l', 'hip_r', 'knee_l', 'knee_r', 'foot_l', 'foot_r']) {
@@ -167,7 +168,11 @@ export class SquatRuntime {
     const riseEnv = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
     const newRiseCmd = String(riseEnv.SQR_OLD_RISE ?? '0') !== '1' && String(riseEnv.SQR_NEW_CMD ?? '1') !== '0';
     const riseHandoffNow = (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF;
-    if (this.court && !(newRiseCmd && !!riseHandoffNow)) squatFrame(w, ctl, this.court);
+    // New rise owns squatFrame inside RiseCommand. Calling the old servo squatFrame here
+    // as well makes the shared __V3_SQUAT_FRAME_CLOCK pick the wrong path and leaves
+    // Stage1 dead (SF who=servo). Only the old rise path uses the servo frame now.
+    if (this.court && !newRiseCmd) squatFrame(w, ctl, this.court);
+    void riseHandoffNow;
     (globalThis as { __SQC_COURT_STATE?: { exists: boolean; released: boolean } }).__SQC_COURT_STATE = {
       exists: !!this.court,
       released: !!this.court?.released,

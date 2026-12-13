@@ -324,13 +324,19 @@ export class ControlModule {
     (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD = commandActive;
     if (commandActive) {
       const riseEnv = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
-      const useNewRise = String(riseEnv.SQR_OLD_RISE ?? '0') !== '1' && String(riseEnv.SQR_NEW_CMD ?? '1') !== '0';
-      const cmd = squatRiseMode ? (useNewRise ? this.riseCommand : this.squatRiseCommand) : squatDownMode ? this.squatDownCommand : squatMode ? this.squatCommand : this.lowerCommand;
+      // User design: rise has exactly one command class. Do not let an env flag
+      // silently route back to the old squatRiseCommand/servo path.
+      const useNewRise = true;
+      const cmd = squatRiseMode ? this.riseCommand : squatDownMode ? this.squatDownCommand : squatMode ? this.squatCommand : this.lowerCommand;
       const out = cmd.step({ world: this.world, sensors: this.sensors, dt, upperOnly, setComTarget: (x, z) => this.warner.setComTarget(x, z), supportClean: (side) => supportClean({ sensors: this.sensors, bal: this.warner, body: this.world.body, world: this.world }, side) });
       if (out.delegate) (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD = false;
       else if (squatRiseMode) {
         if (useNewRise) {
-          applyLowerBodyPDDirect(this.world, out);
+          // Stage1 is the sole support writer once it is valid. Applying RiseCommand's
+          // direct lower-body PD here is what injected the 109/113 hip spike and the
+          // foot bounce behind the QP's back.
+          const st1Use = (globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1;
+          if (!st1Use) applyLowerBodyPDDirect(this.world, out);
           this.riseBlend = 1;
         } else {
         // 命令层无缝切换：rise PD 权限从 0 渐入，支撑链先继续托住。
@@ -509,21 +515,31 @@ export class ControlModule {
       ]);
       const lowerExternalNow = (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD === true;
       const activeWriters = squatMode ? (squatRiseMode ? RISE_SUPPORT_WRITERS : SQUAT_WRITERS) : null;
-      (globalThis as { __SQC_CONTROL_BUS?: unknown }).__SQC_CONTROL_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length };
+      (globalThis as { __SQC_CONTROL_BUS?: unknown }).__SQC_CONTROL_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length, stage1: PROPOSALS.filter((p) => (p.src ?? '').startsWith('stage1.')).length };
       const proposalsRaw = (activeWriters
         ? PROPOSALS.filter((p) => activeWriters.has(p.src))
         : PROPOSALS).filter((p) => !lowerExternalNow || !/^(hip|knee|foot|ankle|spine|neck|shoulder)_/.test(this.world.body.dofs[p.dof]?.name ?? '') || !!p.src?.startsWith('lowerCommand') || (squatRiseMode && !!p.src?.startsWith('supportClean')) || !!p.src?.startsWith('stage1.') || !!p.src?.startsWith('stage2.'));
       // Stage1 valid 后，rise-owned DOF 只允许 Stage1/Stage2 提案；旧 supportClean/risePosture/pose 一律过滤。
-      const st1OwnedOn = !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF)
-        && (globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1;
+      // Stage1 ownership starts when Stage1 is valid, not when the squat handoff marker exists.
+      // Requiring __SQC_RISE_HANDOFF here let old squat/supportClean proposals keep writing
+      // hip/knee/foot after the QP had already taken over (the 109/113 hip spike).
+      // Stage1 is the support writer whenever it proposes on a DOF. Do not rely on
+      // __SQC_USE_STAGE1/__SQC_RISE_HANDOFF timing: those were set later in the frame,
+      // so old squat.hip2/squat.knee2/foot2 proposals kept winning one frame behind.
+      const stage1Dofs = new Set(
+        proposalsRaw.filter((p) => (p.src ?? '').startsWith('stage1.')).map((p) => p.dof),
+      );
+      const st1UseNow = (globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1;
       const proposals = proposalsRaw.filter((p) => {
-        if (!st1OwnedOn) return true;
         const d = this.world.body.dofs[p.dof];
         if (!d) return true;
         const owned = (/^(hip|knee)_/.test(d.name) && d.axis === 2)
           || (/^(foot|ankle)_/.test(d.name) && d.axis === 2)
           || /^(spine|neck)/.test(d.name);
         if (!owned) return true;
+        // Hard single-writer cut: once Stage1 is valid, all support DOFs accept
+        // only stage1/stage2. stage1Dofs covers the first frame before use is set.
+        if (!st1UseNow && !stage1Dofs.has(p.dof)) return true;
         const src = p.src ?? '';
         return src.startsWith('stage1.') || src.startsWith('stage2.');
       });

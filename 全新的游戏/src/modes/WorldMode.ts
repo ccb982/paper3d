@@ -1176,6 +1176,9 @@ export class WorldMode implements IGameMode {
     //   材质变体（enter 436ms → 1132ms）。保留同步 compileAsync：编译本就有硬成本，
     //   放在这里至少 compileAsync 走驱动并行、且预热的是与实战同键的 program。
     prewarmTerrainPrograms(this.renderer!, this.scene, this.camera!);
+    // ★ 房间/太空材质不再单独预热（2026-07-13 用户定："基地性能开销很小，预热不预热没意义"）：
+    //   真正治本的是**材质共享**（three 0.185 每材质实例一个 shaderID ⇒ 多实例 = 多 program
+    //   = 多次驱动编译）—— 见 RoomDecor.createDecorMats / SpaceBackdrop 的模块级共享。
     void terrainProgramsReady().then(() => this.chunks.openFineGate());
     // ★ 2026-11-14 诊断（按 F 卡死取证）：本机 KHR_parallel_shader_compile 不支持
     //   → compileAsync 退化为同步。这里记录进场时的 program 数，落地时再打印一次，

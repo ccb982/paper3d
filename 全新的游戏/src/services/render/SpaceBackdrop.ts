@@ -53,6 +53,16 @@ export interface SpaceBackdropOptions {
   pixelRatio?: number;
 }
 
+/**
+ * ★★ 太空背景材质**模块级共享**（2026-07-13 修「反复编译 shader」）：
+ *   three 0.185 的 `_customShaders` 是 WeakMap<材质实例, id> ⇒ **每 new 一个 ShaderMaterial
+ *   就分配一个新 shaderID** ⇒ program 缓存键随之不同 ⇒ 同一段源码的多个材质实例 =
+ *   **多个 program = 多次驱动编译**（实测单帧 36.5ms）。
+ *   太空背景每次创建都会 new 一套 ⇒ 每次都多几个 program。
+ *   ⇒ 共享后：同一材质实例 ⇒ 同一 program ⇒ 只编译一次。
+ */
+let sharedBackdropMats: { dome?: THREE.ShaderMaterial; star?: THREE.ShaderMaterial; earth?: THREE.ShaderMaterial } = {};
+
 export function createSpaceBackdrop(
   scene: THREE.Scene,
   opts: SpaceBackdropOptions = {},
@@ -62,7 +72,8 @@ export function createSpaceBackdrop(
 
   // ---- ① 星空天穹（最外层；不写深度）----
   const domeGeo = new THREE.SphereGeometry(260, 48, 24);
-  const domeMat = createStarDomeMaterial(opts.nebula ?? 0x5a7fd0);
+  // ★ 共享材质（2026-07-13）：每材质实例一个 shaderID ⇒ 每 new 一次就多一个 program
+  const domeMat = (sharedBackdropMats.dome ??= createStarDomeMaterial(opts.nebula ?? 0x5a7fd0));
   const dome = new THREE.Mesh(domeGeo, domeMat);
   dome.frustumCulled = false;
   dome.renderOrder = -10;
@@ -100,7 +111,7 @@ export function createSpaceBackdrop(
   starGeo.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
   starGeo.setAttribute('aAlive', new THREE.BufferAttribute(alive, 1));
   starGeo.setAttribute('aTint', new THREE.BufferAttribute(tint, 3));
-  const starMat = createStarPointsMaterial(opts.pixelRatio ?? 1);
+  const starMat = (sharedBackdropMats.star ??= createStarPointsMaterial(opts.pixelRatio ?? 1));
   const stars = new THREE.Points(starGeo, starMat);
   stars.frustumCulled = false;
   stars.renderOrder = -9;
@@ -109,7 +120,7 @@ export function createSpaceBackdrop(
 
   // ---- ③ 自转地球 ----
   const earthGeo = new THREE.SphereGeometry(er, 64, 40);
-  const earthMat = createEarthMaterial(EARTH_SPIN);
+  const earthMat = (sharedBackdropMats.earth ??= createEarthMaterial(EARTH_SPIN));
   const earth = new THREE.Mesh(earthGeo, earthMat);
   earth.position.set(ex, ey, ez);
   earth.rotation.z = 0.41;         // 23.4° 轴倾角

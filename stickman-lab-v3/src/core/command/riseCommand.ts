@@ -53,6 +53,7 @@ export class RiseCommand implements LowerBodyCommand {
   }
 
   reset(): void {
+    (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE = 0;
     this.t = 0;
     this.qRef.fill(0);
     this.tauGravity.fill(0);
@@ -70,6 +71,7 @@ export class RiseCommand implements LowerBodyCommand {
   }
 
   step(ctx: LowerBodyContext): LowerBodyOutput {
+    (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE = 1;
     const body = ctx.world.body;
     // 只切命令层时，共享的蹲下更新序列必须继续跑；否则姿态/力链状态停在交接帧。
     const courtCtx = getSquatCourt(ctx.world);

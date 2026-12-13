@@ -108,6 +108,13 @@ const pick = () => {
     wb: g.__SQC_STAGE1_WB ?? null,
     stage1Use: g.__SQC_USE_STAGE1 ?? null,
     contactQp: g.__SQC_STAGE1_CONTACT_QP ?? null,
+    pdCmd: g.__SQC_PD_COMMAND ?? null,
+    footForce: g.__SQC_STAGE1_FOOT_FORCE ?? null,
+    directDbg: g.__SQC_DIRECT_DBG ?? null,
+    targetFz: g.__SQC_TARGET_FZ ?? null,
+    proposeDbg: g.__SQC_STAGE1_PROPOSE_DBG ?? null,
+    controlBus: g.__SQC_CONTROL_BUS ?? null,
+    squatFrameEntry: g.__SQC_SQUATFRAME_ENTRY ?? null,
     cmdRate: g.__SQC_STAGE1_CMD_RATE ?? null,
     dyn1: g.__SQC_STAGE1_DYNAMIC ?? null,
     fzBudget: g.__FZ_BUDGET ?? null,
@@ -160,6 +167,12 @@ while (Date.now() - start < DURATION) {
     if (s.stage1Own) console.log(`OWN W=${wall.toFixed(2)} ${JSON.stringify(s.stage1Own)}`);
     if (s.stage1Use) console.log(`USE W=${wall.toFixed(2)} ${JSON.stringify(s.stage1Use)}`);
     if (s.contactQp) console.log(`QP W=${wall.toFixed(2)} ${JSON.stringify(s.contactQp)}`);
+    if (s.footForce) console.log(`FF W=${wall.toFixed(2)} ${JSON.stringify(s.footForce)}`);
+    if (s.directDbg) console.log(`DIR W=${wall.toFixed(2)} ${JSON.stringify(s.directDbg)}`);
+    if (s.targetFz) console.log(`TFZ W=${wall.toFixed(2)} ${JSON.stringify(s.targetFz)}`);
+    if (s.proposeDbg) console.log(`PROP W=${wall.toFixed(2)} ${JSON.stringify(s.proposeDbg)} bus=${JSON.stringify(s.controlBus)}`);
+    if (s.squatFrameEntry) console.log(`SF W=${wall.toFixed(2)} ${JSON.stringify(s.squatFrameEntry)}`);
+    if (s.pdCmd) console.log(`PD W=${wall.toFixed(2)} footL=${JSON.stringify(s.pdCmd['foot_l/2'])} footR=${JSON.stringify(s.pdCmd['foot_r/2'])}`);
     if (s.cmdRate) console.log(`RATE W=${wall.toFixed(2)} ${JSON.stringify(s.cmdRate)}`);
     if (s.dyn1) console.log(`DYN W=${wall.toFixed(2)} ${JSON.stringify(s.dyn1)}`);
     if (s.wb) console.log(`WB W=${wall.toFixed(2)} ${JSON.stringify(s.wb)}`);

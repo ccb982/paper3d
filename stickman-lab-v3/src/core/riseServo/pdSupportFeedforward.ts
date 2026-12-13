@@ -2,7 +2,7 @@ import type { World } from '../world';
 import type { Stage0State, SupportTarget } from './pipelineTypes';
 import { solveStaticLegTorques } from './legInverseDynamics';
 import { ankleSupportCommand } from './ankleSupportCommand';
-import { PROPOSALS, PROPOSAL_BUS_ID } from '../proposalBus';
+import { PROPOSALS, PROPOSAL_BUS_ID, propose, PRI } from '../proposalBus';
 import { stage1PoseGuard } from './stage1PoseGuard';
 import { buildLowerBodyDynamics } from './lowerBodyDynamics';
 import { buildStage1Dynamics } from './stage1Dynamics';
@@ -632,18 +632,19 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
   }
   const wbSupportOn = num('SQC_STAGE1_WB_SUPPORT', 1) !== 0;
   if (wbSupportOn) {
-    const riseContactOwner = !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF);
+    const actualFootOk = (f: typeof st.feet[number]): boolean => f.contact && f.state !== 'airborne' && f.fz > 1;
     const domains: ContactFootDomain[] = st.feet.map((f) => {
       const body = w.body.indexByKey.get(`foot_${f.side}`) ?? -1;
       return {
         side: f.side, body, footX: f.footX, footZ: f.footZ, footY: f.footY,
         minX: f.supportMinX, maxX: f.supportMaxX, minZ: f.supportMinZ, maxZ: f.supportMaxZ,
         mu: Math.abs(num('SQC_SUPPORT_MU', 0.7)), fzMax: Math.max(1, w.sk.massTotal * 9.81),
-        // rise 双支撑：RiseCommand 接管期间期望接触始终保留双脚；
-        // Stage0 airborne 只表示 actual，不删除期望接触。
-        active: body >= 0 && (riseContactOwner || f.state !== 'airborne'),
+        // full QP must use actual contact, not expected contact. An airborne foot
+        // cannot be forced into the contact set just because RiseCommand owns the frame.
+        active: body >= 0 && actualFootOk(f),
       };
     });
+    const actualContacts = domains.filter((d) => d.active).map((d) => d.side);
     // 接触 wrench 由期望接触/CoP 分配；关节力矩由 floating-base ID 用期望 qdd 计算。
     const totalFz = Math.max(0, target.fzL + target.fzR);
     const wsum = Math.max(1e-9, totalFz);
@@ -670,7 +671,7 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
     // contact source 是单一决策：allocator 只要不是“2 脚且 feasible”，
     // 就整体替换成 handoff 的双脚 contact，不保留单脚解。
     let contactSource: 'alloc' | 'handoff' | 'none' = contacts.length === 2 && alloc.feasible ? 'alloc' : 'none';
-    if (contactSource === 'none' && hand && (hand.fzL ?? 0) > 5 && (hand.fzR ?? 0) > 5) {
+    if (contactSource === 'none' && actualContacts.length === 2 && hand && (hand.fzL ?? 0) > 5 && (hand.fzR ?? 0) > 5) {
       contacts = [];
       contactSource = 'handoff';
       for (const side of ['l', 'r'] as const) {
@@ -822,6 +823,11 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
       const copXCmd = copXTgt + copK * (copXTgt - copXAct);
       const copZCmd = copZTgt + copK * (copZTgt - copZAct);
       const qpBaseB = [0, fzCmdTot, 0, -copZCmd * fzCmdTot, 0, copXCmd * fzCmdTot];
+      (globalThis as { __SQC_TARGET_FZ?: unknown }).__SQC_TARGET_FZ = {
+        t: w.clock, feasible: target.feasible ? 1 : 0, fzL: +target.fzL.toFixed(1), fzR: +target.fzR.toFixed(1),
+        fzTotal: +fzTotal.toFixed(1), fzActTot: +fzActTot.toFixed(1), fzCmdTot: +fzCmdTot.toFixed(1),
+        contacts: contacts.length, source: contactSource, actual: actualContacts,
+      };
       const qpW = qpFeet.length === 2
         ? solveSupportWrenchQp({ feet: qpFeet, baseA: qpBaseA, baseB: qpBaseB, baseWeight: 1000, ankleWeight: 0.2, pressureWeight: 2, pressureRatio: 0.5 })
         : null;
@@ -887,6 +893,7 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         (globalThis as { __SQC_STAGE1_CONTACT_QP?: unknown }).__SQC_STAGE1_CONTACT_QP = {
           t: w.clock, residual: +qpResidual.toFixed(2), fzCmdTot: +fzCmdTot.toFixed(1),
           fzActTot: +fzActTot.toFixed(1), copXCmd: +copXCmd.toFixed(3), copZCmd: +copZCmd.toFixed(3),
+          actualContacts, actualFz: [+(st.feet[0]?.fz ?? 0).toFixed(1), +(st.feet[1]?.fz ?? 0).toFixed(1)],
           ramp: +ramp.toFixed(2), w: qpW.map((v) => +v.toFixed(1)), fullQp: fbFull?.feasible ? 1 : 0, fbResidual: +(fbUse?.baseResidual.reduce((a,b)=>a+Math.abs(b),0) ?? -1).toFixed(1),
           qpTau: { hipL: +tqQp('hip_l').toFixed(1), hipR: +tqQp('hip_r').toFixed(1), kneeL: +tqQp('knee_l').toFixed(1), kneeR: +tqQp('knee_r').toFixed(1), footL: +tqQp('foot_l').toFixed(1), footR: +tqQp('foot_r').toFixed(1), sp1: +tqQp('spine1').toFixed(1) },
           cmd: { hipL: +command.hipL.toFixed(1), hipR: +command.hipR.toFixed(1), kneeL: +command.kneeL.toFixed(1), kneeR: +command.kneeR.toFixed(1), footL: +command.footL[2].toFixed(1), footR: +command.footR[2].toFixed(1) },
@@ -958,7 +965,7 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
       t: w.clock, fzTotal: totalFz, copX: +copX.toFixed(3), copZ: +copZ.toFixed(3),
       allocFeasible: alloc.feasible ? 1 : 0, allocReason: alloc.reason,
       allocResidualF: +alloc.residualForce.y.toFixed(1), allocResidualM: +alloc.residualMoment.x.toFixed(2),
-      fbFeasible: fb?.feasible ? 1 : 0, contactSource, stage1Valid: stage1Valid ? 1 : 0, holdHandoff: !stage1Valid && hand?.applied ? 1 : 0, contactCount: contacts.length,
+      fbFeasible: fb?.feasible ? 1 : 0, contactSource, actualContacts, actualFz: [+(st.feet[0]?.fz ?? 0).toFixed(1), +(st.feet[1]?.fz ?? 0).toFixed(1)], stage1Valid: stage1Valid ? 1 : 0, holdHandoff: !stage1Valid && hand?.applied ? 1 : 0, contactCount: contacts.length,
       baseResidual: fb ? +fb.baseResidual.reduce((a, b) => a + Math.abs(b), 0).toFixed(2) : -1,
       baseVec: fb ? fb.baseResidual.map((v) => +v.toFixed(1)) : null,
       qddPeak: +qddPeak.toFixed(1), qddCap: 6,
@@ -985,6 +992,43 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
     t: w.clock, hipL: +command.hipL.toFixed(1), hipR: +command.hipR.toFixed(1),
     hipSum: +(command.hipL + command.hipR).toFixed(1), trunk: command.trunkFf.map((v) => +v.toFixed(1)),
   };
+  // Airborne foot must not keep an ankle feedforward/PD pushing into the air.
+  // This is the foot that the user sees "bouncing"; contact is the only source of ankle force.
+  for (const side of ['l', 'r'] as const) {
+    const f = side === 'l' ? st.feet[0] : st.feet[1];
+    if (!(f.contact && f.state !== 'airborne' && f.fz > 1)) {
+      if (side === 'l') { command.footL = [0, 0, 0]; command.footPdL = null; }
+      else { command.footR = [0, 0, 0]; command.footPdR = null; }
+    }
+  }
+  // Hard single-writer path: Stage1 itself proposes its final support torques.
+  // The old squat/drive writers are filtered while __SQC_USE_STAGE1.use is on.
+  if (command.valid) {
+    let nPut = 0;
+    const put = (name: string, tau: number, src: string): void => {
+      const i = w.body.dofByName(name, 2);
+      if (i < 0 || !Number.isFinite(tau) || Math.abs(tau) < 1e-9) return;
+      propose({ dof: i, kind: 'ext', pri: PRI.direct, channel: 'support', tau, src });
+      nPut++;
+    };
+    put('hip_l', command.hipL, 'stage1.hip2');
+    put('hip_r', command.hipR, 'stage1.hip2');
+    put('knee_l', command.kneeL, 'stage1.knee2');
+    put('knee_r', command.kneeR, 'stage1.knee2');
+    put('foot_l', command.footL[2], 'stage1.foot2');
+    put('foot_r', command.footR[2], 'stage1.foot2');
+    put('spine1', command.trunkFf[0], 'stage1.upperBase');
+    put('spine2', command.trunkFf[1], 'stage1.upperBase');
+    put('spine3', command.trunkFf[2], 'stage1.upperBase');
+    (globalThis as { __SQC_STAGE1_PROPOSE_DBG?: unknown }).__SQC_STAGE1_PROPOSE_DBG = {
+      t: w.clock, n: nPut, len: PROPOSALS.length, valid: 1,
+      hipL: +command.hipL.toFixed(1), hipR: +command.hipR.toFixed(1),
+      kneeL: +command.kneeL.toFixed(1), kneeR: +command.kneeR.toFixed(1),
+      footL: +command.footL[2].toFixed(1), footR: +command.footR[2].toFixed(1),
+    };
+  } else {
+    (globalThis as { __SQC_STAGE1_PROPOSE_DBG?: unknown }).__SQC_STAGE1_PROPOSE_DBG = { t: w.clock, n: 0, valid: 0, len: PROPOSALS.length };
+  }
   (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = { ...out, proposals: 0 };
   (globalThis as { __SQC_STAGE1_BUS?: unknown }).__SQC_STAGE1_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length };
   return command;

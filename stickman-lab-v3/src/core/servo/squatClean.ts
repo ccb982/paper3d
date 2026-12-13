@@ -1324,6 +1324,10 @@ function levelFootTargets(ctl: ControlModule): void {
 }
 
 export function squatFrame(w: World, ctl: ControlModule, st: CS): void {
+  (globalThis as { __SQC_SQUATFRAME_ENTRY?: unknown }).__SQC_SQUATFRAME_ENTRY = { who: 'servo', t: w.clock };
+  // New RiseCommand owns the frame. The old servo squatFrame must not run in the
+  // same clock and steal the shared guard / propose old squat.hip2 writers.
+  if ((globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE) return;
   const g = globalThis as { __V3_SQUAT_FRAME_CLOCK?: number };
   if (g.__V3_SQUAT_FRAME_CLOCK === w.clock) return;
   g.__V3_SQUAT_FRAME_CLOCK = w.clock;

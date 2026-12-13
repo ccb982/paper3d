@@ -763,6 +763,28 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   const stage1Cmd = stage1.target.feasible
     ? buildPdSupportFeedforward(w, st0, stage1.target, stage1.plan)
     : emptyPdSupportFeedforward();
+  // Stage1 is the sole support writer. Emit its final command here, at the
+  // command layer, instead of relying on the old squat.hip2/knee2 PD path.
+  if (stage1Cmd.valid) {
+    const put = (name: string, tau: number, src: string): void => {
+      const i = w.body.dofByName(name, 2);
+      if (i < 0 || !Number.isFinite(tau) || Math.abs(tau) < 1e-9) return;
+      propose({ dof: i, kind: 'ext', pri: PRI.direct, channel: 'support', tau, src });
+    };
+    put('hip_l', stage1Cmd.hipL, 'stage1.hip2');
+    put('hip_r', stage1Cmd.hipR, 'stage1.hip2');
+    put('knee_l', stage1Cmd.kneeL, 'stage1.knee2');
+    put('knee_r', stage1Cmd.kneeR, 'stage1.knee2');
+    put('foot_l', stage1Cmd.footL[2], 'stage1.foot2');
+    put('foot_r', stage1Cmd.footR[2], 'stage1.foot2');
+    put('spine1', stage1Cmd.trunkFf[0], 'stage1.upperBase');
+    put('spine2', stage1Cmd.trunkFf[1], 'stage1.upperBase');
+    put('spine3', stage1Cmd.trunkFf[2], 'stage1.upperBase');
+    (globalThis as { __SQC_STAGE1_CMD_PROPOSE?: unknown }).__SQC_STAGE1_CMD_PROPOSE = {
+      t: w.clock, hipL: +stage1Cmd.hipL.toFixed(1), hipR: +stage1Cmd.hipR.toFixed(1),
+      kneeL: +stage1Cmd.kneeL.toFixed(1), footL: +stage1Cmd.footL[2].toFixed(1),
+    };
+  }
   const riseTrunkActive = !!((globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD);
   if (riseTrunkActive && stage1Cmd.valid) {
     const trunkBase = new Map<number, number>();
@@ -1241,8 +1263,8 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         hipPd.target = q;
         hipPd.kp = Math.abs(num('SQC_STAGE1_OWN_HIP_KP', 0));
         hipPd.kd = Math.abs(num('SQC_STAGE1_OWN_HIP_KD', 4));
-        const re = (globalThis as { __SQC_RISE_EXT?: { hip?: number } }).__SQC_RISE_EXT;
-        if (Number.isFinite(re?.hip)) hipPd.ff = (hipPd.ff ?? 0) + re!.hip!;
+        // Stage1 owns hip support; RiseCommand extHip is a second feedforward and must not be added here.
+        // The QP/ID already contains the expected hip torque.
       }
       const riseRefHip = (globalThis as { __SQR_RISE_REF?: { qRef?: Float64Array; active?: number } }).__SQR_RISE_REF;
       if (!stage1OwnHip && riseRefHip?.active === 1 && riseRefHip.qRef && Number.isFinite(riseRefHip.qRef[hi])) {
@@ -1293,8 +1315,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         kneePd.target = riseRefKnee.qRef[ki]!;
         kneePd.kp = Math.abs(num('SQR_RISE_KNEE_KP', 550));
         kneePd.kd = Math.abs(num('SQR_RISE_KNEE_KD', 10));
-        const e = (globalThis as { __SQC_RISE_EXT?: { knee?: number } }).__SQC_RISE_EXT;
-        if (Number.isFinite(e?.knee)) kneePd.ff = (kneePd.ff ?? 0) + e!.knee!;
+        // Stage1 owns knee support; do not add the command-layer extKnee on top of QP/ID.
       }
       pdg.shank.knee2Command(s, kneePd);
       (globalThis as { __SQC_PD_COMMAND?: Record<string, unknown> }).__SQC_PD_COMMAND = {
@@ -1419,9 +1440,12 @@ function levelFootTargets(ctl: ControlModule): void {
 }
 
 export function squatFrame(w: World, ctl: ControlModule, st: CS): void {
-  const g = globalThis as { __V3_SQUAT_FRAME_CLOCK?: number };
-  if (g.__V3_SQUAT_FRAME_CLOCK === w.clock) return;
-  g.__V3_SQUAT_FRAME_CLOCK = w.clock;
+  (globalThis as { __SQC_SQUATFRAME_ENTRY?: unknown }).__SQC_SQUATFRAME_ENTRY = { who: 'rise', t: w.clock };
+  // Do not share the guard with servo/squatClean: the old servo frame can run
+  // earlier in the same clock and starve the RiseCommand Stage1 path.
+  const g = globalThis as { __SQC_RISE_FRAME_CLOCK?: number };
+  if (g.__SQC_RISE_FRAME_CLOCK === w.clock) return;
+  g.__SQC_RISE_FRAME_CLOCK = w.clock;
   sampleMotionAcceleration(w);
   levelFootTargets(ctl);
   courtStep(w, ctl, st);

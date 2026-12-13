@@ -56,6 +56,7 @@ import { WallMaterial } from './TerrainMaterial';
 import {
   disposePropRenderers, PROP_LOD_FADE_FAR,
   unregisterPlantGustChunk, resetPlantGust,
+  attachPlantBatchRoot, setPlantChunkVisible,
 } from './decor/MapEntityDecorBase';
 import { FINE_S_NEAR, FINE_S_FAR } from './FaceBuild';
 import { PHYS_GRID } from './IncrementalGeometry';
@@ -696,6 +697,10 @@ export class ChunkManager {
     //   （素材填充陈列馆；配合 TileGroups.setTestGroup 单组覆盖使用）
     this.testChunk = opts?.testChunk ?? false;
     this.water = new WaterStore(scene);
+    // ★ 植被全局批池根（2026-12-13 合批）：所有植物 key 共用的 InstancedMesh 挂在
+    //   场景原点，实例矩阵写**世界坐标**——不再随 chunk group 一起被添加/摘除。
+    //   chunk 卸载由 disposeVisual 的 decorDispose 钩子回收段，封存由 setPlantChunkVisible 隐藏。
+    attachPlantBatchRoot(scene);
     // ★★ 唇候选的统一上报口：**每个 chunk 的解只报告它的唇**，不自己决定水位。
     //   最终水位由 body 汇总（min）决定（用户定：body 内最终高度 = 各 chunk 水位里最低的那个）。
     this.water.onChunkSolved = (chunkKey, lip) => this.onWaterSolved(chunkKey, lip);
@@ -1764,6 +1769,9 @@ export class ChunkManager {
     const v = this.meshes.get(key);
     if (v) this.scene.remove(v);
     this.parkedKeys.add(key);
+    // ★ 植被合批后不在 chunk group 里（全局批池）⇒ 摘 chunk 不会连带隐藏植被：
+    //   必须显式把该 chunk 在批里的段清零（封存保留槽位，解封按留存数据瞬时重写）。
+    setPlantChunkVisible(Math.floor(key / 8192) - 4096, (key % 8192) - 4096, false);
     // ★ 水面已独立存储（不在 chunk group 里）⇒ 封存**只隐藏、不删几何** ⇒ 回程瞬时恢复
     this.water.setChunkVisible(key, false);
     const bodyId = this.bodies.get(key);
@@ -1791,6 +1799,8 @@ export class ChunkManager {
     this.dropCoarse(key);
     const v = this.meshes.get(key);
     if (v && !v.parent) this.scene.add(v);
+    // ★ 植被合批：解封时把该 chunk 的段按留存实例数据重写（瞬时，不重建几何/不重排）
+    setPlantChunkVisible(Math.floor(key / 8192) - 4096, (key % 8192) - 4096, true);
     // ★ 水面独立存储 ⇒ 解封只恢复可见性（几何一直在，不必重解）
     this.water.setChunkVisible(key, true);
     const body = this.bodies.get(key);
@@ -3826,7 +3836,8 @@ const key2 = chunkKeyOf(cx, cz);
     unregisterPlantGustChunk(cx, cz);   // 必须在 buildPropLayer 之前（build 内会重新注册）
     if (visibleProps.length > 0) {
       const propLayer = buildPropLayer(visibleProps, {
-        cx, cz, planIdx, removedOf: this.crystalRemovedOf(cx, cz),
+        cx, cz, originX: cx * CHUNK_SIZE, originZ: cz * CHUNK_SIZE,
+        planIdx, removedOf: this.crystalRemovedOf(cx, cz),
       });
       if (propLayer) {
         this.inflateDecorCull(propLayer); // ★ 预防性放大剔除范围（同首建口径）
@@ -4739,7 +4750,8 @@ const key2 = chunkKeyOf(cx, cz);
     }
     if (visibleProps.length > 0) {
       propLayer = buildPropLayer(visibleProps, {
-        cx, cz, planIdx, removedOf: this.crystalRemovedOf(cx, cz),
+        cx, cz, originX: cx * CHUNK_SIZE, originZ: cz * CHUNK_SIZE,
+        planIdx, removedOf: this.crystalRemovedOf(cx, cz),
       });
       if (propLayer) parts.push(propLayer);
       else console.warn(`[ChunkManager][装饰] chunk(${cx},${cz}) 有 ${visibleProps.length} 个装饰物但 buildPropLayer 返回 null（渲染器未注册？）`);
@@ -5173,8 +5185,11 @@ const key2 = chunkKeyOf(cx, cz);
       this.propBodies.delete(key);
     }
     this.propRegistry.delete(key);
-    unregisterPlantGustChunk(cx, cz); // ★ 子弹扫掠扭曲条目随 chunk 整体替换作废
-    // 石围裙地面刚体同生命周期销毁（trimesh，与地形同管线）
+    // ★ 2026-12-13 合批：这里**不能**再 unregisterPlantGustChunk —— 新装饰层往往
+    //   在 replaceChunk 之前就已建好并注册了段（assembleTableChunk 顺序），而旧段
+    //   已由上面 disposeVisual 的 decorDispose 钩子逐个回收；在这里整表清空会把
+    //   **新**登记一起删掉 ⇒ 整块重建后植被不再响应子弹扫掠、E 键采收也失效。
+    // ★ 石围裙地面刚体同生命周期销毁（trimesh，与地形同管线）
     const oldApron = this.apronBodies.get(key);
     if (oldApron !== undefined) {
       this.host.destroyGround(oldApron);
@@ -5212,6 +5227,14 @@ const key2 = chunkKeyOf(cx, cz);
   /** 释放 chunk 视觉资源（兼容 Mesh 与 Group 两种形态） */
   private disposeVisual(obj: THREE.Object3D): void {
     obj.traverse((o) => {
+      // ★ 植被合批（2026-12-13）：零几何标记对象携带"释放批段"回调。
+      //   批 mesh 不在 chunk group 里（全局批池），只能靠这个钩子把该 chunk 的段
+      //   清零 + 回收 —— 漏掉就会留下"已卸载 chunk 的植被原地不动"。
+      const rel = (o.userData as { decorDispose?: () => void }).decorDispose;
+      if (typeof rel === 'function') {
+        delete (o.userData as { decorDispose?: () => void }).decorDispose;
+        rel();
+      }
       const m = o as THREE.Mesh;
       if (!m.geometry) return;
       const mm = m.material as THREE.MeshStandardMaterial | undefined;

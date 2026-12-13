@@ -409,6 +409,10 @@ export interface PropRenderContext {
   /** 本 chunk 世界坐标（渲染器算世界位置/注册运行时索引用） */
   cx: number;
   cz: number;
+  /** ★ 本 chunk 的世界原点（cx*CHUNK_SIZE / cz*CHUNK_SIZE）：合批后的全局 mesh
+   *  挂在场景原点，实例必须写世界坐标（p.x 是 chunk 内 0~60 的本地坐标） */
+  originX: number;
+  originZ: number;
   /** ★ 实例 → 装饰计划序号（planChunkProps 输出下标；与 ChunkManager propRegistry.index 对齐） */
   planIdx?: number[];
   /** ★ 该计划序号的已掉块数（晶体真实掉块用；缺省 0 = 完整） */
@@ -922,57 +926,248 @@ export function setPropAtlas(key: string, asset: FtxAsset): void {
 }
 
 // ============================================================
+// ★★ 全局批池（2026-12-13，用户方案第①步「合批」）
+// ============================================================
+// 旧结构 = **每 chunk 每植被 key 一个 InstancedMesh** ⇒ draw call ≈ chunk 数 × key 数
+//          （±3 环最多 49×4 ≈ 200），且每次进 chunk 都要新建 mesh + 包围球 + 实例桶。
+// 新结构 = **每 key 一个全局 InstancedMesh**，chunk 只占其中一段连续槽位：
+//   · 进 chunk：分配段（空闲表 O(1)）+ 增量写该段矩阵（count×16 float）
+//   · 出 chunk：该段矩阵清零（零缩放 → 退化三角形，不产生片元）+ 槽位回收
+//   · 封存/解封（>PARK_RADIUS）：只清矩阵 / 按留存数据重写，不分配不回收
+//   ⇒ 植被绘制调用恒 = key 数（4），与加载多少 chunk 无关。
+//
+// ★ 视锥剔除：全局 mesh 的包围球必然覆盖整个加载环（环本来就围着玩家），
+//   chunk 级剔除对它失去了意义 ⇒ frustumCulled=false；逐实例的远距剔除仍由
+//   顶点着色器按 140m（uHideFar）做，与旧实现完全同一视觉口径。
+// ============================================================
+
+/** 批根节点（挂进场景；所有 key 的全局 InstancedMesh 都是它的子节点） */
+const PLANT_BATCH_ROOT = new THREE.Group();
+PLANT_BATCH_ROOT.name = 'plantBatch';
+
+/** 把批根挂进场景（ChunkManager 构造时调用；重复调用安全） */
+export function attachPlantBatchRoot(scene: THREE.Scene): void {
+  if (PLANT_BATCH_ROOT.parent !== scene) scene.add(PLANT_BATCH_ROOT);
+}
+
+/** 某 chunk 在某 key 批里占的一段连续槽位 */
+interface PlantSeg {
+  cx: number;
+  cz: number;
+  batch: PlantBatch;
+  /** 段首槽位（全局实例下标） */
+  start: number;
+  /** 段内实例数 */
+  count: number;
+  /** 每实例 → 装饰计划序号（decor.props 下标；与 propRegistry.index 对齐） */
+  planIdx: Int32Array;
+  /** 每实例 6 float：世界 x / y / z / rotY / 缩放 / 帧号
+   *  （封存隐藏后按它重写矩阵；也供卸载后残余槽位核对） */
+  data: Float32Array;
+  /** true = 该段已被封存隐藏（矩阵已清零） */
+  hidden: boolean;
+}
+
+/** 一个植物 key 的全局批 */
+interface PlantBatch {
+  key: string;
+  geo: THREE.BufferGeometry;
+  mat: THREE.ShaderMaterial;
+  mesh: THREE.InstancedMesh;
+  /** 当前 buffer 容量（槽数） */
+  cap: number;
+  /** 已用槽数（bump 指针；= mesh.count） */
+  used: number;
+  /** 空闲槽段（按 start 升序；回收后合并相邻段防碎片） */
+  free: { start: number; count: number }[];
+  /** 本批现存段 */
+  segs: Set<PlantSeg>;
+  /** ★ 扭曲状态改为**按 key 全局数组 + 槽位索引**（原先是每 chunk mesh 一份）：
+   *  强度 / 随机方向相位 / 最近触发时间 / 最近采收时间，全部按槽位下标寻址 */
+  gust: Float32Array;
+  dir: Float32Array;
+  last: Float32Array;
+  lastDrop: Float32Array;
+  /** 本帧有衰减更新的槽位（只写这些 = 不再整批上传） */
+  dirty: Set<number>;
+}
+
+const PLANT_BATCHES = new Map<string, PlantBatch>();
+/** chunkKey"{cx}|{cz}" → 该 chunk 在本批池里登记的全部段（一 key 一段） */
+const PLANT_CHUNK_SEGS = new Map<string, Set<PlantSeg>>();
+const EMPTY_F32 = new Float32Array(0);
+
+/** 取/建某 key 的批（几何/材质仍是全局共享的那一份） */
+function plantBatchOf(key: string, geo: THREE.BufferGeometry, mat: THREE.ShaderMaterial): PlantBatch {
+  const cached = PLANT_BATCHES.get(key);
+  if (cached) return cached;
+  const b: PlantBatch = {
+    key, geo, mat,
+    mesh: null as unknown as THREE.InstancedMesh,
+    cap: 0, used: 0, free: [], segs: new Set(),
+    gust: EMPTY_F32, dir: EMPTY_F32, last: EMPTY_F32, lastDrop: EMPTY_F32,
+    dirty: new Set(),
+  };
+  ensureBatchCapacity(b, 64);
+  PLANT_BATCHES.set(key, b);
+  return b;
+}
+
+/** 扩批：新建更大的 InstancedMesh 并整段拷贝旧数据（槽位下标不变 → 段无需重写） */
+function ensureBatchCapacity(b: PlantBatch, need: number): void {
+  if (b.mesh && b.cap >= need) return;
+  let cap = b.cap > 0 ? b.cap : 64;
+  while (cap < need) cap *= 2;
+  const mesh = new THREE.InstancedMesh(b.geo, b.mat, cap);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const col = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+  col.setUsage(THREE.DynamicDrawUsage);
+  // ★ 直接挂实例色属性（等价于先 setColorAt 再复用）：
+  //   three 依据 `object.instanceColor !== null` 生成 USE_INSTANCING_COLOR
+  mesh.instanceColor = col;
+  if (b.mesh) {
+    mesh.instanceMatrix.array.set(b.mesh.instanceMatrix.array as Float32Array);
+    const old = b.mesh.instanceColor;
+    if (old) mesh.instanceColor.array.set(old.array as Float32Array);
+    PLANT_BATCH_ROOT.remove(b.mesh);
+    b.mesh.dispose();
+  }
+  mesh.count = b.used;
+  mesh.name = `plantBatch:${b.key}`;
+  // ★ 全局 mesh 恒与视锥相交（环围着玩家）→ 关掉粗剔除，逐实例剔除交给顶点着色器
+  mesh.frustumCulled = false;
+  mesh.onBeforeRender = () => { PLANT_TIME.value = performance.now() * 0.001; };
+  PLANT_BATCH_ROOT.add(mesh);
+  b.mesh = mesh;
+  b.cap = cap;
+  const grow = (a: Float32Array): Float32Array => { const n = new Float32Array(cap); n.set(a); return n; };
+  b.gust = grow(b.gust);
+  b.dir = grow(b.dir);
+  b.last = grow(b.last);
+  b.lastDrop = grow(b.lastDrop);
+}
+
+/** 分配 n 个槽（优先复用空闲段，否则在末尾 bump） */
+function allocSlots(b: PlantBatch, n: number): number {
+  for (let i = 0; i < b.free.length; i++) {
+    const f = b.free[i];
+    if (f.count < n) continue;
+    const start = f.start;
+    f.start += n;
+    f.count -= n;
+    if (f.count === 0) b.free.splice(i, 1);
+    return start;
+  }
+  const start = b.used;
+  b.used += n;
+  ensureBatchCapacity(b, b.used);
+  b.mesh.count = b.used;
+  return start;
+}
+
+/** 回收槽段（顶端回收会缩小 mesh.count；中段进空闲表并合并相邻段） */
+function freeSlots(b: PlantBatch, start: number, count: number): void {
+  if (count <= 0) return;
+  if (start + count === b.used) {
+    b.used = start;
+    for (;;) {
+      const i = b.free.findIndex((f) => f.start + f.count === b.used);
+      if (i < 0) break;
+      b.used = b.free[i].start;
+      b.free.splice(i, 1);
+    }
+    b.mesh.count = b.used;
+    return;
+  }
+  let i = 0;
+  while (i < b.free.length && b.free[i].start < start) i++;
+  b.free.splice(i, 0, { start, count });
+  if (i + 1 < b.free.length && start + count === b.free[i + 1].start) {
+    b.free[i].count += b.free[i + 1].count;
+    b.free.splice(i + 1, 1);
+  }
+  if (i > 0 && b.free[i - 1].start + b.free[i - 1].count === start) {
+    b.free[i - 1].count += b.free[i].count;
+    b.free.splice(i, 1);
+  }
+}
+
+/** 单位实例矩阵第 o 个浮点起：T(wx,wy,wz) · R_y(rotY) · S(sc) 的列主序 16 分量 */
+function writeInstanceMatrix(arr: Float32Array, o: number, wx: number, wy: number, wz: number, rotY: number, sc: number): void {
+  const c = Math.cos(rotY) * sc;
+  const s = Math.sin(rotY) * sc;
+  arr[o] = c; arr[o + 1] = 0; arr[o + 2] = -s; arr[o + 3] = 0;
+  arr[o + 4] = 0; arr[o + 5] = sc; arr[o + 6] = 0; arr[o + 7] = 0;
+  arr[o + 8] = s; arr[o + 9] = 0; arr[o + 10] = c; arr[o + 11] = 0;
+  arr[o + 12] = wx; arr[o + 13] = wy; arr[o + 14] = wz; arr[o + 15] = 1;
+}
+
+/** 置死矩阵（chunk 卸载/封存）：缩放 0 → 所有顶点退化到一个点（不产生片元）。
+ *  ★ 不能整块写 0：零矩阵第三列 w=0，`instanceMatrix * vec4(p,1)` 得 w=0 →
+ *  除以 w 得 NaN 裁剪坐标（驱动行为未定义）；这里保留 w=1 并把点沉到地下百米。 */
+function writeDeadMatrix(arr: Float32Array, o: number): void {
+  for (let k = 0; k < 16; k++) arr[o + k] = 0;
+  arr[o + 13] = -1e5;
+  arr[o + 15] = 1;
+}
+
+/** 按留存实例数据重写整段矩阵（封存隐藏 = hide:true 写置死矩阵） */
+function rewriteSeg(b: PlantBatch, seg: PlantSeg, hide: boolean): void {
+  const arr = b.mesh.instanceMatrix.array as Float32Array;
+  const d = seg.data;
+  for (let i = 0; i < seg.count; i++) {
+    const o = (seg.start + i) * 16;
+    if (hide) writeDeadMatrix(arr, o);
+    else writeInstanceMatrix(arr, o, d[i * 6], d[i * 6 + 1], d[i * 6 + 2], d[i * 6 + 3], d[i * 6 + 4]);
+  }
+  b.mesh.instanceMatrix.needsUpdate = true;
+}
+
+/** 释放一段（chunk 卸载/重贴拆层）：清零槽位 → 回收 → 清扭曲状态（幂等） */
+function releasePlantSeg(seg: PlantSeg): void {
+  const b = seg.batch;
+  if (!b.segs.delete(seg)) return;
+  const ck = `${seg.cx}|${seg.cz}`;
+  const set = PLANT_CHUNK_SEGS.get(ck);
+  if (set) {
+    set.delete(seg);
+    if (set.size === 0) PLANT_CHUNK_SEGS.delete(ck);
+  }
+  for (let i = 0; i < seg.count; i++) {
+    const s = seg.start + i;
+    b.gust[s] = 0; b.dir[s] = 0; b.last[s] = 0; b.lastDrop[s] = 0;
+    b.dirty.delete(s);
+  }
+  const arr = b.mesh.instanceMatrix.array as Float32Array;
+  for (let i = 0; i < seg.count; i++) writeDeadMatrix(arr, (seg.start + i) * 16);
+  b.mesh.instanceMatrix.needsUpdate = true;
+  freeSlots(b, seg.start, seg.count);
+}
+
+/** ★ chunk 封存/解封：隐藏 = 段内矩阵清零（不绘制），解封 = 按留存数据重写（瞬时恢复） */
+export function setPlantChunkVisible(cx: number, cz: number, visible: boolean): void {
+  const set = PLANT_CHUNK_SEGS.get(`${cx}|${cz}`);
+  if (!set) return;
+  for (const seg of set) {
+    if (seg.hidden === !visible) continue;
+    seg.hidden = !visible;
+    rewriteSeg(seg.batch, seg, !visible);
+  }
+}
+
+// ============================================================
 // ★ 子弹扫掠 · 顶部扭曲状态（2026-09-14）
 //   每株一个状态位（强度 0~1 + 随机方向相位），存进 instanceColor.g/b；
 //   CPU 触发（赋满 + 随机相位）→ 逐帧指数衰减 → 顶点着色器读 g/b 混入摆动。
 //   触发源 = ChunkManager.propRegistry（与 E 键采集同一个 LOD1 物品索引），
 //   由 WorldMode 扫描每个角色子弹附近命中采集物后调用 plantGustAt()。
+//   ★ 合批后状态寄存在**批的全局数组**里，用「段首 + 段内下标」= 槽位寻址。
 // ============================================================
 
-interface PlantGustEntry {
-  mesh: THREE.InstancedMesh;
-  /** 每实例 → 装饰计划序号（decor.props 下标；与 propRegistry.index 对齐） */
-  planIdx: number[];
-  /** 每实例当前扭曲强度（0~1） */
-  gust: Float32Array;
-  /** 每实例随机方向相位（0~1） */
-  dir: Float32Array;
-  /** 每实例最近触发时间（ms；冷却判定用） */
-  last: Float32Array;
-  /** 每实例最近采收时间（ms；株级采收冷却——E/子弹共享） */
-  lastDrop: Float32Array;
-  removed: boolean;
-}
-
-/** chunkKey"{cx}|{cz}" → 该 chunk 的植物 mesh 条目（build 时注册 / teardown 注销） */
-const PLANT_GUST_CHUNKS = new Map<string, PlantGustEntry[]>();
-/** 全部条目（跨 chunk 清理散热用；与 PLANT_GUST_CHUNKS 同引用） */
-const ALL_PLANT_GUST: PlantGustEntry[] = [];
-/** 本帧有衰减更新的条目（减少无谓的 instanceColor.needsUpdate） */
-const GUST_DIRTY = new Set<PlantGustEntry>();
-/** ★ 注册某 chunk 的植物 mesh 条目（'plant' 渲染器 build 时调用） */
-export function registerPlantGust(cx: number, cz: number, entry: PlantGustEntry): void {
-  const key = `${cx}|${cz}`;
-  let list = PLANT_GUST_CHUNKS.get(key);
-  if (!list) { list = []; PLANT_GUST_CHUNKS.set(key, list); }
-  list.push(entry);
-  ALL_PLANT_GUST.push(entry);
-}
-
-/** ★ 注销某 chunk 的全部植物条目（teardown 时调用；防残留引用积累） */
+/** ★ 注销某 chunk 的全部植物登记（teardown / 重贴前调用；只摘索引不回收段——
+ *  段的回收由拆层时 disposeVisual 的 decorDispose 钩子做，二者互不干扰） */
 export function unregisterPlantGustChunk(cx: number, cz: number): void {
-  const key = `${cx}|${cz}`;
-  const list = PLANT_GUST_CHUNKS.get(key);
-  if (!list) return;
-  PLANT_GUST_CHUNKS.delete(key);
-  for (const idx of GUST_DIRTY) if (list.includes(idx)) GUST_DIRTY.delete(idx);
-  for (let i = 0; i < ALL_PLANT_GUST.length; i++) {
-    if (list.includes(ALL_PLANT_GUST[i])) {
-      ALL_PLANT_GUST[i].removed = true;
-      ALL_PLANT_GUST.splice(i, 1);
-      i--;
-    }
-  }
+  PLANT_CHUNK_SEGS.delete(`${cx}|${cz}`);
 }
 
 /**
@@ -981,19 +1176,21 @@ export function unregisterPlantGustChunk(cx: number, cz: number): void {
  *   返回值只给「击草音效」用——WorldMode 靠它判断要不要发声，避免每帧狂响。
  */
 export function plantGustAt(cx: number, cz: number, planIndex: number, now = performance.now()): boolean {
-  const list = PLANT_GUST_CHUNKS.get(`${cx}|${cz}`);
-  if (!list) return false;
-  for (const e of list) {
+  const set = PLANT_CHUNK_SEGS.get(`${cx}|${cz}`);
+  if (!set) return false;
+  for (const seg of set) {
     // planIdx 与 propRegistry 同序（build 时按同批 visibleProps 生成）→ 下标一一对应
-    const i = e.planIdx.indexOf(planIndex);
+    const i = seg.planIdx.indexOf(planIndex);
     if (i < 0) continue;
-    if (now - e.last[i] < PROP_GUST_RETRIGGER_COOLDOWN * 1000) return false;
-    e.gust[i] = 1;
-    // ★ 随机方向：按实例位置 hash（确定性 → 组里各株方向各异、同株重掷也乱）
-    e.dir[i] = hash2(e.mesh.count * 7 + i, planIndex * 13, 4242 + Math.floor(now / 1000) * 31) % 1;
-    e.last[i] = now;
-    GUST_DIRTY.add(e);
-    return true; // 一张 mesh 内 planIdx 唯一
+    const slot = seg.start + i;
+    const b = seg.batch;
+    if (now - b.last[slot] < PROP_GUST_RETRIGGER_COOLDOWN * 1000) return false;
+    b.gust[slot] = 1;
+    // ★ 随机方向：按槽位/计划序号 hash（确定性 → 组里各株方向各异、同株重掷也乱）
+    b.dir[slot] = hash2(slot * 7, planIndex * 13, 4242 + Math.floor(now / 1000) * 31) % 1;
+    b.last[slot] = now;
+    b.dirty.add(slot);
+    return true; // 一株只属于一个段
   }
   return false;
 }
@@ -1001,13 +1198,15 @@ export function plantGustAt(cx: number, cz: number, planIndex: number, now = per
 /** ★ 采收冷却门（E 键 / 子弹共享，2026-09-14）：同株两次掉落至少间隔 cooldownMs。
  *  返回 true = 本次采收成立（调用方掉落入包 + 采集次数 +1）；false = 冷却中/未注册。 */
 export function plantDropTryClaim(cx: number, cz: number, planIndex: number, cooldownMs: number, now = performance.now()): boolean {
-  const list = PLANT_GUST_CHUNKS.get(`${cx}|${cz}`);
-  if (!list) return false;
-  for (const e of list) {
-    const i = e.planIdx.indexOf(planIndex);
+  const set = PLANT_CHUNK_SEGS.get(`${cx}|${cz}`);
+  if (!set) return false;
+  for (const seg of set) {
+    const i = seg.planIdx.indexOf(planIndex);
     if (i < 0) continue;
-    if (now - e.lastDrop[i] < cooldownMs) return false; // ★ 株冷却：同一株短时间内不重复给
-    e.lastDrop[i] = now;
+    const slot = seg.start + i;
+    const b = seg.batch;
+    if (now - b.lastDrop[slot] < cooldownMs) return false; // ★ 株冷却：同一株短时间内不重复给
+    b.lastDrop[slot] = now;
     return true;
   }
   return false;
@@ -1015,38 +1214,41 @@ export function plantDropTryClaim(cx: number, cz: number, planIndex: number, coo
 
 /** ★ 逐帧衰减（WorldMode explore 阶段调用）；强度过小归零 */
 export function tickPlantGust(dt: number): void {
-  if (GUST_DIRTY.size === 0) return;
+  let any = false;
+  for (const b of PLANT_BATCHES.values()) if (b.dirty.size > 0) { any = true; break; }
+  if (!any) return;
   const k = Math.exp(-Math.LN2 * dt / PROP_GUST_HALF_LIFE);
-  for (const e of GUST_DIRTY) {
-    const n = e.mesh.count;
-    let any = false;
-    for (let i = 0; i < n; i++) {
-      const g = e.gust[i];
-      if (g <= 0) continue;
-      e.gust[i] = g * k;
-      if (e.gust[i] < 0.001) e.gust[i] = 0; // ★ 归零 → 恢复常规 VAT
-      else any = true;
+  for (const b of PLANT_BATCHES.values()) {
+    if (b.dirty.size === 0) continue;
+    const col = b.mesh.instanceColor;
+    if (!col) continue;
+    const arr = col.array as Float32Array;
+    // ★ 只写有扭曲的槽位（旧实现每帧扫全 mesh 的所有实例）
+    for (const slot of b.dirty) {
+      const g = b.gust[slot] * k;
+      b.gust[slot] = g < 0.001 ? 0 : g; // ★ 归零 → 恢复常规 VAT
+      arr[slot * 3 + 1] = b.gust[slot];
+      arr[slot * 3 + 2] = b.dir[slot];
+      if (b.gust[slot] === 0) b.dirty.delete(slot);
     }
-    // ★ 写入 instanceColor.g（强度）+ b（方向相位）：着色器读它混入摆动
-    //   （three 的 instanceColor 是 vec3 属性 → 步长 3；r 通道留给帧号不动）
-    if (e.mesh.instanceColor && e.mesh.instanceColor.array.length === n * 3) {
-      const arr = e.mesh.instanceColor.array;
-      for (let i = 0; i < n; i++) {
-        arr[i * 3 + 1] = e.gust[i];
-        arr[i * 3 + 2] = e.dir[i];
-      }
-      e.mesh.instanceColor.needsUpdate = true;
-    }
-    if (!any) GUST_DIRTY.delete(e); // 全归零：脱离逐帧更新
-    if (e.removed) GUST_DIRTY.delete(e);
+    col.needsUpdate = true;
   }
+}
+
+/** 清空全部批（模式退出 / 渲染器 dispose）：摘 mesh + 释放实例缓冲 */
+function clearPlantBatches(): void {
+  for (const b of PLANT_BATCHES.values()) {
+    PLANT_BATCH_ROOT.remove(b.mesh);
+    b.mesh.dispose();
+    b.dirty.clear();
+  }
+  PLANT_BATCHES.clear();
+  PLANT_CHUNK_SEGS.clear();
 }
 
 /** ★ 模式退出/setPropAtlas 重建时全量清空（防脏条目残留引用） */
 export function resetPlantGust(): void {
-  PLANT_GUST_CHUNKS.clear();
-  ALL_PLANT_GUST.length = 0;
-  GUST_DIRTY.clear();
+  clearPlantBatches();
 }
 
 /** 图集帧 → 合成画布纹理（CPU 合成，与图标管线同款数学；按 key|frame 缓存） */
@@ -1214,7 +1416,8 @@ export const PROP_LOD_SWITCH_MID = 90;
 export const PROP_LOD_CROSSFADE = 30;
 
 /** 植被材质（**每 key 一份**；帧选择走实例色 `instanceColor.r` → 纹理数组图层）
- *  ★ 1 个 InstancedMesh / 采集物 / chunk（替代过去"每帧一个网格"的 4 次绘制）。
+ *  ★ 全局 1 个 InstancedMesh / 植被 key（2026-12-13 合批：chunk 只占其中一段槽位，
+ *    见上方「全局批池」；引入前是「每 chunk 一个 mesh」）。
  *  ★ 三级 LOD（逐实例按实例原点距离）：
  *    · <30m 满风；30–60m 风幅度渐隐（风归零后跳过 VAT 采样）；75→105m 侧面片几何收拢；
  *    · 120→140m 抖动渐隐；≥140m 顶点带剔除。
@@ -1340,7 +1543,11 @@ function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: numb
   return mat;
 }
 
-/** 'plant' 渲染器：按帧分桶 → InstancedMesh（交叉面片 + 图集帧贴图 + 风摆） */
+/** 'plant' 渲染器：写进**每 key 一个**的全局 InstancedMesh（交叉面片 + 图集帧贴图 + 风摆）
+ *  ★ 2026-12-13 合批：build 不再新建 mesh，只在批里分配一段并增量写实例矩阵
+ *   （见文件上方「全局批池」）。返回值是零几何的**标记对象**，只为两件事：
+ *    ① 跟着 chunk 装饰层一起被摘除（ChunkManager.disposeVisual 调 userData.decorDispose 释放段）
+ *    ② 保持 buildPropLayer / resnapProps「先建新层 → 再拆旧层」的无缝替换语义 */
 registerPropRenderer('plant', {
   build(def: MapEntityDecorBase, instances: PlannedProp[], ctx?: PropRenderContext): THREE.Object3D | null {
     const atlas = PROP_ATLAS.get(def.key);
@@ -1349,63 +1556,72 @@ registerPropRenderer('plant', {
     // ★ 着地补偿：贴图底部留白按比例下沉（缺省 15% 高度；可按 key 用 params.groundSink 调）
     const groundSink = def.geometry?.params?.groundSink ?? 0.15;
     const frames = Math.min(4, atlas.frameCount);
-    const counts = new Map<number, number>();
-    for (const p of instances) {
-      const f = p.variant % frames;
-      counts.set(f, (counts.get(f) ?? 0) + 1);
-    }
-    const geo = getPlantCard();
-    const m = new THREE.Matrix4();
-    const e = new THREE.Euler();
-    const q = new THREE.Quaternion();
-    const vp = new THREE.Vector3();
-    const s = new THREE.Vector3();
-    const col = new THREE.Color();
-    const group = new THREE.Group();
-    group.name = `props:${def.key}`;
-    // ★ 一个 InstancedMesh / 采集物 / chunk：帧选择走 instanceColor.r（纹理数组图层）
     const built = getPlantTexture(def.key, atlas);
-    if (built) {
-      const mesh = new THREE.InstancedMesh(geo, getPlantMaterial(def.key, built.tex, built.frames, !!def.lod), instances.length);
-      mesh.name = `${def.key}|inst`;
-      mesh.onBeforeRender = () => { PLANT_TIME.value = performance.now() * 0.001; };
-      let idx = 0;
-      for (const p of instances) {
-        e.set(0, p.rotY, 0);
-        q.setFromEuler(e);
-        // ★ 随机浮动：每株在基准大小上再乘 0.8~1.2（位置 hash 确定性 → 重建不跳变）
-        const sc = p.scale * size * (0.8 + 0.4 * hash2(p.x * 13.7, p.z * 7.3, 4242));
-        // ★ 着地补偿：随尺寸按比例下沉（贴图底边留白被同比例放大 → 消除"悬浮感"）
-        vp.set(p.x, p.y - sc * groundSink, p.z);
-        s.set(sc, sc, sc);
-        m.compose(vp, q, s);
-        mesh.setMatrixAt(idx, m);
-        // ★ 帧号写入实例色通道（r = 帧索引；着色器据此选纹理数组图层）
-        const frameIdx = p.variant % frames;
-        col.setRGB(frameIdx, 0, 0);
-        mesh.setColorAt(idx, col);
-        idx++;
-      }
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      mesh.computeBoundingSphere(); // ★ 实例化包围球（否则边缘实例被错误视锥剔除）
-      // ★ 子弹扫掠注册：每株一个 {planIdx, gust, dir, last, lastDrop}（propRegistry 索引驱动）
-      if (ctx?.cx !== undefined && ctx?.cz !== undefined && ctx?.planIdx) {
-        registerPlantGust(ctx.cx, ctx.cz, {
-          mesh,
-          planIdx: ctx.planIdx.slice(),
-          gust: new Float32Array(instances.length),
-          dir: new Float32Array(instances.length),
-          last: new Float32Array(instances.length),
-          lastDrop: new Float32Array(instances.length),
-          removed: false,
-        });
-      }
-      group.add(mesh);
+    if (!built) return null;
+    const b = plantBatchOf(
+      def.key,
+      getPlantCard(),
+      getPlantMaterial(def.key, built.tex, built.frames, !!def.lod),
+    );
+    // ★ 实例位置：p.x/p.z 是 chunk 本地（0~60，相对 chunk 角）→ 加 chunk 世界原点
+    //   写进全局批（批 mesh 挂在场景原点；旧实现靠 chunk group 的 position 偏移）
+    const ox = ctx?.originX ?? 0;
+    const oz = ctx?.originZ ?? 0;
+    const n = instances.length;
+    const start = allocSlots(b, n);
+    const seg: PlantSeg = {
+      cx: ctx?.cx ?? 0,
+      cz: ctx?.cz ?? 0,
+      batch: b,
+      start,
+      count: n,
+      planIdx: new Int32Array(n),
+      data: new Float32Array(n * 6),
+      hidden: false,
+    };
+    const mat = b.mesh.instanceMatrix.array as Float32Array;
+    const carr = b.mesh.instanceColor!.array as Float32Array;
+    const planIdx = ctx?.planIdx;
+    for (let i = 0; i < n; i++) {
+      const p = instances[i];
+      const frame = p.variant % frames;
+      // ★ 随机浮动：每株在基准大小上再乘 0.8~1.2（位置 hash 确定性 → 重建不跳变）
+      const sc = p.scale * size * (0.8 + 0.4 * hash2(p.x * 13.7, p.z * 7.3, 4242));
+      const wx = ox + p.x;
+      // ★ 着地补偿：随尺寸按比例下沉（贴图底边留白被同比例放大 → 消除"悬浮感"）
+      const wy = p.y - sc * groundSink;
+      const wz = oz + p.z;
+      const slot = start + i;
+      const d = i * 6;
+      seg.data[d] = wx; seg.data[d + 1] = wy; seg.data[d + 2] = wz;
+      seg.data[d + 3] = p.rotY; seg.data[d + 4] = sc; seg.data[d + 5] = frame;
+      seg.planIdx[i] = planIdx ? planIdx[i] : i;
+      writeInstanceMatrix(mat, slot * 16, wx, wy, wz, p.rotY, sc);
+      // ★ 帧号写入实例色 r（着色器据此选纹理数组图层）；g/b = 扭曲强度/方向（初始 0）
+      carr[slot * 3] = frame;
+      carr[slot * 3 + 1] = 0;
+      carr[slot * 3 + 2] = 0;
+      // ★ 新段不继承旧占用者的扭曲/采收冷却
+      b.gust[slot] = 0; b.dir[slot] = 0; b.last[slot] = 0; b.lastDrop[slot] = 0;
+      b.dirty.delete(slot);
     }
-    return group.children.length > 0 ? group : null;
+    b.mesh.instanceMatrix.needsUpdate = true;
+    b.mesh.instanceColor!.needsUpdate = true;
+    b.segs.add(seg);
+    const ck = `${seg.cx}|${seg.cz}`;
+    let set = PLANT_CHUNK_SEGS.get(ck);
+    if (!set) { set = new Set(); PLANT_CHUNK_SEGS.set(ck, set); }
+    set.add(seg);
+    // ★ 零几何标记：跟着装饰层一起摘除（回收段），自身不产生任何绘制
+    const marker = new THREE.Group();
+    marker.name = `plantBatch:${def.key}`;
+    (marker.userData as { decorDispose?: () => void }).decorDispose = () => releasePlantSeg(seg);
+    return marker;
   },
   dispose(): void {
+    // ★ 先清批（实例 buffer 引用着共享几何/材质），再释放共享资源
+    clearPlantBatches();
+    PLANT_BATCH_ROOT.removeFromParent();
     for (const t of SHARED_PLANT_TEX.values()) t.dispose();
     SHARED_PLANT_TEX.clear();
     for (const m of SHARED_PLANT_MAT.values()) m.dispose();

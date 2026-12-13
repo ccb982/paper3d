@@ -580,7 +580,11 @@ export class Drive {
         // 会被 outputScale 掐掉，脚突然卸载。只对 squat 的 bd.ff 放行。
         const ffUnscaled = baseState() === 'squat' && String(envV.SQC_FF_UNSCALED ?? '1') !== '0' ? bd.ff : 0;
         const tauOut = (out - ffUnscaled) * this.outputScale + ffUnscaled;
-        if (tauOut !== 0) this.executor.addTorque(i, tauOut);
+        // Hard single-writer cut: Stage1 owns the support DOFs; drive servo/ff
+        // must not silently add another torque behind the QP.
+        const st1Use = (globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1;
+        const st1Owned = st1Use && (/^(hip|knee|foot|ankle)_/.test(d.name) || (/^(spine|neck)/.test(d.name) && d.axis === 2));
+        if (!st1Owned && tauOut !== 0) this.executor.addTorque(i, tauOut);
       }
 
       // ④ 限位通道（仅**没有引擎限位**的球铰自由度）。
