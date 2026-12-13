@@ -1310,7 +1310,11 @@ ${jointDump().join('\n')}`;
     ].join(' ');
     hud.textContent =
       `FPS ${fpsShown}\n` +
-      `动作: ${actName}   伺服: ${baseState()}${court ? ' · 法庭' : ''}\n` +
+      `动作: ${actName}   伺服: ${baseState()}${court ? ' · 法庭' : ''}   起立路径: ${
+        (globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1
+          ? 'RiseCommand/Stage1B'
+          : (globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD ? 'RiseCommand' : 'SquatRuntime/servo'
+      }\n` +
       (st.phase ? `阶段: ${st.phase}\n` : '') +
       (court ? (court.released
         ? `法庭: ★★★已放开★★★ 放开于 t=${court.settle.toFixed(1)}s｜当前 t=${court.t.toFixed(2)}s（自由）`

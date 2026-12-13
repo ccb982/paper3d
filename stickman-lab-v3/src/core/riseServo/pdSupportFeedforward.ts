@@ -1094,34 +1094,6 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
       else { command.footR = [0, 0, 0]; command.footPdR = null; }
     }
   }
-  // Hard single-writer path: Stage1 itself proposes its final support torques.
-  // The old squat/drive writers are filtered while __SQC_USE_STAGE1.use is on.
-  if (command.valid) {
-    let nPut = 0;
-    const put = (name: string, tau: number, src: string): void => {
-      const i = w.body.dofByName(name, 2);
-      if (i < 0 || !Number.isFinite(tau) || Math.abs(tau) < 1e-9) return;
-      propose({ dof: i, kind: 'ext', pri: PRI.direct, channel: 'support', tau, src });
-      nPut++;
-    };
-    put('hip_l', command.hipL, 'stage1.hip2');
-    put('hip_r', command.hipR, 'stage1.hip2');
-    put('knee_l', command.kneeL, 'stage1.knee2');
-    put('knee_r', command.kneeR, 'stage1.knee2');
-    put('foot_l', command.footL[2], 'stage1.foot2');
-    put('foot_r', command.footR[2], 'stage1.foot2');
-    put('spine1', command.trunkFf[0], 'stage1.upperBase');
-    put('spine2', command.trunkFf[1], 'stage1.upperBase');
-    put('spine3', command.trunkFf[2], 'stage1.upperBase');
-    (globalThis as { __SQC_STAGE1_PROPOSE_DBG?: unknown }).__SQC_STAGE1_PROPOSE_DBG = {
-      t: w.clock, n: nPut, len: PROPOSALS.length, valid: 1,
-      hipL: +command.hipL.toFixed(1), hipR: +command.hipR.toFixed(1),
-      kneeL: +command.kneeL.toFixed(1), kneeR: +command.kneeR.toFixed(1),
-      footL: +command.footL[2].toFixed(1), footR: +command.footR[2].toFixed(1),
-    };
-  } else {
-    (globalThis as { __SQC_STAGE1_PROPOSE_DBG?: unknown }).__SQC_STAGE1_PROPOSE_DBG = { t: w.clock, n: 0, valid: 0, len: PROPOSALS.length };
-  }
   (globalThis as { __SQC_STAGE1_EXT?: unknown }).__SQC_STAGE1_EXT = { ...out, proposals: 0 };
   (globalThis as { __SQC_STAGE1_BUS?: unknown }).__SQC_STAGE1_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length };
   return command;

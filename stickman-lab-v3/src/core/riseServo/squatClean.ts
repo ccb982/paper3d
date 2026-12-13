@@ -29,6 +29,7 @@ import { sampleMotionAcceleration } from './motionAcceleration';
 import { computeMuscleDamping, computeSoftGate } from './muscleDamping';
 import { getMuscleImpedance } from './muscleImpedance';
 import { buildPdSupportFeedforward, emptyPdSupportFeedforward } from './pdSupportFeedforward';
+import { buildStage1B } from './stage1B';
 import { captureShankLeg, shankTwistError, shankTwistErrorSagittal, type ShankLegRef } from './shankIK';
 import { stage2PostureTarget } from './stage2IK';
 import { governStage2Ref } from './stage2RefGovernor';
@@ -760,8 +761,10 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   updateStage0(w, ctl);
   const st0 = getStage0(w, ctl);
   const stage1 = stage1Frame(w, st0, w.sk.massTotal, fzBudget);
+  const riseRefForStage1B = (globalThis as { __SQR_RISE_REF?: { qRef?: Float64Array; active?: number } }).__SQR_RISE_REF;
+  const stage1QRef = riseRefForStage1B?.active === 1 && riseRefForStage1B.qRef ? riseRefForStage1B.qRef : st0.q;
   const stage1Cmd = stage1.target.feasible
-    ? buildPdSupportFeedforward(w, st0, stage1.target, stage1.plan)
+    ? buildStage1B({ w, st: st0, target: stage1.target, plan: stage1.plan, qRef: stage1QRef })
     : emptyPdSupportFeedforward();
   {
     const tr = (globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE ?? ((globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE = []);
@@ -775,28 +778,6 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     footL: stage1Cmd.footL[2], footR: stage1Cmd.footR[2],
     trunk: stage1Cmd.trunkFf,
   };
-  // Stage1 is the sole support writer. Emit its final command here, at the
-  // command layer, instead of relying on the old squat.hip2/knee2 PD path.
-  if (stage1Cmd.valid) {
-    const put = (name: string, tau: number, src: string): void => {
-      const i = w.body.dofByName(name, 2);
-      if (i < 0 || !Number.isFinite(tau) || Math.abs(tau) < 1e-9) return;
-      propose({ dof: i, kind: 'ext', pri: PRI.direct, channel: 'support', tau, src });
-    };
-    put('hip_l', stage1Cmd.hipL, 'stage1.hip2');
-    put('hip_r', stage1Cmd.hipR, 'stage1.hip2');
-    put('knee_l', stage1Cmd.kneeL, 'stage1.knee2');
-    put('knee_r', stage1Cmd.kneeR, 'stage1.knee2');
-    put('foot_l', stage1Cmd.footL[2], 'stage1.foot2');
-    put('foot_r', stage1Cmd.footR[2], 'stage1.foot2');
-    put('spine1', stage1Cmd.trunkFf[0], 'stage1.upperBase');
-    put('spine2', stage1Cmd.trunkFf[1], 'stage1.upperBase');
-    put('spine3', stage1Cmd.trunkFf[2], 'stage1.upperBase');
-    (globalThis as { __SQC_STAGE1_CMD_PROPOSE?: unknown }).__SQC_STAGE1_CMD_PROPOSE = {
-      t: w.clock, hipL: +stage1Cmd.hipL.toFixed(1), hipR: +stage1Cmd.hipR.toFixed(1),
-      kneeL: +stage1Cmd.kneeL.toFixed(1), footL: +stage1Cmd.footL[2].toFixed(1),
-    };
-  }
   const riseTrunkActive = !!((globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD);
   if (riseTrunkActive && stage1Cmd.valid) {
     const trunkBase = new Map<number, number>();

@@ -124,6 +124,7 @@ const pick = () => {
     hipTarget: g.__SQC_STAGE1_HIP_TARGET ?? null,
     hipPd: g.__SQC_STAGE1_HIP_PD ?? null,
     hipExec: g.__SQC_HIP_EXEC ?? null,
+    riseSettle: g.__SQR_RISE_SETTLE ?? null,
     ankleCop: g.__SQC_ANKLE_COP_FB ?? null,
     anklePd: g.__SQC_ANKLE_PD ?? null,
     cmdRate: g.__SQC_STAGE1_CMD_RATE ?? null,
@@ -191,6 +192,7 @@ while (Date.now() - start < DURATION) {
     if (s.hipTarget) console.log(`HT W=${wall.toFixed(2)} ${JSON.stringify(s.hipTarget)}`);
     if (s.hipPd) console.log(`HPD W=${wall.toFixed(2)} ${JSON.stringify(s.hipPd)}`);
     if (s.hipExec) console.log(`HEX W=${wall.toFixed(2)} ${JSON.stringify(s.hipExec)}`);
+    if (s.riseSettle) console.log(`SETTLE W=${wall.toFixed(2)} ${JSON.stringify(s.riseSettle)}`);
     if (s.ankleCop) console.log(`AC W=${wall.toFixed(2)} ${JSON.stringify(s.ankleCop)}`);
     if (s.anklePd) console.log(`AP W=${wall.toFixed(2)} ${JSON.stringify(s.anklePd)}`);
     if (s.pdCmd) console.log(`PD W=${wall.toFixed(2)} footL=${JSON.stringify(s.pdCmd['foot_l/2'])} footR=${JSON.stringify(s.pdCmd['foot_r/2'])}`);

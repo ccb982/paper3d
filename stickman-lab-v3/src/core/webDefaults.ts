@@ -1,5 +1,8 @@
 /** 网页 main.ts 注入的默认 env（探针/网页共用，防止条件分叉）。 */
 export const WEB_DEFAULTS: Record<string, string> = {
+  // Default web page must enter the new RiseCommand path after squat release.
+  // This gate only controls handoff readiness; pure squat pre-handoff is unchanged.
+  SQR_READY_GRIP: '0',
   PERCEPTION_FOOT_MODEL: '1',
   PERCEPTION_FOOT_MU: '20',
   SQC_PASSIVE_MODE: '1',

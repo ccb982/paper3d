@@ -374,10 +374,28 @@ export class RiseCommand implements LowerBodyCommand {
     (globalThis as { __SQR_RISE_REF?: unknown }).__SQR_RISE_REF = {
       qRef: this.qRef, p: +p.toFixed(4), active: 1, t: +ctx.world.clock.toFixed(3),
     };
-    const done = p <= 0.01;
+    // p reaching 0 is only the reference end. It is NOT a successful rise.
+    // Do not hand over to stand until the actual pose/support are there.
+    const qTol = Math.abs(num('SQR_RISE_DONE_Q_TOL', 0.25));
+    const fzMinDone = Math.max(1, ctx.world.sk.massTotal * 9.81 * Math.abs(num('SQR_RISE_DONE_FZ_FRAC', 0.25)));
+    const doneFzL = ctx.world.body.footNormalForce('l', ctx.dt);
+    const doneFzR = ctx.world.body.footNormalForce('r', ctx.dt);
+    const qErrOf = (name: string): number => {
+      const i = body.dofByName(name, 2);
+      return i >= 0 ? Math.abs(this.qRef[i]! - body.dofs[i]!.angle) : Infinity;
+    };
+    const poseErr = Math.max(qErrOf('hip_l'), qErrOf('hip_r'), qErrOf('knee_l'), qErrOf('knee_r'));
+    const supportReady = doneFzL >= fzMinDone && doneFzR >= fzMinDone;
+    const poseReady = poseErr <= qTol;
+    const done = p <= 0.01 && supportReady && poseReady;
+    (globalThis as { __SQR_RISE_SETTLE?: unknown }).__SQR_RISE_SETTLE = {
+      t: +ctx.world.clock.toFixed(3), p: +p.toFixed(3), done: done ? 1 : 0,
+      poseErr: +poseErr.toFixed(3), qTol, fzL: +doneFzL.toFixed(0), fzR: +doneFzR.toFixed(0), fzMinDone: +fzMinDone.toFixed(0),
+      supportReady: supportReady ? 1 : 0, poseReady: poseReady ? 1 : 0,
+    };
     (globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD = {
       p: +p.toFixed(3), done: done ? 1 : 0,
-      exit: waitSupport ? 'wait-support' : done ? 'success' : 'run',
+      exit: waitSupport ? 'wait-support' : done ? 'success' : p <= 0.01 ? 'settle' : 'run',
       elapsed: +this.t.toFixed(3),
     };
     if (done) ctx.world.switchPoseState('stand');

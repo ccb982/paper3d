@@ -57,6 +57,16 @@ export class SquatRuntime {
       delete (globalThis as { __SQC_RISE_STAGE1?: unknown }).__SQC_RISE_STAGE1;
       (globalThis as unknown as { __SQC_RISE_SUPPORT_TRAIL?: unknown[] }).__SQC_RISE_SUPPORT_TRAIL = [];
       (globalThis as unknown as { __SQC_RISE_STAGE0_TRAIL?: unknown[] }).__SQC_RISE_STAGE0_TRAIL = [];
+      // Clear every rise/Stage1-owned global. Without this a completed rise leaves
+      // RISE_CMD/RISE_HANDOFF/AUTO_RISE/USE_STAGE1/stale Stage1 state behind and the
+      // next squat is polluted until a full page refresh.
+      const g2 = globalThis as Record<string, unknown>;
+      for (const k of Object.keys(g2)) {
+        if (/^__SQC_(RISE|AUTO_RISE|USE_STAGE1|STAGE0|STAGE1|STAGE2|HIP_EXEC|HIP_TARGET|HIP_PD|ANKLE|TRACE|EXEC|FINAL_WRITER|ALL_WRITERS|FRAME_COMMAND|RUNTIME_SERVO_GATE|CONTROL_BUS|SQUAT_HANDOFF)/.test(k)
+          || /^__SQR_RISE/.test(k)) {
+          delete g2[k];
+        }
+      }
     }
     const envS = (globalThis as { process?: { env?: Record<string, string> } }).process?.env;
     if (envS) envS.SQC_RISE_HOLD_T = '999';
