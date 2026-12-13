@@ -31,6 +31,8 @@ export interface FloatingBaseIdInput {
   pressureWeight?: number;
   pressureRatio?: number;
   baseWeight?: number;
+  /** Full QP: solve qdd/tau/contact jointly with floating-base dynamics. */
+  fullQp?: boolean;
 }
 
 export interface FloatingBaseIdOutput {
@@ -263,7 +265,7 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
     }
     _dynPrev.set(w, { t: w.clock, M, jcs });
   }
-  const fullShadowOn = numEnv('SQC_CONTACT_FULL_SHADOW', 0) !== 0;
+  const fullShadowOn = numEnv('SQC_CONTACT_FULL_SHADOW', 0) !== 0 || i.fullQp === true;
   (globalThis as { __SQC_FULL_DEBUG?: unknown }).__SQC_FULL_DEBUG = { on: fullShadowOn ? 1 : 0, contacts: jcs.length, t: w.clock };
   if (fullShadowOn && jcs.length > 0) {
     const full = solveContactIdQp({
@@ -295,6 +297,13 @@ export function solveFloatingBaseId(i: FloatingBaseIdInput): FloatingBaseIdOutpu
     for (const W of full.wrenches) { const fy = W[1] ?? 0; if (fy < -1e-6 || Math.abs(W[0] ?? 0) > 0.7 * fy + 1e-6 || Math.abs(W[2] ?? 0) > 0.7 * fy + 1e-6) fcwc = false; }
     (globalThis as { __SQC_FULL_SHADOW?: unknown }).__SQC_FULL_SHADOW = { ...full, baseResidual: fbase, cwc: fcwc, dofNames: dofs.map((d) => `${d.name}/${d.axis}`), qddTarget: qdd, wrenchRef: Ws.map((w) => [...w]), tauWeight: Math.abs(numEnv('SQC_FULL_QP_TAU_W', 10)), contactBias, coriolis };
     (globalThis as { __SQC_FULL_DEBUG?: unknown }).__SQC_FULL_DEBUG = { on: 1, contacts: jcs.length, t: w.clock, feasible: full.feasible ? 1 : 0, tau: full.tau.length };
+    if (i.fullQp === true && full.feasible) {
+      return {
+        tau: full.tau, baseResidual: fbase, M, feasible: true,
+        wrench: full.wrenches, G, jacobians: jcs, qdd: full.qdd, contacts: i.contacts, baseTarget,
+        audit: { baseResidual: fbase, fzTotal: full.wrenches.reduce((a, W) => a + (W[1] ?? 0), 0), cwc: fcwc, copOk: fcwc, wrench: full.wrenches },
+      };
+    }
   }
   if (i.baseCorrect && jcs.length > 0) {
     const nc = jcs.length;

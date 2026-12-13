@@ -27,6 +27,14 @@ import type { FootLoadPlan } from './footLoadAllocator';
 
 const _qRefHist = new WeakMap<World, { t: number; qRef: Float64Array; qd: Float64Array }>();
 const _footForceI = new WeakMap<World, { l: number; r: number; t: number }>();
+const _stage1Rate = new WeakMap<World, {
+  t: number;
+  hipL: number; hipR: number; kneeL: number; kneeR: number;
+  footL: number; footR: number; spine: [number, number, number];
+}>();
+const _qddPrev = new WeakMap<World, { t: number; qdd: Float64Array }>();
+
+const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
@@ -652,6 +660,7 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
       torques?: Record<string, number>;
       support?: Record<string, number>;
       fzL?: number; fzR?: number; copL?: number; copR?: number; copZL?: number; copZR?: number;
+      t?: number;
     } }).__SQC_RISE_HANDOFF;
     let contacts: FloatingContact[] = alloc.contacts.map((c) => ({
       body: c.body, x: c.x, y: c.y, z: c.z,
@@ -704,6 +713,29 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
       }
       // qRef 是命令层复用的 Float64Array；必须存快照，否则差分永远为 0。
       _qRefHist.set(w, { t: w.clock, qRef: riseRef.qRef.slice(), qd: qdNext });
+    }
+    // 参考 CoM qdd：用 Stage1Dynamic 的期望 aY/CoP 给 floating base qdd，
+    // 不再让 base qdd 恒为 0。
+    const dynRef = (globalThis as { __SQC_STAGE1_DYNAMIC?: {
+      active?: boolean; aY?: number; copX?: number; copZ?: number;
+    } }).__SQC_STAGE1_DYNAMIC;
+    if (dynRef?.active) {
+      const comY = Math.max(0.3, st.comY);
+      const omega = Math.sqrt(9.81 / comY);
+      const ax = clamp(omega * omega * (st.comX - (dynRef.copX ?? st.comX)), -6, 6);
+      const az = clamp(omega * omega * (st.comZ - (dynRef.copZ ?? st.comZ)), -4, 4);
+      const ay = clamp(Number.isFinite(dynRef.aY) ? dynRef.aY! : 0, -6, 6);
+      qdd[0] = ax; qdd[1] = ay; qdd[2] = az;
+    }
+    // qdd 低通/限速，避免参考 qdd 抖动。
+    {
+      const prevQ = _qddPrev.get(w);
+      const dtQ = Math.max(1e-4, prevQ ? w.clock - prevQ.t : w.dt);
+      const rateQ = Math.abs(num('SQC_STAGE1_QDD_RATE', 80));
+      if (prevQ && prevQ.qdd.length === qdd.length) {
+        for (let i = 0; i < qdd.length; i++) qdd[i] = prevQ.qdd[i]! + Math.max(-rateQ * dtQ, Math.min(rateQ * dtQ, qdd[i]! - prevQ.qdd[i]!));
+      }
+      _qddPrev.set(w, { t: w.clock, qdd: Float64Array.from(qdd) });
     }
     // baseCorrect: 由 qdd_ref 的 floating-base 方程反解脚端 contact wrench，
     // 同一套 qdd/CoM 同时决定 contact 和 τ，而不是 target fz/CoP 单独分配。
@@ -795,6 +827,31 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         : null;
       let qpResidual = 0;
       if (qpW) for (let r = 0; r < 6; r++) { let v = qpBaseB[r]!; for (let c = 0; c < nW; c++) v -= qpBaseA[r]![c]! * qpW[c]!; qpResidual = Math.max(qpResidual, Math.abs(v)); }
+      // QP 的 qpW 是唯一 contact 输入：直接喂 floating-base ID，不再让 allocator contact 参与执行。
+      const qpContacts: FloatingContact[] = qpW && domains.length === 2
+        ? domains.map((d, i) => {
+          const body = w.body.indexByKey.get(`foot_${d.side}`) ?? -1;
+          const p = body >= 0 ? w.body.bodies[body]!.translation() : { x: d.footX, y: d.footY, z: d.footZ };
+          return {
+            body, x: p.x, y: p.y, z: p.z,
+            fx: qpW[i * 6] ?? 0, fy: qpW[i * 6 + 1] ?? 0, fz: qpW[i * 6 + 2] ?? 0,
+            tx: qpW[i * 6 + 3] ?? 0, ty: qpW[i * 6 + 4] ?? 0, tz: qpW[i * 6 + 5] ?? 0,
+            halfX: 0.08, halfZ: 0.04, mu: d.mu, fzMin: 0,
+          };
+        }).filter((c) => c.body >= 0)
+        : [];
+      const fbQp = qpContacts.length === 2
+        ? solveFloatingBaseId({ w, qdd, contacts: qpContacts, baseCorrect: false })
+        : null;
+      // 完整 QP：joint τ + contact wrench + floating-base dynamics 同时解。
+      const fbFull = qpContacts.length === 2
+        ? solveFloatingBaseId({ w, qdd, contacts: qpContacts, baseCorrect: false, fullQp: true })
+        : null;
+      const fbUse = fbFull?.feasible ? fbFull : fbQp;
+      const tqQp = (name: string, axis = 2): number => {
+        const i = w.body.dofByName(name, axis);
+        return i >= 0 ? (fbUse?.tau[i] ?? 0) : 0;
+      };
       const legQp = (side: 'l' | 'r', idx: number): { hip: number; knee: number; ankle: number } => {
         const fi = w.body.indexByKey.get(`foot_${side}`);
         if (fi === undefined || !qpW) return { hip: 0, knee: 0, ankle: 0 };
@@ -811,19 +868,28 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
         command.kneeR = handFoot('knee_r');
         command.footL[2] = handFoot('foot_l');
         command.footR[2] = handFoot('foot_r');
-      } else if (qpW && qpResidual < 0.25 * mg) {
-        const qpL = legQp('l', 0);
-        const qpR = legQp('r', 1);
-        command.hipL = qpL.hip;
-        command.hipR = qpR.hip;
-        command.kneeL = qpL.knee;
-        command.kneeR = qpR.knee;
-        command.footL[2] = qpL.ankle;
-        command.footR[2] = qpR.ankle;
+      } else if (qpW && fbUse?.feasible && qpResidual < 0.25 * mg) {
+        // 第一版完整 Stage1：contact QP/ID 输出全部关节力矩；再用短 ramp 从 handoff 接管。
+        const handT = hand?.t ?? w.clock;
+        const ramp = Math.max(0, Math.min(1, (w.clock - handT) / Math.max(0.05, Math.abs(num('SQC_STAGE1_HANDOFF_BLEND_T', 0.25)))));
+        const mix = (hold: number, cur: number): number => hold * (1 - ramp) + cur * ramp;
+        command.hipL = mix(handFoot('hip_l'), tqQp('hip_l'));
+        command.hipR = mix(handFoot('hip_r'), tqQp('hip_r'));
+        command.kneeL = mix(handFoot('knee_l'), tqQp('knee_l'));
+        command.kneeR = mix(handFoot('knee_r'), tqQp('knee_r'));
+        command.footL[2] = mix(handFoot('foot_l'), tqQp('foot_l'));
+        command.footR[2] = mix(handFoot('foot_r'), tqQp('foot_r'));
+        command.trunkFf = [
+          mix(handAt('spine1'), tqQp('spine1')),
+          mix(handAt('spine2'), tqQp('spine2')),
+          mix(handAt('spine3'), tqQp('spine3')),
+        ];
         (globalThis as { __SQC_STAGE1_CONTACT_QP?: unknown }).__SQC_STAGE1_CONTACT_QP = {
           t: w.clock, residual: +qpResidual.toFixed(2), fzCmdTot: +fzCmdTot.toFixed(1),
           fzActTot: +fzActTot.toFixed(1), copXCmd: +copXCmd.toFixed(3), copZCmd: +copZCmd.toFixed(3),
-          w: qpW.map((v) => +v.toFixed(1)),
+          ramp: +ramp.toFixed(2), w: qpW.map((v) => +v.toFixed(1)), fullQp: fbFull?.feasible ? 1 : 0, fbResidual: +(fbUse?.baseResidual.reduce((a,b)=>a+Math.abs(b),0) ?? -1).toFixed(1),
+          qpTau: { hipL: +tqQp('hip_l').toFixed(1), hipR: +tqQp('hip_r').toFixed(1), kneeL: +tqQp('knee_l').toFixed(1), kneeR: +tqQp('knee_r').toFixed(1), footL: +tqQp('foot_l').toFixed(1), footR: +tqQp('foot_r').toFixed(1), sp1: +tqQp('spine1').toFixed(1) },
+          cmd: { hipL: +command.hipL.toFixed(1), hipR: +command.hipR.toFixed(1), kneeL: +command.kneeL.toFixed(1), kneeR: +command.kneeR.toFixed(1), footL: +command.footL[2].toFixed(1), footR: +command.footR[2].toFixed(1) },
         };
       } else {
         // QP 不可行：保持 handoff/上一帧，不能把脚端清零。
@@ -840,6 +906,36 @@ export function buildPdSupportFeedforward(w: World, st: Stage0State, target: Sup
       command.footPdL = null;
       command.footPdR = null;
       command.trunkFf = [tq('spine1'), tq('spine2'), tq('spine3')];
+      // torque-rate：Stage1 输出也按 dτ 限幅，避免 QP/ID 一帧跳变。
+      {
+        let stR = _stage1Rate.get(w);
+        const dtR = Math.max(1e-4, stR ? w.clock - stR.t : w.dt);
+        const rate = Math.abs(num('SQC_STAGE1_TAU_RATE', 1200));
+        const slew = (p0: number, c0: number): number => p0 + Math.max(-rate * dtR, Math.min(rate * dtR, c0 - p0));
+        if (stR) {
+          command.hipL = slew(stR.hipL, command.hipL);
+          command.hipR = slew(stR.hipR, command.hipR);
+          command.kneeL = slew(stR.kneeL, command.kneeL);
+          command.kneeR = slew(stR.kneeR, command.kneeR);
+          command.footL[2] = slew(stR.footL, command.footL[2]);
+          command.footR[2] = slew(stR.footR, command.footR[2]);
+          command.trunkFf = [
+            slew(stR.spine[0], command.trunkFf[0]),
+            slew(stR.spine[1], command.trunkFf[1]),
+            slew(stR.spine[2], command.trunkFf[2]),
+          ];
+        }
+        stR = {
+          t: w.clock, hipL: command.hipL, hipR: command.hipR,
+          kneeL: command.kneeL, kneeR: command.kneeR,
+          footL: command.footL[2], footR: command.footR[2],
+          spine: [command.trunkFf[0], command.trunkFf[1], command.trunkFf[2]],
+        };
+        _stage1Rate.set(w, stR);
+        (globalThis as { __SQC_STAGE1_CMD_RATE?: unknown }).__SQC_STAGE1_CMD_RATE = {
+          t: w.clock, rate, hipL: +command.hipL.toFixed(1), hipR: +command.hipR.toFixed(1),
+        };
+      }
       (globalThis as { __SQC_STAGE1_FOOT_FORCE?: unknown }).__SQC_STAGE1_FOOT_FORCE = {
         t: w.clock, fzTgtL: +target.fzL.toFixed(1), fzTgtR: +target.fzR.toFixed(1),
         fzActL: +(st.feet[0]?.fz ?? 0).toFixed(1), fzActR: +(st.feet[1]?.fz ?? 0).toFixed(1),

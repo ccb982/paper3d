@@ -107,6 +107,9 @@ const pick = () => {
     stage1Own: g.__SQC_STAGE1_OWN ?? null,
     wb: g.__SQC_STAGE1_WB ?? null,
     stage1Use: g.__SQC_USE_STAGE1 ?? null,
+    contactQp: g.__SQC_STAGE1_CONTACT_QP ?? null,
+    cmdRate: g.__SQC_STAGE1_CMD_RATE ?? null,
+    dyn1: g.__SQC_STAGE1_DYNAMIC ?? null,
     fzBudget: g.__FZ_BUDGET ?? null,
     supportQp: g.__SQC_SUPPORT_QP ?? null,
     contactWrench: g.__SQC_CONTACT_WRENCH ?? null,
@@ -156,6 +159,9 @@ while (Date.now() - start < DURATION) {
     if (s.execDetail) console.log(`EXEC W=${wall.toFixed(2)} t=${s.t.toFixed(2)} hipL=${JSON.stringify(s.execDetail['hip_l/2'])} hipR=${JSON.stringify(s.execDetail['hip_r/2'])}`);
     if (s.stage1Own) console.log(`OWN W=${wall.toFixed(2)} ${JSON.stringify(s.stage1Own)}`);
     if (s.stage1Use) console.log(`USE W=${wall.toFixed(2)} ${JSON.stringify(s.stage1Use)}`);
+    if (s.contactQp) console.log(`QP W=${wall.toFixed(2)} ${JSON.stringify(s.contactQp)}`);
+    if (s.cmdRate) console.log(`RATE W=${wall.toFixed(2)} ${JSON.stringify(s.cmdRate)}`);
+    if (s.dyn1) console.log(`DYN W=${wall.toFixed(2)} ${JSON.stringify(s.dyn1)}`);
     if (s.wb) console.log(`WB W=${wall.toFixed(2)} ${JSON.stringify(s.wb)}`);
     console.log(`AX W=${wall.toFixed(2)} t=${s.t.toFixed(2)} hip1=${JSON.stringify(s.hip1d)} knee1=${JSON.stringify(s.knee1d)} foot1=${JSON.stringify(s.foot1d)}`);
     console.log(`LEG W=${wall.toFixed(2)} t=${s.t.toFixed(2)} hip2=${JSON.stringify(s.hip2f ?? s.hip2d)} knee2=${JSON.stringify(s.knee2f ?? s.knee2d)} foot2=${JSON.stringify(s.foot2f ?? s.foot2d)} | w=${s.hip2w}/${s.knee2w}/${s.foot2w}`);

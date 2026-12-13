@@ -21,7 +21,7 @@
 // ============================================================
 
 import type { ExploredMaskState } from '../services/map/ExploredMask';
-import { cellKeyOf, cellKeyToXZ } from '../services/map/RasterMap';
+import { cellKeyToXZ, chunkKeyOf } from '../services/map/RasterMap';
 import { CHUNK_SIZE } from '../services/map/ChunkGenerator';
 
 /** 城墙/墙记录（对应 CoverEntity 的持久化面） */
@@ -130,22 +130,10 @@ function encodeSparseChunks(sparse: number[]): [string, string][] {
   return out;
 }
 
-/** 探索 chunk 位图 → 稀疏格键列表（与 encodeSparseChunks 互逆） */
-function decodeSparseChunks(chunks: [string, string][]): number[] {
-  const out: number[] = [];
-  for (const [key, b64] of chunks) {
-    const comma = key.indexOf(',');
-    const cx = Number(key.slice(0, comma));
-    const cz = Number(key.slice(comma + 1));
-    const bits = b64ToBytes(b64);
-    for (let lz = 0; lz < CHUNK_SIZE; lz++) {
-      for (let lx = 0; lx < CHUNK_SIZE; lx++) {
-        if (bits[lz * CHUNK_SIZE + lx]) out.push(cellKeyOf(cx * CHUNK_SIZE + lx, cz * CHUNK_SIZE + lz));
-      }
-    }
-  }
-  return out;
-}
+/** ★ 探索 chunk 位图 → 稀疏格键列表（与 encodeSparseChunks 互逆）
+ *  ★ 2026-07-13 删除：读档侧不再需要它 —— 新档直接把 chunk 位图交给 ExploredMask.fromState
+ *    （旧实现要"解成 266 万格键 → 再建回位图"，白折腾两遍：慢 + 20MB 临时数组）。
+ *    旧档（无 chunks）走原始 sparse 数组，不经过这里。 */
 
 /** ★ 完整档曾因配额失败 → 本页面后续直接走降级档（避免每次重算 5MB 大串再抛异常） */
 let degradedOnce = false;
@@ -197,8 +185,21 @@ function decodeLevelsMask(s: string, len: number): Uint8Array {
 /** 保存世界状态（v2）。★ 容量降级链（2026-09-19）：完整 → 丢地形记录 → 丢探索位图 →
  *  最小集（坑洞/墙/友军/标记）。任何一级成功即返回；全失败才告警（缓存非关键路径）。 */
 export function saveWorldState(data: WorldStateData): void {
-  // ★ 探索稀疏格只编码一次（降级链复用；否则每次重试都重扫 28 万格）
-  const exploredChunks = data.explored ? encodeSparseChunks(data.explored.sparse) : null;
+  // ★ 探索稀疏区：**直接用 ExploredMask 已维护好的 chunk 位图**（零重扫）。
+  //   ★ 2026-07-13：旧实现每次保存都 encodeSparseChunks(sparse) 重扫全部稀疏格
+  //   （实测 266 万格 ≈ 500ms ⇒ "每到一个新 chunk 卡 0.5s"）。新格式由 ExploredMask
+  //   在 mark 时增量维护 chunk 位图 ⇒ 这里只编码 chunk 数（~1300 个）而非 266 万格。
+  //   ★ 兼容：老状态（没有 chunks）才回退到重扫。
+  const exploredChunks = data.explored
+    ? (data.explored.chunks && data.explored.chunks.length > 0
+        ? data.explored.chunks.map(([key, bits]) => {
+            // ★ 运行时用整数 chunkKey（V8 Map 整数键更快）⇒ 存档仍写 "cx,cz" 字符串（格式定稿）
+            const cz = (key % 8192) - 4096;
+            const cx = Math.floor(key / 8192) - 4096;
+            return [`${cx},${cz}`, bytesToB64(bits)] as [string, string];
+          })
+        : encodeSparseChunks(data.explored.sparse))
+    : null;
   const build = (withRecords: boolean, withExplored: boolean): WorldStateRec => {
     const ex = withExplored ? data.explored : null;
     return {
@@ -271,10 +272,19 @@ export function loadWorldState(seed: number): WorldStateData | null {
       explored: ex ? {
         x0: ex.x0, z0: ex.z0, w: ex.w, h: ex.h,
         count: ex.count, bits: b64ToBytes(ex.bits),
-        // ★ 新档走 chunk 位图；旧档回退原始稀疏数组
-        sparse: ex.chunks && ex.chunks.length > 0
-          ? decodeSparseChunks(ex.chunks)
-          : (ex.sparse ?? []),
+        // ★ 新档：直接把 chunk 位图交给 ExploredMask.fromState（**不再解成 266 万个格键**）
+        //   —— 旧实现 decodeSparseChunks → fromState 再建回位图 = 白折腾两遍（慢 + 20MB 临时数组）。
+        chunks: ex.chunks && ex.chunks.length > 0
+          ? ex.chunks.map(([k, b]) => {
+              // ★ 存档是 "cx,cz" 字符串 ⇒ 还原成运行时用的整数 chunkKey
+              const comma = k.indexOf(',');
+              const cx = Number(k.slice(0, comma));
+              const cz = Number(k.slice(comma + 1));
+              return [chunkKeyOf(cx, cz), b64ToBytes(b)] as [number, Uint8Array];
+            })
+          : undefined,
+        // ★ 旧档（无 chunks）→ 回退原始稀疏数组
+        sparse: ex.chunks && ex.chunks.length > 0 ? [] : (ex.sparse ?? []),
       } : null,
     };
   } catch (e) {

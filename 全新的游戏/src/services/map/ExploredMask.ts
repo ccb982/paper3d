@@ -20,14 +20,21 @@
 //   size = 已标记格数（与旧实现 visited.size 同义）。
 // ============================================================
 
-import { cellKeyOf, cellKeyToXZ } from './RasterMap';
+import { cellKeyToXZ, chunkKeyOf } from './RasterMap';
+import { CHUNK_SIZE } from './ChunkGenerator';
 
 /** ★ 持久化状态（2026-09-19）：稠密位图 + 稀疏格键；WorldStateCache 存 */
 export interface ExploredMaskState {
   x0: number; z0: number; w: number; h: number;
   bits: Uint8Array;
   count: number;
+  /** ★ 旧格式：越界稀疏格键列表（新格式不再写，见 chunks） */
   sparse: number[];
+  /** ★ 新格式：越界稀疏区按 chunk 聚合的位图（chunkKey "cx,cz" → 60×60 字节，每格 1 字节）。
+   *   ★ 2026-07-13：稀疏区从 Map<cellKey,boolean> 换成这个 —— 走远后 Map 涨到 266 万项，
+   *   导出+编码要重扫 266 万次（实测每次存盘 ~500ms ⇒ "每到一个新 chunk 卡 0.5s"），
+   *   且 Map 本身占 50MB+；换成位图后 mark/has 更快、内存降一个量级、导出零重扫。 */
+  chunks?: [number, Uint8Array][];
 }
 
 /** ★ 合并持久化探索状态到目标掩码（幂等；预热旧快照补新进度用） */
@@ -38,6 +45,20 @@ export function mergeExploredMask(target: ExploredMask, st: ExploredMaskState): 
       if (bits[j * w + i]) target.mark(x0 + i, z0 + j);
     }
   }
+  // ★ 新格式：越界稀疏区直接按 chunk 位图并入（不再逐格 266 万次）
+  if (st.chunks && st.chunks.length > 0) {
+    for (const [key, chunkBits] of st.chunks) {
+      const cz = (key % 8192) - 4096;
+      const cx = Math.floor(key / 8192) - 4096;
+      for (let lz = 0; lz < CHUNK_SIZE; lz++) {
+        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+          if (chunkBits[lz * CHUNK_SIZE + lx]) target.mark(cx * CHUNK_SIZE + lx, cz * CHUNK_SIZE + lz);
+        }
+      }
+    }
+    return;
+  }
+  // ★ 旧档：逐格稀疏列表（慢路径；只在新格式缺失时走）
   for (const k of sparse) {
     const c = cellKeyToXZ(k);
     target.mark(c.x, c.z);
@@ -46,7 +67,14 @@ export function mergeExploredMask(target: ExploredMask, st: ExploredMaskState): 
 
 export class ExploredMask {
   private bits: Uint8Array;
-  private sparse: Map<number, boolean>;
+  /**
+   * ★ 越界稀疏区：按 chunk 聚合的位图（chunkKey "cx,cz" → 60×60 字节，每格 1 字节）。
+   *   ★ 2026-07-13 换掉原 Map<cellKey, boolean>：走远后 Map 涨到 266 万项 ⇒
+   *   ① 每次存盘要重扫 266 万格（实测 ~500ms ⇒ "每到一个新 chunk 卡 0.5s"）；
+   *   ② Map 本身占 50MB+ 内存。位图版：mark/has 更快、内存降一个量级、导出零重扫。
+   *   ★ 口径与 WorldStateCache.encodeSparseChunks 一致（每格 1 字节）。
+   */
+  private chunkBits: Map<number, Uint8Array>;
   private n: number;
 
   /**
@@ -62,11 +90,24 @@ export class ExploredMask {
     readonly h: number,
     bits?: Uint8Array,
     count = 0,
-    sparse?: Map<number, boolean>,
+    chunkBits?: Map<number, Uint8Array>,
   ) {
     this.bits = bits ?? new Uint8Array(w * h);
     this.n = count;
-    this.sparse = sparse ?? new Map<number, boolean>();
+    this.chunkBits = chunkBits ?? new Map<number, Uint8Array>();
+  }
+
+  /** 越界稀疏区：取（必要时新建）某 chunk 的位图 */
+  private chunkBitsOf(x: number, z: number): Uint8Array {
+    const cx = Math.floor(x / CHUNK_SIZE);
+    const cz = Math.floor(z / CHUNK_SIZE);
+    const key = chunkKeyOf(cx, cz);
+    let bits = this.chunkBits.get(key);
+    if (!bits) {
+      bits = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE);
+      this.chunkBits.set(key, bits);
+    }
+    return bits;
   }
 
   /** 是否已探明（幂等、无副作用） */
@@ -76,7 +117,11 @@ export class ExploredMask {
     if (ix >= 0 && iz >= 0 && ix < this.w && iz < this.h) {
       return this.bits[iz * this.w + ix] !== 0;
     }
-    return this.sparse.has(cellKeyOf(x, z));
+    const cx = Math.floor(x / CHUNK_SIZE);
+    const cz = Math.floor(z / CHUNK_SIZE);
+    const bits = this.chunkBits.get(chunkKeyOf(cx, cz));
+    if (!bits) return false;
+    return bits[(z - cz * CHUNK_SIZE) * CHUNK_SIZE + (x - cx * CHUNK_SIZE)] !== 0;
   }
 
   /** 标记已探明（幂等）；返回是否为本轮新标记（开雾方据此决定是否重绘底图） */
@@ -92,9 +137,12 @@ export class ExploredMask {
       }
       return false;
     }
-    const k = cellKeyOf(x, z);
-    if (!this.sparse.has(k)) {
-      this.sparse.set(k, true);
+    const cx = Math.floor(x / CHUNK_SIZE);
+    const cz = Math.floor(z / CHUNK_SIZE);
+    const bits = this.chunkBitsOf(x, z);
+    const i = (z - cz * CHUNK_SIZE) * CHUNK_SIZE + (x - cx * CHUNK_SIZE);
+    if (bits[i] === 0) {
+      bits[i] = 1;
       this.n++;
       return true;
     }
@@ -113,28 +161,51 @@ export class ExploredMask {
 
   /** ★ 导出持久化状态（bits 直接引用；调用方自行拷贝/编码） */
   exportState(): ExploredMaskState {
+    // ★ 越界稀疏区按 chunk 位图导出（零重扫；旧字段 sparse 留空以兼容旧读档端）
+    const chunks: [number, Uint8Array][] = [];
+    for (const [key, bits] of this.chunkBits) chunks.push([key, bits]);
     return {
       x0: this.x0, z0: this.z0, w: this.w, h: this.h,
       bits: this.bits, count: this.n,
-      sparse: [...this.sparse.keys()],
+      sparse: [],
+      chunks,
     };
   }
 
   /** ★ 由持久化状态重建 */
   static fromState(st: ExploredMaskState): ExploredMask {
-    const sparse = new Map<number, boolean>();
-    for (const k of st.sparse) sparse.set(k, true);
+    const chunkBits = new Map<number, Uint8Array>();
+    if (st.chunks && st.chunks.length > 0) {
+      // ★ 新格式：直接接 chunk 位图（不再逐格 266 万次）
+      for (const [key, bits] of st.chunks) chunkBits.set(key, new Uint8Array(bits));
+    } else {
+      // ★ 旧档：逐格稀疏列表 → 建 chunk 位图
+      for (const k of st.sparse) {
+        const c = cellKeyToXZ(k);
+        const cx = Math.floor(c.x / CHUNK_SIZE);
+        const cz = Math.floor(c.z / CHUNK_SIZE);
+        const key = chunkKeyOf(cx, cz);
+        let bits = chunkBits.get(key);
+        if (!bits) {
+          bits = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE);
+          chunkBits.set(key, bits);
+        }
+        bits[(c.z - cz * CHUNK_SIZE) * CHUNK_SIZE + (c.x - cx * CHUNK_SIZE)] = 1;
+      }
+    }
     return new ExploredMask(
       st.x0, st.z0, st.w, st.h,
-      new Uint8Array(st.bits), st.count, sparse,
+      new Uint8Array(st.bits), st.count, chunkBits,
     );
   }
 
-  /** ★ 克隆：稠密区一次字节拷贝（32KB ≈ 0.01ms），稀疏区浅拷贝 */
+  /** ★ 克隆：稠密区一次字节拷贝（32KB ≈ 0.01ms），稀疏区按 chunk 拷贝（几 MB ≈ 1ms） */
   clone(): ExploredMask {
+    const chunkBits = new Map<number, Uint8Array>();
+    for (const [key, bits] of this.chunkBits) chunkBits.set(key, new Uint8Array(bits));
     return new ExploredMask(
       this.x0, this.z0, this.w, this.h,
-      new Uint8Array(this.bits), this.n, new Map(this.sparse),
+      new Uint8Array(this.bits), this.n, chunkBits,
     );
   }
 }
