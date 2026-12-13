@@ -342,15 +342,9 @@ export class RiseCommand implements LowerBodyCommand {
       if (tr.length > 300) tr.shift();
     }
     if (stgUse) {
-      put('hip_l', stg.hipL ?? 0, 'stage1.hip2');
-      put('hip_r', stg.hipR ?? 0, 'stage1.hip2');
-      put('knee_l', stg.kneeL ?? 0, 'stage1.knee2');
-      put('knee_r', stg.kneeR ?? 0, 'stage1.knee2');
-      put('foot_l', stg.footL ?? 0, 'stage1.foot2');
-      put('foot_r', stg.footR ?? 0, 'stage1.foot2');
-      put('spine1', stg.trunk?.[0] ?? 0, 'stage1.upperBase');
-      put('spine2', stg.trunk?.[1] ?? 0, 'stage1.upperBase');
-      put('spine3', stg.trunk?.[2] ?? 0, 'stage1.upperBase');
+      // Stage1B in riseServo/squatClean is the final support writer (IK PD +
+      // support ff). Do not re-emit the raw build command at PRI.direct here:
+      // doing so overrode the hip PD (calc +100Nm) with the support ff (-38Nm).
       (globalThis as { __SQC_STAGE1_HOLD?: unknown }).__SQC_STAGE1_HOLD = null;
     } else {
       // Stage1 invalid: keep the handoff torque in the same RiseCommand writer.

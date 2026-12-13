@@ -257,7 +257,12 @@ export class Executor {
         || !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF)
         || !!((globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE);
       // Rise owns support DOFs from the first rise frame, even before Stage1 is valid.
-      const stage1OwnedDof = (riseActive || stage1Use || riseOwned) && (/^(hip_|knee_|foot_|ankle_|spine|neck)_/.test(d.name) && d.axis === 2);
+      // NOTE: hip_/knee_/foot_/ankle_ already end with '_'; adding another '_'
+      // after the alternation made this regex never match hip_l/2, so
+      // stage1Own stayed 0 and external/passive kept leaking in.
+      const stage1OwnedDof = (riseActive || stage1Use || riseOwned)
+        && /^(hip_|knee_|foot_|ankle_|spine|neck)/.test(d.name)
+        && d.axis === 2;
       if (stage1OwnedDof) { l.pair = 0; l.passive = 0; l.external = 0; t = l.cmd; }
       if (t > d.tauMax) { t = d.tauMax; l.saturated = true; }
       else if (t < -d.tauMax) { t = -d.tauMax; l.saturated = true; }
@@ -276,6 +281,14 @@ export class Executor {
           const tr = (globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE ?? ((globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE = []);
           tr.push({ t: -1, stage: 'executor', cmd: +l.cmd.toFixed(1), applied: +l.applied.toFixed(1), stage1Own: stage1OwnedDof ? 1 : 0, pair: +(l.pair ?? 0).toFixed(1) });
           if (tr.length > 300) tr.shift();
+          const pd = (globalThis as { __SQC_STAGE1_HIP_PD?: { t?: number } }).__SQC_STAGE1_HIP_PD;
+          (globalThis as { __SQC_HIP_EXEC?: unknown }).__SQC_HIP_EXEC = {
+            t: pd?.t ?? -1, cmd: +l.cmd.toFixed(1), applied: +l.applied.toFixed(1),
+            stage1Own: stage1OwnedDof ? 1 : 0, saturated: l.saturated ? 1 : 0,
+            riseActive: riseActive ? 1 : 0, stage1Use: stage1Use ? 1 : 0, riseOwned: riseOwned ? 1 : 0,
+            external: +(l.external ?? 0).toFixed(1), passive: +(l.passive ?? 0).toFixed(1), pair: +(l.pair ?? 0).toFixed(1),
+            dName: d.name, dAxis: d.axis, ownedExpr: ((riseActive || stage1Use || riseOwned) && /^(hip_|knee_|foot_|ankle_|spine|neck)/.test(d.name) && d.axis === 2) ? 1 : 0,
+          };
         }
         gd.__SQC_EXEC_DETAIL[`${d.name}/${d.axis}`] = {
           cmd: +l.cmd.toFixed(2), prePair: +(l.cmd - (l.pair ?? 0)).toFixed(2),

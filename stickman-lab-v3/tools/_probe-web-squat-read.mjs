@@ -122,6 +122,8 @@ const pick = () => {
     ikSane: g.__SQC_IK_SANE ?? null,
     stage1B: g.__SQC_STAGE1B_ID ?? null,
     hipTarget: g.__SQC_STAGE1_HIP_TARGET ?? null,
+    hipPd: g.__SQC_STAGE1_HIP_PD ?? null,
+    hipExec: g.__SQC_HIP_EXEC ?? null,
     ankleCop: g.__SQC_ANKLE_COP_FB ?? null,
     anklePd: g.__SQC_ANKLE_PD ?? null,
     cmdRate: g.__SQC_STAGE1_CMD_RATE ?? null,
@@ -187,6 +189,8 @@ while (Date.now() - start < DURATION) {
     if (s.worldIk) console.log(`IK W=${wall.toFixed(2)} ${JSON.stringify(s.worldIk)} sane=${JSON.stringify(s.ikSane)}`);
     if (s.stage1B) console.log(`S1B W=${wall.toFixed(2)} ${JSON.stringify(s.stage1B)}`);
     if (s.hipTarget) console.log(`HT W=${wall.toFixed(2)} ${JSON.stringify(s.hipTarget)}`);
+    if (s.hipPd) console.log(`HPD W=${wall.toFixed(2)} ${JSON.stringify(s.hipPd)}`);
+    if (s.hipExec) console.log(`HEX W=${wall.toFixed(2)} ${JSON.stringify(s.hipExec)}`);
     if (s.ankleCop) console.log(`AC W=${wall.toFixed(2)} ${JSON.stringify(s.ankleCop)}`);
     if (s.anklePd) console.log(`AP W=${wall.toFixed(2)} ${JSON.stringify(s.anklePd)}`);
     if (s.pdCmd) console.log(`PD W=${wall.toFixed(2)} footL=${JSON.stringify(s.pdCmd['foot_l/2'])} footR=${JSON.stringify(s.pdCmd['foot_r/2'])}`);

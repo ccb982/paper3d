@@ -1291,6 +1291,11 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         const e = (globalThis as { __SQC_RISE_EXT?: { hip?: number } }).__SQC_RISE_EXT;
         if (Number.isFinite(e?.hip)) hipPd.ff = (hipPd.ff ?? 0) + e!.hip!;
       }
+      (globalThis as { __SQC_STAGE1_HIP_PD?: unknown }).__SQC_STAGE1_HIP_PD = {
+        t: w.clock, side: s, target: +hipPd.target.toFixed(4), kp: +hipPd.kp.toFixed(1), kd: +hipPd.kd.toFixed(1),
+        ff: +(hipPd.ff ?? 0).toFixed(1), q: +q.toFixed(4), vel: +(w.body.dofs[hi]?.vel ?? 0).toFixed(3),
+        calc: +(hipPd.kp * (hipPd.target - q) - hipPd.kd * (w.body.dofs[hi]?.vel ?? 0) + (hipPd.ff ?? 0)).toFixed(1),
+      };
       // Stage1 hip 必须是纯 support torque：走 forcePd，不能再让 pd split 叠加 pose kp。
       pdg.hip.hip2Command(s, hipPd, stage1OwnHip, stage1OwnHip ? 0 : 1);
       (globalThis as { __SQC_STAGE1_OWN?: Record<string, unknown> }).__SQC_STAGE1_OWN = {

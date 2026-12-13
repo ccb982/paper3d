@@ -74,8 +74,17 @@ const FRAGMENT_SHADER = /* glsl */ `
     float detail = clamp(0.5 + (d1 - d2) * 7.0, 0.0, 1.0);
     float dens = clamp(shape * (0.55 + 0.80 * d1) * (0.70 + 0.65 * detail) * 1.25, 0.0, 1.0);
 
-    // 圆形软边：四角不留硬矩形（烟场本身也软，双保险）
-    float soft = 1.0 - smoothstep(0.26, 0.50, length(q));
+    // ★ 用云做「域扭曲」把圆揉歪（而不是加阈值）：
+    //   同一个圆，云厚的地方向外推、云薄的地方向内收 → 轮廓变成不规则多瓣；
+    //   仍然是连续渐变，所以不会出现硬边/黑亮交界线。
+    vec2 wv = vec2(
+      texture2D(uCloud, clamp(org + q * 0.90, 0.0, 1.0)).a,
+      texture2D(uCloud, clamp(org + q * 0.90 + vec2(0.37, 0.21), 0.0, 1.0)).a
+    ) / 0.57 - 0.5;
+    // 每团再随机纵向拉伸一点，避免一池子都是正圆
+    vec2 wq = q * vec2(1.0, 1.0 + fract(vSeed * 5.7) * 0.35) + wv * 0.26;
+
+    float soft = 1.0 - smoothstep(0.24, 0.50, length(wq));
     float alpha = dens * vFade * soft * 1.3;
     if (alpha < 0.012) discard;
 
