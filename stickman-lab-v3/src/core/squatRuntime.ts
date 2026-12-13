@@ -166,7 +166,9 @@ export class SquatRuntime {
       }
     }
     const riseEnv = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
-    const newRiseCmd = String(riseEnv.SQR_OLD_RISE ?? '0') !== '1' && String(riseEnv.SQR_NEW_CMD ?? '1') !== '0';
+    // Architecture-first: new rise is the only rise path. No env fallback to old.
+    const newRiseCmd = true;
+    void riseEnv;
     const riseHandoffNow = (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF;
     // New rise owns squatFrame inside RiseCommand. Calling the old servo squatFrame here
     // as well makes the shared __V3_SQUAT_FRAME_CLOCK pick the wrong path and leaves

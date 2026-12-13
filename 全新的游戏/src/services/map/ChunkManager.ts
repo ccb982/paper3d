@@ -1482,7 +1482,14 @@ export class ChunkManager {
       const d2 = dx * dx + dz * dz;
       // ★ 整组隐藏：远到任何实例都不可能进入可见带 → 不绘制（藏进雾里）
       const wantVisible = d2 <= ChunkManager.PROP_HIDE_DIST2;
-      if (entry.visible !== wantVisible) entry.visible = wantVisible;
+      if (entry.visible !== wantVisible) {
+        entry.visible = wantVisible;
+        // ★ 2026-12-13 合批：植被已不在 chunk group 里（全局批池），改 wrapper.visible
+        //   对它无效 ⇒ 必须同步批段（隐藏 = 段内写置死矩阵 / 恢复 = 按留存数据重写）。
+        //   这就是"每 key 一个 draw call"之后唯一剩下的 chunk 级剔除手段：
+        //   只有跨过 HIDE_DIST 才写一次矩阵，逐帧零成本。
+        setPlantChunkVisible(cx, cz, wantVisible);
+      }
       if (!wantVisible) continue;
       const wantNear = d2 <= ChunkManager.PROP_LOD_NEAR2;
       if (entry.userData.propLodBand === (wantNear ? 'near' : 'far')) continue;
@@ -3336,6 +3343,12 @@ const key2 = chunkKeyOf(cx, cz);
    * ★ 玩家附近的 body 优先 ⇒ 视觉上先见到该出现的水面。
    */
   private readonly waterRebuildQueue = new Set<number>();
+  /** ★★ body 几何「构建输入签名」（2026-12-13）：块集 + 水位 + 档位。
+   *  为什么需要：`applyPartition` 返回的是**全部** body（不是差分），而分区每 250ms
+   *  一拍、探索期几乎一直 dirty ⇒ 每次都把所有 body 全量重建一遍（52 块的大水体走
+   *  1m 细网格 ⇒ 单次十几 ms）。实测 HUD「水重建」是 82 帧**平均值 1.63ms**，
+   *  折合每秒 ~130ms 纯浪费。这里把"输入没变"的 body 直接跳过。 */
+  private readonly waterBodySig = new Map<number, number>();
   /** 每帧最多重建多少个 body 几何（性能预算）
    *  ★ 2026-11-15：8 → **1**。原实现"保底第一个 + 时间预算"，实际一帧能连着重建
    *  最多 8 个 body（每个可达 3~15ms）⇒ 偶发 100ms+ 的帧把鼠标吞掉。
@@ -3400,9 +3413,13 @@ const key2 = chunkKeyOf(cx, cz);
     }
   }
 
-  private rebuildBodyGeometry(bodyId: number): void {
+  private rebuildBodyGeometry(bodyId: number, force = false): void {
     const blocks = this.water.blocksOfBody(bodyId);
-    if (!blocks || blocks.size === 0) { this.water.setBodyGeometry(bodyId, null); return; }
+    if (!blocks || blocks.size === 0) {
+      this.water.setBodyGeometry(bodyId, null);
+      this.waterBodySig.delete(bodyId);
+      return;
+    }
     // ★ 档位：按 body 中心到玩家的距离；**大水体移动中强制粗档、静止后补精细**
     const fine = this.bodyNearPlayer(bodyId) && this.bodyFineAllowed(blocks.size);
 
@@ -3446,6 +3463,14 @@ const key2 = chunkKeyOf(cx, cz);
       const r = ((h ^ (h >>> 15)) >>> 0) / 4294967296;
       lvl -= 0.05 + r * 0.15;
     }
+    // ★★ 输入签名不变 ⇒ 几何与上次完全相同，直接跳过（否则每次分区刷新都全量重建）
+    //   块集用**顺序无关**的加和哈希（Set 迭代序可能变，排序反而更贵）；
+    //   水位量化到 1mm，避免浮点噪声造成"看起来变了"。
+    let sig = fine ? 0x9e3779b1 : 0;
+    for (const bk of keep) sig = (sig + Math.imul((bk ^ 0x9e3779b9) >>> 0, 0x85ebca6b)) >>> 0;
+    sig = ((Math.imul(sig ^ Math.round((lvl ?? -9999) * 1000), 0xc2b2ae35) >>> 0) ^ keep.length) >>> 0;
+    if (!force && this.waterBodySig.get(bodyId) === sig) return;
+    this.waterBodySig.set(bodyId, sig);
     // ★★ 水位还没确定 ⇒ **仍然建几何**（用 0 兜底）。
     //   旧逻辑「细档 + lvl 未定 ⇒ 删掉整个 body 的几何」⇒ body 跨多个 chunk ⇒ 一起消失
     //   ⇒ 表现为「甚至整个 chunk 没水」。水位确定后会自动重建到正确高度。
@@ -3571,7 +3596,10 @@ const key2 = chunkKeyOf(cx, cz);
       // ★ 差分：只重建新增/变化的，删掉消失的（重建本身也入队 ⇒ 分帧执行）
       const afterSet = new Set(after);
       for (const id of before) {
-        if (!afterSet.has(id)) this.water.setBodyGeometry(id, null);
+        if (!afterSet.has(id)) {
+          this.water.setBodyGeometry(id, null);
+          this.waterBodySig.delete(id); // 几何已删 ⇒ 签名一起作废（同 id 复用时要重建）
+        }
       }
       for (const id of after) this.requestWaterRebuild(id);
     });
@@ -3579,7 +3607,8 @@ const key2 = chunkKeyOf(cx, cz);
 
   private rebuildBodiesForChunk(cx: number, cz: number): void {
     for (const bodyId of this.water.bodiesOfChunk(chunkKeyOf(cx, cz))) {
-      this.rebuildBodyGeometry(bodyId);
+      // ★ 地形被挖/改 ⇒ 池底与接边都变了：签名不一定变（块集/水位可能没动），必须强制重建
+      this.rebuildBodyGeometry(bodyId, true);
     }
   }
 

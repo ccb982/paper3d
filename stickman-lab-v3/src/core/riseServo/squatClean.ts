@@ -763,6 +763,13 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   const stage1Cmd = stage1.target.feasible
     ? buildPdSupportFeedforward(w, st0, stage1.target, stage1.plan)
     : emptyPdSupportFeedforward();
+  (globalThis as { __SQC_STAGE1_CMD?: unknown }).__SQC_STAGE1_CMD = {
+    t: w.clock, valid: stage1Cmd.valid ? 1 : 0,
+    hipL: stage1Cmd.hipL, hipR: stage1Cmd.hipR,
+    kneeL: stage1Cmd.kneeL, kneeR: stage1Cmd.kneeR,
+    footL: stage1Cmd.footL[2], footR: stage1Cmd.footR[2],
+    trunk: stage1Cmd.trunkFf,
+  };
   // Stage1 is the sole support writer. Emit its final command here, at the
   // command layer, instead of relying on the old squat.hip2/knee2 PD path.
   if (stage1Cmd.valid) {

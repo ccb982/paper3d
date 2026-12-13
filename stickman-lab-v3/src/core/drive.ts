@@ -582,8 +582,11 @@ export class Drive {
         const tauOut = (out - ffUnscaled) * this.outputScale + ffUnscaled;
         // Hard single-writer cut: Stage1 owns the support DOFs; drive servo/ff
         // must not silently add another torque behind the QP.
-        const st1Use = (globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1;
-        const st1Owned = st1Use && (/^(hip|knee|foot|ankle)_/.test(d.name) || (/^(spine|neck)/.test(d.name) && d.axis === 2));
+        // Rise owns support DOFs even when Stage1 is temporarily invalid (stage1.hold).
+        const riseActive = (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE === 1
+          || !!((globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD)
+          || !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF);
+        const st1Owned = riseActive && (/^(hip|knee|foot|ankle)_/.test(d.name) || (/^(spine|neck)/.test(d.name) && d.axis === 2));
         if (!st1Owned && tauOut !== 0) this.executor.addTorque(i, tauOut);
       }
 

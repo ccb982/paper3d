@@ -293,6 +293,7 @@ export class ControlModule {
     const riseDone = (globalThis as { __SQC_RISE_CMD?: { done?: number } }).__SQC_RISE_CMD?.done === 1;
     // handoff 还是入口；纯蹲下启动时会在 SquatRuntime.start 清空，避免残留污染。
     const squatRiseMode = !!riseHandoff && !riseDone && baseState() === 'squat';
+    (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE = squatRiseMode ? 1 : 0;
     const squatMode = baseState() === 'squat';
     if (squatRiseMode && !this.prevSquatRiseMode) {
       (globalThis as { __SQC_RISE_MODE?: unknown }).__SQC_RISE_MODE = { t: +this.world.clock.toFixed(3), id: this.actions.status.id, base: baseState(), phase: this.actions.status.phase, handoff: (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF?.t ?? null };
@@ -335,8 +336,8 @@ export class ControlModule {
           // Stage1 is the sole support writer once it is valid. Applying RiseCommand's
           // direct lower-body PD here is what injected the 109/113 hip spike and the
           // foot bounce behind the QP's back.
-          const st1Use = (globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1;
-          if (!st1Use) applyLowerBodyPDDirect(this.world, out);
+          // Rise-owned support is proposal-only (stage1.* / stage1.hold).
+          // Never apply the old lower-body direct PD here.
           this.riseBlend = 1;
         } else {
         // 命令层无缝切换：rise PD 权限从 0 渐入，支撑链先继续托住。
@@ -526,20 +527,19 @@ export class ControlModule {
       // Stage1 is the support writer whenever it proposes on a DOF. Do not rely on
       // __SQC_USE_STAGE1/__SQC_RISE_HANDOFF timing: those were set later in the frame,
       // so old squat.hip2/squat.knee2/foot2 proposals kept winning one frame behind.
-      const stage1Dofs = new Set(
-        proposalsRaw.filter((p) => (p.src ?? '').startsWith('stage1.')).map((p) => p.dof),
-      );
-      const st1UseNow = (globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1;
+      // Hard architecture gate: during rise, support DOFs accept only Stage1
+      // (including stage1.hold) or Stage2. Old squat/risePosture/supportClean/pose
+      // proposals are deleted here, regardless of Stage1 valid/invalid.
+      const riseOwnedNow = (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE === 1
+        || !!((globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD)
+        || !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF);
       const proposals = proposalsRaw.filter((p) => {
         const d = this.world.body.dofs[p.dof];
         if (!d) return true;
         const owned = (/^(hip|knee)_/.test(d.name) && d.axis === 2)
           || (/^(foot|ankle)_/.test(d.name) && d.axis === 2)
           || /^(spine|neck)/.test(d.name);
-        if (!owned) return true;
-        // Hard single-writer cut: once Stage1 is valid, all support DOFs accept
-        // only stage1/stage2. stage1Dofs covers the first frame before use is set.
-        if (!st1UseNow && !stage1Dofs.has(p.dof)) return true;
+        if (!owned || !riseOwnedNow) return true;
         const src = p.src ?? '';
         return src.startsWith('stage1.') || src.startsWith('stage2.');
       });

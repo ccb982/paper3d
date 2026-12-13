@@ -314,28 +314,43 @@ export class RiseCommand implements LowerBodyCommand {
     (globalThis as { __SQC_RISE_EXT?: unknown }).__SQC_RISE_EXT = {
       phase: +extPhase.toFixed(2), hip: +extHip.toFixed(1), knee: +extKnee.toFixed(1), supportOwns: 1,
     };
-    const lastRefs = getLastPoseRefs(ctx.world);
-    const st1Use = (globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1;
-    const ownHip = num('SQC_STAGE1_OWN_HIP', 1) !== 0;
-    const ownTrunk = num('SQC_STAGE1_OWN_TRUNK', 1) !== 0;
-    for (let i = 0; i < n; i++) {
-      const d = body.dofs[i]!;
-      const sagittal = d.axis === 2 && /^(hip|knee|spine|neck|shoulder)_/.test(d.name);
-      const axial = d.axis === 1 && /^(hip|knee|foot)_/.test(d.name);
-      if (!sagittal && !axial) continue;
-      // Stage1 已经接管髋/脊柱的 support target+PD；命令层不能再以 direct 姿态提案盖掉它。
-      if (st1Use && ((/^(hip|knee)_/.test(d.name) && ownHip) || (/^(spine|neck)_/.test(d.name) && ownTrunk))) continue;
-      const ref = sagittal ? lastRefs.get(i) : undefined;
-      // rise 姿态必须赢过 squat 支撑链的姿态提案，否则下盘不会伸。
-      // 支撑仍走 supportClean/ext，和这里的姿态 PD 分开，不双算。
-      const kp = Math.max(ref?.kp ?? 0, this.kp[i] ?? 0);
-      const kd = Math.max(ref?.kd ?? 0, this.kd[i] ?? 0);
-      // 下盘伸展 FF 单独走 torque 通道，不跟姿态 PD 抢同一条仲裁：
-      // 姿态谁赢都无所谓，支撑/伸展力都要持续加上去。
-      propose({
-        dof: i, kind: 'pd', pri: Math.max(PRI.direct, ref?.pri ?? 0), rad: this.qRef[i]!,
-        kp, kd, tau: sagittal ? (ref?.ff ?? 0) : 0, src: 'squat.risePosture',
-      });
+    // Old rise posture writer is deleted. Rise-owned support DOFs are written
+    // only by Stage1; if Stage1 is invalid, hold the handoff applied torque below.
+    // Stage1 command is published by riseServo/squatClean in this same step.
+    // Emit it here (before control merge) as the single support writer.
+    const stg = (globalThis as { __SQC_STAGE1_CMD?: {
+      valid?: number; hipL?: number; hipR?: number; kneeL?: number; kneeR?: number;
+      footL?: number; footR?: number; trunk?: number[];
+    } }).__SQC_STAGE1_CMD;
+    const put = (name: string, tau: number, src: string): void => {
+      const di = body.dofByName(name, 2);
+      if (di < 0 || !Number.isFinite(tau) || Math.abs(tau) < 1e-9) return;
+      propose({ dof: di, kind: 'ext', pri: PRI.direct, channel: 'support', tau, src });
+    };
+    if (stg?.valid === 1) {
+      put('hip_l', stg.hipL ?? 0, 'stage1.hip2');
+      put('hip_r', stg.hipR ?? 0, 'stage1.hip2');
+      put('knee_l', stg.kneeL ?? 0, 'stage1.knee2');
+      put('knee_r', stg.kneeR ?? 0, 'stage1.knee2');
+      put('foot_l', stg.footL ?? 0, 'stage1.foot2');
+      put('foot_r', stg.footR ?? 0, 'stage1.foot2');
+      put('spine1', stg.trunk?.[0] ?? 0, 'stage1.upperBase');
+      put('spine2', stg.trunk?.[1] ?? 0, 'stage1.upperBase');
+      put('spine3', stg.trunk?.[2] ?? 0, 'stage1.upperBase');
+      (globalThis as { __SQC_STAGE1_HOLD?: unknown }).__SQC_STAGE1_HOLD = null;
+    } else {
+      // Stage1 invalid: keep the handoff torque in the same RiseCommand writer.
+      // No old squat.risePosture/hip2/knee2/foot2 takeover.
+      const hand = (globalThis as { __SQC_RISE_HANDOFF?: { applied?: number[] } }).__SQC_RISE_HANDOFF;
+      const putHold = (name: string): void => {
+        const di = body.dofByName(name, 2);
+        if (di < 0 || !hand?.applied) return;
+        const tau = hand.applied[di] ?? 0;
+        if (!Number.isFinite(tau) || Math.abs(tau) < 1e-9) return;
+        propose({ dof: di, kind: 'ext', pri: PRI.direct, channel: 'support', tau, src: 'stage1.hold' });
+      };
+      for (const n of ['hip_l', 'hip_r', 'knee_l', 'knee_r', 'foot_l', 'foot_r', 'spine1', 'spine2', 'spine3']) putHold(n);
+      (globalThis as { __SQC_STAGE1_HOLD?: unknown }).__SQC_STAGE1_HOLD = { t: ctx.world.clock, reason: 'stage1-invalid' };
     }
     // 把 rise 的姿态参考交给 riseServo；支撑/姿态共用同一套 qRef。
     (globalThis as { __SQR_RISE_REF?: unknown }).__SQR_RISE_REF = {
