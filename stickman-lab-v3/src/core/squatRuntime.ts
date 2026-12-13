@@ -159,7 +159,15 @@ export class SquatRuntime {
         }
       }
     }
-    if (this.court) squatFrame(w, ctl, this.court);
+    // Single-writer architecture: once rise starts, RiseCommand/riseServo owns
+    // squatFrame. The pre-handoff pure squat path remains unchanged.
+    const riseActive = (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE === 1
+      || !!((globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD)
+      || !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF);
+    if (this.court && !riseActive) squatFrame(w, ctl, this.court);
+    (globalThis as { __SQC_RUNTIME_SERVO_GATE?: unknown }).__SQC_RUNTIME_SERVO_GATE = {
+      t: +w.clock.toFixed(3), riseActive: riseActive ? 1 : 0,
+    };
     (globalThis as { __SQC_COURT_STATE?: { exists: boolean; released: boolean } }).__SQC_COURT_STATE = {
       exists: !!this.court,
       released: !!this.court?.released,
