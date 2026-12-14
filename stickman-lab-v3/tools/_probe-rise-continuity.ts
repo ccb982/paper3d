@@ -72,6 +72,7 @@ interface AxisRec {
   frame: Record<string, number> | null;
   props: PropRec[];
   winner: string | null;
+  final: { tau: number; src: string; present: number; reasons: string[] } | null;
 }
 interface HRec {
   t: number; step: number; clock: number;
@@ -105,9 +106,15 @@ interface StepRec {
   stage2: Record<string, unknown> | null;
   finals: Record<string, unknown> | null;
   entryReceipt: Record<string, unknown> | null;
+  motionAllowed: number;
+  ownerPhase: string;
+  stage1Fresh: number;
+  execOk: number;
   fallReason: string | null;
   pdSplit: Record<string, unknown> | null;
   own: Record<string, unknown> | null;
+  upper: Record<string, unknown> | null;
+  upperTorque: Record<string, unknown> | null;
   note?: string;
 }
 
@@ -153,6 +160,19 @@ function captureH(w: World, ctl: ControlModule, step: number): HRec {
 }
 
 const footCopTmp = new Float64Array(3);
+function signedCopMargin(poly: Array<{ x: number; z: number }> | undefined, x: number, z: number): number | null {
+  if (!poly || poly.length < 3 || !Number.isFinite(x) || !Number.isFinite(z)) return null;
+  let m = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!; const b = poly[(i + 1) % poly.length]!;
+    const ex = b.x - a.x, ez = b.z - a.z;
+    const len = Math.hypot(ex, ez);
+    if (len < 1e-9) continue;
+    const cross = (ex * (z - a.z) - ez * (x - a.x)) / len;
+    m = Math.min(m, cross);
+  }
+  return Number.isFinite(m) ? m : null;
+}
 function feetRec(w: World, ctl: ControlModule): Array<Record<string, unknown> | null> {
   const st0 = typed<{ feet?: Array<Record<string, unknown> & { sensor?: Record<string, unknown> }> }>(G.__SQC_STAGE0);
   const anchors = typed<Record<string, { active?: number; err?: number }>>(G.__SQC_FOOT_ANCHOR);
@@ -182,6 +202,8 @@ function feetRec(w: World, ctl: ControlModule): Array<Record<string, unknown> | 
       copZ: copOk ? footCopTmp[1]! : null,
       copXf: sensor?.copXFiltered ?? null,
       copZf: sensor?.copZFiltered ?? null,
+      rawCopMargin: signedCopMargin(f.supportPolygon as Array<{ x: number; z: number }> | undefined, Number(sensor?.copX ?? NaN), Number(sensor?.copZ ?? NaN)),
+      filtCopMargin: signedCopMargin(f.supportPolygon as Array<{ x: number; z: number }> | undefined, Number(sensor?.copXFiltered ?? NaN), Number(sensor?.copZFiltered ?? NaN)),
       anchorErr: anchors?.[side]?.err ?? null,
       footSpeed: Math.hypot(v.x, v.z),
       footX: p.x, footY: p.y, footZ: p.z,
@@ -233,6 +255,16 @@ function stepRec(w: World, ctl: ControlModule, seed: number, bStep: number | nul
       winner: finalWriter?.[key] ?? null,
     };
   }
+  const finalsEarly = typed<{ valid?: number; phase?: string; finals?: Array<{ dof: number; tau: number; src: string; present: number; reasons: string[] }>; failed?: string | null }>(G.__SQC_STAGE1_FINALS);
+  if (finalsEarly?.finals) {
+    for (const f of finalsEarly.finals) {
+      const d = body.dofs[f.dof];
+      if (!d) continue;
+      const key = `${d.name}/${d.axis}`;
+      const a = axes[key];
+      if (a) a.final = { tau: f.tau, src: f.src, present: f.present, reasons: f.reasons ?? [] };
+    }
+  }
   const riseCmd = typed<{ p?: number; done?: number; exit?: string; elapsed?: number }>(G.__SQC_RISE_CMD);
   const gate = typed<Record<string, unknown>>(G.__SQC_RISE_GATE);
   const stage1 = typed<Record<string, unknown>>(G.__SQC_USE_STAGE1);
@@ -244,6 +276,8 @@ function stepRec(w: World, ctl: ControlModule, seed: number, bStep: number | nul
   const finals = typed<Record<string, unknown>>(G.__SQC_STAGE1_FINALS);
   const pdSplit = typed<Record<string, unknown>>(G.__PD_SPLIT);
   const own = typed<Record<string, unknown>>(G.__SQC_STAGE1_OWN);
+  const upper = typed<Record<string, unknown>>(G.__SQC_UPPER_REF_CONSUMED);
+  const upperTorque = typed<Record<string, unknown>>(G.__SQC_UPPER_TORQUE);
   const entryReceipt = typed<Record<string, unknown>>(G.__SQC_RISE_ENTRY_RECEIPT);
   const execDetail = typed<Record<string, unknown>>(G.__SQC_EXEC_DETAIL);
   const hipAnchorL = body.dofByName('hip_l', 2) >= 0 ? body.dofs[body.dofByName('hip_l', 2)]!.anchorWorld[1]! : null;
@@ -282,9 +316,15 @@ function stepRec(w: World, ctl: ControlModule, seed: number, bStep: number | nul
     stage2: stage2 ?? null,
     finals: finals ?? null,
     entryReceipt: entryReceipt ?? null,
+    motionAllowed: Number((gate as { motionAllowed?: number } | undefined)?.motionAllowed ?? 0),
+    ownerPhase: String((typed<{ phase?: string }>(G.__SQC_RISE_OWNER)?.phase) ?? ''),
+    stage1Fresh: Number((gate as { stage1Fresh?: number } | undefined)?.stage1Fresh ?? 0),
+    execOk: Number((gate as { execOk?: number } | undefined)?.execOk ?? 1),
     fallReason: null,
     pdSplit: pdSplit ?? null,
     own: own ?? null,
+    upper: upper ?? null,
+    upperTorque: upperTorque ?? null,
   };
 }
 
@@ -312,22 +352,43 @@ function summarize(rows: StepRec[], h: HRec | null, bStep: number | null, seed: 
   };
   const firstBreak: Record<string, number | null> = {};
   const firstSaturation: Record<string, number | null> = {};
-  const missingWrites: Record<string, number> = {};
-  const duplicateWrites: Record<string, number> = {};
-  const staleWrites: Record<string, number> = {};
+  const finalMissing: Record<string, number> = {};
+  const execMismatch: Record<string, number> = {};
+  const legalZero: Record<string, number> = {};
+  const nonfiniteFinal: Record<string, number> = {};
+  const staleCommitted: Record<string, number> = {};
+  let duplicateFinal = 0;
+  let finalVsAppliedMaxErr = 0;
+  let motionDisallowedAdvance = 0;
+  let prevRiseT: number | null = null;
   for (const r of after) {
+    if (r.motionAllowed === 0 && prevRiseT !== null && r.riseT !== null && r.riseT > prevRiseT + 1e-9) motionDisallowedAdvance++;
+    if (r.riseT !== null) prevRiseT = r.riseT;
+    const finList = (r.finals?.finals as Array<{ dof: number; tau: number; src: string; present: number; reasons: string[] }> | undefined) ?? null;
+    if (finList) {
+      const dofs = finList.map((f) => f.dof);
+      if (dofs.length !== new Set(dofs).size) duplicateFinal++;
+    }
+    const cmdT = Number(r.stage1Cmd?.t ?? NaN);
     for (const [key, a] of Object.entries(r.axes)) {
       const applied = a.ledger?.applied ?? 0;
-      const want = a.props.reduce((m, p) => Math.max(m, Math.abs(p.tau ?? 0)), 0);
-      if (want > 1 && Math.abs(applied) < 0.01 && firstBreak[key] === undefined) firstBreak[key] = r.relStep;
       if (a.ledger?.saturated && firstSaturation[key] === undefined) firstSaturation[key] = r.relStep;
-      const extSupport = a.props.filter((p) => p.kind === 'ext' && p.channel === 'support' && Math.abs(p.tau ?? 0) > 1e-9);
-      if (extSupport.length > 1) duplicateWrites[key] = (duplicateWrites[key] ?? 0) + 1;
-      const angles = a.props.filter((p) => (p.kind === 'pd' || p.kind === 'angle') && Math.abs((p.tau ?? 0)) > 1e-9);
-      if (extSupport.length > 0 && angles.length > 0) duplicateWrites[key] = (duplicateWrites[key] ?? 0) + 1;
-      if (want > 1 && Math.abs(applied) < 0.01) missingWrites[key] = (missingWrites[key] ?? 0) + 1;
-      const stale = r.stage1Cmd && r.step > 0 && Math.abs(Number(r.stage1Cmd.t ?? -1) - r.t) > 1.5 * r.dt;
-      if (stale) staleWrites[key] = (staleWrites[key] ?? 0) + 1;
+      const fin = a.final;
+      if (!fin) {
+        if (r.finals) finalMissing[key] = (finalMissing[key] ?? 0) + 1;
+        continue;
+      }
+      if (fin.src === 'stage1.zero') legalZero[key] = (legalZero[key] ?? 0) + 1;
+      if (fin.reasons.some((x) => x.startsWith('nonfinite'))) nonfiniteFinal[key] = (nonfiniteFinal[key] ?? 0) + 1;
+      if (fin.present) {
+        const err = Math.abs(applied - fin.tau);
+        if (!a.ledger?.saturated) finalVsAppliedMaxErr = Math.max(finalVsAppliedMaxErr, err);
+        if (err > 1e-6 && !a.ledger?.saturated) execMismatch[key] = (execMismatch[key] ?? 0) + 1;
+        if (Math.abs(fin.tau) > 1 && Math.abs(applied) < 0.01 && firstBreak[key] === undefined) firstBreak[key] = r.relStep;
+        if (fin.src === 'stage1.final' && Number.isFinite(cmdT) && Math.abs(cmdT - (r.t - r.dt)) > 1e-6) {
+          staleCommitted[key] = (staleCommitted[key] ?? 0) + 1;
+        }
+      }
     }
     const fL = Number((r.feet[0] as Record<string, unknown> | null)?.fzRaw ?? NaN);
     const fR = Number((r.feet[1] as Record<string, unknown> | null)?.fzRaw ?? NaN);
@@ -364,7 +425,8 @@ function summarize(rows: StepRec[], h: HRec | null, bStep: number | null, seed: 
     comDy100mm: w1.comDy !== null ? w1.comDy! * 1000 : null,
     comDy200mm: w2.comDy !== null ? w2.comDy! * 1000 : null,
     comDy500mm: w5.comDy !== null ? w5.comDy! * 1000 : null,
-    missingWrites, duplicateWrites, staleWrites,
+    finalMissing, execMismatch, legalZero, nonfiniteFinal, staleCommitted, duplicateFinal,
+    finalVsAppliedMaxErr, motionDisallowedAdvance,
     hApplied: h ? {
       hipL: h.appliedBy['hip_l/2'] ?? null,
       hipR: h.appliedBy['hip_r/2'] ?? null,

@@ -100,6 +100,7 @@ export class RiseCommand implements LowerBodyCommand {
         session.hReceiptOk = true;
         for (const i of session.owned) {
           session.lastApplied[i] = rec.applied[i] ?? 0;
+          session.entryApplied[i] = session.lastApplied[i]!;
           session.lastFinal[i] = session.lastApplied[i]!;
         }
       } else {
@@ -192,13 +193,41 @@ export class RiseCommand implements LowerBodyCommand {
     // 默认只看足载；gripState 噪声大，严格抓地可 env 开；Stage1 不可行也冻结 p。
     const supportOk = !supportGateOn || (stageFeasible && fzL > 0.2 * mg && fzR > 0.2 * mg && (!gripStrict || gripOk));
     const waitSupport = supportGateOn && !supportOk;
-    // 起立姿态参考按时间推进；support gate 只能冻结支撑 FF，不能把整个人冻结在蹲姿。
-    // 之前的 p 冻结会导致 qRef 一直是 squat 目标（hip≈1.82, knee≈-2.03），Stage1 再算也算不到站起。
-    if (both && !motionFrozen) this.t += ctx.dt;
+    // One motion acceptance for the step. Do not advance the phase from raw
+    // foot force alone: require a fresh Stage1 candidate, support/grip quality,
+    // and the previous step's execution receipt.
+    const stgEarly = (globalThis as { __SQC_STAGE1_CMD?: { t?: number; valid?: number; hipL?: number; hipR?: number } }).__SQC_STAGE1_CMD;
+    const stgFreshEarly = !!stgEarly && Number.isFinite(stgEarly.t)
+      && Math.abs((stgEarly.t ?? -1) - ctx.world.clock) <= Math.max(1e-9, ctx.dt * 0.25);
+    const mgSymEarly = Math.max(1, ctx.world.sk.massTotal * 9.81);
+    const hLEarly = stgEarly?.hipL ?? 0, hREarly = stgEarly?.hipR ?? 0;
+    const stgSymEarly = hLEarly * hREarly >= 0 && Math.abs(hLEarly - hREarly) <= 0.18 * mgSymEarly;
+    const stage1Fresh = stgEarly?.valid === 1 && stgFreshEarly && stgSymEarly;
+    const prevRec = getPreviousStepReceipt(ctx.world);
+    let execOk = true;
+    if (session.entryCommitted && prevRec) {
+      for (const i of session.owned) {
+        const want = session.lastFinal[i] ?? 0;
+        const act = prevRec.applied[i] ?? 0;
+        if (prevRec.saturated[i]) continue;
+        const tol = 1e-3 + 0.01 * Math.max(1, Math.abs(want));
+        if (!Number.isFinite(act) || Math.abs(act - want) > tol) { execOk = false; break; }
+      }
+    }
+    const courtNow = getSquatCourt(ctx.world)?.court ?? null;
+    const noFall = !courtNow || courtNow.fall < 0;
+    const canAdvance = !isEntry && !entryHold && !motionFrozen && !session.failedReason
+      && stage1Fresh && supportOk && gripOk && execOk && noFall;
+    session.motionAllowed = canAdvance;
+    if (canAdvance) this.t += ctx.dt;
+    else if (both) {
+      // support may still be active; only the motion phase is held.
+    }
     (globalThis as { __SQC_RISE_GATE?: unknown }).__SQC_RISE_GATE = {
       t: +ctx.world.clock.toFixed(3), fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0),
       gripL: feet[0]?.gripState ?? '-', gripR: feet[1]?.gripState ?? '-',
       gripOk: gripOk ? 1 : 0, supportOk: supportOk ? 1 : 0, stageFeasible: stageFeasible ? 1 : 0, wait: waitSupport ? 1 : 0,
+      stage1Fresh: stage1Fresh ? 1 : 0, execOk: execOk ? 1 : 0, motionAllowed: canAdvance ? 1 : 0,
       riseT: +this.t.toFixed(3),
     };
     // 启动和过程走同一条路径：t=0 时 p=1、blend=0，qRef=q0，输出就是交接帧。
@@ -276,7 +305,7 @@ export class RiseCommand implements LowerBodyCommand {
     const blend = smooth(Math.min(1, this.t / entryT));
     for (let i = 0; i < n; i++) {
       const d = body.dofs[i]!;
-      if (!/^(hip|knee|foot|ankle|spine|neck|shoulder)_/.test(d.name)) continue;
+      if (!/^(hip|knee|foot|ankle|spine|neck|shoulder)/.test(d.name)) continue;
       // 只混 qRef；PD 权限保持满，交接帧目标就是 q0，不会跳。
       this.qRef[i] = this.q0[i]! + (this.qRef[i]! - this.q0[i]!) * blend;
       if (d.axis === 0 && /^(hip|knee|foot)_/.test(d.name)) {
@@ -350,6 +379,14 @@ export class RiseCommand implements LowerBodyCommand {
       this.qRef[f1] = foot1AxialTarget(commonFoot1, hRel, kRel);
       this.kp[f1] = Math.abs(num('SQC_FOOT1_LOCK_KP', 300));
       this.kd[f1] = Math.abs(num('SQC_FOOT1_LOCK_KD', 20));
+    }
+    // entry-hold is a true q0 hold: after all name/axis special cases, make every
+    // owned reference exactly q0 (including spine/neck and axis 1).
+    if (entryHold) {
+      for (const i of session.owned) {
+        this.qRef[i] = this.q0[i]!;
+        this.ff[i] = 0;
+      }
     }
 
     // 不覆盖蹲下共享链自己的 CoM 目标；路径只改姿态角。
@@ -434,7 +471,7 @@ export class RiseCommand implements LowerBodyCommand {
       // Stage1B is the final writer; hold is explicitly withdrawn.
       (globalThis as { __SQC_STAGE1_HOLD?: unknown }).__SQC_STAGE1_HOLD = null;
     }
-    session.motionAllowed = !mustHold && supportOk;
+    session.motionAllowed = session.motionAllowed && !mustHold;
     // 把 rise 的姿态参考交给 riseServo；支撑/姿态共用同一套 qRef。
     (globalThis as { __SQR_RISE_REF?: unknown }).__SQR_RISE_REF = {
       qRef: this.qRef, p: +p.toFixed(4), active: 1, t: +ctx.world.clock.toFixed(3),
@@ -463,7 +500,14 @@ export class RiseCommand implements LowerBodyCommand {
       exit: waitSupport ? 'wait-support' : done ? 'success' : p <= 0.01 ? 'settle' : 'run',
       elapsed: +this.t.toFixed(3),
     };
-    if (done) { session.phase = 'done'; ctx.world.switchPoseState('stand'); }
+    if (done) {
+      session.phase = 'done';
+      // Defer the state switch to the next control step; the final rise step
+      // must still use the rise mask/limits and be fully applied first.
+      (globalThis as { __SQR_RISE_STAND_REQUEST?: unknown }).__SQR_RISE_STAND_REQUEST = {
+        stepId: ctx.world.steps, sessionId: session.id, t: ctx.world.clock,
+      };
+    }
     if (isEntry) {
       session.entryCommitted = true;
       if (session.phase === 'entry') session.phase = 'run';

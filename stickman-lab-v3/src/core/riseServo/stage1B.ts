@@ -3,7 +3,7 @@ import type { Stage0State, SupportTarget } from './pipelineTypes';
 import type { FootLoadPlan } from './footLoadAllocator';
 import { buildPdSupportFeedforward } from '../servo/pdSupportFeedforward';
 import type { PdSupportFeedforward } from '../servo/pdSupportFeedforward';
-import { getFootAnchor, anchorAnklePos } from './footGrip';
+import { getFootAnchor, anchorAnklePos, anchorQRef } from './footGrip';
 import { captureShankLeg } from './shankIK';
 import { stage2PostureTarget } from './stage2IK';
 import { buildWholeBodySupport } from './supportWholeBody';
@@ -59,6 +59,26 @@ export function buildStage1B(input: Stage1BInput): Stage1BCommand {
   const cmd = buildPdSupportFeedforward(input.w, input.st, targetUse, input.plan) as Stage1BCommand;
   // Baseline servo build does not expose trunkFf; Stage1B keeps trunk ff zero.
   cmd.trunkFf = [0, 0, 0];
+  // Soft ankle-roll anchor: keep the foot sole at the captured anchor pose
+  // instead of letting the ankle roll target drift with the body. The torque is
+  // still a soft PD (executed once by the final gate), not a world lock.
+  const envB = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+  const ankleAnchorOn = Number(envB.SQR_RISE_ANKLE_ANCHOR ?? 1) !== 0;
+  if (ankleAnchorOn) {
+    for (const side of ['l', 'r'] as const) {
+      const anchor = getFootAnchor(input.w, side);
+      const pd = side === 'l' ? cmd.footPdL : cmd.footPdR;
+      if (!anchor || !pd) continue;
+      const q = anchorQRef(input.w, anchor);
+      if (q && Number.isFinite(q.foot0)) {
+        const err = Math.abs(input.st.feet[side === 'l' ? 0 : 1]?.anchorError ?? 0);
+        const from = Math.abs(Number(envB.SQR_RISE_ANCHOR_BLEND_FROM ?? 0.008));
+        const to = Math.max(from + 0.002, Math.abs(Number(envB.SQR_RISE_ANCHOR_BLEND_TO ?? 0.04)));
+        const w = envB.SQR_RISE_ANCHOR_BLEND === '0' ? 0 : Math.max(0, Math.min(1, (err - from) / (to - from)));
+        pd.ref0 = pd.ref0 * (1 - w) + q.foot0 * w;
+      }
+    }
+  }
   const wbOn = num('SQC_STAGE1B_WB_SUPPORT', 0) !== 0;
   if (wbOn) {
     const wb = buildWholeBodySupport(input.w, input.st, targetUse);

@@ -4,6 +4,7 @@ import { propose, PRI } from '../proposalBus';
 import { AntagonistPair } from './squatV6/muscle';
 import type { JointConfig, MuscleParams } from './squatV6/types';
 import type { UpperCommand } from './upperBodyCommand';
+import { getRiseSession } from './riseSession';
 
 const UPPER = ['spine1', 'spine2', 'spine3', 'neck'] as const;
 const num = (k: string, d: number): number => {
@@ -36,19 +37,37 @@ export class UpperTaskPD {
   private readonly velLp = new WeakMap<World, Map<number, number>>();
 
   step(w: World, cmd: UpperCommand, baseOnly = false): void {
-    const kp = num('SQC_UPPER_KP', 220);
-    const kd = num('SQC_UPPER_KD', 36);
-    const kdSag = num('SQC_UPPER_SAG_KD', 56);
-    const kpLat = num('SQC_UPPER_LAT_KP', 20);
-    const kdLat = num('SQC_UPPER_LAT_KD', 16);
-    const capLat = Math.abs(num('SQC_UPPER_LAT_CAP', 40));
-    const cap = Math.abs(num('SQC_UPPER_CAP', 120));
+    const riseActive = (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE === 1;
+    const useHandBase = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQR_RISE_UPPER_HANDOFF_BASE ?? 0) !== 0;
+    if (riseActive && !baseOnly && useHandBase) {
+      // Keep the handoff upper support as the feed-forward base. The measured
+      // upper load base alone was not holding the spine once the lower support
+      // changed; the H applied is the last physically verified equilibrium.
+      const sess = getRiseSession(w);
+      if (sess?.entryApplied?.length) {
+        for (const n of UPPER) {
+          for (const ax of [0, 1, 2] as const) {
+            const i = w.body.dofByName(n, ax);
+            if (i < 0) continue;
+            const h = sess.entryApplied[i] ?? 0;
+            if (Number.isFinite(h)) cmd.base.set(i, h);
+          }
+        }
+      }
+    }
+    const kp = num(riseActive ? 'SQR_RISE_UPPER_KP' : 'SQC_UPPER_KP', riseActive ? 400 : 220);
+    const kd = num(riseActive ? 'SQR_RISE_UPPER_KD' : 'SQC_UPPER_KD', 36);
+    const kdSag = num(riseActive ? 'SQR_RISE_UPPER_SAG_KD' : 'SQC_UPPER_SAG_KD', 56);
+    const kpLat = num(riseActive ? 'SQR_RISE_UPPER_LAT_KP' : 'SQC_UPPER_LAT_KP', 20);
+    const kdLat = num(riseActive ? 'SQR_RISE_UPPER_LAT_KD' : 'SQC_UPPER_LAT_KD', 16);
+    const capLat = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_LAT_CAP' : 'SQC_UPPER_LAT_CAP', 40));
+    const cap = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_CAP' : 'SQC_UPPER_CAP', riseActive ? 220 : 120));
     const lp = clamp(num('SQC_UPPER_VEL_LP', 0.35), 0, 1);
     let vm = this.velLp.get(w);
     if (!vm) { vm = new Map(); this.velLp.set(w, vm); }
-    const torsoKp = Math.abs(num('SQC_UPPER_TORSO_KP', 80));
-    const torsoKd = Math.abs(num('SQC_UPPER_TORSO_KD', 45));
-    const torsoCap = Math.abs(num('SQC_UPPER_TORSO_CAP', 60));
+    const torsoKp = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_TORSO_KP' : 'SQC_UPPER_TORSO_KP', riseActive ? 300 : 80));
+    const torsoKd = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_TORSO_KD' : 'SQC_UPPER_TORSO_KD', riseActive ? 70 : 45));
+    const torsoCap = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_TORSO_CAP' : 'SQC_UPPER_TORSO_CAP', riseActive ? 160 : 60));
     const torsoW: Record<string, number> = {
       spine1: Math.abs(num('SQC_UPPER_TORSO_W1', 0.40)),
       spine2: Math.abs(num('SQC_UPPER_TORSO_W2', 0.35)),
@@ -108,6 +127,16 @@ export class UpperTaskPD {
         let right = 0;
         if (ax === 2 && n !== 'neck') {
           right = (torsoTorque * (torsoW[n] ?? 0)) / wSum;
+          // The torso-sum PD only sees the sum of the three spine angles; the
+          // individual joints can drift in opposite directions with a near-zero
+          // sum. Add a per-joint PD toward the same target so the spine shape is
+          // actually controlled (soft, capped).
+          const jKp = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_JOINT_KP' : 'SQC_UPPER_JOINT_KP', riseActive ? 150 : 0));
+          const jKd = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_JOINT_KD' : 'SQC_UPPER_JOINT_KD', 12));
+          const jCap = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_JOINT_CAP' : 'SQC_UPPER_JOINT_CAP', riseActive ? 100 : 0));
+          if (jKp > 0) {
+            right += clamp(jKp * e - jKd * v, -jCap, jCap);
+          }
         } else if (ax === 2 && n === 'neck') {
           right = clamp(Math.abs(num('SQC_UPPER_NECK_KP', 40)) * e - Math.abs(num('SQC_UPPER_NECK_KD', 6)) * v, -cap, cap) * cmd.ramp;
         } else {
@@ -121,6 +150,14 @@ export class UpperTaskPD {
         }
         if (right !== 0) {
           propose({ dof: i, kind: 'ext', pri: PRI.servo, channel: 'active', tau: right, src: 'stage2.upperRighting' });
+        }
+        {
+          const g = globalThis as { __SQC_UPPER_TORQUE?: Record<string, unknown> };
+          g.__SQC_UPPER_TORQUE = g.__SQC_UPPER_TORQUE ?? {};
+          g.__SQC_UPPER_TORQUE[`${n}/${ax}`] = {
+            base: +base.toFixed(1), right: +right.toFixed(1), torso: +torsoTorque.toFixed(1),
+            e: +e.toFixed(4), tgt: +target.toFixed(4), q: +d.angle.toFixed(4),
+          };
         }
       }
     }

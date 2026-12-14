@@ -98,7 +98,8 @@ export function stage1DynamicTarget(w: World, st: Stage0State, mass: number, p: 
   const loadIn = smooth((0.95 - p) / 0.10);
   const riseTaper = 1 - 0.45 * smooth((0.55 - p) / 0.30);
   const stabU = smooth((0.25 - p) / 0.25);
-  const aYraw = aPush * loadIn * riseTaper - aBrake * stabU;
+  const entryHold = num('SQR_ENTRY_HOLD', 0) !== 0;
+  const aYraw = entryHold ? 0 : (aPush * loadIn * riseTaper - aBrake * stabU);
 
   const l = st.feet[0];
   const r = st.feet[1];
@@ -130,19 +131,24 @@ export function stage1DynamicTarget(w: World, st: Stage0State, mass: number, p: 
   const kHip = Math.abs(num('SQR_DYN_HIP_FZ_K', 2200));
   const dHip = Math.abs(num('SQR_DYN_HIP_FZ_D', 180));
   const fzBoost = clamp(kHip * (hipYTarget - hipYNow) - dHip * hipVy, -0.10 * mg, Math.abs(num('SQR_DYN_HIP_FZ_MAX_FRAC', 0.35)) * mg);
-  const fzBase = mg * (1 + aY / 9.81) + fzBoost;
+  const fzBase = entryHold ? mg : (mg * (1 + aY / 9.81) + fzBoost);
   // 总力闭环：实际 fz 低于目标时继续加力，不把目标降下去。
   const fzErr = fzBase - fzSum;
   const fzFb = 0;
   void fzErr;
-  const fzTarget = clamp(fzBase + fzFb, mg * Math.abs(num('SQR_DYN_FZ_MIN', 0.80)), mg * Math.abs(num('SQR_DYN_FZ_MAX', 1.25)));
+  const fzTarget = entryHold
+    ? mg
+    : clamp(fzBase + fzFb, mg * Math.abs(num('SQR_DYN_FZ_MIN', 0.80)), mg * Math.abs(num('SQR_DYN_FZ_MAX', 1.25)));
   // 力目标 slew：不在相位边界/目标切换时产生阶跃。
   const fzRate = Math.abs(num('SQR_DYN_FZ_RATE', 900));
   s.fz += clamp(fzTarget - s.fz, -fzRate * dt, fzRate * dt);
   const loadBias = 0;
 
   const copX = clamp(num('SQR_DYN_COP_DCM', 0) !== 0 ? dcmX : st.comX, Math.min(l.supportMinX, r.supportMinX), Math.max(l.supportMaxX, r.supportMaxX));
-  const copZ = clamp(st.comZ, Math.min(l.supportMinZ, r.supportMinZ), Math.max(l.supportMaxZ, r.supportMaxZ));
+  // Lateral CoP must be the DCM (position + velocity/omega), not just the CoM
+  // position; otherwise a lateral velocity keeps drifting with no arresting CoP.
+  const dcmZ = st.comZ + Math.abs(num('SQR_DYN_COP_DCM_GAIN_Z', 1.3)) * st.comVZ / omega;
+  const copZ = clamp(num('SQR_DYN_COP_DCM_Z', 1) !== 0 ? dcmZ : st.comZ, Math.min(l.supportMinZ, r.supportMinZ), Math.max(l.supportMaxZ, r.supportMaxZ));
 
   const out: Stage1DynamicOutput = {
     active: true,

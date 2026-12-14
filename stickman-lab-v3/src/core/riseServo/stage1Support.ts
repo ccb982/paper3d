@@ -20,6 +20,7 @@ interface State {
   copTL: number;
   copTR: number;
   handoffSeeded: boolean;
+  copZShareL: number;
 }
 
 const _state = new WeakMap<World, State>();
@@ -36,7 +37,7 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   const hipY = 0.5 * (hipYL + hipYR);
   const now = w.clock;
   let s = _state.get(w);
-  if (!s) { s = { t: now, hipY, targetY: hipY, fz: mg, diff: 0, lastFzL: st.feet[0].fz, lastFzR: st.feet[1].fz, lastLoadT: now, copX: st.comX, copZ: st.comZ, copTL: Number.NaN, copTR: Number.NaN, handoffSeeded: false }; _state.set(w, s); }
+  if (!s) { s = { t: now, hipY, targetY: hipY, fz: mg, diff: 0, lastFzL: st.feet[0].fz, lastFzR: st.feet[1].fz, lastLoadT: now, copX: st.comX, copZ: st.comZ, copTL: Number.NaN, copTR: Number.NaN, handoffSeeded: false, copZShareL: Number.NaN }; _state.set(w, s); }
   // Seed the Stage1 support target from the actual handoff fz/CoP once, so the
   // handoff does not jump the support-force calculation caliber.
   const handoffNow = (globalThis as { __SQC_RISE_HANDOFF?: {
@@ -77,8 +78,12 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   const riseS = Math.max(0, Math.min(1, 1 - risePNow));
   const fzBump = Math.sin(Math.PI * Math.max(0, Math.min(1, riseS / 0.95)));
   const fzProfile = num('SQC_STAGE1_RISE_FZ_PROFILE', 0) !== 0 ? 1 + 0.22 * fzBump : 1;
+  const entryHoldNow = num('SQR_ENTRY_HOLD', 0) !== 0;
   let fzDes = clamp(mg * fzProfile * (1 + a / 9.81), mg * fzMinFrac, mg * fzMaxFrac);
   if (dyn?.active) fzDes = clamp(fzDes + mass * dyn.aY + dyn.fzBoost, mg * fzMinFrac, mg * fzMaxFrac);
+  // Static order: the entry-hold support target is mg, not a hip-height lift
+  // loop. A >mg target injects a vertical impulse and eventually unloads a foot.
+  if (entryHoldNow) fzDes = mg;
   const rate = Math.abs(num('SQC_STAGE1_DEMAND_FZ_RATE', 200));
   s.fz += clamp(fzDes - s.fz, -rate * dt, rate * dt);
   const omega = Math.sqrt(9.81 / Math.max(0.3, st.comY));
@@ -91,8 +96,14 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   const copDead = Math.abs(num('SQC_STAGE1_COP_DEAD', 0));
   const dx = copWantX - s.copX;
   const dz = copWantZ - s.copZ;
+  const copRateZ = dyn?.active
+    ? Math.abs(num('SQR_DYN_COP_Z_RATE', 0.6))
+    : copRate;
+  const copDeadZ = dyn?.active
+    ? Math.abs(num('SQR_DYN_COP_Z_DEAD', 0.002))
+    : copDead;
   s.copX += Math.abs(dx) < copDead ? 0 : clamp(dx, -copRate * dt, copRate * dt);
-  s.copZ += Math.abs(dz) < copDead ? 0 : clamp(dz, -copRate * dt, copRate * dt);
+  s.copZ += Math.abs(dz) < copDeadZ ? 0 : clamp(dz, -copRateZ * dt, copRateZ * dt);
 
   const l = st.feet[0];
   const r = st.feet[1];
@@ -310,17 +321,55 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
     if (Math.abs(denom) > 0.02) {
       const wL = (targetCopZR - s.copZ) / denom;
       const minFz = Math.min(0.45 * s.fz, Math.abs(num('SQC_STAGE1_FZ_MIN_FRAC', 0.10)) * s.fz);
+      const minShare = Math.max(0, Math.min(0.45, minFz / Math.max(1, s.fz)));
       const wantL = clamp(s.fz * wL, minFz, s.fz - minFz);
-      const rate = Math.abs(num('SQC_STAGE1_COPZ_ALLOC_RATE', 1500));
-      const step = clamp(wantL - fzL, -rate * dt, rate * dt);
-      fzLOut = fzL + step;
+      let wantShare = clamp(wantL / Math.max(1, s.fz), minShare, 1 - minShare);
+      // A foot that is already dragging (anchor error) or whose CoP is outside
+      // its patch must not keep a support share: remove its bearing intent and
+      // let the other foot sustain the body. If both are untrusted, keep the
+      // geometric split and let the court/failure path decide.
+      // Soft capacity weight: a foot that is already dragging loses its support
+      // share gradually (0 at 4 cm anchor error, 1 at 8 mm). This is not a hard
+      // switch; it re-allocates bearing intent to the other foot while the
+      // share slew keeps the physical transfer continuous.
+      const softFrom = Math.abs(num('SQC_STAGE1_ALLOC_SOFT_FROM', 0.02));
+      const softTo = Math.max(softFrom + 0.002, Math.abs(num('SQC_STAGE1_ALLOC_SOFT_TO', 0.08)));
+      const trustW = (f: typeof l): number => {
+        if (!f.contact || !f.copPermit) return 0;
+        const u = (f.anchorError - softFrom) / (softTo - softFrom);
+        return Math.max(0, Math.min(1, 1 - u));
+      };
+      const trustL = trustW(l);
+      const trustR = trustW(r);
+      const denomTrust = wantShare * trustL + (1 - wantShare) * trustR;
+      if (denomTrust > 1e-6) {
+        wantShare = (wantShare * trustL) / denomTrust;
+      } else if (trustL + trustR <= 1e-6) {
+        // both feet are dragging: keep the geometric split, let court decide.
+      }
+      const lo = minShare, hi = 1 - minShare;
+      wantShare = clamp(wantShare, lo, hi);
+      if (!Number.isFinite(s.copZShareL)) s.copZShareL = clamp(fzL / Math.max(1, s.fz), lo, hi);
+      // Accumulate the share from the previous accepted split, never from the
+      // per-step 50/50 default. The total force may change each step; the share
+      // is projected onto the new total, contacts and min-load bounds.
+      const rate = Math.abs(num('SQC_STAGE1_COPZ_ALLOC_RATE', 4000));
+      const rateShare = rate / Math.max(1, s.fz);
+      const step = clamp(wantShare - s.copZShareL, -rateShare * dt, rateShare * dt);
+      s.copZShareL = clamp(s.copZShareL + step, lo, hi);
+      fzLOut = s.fz * s.copZShareL;
       fzROut = s.fz - fzLOut;
       (globalThis as { __SQC_STAGE1_COPZ_ALLOC?: unknown }).__SQC_STAGE1_COPZ_ALLOC = {
         t: +now.toFixed(4), copZ: +s.copZ.toFixed(4),
         zL: +targetCopZL.toFixed(4), zR: +targetCopZR.toFixed(4),
-        wantL: +wantL.toFixed(1), fzL: +fzLOut.toFixed(1), fzR: +fzROut.toFixed(1),
+        wantL: +wantL.toFixed(1), wantShare: +wantShare.toFixed(3),
+        share: +s.copZShareL.toFixed(3),
+        trustL: +trustL.toFixed(3), trustR: +trustR.toFixed(3),
+        fzL: +fzLOut.toFixed(1), fzR: +fzROut.toFixed(1),
       };
     }
+  } else {
+    s.copZShareL = Number.NaN;
   }
   const cxL = contactCenterOn ? l.supportCenterX : l.footX;
   const cxR = contactCenterOn ? r.supportCenterX : r.footX;

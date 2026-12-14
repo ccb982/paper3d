@@ -12,6 +12,8 @@ export interface RiseSession {
   ownedMask: Uint8Array;
   /** 上一物理步实际 applied（H 首帧来自回执，之后来自每步回执）。 */
   lastApplied: Float64Array;
+  /** R0 捕获的 H applied，作为上身承重基底固定值，不随每步刷新。 */
+  entryApplied: Float64Array;
   /** 上一物理步最终提交值（stage1.final 或 stage1.hold）。 */
   lastFinal: Float64Array;
   /** stage1 valid 但没有提案时视为“合法 0”，此标记用于审计。 */
@@ -44,6 +46,7 @@ export function beginRiseSession(w: World, owned: number[]): RiseSession {
     owned: owned.filter((i) => i >= 0 && i < n),
     ownedMask,
     lastApplied: new Float64Array(n),
+    entryApplied: new Float64Array(n),
     lastFinal: new Float64Array(n),
     lastPresent: new Uint8Array(n),
     stage1ValidThisStep: false,

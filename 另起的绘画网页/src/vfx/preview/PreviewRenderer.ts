@@ -133,6 +133,7 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D uResidualTex;
   uniform sampler2D uCloudTex;    // 云密度（alpha = 密度，与游戏 getCloudNoiseTexture 同构）
   uniform sampler2D uNoiseTex;    // ★ 分形杂色唯一来源（同一张云密度图）
+  uniform float uShowNoise;       // ★ 1 = 直接显示分形杂色本身（调试视图）
   uniform float uCloudScale;
   uniform float uCloudWind;
   uniform vec4 uBbox;             // 全帧像素矩形 x,y,w,h
@@ -245,11 +246,11 @@ const FRAGMENT_SHADER = /* glsl */ `
       col += vec3(1.0) * smoothstep(0.5, 0.0, abs(vUv.y - 0.5) * 2.6) * 0.55 * head;
       a = edge * head * tA;
     } else if (uNodeType == 2) {
-      // ---- 烟：形状由云决定（两层同源），只留很宽的径向衰减 ----
+      // ---- 烟：★ 只用一次云采样（多块采样会在同一团里拼出接缝）----
       float radial = 1.0 - smoothstep(0.30, 0.5, length(vUv - 0.5));
-      float n1 = cloudNoise(vUv * 0.14 + 0.37);
-      float n2 = cloudNoise(vUv * 0.34 + 0.41);
-      float dens = clamp(n1 * (0.55 + 0.95 * n2) * 2.2 + 0.10, 0.0, 1.0);
+      float n1 = cloudNoise(vUv * 0.22 + 0.37);
+      // 细节从同一次采样里派生（平方 = 高频对比），不再采第二块云
+      float dens = clamp(n1 * (0.62 + 0.95 * n1 * n1) * 2.15, 0.0, 1.0);
       float mask = smoothstep(0.06, 0.5, dens);
       vec4 t = sampleTex(vUv * 0.86 + 0.07);
       vec3 tint = ftxHsl2rgb(fract(uHue), 0.3, mix(0.24, 0.6, uLight));
@@ -281,6 +282,12 @@ const FRAGMENT_SHADER = /* glsl */ `
       col = mix(rgb, hotCol, clamp(rim * 0.9, 0.0, 1.0));
       a = burn * (0.45 + 0.55 * n) * (useTex ? clamp(0.3 + 0.7 * t.a, 0.0, 1.0) : 1.0);
       a = clamp(a + rim * 0.3, 0.0, 1.0);
+    }
+
+    // ★ 查看分形杂色本身：直接输出云密度（先于 discard，否则会被特效的透明区裁掉）
+    if (uShowNoise > 0.5) {
+      gl_FragColor = vec4(vec3(cloudNoise(vUv)), 1.0);
+      return;
     }
 
     if (a <= 0.002) discard;
@@ -317,6 +324,7 @@ const BASE_UNIFORMS = () => ({
   uResidualTex: { value: null as THREE.Texture | null },
   uCloudTex: { value: null as THREE.Texture | null },
   uNoiseTex: { value: null as THREE.Texture | null },
+  uShowNoise: { value: 0 },
   uCloudScale: { value: 1 },
   uCloudWind: { value: 0.5 },
   uBbox: { value: new THREE.Vector4(0, 0, 1, 1) },
@@ -336,12 +344,20 @@ function hash01(i: number, salt: number): number {
   return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
 }
 
+/** ★ 全局调试开关：让所有预览直接显示分形杂色本身（由预设面板控制） */
+let showNoiseGlobal = false;
+export function setShowNoiseGlobal(on: boolean): void {
+  showNoiseGlobal = on;
+}
+
 export class PreviewRenderer {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, -10, 10);
 
   private materials: THREE.ShaderMaterial[] = [];
+  /** ★ 调试视图：直接输出分形杂色本身（让用户看清噪声长什么样） */
+  private showNoise = false;
   private ribbonMaterial!: THREE.ShaderMaterial;
   private ribbonCoreMaterial!: THREE.ShaderMaterial;
   private ringMaterial!: THREE.ShaderMaterial;
@@ -548,6 +564,7 @@ export class PreviewRenderer {
       u.uNoiseTex.value = cloud?.tex ?? null;
       u.uCloudScale.value = cloud?.scale ?? 1;
       u.uCloudWind.value = cloud?.wind ?? 0.5;
+      u.uShowNoise.value = (this.showNoise || showNoiseGlobal) ? 1 : 0;
       if (frame) {
         // ★ 与游戏同口径：base 与 residual 都是 bbox 尺寸 ⇒ 帧内 UV 直接采样（映射为恒等）。
         //   将来接图集时这里换成 cell 矩形（uBbox = cell 原点 + 尺寸，uFrameSize = 整张卷尺寸），

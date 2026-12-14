@@ -25,6 +25,7 @@ import type { CourtState as CS } from '../court';
 import { courtStep } from '../court';
 import { sampleFootContact, resetFootSensor } from './footContact';
 import { handoffState } from '../squatHandoffContext';
+import { getRiseSession } from './riseSession';
 import { sampleMotionAcceleration } from './motionAcceleration';
 import { computeMuscleDamping, computeSoftGate } from './muscleDamping';
 import { getMuscleImpedance } from './muscleImpedance';
@@ -33,7 +34,7 @@ import { buildStage1B } from './stage1B';
 import { captureShankLeg, shankTwistError, shankTwistErrorSagittal, type ShankLegRef } from './shankIK';
 import { stage2PostureTarget } from './stage2IK';
 import { governStage2Ref } from './stage2RefGovernor';
-import { updateFootAnchor, publishFootAnchors, getFootAnchor, anchorAnklePos } from './footGrip';
+import { updateFootAnchor, publishFootAnchors, getFootAnchor, anchorAnklePos, anchorQRef } from './footGrip';
 import { updateStage0, getStage0 } from './stage0Frame';
 import { getAnklePosture } from './anklePosture';
 import { stage1Frame } from './stage1Frame';
@@ -101,12 +102,14 @@ function slewStage2Damp(w: World, key: string, target: number, dt: number): numb
 }
 const _footFfLp = new WeakMap<World, Map<string, number>>();
 const _footLockSlew = new WeakMap<World, Map<string, number>>();
-function smoothFootFf(w: World, key: string, tau: number, dt: number): number {
+function smoothFootFf(w: World, key: string, tau: number, dt: number, appliedBase?: number): number {
   const tauF = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_LP_TAU ?? 0.008));
   if (tauF <= 1e-6) return tau;
   let m = _footFfLp.get(w);
   if (!m) { m = new Map(); _footFfLp.set(w, m); }
-  const prev = m.get(key) ?? tau;
+  // Base the filter on the last *committed actual* force, not on a candidate
+  // that may have been rejected (entry/hold). This removes the R0->R1 jump.
+  const prev = Number.isFinite(appliedBase) ? appliedBase! : (m.get(key) ?? tau);
   const a = 1 - Math.exp(-Math.max(0, dt) / tauF);
   const out = prev + (tau - prev) * a;
   m.set(key, out);
@@ -424,20 +427,31 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
         }
       }
       // 踝力高频抖动：deadband + 限速（支撑力低频环），不改 td。
+      const sessNow = getRiseSession(w);
+      const appliedBase = sessNow?.lastApplied[i];
       let tau = pdForce + ff;
       const footDead = Math.abs(num('SQC_FOOT_DEAD', 0.5));
       if (Math.abs(tau) < footDead) tau = 0;
-      else tau = smoothFootFf(w, `${name}/${axis}`, tau, w.dt);
-      // Soft ankle roll: cap the torque and limit its per-step change so a
-      // contact impact cannot inject a large sudden disturbance into the body.
-      if (/^foot_/.test(name) && axis === 0) {
-        const cap = Math.abs(num('SQR_RISE_FOOT0_CAP', 90));
-        tau = Math.max(-cap, Math.min(cap, tau));
+      else tau = smoothFootFf(w, `${name}/${axis}`, tau, w.dt, appliedBase);
+      // Soft ankle roll/yaw/pitch: the ankle moment must stay inside the foot
+      // contact moment capacity (Fn * half-width/length), otherwise the foot
+      // rolls on its edge and drags. Cap by that physical bound plus a slew.
+      if (/^foot_/.test(name)) {
+        let cap = Math.abs(num(axis === 0 ? 'SQR_RISE_FOOT0_CAP' : axis === 1 ? 'SQR_RISE_FOOT1_CAP' : 'SQR_RISE_FOOT2_CAP', axis === 0 ? 90 : axis === 1 ? 18 : 400));
+        if (axis === 0 || axis === 2) {
+          const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ sensor?: { fz?: number }; fz?: number; halfX?: number; halfZ?: number }> } }).__SQC_STAGE0;
+          const f = st0?.feet?.[name.endsWith('_l') ? 0 : 1];
+          const fzNow = Math.max(0, Number(f?.sensor?.fz ?? f?.fz ?? 0));
+          const half = Math.max(0.01, Number(axis === 0 ? f?.halfZ ?? 0.05 : f?.halfX ?? 0.12));
+          const momCap = Math.abs(num('SQR_RISE_FOOT_MOMENT_CAP', 0.8)) * fzNow * half;
+          cap = Math.min(cap, momCap);
+        }
+        if (cap > 0) tau = Math.max(-cap, Math.min(cap, tau));
         let m = _footLockSlew.get(w);
         if (!m) { m = new Map(); _footLockSlew.set(w, m); }
-        const key = `${name}/0`;
-        const prev = m.get(key);
-        const maxStep = Math.abs(num('SQR_RISE_FOOT0_SLEW', 4000)) * w.dt;
+        const key = `${name}/${axis}`;
+        const prev = Number.isFinite(appliedBase) ? appliedBase! : m.get(key);
+        const maxStep = Math.abs(num(axis === 0 ? 'SQR_RISE_FOOT0_SLEW' : axis === 1 ? 'SQR_RISE_FOOT1_SLEW' : 'SQR_RISE_FOOT2_SLEW', axis === 0 ? 4000 : axis === 1 ? 2000 : 6000)) * w.dt;
         if (prev !== undefined) tau = prev + Math.max(-maxStep, Math.min(maxStep, tau - prev));
         m.set(key, tau);
       }
@@ -631,6 +645,15 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       sp2: riseRefUpper.qRef[w.body.dofByName('spine2', 2)] ?? null,
       sp3: riseRefUpper.qRef[w.body.dofByName('spine3', 2)] ?? null,
     };
+    // Frozen entry-hold must consume q0 for the upper body too. The normal
+    // phase blend intentionally keeps the squat lean until s>0.30; that is not
+    // a q0 hold and must not be used for the entry-hold acceptance.
+    if (num('SQR_ENTRY_HOLD', 0) !== 0) {
+      for (const n of ['spine1', 'spine2', 'spine3', 'neck'] as const) {
+        const i = w.body.dofByName(n, 2);
+        if (i >= 0 && Number.isFinite(riseRefUpper.qRef[i])) upperTargets.set(i, riseRefUpper.qRef[i]!);
+      }
+    }
   }
   const riseActiveNow = !!((globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD);
   const stage1OwnTrunk = riseActiveNow && num('SQC_STAGE1_OWN_TRUNK', 1) !== 0;
@@ -642,6 +665,19 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     }
   }
   getUpperPd(w).step(w, { ...upperCmd, targets: upperTargets, ramp: stage1OwnTrunk ? 1 : (upperCmd.ramp ?? 1) });
+  {
+    const pick = (i: number): number | null => i >= 0 && Number.isFinite(w.body.dofs[i]!.angle) ? +w.body.dofs[i]!.angle.toFixed(4) : null;
+    const tgt: Record<string, number> = {};
+    const q: Record<string, number> = {};
+    for (const n of ['spine1', 'spine2', 'spine3', 'neck'] as const) {
+      const i = w.body.dofByName(n, 2);
+      if (i >= 0) { tgt[n] = +upperTargets.get(i)!.toFixed(4); q[n] = +pick(i)!.toFixed(4); }
+    }
+    (globalThis as { __SQC_UPPER_REF_CONSUMED?: unknown }).__SQC_UPPER_REF_CONSUMED = {
+      t: +w.clock.toFixed(4), entryHold: num('SQR_ENTRY_HOLD', 0) !== 0 ? 1 : 0,
+      targets: tgt, q,
+    };
+  }
   const fcL = sampleFootContact(w, 'l');
   const fcR = sampleFootContact(w, 'r');
   const zL = w.body.bodies[w.body.indexByKey.get('foot_l') ?? 0]?.translation().z ?? 0;
@@ -1066,6 +1102,21 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const ki = di(w, `knee_${s}`, 2);
     const ki1 = di(w, `knee_${s}`, 1);
     const lr = s === 'l' ? lat.l : lat.r;
+    // Soft foot-anchor blend for the lateral leg axes. A pure angle lock drags
+    // the foot when the pelvis moves; as the anchor error grows, blend the
+    // hip0/knee0 targets toward the anchor IK so the foot is kept in place.
+    const footSt = st0.feet[s === 'l' ? 0 : 1];
+    const anchorNow = getFootAnchor(w, s);
+    const anchorQ = anchorNow ? anchorQRef(w, anchorNow) : null;
+    const anchorErr = Math.abs(footSt?.anchorError ?? 0);
+    const anchOn = num('SQR_RISE_ANCHOR_BLEND', 0) !== 0;
+    const anchFrom = Math.abs(num('SQR_RISE_ANCHOR_BLEND_FROM', 0.008));
+    const anchTo = Math.max(anchFrom + 0.002, Math.abs(num('SQR_RISE_ANCHOR_BLEND_TO', 0.04)));
+    const anchorW = anchOn ? Math.max(0, Math.min(1, (anchorErr - anchFrom) / (anchTo - anchFrom))) : 0;
+    (globalThis as { __SQC_RISE_ANCHOR_BLEND?: unknown }).__SQC_RISE_ANCHOR_BLEND = {
+      ...((globalThis as { __SQC_RISE_ANCHOR_BLEND?: Record<string, unknown> }).__SQC_RISE_ANCHOR_BLEND ?? {}),
+      [s]: { err: +anchorErr.toFixed(4), w: +anchorW.toFixed(3), hasQ: !!anchorQ, t: +w.clock.toFixed(3) },
+    };
     const lrHip0 = lr.hip0;
     const lrHip1 = lr.hip1;
     const hp0 = (stage2HipPolicy(w) as Record<'l' | 'r', { hip0Bias?: number }> | undefined)?.[s]?.hip0Bias ?? 0;
@@ -1080,7 +1131,9 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const loadFf = hip0LoadOn ? sideSign * hip0LoadFF : 0;
     const comZErr = ctl.sensors.com[2]! - (ctl.warner.getComTarget().z ?? 0);
     const hip0Com = Math.max(-Math.abs(num('SQR_RISE_HIP0_COM_CAP', 0.035)), Math.min(Math.abs(num('SQR_RISE_HIP0_COM_CAP', 0.035)), -num('SQR_RISE_HIP0_COM_K', 0) * comZErr));
-    pdg.hip.hip0(s, lrHip0 + hp0 + rollBias + loadBias + hip0Com, Math.abs(num('SQC_HIP0_KP', 1200)), Math.abs(num('SQC_HIP0_KD', 20)), Math.abs(num('SQC_HIP0_CAP', 150)), 'squat.hip0', loadFf, PRI.reflex, 1);
+    const hip0Base = lrHip0 + hp0 + rollBias + loadBias + hip0Com;
+    const hip0Target = anchorQ && Number.isFinite(anchorQ.hip0) ? hip0Base * (1 - anchorW) + anchorQ.hip0 * anchorW : hip0Base;
+    pdg.hip.hip0(s, hip0Target, Math.abs(num('SQC_HIP0_KP', 1200)), Math.abs(num('SQC_HIP0_KD', 20)), Math.abs(num('SQC_HIP0_CAP', 150)), 'squat.hip0', loadFf, PRI.reflex, 1);
     (globalThis as { __SQC_RISE_HIP0_COM?: unknown }).__SQC_RISE_HIP0_COM = {
       t: +w.clock.toFixed(3), side: s, comZ: +ctl.sensors.com[2]!.toFixed(4),
       targetZ: +(ctl.warner.getComTarget().z ?? 0).toFixed(4), err: +comZErr.toFixed(4),
@@ -1088,7 +1141,9 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     };
     const hp1 = (stage2HipPolicy(w) as Record<'l' | 'r', { hip1Bias?: number }> | undefined)?.[s]?.hip1Bias ?? 0;
     pdg.hip.hip1(s, lrHip1 + hp1, Math.abs(num('SQC_HIP1_ROLL_KP', 600)), Math.abs(num('SQC_HIP1_ROLL_KD', 30)), Math.abs(num('SQC_HIP1_CAP', 80)), 'squat.hip1', 0);
-    pdg.shank.knee0(s, lr.knee0 + knee0Lat, 300, 12, Math.abs(num('SQC_KNEE0_CAP', 100)), 'squat.knee0');
+    const knee0Base = lr.knee0 + knee0Lat;
+    const knee0Target = anchorQ && Number.isFinite(anchorQ.knee0) ? knee0Base * (1 - anchorW) + anchorQ.knee0 * anchorW : knee0Base;
+    pdg.shank.knee0(s, knee0Target, 300, 12, Math.abs(num('SQC_KNEE0_CAP', 100)), 'squat.knee0');
     (globalThis as { __SQC_STAGE2_HIP0_LAT?: unknown }).__SQC_STAGE2_HIP0_LAT = {
       ...((globalThis as { __SQC_STAGE2_HIP0_LAT?: Record<string, unknown> }).__SQC_STAGE2_HIP0_LAT ?? {}),
       [s]: { roll: +latErr.toFixed(4), hip0: +hip0Lat.toFixed(4), knee0: +knee0Lat.toFixed(4), load: +loadBias.toFixed(4), t: w.clock },

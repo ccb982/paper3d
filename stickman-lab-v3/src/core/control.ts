@@ -49,7 +49,7 @@ import { applyFootGripRoll } from './servo/footGripRoll';
 import { applyFootGripPitch } from './servo/footGripPitch';
 import { supportClean } from './servo/supportClean';
 import { setMuscleImpedance, getMuscleImpedance, clearMuscleImpedance, type MuscleImpedanceCmd } from './servo/muscleImpedance';
-import { captureStepReceipt } from './riseServo/stepReceipt';
+import { captureStepReceipt, getPreviousStepReceipt } from './riseServo/stepReceipt';
 import { getRiseSession, endRiseSession } from './riseServo/riseSession';
 import { adjudicateRiseFinal } from './riseServo/finalAdjudicate';
 
@@ -146,6 +146,11 @@ export class ControlModule {
 
   /** 法庭重开：清控制器/执行器跨局残留。 */
   resetCourt(): void {
+    // Failure/reset/abort must release the rise owner; otherwise the next run in
+    // the same World inherits the old mask and stage1.hold torque.
+    endRiseSession(this.world);
+    delete (globalThis as { __SQR_RISE_STAND_REQUEST?: unknown }).__SQR_RISE_STAND_REQUEST;
+    (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE = 0;
     this.actions.abort();
     this.actions.idleEnabled = false;
     this.manual.clear();
@@ -250,6 +255,21 @@ export class ControlModule {
   }
 
   step(dt: number): void {
+    // C handover: consume the pending stand request at the start of the *next*
+    // control step, after the last rise physical step receipt is complete, and
+    // before command selection / base parameters.
+    {
+      const req = (globalThis as { __SQR_RISE_STAND_REQUEST?: { stepId: number; sessionId: number } }).__SQR_RISE_STAND_REQUEST;
+      const sess = getRiseSession(this.world);
+      if (req && sess && sess.id === req.sessionId && sess.phase === 'done') {
+        const rec = getPreviousStepReceipt(this.world);
+        if (rec && rec.stamp.stepId === req.stepId) {
+          this.world.switchPoseState('stand');
+          endRiseSession(this.world);
+          delete (globalThis as { __SQR_RISE_STAND_REQUEST?: unknown }).__SQR_RISE_STAND_REQUEST;
+        }
+      }
+    }
     // ★ §2.345（用户：大腿发力不够/hip_r/0对拉 415）：每帧清陈旧 M2（supportColumn 不跑的帧，pelvisDamp 残留上一帧值在髇上与动作伺服对拉）
     this.warner.drive.legReflex.pelvisDamp = 0;
     // ① 感知
@@ -557,7 +577,7 @@ export class ControlModule {
       const list = [...best.values()].sort((a, b) => a.pri - b.pri);
       // 每个 rise-owned 轴恰好一次最终裁决；先裁决，再进入 FrameCommand。
       const riseFinal = riseOwnedNow && riseSession
-        ? adjudicateRiseFinal(proposals, riseSession, this.world.clock, this.world.body.dofs)
+        ? adjudicateRiseFinal(proposals, riseSession, this.world.clock, this.world.body.dofs, this.world.dt)
         : null;
       const commitList = riseFinal
         ? list.filter((p) => riseSession!.ownedMask[p.dof] !== 1)
@@ -569,7 +589,7 @@ export class ControlModule {
           phase: riseSession!.phase,
           finals: [...riseFinal.finals.entries()].map(([dof, f]) => ({
             dof, name: this.world.body.dofs[dof]?.name, axis: this.world.body.dofs[dof]?.axis,
-            tau: +f.tau.toFixed(3), src: f.src, present: f.present ? 1 : 0, reasons: f.reasons,
+            tau: f.tau, src: f.src, present: f.present ? 1 : 0, reasons: f.reasons,
           })),
           missing: riseFinal.missing,
           failed: riseSession!.failedReason,
@@ -757,8 +777,5 @@ export class ControlModule {
       }
       PROPOSALS.length = 0;
     }
-    // C: session 在 done 步完成提交后原子释放 owner mask，下一步由 stand 唯一负责。
-    const doneSession = getRiseSession(this.world);
-    if (doneSession?.phase === 'done') endRiseSession(this.world);
   }
 }

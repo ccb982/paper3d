@@ -11,7 +11,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../stores/useAppStore';
-import { PreviewRenderer, type PreviewTexture } from './preview/PreviewRenderer';
+import { PreviewRenderer, setShowNoiseGlobal, type PreviewTexture } from './preview/PreviewRenderer';
 import { getFtxTextures, listTextureSlots } from './texturePool';
 import {
   getCloudTexture, loadCloudParams, saveCloudParams, type CloudNoiseParams,
@@ -77,6 +77,9 @@ export function PresetPanel({
   const [values, setValues] = useState<PresetValues>(() => loadPresetValues());
   const [textures, setTextures] = useState<Record<PresetId, NodeTexture>>(() => loadPresetTextures());
   const [cloud, setCloud] = useState<CloudNoiseParams>(() => loadCloudParams());
+  /** ★ 查看分形杂色本身（不叠加任何特效调制） */
+  const [showNoise, setShowNoise] = useState<boolean>(() => localStorage.getItem('vfx-show-noise-v1') === '1');
+  const thumbRef = useRef<HTMLCanvasElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<PreviewRenderer | null>(null);
 
@@ -108,6 +111,33 @@ export function PresetPanel({
 
   // 云噪声纹理：参数一变就重建（CPU 生成，几毫秒），动画靠 shader 滚动 UV
   const cloudTex = useMemo(() => getCloudTexture(cloud), [cloud]);
+
+  // ★ 把「查看噪声」下发到所有预览渲染器；并把密度画成缩略图，让用户直接看到噪声形状
+  useEffect(() => {
+    setShowNoiseGlobal(showNoise);
+    try {
+      localStorage.setItem('vfx-show-noise-v1', showNoise ? '1' : '0');
+    } catch {
+      // 忽略
+    }
+    const cv = thumbRef.current;
+    if (!cv) return;
+    const img = cloudTex.image as { data?: Uint8Array; width?: number } | undefined;
+    const src = img?.data;
+    if (!src) return;
+    const w = img?.width ?? 256;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    const out = ctx.createImageData(w, w);
+    for (let i = 0; i < w * w; i++) {
+      const v = src[i * 4];          // rgb 都是密度
+      out.data[i * 4] = v;
+      out.data[i * 4 + 1] = v;
+      out.data[i * 4 + 2] = v;
+      out.data[i * 4 + 3] = 255;
+    }
+    ctx.putImageData(out, 0, 0);
+  }, [showNoise, cloudTex]);
 
   const setCloudPatch = (patch: Partial<CloudNoiseParams>) => {
     setCloud(prev => {
@@ -281,6 +311,23 @@ export function PresetPanel({
                   {MODE_LABEL[m]}
                 </button>
               ))}
+            </div>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '6px', fontSize: '11px', color: '#9ad6ff' }}>
+              <input type="checkbox" checked={showNoise} onChange={e => setShowNoise(e.target.checked)} />
+              查看分形杂色本身（预览直接输出噪声）
+            </label>
+            <div style={{ display: 'flex', gap: '8px', marginTop: '6px', alignItems: 'center' }}>
+              <canvas
+                ref={thumbRef}
+                width={cloud.size}
+                height={cloud.size}
+                style={{ width: '64px', height: '64px', border: '1px solid #333', imageRendering: 'pixelated' }}
+              />
+              <span style={{ fontSize: '10px', color: '#666', lineHeight: 1.6 }}>
+                周期 fbm，四边无缝可平铺<br />
+                {cloud.size}² × {cloud.octaves} 层
+              </span>
             </div>
 
             {texCfg.mode === 'cloud' && (

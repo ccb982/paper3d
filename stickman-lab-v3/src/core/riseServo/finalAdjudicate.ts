@@ -56,6 +56,7 @@ export function adjudicateRiseFinal(
   session: RiseSession,
   now: number,
   dofs?: ReadonlyArray<RiseAxisState>,
+  dt = 1 / 480,
 ): RiseFinalResult {
   const drop = new Set<DofProposal>();
   const finals = new Map<number, RiseFinalRec>();
@@ -127,6 +128,14 @@ export function adjudicateRiseFinal(
           if (cap > 0) lockTau = Math.max(-cap, Math.min(cap, lockTau));
           if (Number.isFinite(d.tauMax) && d.tauMax > 0) {
             lockTau = Math.max(-d.tauMax, Math.min(d.tauMax, lockTau));
+          }
+          // Rate-limit the soft axial lock against the last committed actual, so
+          // a sensor spike cannot become a large sudden lateral disturbance.
+          const prev = session.lastApplied[dof];
+          const maxStep = Math.abs(numEnv('SQR_LOCK_SLEW', 0)) * Math.max(1e-4, dt);
+          if (maxStep <= 0) { /* no explicit slew; caps still bound the torque */ } else
+          if (Number.isFinite(prev) && Number.isFinite(lockTau)) {
+            lockTau = prev! + Math.max(-maxStep, Math.min(maxStep, lockTau - prev!));
           }
           if (Number.isFinite(lockTau)) {
             finals.set(dof, {
