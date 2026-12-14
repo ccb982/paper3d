@@ -1,10 +1,16 @@
 import type { World } from '../world';
 import type { Stage0State, SupportTarget } from './pipelineTypes';
 import type { FootLoadPlan } from './footLoadAllocator';
-import type { PdSupportFeedforward } from './pdSupportFeedforward';
-import { solveStaticLegTorques } from './legInverseDynamics';
+import { buildPdSupportFeedforward } from '../servo/pdSupportFeedforward';
+import type { PdSupportFeedforward } from '../servo/pdSupportFeedforward';
+import { getFootAnchor, anchorAnklePos } from './footGrip';
+import { captureShankLeg } from './shankIK';
+import { stage2PostureTarget } from './stage2IK';
+import { buildWholeBodySupport } from './supportWholeBody';
 
-export type Stage1BCommand = PdSupportFeedforward;
+export type Stage1BCommand = PdSupportFeedforward & { trunkFf: [number, number, number] };
+
+const _recontactLatch = new WeakMap<World, Map<'l' | 'r', { q: Float64Array; t: number }>>();
 
 export interface Stage1BInput {
   w: World;
@@ -28,58 +34,145 @@ const num = (k: string, d: number): number => {
  * the leg does not collapse when contact is momentarily lost.
  */
 export function buildStage1B(input: Stage1BInput): Stage1BCommand {
-  const { w, st, target, qRef } = input;
-  const cmd: Stage1BCommand = {
-    valid: true,
-    hipL: 0, hipR: 0, kneeL: 0, kneeR: 0,
-    footL: [0, 0, 0], footR: [0, 0, 0],
-    footPdL: null, footPdR: null,
-    trunkFf: [0, 0, 0],
-    gripL: 'lost', gripR: 'lost',
+  // Complete force capability is the existing support-force computation
+  // (foot anchor / IK / ankle / CoP / fz feedback). Stage1B owns the output,
+  // but reuses that math instead of a simplified ID-only rewrite.
+  // Stage0 state/contact is the support truth. Raw sensor.fz can remain >1N
+  // while the foot is already classified airborne (contact hysteresis/load
+  // held), so never use raw fz alone to keep a support target alive.
+  const supportFoot = (f: Stage1BInput['st']['feet'][number] | undefined): boolean =>
+    !!f && f.contact && f.state !== 'airborne' && f.sensor.fz > 1;
+  const contactL = supportFoot(input.st.feet[0]);
+  const contactR = supportFoot(input.st.feet[1]);
+  // Airborne feet must not keep a 429N support target. The baseline force module
+  // already zeros its output; also zero the target so plan/debug and any force
+  // path cannot keep asking for support with no contact.
+  const targetUse = {
+    ...input.target,
+    fzL: contactL ? input.target.fzL : 0,
+    fzR: contactR ? input.target.fzR : 0,
+    wrenches: [
+      contactL ? input.target.wrenches[0] ?? [0, 0, 0, 0, 0, 0] : [0, 0, 0, 0, 0, 0],
+      contactR ? input.target.wrenches[1] ?? [0, 0, 0, 0, 0, 0] : [0, 0, 0, 0, 0, 0],
+    ],
   };
-
-  const kpHip = Math.abs(num('SQC_STAGE1B_POSTURE_HIP_KP', 80));
-  const kdHip = Math.abs(num('SQC_STAGE1B_POSTURE_HIP_KD', 8));
-  const kpKnee = Math.abs(num('SQC_STAGE1B_POSTURE_KNEE_KP', 80));
-  const kdKnee = Math.abs(num('SQC_STAGE1B_POSTURE_KNEE_KD', 8));
-  const kpFoot = Math.abs(num('SQC_STAGE1B_POSTURE_FOOT_KP', 40));
-  const kdFoot = Math.abs(num('SQC_STAGE1B_POSTURE_FOOT_KD', 4));
-
-  for (const side of ['l', 'r'] as const) {
-    const f = st.feet[side === 'l' ? 0 : 1];
-    if (!f) continue;
-    const fzTgt = side === 'l' ? target.fzL : target.fzR;
-    const copX = side === 'l' ? target.copL : target.copR;
-    const copZ = side === 'l' ? target.copZL : target.copZR;
-    const id = solveStaticLegTorques(
-      w, side,
-      { ...f.sensor, copX, copZ },
-      Math.max(0, fzTgt),
-      {}, {}, [], 0,
-    );
-    const pd = (name: string, axis: number, kp: number, kd: number): number => {
-      const i = w.body.dofByName(name, axis);
-      if (i < 0 || !qRef || !Number.isFinite(qRef[i])) return 0;
-      const q = w.body.dofs[i]!.angle;
-      const qd = w.body.dofs[i]!.vel;
-      return kp * (qRef[i]! - q) - kd * qd;
-    };
-    const hip = id.hip + pd(`hip_${side}`, 2, kpHip, kdHip);
-    const knee = id.knee + pd(`knee_${side}`, 2, kpKnee, kdKnee);
-    const ankle = id.ankle + pd(`foot_${side}`, 2, kpFoot, kdFoot);
-    if (side === 'l') {
-      cmd.hipL = hip; cmd.kneeL = knee; cmd.footL[2] = ankle;
-      cmd.gripL = f.gripLevel;
-    } else {
-      cmd.hipR = hip; cmd.kneeR = knee; cmd.footR[2] = ankle;
-      cmd.gripR = f.gripLevel;
+  const cmd = buildPdSupportFeedforward(input.w, input.st, targetUse, input.plan) as Stage1BCommand;
+  // Baseline servo build does not expose trunkFf; Stage1B keeps trunk ff zero.
+  cmd.trunkFf = [0, 0, 0];
+  const wbOn = num('SQC_STAGE1B_WB_SUPPORT', 0) !== 0;
+  if (wbOn) {
+    const wb = buildWholeBodySupport(input.w, input.st, targetUse);
+    if (wb.valid) {
+      cmd.hipL = wb.hipL;
+      cmd.hipR = wb.hipR;
+      cmd.kneeL = wb.kneeL;
+      cmd.kneeR = wb.kneeR;
+      cmd.footL[2] = wb.footL;
+      cmd.footR[2] = wb.footR;
+      cmd.trunkFf = [...wb.trunk] as [number, number, number];
     }
-    (globalThis as { __SQC_STAGE1B_ID?: unknown }).__SQC_STAGE1B_ID = {
-      t: w.clock, side, contact: f.contact ? 1 : 0, state: f.state,
-      fzTgt: +fzTgt.toFixed(1), footY: +f.footY.toFixed(3), sensorFz: +f.sensor.fz.toFixed(1),
-      id: { hip: +id.hip.toFixed(1), knee: +id.knee.toFixed(1), ankle: +id.ankle.toFixed(1) },
-      out: { hip: +hip.toFixed(1), knee: +knee.toFixed(1), ankle: +ankle.toFixed(1) },
+    (globalThis as { __SQC_STAGE1B_WB?: unknown }).__SQC_STAGE1B_WB = {
+      t: input.w.clock, valid: wb.valid ? 1 : 0, reason: wb.reason,
+      fzTotal: +wb.fzTotal.toFixed(1), copX: +wb.copX.toFixed(4), copZ: +wb.copZ.toFixed(4),
+      qpResidual: +wb.qpResidual.toFixed(2),
+      tau: { hipL: +wb.hipL.toFixed(1), hipR: +wb.hipR.toFixed(1), kneeL: +wb.kneeL.toFixed(1), kneeR: +wb.kneeR.toFixed(1), footL: +wb.footL.toFixed(1), footR: +wb.footR.toFixed(1) },
+      trunk: wb.trunk.map((v) => +v.toFixed(1)),
+      residualF: wb.residualF.map((v) => +v.toFixed(1)),
+      residualM: wb.residualM.map((v) => +v.toFixed(1)),
+      contacts: wb.contacts,
     };
   }
+
+  // Recontact writer: contact=false is not a zero-torque state. Use foot
+  // anchor/IK + posture PD for that leg, and make it the final Stage1B output.
+  const qRef = input.qRef;
+  if (qRef) {
+    const targetQRef = new Float64Array(qRef);
+    let latchMap = _recontactLatch.get(input.w);
+    if (!latchMap) { latchMap = new Map(); _recontactLatch.set(input.w, latchMap); }
+    const kpHip = Math.abs(num('SQC_STAGE1B_RECONTACT_HIP_KP', 90));
+    const kdHip = Math.abs(num('SQC_STAGE1B_RECONTACT_HIP_KD', 10));
+    const kpKnee = Math.abs(num('SQC_STAGE1B_RECONTACT_KNEE_KP', 90));
+    const kdKnee = Math.abs(num('SQC_STAGE1B_RECONTACT_KNEE_KD', 10));
+    const kpFoot = Math.abs(num('SQC_STAGE1B_RECONTACT_FOOT_KP', 50));
+    const kdFoot = Math.abs(num('SQC_STAGE1B_RECONTACT_FOOT_KD', 5));
+    for (const side of ['l', 'r'] as const) {
+      const f = input.st.feet[side === 'l' ? 0 : 1];
+      if (!f) continue;
+      if (f.contact && f.state !== 'airborne' && f.sensor.fz > 1) { latchMap.delete(side); continue; }
+      const fb = input.w.body.indexByKey.get(`foot_${side}`);
+      const actual = fb !== undefined ? input.w.body.bodies[fb]!.translation() : null;
+      const anchor = getFootAnchor(input.w, side);
+      const anchorPos = anchor ? anchorAnklePos(anchor) : null;
+      const targetFoot = anchorPos ?? (actual ? { x: actual.x, y: Math.min(actual.y, 0.06), z: actual.z } : null);
+      const latched = latchMap.get(side);
+      if (latched) {
+        targetQRef.set(latched.q);
+      } else if (actual && targetFoot) {
+        const ref = captureShankLeg(input.w, side);
+        const ik = stage2PostureTarget({
+          w: input.w, ref, hipTarget: ref.hip, actualFoot: actual, targetFoot,
+          footLock: Math.max(0, Math.min(1, num('SQC_STAGE1B_RECONTACT_LOCK', 0.75))), worldGripOn: true,
+        });
+        if (ik.ikForVis) {
+          const set = (name: string, v: number): void => {
+            const i = input.w.body.dofByName(name, 2);
+            if (i >= 0 && Number.isFinite(v)) targetQRef[i] = v;
+          };
+          set(`hip_${side}`, ik.ikForVis.hip2);
+          set(`knee_${side}`, ik.ikForVis.knee2);
+          set(`foot_${side}`, ik.ikForVis.foot2);
+        }
+        latchMap.set(side, { q: new Float64Array(targetQRef), t: input.w.clock });
+      }
+      const pd = (name: string, kp: number, kd: number): number => {
+        const i = input.w.body.dofByName(name, 2);
+        if (i < 0 || !Number.isFinite(targetQRef[i])) return 0;
+        return kp * (targetQRef[i]! - input.w.body.dofs[i]!.angle) - kd * input.w.body.dofs[i]!.vel;
+      };
+      const hip = pd(`hip_${side}`, kpHip, kdHip);
+      const knee = pd(`knee_${side}`, kpKnee, kdKnee);
+      const ankle = pd(`foot_${side}`, kpFoot, kdFoot);
+      const footI = input.w.body.dofByName(`foot_${side}`, 2);
+      const footRef2 = footI >= 0 && Number.isFinite(targetQRef[footI]) ? targetQRef[footI]! : input.w.body.dofs[footI]!.angle;
+      const footPd = { ref0: 0, ref2: footRef2, kp: kpFoot, kd: kdFoot };
+      if (side === 'l') {
+        cmd.hipL = hip; cmd.kneeL = knee; cmd.footL[2] = 0; cmd.footPdL = footPd; cmd.gripL = f.gripLevel;
+      } else {
+        cmd.hipR = hip; cmd.kneeR = knee; cmd.footR[2] = 0; cmd.footPdR = footPd; cmd.gripR = f.gripLevel;
+      }
+      (globalThis as { __SQC_STAGE1B_RECONTACT?: unknown }).__SQC_STAGE1B_RECONTACT = {
+        t: input.w.clock, side, hip: +hip.toFixed(1), knee: +knee.toFixed(1), anklePose: +ankle.toFixed(1),
+        footRef2: +footRef2.toFixed(3), anchor: !!anchorPos, fzAct: +f.sensor.fz.toFixed(1),
+      };
+    }
+  }
+  {
+    const tr = (globalThis as { __SQC_STAGE1B_TRACE?: unknown[] }).__SQC_STAGE1B_TRACE ?? ((globalThis as { __SQC_STAGE1B_TRACE?: unknown[] }).__SQC_STAGE1B_TRACE = []);
+    tr.push({
+      t: +input.w.clock.toFixed(3),
+      target: {
+        fzL: +targetUse.fzL.toFixed(1), fzR: +targetUse.fzR.toFixed(1),
+        copL: +targetUse.copL.toFixed(4), copR: +targetUse.copR.toFixed(4),
+      },
+      actual: input.st.feet.map((f) => ({ fz: +f.sensor.fz.toFixed(1), copX: +f.copX.toFixed(4), copZ: +f.copZ.toFixed(4), state: f.state, contact: f.contact ? 1 : 0 })),
+      cmd: { hipL: +cmd.hipL.toFixed(1), hipR: +cmd.hipR.toFixed(1), kneeL: +cmd.kneeL.toFixed(1), kneeR: +cmd.kneeR.toFixed(1), footL: +cmd.footL[2].toFixed(1), footR: +cmd.footR[2].toFixed(1), footPdL: cmd.footPdL ? 1 : 0, footPdR: cmd.footPdR ? 1 : 0 },
+      q: input.st.feet.map((f, i) => ({
+        hip: +(input.w.body.dofs[input.w.body.dofByName(`hip_${i === 0 ? 'l' : 'r'}`, 2)]?.angle ?? 0).toFixed(3),
+        knee: +(input.w.body.dofs[input.w.body.dofByName(`knee_${i === 0 ? 'l' : 'r'}`, 2)]?.angle ?? 0).toFixed(3),
+        foot: +(input.w.body.dofs[input.w.body.dofByName(`foot_${i === 0 ? 'l' : 'r'}`, 2)]?.angle ?? 0).toFixed(3),
+      })),
+    });
+    if (tr.length > 500) tr.shift();
+  }
+  (globalThis as { __SQC_STAGE1B_FORCE?: unknown }).__SQC_STAGE1B_FORCE = {
+    t: input.w.clock, valid: cmd.valid ? 1 : 0,
+    hipL: +cmd.hipL.toFixed(1), hipR: +cmd.hipR.toFixed(1),
+    kneeL: +cmd.kneeL.toFixed(1), kneeR: +cmd.kneeR.toFixed(1),
+    footL: +cmd.footL[2].toFixed(1), footR: +cmd.footR[2].toFixed(1),
+    footPdL: cmd.footPdL ? 1 : 0, footPdR: cmd.footPdR ? 1 : 0,
+    trunk: cmd.trunkFf.map((v) => +v.toFixed(1)),
+    src: 'complete-support-force',
+  };
   return cmd;
 }

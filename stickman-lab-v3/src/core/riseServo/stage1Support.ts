@@ -17,6 +17,9 @@ interface State {
   lastLoadT: number;
   copX: number;
   copZ: number;
+  copTL: number;
+  copTR: number;
+  handoffSeeded: boolean;
 }
 
 const _state = new WeakMap<World, State>();
@@ -33,7 +36,31 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   const hipY = 0.5 * (hipYL + hipYR);
   const now = w.clock;
   let s = _state.get(w);
-  if (!s) { s = { t: now, hipY, targetY: hipY, fz: mg, diff: 0, lastFzL: st.feet[0].fz, lastFzR: st.feet[1].fz, lastLoadT: now, copX: st.comX, copZ: st.comZ }; _state.set(w, s); }
+  if (!s) { s = { t: now, hipY, targetY: hipY, fz: mg, diff: 0, lastFzL: st.feet[0].fz, lastFzR: st.feet[1].fz, lastLoadT: now, copX: st.comX, copZ: st.comZ, copTL: Number.NaN, copTR: Number.NaN, handoffSeeded: false }; _state.set(w, s); }
+  // Seed the Stage1 support target from the actual handoff fz/CoP once, so the
+  // handoff does not jump the support-force calculation caliber.
+  const handoffNow = (globalThis as { __SQC_RISE_HANDOFF?: {
+    fzL?: number; fzR?: number; copL?: number; copR?: number; copZL?: number; copZR?: number; t?: number;
+  } }).__SQC_RISE_HANDOFF;
+  if (handoffNow && !s.handoffSeeded) {
+    const hfzL = Number(handoffNow.fzL ?? 0);
+    const hfzR = Number(handoffNow.fzR ?? 0);
+    const hfz = (Number.isFinite(hfzL) ? hfzL : 0) + (Number.isFinite(hfzR) ? hfzR : 0);
+    if (hfz > 1) s.fz = hfz;
+    const hcopL = Number(handoffNow.copL ?? NaN);
+    const hcopR = Number(handoffNow.copR ?? NaN);
+    const hcopZL = Number(handoffNow.copZL ?? NaN);
+    const hcopZR = Number(handoffNow.copZR ?? NaN);
+    if (hfz > 1) {
+      if (Number.isFinite(hcopL) && Number.isFinite(hcopR)) s.copX = (hcopL * hfzL + hcopR * hfzR) / hfz;
+      if (Number.isFinite(hcopZL) && Number.isFinite(hcopZR)) s.copZ = (hcopZL * hfzL + hcopZR * hfzR) / hfz;
+    }
+    s.handoffSeeded = true;
+    (globalThis as { __SQC_STAGE1_HANDOFF_SEED?: unknown }).__SQC_STAGE1_HANDOFF_SEED = {
+      t: +now.toFixed(3), fz: +s.fz.toFixed(1), copX: +s.copX.toFixed(4), copZ: +s.copZ.toFixed(4),
+    };
+  }
+
   const dt = Math.max(1e-4, now - s.t);
   s.t = now;
   const vy = (hipY - s.hipY) / dt;
@@ -220,7 +247,11 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   const recL = Math.max(recenter(l), budgetRecenter('l'));
   const recR = Math.max(recenter(r), budgetRecenter('r'));
   const midZ = al && ar ? 0.5 * (l.footZ + r.footZ) : al ? l.footZ : r.footZ;
-  const dzCom = clamp(s.copZ - midZ, -0.04, 0.04);
+  // When the net CoP-Z is realized by the left/right load allocation, keep each
+  // foot's own CoP near its centre. Chasing the global CoM-Z with both feet
+  // pushes the loaded foot to its outer edge and makes it roll/slip.
+  const copZAllocOn = num('SQC_STAGE1_COPZ_ALLOC', 1) !== 0;
+  const dzCom = copZAllocOn ? 0 : clamp(s.copZ - midZ, -0.04, 0.04);
   let wantXL = s.copX + (l.supportCenterX - s.copX) * recL;
   let wantXR = s.copX + (r.supportCenterX - s.copX) * recR;
   let wantZL = l.footZ + dzCom * (1 - recL) + (l.supportCenterZ - l.footZ) * recL;
@@ -239,22 +270,69 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
       wantL: +wantXL.toFixed(4), wantR: +wantXR.toFixed(4),
     };
   }
-  const targetCopL = l.copPermit ? cop(l, wantXL, 'x') : l.copX;
-  const targetCopR = r.copPermit ? cop(r, wantXR, 'x') : r.copX;
+  const contactCenterOn = num('SQC_CONTACT_CENTER', 0) !== 0;
+  const rawCopL = l.copPermit ? cop(l, wantXL, 'x') : l.copX;
+  const rawCopR = r.copPermit ? cop(r, wantXR, 'x') : r.copX;
+  // Continuous CoP reference: the support polygon can change abruptly on
+  // touchdown; never hand Stage1B a one-frame CoP jump.
+  const copTargetRate = Math.abs(num('SQC_STAGE1_COP_TARGET_RATE', 0.15));
+  if (!Number.isFinite(s.copTL)) s.copTL = rawCopL;
+  if (!Number.isFinite(s.copTR)) s.copTR = rawCopR;
+  s.copTL += clamp(rawCopL - s.copTL, -copTargetRate * dt, copTargetRate * dt);
+  s.copTR += clamp(rawCopR - s.copTR, -copTargetRate * dt, copTargetRate * dt);
+  const targetCopL = s.copTL;
+  const targetCopR = s.copTR;
+  (globalThis as { __SQC_STAGE1_COP_SRC?: unknown }).__SQC_STAGE1_COP_SRC = {
+    t: +now.toFixed(3), sCopX: +s.copX.toFixed(4),
+    lCenterX: +l.supportCenterX.toFixed(4), rCenterX: +r.supportCenterX.toFixed(4),
+    recL: +recL.toFixed(3), recR: +recR.toFixed(3),
+    copAssist: copAssist ? 1 : 0,
+    lScale: budget ? +(budget.footScaleL ?? NaN).toFixed(3) : null,
+    rScale: budget ? +(budget.footScaleR ?? NaN).toFixed(3) : null,
+    wantXL: +wantXL.toFixed(4), wantXR: +wantXR.toFixed(4),
+    rawCopL: +rawCopL.toFixed(4), rawCopR: +rawCopR.toFixed(4),
+    targetCopL: +targetCopL.toFixed(4), targetCopR: +targetCopR.toFixed(4),
+    contactCenterOn: contactCenterOn ? 1 : 0,
+    humanCop: num('SQC_STAGE1_HUMAN_COP', 0) !== 0 ? 1 : 0,
+    stateL: l.state, stateR: r.state,
+  };
   const targetCopZL = l.copPermit ? cop(l, wantZL, 'z') : l.copZ;
   const targetCopZR = r.copPermit ? cop(r, wantZR, 'z') : r.copZ;
-  const contactCenterOn = num('SQC_CONTACT_CENTER', 0) !== 0;
+  // Lateral SupportSolve: with two real CoP-Z targets, the vertical load split
+  // must place the net CoP-Z under the required CoM/balance point. Forced 50/50
+  // leaves the CoM offset uncorrected (the body drifts sideways). This is an
+  // allocation, not a second controller; the per-foot CoP stays in its own
+  // support polygon and the split is slew-limited.
+  let fzLOut = fzL;
+  let fzROut = fzR;
+  if (copZAllocOn && al && ar) {
+    const denom = targetCopZR - targetCopZL;
+    if (Math.abs(denom) > 0.02) {
+      const wL = (targetCopZR - s.copZ) / denom;
+      const minFz = Math.min(0.45 * s.fz, Math.abs(num('SQC_STAGE1_FZ_MIN_FRAC', 0.10)) * s.fz);
+      const wantL = clamp(s.fz * wL, minFz, s.fz - minFz);
+      const rate = Math.abs(num('SQC_STAGE1_COPZ_ALLOC_RATE', 1500));
+      const step = clamp(wantL - fzL, -rate * dt, rate * dt);
+      fzLOut = fzL + step;
+      fzROut = s.fz - fzLOut;
+      (globalThis as { __SQC_STAGE1_COPZ_ALLOC?: unknown }).__SQC_STAGE1_COPZ_ALLOC = {
+        t: +now.toFixed(4), copZ: +s.copZ.toFixed(4),
+        zL: +targetCopZL.toFixed(4), zR: +targetCopZR.toFixed(4),
+        wantL: +wantL.toFixed(1), fzL: +fzLOut.toFixed(1), fzR: +fzROut.toFixed(1),
+      };
+    }
+  }
   const cxL = contactCenterOn ? l.supportCenterX : l.footX;
   const cxR = contactCenterOn ? r.supportCenterX : r.footX;
   const target: SupportTarget = {
-    fzL, fzR,
+    fzL: fzLOut, fzR: fzROut,
     copL: targetCopL,
     copR: targetCopR,
     copZL: targetCopZL,
     copZR: targetCopZR,
     wrenches: [
-      [0, fzL, 0, (targetCopZL - l.footZ) * fzL, 0, (targetCopL - cxL) * fzL],
-      [0, fzR, 0, (targetCopZR - r.footZ) * fzR, 0, (targetCopR - cxR) * fzR],
+      [0, fzLOut, 0, (targetCopZL - l.footZ) * fzLOut, 0, (targetCopL - cxL) * fzLOut],
+      [0, fzROut, 0, (targetCopZR - r.footZ) * fzROut, 0, (targetCopR - cxR) * fzROut],
     ],
     feasible: al || ar,
   };

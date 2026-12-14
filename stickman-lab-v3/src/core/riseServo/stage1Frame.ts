@@ -35,6 +35,15 @@ export function stage1Frame(w: World, st: Stage0State, mass: number, fzb?: FzBud
   let target = constrained.target;
   if (constrained.feasible) _lastFeasibleTarget.set(w, target);
   else target = { ...target, feasible: false };
+  (globalThis as { __SQC_STAGE1_COP_TRACE?: unknown }).__SQC_STAGE1_COP_TRACE = {
+    t: +w.clock.toFixed(3), phase: contactPhase.phase,
+    p: Number.isFinite(riseP) ? +riseP.toFixed(3) : null,
+    base: { copL: +base.copL.toFixed(4), copR: +base.copR.toFixed(4), fzL: +base.fzL.toFixed(1), fzR: +base.fzR.toFixed(1) },
+    plan: { copL: +plan.target.copL.toFixed(4), copR: +plan.target.copR.toFixed(4), fzL: +plan.target.fzL.toFixed(1), fzR: +plan.target.fzR.toFixed(1) },
+    constrained: { copL: +constrained.target.copL.toFixed(4), copR: +constrained.target.copR.toFixed(4), feasible: constrained.feasible ? 1 : 0, reason: constrained.reason, stepSide: constrained.stepSide ?? null },
+    final: { copL: +target.copL.toFixed(4), copR: +target.copR.toFixed(4), fzL: +target.fzL.toFixed(1), fzR: +target.fzR.toFixed(1) },
+    dyn: dyn ? { copX: +dyn.copX.toFixed(4), copZ: +dyn.copZ.toFixed(4), phase: dyn.phase, gate: +dyn.gate.toFixed(3) } : null,
+  };
   if (constrained.stepSide) {
     (globalThis as { __SQC_STEP_REQUEST?: unknown }).__SQC_STEP_REQUEST = {
       request: true, side: constrained.stepSide, reason: constrained.reason, t: w.clock,

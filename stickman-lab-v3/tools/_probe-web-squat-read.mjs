@@ -125,6 +125,17 @@ const pick = () => {
     hipPd: g.__SQC_STAGE1_HIP_PD ?? null,
     hipExec: g.__SQC_HIP_EXEC ?? null,
     riseSettle: g.__SQR_RISE_SETTLE ?? null,
+    s1bTrace: g.__SQC_STAGE1B_TRACE ?? null,
+    copTrace: g.__SQC_STAGE1_COP_TRACE ?? null,
+    copSrc: g.__SQC_STAGE1_COP_SRC ?? null,
+    stage1BForce: g.__SQC_STAGE1B_FORCE ?? null,
+    stage1BWb: g.__SQC_STAGE1B_WB ?? null,
+    legId: g.__LEG_ID ?? null,
+    hipTarget: g.__SQC_STAGE1_HIP_TARGET ?? null,
+    hipPd: g.__SQC_STAGE1_HIP_PD ?? null,
+    pdCommand: g.__SQC_PD_COMMAND ?? null,
+    own: g.__SQC_STAGE1_OWN ?? null,
+    stage1BTrace: g.__SQC_STAGE1B_TRACE ?? null,
     ankleCop: g.__SQC_ANKLE_COP_FB ?? null,
     anklePd: g.__SQC_ANKLE_PD ?? null,
     cmdRate: g.__SQC_STAGE1_CMD_RATE ?? null,
@@ -193,6 +204,14 @@ while (Date.now() - start < DURATION) {
     if (s.hipPd) console.log(`HPD W=${wall.toFixed(2)} ${JSON.stringify(s.hipPd)}`);
     if (s.hipExec) console.log(`HEX W=${wall.toFixed(2)} ${JSON.stringify(s.hipExec)}`);
     if (s.riseSettle) console.log(`SETTLE W=${wall.toFixed(2)} ${JSON.stringify(s.riseSettle)}`);
+    if (s.s1bTrace) console.log(`S1BT W=${wall.toFixed(2)} ${JSON.stringify(s.s1bTrace.slice(-12))}`);
+    if (s.copTrace) console.log(`COPT W=${wall.toFixed(2)} ${JSON.stringify(s.copTrace)}`);
+    if (s.copSrc) console.log(`COPSRC W=${wall.toFixed(2)} ${JSON.stringify(s.copSrc)}`);
+    if (s.stage1BForce) console.log(`FORCE W=${wall.toFixed(2)} ${JSON.stringify(s.stage1BForce)}`);
+    if (s.stage1BWb) console.log(`WB2 W=${wall.toFixed(2)} ${JSON.stringify(s.stage1BWb)}`);
+    if (s.legId) console.log(`LEGID W=${wall.toFixed(2)} ${JSON.stringify(s.legId)}`);
+    if (s.hipTarget || s.hipPd || s.pdCommand || s.own) console.log(`S1BSTATE W=${wall.toFixed(2)} ${JSON.stringify({ hipTarget: s.hipTarget, hipPd: s.hipPd, own: s.own, hip: s.pdCommand?.hip_l, knee: s.pdCommand?.knee_l, foot0: s.pdCommand?.['foot_l/0'], foot2: s.pdCommand?.['foot_l/2'] })}`);
+    if (s.stage1BTrace) console.log(`S1BTR W=${wall.toFixed(2)} ${JSON.stringify(s.stage1BTrace.slice(-10))}`);
     if (s.ankleCop) console.log(`AC W=${wall.toFixed(2)} ${JSON.stringify(s.ankleCop)}`);
     if (s.anklePd) console.log(`AP W=${wall.toFixed(2)} ${JSON.stringify(s.anklePd)}`);
     if (s.pdCmd) console.log(`PD W=${wall.toFixed(2)} footL=${JSON.stringify(s.pdCmd['foot_l/2'])} footR=${JSON.stringify(s.pdCmd['foot_r/2'])}`);

@@ -580,14 +580,9 @@ export class Drive {
         // 会被 outputScale 掐掉，脚突然卸载。只对 squat 的 bd.ff 放行。
         const ffUnscaled = baseState() === 'squat' && String(envV.SQC_FF_UNSCALED ?? '1') !== '0' ? bd.ff : 0;
         const tauOut = (out - ffUnscaled) * this.outputScale + ffUnscaled;
-        // Hard single-writer cut: Stage1 owns the support DOFs; drive servo/ff
-        // must not silently add another torque behind the QP.
-        // Rise owns support DOFs even when Stage1 is temporarily invalid (stage1.hold).
-        const riseActive = (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE === 1
-          || !!((globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD)
-          || !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF)
-          || !!((globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE);
-        const st1Owned = riseActive && (/^(hip|knee|foot|ankle)_/.test(d.name) || (/^(spine|neck)/.test(d.name) && d.axis === 2));
+        // Hard single-writer cut: only the explicit rise owner mask loses drive
+        // output. Lateral/axial axes not in the mask keep their legitimate path.
+        const st1Owned = this.executor.isOwned(i);
         if (!st1Owned && tauOut !== 0) this.executor.addTorque(i, tauOut);
       }
 

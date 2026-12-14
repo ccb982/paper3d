@@ -49,6 +49,9 @@ import { applyFootGripRoll } from './servo/footGripRoll';
 import { applyFootGripPitch } from './servo/footGripPitch';
 import { supportClean } from './servo/supportClean';
 import { setMuscleImpedance, getMuscleImpedance, clearMuscleImpedance, type MuscleImpedanceCmd } from './servo/muscleImpedance';
+import { captureStepReceipt } from './riseServo/stepReceipt';
+import { getRiseSession, endRiseSession } from './riseServo/riseSession';
+import { adjudicateRiseFinal } from './riseServo/finalAdjudicate';
 
 export interface ControlOptions {
   comKp: number;
@@ -186,6 +189,8 @@ export class ControlModule {
   /** 物理步之后：硬约束投影（PBD 式） */
   project(_dt: number): void {
     this.constraints.project(this.world);
+    // 只读上一物理步回执（applyAll 之后、下一次 beginStep 之前）。
+    captureStepReceipt(this.world, this.sensors.com, this.sensors.comVel);
   }
 
   /** 每物理步（World 在 Drive 之前调用）：收命令 → 整合 → 反射 → 写关节 */
@@ -508,14 +513,15 @@ export class ControlModule {
         'squat.upperBase', 'squat.upperRighting', 'squat.spinePair', 'squat.hip0', 'squat.hip1', 'squat.hip2', 'squat.knee0', 'squat.knee1', 'squat.knee2',
         'squat.footPosture', 'muscle.foot0', 'muscle.foot1', 'muscle.foot2',
         'stage1.hip2', 'stage1.knee2', 'stage1.foot0', 'stage1.foot1', 'stage1.foot2',
-        'stage1.upperBase', 'stage1.hold', 'stage2.upperRighting', 'stage2.spinePair',
+        'stage1.upperBase', 'stage1.hold', 'stage1.final', 'stage1.lock',
+        'stage2.upperRighting', 'stage2.spinePair',
       ]);
       // rise 段直接用蹲下伺服的支撑写手；不再是独立 rise Stage1。
       const RISE_SUPPORT_WRITERS = new Set([
         ...SQUAT_WRITERS,
         'supportClean', 'supportClean.arm', 'squat.risePosture',
         'stage1.hip2', 'stage1.knee2', 'stage1.foot0', 'stage1.foot1', 'stage1.foot2',
-        'stage1.upperBase', 'stage2.upperRighting', 'stage2.spinePair',
+        'stage1.upperBase', 'stage1.final', 'stage1.lock', 'stage2.upperRighting', 'stage2.spinePair',
       ]);
       const lowerExternalNow = (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD === true;
       const activeWriters = squatMode ? (squatRiseMode ? RISE_SUPPORT_WRITERS : SQUAT_WRITERS) : null;
@@ -523,28 +529,16 @@ export class ControlModule {
       const proposalsRaw = (activeWriters
         ? PROPOSALS.filter((p) => activeWriters.has(p.src))
         : PROPOSALS).filter((p) => !lowerExternalNow || !/^(hip|knee|foot|ankle|spine|neck|shoulder)_/.test(this.world.body.dofs[p.dof]?.name ?? '') || !!p.src?.startsWith('lowerCommand') || (squatRiseMode && !!p.src?.startsWith('supportClean')) || !!p.src?.startsWith('stage1.') || !!p.src?.startsWith('stage2.'));
-      // Stage1 valid 后，rise-owned DOF 只允许 Stage1/Stage2 提案；旧 supportClean/risePosture/pose 一律过滤。
-      // Stage1 ownership starts when Stage1 is valid, not when the squat handoff marker exists.
-      // Requiring __SQC_RISE_HANDOFF here let old squat/supportClean proposals keep writing
-      // hip/knee/foot after the QP had already taken over (the 109/113 hip spike).
-      // Stage1 is the support writer whenever it proposes on a DOF. Do not rely on
-      // __SQC_USE_STAGE1/__SQC_RISE_HANDOFF timing: those were set later in the frame,
-      // so old squat.hip2/squat.knee2/foot2 proposals kept winning one frame behind.
-      // Hard architecture gate: during rise, support DOFs accept only Stage1
-      // (including stage1.hold) or Stage2. Old squat/risePosture/supportClean/pose
-      // proposals are deleted here, regardless of Stage1 valid/invalid.
-      const riseOwnedNow = (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE === 1
-        || !!((globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD)
-        || !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF)
-        || !!((globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE);
+      // Rise owner is an explicit per-World mask (session) consumed by Control,
+      // Drive and Executor. Do not infer it from handoff/CMD globals; those are
+      // sticky and used to keep old squat writers alive one frame behind.
+      const riseSession = getRiseSession(this.world);
+      const riseOwnedNow = !!riseSession?.active;
       const traceCtl = (globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE ?? ((globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE = []);
       const proposals = proposalsRaw.filter((p) => {
         const d = this.world.body.dofs[p.dof];
         if (!d) return true;
-        const owned = (/^(hip|knee)_/.test(d.name) && d.axis === 2)
-          || (/^(foot|ankle)_/.test(d.name) && d.axis === 2)
-          || /^(spine|neck)/.test(d.name);
-        if (!owned || !riseOwnedNow) return true;
+        if (!riseOwnedNow || riseSession!.ownedMask[p.dof] !== 1) return true;
         const src = p.src ?? '';
         return src.startsWith('stage1.') || src.startsWith('stage2.');
       });
@@ -561,21 +555,52 @@ export class ControlModule {
         if (!cur || p.pri >= cur.pri) best.set(k, p);
       }
       const list = [...best.values()].sort((a, b) => a.pri - b.pri);
+      // 每个 rise-owned 轴恰好一次最终裁决；先裁决，再进入 FrameCommand。
+      const riseFinal = riseOwnedNow && riseSession
+        ? adjudicateRiseFinal(proposals, riseSession, this.world.clock, this.world.body.dofs)
+        : null;
+      const commitList = riseFinal
+        ? list.filter((p) => riseSession!.ownedMask[p.dof] !== 1)
+        : list;
+      if (riseFinal) {
+        (globalThis as { __SQC_STAGE1_FINALS?: unknown }).__SQC_STAGE1_FINALS = {
+          t: +this.world.clock.toFixed(4),
+          valid: riseSession!.stage1ValidThisStep ? 1 : 0,
+          phase: riseSession!.phase,
+          finals: [...riseFinal.finals.entries()].map(([dof, f]) => ({
+            dof, name: this.world.body.dofs[dof]?.name, axis: this.world.body.dofs[dof]?.axis,
+            tau: +f.tau.toFixed(3), src: f.src, present: f.present ? 1 : 0, reasons: f.reasons,
+          })),
+          missing: riseFinal.missing,
+          failed: riseSession!.failedReason,
+        };
+        for (const [dof, f] of riseFinal.finals) {
+          riseSession!.lastFinal[dof] = f.tau;
+          riseSession!.lastPresent[dof] = f.present ? 1 : 0;
+        }
+      }
       traceCtl.push({
         t: +this.world.clock.toFixed(3), stage: 'control',
         raw: proposalsRaw.length, rawStage1: proposalsRaw.filter((p) => (p.src ?? '').startsWith('stage1.')).length,
         filtered: proposals.length, filteredStage1: proposals.filter((p) => (p.src ?? '').startsWith('stage1.')).length,
-        list: list.length, listStage1: list.filter((p) => (p.src ?? '').startsWith('stage1.')).length,
+        list: commitList.length, listStage1: commitList.filter((p) => (p.src ?? '').startsWith('stage1.')).length,
         riseOwned: riseOwnedNow ? 1 : 0,
       });
       if (traceCtl.length > 300) traceCtl.shift();
       {
         const audit: Record<string, string> = {};
         const all: Record<string, string[]> = {};
-        for (const p of list) {
+        for (const p of commitList) {
           const d = this.world.body.dofs[p.dof];
           if (!d) continue;
           if (/^(hip|knee|foot|ankle)_/.test(d.name)) audit[`${d.name}/${d.axis}`] = `${p.kind}:${p.src ?? '?'}`;
+        }
+        if (riseFinal) {
+          for (const [dof, f] of riseFinal.finals) {
+            const d = this.world.body.dofs[dof];
+            if (!d) continue;
+            if (/^(hip|knee|foot|ankle|spine|neck)/.test(d.name)) audit[`${d.name}/${d.axis}`] = `ext:${f.src}`;
+          }
         }
         for (const p of proposals) {
           const d = this.world.body.dofs[p.dof];
@@ -607,7 +632,7 @@ export class ControlModule {
         }
         (globalThis as { __SQC_CMD_AUDIT?: unknown }).__SQC_CMD_AUDIT = ca;
       }
-      const frameSkip = new Set<typeof list[number]>();
+      const frameSkip = new Set<(typeof commitList)[number]>();
       {
         const frame = createFrameCommand(this.world.body.dofs);
         const lowerDofs = new Set<number>();
@@ -625,7 +650,7 @@ export class ControlModule {
           const d = this.world.body.dofs[i]!;
           if (/^(hip|knee|foot|ankle)_/.test(d.name)) lowerDofs.add(i);
         }
-        for (const p of list) {
+        for (const p of commitList) {
           const d = this.world.body.dofs[p.dof];
           if (!d || !lowerDofs.has(p.dof)) continue;
           frameSkip.add(p);
@@ -639,11 +664,32 @@ export class ControlModule {
             else c.tau += p.tau ?? 0;
           } else if (p.kind === 'torque') frame.joints[p.dof]!.driveTau += p.tau ?? 0;
         }
-        for (const [dof, tau] of antiG) if (lowerDofs.has(dof) && frame.joints[dof]!.driveTau === 0) frame.joints[dof]!.gravityTau += tau;
+        for (const [dof, tau] of antiG) {
+          if (riseFinal && riseSession!.ownedMask[dof] === 1) continue;
+          if (lowerDofs.has(dof) && frame.joints[dof]!.driveTau === 0) frame.joints[dof]!.gravityTau += tau;
+        }
         applyFootGripRoll(this.world, frame);
         applyFootGripPitch(this.world, frame);
         auditStage3Commands(this.world, frame);
         applyAssistMagnet(this.world, frame);
+        // FinalPD is the last write for owned axes: strip every other channel.
+        if (riseFinal) {
+          for (const [dof, f] of riseFinal.finals) {
+            const d = this.world.body.dofs[dof]!;
+            if (!/^(hip|knee|foot|ankle)_/.test(d.name)) continue;
+            const c = frame.joints[dof]!;
+            c.tau = f.tau;
+            c.driveTau = 0;
+            c.gravityTau = 0;
+            c.muscleTau = 0;
+            c.passive = 0;
+            c.external = 0;
+            c.externalCap = 0;
+            c.hasAngle = false;
+            c.kp = 0;
+            c.kd = 0;
+          }
+        }
         auditJointCommands(this.world, frame);
         (globalThis as { __SQC_JOINT_AUDIT?: unknown }).__SQC_JOINT_AUDIT = snapshotJointAudit(this.world);
         (globalThis as { __SQC_FRAME_COMMAND?: unknown }).__SQC_FRAME_COMMAND = frame;
@@ -656,6 +702,13 @@ export class ControlModule {
             if (Math.abs(c.passive) > 1e-9) this.world.executor.addPassiveTorque(dof, c.passive);
             if (Math.abs(c.external) > 1e-9) this.world.executor.addExternalTorque(dof, c.external, c.externalCap);
             if (Math.abs(c.driveTau + c.gravityTau) > 1e-9) this.warner.drive.setTorque(dof, c.driveTau + c.gravityTau);
+          }
+          if (riseFinal) {
+            for (const [dof, f] of riseFinal.finals) {
+              const d = this.world.body.dofs[dof]!;
+              if (/^(hip|knee|foot|ankle)_/.test(d.name)) continue;
+              if (Math.abs(f.tau) > 1e-9) this.world.executor.addTorque(dof, f.tau);
+            }
           }
         }
       }
@@ -676,7 +729,7 @@ export class ControlModule {
           if (srcSet.size) console.log(`WRALL ${[...srcSet.values()].join(' | ')}`);
         }
       }
-      for (const p of list) {
+      for (const p of commitList) {
         if (frameSkip.has(p)) continue;
         if (p.kind === 'pair') this.world.executor.commandPair(p.dof, (p.c ?? 0) * Math.max(0, Math.min(1, this.warner.drive.outputScale)), p.rad ?? 0, (p.tau ?? 0) * Math.max(0, Math.min(1, this.warner.drive.outputScale)));
         else if (p.kind === 'angle') {
@@ -704,5 +757,8 @@ export class ControlModule {
       }
       PROPOSALS.length = 0;
     }
+    // C: session 在 done 步完成提交后原子释放 owner mask，下一步由 stand 唯一负责。
+    const doneSession = getRiseSession(this.world);
+    if (doneSession?.phase === 'done') endRiseSession(this.world);
   }
 }

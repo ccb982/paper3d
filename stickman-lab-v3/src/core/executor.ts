@@ -91,6 +91,16 @@ export class Executor {
   readonly pairBank: MusclePairBank;
   /** 累计违例（跨步保留，checkInvariants 返回并清空） */
   private violations: string[] = [];
+  /** Rise owner mask（按 dof index）；null = 非起立，沿用原行为。 */
+  private ownerMask: Uint8Array | null = null;
+
+  setOwnerMask(mask: Uint8Array | null): void {
+    this.ownerMask = mask;
+  }
+
+  isOwned(dof: number): boolean {
+    return this.ownerMask !== null && this.ownerMask[dof] === 1;
+  }
   /** 轴线复算缓冲 */
   private readonly axisW = new Float64Array(3);
   private readonly iv = { x: 0, y: 0, z: 0 };
@@ -208,9 +218,11 @@ export class Executor {
         const pairAxis = baseState() !== 'squat' && ((/^(hip_|knee_|foot_|ankle_)/.test(d.name) && (d.axis === 2 || d.axis === 0)) || (/^(spine|neck)/.test(d.name) && (d.axis === 0 || d.axis === 2)));
         // Stage1 接管 rise 的髋/膝/脊柱后，executor 的 pairBank 不能再偷偷加一层基础力矩。
         const envOwn = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
-        stage1Own = Number(envOwn.SQC_STAGE1_OWN_PAIR ?? 1) !== 0
-          && ((globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1)
-          && (/^(hip_|knee_|spine|neck)_/.test(d.name) && d.axis === 2);
+        stage1Own = this.ownerMask !== null
+          ? this.isOwned(i)
+          : (Number(envOwn.SQC_STAGE1_OWN_PAIR ?? 1) !== 0
+            && ((globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1)
+            && (/^(hip_|knee_|spine|neck)_/.test(d.name) && d.axis === 2));
         if (pairAxis && !stage1Own && cNow > 1e-3) {
           const accObs = (globalThis as { __ACC_OBS?: Record<string, number> }).__ACC_OBS ?? {};
           const acc = /^hip_/.test(d.name) ? (accObs.qddHip ?? 0) : /^knee_/.test(d.name) ? (accObs.qddKnee ?? 0) : /^(foot_|ankle_)/.test(d.name) ? (accObs.qddAnkle ?? 0) : 0;
@@ -256,13 +268,13 @@ export class Executor {
         || !!((globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD)
         || !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF)
         || !!((globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE);
-      // Rise owns support DOFs from the first rise frame, even before Stage1 is valid.
-      // NOTE: hip_/knee_/foot_/ankle_ already end with '_'; adding another '_'
-      // after the alternation made this regex never match hip_l/2, so
-      // stage1Own stayed 0 and external/passive kept leaking in.
-      const stage1OwnedDof = (riseActive || stage1Use || riseOwned)
-        && /^(hip_|knee_|foot_|ankle_|spine|neck)/.test(d.name)
-        && d.axis === 2;
+      // Rise owns only the explicit session mask. Non-owned lateral/axial axes keep
+      // their legitimate passive/pair/external path (do not all-axis cut).
+      const stage1OwnedDof = this.ownerMask !== null
+        ? this.isOwned(i)
+        : (riseActive || stage1Use || riseOwned)
+          && /^(hip_|knee_|foot_|ankle_|spine|neck)/.test(d.name)
+          && d.axis === 2;
       if (stage1OwnedDof) { l.pair = 0; l.passive = 0; l.external = 0; t = l.cmd; }
       if (t > d.tauMax) { t = d.tauMax; l.saturated = true; }
       else if (t < -d.tauMax) { t = -d.tauMax; l.saturated = true; }

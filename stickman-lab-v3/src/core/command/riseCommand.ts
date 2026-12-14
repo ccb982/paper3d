@@ -14,6 +14,10 @@ import { updateStage3Gate } from '../riseServo/stage3Gate';
 import { getSquatCourt } from '../squatCourtContext';
 import { propose, PRI } from '../proposalBus';
 import { getLastPoseRefs } from '../riseServo/poseLayer';
+import {
+  beginRiseSession, getRiseSession, publishOwner, type RiseSession,
+} from '../riseServo/riseSession';
+import { getPreviousStepReceipt } from '../riseServo/stepReceipt';
 
 
 const smooth = (u: number): number => u * u * (3 - 2 * u);
@@ -73,6 +77,59 @@ export class RiseCommand implements LowerBodyCommand {
   step(ctx: LowerBodyContext): LowerBodyOutput {
     (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE = 1;
     const body = ctx.world.body;
+    const handoffNow = (globalThis as { __SQC_RISE_HANDOFF?: { t?: number; support?: Record<string, number> } }).__SQC_RISE_HANDOFF;
+    let session = getRiseSession(ctx.world);
+    if (handoffNow && (!session || !session.active || session.startedAt !== handoffNow.t)) {
+      // Force generation must lock the hip/knee/ankle axial (lateral) axes at
+      // the same time as the sagittal support torque; otherwise the support
+      // force has no lateral reaction and the body drifts sideways.
+      const owned: number[] = [];
+      for (const [name, axis] of [
+        ['hip_l', 0], ['hip_l', 1], ['hip_l', 2], ['hip_r', 0], ['hip_r', 1], ['hip_r', 2],
+        ['knee_l', 0], ['knee_l', 1], ['knee_l', 2], ['knee_r', 0], ['knee_r', 1], ['knee_r', 2],
+        ['foot_l', 0], ['foot_l', 1], ['foot_l', 2], ['foot_r', 0], ['foot_r', 1], ['foot_r', 2],
+        ['spine1', 2], ['spine2', 2], ['spine3', 2], ['neck', 2],
+      ] as const) {
+        const i = body.dofByName(name, axis);
+        if (i >= 0) owned.push(i);
+      }
+      session = beginRiseSession(ctx.world, owned);
+      const rec = getPreviousStepReceipt(ctx.world);
+      if (rec) {
+        session.hReceiptStep = rec.stamp.stepId;
+        session.hReceiptOk = true;
+        for (const i of session.owned) {
+          session.lastApplied[i] = rec.applied[i] ?? 0;
+          session.lastFinal[i] = session.lastApplied[i]!;
+        }
+      } else {
+        // 没有完整 H 回执：显式报缺，不把 R0 已清零的账本当 0。
+        session.failedReason = 'missing-H-receipt';
+        const support = handoffNow.support ?? {};
+        for (const [name, axis] of [
+          ['hip_l', 2], ['hip_r', 2], ['knee_l', 2], ['knee_r', 2], ['foot_l', 2], ['foot_r', 2],
+        ] as const) {
+          const i = body.dofByName(name, axis);
+          if (i >= 0) session.lastApplied[i] = support[name] ?? 0;
+        }
+      }
+      (globalThis as { __SQC_RISE_ENTRY_RECEIPT?: unknown }).__SQC_RISE_ENTRY_RECEIPT = rec
+        ? { stepId: rec.stamp.stepId, t: +rec.stamp.t.toFixed(4), ok: session.hReceiptOk ? 1 : 0 }
+        : { stepId: null, t: null, ok: 0 };
+    }
+    if (!session) return (this.output ??= {
+      qRef: this.qRef, noPd: new Set<number>(), tauGravity: this.tauGravity, ff: this.ff,
+      support: ctx.world.perception.support, mode: this.id, delegate: true,
+      kp: this.kp, kd: this.kd, latLocked: false,
+    });
+    const isEntry = !session.entryCommitted;
+    if (session.phase !== 'done' && session.phase !== 'failed') {
+      session.phase = isEntry ? 'entry' : 'run';
+    }
+    // entry-hold is a test mode consumed by the continuity probe: keep the
+    // motion reference at q0/p=1 while support/contact/feedback keep running.
+    const entryHold = num('SQR_ENTRY_HOLD', 0) !== 0;
+    const motionFrozen = isEntry || entryHold || session.phase === 'failed' || !!session.failedReason;
     // 只切命令层时，共享的蹲下更新序列必须继续跑；否则姿态/力链状态停在交接帧。
     const courtCtx = getSquatCourt(ctx.world);
     const court = courtCtx?.court ?? null;
@@ -137,7 +194,7 @@ export class RiseCommand implements LowerBodyCommand {
     const waitSupport = supportGateOn && !supportOk;
     // 起立姿态参考按时间推进；support gate 只能冻结支撑 FF，不能把整个人冻结在蹲姿。
     // 之前的 p 冻结会导致 qRef 一直是 squat 目标（hip≈1.82, knee≈-2.03），Stage1 再算也算不到站起。
-    if (both) this.t += ctx.dt;
+    if (both && !motionFrozen) this.t += ctx.dt;
     (globalThis as { __SQC_RISE_GATE?: unknown }).__SQC_RISE_GATE = {
       t: +ctx.world.clock.toFixed(3), fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0),
       gripL: feet[0]?.gripState ?? '-', gripR: feet[1]?.gripState ?? '-',
@@ -324,52 +381,60 @@ export class RiseCommand implements LowerBodyCommand {
     } }).__SQC_STAGE1_CMD;
     // A stale stage1Cmd from a previous frame is worse than no command: it can inject
     // the -178/+71 hip spike after the feet have already lost contact.
-    const stgFresh = !!stg && Number.isFinite(stg.t) && Math.abs((stg.t ?? -1) - ctx.world.clock) <= Math.max(1e-4, ctx.dt * 1.5);
+    // Only the candidate generated in this control step may be committed. The
+    // old 1.5*dt tolerance accepted one stale frame after court/fall stopped
+    // squatFrame and submitted a legal zero for every owned axis.
+    const stgFresh = !!stg && Number.isFinite(stg.t) && Math.abs((stg.t ?? -1) - ctx.world.clock) <= Math.max(1e-9, ctx.dt * 0.25);
     // First Stage1 frames must not be asymmetrically twisted. The QP once produced
     // hip L=-66.5 R=+66.5 in one frame, which killed both feet immediately.
     const mgSym = Math.max(1, ctx.world.sk.massTotal * 9.81);
     const hL = stg?.hipL ?? 0, hR = stg?.hipR ?? 0;
     const stgSym = hL * hR >= 0 && Math.abs(hL - hR) <= 0.18 * mgSym;
     const stgUse = stg?.valid === 1 && stgFresh && stgSym;
-    const put = (name: string, tau: number, src: string): void => {
-      const di = body.dofByName(name, 2);
-      if (di < 0 || !Number.isFinite(tau) || Math.abs(tau) < 1e-9) return;
-      propose({ dof: di, kind: 'ext', pri: PRI.direct, channel: 'support', tau, src });
-    };
     {
       const tr = (globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE ?? ((globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE = []);
       tr.push({ t: +ctx.world.clock.toFixed(3), stage: 'rise-cmd', valid: stg?.valid ?? -1, fresh: stgFresh ? 1 : 0, sym: stgSym ? 1 : 0, stgT: stg?.t ?? null, hipL: stg?.hipL ?? null, hipR: stg?.hipR ?? null, footL: stg?.footL ?? null, propLen: (globalThis as { __SQC_PROP_LEN?: () => number }).__SQC_PROP_LEN?.() ?? null });
       if (tr.length > 300) tr.shift();
     }
-    if (stgUse) {
-      // Stage1B in riseServo/squatClean is the final support writer (IK PD +
-      // support ff). Do not re-emit the raw build command at PRI.direct here:
-      // doing so overrode the hip PD (calc +100Nm) with the support ff (-38Nm).
-      (globalThis as { __SQC_STAGE1_HOLD?: unknown }).__SQC_STAGE1_HOLD = null;
-    } else {
-      // Stage1 invalid: keep the handoff torque in the same RiseCommand writer.
-      // No old squat.risePosture/hip2/knee2/foot2 takeover.
-      const hand = (globalThis as { __SQC_RISE_HANDOFF?: {
-        applied?: number[];
-        support?: Record<string, number>;
-        torques?: Record<string, number>;
-      } }).__SQC_RISE_HANDOFF;
-      const putHold = (name: string): void => {
-        const di = body.dofByName(name, 2);
-        if (di < 0) return;
-        const tau = hand?.applied?.[di] ?? hand?.support?.[name] ?? hand?.torques?.[name] ?? 0;
-        if (!Number.isFinite(tau) || Math.abs(tau) < 1e-9) return;
-        propose({ dof: di, kind: 'ext', pri: PRI.direct, channel: 'support', tau, src: 'stage1.hold' });
-      };
+    // R0 强制最终 τ=H applied0；Stage1 无效时同一个出口短暂保持上一可信实际输出。
+    // 不再从 B 的六轴 support 常数追随已经变化的身体。
+    const mustHold = isEntry || !stgUse;
+    session.stage1ValidThisStep = stgUse && !isEntry;
+    if (mustHold) {
+      if (!isEntry) {
+        if (session.holdSince === null) session.holdSince = ctx.world.clock;
+        if (ctx.world.clock - session.holdSince > session.holdLimitS) {
+          session.failedReason = session.failedReason ?? 'stage1-invalid-hold-timeout';
+          session.phase = 'failed';
+        }
+      } else {
+        session.holdSince = null;
+      }
       let nHold = 0;
-      for (const n of ['hip_l', 'hip_r', 'knee_l', 'knee_r', 'foot_l', 'foot_r', 'spine1', 'spine2', 'spine3']) { putHold(n); nHold++; }
+      for (const di of session.owned) {
+        const tau = session.lastApplied[di] ?? 0;
+        propose({ dof: di, kind: 'ext', pri: PRI.direct, channel: 'support', tau, src: 'stage1.hold' });
+        nHold++;
+      }
       {
         const tr = (globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE ?? ((globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE = []);
-        tr.push({ t: +ctx.world.clock.toFixed(3), stage: 'rise-hold', hasHand: !!hand, appliedLen: hand?.applied?.length ?? 0, nHold, hipApplied: hand?.applied ? +(hand.applied[body.dofByName('hip_l', 2)] ?? 0).toFixed(1) : null });
+        tr.push({
+          t: +ctx.world.clock.toFixed(3), stage: 'rise-hold', receipt: session.hReceiptOk ? 1 : 0,
+          nHold, age: session.holdSince === null ? 0 : +(ctx.world.clock - session.holdSince).toFixed(4),
+          hipApplied: +(session.lastApplied[body.dofByName('hip_l', 2)] ?? 0).toFixed(1),
+        });
         if (tr.length > 300) tr.shift();
       }
-      (globalThis as { __SQC_STAGE1_HOLD?: unknown }).__SQC_STAGE1_HOLD = { t: ctx.world.clock, reason: 'stage1-invalid' };
+      (globalThis as { __SQC_STAGE1_HOLD?: unknown }).__SQC_STAGE1_HOLD = {
+        t: ctx.world.clock, reason: isEntry ? 'entry-hold' : (session.failedReason ?? 'stage1-invalid'),
+        age: session.holdSince === null ? 0 : ctx.world.clock - session.holdSince,
+      };
+    } else {
+      session.holdSince = null;
+      // Stage1B is the final writer; hold is explicitly withdrawn.
+      (globalThis as { __SQC_STAGE1_HOLD?: unknown }).__SQC_STAGE1_HOLD = null;
     }
+    session.motionAllowed = !mustHold && supportOk;
     // 把 rise 的姿态参考交给 riseServo；支撑/姿态共用同一套 qRef。
     (globalThis as { __SQR_RISE_REF?: unknown }).__SQR_RISE_REF = {
       qRef: this.qRef, p: +p.toFixed(4), active: 1, t: +ctx.world.clock.toFixed(3),
@@ -398,7 +463,13 @@ export class RiseCommand implements LowerBodyCommand {
       exit: waitSupport ? 'wait-support' : done ? 'success' : p <= 0.01 ? 'settle' : 'run',
       elapsed: +this.t.toFixed(3),
     };
-    if (done) ctx.world.switchPoseState('stand');
+    if (done) { session.phase = 'done'; ctx.world.switchPoseState('stand'); }
+    if (isEntry) {
+      session.entryCommitted = true;
+      if (session.phase === 'entry') session.phase = 'run';
+    }
+    if (session.failedReason) session.phase = 'failed';
+    publishOwner(ctx.world, session);
     const noPd = new Set<number>();
     for (const sd of ['l', 'r'] as const) {
       const i = body.dofByName(`foot_${sd}`, 0);
