@@ -440,6 +440,28 @@ function summarize(rows: StepRec[], h: HRec | null, bStep: number | null, seed: 
   const doneRow = rows.find((r) => r.done === 1);
   const standRow = rows.find((r) => r.base === 'stand' && r.relStep !== null && r.relStep > 0 && r.step > 0);
   const fallRow = rows.find((r) => r.fall !== null);
+  const hbStat = {
+    rows: 0, hold: 0, ankle: 0, hip: 0, fail: 0,
+    firstHip: null as number | null, firstFail: null as number | null,
+    maxDemand: 0, maxRollDev: 0, maxRollVel: 0, maxLoadAsym: 0, maxXcomErr: 0, minCopMargin: 1, maxHipBias: 0,
+  };
+  for (const r of after) {
+    const hb = (r.stage2 as { hipBalance?: Record<string, unknown> } | null)?.hipBalance;
+    if (!hb) continue;
+    hbStat.rows++;
+    const s = String(hb.strategy ?? '');
+    if (s === 'hold') hbStat.hold++;
+    else if (s === 'ankle') hbStat.ankle++;
+    else if (s === 'hip') { hbStat.hip++; if (hbStat.firstHip === null) hbStat.firstHip = r.relStep; }
+    else if (s === 'fail') { hbStat.fail++; if (hbStat.firstFail === null) hbStat.firstFail = r.relStep; }
+    hbStat.maxDemand = Math.max(hbStat.maxDemand, Number(hb.demandVsReserveL) || 0, Number(hb.demandVsReserveR) || 0);
+    hbStat.maxRollDev = Math.max(hbStat.maxRollDev, Math.abs(Number(hb.rollDeviation) || 0));
+    hbStat.maxRollVel = Math.max(hbStat.maxRollVel, Math.abs(Number(hb.pelvisRollVel) || 0));
+    hbStat.maxLoadAsym = Math.max(hbStat.maxLoadAsym, Math.abs(Number(hb.loadAsym) || 0));
+    hbStat.maxXcomErr = Math.max(hbStat.maxXcomErr, Math.abs(Number(hb.xcomZErr) || 0));
+    hbStat.minCopMargin = Math.min(hbStat.minCopMargin, Number(hb.copMarginNorm ?? 1));
+    hbStat.maxHipBias = Math.max(hbStat.maxHipBias, Math.abs(Number(hb.hipBias) || 0));
+  }
   const w1 = window(100), w2 = window(200), w5 = window(500);
   const holdSteps = after.filter((r) => r.hold === 1).length;
   const last = rows[rows.length - 1];
@@ -450,6 +472,7 @@ function summarize(rows: StepRec[], h: HRec | null, bStep: number | null, seed: 
     fell: fallRow ? 1 : 0, fallStep: fallRow?.relStep ?? null, fallReason: fallRow?.fallReason ?? null,
     doneStep: doneRow?.relStep ?? null, standStep: standRow?.relStep ?? null,
     holdSteps,
+    hipBalance: hbStat,
     firstBreakStep: firstBreak,
     firstSaturationStep: firstSaturation,
     firstUnloadStep: firstUnload,

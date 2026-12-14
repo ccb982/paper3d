@@ -22,15 +22,21 @@ export interface HipLevelBias {
  * authority 来自 Stage1 真实 budget/preLoss；支撑弱时冻结增量。
  */
 export function hipLevelBias(st: Stage2State, budget: SupportBudget | null, world?: object): HipLevelBias {
-  const on = num('SQC_STAGE2_HIP_LEVEL', 0) !== 0;
+  const hb = st.hipBalance;
+  const balanceOn = num('SQC_HIP_BALANCE_STRATEGY', 0) !== 0 && !!hb && hb.valid && hb.strategy === 'hip';
+  const on = num('SQC_STAGE2_HIP_LEVEL', 0) !== 0 || balanceOn;
   if (!on) return { l: 0, r: 0, authority: 0, rollError: 0 };
-  const rollError = Number.isFinite(st.frameRollError) ? st.frameRollError : st.trunkRoll;
-  const auth = budget
+  const rollError = balanceOn && hb ? hb.rollDeviation : (Number.isFinite(st.frameRollError) ? st.frameRollError : st.trunkRoll);
+  const authBase = budget
     ? clamp(Math.min(budget.supportScale, budget.preLossScaleL, budget.preLossScaleR), 0, 1)
     : 0;
+  const auth = balanceOn && hb ? clamp(hb.authority, 0, 1) : authBase;
   const dead = Math.abs(num('SQC_STAGE2_HIP_LEVEL_DEAD', 0.02));
-  if (Math.abs(rollError) <= dead || auth <= 1e-6) {
-    (globalThis as { __SQC_STAGE2_HIP_LEVEL?: unknown }).__SQC_STAGE2_HIP_LEVEL = { on: 1, rollError, authority: auth, l: 0, r: 0 };
+  if (auth <= 1e-6 || (!balanceOn && Math.abs(rollError) <= dead)) {
+    (globalThis as { __SQC_STAGE2_HIP_LEVEL?: unknown }).__SQC_STAGE2_HIP_LEVEL = {
+      on: 1, rollError, authority: auth, l: 0, r: 0,
+      balance: balanceOn ? 1 : 0, strategy: hb?.strategy ?? 'hold', hipStrategy: hb?.hipStrategy ?? 0,
+    };
     return { l: 0, r: 0, authority: auth, rollError };
   }
   const kp = Math.abs(num('SQC_STAGE2_HIP_LEVEL_KP', 0.5));
@@ -38,18 +44,25 @@ export function hipLevelBias(st: Stage2State, budget: SupportBudget | null, worl
   const slew = Math.abs(num('SQC_STAGE2_HIP_LEVEL_SLEW', 1.0));
   const sign = num('SQC_STAGE2_HIP_LEVEL_SIGN', 1) >= 0 ? 1 : -1;
   const mirror = num('SQC_STAGE2_HIP_LEVEL_MIRROR', 1) !== 0;
-  const target = auth * clamp(sign * -kp * rollError, -cap, cap);
+  const target = balanceOn && hb ? hb.hipBias : auth * clamp(sign * -kp * rollError, -cap, cap);
   const key = (world ?? st) as object;
   let s = _levelState.get(key);
   if (!s) { s = { l: 0, r: 0 }; _levelState.set(key, s); }
   const dt = Math.max(1e-4, Number((world as { dt?: number } | undefined)?.dt ?? 1 / 240));
   const step = slew * dt;
-  const tL = target;
-  const tR = mirror ? -target : target;
+  let tL = target;
+  let tR = mirror ? -target : target;
+  const asym = balanceOn && hb ? num('SQC_HIP_BALANCE_ASYM', 0) !== 0 : false;
+  if (balanceOn && hb) {
+    if (asym) { tL = hb.hipBiasL; tR = hb.hipBiasR; }
+    else { tL = hb.hipBias; tR = mirror ? -hb.hipBias : hb.hipBias; }
+  }
   s.l += clamp(tL - s.l, -step, step);
   s.r += clamp(tR - s.r, -step, step);
   (globalThis as { __SQC_STAGE2_HIP_LEVEL?: unknown }).__SQC_STAGE2_HIP_LEVEL = {
     on: 1, rollError, authority: auth, target, l: s.l, r: s.r,
+    balance: balanceOn ? 1 : 0, asym: asym ? 1 : 0, strategy: hb?.strategy ?? 'hold', hipStrategy: hb?.hipStrategy ?? 0,
+    stance: hb?.stanceSide ?? 'none', biasL: hb?.hipBiasL ?? 0, biasR: hb?.hipBiasR ?? 0,
   };
   return { l: s.l, r: s.r, authority: auth, rollError };
 }

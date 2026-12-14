@@ -8,10 +8,15 @@ import { captureShankLeg } from './shankIK';
 import { stage2PostureTarget } from './stage2IK';
 import { buildWholeBodySupport } from './supportWholeBody';
 import { support6dTau } from './support6dTau';
+import { computeWholeBodySupportID } from './wholeBodySupportID';
+import type { UpperTaskPD } from './upperTaskPD';
+import type { UpperCommand } from './upperBodyCommand';
 
-export type Stage1BCommand = PdSupportFeedforward & { trunkFf: [number, number, number]; lateralTau: Array<{ dof: number; tau: number }> };
+export type TrunkSupportAxes = Record<string, [number, number, number]>;
+export type Stage1BCommand = PdSupportFeedforward & { trunkFf: [number, number, number]; trunkAxes?: TrunkSupportAxes; lateralTau: Array<{ dof: number; tau: number }> };
 
 const _recontactLatch = new WeakMap<World, Map<'l' | 'r', { q: Float64Array; t: number }>>();
+const _trunkDynLp = new WeakMap<World, Map<string, number>>();
 
 export interface Stage1BInput {
   w: World;
@@ -20,6 +25,12 @@ export interface Stage1BInput {
   plan?: FootLoadPlan;
   qRef?: Float64Array;
   qdRef?: Float64Array;
+  // Stage1 invokes the upper-body PD for rise support/power; targets and
+  // feedforward stay in the same Stage1 command/writer path.
+  upperPd?: UpperTaskPD;
+  upperCmd?: UpperCommand;
+  upperTargets?: Map<number, number>;
+  upperRamp?: number;
 }
 
 const num = (k: string, d: number): number => {
@@ -134,23 +145,148 @@ export function buildStage1B(input: Stage1BInput): Stage1BCommand {
   if (wbOn) {
     const wb = buildWholeBodySupport(input.w, input.st, targetUse);
     if (wb.valid) {
-      cmd.hipL = wb.hipL;
-      cmd.hipR = wb.hipR;
-      cmd.kneeL = wb.kneeL;
-      cmd.kneeR = wb.kneeR;
-      cmd.footL[2] = wb.footL;
-      cmd.footR[2] = wb.footR;
-      cmd.trunkFf = [...wb.trunk] as [number, number, number];
+      const wbTrunkOnly = num('SQC_STAGE1B_WB_TRUNK_ONLY', 0) !== 0;
+      if (!wbTrunkOnly) {
+        cmd.hipL = wb.hipL;
+        cmd.hipR = wb.hipR;
+        cmd.kneeL = wb.kneeL;
+        cmd.kneeR = wb.kneeR;
+        cmd.footL[2] = wb.footL;
+        cmd.footR[2] = wb.footR;
+      }
+      const trunkSign = Number(envB.SQC_STAGE1B_WB_TRUNK_SIGN ?? 1) >= 0 ? 1 : -1;
+      cmd.trunkFf = wb.trunk.map((v) => v * trunkSign) as [number, number, number];
     }
     (globalThis as { __SQC_STAGE1B_WB?: unknown }).__SQC_STAGE1B_WB = {
       t: input.w.clock, valid: wb.valid ? 1 : 0, reason: wb.reason,
       fzTotal: +wb.fzTotal.toFixed(1), copX: +wb.copX.toFixed(4), copZ: +wb.copZ.toFixed(4),
       qpResidual: +wb.qpResidual.toFixed(2),
       tau: { hipL: +wb.hipL.toFixed(1), hipR: +wb.hipR.toFixed(1), kneeL: +wb.kneeL.toFixed(1), kneeR: +wb.kneeR.toFixed(1), footL: +wb.footL.toFixed(1), footR: +wb.footR.toFixed(1) },
-      trunk: wb.trunk.map((v) => +v.toFixed(1)),
+      trunk: cmd.trunkFf.map((v) => +v.toFixed(1)), trunkRaw: wb.trunk.map((v) => +v.toFixed(1)),
       residualF: wb.residualF.map((v) => +v.toFixed(1)),
       residualM: wb.residualM.map((v) => +v.toFixed(1)),
       contacts: wb.contacts,
+    };
+  }
+
+  // Stage1 upper-body support (single support source for the upper subtree).
+  // Static gravity ID is always provided; the dynamic (inertial/Coriolis)
+  // extension is opt-in until its acceleration filtering is validated.
+  {
+    const dynamicOn = num('SQR_RISE_TRUNK_DYN', 0) !== 0;
+    const dyn = computeWholeBodySupportID(input.w, [], { dynamic: dynamicOn });
+    const gain = dynamicOn ? Math.abs(num('SQR_RISE_TRUNK_DYN_GAIN', 1)) : 1;
+    const sign = dynamicOn ? (num('SQR_RISE_TRUNK_DYN_SIGN', 1) >= 0 ? 1 : -1) : 1;
+    const cap = Math.abs(num('SQR_RISE_TRUNK_DYN_CAP', 260));
+    const threeAxis = dynamicOn ? num('SQR_RISE_TRUNK_DYN_3AXIS', 0) !== 0 : true;
+    const lpOn = dynamicOn && num('SQR_RISE_TRUNK_DYN_LP', 1) !== 0;
+    const lpTau = Math.max(1e-4, Math.abs(num('SQR_RISE_TRUNK_DYN_LP_TAU', 0.08)));
+    let lpMap = _trunkDynLp.get(input.w);
+    if (!lpMap) { lpMap = new Map(); _trunkDynLp.set(input.w, lpMap); }
+    const alpha = lpOn ? 1 - Math.exp(-Math.max(1e-4, input.w.dt) / lpTau) : 1;
+    const axesOut: TrunkSupportAxes = {};
+    const names = threeAxis ? ['spine1', 'spine2', 'spine3', 'neck'] as const : ['spine1', 'spine2', 'spine3'] as const;
+    for (const n of names) {
+      const src = dyn.byNameAxes.get(n) ?? dyn.byName.get(n)?.axisTorques ?? [0, 0, 0];
+      const vals = [0, 1, 2].map((ax) => {
+        if (!threeAxis && ax !== 2) return 0;
+        const raw = -(src[ax] ?? 0) * gain * sign;
+        let out = raw;
+        if (lpOn) {
+          const key = `${n}/${ax}`;
+          const prev = lpMap!.get(key);
+          out = prev === undefined ? raw : prev + (raw - prev) * alpha;
+          lpMap!.set(key, out);
+        }
+        return Math.max(-cap, Math.min(cap, out));
+      }) as [number, number, number];
+      axesOut[n] = vals;
+    }
+    cmd.trunkAxes = axesOut;
+    cmd.trunkFf = [
+      axesOut.spine1?.[2] ?? 0,
+      axesOut.spine2?.[2] ?? 0,
+      axesOut.spine3?.[2] ?? 0,
+    ];
+    (globalThis as { __SQR_RISE_TRUNK_DYN?: unknown }).__SQR_RISE_TRUNK_DYN = {
+      t: input.w.clock, dynamicOn, gain, sign, threeAxis, lpOn, lpTau,
+      axes: Object.fromEntries(Object.entries(axesOut).map(([n, v]) => [n, v.map((x) => +x.toFixed(1))])),
+    };
+  }
+
+  // Stage1C (opt-in): whole-body ID for hip and trunk support. Keeps the
+  // per-leg Stage1B knee/foot/ankle execution; replaces only hip sagittal
+  // support and upper trunk feedforward from the same contact wrench + ID.
+  if (num('SQC_STAGE1C_HIP_TRUNK', 0) !== 0) {
+    const wb = buildWholeBodySupport(input.w, input.st, targetUse);
+    if (wb.valid && wb.trunkAxes && Object.keys(wb.trunkAxes).length > 0) {
+      cmd.hipL = wb.hipL;
+      cmd.hipR = wb.hipR;
+      cmd.trunkAxes = wb.trunkAxes;
+      cmd.trunkFf = [
+        wb.trunkAxes.spine1?.[2] ?? 0,
+        wb.trunkAxes.spine2?.[2] ?? 0,
+        wb.trunkAxes.spine3?.[2] ?? 0,
+      ];
+      (globalThis as { __SQC_STAGE1C?: unknown }).__SQC_STAGE1C = {
+        t: input.w.clock, valid: 1, reason: wb.reason,
+        hipL: +wb.hipL.toFixed(1), hipR: +wb.hipR.toFixed(1),
+        trunkAxes: Object.fromEntries(Object.entries(wb.trunkAxes).map(([n, v]) => [n, v.map((x) => +x.toFixed(1))])),
+        qpResidual: +wb.qpResidual.toFixed(2),
+      };
+    } else {
+      (globalThis as { __SQC_STAGE1C?: unknown }).__SQC_STAGE1C = {
+        t: input.w.clock, valid: 0, reason: wb.reason, qpResidual: +wb.qpResidual.toFixed(2),
+      };
+    }
+  }
+
+  // Rise-only lower-limb extension feedforward. RiseCommand computes the
+  // desired hip/knee extension phase; Stage1B is still the single support
+  // writer, so it adds that phase to its own hip/knee command (no second path).
+  {
+    const hipApply = Math.abs(Number(envB.SQR_RISE_EXT_HIP_APPLY ?? 0.6));
+    const kneeApply = Math.abs(Number(envB.SQR_RISE_EXT_KNEE_APPLY ?? 0));
+    if (hipApply > 0 || kneeApply > 0) {
+      const ext = (globalThis as { __SQC_RISE_EXT?: { hip?: number; knee?: number; phase?: number } }).__SQC_RISE_EXT;
+      const hipAdd = hipApply > 0 && Number.isFinite(ext?.hip) ? ext!.hip! * hipApply : 0;
+      const kneeAdd = kneeApply > 0 && Number.isFinite(ext?.knee) ? ext!.knee! * kneeApply : 0;
+      if (Number.isFinite(cmd.hipL)) cmd.hipL += hipAdd;
+      if (Number.isFinite(cmd.hipR)) cmd.hipR += hipAdd;
+      if (Number.isFinite(cmd.kneeL)) cmd.kneeL += kneeAdd;
+      if (Number.isFinite(cmd.kneeR)) cmd.kneeR += kneeAdd;
+      (globalThis as { __SQR_RISE_EXT_APPLY?: unknown }).__SQR_RISE_EXT_APPLY = {
+        t: input.w.clock, hipApply, kneeApply, hipAdd: +hipAdd.toFixed(1), kneeAdd: +kneeAdd.toFixed(1),
+      };
+    }
+  }
+
+  // Stage1 upper-body PD invocation. Support tauFF (trunkAxes) is the same
+  // Stage1 ID output; UpperTaskPD adds per-joint PD and submits both through
+  // the proposal/final gate. No second writer, no raw torque bypass.
+  if (input.upperPd && input.upperCmd && input.upperTargets) {
+    const upperBase = new Map<number, number>(input.upperCmd.base);
+    if (cmd.trunkAxes) {
+      for (const [name, vals] of Object.entries(cmd.trunkAxes)) {
+        for (let ax = 0; ax < 3; ax++) {
+          const i = input.w.body.dofByName(name, ax);
+          if (i >= 0) upperBase.set(i, vals[ax] ?? 0);
+        }
+      }
+    }
+    input.upperPd.step(input.w, {
+      ...input.upperCmd,
+      base: upperBase,
+      targets: input.upperTargets,
+      ramp: input.upperRamp ?? input.upperCmd.ramp,
+    });
+    (globalThis as { __SQC_RISE_TRUNK?: unknown }).__SQC_RISE_TRUNK = {
+      t: input.w.clock,
+      trunk: cmd.trunkFf.map((v) => +v.toFixed(1)),
+      axes: cmd.trunkAxes
+        ? Object.fromEntries(Object.entries(cmd.trunkAxes).map(([n, v]) => [n, v.map((x) => +x.toFixed(1))]))
+        : null,
+      via: 'Stage1B.UpperTaskPD',
     };
   }
 

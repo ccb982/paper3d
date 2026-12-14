@@ -22,6 +22,7 @@ export interface WholeBodyJointSupport {
   name: string;
   child: string;
   torque: number;
+  axisTorques: [number, number, number];
   moment: { x: number; y: number; z: number };
   force: { x: number; y: number; z: number };
   anchor: { x: number; y: number; z: number };
@@ -30,6 +31,7 @@ export interface WholeBodyJointSupport {
 export interface WholeBodySupportOutput {
   joints: WholeBodyJointSupport[];
   byName: Map<string, WholeBodyJointSupport>;
+  byNameAxes: Map<string, [number, number, number]>;
   residualForce: { x: number; y: number; z: number };
   residualMoment: { x: number; y: number; z: number };
   fzTotal: number;
@@ -133,6 +135,7 @@ export function computeWholeBodySupportID(
   const accels = dynamic ? (opts.accels ?? measureBodyAccelerations(w)) : null;
   const joints: WholeBodyJointSupport[] = [];
   const byName = new Map<string, WholeBodyJointSupport>();
+  const byNameAxes = new Map<string, [number, number, number]>();
 
   // Total external wrench about world origin: contact force/moment + all weights.
   let rx = 0, ry = 0, rz = 0;
@@ -169,13 +172,13 @@ export function computeWholeBodySupportID(
 
   w.sk.joints.forEach((j, ji) => {
     let anchor: Float64Array | null = null;
-    let axis: Float64Array | null = null;
+    const axes: Array<Float64Array | null> = [null, null, null];
     for (const d of w.body.dofs) {
       if (d.joint !== ji) continue;
       if (!anchor) anchor = d.anchorWorld;
-      if (d.axis === 2) axis = d.axisWorld;
+      if (d.axis >= 0 && d.axis <= 2) axes[d.axis] = d.axisWorld;
     }
-    if (!anchor || !axis) return;
+    if (!anchor || !axes[2]) return;
 
     let fx = 0, fy = 0, fz = 0;
     let mx = 0, my = 0, mz = 0;
@@ -213,22 +216,30 @@ export function computeWholeBodySupportID(
     }
 
     const sgn = /^(hip|knee)_/.test(j.name) ? -1 : 1;
-    const torque = sgn * (mx * axis[0]! + my * axis[1]! + mz * axis[2]!);
+    const axisTorques: [number, number, number] = [0, 0, 0];
+    for (let ax = 0; ax < 3; ax++) {
+      const a = axes[ax];
+      if (a) axisTorques[ax] = sgn * (mx * a[0]! + my * a[1]! + mz * a[2]!);
+    }
+    const torque = axisTorques[2];
     const out: WholeBodyJointSupport = {
       name: j.name,
       child: j.childKey,
       torque,
+      axisTorques,
       moment: { x: mx, y: my, z: mz },
       force: { x: fx, y: fy, z: fz },
       anchor: { x: anchor[0]!, y: anchor[1]!, z: anchor[2]! },
     };
     joints.push(out);
     byName.set(j.name, out);
+    byNameAxes.set(j.name, axisTorques);
   });
 
   return {
     joints,
     byName,
+    byNameAxes,
     residualForce: { x: rx, y: ry, z: rz },
     residualMoment: { x: rmx, y: rmy, z: rmz },
     fzTotal,

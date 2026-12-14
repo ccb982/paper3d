@@ -1,6 +1,8 @@
 import type { World } from '../world';
+import type { Stage0State, Stage1Out } from './pipelineTypes';
 import { getLastPoseRefs, getLastIkRefs } from './poseLayer';
 import { sampleFootContact } from './footContact';
+import { detectHipBalance, type HipBalanceState } from './hipBalance';
 
 export interface Stage2DetectCtl {
   sensors: { com: Float64Array; comVel: Float64Array; torsoTilt: Float64Array };
@@ -50,6 +52,7 @@ export interface Stage2State {
   trigger: 'none' | 'ankle' | 'hip';
   frameRollError: number;
   framePitchError: number;
+  hipBalance: HipBalanceState;
 }
 
 const num = (k: string, d: number): number => {
@@ -139,12 +142,22 @@ export function detectStage2(w: World, ctl: Stage2DetectCtl): Stage2State {
   const poseTh = Math.abs(num('SQC_STAGE2_POSE_ERR', 0.12));
   const frame = (globalThis as { __SQC_SUPPORT_FRAME?: { frameRollError?: number; framePitchError?: number } }).__SQC_SUPPORT_FRAME;
   const trigger = ankleSat > satTh || disturbanceNorm > hipTh || poseErrMax > poseTh ? 'hip' : disturbanceNorm > ankleTh ? 'ankle' : 'none';
+  const st0 = (globalThis as { __SQC_STAGE0?: Stage0State }).__SQC_STAGE0 ?? null;
+  const st1 = (globalThis as { __SQC_STAGE1_OUT?: Stage1Out }).__SQC_STAGE1_OUT ?? null;
+  const hipBalance = detectHipBalance({
+    world: w, dt, st0, st1, fl, fr, xcomZ, copZ,
+    copMarginZ: Number.isFinite(copMarginZ) ? copMarginZ : 0,
+    comZ, comVZ, trunkRoll,
+    frameRollError: frame?.frameRollError ?? 0,
+  });
+  (globalThis as { __SQC_HIP_BALANCE?: unknown }).__SQC_HIP_BALANCE = hipBalance;
   const out: Stage2State = {
     l, r, hip: l.hip, knee: l.knee, ankle: l.ankle,
     comX, comY, comZ, comVX, comVZ, xcomX, xcomZ,
     copX, copZ, copMarginX: Number.isFinite(copMarginX) ? copMarginX : 0, copMarginZ: Number.isFinite(copMarginZ) ? copMarginZ : 0, copMargin: Number.isFinite(copMargin) ? copMargin : 0,
     ankleSat, disturbance, disturbanceNorm, poseErrMax, trunkPitch, trunkRoll, trigger,
     frameRollError: frame?.frameRollError ?? 0, framePitchError: frame?.framePitchError ?? 0,
+    hipBalance,
   };
   (globalThis as { __SQC_STAGE2_STATE?: unknown }).__SQC_STAGE2_STATE = out;
   (globalThis as { __SQC_DISTURBANCE?: unknown }).__SQC_DISTURBANCE = {

@@ -138,7 +138,17 @@ export function stage1DynamicTarget(w: World, st: Stage0State, mass: number, p: 
   const kHip = Math.abs(num('SQR_DYN_HIP_FZ_K', 2200));
   const dHip = Math.abs(num('SQR_DYN_HIP_FZ_D', 180));
   const fzBoost = clamp(kHip * (hipYTarget - hipYNow) - dHip * hipVy, -0.10 * mg, Math.abs(num('SQR_DYN_HIP_FZ_MAX_FRAC', 0.35)) * mg);
-  const fzBase = entryHold ? mg : (mg * (1 + aY / 9.81) + fzBoost);
+  const hb = (globalThis as { __SQC_HIP_BALANCE?: {
+    valid?: boolean; strategy?: string; hipStrategy?: number; stanceSide?: 'l' | 'r' | 'none';
+    unloadedSide?: 'l' | 'r' | 'none'; loadAsym?: number; xcomZErr?: number; authority?: number;
+  } }).__SQC_HIP_BALANCE;
+  const hbOn = !entryHold && !!hb && hb.valid === true && hb.strategy === 'hip';
+  const hbInt = hbOn ? clamp(Number(hb.hipStrategy) || 0, 0, 1) : 0;
+  const hipFzBoost = hbOn
+    ? Math.abs(num('SQR_DYN_HIP_FZ_BOOST', 0)) * mg * hbInt
+      * (1 - clamp(loadRatio / Math.max(0.1, Math.abs(num('SQR_DYN_HIP_FZ_LOAD_REF', 0.90))), 0, 1))
+    : 0;
+  const fzBase = entryHold ? mg : (mg * (1 + aY / 9.81) + fzBoost + hipFzBoost);
   // 总力闭环：实际 fz 低于目标时继续加力，不把目标降下去。
   const fzErr = fzBase - fzSum;
   const fzFb = 0;
@@ -160,7 +170,27 @@ export function stage1DynamicTarget(w: World, st: Stage0State, mass: number, p: 
   // Lateral CoP must be the DCM (position + velocity/omega), not just the CoM
   // position; otherwise a lateral velocity keeps drifting with no arresting CoP.
   const dcmZ = st.comZ + Math.abs(num('SQR_DYN_COP_DCM_GAIN_Z', 1.3)) * st.comVZ / omega;
-  const copZ = clamp(num('SQR_DYN_COP_DCM_Z', 1) !== 0 ? dcmZ : st.comZ, Math.min(l.supportMinZ, r.supportMinZ), Math.max(l.supportMaxZ, r.supportMaxZ));
+  const zLo = Math.min(l.supportMinZ, r.supportMinZ);
+  const zHi = Math.max(l.supportMaxZ, r.supportMaxZ);
+  const zMid = 0.5 * (zLo + zHi);
+  const copZBase = clamp(num('SQR_DYN_COP_DCM_Z', 1) !== 0 ? dcmZ : st.comZ, zLo, zHi);
+  let copZ = copZBase;
+  let hipCopZ: { mode: number; target: number; k: number; vTrust: number } | null = null;
+  const hipCopZOn = hbOn && num('SQR_DYN_HIP_COP_Z', 0) !== 0;
+  if (hipCopZOn) {
+    const mode = Math.max(0, Math.min(3, Math.round(num('SQR_DYN_HIP_COP_Z_MODE', 3))));
+    let targetZ = zMid;
+    if (mode === 1) targetZ = hb!.unloadedSide === 'r' ? r.footZ : hb!.unloadedSide === 'l' ? l.footZ : zMid;
+    else if (mode === 2) targetZ = hb!.stanceSide === 'r' ? r.footZ : hb!.stanceSide === 'l' ? l.footZ : zMid;
+    else if (mode === 3) targetZ = hb!.stanceSide === 'r' ? l.footZ : hb!.stanceSide === 'l' ? r.footZ : zMid;
+    const loadMin = Math.abs(num('SQR_DYN_HIP_COP_Z_LOAD_MIN', 0.55));
+    const loadSpan = Math.max(0.02, Math.abs(num('SQR_DYN_HIP_COP_Z_LOAD_SPAN', 0.30)));
+    const vTrust = clamp((loadRatio - loadMin) / loadSpan, 0, 1) * (0.4 + 0.6 * clamp(s.gate, 0, 1));
+    const k = clamp(Math.abs(num('SQR_DYN_HIP_COP_Z_K', 0.35)) * hbInt * vTrust, 0, 0.85);
+    copZ = copZBase + (targetZ - copZBase) * k;
+    if (zLo + 0.01 < zHi - 0.01) copZ = clamp(copZ, zLo + 0.01, zHi - 0.01);
+    hipCopZ = { mode, target: +targetZ.toFixed(4), k: +k.toFixed(3), vTrust: +vTrust.toFixed(3) };
+  }
 
   const out: Stage1DynamicOutput = {
     active: true,
@@ -191,6 +221,8 @@ export function stage1DynamicTarget(w: World, st: Stage0State, mass: number, p: 
     dcmX: +out.dcmX.toFixed(4),
     gate: +out.gate.toFixed(3),
     loadRatio: +out.loadRatio.toFixed(3),
+    hipFzBoost: +hipFzBoost.toFixed(1),
+    hipCopZ,
     copMargin: +out.copMargin.toFixed(4),
     supportMargin: +out.supportMargin.toFixed(3),
     dcmGate: +dcmGate.toFixed(2), xMargin: +xMargin.toFixed(3),

@@ -151,6 +151,10 @@ const pick = () => {
     })) ?? null,
     stage1: st1 ? { fzL: +(st1.fzL ?? 0).toFixed(0), fzR: +(st1.fzR ?? 0).toFixed(0), copL: +((st1.copL ?? 0) * 100).toFixed(2), copR: +((st1.copR ?? 0) * 100).toFixed(2), ok: st1.feasible } : null,
     stage2: st2 ? { comX: +((st2.comX ?? 0) * 100).toFixed(2), comZ: +((st2.comZ ?? 0) * 100).toFixed(2), trunkP: +((st2.trunkPitch ?? 0) * 57.3).toFixed(0), trunkR: +((st2.trunkRoll ?? 0) * 57.3).toFixed(0) } : null,
+    hipBalance: g.__SQC_HIP_BALANCE ?? null,
+    hipLevel: g.__SQC_STAGE2_HIP_LEVEL ?? null,
+    riseGate: g.__SQC_RISE_GATE ?? null,
+    hipPolicy: g.__SQC_HIP_POLICY ?? null,
     budget: bud ? {
       l: bud.l ? { lock: +(bud.l.footLockReserve ?? 0).toFixed(0), sup: +(bud.l.alloc?.support ?? 0).toFixed(0), cmd: +(bud.l.ankleCmd ?? 0).toFixed(0), cap: +(bud.l.remainCap ?? 0).toFixed(0) } : null,
       r: bud.r ? { lock: +(bud.r.footLockReserve ?? 0).toFixed(0), sup: +(bud.r.alloc?.support ?? 0).toFixed(0), cmd: +(bud.r.ankleCmd ?? 0).toFixed(0), cap: +(bud.r.remainCap ?? 0).toFixed(0) } : null,
@@ -216,6 +220,18 @@ while (Date.now() - start < DURATION) {
     if (s.anklePd) console.log(`AP W=${wall.toFixed(2)} ${JSON.stringify(s.anklePd)}`);
     if (s.pdCmd) console.log(`PD W=${wall.toFixed(2)} footL=${JSON.stringify(s.pdCmd['foot_l/2'])} footR=${JSON.stringify(s.pdCmd['foot_r/2'])}`);
     if (s.cmdRate) console.log(`RATE W=${wall.toFixed(2)} ${JSON.stringify(s.cmdRate)}`);
+    if (s.hipBalance) {
+      const h = s.hipBalance;
+      console.log(`HBAL W=${wall.toFixed(2)} t=${s.t.toFixed(2)} ${JSON.stringify({
+        valid: h.valid, strategy: h.strategy, reason: h.reason, stance: h.stanceSide,
+        rollRaw: h.frameRollError, rollDev: h.rollDeviation, rollVel: h.pelvisRollVel,
+        loadL: h.loadL, loadR: h.loadR, asym: h.loadAsym, unloaded: h.unloadedSide, trend: h.trendelenburg,
+        xcomZ: h.xcomZErr, copM: h.copMarginNorm, demL: h.demandVsReserveL, demR: h.demandVsReserveR,
+        inten: h.hipStrategy, bias: h.hipBias, biasL: h.hipBiasL, biasR: h.hipBiasR, auth: h.authority,
+      })}`);
+    }
+    if (s.riseGate) console.log(`GATE W=${wall.toFixed(2)} ${JSON.stringify(s.riseGate)}`);
+    if (s.hipLevel) console.log(`HLEV W=${wall.toFixed(2)} ${JSON.stringify(s.hipLevel)}`);
     if (s.dyn1) console.log(`DYN W=${wall.toFixed(2)} ${JSON.stringify(s.dyn1)}`);
     if (s.wb) console.log(`WB W=${wall.toFixed(2)} ${JSON.stringify(s.wb)}`);
     console.log(`AX W=${wall.toFixed(2)} t=${s.t.toFixed(2)} hip1=${JSON.stringify(s.hip1d)} knee1=${JSON.stringify(s.knee1d)} foot1=${JSON.stringify(s.foot1d)}`);

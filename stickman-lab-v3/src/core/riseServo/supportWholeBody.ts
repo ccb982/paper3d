@@ -11,6 +11,7 @@ export interface WholeBodySupportCommand {
   footL: number;
   footR: number;
   trunk: [number, number, number];
+  trunkAxes: Record<string, [number, number, number]>;
   fzTotal: number;
   copX: number;
   copZ: number;
@@ -43,7 +44,7 @@ const activeFoot = (f: Stage0State['feet'][number]): boolean =>
 export function buildWholeBodySupport(w: World, st: Stage0State, target: SupportTarget): WholeBodySupportCommand {
   const empty: WholeBodySupportCommand = {
     hipL: 0, hipR: 0, kneeL: 0, kneeR: 0, footL: 0, footR: 0,
-    trunk: [0, 0, 0], fzTotal: 0, copX: 0, copZ: 0, qpResidual: 0,
+    trunk: [0, 0, 0], trunkAxes: {}, fzTotal: 0, copX: 0, copZ: 0, qpResidual: 0,
     residualF: [0, 0, 0], residualM: [0, 0, 0], contacts: [], valid: false, reason: 'inactive',
   };
   const feet = st.feet.filter(activeFoot);
@@ -58,7 +59,11 @@ export function buildWholeBodySupport(w: World, st: Stage0State, target: Support
   // demand as total: once the feet unload, measured acceleration collapses and
   // the "required" support goes to ~143N while the body is falling.
   const dynamicTotal = num('SQC_STAGE1B_WB_DYNAMIC', 0) !== 0;
-  const totalFz = dynamicTotal ? Math.max(0, demand.fy) : Math.max(1, w.sk.massTotal * 9.81);
+  const useTargetFz = num('SQC_STAGE1C_TARGET_FZ', 0) !== 0;
+  const targetFz = Math.max(0, target.fzL) + Math.max(0, target.fzR);
+  const totalFz = dynamicTotal
+    ? Math.max(0, demand.fy)
+    : (useTargetFz && targetFz > 1 ? targetFz : Math.max(1, w.sk.massTotal * 9.81));
   if (!(totalFz > 1)) return { ...empty, reason: 'fz' };
   // Keep Stage1 CoP intent for distribution, but total normal force comes from
   // whole-body demand so the support ID is force-balanced.
@@ -133,13 +138,20 @@ export function buildWholeBodySupport(w: World, st: Stage0State, target: Support
     return { ...empty, fzTotal: totalFz, copX, copZ, qpResidual, contacts: dbgContacts, reason: 'qp' };
   }
 
-  const wb = computeWholeBodySupportID(w, contacts);
+  const dynamicId = num('SQC_STAGE1C_DYNAMIC', 0) !== 0;
+  const wb = computeWholeBodySupportID(w, contacts, { dynamic: dynamicId });
   const t = (name: string): number => wb.byName.get(name)?.torque ?? 0;
+  const trunkAxes: Record<string, [number, number, number]> = {};
+  for (const n of ['spine1', 'spine2', 'spine3', 'neck'] as const) {
+    const ax = wb.byNameAxes.get(n);
+    if (ax) trunkAxes[n] = [-ax[0]!, -ax[1]!, -ax[2]!];
+  }
   return {
     hipL: t('hip_l'), hipR: t('hip_r'),
     kneeL: t('knee_l'), kneeR: t('knee_r'),
     footL: t('foot_l'), footR: t('foot_r'),
     trunk: [t('spine1'), t('spine2'), t('spine3')],
+    trunkAxes,
     fzTotal: totalFz, copX, copZ, qpResidual,
     residualF: [wb.residualForce.x, wb.residualForce.y, wb.residualForce.z],
     residualM: [wb.residualMoment.x, wb.residualMoment.y, wb.residualMoment.z],

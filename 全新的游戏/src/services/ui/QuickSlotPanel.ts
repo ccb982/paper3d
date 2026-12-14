@@ -39,7 +39,6 @@ const FONT = `"Microsoft YaHei",sans-serif`;
 interface RowView {
   el: HTMLDivElement;
   iconBox: HTMLDivElement;
-  keyEl: HTMLSpanElement;
   nameEl: HTMLSpanElement;
   tagEl: HTMLSpanElement;
   countEl: HTMLSpanElement;
@@ -61,10 +60,10 @@ export class QuickSlotPanel {
       'pointer-events:auto',
     ].join(';');
 
-    // ★ 标题条：先说清"这栏是干嘛的 + 按什么键"
+    // ★ 标题条：标题 + 键帽 1-6（"按什么键"直接用键帽画出来，而不是写"1-6"）
     const head = document.createElement('div');
     head.style.cssText = [
-      'display:flex', 'align-items:baseline', `gap:${px(6)}`,
+      'display:flex', 'align-items:center', `gap:${px(5)}`,
       `padding:0 0 0 ${px(3)}`, `font-family:${FONT}`,
     ].join(';');
     const title = document.createElement('span');
@@ -72,23 +71,44 @@ export class QuickSlotPanel {
     title.style.cssText =
       `font-size:${px(12)};font-weight:bold;color:#ffd87a;letter-spacing:${px(2)};`
       + 'text-shadow:0 1px 3px rgba(0,0,0,.85);';
+    head.appendChild(title);
+    const keys = document.createElement('span');
+    keys.style.cssText = 'display:inline-flex;align-items:center;gap:2px;flex:none;';
+    for (let i = 1; i <= QUICK_SLOT_TOTAL; i++) keys.appendChild(this.buildKeycap(String(i), true));
+    head.appendChild(keys);
     const hint = document.createElement('span');
-    hint.textContent = '点击 / 数字键 1-6 切换 · 滚轮换弹';
+    hint.textContent = '切换弹药（点击格子也行）';
     hint.style.cssText =
       `font-size:${px(9)};color:#ffffff;letter-spacing:${px(1)};`
       + 'text-shadow:0 1px 3px rgba(0,0,0,.9),0 0 6px rgba(0,0,0,.6);';
-    head.append(title, hint);
+    head.appendChild(hint);
     this.root.appendChild(head);
 
-    // ★ 操作提示：选中之后"怎么用"（放上方、白字）
-    const useHint = document.createElement('div');
-    useHint.textContent = '左键 使用 / 发射 · 右键 取消使用';
-    useHint.style.cssText = [
-      `font-family:${FONT}`, `font-size:${px(9)}`, `padding-left:${px(3)}`,
-      'color:#ffffff', 'letter-spacing:1px',
+    // ★ 操作提示：SVG 鼠标（左键 / 滚轮 / 右键 = 棕黄色）+ 对应说明
+    const useRow = document.createElement('div');
+    useRow.style.cssText = [
+      'display:flex', 'align-items:center', `gap:${px(6)}`,
+      `padding:${px(2)} 0 0 ${px(3)}`, `font-family:${FONT}`,
+      `font-size:${px(9)}`, 'letter-spacing:1px',
       'text-shadow:0 1px 3px rgba(0,0,0,.9),0 0 6px rgba(0,0,0,.6)',
     ].join(';');
-    this.root.appendChild(useHint);
+    useRow.appendChild(this.buildMouseIcon());
+    const mouseText = document.createElement('div');
+    mouseText.style.cssText = 'display:flex;flex-direction:column;gap:1px;line-height:1.25;';
+    const line = (parts: [string, boolean][]) => {
+      const el = document.createElement('div');
+      for (const [text, gold] of parts) {
+        const s = document.createElement('span');
+        s.textContent = text;
+        s.style.color = gold ? '#e8b258' : '#ffffff';
+        el.appendChild(s);
+      }
+      return el;
+    };
+    mouseText.appendChild(line([['左键', true], [' 使用 / 发射', false]]));
+    mouseText.appendChild(line([['滚轮', true], [' 换弹 · ', false], ['右键', true], [' 取消使用', false]]));
+    useRow.appendChild(mouseText);
+    this.root.appendChild(useRow);
 
     // 6 格：列优先两列 × 三行
     const grid = document.createElement('div');
@@ -155,6 +175,45 @@ export class QuickSlotPanel {
     }
   }
 
+  /** ★ 键帽：白键面 + 渐变 + 下缘厚度 + 内高光，做成"键盘按键"的样子 */
+  private buildKeycap(label: string, small = false): HTMLSpanElement {
+    const el = document.createElement('span');
+    el.textContent = label;
+    el.style.cssText = [
+      'flex:none', `min-width:${px(small ? 14 : 17)}`, `height:${px(small ? 14 : 16)}`,
+      'display:inline-flex', 'align-items:center', 'justify-content:center',
+      'padding:0 2px', 'box-sizing:border-box',
+      'background:linear-gradient(180deg,#ffffff 0%,#e8ecf1 52%,#ccd3db 100%)',
+      'border:1px solid #9ea7b1',
+      `border-bottom:${px(2)} solid #7b858f`,
+      `border-radius:${px(3)}`,
+      'box-shadow:0 1px 2px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.95)',
+      'color:#1b222b',
+      `font:bold ${px(small ? 9 : 10)}/${px(small ? 11 : 13)} ${FONT}`,
+      'text-shadow:0 1px 0 rgba(255,255,255,.9)',
+    ].join(';');
+    return el;
+  }
+
+  /** ★ SVG 鼠标：左键 / 滚轮 / 右键涂成棕黄色（对应这三个操作） */
+  private buildMouseIcon(): HTMLSpanElement {
+    const wrap = document.createElement('span');
+    wrap.style.cssText =
+      `flex:none;display:inline-flex;width:${px(17)};height:${px(24)};`
+      + 'filter:drop-shadow(0 1px 2px rgba(0,0,0,.75));';
+    wrap.innerHTML = `
+      <svg width="100%" height="100%" viewBox="0 0 24 34" preserveAspectRatio="xMidYMid meet">
+        <path d="M12 1.6c6 0 9.4 3.8 9.4 9v13.2c0 5.2-3.4 9-9.4 9s-9.4-3.8-9.4-9V10.6c0-5.2 3.4-9 9.4-9z"
+              fill="#10151c" stroke="#e9edf2" stroke-width="1.5"/>
+        <path d="M12 2.5c-5.3 0-8.2 3.3-8.2 8.1v5H12V2.5z" fill="#c08a2e"/>
+        <path d="M12 2.5c5.3 0 8.2 3.3 8.2 8.1v5H12V2.5z" fill="#c08a2e"/>
+        <rect x="10.4" y="4.8" width="3.2" height="7.4" rx="1.6"
+              fill="#8a5d12" stroke="#f4d9a2" stroke-width="0.9"/>
+        <path d="M12 2.5v12.9M3.8 15.4h16.4" stroke="#e9edf2" stroke-width="1.1"/>
+      </svg>`;
+    return wrap;
+  }
+
   private buildRow(index: number): RowView {
     const el = document.createElement('div');
     el.style.cssText = [
@@ -175,23 +234,8 @@ export class QuickSlotPanel {
     ].join(';');
     el.appendChild(iconBox);
 
-    // ★ 键帽（1-6）：做成"键盘按键"的样子（白色键面 + 渐变 + 下缘厚度 + 内高光）
-    const keyEl = document.createElement('span');
-    keyEl.textContent = String(index + 1);
-    keyEl.style.cssText = [
-      'flex:none', `min-width:${px(17)}`, `height:${px(16)}`,
-      'display:inline-flex', 'align-items:center', 'justify-content:center',
-      'padding:0 2px', 'box-sizing:border-box',
-      'background:linear-gradient(180deg,#ffffff 0%,#e8ecf1 52%,#ccd3db 100%)',
-      'border:1px solid #9ea7b1',
-      `border-bottom:${px(2)} solid #7b858f`,
-      `border-radius:${px(3)}`,
-      'box-shadow:0 1px 2px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.95)',
-      'color:#1b222b',
-      `font:bold ${px(10)}/${px(13)} ${FONT}`,
-      'text-shadow:0 1px 0 rgba(255,255,255,.9)',
-    ].join(';');
-    el.appendChild(keyEl);
+    // ★ 键帽（1-6）
+    el.appendChild(this.buildKeycap(String(index + 1)));
 
     // 名称 + "装填中"标签
     const nameWrap = document.createElement('div');
@@ -229,7 +273,7 @@ export class QuickSlotPanel {
 
     el.title = `数字键 ${index + 1} 切换（同一格再按一次 = 回基础子弹）`;
     el.addEventListener('click', () => this.onSelect?.(index + 1));
-    return { el, iconBox, keyEl, nameEl, tagEl, countEl, iconId: '\u0000' };
+    return { el, iconBox, nameEl, tagEl, countEl, iconId: '\u0000' };
   }
 
   dispose(): void {

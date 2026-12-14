@@ -58,6 +58,7 @@ export class RiseCommand implements LowerBodyCommand {
 
   reset(): void {
     (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE = 0;
+    (globalThis as { __SQC_HIP_BALANCE?: unknown }).__SQC_HIP_BALANCE = undefined;
     this.t = 0;
     this.qRef.fill(0);
     this.tauGravity.fill(0);
@@ -98,6 +99,7 @@ export class RiseCommand implements LowerBodyCommand {
         if (i >= 0) owned.push(i);
       }
       session = beginRiseSession(ctx.world, owned);
+      (globalThis as { __SQC_HIP_BALANCE?: unknown }).__SQC_HIP_BALANCE = undefined;
       const rec = getPreviousStepReceipt(ctx.world);
       if (rec) {
         session.hReceiptStep = rec.stamp.stepId;
@@ -249,6 +251,22 @@ export class RiseCommand implements LowerBodyCommand {
       motionScale = Math.min(copScale, fricScale, momScale, ancScale);
     }
     const motionScaleOn = num('SQR_RISE_MOTION_SCALE', 1) !== 0;
+    const hb = (globalThis as { __SQC_HIP_BALANCE?: {
+      valid?: boolean; strategy?: string; hipStrategy?: number; hipBias?: number; authority?: number;
+    } }).__SQC_HIP_BALANCE;
+    const hipGateOn = num('SQR_RISE_HIP_BALANCE_GATE', 0) !== 0;
+    let hipScale = 1;
+    if (hipGateOn && hb && hb.valid) {
+      const inten = Math.max(0, Math.min(1, Number(hb.hipStrategy) || 0));
+      const gateMin = Math.max(0.05, Math.min(1, Math.abs(num('SQR_RISE_HIP_BALANCE_GATE_MIN', 0.15))));
+      const gateK = Math.max(0, Math.min(1, Math.abs(num('SQR_RISE_HIP_BALANCE_GATE_K', 0.85))));
+      const gateAnkle = Math.max(0.05, Math.min(1, Math.abs(num('SQR_RISE_HIP_BALANCE_GATE_ANKLE', 0.70))));
+      const gateFail = Math.max(0.05, Math.min(1, Math.abs(num('SQR_RISE_HIP_BALANCE_GATE_FAIL', 0.15))));
+      if (hb.strategy === 'hip') hipScale = Math.max(gateMin, 1 - gateK * inten);
+      else if (hb.strategy === 'fail') hipScale = gateFail;
+      else if (hb.strategy === 'ankle') hipScale = gateAnkle;
+      motionScale = Math.min(motionScale, hipScale);
+    }
     if (canAdvance) this.t += ctx.dt * (motionScaleOn ? motionScale : 1);
     (globalThis as { __SQC_RISE_GATE?: unknown }).__SQC_RISE_GATE = {
       t: +ctx.world.clock.toFixed(3), fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0),
@@ -256,6 +274,7 @@ export class RiseCommand implements LowerBodyCommand {
       gripOk: gripOk ? 1 : 0, supportOk: supportOk ? 1 : 0, stageFeasible: stageFeasible ? 1 : 0, wait: waitSupport ? 1 : 0,
       stage1Fresh: stage1Fresh ? 1 : 0, execOk: execOk ? 1 : 0, marginOk: marginOk ? 1 : 0,
       motionAllowed: canAdvance ? 1 : 0, motionScale: +motionScale.toFixed(3),
+      hipScale: +hipScale.toFixed(3), hipStrategy: hb?.strategy ?? '-',
       riseT: +this.t.toFixed(3),
     };
     // 启动和过程走同一条路径：t=0 时 p=1、blend=0，qRef=q0，输出就是交接帧。

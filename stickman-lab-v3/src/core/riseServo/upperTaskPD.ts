@@ -40,9 +40,6 @@ export class UpperTaskPD {
     const riseActive = (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE === 1;
     const useHandBase = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQR_RISE_UPPER_HANDOFF_BASE ?? 0) !== 0;
     if (riseActive && !baseOnly && useHandBase) {
-      // Keep the handoff upper support as the feed-forward base. The measured
-      // upper load base alone was not holding the spine once the lower support
-      // changed; the H applied is the last physically verified equilibrium.
       const sess = getRiseSession(w);
       if (sess?.entryApplied?.length) {
         for (const n of UPPER) {
@@ -65,8 +62,8 @@ export class UpperTaskPD {
     const lp = clamp(num('SQC_UPPER_VEL_LP', 0.35), 0, 1);
     let vm = this.velLp.get(w);
     if (!vm) { vm = new Map(); this.velLp.set(w, vm); }
-    const torsoKp = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_TORSO_KP' : 'SQC_UPPER_TORSO_KP', riseActive ? 300 : 80));
-    const torsoKd = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_TORSO_KD' : 'SQC_UPPER_TORSO_KD', riseActive ? 70 : 45));
+    const torsoKp = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_TORSO_KP' : 'SQC_UPPER_TORSO_KP', riseActive ? 0 : 80));
+    const torsoKd = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_TORSO_KD' : 'SQC_UPPER_TORSO_KD', riseActive ? 0 : 45));
     const torsoCap = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_TORSO_CAP' : 'SQC_UPPER_TORSO_CAP', riseActive ? 160 : 60));
     const torsoW: Record<string, number> = {
       spine1: Math.abs(num('SQC_UPPER_TORSO_W1', 0.40)),
@@ -85,7 +82,11 @@ export class UpperTaskPD {
       qTargetTorso += cmd.targets.get(i) ?? w.body.dofs[i]!.angle;
     }
     const torsoErr = qTargetTorso - qTorso;
-    const torsoTorque = clamp(torsoKp * torsoErr - torsoKd * qdTorso, -torsoCap, torsoCap) * cmd.ramp;
+    // Rise uses per-joint spine PD only; do not also apply a total-sum torso
+    // PD to the same spine joints (that would drive one joint/muscle twice).
+    const torsoTorque = riseActive
+      ? 0
+      : clamp(torsoKp * torsoErr - torsoKd * qdTorso, -torsoCap, torsoCap) * cmd.ramp;
     (globalThis as { __UPPER_DBG?: Record<string, number> }).__UPPER_DBG = {
       torsoAngle: qTorso, torsoVel: qdTorso, torsoTarget: qTargetTorso, torsoErr, torsoTorque,
     };
@@ -94,68 +95,81 @@ export class UpperTaskPD {
         const i = w.body.dofByName(n, ax);
         if (i < 0) continue;
         const d = w.body.dofs[i]!;
-        const baseScale = Math.max(0, envN('SQC_UPPER_BASE_SCALE', 1));
+        const baseScale = Math.max(0, envN(riseActive ? 'SQR_RISE_UPPER_BASE_SCALE' : 'SQC_UPPER_BASE_SCALE', 1));
         const sagAct = ax === 2 ? Math.max(0, envN('SQC_UPPER_SAG_ACT_SCALE', 1)) : 1;
         const base = clamp(cmd.base.get(i) ?? 0, -d.tauMax, d.tauMax) * baseScale * sagAct;
         const baseOn = envN('SQC_UPPER_BASE_ON', 1) !== 0;
         const spinePairOn = n !== 'neck' && envN('SQC_SPINE_PAIR', 0) === 1 && (ax === 0 || envN('SQC_SPINE_PAIR_ALL', 0) === 1);
-        if (baseOn && base !== 0 && !spinePairOn) {
-          propose({ dof: i, kind: 'ext', pri: PRI.servo, channel: 'support', tau: base, src: 'stage1.upperBase' });
-        }
-        if (baseOnly) continue;
-        if (spinePairOn) {
-          const target0 = cmd.targets.get(i) ?? d.angle;
-          const cfg: JointConfig = {
-            inertia: Math.max(0.02, d.inertia), jointDamping: envN('SQC_SPINE_DAMP', 0),
-            ref: target0, base, co: envN('SQC_SPINE_CO', 0.15), kp: kp, kd: kd, compression: 1,
-            params: spineParams(Math.abs(num('SQC_SPINE_CAP', 120))),
-          };
-          const m = spinePair(w, `${n}:${ax}`).step(d.angle, d.vel, w.dt, cfg);
-          if (Math.abs(m.torque) > 1e-6) {
-            propose({ dof: i, kind: 'ext', pri: PRI.servo, channel: 'support', tau: m.torque, src: 'stage2.spinePair' });
+        const target = cmd.targets.get(i) ?? d.angle;
+        const e = target - d.angle;
+        let right = 0;
+        let muscleTorque = 0;
+        let muscleA = 0;
+        let muscleB = 0;
+
+        if (baseOnly) {
+          if (baseOn && base !== 0) {
+            propose({ dof: i, kind: 'ext', pri: PRI.servo, channel: 'active', tau: base, src: 'stage2.upperRighting' });
           }
           continue;
         }
-        const v0 = vm.get(i) ?? d.vel;
-        const v = v0 + (d.vel - v0) * lp;
-        vm.set(i, v);
-        const target = cmd.targets.get(i) ?? d.angle;
-        const e = target - d.angle;
-        const useKp = ax === 2 ? kp : kpLat;
-        const useKd = ax === 2 ? kdSag : kdLat;
-        const useCap = ax === 2 ? cap : capLat;
-        let right = 0;
-        if (ax === 2 && n !== 'neck') {
-          right = (torsoTorque * (torsoW[n] ?? 0)) / wSum;
-          // The torso-sum PD only sees the sum of the three spine angles; the
-          // individual joints can drift in opposite directions with a near-zero
-          // sum. Add a per-joint PD toward the same target so the spine shape is
-          // actually controlled (soft, capped).
-          const jKp = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_JOINT_KP' : 'SQC_UPPER_JOINT_KP', riseActive ? 150 : 0));
-          const jKd = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_JOINT_KD' : 'SQC_UPPER_JOINT_KD', 12));
-          const jCap = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_JOINT_CAP' : 'SQC_UPPER_JOINT_CAP', riseActive ? 100 : 0));
-          if (jKp > 0) {
-            right += clamp(jKp * e - jKd * v, -jCap, jCap);
-          }
-        } else if (ax === 2 && n === 'neck') {
-          right = clamp(Math.abs(num('SQC_UPPER_NECK_KP', 40)) * e - Math.abs(num('SQC_UPPER_NECK_KD', 6)) * v, -cap, cap) * cmd.ramp;
+
+        if (spinePairOn) {
+          const cfg: JointConfig = {
+            inertia: Math.max(0.02, d.inertia), jointDamping: envN('SQC_SPINE_DAMP', 0),
+            ref: target, base, co: envN('SQC_SPINE_CO', 0.15), kp: kp, kd: kd, compression: 1,
+            params: spineParams(Math.abs(num('SQC_SPINE_CAP', 120))),
+          };
+          const m = spinePair(w, `${n}:${ax}`).step(d.angle, d.vel, w.dt, cfg);
+          muscleTorque = m.torque;
+          muscleA = m.aA;
+          muscleB = m.aB;
         } else {
-          right = clamp(useKp * e - useKd * v, -useCap, useCap) * cmd.ramp * sagAct;
+          const v0 = vm.get(i) ?? d.vel;
+          const v = v0 + (d.vel - v0) * lp;
+          vm.set(i, v);
+          const useKp = ax === 2 ? kp : kpLat;
+          const useKd = ax === 2 ? kdSag : kdLat;
+          const useCap = ax === 2 ? cap : capLat;
+          if (ax === 2 && n !== 'neck') {
+            right = (torsoTorque * (torsoW[n] ?? 0)) / wSum;
+            const jKp = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_JOINT_KP' : 'SQC_UPPER_JOINT_KP', riseActive ? 150 : 0));
+            const jKd = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_JOINT_KD' : 'SQC_UPPER_JOINT_KD', 12));
+            const jCap = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_JOINT_CAP' : 'SQC_UPPER_JOINT_CAP', riseActive ? 100 : 0));
+            if (jKp > 0) {
+              const jSign = num('SQR_RISE_UPPER_JOINT_SIGN', 1) >= 0 ? 1 : -1;
+              right += jSign * clamp(jKp * e - jKd * v, -jCap, jCap);
+            }
+          } else if (ax === 2 && n === 'neck') {
+            right = clamp(Math.abs(num('SQC_UPPER_NECK_KP', 40)) * e - Math.abs(num('SQC_UPPER_NECK_KD', 6)) * v, -cap, cap) * cmd.ramp;
+          } else {
+            right = clamp(useKp * e - useKd * v, -useCap, useCap) * cmd.ramp * sagAct;
+          }
+          if (n === 'spine1' && ax === 2) {
+            const maxDef = Math.abs(num('SQC_UPPER_H_MAXDEF', 0.12));
+            let hCorr = cmd.hCorr * Math.abs(num('SQC_UPPER_H_PD_SCALE', 0.2));
+            if (hCorr * (d.angle - target) > 0 && Math.abs(d.angle - target) >= maxDef) hCorr = 0;
+            right = clamp(right + hCorr, -d.tauMax, d.tauMax);
+          }
         }
-        if (n === 'spine1' && ax === 2) {
-          const maxDef = Math.abs(num('SQC_UPPER_H_MAXDEF', 0.12));
-          let hCorr = cmd.hCorr * Math.abs(num('SQC_UPPER_H_PD_SCALE', 0.2));
-          if (hCorr * (d.angle - target) > 0 && Math.abs(d.angle - target) >= maxDef) hCorr = 0;
-          right = clamp(right + hCorr, -d.tauMax, d.tauMax);
-        }
-        if (right !== 0) {
-          propose({ dof: i, kind: 'ext', pri: PRI.servo, channel: 'active', tau: right, src: 'stage2.upperRighting' });
+
+        // Single internal writer per axis: Stage1 feedforward + back-muscle
+        // model (when enabled) + per-joint PD are combined here and emitted as
+        // one proposal. No stage1.upperBase / stage2.upperRighting /
+        // stage2.spinePair race or cancellation.
+        const baseOut = baseOn ? base : 0;
+        const tau = spinePairOn ? muscleTorque : baseOut + right;
+        const hasProposal = spinePairOn ? Math.abs(tau) > 1e-6 : (baseOut !== 0 || right !== 0);
+        if (hasProposal) {
+          propose({ dof: i, kind: 'ext', pri: PRI.servo, channel: 'active', tau, src: 'stage2.upperRighting' });
         }
         {
           const g = globalThis as { __SQC_UPPER_TORQUE?: Record<string, unknown> };
           g.__SQC_UPPER_TORQUE = g.__SQC_UPPER_TORQUE ?? {};
           g.__SQC_UPPER_TORQUE[`${n}/${ax}`] = {
-            base: +base.toFixed(1), right: +right.toFixed(1), torso: +torsoTorque.toFixed(1),
+            base: +base.toFixed(1), right: +right.toFixed(1), muscle: +muscleTorque.toFixed(1),
+            tau: +tau.toFixed(1), torso: +torsoTorque.toFixed(1),
+            aA: +muscleA.toFixed(3), aB: +muscleB.toFixed(3),
             e: +e.toFixed(4), tgt: +target.toFixed(4), q: +d.angle.toFixed(4),
           };
         }

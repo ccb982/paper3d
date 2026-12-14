@@ -30,7 +30,7 @@ import { sampleMotionAcceleration } from './motionAcceleration';
 import { computeMuscleDamping, computeSoftGate } from './muscleDamping';
 import { getMuscleImpedance } from './muscleImpedance';
 import { buildPdSupportFeedforward, emptyPdSupportFeedforward } from './pdSupportFeedforward';
-import { buildStage1B } from './stage1B';
+import { buildStage1B, type Stage1BCommand } from './stage1B';
 import { captureShankLeg, shankTwistError, shankTwistErrorSagittal, type ShankLegRef } from './shankIK';
 import { stage2PostureTarget } from './stage2IK';
 import { governStage2Ref } from './stage2RefGovernor';
@@ -664,7 +664,6 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       if (i >= 0) upperTargets.set(i, w.body.dofs[i]!.angle);
     }
   }
-  getUpperPd(w).step(w, { ...upperCmd, targets: upperTargets, ramp: stage1OwnTrunk ? 1 : (upperCmd.ramp ?? 1) });
   {
     const pick = (i: number): number | null => i >= 0 && Number.isFinite(w.body.dofs[i]!.angle) ? +w.body.dofs[i]!.angle.toFixed(4) : null;
     const tgt: Record<string, number> = {};
@@ -828,9 +827,13 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   const stage1 = stage1Frame(w, st0, w.sk.massTotal, fzBudget);
   const riseRefForStage1B = (globalThis as { __SQR_RISE_REF?: { qRef?: Float64Array; active?: number } }).__SQR_RISE_REF;
   const stage1QRef = riseRefForStage1B?.active === 1 && riseRefForStage1B.qRef ? riseRefForStage1B.qRef : st0.q;
-  const stage1Cmd = stage1.target.feasible
-    ? buildStage1B({ w, st: st0, target: stage1.target, plan: stage1.plan, qRef: stage1QRef })
-    : emptyPdSupportFeedforward();
+  const stage1Cmd = (stage1.target.feasible
+    ? buildStage1B({
+      w, st: st0, target: stage1.target, plan: stage1.plan, qRef: stage1QRef,
+      upperPd: getUpperPd(w), upperCmd, upperTargets,
+      upperRamp: stage1OwnTrunk ? 1 : (upperCmd.ramp ?? 1),
+    })
+    : emptyPdSupportFeedforward()) as Stage1BCommand;
   {
     const lt = (stage1Cmd as { lateralTau?: Array<{ dof: number; tau: number }> }).lateralTau;
     if (lt) {
@@ -852,19 +855,6 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     footL: stage1Cmd.footL[2], footR: stage1Cmd.footR[2],
     trunk: stage1Cmd.trunkFf,
   };
-  const riseTrunkActive = !!((globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD);
-  if (riseTrunkActive && stage1Cmd.valid) {
-    const trunkBase = new Map<number, number>();
-    for (let k = 0; k < 3; k++) {
-      const i = w.body.dofByName(`spine${k + 1}`, 2);
-      if (i >= 0) trunkBase.set(i, stage1Cmd.trunkFf[k]!);
-    }
-    // 复用现有 UpperTaskPD 的 baseOnly 通道，不新建 PD。
-    getUpperPd(w).step(w, { base: trunkBase, targets: upperTargets, hCorr: 0, ramp: 1 }, true);
-    (globalThis as { __SQC_RISE_TRUNK?: unknown }).__SQC_RISE_TRUNK = {
-      t: w.clock, trunk: stage1Cmd.trunkFf.map((v) => +v.toFixed(1)), via: 'UpperTaskPD.baseOnly',
-    };
-  }
   const useStage1 = stage1Cmd.valid;
   (globalThis as { __SQC_USE_STAGE1?: unknown }).__SQC_USE_STAGE1 = {
     valid: stage1Cmd.valid ? 1 : 0,
@@ -1358,9 +1348,12 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         // Retargeting to raw foot-anchor IK changes hip 1.705 -> 1.918 and makes
         // the support torque fight the posture target; keep that as opt-in only.
         const useIkTarget = num('SQC_STAGE1_IK_TARGET', 1) !== 0;
-        const ikTarget = useIkTarget
-          ? (ikForVis ? ikForVis.hip2 : (Number.isFinite(refCmd.hip) ? refCmd.hip : q))
-          : (Number.isFinite(refCmd.hip) ? refCmd.hip : q);
+        const hipRefOn = num('SQC_STAGE1_IK_HIP_REF', 1) !== 0;
+        const ikTarget = hipRefOn && Number.isFinite(refCmd.hip)
+          ? refCmd.hip
+          : (useIkTarget
+            ? (ikForVis ? ikForVis.hip2 : (Number.isFinite(refCmd.hip) ? refCmd.hip : q))
+            : (Number.isFinite(refCmd.hip) ? refCmd.hip : q));
         hipPd.target = ikTarget;
         hipPd.kp = Math.abs(num(useIkTarget ? 'SQC_STAGE1_IK_HIP_KP' : 'SQR_STAGE1_HIP_PD_KP', useIkTarget ? 120 : num('SQC_HIP2_KP', 30)));
         hipPd.kd = Math.abs(num(useIkTarget ? 'SQC_STAGE1_IK_HIP_KD' : 'SQR_STAGE1_HIP_PD_KD', useIkTarget ? 12 : num('SQC_HIP2_KD', 2)));
