@@ -1,5 +1,5 @@
 import type { LowerBodyCommand, LowerBodyContext, LowerBodyOutput } from './lowerBody';
-import { baseTq } from '../servo/baseTable';
+import { baseTq, baseAng } from '../servo/baseTable';
 import { standLegTorque } from './standLegSupport';
 import { beginSupportCapture, endSupportCapture } from '../servo/supportClean';
 
@@ -8,23 +8,30 @@ export class StandCommand implements LowerBodyCommand {
   private readonly qRef: Float64Array;
   private readonly tauGravity: Float64Array;
   private readonly ff: Float64Array;
+  private readonly kp: Float64Array;
+  private readonly kd: Float64Array;
   private output: LowerBodyOutput | null = null;
 
   constructor(n: number) {
     this.qRef = new Float64Array(n);
     this.tauGravity = new Float64Array(n);
     this.ff = new Float64Array(n);
+    this.kp = new Float64Array(n).fill(Number.NaN);
+    this.kd = new Float64Array(n).fill(Number.NaN);
   }
 
   reset(): void {
     this.qRef.fill(0);
     this.tauGravity.fill(0);
     this.ff.fill(0);
+    this.kp.fill(Number.NaN);
+    this.kd.fill(Number.NaN);
     this.output = null;
   }
 
   step(ctx: LowerBodyContext): LowerBodyOutput {
     const body = ctx.world.body;
+    const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
     for (let i = 0; i < body.dofs.length; i++) {
       this.qRef[i] = body.dofs[i]!.angle;
       this.ff[i] = 0;
@@ -33,10 +40,13 @@ export class StandCommand implements LowerBodyCommand {
     for (let i = 0; i < body.dofs.length; i++) {
       const d = body.dofs[i]!;
       if (!/^(spine|neck)_/.test(d.name)) continue;
-      this.qRef[i] = ctx.upperOnly ? d.angle : 0;
+      this.qRef[i] = ctx.upperOnly ? d.angle : (baseAng(d.name, d.axis) ?? 0);
       this.tauGravity[i] = ctx.upperOnly ? 0 : baseTq(d.name, d.axis);
+      // Use the stand table's natural S-curve target and enough damping; a
+      // qRef=0 PD after a deep squat overshoots and looks like a stiff zombie.
+      this.kp[i] = ctx.upperOnly ? 0 : Math.abs(Number(env.SQC_STAND_UPPER_KP ?? 120));
+      this.kd[i] = ctx.upperOnly ? 0 : Math.abs(Number(env.SQC_STAND_UPPER_KD ?? 60));
     }
-    const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
     const li = body.indexByKey.get('foot_l') ?? -1;
     const ri = body.indexByKey.get('foot_r') ?? -1;
     const lp = li >= 0 ? body.bodies[li]!.translation() : { x: 0, z: 0 };
@@ -81,6 +91,8 @@ export class StandCommand implements LowerBodyCommand {
       qRef: this.qRef,
       tauGravity: this.tauGravity,
       ff: this.ff,
+      kp: this.kp,
+      kd: this.kd,
       support: ctx.world.perception.support,
       mode: this.id,
     };

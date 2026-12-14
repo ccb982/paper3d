@@ -1,6 +1,7 @@
 import type { World } from '../world';
 import type { LowerBodyOutput } from './lowerBody';
 import { baseState } from '../servo/baseTable';
+import { getRiseSession } from '../riseServo/riseSession';
 
 const isLower = (name: string): boolean => /^(hip|knee|foot|ankle)_/.test(name);
 
@@ -9,7 +10,11 @@ export function computeLowerBodyPDTorques(w: World, out: LowerBodyOutput): Float
   const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
   const stage1Use = (globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1;
   const riseActive = !!((globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD);
-  const skipStage1Owned = stage1Use && riseActive && String(env.SQR_RISE_STAGE1_SKIP_DIRECT ?? '1') !== '0';
+  // Ownership is the live RiseSession, not stale debug globals. After C the
+  // session is ended, so the stand command's upper qRef=0 PD must actually run;
+  // otherwise the body stays folded forward like a zombie.
+  const riseSessionActive = getRiseSession(w)?.active === true;
+  const skipStage1Owned = riseSessionActive && String(env.SQR_RISE_STAGE1_SKIP_DIRECT ?? '1') !== '0';
   for (let i = 0; i < w.body.dofs.length; i++) {
     const d = w.body.dofs[i]!;
     if (!isLower(d.name) && !/^(spine|neck|shoulder)_/.test(d.name) || d.engineMotor) continue;
