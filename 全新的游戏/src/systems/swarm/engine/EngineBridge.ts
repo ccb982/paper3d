@@ -79,6 +79,10 @@ export interface LiveView {
   stuckR?(uid: number): number | undefined;
   /** ★ 发令门：该目标从该队出发真的可达吗（只认可达点，不然接令后必站桩；缺省=不校验）。 */
   canReach?(squadId: number, x: number, z: number): boolean;
+  /** ★ 批量可达（用户定 2026-12-14）：一个起点 × 多个候选点 → 一次 BFS 铺开，
+   *  逐点 O(1)。选点热循环（舰旁/游荡/前进）本该整批问，逐点 A* 会顶出秒级卡顿。
+   *  缺省 → 回落 canReach 逐点问。 */
+  canReachBatch?(squadId: number, pts: readonly { x: number; z: number }[]): boolean[];
   /** 计时销毁/卡死回收落地 */
   retire?(uid: number, why: string): boolean;
   /** 归一当日进度 0~1 */
@@ -294,33 +298,50 @@ export class EngineBridge {
     }
     const noAt = this.assaultNoSpot.get(squadId);
     if (noAt !== undefined && now - noAt < 2) return null;
+    // ★ 候选先收齐 → **一次批量可达**（原逐点 canReach = 最多 160 次点对点 A*，
+    //   不可达时每次都要扫完整连通域 → 单拍数秒；用户定 2026-12-14）
+    const cands: { x: number; z: number }[] = [];
     for (let r = 2; r <= 40; r += 2) {
       for (let k = 0; k < 8; k++) {
         const a = (k / 8) * Math.PI * 2;
         const qx = sx + Math.cos(a) * r, qz = sz + Math.sin(a) * r;
         if (this.live.blockedAt?.(qx, qz) ?? false) continue;
-        if (this.live.canReach && !this.live.canReach(squadId, qx, qz)) continue;
-        this.assaultSpot.set(squadId, { x: qx, z: qz, at: now });
-        this.assaultNoSpot.delete(squadId);
-        return { x: qx, z: qz };
+        cands.push({ x: qx, z: qz });
       }
+    }
+    const ok = this.reachAny(squadId, cands);
+    for (let i = 0; i < cands.length; i++) {
+      if (!ok[i]) continue;
+      const c = cands[i]!;
+      this.assaultSpot.set(squadId, { x: c.x, z: c.z, at: now });
+      this.assaultNoSpot.delete(squadId);
+      return { x: c.x, z: c.z };
     }
     this.assaultNoSpot.set(squadId, now);
     return null;   // 40m 内没有本队可达的点 → 交 ② 兜底（常规巡逻前进循环）
   }
 
+  /** ★ 批量可达（缺省 → 逐点 canReach；都没有 → 全放行） */
+  private reachAny(squadId: number, pts: readonly { x: number; z: number }[]): boolean[] {
+    if (this.live.canReachBatch) return this.live.canReachBatch(squadId, pts);
+    return pts.map((c) => (this.live.canReach ? this.live.canReach(squadId, c.x, c.z) : true));
+  }
+
   /** 下一段推进点：朝舰 PLAN_ADV 米（不越带缘）；可行性由队长核长/短寻路负责。 */
   /** ★ 游荡点：非保护近战到处游荡——绕舰 8 向大半径取**可达**点；未接/全不可达 → 退回朝舰推进 */
   private wanderPoint(sp: { x: number; z: number }, id: number): { x: number; z: number } | null {
-    if (!this.live.canReach) return this.advancePoint(sp, id);
+    if (!this.live.canReach && !this.live.canReachBatch) return this.advancePoint(sp, id);
     const ship = this.pos.ship() ?? this.pos.player();
     const base = ship ? Math.atan2(sp.z - ship.z, sp.x - ship.x) : 0;
     const dir = id % 2 === 0 ? 1 : -1, R = EngineBridge.PLAN_ROAM;
+    // ★ 8 个候选一次批量问（原逐点 A*）
+    const pts: { x: number; z: number }[] = [];
     for (let k = 1; k <= 8; k++) {
       const a = base + dir * k * (Math.PI / 4);
-      const x = sp.x + Math.cos(a) * R, z = sp.z + Math.sin(a) * R;
-      if (this.live.canReach(id, x, z)) return { x, z };
+      pts.push({ x: sp.x + Math.cos(a) * R, z: sp.z + Math.sin(a) * R });
     }
+    const ok = this.reachAny(id, pts);
+    for (let i = 0; i < pts.length; i++) if (ok[i]) return pts[i]!;
     return this.advancePoint(sp, id);
   }
 
@@ -335,14 +356,16 @@ export class EngineBridge {
     const step0 = Math.min(EngineBridge.PLAN_ADV, d - front);
     if (step0 <= 1) return null;
     const base = Math.atan2(dz, dx);
-    const reach = (x: number, z: number): boolean => !this.live.canReach || this.live.canReach(id, x, z);
+    // ★ 15 个候选一次批量问（原逐点 A*）
+    const pts: { x: number; z: number }[] = [];
     for (const k of [1, 0.6, 0.3]) {
       for (const a of [0, 0.45, -0.45, 0.9, -0.9]) {
         const s = step0 * k;
-        const x = sp.x + Math.cos(base + a) * s, z = sp.z + Math.sin(base + a) * s;
-        if (reach(x, z)) return { x, z };
+        pts.push({ x: sp.x + Math.cos(base + a) * s, z: sp.z + Math.sin(base + a) * s });
       }
     }
+    const ok = this.reachAny(id, pts);
+    for (let i = 0; i < pts.length; i++) if (ok[i]) return pts[i]!;
     return null;
   }
 

@@ -1030,6 +1030,18 @@ export class SwarmSystem {
     return this.reachable(lead.x, lead.z, x, z);
   }
 
+  /** ★ 批量可达（用户定 2026-12-14）：一个队长起点 × 多个候选终点 → **一次 BFS 铺开**
+   *  再逐点 O(1) 取结果。发令门选点（舰旁/游荡/前进）原来是逐点 A*，不可达时还要扫完
+   *  整个连通域，单拍数百次全表搜索会把引擎拍顶到数秒。 */
+  reachBatchFrom(id: number, pts: readonly { x: number; z: number }[]): boolean[] {
+    const out: boolean[] = [];
+    const sq = this.squads.get(id);
+    const lead = sq?.members.get(sq.leaderUid);
+    if (!lead) { for (let i = 0; i < pts.length; i++) out.push(false); return out; }
+    this.nav.feas.reachBatch(lead.x, lead.z, pts, out);
+    return out;
+  }
+
   /** ★ 有向可达（表图 BFS；可绕障）——**blocked 才拒绝；表外无法裁决 → 放行**（用户定 2026-09-29：不用 LOS） */
   reachable(ax: number, az: number, bx: number, bz: number): boolean {
     const out: { x: number; z: number }[] = [];

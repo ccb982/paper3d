@@ -42,6 +42,8 @@ import { EnemyBase } from '../entity/EnemyBase';
 import type { AllyBase, AllyWorldPort } from '../entity/ally/AllyBase';
 import { DroneAlly } from '../entity/ally/DroneAlly';
 import { SentinelAlly } from '../entity/ally/SentinelAlly';
+import { TurretAlly, TURRET_CONFIG, TURRET_MERGED_HP_SCALE, type TurretKind } from '../entity/turret/TurretAlly';
+import { TurretImpactFx } from '../services/fx/TurretImpactFx';
 import { buildEnemyTargetCandidates } from './world/TargetCandidates';
 import { landingCamera, tryStartLandingShot, updateLandingShot, playerExitPoint } from './world/LandingCamera';
 import { setSimNow, simNow } from '../services/SimClock';
@@ -61,6 +63,8 @@ import {
   SENTINEL_SHOT_SPEED, SENTINEL_SHOT_LIFETIME, COVER_SHOT_SPEED,
   SENTINEL_IMPACT_MIN_DAMAGE, SENTINEL_IMPACT_ATK_RATIO, SENTINEL_MIN_DAMAGE, SENTINEL_ATK_RATIO,
   SENTINEL_MINE_RANGE, SENTINEL_WAKE_R, SENTINEL_MINE_SAMPLES, HEAL_PROC_MIN_HEAL,
+  TURRET_MERGE_R, TURRET_RECALL_R, TURRET_BULLET_WIDTH, TURRET_BULLET_SPEED, TURRET_BULLET_LIFETIME,
+  TURRET_MUZZLE_Y,
   interpCamPose, _camMat, _camEye, _camAt, _camUp, _arcV, type WorldModeEnterContext,
 } from './world/WorldConfig';
 export type { WorldModeEnterContext } from './world/WorldConfig';
@@ -473,6 +477,12 @@ export class WorldMode implements IGameMode {
   private droneAsset: Asset | FtxAsset | null = null;
   /** ★ 祖宗素材（站桩友军；缺省回退无人机素材，美术到位后只换路径） */
   private sentinelAsset: Asset | FtxAsset | null = null;
+  /** ★ 炮台素材（洗衣机+吹风机；帧 0 = 洗衣机 / 帧 1 = 吹风机） */
+  private turretAsset: FtxAsset | null = null;
+  /** ★ 炮台子弹池（紫色弹体；命中粉色特效；camp=ally，命中解析同玩家弹） */
+  private turretBullets: BulletManager | null = null;
+  /** ★ 炮台命中粉色特效（池化，纯程序化） */
+  private turretImpacts: TurretImpactFx | null = null;
   /** ★ 装备提供的友军每秒回血（黍姐的XX 等；refreshPlayerStats 汇总，无人机/祖宗每帧结算） */
   private allyRegen = 0;
   /** ★ 友军伤害减免（鱼生萌萌香等装备汇总；每帧覆盖到所有友军） */
@@ -1160,6 +1170,23 @@ export class WorldMode implements IGameMode {
       (payload) => this.combatSystem.resolveBulletHit(payload),
       { baseWidth: FIREBALL_BASE_WIDTH, flameDeform: true, smokeTrail: true },
     );
+    // ★ 炮台子弹池（2026-12-14 用户定调：紫色子弹 + 粉色命中特效）
+    //   · 弹体 = 程序化紫色光点（正方形纹理 → 世界尺寸 = baseWidth 见方）
+    //   · 不走全局命中图集（那是橙白爆炸）；命中粉色特效由 turretImpacts 自己播
+    //   · camp = ally：与玩家/友军同队互免（BulletEntity.onCollision 唯一真源）
+    this.turretBullets = new BulletManager(
+      this.entities, this.scene,
+      createSolidBulletAsset(64, 0.78, 0.9, 0.62), 24,
+      this.renderer,
+      [],
+      (payload) => {
+        // 命中点粉色光斑（地形 / 敌人 / 代理统一）
+        this.turretImpacts?.spawn(payload.point.x, payload.point.y, payload.point.z);
+        this.combatSystem.resolveBulletHit(payload);
+      },
+      { baseWidth: TURRET_BULLET_WIDTH },
+    );
+    this.turretImpacts = new TurretImpactFx(this.scene);
     // ★ 击中特效：进战场预热图集 + 出击天数变了换一组（详见 HitFxWarmup）
     ensureHitFxForDay(renderManager.fxRuntime, ctx.hitEffectAsset?.hitEffects ?? [], ctx.session.meta.day);
 
@@ -1194,7 +1221,7 @@ export class WorldMode implements IGameMode {
       vis: () => this.vis,           // ★ 统一可见性（锁定/命中/批量渲染同源）
       bullets: this.bullets,
       // ★ 全部子弹池（地形兜底扫掠用；玩家/友军/敌方弹走同一条判据）
-      allBulletPools: [this.bullets, this.enemyBullets, this.enemyBolts],
+      allBulletPools: [this.bullets, this.enemyBullets, this.enemyBolts, this.turretBullets],
       chunks: this.chunks,
       spawnSentinelAt: (x, z) => this.spawnSentinelAt(x, z),
       spawnItemDrops: (impact) => this.spawnItemDrops(impact),
@@ -1263,6 +1290,8 @@ export class WorldMode implements IGameMode {
     this.droneAsset = ctx.droneAsset ?? null;
     // ★ 祖宗素材（缺省回退无人机素材 → 美术到位前管线可跑）
     this.sentinelAsset = ctx.sentinelAsset ?? null;
+    // ★ 炮台素材（洗衣机 + 吹风机；缺失时无法放置，会给出提示）
+    this.turretAsset = ctx.turretAsset ?? null;
     // ★ 友军部署推迟到停靠（航行操船期不绘制友军；停靠/出舱时 syncSlotAllies 全量同步）
 
     // ---- ★ 调试：F9 回读最终绘制颜色（游标指向像素 + 中心网格；诊断警示贴画偏色用） ----
@@ -1330,7 +1359,9 @@ export class WorldMode implements IGameMode {
       if (allySystem.remove(drone)) {
         // ★ 无人机损毁 = 彻底没了（2026-09-13 用户定调：不再有残骸/维修）
         if (drone.slotIndex >= 0) this.itemManager?.clearSlot(drone.slotIndex);
-        this.showFloatingAt(drone.position.x, drone.position.y, drone.position.z, '无人机损毁', 'crit');
+        // ★ 炮台（洗衣机/吹风机/合体）损毁：不返还道具，只报损毁
+        const label = drone instanceof TurretAlly ? `${TURRET_CONFIG[drone.kind].name}损毁` : '无人机损毁';
+        this.showFloatingAt(drone.position.x, drone.position.y, drone.position.z, label, 'crit');
         return; // 不参与杂兵掉落结算
       }
       const enemy = payload.target as EnemyBase;
@@ -1498,18 +1529,26 @@ export class WorldMode implements IGameMode {
     // ★ 按 F：就近 NPC / 途中访客对话 / 进舰内（仅降落后；飞行中不进）
     //   沿触发（**不能 held**：舱内 F 出舱后，若仍 held 会当帧再次进舱 → "按 F 又进舰船里"）
     if (!uiLocked && this.binding.consumeInteract() && this.phase === 'explore' && !this.player.dead) {
-      if (this.nearbyNpc) this.startNpcDialogue(this.nearbyNpc);
+      // ★ 炮台收回优先（2026-12-14）：站在炮台旁按 F = 收回背包（不误触进舰）
+      const p1 = this.player.position;
+      const nearTurret = this.nearestTurret(p1.x, p1.z, TURRET_RECALL_R);
+      if (nearTurret) this.recallTurret(nearTurret);
+      else if (this.nearbyNpc) this.startNpcDialogue(this.nearbyNpc);
       else if (this.nearbyVisitor) this.startVisitorDialogue(this.nearbyVisitor);
       else this.enterShipInterior();
     }
-    // ★ 交互提示（对话中隐藏；NPC/访客优先于舰船）
+    // ★ 交互提示（对话中隐藏；炮台 > NPC/访客 > 舰船）
     {
       const s0 = this.ship?.position;
       const p0 = this.player.position;
       const nearShip = !this.worldUIManager.hasModalOpen && !!s0
         && this.phase === 'explore' && !this.player.dead
         && (p0.x - s0.x) ** 2 + (p0.z - s0.z) ** 2 <= WorldMode.REBOARD_RADIUS ** 2;
+      // ★ 炮台收回提示（仅探索期；每帧查找代价极小 —— 炮台数量个位数）
+      const recallable = this.phase === 'explore' && !this.player.dead
+        ? this.nearestTurret(p0.x, p0.z, TURRET_RECALL_R) : null;
       if (talking) this.worldUIManager.setBoardPrompt(false);
+      else if (recallable) this.worldUIManager.setBoardPrompt(true, `收回${TURRET_CONFIG[recallable.kind].name}`);
       else if (this.nearbyNpc) this.worldUIManager.setBoardPrompt(true, `与${this.nearbyNpc.displayName}交谈`);
       else if (this.nearbyVisitor) this.worldUIManager.setBoardPrompt(true, `与${this.nearbyVisitor.displayName}交谈`);
       else this.worldUIManager.setBoardPrompt(nearShip);
@@ -1613,13 +1652,27 @@ export class WorldMode implements IGameMode {
       this._uiAllyAccum = 0;
       this._uiAllies = this.drones
         .filter((d) => !(d instanceof GroundStationaryAlly && d.dormant)) // ★ 休眠站桩友军不入队友列表（接触唤醒后自动出现）
-        .map((d) => ({
-          id: `a${d.entity.id}`,
-          itemId: d.itemId,
-          hp: d.hp,
-          maxHp: d.maxHp,
-          slot: d.slotIndex,
-        }))
+        .map((d) => {
+          // ★ 炮台：名字按形态（合体 = 提丰·莱伊），合体头像是洗衣机 + 吹风机两张并排
+          if (d instanceof TurretAlly) {
+            return {
+              id: `a${d.entity.id}`,
+              itemId: d.itemId,
+              hp: d.hp,
+              maxHp: d.maxHp,
+              slot: d.slotIndex,
+              name: TURRET_CONFIG[d.kind].name,
+              iconIds: d.kind === 'merged' ? ['washing_machine', 'hair_dryer'] : [d.itemId],
+            };
+          }
+          return {
+            id: `a${d.entity.id}`,
+            itemId: d.itemId,
+            hp: d.hp,
+            maxHp: d.maxHp,
+            slot: d.slotIndex,
+          };
+        })
         // ★ 列表顺序始终跟随出击槽位号（顶→下递增；道具召唤不入槽的沉底），
         //   槽位交换/移动后新实体生成顺序 ≠ 槽位顺序 → 在此重排，确保序号自上而下递增
         .sort((p, q) => {
@@ -2029,6 +2082,9 @@ export class WorldMode implements IGameMode {
       this.bullets.update(dt, this.camera);
       this.enemyBullets.update(dt, this.camera);
       this.enemyBolts.update(dt, this.camera);
+      // ★ 炮台子弹 + 粉色命中特效（炮台子弹走独立池：紫弹/粉特效）
+      this.turretBullets?.update(dt, this.camera);
+      this.turretImpacts?.update(dt, this.camera);
       // ★ 子弹扫掠采集物 → 顶部扭曲（2026-09-14）：角色子弹经过植被附近，
       //   触发 CPU 大摆（复用 propRegistry 索引、不另建检测体系）
       this.updatePlantGustSweep(dt);
@@ -2271,6 +2327,10 @@ export class WorldMode implements IGameMode {
     this.bullets?.dispose();
     this.enemyBullets?.dispose();
     this.enemyBolts?.dispose();
+    this.turretBullets?.dispose();
+    this.turretBullets = null;
+    this.turretImpacts?.dispose();
+    this.turretImpacts = null;
     CharacterFxManager.dispose();
     healthBarBatch.dispose();
 
@@ -2449,6 +2509,15 @@ export class WorldMode implements IGameMode {
         this.launchCoverProjectile('wall');
         return;
       }
+      // ★ 炮台道具（洗衣机 / 吹风机）：开火键 = 在准星落点放置炮台
+      if (this.selectedQuickItem === 'hair_dryer') {
+        this.placeTurret('dryer');
+        return;
+      }
+      if (this.selectedQuickItem === 'washing_machine') {
+        this.placeTurret('washer');
+        return;
+      }
     }
     if (this.selectedQuickItem !== 'default' && FIREABLE_AMMO.has(this.selectedQuickItem)) {
       this.selectedQuickItem = 'default';
@@ -2603,9 +2672,132 @@ export class WorldMode implements IGameMode {
     }
   }
 
-  /** ★ 发射祖宗弹：专属投影物（祖宗纹理、尾部朝飞行方向）；落地/寿命到 → 该处生成站桩祖宗 */
-  private launchSentinelProjectile(): void {
+  // ============================================================
+  // ★ 炮台（洗衣机 / 吹风机 / 合体；2026-12-14 用户定调）
+  // ============================================================
+  // 放置：弹药栏选中 → 开火键在准星落点直接放下（与掩体同一条"预览 = 实际"射线）。
+  // 合体：新放下的单炮台若附近（≤ TURRET_MERGE_R）有另一种单炮台 → 两者消失，
+  //       落点中点生成合体炮台（上吹风机纹理 / 下洗衣机纹理，两个纹理各自旋转）。
+  // 收回：玩家靠近（≤ TURRET_RECALL_R）按 F → 炮台消失并返还道具（合体返还两个）。
+  // ============================================================
+
+  /** 放置一座单炮台（dryer / washer），并尝试自动合体 */
+  private placeTurret(kind: Exclude<TurretKind, 'merged'>): void {
     if (!this.player || !this.scene) return;
+    if (!this.turretAsset) {
+      this.showFloatingAt(this.player.position.x, this.player.position.y + 2, this.player.position.z, '炮台素材缺失', 'miss');
+      return;
+    }
+    const aim = this.deployAimPoint();
+    const t = this.spawnTurret(kind, aim.x, aim.z);
+    if (!t) return;
+    // ★ 放置反馈：粉色光斑 + 飘字
+    this.turretImpacts?.spawn(aim.x, aim.y + 1.0, aim.z, 2.2);
+    // ★ 自动合体：附近另一种单炮台
+    const otherKind: Exclude<TurretKind, 'merged'> = kind === 'dryer' ? 'washer' : 'dryer';
+    const other = this.findSingleTurret(otherKind, aim.x, aim.z, TURRET_MERGE_R);
+    if (other) this.mergeTurrets(t, other);
+  }
+
+  /** 生成炮台实体（返回 null = 场景/素材缺失） */
+  private spawnTurret(kind: TurretKind, x: number, z: number): TurretAlly | null {
+    if (!this.scene || !this.player || !this.turretAsset) return null;
+    const gy = this.raster.surfaceHeightAt(x, z) + 0.5;
+    const t = new TurretAlly(this.entities, this.scene, this.turretAsset, { x, y: gy, z, kind });
+    t.stationaryBaseY = gy;
+    t.owner = this.player;   // ★ 伤害按主人实时攻击力现算（与友军同口径）
+    // ★ 血量口径：基础 + 主角生命上限 × 比例；合体 ×2
+    const hp = Math.round(
+      deployableHp('turret', queryFinalStats(this.player).maxHp)
+      * (kind === 'merged' ? TURRET_MERGED_HP_SCALE : 1),
+    );
+    t.maxHp = hp;
+    t.hp = hp;
+    t.onFire = (from, tx, ty, tz) => this.fireTurretBullet(from, tx, ty, tz);
+    allySystem.add(t);
+    return t;
+  }
+
+  /** 半径内最近的指定形态单炮台（存活） */
+  private findSingleTurret(kind: Exclude<TurretKind, 'merged'>, x: number, z: number, r: number): TurretAlly | null {
+    let best: TurretAlly | null = null;
+    let bestD2 = r * r;
+    for (const a of allySystem.allies) {
+      if (!(a instanceof TurretAlly) || a.kind !== kind || a.hp <= 0) continue;
+      const dx = a.position.x - x, dz = a.position.z - z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestD2) { bestD2 = d2; best = a; }
+    }
+    return best;
+  }
+
+  /** 合体：两座单炮台消失，中点生成合体炮台（返还列表 = 两个道具） */
+  private mergeTurrets(a: TurretAlly, b: TurretAlly): void {
+    const mx = (a.position.x + b.position.x) / 2;
+    const mz = (a.position.z + b.position.z) / 2;
+    allySystem.remove(a);
+    a.retire('despawned');
+    allySystem.remove(b);
+    b.retire('despawned');
+    const m = this.spawnTurret('merged', mx, mz);
+    if (!m) return;
+    this.turretImpacts?.spawn(mx, m.position.y + 1.2, mz, 3.2);
+    this.showFloatingAt(mx, m.position.y + 2.6, mz, '炮台组装完成', 'heal');
+  }
+
+  /** 炮台开火：紫色子弹（伤害 = max(下限, 主角攻击力 × 系数)） */
+  private fireTurretBullet(from: TurretAlly, tx: number, ty: number, tz: number): void {
+    if (!this.turretBullets || !this.player) return;
+    const p = from.position;
+    const sx = p.x, sy = p.y + TURRET_MUZZLE_Y, sz = p.z;
+    let dx = tx - sx, dy = ty - sy, dz = tz - sz;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 0.4) return;
+    dx /= len; dy /= len; dz /= len;
+    const atk = queryFinalStats(this.player).attackPower;
+    const dmg = Math.max(from.cfg.minDamage, Math.round(atk * from.cfg.atkRatio));
+    // ★ 寿命随射程自适应：合体炮台射程 100m，固定 2.2s 会在半路消失
+    const life = Math.max(TURRET_BULLET_LIFETIME, len / TURRET_BULLET_SPEED + 0.35);
+    this.turretBullets.spawn({
+      x: sx + dx * 0.7, y: sy + dy * 0.7, z: sz + dz * 0.7,
+      dirX: dx, dirY: dy, dirZ: dz,
+      speed: TURRET_BULLET_SPEED,
+      camp: 'ally',
+      lifetime: life,
+      damage: dmg,
+      targetX: tx, targetY: ty, targetZ: tz,
+    });
+  }
+
+  /** 玩家附近可收回的炮台（F 键 / 交互提示用） */
+  private nearestTurret(x: number, z: number, r: number): TurretAlly | null {
+    let best: TurretAlly | null = null;
+    let bestD2 = r * r;
+    for (const a of allySystem.allies) {
+      if (!(a instanceof TurretAlly) || a.hp <= 0) continue;
+      const dx = a.position.x - x, dz = a.position.z - z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestD2) { bestD2 = d2; best = a; }
+    }
+    return best;
+  }
+
+  /** 收回炮台 → 返还道具进玩家背包（合体返还洗衣机 + 吹风机） */
+  private recallTurret(t: TurretAlly): void {
+    const x = t.position.x, y = t.position.y, z = t.position.z;
+    const items = TURRET_CONFIG[t.kind].returnItems;
+    allySystem.remove(t);
+    t.retire('despawned');
+    for (const id of items) {
+      const g = this.itemManager.grantItem(id, 1, 'recall');
+      this.announceGrant(g.ok, id, 1);
+    }
+    this.turretImpacts?.spawn(x, y + 1.2, z, 2.4);
+    this.showFloatingAt(x, y + 2.4, z, `已收回${TURRET_CONFIG[t.kind].name}`, 'pickup');
+  }
+
+  /** ★ 发射祖宗弹：专属投影物（祖宗纹理、尾部朝飞行方向）；落地/寿命到 → 该处生成站桩祖宗 */
+  private launchSentinelProjectile(): void {    if (!this.player || !this.scene) return;
     const tex = this.getSentinelTexture();
     if (!tex) return;
     const p = this.player.position;
@@ -2720,12 +2912,13 @@ export class WorldMode implements IGameMode {
     return { x, y: this.deploySurfaceAt(x, z, ray.origin.y), z };
   }
 
-  /** ★ 投送落点预览：选中「祖宗 / 掩体」时在准星落点显示投放圈/足迹（其余情况隐藏） */
+  /** ★ 投送落点预览：选中「祖宗 / 掩体 / 炮台」时在准星落点显示投放圈/足迹（其余情况隐藏） */
   private updateDeployPreview(): void {
     const dp = this.deployPreview;
     if (!dp) return;
     const q = this.selectedQuickItem;
-    const isDeploy = q === 'zuzong' || q === 'cover' || q === 'tumu_laojie';
+    const isTurret = q === 'hair_dryer' || q === 'washing_machine';
+    const isDeploy = q === 'zuzong' || q === 'cover' || q === 'tumu_laojie' || isTurret;
     if (this.phase !== 'explore' || !isDeploy || this.player.dead || this.player.controlLocked
       || !this.itemManager?.hasItem('player', q, 1)) {
       dp.hide();
@@ -2742,6 +2935,11 @@ export class WorldMode implements IGameMode {
     }
     const aim = this.deployAimPoint();
     const gy = aim.y + 0.06;
+    if (isTurret) {
+      // ★ 炮台：圆形占地（= 实际落点，placeTurret 用同一函数）
+      dp.showCircle(aim.x, gy, aim.z, 1.4);
+      return;
+    }
     // 掩体 / 实心墙：足迹矩形（宽 × 厚），朝向 = 玩家 → 落点方向（墙法线）
     const p = this.player.position;
     const wall = q === 'tumu_laojie';

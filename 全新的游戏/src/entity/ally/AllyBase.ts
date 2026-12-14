@@ -19,6 +19,7 @@ import type { EntityManager } from '../EntityManager';
 import type { Asset } from '../../vendor/player';
 import type { FtxAsset } from '../../vendor/player/FtxAsset';
 import { DroneCompositeRender } from '../../services/render/DroneCompositeRender';
+import type { FxRendererBase } from '../../services/render/FxRendererBase';
 import { renderManager } from '../../services/render/RenderManager';
 import type { FxBeamHandle } from '../../fx';
 import { executeAttack } from '../../services/combat/Attack';
@@ -128,8 +129,9 @@ export abstract class AllyBase extends EntityBase {
     r?.setScaleKeepAspect?.(opts.scale ?? 1.2);
   }
 
-  /** 渲染器统一为无人机复合渲染（主体 FTX + 双翼 VAT） */
-  protected createRenderer(scene: THREE.Scene): DroneCompositeRender {
+  /** 渲染器统一为无人机复合渲染（主体 FTX + 双翼 VAT）
+   *  ★ 声明成 FxRendererBase：允许子类（如炮台 TurretAlly）换成自己的贴片渲染器 */
+  protected createRenderer(scene: THREE.Scene): FxRendererBase {
     return new DroneCompositeRender(scene, this.anim!.source as Asset | FtxAsset, this.anim);
   }
 

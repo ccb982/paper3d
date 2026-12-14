@@ -12,7 +12,10 @@ export default defineConfig({
   cacheDir: '.vite-game',
   plugins: [wasm(), topLevelAwait()],
   server: {
-    port: 5173,
+    // ★ 端口固定 5199（2026-12-14）：默认 5173 已被同工作区的编辑器项目
+    //   （另起的绘画网页，它用 vite 默认端口）占用；两边都用 5173 会直接启动失败。
+    //   固定 5199 + strictPort，两个项目可同时跑。
+    port: 5199,
     open: true,
     // ★ 同一端口被占时直接失败，不要自动 +1 再起第二个实例（那正是缓存打架的源头）
     strictPort: true,

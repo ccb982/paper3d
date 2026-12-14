@@ -15,6 +15,8 @@ export const DEPLOYABLE_HP = {
   wall: { base: 150, ratio: 0.6 },
   /** 无人机（跟随友军；默认 40 + 0.4×100 = 80） */
   drone: { base: 40, ratio: 0.4 },
+  /** 炮台（洗衣机 / 吹风机 / 合体；默认 120 + 0.9×100 = 210） */
+  turret: { base: 120, ratio: 0.9 },
 } as const;
 
 export type DeployableHpKind = keyof typeof DEPLOYABLE_HP;

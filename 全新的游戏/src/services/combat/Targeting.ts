@@ -126,8 +126,47 @@ function castRayPast(
   return null;
 }
 
-/** ★ 射线 vs 球（二次方程）：返回 t（沿射线距离）；null = 不交 */
-export function raySphereHit(
+export interface LineOfSightOptions {
+  /** 起点高度（相对发射者脚下的偏移，默认 1.2m ≈ 枪口/炮口高度） */
+  originY?: number;
+  /** 不计为遮挡的实体（默认：同阵营友军 camp='ally' 不挡视线） */
+  skip?: (e: EntityBase) => boolean;
+}
+
+/** ★ 公共射界检测（视线是否通畅）：from → to 之间有没有墙/掩体挡着。
+ *
+ *  用途分工：
+ *    · **实体子弹类**发射者（炮台等）：弹体是实体，会被掩体挡下甚至反弹 →
+ *      必须先判射界，"被挡住的敌人"要降级（打子弹 / 打掉挡路掩体）；
+ *    · **激光/直接命中类**（祖宗 SentinelAlly）：射线直达，不需要调用。
+ *
+ *  内部复用 aimRaycast（实体优先 + 物理兜底 + 命中前遮挡校验），
+ *  把过滤收窄成"只认这一个目标"，命中它就是视线通畅。 */
+export function hasLineOfSight(
+  em: EntityManager,
+  from: EntityBase,
+  to: EntityBase,
+  opts: LineOfSightOptions = {},
+): boolean {
+  const o = from.position;
+  const oy = o.y + (opts.originY ?? 1.2);
+  const ty = to.aimAnchorY();
+  let dx = to.position.x - o.x, dy = ty - oy, dz = to.position.z - o.z;
+  const len = Math.hypot(dx, dy, dz);
+  if (len < 0.6) return true;
+  dx /= len; dy /= len; dz /= len;
+  const hit = aimRaycast(em, {
+    origin: { x: o.x, y: oy, z: o.z },
+    dir: { x: dx, y: dy, z: dz },
+    maxDist: len,
+    exclude: from,
+    filter: (e) => e === to,
+    skipPhysics: opts.skip ?? ((e) => e.camp === 'ally'),
+  });
+  return hit?.target === to;
+}
+
+/** ★ 射线 vs 球（二次方程）：返回 t（沿射线距离）；null = 不交 */export function raySphereHit(
   o: { x: number; y: number; z: number },
   d: { x: number; y: number; z: number },
   c: { x: number; y: number; z: number },

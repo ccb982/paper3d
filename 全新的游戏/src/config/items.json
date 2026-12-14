@@ -400,6 +400,52 @@
       ]
     },
     {
+      "id": "hair_dryer",
+      "name": "吹风机",
+      "type": "ammo",
+      "description": "提丰的吹风机：放置后成为自动索敌的炮台，发射紫色子弹（命中粉色特效）。与洗衣机放置得很近时会自动组装成更强的炮台。",
+      "maxStack": 99,
+      "color": {
+        "h": 0.8,
+        "s": 0.72,
+        "l": 0.62
+      },
+      "world": {
+        "shape": {
+          "type": "cuboid",
+          "hx": 0.25,
+          "hy": 0.25,
+          "hz": 0.25
+        },
+        "scale": 0.6,
+        "pickupRadius": 1.5
+      },
+      "effects": []
+    },
+    {
+      "id": "washing_machine",
+      "name": "洗衣机",
+      "type": "ammo",
+      "description": "莱伊的洗衣机：放置后成为自动索敌的炮台，发射紫色子弹（命中粉色特效）。与吹风机放置得很近时会自动组装成更强的炮台。",
+      "maxStack": 99,
+      "color": {
+        "h": 0.92,
+        "s": 0.65,
+        "l": 0.62
+      },
+      "world": {
+        "shape": {
+          "type": "cuboid",
+          "hx": 0.28,
+          "hy": 0.28,
+          "hz": 0.28
+        },
+        "scale": 0.6,
+        "pickupRadius": 1.5
+      },
+      "effects": []
+    },
+    {
       "id": "cover",
       "name": "城墙",
       "type": "ammo",

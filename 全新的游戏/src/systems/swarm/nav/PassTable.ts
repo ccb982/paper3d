@@ -73,6 +73,8 @@ export class PassTable {
   climbRuns: { x: number; z: number; ux: number; uz: number; width: number; rise: number; lx: number; lz: number }[] = [];
   private climbRun = new Int16Array(0);   // per(cell*4+dir) → climbRuns 下标；-1 = 非上坡点
   ready = false;
+  /** ★ 表代次（每次 beginBuild 自增）：外部批量缓存（如可达域 BFS）据此失效 */
+  gen = 0;
   /** 建表统计（探针） */
   readonly stats = { cells: 0, edges: 0, abs: 0, oneWay: 0, open: 0, ms: 0 };
 
@@ -91,6 +93,7 @@ export class PassTable {
   /** ★ 分片：开始（分配/复位；随后 stepBuild 逐行推进） */
   beginBuild(raster: RasterMap, cx: number, cz: number, r: number): void {
     this.bT0 = performance.now();
+    this.gen++;
     // ★ 格对齐块格（4m=块）：格心即块心 → 高度/角色/裁决与地形表 1:1（用户定 2026-09-24）
     this.ox = Math.floor((cx - r) / CELL) * CELL;
     this.oz = Math.floor((cz - r) / CELL) * CELL;

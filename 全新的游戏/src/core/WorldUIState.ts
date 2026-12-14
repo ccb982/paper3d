@@ -31,7 +31,13 @@ export interface WorldUIState {
   /** ★ 弹药栏条目（左下角 AmmoPanel：背包弹药类型 + 数量 + 选中态） */
   ammoEntries: AmmoEntryView[];
   /** ★ 友军编队列表（AllyHud 左侧渲染：图标 + 血条；WorldMode 每帧构造） */
-  allies: { id: string; itemId: string; hp: number; maxHp: number; slot?: number }[];
+  allies: {
+    id: string; itemId: string; hp: number; maxHp: number; slot?: number;
+    /** ★ 显示名覆盖（如合体炮台「提丰·莱伊」；缺省取物品名） */
+    name?: string;
+    /** ★ 头像来源覆盖（合体炮台 = 洗衣机 + 吹风机双头像；缺省取 itemId 单图） */
+    iconIds?: string[];
+  }[];
   /** 附近可交互物品（可选） */
   nearbyItem?: { itemId: string; distance: number } | null;
 }

@@ -379,6 +379,13 @@
             {
               "text": "（行礼）",
               "next": "n4"
+            },
+            {
+              "text": "有电器吗？（吹风机 / 洗衣机）",
+              "next": "n5",
+              "cond": {
+                "notFlag": "got_turret_gift"
+              }
             }
           ]
         },
@@ -418,6 +425,30 @@
               "kind": "item",
               "id": "ketone",
               "count": 1
+            },
+            {
+              "kind": "flag",
+              "key": "met_shenren"
+            }
+          ],
+          "end": true
+        },
+        "n5": {
+          "text": "汝竟识得此二物？也罢——吹风机归提丰，洗衣机归莱伊。放得近些，它们自会咬合。",
+          "effects": [
+            {
+              "kind": "item",
+              "id": "hair_dryer",
+              "count": 1
+            },
+            {
+              "kind": "item",
+              "id": "washing_machine",
+              "count": 1
+            },
+            {
+              "kind": "flag",
+              "key": "got_turret_gift"
             },
             {
               "kind": "flag",

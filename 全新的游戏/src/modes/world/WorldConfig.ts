@@ -41,7 +41,22 @@ export const BULLET_LOCK_TURN = 4.0;     // 每秒最大转向角（弧度/秒�
  *  取相机射线上此距离处作为虚拟落点 → 子弹仍与准星共点（不会与相机平行"各飞各的"） */
 export const CROSSHAIR_CONVERGE_DIST = 200;
 /** ★ 可发射弹药 itemId（背包中有该类型即可在弹药栏切换；开火消耗 1） */
-export const FIREABLE_AMMO = new Set<string>(['zuzong', 'cover', 'tumu_laojie']);
+export const FIREABLE_AMMO = new Set<string>([
+  'zuzong', 'cover', 'tumu_laojie',
+  // ★ 炮台道具（2026-12-14）：放置型弹药，开火键 = 在准星落点放下炮台
+  'hair_dryer', 'washing_machine',
+]);
+// ---- ★ 炮台（洗衣机 / 吹风机）+ 合体（2026-12-14 用户定调） ----
+/** 两种单炮台落点间距 ≤ 该值 → 自动组装成合体炮台（米） */
+export const TURRET_MERGE_R = 3.5;
+/** 炮台收回半径（米；玩家 F 键靠近收回） */
+export const TURRET_RECALL_R = 3.2;
+/** 炮台子弹：紫色弹体世界直径（米）/ 速度（m/s）/ 寿命（s） */
+export const TURRET_BULLET_WIDTH = 0.55;
+export const TURRET_BULLET_SPEED = 42;
+export const TURRET_BULLET_LIFETIME = 2.2;
+/** 炮口高度（脚点之上；开火起点） */
+export const TURRET_MUZZLE_Y = 1.2;
 /** ★ 祖宗弹（专属投影物）：速度（m/s）/ 寿命（s） */
 export const SENTINEL_SHOT_SPEED = 20;
 export const SENTINEL_SHOT_LIFETIME = 3.0;
@@ -81,6 +96,8 @@ export interface WorldModeEnterContext extends IGameModeContext {
   droneAsset?: Asset | FtxAsset;
   /** ★ 祖宗素材（站桩友军；缺省回退无人机素材） */
   sentinelAsset?: Asset | FtxAsset;
+  /** ★ 炮台素材（洗衣机+吹风机；帧 0=洗衣机 / 帧 1=吹风机） */
+  turretAsset?: FtxAsset;
   /** ★ 采集物纹理图集（key → FTX 包，每包 4 帧；每株随机抽 1 帧静态显示） */
   plantAssets?: Record<string, FtxAsset>;
   /** ★ 调试开关（main.ts 从 URL 参数解析；素材填充测试用） */

@@ -64,6 +64,16 @@ const FTX_ICON_SOURCES: Record<string, string> = {
   cover: '/characters/protagonist/不许笑.ftx3.gz',
   // ★ 土木老姐弹药（子弹列表图标）：土木老姐的脸（资产在 public/fx/）
   tumu_laojie: '/fx/土木老姐.ftx3.gz',
+  // ★ 炮台道具（2026-12-14）：同一资产两帧 —— 帧 0 = 洗衣机 / 帧 1 = 吹风机，
+  //   具体取哪一帧见 FTX_ICON_DEFAULT_FRAME
+  hair_dryer: '/fx/洗衣机+吹风机.ftx3.gz',
+  washing_machine: '/fx/洗衣机+吹风机.ftx3.gz',
+};
+
+/** ★ 多帧 FTX 包中「该道具固定取哪一帧」（缺省 0）。
+ *  例：洗衣机+吹风机 一个包两帧，静态图标必须各取各的帧，否则吹风机图标会显示成洗衣机。 */
+const FTX_ICON_DEFAULT_FRAME: Record<string, number> = {
+  hair_dryer: 1,
 };
 
 /** ★ 直绘 FTX 图标资产（itemId → FtxAsset）：**全模块共享，只解包一次**。
@@ -175,14 +185,16 @@ export class ItemIconRegistry {
     // ★ 直绘 FTX 图标（尚未载入完成 → 走色块兜底，载入后即真实纹理）
     const asset = this.ftxAssets.get(itemId);
     if (asset) {
-      const key = itemId + ':' + frameIndex;
+      // ★ 多帧包按道具固定帧取（洗衣机/吹风机共用一个包）
+      const fi = FTX_ICON_DEFAULT_FRAME[itemId] ?? frameIndex;
+      const key = itemId + ':' + fi;
       let canvas = this.ftxFrameCache.get(key);
       if (!canvas) {
         try {
-          canvas = compositeFrameToCanvas(asset, frameIndex);
+          canvas = compositeFrameToCanvas(asset, fi);
           this.ftxFrameCache.set(key, canvas);
         } catch (e) {
-          console.warn(`[ItemIconRegistry] ${itemId} 帧 ${frameIndex} 渲染失败，回退色块:`, e);
+          console.warn(`[ItemIconRegistry] ${itemId} 帧 ${fi} 渲染失败，回退色块:`, e);
           canvas = this.makeFallbackCanvas(itemId);
         }
       }

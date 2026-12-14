@@ -122,6 +122,8 @@ let hitEffectAsset: Asset | null;
 let droneAsset: Asset | FtxAsset | null = null;
 /** ★ 祖宗素材（站桩友军；缺失时回退无人机素材占位） */
 let sentinelAsset: Asset | FtxAsset | null = null;
+/** ★ 炮台素材（洗衣机 + 吹风机；一个包两帧：0 = 洗衣机 / 1 = 吹风机） */
+let turretAsset: FtxAsset | null = null;
 /** ★ 采集物纹理图集（key → FTX 包，每包 4 帧；'plant' 渲染器消费；缺省 = 不生成） */
 const plantAssets: Record<string, FtxAsset> = {};
 /** ★ 测试地图开关（boot 从 URL 参数解析；enterWorldMode 消费） */
@@ -671,6 +673,14 @@ async function boot() {
   }
   // ★ 祖宗图标路径：注册资产图标源（背包/加工台/友军列表统一由此合成贴图）
   if (sentinelAsset) registerAssetIconSource('zuzong', sentinelAsset);
+
+  // ---- ★ 炮台素材（洗衣机 + 吹风机）：放置型弹药/炮台实体共用 ----
+  try {
+    turretAsset = await loadFtxCached('/fx/洗衣机+吹风机.ftx3.gz', { baseFormat: 'u8' });
+  } catch {
+    console.warn('[boot] 炮台素材缺失：/fx/洗衣机+吹风机.ftx3.gz（吹风机/洗衣机将无法放置）');
+    turretAsset = null;
+  }
 
   // ---- ★ 鱼生萌萌香（头部装备）：3 帧动态图标统一走 DynamicIconAnimator 通用线 ----
   try {
@@ -1235,6 +1245,7 @@ function enterWorldMode(
     hitEffectAsset: hitEffectAsset ?? undefined,
     droneAsset: droneAsset ?? undefined,
     sentinelAsset: sentinelAsset ?? undefined,
+    turretAsset: turretAsset ?? undefined,
     plantAssets,
     debug: { testChunk, enemyStress },
     // ★ 注入地图预创建层持有的地形数据层（一局一份，整局复用）

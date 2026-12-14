@@ -218,6 +218,8 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
     flyerSpot: (id, x, z) => swarm.data.flyerSupportPoint(id, x, z),
     blockedAt: (x, z) => raster.tileDefAt(x, z).genRole === 'pit',
     canReach: (id, x, z) => swarm.reachFrom(id, x, z),
+    // ★ 批量可达（治"engine 卡数秒"）：一个队长起点 × 多候选 → 一次 BFS 铺开
+    canReachBatch: (id, pts) => swarm.reachBatchFrom(id, pts),
     coversNear: (x, z, r) => {
       const out: { x: number; z: number }[] = [];
       for (const c of swarm.data.fortify.builtList()) if (c.kind === 'cover' && Math.hypot(c.x - x, c.z - z) <= r) out.push(c);

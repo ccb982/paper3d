@@ -362,6 +362,13 @@ export class FTXQuad extends FxRendererBase {
     super.setLodLevel(level);
   }
 
+  /** ★ 双面渲染（缺省单面）：炮台这类"绕竖直轴转的实体"需要背面也有像素，
+   *  否则转到背面就整帧消失。无光照着色 ⇒ 背面直接复用正面纹理（镜像），够用。 */
+  setDoubleSide(v: boolean): void {
+    this.material.side = v ? THREE.DoubleSide : THREE.FrontSide;
+    this.material.needsUpdate = true;
+  }
+
   /** ★ 非 billboard 固定朝向：绕 Y 轴旋转（0=朝 +z，π=朝 -z） */
   setYaw(rad: number): void {
     if (!this.mesh) return;

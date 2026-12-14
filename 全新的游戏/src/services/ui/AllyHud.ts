@@ -22,6 +22,10 @@ export interface AllyHudEntry {
   maxHp: number;
   /** 出击槽位（-1 = 道具召唤不入槽；≥0 显示 1-based 角标） */
   slot?: number;
+  /** ★ 显示名覆盖（合体炮台：提丰·莱伊） */
+  name?: string;
+  /** ★ 头像来源覆盖（合体炮台：洗衣机 + 吹风机 双头像并排） */
+  iconIds?: string[];
 }
 
 interface Row {
@@ -93,7 +97,7 @@ export class AllyHud {
     for (const a of allies) {
       let r = this.rows.get(a.id);
       if (!r) {
-        r = this.buildRow(a.itemId, a.slot);
+        r = this.buildRow(a);
         this.rows.set(a.id, r);
         this.root.appendChild(r.el);
         if (entering) this.playEnter(r.el);
@@ -167,8 +171,11 @@ export class AllyHud {
   }
 
   /** 单行：斜切卡片 + 金边头像（含槽号角标）+ 名称/血条/数值 */
-  private buildRow(itemId: string, slot?: number): Row {
-    const name = this.itemManager.getArchetype(itemId)?.name ?? itemId;
+  private buildRow(a: AllyHudEntry): Row {
+    const slot = a.slot;
+    const name = a.name ?? this.itemManager.getArchetype(a.itemId)?.name ?? a.itemId;
+    // ★ 头像：缺省单图；合体炮台 = 两个道具头像并排（洗衣机 + 吹风机）
+    const iconIds = a.iconIds && a.iconIds.length > 0 ? a.iconIds : [a.itemId];
 
     const el = document.createElement('div');
     el.style.cssText = [
@@ -181,7 +188,7 @@ export class AllyHud {
       'clip-path:polygon(0 0, 100% 0, calc(100% - 10px) 100%, 0 100%)',
     ].join(';');
 
-    // ---- 头像框：金边 + 内阴影 + 像素化图标 ----
+    // ---- 头像框：金边 + 内阴影 + 像素化图标（多图并排） ----
     const iconBox = document.createElement('div');
     iconBox.style.cssText = [
       'position:relative', 'flex:0 0 auto', 'width:38px', 'height:38px',
@@ -189,12 +196,18 @@ export class AllyHud {
       'background:#0c1117', 'border:1px solid rgba(240,207,116,.78)',
       'box-shadow:inset 0 0 7px rgba(0,0,0,.85)',
     ].join(';');
-    const iconEl = this.iconRegistry.createIconElement(itemId);
-    iconEl.style.width = '100%';
-    iconEl.style.height = '100%';
-    iconEl.style.objectFit = 'contain';
-    iconEl.style.imageRendering = 'pixelated';
-    iconBox.appendChild(iconEl);
+    // ★ 双头像（合体炮台）：等分并排，各自 contain；单头像时占满
+    const iconRow = document.createElement('div');
+    iconRow.style.cssText = 'display:flex;align-items:center;justify-content:center;width:100%;height:100%;';
+    for (const id of iconIds) {
+      const iconEl = this.iconRegistry.createIconElement(id);
+      iconEl.style.width = iconIds.length > 1 ? `${100 / iconIds.length}%` : '100%';
+      iconEl.style.height = '100%';
+      iconEl.style.objectFit = 'contain';
+      iconEl.style.imageRendering = 'pixelated';
+      iconRow.appendChild(iconEl);
+    }
+    iconBox.appendChild(iconRow);
     // ★ 槽号角标：建行即算一次（进入地图/换行时生效；后续仅出击槽变动时重算）
     const badge = document.createElement('div');
     badge.style.cssText = [

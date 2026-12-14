@@ -36,6 +36,12 @@ export class FeasibilityPath {
   private readonly hKey: number[] = [];
   private readonly hCost: number[] = [];
   private popCost = 0;
+  /** ★ 批量可达 scratch（一次 BFS 铺开的访问标记 + 队列；按表尺寸复用） */
+  private vis = new Uint32Array(0);
+  private q = new Int32Array(0);
+  private visStamp = 0;
+  private visGen = -1;
+  private visFrom = -1;
 
   setTable(t: PassTable | null): void {
     this.table = t;
@@ -89,6 +95,71 @@ export class FeasibilityPath {
       }
     }
     return top;
+  }
+
+  /** ★★ 批量可达（用户定 2026-12-14，治"engine 卡 6 秒"）：
+   *  热点是发令门的"**一个起点 × 上百候选终点**"（舰旁选点 / 游荡点 / 前进点），
+   *  原来逐点调 find ⇒ 每点一次点对点 A*（还 new Map），不可达时更要把整个连通域扫完，
+   *  单拍数百次全表搜索 = 秒级卡顿。
+   *  这里改成：从起点**一次 BFS 铺满可达域**，之后每个候选点 O(1) 查位。
+   *  · 口径与 find 的可达性一致（8 向 + 有向边位 + 斜向上坡禁行；不做加价）；
+   *  · 同起点(同格) + 同表代次 → 复用上次铺开结果（发令门 2s 复检几乎零开销）；
+   *  · 表未就绪 / 点在表外 → 放行（true），与 find 的 'outside' 语义一致。 */
+  reachBatch(sx: number, sz: number, pts: readonly { x: number; z: number }[], out: boolean[]): void {
+    out.length = 0;
+    const t = this.table;
+    if (!t || !t.ready) { for (let i = 0; i < pts.length; i++) out.push(true); return; }
+    const b = t.bounds();
+    const side = b.side;
+    const n = side * side;
+    if (this.vis.length !== n) {
+      this.vis = new Uint32Array(n);
+      this.q = new Int32Array(n);
+      this.visGen = -1;
+      this.visFrom = -1;
+    }
+    const six = Math.floor(sx / CELL) - b.ox, siz = Math.floor(sz / CELL) - b.oz;
+    if (six < 0 || siz < 0 || six >= side || siz >= side) {
+      for (let i = 0; i < pts.length; i++) out.push(true);
+      return;
+    }
+    const sk = siz * side + six;
+    if (this.visGen !== t.gen || this.visFrom !== sk) {
+      this.visStamp = (this.visStamp + 1) >>> 0;
+      if (this.visStamp === 0) { this.vis.fill(0); this.visStamp = 1; }
+      const vis = this.vis, q = this.q, stamp = this.visStamp;
+      let head = 0, tail = 0;
+      vis[sk] = stamp;
+      q[tail++] = sk;
+      while (head < tail) {
+        const cur = q[head++];
+        const cx = b.ox + (cur % side), cz = b.oz + Math.floor(cur / side);
+        const wx = cx * CELL + CELL / 2, wz = cz * CELL + CELL / 2;
+        for (const [dx, dz] of DIRS) {
+          const nx = cx + dx, nz = cz + dz;
+          const ix = nx - b.ox, iz = nz - b.oz;
+          if (ix < 0 || iz < 0 || ix >= side || iz >= side) continue;
+          if (!t.canStep(wx, wz, dx, dz)) continue;
+          if (dx !== 0 && dz !== 0) {
+            const h0 = t.heightAt(wx, wz);
+            const h1 = t.heightAt(wx + dx * CELL, wz + dz * CELL);
+            if (h1 > h0) continue;   // 斜向只许平/下坡（与 find 同口径）
+          }
+          const nk = iz * side + ix;
+          if (vis[nk] === stamp) continue;
+          vis[nk] = stamp;
+          q[tail++] = nk;
+        }
+      }
+      this.visGen = t.gen;
+      this.visFrom = sk;
+    }
+    const stamp = this.visStamp, vis = this.vis;
+    for (const p of pts) {
+      const ix = Math.floor(p.x / CELL) - b.ox, iz = Math.floor(p.z / CELL) - b.oz;
+      if (ix < 0 || iz < 0 || ix >= side || iz >= side) { out.push(true); continue; }
+      out.push(vis[iz * side + ix] === stamp);
+    }
   }
 
   /** 线段可走（2m 采样；有向边位）——贪心段候选过滤用 */

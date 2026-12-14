@@ -133,6 +133,46 @@
       "sort": 201
     },
     {
+      "id": "hair_dryer",
+      "name": "吹风机",
+      "inputs": [
+        {
+          "itemId": "iron_grain",
+          "count": 30
+        },
+        {
+          "itemId": "device",
+          "count": 5
+        }
+      ],
+      "output": {
+        "itemId": "hair_dryer",
+        "count": 1
+      },
+      "station": "ship",
+      "sort": 270
+    },
+    {
+      "id": "washing_machine",
+      "name": "洗衣机",
+      "inputs": [
+        {
+          "itemId": "raw_rock",
+          "count": 40
+        },
+        {
+          "itemId": "device",
+          "count": 5
+        }
+      ],
+      "output": {
+        "itemId": "washing_machine",
+        "count": 1
+      },
+      "station": "ship",
+      "sort": 271
+    },
+    {
       "id": "tumu_laojie",
       "name": "墙",
       "inputs": [

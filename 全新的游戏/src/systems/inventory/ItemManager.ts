@@ -35,6 +35,7 @@ export type ItemSource =
   | 'relic_start'   // 出击开局 · 遗物发放
   | 'relic_return'  // 返回基地 · 遗物发放
   | 'relic_tick'    // 遗物周期补给（如祖宗发射器）
+  | 'recall'        // 战场收回（炮台等可收放道具原位返还）
   | 'gacha';        // 抽卡产出
 
 /** ★ 标准落层表（唯一真源）：获得方式 → 尝试顺序
@@ -47,6 +48,7 @@ export const GRANT_POLICY: Record<ItemSource, 'auto' | readonly InventoryLayer[]
   relic_start: 'auto',
   relic_return: 'auto',
   relic_tick: ['player'],
+  recall: ['player'],
   gacha: 'auto',
 };
 
