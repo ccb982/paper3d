@@ -364,7 +364,7 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
     const denom = targetCopZR - targetCopZL;
     if (Math.abs(denom) > 0.02) {
       const wL = (targetCopZR - copZSafe) / denom;
-      const minFz = Math.min(0.45 * s.fz, Math.abs(num('SQC_STAGE1_FZ_MIN_FRAC', 0.10)) * s.fz);
+      const minFz = Math.min(0.45 * s.fz, Math.abs(num('SQC_STAGE1_FZ_MIN_FRAC', 0.20)) * s.fz);
       const minShare = Math.max(0, Math.min(0.45, minFz / Math.max(1, s.fz)));
       const wantL = clamp(s.fz * wL, minFz, s.fz - minFz);
       let wantShare = clamp(wantL / Math.max(1, s.fz), minShare, 1 - minShare);
