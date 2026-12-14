@@ -7,8 +7,9 @@ import { getFootAnchor, anchorAnklePos, anchorQRef } from './footGrip';
 import { captureShankLeg } from './shankIK';
 import { stage2PostureTarget } from './stage2IK';
 import { buildWholeBodySupport } from './supportWholeBody';
+import { support6dTau } from './support6dTau';
 
-export type Stage1BCommand = PdSupportFeedforward & { trunkFf: [number, number, number] };
+export type Stage1BCommand = PdSupportFeedforward & { trunkFf: [number, number, number]; lateralTau: Array<{ dof: number; tau: number }> };
 
 const _recontactLatch = new WeakMap<World, Map<'l' | 'r', { q: Float64Array; t: number }>>();
 
@@ -59,10 +60,60 @@ export function buildStage1B(input: Stage1BInput): Stage1BCommand {
   const cmd = buildPdSupportFeedforward(input.w, input.st, targetUse, input.plan) as Stage1BCommand;
   // Baseline servo build does not expose trunkFf; Stage1B keeps trunk ff zero.
   cmd.trunkFf = [0, 0, 0];
+  cmd.lateralTau = [];
   // Soft ankle-roll anchor: keep the foot sole at the captured anchor pose
   // instead of letting the ankle roll target drift with the body. The torque is
   // still a soft PD (executed once by the final gate), not a world lock.
   const envB = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+  // Foot-anchor force: a compliant horizontal wrench from the world foot
+  // position error, mapped through the leg Jacobian to hip/knee lateral
+  // torques. Bounded by friction and added to the same Stage1 final PD.
+  if (Number(envB.SQR_ANCHOR_FORCE_ENABLE ?? 0) !== 0) {
+    const kp = Math.abs(Number(envB.SQR_ANCHOR_FORCE_KP ?? 1200));
+    const kd = Math.abs(Number(envB.SQR_ANCHOR_FORCE_KD ?? 120));
+    const fCap = Math.abs(Number(envB.SQR_ANCHOR_FORCE_CAP ?? 120));
+    const forceSign = Number(envB.SQR_ANCHOR_FORCE_SIGN ?? 1) >= 0 ? 1 : -1;
+    const fDead = Math.abs(Number(envB.SQR_ANCHOR_FORCE_DEAD ?? 1));
+    for (const side of ['l', 'r'] as const) {
+      const idx = side === 'l' ? 0 : 1;
+      const fs = input.st.feet[idx];
+      if (!fs?.contact || !fs.anchorActive) continue;
+      const anchor = getFootAnchor(input.w, side);
+      if (!anchor) continue;
+      const bi = input.w.body.indexByKey.get(`foot_${side}`);
+      const rb = bi === undefined ? null : input.w.body.bodies[bi]!;
+      if (!rb) continue;
+      const p = rb.translation();
+      const v = rb.linvel();
+      const ex = anchor.pos.x - p.x;
+      const ez = anchor.pos.z - p.z;
+      const fzAct = Math.max(1, Number(fs.sensor.fz ?? fs.fz ?? 0));
+      const cap = Math.min(fCap, Math.abs(Number(envB.SQR_ANCHOR_FRICTION ?? 0.6)) * fzAct);
+      const fx = Math.max(-cap, Math.min(cap, kp * ex - kd * v.x));
+      const fz = Math.max(-cap, Math.min(cap, kp * ez - kd * v.z));
+      if (Math.hypot(fx, fz) < fDead) continue;
+      const out = support6dTau({
+        w: input.w, side,
+        x: p.x, y: p.y, z: p.z,
+        wrench: [fx, 0, fz, 0, 0, 0],
+      });
+      let n = 0;
+      for (let k = 0; k < out.dofs.length; k++) {
+        const di = out.dofs[k]!;
+        const d = input.w.body.dofs[di]!;
+        if (!(d.name === `hip_${side}` || d.name === `knee_${side}`)) continue;
+        if (d.axis !== 0 && d.axis !== 1) continue;
+        const tau = (out.tau[k] ?? 0) * forceSign;
+        if (Math.abs(tau) < 1e-3) continue;
+        cmd.lateralTau.push({ dof: di, tau });
+        n++;
+      }
+      (globalThis as { __SQC_RISE_ANCHOR_FORCE?: unknown }).__SQC_RISE_ANCHOR_FORCE = {
+        ...((globalThis as { __SQC_RISE_ANCHOR_FORCE?: Record<string, unknown> }).__SQC_RISE_ANCHOR_FORCE ?? {}),
+        [side]: { ex: +ex.toFixed(4), ez: +ez.toFixed(4), vx: +v.x.toFixed(3), vz: +v.z.toFixed(3), fx: +fx.toFixed(1), fz: +fz.toFixed(1), cap: +cap.toFixed(1), n, t: +input.w.clock.toFixed(4) },
+      };
+    }
+  }
   const ankleAnchorOn = Number(envB.SQR_RISE_ANKLE_ANCHOR ?? 1) !== 0;
   if (ankleAnchorOn) {
     for (const side of ['l', 'r'] as const) {

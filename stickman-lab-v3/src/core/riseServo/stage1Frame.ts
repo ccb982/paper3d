@@ -104,5 +104,39 @@ export function stage1Frame(w: World, st: Stage0State, mass: number, fzb?: FzBud
     feasible: target.feasible,
   };
   (globalThis as { __SQC_STAGE1_OUT?: unknown }).__SQC_STAGE1_OUT = out;
+  // Closed-loop support observation: CoP/friction/moment/anchor margins from the
+  // same step's Stage0 snapshot. This is the support solve's acceptance layer;
+  // it never writes torque and never replaces the per-leg PD.
+  {
+    const foot = (i: 0 | 1) => st.feet[i];
+    const copMargin = Math.min(foot(0).copMarginNorm, foot(1).copMarginNorm);
+    const frictionMargin = Math.min(foot(0).frictionMargin, foot(1).frictionMargin);
+    const sensor = (i: 0 | 1) => st.feet[i].sensor;
+    const rollMargin = Math.min(
+      (sensor(0).copHalfZ - Math.abs(sensor(0).copZFiltered - foot(0).footZ)) / Math.max(1e-3, sensor(0).copHalfZ),
+      (sensor(1).copHalfZ - Math.abs(sensor(1).copZFiltered - foot(1).footZ)) / Math.max(1e-3, sensor(1).copHalfZ),
+    );
+    const pitchMargin = Math.min(
+      (sensor(0).copHalfX - Math.abs(sensor(0).copXFiltered - foot(0).footX)) / Math.max(1e-3, sensor(0).copHalfX),
+      (sensor(1).copHalfX - Math.abs(sensor(1).copXFiltered - foot(1).footX)) / Math.max(1e-3, sensor(1).copHalfX),
+    );
+    const momentMargin = Math.min(rollMargin, pitchMargin);
+    const anchorErr = Math.max(foot(0).anchorError, foot(1).anchorError);
+    const contact = foot(0).contact && foot(1).contact;
+    const reasons: string[] = [];
+    if (!contact) reasons.push('contact');
+    if (!target.feasible) reasons.push('target-infeasible');
+    if (copMargin < 0.08) reasons.push('cop-margin');
+    if (frictionMargin < 0.05) reasons.push('friction-margin');
+    if (momentMargin < 0.10) reasons.push('moment-margin');
+    if (anchorErr > 0.02) reasons.push('anchor');
+    const solveValid = contact && target.feasible && reasons.length === 0;
+    (globalThis as { __SQC_SUPPORT_SOLVE?: unknown }).__SQC_SUPPORT_SOLVE = {
+      t: +w.clock.toFixed(4), valid: solveValid ? 1 : 0, reasons,
+      contact, copMargin: +copMargin.toFixed(4), frictionMargin: +frictionMargin.toFixed(4),
+      momentMargin: +momentMargin.toFixed(4), rollMargin: +rollMargin.toFixed(4), pitchMargin: +pitchMargin.toFixed(4),
+      anchorErr: +anchorErr.toFixed(4), fzShareL: +(target.fzL / Math.max(1, target.fzL + target.fzR)).toFixed(4),
+    };
+  }
   return { target, out, plan };
 }

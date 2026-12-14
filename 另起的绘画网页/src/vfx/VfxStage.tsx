@@ -14,7 +14,7 @@ import { useAppStore } from '../stores/useAppStore';
 import { PRESETS, loadPresetValues, loadPresetTextures, type PresetId } from './presets';
 import { PreviewRenderer } from './preview/PreviewRenderer';
 import { getFtxTextures } from './texturePool';
-import { getCloudTexture, loadCloudParams } from './cloudNoise';
+import { getFluidCloudTexture, loadCloudParams, type CloudField } from './cloudField';
 import { hslToRgb01 } from './model';
 import {
   generateVariant, randomSeed, shapeSeed, tickVariant, variantDuration,
@@ -95,6 +95,8 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
   const presetValuesRef = useRef(loadPresetValues());
   const presetTexRef = useRef(loadPresetTextures());
   const cloudParamsRef = useRef(loadCloudParams());
+  /** ★ 流体云纹理（进程内缓存，与小预览/缩略图共用同一份回读数据） */
+  const cloudFieldRef = useRef<CloudField | null>(null);
   const lastReadRef = useRef(0);
 
   /** ImageData → canvas（带缓存，避免每帧 putImageData） */
@@ -273,7 +275,11 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
       if (now - lastReadRef.current > 400) {
         presetValuesRef.current = loadPresetValues();
         presetTexRef.current = loadPresetTextures();
-        cloudParamsRef.current = loadCloudParams();
+        const cp = loadCloudParams();
+        cloudParamsRef.current = cp;
+        // ★ 云纹理唯一来源：流体云（命中缓存时零成本；参数改了才会重跑求解器）
+        const f = getFluidCloudTexture(glRendererRef.current?.getRenderer() ?? null, cp);
+        if (f) cloudFieldRef.current = f;
         lastReadRef.current = now;
       }
 
@@ -299,14 +305,15 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
             : cfg.slot;
         const tex = slotId ? getFtxTextures(slotId, frameDataMap[slotId]) : null;
         const cp = cloudParamsRef.current;
+        const cf = cloudFieldRef.current;
         const time = loop ? elapsedRef.current : Math.min(elapsedRef.current, 4);
         glRendererRef.current?.render(pid, params, time, {
           mode: cfg?.mode ?? 'none',
           tex,
           tile: cfg?.tile ?? 1,
           gain: cfg?.gain ?? 1,
-          // ★ 云纹理恒定绑定（分形杂色唯一来源），纹理模式只决定可见颜色
-          cloud: { tex: getCloudTexture(cp), scale: cp.scale, wind: cp.wind },
+          // ★ 云纹理恒定绑定（流体云是唯一噪声来源），纹理模式只决定可见颜色
+          cloud: cf ? { tex: cf.texture, scale: 1, wind: cp.wind } : null,
         });
       }
       raf = requestAnimationFrame(tick);

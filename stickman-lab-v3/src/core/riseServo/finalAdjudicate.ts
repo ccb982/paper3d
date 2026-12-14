@@ -158,6 +158,30 @@ export function adjudicateRiseFinal(
         });
         continue;
       }
+      // Foot-anchor wrench is a Stage1 support term; the soft axial lock is the
+      // motion PD. On hip/knee lateral axes both are additive, still one final.
+      if (present && dofs && dofs[dof] && /^(hip|knee)_/.test(dofs[dof]!.name ?? '')
+        && (dofs[dof]!.axis === 0 || dofs[dof]!.axis === 1)
+        && props.some((p) => p.src === 'stage1.anchor' && p.kind === 'ext')) {
+        const pose = props.filter((p) => p.kind === 'angle' || p.kind === 'pd');
+        let bestPose: DofProposal | null = null;
+        for (const p of pose) if (!bestPose || p.pri >= bestPose.pri) bestPose = p;
+        if (bestPose) {
+          const d = dofs[dof]!;
+          const rad = Number.isFinite(bestPose.rad) ? bestPose.rad! : d.angle;
+          const kp = Number.isFinite(bestPose.kp) ? bestPose.kp! : 0;
+          const kd = Number.isFinite(bestPose.kd) ? bestPose.kd! : 0;
+          const ff = bestPose.kind === 'pd' && Number.isFinite(bestPose.tau) ? bestPose.tau! : 0;
+          const dead = Math.abs(numEnv('SQR_LOCK_DEAD', 0.006));
+          const err = rad - d.angle;
+          const errSoft = Math.sign(err) * Math.max(0, Math.abs(err) - dead);
+          let lockTau = kp * errSoft - kd * d.vel + ff;
+          const cap = lockCap(d.name ?? '', d.axis ?? -1);
+          if (cap > 0) lockTau = Math.max(-cap, Math.min(cap, lockTau));
+          tau += lockTau;
+          reasons.push('anchor+lock');
+        }
+      }
       finals.set(dof, {
         dof, tau, src: present ? 'stage1.final' : 'stage1.zero',
         present, reasons: present ? reasons : ['legal-zero'],

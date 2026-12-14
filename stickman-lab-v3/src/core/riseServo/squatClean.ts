@@ -832,6 +832,15 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     ? buildStage1B({ w, st: st0, target: stage1.target, plan: stage1.plan, qRef: stage1QRef })
     : emptyPdSupportFeedforward();
   {
+    const lt = (stage1Cmd as { lateralTau?: Array<{ dof: number; tau: number }> }).lateralTau;
+    if (lt) {
+      for (const x of lt) {
+        if (!Number.isFinite(x.tau) || Math.abs(x.tau) < 1e-6) continue;
+        propose({ dof: x.dof, kind: 'ext', pri: PRI.reflex, channel: 'support', tau: x.tau, src: 'stage1.anchor' });
+      }
+    }
+  }
+  {
     const tr = (globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE ?? ((globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE = []);
     tr.push({ t: +w.clock.toFixed(3), stage: 'squat-publish', valid: stage1Cmd.valid ? 1 : 0, hipL: +stage1Cmd.hipL.toFixed(1), footL: +stage1Cmd.footL[2].toFixed(1), targetFeasible: stage1.target.feasible ? 1 : 0 });
     if (tr.length > 300) tr.shift();

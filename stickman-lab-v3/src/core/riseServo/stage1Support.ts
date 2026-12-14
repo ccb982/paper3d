@@ -5,6 +5,7 @@ import type { FzBudgetOutput } from './fzBudget';
 import { handoffState } from '../squatHandoffContext';
 import { allocateDoubleSupportFz } from './supportWrenchAllocator';
 import type { Stage1DynamicOutput } from './stage1Dynamic';
+import { getFootAnchor } from './footGrip';
 
 interface State {
   t: number;
@@ -267,6 +268,23 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   let wantXR = s.copX + (r.supportCenterX - s.copX) * recR;
   let wantZL = l.footZ + dzCom * (1 - recL) + (l.supportCenterZ - l.footZ) * recL;
   let wantZR = r.footZ + dzCom * (1 - recR) + (r.supportCenterZ - r.footZ) * recR;
+  // Soft foot-anchor CoP loop: pull the CoP toward the captured anchor when the
+  // foot body drifts. Bounded and clipped by the support polygon; it is only a
+  // wrench target, the per-leg ID/PD still produces the joint torque.
+  const anchorCopK = Math.abs(num('SQC_STAGE1_ANCHOR_COP_K', 0.3));
+  const anchorCopCap = Math.abs(num('SQC_STAGE1_ANCHOR_COP_CAP', 0.02));
+  if (anchorCopK > 0) {
+    const aL = getFootAnchor(w, 'l');
+    const aR = getFootAnchor(w, 'r');
+    if (aL) {
+      wantXL += clamp(anchorCopK * (aL.pos.x - l.footX), -anchorCopCap, anchorCopCap);
+      wantZL += clamp(anchorCopK * (aL.pos.z - l.footZ), -anchorCopCap, anchorCopCap);
+    }
+    if (aR) {
+      wantXR += clamp(anchorCopK * (aR.pos.x - r.footX), -anchorCopCap, anchorCopCap);
+      wantZR += clamp(anchorCopK * (aR.pos.z - r.footZ), -anchorCopCap, anchorCopCap);
+    }
+  }
   if (num('SQC_STAGE1_HUMAN_COP', 0) !== 0) {
     const frac = Math.max(0, Math.min(1, num('SQC_STAGE1_AP_COP', 0.50)));
     const blend = Math.max(0, Math.min(1, num('SQC_STAGE1_COP_BLEND', 1)));

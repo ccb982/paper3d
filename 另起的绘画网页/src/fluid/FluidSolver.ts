@@ -1488,6 +1488,11 @@ export class FluidSolver {
     return this.compositeTarget ? this.compositeTarget.texture : null;
   }
 
+  /** ★ 合成目标 RT（供调用方回读密度做校验/调试；cloudField 用） */
+  getCompositeTarget(): THREE.WebGLRenderTarget | null {
+    return this.compositeTarget;
+  }
+
   // ==================== 重置 ====================
 
   reset(): void {

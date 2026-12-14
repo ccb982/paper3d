@@ -216,8 +216,16 @@ export class RiseCommand implements LowerBodyCommand {
     }
     const courtNow = getSquatCourt(ctx.world)?.court ?? null;
     const noFall = !courtNow || courtNow.fall < 0;
+    const ss = (globalThis as { __SQC_SUPPORT_SOLVE?: {
+      valid?: number; copMargin?: number; frictionMargin?: number; momentMargin?: number; anchorErr?: number;
+    } }).__SQC_SUPPORT_SOLVE;
+    const marginOk = !ss ? true : (ss.valid === 1
+      && (ss.copMargin ?? 0) >= 0.08
+      && (ss.frictionMargin ?? 0) >= 0.05
+      && (ss.momentMargin ?? 0) >= 0.10
+      && (ss.anchorErr ?? 1) <= 0.02);
     const canAdvance = !isEntry && !entryHold && !motionFrozen && !session.failedReason
-      && stage1Fresh && supportOk && gripOk && execOk && noFall;
+      && stage1Fresh && supportOk && gripOk && execOk && noFall && marginOk;
     session.motionAllowed = canAdvance;
     if (canAdvance) this.t += ctx.dt;
     else if (both) {
@@ -227,7 +235,8 @@ export class RiseCommand implements LowerBodyCommand {
       t: +ctx.world.clock.toFixed(3), fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0),
       gripL: feet[0]?.gripState ?? '-', gripR: feet[1]?.gripState ?? '-',
       gripOk: gripOk ? 1 : 0, supportOk: supportOk ? 1 : 0, stageFeasible: stageFeasible ? 1 : 0, wait: waitSupport ? 1 : 0,
-      stage1Fresh: stage1Fresh ? 1 : 0, execOk: execOk ? 1 : 0, motionAllowed: canAdvance ? 1 : 0,
+      stage1Fresh: stage1Fresh ? 1 : 0, execOk: execOk ? 1 : 0, marginOk: marginOk ? 1 : 0,
+      motionAllowed: canAdvance ? 1 : 0,
       riseT: +this.t.toFixed(3),
     };
     // 启动和过程走同一条路径：t=0 时 p=1、blend=0，qRef=q0，输出就是交接帧。

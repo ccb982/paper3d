@@ -533,7 +533,7 @@ export class ControlModule {
         'squat.upperBase', 'squat.upperRighting', 'squat.spinePair', 'squat.hip0', 'squat.hip1', 'squat.hip2', 'squat.knee0', 'squat.knee1', 'squat.knee2',
         'squat.footPosture', 'muscle.foot0', 'muscle.foot1', 'muscle.foot2',
         'stage1.hip2', 'stage1.knee2', 'stage1.foot0', 'stage1.foot1', 'stage1.foot2',
-        'stage1.upperBase', 'stage1.hold', 'stage1.final', 'stage1.lock',
+        'stage1.upperBase', 'stage1.hold', 'stage1.final', 'stage1.lock', 'stage1.anchor',
         'stage2.upperRighting', 'stage2.spinePair',
       ]);
       // rise 段直接用蹲下伺服的支撑写手；不再是独立 rise Stage1。
@@ -541,7 +541,7 @@ export class ControlModule {
         ...SQUAT_WRITERS,
         'supportClean', 'supportClean.arm', 'squat.risePosture',
         'stage1.hip2', 'stage1.knee2', 'stage1.foot0', 'stage1.foot1', 'stage1.foot2',
-        'stage1.upperBase', 'stage1.final', 'stage1.lock', 'stage2.upperRighting', 'stage2.spinePair',
+        'stage1.upperBase', 'stage1.final', 'stage1.lock', 'stage1.anchor', 'stage2.upperRighting', 'stage2.spinePair',
       ]);
       const lowerExternalNow = (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD === true;
       const activeWriters = squatMode ? (squatRiseMode ? RISE_SUPPORT_WRITERS : SQUAT_WRITERS) : null;

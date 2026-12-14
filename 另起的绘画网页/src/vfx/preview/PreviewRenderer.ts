@@ -38,8 +38,8 @@ export interface PreviewTexture {
   tex: FtxTextures | null;
   tile: number;
   gain: number;
-  /** 云噪声源（mode = 'cloud' 时用；与游戏 getCloudNoiseTexture 同构：alpha = 密度） */
-  cloud?: { tex: THREE.Texture; scale: number; wind: number } | null;
+  /** 流体云密度图（alpha = 密度，与游戏 getCloudNoiseTexture 同构；形状调制与 cloud 模式共用） */
+  cloud?: { tex: THREE.Texture | null; scale: number; wind: number } | null;
 }
 
 const SMOKE_COUNT = 40;
@@ -693,6 +693,11 @@ export class PreviewRenderer {
     u.uAge.value = prog;
     u.uHue.value = p.hue ?? 0.05;
     u.uAlpha.value = (p.alpha ?? 0.8) * (1 - prog * (p.fade ?? 0.8));
+  }
+
+  /** ★ 暴露 WebGL 渲染器：流体云生成需要它（编辑器与游戏共用同一套求解器） */
+  getRenderer(): THREE.WebGLRenderer {
+    return this.renderer;
   }
 
   dispose(): void {
