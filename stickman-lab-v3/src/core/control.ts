@@ -52,6 +52,7 @@ import { setMuscleImpedance, getMuscleImpedance, clearMuscleImpedance, type Musc
 import { captureStepReceipt, getPreviousStepReceipt } from './riseServo/stepReceipt';
 import { getRiseSession, endRiseSession } from './riseServo/riseSession';
 import { adjudicateRiseFinal } from './riseServo/finalAdjudicate';
+import { beginStandHandoff, captureStandPose, resetStandHandoff } from './riseServo/standHandoff';
 
 export interface ControlOptions {
   comKp: number;
@@ -255,6 +256,11 @@ export class ControlModule {
   }
 
   step(dt: number): void {
+    // Capture the untouched initial stand pose once per World; it is the
+    // standard target for the post-rise handoff layer.
+    if (baseState() === 'stand' && !(globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD) {
+      captureStandPose(this.world);
+    }
     // C handover: consume the pending stand request at the start of the *next*
     // control step, after the last rise physical step receipt is complete, and
     // before command selection / base parameters.
@@ -265,6 +271,7 @@ export class ControlModule {
         const rec = getPreviousStepReceipt(this.world);
         if (rec && rec.stamp.stepId === req.stepId) {
           this.world.switchPoseState('stand');
+          beginStandHandoff(this.world, sess);
           endRiseSession(this.world);
           delete (globalThis as { __SQR_RISE_STAND_REQUEST?: unknown }).__SQR_RISE_STAND_REQUEST;
         }
@@ -334,6 +341,7 @@ export class ControlModule {
     if (squatDownMode && !this.prevSquatDownMode) {
       this.squatDownCommand.reset();
       this.kneeGuard.reset();
+      resetStandHandoff(this.world);
       this.setAnkleWide(true);
     } else if (!squatDownMode && this.prevSquatDownMode) {
       this.setAnkleWide(false);

@@ -18,6 +18,7 @@ export function computeLowerBodyPDTorques(w: World, out: LowerBodyOutput): Float
   for (let i = 0; i < w.body.dofs.length; i++) {
     const d = w.body.dofs[i]!;
     if (!isLower(d.name) && !/^(spine|neck|shoulder)_/.test(d.name) || d.engineMotor) continue;
+    if (d.engineMotor) continue;
     // When Stage1 is the support owner, the RiseCommand direct PD must not write
     // hip/knee/ankle/spine again. Otherwise the QP command is overwritten one layer later.
     if (skipStage1Owned && d.axis === 2 && /^(hip|knee|foot|ankle|spine|neck)_/.test(d.name)) continue;

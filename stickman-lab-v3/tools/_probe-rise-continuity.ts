@@ -283,6 +283,8 @@ function stepRec(w: World, ctl: ControlModule, seed: number, bStep: number | nul
   const footIkDbg = typed<Record<string, unknown>>(G.__SQC_FOOT_IK_DBG);
   const supportSolve = typed<Record<string, unknown>>(G.__SQC_SUPPORT_SOLVE);
   const stage1Out = typed<Record<string, unknown>>(G.__SQC_STAGE1_OUT);
+  const standHandoff = typed<Record<string, unknown>>(G.__SQC_STAND_HANDOFF);
+  const directDbg = typed<Record<string, unknown>>(G.__SQC_DIRECT_DBG);
   const entryReceipt = typed<Record<string, unknown>>(G.__SQC_RISE_ENTRY_RECEIPT);
   const execDetail = typed<Record<string, unknown>>(G.__SQC_EXEC_DETAIL);
   const hipAnchorL = body.dofByName('hip_l', 2) >= 0 ? body.dofs[body.dofByName('hip_l', 2)]!.anchorWorld[1]! : null;
@@ -335,6 +337,8 @@ function stepRec(w: World, ctl: ControlModule, seed: number, bStep: number | nul
     footIkDbg: footIkDbg ?? null,
     supportSolve: supportSolve ?? null,
     stage1Out: stage1Out ?? null,
+    standHandoff: standHandoff ?? null,
+    directDbg: directDbg ?? null,
   };
 }
 

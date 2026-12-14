@@ -11,10 +11,8 @@ import { support6dTau } from './support6dTau';
 import { computeWholeBodySupportID } from './wholeBodySupportID';
 import type { UpperTaskPD } from './upperTaskPD';
 import type { UpperCommand } from './upperBodyCommand';
-import { getRiseSession } from './riseSession';
 
 export type TrunkSupportAxes = Record<string, [number, number, number]>;
-const _footRollRef = new WeakMap<World, { session: number; l: number; r: number }>();
 export type Stage1BCommand = PdSupportFeedforward & { trunkFf: [number, number, number]; trunkAxes?: TrunkSupportAxes; lateralTau: Array<{ dof: number; tau: number }> };
 
 const _recontactLatch = new WeakMap<World, Map<'l' | 'r', { q: Float64Array; t: number }>>();
@@ -79,29 +77,15 @@ export function buildStage1B(input: Stage1BInput): Stage1BCommand {
   // keeps the shank tilted and lets CoM run forward; consume the rise reference
   // into the same Stage1 force-PD target instead (SQR_RISE_FOOT_QREF=0 opt-out).
   if (num('SQR_RISE_FOOT_QREF', 1) !== 0 && input.qRef) {
-    // Ankle roll reference captured at rise start: keep the sole flat instead of
-    // letting foot0 follow the actual rolled angle (which shrinks the support
-    // polygon and unloads one foot late in the rise).
-    const rollHold = num('SQR_RISE_FOOT_ROLL_HOLD', 1) !== 0;
-    const sess = getRiseSession(input.w);
-    const sid = sess?.startedAt ?? -1;
-    let rr = _footRollRef.get(input.w);
-    if (!rr || rr.session !== sid) {
-      const l0 = input.w.body.dofByName('foot_l', 0);
-      const r0 = input.w.body.dofByName('foot_r', 0);
-      rr = { session: sid, l: l0 >= 0 ? input.w.body.dofs[l0]!.angle : 0, r: r0 >= 0 ? input.w.body.dofs[r0]!.angle : 0 };
-      _footRollRef.set(input.w, rr);
-    }
     for (const side of ['l', 'r'] as const) {
       const j2 = input.w.body.dofByName(`foot_${side}`, 2);
       const q2 = j2 >= 0 ? input.qRef[j2] : NaN;
       if (!Number.isFinite(q2)) continue;
       const pd = side === 'l' ? cmd.footPdL : cmd.footPdR;
-      if (pd) {
-        pd.ref2 = q2!;
-        if (rollHold) pd.ref0 = side === 'l' ? rr.l : rr.r;
-      } else {
-        const ref0 = rollHold ? (side === 'l' ? rr.l : rr.r) : 0;
+      if (pd) pd.ref2 = q2!;
+      else {
+        const q0 = input.w.body.dofByName(`foot_${side}`, 0);
+        const ref0 = q0 >= 0 ? input.qRef[q0] ?? 0 : 0;
         const next = { ref0, ref2: q2!, kp: Math.abs(num('SQC_ANKLE_PD_KP', 120)), kd: Math.abs(num('SQC_ANKLE_PD_KD', 6)) };
         if (side === 'l') cmd.footPdL = next; else cmd.footPdR = next;
       }

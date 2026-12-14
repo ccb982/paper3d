@@ -2,6 +2,7 @@ import type { LowerBodyCommand, LowerBodyContext, LowerBodyOutput } from './lowe
 import { baseTq, baseAng } from '../servo/baseTable';
 import { standLegTorque } from './standLegSupport';
 import { beginSupportCapture, endSupportCapture } from '../servo/supportClean';
+import { stepStandHandoff } from '../riseServo/standHandoff';
 
 export class StandCommand implements LowerBodyCommand {
   readonly id = 'stand' as const;
@@ -32,9 +33,12 @@ export class StandCommand implements LowerBodyCommand {
   step(ctx: LowerBodyContext): LowerBodyOutput {
     const body = ctx.world.body;
     const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+    const handoff = stepStandHandoff(ctx.world, ctx.dt);
     for (let i = 0; i < body.dofs.length; i++) {
       this.qRef[i] = body.dofs[i]!.angle;
       this.ff[i] = 0;
+      this.kp[i] = Number.NaN;
+      this.kd[i] = Number.NaN;
     }
     body.gravityComp(this.tauGravity, -9.81);
     for (let i = 0; i < body.dofs.length; i++) {
@@ -58,7 +62,7 @@ export class StandCommand implements LowerBodyCommand {
     const waistK = Number(env.V3_LOWER_WAIST_DIR ?? 0);
     for (let i = 0; i < body.dofs.length; i++) {
       const d = body.dofs[i]!;
-      if (/^(spine|neck)_/.test(d.name)) {
+      if (/^(spine\d*|neck)$/.test(d.name)) {
         if (!ctx.upperOnly && waistK !== 0) {
           if (d.axis === 0) this.ff[i] += 0.30 * waistK * (midZ - comZ);
           if (d.axis === 2) this.ff[i] += 0.30 * waistK * (midX - comX);
@@ -83,9 +87,28 @@ export class StandCommand implements LowerBodyCommand {
     for (let i = 0; i < body.dofs.length; i++) {
       const d = body.dofs[i]!;
       if (!/^(hip|knee|foot|ankle)_/.test(d.name)) continue;
-      this.qRef[i] = d.angle;
-      this.tauGravity[i] = 0;
-      this.ff[i] = legTau[i]!;
+      if (handoff) {
+        // Dedicated handoff layer: hip/knee PD follows the blended reference
+        // (captured handoff pose -> standard stand), with leg gravityComp
+        // kept and rise torque ff faded out through handoff.ff.
+        if (/^(hip|knee)_/.test(d.name)) {
+          this.qRef[i] = handoff.qRef[i]!;
+          this.kp[i] = Math.abs(Number(env.SQC_STAND_LEG_KP ?? 300));
+          this.kd[i] = Math.abs(Number(env.SQC_STAND_LEG_KD ?? 30));
+        } else {
+          this.qRef[i] = d.angle;
+          this.kp[i] = Number.NaN;
+          this.kd[i] = Number.NaN;
+        }
+        this.ff[i] = legTau[i]! + handoff.ff[i]!;
+      } else {
+        // Ordinary stand / pre-rise path: keep the original behavior unchanged.
+        this.qRef[i] = d.angle;
+        this.tauGravity[i] = 0;
+        this.kp[i] = Number.NaN;
+        this.kd[i] = Number.NaN;
+        this.ff[i] = legTau[i]!;
+      }
     }
     this.output = {
       qRef: this.qRef,
