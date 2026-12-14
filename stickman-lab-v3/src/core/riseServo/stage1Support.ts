@@ -49,6 +49,9 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
     const hfzR = Number(handoffNow.fzR ?? 0);
     const hfz = (Number.isFinite(hfzL) ? hfzL : 0) + (Number.isFinite(hfzR) ? hfzR : 0);
     if (hfz > 1) s.fz = hfz;
+    // Preserve the handoff left/right load difference as the initial split.
+    // Forcing 50/50 at R0 creates a lateral disturbance on asymmetric squats.
+    if (hfz > 1) s.diff = 0.5 * (hfzR - hfzL);
     const hcopL = Number(handoffNow.copL ?? NaN);
     const hcopR = Number(handoffNow.copR ?? NaN);
     const hcopZL = Number(handoffNow.copZL ?? NaN);
@@ -126,7 +129,7 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
     : Math.abs(num('SQC_STAGE1_FZ_DIFF_CAP_FRAC', 0.35));
   const diffCap = diffFrac * s.fz;
   // riseServo 的 Stage1 只服务起立；默认对称分 fz，横向由 CoP/CoM 闭环修正。
-  const riseSymFz = num('SQC_STAGE1_RISE_SYM_FZ', 1) !== 0;
+  const riseSymFz = num('SQC_STAGE1_RISE_SYM_FZ', 0) !== 0;
   let fzL = 0;
   let fzR = 0;
   if (al && ar) {
@@ -264,6 +267,29 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   // pushes the loaded foot to its outer edge and makes it roll/slip.
   const copZAllocOn = num('SQC_STAGE1_COPZ_ALLOC', 1) !== 0;
   const dzCom = copZAllocOn ? 0 : clamp(s.copZ - midZ, -0.04, 0.04);
+  // CoP edge safety: if the balance target reaches the support edge, freeze the
+  // lateral target and re-center toward the stance midpoint instead of letting
+  // one foot unload and the other spike (the visible lateral "bounce").
+  let copZSafe = s.copZ;
+  if (al && ar) {
+    const zMin = Math.min(l.supportMinZ, r.supportMinZ);
+    const zMax = Math.max(l.supportMaxZ, r.supportMaxZ);
+    const zMid = 0.5 * (zMin + zMax);
+    const edgeM = Math.abs(num('SQC_STAGE1_COPZ_EDGE_MARGIN', 0.02));
+    const safeMin = zMin + edgeM;
+    const safeMax = zMax - edgeM;
+    if (safeMin < safeMax) {
+      const over = s.copZ > safeMax ? (s.copZ - safeMax) / Math.max(1e-6, edgeM * 2)
+        : s.copZ < safeMin ? (safeMin - s.copZ) / Math.max(1e-6, edgeM * 2)
+          : 0;
+      const w = clamp(over, 0, 1) * Math.abs(num('SQC_STAGE1_COPZ_RECENTER', 0.8));
+      copZSafe = s.copZ + (zMid - s.copZ) * w;
+    }
+    (globalThis as { __SQC_STAGE1_COPZ_SAFE?: unknown }).__SQC_STAGE1_COPZ_SAFE = {
+      t: +now.toFixed(4), copZ: +s.copZ.toFixed(4), safe: +copZSafe.toFixed(4),
+      zMin: +zMin.toFixed(4), zMax: +zMax.toFixed(4), recenter: +(s.copZ !== copZSafe ? 1 : 0),
+    };
+  }
   let wantXL = s.copX + (l.supportCenterX - s.copX) * recL;
   let wantXR = s.copX + (r.supportCenterX - s.copX) * recR;
   let wantZL = l.footZ + dzCom * (1 - recL) + (l.supportCenterZ - l.footZ) * recL;
@@ -337,7 +363,7 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   if (copZAllocOn && al && ar) {
     const denom = targetCopZR - targetCopZL;
     if (Math.abs(denom) > 0.02) {
-      const wL = (targetCopZR - s.copZ) / denom;
+      const wL = (targetCopZR - copZSafe) / denom;
       const minFz = Math.min(0.45 * s.fz, Math.abs(num('SQC_STAGE1_FZ_MIN_FRAC', 0.10)) * s.fz);
       const minShare = Math.max(0, Math.min(0.45, minFz / Math.max(1, s.fz)));
       const wantL = clamp(s.fz * wL, minFz, s.fz - minFz);

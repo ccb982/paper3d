@@ -38,8 +38,13 @@ export interface PreviewTexture {
   tex: FtxTextures | null;
   tile: number;
   gain: number;
-  /** 流体云密度图（alpha = 密度，与游戏 getCloudNoiseTexture 同构；形状调制与 cloud 模式共用） */
-  cloud?: { tex: THREE.Texture | null; scale: number; wind: number } | null;
+  /** 流体云密度图（alpha = 密度；形状调制与 cloud 模式共用。prev + blend 复刻游戏的 crossfade） */
+  cloud?: {
+    tex: THREE.Texture | null;
+    prevTex?: THREE.Texture | null;
+    blend?: number;
+    scale: number;
+  } | null;
 }
 
 const SMOKE_COUNT = 40;
@@ -131,11 +136,12 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D uColorTex;
   uniform sampler2D uBaseTex;
   uniform sampler2D uResidualTex;
-  uniform sampler2D uCloudTex;    // 云密度（alpha = 密度，与游戏 getCloudNoiseTexture 同构）
-  uniform sampler2D uNoiseTex;    // ★ 分形杂色唯一来源（同一张云密度图）
-  uniform float uShowNoise;       // ★ 1 = 直接显示分形杂色本身（调试视图）
+  uniform sampler2D uCloudTex;    // 流体云密度（当前帧，alpha = 密度）
+  uniform sampler2D uCloudPrevTex;// 流体云密度（上一结算帧，crossfade 起点）
+  uniform sampler2D uNoiseTex;    // ★ 噪声唯一来源（同一张云密度图）
+  uniform float uShowNoise;       // ★ 1 = 直接显示流体云本身（调试视图）
   uniform float uCloudScale;
-  uniform float uCloudWind;
+  uniform float uCloudBlend;      // prev → cur 过渡进度（游戏 CloudSolver.getBlend）
   uniform vec4 uBbox;             // 全帧像素矩形 x,y,w,h
   uniform vec2 uFrameSize;        // 全帧像素尺寸
   uniform float uTile;
@@ -162,11 +168,14 @@ const FRAGMENT_SHADER = /* glsl */ `
 
   ${FTX_COMPOSITE_GLSL}
 
-  // ★ 分形杂色唯一来源：天上的云（uNoiseTex）。所有"形状调制"（侵蚀/拉丝/烟纹）
-  //   都从这里取，不再在 shader 里现算 fbm —— 省掉每像素 3 层 × 4 次 hash，
-  //   并且保证全工程只有这一处噪声来源。
+  // ★ 噪声唯一来源：天上的云（uNoiseTex / uCloudPrevTex）。
+  //   采样方式与游戏穹顶一致：UV 直接映射（不额外滚动），
+  //   两次 2 步/秒的结算之间用 uCloudBlend 在 prev↔cur 间插值消除跳变。
   float cloudNoise(vec2 uv) {
-    return texture2D(uNoiseTex, fract(uv + vec2(uTime * uCloudWind, uTime * uCloudWind * 0.35) * 0.25)).a;
+    vec2 p = fract(uv);
+    float cur = texture2D(uNoiseTex, p).a;
+    float prv = texture2D(uCloudPrevTex, p).a;
+    return mix(prv, cur, uCloudBlend);
   }
 
   /** 纹理通道：UV 平铺 + 动画 + 三分支（none / rgba / ftx） */
@@ -188,9 +197,9 @@ const FRAGMENT_SHADER = /* glsl */ `
       return vec4(rgb, b.a * uTexGain);
     }
     if (uTexMode == 3) {
-      // 云噪声：一次采样，密度来自 alpha；沿风向滚动（上下各带一点剪切，避免整体平移感）
-      vec2 cuv2 = cuv * uCloudScale + vec2(uTime * uCloudWind, uTime * uCloudWind * 0.35);
-      float d = texture2D(uCloudTex, cuv2).a;
+      // 流体云：一次采样，密度来自 alpha；同样走 prev→cur 过渡
+      vec2 cuv2 = fract(cuv * uCloudScale);
+      float d = mix(texture2D(uCloudPrevTex, cuv2).a, texture2D(uCloudTex, cuv2).a, uCloudBlend);
       return vec4(vec3(d), d * uTexGain);
     }
     return vec4(1.0);
@@ -323,10 +332,11 @@ const BASE_UNIFORMS = () => ({
   uBaseTex: { value: null as THREE.Texture | null },
   uResidualTex: { value: null as THREE.Texture | null },
   uCloudTex: { value: null as THREE.Texture | null },
+  uCloudPrevTex: { value: null as THREE.Texture | null },
   uNoiseTex: { value: null as THREE.Texture | null },
   uShowNoise: { value: 0 },
   uCloudScale: { value: 1 },
-  uCloudWind: { value: 0.5 },
+  uCloudBlend: { value: 1 },
   uBbox: { value: new THREE.Vector4(0, 0, 1, 1) },
   uFrameSize: { value: new THREE.Vector2(1, 1) },
   uTile: { value: 1 },
@@ -560,10 +570,11 @@ export class PreviewRenderer {
       u.uBaseTex.value = frame?.base ?? null;
       u.uResidualTex.value = frame?.residual ?? null;
       u.uCloudTex.value = cloud?.tex ?? null;
+      u.uCloudPrevTex.value = cloud?.prevTex ?? cloud?.tex ?? null;
       // ★ 形状调制的唯一噪声源：即使纹理模式不是 cloud，也把云挂在这里
       u.uNoiseTex.value = cloud?.tex ?? null;
       u.uCloudScale.value = cloud?.scale ?? 1;
-      u.uCloudWind.value = cloud?.wind ?? 0.5;
+      u.uCloudBlend.value = cloud?.blend ?? 1;
       u.uShowNoise.value = (this.showNoise || showNoiseGlobal) ? 1 : 0;
       if (frame) {
         // ★ 与游戏同口径：base 与 residual 都是 bbox 尺寸 ⇒ 帧内 UV 直接采样（映射为恒等）。

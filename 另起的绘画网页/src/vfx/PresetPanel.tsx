@@ -13,8 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../stores/useAppStore';
 import { PreviewRenderer, setShowNoiseGlobal, type PreviewTexture } from './preview/PreviewRenderer';
 import {
-  getFluidCloudTexture, rebuildFluidCloudTexture, loadCloudParams, saveCloudParams,
-  type CloudParams, type CloudField,
+  getLiveCloud, peekLiveCloud, type LiveCloud,
 } from './cloudField';
 import { ThumbnailRenderer } from './preview/ThumbnailRenderer';
 import { getFtxTextures, listTextureSlots } from './texturePool';
@@ -48,12 +47,12 @@ const MODE_LABEL: Record<TexMode, string> = {
   cloud: '流体云',
 };
 
-/** 云参数滑条（流体云：改完点「重新生成」） */
-const CLOUD_SLIDERS: { key: keyof CloudParams; label: string; min: number; max: number; step: number }[] = [
-  { key: 'density', label: '云量', min: 0.1, max: 1, step: 0.05 },
-  { key: 'wind', label: '风速', min: 0, max: 2, step: 0.05 },
-  { key: 'seconds', label: '时长', min: 2, max: 30, step: 1 },
-];
+/** 实时流体云 → 预览纹理绑定（cur/prev + crossfade 进度） */
+function cloudBinding(lc: LiveCloud | null): PreviewTexture['cloud'] {
+  return lc
+    ? { tex: lc.cur, prevTex: lc.prev, blend: lc.blend, scale: 1 }
+    : { tex: null, prevTex: null, blend: 1, scale: 1 };
+}
 
 interface PresetPanelProps {
   embedded?: boolean;
@@ -73,13 +72,10 @@ export function PresetPanel({
   const active = activeProp ?? activeState;
   const [values, setValues] = useState<PresetValues>(() => loadPresetValues());
   const [textures, setTextures] = useState<Record<PresetId, NodeTexture>>(() => loadPresetTextures());
-  /** ★ 只保留流体云（不再提供 fbm / 分形杂色生成） */
-  const [cloud, setCloud] = useState<CloudParams>(() => loadCloudParams());
+  /** ★ 实时流体云（与游戏 CloudSolver 完全同源，自动演进） */
+  const [liveCloud, setLiveCloud] = useState<LiveCloud | null>(null);
   /** 查看密度图本身（不叠加特效调制） */
   const [showNoise, setShowNoise] = useState<boolean>(() => localStorage.getItem('vfx-show-noise-v1') === '1');
-  const [fluidField, setFluidField] = useState<CloudField | null>(null);
-  const [rendererReady, setRendererReady] = useState(false);
-  const fluidRef = useRef<CloudField | null>(null);
   const thumbRef = useRef<HTMLCanvasElement>(null);
   const thumbGlRef = useRef<ThumbnailRenderer | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -111,10 +107,7 @@ export function PresetPanel({
     [resolvedSlot, frameDataMap],
   );
 
-  // ★ 流体云纹理（进程内缓存，三个预览共用同一份 CPU 数据）
-  const cloudTex = fluidField?.texture ?? null;
-
-  // ★ 把「查看噪声」下发到所有预览渲染器；并把缩略图改成 GPU 直出当前云纹理
+  // ★ 把「查看噪声」下发到所有预览渲染器
   useEffect(() => {
     setShowNoiseGlobal(showNoise);
     try {
@@ -124,35 +117,12 @@ export function PresetPanel({
     }
   }, [showNoise]);
 
-  // ★ 生成/重建流体云：用预览渲染器的 WebGL 上下文 + 本仓库的 FluidSolver
-  //   （游戏那份 fluid 就是这个目录搬过去的，所以这里是「同源」而不是「再搬一次」）
-  const rebuildFluidCloud = useCallback(() => {
-    const gl = rendererRef.current?.getRenderer();
-    if (!gl) return;
-    fluidRef.current = rebuildFluidCloudTexture(gl, cloud);
-    setFluidField(fluidRef.current);
-    setCloud(loadCloudParams());
-  }, [cloud]);
-
-  // 首次进入：等渲染器就绪后生成一次（缓存命中则直接复用）
+  // ★ 启动实时流体云：和游戏一样自己跑（预热 → 每帧 update），不依赖本面板存在
   useEffect(() => {
-    if (fluidRef.current || !rendererReady) return;
-    const gl = rendererRef.current?.getRenderer() ?? null;
-    const f = getFluidCloudTexture(gl, cloud);
-    if (!f) return;
-    fluidRef.current = f;
-    setFluidField(f);
-  }, [rendererReady, cloud]);
+    setLiveCloud(getLiveCloud());
+  }, []);
 
-  // 卸载时不销毁进程内缓存（其它预览还要用）
-
-  const setCloudPatch = (patch: Partial<CloudParams>) => {
-    setCloud(prev => {
-      const next = { ...prev, ...patch };
-      saveCloudParams(next);
-      return next;
-    });
-  };
+  const cloudCfg = cloudBinding;
 
   const setParam = (key: string, v: number) => {
     setValues(prev => {
@@ -191,20 +161,26 @@ export function PresetPanel({
   currentRef.current = current;
   const texRef = useRef<PreviewTexture>({
     mode: texCfg.mode, tex: ftxTex, tile: texCfg.tile, gain: texCfg.gain,
-    cloud: { tex: cloudTex, scale: 1, wind: cloud.wind },
+    cloud: cloudCfg(liveCloud),
   });
   texRef.current = {
     mode: texCfg.mode, tex: ftxTex, tile: texCfg.tile, gain: texCfg.gain,
-    cloud: { tex: cloudTex, scale: 1, wind: cloud.wind },
+    cloud: cloudCfg(peekLiveCloud()),
   };
 
-  // ★ 缩略图：GPU 直出当前流体云纹理（无需 CPU 绘制）
+  // ★ 缩略图：GPU 直出这张实时云纹理（每帧重绘，云在演进）
   useEffect(() => {
     const cv = thumbRef.current;
     if (!cv) return;
     if (!thumbGlRef.current) thumbGlRef.current = new ThumbnailRenderer(cv);
-    thumbGlRef.current.render(cloudTex ?? null);
-  }, [cloudTex]);
+    let raf = 0;
+    const draw = () => {
+      thumbGlRef.current?.render(peekLiveCloud()?.cur ?? null);
+      raf = requestAnimationFrame(draw);
+    };
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, []);
 
   useEffect(() => () => {
     thumbGlRef.current?.dispose();
@@ -218,7 +194,6 @@ export function PresetPanel({
     if (!canvas) return;
     const renderer = new PreviewRenderer(canvas);
     rendererRef.current = renderer;
-    setRendererReady(true);
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
@@ -232,6 +207,9 @@ export function PresetPanel({
     const start = performance.now();
     const tick = (now: number) => {
       const time = (now - start) / 1000;
+      // 云在演进：每帧把最新帧 + 过渡进度同步给预览
+      const lc = peekLiveCloud();
+      if (lc) texRef.current.cloud = cloudCfg(lc);
       renderer.render(activeRef.current, currentRef.current, time, texRef.current);
       raf = requestAnimationFrame(tick);
     };
@@ -242,7 +220,6 @@ export function PresetPanel({
       ro.disconnect();
       renderer.dispose();
       rendererRef.current = null;
-      setRendererReady(false);
     };
   }, []);
 
@@ -337,15 +314,13 @@ export function PresetPanel({
 
             <div style={{ display: 'flex', gap: '4px', marginTop: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
               <span style={{ fontSize: '11px', color: '#888' }}>云纹理</span>
-              <button
-                style={{ ...CHIP, background: '#2d2d44', color: '#9ad6ff' }}
-                onClick={rebuildFluidCloud}
-                title="用本仓库 FluidSolver（与游戏 CloudSolver 同一套参数）重跑一次，约 20 步"
-              >
-                {fluidField ? `重新生成（${fluidField.steps} 步）` : '等待渲染器…'}
-              </button>
+              <span style={{
+                ...CHIP, background: '#1f3a2e', color: '#7ef0c0', cursor: 'default',
+              }}>
+                ● 实时流体云运行中
+              </span>
               <span style={{ fontSize: '10px', color: '#666' }}>
-                同一份供小预览 / 缩略图 / 大预览共用
+                与游戏 CloudSolver 同源，自动演进；三处预览共用同一份
               </span>
             </div>
 
@@ -361,31 +336,16 @@ export function PresetPanel({
                 style={{ width: '64px', height: '64px', border: '1px solid #333' }}
               />
               <span style={{ fontSize: '10px', color: '#666', lineHeight: 1.6 }}>
-                流体云（GPU 直出，{fluidField ? fluidField.steps : 0} 步）
+                流体云（GPU 直出，实时）
                 <br />
                 灰度 = 密度（alpha）
               </span>
             </div>
 
-            <div style={{ marginTop: '6px', borderLeft: '2px solid #00b894', paddingLeft: '6px' }}>
-              <p style={{ fontSize: '10px', color: '#777', margin: '0 0 2px', lineHeight: 1.5 }}>
-                流体云：alpha = 密度，一次采样；改完点「重新生成」
-              </p>
-              {CLOUD_SLIDERS.map(s => (
-                <div key={s.key} style={{ ...LABEL, marginTop: '3px' }}>
-                  <span>{s.label}</span>
-                  <input
-                    type="range" min={s.min} max={s.max} step={s.step}
-                    value={cloud[s.key] as number}
-                    style={{ flex: 1, margin: '0 6px' }}
-                    onChange={e => setCloudPatch({ [s.key]: parseFloat(e.target.value) } as Partial<CloudParams>)}
-                  />
-                  <span style={{ width: '34px', textAlign: 'right', color: '#888' }}>
-                    {(cloud[s.key] as number).toFixed(s.step >= 1 ? 0 : 2)}
-                  </span>
-                </div>
-              ))}
-            </div>
+            <p style={{ fontSize: '10px', color: '#777', margin: '6px 0 2px', lineHeight: 1.5 }}>
+              流体云：alpha = 密度，一次采样；512²、2 步/秒、maxVelocity 600、
+              预置 7×7 云团、每 3s 补云（与游戏逐项一致）
+            </p>
 
             {texCfg.mode !== 'cloud' && (
               <div style={{ ...LABEL, marginTop: '8px' }}>
@@ -444,7 +404,7 @@ export function PresetPanel({
                 : texCfg.mode === 'rgba'
                   ? `解码色：1 采样（${ftxTex?.color ? '已就绪' : '该图层无显示色'}）`
                   : texCfg.mode === 'cloud'
-                    ? `流体云：512² 求解 ${cloud.seconds}s，alpha = 密度`
+                    ? `流体云：实时 512²（与游戏同源），alpha = 密度`
                     : '纯几何：环/灼烧为片元 SDF，烟/火花为程序化着色'}
             </p>
           </div>

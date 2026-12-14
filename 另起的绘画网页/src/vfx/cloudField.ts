@@ -1,329 +1,164 @@
 // ============================================================
-// vfx/cloudField —— 真流体云（与游戏 CloudSolver 同一套求解器 + 同一组参数）
+// vfx/cloudField —— 编辑器里的「实时流体云」（与游戏完全同源）
 // ============================================================
-// ★ 关系澄清：游戏 `src/vendor/player/fluid` 就是本仓库 `src/fluid` 搬过去的。
-//   所以这里**不需要再搬一遍求解器**，直接 new 本仓库的 FluidSolver，
-//   把游戏 `CloudSolver` 那层「调用方」照抄过来即可：
-//     · 求解器配置（512²、advection、pressure 10/ω1.7/dirichlet、warmStart、
-//       maxVelocity 600、colorBoundary repeat、combine add、baselineDensity 1、decay 0）
-//     · 抖动网格预置（7×7、radius 0.07~0.13、rate 0.65~0.85）
-//     · 随机补云（每 3s 一团，radius 0.04~0.08、rate 0.5~0.8）
-//     · 风场（8 次/秒在随机点打速度脉冲，限幅 260px/s）
-//     · 结算节奏 2 次/秒（stepDt = 0.5s）
+// ★ 做法：直接跑游戏的 `CloudSolver`（本目录 cloud/CloudSolver.ts 是逐行照搬），
+//   每帧喂实时 dt（update），和其它任何游戏逻辑一样自动演进——没有"生成一次冻结"。
 //
-// 产出：solver 的 composite 纹理，**alpha = 密度**，与游戏
-//   `CloudSolver.getDensityTexture()` 同构 ⇒ 特效采样代码完全一致。
+// 必须跨上下文共享的原因：编辑器里小预览 / 缩略图 / 大预览是三个独立 WebGL 上下文，
+//   而求解器产物是它自己上下文里的 RenderTarget 纹理，别的上下文读到的是空的。
+//   ⇒ 每次结算后把 composite 回读成 DataTexture（512²×4 = 1MB），三处共用同一份 CPU 数据。
 //
-// 开销：只在「重生成」时跑十几次 step（GPU），之后冻结成一张纹理；
-//   不参与每帧循环。
+// crossfade：游戏里 2 步/秒的跳变靠 CloudSolver 的 prev→cur 过渡抹平，
+//   这里同样保留两份回读纹理 + blend 进度，shader 里 mix(prev, cur, blend)。
+//
+// 这里自建一个隐藏的 WebGLRenderer：云是"常驻天气"，不依赖任何面板挂载/卸载。
 
 import * as THREE from 'three';
-import { FluidSolver, type FluidSolverConfig, type InjectionConfig } from '../fluid/FluidSolver';
+import { CloudSolver } from './cloud/CloudSolver';
 
-/** 与游戏 CloudSolver.ts 逐项对齐的常量 */
 const CLOUD_W = 512;
 const CLOUD_H = 512;
-const STEPS_PER_SECOND = 2;
-const INJECT_INTERVAL = 3.0;
-const WIND_MAX_PX = 260;
-const WIND_MIN_PX = 8;
-const WIND_INJECT_RATE = 8;
-const PRESEED_GRID = 7;
-/** HSL 注入色（不是 RGB）：白天近白、亮度 0.92 */
-const DAY_TINT: [number, number, number] = [0.09, 0.05, 0.92];
-const CLOUD_ALPHA = 0.7;
 
-export interface CloudFieldOptions {
-  /** 云的覆盖强度（对应游戏 CLOUD_ALPHA，默认 0.7） */
-  density?: number;
-  /** 风（px/s，Y 向下为正）；0 = 无风（云团不拉丝） */
-  windX?: number;
-  windY?: number;
-  /** 模拟时长（秒）：越长云越铺开、丝缕越明显（默认 10） */
-  seconds?: number;
-  seed?: number;
-}
+/** 云色时刻（小时）：游戏由 RenderManager 每帧喂 hour，编辑器固定正午 */
+const LIVE_HOUR = 12;
+/** 巡航风（云图 px/s）：游戏由舰船速度喂 setWind；编辑器没有舰船，恒定给同量级的风 */
+const LIVE_WIND_X = 120;
+const LIVE_WIND_Y = 8;
+/** 启动预热（模拟秒）：让云一进来就是"已经吹了一会儿"的状态，而不是空场 */
+const WARMUP_SECONDS = 15;
+/** 单帧最大 dt：切后台回来时不要一次补跑一堆结算 */
+const MAX_DT = 0.1;
 
-export interface CloudField {
-  /** 密度图：alpha = 遮盖度（与游戏 getDensityTexture 同构） */
-  texture: THREE.Texture;
-  /** 生成时的模拟步数（HUD/调试用） */
+/** 共享给三处预览的流体云 */
+export interface LiveCloud {
+  /** 当前结算帧（alpha = 密度） */
+  cur: THREE.DataTexture;
+  /** 上一结算帧（crossfade 起点） */
+  prev: THREE.DataTexture;
+  /** 过渡进度 0..1（每帧更新） */
+  blend: number;
+  /** 已结算步数（HUD/调试） */
   steps: number;
-  dispose(): void;
 }
 
-/** 简易可复现随机（避免每次刷新云形完全随机，便于对比） */
-function makeRandom(seed: number): () => number {
-  let s = seed >>> 0 || 1;
-  return () => {
-    s ^= s << 13;
-    s ^= s >>> 17;
-    s ^= s << 5;
-    return ((s >>> 0) / 4294967296);
-  };
-}
+let live: LiveCloud | null = null;
+let solver: CloudSolver | null = null;
+let ctx: THREE.WebGLRenderer | null = null;
+let raf = 0;
+let lastTime = 0;
+let lastBlend = 1;
+/** 两张回读纹理乒乓使用：curIdx 指向当前帧 */
+const texPool: THREE.DataTexture[] = [];
+let curIdx = 0;
 
-/**
- * 用本仓库的 FluidSolver 生成一张流体云密度图。
- * @param renderer 编辑器的 WebGL 渲染器（solver 需要）
- */
-export function buildCloudField(renderer: THREE.WebGLRenderer, opts: CloudFieldOptions = {}): CloudField {
-  const density = Math.min(1, Math.max(0.05, opts.density ?? CLOUD_ALPHA));
-  const windX = opts.windX ?? 60;
-  const windY = opts.windY ?? 10;
-  const seconds = Math.max(1, Math.min(60, opts.seconds ?? 10));
-  const rnd = makeRandom(opts.seed ?? 1337);
-
-  const cfg: FluidSolverConfig = {
-    resolution: { w: CLOUD_W, h: CLOUD_H },
-    channels: { r: true, g: true, b: true, a: true },
-    enableAdvection: true,
-    enablePressure: true,
-    pressureIterations: 10,
-    pressureOmega: 1.7,
-    pressureBoundaryMode: 'dirichlet',
-    enableWarmStart: true,
-    gravity: { x: 0, y: 0 },
-    velocityScale: 1,
-    maxVelocity: 600,
-    viscosity: 0,
-    colorBoundaryMode: 'repeat',
-    advectionMode: 'vector',
-    combineMode: 'add',
-    scalarConfig: {
-      hMultiplier: 1, sMultiplier: 1, lMultiplier: 1, aMultiplier: 1,
-      baselineDensity: 1.0, decayRate: 0,
-    },
-    levelSetConfig: {
-      enabled: false, reinitIterations: 2, surfaceTension: 0,
-      smoothingRadius: 2, reinitInterval: 10, narrowBandWidth: 5,
-      constrainLiquid: false, clampAirPhi: true, maxAirPhi: 0,
-      compensateWaterPhi: false, waterCompensationRate: 0,
-    },
-    continuousSources: [],
-  };
-
-  const solver = new FluidSolver(renderer, cfg, { w: CLOUD_W, h: CLOUD_H });
-  const tint: [number, number, number, number] = [DAY_TINT[0], DAY_TINT[1], DAY_TINT[2], density];
-
-  // 风（限幅同游戏 WIND_MAX_PX）：作为注入速度的偏置，产生拉丝方向
-  const windMag = Math.hypot(windX, windY);
-  const windScale = windMag > WIND_MAX_PX ? WIND_MAX_PX / windMag : 1;
-  const wx = windX * windScale;
-  const wy = windY * windScale;
-
-  // ---- ① 预置云团：抖动网格（相邻云团部分搭接 ⇒ 进场不空、也不糊成白墙）----
-  for (let gx = 0; gx < PRESEED_GRID; gx++) {
-    for (let gy = 0; gy < PRESEED_GRID; gy++) {
-      solver.queueInjection({
-        enabled: true,
-        position: {
-          x: (gx + 0.5 + (rnd() - 0.5) * 0.8) / PRESEED_GRID,
-          y: (gy + 0.5 + (rnd() - 0.5) * 0.8) / PRESEED_GRID,
-        },
-        radius: 0.07 + rnd() * 0.06,
-        velocity: { x: (rnd() - 0.5) * 26 + wx * 0.5, y: (rnd() - 0.5) * 12 + wy * 0.5 },
-        color: tint,
-        rate: 0.65 + rnd() * 0.25,
-      });
-    }
-  }
-
-  // ---- ② 推进：每 0.5s 一步（与游戏 2 步/秒一致）----
-  const stepDt = 1 / STEPS_PER_SECOND;
-  const totalSteps = Math.round(seconds * STEPS_PER_SECOND);
-  let sinceInject = 0;
-  for (let s = 0; s < totalSteps; s++) {
-    // 随机补云（每 INJECT_INTERVAL 秒一团）
-    sinceInject += stepDt;
-    if (sinceInject >= INJECT_INTERVAL) {
-      sinceInject -= INJECT_INTERVAL;
-      solver.queueInjection({
-        enabled: true,
-        position: { x: rnd(), y: rnd() },
-        radius: 0.04 + rnd() * 0.04,
-        velocity: { x: (rnd() - 0.5) * 40 + wx * 0.25, y: (rnd() - 0.5) * 18 + wy * 0.25 },
-        color: tint,
-        rate: 0.5 + rnd() * 0.3,
-      });
-    }
-
-    // ★ 风场：游戏用 solver.applyVelocityImpulse 只推速度；
-    //   本仓库求解器没有这个 API，而 queueInjection 一定会带颜色注入
-    //   （零色注入会把云挖空 → 曾经导致"密度完全是 0"）。
-    //   这里改用「预置速度 + 多步平流」得到同等的拉丝效果，不加风脉冲。
-    solver.step(stepDt);
-  }
-  solver.composite();
-
-  // ---- ③ 自检：密度太低就继续推进（最多再跑 60 步）----
-  //   预置云团需要时间铺开；若调用方 set 得短（或注入被平流吹散），
-  //   这里会自动补步，避免产出"全黑纹理"。
-  const target = solver.getCompositeTarget();
-  let steps = totalSteps;
-  let pixels: Uint8Array | null = null;
-  const readPixels = (): Uint8Array | null => {
-    if (!target) return null;
-    const w = target.width;
-    const h = target.height;
-    const buf = new Uint8Array(w * h * 4);
-    renderer.setRenderTarget(target);
-    renderer.readRenderTargetPixels(target, 0, 0, w, h, buf);
-    renderer.setRenderTarget(null);
-    pixels = buf;
-    let sum = 0;
-    for (let i = 3; i < buf.length; i += 4) sum += buf[i];
-    return buf;
-  };
-  const meanOf = (buf: Uint8Array | null): number => {
-    if (!buf) return 1;
-    let sum = 0;
-    for (let i = 3; i < buf.length; i += 4) sum += buf[i];
-    return sum / (buf.length / 4) / 255;
-  };
-  let mean = meanOf(readPixels());
-  let extra = 0;
-  while (mean < 0.05 && extra < 60) {
-    solver.step(stepDt);
-    extra++;
-    if (extra % 4 === 0) {
-      solver.composite();
-      mean = meanOf(readPixels());
-    }
-  }
-  if (extra > 0) {
-    solver.composite();
-    steps += extra;
-    mean = meanOf(readPixels());
-  }
-  if (typeof console !== 'undefined') {
-    console.log(`[cloud] 流体云 ${steps} 步，平均密度 ${mean.toFixed(3)}`);
-  }
-
-  // ★ 关键：把 GPU 结果回读成 DataTexture。
-  //   原因：一张 WebGL 纹理只能被「创建它的那个上下文」使用，而编辑器里
-  //   小预览 / 大预览 / 缩略图是三个独立上下文 ⇒ 直接给 solver 的 RT 纹理，
-  //   另外两个上下文拿到的是空的（表现就是"流体云啥也没有"）。
-  //   回读一次（512²×4 = 1MB）后变成纯 CPU 数据，任何上下文都能上传。
-  if (!pixels || !target) {
-    solver.dispose();
-    throw new Error('流体云生成失败：无法回读合成结果');
-  }
-  const w = target.width;
-  const h = target.height;
-  const tex = new THREE.DataTexture(pixels, w, h, THREE.RGBAFormat, THREE.UnsignedByteType);
+function makeDataTex(data: Uint8Array): THREE.DataTexture {
+  const tex = new THREE.DataTexture(data, CLOUD_W, CLOUD_H, THREE.RGBAFormat, THREE.UnsignedByteType);
   tex.minFilter = THREE.LinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.generateMipmaps = false;
   tex.needsUpdate = true;
-  // 回读完成，求解器可以整体释放（纹理已是 CPU 数据）
-  solver.dispose();
-
-  return {
-    texture: tex,
-    steps,
-    dispose(): void {
-      tex.dispose();
-    },
-  };
+  return tex;
 }
 
-// ==================== 参数持久化 + 进程内缓存 ====================
-// ★ 只保留流体云一条路：不再提供 fbm/分形杂色生成。
-//   缓存的是回读出来的 DataTexture（纯 CPU 数据）⇒ 三个预览上下文共用同一份。
-
-export interface CloudParams {
-  /** 云量（对应游戏 CLOUD_ALPHA，0.05~1） */
-  density: number;
-  /** 风（映射到 px/s：wind * 120） */
-  wind: number;
-  /** 模拟时长（秒）：越长云越铺开、丝缕越明显 */
-  seconds: number;
-  seed: number;
+/** 回读 solver 的 composite（GPU → CPU） */
+function readComposite(renderer: THREE.WebGLRenderer, s: CloudSolver, out: Uint8Array): boolean {
+  const target = s.solver.getCompositeTarget();
+  if (!target) return false;
+  renderer.setRenderTarget(target);
+  renderer.readRenderTargetPixels(target, 0, 0, CLOUD_W, CLOUD_H, out);
+  renderer.setRenderTarget(null);
+  return true;
 }
 
-export const DEFAULT_CLOUD_PARAMS: CloudParams = {
-  density: 0.7,
-  wind: 0.5,
-  seconds: 10,
-  seed: 1337,
-};
+/** 结算后：把新帧读进空闲那张纹理，然后换引用（prev = 旧 cur） */
+function swapAndRead(): void {
+  if (!solver || !ctx || !live) return;
+  const nextIdx = 1 - curIdx;
+  const next = texPool[nextIdx];
+  const data = next.image.data as Uint8Array;
+  if (!readComposite(ctx, solver, data)) return;
+  next.needsUpdate = true;
+  live.prev = texPool[curIdx];
+  live.cur = next;
+  curIdx = nextIdx;
+  live.steps++;
+}
 
-const STORAGE_KEY = 'vfx-fluid-cloud-v1';
+function tick(now: number): void {
+  raf = requestAnimationFrame(tick);
+  if (!solver || !live) return;
+  const dt = lastTime === 0 ? 0 : Math.min(MAX_DT, (now - lastTime) / 1000);
+  lastTime = now;
+  if (dt <= 0) return;
 
-export function loadCloudParams(): CloudParams {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return { ...DEFAULT_CLOUD_PARAMS, ...(JSON.parse(raw) as Partial<CloudParams>) };
-  } catch {
-    // 读失败用默认值
+  solver.update(dt);
+  const blend = solver.getBlend();
+  // 进度回绕 = 刚结算了一帧 → 回读并换缓冲
+  if (blend < lastBlend) swapAndRead();
+  lastBlend = blend;
+  live.blend = blend;
+}
+
+/** 取（并按需启动）实时流体云。首次调用会同步预热约 WARMUP_SECONDS 秒的模拟。 */
+export function getLiveCloud(): LiveCloud {
+  if (live) return live;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = CLOUD_W;
+  canvas.height = CLOUD_H;
+  ctx = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'low-power' });
+  ctx.setPixelRatio(1);
+  ctx.setSize(CLOUD_W, CLOUD_H, false);
+
+  solver = new CloudSolver(ctx);
+  solver.setHour(LIVE_HOUR);
+  solver.setWind(LIVE_WIND_X, LIVE_WIND_Y);
+  solver.reset();
+
+  // 预热：一次跑 WARMUP_SECONDS 秒（每拍 0.5s = 游戏的地面结算节奏）
+  const warmSteps = Math.round(WARMUP_SECONDS * 2);
+  for (let i = 0; i < warmSteps; i++) solver.update(0.5);
+  lastBlend = solver.getBlend();
+
+  const bufA = new Uint8Array(CLOUD_W * CLOUD_H * 4);
+  const bufB = new Uint8Array(CLOUD_W * CLOUD_H * 4);
+  readComposite(ctx, solver, bufA);
+  texPool[0] = makeDataTex(bufA);
+  texPool[1] = makeDataTex(bufB);
+  curIdx = 0;
+  live = { cur: texPool[0], prev: texPool[0], blend: 1, steps: warmSteps };
+  lastBlend = 1;
+
+  if (typeof console !== 'undefined') {
+    let sum = 0;
+    for (let i = 3; i < bufA.length; i += 4) sum += bufA[i];
+    const mean = sum / (bufA.length / 4) / 255;
+    console.log(`[cloud] 实时流体云启动（与游戏同源）：预热 ${warmSteps} 步，平均密度 ${mean.toFixed(3)}，512²`);
   }
-  return { ...DEFAULT_CLOUD_PARAMS };
+
+  lastTime = 0;
+  raf = requestAnimationFrame(tick);
+  return live;
 }
 
-export function saveCloudParams(p: CloudParams): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(p));
-  } catch {
-    // 忽略
-  }
+/** 已经启动的实例（没启动返回 null，不会触发创建） */
+export function peekLiveCloud(): LiveCloud | null {
+  return live;
 }
 
-interface CacheEntry {
-  sig: string;
-  field: CloudField;
-}
-
-let cache: CacheEntry | null = null;
-
-function signature(p: CloudParams): string {
-  return [p.density, p.wind, p.seconds, p.seed].join(',');
-}
-
-/**
- * 取（或重建）流体云纹理。所有预览共用同一份缓存。
- * 缓存命中时不需要 renderer（纹理已是 CPU 数据）。
- */
-export function getFluidCloudTexture(
-  renderer: THREE.WebGLRenderer | null,
-  params: CloudParams,
-): CloudField | null {
-  const sig = signature(params);
-  if (cache && cache.sig === sig) return cache.field;
-  if (!renderer) return cache?.field ?? null;
-  cache?.field.dispose();
-  const field = buildCloudField(renderer, {
-    density: params.density,
-    windX: params.wind * 120,
-    windY: 10,
-    seconds: params.seconds,
-    seed: params.seed,
-  });
-  cache = { sig, field };
-  return field;
-}
-
-/** 强制重建（参数不变也重跑一次，用于「重新生成」按钮换随机风场） */
-export function rebuildFluidCloudTexture(
-  renderer: THREE.WebGLRenderer,
-  params: CloudParams,
-): CloudField {
-  cache?.field.dispose();
-  const field = buildCloudField(renderer, {
-    density: params.density,
-    windX: params.wind * 120,
-    windY: 10,
-    seconds: params.seconds,
-    seed: (params.seed + 1) % 100000,
-  });
-  cache = { sig: signature({ ...params, seed: (params.seed + 1) % 100000 }), field };
-  saveCloudParams({ ...params, seed: (params.seed + 1) % 100000 });
-  return field;
-}
-
-export function disposeFluidCloudTexture(): void {
-  cache?.field.dispose();
-  cache = null;
+export function disposeLiveCloud(): void {
+  if (raf) cancelAnimationFrame(raf);
+  raf = 0;
+  live = null;
+  solver?.dispose();
+  solver = null;
+  for (const t of texPool) t.dispose();
+  texPool.length = 0;
+  curIdx = 0;
+  ctx?.dispose();
+  ctx = null;
+  lastTime = 0;
+  lastBlend = 1;
 }

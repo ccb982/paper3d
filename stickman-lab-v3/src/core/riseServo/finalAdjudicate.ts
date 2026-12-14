@@ -132,7 +132,7 @@ export function adjudicateRiseFinal(
           // Rate-limit the soft axial lock against the last committed actual, so
           // a sensor spike cannot become a large sudden lateral disturbance.
           const prev = session.lastApplied[dof];
-          const maxStep = Math.abs(numEnv('SQR_LOCK_SLEW', 0)) * Math.max(1e-4, dt);
+          const maxStep = Math.abs(numEnv('SQR_LOCK_SLEW', 4000)) * Math.max(1e-4, dt);
           if (maxStep <= 0) { /* no explicit slew; caps still bound the torque */ } else
           if (Number.isFinite(prev) && Number.isFinite(lockTau)) {
             lockTau = prev! + Math.max(-maxStep, Math.min(maxStep, lockTau - prev!));
@@ -180,6 +180,25 @@ export function adjudicateRiseFinal(
           if (cap > 0) lockTau = Math.max(-cap, Math.min(cap, lockTau));
           tau += lockTau;
           reasons.push('anchor+lock');
+        }
+      }
+      if (present && dofs && dofs[dof]) {
+        const d = dofs[dof]!;
+        const prev = session.lastApplied[dof];
+        if (/^(spine|neck)/.test(d.name ?? '')) {
+          // Upper support transitions from the handoff applied torque with a
+          // bounded rate. A 96 Nm one-step spine jump at R1 is a real disturbance.
+          const maxStep = Math.abs(numEnv('SQR_RISE_UPPER_SLEW', 3000)) * Math.max(1e-4, dt);
+          if (Number.isFinite(prev)) tau = prev! + Math.max(-maxStep, Math.min(maxStep, tau - prev!));
+        } else if (/^(hip|knee)_/.test(d.name ?? '') && d.axis === 2) {
+          // Sagittal support is also rate-limited at the single commit gate.
+          // The per-leg support slew can otherwise drop 112 Nm in one step when
+          // a foot unloads, which is the visible leg "jump".
+          const maxStep = Math.abs(numEnv('SQR_RISE_FINAL_SLEW', 4000)) * Math.max(1e-4, dt);
+          if (Number.isFinite(prev)) tau = prev! + Math.max(-maxStep, Math.min(maxStep, tau - prev!));
+        } else if (/^foot_/.test(d.name ?? '') && d.axis === 2) {
+          const maxStep = Math.abs(numEnv('SQR_RISE_FOOT2_FINAL_SLEW', 8000)) * Math.max(1e-4, dt);
+          if (Number.isFinite(prev)) tau = prev! + Math.max(-maxStep, Math.min(maxStep, tau - prev!));
         }
       }
       finals.set(dof, {

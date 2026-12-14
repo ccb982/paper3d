@@ -361,7 +361,43 @@ function summarize(rows: StepRec[], h: HRec | null, bStep: number | null, seed: 
   let finalVsAppliedMaxErr = 0;
   let motionDisallowedAdvance = 0;
   let prevRiseT: number | null = null;
+  const prevApplied = new Map<string, number>();
+  let prevFzL = NaN, prevFzR = NaN;
+  let prevContactL: boolean | null = null, prevContactR: boolean | null = null;
+  let maxTauJump = 0, maxTauJumpAxis = '';
+  let maxTauJumpRel = -1;
+  let maxFzStep = 0, maxFzSingle = 0, maxFzTotal = 0;
+  let maxQd = 0, maxQdAxis = '';
+  let contactFlips = 0;
+  let tauJumpCount = 0, qdBounceCount = 0, fzStepCount = 0;
   for (const r of after) {
+    for (const [key, a] of Object.entries(r.axes)) {
+      const ap = a.ledger?.applied ?? 0;
+      const prev = prevApplied.get(key);
+      if (prev !== undefined) {
+        const d = Math.abs(ap - prev);
+        if (d > maxTauJump) { maxTauJump = d; maxTauJumpAxis = key; maxTauJumpRel = r.relStep ?? -1; }
+        if (d > 30) tauJumpCount++;
+      }
+      prevApplied.set(key, ap);
+      const qd = Math.abs(a.qd);
+      if (qd > maxQd) { maxQd = qd; maxQdAxis = key; }
+      if (qd > 15 && /^(hip|knee|foot)/.test(key)) qdBounceCount++;
+    }
+    const fzLStep = Number((r.feet[0] as Record<string, unknown> | null)?.fzRaw ?? NaN);
+    const fzRStep = Number((r.feet[1] as Record<string, unknown> | null)?.fzRaw ?? NaN);
+    if (Number.isFinite(fzLStep) && Number.isFinite(fzRStep)) {
+      maxFzSingle = Math.max(maxFzSingle, fzLStep, fzRStep);
+      maxFzTotal = Math.max(maxFzTotal, fzLStep + fzRStep);
+      if (Number.isFinite(prevFzL)) { const d = Math.abs(fzLStep - prevFzL); maxFzStep = Math.max(maxFzStep, d); if (d > 400) fzStepCount++; }
+      if (Number.isFinite(prevFzR)) { const d = Math.abs(fzRStep - prevFzR); maxFzStep = Math.max(maxFzStep, d); if (d > 400) fzStepCount++; }
+      prevFzL = fzLStep; prevFzR = fzRStep;
+    }
+    const cL = !!(r.feet[0] as Record<string, unknown> | null)?.contact;
+    const cR = !!(r.feet[1] as Record<string, unknown> | null)?.contact;
+    if (prevContactL !== null && prevContactL !== cL) contactFlips++;
+    if (prevContactR !== null && prevContactR !== cR) contactFlips++;
+    prevContactL = cL; prevContactR = cR;
     if (r.motionAllowed === 0 && prevRiseT !== null && r.riseT !== null && r.riseT > prevRiseT + 1e-9) motionDisallowedAdvance++;
     if (r.riseT !== null) prevRiseT = r.riseT;
     const finList = (r.finals?.finals as Array<{ dof: number; tau: number; src: string; present: number; reasons: string[] }> | undefined) ?? null;
@@ -427,6 +463,10 @@ function summarize(rows: StepRec[], h: HRec | null, bStep: number | null, seed: 
     comDy500mm: w5.comDy !== null ? w5.comDy! * 1000 : null,
     finalMissing, execMismatch, legalZero, nonfiniteFinal, staleCommitted, duplicateFinal,
     finalVsAppliedMaxErr, motionDisallowedAdvance,
+    maxTauJumpNm: +maxTauJump.toFixed(1), maxTauJumpAxis, maxTauJumpRel,
+    tauJump30Count: tauJumpCount, maxFzStep: +maxFzStep.toFixed(0), maxFzSingle: +maxFzSingle.toFixed(0),
+    maxFzTotal: +maxFzTotal.toFixed(0), fzStep400Count: fzStepCount,
+    maxQd: +maxQd.toFixed(2), maxQdAxis, qdBounce15Count: qdBounceCount, contactFlips,
     hApplied: h ? {
       hipL: h.appliedBy['hip_l/2'] ?? null,
       hipR: h.appliedBy['hip_r/2'] ?? null,
