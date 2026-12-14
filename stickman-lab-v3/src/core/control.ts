@@ -558,6 +558,7 @@ export class ControlModule {
       const proposals = proposalsRaw.filter((p) => {
         const d = this.world.body.dofs[p.dof];
         if (!d) return true;
+        if (squatRiseMode && (p.src === 'supportClean' || p.src === 'supportClean.arm') && /^(spine|neck)/.test(d.name)) return false;
         if (!riseOwnedNow || riseSession!.ownedMask[p.dof] !== 1) return true;
         const src = p.src ?? '';
         return src.startsWith('stage1.') || src.startsWith('stage2.');

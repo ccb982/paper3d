@@ -4,7 +4,6 @@ import { propose, PRI } from '../proposalBus';
 import { AntagonistPair } from './squatV6/muscle';
 import type { JointConfig, MuscleParams } from './squatV6/types';
 import type { UpperCommand } from './upperBodyCommand';
-import { getRiseSession } from './riseSession';
 
 const UPPER = ['spine1', 'spine2', 'spine3', 'neck'] as const;
 const num = (k: string, d: number): number => {
@@ -36,22 +35,8 @@ function spineParams(cap: number): MuscleParams {
 export class UpperTaskPD {
   private readonly velLp = new WeakMap<World, Map<number, number>>();
 
-  step(w: World, cmd: UpperCommand, baseOnly = false): void {
+  step(w: World, cmd: UpperCommand): void {
     const riseActive = (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE === 1;
-    const useHandBase = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQR_RISE_UPPER_HANDOFF_BASE ?? 0) !== 0;
-    if (riseActive && !baseOnly && useHandBase) {
-      const sess = getRiseSession(w);
-      if (sess?.entryApplied?.length) {
-        for (const n of UPPER) {
-          for (const ax of [0, 1, 2] as const) {
-            const i = w.body.dofByName(n, ax);
-            if (i < 0) continue;
-            const h = sess.entryApplied[i] ?? 0;
-            if (Number.isFinite(h)) cmd.base.set(i, h);
-          }
-        }
-      }
-    }
     const kp = num(riseActive ? 'SQR_RISE_UPPER_KP' : 'SQC_UPPER_KP', riseActive ? 400 : 220);
     const kd = num(riseActive ? 'SQR_RISE_UPPER_KD' : 'SQC_UPPER_KD', 36);
     const kdSag = num(riseActive ? 'SQR_RISE_UPPER_SAG_KD' : 'SQC_UPPER_SAG_KD', 56);
@@ -97,8 +82,8 @@ export class UpperTaskPD {
         const d = w.body.dofs[i]!;
         const baseScale = Math.max(0, envN(riseActive ? 'SQR_RISE_UPPER_BASE_SCALE' : 'SQC_UPPER_BASE_SCALE', 1));
         const sagAct = ax === 2 ? Math.max(0, envN('SQC_UPPER_SAG_ACT_SCALE', 1)) : 1;
-        const base = clamp(cmd.base.get(i) ?? 0, -d.tauMax, d.tauMax) * baseScale * sagAct;
         const baseOn = envN('SQC_UPPER_BASE_ON', 1) !== 0;
+        const base = baseOn ? clamp(cmd.base.get(i) ?? 0, -d.tauMax, d.tauMax) * baseScale * sagAct : 0;
         const spinePairOn = n !== 'neck' && envN('SQC_SPINE_PAIR', 0) === 1 && (ax === 0 || envN('SQC_SPINE_PAIR_ALL', 0) === 1);
         const target = cmd.targets.get(i) ?? d.angle;
         const e = target - d.angle;
@@ -106,13 +91,6 @@ export class UpperTaskPD {
         let muscleTorque = 0;
         let muscleA = 0;
         let muscleB = 0;
-
-        if (baseOnly) {
-          if (baseOn && base !== 0) {
-            propose({ dof: i, kind: 'ext', pri: PRI.servo, channel: 'active', tau: base, src: 'stage2.upperRighting' });
-          }
-          continue;
-        }
 
         if (spinePairOn) {
           const cfg: JointConfig = {

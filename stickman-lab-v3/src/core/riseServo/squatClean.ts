@@ -183,12 +183,76 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
   const poseKpIn = kp, poseKdIn = kd;
   if (i < 0) return;
   const d = w.body.dofs[i]!;
-  const inertia = Math.max(1e-6, (d as unknown as { inertiaLow?: number }).inertiaLow ?? 0.05);
+  if (forcePd) {
+    const forceTarget = target;
+      // foot 没有 drive 角度通道：PD 与支撑前馈合成同一条 ext，由 ShankTaskPD 独占该 dof。
+      let pdForce = poseKpIn * (forceTarget - d.angle) - poseKdIn * d.vel;
+      // rise PD 不再延迟 0.1s：q0 就是交接姿态，PD 从第一帧直接承担姿态保持；
+      // 交接力连续由命令层 court FF 交叉淡出完成，不能靠撤掉 PD 换稳定。
+      // 限位只在踝 PD 真正激活时生效；必须限定在踝关节：
+      // hip/knee 的 axis=2 是屈伸轴，不是踝 pitch，不能被踝限位放大成上千 Nm。
+      if ((poseKpIn > 0 || poseKdIn > 0) && /^(foot_|ankle_)/.test(name)) {
+        if (axis === 0) {
+          const limK = Math.abs(num('SQC_ANKLE_LIMIT_K', 600));
+          const rollLim = Math.abs(num('SQC_ANKLE_ROLL_LIMIT', 10 * Math.PI / 180));
+          if (d.angle > rollLim) pdForce -= limK * (d.angle - rollLim);
+          if (d.angle < -rollLim) pdForce -= limK * (d.angle + rollLim);
+        } else if (axis === 2) {
+          const limK = Math.abs(num('SQC_ANKLE_LIMIT_K', 600));
+          const pitchMin = -Math.abs(num('SQC_ANKLE_PITCH_MIN', 25 * Math.PI / 180));
+          const pitchMax = Math.abs(num('SQC_ANKLE_PITCH_MAX', 25 * Math.PI / 180));
+          if (d.angle > pitchMax) pdForce -= limK * (d.angle - pitchMax);
+          if (d.angle < pitchMin) pdForce -= limK * (d.angle - pitchMin);
+        }
+      }
+      // 踝力高频抖动：deadband + 限速（支撑力低频环），不改 td。
+      const sessNow = getRiseSession(w);
+      const appliedBase = sessNow?.lastApplied[i];
+      let tau = pdForce + ff;
+      const footDead = Math.abs(num('SQC_FOOT_DEAD', 0.5));
+      if (Math.abs(tau) < footDead) tau = 0;
+      else tau = smoothFootFf(w, `${name}/${axis}`, tau, w.dt, appliedBase);
+      // Soft ankle roll/yaw/pitch: the ankle moment must stay inside the foot
+      // contact moment capacity (Fn * half-width/length), otherwise the foot
+      // rolls on its edge and drags. Cap by that physical bound plus a slew.
+      if (/^foot_/.test(name)) {
+        let cap = Math.abs(num(axis === 0 ? 'SQR_RISE_FOOT0_CAP' : axis === 1 ? 'SQR_RISE_FOOT1_CAP' : 'SQR_RISE_FOOT2_CAP', axis === 0 ? 90 : axis === 1 ? 18 : 400));
+        if (axis === 0 || axis === 2) {
+          const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ sensor?: { fz?: number }; fz?: number; halfX?: number; halfZ?: number }> } }).__SQC_STAGE0;
+          const f = st0?.feet?.[name.endsWith('_l') ? 0 : 1];
+          const fzNow = Math.max(0, Number(f?.sensor?.fz ?? f?.fz ?? 0));
+          const half = Math.max(0.01, Number(axis === 0 ? f?.halfZ ?? 0.05 : f?.halfX ?? 0.12));
+          const momCap = Math.abs(num('SQR_RISE_FOOT_MOMENT_CAP', 0.8)) * fzNow * half;
+          cap = Math.min(cap, momCap);
+        }
+        if (cap > 0) tau = Math.max(-cap, Math.min(cap, tau));
+        let m = _footLockSlew.get(w);
+        if (!m) { m = new Map(); _footLockSlew.set(w, m); }
+        const key = `${name}/${axis}`;
+        const prev = Number.isFinite(appliedBase) ? appliedBase! : m.get(key);
+        const maxStep = Math.abs(num(axis === 0 ? 'SQR_RISE_FOOT0_SLEW' : axis === 1 ? 'SQR_RISE_FOOT1_SLEW' : 'SQR_RISE_FOOT2_SLEW', axis === 0 ? 4000 : axis === 1 ? 2000 : 6000)) * w.dt;
+        if (prev !== undefined) tau = prev + Math.max(-maxStep, Math.min(maxStep, tau - prev));
+        m.set(key, tau);
+      }
+      // Every force-PD axis submits exactly one logical final value, including a
+      // legal zero. The single commit gate in control.ts decides hold vs final.
+      const finalSrc = src.startsWith('stage1.') && src !== 'stage1.hold' ? 'stage1.final' : src;
+      propose({ dof: i, kind: 'ext', pri, channel: 'support', tau, src: finalSrc });
+      recordRiseProp(w, finalSrc, i, tau, pri, target, kp, kd, ff);
+      const gs = globalThis as { __PD_SPLIT?: Record<string, unknown> };
+      gs.__PD_SPLIT = gs.__PD_SPLIT ?? {};
+      gs.__PD_SPLIT[`${name}/${axis}`] = { dof: i, target, forceTarget, angle: d.angle, vel: d.vel, poseKpIn, poseKdIn, supportTau: ff, pdForce, src, forcePd: 1 };
+      return;
+  }
   const accObs = (globalThis as { __ACC_OBS?: Record<string, number> }).__ACC_OBS ?? {};
   const qdd = /^hip_/.test(name) ? (accObs.qddHip ?? 0) : /^knee_/.test(name) ? (accObs.qddKnee ?? 0) : /^(foot_|ankle_)/.test(name) ? (accObs.qddAnkle ?? 0) : 0;
-  const jointKey = /^hip_/.test(name) ? 'HIP' : /^knee_/.test(name) ? 'KNEE' : /^(foot_|ankle_)/.test(name) ? 'ANKLE' : /^spine/.test(name) ? 'SPINE' : /^neck/.test(name) ? 'NECK' : 'LIMB';
+  const splitMode = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_PD_SPLIT ?? '1') === '1';
+  let mdTauAcc = 0;
   const side = /_(l|r)$/.test(name) ? name.slice(-1) : '';
   const supportGate = side ? ((globalThis as { __SQC_MUSCLE_GATE?: { l: number; r: number } }).__SQC_MUSCLE_GATE?.[side as 'l' | 'r'] ?? 1) : 1;
+  if (!splitMode) {
+  const inertia = Math.max(1e-6, (d as unknown as { inertiaLow?: number }).inertiaLow ?? 0.05);
+  const jointKey = /^hip_/.test(name) ? 'HIP' : /^knee_/.test(name) ? 'KNEE' : /^(foot_|ankle_)/.test(name) ? 'ANKLE' : /^spine/.test(name) ? 'SPINE' : /^neck/.test(name) ? 'NECK' : 'LIMB';
   const legMuscleJoint = jointKey === 'ANKLE' || jointKey === 'KNEE' || jointKey === 'HIP';
   const wnDef = jointKey === 'ANKLE' ? 30 : jointKey === 'KNEE' ? 25 : jointKey === 'HIP' ? 20 : jointKey === 'SPINE' ? 15 : jointKey === 'NECK' ? 12 : 15;
   const zetaDef = legMuscleJoint ? 1.0 : 0.9;
@@ -226,7 +290,6 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
   });
   kp = md.kp;
   kd = md.kd;
-  const splitMode = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_PD_SPLIT ?? '1') === '1';
   const supportLegDamp = src === 'stage1.hip2' || src === 'stage1.knee2';
   if (supportLegDamp && !splitMode) kd = 0;
   {
@@ -234,13 +297,14 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
     gm.__MUSCLE_PD = gm.__MUSCLE_PD ?? {};
     gm.__MUSCLE_PD[`${name}/${axis}`] = { kp, kd, wn, zeta, amax, accGain: cmd?.accGain ?? accGain, acc: qdd, tauAcc: md.tauAcc, soft: md.soft, kPassive: md.kPassive, dScale: md.dScale, cmdK: cmd?.k ?? -1, cmdD: cmd?.d ?? -1 };
   }
+    mdTauAcc = md.tauAcc;
+  }
   let vm = _velLp.get(w);
   if (!vm) { vm = new Map(); _velLp.set(w, vm); }
   const vPrev = vm.get(i) ?? d.vel;
   const vLp = vPrev + (d.vel - vPrev) * Math.max(0, Math.min(1, num('SQC_PD_VEL_LP', 0.2)));
   vm.set(i, vLp);
   // 踝 forcePd 用 Stage1 的绝对踝目标，不参与 handoff 姿势混合。
-  const forceTarget = target;
   const h = handoffState(w).handoff;
   if (h && h.u < 1 && i < h.angles.length) {
     const u = h.u * h.u * (3 - 2 * h.u);
@@ -299,7 +363,7 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
   const stage2Damp = Math.abs(stage2DampRaw) < stage2DampDead
     ? 0
     : slewStage2Damp(w, `${name}/${axis}`, stage2DampRaw, w.dt);
-  const rawPd0 = posTerm + dampUse + owDamp + md.tauAcc * supportGate + accDampTerm;
+  const rawPd0 = posTerm + dampUse + owDamp + mdTauAcc * supportGate + accDampTerm;
   const legJoint = /^squat\.(knee0|foot0|foot2)$/.test(src);
   const dead = Math.abs(legJoint ? num('SQC_LEG_DEAD', 0.5) : num('SQC_PD_DEADBAND', 4));
   const rawPd = Math.abs(rawPd0) < dead ? 0 : rawPd0;
@@ -405,66 +469,6 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
       holdKp = Math.abs(num('SQC_STAGE2_KNEE_HOLD_KP', 1.0));
       holdKd = Math.abs(num('SQC_STAGE2_KNEE_HOLD_KD', 1.0));
     }
-    if (forcePd) {
-      // foot 没有 drive 角度通道：PD 与支撑前馈合成同一条 ext，由 ShankTaskPD 独占该 dof。
-      let pdForce = poseKpIn * (forceTarget - d.angle) - poseKdIn * d.vel;
-      // rise PD 不再延迟 0.1s：q0 就是交接姿态，PD 从第一帧直接承担姿态保持；
-      // 交接力连续由命令层 court FF 交叉淡出完成，不能靠撤掉 PD 换稳定。
-      // 限位只在踝 PD 真正激活时生效；必须限定在踝关节：
-      // hip/knee 的 axis=2 是屈伸轴，不是踝 pitch，不能被踝限位放大成上千 Nm。
-      if ((poseKpIn > 0 || poseKdIn > 0) && /^(foot_|ankle_)/.test(name)) {
-        if (axis === 0) {
-          const limK = Math.abs(num('SQC_ANKLE_LIMIT_K', 600));
-          const rollLim = Math.abs(num('SQC_ANKLE_ROLL_LIMIT', 10 * Math.PI / 180));
-          if (d.angle > rollLim) pdForce -= limK * (d.angle - rollLim);
-          if (d.angle < -rollLim) pdForce -= limK * (d.angle + rollLim);
-        } else if (axis === 2) {
-          const limK = Math.abs(num('SQC_ANKLE_LIMIT_K', 600));
-          const pitchMin = -Math.abs(num('SQC_ANKLE_PITCH_MIN', 25 * Math.PI / 180));
-          const pitchMax = Math.abs(num('SQC_ANKLE_PITCH_MAX', 25 * Math.PI / 180));
-          if (d.angle > pitchMax) pdForce -= limK * (d.angle - pitchMax);
-          if (d.angle < pitchMin) pdForce -= limK * (d.angle - pitchMin);
-        }
-      }
-      // 踝力高频抖动：deadband + 限速（支撑力低频环），不改 td。
-      const sessNow = getRiseSession(w);
-      const appliedBase = sessNow?.lastApplied[i];
-      let tau = pdForce + ff;
-      const footDead = Math.abs(num('SQC_FOOT_DEAD', 0.5));
-      if (Math.abs(tau) < footDead) tau = 0;
-      else tau = smoothFootFf(w, `${name}/${axis}`, tau, w.dt, appliedBase);
-      // Soft ankle roll/yaw/pitch: the ankle moment must stay inside the foot
-      // contact moment capacity (Fn * half-width/length), otherwise the foot
-      // rolls on its edge and drags. Cap by that physical bound plus a slew.
-      if (/^foot_/.test(name)) {
-        let cap = Math.abs(num(axis === 0 ? 'SQR_RISE_FOOT0_CAP' : axis === 1 ? 'SQR_RISE_FOOT1_CAP' : 'SQR_RISE_FOOT2_CAP', axis === 0 ? 90 : axis === 1 ? 18 : 400));
-        if (axis === 0 || axis === 2) {
-          const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ sensor?: { fz?: number }; fz?: number; halfX?: number; halfZ?: number }> } }).__SQC_STAGE0;
-          const f = st0?.feet?.[name.endsWith('_l') ? 0 : 1];
-          const fzNow = Math.max(0, Number(f?.sensor?.fz ?? f?.fz ?? 0));
-          const half = Math.max(0.01, Number(axis === 0 ? f?.halfZ ?? 0.05 : f?.halfX ?? 0.12));
-          const momCap = Math.abs(num('SQR_RISE_FOOT_MOMENT_CAP', 0.8)) * fzNow * half;
-          cap = Math.min(cap, momCap);
-        }
-        if (cap > 0) tau = Math.max(-cap, Math.min(cap, tau));
-        let m = _footLockSlew.get(w);
-        if (!m) { m = new Map(); _footLockSlew.set(w, m); }
-        const key = `${name}/${axis}`;
-        const prev = Number.isFinite(appliedBase) ? appliedBase! : m.get(key);
-        const maxStep = Math.abs(num(axis === 0 ? 'SQR_RISE_FOOT0_SLEW' : axis === 1 ? 'SQR_RISE_FOOT1_SLEW' : 'SQR_RISE_FOOT2_SLEW', axis === 0 ? 4000 : axis === 1 ? 2000 : 6000)) * w.dt;
-        if (prev !== undefined) tau = prev + Math.max(-maxStep, Math.min(maxStep, tau - prev));
-        m.set(key, tau);
-      }
-      // Every force-PD axis submits exactly one logical final value, including a
-      // legal zero. The single commit gate in control.ts decides hold vs final.
-      const finalSrc = src.startsWith('stage1.') && src !== 'stage1.hold' ? 'stage1.final' : src;
-      propose({ dof: i, kind: 'ext', pri, channel: 'support', tau, src: finalSrc });
-      recordRiseProp(w, finalSrc, i, tau, pri, target, kp, kd, ff);
-      const gs = globalThis as { __PD_SPLIT?: Record<string, unknown> };
-      gs.__PD_SPLIT = gs.__PD_SPLIT ?? {};
-      gs.__PD_SPLIT[`${name}/${axis}`] = { dof: i, target, forceTarget, angle: d.angle, vel: d.vel, poseKpIn, poseKdIn, supportTau: ff, pdForce, src, forcePd: 1 };
-      return;
-    }
     const supportFirstOn = num('SQC_STAGE2_SUPPORT_FIRST', 1) !== 0 && /^squat\.(hip2|knee2)$/.test(src);
     const supportFrac = Math.min(1, Math.abs(ff) / Math.max(1, cap));
     const postureScale = supportFirstOn
@@ -515,71 +519,15 @@ function getUpperPd(w: World): UpperTaskPD {
   return p;
 }
 
-function getPdGroups(w: World, layer = 'squat'): { hip: HipTaskPD; shank: ShankTaskPD } {
+function getPdGroups(w: World): { hip: HipTaskPD; shank: ShankTaskPD } {
   let m = _pdGroups.get(w);
   if (!m) { m = new Map(); _pdGroups.set(w, m); }
-  let g = m.get(layer);
+  let g = m.get('squat');
   if (!g) {
-    g = { hip: new HipTaskPD(w, pd, layer), shank: new ShankTaskPD(w, pd, layer) };
-    m.set(layer, g);
+    g = { hip: new HipTaskPD(w, pd), shank: new ShankTaskPD(w, pd) };
+    m.set('squat', g);
   }
   return g;
-}
-
-/** 起立命令层只接入唯一两组 PD：HipTaskPD(hip/knee) + ShankTaskPD(foot/ankle)，不产生第三套 PD。 */
-export function applyRiseCommand(w: World, out: LowerBodyOutput): void {
-  const pdg = getPdGroups(w, 'rise');
-  const dbg: Record<string, unknown> = { t: +w.clock.toFixed(3), calls: 0, skips: 0 };
-  try {
-    const hw = (pdg.hip as unknown as { write?: unknown }).write;
-    const sw = (pdg.shank as unknown as { write?: unknown }).write;
-    dbg.hipWriteSame = hw === (pd as unknown);
-    dbg.shankWriteSame = sw === (pd as unknown);
-    dbg.hipWriteName = (hw as { name?: string })?.name ?? null;
-    dbg.shankWriteName = (sw as { name?: string })?.name ?? null;
-  } catch { /* debug only */ }
-  for (const side of ['l', 'r'] as const) {
-    for (const ax of [0, 1, 2] as const) {
-      const i = w.body.dofByName(`hip_${side}`, ax);
-      if (i >= 0 && !out.noPd?.has(i)) {
-        dbg.calls = Number(dbg.calls) + 1;
-        const d = w.body.dofs[i]!;
-        const cmd: PDCommand = {
-          target: out.qRef[i]!, kp: out.kp?.[i] ?? 0, kd: out.kd?.[i] ?? 0,
-          cap: Math.max(1, d.tauMax), ff: out.ff[i] ?? 0, src: `rise.hip${ax}`, pri: PRI.direct,
-        };
-        if (ax === 0) pdg.hip.hip0(side, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff, cmd.pri, 0, true);
-        else if (ax === 1) pdg.hip.hip1(side, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff, cmd.pri, 0, true);
-        else pdg.hip.hip2Command(side, cmd, true, 0);
-      }
-      const ki = w.body.dofByName(`knee_${side}`, ax);
-      if (ki >= 0 && !out.noPd?.has(ki)) {
-        dbg.calls = Number(dbg.calls) + 1;
-        const d = w.body.dofs[ki]!;
-        const cmd: PDCommand = {
-          target: out.qRef[ki]!, kp: out.kp?.[ki] ?? 0, kd: out.kd?.[ki] ?? 0,
-          cap: Math.max(1, d.tauMax), ff: out.ff[ki] ?? 0, src: `rise.knee${ax}`, pri: PRI.direct,
-        };
-        if (ax === 0) pdg.shank.knee0(side, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff, cmd.pri, 0, true);
-        else if (ax === 1) pdg.shank.knee1(side, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff, cmd.pri, 0, true);
-        else pdg.shank.knee2Command(side, cmd, true);
-      }
-      const fi = w.body.dofByName(`foot_${side}`, ax);
-      if (fi >= 0 && !out.noPd?.has(fi)) {
-        dbg.calls = Number(dbg.calls) + 1;
-        const d = w.body.dofs[fi]!;
-        const cmd: PDCommand = {
-          target: out.qRef[fi]!, kp: out.kp?.[fi] ?? 0, kd: out.kd?.[fi] ?? 0,
-          cap: Math.max(1, d.tauMax), ff: out.ff[fi] ?? 0, src: `rise.foot${ax}`, pri: PRI.direct,
-        };
-        pdg.shank.footCommand(side, ax, cmd, true);
-      }
-    }
-  }
-  const g = globalThis as unknown as { __SQC_RISE_PD_IN?: unknown; __SQC_RISE_PD_IN_TRAIL?: unknown[] };
-  g.__SQC_RISE_PD_IN = dbg;
-  const tr = g.__SQC_RISE_PD_IN_TRAIL ?? (g.__SQC_RISE_PD_IN_TRAIL = []);
-  tr.push(dbg); if (tr.length > 60000) tr.shift();
 }
 
 function armSupportCurrent(w: World, ctl: ControlModule): void {
@@ -1369,7 +1317,10 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         hipPd.kp = Math.abs(num('SQR_RISE_HIP_KP', 300));
         hipPd.kd = Math.abs(num('SQR_RISE_HIP_KD', 16));
         const e = (globalThis as { __SQC_RISE_EXT?: { hip?: number } }).__SQC_RISE_EXT;
-        if (Number.isFinite(e?.hip)) hipPd.ff = (hipPd.ff ?? 0) + e!.hip!;
+        // Stage1B already adds SQR_RISE_EXT_HIP_APPLY * e.hip to stage1Cmd.hipL/R.
+        // If Stage1 does not own hip, riseRef owns it here: replace, never append,
+        // otherwise the same hip extension is driven twice.
+        if (Number.isFinite(e?.hip)) hipPd.ff = e!.hip!;
       }
       (globalThis as { __SQC_STAGE1_HIP_PD?: unknown }).__SQC_STAGE1_HIP_PD = {
         t: w.clock, side: s, target: +hipPd.target.toFixed(4), kp: +hipPd.kp.toFixed(1), kd: +hipPd.kd.toFixed(1),
@@ -1446,7 +1397,9 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       const ff = s === 'l' ? stage1Cmd!.footL : stage1Cmd!.footR;
       const legPd = s === 'l' ? stage1Cmd!.footPdL : stage1Cmd!.footPdR;
       const footForcePd = num('SQC_FOOT_FORCE_PD', 1) !== 0;
+      const footYawHold = num('SQC_STAGE1_FOOT_YAW_HOLD', 1) !== 0;
       for (const ax of [0, 1, 2] as const) {
+        if (ax === 1 && footYawHold) continue;
         const j = w.body.dofByName(`foot_${s}`, ax);
         if (j < 0) continue;
         const v = ff[ax] ?? 0;
@@ -1467,7 +1420,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
           [`foot_${s}/${ax}`]: { ...footPdCmd, q: d.angle },
         };
       }
-      if (num('SQC_STAGE1_FOOT_YAW_HOLD', 1) !== 0) {
+      if (footYawHold) {
         const j1 = w.body.dofByName(`foot_${s}`, 1);
         if (j1 >= 0) {
           let yaw = _footYawRef.get(st);
