@@ -278,6 +278,11 @@ function stepRec(w: World, ctl: ControlModule, seed: number, bStep: number | nul
   const own = typed<Record<string, unknown>>(G.__SQC_STAGE1_OWN);
   const upper = typed<Record<string, unknown>>(G.__SQC_UPPER_REF_CONSUMED);
   const upperTorque = typed<Record<string, unknown>>(G.__SQC_UPPER_TORQUE);
+  const anklePosture = typed<Record<string, unknown>>(G.__SQC_ANKLE_POSTURE);
+  const worldIk = typed<Record<string, unknown>>(G.__SQC_WORLD_IK);
+  const footIkDbg = typed<Record<string, unknown>>(G.__SQC_FOOT_IK_DBG);
+  const supportSolve = typed<Record<string, unknown>>(G.__SQC_SUPPORT_SOLVE);
+  const stage1Out = typed<Record<string, unknown>>(G.__SQC_STAGE1_OUT);
   const entryReceipt = typed<Record<string, unknown>>(G.__SQC_RISE_ENTRY_RECEIPT);
   const execDetail = typed<Record<string, unknown>>(G.__SQC_EXEC_DETAIL);
   const hipAnchorL = body.dofByName('hip_l', 2) >= 0 ? body.dofs[body.dofByName('hip_l', 2)]!.anchorWorld[1]! : null;
@@ -325,6 +330,11 @@ function stepRec(w: World, ctl: ControlModule, seed: number, bStep: number | nul
     own: own ?? null,
     upper: upper ?? null,
     upperTorque: upperTorque ?? null,
+    anklePosture: anklePosture ?? null,
+    worldIk: worldIk ?? null,
+    footIkDbg: footIkDbg ?? null,
+    supportSolve: supportSolve ?? null,
+    stage1Out: stage1Out ?? null,
   };
 }
 

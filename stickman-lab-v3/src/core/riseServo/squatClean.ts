@@ -72,7 +72,7 @@ const _floatingCache = new WeakMap<World, { t: number; out: ReturnType<typeof so
 const _gripWHold = new WeakMap<World, { l: { fz: number; copX: number; copZ: number } | null; r: { fz: number; copX: number; copZ: number } | null }>();
 const _supportHipTarget = new WeakMap<CS, { l: number; r: number }>();
 const _contactPhase = new WeakMap<CS, { l: ContactState; r: ContactState }>();
-const _postureLatRef = new WeakMap<CS, { l: { hip0: number; hip1: number; knee0: number; knee1: number }; r: { hip0: number; hip1: number; knee0: number; knee1: number } }>();
+const _postureLatRef = new WeakMap<CS, { l: { hip0: number; hip1: number; knee0: number; knee1: number }; r: { hip0: number; hip1: number; knee0: number; knee1: number }; session: number }>();
 const _hip0Load = new WeakMap<CS, { bias: number; t: number; eLp: number }>();
 const _footYawRef = new WeakMap<CS, { l: number; r: number }>();
 const _supportHandoffT = new WeakMap<CS, number>();
@@ -555,12 +555,19 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     _legRef.set(st, { l: captureShankLeg(w, 'l'), r: captureShankLeg(w, 'r') });
   }
   const pdg = getPdGroups(w);
+  // Lateral lock reference must be captured at the current session start.
+  // The old code cached the initial squat frame for the whole CourtState, so
+  // rise held stale hip1/knee1 targets (0 rad) against the real handoff angle
+  // and saturated the soft axial caps immediately.
+  const riseSessNow = getRiseSession(w);
+  const latSession = riseSessNow?.active ? riseSessNow.startedAt : -1;
   let lat = _postureLatRef.get(st);
-  if (!lat) {
+  if (!lat || lat.session !== latSession) {
     const q = (n: string, a: number): number => { const i = di(w, n, a); return i >= 0 ? w.body.dofs[i]!.angle : 0; };
     lat = {
       l: { hip0: q('hip_l', 0), hip1: q('hip_l', 1), knee0: q('knee_l', 0), knee1: q('knee_l', 1) },
       r: { hip0: q('hip_r', 0), hip1: q('hip_r', 1), knee0: q('knee_r', 0), knee1: q('knee_r', 1) },
+      session: latSession,
     };
     _postureLatRef.set(st, lat);
   }
@@ -1210,7 +1217,9 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       const passive = pasK > 0 ? Math.max(-pasCap, Math.min(pasCap, -pasK * (kq - lr.knee1) - pasB * kvel)) : 0;
       if (tw !== null) {
         const cur = w.body.dofs[ki1]!.angle;
-        const gain = Math.abs(num('SQC_SHANK_TWIST_GAIN', 0.8));
+        // Rise: do not force knee axial rotation toward an absolute plane target;
+        // damping-only knee1 (gain 0) avoids the lateral foot slip / twist fight.
+        const gain = Math.abs(num('SQC_SHANK_TWIST_GAIN', 0));
         const maxStep = Math.abs(num('SQC_SHANK_TWIST_MAX', 0.6));
         const sign = num('SQC_SHANK_TWIST_SIGN', 1) >= 0 ? 1 : -1;
         const corr = Math.max(-maxStep, Math.min(maxStep, gain * tw));
