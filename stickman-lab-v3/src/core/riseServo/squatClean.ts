@@ -1167,7 +1167,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     if (!ikHipYs) { ikHipYs = new Map(); _supportIkHipYRef.set(st, ikHipYs); }
     if (!ikHipYs.has(s)) ikHipYs.set(s, legS.hip.y);
     const lockIkHipY = num('SQC_IK_LOCK_HIP_Y', 1) !== 0;
-    const localHipTarget = num('SQC_STAGE2_LOCAL_HIP_TARGET', 0) !== 0;
+    const localHipTarget = num('SQC_STAGE2_LOCAL_HIP_TARGET', 1) !== 0;
     let hipTargetIk = { x: hipXZ[s].x, y: lockIkHipY ? ikHipYs.get(s)! : legS.hip.y, z: hipXZ[s].z };
     if (hi >= 0) {
       const hp = w.body.dofs[hi]!.anchorWorld;
@@ -1348,7 +1348,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         // Support posture must follow the same refCmd as the pre-handoff squat.
         // Retargeting to raw foot-anchor IK changes hip 1.705 -> 1.918 and makes
         // the support torque fight the posture target; keep that as opt-in only.
-        const useIkTarget = num('SQC_STAGE1_IK_TARGET', 0) !== 0;
+        const useIkTarget = num('SQC_STAGE1_IK_TARGET', 1) !== 0;
         const ikTarget = useIkTarget
           ? (ikForVis ? ikForVis.hip2 : (Number.isFinite(refCmd.hip) ? refCmd.hip : q))
           : (Number.isFinite(refCmd.hip) ? refCmd.hip : q);
@@ -1412,7 +1412,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       };
       const riseRefKnee = (globalThis as { __SQR_RISE_REF?: { qRef?: Float64Array; active?: number } }).__SQR_RISE_REF;
       if (useStage1) {
-        const useIkTarget = num('SQC_STAGE1_IK_TARGET', 0) !== 0;
+        const useIkTarget = num('SQC_STAGE1_IK_TARGET', 1) !== 0;
         kneePd.target = useIkTarget
           ? (ikForVis ? ikForVis.knee2 : (Number.isFinite(refCmd.knee) ? refCmd.knee : kneePd.target))
           : (Number.isFinite(refCmd.knee) ? refCmd.knee : kneePd.target);

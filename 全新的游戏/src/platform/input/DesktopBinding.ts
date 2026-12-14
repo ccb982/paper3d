@@ -67,6 +67,10 @@ export class DesktopBinding {
         if (e.code === 'KeyQ') this.state.pressed.map = true;        // ★ 世界地图（Q；小地图常显无需开关）
         if (e.code === 'KeyF') { this.state.pressed.useItem = true; this.state.pressed.interact = true; }   // ★ F = 交互 + 停靠
         if (e.code === 'Space') this.state.pressed.jump = true;
+        // ★ 弹药槽直选（用户定 2026-12-14）：数字键 1-6
+        if (e.code >= 'Digit1' && e.code <= 'Digit6') {
+          this.state.quickSlot = Number(e.code.slice(5));
+        }
       }
       this.keyState.set(e.code, true);
     };
@@ -110,6 +114,8 @@ export class DesktopBinding {
         this.state.pressed.attack = true;
         this.leftDown = true;
       }
+      // ★ 右键 = 取消当前弹药槽选中（MC 式；用户定 2026-12-14）
+      if (e.button === 2) this.state.pressed.cancelUse = true;
     };
     // ★ 左键释放 → 停止按住（长按攻击用）
     const onMouseUp = (e: MouseEvent) => {
@@ -144,10 +150,11 @@ export class DesktopBinding {
     const onBlur = () => {
       this.keyState.clear();
       this.state.moveAxis = { x: 0, y: 0 };
-      this.state.pressed = { attack: false, interact: false, jump: false, inventory: false, useItem: false, map: false };
+      this.state.pressed = { attack: false, interact: false, jump: false, inventory: false, useItem: false, map: false, cancelUse: false };
       this.state.interactions = [];
       this.state.zoomAxis = 0;
       this.state.switchAxis = 0;
+      this.state.quickSlot = 0;
       pointerDown = false;
       this.leftDown = false;
     };
@@ -161,8 +168,12 @@ export class DesktopBinding {
     window.addEventListener('mouseup', onMouseUp);
     window.addEventListener('wheel', onWheel, { passive: true });
     window.addEventListener('blur', onBlur);
+    // ★ 游戏内（指针已锁定）右键不弹浏览器菜单：右键 = 取消弹药槽选中
+    const onContextMenu = (e: MouseEvent) => { if (this.isLocked) e.preventDefault(); };
+    document.addEventListener('contextmenu', onContextMenu);
     this.disposers.push(
       () => {
+        document.removeEventListener('contextmenu', onContextMenu);
         el.removeEventListener('keydown', onKeyDown as EventListener);
         el.removeEventListener('keyup', onKeyUp as EventListener);
         window.removeEventListener('mousemove', onMouseMove);
@@ -283,6 +294,20 @@ export class DesktopBinding {
   consumeUseItem(): boolean {
     const v = this.state.pressed.useItem;
     this.state.pressed.useItem = false;
+    return v;
+  }
+
+  /** ★ 消费弹药槽直选（数字键 1-5；0 = 没按）——用户定 2026-12-14 */
+  consumeQuickSlot(): number {
+    const v = this.state.quickSlot;
+    this.state.quickSlot = 0;
+    return v;
+  }
+
+  /** ★ 消费取消键（右键）：取消弹药槽选中，回基础子弹（MC 式） */
+  consumeCancelUse(): boolean {
+    const v = this.state.pressed.cancelUse;
+    this.state.pressed.cancelUse = false;
     return v;
   }
 

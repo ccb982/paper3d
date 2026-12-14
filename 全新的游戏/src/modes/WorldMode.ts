@@ -143,7 +143,8 @@ import { queryFinalStats } from '../services/combat/FinalStats';
 import { deployableHp } from '../config/deployableHp';
 import { eventBus } from '../core/EventBus';
 import { computeRelicModifiers, dailySpawnPoint } from '../core/Session';
-import type { AmmoEntryView } from '../services/ui/AmmoPanel';
+import type { QuickSlotView } from '../services/ui/QuickSlotPanel';
+import { QUICK_SLOT_TOTAL } from '../services/ui/QuickSlotPanel';
 import type { WorldUIState } from '../core/WorldUIState';
 import { RELIC_ITEM_CONFIG } from '../config/relics';
 import { relicGrantsFor, dispatchRelicEvent, relicTimedFor } from '../core/RelicEffects';
@@ -438,11 +439,16 @@ export class WorldMode implements IGameMode {
     swarm: null,
     playerStats: { hp: 0, maxHp: 0 },
     shipPosition: null,
-    ammoEntries: [],
+    quickSlots: [],
     allies: [],
   };
   private _uiAmmoAccum = 0;
-  private _uiAmmo: AmmoEntryView[] = [];
+  private _uiAmmo: QuickSlotView[] = [];
+  /** ★ 弹药槽内容（6 格；null = 空。用户定 2026-12-14：装太多弹药不现实；
+   *  基础子弹不占槽——没选中任何槽时就是基础子弹） */
+  private quickSlots: (string | null)[] = new Array(QUICK_SLOT_TOTAL).fill(null);
+  /** 当前选中的格位下标（0 = 未选槽 → 基础子弹；1..6 = 槽） */
+  private selectedSlot = 0;
   private _uiAllyAccum = 0;
   private _uiAllies: WorldUIState['allies'] = [];
   /** ★ 水体诊断字符串重建节拍（纯 HUD 用，1Hz 足够） */
@@ -1129,7 +1135,7 @@ export class WorldMode implements IGameMode {
       },
     });
     // ★ 弹药栏切换：点击/按键切换当前弹药（攻击键发射）
-    this.worldUIManager.setAmmoSelector((id) => { this.selectedQuickItem = id; });
+    this.worldUIManager.setAmmoSelector((index) => { this.selectQuickSlot(index); });
     // ★ 航行期：停靠按钮（F 键同义）+ 隐藏战斗 HUD（停靠后才绘制）
     this.worldUIManager.setDockButton(() => this.requestDock(false));
     this.worldUIManager.setDockButtonVisible(true);
@@ -1491,6 +1497,12 @@ export class WorldMode implements IGameMode {
     // ★ 裸滚轮 = 自动切换武器/快捷弹药（用户定 2026-09-30）；Alt+滚轮 = 缩放（在 consumeZoom 分流）
     const switchAxis = this.binding.consumeSwitchAxis();
     if (!uiLocked && switchAxis !== 0) this.cycleQuickItem(switchAxis > 0 ? 1 : -1);
+    // ★ 数字键 1-6 = 直选弹药槽（用户定 2026-12-14）；再按同一个键 = 取消选中
+    const slotKey = this.binding.consumeQuickSlot();
+    if (!uiLocked && slotKey > 0) this.selectQuickSlot(slotKey);
+    // ★ 右键 = 取消选中（回基础子弹）；与"再按物品键取消"同一语义
+    const cancelUse = this.binding.consumeCancelUse();
+    if (!uiLocked && cancelUse) this.selectQuickSlot(0);
     // ★ 点按 Q 仍顺序切换（保留）
     // ★ F：航行期 = 停靠；探索期的消耗品请在背包（Tab）内点击使用
     if (!uiLocked && this.binding.consumeUseItem() && this.phase === 'sail') {
@@ -1643,9 +1655,9 @@ export class WorldMode implements IGameMode {
     this._uiAmmoAccum += dt;
     if (this._uiAmmoAccum >= 0.1) {
       this._uiAmmoAccum = 0;
-      this._uiAmmo = this.buildAmmoEntries();
+      this._uiAmmo = this.buildQuickSlots();
     }
-    uic.ammoEntries = this._uiAmmo;
+    uic.quickSlots = this._uiAmmo;
     // ★ 友军列表：filter/map/sort 会分配 → 10Hz 重建，其余帧复用
     this._uiAllyAccum += dt;
     if (this._uiAllyAccum >= 0.1) {
@@ -2493,6 +2505,15 @@ export class WorldMode implements IGameMode {
   }
 
   private firePlayerBullet(): void {
+    // ★ 弹药槽里的消耗品：攻击键 = 使用（回血/增益等；用户定 2026-12-14）
+    if (this.selectedQuickItem !== 'default' && this.itemManager) {
+      const arch = this.itemManager.getArchetype(this.selectedQuickItem);
+      if (arch?.type === 'consumable') {
+        if (this.useConsumableById(this.selectedQuickItem)) return;   // 用掉了 → 本次不开枪
+        this.selectedSlot = 0;
+        this.selectedQuickItem = 'default';
+      }
+    }
     // ★ 选中特殊弹药：消耗 1 并发射该弹药（打空/无库存自动回普通弹药）
     if (this.selectedQuickItem !== 'default' && FIREABLE_AMMO.has(this.selectedQuickItem)
       && this.itemManager?.hasItem('player', this.selectedQuickItem, 1)) {
@@ -3130,64 +3151,114 @@ export class WorldMode implements IGameMode {
     return buildEnemyTargetCandidates(this.candOut, this.candSlots, enemy, h);
   }
 
-  /** ★ 快捷栏条目：普通弹药（∞）+ 行囊内弹药（祖宗等）。
-   *  排序：普通弹药 → 弹药（各自内部保持背包扫描顺序，稳定排序）；
-   *  弹药由攻击键发射消耗；Q/点击切换。只列行囊（player）里的。
-   *  ★ 消耗品不进快捷栏：直接在背包（Tab）内点击使用。 */
-  private buildAmmoEntries(): AmmoEntryView[] {
-    const out: AmmoEntryView[] = [
-      { id: 'default', name: '普通弹药', count: -1, iconId: 'bullet_default', selected: this.selectedQuickItem === 'default' },
-    ];
-    // ★ 先归并计数 + 定优先级（0=可发射弹药 1=其它弹药），再稳定排序
-    const found: { id: string; count: number; rank: number }[] = [];
+  /** ★ 弹药槽条目（用户定 2026-12-14 的全新设计，两天内两次修订后）：
+   *   · **基础子弹不占栏**：没选中任何槽 = 基础子弹（∞）；
+   *   · 共 **6 格**，放 弹药 / 消耗品 / 可放置物；空槽自动填（获得药品、放置物优先进空槽），
+   *     物品用光 → 槽自动空出；
+   *   · 显示在左下角（沿用旧弹药栏行样式），点击或数字键 1-6 切换。 */
+  private buildQuickSlots(): QuickSlotView[] {
+    // ① 已在槽里的物品如果行囊里已经没有了 → 空出该格
+    const counts = new Map<string, number>();
     if (this.itemManager) {
       for (const it of this.itemManager.getItems('player')) {
-        const arch = this.itemManager.getArchetype(it.itemId);
-        if (!arch) continue;
-        // ★ 可部署友军（可露希尔的无人机等）走出击槽，不进快捷栏；只留弹药
-        if (this.itemManager.isDeployable(it.itemId)) continue;
-        const isFireable = FIREABLE_AMMO.has(it.itemId);
-        if (!isFireable && arch.type !== 'ammo') continue;
-        const rank = isFireable ? 0 : 1;
-        const exist = found.find((f) => f.id === it.itemId);
-        if (exist) exist.count += it.stackSize;
-        else found.push({ id: it.itemId, count: it.stackSize, rank });
+        counts.set(it.itemId, (counts.get(it.itemId) ?? 0) + it.stackSize);
       }
     }
-    found.sort((a, b) => a.rank - b.rank); // 稳定排序：同类保持背包扫描顺序
-    const counts = new Map<string, number>();
-    for (const f of found) {
-      counts.set(f.id, f.count);
-      const arch = this.itemManager?.getArchetype(f.id);
-      out.push({
-        id: f.id,
-        name: arch?.name ?? f.id,
-        count: f.count,
-        iconId: f.id,
-        selected: this.selectedQuickItem === f.id,
-      });
+    for (let i = 0; i < this.quickSlots.length; i++) {
+      const id = this.quickSlots[i];
+      if (id && (counts.get(id) ?? 0) <= 0) this.quickSlots[i] = null;
     }
-    // 选中的物品已用完/不在行囊 → 自动回普通弹药
-    if (this.selectedQuickItem !== 'default' && (counts.get(this.selectedQuickItem) ?? 0) <= 0) {
-      this.selectedQuickItem = 'default';
-      out[0].selected = true;
+    // ② 自动填充：背包里的可用物品 → 第一个空槽（可放：弹药 / 消耗品 / 可放置物）
+    const inSlot = new Set<string>();
+    for (const id of this.quickSlots) if (id) inSlot.add(id);
+    if (this.itemManager) {
+      for (const it of this.itemManager.getItems('player')) {
+        if (inSlot.has(it.itemId)) continue;
+        if (!this.isQuickSlotItem(it.itemId)) continue;
+        const empty = this.quickSlots.indexOf(null);
+        if (empty < 0) break;   // 6 格满了：剩下的弹药不显示、不可选
+        this.quickSlots[empty] = it.itemId;
+        inSlot.add(it.itemId);
+      }
+    }
+    // ③ 选中的物品用光/被换下 → 回基础子弹
+    if (this.selectedSlot > 0) {
+      const id = this.quickSlots[this.selectedSlot - 1];
+      if (!id || (counts.get(id) ?? 0) <= 0) {
+        this.selectedSlot = 0;
+        this.selectedQuickItem = 'default';
+      }
+    }
+    // ④ 组装视图（固定 6 格，顺序即格位）
+    const out: QuickSlotView[] = [];
+    for (let i = 0; i < this.quickSlots.length; i++) {
+      const id = this.quickSlots[i];
+      if (!id) {
+        out.push({ id: '', name: '', count: 0, iconId: '', selected: false, key: String(i + 1) });
+        continue;
+      }
+      const arch = this.itemManager?.getArchetype(id);
+      out.push({
+        id,
+        name: arch?.name ?? id,
+        count: counts.get(id) ?? 0,
+        iconId: id,
+        selected: this.selectedSlot === i + 1,
+        key: String(i + 1),
+      });
     }
     return out;
   }
 
-  /** ★ 切换快捷弹药（dir=+1 下一个 / -1 上一个，循环；普通弹药 → 行囊内弹药）：
-   *   **裸滚轮 = 前后双向切换**（用户定 2026-09-30） */
-  private cycleQuickItem(dir = 1): void {
-    const entries = this.buildAmmoEntries();
-    if (entries.length <= 1) return;
-    const idx = entries.findIndex((e) => e.id === this.selectedQuickItem);
-    if (idx < 0) {
-      // 当前选择不在列表（刚消耗完/被移除）→ 从头（或尾）
-      this.selectedQuickItem = entries[dir >= 0 ? 0 : entries.length - 1].id;
+  /** 该物品能否放进弹药槽：弹药 / 消耗品 / 可直接放置（掩体/祖宗/炮台…） */
+  private isQuickSlotItem(itemId: string): boolean {
+    if (!this.itemManager) return false;
+    if (FIREABLE_AMMO.has(itemId)) return true;
+    const arch = this.itemManager.getArchetype(itemId);
+    if (!arch) return false;
+    if (arch.type === 'ammo' || arch.type === 'consumable') return true;
+    return false;
+  }
+
+  /** ★ 按 id 使用行囊（player 层）里的消耗品；返回是否成功（弹药槽用） */
+  private useConsumableById(itemId: string): boolean {
+    const im = this.itemManager;
+    if (!im) return false;
+    for (const it of im.getItems('player')) {
+      if (it.itemId !== itemId) continue;
+      return im.useItem('player', it.row, it.col).success;
+    }
+    return false;
+  }
+
+  /** ★ 选格（点击 / 数字键 1-6；0 = 基础子弹）。
+   *  点当前已选中的槽 = 取消选中（回基础子弹），因为基础子弹不占栏。 */
+  private selectQuickSlot(index: number): void {
+    if (index <= 0 || index > this.quickSlots.length) {
+      this.selectedSlot = 0;
+      this.selectedQuickItem = 'default';
       return;
     }
-    const next = entries[(idx + dir + entries.length) % entries.length];
-    this.selectedQuickItem = next.id;
+    if (this.selectedSlot === index) {
+      this.selectedSlot = 0;
+      this.selectedQuickItem = 'default';
+      return;
+    }
+    const id = this.quickSlots[index - 1] ?? null;
+    if (!id) return;   // 空槽不切换
+    this.selectedSlot = index;
+    this.selectedQuickItem = id;
+  }
+
+  /** ★ 滚轮切换弹药槽（dir=+1 下一个 / -1 上一个；**跳过空槽**）：
+   *  0 = 基础子弹（不占栏，但参与循环，保证随时能切回普通弹）。 */
+  private cycleQuickItem(dir = 1): void {
+    const total = QUICK_SLOT_TOTAL + 1;   // 0 = 基础子弹
+    for (let step = 1; step <= total; step++) {
+      const idx = (this.selectedSlot + dir * step + total * 2) % total;
+      if (idx === 0) { this.selectQuickSlot(0); return; }
+      if (this.quickSlots[idx - 1]) { this.selectQuickSlot(idx); return; }
+    }
   }
 
   /** ★ 轻微弹道修正（自瞄）：从枪口看，偏角 ≤ AIM_ASSIST_ANGLE 的最近方向目标 →

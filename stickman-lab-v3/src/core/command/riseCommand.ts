@@ -191,7 +191,7 @@ export class RiseCommand implements LowerBodyCommand {
     const gripOk = feet.length >= 2 && !!feet[0]?.contact && !!feet[1]?.contact
       && feet.every((f) => f.gripState === 'stable' || f.gripState === 'partial');
     const supportGateOn = num('SQR_RISE_SUPPORT_GATE', 1) !== 0;
-    const gripStrict = num('SQR_RISE_GRIP_STRICT', 1) !== 0;
+    const gripStrict = num('SQR_RISE_GRIP_STRICT', 0) !== 0;
     const st1 = (globalThis as { __SQC_STAGE1?: { feasible?: boolean } }).__SQC_STAGE1;
     const stageFeasible = st1?.feasible !== false;
     // 默认只看足载；gripState 噪声大，严格抓地可 env 开；Stage1 不可行也冻结 p。
@@ -228,19 +228,34 @@ export class RiseCommand implements LowerBodyCommand {
       && (ss.frictionMargin ?? 0) >= 0.05
       && (ss.momentMargin ?? 0) >= 0.10
       && (ss.anchorErr ?? 1) <= 0.02);
+    // Contact quality is the SupportSolve margin snapshot (same-step contact,
+    // CoP/friction/moment/anchor), not the noisy gripState label. The old
+    // gripState gate froze p on stable, loaded feet.
+    const feetContact = feet.length >= 2 && !!feet[0]?.contact && !!feet[1]?.contact;
     const canAdvance = !isEntry && !entryHold && !motionFrozen && !session.failedReason
-      && stage1Fresh && supportOk && gripOk && execOk && noFall && marginOk;
+      && stage1Fresh && supportOk && feetContact && execOk && noFall && marginOk
+      && (!gripStrict || gripOk);
     session.motionAllowed = canAdvance;
-    if (canAdvance) this.t += ctx.dt;
-    else if (both) {
-      // support may still be active; only the motion phase is held.
+    // MotionSolve uses the support reserve continuously: phase rate goes to 0
+    // at the hard margin thresholds and reaches full rate only with comfort
+    // margin. This is not a new controller; it only scales the phase increment.
+    let motionScale = 1;
+    if (ss) {
+      const c01 = (v: number, lo: number, hi: number): number => Math.max(0, Math.min(1, (v - lo) / Math.max(1e-6, hi - lo)));
+      const copScale = c01(ss.copMargin ?? 0, 0.08, 0.30);
+      const fricScale = c01(ss.frictionMargin ?? 0, 0.05, 0.25);
+      const momScale = c01(ss.momentMargin ?? 0, 0.10, 0.35);
+      const ancScale = c01(0.02 - (ss.anchorErr ?? 0.02), 0, 0.015);
+      motionScale = Math.min(copScale, fricScale, momScale, ancScale);
     }
+    const motionScaleOn = num('SQR_RISE_MOTION_SCALE', 1) !== 0;
+    if (canAdvance) this.t += ctx.dt * (motionScaleOn ? motionScale : 1);
     (globalThis as { __SQC_RISE_GATE?: unknown }).__SQC_RISE_GATE = {
       t: +ctx.world.clock.toFixed(3), fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0),
       gripL: feet[0]?.gripState ?? '-', gripR: feet[1]?.gripState ?? '-',
       gripOk: gripOk ? 1 : 0, supportOk: supportOk ? 1 : 0, stageFeasible: stageFeasible ? 1 : 0, wait: waitSupport ? 1 : 0,
       stage1Fresh: stage1Fresh ? 1 : 0, execOk: execOk ? 1 : 0, marginOk: marginOk ? 1 : 0,
-      motionAllowed: canAdvance ? 1 : 0,
+      motionAllowed: canAdvance ? 1 : 0, motionScale: +motionScale.toFixed(3),
       riseT: +this.t.toFixed(3),
     };
     // 启动和过程走同一条路径：t=0 时 p=1、blend=0，qRef=q0，输出就是交接帧。

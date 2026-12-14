@@ -5,7 +5,7 @@
 // ============================================================
 
 import type { EntityBase } from '../entity/EntityBase';
-import type { AmmoEntryView } from '../services/ui/AmmoPanel';
+import type { QuickSlotView } from '../services/ui/QuickSlotPanel';
 
 export interface WorldUIState {
   /** 玩家世界坐标（小地图用） */
@@ -28,8 +28,8 @@ export interface WorldUIState {
   /** ★ 舰船世界坐标（场景方位提示 NavHints：方向 + 距离；null = 无舰船）。
    *  直接传 ShipEntity.position（稳定对象）→ 零每帧分配。 */
   shipPosition?: { x: number; z: number } | null;
-  /** ★ 弹药栏条目（左下角 AmmoPanel：背包弹药类型 + 数量 + 选中态） */
-  ammoEntries: AmmoEntryView[];
+  /** ★ 弹药槽（左下角 QuickSlotPanel：6 格，基础子弹不占栏） */
+  quickSlots: QuickSlotView[];
   /** ★ 友军编队列表（AllyHud 左侧渲染：图标 + 血条；WorldMode 每帧构造） */
   allies: {
     id: string; itemId: string; hp: number; maxHp: number; slot?: number;

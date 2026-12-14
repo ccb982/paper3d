@@ -25,6 +25,8 @@ export interface InputActions {
   zoomAxis: number;
   /** ★ 切换武器/快捷弹药输入（裸滚轮增量，消费式；用户定 2026-09-30：滑轮=自动切换武器） */
   switchAxis: number;
+  /** ★ 弹药槽直选（数字键 1-5 → 1..5；0 = 没按，消费式；用户定 2026-12-14） */
+  quickSlot: number;
   /** 指针位置（屏幕归一化 0..1，左上原点；null = 无指针） */
   pointer: { x: number; y: number } | null;
   /** 按键按下（攻击/交互/跳跃…），消费式读取 */
@@ -37,6 +39,8 @@ export interface InputActions {
     useItem: boolean;
     /** ★ 世界地图面板（Q；用户定 2026-09-30） */
     map: boolean;
+    /** ★ 取消当前弹药槽选中（右键；用户定 2026-12-14：右键/再按该物品键 = 取消使用） */
+    cancelUse: boolean;
   };
   /** ★ 按住状态（持续，非消费式；长按语义用——如按住跳跃=连跳、按住攻击=持续发射） */
   held: {
@@ -55,8 +59,9 @@ export function createInputActions(): InputActions {
     lookAxis: { x: 0, y: 0 },
     zoomAxis: 0,
     switchAxis: 0,
+    quickSlot: 0,
     pointer: null,
-    pressed: { attack: false, interact: false, jump: false, inventory: false, useItem: false, map: false },
+    pressed: { attack: false, interact: false, jump: false, inventory: false, useItem: false, map: false, cancelUse: false },
     held: { attack: false, jump: false, interact: false },
     interactions: [],
   };

@@ -81,7 +81,7 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   const risePNow = Number.isFinite(Number(riseCmdNow?.p)) ? Number(riseCmdNow?.p) : 1;
   const riseS = Math.max(0, Math.min(1, 1 - risePNow));
   const fzBump = Math.sin(Math.PI * Math.max(0, Math.min(1, riseS / 0.95)));
-  const fzProfile = num('SQC_STAGE1_RISE_FZ_PROFILE', 0) !== 0 ? 1 + 0.22 * fzBump : 1;
+  const fzProfile = num('SQC_STAGE1_RISE_FZ_PROFILE', 1) !== 0 ? 1 + 0.22 * fzBump : 1;
   const entryHoldNow = num('SQR_ENTRY_HOLD', 0) !== 0;
   let fzDes = clamp(mg * fzProfile * (1 + a / 9.81), mg * fzMinFrac, mg * fzMaxFrac);
   if (dyn?.active) fzDes = clamp(fzDes + mass * dyn.aY + dyn.fzBoost, mg * fzMinFrac, mg * fzMaxFrac);

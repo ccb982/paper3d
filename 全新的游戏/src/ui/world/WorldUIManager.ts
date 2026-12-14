@@ -20,7 +20,7 @@ import { MapMarkers } from '../../services/ui/MapMarkers';
 import { NavHints } from '../../services/ui/NavHints';
 import { PlayerHud } from '../../services/ui/PlayerHud';
 import { Crosshair } from '../../services/ui/Crosshair';
-import { AmmoPanel } from '../../services/ui/AmmoPanel';
+import { QuickSlotPanel } from '../../services/ui/QuickSlotPanel';
 import { AllyHud } from '../../services/ui/AllyHud';
 import { EnemyKillHud } from '../../services/ui/EnemyKillHud';
 import { DayClockHud, type DayClockState } from '../../services/ui/DayClockHud';
@@ -96,7 +96,7 @@ export class WorldUIManager extends BaseInteractionUI {
   private navHints = new NavHints();
   private hud: PlayerHud;
   private crosshair: Crosshair;
-  private ammoPanel: AmmoPanel;
+  private ammoPanel: QuickSlotPanel;
   /** ★ 左侧友军编队列表（方舟风：图标 + 血条） */
   private allyHud: AllyHud;
   private interactPrompt: HTMLDivElement;
@@ -227,8 +227,8 @@ export class WorldUIManager extends BaseInteractionUI {
     );
     this.hud = new PlayerHud();
     this.crosshair = new Crosshair();
-    // ★ 左下角弹药栏（显示背包弹药类型/数量；点击切换当前弹药）
-    this.ammoPanel = new AmmoPanel(itemManager);
+    // ★ 左下角弹药槽（基础子弹 + 5 个可放槽；两列；点击/数字键切换）
+    this.ammoPanel = new QuickSlotPanel(itemManager);
     // ★ 左侧友军编队列表（图标 + 血条）
     this.allyHud = new AllyHud(itemManager);
 
@@ -289,7 +289,7 @@ export class WorldUIManager extends BaseInteractionUI {
     // ★ 航行操船期：战斗 HUD（血条/快捷栏/友军列表）不绘制也不更新
     if (this.combatHudVisible) {
       this.hud.update(ctx.playerStats.hp, ctx.playerStats.maxHp);
-      this.ammoPanel.update(ctx.ammoEntries);
+      this.ammoPanel.update(ctx.quickSlots);
       this.allyHud.update(ctx.allies);
     }
     // ★ 背包打开时：实时刷新属性栏生命（关着零开销）
@@ -1365,7 +1365,7 @@ export class WorldUIManager extends BaseInteractionUI {
   }
 
   /** ★ 弹药栏：点击切换回调（WorldMode 注入 → 更新当前弹药） */
-  setAmmoSelector(cb: (id: string) => void): void {
+  setAmmoSelector(cb: (index: number) => void): void {
     this.ammoPanel.setSelector(cb);
   }
 

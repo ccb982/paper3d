@@ -144,7 +144,12 @@ export function stage1DynamicTarget(w: World, st: Stage0State, mass: number, p: 
   s.fz += clamp(fzTarget - s.fz, -fzRate * dt, fzRate * dt);
   const loadBias = 0;
 
-  const copX = clamp(num('SQR_DYN_COP_DCM', 0) !== 0 ? dcmX : st.comX, Math.min(l.supportMinX, r.supportMinX), Math.max(l.supportMaxX, r.supportMaxX));
+  // Sagittal CoP must track the DCM (CoM + CoMv/omega), not only CoM position;
+  // otherwise forward momentum has no arresting CoP. Keep a small edge margin.
+  const dcmXOn = num('SQR_DYN_COP_DCM', 1) !== 0 && !entryHold;
+  const xLo = Math.min(l.supportMinX, r.supportMinX) + 0.01;
+  const xHi = Math.max(l.supportMaxX, r.supportMaxX) - 0.01;
+  const copX = clamp(dcmXOn ? dcmX : st.comX, xLo < xHi ? xLo : Math.min(l.supportMinX, r.supportMinX), xLo < xHi ? xHi : Math.max(l.supportMaxX, r.supportMaxX));
   // Lateral CoP must be the DCM (position + velocity/omega), not just the CoM
   // position; otherwise a lateral velocity keeps drifting with no arresting CoP.
   const dcmZ = st.comZ + Math.abs(num('SQR_DYN_COP_DCM_GAIN_Z', 1.3)) * st.comVZ / omega;
