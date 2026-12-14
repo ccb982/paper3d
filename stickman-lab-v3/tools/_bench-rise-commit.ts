@@ -114,7 +114,7 @@ const p = (dof: number, tau: number, src: string, channel: DofProposal['channel'
   const s = session([0, 0, 0, 0]);
   const dofs = Array.from({ length: 8 }, (_, i) => ({ angle: i === 0 ? 0.2 : 0, vel: 0.1, tauMax: 100 }));
   const lock: DofProposal = { dof: 0, kind: 'pd', pri: 60, channel: 'default', rad: 0, kp: 500, kd: 10, tau: 2, src: 'stage1.lock' };
-  const r = adjudicateRiseFinal([lock], s, 1, dofs);
+  const r = adjudicateRiseFinal([lock], s, 1, dofs, 1);
   const f = r.finals.get(0)!;
   const want = 500 * (0 - (0.2 - 0.006)) - 10 * 0.1 + 2;
   ok('axial lock PD computed', Math.abs(f.tau - want) < 1e-9 && f.src === 'stage1.final', { f, want });

@@ -77,6 +77,10 @@ export class RiseCommand implements LowerBodyCommand {
   step(ctx: LowerBodyContext): LowerBodyOutput {
     (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE = 1;
     const body = ctx.world.body;
+    // The squat court enables a hard left/right mirror in Body.updateDofState.
+    // Keeping it during rise erases the support asymmetry and can drive hip0/1
+    // to huge mirrored angles. Rise is a two-leg independent controller.
+    if (body.mirrorSymmetric) body.mirrorSymmetric = false;
     const handoffNow = (globalThis as { __SQC_RISE_HANDOFF?: { t?: number; support?: Record<string, number> } }).__SQC_RISE_HANDOFF;
     let session = getRiseSession(ctx.world);
     if (handoffNow && (!session || !session.active || session.startedAt !== handoffNow.t)) {
