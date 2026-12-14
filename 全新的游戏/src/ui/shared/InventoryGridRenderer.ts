@@ -76,6 +76,9 @@ export class InventoryGridRenderer {
       onCellDrop?: (src: string, layer: string, row: number, col: number) => void;
       /** ★ 右键单击格子（打开详情：转移 / 丢弃；左键留给"直接使用"） */
       onSlotContextMenu?: (e: InventorySlotClickEvent) => void;
+      /** ★ 这些物品的格子不绘制内容（用户定 2026-12-14：已放进弹药栏的物品，
+       *  背包里不再画出来，与装备栏一致）。位置仍占着，只是画成空格且不可交互。 */
+      hiddenItemIds?: Set<string>;
     },
   ): void {
     container.innerHTML = '';
@@ -101,6 +104,15 @@ export class InventoryGridRenderer {
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const slot = grid[r][c];
+        // ★ 已在弹药栏里的物品：格子照画（保持布局与列宽），但不画物品、不接收交互
+        if (slot && opts?.hiddenItemIds?.has(slot.itemId)) {
+          const blank = document.createElement('div');
+          blank.className = 'ui-slot ui-slot--empty';
+          blank.style.width = `${cellSize}px`;
+          blank.style.height = `${cellSize}px`;
+          gridDiv.appendChild(blank);
+          continue;
+        }
         const cell = this.createCell(slot, cellSize, layerName, r, c, onSlotClick, flashItemId, opts);
         gridDiv.appendChild(cell);
       }

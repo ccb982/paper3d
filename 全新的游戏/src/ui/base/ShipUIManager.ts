@@ -92,6 +92,21 @@ export class ShipUIManager extends BaseInteractionUI {
         if (this.currentPanel !== 'none') this.refreshPanelContent();
       },
     });
+    // ★ 弹药栏（用户定 2026-12-14）：基地背包页显示与战场左下角同一份 6 格
+    //   （数据真源 = session.player.ammoSlots，存档持久）。
+    this.inventoryPanel.setQuickSlots({
+      list: () => this.itemManager.getAmmoSlots(),
+      canPut: (id) => this.itemManager.isQuickSlotItem(id),
+      putAt: (i, id) => {
+        if (this.itemManager.putAmmoSlot(i, id)) this.itemManager.markAmmoKnown(id);
+      },
+      clearAt: (i) => {
+        const id = this.itemManager.getAmmoSlots()[i] ?? null;
+        this.itemManager.clearAmmoSlot(i);
+        // ★ 基地里手动移出同样记进存档：出击后不会被"自动填充"塞回来
+        if (id) this.itemManager.markAmmoKnown(id);
+      },
+    });
     this.root = document.createElement('div');
     this.root.id = 'ship-ui-root';
     this.root.style.cssText = [

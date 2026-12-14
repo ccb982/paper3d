@@ -9,7 +9,7 @@
 // ============================================================
 
 import type { GameSession, InventoryGrid } from '../../core/Session';
-import { addItemToGrid, removeItemFromGrid, moveItemBetweenGrids, swapGridCells, findItemInGrid, findEmptySlot, SLOT_COUNT, SLOT_ROWS, SLOT_COLS } from '../../core/Session';
+import { addItemToGrid, removeItemFromGrid, moveItemBetweenGrids, swapGridCells, findItemInGrid, findEmptySlot, SLOT_COUNT, SLOT_ROWS, SLOT_COLS, AMMO_SLOT_COUNT } from '../../core/Session';
 import { ItemArchetype, type EquipmentStats } from '../../core/ItemArchetype';
 import type { HealProcDef } from '../../services/combat/EffectSystem';
 import { type ItemEffectContext } from '../../core/ItemEffect';
@@ -415,6 +415,80 @@ export class ItemManager {
     // ★ 无论目标是否空槽都发第二条：目标空 = 移动需在新槽重生；起收事件定位在源槽、落点在目标槽
     eventBus.emit('deployment_changed', { slotIndex: to, itemId: itemFrom, prev: itemTo });
     return { success: true, message: itemTo ? `已互换槽位 ${from + 1} ↔ ${to + 1}` : `已移到槽位 ${to + 1}` };
+  }
+
+  // ==================== ★ 弹药栏（6 格：弹药 / 消耗品 / 可放置物） ====================
+  // 用户定 2026-12-14：基地背包页与战场左下角共用同一份弹药栏；基础子弹不占栏。
+  // 数据真源 = session.player.ammoSlots（存档持久），这里只做读写与规格校准。
+
+  /** ★ 弹药栏内容（懒初始化 + 校准到 AMMO_SLOT_COUNT 格；null = 空） */
+  getAmmoSlots(): (string | null)[] {
+    const p = this.session.player;
+    if (!Array.isArray(p.ammoSlots)) p.ammoSlots = Array<null>(AMMO_SLOT_COUNT).fill(null);
+    if (p.ammoSlots.length > AMMO_SLOT_COUNT) p.ammoSlots.length = AMMO_SLOT_COUNT;
+    while (p.ammoSlots.length < AMMO_SLOT_COUNT) p.ammoSlots.push(null);
+    return p.ammoSlots;
+  }
+
+  /** 该物品能否放进弹药栏：弹药 / 消耗品 / 可放置物（城墙、祖宗、炮台、无人机…） */
+  isQuickSlotItem(itemId: string): boolean {
+    const arch = this.archetypes.get(itemId);
+    if (!arch) return false;
+    if (arch.type === 'ammo' || arch.type === 'consumable') return true;
+    return this.isPlaceable(itemId);
+  }
+
+  /** ★ 放到指定弹药格（同一物品不重复占两格；返回是否成功） */
+  putAmmoSlot(index: number, itemId: string): boolean {
+    const list = this.getAmmoSlots();
+    if (index < 0 || index >= list.length) return false;
+    if (!this.isQuickSlotItem(itemId)) return false;
+    const prev = list.indexOf(itemId);
+    if (prev >= 0 && prev !== index) list[prev] = null;
+    list[index] = itemId;
+    return true;
+  }
+
+  /** ★ 清空指定弹药格（物品仍在背包里，只是不再占快捷格） */
+  clearAmmoSlot(index: number): boolean {
+    const list = this.getAmmoSlots();
+    if (index < 0 || index >= list.length) return false;
+    list[index] = null;
+    return true;
+  }
+
+  /** ★ 弹药格间移动/交换（目标空 = 移动；目标占用 = 互换） */
+  swapAmmoSlots(from: number, to: number): boolean {
+    const list = this.getAmmoSlots();
+    if (from < 0 || from >= list.length || to < 0 || to >= list.length) return false;
+    if (from === to) return false;
+    const a = list[from];
+    const b = list[to];
+    list[from] = b;
+    list[to] = a;
+    return true;
+  }
+
+  /** ★ "已装配过"记录（存档持久；基地手动移出后，出击时也不会被自动塞回） */
+  getAmmoKnown(): Set<string> {
+    const p = this.session.player;
+    if (!Array.isArray(p.ammoKnown)) p.ammoKnown = [];
+    return new Set(p.ammoKnown);
+  }
+
+  /** 记为已装配过（自动填充 / 手动放入 / 手动移出都会记） */
+  markAmmoKnown(itemId: string): void {
+    const p = this.session.player;
+    if (!Array.isArray(p.ammoKnown)) p.ammoKnown = [];
+    if (!p.ammoKnown.includes(itemId)) p.ammoKnown.push(itemId);
+  }
+
+  /** 解除记录（行囊里已经用光 ⇒ 下次再捡到还能自动进槽） */
+  unmarkAmmoKnown(itemId: string): void {
+    const p = this.session.player;
+    if (!Array.isArray(p.ammoKnown)) return;
+    const i = p.ammoKnown.indexOf(itemId);
+    if (i >= 0) p.ammoKnown.splice(i, 1);
   }
 
   /** ★ 局内装备临时属性：遍历出击槽汇总各装备 stats（卸载/换装即自动消失，与遗物永久加成区分）

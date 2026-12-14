@@ -26,6 +26,10 @@ export const SLOT_COUNT = 12;
 export const SLOT_ROWS = 2;
 export const SLOT_COLS = 6;
 
+/** ★ 弹药栏规格：6 格（弹药 / 消耗品 / 可放置物；基础子弹不占栏，用户定 2026-12-14）。
+ *  基地背包页与战场左下角共用这一份数据（存档持久）。 */
+export const AMMO_SLOT_COUNT = 6;
+
 /** 炮塔状态（舰船固定防御） */
 export interface TurretState {
   slotId: number;
@@ -62,6 +66,12 @@ export interface GameSession {
     /** ★ 出击槽池（SLOT_COUNT 格）：友军/装备任意混放；
      *  装备在格即视为已穿戴（全量叠加贴片）；可部署在格即出队。null = 空槽 */
     slots: (string | null)[];
+    /** ★ 弹药栏（AMMO_SLOT_COUNT 格）：弹药 / 消耗品 / 可放置物的快捷格；
+     *  null = 空。基地背包页与战场共用（用户定 2026-12-14）。 */
+    ammoSlots?: (string | null)[];
+    /** ★ 曾经进过弹药栏的物品 id（"首次获得自动进槽"的记忆）：
+     *  手动移出后不再自动塞回；行囊里用光后解除（用户定 2026-12-14）。 */
+    ammoKnown?: string[];
   };
 
   // ----- ③ ★ 三层背包（L4 队友背包已移除 2026-09-09） -----
@@ -411,7 +421,12 @@ export function createNewSession(seedOverride?: number): GameSession {
       createdAt: new Date().toISOString(),
       lastSavedAt: new Date().toISOString(),
     },
-    player: { hp: 100, maxHp: 100, attackPower: 10, defense: 2, slots: Array<null>(SLOT_COUNT).fill(null) },
+    player: {
+      hp: 100, maxHp: 100, attackPower: 10, defense: 2,
+      slots: Array<null>(SLOT_COUNT).fill(null),
+      ammoSlots: Array<null>(AMMO_SLOT_COUNT).fill(null),
+      ammoKnown: [],
+    },
     inventories: {
       base: createEmptyGrid(30, 30),
       ship: shipInv,

@@ -1168,11 +1168,20 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     if (!ikHipYs.has(s)) ikHipYs.set(s, legS.hip.y);
     const lockIkHipY = num('SQC_IK_LOCK_HIP_Y', 1) !== 0;
     const localHipTarget = num('SQC_STAGE2_LOCAL_HIP_TARGET', 1) !== 0;
+    const riseDyn = (globalThis as { __SQC_STAGE1_DYNAMIC?: { hipYTarget?: number } }).__SQC_STAGE1_DYNAMIC;
+    const riseHipY = Number(riseDyn?.hipYTarget);
     let hipTargetIk = { x: hipXZ[s].x, y: lockIkHipY ? ikHipYs.get(s)! : legS.hip.y, z: hipXZ[s].z };
     if (hi >= 0) {
       const hp = w.body.dofs[hi]!.anchorWorld;
       if (localHipTarget || num('SQC_HIP_TARGET_TRACK_ACTUAL', 0) !== 0) {
-        hipTargetIk = { x: hp[0]!, y: hp[1]!, z: hp[2]! };
+        // Local x/z follows the actual pelvis; y follows the rise hip-height
+        // trajectory. Keeping the actual y let p reach 0 while the legs stayed
+        // bent, so the feet eventually unloaded. The foot anchor is fixed.
+        hipTargetIk = {
+          x: hp[0]!,
+          y: Number.isFinite(riseHipY) ? riseHipY : hp[1]!,
+          z: hp[2]!,
+        };
       } else {
         // 世界参考：x/y/z 锁理想 hip anchor；actual 低于参考时 PD 才抬髋。
         hipTargetIk = { x: hipXZ[s].x, y: ikHipYs.get(s)!, z: hipXZ[s].z };

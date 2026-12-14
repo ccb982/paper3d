@@ -1,5 +1,6 @@
 import type { World } from '../world';
 import type { Stage0State } from './pipelineTypes';
+import { captureShankLeg } from './shankIK';
 
 export type Stage1DynamicPhase = 'load' | 'push' | 'rise' | 'stabilize';
 
@@ -71,9 +72,15 @@ export function stage1DynamicTarget(w: World, st: Stage0State, mass: number, p: 
       : st.comY;
     const footBodies = ['foot_l', 'foot_r'].map((k) => w.body.bodies[w.body.indexByKey.get(k) ?? 0]).filter(Boolean);
     const footY = footBodies.length ? footBodies.reduce((a, b) => a + b!.translation().y, 0) / footBodies.length : 0;
-    const thigh = Math.max(0.1, Math.abs(hipY0 - kneeY));
-    const shank = Math.max(0.1, Math.abs(kneeY - footY));
-    const standRaw = footY + thigh + shank;
+    // Use the real segment lengths, not the vertical projections of the bent
+    // squat. The old projection gave only hipY0+0.12, so p=0 still left the
+    // legs half-bent and the feet eventually unloaded.
+    const legL = captureShankLeg(w, 'l');
+    const legR = captureShankLeg(w, 'r');
+    const l1 = Math.max(0.1, 0.5 * (legL.l1 + legR.l1));
+    const l2 = Math.max(0.1, 0.5 * (legL.l2 + legR.l2));
+    void kneeY;
+    const standRaw = footY + l1 + l2 - 0.01;
     const hipYStand = Math.max(hipY0 + 0.12, Math.min(hipY0 + 0.55, standRaw));
     s = { t: w.clock, fz: mg, gate: 1, phase, hipY0, hipYStand, hipYPrev: hipY0 };
     _state.set(w, s);

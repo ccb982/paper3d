@@ -196,6 +196,9 @@ export class InventoryPanel {
     const showGrid = (layer: keyof GameSession['inventories']) => {
       const grid = inv[layer];
       if (!Array.isArray(grid)) return;
+      // ★ 已在弹药栏里的物品不再出现在玩家背包格子里（与装备栏一致，用户定 2026-12-14）
+      const quickIds = new Set<string>();
+      for (const id of this.opts.quickSlots?.list() ?? []) if (id) quickIds.add(id);
       // ★ 固定格子尺寸（用户 2026-12-01）：所有仓库层与背包同规格，放不下就往下延，不缩小
       const cellSize = SLOT_CELL_SIZE;
       this.gridRenderer.render(gridView, grid, layer, (e) => {
@@ -205,6 +208,7 @@ export class InventoryPanel {
         );
       }, cellSize, flashItemId, {
         dragItemIds: allItems,
+        hiddenItemIds: layer === 'player' ? quickIds : undefined,
         // ★ 右键同样进入物品操作窗（与左键统一）
         onSlotContextMenu: (e) => {
           this.actionOverlay.openItem(e.layer as keyof GameSession['inventories'], e.row, e.col);
@@ -297,9 +301,20 @@ export class InventoryPanel {
       slotPool.appendChild(cell);
     }
 
-    // 网格兜底接收：出击槽拖出 → 放回玩家背包
+    // 网格兜底接收：出击槽 / 弹药栏拖出 → 放回背包（弹药栏只清格，物品本来就在背包里）
     gridView.addEventListener('dragover', (ev) => ev.preventDefault());
     gridView.addEventListener('drop', (ev) => {
+      const quickStr = ev.dataTransfer?.getData('text/x-quick');
+      if (quickStr !== undefined && quickStr !== '') {
+        ev.preventDefault();
+        const idx = Number(quickStr);
+        const qs = this.opts.quickSlots;
+        if (qs && Number.isInteger(idx)) {
+          qs.clearAt(idx);
+          refresh();
+        }
+        return;
+      }
       const slotStr = ev.dataTransfer?.getData('text/x-slot');
       if (slotStr !== undefined && slotStr !== '') {
         ev.preventDefault();
@@ -322,7 +337,7 @@ export class InventoryPanel {
     quickPool.title = '弹药栏（6 格：弹药 / 消耗品 / 可放置物；基础子弹不占栏；游戏内数字键 1-6 使用）';
     const quickTitle = document.createElement('div');
     quickTitle.className = 'ak-inv-pool-title';
-    quickTitle.textContent = '弹药栏 · 弹药 / 消耗品 / 放置物';
+    quickTitle.textContent = '弹药栏 · 弹药 / 消耗品 / 放置物（数字键 1-6 使用）';
     quickPool.appendChild(quickTitle);
     if (qs) {
       const list = qs.list();
@@ -332,15 +347,43 @@ export class InventoryPanel {
         cell.className = itemId
           ? 'ak-inv-pool-cell ak-inv-pool-cell--filled'
           : 'ak-inv-pool-cell ak-inv-pool-cell--empty';
+        // ★ 键帽（1-6）+ 数量角标：与左下角弹药栏同一套读法
+        //   （用户 2026-12-14："看不出哪个是数量、按什么键"）
+        //   ★ 键帽做成"键盘按键"的样子（白键面 + 下缘厚度 + 内高光）
+        const keyTag = document.createElement('div');
+        keyTag.textContent = String(s + 1);
+        keyTag.style.cssText = [
+          'position:absolute', 'left:2px', 'top:2px', 'min-width:15px', 'height:14px',
+          'display:flex', 'align-items:center', 'justify-content:center',
+          'padding:0 2px', 'box-sizing:border-box',
+          'background:linear-gradient(180deg,#ffffff 0%,#e8ecf1 52%,#ccd3db 100%)',
+          'border:1px solid #9ea7b1', 'border-bottom:2px solid #7b858f',
+          'color:#1b222b', 'text-shadow:0 1px 0 rgba(255,255,255,.9)',
+          'font:bold 10px/12px "Microsoft YaHei",sans-serif', 'border-radius:3px', 'z-index:2',
+          'box-shadow:0 1px 2px rgba(0,0,0,.45)',
+        ].join(';');
+        cell.appendChild(keyTag);
         if (itemId) {
           try {
             const iconEl = this.gridRenderer.createIconElement(itemId);
             iconEl.style.cssText = 'width:84%;height:84%;object-fit:contain;';
             cell.appendChild(iconEl);
           } catch {
-            cell.textContent = itemId.slice(0, 4);
+            const fallback = document.createElement('span');
+            fallback.textContent = itemId.slice(0, 4);
+            cell.appendChild(fallback);
           }
-          cell.title = `${this.opts.itemManager.getItemConfig(itemId)?.name ?? itemId}（点击移出弹药栏）`;
+          const count = this.opts.itemManager.countItem('player', itemId);
+          const countTag = document.createElement('div');
+          countTag.textContent = `×${count}`;
+          countTag.style.cssText = [
+            'position:absolute', 'right:2px', 'bottom:1px', 'padding:0 3px',
+            'background:rgba(49,49,49,.9)', 'color:#ffd87a',
+            'font:bold 11px/14px "Microsoft YaHei",sans-serif', 'border-radius:2px', 'z-index:2',
+          ].join(';');
+          cell.appendChild(countTag);
+          const name = this.opts.itemManager.getItemConfig(itemId)?.name ?? itemId;
+          cell.title = `${name}（数量 ${count}；数字键 ${s + 1} 使用；点击 / 拖回背包 = 移出弹药栏）`;
           // 点击 = 移出（回基础子弹那条链路由模式层自愈）
           cell.addEventListener('click', () => {
             qs.clearAt(s);
@@ -352,14 +395,15 @@ export class InventoryPanel {
             if (ev.dataTransfer) ev.dataTransfer.effectAllowed = 'move';
           });
         } else {
-          cell.textContent = '空';
-          cell.title = '空槽（从背包拖入弹药 / 消耗品 / 放置物）';
+          const emptyLabel = document.createElement('span');
+          emptyLabel.textContent = '空';
+          cell.appendChild(emptyLabel);
+          cell.title = `空槽（数字键 ${s + 1}；从背包把弹药 / 消耗品 / 放置物拖进来）`;
         }
         cell.addEventListener('dragover', (ev) => ev.preventDefault());
         cell.addEventListener('drop', (ev) => {
           ev.preventDefault();
           const fromQuick = ev.dataTransfer?.getData('text/x-quick');
-          const itemId2 = ev.dataTransfer?.getData('text/x-item');
           if (fromQuick !== undefined && fromQuick !== '') {
             // 格与格互换/移动
             const from = Number(fromQuick);
@@ -372,12 +416,36 @@ export class InventoryPanel {
             refresh();
             return;
           }
-          if (!itemId2) return;
-          if (!qs.canPut(itemId2)) {
+          // ★ 从背包网格拖入：弹药 / 消耗品 / 放置物**不在**"可拖拽集合"里，
+          //   不会携带 text/x-item —— 必须按源格坐标去背包里取物品 id
+          //   （否则基地里根本放不进弹药栏，用户 2026-12-14 反馈）。
+          const src = ev.dataTransfer?.getData('text/x-src')
+            || ev.dataTransfer?.getData('text/x-grid') || '';
+          let srcItemId = ev.dataTransfer?.getData('text/x-item') ?? '';
+          let srcLayer = '';
+          if (src) {
+            const [l, r, c] = src.split(',');
+            srcLayer = l ?? '';
+            const g = l
+              ? this.opts.session.inventories[l as keyof GameSession['inventories']]
+              : null;
+            if (Array.isArray(g)) {
+              const cell2 = g[Number(r)]?.[Number(c)] ?? null;
+              srcItemId = srcItemId || (cell2?.itemId ?? '');
+            }
+          }
+          if (!srcItemId) return;
+          // ★ 弹药栏挂在玩家身上（战场按玩家背包计数）⇒ 只认玩家背包里的物品，
+          //   基地仓库 / 飞船仓库里的东西要先挪到玩家背包（否则出击后这格会自己空掉）
+          if (srcLayer && srcLayer !== 'player') {
+            this.flash('弹药栏只放玩家背包里的物品', false);
+            return;
+          }
+          if (!qs.canPut(srcItemId)) {
             this.flash('该物品不能放进弹药栏', false);
             return;
           }
-          qs.putAt(s, itemId2);
+          qs.putAt(s, srcItemId);
           refresh();
         });
         quickPool.appendChild(cell);

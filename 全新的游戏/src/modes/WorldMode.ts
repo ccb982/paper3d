@@ -444,13 +444,12 @@ export class WorldMode implements IGameMode {
   };
   private _uiAmmoAccum = 0;
   private _uiAmmo: QuickSlotView[] = [];
-  /** ★ 弹药槽内容（6 格；null = 空。用户定 2026-12-14：装太多弹药不现实；
-   *  基础子弹不占槽——没选中任何槽时就是基础子弹） */
-  private quickSlots: (string | null)[] = new Array(QUICK_SLOT_TOTAL).fill(null);
+  /** ★ 弹药栏内容（真源 = session.player.ammoSlots，enter 时绑定；null = 空）。
+   *  用户定 2026-12-14：基地背包页与战场左下角共用同一份弹药栏；
+   *  基础子弹不占槽——没选中任何槽时就是基础子弹 */
+  private quickSlots: (string | null)[] = [];
   /** 当前选中的格位下标（0 = 未选槽 → 基础子弹；1..6 = 槽） */
   private selectedSlot = 0;
-  /** ★ 已经自动进过槽的物品 id（手动移出后不再自动塞回；用光后解除） */
-  private readonly _qsKnown = new Set<string>();
   private _uiAllyAccum = 0;
   private _uiAllies: WorldUIState['allies'] = [];
   /** ★ 水体诊断字符串重建节拍（纯 HUD 用，1Hz 足够） */
@@ -822,6 +821,8 @@ export class WorldMode implements IGameMode {
     this.itemManager = new ItemManager(ctx.session);
     // ★ 注入效果执行用户：消耗品 buff 作用于玩家实体的效果队列
     this.itemManager.setEffectUser(this.player);
+    // ★ 弹药栏绑定到存档（基地背包页与战场共用同一份；旧存档由 SaveSystem.sanitize 补格）
+    this.quickSlots = this.itemManager.getAmmoSlots();
     this.craftingManager = new CraftingManager(ctx.session, this.itemManager);
     this.interactionManager = new InteractionManager({
       session: ctx.session,
@@ -1140,21 +1141,18 @@ export class WorldMode implements IGameMode {
     this.worldUIManager.setAmmoSelector((index) => { this.selectQuickSlot(index); });
     // ★ 背包页的弹药栏端口（用户定 2026-12-14）：6 格内容读写 + 手动移出
     this.worldUIManager.setQuickSlotPort({
-      list: () => this.quickSlots,
+      list: () => this.itemManager.getAmmoSlots(),
       canPut: (id) => this.isQuickSlotItem(id),
       putAt: (i, id) => {
-        if (i < 0 || i >= this.quickSlots.length) return;
-        const prev = this.quickSlots.indexOf(id);
-        if (prev >= 0 && prev !== i) this.quickSlots[prev] = null;   // 同一物品不重复占格
-        this.quickSlots[i] = id;
-        this._qsKnown.add(id);   // 手动放入 = 认定为已装配，之后不再自动塞
+        if (!this.itemManager.putAmmoSlot(i, id)) return;
+        // 手动放入 = 认定为已装配（记录写进存档：基地里移出后出击也不会被自动塞回）
+        this.itemManager.markAmmoKnown(id);
         this._uiAmmo = this.buildQuickSlots();
       },
       clearAt: (i) => {
-        if (i < 0 || i >= this.quickSlots.length) return;
-        const id = this.quickSlots[i];
-        if (id) this._qsKnown.add(id);   // 手动移出 → 不自动塞回
-        this.quickSlots[i] = null;
+        const id = this.itemManager.getAmmoSlots()[i] ?? null;
+        if (!this.itemManager.clearAmmoSlot(i)) return;
+        if (id) this.itemManager.markAmmoKnown(id);   // 手动移出 → 不自动塞回
         this._uiAmmo = this.buildQuickSlots();
       },
     });
@@ -3190,25 +3188,27 @@ export class WorldMode implements IGameMode {
       const id = this.quickSlots[i];
       if (id && (counts.get(id) ?? 0) <= 0) this.quickSlots[i] = null;
     }
-    // ② 自动填充（只对"首次获得"的物品）：手动从背包页移出的物品不会被立刻塞回去
+    // ② 自动填充（只对"首次获得"的物品）：手动从背包页 / 基地移出的物品不会被立刻塞回去
     const inSlot = new Set<string>();
     for (const id of this.quickSlots) if (id) inSlot.add(id);
+    const known = this.itemManager ? this.itemManager.getAmmoKnown() : new Set<string>();
     if (this.itemManager) {
       for (const it of this.itemManager.getItems('player')) {
         if (inSlot.has(it.itemId)) continue;
         if (!this.isQuickSlotItem(it.itemId)) continue;
-        if (this._qsKnown.has(it.itemId)) continue;   // 已经被放进过（含被手动移出）→ 不再自动塞
+        if (known.has(it.itemId)) continue;   // 已经被放进过（含被手动移出）→ 不再自动塞
         const empty = this.quickSlots.indexOf(null);
         if (empty < 0) break;   // 6 格满了：剩下的弹药不显示、不可选
         this.quickSlots[empty] = it.itemId;
-        this._qsKnown.add(it.itemId);
+        this.itemManager.markAmmoKnown(it.itemId);
+        known.add(it.itemId);
         inSlot.add(it.itemId);
       }
     }
     // 用光且不在槽里的物品解除"已放"标记 → 下次再捡到还能自动进槽
-    for (const id of [...this._qsKnown]) {
+    for (const id of [...known]) {
       if (inSlot.has(id)) continue;
-      if ((counts.get(id) ?? 0) <= 0) this._qsKnown.delete(id);
+      if ((counts.get(id) ?? 0) <= 0) this.itemManager?.unmarkAmmoKnown(id);
     }
     // ③ 选中的物品用光/被换下 → 回基础子弹
     if (this.selectedSlot > 0) {
@@ -3243,10 +3243,7 @@ export class WorldMode implements IGameMode {
   private isQuickSlotItem(itemId: string): boolean {
     if (!this.itemManager) return false;
     if (FIREABLE_AMMO.has(itemId)) return true;
-    const arch = this.itemManager.getArchetype(itemId);
-    if (!arch) return false;
-    if (arch.type === 'ammo' || arch.type === 'consumable') return true;
-    return false;
+    return this.itemManager.isQuickSlotItem(itemId);
   }
 
   /** ★ 按 id 使用行囊（player 层）里的消耗品；返回是否成功（弹药槽用） */

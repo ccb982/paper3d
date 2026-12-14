@@ -5,6 +5,7 @@
 // ============================================================
 
 import type { GameSession, InventoryGrid } from './Session';
+import { AMMO_SLOT_COUNT } from './Session';
 import { RELIC_ITEM_CONFIG } from '../config/relics';
 
 const STORAGE_KEY = 'arknights_rogue_save';
@@ -66,6 +67,16 @@ export const SaveSystem = {
    *   幂等：修正后存档里不再有遗物格，下次读取无操作。
    */
   sanitize(session: GameSession): void {
+    // ★ 弹药栏补格（2026-12-14）：旧存档没有 player.ammoSlots → 补成 AMMO_SLOT_COUNT 个空槽
+    if (session.player) {
+      const p = session.player;
+      if (!Array.isArray(p.ammoSlots)) p.ammoSlots = Array<null>(AMMO_SLOT_COUNT).fill(null);
+      else {
+        if (p.ammoSlots.length > AMMO_SLOT_COUNT) p.ammoSlots.length = AMMO_SLOT_COUNT;
+        while (p.ammoSlots.length < AMMO_SLOT_COUNT) p.ammoSlots.push(null);
+      }
+      if (!Array.isArray(p.ammoKnown)) p.ammoKnown = [];
+    }
     const grids = session.inventories as unknown as Record<string, InventoryGrid> | undefined;
     const owned = session.outOfRun?.owned;
     if (!grids || !owned) return;

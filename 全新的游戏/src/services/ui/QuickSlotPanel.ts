@@ -1,15 +1,19 @@
 // ============================================================
-// QuickSlotPanel —— 弹药槽（左下角，6 格，沿用旧弹药栏的行样式）
+// QuickSlotPanel —— 弹药栏（左下角，6 格）
 // ============================================================
 // 用户定调（2026-12-14）：
 //   · 「装太多弹药不现实」→ 只有 **6 个槽**，放弹药 / 消耗品 / 可放置物；
 //   · **基础子弹不占栏**（不选中任何槽 = 基础子弹，∞ 隐式存在）；
-//   · UI **沿用旧弹药栏的行样式**（金边行 + 图标 + 名称 + 数量），不是方格；
 //   · 两列 × 三行（6 格）；点击 / 数字键 1-6 切换；裸滚轮前后切换（跳过空槽）。
+// ★ 2026-12-14 二次改版（用户反馈"看不出哪个是数量、按什么键"）：
+//   · 每行加**键帽**（1-6，方形金边，一眼看出按哪个键）；
+//   · 数量单独一列，上方写「数量」，下方 `×N`（金色加粗）；
+//   · 顶部标题条写清操作方式；底部「当前装填」实时显示选中的那一格。
 // 渲染：DOM diff（图标变了才重建，数量/选中态只改文本与颜色）。
 
 import type { ItemManager } from '../../systems/inventory/ItemManager';
 import { ItemIconRegistry } from '../item/ItemIconRegistry';
+import { AMMO_SLOT_COUNT } from '../../core/Session';
 
 /** 一格弹药槽的视图数据（空槽 id = ''） */
 export interface QuickSlotView {
@@ -24,18 +28,20 @@ export interface QuickSlotView {
   key: string;
 }
 
-/** ★ 槽位总数（不含基础子弹；用户定：6 格） */
-export const QUICK_SLOT_TOTAL = 6;
+/** ★ 槽位总数（不含基础子弹；用户定：6 格 = Session.AMMO_SLOT_COUNT 同一真源） */
+export const QUICK_SLOT_TOTAL = AMMO_SLOT_COUNT;
 
 /** 尺寸缩放（与旧弹药栏同口径：基准值 × S） */
 const S = 4 / 3;
 const px = (base: number): string => `${Math.round(base * S)}px`;
+const FONT = `"Microsoft YaHei",sans-serif`;
 
 interface RowView {
   el: HTMLDivElement;
   iconBox: HTMLDivElement;
   keyEl: HTMLSpanElement;
   nameEl: HTMLSpanElement;
+  tagEl: HTMLSpanElement;
   countEl: HTMLSpanElement;
   iconId: string;
 }
@@ -51,17 +57,54 @@ export class QuickSlotPanel {
     this.root = document.createElement('div');
     this.root.style.cssText = [
       'position:fixed', 'left:8px', 'bottom:12px', 'z-index:998',
-      // ★ 旧样式形状：列优先流，每列 3 行 → 6 格正好两列
-      'display:grid', 'grid-auto-flow:column', `grid-auto-columns:${px(168)}`,
-      'grid-template-rows:repeat(3,auto)', `gap:${px(4)} ${px(6)}`,
+      'display:flex', 'flex-direction:column', `gap:${px(4)}`,
       'pointer-events:auto',
     ].join(';');
-    document.body.appendChild(this.root);
+
+    // ★ 标题条：先说清"这栏是干嘛的 + 按什么键"
+    const head = document.createElement('div');
+    head.style.cssText = [
+      'display:flex', 'align-items:baseline', `gap:${px(6)}`,
+      `padding:0 0 0 ${px(3)}`, `font-family:${FONT}`,
+    ].join(';');
+    const title = document.createElement('span');
+    title.textContent = '弹药栏';
+    title.style.cssText =
+      `font-size:${px(12)};font-weight:bold;color:#ffd87a;letter-spacing:${px(2)};`
+      + 'text-shadow:0 1px 3px rgba(0,0,0,.85);';
+    const hint = document.createElement('span');
+    hint.textContent = '点击 / 数字键 1-6 切换 · 滚轮换弹';
+    hint.style.cssText =
+      `font-size:${px(9)};color:#ffffff;letter-spacing:${px(1)};`
+      + 'text-shadow:0 1px 3px rgba(0,0,0,.9),0 0 6px rgba(0,0,0,.6);';
+    head.append(title, hint);
+    this.root.appendChild(head);
+
+    // ★ 操作提示：选中之后"怎么用"（放上方、白字）
+    const useHint = document.createElement('div');
+    useHint.textContent = '左键 使用 / 发射 · 右键 取消使用';
+    useHint.style.cssText = [
+      `font-family:${FONT}`, `font-size:${px(9)}`, `padding-left:${px(3)}`,
+      'color:#ffffff', 'letter-spacing:1px',
+      'text-shadow:0 1px 3px rgba(0,0,0,.9),0 0 6px rgba(0,0,0,.6)',
+    ].join(';');
+    this.root.appendChild(useHint);
+
+    // 6 格：列优先两列 × 三行
+    const grid = document.createElement('div');
+    grid.style.cssText = [
+      'display:grid', 'grid-auto-flow:column', `grid-auto-columns:${px(178)}`,
+      'grid-template-rows:repeat(3,auto)', `gap:${px(4)} ${px(6)}`,
+      `margin-top:${px(2)}`,
+    ].join(';');
     for (let i = 0; i < QUICK_SLOT_TOTAL; i++) {
       const row = this.buildRow(i);
       this.rows.push(row);
-      this.root.appendChild(row.el);
+      grid.appendChild(row.el);
     }
+    this.root.appendChild(grid);
+
+    document.body.appendChild(this.root);
   }
 
   /** 由模式层注入切换回调（点击行 → 切换选中槽） */
@@ -71,7 +114,7 @@ export class QuickSlotPanel {
 
   /** ★ 显隐（航行操船期隐藏） */
   setVisible(v: boolean): void {
-    this.root.style.display = v ? 'grid' : 'none';
+    this.root.style.display = v ? 'flex' : 'none';
   }
 
   /** 每帧更新（DOM diff：图标/选中/数量变化才写） */
@@ -96,53 +139,97 @@ export class QuickSlotPanel {
         }
       }
       const empty = v.id === '';
+      // 选中态：金色左边框 + 深色高亮底 + 外发光；空槽压暗
       r.el.style.background = v.selected ? 'rgba(60,44,16,0.92)' : 'rgba(9,13,19,0.82)';
       r.el.style.borderLeftColor = v.selected ? '#ffd87a' : 'rgba(240,207,116,0.45)';
       r.el.style.boxShadow = v.selected ? `0 0 ${px(8)} rgba(240,207,116,0.45)` : 'none';
       r.el.style.opacity = empty ? '0.45' : '1';
-      const text = empty ? '' : `${v.count}`;
+      // 数量：`×N`（只有数量变化才写，避免每帧重排）
+      const text = empty ? '' : `×${v.count}`;
       if (r.countEl.textContent !== text) r.countEl.textContent = text;
-      r.countEl.style.color = v.selected ? '#ffd87a' : '#d6dee8';
+      r.countEl.style.color = v.selected ? '#ffd87a' : '#ffffff';
       const name = empty ? '空槽' : v.name;
       if (r.nameEl.textContent !== name) r.nameEl.textContent = name;
+      // 选中标签：直接写"装填中"，不用猜
+      r.tagEl.style.display = v.selected ? 'inline-block' : 'none';
     }
   }
 
   private buildRow(index: number): RowView {
     const el = document.createElement('div');
     el.style.cssText = [
-      'display:flex', 'align-items:center', `gap:${px(7)}`,
-      `padding:${px(3)} ${px(10)} ${px(3)} ${px(4)}`,
+      'display:flex', 'align-items:center', `gap:${px(5)}`,
+      `padding:${px(3)} ${px(8)} ${px(3)} ${px(4)}`,
       `border-left:${px(3)} solid rgba(240,207,116,0.45)`,
       'background:rgba(9,13,19,0.82)', `border-radius:${px(2)}`,
       'cursor:pointer', 'user-select:none',
     ].join(';');
+
+    // 图标
     const iconBox = document.createElement('div');
     iconBox.style.cssText = [
       'position:relative', `width:${px(26)}`, `height:${px(26)}`, 'flex:none',
       'display:flex', 'align-items:center', 'justify-content:center',
-      `background:#0c1117`, `border:1px solid rgba(240,207,116,.6)`,
+      'background:#0c1117', 'border:1px solid rgba(240,207,116,.6)',
       `font-size:${px(10)};color:rgba(240,207,116,.7)`,
     ].join(';');
     el.appendChild(iconBox);
+
+    // ★ 键帽（1-6）：做成"键盘按键"的样子（白色键面 + 渐变 + 下缘厚度 + 内高光）
     const keyEl = document.createElement('span');
     keyEl.textContent = String(index + 1);
-    keyEl.style.cssText =
-      `font-size:${px(10)};color:rgba(240,207,116,.7);flex:none;width:${px(10)};`;
+    keyEl.style.cssText = [
+      'flex:none', `min-width:${px(17)}`, `height:${px(16)}`,
+      'display:inline-flex', 'align-items:center', 'justify-content:center',
+      'padding:0 2px', 'box-sizing:border-box',
+      'background:linear-gradient(180deg,#ffffff 0%,#e8ecf1 52%,#ccd3db 100%)',
+      'border:1px solid #9ea7b1',
+      `border-bottom:${px(2)} solid #7b858f`,
+      `border-radius:${px(3)}`,
+      'box-shadow:0 1px 2px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.95)',
+      'color:#1b222b',
+      `font:bold ${px(10)}/${px(13)} ${FONT}`,
+      'text-shadow:0 1px 0 rgba(255,255,255,.9)',
+    ].join(';');
     el.appendChild(keyEl);
+
+    // 名称 + "装填中"标签
+    const nameWrap = document.createElement('div');
+    nameWrap.style.cssText =
+      'flex:1 1 auto;min-width:0;display:flex;flex-direction:column;align-items:flex-start;';
     const nameEl = document.createElement('span');
     nameEl.textContent = '空槽';
     nameEl.style.cssText =
-      `font-size:${px(11)};color:#d6dee8;text-shadow:0 1px 2px rgba(0,0,0,.7);`
-      + 'flex:1 1 auto;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;';
-    el.appendChild(nameEl);
+      `font-size:${px(11)};color:#ffffff;text-shadow:0 1px 3px rgba(0,0,0,.85);`
+      + 'max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;';
+    const tagEl = document.createElement('span');
+    tagEl.textContent = '装填中';
+    tagEl.style.cssText =
+      `display:none;font-size:${px(8)};line-height:${px(10)};color:#ffd87a;`
+      + `border:1px solid rgba(255,216,122,.6);padding:0 ${px(3)};border-radius:${px(2)};`;
+    nameWrap.append(nameEl, tagEl);
+    el.appendChild(nameWrap);
+
+    // ★ 数量列：上方小字「数量」，下方 `×N`
+    const countWrap = document.createElement('div');
+    countWrap.style.cssText =
+      'flex:none;display:flex;flex-direction:column;align-items:flex-end;'
+      + `min-width:${px(30)};`;
+    const countLabel = document.createElement('span');
+    countLabel.textContent = '数量';
+    countLabel.style.cssText =
+      `font-size:${px(8)};line-height:${px(9)};color:rgba(255,255,255,.8);letter-spacing:1px;`
+      + 'text-shadow:0 1px 2px rgba(0,0,0,.85);';
     const countEl = document.createElement('span');
     countEl.textContent = '';
     countEl.style.cssText =
-      `font-size:${px(12)};font-weight:bold;color:#d6dee8;margin-left:${px(4)};flex:none;`;
-    el.appendChild(countEl);
+      `font-size:${px(12)};font-weight:bold;color:#d6dee8;line-height:${px(14)};`;
+    countWrap.append(countLabel, countEl);
+    el.appendChild(countWrap);
+
+    el.title = `数字键 ${index + 1} 切换（同一格再按一次 = 回基础子弹）`;
     el.addEventListener('click', () => this.onSelect?.(index + 1));
-    return { el, iconBox, keyEl, nameEl, countEl, iconId: '\u0000' };
+    return { el, iconBox, keyEl, nameEl, tagEl, countEl, iconId: '\u0000' };
   }
 
   dispose(): void {
