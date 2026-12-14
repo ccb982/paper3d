@@ -14,12 +14,26 @@ import type { ItemManager, UseItemResult } from '../../systems/inventory/ItemMan
 import { SLOT_COUNT, SLOT_COLS } from '../../systems/inventory/ItemManager';
 import type { ItemIconRegistry } from '../../services/item/ItemIconRegistry';
 import { InventoryGridRenderer, SLOT_CELL_SIZE } from './InventoryGridRenderer';
+import { QUICK_SLOT_TOTAL } from '../../services/ui/QuickSlotPanel';
 import { ItemActionOverlay } from './ItemActionOverlay';
 import { CSS } from './UIConstants';
 
 export interface InventoryLayerOption {
   key: keyof GameSession['inventories'];
   label: string;
+}
+
+/** ★ 弹药栏端口（用户定 2026-12-14）：背包页里也要能看见/摆放弹药栏那 6 格。
+ *  数据真源在模式层（WorldMode），背包页只读 + 写回。 */
+export interface QuickSlotPort {
+  /** 当前 6 格内容（null = 空） */
+  list(): (string | null)[];
+  /** 该物品能否放进弹药栏（弹药 / 消耗品 / 可放置物） */
+  canPut(itemId: string): boolean;
+  /** 放到指定格（占用/覆盖该格） */
+  putAt(index: number, itemId: string): void;
+  /** 清空指定格 */
+  clearAt(index: number): void;
 }
 
 export interface InventoryPanelOptions {
@@ -47,6 +61,8 @@ export interface InventoryPanelOptions {
    * 不提供 = 筛选条画在主容器顶部。
    */
   topbarRoot?: HTMLElement;
+  /** ★ 弹药栏端口（可选）：提供 = 背包页顶部多一排「弹药栏」6 格 */
+  quickSlots?: QuickSlotPort;
 }
 
 export class InventoryPanel {
@@ -296,6 +312,78 @@ export class InventoryPanel {
 
     showGrid(resolveLayer());
 
+    // ★ 弹药栏（用户定 2026-12-14）：背包页也要有专门的弹药栏那一排。
+    //   6 格 = 弹药 / 消耗品 / 可放置物（基础子弹不占栏）；
+    //   从网格拖入 = 放入该格；点已放物品 = 移出；格与格可互换。
+    const qs = this.opts.quickSlots;
+    const quickPool = document.createElement('div');
+    quickPool.className = 'ak-inv-pool';
+    quickPool.style.gridTemplateColumns = `repeat(${QUICK_SLOT_TOTAL},64px)`;
+    quickPool.title = '弹药栏（6 格：弹药 / 消耗品 / 可放置物；基础子弹不占栏；游戏内数字键 1-6 使用）';
+    const quickTitle = document.createElement('div');
+    quickTitle.className = 'ak-inv-pool-title';
+    quickTitle.textContent = '弹药栏 · 弹药 / 消耗品 / 放置物';
+    quickPool.appendChild(quickTitle);
+    if (qs) {
+      const list = qs.list();
+      for (let s = 0; s < list.length; s++) {
+        const itemId = list[s];
+        const cell = document.createElement('div');
+        cell.className = itemId
+          ? 'ak-inv-pool-cell ak-inv-pool-cell--filled'
+          : 'ak-inv-pool-cell ak-inv-pool-cell--empty';
+        if (itemId) {
+          try {
+            const iconEl = this.gridRenderer.createIconElement(itemId);
+            iconEl.style.cssText = 'width:84%;height:84%;object-fit:contain;';
+            cell.appendChild(iconEl);
+          } catch {
+            cell.textContent = itemId.slice(0, 4);
+          }
+          cell.title = `${this.opts.itemManager.getItemConfig(itemId)?.name ?? itemId}（点击移出弹药栏）`;
+          // 点击 = 移出（回基础子弹那条链路由模式层自愈）
+          cell.addEventListener('click', () => {
+            qs.clearAt(s);
+            refresh();
+          });
+          cell.draggable = true;
+          cell.addEventListener('dragstart', (ev) => {
+            ev.dataTransfer?.setData('text/x-quick', String(s));
+            if (ev.dataTransfer) ev.dataTransfer.effectAllowed = 'move';
+          });
+        } else {
+          cell.textContent = '空';
+          cell.title = '空槽（从背包拖入弹药 / 消耗品 / 放置物）';
+        }
+        cell.addEventListener('dragover', (ev) => ev.preventDefault());
+        cell.addEventListener('drop', (ev) => {
+          ev.preventDefault();
+          const fromQuick = ev.dataTransfer?.getData('text/x-quick');
+          const itemId2 = ev.dataTransfer?.getData('text/x-item');
+          if (fromQuick !== undefined && fromQuick !== '') {
+            // 格与格互换/移动
+            const from = Number(fromQuick);
+            if (!Number.isInteger(from) || from === s) return;
+            const other = list[from] ?? null;
+            if (other) qs.putAt(s, other);
+            else qs.clearAt(s);
+            if (itemId) qs.putAt(from, itemId);
+            else qs.clearAt(from);
+            refresh();
+            return;
+          }
+          if (!itemId2) return;
+          if (!qs.canPut(itemId2)) {
+            this.flash('该物品不能放进弹药栏', false);
+            return;
+          }
+          qs.putAt(s, itemId2);
+          refresh();
+        });
+        quickPool.appendChild(cell);
+      }
+    }
+
     container.innerHTML = '';
     // ★ 筛选条：给了 topbarRoot 就横跨整页宽（方舟仓库页那样顶到左右两边），
     //   否则退回画在主容器顶部。
@@ -307,6 +395,7 @@ export class InventoryPanel {
       container.appendChild(tabBar);
     }
     container.appendChild(slotPool);
+    container.appendChild(quickPool);
     container.appendChild(gridView);
   }
 
@@ -319,6 +408,11 @@ export class InventoryPanel {
         .filter((l): l is InventoryLayerOption => !!l);
     }
     return this.opts.layers.filter((t) => t.key !== layer);
+  }
+
+  /** ★ 宿主动态注入弹药栏端口（WorldMode 在创建后接线） */
+  setQuickSlots(port: QuickSlotPort | null): void {
+    this.opts.quickSlots = port ?? undefined;
   }
 
   /** ★ 轻提示（操作结果）：底部居中浮一条，1.4s 自动消失 */

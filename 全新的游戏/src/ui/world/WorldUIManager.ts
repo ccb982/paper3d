@@ -12,7 +12,7 @@ import { RELIC_ITEM_CONFIG, relicKindOf } from '../../config/relics';
 import type { WorldUIState } from '../../core/WorldUIState';
 import { ItemManager } from '../../systems/inventory/ItemManager';
 import { InteractionManager } from '../../systems/interaction/InteractionManager';
-import { InventoryPanel } from '../shared/InventoryPanel';
+import { InventoryPanel, type QuickSlotPort } from '../shared/InventoryPanel';
 import { CharacterStatsPanel, type CharacterStatsSnapshot } from '../shared/CharacterStatsPanel';
 import { Minimap } from '../../services/ui/Minimap';
 import { MapPanel } from './MapPanel';
@@ -1367,6 +1367,11 @@ export class WorldUIManager extends BaseInteractionUI {
   /** ★ 弹药栏：点击切换回调（WorldMode 注入 → 更新当前弹药） */
   setAmmoSelector(cb: (index: number) => void): void {
     this.ammoPanel.setSelector(cb);
+  }
+
+  /** ★ 背包页的「弹药栏」端口（用户定 2026-12-14）：WorldMode 注入 6 格读写 */
+  setQuickSlotPort(port: QuickSlotPort | null): void {
+    this.inventoryPanel.setQuickSlots(port);
   }
 
   /** 背包面板是否打开（由弹窗栈实际状态推导，与手动关闭按钮保持同步） */

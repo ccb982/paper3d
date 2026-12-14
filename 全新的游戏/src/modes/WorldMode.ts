@@ -449,6 +449,8 @@ export class WorldMode implements IGameMode {
   private quickSlots: (string | null)[] = new Array(QUICK_SLOT_TOTAL).fill(null);
   /** 当前选中的格位下标（0 = 未选槽 → 基础子弹；1..6 = 槽） */
   private selectedSlot = 0;
+  /** ★ 已经自动进过槽的物品 id（手动移出后不再自动塞回；用光后解除） */
+  private readonly _qsKnown = new Set<string>();
   private _uiAllyAccum = 0;
   private _uiAllies: WorldUIState['allies'] = [];
   /** ★ 水体诊断字符串重建节拍（纯 HUD 用，1Hz 足够） */
@@ -1136,6 +1138,26 @@ export class WorldMode implements IGameMode {
     });
     // ★ 弹药栏切换：点击/按键切换当前弹药（攻击键发射）
     this.worldUIManager.setAmmoSelector((index) => { this.selectQuickSlot(index); });
+    // ★ 背包页的弹药栏端口（用户定 2026-12-14）：6 格内容读写 + 手动移出
+    this.worldUIManager.setQuickSlotPort({
+      list: () => this.quickSlots,
+      canPut: (id) => this.isQuickSlotItem(id),
+      putAt: (i, id) => {
+        if (i < 0 || i >= this.quickSlots.length) return;
+        const prev = this.quickSlots.indexOf(id);
+        if (prev >= 0 && prev !== i) this.quickSlots[prev] = null;   // 同一物品不重复占格
+        this.quickSlots[i] = id;
+        this._qsKnown.add(id);   // 手动放入 = 认定为已装配，之后不再自动塞
+        this._uiAmmo = this.buildQuickSlots();
+      },
+      clearAt: (i) => {
+        if (i < 0 || i >= this.quickSlots.length) return;
+        const id = this.quickSlots[i];
+        if (id) this._qsKnown.add(id);   // 手动移出 → 不自动塞回
+        this.quickSlots[i] = null;
+        this._uiAmmo = this.buildQuickSlots();
+      },
+    });
     // ★ 航行期：停靠按钮（F 键同义）+ 隐藏战斗 HUD（停靠后才绘制）
     this.worldUIManager.setDockButton(() => this.requestDock(false));
     this.worldUIManager.setDockButtonVisible(true);
@@ -3168,18 +3190,25 @@ export class WorldMode implements IGameMode {
       const id = this.quickSlots[i];
       if (id && (counts.get(id) ?? 0) <= 0) this.quickSlots[i] = null;
     }
-    // ② 自动填充：背包里的可用物品 → 第一个空槽（可放：弹药 / 消耗品 / 可放置物）
+    // ② 自动填充（只对"首次获得"的物品）：手动从背包页移出的物品不会被立刻塞回去
     const inSlot = new Set<string>();
     for (const id of this.quickSlots) if (id) inSlot.add(id);
     if (this.itemManager) {
       for (const it of this.itemManager.getItems('player')) {
         if (inSlot.has(it.itemId)) continue;
         if (!this.isQuickSlotItem(it.itemId)) continue;
+        if (this._qsKnown.has(it.itemId)) continue;   // 已经被放进过（含被手动移出）→ 不再自动塞
         const empty = this.quickSlots.indexOf(null);
         if (empty < 0) break;   // 6 格满了：剩下的弹药不显示、不可选
         this.quickSlots[empty] = it.itemId;
+        this._qsKnown.add(it.itemId);
         inSlot.add(it.itemId);
       }
+    }
+    // 用光且不在槽里的物品解除"已放"标记 → 下次再捡到还能自动进槽
+    for (const id of [...this._qsKnown]) {
+      if (inSlot.has(id)) continue;
+      if ((counts.get(id) ?? 0) <= 0) this._qsKnown.delete(id);
     }
     // ③ 选中的物品用光/被换下 → 回基础子弹
     if (this.selectedSlot > 0) {
