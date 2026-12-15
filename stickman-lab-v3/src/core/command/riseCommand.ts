@@ -237,9 +237,12 @@ export class RiseCommand implements LowerBodyCommand {
     // CoP/friction/moment/anchor), not the noisy gripState label. The old
     // gripState gate froze p on stable, loaded feet.
     const feetContact = feet.length >= 2 && !!feet[0]?.contact && !!feet[1]?.contact;
+    // De-freeze rise gating (architecture §0.10.7): support/margin quality
+    // scales the phase rate continuously instead of freezing p while the
+    // support/contact controllers keep pushing (which blew up foot velocity).
+    // Only hard command-ownership/safety failures stop the phase.
     const canAdvance = !isEntry && !entryHold && !motionFrozen && !session.failedReason
-      && stage1Fresh && supportOk && feetContact && execOk && noFall && marginOk
-      && (!gripStrict || gripOk);
+      && noFall;
     session.motionAllowed = canAdvance;
     // MotionSolve uses the support reserve continuously: phase rate goes to 0
     // at the hard margin thresholds and reaches full rate only with comfort
@@ -253,6 +256,7 @@ export class RiseCommand implements LowerBodyCommand {
       const ancScale = c01(anchorTol + anchorScaleBand - (ss.anchorErr ?? anchorTol), 0, anchorScaleBand);
       motionScale = Math.min(copScale, fricScale, momScale, ancScale);
     }
+    const motionFloor = Math.max(0, Math.min(1, Math.abs(num('SQR_RISE_MOTION_MIN', 0.20))));
     const motionScaleOn = num('SQR_RISE_MOTION_SCALE', 1) !== 0;
     const hb = (globalThis as { __SQC_HIP_BALANCE?: {
       valid?: boolean; strategy?: string; hipStrategy?: number; hipBias?: number; authority?: number;
@@ -270,6 +274,7 @@ export class RiseCommand implements LowerBodyCommand {
       else if (hb.strategy === 'ankle') hipScale = gateAnkle;
       motionScale = Math.min(motionScale, hipScale);
     }
+    if (canAdvance) motionScale = Math.max(motionScale, motionFloor);
     if (canAdvance) this.t += ctx.dt * (motionScaleOn ? motionScale : 1);
     (globalThis as { __SQC_RISE_GATE?: unknown }).__SQC_RISE_GATE = {
       t: +ctx.world.clock.toFixed(3), fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0),
@@ -445,11 +450,11 @@ export class RiseCommand implements LowerBodyCommand {
     // 文献支撑：STS 峰 vGRF≈1.2-1.3BW，髋伸≈1.0、膝伸≈0.8、踝跖屈≈0.3 Nm/kg；
     // 髋+膝峰值和需 >1.53 Nm/kg。这里在 rise 中段给下盘持续伸展 FF，PD 仍跟参考。
     const massKg = Math.max(1, ctx.world.sk.massTotal);
-    const pExt = supportOk && !waitSupport
+    const pExt = canAdvance
       ? Math.max(0, Math.sin(Math.PI * Math.min(1, Math.max(0, (1 - p) / 0.9))))
       : 0;
     // 起步也要给下盘向上冲量；只靠 p 会在 support gate 里等到没力。
-    const tExt = supportOk && !waitSupport && num('SQR_EXT_STARTUP', 0) !== 0
+    const tExt = canAdvance && num('SQR_EXT_STARTUP', 0) !== 0
       ? Math.max(0, Math.sin(Math.PI * Math.min(1, this.t / Math.max(0.1, num('SQR_EXT_T', 0.6)))))
       : 0;
     const extPhase = Math.max(pExt, 0.85 * tExt);
@@ -540,7 +545,7 @@ export class RiseCommand implements LowerBodyCommand {
     };
     (globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD = {
       p: +p.toFixed(3), done: done ? 1 : 0,
-      exit: waitSupport ? 'wait-support' : done ? 'success' : p <= 0.01 ? 'settle' : 'run',
+      exit: !canAdvance ? 'wait-support' : done ? 'success' : p <= 0.01 ? 'settle' : 'run',
       elapsed: +this.t.toFixed(3),
     };
     if (done) {
