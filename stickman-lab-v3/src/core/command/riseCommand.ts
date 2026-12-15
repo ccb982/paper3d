@@ -223,13 +223,16 @@ export class RiseCommand implements LowerBodyCommand {
     const courtNow = getSquatCourt(ctx.world)?.court ?? null;
     const noFall = !courtNow || courtNow.fall < 0;
     const ss = (globalThis as { __SQC_SUPPORT_SOLVE?: {
-      valid?: number; copMargin?: number; frictionMargin?: number; momentMargin?: number; anchorErr?: number;
+      valid?: number; copMargin?: number; frictionMargin?: number; momentMargin?: number;
+      anchorErr?: number; anchorTol?: number;
     } }).__SQC_SUPPORT_SOLVE;
+    const anchorTol = Math.max(0.02, Number(ss?.anchorTol ?? 0.02));
+    const anchorScaleBand = Math.max(0.001, Math.abs(num('SQR_RISE_ANCHOR_SCALE_BAND', 0.015)));
     const marginOk = !ss ? true : (ss.valid === 1
       && (ss.copMargin ?? 0) >= 0.08
       && (ss.frictionMargin ?? 0) >= 0.05
       && (ss.momentMargin ?? 0) >= 0.10
-      && (ss.anchorErr ?? 1) <= 0.02);
+      && (ss.anchorErr ?? 1) <= anchorTol);
     // Contact quality is the SupportSolve margin snapshot (same-step contact,
     // CoP/friction/moment/anchor), not the noisy gripState label. The old
     // gripState gate froze p on stable, loaded feet.
@@ -247,7 +250,7 @@ export class RiseCommand implements LowerBodyCommand {
       const copScale = c01(ss.copMargin ?? 0, 0.08, 0.30);
       const fricScale = c01(ss.frictionMargin ?? 0, 0.05, 0.25);
       const momScale = c01(ss.momentMargin ?? 0, 0.10, 0.35);
-      const ancScale = c01(0.02 - (ss.anchorErr ?? 0.02), 0, 0.015);
+      const ancScale = c01(anchorTol + anchorScaleBand - (ss.anchorErr ?? anchorTol), 0, anchorScaleBand);
       motionScale = Math.min(copScale, fricScale, momScale, ancScale);
     }
     const motionScaleOn = num('SQR_RISE_MOTION_SCALE', 1) !== 0;

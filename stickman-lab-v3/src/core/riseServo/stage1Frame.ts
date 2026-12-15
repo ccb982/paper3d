@@ -109,6 +109,14 @@ export function stage1Frame(w: World, st: Stage0State, mass: number, fzb?: FzBud
   // it never writes torque and never replaces the per-leg PD.
   {
     const foot = (i: 0 | 1) => st.feet[i];
+    // Handoff-continuity baseline: the anchor was captured before handoff and
+    // must NOT be reset at handoff. Any anchor error already present in the
+    // handoff snapshot is accepted as the baseline; only error growth beyond
+    // that baseline is a support-quality degradation.
+    const hFeet = (globalThis as { __SQC_RISE_HANDOFF?: { feet?: Array<{ anchorError?: number } | null> } }).__SQC_RISE_HANDOFF?.feet;
+    const baseAnchorErr = Math.max(0, ...(hFeet ?? []).map((x) => Number(x?.anchorError ?? 0) || 0));
+    const extraAnchorTol = Math.abs(num('SQR_RISE_ANCHOR_EXTRA_TOL', 0.015));
+    const anchorTol = Math.max(0.02, baseAnchorErr + extraAnchorTol);
     const copMargin = Math.min(foot(0).copMarginNorm, foot(1).copMarginNorm);
     const frictionMargin = Math.min(foot(0).frictionMargin, foot(1).frictionMargin);
     const sensor = (i: 0 | 1) => st.feet[i].sensor;
@@ -129,13 +137,14 @@ export function stage1Frame(w: World, st: Stage0State, mass: number, fzb?: FzBud
     if (copMargin < 0.08) reasons.push('cop-margin');
     if (frictionMargin < 0.05) reasons.push('friction-margin');
     if (momentMargin < 0.10) reasons.push('moment-margin');
-    if (anchorErr > 0.02) reasons.push('anchor');
+    if (anchorErr > anchorTol) reasons.push('anchor');
     const solveValid = contact && target.feasible && reasons.length === 0;
     (globalThis as { __SQC_SUPPORT_SOLVE?: unknown }).__SQC_SUPPORT_SOLVE = {
       t: +w.clock.toFixed(4), valid: solveValid ? 1 : 0, reasons,
       contact, copMargin: +copMargin.toFixed(4), frictionMargin: +frictionMargin.toFixed(4),
       momentMargin: +momentMargin.toFixed(4), rollMargin: +rollMargin.toFixed(4), pitchMargin: +pitchMargin.toFixed(4),
-      anchorErr: +anchorErr.toFixed(4), fzShareL: +(target.fzL / Math.max(1, target.fzL + target.fzR)).toFixed(4),
+      anchorErr: +anchorErr.toFixed(4), anchorTol: +anchorTol.toFixed(4), baseAnchorErr: +baseAnchorErr.toFixed(4),
+      fzShareL: +(target.fzL / Math.max(1, target.fzL + target.fzR)).toFixed(4),
     };
   }
   return { target, out, plan };
