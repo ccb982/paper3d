@@ -450,11 +450,14 @@ export class RiseCommand implements LowerBodyCommand {
     // 文献支撑：STS 峰 vGRF≈1.2-1.3BW，髋伸≈1.0、膝伸≈0.8、踝跖屈≈0.3 Nm/kg；
     // 髋+膝峰值和需 >1.53 Nm/kg。这里在 rise 中段给下盘持续伸展 FF，PD 仍跟参考。
     const massKg = Math.max(1, ctx.world.sk.massTotal);
-    const pExt = canAdvance
+    // Do not keep adding the rise extension impulse while support is lost:
+    // that launches the body/foot off the ground and produces contact blow-up.
+    const extSupportOk = supportOk && !waitSupport;
+    const pExt = extSupportOk
       ? Math.max(0, Math.sin(Math.PI * Math.min(1, Math.max(0, (1 - p) / 0.9))))
       : 0;
     // 起步也要给下盘向上冲量；只靠 p 会在 support gate 里等到没力。
-    const tExt = canAdvance && num('SQR_EXT_STARTUP', 0) !== 0
+    const tExt = extSupportOk && num('SQR_EXT_STARTUP', 0) !== 0
       ? Math.max(0, Math.sin(Math.PI * Math.min(1, this.t / Math.max(0.1, num('SQR_EXT_T', 0.6)))))
       : 0;
     const extPhase = Math.max(pExt, 0.85 * tExt);
