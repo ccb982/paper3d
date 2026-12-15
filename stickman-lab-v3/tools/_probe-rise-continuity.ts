@@ -19,7 +19,9 @@ import './_boot';
 import { World } from '../src/core/world';
 import { ControlModule } from '../src/core/control';
 import { SquatRuntime } from '../src/core/squatRuntime';
-import { baseState } from '../src/core/servo/baseTable';
+import { baseState, resetBaseTable } from '../src/core/servo/baseTable';
+import { supportCleanReset } from '../src/core/servo/supportClean';
+import { resetRescueState } from '../src/core/servo/rescue';
 
 const CASE = String(process.env.CASE ?? 'baseline').trim() || 'baseline';
 const SEEDS = (process.env.SEEDS ?? '102')
@@ -518,11 +520,18 @@ function summarize(rows: StepRec[], h: HRec | null, bStep: number | null, seed: 
 }
 
 function runSeed(seed: number): void {
-  Math.random = mulberry(seed);
+  // 与网页 main.ts 的 ?seed=N 完全同源：mulberry(N*100+1)，否则同 seed 不是同一条随机序列。
+  Math.random = mulberry(seed * 100 + 1);
   applyCase();
+  if (CASE === 'live') process.env.SQC_AUTO_RISE_ENABLE = '1';
+  resetBaseTable();
   const w = new World();
   const ctl = new ControlModule(w, { postureTone: 8 });
-  ctl.actions.idleEnabled = false;
+  ctl.actions.idleEnabled = true;
+  w.controller = ctl;
+  w.reset();
+  supportCleanReset();
+  resetRescueState();
   const rt = new SquatRuntime(w, ctl);
   const oldT = process.env.SQD_T;
   process.env.SQD_T = String(DESCENT);

@@ -103,6 +103,26 @@ export function buildStage1B(input: Stage1BInput): Stage1BCommand {
       pd.ref0 = Number.isFinite(prevRef0) && age < hT ? prevRef0 + (pd.ref0 - prevRef0) * blend : pd.ref0;
     }
   }
+  // Ankle disturbance rejection: preserve the CoP-to-ankle-feedback offset that
+  // buildPdSupportFeedforward computed before the RiseCommand qRef override.
+  // foot2 pitch shifts CoP forward/back; foot0 roll shifts CoP left/right.
+  if (num('SQR_RISE_ANKLE_COP_FEEDBACK', 1) !== 0) {
+    const pitchGain = Math.abs(num('SQR_RISE_ANKLE_COP_PITCH_GAIN', 1));
+    const rollGain = Math.abs(num('SQR_RISE_ANKLE_COP_ROLL_GAIN', 1));
+    for (const side of ['l', 'r'] as const) {
+      const pd = side === 'l' ? cmd.footPdL : cmd.footPdR;
+      if (!pd) continue;
+      const idx = side === 'l' ? 0 : 1;
+      const f = input.st.feet[idx];
+      if (!f?.contact) continue;
+      const fz = Math.max(1, side === 'l' ? targetUse.fzL : targetUse.fzR);
+      const copX = side === 'l' ? targetUse.copL : targetUse.copR;
+      const copZ = side === 'l' ? targetUse.copZL : targetUse.copZR;
+      const kp = Math.max(1, pd.kp);
+      if (pitchGain > 0 && Number.isFinite(copX)) pd.ref2 += pitchGain * (copX - f.footX) * fz / kp;
+      if (rollGain > 0 && Number.isFinite(copZ)) pd.ref0 += rollGain * (copZ - f.footZ) * fz / kp;
+    }
+  }
   // Soft ankle-roll anchor: keep the foot sole at the captured anchor pose
   // instead of letting the ankle roll target drift with the body. The torque is
   // still a soft PD (executed once by the final gate), not a world lock.

@@ -61,11 +61,14 @@ export class SquatRuntime {
       // RISE_CMD/RISE_HANDOFF/AUTO_RISE/USE_STAGE1/stale Stage1 state behind and the
       // next squat is polluted until a full page refresh.
       const g2 = globalThis as Record<string, unknown>;
+      const keep = new Set([
+        '__SQC_PROBE', '__SQC_MAIN_READY', '__SQC_FRAME_COUNT', '__SQC_LAST_FRAME_AT',
+        '__SQC_WEB_SEED', '__SQC_IS_SEEDED',
+      ]);
       for (const k of Object.keys(g2)) {
-        if (/^__SQC_(RISE|AUTO_RISE|USE_STAGE1|STAGE0|STAGE1|STAGE2|HIP_EXEC|HIP_TARGET|HIP_PD|ANKLE|TRACE|EXEC|FINAL_WRITER|ALL_WRITERS|FRAME_COMMAND|RUNTIME_SERVO_GATE|CONTROL_BUS|SQUAT_HANDOFF)/.test(k)
-          || /^__SQR_RISE/.test(k)) {
-          delete g2[k];
-        }
+        if (!/^__(SQC|SQR)_/.test(k)) continue;
+        if (keep.has(k)) continue;
+        delete g2[k];
       }
     }
     const envS = (globalThis as { process?: { env?: Record<string, string> } }).process?.env;

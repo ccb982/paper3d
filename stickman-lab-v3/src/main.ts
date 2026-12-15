@@ -53,15 +53,35 @@ async function boot(): Promise<void> {
 
   // ★ 2026-10-15 用户："这个回读是不是没种子"——?seed=N 固定随机（预历史可复现；与实验室 mulberry32(N*100+1) 同款）
   const seedQ = q.get('seed');
-  if (seedQ !== null) {
-    let sa = (Number(seedQ) * 100 + 1) >>> 0;
+  const fixedSeed = seedQ !== null && Number.isFinite(Number(seedQ)) ? Math.trunc(Number(seedQ)) : null;
+  let currentSeed: number | null = fixedSeed;
+  const setSeededRandom = (seed: number): void => {
+    let sa = (seed * 100 + 1) >>> 0;
     Math.random = () => {
       sa = (sa + 0x6d2b79f5) >>> 0;
       let t = Math.imul(sa ^ (sa >>> 15), 1 | sa);
       t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
-  }
+    currentSeed = seed;
+    (globalThis as { __SQC_WEB_SEED?: number }).__SQC_WEB_SEED = seed;
+  };
+  const nextRandomSeed = (): number => {
+    try {
+      const a = new Uint32Array(1);
+      crypto.getRandomValues(a);
+      return 1000 + (a[0]! % 9000);
+    } catch {
+      return 1000 + Math.floor(Math.random() * 9000);
+    }
+  };
+  const beginSeed = (action: string): number => {
+    const seed = fixedSeed !== null ? fixedSeed : nextRandomSeed();
+    setSeededRandom(seed);
+    console.log(`[SQC_SEED] ${seed} (${action})`);
+    return seed;
+  };
+  if (fixedSeed !== null) setSeededRandom(fixedSeed);
 
   setStatus('装配骨架 / 串联铰链 / 执行器…');
   const makeSim = (): { sim: World; control: ControlModule } => {
@@ -545,6 +565,7 @@ async function boot(): Promise<void> {
         break;
       case 'squat': {
         // 起立按钮：显式跑「蹲下→起立」全流程。
+        beginSeed('squat');
         rebuildSim();
         supportCleanReset();
         resetRescueState();
@@ -692,6 +713,7 @@ async function boot(): Promise<void> {
         break;
       case 'squatdown': {
         // ★ 每次蹲下都新建角色，彻底清掉 clock/steps/controller/drive/action/support 状态
+        beginSeed('squatdown');
         rebuildSim();
         supportCleanReset();
         resetRescueState();
@@ -1308,7 +1330,10 @@ ${jointDump().join('\n')}`;
       dampOne('foot_l', 0, 'fL0'), dampOne('foot_l', 2, 'fL2'),
       dampOne('hip_r', 0, 'hR0'), dampOne('knee_r', 2, 'kR2'), dampOne('foot_r', 0, 'fR0'),
     ].join(' ');
+    const seedLabel = currentSeed === null ? '--' : `${currentSeed}${fixedSeed !== null ? '（URL固定）' : ''}`;
     hud.textContent =
+      `种子: ${seedLabel}
+` +
       `FPS ${fpsShown}\n` +
       `动作: ${actName}   伺服: ${baseState()}${court ? ' · 法庭' : ''}   起立路径: ${
         (globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1
