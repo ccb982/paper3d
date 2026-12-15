@@ -35,7 +35,7 @@ function spineParams(cap: number): MuscleParams {
 export class UpperTaskPD {
   private readonly velLp = new WeakMap<World, Map<number, number>>();
 
-  step(w: World, cmd: UpperCommand): void {
+  step(w: World, cmd: UpperCommand, baseOnly = false): void {
     const riseActive = (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE === 1;
     const kp = num(riseActive ? 'SQR_RISE_UPPER_KP' : 'SQC_UPPER_KP', riseActive ? 400 : 220);
     const kd = num(riseActive ? 'SQR_RISE_UPPER_KD' : 'SQC_UPPER_KD', 36);
@@ -85,6 +85,13 @@ export class UpperTaskPD {
         const baseOn = envN('SQC_UPPER_BASE_ON', 1) !== 0;
         const base = baseOn ? clamp(cmd.base.get(i) ?? 0, -d.tauMax, d.tauMax) * baseScale * sagAct : 0;
         const spinePairOn = n !== 'neck' && envN('SQC_SPINE_PAIR', 0) === 1 && (ax === 0 || envN('SQC_SPINE_PAIR_ALL', 0) === 1);
+        // Pure squat keeps its original two-proposal semantics: upper base on the
+        // support channel and righting on the active channel. Only rise merges
+        // them into one proposal to avoid duplicate spine writers.
+        if (!riseActive && baseOn && base !== 0 && !spinePairOn) {
+          propose({ dof: i, kind: 'ext', pri: PRI.servo, channel: 'support', tau: base, src: 'squat.upperBase' });
+        }
+        if (!riseActive && baseOnly) continue;
         const target = cmd.targets.get(i) ?? d.angle;
         const e = target - d.angle;
         let right = 0;
@@ -99,6 +106,12 @@ export class UpperTaskPD {
             params: spineParams(Math.abs(num('SQC_SPINE_CAP', 120))),
           };
           const m = spinePair(w, `${n}:${ax}`).step(d.angle, d.vel, w.dt, cfg);
+          if (!riseActive) {
+            if (Math.abs(m.torque) > 1e-6) {
+              propose({ dof: i, kind: 'ext', pri: PRI.servo, channel: 'support', tau: m.torque, src: 'squat.spinePair' });
+            }
+            continue;
+          }
           muscleTorque = m.torque;
           muscleA = m.aA;
           muscleB = m.aB;
@@ -114,7 +127,7 @@ export class UpperTaskPD {
             const jKp = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_JOINT_KP' : 'SQC_UPPER_JOINT_KP', riseActive ? 150 : 0));
             const jKd = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_JOINT_KD' : 'SQC_UPPER_JOINT_KD', 12));
             const jCap = Math.abs(num(riseActive ? 'SQR_RISE_UPPER_JOINT_CAP' : 'SQC_UPPER_JOINT_CAP', riseActive ? 100 : 0));
-            if (jKp > 0) {
+            if (riseActive && jKp > 0) {
               const jSign = num('SQR_RISE_UPPER_JOINT_SIGN', 1) >= 0 ? 1 : -1;
               right += jSign * clamp(jKp * e - jKd * v, -jCap, jCap);
             }
@@ -137,9 +150,13 @@ export class UpperTaskPD {
         // stage2.spinePair race or cancellation.
         const baseOut = baseOn ? base : 0;
         const tau = spinePairOn ? muscleTorque : baseOut + right;
-        const hasProposal = spinePairOn ? Math.abs(tau) > 1e-6 : (baseOut !== 0 || right !== 0);
-        if (hasProposal) {
-          propose({ dof: i, kind: 'ext', pri: PRI.servo, channel: 'active', tau, src: 'stage2.upperRighting' });
+        if (riseActive) {
+          const hasProposal = spinePairOn ? Math.abs(tau) > 1e-6 : (baseOut !== 0 || right !== 0);
+          if (hasProposal) {
+            propose({ dof: i, kind: 'ext', pri: PRI.servo, channel: 'active', tau, src: 'stage2.upperRighting' });
+          }
+        } else if (right !== 0) {
+          propose({ dof: i, kind: 'ext', pri: PRI.servo, channel: 'active', tau: right, src: 'squat.upperRighting' });
         }
         {
           const g = globalThis as { __SQC_UPPER_TORQUE?: Record<string, unknown> };

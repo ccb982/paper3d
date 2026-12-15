@@ -22,7 +22,9 @@ export interface HipLevelBias {
  * authority 来自 Stage1 真实 budget/preLoss；支撑弱时冻结增量。
  */
 export function hipLevelBias(st: Stage2State, budget: SupportBudget | null, world?: object): HipLevelBias {
-  const on = num('SQC_STAGE2_HIP_LEVEL', 0) !== 0;
+  // Pure-squat copy only: do not take the rise default WEB_DEFAULTS.SQC_STAGE2_HIP_LEVEL.
+  // Keep pure-squat servo unchanged; rise uses its own riseServo copy.
+  const on = num('SQC_SQUAT_HIP_LEVEL', 0) !== 0;
   if (!on) return { l: 0, r: 0, authority: 0, rollError: 0 };
   const rollError = Number.isFinite(st.frameRollError) ? st.frameRollError : st.trunkRoll;
   const auth = budget
