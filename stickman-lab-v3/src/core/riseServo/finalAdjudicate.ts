@@ -32,8 +32,8 @@ const numEnv = (k: string, d: number): number => {
 /** Soft axial lock cap (N·m). Never a hard joint lock: the axis may deviate,
  *  but the restoring/damping torque is bounded and reversed gradually. */
 function lockCap(name: string, axis: number): number {
-  if (/^hip_/.test(name)) return axis === 0 ? Math.abs(numEnv('SQR_LOCK_HIP0_CAP', 55)) : Math.abs(numEnv('SQR_LOCK_HIP1_CAP', 30));
-  if (/^knee_/.test(name)) return axis === 0 ? Math.abs(numEnv('SQR_LOCK_KNEE0_CAP', 40)) : Math.abs(numEnv('SQR_LOCK_KNEE1_CAP', 25));
+  if (/^hip_/.test(name)) return axis === 0 ? Math.abs(numEnv('SQR_LOCK_HIP0_CAP', 55)) : Math.abs(numEnv('SQR_LOCK_HIP1_CAP', 45));
+  if (/^knee_/.test(name)) return axis === 0 ? Math.abs(numEnv('SQR_LOCK_KNEE0_CAP', 40)) : Math.abs(numEnv('SQR_LOCK_KNEE1_CAP', 35));
   if (/^foot_/.test(name)) return axis === 0 ? Math.abs(numEnv('SQR_LOCK_FOOT0_CAP', 40)) : Math.abs(numEnv('SQR_LOCK_FOOT1_CAP', 20));
   return 0;
 }
