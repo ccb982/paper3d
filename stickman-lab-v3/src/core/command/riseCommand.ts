@@ -275,14 +275,7 @@ export class RiseCommand implements LowerBodyCommand {
       motionScale = Math.min(motionScale, hipScale);
     }
     if (canAdvance) motionScale = Math.max(motionScale, motionFloor);
-    // End-phase slowdown: give the nearly-straight legs / feet time to settle
-    // contact instead of running the last few percent of the rise path at the
-    // same phase rate (which caused foot bounce/contact impacts before done).
-    const riseTSlow = Math.max(0.3, num('SQR_T', 1.4));
-    const pSlow = 1 - smooth(Math.min(1, this.t / riseTSlow));
-    const endSlowP = Math.max(0, Math.min(0.8, Math.abs(num('SQR_END_SLOW_P', 0.22))));
-    const endSlowScale = Math.max(0.05, Math.min(1, Math.abs(num('SQR_END_SLOW_SCALE', 0.35))));
-    if (canAdvance) this.t += ctx.dt * (motionScaleOn ? motionScale : 1) * (pSlow <= endSlowP ? endSlowScale : 1);
+    if (canAdvance) this.t += ctx.dt * (motionScaleOn ? motionScale : 1);
     (globalThis as { __SQC_RISE_GATE?: unknown }).__SQC_RISE_GATE = {
       t: +ctx.world.clock.toFixed(3), fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0),
       gripL: feet[0]?.gripState ?? '-', gripR: feet[1]?.gripState ?? '-',
