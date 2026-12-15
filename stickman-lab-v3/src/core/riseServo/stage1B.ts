@@ -77,18 +77,30 @@ export function buildStage1B(input: Stage1BInput): Stage1BCommand {
   // keeps the shank tilted and lets CoM run forward; consume the rise reference
   // into the same Stage1 force-PD target instead (SQR_RISE_FOOT_QREF=0 opt-out).
   if (num('SQR_RISE_FOOT_QREF', 1) !== 0 && input.qRef) {
+    const handoff = (globalThis as { __SQC_RISE_HANDOFF?: {
+      t?: number;
+      anklePd?: Record<string, { ref0?: number; ref2?: number } | null>;
+    } }).__SQC_RISE_HANDOFF;
+    const hT = Math.abs(num('SQR_RISE_HANDOFF_FOOT_T', 0.25));
+    const age = handoff && Number.isFinite(Number(handoff.t)) ? input.w.clock - Number(handoff.t) : Infinity;
+    const u = hT <= 1e-6 ? 1 : Math.max(0, Math.min(1, age / hT));
+    const blend = u * u * (3 - 2 * u);
     for (const side of ['l', 'r'] as const) {
       const j2 = input.w.body.dofByName(`foot_${side}`, 2);
       const q2 = j2 >= 0 ? input.qRef[j2] : NaN;
       if (!Number.isFinite(q2)) continue;
-      const pd = side === 'l' ? cmd.footPdL : cmd.footPdR;
-      if (pd) pd.ref2 = q2!;
-      else {
+      let pd = side === 'l' ? cmd.footPdL : cmd.footPdR;
+      if (!pd) {
         const q0 = input.w.body.dofByName(`foot_${side}`, 0);
         const ref0 = q0 >= 0 ? input.qRef[q0] ?? 0 : 0;
-        const next = { ref0, ref2: q2!, kp: Math.abs(num('SQC_ANKLE_PD_KP', 120)), kd: Math.abs(num('SQC_ANKLE_PD_KD', 6)) };
-        if (side === 'l') cmd.footPdL = next; else cmd.footPdR = next;
+        pd = { ref0, ref2: q2!, kp: Math.abs(num('SQC_ANKLE_PD_KP', 120)), kd: Math.abs(num('SQC_ANKLE_PD_KD', 6)) };
+        if (side === 'l') cmd.footPdL = pd; else cmd.footPdR = pd;
       }
+      const prev = handoff?.anklePd?.[side];
+      const prevRef2 = Number(prev?.ref2);
+      const prevRef0 = Number(prev?.ref0);
+      pd.ref2 = Number.isFinite(prevRef2) && age < hT ? prevRef2 + (q2! - prevRef2) * blend : q2!;
+      pd.ref0 = Number.isFinite(prevRef0) && age < hT ? prevRef0 + (pd.ref0 - prevRef0) * blend : pd.ref0;
     }
   }
   // Soft ankle-roll anchor: keep the foot sole at the captured anchor pose

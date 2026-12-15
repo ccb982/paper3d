@@ -43,19 +43,22 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
   // handoff does not jump the support-force calculation caliber.
   const handoffNow = (globalThis as { __SQC_RISE_HANDOFF?: {
     fzL?: number; fzR?: number; copL?: number; copR?: number; copZL?: number; copZR?: number; t?: number;
+    stage1?: { fzL?: number; fzR?: number; copL?: number; copR?: number; copZL?: number; copZR?: number };
   } }).__SQC_RISE_HANDOFF;
   if (handoffNow && !s.handoffSeeded) {
-    const hfzL = Number(handoffNow.fzL ?? 0);
-    const hfzR = Number(handoffNow.fzR ?? 0);
+    const hs = handoffNow.stage1;
+    const hfzL = Number(hs?.fzL ?? handoffNow.fzL ?? 0);
+    const hfzR = Number(hs?.fzR ?? handoffNow.fzR ?? 0);
     const hfz = (Number.isFinite(hfzL) ? hfzL : 0) + (Number.isFinite(hfzR) ? hfzR : 0);
-    if (hfz > 1) s.fz = hfz;
-    // Preserve the handoff left/right load difference as the initial split.
-    // Forcing 50/50 at R0 creates a lateral disturbance on asymmetric squats.
-    if (hfz > 1) s.diff = 0.5 * (hfzR - hfzL);
-    const hcopL = Number(handoffNow.copL ?? NaN);
-    const hcopR = Number(handoffNow.copR ?? NaN);
-    const hcopZL = Number(handoffNow.copZL ?? NaN);
-    const hcopZR = Number(handoffNow.copZR ?? NaN);
+    if (hfz > 1) {
+      s.fz = hfz;
+      s.diff = 0.5 * (hfzR - hfzL);
+      s.copZShareL = clamp(hfzL / hfz, 0.05, 0.95);
+    }
+    const hcopL = Number(hs?.copL ?? handoffNow.copL ?? NaN);
+    const hcopR = Number(hs?.copR ?? handoffNow.copR ?? NaN);
+    const hcopZL = Number(hs?.copZL ?? handoffNow.copZL ?? NaN);
+    const hcopZR = Number(hs?.copZR ?? handoffNow.copZR ?? NaN);
     if (hfz > 1) {
       if (Number.isFinite(hcopL) && Number.isFinite(hcopR)) s.copX = (hcopL * hfzL + hcopR * hfzR) / hfz;
       if (Number.isFinite(hcopZL) && Number.isFinite(hcopZR)) s.copZ = (hcopZL * hfzL + hcopZR * hfzR) / hfz;
@@ -397,7 +400,12 @@ export function buildStage1Target(w: World, st: Stage0State, mass: number, budge
       // Accumulate the share from the previous accepted split, never from the
       // per-step 50/50 default. The total force may change each step; the share
       // is projected onto the new total, contacts and min-load bounds.
-      const rate = Math.abs(num('SQC_STAGE1_COPZ_ALLOC_RATE', 4000));
+      const handoffShareT = Math.abs(num('SQR_RISE_HANDOFF_SHARE_T', 0.25));
+      const inHandoffWindow = !!handoffNow && Number.isFinite(Number(handoffNow.t))
+        && now - Number(handoffNow.t) < handoffShareT;
+      const rate = inHandoffWindow
+        ? Math.abs(num('SQR_RISE_HANDOFF_SHARE_RATE', 600))
+        : Math.abs(num('SQC_STAGE1_COPZ_ALLOC_RATE', 4000));
       const rateShare = rate / Math.max(1, s.fz);
       const step = clamp(wantShare - s.copZShareL, -rateShare * dt, rateShare * dt);
       s.copZShareL = clamp(s.copZShareL + step, lo, hi);

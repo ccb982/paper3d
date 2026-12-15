@@ -480,20 +480,13 @@ export class RiseCommand implements LowerBodyCommand {
       tr.push({ t: +ctx.world.clock.toFixed(3), stage: 'rise-cmd', valid: stg?.valid ?? -1, fresh: stgFresh ? 1 : 0, sym: stgSym ? 1 : 0, stgT: stg?.t ?? null, hipL: stg?.hipL ?? null, hipR: stg?.hipR ?? null, footL: stg?.footL ?? null, propLen: (globalThis as { __SQC_PROP_LEN?: () => number }).__SQC_PROP_LEN?.() ?? null });
       if (tr.length > 300) tr.shift();
     }
-    // R0 强制最终 τ=H applied0；Stage1 无效时同一个出口短暂保持上一可信实际输出。
-    // 不再从 B 的六轴 support 常数追随已经变化的身体。
-    const mustHold = isEntry || !stgUse;
+    // R0 强制最终 τ=H applied0；运行期不再用 stage1.hold 冻结上一帧 applied
+    // 力矩（那会让 knee/hip 在 hold↔final 之间来回跳并冻结 p）。Stage1 无效时
+    // 继续走同一套 Stage1/riseRef 命令输出，由支撑反馈/权限连续降级。
+    const mustHold = isEntry;
     session.stage1ValidThisStep = stgUse && !isEntry;
     if (mustHold) {
-      if (!isEntry) {
-        if (session.holdSince === null) session.holdSince = ctx.world.clock;
-        if (ctx.world.clock - session.holdSince > session.holdLimitS) {
-          session.failedReason = session.failedReason ?? 'stage1-invalid-hold-timeout';
-          session.phase = 'failed';
-        }
-      } else {
-        session.holdSince = null;
-      }
+      session.holdSince = null;
       let nHold = 0;
       for (const di of session.owned) {
         const tau = session.lastApplied[di] ?? 0;

@@ -156,9 +156,58 @@ export class SquatRuntime {
             const i = w.body.dofByName(n, 2);
             support[n] = i >= 0 ? (w.executor.ledger[i]?.applied ?? 0) : 0;
           }
+          const stg = (globalThis as { __SQC_STAGE1?: {
+            fzL?: number; fzR?: number; copL?: number; copR?: number; copZL?: number; copZR?: number;
+          } }).__SQC_STAGE1;
+          const st0H = (globalThis as { __SQC_STAGE0?: {
+            feet?: Array<{ fz?: number; copX?: number; copZ?: number; anchorError?: number; contact?: boolean; gripState?: string }>;
+          } }).__SQC_STAGE0;
+          const f0 = st0H?.feet?.[0];
+          const f1 = st0H?.feet?.[1];
+          const stFzL = Number(f0?.fz ?? 0);
+          const stFzR = Number(f1?.fz ?? 0);
+          const stSum = stFzL + stFzR;
+          const sgSum = Number(stg?.fzL ?? 0) + Number(stg?.fzR ?? 0);
+          const rawSum = Number(fzL ?? 0) + Number(fzR ?? 0);
+          const seedSum = sgSum > 1 ? sgSum : stSum > 1 ? stSum : rawSum;
+          const seedShareL = sgSum > 1 && Number.isFinite(Number(stg?.fzL)) ? Number(stg!.fzL!) / sgSum
+            : stSum > 1 ? stFzL / stSum
+              : rawSum > 1 ? Number(fzL) / rawSum : 0.5;
+          const seedFzL = seedSum * seedShareL;
+          const seedFzR = seedSum - seedFzL;
+          const seedCopL = Number.isFinite(Number(stg?.copL)) ? Number(stg!.copL) : copL;
+          const seedCopR = Number.isFinite(Number(stg?.copR)) ? Number(stg!.copR) : copR;
+          const seedCopZL = Number.isFinite(Number(stg?.copZL)) ? Number(stg!.copZL) : copZL;
+          const seedCopZR = Number.isFinite(Number(stg?.copZR)) ? Number(stg!.copZR) : Number.NaN;
+          const apd = (globalThis as { __SQC_ANKLE_PD?: Record<string, { ref0?: number; ref2?: number; kp?: number; kd?: number }> }).__SQC_ANKLE_PD;
+          const snapAnkle = (side: 'l' | 'r'): { ref0?: number; ref2?: number; kp?: number; kd?: number } | null => {
+            const a = apd?.[side];
+            if (!a) return null;
+            return {
+              ref0: Number.isFinite(Number(a.ref0)) ? Number(a.ref0) : undefined,
+              ref2: Number.isFinite(Number(a.ref2)) ? Number(a.ref2) : undefined,
+              kp: Number.isFinite(Number(a.kp)) ? Number(a.kp) : undefined,
+              kd: Number.isFinite(Number(a.kd)) ? Number(a.kd) : undefined,
+            };
+          };
+          const snapFoot = (f: typeof f0): Record<string, number | boolean | string | undefined> | null => f ? {
+            fz: Number.isFinite(Number(f.fz)) ? Number(f.fz) : undefined,
+            copX: Number.isFinite(Number(f.copX)) ? Number(f.copX) : undefined,
+            copZ: Number.isFinite(Number(f.copZ)) ? Number(f.copZ) : undefined,
+            anchorError: Number.isFinite(Number(f.anchorError)) ? Number(f.anchorError) : undefined,
+            contact: !!f.contact,
+            gripState: f.gripState,
+          } : null;
           (globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF = {
-            torques: hand, angles: handAngles, qd: handQd, fzL, fzR, copL, copR, copZL,
+            torques: hand, angles: handAngles, qd: handQd,
+            fzL: seedFzL, fzR: seedFzR, copL: seedCopL, copR: seedCopR, copZL: seedCopZL, copZR: seedCopZR,
             support, t: w.clock,
+            stage1: {
+              fzL: seedFzL, fzR: seedFzR, copL: seedCopL, copR: seedCopR, copZL: seedCopZL, copZR: seedCopZR,
+              source: sgSum > 1 ? 'stage1' : stSum > 1 ? 'stage0' : 'raw',
+            },
+            feet: [snapFoot(f0), snapFoot(f1)],
+            anklePd: { l: snapAnkle('l'), r: snapAnkle('r') },
           };
           // H1：交接后 court/supportClean 继续托住，等 Stage2 真正开始再释放。
           // 这里不置空 court；释放条件见下方 riseSupportSince 段。

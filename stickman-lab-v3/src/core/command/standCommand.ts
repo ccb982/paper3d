@@ -11,6 +11,10 @@ export class StandCommand implements LowerBodyCommand {
   private readonly kp: Float64Array;
   private readonly kd: Float64Array;
   private output: LowerBodyOutput | null = null;
+  private lastClock = -1;
+  private handoffActive = false;
+  private handoffT = 0;
+  private readonly qHandoff: Float64Array;
 
   constructor(n: number) {
     this.qRef = new Float64Array(n);
@@ -18,6 +22,7 @@ export class StandCommand implements LowerBodyCommand {
     this.ff = new Float64Array(n);
     this.kp = new Float64Array(n).fill(Number.NaN);
     this.kd = new Float64Array(n).fill(Number.NaN);
+    this.qHandoff = new Float64Array(n);
   }
 
   reset(): void {
@@ -27,11 +32,33 @@ export class StandCommand implements LowerBodyCommand {
     this.kp.fill(Number.NaN);
     this.kd.fill(Number.NaN);
     this.output = null;
+    this.lastClock = -1;
+    this.handoffActive = false;
+    this.handoffT = 0;
+    this.qHandoff.fill(0);
   }
 
   step(ctx: LowerBodyContext): LowerBodyOutput {
     const body = ctx.world.body;
     const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+    const clock = Number.isFinite(ctx.world.clock) ? ctx.world.clock : 0;
+    const dt = Math.max(0, ctx.world.dt ?? 0);
+    const gap = this.lastClock < 0 || clock - this.lastClock > Math.max(0.02, dt * 4);
+    if (gap) {
+      this.handoffActive = clock > 0.5;
+      this.handoffT = 0;
+      if (this.handoffActive) {
+        for (let i = 0; i < body.dofs.length; i++) this.qHandoff[i] = body.dofs[i]!.angle;
+      }
+    }
+    this.lastClock = clock;
+    const holdDur = Math.max(0, Number(env.SQC_STAND_HANDOFF_HOLD_T ?? 0.20));
+    const recenterDur = Math.max(0.05, Number(env.SQC_STAND_HANDOFF_RECENTER_T ?? 0.70));
+    if (this.handoffActive) this.handoffT += dt;
+    const holdActive = this.handoffActive && this.handoffT < holdDur + recenterDur;
+    const recenterU = this.handoffActive ? Math.max(0, Math.min(1, (this.handoffT - holdDur) / recenterDur)) : 1;
+    const recenterRamp = recenterU * recenterU * (3 - 2 * recenterU);
+    if (this.handoffActive && !holdActive) this.handoffActive = false;
     for (let i = 0; i < body.dofs.length; i++) {
       this.qRef[i] = body.dofs[i]!.angle;
       this.ff[i] = 0;
@@ -88,9 +115,12 @@ export class StandCommand implements LowerBodyCommand {
       // Stand servo: hip/knee (all axes) hold the standard standing target
       // with real PD + preserved leg gravityComp; no rise residual torque.
       if (/^(hip|knee)_/.test(d.name)) {
-        this.qRef[i] = 0;
+        this.qRef[i] = holdActive ? this.qHandoff[i]! * (1 - recenterRamp) : 0;
         this.kp[i] = Math.abs(Number(env.SQC_STAND_LEG_KP ?? 300));
-        this.kd[i] = Math.abs(Number(env.SQC_STAND_LEG_KD ?? 30));
+        const kdWanted = Math.abs(Number(env.SQC_STAND_LEG_KD ?? 12));
+        const dtPD = Math.max(1e-4, ctx.world.dt || 1 / 480);
+        const inertia = Math.max(1e-6, Number((d as unknown as { inertiaLow?: number }).inertiaLow ?? d.inertia ?? 0.05));
+        this.kd[i] = Math.min(kdWanted, Math.max(2, 0.6 * inertia / dtPD));
       } else {
         this.qRef[i] = d.angle;
         this.kp[i] = Number.NaN;
