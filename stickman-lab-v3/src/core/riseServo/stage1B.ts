@@ -354,10 +354,13 @@ export function buildStage1B(input: Stage1BInput): Stage1BCommand {
     const kdKnee = Math.abs(num('SQC_STAGE1B_RECONTACT_KNEE_KD', 10));
     const kpFoot = Math.abs(num('SQC_STAGE1B_RECONTACT_FOOT_KP', 50));
     const kdFoot = Math.abs(num('SQC_STAGE1B_RECONTACT_FOOT_KD', 5));
+    const recontactFzMin = Math.max(1, Math.abs(num('SQC_STAGE1B_RECONTACT_FZ_MIN', 0.025)) * input.w.sk.massTotal * 9.81);
     for (const side of ['l', 'r'] as const) {
       const f = input.st.feet[side === 'l' ? 0 : 1];
       if (!f) continue;
-      if (f.contact && f.state !== 'airborne' && f.sensor.fz > 1) { latchMap.delete(side); continue; }
+      // A foot that has actually unloaded (even if Stage0 contact hysteresis is
+      // still true) must not keep the full loaded-foot PD torque.
+      if (f.contact && f.state !== 'airborne' && f.sensor.fz > recontactFzMin) { latchMap.delete(side); continue; }
       const fb = input.w.body.indexByKey.get(`foot_${side}`);
       const actual = fb !== undefined ? input.w.body.bodies[fb]!.translation() : null;
       const anchor = getFootAnchor(input.w, side);
@@ -372,14 +375,24 @@ export function buildStage1B(input: Stage1BInput): Stage1BCommand {
           w: input.w, ref, hipTarget: ref.hip, actualFoot: actual, targetFoot,
           footLock: Math.max(0, Math.min(1, num('SQC_STAGE1B_RECONTACT_LOCK', 0.75))), worldGripOn: true,
         });
-        if (ik.ikForVis) {
-          const set = (name: string, v: number): void => {
+        const ikSol = ik.ikControl ?? ik.ikForVis;
+        if (ikSol) {
+          const maxDev = Math.max(0.05, Math.abs(num('SQC_STAGE1B_RECONTACT_IK_MAX_DEV', 0.35)));
+          const setSafe = (name: string, v: number): void => {
             const i = input.w.body.dofByName(name, 2);
-            if (i >= 0 && Number.isFinite(v)) targetQRef[i] = v;
+            if (i < 0 || !Number.isFinite(v)) return;
+            const d = input.w.body.dofs[i]!;
+            const refV = targetQRef[i]!;
+            const lim = Math.max(d.min, Math.min(d.max, v));
+            // Near full extension the shank IK can flip branch (foot2 ~1 rad,
+            // knee ~100 rad). Never latch an IK target far from the valid rise
+            // reference; keep qRef instead.
+            if (Number.isFinite(refV) && Math.abs(lim - refV) > maxDev) return;
+            targetQRef[i] = lim;
           };
-          set(`hip_${side}`, ik.ikForVis.hip2);
-          set(`knee_${side}`, ik.ikForVis.knee2);
-          set(`foot_${side}`, ik.ikForVis.foot2);
+          setSafe(`hip_${side}`, ikSol.hip2);
+          setSafe(`knee_${side}`, ikSol.knee2);
+          setSafe(`foot_${side}`, ikSol.foot2);
         }
         latchMap.set(side, { q: new Float64Array(targetQRef), t: input.w.clock });
       }
@@ -393,7 +406,9 @@ export function buildStage1B(input: Stage1BInput): Stage1BCommand {
       const ankle = pd(`foot_${side}`, kpFoot, kdFoot);
       const footI = input.w.body.dofByName(`foot_${side}`, 2);
       const footRef2 = footI >= 0 && Number.isFinite(targetQRef[footI]) ? targetQRef[footI]! : input.w.body.dofs[footI]!.angle;
-      const footPd = { ref0: 0, ref2: footRef2, kp: kpFoot, kd: kdFoot };
+      const foot0I = input.w.body.dofByName(`foot_${side}`, 0);
+      const footRef0 = foot0I >= 0 && Number.isFinite(targetQRef[foot0I]) ? targetQRef[foot0I]! : input.w.body.dofs[foot0I]?.angle ?? 0;
+      const footPd = { ref0: footRef0, ref2: footRef2, kp: kpFoot, kd: kdFoot };
       if (side === 'l') {
         cmd.hipL = hip; cmd.kneeL = knee; cmd.footL[2] = 0; cmd.footPdL = footPd; cmd.gripL = f.gripLevel;
       } else {
