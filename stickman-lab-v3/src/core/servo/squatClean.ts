@@ -44,7 +44,7 @@ import { stage2Gain, stage2HipPolicy, stage2AccDamp } from './stage2Gains';
 import { recordIkRef } from './poseLayer';
 import { lockHipKneeGeometry } from './stage2GeometryLock';
 import { evalFootContactTask } from './footContactTask';
-import { evalContactState, type ContactState } from './contactState';
+import { evalContactState, getContactPhaseState, setContactPhaseState, type ContactState } from './contactState';
 import { solveFloatingBaseId } from './floatingBaseId';
 import { computeSupportWbc } from './supportWbc';
 import { resetExternalBoundary } from './externalBoundary';
@@ -709,7 +709,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   const gripSpeedMax = Math.abs(num('SQC_GRIP_FOOT_SPEED', 0.15));
   const gripL = gripOk(crL, { fzMin: gripFzMin, footSpeedMax: gripSpeedMax });
   const gripR = gripOk(crR, { fzMin: gripFzMin, footSpeedMax: gripSpeedMax });
-  const phasePrev = _contactPhase.get(st) ?? { l: undefined, r: undefined } as unknown as { l: ContactState; r: ContactState };
+  const phasePrev = getContactPhaseState(w) ?? { l: undefined, r: undefined } as unknown as { l: ContactState; r: ContactState };
   const contactFzMin = Math.abs(num('SQC_FOOT_FZ_MIN', 5));
   const poseOk = (t: ReturnType<typeof evalFootContactTask> | null): boolean => !!t
     && t.posErr <= Math.abs(num('SQC_CONTACT_POS_ERR', 0.05))
@@ -723,7 +723,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     contact: fcR.contact, copInside: fcR.copInside, fz: fcR.fzFiltered, fzMin: contactFzMin,
     footGrip: gripR, poseStable: poseOk(gripTaskR),
   }, w.clock);
-  _contactPhase.set(st, { l: contactStateL, r: contactStateR });
+  setContactPhaseState(w, { l: contactStateL, r: contactStateR });
   (globalThis as { __SQC_CONTACT_STATE?: { l: ContactState; r: ContactState } }).__SQC_CONTACT_STATE = { l: contactStateL, r: contactStateR };
   const stage0Support = contactStateL.supportActive || contactStateR.supportActive;
   const footAnchorOn = num('SQC_V2_FOOT_ANCHOR', 1) !== 0 && num('SQC_SUPPORT_CHAIN_V2', 1) !== 0;

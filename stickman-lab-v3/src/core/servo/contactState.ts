@@ -1,3 +1,4 @@
+import type { World } from '../world';
 export type ContactPhase = 'grip' | 'slip' | 'lost' | 'recover';
 
 export interface ContactStateInput {
@@ -36,3 +37,7 @@ export function evalContactState(prev: ContactState | undefined, i: ContactState
   const since = prev && prev.phase === phase ? prev.since : now;
   return { phase, safe, supportActive, postureHold, recoverActive, contact: i.contact, copInside: i.copInside, fzOk, poseStable: i.poseStable, since };
 }
+
+const _phase = new WeakMap<World, { l: ContactState; r: ContactState }>();
+export function getContactPhaseState(w: World): { l: ContactState; r: ContactState } | undefined { return _phase.get(w); }
+export function setContactPhaseState(w: World, v: { l: ContactState; r: ContactState }): void { _phase.set(w, v); }
