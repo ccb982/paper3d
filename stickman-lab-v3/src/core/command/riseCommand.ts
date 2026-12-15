@@ -18,7 +18,6 @@ import {
   beginRiseSession, getRiseSession, publishOwner, type RiseSession,
 } from '../riseServo/riseSession';
 import { getPreviousStepReceipt } from '../riseServo/stepReceipt';
-import { resetStandHandoff } from '../riseServo/standHandoff';
 
 
 const smooth = (u: number): number => u * u * (3 - 2 * u);
@@ -100,7 +99,6 @@ export class RiseCommand implements LowerBodyCommand {
         if (i >= 0) owned.push(i);
       }
       session = beginRiseSession(ctx.world, owned);
-      resetStandHandoff(ctx.world);
       (globalThis as { __SQC_HIP_BALANCE?: unknown }).__SQC_HIP_BALANCE = undefined;
       const rec = getPreviousStepReceipt(ctx.world);
       if (rec) {
