@@ -44,7 +44,16 @@ export function hipLevelBias(st: Stage2State, budget: SupportBudget | null, worl
   const slew = Math.abs(num('SQC_STAGE2_HIP_LEVEL_SLEW', 1.0));
   const sign = num('SQC_STAGE2_HIP_LEVEL_SIGN', 1) >= 0 ? 1 : -1;
   const mirror = num('SQC_STAGE2_HIP_LEVEL_MIRROR', 1) !== 0;
-  const target = balanceOn && hb ? hb.hipBias : auth * clamp(sign * -kp * rollError, -cap, cap);
+  let target = balanceOn && hb ? hb.hipBias : auth * clamp(sign * -kp * rollError, -cap, cap);
+  const wObj = world as { clock?: number } | undefined;
+  const handoff = (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF;
+  const rampT = Math.abs(num('SQC_STAGE2_HIP_LEVEL_HANDOFF_T', 0.35));
+  if (!balanceOn && rampT > 1e-6 && Number.isFinite(Number(handoff?.t)) && Number.isFinite(Number(wObj?.clock))) {
+    // Preserve handoff lateral posture first; ramp the Stage2 level correction in
+    // continuously instead of kicking the hip0 target on the first rise frame.
+    const ramp = clamp((Number(wObj!.clock) - Number(handoff!.t)) / rampT, 0, 1);
+    target *= ramp;
+  }
   const key = (world ?? st) as object;
   let s = _levelState.get(key);
   if (!s) { s = { l: 0, r: 0 }; _levelState.set(key, s); }
