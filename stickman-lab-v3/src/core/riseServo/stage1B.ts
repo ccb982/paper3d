@@ -354,7 +354,7 @@ export function buildStage1B(input: Stage1BInput): Stage1BCommand {
     const kdKnee = Math.abs(num('SQC_STAGE1B_RECONTACT_KNEE_KD', 10));
     const kpFoot = Math.abs(num('SQC_STAGE1B_RECONTACT_FOOT_KP', 50));
     const kdFoot = Math.abs(num('SQC_STAGE1B_RECONTACT_FOOT_KD', 5));
-    const recontactFzMin = Math.max(1, Math.abs(num('SQC_STAGE1B_RECONTACT_FZ_MIN', 0.025)) * input.w.sk.massTotal * 9.81);
+    const recontactFzMin = Math.max(1, Math.abs(num('SQC_STAGE1B_RECONTACT_FZ_MIN', 0)) * input.w.sk.massTotal * 9.81);
     for (const side of ['l', 'r'] as const) {
       const f = input.st.feet[side === 'l' ? 0 : 1];
       if (!f) continue;
