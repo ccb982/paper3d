@@ -267,14 +267,27 @@ export class ControlModule {
           this.world.switchPoseState('stand');
           endRiseSession(this.world);
           delete (globalThis as { __SQR_RISE_STAND_REQUEST?: unknown }).__SQR_RISE_STAND_REQUEST;
-          // Truly return to the initial stand servo state: drop rise/Stage1
-          // globals so SquatRuntime/supportClean and the original StandCommand
-          // behave exactly as they did before the squat began.
+          // Truly return to the initial stand servo state: drop rise/Stage1/
+          // Stage0/foot-anchor globals so post-rise stand foot control returns
+          // to FootAnkleModule/StandCommand instead of targeting the stale
+          // deep-squat anchor or skipping foot2 because __SQC_STAGE1 survived.
           const g = globalThis as Record<string, unknown>;
           for (const k of [
-            '__SQC_RISE_CMD', '__SQC_RISE_HANDOFF', '__SQC_USE_STAGE1', '__SQC_RISE_ACTIVE',
-            '__SQC_AUTO_RISE', '__SQR_RISE_REF', '__SQC_RISE_TRAIL', '__SQC_RISE_SUPPORT',
-            '__SQC_STAGE1_DYNAMIC', '__SQC_STAGE1_CMD', '__SQC_STAGE1_FINALS', '__SQC_HIP_BALANCE',
+            '__SQC_RISE_CMD', '__SQC_RISE_HANDOFF', '__SQC_RISE_ACTIVE', '__SQC_RISE_GATE',
+            '__SQC_RISE_MODE', '__SQC_RISE_TRAIL', '__SQC_RISE_SUPPORT', '__SQC_RISE_WAIT',
+            '__SQC_AUTO_RISE', '__SQR_RISE_REF', '__SQR_RISE_STAND_REQUEST',
+            '__SQC_USE_STAGE1', '__SQC_STAGE0', '__SQC_STAGE1', '__SQC_STAGE1_CMD',
+            '__SQC_STAGE1_OUT', '__SQC_STAGE1_EXT', '__SQC_STAGE1_FINALS',
+            '__SQC_STAGE1_DYNAMIC', '__SQC_STAGE1_CONSTRAINT', '__SQC_STAGE1_HOLD',
+            '__SQC_STAGE1_GATE', '__SQC_STAGE1_COP_TRACE', '__SQC_STAGE1_COP_SRC',
+            '__SQC_STAGE1_COPZ_SAFE', '__SQC_STAGE1_COPZ_ALLOC', '__SQC_STAGE1_DEMAND',
+            '__SQC_STAGE1_MODAL', '__SQC_STAGE1_PRESSURE', '__SQC_STAGE1_LEGACY',
+            '__SQC_STAGE1_FULL_DEBUG', '__SQC_STAGE1_POSE_GUARD',
+            '__SQC_STAGE2_STATE', '__SQC_STAGE2_HIP_LEVEL', '__SQC_HIP_BALANCE',
+            '__SQC_SUPPORT_SOLVE', '__SQC_SUPPORT_BUDGET',
+            '__SQC_FOOT_ANCHOR', '__SQC_ANKLE_PD', '__SQC_ANKLE_POSTURE', '__SQC_ANKLE_IK',
+            '__SQC_ANKLE_COP_FB', '__SQC_FOOT_POSTURE', '__SQC_FOOT_CONTACT', '__SQC_CWC_V2',
+            '__SQC_PD_COMMAND', '__SQC_PD_SPLIT',
           ]) delete g[k];
         }
       }
