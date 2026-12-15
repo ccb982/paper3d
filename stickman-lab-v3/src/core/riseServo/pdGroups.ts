@@ -116,7 +116,7 @@ export class ShankTaskPD {
   }
 
   knee2Command(side: 'l' | 'r', cmd: PDCommand, forcePd = false): void {
-    this.apply(side, 'knee', 2, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff ?? 0, cmd.pri ?? PRI.reflex, 0, forcePd);
+    this.apply(side, 'knee', 2, cmd.target, cmd.kp, cmd.kd, cmd.cap, cmd.src, cmd.ff ?? 0, cmd.pri ?? PRI.reflex, 1, forcePd);
   }
 
   footCommand(side: 'l' | 'r', axis: 0 | 1 | 2, cmd: PDCommand, forcePd = false): void {

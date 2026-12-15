@@ -172,7 +172,7 @@ function recordRiseProp(w: World, src: string, i: number, tau: number, pri: numb
 
 /** 关节 PD 执行器；只消费 target，不生成新目标。 */
 /** 只消费接口目标，不生成文档外目标。 */
-function pd(w: World, name: string, axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, passive = 0, forcePd = false): void {
+export function pd(w: World, name: string, axis: number, target: number, kp: number, kd: number, cap: number, src: string, ff = 0, pri: number = PRI.reflex, passive = 0, forcePd = false): void {
   const i = di(w, name, axis);
   if (src.startsWith('rise.')) {
     const g = globalThis as unknown as { __SQC_RISE_PD_CALL?: Record<string, unknown>; __SQC_RISE_PD_CALL_TRAIL?: Array<Record<string, unknown>> };
@@ -181,6 +181,7 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
     tr.push(g.__SQC_RISE_PD_CALL); if (tr.length > 60000) tr.shift();
   }
   const poseKpIn = kp, poseKdIn = kd;
+  const riseActive = (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE === 1;
   if (i < 0) return;
   const d = w.body.dofs[i]!;
   if (forcePd) {
@@ -215,7 +216,7 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
       // Soft ankle roll/yaw/pitch: the ankle moment must stay inside the foot
       // contact moment capacity (Fn * half-width/length), otherwise the foot
       // rolls on its edge and drags. Cap by that physical bound plus a slew.
-      if (/^foot_/.test(name)) {
+      if (riseActive && /^foot_/.test(name)) {
         let cap = Math.abs(num(axis === 0 ? 'SQR_RISE_FOOT0_CAP' : axis === 1 ? 'SQR_RISE_FOOT1_CAP' : 'SQR_RISE_FOOT2_CAP', axis === 0 ? 90 : axis === 1 ? 18 : 400));
         if (axis === 0 || axis === 2) {
           const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ sensor?: { fz?: number }; fz?: number; halfX?: number; halfZ?: number }> } }).__SQC_STAGE0;
@@ -236,8 +237,8 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
       }
       // Every force-PD axis submits exactly one logical final value, including a
       // legal zero. The single commit gate in control.ts decides hold vs final.
-      const finalSrc = src.startsWith('stage1.') && src !== 'stage1.hold' ? 'stage1.final' : src;
-      propose({ dof: i, kind: 'ext', pri, channel: 'support', tau, src: finalSrc });
+      const finalSrc = riseActive && src.startsWith('stage1.') && src !== 'stage1.hold' ? 'stage1.final' : src;
+      if (riseActive || Math.abs(tau) > 1e-9) propose({ dof: i, kind: 'ext', pri, channel: 'support', tau, src: finalSrc });
       recordRiseProp(w, finalSrc, i, tau, pri, target, kp, kd, ff);
       const gs = globalThis as { __PD_SPLIT?: Record<string, unknown> };
       gs.__PD_SPLIT = gs.__PD_SPLIT ?? {};
@@ -250,7 +251,7 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
   let mdTauAcc = 0;
   const side = /_(l|r)$/.test(name) ? name.slice(-1) : '';
   const supportGate = side ? ((globalThis as { __SQC_MUSCLE_GATE?: { l: number; r: number } }).__SQC_MUSCLE_GATE?.[side as 'l' | 'r'] ?? 1) : 1;
-  if (!splitMode) {
+  if (!splitMode || !riseActive) {
   const inertia = Math.max(1e-6, (d as unknown as { inertiaLow?: number }).inertiaLow ?? 0.05);
   const jointKey = /^hip_/.test(name) ? 'HIP' : /^knee_/.test(name) ? 'KNEE' : /^(foot_|ankle_)/.test(name) ? 'ANKLE' : /^spine/.test(name) ? 'SPINE' : /^neck/.test(name) ? 'NECK' : 'LIMB';
   const legMuscleJoint = jointKey === 'ANKLE' || jointKey === 'KNEE' || jointKey === 'HIP';
@@ -290,7 +291,7 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
   });
   kp = md.kp;
   kd = md.kd;
-  const supportLegDamp = src === 'stage1.hip2' || src === 'stage1.knee2';
+  const supportLegDamp = src === 'squat.hip2' || src === 'squat.knee2' || src === 'stage1.hip2' || src === 'stage1.knee2';
   if (supportLegDamp && !splitMode) kd = 0;
   {
     const gm = globalThis as { __MUSCLE_PD?: Record<string, Record<string, number>> };
@@ -483,7 +484,7 @@ function pd(w: World, name: string, axis: number, target: number, kp: number, kd
     const ffOut = ff + stage2Damp;
     // Lateral/axial leg lock belongs to the rise command (Stage1 lock), not to
     // the old squat writer. The final gate will turn this into one applied PD.
-    const lockSrc = /^(hip|knee|foot)_/.test(name) && axis !== 2 ? 'stage1.lock' : src;
+    const lockSrc = (riseActive || src.startsWith('stage1.')) && /^(hip|knee|foot)_/.test(name) && axis !== 2 ? 'stage1.lock' : src;
     setPoseRef(w, { dof: i, rad: poseRad, kp: poseKpIn * holdKp * g.kp * postureScale, kd: poseKdIn * holdKd * g.kd * postureScale, src: lockSrc, pri, ff: ffOut });
     if (stage2DampOn && Math.abs(stage2Damp) > 1e-9) {
       const gd = globalThis as { __SQC_STAGE2_DAMP?: Record<string, unknown> };
@@ -1087,17 +1088,17 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const hip0Com = Math.max(-Math.abs(num('SQR_RISE_HIP0_COM_CAP', 0.035)), Math.min(Math.abs(num('SQR_RISE_HIP0_COM_CAP', 0.035)), -num('SQR_RISE_HIP0_COM_K', 0) * comZErr));
     const hip0Base = lrHip0 + hp0 + rollBias + loadBias + hip0Com;
     const hip0Target = anchorQ && Number.isFinite(anchorQ.hip0) ? hip0Base * (1 - anchorW) + anchorQ.hip0 * anchorW : hip0Base;
-    pdg.hip.hip0(s, hip0Target, Math.abs(num('SQC_HIP0_KP', 1200)), Math.abs(num('SQC_HIP0_KD', 20)), Math.abs(num('SQC_HIP0_CAP', 150)), 'squat.hip0', loadFf, PRI.reflex, 1);
+    { const lg = num('SQR_RISE_LOCK_GAIN', 1.16); pdg.hip.hip0(s, hip0Target, Math.abs(num('SQC_HIP0_KP', 1200)) * lg, Math.abs(num('SQC_HIP0_KD', 20)) * lg, Math.abs(num('SQC_HIP0_CAP', 150)), 'squat.hip0', loadFf, PRI.reflex, 1); }
     (globalThis as { __SQC_RISE_HIP0_COM?: unknown }).__SQC_RISE_HIP0_COM = {
       t: +w.clock.toFixed(3), side: s, comZ: +ctl.sensors.com[2]!.toFixed(4),
       targetZ: +(ctl.warner.getComTarget().z ?? 0).toFixed(4), err: +comZErr.toFixed(4),
       corr: +hip0Com.toFixed(4), k: num('SQR_RISE_HIP0_COM_K', 0),
     };
     const hp1 = (stage2HipPolicy(w) as Record<'l' | 'r', { hip1Bias?: number }> | undefined)?.[s]?.hip1Bias ?? 0;
-    pdg.hip.hip1(s, lrHip1 + hp1, Math.abs(num('SQC_HIP1_ROLL_KP', 600)), Math.abs(num('SQC_HIP1_ROLL_KD', 30)), Math.abs(num('SQC_HIP1_CAP', 80)), 'squat.hip1', 0);
+    { const lg = num('SQR_RISE_LOCK_GAIN', 1.16); pdg.hip.hip1(s, lrHip1 + hp1, Math.abs(num('SQC_HIP1_ROLL_KP', 600)) * lg, Math.abs(num('SQC_HIP1_ROLL_KD', 30)) * lg, Math.abs(num('SQC_HIP1_CAP', 80)), 'squat.hip1', 0); }
     const knee0Base = lr.knee0 + knee0Lat;
     const knee0Target = anchorQ && Number.isFinite(anchorQ.knee0) ? knee0Base * (1 - anchorW) + anchorQ.knee0 * anchorW : knee0Base;
-    pdg.shank.knee0(s, knee0Target, 300, 12, Math.abs(num('SQC_KNEE0_CAP', 100)), 'squat.knee0');
+    { const lg = num('SQR_RISE_LOCK_GAIN', 1.16); pdg.shank.knee0(s, knee0Target, 300 * lg, 12 * lg, Math.abs(num('SQC_KNEE0_CAP', 100)), 'squat.knee0'); }
     (globalThis as { __SQC_STAGE2_HIP0_LAT?: unknown }).__SQC_STAGE2_HIP0_LAT = {
       ...((globalThis as { __SQC_STAGE2_HIP0_LAT?: Record<string, unknown> }).__SQC_STAGE2_HIP0_LAT ?? {}),
       [s]: { roll: +latErr.toFixed(4), hip0: +hip0Lat.toFixed(4), knee0: +knee0Lat.toFixed(4), load: +loadBias.toFixed(4), t: w.clock },
@@ -1224,13 +1225,13 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
         const sign = num('SQC_SHANK_TWIST_SIGN', 1) >= 0 ? 1 : -1;
         const corr = Math.max(-maxStep, Math.min(maxStep, gain * tw));
         const target = cur + sign * corr;
-        pdg.shank.knee1(s, target, kp, kd, cap, 'squat.knee1.twist', 0, PRI.reflex, passive);
+        { const lg = num('SQR_RISE_LOCK_GAIN', 1.16); pdg.shank.knee1(s, target, kp * lg, kd * lg, cap, 'squat.knee1.twist', 0, PRI.reflex, passive); }
         (globalThis as { __SQC_SHANK_TWIST?: unknown }).__SQC_SHANK_TWIST = {
           ...((globalThis as { __SQC_SHANK_TWIST?: Record<string, unknown> }).__SQC_SHANK_TWIST ?? {}),
           [s]: { err: +tw.toFixed(4), cur: +cur.toFixed(4), target: +target.toFixed(4), corr: +corr.toFixed(4), pas: +passive.toFixed(1), mode: sagittal ? 'sagittal' : 'plane', t: w.clock },
         };
       } else {
-        pdg.shank.knee1(s, lr.knee1, kp, kd, cap, 'squat.knee1', 0, PRI.reflex, passive);
+        { const lg = num('SQR_RISE_LOCK_GAIN', 1.16); pdg.shank.knee1(s, lr.knee1, kp * lg, kd * lg, cap, 'squat.knee1', 0, PRI.reflex, passive); }
       }
     }
     if (ikForVis && ikFootTarget) {
