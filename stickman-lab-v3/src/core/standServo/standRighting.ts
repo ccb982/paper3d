@@ -1,9 +1,10 @@
 import type { World } from '../world';
 import { baseAngFor } from '../servo/baseTable';
-import { qRotateVec, type Quat } from '../quat';
+import { qConj, qMul, qOf, qRotateVec, qToRotVec, type Quat } from '../quat';
 
 interface HomeBody {
   p: [number, number, number];
+  q: Quat;
   yaw: number;
   pitch: number;
   roll: number;
@@ -13,25 +14,29 @@ interface StandHomePose {
   feet: { l: HomeBody; r: HomeBody };
   pelvis: HomeBody;
   chest: HomeBody;
+  head: HomeBody | null;
+  com: [number, number, number];
 }
 
 interface RightingErrors {
-  posture: number;
-  pelvisYaw: number;
-  chestYaw: number;
-  pelvisTilt: number;
-  chestTilt: number;
-  footYaw: [number, number];
-  center: number;
+  danger: number;
+  pelvisAng: number;
+  chestAng: number;
+  headAng: number;
+  twist: number;
+  comErr: number;
+  comX: number;
+  comZ: number;
 }
 
 interface RightingState {
   active: boolean;
   force: boolean;
   hold: boolean;
+  align: boolean;
   blend: number;
   settleT: number;
-  corr: number[];
+  filt: number[];
   errors: RightingErrors;
 }
 
@@ -53,12 +58,6 @@ const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
   return Number.isFinite(v) ? v : d;
 };
-const maxAbs = (vals: number[]): number => {
-  let m = 0;
-  for (const v of vals) m = Math.max(m, Math.abs(v));
-  return m;
-};
-
 const yawOf = (q: Quat): number => {
   const v = new Float64Array(3);
   qRotateVec(q, 1, 0, 0, v);
@@ -77,15 +76,27 @@ const bodyHome = (w: World, key: string): HomeBody | null => {
   const q = rb.rotation();
   const qq: Quat = { x: q.x, y: q.y, z: q.z, w: q.w };
   const tilt = tiltOf(qq);
-  return { p: [t.x, t.y, t.z], yaw: yawOf(qq), pitch: tilt.pitch, roll: tilt.roll };
+  return { p: [t.x, t.y, t.z], q: qq, yaw: yawOf(qq), pitch: tilt.pitch, roll: tilt.roll };
+};
+const rotVecTo = (now: Quat, home: Quat): [number, number, number] => {
+  const e = new Float64Array(3);
+  qToRotVec(qMul(home, qConj(now)), e);
+  return [e[0]!, e[1]!, e[2]!];
 };
 
 export function captureStandHome(w: World): void {
   const pelvis = bodyHome(w, 'torso');
   const chest = bodyHome(w, 'spine4') ?? bodyHome(w, 'spine3') ?? pelvis;
+  const head = bodyHome(w, 'head');
   const feet = { l: bodyHome(w, 'foot_l'), r: bodyHome(w, 'foot_r') };
   if (!pelvis || !chest || !feet.l || !feet.r) return;
-  homeByWorld.set(w, { feet: { l: feet.l, r: feet.r }, pelvis, chest });
+  const com = new Float64Array(3);
+  w.body.com(com);
+  homeByWorld.set(w, {
+    feet: { l: feet.l, r: feet.r },
+    pelvis, chest, head,
+    com: [com[0]!, com[1]!, com[2]!],
+  });
 }
 
 export function resetStandRighting(w: World): void {
@@ -93,19 +104,21 @@ export function resetStandRighting(w: World): void {
     active: false,
     force: false,
     hold: false,
+    align: false,
     blend: 0,
     settleT: 0,
-    corr: [0, 0, 0, 0, 0, 0],
-    errors: { posture: 0, pelvisYaw: 0, chestYaw: 0, pelvisTilt: 0, chestTilt: 0, footYaw: [0, 0], center: 0 },
+    filt: new Array<number>(7).fill(0),
+    errors: { danger: 0, pelvisAng: 0, chestAng: 0, headAng: 0, twist: 0, comErr: 0, comX: 0, comZ: 0 },
   });
 }
 
-export function requestStandRighting(w: World, hold = false): void {
+export function requestStandRighting(w: World, hold = false, align = false): void {
   let st = stateByWorld.get(w);
   if (!st) {
     resetStandRighting(w);
     st = stateByWorld.get(w)!;
   }
+  st.align = align;
   st.force = true;
   st.hold = hold;
   st.active = true;
@@ -128,45 +141,135 @@ const homeTarget = (name: string, axis: number): number => {
   return b !== undefined && Number.isFinite(b) ? b : 0;
 };
 
-const ownedDofs: Array<[string, number]> = [
-  ['hip_l', 0], ['hip_l', 1], ['hip_l', 2],
-  ['hip_r', 0], ['hip_r', 1], ['hip_r', 2],
-  ['knee_l', 2], ['knee_r', 2],
+const spineJoints: Array<[string, number]> = [
   ['spine1', 0], ['spine1', 1], ['spine1', 2],
   ['spine2', 0], ['spine2', 1], ['spine2', 2],
   ['spine3', 0], ['spine3', 1], ['spine3', 2],
+];
+const neckJoints: Array<[string, number]> = [
   ['neck', 0], ['neck', 1], ['neck', 2],
+];
+const hipJoints: Array<[string, number]> = [
+  ['hip_l', 0], ['hip_l', 1], ['hip_l', 2],
+  ['hip_r', 0], ['hip_r', 1], ['hip_r', 2],
 ];
 
 function currentErrors(w: World, home: StandHomePose): RightingErrors {
   const pelvis = bodyHome(w, 'torso');
   const chest = bodyHome(w, 'spine4') ?? bodyHome(w, 'spine3');
+  const head = bodyHome(w, 'head');
   const fl = bodyHome(w, 'foot_l');
   const fr = bodyHome(w, 'foot_r');
-  let posture = 0;
-  for (const [name, axis] of ownedDofs) {
-    const i = w.body.dofByName(name, axis);
-    if (i < 0) continue;
-    const d = w.body.dofs[i]!;
-    posture = Math.max(posture, Math.abs(wrap(d.angle - homeTarget(name, axis))));
+  let pelvisAng = 0, chestAng = 0, headAng = 0, twist = 0;
+  if (pelvis) {
+    const e = rotVecTo(pelvis.q, home.pelvis.q);
+    pelvisAng = Math.hypot(e[0], e[2]);
   }
-  const pelvisYaw = pelvis ? wrap(pelvis.yaw - home.pelvis.yaw) : 0;
-  const chestYaw = chest ? wrap(chest.yaw - home.chest.yaw) : 0;
-  const pelvisTilt = pelvis ? Math.hypot(wrap(pelvis.pitch - home.pelvis.pitch), wrap(pelvis.roll - home.pelvis.roll)) : 0;
-  const chestTilt = chest ? Math.hypot(wrap(chest.pitch - home.chest.pitch), wrap(chest.roll - home.chest.roll)) : 0;
-  const fy: [number, number] = [
-    fl ? wrap(fl.yaw - home.feet.l.yaw) : 0,
-    fr ? wrap(fr.yaw - home.feet.r.yaw) : 0,
-  ];
-  const center = pelvis ? Math.hypot(pelvis.p[0] - home.pelvis.p[0], pelvis.p[2] - home.pelvis.p[2]) : 0;
-  return { posture, pelvisYaw, chestYaw, pelvisTilt, chestTilt, footYaw: fy, center };
+  if (chest) {
+    const e = rotVecTo(chest.q, home.chest.q);
+    chestAng = Math.hypot(e[0], e[2]);
+  }
+  if (head && home.head) {
+    const e = rotVecTo(head.q, home.head.q);
+    headAng = Math.hypot(e[0], e[2]);
+  }
+  if (pelvis && chest) {
+    const nowTwist = wrap(chest.yaw - pelvis.yaw);
+    const homeTwist = wrap(home.chest.yaw - home.pelvis.yaw);
+    twist = wrap(nowTwist - homeTwist);
+  }
+  let comErr = 0, comX = 0, comZ = 0;
+  if (fl && fr) {
+    const c = new Float64Array(3);
+    w.body.com(c);
+    const curMidX = 0.5 * (fl.p[0] + fr.p[0]);
+    const curMidZ = 0.5 * (fl.p[2] + fr.p[2]);
+    const homeMidX = 0.5 * (home.feet.l.p[0] + home.feet.r.p[0]);
+    const homeMidZ = 0.5 * (home.feet.l.p[2] + home.feet.r.p[2]);
+    const homeRelX = home.com[0] - homeMidX;
+    const homeRelZ = home.com[2] - homeMidZ;
+    const curRelX = c[0]! - curMidX;
+    const curRelZ = c[2]! - curMidZ;
+    comX = curRelX - homeRelX;
+    comZ = curRelZ - homeRelZ;
+    comErr = Math.hypot(comX, comZ);
+  }
+  const danger = Math.max(pelvisAng, chestAng, headAng, Math.abs(twist));
+  return { danger, pelvisAng, chestAng, headAng, twist, comErr, comX, comZ };
+}
+
+function angularDelta(
+  w: World,
+  joints: Array<[string, number]>,
+  sign: number,
+  target: [number, number, number],
+  gain: number,
+): Map<number, number> {
+  const out = new Map<number, number>();
+  const cols: number[][] = [];
+  const idx: number[] = [];
+  const m = joints.length;
+  const a00 = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  void a00;
+  const A: number[][] = Array.from({ length: 3 }, () => [0, 0, 0]);
+  for (const [nm, ax] of joints) {
+    const i = w.body.dofByName(nm, ax);
+    idx.push(i);
+    if (i < 0) { cols.push([0, 0, 0]); continue; }
+    const d = w.body.dofs[i]!;
+    const c = [sign * d.axisWorld[0]!, sign * d.axisWorld[1]!, sign * d.axisWorld[2]!];
+    cols.push(c);
+    for (let r = 0; r < 3; r++) for (let k = 0; k < 3; k++) A[r]![k]! += c[r]! * c[k]!;
+  }
+  for (let r = 0; r < 3; r++) A[r]![r] = A[r]![r]! + 0.05;
+  const t = [target[0] * gain, target[1] * gain, target[2] * gain];
+  const y = solve3(A, t);
+  for (let j = 0; j < m; j++) {
+    const di = idx[j]!;
+    if (di < 0) continue;
+    const c = cols[j]!;
+    out.set(di, c[0]! * y[0]! + c[1]! * y[1]! + c[2]! * y[2]!);
+  }
+  return out;
+}
+
+function solve3(A: number[][], b: number[]): number[] {
+  const m = A.map((row, i) => [...row, b[i]!]);
+  for (let i = 0; i < 3; i++) {
+    let piv = i;
+    for (let r = i + 1; r < 3; r++) if (Math.abs(m[r]![i]!) > Math.abs(m[piv]![i]!)) piv = r;
+    if (piv !== i) { const t = m[i]!; m[i] = m[piv]!; m[piv] = t; }
+    const d = m[i]![i]!;
+    if (Math.abs(d) < 1e-9) continue;
+    for (let r = i + 1; r < 3; r++) {
+      const f = m[r]![i]! / d;
+      for (let c = i; c < 4; c++) m[r]![c] = m[r]![c]! - f * m[i]![c]!;
+    }
+  }
+  const x = [0, 0, 0];
+  for (let i = 2; i >= 0; i--) {
+    const d = m[i]![i]!;
+    if (Math.abs(d) < 1e-9) { x[i] = 0; continue; }
+    let s = m[i]![3]!;
+    for (let c = i + 1; c < 3; c++) s -= m[i]![c]! * x[c]!;
+    x[i] = s / d;
+  }
+  return x;
+}
+
+export function getStandRightingAnkle(w: World): { rec: number; ex: number; ez: number; align: boolean } | null {
+  const st = stateByWorld.get(w);
+  if (!st) return null;
+  const rec = smooth(st.blend);
+  if (rec <= 0.02) return null;
+  return { rec, ex: st.errors.comX, ez: st.errors.comZ, align: st.align };
 }
 
 export function applyStandRighting(
   w: World,
   qRef: Float64Array,
-  kp: Float64Array,
-  kd: Float64Array,
+  _kp: Float64Array,
+  _kd: Float64Array,
   elapsed: number,
   dt: number,
   upperOnly: boolean,
@@ -187,19 +290,25 @@ export function applyStandRighting(
   const err = currentErrors(w, home);
   state.errors = err;
   const enterAngle = Math.max(0.04, num('SQC_STAND_RIGHT_ANGLE_ENTER', 0.14));
-  const exitAngle = Math.max(0.015, num('SQC_STAND_RIGHT_ANGLE_EXIT', 0.04));
-  const holdT = Math.max(0, num('SQC_STAND_RIGHT_HOLD', 0.35));
-  const danger = Math.max(err.posture, err.center);
+  const exitAngle = Math.max(0.015, num('SQC_STAND_RIGHT_ANGLE_EXIT', 0.045));
+  const alignTol = Math.max(0.01, num('SQC_STAND_RIGHT_ALIGN_TOL', 0.05));
+  const alignComTol = Math.max(0.005, num('SQC_STAND_RIGHT_ALIGN_COM_TOL', 0.04));
+  const holdT = Math.max(0, num('SQC_STAND_RIGHT_HOLD', 0.25));
   const forceEnv = String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).SQC_STAND_RIGHT_FORCE ?? '0') === '1';
   const canApply = !upperOnly && ready;
-  if (state.force || forceEnv) {
+  if (state.force && !state.hold && state.align && err.danger <= alignTol && err.comErr <= alignComTol) {
+    state.force = false;
+    state.active = false;
+    state.blend = 0;
+    state.settleT = 0;
+  } else if (state.force || forceEnv) {
     state.active = true;
-  } else if (canApply && !state.active && danger > enterAngle) {
+  } else if (canApply && !state.active && err.danger > enterAngle) {
     state.active = true;
     state.settleT = 0;
   }
   if (state.active && canApply) {
-    const settled = danger <= exitAngle;
+    const settled = state.align ? (err.danger <= alignTol && err.comErr <= alignComTol) : (err.danger <= exitAngle);
     state.settleT = settled ? state.settleT + dt : 0;
     if (settled && state.settleT >= holdT && !state.hold && !forceEnv) {
       state.active = false;
@@ -212,108 +321,64 @@ export function applyStandRighting(
   const rec = smooth(state.blend);
   const applyRec = canApply ? rec : 0;
 
-  if (!state.active && state.blend <= 0.02) state.corr.fill(0);
+  let hipMax = 0, spineMax = 0, neckMax = 0;
   if (applyRec > 0) {
-    const dtSafe = Math.max(1e-5, dt);
-    {
-      const torso = bodyHome(w, 'torso');
-      if (torso) {
-        const ex = home.pelvis.p[0] - torso.p[0];
-        const ez = home.pelvis.p[2] - torso.p[2];
-        const cerr = Math.hypot(ex, ez);
-        const posOn = String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).SQC_STAND_RIGHT_POS_ON ?? '0') !== '0';
-        if (posOn && cerr > 0.008) {
-          const legJ: Array<[string, number]> = [
-            ['hip_l', 0], ['hip_l', 2], ['knee_l', 2],
-            ['hip_r', 0], ['hip_r', 2], ['knee_r', 2],
-          ];
-          const cols: Array<[number, number]> = [];
-          for (const [nm, ax] of legJ) {
-            const i = w.body.dofByName(nm, ax);
-            if (i < 0) { cols.push([0, 0]); continue; }
-            const d = w.body.dofs[i]!;
-            const rx = torso.p[0] - d.anchorWorld[0]!;
-            const ry = torso.p[1] - d.anchorWorld[1]!;
-            const rz = torso.p[2] - d.anchorWorld[2]!;
-            const axW = d.axisWorld[0]!, ayW = d.axisWorld[1]!, azW = d.axisWorld[2]!;
-            cols.push([-(ayW * rz - azW * ry), -(axW * ry - ayW * rx)]);
-          }
-          const m = 6;
-          const a: number[][] = [];
-          for (let i = 0; i < m; i++) {
-            const row: number[] = [];
-            for (let j = 0; j < m; j++) row.push(cols[i]![0] * cols[j]![0] + cols[i]![1] * cols[j]![1]);
-            row[i] = row[i]! + 0.05;
-            a.push(row);
-          }
-          const b: number[] = new Array<number>(m).fill(0);
-          for (let i = 0; i < m; i++) b[i] = cols[i]![0] * ex + cols[i]![1] * ez;
-          for (let i = 0; i < m; i++) {
-            for (let j = 0; j < i; j++) {
-              const f = a[i]![j]! / a[j]![j]!;
-              for (let k2 = j; k2 < m; k2++) a[i]![k2] = a[i]![k2]! - f * a[j]![k2]!;
-              b[i] = b[i]! - f * b[j]!;
-            }
-          }
-          const dq = new Array<number>(m).fill(0);
-          for (let i = m - 1; i >= 0; i--) {
-            let s = b[i]!;
-            for (let j = i + 1; j < m; j++) s -= a[i]![j]! * dq[j]!;
-            dq[i] = a[i]![i]! > 1e-9 ? s / a[i]![i]! : 0;
-          }
-          const ki = Math.max(0.05, num('SQC_STAND_RIGHT_POS_KI', 2.2));
-          const maxRate = Math.max(0.05, num('SQC_STAND_RIGHT_POS_RATE', 0.55));
-          const cap = Math.max(0.05, num('SQC_STAND_RIGHT_POS_CAP', 0.40));
-          for (let i = 0; i < m; i++) {
-            const v = Number.isFinite(dq[i]) ? dq[i]! : 0;
-            state.corr[i] = clamp((state.corr[i] ?? 0) + clamp(ki * v, -maxRate, maxRate) * dt, -cap, cap);
-          }
-        }
+    const alignScale = state.align ? Math.max(1, num('SQC_STAND_RIGHT_ALIGN_GAIN', 1.35)) : 1;
+    const chest = bodyHome(w, 'spine4') ?? bodyHome(w, 'spine3');
+    const pelvis = bodyHome(w, 'torso');
+    const head = bodyHome(w, 'head');
+    const tau = Math.max(0.01, num('SQC_STAND_RIGHT_FILTER_TAU', 0.15));
+    const alpha = 1 - Math.exp(-Math.max(1e-5, dt) / tau);
+    const rawP = pelvis ? rotVecTo(pelvis.q, home.pelvis.q) : [0, 0, 0];
+    const rawC = chest ? rotVecTo(chest.q, home.chest.q) : [0, 0, 0];
+    const rawH = head && home.head ? rotVecTo(head.q, home.head.q) : [0, 0, 0];
+    const raw = [rawP[0]!, rawP[2]!, rawC[0]!, rawC[1]!, rawC[2]!, rawH[0]!, rawH[2]!];
+    for (let k = 0; k < state.filt.length; k++) {
+      state.filt[k] = state.filt[k]! + alpha * (raw[k]! - state.filt[k]!);
+    }
+    if (chest) {
+      const cTarget: [number, number, number] = [state.filt[2]!, clamp(-err.twist, -0.45, 0.45), state.filt[4]!];
+      const dSpine = angularDelta(w, spineJoints, 1, cTarget, Math.max(0.1, num('SQC_STAND_RIGHT_SPINE_K', 0.85)) * alignScale);
+      for (const [i, dq] of dSpine) {
+        const v = clamp(dq * applyRec, -0.22, 0.22);
+        const d = w.body.dofs[i]!;
+        const base = baseAngFor('stand', d.name, d.axis);
+        const target = (base !== undefined && Number.isFinite(base) ? base : 0) + v;
+        qRef[i] = clamp(target, d.min * 0.95, d.max * 0.95);
+        spineMax = Math.max(spineMax, Math.abs(v));
       }
     }
-    const jointGain = Math.max(0.2, num('SQC_STAND_RIGHT_JOINT_GAIN', 1.25));
-    const spineKp = Math.abs(num('SQC_STAND_V2_SPINE_KP', 140)) * Math.max(1, num('SQC_STAND_RIGHT_SPINE_GAIN', 1.15));
-    const spineKd = Math.abs(num('SQC_STAND_V2_SPINE_KD', 10)) * Math.max(1, num('SQC_STAND_RIGHT_SPINE_GAIN', 1.15)) * 0.85;
-    const hipKp = Math.abs(num('SQC_STAND_V2_HIP_KP', 300)) * jointGain;
-    const hipKd = Math.abs(num('SQC_STAND_V2_HIP_KD', 12)) * Math.sqrt(jointGain) * 1.15;
-    const kneeKp = Math.abs(num('SQC_STAND_V2_KNEE_KP', 300)) * jointGain;
-    const kneeKd = Math.abs(num('SQC_STAND_V2_KNEE_KD', 12)) * Math.sqrt(jointGain) * 1.15;
-    const footKp = Math.abs(num('SQC_STAND_RIGHT_FOOT_KP', 55));
-    const footKd = Math.abs(num('SQC_STAND_RIGHT_FOOT_KD', 10));
-    for (const [name, axis] of ownedDofs) {
-      const i = w.body.dofByName(name, axis);
-      if (i < 0 || !Number.isFinite(kp[i]!)) continue;
-      const d = w.body.dofs[i]!;
-      const homeQ = homeTarget(name, axis);
-      qRef[i] = qRef[i]! + (homeQ - qRef[i]!) * applyRec;
-      const inertia = Math.max(1e-6, Number((d as unknown as { inertiaLow?: number }).inertiaLow ?? d.inertia ?? 0.05));
-      const kpStable = Math.max(1e-4, 0.18 * inertia / (dtSafe * dtSafe));
-      const kdStable = Math.max(1e-4, 0.9 * inertia / dtSafe);
-      if (/^(spine\d*|neck)$/.test(name)) {
-        kp[i] = Math.max(kp[i]!, Math.min(spineKp, kpStable));
-        kd[i] = Math.max(kd[i]!, Math.min(spineKd, kdStable));
-      } else if (/^foot_/.test(name)) {
-        kp[i] = Math.max(kp[i]!, Math.min(footKp, kpStable));
-        kd[i] = Math.max(kd[i]!, Math.min(footKd, kdStable));
-      } else if (/^hip_/.test(name)) {
-        kp[i] = Math.min(Math.max(kp[i]!, hipKp), kpStable);
-        kd[i] = Math.min(Math.max(kd[i]!, hipKd), kdStable);
-      } else if (/^knee_/.test(name)) {
-        kp[i] = Math.min(Math.max(kp[i]!, kneeKp), kpStable);
-        kd[i] = Math.min(Math.max(kd[i]!, kneeKd), kdStable);
-      } else {
-        kp[i] = Math.min(Math.max(kp[i]!, kp[i]!), kpStable);
-        kd[i] = Math.min(Math.max(kd[i]!, kd[i]!), kdStable);
+    if (head && home.head) {
+      const hTarget: [number, number, number] = [state.filt[5]!, 0, state.filt[6]!];
+      const dNeck = angularDelta(w, neckJoints, 1, hTarget, Math.max(0.1, num('SQC_STAND_RIGHT_NECK_K', 0.5)) * alignScale);
+      for (const [i, dq] of dNeck) {
+        const v = clamp(dq * applyRec, -0.18, 0.18);
+        const d = w.body.dofs[i]!;
+        const base = baseAngFor('stand', d.name, d.axis);
+        const target = (base !== undefined && Number.isFinite(base) ? base : 0) + v;
+        qRef[i] = clamp(target, d.min * 0.95, d.max * 0.95);
+        neckMax = Math.max(neckMax, Math.abs(v));
       }
     }
-    const legApply: Array<[string, number]> = [
-      ['hip_l', 0], ['hip_l', 2], ['knee_l', 2],
-      ['hip_r', 0], ['hip_r', 2], ['knee_r', 2],
-    ];
-    for (let k = 0; k < legApply.length; k++) {
-      const [nm, ax] = legApply[k]!;
-      const i = w.body.dofByName(nm, ax);
-      if (i >= 0) qRef[i] = qRef[i]! + (state.corr[k] ?? 0) * applyRec;
+    if (pelvis) {
+      const pTarget: [number, number, number] = [state.filt[0]!, 0, state.filt[1]!];
+      const eAng = angularDelta(w, hipJoints, 1, pTarget, Math.max(0.05, num('SQC_STAND_RIGHT_HIP_ORIENT_K', 0.55)) * alignScale);
+      const hipDq = new Array<number>(hipJoints.length).fill(0);
+      const hIdx: number[] = [];
+      for (let j = 0; j < hipJoints.length; j++) {
+        const [nm, ax] = hipJoints[j]!;
+        const i = w.body.dofByName(nm, ax);
+        hIdx.push(i);
+        if (i >= 0) hipDq[j] = eAng.get(i) ?? 0;
+      }
+      for (let j = 0; j < hipJoints.length; j++) {
+        const i = hIdx[j]!;
+        if (i < 0) continue;
+        const d = w.body.dofs[i]!;
+        const v = clamp(hipDq[j]! * applyRec, -0.26, 0.26);
+        qRef[i] = clamp(qRef[i]! + v, d.min * 0.95, d.max * 0.95);
+        hipMax = Math.max(hipMax, Math.abs(v));
+      }
     }
   }
 
@@ -321,18 +386,22 @@ export function applyStandRighting(
     t: +w.clock.toFixed(3),
     active: state.active ? 1 : 0,
     force: state.force ? 1 : 0,
+    hold: state.hold ? 1 : 0,
+    align: state.align ? 1 : 0,
     blend: +state.blend.toFixed(3),
     rec: +rec.toFixed(3),
-    danger: +danger.toFixed(3),
+    danger: +err.danger.toFixed(3),
     err: {
-      posture: +err.posture.toFixed(3),
-      pelvisYaw: +err.pelvisYaw.toFixed(3),
-      chestYaw: +err.chestYaw.toFixed(3),
-      pelvisTilt: +err.pelvisTilt.toFixed(3),
-      chestTilt: +err.chestTilt.toFixed(3),
-      footYaw: [+err.footYaw[0].toFixed(3), +err.footYaw[1].toFixed(3)],
-      center: +err.center.toFixed(3),
+      pelvisAng: +err.pelvisAng.toFixed(3),
+      chestAng: +err.chestAng.toFixed(3),
+      headAng: +err.headAng.toFixed(3),
+      twist: +err.twist.toFixed(3),
+      comErr: +err.comErr.toFixed(3),
     },
-    corr: state.corr.map((v) => +v.toFixed(3)),
+    corr: {
+      hip: +hipMax.toFixed(3),
+      spine: +spineMax.toFixed(3),
+      neck: +neckMax.toFixed(3),
+    },
   };
 }

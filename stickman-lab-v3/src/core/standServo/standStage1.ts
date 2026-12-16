@@ -1,6 +1,7 @@
 import type { World } from '../world';
 import type { Stage0State } from '../servo/pipelineTypes';
 import { solveStaticLegTorques } from '../servo/legInverseDynamics';
+import { getStandRightingAnkle } from './standRighting';
 
 export type StandSupportMode = 'both' | 'l' | 'r' | 'none';
 
@@ -95,8 +96,20 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number): StandS
   const refX = activeL && activeR ? 0.5 * (feet[0].footX + feet[1].footX) : activeL ? feet[0].footX : feet[1].footX;
   const refZ = activeL && activeR ? 0.5 * (feet[0].footZ + feet[1].footZ) : activeL ? feet[0].footZ : feet[1].footZ;
   const kPos = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAND_V2_COM_KP ?? 0.5));
-  const copX = clamp(dcmX + kPos * (st.comX - refX), minX + mX, maxX - mX);
-  const copZ = clamp(dcmZ + kPos * (st.comZ - refZ), minZ + mZ, maxZ - mZ);
+  let copX = clamp(dcmX + kPos * (st.comX - refX), minX + mX, maxX - mX);
+  let copZ = clamp(dcmZ + kPos * (st.comZ - refZ), minZ + mZ, maxZ - mZ);
+  const ra = getStandRightingAnkle(w);
+  if (ra) {
+    const envR = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+    const alignMul = ra.align ? Math.max(1, Number(envR.SQC_STAND_RIGHT_ANKLE_ALIGN_MUL ?? 2.0)) : 1;
+    const kR = Math.max(0, Number(envR.SQC_STAND_RIGHT_ANKLE_KP ?? 1.4)) * alignMul;
+    const dR = Math.max(0, Number(envR.SQC_STAND_RIGHT_ANKLE_KD ?? 0.25)) * alignMul;
+    const capR = Math.max(0, Number(envR.SQC_STAND_RIGHT_ANKLE_CAP ?? 0.08)) * (ra.align ? Math.max(1, Number(envR.SQC_STAND_RIGHT_ANKLE_ALIGN_CAP_MUL ?? 1.35)) : 1);
+    const bx = clamp(ra.rec * (kR * ra.ex + dR * (Number(st.comVX) || 0)), -capR, capR);
+    const bz = clamp(ra.rec * (kR * ra.ez + dR * (Number(st.comVZ) || 0)), -capR, capR);
+    copX = clamp(copX + bx, minX + mX, maxX - mX);
+    copZ = clamp(copZ + bz, minZ + mZ, maxZ - mZ);
+  }
 
   let fzL = 0;
   let fzR = 0;

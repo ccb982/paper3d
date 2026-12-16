@@ -11,8 +11,68 @@ import { resetFootAnchors } from './servo/footGrip';
 import { resetAnklePosture } from './servo/anklePosture';
 import { resetFootLateral } from './servo/supportReg';
 import { resetFzBudget } from './servo/fzBudget';
+import { qConj, qInvRotateVec, qMul, qOf, qRotateVec } from './quat';
 import { requestStandRighting, isStandRightingSettled } from './standServo/standRighting';
 
+
+
+interface ArmSnap { key: string; p: [number, number, number]; q: { x: number; y: number; z: number; w: number } }
+
+function saveArmPose(w: World): ArmSnap[] {
+  const chest = w.body.torso();
+  const c = chest.translation();
+  const qc = qOf(chest.rotation());
+  const out: ArmSnap[] = [];
+  for (const key of ['arm_l', 'arm_r', 'hand_l', 'hand_r']) {
+    const bi = w.body.indexByKey.get(key);
+    if (bi === undefined) continue;
+    const rb = w.body.bodies[bi]!;
+    const p = rb.translation();
+    const qb = qOf(rb.rotation());
+    const pl = new Float64Array(3);
+    qInvRotateVec(qc, p.x - c.x, p.y - c.y, p.z - c.z, pl);
+    out.push({ key, p: [pl[0]!, pl[1]!, pl[2]!], q: qMul(qConj(qc), qb) });
+  }
+  return out;
+}
+
+function restoreArmPose(w: World, snaps: ArmSnap[]): void {
+  if (snaps.length === 0) return;
+  const chest = w.body.torso();
+  const c = chest.translation();
+  const qc = qOf(chest.rotation());
+  for (const s of snaps) {
+    const bi = w.body.indexByKey.get(s.key);
+    if (bi === undefined) continue;
+    const rb = w.body.bodies[bi]!;
+    const pw = new Float64Array(3);
+    qRotateVec(qc, s.p[0], s.p[1], s.p[2], pw);
+    rb.setTranslation({ x: c.x + pw[0]!, y: c.y + pw[1]!, z: c.z + pw[2]! }, true);
+    rb.setRotation(qMul(qc, s.q), true);
+    rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  }
+  w.body.updateDofState();
+}
+
+
+interface BodySnap { x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number }
+function saveAllPose(w: World): BodySnap[] {
+  return w.body.allBodies.map((rb) => {
+    const t = rb.translation(); const q = rb.rotation();
+    return { x: t.x, y: t.y, z: t.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w };
+  });
+}
+function restoreAllPose(w: World, snaps: BodySnap[]): void {
+  for (let i = 0; i < w.body.allBodies.length && i < snaps.length; i++) {
+    const rb = w.body.allBodies[i]!; const s = snaps[i]!;
+    rb.setTranslation({ x: s.x, y: s.y, z: s.z }, true);
+    rb.setRotation({ x: s.qx, y: s.qy, z: s.qz, w: s.qw }, true);
+    rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  }
+  w.body.updateDofState();
+}
 
 export interface SquatStepResult {
   court: CourtState | null;
@@ -32,6 +92,7 @@ export class SquatRuntime {
   private riseReadySince = -1;
   private awaitRighting = false;
   private rightingT = 0;
+  private armStartPose: ArmSnap[] = [];
   private readonly ctx: { sensors: ControlModule['sensors']; bal: ControlModule['warner']; body: World['body']; world: World };
 
   constructor(
@@ -55,6 +116,7 @@ export class SquatRuntime {
     this.riseSupportSince = -1;
     this.awaitRighting = true;
     this.rightingT = 0;
+    this.armStartPose = saveArmPose(w);
     // 起立专属状态跨局清空，避免上一局 handoff/trail 让新命令用旧相位启动。
     {
       const g = globalThis as { __SQC_RISE_HANDOFF?: unknown; __SQC_RISE_CMD?: unknown; __SQC_RISE_TRAIL?: unknown[] };
@@ -94,7 +156,7 @@ export class SquatRuntime {
     (globalThis as { __SQC_RISE_WORLD?: unknown }).__SQC_RISE_WORLD = w;
     w.switchPoseState('stand');
     ctl.resetCourt();
-    requestStandRighting(w);
+    requestStandRighting(w, false, true);
   }
 
   step(): SquatStepResult {
@@ -104,10 +166,18 @@ export class SquatRuntime {
     if (this.awaitRighting) {
       w.advance(1);
       this.rightingT += w.dt;
-      const maxWait = Math.max(0.5, Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_RIGHT_MAX_WAIT ?? 4.0));
-      if (isStandRightingSettled(w) || this.rightingT >= maxWait) {
+      const maxWait = Math.max(0.5, Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_RIGHT_MAX_WAIT ?? 10.0));
+      const settled = isStandRightingSettled(w);
+      (globalThis as { __SQC_SQUAT_ALIGN_WAIT?: unknown }).__SQC_SQUAT_ALIGN_WAIT = {
+        t: +w.clock.toFixed(2), t_wait: +this.rightingT.toFixed(2), settled: settled ? 1 : 0,
+      };
+      if (settled) {
         this.awaitRighting = false;
-        w.reset();
+        for (const rb of w.body.allBodies) { rb.setLinvel({ x: 0, y: 0, z: 0 }, true); rb.setAngvel({ x: 0, y: 0, z: 0 }, true); }
+        w.body.setFootMassScale(1);
+        w.executor.pairBank.clear();
+        w.perception.reset();
+        w.lateral.reset();
         w.switchPoseState('stand');
         ctl.resetCourt();
         ctl.actions.play('squatDown');

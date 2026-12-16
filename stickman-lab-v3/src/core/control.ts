@@ -407,6 +407,7 @@ export class ControlModule {
     }
 
     if (squatDownMode && !this.prevSquatDownMode) {
+      resetStandRighting(this.world);
       this.squatDownCommand.reset();
       this.kneeGuard.reset();
       this.setAnkleWide(true);
