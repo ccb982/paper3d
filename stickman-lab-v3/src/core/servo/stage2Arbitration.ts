@@ -4,7 +4,6 @@ import { stage2PostureState, type PostureState } from './stage2PostureState';
 import { stage2Impedance } from './stage2Impedance';
 import { hipBias, hipLevelBias } from './stage2HipStrategy';
 import { kneeBias } from './stage2KneeStrategy';
-import { stage2Policy } from './stage2Policy';
 import { getStage2PhaseTable, stage2PhaseOf } from './stage2PhaseTable';
 import { projectFlex, projectFlexBlend } from './bilateralModal';
 
@@ -36,12 +35,10 @@ export function stage2Arbitration(st: Stage2State, budget: SupportBudget | null,
   const ctx = stage2PostureState(st, budget);
   const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ contact: boolean; flat: boolean }> } }).__SQC_STAGE0;
   const imp = stage2Impedance(st, ctx.reserve, world);
-  const learned = stage2Policy(st, ctx.reserve, ctx.state);
   const phase = getStage2PhaseTable(world)[stage2PhaseOf(ctx.state)];
   const level = hipLevelBias(st, budget, world);
   const make = (leg: Stage2State['l'], g: typeof imp.l): Stage2LegCmd => {
     const side = leg === st.l ? 'l' : 'r';
-    const lr = learned?.[side];
     const ikErr = Math.max(Math.abs(st.l.hip.err), Math.abs(st.r.hip.err), Math.abs(st.l.knee.err), Math.abs(st.r.knee.err));
     const accMax = Math.max(Math.abs(st.l.hip.qdd), Math.abs(st.r.hip.qdd), Math.abs(st.l.knee.qdd), Math.abs(st.r.knee.qdd));
     const ikPriority = ikErr > Math.abs(num('SQC_STAGE2_IK_PRIORITY_ERR', 0.10));
@@ -58,12 +55,12 @@ export function stage2Arbitration(st: Stage2State, budget: SupportBudget | null,
     const hip1Bias = frameAllowed ? Math.max(-frameCap, Math.min(frameCap, -framePitchKp * st.framePitchError)) : 0;
     const accScale = ikPriority ? Math.abs(num('SQC_STAGE2_ACC_DAMP_IK_SCALE', 0.2)) : 1;
     return {
-      hipBias: hipBias(st, leg, ctx.state, world) + phase.hip.bias + (lr?.hipBias ?? 0),
-      kneeBias: kneeBias(st, leg, ctx.state, world) + phase.knee.bias + (lr?.kneeBias ?? 0),
-      hipKpScale: g.hipKpScale * phase.hip.kpScale + (lr?.hipKpScale ?? 0),
-      hipKdScale: g.hipKdScale * phase.hip.kdScale + (lr?.hipKdScale ?? 0),
-      kneeKpScale: (g.kneeKpScale * phase.knee.kpScale + (lr?.kneeKpScale ?? 0)) * (kneeIkPriority ? Math.abs(num('SQC_STAGE2_KNEE_IK_KP_BOOST', 1.0)) : 1),
-      kneeKdScale: (g.kneeKdScale * phase.knee.kdScale + (lr?.kneeKdScale ?? 0)) * (kneeIkPriority ? Math.abs(num('SQC_STAGE2_KNEE_IK_KD_BOOST', 1.0)) : 1),
+      hipBias: hipBias(st, leg, ctx.state, world) + phase.hip.bias,
+      kneeBias: kneeBias(st, leg, ctx.state, world) + phase.knee.bias,
+      hipKpScale: g.hipKpScale * phase.hip.kpScale,
+      hipKdScale: g.hipKdScale * phase.hip.kdScale,
+      kneeKpScale: (g.kneeKpScale * phase.knee.kpScale) * (kneeIkPriority ? Math.abs(num('SQC_STAGE2_KNEE_IK_KP_BOOST', 1.0)) : 1),
+      kneeKdScale: (g.kneeKdScale * phase.knee.kdScale) * (kneeIkPriority ? Math.abs(num('SQC_STAGE2_KNEE_IK_KD_BOOST', 1.0)) : 1),
       hipAccDamp: accBase * accScale,
       kneeAccDamp: accBase * accScale * (kneeIkPriority ? Math.abs(num('SQC_STAGE2_KNEE_ACC_IK_SCALE', 1.0)) : 1),
       hip0Bias,

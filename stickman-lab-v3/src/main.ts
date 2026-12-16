@@ -18,13 +18,9 @@ import { supportClean } from './core/servo/supportClean';
 import { resetFootSensor } from './core/servo/footContact';   // ★ 回正力写手：每帧双腿（正常站立也走它）   // ★ 法庭网页实装（与探针 _tmp-hold10 同流程）
 import { measureJointLoads } from './core/servo/fullInverseDynamics';
 import { Viewer } from './render/viewer';
-import { TrainingReplay, type TrainingTrajectory } from './render/trainingReplay';
 import { SquatRuntime } from './core/squatRuntime';
 import { supportCleanReset } from './core/servo/supportClean';
 import { resetRescueState } from './core/servo/rescue';
-import { WorkerABTrainer } from './train/workerABTrainer';
-import { setStage2Baseline } from './core/servo/stage2Baseline';
-import { setStage2PhaseTable, stage2PhaseFromVector } from './core/servo/stage2PhaseTable';
 
 const q = new URLSearchParams(location.search);
 const GRAV_OFF = q.get('grav') === 'off';
@@ -95,19 +91,6 @@ async function boot(): Promise<void> {
   let { sim, control } = makeSim();
   const DT = sim.dt;
 
-  if (__ENV.SQC_STAGE2_POLICY_AUTO !== '0') {
-    void fetch('/stage2-baseline.json', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((p: unknown) => {
-        const pr = p as { params?: Record<string, number>; phaseParams?: Parameters<typeof setStage2PhaseTable>[0]; phaseVector?: number[] } | null;
-        if (pr?.params) setStage2Baseline(pr.params, sim);
-        if (pr?.phaseVector) setStage2PhaseTable(stage2PhaseFromVector(pr.phaseVector), sim);
-        else if (pr?.phaseParams) setStage2PhaseTable(pr.phaseParams, sim);
-        if (pr?.params || pr?.phaseParams || pr?.phaseVector) console.log('[Stage2Baseline] loaded trained stage2 params');
-      })
-      .catch(() => {});
-  }
-
   setStatus('控制模块…');
   let upperGravityZero = false;
   const setUpperGravityZero = (on: boolean): void => {
@@ -130,14 +113,11 @@ async function boot(): Promise<void> {
   };
   control.actions.idleEnabled = true;   // ★ 2026-10-17 恢复（用户：动作层覆盖伺服——上身小力矩不影响平衡；站立已稳定）
   (globalThis as { __PRED_OFF_RT?: boolean }).__PRED_OFF_RT = true;   // ★ 2026-10-16 用户："让反射默认关吧"（预测层默认暂停；按钮可开）
-  // ★ 2026-10-15 用户："架构不需要这个了"——腰椎训练策略已删（lumbarPolicy/lumbarTrain/train 页）
   sim.controller = control;
   sim.reset();
   (globalThis as { __SQC_MAIN_READY?: unknown }).__SQC_MAIN_READY = { t: performance.now(), reset: true };
   let court: CourtState | null = null;
   let squatRt: SquatRuntime | null = null;
-  let realTrainer: WorkerABTrainer | null = null;
-  let trainingA: SquatRuntime | null = null;
   const probeOn = __ENV.SQC_BROWSER_PROBE === '1';
   const probeFrames: Array<Record<string, number | string>> = [];
   if (probeOn) {
@@ -493,20 +473,6 @@ async function boot(): Promise<void> {
     squatRt = null;
   }
 
-  function createFreshCharacter(): { world: World; control: ControlModule } {
-    const next = makeSim();
-    sim = next.sim;
-    control = next.control;
-    stepCtx.sensors = control.sensors;
-    stepCtx.bal = control.warner;
-    stepCtx.body = sim.body;
-    stepCtx.world = sim;
-    supportCleanReset();
-    resetRescueState();
-    squatRt = null;
-    return { world: sim, control };
-  }
-
   function resetCharacter(): void {
     for (const rb of sim.body.bodies) {
       rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
@@ -535,21 +501,11 @@ async function boot(): Promise<void> {
     for (const b of buttons) b.classList.toggle('active', b === btn);
   };
 
-  let s2TrainTimer: number | null = null;
-  let s2MotionRaf: number | null = null;
-  let s2Replay: TrainingReplay | null = null;
 
   async function act(name: string, btn: HTMLButtonElement): Promise<void> {
-    if (realTrainer && name !== 's2stop' && name !== 's2replay' && name !== 's2train') { realTrainer.stop(); realTrainer = null; }
     if (name !== 'squatdown') squatRt = null;
     if (name !== 'court' && name !== 'writerdbg') court = null;
     switch (name) {
-      case 'stand':
-        control.actions.play('stand');
-        control.manual.clear();
-        control.warner.setComTarget(0, 0);
-        setActive(btn);
-        break;
       case 'bow':
         control.actions.playPart('鞠躬');   // ★ 新动作层（用户：旧关键帧遗留→重写）
         setActive(btn);
@@ -722,172 +678,6 @@ async function boot(): Promise<void> {
         squatRt = new SquatRuntime(sim, control);
         squatRt.start();
         setActive(btn);
-        break;
-      }
-      case 's2train': {
-        const panel = document.getElementById('s2train');
-        if (panel) panel.style.display = 'block';
-        const head = document.getElementById('s2train-head');
-        const motionHead = document.getElementById('s2-motion-head');
-        const stats = document.getElementById('s2-stats');
-        const logEl = document.getElementById('s2-log');
-        const motion = document.getElementById('s2-motion') as HTMLCanvasElement | null;
-        const chart = document.getElementById('s2-chart') as HTMLCanvasElement | null;
-        const setHead = (t: string): void => { if (head) head.textContent = t; };
-        const setMotionHead = (t: string): void => { if (motionHead) motionHead.textContent = t; };
-        const setStats = (t: string): void => { if (stats) stats.textContent = t; };
-        const setLog = (t: string): void => { if (logEl) logEl.textContent = t; };
-        const fmt = (v: number): string => (Number.isFinite(v) ? v.toFixed(3) : '-');
-        if (realTrainer) {
-          setHead('Stage2真实训练：已经在运行');
-          break;
-        }
-        if (s2TrainTimer !== null) { window.clearInterval(s2TrainTimer); s2TrainTimer = null; }
-        if (s2MotionRaf !== null) { cancelAnimationFrame(s2MotionRaf); s2MotionRaf = null; }
-        squatRt = null;
-        court = null;
-        if (motion) motion.style.display = 'block';
-        if (chart) chart.style.display = 'none';
-        if (s2Replay) { s2Replay.dispose(); s2Replay = null; }
-        if (motion) {
-          try { s2Replay = new TrainingReplay(motion); } catch {}
-        }
-        setMotionHead('B 视图：等待 Worker B 轨迹');
-        const population = Math.max(1, Math.floor(Number(__ENV.STAGE2_POP ?? 12)));
-        const elite = Math.max(2, Math.round(population * 0.25));
-        const duration = Math.max(0.2, Number(__ENV.STAGE2_T ?? 1.2));
-        const descent = Math.max(0.2, Number(__ENV.SQD_T ?? 5.0));
-        const lines: string[] = [];
-        const appendLog = (s: string): void => {
-          lines.push(s);
-          if (lines.length > 30) lines.shift();
-          setLog(lines.join('\n'));
-        };
-        appendLog(`真实环境：population=${population} elite=${elite} stage2=${duration}s descent=${descent}s`);
-        realTrainer = new WorkerABTrainer({
-          population,
-          elite,
-          stage2Duration: duration,
-          descentDuration: descent,
-          seed: Number(__ENV.STAGE2_SEED ?? 1337),
-          onResetA: () => {
-            const c = createFreshCharacter();
-            trainingA = new SquatRuntime(c.world, c.control);
-            trainingA.start();
-            court = trainingA.court;
-          },
-          onStatus: (info) => {
-            if (info.reason) appendLog(`AB状态：${info.reason}`);
-            setHead(`Stage2真实训练：${info.phase === 'baseline' ? '评估默认基线' : info.phase === 'done' ? '完成' : '运行中'}`);
-            setStats(`代数 ${info.generation} · 候选 ${info.candidate}/${info.population}
-基线 ${fmt(info.baselineScore)} · best ${fmt(info.bestScore)} · 当前 ${fmt(info.score)}
-存活 ${fmt(info.alive)}s · 交接 ${fmt(info.handoffT)}s`);
-          },
-          onCandidate: (info) => {
-            if (info.phase === 'baseline') appendLog(`基线 · score=${fmt(info.score)} · alive=${fmt(info.alive)}s · ${info.reason || 'ok'}`);
-            else appendLog(`候选 ${info.candidate}/${info.population} · score=${fmt(info.score)} · alive=${fmt(info.alive)}s · ${info.reason || 'ok'}`);
-          },
-          onGeneration: (info) => {
-            appendLog(`第 ${info.generation} 代完成 · best=${fmt(info.bestScore)} · baseline=${fmt(info.baselineScore)}`);
-          },
-          onBState: (state) => {
-            if (!s2Replay || !state.keys || !state.points) return;
-            s2Replay.setTrajectory({
-              gen: 0,
-              total: 0,
-              score: state.score,
-              alive: state.alive,
-              handoffT: state.handoffT,
-              fallT: state.fallT,
-              reason: state.reason,
-              keys: state.keys,
-              frames: [{ t: state.clock, p: state.points, fzL: 0, fzR: 0, fall: state.fallT >= 0 ? state.fallT : -1, reason: state.reason }],
-            });
-            setMotionHead(`B 视图 · score ${fmt(state.score)} · 存活 ${fmt(state.alive)}s · ${state.reason || 'running'}`);
-          },
-          onBest: (record, baseline) => {
-            setStage2Baseline(record.params, sim);
-            if (record.phaseVector) setStage2PhaseTable(stage2PhaseFromVector(record.phaseVector), sim);
-            else if (record.phaseParams) setStage2PhaseTable(record.phaseParams, sim);
-            appendLog(`新 best ${fmt(record.score)} (baseline ${fmt(baseline)}) · stage2 residual 已立即启用`);
-            void fetch('/api/stage2-baseline', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify(record),
-            }).catch(() => {});
-          },
-        });
-        realTrainer.start();
-        setHead('Stage2真实训练：评估默认基线');
-        appendLog('默认重置同一角色并清零速度；STAGE2_NEW_CHARACTER=1 时改为新角色。');
-        break;
-      }
-      case 's2stop': {
-        if (realTrainer) {
-          realTrainer.stop();
-          realTrainer = null;
-          trainingA = null;
-          squatRt = null;
-          court = null;
-          sim.reset();
-          sim.switchPoseState('stand');
-          control.resetCourt();
-          const head = document.getElementById('s2train-head');
-          const stats = document.getElementById('s2-stats');
-          if (head) head.textContent = 'Stage2真实训练：已停止';
-          if (stats) stats.textContent = '训练停止；当前 sim 已复位到站姿。';
-          btn.textContent = 'Stage2停止：已停止';
-        }
-        break;
-      }
-      case 's2replay': {
-        const panel = document.getElementById('s2train');
-        if (panel) panel.style.display = 'block';
-        if (s2MotionRaf !== null) { cancelAnimationFrame(s2MotionRaf); s2MotionRaf = null; }
-        if (s2Replay) { s2Replay.dispose(); s2Replay = null; }
-        const motion = document.getElementById('s2-motion') as HTMLCanvasElement | null;
-        const head = document.getElementById('s2train-head');
-        const motionHead = document.getElementById('s2-motion-head');
-        const stats = document.getElementById('s2-stats');
-        const logEl = document.getElementById('s2-log');
-        const replayFill = document.getElementById('s2-replayfill');
-        const setHead = (t: string): void => { if (head) head.textContent = t; };
-        const setMotionHead = (t: string): void => { if (motionHead) motionHead.textContent = t; };
-        const setStats = (t: string): void => { if (stats) stats.textContent = t; };
-        const setLog = (t: string): void => { if (logEl) logEl.textContent = t; };
-        const fmt = (v: number): string => (Number.isFinite(v) ? v.toFixed(3) : '-');
-        let replayAlive = -1;
-        setHead('Stage2回放：加载上次轨迹…');
-        setStats('可拖动旋转 · 完整蹲下 → Stage2');
-        if (!motion) { setHead('Stage2回放：缺少画布'); break; }
-        try { s2Replay = new TrainingReplay(motion); }
-        catch (e) { setHead(`3D 回放不可用：${String(e)}`); break; }
-        try {
-          const r = await fetch('/stage2-training.json', { cache: 'no-store' });
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          const traj = await r.json() as TrainingTrajectory;
-          if (!Array.isArray(traj.keys) || !Array.isArray(traj.frames) || !traj.frames.length) throw new Error('轨迹为空');
-          s2Replay.setTrajectory(traj);
-          replayAlive = traj.alive ?? -1;
-          setHead(`Stage2回放：第 ${traj.gen}/${traj.total > 0 ? traj.total : '∞'} 代 · 存活 ${fmt(replayAlive)}s`);
-          setMotionHead(`3D回放 · 第 ${traj.gen}/${traj.total > 0 ? traj.total : '∞'} 代 · 候选 ${traj.candidate ?? '-'}/${traj.pop ?? '-'} · ${traj.frames.length} 帧 · 存活 ${(traj.alive ?? NaN).toFixed(2)}s · ${traj.handoffT !== undefined && traj.handoffT >= 0 ? `交接 ${traj.handoffT.toFixed(2)}s` : '未交接'} · 可拖动旋转`);
-          setLog(`回放：public/stage2-training.json\nscore=${traj.score ?? '-'}`);
-        } catch (e) {
-          setHead('Stage2回放：没有可用轨迹');
-          setMotionHead('先训练一次，再点“Stage2回放：上次”');
-          setLog(String(e));
-          break;
-        }
-        const animate = (now: number): void => {
-          s2Replay?.render(now);
-          if (replayFill) replayFill.style.width = `${(s2Replay?.progress(now) ?? 0) * 100}%`;
-          if (s2Replay) {
-            const c = s2Replay.current(now);
-            setMotionHead(`3D回放 · 完整蹲下 → Stage2 · 存活 ${fmt(replayAlive)}s${c.fall >= 0 ? ` · 已判死(${c.reason || 'fall'})` : ''} · t=${c.t.toFixed(2)}/${c.duration.toFixed(2)}s · 可拖动旋转`);
-          }
-          s2MotionRaf = requestAnimationFrame(animate);
-        };
-        s2MotionRaf = requestAnimationFrame(animate);
         break;
       }
       case 'writerdbg': {
@@ -1202,10 +992,7 @@ ${jointDump().join('\n')}`;
       for (let i = 0; i < k; i++) {
         if (posePreview) { const rb = sim.body.root(); rb.setLinvel({ x: 0, y: 0, z: 0 }, true); rb.setAngvel({ x: 0, y: 0, z: 0 }, true); }
         if (DRIVE_OFF) sim.driveEnabled = false;
-        if (realTrainer && trainingA) {
-          trainingA.step();
-          court = trainingA.court;
-        } else if (squatRt) {
+        if (squatRt) {
           squatRt.step();
           court = squatRt.court;
           if (squatRt.finished) {
@@ -1230,10 +1017,7 @@ ${jointDump().join('\n')}`;
       while (acc >= DT && n < MAX_STEPS) {
         acc -= DT; n++;
         if (DRIVE_OFF) sim.driveEnabled = false;
-        if (realTrainer && trainingA) {
-          trainingA.step();
-          court = trainingA.court;
-        } else if (squatRt) {
+        if (squatRt) {
           squatRt.step();
           court = squatRt.court;
           if (squatRt.finished) {
@@ -1256,7 +1040,6 @@ ${jointDump().join('\n')}`;
     drawMagnetOverlay();
     viewer.syncShowcase(sim, dt);
     viewer.render();
-    if (s2Replay) s2Replay.render(performance.now());
     updateHud(now);
     requestAnimationFrame(frame);
   }
