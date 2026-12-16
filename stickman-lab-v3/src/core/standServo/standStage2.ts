@@ -1,5 +1,5 @@
 import type { World } from '../world';
-import { baseAng } from '../servo/baseTable';
+import { baseAngFor } from '../servo/baseTable';
 
 export interface StandStage2Output {
   qRef: Float64Array;
@@ -27,13 +27,16 @@ export function buildStandStage2(
   elapsed: number,
   dt: number,
   upperOnly: boolean,
+  blendTOverride?: number,
 ): StandStage2Output {
   const body = w.body;
   const n = body.dofs.length;
   const qRef = new Float64Array(n);
   const kp = new Float64Array(n).fill(Number.NaN);
   const kd = new Float64Array(n).fill(Number.NaN);
-  const blendT = Math.max(0.05, Math.abs(num('SQC_STAND_V2_BLEND_T', 0.45)));
+  const blendT = blendTOverride !== undefined && Number.isFinite(blendTOverride) && blendTOverride > 0
+    ? blendTOverride
+    : Math.max(0.05, Math.abs(num('SQC_STAND_V2_BLEND_T', 0.45)));
   const u = entryQ ? smooth(elapsed / blendT) : 1;
   const dtSafe = Math.max(1e-5, dt);
 
@@ -51,7 +54,7 @@ export function buildStandStage2(
         kd[i] = 0;
         continue;
       }
-      const base = baseAng(d.name, d.axis);
+      const base = baseAngFor('stand', d.name, d.axis);
       const target = base !== undefined && Number.isFinite(base) ? base : d.angle;
       qRef[i] = entryQ ? entryQ[i]! + (target - entryQ[i]!) * u : target;
       const inertia = Math.max(1e-6, Number((d as unknown as { inertiaLow?: number }).inertiaLow ?? d.inertia ?? 0.05));
@@ -62,7 +65,7 @@ export function buildStandStage2(
       continue;
     }
 
-    const base = baseAng(d.name, d.axis);
+    const base = baseAngFor('stand', d.name, d.axis);
     const target = base !== undefined && Number.isFinite(base) ? base : 0;
     qRef[i] = entryQ ? entryQ[i]! + (target - entryQ[i]!) * u : target;
     const inertia = Math.max(1e-6, Number((d as unknown as { inertiaLow?: number }).inertiaLow ?? d.inertia ?? 0.05));
@@ -87,7 +90,7 @@ export function buildStandStage2(
     elapsed: +elapsed.toFixed(3),
     u: +u.toFixed(3),
     upperOnly: upperOnly ? 1 : 0,
-    base: { spine1: baseAng('spine1', 2), spine2: baseAng('spine2', 2), spine3: baseAng('spine3', 2), neck: baseAng('neck', 2) },
+    base: { spine1: baseAngFor('stand', 'spine1', 2), spine2: baseAngFor('stand', 'spine2', 2), spine3: baseAngFor('stand', 'spine3', 2), neck: baseAngFor('stand', 'neck', 2) },
     qRef: { spine1: +qRef[body.dofByName('spine1', 2)]?.toFixed(3), spine2: +qRef[body.dofByName('spine2', 2)]?.toFixed(3), spine3: +qRef[body.dofByName('spine3', 2)]?.toFixed(3) },
   };
   return { qRef, kp, kd };

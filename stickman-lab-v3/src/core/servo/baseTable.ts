@@ -213,10 +213,13 @@ export function captureAngFrom(dofs: Array<{ name: string; axis: number; angle: 
 }
 
 /** 查表：目标角度（rad；undefined=用初态捕获） */
-export function baseAng(jn: string, ax: number): number | undefined {
-  const T = BASE_TABLE[_state] ?? BASE_TABLE.stand!;
+export function baseAngFor(state: string, jn: string, ax: number): number | undefined {
+  const T = BASE_TABLE[state] ?? BASE_TABLE.stand!;
   const a = T.ang;
   if (!a) return undefined;
-  // ★ 2026-10-17 兼容两种键：调用方有的传全名（knee_r）、有的传基名（knee）
-  return a[`${jn}${ax}`] ?? a[`${jn.replace(/_[lr]$/, '')}${ax}`] ?? a[`${jn}_${ax}`];   // 三种键：knee_r2 / knee2 / spine1_2
+  return a[`${jn}${ax}`] ?? a[`${jn.replace(/_[lr]$/, '')}${ax}`] ?? a[`${jn}_${ax}`];
+}
+
+export function baseAng(jn: string, ax: number): number | undefined {
+  return baseAngFor(_state, jn, ax);
 }

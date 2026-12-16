@@ -39,6 +39,7 @@ import { updateStage0 } from './servo/stage0Frame';
 import { SquatDownCommand } from './command/squatDownCommand';
 import { SquatRiseCommand } from './command/squatRiseCommand';
 import { RiseCommand } from './command/riseCommand';
+import { RiseCommandV2 } from './standServo/riseCommandV2';
 import { SquatCommand } from './command/squatCommand';
 import { proposeFootPosture } from './command/footPosture';
 import { applyLowerBodyPDDirect } from './command/lowerBodyPD';
@@ -103,6 +104,7 @@ export class ControlModule {
   private readonly squatDownCommand: SquatDownCommand;
   private readonly squatRiseCommand: SquatRiseCommand;
   private readonly riseCommand: RiseCommand;
+  private readonly riseV2Command: RiseCommandV2;
   private readonly squatCommand: SquatCommand;
   private readonly standCommand: StandServoCommand;
   private readonly bounce: BounceServo;
@@ -150,6 +152,7 @@ export class ControlModule {
     this.squatDownCommand = new SquatDownCommand(world.body.dofs.length);
     this.squatRiseCommand = new SquatRiseCommand(world.body.dofs.length);
     this.riseCommand = new RiseCommand(world.body.dofs.length);
+    this.riseV2Command = new RiseCommandV2(world.body.dofs.length);
     this.squatCommand = new SquatCommand(world.body.dofs.length);
   }
 
@@ -199,6 +202,8 @@ export class ControlModule {
     // the same World inherits the old mask and stage1.hold torque.
     endRiseSession(this.world);
     delete (globalThis as { __SQR_RISE_STAND_REQUEST?: unknown }).__SQR_RISE_STAND_REQUEST;
+    delete (globalThis as { __SQC_RISE_V2_DONE?: unknown }).__SQC_RISE_V2_DONE;
+    (globalThis as { __SQC_RISE_V2_ACTIVE?: unknown }).__SQC_RISE_V2_ACTIVE = 0;
     (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE = 0;
     (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE = 0;
     delete (globalThis as { __SQC_STAND_V2?: unknown }).__SQC_STAND_V2;
@@ -222,6 +227,7 @@ export class ControlModule {
     this.squatDownCommand.reset();
     this.squatRiseCommand.reset();
     this.riseCommand.reset();
+    this.riseV2Command.reset();
     this.kneeGuard.reset();
     this.bounce.reset();
     delete (globalThis as { __SQC_BOUNCE_ACTIVE?: unknown }).__SQC_BOUNCE_ACTIVE;
@@ -313,6 +319,9 @@ export class ControlModule {
   }
 
   step(dt: number): void {
+    if ((globalThis as { __SQC_RISE_V2_DONE?: unknown }).__SQC_RISE_V2_DONE === 1) {
+      this.restoreDefaultStand();
+    }
     // C handover: consume the pending stand request at the start of the *next*
     // control step, after the last rise physical step receipt is complete, and
     // before command selection / base parameters.
@@ -387,10 +396,21 @@ export class ControlModule {
     const riseDone = (globalThis as { __SQC_RISE_CMD?: { done?: number } }).__SQC_RISE_CMD?.done === 1;
     // handoff 还是入口；纯蹲下启动时会在 SquatRuntime.start 清空，避免残留污染。
     const autoRiseNow = !!((globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE);
+    const riseEnvNow = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+    const useRiseV2Now = String(riseEnvNow.SQC_RISE_V2 ?? '1') !== '0';
+    const riseV2Started = (globalThis as { __SQC_RISE_V2_ACTIVE?: unknown }).__SQC_RISE_V2_ACTIVE === 1;
+    let riseV2Active = useRiseV2Now && (riseV2Started || ((!!riseHandoff || autoRiseNow) && !riseDone && baseState() === 'squat'));
+    if (useRiseV2Now && riseV2Active && !riseV2Started) {
+      this.world.switchPoseState('stand');
+      this.world.drive.resetRestToStand();
+      (globalThis as { __SQC_RISE_V2_ACTIVE?: unknown }).__SQC_RISE_V2_ACTIVE = 1;
+      this.riseV2Command.reset();
+      riseV2Active = true;
+    }
     // Enter the single RiseCommand on handoff OR auto-rise intent, before the
     // old passive/PD has time to inject -400 into the hip.
-    const squatRiseMode = (!!riseHandoff || autoRiseNow) && !riseDone && baseState() === 'squat';
-    (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE = squatRiseMode ? 1 : 0;
+    const squatRiseMode = !riseV2Active && (!!riseHandoff || autoRiseNow) && !riseDone && baseState() === 'squat';
+    (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE = (squatRiseMode || riseV2Active) ? 1 : 0;
     const squatMode = baseState() === 'squat';
     if (squatRiseMode && !this.prevSquatRiseMode) {
       (globalThis as { __SQC_RISE_MODE?: unknown }).__SQC_RISE_MODE = { t: +this.world.clock.toFixed(3), id: this.actions.status.id, base: baseState(), phase: this.actions.status.phase, handoff: (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF?.t ?? null };
@@ -398,6 +418,7 @@ export class ControlModule {
       if (Array.isArray(gt.__SQC_RISE_TRAIL)) gt.__SQC_RISE_TRAIL.length = 0;
       this.squatRiseCommand.reset();
     this.riseCommand.reset();
+    this.riseV2Command.reset();
       this.riseBlend = 0;
     }
     if (squatDownMode && !this.prevSquatDownMode) {
@@ -418,7 +439,7 @@ export class ControlModule {
     this.prevSquatDownMode = squatDownMode;
     this.prevSquatRiseMode = squatRiseMode;
     this.prevSquatMode = squatMode;
-    const commandActive = !bounceActive && (lowerExternal || squatDownMode || squatRiseMode || squatMode);
+    const commandActive = !bounceActive && (lowerExternal || squatDownMode || squatRiseMode || squatMode || riseV2Active);
     (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD = commandActive;
     if (!commandActive) (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE = 0;
     if (commandActive) {
@@ -426,12 +447,18 @@ export class ControlModule {
       // User design: rise has exactly one command class. Do not let an env flag
       // silently route back to the old squatRiseCommand/servo path.
       const useNewRise = true;
-      const cmd = squatRiseMode ? this.riseCommand : squatDownMode ? this.squatDownCommand : squatMode ? this.squatCommand : this.lowerCommand;
+      const cmd = riseV2Active ? this.riseV2Command : squatRiseMode ? this.riseCommand : squatDownMode ? this.squatDownCommand : squatMode ? this.squatCommand : this.lowerCommand;
+      const riseV2Owned = cmd === this.riseV2Command;
       const standV2Owned = cmd === this.standCommand;
-      const stage0ForStand = standV2Owned ? updateStage0(this.world, this) : undefined;
-      (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE = standV2Owned ? 1 : 0;
+      const lowerV2Owned = standV2Owned || riseV2Owned;
+      const stage0ForStand = lowerV2Owned ? updateStage0(this.world, this) : undefined;
+      (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE = lowerV2Owned ? 1 : 0;
       const out = cmd.step({ world: this.world, sensors: this.sensors, dt, upperOnly, setComTarget: (x, z) => this.warner.setComTarget(x, z), supportClean: (side) => supportClean({ sensors: this.sensors, bal: this.warner, body: this.world.body, world: this.world }, side), stage0: stage0ForStand });
       if (out.delegate) (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD = false;
+      else if (riseV2Active) {
+        applyLowerBodyPDDirect(this.world, out);
+        this.riseBlend = 1;
+      }
       else if (squatRiseMode) {
         if (useNewRise) {
           // Stage1 is the sole support writer once it is valid. Applying RiseCommand's
@@ -625,9 +652,9 @@ export class ControlModule {
         'stage1.upperBase', 'stage1.final', 'stage1.lock', 'stage1.anchor', 'stage2.upperRighting', 'stage2.spinePair',
       ]);
       const lowerExternalNow = (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD === true;
-      const activeWriters = squatMode ? (squatRiseMode ? RISE_SUPPORT_WRITERS : SQUAT_WRITERS) : null;
-      (globalThis as { __SQC_CONTROL_BUS?: unknown }).__SQC_CONTROL_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length, stage1: PROPOSALS.filter((p) => (p.src ?? '').startsWith('stage1.')).length };
       const standV2ActiveFlag = (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE === 1;
+      const activeWriters = standV2ActiveFlag ? null : squatMode ? (squatRiseMode ? RISE_SUPPORT_WRITERS : SQUAT_WRITERS) : null;
+      (globalThis as { __SQC_CONTROL_BUS?: unknown }).__SQC_CONTROL_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length, stage1: PROPOSALS.filter((p) => (p.src ?? '').startsWith('stage1.')).length };
       const proposalsRaw = bounceActive ? [] : (activeWriters
         ? PROPOSALS.filter((p) => activeWriters.has(p.src))
         : PROPOSALS).filter((p) => !(standV2ActiveFlag && p.src === 'lowerCommand.ankleComp')).filter((p) => {

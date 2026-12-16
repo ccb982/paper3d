@@ -105,7 +105,8 @@ export class SquatRuntime {
     // 起立初期就是蹲下伺服：supportClean 全程继续托住。
     {
       const riseCmd = (globalThis as { __SQC_RISE_CMD?: { done?: number } }).__SQC_RISE_CMD;
-      if (!(this.autoRise && riseCmd?.done === 1)) {
+      const lowerV2Active = (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE === 1;
+      if (!(this.autoRise && riseCmd?.done === 1) && !lowerV2Active) {
         supportClean(this.ctx, 'r');
         supportClean(this.ctx, 'l');
       }
