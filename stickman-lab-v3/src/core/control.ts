@@ -37,8 +37,6 @@ import type { LowerBodyCommand } from './command/lowerBody';
 import { StandServoCommand } from './standServo/standCommand';
 import { updateStage0 } from './servo/stage0Frame';
 import { SquatDownCommand } from './command/squatDownCommand';
-import { SquatRiseCommand } from './command/squatRiseCommand';
-import { RiseCommand } from './command/riseCommand';
 import { RiseCommandV2 } from './standServo/riseCommandV2';
 import { SquatCommand } from './command/squatCommand';
 import { proposeFootPosture } from './command/footPosture';
@@ -102,8 +100,6 @@ export class ControlModule {
   /** 下盘命令层：状态切换只换这个实例；PD 执行层不换。 */
   lowerCommand: LowerBodyCommand;
   private readonly squatDownCommand: SquatDownCommand;
-  private readonly squatRiseCommand: SquatRiseCommand;
-  private readonly riseCommand: RiseCommand;
   private readonly riseV2Command: RiseCommandV2;
   private readonly squatCommand: SquatCommand;
   private readonly standCommand: StandServoCommand;
@@ -150,8 +146,6 @@ export class ControlModule {
     this.bounce = new BounceServo(world.body.dofs.length);
     this.lowerCommand = this.standCommand;
     this.squatDownCommand = new SquatDownCommand(world.body.dofs.length);
-    this.squatRiseCommand = new SquatRiseCommand(world.body.dofs.length);
-    this.riseCommand = new RiseCommand(world.body.dofs.length);
     this.riseV2Command = new RiseCommandV2(world.body.dofs.length);
     this.squatCommand = new SquatCommand(world.body.dofs.length);
   }
@@ -225,8 +219,6 @@ export class ControlModule {
     this.standCommand.reset();
     this.squatCommand.reset();
     this.squatDownCommand.reset();
-    this.squatRiseCommand.reset();
-    this.riseCommand.reset();
     this.riseV2Command.reset();
     this.kneeGuard.reset();
     this.bounce.reset();
@@ -396,31 +388,22 @@ export class ControlModule {
     const riseDone = (globalThis as { __SQC_RISE_CMD?: { done?: number } }).__SQC_RISE_CMD?.done === 1;
     // handoff 还是入口；纯蹲下启动时会在 SquatRuntime.start 清空，避免残留污染。
     const autoRiseNow = !!((globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE);
-    const riseEnvNow = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
-    const useRiseV2Now = String(riseEnvNow.SQC_RISE_V2 ?? '1') !== '0';
     const riseV2Started = (globalThis as { __SQC_RISE_V2_ACTIVE?: unknown }).__SQC_RISE_V2_ACTIVE === 1;
-    let riseV2Active = useRiseV2Now && (riseV2Started || ((!!riseHandoff || autoRiseNow) && !riseDone && baseState() === 'squat'));
-    if (useRiseV2Now && riseV2Active && !riseV2Started) {
+    let riseV2Active = riseV2Started || ((!!riseHandoff || autoRiseNow) && !riseDone && baseState() === 'squat');
+    if (riseV2Active && !riseV2Started) {
       this.world.switchPoseState('stand');
       this.world.drive.resetRestToStand();
       (globalThis as { __SQC_RISE_V2_ACTIVE?: unknown }).__SQC_RISE_V2_ACTIVE = 1;
       this.riseV2Command.reset();
       riseV2Active = true;
     }
-    // Enter the single RiseCommand on handoff OR auto-rise intent, before the
-    // old passive/PD has time to inject -400 into the hip.
-    const squatRiseMode = !riseV2Active && (!!riseHandoff || autoRiseNow) && !riseDone && baseState() === 'squat';
-    (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE = (squatRiseMode || riseV2Active) ? 1 : 0;
+    (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE = riseV2Active ? 1 : 0;
     const squatMode = baseState() === 'squat';
-    if (squatRiseMode && !this.prevSquatRiseMode) {
+    if (riseV2Active) {
       (globalThis as { __SQC_RISE_MODE?: unknown }).__SQC_RISE_MODE = { t: +this.world.clock.toFixed(3), id: this.actions.status.id, base: baseState(), phase: this.actions.status.phase, handoff: (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF?.t ?? null };
-      const gt = globalThis as unknown as { __SQC_RISE_TRAIL?: unknown[] };
-      if (Array.isArray(gt.__SQC_RISE_TRAIL)) gt.__SQC_RISE_TRAIL.length = 0;
-      this.squatRiseCommand.reset();
-    this.riseCommand.reset();
-    this.riseV2Command.reset();
-      this.riseBlend = 0;
+      this.riseBlend = 1;
     }
+
     if (squatDownMode && !this.prevSquatDownMode) {
       this.squatDownCommand.reset();
       this.kneeGuard.reset();
@@ -428,26 +411,16 @@ export class ControlModule {
     } else if (!squatDownMode && this.prevSquatDownMode) {
       this.setAnkleWide(false);
     }
-    if (squatRiseMode && !this.prevSquatRiseMode) {
-      this.kneeGuard.reset();
-      this.setAnkleWide(true);
-    } else if (!squatRiseMode && this.prevSquatRiseMode) {
-      this.setAnkleWide(false);
-    }
     if (squatMode && !this.prevSquatMode) this.lowerCommand = this.squatCommand;
     else if (!squatMode && this.prevSquatMode) this.lowerCommand = this.standCommand;
     this.prevSquatDownMode = squatDownMode;
-    this.prevSquatRiseMode = squatRiseMode;
+    this.prevSquatRiseMode = riseV2Active;
     this.prevSquatMode = squatMode;
-    const commandActive = !bounceActive && (lowerExternal || squatDownMode || squatRiseMode || squatMode || riseV2Active);
+    const commandActive = !bounceActive && (lowerExternal || squatDownMode || squatMode || riseV2Active);
     (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD = commandActive;
     if (!commandActive) (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE = 0;
     if (commandActive) {
-      const riseEnv = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
-      // User design: rise has exactly one command class. Do not let an env flag
-      // silently route back to the old squatRiseCommand/servo path.
-      const useNewRise = true;
-      const cmd = riseV2Active ? this.riseV2Command : squatRiseMode ? this.riseCommand : squatDownMode ? this.squatDownCommand : squatMode ? this.squatCommand : this.lowerCommand;
+      const cmd = riseV2Active ? this.riseV2Command : squatDownMode ? this.squatDownCommand : squatMode ? this.squatCommand : this.lowerCommand;
       const riseV2Owned = cmd === this.riseV2Command;
       const standV2Owned = cmd === this.standCommand;
       const lowerV2Owned = standV2Owned || riseV2Owned;
@@ -458,30 +431,6 @@ export class ControlModule {
       else if (riseV2Active) {
         applyLowerBodyPDDirect(this.world, out);
         this.riseBlend = 1;
-      }
-      else if (squatRiseMode) {
-        if (useNewRise) {
-          // Stage1 is the sole support writer once it is valid. Applying RiseCommand's
-          // direct lower-body PD here is what injected the 109/113 hip spike and the
-          // foot bounce behind the QP's back.
-          // Rise-owned support is proposal-only (stage1.* / stage1.hold).
-          // Never apply the old lower-body direct PD here.
-          this.riseBlend = 1;
-        } else {
-        // 命令层无缝切换：rise PD 权限从 0 渐入，支撑链先继续托住。
-        const blendT = Math.max(0.02, Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQR_CMD_BLEND_T ?? 0.30)));
-        this.riseBlend = Math.min(1, this.riseBlend + dt / blendT);
-        const w = this.riseBlend;
-        const scaled = {
-          ...out,
-          kp: out.kp ? new Float64Array(out.kp.length).map((_, i) => (out.kp![i] ?? 0) * w) : undefined,
-          kd: out.kd ? new Float64Array(out.kd.length).map((_, i) => (out.kd![i] ?? 0) * w) : undefined,
-          tauGravity: new Float64Array(out.tauGravity.length).map((_, i) => (out.tauGravity[i] ?? 0) * w),
-          ff: new Float64Array(out.ff.length).map((_, i) => (out.ff[i] ?? 0) * w),
-        };
-        applyLowerBodyPDDirect(this.world, scaled);
-        (globalThis as { __SQC_RISE_BLEND?: number }).__SQC_RISE_BLEND = w;
-        }
       }
       else applyLowerBodyPDDirect(this.world, out);
       {
@@ -495,7 +444,7 @@ export class ControlModule {
         const fl = sampleFootContact(this.world, 'l'), fr = sampleFootContact(this.world, 'r');
         const rec = {
           t: +this.world.clock.toFixed(3), cmd: cmd.id, mode: out.mode, delegate: out.delegate ? 1 : 0,
-          riseMode: squatRiseMode ? 1 : 0, downMode: squatDownMode ? 1 : 0, squatMode: squatMode ? 1 : 0,
+          riseMode: riseV2Active ? 1 : 0, downMode: squatDownMode ? 1 : 0, squatMode: squatMode ? 1 : 0,
           handoff: (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF?.t ?? null,
           court: (globalThis as { __SQC_COURT_STATE?: { released?: boolean } }).__SQC_COURT_STATE ?? null,
           qRefHipL: pick(out.qRef, 'hip_l'), qRefKneeL: pick(out.qRef, 'knee_l'), qRefFootL: pick(out.qRef, 'foot_l'),
@@ -522,7 +471,7 @@ export class ControlModule {
       };
     }
     // ①.05 踝侧向被动刚度：蹲下/蹲姿期间常开（脚抓地后的骨性止挡）
-    if (squatDownMode || squatRiseMode || squatMode) this.applyAnkleLateralPassive(dt);
+    if (squatDownMode || squatMode) this.applyAnkleLateralPassive(dt);
     else { this.ankleLpInit = false; (globalThis as { __V3_FOOT0_PASSIVE?: boolean }).__V3_FOOT0_PASSIVE = false; }
     // ①.06 膝横向约束：额状面 kneeZ = footZ（v3 虚拟接触层，不写 qRef）
     if (squatDownMode || squatMode) this.kneeGuard.step(this.world, dt);
@@ -653,14 +602,14 @@ export class ControlModule {
       ]);
       const lowerExternalNow = (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD === true;
       const standV2ActiveFlag = (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE === 1;
-      const activeWriters = standV2ActiveFlag ? null : squatMode ? (squatRiseMode ? RISE_SUPPORT_WRITERS : SQUAT_WRITERS) : null;
+      const activeWriters = standV2ActiveFlag ? null : squatMode ? SQUAT_WRITERS : null;
       (globalThis as { __SQC_CONTROL_BUS?: unknown }).__SQC_CONTROL_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length, stage1: PROPOSALS.filter((p) => (p.src ?? '').startsWith('stage1.')).length };
       const proposalsRaw = bounceActive ? [] : (activeWriters
         ? PROPOSALS.filter((p) => activeWriters.has(p.src))
         : PROPOSALS).filter((p) => !(standV2ActiveFlag && p.src === 'lowerCommand.ankleComp')).filter((p) => {
           const nm = this.world.body.dofs[p.dof]?.name ?? '';
           if (standV2ActiveFlag && /^(spine\d*|neck)$/.test(nm) && p.src !== 'actions' && !(p.src ?? '').startsWith('manual')) return false;
-          return !lowerExternalNow || !/^(hip|knee|foot|ankle|spine|neck|shoulder)_/.test(nm) || !!p.src?.startsWith('lowerCommand') || (squatRiseMode && !!p.src?.startsWith('supportClean')) || !!p.src?.startsWith('stage1.') || !!p.src?.startsWith('stage2.');
+          return !lowerExternalNow || !/^(hip|knee|foot|ankle|spine|neck|shoulder)_/.test(nm) || !!p.src?.startsWith('lowerCommand') || !!p.src?.startsWith('stage1.') || !!p.src?.startsWith('stage2.');
         });
       // Rise owner is an explicit per-World mask (session) consumed by Control,
       // Drive and Executor. Do not infer it from handoff/CMD globals; those are
@@ -671,7 +620,6 @@ export class ControlModule {
       const proposals = proposalsRaw.filter((p) => {
         const d = this.world.body.dofs[p.dof];
         if (!d) return true;
-        if (squatRiseMode && (p.src === 'supportClean' || p.src === 'supportClean.arm') && /^(spine|neck)/.test(d.name)) return false;
         if (!riseOwnedNow || riseSession!.ownedMask[p.dof] !== 1) return true;
         const src = p.src ?? '';
         return src.startsWith('stage1.') || src.startsWith('stage2.');

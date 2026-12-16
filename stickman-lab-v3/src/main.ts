@@ -528,6 +528,7 @@ async function boot(): Promise<void> {
 
   // ── 动作按钮 → 动作层（独立系统）──
   const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('#actions button'));
+  const squatButton = buttons.find((b) => b.dataset.act === 'squat') ?? null;
   const pairBtn = buttons.find((b) => b.dataset.act === 'pairpause');
   if (pairBtn) pairBtn.textContent = `驱动层：${__ENV.SQC_PASSIVE_MODE === '1' ? '被动刚度' : 'pairPD'}`;
   const setActive = (btn?: HTMLButtonElement | null): void => {
@@ -1207,7 +1208,10 @@ ${jointDump().join('\n')}`;
         } else if (squatRt) {
           squatRt.step();
           court = squatRt.court;
-          if (squatRt.finished) squatRt = null;
+          if (squatRt.finished) {
+            squatRt = null;
+            if (squatButton?.classList.contains('active')) setActive(null);
+          }
         } else {
           if ((globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE !== 1) {
             supportClean(stepCtx, 'r'); supportClean(stepCtx, 'l');
@@ -1232,7 +1236,10 @@ ${jointDump().join('\n')}`;
         } else if (squatRt) {
           squatRt.step();
           court = squatRt.court;
-          if (squatRt.finished) squatRt = null;
+          if (squatRt.finished) {
+            squatRt = null;
+            if (squatButton?.classList.contains('active')) setActive(null);
+          }
         } else {
           if ((globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE !== 1) {
             supportClean(stepCtx, 'r'); supportClean(stepCtx, 'l');
