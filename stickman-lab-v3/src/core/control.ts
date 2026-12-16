@@ -34,7 +34,6 @@ import { JointLimitConstraint } from './constraints/jointLimit';
 import { HipLateralConstraint } from './constraints/hipLateral';
 import { PredictionLayer } from './prediction/predictionLayer';
 import type { LowerBodyCommand } from './command/lowerBody';
-import { StandCommand } from './command/standCommand';
 import { StandServoCommand } from './standServo/standCommand';
 import { updateStage0 } from './servo/stage0Frame';
 import { SquatDownCommand } from './command/squatDownCommand';
@@ -105,7 +104,7 @@ export class ControlModule {
   private readonly squatRiseCommand: SquatRiseCommand;
   private readonly riseCommand: RiseCommand;
   private readonly squatCommand: SquatCommand;
-  private readonly standCommand: StandCommand | StandServoCommand;
+  private readonly standCommand: StandServoCommand;
   private readonly bounce: BounceServo;
   private prevSquatDownMode = false;
   private prevSquatRiseMode = false;
@@ -145,8 +144,7 @@ export class ControlModule {
     this.constraints.add(new JointLimitConstraint());
     this.constraints.add(new HipLateralConstraint());
     this.prediction = new PredictionLayer();
-    const useStandV2 = String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).SQC_STAND_V2 ?? '1') !== '0';
-    this.standCommand = useStandV2 ? new StandServoCommand(world.body.dofs.length) : new StandCommand(world.body.dofs.length);
+    this.standCommand = new StandServoCommand(world.body.dofs.length);
     this.bounce = new BounceServo(world.body.dofs.length);
     this.lowerCommand = this.standCommand;
     this.squatDownCommand = new SquatDownCommand(world.body.dofs.length);
@@ -202,6 +200,10 @@ export class ControlModule {
     endRiseSession(this.world);
     delete (globalThis as { __SQR_RISE_STAND_REQUEST?: unknown }).__SQR_RISE_STAND_REQUEST;
     (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE = 0;
+    (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE = 0;
+    delete (globalThis as { __SQC_STAND_V2?: unknown }).__SQC_STAND_V2;
+    delete (globalThis as { __SQC_STAND_STAGE1?: unknown }).__SQC_STAND_STAGE1;
+    delete (globalThis as { __SQC_STAND_STAGE2?: unknown }).__SQC_STAND_STAGE2;
     this.actions.abort();
     this.actions.idleEnabled = false;
     this.manual.clear();
@@ -364,8 +366,11 @@ export class ControlModule {
       rb.setLinearDamping(1.5); rb.setAngularDamping(2);
     }
     {
-      const a = this.footAnkle.step(this.world);
-      if (baseState() !== 'squat') proposeFootPosture(this.world, a, 'lowerCommand.ankleComp');
+      const standV2Pre = (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE === 1;
+      if (!standV2Pre) {
+        const a = this.footAnkle.step(this.world);
+        if (baseState() !== 'squat') proposeFootPosture(this.world, a, 'lowerCommand.ankleComp');
+      }
     }
     const lowerRequested = String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).V3_LOWER_CMD ?? '1') === '1';
     let actionUsesLower = false;
@@ -422,7 +427,7 @@ export class ControlModule {
       // silently route back to the old squatRiseCommand/servo path.
       const useNewRise = true;
       const cmd = squatRiseMode ? this.riseCommand : squatDownMode ? this.squatDownCommand : squatMode ? this.squatCommand : this.lowerCommand;
-      const standV2Owned = cmd === this.standCommand && this.standCommand instanceof StandServoCommand;
+      const standV2Owned = cmd === this.standCommand;
       const stage0ForStand = standV2Owned ? updateStage0(this.world, this) : undefined;
       (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE = standV2Owned ? 1 : 0;
       const out = cmd.step({ world: this.world, sensors: this.sensors, dt, upperOnly, setComTarget: (x, z) => this.warner.setComTarget(x, z), supportClean: (side) => supportClean({ sensors: this.sensors, bal: this.warner, body: this.world.body, world: this.world }, side), stage0: stage0ForStand });
@@ -586,7 +591,7 @@ export class ControlModule {
     // ⑥.5 柔性足独立层（★ 2026-10-16 用户定调："柔性足独立、自主抓地——它的存在目的就是抓地，
     //     不吃动作指令"）。引擎马达通道（arch/mfoot），架构上独立于三层（收不了力矩）。
     //     常态抓地：四向 CoP + 足弓；comTarget 跟随回正力目标。
-    const standV2PadSkip = (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE === 1 && String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).SQC_STAND_V2_KEEP_PAD ?? '0') !== '1';
+    const standV2PadSkip = (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE === 1;
     if (this.padEnabled && !standV2PadSkip) {
       this.pad.enabled = true;
       this.pad.auto = true;
@@ -623,10 +628,9 @@ export class ControlModule {
       const activeWriters = squatMode ? (squatRiseMode ? RISE_SUPPORT_WRITERS : SQUAT_WRITERS) : null;
       (globalThis as { __SQC_CONTROL_BUS?: unknown }).__SQC_CONTROL_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length, stage1: PROPOSALS.filter((p) => (p.src ?? '').startsWith('stage1.')).length };
       const standV2ActiveFlag = (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE === 1;
-      const standV2KeepFoot = String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).SQC_STAND_V2_KEEP_FOOT ?? '0') === '1';
       const proposalsRaw = bounceActive ? [] : (activeWriters
         ? PROPOSALS.filter((p) => activeWriters.has(p.src))
-        : PROPOSALS).filter((p) => !(standV2ActiveFlag && !standV2KeepFoot && p.src === 'lowerCommand.ankleComp')).filter((p) => {
+        : PROPOSALS).filter((p) => !(standV2ActiveFlag && p.src === 'lowerCommand.ankleComp')).filter((p) => {
           const nm = this.world.body.dofs[p.dof]?.name ?? '';
           if (standV2ActiveFlag && /^(spine\d*|neck)$/.test(nm) && p.src !== 'actions' && !(p.src ?? '').startsWith('manual')) return false;
           return !lowerExternalNow || !/^(hip|knee|foot|ankle|spine|neck|shoulder)_/.test(nm) || !!p.src?.startsWith('lowerCommand') || (squatRiseMode && !!p.src?.startsWith('supportClean')) || !!p.src?.startsWith('stage1.') || !!p.src?.startsWith('stage2.');

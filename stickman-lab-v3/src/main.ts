@@ -1209,7 +1209,9 @@ ${jointDump().join('\n')}`;
           court = squatRt.court;
           if (squatRt.finished) squatRt = null;
         } else {
-          supportClean(stepCtx, 'r'); supportClean(stepCtx, 'l');
+          if ((globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE !== 1) {
+            supportClean(stepCtx, 'r'); supportClean(stepCtx, 'l');
+          }
           sim.advance(1); physFrames++;
           if (court) squatFrame(sim, control, court);
         }
@@ -1232,7 +1234,9 @@ ${jointDump().join('\n')}`;
           court = squatRt.court;
           if (squatRt.finished) squatRt = null;
         } else {
-          supportClean(stepCtx, 'r'); supportClean(stepCtx, 'l');
+          if ((globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE !== 1) {
+            supportClean(stepCtx, 'r'); supportClean(stepCtx, 'l');
+          }
           if (posePreview) { const rb = sim.body.root(); rb.setLinvel({ x: 0, y: 0, z: 0 }, true); rb.setAngvel({ x: 0, y: 0, z: 0 }, true); }
           sim.advance(1); physFrames++;
           if (court) squatFrame(sim, control, court);

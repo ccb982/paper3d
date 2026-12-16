@@ -546,8 +546,7 @@ export class RiseCommand implements LowerBodyCommand {
     if (supportAllReady) this.handoffSupportT += ctx.dt; else this.handoffSupportT = 0;
     const supportHold = Math.max(0.02, Math.abs(num('SQC_RISE_HANDOFF_SUPPORT_HOLD', 0.06)));
     const poseReady = poseErr <= qTol;
-    const standV2On = String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).SQC_STAND_V2 ?? '1') !== '0';
-    const earlyHandoffP = Math.max(0, Math.min(0.9, Math.abs(num('SQC_RISE_EARLY_HANDOFF_P', standV2On ? 0.20 : 0))));
+    const earlyHandoffP = Math.max(0, Math.min(0.9, Math.abs(num('SQC_RISE_EARLY_HANDOFF_P', 0.20))));
     const tiltP = ctx.sensors.torsoTilt[0] ?? 0;
     const tiltR = ctx.sensors.torsoTilt[1] ?? 0;
     const handoffPostureOk = Math.abs(tiltP) < Math.abs(num('SQC_RISE_HANDOFF_PITCH_MAX', 1.1))
