@@ -540,7 +540,9 @@ export class RiseCommand implements LowerBodyCommand {
     const poseErr = Math.max(qErrOf('hip_l'), qErrOf('hip_r'), qErrOf('knee_l'), qErrOf('knee_r'));
     const supportReady = doneFzL >= fzMinDone && doneFzR >= fzMinDone;
     const poseReady = poseErr <= qTol;
-    const done = p <= 0.01 && supportReady && poseReady;
+    const standV2On = String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).SQC_STAND_V2 ?? '1') !== '0';
+    const earlyHandoffP = Math.max(0, Math.min(0.9, Math.abs(num('SQC_RISE_EARLY_HANDOFF_P', standV2On ? 0.35 : 0))));
+    const done = (p <= 0.01 || (earlyHandoffP > 0 && p <= earlyHandoffP)) && supportReady && poseReady;
     (globalThis as { __SQR_RISE_SETTLE?: unknown }).__SQR_RISE_SETTLE = {
       t: +ctx.world.clock.toFixed(3), p: +p.toFixed(3), done: done ? 1 : 0,
       poseErr: +poseErr.toFixed(3), qTol, fzL: +doneFzL.toFixed(0), fzR: +doneFzR.toFixed(0), fzMinDone: +fzMinDone.toFixed(0),

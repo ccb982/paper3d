@@ -1,5 +1,6 @@
 import type { World } from '../world';
 import type { Sensors } from '../sensors';
+import type { Stage0State } from '../servo/pipelineTypes';
 
 export interface LowerBodyContext {
   world: World;
@@ -8,6 +9,7 @@ export interface LowerBodyContext {
   supportClean?: (side: 'l' | 'r') => void;
   upperOnly?: boolean;
   setComTarget?: (x: number, z: number) => void;
+  stage0?: Stage0State;
 }
 
 export interface LowerBodyOutput {

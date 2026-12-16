@@ -14,7 +14,9 @@ export function computeLowerBodyPDTorques(w: World, out: LowerBodyOutput): Float
   // session is ended, so the stand command's upper qRef=0 PD must actually run;
   // otherwise the body stays folded forward like a zombie.
   const riseSessionActive = getRiseSession(w)?.active === true;
-  const skipStage1Owned = riseSessionActive && String(env.SQR_RISE_STAGE1_SKIP_DIRECT ?? '1') !== '0';
+  const bounceActive = (globalThis as { __SQC_BOUNCE_ACTIVE?: unknown }).__SQC_BOUNCE_ACTIVE === 1;
+  const standV2Active = (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE === 1;
+  const skipStage1Owned = !bounceActive && riseSessionActive && String(env.SQR_RISE_STAGE1_SKIP_DIRECT ?? '1') !== '0';
   for (let i = 0; i < w.body.dofs.length; i++) {
     const d = w.body.dofs[i]!;
     if (!isLower(d.name) && !/^(spine|neck|shoulder)_/.test(d.name) || d.engineMotor) continue;
@@ -22,7 +24,7 @@ export function computeLowerBodyPDTorques(w: World, out: LowerBodyOutput): Float
     // When Stage1 is the support owner, the RiseCommand direct PD must not write
     // hip/knee/ankle/spine again. Otherwise the QP command is overwritten one layer later.
     if (skipStage1Owned && d.axis === 2 && /^(hip|knee|foot|ankle|spine|neck)_/.test(d.name)) continue;
-    const worldFoot = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_ANKLE_WORLD ?? '1') === '1'
+    const worldFoot = !bounceActive && !standV2Active && String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_ANKLE_WORLD ?? '1') === '1'
       && baseState() === 'stand' && (globalThis as { __SQC_SQUAT_DOWN?: boolean }).__SQC_SQUAT_DOWN !== true && /^foot_/.test(d.name);
     if (worldFoot) continue;
     if (out.noPd?.has(i)) continue;

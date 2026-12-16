@@ -82,6 +82,11 @@ export function getFootAnchor(w: World, side: 'l' | 'r'): FootAnchor | null {
   return _anchors.get(w)?.get(side) ?? null;
 }
 
+export function resetFootAnchors(w: World): void {
+  _anchors.delete(w);
+  delete (globalThis as { __SQC_FOOT_ANCHOR?: unknown }).__SQC_FOOT_ANCHOR;
+}
+
 /** anchor.pos 是脚刚体位置；腿 IK 目标是踝点，先转换到 anchor.q 下的脚局部偏移。 */
 export function anchorAnklePos(a: FootAnchor): { x: number; y: number; z: number } {
   const dx = a.ref.ankle.x - a.pos.x;

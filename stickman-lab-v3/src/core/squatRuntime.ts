@@ -15,6 +15,7 @@ export interface SquatStepResult {
 
 export class SquatRuntime {
   court: CourtState | null = null;
+  finished = false;
   handoffT = -1;
   private pending = false;
   private armed = false;
@@ -34,6 +35,7 @@ export class SquatRuntime {
   start(): void {
     const { world: w, control: ctl } = this;
     this.court = null;
+    this.finished = false;
     this.handoffT = -1;
     this.pending = true;
     this.armed = false;
@@ -89,6 +91,17 @@ export class SquatRuntime {
     const { world: w, control: ctl } = this;
     const handoffBefore = this.handoffT;
     freezeUpperStep(w.body as never, ctl.warner.manual as never);
+    const bouncePre = (globalThis as { __SQC_BOUNCE_ACTIVE?: unknown }).__SQC_BOUNCE_ACTIVE === 1;
+    if (bouncePre) {
+      w.advance(1);
+      if ((globalThis as { __SQC_FORCE_STAND?: unknown }).__SQC_FORCE_STAND === 1) {
+        this.court = null;
+        this.autoRise = false;
+        this.finished = true;
+        delete (globalThis as { __SQC_FORCE_STAND?: unknown }).__SQC_FORCE_STAND;
+      }
+      return { court: null, handoff: false, handoffT: this.handoffT };
+    }
     // 起立初期就是蹲下伺服：supportClean 全程继续托住。
     {
       const riseCmd = (globalThis as { __SQC_RISE_CMD?: { done?: number } }).__SQC_RISE_CMD;
@@ -98,10 +111,20 @@ export class SquatRuntime {
       }
     }
     w.advance(1);
-    if (this.autoRise && this.court) {
+    if ((globalThis as { __SQC_FORCE_STAND?: unknown }).__SQC_FORCE_STAND === 1) {
+      this.court = null;
+      this.autoRise = false;
+      this.finished = true;
+      delete (globalThis as { __SQC_FORCE_STAND?: unknown }).__SQC_FORCE_STAND;
+    }
+    const bounceNow = (globalThis as { __SQC_BOUNCE_ACTIVE?: unknown }).__SQC_BOUNCE_ACTIVE === 1;
+    if (!bounceNow && this.autoRise && this.court) {
       const riseCmd = (globalThis as { __SQC_RISE_CMD?: { done?: number } }).__SQC_RISE_CMD;
       // 起立完成前 court 不释放：初期起立就是蹲下伺服。
-      if (riseCmd?.done === 1) this.court = null;
+      if (riseCmd?.done === 1) {
+        this.court = null;
+        this.finished = true;
+      }
     }
     this.maybeHandoff();
     if (this.court?.released && this.squatHoldT < 0) this.squatHoldT = w.clock;
@@ -226,7 +249,7 @@ export class SquatRuntime {
     const riseActive = (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE === 1
       || !!((globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD)
       || !!((globalThis as { __SQC_RISE_HANDOFF?: unknown }).__SQC_RISE_HANDOFF);
-    if (this.court && !riseActive) squatFrame(w, ctl, this.court);
+    if (this.court && !riseActive && !bounceNow) squatFrame(w, ctl, this.court);
     (globalThis as { __SQC_RUNTIME_SERVO_GATE?: unknown }).__SQC_RUNTIME_SERVO_GATE = {
       t: +w.clock.toFixed(3), riseActive: riseActive ? 1 : 0,
     };

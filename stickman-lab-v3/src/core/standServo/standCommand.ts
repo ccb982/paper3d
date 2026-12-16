@@ -1,0 +1,105 @@
+import type { LowerBodyCommand, LowerBodyContext, LowerBodyOutput } from '../command/lowerBody';
+import type { Stage0State } from '../servo/pipelineTypes';
+import { solveStandStage1 } from './standStage1';
+import { buildStandStage2 } from './standStage2';
+
+/**
+ * New standing pipeline command:
+ *   Stage0 contact/support (read-only, supplied by Control)
+ *   -> Stage1 gravity/support wrench -> leg ID feedforward
+ *   -> Stage2 posture targets/PD
+ *   -> Control's single FinalPD/Executor output.
+ */
+export class StandServoCommand implements LowerBodyCommand {
+  readonly id = 'stand' as const;
+  private entryQ: Float64Array | null = null;
+  private elapsed = 0;
+  private readonly tauGravity: Float64Array;
+  private readonly ff: Float64Array;
+  private readonly qRef: Float64Array;
+  private readonly kp: Float64Array;
+  private readonly kd: Float64Array;
+
+  constructor(private readonly n: number) {
+    this.tauGravity = new Float64Array(n);
+    this.ff = new Float64Array(n);
+    this.qRef = new Float64Array(n);
+    this.kp = new Float64Array(n);
+    this.kd = new Float64Array(n);
+  }
+
+  reset(): void {
+    this.entryQ = null;
+    this.elapsed = 0;
+    this.tauGravity.fill(0);
+    this.ff.fill(0);
+    this.qRef.fill(0);
+    this.kp.fill(Number.NaN);
+    this.kd.fill(Number.NaN);
+  }
+
+  step(ctx: LowerBodyContext): LowerBodyOutput {
+    const body = ctx.world.body;
+    const dt = Math.max(1e-5, ctx.dt);
+    if (!this.entryQ) {
+      this.entryQ = new Float64Array(this.n);
+      for (let i = 0; i < this.n; i++) this.entryQ[i] = body.dofs[i]?.angle ?? 0;
+      this.elapsed = 0;
+    }
+    this.elapsed += dt;
+
+    const st0 = ctx.stage0 ?? (globalThis as { __SQC_STAGE0?: Stage0State }).__SQC_STAGE0;
+    const s2 = buildStandStage2(ctx.world, this.entryQ, this.elapsed, dt, ctx.upperOnly === true);
+    this.qRef.set(s2.qRef);
+    this.kp.set(s2.kp);
+    this.kd.set(s2.kd);
+    this.tauGravity.fill(0);
+    this.ff.fill(0);
+
+    let support: LowerBodyOutput['support'] = 'none';
+    if (st0) {
+      const s1 = solveStandStage1(ctx.world, st0, dt);
+      this.ff.set(s1.tau);
+      support = s1.support;
+      if (ctx.upperOnly) {
+        for (let i = 0; i < this.n; i++) {
+          const d = body.dofs[i]!;
+          if (/^(spine|neck)_/.test(d.name)) this.ff[i] = 0;
+        }
+      }
+    } else {
+      body.gravityComp(this.tauGravity, -9.81);
+    }
+
+    const legDbg: Record<string, unknown> = {};
+    for (const n of ['hip_l', 'knee_l', 'foot_l', 'hip_r', 'knee_r', 'foot_r']) {
+      const i = body.dofByName(n, 2);
+      if (i < 0) continue;
+      const d = body.dofs[i]!;
+      const kp = Number.isFinite(this.kp[i]) ? this.kp[i]! : (0.5 * d.tauMax) / Math.max(0.3, Math.max(Math.abs(d.min), Math.abs(d.max)));
+      const kd = Number.isFinite(this.kd[i]) ? this.kd[i]! : 0.05 * d.tauMax;
+      legDbg[n] = {
+        q: +d.angle.toFixed(3), qRef: +this.qRef[i]!.toFixed(3), v: +d.vel.toFixed(2),
+        kp: +kp.toFixed(1), kd: +kd.toFixed(1), ff: +this.ff[i]!.toFixed(1),
+        tau: +(kp * (this.qRef[i]! - d.angle) - kd * d.vel + this.ff[i]!).toFixed(1),
+      };
+    }
+    (globalThis as { __SQC_STAND_V2?: unknown }).__SQC_STAND_V2 = {
+      t: +ctx.world.clock.toFixed(3),
+      mode: 'standV2',
+      support,
+      elapsed: +this.elapsed.toFixed(3),
+      hasStage0: !!st0,
+      legs: legDbg,
+    };
+    return {
+      qRef: this.qRef,
+      tauGravity: this.tauGravity,
+      ff: this.ff,
+      support,
+      mode: 'standV2',
+      kp: this.kp,
+      kd: this.kd,
+    };
+  }
+}

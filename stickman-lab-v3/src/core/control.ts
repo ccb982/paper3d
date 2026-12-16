@@ -35,6 +35,8 @@ import { HipLateralConstraint } from './constraints/hipLateral';
 import { PredictionLayer } from './prediction/predictionLayer';
 import type { LowerBodyCommand } from './command/lowerBody';
 import { StandCommand } from './command/standCommand';
+import { StandServoCommand } from './standServo/standCommand';
+import { updateStage0 } from './servo/stage0Frame';
 import { SquatDownCommand } from './command/squatDownCommand';
 import { SquatRiseCommand } from './command/squatRiseCommand';
 import { RiseCommand } from './command/riseCommand';
@@ -49,9 +51,16 @@ import { applyFootGripRoll } from './servo/footGripRoll';
 import { applyFootGripPitch } from './servo/footGripPitch';
 import { supportClean } from './servo/supportClean';
 import { setMuscleImpedance, getMuscleImpedance, clearMuscleImpedance, type MuscleImpedanceCmd } from './servo/muscleImpedance';
+import { BounceServo } from './command/bounceServo';
 import { captureStepReceipt, getPreviousStepReceipt } from './riseServo/stepReceipt';
 import { getRiseSession, endRiseSession } from './riseServo/riseSession';
 import { adjudicateRiseFinal } from './riseServo/finalAdjudicate';
+import { resetFootSensor } from './servo/footContact';
+import { resetFootPoseRefs } from './servo/stage0';
+import { resetFootAnchors } from './servo/footGrip';
+import { resetAnklePosture } from './servo/anklePosture';
+import { resetFootLateral } from './servo/supportReg';
+import { resetFzBudget } from './servo/fzBudget';
 
 export interface ControlOptions {
   comKp: number;
@@ -96,7 +105,8 @@ export class ControlModule {
   private readonly squatRiseCommand: SquatRiseCommand;
   private readonly riseCommand: RiseCommand;
   private readonly squatCommand: SquatCommand;
-  private readonly standCommand: StandCommand;
+  private readonly standCommand: StandCommand | StandServoCommand;
+  private readonly bounce: BounceServo;
   private prevSquatDownMode = false;
   private prevSquatRiseMode = false;
   private riseBlend = 0;
@@ -135,7 +145,9 @@ export class ControlModule {
     this.constraints.add(new JointLimitConstraint());
     this.constraints.add(new HipLateralConstraint());
     this.prediction = new PredictionLayer();
-    this.standCommand = new StandCommand(world.body.dofs.length);
+    const useStandV2 = String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).SQC_STAND_V2 ?? '1') !== '0';
+    this.standCommand = useStandV2 ? new StandServoCommand(world.body.dofs.length) : new StandCommand(world.body.dofs.length);
+    this.bounce = new BounceServo(world.body.dofs.length);
     this.lowerCommand = this.standCommand;
     this.squatDownCommand = new SquatDownCommand(world.body.dofs.length);
     this.squatRiseCommand = new SquatRiseCommand(world.body.dofs.length);
@@ -143,6 +155,44 @@ export class ControlModule {
     this.squatCommand = new SquatCommand(world.body.dofs.length);
   }
 
+
+  private handoverBounceToStand(): void {
+    this.restoreDefaultStand();
+    (globalThis as { __SQC_FORCE_STAND?: unknown }).__SQC_FORCE_STAND = 1;
+  }
+
+  /** Return exactly to the page-load default standing state (new Stand pipeline). */
+  private restoreDefaultStand(): void {
+    this.world.switchPoseState('stand');
+    this.resetCourt();
+    this.lowerCommand = this.standCommand;
+    this.standCommand.reset();
+    this.squatCommand.reset();
+    this.actions.status.t = 0;
+    this.actions.status.phase = null;
+    this.actions.idleEnabled = true;
+    resetFootSensor(this.world);
+    resetFootPoseRefs(this.world);
+    resetFootAnchors(this.world);
+    resetAnklePosture(this.world);
+    resetFootLateral();
+    resetFzBudget(this.world);
+    const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env;
+    if (env) {
+      delete env.SQC_AUTO_RISE_ENABLE;
+      delete env.SQC_RISE_HOLD_T;
+    }
+    const g = globalThis as Record<string, unknown>;
+    const keep = new Set([
+      '__SQC_PROBE', '__SQC_MAIN_READY', '__SQC_FRAME_COUNT', '__SQC_LAST_FRAME_AT',
+      '__SQC_WEB_SEED', '__SQC_IS_SEEDED', '__SQC_RISE_WORLD',
+    ]);
+    for (const k of Object.keys(g)) {
+      if (!/^__(SQC|SQR)_/.test(k)) continue;
+      if (keep.has(k)) continue;
+      delete g[k];
+    }
+  }
 
   /** 法庭重开：清控制器/执行器跨局残留。 */
   resetCourt(): void {
@@ -164,10 +214,15 @@ export class ControlModule {
     this.constraints.reset();
     this.prediction.reset();
     this.lowerCommand.reset();
+    this.standCommand.reset();
+    this.squatCommand.reset();
     this.squatDownCommand.reset();
     this.squatRiseCommand.reset();
     this.riseCommand.reset();
     this.kneeGuard.reset();
+    this.bounce.reset();
+    delete (globalThis as { __SQC_BOUNCE_ACTIVE?: unknown }).__SQC_BOUNCE_ACTIVE;
+    delete (globalThis as { __SQC_FORCE_STAND?: unknown }).__SQC_FORCE_STAND;
     this.ankleLpInit = false;
     clearMuscleImpedance(this.world.body);
     (globalThis as { __V3_FOOT0_PASSIVE?: boolean }).__V3_FOOT0_PASSIVE = false;
@@ -264,31 +319,7 @@ export class ControlModule {
       if (req && sess && sess.id === req.sessionId && sess.phase === 'done') {
         const rec = getPreviousStepReceipt(this.world);
         if (rec && rec.stamp.stepId === req.stepId) {
-          this.world.switchPoseState('stand');
-          endRiseSession(this.world);
-          delete (globalThis as { __SQR_RISE_STAND_REQUEST?: unknown }).__SQR_RISE_STAND_REQUEST;
-          // Truly return to the initial stand servo state: drop rise/Stage1/
-          // Stage0/foot-anchor globals so post-rise stand foot control returns
-          // to FootAnkleModule/StandCommand instead of targeting the stale
-          // deep-squat anchor or skipping foot2 because __SQC_STAGE1 survived.
-          const g = globalThis as Record<string, unknown>;
-          for (const k of [
-            '__SQC_RISE_CMD', '__SQC_RISE_HANDOFF', '__SQC_RISE_ACTIVE', '__SQC_RISE_GATE',
-            '__SQC_RISE_MODE', '__SQC_RISE_TRAIL', '__SQC_RISE_SUPPORT', '__SQC_RISE_WAIT',
-            '__SQC_AUTO_RISE', '__SQR_RISE_REF', '__SQR_RISE_STAND_REQUEST',
-            '__SQC_USE_STAGE1', '__SQC_STAGE0', '__SQC_STAGE1', '__SQC_STAGE1_CMD',
-            '__SQC_STAGE1_OUT', '__SQC_STAGE1_EXT', '__SQC_STAGE1_FINALS',
-            '__SQC_STAGE1_DYNAMIC', '__SQC_STAGE1_CONSTRAINT', '__SQC_STAGE1_HOLD',
-            '__SQC_STAGE1_GATE', '__SQC_STAGE1_COP_TRACE', '__SQC_STAGE1_COP_SRC',
-            '__SQC_STAGE1_COPZ_SAFE', '__SQC_STAGE1_COPZ_ALLOC', '__SQC_STAGE1_DEMAND',
-            '__SQC_STAGE1_MODAL', '__SQC_STAGE1_PRESSURE', '__SQC_STAGE1_LEGACY',
-            '__SQC_STAGE1_FULL_DEBUG', '__SQC_STAGE1_POSE_GUARD',
-            '__SQC_STAGE2_STATE', '__SQC_STAGE2_HIP_LEVEL', '__SQC_HIP_BALANCE',
-            '__SQC_SUPPORT_SOLVE', '__SQC_SUPPORT_BUDGET',
-            '__SQC_FOOT_ANCHOR', '__SQC_ANKLE_PD', '__SQC_ANKLE_POSTURE', '__SQC_ANKLE_IK',
-            '__SQC_ANKLE_COP_FB', '__SQC_FOOT_POSTURE', '__SQC_FOOT_CONTACT', '__SQC_CWC_V2',
-            '__SQC_PD_COMMAND', '__SQC_PD_SPLIT',
-          ]) delete g[k];
+          this.restoreDefaultStand();
         }
       }
     }
@@ -299,6 +330,16 @@ export class ControlModule {
     applyWobblingMass(this.world);
     sampleAccObserver(this.world);
     sampleJointEkf(this.world);
+    let bounceEvent: 'none' | 'enter' | 'handoff' | 'release' = this.bounce.update(this.world, this.sensors, dt);
+    if (bounceEvent === 'handoff') {
+      this.handoverBounceToStand();
+      bounceEvent = 'none';
+    } else if (bounceEvent === 'release') {
+      this.bounce.reset();
+      bounceEvent = 'none';
+    }
+    const bounceActive = bounceEvent === 'enter' || this.bounce.active;
+    (globalThis as { __SQC_BOUNCE_ACTIVE?: unknown }).__SQC_BOUNCE_ACTIVE = bounceActive ? 1 : 0;
     for (const side of ['l','r'] as const) {
       const setD = (key: string, lin: number, ang: number): void => {
         const bi = this.world.body.indexByKey.get(key);
@@ -371,15 +412,19 @@ export class ControlModule {
     this.prevSquatDownMode = squatDownMode;
     this.prevSquatRiseMode = squatRiseMode;
     this.prevSquatMode = squatMode;
-    const commandActive = lowerExternal || squatDownMode || squatRiseMode || squatMode;
+    const commandActive = !bounceActive && (lowerExternal || squatDownMode || squatRiseMode || squatMode);
     (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD = commandActive;
+    if (!commandActive) (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE = 0;
     if (commandActive) {
       const riseEnv = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
       // User design: rise has exactly one command class. Do not let an env flag
       // silently route back to the old squatRiseCommand/servo path.
       const useNewRise = true;
       const cmd = squatRiseMode ? this.riseCommand : squatDownMode ? this.squatDownCommand : squatMode ? this.squatCommand : this.lowerCommand;
-      const out = cmd.step({ world: this.world, sensors: this.sensors, dt, upperOnly, setComTarget: (x, z) => this.warner.setComTarget(x, z), supportClean: (side) => supportClean({ sensors: this.sensors, bal: this.warner, body: this.world.body, world: this.world }, side) });
+      const standV2Owned = cmd === this.standCommand && this.standCommand instanceof StandServoCommand;
+      const stage0ForStand = standV2Owned ? updateStage0(this.world, this) : undefined;
+      (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE = standV2Owned ? 1 : 0;
+      const out = cmd.step({ world: this.world, sensors: this.sensors, dt, upperOnly, setComTarget: (x, z) => this.warner.setComTarget(x, z), supportClean: (side) => supportClean({ sensors: this.sensors, bal: this.warner, body: this.world.body, world: this.world }, side), stage0: stage0ForStand });
       if (out.delegate) (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD = false;
       else if (squatRiseMode) {
         if (useNewRise) {
@@ -435,6 +480,13 @@ export class ControlModule {
         const tr = g.__SQC_CMD_PD_TRAIL ?? (g.__SQC_CMD_PD_TRAIL = []);
         tr.push(rec); if (tr.length > 60000) tr.shift();
       }
+    }
+    if (bounceActive) {
+      const out = this.bounce.build(this.world, this.sensors, dt);
+      applyLowerBodyPDDirect(this.world, out);
+      (globalThis as { __SQC_BOUNCE_OUT?: unknown }).__SQC_BOUNCE_OUT = {
+        t: +this.world.clock.toFixed(3), phase: this.bounce.phase, mode: out.mode,
+      };
     }
     // ①.05 踝侧向被动刚度：蹲下/蹲姿期间常开（脚抓地后的骨性止挡）
     if (squatDownMode || squatRiseMode || squatMode) this.applyAnkleLateralPassive(dt);
@@ -533,7 +585,8 @@ export class ControlModule {
     // ⑥.5 柔性足独立层（★ 2026-10-16 用户定调："柔性足独立、自主抓地——它的存在目的就是抓地，
     //     不吃动作指令"）。引擎马达通道（arch/mfoot），架构上独立于三层（收不了力矩）。
     //     常态抓地：四向 CoP + 足弓；comTarget 跟随回正力目标。
-    if (this.padEnabled) {
+    const standV2PadSkip = (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE === 1 && String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).SQC_STAND_V2_KEEP_PAD ?? '0') !== '1';
+    if (this.padEnabled && !standV2PadSkip) {
       this.pad.enabled = true;
       this.pad.auto = true;
       this.pad.comTargetX = this.warner.getComTarget().x;
@@ -568,14 +621,16 @@ export class ControlModule {
       const lowerExternalNow = (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD === true;
       const activeWriters = squatMode ? (squatRiseMode ? RISE_SUPPORT_WRITERS : SQUAT_WRITERS) : null;
       (globalThis as { __SQC_CONTROL_BUS?: unknown }).__SQC_CONTROL_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length, stage1: PROPOSALS.filter((p) => (p.src ?? '').startsWith('stage1.')).length };
-      const proposalsRaw = (activeWriters
+      const standV2ActiveFlag = (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE === 1;
+      const standV2KeepFoot = String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).SQC_STAND_V2_KEEP_FOOT ?? '0') === '1';
+      const proposalsRaw = bounceActive ? [] : (activeWriters
         ? PROPOSALS.filter((p) => activeWriters.has(p.src))
-        : PROPOSALS).filter((p) => !lowerExternalNow || !/^(hip|knee|foot|ankle|spine|neck|shoulder)_/.test(this.world.body.dofs[p.dof]?.name ?? '') || !!p.src?.startsWith('lowerCommand') || (squatRiseMode && !!p.src?.startsWith('supportClean')) || !!p.src?.startsWith('stage1.') || !!p.src?.startsWith('stage2.'));
+        : PROPOSALS).filter((p) => !(standV2ActiveFlag && !standV2KeepFoot && p.src === 'lowerCommand.ankleComp')).filter((p) => !lowerExternalNow || !/^(hip|knee|foot|ankle|spine|neck|shoulder)_/.test(this.world.body.dofs[p.dof]?.name ?? '') || !!p.src?.startsWith('lowerCommand') || (squatRiseMode && !!p.src?.startsWith('supportClean')) || !!p.src?.startsWith('stage1.') || !!p.src?.startsWith('stage2.'));
       // Rise owner is an explicit per-World mask (session) consumed by Control,
       // Drive and Executor. Do not infer it from handoff/CMD globals; those are
       // sticky and used to keep old squat writers alive one frame behind.
       const riseSession = getRiseSession(this.world);
-      const riseOwnedNow = !!riseSession?.active;
+      const riseOwnedNow = !bounceActive && !!riseSession?.active;
       const traceCtl = (globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE ?? ((globalThis as { __SQC_TRACE?: Array<Record<string, unknown>> }).__SQC_TRACE = []);
       const proposals = proposalsRaw.filter((p) => {
         const d = this.world.body.dofs[p.dof];

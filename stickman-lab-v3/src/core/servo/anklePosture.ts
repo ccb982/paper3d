@@ -43,6 +43,11 @@ const num = (k: string, d: number): number => {
 };
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
+export function resetAnklePosture(w: World): void {
+  _hold.delete(w);
+  _cache.delete(w);
+}
+
 export function getAnklePosture(w: World, st: Stage0State, side: 'l' | 'r'): AnklePosture {
   let cm = _cache.get(w);
   if (!cm) { cm = new Map(); _cache.set(w, cm); }

@@ -1207,6 +1207,7 @@ ${jointDump().join('\n')}`;
         } else if (squatRt) {
           squatRt.step();
           court = squatRt.court;
+          if (squatRt.finished) squatRt = null;
         } else {
           supportClean(stepCtx, 'r'); supportClean(stepCtx, 'l');
           sim.advance(1); physFrames++;
@@ -1229,6 +1230,7 @@ ${jointDump().join('\n')}`;
         } else if (squatRt) {
           squatRt.step();
           court = squatRt.court;
+          if (squatRt.finished) squatRt = null;
         } else {
           supportClean(stepCtx, 'r'); supportClean(stepCtx, 'l');
           if (posePreview) { const rb = sim.body.root(); rb.setLinvel({ x: 0, y: 0, z: 0 }, true); rb.setAngvel({ x: 0, y: 0, z: 0 }, true); }
