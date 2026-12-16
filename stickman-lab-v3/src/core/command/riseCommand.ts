@@ -46,6 +46,7 @@ export class RiseCommand implements LowerBodyCommand {
   private readonly q0: Float64Array;
   private q0Valid = false;
   private hipInRandom: number | null = null;
+  private handoffSupportT = 0;
 
   constructor(n: number) {
     this.qRef = new Float64Array(n);
@@ -70,6 +71,7 @@ export class RiseCommand implements LowerBodyCommand {
     this.footMidZ = 0;
     this.latLocked = false;
     this.hipInRandom = null;
+    this.handoffSupportT = 0;
     this.q0.fill(0);
     this.q0Valid = false;
     this.output = null;
@@ -539,10 +541,20 @@ export class RiseCommand implements LowerBodyCommand {
     };
     const poseErr = Math.max(qErrOf('hip_l'), qErrOf('hip_r'), qErrOf('knee_l'), qErrOf('knee_r'));
     const supportReady = doneFzL >= fzMinDone && doneFzR >= fzMinDone;
+    const handoffFeetContact = feet.length >= 2 && !!feet[0]?.contact && !!feet[1]?.contact;
+    const supportAllReady = supportReady && handoffFeetContact;
+    if (supportAllReady) this.handoffSupportT += ctx.dt; else this.handoffSupportT = 0;
+    const supportHold = Math.max(0.02, Math.abs(num('SQC_RISE_HANDOFF_SUPPORT_HOLD', 0.06)));
     const poseReady = poseErr <= qTol;
     const standV2On = String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).SQC_STAND_V2 ?? '1') !== '0';
-    const earlyHandoffP = Math.max(0, Math.min(0.9, Math.abs(num('SQC_RISE_EARLY_HANDOFF_P', standV2On ? 0.35 : 0))));
-    const done = (p <= 0.01 || (earlyHandoffP > 0 && p <= earlyHandoffP)) && supportReady && poseReady;
+    const earlyHandoffP = Math.max(0, Math.min(0.9, Math.abs(num('SQC_RISE_EARLY_HANDOFF_P', standV2On ? 0.20 : 0))));
+    const tiltP = ctx.sensors.torsoTilt[0] ?? 0;
+    const tiltR = ctx.sensors.torsoTilt[1] ?? 0;
+    const handoffPostureOk = Math.abs(tiltP) < Math.abs(num('SQC_RISE_HANDOFF_PITCH_MAX', 1.1))
+      && Math.abs(tiltR) < Math.abs(num('SQC_RISE_HANDOFF_ROLL_MAX', 0.6));
+    const doneFinal = p <= 0.01 && supportReady && poseReady;
+    const doneEarly = earlyHandoffP > 0 && p <= earlyHandoffP && supportAllReady && this.handoffSupportT >= supportHold && poseReady && handoffPostureOk;
+    const done = doneFinal || doneEarly;
     (globalThis as { __SQR_RISE_SETTLE?: unknown }).__SQR_RISE_SETTLE = {
       t: +ctx.world.clock.toFixed(3), p: +p.toFixed(3), done: done ? 1 : 0,
       poseErr: +poseErr.toFixed(3), qTol, fzL: +doneFzL.toFixed(0), fzR: +doneFzR.toFixed(0), fzMinDone: +fzMinDone.toFixed(0),

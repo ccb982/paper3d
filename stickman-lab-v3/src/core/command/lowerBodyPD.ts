@@ -4,6 +4,7 @@ import { baseState } from '../servo/baseTable';
 import { getRiseSession } from '../riseServo/riseSession';
 
 const isLower = (name: string): boolean => /^(hip|knee|foot|ankle)_/.test(name);
+const isTrunk = (name: string): boolean => /^(spine\d*|neck)$/.test(name);
 
 export function computeLowerBodyPDTorques(w: World, out: LowerBodyOutput): Float64Array {
   const result = new Float64Array(w.body.dofs.length);
@@ -19,11 +20,11 @@ export function computeLowerBodyPDTorques(w: World, out: LowerBodyOutput): Float
   const skipStage1Owned = !bounceActive && riseSessionActive && String(env.SQR_RISE_STAGE1_SKIP_DIRECT ?? '1') !== '0';
   for (let i = 0; i < w.body.dofs.length; i++) {
     const d = w.body.dofs[i]!;
-    if (!isLower(d.name) && !/^(spine|neck|shoulder)_/.test(d.name) || d.engineMotor) continue;
+    if ((!isLower(d.name) && !isTrunk(d.name)) || d.engineMotor) continue;
     if (d.engineMotor) continue;
     // When Stage1 is the support owner, the RiseCommand direct PD must not write
     // hip/knee/ankle/spine again. Otherwise the QP command is overwritten one layer later.
-    if (skipStage1Owned && d.axis === 2 && /^(hip|knee|foot|ankle|spine|neck)_/.test(d.name)) continue;
+    if (skipStage1Owned && d.axis === 2 && (isLower(d.name) || isTrunk(d.name))) continue;
     const worldFoot = !bounceActive && !standV2Active && String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_ANKLE_WORLD ?? '1') === '1'
       && baseState() === 'stand' && (globalThis as { __SQC_SQUAT_DOWN?: boolean }).__SQC_SQUAT_DOWN !== true && /^foot_/.test(d.name);
     if (worldFoot) continue;

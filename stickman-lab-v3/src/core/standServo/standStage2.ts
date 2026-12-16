@@ -41,7 +41,7 @@ export function buildStandStage2(
     const d = body.dofs[i]!;
     qRef[i] = d.angle;
     const ownLower = /^(hip|knee|foot|ankle)_/.test(d.name);
-    const ownSpine = /^(spine|neck)_/.test(d.name);
+    const ownSpine = /^(spine\d*|neck)$/.test(d.name);
     if (!ownLower && !ownSpine) continue;
 
     if (ownSpine) {
@@ -55,10 +55,10 @@ export function buildStandStage2(
       const target = base !== undefined && Number.isFinite(base) ? base : d.angle;
       qRef[i] = entryQ ? entryQ[i]! + (target - entryQ[i]!) * u : target;
       const inertia = Math.max(1e-6, Number((d as unknown as { inertiaLow?: number }).inertiaLow ?? d.inertia ?? 0.05));
-      const kpWant = Math.abs(num('SQC_STAND_V2_SPINE_KP', 120));
-      const kdWant = Math.abs(num('SQC_STAND_V2_SPINE_KD', 45));
+      const kpWant = Math.abs(num('SQC_STAND_V2_SPINE_KP', 140));
+      const kdWant = Math.abs(num('SQC_STAND_V2_SPINE_KD', 10));
       kp[i] = Math.min(kpWant, Math.max(1e-4, 0.18 * inertia / (dtSafe * dtSafe)));
-      kd[i] = Math.min(kdWant, Math.max(1e-4, 0.9 * inertia / dtSafe));
+      kd[i] = Math.min(kdWant, Math.max(1e-4, 0.35 * inertia / dtSafe));
       continue;
     }
 
@@ -87,6 +87,8 @@ export function buildStandStage2(
     elapsed: +elapsed.toFixed(3),
     u: +u.toFixed(3),
     upperOnly: upperOnly ? 1 : 0,
+    base: { spine1: baseAng('spine1', 2), spine2: baseAng('spine2', 2), spine3: baseAng('spine3', 2), neck: baseAng('neck', 2) },
+    qRef: { spine1: +qRef[body.dofByName('spine1', 2)]?.toFixed(3), spine2: +qRef[body.dofByName('spine2', 2)]?.toFixed(3), spine3: +qRef[body.dofByName('spine3', 2)]?.toFixed(3) },
   };
   return { qRef, kp, kd };
 }

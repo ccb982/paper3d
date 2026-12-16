@@ -165,6 +165,7 @@ export class ControlModule {
   private restoreDefaultStand(): void {
     this.world.switchPoseState('stand');
     this.resetCourt();
+    this.world.drive.resetRestToStand();
     this.lowerCommand = this.standCommand;
     this.standCommand.reset();
     this.squatCommand.reset();
@@ -625,7 +626,11 @@ export class ControlModule {
       const standV2KeepFoot = String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).SQC_STAND_V2_KEEP_FOOT ?? '0') === '1';
       const proposalsRaw = bounceActive ? [] : (activeWriters
         ? PROPOSALS.filter((p) => activeWriters.has(p.src))
-        : PROPOSALS).filter((p) => !(standV2ActiveFlag && !standV2KeepFoot && p.src === 'lowerCommand.ankleComp')).filter((p) => !lowerExternalNow || !/^(hip|knee|foot|ankle|spine|neck|shoulder)_/.test(this.world.body.dofs[p.dof]?.name ?? '') || !!p.src?.startsWith('lowerCommand') || (squatRiseMode && !!p.src?.startsWith('supportClean')) || !!p.src?.startsWith('stage1.') || !!p.src?.startsWith('stage2.'));
+        : PROPOSALS).filter((p) => !(standV2ActiveFlag && !standV2KeepFoot && p.src === 'lowerCommand.ankleComp')).filter((p) => {
+          const nm = this.world.body.dofs[p.dof]?.name ?? '';
+          if (standV2ActiveFlag && /^(spine\d*|neck)$/.test(nm) && p.src !== 'actions' && !(p.src ?? '').startsWith('manual')) return false;
+          return !lowerExternalNow || !/^(hip|knee|foot|ankle|spine|neck|shoulder)_/.test(nm) || !!p.src?.startsWith('lowerCommand') || (squatRiseMode && !!p.src?.startsWith('supportClean')) || !!p.src?.startsWith('stage1.') || !!p.src?.startsWith('stage2.');
+        });
       // Rise owner is an explicit per-World mask (session) consumed by Control,
       // Drive and Executor. Do not infer it from handoff/CMD globals; those are
       // sticky and used to keep old squat writers alive one frame behind.

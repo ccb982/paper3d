@@ -14,7 +14,7 @@
  */
 
 import type { Skeleton } from './skeleton';
-import { baseState, baseParams } from './servo/baseTable';
+import { baseState, baseParams, baseAng } from './servo/baseTable';
 import { dampTorque } from './servo/kernel';
 import type { Body, Dof } from './body';
 import type { Executor } from './executor';
@@ -222,6 +222,15 @@ export class Drive {
 
   captureRest(): void {
     for (let i = 0; i < this.body.dofs.length; i++) this.restOff[i] = this.body.dofs[i]!.angle;
+  }
+
+  /** Reset passive rest to the canonical standing pose (not the current bent handoff pose). */
+  resetRestToStand(): void {
+    for (let i = 0; i < this.body.dofs.length; i++) {
+      const d = this.body.dofs[i]!;
+      const a = baseAng(d.name, d.axis);
+      this.restOff[i] = a !== undefined && Number.isFinite(a) ? a : 0;
+    }
   }
 
   /** ★ §2.305 肌肉对命令（共同激活=锁，参考角=回正；C 走一阶激活动力学） */

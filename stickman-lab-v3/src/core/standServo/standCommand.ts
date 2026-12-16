@@ -72,7 +72,7 @@ export class StandServoCommand implements LowerBodyCommand {
     }
 
     const legDbg: Record<string, unknown> = {};
-    for (const n of ['hip_l', 'knee_l', 'foot_l', 'hip_r', 'knee_r', 'foot_r']) {
+    for (const n of ['hip_l', 'knee_l', 'foot_l', 'hip_r', 'knee_r', 'foot_r', 'spine1', 'spine2', 'spine3', 'neck']) {
       const i = body.dofByName(n, 2);
       if (i < 0) continue;
       const d = body.dofs[i]!;
