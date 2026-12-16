@@ -23,6 +23,7 @@ import { applySpineCurve } from './spineCurve';
 import type { Executor } from './executor';
 import { Perception } from './perception';
 import { LateralSense } from './lateralSense';
+import { captureStandHome, resetStandRighting } from './standServo/standRighting';
 
 export interface WorldOptions {
   physicsHz: number;
@@ -129,12 +130,14 @@ export class World {
   }
 
   reset(): void {
+    resetStandRighting(this);
     this.body.reset();
     this.executor.pairBank.clear();
     this.perception.reset();
     this.lateral.reset();
     applySpineCurve(this.body);   // ★ 脊柱自然 S 形（用户 2026-10-16）
-    this.drive.captureRest();     // ★ 被动刚度基准=当前姿态（否则被动弹簧把脊柱拉回竖直="一直往后拉"）
+    captureStandHome(this);
+    this.drive.captureRest();     // ★ 被动刚度基准=当前姿态（否则被动弹簧把脊柱拉直="一直往后拉"）
   }
 
   setGravityZero(): void {

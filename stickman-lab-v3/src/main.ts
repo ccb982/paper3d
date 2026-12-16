@@ -89,6 +89,7 @@ async function boot(): Promise<void> {
     return { sim: nextSim, control: nextControl };
   };
   let { sim, control } = makeSim();
+  (globalThis as { __SQC_RISE_WORLD?: unknown }).__SQC_RISE_WORLD = sim;
   const DT = sim.dt;
 
   setStatus('控制模块…');
@@ -459,8 +460,7 @@ async function boot(): Promise<void> {
     });
     if (probeFrames.length > 6000) probeFrames.shift();
   };
-  const stepCtx = { sensors: control.sensors, bal: control.warner, body: sim.body, world: sim };   // ★ 法庭模式状态（非空 = 法庭运行中）
-  /** 每次法庭重建整个 World/Control：身体、执行器、Drive、Pad、传感器一起新造。 */
+  const stepCtx = { sensors: control.sensors, bal: control.warner, body: sim.body, world: sim };
   function rebuildSim(): void {
     resetBaseTable();
     const next = makeSim();
@@ -471,18 +471,7 @@ async function boot(): Promise<void> {
     stepCtx.body = sim.body;
     stepCtx.world = sim;
     squatRt = null;
-  }
-
-  function resetCharacter(): void {
-    for (const rb of sim.body.bodies) {
-      rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
-      rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
-    }
-    sim.reset();
-    sim.switchPoseState('stand');
-    control.resetCourt();
-    control.actions.idleEnabled = false;
-    squatRt = null;
+    (globalThis as { __SQC_RISE_WORLD?: unknown }).__SQC_RISE_WORLD = sim;
   }
 
   const canvas = document.getElementById('view') as HTMLCanvasElement | null;
@@ -521,9 +510,6 @@ async function boot(): Promise<void> {
         setActive(btn);
         break;
       case 'squat': {
-        // 起立按钮：显式跑「蹲下→起立」全流程。
-        beginSeed('squat');
-        rebuildSim();
         supportCleanReset();
         resetRescueState();
         __ENV.SQC_AUTO_RISE_ENABLE = '1';
@@ -669,9 +655,6 @@ async function boot(): Promise<void> {
         setActive(btn);
         break;
       case 'squatdown': {
-        // ★ 每次蹲下都新建角色，彻底清掉 clock/steps/controller/drive/action/support 状态
-        beginSeed('squatdown');
-        rebuildSim();
         supportCleanReset();
         resetRescueState();
         __ENV.SQC_AUTO_RISE_ENABLE = '0';

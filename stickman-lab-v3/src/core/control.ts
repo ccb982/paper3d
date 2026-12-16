@@ -59,6 +59,7 @@ import { resetFootAnchors } from './servo/footGrip';
 import { resetAnklePosture } from './servo/anklePosture';
 import { resetFootLateral } from './servo/supportReg';
 import { resetFzBudget } from './servo/fzBudget';
+import { resetStandRighting } from './standServo/standRighting';
 
 export interface ControlOptions {
   comKp: number;
@@ -203,6 +204,7 @@ export class ControlModule {
     delete (globalThis as { __SQC_STAND_V2?: unknown }).__SQC_STAND_V2;
     delete (globalThis as { __SQC_STAND_STAGE1?: unknown }).__SQC_STAND_STAGE1;
     delete (globalThis as { __SQC_STAND_STAGE2?: unknown }).__SQC_STAND_STAGE2;
+    resetStandRighting(this.world);
     this.actions.abort();
     this.actions.idleEnabled = false;
     this.manual.clear();

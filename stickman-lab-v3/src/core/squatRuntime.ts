@@ -5,6 +5,13 @@ import { squatFrame } from './servo/squat';
 import { supportClean } from './servo/supportClean';
 import { freezeUpperStep } from './servo/rescue';
 import { setHandoffTorque } from './squatHandoffContext';
+import { resetFootSensor } from './servo/footContact';
+import { resetFootPoseRefs } from './servo/stage0';
+import { resetFootAnchors } from './servo/footGrip';
+import { resetAnklePosture } from './servo/anklePosture';
+import { resetFootLateral } from './servo/supportReg';
+import { resetFzBudget } from './servo/fzBudget';
+import { requestStandRighting, isStandRightingSettled } from './standServo/standRighting';
 
 
 export interface SquatStepResult {
@@ -23,6 +30,8 @@ export class SquatRuntime {
   private squatHoldT = -1;
   private riseSupportSince = -1;
   private riseReadySince = -1;
+  private awaitRighting = false;
+  private rightingT = 0;
   private readonly ctx: { sensors: ControlModule['sensors']; bal: ControlModule['warner']; body: World['body']; world: World };
 
   constructor(
@@ -44,6 +53,8 @@ export class SquatRuntime {
     this.riseSupportSince = -1;
     this.riseReadySince = -1;
     this.riseSupportSince = -1;
+    this.awaitRighting = true;
+    this.rightingT = 0;
     // 起立专属状态跨局清空，避免上一局 handoff/trail 让新命令用旧相位启动。
     {
       const g = globalThis as { __SQC_RISE_HANDOFF?: unknown; __SQC_RISE_CMD?: unknown; __SQC_RISE_TRAIL?: unknown[] };
@@ -80,17 +91,30 @@ export class SquatRuntime {
     ctl.manual.clear();
     w.controller = ctl;
     w.driveEnabled = true;
-    w.reset();
     (globalThis as { __SQC_RISE_WORLD?: unknown }).__SQC_RISE_WORLD = w;
     w.switchPoseState('stand');
     ctl.resetCourt();
-    ctl.actions.play('squatDown');
+    requestStandRighting(w);
   }
 
   step(): SquatStepResult {
     const { world: w, control: ctl } = this;
     const handoffBefore = this.handoffT;
     freezeUpperStep(w.body as never, ctl.warner.manual as never);
+    if (this.awaitRighting) {
+      w.advance(1);
+      this.rightingT += w.dt;
+      const maxWait = Math.max(0.5, Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_RIGHT_MAX_WAIT ?? 4.0));
+      if (isStandRightingSettled(w) || this.rightingT >= maxWait) {
+        this.awaitRighting = false;
+        w.reset();
+        w.switchPoseState('stand');
+        ctl.resetCourt();
+        ctl.actions.play('squatDown');
+      }
+      this.court = null;
+      return { court: null, handoff: false, handoffT: this.handoffT };
+    }
     const bouncePre = (globalThis as { __SQC_BOUNCE_ACTIVE?: unknown }).__SQC_BOUNCE_ACTIVE === 1;
     if (bouncePre) {
       w.advance(1);

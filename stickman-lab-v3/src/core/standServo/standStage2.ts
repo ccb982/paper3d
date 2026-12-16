@@ -1,5 +1,6 @@
 import type { World } from '../world';
 import { baseAngFor } from '../servo/baseTable';
+import { applyStandRighting } from './standRighting';
 
 export interface StandStage2Output {
   qRef: Float64Array;
@@ -84,6 +85,8 @@ export function buildStandStage2(
     kp[i] = Math.min(kpWant, kpStable);
     kd[i] = Math.min(kdWant, kdStable);
   }
+
+  if (blendTOverride === undefined) applyStandRighting(w, qRef, kp, kd, elapsed, dt, upperOnly, true);
 
   (globalThis as { __SQC_STAND_STAGE2?: unknown }).__SQC_STAND_STAGE2 = {
     t: +w.clock.toFixed(3),
