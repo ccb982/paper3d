@@ -13,6 +13,7 @@ export interface SingleLegOptions {
   shiftTime: number;
   liftHip: number;
   liftKnee: number;
+  liftHike: number;
   liftFoot: number;
   liftTime: number;
   holdTime: number;
@@ -23,8 +24,9 @@ export const DEFAULT_SINGLE_LEG_OPTIONS: SingleLegOptions = {
   prepareTime: 0.5,
   latShift: 0.14,
   shiftTime: 0.8,
-  liftHip: 0.42,
-  liftKnee: 0.86,
+  liftHip: 0.78,
+  liftKnee: 0.80,
+  liftHike: 0.10,
   liftFoot: 0.0,
   liftTime: 0.7,
   holdTime: 10.0,
@@ -228,7 +230,8 @@ export class SingleLegServoCommand implements LowerBodyCommand {
       }
     }
 
-    const s2 = buildStandStage2(w, this.entryQ, this.elapsed, dt, ctx.upperOnly === true, 0.45);
+    const rightingOn = num('SQC_SLS_RIGHTING', 1) !== 0;
+    const s2 = buildStandStage2(w, this.entryQ, this.elapsed, dt, ctx.upperOnly === true, rightingOn ? undefined : 0.45, { skipHip: num('SQC_SLS_RIGHT_SKIP_HIP', 0) !== 0, skipSym: num('SQC_SLS_RIGHT_SKIP_SYM', 0) !== 0 });
     this.qRef.set(s2.qRef);
     this.kp.set(s2.kp);
     this.kd.set(s2.kd);
@@ -279,17 +282,25 @@ export class SingleLegServoCommand implements LowerBodyCommand {
       const maxLat = Math.abs(num('SQC_SLS_LAT_MAX', 0.30));
       const desired = Math.max(-maxLat, Math.min(maxLat,
         num('SQC_SLS_LAT_KFF', 0.8) * shiftDist
-        + num('SQC_SLS_LAT_KP', 0.15) * errZ
-        - num('SQC_SLS_LAT_KD', 0.3) * velZ));
+        + num('SQC_SLS_LAT_KP', 0.5) * errZ
+        - num('SQC_SLS_LAT_KD', 0.5) * velZ));
       const aLat = 1 - Math.exp(-dt / Math.max(0.02, Math.abs(num('SQC_SLS_LAT_LP', 0.10))));
       this.latCmd += (desired - this.latCmd) * aLat;
     } else {
       this.latCmd = 0;
     }
     const latDelta = dir * latSign * (this.latCmd + num('SQC_SLS_LAT_FF', 0) * (this.phase === 'prepare' ? 0 : 1));
+    const swingTuck = Math.abs(num('SQC_SLS_SWING_TUCK', 0.05)) * this.liftU;
+    const swingHike = Math.abs(num('SQC_SLS_SWING_HIKE', 0.10)) * this.liftU;
     for (const side of ['l', 'r'] as const) {
       const i = body.dofByName(`hip_${side}`, 0);
-      if (i >= 0 && this.kp[i]! > 0) this.qRef[i] = this.qRef[i]! + latDelta;
+      if (i < 0 || !(this.kp[i]! > 0)) continue;
+      if (side === swing) {
+        const swingAdd = (-dir * swingTuck + dir * swingHike) * latSign;
+        this.qRef[i] = this.qRef[i]! + latDelta * (1 - this.liftU) + swingAdd * this.liftU;
+      } else {
+        this.qRef[i] = this.qRef[i]! + latDelta;
+      }
     }
     const spineLean = num('SQC_SLS_SPINE_LEAN', 0);
     if (spineLean !== 0) {
@@ -332,7 +343,7 @@ export class SingleLegServoCommand implements LowerBodyCommand {
         const e = st0.comZ - targetShZ;
         const cap = Math.abs(num('SQC_SLS_LAT_TRIM_CAP', 40));
         trim = Math.max(-cap, Math.min(cap,
-          -num('SQC_SLS_LAT_TRIM_KP', 300) * e - num('SQC_SLS_LAT_TRIM_KD', 150) * st0.comVZ));
+          -num('SQC_SLS_LAT_TRIM_KP', 0) * e - num('SQC_SLS_LAT_TRIM_KD', 0) * st0.comVZ));
       }
       trim += num('SQC_SLS_HIP_TRIM_CONST', 0);
       this.hipTrim = trim;
@@ -367,6 +378,12 @@ export class SingleLegServoCommand implements LowerBodyCommand {
       hipFF: +this.hipFF.toFixed(2),
       hipTrim: +this.hipTrim.toFixed(2),
       spineFF: +this.spineFF.toFixed(2),
+      latCmd: +this.latCmd.toFixed(4),
+      latDelta: +latDelta.toFixed(4),
+      qRefHipL0: +(this.qRef[body.dofByName('hip_l', 0)] ?? 0).toFixed(4),
+      qRefHipR0: +(this.qRef[body.dofByName('hip_r', 0)] ?? 0).toFixed(4),
+      comZ: st0 ? +st0.comZ.toFixed(4) : null,
+      comVZ: st0 ? +st0.comVZ.toFixed(3) : null,
       frontal: this.frontal,
     };
 

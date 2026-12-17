@@ -363,6 +363,7 @@ export function applyStandRighting(
   dt: number,
   upperOnly: boolean,
   ready: boolean,
+  opts?: { skipHip?: boolean; skipSym?: boolean },
 ): void {
   const home = homeByWorld.get(w);
   if (!home) return;
@@ -466,7 +467,7 @@ export function applyStandRighting(
         neckMax = Math.max(neckMax, Math.abs(v));
       }
     }
-    if (pelvis) {
+    if (pelvis && !opts?.skipHip) {
       const pTarget: [number, number, number] = [state.filt[0]!, 0, state.filt[1]!];
       const eAng = angularDelta(w, hipJoints, 1, pTarget, Math.max(0.05, num('SQC_STAND_RIGHT_HIP_ORIENT_K', 0.55)) * alignScale);
       const hipDq = new Array<number>(hipJoints.length).fill(0);
@@ -486,7 +487,7 @@ export function applyStandRighting(
         hipMax = Math.max(hipMax, Math.abs(v));
       }
     }
-    if (state.align || state.active) {
+    if (!opts?.skipSym && (state.align || state.active)) {
       const symGain = Math.max(0, Math.min(1, num('SQC_STAND_RIGHT_SYM_GAIN', 1)));
       for (const [ln, rn] of [['hip_l', 'hip_r'], ['knee_l', 'knee_r'], ['foot_l', 'foot_r']] as const) {
         for (const ax of [0, 1, 2]) {

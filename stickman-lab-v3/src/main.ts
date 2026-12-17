@@ -116,6 +116,18 @@ async function boot(): Promise<void> {
   (globalThis as { __PRED_OFF_RT?: boolean }).__PRED_OFF_RT = true;   // ★ 2026-10-16 用户："让反射默认关吧"（预测层默认暂停；按钮可开）
   sim.controller = control;
   sim.reset();
+  (globalThis as { __SQC_START_SLS?: unknown }).__SQC_START_SLS = (side: 'l' | 'r' = 'r'): boolean => {
+    control.actions.abort();
+    control.actions.idleEnabled = false;
+    return control.startSingleLeg(side === 'l' ? 'l' : 'r');
+  };
+  (globalThis as { __SQC_STOP_SLS?: unknown }).__SQC_STOP_SLS = (): void => control.stopSingleLeg();
+  (globalThis as { __SQC_START_WALK?: unknown }).__SQC_START_WALK = (side: 'l' | 'r' = 'r'): boolean => {
+    control.actions.abort();
+    control.actions.idleEnabled = false;
+    return control.startWalk(side === 'l' ? 'l' : 'r');
+  };
+  (globalThis as { __SQC_STOP_WALK?: unknown }).__SQC_STOP_WALK = (): void => control.stopWalk();
   (globalThis as { __SQC_MAIN_READY?: unknown }).__SQC_MAIN_READY = { t: performance.now(), reset: true };
   let court: CourtState | null = null;
   let squatRt: SquatRuntime | null = null;
@@ -494,6 +506,8 @@ async function boot(): Promise<void> {
   async function act(name: string, btn: HTMLButtonElement): Promise<void> {
     if (name !== 'squatdown') squatRt = null;
     if (name !== 'court' && name !== 'writerdbg') court = null;
+    if (name !== 'slsR' && name !== 'slsL' && control.singleLegActive) control.stopSingleLeg();
+    if (name !== 'walk' && control.walkActive) control.stopWalk();
     switch (name) {
       case 'bow':
         control.actions.playPart('鞠躬');   // ★ 新动作层（用户：旧关键帧遗留→重写）
@@ -505,6 +519,22 @@ async function boot(): Promise<void> {
         control.actions.play('singleLegR');
         setActive(btn);
         break;
+      case 'walk': {
+        control.actions.abort();
+        control.actions.idleEnabled = false;
+        const ok = control.startWalk('r');
+        setActive(ok ? btn : null);
+        break;
+      }
+      case 'slsR':
+      case 'slsL': {
+        const side = name === 'slsL' ? 'l' : 'r';
+        control.actions.abort();
+        control.actions.idleEnabled = false;
+        const ok = control.startSingleLeg(side);
+        setActive(ok ? btn : null);
+        break;
+      }
       case 'push':
         control.actions.play('pushRise');   // ★ 旧路径（新层腿力矩实测侧向失稳——腿发力需蹲的专项）
         setActive(btn);
@@ -1114,6 +1144,30 @@ ${jointDump().join('\n')}`;
       `种子: ${seedLabel}
 ` +
       `FPS ${fpsShown}\n` +
+      (() => {
+        if (!control.singleLegActive) return '';
+        const sls = (globalThis as unknown as { __SQC_SLS_STATE?: Record<string, unknown> }).__SQC_SLS_STATE;
+        if (!sls) return '';
+        const n = (k: string, d = 0): number => { const v = Number(sls[k]); return Number.isFinite(v) ? v : d; };
+        return `单腿v2: 相位=${String(sls.phase ?? '-')} 支撑=${String(sls.support ?? '-')} 摆腿=${String(sls.stanceSide === 'l' ? 'r' : sls.stanceSide === 'r' ? 'l' : '-')} 接触=${n('swingContact') ? '是' : '否'} 脚高=${n('swingY').toFixed(3)}m 前馈 hip=${n('hipFF').toFixed(1)} spine=${n('spineFF').toFixed(1)}\n`;
+      })() +
+      (() => {
+        if (!control.walkActive) return '';
+        const f = (globalThis as unknown as { __SQC_WALK_FEET?: Record<string, unknown> }).__SQC_WALK_FEET;
+        if (!f) return '';
+        const fmtFoot = (v: unknown): string => {
+          const o = v as Record<string, unknown> | null;
+          if (!o) return '-';
+          return `(${Number(o.x).toFixed(2)},${Number(o.y).toFixed(2)},${Number(o.z).toFixed(2)}) ${o.contact ? '接' : '离'}${o.flat ? '平' : ''}/${String(o.grip ?? '-')}`;
+        };
+        const fmtPt = (v: unknown): string => {
+          const o = v as Record<string, number> | null;
+          if (!o) return '-';
+          return `(${Number(o.x).toFixed(2)},${Number(o.y).toFixed(2)},${Number(o.z).toFixed(2)})`;
+        };
+        return `行走v1: 相位=${String(f.phase ?? '-')} 支撑=${String(f.stance ?? '-')} 落地=${String(f.landStatus ?? '-')} 左=${fmtFoot(f.l)} 右=${fmtFoot(f.r)} 目标=${fmtPt(f.target)} 实际=${fmtPt(f.actual)} 误差=${fmtPt(f.err)}
+`;
+      })() +
       `动作: ${actName}   伺服: ${baseState()}${court ? ' · 法庭' : ''}   起立路径: ${
         (globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1
           ? 'RiseCommand/Stage1B'

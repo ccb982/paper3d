@@ -36,6 +36,7 @@ import { PredictionLayer } from './prediction/predictionLayer';
 import type { LowerBodyCommand } from './command/lowerBody';
 import { StandServoCommand } from './standServo/standCommand';
 import { SingleLegServoCommand } from './singleLegServo/singleLegCommand';
+import { WalkServoCommand } from './walkServo/walkCommand';
 import { updateStage0 } from './servo/stage0Frame';
 import { SquatDownCommand } from './command/squatDownCommand';
 import { RiseCommandV2 } from './standServo/riseCommandV2';
@@ -107,6 +108,8 @@ export class ControlModule {
   private readonly standCommand: StandServoCommand;
   private readonly singleLegCommand: SingleLegServoCommand;
   private singleLegOn = false;
+  private readonly walkCommand: WalkServoCommand;
+  private walkOn = false;
   private readonly bounce: BounceServo;
   private prevSquatDownMode = false;
   private prevSquatRiseMode = false;
@@ -148,6 +151,7 @@ export class ControlModule {
     this.prediction = new PredictionLayer();
     this.standCommand = new StandServoCommand(world.body.dofs.length);
     this.singleLegCommand = new SingleLegServoCommand(world.body.dofs.length);
+    this.walkCommand = new WalkServoCommand(world.body.dofs.length);
     this.bounce = new BounceServo(world.body.dofs.length);
     this.lowerCommand = this.standCommand;
     this.squatDownCommand = new SquatDownCommand(world.body.dofs.length);
@@ -170,6 +174,8 @@ export class ControlModule {
     this.standCommand.reset();
     this.singleLegCommand.reset();
     this.singleLegOn = false;
+    this.walkCommand.reset();
+    this.walkOn = false;
     this.squatCommand.reset();
     this.actions.status.t = 0;
     this.actions.status.phase = null;
@@ -203,6 +209,7 @@ export class ControlModule {
 
   startSingleLeg(stanceSide: 'l' | 'r' = 'r'): boolean {
     if (baseState() !== 'stand') return false;
+    if (this.walkOn) this.stopWalk();
     this.actions.abort();
     this.actions.idleEnabled = false;
     resetStandRighting(this.world);
@@ -219,6 +226,32 @@ export class ControlModule {
     this.singleLegCommand.stop();
     this.singleLegCommand.reset();
     if (this.lowerCommand === this.singleLegCommand) this.lowerCommand = this.standCommand;
+    this.standCommand.reset();
+  }
+
+  get walkActive(): boolean {
+    return this.walkOn;
+  }
+
+  startWalk(stanceSide: 'l' | 'r' = 'r'): boolean {
+    if (baseState() !== 'stand') return false;
+    if (this.singleLegOn) this.stopSingleLeg();
+    this.actions.abort();
+    this.actions.idleEnabled = false;
+    resetStandRighting(this.world);
+    this.walkCommand.reset();
+    this.walkCommand.setWalking(true, stanceSide);
+    this.walkOn = true;
+    this.lowerCommand = this.walkCommand;
+    return true;
+  }
+
+  stopWalk(): void {
+    if (!this.walkOn && this.lowerCommand !== this.walkCommand) return;
+    this.walkOn = false;
+    this.walkCommand.stop();
+    this.walkCommand.reset();
+    if (this.lowerCommand === this.walkCommand) this.lowerCommand = this.standCommand;
     this.standCommand.reset();
   }
 
@@ -252,6 +285,8 @@ export class ControlModule {
     this.standCommand.reset();
     this.singleLegCommand.reset();
     this.singleLegOn = false;
+    this.walkCommand.reset();
+    this.walkOn = false;
     this.squatCommand.reset();
     this.squatDownCommand.reset();
     this.riseV2Command.reset();
@@ -418,7 +453,8 @@ export class ControlModule {
     }
     const upperOnly = this.actions.status.active && !actionUsesLower;
     const singleLegRequested = this.singleLegOn && baseState() === 'stand';
-    const lowerExternal = lowerRequested && baseState() === 'stand' && (!this.actions.status.active || upperOnly || singleLegRequested);
+    const walkRequested = this.walkOn && baseState() === 'stand';
+    const lowerExternal = lowerRequested && baseState() === 'stand' && (!this.actions.status.active || upperOnly || singleLegRequested || walkRequested);
     const squatDownMode = this.actions.status.id === 'squatDown' && this.actions.status.phase === '手下蹲';
     const riseHandoff = (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF;
     const riseDone = (globalThis as { __SQC_RISE_CMD?: { done?: number } }).__SQC_RISE_CMD?.done === 1;
@@ -457,11 +493,12 @@ export class ControlModule {
     (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD = commandActive;
     if (!commandActive) (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE = 0;
     if (commandActive) {
-      const cmd = riseV2Active ? this.riseV2Command : squatDownMode ? this.squatDownCommand : squatMode ? this.squatCommand : (singleLegRequested ? this.singleLegCommand : this.lowerCommand);
+      const cmd = riseV2Active ? this.riseV2Command : squatDownMode ? this.squatDownCommand : squatMode ? this.squatCommand : (walkRequested ? this.walkCommand : singleLegRequested ? this.singleLegCommand : this.lowerCommand);
       const riseV2Owned = cmd === this.riseV2Command;
       const standV2Owned = cmd === this.standCommand;
       const singleLegOwned = cmd === this.singleLegCommand;
-      const lowerV2Owned = standV2Owned || riseV2Owned || singleLegOwned;
+      const walkOwned = cmd === this.walkCommand;
+      const lowerV2Owned = standV2Owned || riseV2Owned || singleLegOwned || walkOwned;
       const stage0ForStand = lowerV2Owned ? updateStage0(this.world, this) : undefined;
       (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE = lowerV2Owned ? 1 : 0;
       const out = cmd.step({ world: this.world, sensors: this.sensors, dt, upperOnly, setComTarget: (x, z) => this.warner.setComTarget(x, z), supportClean: (side) => supportClean({ sensors: this.sensors, bal: this.warner, body: this.world.body, world: this.world }, side), stage0: stage0ForStand });
@@ -471,6 +508,12 @@ export class ControlModule {
           this.singleLegOn = false;
           this.singleLegCommand.stop();
           if (this.lowerCommand === this.singleLegCommand) this.lowerCommand = this.standCommand;
+          this.standCommand.reset();
+        }
+        if (walkOwned) {
+          this.walkOn = false;
+          this.walkCommand.stop();
+          if (this.lowerCommand === this.walkCommand) this.lowerCommand = this.standCommand;
           this.standCommand.reset();
         }
       }

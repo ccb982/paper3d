@@ -29,6 +29,7 @@ export function buildStandStage2(
   dt: number,
   upperOnly: boolean,
   blendTOverride?: number,
+  rightingOpts?: { skipHip?: boolean; skipSym?: boolean },
 ): StandStage2Output {
   const body = w.body;
   const n = body.dofs.length;
@@ -87,7 +88,7 @@ export function buildStandStage2(
     kd[i] = Math.min(kdWant, kdStable);
   }
 
-  if (blendTOverride === undefined) applyStandRighting(w, qRef, kp, kd, elapsed, dt, upperOnly, true);
+  if (blendTOverride === undefined) applyStandRighting(w, qRef, kp, kd, elapsed, dt, upperOnly, true, rightingOpts);
 
   (globalThis as { __SQC_STAND_STAGE2?: unknown }).__SQC_STAND_STAGE2 = {
     t: +w.clock.toFixed(3),

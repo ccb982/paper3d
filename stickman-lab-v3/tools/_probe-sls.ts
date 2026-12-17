@@ -16,6 +16,9 @@ const ang = (n: string, a = 0) => { const i = w.body.dofByName(n, a); return i >
 const ff = (n: string, a = 0) => { const i = w.body.dofByName(n, a); return i >= 0 ? +((w.executor.ledger[i]?.applied) ?? 0).toFixed(1) : NaN; };
 const fy = (k: string) => { const i = w.body.indexByKey.get(k); return i === undefined ? NaN : +(w.body.bodies[i]!.translation().y).toFixed(3); };
 const fz = (s: 'l' | 'r') => +(w.body.footNormalForce(s, w.dt) / W * 100).toFixed(0);
+const posOf = (k: string) => { const i = w.body.indexByKey.get(k); if (i === undefined) return { x: 0, y: 0, z: 0 }; const t = w.body.bodies[i]!.translation(); return { x: t.x, y: t.y, z: t.z }; };
+const pitchOf = (k: string) => { const i = w.body.indexByKey.get(k); if (i === undefined) return 0; const q = w.body.bodies[i]!.rotation(); const vx = 2 * (q.x * q.y - q.w * q.z); const vy = 1 - 2 * (q.x * q.x + q.z * q.z); return Math.atan2(vx, vy) * 57.3; };
+const rollOf = (k: string) => { const i = w.body.indexByKey.get(k); if (i === undefined) return 0; const q = w.body.bodies[i]!.rotation(); const vx = 2 * (q.x * q.y + q.w * q.z); const vy = 1 - 2 * (q.x * q.x + q.z * q.z); const vz = 2 * (q.y * q.z - q.w * q.x); return Math.atan2(vz, vy) * 57.3; };
 let started = false;
 const n = Math.round(SECONDS / w.dt);
 for (let s = 0; s < n; s++) {
@@ -25,6 +28,6 @@ for (let s = 0; s < n; s++) {
     const c = new Float64Array(3); w.body.com(c);
     const st = (globalThis as any).__SQC_SLS_STATE ?? {};
     const f = (globalThis as any).__SQC_SLS_FF ?? {};
-    console.log(`t=${w.clock.toFixed(2)} ph=${st.phase ?? '-'} sup=${st.support ?? '-'} comz=${c[2]!.toFixed(3)} fzL/R=${fz('l')}/${fz('r')} footY L/R=${fy('foot_l')}/${fy('foot_r')} hipL0/R0=${ang('hip_l',0)}/${ang('hip_r',0)} hipS2=${ang(`hip_${SIDE}`,2)} kneeS2=${ang(`knee_${SIDE}`,2)} swHip2=${ang(`hip_${SIDE === 'l' ? 'r' : 'l'}`,2)} swKnee2=${ang(`knee_${SIDE === 'l' ? 'r' : 'l'}`,2)} sp0=${ang('spine1',0)}/${ang('spine2',0)} hip0tauL/R=${ff('hip_l',0)}/${ff('hip_r',0)} sp0tau=${ff('spine1',0)}/${ff('spine2',0)} ff=${f.hipFF ?? '-'}/${f.spineFF ?? '-'} tr=${(globalThis as any).__SQC_SLS_DBG?.hipTrim ?? '-'} live=${f.mAbdLive ?? '-'}/${f.mAbdTarget ?? '-'} fall=${(globalThis as any).__SQC_SLS_STATE?.active ? 0 : 1}`);
+    console.log(`t=${w.clock.toFixed(2)} ph=${st.phase ?? '-'} sup=${st.support ?? '-'} comz=${c[2]!.toFixed(3)} fzL/R=${fz('l')}/${fz('r')} footY L/R=${fy('foot_l')}/${fy('foot_r')} hipL0/R0=${ang('hip_l',0)}/${ang('hip_r',0)} hipS2=${ang(`hip_${SIDE}`,2)} kneeS2=${ang(`knee_${SIDE}`,2)} swHip2=${ang(`hip_${SIDE === 'l' ? 'r' : 'l'}`,2)} swKnee2=${ang(`knee_${SIDE === 'l' ? 'r' : 'l'}`,2)} sp0=${ang('spine1',0)}/${ang('spine2',0)} hip0tauL/R=${ff('hip_l',0)}/${ff('hip_r',0)} sp0tau=${ff('spine1',0)}/${ff('spine2',0)} ff=${f.hipFF ?? '-'}/${f.spineFF ?? '-'} tr=${(globalThis as any).__SQC_SLS_DBG?.hipTrim ?? '-'} lc=${(globalThis as any).__SQC_SLS_DBG?.latCmd ?? '-'} ld=${(globalThis as any).__SQC_SLS_DBG?.latDelta ?? '-'} qL0=${(globalThis as any).__SQC_SLS_DBG?.qRefHipL0 ?? '-'} qR0=${(globalThis as any).__SQC_SLS_DBG?.qRefHipR0 ?? '-'} live=${f.mAbdLive ?? '-'}/${f.mAbdTarget ?? '-'} torsoPitch=${pitchOf('spine4').toFixed(1)} torsoRoll=${rollOf('spine4').toFixed(1)} footL=${posOf('foot_l').x.toFixed(2)},${posOf('foot_l').y.toFixed(2)},${posOf('foot_l').z.toFixed(2)} footR=${posOf('foot_r').x.toFixed(2)},${posOf('foot_r').y.toFixed(2)},${posOf('foot_r').z.toFixed(2)} fall=${(globalThis as any).__SQC_SLS_STATE?.active ? 0 : 1}`);
   }
 }
