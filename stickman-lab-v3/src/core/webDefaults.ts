@@ -109,7 +109,7 @@ export const WEB_DEFAULTS: Record<string, string> = {
   SQC_FOOT_DEAD: '0.5',
   SQC_FOOT_SLIP_SPEED: '0.15',
   SQC_FOOT_ARCH: '1',
-  SQC_FOOT_GRIP_MIRROR: '1',
+  SQC_FOOT_GRIP_MIRROR: '0',
   SQC_FOOT_LOAD_K_RIGHT: '0',
   SQC_FOOT_LOAD_K_ARCH: '10',
   SQC_FOOT_LOAD_K_COP: '0',

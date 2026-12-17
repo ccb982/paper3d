@@ -232,10 +232,10 @@ export function squatDownPhases(descentT = Number(((globalThis as { process?: { 
   return [
     {
       name: '站立清理',
-      timeout: 2.4,
+      timeout: 0.6,
       enter: () => { t = 0; },
       update: (_ctx, dt) => { t += dt; },
-      done: () => t >= 2.0,
+      done: () => t >= 0.15,
     },
     {
       name: '手下蹲',

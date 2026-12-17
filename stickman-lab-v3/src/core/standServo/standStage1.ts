@@ -111,6 +111,21 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number): StandS
     copZ = clamp(copZ + bz, minZ + mZ, maxZ - mZ);
   }
 
+  // Righting/align: closed-loop lateral CoP from measured foot load & CoP, so the ankles
+  // actually realize the requested lateral correction instead of trusting target fz shares.
+  const envLat = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+  const latCoef = Math.max(0, Number(envLat.SQC_STAND_V2_LAT_COP_COEF ?? 0.8));
+  const latMax = Math.max(0, Number(envLat.SQC_STAND_V2_LAT_COP_MAX ?? 0.03));
+  let latShift = 0;
+  if (ra) {
+    const faL = activeL && feet[0]?.copValid ? Math.max(0, Number(feet[0].fz) || 0) : 0;
+    const faR = activeR && feet[1]?.copValid ? Math.max(0, Number(feet[1].fz) || 0) : 0;
+    if (faL + faR > 1) {
+      const actualCopZ = (faL * feet[0].copZ + faR * feet[1].copZ) / (faL + faR);
+      latShift = clamp(copZ - actualCopZ, -latMax, latMax);
+    }
+  }
+
   let fzL = 0;
   let fzR = 0;
   let footCopX: [number, number] = [feet[0]?.footX ?? 0, feet[1]?.footX ?? 0];
@@ -170,9 +185,20 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number): StandS
         tau[fj2] = -fz * dx;
       }
       if (fj0 >= 0) {
-        const az = body.dofs[fj0]!.anchorWorld[2]!;
-        const dz = clamp(copFootZ - az, -0.02, 0.02);
-        tau[fj0] = 0.6 * fz * dz;
+        const fzA = Math.max(0, Number(foot.fz) || 0);
+        if (ra && fzA > 5 && foot.copValid) {
+          const margin = 0.004;
+          const lo = foot.supportMinZ + margin - foot.copZ;
+          const hi = foot.supportMaxZ - margin - foot.copZ;
+          if (hi > lo) {
+            const dz = clamp(latShift, lo, hi);
+            tau[fj0] = latCoef * fzA * dz;
+          }
+        } else {
+          const az = body.dofs[fj0]!.anchorWorld[2]!;
+          const dz = clamp(copFootZ - az, -0.02, 0.02);
+          tau[fj0] = 0.6 * fz * dz;
+        }
       }
     } else {
       set(`foot_${side}`, id.ankle);

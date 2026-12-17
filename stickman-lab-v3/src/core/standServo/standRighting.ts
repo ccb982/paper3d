@@ -10,12 +10,20 @@ interface HomeBody {
   roll: number;
 }
 
+interface ArmHomeTarget {
+  dof: number;
+  name: string;
+  axis: number;
+  angle: number;
+}
+
 interface StandHomePose {
   feet: { l: HomeBody; r: HomeBody };
   pelvis: HomeBody;
   chest: HomeBody;
   head: HomeBody | null;
   com: [number, number, number];
+  arms: ArmHomeTarget[];
 }
 
 interface RightingErrors {
@@ -27,6 +35,14 @@ interface RightingErrors {
   comErr: number;
   comX: number;
   comZ: number;
+  centerX: number;
+  centerZ: number;
+  centerErr: number;
+  loadAsym: number;
+  symErr: number;
+  armErr: number;
+  armSymErr: number;
+  velMax: number;
 }
 
 interface RightingState {
@@ -92,11 +108,30 @@ export function captureStandHome(w: World): void {
   if (!pelvis || !chest || !feet.l || !feet.r) return;
   const com = new Float64Array(3);
   w.body.com(com);
+  const arms: ArmHomeTarget[] = [];
+  for (const pair of [['shoulder_l', 'shoulder_r'], ['elbow_l', 'elbow_r']] as const) {
+    for (const ax of [0, 1, 2]) {
+      const iL = w.body.dofByName(pair[0], ax);
+      const iR = w.body.dofByName(pair[1], ax);
+      if (iL < 0 || iR < 0) continue;
+      const dL = w.body.dofs[iL]!;
+      const dR = w.body.dofs[iR]!;
+      const sgn = ax === 2 ? 1 : -1;
+      const avg = 0.5 * (dL.angle + sgn * dR.angle);
+      arms.push({ dof: iL, name: dL.name, axis: ax, angle: avg });
+      arms.push({ dof: iR, name: dR.name, axis: ax, angle: sgn * avg });
+    }
+  }
   homeByWorld.set(w, {
     feet: { l: feet.l, r: feet.r },
     pelvis, chest, head,
     com: [com[0]!, com[1]!, com[2]!],
+    arms,
   });
+}
+
+export function getStandArmHomeTargets(w: World): ArmHomeTarget[] | null {
+  return homeByWorld.get(w)?.arms ?? null;
 }
 
 export function resetStandRighting(w: World): void {
@@ -108,7 +143,10 @@ export function resetStandRighting(w: World): void {
     blend: 0,
     settleT: 0,
     filt: new Array<number>(7).fill(0),
-    errors: { danger: 0, pelvisAng: 0, chestAng: 0, headAng: 0, twist: 0, comErr: 0, comX: 0, comZ: 0 },
+    errors: {
+      danger: 0, pelvisAng: 0, chestAng: 0, headAng: 0, twist: 0, comErr: 0, comX: 0, comZ: 0,
+      centerX: 0, centerZ: 0, centerErr: 0, loadAsym: 0, symErr: 0, armErr: 0, armSymErr: 0, velMax: 0,
+    },
   });
 }
 
@@ -178,7 +216,7 @@ function currentErrors(w: World, home: StandHomePose): RightingErrors {
     const homeTwist = wrap(home.chest.yaw - home.pelvis.yaw);
     twist = wrap(nowTwist - homeTwist);
   }
-  let comErr = 0, comX = 0, comZ = 0;
+  let comErr = 0, comX = 0, comZ = 0, centerX = 0, centerZ = 0, centerErr = 0;
   if (fl && fr) {
     const c = new Float64Array(3);
     w.body.com(c);
@@ -193,9 +231,55 @@ function currentErrors(w: World, home: StandHomePose): RightingErrors {
     comX = curRelX - homeRelX;
     comZ = curRelZ - homeRelZ;
     comErr = Math.hypot(comX, comZ);
+    centerX = curRelX;
+    centerZ = curRelZ;
+    centerErr = Math.hypot(centerX, centerZ);
+  }
+  const fzL = w.body.footNormalForce('l', w.dt);
+  const fzR = w.body.footNormalForce('r', w.dt);
+  const loadAsym = (fzL - fzR) / Math.max(1e-6, Math.abs(fzL) + Math.abs(fzR));
+  let symErr = 0;
+  for (const [lName, rName] of [['hip_l', 'hip_r'], ['knee_l', 'knee_r'], ['foot_l', 'foot_r']] as const) {
+    for (const ax of [0, 1, 2]) {
+      // Ankle roll/twist (foot 0/1) are contact torque variables, not posture; exclude them.
+      if (lName === 'foot_l' && ax !== 2) continue;
+      const iL = w.body.dofByName(lName, ax);
+      const iR = w.body.dofByName(rName, ax);
+      if (iL < 0 || iR < 0) continue;
+      const sgn = ax === 2 ? 1 : -1;
+      symErr = Math.max(symErr, Math.abs(w.body.dofs[iL]!.angle - sgn * w.body.dofs[iR]!.angle));
+    }
+  }
+  for (const nm of ['spine1', 'spine2', 'spine3', 'neck']) {
+    for (const ax of [0, 1]) {
+      const i = w.body.dofByName(nm, ax);
+      if (i >= 0) symErr = Math.max(symErr, Math.abs(w.body.dofs[i]!.angle));
+    }
+  }
+  let armErr = 0;
+  for (const a of home.arms) {
+    const d = w.body.dofs[a.dof];
+    if (d) armErr = Math.max(armErr, Math.abs(d.angle - a.angle));
+  }
+  let armSymErr = 0;
+  for (const [lName, rName] of [['shoulder_l', 'shoulder_r'], ['elbow_l', 'elbow_r']] as const) {
+    for (const ax of [0, 1, 2]) {
+      const iL = w.body.dofByName(lName, ax);
+      const iR = w.body.dofByName(rName, ax);
+      if (iL < 0 || iR < 0) continue;
+      const sgn = ax === 2 ? 1 : -1;
+      armSymErr = Math.max(armSymErr, Math.abs(w.body.dofs[iL]!.angle - sgn * w.body.dofs[iR]!.angle));
+    }
+  }
+  let velMax = 0;
+  for (const d of w.body.dofs) {
+    if (/^(hip|knee|foot|ankle)_/.test(d.name)) velMax = Math.max(velMax, Math.abs(d.vel));
   }
   const danger = Math.max(pelvisAng, chestAng, headAng, Math.abs(twist));
-  return { danger, pelvisAng, chestAng, headAng, twist, comErr, comX, comZ };
+  return {
+    danger, pelvisAng, chestAng, headAng, twist, comErr, comX, comZ,
+    centerX, centerZ, centerErr, loadAsym, symErr, armErr, armSymErr, velMax,
+  };
 }
 
 function angularDelta(
@@ -262,7 +346,12 @@ export function getStandRightingAnkle(w: World): { rec: number; ex: number; ez: 
   if (!st) return null;
   const rec = smooth(st.blend);
   if (rec <= 0.02) return null;
-  return { rec, ex: st.errors.comX, ez: st.errors.comZ, align: st.align };
+  return {
+    rec,
+    ex: st.align ? st.errors.centerX : st.errors.comX,
+    ez: st.align ? st.errors.centerZ : st.errors.comZ,
+    align: st.align,
+  };
 }
 
 export function applyStandRighting(
@@ -292,23 +381,40 @@ export function applyStandRighting(
   const enterAngle = Math.max(0.04, num('SQC_STAND_RIGHT_ANGLE_ENTER', 0.14));
   const exitAngle = Math.max(0.015, num('SQC_STAND_RIGHT_ANGLE_EXIT', 0.045));
   const alignTol = Math.max(0.01, num('SQC_STAND_RIGHT_ALIGN_TOL', 0.05));
-  const alignComTol = Math.max(0.005, num('SQC_STAND_RIGHT_ALIGN_COM_TOL', 0.04));
+  const alignCenterTol = Math.max(0.003, num('SQC_STAND_RIGHT_ALIGN_CENTER_TOL', 0.015));
+  const alignLoadTol = Math.max(0.01, num('SQC_STAND_RIGHT_ALIGN_LOAD_TOL', 0.08));
+  const alignSymTol = Math.max(0.04, num('SQC_STAND_RIGHT_ALIGN_SYM_TOL', 0.10));
+  const alignArmTol = Math.max(0.10, num('SQC_STAND_RIGHT_ALIGN_ARM_TOL', 0.35));
+  const alignArmSymTol = Math.max(0.04, num('SQC_STAND_RIGHT_ALIGN_ARM_SYM_TOL', 0.12));
+  const alignVelTol = Math.max(0.2, num('SQC_STAND_RIGHT_ALIGN_VEL_TOL', 1.0));
+  const alignHoldT = Math.max(0, num('SQC_STAND_RIGHT_ALIGN_HOLD_T', 0.10));
   const holdT = Math.max(0, num('SQC_STAND_RIGHT_HOLD', 0.25));
   const forceEnv = String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).SQC_STAND_RIGHT_FORCE ?? '0') === '1';
   const canApply = !upperOnly && ready;
-  if (state.force && !state.hold && state.align && err.danger <= alignTol && err.comErr <= alignComTol) {
-    state.force = false;
-    state.active = false;
-    state.blend = 0;
-    state.settleT = 0;
+  // Pre-squat alignment is judged only on local, self-referential symmetry:
+  // L/R joint mirror error, arm symmetry/home return and local joint speeds.
+  // World COM / orientation / foot force metrics stay diagnostic only.
+  const alignSettled = err.symErr <= alignSymTol
+    && err.armErr <= alignArmTol
+    && err.armSymErr <= alignArmSymTol
+    && err.velMax <= alignVelTol;
+  if (state.force && !state.hold && state.align) {
+    state.active = true;
+    state.settleT = alignSettled ? state.settleT + dt : 0;
+    if (alignSettled && state.settleT >= alignHoldT && !forceEnv) {
+      state.force = false;
+      state.active = false;
+      state.blend = 0;
+      state.settleT = 0;
+    }
   } else if (state.force || forceEnv) {
     state.active = true;
   } else if (canApply && !state.active && err.danger > enterAngle) {
     state.active = true;
     state.settleT = 0;
   }
-  if (state.active && canApply) {
-    const settled = state.align ? (err.danger <= alignTol && err.comErr <= alignComTol) : (err.danger <= exitAngle);
+  if (state.active && canApply && !(state.align && state.force)) {
+    const settled = state.align ? alignSettled : (err.danger <= exitAngle);
     state.settleT = settled ? state.settleT + dt : 0;
     if (settled && state.settleT >= holdT && !state.hold && !forceEnv) {
       state.active = false;
@@ -380,6 +486,22 @@ export function applyStandRighting(
         hipMax = Math.max(hipMax, Math.abs(v));
       }
     }
+    if (state.align || state.active) {
+      const symGain = Math.max(0, Math.min(1, num('SQC_STAND_RIGHT_SYM_GAIN', 1)));
+      for (const [ln, rn] of [['hip_l', 'hip_r'], ['knee_l', 'knee_r'], ['foot_l', 'foot_r']] as const) {
+        for (const ax of [0, 1, 2]) {
+          const iL = w.body.dofByName(ln, ax);
+          const iR = w.body.dofByName(rn, ax);
+          if (iL < 0 || iR < 0) continue;
+          const sgn = ax === 2 ? 1 : -1;
+          const diff = w.body.dofs[iL]!.angle - sgn * w.body.dofs[iR]!.angle;
+          const dL = w.body.dofs[iL]!;
+          const dR = w.body.dofs[iR]!;
+          qRef[iL] = clamp(qRef[iL]! - 0.5 * diff * applyRec * symGain, dL.min * 0.95, dL.max * 0.95);
+          qRef[iR] = clamp(qRef[iR]! + 0.5 * sgn * diff * applyRec * symGain, dR.min * 0.95, dR.max * 0.95);
+        }
+      }
+    }
   }
 
   (globalThis as { __SQC_STAND_RIGHTING?: unknown }).__SQC_STAND_RIGHTING = {
@@ -396,7 +518,15 @@ export function applyStandRighting(
       chestAng: +err.chestAng.toFixed(3),
       headAng: +err.headAng.toFixed(3),
       twist: +err.twist.toFixed(3),
-      comErr: +err.comErr.toFixed(3),
+      comErr: +err.comErr.toFixed(4),
+      centerX: +err.centerX.toFixed(4),
+      centerZ: +err.centerZ.toFixed(4),
+      centerErr: +err.centerErr.toFixed(4),
+      loadAsym: +err.loadAsym.toFixed(3),
+      symErr: +err.symErr.toFixed(4),
+      armErr: +err.armErr.toFixed(4),
+      armSymErr: +err.armSymErr.toFixed(4),
+      velMax: +err.velMax.toFixed(3),
     },
     corr: {
       hip: +hipMax.toFixed(3),

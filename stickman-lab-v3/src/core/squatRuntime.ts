@@ -12,7 +12,7 @@ import { resetAnklePosture } from './servo/anklePosture';
 import { resetFootLateral } from './servo/supportReg';
 import { resetFzBudget } from './servo/fzBudget';
 import { qConj, qInvRotateVec, qMul, qOf, qRotateVec } from './quat';
-import { requestStandRighting, isStandRightingSettled } from './standServo/standRighting';
+import { requestStandRighting, isStandRightingSettled, getStandArmHomeTargets } from './standServo/standRighting';
 
 
 
@@ -164,9 +164,25 @@ export class SquatRuntime {
     const handoffBefore = this.handoffT;
     freezeUpperStep(w.body as never, ctl.warner.manual as never);
     if (this.awaitRighting) {
+      // Pre-squat align owns the body: cancel any action/idle takeover and drive arms
+      // back to the canonical symmetric stand pose while righting centers COM/loads.
+      if (ctl.actions.status.active) {
+        ctl.actions.abort();
+        ctl.manual.clear();
+      }
+      ctl.actions.idleEnabled = false;
+      const arms = getStandArmHomeTargets(w);
+      if (arms) {
+        for (const t of arms) {
+          const d = w.body.dofs[t.dof];
+          if (!d || d.engineMotor) continue;
+          const lim = Math.max(Math.abs(d.min), Math.abs(d.max), 0.3);
+          const kp = Math.max(30, Math.min(90, 0.8 * d.tauMax / lim));
+          ctl.manual.setAngle(t.name, t.axis, t.angle, kp);
+        }
+      }
       w.advance(1);
       this.rightingT += w.dt;
-      const maxWait = Math.max(0.5, Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_RIGHT_MAX_WAIT ?? 10.0));
       const settled = isStandRightingSettled(w);
       (globalThis as { __SQC_SQUAT_ALIGN_WAIT?: unknown }).__SQC_SQUAT_ALIGN_WAIT = {
         t: +w.clock.toFixed(2), t_wait: +this.rightingT.toFixed(2), settled: settled ? 1 : 0,

@@ -77,9 +77,10 @@ export function buildStandStage2(
     if (/^hip_/.test(d.name)) { kpWant = Math.abs(num('SQC_STAND_V2_HIP_KP', 300)); kdWant = Math.abs(num('SQC_STAND_V2_HIP_KD', 12)); }
     else if (/^knee_/.test(d.name)) { kpWant = Math.abs(num('SQC_STAND_V2_KNEE_KP', 300)); kdWant = Math.abs(num('SQC_STAND_V2_KNEE_KD', 12)); }
     else if (/^foot_/.test(d.name) || /^ankle_/.test(d.name)) {
-      // Stage1 contact wrench owns ankle sagittal/lateral torque (CoP control);
-      // Stage2 must not add an opposing foot PD there.
+      // Stage1 contact wrench owns ankle sagittal CoP torque; Stage2 keeps lateral/twist
+      // ankle axes softly centered so both feet stay symmetric.
       if (d.axis === 1) { kpWant = Math.abs(num('SQC_STAND_V2_FOOT1_KP', 50)); kdWant = Math.abs(num('SQC_STAND_V2_FOOT1_KD', 6)); }
+      else if (d.axis === 0) { kpWant = Math.abs(num('SQC_STAND_V2_FOOT0_KP', 50)); kdWant = Math.abs(num('SQC_STAND_V2_FOOT0_KD', 6)); }
       else { kpWant = 0; kdWant = 0; }
     }
     kp[i] = Math.min(kpWant, kpStable);

@@ -31,7 +31,7 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
   const gripModeOn = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_GRIP_MODE ?? 0) !== 0;
   const contactCenterOn = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_CONTACT_CENTER ?? 0) !== 0;
   const footArchitectureOn = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_ARCH ?? 1) !== 0;
-  const gripMirrorOn = footArchitectureOn && String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_GRIP_MIRROR ?? '1') !== '0';
+  const gripMirrorOn = footArchitectureOn && String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_GRIP_MIRROR ?? '0') !== '0';
   const anchors = (globalThis as { __SQC_FOOT_ANCHOR?: Record<string, { active?: number; err?: number }> }).__SQC_FOOT_ANCHOR;
   const contactFx = estimateContactFx(w, w.sk.massTotal);
   const fzL0 = w.body.footNormalForce('l', w.dt);
