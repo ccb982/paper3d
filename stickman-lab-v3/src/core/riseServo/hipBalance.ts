@@ -54,6 +54,7 @@ export interface HipBalanceInput {
   comVZ: number;
   trunkRoll: number;
   frameRollError: number;
+  singleSupportSide?: 'l' | 'r' | null;
 }
 
 const num = (k: string, d: number): number => {
@@ -149,7 +150,8 @@ export function detectHipBalance(inp: HipBalanceInput): HipBalanceState {
   const dropSide = rollSign * rollDev > 0 ? 'r' : 'l';
   const trendelenburg = unloadedSide === 'none' ? 0 : (dropSide === unloadedSide ? 1 : -1);
 
-  const contactOk = fl.contact && fr.contact;
+  const ss = inp.singleSupportSide ?? null;
+  const contactOk = ss === 'l' ? fl.contact : ss === 'r' ? fr.contact : (fl.contact && fr.contact);
   const stage1Ok = st1 ? st1.feasible !== false : true;
   const valid = contactOk && stage1Ok;
 
@@ -210,6 +212,7 @@ export function detectHipBalance(inp: HipBalanceInput): HipBalanceState {
   else if (unloadedSide === 'l') stanceSide = 'r';
   else if (Math.abs(loadAsym) > 0.02) stanceSide = loadAsym > 0 ? 'l' : 'r';
   else if (Math.abs(rollDev) > 1e-4) stanceSide = dropSide === 'r' ? 'l' : 'r';
+  if (ss) stanceSide = ss;
   const asymKp = Math.abs(num('SQC_HIP_BALANCE_ASYM_KP', 0.5));
   const asymLoadK = Math.abs(num('SQC_HIP_BALANCE_ASYM_LOAD_K', 0.05));
   const asymCap = Math.abs(num('SQC_HIP_BALANCE_ASYM_CAP', cap));
