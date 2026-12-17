@@ -18,7 +18,7 @@ const pitchOf = (k: string) => { const i = w.body.indexByKey.get(k); if (i === u
 let started = false;
 const n = Math.round(SECONDS / w.dt);
 for (let s = 0; s < n; s++) {
-  if (!started && w.clock >= 0.8) { started = ctl.startWalk(SIDE); console.log('START', started, 'side', SIDE); }
+  if (!started && w.clock >= 0.8) { started = ctl.startWalk(SIDE, ARGS[2] === 'cycle'); console.log('START', started, 'side', SIDE); }
   w.advance(1);
   if (s % Math.round(0.25 / w.dt) === 0) {
     const c = new Float64Array(3); w.body.com(c);

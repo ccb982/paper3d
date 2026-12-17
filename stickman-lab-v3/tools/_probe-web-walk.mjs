@@ -7,6 +7,7 @@ const CHROME = process.env.WEB_CHROME ?? 'C:/Users/22641/AppData/Local/Google/Ch
 const BASE = process.env.WEB_URL ?? 'http://127.0.0.1:5274/';
 const SEED = Number(process.env.SEED ?? 3009);
 const DURATION = Number(process.env.DURATION ?? 9000);
+const ACT = process.env.ACT ?? 'walk';
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const profile = mkdtempSync(join(tmpdir(), 'chrome-walk-probe-'));
 
@@ -30,7 +31,7 @@ await page.goto(`${BASE}?${q.toString()}`, { waitUntil: 'domcontentloaded', time
 await page.waitForFunction(() => !!globalThis.__SQC_MAIN_READY, { timeout: 60000 });
 await wait(1500);
 await page.bringToFront();
-await page.click('[data-act="walk"]');
+await page.click(`[data-act="${ACT}"]`);
 const t0 = Date.now();
 let last = -1;
 while (Date.now() - t0 < DURATION) {

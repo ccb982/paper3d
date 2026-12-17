@@ -233,13 +233,14 @@ export class ControlModule {
     return this.walkOn;
   }
 
-  startWalk(stanceSide: 'l' | 'r' = 'r'): boolean {
+  startWalk(stanceSide: 'l' | 'r' = 'r', cycle = false): boolean {
     if (baseState() !== 'stand') return false;
     if (this.singleLegOn) this.stopSingleLeg();
     this.actions.abort();
     this.actions.idleEnabled = false;
     resetStandRighting(this.world);
     this.walkCommand.reset();
+    this.walkCommand.setCycleMode(cycle);
     this.walkCommand.setWalking(true, stanceSide);
     this.walkOn = true;
     this.lowerCommand = this.walkCommand;

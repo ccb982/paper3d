@@ -128,6 +128,11 @@ async function boot(): Promise<void> {
     return control.startWalk(side === 'l' ? 'l' : 'r');
   };
   (globalThis as { __SQC_STOP_WALK?: unknown }).__SQC_STOP_WALK = (): void => control.stopWalk();
+  (globalThis as { __SQC_START_WALK_CYCLE?: unknown }).__SQC_START_WALK_CYCLE = (side: 'l' | 'r' = 'r'): boolean => {
+    control.actions.abort();
+    control.actions.idleEnabled = false;
+    return control.startWalk(side === 'l' ? 'l' : 'r', true);
+  };
   (globalThis as { __SQC_MAIN_READY?: unknown }).__SQC_MAIN_READY = { t: performance.now(), reset: true };
   let court: CourtState | null = null;
   let squatRt: SquatRuntime | null = null;
@@ -507,7 +512,7 @@ async function boot(): Promise<void> {
     if (name !== 'squatdown') squatRt = null;
     if (name !== 'court' && name !== 'writerdbg') court = null;
     if (name !== 'slsR' && name !== 'slsL' && control.singleLegActive) control.stopSingleLeg();
-    if (name !== 'walk' && control.walkActive) control.stopWalk();
+    if (name !== 'walk' && name !== 'walkcycle' && control.walkActive) control.stopWalk();
     switch (name) {
       case 'bow':
         control.actions.playPart('鞠躬');   // ★ 新动作层（用户：旧关键帧遗留→重写）
@@ -523,6 +528,13 @@ async function boot(): Promise<void> {
         control.actions.abort();
         control.actions.idleEnabled = false;
         const ok = control.startWalk('r');
+        setActive(ok ? btn : null);
+        break;
+      }
+      case 'walkcycle': {
+        control.actions.abort();
+        control.actions.idleEnabled = false;
+        const ok = control.startWalk('r', true);
         setActive(ok ? btn : null);
         break;
       }
@@ -1165,7 +1177,8 @@ ${jointDump().join('\n')}`;
           if (!o) return '-';
           return `(${Number(o.x).toFixed(2)},${Number(o.y).toFixed(2)},${Number(o.z).toFixed(2)})`;
         };
-        return `行走v1: 相位=${String(f.phase ?? '-')} 支撑=${String(f.stance ?? '-')} 落地=${String(f.landStatus ?? '-')} 左=${fmtFoot(f.l)} 右=${fmtFoot(f.r)} 目标=${fmtPt(f.target)} 实际=${fmtPt(f.actual)} 误差=${fmtPt(f.err)}
+        const ws = (globalThis as unknown as { __SQC_WALK_STATE?: Record<string, unknown> }).__SQC_WALK_STATE;
+        return `行走: 步=${String(ws?.stepCount ?? 0)} 相位=${String(f.phase ?? '-')} 支撑=${String(f.stance ?? '-')} 落地=${String(f.landStatus ?? '-')} 左=${fmtFoot(f.l)} 右=${fmtFoot(f.r)} 目标=${fmtPt(f.target)} 实际=${fmtPt(f.actual)} 误差=${fmtPt(f.err)}
 `;
       })() +
       `动作: ${actName}   伺服: ${baseState()}${court ? ' · 法庭' : ''}   起立路径: ${
