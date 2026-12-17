@@ -1178,7 +1178,16 @@ ${jointDump().join('\n')}`;
           return `(${Number(o.x).toFixed(2)},${Number(o.y).toFixed(2)},${Number(o.z).toFixed(2)})`;
         };
         const ws = (globalThis as unknown as { __SQC_WALK_STATE?: Record<string, unknown> }).__SQC_WALK_STATE;
-        return `行走: 步=${String(ws?.stepCount ?? 0)} 相位=${String(f.phase ?? '-')} 支撑=${String(f.stance ?? '-')} 落地=${String(f.landStatus ?? '-')} 左=${fmtFoot(f.l)} 右=${fmtFoot(f.r)} 目标=${fmtPt(f.target)} 实际=${fmtPt(f.actual)} 误差=${fmtPt(f.err)}
+        const pred = f.prediction as Record<string, unknown> | null | undefined;
+        const fmtSpace = (v: unknown): string => {
+          const o = v as Record<string, unknown> | null;
+          if (!o) return '-';
+          return `(${Number(o.step).toFixed(2)},${Number(o.width).toFixed(2)})`;
+        };
+        const predTxt = pred
+          ? ` 预测=(${Number(pred.x).toFixed(2)},${Number(pred.z).toFixed(2)})${pred.clamped ? '!夹紧' : ''}${pred.inRange ? '' : '!越界'} T=${Number(pred.horizon).toFixed(2)}`
+          : '';
+        return `行走: 步=${String(ws?.stepCount ?? 0)} 相位=${String(f.phase ?? '-')} 支撑=${String(f.stance ?? '-')} 落地=${String(f.landStatus ?? '-')} 左=${fmtFoot(f.l)} 右=${fmtFoot(f.r)} 目标=${fmtPt(f.target)} 实际=${fmtPt(f.actual)} 误差=${fmtPt(f.err)} 间隔=${fmtSpace(f.spacing)}${predTxt}
 `;
       })() +
       `动作: ${actName}   伺服: ${baseState()}${court ? ' · 法庭' : ''}   起立路径: ${

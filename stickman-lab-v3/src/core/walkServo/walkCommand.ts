@@ -137,6 +137,13 @@ export class WalkServoCommand implements LowerBodyCommand {
   private stanceLandHip = 0;
   private stanceLandKnee = 0;
   private stanceLandShin = 0;
+  private landSpacing: { step: number; width: number } | null = null;
+  private landSettled = false;
+  private landNominal: { x: number; y: number; z: number } | null = null;
+  private landPrediction: Record<string, unknown> | null = null;
+  private landedAbs: { side: 'l' | 'r'; hip2: number; knee2: number; foot2: number } | null = null;
+  private swingHip0Offset = 0;
+  private stanceBend = 0;
   private footLog: Array<Record<string, unknown>> = [];
   private logKey = '';
   private footLogRef: Array<Record<string, unknown>> | null = null;
@@ -215,7 +222,14 @@ export class WalkServoCommand implements LowerBodyCommand {
     this.landTarget = null;
     this.landActual = null;
     this.landErr = null;
+    this.landSpacing = null;
+    this.landSettled = false;
+    this.landNominal = null;
+    this.landPrediction = null;
+    this.landedAbs = null;
     this.landStatus = 'idle';
+    this.swingHip0Offset = 0;
+    this.stanceBend = 0;
     this.landTimeoutLogged = false;
     this.transferStage = 'fwd';
     this.transferStartZ = 0;
@@ -270,18 +284,25 @@ export class WalkServoCommand implements LowerBodyCommand {
     const sf = st0?.feet[sIdx];
     const wf = st0?.feet[wIdx];
     const stepLen = num('SQC_WALK_STEP_LEN', this.opt.stepLength);
+    const swingKey = wIdx === 0 ? 'l' : 'r';
+    const laneHalf = Math.abs(num('SQC_WALK_STANCE_HALF_WIDTH', 0.16));
+    const laneZ = (swingKey === 'l' ? 1 : -1) * laneHalf;
     this.landTarget = {
       x: (sf?.footX ?? 0) + stepLen,
       y: sf?.footY ?? wf?.footY ?? 0.068,
-      z: num('SQC_WALK_LAND_TARGET_Z', -(sf?.footZ ?? 0) * num('SQC_WALK_STEP_WIDTH_FRAC', 0.75)),
+      z: num('SQC_WALK_LAND_TARGET_Z', laneZ),
     };
+    this.landNominal = { ...this.landTarget };
     this.landActual = null;
     this.landErr = null;
+    this.landSpacing = null;
+    this.landSettled = false;
+    this.landPrediction = null;
     this.landStatus = 'pending';
     this.landTimeoutLogged = false;
   }
 
-  private recordLanding(st0: Stage0State | undefined, wIdx: number, kind: 'contact' | 'timeout'): void {
+  private recordLanding(st0: Stage0State | undefined, wIdx: number, kind: 'contact' | 'settle' | 'timeout', sIdx?: number): void {
     if (!this.landTarget) return;
     if (kind === 'timeout') {
       if (this.landStatus === 'pending') this.landStatus = 'no-contact';
@@ -298,9 +319,110 @@ export class WalkServoCommand implements LowerBodyCommand {
     const tx = Math.abs(num('SQC_WALK_LAND_TOL_X', 0.08));
     const ty = Math.abs(num('SQC_WALK_LAND_TOL_Y', 0.04));
     const tz = Math.abs(num('SQC_WALK_LAND_TOL_Z', 0.10));
+    const sf = sIdx !== undefined && st0 ? st0.feet[sIdx] : undefined;
+    let gapOk = true;
+    if (sf && kind === 'settle') {
+      const stepGap = wf.footX - sf.footX;
+      const widthGap = Math.abs(wf.footZ - sf.footZ);
+      this.landSpacing = { step: +stepGap.toFixed(4), width: +widthGap.toFixed(4) };
+      const minStep = Math.abs(num('SQC_WALK_MIN_STEP_GAP', 0.12));
+      const maxStep = Math.abs(num('SQC_WALK_MAX_STEP_GAP', 0.40));
+      const minWidth = Math.abs(num('SQC_WALK_MIN_WIDTH_GAP', 0.22));
+      const maxWidth = Math.abs(num('SQC_WALK_MAX_WIDTH_GAP', 0.50));
+      gapOk = stepGap >= minStep && stepGap <= maxStep && widthGap >= minWidth && widthGap <= maxWidth;
+    } else if (kind === 'contact') {
+      this.landSpacing = null;
+    }
     this.landActual = actual;
     this.landErr = err;
-    this.landStatus = Math.abs(err.x) <= tx && Math.abs(err.y) <= ty && Math.abs(err.z) <= tz ? 'landed' : 'wrong-spot';
+    this.landSettled = kind === 'settle';
+    const spotOk = Math.abs(err.x) <= tx && Math.abs(err.y) <= ty && Math.abs(err.z) <= tz;
+    this.landStatus = spotOk && gapOk ? 'landed' : 'wrong-spot';
+  }
+
+  private updateLandingPrediction(w: World, st0: Stage0State | undefined, sIdx: number, wIdx: number): void {
+    if (!this.landTarget || !this.landNominal || !st0) return;
+    if (this.phase !== 'swing' && this.phase !== 'reach') return;
+    const sf = st0.feet[sIdx];
+    const wf = st0.feet[wIdx];
+    if (!sf || !wf) return;
+    const swingKey = wIdx === 0 ? 'l' : 'r';
+    const sideSign = swingKey === 'l' ? 1 : -1;
+    const swingTime = Math.max(0.1, num('SQC_WALK_SWING_T', this.opt.swingTime));
+    const reachTime = Math.max(0.1, num('SQC_WALK_REACH_T', this.opt.reachTime));
+    const gate = Math.abs(num('SQC_WALK_LAND_GATE', 0.55));
+    const rem = this.phase === 'swing'
+      ? Math.max(0, swingTime - this.phaseT) + reachTime * gate
+      : Math.max(0, gate - this.reachU) * reachTime;
+    const horizon = Math.abs(num('SQC_WALK_PRED_HORIZON', 0.45));
+    const T = clamp(rem, 0.04, Math.max(0.05, horizon));
+    const omega = Math.sqrt(9.81 / Math.max(0.3, st0.comY));
+    const icpX = st0.comX + (Number(st0.comVX) || 0) / omega;
+    const icpZ = st0.comZ + (Number(st0.comVZ) || 0) / omega;
+    const pX = sf.footX;
+    const pZ = sf.footZ;
+    const decay = Math.exp(omega * T);
+    const dcmX = pX + (icpX - pX) * decay;
+    const dcmZ = pZ + (icpZ - pZ) * decay;
+    const nominalX = this.landNominal.x;
+    const nominalZ = this.landNominal.z;
+    const leadX = num('SQC_WALK_PRED_LEAD_X', 0.025);
+    const leadZ = Math.abs(num('SQC_WALK_PRED_LEAD_Z', 0.025));
+    const desDcmX = nominalX + leadX;
+    const desDcmZ = nominalZ - sideSign * leadZ;
+    const gainX = num('SQC_WALK_PRED_GAIN_X', 0.35);
+    const gainZ = num('SQC_WALK_PRED_GAIN_Z', 0.0);
+    const rawX = nominalX + gainX * (dcmX - desDcmX);
+    const rawZ = nominalZ + gainZ * (dcmZ - desDcmZ);
+    const minStep = Math.max(0.03, num('SQC_WALK_PRED_MIN_STEP', 0.10));
+    const maxStep = Math.max(minStep + 0.02, num('SQC_WALK_PRED_MAX_STEP', 0.26));
+    const leadMax = Math.max(0.04, num('SQC_WALK_FOOT_LEAD_MAX', 0.12));
+    const backMax = Math.max(0.0, num('SQC_WALK_FOOT_BACK_MAX', 0.04));
+    let minX = Math.max(sf.footX + minStep, st0.comX - backMax);
+    let maxX = Math.min(sf.footX + maxStep, st0.comX + leadMax);
+    if (minX > maxX) {
+      const c = clamp(sf.footX + num('SQC_WALK_STEP_LEN', this.opt.stepLength), sf.footX + minStep, sf.footX + maxStep);
+      minX = Math.min(c, Math.max(st0.comX - backMax, sf.footX + minStep));
+      maxX = Math.max(minX, Math.min(st0.comX + leadMax, sf.footX + maxStep));
+      if (minX > maxX) minX = maxX = st0.comX + 0.5 * (leadMax - backMax);
+    }
+    const laneMin = Math.abs(num('SQC_WALK_LANE_MIN', 0.10));
+    const laneMax = Math.max(laneMin + 0.01, Math.abs(num('SQC_WALK_LANE_MAX', 0.20)));
+    const laneLo = sideSign > 0 ? laneMin : -laneMax;
+    const laneHi = sideSign > 0 ? laneMax : -laneMin;
+    const minWidth = Math.abs(num('SQC_WALK_PRED_MIN_WIDTH', 0.26));
+    const maxWidth = Math.max(minWidth + 0.02, Math.abs(num('SQC_WALK_MAX_WIDTH_GAP', 0.50)));
+    const gapLo = sideSign > 0 ? sf.footZ + minWidth : sf.footZ - maxWidth;
+    const gapHi = sideSign > 0 ? sf.footZ + maxWidth : sf.footZ - minWidth;
+    let lo = Math.max(laneLo, gapLo);
+    let hi = Math.min(laneHi, gapHi);
+    if (lo > hi) {
+      if (sideSign > 0) { lo = sf.footZ + minWidth; hi = Math.max(lo, sf.footZ + minWidth); }
+      else { hi = sf.footZ - minWidth; lo = Math.min(hi, sf.footZ - minWidth); }
+    }
+    const targetX = clamp(rawX, minX, maxX);
+    const targetZ = clamp(rawZ, lo, hi);
+    const clampedX = Math.abs(targetX - rawX) > 1e-9;
+    const clampedZ = Math.abs(targetZ - rawZ) > 1e-9;
+    this.landTarget.x = targetX;
+    this.landTarget.z = targetZ;
+    this.landPrediction = {
+      x: +targetX.toFixed(4),
+      y: this.landTarget.y,
+      z: +targetZ.toFixed(4),
+      rawX: +rawX.toFixed(4),
+      rawZ: +rawZ.toFixed(4),
+      dcmX: +dcmX.toFixed(4),
+      dcmZ: +dcmZ.toFixed(4),
+      horizon: +T.toFixed(3),
+      omega: +omega.toFixed(3),
+      clamped: clampedX || clampedZ,
+      inRange: !clampedX && !clampedZ,
+      rangeX: [+minX.toFixed(4), +maxX.toFixed(4)],
+      rangeZ: [+lo.toFixed(4), +hi.toFixed(4)],
+      stepGap: +(targetX - sf.footX).toFixed(4),
+      widthGap: +Math.abs(targetZ - sf.footZ).toFixed(4),
+    };
   }
 
   private updateFootState(w: World, st0: Stage0State | undefined): void {
@@ -311,11 +433,21 @@ export class WalkServoCommand implements LowerBodyCommand {
     };
     const l = this.footInfo(st0, 'l');
     const r = this.footInfo(st0, 'r');
+    const spacingLimits = {
+      minStep: Math.abs(num('SQC_WALK_MIN_STEP_GAP', 0.12)),
+      maxStep: Math.abs(num('SQC_WALK_MAX_STEP_GAP', 0.40)),
+      minWidth: Math.abs(num('SQC_WALK_MIN_WIDTH_GAP', 0.22)),
+      maxWidth: Math.abs(num('SQC_WALK_MAX_WIDTH_GAP', 0.50)),
+    };
     const landing = {
       status: this.landStatus,
+      settled: this.landSettled,
       target: this.landTarget ? { ...this.landTarget } : null,
       actual: this.landActual ? { ...this.landActual } : null,
       err: this.landErr ? { ...this.landErr } : null,
+      spacing: this.landSpacing ? { ...this.landSpacing } : null,
+      spacingLimits,
+      prediction: this.landPrediction ? { ...this.landPrediction } : null,
     };
     g.__SQC_WALK_FEET = {
       t: +w.clock.toFixed(3),
@@ -327,6 +459,8 @@ export class WalkServoCommand implements LowerBodyCommand {
       target: landing.target,
       actual: landing.actual,
       err: landing.err,
+      spacing: landing.spacing,
+      prediction: landing.prediction,
       landStatus: this.landStatus,
     };
     g.__SQC_WALK_LANDING = landing;
@@ -343,6 +477,7 @@ export class WalkServoCommand implements LowerBodyCommand {
         target: landing.target,
         actual: landing.actual,
         err: landing.err,
+        spacing: landing.spacing,
         l,
         r,
       });
@@ -411,7 +546,25 @@ export class WalkServoCommand implements LowerBodyCommand {
       const found = swingContact && !!swingFoot?.flat;
       const gate = Math.abs(num('SQC_WALK_LAND_GATE', 0.55));
       if (this.reachU > gate && (found || (swingContact && this.phaseT > num('SQC_WALK_REACH_T', this.opt.reachTime) + 0.4))) {
-        this.recordLanding(st0, wIdx, 'contact');
+        this.recordLanding(st0, wIdx, 'contact', sIdx);
+        if (num('SQC_WALK_FREEZE_LAND', 0) !== 0) {
+          const hi = body.dofByName(`hip_${swing}`, 2);
+          const ki = body.dofByName(`knee_${swing}`, 2);
+          const fi = body.dofByName(`foot_${swing}`, 2);
+          if (hi >= 0 && ki >= 0 && fi >= 0) {
+            this.landedAbs = {
+              side: swing,
+              hip2: body.dofs[hi]!.angle,
+              knee2: body.dofs[ki]!.angle,
+              foot2: body.dofs[fi]!.angle,
+            };
+          }
+          const h0i = body.dofByName(`hip_${swing}`, 0);
+          if (h0i >= 0) {
+            const b0 = baseAngFor('stand', `hip_${swing}`, 0) ?? 0;
+            this.swingHip0Offset = body.dofs[h0i]!.angle - b0;
+          }
+        }
         this.phase = 'accept'; this.phaseT = 0; this.reachU = 1;
       } else if (this.phaseT > num('SQC_WALK_REACH_T', this.opt.reachTime) + 1.0 && !swingContact && !this.landTimeoutLogged) {
         this.landTimeoutLogged = true;
@@ -420,6 +573,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     } else if (this.phase === 'accept') {
       this.swingU = 1; this.reachU = 1;
       if (stanceContact && swingContact && this.phaseT >= num('SQC_WALK_ACCEPT_T', this.opt.acceptTime)) {
+        this.recordLanding(st0, wIdx, 'settle', sIdx);
         const lastStep = this.stepCount + 1 >= Math.max(1, Math.round(num('SQC_WALK_MAX_STEPS', this.cycleMode ? 2 : this.opt.maxSteps)));
         if (lastStep) {
           this.phase = 'hold'; this.phaseT = 0; this.heelU = 0;
@@ -498,6 +652,8 @@ export class WalkServoCommand implements LowerBodyCommand {
         }
       }
     }
+
+    this.updateLandingPrediction(w, st0, sIdx, wIdx);
 
     const rightingOn = num('SQC_WALK_RIGHTING', 1) !== 0;
     const s2 = buildStandStage2(
@@ -603,8 +759,10 @@ export class WalkServoCommand implements LowerBodyCommand {
         const swingAdd = (-dir * swingTuck + dir * liftHike) * hikeU;
         const rollAdd = (this.phase === 'swing' || this.phase === 'reach') ? -swingRollK * chestRoll : 0;
         this.qRef[i] = base0 + swingAdd + rollAdd;
+        this.swingHip0Offset = this.qRef[i]! - base0;
       } else {
-        this.qRef[i] = this.qRef[i]! + latDelta;
+        const holdOffset = isSwingLeg && afterLanding ? this.swingHip0Offset : 0;
+        this.qRef[i] = this.qRef[i]! + latDelta + holdOffset;
       }
       const hip0Max = isSwingLeg && !inDouble && (this.phase === 'swing' || this.phase === 'reach')
         ? Math.abs(num('SQC_WALK_SWING_HIP0_MAX', 0.45))
@@ -653,7 +811,31 @@ export class WalkServoCommand implements LowerBodyCommand {
       let kneeAdd: number;
       let footFlat: number;
       const liftFrac = clamp(num('SQC_WALK_SWING_LIFT_FRAC', 0), 0, 0.8);
-      if (this.phase === 'swing') {
+      const useIK = num('SQC_WALK_IK_SWING', 0) !== 0;
+      if (this.phase === 'swing' && useIK) {
+        const stepLen = num('SQC_WALK_STEP_LEN', this.opt.stepLength);
+        const landDrop = Math.max(0.002, num('SQC_WALK_LAND_DROP', this.opt.landDrop));
+        const carryDrop = landDrop + Math.max(0.02, num('SQC_WALK_CARRY_CLEAR', 0.06));
+        const ikLift = clamp(num('SQC_WALK_IK_LIFT_FRAC', 0.4), 0.15, 0.7);
+        const dxCarry = stepLen + num('SQC_WALK_CARRY_DX_EXTRA', 0.04);
+        if (this.swingU <= ikLift) {
+          const u = smooth(this.swingU / ikLift);
+          const ik = landingIK(0, landDrop + (carryDrop - landDrop) * u);
+          hipAdd = ik.hip; kneeAdd = ik.knee; footFlat = -ik.shin;
+        } else {
+          const u = smooth((this.swingU - ikLift) / (1 - ikLift));
+          const ik = landingIK(dxCarry * u, carryDrop);
+          hipAdd = ik.hip; kneeAdd = ik.knee; footFlat = -ik.shin;
+        }
+      } else if (this.phase === 'reach' && useIK) {
+        const stepLen = num('SQC_WALK_STEP_LEN', this.opt.stepLength);
+        const landDrop = Math.max(0.002, num('SQC_WALK_LAND_DROP', this.opt.landDrop));
+        const carryDrop = landDrop + Math.max(0.02, num('SQC_WALK_CARRY_CLEAR', 0.06));
+        const dxCarry = stepLen + num('SQC_WALK_CARRY_DX_EXTRA', 0.04);
+        const uDrop = smooth(clamp((this.reachU - 0.15) / 0.85, 0, 1));
+        const ik = landingIK(dxCarry, carryDrop + (landDrop - carryDrop) * uDrop);
+        hipAdd = ik.hip; kneeAdd = ik.knee; footFlat = -ik.shin;
+      } else if (this.phase === 'swing') {
         if (liftFrac > 0) {
           const liftOnlyHip = Math.abs(num('SQC_WALK_LIFT_HIP', 0.30));
           const liftOnlyKnee = Math.abs(num('SQC_WALK_LIFT_KNEE', 0.85));
@@ -667,12 +849,18 @@ export class WalkServoCommand implements LowerBodyCommand {
             kneeAdd = -liftOnlyKnee + (-liftKnee + liftOnlyKnee) * uAdv;
           }
         } else {
-          hipAdd = liftHip * this.swingU;
-          kneeAdd = -liftKnee * this.swingU;
+          const u = this.swingU;
+          const hipDelay = clamp(num('SQC_WALK_SWING_HIP_DELAY', 0), 0, 0.6);
+          const kneeLead = clamp(num('SQC_WALK_SWING_KNEE_LEAD', 1), 0.2, 1);
+          const hipU = hipDelay > 0 ? smooth(clamp((u - hipDelay) / (1 - hipDelay), 0, 1)) : u;
+          const kneeU = kneeLead < 1 ? smooth(clamp(u / kneeLead, 0, 1)) : u;
+          hipAdd = liftHip * hipU;
+          kneeAdd = -liftKnee * kneeU;
           const boost = Math.max(0, num('SQC_WALK_LIFT_KNEE_BOOST', 0.2));
           if (boost > 0) {
-            const boostU = clamp(this.swingU / num('SQC_WALK_LIFT_KNEE_SPAN', 0.6), 0, 1);
-            kneeAdd -= boost * Math.sin(Math.PI * boostU);
+            const boostU = clamp(u / num('SQC_WALK_LIFT_KNEE_SPAN', 0.6), 0, 1);
+            const bump = Math.sin(Math.PI * boostU);
+            kneeAdd -= boost * bump * bump;
           }
         }
         footFlat = -(hipAdd + kneeAdd);
@@ -687,11 +875,41 @@ export class WalkServoCommand implements LowerBodyCommand {
         }
         footFlat = -(hipAdd + kneeAdd);
       } else {
-        hipAdd = this.landHip;
-        kneeAdd = this.landKnee;
-        footFlat = -this.landShin;
+        if (this.landedAbs && this.landedAbs.side === swing) {
+          const hb = baseAngFor('stand', `hip_${swing}`, 2) ?? 0;
+          const kb = baseAngFor('stand', `knee_${swing}`, 2) ?? 0;
+          const fb = baseAngFor('stand', `foot_${swing}`, 2) ?? 0;
+          hipAdd = this.landedAbs.hip2 - hb;
+          kneeAdd = this.landedAbs.knee2 - kb;
+          footFlat = (this.landedAbs.foot2 - fb) / Math.max(0.2, footLevel);
+        } else {
+          hipAdd = this.landHip;
+          kneeAdd = this.landKnee;
+          footFlat = -this.landShin;
+        }
       }
       applyLegPose(swing, hipAdd, kneeAdd, footFlat);
+      if (!afterLanding && num('SQC_WALK_STANCE_KNEE', 1) !== 0) {
+        const bendBase = Math.max(0, num('SQC_WALK_STANCE_KNEE_FLEX', 0.22));
+        const bendExtra = Math.max(0, num('SQC_WALK_STANCE_KNEE_REACH_EXTRA', 0.08));
+        let kf = 0;
+        if (this.phase === 'swing') {
+          const ramp = Math.max(0.05, num('SQC_WALK_STANCE_KNEE_RAMP', 0.35));
+          kf = bendBase * smooth(clamp(this.swingU / ramp, 0, 1));
+        } else {
+          kf = bendBase + bendExtra * smooth(this.reachU);
+        }
+        kf = clamp(kf, 0, 1.0);
+        if (num('SQC_WALK_STANCE_KNEE_IK', 0) !== 0) {
+          const L1 = 0.416;
+          const L2 = 0.383;
+          const d = Math.sqrt(L1 * L1 + L2 * L2 + 2 * L1 * L2 * Math.cos(kf));
+          const ik = landingIK(0, Math.max(0.002, L1 + L2 - d));
+          applyLegPose(stance, ik.hip, ik.knee, -ik.shin);
+        } else {
+          setJ(`knee_${stance}`, 2, -kf);
+        }
+      }
       if (this.phase === 'reach' && this.landTarget && swingFoot && this.reachU > 0.15) {
         const ex = this.landTarget.x - swingFoot.footX;
         const ez = this.landTarget.z - swingFoot.footZ;

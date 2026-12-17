@@ -1,0 +1,60 @@
+import './_boot';
+import { World } from '../src/core/world';
+import { ControlModule } from '../src/core/control';
+
+const ARGS = (globalThis as { __PROBE_ARGS?: string[] }).__PROBE_ARGS ?? [];
+const SIDE = (ARGS[0] ?? 'r') === 'l' ? 'l' : 'r';
+const SECONDS = Number(ARGS[1] ?? 14);
+const CYCLE = ARGS[2] !== 'single';
+
+const w = new World();
+const ctl = new ControlModule(w, { postureTone: 8 });
+ctl.actions.idleEnabled = false;
+w.controller = ctl;
+w.reset();
+const pos = (k: string) => {
+  const i = w.body.indexByKey.get(k);
+  if (i === undefined) return { x: 0, y: 0, z: 0 };
+  const t = w.body.bodies[i]!.translation();
+  return { x: t.x, y: t.y, z: t.z };
+};
+const rollOf = (k: string) => {
+  const i = w.body.indexByKey.get(k);
+  if (i === undefined) return 0;
+  const q = w.body.bodies[i]!.rotation();
+  const vy = 1 - 2 * (q.x * q.x + q.z * q.z);
+  const vz = 2 * (q.y * q.z + q.w * q.x);
+  return Math.atan2(vz, vy) * 57.3;
+};
+let started = false;
+let lastKey = '';
+const n = Math.round(SECONDS / w.dt);
+for (let s = 0; s < n; s++) {
+  if (!started && w.clock >= 0.8) { started = ctl.startWalk(SIDE, CYCLE); console.log('START', started, SIDE, CYCLE); }
+  w.advance(1);
+  const d = (globalThis as any).__SQC_WALK_DBG ?? {};
+  const st = (globalThis as any).__SQC_WALK_STATE ?? {};
+  const land = (globalThis as any).__SQC_WALK_LANDING ?? {};
+  const pred = land.prediction;
+  const key = `${d.phase}|${st.stepCount}|${land.status}|${land.settled ? 'S' : 'c'}`;
+  if (key !== lastKey) {
+    lastKey = key;
+    const c = new Float64Array(3); w.body.com(c);
+    const fl = pos('foot_l'); const fr = pos('foot_r');
+    const fzL = (w.body.footNormalForce('l', w.dt) / (w.sk.massTotal * 9.81) * 100).toFixed(0);
+    const fzR = (w.body.footNormalForce('r', w.dt) / (w.sk.massTotal * 9.81) * 100).toFixed(0);
+    const fmt = (p: any) => p ? `(${p.x?.toFixed?.(3)},${p.z?.toFixed?.(3)})` : '-';
+    console.log(
+      `t=${w.clock.toFixed(2)} step=${st.stepCount} ph=${d.phase} land=${land.status}${land.settled ? 'S' : 'c'} ` +
+      `com=(${c[0]!.toFixed(2)},${c[2]!.toFixed(2)}) roll=${rollOf('spine4').toFixed(1)} ` +
+      `fz=${fzL}/${fzR} FL=(${fl.x.toFixed(2)},${fl.z.toFixed(2)}) FR=(${fr.x.toFixed(2)},${fr.z.toFixed(2)}) ` +
+      `tgt=${fmt(land.target)} act=${fmt(land.actual)} err=${fmt(land.err)} space=${land.spacing ? `${land.spacing.step?.toFixed(2)}/${land.spacing.width?.toFixed(2)}` : '-'} ` +
+      `pred=${pred ? `${pred.x?.toFixed(2)},${pred.z?.toFixed(2)}${pred.clamped ? '!' : ''}` : '-'}`
+    );
+  }
+  if (s === n - 1) {
+    const fl = pos('foot_l'); const fr = pos('foot_r');
+    const c = new Float64Array(3); w.body.com(c);
+    console.log(`END t=${w.clock.toFixed(2)} ph=${d.phase} step=${st.stepCount} com=(${c[0]!.toFixed(2)},${c[2]!.toFixed(2)}) FL=(${fl.x.toFixed(2)},${fl.y.toFixed(2)},${fl.z.toFixed(2)}) FR=(${fr.x.toFixed(2)},${fr.y.toFixed(2)},${fr.z.toFixed(2)})`);
+  }
+}
