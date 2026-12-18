@@ -110,6 +110,7 @@ export interface WalkStepProfile {
   reachTime: number;
   landGate: number;
   acceptTime: number;
+  acceptLoadFrac: number;
   heelTime: number;
   holdTime: number;
   endHoldTime: number;
@@ -131,6 +132,9 @@ export interface WalkStepProfile {
   leanLateral: number;
   hipShareBase: number;
   hipShareRollK: number;
+  latKff: number;
+  latKp: number;
+  latKd: number;
 }
 
 export interface WalkDecisionConfig {
@@ -158,6 +162,9 @@ export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): Wa
   const baseTargets: Record<string, number> = {
     hipShare,
     trunkShare: 1 - hipShare,
+    latKff: p.latKff,
+    latKp: p.latKp,
+    latKd: p.latKd,
     stepKind: warmup ? 0 : 1,
     liftHip: p.hipFlex,
     liftKnee: p.kneeFlex,
@@ -208,7 +215,9 @@ export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): Wa
   }
   if (obs.phase === 'accept') {
     const both = obs.stanceFoot.contact && obs.swingFoot.contact;
-    const g = decideAccept(obs.phaseT, p.acceptTime, both, lastStep);
+    const totalFz = Math.max(1e-3, obs.stanceFoot.fz + obs.swingFoot.fz);
+    const loadShare = obs.swingFoot.fz / totalFz;
+    const g = decideAccept(obs.phaseT, p.acceptTime, both, lastStep, obs.swingFoot.flat, loadShare >= p.acceptLoadFrac);
     return {
       ...g,
       targets: { ...baseTargets },
@@ -291,7 +300,8 @@ export function decideTransfer(s: TransferSnapshot, c: TransferDecisionConfig): 
     xcomX >= s.supportMinX + margin && xcomX <= s.supportMaxX - margin
     && xcomZ >= s.supportMinZ + margin && xcomZ <= s.supportMaxZ - margin
   );
-  const settled = s.phaseT >= c.latT && latOk && velOk && fwdOk && xcomOk;
+  const dwellOk = s.phaseT >= Math.min(c.latT, 0.08);
+  const settled = dwellOk && latOk && velOk && fwdOk && xcomOk;
   const hardOut = s.phaseT >= c.hardTimeout;
   const softOut = s.phaseT >= c.latT + c.latTimeout;
   if (settled) {
@@ -348,12 +358,13 @@ export function decideReach(
 
 export function decideAccept(
   phaseT: number, acceptT: number, bothContact: boolean, lastStep: boolean,
+  newFlat: boolean, newLoaded: boolean,
 ): PhaseGate {
-  if (bothContact && phaseT >= acceptT) {
+  if (bothContact && newFlat && newLoaded && phaseT >= Math.min(acceptT, 0.04)) {
     return { advance: true, next: lastStep ? 'hold' : 'heelOff', reason: lastStep ? 'settled-end' : 'settled' };
   }
   if (phaseT >= acceptT + 1.0) return { advance: true, next: 'heelOff', reason: 'accept-timeout' };
-  return { advance: false, reason: 'accept' };
+  return { advance: false, reason: bothContact && newFlat ? 'loading' : 'accept' };
 }
 
 export function decideHeelOff(phaseT: number, heelTime: number): PhaseGate {
