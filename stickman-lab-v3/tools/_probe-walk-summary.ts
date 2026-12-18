@@ -2,6 +2,18 @@ import './_boot';
 import { World } from '../src/core/world';
 import { ControlModule } from '../src/core/control';
 
+
+const seedVal = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.PROBE_SEED ?? 3009);
+if (Number.isFinite(seedVal)) {
+  let sa = (seedVal * 100 + 1) >>> 0;
+  Math.random = () => {
+    sa = (sa + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(sa ^ (sa >>> 15), 1 | sa);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 const ARGS = (globalThis as { __PROBE_ARGS?: string[] }).__PROBE_ARGS ?? [];
 const SIDE = (ARGS[0] ?? 'r') === 'l' ? 'l' : 'r';
 const SECONDS = Number(ARGS[1] ?? 14);

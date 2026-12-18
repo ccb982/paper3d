@@ -67,11 +67,17 @@ while (Date.now() - t0 < DURATION) {
       land,
       logCount: Array.isArray(log) ? log.length : 0,
       lastLog: Array.isArray(log) && log.length ? log[log.length - 1] : null,
-      hud: hud.slice(0, 500),
+      obs: d.observation ?? null,
+      dec: d.decision ?? null,
+      td: d.transferDecision ?? null,
+      latP: d.lateralPriority ?? null,
+      latDev: d.lateralDeviation ?? null,
+      dc: d.decisionConstraints ?? null,
+      hud: hud.slice(0, 220),
       st0: st0?.feet?.map((f) => ({ c: f.contact ? 1 : 0, flat: f.flat ? 1 : 0, grip: f.gripState, x: +f.footX.toFixed(3), y: +f.footY.toFixed(3), z: +f.footZ.toFixed(3), fz: +Number(f.fz || 0).toFixed(0) })) ?? null,
     };
   });
-  console.log(`W=${wall.toFixed(1)} t=${s.t} ph=${s.phase}/${s.support}/${s.stance}>${s.swing} swU=${s.swU} rU=${s.rU} hU=${s.hU} com=${JSON.stringify(s.com)} fz=${JSON.stringify(s.fz)} land=${JSON.stringify(s.land)} log=${s.logCount} last=${JSON.stringify(s.lastLog)} hud=${s.hud}`);
+  console.log(`W=${wall.toFixed(1)} t=${s.t} ph=${s.phase}/${s.support}/${s.stance}>${s.swing} swU=${s.swU} rU=${s.rU} hU=${s.hU} com=${JSON.stringify(s.com)} fz=${JSON.stringify(s.fz)} land=${JSON.stringify(s.land)} log=${s.logCount} obs=${JSON.stringify(s.obs)} dec=${s.dec} td=${s.td} latP=${s.latP} hud=${s.hud}`);
 }
 console.log('ERRORS', JSON.stringify(errors.slice(0, 8)));
 await browser.close();

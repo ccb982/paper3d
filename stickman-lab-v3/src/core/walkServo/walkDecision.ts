@@ -44,6 +44,12 @@ export interface TransferDecisionConfig {
   cycleComFrac: number;
   comTargetFrac: number;
   xcomMargin: number;
+  supportMarginX: number;
+  supportMarginZ: number;
+  dcmGainX: number;
+  dcmGainZ: number;
+  copKX: number;
+  copKZ: number;
 }
 
 export interface TransferDecision {
@@ -52,6 +58,7 @@ export interface TransferDecision {
   targetX: number;
   targetZ: number;
   copX?: number;
+  copZ?: number;
   lateralTargetZ: number;
   reason: string;
   fwdOk?: boolean;
@@ -89,6 +96,15 @@ export interface WalkObservation {
   comY: number;
   comVX: number;
   comVZ: number;
+  dcmX: number;
+  dcmZ: number;
+  supportMinX: number;
+  supportMaxX: number;
+  supportMinZ: number;
+  supportMaxZ: number;
+  supportMarginX: number;
+  supportMarginZ: number;
+  xcomInside: boolean;
   frameRollError: number;
   stanceFoot: FootObservation;
   swingFoot: FootObservation;
@@ -97,6 +113,8 @@ export interface WalkObservation {
   transferElapsed: number;
   transferStartZ: number;
   landFound: boolean;
+  landingX: number;
+  landingZ: number;
   landTimeoutLogged: boolean;
 }
 
@@ -130,11 +148,15 @@ export interface WalkStepProfile {
   heelKd: number;
   leanForward: number;
   leanLateral: number;
+  leanFollowK: number;
+  leanMax: number;
   hipShareBase: number;
   hipShareRollK: number;
   latKff: number;
   latKp: number;
   latKd: number;
+  swingPlaceK: number;
+  swingPlaceMax: number;
 }
 
 export interface WalkDecisionConfig {
@@ -157,14 +179,77 @@ export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): Wa
   const warmup = obs.stepKind === 'warmup';
   const p = warmup ? c.profiles.warmup : c.profiles.steady;
   const targetZ = (obs.stanceZ0 || obs.stanceFoot.z) * (warmup ? p.comTargetFrac : p.cycleComFrac);
+  const lateralRefZ = (obs.phase === 'accept' || obs.phase === 'heelOff' || obs.phase === 'hold')
+    ? obs.swingFoot.z
+    : obs.stanceFoot.z;
+  const comLateralErr = obs.comZ - lateralRefZ;
+  const lateralDeviation = Math.abs(comLateralErr);
+  const lateralPriority = lateralDeviation > 0.10 ? 2 : lateralDeviation > 0.05 ? 1 : 0;
+  const latConstraints = {
+    comLateralErr: +comLateralErr.toFixed(4),
+    lateralDeviation: +lateralDeviation.toFixed(4),
+    lateralPriority,
+  };
   const rollErr = Number.isFinite(obs.frameRollError) ? obs.frameRollError : 0;
   const hipShare = Math.max(0.55, Math.min(1, p.hipShareBase - Math.abs(rollErr) * p.hipShareRollK));
+  const landingX = Number.isFinite(obs.landingX) ? obs.landingX : obs.stanceFoot.x;
+  const landingZ = Number.isFinite(obs.landingZ) ? obs.landingZ : obs.stanceFoot.z;
+  const afterLandingNow = obs.phase === 'accept' || obs.phase === 'heelOff' || obs.phase === 'hold';
+  const contactX = afterLandingNow ? obs.swingFoot.x : landingX;
+  const contactZ = afterLandingNow ? obs.swingFoot.z : landingZ;
+  const coPX = afterLandingNow ? 0.5 * (obs.stanceFoot.x + obs.swingFoot.x) : obs.stanceFoot.x;
+  const coPZ = afterLandingNow ? 0.5 * (obs.stanceFoot.z + obs.swingFoot.z) : obs.stanceFoot.z;
+  const omegaP = Math.sqrt(9.81 / Math.max(0.3, obs.comY));
+  let horizonT = 0.30;
+  if (obs.phase === 'swing') horizonT = Math.max(0.06, p.swingTime - obs.phaseT) + p.reachTime * 0.6;
+  else if (obs.phase === 'reach') horizonT = Math.max(0.04, p.reachTime * (1 - Math.max(0, Math.min(1, obs.reachU))));
+  else if (obs.phase === 'prepare' || obs.phase === 'shift') horizonT = Math.max(0.1, p.prepareTime + p.shiftTime);
+  else if (obs.phase === 'transfer') horizonT = Math.max(0.15, 0.35);
+  else if (obs.phase === 'accept' || obs.phase === 'heelOff') horizonT = Math.max(0.08, p.acceptTime + p.heelTime * 0.5);
+  horizonT = Math.max(0.04, Math.min(0.8, horizonT));
+  const comAt = (t: number): [number, number, number, number] => {
+    const wT = Math.max(0, Math.min(1.9, omegaP * t));
+    const ch = Math.cosh(wT), sh = Math.sinh(wT);
+    const cx = coPX + (obs.comX - coPX) * ch + (obs.comVX / omegaP) * sh;
+    const cz = coPZ + (obs.comZ - coPZ) * ch + (obs.comVZ / omegaP) * sh;
+    const dx = coPX + (obs.dcmX - coPX) * Math.exp(wT);
+    const dz = coPZ + (obs.dcmZ - coPZ) * Math.exp(wT);
+    return [
+      Math.max(obs.comX - 0.30, Math.min(obs.comX + 0.30, cx)),
+      Math.max(obs.comZ - 0.30, Math.min(obs.comZ + 0.30, cz)),
+      Math.max(obs.dcmX - 0.40, Math.min(obs.dcmX + 0.40, dx)),
+      Math.max(obs.dcmZ - 0.40, Math.min(obs.dcmZ + 0.40, dz)),
+    ];
+  };
+  const [predComX, predComZ, predDcmX, predDcmZ] = comAt(horizonT);
+  const [midComX, midComZ] = comAt(horizonT * 0.5);
+  const predMinX = Math.min(obs.stanceFoot.supportMinX, contactX - 0.06) + 0.015;
+  const predMaxX = Math.max(obs.stanceFoot.supportMaxX, contactX + 0.06) - 0.015;
+  const predMinZ = Math.min(obs.stanceFoot.supportMinZ, contactZ - 0.04) + 0.012;
+  const predMaxZ = Math.max(obs.stanceFoot.supportMaxZ, contactZ + 0.04) - 0.012;
+  const comMinX = Math.min(predMinX, predMaxX);
+  const comMaxX = Math.max(predMinX, predMaxX);
+  const comMinZ = Math.min(predMinZ, predMaxZ);
+  const comMaxZ = Math.max(predMinZ, predMaxZ);
+  const comTargetX = Math.max(comMinX, Math.min(comMaxX, predComX));
+  const comTargetZ = Math.max(comMinZ, Math.min(comMaxZ, predComZ));
+  const midComTargetX = Math.max(comMinX, Math.min(comMaxX, midComX));
+  const midComTargetZ = Math.max(comMinZ, Math.min(comMaxZ, midComZ));
   const baseTargets: Record<string, number> = {
+    comMinX, comMaxX, comMinZ, comMaxZ,
+    predComX, predComZ, predDcmX, predDcmZ, comTargetX, comTargetZ,
+    midComX: midComTargetX, midComZ: midComTargetZ,
+    previewT: horizonT,
+    upperMinX: comMinX, upperMaxX: comMaxX, upperMinZ: comMinZ, upperMaxZ: comMaxZ,
+    upperTargetX: comTargetX, upperTargetZ: comTargetZ,
+    upperMidX: midComTargetX, upperMidZ: midComTargetZ,
     hipShare,
     trunkShare: 1 - hipShare,
     latKff: p.latKff,
     latKp: p.latKp,
     latKd: p.latKd,
+    swingPlaceK: p.swingPlaceK,
+    swingPlaceMax: p.swingPlaceMax,
     stepKind: warmup ? 0 : 1,
     liftHip: p.hipFlex,
     liftKnee: p.kneeFlex,
@@ -178,19 +263,25 @@ export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): Wa
     heelPitch: p.heelPitch,
     heelKp: Math.max(0, p.heelKp),
     heelKd: Math.max(0, p.heelKd),
-    leanForward: p.leanForward,
+    leanForward: (() => {
+      const afterLanding = obs.phase === 'accept' || obs.phase === 'heelOff' || obs.phase === 'hold';
+      const refX = afterLanding ? obs.swingFoot.x : obs.stanceFoot.x;
+      const errX = Math.max(-0.2, Math.min(0.2, refX - obs.comX));
+      const maxLean = Math.max(0.02, p.leanMax);
+      return Math.max(-maxLean, Math.min(maxLean, p.leanForward + p.leanFollowK * errX));
+    })(),
     leanLateral: p.leanLateral,
   };
   if (obs.phase === 'prepare') {
     const g = decidePrepare(obs.phaseT, p.prepareTime);
-    return { ...g, targets: { ...baseTargets, targetZ }, constraints: { dualSupport: obs.stanceFoot.contact && obs.swingFoot.contact } };
+    return { ...g, targets: { ...baseTargets, targetZ }, constraints: { ...latConstraints, dualSupport: obs.stanceFoot.contact && obs.swingFoot.contact } };
   }
   if (obs.phase === 'shift') {
     const g = decideShift(obs.phaseT, p.shiftTime, obs.comZ, targetZ, p.shiftTol, p.shiftTimeout);
     return {
       ...g,
       targets: { ...baseTargets, targetZ },
-      constraints: {
+      constraints: { ...latConstraints,
         comZErr: Math.abs(obs.comZ - targetZ),
         stanceContact: obs.stanceFoot.contact,
         swingContact: obs.swingFoot.contact,
@@ -202,7 +293,7 @@ export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): Wa
     return {
       ...g,
       targets: { ...baseTargets },
-      constraints: { swingAirborne: !obs.swingFoot.contact, swingFz: obs.swingFoot.fz, stanceContact: obs.stanceFoot.contact },
+      constraints: { ...latConstraints, swingAirborne: !obs.swingFoot.contact, swingFz: obs.swingFoot.fz, stanceContact: obs.stanceFoot.contact },
     };
   }
   if (obs.phase === 'reach') {
@@ -210,7 +301,7 @@ export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): Wa
     return {
       ...g,
       targets: { ...baseTargets },
-      constraints: { footFlat: obs.landFound, footholdOk: obs.landFound && obs.reachU > p.landGate },
+      constraints: { ...latConstraints, footFlat: obs.landFound, footholdOk: obs.landFound && obs.reachU > p.landGate },
     };
   }
   if (obs.phase === 'accept') {
@@ -221,19 +312,23 @@ export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): Wa
     return {
       ...g,
       targets: { ...baseTargets },
-      constraints: { bothContact: both, newFootFlat: obs.swingFoot.flat, newFootLoaded: obs.swingFoot.fz > 10 },
+      constraints: { ...latConstraints, bothContact: both, newFootFlat: obs.swingFoot.flat, newFootLoaded: obs.swingFoot.fz > 10 },
     };
   }
   if (obs.phase === 'heelOff') {
     const g = decideHeelOff(obs.phaseT, p.heelTime);
-    return { ...g, targets: { ...baseTargets }, constraints: { bothContact: obs.stanceFoot.contact && obs.swingFoot.contact } };
+    return { ...g, targets: { ...baseTargets }, constraints: { ...latConstraints, bothContact: obs.stanceFoot.contact && obs.swingFoot.contact } };
   }
   if (obs.phase === 'hold') {
-    const g = decideHold(obs.phaseT, p.holdTime, lastStep, p.endHoldTime);
+    const both = obs.stanceFoot.contact && obs.swingFoot.contact;
+    const settleOk = both && obs.xcomInside
+      && Math.abs(obs.comVX) <= 0.08 && Math.abs(obs.comVZ) <= 0.08
+      && obs.supportMarginX > 0.005 && obs.supportMarginZ > 0.005;
+    const g = decideHold(obs.phaseT, p.holdTime, lastStep, p.endHoldTime, settleOk);
     return {
       ...g,
       targets: { ...baseTargets, targetZ },
-      constraints: { bothContact: obs.stanceFoot.contact && obs.swingFoot.contact, lastStep },
+      constraints: { ...latConstraints, bothContact: both, lastStep, settleOk, xcomInside: obs.xcomInside },
     };
   }
   const transferCfg = { ...c.transfer, cycleComFrac: p.cycleComFrac, comTargetFrac: p.comTargetFrac };
@@ -252,18 +347,18 @@ export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): Wa
     stepCount: obs.stepCount,
     requireLat: c.requireLat,
     comY: obs.comY,
-    supportMinX: obs.stanceFoot.supportMinX,
-    supportMaxX: obs.stanceFoot.supportMaxX,
-    supportMinZ: obs.stanceFoot.supportMinZ,
-    supportMaxZ: obs.stanceFoot.supportMaxZ,
+    supportMinX: obs.supportMinX,
+    supportMaxX: obs.supportMaxX,
+    supportMinZ: obs.supportMinZ,
+    supportMaxZ: obs.supportMaxZ,
   }, transferCfg);
   return {
     advance: dec.action === 'toSwing',
     next: dec.action === 'toSwing' ? 'swing' : undefined,
     reason: dec.reason,
     transfer: dec,
-    targets: { ...baseTargets, targetX: dec.targetX, targetZ: dec.targetZ, copX: dec.copX, lateralTargetZ: dec.lateralTargetZ },
-    constraints: {
+    targets: { ...baseTargets, targetX: dec.targetX, targetZ: dec.targetZ, copX: dec.copX, copZ: dec.copZ, lateralTargetZ: dec.lateralTargetZ },
+    constraints: { ...latConstraints,
       fwdOk: dec.fwdOk ?? false,
       latOk: dec.latOk ?? false,
       velOk: dec.velOk ?? false,
@@ -275,46 +370,54 @@ export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): Wa
 }
 
 export function decideTransfer(s: TransferSnapshot, c: TransferDecisionConfig): TransferDecision {
+  const omega = Math.sqrt(9.81 / Math.max(0.3, s.comY));
+  const dcmX = s.comX + s.comVX / omega;
+  const dcmZ = s.comZ + s.comVZ / omega;
   const fracZ = s.stepCount > 0 ? c.cycleComFrac : c.comTargetFrac;
-  const targetX = s.frontX * c.fwdRatio;
-  const targetZ = (s.stanceZ0 || s.frontZ) * fracZ;
-  const lateralTargetZ = s.stage === 'fwd' ? s.transferStartZ : targetZ;
+  const mx = Math.max(0, c.supportMarginX);
+  const mz = Math.max(0, c.supportMarginZ);
+  const clampS = (v: number, lo: number, hi: number): number => hi >= lo ? Math.max(lo, Math.min(hi, v)) : 0.5 * (lo + hi);
+  const loX = s.supportMinX + mx, hiX = s.supportMaxX - mx;
+  const loZ = s.supportMinZ + mz, hiZ = s.supportMaxZ - mz;
+  const footZ = s.stanceZ0 || s.frontZ;
+  const baseX = s.frontX * c.fwdRatio;
+  const baseZ = footZ * fracZ;
+  const targetX = clampS(baseX + c.dcmGainX * (dcmX - s.frontX), loX, hiX);
+  const targetZ = clampS(baseZ + c.dcmGainZ * (dcmZ - footZ), loZ, hiZ);
+  const lateralTargetZ = s.stage === 'fwd' ? clampS(s.transferStartZ, loZ, hiZ) : targetZ;
+  const copFor = (dcm: number, target: number, lo: number, hi: number, m: number, k: number): number =>
+    clampS(dcm - k * (target - dcm), lo + m, hi - m);
+  const copX = copFor(dcmX, targetX, s.supportMinX, s.supportMaxX, mx, c.copKX);
+  const copZ = c.copKZ > 0 ? copFor(dcmZ, lateralTargetZ, s.supportMinZ, s.supportMaxZ, mz, c.copKZ) : undefined;
+  const baseFwd = { targetX, targetZ, copX, copZ, lateralTargetZ };
+  const baseLat = { targetX, targetZ, copX: undefined, copZ: undefined, lateralTargetZ };
   if (s.stage === 'fwd') {
     const fwdErr = targetX - s.comX;
     const reached = fwdErr <= c.fwdTol;
-    const copX = s.comX - Math.max(0.02, Math.min(0.06, c.fwdRatio * 0.06 + fwdErr * 0.2));
     if ((s.phaseT >= Math.min(c.fwdT, c.fwdMinT) && reached) || s.phaseT >= c.fwdT + c.fwdTimeout) {
-      return { action: 'toLat', stage: 'lat', targetX, targetZ, copX, lateralTargetZ, reason: 'fwd-done', fwdOk: true };
+      return { action: 'toLat', stage: 'lat', ...baseFwd, reason: 'fwd-done', fwdOk: true };
     }
-    return { action: 'stay', stage: 'fwd', targetX, targetZ, copX, lateralTargetZ, reason: 'fwd-shift', fwdOk: false };
+    return { action: 'stay', stage: 'fwd', ...baseFwd, reason: 'fwd-shift', fwdOk: false };
   }
   const latErr = targetZ - s.comZ;
   const fwdOk = s.comX >= s.frontX * c.fwdHoldRatio;
   const latOk = Math.abs(latErr) <= c.latTol;
   const velOk = Math.abs(s.comVZ) <= c.vzTol && Math.abs(s.comVX) <= c.vxTol;
-  const omega = Math.sqrt(9.81 / Math.max(0.3, s.comY));
-  const xcomX = s.comX + s.comVX / omega;
-  const xcomZ = s.comZ + s.comVZ / omega;
   const margin = Math.max(0, c.xcomMargin);
   const xcomOk = c.xcomMargin < 0 || (
-    xcomX >= s.supportMinX + margin && xcomX <= s.supportMaxX - margin
-    && xcomZ >= s.supportMinZ + margin && xcomZ <= s.supportMaxZ - margin
+    dcmX >= s.supportMinX + margin && dcmX <= s.supportMaxX - margin
+    && dcmZ >= s.supportMinZ + margin && dcmZ <= s.supportMaxZ - margin
   );
   const dwellOk = s.phaseT >= Math.min(c.latT, 0.08);
   const settled = dwellOk && latOk && velOk && fwdOk && xcomOk;
   const hardOut = s.phaseT >= c.hardTimeout;
   const softOut = s.phaseT >= c.latT + c.latTimeout;
-  if (settled) {
-    return { action: 'toSwing', stage: 'lat', targetX, targetZ, lateralTargetZ, reason: 'com-ready', fwdOk, latOk, velOk, xcomOk };
-  }
+  if (settled) return { action: 'toSwing', stage: 'lat', ...baseLat, reason: 'com-ready', fwdOk, latOk, velOk, xcomOk };
   if (s.requireLat ? hardOut : softOut) {
-    return {
-      action: s.requireLat ? 'fallback' : 'toSwing', stage: 'lat', targetX, targetZ, lateralTargetZ,
-      reason: 'lat-timeout', fwdOk, latOk, velOk, xcomOk,
-    };
+    return { action: s.requireLat ? 'fallback' : 'toSwing', stage: 'lat', ...baseLat, reason: 'lat-timeout', fwdOk, latOk, velOk, xcomOk };
   }
   return {
-    action: 'stay', stage: 'lat', targetX, targetZ, lateralTargetZ,
+    action: 'stay', stage: 'lat', ...baseLat,
     reason: !latOk ? 'lat-shift' : !velOk ? 'com-vel' : !fwdOk ? 'fwd-hold' : !xcomOk ? 'xcom-out' : 'lat-hold',
     fwdOk, latOk, velOk, xcomOk,
   };
@@ -374,12 +477,16 @@ export function decideHeelOff(phaseT: number, heelTime: number): PhaseGate {
 }
 
 export function decideHold(
-  phaseT: number, holdT: number, lastStep: boolean, endHoldT: number,
+  phaseT: number, holdT: number, lastStep: boolean, endHoldT: number, settleOk = true,
 ): PhaseGate {
-  if (lastStep && phaseT >= endHoldT) return { advance: true, next: 'prepare', reason: 'terminal-stop' };
+  if (lastStep && phaseT >= endHoldT) {
+    return settleOk
+      ? { advance: true, next: 'prepare', reason: 'terminal-stop' }
+      : { advance: false, reason: 'terminal-settle' };
+  }
   if (phaseT >= holdT) {
     return lastStep
-      ? { advance: false, reason: 'terminal-hold' }
+      ? { advance: false, reason: settleOk ? 'terminal-hold' : 'terminal-settle' }
       : { advance: true, next: 'transfer', reason: 'hold-done' };
   }
   return { advance: false, reason: 'hold' };

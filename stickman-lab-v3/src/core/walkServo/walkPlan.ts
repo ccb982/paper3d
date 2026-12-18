@@ -84,16 +84,12 @@ function planLandingTarget(inp: LandingPlanInput, c: LandingPlanConfig): Landing
     maxX = Math.max(minX, Math.min(inp.comX + Math.max(0.04, c.leadMax), maxX0));
     if (minX > maxX) minX = maxX = inp.comX + 0.5 * (Math.max(0.04, c.leadMax) - Math.max(0, c.backMax));
   }
-  const laneLo = sideSign > 0 ? c.laneMin : -c.laneMax;
-  const laneHi = sideSign > 0 ? c.laneMax : -c.laneMin;
   const maxW = Math.max(c.minWidth + 0.02, c.maxWidth);
-  const gapLo = sideSign > 0 ? inp.stanceZ + c.minWidth : inp.stanceZ - maxW;
-  const gapHi = sideSign > 0 ? inp.stanceZ + maxW : inp.stanceZ - c.minWidth;
-  let lo = Math.max(laneLo, gapLo);
-  let hi = Math.min(laneHi, gapHi);
+  let lo = sideSign > 0 ? inp.stanceZ + c.minWidth : inp.stanceZ - maxW;
+  let hi = sideSign > 0 ? inp.stanceZ + maxW : inp.stanceZ - c.minWidth;
   if (lo > hi) {
-    if (sideSign > 0) { lo = inp.stanceZ + c.minWidth; hi = Math.max(lo, lo); }
-    else { hi = inp.stanceZ - c.minWidth; lo = Math.min(hi, hi); }
+    if (sideSign > 0) { lo = inp.stanceZ + c.minWidth; hi = lo; }
+    else { hi = inp.stanceZ - c.minWidth; lo = hi; }
   }
   const targetX = clamp(rawX, minX, maxX);
   const targetZ = clamp(rawZ, lo, hi);
