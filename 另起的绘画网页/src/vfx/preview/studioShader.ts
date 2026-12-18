@@ -25,7 +25,7 @@ attribute vec4 aStyle;
 attribute vec4 aTime;
 attribute float aPower;
 void main() {
-  float t=sat((uClock-aTime.x)/aTime.y);
+  float t=sat((uClock-aTime.x)/(aTime.y-aTime.x));
   float k=1.-square(1.-t);
   float shape=aStyle.x, w=aStyle.y;
   float seed=aTime.w;
@@ -80,7 +80,7 @@ void main() {
     q*=vec2(min(1.,uAspect),min(1.,1./uAspect))*(.72+k*shape*.5);
   }
   q=mat2(aPose.z,aPose.w,-aPose.w,aPose.z)*q+aPose.xy;
-  if(uClock<aTime.x || uClock>=aTime.x+aTime.y) q=aPose.xy;
+  if(uClock<aTime.x || uClock>=aTime.y) q=aPose.xy;
   gl_Position=projectionMatrix*modelViewMatrix*vec4(q,0.,1.);
 }
 `
@@ -119,7 +119,7 @@ void main(){
   if(vStyle.z>0.) uv0=warpDrawingUv(uv0,t*2.,vStyle.z*.078,15.,-4.3,.36);
   vec2 p=uv0*2.-1.;
   vec2 cuv=uv0*vec2(.56,.37)+vec2(-t*.28,.035*t);
-  if(uKind==1) cuv=vec2(cos(uv0.x*TAU),sin(uv0.x*TAU))*(.34+.08*uv0.y)+t*.13;
+  if(uKind==1 && vStyle.w>0.) cuv=vec2(cos(uv0.x*TAU),sin(uv0.x*TAU))*(.34+.08*uv0.y)+t*.13;
   if(uKind==3) cuv=uv0*.27+vec2(.11*a,-.13*a);
   float n=vStyle.w>0. ? density(cuv+vec2(seed,seed*.47)) : .5;
   float noise=(n-.5)*vStyle.w;
@@ -151,7 +151,10 @@ void main(){
     float drag=smoothstep(.51,.85,fract((g+taper*.9)*8.+x*1.5-t*1.6));
     float strands=drag*peak(g+.34*taper,35.)*smoothstep(.24,.84,n+.18);
     body=slab*(.67-.5*cut)+peak(outer,28.)*.76+arc*.86+inner+strands*.85;
-    hot=lineAt(outer,.049*taper)*.87+.49*peak(outer,530.)+.48*arc;
+    // 沿已有刃线移动的高光，色块与细丝共用这次采样。
+    float glint=peak(x-(t*2.65-.19),100.);
+    hot=lineAt(outer,.049*taper)*(.72+.75*glint)+.49*peak(outer,530.)+(.32+.61*glint)*arc;
+    body*=1.+.34*glint;
     alpha*=smoothstep(.0,.14,taper)*(1.-smoothstep(.82,1.,abs(p.y)));
   }else if(uKind==1){
     float x=uv0.x;
@@ -161,7 +164,8 @@ void main(){
     float angle=x*TAU;
     float blade=fract(x*12.+t*.8);
     float broken=step(.14,blade)*smoothstep(.14,.93,blade);
-    float spike=pow(max(0.,cos(angle*28.+t*5.)),14.);
+    float spike=square(square(max(0.,cos(angle*28.+t*5.))));
+    spike=spike*square(spike);
     float echo=lineAt(v+.48+.1*blade,.018)*broken;
     float dash=lineAt(y-.19,.022)*step(.3,fract(x*48.-2.*t));
     body=peak(y,32.)*.7+lineAt(v,broad)*(.3+.4*broken)+dash+echo;
@@ -182,6 +186,7 @@ void main(){
     }
     alpha*=smoothstep(0.,.09,a)*(1.-smoothstep(.42,1.,a))*(1.-smoothstep(.73,1.,max(z.x,z.y)));
     alpha*=1.+noise*.9;
+    hot*=1.32-.82*a;
   }else if(uKind==3){
     float d=length(p)+noise*.58;
     float edge=.73-a*.23;
@@ -206,7 +211,8 @@ void main(){
     float inset=lineAt(r-(.18+.28*square(1.-2.*f)),lw*.72);
     float halo=lineAt(r-.87,lw)+lineAt(r-.64,lw)+lineAt(r-.61,lw*.5);
     body=(halo+star+inset+ray+glyph+ticks)*(.82+noise*.48)+peak(r-.73,230.)*.25+peak(r,25.)*.68;
-    hot=.58*(glyph+star)+peak(r,450.)+lineAt(c,.009)*peak(r-.86,60.);
+    // 一次扫光依次点亮刻线，复用现有距离场。
+    hot=(.38+.72*peak(r-(.12+1.65*t),110.))*(glyph+star+ticks)+peak(r,450.)+lineAt(c,.009)*peak(r-.86,60.);
     alpha=smoothstep(0.,.17,t)*(1.-smoothstep(.6,1.,t));
   }else{
     float fade=smoothstep(1.-max(.001,w*.65),1.,t);

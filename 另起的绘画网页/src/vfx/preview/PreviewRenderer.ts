@@ -1,21 +1,14 @@
 import * as THREE from 'three'
 import type { PresetId, Resolved } from '../presets'
 import { StudioCloud } from '../cloud/StudioCloud'
-import { disposeStudioTextures, getStudioTextures, getStencilGeometry } from '../studioTextures'
+import { disposeStudioTextures, getStudioTextures, getStencilGeometry, retainStudioResources } from '../studioTextures'
+import { activeAt, particleCount, pixelRatio, segments, SPAN, type Plan } from '../budget'
 import { fragmentShader, vertexShader } from './studioShader'
 
 const kindId: Record<PresetId,number> = { ribbon:0, ring:1, spark:2, smoke:3, decal:4, sheet:5 }
 type Row = Resolved
 type Batch = { rows: Row[]; particles: number; mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>; masks: THREE.Mesh[] }
 
-export function particleCount(r: Row, lite: boolean) {
-  if (r.kind !== 'smoke' && r.kind !== 'spark') return 1
-  return lite ? Math.ceil(r.look.count * (r.kind === 'smoke' ? .4 : .55)) : r.look.count
-}
-export function compatible(a: Row,b: Row,lite: boolean) {
-  return !a.look.stencil && !b.look.stencil && a.kind===b.kind && a.look.texture===b.look.texture
-    && a.look.blend===b.look.blend && particleCount(a,lite)===particleCount(b,lite)
-}
 function seed(str:string) {
   let h=17
   for(let i=0;i<str.length;i++) h=Math.imul(31,h)+str.charCodeAt(i)|0
@@ -44,7 +37,6 @@ export class PreviewRenderer {
   private blend={value:1}
   private cloudAvailable={value:false}
   private initCloud=true
-  private warning=''
   private shaderError=''
   constructor(canvas: HTMLCanvasElement) {
     this.gl=new THREE.WebGLRenderer({canvas,alpha:true,antialias:false,stencil:true,premultipliedAlpha:false})
@@ -59,10 +51,10 @@ export class PreviewRenderer {
   resize(w:number,h:number) {
     this.width=Math.max(1,Math.floor(w))
     this.height=Math.max(1,Math.floor(h))
-    const dpr=Math.min(devicePixelRatio||1,this.lite?1:1.6)
+    const dpr=pixelRatio(this.width,this.height,this.zoom,devicePixelRatio||1,this.lite)
     this.gl.setDrawingBufferSize(this.width,this.height,dpr)
     const aspect=this.width/this.height
-    const span=1.24/this.zoom
+    const span=SPAN/this.zoom
     this.camera.top=span*Math.max(1,1/aspect)
     this.camera.bottom=-this.camera.top
     this.camera.right=span*Math.max(1,aspect)
@@ -87,33 +79,20 @@ export class PreviewRenderer {
     return {rows:[], particles:1, mesh, masks:[]}
   }
   /** 编辑改变时更新实例属性。一个引用占一条记录，由 divisor 让同组粒子共用。 */
-  configure(rows:Row[],lite:boolean,zoom:number,noise:boolean) {
+  configure(plan:Plan,zoom:number,noise:boolean) {
+    const {lite}=plan
     if(lite!==this.lite || zoom!==this.zoom){
       this.lite=lite
       this.zoom=zoom
       this.resize(this.width,this.height)
     }
     this.showNoise=noise
-    const groups:Row[][]=[]
-    this.warning=''
-    for(const r of rows) {
-      if(r.muted) continue
-      if((r.kind==='sheet'||r.look.texture)&&!getStudioTextures(r.look.texture)) {
-        this.warning='有轨道缺少 FTX，请绑定纹理或重新导入原文件'
-        continue
-      }
-      if(r.look.stencil&&!getStencilGeometry(r.look.stencil)){
-        this.warning='模板图层缺少有效轮廓，请先在绘画页刷新区域'
-        continue
-      }
-      const last=groups[groups.length-1]
-      if(last && compatible(last[0],r,lite))last.push(r)
-      else groups.push([r])
-    }
-    if(noise) groups.splice(0,groups.length,[{
+    retainStudioResources(plan.textures,plan.stencils)
+    // 预算器已在纹理分配前决定实际批次。云调试视图单独绘制一张平面。
+    const groups=noise?[[{
       id:'cloud',kind:'sheet',start:-1,life:1000,x:0,y:0,scale:1,angle:0,
       look:{color:'#ffffff',opacity:1,shape:.44,power:1,blend:'normal',width:0,warp:0,cloud:1,tint:0}
-    } as Row])
+    } as Row]]:plan.batches
     while(this.meshes.length>groups.length) this.release(this.meshes.pop()!)
     groups.forEach((items,i)=>{
       const b=this.meshes[i]??(this.meshes[i]=this.createBatch())
@@ -121,9 +100,9 @@ export class PreviewRenderer {
       const n=particleCount(first,lite)
       b.rows=items
       b.particles=n
-      const segments=first.kind==='ribbon'?(lite?36:72):first.kind==='ring'?(lite?64:112):1
-      let plane=this.planes.get(segments)
-      if(!plane) { plane=new THREE.PlaneGeometry(1,1,segments,1); this.planes.set(segments,plane) }
+      const divisions=segments(first.kind,lite)
+      let plane=this.planes.get(divisions)
+      if(!plane) { plane=new THREE.PlaneGeometry(1,1,divisions,1); this.planes.set(divisions,plane) }
       const capacity=items.length
       const prev=b.mesh.geometry.getAttribute('aPose') as THREE.InstancedBufferAttribute|undefined
       if(!prev || prev.count!==capacity || prev.meshPerAttribute!==n ||
@@ -147,7 +126,7 @@ export class PreviewRenderer {
         geo.getAttribute('aColor').setXYZW(k,(rgb>>16)/255,((rgb>>8)&255)/255,(rgb&255)/255,q.opacity)
         geo.getAttribute('aPower').setX(k,q.power)
         geo.getAttribute('aStyle').setXYZW(k,q.shape,q.width,q.warp,q.cloud)
-        geo.getAttribute('aTime').setXYZW(k,r.start,r.life,q.tint,seed(r.id))
+        geo.getAttribute('aTime').setXYZW(k,r.start,r.start+r.life,q.tint,seed(r.id))
       })
       for(const attr of ['aPose','aColor','aStyle','aTime','aPower'])geo.getAttribute(attr).needsUpdate=true
       const mat=b.mesh.material,u=mat.uniforms
@@ -188,7 +167,7 @@ export class PreviewRenderer {
     let visible=0, instances=0, needsCloud=this.showNoise
     for(const b of this.meshes) {
       let active=false
-      for(const r of b.rows) if(time>=r.start && time<r.start+r.life) {
+      for(const r of b.rows) if(activeAt(r,time)) {
         visible++
         active=true
         if(r.look.cloud>0)needsCloud=true
@@ -213,7 +192,7 @@ export class PreviewRenderer {
     }
     this.gl.render(this.scene,this.camera)
     return {calls:this.gl.info.render.calls,visible,instances,
-      warning:this.shaderError||this.warning||(!this.cloud && needsCloud?'浮点云场不可用，已保留主体轮廓':'')}
+      warning:this.shaderError||(!this.cloud && needsCloud?'浮点云场不可用，已保留主体轮廓':'')}
   }
   private release(b:Batch) {
     this.scene.remove(b.mesh,...b.masks)

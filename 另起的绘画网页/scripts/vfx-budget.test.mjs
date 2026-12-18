@@ -1,0 +1,163 @@
+// Node 22.18+，在绘画网页目录运行 node --test scripts/vfx-budget.test.mjs
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { factory, resolve, track, newUnit, upgradeDemo } from '../src/vfx/presets.ts'
+import { FULL, MOBILE, SPAN, activeAt, pixelRatio, planBudget } from '../src/vfx/budget.ts'
+
+const MiB = 1024 ** 2
+const assets = {
+  textureBytes: id => ({ a: 2 * MiB, b: MiB, big: 4 * MiB })[id] ?? null,
+  stencilCost: id => ({ mask: { triangles: 6, area: 4 }, dense: { triangles: 256, area: 1 } })[id] ?? null,
+}
+function row(kind, look = {}, placement = {}) {
+  const unit = newUnit(kind)
+  return { ...track(unit.id), kind, scale: .25, ...placement, look: { ...unit.look, ...look } }
+}
+const mobile = rows => planBudget(rows, true, assets)
+const full = rows => planBudget(rows, false, assets)
+const near = (a,b) => assert.ok(Math.abs(a-b)<1e-9, a+' != '+b)
+
+test('只迁移未改动的本地出厂工程，保留引用 ID 和作者改动', () => {
+  const before=factory()
+  const old=structuredClone(before)
+  const t=old.groups[1].tracks
+  t[0].scale=1
+  delete t[0].overrides.count
+  t[2].overrides.count=68
+  t[3].overrides.count=26
+  delete t[3].overrides.width
+  assert.deepEqual(upgradeDemo(old),before)
+  assert.equal(t[3].overrides.count,26)
+  old.groups[0].tracks[0].angle=64
+  assert.equal(upgradeDemo(old),old)
+  assert.equal(upgradeDemo(before),before)
+})
+
+test('全部出厂组在两个固定档位下都完整通过', () => {
+  const project = factory()
+  for (const group of project.groups) for (const plan of [mobile, full]) {
+    const rows = group.tracks.map(t => resolve(project,t))
+    const result = plan(rows)
+    const label = group.name + (result.lite ? ' 手机档' : ' 完整档')
+    assert.deepEqual(result.skipped.map(s=>[s.row.kind,s.reason,s.requested]), [], label)
+    assert.deepEqual(result.batches.flat(), rows, label)
+    for (const [k, cap] of Object.entries(result.lite ? MOBILE : FULL)) {
+      assert.ok(result.peak[k] <= cap, label+' '+k)
+    }
+  }
+})
+
+test('4 次绘制到顶，超限行不占位，后面的兼容行仍能合批', () => {
+  const rows = ['decal','ring','decal','ring','decal','ring'].map(k=>row(k))
+  rows[4].start = .25
+  const original = structuredClone(rows)
+  const { peak, batches, skipped } = mobile(rows)
+  assert.equal(peak.calls, 4)
+  assert.deepEqual(skipped, [{row:rows[4], reason:'calls', requested:5, at:.25}])
+  assert.deepEqual(batches.at(-1), [rows[3],rows[5]])
+  assert.equal(full(rows).peak.calls, 6)
+  assert.deepEqual(rows,original)
+})
+
+test('同批两条错峰碎星，活跃仅一条也提交整批 48 个实例', () => {
+  const rows = [0,1].map(start=>row('spark',{count:43},{start}))
+  const { peak } = mobile(rows)
+  assert.equal(peak.active,1)
+  assert.equal(peak.calls,1)
+  assert.equal(peak.instances,48)
+  assert.equal(peak.triangles,96)
+  near(peak.coverage,mobile(rows.slice(0,1)).peak.coverage)
+  assert.equal(full(rows).peak.instances,86)
+  const extra = row('spark',{count:1},{start:.125})
+  const plan = mobile([...rows,extra])
+  assert.deepEqual(plan.skipped,[{row:extra,reason:'instances',requested:49,at:.125}])
+  assert.equal(plan.peak.instances,48)
+})
+
+test('不同批次错峰复用，半开区间在交界不重叠，短暂重叠仍计入峰值', () => {
+  const a = row('spark',{count:86})
+  const b = row('decal',{}, {start:1})
+  assert.equal(mobile([a,b]).peak.calls,1)
+  assert.equal(mobile([a,b]).skipped.length,0)
+  b.start = .999
+  assert.deepEqual(mobile([a,b]).skipped,[{row:b,at:.999,reason:'instances',requested:49}])
+  for (const [life, end] of [[.2,.3],[.6,.7]]) {
+    const first=row('decal',{}, {start:.1,life})
+    const second=row('decal',{}, {start:end})
+    assert.equal(activeAt(first,end),false)
+    assert.equal(activeAt(second,end),true)
+    assert.equal(mobile([first,second]).peak.active,1)
+  }
+})
+
+test('模板的预写和复原各计一遍，过密轮廓不进入 GPU 资源列表', () => {
+  const item = row('decal',{stencil:'mask',invert:true})
+  const plain = mobile([row('decal')])
+  const result = mobile([item])
+  assert.equal(result.peak.calls,3)
+  assert.equal(result.peak.triangles,2+6*2)
+  near(result.peak.coverage-plain.peak.coverage, 2*4*(item.scale/(2*SPAN))**2)
+  near(result.peak.reads,plain.peak.reads)
+  const dense = row('decal',{stencil:'dense'})
+  const rejected = mobile([dense])
+  assert.deepEqual(rejected.skipped,[{row:dense,at:0,reason:'triangles',requested:514}])
+  assert.equal(rejected.stencils.size,0)
+  assert.equal(full([dense]).peak.triangles,514)
+})
+
+test('FTX 按整组唯一帧驻留，同帧跨时复用，拒绝缺失和超额资源', () => {
+  const rows = [
+    row('sheet',{texture:'big'}),
+    row('sheet',{texture:'a'}),
+    row('decal',{texture:'a'},{start:2}),
+    row('sheet',{texture:'b'},{start:4}),
+    row('sheet'),
+    row('sheet',{texture:'missing'}),
+    row('ring',{stencil:'missing'}),
+    row('sheet',{texture:'missing'},{muted:true}),
+  ]
+  const result = mobile(rows)
+  assert.equal(result.peak.bytes,2*MiB)
+  assert.deepEqual(result.textures,new Set(['a']))
+  assert.deepEqual(result.batches.flat(),rows.slice(1,3))
+  assert.deepEqual(result.skipped.map(e=>e.reason),['bytes','bytes','texture','texture','stencil'])
+  assert.equal(result.skipped[1].requested,3*MiB)
+  assert.equal(full(rows.slice(1,4)).peak.bytes,3*MiB)
+})
+
+test('覆盖、双波扭曲、FTX 加云采样分开限额', () => {
+  const large = look=>row('decal',{shape:1,...look},{scale:1.5})
+  assert.equal(mobile([large({}),large({})]).skipped[0].reason,'coverage')
+  assert.equal(mobile([large({warp:.1})]).skipped[0].reason,'warped')
+  assert.equal(mobile([large({texture:'a',cloud:1})]).skipped[0].reason,'reads')
+  const value = large({texture:'a',cloud:0})
+  near(mobile([value]).peak.reads,2*mobile([value]).peak.coverage)
+  value.look.cloud=1
+  near(full([value]).peak.reads,4*full([value]).peak.coverage)
+})
+
+test('固定 CPU 轨道数和活跃数，静音行不消耗额度', () => {
+  const rows = Array.from({length:17},(_,i)=>row('decal',{}, {start:i/2,life:.5}))
+  assert.equal(mobile(rows).skipped[0].reason,'rows')
+  rows[0].muted=true
+  assert.equal(mobile(rows).peak.rows,16)
+  assert.equal(mobile(rows).skipped.length,0)
+  const simultaneous = Array.from({length:9},()=>row('decal'))
+  assert.equal(mobile(simultaneous).skipped[0].reason,'active')
+  assert.equal(full(simultaneous).peak.active,9)
+})
+
+test('高 DPR、超宽屏、竖屏、放大预览都服从缓冲与投影像素预算', () => {
+  for (const lite of [true,false]) {
+    const side = lite ? 720 : 1080
+    const dpr = lite ? 1 : 1.6
+    near(pixelRatio(320,480,1,3,lite),dpr)
+    near(pixelRatio(320,480,1,.75,lite),.75)
+    for (const [w,h] of [[4096,512],[1440,2560],[1024,1024]]) for (const zoom of [.5,1,2]) {
+      const ratio = pixelRatio(w,h,zoom,4,lite)
+      assert.ok(ratio>0 && ratio<=dpr)
+      assert.ok(w*h*ratio**2 <= side**2*16/9+1e-6)
+      assert.ok(Math.min(w,h)*zoom*ratio <= side+1e-6)
+    }
+  }
+})

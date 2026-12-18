@@ -1,0 +1,175 @@
+import type { Resolved } from './presets'
+
+/** 单次释放的固定规格。配置和工程导入都不能改写上限。 */
+export const MOBILE = Object.freeze({
+  rows: 16, active: 8, calls: 4, instances: 48, triangles: 512,
+  coverage: 2, warped: 1, reads: 4, bytes: 2 * 1024 ** 2,
+})
+export type Metric = keyof typeof MOBILE
+export type Cost = Record<Metric,number>
+export const FULL = Object.freeze({
+  rows: 24, active: 12, calls: 6, instances: 96, triangles: 1024,
+  coverage: 3, warped: 1.5, reads: 9, bytes: 4 * 1024 ** 2,
+})
+export const METRICS = Object.keys(MOBILE) as Metric[]
+export const NAMES: Record<Metric,string> = {
+  rows:'启用轨道', active:'活跃轨道', calls:'绘制次数', instances:'提交实例', triangles:'三角形',
+  coverage:'覆盖估算', warped:'扭曲覆盖', reads:'采样估算', bytes:'FTX 驻留',
+}
+export const SPAN = 1.24
+// 与顶点着色器共用 float32 的起止边界。先计算终点再量化，避免 0.1 + 0.6 在 GPU 上多画一帧。
+export function activeAt(row:Pick<Resolved,'start'|'life'>, time:number) {
+  const t=Math.fround(time)
+  return t>=Math.fround(row.start) && t<Math.fround(row.start+row.life)
+}
+export function pixelRatio(width:number, height:number, zoom:number, deviceRatio:number, lite:boolean) {
+  // 限制总像素和单位投影尺寸，放大镜不改变创作预算。
+  const side = lite ? 720 : 1080
+  return Math.min(deviceRatio, lite ? 1 : 1.6, Math.sqrt(side * side * 16/9 / (width * height)),
+    side / (Math.min(width,height) * zoom))
+}
+export function particleCount(r:Resolved, lite:boolean) {
+  if (r.kind !== 'smoke' && r.kind !== 'spark') return 1
+  return lite ? Math.ceil(r.look.count * (r.kind === 'smoke' ? .4 : .55)) : r.look.count
+}
+export function segments(kind: Resolved['kind'],lite:boolean) {
+  return kind==='ribbon' ? (lite?36:72) : kind==='ring' ? (lite?64:112) : 1
+}
+function compatible(a: Resolved,b: Resolved,lite: boolean) {
+  return !a.look.stencil && !b.look.stencil && a.kind===b.kind && a.look.texture===b.look.texture
+    && a.look.blend===b.look.blend && particleCount(a,lite)===particleCount(b,lite)
+}
+export type Resources = {
+  textureBytes(id:string):number|null
+  stencilCost(id:string):{triangles:number;area:number}|null
+}
+export type Exclusion = {row:Resolved; at:number; reason:Metric|'texture'|'stencil'; requested:number}
+type Entry = {
+  row: Resolved
+  instances:number
+  triangles:number
+  area:number
+  maskArea:number
+  bytes:number
+  reads:number
+}
+type Report = {peak:Cost; time:Cost}
+export type Plan = Report & {
+  batches:Resolved[][]
+  skipped:Exclusion[]
+  textures:Set<string>
+  stencils:Set<string>
+  lite:boolean
+}
+const zero = ():Cost => ({rows:0,active:0,calls:0,instances:0,triangles:0,coverage:0,warped:0,reads:0,bytes:0})
+
+// 按时间段取几何包络，透明区域也计入。单位为标准取景短边的平方。
+// 调整顶点公式时必须同步此处。它不代表 GPU 计时或硬件实际执行的片元数。
+function envelope(r:Resolved, count:number) {
+  const {shape:s,width:w} = r.look
+  switch(r.kind) {
+    case 'sheet': return 4*(.72+.5*s)**2
+    case 'decal': return 4*(.24+.76*s)
+    case 'ring': return Math.PI*(1.12**2-.53**2)*(.18+.82*s)
+    case 'ribbon': {
+      const angle = 1.2+2.45*s, half = .14+.29*w
+      // 窄带两个三角形的底边不超过 2h，中心线弧长加两侧法线转动余量。
+      return 2*half*(angle/Math.sin(angle/2)+half*2*Math.PI)
+    }
+    case 'smoke': return count*4*(.42*(.55+w)*1.29)**2
+    case 'spark': {
+      const stars=Math.ceil(count/7), hw=(.004+.017*w)*1.45
+      return 4*(stars*(4.8*hw)**2+(count-stars)*hw*(.024+.22*w)*1.32*1.18)
+    }
+  }
+}
+
+function measure(e:Entry[][]):Report {
+  const peak=zero(), time=zero()
+  const starts = new Set<number>(), slots = new Set<string>()
+  for (const batch of e) for (const item of batch) {
+    const {row,bytes}=item
+    peak.rows++
+    starts.add(row.start)
+    if(bytes && !slots.has(row.look.texture)){
+      slots.add(row.look.texture)
+      peak.bytes+=bytes
+    }
+  }
+  // 每项均非负。只有某个起点能增加成本，恰好结束的轨道先退出。
+  for (const t of [...starts].sort((a,b)=>a-b)) {
+    const now=zero()
+    for(const batch of e){
+      let active=false
+      for(const item of batch){
+        const {row,area,maskArea,reads}=item
+        if(!activeAt(row,t))continue
+        active=true
+        now.active++
+        now.coverage+=area+maskArea
+        now.warped+=row.look.warp>0 ? area : 0
+        now.reads+=area*reads
+      }
+      if(!active)continue
+      now.calls+=batch[0].row.look.stencil?3:1
+      // GPU divisor 覆盖同批所有实例。非活跃引用顶点虽缩成一点，仍然提交。
+      for(const item of batch){
+        now.instances+=item.instances
+        now.triangles+=item.triangles
+      }
+    }
+    for(const k of METRICS)if(now[k]>peak[k]){peak[k]=now[k];time[k]=t}
+  }
+  return {peak,time}
+}
+
+/** 每次编辑时先预留预算，再生成 GPU 批次。轨道从上到下竞争剩余额度，整段接纳或整段排除。 */
+export function planBudget(rows:Resolved[],lite:boolean,resources:Resources):Plan {
+  const cap=lite?MOBILE:FULL
+  const batches:Entry[][]=[], skipped:Exclusion[]=[]
+  const textures=new Set<string>(), stencils=new Set<string>()
+  let report:Report={peak:zero(),time:zero()}
+  for(const row of rows) {
+    if(row.muted)continue
+    const {look:l}=row
+    if(report.peak.rows>=cap.rows){
+      skipped.push({row,at:row.start,reason:'rows',requested:cap.rows+1})
+      continue
+    }
+    const bytes=l.texture?resources.textureBytes(l.texture):row.kind==='sheet'?null:0
+    if(bytes===null) {
+      skipped.push({row,at:row.start,reason:'texture',requested:0})
+      continue
+    }
+    const stencil=l.stencil?resources.stencilCost(l.stencil):null
+    if(l.stencil && !stencil){
+      skipped.push({row,at:row.start,reason:'stencil',requested:0})
+      continue
+    }
+    const instances=particleCount(row,lite)
+    const scale=(row.scale/(2*SPAN))**2
+    const entry:Entry={
+      row,instances,bytes,
+      area:envelope(row,instances)*scale,maskArea:2*(stencil?.area??0)*scale,
+      triangles:2*(instances*segments(row.kind,lite)+(stencil?.triangles??0)),
+      reads:(l.texture?2:0)+(l.cloud>0?(lite?1:2):0),
+    }
+    const last=batches[batches.length-1]
+    const merge=last && compatible(last[0].row,row,lite)
+    if(merge)last.push(entry)
+    else batches.push([entry])
+    const next=measure(batches)
+    const reason=METRICS.find(k=>next.peak[k]>cap[k])
+    if(reason){
+      const at=reason==='bytes'?row.start:next.time[reason]
+      skipped.push({row,reason,requested:next.peak[reason],at})
+      if(merge)last.pop()
+      else batches.pop()
+      continue
+    }
+    report=next
+    if(l.texture)textures.add(l.texture)
+    if(l.stencil)stencils.add(l.stencil)
+  }
+  return {...report,lite,skipped,textures,stencils,batches:batches.map(b=>b.map(item=>item.row))}
+}

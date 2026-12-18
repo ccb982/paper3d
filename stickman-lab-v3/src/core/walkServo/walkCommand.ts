@@ -682,8 +682,8 @@ export class WalkServoCommand implements LowerBodyCommand {
       trunkRoll,
       trunkPitch,
       sensorHealth: Math.max(0, Math.min(1, obsStanceFoot.contactConfidence)),
-      slipStance: String(stanceFoot?.gripState ?? '') === 'slipping' || String(stanceFoot?.gripState ?? '') === 'lost' || String(stanceFoot?.state ?? '') === 'slipping',
-      slipSwing: String(swingFoot?.gripState ?? '') === 'slipping' || String(swingFoot?.gripState ?? '') === 'lost' || String(swingFoot?.state ?? '') === 'slipping',
+      slipStance: String(stanceFoot?.gripState ?? '') === 'slipping' || String(stanceFoot?.gripState ?? '') === 'lost' || String(stanceFoot?.state ?? '') === 'slipping' || obsStanceFoot.slipSpeed > Math.abs(num('SQC_WALK_SLIP_SPEED', 0.10)),
+      slipSwing: String(swingFoot?.gripState ?? '') === 'slipping' || String(swingFoot?.gripState ?? '') === 'lost' || String(swingFoot?.state ?? '') === 'slipping' || obsSwingFoot.slipSpeed > Math.abs(num('SQC_WALK_SLIP_SPEED', 0.10)),
       upperTrackX: trackSample?.upperX ?? (st0?.comX ?? 0),
       upperTrackZ: trackSample?.upperZ ?? (st0?.comZ ?? 0),
       upperLeanPredX: trackSample && Number.isFinite(trackSample.leanX) ? trackSample.leanX! : NaN,
@@ -935,7 +935,7 @@ export class WalkServoCommand implements LowerBodyCommand {
           const prepT = Math.max(0.05, num('SQC_WALK_PREPARE_T', this.opt.prepareTime));
           copX = st0.comX - apaBack * smooth(clamp(this.phaseT / prepT, 0, 1));
         }
-      } else if (obs.stepKind === 'steady' && this.phase !== 'transfer' && (this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'hold' || this.settlingPhase)) {
+      } else if (obs.stepKind === 'steady' && this.phase !== 'transfer' && (this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'hold' || this.phase === 'swing' || this.phase === 'reach' || this.settlingPhase)) {
         copX = balancePlan.copX;
         copZ = balancePlan.copZ;
       }
@@ -974,7 +974,7 @@ export class WalkServoCommand implements LowerBodyCommand {
       const errZ = lateralTargetZ - (st0?.comZ ?? 0);
       const maxLat = Math.abs(num('SQC_WALK_LAT_MAX', 0.30));
       const useBalancedHip = obs.stepKind === 'steady' && this.balancePlan
-        && (this.settlingPhase || this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'hold');
+        && (this.settlingPhase || this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'hold' || this.phase === 'swing' || this.phase === 'reach');
       const desired = useBalancedHip
         ? clamp(this.balancePlan!.hipLatDelta, -maxLat, maxLat)
         : clamp(
@@ -1135,10 +1135,12 @@ export class WalkServoCommand implements LowerBodyCommand {
     }
 
     const terminalUpperHandback = terminalHold || this.terminalStanding;
+    const slipGuard = obs.stepKind === 'steady' && (obs.slipStance || obs.slipSwing)
+      && (this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'hold' || this.settlingPhase);
     const useBalancedTrunk = obs.stepKind === 'steady' && !terminalUpperHandback && this.balancePlan
       && (this.settlingPhase || this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'hold');
-    const leanAngle = terminalUpperHandback ? 0 : (useBalancedTrunk ? this.balancePlan!.trunkLeanX : tgtNum('leanForward', this.opt.leanAngle));
-    const leanLateral = terminalUpperHandback ? 0 : (useBalancedTrunk ? this.balancePlan!.trunkLeanZ : tgtNum('leanLateral', 0));
+    const leanAngle = (terminalUpperHandback || slipGuard) ? 0 : (useBalancedTrunk ? this.balancePlan!.trunkLeanX : tgtNum('leanForward', this.opt.leanAngle));
+    const leanLateral = (terminalUpperHandback || slipGuard) ? 0 : (useBalancedTrunk ? this.balancePlan!.trunkLeanZ : tgtNum('leanLateral', 0));
     const wts: Array<[string, number]> = [['spine1', 0.4], ['spine2', 0.35], ['spine3', 0.25]];
     const steadyUpperLean = obs.stepKind === 'steady' && (this.phase === 'swing' || this.phase === 'reach');
     if (leanAngle !== 0) {

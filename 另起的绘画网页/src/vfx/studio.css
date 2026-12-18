@@ -64,6 +64,30 @@
 .vs-live{color:var(--teal);font-size:10px}
 .vs-stage button,.vs-stage select{background:#141e30cf;border-color:#2d3a4c}
 .vs-meter{top:auto;bottom:16px;color:#8fa6c1;font:12px Consolas,"Microsoft Yahei",monospace;right:auto}
+.vs-meter{display:grid;justify-items:start;gap:7px;bottom:12px}
+.vs .vs-limit{color:var(--teal);border:1px solid #2b555e;background:#122631ed;font-size:11px;padding:5px 9px}
+.vs .vs-limit.over,.vs .vs-track.excluded{color:#ffc37e;background:#362615}
+.vs-track.excluded>div:last-child button{opacity:.5;background:repeating-linear-gradient(115deg,#5e5142 0 3px,#342517 3px 7px)}
+.vs .vs-budget{margin:auto;width:min(470px,94vw);max-height:86dvh;padding:18px;background:#101927;border:1px solid #3a4e67;border-radius:12px;color:#dce9fa;font:12px/1.6 "Microsoft Yahei",sans-serif}
+.vs-budget::backdrop{background:#030814bf}
+.vs-budget h3,.vs-budget h4{margin:0 0 8px}
+.vs .vs-budget p{line-height:1.7;margin:10px 0}
+.vs-metrics>div{display:grid;grid-template-columns:85px 1fr 1fr;gap:6px;align-items:center;margin:5px 0}
+.vs-metrics b{color:var(--teal);text-align:center}
+.vs-metrics b:first-child{text-align:left}
+.vs .vs-metrics button{position:relative;padding:5px 0;font:12px/1.5 Consolas,monospace;background:#1c2739;overflow:hidden;border:0}
+.vs .vs-metrics button:disabled{opacity:1}
+.vs-metrics button i{position:absolute;inset:0;background:#1b454d}
+.vs-metrics button i.at-cap{background:#674b30}
+.vs-metrics button span{position:relative}
+.vs .vs-budget section button{width:100%;text-align:left;white-space:normal;display:grid;gap:3px;margin-bottom:5px}
+.vs-budget section b{color:#ffc37e}
+.vs-stage .vs-warning{bottom:82px}
+@media(max-width:430px){
+  .vs .vs-budget{padding:13px}
+  .vs-metrics>div{grid-template-columns:66px 1fr 1fr;gap:4px}
+  .vs .vs-metrics button{font-size:10px}
+}
 .vs-stage-toggles{top:auto;bottom:10px;left:auto}
 .vs-light .vs-meter,.vs-light .vs-stage-top input:not(:focus){color:#14243d}
 .vs-warning,.vs-empty{position:absolute;bottom:50px;color:#ffe1aa;left:50%;transform:translateX(-50%);width:max-content;max-width:90%;padding:6px 12px;background:#362710ef;border-radius:5px;max-height:60%;overflow:auto}

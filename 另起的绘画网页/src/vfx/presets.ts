@@ -76,10 +76,10 @@ export function factory(): Project {
       track('decal', 0, 1.56, {y: -.29, scale: .88, angle: -8, overrides: {color:'#467fff', shape:.17, opacity:.76}}),
     ] },
     { id: 'solar', name: '赤焰 · 星陨', tracks: [
-      track('smoke', .12, 1.58, {y:-.18, overrides:{color:'#ff8648'}}),
+      track('smoke', .12, 1.58, {y:-.18, scale:.84, overrides:{color:'#ff8648',count:10}}),
       track('ring', .06, 1.05, {y:-.14, overrides:{shape:.24, color:'#ff491f', width:.9}}),
-      track('spark', .15, 1.25, {y:-.08, overrides:{count:68, color:'#ff7134', shape:.64}}),
-      track('spark', .02, .85, {scale:.8, overrides:{count:26, color:'#fff789'}}),
+      track('spark', .15, 1.25, {y:-.08, overrides:{count:36, color:'#ff7134', shape:.64}}),
+      track('spark', .02, .85, {scale:.8, overrides:{count:36, color:'#fff789',width:.38}}),
       track('ribbon', 0, .94, {angle:63, scale:.85, overrides:{color:'#ff5621',shape:.22}}),
     ] },
     { id: 'bloom', name: '紫罗 · 星阵', tracks: [
@@ -89,6 +89,22 @@ export function factory(): Project {
       track('decal', .12, 1.78, {scale:.52, angle:22.5, overrides:{shape:1, color:'#9abaff'}}),
     ] },
   ] }
+}
+
+/** 仅升级浏览器里完全未编辑过的旧示例。保留轨道 ID 和相应的粒子种子。 */
+export function upgradeDemo(p:Project):Project {
+  const old=p.groups.find(g=>g.id==='solar')
+  if(!old || old.tracks[2]?.overrides.count!==68 || old.tracks[3]?.overrides.count!==26)return p
+  const defaults=factory()
+  const solar=defaults.groups.find(g=>g.id==='solar')!
+  const updated=solar.tracks.map((t,i)=>({...t,id:old.tracks[i]?.id}))
+  solar.tracks[0]={...solar.tracks[0],scale:1,overrides:{color:'#ff8648'}}
+  solar.tracks[2]={...solar.tracks[2],overrides:{count:68,color:'#ff7134',shape:.64}}
+  solar.tracks[3]={...solar.tracks[3],overrides:{count:26,color:'#fff789'}}
+  // 首次生成时 ID 随机，其他任何差异都视作作者的编辑。
+  defaults.groups.forEach((g,i)=>g.tracks.forEach((t,j)=>{t.id=p.groups[i]?.tracks[j]?.id}))
+  if(JSON.stringify(defaults)!==JSON.stringify(p))return p
+  return {...p,groups:p.groups.map(g=>g===old?{...g,tracks:updated}:g)}
 }
 
 // 工程导入和浏览器恢复使用同一个校验入口。

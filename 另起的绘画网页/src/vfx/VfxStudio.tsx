@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useAppStore } from '../stores/useAppStore'
-import { KINDS, STORAGE, clamp, duration, factory, findUnit, parseProject, resolve, track, uid,
+import { KINDS, STORAGE, clamp, duration, factory, findUnit, parseProject, resolve, track, uid, upgradeDemo,
   type Group, type Look, type PresetId, type Project, type Track, type Unit } from './presets'
 import { PreviewRenderer } from './preview/PreviewRenderer'
-import { importStudioFtx, listImportedFtx, restoreStudioFtx } from './studioTextures'
+import { importStudioFtx, listImportedFtx, restoreStudioFtx, studioTextureBytes, studioStencilCost } from './studioTextures'
+import { planBudget } from './budget'
+import { BudgetPanel, describe } from './BudgetPanel'
 import { listTextureSlots } from './texturePool'
 import './studio.css'
 
@@ -28,12 +30,12 @@ function Slider({label,value,on,min=0,max=1,step=.01,unit=''}:{
 function initial(){
   try {
     const data=localStorage.getItem(STORAGE)
-    if(data) return {p:parseProject(data),error:''}
+    if(data) return {p:upgradeDemo(parseProject(data)),error:''}
   } catch { return {p:factory(),error:'原工程无法读取，已保留本地副本。可导入工程恢复。'} }
   return {p:factory(),error:''}
 }
 const swatches=['#53f6ff','#5993ff','#bd73ff','#ff538b','#ff762d','#ffdf86','#63ffd1','#ffffff']
-const defaultLite=()=>matchMedia('(pointer: coarse), (max-width: 560px)').matches
+const resources={textureBytes:studioTextureBytes,stencilCost:studioStencilCost}
 const fields:Record<keyof Look,string>={
   color:'主色',power:'亮度',opacity:'透明度',warp:'UV 扭曲',cloud:'云调制',shape:'形态',width:'宽度',
   count:'数量',texture:'FTX',stencil:'模板',invert:'反选',tint:'着色比例',blend:'混合',
@@ -49,7 +51,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   const unit=row?findUnit(p,row):null
   const [source,setSource]=useState(false)
   const [single,setSingle]=useState(false)
-  const [lite,setLite]=useState(defaultLite)
+  const [lite,setLite]=useState(true)
   const [noise,setNoise]=useState(false)
   const [fixed,setFixed]=useState(false)
   const [playing,setPlaying]=useState(true)
@@ -86,6 +88,20 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   const layers=useAppStore(s=>s.layers)
   const regions=useAppStore(s=>s.regionEntities)
   const textures=useMemo(()=>[...listTextureSlots(frames,layers).filter(s=>s.hasFtx),...slots],[frames,layers,slots])
+  const plans=useMemo(()=>{
+    const rows=group.tracks.map(t=>resolve(p,t))
+    return {phone:planBudget(rows,true,resources),full:planBudget(rows,false,resources)}
+  },[p,group,textures,regions])
+  const groupPlan=lite?plans.phone:plans.full
+  const plan=useMemo(()=>{
+    if(!single||!row)return groupPlan
+    const item=resolve(p,row)
+    item.muted=false
+    if(source)item.look=findUnit(p,row).look
+    return planBudget([item],lite,resources)
+  },[groupPlan,single,row,p,lite,source])
+  const skipped=useMemo(()=>new Map(groupPlan.skipped.map(x=>[x.row.id,x])),[groupPlan])
+  const issue=single?plan.skipped[0]:row&&skipped.get(row.id)
   const masks=layers.filter(l=>regions[l.id]?.some(e=>e.boundary.some(r=>r.length>=3)))
   const look=unit && row ? source?unit.look:resolve(p,row).look : null
   const refCounts=useMemo(()=>{
@@ -179,15 +195,9 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     }
   },[])
   useEffect(()=>{
-    const rows=group.tracks.filter(r=>!single||r.id===row?.id).map(r=>{
-      const item=resolve(p,r)
-      if(single)item.muted=false
-      if(source && single)item.look=findUnit(p,r).look
-      return item
-    })
-    renderer.current?.configure(rows,lite,zoom,noise)
+    renderer.current?.configure(plan,zoom,noise)
     invalidate()
-  },[p,group,row,single,source,lite,zoom,noise,textures,regions])
+  },[plan,zoom,noise])
   useEffect(()=>{invalidate()},[playing,total,tab])
   function edit(next:Project,key=''){
     const time=performance.now()
@@ -239,7 +249,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
       pos.current=0
       setNotice('')
     }
-    setFixed(false);setLight(false);setLite(defaultLite())
+    setFixed(false);setLight(false);setLite(true)
     setZoom(1);setSpeed(.65);setLoop(true);setPlaying(true)
     setTab('stage');invalidate()
   }
@@ -298,7 +308,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   const toggle=()=>{if(pos.current>=total)seek(0);setPlaying(v=>!v)}
   useEffect(()=>{
     const key=(e:KeyboardEvent)=>{
-      if(resetDialog.current?.open)return
+      if(document.querySelector('.vs dialog[open]'))return
       if((e.target as HTMLElement)?.closest('input,select,button,textarea'))return
       if(e.code==='Space'){e.preventDefault();toggle()}
       if(e.ctrlKey && e.key.toLowerCase()==='z'){e.preventDefault();undo(e.shiftKey)}
@@ -323,7 +333,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     <dialog className="vs-reset" ref={resetDialog} aria-labelledby="vs-reset-title">
       <h3 id="vs-reset-title">重置特效工作台</h3>
       <button onClick={()=>resetStudio(false)}>仅重置预览</button>
-      <p>保留所有编辑，恢复默认画质、缩放和播放设置，从头播放当前组。</p>
+      <p>保留所有编辑，恢复手机档、缩放和播放设置，从头播放当前组。</p>
       <button className="vs-restore" onClick={()=>resetStudio(true)}>恢复默认工程</button>
       <p>将当前 {p.units.length} 个单体、{p.groups.length} 个特效组替换为内置示例并自动保存。保留 FTX 文件和绘画图层。离开工作台前可撤销。</p>
       <button onClick={()=>resetDialog.current?.close()}>取消</button>
@@ -355,12 +365,20 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
           <button className={lite?'on':''} onClick={()=>setLite(!lite)}>{lite?'手机档':'完整档'}</button>
           <select aria-label="预览缩放" value={zoom} onChange={e=>setZoom(+e.target.value)}>{[.5,.75,1,1.25,1.5,2].map(z=><option value={z} key={z}>{z*100}%</option>)}</select>
         </div>
-        <div className="vs-meter">{stats.calls} 次绘制　{stats.visible} 条活跃　{stats.instances} 个实例</div>
+        <div className="vs-meter">
+          <BudgetPanel phone={plans.phone} full={plans.full} p={p} lite={lite} jump={(time,phone,id)=>{
+            setLite(phone);setSingle(false);setNoise(false);setPlaying(false)
+            if(id){setRid(id);setSource(false)}
+            seek(time)
+          }}/>
+          <span>{noise?'云图':single?'独显':'当前'} {stats.calls} 次绘制 · {stats.visible} 条活跃 · {stats.instances} 实例</span>
+        </div>
         <div className="vs-stage-toggles"><button className={single?'on':''} onClick={()=>setSingle(!single)} disabled={!row}>独显</button>
           <button className={fixed?'on':''} onClick={()=>setFixed(!fixed)}>锁云</button>
           <button className={noise?'on':''} onClick={()=>setNoise(!noise)}>云密度</button></div>
         {(!row&&!noise)&&<div className="vs-empty">从单体库添加第一条轨道</div>}
         {(error||stats.warning)&&<div className="vs-warning">{error||stats.warning}</div>}
+        {!error&&!stats.warning&&!noise&&issue&&<div className="vs-warning">本轨道已跳过 · {describe(issue,lite)}</div>}
       </section>
       <footer className="vs-timeline">
         <div className="vs-bar">
@@ -382,9 +400,10 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
           <div className="vs-track-list">
             {group.tracks.map(t=>{
               const data=resolve(p,t)
-              return <div key={t.id} className={'vs-track'+(t===row?' selected':'')+(t.muted?' muted':'')}>
+              const excluded=skipped.get(t.id)
+              return <div key={t.id} title={excluded?describe(excluded,lite):undefined} className={'vs-track'+(t===row?' selected':'')+(t.muted?' muted':'')+(excluded?' excluded':'')}>
                 <div><button title={t.muted?'显示轨道':'隐藏轨道'} onClick={()=>changeRow({muted:!t.muted},t)}>{t.muted?'○':'◉'}</button>
-                <button onClick={()=>select(t)}>{findUnit(p,t).name}</button></div>
+                <button onClick={()=>select(t)}>{excluded?'⚠ ':''}{findUnit(p,t).name}</button></div>
                 <div><button aria-label={'选择 '+findUnit(p,t).name} onClick={()=>select(t)} style={{color:data.look.color,left:t.start/total*100+'%',width:t.life/total*100+'%'}}>{t.life.toFixed(2)}s</button></div>
               </div>
             })}

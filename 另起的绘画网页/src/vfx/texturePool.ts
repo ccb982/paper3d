@@ -142,6 +142,15 @@ export function getFtxTextures(slot: string, fd: FrameData | null | undefined, i
   return tex;
 }
 
+/** 只保留当前预算已批准的图层，原始 FrameData 由绘画页持有。 */
+export function retainTextureSlots(keep: ReadonlySet<string>): void {
+  for (const [id, entry] of pool) {
+    if (keep.has(id)) continue;
+    disposeEntry(entry);
+    pool.delete(id);
+  }
+}
+
 /** 释放全部槽纹理（预览卸载时调用） */
 export function disposeTexturePool(): void {
   for (const e of pool.values()) disposeEntry(e);

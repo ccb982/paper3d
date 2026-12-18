@@ -3,7 +3,7 @@ import { useAppStore } from '../stores/useAppStore';
 import { fnv1a32 } from '../assetBundle/zipStore';
 import { getAdaptiveBlockIndex, getRangeForBlock, unpackRGB565 } from '../core/ftxCore';
 import { decompressFromGzip, unpackMultiFrameFromBinary, type MultiFrameData } from '../utils/binaryCompression';
-import { baseTexture, disposeTexturePool, getFtxTextures } from './texturePool';
+import { baseTexture, getFtxTextures, retainTextureSlots } from './texturePool';
 
 export interface StudioTextures {
   base: THREE.Texture;
@@ -18,10 +18,20 @@ type Slot = { id: string; name: string };
 type Imported = Slot & {
   frame: MultiFrameData['frames'][number];
   palette: MultiFrameData['palette'];
-  textures?: StudioTextures;
 };
 const imported = new Map<string, Imported>();
+const resident = new Map<string, StudioTextures>();
 const bound = new Map<string, StudioTextures>();
+
+/** 预检只读源数据。两张 RGBA8 均以实际底色尺寸为准，不计全帧透明边缘。 */
+export function studioTextureBytes(id: string): number | null {
+  const box = imported.get(id)?.frame.bbox;
+  if (box) return box.w * box.h * 8;
+  const fd = useAppStore.getState().frameDataMap[id];
+  const base = fd?.baseHslData;
+  if (!base || !fd.boundResidualTexture || !(base.width > 0 && base.height > 0)) return null;
+  return base.width * base.height * 8;
+}
 
 // 导入只解析 FTX3。第一次实际绘制这一帧时，才按 bbox 分配两张 RGBA8。
 function buildImportedTextures({ frame, palette }: Imported): StudioTextures {
@@ -61,7 +71,13 @@ function buildImportedTextures({ frame, palette }: Imported): StudioTextures {
 
 export function getStudioTextures(layerId: string): StudioTextures | null {
   const item = imported.get(layerId);
-  if (item) return item.textures ??= buildImportedTextures(item);
+  if (item) {
+    const cached = resident.get(layerId);
+    if (cached) return cached;
+    const pair = buildImportedTextures(item);
+    resident.set(layerId, pair);
+    return pair;
+  }
   const fd = useAppStore.getState().frameDataMap[layerId];
   if (!fd?.baseHslData || !fd.boundResidualTexture) return null;
   const frame = getFtxTextures(layerId, fd, false)?.frame;
@@ -79,7 +95,49 @@ export function getStudioTextures(layerId: string): StudioTextures | null {
 }
 
 type Entities = ReturnType<typeof useAppStore.getState>['regionEntities'][string];
-const masks = new Map<string, { entities: Entities; geo: THREE.BufferGeometry | null }>();
+type StencilLayout = {
+  x0: number; y0: number; width: number; height: number;
+  cost: { triangles: number; area: number };
+};
+const layouts = new WeakMap<Entities, StencilLayout | null>();
+const masks = new Map<string, { entities: Entities; geo: THREE.BufferGeometry }>();
+
+// 先与实际几何共用包围盒，再按三角扇累计绝对面积。孔洞和重叠也消耗模板写入。
+function stencilLayout(entities: Entities): StencilLayout | null {
+  if (!Array.isArray(entities) || !entities.length) return null;
+  const cached = layouts.get(entities);
+  if (cached !== undefined) return cached;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  let triangles = 0, twiceArea = 0;
+  for (const entity of entities) {
+    for (const ring of entity.boundary) {
+      if (ring.length < 3) continue;
+      triangles += ring.length - 2;
+      const first = ring[0];
+      for (let i = 0; i < ring.length; i++) {
+        const { x, y } = ring[i];
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+        y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+        if (i < 2) continue;
+        const prev = ring[i - 1];
+        twiceArea += Math.abs((prev.x - first.x) * (y - first.y) - (prev.y - first.y) * (x - first.x));
+      }
+    }
+  }
+  const width = x1 - x0, height = y1 - y0;
+  // 几何两轴各归一至 [-0.5, 0.5]，绘制时 mesh.scale = 2 * track.scale。
+  const area = 2 * twiceArea / (width * height);
+  const layout = width > 0 && height > 0 && area > 0 && Number.isFinite(area)
+    ? { x0, y0, width, height, cost: { triangles, area } }
+    : null;
+  layouts.set(entities, layout);
+  return layout;
+}
+
+/** 一次模板翻转、轨道缩放为 1 的成本。前后两次翻转由预算器计入。 */
+export function studioStencilCost(id: string): { triangles: number; area: number } | null {
+  return stencilLayout(useAppStore.getState().regionEntities[id])?.cost ?? null;
+}
 
 /** 与画布一致的奇偶填充：所有外环、内孔一起翻转模板位，保留环之间的相对位置。 */
 export function getStencilGeometry(layerId: string): THREE.BufferGeometry | null {
@@ -88,33 +146,25 @@ export function getStencilGeometry(layerId: string): THREE.BufferGeometry | null
   if (cached && cached.entities === entities) return cached.geo;
   cached?.geo?.dispose();
   masks.delete(layerId);
-  if (!entities?.length) return null;
+  const layout = stencilLayout(entities);
+  if (!layout) return null;
+  const { x0, y0, width, height } = layout;
 
   const points: number[] = [];
   const indices: number[] = [];
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const entity of entities) {
     for (const ring of entity.boundary) {
       if (ring.length < 3) continue;
       const first = points.length / 3;
       for (const { x, y } of ring) {
-        x0 = Math.min(x0, x); x1 = Math.max(x1, x);
-        y0 = Math.min(y0, y); y1 = Math.max(y1, y);
-        points.push(x, y, 0);
+        points.push((x - x0) / width - 0.5, (y - y0) / height - 0.5, 0);
       }
       for (let i = 2; i < ring.length; i++) indices.push(first, first + i - 1, first + i);
     }
   }
-  let geo: THREE.BufferGeometry | null = null;
-  if (x1 > x0 && y1 > y0) {
-    for (let i = 0; i < points.length; i += 3) {
-      points[i] = (points[i] - x0) / (x1 - x0) - 0.5;
-      points[i + 1] = (points[i + 1] - y0) / (y1 - y0) - 0.5;
-    }
-    geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
-    geo.setIndex(indices);
-  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  geo.setIndex(indices);
   masks.set(layerId, { entities, geo });
   return geo;
 }
@@ -189,14 +239,23 @@ export async function restoreStudioFtx(): Promise<Slot[]> {
   return listImportedFtx();
 }
 
-export function disposeStudioTextures(): void {
-  for (const item of imported.values()) {
-    item.textures?.base.dispose();
-    item.textures?.residual.dispose();
-    item.textures = undefined;
+/** 先释放不再入选的 GPU 缓存，再为新组构建资源，避免切换时两组同时驻留。 */
+export function retainStudioResources(textures: ReadonlySet<string>, stencils: ReadonlySet<string>): void {
+  for (const [id, pair] of resident) {
+    if (textures.has(id)) continue;
+    pair.base.dispose();
+    pair.residual.dispose();
+    resident.delete(id);
   }
-  for (const mask of masks.values()) mask.geo?.dispose();
-  masks.clear();
-  bound.clear();
-  disposeTexturePool();
+  for (const [id, mask] of masks) {
+    if (stencils.has(id)) continue;
+    mask.geo.dispose();
+    masks.delete(id);
+  }
+  for (const id of bound.keys()) if (!textures.has(id)) bound.delete(id);
+  retainTextureSlots(textures);
+}
+
+export function disposeStudioTextures(): void {
+  retainStudioResources(new Set(), new Set());
 }
