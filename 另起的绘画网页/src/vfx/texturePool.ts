@@ -52,7 +52,7 @@ interface PoolEntry {
 
 const pool = new Map<string, PoolEntry>();
 
-function baseTexture(data: ArrayBufferView, w: number, h: number, type: THREE.TextureDataType): THREE.DataTexture {
+export function baseTexture(data: ArrayBufferView, w: number, h: number, type: THREE.TextureDataType): THREE.DataTexture {
   const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, type);
   t.flipY = false;
   t.minFilter = THREE.NearestFilter;
@@ -95,11 +95,11 @@ function disposeEntry(e: PoolEntry): void {
 }
 
 /** 取（或建）某个图层的 FTX 帧；没有可用数据时返回 null */
-export function getFtxTextures(slot: string, fd: FrameData | null | undefined): FtxTextures | null {
+export function getFtxTextures(slot: string, fd: FrameData | null | undefined, includeColor = true): FtxTextures | null {
   if (!fd) return null;
   const baseSrc = fd.baseHslData ?? null;
   const residSrc = fd.boundResidualTexture ?? null;
-  const colorSrc = fd.boundBaseTexture ?? null;
+  const colorSrc = includeColor ? fd.boundBaseTexture ?? null : null;
   if (!baseSrc && !colorSrc) return null;
 
   const hit = pool.get(slot);

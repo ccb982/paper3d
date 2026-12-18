@@ -1,40 +1,17 @@
-// ============================================================
-// VfxStage —— 主页面右侧「大特效预览」视图
-// ============================================================
-// 用途：左侧处理完纹理后，点击左侧特效预览 → 右侧大区域切换到这里，
-//   跟换视图一样：直接复用当前右侧的纹理数据（图层 FTX 底图 / 画布快照）。
-// 支持无纹理：纹理开关关闭或没有纹理时，用形状填充色 / 程序化预设绘制。
-//
-// 两种模式：
-//   shape  —— 程序化击中形状：多图层同时变形，纹理裁剪进形状内部
-//   preset —— 环 / 条带 / 烟雾 / 火花 / 灼烧：程序化绘制 + 可选纹理贴片
-
+// 绘画页的击中形状大预览。按图层轮廓裁剪纹理，无纹理时可用主画布快照或纯色填充。
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAppStore } from '../stores/useAppStore';
-import { PRESETS, loadPresetValues, loadPresetTextures, type PresetId } from './presets';
-import { PreviewRenderer } from './preview/PreviewRenderer';
-import { getFtxTextures } from './texturePool';
-import { getLiveCloud, peekLiveCloud, type LiveCloud } from './cloudField';
 import { hslToRgb01 } from './model';
 import {
   generateVariant, randomSeed, shapeSeed, tickVariant, variantDuration,
 } from '../effectShape/variantGenerator';
 import type { EffectShapeDef } from '../effectShape/types';
 
-export type PreviewKind = 'shape' | PresetId;
-
 interface VfxStageProps {
-  kind: PreviewKind;
-  onKindChange: (kind: PreviewKind) => void;
   onClose: () => void;
   /** 打开预览时抓取的主画布快照（没有图层纹理时的兜底） */
   snapshot?: HTMLImageElement | null;
 }
-
-const KIND_TABS: { id: PreviewKind; name: string }[] = [
-  { id: 'shape', name: '击中形状' },
-  ...PRESETS.map(p => ({ id: p.id as PreviewKind, name: p.name })),
-];
 
 const DEFAULT_PARAMS: EffectShapeDef['params'] = {
   distortion: { amplitude: 0.03, frequency: 8, randomRange: 0.6 },
@@ -69,7 +46,7 @@ const CHIP: React.CSSProperties = {
   fontSize: '12px', background: '#2d2d44', color: '#ddd',
 };
 
-export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProps) {
+export function VfxStage({ onClose, snapshot }: VfxStageProps) {
   const layers = useAppStore(s => s.layers);
   const regionEntities = useAppStore(s => s.regionEntities);
   const frameDataMap = useAppStore(s => s.frameDataMap);
@@ -77,7 +54,6 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
   const imageState = useAppStore(s => s.imageState);
   const canvasWidth = useAppStore(s => s.canvasWidth);
   const canvasHeight = useAppStore(s => s.canvasHeight);
-  const activeLayerId = useAppStore(s => s.activeLayerId);
 
   const [playing, setPlaying] = useState(true);
   const [loop, setLoop] = useState(true);
@@ -88,16 +64,8 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const glCanvasRef = useRef<HTMLCanvasElement>(null);
-  const glRendererRef = useRef<PreviewRenderer | null>(null);
-  const texCache = useRef(new Map<ImageData, HTMLCanvasElement>());
+  const texCache = useRef(new WeakMap<ImageData, HTMLCanvasElement>());
   const elapsedRef = useRef(0);
-  const presetValuesRef = useRef(loadPresetValues());
-  const presetTexRef = useRef(loadPresetTextures());
-  /** ★ 实时流体云（与小预览/缩略图共用同一份回读数据；未启动则首帧拉起） */
-  const liveCloudRef = useRef<LiveCloud | null>(null);
-  const lastReadRef = useRef(0);
-
   /** ImageData → canvas（带缓存，避免每帧 putImageData） */
   const toCanvas = (img: ImageData): HTMLCanvasElement => {
     const hit = texCache.current.get(img);
@@ -162,11 +130,6 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
     ? (layerShapes.some(s => textureOf(s.layerId)) ? '图层纹理' : (snapshot ? '画布快照' : '无纹理'))
     : '无纹理';
 
-  // 重置播放进度
-  useEffect(() => {
-    elapsedRef.current = 0;
-  }, [kind, restartKey]);
-
   // 绘制循环
   useEffect(() => {
     const wrap = wrapRef.current;
@@ -187,10 +150,6 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
       canvas.style.height = `${cssH}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
-    resize();
-    const ro = new ResizeObserver(resize);
-    ro.observe(wrap);
-
     const totalShapeTime = defs.length > 0
       ? Math.max(...defs.map(d => variantDuration(d))) + 0.6
       : 1;
@@ -264,88 +223,34 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
       }
     };
 
+    const redraw = () => {
+      const t = loop
+        ? elapsedRef.current % totalShapeTime
+        : Math.min(elapsedRef.current, totalShapeTime);
+      drawShapes(t);
+    };
+    const resizeAndDraw = () => {
+      resize();
+      redraw();
+    };
+    resizeAndDraw();
+    const ro = new ResizeObserver(resizeAndDraw);
+    ro.observe(wrap);
+
     let raf = 0;
     let last = performance.now();
     const tick = (now: number) => {
-      const dt = Math.min(0.25, (now - last) / 1000);
+      elapsedRef.current += Math.min(0.25, (now - last) / 1000);
       last = now;
-
-      // 预设参数 / 纹理绑定：边改边看（低频读 localStorage）
-      if (now - lastReadRef.current > 400) {
-        presetValuesRef.current = loadPresetValues();
-        presetTexRef.current = loadPresetTextures();
-        lastReadRef.current = now;
-      }
-      // ★ 云纹理唯一来源：实时流体云（每帧取最新帧 + crossfade 进度）
-      if (!liveCloudRef.current) liveCloudRef.current = getLiveCloud();
-      else liveCloudRef.current = peekLiveCloud() ?? liveCloudRef.current;
-
-      if (playing) elapsedRef.current += dt;
-
-      if (kind === 'shape') {
-        const t = loop
-          ? elapsedRef.current % totalShapeTime
-          : Math.min(elapsedRef.current, totalShapeTime);
-        drawShapes(t);
-      } else {
-        // 预设走 GPU 预览（renderer.render），这里只准备参数与纹理槽
-        const pid = kind as PresetId;
-        const params = presetValuesRef.current[pid]
-          ?? PRESETS.find(p => p.id === pid)?.defaults
-          ?? {};
-        const cfg = presetTexRef.current[pid];
-        const firstSlot = Object.keys(frameDataMap).find(k => !!frameDataMap[k]);
-        const slotId = !useTexture || !cfg || cfg.mode === 'none'
-          ? null
-          : cfg.slot === 'auto'
-            ? (activeLayerId && frameDataMap[activeLayerId] ? activeLayerId : (firstSlot ?? null))
-            : cfg.slot;
-        const tex = slotId ? getFtxTextures(slotId, frameDataMap[slotId]) : null;
-        const cp = liveCloudRef.current;
-        const time = loop ? elapsedRef.current : Math.min(elapsedRef.current, 4);
-        glRendererRef.current?.render(pid, params, time, {
-          mode: cfg?.mode ?? 'none',
-          tex,
-          tile: cfg?.tile ?? 1,
-          gain: cfg?.gain ?? 1,
-          // ★ 云纹理恒定绑定（流体云是唯一噪声来源），纹理模式只决定可见颜色
-          cloud: cp ? { tex: cp.cur, prevTex: cp.prev, blend: cp.blend, scale: 1 } : null,
-        });
-      }
-      raf = requestAnimationFrame(tick);
+      redraw();
+      if (loop || elapsedRef.current < totalShapeTime) raf = requestAnimationFrame(tick);
     };
-
-    // 首帧先清屏，保证暂停时也有画面（形状预览走 2D；预设由 GPU 渲染器自身出图）
-    if (kind === 'shape') drawShapes(elapsedRef.current);
-
-    raf = requestAnimationFrame(tick);
+    if (playing && defs.length) raf = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, playing, loop, useTexture, seed, defs, variants, layerShapes, snapshot, canvasWidth, canvasHeight, frameDataMap, activeLayerId]);
-
-  // GPU 预览渲染器（预设用；与 2D 形状预览并存，只切显隐）
-  useEffect(() => {
-    const canvas = glCanvasRef.current;
-    const wrap = wrapRef.current;
-    if (!canvas || !wrap) return;
-    const renderer = new PreviewRenderer(canvas);
-    glRendererRef.current = renderer;
-    const resize = () => {
-      const rect = wrap.getBoundingClientRect();
-      renderer.setSize(Math.max(1, rect.width), Math.max(1, rect.height));
-    };
-    resize();
-    const ro = new ResizeObserver(resize);
-    ro.observe(wrap);
-    return () => {
-      ro.disconnect();
-      renderer.dispose();
-      glRendererRef.current = null;
-    };
-  }, []);
+  }, [playing, loop, restartKey, useTexture, defs, variants, layerShapes, snapshot, canvasWidth, canvasHeight, frameDataMap]);
 
   const restart = () => {
     elapsedRef.current = 0;
@@ -356,10 +261,6 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
     setSeed(randomSeed());
     elapsedRef.current = 0;
   };
-
-  const textureLabel = kind === 'shape'
-    ? shapeTextureSource
-    : (useTexture ? 'GPU 预览（纹理在左侧「纹理」小节绑定）' : '纹理已关闭');
 
   return (
     <div
@@ -375,13 +276,6 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
       <canvas
         ref={canvasRef}
         style={{ position: 'absolute', inset: 0, display: 'block' }}
-      />
-      <canvas
-        ref={glCanvasRef}
-        style={{
-          position: 'absolute', inset: 0, display: kind === 'shape' ? 'none' : 'block',
-          width: '100%', height: '100%', pointerEvents: 'none',
-        }}
       />
 
       {/* 顶部工具条 */}
@@ -400,24 +294,7 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
           ← 返回纹理
         </button>
 
-        <strong style={{ color: '#a29bfe', fontSize: '13px' }}>✦ 特效预览</strong>
-
-        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-          {KIND_TABS.map(t => (
-            <button
-              key={t.id}
-              onClick={() => onKindChange(t.id)}
-              style={{
-                ...CHIP,
-                background: kind === t.id ? '#a29bfe' : '#2d2d44',
-                color: kind === t.id ? '#111' : '#ddd',
-              }}
-            >
-              {t.name}
-            </button>
-          ))}
-        </div>
-
+        <strong style={{ color: '#a29bfe', fontSize: '13px' }}>击中形状预览</strong>
         <div style={{ flex: 1 }} />
 
         <button
@@ -427,9 +304,7 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
           {playing ? '⏸ 暂停' : '▶ 播放'}
         </button>
         <button onClick={restart} style={CHIP}>⟲ 重放</button>
-        {kind === 'shape' && (
-          <button onClick={reroll} style={CHIP} title="换一组随机旋转 / 扭曲 / 外扩">🎲 随机</button>
-        )}
+        <button onClick={reroll} style={CHIP} title="换一组随机旋转 / 扭曲 / 外扩">🎲 随机</button>
         <button onClick={() => setLoop(l => !l)} style={{ ...CHIP, background: loop ? '#6c5ce7' : '#2d2d44', color: '#fff' }}>
           {loop ? '循环 ON' : '循环 OFF'}
         </button>
@@ -443,16 +318,16 @@ export function VfxStage({ kind, onKindChange, onClose, snapshot }: VfxStageProp
         <button onClick={() => setBg(b => (b === 'dark' ? 'checker' : 'dark'))} style={CHIP}>
           {bg === 'dark' ? '背景：深色' : '背景：棋盘'}
         </button>
-        <span style={{ fontSize: '11px', color: '#888' }}>纹理：{textureLabel}</span>
+        <span style={{ fontSize: '11px', color: '#888' }}>纹理：{shapeTextureSource}</span>
       </div>
 
       {/* 无形状提示 */}
-      {kind === 'shape' && defs.length === 0 && (
+      {defs.length === 0 && (
         <div style={{
-          position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+          position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
           color: '#888', fontSize: '13px', pointerEvents: 'none', textAlign: 'center', lineHeight: 1.8,
         }}>
-          暂无可预览的形状<br />
+          暂无可预览的形状
           <span style={{ fontSize: '11px', color: '#666' }}>
             先在左侧图层画好区域，点「🔄 刷新图层」生成区域实体
           </span>

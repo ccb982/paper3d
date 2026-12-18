@@ -1,0 +1,97 @@
+// Node 22.18+，在绘画网页目录运行 node --test scripts/vfx-presets.test.mjs
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { duration, factory, findUnit, parseProject, resolve, track } from '../src/vfx/presets.ts'
+
+const roundTrip = project => parseProject(JSON.stringify(project))
+
+test('示例组跨组共用碎星单体，同组可以多次引用并分别着色', () => {
+  const project = factory()
+  const spark = project.units.find(u => u.kind === 'spark')
+  assert.ok(spark)
+  const rows = project.groups.map(g => g.tracks.filter(t => t.unit === spark.id))
+  assert.ok(rows.filter(group => group.length).length >= 3)
+  const pair = rows.find(group => group.length >= 2)
+  assert.ok(pair)
+  assert.notEqual(pair[0].id, pair[1].id)
+  assert.notEqual(resolve(project, pair[0]).look.color, resolve(project, pair[1]).look.color)
+  for (const row of rows.flat()) {
+    assert.equal(findUnit(project, row), spark)
+    assert.ok(!Object.hasOwn(row, 'look'))
+  }
+})
+
+test('局部覆盖能保留零值、空值和 false，逐项还原后跟随共享值', () => {
+  const p = factory()
+  const u = p.units[0]
+  Object.assign(u.look, { warp: .48, stencil: 'layer', invert: true, texture: 'ftx:100:45:0' })
+  const a = track(u.id)
+  const b = track(u.id, .2, .6, {
+    overrides: { color: '#ff5511', warp: 0, stencil: '', invert: false },
+  })
+  p.groups[0].tracks.push(a)
+  p.groups[1].tracks.push(b)
+  u.look.color = '#aabbcc'
+  assert.deepEqual(resolve(p, a).look, u.look)
+  assert.deepEqual(resolve(p, b).look, {
+    ...u.look, color: '#ff5511', warp: 0, stencil: '', invert: false,
+  })
+  delete b.overrides.color
+  assert.equal(resolve(p, b).look.color, '#aabbcc')
+  assert.equal(resolve(p, b).look.warp, 0)
+  const snapshot = JSON.stringify(p)
+  resolve(p, a).look.color = '#000000'
+  resolve(p, b).look.warp = .42
+  assert.equal(JSON.stringify(p), snapshot)
+  b.overrides = {}
+  assert.deepEqual(resolve(p, b).look, u.look)
+})
+
+test('工程往返保留 FTX 帧引用、局部模板、时序和跨组关联', () => {
+  const p = factory()
+  const u = p.units[0]
+  u.look.texture = 'ftx:900:123:4'
+  const a = track(u.id, .25, 2, { overrides: { stencil: 'mask-a', invert: true } })
+  const b = track(u.id)
+  p.groups[0].tracks = [a]
+  p.groups[1].tracks = [b]
+  const loaded = roundTrip(p)
+  assert.deepEqual(loaded, p)
+  assert.equal(duration(loaded.groups[0]), 2.25)
+  const [first, second] = loaded.groups.map(g => g.tracks[0])
+  assert.equal(findUnit(loaded, first), findUnit(loaded, second))
+  assert.equal(resolve(loaded, first).look.texture, 'ftx:900:123:4')
+  assert.equal(resolve(loaded, second).look.stencil, '')
+})
+
+test('允许空组与 128 条轨道，拒绝第 129 条', () => {
+  const p = factory()
+  p.groups[0].tracks = []
+  assert.equal(duration(roundTrip(p).groups[0]), 1)
+  p.groups[0].tracks = Array.from({length: 128}, () => track(p.units[0].id))
+  assert.equal(roundTrip(p).groups[0].tracks.length, 128)
+  p.groups[0].tracks.push(track(p.units[0].id))
+  assert.throws(() => roundTrip(p))
+})
+
+test('拒绝损坏或无法正确解析的工程', () => {
+  assert.throws(() => parseProject('{'), SyntaxError)
+  const cases = {
+    '未知版本': p => { p.version = 42 },
+    '重复 ID': p => { p.groups[0].id = p.units[0].id },
+    '未知单体类型': p => { p.units[0].kind = 'unknown' },
+    '缺少默认属性': p => { delete p.units[0].look.power },
+    '悬空单体引用': (_, t) => { t.unit = 'missing' },
+    '无效寿命': (_, t) => { t.life = 0 },
+    '无效颜色': (_, t) => { t.overrides.color = '#fff' },
+    '未知覆盖字段': (_, t) => { t.overrides.unknown = .3 },
+    '非整数粒子数': (_, t) => { t.overrides.count = 1.1 },
+    '扭曲超限': (_, t) => { t.overrides.warp = 1.1 },
+    '模板反选类型错误': (_, t) => { t.overrides.invert = 0 },
+  }
+  for (const [message, mutate] of Object.entries(cases)) {
+    const p = factory()
+    mutate(p, p.groups[0].tracks[0])
+    assert.throws(() => roundTrip(p), Error, message)
+  }
+})

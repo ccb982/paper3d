@@ -56,9 +56,12 @@ for (let s = 0; s < n; s++) {
     const fzL = (w.body.footNormalForce('l', w.dt) / (w.sk.massTotal * 9.81) * 100).toFixed(0);
     const fzR = (w.body.footNormalForce('r', w.dt) / (w.sk.massTotal * 9.81) * 100).toFixed(0);
     const fmt = (p: any) => p ? `(${p.x?.toFixed?.(3)},${p.z?.toFixed?.(3)})` : '-';
+    const ang = (nm: string) => { const i = w.body.dofByName(nm, 2); return i >= 0 ? w.body.dofs[i]!.angle.toFixed(3) : '-'; };
+    const o: any = d.observation ?? {};
     console.log(
       `t=${w.clock.toFixed(2)} step=${st.stepCount} ph=${d.phase} land=${land.status}${land.settled ? 'S' : 'c'} ` +
       `com=(${c[0]!.toFixed(2)},${c[2]!.toFixed(2)}) roll=${rollOf('spine4').toFixed(1)} ` +
+      `sp=(${ang('spine1')},${ang('spine2')},${ang('spine3')}) sref=${JSON.stringify(o.spineRef)} lean=(${o.leanF},${o.leanL}) ` +
       `fz=${fzL}/${fzR} FL=(${fl.x.toFixed(2)},${fl.z.toFixed(2)}) FR=(${fr.x.toFixed(2)},${fr.z.toFixed(2)}) ` +
       `tgt=${fmt(land.target)} act=${fmt(land.actual)} err=${fmt(land.err)} space=${land.spacing ? `${land.spacing.step?.toFixed(2)}/${land.spacing.width?.toFixed(2)}` : '-'} ` +
       `pred=${pred ? `${pred.x?.toFixed(2)},${pred.z?.toFixed(2)}${pred.clamped ? '!' : ''}` : '-'}`

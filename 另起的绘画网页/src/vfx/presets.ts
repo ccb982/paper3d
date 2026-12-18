@@ -1,205 +1,130 @@
-// ============================================================
-// vfx/presets —— 基础页面可用的「类型预设」定义
-// ============================================================
-// 对应文档 §26.1 / §26.3.2：
-//   preset 是「环 / 条带尾气 / 火花 / 地面灼烧」这类类型模板，
-//   只带参数与曲线，不带独立纹理（纹理走共享图集或 atom）。
-//
-// 本文件只放数据（参数定义 + 默认值 + 本地持久化），不含绘制。
-
-import type { NodeTexture } from './model';
-
-export type PresetId = 'ring' | 'ribbon' | 'smoke' | 'spark' | 'decal';
-
-export interface PresetParamDef {
-  key: string;
-  label: string;
-  min: number;
-  max: number;
-  step: number;
+/** 单体定义只保存一次，组内轨道只持有引用、时序及局部覆盖。 */
+export const KINDS = {
+  ribbon: ['弧光刀锋', '弧度', '刃宽', '弧长方向展开，沿刀背抽丝'],
+  ring: ['环形冲击', '透视', '环宽', '双环扩散与刻度扫光'],
+  spark: ['碎星迸射', '散角', '拖尾', '种子驱动的菱形碎光和针状拖尾'],
+  smoke: ['流云烟尘', '上升', '蓬松', '错层烟团与受光边缘'],
+  decal: ['星轨刻印', '透视', '刻线', '旋转星芒、刻印与地面余光'],
+  sheet: ['手绘贴片', '扩张', '消散', '按原画布比例显示 FTX'],
+} as const
+export type PresetId = keyof typeof KINDS
+export interface Look {
+  color: string
+  power: number
+  opacity: number
+  warp: number
+  cloud: number
+  shape: number
+  width: number
+  count: number
+  texture: string
+  stencil: string
+  invert: boolean
+  tint: number
+  blend: 'add' | 'normal'
 }
-
-export interface PresetDef {
-  id: PresetId;
-  name: string;
-  desc: string;
-  params: PresetParamDef[];
-  defaults: Record<string, number>;
-  /** 纹理通道默认值（文档 §27.8-2：环/条带 rgba，烟雾/灼烧 ftx，火花 rgba） */
-  texture: NodeTexture;
+export interface Unit { id: string; name: string; kind: PresetId; look: Look }
+export interface Track {
+  id: string
+  unit: string
+  start: number
+  life: number
+  x: number
+  y: number
+  scale: number
+  angle: number
+  muted: boolean
+  overrides: Partial<Look>
 }
-
-const HUE: PresetParamDef = { key: 'hue', label: '色相', min: 0, max: 1, step: 0.01 };
-const ALPHA: PresetParamDef = { key: 'alpha', label: '强度', min: 0, max: 1, step: 0.01 };
-const LIFE: PresetParamDef = { key: 'life', label: '时长(秒)', min: 0.15, max: 2, step: 0.05 };
-
-export const PRESETS: PresetDef[] = [
-  {
-    id: 'ring',
-    name: '环',
-    desc: '纯 SDF 冲击环：0 采样、0 额外 draw',
-    params: [
-      { key: 'width', label: '环宽', min: 0.02, max: 0.4, step: 0.01 },
-      { key: 'softness', label: '边缘柔化', min: 0, max: 1, step: 0.01 },
-      { key: 'segments', label: '分段', min: 8, max: 96, step: 1 },
-      { key: 'innerFade', label: '内缘淡出', min: 0, max: 1, step: 0.01 },
-      { key: 'startSize', label: '起始倍率', min: 0.05, max: 1, step: 0.01 },
-      { key: 'endSize', label: '结束倍率', min: 0.5, max: 3, step: 0.01 },
-      { key: 'duration', label: '扩张时长', min: 0.1, max: 1.5, step: 0.05 },
-      HUE, { ...ALPHA, key: 'alpha', label: '亮度' },
-    ],
-    defaults: {
-      width: 0.12, softness: 0.5, segments: 48, innerFade: 0.6,
-      startSize: 0.15, endSize: 1.6, duration: 0.45, hue: 0.06, alpha: 1,
-    },
-    texture: { mode: 'cloud', uv: 'polar', slot: 'auto', tile: 2, gain: 1 },
-  },
-  {
-    id: 'ribbon',
-    name: '条带尾气',
-    desc: '路径带 + 沿长度采样，适合拖尾 / 挥砍',
-    params: [
-      { key: 'length', label: '长度', min: 0.4, max: 3, step: 0.05 },
-      { key: 'width', label: '带宽', min: 0.03, max: 0.5, step: 0.01 },
-      { key: 'bend', label: '弯曲', min: 0, max: 1, step: 0.01 },
-      { key: 'taper', label: '末端收窄', min: 0, max: 1, step: 0.01 },
-      { key: 'scroll', label: '流动速度', min: 0, max: 2, step: 0.05 },
-      LIFE, HUE, ALPHA,
-    ],
-    defaults: {
-      length: 1.6, width: 0.18, bend: 0.5, taper: 0.7,
-      scroll: 1, life: 0.8, hue: 0.55, alpha: 0.9,
-    },
-    texture: { mode: 'cloud', uv: 'length', slot: 'auto', tile: 1, gain: 1 },
-  },
-  {
-    id: 'smoke',
-    name: '烟雾',
-    desc: '贴片 + 流场：上升 / 扩散 / 消散，1 层 2 采样',
-    params: [
-      { key: 'density', label: '密度', min: 0.1, max: 1, step: 0.01 },
-      { key: 'rise', label: '上升', min: 0.1, max: 1.5, step: 0.05 },
-      { key: 'spread', label: '扩散', min: 0.2, max: 2, step: 0.05 },
-      { key: 'swirl', label: '涡旋', min: 0, max: 1, step: 0.01 },
-      { key: 'dissipation', label: '消散', min: 0, max: 1, step: 0.01 },
-      LIFE, HUE, ALPHA,
-    ],
-    defaults: {
-      density: 0.7, rise: 0.8, spread: 1, swirl: 0.35,
-      dissipation: 0.6, life: 1.4, hue: 0.58, alpha: 0.7,
-    },
-    texture: { mode: 'cloud', uv: 'planar', slot: 'auto', tile: 1, gain: 1 },
-  },
-  {
-    id: 'spark',
-    name: '火花',
-    desc: 'instanced 粒子：VS 算轨迹，CPU 零模拟',
-    params: [
-      { key: 'count', label: '数量', min: 4, max: 64, step: 1 },
-      { key: 'speed', label: '初速', min: 1, max: 12, step: 0.2 },
-      { key: 'spread', label: '扩散角', min: 0, max: 360, step: 5 },
-      { key: 'gravity', label: '重力', min: 0, max: 20, step: 0.5 },
-      { key: 'drag', label: '阻力', min: 0, max: 1, step: 0.01 },
-      { key: 'streak', label: '拖尾', min: 0, max: 0.4, step: 0.01 },
-      LIFE, HUE, ALPHA,
-    ],
-    defaults: {
-      count: 24, speed: 6, spread: 300, gravity: 9, drag: 0.1,
-      streak: 0.06, life: 0.7, hue: 0.09, alpha: 1,
-    },
-    texture: { mode: 'cloud', uv: 'instance', slot: 'auto', tile: 1, gain: 1 },
-  },
-  {
-    id: 'decal',
-    name: '地面灼烧',
-    desc: '地面贴片：接触痕迹，缺了特效会"浮空"',
-    params: [
-      { key: 'radius', label: '半径', min: 0.3, max: 2.5, step: 0.05 },
-      { key: 'grow', label: '生长速度', min: 0.05, max: 1, step: 0.01 },
-      { key: 'fade', label: '消退', min: 0, max: 1, step: 0.01 },
-      LIFE, HUE, ALPHA,
-    ],
-    defaults: {
-      radius: 1.2, grow: 0.6, fade: 0.8, life: 1.2, hue: 0.05, alpha: 0.8,
-    },
-    texture: { mode: 'cloud', uv: 'planar', slot: 'auto', tile: 1, gain: 1 },
-  },
-];
-
-export const PRESET_IDS = PRESETS.map(p => p.id);
-
-export type PresetValues = Partial<Record<PresetId, Record<string, number>>>;
-
-const STORAGE_KEY = 'vfx-preset-values-v1';
-
-function defaultsFor(id: PresetId): Record<string, number> {
-  return { ...(PRESETS.find(p => p.id === id)?.defaults ?? {}) };
+export interface Group { id: string; name: string; tracks: Track[] }
+export interface Project { version: 1; units: Unit[]; groups: Group[] }
+export const STORAGE = 'ftx-studio-project-v1'
+export const uid = () => crypto.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2)
+export const duration = (g: Group) => g.tracks.length ? Math.max(...g.tracks.map(r => r.start + r.life)) : 1
+export const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x))
+export const findUnit = (p: Project, ref: Track) => p.units.find(u => u.id === ref.unit)!
+export function resolve(p: Project, ref: Track) {
+  const u = findUnit(p, ref)
+  return { ...ref, kind: u.kind, look: { ...u.look, ...ref.overrides } }
 }
-
-/** 读取本地预置值（缺失的参数用默认值补齐） */
-export function loadPresetValues(): PresetValues {
-  let stored: PresetValues = {};
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) stored = JSON.parse(raw) as PresetValues;
-  } catch {
-    stored = {};
+export type Resolved = ReturnType<typeof resolve>
+export function newUnit(kind: PresetId, id: string = uid()): Unit {
+  const partial: Record<PresetId, Partial<Look>> = {
+    ribbon: { color: '#28e7ff', shape: .72, width: .56, warp: .11 },
+    ring: { color: '#648aff', shape: .48, width: .38 },
+    smoke: { color: '#929ffe', shape: .55, width: .52, count: 15, blend: 'normal', opacity: .78, cloud: .85 },
+    spark: { color: '#ffd78a', count: 46, width: .6, shape: .95, cloud: 0 },
+    decal: { color: '#a776ff', width: .49, shape: .45, cloud: .22 },
+    sheet: { color: '#ffffff', tint: 0, shape: .14, width: .32, blend: 'normal' },
   }
-  const out: PresetValues = {};
-  for (const p of PRESETS) {
-    out[p.id] = { ...defaultsFor(p.id), ...(stored[p.id] ?? {}) };
+  return { id, name: KINDS[kind][0], kind, look: {
+    color: '#ffffff', power: 1, opacity: 1, warp: 0, cloud: .48, shape: .5, width: .5, count: 12,
+    texture: '', stencil: '', invert: false, tint: .5, blend: 'add', ...partial[kind],
+  } }
+}
+export function track(unit: string, start = 0, life = 1, patch: Partial<Track> = {}): Track {
+  return { id: uid(), unit, start, life, scale: 1, angle: 0, x: 0, y: 0, muted: false, overrides: {}, ...patch }
+}
+export function factory(): Project {
+  const units = (Object.keys(KINDS) as PresetId[]).map(kind => newUnit(kind, kind))
+  return { version: 1, units, groups: [
+    { id: 'lunar', name: '苍月 · 破空', tracks: [
+      track('ribbon', .04, 1.15, {angle: 18, scale: 1.02}),
+      track('ribbon', .18, .93, {angle: 26, scale: .84, y: -.1, overrides: {color: '#9874ff', width: .28, power: .9}}),
+      track('ring', .1, 1.04, {y: -.12, scale: .82, angle: -14}),
+      track('spark', .15, 1.31, {x: .14, y: .04, scale: 1.06}),
+      track('decal', 0, 1.56, {y: -.29, scale: .88, angle: -8, overrides: {color:'#467fff', shape:.17, opacity:.76}}),
+    ] },
+    { id: 'solar', name: '赤焰 · 星陨', tracks: [
+      track('smoke', .12, 1.58, {y:-.18, overrides:{color:'#ff8648'}}),
+      track('ring', .06, 1.05, {y:-.14, overrides:{shape:.24, color:'#ff491f', width:.9}}),
+      track('spark', .15, 1.25, {y:-.08, overrides:{count:68, color:'#ff7134', shape:.64}}),
+      track('spark', .02, .85, {scale:.8, overrides:{count:26, color:'#fff789'}}),
+      track('ribbon', 0, .94, {angle:63, scale:.85, overrides:{color:'#ff5621',shape:.22}}),
+    ] },
+    { id: 'bloom', name: '紫罗 · 星阵', tracks: [
+      track('decal', 0, 2, {scale:1.06, overrides:{shape:1, color:'#c05fff'}}),
+      track('ring', .1, 1.75, {scale:.91, overrides:{shape:1, color:'#ff85ea'}}),
+      track('spark', .23, 1.67, {scale:.73, overrides:{color:'#7ff7ff', width:.22}}),
+      track('decal', .12, 1.78, {scale:.52, angle:22.5, overrides:{shape:1, color:'#9abaff'}}),
+    ] },
+  ] }
+}
+
+// 工程导入和浏览器恢复使用同一个校验入口。
+const finite = (v: unknown, a: number, b: number) => typeof v === 'number' && Number.isFinite(v) && v >= a && v <= b
+export function parseProject(raw: string): Project {
+  const p: Project = JSON.parse(raw)
+  const valid = (s: unknown) => typeof s === 'string' && s.length > 0 && s.length <= 200
+  function check(v: unknown) { if (!v) throw new Error('工作台工程格式、数值或单体引用无效') }
+  check(p?.version === 1 && Array.isArray(p.units) && Array.isArray(p.groups) && p.groups.length && p.units.length)
+  const ids = new Set<string>()
+  const unique = (id: string) => { check(valid(id) && !ids.has(id)); ids.add(id) }
+  function validateLook(look: Partial<Look>, full = false) {
+    const defaults = newUnit('ring','test').look
+    check(look && typeof look === 'object' && !Array.isArray(look))
+    if (full) check(Object.keys(defaults).every(k => Object.prototype.hasOwnProperty.call(look,k)))
+    for (const [key,v] of Object.entries(look)) {
+      check(Object.prototype.hasOwnProperty.call(defaults,key))
+      if (key === 'color') check(typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v))
+      else if (key === 'texture' || key === 'stencil') check(typeof v === 'string' && v.length < 1024)
+      else if (key === 'invert') check(typeof v === 'boolean')
+      else if (key === 'blend') check(v === 'add' || v === 'normal')
+      else if (key === 'count') check(finite(v,1,96) && Number.isInteger(v))
+      else check(finite(v,0,key === 'power' ? 3 : 1))
+    }
   }
-  return out;
-}
-
-export function savePresetValues(values: PresetValues): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(values));
-  } catch {
-    // 存储失败不阻塞编辑
+  for (const u of p.units) {
+    unique(u.id); check(valid(u.name) && typeof u.kind==='string' && Object.prototype.hasOwnProperty.call(KINDS,u.kind)); validateLook(u.look,true)
   }
-}
-
-export function resetPresetValue(id: PresetId): Record<string, number> {
-  return defaultsFor(id);
-}
-
-// ---------------- 纹理通道（持久化，与参数分开存） ----------------
-
-const TEX_KEY = 'vfx-preset-tex-v1';
-
-export type PresetTextures = Partial<Record<PresetId, NodeTexture>>;
-
-function defaultTextureFor(id: PresetId): NodeTexture {
-  return { ...(PRESETS.find(p => p.id === id)?.texture ?? {
-    mode: 'none', uv: 'planar', slot: null, tile: 1, gain: 1,
-  }) };
-}
-
-/** 读取本地纹理绑定（缺失的预设用默认值补齐） */
-export function loadPresetTextures(): Record<PresetId, NodeTexture> {
-  let stored: PresetTextures = {};
-  try {
-    const raw = localStorage.getItem(TEX_KEY);
-    if (raw) stored = JSON.parse(raw) as PresetTextures;
-  } catch {
-    stored = {};
+  for (const g of p.groups) {
+    unique(g.id); check(valid(g.name) && Array.isArray(g.tracks) && g.tracks.length <= 128)
+    for (const t of g.tracks) {
+      unique(t.id)
+      check(findUnit(p,t) && finite(t.start,0,10) && finite(t.life,.05,10) && finite(t.x,-2,2) && finite(t.y,-2,2)
+        && finite(t.angle,-360,360) && finite(t.scale,.05,3) && typeof t.muted === 'boolean')
+      validateLook(t.overrides)
+    }
   }
-  const out = {} as Record<PresetId, NodeTexture>;
-  for (const p of PRESETS) {
-    out[p.id] = { ...defaultTextureFor(p.id), ...(stored[p.id] ?? {}) };
-  }
-  return out;
-}
-
-export function savePresetTextures(values: Record<PresetId, NodeTexture>): void {
-  try {
-    localStorage.setItem(TEX_KEY, JSON.stringify(values));
-  } catch {
-    // 存储失败不阻塞编辑
-  }
-}
-
-export function resetPresetTexture(id: PresetId): NodeTexture {
-  return defaultTextureFor(id);
+  return p
 }

@@ -8,7 +8,8 @@ import { FluidEditorUI } from './fluid';
 import { BaseColorEditor } from './components/BaseColorEditor';
 import { FluidPanel } from './components/FluidPanel';
 import { EffectPanel } from './vfx/EffectPanel';
-import { VfxStage, type PreviewKind } from './vfx/VfxStage';
+import { VfxStage } from './vfx/VfxStage';
+import { VfxStudio } from './vfx/VfxStudio';
 import { saveExportFile } from './vfx/exportFolder';
 import { exportMainCanvasAssetBundle } from './assetBundle/assetBundleExport';
 
@@ -39,22 +40,41 @@ async function captureMainCanvasSnapshot(): Promise<HTMLImageElement | null> {
 }
 
 function App() {
-  const { layerVisibility, loadFromStorage } = useAppStore();
+  const loadFromStorage = useAppStore(s => s.loadFromStorage);
+  const [showVfxStudio, setShowVfxStudio] = useState(() => window.location.hash === '#vfx');
+
+  useEffect(() => {
+    const syncView = () => setShowVfxStudio(window.location.hash === '#vfx');
+    window.addEventListener('hashchange', syncView);
+    return () => window.removeEventListener('hashchange', syncView);
+  }, []);
+
+  const openVfxStudio = () => {
+    window.history.pushState({ fromPainting: true }, '', '#vfx');
+    setShowVfxStudio(true);
+  };
+
+  const closeVfxStudio = () => {
+    if (window.history.state?.fromPainting) {
+      window.history.back();
+      return;
+    }
+    // 直接打开 #vfx 时，返回绘画不能把用户带到站外。
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    setShowVfxStudio(false);
+  };
+
   const [showFluidEditor, setShowFluidEditor] = useState(false);
   const [showBaseColorEditor, setShowBaseColorEditor] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportFileName, setExportFileName] = useState('scene_package');
-  // 右侧主区域视图：纹理编辑 / 特效大预览
-  const [mainView, setMainView] = useState<'texture' | 'vfx'>('texture');
-  const [previewKind, setPreviewKind] = useState<PreviewKind>('shape');
+  const [showShapePreview, setShowShapePreview] = useState(false);
   const [snapshot, setSnapshot] = useState<HTMLImageElement | null>(null);
 
-  /** 点击左侧特效预览 → 抓当前右侧纹理快照，切换到右侧大预览 */
-  const openPreview = async (kind: PreviewKind) => {
-    const img = await captureMainCanvasSnapshot();
-    setSnapshot(img);
-    setPreviewKind(kind);
-    setMainView('vfx');
+  const openPreview = async () => {
+    if (showShapePreview) return;
+    setSnapshot(await captureMainCanvasSnapshot());
+    setShowShapePreview(true);
   };
 
   useEffect(() => {
@@ -86,6 +106,8 @@ function App() {
       setExporting(false);
     }
   };
+
+  if (showVfxStudio) return <VfxStudio onClose={closeVfxStudio} />;
 
   // 流体编辑器视图
   if (showFluidEditor) {
@@ -192,11 +214,27 @@ function App() {
   return (
     <div className="app-container">
       <aside className="sidebar">
+        <button
+          type="button"
+          onClick={openVfxStudio}
+          style={{
+            display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0,
+            padding: '13px 15px', border: '1px solid #1d526b', borderRadius: 9,
+            background: 'linear-gradient(115deg, #0a172d, #103548)',
+            boxShadow: '0 3px 8px #0a213224', color: '#e7fbff',
+            fontSize: 15, fontWeight: 600, letterSpacing: '0.04em', cursor: 'pointer',
+          }}
+        >
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M12 1 15 9 23 12 15 15 12 23 9 15 1 12 9 9Z" stroke="#5de8f6" strokeWidth="1.5" />
+            <path d="M12 8 13 11 16 12 13 13 12 16 11 13 8 12 11 11Z" fill="#b0faff" />
+          </svg>
+          特效工作台 <span style={{ marginLeft: 'auto', color: '#71eafb', fontSize: 18 }}>↗</span>
+        </button>
         <ImageImport />
         <LayerControl />
         {/* 流体特效控制面板（残差平流，直接绘制在区域实体模板缓冲之上） */}
         <FluidPanel />
-        {/* ★ 特效编辑器（击中形状 + 特效预设，标签切换） */}
         <EffectPanel onOpenPreview={openPreview} />
         {/* 流体模拟控制按钮 */}
         <div style={{ padding: '10px', borderTop: '1px solid #333' }}>
@@ -279,16 +317,17 @@ function App() {
         </div>
       </aside>
       <div className="canvas-container" style={{ position: 'relative' }}>
-        {mainView === 'texture' ? (
+        {!showShapePreview ? (
           <>
             <Toolbar />
             <MainCanvas />
           </>
         ) : (
           <VfxStage
-            kind={previewKind}
-            onKindChange={setPreviewKind}
-            onClose={() => setMainView('texture')}
+            onClose={() => {
+              setShowShapePreview(false);
+              setSnapshot(null);
+            }}
             snapshot={snapshot}
           />
         )}

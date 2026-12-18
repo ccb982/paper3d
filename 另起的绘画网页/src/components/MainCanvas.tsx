@@ -1,4 +1,5 @@
 import { useRef, useEffect, useCallback, useState } from 'react';
+import { UV_WARP_GLSL } from '../vfx/runtime/uvWarp';
 import * as THREE from 'three';
 import { useAppStore } from '../stores/useAppStore';
 import type { Point, Shape } from '../types';
@@ -57,6 +58,7 @@ const BORDER_FRAGMENT_SHADER = `
 
 // ========== 颜色纹理的片元着色器（带UV + 底图变换 + 旋转 + 呼吸式扭曲）==========
 const COLOR_FRAGMENT_SHADER = `
+  ${UV_WARP_GLSL}
   uniform sampler2D uColorTex;
   uniform vec2 uTexOffset;
   uniform vec2 uTexScale;
@@ -75,40 +77,7 @@ const COLOR_FRAGMENT_SHADER = `
     // 1. 呼吸式扭曲（在屏幕空间，独立于底图变换）
     // ==========================================
     if (uDistortEnabled > 0.5) {
-      float time = uTime;
-      
-      // 扭曲旋转：将UV旋转到扭曲坐标系
-      float cosDR = cos(uDistortRotation);
-      float sinDR = sin(uDistortRotation);
-      vec2 dUv = uv - 0.5;
-      vec2 rotUv = vec2(
-        dUv.x * cosDR - dUv.y * sinDR,
-        dUv.x * sinDR + dUv.y * cosDR
-      );
-      rotUv += 0.5;
-      
-      // 动态参数
-      float amplitude = uDistortAmplitude * (0.5 + 0.5 * sin(time * 0.4));
-      float frequency = uDistortFrequency;
-      float phase = time * uDistortSpeed + 0.5 * sin(time * 0.3);
-      
-      // 水平偏移
-      float offsetX = amplitude * sin(frequency * rotUv.y + phase);
-      rotUv.x += offsetX;
-      
-      // 次级小波
-      float secondaryAmp = amplitude * 0.3;
-      float secondaryFreq = frequency * 1.8;
-      float secondaryPhase = time * 2.5;
-      rotUv.x += secondaryAmp * sin(secondaryFreq * rotUv.y + secondaryPhase);
-      
-      // 旋转回原始空间
-      vec2 backUv = rotUv - 0.5;
-      uv = vec2(
-        backUv.x * cosDR + backUv.y * sinDR,
-        -backUv.x * sinDR + backUv.y * cosDR
-      );
-      uv += 0.5;
+      uv = warpDrawingUv(uv, uTime, uDistortAmplitude, uDistortFrequency, uDistortSpeed, uDistortRotation);
     }
     
     // ==========================================

@@ -71,10 +71,18 @@ export interface FootObservation {
   x: number;
   y: number;
   z: number;
+  vx: number;
+  vy: number;
+  vz: number;
   contact: boolean;
   flat: boolean;
   grip: string;
   fz: number;
+  slipSpeed: number;
+  footTilt: number;
+  rotationRate: number;
+  contactConfidence: number;
+  cwcMargin: number;
   supportMinX: number;
   supportMaxX: number;
   supportMinZ: number;
@@ -116,6 +124,16 @@ export interface WalkObservation {
   landingX: number;
   landingZ: number;
   landTimeoutLogged: boolean;
+  loadShareSwing: number;
+  trunkRoll: number;
+  trunkPitch: number;
+  sensorHealth: number;
+  slipStance: boolean;
+  slipSwing: boolean;
+  upperTrackX: number;
+  upperTrackZ: number;
+  upperLeanPredX: number;
+  upperLeanPredZ: number;
 }
 
 export interface WalkStepProfile {
@@ -173,6 +191,11 @@ export interface WalkPhaseDecision extends PhaseGate {
   targets: Record<string, number | undefined>;
   constraints: Record<string, boolean | number>;
 }
+
+const envNum = (k: string, d: number): number => {
+  const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
+  return Number.isFinite(v) ? v : d;
+};
 
 export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): WalkPhaseDecision {
   const lastStep = obs.stepCount + 1 >= Math.max(1, obs.maxSteps);
@@ -235,8 +258,26 @@ export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): Wa
   const comTargetZ = Math.max(comMinZ, Math.min(comMaxZ, predComZ));
   const midComTargetX = Math.max(comMinX, Math.min(comMaxX, midComX));
   const midComTargetZ = Math.max(comMinZ, Math.min(comMaxZ, midComZ));
+  const winInsetX = Math.min(0.015, 0.25 * Math.max(0.001, comMaxX - comMinX));
+  const winInsetZ = Math.min(0.012, 0.25 * Math.max(0.001, comMaxZ - comMinZ));
+  const loWinX = comMinX + winInsetX, hiWinX = comMaxX - winInsetX;
+  const loWinZ = comMinZ + winInsetZ, hiWinZ = comMaxZ - winInsetZ;
+  const predDcmErrorX = predDcmX - Math.max(loWinX, Math.min(hiWinX, predDcmX));
+  const predDcmErrorZ = predDcmZ - Math.max(loWinZ, Math.min(hiWinZ, predDcmZ));
+  const predMarginX = Math.min(predDcmX - loWinX, hiWinX - predDcmX);
+  const predMarginZ = Math.min(predDcmZ - loWinZ, hiWinZ - predDcmZ);
+  const xiDotX = omegaP * (obs.dcmX - coPX);
+  const xiDotZ = omegaP * (obs.dcmZ - coPZ);
+  const ttbX = Math.max(0, Math.min(3, Math.max(0, predMarginX) / Math.max(0.04, Math.abs(xiDotX))));
+  const ttbZ = Math.max(0, Math.min(3, Math.max(0, predMarginZ) / Math.max(0.04, Math.abs(xiDotZ))));
+  const predLeanBiasX = Math.max(-0.12, Math.min(0.12, -1.2 * predDcmErrorX));
+  const predLeanBiasZ = Math.max(-0.10, Math.min(0.10, -1.0 * predDcmErrorZ));
   const baseTargets: Record<string, number> = {
+    predMarginX, predMarginZ, predDcmErrorX, predDcmErrorZ, ttbX, ttbZ,
+    predLeanBiasX, predLeanBiasZ,
     comMinX, comMaxX, comMinZ, comMaxZ,
+    upperTrackX: obs.upperTrackX, upperTrackZ: obs.upperTrackZ,
+    upperLeanPredX: obs.upperLeanPredX, upperLeanPredZ: obs.upperLeanPredZ,
     predComX, predComZ, predDcmX, predDcmZ, comTargetX, comTargetZ,
     midComX: midComTargetX, midComZ: midComTargetZ,
     previewT: horizonT,
@@ -265,12 +306,26 @@ export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): Wa
     heelKd: Math.max(0, p.heelKd),
     leanForward: (() => {
       const afterLanding = obs.phase === 'accept' || obs.phase === 'heelOff' || obs.phase === 'hold';
-      const refX = afterLanding ? obs.swingFoot.x : obs.stanceFoot.x;
-      const errX = Math.max(-0.2, Math.min(0.2, refX - obs.comX));
+      const upperPredictive = !warmup && (obs.phase === 'swing' || obs.phase === 'reach');
+      const upperRefX = upperPredictive
+        ? (Number.isFinite(obs.upperLeanPredX) ? obs.upperLeanPredX : comTargetX)
+        : (afterLanding ? obs.swingFoot.x : obs.stanceFoot.x);
       const maxLean = Math.max(0.02, p.leanMax);
-      return Math.max(-maxLean, Math.min(maxLean, p.leanForward + p.leanFollowK * errX));
+      if (upperPredictive && Number.isFinite(obs.upperLeanPredX)) {
+        return Math.max(-maxLean, Math.min(maxLean, obs.upperLeanPredX + predLeanBiasX));
+      }
+      const errX = Math.max(-0.2, Math.min(0.2, upperRefX - obs.comX));
+      const predBias = (warmup || obs.phase === 'transfer' || obs.phase === 'prepare' || obs.phase === 'shift') ? 0 : predLeanBiasX;
+      return Math.max(-maxLean, Math.min(maxLean, p.leanForward + p.leanFollowK * errX + predBias));
     })(),
-    leanLateral: p.leanLateral,
+    leanLateral: (() => {
+      if (warmup || !(obs.phase === 'swing' || obs.phase === 'reach')) return p.leanLateral;
+      const maxLatLean = Math.abs(envNum('SQC_WALK_LEAN_LAT_MAX', 0.18));
+      const k = envNum('SQC_WALK_LEAN_LAT_FOLLOW_K', 0.8);
+      const errZ = Math.max(-0.2, Math.min(0.2, comTargetZ - obs.comZ));
+      const predBiasZ = predLeanBiasZ;
+      return Math.max(-maxLatLean, Math.min(maxLatLean, p.leanLateral + k * errZ + predBiasZ));
+    })(),
   };
   if (obs.phase === 'prepare') {
     const g = decidePrepare(obs.phaseT, p.prepareTime);
@@ -390,7 +445,7 @@ export function decideTransfer(s: TransferSnapshot, c: TransferDecisionConfig): 
   const copX = copFor(dcmX, targetX, s.supportMinX, s.supportMaxX, mx, c.copKX);
   const copZ = c.copKZ > 0 ? copFor(dcmZ, lateralTargetZ, s.supportMinZ, s.supportMaxZ, mz, c.copKZ) : undefined;
   const baseFwd = { targetX, targetZ, copX, copZ, lateralTargetZ };
-  const baseLat = { targetX, targetZ, copX: undefined, copZ: undefined, lateralTargetZ };
+  const baseLat = { targetX, targetZ, copX: c.copKZ > 0 ? copX : undefined, copZ: c.copKZ > 0 ? copZ : undefined, lateralTargetZ };
   if (s.stage === 'fwd') {
     const fwdErr = targetX - s.comX;
     const reached = fwdErr <= c.fwdTol;
@@ -466,7 +521,7 @@ export function decideAccept(
   if (bothContact && newFlat && newLoaded && phaseT >= Math.min(acceptT, 0.04)) {
     return { advance: true, next: lastStep ? 'hold' : 'heelOff', reason: lastStep ? 'settled-end' : 'settled' };
   }
-  if (phaseT >= acceptT + 1.0) return { advance: true, next: 'heelOff', reason: 'accept-timeout' };
+  if (phaseT >= acceptT + 1.0) return { advance: true, next: lastStep ? 'hold' : 'heelOff', reason: 'accept-timeout' };
   return { advance: false, reason: bothContact && newFlat ? 'loading' : 'accept' };
 }
 
