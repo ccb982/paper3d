@@ -18,6 +18,7 @@ export interface FrontalFFInput {
   preload: number;
   live: boolean;
   targetAbd?: number;
+  hipShareOverride?: number;
 }
 
 export interface FrontalFFOutput {
@@ -87,7 +88,10 @@ export function computeFrontalFF(inp: FrontalFFInput): FrontalFFOutput {
   else demand = mAbdLive > 2 ? Math.max(mAbdLive, mAbdTarget * 0.35 * preload) : mAbdTarget * preload;
   demand *= Math.abs(num('SQC_SLS_DEMAND_SCALE', 0.5));
   const rollErr = Number.isFinite(st0.frameRollError) ? st0.frameRollError : 0;
-  const hipShare = clamp(num('SQC_SLS_HIP_SHARE', 0.85) - Math.abs(rollErr) * num('SQC_SLS_HIP_ROLL_K', 1.0), 0.55, 1);
+  const hipShareSharp = Number(inp.hipShareOverride);
+  const hipShare = Number.isFinite(hipShareSharp)
+    ? clamp(hipShareSharp, 0.55, 1)
+    : clamp(num('SQC_SLS_HIP_SHARE', 0.85) - Math.abs(rollErr) * num('SQC_SLS_HIP_ROLL_K', 1.0), 0.55, 1);
   const trunkShare = 1 - hipShare;
   const hipSign = (stance === 'l' ? 1 : -1) * (num('SQC_SLS_HIP_SIGN', 1) >= 0 ? 1 : -1);
   const spineSign = (stance === 'l' ? 1 : -1) * (num('SQC_SLS_SPINE_SIGN', 1) >= 0 ? 1 : -1);

@@ -519,6 +519,7 @@ export class WalkServoCommand implements LowerBodyCommand {
       comY: st0?.comY ?? 0.9,
       comVX: st0?.comVX ?? 0,
       comVZ: st0?.comVZ ?? 0,
+      frameRollError: Number((st0 as { frameRollError?: number } | undefined)?.frameRollError ?? 0),
       stanceFoot: footObs(stanceFoot),
       swingFoot: footObs(swingFoot),
       stanceZ0: this.stanceZ0 ?? stanceFoot?.footZ ?? 0,
@@ -528,24 +529,49 @@ export class WalkServoCommand implements LowerBodyCommand {
       landFound: swingContact && !!swingFoot?.flat,
       landTimeoutLogged: this.landTimeoutLogged,
     };
-    const tFNow = Math.max(0.1, num('SQC_WALK_TRANSFER_FWD_T', 0.9));
-    const tLNow = Math.max(0.1, num('SQC_WALK_TRANSFER_T', this.opt.transferTime));
-    const decisionCfg: WalkDecisionConfig = {
+    const makeProfile = (kind: 'warmup' | 'steady') => ({
       prepareTime: Math.max(0.05, num('SQC_WALK_PREPARE_T', this.opt.prepareTime)),
       shiftTime: Math.max(0.05, num('SQC_WALK_SHIFT_T', this.opt.shiftTime)),
       shiftTol: Math.abs(num('SQC_WALK_SHIFT_TOL', 0.04)),
       shiftTimeout: 1.2,
-      swingTime: Math.max(0.1, num('SQC_WALK_SWING_T', this.opt.swingTime)),
+      swingTime: Math.max(0.1, num(kind === 'warmup' ? 'SQC_WALK_SWING_T_WARMUP' : 'SQC_WALK_SWING_T_STEADY', num('SQC_WALK_SWING_T', this.opt.swingTime))),
       swingTimeout: 1.5,
-      reachTime: Math.max(0.1, num('SQC_WALK_REACH_T', this.opt.reachTime)),
+      reachTime: Math.max(0.1, num(kind === 'warmup' ? 'SQC_WALK_REACH_T_WARMUP' : 'SQC_WALK_REACH_T_STEADY', num('SQC_WALK_REACH_T', this.opt.reachTime))),
       landGate: Math.abs(num('SQC_WALK_LAND_GATE', 0.55)),
       acceptTime: Math.max(0.05, num('SQC_WALK_ACCEPT_T', this.opt.acceptTime)),
       heelTime: Math.max(0.05, num('SQC_WALK_HEEL_T', this.opt.heelTime)),
-      holdTime: Math.max(0.05, num('SQC_WALK_HOLD_T', this.opt.holdTime)),
+      holdTime: Math.max(0.05, num(kind === 'warmup' ? 'SQC_WALK_HOLD_T_WARMUP' : 'SQC_WALK_HOLD_T_STEADY', num('SQC_WALK_HOLD_T', this.opt.holdTime))),
       endHoldTime: Math.max(0.05, num('SQC_WALK_END_HOLD_T', 0.2)),
-      comTargetFrac: num('SQC_WALK_COM_TARGET_FRAC', 0.9),
+      comTargetFrac: num(kind === 'warmup' ? 'SQC_WALK_COM_TARGET_FRAC' : 'SQC_WALK_STEADY_COM_TARGET_FRAC', num('SQC_WALK_COM_TARGET_FRAC', 0.9)),
       cycleComFrac: num('SQC_WALK_CYCLE_COM_FRAC', 0.80),
+      hipFlex: kind === 'warmup'
+        ? num('SQC_WALK_HIP_FLEX', this.opt.liftHip)
+        : num('SQC_WALK_HIP_FLEX_NEXT', this.cycleMode ? 0.78 : num('SQC_WALK_HIP_FLEX', this.opt.liftHip)),
+      kneeFlex: kind === 'warmup'
+        ? num('SQC_WALK_KNEE_FLEX', this.opt.liftKnee)
+        : num('SQC_WALK_KNEE_FLEX_NEXT', this.cycleMode ? 0.85 : num('SQC_WALK_KNEE_FLEX', this.opt.liftKnee)),
+      hike: kind === 'warmup'
+        ? num('SQC_WALK_HIKE_WARMUP', num('SQC_WALK_SWING_HIKE', this.opt.liftHike))
+        : num('SQC_WALK_HIKE_STEADY', 0.27),
+      swingTuck: num('SQC_WALK_SWING_TUCK', this.opt.liftTuck),
+      hipDelay: num('SQC_WALK_SWING_HIP_DELAY', 0),
+      kneeLead: num('SQC_WALK_SWING_KNEE_LEAD', 0.95),
+      kneeBoost: num('SQC_WALK_LIFT_KNEE_BOOST', 0.2),
+      stanceKneeFlex: num('SQC_WALK_STANCE_KNEE_FLEX', 0.22),
+      stanceKneeExtra: num('SQC_WALK_STANCE_KNEE_REACH_EXTRA', 0.08),
+      heelPitch: num('SQC_WALK_HEEL_PITCH', this.opt.heelPitch),
+      heelKp: num('SQC_WALK_HEEL_KP', this.opt.heelKp),
+      heelKd: num('SQC_WALK_HEEL_KD', this.opt.heelKd),
+      leanForward: num('SQC_WALK_LEAN', this.opt.leanAngle),
+      leanLateral: num('SQC_WALK_LEAN_Z', 0),
+      hipShareBase: num('SQC_SLS_HIP_SHARE', 0.85),
+      hipShareRollK: num('SQC_SLS_HIP_ROLL_K', 1.0),
+    });
+    const tFNow = Math.max(0.1, num('SQC_WALK_TRANSFER_FWD_T', 0.9));
+    const tLNow = Math.max(0.1, num('SQC_WALK_TRANSFER_T', this.opt.transferTime));
+    const decisionCfg: WalkDecisionConfig = {
       requireLat: num('SQC_WALK_TRANSFER_REQUIRE_LAT', 1) !== 0,
+      profiles: { warmup: makeProfile('warmup'), steady: makeProfile('steady') },
       transfer: {
         fwdRatio: num('SQC_WALK_TRANSFER_FWD_RATIO', 0.9),
         fwdTol: Math.abs(num('SQC_WALK_TRANSFER_FWD_TOL', 0.015)),
@@ -563,23 +589,6 @@ export class WalkServoCommand implements LowerBodyCommand {
         comTargetFrac: num('SQC_WALK_COM_TARGET_FRAC', 0.9),
         xcomMargin: num('SQC_WALK_TRANSFER_XCOM_MARGIN', -1),
       },
-      hipFlexFirst: num('SQC_WALK_HIP_FLEX', this.opt.liftHip),
-      hipFlexNext: num('SQC_WALK_HIP_FLEX_NEXT', this.cycleMode ? 0.78 : num('SQC_WALK_HIP_FLEX', this.opt.liftHip)),
-      kneeFlexFirst: num('SQC_WALK_KNEE_FLEX', this.opt.liftKnee),
-      kneeFlexNext: num('SQC_WALK_KNEE_FLEX_NEXT', this.cycleMode ? 0.85 : num('SQC_WALK_KNEE_FLEX', this.opt.liftKnee)),
-      hikeWarmup: num('SQC_WALK_HIKE_WARMUP', num('SQC_WALK_SWING_HIKE', this.opt.liftHike)),
-      hikeSteady: num('SQC_WALK_HIKE_STEADY', 0.27),
-      swingTuck: num('SQC_WALK_SWING_TUCK', this.opt.liftTuck),
-      hipDelay: num('SQC_WALK_SWING_HIP_DELAY', 0),
-      kneeLead: num('SQC_WALK_SWING_KNEE_LEAD', 0.95),
-      kneeBoost: num('SQC_WALK_LIFT_KNEE_BOOST', 0.2),
-      stanceKneeFlex: num('SQC_WALK_STANCE_KNEE_FLEX', 0.22),
-      stanceKneeExtra: num('SQC_WALK_STANCE_KNEE_REACH_EXTRA', 0.08),
-      heelPitch: num('SQC_WALK_HEEL_PITCH', this.opt.heelPitch),
-      heelKp: num('SQC_WALK_HEEL_KP', this.opt.heelKp),
-      heelKd: num('SQC_WALK_HEEL_KD', this.opt.heelKd),
-      leanForward: num('SQC_WALK_LEAN', this.opt.leanAngle),
-      leanLateral: num('SQC_WALK_LEAN_Z', 0),
     };
     const pd = decideWalkPhase(obs, decisionCfg);
     const tgtNum = (k: string, d: number): number => {
@@ -933,6 +942,7 @@ export class WalkServoCommand implements LowerBodyCommand {
         preload: ffContact ? preload : 0,
         live: live && ffContact,
         targetAbd: this.targetAbd,
+        hipShareOverride: Number.isFinite(Number(pd.targets.hipShare)) ? Number(pd.targets.hipShare) : undefined,
       });
       this.frontal = f;
       this.spineFF = f.spineFF;

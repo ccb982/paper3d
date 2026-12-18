@@ -89,6 +89,7 @@ export interface WalkObservation {
   comY: number;
   comVX: number;
   comVZ: number;
+  frameRollError: number;
   stanceFoot: FootObservation;
   swingFoot: FootObservation;
   stanceZ0: number;
@@ -99,7 +100,7 @@ export interface WalkObservation {
   landTimeoutLogged: boolean;
 }
 
-export interface WalkDecisionConfig {
+export interface WalkStepProfile {
   prepareTime: number;
   shiftTime: number;
   shiftTol: number;
@@ -114,14 +115,9 @@ export interface WalkDecisionConfig {
   endHoldTime: number;
   comTargetFrac: number;
   cycleComFrac: number;
-  requireLat: boolean;
-  transfer: TransferDecisionConfig;
-  hipFlexFirst: number;
-  hipFlexNext: number;
-  kneeFlexFirst: number;
-  kneeFlexNext: number;
-  hikeWarmup: number;
-  hikeSteady: number;
+  hipFlex: number;
+  kneeFlex: number;
+  hike: number;
   swingTuck: number;
   hipDelay: number;
   kneeLead: number;
@@ -133,6 +129,17 @@ export interface WalkDecisionConfig {
   heelKd: number;
   leanForward: number;
   leanLateral: number;
+  hipShareBase: number;
+  hipShareRollK: number;
+}
+
+export interface WalkDecisionConfig {
+  requireLat: boolean;
+  transfer: TransferDecisionConfig;
+  profiles: {
+    warmup: WalkStepProfile;
+    steady: WalkStepProfile;
+  };
 }
 
 export interface WalkPhaseDecision extends PhaseGate {
@@ -143,31 +150,36 @@ export interface WalkPhaseDecision extends PhaseGate {
 
 export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): WalkPhaseDecision {
   const lastStep = obs.stepCount + 1 >= Math.max(1, obs.maxSteps);
-  const targetZ = (obs.stanceZ0 || obs.stanceFoot.z) * (obs.stepCount > 0 ? c.cycleComFrac : c.comTargetFrac);
   const warmup = obs.stepKind === 'warmup';
+  const p = warmup ? c.profiles.warmup : c.profiles.steady;
+  const targetZ = (obs.stanceZ0 || obs.stanceFoot.z) * (warmup ? p.comTargetFrac : p.cycleComFrac);
+  const rollErr = Number.isFinite(obs.frameRollError) ? obs.frameRollError : 0;
+  const hipShare = Math.max(0.55, Math.min(1, p.hipShareBase - Math.abs(rollErr) * p.hipShareRollK));
   const baseTargets: Record<string, number> = {
+    hipShare,
+    trunkShare: 1 - hipShare,
     stepKind: warmup ? 0 : 1,
-    liftHip: warmup ? c.hipFlexFirst : c.hipFlexNext,
-    liftKnee: warmup ? c.kneeFlexFirst : c.kneeFlexNext,
-    liftHike: Math.abs(warmup ? c.hikeWarmup : c.hikeSteady),
-    swingTuck: Math.abs(c.swingTuck),
-    hipDelay: Math.max(0, Math.min(0.6, c.hipDelay)),
-    kneeLead: Math.max(0.2, Math.min(1, c.kneeLead)),
-    kneeBoost: Math.max(0, c.kneeBoost),
-    stanceKneeFlex: Math.max(0, c.stanceKneeFlex),
-    stanceKneeExtra: Math.max(0, c.stanceKneeExtra),
-    heelPitch: c.heelPitch,
-    heelKp: Math.max(0, c.heelKp),
-    heelKd: Math.max(0, c.heelKd),
-    leanForward: c.leanForward,
-    leanLateral: c.leanLateral,
+    liftHip: p.hipFlex,
+    liftKnee: p.kneeFlex,
+    liftHike: Math.abs(p.hike),
+    swingTuck: Math.abs(p.swingTuck),
+    hipDelay: Math.max(0, Math.min(0.6, p.hipDelay)),
+    kneeLead: Math.max(0.2, Math.min(1, p.kneeLead)),
+    kneeBoost: Math.max(0, p.kneeBoost),
+    stanceKneeFlex: Math.max(0, p.stanceKneeFlex),
+    stanceKneeExtra: Math.max(0, p.stanceKneeExtra),
+    heelPitch: p.heelPitch,
+    heelKp: Math.max(0, p.heelKp),
+    heelKd: Math.max(0, p.heelKd),
+    leanForward: p.leanForward,
+    leanLateral: p.leanLateral,
   };
   if (obs.phase === 'prepare') {
-    const g = decidePrepare(obs.phaseT, c.prepareTime);
+    const g = decidePrepare(obs.phaseT, p.prepareTime);
     return { ...g, targets: { ...baseTargets, targetZ }, constraints: { dualSupport: obs.stanceFoot.contact && obs.swingFoot.contact } };
   }
   if (obs.phase === 'shift') {
-    const g = decideShift(obs.phaseT, c.shiftTime, obs.comZ, targetZ, c.shiftTol, c.shiftTimeout);
+    const g = decideShift(obs.phaseT, p.shiftTime, obs.comZ, targetZ, p.shiftTol, p.shiftTimeout);
     return {
       ...g,
       targets: { ...baseTargets, targetZ },
@@ -179,7 +191,7 @@ export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): Wa
     };
   }
   if (obs.phase === 'swing') {
-    const g = decideSwing(obs.phaseT, c.swingTime, obs.swingFoot.contact, c.swingTimeout);
+    const g = decideSwing(obs.phaseT, p.swingTime, obs.swingFoot.contact, p.swingTimeout);
     return {
       ...g,
       targets: { ...baseTargets },
@@ -187,16 +199,16 @@ export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): Wa
     };
   }
   if (obs.phase === 'reach') {
-    const g = decideReach(obs.phaseT, c.reachTime, obs.reachU, c.landGate, obs.landFound, obs.swingFoot.contact, obs.landTimeoutLogged);
+    const g = decideReach(obs.phaseT, p.reachTime, obs.reachU, p.landGate, obs.landFound, obs.swingFoot.contact, obs.landTimeoutLogged);
     return {
       ...g,
       targets: { ...baseTargets },
-      constraints: { footFlat: obs.landFound, footholdOk: obs.landFound && obs.reachU > c.landGate },
+      constraints: { footFlat: obs.landFound, footholdOk: obs.landFound && obs.reachU > p.landGate },
     };
   }
   if (obs.phase === 'accept') {
     const both = obs.stanceFoot.contact && obs.swingFoot.contact;
-    const g = decideAccept(obs.phaseT, c.acceptTime, both, lastStep);
+    const g = decideAccept(obs.phaseT, p.acceptTime, both, lastStep);
     return {
       ...g,
       targets: { ...baseTargets },
@@ -204,11 +216,11 @@ export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): Wa
     };
   }
   if (obs.phase === 'heelOff') {
-    const g = decideHeelOff(obs.phaseT, c.heelTime);
-    return { ...g, targets: {}, constraints: { bothContact: obs.stanceFoot.contact && obs.swingFoot.contact } };
+    const g = decideHeelOff(obs.phaseT, p.heelTime);
+    return { ...g, targets: { ...baseTargets }, constraints: { bothContact: obs.stanceFoot.contact && obs.swingFoot.contact } };
   }
   if (obs.phase === 'hold') {
-    const g = decideHold(obs.phaseT, c.holdTime, lastStep, c.endHoldTime);
+    const g = decideHold(obs.phaseT, p.holdTime, lastStep, p.endHoldTime);
     return {
       ...g,
       targets: { ...baseTargets, targetZ },
