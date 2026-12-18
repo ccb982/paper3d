@@ -543,7 +543,7 @@ export class WalkServoCommand implements LowerBodyCommand {
       holdTime: Math.max(0.05, num(kind === 'warmup' ? 'SQC_WALK_HOLD_T_WARMUP' : 'SQC_WALK_HOLD_T_STEADY', num('SQC_WALK_HOLD_T', this.opt.holdTime))),
       endHoldTime: Math.max(0.05, num('SQC_WALK_END_HOLD_T', 0.2)),
       comTargetFrac: num(kind === 'warmup' ? 'SQC_WALK_COM_TARGET_FRAC' : 'SQC_WALK_STEADY_COM_TARGET_FRAC', num('SQC_WALK_COM_TARGET_FRAC', 0.9)),
-      cycleComFrac: num('SQC_WALK_CYCLE_COM_FRAC', 0.80),
+      cycleComFrac: num(kind === 'warmup' ? 'SQC_WALK_CYCLE_COM_FRAC' : 'SQC_WALK_STEADY_CYCLE_COM_FRAC', num('SQC_WALK_CYCLE_COM_FRAC', 0.80)),
       hipFlex: kind === 'warmup'
         ? num('SQC_WALK_HIP_FLEX', this.opt.liftHip)
         : num('SQC_WALK_HIP_FLEX_NEXT', this.cycleMode ? 0.78 : num('SQC_WALK_HIP_FLEX', this.opt.liftHip)),
@@ -747,10 +747,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     const maxStepsTotal = Math.max(1, Math.round(num('SQC_WALK_MAX_STEPS', this.cycleMode ? 2 : this.opt.maxSteps)));
     const hasMoreSteps = this.stepCount + 1 < maxStepsTotal;
     const terminalHold = afterLanding && !hasMoreSteps;
-    const lateralZFrac = this.stepCount > 0
-      ? num('SQC_WALK_CYCLE_COM_FRAC', 0.80)
-      : num('SQC_WALK_COM_TARGET_FRAC', 0.9);
-    const oldStanceTargetZ = (this.stanceZ0 ?? stanceFoot?.footZ ?? 0) * lateralZFrac;
+    const oldStanceTargetZ = tgtNum('targetZ', (this.stanceZ0 ?? stanceFoot?.footZ ?? 0) * 0.8);
     let lateralTargetZ = oldStanceTargetZ;
     if (terminalHold && st0) {
       lateralTargetZ = 0.5 * (st0.feet[0].footZ + st0.feet[1].footZ);

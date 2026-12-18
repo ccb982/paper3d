@@ -227,6 +227,7 @@ export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): Wa
       constraints: { bothContact: obs.stanceFoot.contact && obs.swingFoot.contact, lastStep },
     };
   }
+  const transferCfg = { ...c.transfer, cycleComFrac: p.cycleComFrac, comTargetFrac: p.comTargetFrac };
   const dec = decideTransfer({
     stage: obs.transferStage,
     phaseT: obs.phaseT,
@@ -246,7 +247,7 @@ export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): Wa
     supportMaxX: obs.stanceFoot.supportMaxX,
     supportMinZ: obs.stanceFoot.supportMinZ,
     supportMaxZ: obs.stanceFoot.supportMaxZ,
-  }, c.transfer);
+  }, transferCfg);
   return {
     advance: dec.action === 'toSwing',
     next: dec.action === 'toSwing' ? 'swing' : undefined,
