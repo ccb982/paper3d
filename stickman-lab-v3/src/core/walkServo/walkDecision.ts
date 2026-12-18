@@ -131,6 +131,8 @@ export interface WalkDecisionConfig {
   heelPitch: number;
   heelKp: number;
   heelKd: number;
+  leanForward: number;
+  leanLateral: number;
 }
 
 export interface WalkPhaseDecision extends PhaseGate {
@@ -157,6 +159,8 @@ export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): Wa
     heelPitch: c.heelPitch,
     heelKp: Math.max(0, c.heelKp),
     heelKd: Math.max(0, c.heelKd),
+    leanForward: c.leanForward,
+    leanLateral: c.leanLateral,
   };
   if (obs.phase === 'prepare') {
     const g = decidePrepare(obs.phaseT, c.prepareTime);
