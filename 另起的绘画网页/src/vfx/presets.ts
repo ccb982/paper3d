@@ -1,3 +1,5 @@
+import { isWarpMode, type WarpMode } from './runtime/warpModes.ts'
+
 /** 单体定义只保存一次，组内轨道只持有引用、时序及局部覆盖。 */
 export const KINDS = {
   ribbon: ['弧光刀锋', '弧度', '刃宽', '弧长方向展开，沿刀背抽丝'],
@@ -13,6 +15,8 @@ export interface Look {
   power: number
   opacity: number
   warp: number
+  /** 旧工程省略此字段时使用双波。 */
+  warpMode?: WarpMode
   cloud: number
   shape: number
   width: number
@@ -121,6 +125,10 @@ export function parseProject(raw: string): Project {
     check(look && typeof look === 'object' && !Array.isArray(look))
     if (full) check(Object.keys(defaults).every(k => Object.prototype.hasOwnProperty.call(look,k)))
     for (const [key,v] of Object.entries(look)) {
+      if(key==='warpMode'){
+        check(isWarpMode(v))
+        continue
+      }
       check(Object.prototype.hasOwnProperty.call(defaults,key))
       if (key === 'color') check(typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v))
       else if (key === 'texture' || key === 'stencil') check(typeof v === 'string' && v.length < 1024)

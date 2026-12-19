@@ -1,7 +1,8 @@
 import { FTX_COMPOSITE_GLSL } from '../runtime/ftxGlsl'
 import { UV_WARP_GLSL } from '../runtime/uvWarp'
+import { STUDIO_WARP_GLSL } from './studioWarp'
 
-/* 每个引用只写四组 vec4 和亮度，粒子由实例号生成。相同拓扑无需按技能编译材质。 */
+/* 每个引用写入四组 vec4、亮度和扭曲样式，粒子由实例号生成。 */
 const common = /* glsl */ `
 uniform int uKind;
 uniform float uClock;
@@ -23,7 +24,8 @@ attribute vec4 aPose;
 attribute vec4 aColor;
 attribute vec4 aStyle;
 attribute vec4 aTime;
-attribute float aPower;
+attribute vec2 aPowerWarp;
+flat out int vWarpMode;
 void main() {
   float t=sat((uClock-aTime.x)/(aTime.y-aTime.x));
   float k=1.-square(1.-t);
@@ -33,7 +35,8 @@ void main() {
   vec2 q=p;
   vUv=uv;
   vColor=aColor;
-  vPower=aPower;
+  vPower=aPowerWarp.x;
+  vWarpMode=int(aPowerWarp.y);
   vStyle=aStyle;
   vPhase=vec4(t,t,seed,aTime.z);
   if(uKind==0){
@@ -85,7 +88,8 @@ void main() {
 }
 `
 
-export const fragmentShader = common + FTX_COMPOSITE_GLSL + UV_WARP_GLSL + /* glsl */ `
+export const fragmentShader = common + FTX_COMPOSITE_GLSL + UV_WARP_GLSL + STUDIO_WARP_GLSL + /* glsl */ `
+flat in int vWarpMode;
 uniform bool uFtx;
 uniform sampler2D uBase;
 uniform sampler2D uResidual;
@@ -116,7 +120,7 @@ void main(){
     gl_FragColor=vec4(vec3(density(uv0)),1.);
     return;
   }
-  if(vStyle.z>0.) uv0=warpDrawingUv(uv0,t*2.,vStyle.z*.078,15.,-4.3,.36);
+  if(vStyle.z>0.) uv0=warpStudioUv(uv0,t,vStyle.z,vWarpMode);
   vec2 p=uv0*2.-1.;
   vec2 cuv=uv0*vec2(.56,.37)+vec2(-t*.28,.035*t);
   if(uKind==1 && vStyle.w>0.) cuv=vec2(cos(uv0.x*TAU),sin(uv0.x*TAU))*(.34+.08*uv0.y)+t*.13;

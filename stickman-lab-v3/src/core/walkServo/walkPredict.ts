@@ -135,7 +135,7 @@ function sampleLIPM(obs: WalkObservation, horizonT: number, coPX: number, coPZ: 
   }
   return { samples, end: samples[samples.length - 1]! };
 }
-function upperPredFields(obs: WalkObservation, s: { comX: number; comZ: number }, targetX: number, targetZ: number): { upperX: number; upperZ: number; leanX: number; leanZ: number } {
+function upperPredFields(s: { comX: number; comZ: number }, targetX: number, targetZ: number): { upperX: number; upperZ: number; leanX: number; leanZ: number } {
   const base = num('SQC_WALK_LEAN', 0.12);
   const kX = num('SQC_WALK_UPPER_TRAJ_K', 2.0);
   const kZ = num('SQC_WALK_UPPER_TRAJ_KZ', 0.8);
@@ -202,7 +202,7 @@ export function predictLandingTrajectory(obs: WalkObservation, phase: 'swing' | 
     const u = arr.length > 1 ? i / (arr.length - 1) : 1;
     const clearance = Math.max(0.03, Math.abs(num('SQC_WALK_SWING_CLEARANCE', 0.09)));
     const swingArc = phase === 'swing' ? Math.sin(Math.PI * Math.pow(clamp(u, 0, 1), 0.8)) * clearance : 0;
-    const up = upperPredFields(obs, s, supportTargetX, supportTargetZ);
+    const up = upperPredFields(s, supportTargetX, supportTargetZ);
     return {
       ...s,
       upperX: clamp(s.comX, upperWindow.minX, upperWindow.maxX),
@@ -246,7 +246,7 @@ export function predictTransferTrajectory(obs: WalkObservation, horizonT: number
   );
   const upperWindow = rect(endSupport.minX + 0.015, endSupport.maxX - 0.015, endSupport.minZ + 0.012, endSupport.maxZ - 0.012);
   const samples: TrajectorySample[] = lipm.samples.map((s) => {
-    const up = upperPredFields(obs, s, coPX, coPZ);
+    const up = upperPredFields(s, coPX, coPZ);
     return { ...s, upperX: clamp(s.comX, upperWindow.minX, upperWindow.maxX), upperZ: clamp(s.comZ, upperWindow.minZ, upperWindow.maxZ), leanX: up.leanX, leanZ: up.leanZ, copX: coPX, copZ: coPZ };
   });
   const stepLen = num('SQC_WALK_STEP_LEN', 0.24);
@@ -286,7 +286,7 @@ export function predictHoldTrajectory(obs: WalkObservation): PhaseTrajectory {
   return {
     phase: 'hold', t0: 0, tEnd: horizonT,
     samples: lipm.samples.map((s) => {
-      const up = upperPredFields(obs, s, coPX, coPZ);
+      const up = upperPredFields(s, coPX, coPZ);
       return { ...s, upperX: clamp(s.comX, upperWindow.minX, upperWindow.maxX), upperZ: clamp(s.comZ, upperWindow.minZ, upperWindow.maxZ), leanX: up.leanX, leanZ: up.leanZ, copX: coPX, copZ: coPZ };
     }),
     events: [{ t: horizonT, type: 'settle', expected: settled }],
@@ -404,7 +404,7 @@ function predictWindowTrajectory(
   const tx = clamp(targetX, upperWindow.minX, upperWindow.maxX);
   const tz = clamp(targetZ, upperWindow.minZ, upperWindow.maxZ);
   const samples: TrajectorySample[] = lipm.samples.map((s) => {
-    const up = upperPredFields(obs, s, tx, tz);
+    const up = upperPredFields(s, tx, tz);
     return { ...s, upperX: clamp(s.comX, upperWindow.minX, upperWindow.maxX), upperZ: clamp(s.comZ, upperWindow.minZ, upperWindow.maxZ), leanX: up.leanX, leanZ: up.leanZ, copX: coPX, copZ: coPZ };
   });
   return {

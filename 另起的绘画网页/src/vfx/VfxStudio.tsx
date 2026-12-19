@@ -10,6 +10,7 @@ import { BudgetPanel, describe } from './BudgetPanel'
 import { listTextureSlots } from './texturePool'
 import { shiftTiming, type Timing, type TimingMode } from './timeline'
 import { StageTransform, type PoseDraft } from './StageTransform'
+import { DEFAULT_WARP, WARP_MODES, type WarpMode } from './runtime/warpModes'
 import './studio.css'
 
 const icons: Record<PresetId, string> = {
@@ -30,6 +31,18 @@ function Slider({label,value,on,min=0,max=1,step=.01,unit=''}:{
     onChange={e=>on(+e.target.value)} min={min} max={max} step={step}
     style={{'--progress':(value-min)*100/(max-min)+'%'} as CSSProperties}/><output>{value.toFixed(step===1?0:2)}{unit}</output></label>
 }
+function WarpControls({look,onMode,onAmount}:{look:Look;onMode:(mode:WarpMode)=>void;onAmount:(amount:number)=>void}){
+  const selected=look.warpMode??DEFAULT_WARP
+  return <div className="vs-warp-controls">
+    <div className="vs-warp-options" role="group" aria-label="扭曲样式">
+      {(Object.keys(WARP_MODES) as WarpMode[]).map(mode=><button key={mode} type="button"
+        className={selected===mode?'on':''} aria-pressed={selected===mode}
+        onClick={()=>onMode(mode)}>{WARP_MODES[mode].label}</button>)}
+    </div>
+    <p className="vs-warp-hint">{WARP_MODES[selected].hint}</p>
+    <Slider label="UV 扭曲" value={look.warp} on={onAmount}/>
+  </div>
+}
 function initial(){
   try {
     const data=localStorage.getItem(STORAGE)
@@ -40,7 +53,7 @@ function initial(){
 const swatches=['#53f6ff','#5993ff','#bd73ff','#ff538b','#ff762d','#ffdf86','#63ffd1','#ffffff']
 const resources={textureBytes:studioTextureBytes,stencilCost:studioStencilCost}
 const fields:Record<keyof Look,string>={
-  color:'主色',power:'亮度',opacity:'透明度',warp:'UV 扭曲',cloud:'云调制',shape:'形态',width:'宽度',
+  color:'主色',power:'亮度',opacity:'透明度',warp:'扭曲强度',warpMode:'扭曲样式',cloud:'云调制',shape:'形态',width:'宽度',
   count:'数量',texture:'FTX',stencil:'模板',invert:'反选',tint:'着色比例',blend:'混合',
 }
 type TimingDraft={id:string;timing:Timing;axis:number}
@@ -354,11 +367,18 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   function patchUnit(u:Unit,key=''){
     edit({...p,units:p.units.map(x=>x.id===u.id?u:x)},key?u.id+key:'')
   }
-  function style(patch:Partial<Look>){
+  function style(patch:Partial<Look>,key=Object.keys(patch)[0]){
     if(!unit)return
-    const key=Object.keys(patch)[0]
     if(source)patchUnit({...unit,look:{...unit.look,...patch}},key)
     else changeRow({overrides:{...row.overrides,...patch}},row,key)
+  }
+  function chooseWarp(mode:WarpMode){
+    if(!look)return
+    const unchanged=(look.warpMode??DEFAULT_WARP)===mode
+    if(unchanged&&look.warp>0)return
+    const patch:Partial<Look>=unchanged?{}:{warpMode:mode}
+    if(look.warp===0)patch.warp=.5
+    style(patch,'')
   }
   const select=(t:Track)=>{
     setRid(t.id);setSource(false);setNoise(false)
@@ -783,7 +803,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
                 <button onClick={()=>changeRow({angle:0})}>角度归零</button>
               </div>
               <div hidden={poseTool!=='UV 扭曲'}>
-                <Slider label="UV 扭曲" value={look.warp} on={warp=>style({warp})}/>
+                <WarpControls look={look} onMode={chooseWarp} onAmount={warp=>style({warp})}/>
               </div>
               <button className="vs-return-stage" onClick={enterStageEditing}>到舞台拖动</button>
             </div>
@@ -803,7 +823,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
               <Slider label={KINDS[unit.kind][2]} value={look.width} on={width=>style({width})}/>
               {(unit.kind==='spark'||unit.kind==='smoke')&&<Slider label="数量" min={1} max={96} step={1} value={look.count} on={count=>style({count})}/>}
               <Slider label="云调制" value={look.cloud} on={cloud=>style({cloud})}/>
-              {source&&<Slider label="UV 扭曲" value={look.warp} on={warp=>style({warp})}/>}
+              {source&&<WarpControls look={look} onMode={chooseWarp} onAmount={warp=>style({warp})}/>}
             </div>
             <div hidden={lookTool!=='纹理与模板'}>
               <div className="vs-line">

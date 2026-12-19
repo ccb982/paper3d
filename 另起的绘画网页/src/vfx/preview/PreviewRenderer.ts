@@ -5,6 +5,7 @@ import { disposeStudioTextures, getStudioTextures, getStencilGeometry, retainStu
 import { activeAt, particleCount, pixelRatio, sameStencil, segments, SPAN, type Plan } from '../budget'
 import { fragmentShader, vertexShader } from './studioShader'
 import { pixelsPerUnit } from '../transformMath'
+import { DEFAULT_WARP, WARP_MODES } from '../runtime/warpModes'
 
 const kindId: Record<PresetId,number> = { ribbon:0, ring:1, spark:2, smoke:3, decal:4, sheet:5 }
 type Row = Resolved
@@ -163,7 +164,7 @@ export class PreviewRenderer {
         for(const attr of ['aPose','aColor','aStyle','aTime']) {
           geo.setAttribute(attr,new THREE.InstancedBufferAttribute(new Float32Array(4*capacity),4,false,n))
         }
-        geo.setAttribute('aPower',new THREE.InstancedBufferAttribute(new Float32Array(capacity),1,false,n))
+        geo.setAttribute('aPowerWarp',new THREE.InstancedBufferAttribute(new Float32Array(2*capacity),2,false,n))
       }
       const geo=b.mesh.geometry
       geo.instanceCount=capacity*n
@@ -173,11 +174,11 @@ export class PreviewRenderer {
         const angle=r.angle*Math.PI/180
         geo.getAttribute('aPose').setXYZW(k,r.x,r.y,Math.cos(angle)*r.scale,Math.sin(angle)*r.scale)
         geo.getAttribute('aColor').setXYZW(k,(rgb>>16)/255,((rgb>>8)&255)/255,(rgb&255)/255,q.opacity)
-        geo.getAttribute('aPower').setX(k,q.power)
+        geo.getAttribute('aPowerWarp').setXY(k,q.power,WARP_MODES[q.warpMode??DEFAULT_WARP].id)
         geo.getAttribute('aStyle').setXYZW(k,q.shape,q.width,q.warp,q.cloud)
         geo.getAttribute('aTime').setXYZW(k,r.start,r.start+r.life,q.tint,seed(r.id))
       })
-      for(const attr of ['aPose','aColor','aStyle','aTime','aPower'])geo.getAttribute(attr).needsUpdate=true
+      for(const attr of ['aPose','aColor','aStyle','aTime','aPowerWarp'])geo.getAttribute(attr).needsUpdate=true
       const mat=b.mesh.material,u=mat.uniforms
       const ftx=l.texture?getStudioTextures(l.texture):null
       u.uKind.value=kindId[first.kind]

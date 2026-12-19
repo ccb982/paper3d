@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { duration, factory, findUnit, parseProject, resolve, track } from '../src/vfx/presets.ts'
+import { DEFAULT_WARP, WARP_MODES } from '../src/vfx/runtime/warpModes.ts'
 
 const roundTrip = project => parseProject(JSON.stringify(project))
 
@@ -64,6 +65,23 @@ test('工程往返保留 FTX 帧引用、局部模板、时序和跨组关联', 
   assert.equal(resolve(loaded, second).look.stencil, '')
 })
 
+test('扭曲样式可以共享与单独覆盖，旧工程仍使用双波', () => {
+  const legacy=roundTrip(factory())
+  const a=legacy.groups[0].tracks[0], b=legacy.groups[0].tracks[1]
+  assert.equal(DEFAULT_WARP,'wave')
+  assert.equal(resolve(legacy,a).look.warpMode??DEFAULT_WARP,'wave')
+  const u=findUnit(legacy,a)
+  u.look.warpMode='heat'
+  for(const mode of Object.keys(WARP_MODES)){
+    a.overrides.warpMode=mode
+    const saved=roundTrip(legacy)
+    assert.equal(resolve(saved,a).look.warpMode,mode)
+    assert.equal(resolve(saved,b).look.warpMode,'heat')
+  }
+  delete a.overrides.warpMode
+  assert.deepEqual(resolve(legacy,a).look,u.look)
+})
+
 test('允许空组与 128 条轨道，拒绝第 129 条', () => {
   const p = factory()
   p.groups[0].tracks = []
@@ -87,6 +105,8 @@ test('拒绝损坏或无法正确解析的工程', () => {
     '未知覆盖字段': (_, t) => { t.overrides.unknown = .3 },
     '非整数粒子数': (_, t) => { t.overrides.count = 1.1 },
     '扭曲超限': (_, t) => { t.overrides.warp = 1.1 },
+    '未知扭曲样式': (_, t) => { t.overrides.warpMode = 'constructor' },
+    '错误扭曲样式类型': (p) => { p.units[0].look.warpMode = 2 },
     '模板反选类型错误': (_, t) => { t.overrides.invert = 0 },
   }
   for (const [message, mutate] of Object.entries(cases)) {

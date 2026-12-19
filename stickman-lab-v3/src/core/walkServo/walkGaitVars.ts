@@ -1,7 +1,5 @@
 import type { WalkObservation } from './walkDecision';
-import type { CommittedPlan, SupportRect, TrajectorySample } from './walkPredict';
-
-const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+import type { CommittedPlan, TrajectorySample } from './walkPredict';
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
   return Number.isFinite(v) ? v : d;

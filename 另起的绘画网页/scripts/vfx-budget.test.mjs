@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { factory, resolve, track, newUnit, upgradeDemo } from '../src/vfx/presets.ts'
 import { FULL, MOBILE, SPAN, activeAt, pixelRatio, planBudget } from '../src/vfx/budget.ts'
+import { WARP_MODES } from '../src/vfx/runtime/warpModes.ts'
 
 const MiB = 1024 ** 2
 const assets = {
@@ -189,6 +190,18 @@ test('覆盖、双波扭曲、FTX 加云采样分开限额', () => {
   near(mobile([value]).peak.reads,2*mobile([value]).peak.coverage)
   value.look.cloud=1
   near(full([value]).peak.reads,4*full([value]).peak.coverage)
+})
+
+test('不同 UV 样式和强度可以合批，样式不增加纹理采样预算', () => {
+  const rows=Object.keys(WARP_MODES).map(warpMode=>row('decal',{warpMode,warp:.5,texture:'a'}))
+  const enabled=mobile(rows)
+  const disabled=mobile(rows.map(r=>({...r,look:{...r.look,warp:0}})))
+  assert.deepEqual(enabled.batches,[rows])
+  assert.deepEqual(enabled.skipped,[])
+  assert.equal(enabled.peak.calls,1)
+  assert.equal(enabled.peak.warped,enabled.peak.coverage)
+  assert.equal(disabled.peak.warped,0)
+  assert.deepEqual({...enabled.peak,warped:0},disabled.peak)
 })
 
 test('固定 CPU 轨道数和活跃数，静音行不消耗额度', () => {

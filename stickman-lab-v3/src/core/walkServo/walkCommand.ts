@@ -14,6 +14,7 @@ import { baseAngFor } from '../servo/baseTable';
 import { landingIK, swingLegIK, validateTerminalKneeExtension } from './walkFootIK';
 import { phaseSettleStatus as settleStatus, resolveSwingRelease, resolveTrunkCommand } from './walkPhaseGuard';
 import { buildPhaseGaitVars, type PhaseGaitVars } from './walkGaitVars';
+import { solvePhaseBody, type PhaseBodySolution } from './walkPhaseSolve';
 
 export type WalkPhase = 'idle' | 'prepare' | 'shift' | 'swing' | 'reach' | 'accept' | 'heelOff' | 'hold' | 'transfer';
 
@@ -137,17 +138,16 @@ export class WalkServoCommand implements LowerBodyCommand {
   private lastHandoff: StageHandoff | null = null;
   private lastResidual: PredictionResidual | null = null;
   private settlingPhase = false;
-  private settleElapsed = 0;
   private lastSettlePhase: WalkPhase = 'idle';
   private balancePlan: BalancePlan | null = null;
   private gaitVars: PhaseGaitVars | null = null;
+  private phaseBody: PhaseBodySolution | null = null;
   private swingReleasedLatch = false;
   private swingReleaseHold = false;
   private lastStage1Info: { activeL: boolean; activeR: boolean; contactOkL: boolean; contactOkR: boolean; loadFeasible: boolean; copResidual: number; copResidualX: number; copResidualZ: number } | null = null;
   private targetAbd = 0;
   private hipFF = 0;
   private spineFF = 0;
-  private frontal: FrontalFFOutput | null = null;
   private landHip = 0;
   private landKnee = 0;
   private landShin = 0;
@@ -245,17 +245,16 @@ export class WalkServoCommand implements LowerBodyCommand {
     this.lastHandoff = null;
     this.lastResidual = null;
     this.settlingPhase = false;
-    this.settleElapsed = 0;
     this.lastSettlePhase = 'idle';
     this.balancePlan = null;
     this.gaitVars = null;
+    this.phaseBody = null;
     this.lastStage1Info = null;
     this.swingReleasedLatch = false;
     this.swingReleaseHold = false;
     this.targetAbd = 0;
     this.hipFF = 0;
     this.spineFF = 0;
-    this.frontal = null;
     this.landTarget = null;
     this.landActual = null;
     this.landErr = null;
@@ -880,7 +879,6 @@ export class WalkServoCommand implements LowerBodyCommand {
     const pd = decideWalkPhase(obs, decisionCfg);
     if (this.lastSettlePhase !== this.phase) {
       this.lastSettlePhase = this.phase;
-      this.settleElapsed = 0;
     }
     this.settlingPhase = false;
     if (pd.transfer) this.lastTransferDecision = pd.transfer;
@@ -895,6 +893,10 @@ export class WalkServoCommand implements LowerBodyCommand {
     const balancePlan = buildBalancePlan(obs, pd.targets, balanceSample, this.lastResidual, this.phase, this.settlingPhase);
     this.balancePlan = balancePlan;
     this.gaitVars = buildPhaseGaitVars(obs, this.phase as WalkObservation['phase'], balanceSample, this.landTarget, this.committed);
+    const hipWorldIdx = body.dofByName(`hip_${swing}`, 0);
+    const hipWorldX = hipWorldIdx >= 0 ? (body.dofs[hipWorldIdx]!.anchorWorld[0] ?? NaN) : NaN;
+    const hipWorldY = hipWorldIdx >= 0 ? (body.dofs[hipWorldIdx]!.anchorWorld[1] ?? NaN) : NaN;
+    this.phaseBody = solvePhaseBody(obs, this.gaitVars, this.phase as WalkObservation['phase'], hipWorldX, hipWorldY);
 
     const rightingOn = num('SQC_WALK_RIGHTING', 1) !== 0;
     const s2 = buildStandStage2(
@@ -1126,12 +1128,20 @@ export class WalkServoCommand implements LowerBodyCommand {
         const trajSample = sampleTrajectoryAt(this.currentTrajectory, this.phaseT - (this.currentTrajectory.stampedAt ?? 0));
         const footSampleX = this.gaitVars?.phase === this.phase ? this.gaitVars.footX : trajSample?.swingX;
         const footSampleY = this.gaitVars?.phase === this.phase ? this.gaitVars.footY : trajSample?.swingY;
-        const hipIdx = body.dofByName(`hip_${swing}`, 0);
-        const hipX = hipIdx >= 0 ? (body.dofs[hipIdx]!.anchorWorld[0] ?? NaN) : NaN;
-        const hipY = hipIdx >= 0 ? (body.dofs[hipIdx]!.anchorWorld[1] ?? NaN) : NaN;
-        if (Number.isFinite(footSampleX) && Number.isFinite(footSampleY) && Number.isFinite(hipX) && Number.isFinite(hipY)) {
-          const ik = swingLegIK(footSampleX! - hipX, hipY - footSampleY!);
-          pose = { hipAdd: ik.hip, kneeAdd: ik.knee, footFlat: -(ik.hip + ik.knee) };
+        if (this.stepCount > 0 && this.phaseBody && this.phaseBody.phase === this.phase) {
+          pose = {
+            hipAdd: this.phaseBody.swingFoot.hipAdd,
+            kneeAdd: this.phaseBody.swingFoot.kneeAdd,
+            footFlat: this.phaseBody.swingFoot.footFlat,
+          };
+        } else if (Number.isFinite(footSampleX) && Number.isFinite(footSampleY)) {
+          const hipIdx = body.dofByName(`hip_${swing}`, 0);
+          const hipX = hipIdx >= 0 ? (body.dofs[hipIdx]!.anchorWorld[0] ?? NaN) : NaN;
+          const hipY = hipIdx >= 0 ? (body.dofs[hipIdx]!.anchorWorld[1] ?? NaN) : NaN;
+          if (Number.isFinite(hipX) && Number.isFinite(hipY)) {
+            const ik = swingLegIK(footSampleX! - hipX, hipY - footSampleY!);
+            pose = { hipAdd: ik.hip, kneeAdd: ik.knee, footFlat: -(ik.hip + ik.knee) };
+          }
         }
       }
       if (this.phase === 'reach' && this.landTarget && swingFoot && !swingContact) {
@@ -1154,7 +1164,10 @@ export class WalkServoCommand implements LowerBodyCommand {
         let kf = 0;
         if (this.phase === 'swing') {
           const ramp = Math.max(0.05, num('SQC_WALK_STANCE_KNEE_RAMP', 0.35));
-          kf = bendBase * smooth(clamp(this.swingU / ramp, 0, 1));
+          const targetBend = this.stepCount > 0 && this.phaseBody ? this.phaseBody.stance.kneeFlex : bendBase;
+          kf = targetBend * smooth(clamp(this.swingU / ramp, 0, 1));
+        } else if (this.stepCount > 0 && this.phaseBody) {
+          kf = this.phaseBody.stance.kneeFlex * smooth(this.reachU);
         } else {
           kf = bendBase + bendExtra * smooth(this.reachU);
         }
@@ -1254,7 +1267,6 @@ export class WalkServoCommand implements LowerBodyCommand {
         targetAbd: this.targetAbd,
         hipShareOverride: Number.isFinite(Number(pd.targets.hipShare)) ? Number(pd.targets.hipShare) : undefined,
       });
-      this.frontal = f;
       this.spineFF = f.spineFF;
       this.hipFF = f.hipFF;
       finalFrontal = f;
@@ -1262,8 +1274,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     } else {
       this.hipFF = 0;
       this.spineFF = 0;
-      this.frontal = null;
-      finalFrontal = null;
+        finalFrontal = null;
     }
 
     this.ff.fill(0);
@@ -1501,6 +1512,7 @@ export class WalkServoCommand implements LowerBodyCommand {
       committedPlan: this.committed,
       balancePlan: this.balancePlan,
       gaitVars: this.gaitVars,
+      phaseBody: this.phaseBody,
       stage1: stage1Dbg,
       phaseCommand: {
         phase: this.currentPhaseLabel(),
