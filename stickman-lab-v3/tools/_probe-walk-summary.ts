@@ -46,6 +46,15 @@ for (let s = 0; s < n; s++) {
   w.advance(1);
   const d = (globalThis as any).__SQC_WALK_DBG ?? {};
   const st = (globalThis as any).__SQC_WALK_STATE ?? {};
+  if (process.env.TRACE_SWING === '1' && (d.phase === 'swing' || d.phase === 'reach')) {
+    if (!(globalThis as any).__swT || w.clock - (globalThis as any).__swT >= 0.2) {
+      (globalThis as any).__swT = w.clock;
+      const o: any = d.observation ?? {};
+      const hr = w.body.dofByName('hip_r', 2); const kr = w.body.dofByName('knee_r', 2);
+      const fl = pos('foot_l'); const fr = pos('foot_r');
+      console.log(`SW t=${w.clock.toFixed(2)} ph=${d.phase} swU=${d.swingU} load=${d.loadShareSwing} rel=${d.swingReleased}/${d.swingReleasedLatch}/${d.swingReleaseHold} fz=${d.fz?.l}/${d.fz?.r} FL=(${fl.x.toFixed(2)},${fl.z.toFixed(2)}) FR=(${fr.x.toFixed(2)},${fr.z.toFixed(2)}) hipR=${hr>=0?w.body.dofs[hr]!.angle.toFixed(2):'-'} kneeR=${kr>=0?w.body.dofs[kr]!.angle.toFixed(2):'-'} dec=${d.decision}`);
+    }
+  }
   if (process.env.TRACE_TRANSFER === '1' && d.phase === 'transfer') {
     const o: any = d.observation ?? {}; const b: any = d.balancePlan ?? {}; const s1: any = d.stage1 ?? {};
     if (!(globalThis as any).__trT || w.clock - (globalThis as any).__trT >= 0.25) {

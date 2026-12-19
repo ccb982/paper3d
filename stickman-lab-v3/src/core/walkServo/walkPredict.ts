@@ -194,12 +194,12 @@ export function predictLandingTrajectory(obs: WalkObservation, phase: 'swing' | 
   const endSupport = rect(landMinX, landMaxX, landMinZ, landMaxZ);
   const upperWindow = rect(landMinX + 0.015, landMaxX - 0.015, landMinZ + 0.012, landMaxZ - 0.012);
   const landingRange = rect(loX, hiX, loZ, hiZ);
-  const shrink = phase === 'reach' ? 0.02 : 0;
   const supportTargetX = 0.5 * (opt.stanceX + pred.x);
   const supportTargetZ = 0.5 * (opt.stanceZ + pred.z);
   const samples: TrajectorySample[] = lipm.samples.map((s, i, arr) => {
     const u = arr.length > 1 ? i / (arr.length - 1) : 1;
-    const swingArc = phase === 'swing' ? Math.sin(Math.PI * u) * 0.06 : 0;
+    const clearance = Math.max(0.03, Math.abs(num('SQC_WALK_SWING_CLEARANCE', 0.09)));
+    const swingArc = phase === 'swing' ? Math.sin(Math.PI * Math.pow(clamp(u, 0, 1), 0.8)) * clearance : 0;
     const up = upperPredFields(obs, s, supportTargetX, supportTargetZ);
     return {
       ...s,
@@ -212,14 +212,14 @@ export function predictLandingTrajectory(obs: WalkObservation, phase: 'swing' | 
     };
   });
   const events: PhaseEvent[] = [
-    { t: horizonT * 0.75, type: 'flat', expected: true },
-    { t: horizonT, type: 'touchdown', expected: true },
+    { t: horizonT * 0.85, type: 'touchdown', expected: true },
+    { t: horizonT, type: 'flat', expected: true },
   ];
   return {
     phase, t0: 0, tEnd: horizonT, samples, events, endSupport,
     landingTarget: { x: pred.x, z: pred.z }, landingRange, landingPrediction: pred, upperWindow,
     committed: {
-      landingRange: rect(Math.min(x, loX + shrink), Math.max(x, hiX - shrink), Math.min(z, loZ + shrink), Math.max(z, hiZ - shrink)),
+      landingRange: rect(loX, hiX, loZ, hiZ),
       upperWindow, postSupport: endSupport, landingTarget: { x: pred.x, z: pred.z }, endState: { ...end },
     },
     feasible: pred.inRange,

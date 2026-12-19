@@ -1,0 +1,219 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="1000" viewBox="0 0 1360 1000" role="img" aria-labelledby="title desc">
+<title id="title">右腿先支撑，左脚首步的实测时序与姿态</title>
+<desc id="desc">仿真时间 2.185 秒进入摆腿，2.896 秒才报离地，3.538 秒重新接触时膝屈曲 32.1 度，指令为 27.7 度。上方为两个投影面的关节位置，下方为同一时间轴上的膝角和接触状态。</desc>
+<rect width="1360" height="1000" fill="#ffffff"/>
+<g font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif" fill="#162e42">
+<rect x="50" y="36" width="7" height="66" rx="3" fill="#007d77"/>
+<text x="77" y="62" font-size="31" fill="#162e42" font-weight="700" text-anchor="start">迈步时，左脚什么时候报离地？</text>
+<text x="77" y="98" font-size="18" fill="#536a7a" font-weight="400" text-anchor="start">右腿先支撑  /  双步模式  /  种子 3009  /  关节位置与角度取自仿真</text>
+<polyline points="895,65 923,65" fill="none" stroke="#007d77" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="936" y="71" font-size="17" fill="#007d77" font-weight="600" text-anchor="start">左腿</text>
+<polyline points="1025,65 1053,65" fill="none" stroke="#6787ac" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1066" y="71" font-size="17" fill="#6787ac" font-weight="600" text-anchor="start">右腿</text>
+<polyline points="1155,65 1183,65" fill="none" stroke="#162e42" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1196" y="71" font-size="17" fill="#162e42" font-weight="600" text-anchor="start">胸段与骨盆</text>
+<rect x="50" y="128" width="243" height="300" rx="12" fill="#f1f6f7"/>
+<text x="171" y="160" font-size="21" fill="#162e42" font-weight="600" text-anchor="middle">进入摆腿</text>
+<text x="171" y="185" font-size="16" fill="#536a7a" font-weight="400" text-anchor="middle">2.1854 s</text>
+<polyline points="52,365 156,365" fill="none" stroke="#d2dfe4" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="105.67,205.58 104.24,270.46" fill="none" stroke="#162e42" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="105.67" cy="205.58" r="4.8" fill="#162e42" stroke="none" stroke-width="0"/>
+<polyline points="104.31,270.8 104.18,270.13" fill="none" stroke="#162e42" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="104.18,270.13 104.12,317.4 104.06,359.42" fill="none" stroke="#6787ac" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="104.18" cy="270.13" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<circle cx="104.12" cy="317.4" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<circle cx="104.06" cy="359.42" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<polyline points="104.31,270.8 104.28,316.3 104.18,359.19" fill="none" stroke="#007d77" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="104.31" cy="270.8" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<circle cx="104.28" cy="316.3" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<circle cx="104.18" cy="359.19" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<polyline points="183,365 287,365" fill="none" stroke="#d2dfe4" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="223.15,205.58 223.25,270.46" fill="none" stroke="#162e42" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="223.15" cy="205.58" r="4.8" fill="#162e42" stroke="none" stroke-width="0"/>
+<polyline points="237.25,270.8 209.25,270.13" fill="none" stroke="#162e42" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="209.25,270.13 207.75,317.4 216.58,359.42" fill="none" stroke="#6787ac" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="209.25" cy="270.13" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<circle cx="207.75" cy="317.4" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<circle cx="216.58" cy="359.42" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<polyline points="237.25,270.8 250.14,316.3 252.86,359.19" fill="none" stroke="#007d77" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="237.25" cy="270.8" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<circle cx="250.14" cy="316.3" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<circle cx="252.86" cy="359.19" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<text x="171" y="403" font-size="19" fill="#007d77" font-weight="650" text-anchor="middle">左脚仍承重</text>
+<rect x="304" y="128" width="243" height="300" rx="12" fill="#f1f6f7"/>
+<text x="425" y="160" font-size="21" fill="#162e42" font-weight="600" text-anchor="middle">报离地</text>
+<text x="425" y="185" font-size="16" fill="#536a7a" font-weight="400" text-anchor="middle">2.8958 s</text>
+<polyline points="306,365 410,365" fill="none" stroke="#d2dfe4" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="356.69,211.05 356.16,275.14" fill="none" stroke="#162e42" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="356.69" cy="211.05" r="4.8" fill="#162e42" stroke="none" stroke-width="0"/>
+<polyline points="355.22,277.6 357.1,272.69" fill="none" stroke="#162e42" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="357.1,272.69 361.67,319.74 357.88,359.35" fill="none" stroke="#6787ac" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="357.1" cy="272.69" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<circle cx="361.67" cy="319.74" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<circle cx="357.88" cy="359.35" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<polyline points="355.22,277.6 370.74,316.98 358.79,357.94" fill="none" stroke="#007d77" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="355.22" cy="277.6" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<circle cx="370.74" cy="316.98" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<circle cx="358.79" cy="357.94" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<polyline points="437,365 541,365" fill="none" stroke="#d2dfe4" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="475.55,211.05 465.32,275.14" fill="none" stroke="#162e42" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="475.55" cy="211.05" r="4.8" fill="#162e42" stroke="none" stroke-width="0"/>
+<polyline points="479.07,277.6 451.56,272.69" fill="none" stroke="#162e42" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="451.56,272.69 453.11,319.74 470.24,359.35" fill="none" stroke="#6787ac" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="451.56" cy="272.69" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<circle cx="453.11" cy="319.74" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<circle cx="470.24" cy="359.35" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<polyline points="479.07,277.6 500.16,316.98 505.35,357.94" fill="none" stroke="#007d77" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="479.07" cy="277.6" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<circle cx="500.16" cy="316.98" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<circle cx="505.35" cy="357.94" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<text x="425" y="403" font-size="19" fill="#007d77" font-weight="650" text-anchor="middle">已标为中摆</text>
+<rect x="558" y="128" width="243" height="300" rx="12" fill="#f1f6f7"/>
+<text x="679" y="160" font-size="21" fill="#162e42" font-weight="600" text-anchor="middle">屈膝峰值</text>
+<text x="679" y="185" font-size="16" fill="#536a7a" font-weight="400" text-anchor="middle">3.0438 s</text>
+<polyline points="560,365 664,365" fill="none" stroke="#d2dfe4" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="611.11,211.36 608.37,275.34" fill="none" stroke="#162e42" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="611.11" cy="211.36" r="4.8" fill="#162e42" stroke="none" stroke-width="0"/>
+<polyline points="606.51,277.6 610.22,273.08" fill="none" stroke="#162e42" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="610.22,273.08 618.13,319.7 611.6,359.05" fill="none" stroke="#6787ac" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="610.22" cy="273.08" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<circle cx="618.13" cy="319.7" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<circle cx="611.6" cy="359.05" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<polyline points="606.51,277.6 624.81,314.71 615.7,356.91" fill="none" stroke="#007d77" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="606.51" cy="277.6" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<circle cx="624.81" cy="314.71" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<circle cx="615.7" cy="356.91" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<polyline points="691,365 795,365" fill="none" stroke="#d2dfe4" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="729.62,211.36 719,275.34" fill="none" stroke="#162e42" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="729.62" cy="211.36" r="4.8" fill="#162e42" stroke="none" stroke-width="0"/>
+<polyline points="732.7,277.6 705.3,273.08" fill="none" stroke="#162e42" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="705.3,273.08 706.38,319.7 723.68,359.05" fill="none" stroke="#6787ac" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="705.3" cy="273.08" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<circle cx="706.38" cy="319.7" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<circle cx="723.68" cy="359.05" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<polyline points="732.7,277.6 755.61,314.71 756.92,356.91" fill="none" stroke="#007d77" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="732.7" cy="277.6" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<circle cx="755.61" cy="314.71" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<circle cx="756.92" cy="356.91" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<text x="679" y="403" font-size="19" fill="#007d77" font-weight="650" text-anchor="middle">43.2°</text>
+<rect x="812" y="128" width="243" height="300" rx="12" fill="#fdf2e9"/>
+<text x="933" y="160" font-size="21" fill="#162e42" font-weight="600" text-anchor="middle">重新接触</text>
+<text x="933" y="185" font-size="16" fill="#536a7a" font-weight="400" text-anchor="middle">3.5375 s</text>
+<polyline points="814,365 918,365" fill="none" stroke="#d2dfe4" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="869.55,209.61 863.58,273.85" fill="none" stroke="#162e42" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="869.55" cy="209.61" r="4.8" fill="#162e42" stroke="none" stroke-width="0"/>
+<polyline points="862.04,275.98 865.13,271.72" fill="none" stroke="#162e42" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="865.13,271.72 872.99,318.31 865.93,359.51" fill="none" stroke="#6787ac" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="865.13" cy="271.72" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<circle cx="872.99" cy="318.31" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<circle cx="865.93" cy="359.51" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<polyline points="862.04,275.98 881.31,315.67 879.2,358.79" fill="none" stroke="#007d77" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="862.04" cy="275.98" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<circle cx="881.31" cy="315.67" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<circle cx="879.2" cy="358.79" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<polyline points="945,365 1049,365" fill="none" stroke="#d2dfe4" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="990.2,209.61 983.26,273.85" fill="none" stroke="#162e42" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="990.2" cy="209.61" r="4.8" fill="#162e42" stroke="none" stroke-width="0"/>
+<polyline points="997.02,275.98 969.51,271.72" fill="none" stroke="#162e42" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="969.51,271.72 967.42,318.31 978.45,359.51" fill="none" stroke="#6787ac" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="969.51" cy="271.72" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<circle cx="967.42" cy="318.31" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<circle cx="978.45" cy="359.51" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<polyline points="997.02,275.98 1014.06,315.67 1013.43,358.79" fill="none" stroke="#007d77" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="997.02" cy="275.98" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<circle cx="1014.06" cy="315.67" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<circle cx="1013.43" cy="358.79" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<text x="933" y="403" font-size="19" fill="#b34c1b" font-weight="650" text-anchor="middle">32.1°</text>
+<rect x="1066" y="128" width="243" height="300" rx="12" fill="#f1f6f7"/>
+<text x="1187" y="160" font-size="21" fill="#162e42" font-weight="600" text-anchor="middle">进入换重</text>
+<text x="1187" y="185" font-size="16" fill="#536a7a" font-weight="400" text-anchor="middle">4.1458 s</text>
+<polyline points="1068,365 1172,365" fill="none" stroke="#d2dfe4" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1129.69,209.38 1116.14,271.65" fill="none" stroke="#162e42" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1129.69" cy="209.38" r="4.8" fill="#162e42" stroke="none" stroke-width="0"/>
+<polyline points="1114.37,273.69 1117.91,269.61" fill="none" stroke="#162e42" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1117.91,269.61 1121.59,316.55 1119.58,358.78" fill="none" stroke="#6787ac" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1117.91" cy="269.61" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<circle cx="1121.59" cy="316.55" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<circle cx="1119.58" cy="358.78" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<polyline points="1114.37,273.69 1128.29,316.42 1132.7,359.39" fill="none" stroke="#007d77" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1114.37" cy="273.69" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<circle cx="1128.29" cy="316.42" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<circle cx="1132.7" cy="359.39" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<polyline points="1199,365 1303,365" fill="none" stroke="#d2dfe4" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1253.02,209.38 1240.75,271.65" fill="none" stroke="#162e42" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1253.02" cy="209.38" r="4.8" fill="#162e42" stroke="none" stroke-width="0"/>
+<polyline points="1254.49,273.69 1227.01,269.61" fill="none" stroke="#162e42" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="1227.01,269.61 1222.57,316.55 1232.29,358.78" fill="none" stroke="#6787ac" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1227.01" cy="269.61" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<circle cx="1222.57" cy="316.55" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<circle cx="1232.29" cy="358.78" r="4.2" fill="#fff" stroke="#6787ac" stroke-width="2.6"/>
+<polyline points="1254.49,273.69 1269.22,316.42 1267.92,359.39" fill="none" stroke="#007d77" stroke-width="4.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1254.49" cy="273.69" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<circle cx="1269.22" cy="316.42" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<circle cx="1267.92" cy="359.39" r="4.2" fill="#fff" stroke="#007d77" stroke-width="2.6"/>
+<text x="1187" y="403" font-size="19" fill="#007d77" font-weight="650" text-anchor="middle">14.4°</text>
+<text x="50" y="460" font-size="17" fill="#536a7a" font-weight="400" text-anchor="start">每格左图为侧视（向右前进），右图为正视（画面右侧为左腿）。腿部连线止于踝关节，足底接触由下方感受器条带表示。</text>
+<polyline points="50,487 1310,487" fill="none" stroke="#d2dfe4" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="50" y="531" font-size="25" fill="#162e42" font-weight="700" text-anchor="start">左膝屈曲角</text>
+<text x="219" y="531" font-size="17" fill="#536a7a" font-weight="400" text-anchor="start">伸直约为 0°</text>
+<polyline points="910,523 948,523" fill="none" stroke="#007d77" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="962" y="530" font-size="18" fill="#007d77" font-weight="600" text-anchor="start">实际角度</text>
+<polyline points="1100,523 1139,523" fill="none" stroke="#c05821" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="8 6"/>
+<text x="1155" y="530" font-size="18" fill="#b34c1b" font-weight="600" text-anchor="start">PD 目标角</text>
+<rect x="223.95" y="576" width="387.96" height="188" rx="0" fill="#fdf0e2"/>
+<rect x="611.91" y="576" width="350.42" height="188" rx="0" fill="#e6f5f1"/>
+<polyline points="150,764 1290,764" fill="none" stroke="#d2dfe4" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="132" y="770" font-size="16" fill="#536a7a" font-weight="400" text-anchor="end">0°</text>
+<polyline points="150,726.4 1290,726.4" fill="none" stroke="#d2dfe4" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="132" y="732.4" font-size="16" fill="#536a7a" font-weight="400" text-anchor="end">10°</text>
+<polyline points="150,688.8 1290,688.8" fill="none" stroke="#d2dfe4" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="132" y="694.8" font-size="16" fill="#536a7a" font-weight="400" text-anchor="end">20°</text>
+<polyline points="150,651.2 1290,651.2" fill="none" stroke="#d2dfe4" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="132" y="657.2" font-size="16" fill="#536a7a" font-weight="400" text-anchor="end">30°</text>
+<polyline points="150,613.6 1290,613.6" fill="none" stroke="#d2dfe4" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="132" y="619.6" font-size="16" fill="#536a7a" font-weight="400" text-anchor="end">40°</text>
+<polyline points="150,576 1290,576" fill="none" stroke="#d2dfe4" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="132" y="582" font-size="16" fill="#536a7a" font-weight="400" text-anchor="end">50°</text>
+<polyline points="223.95,570 223.95,867" fill="none" stroke="#778e99" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 5"/>
+<text x="223.95" y="563" font-size="16" fill="#536a7a" font-weight="600" text-anchor="middle">摆腿开始</text>
+<polyline points="611.91,570 611.91,867" fill="none" stroke="#778e99" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 5"/>
+<text x="611.91" y="563" font-size="16" fill="#536a7a" font-weight="600" text-anchor="middle">报离地</text>
+<polyline points="962.34,570 962.34,867" fill="none" stroke="#778e99" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 5"/>
+<text x="962.34" y="563" font-size="16" fill="#536a7a" font-weight="600" text-anchor="middle">重新接触</text>
+<polyline points="150,763.87 156.83,763.87 163.65,763.86 170.48,763.86 177.31,763.86 184.13,763.85 190.96,763.85 197.78,763.85 204.61,763.84 211.44,763.84 218.26,763.84 225.09,763.84 231.92,763.83 238.74,763.8 245.57,763.73 252.4,763.61 259.22,763.45 266.05,763.26 272.87,763.01 279.7,762.68 286.53,762.25 293.35,761.68 300.18,760.96 307.01,760.03 313.83,758.84 320.66,757.34 327.49,755.5 334.31,753.29 341.14,750.67 347.96,747.64 354.79,744.18 361.62,740.29 368.44,735.98 375.27,731.29 382.1,726.27 388.92,721 395.75,715.54 402.57,709.98 409.4,704.38 416.23,698.81 423.05,693.37 429.88,688.19 436.71,683.33 443.53,678.86 450.36,674.82 457.19,671.26 464.01,668.17 470.84,665.55 477.66,663.35 484.49,661.51 491.32,659.94 498.14,658.55 504.97,657.25 511.8,655.91 518.62,654.45 525.45,652.76 532.28,650.76 539.1,648.38 545.93,645.68 552.75,642.74 559.58,639.64 566.41,636.46 573.23,633.26 580.06,630.11 586.89,627.07 593.71,624.18 600.54,621.43 607.37,618.78 614.19,616.07 621.02,613.57 627.84,611.41 634.67,609.46 641.5,607.25 648.32,605.46 655.15,604.45 661.98,603.72 668.8,603.17 675.63,602.75 682.46,602.47 689.28,602.33 696.11,602.33 702.93,602.44 709.76,602.65 716.59,602.91 723.41,603.22 730.24,603.54 737.07,603.89 743.89,604.21 750.72,604.48 757.54,604.68 764.37,604.82 771.2,604.91 778.02,604.92 784.85,604.88 791.68,604.86 798.5,604.92 805.33,605.14 812.16,605.52 818.98,606.04 825.81,606.72 832.63,607.56 839.46,608.55 846.29,609.76 853.11,611.18 859.94,612.74 866.77,614.47 873.59,616.36 880.42,618.21 887.25,620.78 894.07,623.05 900.9,625.35 907.72,627.35 914.55,630.3 921.38,633.22 928.2,634.88 935.03,635.19 941.86,637.17 948.68,639.14 955.51,641.78 962.34,643.32 969.16,645.77 975.99,648.6 982.81,651.35 989.64,654.88 996.47,658.9 1003.29,662.92 1010.12,667.39 1016.95,672.84 1023.77,679.19 1030.6,686.78 1037.43,692.82 1044.25,698.54 1051.08,702.82 1057.9,706.05 1064.73,708.38 1071.56,709.95 1078.38,711.11 1085.21,711.97 1092.04,713.1 1098.86,713.6 1105.69,713.49 1112.51,713.76 1119.34,714.23 1126.17,714.78 1132.99,714.98 1139.82,715.06 1146.65,715.76 1153.47,716.28 1160.3,716.4 1167.13,716.47 1173.95,716.87 1180.78,717.43 1187.6,718.36 1194.43,719.05 1201.26,719.06 1208.08,719.56 1214.91,719.53 1221.74,719.19 1228.56,718.65 1235.39,718.12 1242.22,717.32 1249.04,716.96 1255.87,716.92 1262.69,716.79 1269.52,716.16 1276.35,714.62 1283.17,712.56 1290,710.78" fill="none" stroke="#007d77" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="150,764 156.83,764 163.65,764 170.48,764 177.31,764 184.13,764 190.96,764 197.78,764 204.61,764 211.44,764 218.26,764 225.09,764 231.92,764 238.74,764 245.57,763.97 252.4,763.88 259.22,763.72 266.05,763.46 272.87,763.05 279.7,762.44 286.53,761.6 293.35,760.49 300.18,759.05 307.01,757.24 313.83,755.04 320.66,752.42 327.49,749.35 334.31,745.83 341.14,741.87 347.96,737.49 354.79,732.73 361.62,727.65 368.44,722.3 375.27,716.78 382.1,711.19 388.92,705.62 395.75,700.18 402.57,694.98 409.4,690.11 416.23,685.67 423.05,681.73 429.88,678.33 436.71,675.5 443.53,673.22 450.36,671.47 457.19,670.18 464.01,669.26 470.84,668.59 477.66,668.04 484.49,667.47 491.32,666.73 498.14,665.68 504.97,664.2 511.8,662.17 518.62,659.53 525.45,656.21 532.28,652.2 539.1,647.89 545.93,643.72 552.75,639.71 559.58,635.87 566.41,632.22 573.23,628.77 580.06,625.52 586.89,622.49 593.71,619.68 600.54,617.1 607.37,614.74 614.19,612.61 621.02,610.71 627.84,609.03 634.67,607.57 641.5,606.32 648.32,605.27 655.15,604.41 661.98,603.72 668.8,603.2 675.63,602.83 682.46,602.58 689.28,602.46 696.11,602.43 702.93,602.43 709.76,602.43 716.59,602.43 723.41,602.43 730.24,602.43 737.07,602.43 743.89,602.43 750.72,602.43 757.54,602.43 764.37,602.43 771.2,602.43 778.02,602.44 784.85,602.62 791.68,603.17 798.5,604.14 805.33,605.24 812.16,606.38 818.98,607.69 825.81,609.17 832.63,610.8 839.46,612.58 846.29,614.49 853.11,616.54 859.94,618.7 866.77,620.97 873.59,623.35 880.42,625.82 887.25,628.38 894.07,631.02 900.9,633.72 907.72,636.48 914.55,639.29 921.38,642.15 928.2,645.04 935.03,647.95 941.86,650.88 948.68,658.75 955.51,661.12 962.34,659.67 969.16,660.55 975.99,662.47 982.81,665.72 989.64,669.98 996.47,672.57 1003.29,679.15 1010.12,688.92 1016.95,698.33 1023.77,703.85 1030.6,704.22 1037.43,704.22 1044.25,704.22 1051.08,704.22 1057.9,704.22 1064.73,704.22 1071.56,704.22 1078.38,704.22 1085.21,704.22 1092.04,704.22 1098.86,704.22 1105.69,704.22 1112.51,704.22 1119.34,704.22 1126.17,704.22 1132.99,704.22 1139.82,704.22 1146.65,704.22 1153.47,704.22 1160.3,704.22 1167.13,704.22 1173.95,704.22 1180.78,704.22 1187.6,704.22 1194.43,704.22 1201.26,704.22 1208.08,704.22 1214.91,704.22 1221.74,704.22 1228.56,704.22 1235.39,704.22 1242.22,704.22 1249.04,704.22 1255.87,704.22 1262.69,704.22 1269.52,704.22 1276.35,704.22 1283.17,704.22 1290,704.22" fill="none" stroke="#c05821" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="8 6"/>
+<circle cx="962.34" cy="643.32" r="5.8" fill="#007d77" stroke="#fff" stroke-width="1.5"/>
+<circle cx="962.34" cy="659.67" r="5.8" fill="#c05821" stroke="#fff" stroke-width="1.5"/>
+<text x="986.34" y="623" font-size="18" fill="#007d77" font-weight="700" text-anchor="start">实测 32.1°</text>
+<text x="986.34" y="651" font-size="18" fill="#b34c1b" font-weight="700" text-anchor="start">目标 27.7°</text>
+<text x="52" y="806" font-size="18" fill="#162e42" font-weight="600" text-anchor="start">命令阶段</text>
+<text x="52" y="855" font-size="18" fill="#162e42" font-weight="600" text-anchor="start">足底状态</text>
+<rect x="150" y="781" width="73.95" height="36" rx="0" fill="#f1f6f7"/>
+<text x="186.98" y="805" font-size="16" fill="#536a7a" font-weight="600" text-anchor="middle">移重</text>
+<rect x="223.95" y="781" width="547.24" height="36" rx="0" fill="#d9e5ee"/>
+<text x="497.58" y="805" font-size="16" fill="#162e42" font-weight="600" text-anchor="middle">摆腿  swing</text>
+<rect x="771.2" y="781" width="193.41" height="36" rx="0" fill="#c7dce6"/>
+<text x="867.91" y="805" font-size="16" fill="#162e42" font-weight="600" text-anchor="middle">前伸  reach</text>
+<rect x="964.61" y="781" width="325.39" height="36" rx="0" fill="#f1f6f7"/>
+<text x="1127.31" y="805" font-size="16" fill="#536a7a" font-weight="600" text-anchor="middle">接重与后脚抬跟</text>
+<rect x="150" y="830" width="73.95" height="36" rx="0" fill="#f1f6f7"/>
+<text x="186.98" y="854" font-size="16" fill="#536a7a" font-weight="600" text-anchor="middle">接触</text>
+<rect x="223.95" y="830" width="387.96" height="36" rx="0" fill="#fce4c9"/>
+<text x="417.93" y="854" font-size="16" fill="#b34c1b" font-weight="600" text-anchor="middle">仍报接触  0.710 s</text>
+<rect x="611.91" y="830" width="350.42" height="36" rx="0" fill="#cbece4"/>
+<text x="787.12" y="854" font-size="16" fill="#007d77" font-weight="600" text-anchor="middle">报离地  0.642 s</text>
+<rect x="962.34" y="830" width="327.66" height="36" rx="0" fill="#f1f6f7"/>
+<text x="1126.17" y="854" font-size="16" fill="#536a7a" font-weight="600" text-anchor="middle">恢复接触</text>
+<text x="259.22" y="895" font-size="16" fill="#536a7a" font-weight="400" text-anchor="middle">2.25</text>
+<text x="395.75" y="895" font-size="16" fill="#536a7a" font-weight="400" text-anchor="middle">2.50</text>
+<text x="532.28" y="895" font-size="16" fill="#536a7a" font-weight="400" text-anchor="middle">2.75</text>
+<text x="668.8" y="895" font-size="16" fill="#536a7a" font-weight="400" text-anchor="middle">3.00</text>
+<text x="805.33" y="895" font-size="16" fill="#536a7a" font-weight="400" text-anchor="middle">3.25</text>
+<text x="941.86" y="895" font-size="16" fill="#536a7a" font-weight="400" text-anchor="middle">3.50</text>
+<text x="1078.38" y="895" font-size="16" fill="#536a7a" font-weight="400" text-anchor="middle">3.75</text>
+<text x="1214.91" y="895" font-size="16" fill="#536a7a" font-weight="400" text-anchor="middle">4.00</text>
+<text x="51" y="895" font-size="16" fill="#536a7a" font-weight="400" text-anchor="start">时间 / s</text>
+<rect x="50" y="920" width="1260" height="55" rx="9" fill="#162e42"/>
+<text x="76" y="955" font-size="20" fill="#fff" font-weight="550" text-anchor="start">重新接触时，目标角已要求屈膝 27.7°。实际比目标多屈约 4.3°，应先检查终摆规划和接触时序。</text>
+</g>
+</svg>

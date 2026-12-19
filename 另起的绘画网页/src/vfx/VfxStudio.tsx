@@ -3,6 +3,7 @@ import { useAppStore } from '../stores/useAppStore'
 import { KINDS, STORAGE, clamp, duration, factory, findUnit, parseProject, resolve, track, uid, upgradeDemo,
   type Group, type Look, type PresetId, type Project, type Track, type Unit } from './presets'
 import { PreviewRenderer } from './preview/PreviewRenderer'
+import { STUDIO_CLOUD_BASELINE } from './cloud/StudioCloud'
 import { importStudioFtx, listImportedFtx, restoreStudioFtx, studioTextureBytes, studioStencilCost } from './studioTextures'
 import { planBudget } from './budget'
 import { BudgetPanel, describe } from './BudgetPanel'
@@ -138,7 +139,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     let raf=0, last=0, lastStat=-1000
     const el=canvas.current!
     let engine:PreviewRenderer
-    try {engine=new PreviewRenderer(el)}
+    try {engine=new PreviewRenderer(el,{alwaysCloud:true})}
     catch {setError('无法初始化 WebGL 2，请检查硬件加速设置。');return}
     renderer.current=engine
     let visible=false
@@ -371,7 +372,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
             if(id){setRid(id);setSource(false)}
             seek(time)
           }}/>
-          <span>{noise?'云图':single?'独显':'当前'} {stats.calls} 次绘制 · {stats.visible} 条活跃 · {stats.instances} 实例</span>
+          <span>{noise?'云图':single?'独显':'当前'} {stats.calls} 次绘制 · {stats.visible} 条活跃 · {stats.instances} 实例 · 共享云场固定 {STUDIO_CLOUD_BASELINE.width}×{STUDIO_CLOUD_BASELINE.height}</span>
         </div>
         <div className="vs-stage-toggles"><button className={single?'on':''} onClick={()=>setSingle(!single)} disabled={!row}>独显</button>
           <button className={fixed?'on':''} onClick={()=>setFixed(!fixed)}>锁云</button>

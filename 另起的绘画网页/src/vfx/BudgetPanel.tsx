@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 import { MOBILE, FULL, METRICS, NAMES, type Plan, type Metric, type Exclusion } from './budget'
 import { findUnit, type Project } from './presets'
+import { STUDIO_CLOUD_BASELINE } from './cloud/StudioCloud'
 
 function value(k:Metric,n:number) {
   if(k==='bytes')return (n/1024**2).toFixed(2)+' MiB'
@@ -53,6 +54,11 @@ export function BudgetPanel({phone,full,p,lite,jump}:{
           })}
         </div>)}
       </div>
+      <div className="vs-budget-baseline">
+        <b>场景固定成本</b>
+        <span>共享天空云场 · {STUDIO_CLOUD_BASELINE.width}×{STUDIO_CLOUD_BASELINE.height} · 双缓冲过渡</span>
+        <small>云场持续运行一次。下方采样估算只计算特效对云纹理的增量读取。</small>
+      </div>
       {[phone,full].map(plan=>plan.skipped.length>0&&<section key={String(plan.lite)}>
         <h4>{plan.lite?'手机档':'完整档'}跳过 {plan.skipped.length} 条 · 点击定位</h4>
         {plan.skipped.map(x=><button key={x.row.id} onClick={()=>go(x.at,plan.lite,x.row.id)}>
@@ -60,7 +66,7 @@ export function BudgetPanel({phone,full,p,lite,jump}:{
           <span>{describe(x,plan.lite)}</span>
         </button>)}
       </section>)}
-      <p>覆盖与采样按标准视图短边平方估算，计入透明区和模板两遍。FTX 按唯一帧计费。云求解、浏览器与游戏其他开销另计。</p>
+      <p>覆盖与采样按标准视图短边平方估算，计入透明区和模板两遍。FTX 按唯一帧计费。云场属于场景固定成本，浏览器与游戏其他开销另计。</p>
     </dialog>
   </>
 }

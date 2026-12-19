@@ -9,6 +9,14 @@ const kindId: Record<PresetId,number> = { ribbon:0, ring:1, spark:2, smoke:3, de
 type Row = Resolved
 type Batch = { rows: Row[]; particles: number; mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>; masks: THREE.Mesh[] }
 
+export interface PreviewRendererOptions {
+  /**
+   * 游戏运行时天空云场始终存在时，预览也保持同样的场景基线。
+   * 关闭后恢复旧的按需创建行为，主要用于低成本 UI 预览。
+   */
+  alwaysCloud?: boolean
+}
+
 function seed(str:string) {
   let h=17
   for(let i=0;i<str.length;i++) h=Math.imul(31,h)+str.charCodeAt(i)|0
@@ -37,8 +45,10 @@ export class PreviewRenderer {
   private blend={value:1}
   private cloudAvailable={value:false}
   private initCloud=true
+  private readonly alwaysCloud: boolean
   private shaderError=''
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, options: PreviewRendererOptions = {}) {
+    this.alwaysCloud = options.alwaysCloud ?? true
     this.gl=new THREE.WebGLRenderer({canvas,alpha:true,antialias:false,stencil:true,premultipliedAlpha:false})
     this.gl.debug.onShaderError=(gl,program,vs,fs)=>{
       this.shaderError=gl.getShaderInfoLog(vs)||gl.getShaderInfoLog(fs)||gl.getProgramInfoLog(program)||'着色器初始化失败'
@@ -47,6 +57,20 @@ export class PreviewRenderer {
     this.maskMat.forceSinglePass=true
     this.camera.position.z=2
     this.gl.setClearColor(0,0)
+    if (this.alwaysCloud) this.ensureCloud()
+  }
+  private ensureCloud(): boolean {
+    if (this.cloud) return true
+    if (!this.initCloud) return false
+    this.initCloud=false
+    if (!this.gl.extensions.has('EXT_color_buffer_float')) return false
+    try {
+      this.cloud=new StudioCloud(this.gl)
+      return true
+    } catch(err) {
+      console.warn('天空云未启动',err)
+      return false
+    }
   }
   resize(w:number,h:number) {
     this.width=Math.max(1,Math.floor(w))
@@ -164,7 +188,7 @@ export class PreviewRenderer {
   }
   render(time:number,dt:number) {
     this.clock.value=time
-    let visible=0, instances=0, needsCloud=this.showNoise
+    let visible=0, instances=0, needsCloud=this.alwaysCloud || this.showNoise
     for(const b of this.meshes) {
       let active=false
       for(const r of b.rows) if(activeAt(r,time)) {
@@ -176,13 +200,7 @@ export class PreviewRenderer {
       if(active)instances+=b.mesh.geometry.instanceCount
       for(const m of b.masks)m.visible=active
     }
-    if(needsCloud && this.initCloud){
-      this.initCloud=false
-      if(this.gl.extensions.has('EXT_color_buffer_float')){
-        try {this.cloud=new StudioCloud(this.gl)}
-        catch(err) {console.warn('天空云未启动',err)}
-      }
-    }
+    if(needsCloud) this.ensureCloud()
     if(this.cloud && needsCloud) {
       if(dt>0)this.cloud.update(dt)
       this.cur.value=this.cloud.cur
@@ -191,7 +209,7 @@ export class PreviewRenderer {
       this.cloudAvailable.value=true
     }
     this.gl.render(this.scene,this.camera)
-    return {calls:this.gl.info.render.calls,visible,instances,
+    return {calls:this.gl.info.render.calls,visible,instances,cloudBaseline:this.alwaysCloud,cloudReady:!!this.cloud,
       warning:this.shaderError||(!this.cloud && needsCloud?'浮点云场不可用，已保留主体轮廓':'')}
   }
   private release(b:Batch) {

@@ -471,10 +471,9 @@ export function decideTransfer(s: TransferSnapshot, c: TransferDecisionConfig): 
   const copZ = c.copKZ > 0 ? copFor(dcmZ, lateralTargetZ, s.supportMinZ, s.supportMaxZ, mz, c.copKZ) : undefined;
   const baseFwd = { targetX, targetZ, copX, copZ, lateralTargetZ };
   const latFwdErr = targetX - s.comX;
-  const latPush = envNum('SQC_WALK_TRANSFER_LAT_PUSH', 1);
   const latCopX = clampS(
     latFwdErr > 0
-      ? Math.min(copX, s.comX - latPush * Math.min(0.055, 0.018 + latFwdErr * 1.2))
+      ? Math.min(copX, s.comX - Math.min(0.055, 0.018 + latFwdErr * 1.2))
       : copX,
     s.supportMinX + mx, s.supportMaxX - mx,
   );
@@ -486,10 +485,9 @@ export function decideTransfer(s: TransferSnapshot, c: TransferDecisionConfig): 
   if (s.stage === 'fwd') {
     const fwdErr = targetX - s.comX;
     const reached = fwdErr <= c.fwdTol;
-    const fwdPush = envNum('SQC_WALK_TRANSFER_FWD_PUSH', 1);
     const fwdCopX = clampS(
       fwdErr > 0
-        ? Math.min(copX, s.comX - fwdPush * Math.min(0.055, 0.018 + fwdErr * 0.9))
+        ? Math.min(copX, s.comX - Math.min(0.055, 0.018 + fwdErr * 0.9))
         : copX,
       s.supportMinX + mx, s.supportMaxX - mx,
     );
