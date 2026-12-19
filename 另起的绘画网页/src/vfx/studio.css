@@ -36,6 +36,7 @@
 .vs-groups button.on{border:1px solid #295355}
 .vs-unit small{display:block;margin-top:3px}
 .vs-unit b{color:var(--sub)}
+.vs-unit:hover b,.vs-unit:focus-visible b{color:var(--teal)}
 .vs-unit-row .vs-unit{padding:8px 4px;margin-bottom:3px}
 .vs-glyph{background:radial-gradient(ellipse at center,#192847,#070c16);width:46px;height:46px;padding:6px;border:1px solid var(--line);border-radius:8px}
 .vs-switch{display:flex;background:#0c1320;border-radius:8px;padding:3px}
@@ -57,6 +58,7 @@
 .vs-stage{position:relative;overflow:hidden;background:radial-gradient(ellipse at center,#111b30 0%,#070d18 64%,#050912 100%)}
 .vs-stage::before{content:"";position:absolute;inset:0;pointer-events:none;background-image:linear-gradient(#6888d210 1px,transparent 1px),linear-gradient(90deg,#6888d210 1px,transparent 1px);background-size:36px 36px;background-position:center;mask-image:radial-gradient(ellipse at center,#000,transparent 80%)}
 .vs-stage.vs-light{background:#b6c6d8}
+.vs-canvas-surface{position:absolute;inset:0}
 .vs-stage canvas{position:absolute;inset:0;width:100%;height:100%}
 .vs-stage-top,.vs-stage-toggles,.vs-meter{position:absolute;left:14px;right:14px;top:12px}
 .vs-stage-top input{background:none;border:1px solid transparent;border-radius:5px;font-weight:600;font-size:14px;width:37%;padding:4px}
@@ -67,7 +69,7 @@
 .vs-meter{display:grid;justify-items:start;gap:7px;bottom:12px}
 .vs .vs-limit{color:var(--teal);border:1px solid #2b555e;background:#122631ed;font-size:11px;padding:5px 9px}
 .vs .vs-limit.over,.vs .vs-track.excluded{color:#ffc37e;background:#362615}
-.vs-track.excluded>div:last-child button{opacity:.5;background:repeating-linear-gradient(115deg,#5e5142 0 3px,#342517 3px 7px)}
+.vs-track.excluded .vs-clip{opacity:.55;background:repeating-linear-gradient(115deg,#5e5142 0 3px,#342517 3px 7px)}
 .vs .vs-budget{margin:auto;width:min(470px,94vw);max-height:86dvh;padding:18px;background:#101927;border:1px solid #3a4e67;border-radius:12px;color:#dce9fa;font:12px/1.6 "Microsoft Yahei",sans-serif}
 .vs-budget::backdrop{background:#030814bf}
 .vs-budget h3,.vs-budget h4{margin:0 0 8px}
@@ -99,23 +101,38 @@
 .vs-bar{padding:8px 12px;gap:5px;border-bottom:1px solid var(--line)}
 .vs-bar button,.vs-bar select{padding:4px 8px}
 .vs-bar output{font:12px Consolas,monospace;color:#b9c7db;padding-left:5px}
-.vs-tracks{overflow:auto;flex:1;padding:0 12px 10px 6px}
+.vs-tracks{overflow:hidden auto;flex:1;padding:0 12px 10px 6px}
 .vs-ruler,.vs-track{height:33px;gap:0}
-.vs-ruler{position:sticky;top:0;z-index:2;background:#0f1724;color:var(--sub);height:29px}
-.vs-ruler>small,.vs-track>div:first-child{width:var(--rail);padding-left:5px}
-.vs-ruler>div{display:flex;justify-content:space-between;position:relative;flex:1}
-.vs-ruler input{position:absolute;inset:0;opacity:.01}
+.vs-ruler{position:sticky;top:0;z-index:2;background:#0f1724;color:var(--sub);height:34px}
+.vs-ruler>small,.vs-track>div:first-child{width:var(--rail);flex:none;padding-left:5px}
+.vs-scrub{position:relative;flex:1;height:100%;cursor:ew-resize;touch-action:none;user-select:none}
+.vs-scrub:has(input:focus-visible){outline:1px solid var(--teal);outline-offset:-1px;border-radius:4px}
+.vs-scrub small{position:absolute;top:2px;transform:translateX(-50%);font:11px/15px Consolas,monospace;pointer-events:none}
+.vs-scrub small:first-of-type{transform:none}
+.vs-scrub small:last-of-type{transform:translateX(-100%)}
+.vs-ruler-line{position:absolute;inset:auto 0 6px;height:2px;background:#263448;pointer-events:none}
+.vs-ruler-line i{display:block;height:100%;background:#4e748d}
+.vs-playhead{position:absolute;z-index:1;left:var(--playhead,0%);bottom:-1px;width:12px;height:14px;background:#b5fcf5;clip-path:polygon(0 0,100% 0,100% 55%,50% 100%,0 55%);transform:translateX(-50%);pointer-events:none}
+.vs-scrub:hover .vs-playhead,.vs-scrub:active .vs-playhead{background:#fff}
+.vs-scrub input{position:absolute;inset:0;margin:0;opacity:0;pointer-events:none}
 .vs-track-list{position:relative}
 .vs-track>div:first-child{display:flex;align-items:center}
 .vs-track>div:first-child button{padding:4px;background:none;overflow:hidden;text-overflow:ellipsis}
-.vs-track>div:last-child{position:relative;flex:1;background:#192232;height:24px;border-radius:3px}
-.vs-track>div:last-child button{position:absolute;top:0;height:100%;border-radius:4px;border-left:3px solid currentColor;background:color-mix(in srgb,currentColor 17%,#111c2c);text-align:left;padding:1px 5px;font:11px Consolas,monospace;overflow:hidden}
+.vs-track-lane{position:relative;flex:1;background:#192232;height:25px;border-radius:3px}
+.vs-clip{position:absolute;top:0;display:flex;height:100%;border-radius:4px;box-shadow:inset 2px 0 currentColor;background:color-mix(in srgb,currentColor 23%,#111c2c);user-select:none}
+.vs .vs-clip>button{background:none;border:0;min-width:0;height:100%;touch-action:pan-y;color:inherit}
+.vs .vs-clip>button:hover,.vs .vs-clip>button:active{background:#ffffff1a;color:inherit}
+.vs .vs-clip-body{flex:1;cursor:grab;text-align:left;padding:1px 5px;font:11px Consolas,monospace;overflow:hidden}
+.vs .vs-clip-body:active{cursor:grabbing}
+.vs .vs-clip :is(.vs-clip-start,.vs-clip-end){flex:0 0 13px;display:grid;place-items:center;cursor:ew-resize;padding:0}
+.vs .vs-clip .vs-clip-start{border-right:1px solid #ffffff38;border-radius:4px 0 0 4px}
+.vs .vs-clip .vs-clip-end{border-left:1px solid #ffffff38;border-radius:0 4px 4px 0}
+.vs-clip :is(.vs-clip-start,.vs-clip-end)::before{content:"";width:5px;height:10px;border-inline:1px solid currentColor;opacity:.8}
 .vs-track.selected{color:#ecffff;background:#223043}
-.vs-track.selected>div:last-child button{outline:1px solid currentColor}
+.vs-track.selected .vs-clip{outline:1px solid currentColor}
 .vs-track.muted{opacity:.46}
-.vs-needle{position:absolute;inset:0 0 0 var(--rail);pointer-events:none}
-.vs-needle i{position:absolute;top:0;bottom:0;width:1px;background:#f1f7fa;box-shadow:0 0 6px #bfe9ff90}
-.vs-needle i:after{content:"";position:absolute;top:0;left:-4px;border:5px solid transparent;border-top:7px solid #f1f7fa}
+.vs-needle{position:absolute;z-index:1;inset:0 0 0 var(--rail);pointer-events:none}
+.vs-needle i{position:absolute;left:var(--playhead,0%);top:0;bottom:0;width:1px;background:#b5fcf5;box-shadow:0 0 5px #99fff298}
 .vs button.vs-toast{position:absolute;bottom:22px;left:50%;transform:translateX(-50%);z-index:6;white-space:normal;max-width:90vw;background:#234357;padding:12px 18px;border-color:#46778a}
 .vs-nav{display:none}
 .vs-reset{margin:auto;width:min(370px,92vw);color:inherit;background:#151e2d;border:1px solid #394960;border-radius:12px;padding:20px;box-shadow:0 16px 56px #0009}
@@ -124,6 +141,27 @@
 .vs-reset p{font-size:12px;margin:6px 0 16px}
 .vs-reset .vs-restore{color:#ffc594;background:#382a25}
 .vs-reset button:first-of-type{color:var(--teal);background:#1c363e}
+.vs .vs-unit-preview{margin:auto;padding:0;width:min(480px,94vw);max-height:94dvh;overflow:auto;background:#111b2b;color:inherit;border:1px solid #354961;border-radius:14px;box-shadow:0 20px 80px #000a}
+.vs .vs-hover-preview{position:fixed;z-index:5;height:168px;max-height:calc(100dvh - 16px);border:1px solid #436078;border-radius:10px;box-shadow:0 8px 30px #000a;pointer-events:none}
+.vs-hover-title,.vs-hover-warning{position:absolute;left:0;right:0;padding:5px 9px;background:#0b1424e8}
+.vs-hover-title{top:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#dceafc;font-size:12px}
+.vs-hover-warning{bottom:0;color:#ffe1aa;font-size:11px}
+.vs-unit-preview::backdrop{background:#030814ce}
+.vs-preview-header,.vs-preview-actions{display:flex;align-items:center;gap:10px;padding:14px 18px}
+.vs-preview-header{justify-content:space-between}
+.vs-preview-header>div{min-width:0}
+.vs-preview-header p{margin:0 0 3px;color:var(--teal)}
+.vs-preview-header h3{display:block;margin:0;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vs-preview-header button{font:20px/1 sans-serif;padding:6px 9px;flex:none}
+.vs-preview-stage{height:clamp(125px,calc(94dvh - 190px),334px);border-block:1px solid var(--line)}
+.vs .vs-preview-stage .vs-warning{bottom:12px;max-width:92%;white-space:normal;overflow-wrap:anywhere}
+.vs .vs-preview-target{margin:14px 18px 0;font-size:13px;color:#bfd0e6;overflow-wrap:anywhere}
+.vs-unit-preview .vs-note{margin:6px 18px 0}
+.vs-preview-actions button{padding:8px 14px;font-size:13px}
+@media(max-width:380px){
+  .vs-preview-actions{padding:12px;gap:6px}
+  .vs-preview-actions button{padding:8px 10px}
+}
 @media(max-width:1120px){
   .vs{grid-template-columns:186px minmax(0,1fr) 243px;--rail:105px}
   .vs-library,.vs-inspect{padding:12px 10px}
@@ -150,6 +188,7 @@
   .vs-bar{padding:6px;gap:4px;flex-wrap:wrap}
   .vs-bar button,.vs-bar select{padding:4px 5px;font-size:11px}
   .vs-bar output{font-size:10px}
+  .vs .vs-clip :is(.vs-clip-start,.vs-clip-end){flex-basis:14px}
   .vs-stage-top{left:6px;right:6px}
   .vs-stage-toggles{right:6px;gap:3px}
   .vs-meter{left:6px;font-size:10px}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent, type PointerEvent as DragEvent } from 'react'
 import { useAppStore } from '../stores/useAppStore'
 import { KINDS, STORAGE, clamp, duration, factory, findUnit, parseProject, resolve, track, uid, upgradeDemo,
   type Group, type Look, type PresetId, type Project, type Track, type Unit } from './presets'
@@ -8,6 +8,7 @@ import { importStudioFtx, listImportedFtx, restoreStudioFtx, studioTextureBytes,
 import { planBudget } from './budget'
 import { BudgetPanel, describe } from './BudgetPanel'
 import { listTextureSlots } from './texturePool'
+import { shiftTiming, type Timing, type TimingMode } from './timeline'
 import './studio.css'
 
 const icons: Record<PresetId, string> = {
@@ -41,6 +42,16 @@ const fields:Record<keyof Look,string>={
   color:'主色',power:'亮度',opacity:'透明度',warp:'UV 扭曲',cloud:'云调制',shape:'形态',width:'宽度',
   count:'数量',texture:'FTX',stencil:'模板',invert:'反选',tint:'着色比例',blend:'混合',
 }
+type TimingDraft={id:string;timing:Timing;axis:number}
+type TimingDrag={
+  pointer:number;target:HTMLButtonElement;project:Project;group:Group;track:Track
+  mode:TimingMode;x:number;y:number;secondsPerPixel:number;axis:number
+  playing:boolean;moving:boolean;timing:Timing
+}
+const timelineSpan=(end:number)=>Math.min(20,Math.max(1,Math.ceil(end*1.25*2)/2))
+const sameTiming=(a:Timing,b:Timing)=>a.start===b.start&&a.life===b.life
+type HoverPreview={track:Track;left:number;top:number;width:number}
+type Surface='stage'|'hover'|'dialog'
 
 export function VfxStudio({onClose}:{onClose:()=>void}){
   const [start]=useState(initial)
@@ -66,43 +77,74 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   const [slots,setSlots]=useState(listImportedFtx)
   const [tab,setTab]=useState('stage')
   const [stats,setStats]=useState({visible:0,calls:0,instances:0,warning:''})
+  const [previewTrack,setPreviewTrack]=useState<Track|null>(null)
+  const [hoverPreview,setHoverPreview]=useState<HoverPreview|null>(null)
+  const [previewWarning,setPreviewWarning]=useState('')
   const [history,setHistory]=useState<{past:Project[],future:Project[]}>({past:[],future:[]})
+  const [timingDraft,setTimingDraft]=useState<TimingDraft|null>(null)
+  const timingDrag=useRef<TimingDrag|null>(null)
+  const scrubPointer=useRef<number|null>(null)
   const lastEdit=useRef({key:'',time:0})
-  const canvas=useRef<HTMLCanvasElement>(null)
+  const stageSurface=useRef<HTMLDivElement>(null)
+  const previewSurface=useRef<HTMLDivElement>(null)
+  const hoverSurface=useRef<HTMLDivElement>(null)
+  const hoverTimer=useRef<number>()
+  const previewDialog=useRef<HTMLDialogElement>(null)
+  const cancelPreviewButton=useRef<HTMLButtonElement>(null)
+  const moveCanvas=useRef<(surface:Surface)=>void>(()=>{})
   const renderer=useRef<PreviewRenderer|null>(null)
   const file=useRef<HTMLInputElement>(null)
   const resetDialog=useRef<HTMLDialogElement>(null)
   const ftx=useRef<HTMLInputElement>(null)
   const scrub=useRef<HTMLInputElement>(null)
-  const needle=useRef<HTMLDivElement>(null)
+  const timeline=useRef<HTMLDivElement>(null)
   const display=useRef<HTMLOutputElement>(null)
   const pos=useRef(.4)
+  const previewPos=useRef(0)
+  const previewLife=useRef(0)
   const dirty=useRef(true)
   const wake=useRef<()=>void>(()=>{})
   const invalidate=()=>{dirty.current=true;wake.current()}
   const current=useRef({p,row,source})
   current.current={p,row,source}
-  const total=duration(group)
-  const state=useRef({playing,speed,loop,total,fixed})
-  state.current={playing,speed,loop,total,fixed}
+  const liveGroup=useMemo(()=>timingDraft?{...group,tracks:group.tracks.map(t=>t.id===timingDraft.id
+    ?{...t,...timingDraft.timing}:t)}:group,[group,timingDraft])
+  const liveRow=timingDraft&&row?.id===timingDraft.id?liveGroup.tracks.find(t=>t.id===row.id)!:row
+  const total=duration(liveGroup)
+  // 拖轨道时保留原刻度和播放范围，组长的草稿变化不移动播放头。
+  const axis=timingDraft?.axis??timelineSpan(total)
+  const seekLimit=timingDraft?duration(group):total
+  const state=useRef({playing,speed,loop,total,axis,fixed})
+  state.current={playing,speed,loop,total,axis,fixed}
   const frames=useAppStore(s=>s.frameDataMap)
   const layers=useAppStore(s=>s.layers)
   const regions=useAppStore(s=>s.regionEntities)
   const textures=useMemo(()=>[...listTextureSlots(frames,layers).filter(s=>s.hasFtx),...slots],[frames,layers,slots])
   const plans=useMemo(()=>{
-    const rows=group.tracks.map(t=>resolve(p,t))
+    const rows=liveGroup.tracks.map(t=>resolve(p,t))
     return {phone:planBudget(rows,true,resources),full:planBudget(rows,false,resources)}
-  },[p,group,textures,regions])
+  },[p,liveGroup,textures,regions])
   const groupPlan=lite?plans.phone:plans.full
   const plan=useMemo(()=>{
-    if(!single||!row)return groupPlan
-    const item=resolve(p,row)
+    if(!single||!liveRow)return groupPlan
+    const item=resolve(p,liveRow)
     item.muted=false
-    if(source)item.look=findUnit(p,row).look
+    if(source)item.look=findUnit(p,liveRow).look
     return planBudget([item],lite,resources)
-  },[groupPlan,single,row,p,lite,source])
+  },[groupPlan,single,liveRow,p,lite,source])
   const skipped=useMemo(()=>new Map(groupPlan.skipped.map(x=>[x.row.id,x])),[groupPlan])
   const issue=single?plan.skipped[0]:row&&skipped.get(row.id)
+  const activePreview=previewTrack??hoverPreview?.track
+  const previewUnit=activePreview?p.units.find(u=>u.id===activePreview.unit):undefined
+  const previewPlan=useMemo(()=>previewUnit&&activePreview
+    ?planBudget([resolve(p,activePreview)],lite,resources)
+    :null,[p,previewUnit,activePreview,lite,textures,regions])
+  const previewIssue=previewPlan?.skipped[0]
+  const previewGroupIssue=useMemo(()=>{
+    if(!previewTrack||!previewUnit||previewIssue||group.tracks.length>=128)return
+    const rows=[...group.tracks,previewTrack].map(t=>resolve(p,t))
+    return planBudget(rows,lite,resources).skipped.find(item=>item.row.id===previewTrack.id)
+  },[previewTrack,previewUnit,previewIssue,p,group,lite,textures,regions])
   const masks=layers.filter(l=>regions[l.id]?.some(e=>e.boundary.some(r=>r.length>=3)))
   const look=unit && row ? source?unit.look:resolve(p,row).look : null
   const refCounts=useMemo(()=>{
@@ -111,9 +153,30 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     return counts
   },[p.groups])
   const refs=(id:string)=>refCounts.get(id)??0
-  const seek=(t:number)=>{pos.current=clamp(t,0,state.current.total);invalidate()}
+  const syncTimeline=()=>{
+    const s=state.current
+    const t=pos.current=clamp(pos.current,0,timingDrag.current?.moving?timingDrag.current.axis:s.total)
+    if(scrub.current)scrub.current.value=String(t)
+    if(display.current)display.current.value=t.toFixed(2)+' / '+s.total.toFixed(2)+' s'
+    timeline.current?.style.setProperty('--playhead',t/s.axis*100+'%')
+  }
+  const seek=(t:number)=>{pos.current=t;syncTimeline();invalidate()}
+  const pauseAndSeek=(t:number)=>{state.current.playing=false;setPlaying(false);seek(t)}
   const tell=(msg:string)=>setNotice(msg)
 
+  function closeHover(){
+    window.clearTimeout(hoverTimer.current)
+    setHoverPreview(null)
+  }
+  useEffect(()=>{
+    window.addEventListener('resize',closeHover)
+    window.addEventListener('blur',closeHover)
+    return ()=>{
+      window.clearTimeout(hoverTimer.current)
+      window.removeEventListener('resize',closeHover)
+      window.removeEventListener('blur',closeHover)
+    }
+  },[])
   useEffect(()=>{
     let live=true
     restoreStudioFtx().then(items=>{if(live)setSlots(items)}).catch(()=>{if(live)tell('无法恢复本地 FTX，请重新导入')})
@@ -136,11 +199,13 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     return ()=>{ clearTimeout(id); window.removeEventListener('pagehide',store) }
   },[p,start])
   useEffect(()=>{
-    let raf=0, last=0, lastStat=-1000
-    const el=canvas.current!
+    let raf=0, last=0, lastStat=-1000, lastPreviewWarning=''
+    const el=document.createElement('canvas')
     let engine:PreviewRenderer
     try {engine=new PreviewRenderer(el,{alwaysCloud:true})}
     catch {setError('无法初始化 WebGL 2，请检查硬件加速设置。');return}
+    stageSurface.current?.appendChild(el)
+    el.setAttribute('aria-label','实时特效预览')
     renderer.current=engine
     let visible=false
     const schedule=()=>{
@@ -157,11 +222,54 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
       if(visible)engine.resize(el.clientWidth,el.clientHeight)
       visibility()
     }
+    let snapshot:HTMLCanvasElement|undefined
+    // 悬停时主舞台保留一张静止画面，仍只有一个 WebGL 画布和云场。
+    moveCanvas.current=(next)=>{
+      const surface=next==='dialog'?previewSurface.current:next==='hover'?hoverSurface.current:stageSurface.current
+      if(!surface || el.parentElement===surface)return
+      if(next!=='hover'){
+        snapshot?.remove()
+        snapshot=undefined
+      }else if(visible&&el.parentElement===stageSurface.current&&el.width&&el.height){
+        try{
+          engine.render(pos.current,0)
+          const still=document.createElement('canvas')
+          const ratio=Math.min(1,640/Math.max(el.width,el.height))
+          still.width=Math.max(1,Math.round(el.width*ratio))
+          still.height=Math.max(1,Math.round(el.height*ratio))
+          const ctx=still.getContext('2d')
+          if(ctx){
+            ctx.drawImage(el,0,0,still.width,still.height)
+            still.setAttribute('aria-hidden','true')
+            still.className='vs-stage-still'
+            stageSurface.current?.appendChild(still)
+            snapshot=still
+          }
+        }catch{/* 小窗仍能尝试播放，舞台可暂时只显示背景。 */}
+      }
+      surface.appendChild(el)
+      lastPreviewWarning=''
+      el.setAttribute('aria-label',next==='stage'?'实时特效预览':'单体动态预览')
+      resize()
+    }
     const tick=(now:number)=>{
       raf=0
       const s=state.current
       const dt=last===0?0:Math.min(.08,(now-last)/1000)
       last=now
+      if(previewLife.current>0){
+        dirty.current=false
+        previewPos.current=(previewPos.current+dt*.8)%(previewLife.current+.2)
+        try {
+          const m=engine.render(previewPos.current,s.fixed?0:dt)
+          if(m.warning!==lastPreviewWarning){
+            lastPreviewWarning=m.warning
+            setPreviewWarning(m.warning)
+          }
+        }catch(err){setError('绘制失败 · '+String(err));return}
+        schedule()
+        return
+      }
       if(!document.hidden && (dirty.current||s.playing)){
         const changed=dirty.current
         dirty.current=false
@@ -170,10 +278,8 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
           if(s.loop)pos.current%=s.total
           else {pos.current=s.total;setPlaying(false)}
         }
-        const t=pos.current=Math.min(pos.current,s.total)
-        if(scrub.current)scrub.current.value=String(t)
-        if(display.current)display.current.value=t.toFixed(2)+' / '+s.total.toFixed(2)+' s'
-        if(needle.current)needle.current.style.left=t/s.total*100+'%'
+        syncTimeline()
+        const t=pos.current
         try {
           const m=engine.render(t,s.fixed||!s.playing?0:dt)
           if(changed||now-lastStat>160||t===s.total){
@@ -191,14 +297,18 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     resize()
     return ()=>{
       wake.current=()=>{}
+      moveCanvas.current=()=>{}
       document.removeEventListener('visibilitychange',visibility)
-      cancelAnimationFrame(raf);ro.disconnect();engine.dispose();renderer.current=null
+      cancelAnimationFrame(raf);ro.disconnect();engine.dispose();el.remove();snapshot?.remove();renderer.current=null
     }
   },[])
   useEffect(()=>{
-    renderer.current?.configure(plan,zoom,noise)
+    previewLife.current=previewPlan&&activePreview?activePreview.life:0
+    moveCanvas.current(!previewLife.current?'stage':previewTrack?'dialog':'hover')
+    renderer.current?.configure(previewPlan??plan,previewPlan?1:zoom,!previewPlan&&noise)
     invalidate()
-  },[plan,zoom,noise])
+  },[plan,zoom,noise,previewPlan,previewTrack,activePreview])
+  useLayoutEffect(syncTimeline,[total,axis,liveGroup])
   useEffect(()=>{invalidate()},[playing,total,tab])
   function edit(next:Project,key=''){
     const time=performance.now()
@@ -234,6 +344,63 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     setRid(t.id);setSource(false);setNoise(false)
     if(!playing || pos.current<t.start || pos.current>=t.start+t.life)seek(t.start+t.life*.34)
   }
+  function scrubAt(e:DragEvent<HTMLDivElement>){
+    const {left,width}=e.currentTarget.getBoundingClientRect()
+    if(width>0)pauseAndSeek((e.clientX-left)/width*axis)
+  }
+  function beginTiming(e:DragEvent<HTMLButtonElement>,t:Track,mode:TimingMode){
+    if(e.button!==0||!e.isPrimary||timingDrag.current||scrubPointer.current!==null)return
+    const target=e.currentTarget
+    const width=target.closest('.vs-track-lane')?.getBoundingClientRect().width??0
+    if(width<=0)return
+    target.setPointerCapture(e.pointerId)
+    timingDrag.current={pointer:e.pointerId,target,project:p,group,track:t,mode,x:e.clientX,y:e.clientY,
+      secondsPerPixel:axis/width,axis,playing,moving:false,timing:t}
+  }
+  function previewTiming(e:DragEvent<HTMLButtonElement>){
+    const d=timingDrag.current
+    if(!d||d.pointer!==e.pointerId||d.project!==p||d.group!==group)return
+    const dx=e.clientX-d.x
+    if(!d.moving){
+      if(Math.abs(dx)<4 || Math.abs(dx)<=Math.abs(e.clientY-d.y))return
+      d.moving=true
+      setRid(d.track.id);setSource(false);setNoise(false)
+      state.current.playing=false;setPlaying(false)
+    }
+    const timing=shiftTiming(d.track,d.mode,dx*d.secondsPerPixel)
+    if(!sameTiming(d.timing,timing)||!timingDraft){
+      d.timing=timing
+      setTimingDraft({id:d.track.id,timing,axis:d.axis})
+      invalidate()
+    }
+  }
+  function endTiming(pointer:number,cancel:boolean){
+    const d=timingDrag.current
+    if(!d||d.pointer!==pointer)return
+    timingDrag.current=null
+    if(d.target.hasPointerCapture(pointer))d.target.releasePointerCapture(pointer)
+    if(d.moving)setTimingDraft(null)
+    if(d.project!==p||d.group!==group)return
+    if(cancel){
+      if(d.moving){
+        state.current.playing=d.playing;setPlaying(d.playing);invalidate()
+      }
+    }else if(!d.moving){
+      select(d.track)
+    }else if(!sameTiming(d.track,d.timing)){
+      changeRow(d.timing,d.track)
+    }
+  }
+  function timingKeys(e:KeyEvent<HTMLButtonElement>,t:Track,mode:TimingMode){
+    const dir=e.key==='ArrowLeft'?-1:e.key==='ArrowRight'?1:0
+    if(!dir||timingDrag.current||e.altKey||e.ctrlKey||e.metaKey)return
+    e.preventDefault()
+    const next=shiftTiming(t,mode,dir*(e.shiftKey ? .1 : .01))
+    if(sameTiming(next,t))return
+    setRid(t.id);setSource(false);setNoise(false)
+    state.current.playing=false;setPlaying(false)
+    changeRow(next,t,mode)
+  }
   function choose(g:Group){
     setGid(g.id);setRid(g.tracks[0]?.id);setSource(false);setSingle(false);setNoise(false)
     pos.current=duration(g)*.29;invalidate()
@@ -259,10 +426,37 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
       tracks:copy?group.tracks.map(t=>({...t,id:uid()})):[]}
     edit({...p,groups:[...p.groups,g]});choose(g)
   }
-  function add(u:Unit,duplicate=false) {
-    if(group.tracks.length>=128)return tell('当前组已满，请新建特效组')
+  function makePreviewTrack(u:Unit){
     const overrides=u.kind==='sheet'&&!u.look.texture&&textures[0]?{texture:textures[0].id}:{}
-    const t=duplicate?{...row,id:uid(),start:Math.min(10,row.start+.08)}:track(u.id,0,1,{overrides})
+    return track(u.id,0,1,{overrides})
+  }
+  function hoverUnit(e:DragEvent<HTMLButtonElement>,u:Unit){
+    if(e.pointerType!=='mouse'||e.buttons||document.querySelector('.vs dialog[open]'))return
+    const card=e.currentTarget
+    window.clearTimeout(hoverTimer.current)
+    hoverTimer.current=window.setTimeout(()=>{
+      if(!card.matches(':hover')||document.hidden||document.querySelector('.vs dialog[open]'))return
+      const rect=card.getBoundingClientRect()
+      const width=Math.min(216,window.innerWidth-16)
+      const left=clamp(rect.right+10,8,window.innerWidth-width-8)
+      const top=clamp(rect.top,8,Math.max(8,window.innerHeight-176))
+      previewPos.current=0
+      setPreviewWarning('')
+      setHoverPreview({track:makePreviewTrack(u),left,top,width})
+    },160)
+  }
+  function openUnitPreview(u:Unit) {
+    const dialog=previewDialog.current
+    if(!dialog || dialog.open)return
+    closeHover()
+    setPreviewTrack(makePreviewTrack(u))
+    setPreviewWarning('')
+    previewPos.current=0
+    dialog.showModal()
+    cancelPreviewButton.current?.focus()
+  }
+  function add(t:Track) {
+    if(group.tracks.length>=128)return tell('当前组已满，请新建特效组')
     change({...group,tracks:[...group.tracks,t]})
     setRid(t.id);setSource(false);setNoise(false)
     pos.current=t.start+t.life*.34
@@ -306,13 +500,24 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
       tell('已添加 '+loaded.length+' 帧 FTX'+(bind?'，已绑定首帧':'，请在纹理列表中选择'))
     }catch(err){tell('FTX 导入失败 · '+String(err))}
   }
-  const toggle=()=>{if(pos.current>=total)seek(0);setPlaying(v=>!v)}
+  const toggle=()=>{if(timingDrag.current?.moving)return;if(pos.current>=total)seek(0);setPlaying(v=>!v)}
   useEffect(()=>{
     const key=(e:KeyboardEvent)=>{
       if(document.querySelector('.vs dialog[open]'))return
-      if((e.target as HTMLElement)?.closest('input,select,button,textarea'))return
+      const target=e.target as HTMLElement|null
+      if(e.key==='Escape'&&hoverPreview){e.preventDefault();closeHover();return}
+      if(e.key==='Escape'&&timingDrag.current){
+        e.preventDefault();endTiming(timingDrag.current.pointer,true);return
+      }
+      const control=target?.closest('input,select,button,textarea')
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&(!control||target?.closest('.vs-tracks'))){
+        e.preventDefault()
+        if(timingDrag.current)endTiming(timingDrag.current.pointer,true)
+        else undo(e.shiftKey)
+        return
+      }
+      if(control)return
       if(e.code==='Space'){e.preventDefault();toggle()}
-      if(e.ctrlKey && e.key.toLowerCase()==='z'){e.preventDefault();undo(e.shiftKey)}
     }
     window.addEventListener('keydown',key)
     return ()=>window.removeEventListener('keydown',key)
@@ -339,8 +544,36 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
       <p>将当前 {p.units.length} 个单体、{p.groups.length} 个特效组替换为内置示例并自动保存。保留 FTX 文件和绘画图层。离开工作台前可撤销。</p>
       <button onClick={()=>resetDialog.current?.close()}>取消</button>
     </dialog>
+    <dialog className="vs-unit-preview" ref={previewDialog} aria-labelledby="vs-unit-preview-title"
+      onClose={e=>{if(!e.currentTarget.open)setPreviewTrack(null)}}>
+      <header className="vs-preview-header">
+        <div><p>单体预览 · {lite?'手机档':'完整档'}</p><h3 id="vs-unit-preview-title">{previewUnit?.name}</h3></div>
+        <button type="button" aria-label="关闭单体预览" onClick={()=>previewDialog.current?.close()}>×</button>
+      </header>
+      <div className={'vs-preview-stage vs-stage'+(light?' vs-light':'')}>
+        <div className="vs-canvas-surface" ref={previewSurface}/>
+        {(error||previewIssue||previewWarning)&&<div className="vs-warning" role="status">
+          {error||(previewIssue&&describe(previewIssue,lite))||previewWarning}
+        </div>}
+      </div>
+      <p className="vs-preview-target">加入到「{group.name}」</p>
+      {group.tracks.length>=128&&<p className="vs-note">当前组的轨道已满。</p>}
+      {previewGroupIssue&&<p className="vs-note">加入后，{lite?'手机档':'完整档'}会跳过这条轨道。{describe(previewGroupIssue,lite)}</p>}
+      <footer className="vs-preview-actions">
+        <button type="button" onClick={()=>{previewPos.current=0;invalidate()}} disabled={!previewPlan||!!previewIssue||!!error}>重播</button>
+        <span className="vs-spacer"/>
+        <button ref={cancelPreviewButton} type="button" onClick={()=>previewDialog.current?.close()}>取消</button>
+        <button className="vs-primary" type="button" disabled={!previewUnit||group.tracks.length>=128}
+          onClick={()=>{
+            if(!previewDialog.current?.open||!previewTrack||!previewUnit)return
+            previewDialog.current.close()
+            setPreviewTrack(null)
+            add(previewTrack)
+          }}>加入当前组</button>
+      </footer>
+    </dialog>
     <nav className="vs-nav">{[['library','单体库'],['stage','预览'],['inspect','属性']].map(([id,name])=><button key={id} className={tab===id?'on':''} onClick={()=>setTab(id)}>{name}</button>)}</nav>
-    <aside className="vs-library">
+    <aside className="vs-library" onScroll={closeHover}>
       <h3>特效组 <small>{p.groups.length}</small><span className="vs-spacer"/><button title="新建特效组" onClick={()=>makeGroup()}>＋</button></h3>
       <div className="vs-groups">
         {p.groups.map(g=><button key={g.id} className={g===group?'on':''} onClick={()=>{choose(g);setTab('stage')}}>
@@ -353,14 +586,23 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
           edit({...p,groups});choose(groups[0])
         }}>删除组</button></div>
       <h3>单体库 <small>{p.units.length}</small></h3>
-      <p>点击加入当前组，可重复添加</p>
-      {p.units.map(u=><div key={u.id} className="vs-unit-row"><button className="vs-unit" title={KINDS[u.kind][3]} onClick={()=>add(u)}>
-        <Glyph kind={u.kind} color={u.look.color}/><span>{u.name}<small>{refs(u.id)} 处引用</small></span><b>＋</b></button>
+      <p>悬停快速预览，点击后可确认加入</p>
+      {p.units.map(u=><div key={u.id} className="vs-unit-row"><button className="vs-unit" aria-haspopup="dialog"
+        onPointerEnter={e=>hoverUnit(e,u)} onPointerLeave={closeHover} onClick={()=>openUnitPreview(u)}>
+        <Glyph kind={u.kind} color={u.look.color}/><span>{u.name}<small>{refs(u.id)} 处引用</small></span><b aria-hidden="true">▶</b></button>
         {refs(u.id)===0&&u.id!==u.kind&&<button title="移除闲置单体" onClick={()=>edit({...p,units:p.units.filter(x=>x!==u)})}>×</button>}</div>)}
     </aside>
+    <div className={'vs-hover-preview vs-stage'+(light?' vs-light':'')} hidden={!hoverPreview||!!previewTrack||!previewUnit}
+      style={hoverPreview?{left:hoverPreview.left,top:hoverPreview.top,width:hoverPreview.width}:undefined} aria-hidden="true">
+      <div className="vs-canvas-surface" ref={hoverSurface}/>
+      <div className="vs-hover-title">{previewUnit?.name}</div>
+      {(error||previewIssue||previewWarning)&&<div className="vs-hover-warning">
+        {error||(previewIssue&&describe(previewIssue,lite))||previewWarning}
+      </div>}
+    </div>
     <main className="vs-center">
       <section className={'vs-stage'+(light?' vs-light':'')}>
-        <canvas ref={canvas} aria-label="实时特效预览"/>
+        <div className="vs-canvas-surface" ref={stageSurface}/>
         <div className="vs-stage-top"><span className="vs-live">●</span><input aria-label="特效组名称" value={group.name} maxLength={56} onChange={e=>change({...group,name:e.target.value},group.id+'groupname')} onBlur={()=>{if(!group.name.trim())change({...group,name:'未命名组'})}}/>
           <span className="vs-spacer"/><button className={light?'on':''} onClick={()=>setLight(!light)}>{light?'浅色':'深色'}</button>
           <button className={lite?'on':''} onClick={()=>setLite(!lite)}>{lite?'手机档':'完整档'}</button>
@@ -390,25 +632,67 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
           <output ref={display}/><span className="vs-spacer"/>
           <button title="上移" onClick={()=>move(-1)} disabled={!row||row===group.tracks[0]}>↑</button>
           <button title="下移" onClick={()=>move(1)} disabled={!row||row===group.tracks[group.tracks.length-1]}>↓</button>
-          <button disabled={!unit} onClick={()=>unit&&add(unit,true)}>复制</button>
+          <button disabled={!row} onClick={()=>row&&add({...row,id:uid(),start:Math.min(10,row.start+.08)})}>复制</button>
           <button disabled={!row} onClick={()=>{change({...group,tracks:group.tracks.filter(t=>t!==row)});setSource(false);setSingle(false)}}>移除</button>
         </div>
-        <div className="vs-tracks">
-          <div className="vs-ruler"><small>轨道　{group.tracks.length}</small><div>
-            {[0,.25,.5,.75,1].map(i=><small key={i}>{(i*total).toFixed(2)}</small>)}
-            <input ref={scrub} type="range" min="0" step=".001" max={total} aria-label="播放头" onInput={e=>{setPlaying(false);seek(+e.currentTarget.value)}}/>
+        <div className="vs-tracks" ref={timeline}>
+          <div className="vs-ruler"><small>轨道　{group.tracks.length}</small><div className="vs-scrub" title="点击或拖动播放头定位"
+            onPointerDown={e=>{
+              if(e.button!==0||!e.isPrimary||scrubPointer.current!==null||timingDrag.current)return
+              e.preventDefault()
+              scrubPointer.current=e.pointerId
+              e.currentTarget.setPointerCapture(e.pointerId)
+              scrub.current?.focus({preventScroll:true})
+              scrubAt(e)
+            }}
+            onPointerMove={e=>{if(scrubPointer.current===e.pointerId)scrubAt(e)}}
+            onPointerUp={e=>{if(scrubPointer.current===e.pointerId)scrubAt(e)}}
+            onLostPointerCapture={e=>{if(scrubPointer.current===e.pointerId)scrubPointer.current=null}}>
+            <div className="vs-ruler-line"><i style={{width:Math.min(100,total/axis*100)+'%'}}/></div>
+            {[0,.25,.5,.75,1].map(i=><small key={i} style={{left:i*100+'%'}}>{(i*axis).toFixed(2)}</small>)}
+            <i className="vs-playhead" aria-hidden="true"/>
+            <input ref={scrub} type="range" min="0" step=".001" max={seekLimit} aria-label="播放头"
+              onInput={e=>{
+                if(timingDrag.current?.moving)syncTimeline()
+                else pauseAndSeek(+e.currentTarget.value)
+              }}
+              onKeyDown={e=>{
+                const dir=e.key==='ArrowLeft'||e.key==='ArrowDown'?-1:e.key==='ArrowRight'||e.key==='ArrowUp'?1:0
+                if(dir&&!e.altKey&&!e.ctrlKey&&!e.metaKey){
+                  e.preventDefault()
+                  if(!timingDrag.current?.moving)pauseAndSeek(pos.current+dir*(e.shiftKey ? .1 : .01))
+                }
+              }}/>
           </div></div>
           <div className="vs-track-list">
-            {group.tracks.map(t=>{
-              const data=resolve(p,t)
+            {liveGroup.tracks.map((live,i)=>{
+              const t=group.tracks[i]
+              const name=findUnit(p,t).name
+              const color=resolve(p,t).look.color
               const excluded=skipped.get(t.id)
+              const grip=(mode:TimingMode)=>({
+                onPointerDown:(e:DragEvent<HTMLButtonElement>)=>beginTiming(e,t,mode),
+                onPointerMove:previewTiming,
+                onPointerUp:(e:DragEvent<HTMLButtonElement>)=>{
+                  if(e.pointerId!==timingDrag.current?.pointer)return
+                  previewTiming(e);endTiming(e.pointerId,false)
+                },
+                onPointerCancel:(e:DragEvent<HTMLButtonElement>)=>endTiming(e.pointerId,true),
+                onLostPointerCapture:(e:DragEvent<HTMLButtonElement>)=>endTiming(e.pointerId,true),
+                onClick:(e:{detail:number})=>{if(e.detail===0)select(t)},
+                onKeyDown:(e:KeyEvent<HTMLButtonElement>)=>timingKeys(e,t,mode),
+              })
               return <div key={t.id} title={excluded?describe(excluded,lite):undefined} className={'vs-track'+(t===row?' selected':'')+(t.muted?' muted':'')+(excluded?' excluded':'')}>
                 <div><button title={t.muted?'显示轨道':'隐藏轨道'} onClick={()=>changeRow({muted:!t.muted},t)}>{t.muted?'○':'◉'}</button>
-                <button onClick={()=>select(t)}>{excluded?'⚠ ':''}{findUnit(p,t).name}</button></div>
-                <div><button aria-label={'选择 '+findUnit(p,t).name} onClick={()=>select(t)} style={{color:data.look.color,left:t.start/total*100+'%',width:t.life/total*100+'%'}}>{t.life.toFixed(2)}s</button></div>
+                <button onClick={()=>select(t)}>{excluded?'⚠ ':''}{name}</button></div>
+                <div className="vs-track-lane"><div className="vs-clip" style={{color,right:`min(${(1-(live.start+live.life)/axis)*100}%, calc(100% - 36px))`,width:`max(36px, ${live.life/axis*100}%)`}}>
+                  <button className="vs-clip-start" aria-label={name+' 起点'} title={`拖动起点，保留结束时间 · ${live.start.toFixed(2)} s`} {...grip('trim-start')}/>
+                  <button className="vs-clip-body" aria-label={'移动 '+name} title="拖动整段特效" {...grip('move')}>{live.life.toFixed(2)}s</button>
+                  <button className="vs-clip-end" aria-label={name+' 结束时间'} title={`拖动终点，保留开始时间 · ${(live.start+live.life).toFixed(2)} s`} {...grip('trim-end')}/>
+                </div></div>
               </div>
             })}
-            <div className="vs-needle"><i ref={needle}/></div>
+            <div className="vs-needle" aria-hidden="true"><i/></div>
           </div>
         </div>
       </footer>
@@ -470,8 +754,8 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
         {!masks.length&&<p>绘画页刷新区域后可用图层裁剪</p>}
         {!source&&<>
           <h4>时序与位置</h4>
-          <Slider label="起点" unit="s" max={10} on={start=>changeRow({start},row,'start')} value={row.start}/>
-          <Slider label="寿命" unit="s" min={.05} max={Math.max(3,row.life)} value={row.life} on={life=>changeRow({life},row,'life')}/>
+          <Slider label="起点" unit="s" max={10} on={start=>changeRow({start},row,'start')} value={liveRow.start}/>
+          <Slider label="寿命" unit="s" min={.05} max={Math.max(3,liveRow.life)} value={liveRow.life} on={life=>changeRow({life},row,'life')}/>
           <Slider label="缩放" min={.05} max={3} value={row.scale} on={scale=>changeRow({scale},row,'scale')}/>
           <Slider label="角度" unit="°" min={-360} max={360} step={1} value={row.angle} on={angle=>changeRow({angle},row,'angle')}/>
           <Slider label="横向" min={-2} max={2} value={row.x} on={x=>changeRow({x},row,'x')}/>

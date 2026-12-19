@@ -52,7 +52,9 @@ for (let s = 0; s < n; s++) {
       const o: any = d.observation ?? {};
       const hr = w.body.dofByName('hip_r', 2); const kr = w.body.dofByName('knee_r', 2);
       const fl = pos('foot_l'); const fr = pos('foot_r');
-      console.log(`SW t=${w.clock.toFixed(2)} ph=${d.phase} swU=${d.swingU} load=${d.loadShareSwing} rel=${d.swingReleased}/${d.swingReleasedLatch}/${d.swingReleaseHold} fz=${d.fz?.l}/${d.fz?.r} FL=(${fl.x.toFixed(2)},${fl.z.toFixed(2)}) FR=(${fr.x.toFixed(2)},${fr.z.toFixed(2)}) hipR=${hr>=0?w.body.dofs[hr]!.angle.toFixed(2):'-'} kneeR=${kr>=0?w.body.dofs[kr]!.angle.toFixed(2):'-'} dec=${d.decision}`);
+      const lt: any = (globalThis as any).__SQC_WALK_LANDING?.target ?? null;
+      const c = new Float64Array(3); w.body.com(c);
+      console.log(`SW t=${w.clock.toFixed(2)} ph=${d.phase} swU=${d.swingU} load=${d.loadShareSwing} rel=${d.swingReleased}/${d.swingReleasedLatch}/${d.swingReleaseHold} FL=(${fl.x.toFixed(2)},${fl.z.toFixed(2)}) FR=(${fr.x.toFixed(2)},${fr.z.toFixed(2)}) tgt=${lt?`(${lt.x.toFixed(2)},${lt.z.toFixed(2)})`:'-'} com=(${c[0]!.toFixed(2)},${c[2]!.toFixed(2)}) hipR=${hr>=0?w.body.dofs[hr]!.angle.toFixed(2):'-'} kneeR=${kr>=0?w.body.dofs[kr]!.angle.toFixed(2):'-'} dec=${d.decision}`);
     }
   }
   if (process.env.TRACE_TRANSFER === '1' && d.phase === 'transfer') {

@@ -11,7 +11,7 @@ const omega = Math.sqrt(9.81);
 function foot(z: number): FootObservation {
   return {
     x: 0, y: 0.07, z, vx: 0, vy: 0, vz: 0, contact: true, flat: true,
-    grip: 'stable', fz: 350, slipSpeed: 0, footTilt: 0, rotationRate: 0, contactConfidence: 1, cwcMargin: 1,
+    grip: 'stable', fz: 350, copX: 0, copZ: z, copValid: true, slipSpeed: 0, footTilt: 0, rotationRate: 0, contactConfidence: 1, cwcMargin: 1,
     supportMinX: -0.08, supportMaxX: 0.08, supportMinZ: z - 0.04, supportMaxZ: z + 0.04,
   };
 }

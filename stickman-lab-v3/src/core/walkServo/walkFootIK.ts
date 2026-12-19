@@ -23,9 +23,18 @@ export function swingLegIK(dx: number, hipToFootY: number): { hip: number; knee:
   const delta = Math.acos(cosDelta);
   const beta = Math.atan2(dx, yd);
   const gamma = Math.atan2(L2 * Math.sin(delta), L1 + L2 * Math.cos(delta));
-  const hip = clamp(beta + gamma, -0.3, 1.35);
+  const hip = clamp(beta + gamma, -0.3, 1.0);
   const knee = -clamp(delta, 0.06, 1.65);
   const shin = hip + knee;
   return { hip, knee, shin };
 }
 
+
+export function validateTerminalKneeExtension(
+  hipAdd: number, kneeAdd: number, maxFlex: number,
+): { hipAdd: number; kneeAdd: number; footFlat: number } {
+  const limit = Math.max(0.02, maxFlex);
+  const flex = clamp(-kneeAdd, 0.02, limit);
+  const knee = -flex;
+  return { hipAdd, kneeAdd: knee, footFlat: -(hipAdd + knee) };
+}

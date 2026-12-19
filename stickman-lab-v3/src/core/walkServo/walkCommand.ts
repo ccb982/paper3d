@@ -11,7 +11,8 @@ import { buildBalancePlan, computeResidual, normalizeInitialSpacing, predictHold
 import { decideWalkPhase, type WalkPhaseDecision, type TransferDecision, type WalkDecisionConfig, type WalkObservation } from './walkDecision';
 import { StandServoCommand } from '../standServo/standCommand';
 import { baseAngFor } from '../servo/baseTable';
-import { landingIK, swingLegIK } from './walkFootIK';
+import { landingIK, swingLegIK, validateTerminalKneeExtension } from './walkFootIK';
+import { phaseSettleStatus as settleStatus, resolveSwingRelease, resolveTrunkCommand } from './walkPhaseGuard';
 
 export type WalkPhase = 'idle' | 'prepare' | 'shift' | 'swing' | 'reach' | 'accept' | 'heelOff' | 'hold' | 'transfer';
 
@@ -471,27 +472,6 @@ export class WalkServoCommand implements LowerBodyCommand {
     }
   }
 
-  private phaseSettleStatus(obs: WalkObservation, phase: WalkPhase): { ok: boolean; reason: string } {
-    const both = obs.stanceFoot.contact && obs.swingFoot.contact;
-    const noSlip = !obs.slipStance && !obs.slipSwing;
-    const velOk = Math.abs(obs.comVX) <= 0.28 && Math.abs(obs.comVZ) <= 0.28;
-    const marginOk = obs.supportMarginX > -0.03 && obs.supportMarginZ > -0.03;
-    if (phase === 'accept') {
-      const loadOk = obs.stepKind !== 'steady' || obs.loadShareSwing >= Math.abs(num('SQC_WALK_SETTLE_LOAD_FRAC', 0.40));
-      const ok = both && noSlip && obs.swingFoot.flat && velOk && marginOk && loadOk;
-      return { ok, reason: !both ? 'no-both-contact' : !noSlip ? 'slip' : !obs.swingFoot.flat ? 'not-flat' : !velOk ? 'com-vel' : !marginOk ? 'support-margin' : !loadOk ? 'load-share' : 'ok' };
-    }
-    if (phase === 'heelOff' || phase === 'transfer') {
-      const ok = both && noSlip && velOk && marginOk;
-      return { ok, reason: !both ? 'no-both-contact' : !noSlip ? 'slip' : !velOk ? 'com-vel' : !marginOk ? 'support-margin' : 'ok' };
-    }
-    if (phase === 'hold') {
-      const ok = both && noSlip;
-      return { ok, reason: !both ? 'no-both-contact' : !noSlip ? 'slip' : 'ok' };
-    }
-    return { ok: true, reason: 'ok' };
-  }
-
   // Finish all writers using the same observation. The next control tick is
   // the first to observe the new phase, leg roles and prediction window.
   private commitPhase(pd: WalkPhaseDecision, obs: WalkObservation, w: World, st0?: Stage0State): void {
@@ -638,25 +618,45 @@ export class WalkServoCommand implements LowerBodyCommand {
       const x = f?.footX ?? 0, y = f?.footY ?? 0, z = f?.footZ ?? 0;
       const prev = this.prevFeetPos?.[side];
       const invDt = prev ? 1 / Math.max(1e-4, dt) : 0;
-      const ff = f as (typeof f & { slipSpeed?: number; footTilt?: number; footRotationRate?: number; contactConfidence?: number; cwcMargin?: number; state?: string });
+      const ff = f as (typeof f & { slipSpeed?: number; footTilt?: number; footRotationRate?: number; contactConfidence?: number; cwcMargin?: number; state?: string; gripState?: string });
+      const contact = !!f?.contact && f?.state !== 'airborne';
+      const fz = Number(f?.fz ?? 0);
+      const grip = String(f?.gripState ?? '-');
+      const slipSpeed = Number(ff?.slipSpeed ?? 0);
+      const contactConfidence = Number(ff?.contactConfidence ?? 1);
+      const cwcMargin = Number(ff?.cwcMargin ?? 0);
+      const slip = grip === 'slipping' || grip === 'lost' || grip === 'rocking' || String(f?.state ?? '') === 'slipping' || slipSpeed > Math.abs(num('SQC_WALK_SLIP_SPEED', 0.10));
+      const loadBearing = contact && fz > Math.max(1, 0.005 * 9.81 * 70);
+      const trust = !contact || slip || !loadBearing ? 0.35 : Math.max(0.45, Math.min(1, contactConfidence));
+      const rawMinX = Number((f as { supportMinX?: number } | undefined)?.supportMinX ?? x - 0.06);
+      const rawMaxX = Number((f as { supportMaxX?: number } | undefined)?.supportMaxX ?? x + 0.06);
+      const rawMinZ = Number((f as { supportMinZ?: number } | undefined)?.supportMinZ ?? z - 0.04);
+      const rawMaxZ = Number((f as { supportMaxZ?: number } | undefined)?.supportMaxZ ?? z + 0.04);
+      const cx = contact && f && (f as { copValid?: boolean }).copValid ? Number((f as { copX?: number }).copX ?? x) : x;
+      const cz = contact && f && (f as { copValid?: boolean }).copValid ? Number((f as { copZ?: number }).copZ ?? z) : z;
+      const supportMinX = cx + (rawMinX - cx) * trust;
+      const supportMaxX = cx + (rawMaxX - cx) * trust;
+      const supportMinZ = cz + (rawMinZ - cz) * trust;
+      const supportMaxZ = cz + (rawMaxZ - cz) * trust;
+      void cwcMargin;
       return {
         x, y, z,
         vx: prev ? (x - prev[0]) * invDt : 0,
         vy: prev ? (y - prev[1]) * invDt : 0,
         vz: prev ? (z - prev[2]) * invDt : 0,
-        contact: !!f?.contact && f?.state !== 'airborne',
+        contact,
         flat: !!f?.flat,
-        grip: String(f?.gripState ?? '-'),
-        fz: Number(f?.fz ?? 0),
-        slipSpeed: Number(ff?.slipSpeed ?? 0),
+        grip: String(grip),
+        fz,
+        copX: Number((f as { copX?: number } | undefined)?.copX ?? x),
+        copZ: Number((f as { copZ?: number } | undefined)?.copZ ?? z),
+        copValid: !!(f as { copValid?: boolean } | undefined)?.copValid,
+        slipSpeed,
         footTilt: Number(ff?.footTilt ?? 0),
         rotationRate: Number(ff?.footRotationRate ?? 0),
-        contactConfidence: Number(ff?.contactConfidence ?? 1),
-        cwcMargin: Number(ff?.cwcMargin ?? 0),
-        supportMinX: Number((f as { supportMinX?: number } | undefined)?.supportMinX ?? x - 0.06),
-        supportMaxX: Number((f as { supportMaxX?: number } | undefined)?.supportMaxX ?? x + 0.06),
-        supportMinZ: Number((f as { supportMinZ?: number } | undefined)?.supportMinZ ?? z - 0.04),
-        supportMaxZ: Number((f as { supportMaxZ?: number } | undefined)?.supportMaxZ ?? z + 0.04),
+        contactConfidence,
+        cwcMargin,
+        supportMinX, supportMaxX, supportMinZ, supportMaxZ,
       };
     };
     let trunkRoll = 0;
@@ -903,22 +903,17 @@ export class WalkServoCommand implements LowerBodyCommand {
     const afterLanding = this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'hold';
     const inTransfer = this.phase === 'transfer';
     const inDouble = afterLanding || inTransfer;
-    if ((this.phase === 'swing' || this.phase === 'reach') && st0 && swingFoot) {
-      const load = obs.loadShareSwing;
-      const low = Math.abs(num('SQC_WALK_SWING_RELEASE_LOAD', 0.15));
-      const high = Math.abs(num('SQC_WALK_SWING_REENGAGE_LOAD', 0.40));
-      const graceT = this.phase === 'swing' ? Math.abs(num('SQC_WALK_SWING_LOAD_GRACE', 0.15)) : 0;
-      if (!this.swingReleasedLatch && load <= low) {
-        this.swingReleasedLatch = true;
-      } else if (this.swingReleasedLatch && this.phaseT > graceT && load >= high) {
-        this.swingReleasedLatch = false;
-        this.swingReleaseHold = true;
-      }
-    } else {
-      this.swingReleasedLatch = false;
-      this.swingReleaseHold = false;
-    }
-    const swingReleased = this.swingReleasedLatch && ((this.phase === 'swing' && this.swingU > 0.02) || this.phase === 'reach');
+    const swingRel = resolveSwingRelease({
+      phase: this.phase as WalkObservation['phase'],
+      phaseT: this.phaseT, swingU: this.swingU, loadShareSwing: obs.loadShareSwing,
+      latch: this.swingReleasedLatch,
+      lowLoad: Math.abs(num('SQC_WALK_SWING_RELEASE_LOAD', 0.15)),
+      highLoad: Math.abs(num('SQC_WALK_SWING_REENGAGE_LOAD', 0.40)),
+      graceT: Math.abs(num('SQC_WALK_SWING_LOAD_GRACE', 0.15)),
+    });
+    this.swingReleasedLatch = swingRel.latch;
+    this.swingReleaseHold = swingRel.releaseHold;
+    const swingReleased = swingRel.released;
     if (st0) {
       let copX: number | undefined;
       let copZ: number | undefined;
@@ -1129,6 +1124,10 @@ export class WalkServoCommand implements LowerBodyCommand {
           pose = { ...pose, hipAdd: pose.hipAdd + corr };
         }
       }
+      if (this.stepCount > 0 && this.phase === 'reach') {
+        const maxFlex = Math.abs(num('SQC_WALK_TERMINAL_KNEE_FLEX', 0.28));
+        if (maxFlex > 0) pose = validateTerminalKneeExtension(pose.hipAdd, pose.kneeAdd, maxFlex);
+      }
       applyLegPose(swing, pose.hipAdd, pose.kneeAdd, pose.footFlat, true);
       if (!afterLanding && num('SQC_WALK_STANCE_KNEE', 1) !== 0) {
         const bendBase = Math.max(0, tgtNum('stanceKneeFlex', 0.22));
@@ -1157,25 +1156,30 @@ export class WalkServoCommand implements LowerBodyCommand {
     }
 
     const terminalUpperHandback = terminalHold;
-    const slipGuard = obs.stepKind === 'steady' && (obs.slipStance || obs.slipSwing)
-      && (this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'hold' || this.settlingPhase);
-    const prevS1 = this.lastStage1Info;
+    const trunkSel = resolveTrunkCommand({
+      phase: this.phase as WalkObservation['phase'],
+      stepKind: obs.stepKind,
+      settlingPhase: this.settlingPhase,
+      terminalHold,
+      slipStance: obs.slipStance,
+      slipSwing: obs.slipSwing,
+      balanceLean: this.balancePlan ? { sagittal: this.balancePlan.trunkLeanX, lateral: this.balancePlan.trunkLeanZ } : null,
+      decisionLean: { sagittal: tgtNum('leanForward', this.opt.leanAngle), lateral: tgtNum('leanLateral', 0) },
+      previousStage1: this.lastStage1Info,
+      copLimit: Math.abs(num('SQC_WALK_TRUNK_COP_LIMIT', 0.035)),
+      faultScale: clamp(Math.abs(num('SQC_WALK_TRUNK_FAULT_SCALE', 0.6)), 0, 1),
+    });
+    const slipGuard = trunkSel.slipGuard;
+    const plannedLeanF = trunkSel.plannedSagittal;
+    const plannedLeanL = trunkSel.plannedLateral;
+    const trunkSource = trunkSel.source;
+    const leanAngle = trunkSel.selectedSagittal;
+    const leanLateral = trunkSel.selectedLateral;
+    const trunkSupportFault = trunkSel.supportFault;
+    const trunkSupportScale = trunkSel.supportScale;
+    const trunkContactFault = trunkSel.supportFaultReason === 'contact';
     const trunkCopLimit = Math.abs(num('SQC_WALK_TRUNK_COP_LIMIT', 0.035));
-    const trunkContactFault = !!prevS1 && ((prevS1.activeL && !prevS1.contactOkL) || (prevS1.activeR && !prevS1.contactOkR));
-    const trunkSupportFault = !!prevS1 && (trunkContactFault || !prevS1.loadFeasible || prevS1.copResidual > trunkCopLimit);
-    const trunkSupportScale = trunkSupportFault
-      ? clamp(Math.abs(num('SQC_WALK_TRUNK_FAULT_SCALE', 0.6)), 0, 1)
-      : 1;
-    const trunkWantsBalance = obs.stepKind === 'steady' && !terminalUpperHandback && !!this.balancePlan
-      && (this.settlingPhase || this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'hold' || this.phase === 'transfer');
-    const transferRejected = this.phase === 'transfer' && trunkWantsBalance && trunkSupportFault;
-    const useBalancedTrunk = trunkWantsBalance && !transferRejected;
-    const plannedLeanF = useBalancedTrunk ? this.balancePlan!.trunkLeanX : tgtNum('leanForward', this.opt.leanAngle);
-    const plannedLeanL = useBalancedTrunk ? this.balancePlan!.trunkLeanZ : tgtNum('leanLateral', 0);
-    const trunkSource = terminalUpperHandback ? 'terminal-handback' : slipGuard ? 'slip-guard' : transferRejected ? 'transfer-rejected-support' : useBalancedTrunk ? 'balance-plan' : 'decision';
-    const trunkDrop = terminalUpperHandback || slipGuard;
-    const leanAngle = trunkDrop ? 0 : plannedLeanF * trunkSupportScale;
-    const leanLateral = trunkDrop ? 0 : plannedLeanL * trunkSupportScale;
+    const prevS1 = this.lastStage1Info;
     const wts: Array<[string, number]> = [['spine1', 0.4], ['spine2', 0.35], ['spine3', 0.25]];
     const steadyUpperLean = obs.stepKind === 'steady' && (this.phase === 'swing' || this.phase === 'reach');
     if (leanAngle !== 0) {
@@ -1294,7 +1298,7 @@ export class WalkServoCommand implements LowerBodyCommand {
       if (!steady) pd.advance = false;
     }
     if (pd.advance && (this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'transfer')) {
-      const quality = this.phaseSettleStatus(obs, this.phase);
+      const quality = settleStatus(obs, this.phase);
       if (!quality.ok) {
         pd.advance = false;
         pd.reason = 'settle:' + quality.reason;

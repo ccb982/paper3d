@@ -22,6 +22,7 @@ export interface TransferSnapshot {
   transferStartZ: number;
   originX: number;
   originZ: number;
+  loadShareSwing: number;
   stepCount: number;
   requireLat: boolean;
   comY: number;
@@ -81,6 +82,9 @@ export interface FootObservation {
   flat: boolean;
   grip: string;
   fz: number;
+  copX: number;
+  copZ: number;
+  copValid: boolean;
   slipSpeed: number;
   footTilt: number;
   rotationRate: number;
@@ -422,6 +426,7 @@ export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): Wa
     frontZ: obs.stanceFoot.z,
     stanceZ0: obs.stanceZ0,
     originX: obs.originX, originZ: obs.originZ,
+    loadShareSwing: obs.loadShareSwing,
     transferStartZ: obs.transferStartZ,
     stepCount: obs.stepCount,
     requireLat: c.requireLat,

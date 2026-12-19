@@ -185,7 +185,9 @@ export function predictLandingTrajectory(obs: WalkObservation, phase: 'swing' | 
   };
   const remain = phase === 'swing' ? Math.max(0.06, cfg.swingTime - opt.phaseT) + cfg.reachTime * 0.6 : Math.max(0.04, cfg.reachTime * (1 - opt.reachU));
   const horizonT = clamp(remain, 0.04, 0.9);
-  const lipm = sampleLIPM(obs, horizonT, opt.stanceX, opt.stanceZ);
+  const predCopX = obs.stanceFoot.copValid ? obs.stanceFoot.copX : opt.stanceX;
+  const predCopZ = obs.stanceFoot.copValid ? obs.stanceFoot.copZ : opt.stanceZ;
+  const lipm = sampleLIPM(obs, horizonT, predCopX, predCopZ);
   const end = lipm.end;
   const landMinX = Math.min(obs.stanceFoot.supportMinX, pred.x - 0.06);
   const landMaxX = Math.max(obs.stanceFoot.supportMaxX, pred.x + 0.06);
@@ -228,8 +230,11 @@ export function predictLandingTrajectory(obs: WalkObservation, phase: 'swing' | 
 }
 
 export function predictTransferTrajectory(obs: WalkObservation, horizonT: number): PhaseTrajectory {
-  const coPX = 0.5 * (obs.stanceFoot.x + obs.swingFoot.x);
-  const coPZ = 0.5 * (obs.stanceFoot.z + obs.swingFoot.z);
+  const totalFz = Math.max(1e-3, obs.stanceFoot.fz + obs.swingFoot.fz);
+  const sc = obs.stanceFoot.copValid ? obs.stanceFoot : { ...obs.stanceFoot, copX: obs.stanceFoot.x, copZ: obs.stanceFoot.z };
+  const wc = obs.swingFoot.copValid ? obs.swingFoot : { ...obs.swingFoot, copX: obs.swingFoot.x, copZ: obs.swingFoot.z };
+  const coPX = (sc.copX * obs.stanceFoot.fz + wc.copX * obs.swingFoot.fz) / totalFz;
+  const coPZ = (sc.copZ * obs.stanceFoot.fz + wc.copZ * obs.swingFoot.fz) / totalFz;
   const hT = clamp(horizonT, 0.08, 0.8);
   const lipm = sampleLIPM(obs, hT, coPX, coPZ);
   const end = lipm.end;
