@@ -4,6 +4,7 @@ import { StudioCloud } from '../cloud/StudioCloud'
 import { disposeStudioTextures, getStudioTextures, getStencilGeometry, retainStudioResources } from '../studioTextures'
 import { activeAt, particleCount, pixelRatio, segments, SPAN, type Plan } from '../budget'
 import { fragmentShader, vertexShader } from './studioShader'
+import { pixelsPerUnit } from '../transformMath'
 
 const kindId: Record<PresetId,number> = { ribbon:0, ring:1, spark:2, smoke:3, decal:4, sheet:5 }
 type Row = Resolved
@@ -77,11 +78,10 @@ export class PreviewRenderer {
     this.height=Math.max(1,Math.floor(h))
     const dpr=pixelRatio(this.width,this.height,this.zoom,devicePixelRatio||1,this.lite)
     this.gl.setDrawingBufferSize(this.width,this.height,dpr)
-    const aspect=this.width/this.height
-    const span=SPAN/this.zoom
-    this.camera.top=span*Math.max(1,1/aspect)
+    const px=pixelsPerUnit(this.width,this.height,SPAN/this.zoom)
+    this.camera.top=this.height/(2*px)
     this.camera.bottom=-this.camera.top
-    this.camera.right=span*Math.max(1,aspect)
+    this.camera.right=this.width/(2*px)
     this.camera.left=-this.camera.right
     this.camera.updateProjectionMatrix()
   }

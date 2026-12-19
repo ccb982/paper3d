@@ -43,6 +43,23 @@
 .vs-switch button{background:transparent;flex:1}
 .vs-overrides{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:9px}
 .vs .vs-overrides button{font-size:11px;padding:2px 6px;color:var(--teal);background:#1c363e}
+.vs-panels{margin-top:16px}
+.vs-reference-tools{margin-top:12px;color:var(--sub);font-size:11px}
+.vs-reference-tools summary{width:fit-content;padding:3px 4px;cursor:pointer}
+.vs .vs-panel-button{display:flex;width:100%;align-items:center;gap:8px;padding:12px 9px;margin-top:8px;border-color:#2a3a50;background:#1a2638;text-align:left}
+.vs-panel-button b{font-size:13px;font-weight:550}
+.vs-panel-button small{margin-left:auto;font:11px Consolas,monospace}
+.vs-panel-button svg{flex:none;color:var(--teal)}
+.vs-panel-button svg:last-of-type{color:var(--sub)}
+.vs .vs-panel-button[aria-expanded=true]{background:#1c363e;border-color:#356161;color:var(--teal);border-radius:6px 6px 0 0}
+.vs-panel-button[aria-expanded=true] svg:last-of-type{transform:rotate(180deg)}
+.vs-panel-body{padding:10px 8px 12px;background:#101824;border:1px solid #2a3a50;border-top:0;border-radius:0 0 6px 6px}
+.vs-subtools{display:flex;gap:3px;margin-bottom:9px}
+.vs .vs-subtools button{flex:1 0 auto;padding:5px 4px;font-size:12px}
+.vs .vs-subtools button.on{box-shadow:inset 0 0 0 1px #346461}
+.vs-panel-body .vs-slider{grid-template-columns:51px minmax(40px,1fr) 42px;gap:5px}
+.vs-panel-body>div>button:only-of-type{margin-top:7px}
+.vs .vs-return-stage,.vs .vs-transform-details{display:none}
 .vs-picker{display:flex;align-items:center;gap:7px;font:12px Consolas,monospace}
 .vs input[type=color]{width:30px;height:26px;border:0;background:none;cursor:pointer}
 .vs input[type=color]::-webkit-color-swatch{border:0;border-radius:4px}
@@ -65,6 +82,16 @@
 .vs-stage-top input:hover,.vs-stage-top input:focus{border-color:var(--line);background:#141c29}
 .vs-live{color:var(--teal);font-size:10px}
 .vs-stage button,.vs-stage select{background:#141e30cf;border-color:#2d3a4c}
+.vs-transform-layer{position:absolute;inset:0;user-select:none;touch-action:none}
+.vs .vs-transform-layer .vs-stage-move,.vs .vs-transform-layer .vs-stage-move:hover:not(:disabled){position:absolute;inset:0;width:100%;height:100%;padding:0;background:none;border:0;cursor:move;touch-action:none}
+.vs-stage-guide{position:absolute;border:1px dashed #78f5e8b3;box-shadow:0 0 0 1px #07172561;pointer-events:none}
+.vs-stage-guide i{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:15px;height:15px;background:linear-gradient(#affff7,#affff7) center / 100% 1px no-repeat,linear-gradient(#affff7,#affff7) center / 1px 100% no-repeat;filter:drop-shadow(0 1px 2px #000)}
+.vs .vs-transform-layer .vs-stage-scale{position:absolute;transform:translate(-50%,-50%);border-radius:7px;border:2px solid var(--teal);background:#163a43;color:#bafff7;font:18px/1 Arial;width:27px;height:27px;padding:0;box-shadow:0 2px 6px #05091590;cursor:nwse-resize;touch-action:none}
+.vs .vs-transform-layer .vs-stage-scale:hover:not(:disabled){background:#25666c}
+.vs-transform-tools{position:absolute;top:53px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:7px;padding:4px 5px 4px 11px;background:#0e192aec;color:#c3eae9;border:1px solid #365569;border-radius:8px;font-size:12px;white-space:nowrap}
+.vs .vs-transform-tools button{padding:3px 8px;color:var(--teal);background:#1c393e}
+.vs .vs-transform-layer[data-dragging] .vs-transform-tools{visibility:hidden}
+.vs .vs-transform-layer[data-dragging] .vs-stage-guide{border-color:var(--teal)}
 .vs-meter{top:auto;bottom:16px;color:#8fa6c1;font:12px Consolas,"Microsoft Yahei",monospace;right:auto}
 .vs-meter{display:grid;justify-items:start;gap:7px;bottom:12px}
 .vs .vs-limit{color:var(--teal);border:1px solid #2b555e;background:#122631ed;font-size:11px;padding:5px 9px}
@@ -179,6 +206,10 @@
   .vs-top button{padding:5px 8px}
   .vs-brand{font-size:13px;margin-left:4px}
   .vs-slider{height:38px}
+  .vs .vs-return-stage{display:block;margin-top:12px;width:100%;padding:9px;color:var(--teal);background:#1d383e}
+  .vs .vs-transform-details{display:block}
+  .vs .vs-transform-layer .vs-stage-scale{width:34px;height:34px}
+  .vs .vs-subtools button{padding:8px 4px}
 }
 @media(max-width:560px){
   .vs{--rail:97px}

@@ -9,6 +9,7 @@ import { planBudget } from './budget'
 import { BudgetPanel, describe } from './BudgetPanel'
 import { listTextureSlots } from './texturePool'
 import { shiftTiming, type Timing, type TimingMode } from './timeline'
+import { StageTransform, type PoseDraft } from './StageTransform'
 import './studio.css'
 
 const icons: Record<PresetId, string> = {
@@ -52,6 +53,16 @@ const timelineSpan=(end:number)=>Math.min(20,Math.max(1,Math.ceil(end*1.25*2)/2)
 const sameTiming=(a:Timing,b:Timing)=>a.start===b.start&&a.life===b.life
 type HoverPreview={track:Track;left:number;top:number;width:number}
 type Surface='stage'|'hover'|'dialog'
+type Panel='time'|'pose'|'look'
+const panelTitles={
+  time:['时间','M12 4a8 8 0 1 0 .01 0 M12 7v5l3 2'],
+  pose:['位置与大小','M3 9V4h5 M16 4h5v5 M21 15v5h-5 M8 20H3v-5 M8 12h8 M12 8v8'],
+  look:['外观与素材','M12 3a9 9 0 1 0 0 18c3 0 0-5 3-5h2c6 0 5-13-5-13Z M8 9h.2 M12 7h.2 M16 9h.2 M7 13h.2'],
+}
+function SubTools({items,value,onChange}:{items:string[];value:string;onChange:(next:string)=>void}){
+  return <div className="vs-subtools">{items.map(item=><button key={item} type="button"
+    aria-pressed={value===item} className={value===item?'on':''} onClick={()=>onChange(item)}>{item}</button>)}</div>
+}
 
 export function VfxStudio({onClose}:{onClose:()=>void}){
   const [start]=useState(initial)
@@ -82,6 +93,12 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   const [previewWarning,setPreviewWarning]=useState('')
   const [history,setHistory]=useState<{past:Project[],future:Project[]}>({past:[],future:[]})
   const [timingDraft,setTimingDraft]=useState<TimingDraft|null>(null)
+  const [panel,setPanel]=useState<Panel|null>(null)
+  const [poseTool,setPoseTool]=useState('移动')
+  const [lookTool,setLookTool]=useState('颜色')
+  const [poseDraft,setPoseDraft]=useState<PoseDraft|null>(null)
+  const editingPose=panel==='pose'&&!source&&!!row&&!noise
+  const draft=editingPose&&poseDraft?.row===row?poseDraft?.pose:undefined
   const timingDrag=useRef<TimingDrag|null>(null)
   const scrubPointer=useRef<number|null>(null)
   const lastEdit=useRef({key:'',time:0})
@@ -107,9 +124,12 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   const invalidate=()=>{dirty.current=true;wake.current()}
   const current=useRef({p,row,source})
   current.current={p,row,source}
-  const liveGroup=useMemo(()=>timingDraft?{...group,tracks:group.tracks.map(t=>t.id===timingDraft.id
-    ?{...t,...timingDraft.timing}:t)}:group,[group,timingDraft])
-  const liveRow=timingDraft&&row?.id===timingDraft.id?liveGroup.tracks.find(t=>t.id===row.id)!:row
+  const liveGroup=useMemo(()=>{
+    if(!timingDraft&&!draft)return group
+    return {...group,tracks:group.tracks.map(t=>t.id===timingDraft?.id?{...t,...timingDraft.timing}
+      :draft&&t===row?{...t,...draft}:t)}
+  },[group,timingDraft,draft,row])
+  const liveRow=liveGroup.tracks.find(t=>t.id===row?.id)??row
   const total=duration(liveGroup)
   // 拖轨道时保留原刻度和播放范围，组长的草稿变化不移动播放头。
   const axis=timingDraft?.axis??timelineSpan(total)
@@ -344,6 +364,30 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     setRid(t.id);setSource(false);setNoise(false)
     if(!playing || pos.current<t.start || pos.current>=t.start+t.life)seek(t.start+t.life*.34)
   }
+  function togglePanel(id:Panel){
+    const open=panel!==id
+    setPanel(open?id:null)
+    if(open&&id==='pose'&&row){
+      setPoseTool('移动')
+      enterStageEditing()
+    }
+  }
+  function enterStageEditing(){
+    if(!row)return
+    setTab('stage');setNoise(false)
+    const phase=(pos.current-row.start)/row.life
+    pauseAndSeek(phase<.06||phase>.9?row.start+row.life*.34:pos.current)
+  }
+  function panelButton(id:Panel,summary:string){
+    const [name,icon]=panelTitles[id]
+    return <button type="button" className="vs-panel-button" aria-expanded={panel===id}
+      aria-controls={'vs-panel-'+id} aria-label={name} onClick={()=>togglePanel(id)}>
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icon}/></svg>
+      <b>{name}</b><small>{summary}</small>
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg>
+    </button>
+  }
   function scrubAt(e:DragEvent<HTMLDivElement>){
     const {left,width}=e.currentTarget.getBoundingClientRect()
     if(width>0)pauseAndSeek((e.clientX-left)/width*axis)
@@ -402,10 +446,12 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     changeRow(next,t,mode)
   }
   function choose(g:Group){
+    setPanel(null)
     setGid(g.id);setRid(g.tracks[0]?.id);setSource(false);setSingle(false);setNoise(false)
     pos.current=duration(g)*.29;invalidate()
   }
   function resetStudio(restoreProject:boolean){
+    setPanel(null)
     resetDialog.current?.close()
     if(restoreProject){
       const defaults=factory()
@@ -460,14 +506,14 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     change({...group,tracks:[...group.tracks,t]})
     setRid(t.id);setSource(false);setNoise(false)
     pos.current=t.start+t.life*.34
-    setTab('stage')
+    setPanel(null);setTab('stage')
   }
   function detach(){
     if(!unit||!look)return
     const u:Unit={...unit,id:uid(),name:unit.name.slice(0,50)+' '+(p.units.length+1),look:{...resolve(p,row).look}}
     const g={...group,tracks:group.tracks.map(t=>t===row?{...row,unit:u.id,overrides:{}}:t)}
     edit({...p,units:[...p.units,u],groups:p.groups.map(x=>x===group?g:x)})
-    setSource(true)
+    setPanel('look');setSource(true)
   }
   function move(d:number){
     const i=group.tracks.indexOf(row)
@@ -503,14 +549,15 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   const toggle=()=>{if(timingDrag.current?.moving)return;if(pos.current>=total)seek(0);setPlaying(v=>!v)}
   useEffect(()=>{
     const key=(e:KeyboardEvent)=>{
-      if(document.querySelector('.vs dialog[open]'))return
+      if(e.defaultPrevented||document.querySelector('.vs dialog[open]'))return
       const target=e.target as HTMLElement|null
       if(e.key==='Escape'&&hoverPreview){e.preventDefault();closeHover();return}
       if(e.key==='Escape'&&timingDrag.current){
         e.preventDefault();endTiming(timingDrag.current.pointer,true);return
       }
+      if(e.key==='Escape'&&editingPose){setPanel(null);return}
       const control=target?.closest('input,select,button,textarea')
-      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&(!control||target?.closest('.vs-tracks'))){
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'&&(!control||target?.closest('.vs-tracks,.vs-transform-layer,.vs-panels'))){
         e.preventDefault()
         if(timingDrag.current)endTiming(timingDrag.current.pointer,true)
         else undo(e.shiftKey)
@@ -603,6 +650,11 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     <main className="vs-center">
       <section className={'vs-stage'+(light?' vs-light':'')}>
         <div className="vs-canvas-surface" ref={stageSurface}/>
+        {editingPose&&!activePreview&&<StageTransform key={row.id} row={row} pose={liveRow} zoom={zoom}
+          onBegin={()=>{state.current.playing=false;setPlaying(false)}}
+          onDraft={setPoseDraft}
+          onCommit={(original,next,key)=>{if(original===row)changeRow(next,original,key)}}
+          onDetails={()=>setTab('inspect')} onClose={()=>setPanel(null)}/>}
         <div className="vs-stage-top"><span className="vs-live">●</span><input aria-label="特效组名称" value={group.name} maxLength={56} onChange={e=>change({...group,name:e.target.value},group.id+'groupname')} onBlur={()=>{if(!group.name.trim())change({...group,name:'未命名组'})}}/>
           <span className="vs-spacer"/><button className={light?'on':''} onClick={()=>setLight(!light)}>{light?'浅色':'深色'}</button>
           <button className={lite?'on':''} onClick={()=>setLite(!lite)}>{lite?'手机档':'完整档'}</button>
@@ -702,64 +754,98 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
         <h3>属性 <small>{KINDS[unit.kind][0]}</small></h3>
         <div className="vs-switch">
           <button className={!source?'on':''} onClick={()=>setSource(false)}>当前引用</button>
-          <button className={source?'on':''} onClick={()=>setSource(true)}>共享单体</button>
+          <button className={source?'on':''} onClick={()=>{setSource(true);setPanel('look')}}>共享单体</button>
         </div>
-        {source?<><p className="vs-note">影响 {refs(unit.id)} 处引用，已覆盖的属性除外</p>
+        {source?<><p className="vs-note">影响 {refs(unit.id)} 处引用，{activeOverride.length} 项覆盖仍保留</p>
           <input className="vs-name" aria-label="单体名称" value={unit.name} maxLength={56} onChange={e=>patchUnit({...unit,name:e.target.value},'name')} onBlur={()=>{if(!unit.name.trim())patchUnit({...unit,name:KINDS[unit.kind][0]})}}/>
-        </>:<div className="vs-line">
-          <button onClick={()=>changeRow({overrides:{}})} disabled={!activeOverride.length}>清除覆盖 · {activeOverride.length}</button>
-          <button onClick={detach} title="用当前效果新建单体，并切换这条引用">另存为单体</button>
-        </div>}
-        {!!activeOverride.length&&<div className="vs-overrides">
-          <small>{source?'本轨道已覆盖':'逐项恢复共享值'}</small>
-          {activeOverride.map(k=>{
-            const name=k==='shape'?KINDS[unit.kind][1]:k==='width'?KINDS[unit.kind][2]:fields[k]
-            return <button key={k} disabled={source} title={'恢复共享'+name} onClick={()=>{
-              const overrides={...row.overrides}
-              delete overrides[k]
-              changeRow({overrides})
-            }}>{name}{!source&&' ×'}</button>
-          })}
-        </div>}
-        <h4>颜色与混合</h4>
-        <div className="vs-line"><label className="vs-picker"><input type="color" aria-label="主色" value={look.color} onChange={e=>style({color:e.target.value})}/>{look.color.toUpperCase()}</label>
-          <select aria-label="混合" value={look.blend} onChange={e=>style({blend:e.target.value as Look['blend']})}><option value="add">加色</option><option value="normal">普通透明</option></select></div>
-        <div className="vs-swatches">{swatches.map(c=><button aria-label={c} key={c} style={{background:c}} onClick={()=>style({color:c})}/>)}</div>
-        <Slider label="亮度" value={look.power} max={3} on={power=>style({power})}/>
-        <Slider label="透明度" value={look.opacity} on={opacity=>style({opacity})}/>
-        <h4>形态与纹理</h4>
-        <Slider label={KINDS[unit.kind][1]} value={look.shape} on={shape=>style({shape})}/>
-        <Slider label={KINDS[unit.kind][2]} value={look.width} on={width=>style({width})}/>
-        {(unit.kind==='spark'||unit.kind==='smoke')&&<Slider label="数量" min={1} max={96} step={1} value={look.count} on={count=>style({count})}/>}
-        <Slider label="云调制" value={look.cloud} on={cloud=>style({cloud})}/>
-        <Slider label="UV 扭曲" value={look.warp} on={warp=>style({warp})}/>
-        <div className="vs-line">
-          <select aria-label="FTX 纹理" value={look.texture} onChange={e=>style({texture:e.target.value})}>
-            <option value="">{unit.kind==='sheet'?'请选择 FTX':'无外部纹理'}</option>
-            {look.texture&&!textures.find(s=>s.id===look.texture)&&<option value={look.texture}>缺失的 FTX</option>}
-            {textures.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
-          <input type="file" hidden ref={ftx} accept=".gz,.ftx3" onChange={e=>{const f=e.target.files?.[0];if(f)void importTex(f);e.target.value=''}}/>
-          <button onClick={()=>ftx.current?.click()}>＋ FTX</button>
+        </>:null}
+        <div className="vs-panels">
+          {!source&&<>
+            {panelButton('time',liveRow.start.toFixed(2)+' – '+(liveRow.start+liveRow.life).toFixed(2)+' s')}
+            <div className="vs-panel-body" id="vs-panel-time" hidden={panel!=='time'}>
+              <Slider label="起点" unit="s" max={10} on={start=>changeRow({start},row,'start')} value={liveRow.start}/>
+              <Slider label="寿命" unit="s" min={.05} max={10} value={liveRow.life} on={life=>changeRow({life},row,'life')}/>
+            </div>
+            {panelButton('pose',liveRow.scale.toFixed(2)+'× · '+liveRow.angle.toFixed(0)+'°')}
+            <div className="vs-panel-body" id="vs-panel-pose" hidden={panel!=='pose'}>
+              <SubTools items={['移动','缩放','旋转','UV 扭曲']} value={poseTool} onChange={setPoseTool}/>
+              <div hidden={poseTool!=='移动'}>
+                <Slider label="横向" min={-2} max={2} value={liveRow.x} on={x=>changeRow({x},row,'x')}/>
+                <Slider label="纵向" min={-2} max={2} value={liveRow.y} on={y=>changeRow({y},row,'y')}/>
+                <button onClick={()=>changeRow({x:0,y:0})}>回到中心</button>
+              </div>
+              <div hidden={poseTool!=='缩放'}>
+                <Slider label="缩放" min={.05} max={3} value={liveRow.scale} on={scale=>changeRow({scale},row,'scale')}/>
+                <button onClick={()=>changeRow({scale:1})}>恢复原大小</button>
+              </div>
+              <div hidden={poseTool!=='旋转'}>
+                <Slider label="角度" unit="°" min={-360} max={360} step={1} value={row.angle} on={angle=>changeRow({angle},row,'angle')}/>
+                <button onClick={()=>changeRow({angle:0})}>角度归零</button>
+              </div>
+              <div hidden={poseTool!=='UV 扭曲'}>
+                <Slider label="UV 扭曲" value={look.warp} on={warp=>style({warp})}/>
+              </div>
+              <button className="vs-return-stage" onClick={enterStageEditing}>到舞台拖动</button>
+            </div>
+          </>}
+          {panelButton('look',look.color.toUpperCase())}
+          <div className="vs-panel-body" id="vs-panel-look" hidden={panel!=='look'}>
+            <SubTools items={['颜色','形态','纹理与模板']} value={lookTool} onChange={setLookTool}/>
+            <div hidden={lookTool!=='颜色'}>
+              <div className="vs-line"><label className="vs-picker"><input type="color" aria-label="主色" value={look.color} onChange={e=>style({color:e.target.value})}/>{look.color.toUpperCase()}</label>
+                <select aria-label="混合" value={look.blend} onChange={e=>style({blend:e.target.value as Look['blend']})}><option value="add">加色</option><option value="normal">普通透明</option></select></div>
+              <div className="vs-swatches">{swatches.map(c=><button aria-label={c} key={c} style={{background:c}} onClick={()=>style({color:c})}/>)}</div>
+              <Slider label="亮度" value={look.power} max={3} on={power=>style({power})}/>
+              <Slider label="透明度" value={look.opacity} on={opacity=>style({opacity})}/>
+            </div>
+            <div hidden={lookTool!=='形态'}>
+              <Slider label={KINDS[unit.kind][1]} value={look.shape} on={shape=>style({shape})}/>
+              <Slider label={KINDS[unit.kind][2]} value={look.width} on={width=>style({width})}/>
+              {(unit.kind==='spark'||unit.kind==='smoke')&&<Slider label="数量" min={1} max={96} step={1} value={look.count} on={count=>style({count})}/>}
+              <Slider label="云调制" value={look.cloud} on={cloud=>style({cloud})}/>
+              {source&&<Slider label="UV 扭曲" value={look.warp} on={warp=>style({warp})}/>}
+            </div>
+            <div hidden={lookTool!=='纹理与模板'}>
+              <div className="vs-line">
+                <select aria-label="FTX 纹理" value={look.texture} onChange={e=>style({texture:e.target.value})}>
+                  <option value="">{unit.kind==='sheet'?'请选择 FTX':'无外部纹理'}</option>
+                  {look.texture&&!textures.find(s=>s.id===look.texture)&&<option value={look.texture}>缺失的 FTX</option>}
+                  {textures.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+                <input type="file" hidden ref={ftx} accept=".gz,.ftx3" onChange={e=>{const f=e.target.files?.[0];if(f)void importTex(f);e.target.value=''}}/>
+                <button onClick={()=>ftx.current?.click()}>＋ FTX</button>
+              </div>
+              {look.texture&&<Slider label="着色比例" value={look.tint} on={tint=>style({tint})}/>}
+              <div className="vs-line">
+                <select aria-label="模板缓冲图层" value={look.stencil} onChange={e=>style({stencil:e.target.value})}>
+                  <option value="">模板裁剪 · 关闭</option>
+                  {look.stencil&&!masks.find(s=>s.id===look.stencil)&&<option value={look.stencil}>模板缺失</option>}
+                  {masks.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+                <button disabled={!look.stencil} className={look.invert?'on':''} onClick={()=>style({invert:!look.invert})}>反选</button>
+              </div>
+              {!masks.length&&<p>绘画页刷新区域后可用图层裁剪</p>}
+            </div>
+          </div>
         </div>
-        {look.texture&&<Slider label="着色比例" value={look.tint} on={tint=>style({tint})}/>}
-        <div className="vs-line">
-          <select aria-label="模板缓冲图层" value={look.stencil} onChange={e=>style({stencil:e.target.value})}>
-            <option value="">模板裁剪 · 关闭</option>
-            {look.stencil&&!masks.find(s=>s.id===look.stencil)&&<option value={look.stencil}>模板缺失</option>}
-            {masks.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
-          <button disabled={!look.stencil} className={look.invert?'on':''} onClick={()=>style({invert:!look.invert})}>反选</button>
-        </div>
-        {!masks.length&&<p>绘画页刷新区域后可用图层裁剪</p>}
         {!source&&<>
-          <h4>时序与位置</h4>
-          <Slider label="起点" unit="s" max={10} on={start=>changeRow({start},row,'start')} value={liveRow.start}/>
-          <Slider label="寿命" unit="s" min={.05} max={Math.max(3,liveRow.life)} value={liveRow.life} on={life=>changeRow({life},row,'life')}/>
-          <Slider label="缩放" min={.05} max={3} value={row.scale} on={scale=>changeRow({scale},row,'scale')}/>
-          <Slider label="角度" unit="°" min={-360} max={360} step={1} value={row.angle} on={angle=>changeRow({angle},row,'angle')}/>
-          <Slider label="横向" min={-2} max={2} value={row.x} on={x=>changeRow({x},row,'x')}/>
-          <Slider label="纵向" min={-2} max={2} value={row.y} on={y=>changeRow({y},row,'y')}/>
+          <details className="vs-reference-tools"><summary>引用设置</summary>
+            <div className="vs-line">
+              <button onClick={()=>changeRow({overrides:{}})} disabled={!activeOverride.length}>清除覆盖 · {activeOverride.length}</button>
+              <button onClick={detach} title="用当前效果新建单体，并切换这条引用">另存为单体</button>
+            </div>
+            {!!activeOverride.length&&<div className="vs-overrides">
+              <small>逐项恢复共享值</small>
+              {activeOverride.map(k=>{
+                const name=k==='shape'?KINDS[unit.kind][1]:k==='width'?KINDS[unit.kind][2]:fields[k]
+                return <button key={k} title={'恢复共享'+name} onClick={()=>{
+                  const overrides={...row.overrides}
+                  delete overrides[k]
+                  changeRow({overrides})
+                }}>{name} ×</button>
+              })}
+            </div>}
+          </details>
         </>}
       </div>:<p>选择轨道以调整属性</p>}
     </aside>
