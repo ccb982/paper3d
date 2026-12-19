@@ -9,7 +9,7 @@ function value(k:Metric,n:number) {
   return String(n)
 }
 const tips:Record<Metric,string>={
-  rows:'关闭闲置轨道或拆组',active:'错开轨道起点或缩短寿命',calls:'错峰，或将同材质、同数量的轨道相邻排列',
+  rows:'关闭闲置轨道或拆组',active:'错开轨道起点或缩短寿命',calls:'错峰，或相邻排列可合批或共享模板的轨道',
   triangles:'简化模板轮廓或减少几何层数',instances:'减少粒子数量。合批时整个批次都会提交',
   coverage:'缩小大面积烟团、贴片或模板',warped:'降低扭曲区域的缩放，或把扭曲设为 0',
   reads:'缩小覆盖，或关闭次要轨道的云调制',bytes:'复用同一帧或缩小 FTX 有效区域',
@@ -66,7 +66,7 @@ export function BudgetPanel({phone,full,p,lite,jump}:{
           <span>{describe(x,plan.lite)}</span>
         </button>)}
       </section>)}
-      <p>覆盖与采样按标准视图短边平方估算，计入透明区和模板两遍。FTX 按唯一帧计费。云场属于场景固定成本，浏览器与游戏其他开销另计。</p>
+      <p>覆盖与采样按标准视图短边平方估算，包含透明区。每段共享模板只计一次写入和一次恢复。FTX 按唯一帧计费。云场属于场景固定成本，浏览器与游戏其他开销另计。</p>
     </dialog>
   </>
 }

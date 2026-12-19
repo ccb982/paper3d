@@ -2,13 +2,17 @@ import * as THREE from 'three'
 import type { PresetId, Resolved } from '../presets'
 import { StudioCloud } from '../cloud/StudioCloud'
 import { disposeStudioTextures, getStudioTextures, getStencilGeometry, retainStudioResources } from '../studioTextures'
-import { activeAt, particleCount, pixelRatio, segments, SPAN, type Plan } from '../budget'
+import { activeAt, particleCount, pixelRatio, sameStencil, segments, SPAN, type Plan } from '../budget'
 import { fragmentShader, vertexShader } from './studioShader'
 import { pixelsPerUnit } from '../transformMath'
 
 const kindId: Record<PresetId,number> = { ribbon:0, ring:1, spark:2, smoke:3, decal:4, sheet:5 }
 type Row = Resolved
-type Batch = { rows: Row[]; particles: number; mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>; masks: THREE.Mesh[] }
+type MaskMesh = THREE.Mesh<THREE.BufferGeometry,THREE.MeshBasicMaterial>
+type StencilPass = {row:Row; write:MaskMesh; restore:MaskMesh}
+type Batch = {
+  rows:Row[]; mesh:THREE.Mesh<THREE.InstancedBufferGeometry,THREE.ShaderMaterial>; stencil?:StencilPass
+}
 
 export interface PreviewRendererOptions {
   /**
@@ -34,6 +38,7 @@ export class PreviewRenderer {
     stencilWrite:true, stencilWriteMask:1, stencilFunc:THREE.AlwaysStencilFunc, stencilZPass:THREE.InvertStencilOp
   })
   private meshes: Batch[]=[]
+  private stencilPasses: StencilPass[]=[]
   private planes=new Map<number,THREE.PlaneGeometry>()
   private width=1
   private height=1
@@ -100,7 +105,26 @@ export class PreviewRenderer {
     const mesh=new THREE.Mesh(geo,material)
     mesh.frustumCulled=false
     this.scene.add(mesh)
-    return {rows:[], particles:1, mesh, masks:[]}
+    return {rows:[],mesh}
+  }
+  private stencilPass(row:Row,index:number):StencilPass {
+    const geometry=getStencilGeometry(row.look.stencil)!
+    let pass=this.stencilPasses[index]
+    if(!pass){
+      const write=new THREE.Mesh(geometry,this.maskMat)
+      const restore=new THREE.Mesh(geometry,this.maskMat)
+      write.frustumCulled=restore.frustumCulled=false
+      this.scene.add(write,restore)
+      pass=this.stencilPasses[index]={row,write,restore}
+    }
+    pass.row=row
+    for(const mesh of [pass.write,pass.restore]){
+      mesh.geometry=geometry
+      mesh.position.set(row.x,row.y,0)
+      mesh.rotation.z=row.angle*Math.PI/180
+      mesh.scale.setScalar(row.scale*2)
+    }
+    return pass
   }
   /** 编辑改变时更新实例属性。一个引用占一条记录，由 divisor 让同组粒子共用。 */
   configure(plan:Plan,zoom:number,noise:boolean) {
@@ -118,12 +142,13 @@ export class PreviewRenderer {
       look:{color:'#ffffff',opacity:1,shape:.44,power:1,blend:'normal',width:0,warp:0,cloud:1,tint:0}
     } as Row]]:plan.batches
     while(this.meshes.length>groups.length) this.release(this.meshes.pop()!)
+    let pass:StencilPass|undefined
+    let passCount=0
     groups.forEach((items,i)=>{
       const b=this.meshes[i]??(this.meshes[i]=this.createBatch())
       const first=items[0], l=first.look
       const n=particleCount(first,lite)
       b.rows=items
-      b.particles=n
       const divisions=segments(first.kind,lite)
       let plane=this.planes.get(divisions)
       if(!plane) { plane=new THREE.PlaneGeometry(1,1,divisions,1); this.planes.set(divisions,plane) }
@@ -168,27 +193,20 @@ export class PreviewRenderer {
       b.mesh.renderOrder=i*3+1
       mat.stencilWrite=!!l.stencil
       mat.stencilRef=l.invert?0:1
-      for(const mask of b.masks)this.scene.remove(mask)
-      b.masks.length=0
-      if(l.stencil) {
-        // 绘制前翻转最低位，绘制后同一轮廓再翻一次，保留其他引用的缓冲。
-        const stencil=getStencilGeometry(l.stencil)!
-        for(const order of [0,2]){
-          const mask=new THREE.Mesh(stencil,this.maskMat)
-          mask.frustumCulled=false
-          mask.renderOrder=i*3+order
-          mask.position.set(first.x,first.y,0)
-          mask.rotation.z=first.angle*Math.PI/180
-          mask.scale.setScalar(first.scale*2)
-          b.masks.push(mask)
-          this.scene.add(mask)
-        }
+      if(l.stencil){
+        if(!pass||!sameStencil(pass.row,first))pass=this.stencilPass(first,passCount++)
+        b.stencil=pass
+      }else{
+        b.stencil=undefined
       }
     })
+    this.releaseStencilPasses(passCount)
   }
   render(time:number,dt:number) {
     this.clock.value=time
     let visible=0, instances=0, needsCloud=this.alwaysCloud || this.showNoise
+    let pass:StencilPass|undefined
+    for(const pair of this.stencilPasses)pair.write.visible=pair.restore.visible=false
     for(const b of this.meshes) {
       let active=false
       for(const r of b.rows) if(activeAt(r,time)) {
@@ -197,8 +215,16 @@ export class PreviewRenderer {
         if(r.look.cloud>0)needsCloud=true
       }
       b.mesh.visible=active
-      if(active)instances+=b.mesh.geometry.instanceCount
-      for(const m of b.masks)m.visible=active
+      if(!active)continue
+      instances+=b.mesh.geometry.instanceCount
+      if(!b.stencil)continue
+      // 在首个使用者前写入，最后一个使用者后恢复，透明特效的顺序不变。
+      if(!pass || !sameStencil(pass.row,b.stencil.row)){
+        pass=b.stencil
+        pass.write.visible=pass.restore.visible=true
+        pass.write.renderOrder=b.mesh.renderOrder-1
+      }
+      pass.restore.renderOrder=b.mesh.renderOrder+1
     }
     if(needsCloud) this.ensureCloud()
     if(this.cloud && needsCloud) {
@@ -213,12 +239,19 @@ export class PreviewRenderer {
       warning:this.shaderError||(!this.cloud && needsCloud?'浮点云场不可用，已保留主体轮廓':'')}
   }
   private release(b:Batch) {
-    this.scene.remove(b.mesh,...b.masks)
+    this.scene.remove(b.mesh)
     b.mesh.material.dispose()
     b.mesh.geometry.dispose()
   }
+  private releaseStencilPasses(keep:number) {
+    while(this.stencilPasses.length>keep){
+      const {write,restore}=this.stencilPasses.pop()!
+      this.scene.remove(write,restore)
+    }
+  }
   dispose(){
     this.meshes.forEach(b=>this.release(b))
+    this.releaseStencilPasses(0)
     this.maskMat.dispose()
     this.planes.forEach(p=>p.dispose())
     this.cloud?.dispose()

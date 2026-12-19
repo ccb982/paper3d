@@ -7,7 +7,7 @@ import { FULL, MOBILE, SPAN, activeAt, pixelRatio, planBudget } from '../src/vfx
 const MiB = 1024 ** 2
 const assets = {
   textureBytes: id => ({ a: 2 * MiB, b: MiB, big: 4 * MiB })[id] ?? null,
-  stencilCost: id => ({ mask: { triangles: 6, area: 4 }, dense: { triangles: 256, area: 1 } })[id] ?? null,
+  stencilCost: id => ({ mask: { triangles: 6, area: 4 }, other: { triangles: 8, area: 2 }, dense: { triangles: 256, area: 1 } })[id] ?? null,
 }
 function row(kind, look = {}, placement = {}) {
   const unit = newUnit(kind)
@@ -103,6 +103,61 @@ test('模板的预写和复原各计一遍，过密轮廓不进入 GPU 资源列
   assert.deepEqual(rejected.skipped,[{row:dense,at:0,reason:'triangles',requested:514}])
   assert.equal(rejected.stencils.size,0)
   assert.equal(full([dense]).peak.triangles,514)
+})
+
+test('同变换的模板跨类型、混合和反选共享，两个色彩批次保留顺序', () => {
+  const a=row('decal',{stencil:'mask',blend:'normal'})
+  const b=row('ring',{stencil:'mask',blend:'add',invert:true})
+  for(const plan of [mobile,full]){
+    const withMask=plan([a,b])
+    const plain=plan([a,b].map(r=>({...r,look:{...r.look,stencil:''}})))
+    assert.deepEqual(withMask.batches,[[a],[b]])
+    assert.deepEqual(withMask.skipped,[])
+    assert.equal(withMask.peak.calls,4)
+    assert.equal(withMask.peak.triangles-plain.peak.triangles,12)
+    near(withMask.peak.coverage-plain.peak.coverage,2*4*(a.scale/(2*SPAN))**2)
+    near(withMask.peak.reads,plain.peak.reads)
+  }
+})
+
+test('模板或变换不一致时分开写入，依然受原预算上限约束', () => {
+  const a=row('decal',{stencil:'mask'})
+  for(const placement of [{x:.01},{y:-.01},{scale:.26},{angle:1}]){
+    const b=row('decal',{stencil:'mask'},placement)
+    assert.equal(full([a,b]).peak.calls,6)
+    assert.deepEqual(mobile([a,b]).skipped,[{row:b,reason:'calls',at:0,requested:6}])
+  }
+  const b=row('decal',{stencil:'other'})
+  assert.equal(full([a,b]).peak.calls,6)
+  assert.equal(full([a,b]).peak.triangles,4+2*(6+8))
+  // 后方与第一条匹配的模板仍能进手机档。
+  const c=row('decal',{stencil:'mask'})
+  assert.deepEqual(mobile([a,b,c]).batches,[[a],[c]])
+})
+
+test('无模板批次和当前不活跃的模板不会切断复用', () => {
+  const a=row('decal',{stencil:'mask'})
+  const c=row('decal',{stencil:'mask',invert:true})
+  const plain=row('ring')
+  const split=row('ring',{stencil:'other'},{start:1})
+  const p=full([a,plain,split,c])
+  assert.deepEqual(p.batches,[[a],[plain],[split],[c]])
+  assert.deepEqual(p.skipped,[])
+  assert.equal(p.peak.calls,5)
+  assert.equal(p.time.calls,0)
+  const overlapping={...split,start:.25}
+  const mixed=full([a,overlapping,c])
+  assert.deepEqual(mixed.skipped,[{row:c,reason:'calls',at:.25,requested:9}])
+})
+
+test('同模板错峰时只提交活跃色彩批次，边界无重复模板绘制', () => {
+  const a=row('decal',{stencil:'mask'},{start:.1,life:.6})
+  const b=row('decal',{stencil:'mask'},{start:.7})
+  const plan=mobile([a,b])
+  assert.equal(plan.peak.active,1)
+  assert.equal(plan.peak.calls,3)
+  assert.equal(plan.peak.triangles,14)
+  assert.deepEqual(plan.skipped,[])
 })
 
 test('FTX 按整组唯一帧驻留，同帧跨时复用，拒绝缺失和超额资源', () => {

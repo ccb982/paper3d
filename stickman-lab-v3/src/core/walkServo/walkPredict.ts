@@ -381,3 +381,53 @@ export function buildBalancePlan(
     reason: !supported ? 'no-support' : feasible ? 'ok' : marginX <= -0.01 ? 'margin-x' : marginZ <= -0.01 ? 'margin-z' : 'ttb-low',
   };
 }
+
+function predictWindowTrajectory(
+  obs: WalkObservation,
+  phase: WalkObservation['phase'],
+  horizonT: number,
+  targetX: number,
+  targetZ: number,
+): PhaseTrajectory {
+  const both = obs.stanceFoot.contact && obs.swingFoot.contact;
+  const coPX = both ? 0.5 * (obs.stanceFoot.x + obs.swingFoot.x) : obs.stanceFoot.x;
+  const coPZ = both ? 0.5 * (obs.stanceFoot.z + obs.swingFoot.z) : obs.stanceFoot.z;
+  const hT = clamp(horizonT, 0.06, 0.9);
+  const lipm = sampleLIPM(obs, hT, coPX, coPZ);
+  const end = lipm.end;
+  const minX = both ? Math.min(obs.stanceFoot.supportMinX, obs.swingFoot.supportMinX) : obs.stanceFoot.supportMinX;
+  const maxX = both ? Math.max(obs.stanceFoot.supportMaxX, obs.swingFoot.supportMaxX) : obs.stanceFoot.supportMaxX;
+  const minZ = both ? Math.min(obs.stanceFoot.supportMinZ, obs.swingFoot.supportMinZ) : obs.stanceFoot.supportMinZ;
+  const maxZ = both ? Math.max(obs.stanceFoot.supportMaxZ, obs.swingFoot.supportMaxZ) : obs.stanceFoot.supportMaxZ;
+  const endSupport = rect(minX, maxX, minZ, maxZ);
+  const upperWindow = rect(minX + 0.015, maxX - 0.015, minZ + 0.012, maxZ - 0.012);
+  const tx = clamp(targetX, upperWindow.minX, upperWindow.maxX);
+  const tz = clamp(targetZ, upperWindow.minZ, upperWindow.maxZ);
+  const samples: TrajectorySample[] = lipm.samples.map((s) => {
+    const up = upperPredFields(obs, s, tx, tz);
+    return { ...s, upperX: clamp(s.comX, upperWindow.minX, upperWindow.maxX), upperZ: clamp(s.comZ, upperWindow.minZ, upperWindow.maxZ), leanX: up.leanX, leanZ: up.leanZ, copX: coPX, copZ: coPZ };
+  });
+  return {
+    phase, t0: 0, tEnd: hT, samples, events: [],
+    endSupport, upperWindow,
+    committed: { upperWindow, postSupport: endSupport, endState: { ...end } },
+    feasible: obs.xcomInside || (obs.supportMarginX > -0.02 && obs.supportMarginZ > -0.02),
+    reason: obs.xcomInside ? 'support-inside' : 'support-margin',
+  };
+}
+
+export function predictPrepareTrajectory(obs: WalkObservation, horizonT: number): PhaseTrajectory {
+  return predictWindowTrajectory(obs, 'prepare', horizonT, obs.stanceFoot.x, obs.stanceFoot.z);
+}
+export function predictShiftTrajectory(obs: WalkObservation, horizonT: number): PhaseTrajectory {
+  return predictWindowTrajectory(obs, 'shift', horizonT, 0.5 * (obs.stanceFoot.x + obs.swingFoot.x), 0.5 * (obs.stanceFoot.z + obs.swingFoot.z));
+}
+export function predictAcceptTrajectory(obs: WalkObservation, horizonT: number): PhaseTrajectory {
+  const both = obs.stanceFoot.contact && obs.swingFoot.contact;
+  const tx = 0.65 * ((both ? obs.swingFoot.x : obs.stanceFoot.x)) + 0.35 * obs.stanceFoot.x;
+  const tz = 0.65 * ((both ? obs.swingFoot.z : obs.stanceFoot.z)) + 0.35 * obs.stanceFoot.z;
+  return predictWindowTrajectory(obs, 'accept', horizonT, tx, tz);
+}
+export function predictHeelOffTrajectory(obs: WalkObservation, horizonT: number): PhaseTrajectory {
+  return predictWindowTrajectory(obs, 'heelOff', horizonT, obs.stanceFoot.x, obs.stanceFoot.z);
+}

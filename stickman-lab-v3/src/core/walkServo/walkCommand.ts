@@ -7,12 +7,13 @@ import { computeFrontalFF, injectHipAbductionFF, injectTrunkLateralFF, resetFron
 import { WalkPoseWriter } from './walkWriters';
 import { GaitPhaseClock, humanPhaseFromPhi } from './walkGaitPhase';
 import { planAcceptPhasePose, planHeelOffPhasePose, planHoldPhasePose, planReachPhasePose, planSwingPhasePose } from './walkPlan';
-import { buildBalancePlan, computeResidual, normalizeInitialSpacing, predictHoldTrajectory, predictLandingTrajectory, predictTransferTrajectory, sampleTrajectoryAt, type BalancePlan, type CommittedPlan, type PhaseTrajectory, type PredictionResidual, type StageHandoff } from './walkPredict';
+import { buildBalancePlan, computeResidual, normalizeInitialSpacing, predictAcceptTrajectory, predictHeelOffTrajectory, predictHoldTrajectory, predictLandingTrajectory, predictPrepareTrajectory, predictShiftTrajectory, predictTransferTrajectory, sampleTrajectoryAt, type BalancePlan, type CommittedPlan, type PhaseTrajectory, type PredictionResidual, type StageHandoff } from './walkPredict';
 import { decideWalkPhase, type WalkPhaseDecision, type TransferDecision, type WalkDecisionConfig, type WalkObservation } from './walkDecision';
 import { StandServoCommand } from '../standServo/standCommand';
 import { baseAngFor } from '../servo/baseTable';
 import { landingIK, swingLegIK, validateTerminalKneeExtension } from './walkFootIK';
 import { phaseSettleStatus as settleStatus, resolveSwingRelease, resolveTrunkCommand } from './walkPhaseGuard';
+import { buildPhaseGaitVars, type PhaseGaitVars } from './walkGaitVars';
 
 export type WalkPhase = 'idle' | 'prepare' | 'shift' | 'swing' | 'reach' | 'accept' | 'heelOff' | 'hold' | 'transfer';
 
@@ -68,6 +69,7 @@ export const DEFAULT_WALK_OPTIONS: WalkOptions = {
 
 export interface WalkState {
   phase: WalkPhase;
+  phaseLabel: string;
   active: boolean;
   walking: boolean;
   stanceSide: 'l' | 'r' | null;
@@ -138,6 +140,7 @@ export class WalkServoCommand implements LowerBodyCommand {
   private settleElapsed = 0;
   private lastSettlePhase: WalkPhase = 'idle';
   private balancePlan: BalancePlan | null = null;
+  private gaitVars: PhaseGaitVars | null = null;
   private swingReleasedLatch = false;
   private swingReleaseHold = false;
   private lastStage1Info: { activeL: boolean; activeR: boolean; contactOkL: boolean; contactOkR: boolean; loadFeasible: boolean; copResidual: number; copResidualX: number; copResidualZ: number } | null = null;
@@ -245,6 +248,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     this.settleElapsed = 0;
     this.lastSettlePhase = 'idle';
     this.balancePlan = null;
+    this.gaitVars = null;
     this.lastStage1Info = null;
     this.swingReleasedLatch = false;
     this.swingReleaseHold = false;
@@ -287,9 +291,15 @@ export class WalkServoCommand implements LowerBodyCommand {
     return this.walking && this.phase !== 'idle';
   }
 
+  private currentPhaseLabel(): string {
+    if (!this.walking || this.phase === 'idle') return 'idle';
+    return `${this.stepCount === 0 ? 'warmup' : 'steady'}.${this.phase}`;
+  }
+
   state(): WalkState {
     return {
       phase: this.phase,
+      phaseLabel: this.currentPhaseLabel(),
       active: this.walking && this.phase !== 'idle',
       walking: this.walking,
       stanceSide: this.stanceSide,
@@ -404,6 +414,14 @@ export class WalkServoCommand implements LowerBodyCommand {
       traj = predictTransferTrajectory(obs, 0.35);
     } else if (this.phase === 'hold') {
       traj = predictHoldTrajectory(obs);
+    } else if (this.phase === 'accept') {
+      traj = predictAcceptTrajectory(obs, Math.max(0.08, num('SQC_WALK_ACCEPT_T', this.opt.acceptTime)));
+    } else if (this.phase === 'heelOff') {
+      traj = predictHeelOffTrajectory(obs, Math.max(0.08, num('SQC_WALK_HEEL_T', this.opt.heelTime)));
+    } else if (this.phase === 'prepare') {
+      traj = predictPrepareTrajectory(obs, Math.max(0.08, num('SQC_WALK_PREPARE_T', this.opt.prepareTime)));
+    } else if (this.phase === 'shift') {
+      traj = predictShiftTrajectory(obs, Math.max(0.08, num('SQC_WALK_SHIFT_T', this.opt.shiftTime)));
     }
     if (traj) {
       traj.stampedAt = this.phaseT;
@@ -876,6 +894,7 @@ export class WalkServoCommand implements LowerBodyCommand {
       : null;
     const balancePlan = buildBalancePlan(obs, pd.targets, balanceSample, this.lastResidual, this.phase, this.settlingPhase);
     this.balancePlan = balancePlan;
+    this.gaitVars = buildPhaseGaitVars(obs, this.phase as WalkObservation['phase'], balanceSample, this.landTarget, this.committed);
 
     const rightingOn = num('SQC_WALK_RIGHTING', 1) !== 0;
     const s2 = buildStandStage2(
@@ -1105,8 +1124,8 @@ export class WalkServoCommand implements LowerBodyCommand {
               : planHoldPhasePose(poseInput);
       if (this.stepCount > 0 && (this.phase === 'swing' || this.phase === 'reach') && this.currentTrajectory) {
         const trajSample = sampleTrajectoryAt(this.currentTrajectory, this.phaseT - (this.currentTrajectory.stampedAt ?? 0));
-        const footSampleX = trajSample?.swingX;
-        const footSampleY = trajSample?.swingY;
+        const footSampleX = this.gaitVars?.phase === this.phase ? this.gaitVars.footX : trajSample?.swingX;
+        const footSampleY = this.gaitVars?.phase === this.phase ? this.gaitVars.footY : trajSample?.swingY;
         const hipIdx = body.dofByName(`hip_${swing}`, 0);
         const hipX = hipIdx >= 0 ? (body.dofs[hipIdx]!.anchorWorld[0] ?? NaN) : NaN;
         const hipY = hipIdx >= 0 ? (body.dofs[hipIdx]!.anchorWorld[1] ?? NaN) : NaN;
@@ -1125,7 +1144,7 @@ export class WalkServoCommand implements LowerBodyCommand {
         }
       }
       if (this.stepCount > 0 && this.phase === 'reach') {
-        const maxFlex = Math.abs(num('SQC_WALK_TERMINAL_KNEE_FLEX', 0.28));
+        const maxFlex = this.gaitVars?.phase === this.phase ? this.gaitVars.kneeFlexContactMax : Math.abs(num('SQC_WALK_TERMINAL_KNEE_FLEX', 0.28));
         if (maxFlex > 0) pose = validateTerminalKneeExtension(pose.hipAdd, pose.kneeAdd, maxFlex);
       }
       applyLegPose(swing, pose.hipAdd, pose.kneeAdd, pose.footFlat, true);
@@ -1337,6 +1356,8 @@ export class WalkServoCommand implements LowerBodyCommand {
     (globalThis as { __SQC_WALK_DBG?: unknown }).__SQC_WALK_DBG = {
       t: +w.clock.toFixed(3),
       phase: this.phase,
+      phaseLabel: this.currentPhaseLabel(),
+      stepKind: obs.stepKind,
       stance,
       swing,
       swingU: +this.swingU.toFixed(3),
@@ -1360,7 +1381,6 @@ export class WalkServoCommand implements LowerBodyCommand {
       decisionConstraints: pd.constraints,
       lateralPriority: pd.constraints.lateralPriority,
       lateralDeviation: pd.constraints.lateralDeviation,
-      stepKind: obs.stepKind,
       gaitPhi: +this.gaitClock.phi.toFixed(3),
       gaitClockPhases: this.gaitClock.phases(),
       humanPhase: this.gaitContactSide === 'l'
@@ -1480,7 +1500,36 @@ export class WalkServoCommand implements LowerBodyCommand {
       predictionHandoff: this.lastHandoff,
       committedPlan: this.committed,
       balancePlan: this.balancePlan,
+      gaitVars: this.gaitVars,
       stage1: stage1Dbg,
+      phaseCommand: {
+        phase: this.currentPhaseLabel(),
+        stepKind: obs.stepKind,
+        footTask: this.gaitVars ? {
+          x: +this.gaitVars.footX.toFixed(3), y: +this.gaitVars.footY.toFixed(3), z: +this.gaitVars.footZ.toFixed(3),
+          clearance: +this.gaitVars.clearance.toFixed(3), stepGap: +this.gaitVars.stepGap.toFixed(3), widthGap: +this.gaitVars.widthGap.toFixed(3),
+        } : null,
+        jointVars: this.gaitVars ? {
+          kneeFlexContactMax: +this.gaitVars.kneeFlexContactMax.toFixed(3), hipFlexMax: +this.gaitVars.hipFlexMax.toFixed(3),
+        } : null,
+        comTask: this.gaitVars ? {
+          comX: +this.gaitVars.comX.toFixed(3), comZ: +this.gaitVars.comZ.toFixed(3),
+          dcmX: +this.gaitVars.dcmX.toFixed(3), dcmZ: +this.gaitVars.dcmZ.toFixed(3),
+          marginX: +this.gaitVars.marginX.toFixed(3), marginZ: +this.gaitVars.marginZ.toFixed(3),
+          supportReady: this.gaitVars.supportReady, feasible: this.gaitVars.feasible, reason: this.gaitVars.reason,
+        } : null,
+        upperTask: {
+          source: trunkSource,
+          plannedSagittal: +plannedLeanF.toFixed(3), plannedLateral: +plannedLeanL.toFixed(3),
+          outputSagittal: +leanAngle.toFixed(3), outputLateral: +leanLateral.toFixed(3),
+        },
+        supportTask: {
+          copX: copRef?.x ?? null, copZ: copRef?.z ?? null,
+          loadShareSwing: +obs.loadShareSwing.toFixed(3),
+          stage1: stage1Dbg,
+        },
+        actuatorOutput: { mode: 'walkV1', support, hasFF: this.ff.some((v) => Math.abs(v) > 1e-9) },
+      },
       trunkCmd: {
         source: trunkSource,
         plannedSagittal: +plannedLeanF.toFixed(4), plannedLateral: +plannedLeanL.toFixed(4),

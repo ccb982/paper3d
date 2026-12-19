@@ -39,6 +39,11 @@ function compatible(a: Resolved,b: Resolved,lite: boolean) {
   return !a.look.stencil && !b.look.stencil && a.kind===b.kind && a.look.texture===b.look.texture
     && a.look.blend===b.look.blend && particleCount(a,lite)===particleCount(b,lite)
 }
+/** 反选只改变模板测试值，模板写入的轮廓由图层和变换决定。 */
+export function sameStencil(a:Resolved,b:Resolved) {
+  return !!a.look.stencil && a.look.stencil===b.look.stencil && a.x===b.x && a.y===b.y
+    && a.scale===b.scale && a.angle===b.angle
+}
 export type Resources = {
   textureBytes(id:string):number|null
   stencilCost(id:string):{triangles:number;area:number}|null
@@ -50,6 +55,7 @@ type Entry = {
   triangles:number
   area:number
   maskArea:number
+  maskTriangles:number
   bytes:number
   reads:number
 }
@@ -96,22 +102,31 @@ function measure(e:Entry[][]):Report {
       peak.bytes+=bytes
     }
   }
-  // 每项均非负。只有某个起点能增加成本，恰好结束的轨道先退出。
+  // 轨道结束只会移除活跃批次或合并模板区段。扫描起点即可覆盖峰值。
   for (const t of [...starts].sort((a,b)=>a-b)) {
     const now=zero()
+    let stencil:Resolved|undefined
     for(const batch of e){
       let active=false
       for(const item of batch){
-        const {row,area,maskArea,reads}=item
+        const {row,area,reads}=item
         if(!activeAt(row,t))continue
         active=true
         now.active++
-        now.coverage+=area+maskArea
+        now.coverage+=area
         now.warped+=row.look.warp>0 ? area : 0
         now.reads+=area*reads
       }
       if(!active)continue
-      now.calls+=batch[0].row.look.stencil?3:1
+      now.calls++
+      const {row,maskArea,maskTriangles}=batch[0]
+      // 无模板和未播放的批次都不会改动模板位。
+      if(row.look.stencil && (!stencil || !sameStencil(stencil,row))){
+        stencil=row
+        now.calls+=2
+        now.coverage+=maskArea
+        now.triangles+=maskTriangles
+      }
       // GPU divisor 覆盖同批所有实例。非活跃引用顶点虽缩成一点，仍然提交。
       for(const item of batch){
         now.instances+=item.instances
@@ -151,7 +166,7 @@ export function planBudget(rows:Resolved[],lite:boolean,resources:Resources):Pla
     const entry:Entry={
       row,instances,bytes,
       area:envelope(row,instances)*scale,maskArea:2*(stencil?.area??0)*scale,
-      triangles:2*(instances*segments(row.kind,lite)+(stencil?.triangles??0)),
+      triangles:2*instances*segments(row.kind,lite),maskTriangles:2*(stencil?.triangles??0),
       reads:(l.texture?2:0)+(l.cloud>0?(lite?1:2):0),
     }
     const last=batches[batches.length-1]
