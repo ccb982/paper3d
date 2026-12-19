@@ -1,9 +1,12 @@
 import * as THREE from 'three'
 import type { PresetId, Resolved } from '../presets'
 import { StudioCloud } from '../cloud/StudioCloud'
-import { disposeStudioTextures, getStudioTextures, getStencilGeometry, retainStudioResources } from '../studioTextures'
+import { disposeStudioTextures, getStudioTextures, getStencilGeometry, retainStudioResources, writePalette } from '../studioTextures'
+import { baseTexture } from '../texturePool'
+import { PALETTE_BYTES, PALETTE_SIZE, paletteKey } from '../ftxStyle'
 import { activeAt, particleCount, pixelRatio, sameStencil, segments, SPAN, type Plan } from '../budget'
 import { fragmentShader, vertexShader } from './studioShader'
+import { measureDraws } from './ftxTiming'
 import { pixelsPerUnit } from '../transformMath'
 import { DEFAULT_WARP, WARP_MODES } from '../runtime/warpModes'
 
@@ -39,6 +42,7 @@ export class PreviewRenderer {
     stencilWrite:true, stencilWriteMask:1, stencilFunc:THREE.AlwaysStencilFunc, stencilZPass:THREE.InvertStencilOp
   })
   private meshes: Batch[]=[]
+  private palettes?:THREE.DataTexture
   private stencilPasses: StencilPass[]=[]
   private planes=new Map<number,THREE.PlaneGeometry>()
   private width=1
@@ -96,7 +100,7 @@ export class PreviewRenderer {
     const material=new THREE.ShaderMaterial({
       uniforms:{
         uKind:{value:0}, uClock:this.clock, uParticles:{value:1}, uAspect:{value:1},
-        uFtx:{value:false}, uBase:{value:null}, uResidual:{value:null}, uBox:{value:new THREE.Vector4()},
+        uFtx:{value:false}, uLiveFtx:{value:false}, uImage:{value:null}, uPalettes:{value:null}, uBox:{value:new THREE.Vector4()},
         uCur:this.cur, uPrev:this.prev, uBlend:this.blend, uCloud:this.cloudAvailable,
         uLite:{value:false}, uNoiseView:{value:false},
       }, vertexShader, fragmentShader, transparent:true, side:THREE.DoubleSide, depthWrite:false, depthTest:false,
@@ -127,6 +131,33 @@ export class PreviewRenderer {
     }
     return pass
   }
+  // 一张小型调色板纹理供整组使用。相同的调色板仅占一行，残差强度留给实例属性。
+  private configurePalettes(groups:Row[][]) {
+    const rows=new Map<string,number>()
+    const looks=new Map<string,Row['look']>()
+    for(const batch of groups)for(const {look} of batch) {
+      if(look.texture && look.liveFtx)looks.set(paletteKey(look),look)
+    }
+    if(this.palettes && this.palettes.image.height!==looks.size){
+      this.palettes.dispose()
+      this.palettes=undefined
+    }
+    if(!looks.size)return rows
+    const data=new Uint8Array(PALETTE_BYTES*looks.size)
+    for(const [key,look] of looks){
+      writePalette(look,data,rows.size*PALETTE_BYTES)
+      rows.set(key,rows.size)
+    }
+    if(!this.palettes)this.palettes=baseTexture(data,PALETTE_SIZE,looks.size,THREE.UnsignedByteType)
+    else {
+      const old=this.palettes.image.data as Uint8Array
+      if(data.some((v,i)=>v!==old[i])){
+        old.set(data)
+        this.palettes.needsUpdate=true
+      }
+    }
+    return rows
+  }
   /** 编辑改变时更新实例属性。一个引用占一条记录，由 divisor 让同组粒子共用。 */
   configure(plan:Plan,zoom:number,noise:boolean) {
     const {lite}=plan
@@ -142,6 +173,7 @@ export class PreviewRenderer {
       id:'cloud',kind:'sheet',start:-1,life:1000,x:0,y:0,scale:1,angle:0,
       look:{color:'#ffffff',opacity:1,shape:.44,power:1,blend:'normal',width:0,warp:0,cloud:1,tint:0}
     } as Row]]:plan.batches
+    const paletteRows=this.configurePalettes(groups)
     while(this.meshes.length>groups.length) this.release(this.meshes.pop()!)
     let pass:StencilPass|undefined
     let passCount=0
@@ -161,10 +193,9 @@ export class PreviewRenderer {
         const geo=b.mesh.geometry=new THREE.InstancedBufferGeometry()
         geo.setIndex(plane.index)
         for(const attr of ['position','uv'])geo.setAttribute(attr,plane.getAttribute(attr))
-        for(const attr of ['aPose','aColor','aStyle','aTime']) {
+        for(const attr of ['aPose','aColor','aStyle','aTime','aPowerWarp']) {
           geo.setAttribute(attr,new THREE.InstancedBufferAttribute(new Float32Array(4*capacity),4,false,n))
         }
-        geo.setAttribute('aPowerWarp',new THREE.InstancedBufferAttribute(new Float32Array(2*capacity),2,false,n))
       }
       const geo=b.mesh.geometry
       geo.instanceCount=capacity*n
@@ -174,18 +205,20 @@ export class PreviewRenderer {
         const angle=r.angle*Math.PI/180
         geo.getAttribute('aPose').setXYZW(k,r.x,r.y,Math.cos(angle)*r.scale,Math.sin(angle)*r.scale)
         geo.getAttribute('aColor').setXYZW(k,(rgb>>16)/255,((rgb>>8)&255)/255,(rgb&255)/255,q.opacity)
-        geo.getAttribute('aPowerWarp').setXY(k,q.power,WARP_MODES[q.warpMode??DEFAULT_WARP].id)
+        const slot=q.texture && q.liveFtx ? paletteRows.get(paletteKey(q))! : 0
+        geo.getAttribute('aPowerWarp').setXYZW(k,q.power,WARP_MODES[q.warpMode??DEFAULT_WARP].id,slot,q.residualGain??1)
         geo.getAttribute('aStyle').setXYZW(k,q.shape,q.width,q.warp,q.cloud)
         geo.getAttribute('aTime').setXYZW(k,r.start,r.start+r.life,q.tint,seed(r.id))
       })
       for(const attr of ['aPose','aColor','aStyle','aTime','aPowerWarp'])geo.getAttribute(attr).needsUpdate=true
       const mat=b.mesh.material,u=mat.uniforms
-      const ftx=l.texture?getStudioTextures(l.texture):null
+      const ftx=l.texture?getStudioTextures(l):null
       u.uKind.value=kindId[first.kind]
       u.uParticles.value=n
       u.uFtx.value=!!ftx
-      u.uBase.value=ftx?.base??null
-      u.uResidual.value=ftx?.residual??null
+      u.uLiveFtx.value=!!ftx && l.liveFtx
+      u.uImage.value=ftx?.image??null
+      u.uPalettes.value=ftx && l.liveFtx ? this.palettes : null
       u.uAspect.value=ftx ? ftx.width/ftx.height : 1
       if(ftx)u.uBox.value.set(...ftx.box)
       u.uLite.value=lite
@@ -239,6 +272,21 @@ export class PreviewRenderer {
     return {calls:this.gl.info.render.calls,visible,instances,cloudBaseline:this.alwaysCloud,cloudReady:!!this.cloud,
       warning:this.shaderError||(!this.cloud && needsCloud?'浮点云场不可用，已保留主体轮廓':'')}
   }
+  async compareFtx(time:number,cached:Plan,live:Plan,original:Plan) {
+    if(cached.skipped.length || live.skipped.length)
+      throw new Error('有方案超出当前档位预算，无法用相同轨道比较。可切换完整档或减少轨道。')
+    if(!live.batches.some(batch=>batch.some(r=>r.look.liveFtx && r.look.texture && activeAt(r,time))))
+      throw new Error('当前帧没有使用调色板的 FTX。请暂停到贴图可见时再测。')
+    const draw=()=>{
+      const stats=this.render(time,0)
+      if(this.shaderError)throw new Error(this.shaderError)
+      return stats.calls
+    }
+    const result=await measureDraws(this.gl.getContext() as WebGL2RenderingContext,
+      enabled=>this.configure(enabled?live:cached,this.zoom,false),draw,
+      ()=>{this.configure(original,this.zoom,false);this.render(time,0)})
+    return {...result,time}
+  }
   private release(b:Batch) {
     this.scene.remove(b.mesh)
     b.mesh.material.dispose()
@@ -256,6 +304,7 @@ export class PreviewRenderer {
     this.maskMat.dispose()
     this.planes.forEach(p=>p.dispose())
     this.cloud?.dispose()
+    this.palettes?.dispose()
     disposeStudioTextures()
     this.gl.dispose()
   }

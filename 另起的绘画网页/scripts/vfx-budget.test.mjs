@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { factory, resolve, track, newUnit, upgradeDemo } from '../src/vfx/presets.ts'
 import { FULL, MOBILE, SPAN, activeAt, pixelRatio, planBudget } from '../src/vfx/budget.ts'
 import { WARP_MODES } from '../src/vfx/runtime/warpModes.ts'
+import { textureKey } from '../src/vfx/ftxStyle.ts'
 
 const MiB = 1024 ** 2
 const assets = {
@@ -161,12 +162,12 @@ test('同模板错峰时只提交活跃色彩批次，边界无重复模板绘�
   assert.deepEqual(plan.skipped,[])
 })
 
-test('FTX 按整组唯一帧驻留，同帧跨时复用，拒绝缺失和超额资源', () => {
+test('FTX 缓存按整组唯一成图驻留，同帧跨时复用，拒绝缺失和超额资源', () => {
   const rows = [
-    row('sheet',{texture:'big'}),
-    row('sheet',{texture:'a'}),
-    row('decal',{texture:'a'},{start:2}),
-    row('sheet',{texture:'b'},{start:4}),
+    row('sheet',{texture:'big',liveFtx:false}),
+    row('sheet',{texture:'a',liveFtx:false}),
+    row('decal',{texture:'a',liveFtx:false},{start:2}),
+    row('sheet',{texture:'b',liveFtx:false},{start:4}),
     row('sheet'),
     row('sheet',{texture:'missing'}),
     row('ring',{stencil:'missing'}),
@@ -174,7 +175,7 @@ test('FTX 按整组唯一帧驻留，同帧跨时复用，拒绝缺失和超额�
   ]
   const result = mobile(rows)
   assert.equal(result.peak.bytes,2*MiB)
-  assert.deepEqual(result.textures,new Set(['a']))
+  assert.deepEqual(result.textures,new Set([textureKey(rows[1].look)]))
   assert.deepEqual(result.batches.flat(),rows.slice(1,3))
   assert.deepEqual(result.skipped.map(e=>e.reason),['bytes','bytes','texture','texture','stencil'])
   assert.equal(result.skipped[1].requested,3*MiB)
@@ -185,15 +186,59 @@ test('覆盖、双波扭曲、FTX 加云采样分开限额', () => {
   const large = look=>row('decal',{shape:1,...look},{scale:1.5})
   assert.equal(mobile([large({}),large({})]).skipped[0].reason,'coverage')
   assert.equal(mobile([large({warp:.1})]).skipped[0].reason,'warped')
-  assert.equal(mobile([large({texture:'a',cloud:1})]).skipped[0].reason,'reads')
-  const value = large({texture:'a',cloud:0})
-  near(mobile([value]).peak.reads,2*mobile([value]).peak.coverage)
+  assert.equal(mobile([large({texture:'b',liveFtx:true,cloud:1})]).skipped[0].reason,'reads')
+  const value = large({texture:'a',cloud:0,liveFtx:false})
+  near(mobile([value]).peak.reads,mobile([value]).peak.coverage)
   value.look.cloud=1
+  near(full([value]).peak.reads,3*full([value]).peak.coverage)
+  value.look.liveFtx=true
   near(full([value]).peak.reads,4*full([value]).peak.coverage)
 })
 
+test('换基础色和调残差仍能共享实时大图，按唯一调色板分行，缓存则按成图计费',()=>{
+  const a=row('sheet',{texture:'b',cloud:0})
+  const palette={texture:'b',colors:{3:'#cc3344'}}
+  const b=row('sheet',{...a.look,palette})
+  const c=row('sheet',{...a.look,palette,residualGain:0})
+  const d=row('sheet',{...b.look,power:2,tint:1})
+  const rows=[a,b,c,d]
+  const rt=mobile(rows)
+  assert.deepEqual(rt.skipped,[])
+  assert.equal(rt.peak.bytes,MiB+2*1024)
+  assert.deepEqual(rt.batches,[rows])
+  near(rt.peak.reads,rt.peak.coverage*2)
+  assert.equal(rt.ftx.liveBytes,rt.peak.bytes)
+  assert.equal(rt.ftx.cachedBytes,3*MiB)
+  near(rt.ftx.livePeak,rt.peak.coverage)
+  for(const r of rows)r.look.liveFtx=false
+  const baked=full(rows)
+  assert.equal(baked.peak.bytes,3*MiB)
+  assert.equal(baked.peak.calls,4)
+  assert.equal(full([a,b,d]).peak.calls,2)
+  near(baked.peak.reads,baked.peak.coverage)
+  assert.equal(mobile(rows).skipped[0].reason,'bytes')
+  assert.equal(mobile(rows).ftx.cachedBytes,3*MiB)
+  b.look.liveFtx=true
+  assert.equal(full([a,b]).peak.bytes,2*MiB+1024)
+  assert.equal(full([a,b]).peak.calls,2)
+  assert.equal(mobile([a,b]).peak.bytes,MiB)
+})
+
+test('FTX 配色随帧隔离，时间错开只降低峰值覆盖，不减少驻留',()=>{
+  const a=row('sheet',{texture:'b',liveFtx:true})
+  const b=row('sheet',{...a.look,palette:{texture:'a',colors:{1:'#ffcc22'}}},{start:1})
+  const plan=mobile([a,b])
+  assert.equal(plan.peak.bytes,MiB+1024)
+  assert.equal(plan.ftx.cachedBytes,MiB)
+  near(plan.ftx.livePeak,mobile([a]).peak.coverage)
+  const plain=planBudget([a],true,{...assets,canIndex:()=>false})
+  assert.equal(plain.peak.bytes,MiB)
+  assert.equal(plain.batches[0][0].look.liveFtx,false)
+  assert.equal(a.look.liveFtx,true)
+})
+
 test('不同 UV 样式和强度可以合批，样式不增加纹理采样预算', () => {
-  const rows=Object.keys(WARP_MODES).map(warpMode=>row('decal',{warpMode,warp:.5,texture:'a'}))
+  const rows=Object.keys(WARP_MODES).map(warpMode=>row('decal',{warpMode,warp:.5,texture:'b'}))
   const enabled=mobile(rows)
   const disabled=mobile(rows.map(r=>({...r,look:{...r.look,warp:0}})))
   assert.deepEqual(enabled.batches,[rows])

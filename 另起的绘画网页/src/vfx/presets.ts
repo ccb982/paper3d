@@ -22,6 +22,10 @@ export interface Look {
   width: number
   count: number
   texture: string
+  /** 绑定 FTX 后默认实时合成。轨道可单独切换到缓存播放。 */
+  liveFtx: boolean
+  residualGain?: number
+  palette?: { texture: string; colors: Record<string,string> }
   stencil: string
   invert: boolean
   tint: number
@@ -63,7 +67,7 @@ export function newUnit(kind: PresetId, id: string = uid()): Unit {
   }
   return { id, name: KINDS[kind][0], kind, look: {
     color: '#ffffff', power: 1, opacity: 1, warp: 0, cloud: .48, shape: .5, width: .5, count: 12,
-    texture: '', stencil: '', invert: false, tint: .5, blend: 'add', ...partial[kind],
+    texture: '', stencil: '', invert: false, tint: .5, blend: 'add', liveFtx:true, ...partial[kind],
   } }
 }
 export function track(unit: string, start = 0, life = 1, patch: Partial<Track> = {}): Track {
@@ -123,8 +127,22 @@ export function parseProject(raw: string): Project {
   function validateLook(look: Partial<Look>, full = false) {
     const defaults = newUnit('ring','test').look
     check(look && typeof look === 'object' && !Array.isArray(look))
+    // 只补旧单体的默认值，轨道没有该字段时必须继续继承单体。
+    if (full && look.liveFtx===undefined) look.liveFtx=defaults.liveFtx
     if (full) check(Object.keys(defaults).every(k => Object.prototype.hasOwnProperty.call(look,k)))
     for (const [key,v] of Object.entries(look)) {
+      if(key==='liveFtx'){ check(typeof v==='boolean'); continue }
+      if(key==='residualGain'){ check(finite(v,0,2)); continue }
+      if(key==='palette'){
+        const map=look.palette
+        check(map && typeof map==='object' && !Array.isArray(map) && Object.keys(map).length===2
+          && typeof map.texture==='string' && map.texture.length>0 && map.texture.length<1024
+          && map.colors && typeof map.colors==='object' && !Array.isArray(map.colors))
+        const entries=Object.entries(map!.colors)
+        check(entries.length<=255 && entries.every(([id,color])=>/^[1-9]\d{0,4}$/.test(id) && +id<=65535
+          && typeof color==='string' && /^#[0-9a-f]{6}$/i.test(color)))
+        continue
+      }
       if(key==='warpMode'){
         check(isWarpMode(v))
         continue

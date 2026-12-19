@@ -2,7 +2,7 @@ import { FTX_COMPOSITE_GLSL } from '../runtime/ftxGlsl'
 import { UV_WARP_GLSL } from '../runtime/uvWarp'
 import { STUDIO_WARP_GLSL } from './studioWarp'
 
-/* 每个引用写入四组 vec4、亮度和扭曲样式，粒子由实例号生成。 */
+/* 五组 vec4 共用一条轨道数据，粒子由实例号生成。 */
 const common = /* glsl */ `
 uniform int uKind;
 uniform float uClock;
@@ -13,6 +13,7 @@ varying vec4 vColor;
 varying vec4 vStyle;
 varying vec4 vPhase;
 varying float vPower;
+varying vec2 vPalette;
 const float TAU = 6.283185307;
 float sat(float x) { return clamp(x,0.,1.); }
 float square(float x){return x*x;}
@@ -24,7 +25,7 @@ attribute vec4 aPose;
 attribute vec4 aColor;
 attribute vec4 aStyle;
 attribute vec4 aTime;
-attribute vec2 aPowerWarp;
+attribute vec4 aPowerWarp;
 flat out int vWarpMode;
 void main() {
   float t=sat((uClock-aTime.x)/(aTime.y-aTime.x));
@@ -37,6 +38,7 @@ void main() {
   vColor=aColor;
   vPower=aPowerWarp.x;
   vWarpMode=int(aPowerWarp.y);
+  vPalette=aPowerWarp.zw;
   vStyle=aStyle;
   vPhase=vec4(t,t,seed,aTime.z);
   if(uKind==0){
@@ -91,8 +93,9 @@ void main() {
 export const fragmentShader = common + FTX_COMPOSITE_GLSL + UV_WARP_GLSL + STUDIO_WARP_GLSL + /* glsl */ `
 flat in int vWarpMode;
 uniform bool uFtx;
-uniform sampler2D uBase;
-uniform sampler2D uResidual;
+uniform bool uLiveFtx;
+uniform sampler2D uImage;
+uniform sampler2D uPalettes;
 uniform vec4 uBox;
 uniform sampler2D uCur;
 uniform sampler2D uPrev;
@@ -133,10 +136,18 @@ void main(){
   if(uFtx){
     vec2 tc=(vec2(uv0.x,1.-uv0.y)-uBox.xy)/uBox.zw;
     if(any(lessThan(tc,vec2(0.)))||any(greaterThan(tc,vec2(1.)))) discard;
-    vec4 base=texture2D(uBase,tc);
-    mask=base.a;
-    if(mask<.002) discard;
-    vec3 ftx=ftxCompositeRgb(base,texture2D(uResidual,tc).rgb,.5,.5);
+    vec4 pixel=texture2D(uImage,tc);
+    if(pixel.a<.002) discard;
+    vec3 ftx=pixel.rgb;
+    if(uLiveFtx){
+      // RGB 是三通道残差，A 存帧内色号。按实例选择调色板，0 号为透明区。
+      ivec2 slot=ivec2(pixel.a*255.+.5,vPalette.x+.5);
+      vec4 base=texelFetch(uPalettes,slot,0);
+      float gain=.5*vPalette.y;
+      ftx=ftxCompositeRgb(base,pixel.rgb,gain,gain);
+    }else{
+      mask=pixel.a;
+    }
     ink=mix(ftx,ink*(.25+1.1*dot(ftx,vec3(.299,.587,.114))),vPhase.w);
   }
   float body=0., hot=0.;

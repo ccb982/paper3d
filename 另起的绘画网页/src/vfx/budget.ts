@@ -1,4 +1,5 @@
 import type { Resolved } from './presets'
+import { PALETTE_BYTES, paletteKey, textureKey } from './ftxStyle.ts'
 
 /** 单次释放的固定规格。配置和工程导入都不能改写上限。 */
 export const MOBILE = Object.freeze({
@@ -35,9 +36,9 @@ export function particleCount(r:Resolved, lite:boolean) {
 export function segments(kind: Resolved['kind'],lite:boolean) {
   return kind==='ribbon' ? (lite?36:72) : kind==='ring' ? (lite?64:112) : 1
 }
-function compatible(a: Resolved,b: Resolved,lite: boolean) {
-  return !a.look.stencil && !b.look.stencil && a.kind===b.kind && a.look.texture===b.look.texture
-    && a.look.blend===b.look.blend && particleCount(a,lite)===particleCount(b,lite)
+function compatible(a:Entry,b:Entry) {
+  return !a.row.look.stencil && !b.row.look.stencil && a.row.kind===b.row.kind
+    && a.imageKey===b.imageKey && a.row.look.blend===b.row.look.blend && a.instances===b.instances
 }
 /** 反选只改变模板测试值，模板写入的轮廓由图层和变换决定。 */
 export function sameStencil(a:Resolved,b:Resolved) {
@@ -46,6 +47,7 @@ export function sameStencil(a:Resolved,b:Resolved) {
 }
 export type Resources = {
   textureBytes(id:string):number|null
+  canIndex?(id:string):boolean
   stencilCost(id:string):{triangles:number;area:number}|null
 }
 export type Exclusion = {row:Resolved; at:number; reason:Metric|'texture'|'stencil'; requested:number}
@@ -57,6 +59,8 @@ type Entry = {
   maskArea:number
   maskTriangles:number
   bytes:number
+  imageKey:string
+  paletteKey?:string
   reads:number
 }
 type Report = {peak:Cost; time:Cost}
@@ -64,6 +68,7 @@ export type Plan = Report & {
   batches:Resolved[][]
   skipped:Exclusion[]
   textures:Set<string>
+  ftx:FtxEstimate
   stencils:Set<string>
   lite:boolean
 }
@@ -92,14 +97,18 @@ function envelope(r:Resolved, count:number) {
 
 function measure(e:Entry[][]):Report {
   const peak=zero(), time=zero()
-  const starts = new Set<number>(), slots = new Set<string>()
+  const starts = new Set<number>(), slots = new Set<string>(), palettes = new Set<string>()
   for (const batch of e) for (const item of batch) {
     const {row,bytes}=item
     peak.rows++
     starts.add(row.start)
-    if(bytes && !slots.has(row.look.texture)){
-      slots.add(row.look.texture)
+    if(bytes && !slots.has(item.imageKey)){
+      slots.add(item.imageKey)
       peak.bytes+=bytes
+    }
+    if(item.paletteKey && !palettes.has(item.paletteKey)){
+      palettes.add(item.paletteKey)
+      peak.bytes+=PALETTE_BYTES
     }
   }
   // 轨道结束只会移除活跃批次或合并模板区段。扫描起点即可覆盖峰值。
@@ -138,14 +147,48 @@ function measure(e:Entry[][]):Report {
   return {peak,time}
 }
 
+// 比较时对同一组有素材的轨道估算，不因某个方案超限而悄悄少算被跳过的轨道。
+export function estimateFtx(rows:Resolved[],lite:boolean,resources:Resources) {
+  const frames=new Set<string>(), caches=new Set<string>(), palettes=new Set<string>()
+  const spans:{row:Resolved;area:number}[]=[]
+  let cachedBytes=0, liveBytes=0, livePeak=0, peakTime=0
+  for(const row of rows){
+    const l=row.look
+    if(row.muted || !l.texture)continue
+    const bytes=resources.textureBytes(l.texture)
+    if(!bytes)continue
+    const cache=textureKey(l,false)
+    const supported=resources.canIndex?.(l.texture)!==false
+    if(!caches.has(cache)){
+      caches.add(cache)
+      cachedBytes+=bytes
+      if(!supported)liveBytes+=bytes
+    }
+    if(!supported) continue
+    if(!frames.has(l.texture)){frames.add(l.texture);liveBytes+=bytes}
+    palettes.add(paletteKey(l))
+    spans.push({row,area:envelope(row,particleCount(row,lite))*(row.scale/(2*SPAN))**2})
+  }
+  for(const {row} of spans){
+    let area=0
+    for(const span of spans)if(activeAt(span.row,row.start))area+=span.area
+    if(area>livePeak){livePeak=area;peakTime=row.start}
+  }
+  return {cachedBytes,liveBytes:liveBytes+palettes.size*PALETTE_BYTES, variants:caches.size,
+    palettes:palettes.size,livePeak,peakTime}
+}
+type FtxEstimate=ReturnType<typeof estimateFtx>
+
 /** 每次编辑时先预留预算，再生成 GPU 批次。轨道从上到下竞争剩余额度，整段接纳或整段排除。 */
 export function planBudget(rows:Resolved[],lite:boolean,resources:Resources):Plan {
   const cap=lite?MOBILE:FULL
   const batches:Entry[][]=[], skipped:Exclusion[]=[]
   const textures=new Set<string>(), stencils=new Set<string>()
   let report:Report={peak:zero(),time:zero()}
-  for(const row of rows) {
-    if(row.muted)continue
+  for(const input of rows) {
+    if(input.muted)continue
+    const row=input.look.liveFtx && input.look.texture && resources.canIndex?.(input.look.texture)===false
+      ? {...input,look:{...input.look,liveFtx:false}} : input
     const {look:l}=row
     if(report.peak.rows>=cap.rows){
       skipped.push({row,at:row.start,reason:'rows',requested:cap.rows+1})
@@ -165,12 +208,14 @@ export function planBudget(rows:Resolved[],lite:boolean,resources:Resources):Pla
     const scale=(row.scale/(2*SPAN))**2
     const entry:Entry={
       row,instances,bytes,
+      imageKey:l.texture?textureKey(l):'',
+      paletteKey:l.texture&&l.liveFtx?paletteKey(l):undefined,
       area:envelope(row,instances)*scale,maskArea:2*(stencil?.area??0)*scale,
       triangles:2*instances*segments(row.kind,lite),maskTriangles:2*(stencil?.triangles??0),
-      reads:(l.texture?2:0)+(l.cloud>0?(lite?1:2):0),
+      reads:(l.texture?(l.liveFtx?2:1):0)+(l.cloud>0?(lite?1:2):0),
     }
     const last=batches[batches.length-1]
-    const merge=last && compatible(last[0].row,row,lite)
+    const merge=last && compatible(last[0],entry)
     if(merge)last.push(entry)
     else batches.push([entry])
     const next=measure(batches)
@@ -183,8 +228,9 @@ export function planBudget(rows:Resolved[],lite:boolean,resources:Resources):Pla
       continue
     }
     report=next
-    if(l.texture)textures.add(l.texture)
+    if(l.texture)textures.add(entry.imageKey)
     if(l.stencil)stencils.add(l.stencil)
   }
-  return {...report,lite,skipped,textures,stencils,batches:batches.map(b=>b.map(item=>item.row))}
+  return {...report,lite,skipped,textures,stencils,ftx:estimateFtx(rows,lite,resources),
+    batches:batches.map(b=>b.map(item=>item.row))}
 }

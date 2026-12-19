@@ -6,6 +6,43 @@ import { DEFAULT_WARP, WARP_MODES } from '../src/vfx/runtime/warpModes.ts'
 
 const roundTrip = project => parseProject(JSON.stringify(project))
 
+test('旧工程只补单体的实时合成默认值，保留手动关闭和轨道继承',()=>{
+  const p=factory()
+  const [a,b]=p.groups[0].tracks
+  delete findUnit(p,a).look.liveFtx
+  b.overrides.liveFtx=false
+  const loaded=roundTrip(p)
+  assert.equal(resolve(loaded,a).look.liveFtx,true)
+  assert.equal(resolve(loaded,b).look.liveFtx,false)
+  assert.ok(!Object.hasOwn(loaded.groups[0].tracks[0].overrides,'liveFtx'))
+  findUnit(loaded,a).look.liveFtx=false
+  assert.equal(resolve(roundTrip(loaded),a).look.liveFtx,false)
+})
+
+test('FTX 默认实时合成，实时开关、色区和零残差可覆盖和还原',()=>{
+  const p=roundTrip(factory())
+  const [a,b]=p.groups[0].tracks
+  const u=findUnit(p,a)
+  assert.ok(p.units.every(u=>u.look.liveFtx===true))
+  const palette={texture:'fx',colors:{1:'#fe2323',512:'#ddeeff'}}
+  Object.assign(u.look,{texture:'fx',liveFtx:true,palette,residualGain:2})
+  Object.assign(b.overrides,{liveFtx:false,residualGain:0,palette:{texture:'fx',colors:{}}})
+  const loaded=roundTrip(p)
+  assert.deepEqual(loaded,p)
+  assert.deepEqual(resolve(loaded,a).look.palette,palette)
+  assert.equal(resolve(loaded,b).look.liveFtx,false)
+  assert.equal(resolve(loaded,b).look.residualGain,0)
+  assert.deepEqual(resolve(loaded,b).look.palette.colors,{})
+  delete b.overrides.palette
+  assert.deepEqual(resolve(loaded,b).look.palette,palette)
+  for(const patch of [{liveFtx:1},{residualGain:-.1},{residualGain:2.01},{palette:null},
+    {palette:{texture:'fx',colors:{0:'#123456'}}},{palette:{texture:'fx',colors:{1:'red'}}},
+    {palette:{texture:'fx',colors:{constructor:'#123456'}}}]){
+    b.overrides=patch
+    assert.throws(()=>roundTrip(p))
+  }
+})
+
 test('示例组跨组共用碎星单体，同组可以多次引用并分别着色', () => {
   const project = factory()
   const spark = project.units.find(u => u.kind === 'spark')

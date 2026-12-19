@@ -3,11 +3,15 @@ import { useAppStore } from '../stores/useAppStore';
 import { fnv1a32 } from '../assetBundle/zipStore';
 import { getAdaptiveBlockIndex, getRangeForBlock, unpackRGB565 } from '../core/ftxCore';
 import { decompressFromGzip, unpackMultiFrameFromBinary, type MultiFrameData } from '../utils/binaryCompression';
-import { baseTexture, getFtxTextures, retainTextureSlots } from './texturePool';
+import { baseTexture, cropToBbox, hslFloatToU8 } from './texturePool';
+import { PALETTE_BYTES, replacements, textureKey } from './ftxStyle';
+import { rgbToHsl, hslToRgb } from '../utils/colorCompressor';
+import type { Look } from './presets';
+import type { FrameData } from '../types';
 
 export interface StudioTextures {
-  base: THREE.Texture;
-  residual: THREE.Texture;
+  image: THREE.DataTexture;
+  source: Imported | FrameData;
   /** 全帧中以左上角为原点的 x, y, width, height，均为归一化值。 */
   box: [number, number, number, number];
   width: number;
@@ -21,35 +25,24 @@ type Imported = Slot & {
 };
 const imported = new Map<string, Imported>();
 const resident = new Map<string, StudioTextures>();
-const bound = new Map<string, StudioTextures>();
 
-/** 预检只读源数据。两张 RGBA8 均以实际底色尺寸为准，不计全帧透明边缘。 */
+/** 两种模式的大图都是一张 RGBA8。实时模式的调色板另计。 */
 export function studioTextureBytes(id: string): number | null {
   const box = imported.get(id)?.frame.bbox;
-  if (box) return box.w * box.h * 8;
+  if (box) return box.w * box.h * 4;
   const fd = useAppStore.getState().frameDataMap[id];
   const base = fd?.baseHslData;
   if (!base || !fd.boundResidualTexture || !(base.width > 0 && base.height > 0)) return null;
-  return base.width * base.height * 8;
+  return base.width * base.height * 4;
 }
 
-// 导入只解析 FTX3。第一次实际绘制这一帧时，才按 bbox 分配两张 RGBA8。
-function buildImportedTextures({ frame, palette }: Imported): StudioTextures {
-  const { width, height, bbox: { x, y, w, h }, regionIdTex, deltaPacked, blockFlags } = frame;
-  const base = new Uint8Array(w * h * 4);
-  const residual = new Uint8Array(base.length);
+function importedResidual({ frame }: Imported) {
+  const { bbox: { w, h }, regionIdTex, deltaPacked, blockFlags } = frame;
+  const residual = new Uint8Array(w * h * 4);
   const ranges = Array.from({ length: 64 }, (_, i) => getRangeForBlock(blockFlags, i));
   for (let i = 0; i < regionIdTex.length; i++) {
     const dst = i * 4;
-    const color = palette[regionIdTex[i] - 1];
-    if (!color) {
-      residual.fill(128, dst, dst + 3);
-      continue;
-    }
-    base[dst] = Math.round(color.h * 255);
-    base[dst + 1] = Math.round(color.s * 255);
-    base[dst + 2] = Math.round(color.l * 255);
-    base[dst + 3] = 255;
+    if (!regionIdTex[i]) continue;
     const q = unpackRGB565(deltaPacked[i]);
     const block = getAdaptiveBlockIndex(i % w, Math.floor(i / w), w, h);
     // 与游戏 buildResidualData 一致，窄范围块先取整再折半，统一到 0.5 范围。
@@ -60,38 +53,114 @@ function buildImportedTextures({ frame, palette }: Imported): StudioTextures {
     residual[dst] = narrow ? Math.round(r * 0.5 + 64) : r;
     residual[dst + 1] = narrow ? Math.round(g * 0.5 + 64) : g;
     residual[dst + 2] = narrow ? Math.round(b * 0.5 + 64) : b;
-    residual[dst + 3] = 255;
   }
-  return {
-    base: baseTexture(base, w, h, THREE.UnsignedByteType),
-    residual: baseTexture(residual, w, h, THREE.UnsignedByteType),
-    box: [x / width, y / height, w / width, h / height], width, height,
-  };
+  return residual;
 }
 
-export function getStudioTextures(layerId: string): StudioTextures | null {
-  const item = imported.get(layerId);
-  if (item) {
-    const cached = resident.get(layerId);
-    if (cached) return cached;
-    const pair = buildImportedTextures(item);
-    resident.set(layerId, pair);
-    return pair;
+function sourceFor(id:string): Imported | FrameData | undefined {
+  return imported.get(id) ?? useAppStore.getState().frameDataMap[id];
+}
+
+// FTX3 文件的色号为 8 位，无需为了预算枚举所有像素。绘画页可能是旧的无色号图层。
+export function canIndex(id:string) {
+  return imported.has(id) || !!studioPalette(id)?.length;
+}
+
+type Swatch = { id:number; slot:number; count:number; hex:string; h:number; s:number; l:number };
+const swatches = new WeakMap<Imported | FrameData, Swatch[] | null>();
+
+// 按原始颜色 ID 统计，不能用 RGB 比较，否则两个同色的区域无法独立编辑。
+export function studioPalette(id:string): Swatch[] | null {
+  const src=sourceFor(id);
+  if (!src) return null;
+  const hit=swatches.get(src);
+  if (hit!==undefined) return hit;
+  const ids='frame' in src ? src.frame.regionIdTex : src.rawRegionIdTex;
+  if (!ids?.length) return null;
+  const colors=new Map<number,Swatch>();
+  for(let i=0;i<ids.length;i++) {
+    const key=ids[i];
+    if(!key) continue;
+    const old=colors.get(key);
+    if(old){ old.count++; continue; }
+    const data='frame' in src ? null : src.baseHslData?.data;
+    const color='frame' in src ? src.palette[key-1] : data && {h:data[i*4],s:data[i*4+1],l:data[i*4+2]};
+    if(!color || colors.size===255){ swatches.set(src,null); return null; }
+    const {h,s,l}=color;
+    const {r,g,b}=hslToRgb(h,s,l);
+    const hex='#'+((r<<16)|(g<<8)|b).toString(16).padStart(6,'0');
+    colors.set(key,{id:key,slot:colors.size+1,count:1,hex,h,s,l});
   }
-  const fd = useAppStore.getState().frameDataMap[layerId];
-  if (!fd?.baseHslData || !fd.boundResidualTexture) return null;
-  const frame = getFtxTextures(layerId, fd, false)?.frame;
-  if (!frame) return null;
-  const prev = bound.get(layerId);
-  if (prev?.base === frame.base && prev.residual === frame.residual) return prev;
-  const width = fd.sourceResolution || fd.boundResidualTexture.width;
-  const height = fd.sourceHeight || fd.boundResidualTexture.height;
-  const pair: StudioTextures = {
-    base: frame.base, residual: frame.residual, width, height,
-    box: [(fd.rawBbox?.x ?? 0) / width, (fd.rawBbox?.y ?? 0) / height, frame.width / width, frame.height / height],
+  const list=[...colors.values()].sort((a,b)=>b.count-a.count);
+  swatches.set(src,list);
+  return list;
+}
+
+export function writePalette(look:Look, bytes:Uint8Array, offset=0) {
+  const colors=replacements(look);
+  for(const c of studioPalette(look.texture) ?? []){
+    const hex=colors[c.id];
+    const v=hex ? parseInt(hex.slice(1),16) : 0;
+    const {h,s,l}=hex ? rgbToHsl(v>>16,(v>>8)&255,v&255) : c;
+    const j=offset+c.slot*4;
+    bytes[j]=Math.round(h*255);
+    bytes[j+1]=Math.round(s*255);
+    bytes[j+2]=Math.round(l*255);
+    bytes[j+3]=255;
+  }
+}
+
+// 与 ftxCompositeRgb 的 0.5 范围一致。缓存只在配色首次使用或源图改变时生成。
+function cacheRgb(pixels:Uint8Array, base:Uint8Array, gain:number, indexed:boolean) {
+  const sat=(x:number)=>Math.min(1,Math.max(0,x));
+  for(let i=0;i<pixels.length;i+=4){
+    const j=indexed ? pixels[i+3]*4 : i;
+    pixels[i+3]=base[j+3];
+    if(!pixels[i+3]) continue;
+    const h=(base[j]+(pixels[i]-127.5)*gain)/255;
+    const s=sat((base[j+1]+(pixels[i+1]-127.5)*gain)/255);
+    const l=sat((base[j+2]+(pixels[i+2]-127.5)*gain)/255);
+    const a=s*(1-Math.abs(2*l-1));
+    const hue=(h-Math.floor(h))*6;
+    for(let k=0;k<3;k++){
+      const rgb=sat(Math.abs((hue+6-2*k)%6-3)-1);
+      pixels[i+k]=Math.round(255*(l+a*(rgb-.5)));
+    }
+  }
+}
+
+export function getStudioTextures(look:Look): StudioTextures | null {
+  const src=sourceFor(look.texture);
+  if (!src) return null;
+  const key=textureKey(look);
+  const cached=resident.get(key);
+  if(cached?.source===src) return cached;
+  cached?.image.dispose();
+  const isFile='frame' in src;
+  const width=isFile?src.frame.width:src.sourceResolution||src.boundResidualTexture!.width;
+  const height=isFile?src.frame.height:src.sourceHeight||src.boundResidualTexture!.height;
+  const {x,y,w,h}=isFile ? src.frame.bbox : {
+    x:src.rawBbox?.x??0,y:src.rawBbox?.y??0,w:src.baseHslData!.width,h:src.baseHslData!.height
   };
-  bound.set(layerId, pair);
-  return pair;
+  const pixels=isFile ? importedResidual(src) : cropToBbox(src.boundResidualTexture!,x,y,w,h).data;
+  const ids=isFile ? src.frame.regionIdTex : src.rawRegionIdTex;
+  const palette=studioPalette(look.texture);
+  if (palette && ids) {
+    const slots=new Map(palette.map(c=>[c.id,c.slot]));
+    for(let i=0;i<w*h;i++) pixels[4*i+3]=slots.get(ids[i])??0;
+    if(!look.liveFtx){
+      const base=new Uint8Array(PALETTE_BYTES);
+      writePalette(look,base);
+      cacheRgb(pixels,base,look.residualGain??1,true);
+    }
+  } else if(!isFile) {
+    // 没有原始色号的旧绘画图层仍按原底色显示。
+    cacheRgb(pixels,hslFloatToU8(src.baseHslData!.data),look.residualGain??1,false);
+  }
+  const result:StudioTextures={source:src,width,height,box:[x/width,y/height,w/width,h/height],
+    image:baseTexture(pixels,w,h,THREE.UnsignedByteType)};
+  resident.set(key,result);
+  return result;
 }
 
 type Entities = ReturnType<typeof useAppStore.getState>['regionEntities'][string];
@@ -243,8 +312,7 @@ export async function restoreStudioFtx(): Promise<Slot[]> {
 export function retainStudioResources(textures: ReadonlySet<string>, stencils: ReadonlySet<string>): void {
   for (const [id, pair] of resident) {
     if (textures.has(id)) continue;
-    pair.base.dispose();
-    pair.residual.dispose();
+    pair.image.dispose();
     resident.delete(id);
   }
   for (const [id, mask] of masks) {
@@ -252,8 +320,6 @@ export function retainStudioResources(textures: ReadonlySet<string>, stencils: R
     mask.geo.dispose();
     masks.delete(id);
   }
-  for (const id of bound.keys()) if (!textures.has(id)) bound.delete(id);
-  retainTextureSlots(textures);
 }
 
 export function disposeStudioTextures(): void {

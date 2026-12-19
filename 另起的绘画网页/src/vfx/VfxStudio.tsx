@@ -4,7 +4,8 @@ import { KINDS, STORAGE, clamp, duration, factory, findUnit, parseProject, resol
   type Group, type Look, type PresetId, type Project, type Track, type Unit } from './presets'
 import { PreviewRenderer } from './preview/PreviewRenderer'
 import { STUDIO_CLOUD_BASELINE } from './cloud/StudioCloud'
-import { importStudioFtx, listImportedFtx, restoreStudioFtx, studioTextureBytes, studioStencilCost } from './studioTextures'
+import { importStudioFtx, listImportedFtx, restoreStudioFtx, studioTextureBytes, studioStencilCost, studioPalette, canIndex } from './studioTextures'
+import { replacements } from './ftxStyle'
 import { planBudget } from './budget'
 import { BudgetPanel, describe } from './BudgetPanel'
 import { listTextureSlots } from './texturePool'
@@ -43,6 +44,49 @@ function WarpControls({look,onMode,onAmount}:{look:Look;onMode:(mode:WarpMode)=>
     <Slider label="UV 扭曲" value={look.warp} on={onAmount}/>
   </div>
 }
+function FtxControls({look,on}:{look:Look;on:(patch:Partial<Look>,key?:string)=>void}){
+  const [selected,select]=useState<number>()
+  const texture=look.texture
+  const palette=studioPalette(texture)
+  const current=palette?.find(c=>c.id===selected)??palette?.[0]
+  if(!palette||!current)return <p>没有可编辑的调色板，使用缓存播放。</p>
+  const colors=replacements(look)
+  const changed=Object.keys(colors).length
+  const value=colors[current.id]??current.hex
+  const gain=look.residualGain??1
+  const update=(hex?:string)=>{
+    const next={...colors}
+    if(hex && hex!==current.hex)next[current.id]=hex
+    else delete next[current.id]
+    on({palette:{texture,colors:next}},hex?'palette'+current.id:'')
+  }
+  return <div className="vs-ftx">
+    <button type="button" role="switch" aria-checked={!!look.liveFtx} aria-label="实时合成"
+      className={'vs-ftx-toggle'+(look.liveFtx?' on':'')} onClick={()=>on({liveFtx:!look.liveFtx},'')}>
+      实时合成<span className="vs-spacer"/><small>{look.liveFtx?'已开启':'已关闭'}</small><i/>
+    </button>
+    {look.liveFtx?<>
+      <p>选色块，再点下方颜色替换。关闭后保留配色。</p>
+      <div className="vs-ftx-grid" role="group" aria-label="FTX 基础色">
+        {palette.map(c=><button type="button" key={c.id} aria-label={'色区 '+c.id} aria-pressed={current.id===c.id}
+          style={{backgroundColor:colors[c.id]??c.hex}} className={colors[c.id]?'edited':''}
+          title={'色区 '+c.id+' · '+c.hex.toUpperCase()+' · '+c.count+' 像素'} onClick={()=>select(c.id)}/>)}
+      </div>
+      <div className="vs-line">
+        <small>#{current.id}</small>
+        <label className="vs-picker"><input type="color" aria-label="替换基础色" value={value}
+          onChange={e=>update(e.target.value)}/>{value.toUpperCase()}</label>
+        <button type="button" disabled={!colors[current.id]} onClick={()=>update()}>还原此色</button>
+      </div>
+      <Slider label="残差强度" max={2} value={gain} on={residualGain=>on({residualGain})}/>
+      <p>0 看纯底色，1 保留原细节，2 加强细节。{look.tint>0?'看原配色可将着色比例调为 0。':''}</p>
+      <div className="vs-line"><small>已换 {changed} 色</small><span className="vs-spacer"/>
+        <button type="button" disabled={!changed&&gain===1}
+          onClick={()=>on({palette:{texture,colors:{}},residualGain:1},'')}>恢复原图</button>
+      </div>
+    </>:<p>缓存播放 · 1 次采样{changed||gain!==1?' · 已保留调色':' · 开启可换色和调残差'}</p>}
+  </div>
+}
 function initial(){
   try {
     const data=localStorage.getItem(STORAGE)
@@ -51,10 +95,11 @@ function initial(){
   return {p:factory(),error:''}
 }
 const swatches=['#53f6ff','#5993ff','#bd73ff','#ff538b','#ff762d','#ffdf86','#63ffd1','#ffffff']
-const resources={textureBytes:studioTextureBytes,stencilCost:studioStencilCost}
+const resources={textureBytes:studioTextureBytes,stencilCost:studioStencilCost,canIndex}
 const fields:Record<keyof Look,string>={
   color:'主色',power:'亮度',opacity:'透明度',warp:'扭曲强度',warpMode:'扭曲样式',cloud:'云调制',shape:'形态',width:'宽度',
   count:'数量',texture:'FTX',stencil:'模板',invert:'反选',tint:'着色比例',blend:'混合',
+  palette:'色区替换',liveFtx:'实时合成',residualGain:'残差强度',
 }
 type TimingDraft={id:string;timing:Timing;axis:number}
 type TimingDrag={
@@ -158,6 +203,13 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     return {phone:planBudget(rows,true,resources),full:planBudget(rows,false,resources)}
   },[p,liveGroup,textures,regions])
   const groupPlan=lite?plans.phone:plans.full
+  async function compareFtx(){
+    const engine=renderer.current
+    if(!engine || single || noise || activePreview)throw new Error('请回到整组预览再测量。')
+    const rows=groupPlan.batches.flat()
+    const variant=(liveFtx:boolean)=>planBudget(rows.map(r=>({...r,look:{...r.look,liveFtx}})),lite,resources)
+    return engine.compareFtx(pos.current,variant(false),variant(true),groupPlan)
+  }
   const plan=useMemo(()=>{
     if(!single||!liveRow)return groupPlan
     const item=resolve(p,liveRow)
@@ -681,7 +733,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
           <select aria-label="预览缩放" value={zoom} onChange={e=>setZoom(+e.target.value)}>{[.5,.75,1,1.25,1.5,2].map(z=><option value={z} key={z}>{z*100}%</option>)}</select>
         </div>
         <div className="vs-meter">
-          <BudgetPanel phone={plans.phone} full={plans.full} p={p} lite={lite} jump={(time,phone,id)=>{
+          <BudgetPanel phone={plans.phone} full={plans.full} p={p} lite={lite} compare={compareFtx} jump={(time,phone,id)=>{
             setLite(phone);setSingle(false);setNoise(false);setPlaying(false)
             if(id){setRid(id);setSource(false)}
             seek(time)
@@ -836,6 +888,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
                 <button onClick={()=>ftx.current?.click()}>＋ FTX</button>
               </div>
               {look.texture&&<Slider label="着色比例" value={look.tint} on={tint=>style({tint})}/>}
+              {look.texture&&panel==='look'&&lookTool==='纹理与模板'&&<FtxControls key={look.texture} look={look} on={style}/>}
               <div className="vs-line">
                 <select aria-label="模板缓冲图层" value={look.stencil} onChange={e=>style({stencil:e.target.value})}>
                   <option value="">模板裁剪 · 关闭</option>

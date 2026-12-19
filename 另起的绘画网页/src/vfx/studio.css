@@ -70,6 +70,17 @@
 .vs .vs-swatches{justify-content:space-between;margin:12px 0}
 .vs .vs-swatches button{border-radius:50%;width:18px;height:18px;padding:0}
 .vs .vs-swatches button:hover{outline:2px solid #bcddff;outline-offset:2px}
+.vs-ftx{border-block:1px solid var(--line);padding-top:9px;margin-top:6px}
+.vs .vs-ftx-toggle{width:100%;display:flex;align-items:center;gap:6px}
+.vs-ftx-toggle i{display:flex;width:25px;padding:3px;background:#485468;border-radius:10px}
+.vs-ftx-toggle i:after{content:"";width:10px;height:10px;background:#e1eafa;border-radius:50%}
+.vs-ftx-toggle.on i{justify-content:end;background:#21837c}
+.vs-ftx-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(21px,1fr));gap:5px;max-height:112px;overflow:auto;padding:3px}
+.vs .vs-ftx-grid button{position:relative;height:21px;padding:0;border:1px solid #ffffff38;border-radius:4px}
+.vs .vs-ftx-grid button:is(:hover,[aria-pressed=true]){outline:2px solid var(--teal);outline-offset:1px}
+.vs-ftx-grid .edited:after{content:"";position:absolute;right:2px;bottom:2px;width:5px;height:5px;border-radius:50%;background:white;box-shadow:0 0 0 1px #000a}
+.vs .vs-ftx .vs-line button{padding-inline:4px}
+.vs-ftx .vs-picker{gap:4px}
 .vs-slider{display:grid;align-items:center;grid-template-columns:62px minmax(50px,1fr) 48px;gap:6px;color:#b1c1d7;font-size:12px;height:29px}
 .vs input[type=range]{accent-color:var(--teal);width:100%;cursor:pointer}
 .vs-slider input[type=range]{appearance:none;border-radius:2px;height:3px;background:linear-gradient(to right,#64d5cc var(--progress),#35455d var(--progress))}

@@ -64,14 +64,14 @@ export function baseTexture(data: ArrayBufferView, w: number, h: number, type: T
 }
 
 /** Float32 HSL（bbox 尺寸）→ Uint8 HSL，与 buildBaseHslDataU8 同一量化 */
-function hslFloatToU8(src: Float32Array): Uint8Array {
+export function hslFloatToU8(src: Float32Array): Uint8Array {
   const out = new Uint8Array(src.length);
   for (let i = 0; i < src.length; i++) out[i] = Math.round(src[i] * 255);
   return out;
 }
 
 /** 全帧 ImageData 裁到 bbox（row0 = 顶部，与 flipY=false 一致） */
-function cropToBbox(
+export function cropToBbox(
   img: ImageData, bx: number, by: number, bw: number, bh: number,
 ): { data: Uint8Array; width: number; height: number } {
   const out = new Uint8Array(bw * bh * 4);
