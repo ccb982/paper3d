@@ -25,13 +25,34 @@ export const DEFAULT_SINGLE_LEG_OPTIONS: SingleLegOptions = {
   latShift: 0.14,
   shiftTime: 0.8,
   liftHip: 0.78,
-  liftKnee: 0.80,
+  liftKnee: 1.32,
   liftHike: 0.10,
-  liftFoot: 0.0,
+  liftFoot: -0.30,
   liftTime: 0.7,
   holdTime: 10.0,
   landTime: 0.7,
 };
+
+export type SingleLegDisturbanceSeverity = 'stable' | 'warn' | 'severe' | 'critical';
+export interface SingleLegDisturbance {
+  severity: SingleLegDisturbanceSeverity;
+  direction: 'l' | 'r' | 'fwd' | 'back' | 'none';
+  priority: 'support' | 'com' | 'attitude' | 'none';
+  reasons: string[];
+  comErrZ: number;
+  comVZ: number;
+  xcomMarginZ: number;
+  trunkRoll: number;
+  trunkPitch: number;
+  trunkRollRate: number;
+  trunkPitchRate: number;
+  frictionUse: number;
+  cwcMargin: number;
+  slipSpeed: number;
+  slip: boolean;
+  gripState: string;
+  supportOk: boolean;
+}
 
 export interface SingleLegState {
   phase: SingleLegPhase;
@@ -49,6 +70,13 @@ export interface SingleLegState {
 const smooth = (u: number): number => {
   const x = Math.max(0, Math.min(1, u));
   return x * x * (3 - 2 * x);
+};
+
+const priorityOf = (reasons: string[]): SingleLegDisturbance['priority'] => {
+  if (reasons.some((r) => r === 'stance-lost' || r === 'grip-slipping' || r === 'grip-lost' || r === 'slip' || r === 'support-not-ok' || r === 'friction' || r === 'cwc')) return 'support';
+  if (reasons.includes('xcom-margin') || reasons.includes('com-err') || reasons.includes('com-vel')) return 'com';
+  if (reasons.includes('trunk-attitude') || reasons.includes('trunk-rate')) return 'attitude';
+  return 'none';
 };
 
 const num = (k: string, d: number): number => {
@@ -86,6 +114,28 @@ export class SingleLegServoCommand implements LowerBodyCommand {
   private hipTrim = 0;
   private swingFreeT = 0;
   private stanceLostT = 0;
+  private stanceUnstableT = 0;
+  private prevTrunkRoll = 0;
+  private prevTrunkPitch = 0;
+  private trunkRollRate = 0;
+  private trunkPitchRate = 0;
+  private disturbance: SingleLegDisturbance | null = null;
+  private activeSpineLean = 0;
+  private disturbanceScale = 1;
+  private hipActive = 0;
+  private trunkActive = 0;
+  private comAWorld = 0;
+  private preAct = 0;
+  private pdCancelHip = 0;
+  private pdCancelSpine = 0;
+  private calHip = 0;
+  private calSpine = 0;
+  private torqueBias = new Map<number, number>();
+  private torquePrevTarget = new Map<number, number>();
+  private hipGuard = 0;
+  private prevHipActiveCtl = 0;
+  private prevTrunkActiveCtl = 0;
+  private trunkUprightQ = 0;
 
   constructor(private readonly n: number, opt: Partial<SingleLegOptions> = {}) {
     this.opt = { ...DEFAULT_SINGLE_LEG_OPTIONS, ...opt };
@@ -118,6 +168,28 @@ export class SingleLegServoCommand implements LowerBodyCommand {
     this.hipTrim = 0;
     this.swingFreeT = 0;
     this.stanceLostT = 0;
+    this.stanceUnstableT = 0;
+    this.prevTrunkRoll = 0;
+    this.prevTrunkPitch = 0;
+    this.trunkRollRate = 0;
+    this.trunkPitchRate = 0;
+    this.disturbance = null;
+    this.activeSpineLean = 0;
+    this.disturbanceScale = 1;
+    this.hipActive = 0;
+    this.trunkActive = 0;
+    this.comAWorld = 0;
+    this.preAct = 0;
+    this.pdCancelHip = 0;
+    this.pdCancelSpine = 0;
+    this.calHip = 0;
+    this.calSpine = 0;
+    this.torqueBias.clear();
+    this.torquePrevTarget.clear();
+    this.hipGuard = 0;
+    this.prevHipActiveCtl = 0;
+    this.prevTrunkActiveCtl = 0;
+    this.trunkUprightQ = 0;
   }
 
   stop(): void {
@@ -141,6 +213,28 @@ export class SingleLegServoCommand implements LowerBodyCommand {
     this.hipTrim = 0;
     this.swingFreeT = 0;
     this.stanceLostT = 0;
+    this.stanceUnstableT = 0;
+    this.prevTrunkRoll = 0;
+    this.prevTrunkPitch = 0;
+    this.trunkRollRate = 0;
+    this.trunkPitchRate = 0;
+    this.disturbance = null;
+    this.activeSpineLean = 0;
+    this.disturbanceScale = 1;
+    this.hipActive = 0;
+    this.trunkActive = 0;
+    this.comAWorld = 0;
+    this.preAct = 0;
+    this.pdCancelHip = 0;
+    this.pdCancelSpine = 0;
+    this.calHip = 0;
+    this.calSpine = 0;
+    this.torqueBias.clear();
+    this.torquePrevTarget.clear();
+    this.hipGuard = 0;
+    this.prevHipActiveCtl = 0;
+    this.prevTrunkActiveCtl = 0;
+    this.trunkUprightQ = 0;
   }
 
   get isActive(): boolean {
@@ -200,6 +294,87 @@ export class SingleLegServoCommand implements LowerBodyCommand {
     this.swingFreeT = swingContact ? 0 : this.swingFreeT + dt;
     this.stanceLostT = stanceContact ? 0 : this.stanceLostT + dt;
 
+    const restZNow = this.restFootZ ?? stanceFoot?.footZ ?? 0;
+    const targetFracNow = num('SQC_SLS_COM_TARGET_FRAC', 0.9);
+    let targetShZNow = restZNow * targetFracNow;
+    if (stanceFoot && Number.isFinite(stanceFoot.supportMinZ) && Number.isFinite(stanceFoot.supportMaxZ)
+      && stanceFoot.supportMaxZ > stanceFoot.supportMinZ) {
+      const halfSupport = 0.5 * (stanceFoot.supportMaxZ - stanceFoot.supportMinZ);
+      targetShZNow = Math.max(stanceFoot.supportMinZ + 0.15 * halfSupport,
+        Math.min(stanceFoot.supportMaxZ - 0.15 * halfSupport, targetShZNow));
+    }
+    const comErrZ = (st0?.comZ ?? 0) - targetShZNow;
+    let trunkRoll = 0;
+    let trunkPitch = 0;
+    const trunkIdx = body.indexByKey.get('spine4');
+    if (trunkIdx !== undefined) {
+      const q = body.bodies[trunkIdx]!.rotation();
+      trunkRoll = Math.atan2(2 * (q.y * q.z - q.w * q.x), 1 - 2 * (q.x * q.x + q.z * q.z));
+      trunkPitch = Math.atan2(2 * (q.x * q.y - q.w * q.z), 1 - 2 * (q.x * q.x + q.z * q.z));
+    }
+    if (dt > 0) {
+      this.trunkRollRate += ((trunkRoll - this.prevTrunkRoll) / dt - this.trunkRollRate) * 0.35;
+      this.trunkPitchRate += ((trunkPitch - this.prevTrunkPitch) / dt - this.trunkPitchRate) * 0.35;
+    }
+    this.prevTrunkRoll = trunkRoll;
+    this.prevTrunkPitch = trunkPitch;
+    let xcomMarginZ = 0;
+    if (st0 && stanceFoot) {
+      const omega = Math.sqrt(9.81 / Math.max(0.35, st0.comY));
+      const xcomZ = st0.comZ + st0.comVZ / omega;
+      xcomMarginZ = Math.min(xcomZ - stanceFoot.supportMinZ, stanceFoot.supportMaxZ - xcomZ);
+    }
+    const slip = !!stanceFoot?.slip;
+    const gripState = stanceFoot?.gripState ?? 'unknown';
+    const slipSpeed = stanceFoot?.slipSpeed ?? 0;
+    const frictionUse = stanceFoot?.frictionUse ?? 0;
+    const cwcMargin = stanceFoot?.cwcMargin ?? 0;
+    const supportOk = stanceFoot ? !!stanceFoot.supportOk : stanceContact;
+    const supportBad = !stanceContact || gripState === 'lost'
+      || slipSpeed > Math.abs(num('SQC_SLS_SLIP_CRIT', 0.35));
+    const supportFragile = gripState === 'slipping' || slip || !supportOk
+      || frictionUse > Math.abs(num('SQC_SLS_FRICTION_WARN', 0.85))
+      || cwcMargin < Math.abs(num('SQC_SLS_CWC_WARN', 0.05))
+      || xcomMarginZ < Math.abs(num('SQC_SLS_XCOM_WARN', 0.02));
+    const attitudeBad = Math.abs(trunkRoll) > num('SQC_SLS_TRUNK_WARN', 0.08)
+      || Math.abs(trunkPitch) > num('SQC_SLS_TRUNK_WARN', 0.08);
+    const reasons: string[] = [];
+    if (!stanceContact) reasons.push('stance-lost');
+    if (gripState === 'slipping') reasons.push('grip-slipping');
+    if (gripState === 'lost') reasons.push('grip-lost');
+    if (slip) reasons.push('slip');
+    if (!supportOk) reasons.push('support-not-ok');
+    if (frictionUse > Math.abs(num('SQC_SLS_FRICTION_WARN', 0.85))) reasons.push('friction');
+    if (cwcMargin < Math.abs(num('SQC_SLS_CWC_WARN', 0.05))) reasons.push('cwc');
+    if (xcomMarginZ < Math.abs(num('SQC_SLS_XCOM_WARN', 0.02))) reasons.push('xcom-margin');
+    if (Math.abs(comErrZ) > Math.abs(num('SQC_SLS_COM_WARN', 0.035))) reasons.push('com-err');
+    if (attitudeBad) reasons.push('trunk-attitude');
+    let severity: SingleLegDisturbanceSeverity = 'stable';
+    if (supportBad) severity = 'critical';
+    else if (supportFragile || Math.abs(comErrZ) > 0.05 || Math.abs(trunkRoll) > 0.16) severity = 'severe';
+    else if (reasons.length > 0) severity = 'warn';
+    const priority = priorityOf(reasons);
+    const direction: SingleLegDisturbance['direction'] = supportBad || supportFragile
+      ? (stance === 'l' ? 'r' : 'l')
+      : Math.abs(comErrZ) > Math.abs(num('SQC_SLS_COM_WARN', 0.035))
+        ? (comErrZ > 0 ? (stance === 'l' ? 'l' : 'r') : (stance === 'l' ? 'r' : 'l'))
+        : 'none';
+    this.disturbance = {
+      severity, direction, priority, reasons,
+      comErrZ, comVZ: st0?.comVZ ?? 0, xcomMarginZ,
+      trunkRoll, trunkPitch,
+      trunkRollRate: this.trunkRollRate, trunkPitchRate: this.trunkPitchRate,
+      frictionUse, cwcMargin, slipSpeed, slip, gripState, supportOk,
+    };
+    const supportGuardBad = !stanceContact || gripState === 'lost'
+      || slipSpeed > Math.abs(num('SQC_SLS_SLIP_CRIT', 0.35))
+      || xcomMarginZ < -Math.abs(num('SQC_SLS_XCOM_FALL', 0.04))
+      || Math.abs(trunkRoll) > Math.abs(num('SQC_SLS_TRUNK_FALL', 0.45));
+    this.stanceUnstableT = (this.phase === 'single' || (this.phase === 'lift' && (this.liftU > 0.05 || this.phaseT > 0.1)))
+      && supportGuardBad
+      ? this.stanceUnstableT + dt
+      : 0;
+
     if (this.phase === 'prepare') {
       if (this.phaseT >= this.opt.prepareTime) { this.phase = 'shift'; this.phaseT = 0; }
     }
@@ -212,7 +387,9 @@ export class SingleLegServoCommand implements LowerBodyCommand {
     } else if (this.phase === 'lift') {
       this.shiftU = 1;
       this.liftU = smooth(this.phaseT / Math.max(1e-3, this.opt.liftTime));
-      if (this.phaseT >= this.opt.liftTime * 0.8 && !swingContact) {
+      if (this.stanceUnstableT > Math.abs(num('SQC_SLS_UNSTABLE_LAND_T', 0.30))) {
+        this.phase = 'land'; this.phaseT = 0;
+      } else if (this.phaseT >= this.opt.liftTime * 0.8 && !swingContact) {
         this.phase = 'single'; this.phaseT = 0; this.liftU = 1;
       } else if (this.phaseT >= this.opt.liftTime + 1.5) {
         this.phase = 'land'; this.phaseT = 0;
@@ -220,8 +397,11 @@ export class SingleLegServoCommand implements LowerBodyCommand {
     } else if (this.phase === 'single') {
       this.shiftU = 1;
       this.liftU = 1;
-      if (this.stanceLostT > 0.08) { this.phase = 'land'; this.phaseT = 0; }
-      else if (this.phaseT >= this.opt.holdTime) { this.phase = 'land'; this.phaseT = 0; }
+      if (this.stanceLostT > 0.08 || this.stanceUnstableT > Math.abs(num('SQC_SLS_UNSTABLE_LAND_T', 0.16))) {
+        this.phase = 'land'; this.phaseT = 0;
+      } else if (this.phaseT >= this.opt.holdTime) {
+        this.phase = 'land'; this.phaseT = 0;
+      }
     } else if (this.phase === 'land') {
       this.shiftU = 1;
       this.liftU = 1 - smooth(this.phaseT / Math.max(1e-3, this.opt.landTime));
@@ -230,6 +410,13 @@ export class SingleLegServoCommand implements LowerBodyCommand {
       }
     }
 
+    const dist = this.disturbance;
+    const activeOn = !!dist && this.phase !== 'prepare' && this.phase !== 'idle';
+    const distSeverity = dist?.severity === 'critical' ? 0.65
+      : dist?.severity === 'warn' ? 1.15
+        : dist?.severity === 'severe' ? 1.25
+          : 1;
+    this.disturbanceScale = activeOn ? distSeverity : 1;
     const rightingOn = num('SQC_SLS_RIGHTING', 1) !== 0;
     const s2 = buildStandStage2(w, this.entryQ, this.elapsed, dt, ctx.upperOnly === true, rightingOn ? undefined : 0.45, { skipHip: num('SQC_SLS_RIGHT_SKIP_HIP', 0) !== 0, skipSym: num('SQC_SLS_RIGHT_SKIP_SYM', 0) !== 0 });
     this.qRef.set(s2.qRef);
@@ -280,10 +467,10 @@ export class SingleLegServoCommand implements LowerBodyCommand {
       const errZ = dir * (targetShZ - (st0?.comZ ?? 0));
       const velZ = dir * (st0?.comVZ ?? 0);
       const maxLat = Math.abs(num('SQC_SLS_LAT_MAX', 0.30));
-      const desired = Math.max(-maxLat, Math.min(maxLat,
-        num('SQC_SLS_LAT_KFF', 0.8) * shiftDist
+      const desiredRaw = num('SQC_SLS_LAT_KFF', 0.8) * shiftDist
         + num('SQC_SLS_LAT_KP', 0.5) * errZ
-        - num('SQC_SLS_LAT_KD', 0.5) * velZ));
+        - num('SQC_SLS_LAT_KD', 0.5) * velZ;
+      const desired = Math.max(-maxLat, Math.min(maxLat, desiredRaw * this.disturbanceScale));
       const aLat = 1 - Math.exp(-dt / Math.max(0.02, Math.abs(num('SQC_SLS_LAT_LP', 0.10))));
       this.latCmd += (desired - this.latCmd) * aLat;
     } else {
@@ -302,14 +489,44 @@ export class SingleLegServoCommand implements LowerBodyCommand {
         this.qRef[i] = this.qRef[i]! + latDelta;
       }
     }
-    const spineLean = num('SQC_SLS_SPINE_LEAN', 0);
+    const restZLean = this.restFootZ ?? stanceFoot?.footZ ?? 0;
+    const targetZLean = restZLean * num('SQC_SLS_COM_TARGET_FRAC', 0.9);
+    const errZLean = dir * (targetZLean - (st0?.comZ ?? 0));
+    const velZLean = dir * (st0?.comVZ ?? 0);
+    const autoSpineMax = Math.abs(num('SQC_SLS_SPINE_AUTO_MAX', 0.18));
+    const autoSpineRaw = num('SQC_SLS_SPINE_AUTO_KP', 1.4) * errZLean
+      - num('SQC_SLS_SPINE_AUTO_KD', 0.30) * velZLean;
+    const autoSpine = Math.max(-autoSpineMax, Math.min(autoSpineMax, autoSpineRaw * this.disturbanceScale));
+    this.activeSpineLean = this.phase === 'prepare' ? 0 : autoSpine * this.shiftU;
+    const spineLean = num('SQC_SLS_SPINE_LEAN', 0) + this.activeSpineLean;
     if (spineLean !== 0) {
       for (const sn of ['spine1', 'spine2', 'spine3'] as const) {
         const i = body.dofByName(sn, 0);
-        if (i >= 0) this.qRef[i] = (this.qRef[i] ?? 0) + dir * latSign * spineLean * this.shiftU;
+        if (i >= 0) {
+          this.qRef[i] = (this.qRef[i] ?? 0) + dir * latSign * spineLean * this.shiftU;
+          this.kp[i] = Math.max(this.kp[i] ?? 0, Math.abs(num('SQC_SLS_SPINE_AUTO_KP_PD', 240)));
+          this.kd[i] = Math.max(this.kd[i] ?? 0, Math.abs(num('SQC_SLS_SPINE_AUTO_KD_PD', 36)));
+        }
       }
     }
 
+    if (this.phase !== 'prepare') {
+      const uprightQMax = Math.abs(num('SQC_SLS_TRUNK_UPRIGHT_Q_MAX', 0.06));
+      const uprightQ = Math.max(-uprightQMax, Math.min(uprightQMax,
+        Math.abs(num('SQC_SLS_TRUNK_UPRIGHT_Q_KP', 0.12)) * (dir * trunkRoll)
+        + Math.abs(num('SQC_SLS_TRUNK_UPRIGHT_Q_KD', 0.02)) * (dir * this.trunkRollRate)));
+      this.trunkUprightQ = uprightQ * this.shiftU;
+      for (const sn of ['spine1', 'spine2', 'spine3'] as const) {
+        const i = body.dofByName(sn, 0);
+        if (i >= 0) {
+          this.qRef[i] = (this.qRef[i] ?? 0) + this.trunkUprightQ;
+          this.kp[i] = Math.max(this.kp[i] ?? 0, Math.abs(num('SQC_SLS_SPINE_AUTO_KP_PD', 240)));
+          this.kd[i] = Math.max(this.kd[i] ?? 0, Math.abs(num('SQC_SLS_SPINE_AUTO_KD_PD', 36)));
+        }
+      }
+    } else {
+      this.trunkUprightQ = 0;
+    }
     const liftHip = num('SQC_SLS_HIP_FLEX', this.opt.liftHip);
     const liftKnee = num('SQC_SLS_KNEE_FLEX', this.opt.liftKnee);
     const liftFoot = num('SQC_SLS_FOOT_COMP', this.opt.liftFoot);
@@ -328,31 +545,124 @@ export class SingleLegServoCommand implements LowerBodyCommand {
       : this.phase === 'prepare' ? 0
         : this.phase === 'shift' ? this.shiftU
           : this.phase === 'land' ? 1 - this.liftU : 1;
-    const live = stanceContact && !swingContact && (
-      this.phase === 'single' || (this.phase === 'lift' && this.liftU > 0.4)
+    const live = stanceContact && (
+      this.phase === 'single'
+      || (this.phase === 'lift' && this.liftU > 0.4 && !swingContact)
       || (this.phase === 'land' && this.liftU > 0.15));
     if (st0 && (this.phase !== 'prepare' || this.latCmd !== 0)) {
-      const f = computeFrontalFF({ world: w, dt, stage0: st0, stance, preload, live, targetAbd: this.targetAbd });
+      const f = computeFrontalFF({ world: w, dt, stage0: st0, stance, preload, live, targetAbd: this.targetAbd, hipShareOverride: num('SQC_SLS_HIP_SHARE_ACTIVE', 0.60) });
       this.frontal = f;
-      this.spineFF = f.spineFF;
       this.ramp = preload;
       let trim = 0;
       if (stanceContact && this.phase !== 'prepare' && this.phase !== 'land') {
         const restZ = this.restFootZ ?? stanceFoot?.footZ ?? 0;
         const targetShZ = restZ * num('SQC_SLS_COM_TARGET_FRAC', 0.9);
         const e = st0.comZ - targetShZ;
-        const cap = Math.abs(num('SQC_SLS_LAT_TRIM_CAP', 40));
+        const cap = Math.abs(num('SQC_SLS_LAT_TRIM_CAP', 60));
         trim = Math.max(-cap, Math.min(cap,
-          -num('SQC_SLS_LAT_TRIM_KP', 0) * e - num('SQC_SLS_LAT_TRIM_KD', 0) * st0.comVZ));
+          this.disturbanceScale * (-num('SQC_SLS_LAT_TRIM_KP', 35) * e - num('SQC_SLS_LAT_TRIM_KD', 6) * st0.comVZ)));
       }
       trim += num('SQC_SLS_HIP_TRIM_CONST', 0);
+      let hipActive = 0;
+      let trunkActive = 0;
+      let comAWorld = 0;
+      let preAct = 0;
+      if (this.phase === 'shift' || this.phase === 'lift' || this.phase === 'single' || this.phase === 'land') {
+        preAct = this.phase === 'shift'
+          ? smooth(this.phaseT / Math.max(0.1, this.opt.shiftTime * Math.abs(num('SQC_SLS_PREACT_FRAC', 0.75)))) * Math.abs(num('SQC_SLS_PREACT_GAIN', 0.9))
+          : 1;
+        const targetShZ = targetShZNow;
+        const omega = Math.sqrt(9.81 / Math.max(0.35, st0.comY));
+        const dcmZ = st0.comZ + st0.comVZ / omega;
+        const eD = targetShZ - dcmZ;
+        const aMax = Math.abs(num('SQC_SLS_COM_A_MAX_FRAC_G', 0.36)) * 9.81;
+        const kpA = Math.abs(num('SQC_SLS_COM_A_KP_FRAC', 0.80)) * omega * omega;
+        const kdA = Math.abs(num('SQC_SLS_COM_A_KD_FRAC', 0.62)) * 2.0 * omega;
+        comAWorld = Math.max(-aMax, Math.min(aMax, kpA * eD - kdA * st0.comVZ));
+        const stanceSign = stance === 'l' ? 1 : -1;
+        const aToward = comAWorld * stanceSign;
+        const eToward = stanceSign * (targetShZ - st0.comZ);
+        const velToward = stanceSign * st0.comVZ;
+        const mass = Math.max(1, w.sk.massTotal);
+        const lever = Math.max(0.3, st0.comY);
+        const tauCom = mass * lever * aToward
+          + mass * 9.81 * Math.abs(num('SQC_SLS_COM_A_TAU_P_FRAC', 0.116)) * eToward
+          - mass * lever * omega * Math.abs(num('SQC_SLS_COM_A_TAU_D_FRAC', 0.18)) * velToward;
+        const tauCap = Math.abs(num('SQC_SLS_COM_ACTIVE_TAU_CAP', 180));
+        const tauActive = Math.max(-tauCap, Math.min(tauCap, tauCom * this.disturbanceScale * preAct));
+        const hipIdxForCap = body.dofByName(`hip_${stance}`, 0);
+        const hipMax = Math.max(20, body.dofs[hipIdxForCap]?.tauMax ?? 200);
+        const hipActCap = Math.abs(num('SQC_SLS_HIP_ACTIVE_CAP_FRAC', 0.55)) * hipMax;
+        const spineIdx = body.dofByName('spine1', 0);
+        const spineMax = Math.max(20, body.dofs[spineIdx]?.tauMax ?? 114);
+        const trunkActCap = Math.abs(num('SQC_SLS_TRUNK_ACTIVE_CAP_FRAC', 2.0)) * spineMax;
+        const hipShareAct = Math.abs(num('SQC_SLS_HIP_ACTIVE_SHARE', 0.55));
+        hipActive = Math.max(-hipActCap, Math.min(hipActCap, hipShareAct * tauActive));
+        trunkActive = Math.max(-trunkActCap, Math.min(trunkActCap, (1 - hipShareAct) * tauActive * Math.abs(num('SQC_SLS_TRUNK_ACTIVE_GAIN', 1.25))));
+        const rollAssist = spineMax * (
+          Math.abs(num('SQC_SLS_TRUNK_ROLL_KP_FRAC', 0.526)) * (dir * trunkRoll)
+          + Math.abs(num('SQC_SLS_TRUNK_ROLL_KD_FRAC', 0.105)) * (dir * this.trunkRollRate));
+        trunkActive = Math.max(-trunkActCap, Math.min(trunkActCap, trunkActive + rollAssist));
+        const rtdRate = Math.abs(num('SQC_SLS_RTD_RATE', 8.0));
+        const maxHipStep = hipMax * rtdRate * dt;
+        const maxTrunkStep = (spineMax / 0.40) * rtdRate * dt;
+        hipActive = Math.max(this.prevHipActiveCtl - maxHipStep, Math.min(this.prevHipActiveCtl + maxHipStep, hipActive));
+        trunkActive = Math.max(this.prevTrunkActiveCtl - maxTrunkStep, Math.min(this.prevTrunkActiveCtl + maxTrunkStep, trunkActive));
+        this.prevHipActiveCtl = hipActive;
+        this.prevTrunkActiveCtl = trunkActive;
+      }
+      this.preAct = preAct;
       this.hipTrim = trim;
-      this.hipFF = f.hipFF + trim;
-      injectHipAbductionFF(w, this.ff, stance, this.hipFF);
-      injectTrunkLateralFF(w, this.ff, f.spineFF);
+      this.hipActive = hipActive;
+      this.trunkActive = trunkActive;
+      const activeSign = stance === 'l' ? 1 : -1;
+      const hipTotal = f.hipFF + trim + activeSign * hipActive;
+      const spineTotal = f.spineFF + activeSign * trunkActive;
+      this.hipFF = hipTotal;
+      this.spineFF = spineTotal;
+      injectHipAbductionFF(w, this.ff, stance, hipTotal);
+      injectTrunkLateralFF(w, this.ff, spineTotal);
+      this.comAWorld = comAWorld;
+      this.pdCancelHip = 0;
+      this.pdCancelSpine = 0;
+      const cancelOpposingPD = (idx: number, target: number): number => {
+        if (idx < 0 || !Number.isFinite(target) || target === 0) return 0;
+        const dof = body.dofs[idx];
+        if (!dof) return 0;
+        const kp = this.kp[idx] ?? 0;
+        const kd = this.kd[idx] ?? 0;
+        const pd = kp * ((this.qRef[idx] ?? 0) - dof.angle) - kd * dof.vel;
+        if (pd * target < 0) {
+          this.ff[idx] = (this.ff[idx] ?? 0) - pd;
+          return pd;
+        }
+        return 0;
+      };
+      this.pdCancelHip = cancelOpposingPD(body.dofByName(`hip_${stance}`, 0), hipTotal);
+      for (const [sn, wt] of [['spine1', 0.40], ['spine2', 0.35], ['spine3', 0.25]] as const) {
+        this.pdCancelSpine += cancelOpposingPD(body.dofByName(sn, 0), spineTotal * wt);
+      }
+      this.calHip = 0;
+      this.calSpine = 0;
     } else {
       this.hipFF = 0;
       this.hipTrim = 0;
+      this.hipActive = 0;
+      this.trunkActive = 0;
+      this.comAWorld = 0;
+      this.preAct = 0;
+      this.pdCancelHip = 0;
+      this.pdCancelSpine = 0;
+      this.calHip = 0;
+      this.calSpine = 0;
+      this.hipGuard = 0;
+      this.prevHipActiveCtl = 0;
+      this.prevTrunkActiveCtl = 0;
+      this.trunkUprightQ = 0;
+    this.trunkUprightQ = 0;
+    this.prevHipActiveCtl = 0;
+    this.prevTrunkActiveCtl = 0;
+    this.trunkUprightQ = 0;
       this.spineFF = 0;
       this.frontal = null;
     }
@@ -377,6 +687,16 @@ export class SingleLegServoCommand implements LowerBodyCommand {
       live: live ? 1 : 0,
       hipFF: +this.hipFF.toFixed(2),
       hipTrim: +this.hipTrim.toFixed(2),
+      hipActive: +this.hipActive.toFixed(2),
+      trunkActive: +this.trunkActive.toFixed(2),
+      comAWorld: +this.comAWorld.toFixed(3),
+      preAct: +this.preAct.toFixed(3),
+      pdCancelHip: +this.pdCancelHip.toFixed(2),
+      pdCancelSpine: +this.pdCancelSpine.toFixed(2),
+      calHip: +this.calHip.toFixed(1),
+      calSpine: +this.calSpine.toFixed(1),
+      hipGuard: +this.hipGuard.toFixed(1),
+      trunkUprightQ: +this.trunkUprightQ.toFixed(4),
       spineFF: +this.spineFF.toFixed(2),
       latCmd: +this.latCmd.toFixed(4),
       latDelta: +latDelta.toFixed(4),
@@ -384,6 +704,13 @@ export class SingleLegServoCommand implements LowerBodyCommand {
       qRefHipR0: +(this.qRef[body.dofByName('hip_r', 0)] ?? 0).toFixed(4),
       comZ: st0 ? +st0.comZ.toFixed(4) : null,
       comVZ: st0 ? +st0.comVZ.toFixed(3) : null,
+      targetShZ: +targetShZNow.toFixed(4),
+      supportMinZ: stanceFoot && Number.isFinite(stanceFoot.supportMinZ) ? +stanceFoot.supportMinZ.toFixed(4) : null,
+      supportMaxZ: stanceFoot && Number.isFinite(stanceFoot.supportMaxZ) ? +stanceFoot.supportMaxZ.toFixed(4) : null,
+      disturbance: this.disturbance,
+      activeSpineLean: +this.activeSpineLean.toFixed(4),
+      disturbanceScale: +this.disturbanceScale.toFixed(2),
+      stanceUnstableT: +this.stanceUnstableT.toFixed(3),
       frontal: this.frontal,
     };
 
@@ -418,6 +745,15 @@ export class SingleLegServoCommand implements LowerBodyCommand {
     };
     this.stand.reset();
     this.stanceSide = null;
+    this.disturbance = null;
+    this.torqueBias.clear();
+    this.torquePrevTarget.clear();
+    this.hipGuard = 0;
+    this.prevHipActiveCtl = 0;
+    this.prevTrunkActiveCtl = 0;
+    this.trunkUprightQ = 0;
+    this.activeSpineLean = 0;
+    this.stanceUnstableT = 0;
     this.shiftU = 0;
     this.liftU = 0;
     this.entryQ = null;

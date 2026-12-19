@@ -200,7 +200,7 @@ export function predictLandingTrajectory(obs: WalkObservation, phase: 'swing' | 
   const supportTargetZ = 0.5 * (opt.stanceZ + pred.z);
   const samples: TrajectorySample[] = lipm.samples.map((s, i, arr) => {
     const u = arr.length > 1 ? i / (arr.length - 1) : 1;
-    const clearance = Math.max(0.03, Math.abs(num('SQC_WALK_SWING_CLEARANCE', 0.09)));
+    const clearance = Math.max(0.03, Math.abs(num('SQC_WALK_SWING_CLEARANCE', 0.12)));
     const swingArc = phase === 'swing' ? Math.sin(Math.PI * Math.pow(clamp(u, 0, 1), 0.8)) * clearance : 0;
     const up = upperPredFields(s, supportTargetX, supportTargetZ);
     return {
