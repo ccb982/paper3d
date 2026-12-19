@@ -15,6 +15,8 @@ export interface CommittedPlan {
 }
 export interface PhaseTrajectory {
   phase: WalkObservation['phase']; t0: number; tEnd: number;
+  /** Phase clock at creation. Sample times and tEnd are relative to this instant. */
+  stampedAt?: number;
   samples: TrajectorySample[]; events: PhaseEvent[];
   endSupport: SupportRect; landingTarget?: { x: number; z: number }; landingRange?: SupportRect;
   landingPrediction?: LandingPrediction; upperWindow: SupportRect;
@@ -51,38 +53,60 @@ export function computeResidual(
   };
 }
 export function supportRectFromBounds(minX: number, maxX: number, minZ: number, maxZ: number): SupportRect { return { minX, maxX, minZ, maxZ }; }
-export function sampleTrajectoryAt(traj: PhaseTrajectory, t: number): TrajectorySample | null {
-  if (traj.samples.length === 0) return null;
-  const tRel = t - traj.t0;
-  if (tRel <= traj.samples[0]!.t) return traj.samples[0]!;
+const sampleFields = [
+  'comX', 'comZ', 'comVX', 'comVZ', 'dcmX', 'dcmZ', 'upperX', 'upperZ', 'leanX', 'leanZ',
+  'swingX', 'swingY', 'swingZ', 'copX', 'copZ', 'fzL', 'fzR', 'loadShareSwing',
+] as const;
+
+/** Pass seconds since prediction, e.g. phaseT - stampedAt, not total phase time. */
+export function sampleTrajectoryAt(traj: PhaseTrajectory, elapsed: number): TrajectorySample | null {
+  if (traj.samples.length === 0 || !Number.isFinite(elapsed)) return null;
+  if (elapsed <= traj.samples[0]!.t) return traj.samples[0]!;
   for (let i = 1; i < traj.samples.length; i++) {
     const a = traj.samples[i - 1]!, b = traj.samples[i]!;
-    if (tRel <= b.t) {
-      const u = b.t > a.t ? (tRel - a.t) / (b.t - a.t) : 0;
-      const lerp = (x: number, y: number): number => x + (y - x) * u;
-      return { ...a, t: tRel, comX: lerp(a.comX, b.comX), comZ: lerp(a.comZ, b.comZ), comVX: lerp(a.comVX, b.comVX), comVZ: lerp(a.comVZ, b.comVZ), dcmX: lerp(a.dcmX, b.dcmX), dcmZ: lerp(a.dcmZ, b.dcmZ), upperX: lerp(a.upperX, b.upperX), upperZ: lerp(a.upperZ, b.upperZ) };
+    if (elapsed === b.t) return b;
+    if (elapsed < b.t) {
+      const u = (elapsed - a.t) / (b.t - a.t);
+      const sample = { ...a, t: elapsed };
+      for (const key of sampleFields) {
+        const x = a[key], y = b[key];
+        if (x !== undefined && y !== undefined) sample[key] = x + (y - x) * u;
+      }
+      return sample;
     }
   }
   return traj.samples[traj.samples.length - 1]!;
 }
+function landingLimits() {
+  const minStep = Math.max(0.03, Math.abs(num('SQC_WALK_MIN_STEP_GAP', 0.11)));
+  const maxStep = Math.max(minStep, Math.abs(num('SQC_WALK_MAX_STEP_GAP', 0.40)));
+  const minWidth = Math.abs(num('SQC_WALK_MIN_WIDTH_GAP', 0.22));
+  const maxWidth = Math.max(minWidth, Math.abs(num('SQC_WALK_MAX_WIDTH_GAP', 0.50)));
+  const from = clamp(Math.abs(num('SQC_WALK_PRED_MIN_STEP', 0.10)), minStep, maxStep);
+  return {
+    minStep: from,
+    maxStep: clamp(Math.abs(num('SQC_WALK_PRED_MAX_STEP', 0.26)), from, maxStep),
+    minWidth: clamp(Math.abs(num('SQC_WALK_PRED_MIN_WIDTH', 0.26)), minWidth, maxWidth),
+    maxWidth,
+  };
+}
 export function normalizeInitialSpacing(stanceZ: number, swingZ: number, stepLen: number): { widthTarget: number; stepGapTarget: number; measuredWidth: number } {
-  const minW = Math.max(0.26, Math.abs(num('SQC_WALK_MIN_WIDTH_GAP', 0.22)));
-  const maxW = Math.max(minW + 0.02, Math.abs(num('SQC_WALK_MAX_WIDTH_GAP', 0.50)));
+  const { minWidth: minW, maxWidth: maxW, minStep, maxStep } = landingLimits();
   const measuredWidth = Math.abs(stanceZ - swingZ);
   const widthTarget = clamp(num('SQC_WALK_STANCE_WIDTH', measuredWidth > 1e-4 ? measuredWidth : (minW + maxW) * 0.5), minW, maxW);
-  const minStep = Math.abs(num('SQC_WALK_MIN_STEP_GAP', 0.11));
-  const maxStep = Math.abs(num('SQC_WALK_MAX_STEP_GAP', 0.40));
   return { widthTarget, stepGapTarget: clamp(stepLen, minStep, maxStep), measuredWidth };
 }
-function buildLandingCfg(): LandingPlanConfig {
+function buildLandingCfg(kind: WalkObservation['stepKind']): LandingPlanConfig {
+  const suffix = kind === 'warmup' ? '_WARMUP' : '_STEADY';
   return {
-    swingTime: Math.max(0.1, num('SQC_WALK_SWING_T', 1.0)), reachTime: Math.max(0.1, num('SQC_WALK_REACH_T', 0.65)),
+    ...landingLimits(),
+    swingTime: Math.max(0.1, num('SQC_WALK_SWING_T' + suffix, num('SQC_WALK_SWING_T', 1.0))),
+    reachTime: Math.max(0.1, num('SQC_WALK_REACH_T' + suffix, num('SQC_WALK_REACH_T', 0.65))),
     horizon: Math.abs(num('SQC_WALK_PRED_HORIZON', 0.45)), leadZ: Math.abs(num('SQC_WALK_PRED_LEAD_Z', 0.025)),
-    minStep: Math.max(0.03, num('SQC_WALK_PRED_MIN_STEP', 0.10)), maxStep: Math.max(0.05, num('SQC_WALK_PRED_MAX_STEP', 0.26)),
     stepLength: num('SQC_WALK_STEP_LEN', 0.24), leadMax: Math.max(0.04, num('SQC_WALK_FOOT_LEAD_MAX', 0.12)),
     backMax: Math.max(0, num('SQC_WALK_FOOT_BACK_MAX', 0.04)), laneMin: Math.abs(num('SQC_WALK_LANE_MIN', 0.10)),
-    laneMax: Math.max(0.11, Math.abs(num('SQC_WALK_LANE_MAX', 0.20))), minWidth: Math.abs(num('SQC_WALK_PRED_MIN_WIDTH', 0.26)),
-    maxWidth: Math.abs(num('SQC_WALK_MAX_WIDTH_GAP', 0.50)), landGate: Math.abs(num('SQC_WALK_LAND_GATE', 0.55)),
+    laneMax: Math.max(0.11, Math.abs(num('SQC_WALK_LANE_MAX', 0.20))),
+    landGate: Math.abs(num('SQC_WALK_LAND_GATE', 0.55)),
   };
 }
 
@@ -96,8 +120,9 @@ function sampleLIPM(obs: WalkObservation, horizonT: number, coPX: number, coPZ: 
     const ch = Math.cosh(wT), sh = Math.sinh(wT);
     const cx = clamp(coPX + (obs.comX - coPX) * ch + (obs.comVX / omega) * sh, obs.comX - 0.30, obs.comX + 0.30);
     const cz = clamp(coPZ + (obs.comZ - coPZ) * ch + (obs.comVZ / omega) * sh, obs.comZ - 0.30, obs.comZ + 0.30);
-    const vx = omega * ((cx - coPX) * sh + (obs.comVX / omega) * ch);
-    const vz = omega * ((cz - coPZ) * sh + (obs.comVZ / omega) * ch);
+    // Differentiate the LIPM solution using the initial displacement.
+    const vx = omega * (obs.comX - coPX) * sh + obs.comVX * ch;
+    const vz = omega * (obs.comZ - coPZ) * sh + obs.comVZ * ch;
     const dx = clamp(coPX + (obs.dcmX - coPX) * Math.exp(wT), obs.dcmX - 0.4, obs.dcmX + 0.4);
     const dz = clamp(coPZ + (obs.dcmZ - coPZ) * Math.exp(wT), obs.dcmZ - 0.4, obs.dcmZ + 0.4);
     samples.push({ t, comX: cx, comZ: cz, comVX: vx, comVZ: vz, dcmX: dx, dcmZ: dz });
@@ -126,15 +151,33 @@ export function predictLandingTrajectory(obs: WalkObservation, phase: 'swing' | 
     nominalX: opt.nominalX, nominalZ: opt.nominalZ,
     gainX: num('SQC_WALK_PRED_GAIN_X', 0.35), gainZ: num('SQC_WALK_PRED_GAIN_Z', 0.0), leadX: num('SQC_WALK_PRED_LEAD_X', 0.025),
   };
-  const cfg = buildLandingCfg();
+  const cfg = buildLandingCfg(obs.stepKind);
   const rawPred = phase === 'swing' ? planSwingPhaseLanding(input, cfg) : planReachPhaseLanding(input, cfg);
   const bound = opt.committed?.landingRange;
   const steadyBiasX = obs.stepKind === 'steady' ? num('SQC_WALK_PRED_X_BIAS_STEADY', 0) : 0;
-  const biasedX = rawPred.x + steadyBiasX;
-  const pred: LandingPrediction = bound
-    ? { ...rawPred, x: clamp(biasedX, bound.minX, bound.maxX), z: clamp(rawPred.z, bound.minZ, bound.maxZ) }
-    : { ...rawPred, x: biasedX };
-  const remain = phase === 'swing' ? Math.max(0.06, cfg.swingTime - obs.phaseT) + cfg.reachTime * 0.6 : Math.max(0.04, cfg.reachTime * (1 - obs.reachU));
+  // A previous phase can narrow the current landing window, never enlarge it.
+  // If their intersection is empty, fall back to the current window.
+  let [loX, hiX] = rawPred.rangeX;
+  let [loZ, hiZ] = rawPred.rangeZ;
+  const conflict = rawPred.rangeConflict === true || (!!bound && (
+    Math.max(loX, bound.minX) > Math.min(hiX, bound.maxX) ||
+    Math.max(loZ, bound.minZ) > Math.min(hiZ, bound.maxZ)
+  ));
+  if (bound && !conflict) {
+    loX = Math.max(loX, bound.minX);
+    hiX = Math.min(hiX, bound.maxX);
+    loZ = Math.max(loZ, bound.minZ);
+    hiZ = Math.min(hiZ, bound.maxZ);
+  }
+  const rawX = rawPred.rawX + steadyBiasX;
+  const x = clamp(rawX, loX, hiX), z = clamp(rawPred.rawZ, loZ, hiZ);
+  const clamped = Math.abs(x - rawX) > 1e-9 || Math.abs(z - rawPred.rawZ) > 1e-9;
+  const pred: LandingPrediction = {
+    ...rawPred, rawX, x, z, clamped, inRange: !conflict && !clamped, rangeConflict: conflict,
+    rangeX: [loX, hiX], rangeZ: [loZ, hiZ],
+    stepGap: x - opt.stanceX, widthGap: Math.abs(z - opt.stanceZ),
+  };
+  const remain = phase === 'swing' ? Math.max(0.06, cfg.swingTime - opt.phaseT) + cfg.reachTime * 0.6 : Math.max(0.04, cfg.reachTime * (1 - opt.reachU));
   const horizonT = clamp(remain, 0.04, 0.9);
   const lipm = sampleLIPM(obs, horizonT, opt.stanceX, opt.stanceZ);
   const end = lipm.end;
@@ -144,13 +187,13 @@ export function predictLandingTrajectory(obs: WalkObservation, phase: 'swing' | 
   const landMaxZ = Math.max(obs.stanceFoot.supportMaxZ, pred.z + 0.04);
   const endSupport = rect(landMinX, landMaxX, landMinZ, landMaxZ);
   const upperWindow = rect(landMinX + 0.015, landMaxX - 0.015, landMinZ + 0.012, landMaxZ - 0.012);
-  const landingRange = rect(pred.rangeX[0], pred.rangeX[1], pred.rangeZ[0], pred.rangeZ[1]);
+  const landingRange = rect(loX, hiX, loZ, hiZ);
   const shrink = phase === 'reach' ? 0.02 : 0;
   const supportTargetX = 0.5 * (opt.stanceX + pred.x);
   const supportTargetZ = 0.5 * (opt.stanceZ + pred.z);
   const samples: TrajectorySample[] = lipm.samples.map((s, i, arr) => {
     const u = arr.length > 1 ? i / (arr.length - 1) : 1;
-    const swingArc = Math.sin(Math.PI * u) * 0.06;
+    const swingArc = phase === 'swing' ? Math.sin(Math.PI * u) * 0.06 : 0;
     const up = upperPredFields(obs, s, supportTargetX, supportTargetZ);
     return {
       ...s,
@@ -158,7 +201,7 @@ export function predictLandingTrajectory(obs: WalkObservation, phase: 'swing' | 
       upperZ: clamp(s.comZ, upperWindow.minZ, upperWindow.maxZ),
       leanX: up.leanX, leanZ: up.leanZ,
       swingX: obs.swingFoot.x + (pred.x - obs.swingFoot.x) * u,
-      swingY: obs.swingFoot.y + (Math.max(obs.stanceFoot.y, obs.swingFoot.y) - obs.swingFoot.y) * u + swingArc,
+      swingY: obs.swingFoot.y + (obs.stanceFoot.y - obs.swingFoot.y) * u + swingArc,
       swingZ: obs.swingFoot.z + (pred.z - obs.swingFoot.z) * u,
     };
   });
@@ -170,11 +213,11 @@ export function predictLandingTrajectory(obs: WalkObservation, phase: 'swing' | 
     phase, t0: 0, tEnd: horizonT, samples, events, endSupport,
     landingTarget: { x: pred.x, z: pred.z }, landingRange, landingPrediction: pred, upperWindow,
     committed: {
-      landingRange: rect(pred.rangeX[0] + shrink, Math.max(pred.rangeX[0] + shrink, pred.rangeX[1] - shrink), pred.rangeZ[0] + shrink, Math.max(pred.rangeZ[0] + shrink, pred.rangeZ[1] - shrink)),
+      landingRange: rect(Math.min(x, loX + shrink), Math.max(x, hiX - shrink), Math.min(z, loZ + shrink), Math.max(z, hiZ - shrink)),
       upperWindow, postSupport: endSupport, landingTarget: { x: pred.x, z: pred.z }, endState: { ...end },
     },
-    feasible: pred.inRange || !pred.clamped,
-    reason: pred.clamped ? 'landing-clamped' : 'landing-ok',
+    feasible: pred.inRange,
+    reason: conflict ? 'landing-window-conflict' : pred.inRange ? 'landing-ok' : 'landing-clamped',
   };
 }
 
@@ -196,14 +239,11 @@ export function predictTransferTrajectory(obs: WalkObservation, horizonT: number
     return { ...s, upperX: clamp(s.comX, upperWindow.minX, upperWindow.maxX), upperZ: clamp(s.comZ, upperWindow.minZ, upperWindow.maxZ), leanX: up.leanX, leanZ: up.leanZ, copX: coPX, copZ: coPZ };
   });
   const stepLen = num('SQC_WALK_STEP_LEN', 0.24);
-  const { widthTarget } = normalizeInitialSpacing(obs.stanceFoot.z, obs.swingFoot.z, stepLen);
+  const { widthTarget, stepGapTarget } = normalizeInitialSpacing(obs.stanceFoot.z, obs.swingFoot.z, stepLen);
   const nextSide = obs.swingSide;
   const signZ = nextSide === 'l' ? 1 : -1;
-  const minStep = Math.abs(num('SQC_WALK_PRED_MIN_STEP', 0.10));
-  const maxStep = Math.abs(num('SQC_WALK_PRED_MAX_STEP', 0.26));
-  const minW = Math.abs(num('SQC_WALK_PRED_MIN_WIDTH', 0.26));
-  const maxW = Math.abs(num('SQC_WALK_MAX_WIDTH_GAP', 0.50));
-  const landX = obs.stanceFoot.x + clamp(stepLen, minStep, maxStep);
+  const { minStep, maxStep, minWidth: minW, maxWidth: maxW } = landingLimits();
+  const landX = obs.stanceFoot.x + stepGapTarget;
   const landZ = obs.stanceFoot.z + signZ * widthTarget;
   const lx0 = obs.stanceFoot.x + minStep, lx1 = obs.stanceFoot.x + maxStep;
   const lzA = signZ > 0 ? obs.stanceFoot.z + minW : obs.stanceFoot.z - maxW;
@@ -280,18 +320,17 @@ export function buildBalancePlan(
   const useMidTarget = settle || phase === 'hold' || phase === 'accept' || phase === 'heelOff';
   const rawTargetX = singleSupport ? obs.stanceFoot.x : (useMidTarget ? midX : numT('targetX', numT('comTargetX', fallbackX)));
   const rawTargetZ = singleSupport ? obs.stanceFoot.z : (useMidTarget ? midZ : numT('targetZ', numT('comTargetZ', fallbackZ)));
-  const supMinX = singleSupport ? obs.stanceFoot.supportMinX : Math.min(comMinX, obs.supportMinX);
-  const supMaxX = singleSupport ? obs.stanceFoot.supportMaxX : Math.max(comMaxX, obs.supportMaxX);
-  const supMinZ = singleSupport ? obs.stanceFoot.supportMinZ : Math.min(comMinZ, obs.supportMinZ);
-  const supMaxZ = singleSupport ? obs.stanceFoot.supportMaxZ : Math.max(comMaxZ, obs.supportMaxZ);
-  const targetX = Math.max(supMinX, Math.min(supMaxX, rawTargetX));
-  const targetZ = Math.max(supMinZ, Math.min(supMaxZ, rawTargetZ));
+  // A future foothold constrains the CoM objective, not the current CoP support.
+  const support = singleSupport ? obs.stanceFoot : obs;
+  const { supportMinX: supMinX, supportMaxX: supMaxX, supportMinZ: supMinZ, supportMaxZ: supMaxZ } = support;
+  const targetX = clamp(singleSupport || useMidTarget ? rawTargetX : clamp(rawTargetX, comMinX, comMaxX), supMinX, supMaxX);
+  const targetZ = clamp(singleSupport || useMidTarget ? rawTargetZ : clamp(rawTargetZ, comMinZ, comMaxZ), supMinZ, supMaxZ);
   const omega = Math.sqrt(9.81 / Math.max(0.3, obs.comY));
   const desiredDcmX = targetX;
   const desiredDcmZ = targetZ;
   const kCop = Math.max(0, num('SQC_WALK_BAL_COP_K', 0.7));
-  const padX = Math.min(0.012, 0.2 * Math.max(0.001, obs.supportMaxX - obs.supportMinX));
-  const padZ = Math.min(0.010, 0.2 * Math.max(0.001, obs.supportMaxZ - obs.supportMinZ));
+  const padX = Math.min(0.012, 0.2 * Math.max(0.001, supMaxX - supMinX));
+  const padZ = Math.min(0.010, 0.2 * Math.max(0.001, supMaxZ - supMinZ));
   const clampS = (v: number, lo: number, hi: number): number => hi >= lo ? Math.max(lo, Math.min(hi, v)) : 0.5 * (lo + hi);
   const copX = clampS(obs.dcmX - kCop * (desiredDcmX - obs.dcmX), supMinX + padX, supMaxX - padX);
   const copZ = clampS(obs.dcmZ - kCop * (desiredDcmZ - obs.dcmZ), supMinZ + padZ, supMaxZ - padZ);
@@ -299,8 +338,10 @@ export function buildBalancePlan(
   const dx = obs.swingFoot.x - obs.stanceFoot.x;
   const den = dx * dx + dz * dz;
   const t = both && den > 1e-6 ? clamp(((copX - obs.stanceFoot.x) * dx + (copZ - obs.stanceFoot.z) * dz) / den, 0, 1) : 0.5;
-  const fzShareL = both ? 1 - t : 1;
-  const fzShareR = both ? t : 0;
+  const stanceShare = both ? 1 - t : Number(obs.stanceFoot.contact);
+  const swingShare = both ? t : Number(obs.swingFoot.contact);
+  const fzShareL = obs.stanceSide === 'l' ? stanceShare : swingShare;
+  const fzShareR = obs.stanceSide === 'r' ? stanceShare : swingShare;
   const maxLat = Math.abs(num('SQC_WALK_LAT_MAX', 0.30));
   const latTarget = numT('lateralTargetZ', targetZ);
   const kff = numT('latKff', 0.8), kp = numT('latKp', 1.0), kd = numT('latKd', 0.8);
@@ -313,18 +354,19 @@ export function buildBalancePlan(
   const trunkLeanX = clamp(leanBaseX + num('SQC_WALK_BAL_LEAN_K', 0.4) * dcmErrX, -Math.abs(num('SQC_WALK_LEAN_MAX', 0.35)), Math.abs(num('SQC_WALK_LEAN_MAX', 0.35)));
   const maxLatLean = Math.abs(num('SQC_WALK_LEAN_LAT_MAX', 0.18));
   const trunkLeanZ = clamp(leanBaseZ + num('SQC_WALK_BAL_LEAN_KZ', 0.4) * dcmErrZ, -maxLatLean, maxLatLean);
-  const marginX = Math.min(obs.dcmX - obs.supportMinX, obs.supportMaxX - obs.dcmX);
-  const marginZ = Math.min(obs.dcmZ - obs.supportMinZ, obs.supportMaxZ - obs.dcmZ);
+  const marginX = Math.min(obs.dcmX - supMinX, supMaxX - obs.dcmX);
+  const marginZ = Math.min(obs.dcmZ - supMinZ, supMaxZ - obs.dcmZ);
   const xiDotX = omega * (obs.dcmX - copX);
   const xiDotZ = omega * (obs.dcmZ - copZ);
   const ttbX = Math.max(0, Math.min(3, Math.max(0, marginX) / Math.max(0.04, Math.abs(xiDotX))));
   const ttbZ = Math.max(0, Math.min(3, Math.max(0, marginZ) / Math.max(0.04, Math.abs(xiDotZ))));
-  const feasible = marginX > -0.01 && marginZ > -0.01 && ttbX > 0.12 && ttbZ > 0.12;
+  const supported = singleSupport ? obs.stanceFoot.contact : obs.stanceFoot.contact || obs.swingFoot.contact;
+  const feasible = supported && marginX > -0.01 && marginZ > -0.01 && ttbX > 0.12 && ttbZ > 0.12;
   return {
     phase, targetX, targetZ, desiredDcmX, desiredDcmZ, copX, copZ, fzShareL, fzShareR,
     hipLatDelta, trunkLeanX, trunkLeanZ, ttbX, ttbZ,
     disturbanceX: residual?.comX ?? 0, disturbanceZ: residual?.comZ ?? 0,
     marginX, marginZ, feasible,
-    reason: feasible ? 'ok' : marginX <= -0.01 ? 'margin-x' : marginZ <= -0.01 ? 'margin-z' : 'ttb-low',
+    reason: !supported ? 'no-support' : feasible ? 'ok' : marginX <= -0.01 ? 'margin-x' : marginZ <= -0.01 ? 'margin-z' : 'ttb-low',
   };
 }

@@ -8,7 +8,7 @@ import { WalkPoseWriter } from './walkWriters';
 import { GaitPhaseClock, humanPhaseFromPhi } from './walkGaitPhase';
 import { planAcceptPhasePose, planHeelOffPhasePose, planHoldPhasePose, planReachPhasePose, planSwingPhasePose } from './walkPlan';
 import { buildBalancePlan, computeResidual, normalizeInitialSpacing, predictHoldTrajectory, predictLandingTrajectory, predictTransferTrajectory, sampleTrajectoryAt, type BalancePlan, type CommittedPlan, type PhaseTrajectory, type PredictionResidual, type StageHandoff } from './walkPredict';
-import { decideTransfer, decideWalkPhase, type PhaseGate, type TransferDecision, type WalkDecisionConfig, type WalkObservation } from './walkDecision';
+import { decideWalkPhase, type WalkPhaseDecision, type TransferDecision, type WalkDecisionConfig, type WalkObservation } from './walkDecision';
 import { StandServoCommand } from '../standServo/standCommand';
 import { baseAngFor } from '../servo/baseTable';
 
@@ -118,7 +118,14 @@ export class WalkServoCommand implements LowerBodyCommand {
   private readonly poseWriter: WalkPoseWriter;
   private entryQ: Float64Array | null = null;
   private walking = false;
-  private terminalStanding = false;
+  private stableTime = 0;
+  private originX = 0;
+  private originZ = 0;
+  private readonly fromPose: Float64Array;
+  private readonly fromKp: Float64Array;
+  private readonly fromKd: Float64Array;
+  private readonly fromFF: Float64Array;
+  private blendDuration = 0;
   private cycleMode = false;
   private phase: WalkPhase = 'idle';
   private stanceSide: 'l' | 'r' = 'r';
@@ -169,7 +176,6 @@ export class WalkServoCommand implements LowerBodyCommand {
   private landActual: FootPoint | null = null;
   private landErr: FootPoint | null = null;
   private landStatus = 'idle';
-  private landTimeoutLogged = false;
   private transferStage: 'fwd' | 'lat' = 'fwd';
   private transferStartZ = 0;
   private transferElapsed = 0;
@@ -178,6 +184,10 @@ export class WalkServoCommand implements LowerBodyCommand {
     this.opt = { ...DEFAULT_WALK_OPTIONS, ...opt };
     this.stand = new StandServoCommand(n);
     this.qRef = new Float64Array(n);
+    this.fromPose = new Float64Array(n);
+    this.fromKp = new Float64Array(n);
+    this.fromKd = new Float64Array(n);
+    this.fromFF = new Float64Array(n);
     this.kp = new Float64Array(n);
     this.kd = new Float64Array(n);
     this.ff = new Float64Array(n);
@@ -203,7 +213,7 @@ export class WalkServoCommand implements LowerBodyCommand {
   setWalking(on: boolean, stanceSide: 'l' | 'r' = 'r'): void {
     if (on) {
       this.resetInternal(true);
-      this.terminalStanding = false;
+      delete (globalThis as { __SQC_WALK_RESULT?: unknown }).__SQC_WALK_RESULT;
       this.walking = true;
       this.phase = 'prepare';
       this.stanceSide = stanceSide === 'l' ? 'l' : 'r';
@@ -218,7 +228,6 @@ export class WalkServoCommand implements LowerBodyCommand {
 
   stop(): void {
     this.walking = false;
-    this.terminalStanding = false;
     this.phase = 'idle';
     this.resetInternal(true);
     this.entryQ = null;
@@ -257,11 +266,11 @@ export class WalkServoCommand implements LowerBodyCommand {
     this.landNominal = null;
     this.landPrediction = null;
     this.landStatus = 'idle';
-    if (clearLog) this.terminalStanding = false;
+    this.stableTime = 0;
+    this.blendDuration = 0;
     this.swingHip0Offset = 0;
     this.gaitClock.reset();
     this.lastTransferDecision = null;
-    this.landTimeoutLogged = false;
     this.transferStage = 'fwd';
     this.transferStartZ = 0;
     this.transferElapsed = 0;
@@ -330,7 +339,6 @@ export class WalkServoCommand implements LowerBodyCommand {
     this.landSettled = false;
     this.landPrediction = null;
     this.landStatus = 'pending';
-    this.landTimeoutLogged = false;
   }
 
   private recordLanding(st0: Stage0State | undefined, wIdx: number, kind: 'contact' | 'settle' | 'timeout', sIdx?: number): void {
@@ -373,27 +381,8 @@ export class WalkServoCommand implements LowerBodyCommand {
 
   private updatePhasePrediction(obs: WalkObservation, st0: Stage0State | undefined, sIdx: number, wIdx: number): void {
     if (!st0) return;
-    if (this.currentTrajectory && obs.phase !== this.phase) {
-      const c = this.currentTrajectory.committed;
-      this.lastHandoff = {
-        fromPhase: obs.phase,
-        toPhase: this.phase as WalkObservation['phase'],
-        event: this.decisionLog,
-        tActual: +this.t.toFixed(3),
-        actualEnd: {
-          comX: obs.comX, comZ: obs.comZ, comVX: obs.comVX, comVZ: obs.comVZ,
-          dcmX: obs.dcmX, dcmZ: obs.dcmZ,
-          support: { minX: obs.supportMinX, maxX: obs.supportMaxX, minZ: obs.supportMinZ, maxZ: obs.supportMaxZ },
-          loadShareSwing: obs.loadShareSwing, trunkRoll: obs.trunkRoll, trunkPitch: obs.trunkPitch,
-        },
-        committed: c,
-        predictionError: this.lastResidual ?? undefined,
-      };
-      this.committed = c;
-      this.currentTrajectory = null;
-    }
     if (this.currentTrajectory && this.currentTrajectory.phase === this.phase) {
-      const sample = sampleTrajectoryAt(this.currentTrajectory, this.phaseT);
+      const sample = sampleTrajectoryAt(this.currentTrajectory, this.phaseT - (this.currentTrajectory.stampedAt ?? 0));
       if (sample) {
         this.lastResidual = computeResidual(
           obs,
@@ -423,6 +412,7 @@ export class WalkServoCommand implements LowerBodyCommand {
       traj = predictHoldTrajectory(obs);
     }
     if (traj) {
+      traj.stampedAt = this.phaseT;
       this.currentTrajectory = traj;
       this.committed = traj.committed;
     }
@@ -510,8 +500,66 @@ export class WalkServoCommand implements LowerBodyCommand {
     return { ok: true, reason: 'ok' };
   }
 
-  private logGate(phase: string, gate: PhaseGate): void {
-    this.decisionLog = `${phase}:${gate.advance ? (gate.next ?? 'advance') : 'stay'}:${gate.reason}`;
+  // Finish all writers using the same observation. The next control tick is
+  // the first to observe the new phase, leg roles and prediction window.
+  private commitPhase(pd: WalkPhaseDecision, obs: WalkObservation, w: World, st0?: Stage0State): void {
+    if (pd.transfer?.action === 'toLat') {
+      this.transferStage = 'lat';
+      this.phaseT = 0;
+      this.currentTrajectory = null;
+      return;
+    }
+    if (!pd.advance || !pd.next || pd.next === 'stand') return;
+    const next = pd.next;
+    if (this.currentTrajectory) {
+      this.lastHandoff = {
+        fromPhase: obs.phase, toPhase: next, event: this.decisionLog, tActual: this.t,
+        actualEnd: {
+          comX: obs.comX, comZ: obs.comZ, comVX: obs.comVX, comVZ: obs.comVZ,
+          dcmX: obs.dcmX, dcmZ: obs.dcmZ,
+          support: { minX: obs.supportMinX, maxX: obs.supportMaxX, minZ: obs.supportMinZ, maxZ: obs.supportMaxZ },
+          loadShareSwing: obs.loadShareSwing, trunkRoll: obs.trunkRoll, trunkPitch: obs.trunkPitch,
+        },
+        committed: this.currentTrajectory.committed, predictionError: this.lastResidual ?? undefined,
+      };
+    }
+    this.currentTrajectory = null;
+    this.lastResidual = null;
+    this.fromPose.set(this.qRef);
+    this.fromKp.set(this.kp);
+    this.fromKd.set(this.kd);
+    this.fromFF.set(this.ff);
+    this.blendDuration = next === 'accept' ? 0.15 : next === 'transfer' || next === 'hold' ? 0.2 : 0.06;
+    this.phase = next;
+    this.phaseT = 0;
+    this.stableTime = 0;
+    if (next === 'swing') {
+      this.gaitClock.reset(0.12);
+      this.gaitContactSide = this.stanceSide;
+      this.swingU = this.reachU = this.heelU = 0;
+      this.captureTakeoff(st0, this.stanceSide === 'l' ? 0 : 1, this.swingSide === 'l' ? 0 : 1);
+    } else if (next === 'reach') {
+      this.swingU = 1;
+      this.reachU = 0;
+    } else if (next === 'accept') {
+      this.reachU = 1;
+      this.gaitClock.reset(0);
+      this.gaitContactSide = this.swingSide;
+    } else if (next === 'transfer') {
+      this.beginTransfer(w, st0);
+    }
+  }
+
+  private blendEntry(dt: number): void {
+    if (this.phaseT > this.blendDuration) return;
+    const u = smooth((this.phaseT - dt) / this.blendDuration);
+    const v = smooth((this.phaseT - dt) / Math.min(0.04, this.blendDuration));
+    for (let i = 0; i < this.n; i++) {
+      this.qRef[i] = this.fromPose[i] + u * (this.qRef[i] - this.fromPose[i]);
+      if (Number.isFinite(this.fromKp[i])) this.kp[i] = this.fromKp[i] + u * (this.kp[i] - this.fromKp[i]);
+      if (Number.isFinite(this.fromKd[i])) this.kd[i] = this.fromKd[i] + u * (this.kd[i] - this.fromKd[i]);
+      this.ff[i] = this.fromFF[i] + v * (this.ff[i] - this.fromFF[i]);
+    }
   }
 
   private beginTransfer(w: World, st0: Stage0State | undefined): void {
@@ -535,13 +583,15 @@ export class WalkServoCommand implements LowerBodyCommand {
     const nwIdx = this.swingSide === 'l' ? 0 : 1;
     const nsf = st0?.feet[nsIdx];
     this.stanceZ0 = nsf?.footZ ?? null;
-    this.comZ0 = 0;
+    this.originX = 0.5 * ((nsf?.footX ?? 0) + (st0?.feet[nwIdx]?.footX ?? 0));
+    this.originZ = 0.5 * ((nsf?.footZ ?? 0) + (st0?.feet[nwIdx]?.footZ ?? 0));
+    this.comZ0 = this.originZ;
     if (nsf) {
       const hipDof = w.body.dofByName(`hip_${this.stanceSide}`, 0);
       const hipZ = hipDof >= 0 ? (w.body.dofs[hipDof]!.anchorWorld[2] ?? 0) : 0;
       this.targetAbd = Math.max(1, w.sk.massTotal * 9.81) * Math.abs(nsf.footZ - hipZ);
     }
-    this.captureTakeoff(st0, nsIdx, nwIdx);
+    this.lastTransferDecision = null;
   }
 
   private delegateStand(ctx: LowerBodyContext): LowerBodyOutput {
@@ -555,7 +605,6 @@ export class WalkServoCommand implements LowerBodyCommand {
     this.t += dt;
     this.phaseT += dt;
     if (!this.walking || this.phase === 'idle') return this.delegateStand(ctx);
-    if (this.terminalStanding && num('SQC_WALK_TERMINAL_STAND', 0) !== 0) return this.delegateStand(ctx);
     if (!this.entryQ) {
       this.entryQ = new Float64Array(this.n);
       for (let i = 0; i < this.n; i++) this.entryQ[i] = body.dofs[i]?.angle ?? 0;
@@ -563,12 +612,7 @@ export class WalkServoCommand implements LowerBodyCommand {
       resetFrontalFF(w);
     }
     this.elapsed += dt;
-    this.gaitClock.advance(dt, 2 * Math.max(0.5,
-      num('SQC_WALK_SWING_T_STEADY', num('SQC_WALK_SWING_T', this.opt.swingTime))
-      + num('SQC_WALK_REACH_T_STEADY', num('SQC_WALK_REACH_T', this.opt.reachTime))
-      + num('SQC_WALK_ACCEPT_T', this.opt.acceptTime)
-      + num('SQC_WALK_HOLD_T_STEADY', num('SQC_WALK_HOLD_T', this.opt.holdTime)) * 0.5
-    ));
+
     const stance = this.stanceSide;
     const swing = this.swingSide;
     const st0: Stage0State | undefined = ctx.stage0 ?? (globalThis as { __SQC_STAGE0?: Stage0State }).__SQC_STAGE0;
@@ -581,6 +625,8 @@ export class WalkServoCommand implements LowerBodyCommand {
     if (this.stanceZ0 === null && stanceFoot) {
       this.stanceZ0 = stanceFoot.footZ;
       this.comZ0 = st0?.comZ ?? 0;
+      this.originX = st0?.comX ?? 0;
+      this.originZ = this.comZ0;
       const hipDof = body.dofByName(`hip_${stance}`, 0);
       const hipZ = hipDof >= 0 ? (body.dofs[hipDof]!.anchorWorld[2] ?? 0) : 0;
       this.targetAbd = Math.max(1, w.sk.massTotal * 9.81) * Math.abs(stanceFoot.footZ - hipZ);
@@ -641,7 +687,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     const supportMarginX = Math.min(dcmX - supMinX, supMaxX - dcmX);
     const supportMarginZ = Math.min(dcmZ - supMinZ, supMaxZ - dcmZ);
     const trackSample = this.currentTrajectory && this.currentTrajectory.phase === this.phase
-      ? sampleTrajectoryAt(this.currentTrajectory, this.phaseT)
+      ? sampleTrajectoryAt(this.currentTrajectory, this.phaseT - (this.currentTrajectory.stampedAt ?? 0))
       : null;
     const obs: WalkObservation = {
       phase: this.phase as WalkObservation['phase'],
@@ -677,7 +723,7 @@ export class WalkServoCommand implements LowerBodyCommand {
       landFound: swingContact && !!swingFoot?.flat,
       landingX: this.landTarget?.x ?? swingFoot?.footX ?? 0,
       landingZ: this.landTarget?.z ?? swingFoot?.footZ ?? 0,
-      landTimeoutLogged: this.landTimeoutLogged,
+      originX: this.originX, originZ: this.originZ, stableTime: this.stableTime,
       loadShareSwing: Number(swingFoot?.fz ?? 0) / Math.max(1e-3, Number(stanceFoot?.fz ?? 0) + Number(swingFoot?.fz ?? 0)),
       trunkRoll,
       trunkPitch,
@@ -696,7 +742,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     const makeProfile = (kind: 'warmup' | 'steady') => ({
       prepareTime: Math.max(0.05, num('SQC_WALK_PREPARE_T', this.opt.prepareTime)),
       shiftTime: Math.max(0.05, num('SQC_WALK_SHIFT_T', this.opt.shiftTime)),
-      shiftTol: Math.abs(num('SQC_WALK_SHIFT_TOL', 0.04)),
+      shiftTol: Math.abs(num('SQC_WALK_SHIFT_TOL', 0.055)),
       shiftTimeout: 1.2,
       swingTime: Math.max(0.1, num(kind === 'warmup' ? 'SQC_WALK_SWING_T_WARMUP' : 'SQC_WALK_SWING_T_STEADY', num('SQC_WALK_SWING_T', this.opt.swingTime))),
       swingTimeout: 1.5,
@@ -742,7 +788,7 @@ export class WalkServoCommand implements LowerBodyCommand {
       latKd: kind === 'warmup'
         ? num('SQC_WALK_LAT_KD', this.cycleMode ? 0.8 : 0.5)
         : num('SQC_WALK_STEADY_LAT_KD', num('SQC_WALK_LAT_KD', this.cycleMode ? 0.8 : 0.5)),
-      swingPlaceK: num(kind === 'warmup' ? 'SQC_WALK_SWING_PLACE_K_WARMUP' : 'SQC_WALK_SWING_PLACE_K_STEADY', num('SQC_WALK_SWING_PLACE_K', kind === 'warmup' ? 0 : 0.8)),
+      swingPlaceK: num(kind === 'warmup' ? 'SQC_WALK_SWING_PLACE_K_WARMUP' : 'SQC_WALK_SWING_PLACE_K_STEADY', num('SQC_WALK_SWING_PLACE_K', 0.7)),
       swingPlaceMax: Math.abs(num('SQC_WALK_SWING_PLACE_MAX', 0.65)),
     });
     const tFNow = Math.max(0.1, num('SQC_WALK_TRANSFER_FWD_T', 0.9));
@@ -774,129 +820,38 @@ export class WalkServoCommand implements LowerBodyCommand {
         copKZ: num('SQC_WALK_TRANSFER_COP_KZ', 0.0),
       },
     };
+    const profile = decisionCfg.profiles[obs.stepKind];
+    // The clock drives interpolation only. It cannot authorize a transition.
+    if (this.phase === 'shift') this.shiftU = smooth(this.phaseT / profile.shiftTime);
+    if (this.phase === 'swing') {
+      this.swingU = smooth(this.phaseT / profile.swingTime);
+      this.gaitClock.reset(0.12 + 0.25 * clamp(this.phaseT / profile.swingTime, 0, 1));
+    } else if (this.phase === 'reach') {
+      obs.reachU = this.reachU = smooth(this.phaseT / profile.reachTime);
+      this.gaitClock.reset(0.37 + 0.13 * clamp(this.phaseT / profile.reachTime, 0, 1));
+    } else if (this.phase === 'accept') {
+      this.gaitClock.reset(0.04 * clamp(this.phaseT / profile.acceptTime, 0, 1));
+    } else if (this.phase === 'heelOff') {
+      this.heelU = smooth(this.phaseT / profile.heelTime);
+      this.gaitClock.reset(0.04 + 0.04 * clamp(this.phaseT / profile.heelTime, 0, 1));
+    } else if (this.phase === 'transfer') {
+      this.transferElapsed += dt;
+      this.gaitClock.reset(0.08 + 0.04 * clamp(this.transferElapsed / (tFNow + tLNow), 0, 1));
+    }
     const pd = decideWalkPhase(obs, decisionCfg);
     if (this.lastSettlePhase !== this.phase) {
       this.lastSettlePhase = this.phase;
       this.settleElapsed = 0;
-      this.settlingPhase = false;
     }
-    if (pd.advance && (this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'transfer' || this.phase === 'hold')) {
-      const st = this.phaseSettleStatus(obs, this.phase);
-      const maxSettle = Math.max(0.2, Math.abs(num('SQC_WALK_SETTLE_MAX_T', 0.9)));
-      if (!st.ok && this.settleElapsed < maxSettle) {
-        pd.advance = false;
-        pd.next = undefined;
-        pd.reason = `settle:${st.reason}`;
-        this.settlingPhase = true;
-      } else {
-        this.settlingPhase = false;
-      }
-    }
-    if (this.settlingPhase) this.settleElapsed += dt;
+    this.settlingPhase = false;
+    if (pd.transfer) this.lastTransferDecision = pd.transfer;
     const tgtNum = (k: string, d: number): number => {
       const v = Number(pd.targets[k]);
       return Number.isFinite(v) ? v : d;
     };
-    this.decisionLog = pd.transfer
-      ? `${obs.phase}:${pd.transfer.action}:${pd.reason}`
-      : `${obs.phase}:${pd.advance ? (pd.next ?? 'advance') : 'stay'}:${pd.reason}`;
-
-    if (this.phase === 'prepare') {
-      if (pd.advance) { this.phase = 'shift'; this.phaseT = 0; }
-    } else if (this.phase === 'shift') {
-      this.shiftU = smooth(this.phaseT / Math.max(1e-3, num('SQC_WALK_SHIFT_T', this.opt.shiftTime)));
-      if (pd.advance) {
-        this.phase = 'swing'; this.phaseT = 0; this.swingU = 0;
-        this.gaitClock.reset(0.12);
-        this.gaitContactSide = stance;
-        this.captureTakeoff(st0, sIdx, wIdx);
-      }
-    } else if (this.phase === 'swing') {
-      this.shiftU = 1;
-      const relPhi = this.gaitClock.phi;
-      this.swingU = smooth(clamp((relPhi - 0.12) / 0.25, 0, 1));
-      this.logGate('swing', { advance: relPhi >= 0.37, next: 'reach', reason: relPhi >= 0.37 ? 'phi-0.37' : 'swing' });
-      if (relPhi >= 0.37) {
-        this.phase = 'reach'; this.phaseT = 0; this.swingU = 1; this.reachU = 0;
-      }
-    } else if (this.phase === 'reach') {
-      this.swingU = 1;
-      this.reachU = smooth(clamp((this.gaitClock.phi - 0.37) / 0.13, 0, 1));
-      if (pd.advance) {
-        this.recordLanding(st0, wIdx, 'contact', sIdx);
-        this.phase = 'accept'; this.phaseT = 0; this.reachU = 1;
-        this.gaitClock.reset(0);
-        this.gaitContactSide = swing;
-      } else if (pd.reason === 'foot-no-contact' && !this.landTimeoutLogged) {
-        this.landTimeoutLogged = true;
-        this.recordLanding(st0, wIdx, 'timeout');
-      }
-    } else if (this.phase === 'accept') {
-      this.swingU = 1; this.reachU = 1;
-      if (pd.advance) {
-        if (pd.reason !== 'accept-timeout') this.recordLanding(st0, wIdx, 'settle', sIdx);
-        if (pd.next === 'hold') {
-          this.phase = 'hold'; this.phaseT = 0; this.heelU = 0;
-        } else {
-          this.phase = 'heelOff'; this.phaseT = 0;
-        }
-      }
-    } else if (this.phase === 'heelOff') {
-      this.swingU = 1; this.reachU = 1;
-      const relPhi = this.gaitClock.phi;
-      this.heelU = smooth(clamp((relPhi - 0.04) / 0.04, 0, 1));
-      const lastStepHeel = this.stepCount + 1 >= Math.max(1, Math.round(num('SQC_WALK_MAX_STEPS', this.cycleMode ? 2 : this.opt.maxSteps)));
-      this.logGate('heelOff', { advance: relPhi >= 0.08, next: lastStepHeel ? 'hold' : 'transfer', reason: relPhi >= 0.08 ? 'phi-0.08' : 'heel' });
-      if (relPhi >= 0.08) {
-        if (lastStepHeel) {
-          this.phase = 'hold'; this.phaseT = 0; this.heelU = 1;
-        } else {
-          this.heelU = 1;
-          this.beginTransfer(w, st0);
-        }
-      }
-    } else if (this.phase === 'hold') {
-      this.swingU = 1; this.reachU = 1; this.heelU = 1;
-      if (pd.advance && pd.next === 'prepare') {
-        if (!this.terminalStanding) {
-          this.terminalStanding = true;
-          this.phaseT = 0;
-        }
-      } else if (pd.advance && pd.next === 'transfer') {
-        this.beginTransfer(w, st0);
-      }
-    } else if (this.phase === 'transfer') {
-      this.shiftU = 1;
-      this.transferElapsed += dt;
-      const tF = Math.max(0.1, num('SQC_WALK_TRANSFER_FWD_T', 0.9));
-      const tL = Math.max(0.1, num('SQC_WALK_TRANSFER_T', this.opt.transferTime));
-      const frontX = stanceFoot?.footX ?? 0;
-      if (pd.transfer) {
-        const dec = pd.transfer;
-        this.lastTransferDecision = dec;
-        this.decisionLog = `transfer:${dec.action}:${dec.reason}`;
-        if (dec.action === 'toLat') {
-          this.transferStage = 'lat';
-          this.phaseT = 0;
-        } else if (dec.action === 'toSwing') {
-          if (pd.advance && this.gaitClock.phi >= 0.12) {
-            this.phase = 'swing'; this.phaseT = 0; this.swingU = 0; this.reachU = 0; this.heelU = 0;
-          }
-        } else if (dec.action === 'fallback') {
-          this.transferStage = 'lat';
-          this.phaseT = 0;
-        }
-      }
-    }
-
-    if (this.phase === 'accept' && this.gaitClock.phi > 0.04) this.gaitClock.reset(0.04);
-    else if (this.phase === 'heelOff' && this.gaitClock.phi > 0.08) this.gaitClock.reset(0.08);
-    else if (this.phase === 'transfer' && this.gaitClock.phi > 0.12) this.gaitClock.reset(0.12);
-    else if ((this.phase === 'swing' || this.phase === 'reach') && this.gaitClock.phi > 0.5) this.gaitClock.reset(0.5);
-
     this.updatePhasePrediction(obs, st0, sIdx, wIdx);
     const balanceSample = this.currentTrajectory && this.currentTrajectory.phase === this.phase
-      ? sampleTrajectoryAt(this.currentTrajectory, this.phaseT)
+      ? sampleTrajectoryAt(this.currentTrajectory, this.phaseT - (this.currentTrajectory.stampedAt ?? 0))
       : null;
     const balancePlan = buildBalancePlan(obs, pd.targets, balanceSample, this.lastResidual, this.phase, this.settlingPhase);
     this.balancePlan = balancePlan;
@@ -956,7 +911,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     const maxStepsTotal = Math.max(1, Math.round(num('SQC_WALK_MAX_STEPS', this.cycleMode ? 2 : this.opt.maxSteps)));
     const hasMoreSteps = this.stepCount + 1 < maxStepsTotal;
     const terminalHold = afterLanding && !hasMoreSteps;
-    const oldStanceTargetZ = tgtNum('targetZ', (this.stanceZ0 ?? stanceFoot?.footZ ?? 0) * 0.8);
+    const oldStanceTargetZ = tgtNum('targetZ', this.originZ + ((this.stanceZ0 ?? stanceFoot?.footZ ?? this.originZ) - this.originZ) * 0.8);
     let lateralTargetZ = oldStanceTargetZ;
     if ((terminalHold || this.settlingPhase) && st0) {
       lateralTargetZ = 0.5 * (st0.feet[0].footZ + st0.feet[1].footZ);
@@ -995,7 +950,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     const liftHike = Math.abs(tgtNum('liftHike', this.opt.liftHike));
     const swingTuck = tgtNum('swingTuck', this.opt.liftTuck);
     const swingRollK = num('SQC_WALK_SWING_ROLL_K', stance === 'l'
-      ? num('SQC_WALK_ROLLK_L', 1.0)
+      ? num('SQC_WALK_ROLLK_L', this.opt.swingRollK)
       : num('SQC_WALK_ROLLK_R', this.opt.swingRollK));
     const hikeU = (this.phase === 'swing') ? this.swingU : (this.phase === 'reach' ? 1 : 0);
     const chestBi = body.indexByKey.get('spine4');
@@ -1134,7 +1089,7 @@ export class WalkServoCommand implements LowerBodyCommand {
       setJ(`foot_${stance}`, 2, heelAdd, `heel:${stance}`, heelKp, heelKd);
     }
 
-    const terminalUpperHandback = terminalHold || this.terminalStanding;
+    const terminalUpperHandback = terminalHold;
     const slipGuard = obs.stepKind === 'steady' && (obs.slipStance || obs.slipSwing)
       && (this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'hold' || this.settlingPhase);
     const useBalancedTrunk = obs.stepKind === 'steady' && !terminalUpperHandback && this.balancePlan
@@ -1244,6 +1199,37 @@ export class WalkServoCommand implements LowerBodyCommand {
       }
     }
 
+    this.blendEntry(dt);
+    if (this.phase === 'reach' && pd.advance) this.recordLanding(st0, wIdx, 'contact', sIdx);
+    if (this.phase === 'reach' && pd.failed) this.recordLanding(st0, wIdx, 'timeout');
+    if (this.phase === 'hold') {
+      const steady = pd.constraints.settleOk && stanceContact && swingContact
+        && obs.stanceFoot.slipSpeed < 0.10 && obs.swingFoot.slipSpeed < 0.10;
+      this.stableTime = steady ? this.stableTime + dt : 0;
+      if (!steady) pd.advance = false;
+    }
+    if (pd.advance && (this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'transfer')) {
+      const quality = this.phaseSettleStatus(obs, this.phase);
+      if (!quality.ok) {
+        pd.advance = false;
+        pd.reason = 'settle:' + quality.reason;
+        this.settlingPhase = true;
+      }
+    }
+    if (this.phase === 'accept' && pd.advance) {
+      this.recordLanding(st0, wIdx, 'settle', sIdx);
+      if (this.landStatus !== 'landed') {
+        this.landSettled = false;
+        pd.advance = false;
+        pd.reason = 'wrong-spot';
+      }
+    }
+    const deadline = this.phase === 'accept' ? profile.acceptTime + 1.5
+      : this.phase === 'heelOff' ? profile.heelTime + 1.0
+      : this.phase === 'transfer' ? decisionCfg.transfer.hardTimeout
+      : this.phase === 'hold' ? 5 : Infinity;
+    if (!pd.advance && this.phaseT >= deadline) pd.failed = true;
+    this.decisionLog = this.phase + ':' + (pd.failed ? 'failed' : pd.advance ? pd.next : 'stay') + ':' + pd.reason;
     this.updateFootState(w, st0);
 
     (globalThis as { __SQC_WALK_STATE?: unknown }).__SQC_WALK_STATE = {
@@ -1396,7 +1382,17 @@ export class WalkServoCommand implements LowerBodyCommand {
       baseHipR0: +(baseAngFor('stand', 'hip_r', 0) ?? NaN).toFixed(3),
     };
 
+    const finished = pd.failed || (pd.advance && pd.next === 'stand');
+    if (finished) {
+      const status = pd.failed ? 'failed' : 'completed';
+      (globalThis as { __SQC_WALK_RESULT?: unknown }).__SQC_WALK_RESULT = {
+        status, reason: pd.reason, steps: this.stepCount + (this.landSettled ? 1 : 0), t: w.clock,
+      };
+    } else {
+      this.commitPhase(pd, obs, w, st0);
+    }
     return {
+      delegate: !!finished,
       qRef: this.qRef,
       tauGravity: this.tauGravity,
       ff: this.ff,

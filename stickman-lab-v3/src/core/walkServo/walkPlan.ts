@@ -49,6 +49,7 @@ export interface LandingPrediction {
   omega: number;
   clamped: boolean;
   inRange: boolean;
+  rangeConflict?: boolean;
   rangeX: [number, number];
   rangeZ: [number, number];
   stepGap: number;
@@ -56,7 +57,6 @@ export interface LandingPrediction {
 }
 
 function planLandingTarget(inp: LandingPlanInput, c: LandingPlanConfig): LandingPrediction {
-  const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
   const sideSign = inp.swingKey === 'l' ? 1 : -1;
   const rem = inp.phase === 'swing'
     ? Math.max(0, c.swingTime - inp.phaseT) + c.reachTime * c.landGate
@@ -75,42 +75,37 @@ function planLandingTarget(inp: LandingPlanInput, c: LandingPlanConfig): Landing
   const rawX = inp.nominalX + inp.gainX * (dcmX - desDcmX);
   const rawZ = inp.nominalZ + inp.gainZ * (dcmZ - desDcmZ);
   const minX0 = inp.stanceX + c.minStep;
-  const maxX0 = inp.stanceX + c.maxStep;
+  const maxX0 = inp.stanceX + Math.max(c.minStep, c.maxStep);
   let minX = Math.max(minX0, inp.comX - Math.max(0, c.backMax));
   let maxX = Math.min(maxX0, inp.comX + Math.max(0.04, c.leadMax));
-  if (minX > maxX) {
-    const cX = clamp(inp.stanceX + c.stepLength, minX0, maxX0);
-    minX = Math.min(cX, Math.max(inp.comX - Math.max(0, c.backMax), minX0));
-    maxX = Math.max(minX, Math.min(inp.comX + Math.max(0.04, c.leadMax), maxX0));
-    if (minX > maxX) minX = maxX = inp.comX + 0.5 * (Math.max(0.04, c.leadMax) - Math.max(0, c.backMax));
-  }
-  const maxW = Math.max(c.minWidth + 0.02, c.maxWidth);
-  let lo = sideSign > 0 ? inp.stanceZ + c.minWidth : inp.stanceZ - maxW;
-  let hi = sideSign > 0 ? inp.stanceZ + maxW : inp.stanceZ - c.minWidth;
-  if (lo > hi) {
-    if (sideSign > 0) { lo = inp.stanceZ + c.minWidth; hi = lo; }
-    else { hi = inp.stanceZ - c.minWidth; lo = hi; }
-  }
+  // If the CoM window misses the foot-relative range, keep the nearest
+  // step boundary as a fallback and report the missing intersection.
+  const conflict = minX > maxX || c.maxStep < c.minStep || c.maxWidth < c.minWidth;
+  if (minX > maxX) minX = maxX = maxX < minX0 ? minX0 : maxX0;
+  const maxW = Math.max(c.minWidth, c.maxWidth);
+  const lo = sideSign > 0 ? inp.stanceZ + c.minWidth : inp.stanceZ - maxW;
+  const hi = sideSign > 0 ? inp.stanceZ + maxW : inp.stanceZ - c.minWidth;
   const targetX = clamp(rawX, minX, maxX);
   const targetZ = clamp(rawZ, lo, hi);
   const clampedX = Math.abs(targetX - rawX) > 1e-9;
   const clampedZ = Math.abs(targetZ - rawZ) > 1e-9;
   return {
-    x: +targetX.toFixed(4),
+    x: targetX,
     y: 0,
-    z: +targetZ.toFixed(4),
-    rawX: +rawX.toFixed(4),
-    rawZ: +rawZ.toFixed(4),
+    z: targetZ,
+    rawX,
+    rawZ,
     dcmX: +dcmX.toFixed(4),
     dcmZ: +dcmZ.toFixed(4),
     horizon: +T.toFixed(3),
     omega: +omega.toFixed(3),
     clamped: clampedX || clampedZ,
-    inRange: !clampedX && !clampedZ,
-    rangeX: [+minX.toFixed(4), +maxX.toFixed(4)],
-    rangeZ: [+lo.toFixed(4), +hi.toFixed(4)],
-    stepGap: +(targetX - inp.stanceX).toFixed(4),
-    widthGap: +Math.abs(targetZ - inp.stanceZ).toFixed(4),
+    inRange: !conflict && !clampedX && !clampedZ,
+    rangeConflict: conflict,
+    rangeX: [minX, maxX],
+    rangeZ: [lo, hi],
+    stepGap: targetX - inp.stanceX,
+    widthGap: Math.abs(targetZ - inp.stanceZ),
   };
 }
 
