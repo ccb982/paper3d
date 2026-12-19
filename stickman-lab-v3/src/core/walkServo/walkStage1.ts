@@ -16,6 +16,8 @@ export interface WalkStage1Options {
   stanceSide?: 'l' | 'r' | null;
   copX?: number;
   copZ?: number;
+  rightingScale?: number;
+  rightingScaleZ?: number;
 }
 
 export interface WalkStage1Output extends StandStage1Output {
@@ -189,8 +191,13 @@ export function solveWalkStage1(
     const kR = Math.max(0, Number(envR.SQC_STAND_RIGHT_ANKLE_KP ?? 1.4)) * alignMul;
     const dR = Math.max(0, Number(envR.SQC_STAND_RIGHT_ANKLE_KD ?? 0.25)) * alignMul;
     const capR = Math.max(0, Number(envR.SQC_STAND_RIGHT_ANKLE_CAP ?? 0.08)) * (ra.align ? Math.max(1, Number(envR.SQC_STAND_RIGHT_ANKLE_ALIGN_CAP_MUL ?? 1.35)) : 1);
-    requestedCopX += clamp(ra.rec * (kR * ra.ex + dR * (Number(st.comVX) || 0)), -capR, capR);
-    requestedCopZ += clamp(ra.rec * (kR * ra.ez + dR * (Number(st.comVZ) || 0)), -capR, capR);
+    const rScale = Number.isFinite(opt.rightingScale) ? Math.max(0, opt.rightingScale!) : 1;
+    const rScaleZ = Number.isFinite(opt.rightingScaleZ) ? Math.max(0, opt.rightingScaleZ!) : rScale;
+    // An explicit command CoP target is authoritative; righting ankle is only a fallback.
+    const rScaleXEff = Number.isFinite(opt.copX) ? 0 : rScale;
+    const rScaleZEff = Number.isFinite(opt.copZ) ? 0 : rScaleZ;
+    requestedCopX += rScaleXEff * clamp(ra.rec * (kR * ra.ex + dR * (Number(st.comVX) || 0)), -capR, capR);
+    requestedCopZ += rScaleZEff * clamp(ra.rec * (kR * ra.ez + dR * (Number(st.comVZ) || 0)), -capR, capR);
   }
 
   const contactOkL = activeL && insetRange(rL, feet[0], mX, mZ) && contactOk(feet[0]);

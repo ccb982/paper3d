@@ -150,6 +150,7 @@ export class WalkServoCommand implements LowerBodyCommand {
   private settleElapsed = 0;
   private lastSettlePhase: WalkPhase = 'idle';
   private balancePlan: BalancePlan | null = null;
+  private lastStage1Info: { activeL: boolean; activeR: boolean; contactOkL: boolean; contactOkR: boolean; loadFeasible: boolean; copResidual: number; copResidualX: number; copResidualZ: number } | null = null;
   private targetAbd = 0;
   private hipFF = 0;
   private spineFF = 0;
@@ -254,6 +255,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     this.settleElapsed = 0;
     this.lastSettlePhase = 'idle';
     this.balancePlan = null;
+    this.lastStage1Info = null;
     this.targetAbd = 0;
     this.hipFF = 0;
     this.spineFF = 0;
@@ -519,6 +521,12 @@ export class WalkServoCommand implements LowerBodyCommand {
           dcmX: obs.dcmX, dcmZ: obs.dcmZ,
           support: { minX: obs.supportMinX, maxX: obs.supportMaxX, minZ: obs.supportMinZ, maxZ: obs.supportMaxZ },
           loadShareSwing: obs.loadShareSwing, trunkRoll: obs.trunkRoll, trunkPitch: obs.trunkPitch,
+          trunkLateral: obs.trunkLateral, trunkSagittal: obs.trunkSagittal,
+          trunkAngVel: [obs.trunkAngVelX, obs.trunkAngVelY, obs.trunkAngVelZ],
+          supportLateral: obs.supportLateral, supportSagittal: obs.supportSagittal,
+          relativeLateral: obs.relativeLateral, relativeSagittal: obs.relativeSagittal,
+          slipStance: obs.slipStance, slipSwing: obs.slipSwing,
+          lastStage1: this.lastStage1Info ? { ...this.lastStage1Info } : null,
         },
         committed: this.currentTrajectory.committed, predictionError: this.lastResidual ?? undefined,
       };
@@ -660,16 +668,27 @@ export class WalkServoCommand implements LowerBodyCommand {
     };
     let trunkRoll = 0;
     let trunkPitch = 0;
+    let trunkLateral = 0;
+    let trunkSagittal = 0;
+    let trunkAngVelX = 0, trunkAngVelY = 0, trunkAngVelZ = 0;
     const chestBiObs = body.indexByKey.get('spine4');
     if (chestBiObs !== undefined) {
       const cq = body.bodies[chestBiObs]!.rotation();
-      const cvy = 1 - 2 * (cq.x * cq.x + cq.z * cq.z);
-      const cvz = 2 * (cq.y * cq.z + cq.w * cq.x);
-      trunkRoll = Math.atan2(cvz, cvy);
-      const cvx = 1 - 2 * (cq.y * cq.y + cq.z * cq.z);
-      const cvyx = 2 * (cq.x * cq.y + cq.w * cq.z);
-      trunkPitch = Math.atan2(cvyx, cvx);
+      const upx = 2 * (cq.x * cq.y - cq.w * cq.z);
+      const upy = 1 - 2 * (cq.x * cq.x + cq.z * cq.z);
+      const upz = 2 * (cq.w * cq.x + cq.y * cq.z);
+      trunkSagittal = Math.atan2(upx, upy);
+      trunkLateral = Math.atan2(upz, upy);
+      trunkRoll = trunkLateral;
+      trunkPitch = trunkSagittal;
+      const av = body.bodies[chestBiObs]!.angvel();
+      trunkAngVelX = av.x; trunkAngVelY = av.y; trunkAngVelZ = av.z;
     }
+    const sn = st0?.supportNormal ?? [0, 1, 0];
+    const supportSagittal = Math.atan2(sn[0], sn[1]);
+    const supportLateral = Math.atan2(sn[2], sn[1]);
+    const relativeSagittal = trunkSagittal - supportSagittal;
+    const relativeLateral = trunkLateral - supportLateral;
     const obsStanceFoot = footObs(stanceFoot, stance);
     const obsSwingFoot = footObs(swingFoot, swing);
     const comY = st0?.comY ?? 0.9;
@@ -727,6 +746,15 @@ export class WalkServoCommand implements LowerBodyCommand {
       loadShareSwing: Number(swingFoot?.fz ?? 0) / Math.max(1e-3, Number(stanceFoot?.fz ?? 0) + Number(swingFoot?.fz ?? 0)),
       trunkRoll,
       trunkPitch,
+      trunkLateral,
+      trunkSagittal,
+      trunkAngVelX,
+      trunkAngVelY,
+      trunkAngVelZ,
+      supportLateral,
+      supportSagittal,
+      relativeLateral,
+      relativeSagittal,
       sensorHealth: Math.max(0, Math.min(1, obsStanceFoot.contactConfidence)),
       slipStance: String(stanceFoot?.gripState ?? '') === 'slipping' || String(stanceFoot?.gripState ?? '') === 'lost' || String(stanceFoot?.state ?? '') === 'slipping' || obsStanceFoot.slipSpeed > Math.abs(num('SQC_WALK_SLIP_SPEED', 0.10)),
       slipSwing: String(swingFoot?.gripState ?? '') === 'slipping' || String(swingFoot?.gripState ?? '') === 'lost' || String(swingFoot?.state ?? '') === 'slipping' || obsSwingFoot.slipSpeed > Math.abs(num('SQC_WALK_SLIP_SPEED', 0.10)),
@@ -865,6 +893,10 @@ export class WalkServoCommand implements LowerBodyCommand {
     this.qRef.set(s2.qRef);
     this.kp.set(s2.kp);
     this.kd.set(s2.kd);
+    const spineBaselineRef = ['spine1', 'spine2', 'spine3'].map((nm) => ({
+      sagittal: +(this.qRef[body.dofByName(nm, 2)] ?? NaN).toFixed(3),
+      lateral: +(this.qRef[body.dofByName(nm, 0)] ?? NaN).toFixed(3),
+    }));
     this.poseWriter.begin();
     this.tauGravity.fill(0);
 
@@ -872,6 +904,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     let stage1Tau: Float64Array | null = null;
     let stage1Upper = false;
     let finalFrontal: FrontalFFOutput | null = null;
+    let stage1Dbg: Record<string, unknown> | null = null;
     let finalFfStance: 'l' | 'r' = stance;
     let copRef: LowerBodyOutput['copRef'];
     const afterLanding = this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'hold';
@@ -890,7 +923,7 @@ export class WalkServoCommand implements LowerBodyCommand {
           const prepT = Math.max(0.05, num('SQC_WALK_PREPARE_T', this.opt.prepareTime));
           copX = st0.comX - apaBack * smooth(clamp(this.phaseT / prepT, 0, 1));
         }
-      } else if (obs.stepKind === 'steady' && this.phase !== 'transfer' && (this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'hold' || this.phase === 'swing' || this.phase === 'reach' || this.settlingPhase)) {
+      } else if (obs.stepKind === 'steady' && this.phase !== 'transfer' && (this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'hold' || this.settlingPhase)) {
         copX = balancePlan.copX;
         copZ = balancePlan.copZ;
       }
@@ -899,11 +932,26 @@ export class WalkServoCommand implements LowerBodyCommand {
         stanceSide: stance,
         copX,
         copZ,
+        rightingScale: this.phase === 'transfer' ? Math.abs(num('SQC_WALK_TRANSFER_RIGHTING', 1)) : 1,
+        rightingScaleZ: this.phase === 'transfer' ? Math.abs(num('SQC_WALK_TRANSFER_RIGHTING_Z', 1)) : 1,
       });
       stage1Tau = s1.tau;
+      this.lastStage1Info = {
+        activeL: s1.activeL, activeR: s1.activeR,
+        contactOkL: s1.contactOkL, contactOkR: s1.contactOkR,
+        loadFeasible: s1.loadFeasible,
+        copResidual: s1.copResidual, copResidualX: s1.copResidualX, copResidualZ: s1.copResidualZ,
+      };
       stage1Upper = ctx.upperOnly === true;
       support = s1.support;
       copRef = { x: s1.copX, z: s1.copZ };
+      stage1Dbg = {
+        requestedCopX: +s1.requestedCopX.toFixed(3), requestedCopZ: +s1.requestedCopZ.toFixed(3),
+        copX: +s1.copX.toFixed(3), copZ: +s1.copZ.toFixed(3),
+        copResidualX: +s1.copResidualX.toFixed(3), copResidualZ: +s1.copResidualZ.toFixed(3),
+        fzL: +s1.fzL.toFixed(1), fzR: +s1.fzR.toFixed(1), frontShare: s1.frontShare !== undefined ? +s1.frontShare.toFixed(3) : null,
+        contactOkL: s1.contactOkL, contactOkR: s1.contactOkR, loadFeasible: s1.loadFeasible, reason: s1.reason,
+      };
     } else {
       body.gravityComp(this.tauGravity, -9.81);
     }
@@ -929,7 +977,7 @@ export class WalkServoCommand implements LowerBodyCommand {
       const errZ = lateralTargetZ - (st0?.comZ ?? 0);
       const maxLat = Math.abs(num('SQC_WALK_LAT_MAX', 0.30));
       const useBalancedHip = obs.stepKind === 'steady' && this.balancePlan
-        && (this.settlingPhase || this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'hold' || this.phase === 'swing' || this.phase === 'reach');
+        && (this.settlingPhase || this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'hold');
       const desired = useBalancedHip
         ? clamp(this.balancePlan!.hipLatDelta, -maxLat, maxLat)
         : clamp(
@@ -1092,10 +1140,23 @@ export class WalkServoCommand implements LowerBodyCommand {
     const terminalUpperHandback = terminalHold;
     const slipGuard = obs.stepKind === 'steady' && (obs.slipStance || obs.slipSwing)
       && (this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'hold' || this.settlingPhase);
-    const useBalancedTrunk = obs.stepKind === 'steady' && !terminalUpperHandback && this.balancePlan
-      && (this.settlingPhase || this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'hold');
-    const leanAngle = (terminalUpperHandback || slipGuard) ? 0 : (useBalancedTrunk ? this.balancePlan!.trunkLeanX : tgtNum('leanForward', this.opt.leanAngle));
-    const leanLateral = (terminalUpperHandback || slipGuard) ? 0 : (useBalancedTrunk ? this.balancePlan!.trunkLeanZ : tgtNum('leanLateral', 0));
+    const prevS1 = this.lastStage1Info;
+    const trunkCopLimit = Math.abs(num('SQC_WALK_TRUNK_COP_LIMIT', 0.035));
+    const trunkContactFault = !!prevS1 && ((prevS1.activeL && !prevS1.contactOkL) || (prevS1.activeR && !prevS1.contactOkR));
+    const trunkSupportFault = !!prevS1 && (trunkContactFault || !prevS1.loadFeasible || prevS1.copResidual > trunkCopLimit);
+    const trunkSupportScale = trunkSupportFault
+      ? clamp(Math.abs(num('SQC_WALK_TRUNK_FAULT_SCALE', 0.6)), 0, 1)
+      : 1;
+    const trunkWantsBalance = obs.stepKind === 'steady' && !terminalUpperHandback && !!this.balancePlan
+      && (this.settlingPhase || this.phase === 'accept' || this.phase === 'heelOff' || this.phase === 'hold' || this.phase === 'transfer');
+    const transferRejected = this.phase === 'transfer' && trunkWantsBalance && trunkSupportFault;
+    const useBalancedTrunk = trunkWantsBalance && !transferRejected;
+    const plannedLeanF = useBalancedTrunk ? this.balancePlan!.trunkLeanX : tgtNum('leanForward', this.opt.leanAngle);
+    const plannedLeanL = useBalancedTrunk ? this.balancePlan!.trunkLeanZ : tgtNum('leanLateral', 0);
+    const trunkSource = terminalUpperHandback ? 'terminal-handback' : slipGuard ? 'slip-guard' : transferRejected ? 'transfer-rejected-support' : useBalancedTrunk ? 'balance-plan' : 'decision';
+    const trunkDrop = terminalUpperHandback || slipGuard;
+    const leanAngle = trunkDrop ? 0 : plannedLeanF * trunkSupportScale;
+    const leanLateral = trunkDrop ? 0 : plannedLeanL * trunkSupportScale;
     const wts: Array<[string, number]> = [['spine1', 0.4], ['spine2', 0.35], ['spine3', 0.25]];
     const steadyUpperLean = obs.stepKind === 'steady' && (this.phase === 'swing' || this.phase === 'reach');
     if (leanAngle !== 0) {
@@ -1171,10 +1232,13 @@ export class WalkServoCommand implements LowerBodyCommand {
         if (/^(spine|neck)_/.test(d.name)) this.ff[i] = 0;
       }
     }
+    let trunkFrontalSpineFF = 0;
     if (finalFrontal) {
       injectHipAbductionFF(w, this.ff, finalFfStance, this.hipFF);
       injectTrunkLateralFF(w, this.ff, finalFrontal.spineFF);
+      trunkFrontalSpineFF = finalFrontal.spineFF;
     }
+    let trunkIapFFs: number[] = [0, 0, 0];
     if (!terminalUpperHandback && !stage1Upper) {
       const steadyUpperFF = obs.stepKind === 'steady' && (this.phase === 'swing' || this.phase === 'reach');
       const kIap = Math.abs(num('SQC_WALK_SPINE_IAP_COMP', 100));
@@ -1187,7 +1251,9 @@ export class WalkServoCommand implements LowerBodyCommand {
           const i2 = body.dofByName(nm, 2);
           if (i2 >= 0) {
             const addY = -leanAngle * wt * leanUF;
-            this.ff[i2] = (this.ff[i2] ?? 0) + kIap * rib * addY;
+            const fAdd = kIap * rib * addY;
+            this.ff[i2] = (this.ff[i2] ?? 0) + fAdd;
+            trunkIapFFs[rib - 1] = +fAdd.toFixed(2);
           }
           const i0 = body.dofByName(nm, 0);
           const kIapLat = Math.abs(num('SQC_WALK_SPINE_IAP_COMP_LAT', 0));
@@ -1309,6 +1375,13 @@ export class WalkServoCommand implements LowerBodyCommand {
         loadShareSwing: +obs.loadShareSwing.toFixed(3),
         trunkRoll: +obs.trunkRoll.toFixed(3),
         trunkPitch: +obs.trunkPitch.toFixed(3),
+        trunkLateral: +obs.trunkLateral.toFixed(3),
+        trunkSagittal: +obs.trunkSagittal.toFixed(3),
+        supportLateral: +obs.supportLateral.toFixed(3),
+        supportSagittal: +obs.supportSagittal.toFixed(3),
+        relativeLateral: +obs.relativeLateral.toFixed(3),
+        relativeSagittal: +obs.relativeSagittal.toFixed(3),
+        trunkAngVel: [+obs.trunkAngVelX.toFixed(3), +obs.trunkAngVelY.toFixed(3), +obs.trunkAngVelZ.toFixed(3)],
         sensorHealth: +obs.sensorHealth.toFixed(2),
         slipStance: obs.slipStance ? 1 : 0,
         slipSwing: obs.slipSwing ? 1 : 0,
@@ -1375,6 +1448,23 @@ export class WalkServoCommand implements LowerBodyCommand {
       predictionHandoff: this.lastHandoff,
       committedPlan: this.committed,
       balancePlan: this.balancePlan,
+      stage1: stage1Dbg,
+      trunkCmd: {
+        source: trunkSource,
+        plannedSagittal: +plannedLeanF.toFixed(4), plannedLateral: +plannedLeanL.toFixed(4),
+        selectedSagittal: +leanAngle.toFixed(4), selectedLateral: +leanLateral.toFixed(4),
+        supportFault: trunkSupportFault, supportScale: +trunkSupportScale.toFixed(3),
+        supportFaultReason: !prevS1 ? null : trunkContactFault ? 'contact' : !prevS1.loadFeasible ? 'load' : prevS1.copResidual > trunkCopLimit ? 'cop-residual' : 'none',
+        slipGuard, terminalHandback: terminalUpperHandback,
+        baselineRef: spineBaselineRef,
+        finalRef: ['spine1', 'spine2', 'spine3'].map((nm) => ({
+          sagittal: +(this.qRef[body.dofByName(nm, 2)] ?? NaN).toFixed(3),
+          lateral: +(this.qRef[body.dofByName(nm, 0)] ?? NaN).toFixed(3),
+        })),
+        frontalSpineFF: +trunkFrontalSpineFF.toFixed(2),
+        iapCompFF: trunkIapFFs,
+        leanSign: 'sagittal qRef delta = -lean (negative = forward flexion); lateral = supportSide * lean',
+      },
       apa: +(Math.abs(num('SQC_WALK_APA_BACK', 0.03)) > 0 && (this.phase === 'prepare' || this.phase === 'shift') ? 1 : 0).toFixed(0),
       qHipL0: +(this.qRef[body.dofByName('hip_l', 0)] ?? NaN).toFixed(3),
       qHipR0: +(this.qRef[body.dofByName('hip_r', 0)] ?? NaN).toFixed(3),

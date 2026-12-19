@@ -23,7 +23,7 @@ const obs: WalkObservation = {
   supportMarginX: 0.03, supportMarginZ: 0.16, xcomInside: true, frameRollError: 0,
   stanceZ0: -0.15, transferStage: 'lat', transferElapsed: 4, transferStartZ: 0,
   landFound: false, landingX: 0.2, landingZ: 0.15, landTimeoutLogged: false, loadShareSwing: 0.5,
-  trunkRoll: 0, trunkPitch: 0, sensorHealth: 1, slipStance: false, slipSwing: false,
+  trunkRoll: 0, trunkPitch: 0, trunkLateral: 0, trunkSagittal: 0, trunkAngVelX: 0, trunkAngVelY: 0, trunkAngVelZ: 0, supportLateral: 0, supportSagittal: 0, relativeLateral: 0, relativeSagittal: 0, sensorHealth: 1, slipStance: false, slipSwing: false,
   upperTrackX: 0, upperTrackZ: 0, upperLeanPredX: 0, upperLeanPredZ: 0,
 };
 

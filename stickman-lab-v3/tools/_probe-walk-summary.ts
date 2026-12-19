@@ -46,6 +46,13 @@ for (let s = 0; s < n; s++) {
   w.advance(1);
   const d = (globalThis as any).__SQC_WALK_DBG ?? {};
   const st = (globalThis as any).__SQC_WALK_STATE ?? {};
+  if (process.env.TRACE_TRANSFER === '1' && d.phase === 'transfer') {
+    const o: any = d.observation ?? {}; const b: any = d.balancePlan ?? {}; const s1: any = d.stage1 ?? {};
+    if (!(globalThis as any).__trT || w.clock - (globalThis as any).__trT >= 0.25) {
+      (globalThis as any).__trT = w.clock;
+      console.log(`TR t=${w.clock.toFixed(2)} com=(${o.comX},${o.comZ}) tgt=(${o.targetX},${o.targetZ}) bT=(${b.targetX},${b.targetZ}) sup=(${o.supportMinX},${o.supportMaxX}) copReq=(${s1.requestedCopX},${s1.requestedCopZ}) cop=(${s1.copX},${s1.copZ}) fz=${s1.fzL}/${s1.fzR} ok=${s1.contactOkL}/${s1.contactOkR} load=${s1.loadFeasible} reason=${s1.reason} dec=${d.decision} td=${d.transferDecision}`);
+    }
+  }
   const land = (globalThis as any).__SQC_WALK_LANDING ?? {};
   const pred = land.prediction;
   const key = `${d.phase}|${st.stepCount}|${land.status}|${land.settled ? 'S' : 'c'}`;

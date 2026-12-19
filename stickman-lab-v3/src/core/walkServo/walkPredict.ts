@@ -29,7 +29,13 @@ export interface PredictionResidual {
 export interface StageHandoff {
   fromPhase: WalkObservation['phase']; toPhase: WalkObservation['phase'] | 'stand';
   event: string; tActual: number;
-  actualEnd: { comX: number; comZ: number; comVX: number; comVZ: number; dcmX: number; dcmZ: number; support: SupportRect; loadShareSwing: number; trunkRoll: number; trunkPitch: number; };
+  actualEnd: {
+    comX: number; comZ: number; comVX: number; comVZ: number; dcmX: number; dcmZ: number;
+    support: SupportRect; loadShareSwing: number; trunkRoll: number; trunkPitch: number;
+    trunkLateral?: number; trunkSagittal?: number; trunkAngVel?: [number, number, number]; supportLateral?: number; supportSagittal?: number;
+    relativeLateral?: number; relativeSagittal?: number; slipStance?: boolean; slipSwing?: boolean;
+    lastStage1?: { activeL: boolean; activeR: boolean; contactOkL: boolean; contactOkR: boolean; loadFeasible: boolean; copResidual: number; copResidualX: number; copResidualZ: number } | null;
+  };
   committed: CommittedPlan; predictionError?: PredictionResidual;
 }
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));

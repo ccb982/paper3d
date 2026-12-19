@@ -132,6 +132,15 @@ export interface WalkObservation {
   loadShareSwing: number;
   trunkRoll: number;
   trunkPitch: number;
+  trunkLateral: number;
+  trunkSagittal: number;
+  trunkAngVelX: number;
+  trunkAngVelY: number;
+  trunkAngVelZ: number;
+  supportLateral: number;
+  supportSagittal: number;
+  relativeLateral: number;
+  relativeSagittal: number;
   sensorHealth: number;
   slipStance: boolean;
   slipSwing: boolean;
@@ -218,8 +227,10 @@ export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): Wa
     lateralDeviation: +lateralDeviation.toFixed(4),
     lateralPriority,
   };
-  const rollErr = Number.isFinite(obs.frameRollError) ? obs.frameRollError : 0;
-  const hipShare = Math.max(0.55, Math.min(1, p.hipShareBase - Math.abs(rollErr) * p.hipShareRollK));
+  const latErr = Number.isFinite(obs.relativeLateral)
+    ? obs.relativeLateral
+    : (Number.isFinite(obs.trunkLateral) ? obs.trunkLateral : 0);
+  const hipShare = Math.max(0.55, Math.min(1, p.hipShareBase - Math.abs(latErr) * p.hipShareRollK));
   const landingX = Number.isFinite(obs.landingX) ? obs.landingX : obs.stanceFoot.x;
   const landingZ = Number.isFinite(obs.landingZ) ? obs.landingZ : obs.stanceFoot.z;
   const afterLandingNow = obs.phase === 'accept' || obs.phase === 'heelOff' || obs.phase === 'hold';
@@ -388,8 +399,9 @@ export function decideWalkPhase(obs: WalkObservation, c: WalkDecisionConfig): Wa
   if (obs.phase === 'hold') {
     const both = obs.stanceFoot.contact && obs.swingFoot.contact;
     const settleOk = both && obs.xcomInside
-      && Math.abs(obs.comVX) <= 0.08 && Math.abs(obs.comVZ) <= 0.08
-      && obs.supportMarginX > 0.005 && obs.supportMarginZ > 0.005;
+      && Math.abs(obs.comVX) <= 0.05 && Math.abs(obs.comVZ) <= 0.05
+      && Math.abs(obs.trunkAngVelX) <= 0.35 && Math.abs(obs.trunkAngVelZ) <= 0.35
+      && obs.supportMarginX > 0.01 && obs.supportMarginZ > 0.01;
     const g = decideHold(obs.phaseT, p.holdTime, lastStep, p.endHoldTime, settleOk, obs.stableTime);
     return {
       ...g,
@@ -458,17 +470,37 @@ export function decideTransfer(s: TransferSnapshot, c: TransferDecisionConfig): 
   const copX = copFor(dcmX, targetX, s.supportMinX, s.supportMaxX, mx, c.copKX);
   const copZ = c.copKZ > 0 ? copFor(dcmZ, lateralTargetZ, s.supportMinZ, s.supportMaxZ, mz, c.copKZ) : undefined;
   const baseFwd = { targetX, targetZ, copX, copZ, lateralTargetZ };
-  const baseLat = { targetX, targetZ, copX: c.copKZ > 0 ? copX : undefined, copZ: c.copKZ > 0 ? copZ : undefined, lateralTargetZ };
+  const latFwdErr = targetX - s.comX;
+  const latPush = envNum('SQC_WALK_TRANSFER_LAT_PUSH', 1);
+  const latCopX = clampS(
+    latFwdErr > 0
+      ? Math.min(copX, s.comX - latPush * Math.min(0.055, 0.018 + latFwdErr * 1.2))
+      : copX,
+    s.supportMinX + mx, s.supportMaxX - mx,
+  );
+  const latK = envNum('SQC_WALK_TRANSFER_LAT_K', 1.0);
+  const latCopZ = latK > 0
+    ? clampS(dcmZ - latK * (targetZ - dcmZ), s.supportMinZ + mz, s.supportMaxZ - mz)
+    : (c.copKZ > 0 ? copZ : undefined);
+  const baseLat = { targetX, targetZ, copX: latCopX, copZ: latCopZ, lateralTargetZ };
   if (s.stage === 'fwd') {
     const fwdErr = targetX - s.comX;
     const reached = fwdErr <= c.fwdTol;
+    const fwdPush = envNum('SQC_WALK_TRANSFER_FWD_PUSH', 1);
+    const fwdCopX = clampS(
+      fwdErr > 0
+        ? Math.min(copX, s.comX - fwdPush * Math.min(0.055, 0.018 + fwdErr * 0.9))
+        : copX,
+      s.supportMinX + mx, s.supportMaxX - mx,
+    );
+    const fwdBase = { ...baseFwd, copX: fwdCopX };
     if (s.phaseT >= Math.min(c.fwdT, c.fwdMinT) && reached) {
       return { action: 'toLat', stage: 'lat', ...baseFwd, reason: 'fwd-done', fwdOk: true };
     }
     if (s.phaseT >= c.fwdT + c.fwdTimeout) {
-      return { action: 'fallback', stage: 'fwd', ...baseFwd, reason: 'fwd-timeout', fwdOk: false };
+      return { action: 'fallback', stage: 'fwd', ...fwdBase, reason: 'fwd-timeout', fwdOk: false };
     }
-    return { action: 'stay', stage: 'fwd', ...baseFwd, reason: 'fwd-shift', fwdOk: false };
+    return { action: 'stay', stage: 'fwd', ...fwdBase, reason: 'fwd-shift', fwdOk: false };
   }
   const latErr = targetZ - s.comZ;
   const fwdOk = s.comX >= s.originX + (s.frontX - s.originX) * c.fwdHoldRatio;
