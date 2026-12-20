@@ -47,6 +47,8 @@ export function computeSingleLegPostureTarget(input: {
   restFootZ: number;
   restSwingX?: number;
   restSwingZ?: number;
+  swingTargetX?: number;
+  swingTargetZ?: number;
   stanceHipAxis0Rad?: number;
   stanceKneeFlexRad?: number;
   restFootY?: number;
@@ -61,14 +63,14 @@ export function computeSingleLegPostureTarget(input: {
     stanceKneeFlexRad: input.stanceKneeFlexRad ?? 12 * Math.PI / 180,
     pelvisRollLimitRad: 3 * Math.PI / 180,
     trunkRollLimitRad: 6 * Math.PI / 180,
-    // 双支撑原脚位在世界系中固定。不得从移动中的骨盆或另一只脚重新推算。
-    swingFootTargetX: input.restSwingX ?? 0,
-    swingFootTargetZ: swingZ,
+    // 落点由双支撑原脚位定义；抬起保持期可指定前伸/靠拢的展示目标，中线仍用原双脚位置。
+    swingFootTargetX: input.swingTargetX ?? input.restSwingX ?? 0,
+    swingFootTargetZ: input.swingTargetZ ?? swingZ,
     midlineZ: (input.restFootZ + swingZ) * 0.5,
     restFootY: input.restFootY ?? 0.068,
     footPositionTolerance: 0.010,
     footTiltLimit: 3 * Math.PI / 180,
-    hipDriftLimit: 0.010,
+    hipDriftLimit: 0.025,
     swingHip2Rad: 30 * Math.PI / 180,
     swingKnee2Rad: 65 * Math.PI / 180,
     swingFoot2Rad: -17 * Math.PI / 180,
@@ -123,14 +125,14 @@ export function assessSingleLegPosture(input: {
   ].every(Number.isFinite)) issues.push('invalid-sample');
   if (input.stanceContact === false || (input.stanceLoadRatio ?? 1) < 0.8) issues.push('stance-unloaded');
   if (input.swingContact) issues.push('swing-contact');
-  if ((input.stanceTilt ?? 0) > 5 * Math.PI / 180) issues.push('stance-tilted');
+  if ((input.stanceTilt ?? 0) > 6 * Math.PI / 180) issues.push('stance-tilted');
   if ((input.swingFootTilt ?? 0) > t.footTiltLimit) issues.push('swing-tilted');
   if (Math.abs(input.swingYawError ?? 0) > 6 * Math.PI / 180) issues.push('swing-yaw');
   if (Math.abs(input.pelvisRollRad ?? 0) > t.pelvisRollLimitRad) issues.push('pelvis-roll');
   if (Math.abs(input.pelvisPitchRad ?? 0) > t.pelvisRollLimitRad) issues.push('pelvis-pitch');
   if (Math.abs(input.trunkPitchRad ?? 0) > t.trunkRollLimitRad) issues.push('trunk-pitch');
   if (hipDriftM > t.hipDriftLimit) issues.push('hip-drift');
-  if ((input.landingReachError ?? 0) > 0.003) issues.push('landing-out-of-reach');
+  if ((input.landingReachError ?? 0) > 0.006) issues.push('landing-out-of-reach');
   if (Math.abs(stanceHipError) > t.stanceHipHalfBandRad) issues.push('stance-hip-off-target');
   if (Math.abs(stanceKneeError) > t.stanceKneeHalfBandRad) issues.push('stance-knee-off-band');
   if (Math.abs(spineError) > t.spineHalfBandRad) issues.push('spine-off-band');

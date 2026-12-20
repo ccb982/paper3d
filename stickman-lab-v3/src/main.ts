@@ -1163,11 +1163,12 @@ ${jointDump().join('\n')}`;
         if (sls.phase === 'done') {
           const outcomes: Record<string, string> = {
             standing: '已落回原脚位并恢复双支撑',
+            'recovered-step': '已应急落脚并恢复双支撑',
             'no-entry-support': '起姿缺少稳定双支撑',
             'no-weight-transfer': '未完成移重',
             'illegal-posture': '单支撑姿态未通过',
             'lost-support': '支撑脚失去接触',
-            'no-touchdown': '原脚位未稳定接地',
+            'no-touchdown': '落脚未稳定接地',
             'unstable-landing': '双支撑未稳定',
           };
           return `单腿站立 · ${outcomes[String(sls.result)] ?? '已结束'}\n`;
@@ -1176,7 +1177,8 @@ ${jointDump().join('\n')}`;
           prepare: '准备', shift: '移重', lift: '抬脚', single: '单支撑', land: '落脚', settle: '确认承重', return: '回中',
         };
         const posture = sls.phase === 'single' ? (sls.legal ? ' · 姿态合格' : ' · 姿态越界') : '';
-        return `单腿站立 · ${phases[String(sls.phase)] ?? '-'}${posture} · 脚位偏差 ${(1000 * n('horizontalError')).toFixed(1)} mm · 脚掌倾角 ${(n('swingTilt') * 180 / Math.PI).toFixed(1)}° · 髋位移 ${(1000 * n('hipDrift')).toFixed(1)} mm · 落脚承重 ${(100 * n('swingLoad')).toFixed(0)}%\n`;
+        const recovery = sls.emergencyLand ? ' · 应急落脚' : '';
+        return `单腿站立 · ${phases[String(sls.phase)] ?? '-'}${posture}${recovery} · 脚位偏差 ${(1000 * n('horizontalError')).toFixed(1)} mm · 脚掌倾角 ${(n('swingTilt') * 180 / Math.PI).toFixed(1)}° · 髋位移 ${(1000 * n('hipDrift')).toFixed(1)} mm · 落脚承重 ${(100 * n('swingLoad')).toFixed(0)}%\n`;
       })() +
       (() => {
         if (!control.walkActive) return '';

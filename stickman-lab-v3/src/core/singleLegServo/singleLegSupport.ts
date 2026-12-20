@@ -16,11 +16,14 @@ interface SupportRequest {
   hipOmega: V3;
   blend: number;
   swingAllowed: boolean;
+  swingLimit: number;
+  singleBlend: number;
   returnU: number;
 }
 
 export interface SingleLegSupport {
   copRef: { x: number; z: number };
+  copRequested: { x: number; z: number };
   swingShare: number;
   hipFF: number;
 }
@@ -49,13 +52,19 @@ export function solveSingleLegSupport(
   ff.fill(0);
   w.body.gravityComp(ff, -9.81);
   const cpX = st.comX + 1.6 * (hip[0] - hipRef.x) + 0.72 * (st.comVX - hipRef.vx);
-  const cpZ = st.comZ + 3.5 * (hip[2] - hipRef.z)
+  // During weight transfer track the moving pelvis reference. Once the swing
+  // foot is up, give COM position more weight so a moving pelvis alone cannot
+  // keep asking for pressure on the edge of the stance foot.
+  const transferZ = st.comZ + 3.5 * (hip[2] - hipRef.z)
     + 0.8 * (st.comVZ - (req.returnU > 0 ? 0.72 : 0.85) * hipRef.vz);
+  const stanceZ = st.comZ + 2 * (st.comZ - stanceRef.z)
+    + 1.5 * (hip[2] - hipRef.z) + 0.5 * st.comVZ;
+  const cpZ = transferZ + (stanceZ - transferZ) * req.singleBlend;
   let swingShare = 0;
   if (req.swingAllowed && swing.contact) {
     const width = swingRef.z - stanceRef.z;
     if (Math.abs(width) > 1e-5) swingShare = clamp((cpZ - stanceRef.z) / width, 0, 1);
-    if (req.returnU > 0) swingShare = Math.max(swingShare, 0.033 * req.returnU * (1 - req.returnU) * 4);
+    swingShare = Math.min(swingShare, req.swingLimit);
     if (!stance.contact) swingShare = 1;
   }
   const stanceShare = stance.contact ? 1 - swingShare : 0;
@@ -69,8 +78,14 @@ export function solveSingleLegSupport(
   const reactionX = weight * (st.comX - midX - dx) / height;
   const reactionZ = weight * (st.comZ - midZ - dz) / height;
   const contactYaw = clamp(105 * (hipAngle[1] - hipRef.yaw) + 17 * hipOmega[1], -36, 36);
-  const hipRoll = 420 * (hipAngle[0] - hipRef.roll) + 34 * hipOmega[0];
+  const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+  const kComZ = Math.abs(Number(env.SQC_SLS_HIP_COM_KP ?? 900));
+  const dComZ = Math.abs(Number(env.SQC_SLS_HIP_COM_KD ?? 180));
+  // 横向质心回正随实际单脚承重进入和退出；双支撑时由压力中心和载荷分配回中。
+  const hipRoll = 420 * (hipAngle[0] - hipRef.roll) + 34 * hipOmega[0]
+    + req.singleBlend * clamp(-kComZ * (st.comZ - stanceRef.z) - dComZ * st.comVZ, -55, 55);
   const hipPitch = 420 * hipAngle[2] + 34 * hipOmega[2];
+  let copX = 0, copZ = 0, supportedShare = 0;
   for (const [foot, ref, joints, share] of [
     [stance, stanceRef, req.stanceJoints, stanceShare],
     [swing, swingRef, req.swingJoints, swingShare],
@@ -78,6 +93,7 @@ export function solveSingleLegSupport(
     if (share <= 0) continue;
     const x = clamp(ref.x + dx, foot.supportMinX, foot.supportMaxX);
     const z = clamp(ref.z + dz, foot.supportMinZ, foot.supportMaxZ);
+    copX += share * x; copZ += share * z; supportedShare += share;
     const gain = blend * share;
     for (const axes of joints) {
       const anchor = w.body.dofs[axes[0]]!.anchorWorld;
@@ -92,5 +108,8 @@ export function solveSingleLegSupport(
     ff[hipAxes[0]] = ff[hipAxes[0]]! + gain * hipRoll;
     ff[hipAxes[2]] = ff[hipAxes[2]]! + gain * hipPitch;
   }
-  return { copRef: { x: midX + dx, z: midZ + dz }, swingShare, hipFF: blend * stanceShare * hipRoll };
+  const copRef = supportedShare > 0
+    ? { x: copX / supportedShare, z: copZ / supportedShare }
+    : { x: st.comX, z: st.comZ };
+  return { copRef, copRequested: { x: cpX, z: cpZ }, swingShare, hipFF: blend * stanceShare * hipRoll };
 }
