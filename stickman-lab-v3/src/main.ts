@@ -541,10 +541,14 @@ async function boot(): Promise<void> {
       case 'slsR':
       case 'slsL': {
         const side = name === 'slsL' ? 'l' : 'r';
-        control.actions.abort();
-        control.actions.idleEnabled = false;
-        const ok = control.startSingleLeg(side);
-        setActive(ok ? btn : null);
+        const status = control.requestSingleLegStep(side);
+        if (status === 'started' || status === 'queued') {
+          if (status === 'started') {
+            control.actions.abort();
+            control.actions.idleEnabled = false;
+          }
+          setActive(btn);
+        }
         break;
       }
       case 'push':

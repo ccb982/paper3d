@@ -207,8 +207,12 @@ export class ControlModule {
     return this.singleLegOn;
   }
 
-  startSingleLeg(stanceSide: 'l' | 'r' = 'r'): boolean {
-    if (baseState() !== 'stand') return false;
+  requestSingleLegStep(stanceSide: 'l' | 'r' = 'r'): 'started' | 'queued' | 'duplicate' | 'rejected' {
+    if (baseState() !== 'stand') return 'rejected';
+    if (this.singleLegOn && this.lowerCommand === this.singleLegCommand) {
+      // 换侧先进入已有命令层的预约入口，不重置世界、上身参考或上一脚状态。
+      return this.singleLegCommand.requestStep(stanceSide);
+    }
     if (this.walkOn) this.stopWalk();
     this.actions.abort();
     this.actions.idleEnabled = false;
@@ -217,7 +221,12 @@ export class ControlModule {
     this.singleLegCommand.start(stanceSide);
     this.singleLegOn = true;
     this.lowerCommand = this.singleLegCommand;
-    return true;
+    return 'started';
+  }
+
+  startSingleLeg(stanceSide: 'l' | 'r' = 'r'): boolean {
+    const status = this.requestSingleLegStep(stanceSide);
+    return status === 'started' || status === 'queued';
   }
 
   stopSingleLeg(): void {
