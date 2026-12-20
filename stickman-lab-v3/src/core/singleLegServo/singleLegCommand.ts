@@ -4,6 +4,8 @@ import { buildStandStage2 } from '../standServo/standStage2';
 import { solveStandStage1 } from '../standServo/standStage1';
 import { computeFrontalFF, injectHipAbductionFF, injectTrunkLateralFF, resetFrontalFF, type FrontalFFOutput } from './frontalFF';
 import { StandServoCommand } from '../standServo/standCommand';
+import { computeSingleLegPostureTarget, assessSingleLegPosture } from './singleLegPosture';
+import { solveSingleLegTemplate } from './singleLegTemplate';
 
 export type SingleLegPhase = 'idle' | 'prepare' | 'shift' | 'lift' | 'single' | 'land';
 
@@ -67,6 +69,7 @@ export interface SingleLegState {
   spineFF: number;
 }
 
+const clampId = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 const smooth = (u: number): number => {
   const x = Math.max(0, Math.min(1, u));
   return x * x * (3 - 2 * x);
@@ -128,14 +131,10 @@ export class SingleLegServoCommand implements LowerBodyCommand {
   private preAct = 0;
   private pdCancelHip = 0;
   private pdCancelSpine = 0;
-  private calHip = 0;
-  private calSpine = 0;
-  private torqueBias = new Map<number, number>();
-  private torquePrevTarget = new Map<number, number>();
-  private hipGuard = 0;
   private prevHipActiveCtl = 0;
   private prevTrunkActiveCtl = 0;
   private trunkUprightQ = 0;
+  private hipReducedTau = 0;
 
   constructor(private readonly n: number, opt: Partial<SingleLegOptions> = {}) {
     this.opt = { ...DEFAULT_SINGLE_LEG_OPTIONS, ...opt };
@@ -182,14 +181,10 @@ export class SingleLegServoCommand implements LowerBodyCommand {
     this.preAct = 0;
     this.pdCancelHip = 0;
     this.pdCancelSpine = 0;
-    this.calHip = 0;
-    this.calSpine = 0;
-    this.torqueBias.clear();
-    this.torquePrevTarget.clear();
-    this.hipGuard = 0;
     this.prevHipActiveCtl = 0;
     this.prevTrunkActiveCtl = 0;
     this.trunkUprightQ = 0;
+    this.hipReducedTau = 0;
   }
 
   stop(): void {
@@ -227,14 +222,10 @@ export class SingleLegServoCommand implements LowerBodyCommand {
     this.preAct = 0;
     this.pdCancelHip = 0;
     this.pdCancelSpine = 0;
-    this.calHip = 0;
-    this.calSpine = 0;
-    this.torqueBias.clear();
-    this.torquePrevTarget.clear();
-    this.hipGuard = 0;
     this.prevHipActiveCtl = 0;
     this.prevTrunkActiveCtl = 0;
     this.trunkUprightQ = 0;
+    this.hipReducedTau = 0;
   }
 
   get isActive(): boolean {
@@ -460,6 +451,10 @@ export class SingleLegServoCommand implements LowerBodyCommand {
 
     const dir = stance === 'l' ? 1 : -1;
     const latSign = num('SQC_SLS_LAT_SIGN', 1) >= 0 ? 1 : -1;
+    const reducedHipMode = num('SQC_SLS_HIP_REDUCED', 1) !== 0 && !!st0
+      && (this.phase === 'lift' || this.phase === 'single' || this.phase === 'land');
+    const reducedKeepAdd = reducedHipMode && num('SQC_SLS_HIP_REDUCED_KEEP', 1) !== 0;
+    const additiveOff = reducedHipMode && !reducedKeepAdd;
     if (this.phase !== 'prepare') {
       const restZ = this.restFootZ ?? stanceFoot?.footZ ?? 0;
       const targetShZ = restZ * num('SQC_SLS_COM_TARGET_FRAC', 0.9);
@@ -476,17 +471,45 @@ export class SingleLegServoCommand implements LowerBodyCommand {
     } else {
       this.latCmd = 0;
     }
-    const latDelta = dir * latSign * (this.latCmd + num('SQC_SLS_LAT_FF', 0) * (this.phase === 'prepare' ? 0 : 1));
+    const latDelta = additiveOff ? 0 : dir * latSign * (this.latCmd + num('SQC_SLS_LAT_FF', 0) * (this.phase === 'prepare' ? 0 : 1));
     const swingTuck = Math.abs(num('SQC_SLS_SWING_TUCK', 0.05)) * this.liftU;
     const swingHike = Math.abs(num('SQC_SLS_SWING_HIKE', 0.10)) * this.liftU;
+    let swingLegalDq = 0;
+    if (swingFoot) {
+      const swSign = swing === 'l' ? 1 : -1;
+      const swFootBody = body.indexByKey.get(`foot_${swing}`);
+      const hipIdx = body.dofByName(`hip_${swing}`, 0);
+      if (swFootBody !== undefined && hipIdx >= 0) {
+        const sp = body.bodies[swFootBody]!.translation();
+        const hipDof = body.dofs[hipIdx]!;
+        const halfW = Math.max(0.06, Math.abs(this.restFootZ ?? 0.16));
+        const minOwn = Math.abs(num('SQC_SLS_SWING_KIN_MIN_OWN', 0.02));
+        const maxOwn = Math.abs(num('SQC_SLS_SWING_KIN_MAX_OWN', 0.90 * halfW));
+        const own = sp.z * swSign;
+        const targetZ = swSign * halfW * Math.abs(num('SQC_SLS_SWING_KIN_FRAC', 1.0));
+        if (own < minOwn || own > maxOwn) {
+          const ax = hipDof.axisWorld;
+          const an = hipDof.anchorWorld;
+          const rx = sp.x - (an[0] ?? 0);
+          const ry = sp.y - (an[1] ?? 0);
+          const dzPerDq = (ax[0] ?? 0) * ry - (ax[1] ?? 0) * rx;
+          if (Math.abs(dzPerDq) > 1e-4) {
+            const gain = num('SQC_SLS_SWING_KIN_GAIN', 4.0);
+            const maxDq = Math.abs(num('SQC_SLS_SWING_KIN_MAXDQ', 1.0));
+            swingLegalDq = Math.max(-maxDq, Math.min(maxDq, gain * (targetZ - sp.z) / dzPerDq));
+          }
+        }
+      }
+    }
     for (const side of ['l', 'r'] as const) {
       const i = body.dofByName(`hip_${side}`, 0);
       if (i < 0 || !(this.kp[i]! > 0)) continue;
       if (side === swing) {
         const swingAdd = (-dir * swingTuck + dir * swingHike) * latSign;
-        this.qRef[i] = this.qRef[i]! + latDelta * (1 - this.liftU) + swingAdd * this.liftU;
+        this.qRef[i] = this.qRef[i]! + latDelta * (1 - this.liftU) + (swingAdd + swingLegalDq) * this.liftU;
       } else {
-        this.qRef[i] = this.qRef[i]! + latDelta;
+        this.qRef[i] = this.qRef[i]! + latDelta
+          + dir * num('SQC_SLS_STANCE_HIP_QBIAS', 0) * (this.phase === 'lift' || this.phase === 'single' ? 1 : 0);
       }
     }
     const restZLean = this.restFootZ ?? stanceFoot?.footZ ?? 0;
@@ -496,7 +519,7 @@ export class SingleLegServoCommand implements LowerBodyCommand {
     const autoSpineMax = Math.abs(num('SQC_SLS_SPINE_AUTO_MAX', 0.18));
     const autoSpineRaw = num('SQC_SLS_SPINE_AUTO_KP', 1.4) * errZLean
       - num('SQC_SLS_SPINE_AUTO_KD', 0.30) * velZLean;
-    const autoSpine = Math.max(-autoSpineMax, Math.min(autoSpineMax, autoSpineRaw * this.disturbanceScale));
+    const autoSpine = additiveOff ? 0 : Math.max(-autoSpineMax, Math.min(autoSpineMax, autoSpineRaw * this.disturbanceScale));
     this.activeSpineLean = this.phase === 'prepare' ? 0 : autoSpine * this.shiftU;
     const spineLean = num('SQC_SLS_SPINE_LEAN', 0) + this.activeSpineLean;
     if (spineLean !== 0) {
@@ -510,7 +533,7 @@ export class SingleLegServoCommand implements LowerBodyCommand {
       }
     }
 
-    if (this.phase !== 'prepare') {
+    if (!additiveOff && this.phase !== 'prepare') {
       const uprightQMax = Math.abs(num('SQC_SLS_TRUNK_UPRIGHT_Q_MAX', 0.06));
       const uprightQ = Math.max(-uprightQMax, Math.min(uprightQMax,
         Math.abs(num('SQC_SLS_TRUNK_UPRIGHT_Q_KP', 0.12)) * (dir * trunkRoll)
@@ -549,7 +572,7 @@ export class SingleLegServoCommand implements LowerBodyCommand {
       this.phase === 'single'
       || (this.phase === 'lift' && this.liftU > 0.4 && !swingContact)
       || (this.phase === 'land' && this.liftU > 0.15));
-    if (st0 && (this.phase !== 'prepare' || this.latCmd !== 0)) {
+    if (!additiveOff && st0 && (this.phase !== 'prepare' || this.latCmd !== 0)) {
       const f = computeFrontalFF({ world: w, dt, stage0: st0, stance, preload, live, targetAbd: this.targetAbd, hipShareOverride: num('SQC_SLS_HIP_SHARE_ACTIVE', 0.60) });
       this.frontal = f;
       this.ramp = preload;
@@ -642,8 +665,6 @@ export class SingleLegServoCommand implements LowerBodyCommand {
       for (const [sn, wt] of [['spine1', 0.40], ['spine2', 0.35], ['spine3', 0.25]] as const) {
         this.pdCancelSpine += cancelOpposingPD(body.dofByName(sn, 0), spineTotal * wt);
       }
-      this.calHip = 0;
-      this.calSpine = 0;
     } else {
       this.hipFF = 0;
       this.hipTrim = 0;
@@ -653,20 +674,61 @@ export class SingleLegServoCommand implements LowerBodyCommand {
       this.preAct = 0;
       this.pdCancelHip = 0;
       this.pdCancelSpine = 0;
-      this.calHip = 0;
-      this.calSpine = 0;
-      this.hipGuard = 0;
       this.prevHipActiveCtl = 0;
       this.prevTrunkActiveCtl = 0;
       this.trunkUprightQ = 0;
-    this.trunkUprightQ = 0;
-    this.prevHipActiveCtl = 0;
-    this.prevTrunkActiveCtl = 0;
-    this.trunkUprightQ = 0;
+      this.hipReducedTau = 0;
       this.spineFF = 0;
       this.frontal = null;
     }
 
+    const postureTarget = computeSingleLegPostureTarget({
+      stance,
+      restFootZ: this.restFootZ ?? stanceFoot?.footZ ?? 0,
+    });
+    const template = st0 ? solveSingleLegTemplate({
+      w,
+      st0,
+      stance,
+      restFootZ: this.restFootZ ?? stanceFoot?.footZ ?? 0,
+      trunkRoll,
+      trunkRollRate: this.trunkRollRate,
+    }) : null;
+    const postureHipIdx = body.dofByName(`hip_${stance}`, 0);
+    const postureAssessment = assessSingleLegPosture({
+      target: postureTarget,
+      stanceHipAxis0Rad: postureHipIdx >= 0 ? (body.dofs[postureHipIdx]?.angle ?? 0) : 0,
+      trunkRollRad: trunkRoll,
+      swingFootZ: swingFoot?.footZ ?? 0,
+      swingFootY: swingFoot?.footY ?? 0,
+    });
+    if (reducedHipMode) {
+      const hipIdxR = body.dofByName(`hip_${stance}`, 0);
+      const hipDofR = hipIdxR >= 0 ? body.dofs[hipIdxR] : undefined;
+      if (hipDofR) {
+        let errToStance = st0 ? dir * (targetShZNow - st0.comZ) : 0;
+        const baseHipMag = Math.abs(num('SQC_SLS_HIP_REDUCED_TARGET', 0.13));
+        const hipAngKp = num('SQC_SLS_HIP_REDUCED_ANG_KP', 2.0);
+        const hipMag = Math.max(Math.abs(num('SQC_SLS_HIP_REDUCED_MIN', 0.05)),
+          Math.min(Math.abs(num('SQC_SLS_HIP_REDUCED_MAX', 0.55)), baseHipMag + hipAngKp * errToStance));
+        const targetHip = dir * hipMag;
+        const kpR = Math.abs(num('SQC_SLS_HIP_REDUCED_KP', 600));
+        const kdR = Math.abs(num('SQC_SLS_HIP_REDUCED_KD', 40));
+        const kComR = Math.abs(num('SQC_SLS_HIP_REDUCED_COM_KP', 0));
+        const kdComR = Math.abs(num('SQC_SLS_HIP_REDUCED_COM_KD', 0));
+        const comSignR = num('SQC_SLS_HIP_REDUCED_COM_SIGN', 1) >= 0 ? 1 : -1;
+        const tauComR = st0 ? comSignR * (kComR * (targetShZNow - st0.comZ) - kdComR * st0.comVZ) : 0;
+        const tauRollR = -Math.abs(num('SQC_SLS_HIP_REDUCED_ROLL_KP', 600)) * trunkRoll
+          - Math.abs(num('SQC_SLS_HIP_REDUCED_ROLL_KD', 80)) * this.trunkRollRate;
+        const tauDes = kpR * (targetHip - hipDofR.angle) - kdR * hipDofR.vel + tauComR + tauRollR
+          + num('SQC_SLS_HIP_REDUCED_BIAS', 0);
+        const kpPd = this.kp[hipIdxR] ?? 0;
+        const kdPd = this.kd[hipIdxR] ?? 0;
+        const pdTerm = kpPd * ((this.qRef[hipIdxR] ?? 0) - hipDofR.angle) - kdPd * hipDofR.vel;
+        this.ff[hipIdxR] = clampId(tauDes, -hipDofR.tauMax, hipDofR.tauMax) - pdTerm;
+        this.hipReducedTau = tauDes;
+      }
+    } else this.hipReducedTau = 0;
     (globalThis as { __SQC_SLS_STATE?: unknown }).__SQC_SLS_STATE = {
       ...this.state(),
       t: +w.clock.toFixed(3),
@@ -693,9 +755,21 @@ export class SingleLegServoCommand implements LowerBodyCommand {
       preAct: +this.preAct.toFixed(3),
       pdCancelHip: +this.pdCancelHip.toFixed(2),
       pdCancelSpine: +this.pdCancelSpine.toFixed(2),
-      calHip: +this.calHip.toFixed(1),
-      calSpine: +this.calSpine.toFixed(1),
-      hipGuard: +this.hipGuard.toFixed(1),
+      hipReducedTau: +this.hipReducedTau.toFixed(1),
+      posture: { target: postureTarget, assessment: postureAssessment },
+      template: template ? {
+        omega: +template.omega.toFixed(3),
+        dcmZ: +template.dcmZ.toFixed(4),
+        targetComZ: +template.targetComZ.toFixed(4),
+        copDesiredZ: +template.copDesiredZ.toFixed(4),
+        copClampedZ: +template.copClampedZ.toFixed(4),
+        cpErrorZ: +template.cpErrorZ.toFixed(4),
+        cpRateZ: +template.cpRateZ.toFixed(3),
+        hipStaticTorque: +template.hipStaticTorque.toFixed(1),
+        hipDynamicTorque: +template.hipDynamicTorque.toFixed(1),
+        hipTorque: +template.hipTorque.toFixed(1),
+        hipLever: +template.hipLever.toFixed(4),
+      } : null,
       trunkUprightQ: +this.trunkUprightQ.toFixed(4),
       spineFF: +this.spineFF.toFixed(2),
       latCmd: +this.latCmd.toFixed(4),
@@ -746,12 +820,10 @@ export class SingleLegServoCommand implements LowerBodyCommand {
     this.stand.reset();
     this.stanceSide = null;
     this.disturbance = null;
-    this.torqueBias.clear();
-    this.torquePrevTarget.clear();
-    this.hipGuard = 0;
     this.prevHipActiveCtl = 0;
     this.prevTrunkActiveCtl = 0;
     this.trunkUprightQ = 0;
+    this.hipReducedTau = 0;
     this.activeSpineLean = 0;
     this.stanceUnstableT = 0;
     this.shiftU = 0;
