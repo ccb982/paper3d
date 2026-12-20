@@ -17,6 +17,7 @@ interface SupportRequest {
   blend: number;
   swingAllowed: boolean;
   swingLimit: number;
+  swingProbeShare?: number;
   singleBlend: number;
   returnU: number;
   balanceTarget?: { x: number; z: number };
@@ -76,6 +77,8 @@ export function solveSingleLegSupport(
       const span2 = Math.max(1e-5, length * length + width * width);
       swingShare = clamp(((cpX - stanceRef.x) * length + (cpZ - stanceRef.z) * width) / span2, 0, 1);
     } else if (Math.abs(width) > 1e-5) swingShare = clamp((cpZ - stanceRef.z) / width, 0, 1);
+    // 接触有效时至少给新脚一个小试探载荷，避免“等实测承重、但没人下令加载”的死锁。
+    swingShare = clamp(Math.max(swingShare, req.swingProbeShare ?? 0), 0, 1);
     swingShare = Math.min(swingShare, req.swingLimit);
     if (!stance.contact) swingShare = 1;
   }

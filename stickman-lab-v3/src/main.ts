@@ -1174,7 +1174,7 @@ ${jointDump().join('\n')}`;
           return `单腿站立 · ${outcomes[String(sls.result)] ?? '已结束'}\n`;
         }
         const phases: Record<string, string> = {
-          prepare: '准备', shift: '移重', lift: '抬脚', single: '单支撑', land: '落脚', settle: '确认承重', return: '回中',
+          prepare: '准备', shift: '移重', lift: '抬脚', single: '单支撑', land: '落脚', settle: '确认承重', hold: '保持', return: '回中',
         };
         const posture = sls.phase === 'single' ? (sls.legal ? ' · 姿态合格' : ' · 姿态越界') : '';
         const recovery = sls.emergencyLand ? ' · 应急落脚' : '';

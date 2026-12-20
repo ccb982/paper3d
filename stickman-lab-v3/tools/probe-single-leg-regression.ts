@@ -75,6 +75,9 @@ let singleLost = false, singleRecoveredIn: number | null = null, goodSince: numb
 let minComHeight = Infinity, minSoleRise = Infinity, minForward = Infinity, maxRoll = 0;
 let maxStanceSlide = 0, peakStanceSlip = 0, maxPostDrift = 0, postDoubleGap = 0, maxPostDoubleGap = 0;
 let maxCopJump = 0, maxLoadJump = 0;
+let holdAt: number | null = null, holdDrift = 0, holdCom0: [number, number] | null = null;
+let holdGap = 0, maxHoldGap = 0, holdPassed = false, exitedHold = false, resultAtHold: string | null = null;
+let holdEndAt: number | null = null;
 let prePushCom = [0, 0], prePushFoot = stanceFoot.translation(), endCom = [0, 0];
 let prevCop: { x: number; z: number } | undefined, prevLandingLoad: number | undefined;
 let s: SingleLegState | undefined;
@@ -92,8 +95,19 @@ while (w.clock - started < 32) {
   }
   w.advance(1);
   const now = w.clock;
-  s = g.__SQC_SLS_STATE;
-  if (!s) continue;
+  const sNow = g.__SQC_SLS_STATE;
+  if (!sNow) {
+    if (!ctl.singleLegActive) {
+      if (endedAt === null) { endedAt = now; endCom = [p.com[0]!, p.com[2]!]; }
+      maxPostDrift = Math.max(maxPostDrift, distance([p.com[0]!, p.com[2]!], endCom));
+      postDoubleGap = p.feet[stanceIndex]!.contact && p.feet[swingIndex]!.contact ? 0 : postDoubleGap + w.dt;
+      maxPostDoubleGap = Math.max(maxPostDoubleGap, postDoubleGap);
+      if (now - endedAt >= 2) break;
+    }
+    if (p.com[1]! < 0.55) { fell = true; break; }
+    continue;
+  }
+  s = sNow;
   if (phases.at(-1)?.phase !== s.phase) phases.push({ phase: s.phase, t: now - started });
   minComHeight = Math.min(minComHeight, p.com[1]!);
   const roll = Math.abs(worldAngles(chest.rotation())[0] / DEG);
@@ -101,6 +115,19 @@ while (w.clock - started < 32) {
   const pos = swingFoot.translation();
   const stancePos = stanceFoot.translation();
   emergency ||= s.emergencyLand === true;
+  if (s.phase === 'hold') {
+    if (holdAt === null) { holdAt = now; holdCom0 = [p.com[0]!, p.com[2]!]; }
+    holdGap = support.contact && foot.contact ? 0 : holdGap + w.dt;
+    maxHoldGap = Math.max(maxHoldGap, holdGap);
+    holdDrift = Math.max(holdDrift, distance([p.com[0]!, p.com[2]!], holdCom0!));
+    if (!exitedHold && now - holdAt >= 2.0) {
+      holdPassed = holdDrift <= 0.05 && maxHoldGap <= 0.10;
+      resultAtHold = s.result ?? null;
+      holdEndAt = now;
+      exitedHold = true;
+      ctl.stopSingleLeg();
+    }
+  }
   if (s.phase === 'single') {
     if (singleAt === null) {
       singleAt = now;
@@ -155,11 +182,15 @@ const singleSeconds = singleAt !== null ? (leftSingleAt ?? w.clock) - singleAt :
 const handedOff = !fell && endedAt !== null && w.clock - endedAt >= 2
   && maxPostDrift <= 0.05 && maxPostDoubleGap <= 0.10;
 const maintained = !singleLost && singleSeconds >= 10 && (!impulse || singleRecoveredIn !== null);
-const mode = handedOff && maintained && s?.result === 'standing' && minForward >= 0.13
-  && minSoleRise >= 0.02 ? 'single' : handedOff && emergency && s?.result === 'recovered-step' ? 'step' : 'failed';
+const finalResult = resultAtHold ?? s?.result ?? null;
+const mode = !fell && maintained && finalResult === 'held-step' && holdPassed && minForward >= 0.13
+  && minSoleRise >= 0.02 ? 'single'
+  : !fell && finalResult === 'recovered-step' && holdPassed
+    && (emergency || singleRecoveredIn !== null || maintained) ? 'step' : 'failed';
 report(JSON.stringify({
-  side, direction, impulse, delay, seed, entry, mode, result: s?.result ?? null, fell, handedOff, landed,
+  side, direction, impulse, delay, seed, entry, mode, result: finalResult, fell, handedOff, landed,
   emergency, singleSeconds, singleLost, singleRecoveredIn,
+  holdSeconds: holdAt !== null ? Math.max(0, (holdEndAt ?? w.clock) - holdAt) : 0, holdPassed, holdDrift, maxHoldGap,
   minForward, minSoleRise, maxRoll, minComHeight, maxStanceSlide, peakStanceSlip,
   maxPostDrift, maxPostDoubleGap, maxCopJump, maxLoadJump, phases,
 }, (_, value) => typeof value === 'number' && Number.isFinite(value) ? +value.toFixed(5) : value));

@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="1010" viewBox="0 0 1240 1010" role="img" aria-labelledby="title desc">
+<title id="title">前脚已触地，身体为什么还会倒？</title>
+<desc id="desc">左、右支撑分别试验。首次触地时，新脚承重分配均未超过百分之四。新脚随后失去接触一秒以上，质心继续移向新脚。两组均跌倒。</desc>
+<rect width="1240" height="1010" fill="#f5f7fa"/>
+<g font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<rect x="38" y="30" width="7" height="63" fill="#00796e" rx="0"/>
+<text x="63" y="59" font-size="31" font-weight="700" fill="#142d41" text-anchor="start">前脚已触地，身体为什么还会倒？</text>
+<text x="63" y="91" font-size="17" font-weight="400" fill="#516b80" text-anchor="start">无扰动单支撑  ·  网页默认参数  ·  种子 3009  ·  480 Hz  ·  每列以新脚首次被 Stage0 确认接触为零时刻</text>
+<text x="1196" y="57" font-size="17" font-weight="600" fill="#516b80" text-anchor="end">19e162b7</text>
+<text x="38" y="147" font-size="22" font-weight="700" fill="#142d41" text-anchor="start">01   首次触地后的新脚承重份额</text>
+<line x1="726" y1="140" x2="761" y2="140" stroke="#00796e" stroke-width="3.5" stroke-dasharray="none"/>
+<text x="771" y="145" font-size="16" font-weight="600" fill="#344e61" text-anchor="start">实测双脚载荷占比</text>
+<line x1="967" y1="140" x2="1002" y2="140" stroke="#bb4d12" stroke-width="3.5" stroke-dasharray="8 5"/>
+<text x="1012" y="145" font-size="16" font-weight="600" fill="#344e61" text-anchor="start">Stage1 分配份额</text>
+<text x="38" y="548" font-size="22" font-weight="700" fill="#142d41" text-anchor="start">02   新脚失去接触后，质心继续移向新脚</text>
+<line x1="726" y1="542" x2="761" y2="542" stroke="#215fb2" stroke-width="3.5" stroke-dasharray="none"/>
+<text x="771" y="547" font-size="16" font-weight="600" fill="#344e61" text-anchor="start">质心侧向位移</text>
+<line x1="967" y1="542" x2="1002" y2="542" stroke="#bb4d12" stroke-width="3.5" stroke-dasharray="8 5"/>
+<text x="1012" y="547" font-size="16" font-weight="600" fill="#344e61" text-anchor="start">质心目标位移</text>
+<rect x="38" y="169" width="570" height="326" fill="#fff" rx="10"/>
+<text x="59" y="204" font-size="19" font-weight="650" fill="#142d41" text-anchor="start">左脚支撑，右脚前伸</text>
+<text x="586" y="204" font-size="16" font-weight="600" fill="#bb4d12" text-anchor="end">分配峰值  3.81%</text>
+<rect x="505.67" y="237" width="81.33" height="203" fill="#fff2e9" rx="0"/>
+<line x1="99" y1="440" x2="587" y2="440" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="89" y="445" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">0%</text>
+<line x1="99" y1="389.25" x2="587" y2="389.25" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="89" y="394.25" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">4%</text>
+<line x1="99" y1="338.5" x2="587" y2="338.5" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="89" y="343.5" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">8%</text>
+<line x1="99" y1="287.75" x2="587" y2="287.75" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="89" y="292.75" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">12%</text>
+<line x1="99" y1="237" x2="587" y2="237" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="89" y="242" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">16%</text>
+<text x="99" y="464" font-size="14" font-weight="400" fill="#516b80" text-anchor="middle">0</text>
+<text x="168.71" y="464" font-size="14" font-weight="400" fill="#516b80" text-anchor="middle">50</text>
+<text x="238.43" y="464" font-size="14" font-weight="400" fill="#516b80" text-anchor="middle">100</text>
+<text x="308.14" y="464" font-size="14" font-weight="400" fill="#516b80" text-anchor="middle">150</text>
+<text x="377.86" y="464" font-size="14" font-weight="400" fill="#516b80" text-anchor="middle">200</text>
+<text x="447.57" y="464" font-size="14" font-weight="400" fill="#516b80" text-anchor="middle">250</text>
+<text x="517.29" y="464" font-size="14" font-weight="400" fill="#516b80" text-anchor="middle">300</text>
+<text x="587" y="464" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">350 ms</text>
+<polyline points="99,354.75 101.9,354.08 104.81,349.83 113.52,327.72 128.05,283.42 136.76,275.71 142.57,279.99 157.1,299.17 162.9,302.35 171.62,298.89 186.14,284.34 200.67,279.31 215.19,282.74 229.71,284.68 244.24,283.84 258.76,283.73 273.29,284.72 287.81,283.82 302.33,281.38 316.86,280.9 331.38,283.06 345.9,285.88 360.43,290.58 374.95,296.96 389.48,303.58 404,310.44 418.52,319.41 433.05,330.58 447.57,344.59 462.1,360.79 476.62,376.18 491.14,390.95 499.86,399.68 502.76,402.37 505.67,431.04 508.57,431.04 511.48,431.09 520.19,431.27 534.71,431.98 549.24,433.35 563.76,435.17" fill="none" stroke="#00796e" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.3" stroke-dasharray="none"/>
+<polyline points="99,440 101.9,439.96 104.81,439.86 113.52,438.95 128.05,433.87 136.76,427.81 142.57,422.24 157.1,402.23 162.9,391.62 171.62,394.71 186.14,402.6 200.67,410.81 215.19,418.84 229.71,426.41 244.24,433.52 258.76,440 273.29,440 287.81,440 302.33,440 316.86,440 331.38,440 345.9,440 360.43,440 374.95,440 389.48,440 404,440 418.52,440 433.05,440 447.57,440 462.1,440 476.62,440 491.14,440 499.86,440 502.76,440 505.67,440 508.57,440 511.48,440 520.19,440 534.71,440 549.24,440 563.76,440" fill="none" stroke="#bb4d12" stroke-linejoin="round" stroke-linecap="round" stroke-width="3" stroke-dasharray="8 5"/>
+<circle cx="136.76" cy="275.71" r="4.8" fill="#00796e" stroke="white" stroke-width="1.5"/>
+<text x="148.76" y="267.71" font-size="16" font-weight="600" fill="#00796e" text-anchor="start">12.9%</text>
+<line x1="505.67" y1="237" x2="505.67" y2="440" stroke="#b73c2a" stroke-width="1.5" stroke-dasharray="4 4"/>
+<text x="498.67" y="260" font-size="15" font-weight="600" fill="#b73c2a" text-anchor="end">失去接触</text>
+<rect x="38" y="572" width="570" height="329" fill="#fff" rx="10"/>
+<text x="59" y="606" font-size="19" font-weight="650" fill="#142d41" text-anchor="start">左脚先支撑</text>
+<text x="586" y="606" font-size="16" font-weight="600" fill="#b73c2a" text-anchor="end">新脚失去接触  1.54 s</text>
+<rect x="170.17" y="632" width="376.17" height="216" fill="#fff2e9" rx="0"/>
+<line x1="99" y1="836" x2="587" y2="836" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="89" y="841" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">0</text>
+<line x1="99" y1="788" x2="587" y2="788" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="89" y="793" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">80</text>
+<line x1="99" y1="740" x2="587" y2="740" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="89" y="745" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">160</text>
+<line x1="99" y1="692" x2="587" y2="692" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="89" y="697" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">240</text>
+<line x1="99" y1="644" x2="587" y2="644" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="89" y="649" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">320</text>
+<text x="99" y="878" font-size="15" font-weight="400" fill="#516b80" text-anchor="middle">0.0</text>
+<text x="221" y="878" font-size="15" font-weight="400" fill="#516b80" text-anchor="middle">0.5</text>
+<text x="343" y="878" font-size="15" font-weight="400" fill="#516b80" text-anchor="middle">1.0</text>
+<text x="465" y="878" font-size="15" font-weight="400" fill="#516b80" text-anchor="middle">1.5</text>
+<text x="587" y="878" font-size="15" font-weight="400" fill="#516b80" text-anchor="end">2.0 s</text>
+<text x="89" y="627" font-size="13" font-weight="400" fill="#516b80" text-anchor="end">mm</text>
+<line x1="170.17" y1="632" x2="170.17" y2="848" stroke="#b73c2a" stroke-width="1.4" stroke-dasharray="4 4"/>
+<line x1="546.33" y1="632" x2="546.33" y2="848" stroke="#b73c2a" stroke-width="1.4" stroke-dasharray="4 4"/>
+<polyline points="99,836 99.51,835.98 100.02,835.95 101.54,835.9 104.08,835.81 105.61,835.77 106.63,835.75 109.17,835.72 110.18,835.71 111.71,835.71 114.25,835.71 116.79,835.72 119.33,835.74 121.88,835.77 124.42,835.81 126.96,835.86 129.5,835.91 132.04,835.98 134.58,836.06 137.13,836.15 139.67,836.25 142.21,836.36 144.75,836.48 147.29,836.61 149.83,836.74 152.38,836.88 154.92,837.02 157.46,837.16 160,837.3 162.54,837.44 165.08,837.57 167.63,837.68 169.15,837.74 169.66,837.77 170.17,837.78 170.68,837.8 171.18,837.82 172.71,837.87 175.25,837.94 177.79,838 180.33,838.04 185.42,838.06 190.5,838.02 195.58,837.91 200.67,837.74 205.75,837.5 210.83,837.2 215.92,836.85 221,836.46 226.08,836.02 231.17,835.54 236.25,835.02 241.33,834.46 246.42,833.87 251.5,833.24 256.58,832.57 261.67,831.86 266.75,831.09 271.83,830.28 276.92,829.43 282,828.52 287.08,827.57 292.17,826.58 297.25,825.55 302.33,824.48 307.42,823.37 312.5,822.22 317.58,821.04 322.67,819.82 327.75,818.59 332.83,817.34 337.92,816.08 343,814.8 348.08,813.5 353.17,812.18 358.25,810.85 363.33,809.5 368.42,808.12 373.5,806.71 378.58,805.27 383.67,803.78 388.75,802.25 393.83,800.67 398.92,799.04 404,797.35 409.08,795.59 414.17,793.77 419.25,791.89 424.33,789.92 429.42,787.86 434.5,785.7 439.58,783.42 444.67,781.03 449.75,778.51 454.83,775.85 459.92,773.04 465,770.07 470.08,766.95 475.17,763.65 480.25,760.17 485.33,756.51 490.42,752.65 495.5,748.58 500.58,744.31 505.67,739.81 510.75,735.07 515.83,730.08 520.92,724.83 526,719.3 531.08,713.48 536.17,707.35 541.25,700.91 545.32,695.51 545.83,694.82 546.33,694.14 546.84,693.46 547.35,692.79 551.42,687.7 556.5,681.21 561.58,674.84 566.67,668.58 571.75,662.44 576.83,656.41 581.92,650.48 587,644.65" fill="none" stroke="#215fb2" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.3" stroke-dasharray="none"/>
+<polyline points="99,836 99.51,836 100.02,836 101.54,836 104.08,836 105.61,836 106.63,836 109.17,835.99 110.18,835.99 111.71,835.98 114.25,835.97 116.79,835.95 119.33,835.92 121.88,835.89 124.42,835.85 126.96,835.81 129.5,835.75 132.04,835.69 134.58,835.61 137.13,835.53 139.67,835.43 142.21,835.32 144.75,835.21 147.29,835.08 149.83,834.93 152.38,834.78 154.92,834.61 157.46,834.43 160,834.23 162.54,834.02 165.08,833.8 167.63,833.56 169.15,833.41 169.66,833.36 170.17,833.31 170.68,833.26 171.18,833.21 172.71,833.04 175.25,832.76 177.79,832.47 180.33,832.16 185.42,831.49 190.5,830.77 195.58,829.98 200.67,829.14 205.75,828.24 210.83,827.28 215.92,826.27 221,825.2 226.08,824.09 231.17,822.92 236.25,821.71 241.33,820.45 246.42,819.15 251.5,817.81 256.58,816.44 261.67,815.04 266.75,813.6 271.83,812.15 276.92,810.67 282,809.17 287.08,807.66 292.17,806.14 297.25,804.61 302.33,803.08 307.42,801.56 312.5,800.03 317.58,798.52 322.67,797.02 327.75,795.54 332.83,794.07 337.92,792.64 343,791.23 348.08,789.85 353.17,788.5 358.25,787.2 363.33,785.93 368.42,784.71 373.5,783.53 378.58,782.41 383.67,781.33 388.75,780.31 393.83,779.34 398.92,778.43 404,777.57 409.08,776.78 414.17,776.04 419.25,775.36 424.33,774.74 429.42,774.18 434.5,773.68 439.58,773.24 444.67,772.85 449.75,772.52 454.83,772.23 459.92,772 465,771.81 470.08,771.66 475.17,771.55 480.25,771.48 485.33,771.43 490.42,771.4 495.5,771.39 500.58,771.39 505.67,771.39 510.75,771.39 515.83,771.39 520.92,771.39 526,771.39 531.08,771.39 536.17,771.39 541.25,771.39 545.32,771.39 545.83,771.39 546.33,771.39 546.84,771.39 547.35,771.39 551.42,771.39 556.5,771.39 561.58,771.39 566.67,771.39 571.75,771.39 576.83,771.39 581.92,771.39 587,771.39" fill="none" stroke="#bb4d12" stroke-linejoin="round" stroke-linecap="round" stroke-width="3" stroke-dasharray="8 5"/>
+<circle cx="546.33" cy="694.14" r="5" fill="#215fb2" stroke="white" stroke-width="1.5"/>
+<text x="537.33" y="684.14" font-size="16" font-weight="600" fill="#215fb2" text-anchor="end">再次接触  236 mm</text>
+<text x="358.25" y="665" font-size="15" font-weight="600" fill="#b73c2a" text-anchor="middle">新脚无接触</text>
+<rect x="632" y="169" width="570" height="326" fill="#fff" rx="10"/>
+<text x="653" y="204" font-size="19" font-weight="650" fill="#142d41" text-anchor="start">右脚支撑，左脚前伸</text>
+<text x="1180" y="204" font-size="16" font-weight="600" fill="#bb4d12" text-anchor="end">分配峰值  3.82%</text>
+<rect x="1059" y="237" width="122" height="203" fill="#fff2e9" rx="0"/>
+<line x1="693" y1="440" x2="1181" y2="440" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="683" y="445" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">0%</text>
+<line x1="693" y1="389.25" x2="1181" y2="389.25" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="683" y="394.25" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">4%</text>
+<line x1="693" y1="338.5" x2="1181" y2="338.5" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="683" y="343.5" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">8%</text>
+<line x1="693" y1="287.75" x2="1181" y2="287.75" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="683" y="292.75" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">12%</text>
+<line x1="693" y1="237" x2="1181" y2="237" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="683" y="242" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">16%</text>
+<text x="693" y="464" font-size="14" font-weight="400" fill="#516b80" text-anchor="middle">0</text>
+<text x="762.71" y="464" font-size="14" font-weight="400" fill="#516b80" text-anchor="middle">50</text>
+<text x="832.43" y="464" font-size="14" font-weight="400" fill="#516b80" text-anchor="middle">100</text>
+<text x="902.14" y="464" font-size="14" font-weight="400" fill="#516b80" text-anchor="middle">150</text>
+<text x="971.86" y="464" font-size="14" font-weight="400" fill="#516b80" text-anchor="middle">200</text>
+<text x="1041.57" y="464" font-size="14" font-weight="400" fill="#516b80" text-anchor="middle">250</text>
+<text x="1111.29" y="464" font-size="14" font-weight="400" fill="#516b80" text-anchor="middle">300</text>
+<text x="1181" y="464" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">350 ms</text>
+<polyline points="693,390.3 695.9,391.69 698.81,393.3 707.52,383.16 722.05,330.54 736.57,308.65 751.1,326.18 759.81,334.15 765.62,333.79 780.14,321 794.67,312.54 809.19,313.58 823.71,314.9 838.24,313.32 852.76,310.51 867.29,308.23 876,307.83 881.81,307.86 896.33,308.3 910.86,309.65 925.38,311.92 939.9,317.03 954.43,324.3 968.95,332.83 983.48,342.65 998,353.95 1012.52,366.59 1027.05,380.14 1041.57,393.88 1053.19,404.04 1056.1,406.31 1059,427.76 1061.9,427.83 1064.81,427.96 1070.62,428.21 1085.14,429.44 1099.67,431.73 1114.19,433.78 1128.71,435.64 1143.24,437.12 1157.76,438.29" fill="none" stroke="#00796e" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.3" stroke-dasharray="none"/>
+<polyline points="693,440 695.9,439.96 698.81,439.86 707.52,438.95 722.05,433.87 736.57,422.24 751.1,402.23 759.81,391.6 765.62,392.64 780.14,395.28 794.67,397.89 809.19,400.12 823.71,401.76 838.24,402.93 852.76,403.79 867.29,404.63 876,405.17 881.81,405.58 896.33,406.96 910.86,408.85 925.38,411.33 939.9,414.47 954.43,418.11 968.95,422.16 983.48,426.55 998,431.22 1012.52,436.09 1027.05,440 1041.57,440 1053.19,440 1056.1,440 1059,440 1061.9,440 1064.81,440 1070.62,440 1085.14,440 1099.67,440 1114.19,440 1128.71,440 1143.24,440 1157.76,440" fill="none" stroke="#bb4d12" stroke-linejoin="round" stroke-linecap="round" stroke-width="3" stroke-dasharray="8 5"/>
+<circle cx="876" cy="307.83" r="4.8" fill="#00796e" stroke="white" stroke-width="1.5"/>
+<text x="888" y="299.83" font-size="16" font-weight="600" fill="#00796e" text-anchor="start">10.4%</text>
+<line x1="1059" y1="237" x2="1059" y2="440" stroke="#b73c2a" stroke-width="1.5" stroke-dasharray="4 4"/>
+<text x="1052" y="260" font-size="15" font-weight="600" fill="#b73c2a" text-anchor="end">失去接触</text>
+<rect x="632" y="572" width="570" height="329" fill="#fff" rx="10"/>
+<text x="653" y="606" font-size="19" font-weight="650" fill="#142d41" text-anchor="start">右脚先支撑</text>
+<text x="1180" y="606" font-size="16" font-weight="600" fill="#b73c2a" text-anchor="end">新脚失去接触  1.36 s</text>
+<rect x="757.05" y="632" width="331.43" height="216" fill="#fff2e9" rx="0"/>
+<line x1="693" y1="836" x2="1181" y2="836" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="683" y="841" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">0</text>
+<line x1="693" y1="788" x2="1181" y2="788" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="683" y="793" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">80</text>
+<line x1="693" y1="740" x2="1181" y2="740" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="683" y="745" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">160</text>
+<line x1="693" y1="692" x2="1181" y2="692" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="683" y="697" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">240</text>
+<line x1="693" y1="644" x2="1181" y2="644" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="683" y="649" font-size="14" font-weight="400" fill="#516b80" text-anchor="end">320</text>
+<text x="693" y="878" font-size="15" font-weight="400" fill="#516b80" text-anchor="middle">0.0</text>
+<text x="815" y="878" font-size="15" font-weight="400" fill="#516b80" text-anchor="middle">0.5</text>
+<text x="937" y="878" font-size="15" font-weight="400" fill="#516b80" text-anchor="middle">1.0</text>
+<text x="1059" y="878" font-size="15" font-weight="400" fill="#516b80" text-anchor="middle">1.5</text>
+<text x="1181" y="878" font-size="15" font-weight="400" fill="#516b80" text-anchor="end">2.0 s</text>
+<text x="683" y="627" font-size="13" font-weight="400" fill="#516b80" text-anchor="end">mm</text>
+<line x1="757.05" y1="632" x2="757.05" y2="848" stroke="#b73c2a" stroke-width="1.4" stroke-dasharray="4 4"/>
+<line x1="1088.48" y1="632" x2="1088.48" y2="848" stroke="#b73c2a" stroke-width="1.4" stroke-dasharray="4 4"/>
+<polyline points="693,836 693.51,835.98 694.02,835.96 695.54,835.9 698.08,835.79 700.63,835.7 703.17,835.63 704.69,835.59 705.71,835.57 708.25,835.52 710.79,835.47 713.33,835.43 715.88,835.39 718.42,835.35 720.96,835.32 723.5,835.3 725.03,835.3 726.04,835.29 728.58,835.29 731.13,835.3 733.67,835.31 736.21,835.34 738.75,835.37 741.29,835.41 743.83,835.45 746.38,835.5 748.92,835.56 751.46,835.61 754,835.66 756.03,835.7 756.54,835.71 757.05,835.72 757.56,835.73 758.07,835.74 759.08,835.75 761.63,835.79 764.17,835.82 766.71,835.84 769.25,835.85 771.79,835.86 774.33,835.85 779.42,835.79 784.5,835.69 789.58,835.53 794.67,835.32 799.75,835.05 804.83,834.74 809.92,834.38 815,833.98 820.08,833.55 825.17,833.07 830.25,832.57 835.33,832.03 840.42,831.46 845.5,830.85 850.58,830.21 855.67,829.53 860.75,828.81 865.83,828.05 870.92,827.24 876,826.39 881.08,825.49 886.17,824.55 891.25,823.56 896.33,822.52 901.42,821.44 906.5,820.32 911.58,819.16 916.67,817.96 921.75,816.72 926.83,815.45 931.92,814.14 937,812.79 942.08,811.37 947.17,809.91 952.25,808.37 957.33,806.77 962.42,805.09 967.5,803.34 972.58,801.49 977.67,799.55 982.75,797.51 987.83,795.36 992.92,793.1 998,790.71 1003.08,788.19 1008.17,785.54 1013.25,782.76 1018.33,779.86 1023.42,776.81 1028.5,773.63 1033.58,770.29 1038.67,766.8 1043.75,763.14 1048.83,759.3 1053.92,755.27 1059,751.03 1064.08,746.57 1069.17,741.87 1074.25,736.92 1079.33,731.71 1084.42,726.23 1087.47,722.8 1087.97,722.23 1088.48,721.65 1088.99,721.07 1089.5,720.51 1094.58,715.33 1099.67,710.23 1104.75,705.48 1109.83,700.94 1114.92,696.58 1120,692.39 1125.08,688.32 1130.17,684.35 1135.25,680.49 1140.33,676.72 1145.42,673.03 1150.5,669.41 1155.58,665.84 1160.67,662.3 1165.75,658.79 1170.83,655.3 1175.92,651.81 1181,648.31" fill="none" stroke="#215fb2" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.3" stroke-dasharray="none"/>
+<polyline points="693,836 693.51,836 694.02,836 695.54,836 698.08,836 700.63,836 703.17,835.99 704.69,835.98 705.71,835.98 708.25,835.97 710.79,835.95 713.33,835.92 715.88,835.89 718.42,835.85 720.96,835.8 723.5,835.75 725.03,835.71 726.04,835.68 728.58,835.61 731.13,835.52 733.67,835.43 736.21,835.32 738.75,835.2 741.29,835.07 743.83,834.93 746.38,834.77 748.92,834.6 751.46,834.42 754,834.22 756.03,834.05 756.54,834.01 757.05,833.97 757.56,833.92 758.07,833.88 759.08,833.79 761.63,833.55 764.17,833.29 766.71,833.02 769.25,832.74 771.79,832.44 774.33,832.13 779.42,831.46 784.5,830.73 789.58,829.94 794.67,829.09 799.75,828.19 804.83,827.22 809.92,826.2 815,825.13 820.08,824.01 825.17,822.83 830.25,821.61 835.33,820.35 840.42,819.04 845.5,817.69 850.58,816.31 855.67,814.9 860.75,813.46 865.83,811.99 870.92,810.5 876,808.99 881.08,807.47 886.17,805.94 891.25,804.4 896.33,802.86 901.42,801.33 906.5,799.79 911.58,798.27 916.67,796.76 921.75,795.27 926.83,793.8 931.92,792.35 937,790.93 942.08,789.54 947.17,788.19 952.25,786.87 957.33,785.6 962.42,784.37 967.5,783.19 972.58,782.05 977.67,780.97 982.75,779.94 987.83,778.96 992.92,778.04 998,777.18 1003.08,776.38 1008.17,775.64 1013.25,774.96 1018.33,774.34 1023.42,773.77 1028.5,773.27 1033.58,772.82 1038.67,772.43 1043.75,772.1 1048.83,771.81 1053.92,771.58 1059,771.39 1064.08,771.24 1069.17,771.13 1074.25,771.05 1079.33,771 1084.42,770.97 1087.47,770.97 1087.97,770.97 1088.48,770.96 1088.99,770.96 1089.5,770.96 1094.58,770.96 1099.67,770.96 1104.75,770.96 1109.83,770.96 1114.92,770.96 1120,770.96 1125.08,770.96 1130.17,770.96 1135.25,770.96 1140.33,770.96 1145.42,770.96 1150.5,770.96 1155.58,770.96 1160.67,770.96 1165.75,770.96 1170.83,770.96 1175.92,770.96 1181,770.96" fill="none" stroke="#bb4d12" stroke-linejoin="round" stroke-linecap="round" stroke-width="3" stroke-dasharray="8 5"/>
+<circle cx="1088.48" cy="721.65" r="5" fill="#215fb2" stroke="white" stroke-width="1.5"/>
+<text x="1079.48" y="711.65" font-size="16" font-weight="600" fill="#215fb2" text-anchor="end">再次接触  191 mm</text>
+<text x="922.77" y="665" font-size="15" font-weight="600" fill="#b73c2a" text-anchor="middle">新脚无接触</text>
+<rect x="38" y="926" width="1164" height="63" fill="#142d41" rx="8"/>
+<text x="58" y="953" font-size="17" font-weight="600" fill="#fff" text-anchor="start">两侧新脚都曾短暂受力，但承重分配峰值低于 4%。再次接触时，分配份额已在一拍内跳到接近 100%。</text>
+<text x="58" y="976" font-size="15" font-weight="400" fill="#d6e4ee" text-anchor="start">橙色底纹表示 Stage0 未检测到新脚接触。侧向位移以初触时为零，向新脚为正。实测份额使用滤波后的新脚垂直力除以两脚总垂直力。</text>
+</g></svg>

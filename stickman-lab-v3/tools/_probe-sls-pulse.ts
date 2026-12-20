@@ -8,6 +8,7 @@ const SECONDS = Number(ARGS[1] ?? 20);
 const IMPULSE = Number(ARGS[2] ?? 12);
 const AT = Number(ARGS[3] ?? 8);
 const AXIS = (ARGS[4] ?? 'z') === 'x' ? 'x' : 'z';
+const START = Number(ARGS[5] ?? 0.8);
 
 const w = new World();
 const ctl = new ControlModule(w, { postureTone: 8 });
@@ -23,7 +24,7 @@ let started = false;
 let pushed = false;
 const n = Math.round(SECONDS / w.dt);
 for (let s = 0; s < n; s++) {
-  if (!started && w.clock >= 0.8) { started = ctl.startSingleLeg(SIDE); console.log('START', started, 'side', SIDE, 'impulse', IMPULSE, AXIS, 'at', AT); }
+  if (!started && w.clock >= START) { started = ctl.startSingleLeg(SIDE); console.log('START', started, 'side', SIDE, 'impulse', IMPULSE, AXIS, 'at', AT); }
   if (!pushed && w.clock >= AT) {
     const idx = w.body.indexByKey.get('torso');
     if (idx !== undefined) {
@@ -42,6 +43,6 @@ for (let s = 0; s < n; s++) {
     const f = posOf('foot_' + SIDE);
     const fl = posOf('foot_l'), fr = posOf('foot_r');
     const sm = (ctl.sensors as any).com ?? [0, 0, 0];
-    console.log(`t=${w.clock.toFixed(2)} ph=${st.phase ?? '-'} sup=${st.support ?? '-'} res=${st.result ?? '-'} com=${c[0]!.toFixed(3)},${c[2]!.toFixed(3)} comV=${Number(sm[3] ?? 0).toFixed(2)},${Number(sm[5] ?? 0).toFixed(2)} fzL/R=${fz('l')}/${fz('r')} hipL0/R0=${ang('hip_l', 0)}/${ang('hip_r', 0)} torsoRoll=${rollOf('spine4').toFixed(1)} footL=${fl.x.toFixed(2)},${fl.y.toFixed(2)},${fl.z.toFixed(2)} footR=${fr.x.toFixed(2)},${fr.y.toFixed(2)},${fr.z.toFixed(2)} post=${post}`);
+    console.log(`t=${w.clock.toFixed(2)} ph=${st.phase ?? '-'} sup=${st.support ?? '-'} res=${st.result ?? '-'} com=${c[0]!.toFixed(3)},${c[2]!.toFixed(3)} comV=${Number(sm[3] ?? 0).toFixed(2)},${Number(sm[5] ?? 0).toFixed(2)} fzL/R=${fz('l')}/${fz('r')} hipL0/R0=${ang('hip_l', 0)}/${ang('hip_r', 0)} torsoRoll=${rollOf('spine4').toFixed(1)} footL=${fl.x.toFixed(2)},${fl.y.toFixed(2)},${fl.z.toFixed(2)} footR=${fr.x.toFixed(2)},${fr.y.toFixed(2)},${fr.z.toFixed(2)} share=${st.swingSupportShare ?? '-'} swLoad=${st.swingLoad ?? '-'} landErr=${st.landingError ?? '-'} swC=${st.swingContact ? 1 : 0} ub=${st.upperBody ? `${Number(st.upperBody.relative[0]).toFixed(3)}/${Number(st.upperBody.target.x).toFixed(3)}` : '-'} post=${post}`);
   }
 }
