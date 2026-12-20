@@ -7,6 +7,7 @@ export interface SingleLegPostureTarget {
   stanceKneeFlexRad: number;
   pelvisRollLimitRad: number;
   trunkRollLimitRad: number;
+  trunkPitchTargetRad: number;
   swingFootTargetX: number;
   swingFootTargetZ: number;
   midlineZ: number;
@@ -49,6 +50,7 @@ export function computeSingleLegPostureTarget(input: {
   restSwingZ?: number;
   swingTargetX?: number;
   swingTargetZ?: number;
+  trunkPitchTargetRad?: number;
   stanceHipAxis0Rad?: number;
   stanceKneeFlexRad?: number;
   restFootY?: number;
@@ -63,6 +65,7 @@ export function computeSingleLegPostureTarget(input: {
     stanceKneeFlexRad: input.stanceKneeFlexRad ?? 12 * Math.PI / 180,
     pelvisRollLimitRad: 3 * Math.PI / 180,
     trunkRollLimitRad: 6 * Math.PI / 180,
+    trunkPitchTargetRad: input.trunkPitchTargetRad ?? 0,
     // 落点由双支撑原脚位定义；抬起保持期可指定前伸/靠拢的展示目标，中线仍用原双脚位置。
     swingFootTargetX: input.swingTargetX ?? input.restSwingX ?? 0,
     swingFootTargetZ: input.swingTargetZ ?? swingZ,
@@ -130,7 +133,7 @@ export function assessSingleLegPosture(input: {
   if (Math.abs(input.swingYawError ?? 0) > 6 * Math.PI / 180) issues.push('swing-yaw');
   if (Math.abs(input.pelvisRollRad ?? 0) > t.pelvisRollLimitRad) issues.push('pelvis-roll');
   if (Math.abs(input.pelvisPitchRad ?? 0) > t.pelvisRollLimitRad) issues.push('pelvis-pitch');
-  if (Math.abs(input.trunkPitchRad ?? 0) > t.trunkRollLimitRad) issues.push('trunk-pitch');
+  if (Math.abs((input.trunkPitchRad ?? 0) - t.trunkPitchTargetRad) > t.spineHalfBandRad) issues.push('trunk-pitch');
   if (hipDriftM > t.hipDriftLimit) issues.push('hip-drift');
   if ((input.landingReachError ?? 0) > 0.006) issues.push('landing-out-of-reach');
   if (Math.abs(stanceHipError) > t.stanceHipHalfBandRad) issues.push('stance-hip-off-target');

@@ -1,6 +1,6 @@
 import type { Stage0FootState, Stage0State } from '../servo/pipelineTypes';
 import type { World } from '../world';
-import { clamp, cross, dot, type LandingFoot, type LegIndices, type V3 } from './singleLegFootPath';
+import { clamp, cross, dot, mix, type LandingFoot, type LegIndices, type V3 } from './singleLegFootPath';
 
 interface SupportRequest {
   stance: Stage0FootState;
@@ -19,6 +19,8 @@ interface SupportRequest {
   swingLimit: number;
   singleBlend: number;
   returnU: number;
+  balanceTarget?: { x: number; z: number };
+  doubleBlend: number;
 }
 
 export interface SingleLegSupport {
@@ -51,7 +53,7 @@ export function solveSingleLegSupport(
   const weight = w.sk.massTotal * 9.81;
   ff.fill(0);
   w.body.gravityComp(ff, -9.81);
-  const cpX = st.comX + 1.6 * (hip[0] - hipRef.x) + 0.72 * (st.comVX - hipRef.vx);
+  const singleX = st.comX + 1.6 * (hip[0] - hipRef.x) + 0.72 * (st.comVX - hipRef.vx);
   // During weight transfer track the moving pelvis reference. Once the swing
   // foot is up, give COM position more weight so a moving pelvis alone cannot
   // keep asking for pressure on the edge of the stance foot.
@@ -59,11 +61,21 @@ export function solveSingleLegSupport(
     + 0.8 * (st.comVZ - (req.returnU > 0 ? 0.72 : 0.85) * hipRef.vz);
   const stanceZ = st.comZ + 2 * (st.comZ - stanceRef.z)
     + 1.5 * (hip[2] - hipRef.z) + 0.5 * st.comVZ;
-  const cpZ = transferZ + (stanceZ - transferZ) * req.singleBlend;
+  const singleZ = mix(transferZ, stanceZ, req.singleBlend);
+  const { balanceTarget, doubleBlend } = req;
+  const cpX = balanceTarget ? mix(singleX, st.comX + 2.0 * (st.comX - balanceTarget.x) + 0.70 * st.comVX, doubleBlend)
+    : singleX;
+  const cpZ = balanceTarget ? mix(singleZ, st.comZ + 2.2 * (st.comZ - balanceTarget.z) + 0.82 * st.comVZ, doubleBlend)
+    : singleZ;
   let swingShare = 0;
   if (req.swingAllowed && swing.contact) {
     const width = swingRef.z - stanceRef.z;
-    if (Math.abs(width) > 1e-5) swingShare = clamp((cpZ - stanceRef.z) / width, 0, 1);
+    if (balanceTarget) {
+      const length = swingRef.x - stanceRef.x;
+      // 错步时两脚同时有纵向与横向距离，按压力中心在连线上的投影分配垂直载荷。
+      const span2 = Math.max(1e-5, length * length + width * width);
+      swingShare = clamp(((cpX - stanceRef.x) * length + (cpZ - stanceRef.z) * width) / span2, 0, 1);
+    } else if (Math.abs(width) > 1e-5) swingShare = clamp((cpZ - stanceRef.z) / width, 0, 1);
     swingShare = Math.min(swingShare, req.swingLimit);
     if (!stance.contact) swingShare = 1;
   }
