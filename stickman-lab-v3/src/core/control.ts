@@ -222,6 +222,13 @@ export class ControlModule {
 
   stopSingleLeg(): void {
     if (!this.singleLegOn && this.lowerCommand !== this.singleLegCommand) return;
+    // 保持阶段收到显式退出请求时，先完成反向移重与摆脚回原位，再交回站立。
+    if (this.singleLegCommand.requestExit()) return;
+    this.cancelSingleLeg();
+  }
+
+  cancelSingleLeg(): void {
+    if (!this.singleLegOn && this.lowerCommand !== this.singleLegCommand) return;
     this.singleLegOn = false;
     this.singleLegCommand.stop();
     this.singleLegCommand.reset();
@@ -235,7 +242,7 @@ export class ControlModule {
 
   startWalk(stanceSide: 'l' | 'r' = 'r', cycle = false): boolean {
     if (baseState() !== 'stand') return false;
-    if (this.singleLegOn) this.stopSingleLeg();
+    if (this.singleLegOn) this.cancelSingleLeg();
     this.actions.abort();
     this.actions.idleEnabled = false;
     resetStandRighting(this.world);

@@ -511,7 +511,7 @@ async function boot(): Promise<void> {
   async function act(name: string, btn: HTMLButtonElement): Promise<void> {
     if (name !== 'squatdown') squatRt = null;
     if (name !== 'court' && name !== 'writerdbg') court = null;
-    if (name !== 'slsR' && name !== 'slsL' && control.singleLegActive) control.stopSingleLeg();
+    if (name !== 'slsR' && name !== 'slsL' && control.singleLegActive) control.cancelSingleLeg();
     if (name !== 'walk' && name !== 'walkcycle' && control.walkActive) control.stopWalk();
     switch (name) {
       case 'bow':

@@ -13,7 +13,7 @@ import { addWorldMoment, solveSingleLegSupport } from './singleLegSupport';
 import { SingleLegUpperBody, type UpperBodyBalance } from './singleLegUpperBody';
 
 type Phase = 'idle' | 'prepare' | 'shift' | 'lift' | 'single' | 'land' | 'settle' | 'hold' | 'return' | 'done';
-type Result = 'held-step' | 'no-entry-support' | 'no-weight-transfer' | 'illegal-posture' | 'lost-support'
+type Result = 'held-step' | 'standing' | 'no-entry-support' | 'no-weight-transfer' | 'illegal-posture' | 'lost-support'
   | 'no-touchdown' | 'unstable-landing' | 'recovered-step';
 
 export interface SingleLegState {
@@ -61,6 +61,10 @@ const CONTACT_LOSS_DEBOUNCE = 0.10;
 const SETTLE_TIME = 0.90;
 const FRONT_SHARE = 0.46;
 const RETURN = 2.35;
+const HANDOFF_WEIGHT = 1.20;
+const HANDOFF_FOOT = 1.00;
+const HANDOFF_SETTLE = 0.35;
+const HANDOFF_CLEARANCE = 0.030;
 const CLEARANCE = 0.045;
 const SWING_REACH_X = 0.16;
 const SWING_INSET = 0.27;
@@ -124,6 +128,8 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
   private frontPreload = 0.002;
   private frontShareCmd = PROBE_SHARE;
   private retriedShift = false;
+  private handoff = false;
+  private handoffReturning = false;
   private planted: PlantedStep | null = null;
   private last: SingleLegState | null = null;
   private readonly armOverrides = new Set<number>();
@@ -155,6 +161,8 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     this.frontPreload = 0.002;
     this.frontShareCmd = PROBE_SHARE;
     this.retriedShift = false;
+    this.handoff = false;
+    this.handoffReturning = false;
     this.emergencyLand = false;
     this.landingStart = this.landingTarget = null;
     this.planted = null;
@@ -174,6 +182,16 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
       return;
     }
     this.reset();
+  }
+
+  /** 显式退出请求：保持阶段先反向移重，再把前脚送回原脚位，最后交回站立。 */
+  requestExit(): boolean {
+    if (this.phase === 'return' && this.handoff) return true;
+    if (this.phase !== 'hold') return false;
+    this.handoff = true;
+    this.handoffReturning = true;
+    this.setPhase('return');
+    return true;
   }
 
   state(): SingleLegState | null { return this.last; }
@@ -248,8 +266,16 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
       return { ...s2, ff: this.ff, tauGravity: this.unusedGravity, support: 'both', mode: 'singleLegV2' };
     }
     const time = this.elapsed += dt;
+    const handoff = this.handoff && this.phase === 'return';
+    const handoffFootEnd = HANDOFF_WEIGHT + HANDOFF_FOOT;
+    const handoffWeightPhase = handoff && this.phaseT < HANDOFF_WEIGHT;
+    const handoffFootPhase = handoff && this.phaseT >= HANDOFF_WEIGHT;
+    const handoffFootU = handoff ? smooth(clamp((this.phaseT - HANDOFF_WEIGHT) / HANDOFF_FOOT, 0, 1)) : 0;
+    const handoffPlantedFade = handoffFootPhase
+      ? 1 - smooth(clamp((this.phaseT - HANDOFF_WEIGHT) / 0.18, 0, 1)) : 1;
+    const handoffTotal = HANDOFF_WEIGHT + HANDOFF_FOOT;
     const elapsedShift = this.phase === 'shift' ? this.phaseT : this.phase === 'prepare' ? 0 : SHIFT;
-    const returnU = this.phase === 'return' ? smooth(this.phaseT / RETURN) : 0;
+    const returnU = this.phase === 'return' && !handoff ? smooth(this.phaseT / RETURN) : 0;
     const shiftU = smooth(elapsedShift / SHIFT) * (1 - returnU);
     const raisedU = this.phase === 'prepare' || this.phase === 'shift' || this.phase === 'return' ? 0
       : this.phase === 'lift' ? smooth(this.phaseT / LIFT) : 1;
@@ -257,11 +283,13 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     const landU = this.phase === 'land' ? smooth(this.phaseT / landDur)
       : this.phase === 'settle' || this.phase === 'hold' || this.phase === 'return' ? 1 : 0;
     const liftU = raisedU * (1 - landU);
-    const stepPose = this.phase === 'lift' ? smooth(this.phaseT / LIFT)
-      : this.phase === 'single' || this.phase === 'land' || this.phase === 'settle' || this.phase === 'hold' ? 1 : 0;
+    const stepPose = this.handoffReturning
+      ? (this.phase === 'return' ? 1 - smooth(this.phaseT / handoffTotal) : 0)
+      : this.phase === 'lift' ? smooth(this.phaseT / LIFT)
+        : this.phase === 'single' || this.phase === 'land' || this.phase === 'settle' || this.phase === 'hold' ? 1 : 0;
     const pitchTarget = mix(-3 * DEG, -FORWARD_PITCH, stepPose);
     const { stanceFoot, swingFoot, stanceLeg, swingLeg } = plan;
-    const lean = mix(0.012, 0.039, this.phase === 'lift' ? smooth(this.phaseT / 1.1) : liftU);
+    const lean = handoff ? 0.039 : mix(0.012, 0.039, this.phase === 'lift' ? smooth(this.phaseT / 1.1) : liftU);
     const lowering = this.phase === 'land' || this.phase === 'settle';
     const landTarget = this.landingTarget ?? swingFoot;
     const landingError = Math.hypot(wf.footX - landTarget.x, wf.footZ - landTarget.z);
@@ -289,7 +317,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     const planted = this.planted;
     let frontAligned = true;
     let frontAnchorError = 0;
-    if (planted) {
+    if (planted && !handoff) {
       const frontNow = wf.contact;
       const alignTol = this.emergencyLand ? 0.045 : 0.020;
       if (frontNow) {
@@ -343,12 +371,23 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
       const tau = frontConfirmed ? 0.10 : 0.06;
       this.singleExit += (exitTarget - this.singleExit) * (1 - Math.exp(-dt / tau));
       if (frontConfirmed) this.transferT = Math.min(SETTLE_TIME, this.transferT + dt);
-    } else {
+    } else if (!planted) {
       this.singleExit = 0;
     }
-    const authority = this.singleExit;
-    const loadCap = planted && wf.contact ? smooth(this.loadInT / LOAD_IN_TIME) : 0;
-    const transferU = planted ? smooth(this.transferT / SETTLE_TIME) : 0;
+    let authority = this.singleExit;
+    let loadCap = planted && wf.contact ? smooth(this.loadInT / LOAD_IN_TIME) : 0;
+    let transferU = planted ? smooth(this.transferT / SETTLE_TIME) : 0;
+    if (handoff) {
+      if (handoffWeightPhase) {
+        transferU = 1 - smooth(this.phaseT / HANDOFF_WEIGHT);
+        authority = 1;
+        loadCap = 1;
+      } else {
+        transferU = 0;
+        authority = 0;
+        loadCap = 0;
+      }
+    }
     const weightCenter = planted ? {
       x: mix(planted.rear.x, planted.front.x, FRONT_SHARE),
       z: mix(planted.rear.z, planted.front.z, FRONT_SHARE),
@@ -373,8 +412,9 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
 
     // 控制目标先于支撑求解。反馈微调的是关节，不改变锁定的落点。
     const entryBlend = smooth(time / ENTRY_BLEND);
-    const footFeedback = (lowering ? 1.25 : 0.75) * smooth((elapsedShift - SHIFT) / 0.5 + (raisedU > 0 ? 1 : 0))
-      * (1 - smooth(returnU / 0.1));
+    const footFeedback = handoff ? 1.25
+      : (lowering ? 1.25 : 0.75) * smooth((elapsedShift - SHIFT) / 0.5 + (raisedU > 0 ? 1 : 0))
+        * (1 - smooth(returnU / 0.1));
     // 先抬脚获得净空，再前伸。下降阶段锁定实测悬停点的两个水平坐标。
     const reachU = this.phase === 'lift' ? smooth((this.phaseT / LIFT - 0.18) / 0.82)
       : this.phase === 'prepare' || this.phase === 'shift' || this.phase === 'return' ? 0 : 1;
@@ -392,6 +432,17 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
       reachY = (planted?.front.y ?? landTarget.y) - (planted ? this.frontPreload : CONTACT_PRELOAD);
       // 失联时从实测脚位继续下放，尽快重新接地；不允许悬在空中等待。
       if (planted && !wf.contact) reachY = Math.min(reachY, wf.footY - 0.008);
+    }
+    if (handoff && planted) {
+      if (handoffFootPhase) {
+        targetSwingX = mix(planted.front.x, swingFoot.x, handoffFootU);
+        targetSwingZ = mix(planted.front.z, swingFoot.z, handoffFootU);
+        reachY = swingFoot.y + HANDOFF_CLEARANCE * Math.sin(Math.PI * handoffFootU);
+      } else {
+        targetSwingX = planted.front.x;
+        targetSwingZ = planted.front.z;
+        reachY = planted.front.y - this.frontPreload;
+      }
     }
     const swingSolution = plan.path.solve(hip, pq, reachY,
       (targetSwingX - swingFoot.x) + clamp(footFeedback * (targetSwingX - wf.footX), -0.015, 0.015),
@@ -423,18 +474,22 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     });
 
     // 一经接重就保留实测脚位，瞬时离地时撤销该脚分力并恢复尚需的单脚修正。
-    const swingAllowed = this.phase === 'prepare' || this.phase === 'shift' || this.phase === 'return' || !!planted
-      || (this.phase === 'lift' && liftU < 0.13);
-    const singleBlend = this.phase === 'single' || lowering || planted ? 1 - authority : 0;
+    const handoffDouble = handoffWeightPhase;
+    const swingAllowed = handoff ? handoffDouble
+      : this.phase === 'prepare' || this.phase === 'shift' || this.phase === 'return' || !!planted
+        || (this.phase === 'lift' && liftU < 0.13);
+    const singleBlend = handoff ? (handoffDouble ? 0 : 1)
+      : this.phase === 'single' || lowering || planted ? 1 - authority : 0;
     const support = solveSingleLegSupport(w, st, {
       stance: sf, swing: wf, stanceRef: planted?.rear ?? stanceFoot, swingRef: planted?.front ?? landTarget,
       stanceJoints: stanceLeg, swingJoints: swingLeg,
       hipRef, hip, hipAngle: pelvisAngles, hipOmega: [omega.x, omega.y, omega.z],
-      blend: entryBlend, swingAllowed, singleBlend, swingLimit: planted ? loadCap : 1,
-      swingProbeShare: planted && wf.contact ? PROBE_SHARE : 0, returnU,
-      balanceTarget, doubleBlend: authority,
+      blend: entryBlend, swingAllowed, singleBlend,
+      swingLimit: handoff ? (handoffDouble ? 1 : 0) : planted ? loadCap : 1,
+      swingProbeShare: handoff ? 0 : planted && wf.contact ? PROBE_SHARE : 0, returnU,
+      balanceTarget, doubleBlend: handoff ? (handoffDouble ? 1 : 0) : authority,
     }, this.ff);
-    if (planted) this.frontShareCmd = support.swingShare;
+    if (planted && !handoff) this.frontShareCmd = support.swingShare;
 
     // Stage2 把姿态、世界系上身回正和 Stage1 力矩合成现有执行器的 qRef/PD/前馈。
     const s2 = buildStandStage2(w, plan.q, time, dt, false, ENTRY_BLEND);
@@ -468,16 +523,19 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
         s2.kp[a[2]] = Math.max(s2.kp[a[2]]!, ikWeight * 38);
         s2.kd[a[2]] = Math.max(s2.kd[a[2]]!, ikWeight * 0.55);
       }
-      if (planted && wf.contact) {
+      const plantedIKWeight = planted
+        ? (handoff ? (handoffWeightPhase ? 1 : handoffPlantedFade)
+          : wf.contact ? smooth(planted.time / 0.9) * smooth(Math.min(1, this.singleExit / 0.6)) : 0)
+        : 0;
+      if (planted && plantedIKWeight > 0) {
         const path = isSwing ? planted.frontPath : planted.rearPath;
         const foot = isSwing ? planted.front : planted.rear;
         // 前脚用载荷闭环预压，后脚保持 2 mm 基准，避免 IK 接管抬高脚掌造成卸载。
         const goal = path.solve(hipGoal, qFromRotVec(hipRef.roll, plan.pelvisYaw, 0),
           foot.y - (isSwing ? this.frontPreload : CONTACT_PRELOAD));
-        const u = smooth(planted.time / 0.9) * smooth(Math.min(1, this.singleExit / 0.6));
         leg.forEach((axes, j) => axes.forEach((di, axis) => {
           const d = b.dofs[di]!;
-          s2.qRef[di] = mix(s2.qRef[di]!, clamp(goal.angles[j]![axis]!, d.min, d.max), u);
+          s2.qRef[di] = mix(s2.qRef[di]!, clamp(goal.angles[j]![axis]!, d.min, d.max), plantedIKWeight);
         }));
       }
     }
@@ -574,12 +632,21 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
       this.goodT = steady ? this.goodT + dt : 0;
       if (this.goodT >= 0.30) {
         this.result ??= this.frontLost || this.emergencyLand ? 'recovered-step' : 'held-step';
+        if (this.handoffReturning) {
+          this.handoffReturning = false;
+          return this.finish('standing');
+        }
         this.setPhase('hold');
       } else if (!planted && this.phaseT >= 1.8) {
         return this.finish('no-touchdown');
       } else if (this.phaseT >= 4.5) {
         return this.finish('unstable-landing');
       }
+    } else if (this.phase === 'return' && this.handoff) {
+      if (this.phaseT >= handoffFootEnd && wf.contact && sf.contact) {
+        return this.finish('standing');
+      }
+      if (this.phaseT >= handoffFootEnd + 1.0) return this.finish('no-touchdown');
     } else if (this.phase === 'return') {
       this.goodT = this.phaseT >= RETURN && recovered ? this.goodT + dt : 0;
       if (this.goodT >= 0.35) {
