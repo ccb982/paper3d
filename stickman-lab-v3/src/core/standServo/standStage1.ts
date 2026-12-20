@@ -46,7 +46,13 @@ const footRange = (
  * and converts each desired foot wrench to leg joint torques. No writer here;
  * the single FinalPD/Executor output consumes these torques as feedforward.
  */
-export function solveStandStage1(w: World, st: Stage0State, _dt: number): StandStage1Output {
+export interface StandStage1SupportTarget {
+  copX?: number;
+  copZ?: number;
+  fz?: number;
+}
+
+export function solveStandStage1(w: World, st: Stage0State, _dt: number, supportTarget?: StandStage1SupportTarget): StandStage1Output {
   const n = w.body.dofs.length;
   const tau = new Float64Array(n);
   const body = w.body;
@@ -126,6 +132,9 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number): StandS
     }
   }
 
+  if (supportTarget && Number.isFinite(supportTarget.copX)) copX = clamp(supportTarget.copX!, minX + mX, maxX - mX);
+  if (supportTarget && Number.isFinite(supportTarget.copZ)) copZ = clamp(supportTarget.copZ!, minZ + mZ, maxZ - mZ);
+
   let fzL = 0;
   let fzR = 0;
   let footCopX: [number, number] = [feet[0]?.footX ?? 0, feet[1]?.footX ?? 0];
@@ -149,11 +158,11 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number): StandS
     footCopX = [lx, rx];
     footCopZ = [lz, rz];
   } else if (activeL) {
-    fzL = mg;
+    fzL = supportTarget && Number.isFinite(supportTarget.fz) ? clamp(supportTarget.fz!, 0.4 * mg, 1.6 * mg) : mg;
     footCopX = [clamp(copX, rL.minX + mX, rL.maxX - mX), feet[1]?.footX ?? 0];
     footCopZ = [clamp(copZ, rL.minZ + mZ, rL.maxZ - mZ), feet[1]?.footZ ?? 0];
   } else {
-    fzR = mg;
+    fzR = supportTarget && Number.isFinite(supportTarget.fz) ? clamp(supportTarget.fz!, 0.4 * mg, 1.6 * mg) : mg;
     footCopX = [feet[0]?.footX ?? 0, clamp(copX, rR.minX + mX, rR.maxX - mX)];
     footCopZ = [feet[0]?.footZ ?? 0, clamp(copZ, rR.minZ + mZ, rR.maxZ - mZ)];
   }

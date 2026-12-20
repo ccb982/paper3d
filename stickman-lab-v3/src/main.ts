@@ -1157,11 +1157,26 @@ ${jointDump().join('\n')}`;
 ` +
       `FPS ${fpsShown}\n` +
       (() => {
-        if (!control.singleLegActive) return '';
         const sls = (globalThis as unknown as { __SQC_SLS_STATE?: Record<string, unknown> }).__SQC_SLS_STATE;
-        if (!sls) return '';
+        if (!sls || (!control.singleLegActive && (sls.phase !== 'done' || control.walkActive || control.actions.status.active))) return '';
         const n = (k: string, d = 0): number => { const v = Number(sls[k]); return Number.isFinite(v) ? v : d; };
-        return `单腿v2: 相位=${String(sls.phase ?? '-')} 支撑=${String(sls.support ?? '-')} 摆腿=${String(sls.stanceSide === 'l' ? 'r' : sls.stanceSide === 'r' ? 'l' : '-')} 接触=${n('swingContact') ? '是' : '否'} 脚高=${n('swingY').toFixed(3)}m 前馈 hip=${n('hipFF').toFixed(1)} spine=${n('spineFF').toFixed(1)}\n`;
+        if (sls.phase === 'done') {
+          const outcomes: Record<string, string> = {
+            standing: '已落回原脚位并恢复双支撑',
+            'no-entry-support': '起姿缺少稳定双支撑',
+            'no-weight-transfer': '未完成移重',
+            'illegal-posture': '单支撑姿态未通过',
+            'lost-support': '支撑脚失去接触',
+            'no-touchdown': '原脚位未稳定接地',
+            'unstable-landing': '双支撑未稳定',
+          };
+          return `单腿站立 · ${outcomes[String(sls.result)] ?? '已结束'}\n`;
+        }
+        const phases: Record<string, string> = {
+          prepare: '准备', shift: '移重', lift: '抬脚', single: '单支撑', land: '落脚', settle: '确认承重', return: '回中',
+        };
+        const posture = sls.phase === 'single' ? (sls.legal ? ' · 姿态合格' : ' · 姿态越界') : '';
+        return `单腿站立 · ${phases[String(sls.phase)] ?? '-'}${posture} · 脚位偏差 ${(1000 * n('horizontalError')).toFixed(1)} mm · 脚掌倾角 ${(n('swingTilt') * 180 / Math.PI).toFixed(1)}° · 髋位移 ${(1000 * n('hipDrift')).toFixed(1)} mm · 落脚承重 ${(100 * n('swingLoad')).toFixed(0)}%\n`;
       })() +
       (() => {
         if (!control.walkActive) return '';

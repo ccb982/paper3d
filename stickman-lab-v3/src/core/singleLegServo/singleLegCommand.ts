@@ -135,6 +135,7 @@ export class SingleLegServoCommand implements LowerBodyCommand {
   private prevTrunkActiveCtl = 0;
   private trunkUprightQ = 0;
   private hipReducedTau = 0;
+  private comY0: number | null = null;
 
   constructor(private readonly n: number, opt: Partial<SingleLegOptions> = {}) {
     this.opt = { ...DEFAULT_SINGLE_LEG_OPTIONS, ...opt };
@@ -185,6 +186,7 @@ export class SingleLegServoCommand implements LowerBodyCommand {
     this.prevTrunkActiveCtl = 0;
     this.trunkUprightQ = 0;
     this.hipReducedTau = 0;
+    this.comY0 = null;
   }
 
   stop(): void {
@@ -226,6 +228,7 @@ export class SingleLegServoCommand implements LowerBodyCommand {
     this.prevTrunkActiveCtl = 0;
     this.trunkUprightQ = 0;
     this.hipReducedTau = 0;
+    this.comY0 = null;
   }
 
   get isActive(): boolean {
@@ -278,6 +281,7 @@ export class SingleLegServoCommand implements LowerBodyCommand {
     if (this.restFootZ === null && stanceFoot) {
       this.restFootZ = stanceFoot.footZ;
       this.comZ0 = st0?.comZ ?? 0;
+      this.comY0 = st0?.comY ?? null;
       const hipDof = body.dofByName(`hip_${stance}`, 0);
       const hipZ = hipDof >= 0 ? (body.dofs[hipDof]!.anchorWorld[2] ?? 0) : 0;
       this.targetAbd = Math.max(1, w.sk.massTotal * 9.81) * Math.abs(this.restFootZ - hipZ);
@@ -413,11 +417,36 @@ export class SingleLegServoCommand implements LowerBodyCommand {
     this.qRef.set(s2.qRef);
     this.kp.set(s2.kp);
     this.kd.set(s2.kd);
+    if (num('SQC_SLS_POSTURE_PD', 1) !== 0 && num('SQC_SLS_HIP_REDUCED', 1) !== 0) {
+      const pNow = computeSingleLegPostureTarget({ stance, restFootZ: this.restFootZ ?? stanceFoot?.footZ ?? 0 });
+      const kIdx = body.dofByName(`knee_${stance}`, 2);
+      if (kIdx >= 0) {
+        this.qRef[kIdx] = -pNow.stanceKneeFlexRad;
+        this.kp[kIdx] = Math.max(this.kp[kIdx] ?? 0, Math.abs(num('SQC_SLS_POSTURE_KNEE_KP', 300)));
+        this.kd[kIdx] = Math.max(this.kd[kIdx] ?? 0, Math.abs(num('SQC_SLS_POSTURE_KNEE_KD', 20)));
+      }
+      for (const sn of ['spine1', 'spine2', 'spine3'] as const) {
+        const si = body.dofByName(sn, 0);
+        if (si >= 0) {
+          this.qRef[si] = 0;
+          this.kp[si] = Math.max(this.kp[si] ?? 0, Math.abs(num('SQC_SLS_POSTURE_SPINE_KP', 200)));
+          this.kd[si] = Math.max(this.kd[si] ?? 0, Math.abs(num('SQC_SLS_POSTURE_SPINE_KD', 20)));
+        }
+      }
+    }
     this.ff.fill(0);
     this.tauGravity.fill(0);
 
     let support: LowerBodyOutput['support'] = 'none';
     let copRef: LowerBodyOutput['copRef'];
+    const templateSupport = st0 ? solveSingleLegTemplate({
+      w,
+      st0,
+      stance,
+      restFootZ: this.restFootZ ?? stanceFoot?.footZ ?? 0,
+      trunkRoll,
+      trunkRollRate: this.trunkRollRate,
+    }) : null;
     if (st0) {
       const swingReleased = (this.phase === 'lift' && this.liftU > 0.05)
         || this.phase === 'single'
@@ -435,7 +464,26 @@ export class SingleLegServoCommand implements LowerBodyCommand {
         const biasU = this.phase === 'shift' ? smooth(this.phaseT / Math.max(1e-3, this.opt.shiftTime)) : 1;
         s1Stage0 = { ...s1Stage0, comZ: st0.comZ + (targetShZ - st0.comZ) * biasU, comVZ: 0 };
       }
-      const s1 = solveStandStage1(w, s1Stage0, dt);
+      const templateSupportOn = templateSupport && stanceFoot && !ctx.upperOnly && num('SQC_SLS_TEMPLATE_SUPPORT', 0) !== 0;
+      let supportTargetForS1: { copX?: number; copZ?: number; fz?: number } | undefined;
+      if (templateSupportOn) {
+        supportTargetForS1 = {
+          copX: stanceFoot!.footX,
+          copZ: templateSupport!.copClampedZ,
+          fz: templateSupport!.weight,
+        };
+      } else if (num('SQC_SLS_VERTICAL_SUPPORT', 1) !== 0 && st0 && !ctx.upperOnly) {
+        const mNow = Math.max(1, w.sk.massTotal);
+        const mgV = mNow * 9.81;
+        const targetY = this.comY0 ?? st0.comY;
+        const yErr = targetY - st0.comY;
+        const vy = st0.comVY ?? 0;
+        const kY = Math.abs(num('SQC_SLS_VERT_KP', 20));
+        const dY = Math.abs(num('SQC_SLS_VERT_KD', 6));
+        const fzDes = Math.max(0.4 * mgV, Math.min(1.6 * mgV, mgV + mNow * (kY * yErr - dY * vy)));
+        supportTargetForS1 = { fz: fzDes };
+      }
+      const s1 = solveStandStage1(w, s1Stage0, dt, supportTargetForS1);
       this.ff.set(s1.tau);
       support = s1.support;
       copRef = { x: s1.copX, z: s1.copZ };
@@ -678,6 +726,8 @@ export class SingleLegServoCommand implements LowerBodyCommand {
       this.prevTrunkActiveCtl = 0;
       this.trunkUprightQ = 0;
       this.hipReducedTau = 0;
+      this.comY0 = null;
+    this.comY0 = null;
       this.spineFF = 0;
       this.frontal = null;
     }
@@ -695,9 +745,13 @@ export class SingleLegServoCommand implements LowerBodyCommand {
       trunkRollRate: this.trunkRollRate,
     }) : null;
     const postureHipIdx = body.dofByName(`hip_${stance}`, 0);
+    const postureKneeIdx = body.dofByName(`knee_${stance}`, 2);
+    const postureSpineIdx = body.dofByName('spine1', 0);
     const postureAssessment = assessSingleLegPosture({
       target: postureTarget,
       stanceHipAxis0Rad: postureHipIdx >= 0 ? (body.dofs[postureHipIdx]?.angle ?? 0) : 0,
+      stanceKneeAxis2Rad: postureKneeIdx >= 0 ? (body.dofs[postureKneeIdx]?.angle ?? 0) : 0,
+      spineAxis0Rad: postureSpineIdx >= 0 ? (body.dofs[postureSpineIdx]?.angle ?? 0) : 0,
       trunkRollRad: trunkRoll,
       swingFootZ: swingFoot?.footZ ?? 0,
       swingFootY: swingFoot?.footY ?? 0,
@@ -718,7 +772,9 @@ export class SingleLegServoCommand implements LowerBodyCommand {
         const kdComR = Math.abs(num('SQC_SLS_HIP_REDUCED_COM_KD', 0));
         const comSignR = num('SQC_SLS_HIP_REDUCED_COM_SIGN', 1) >= 0 ? 1 : -1;
         const tauComR = st0 ? comSignR * (kComR * (targetShZNow - st0.comZ) - kdComR * st0.comVZ) : 0;
-        const tauRollR = -Math.abs(num('SQC_SLS_HIP_REDUCED_ROLL_KP', 600)) * trunkRoll
+        const pelvisRollR = st0 && Number.isFinite(st0.pelvisRoll) ? st0.pelvisRoll : trunkRoll;
+        const tauRollR = -Math.abs(num('SQC_SLS_HIP_REDUCED_PELVIS_KP', 300)) * pelvisRollR
+          - Math.abs(num('SQC_SLS_HIP_REDUCED_ROLL_KP', 300)) * trunkRoll
           - Math.abs(num('SQC_SLS_HIP_REDUCED_ROLL_KD', 80)) * this.trunkRollRate;
         const tauDes = kpR * (targetHip - hipDofR.angle) - kdR * hipDofR.vel + tauComR + tauRollR
           + num('SQC_SLS_HIP_REDUCED_BIAS', 0);
@@ -824,6 +880,7 @@ export class SingleLegServoCommand implements LowerBodyCommand {
     this.prevTrunkActiveCtl = 0;
     this.trunkUprightQ = 0;
     this.hipReducedTau = 0;
+    this.comY0 = null;
     this.activeSpineLean = 0;
     this.stanceUnstableT = 0;
     this.shiftU = 0;

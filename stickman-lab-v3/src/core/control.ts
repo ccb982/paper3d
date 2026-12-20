@@ -35,7 +35,7 @@ import { HipLateralConstraint } from './constraints/hipLateral';
 import { PredictionLayer } from './prediction/predictionLayer';
 import type { LowerBodyCommand } from './command/lowerBody';
 import { StandServoCommand } from './standServo/standCommand';
-import { SingleLegServoCommand } from './singleLegServo/singleLegCommand';
+import { SingleLegReducedCommand } from './singleLegServo/singleLegReducedCommand';
 import { WalkServoCommand } from './walkServo/walkCommand';
 import { updateStage0 } from './servo/stage0Frame';
 import { SquatDownCommand } from './command/squatDownCommand';
@@ -106,7 +106,7 @@ export class ControlModule {
   private readonly riseV2Command: RiseCommandV2;
   private readonly squatCommand: SquatCommand;
   private readonly standCommand: StandServoCommand;
-  private readonly singleLegCommand: SingleLegServoCommand;
+  private readonly singleLegCommand: SingleLegReducedCommand;
   private singleLegOn = false;
   private readonly walkCommand: WalkServoCommand;
   private walkOn = false;
@@ -150,7 +150,7 @@ export class ControlModule {
     this.constraints.add(new HipLateralConstraint());
     this.prediction = new PredictionLayer();
     this.standCommand = new StandServoCommand(world.body.dofs.length);
-    this.singleLegCommand = new SingleLegServoCommand(world.body.dofs.length);
+    this.singleLegCommand = new SingleLegReducedCommand(world.body.dofs.length);
     this.walkCommand = new WalkServoCommand(world.body.dofs.length);
     this.bounce = new BounceServo(world.body.dofs.length);
     this.lowerCommand = this.standCommand;
