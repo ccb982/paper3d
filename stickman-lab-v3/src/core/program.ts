@@ -82,6 +82,15 @@ export class ProgramRunner {
     this.play(phases);
   }
 
+  /** 中止当前动作：先执行当前相位的清理回调，再停止。 */
+  cancel(): void {
+    if (this.active) {
+      const p = this.phases[this.idx];
+      p?.onTimeout?.(this.ctx);
+    }
+    this.stop();
+  }
+
   /** 立即停止（不播放落地相位——仅在调用方另有落地保证时使用） */
   stop(): void {
     this.phases = [];

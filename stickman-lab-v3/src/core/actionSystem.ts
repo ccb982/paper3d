@@ -115,7 +115,8 @@ export class ActionSystem {
   abort(): void {
     (globalThis as { __SQC_SQUAT_DOWN?: boolean }).__SQC_SQUAT_DOWN = false;
     this.world.body.setFootMassScale(1);
-    this.runner.stop();
+    if (this.status.id === 'idle') this.runner.cancel();
+    else this.runner.stop();
     this.frames = null;
     this.script = null;
     this.playing = false;

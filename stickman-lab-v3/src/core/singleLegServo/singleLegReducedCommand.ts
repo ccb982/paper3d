@@ -101,7 +101,7 @@ const ENTRY_BLEND = 0.45;
 const RECOVERY_MARGIN = 0.010;
 
 const supportFoot = (foot: Stage0FootState, weight: number, share: number): boolean =>
-  foot.contact && foot.fz >= share * weight && foot.footTilt < 5 * DEG;
+  foot.contact && foot.fz >= share * weight && foot.footTilt < 6 * DEG;
 
 interface StancePlan {
   q: Float64Array;
@@ -178,6 +178,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
   private supportHeight = Infinity;
   private shiftAtLift = SHIFT;
   private poseT = 0;
+  private entryStableT = 0;
   private planted: PlantedStep | null = null;
   private last: SingleLegState | null = null;
   private readonly armOverrides = new Set<number>();
@@ -229,6 +230,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     this.supportHeight = Infinity;
     this.shiftAtLift = SHIFT;
     this.poseT = 0;
+    this.entryStableT = 0;
     this.emergencyLand = false;
     this.landingStart = this.landingTarget = null;
     this.planted = null;
@@ -337,10 +339,18 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     if (!st || !sf || !wf) return this.finish('no-entry-support');
 
     this.phaseT += dt;
-    if (!this.plan && supportFoot(sf, weight, 0.18) && supportFoot(wf, weight, 0.18)
-      && Math.hypot(st.comVX, st.comVY, st.comVZ) < 0.10
+    const feetMidX = (sf.footX + wf.footX) * 0.5;
+    const feetMidZ = (sf.footZ + wf.footZ) * 0.5;
+    const entryQuiet = Math.hypot(st.comVX, st.comVY, st.comVZ) < 0.06
+      && Math.hypot(st.comX - feetMidX, st.comZ - feetMidZ) < 0.018
+      && Math.abs(pelvisAngles[0]) < 2.5 * DEG && Math.abs(pelvisAngles[2]) < 3 * DEG
+      && Math.abs(chestAngles[0]) < 4 * DEG;
+    const entryGeom = supportFoot(sf, weight, 0.18) && supportFoot(wf, weight, 0.18)
       && Math.hypot(sf.footX - wf.footX, sf.footZ - wf.footZ) > 0.15
-      && sign * (sf.footZ - wf.footZ) > 0.12) {
+      && sign * (sf.footZ - wf.footZ) > 0.12;
+    if (!this.plan && entryGeom && entryQuiet) this.entryStableT += dt;
+    else if (!this.plan) this.entryStableT = 0;
+    if (!this.plan && entryGeom && entryQuiet && this.entryStableT >= 0.15) {
       const stanceFoot = captureFoot(sf, part('foot_' + side).rotation());
       const swingFoot = captureFoot(wf, part('foot_' + sideSwing).rotation());
       const stanceLeg = legIndices(w, side), swingLeg = legIndices(w, sideSwing);
@@ -353,6 +363,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
       };
       this.stepMode = 'first';
       this.poseT = 0;
+      this.entryStableT = 0;
       this.phaseT = 0;
     }
     const plan = this.plan;
@@ -364,7 +375,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
         swingClearance: 0, horizontalError: 0, hipDrift: 0, stanceLoad: sf.fz / weight, swingLoad: wf.fz / weight,
         target: null,
       });
-      if (this.phaseT >= 1.25) return this.finish('no-entry-support');
+      if (this.phaseT >= 3.0) return this.finish('no-entry-support');
       // 申请接管前仍用入场姿态，不启动移重。
       const s2 = buildStandStage2(w, null, 0, dt, false, ENTRY_BLEND);
       b.gravityComp(this.ff, -9.81);

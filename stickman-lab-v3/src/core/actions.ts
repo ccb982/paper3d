@@ -797,13 +797,14 @@ export function partPhases(name: string): Phase[] {
   }
   const dur = m.dur;
   let t = 0;
+  let ended = false;
   return [{
     name: `手动·${name}`,
     timeout: dur + 0.6,
-    enter: () => { t = 0; },
-    update: (ctx, dt) => { t += dt; m.update(ctx, t); void dt; },
-    done: () => t >= dur,
-    onTimeout: (ctx) => { m.end(ctx); },
+    enter: () => { t = 0; ended = false; },
+    update: (ctx, dt) => { t += dt; if (!ended) m.update(ctx, t); void dt; },
+    done: (ctx) => { if (t >= dur && !ended) { ended = true; m.end(ctx); } return t >= dur; },
+    onTimeout: (ctx) => { if (!ended) { ended = true; m.end(ctx); } },
   }];
 }
 
@@ -878,19 +879,19 @@ export function idlePhases(): Phase[] {
   if (Math.random() < 0.40) parts.push(weightMotion());
   if (parts.length === 0) parts.push(headMotion());          // 保底：至少动一下
   const dur = Math.max(...parts.map((m) => m.dur));
-  let t = 0;
+  let t = 0, ended = false;
   return [
     {
       name: '空闲(部位复合)',
       timeout: dur + 0.6,
-      enter: () => { t = 0; },
+      enter: () => { t = 0; ended = false; },
       update: (ctx, dt) => {
         t += dt;
-        for (const m of parts) m.update(ctx, t);
+        if (!ended) for (const m of parts) m.update(ctx, t);
         void dt;
       },
-      done: () => t >= dur,
-      onTimeout: (ctx) => { for (const m of parts) m.end(ctx); },
+      done: (ctx) => { if (t >= dur && !ended) { ended = true; for (const m of parts) m.end(ctx); } return t >= dur; },
+      onTimeout: (ctx) => { if (!ended) { ended = true; for (const m of parts) m.end(ctx); } },
     },
   ];
 }
