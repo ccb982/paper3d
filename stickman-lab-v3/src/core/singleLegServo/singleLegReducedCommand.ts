@@ -13,6 +13,7 @@ import { addWorldMoment, solveSingleLegSupport } from './singleLegSupport';
 import { SingleLegUpperBody, type UpperBodyBalance } from './singleLegUpperBody';
 import { canReleaseRear, forwardStep, initialLanes, legPhases, type LegPhases, type StepLanes, type StepPhase } from './alternatingStep';
 import { computeWalkStage2 } from './walkStage2';
+import { FastWalkEngine } from './fastWalkEngine';
 
 type Phase = StepPhase;
 export type StepMode = 'first' | 'repeat';
@@ -169,6 +170,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
   private appMode = false;
   private walkStage2: ReturnType<typeof computeWalkStage2> | null = null;
   private planted: PlantedStep | null = null;
+  private fastEngine: FastWalkEngine | null = null;
   private last: SingleLegState | null = null;
   private readonly armOverrides = new Set<number>();
 
@@ -215,6 +217,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     this.emergencyLand = false;
     this.landingStart = this.landingTarget = null;
     this.planted = null;
+    this.fastEngine = null;
     this.last = null;
     (globalThis as { __SQC_SLS_STATE?: SingleLegState | null }).__SQC_SLS_STATE = null;
   }
@@ -275,7 +278,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
 
   get pendingSide(): SingleLegSide | null { return this.pendingSupport; }
 
-  cancelPending(): void { this.pendingSupport = null; }
+  cancelPending(): void { this.pendingSupport = null; this.fastEngine?.requestStop(); }
 
   private setPhase(phase: Phase): void {
     this.phase = phase;
@@ -302,6 +305,13 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
 
   step(ctx: LowerBodyContext, walking = false): LowerBodyOutput {
     const { world: w, dt, stage0: st } = ctx;
+    if (this.walkTargetSpeed > 0 && this.appMode && this.side !== null) {
+      if (!this.fastEngine) this.fastEngine = new FastWalkEngine(w, this.side, this.walkTargetSpeed, this.stage2Enabled);
+      const r = this.fastEngine.step(ctx);
+      this.publish(r.state);
+      return r.out;
+    }
+    if (this.fastEngine) this.fastEngine = null;
     if (this.phase === 'hold' && this.pendingSupport !== null) {
       const next = this.pendingSupport;
       if (this.completedSteps > 0 && next === this.frontFootSide && this.tryStartRepeat(ctx, next)) {

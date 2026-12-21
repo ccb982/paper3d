@@ -1,0 +1,673 @@
+import type { LowerBodyContext, LowerBodyOutput } from '../command/lowerBody';
+import type { Stage0FootState } from '../servo/pipelineTypes';
+import type { World } from '../world';
+import { qFromRotVec } from '../quat';
+import { buildStandStage2 } from '../standServo/standStage2';
+import {
+  captureFoot, clamp, DEG, legIndices, mix, SingleLegFootPath, smooth, worldAngles,
+  type LandingFoot, type LegIndices, type V3,
+} from './singleLegFootPath';
+import type { SingleLegSide } from './singleLegPosture';
+import { addWorldMoment } from './singleLegSupport';
+import { SingleLegUpperBody } from './singleLegUpperBody';
+import type { SingleLegState } from './singleLegReducedCommand';
+
+const envNum = (k: string, d: number): number => {
+  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+  const v = Number(env[k]);
+  return Number.isFinite(v) ? v : d;
+};
+const G = 9.81;
+
+interface EngineOutput {
+  out: LowerBodyOutput;
+  state: SingleLegState;
+}
+
+interface ContactAnchor {
+  foot: LandingFoot;
+  path: SingleLegFootPath;
+  joints: LegIndices;
+  capturedAt: number;
+}
+
+interface ContactWrench {
+  side: SingleLegSide;
+  foot: Stage0FootState;
+  joints: LegIndices;
+  share: number;
+  cop: { x: number; z: number };
+}
+
+const other = (s: SingleLegSide): SingleLegSide => (s === 'l' ? 'r' : 'l');
+const sideSign = (s: SingleLegSide): number => (s === 'l' ? 1 : -1);
+
+/**
+ * Product fast walker. It uses the measured contact feet as anchors, a periodic
+ * alternating swing schedule, and a capture-point support wrench. It is used
+ * only by the new app request (targetSpeed > 0); the legacy walk buttons keep
+ * using the original state machine.
+ */
+export class FastWalkEngine {
+  private readonly ff: Float64Array;
+  private readonly unusedGravity: Float64Array;
+  private readonly w: World;
+  private upperRef: SingleLegUpperBody | null = null;
+  private planQ: Float64Array | null = null;
+  private pelvis0: V3 = [0, 0, 0];
+  private pelvisYaw0 = 0;
+  private pelvisQ0 = { x: 0, y: 0, z: 0, w: 1 };
+  private ready = false;
+  private t = 0;
+  private phase: SingleLegState['phase'] = 'prepare';
+  private phaseT = 0;
+  private stance: SingleLegSide;
+  private swing: SingleLegSide;
+  private initialStanceSign: number;
+  private lanes: { l: number; r: number } = { l: 0.065, r: -0.065 };
+  private midZ = 0;
+  private prepEnd = 1.2;
+  private prepActive = true;
+  private walkStartT = 0;
+  private prepZ0 = 0;
+  private prepZ1 = 0;
+  private prepV1 = 0;
+  private xHold = 0;
+  private groundY = 0;
+  private anchors: Partial<Record<SingleLegSide, ContactAnchor>> = {};
+  private mode: 'prep' | 'swing' | 'double' | 'hold' = 'prep';
+  private modeT = 0;
+  private swingStartT = 0;
+  private swingStart: V3 = [0, 0, 0];
+  private swingYaw = 0;
+  private swingTarget: { x: number; z: number } | null = null;
+  private latOrigin = 0;
+  private latSideSign = -1;
+  private completedSteps = 0;
+  private frontFootSide: SingleLegSide | null = null;
+  private stopRequested = false;
+  private swingActive = false;
+  private stepSwingStartZ = 0;
+  private T: number;
+  private D: number;
+  private S: number;
+  private lastOut: LowerBodyOutput;
+
+  constructor(w: World, stance: SingleLegSide, private readonly targetSpeed: number, _stage2 = false) {
+    this.w = w;
+    this.stance = stance;
+    this.swing = other(stance);
+    this.initialStanceSign = sideSign(stance);
+    this.T = Math.max(0.55, envNum('SQC_FAST_STEP_T', 0.915));
+    this.D = clamp(envNum('SQC_FAST_DS', 0.22), 0.05, this.T - 0.25);
+    this.S = this.T - this.D;
+    this.ff = new Float64Array(w.body.dofs.length);
+    this.unusedGravity = new Float64Array(w.body.dofs.length);
+    this.lastOut = {
+      qRef: new Float64Array(w.body.dofs.length), tauGravity: this.unusedGravity, ff: new Float64Array(w.body.dofs.length),
+      support: 'both', mode: 'singleLegV2', delegate: true,
+    };
+  }
+
+  requestStop(): void { this.stopRequested = true; }
+
+  private init(ctx: LowerBodyContext): boolean {
+    const st = ctx.stage0;
+    if (!st) return false;
+    const { world: w } = ctx;
+    const b = w.body;
+    const sf = st.feet[this.stance === 'l' ? 0 : 1];
+    const wf = st.feet[this.swing === 'l' ? 0 : 1];
+    const otherFoot = st.feet[this.swing === 'l' ? 0 : 1];
+    if (!sf || !wf || !sf.contact || !wf.contact || sf.footTilt > 8 * DEG || wf.footTilt > 8 * DEG) return false;
+    const part = (key: string) => b.bodies[b.indexByKey.get(key)!]!;
+    const pelvis = part('torso');
+    const p = pelvis.translation();
+    const pq = pelvis.rotation();
+    const ang = worldAngles(pq);
+    this.pelvisQ0 = { x: pq.x, y: pq.y, z: pq.z, w: pq.w };
+    const stanceFoot = captureFoot(sf, part('foot_' + this.stance).rotation());
+    const swingFoot = captureFoot(wf, part('foot_' + this.swing).rotation());
+    const groundY = (stanceFoot.y + swingFoot.y) * 0.5;
+    const width = clamp(envNum('SQC_FAST_WIDTH', 0.13), 0.12, 0.20);
+    // Keep the initial stance foot where it already is; only the swing foot
+    // narrows to the requested fixed step width. The whole walking corridor is
+    // offset toward that initial stance foot, with both foot polygons overlapping.
+    if (this.stance === 'r') this.lanes = { r: stanceFoot.z, l: stanceFoot.z + width };
+    else this.lanes = { l: stanceFoot.z, r: stanceFoot.z - width };
+    this.midZ = (this.lanes.l + this.lanes.r) * 0.5 + envNum('SQC_FAST_MID_OFFSET', 0.004);
+    this.groundY = groundY;
+    this.planQ = new Float64Array(b.dofs.map(d => d.angle));
+    this.pelvis0 = [p.x, p.y, p.z];
+    this.pelvisYaw0 = ang[1];
+    this.anchors = {
+      [this.stance]: {
+        foot: stanceFoot, joints: legIndices(w, this.stance),
+        path: new SingleLegFootPath(w, this.stance, legIndices(w, this.stance), stanceFoot), capturedAt: 0,
+      },
+      [this.swing]: {
+        foot: swingFoot, joints: legIndices(w, this.swing),
+        path: new SingleLegFootPath(w, this.swing, legIndices(w, this.swing), swingFoot), capturedAt: 0,
+      },
+    };
+    void otherFoot;
+    this.ready = true;
+    this.t = 0;
+    this.mode = 'prep';
+    this.modeT = 0;
+    this.phase = 'prepare';
+    this.phaseT = 0;
+    this.prepEnd = Math.max(0.25, envNum('SQC_FAST_PREP_TIME', 1.4));
+    this.prepActive = true;
+    this.walkStartT = 0;
+    this.xHold = this.pelvis0[0];
+    this.latSideSign = sideSign(this.stance);
+    this.latOrigin = -this.D;
+    const a = envNum('SQC_FAST_LAT_AMP', 0.012);
+    const wl = Math.PI / this.T;
+    const ph = wl * this.D;
+    const off = envNum('SQC_FAST_PREP_FOOT_OFFSET', 0.008);
+    this.prepZ0 = st.comZ;
+    // Move the pelvis target over the initial stance foot so the measured DCM
+    // genuinely enters that footprint before the swing starts.
+    this.prepZ1 = stanceFoot.z + this.latSideSign * off;
+    this.prepV1 = 0;
+    this.frontFootSide = null;
+    this.completedSteps = 0;
+    return true;
+  }
+
+  private latEval(time: number): number {
+    const tt = Math.max(0, time);
+    if (this.prepActive && tt <= this.prepEnd) {
+      const P = this.prepEnd;
+      const u = clamp(tt / P, 0, 1);
+      const u2 = u * u, u3 = u2 * u;
+      const h00 = 2 * u3 - 3 * u2 + 1;
+      const h10 = u3 - 2 * u2 + u;
+      const h01 = -2 * u3 + 3 * u2;
+      const h11 = u3 - u2;
+      return h00 * this.prepZ0 + h01 * this.prepZ1 + h11 * P * this.prepV1;
+    }
+    if (this.prepActive) return this.prepZ1;
+    const w = Math.PI / this.T;
+    const a = envNum('SQC_FAST_LAT_AMP', 0.012);
+    return this.midZ + this.latSideSign * a * Math.sin(w * (tt - this.latOrigin));
+  }
+
+  private latDerivatives(time: number): { z: number; vz: number; az: number } {
+    const h = 0.008;
+    const z0 = this.latEval(time);
+    const zm = this.latEval(time - h);
+    const zp = this.latEval(time + h);
+    return { z: z0, vz: (zp - zm) / (2 * h), az: (zp - 2 * z0 + zm) / (h * h) };
+  }
+
+  private vPlanAt(time: number): { v: number; a: number } {
+    if (this.prepActive) return { v: 0, a: 0 };
+    const ramp = Math.max(0.2, envNum('SQC_FAST_ACCEL_T', 2.0));
+    const t0 = time - this.walkStartT;
+    const u = clamp(t0 / ramp, 0, 1);
+    const s = smooth(u);
+    const ds = u <= 0 || u >= 1 ? 0 : 30 * u * u * (1 - u) * (1 - u);
+    return { v: this.targetSpeed * s, a: this.targetSpeed * ds / ramp };
+  }
+
+  private xTravelAt(time: number): number {
+    if (this.prepActive) return 0;
+    const ramp = Math.max(0.2, envNum('SQC_FAST_ACCEL_T', 2.0));
+    const te = Math.max(0, time - this.walkStartT);
+    const u = clamp(te / ramp, 0, 1);
+    const integ = 2.5 * u ** 4 - 3 * u ** 5 + u ** 6;
+    const base = this.targetSpeed * ramp * integ;
+    return te <= ramp ? base : this.targetSpeed * ramp * 0.5 + this.targetSpeed * (te - ramp);
+  }
+
+  private footAnchor(side: SingleLegSide, foot: Stage0FootState, rotation: { x: number; y: number; z: number; w: number }, time: number): ContactAnchor {
+    const captured = captureFoot(foot, rotation);
+    const joints = legIndices(this.w, side);
+    return {
+      foot: captured, joints, capturedAt: time,
+      path: new SingleLegFootPath(this.w, side, joints, captured),
+    };
+  }
+
+  private completeLanding(ctx: LowerBodyContext, side: SingleLegSide, contact: Stage0FootState): void {
+    const b = this.w.body;
+    const rot = b.bodies[b.indexByKey.get('foot_' + side)!]!.rotation();
+    this.anchors[side] = this.footAnchor(side, contact, rot, this.t);
+    this.frontFootSide = side;
+    this.completedSteps++;
+    this.stance = side;
+    this.swing = other(side);
+    this.mode = 'double';
+    this.modeT = 0;
+    this.latOrigin = this.t;
+    this.latSideSign = sideSign(side);
+    this.swingTarget = null;
+    this.swingActive = false;
+    this.setPhase('settle');
+    if (this.stopRequested) this.enterHold();
+  }
+
+  private enterHold(): void {
+    this.mode = 'hold';
+    this.modeT = 0;
+    this.swingActive = false;
+    this.swingTarget = null;
+    this.setPhase('hold');
+  }
+
+  private setPhase(phase: SingleLegState['phase']): void {
+    this.phase = phase;
+    this.phaseT = 0;
+  }
+
+  private setLeg(
+    s2: ReturnType<typeof buildStandStage2>, joints: LegIndices, angles: [V3, V3, V3],
+    kind: 'stance' | 'swing' | 'relaxed',
+  ): void {
+    const b = this.w.body;
+    const gainRows: Array<[number, number, number]> = kind === 'swing'
+      ? [[560, 16, 16], [120, 6, 6], [620, 12, 12], [140, 7, 7], [420, 8, 8], [140, 6, 6], [95, 2.5, 2.5], [75, 1.5, 1.5], [85, 2.0, 2.0]]
+      : kind === 'relaxed'
+        ? [[180, 10, 10], [80, 5, 5], [200, 9, 9], [150, 6, 6], [90, 5, 5], [200, 7, 7], [55, 1.2, 1.2], [50, 1.0, 1.0], [45, 1.0, 1.0]]
+        : [[700, 19, 19], [130, 7, 7], [520, 15, 15], [420, 8, 8], [140, 6, 6], [620, 11, 11], [90, 1.5, 1.5], [70, 1.0, 1.0], [65, 1.2, 1.2]];
+    const axesList = [joints[0], joints[1], joints[2]];
+    for (let j = 0; j < 3; j++) {
+      const axes = axesList[j]!;
+      for (let ax = 0; ax < 3; ax++) {
+        const di = axes[ax]!;
+        const d = b.dofs[di]!;
+        const r = gainRows[j * 3 + ax]!;
+        s2.qRef[di] = clamp(angles[j]![ax]!, d.min, d.max);
+        s2.kp[di] = r[0]; s2.kd[di] = r[1];
+      }
+    }
+  }
+
+  step(ctx: LowerBodyContext): EngineOutput {
+    const { world: w, dt, stage0: st } = ctx;
+    if (!st) return { out: this.lastOut, state: this.publishState(st as NonNullable<typeof st>, null) };
+    const b = w.body;
+    if (!this.ready && !this.init(ctx)) {
+      const s2 = buildStandStage2(w, null, 0, dt, false, 0.45);
+      b.gravityComp(this.ff, -G);
+      const out: LowerBodyOutput = { ...s2, ff: this.ff, tauGravity: this.unusedGravity, support: 'both', mode: 'singleLegV2' };
+      this.lastOut = out;
+      return { out, state: this.publishState(st, out) };
+    }
+    const weight = w.sk.massTotal * G;
+    const part = (key: string) => b.bodies[b.indexByKey.get(key)!]!;
+    const pelvis = part('torso');
+    const p = pelvis.translation();
+    const pq = pelvis.rotation();
+    const hip: V3 = [p.x, p.y, p.z];
+    const pelvisAngles = worldAngles(pq);
+    const omega = pelvis.angvel();
+    const sf = st.feet[this.stance === 'l' ? 0 : 1]!;
+    const wf = st.feet[this.swing === 'l' ? 0 : 1]!;
+    const anchorStance = this.anchors[this.stance]!;
+    const anchorSwing = this.anchors[this.swing]!;
+    this.t += dt;
+    this.phaseT += dt;
+    this.modeT += dt;
+
+    const prevMode = this.mode;
+    if (this.mode === 'prep') {
+      const wpNow = Math.sqrt(G / Math.max(0.55, st.comY));
+      const xiZ = st.comZ + st.comVZ / wpNow;
+      const margin = envNum('SQC_FAST_PREP_MARGIN', 0.012);
+      const zLo = Math.min(sf.supportMinZ, sf.supportMaxZ) + margin;
+      const zHi = Math.max(sf.supportMinZ, sf.supportMaxZ) - margin;
+      const dcmReady = xiZ >= zLo && xiZ <= zHi;
+      const comInside = st.comZ >= zLo - margin * 0.5 && st.comZ <= zHi + margin * 0.5;
+      const loadReady = sf.contact && sf.fz >= 0.55 * weight;
+      const minPrep = Math.max(0.4, envNum('SQC_FAST_PREP_MIN', this.prepEnd));
+      if (this.modeT >= minPrep && dcmReady && comInside && loadReady) {
+        this.prepActive = false;
+        this.walkStartT = this.t;
+        this.latOrigin = this.t - this.D;
+        this.mode = 'swing';
+        this.modeT = 0;
+        this.swingStartT = this.t;
+        this.swingStart = [wf.footX, wf.footY, wf.footZ];
+        this.swingActive = true;
+        this.swingTarget = null;
+        this.setPhase('lift');
+      }
+    } else if (this.mode === 'swing') {
+      const u = clamp(this.modeT / this.S, 0, 1);
+      this.phase = u < 0.62 ? 'lift' : u < 0.93 ? 'single' : 'land';
+    } else if (this.mode === 'double') {
+      if (this.stopRequested) {
+        this.enterHold();
+      } else if (this.modeT >= this.D) {
+        // the previous stance foot (rear) becomes the next swing foot
+        this.swing = other(this.stance);
+        this.swingStartT = this.t;
+        this.swingStart = [st.feet[this.swing === 'l' ? 0 : 1]!.footX, st.feet[this.swing === 'l' ? 0 : 1]!.footY, st.feet[this.swing === 'l' ? 0 : 1]!.footZ];
+        this.mode = 'swing';
+        this.modeT = 0;
+        this.swingActive = true;
+        this.swingTarget = null;
+        this.setPhase('lift');
+      }
+    } else if (this.mode === 'hold') {
+      this.phase = 'hold';
+    }
+    void prevMode;
+
+    // Desired pelvis/horizontal references.
+    const vp = this.vPlanAt(this.t);
+    const lat = this.latDerivatives(this.t);
+    const comX = st.comX, comY = st.comY, comZ = st.comZ;
+    const comVX = st.comVX, comVY = st.comVY, comVZ = st.comVZ;
+    const h = Math.max(0.55, comY);
+    const wp = Math.sqrt(G / h);
+    // Desired pelvis IK target: the legs pull the body along the planned forward
+    // and lateral trajectory while the actual stance foot stays anchored.
+    const xRef = this.xHold + this.xTravelAt(this.t);
+    const leadCap = envNum('SQC_FAST_X_LEAD_CAP', 0.045);
+    const lagCap = envNum('SQC_FAST_X_LAG_CAP', 0.070);
+    const xDes = this.mode === 'hold'
+      ? (anchorStance.foot.x + (this.anchors[this.swing]?.foot.x ?? anchorStance.foot.x)) * 0.5
+      : clamp(xRef, hip[0] - lagCap, hip[0] + leadCap);
+    const zDes = this.mode === 'hold' ? this.midZ : lat.z;
+    const crouch = envNum('SQC_FAST_CROUCH', 0.04) * smooth(clamp(this.t / Math.max(0.3, this.prepEnd * 0.9), 0, 1));
+    const yDes = this.pelvis0[1] - crouch;
+    const pelvisDes: V3 = [xDes, yDes, zDes];
+    const qDes = this.pelvisQ0;
+
+    // Swing target trajectory and IK.
+    let swingTargetX = anchorSwing.foot.x;
+    let swingTargetZ = anchorSwing.foot.z;
+    let swingTargetY = this.groundY;
+    let swingU = 0;
+    let swingSolution: { angles: [V3, V3, V3]; reachError: number } | null = null;
+    let stanceSolution: { angles: [V3, V3, V3]; reachError: number } = anchorStance.path.solve(pelvisDes, qDes, anchorStance.foot.y);
+
+    if (this.mode === 'swing' && this.swingActive) {
+      swingU = clamp(this.modeT / this.S, 0, 1);
+      const remaining = Math.max(0, this.S - this.modeT);
+      const tLand = this.t + remaining;
+      const vLand = this.vPlanAt(tLand).v;
+      const aLead = Math.max(0.08, vLand * (this.T + this.D) * 0.5);
+      const kv = envNum('SQC_FAST_PLACE_KV', 0.12);
+      const predictedX = comX + comVX * remaining;
+      const rawX = predictedX + aLead + kv * (comVX - vLand);
+      const reachMin = anchorStance.foot.x + envNum('SQC_FAST_MIN_LEAD', 0.10);
+      const reachMax = anchorStance.foot.x + envNum('SQC_FAST_MAX_LEAD', 0.42);
+      const liveX = clamp(rawX, reachMin, reachMax);
+      const laneZ = this.lanes[this.swing];
+      const zFeedback = clamp(-0.10 * (comVZ - lat.vz), -0.018, 0.018);
+      const liveZ = laneZ + zFeedback;
+      if (!this.swingTarget || swingU < 0.62) {
+        this.swingTarget = { x: liveX, z: liveZ };
+      }
+      swingTargetX = this.swingTarget.x;
+      swingTargetZ = this.swingTarget.z;
+      const clear = envNum('SQC_FAST_CLEARANCE', 0.055);
+      const bump = Math.pow(Math.sin(Math.PI * swingU), 2);
+      swingTargetY = this.groundY + clear * bump - envNum('SQC_FAST_LAND_PRE', 0.002) * smooth(clamp((swingU - 0.75) / 0.25, 0, 1));
+      const x0 = this.swingStart[0], z0 = this.swingStart[2];
+      const sx = mix(x0, swingTargetX, smooth(swingU));
+      const sz = mix(z0, swingTargetZ, smooth(swingU));
+      const path = new SingleLegFootPath(w, this.swing, anchorSwing.joints, {
+        x: x0, y: this.swingStart[1], z: z0, yaw: anchorSwing.foot.yaw,
+      });
+      // Swing foot must hit its world target from the measured pelvis pose,
+      // otherwise a small pelvis tracking offset leaves the foot hovering.
+      swingSolution = path.solve(hip, pq, swingTargetY, sx - x0, sz - z0);
+      // Stance foot stays on its measured anchor during single support.
+      stanceSolution = anchorStance.path.solve(pelvisDes, qDes, anchorStance.foot.y);
+      // Actual touchdown event.
+      const passed = wf.footX > anchorStance.foot.x + envNum('SQC_FAST_TOUCH_LEAD', 0.07);
+      const heightOk = wf.footY <= this.groundY + envNum('SQC_FAST_TOUCH_Y', 0.012);
+      const tiltOk = wf.footTilt <= envNum('SQC_FAST_TOUCH_TILT', 12) * DEG;
+      if (swingU > 0.80 && wf.contact && passed && heightOk && tiltOk) {
+        this.completeLanding(ctx, this.swing, wf);
+      } else if (swingU >= 1.18) {
+        // Keep lowering at the final target; do not count an airborne step.
+        swingTargetY = this.groundY - 0.004;
+      }
+    } else if (this.mode === 'prep') {
+      swingSolution = null;
+    } else if (this.mode === 'double' || this.mode === 'hold') {
+      // Both feet are planted. Solve both legs from the measured pelvis so a
+      // small posture-height offset cannot pull the newly landed foot off the ground.
+      stanceSolution = anchorStance.path.solve(hip, pq, anchorStance.foot.y,
+        clamp(sf.footX - anchorStance.foot.x, -0.03, 0.03) * 0.5,
+        clamp(sf.footZ - anchorStance.foot.z, -0.03, 0.03) * 0.5);
+      swingSolution = null;
+    }
+
+    const stanceLegJoints = this.anchors[this.stance]!.joints;
+    const swingLegJoints = this.anchors[this.swing]!.joints;
+
+    // Desired total CoP from LIPM tracking.
+    const aPlan = vp.a;
+    const velGainX = envNum('SQC_FAST_VEL_KX', 2.4);
+    let aCmdX = clamp(aPlan + velGainX * (vp.v - comVX), -1.4, 1.4);
+    if (this.mode === 'prep') {
+      const kpX = envNum('SQC_FAST_PREP_X_KP', 3.0);
+      aCmdX = clamp(-velGainX * comVX + kpX * (this.xHold - comX), -1.4, 1.4);
+    }
+    let pX = comX - (h / G) * aCmdX;
+    if (this.mode === 'hold') pX = comX + 2.2 * (0.5 * (anchorStance.foot.x + (this.anchors[this.swing]?.foot.x ?? anchorStance.foot.x)) - comX) - 0.35 * comVX;
+    const kDcm = envNum('SQC_FAST_DCM_K', 1.8);
+    const xi = comZ + comVZ / wp;
+    const xiDes = lat.z + lat.vz / wp;
+    const xiDotDes = lat.vz + lat.az / wp;
+    let pZ = xi - xiDotDes / wp + (kDcm / wp) * (xi - xiDes);
+    if (this.mode === 'hold') {
+      const zHold = this.midZ;
+      const xiH = comZ + comVZ / wp;
+      pZ = xiH + (kDcm / wp) * (xiH - zHold);
+    }
+    // smooth/limit target before contact allocation
+    const aSmooth = 0.35;
+    void aSmooth;
+
+    // Allocate total CoP over actual contacts through their support polygons.
+    const contacts: Array<{ side: SingleLegSide; f: Stage0FootState; joints: LegIndices; rect: { minX: number; maxX: number; minZ: number; maxZ: number } }> = [];
+    for (const s of [this.stance, this.swing] as const) {
+      const f = st.feet[s === 'l' ? 0 : 1]!;
+      if (!f.contact) continue;
+      contacts.push({
+        side: s, f, joints: this.anchors[s]!.joints,
+        rect: {
+          minX: f.supportMinX + 0.004, maxX: f.supportMaxX - 0.004,
+          minZ: f.supportMinZ + 0.004, maxZ: f.supportMaxZ - 0.004,
+        },
+      });
+    }
+    const clampPt = (x: number, z: number, r: { minX: number; maxX: number; minZ: number; maxZ: number }): { x: number; z: number } => ({
+      x: clamp(x, Math.min(r.minX, r.maxX), Math.max(r.minX, r.maxX)),
+      z: clamp(z, Math.min(r.minZ, r.maxZ), Math.max(r.minZ, r.maxZ)),
+    });
+    let wrenches: ContactWrench[] = [];
+    if (contacts.length === 1) {
+      const c = contacts[0]!;
+      const cop = clampPt(pX, pZ, c.rect);
+      wrenches = [{ side: c.side, foot: c.f, joints: c.joints, share: 1, cop }];
+    } else if (contacts.length === 2) {
+      const [c1, c2] = contacts as [typeof contacts[number], typeof contacts[number]];
+      const a = clampPt(pX, pZ, c1.rect);
+      const b = clampPt(pX, pZ, c2.rect);
+      let share2 = 0.5;
+      const vx = b.x - a.x, vz = b.z - a.z;
+      const vv = vx * vx + vz * vz;
+      if (vv > 1e-10) share2 = clamp(((pX - a.x) * vx + (pZ - a.z) * vz) / vv, 0, 1);
+      const minShare = this.mode === 'prep' ? envNum('SQC_FAST_PREP_MIN_SHARE', 0.22)
+        : this.mode === 'double' ? envNum('SQC_FAST_DOUBLE_MIN_SHARE', 0.08) : 0;
+      if (minShare > 0) share2 = clamp(share2, minShare, 1 - minShare);
+      const s1 = 1 - share2;
+      wrenches = [
+        { side: c1.side, foot: c1.f, joints: c1.joints, share: s1, cop: a },
+        { side: c2.side, foot: c2.f, joints: c2.joints, share: share2, cop: b },
+      ];
+    }
+    const totalCop = wrenches.reduce((acc, q) => ({ x: acc.x + q.share * q.cop.x, z: acc.z + q.share * q.cop.z }), { x: 0, z: 0 });
+    const hf = envNum('SQC_FAST_HFACTOR', 0);
+    const reactionX = weight * hf * (comX - totalCop.x) / h;
+    const reactionZ = weight * hf * (comZ - totalCop.z) / h;
+
+    // Stage1-style support wrench applied through the actual contact legs.
+    b.gravityComp(this.ff, -G);
+    const hipRollTarget = envNum('SQC_FAST_HIP_ROLL_T', 0);
+    const hipPitchTarget = envNum('SQC_FAST_HIP_PITCH_T', 0);
+    const hipRollFF = 420 * (pelvisAngles[0] - hipRollTarget) + 34 * omega.x;
+    const hipPitchFF = 420 * (pelvisAngles[2] - hipPitchTarget) + 34 * omega.z;
+    for (const q of wrenches) {
+      if (q.share <= 1e-5) continue;
+      const wfz = q.share * weight;
+      const fx = q.share * reactionX;
+      const fz = q.share * reactionZ;
+      const gain = 1;
+      for (const axes of [q.joints[0], q.joints[1], q.joints[2]]) {
+        const anchor = b.dofs[axes[0]]!.anchorWorld;
+        const rx = q.cop.x - anchor[0]!, ry = -anchor[1]!, rz = q.cop.z - anchor[2]!;
+        addWorldMoment(w, this.ff, axes, [
+          rz * wfz - ry * fz,
+          rx * fz - rz * fx,
+          ry * fx - rx * wfz,
+        ], gain);
+      }
+      this.ff[q.joints[0][0]] = this.ff[q.joints[0][0]]! + gain * q.share * hipRollFF;
+      this.ff[q.joints[0][2]] = this.ff[q.joints[0][2]]! + gain * q.share * hipPitchFF;
+    }
+    void comVY;
+
+    // Base output and leg PD/IK targets.
+    const s2 = buildStandStage2(w, this.planQ, this.t, dt, false, 0.45);
+    this.setLeg(s2, stanceLegJoints, stanceSolution.angles, 'stance');
+    if (swingSolution) {
+      this.setLeg(s2, swingLegJoints, swingSolution.angles, 'swing');
+    } else if (this.mode === 'double' || this.mode === 'hold') {
+      const sSide = this.swing;
+      const anchor = this.anchors[sSide]!;
+      const f = st.feet[sSide === 'l' ? 0 : 1]!;
+      const sol = anchor.path.solve(hip, pq, anchor.foot.y, clamp(f.footX - anchor.foot.x, -0.03, 0.03) * 0.5, clamp(f.footZ - anchor.foot.z, -0.03, 0.03) * 0.5);
+      this.setLeg(s2, anchor.joints, sol.angles, 'stance');
+    } else if (this.mode === 'prep') {
+      const sSide = this.swing;
+      const anchor = this.anchors[sSide]!;
+      const f = st.feet[sSide === 'l' ? 0 : 1]!;
+      const sol = anchor.path.solve(pelvisDes, qDes, anchor.foot.y, clamp(f.footX - anchor.foot.x, -0.05, 0.05) * 0.5, clamp(f.footZ - anchor.foot.z, -0.05, 0.05) * 0.5);
+      this.setLeg(s2, anchor.joints, sol.angles, 'stance');
+    } else {
+      this.setLeg(s2, swingLegJoints, stanceSolution.angles, 'relaxed');
+    }
+
+    // Torso/chest balance, matching the legacy walker's upper-body candidate path.
+    const chest = part('spine4');
+    const chestAngles = worldAngles(chest.rotation());
+    const cw = chest.angvel();
+    const pitchTarget = -2.5 * DEG;
+    if (!this.upperRef) this.upperRef = new SingleLegUpperBody(w);
+    const upperBody = this.upperRef.balance(w, 0.5, 1);
+    for (const [key, share] of [['spine1', 0.4], ['spine2', 0.35], ['spine3', 0.25]] as const) {
+      const x = b.dofByName(key, 0), y = b.dofByName(key, 1), z = b.dofByName(key, 2);
+      const d = b.dofs[z]!;
+      this.ff[x] = this.ff[x]! + share * (-160 * chestAngles[0] - 10 * cw.x);
+      s2.qRef[z] = clamp(s2.qRef[z]! + share * (pitchTarget + 2 * DEG), d.min, d.max);
+      this.ff[z] = this.ff[z]! + share * (-160 * (chestAngles[2] - pitchTarget) - 10 * cw.z);
+      addWorldMoment(w, this.ff, [x, y, z], [upperBody.rollMoment, 0, upperBody.pitchMoment], share);
+    }
+
+    const supportSide: LowerBodyOutput['support'] = wrenches.length >= 2 ? 'both' : wrenches[0]?.side ?? 'none';
+    const out: LowerBodyOutput = {
+      ...s2, ff: this.ff, tauGravity: this.unusedGravity, support: supportSide,
+      copRef: totalCop, mode: 'singleLegV2',
+    };
+    this.lastOut = out;
+    const state = this.publishState(st, out, {
+      swingTargetX, swingTargetY, swingTargetZ, swingU, stanceSolution, swingSolution,
+      vPlan: vp.v, lat, pX, pZ, totalCop, wrenches, weight,
+      torso: [hip[0], hip[1], hip[2]], pelvisDes,
+      footL: { x: st.feet[0]!.footX, y: st.feet[0]!.footY, z: st.feet[0]!.footZ },
+      footR: { x: st.feet[1]!.footX, y: st.feet[1]!.footY, z: st.feet[1]!.footZ },
+    });
+    return { out, state };
+  }
+
+  private publishState(
+    st: NonNullable<LowerBodyContext['stage0']>, out: LowerBodyOutput | null,
+    extra?: {
+      swingTargetX: number; swingTargetY: number; swingTargetZ: number; swingU: number;
+      stanceSolution: { angles: [V3, V3, V3]; reachError: number };
+      swingSolution: { angles: [V3, V3, V3]; reachError: number } | null;
+      vPlan: number; lat: { z: number; vz: number; az: number }; pX: number; pZ: number;
+      totalCop: { x: number; z: number }; wrenches: ContactWrench[]; weight: number;
+      torso: V3; pelvisDes: V3; footL: { x: number; y: number; z: number }; footR: { x: number; y: number; z: number };
+    },
+  ): SingleLegState {
+    const sf = st.feet[this.stance === 'l' ? 0 : 1]!;
+    const wf = st.feet[this.swing === 'l' ? 0 : 1]!;
+    const weight = extra?.weight ?? this.w.sk.massTotal * G;
+    const state = {
+      phase: this.phase, active: true, stanceSide: this.stance, swingSide: this.swing,
+      phaseT: this.phaseT, shiftU: 0, liftU: this.mode === 'swing' ? extra?.swingU ?? 0 : 0,
+      support: out?.support ?? 'both', legal: true, issues: [], result: this.mode === 'hold' ? 'held-step' : null,
+      swingContact: wf.contact, swingY: wf.footY, swingTilt: wf.footTilt,
+      swingClearance: Math.max(0, wf.footY - this.groundY ? wf.footY - this.groundY : 0),
+      horizontalError: extra ? Math.hypot(wf.footX - extra.swingTargetX, wf.footZ - extra.swingTargetZ) : 0,
+      hipDrift: 0, stanceLoad: sf.fz / weight, swingLoad: wf.fz / weight,
+      target: { ...this.anchors[this.swing]?.foot ?? { x: wf.footX, y: wf.footY, z: wf.footZ, yaw: 0 } },
+      swingTarget: extra ? { x: extra.swingTargetX, y: extra.swingTargetY, z: extra.swingTargetZ, yaw: 0 } : undefined,
+      emergencyLand: false, copRef: out?.copRef, copRequested: extra?.totalCop,
+      swingSupportShare: extra?.wrenches.find(q => q.side === this.swing)?.share ?? 0,
+      landingTarget: extra ? { x: extra.swingTargetX, y: extra.swingTargetY, z: extra.swingTargetZ, yaw: 0 } : undefined,
+      landingError: extra ? Math.hypot(wf.footX - extra.swingTargetX, wf.footZ - extra.swingTargetZ) : undefined,
+      stepMode: 'repeat', completedSteps: this.completedSteps, pendingSupport: null,
+      frontFootSide: this.frontFootSide, stepWidth: this.lanes.l - this.lanes.r,
+      singleBlend: extra?.wrenches.length === 1 ? 1 : 0, carryWeight: 0,
+      balanceTarget: extra ? { x: extra.pX, z: extra.pZ } : undefined,
+      motionRef: extra ? { x: st.comX, z: extra.lat.z, vx: extra.vPlan, vz: extra.lat.vz, roll: 0 } : undefined,
+      fastDebug: extra ? {
+        mode: this.mode, swingU: extra.swingU, vPlan: extra.vPlan,
+        lat: extra.lat, pDes: { x: extra.pX, z: extra.pZ }, cop: extra.totalCop,
+        stanceReach: extra.stanceSolution.reachError, swingReach: extra.swingSolution?.reachError ?? null,
+        wrenches: extra.wrenches.map(q => ({ side: q.side, share: q.share, cop: q.cop })),
+      } : null,
+    } as unknown as SingleLegState;
+    if (extra) {
+      (globalThis as { __SQC_FAST_WALK?: unknown }).__SQC_FAST_WALK = {
+        t: +this.t.toFixed(3), mode: this.mode, phase: this.phase,
+        stance: this.stance, swing: this.swing, completed: this.completedSteps, frontSide: this.frontFootSide,
+        com: [st.comX, st.comY, st.comZ].map(v => +v.toFixed(3)),
+        vel: [st.comVX, st.comVY, st.comVZ].map(v => +v.toFixed(3)),
+        latDes: { z: +extra.lat.z.toFixed(3), vz: +extra.lat.vz.toFixed(3) },
+        pDes: { x: +extra.pX.toFixed(3), z: +extra.pZ.toFixed(3) },
+        cop: { x: +extra.totalCop.x.toFixed(3), z: +extra.totalCop.z.toFixed(3) },
+        stanceReach: +extra.stanceSolution.reachError.toFixed(4),
+        swingReach: extra.swingSolution ? +extra.swingSolution.reachError.toFixed(4) : null,
+        swingU: +extra.swingU.toFixed(2),
+        contacts: { stance: sf.contact, swing: wf.contact },
+        fz: [sf.fz / weight, wf.fz / weight].map(v => +v.toFixed(2)),
+        torso: extra.torso.map(v => +v.toFixed(3)),
+        pelvisDes: extra.pelvisDes.map(v => +v.toFixed(3)),
+        footL: { x: +extra.footL.x.toFixed(3), y: +extra.footL.y.toFixed(3), z: +extra.footL.z.toFixed(3) },
+        footR: { x: +extra.footR.x.toFixed(3), y: +extra.footR.y.toFixed(3), z: +extra.footR.z.toFixed(3) },
+        actualCop: { l: [+st.feet[0]!.copX.toFixed(3), +st.feet[0]!.copZ.toFixed(3)], r: [+st.feet[1]!.copX.toFixed(3), +st.feet[1]!.copZ.toFixed(3)] },
+        pelvisAng: worldAngles(this.w.body.bodies[this.w.body.indexByKey.get('torso')!]!.rotation()).map(v => +(v * 57.2958).toFixed(1)),
+        joints: extra ? (() => {
+          const out: Record<string, unknown> = {};
+          for (const side of ['l','r'] as const) {
+            const j = legIndices(this.w, side);
+            const sol = side === this.stance ? extra.stanceSolution : extra.swingSolution;
+            const mk = (joint: number) => [...j[joint]!].map((di, ax) => ({
+              n: this.w.body.dofs[di]!.name + '/' + this.w.body.dofs[di]!.axis,
+              a: +(this.w.body.dofs[di]!.angle * 57.2958).toFixed(1),
+              t: sol ? +(sol.angles[joint]![ax]! * 57.2958).toFixed(1) : null,
+            }));
+            out[side] = { role: side === this.stance ? 'stance' : 'swing', hip: mk(0), knee: mk(1), foot: mk(2) };
+          }
+          return out;
+        })() : null,
+      };
+    }
+    return state;
+  }
+}

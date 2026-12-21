@@ -52,7 +52,7 @@
       "name": "苍月 · 破空",
       "tracks": [
         {
-          "id": "fcacd252-3455-4ab4-8e00-a0db44aaf481",
+          "id": "36fae63c-43be-4aa6-be39-d0e4bfe9bc0f",
           "unit": "ribbon",
           "start": 0.04,
           "life": 1.15,
@@ -64,7 +64,7 @@
           "overrides": {}
         },
         {
-          "id": "7a143699-ddfc-431b-b2e7-6c8419773dac",
+          "id": "076ced34-5e82-4a9e-8226-4aab69bf8816",
           "unit": "ribbon",
           "start": 0.18,
           "life": 0.93,
@@ -80,7 +80,7 @@
           }
         },
         {
-          "id": "a087034c-1d2b-4c4e-b08e-c6fdb23a387f",
+          "id": "90f94ac4-ef43-4a97-bd34-e0c617983d9d",
           "unit": "ring",
           "start": 0.1,
           "life": 1.04,
@@ -92,7 +92,7 @@
           "overrides": {}
         },
         {
-          "id": "9566af47-ac90-43d8-9bce-f2fa05578b7e",
+          "id": "f50cf9a2-a757-4453-9dcb-51661f3b89b0",
           "unit": "spark",
           "start": 0.15,
           "life": 1.31,
@@ -104,7 +104,7 @@
           "overrides": {}
         },
         {
-          "id": "fdc4de69-d0b7-418f-b3c0-454e9bb5a08d",
+          "id": "ce2ed0e5-b492-40b0-a113-095603c7f8cc",
           "unit": "decal",
           "start": 0,
           "life": 1.56,
@@ -126,7 +126,7 @@
       "name": "赤焰 · 星陨",
       "tracks": [
         {
-          "id": "4fdabb09-9b45-40c0-bef4-75a92fbadb28",
+          "id": "2df63599-966e-4a80-9def-c4e279867903",
           "unit": "smoke",
           "start": 0.12,
           "life": 1.58,
@@ -141,7 +141,7 @@
           }
         },
         {
-          "id": "ddc29a50-91be-42a5-960d-085a8d6f37c5",
+          "id": "d523ce06-99c2-4f61-b4e7-17f14675ae86",
           "unit": "ring",
           "start": 0.06,
           "life": 1.05,
@@ -157,7 +157,7 @@
           }
         },
         {
-          "id": "23aa5ee6-c91d-4bc5-aacb-2a1caa3c759c",
+          "id": "69f0d682-0b60-4673-919d-02a3f7b67700",
           "unit": "spark",
           "start": 0.15,
           "life": 1.25,
@@ -173,7 +173,7 @@
           }
         },
         {
-          "id": "5e6d747a-e5f8-46b1-86ef-ecdfb831eee5",
+          "id": "1f0d00ae-9838-468f-b685-b5afbaf85aa8",
           "unit": "spark",
           "start": 0.02,
           "life": 0.85,
@@ -189,7 +189,7 @@
           }
         },
         {
-          "id": "bdf2fd04-cee5-4906-9296-aa2e5d2ccdb5",
+          "id": "d785e4e1-4ed5-4746-8bed-d91c59ab5cec",
           "unit": "ribbon",
           "start": 0,
           "life": 0.94,
@@ -210,7 +210,7 @@
       "name": "紫罗 · 星阵",
       "tracks": [
         {
-          "id": "fc91112f-fcae-4a83-abf7-58d2392215f6",
+          "id": "5f0230cc-b00e-4899-8f31-b95e95df1eeb",
           "unit": "decal",
           "start": 0,
           "life": 2,
@@ -225,7 +225,7 @@
           }
         },
         {
-          "id": "3cce0d1d-266a-4ebd-9abf-23a45af6142b",
+          "id": "b25649f3-a315-4b03-9d45-82a175f3edef",
           "unit": "ring",
           "start": 0.1,
           "life": 1.75,
@@ -240,7 +240,7 @@
           }
         },
         {
-          "id": "28199bba-a052-43d1-925d-6aae71cf60ce",
+          "id": "72eb8b13-2ed1-47c2-86fd-483fbb761975",
           "unit": "spark",
           "start": 0.23,
           "life": 1.67,
@@ -255,7 +255,7 @@
           }
         },
         {
-          "id": "53bf6bb1-84ac-4325-82be-97add37a5e5a",
+          "id": "48785fbf-204b-481a-9d2b-f8d0337c2fe6",
           "unit": "decal",
           "start": 0.12,
           "life": 1.78,

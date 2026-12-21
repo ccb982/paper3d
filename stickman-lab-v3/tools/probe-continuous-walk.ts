@@ -100,6 +100,8 @@ let minComY = Infinity;
 let groundMargin = Infinity;
 let nonFinite = false;
 let stopRequestedAt = 0;
+const fastTrail: Array<Record<string, unknown>> = [];
+const fastTraceOn = String(process.env.PROBE_FAST ?? '0') === '1';
 while (w.clock - entry < limit) {
   if (!started && w.clock >= entry) {
     if (!ctl.startWalk(startSide, true, { targetSpeed: appTargetSpeed, stage2: appStage2, app: appTargetSpeed > 0 })) throw new Error('start rejected');
@@ -112,6 +114,10 @@ while (w.clock - entry < limit) {
     // 控制入口已进入保持；开始停稳观察
   }
   w.advance(1);
+  if (fastTraceOn) {
+    const fw = (globalThis as { __SQC_FAST_WALK?: Record<string, unknown> }).__SQC_FAST_WALK;
+    if (fw) { fastTrail.push({ ...fw }); if (fastTrail.length > 2400) fastTrail.shift(); }
+  }
   const st = g.__SQC_SLS_STATE;
   if (!st) continue;
   const st0 = g.__SQC_STAGE0;
@@ -287,5 +293,6 @@ report(JSON.stringify({
   app: { targetSpeed: appTargetSpeed, stage2: appStage2, pushPct: appPushPct },
   stage2: (globalThis as { __SQC_WALK_STAGE2?: unknown }).__SQC_WALK_STAGE2 ?? null,
   disturbance: (globalThis as { __SQC_WALK_DISTURBANCE?: unknown }).__SQC_WALK_DISTURBANCE ?? null,
+  fastTrail: fastTraceOn ? fastTrail : undefined,
 }));
 if (!success) process.exitCode = 1;
