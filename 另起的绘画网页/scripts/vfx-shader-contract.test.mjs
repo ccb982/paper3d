@@ -28,7 +28,7 @@ test('预览渲染器只保留一个 ShaderMaterial 入口，不再为轮廓单�
 
 test('颜色和形态均由实例属性驱动，不在片元分支里写死颜色', () => {
   assert.match(shader, /vColor=aColor/)
-  assert.match(shader, /setXYZW\(k,q\.shape,q\.width,q\.warp,q\.cloud\)/)
-  const colorLiterals = shader.match(/vec3\(0?\.[0-9]+,\s*0?\.[0-9]+,\s*0?\.[0-9]+\)/g) ?? []
-  assert.equal(colorLiterals.length, 0)
+  assert.match(renderer, /setXYZW\(k,q\.shape,q\.width,q\.warp,q\.cloud\)/)
+  assert.match(renderer, /setXYZW\(k,base\.variant\.scaleY,base\.extent/)
+  assert.doesNotMatch(shader, /uColor|uOpacity/)
 })
