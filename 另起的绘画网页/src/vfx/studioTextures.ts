@@ -6,6 +6,7 @@ import { decompressFromGzip, unpackMultiFrameFromBinary, type MultiFrameData } f
 import { baseTexture, cropToBbox, hslFloatToU8 } from './texturePool';
 import { PALETTE_BYTES, replacements, textureKey } from './ftxStyle';
 import { rgbToHsl, hslToRgb } from '../utils/colorCompressor';
+import { getRegionGeometryData } from '../core/regionGeometry';
 import type { Look } from './presets';
 import type { FrameData } from '../types';
 
@@ -167,37 +168,26 @@ type Entities = ReturnType<typeof useAppStore.getState>['regionEntities'][string
 type StencilLayout = {
   x0: number; y0: number; width: number; height: number;
   cost: { triangles: number; area: number };
+  positions: number[];
+  indices: number[];
 };
 const layouts = new WeakMap<Entities, StencilLayout | null>();
 const masks = new Map<string, { entities: Entities; geo: THREE.BufferGeometry }>();
 
-// 先与实际几何共用包围盒，再按三角扇累计绝对面积。孔洞和重叠也消耗模板写入。
+// ★ 统一几何编译器（2026-12-21）：与主绘画页同一份清洗 + earcut 剖分 + 成本统计。
+//   旧实现用三角扇（first, i-1, i），凹轮廓 / 带孔轮廓会剖错，预算也和真实三角形不符。
 function stencilLayout(entities: Entities): StencilLayout | null {
   if (!Array.isArray(entities) || !entities.length) return null;
   const cached = layouts.get(entities);
   if (cached !== undefined) return cached;
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  let triangles = 0, twiceArea = 0;
-  for (const entity of entities) {
-    for (const ring of entity.boundary) {
-      if (ring.length < 3) continue;
-      triangles += ring.length - 2;
-      const first = ring[0];
-      for (let i = 0; i < ring.length; i++) {
-        const { x, y } = ring[i];
-        x0 = Math.min(x0, x); x1 = Math.max(x1, x);
-        y0 = Math.min(y0, y); y1 = Math.max(y1, y);
-        if (i < 2) continue;
-        const prev = ring[i - 1];
-        twiceArea += Math.abs((prev.x - first.x) * (y - first.y) - (prev.y - first.y) * (x - first.x));
+  const data = getRegionGeometryData(entities);
+  const layout = data
+    ? {
+        x0: data.bounds.x0, y0: data.bounds.y0,
+        width: data.bounds.width, height: data.bounds.height,
+        cost: { triangles: data.triangles, area: data.area },
+        positions: data.positions, indices: data.indices,
       }
-    }
-  }
-  const width = x1 - x0, height = y1 - y0;
-  // 几何两轴各归一至 [-0.5, 0.5]，绘制时 mesh.scale = 2 * track.scale。
-  const area = 2 * twiceArea / (width * height);
-  const layout = width > 0 && height > 0 && area > 0 && Number.isFinite(area)
-    ? { x0, y0, width, height, cost: { triangles, area } }
     : null;
   layouts.set(entities, layout);
   return layout;
@@ -217,22 +207,18 @@ export function getStencilGeometry(layerId: string): THREE.BufferGeometry | null
   masks.delete(layerId);
   const layout = stencilLayout(entities);
   if (!layout) return null;
-  const { x0, y0, width, height } = layout;
+  const { x0, y0, width, height, positions, indices } = layout;
 
-  const points: number[] = [];
-  const indices: number[] = [];
-  for (const entity of entities) {
-    for (const ring of entity.boundary) {
-      if (ring.length < 3) continue;
-      const first = points.length / 3;
-      for (const { x, y } of ring) {
-        points.push((x - x0) / width - 0.5, (y - y0) / height - 0.5, 0);
-      }
-      for (let i = 2; i < ring.length; i++) indices.push(first, first + i - 1, first + i);
-    }
+  // 几何两轴各归一至 [-0.5, 0.5]，绘制时 mesh.scale = 2 * track.scale。
+  const points = new Float32Array((positions.length / 2) * 3);
+  for (let i = 0; i < positions.length; i += 2) {
+    const j = (i / 2) * 3;
+    points[j] = (positions[i] - x0) / width - 0.5;
+    points[j + 1] = (positions[i + 1] - y0) / height - 0.5;
+    points[j + 2] = 0;
   }
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  geo.setAttribute('position', new THREE.BufferAttribute(points, 3));
   geo.setIndex(indices);
   masks.set(layerId, { entities, geo });
   return geo;

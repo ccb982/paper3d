@@ -7,37 +7,9 @@ import { Toolbar } from './components/Toolbar';
 import { FluidEditorUI } from './fluid';
 import { BaseColorEditor } from './components/BaseColorEditor';
 import { FluidPanel } from './components/FluidPanel';
-import { EffectPanel } from './vfx/EffectPanel';
-import { VfxStage } from './vfx/VfxStage';
 import { VfxStudio } from './vfx/VfxStudio';
 import { saveExportFile } from './vfx/exportFolder';
 import { exportMainCanvasAssetBundle } from './assetBundle/assetBundleExport';
-
-/** 抓取右侧主画布（2D + WebGL 叠加层）合成快照，供大预览复用 */
-async function captureMainCanvasSnapshot(): Promise<HTMLImageElement | null> {
-  const base = document.getElementById('main-canvas') as HTMLCanvasElement | null;
-  if (!base || !base.width || !base.height) return null;
-  const w = base.width, h = base.height;
-  const composite = document.createElement('canvas');
-  composite.width = w;
-  composite.height = h;
-  const ctx = composite.getContext('2d');
-  if (!ctx) return null;
-  try {
-    ctx.drawImage(base, 0, 0);
-    const gl = document.getElementById('main-webgl-canvas') as HTMLCanvasElement | null;
-    if (gl) ctx.drawImage(gl, 0, 0, w, h);
-    const img = new Image();
-    await new Promise<void>(resolve => {
-      img.onload = () => resolve();
-      img.onerror = () => resolve();
-      img.src = composite.toDataURL('image/png');
-    });
-    return img.width > 0 ? img : null;
-  } catch {
-    return null;
-  }
-}
 
 function App() {
   const loadFromStorage = useAppStore(s => s.loadFromStorage);
@@ -68,14 +40,6 @@ function App() {
   const [showBaseColorEditor, setShowBaseColorEditor] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [exportFileName, setExportFileName] = useState('scene_package');
-  const [showShapePreview, setShowShapePreview] = useState(false);
-  const [snapshot, setSnapshot] = useState<HTMLImageElement | null>(null);
-
-  const openPreview = async () => {
-    if (showShapePreview) return;
-    setSnapshot(await captureMainCanvasSnapshot());
-    setShowShapePreview(true);
-  };
 
   useEffect(() => {
     console.log('[App] 初始化加载数据...');
@@ -235,7 +199,6 @@ function App() {
         <LayerControl />
         {/* 流体特效控制面板（残差平流，直接绘制在区域实体模板缓冲之上） */}
         <FluidPanel />
-        <EffectPanel onOpenPreview={openPreview} />
         {/* 流体模拟控制按钮 */}
         <div style={{ padding: '10px', borderTop: '1px solid #333' }}>
           <button
@@ -317,20 +280,8 @@ function App() {
         </div>
       </aside>
       <div className="canvas-container" style={{ position: 'relative' }}>
-        {!showShapePreview ? (
-          <>
-            <Toolbar />
-            <MainCanvas />
-          </>
-        ) : (
-          <VfxStage
-            onClose={() => {
-              setShowShapePreview(false);
-              setSnapshot(null);
-            }}
-            snapshot={snapshot}
-          />
-        )}
+        <Toolbar />
+        <MainCanvas />
       </div>
     </div>
   );

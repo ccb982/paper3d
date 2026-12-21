@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent, type PointerEvent as DragEvent } from 'react'
 import { useAppStore } from '../stores/useAppStore'
-import { KINDS, STORAGE, clamp, duration, factory, findUnit, parseProject, resolve, track, uid, upgradeDemo,
-  type Group, type Look, type PresetId, type Project, type Track, type Unit } from './presets'
+import { KINDS, STORAGE, clamp, duration, factory, findUnit, newUnit, parseProject, resolve, track, uid, upgradeDemo,
+  type Group, type Look, type OutlineParams, type OutlineSpec, type PresetId, type Project, type Track, type Unit } from './presets'
 import { PreviewRenderer } from './preview/PreviewRenderer'
 import { STUDIO_CLOUD_BASELINE } from './cloud/StudioCloud'
 import { importStudioFtx, listImportedFtx, restoreStudioFtx, studioTextureBytes, studioStencilCost, studioPalette, canIndex } from './studioTextures'
@@ -21,6 +21,7 @@ const icons: Record<PresetId, string> = {
   smoke:'M9 29C-2 27 4 15 10 17C7 8 23 3 26 15C39 12 39 29 28 29Z M11 17Q17 16 17 23 M22 25Q25 19 32 21',
   decal:'M20 2L36 19L20 36L4 19Z M8 7L32 7L32 31L8 31Z M20 10L29 19L20 28L11 19Z',
   sheet:'M5 6H35V32H5Z M6 28L16 16L22 22L26 17L34 27 M24 12L26 12',
+  outline:'M20 4L26 12L35 13L28 20L30 29L20 25L10 29L12 20L5 13L14 12Z M20 14L24 19L20 24L16 19Z',
 }
 function Glyph({kind,color}:{kind:PresetId;color:string}){
   return <svg className="vs-glyph" viewBox="0 0 40 38" fill="none" stroke={color} strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true"><path d={icons[kind]}/></svg>
@@ -86,6 +87,53 @@ function FtxControls({look,on}:{look:Look;on:(patch:Partial<Look>,key?:string)=>
       </div>
     </>:<p>缓存播放 · 1 次采样{changed||gain!==1?' · 已保留调色':' · 开启可换色和调残差'}</p>}
   </div>
+}
+type MaskLayer={id:string;name:string}
+type RegionMap=Record<string,readonly { boundary: readonly (readonly { x:number; y:number }[])[] }[]>
+function OutlineControls({spec,masks,regions,onChange}:{
+  spec:OutlineSpec; masks:MaskLayer[]; regions:RegionMap; onChange:(next:OutlineSpec)=>void
+}){
+  const p=spec.params
+  const params=(patch:Partial<OutlineParams>)=>onChange({...spec,params:{...p,...patch}})
+  const dist=(patch:Partial<OutlineParams['distortion']>)=>params({distortion:{...p.distortion,...patch}})
+  const rot=(patch:Partial<OutlineParams['rotation']>)=>params({rotation:{...p.rotation,...patch}})
+  const exp=(patch:Partial<OutlineParams['expand']>)=>params({expand:{...p.expand,...patch}})
+  const pick=(layerId:string)=>{
+    if(!layerId)return onChange({...spec,sourceLayerId:''})
+    const ring=regions[layerId]?.[0]?.boundary?.[0]
+    if(!ring || ring.length<3)return
+    onChange({...spec,sourceLayerId:layerId,outline:ring.map(q=>({x:q.x,y:q.y}))})
+  }
+  const deg=(v:number)=>Math.round(v*180/Math.PI)
+  return <>
+    <div className="vs-line">
+      <select aria-label="轮廓来源图层" value={spec.sourceLayerId} onChange={e=>pick(e.target.value)}>
+        <option value="">内置星形轮廓</option>
+        {spec.sourceLayerId&&!masks.find(m=>m.id===spec.sourceLayerId)&&<option value={spec.sourceLayerId}>轮廓图层已离线</option>}
+        {masks.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}
+      </select>
+    </div>
+    {!masks.length&&<p>绘画页刷新区域后可绑定图层轮廓</p>}
+    <h4>初始旋转</h4>
+    <Slider label="最小" unit="°" min={-360} max={360} step={1} value={deg(p.rotation.min)} on={v=>rot({min:v*Math.PI/180})}/>
+    <Slider label="最大" unit="°" min={-360} max={360} step={1} value={deg(p.rotation.max)} on={v=>rot({max:v*Math.PI/180})}/>
+    <h4>扩张倍率</h4>
+    <Slider label="X 最小" min={.5} max={4} step={.1} value={p.expand.xMin} on={xMin=>exp({xMin})}/>
+    <Slider label="X 最大" min={.5} max={4} step={.1} value={p.expand.xMax} on={xMax=>exp({xMax})}/>
+    <Slider label="Y 最小" min={.5} max={4} step={.1} value={p.expand.yMin} on={yMin=>exp({yMin})}/>
+    <Slider label="Y 最大" min={.5} max={4} step={.1} value={p.expand.yMax} on={yMax=>exp({yMax})}/>
+    <Slider label="时长" unit="s" min={.05} max={3} step={.05} value={p.expand.duration} on={duration=>exp({duration})}/>
+    <div className="vs-line"><select aria-label="扩张缓动" value={p.expand.easing} onChange={e=>exp({easing:e.target.value as 'linear'|'easeOut'})}>
+      <option value="easeOut">缓动 · 缓出</option><option value="linear">缓动 · 线性</option>
+    </select></div>
+    <h4>扭曲</h4>
+    <Slider label="振幅" min={0} max={.1} step={.001} value={p.distortion.amplitude} on={amplitude=>dist({amplitude})}/>
+    <Slider label="频率" min={1} max={30} step={.5} value={p.distortion.frequency} on={frequency=>dist({frequency})}/>
+    <Slider label="随机幅度" min={0} max={1} step={.05} value={p.distortion.randomRange} on={randomRange=>dist({randomRange})}/>
+    <div className="vs-line"><button className={p.spinWhileExpand?'on':''} onClick={()=>params({spinWhileExpand:!p.spinWhileExpand})}>
+      外扩时继续旋转 · {p.spinWhileExpand?'开':'关'}</button></div>
+    {p.spinWhileExpand&&<Slider label="转速" unit="°/s" min={0} max={360} step={5} value={Math.round(p.spinSpeed*180/Math.PI)} on={v=>params({spinSpeed:v*Math.PI/180})}/>}
+  </>
 }
 function initial(){
   try {
@@ -546,7 +594,20 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   }
   function makePreviewTrack(u:Unit){
     const overrides=u.kind==='sheet'&&!u.look.texture&&textures[0]?{texture:textures[0].id}:{}
-    return track(u.id,0,1,{overrides})
+    const life=u.kind==='outline'?Math.max(.3,u.outline?.params.expand.duration??1):1
+    return track(u.id,0,life,{overrides})
+  }
+  function makeOutline() {
+    const base=newUnit('outline')
+    const layer=masks[0]
+    const ring=layer?regions[layer.id]?.[0]?.boundary?.[0]:undefined
+    const outline:OutlineSpec=ring&&ring.length>=3
+      ? {...base.outline!,sourceLayerId:layer!.id,outline:ring.map(q=>({x:q.x,y:q.y}))}
+      : base.outline!
+    const count=p.units.filter(u=>u.kind==='outline').length+1
+    const u:Unit={...base,name:'轮廓击中 '+count,outline}
+    edit({...p,units:[...p.units,u]})
+    tell(ring&&ring.length>=3?`已用「${layer!.name}」轮廓新建单体，点击可预览并加入当前组`:'已新建轮廓单体（内置星形），点击可预览并加入当前组')
   }
   function hoverUnit(e:DragEvent<HTMLButtonElement>,u:Unit){
     if(e.pointerType!=='mouse'||e.buttons||document.querySelector('.vs dialog[open]'))return
@@ -704,7 +765,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
           const groups=p.groups.filter(g=>g!==group)
           edit({...p,groups});choose(groups[0])
         }}>删除组</button></div>
-      <h3>单体库 <small>{p.units.length}</small></h3>
+      <h3>单体库 <small>{p.units.length}</small><span className="vs-spacer"/><button title="新建轮廓击中单体" onClick={makeOutline}>＋</button></h3>
       <p>悬停快速预览，点击后可确认加入</p>
       {p.units.map(u=><div key={u.id} className="vs-unit-row"><button className="vs-unit" aria-haspopup="dialog"
         onPointerEnter={e=>hoverUnit(e,u)} onPointerLeave={closeHover} onClick={()=>openUnitPreview(u)}>
@@ -871,13 +932,17 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
               <Slider label="透明度" value={look.opacity} on={opacity=>style({opacity})}/>
             </div>
             <div hidden={lookTool!=='形态'}>
-              <Slider label={KINDS[unit.kind][1]} value={look.shape} on={shape=>style({shape})}/>
-              <Slider label={KINDS[unit.kind][2]} value={look.width} on={width=>style({width})}/>
-              {(unit.kind==='spark'||unit.kind==='smoke')&&<Slider label="数量" min={1} max={96} step={1} value={look.count} on={count=>style({count})}/>}
-              <Slider label="云调制" value={look.cloud} on={cloud=>style({cloud})}/>
-              {source&&<WarpControls look={look} onMode={chooseWarp} onAmount={warp=>style({warp})}/>}
+              {unit.kind==='outline'?unit.outline&&<OutlineControls spec={unit.outline} masks={masks} regions={regions}
+                onChange={next=>patchUnit({...unit,outline:next},'outline')}/>:<>
+                <Slider label={KINDS[unit.kind][1]} value={look.shape} on={shape=>style({shape})}/>
+                <Slider label={KINDS[unit.kind][2]} value={look.width} on={width=>style({width})}/>
+                {(unit.kind==='spark'||unit.kind==='smoke')&&<Slider label="数量" min={1} max={96} step={1} value={look.count} on={count=>style({count})}/>}
+                <Slider label="云调制" value={look.cloud} on={cloud=>style({cloud})}/>
+                {source&&<WarpControls look={look} onMode={chooseWarp} onAmount={warp=>style({warp})}/>}
+              </>}
             </div>
             <div hidden={lookTool!=='纹理与模板'}>
+              {unit.kind!=='outline'&&<>
               <div className="vs-line">
                 <select aria-label="FTX 纹理" value={look.texture} onChange={e=>style({texture:e.target.value})}>
                   <option value="">{unit.kind==='sheet'?'请选择 FTX':'无外部纹理'}</option>
@@ -889,6 +954,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
               </div>
               {look.texture&&<Slider label="着色比例" value={look.tint} on={tint=>style({tint})}/>}
               {look.texture&&panel==='look'&&lookTool==='纹理与模板'&&<FtxControls key={look.texture} look={look} on={style}/>}
+              </>}
               <div className="vs-line">
                 <select aria-label="模板缓冲图层" value={look.stencil} onChange={e=>style({stencil:e.target.value})}>
                   <option value="">模板裁剪 · 关闭</option>

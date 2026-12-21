@@ -129,6 +129,49 @@ test('允许空组与 128 条轨道，拒绝第 129 条', () => {
   assert.throws(() => roundTrip(p))
 })
 
+test('轮廓击中单体随工程保存轮廓、来源图层和变形参数', () => {
+  const p = factory()
+  const u = p.units.find(u => u.kind === 'outline')
+  assert.ok(u)
+  assert.ok(u.outline.outline.length >= 3)
+  u.outline.sourceLayerId = 'layer-a'
+  u.outline.outline = [{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:.25,y:.25},{x:0,y:1}]
+  Object.assign(u.outline.params, {
+    distortion: { amplitude: .05, frequency: 12, randomRange: .4 },
+    rotation: { min: -.5, max: .8 },
+    expand: { xMin: .9, xMax: 3.2, yMin: 1.1, yMax: 2.4, duration: 1.2, easing: 'linear' },
+    spinWhileExpand: false, spinSpeed: 4,
+  })
+  p.groups[0].tracks.push(track(u.id, .4, 1.6))
+  const loaded = roundTrip(p)
+  assert.deepEqual(loaded, p)
+  const row = resolve(loaded, loaded.groups[0].tracks.at(-1))
+  assert.equal(row.kind, 'outline')
+  assert.deepEqual(row.outline, u.outline)
+  const spark = loaded.units.find(u => u.kind === 'spark')
+  assert.equal(resolve(loaded, loaded.groups[0].tracks[0]).outline, undefined)
+  assert.ok(spark)
+})
+
+test('拒绝损坏的轮廓单体数据', () => {
+  const cases = {
+    '缺少轮廓': u => { delete u.outline },
+    '轮廓点过少': u => { u.outline.outline = [{x:0,y:0},{x:1,y:0}] },
+    '轮廓点非有限': u => { u.outline.outline[0].x = NaN },
+    '来源图层类型错误': u => { u.outline.sourceLayerId = 3 },
+    '缓动类型错误': u => { u.outline.params.expand.easing = 'bounce' },
+    '扩张时长越界': u => { u.outline.params.expand.duration = 0 },
+    '旋转外扩开关类型错误': u => { u.outline.params.spinWhileExpand = 1 },
+    '非轮廓单体带轮廓': p => { p.units[0].outline = p.units.at(-1).outline },
+  }
+  for (const [message, mutate] of Object.entries(cases)) {
+    const p = factory()
+    const u = p.units.find(u => u.kind === 'outline')
+    mutate(message === '非轮廓单体带轮廓' ? p : u)
+    assert.throws(() => roundTrip(p), Error, message)
+  }
+})
+
 test('拒绝损坏或无法正确解析的工程', () => {
   assert.throws(() => parseProject('{'), SyntaxError)
   const cases = {

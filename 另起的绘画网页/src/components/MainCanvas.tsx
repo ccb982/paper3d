@@ -10,7 +10,7 @@ import { findRegionByPoint, findRegionIndexByPoint, isPointInPolygonWithHoles } 
 import { drawCircleOnBuffer } from '../utils/paintBufferUtils';
 import { computeAllDashedClosedRegions, findRegionAtPoint, findRegionById, DashedSubRegion } from '../utils/colorExtractionUtils';
 import { processMaskRingCPU } from '../utils/gpuMaskProcessor';
-import earcut from 'earcut';
+import { triangulateEntity } from '../core/regionGeometry';
 import { useFluidSolver } from '../fluid/useFluidSolver';
 const PAINT_BUFFER_SIZE = 512; // 绘制缓冲区固定尺寸
 
@@ -650,145 +650,21 @@ useEffect(() => {
     const vertexCount = entity.getTotalVertices();
     const numFrames = entity.getNumFrames();
 
-    // --- 1. 将所有环转换为 Vector2（画布像素坐标，worldToCanvas 同映射） ---
-    // ★ 帧内容全帧铺满画布、绑定不做等比变换，故无论是否绑定，
-    //   顶点一律使用 worldToCanvas(p, canvasWidth, canvasHeight)，
-    //   与 2D 覆盖层 worldToCanvas 逐点重合。区域裁剪由模板缓冲负责。
-    const allRingsVec = entity.boundary.map(ring =>
-      ring.map(p => {
-        return new THREE.Vector2(
-          p.x * canvasWidth,
-          (1 - p.y) * canvasHeight
-        );
-      })
+    // --- 1. 统一几何：清洗 + earcut 三角剖分（含内孔；与特效工作台共用 regionGeometry） ---
+    const tri = triangulateEntity(entity);
+    if (!tri) { continue; }
+    // ★ 帧内容全帧铺满画布、绑定不做等比变换，顶点一律使用画布像素坐标；
+    //   与 2D 覆盖层 worldToCanvas 逐点重合，区域裁剪由模板缓冲负责。
+    const allRingsVec = tri.rings.map(ring =>
+      ring.map(p => new THREE.Vector2(
+        p.x * canvasWidth,
+        (1 - p.y) * canvasHeight
+      ))
     );
-
-    if (allRingsVec.length === 0 || allRingsVec[0].length < 3) {
-      continue;
-    }
-
-    // --- 2. 三角剖分（使用 earcut，支持孔洞） ---
     const allPoints = allRingsVec.flat();
-    
-    // 构建扁平坐标数组 [x0,y0, x1,y1, ...] 和每个环的长度
-    const flatCoords: number[] = [];
-    const ringLengths: number[] = [];
-    for (const ring of allRingsVec) {
-      ringLengths.push(ring.length);
-      for (const v of ring) {
-        flatCoords.push(v.x, v.y);
-      }
-    }
-    
-    // ★ 数据清洗：过滤 NaN/Infinity
-    for (let i = 0; i < flatCoords.length; i++) {
-      if (!isFinite(flatCoords[i])) {
-        flatCoords[i] = 0;
-      }
-    }
-    // 去除连续重复点
-    for (let ri = 0; ri < ringLengths.length; ri++) {
-      const start = ringLengths.slice(0, ri).reduce((s, l) => s + l, 0);
-      const len = ringLengths[ri];
-      const keep: number[] = [];
-      for (let vi = 0; vi < len; vi++) {
-        const idx = (start + vi) * 2;
-        const prevIdx = (start + ((vi - 1 + len) % len)) * 2;
-        if (vi > 0 && flatCoords[idx] === flatCoords[prevIdx] && flatCoords[idx + 1] === flatCoords[prevIdx + 1]) {
-          continue; // 跳过与上一个相同的点
-        }
-        keep.push(vi);
-      }
-      if (keep.length < 3) {
-        continue;
-      }
-      // 重写该环数据，只保留 keep 中的顶点
-      const keptCoords: number[] = [];
-      for (const vi of keep) {
-        keptCoords.push(flatCoords[(start + vi) * 2], flatCoords[(start + vi) * 2 + 1]);
-      }
-      // 替换 flatCoords 中对应段
-      const before = flatCoords.slice(0, start * 2);
-      const after = flatCoords.slice((start + len) * 2);
-      flatCoords.length = 0;
-      flatCoords.push(...before, ...keptCoords, ...after);
-      ringLengths[ri] = keep.length;
-    }
-    // ★ 重新计算 allPoints（与清洗后的 flatCoords 保持一致）
-    allPoints.length = 0;
-    for (let i = 0; i < flatCoords.length; i += 2) {
-      allPoints.push(new THREE.Vector2(flatCoords[i], flatCoords[i + 1]));
-    }
-    
-    // 构建 holeIndices：earcut 需要每个孔洞在顶点数组中的起始索引（累计和）
-    const holeIndices: number[] | null = ringLengths.length > 1
-      ? (() => {
-          const indices: number[] = [];
-          let cumSum = ringLengths[0]; // 第一个环是外环
-          for (let i = 1; i < ringLengths.length; i++) {
-            indices.push(cumSum);
-            cumSum += ringLengths[i];
-          }
-          return indices;
-        })()
-      : null;
-    
-    let indices: number[];
-    try {
-      indices = earcut(flatCoords, holeIndices, 2);
-    } catch (e) {
-      indices = [];
-    }
-    
-    console.log(`[三角剖分诊断] 区域#${entity.id} 顶点数=${flatCoords.length/2} 环数=${ringLengths.length} holeIndices=${holeIndices?.length??0} 索引数=${indices.length} 三角形数=${indices.length/3}`);
+    const indices = tri.indices;
+    console.log(`[三角剖分诊断] 区域#${entity.id} 顶点数=${allPoints.length} 环数=${allRingsVec.length} 三角形数=${indices.length / 3}`);
 
-    // 【调试】逐点独立转换：2D 覆盖层源点 vs WebGL 网格顶点，各自映射到画布像素坐标。
-    //   2D 侧：regionPolygonsCache/anno 世界点 → worldToCanvas（覆盖层实际绘制所用）
-    //   WebGL 侧：entity.boundary 世界点 → x*canvasWidth, (1-y)*canvasHeight（网格实际所用）
-    //   逐点比较，任何一环不一致都会暴露。
-    {
-      const cachePolygons = activeLayerId ? (regionPolygonsCache[activeLayerId] || []) : [];
-      const cachePoly = cachePolygons[entity.id];
-      const src2d = anno ? anno.polygon : cachePoly;
-
-      const wglWorldPoints = entity.boundary;           // WebGL 侧原始世界坐标
-      const toCanvasGL = (p: Point) => ({ x: p.x * canvasWidth, y: (1 - p.y) * canvasHeight });
-
-      if (!src2d || src2d.length === 0) {
-        console.warn(`[逐点比较] 区域#${entity.id} 2D 侧无多边形（anno/cachePoly 缺失）`);
-      } else {
-        const src2dWorld = src2d;                        // 2D 侧原始世界坐标
-        console.log(`[逐点比较] 区域#${entity.id} 2D侧=${anno ? 'anno' : 'cachePoly'} 环数=${src2dWorld.length} WebGL环数=${wglWorldPoints.length} 画布=${canvasWidth}×${canvasHeight}`);
-        let maxErr = 0, sumErr = 0, pairs = 0;
-        const ringCount = Math.max(src2dWorld.length, wglWorldPoints.length);
-        for (let ri = 0; ri < ringCount; ri++) {
-          const ring2d = src2dWorld[ri] || [];
-          const ringGl = wglWorldPoints[ri] || [];
-          const n = Math.max(ring2d.length, ringGl.length);
-          for (let vi = 0; vi < n; vi++) {
-            const p2dW = ring2d[vi];
-            const pGlW = ringGl[vi];
-            if (!p2dW || !pGlW) continue;
-            const p2dC = worldToCanvasFn(p2dW.x, p2dW.y);   // 2D 覆盖层实际画布坐标
-            const pGlC = toCanvasGL(pGlW);                  // WebGL 实际画布坐标
-            const err = Math.hypot(p2dC.x - pGlC.x, p2dC.y - pGlC.y);
-            maxErr = Math.max(maxErr, err);
-            sumErr += err;
-            pairs++;
-            // 每环打印前 4 个顶点样本 + 首尾查看完整趋势
-            if (vi < 4 || vi >= n - 1) {
-              const dW = `Δ世界[${(p2dW.x - pGlW.x).toExponential(2)},${(p2dW.y - pGlW.y).toExponential(2)}]`;
-              const dC = `Δ画布[${(p2dC.x - pGlC.x).toExponential(2)},${(p2dC.y - pGlC.y).toExponential(2)}]`;
-              console.log(
-                `  环${ri}点${vi} 2D画布(${p2dC.x.toFixed(3)},${p2dC.y.toFixed(3)}) WebGL画布(${pGlC.x.toFixed(3)},${pGlC.y.toFixed(3)}) err=${err.toFixed(3)}px ${dW} ${dC}`
-              );
-            }
-          }
-        }
-        const avgErr = pairs ? sumErr / pairs : 0;
-        console.log(`[逐点比较] 区域#${entity.id} 顶点对=${pairs} maxErr=${maxErr.toFixed(3)}px avgErr=${avgErr.toFixed(3)}px ${maxErr < 0.001 ? '完全重合✓' : `偏移(Δ=${maxErr.toFixed(3)}px)✗`}`);
-      }
-    }
 
     // 【帧回读】从最终帧纹理（boundBaseTexture/fullBase 全帧）读像素足迹，
     //   与绘制圆（entity.worldBbox→画布）对比——验证"导出的圆在帧数据里的
@@ -832,23 +708,6 @@ useEffect(() => {
       }
     }
     
-    // 验证索引有效性
-    if (indices.length === 0 || indices.length % 3 !== 0) {
-      console.warn(`[三角剖分诊断] ⚠️ earcut失败，回退到仅外环`);
-      // 回退：仅外环剖分（无孔洞 → holeIndices=null）
-      const outerLen = ringLengths[0];
-      const outerFlat = flatCoords.slice(0, outerLen * 2);
-      try {
-        indices = earcut(outerFlat, null, 2);
-      } catch (e2) {
-        indices = [];
-      }
-      if (indices.length === 0 || indices.length % 3 !== 0) {
-        console.warn(`[三角剖分诊断] ⚠️ 外环剖分也失败，跳过该区域`);
-        continue;
-      }
-    }
-
     // --- 3. 构建填充网格（带洞） ---
     const fillGeom = new THREE.BufferGeometry();
     const positions = new Float32Array(allPoints.length * 3);

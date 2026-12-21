@@ -8,6 +8,7 @@ export const KINDS = {
   smoke: ['流云烟尘', '上升', '蓬松', '错层烟团与受光边缘'],
   decal: ['星轨刻印', '透视', '刻线', '旋转星芒、刻印与地面余光'],
   sheet: ['手绘贴片', '扩张', '消散', '按原画布比例显示 FTX'],
+  outline: ['轮廓击中', '扩张', '扭曲', '按区域轮廓旋转、扩张、扭曲的击中特效'],
 } as const
 export type PresetId = keyof typeof KINDS
 export interface Look {
@@ -31,7 +32,38 @@ export interface Look {
   tint: number
   blend: 'add' | 'normal'
 }
-export interface Unit { id: string; name: string; kind: PresetId; look: Look }
+/** 轮廓击中单体的随机变形参数，与 effectShape/variantGenerator 同一口径（弧度、倍率、秒）。 */
+export interface OutlineParams {
+  distortion: { amplitude: number; frequency: number; randomRange: number }
+  rotation: { min: number; max: number }
+  expand: { xMin: number; xMax: number; yMin: number; yMax: number; duration: number; easing: 'linear' | 'easeOut' }
+  spinWhileExpand: boolean
+  spinSpeed: number
+}
+export interface OutlineSpec {
+  sourceLayerId: string
+  outline: { x: number; y: number }[]
+  params: OutlineParams
+}
+export function defaultOutlineParams(): OutlineParams {
+  return {
+    distortion: { amplitude: 0.03, frequency: 8, randomRange: 0.6 },
+    rotation: { min: 0, max: Math.PI * 2 },
+    expand: { xMin: 1.3, xMax: 2.5, yMin: 1.3, yMax: 2.5, duration: 0.5, easing: 'easeOut' },
+    spinWhileExpand: true,
+    spinSpeed: 2,
+  }
+}
+function starOutline(): { x: number; y: number }[] {
+  const pts: { x: number; y: number }[] = []
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + i * Math.PI / 5
+    const r = i % 2 === 0 ? .5 : .22
+    pts.push({ x: Math.cos(a) * r, y: Math.sin(a) * r })
+  }
+  return pts
+}
+export interface Unit { id: string; name: string; kind: PresetId; look: Look; outline?: OutlineSpec }
 export interface Track {
   id: string
   unit: string
@@ -53,7 +85,8 @@ export const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b
 export const findUnit = (p: Project, ref: Track) => p.units.find(u => u.id === ref.unit)!
 export function resolve(p: Project, ref: Track) {
   const u = findUnit(p, ref)
-  return { ...ref, kind: u.kind, look: { ...u.look, ...ref.overrides } }
+  return { ...ref, kind: u.kind, look: { ...u.look, ...ref.overrides },
+    outline: u.kind === 'outline' ? u.outline : undefined }
 }
 export type Resolved = ReturnType<typeof resolve>
 export function newUnit(kind: PresetId, id: string = uid()): Unit {
@@ -64,11 +97,15 @@ export function newUnit(kind: PresetId, id: string = uid()): Unit {
     spark: { color: '#ffd78a', count: 46, width: .6, shape: .95, cloud: 0 },
     decal: { color: '#a776ff', width: .49, shape: .45, cloud: .22 },
     sheet: { color: '#ffffff', tint: 0, shape: .14, width: .32, blend: 'normal' },
+    outline: { color: '#53f6ff', shape: .55, width: .42, cloud: 0, blend: 'add' },
   }
-  return { id, name: KINDS[kind][0], kind, look: {
+  const look: Look = {
     color: '#ffffff', power: 1, opacity: 1, warp: 0, cloud: .48, shape: .5, width: .5, count: 12,
     texture: '', stencil: '', invert: false, tint: .5, blend: 'add', liveFtx:true, ...partial[kind],
-  } }
+  }
+  if (kind === 'outline') return { id, name: KINDS[kind][0], kind, look,
+    outline: { sourceLayerId: '', outline: starOutline(), params: defaultOutlineParams() } }
+  return { id, name: KINDS[kind][0], kind, look }
 }
 export function track(unit: string, start = 0, life = 1, patch: Partial<Track> = {}): Track {
   return { id: uid(), unit, start, life, scale: 1, angle: 0, x: 0, y: 0, muted: false, overrides: {}, ...patch }
@@ -156,8 +193,27 @@ export function parseProject(raw: string): Project {
       else check(finite(v,0,key === 'power' ? 3 : 1))
     }
   }
+  function validateOutline(u: Unit) {
+    if (u.kind !== 'outline') { check(u.outline === undefined); return }
+    const o = u.outline
+    check(o && typeof o === 'object' && !Array.isArray(o))
+    check(typeof o!.sourceLayerId === 'string' && o!.sourceLayerId.length < 1024)
+    check(Array.isArray(o!.outline) && o!.outline.length >= 3 && o!.outline.length <= 4096)
+    for (const pt of o!.outline) check(pt && finite(pt.x, -1e6, 1e6) && finite(pt.y, -1e6, 1e6))
+    const pr = o!.params
+    check(pr && typeof pr === 'object' && !Array.isArray(pr))
+    check(typeof pr.spinWhileExpand === 'boolean' && finite(pr.spinSpeed, -20, 20))
+    check(pr.rotation && finite(pr.rotation.min, -10, 10) && finite(pr.rotation.max, -10, 10))
+    check(pr.distortion && finite(pr.distortion.amplitude, 0, 1)
+      && finite(pr.distortion.frequency, 0, 100) && finite(pr.distortion.randomRange, 0, 1))
+    const e = pr.expand
+    check(e && finite(e.xMin, .01, 10) && finite(e.xMax, .01, 10)
+      && finite(e.yMin, .01, 10) && finite(e.yMax, .01, 10) && finite(e.duration, .01, 10)
+      && (e.easing === 'linear' || e.easing === 'easeOut'))
+  }
   for (const u of p.units) {
-    unique(u.id); check(valid(u.name) && typeof u.kind==='string' && Object.prototype.hasOwnProperty.call(KINDS,u.kind)); validateLook(u.look,true)
+    unique(u.id); check(valid(u.name) && typeof u.kind==='string' && Object.prototype.hasOwnProperty.call(KINDS,u.kind))
+    validateLook(u.look,true); validateOutline(u)
   }
   for (const g of p.groups) {
     unique(g.id); check(valid(g.name) && Array.isArray(g.tracks) && g.tracks.length <= 128)

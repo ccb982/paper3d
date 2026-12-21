@@ -37,7 +37,8 @@ export function segments(kind: Resolved['kind'],lite:boolean) {
   return kind==='ribbon' ? (lite?36:72) : kind==='ring' ? (lite?64:112) : 1
 }
 function compatible(a:Entry,b:Entry) {
-  return !a.row.look.stencil && !b.row.look.stencil && a.row.kind===b.row.kind
+  return a.row.kind!=='outline' && b.row.kind!=='outline'
+    && !a.row.look.stencil && !b.row.look.stencil && a.row.kind===b.row.kind
     && a.imageKey===b.imageKey && a.row.look.blend===b.row.look.blend && a.instances===b.instances
 }
 /** 反选只改变模板测试值，模板写入的轮廓由图层和变换决定。 */
@@ -80,6 +81,11 @@ function envelope(r:Resolved, count:number) {
   const {shape:s,width:w} = r.look
   switch(r.kind) {
     case 'sheet': return 4*(.72+.5*s)**2
+    case 'outline': {
+      const e=r.outline?.params.expand
+      const sx=Math.max(1,e?.xMin??1,e?.xMax??1), sy=Math.max(1,e?.yMin??1,e?.yMax??1)
+      return sx*sy
+    }
     case 'decal': return 4*(.24+.76*s)
     case 'ring': return Math.PI*(1.12**2-.53**2)*(.18+.82*s)
     case 'ribbon': {
@@ -211,7 +217,8 @@ export function planBudget(rows:Resolved[],lite:boolean,resources:Resources):Pla
       imageKey:l.texture?textureKey(l):'',
       paletteKey:l.texture&&l.liveFtx?paletteKey(l):undefined,
       area:envelope(row,instances)*scale,maskArea:2*(stencil?.area??0)*scale,
-      triangles:2*instances*segments(row.kind,lite),maskTriangles:2*(stencil?.triangles??0),
+      triangles:row.kind==='outline'?Math.max(1,(row.outline?.outline.length??3)-2):2*instances*segments(row.kind,lite),
+      maskTriangles:2*(stencil?.triangles??0),
       reads:(l.texture?(l.liveFtx?2:1):0)+(l.cloud>0?(lite?1:2):0),
     }
     const last=batches[batches.length-1]

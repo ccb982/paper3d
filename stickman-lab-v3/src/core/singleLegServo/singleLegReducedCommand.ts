@@ -303,16 +303,19 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     if (!st || !sf || !wf) return this.finish('no-entry-support');
 
     this.phaseT += dt;
-    // 首步不拿静稳/站距门限卡死：只要双脚有接触就接管并主动把宽站姿收敛到可迈步站距。
-    if (!this.plan && sf.contact && wf.contact) {
+    // 首步不拿静稳/载荷门限卡死：双脚有接触且基本可动就接管；极宽站姿额外内收目标线。
+    if (!this.plan && sf.contact && wf.contact
+      && Math.hypot(st.comVX, st.comVY, st.comVZ) < 0.12
+      && Math.hypot(sf.footX - wf.footX, sf.footZ - wf.footZ) > 0.12
+      && sign * (sf.footZ - wf.footZ) > 0.10) {
       const stanceFoot = captureFoot(sf, part('foot_' + side).rotation());
       const swingFoot = captureFoot(wf, part('foot_' + sideSwing).rotation());
       const stanceLeg = legIndices(w, side), swingLeg = legIndices(w, sideSwing);
       if (!this.upperRef) this.upperRef = new SingleLegUpperBody(w);
       const rawWidth = sign * (stanceFoot.z - swingFoot.z);
-      this.lanes = rawWidth > 0 && Math.abs(rawWidth) > 0.30
+      this.lanes = rawWidth > 0 && Math.abs(rawWidth) > 0.38
         ? (() => {
-          const swingLane = stanceFoot.z - sign * 0.26;
+          const swingLane = stanceFoot.z - sign * 0.28;
           return side === 'l' ? { l: stanceFoot.z, r: swingLane } : { l: swingLane, r: stanceFoot.z };
         })()
         : initialLanes(side, stanceFoot.z, swingFoot.z);
@@ -713,8 +716,8 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     const stableSupport = supportFoot(sf, weight, 0.85);
     const holdLegal = assessment.legal;
     const calmSpeed = Math.hypot(st.comVX, st.comVY, st.comVZ);
-    const firstShiftOk = sf.contact && sf.fz >= 0.60 * weight && calmSpeed < 0.12;
-    const firstLiftOk = sf.contact && sf.fz >= 0.45 * weight && assessment.swingClearanceM >= 0.012;
+    const firstShiftOk = sf.contact && sf.fz >= 0.70 * weight && calmSpeed < 0.10;
+    const firstLiftOk = sf.contact && sf.fz >= 0.50 * weight && assessment.swingClearanceM >= 0.018;
     const reached = this.stepMode === 'first' ? firstLiftOk
       : assessment.swingClearanceM >= CLEARANCE - 0.012 && holdLegal;
 

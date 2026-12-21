@@ -220,6 +220,8 @@ while (w.clock - entry < limit) {
       speedLastT = w.clock; speedLastX = comX; speedSamples++;
       speedLeadSum += leadMm;
     }
+    process.stderr.write(`[walk ${startSide}] step ${st.completedSteps} t=${w.clock.toFixed(1)} front=${front} lead=${leadMm} width=${((f.z - r.z) * (front === 'l' ? 1 : -1) * 1000).toFixed(1)}
+`);
     lastStepCompletedAt = w.clock;
     stepChestMin = Infinity; stepChestMax = -Infinity; stepCoPMax = 0;
     settlePeak = 0; settleMinAfter = Infinity; settleMinAt = 0; settleMinFrame = 0; settleLost = 0; settleFrames = 0; settleReached = false; settleSample.length = 0;

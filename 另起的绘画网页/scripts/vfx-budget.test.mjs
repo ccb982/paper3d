@@ -249,6 +249,29 @@ test('不同 UV 样式和强度可以合批，样式不增加纹理采样预算'
   assert.deepEqual({...enabled.peak,warped:0},disabled.peak)
 })
 
+test('轮廓击中按真实三角数计费，不和其他单体合批，可受模板裁剪约束', () => {
+  const project = factory()
+  const unit = project.units.find(u => u.kind === 'outline')
+  assert.ok(unit)
+  unit.outline.outline = [{x:0,y:0},{x:1,y:0},{x:1,y:1},{x:.25,y:.25},{x:0,y:1}]
+  const outline = resolve(project, track(unit.id, 0, 1, {scale: .25}))
+  const plan = mobile([outline])
+  assert.deepEqual(plan.skipped, [])
+  assert.deepEqual(plan.batches, [[outline]])
+  assert.equal(plan.peak.calls, 1)
+  assert.equal(plan.peak.triangles, 3)
+  near(plan.peak.coverage, 2.5 * 2.5 * (.25/(2*SPAN))**2)
+  outline.look.stencil = 'mask'
+  const clipped = mobile([outline])
+  assert.deepEqual(clipped.skipped, [])
+  assert.equal(clipped.peak.calls, 3)
+  assert.equal(clipped.peak.triangles, 3 + 6 * 2)
+  assert.deepEqual(clipped.stencils, new Set(['mask']))
+  outline.look.stencil = ''
+  const ring = resolve(project, track(project.units.find(u => u.kind === 'ring').id, 0, 1, {scale: .25}))
+  assert.equal(mobile([outline, ring]).batches.length, 2)
+})
+
 test('固定 CPU 轨道数和活跃数，静音行不消耗额度', () => {
   const rows = Array.from({length:17},(_,i)=>row('decal',{}, {start:i/2,life:.5}))
   assert.equal(mobile(rows).skipped[0].reason,'rows')

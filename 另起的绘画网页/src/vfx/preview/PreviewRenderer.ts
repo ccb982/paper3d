@@ -1,5 +1,8 @@
 import * as THREE from 'three'
-import type { PresetId, Resolved } from '../presets'
+import { defaultOutlineParams, type OutlineSpec, type PresetId, type Resolved } from '../presets'
+import { generateVariant } from '../../effectShape/variantGenerator'
+import type { EffectShapeDef } from '../../effectShape/types'
+import { triangulateEntity } from '../../core/regionGeometry'
 import { StudioCloud } from '../cloud/StudioCloud'
 import { disposeStudioTextures, getStudioTextures, getStencilGeometry, retainStudioResources, writePalette } from '../studioTextures'
 import { baseTexture } from '../texturePool'
@@ -10,12 +13,82 @@ import { measureDraws } from './ftxTiming'
 import { pixelsPerUnit } from '../transformMath'
 import { DEFAULT_WARP, WARP_MODES } from '../runtime/warpModes'
 
-const kindId: Record<PresetId,number> = { ribbon:0, ring:1, spark:2, smoke:3, decal:4, sheet:5 }
+const kindId: Record<PresetId,number> = { ribbon:0, ring:1, spark:2, smoke:3, decal:4, sheet:5, outline:6 }
 type Row = Resolved
 type MaskMesh = THREE.Mesh<THREE.BufferGeometry,THREE.MeshBasicMaterial>
 type StencilPass = {row:Row; write:MaskMesh; restore:MaskMesh}
 type Batch = {
   rows:Row[]; mesh:THREE.Mesh<THREE.InstancedBufferGeometry,THREE.ShaderMaterial>; stencil?:StencilPass
+}
+type OutlineItem = {
+  row:Row
+  mesh:THREE.Mesh<THREE.BufferGeometry,THREE.ShaderMaterial>
+  stencil?:StencilPass
+  sig:string
+  order:number
+}
+
+// 轮廓击中：顶点按 earcut 剖分的轮廓，着色器里完成外扩、继续旋转和消隐。
+const outlineVertex = /* glsl */ `
+uniform float uClock, uStart, uLife, uDuration, uSpin, uScaleX, uScaleY, uEase;
+varying vec2 vBase;
+varying float vRaw;
+void main() {
+  float elapsed = max(0., uClock - uStart);
+  float d = uDuration > 0. ? clamp(elapsed / uDuration, 0., 1.) : 1.;
+  float e = uEase > .5 ? 1. - pow(1. - d, 3.) : d;
+  vec2 p = position.xy;
+  float a = uSpin * elapsed;
+  float c = cos(a), s = sin(a);
+  p = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+  p *= vec2(mix(1., uScaleX, e), mix(1., uScaleY, e));
+  vBase = position.xy;
+  vRaw = clamp(elapsed / max(1e-4, uLife), 0., 1.);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 0., 1.);
+}
+`
+const outlineFragment = /* glsl */ `
+uniform vec3 uColor;
+uniform float uPower, uOpacity, uExtent;
+varying vec2 vBase;
+varying float vRaw;
+void main() {
+  float r = clamp(length(vBase) / max(1e-4, uExtent), 0., 1.);
+  float core = mix(1.35, .55, smoothstep(0., 1., r));
+  float fade = smoothstep(0., .05, vRaw) * (1. - smoothstep(.78, 1., vRaw));
+  gl_FragColor = vec4(uColor * (uPower * core), uOpacity * fade);
+}
+`
+const FALLBACK_OUTLINE = [{ x: -.5, y: -.5 }, { x: .5, y: -.5 }, { x: 0, y: .5 }]
+// 由轮廓生成归一化几何（最长边缩放到 1）与本次随机变体参数，复用纯函数生成器。
+function buildOutlineGeometry(spec: OutlineSpec | undefined, seedValue: number) {
+  const params = spec?.params ?? defaultOutlineParams()
+  const source = spec?.outline && spec.outline.length >= 3 ? spec.outline : FALLBACK_OUTLINE
+  const def: EffectShapeDef = { id: 0, name: '', outline: source, fill: { h: 0, s: 0, l: 0, a: 1 }, params }
+  const variant = generateVariant(def, seedValue)
+  const tri = triangulateEntity({ boundary: [variant.vertices] }) ?? triangulateEntity({ boundary: [FALLBACK_OUTLINE] })!
+  const outer = tri.rings[0]
+  let cx = 0, cy = 0
+  for (const p of outer) { cx += p.x; cy += p.y }
+  cx /= outer.length; cy /= outer.length
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+  for (const p of outer) {
+    if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x
+    if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y
+  }
+  const span = Math.max(1e-6, maxX - minX, maxY - minY)
+  const points = new Float32Array((tri.positions.length / 2) * 3)
+  let extent = 0
+  for (let i = 0; i < tri.positions.length; i += 2) {
+    const x = (tri.positions[i] - cx) / span, y = (tri.positions[i + 1] - cy) / span
+    const j = (i / 2) * 3
+    points[j] = x; points[j + 1] = y; points[j + 2] = 0
+    extent = Math.max(extent, Math.hypot(x, y))
+  }
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(points, 3))
+  geometry.setIndex(tri.indices)
+  return { geometry, extent, variant, params }
 }
 
 export interface PreviewRendererOptions {
@@ -42,6 +115,7 @@ export class PreviewRenderer {
     stencilWrite:true, stencilWriteMask:1, stencilFunc:THREE.AlwaysStencilFunc, stencilZPass:THREE.InvertStencilOp
   })
   private meshes: Batch[]=[]
+  private outlines=new Map<string,OutlineItem>()
   private palettes?:THREE.DataTexture
   private stencilPasses: StencilPass[]=[]
   private planes=new Map<number,THREE.PlaneGeometry>()
@@ -169,10 +243,16 @@ export class PreviewRenderer {
     this.showNoise=noise
     retainStudioResources(plan.textures,plan.stencils)
     // 预算器已在纹理分配前决定实际批次。云调试视图单独绘制一张平面。
-    const groups=noise?[[{
+    const outlineRows:Row[]=[]
+    const baseGroups=noise?[[{
       id:'cloud',kind:'sheet',start:-1,life:1000,x:0,y:0,scale:1,angle:0,
       look:{color:'#ffffff',opacity:1,shape:.44,power:1,blend:'normal',width:0,warp:0,cloud:1,tint:0}
     } as Row]]:plan.batches
+    const groups=noise?baseGroups:baseGroups.filter(items=>{
+      if(items[0].kind!=='outline')return true
+      outlineRows.push(...items)
+      return false
+    })
     const paletteRows=this.configurePalettes(groups)
     while(this.meshes.length>groups.length) this.release(this.meshes.pop()!)
     let pass:StencilPass|undefined
@@ -234,6 +314,52 @@ export class PreviewRenderer {
         b.stencil=undefined
       }
     })
+    const liveOutlines=new Set(outlineRows.map(r=>r.id))
+    for(const [id,item] of this.outlines)if(!liveOutlines.has(id)){
+      this.releaseOutline(item)
+      this.outlines.delete(id)
+    }
+    let slot=groups.length
+    for(const r of outlineRows){
+      const l=r.look
+      const item=this.outlines.get(r.id)??this.createOutline(r)
+      const sig=JSON.stringify([r.outline?.outline,r.outline?.params])
+      if(item.sig!==sig){
+        const {geometry,extent,variant,params}=buildOutlineGeometry(r.outline,Math.floor(seed(r.id)*0xffffffff))
+        item.mesh.geometry.dispose()
+        item.mesh.geometry=geometry
+        item.sig=sig
+        const u=item.mesh.material.uniforms
+        u.uExtent.value=extent
+        u.uScaleX.value=variant.scaleX
+        u.uScaleY.value=variant.scaleY
+        u.uSpin.value=variant.spin
+        u.uDuration.value=params.expand.duration
+        u.uEase.value=params.expand.easing==='easeOut'?1:0
+      }
+      const mat=item.mesh.material,u=mat.uniforms
+      const rgb=parseInt(l.color.slice(1),16)
+      u.uColor.value.setRGB((rgb>>16)/255,((rgb>>8)&255)/255,(rgb&255)/255)
+      u.uPower.value=l.power
+      u.uOpacity.value=l.opacity
+      u.uStart.value=r.start
+      u.uLife.value=r.life
+      mat.blending=l.blend==='add'?THREE.AdditiveBlending:THREE.NormalBlending
+      mat.stencilWrite=!!l.stencil
+      mat.stencilRef=l.invert?0:1
+      item.mesh.position.set(r.x,r.y,0)
+      item.mesh.rotation.z=r.angle*Math.PI/180
+      item.mesh.scale.setScalar(r.scale)
+      item.mesh.renderOrder=slot*3+1
+      item.order=slot
+      slot++
+      item.row=r
+      item.stencil=undefined
+      if(l.stencil){
+        if(!pass||!sameStencil(pass.row,r))pass=this.stencilPass(r,passCount++)
+        item.stencil=pass
+      }
+    }
     this.releaseStencilPasses(passCount)
   }
   render(time:number,dt:number) {
@@ -241,6 +367,14 @@ export class PreviewRenderer {
     let visible=0, instances=0, needsCloud=this.alwaysCloud || this.showNoise
     let pass:StencilPass|undefined
     for(const pair of this.stencilPasses)pair.write.visible=pair.restore.visible=false
+    const startsPass=(meshOrder:number,stencil:StencilPass)=>{
+      if(!pass || !sameStencil(pass.row,stencil.row)){
+        pass=stencil
+        pass.write.visible=pass.restore.visible=true
+        pass.write.renderOrder=meshOrder-1
+      }
+      pass.restore.renderOrder=meshOrder+1
+    }
     for(const b of this.meshes) {
       let active=false
       for(const r of b.rows) if(activeAt(r,time)) {
@@ -251,14 +385,15 @@ export class PreviewRenderer {
       b.mesh.visible=active
       if(!active)continue
       instances+=b.mesh.geometry.instanceCount
-      if(!b.stencil)continue
-      // 在首个使用者前写入，最后一个使用者后恢复，透明特效的顺序不变。
-      if(!pass || !sameStencil(pass.row,b.stencil.row)){
-        pass=b.stencil
-        pass.write.visible=pass.restore.visible=true
-        pass.write.renderOrder=b.mesh.renderOrder-1
-      }
-      pass.restore.renderOrder=b.mesh.renderOrder+1
+      if(b.stencil)startsPass(b.mesh.renderOrder,b.stencil)
+    }
+    for(const item of [...this.outlines.values()].sort((a,b)=>a.order-b.order)) {
+      const active=activeAt(item.row,time)
+      item.mesh.visible=active
+      if(!active)continue
+      visible++
+      instances++
+      if(item.stencil)startsPass(item.mesh.renderOrder,item.stencil)
     }
     if(needsCloud) this.ensureCloud()
     if(this.cloud && needsCloud) {
@@ -287,6 +422,29 @@ export class PreviewRenderer {
       ()=>{this.configure(original,this.zoom,false);this.render(time,0)})
     return {...result,time}
   }
+  private createOutline(row:Row):OutlineItem {
+    const material=new THREE.ShaderMaterial({
+      uniforms:{
+        uClock:this.clock, uStart:{value:row.start}, uLife:{value:row.life}, uDuration:{value:.5},
+        uSpin:{value:0}, uScaleX:{value:1}, uScaleY:{value:1}, uEase:{value:1},
+        uColor:{value:new THREE.Color('#ffffff')}, uPower:{value:1}, uOpacity:{value:1}, uExtent:{value:1},
+      }, vertexShader:outlineVertex, fragmentShader:outlineFragment, transparent:true, side:THREE.DoubleSide,
+      depthWrite:false, depthTest:false, toneMapped:false, stencilWriteMask:0, stencilFuncMask:1,
+      stencilFunc:THREE.EqualStencilFunc,
+    })
+    material.forceSinglePass=true
+    const mesh=new THREE.Mesh(new THREE.BufferGeometry(),material)
+    mesh.frustumCulled=false
+    this.scene.add(mesh)
+    const item:OutlineItem={row,mesh,sig:'',order:0}
+    this.outlines.set(row.id,item)
+    return item
+  }
+  private releaseOutline(item:OutlineItem) {
+    this.scene.remove(item.mesh)
+    item.mesh.material.dispose()
+    item.mesh.geometry.dispose()
+  }
   private release(b:Batch) {
     this.scene.remove(b.mesh)
     b.mesh.material.dispose()
@@ -300,6 +458,8 @@ export class PreviewRenderer {
   }
   dispose(){
     this.meshes.forEach(b=>this.release(b))
+    this.outlines.forEach(item=>this.releaseOutline(item))
+    this.outlines.clear()
     this.releaseStencilPasses(0)
     this.maskMat.dispose()
     this.planes.forEach(p=>p.dispose())
