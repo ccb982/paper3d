@@ -22,6 +22,8 @@ interface SupportRequest {
   returnU: number;
   balanceTarget?: { x: number; z: number };
   doubleBlend: number;
+  /** hold 交接进下一相的首拍目标，按准备时长连续退场。 */
+  carry?: { weight: number; cpX: number; cpZ: number; swingShare: number };
 }
 
 export interface SingleLegSupport {
@@ -64,10 +66,15 @@ export function solveSingleLegSupport(
     + 1.5 * (hip[2] - hipRef.z) + 0.5 * st.comVZ;
   const singleZ = mix(transferZ, stanceZ, req.singleBlend);
   const { balanceTarget, doubleBlend } = req;
-  const cpX = balanceTarget ? mix(singleX, st.comX + 2.0 * (st.comX - balanceTarget.x) + 0.70 * st.comVX, doubleBlend)
+  const carryWeight = req.carry ? clamp(req.carry.weight, 0, 1) : 0;
+  let cpX = balanceTarget ? mix(singleX, st.comX + 2.0 * (st.comX - balanceTarget.x) + 0.70 * st.comVX, doubleBlend)
     : singleX;
-  const cpZ = balanceTarget ? mix(singleZ, st.comZ + 2.2 * (st.comZ - balanceTarget.z) + 0.82 * st.comVZ, doubleBlend)
+  let cpZ = balanceTarget ? mix(singleZ, st.comZ + 2.2 * (st.comZ - balanceTarget.z) + 0.82 * st.comVZ, doubleBlend)
     : singleZ;
+  if (carryWeight > 0) {
+    cpX = mix(cpX, req.carry!.cpX, carryWeight);
+    cpZ = mix(cpZ, req.carry!.cpZ, carryWeight);
+  }
   let swingShare = 0;
   if (req.swingAllowed && swing.contact) {
     const width = swingRef.z - stanceRef.z;
@@ -77,6 +84,7 @@ export function solveSingleLegSupport(
       const span2 = Math.max(1e-5, length * length + width * width);
       swingShare = clamp(((cpX - stanceRef.x) * length + (cpZ - stanceRef.z) * width) / span2, 0, 1);
     } else if (Math.abs(width) > 1e-5) swingShare = clamp((cpZ - stanceRef.z) / width, 0, 1);
+    if (carryWeight > 0) swingShare = mix(swingShare, req.carry!.swingShare, carryWeight);
     // 接触有效时至少给新脚一个小试探载荷，避免“等实测承重、但没人下令加载”的死锁。
     swingShare = clamp(Math.max(swingShare, req.swingProbeShare ?? 0), 0, 1);
     swingShare = Math.min(swingShare, req.swingLimit);

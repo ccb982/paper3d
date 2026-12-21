@@ -20,12 +20,11 @@ import type { StabilityWarner } from './stability';
 import type { Keyframe } from './manual';
 import { ProgramRunner } from './program';
 import { BOW, PUSH_RISE, squatPhases, squatDownPhases, idlePhases, partPhases, evalComTrack, jitterScript, type ActionScript } from './actions';
-import { stepPhases } from './step/stepPhases';
 import { fallProtectPhases } from './step/fallProtect';
 import { squatRisePhases } from './command/squatRiseAction';
 import { baseState } from './servo/baseTable';
 
-export type ActionId = 'stand' | 'bow' | 'singleLegR' | 'pushRise' | 'squatRise' | 'squatDown' | 'idle' | 'fallProtect';
+export type ActionId = 'stand' | 'bow' | 'pushRise' | 'squatRise' | 'squatDown' | 'idle' | 'fallProtect';
 
 export class ActionSystem {
   readonly runner: ProgramRunner;
@@ -36,7 +35,7 @@ export class ActionSystem {
   private frames: Keyframe[] | null = null;
   private framesT = 0;
   private playing = false;
-  /** ★ 本动作是否走相位程序（runner）——singleLegR / squatRise / 空闲行为等 */
+  /** ★ 本动作是否走相位程序（runner）——squatRise / squatDown / 空闲行为等 */
   private usingRunner = false;
   /** ★ 空闲行为（动作层）：无动作一段时间后随机插入微摆/重心转移/上身调整 */
   idleEnabled = true;
@@ -71,13 +70,9 @@ export class ActionSystem {
     // ★ 只有站姿允许重力补偿：新动作默认恢复（squatDown 会在“手下蹲”里关掉；
     //   蹲姿状态由 baseState() 门控，即使 true 也不会写 antiG）。
     this.warner.opt.gravityComp = true;
-    this.usingRunner = id === 'singleLegR' || id === 'squatRise' || id === 'squatDown' || id === 'idle' || id === 'fallProtect';
+    this.usingRunner = id === 'squatRise' || id === 'squatDown' || id === 'idle' || id === 'fallProtect';
 
     if (id === 'stand') { this.status.active = false; return; }
-    if (id === 'singleLegR') {
-      this.runner.play(stepPhases({ support: 'r', hold: 3.0 }));   // ★ 1.5→3.0（2026-10-11：漂移已治（L.x），试腾空上限）   // 迈步原语：单脚站立特例
-      return;
-    }
     if (id === 'squatRise') {
       this.runner.play(baseState() === 'squat' ? squatRisePhases() : squatPhases());
       return;

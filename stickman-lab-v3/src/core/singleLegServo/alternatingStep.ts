@@ -1,8 +1,8 @@
 import type { Stage0FootState, Stage0State } from '../servo/pipelineTypes';
-import type { HumanGaitPhase } from '../walkServo/walkGaitPhase';
 import type { SingleLegSide } from './singleLegPosture';
 
 type Side = SingleLegSide;
+export type HumanGaitPhase = 'IC' | 'LR' | 'MSt' | 'TSt' | 'PSw' | 'ISw' | 'MSw' | 'TSw';
 export type StepPhase = 'idle' | 'prepare' | 'shift' | 'lift' | 'single' | 'land' | 'settle' | 'hold' | 'return' | 'done';
 export type LegPhases = Record<Side, HumanGaitPhase>;
 export type StepLanes = Readonly<{ l: number; r: number }>;
@@ -49,14 +49,15 @@ export function legPhases(
   let support: HumanGaitPhase, swing: HumanGaitPhase;
   if (planted) {
     support = 'PSw';
-    swing = loaded ? 'LR' : 'IC';
-  } else if (phase === 'prepare' || phase === 'shift' || (phase === 'lift' && contact)) {
+    swing = !contact ? (phase === 'land' || phase === 'settle' || phase === 'hold' ? 'TSw' : 'ISw')
+      : loaded ? 'LR' : 'IC';
+  } else if (contact && (phase === 'prepare' || phase === 'shift' || phase === 'lift')) {
     support = 'LR';
     swing = 'PSw';
   } else {
     support = passed ? 'TSt' : 'MSt';
-    swing = extended || phase === 'single' || phase === 'land' || phase === 'settle' ? 'TSw'
-      : passed ? 'MSw' : 'ISw';
+    const terminal = passed && (extended || phase === 'single' || phase === 'land' || phase === 'settle' || phase === 'hold');
+    swing = terminal ? 'TSw' : passed ? 'MSw' : 'ISw';
   }
   return stance === 'l' ? { l: support, r: swing } : { l: swing, r: support };
 }

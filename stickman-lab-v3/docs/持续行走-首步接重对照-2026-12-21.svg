@@ -1,0 +1,228 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="625" viewBox="0 0 1240 625" role="img" aria-labelledby="title desc">
+<title id="title">首步接重时，换重进度领先于新脚承重</title>
+<desc id="desc">两侧起步进入接重半秒后，换重进度都是百分之九十八，新脚承重却只有体重的百分之二点六。随后进度退回起点，承重反复。</desc>
+<g font-family="Microsoft YaHei,Noto Sans CJK SC,sans-serif">
+<rect x="0" y="0" width="1240" height="625" fill="#f2f6f8" rx="0"/>
+<rect x="32" y="28" width="6" height="62" fill="#007366" rx="3"/>
+<text x="54" y="55" font-size="30" fill="#16374c" font-weight="700" text-anchor="start">首步接重时，换重进度已接近终点，新脚仍在减载</text>
+<text x="54" y="89" font-size="18" fill="#466275" font-weight="400" text-anchor="start">进入接重阶段 0.50 s 时，左起和右起都出现了同样的偏差。</text>
+<line x1="53" x2="83" y1="125" y2="125" stroke="#445eab" stroke-width="3" stroke-dasharray="none"/>
+<text x="94" y="131" font-size="17" fill="#445eab" font-weight="600" text-anchor="start">换重进度（%）</text>
+<line x1="286" x2="316" y1="125" y2="125" stroke="#007366" stroke-width="3" stroke-dasharray="none"/>
+<text x="326" y="131" font-size="17" fill="#007366" font-weight="600" text-anchor="start">新脚法向力（占体重 %）</text>
+<text x="1204" y="131" font-size="16" fill="#466275" font-weight="400" text-anchor="end">横轴为进入 settle 后的秒数</text>
+<rect x="30" y="156" width="580" height="383" fill="#fff" rx="11"/>
+<text x="54" y="195" font-size="21" fill="#16374c" font-weight="700" text-anchor="start">左起，右脚接重</text>
+<text x="585" y="195" font-size="16" fill="#b24723" font-weight="600" text-anchor="end">未确认接触共 73 拍</text>
+<line x1="96" x2="576" y1="465" y2="465" stroke="#dce6ed" stroke-width="1" stroke-dasharray="none"/>
+<text x="84" y="470" font-size="14" fill="#466275" font-weight="400" text-anchor="end">0%</text>
+<line x1="96" x2="576" y1="413" y2="413" stroke="#dce6ed" stroke-width="1" stroke-dasharray="none"/>
+<text x="84" y="418" font-size="14" fill="#466275" font-weight="400" text-anchor="end">25%</text>
+<line x1="96" x2="576" y1="361" y2="361" stroke="#dce6ed" stroke-width="1" stroke-dasharray="none"/>
+<text x="84" y="366" font-size="14" fill="#466275" font-weight="400" text-anchor="end">50%</text>
+<line x1="96" x2="576" y1="309" y2="309" stroke="#dce6ed" stroke-width="1" stroke-dasharray="none"/>
+<text x="84" y="314" font-size="14" fill="#466275" font-weight="400" text-anchor="end">75%</text>
+<line x1="96" x2="576" y1="257" y2="257" stroke="#dce6ed" stroke-width="1" stroke-dasharray="none"/>
+<text x="84" y="262" font-size="14" fill="#466275" font-weight="400" text-anchor="end">100%</text>
+<line x1="96" x2="96" y1="465" y2="471" stroke="#466275" stroke-width="1" stroke-dasharray="none"/>
+<text x="96" y="493" font-size="16" fill="#466275" font-weight="400" text-anchor="middle">0.0</text>
+<line x1="216" x2="216" y1="465" y2="471" stroke="#466275" stroke-width="1" stroke-dasharray="none"/>
+<text x="216" y="493" font-size="16" fill="#b24723" font-weight="400" text-anchor="middle">0.5</text>
+<line x1="336" x2="336" y1="465" y2="471" stroke="#466275" stroke-width="1" stroke-dasharray="none"/>
+<text x="336" y="493" font-size="16" fill="#466275" font-weight="400" text-anchor="middle">1.0</text>
+<line x1="456" x2="456" y1="465" y2="471" stroke="#466275" stroke-width="1" stroke-dasharray="none"/>
+<text x="456" y="493" font-size="16" fill="#466275" font-weight="400" text-anchor="middle">1.5</text>
+<line x1="576" x2="576" y1="465" y2="471" stroke="#466275" stroke-width="1" stroke-dasharray="none"/>
+<text x="576" y="493" font-size="16" fill="#466275" font-weight="400" text-anchor="middle">2.0</text>
+<line x1="216" x2="216" y1="235" y2="465" stroke="#b24723" stroke-width="1.5" stroke-dasharray="4 4"/>
+<path d="M108 440.04 L120 423.4 L132 400.52 L144 375.56 L156 348.52 L168 323.56 L180 300.68 L192 281.96 L204 269.48 L216 261.16 L228 257 L240 465 L252 465 L264 465 L276 460.84 L288 454.6 L300 442.12 L312 423.4 L324 400.52 L336 375.56 L348 350.6 L360 323.56 L372 300.68 L384 281.96 L396 271.56 L408 265.32 L420 259.08 L432 257 L444 257 L456 257 L468 257 L480 257 L492 257 L504 257 L516 257 L528 257 L540 257 L552 257 L564 257 L576 257" stroke="#445eab" stroke-width="2.7" stroke-linejoin="round" fill="none"/>
+<circle cx="108" cy="440.04" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="120" cy="423.4" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="132" cy="400.52" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="144" cy="375.56" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="156" cy="348.52" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="168" cy="323.56" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="180" cy="300.68" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="192" cy="281.96" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="204" cy="269.48" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="216" cy="261.16" fill="#445eab" stroke="white" stroke-width="1.2" r="5"/>
+<circle cx="228" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="240" cy="465" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="252" cy="465" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="264" cy="465" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="276" cy="460.84" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="288" cy="454.6" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="300" cy="442.12" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="312" cy="423.4" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="324" cy="400.52" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="336" cy="375.56" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="348" cy="350.6" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="360" cy="323.56" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="372" cy="300.68" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="384" cy="281.96" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="396" cy="271.56" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="408" cy="265.32" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="420" cy="259.08" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="432" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="444" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="456" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="468" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="480" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="492" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="504" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="516" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="528" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="540" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="552" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="564" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="576" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<path d="M108 441.08 L120 452.31 L132 455.64 L144 457.3 L156 457.51 L168 457.51 L180 457.72 L192 458.76 L204 458.76 L216 459.59 L228 465 L240 447.74 L252 465 L264 408.01 L276 429.22 L288 387.83 L300 317.32 L312 363.5 L324 437.13 L336 457.1 L348 460.63 L360 460.42 L372 460.42 L384 461.26 L396 405.51 L408 406.55 L420 465 L432 434.01 L444 408.84 L456 422.57 L468 425.69 L480 407.18 L492 386.79 L504 375.35 L516 372.65 L528 368.49 L540 365.78 L552 364.33 L564 363.29 L576 363.08" stroke="#007366" stroke-width="2.7" stroke-linejoin="round" fill="none"/>
+<circle cx="108" cy="441.08" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="120" cy="452.31" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="132" cy="455.64" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="144" cy="457.3" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="156" cy="457.51" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="168" cy="457.51" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="180" cy="457.72" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="192" cy="458.76" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="204" cy="458.76" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="216" cy="459.59" fill="#007366" stroke="white" stroke-width="1.2" r="5"/>
+<circle cx="228" cy="465" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="240" cy="447.74" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="252" cy="465" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="264" cy="408.01" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="276" cy="429.22" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="288" cy="387.83" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="300" cy="317.32" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="312" cy="363.5" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="324" cy="437.13" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="336" cy="457.1" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="348" cy="460.63" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="360" cy="460.42" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="372" cy="460.42" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="384" cy="461.26" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="396" cy="405.51" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="408" cy="406.55" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="420" cy="465" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="432" cy="434.01" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="444" cy="408.84" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="456" cy="422.57" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="468" cy="425.69" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="480" cy="407.18" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="492" cy="386.79" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="504" cy="375.35" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="516" cy="372.65" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="528" cy="368.49" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="540" cy="365.78" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="552" cy="364.33" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="564" cy="363.29" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="576" cy="363.08" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<text x="209" y="241" font-size="17" fill="#445eab" font-weight="700" text-anchor="end">98%</text>
+<text x="204" y="437.59" font-size="17" fill="#007366" font-weight="700" text-anchor="end">2.6%</text>
+<text x="54" y="523" font-size="15" fill="#466275" font-weight="400" text-anchor="start">首步接稳时实测步宽 226.84 mm</text>
+<rect x="630" y="156" width="580" height="383" fill="#fff" rx="11"/>
+<text x="654" y="195" font-size="21" fill="#16374c" font-weight="700" text-anchor="start">右起，左脚接重</text>
+<text x="1185" y="195" font-size="16" fill="#b24723" font-weight="600" text-anchor="end">未确认接触共 32 拍</text>
+<line x1="696" x2="1176" y1="465" y2="465" stroke="#dce6ed" stroke-width="1" stroke-dasharray="none"/>
+<text x="684" y="470" font-size="14" fill="#466275" font-weight="400" text-anchor="end">0%</text>
+<line x1="696" x2="1176" y1="413" y2="413" stroke="#dce6ed" stroke-width="1" stroke-dasharray="none"/>
+<text x="684" y="418" font-size="14" fill="#466275" font-weight="400" text-anchor="end">25%</text>
+<line x1="696" x2="1176" y1="361" y2="361" stroke="#dce6ed" stroke-width="1" stroke-dasharray="none"/>
+<text x="684" y="366" font-size="14" fill="#466275" font-weight="400" text-anchor="end">50%</text>
+<line x1="696" x2="1176" y1="309" y2="309" stroke="#dce6ed" stroke-width="1" stroke-dasharray="none"/>
+<text x="684" y="314" font-size="14" fill="#466275" font-weight="400" text-anchor="end">75%</text>
+<line x1="696" x2="1176" y1="257" y2="257" stroke="#dce6ed" stroke-width="1" stroke-dasharray="none"/>
+<text x="684" y="262" font-size="14" fill="#466275" font-weight="400" text-anchor="end">100%</text>
+<line x1="696" x2="696" y1="465" y2="471" stroke="#466275" stroke-width="1" stroke-dasharray="none"/>
+<text x="696" y="493" font-size="16" fill="#466275" font-weight="400" text-anchor="middle">0.0</text>
+<line x1="816" x2="816" y1="465" y2="471" stroke="#466275" stroke-width="1" stroke-dasharray="none"/>
+<text x="816" y="493" font-size="16" fill="#b24723" font-weight="400" text-anchor="middle">0.5</text>
+<line x1="936" x2="936" y1="465" y2="471" stroke="#466275" stroke-width="1" stroke-dasharray="none"/>
+<text x="936" y="493" font-size="16" fill="#466275" font-weight="400" text-anchor="middle">1.0</text>
+<line x1="1056" x2="1056" y1="465" y2="471" stroke="#466275" stroke-width="1" stroke-dasharray="none"/>
+<text x="1056" y="493" font-size="16" fill="#466275" font-weight="400" text-anchor="middle">1.5</text>
+<line x1="1176" x2="1176" y1="465" y2="471" stroke="#466275" stroke-width="1" stroke-dasharray="none"/>
+<text x="1176" y="493" font-size="16" fill="#466275" font-weight="400" text-anchor="middle">2.0</text>
+<line x1="816" x2="816" y1="235" y2="465" stroke="#b24723" stroke-width="1.5" stroke-dasharray="4 4"/>
+<path d="M708 440.04 L720 423.4 L732 400.52 L744 375.56 L756 348.52 L768 323.56 L780 300.68 L792 281.96 L804 269.48 L816 261.16 L828 259.08 L840 465 L852 465 L864 460.84 L876 450.44 L888 435.88 L900 417.16 L912 394.28 L924 367.24 L936 342.28 L948 317.32 L960 294.44 L972 277.8 L984 265.32 L996 259.08 L1008 257 L1020 257 L1032 257 L1044 257 L1056 257 L1068 257 L1080 257 L1092 257 L1104 257 L1116 257 L1128 257 L1140 257" stroke="#445eab" stroke-width="2.7" stroke-linejoin="round" fill="none"/>
+<circle cx="708" cy="440.04" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="720" cy="423.4" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="732" cy="400.52" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="744" cy="375.56" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="756" cy="348.52" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="768" cy="323.56" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="780" cy="300.68" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="792" cy="281.96" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="804" cy="269.48" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="816" cy="261.16" fill="#445eab" stroke="white" stroke-width="1.2" r="5"/>
+<circle cx="828" cy="259.08" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="840" cy="465" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="852" cy="465" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="864" cy="460.84" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="876" cy="450.44" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="888" cy="435.88" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="900" cy="417.16" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="912" cy="394.28" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="924" cy="367.24" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="936" cy="342.28" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="948" cy="317.32" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="960" cy="294.44" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="972" cy="277.8" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="984" cy="265.32" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="996" cy="259.08" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1008" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1020" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1032" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1044" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1056" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1068" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1080" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1092" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1104" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1116" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1128" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1140" cy="257" fill="#445eab" stroke="white" stroke-width="1.2" r="2.7"/>
+<path d="M708 445.03 L720 453.35 L732 456.89 L744 458.34 L756 458.34 L768 457.93 L780 458.34 L792 459.38 L804 460.01 L816 459.59 L828 465 L840 454.18 L852 371.82 L864 436.5 L876 391.37 L888 284.66 L900 311.5 L912 398.86 L924 445.45 L936 453.77 L948 456.47 L960 459.18 L972 461.05 L984 454.39 L996 416.95 L1008 385.13 L1020 369.53 L1032 352.47 L1044 344.98 L1056 344.78 L1068 349.56 L1080 354.76 L1092 359.96 L1104 363.7 L1116 365.58 L1128 366.2 L1140 366.2" stroke="#007366" stroke-width="2.7" stroke-linejoin="round" fill="none"/>
+<circle cx="708" cy="445.03" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="720" cy="453.35" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="732" cy="456.89" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="744" cy="458.34" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="756" cy="458.34" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="768" cy="457.93" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="780" cy="458.34" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="792" cy="459.38" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="804" cy="460.01" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="816" cy="459.59" fill="#007366" stroke="white" stroke-width="1.2" r="5"/>
+<circle cx="828" cy="465" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="840" cy="454.18" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="852" cy="371.82" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="864" cy="436.5" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="876" cy="391.37" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="888" cy="284.66" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="900" cy="311.5" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="912" cy="398.86" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="924" cy="445.45" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="936" cy="453.77" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="948" cy="456.47" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="960" cy="459.18" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="972" cy="461.05" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="984" cy="454.39" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="996" cy="416.95" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1008" cy="385.13" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1020" cy="369.53" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1032" cy="352.47" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1044" cy="344.98" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1056" cy="344.78" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1068" cy="349.56" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1080" cy="354.76" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1092" cy="359.96" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1104" cy="363.7" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1116" cy="365.58" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1128" cy="366.2" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<circle cx="1140" cy="366.2" fill="#007366" stroke="white" stroke-width="1.2" r="2.7"/>
+<text x="809" y="241" font-size="17" fill="#445eab" font-weight="700" text-anchor="end">98%</text>
+<text x="804" y="437.59" font-size="17" fill="#007366" font-weight="700" text-anchor="end">2.6%</text>
+<text x="654" y="523" font-size="15" fill="#466275" font-weight="400" text-anchor="start">首步接稳时实测步宽 236.44 mm</text>
+<text x="34" y="574" font-size="16" fill="#466275" font-weight="400" text-anchor="start">蓝线表示控制器计划中的换重进度，绿线表示新脚受力。两者含义不同。接触未确认时，探针将绿线记为零。</text>
+<text x="34" y="601" font-size="16" fill="#466275" font-weight="400" text-anchor="start">曲线每 0.05 s 采样一次，最多保留 2 s。未确认接触拍数按整段 480 Hz 记录累计，包含不连续的片段。</text>
+</g></svg>
