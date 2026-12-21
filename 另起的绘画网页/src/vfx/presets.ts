@@ -63,8 +63,8 @@ function starOutline(): { x: number; y: number }[] {
   }
   return pts
 }
-/** 单体库分组（文件夹）。parent 指向父分组，省略表示根目录。 */
-export interface UnitGroup { id: string; name: string; parent?: string }
+/** 单体库分组（文件夹）。parent 指向父分组，省略表示根目录；kind 为组内新建单体的默认类型。 */
+export interface UnitGroup { id: string; name: string; parent?: string; kind?: PresetId }
 export interface Unit { id: string; name: string; kind: PresetId; look: Look; outline?: OutlineSpec; group?: string }
 export interface Track {
   id: string
@@ -115,7 +115,7 @@ export function track(unit: string, start = 0, life = 1, patch: Partial<Track> =
 export function factory(): Project {
   // 单体库按类型预置分组，用户可自行改名、增删分组并移动单体。
   const unitGroups: UnitGroup[] = (Object.keys(KINDS) as PresetId[]).map(kind => ({
-    id: 'unitgroup-' + kind, name: KINDS[kind][0],
+    id: 'unitgroup-' + kind, name: KINDS[kind][0], kind,
   }))
   const units = (Object.keys(KINDS) as PresetId[]).map(kind => ({
     ...newUnit(kind, kind), group: 'unitgroup-' + kind,
@@ -175,6 +175,7 @@ export function parseProject(raw: string): Project {
   for (const ug of p.unitGroups ?? []) {
     check(ug && typeof ug === 'object' && !Array.isArray(ug))
     unique(ug.id); check(valid(ug.name))
+    if (ug.kind !== undefined) check(typeof ug.kind === 'string' && Object.prototype.hasOwnProperty.call(KINDS, ug.kind))
     unitGroupIds.add(ug.id)
     unitGroupMap.set(ug.id, ug)
   }

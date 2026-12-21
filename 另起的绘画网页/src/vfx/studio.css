@@ -54,6 +54,18 @@
 .vs-tree-node>small{color:var(--sub);font-size:10px;flex:none}
 .vs .vs-tree-more{background:none;border:0;padding:2px 4px;color:var(--sub);font-size:13px;line-height:1;flex:none;border-radius:4px}
 .vs .vs-tree-more:hover,.vs .vs-tree-more:focus-visible{background:#2f415a;color:#fff}
+.vs .vs-tree-add{background:none;border:0;padding:1px 4px;color:var(--sub);font-size:13px;line-height:1;flex:none;border-radius:4px;opacity:.45}
+.vs-tree-node:hover .vs-tree-add,.vs .vs-tree-add:focus-visible{opacity:1}
+.vs .vs-tree-add:hover{background:#1c363e;color:var(--teal)}
+.vs-kind-menu p{margin:2px 6px 5px;color:var(--sub);font-size:10px}
+.vs .vs-kind-menu button{display:flex;align-items:center;gap:8px;padding:5px 8px}
+.vs-kind-menu .vs-glyph{width:24px;height:24px;padding:2px;flex:none}
+.vs-add-menu{max-height:min(70vh,420px);overflow-y:auto;min-width:200px}
+.vs-add-menu .vs-menu-sub{margin:6px 6px 3px;color:#8fc7de;letter-spacing:.04em}
+.vs-add-menu .vs-menu-empty{margin:2px 6px 6px;color:#6f8199;line-height:1.5}
+.vs-add-menu .vs-menu-hint{margin:4px 6px 2px;color:#6f8199;line-height:1.45}
+.vs-add-menu .vs-menu-dot{width:6px;height:6px;border-radius:50%;background:#5fd0e0;flex:none}
+.vs-add-menu button span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:160px}
 .vs .vs-tree-main{display:flex;align-items:center;gap:7px;flex:1;min-width:0;background:none;border:0;padding:3px 2px;text-align:left;border-radius:5px;cursor:pointer}
 .vs .vs-tree-main:hover{background:none;color:inherit}
 .vs-tree-glyph{flex:none;display:flex}

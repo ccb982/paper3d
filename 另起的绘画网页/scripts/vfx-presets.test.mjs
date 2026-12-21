@@ -159,6 +159,8 @@ test('单体组随工程保存，旧工程无分组字段仍可读取', () => {
   const outline = p.units.find(u => u.kind === 'outline')
   const sheet = p.units.find(u => u.kind === 'sheet')
   assert.ok(outline.group && sheet.group && outline.group !== sheet.group)
+  assert.equal(p.unitGroups.find(g => g.id === outline.group).kind, 'outline')
+  assert.equal(p.unitGroups.find(g => g.id === sheet.group).kind, 'sheet')
   const custom = { id: 'ug-custom', name: '我的特效' }
   const child = { id: 'ug-child', name: '子分组', parent: custom.id }
   p.unitGroups.push(custom, child)
@@ -185,6 +187,8 @@ test('拒绝损坏的单体组与悬空分组引用', () => {
     '单体组重复 ID': p => { p.unitGroups.push({ ...p.unitGroups[0] }) },
     '单体引用不存在的组': p => { p.units[0].group = 'missing' },
     '单体组字段类型错误': p => { p.units[0].group = 2 },
+    '文件夹默认类型未知': p => { p.unitGroups[0].kind = 'unknown' },
+    '文件夹默认类型非字符串': p => { p.unitGroups[0].kind = 3 },
     '父分组不存在': p => { p.unitGroups[0].parent = 'missing' },
     '父分组类型错误': p => { p.unitGroups[0].parent = 1 },
     '分组自引用': p => { p.unitGroups[0].parent = p.unitGroups[0].id },

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { useAppStore } from '../stores/useAppStore'
 import { KINDS, STORAGE, clamp, duration, factory, findUnit, newUnit, parseProject, resolve, track, uid, upgradeDemo,
   type Group, type Look, type OutlineParams, type OutlineSpec, type PresetId, type Project, type Track, type Unit, type UnitGroup } from './presets'
+import { parseImportUnits } from './unitImport'
 import { PreviewRenderer } from './preview/PreviewRenderer'
 import { STUDIO_CLOUD_BASELINE } from './cloud/StudioCloud'
 import { importStudioFtx, listImportedFtx, restoreStudioFtx, studioTextureBytes, studioStencilCost, studioPalette, canIndex } from './studioTextures'
@@ -205,10 +206,10 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   const [panel,setPanel]=useState<Panel|null>(null)
   const [poseTool,setPoseTool]=useState('移动')
   const [lookTool,setLookTool]=useState('颜色')
-  const [newKind,setNewKind]=useState<PresetId>('outline')
   const [collapsedUnitGroups,setCollapsedUnitGroups]=useState<Record<string,boolean>>({})
   const [treeRename,setTreeRename]=useState<TreeRename|null>(null)
   const [treeMenu,setTreeMenu]=useState<TreeMenu|null>(null)
+  const [addMenu,setAddMenu]=useState<{x:number;y:number;folderId:string|null;kind:PresetId|null}|null>(null)
   const [dropTarget,setDropTarget]=useState<string|null>(null)
   const dragRef=useRef<TreeDrag|null>(null)
   const [poseDraft,setPoseDraft]=useState<PoseDraft|null>(null)
@@ -228,6 +229,10 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   const file=useRef<HTMLInputElement>(null)
   const resetDialog=useRef<HTMLDialogElement>(null)
   const ftx=useRef<HTMLInputElement>(null)
+  const unitJsonInput=useRef<HTMLInputElement>(null)
+  const sheetFtxInput=useRef<HTMLInputElement>(null)
+  const unitImportTarget=useRef<{folderId:string|null;kind:PresetId|null}|null>(null)
+  const sheetImportTarget=useRef<{folderId:string|null}|null>(null)
   const scrub=useRef<HTMLInputElement>(null)
   const timeline=useRef<HTMLDivElement>(null)
   const display=useRef<HTMLOutputElement>(null)
@@ -606,19 +611,12 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     const life=u.kind==='outline'?Math.max(.3,u.outline?.params.expand.duration??1):1
     return track(u.id,0,life,{overrides})
   }
-  function groupForKind(kind:PresetId){
-    const list=p.unitGroups??[]
-    const existing=list.find(g=>g.id==='unitgroup-'+kind)??list.find(g=>!g.parent&&g.name===KINDS[kind][0])
-    if(existing)return {list,id:existing.id}
-    const id=uid()
-    return {list:[...list,{id,name:KINDS[kind][0]}],id}
-  }
-  /** folderId: undefined=按类型自动归入同名顶层组，null=根目录，字符串=指定分组 */
-  function makeUnit(kind:PresetId,folderId?:string|null) {
+  /** folderId: null=根目录，字符串=指定文件夹 */
+  function makeUnit(kind:PresetId,folderId:string|null,init?:{name?:string;outline?:OutlineSpec;look?:Partial<Look>}) {
     const base=newUnit(kind)
-    let outline:OutlineSpec|undefined
+    let outline=init?.outline
     let layerName=''
-    if(kind==='outline'){
+    if(kind==='outline'&&!outline){
       const layer=masks[0]
       const ring=layer?regions[layer.id]?.[0]?.boundary?.[0]:undefined
       if(ring&&ring.length>=3){
@@ -628,22 +626,110 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     }
     const count=p.units.filter(u=>u.kind===kind).length+1
     let unitGroups=p.unitGroups??[]
-    let groupId=folderId||undefined
-    if(folderId===undefined){
-      const picked=groupForKind(kind)
-      unitGroups=picked.list
-      groupId=picked.id
-    }
-    const u:Unit={...base,name:KINDS[kind][0]+' '+count,...(outline?{outline}:{}),...(groupId?{group:groupId}:{})}
+    if(folderId)unitGroups=unitGroups.map(g=>g.id===folderId&&!g.kind?{...g,kind}:g)
+    const name=init?.name?.trim().slice(0,56)||KINDS[kind][0]+' '+count
+    const u:Unit={...base,name,look:{...base.look,...init?.look},...(outline?{outline}:{}),...(folderId?{group:folderId}:{})}
     edit({...p,units:[...p.units,u],unitGroups})
     setTreeRename({type:'unit',id:u.id,value:u.name})
-    if(groupId)setCollapsedUnitGroups(c=>c[groupId]?{...c,[groupId]:false}:c)
+    if(folderId)setCollapsedUnitGroups(c=>c[folderId]?{...c,[folderId]:false}:c)
     tell(kind==='outline'&&layerName?`已用「${layerName}」轮廓新建单体，输入名称后回车`:'已新建单体，输入名称后回车')
+  }
+  function makeOutlineFromLayer(folderId:string|null,layerId:string){
+    const ring=regions[layerId]?.[0]?.boundary?.[0]
+    if(!ring||ring.length<3){tell('该图层没有可用轮廓，请先在绘画页刷新区域');return}
+    const spec=newUnit('outline').outline!
+    const layerName=layers.find(l=>l.id===layerId)?.name??''
+    makeUnit('outline',folderId,{name:layerName?layerName+' 轮廓':undefined,
+      outline:{...spec,sourceLayerId:layerId,outline:ring.map(p=>({x:p.x,y:p.y}))}})
+  }
+  function makeStarOutline(folderId:string|null){
+    makeUnit('outline',folderId,{outline:newUnit('outline').outline!})
+  }
+  function makeSheetFromTexture(folderId:string|null,textureId:string,name?:string){
+    if(!textureId)return
+    makeUnit('sheet',folderId,{look:{texture:textureId},name:name?name+' 贴片':undefined})
+  }
+  function launchUnitImport(folderId:string|null,kind:PresetId|null){
+    unitImportTarget.current={folderId,kind}
+    setAddMenu(null)
+    unitJsonInput.current?.click()
+  }
+  async function importUnitJsonFile(f:File){
+    const target=unitImportTarget.current
+    unitImportTarget.current=null
+    try{
+      const units=parseImportUnits(await f.text(),target?.kind??null)
+      addImported(units,target?.folderId??null)
+    }catch(err){tell('导入失败 · '+(err instanceof Error?err.message:String(err)))}
+  }
+  function addImported(list:Unit[],folderId:string|null){
+    const ids=new Set<string>([...p.units.map(u=>u.id),...p.groups.map(g=>g.id),
+      ...p.groups.flatMap(g=>g.tracks.map(t=>t.id)),...(p.unitGroups??[]).map(g=>g.id)])
+    const names=new Set(p.units.map(u=>u.name))
+    const added=list.map(src=>{
+      let id=uid(); while(ids.has(id))id=uid(); ids.add(id)
+      let name=src.name
+      if(names.has(name)){
+        let n=name+' 导入'; let i=2
+        while(names.has(n))n=name+' 导入 '+(i++)
+        name=n
+      }
+      names.add(name)
+      const next:Unit={...src,id,name}
+      if(folderId)next.group=folderId
+      else delete next.group
+      return next
+    })
+    let unitGroups=p.unitGroups??[]
+    if(folderId&&added.length&&added.every(u=>u.kind===added[0].kind))
+      unitGroups=unitGroups.map(g=>g.id===folderId&&!g.kind?{...g,kind:added[0].kind}:g)
+    edit({...p,units:[...p.units,...added],unitGroups})
+    if(folderId)setCollapsedUnitGroups(c=>c[folderId]?{...c,[folderId]:false}:c)
+    const missing=added.filter(u=>u.kind==='sheet'&&u.look.texture&&!textures.some(t=>t.id===u.look.texture)).length
+    const where=folderId?(p.unitGroups??[]).find(g=>g.id===folderId)?.name??'文件夹':'根目录'
+    tell(`已导入 ${added.length} 个单体到「${where}」`+(missing?`；${missing} 个贴片引用的 FTX 不在当前工程，可在纹理中重新选择`:''))
+  }
+  function launchSheetFtxImport(folderId:string|null){
+    sheetImportTarget.current={folderId}
+    setAddMenu(null)
+    sheetFtxInput.current?.click()
+  }
+  async function importSheetFtx(f:File){
+    const target=sheetImportTarget.current
+    sheetImportTarget.current=null
+    try{
+      const loaded=await importStudioFtx(f)
+      setSlots(listImportedFtx())
+      if(!loaded[0]){tell('FTX 文件中没有可用帧');return}
+      makeUnit('sheet',target?.folderId??null,{look:{texture:loaded[0].id},name:(loaded[0].name||'导入')+' 贴片'})
+    }catch(err){tell('FTX 导入失败 · '+String(err))}
+  }
+  function kindForFolder(id:string):PresetId|undefined{
+    const list=p.unitGroups??[]
+    const g=list.find(x=>x.id===id)
+    if(g?.kind)return g.kind
+    const byName=(Object.keys(KINDS) as PresetId[]).find(k=>KINDS[k][0]===g?.name)
+    if(byName)return byName
+    const direct=p.units.find(u=>u.group===id)
+    if(direct)return direct.kind
+    for(const c of list)if(c.parent===id){
+      const k=kindForFolder(c.id)
+      if(k)return k
+    }
+    return undefined
+  }
+  function addUnitToFolder(g?:UnitGroup,anchor?:{clientX:number;clientY:number}){
+    const kind=g?kindForFolder(g.id):undefined
+    setTreeMenu(null)
+    closeHover()
+    const x=anchor?.clientX??220, y=anchor?.clientY??140
+    setAddMenu({x:clamp(x,8,window.innerWidth-220),y:clamp(y,8,window.innerHeight-340),folderId:g?g.id:null,kind:kind??null})
   }
   function addUnitGroup(parentId?:string){
     const id=uid()
-    const name='新建分组 '+((p.unitGroups?.length??0)+1)
-    const g={id,name,...(parentId?{parent:parentId}:{})}
+    const name='新建文件夹 '+((p.unitGroups?.length??0)+1)
+    const kind=parentId?(p.unitGroups??[]).find(g=>g.id===parentId)?.kind:undefined
+    const g={id,name,...(parentId?{parent:parentId}:{}),...(kind?{kind}:{})}
     edit({...p,unitGroups:[...(p.unitGroups??[]),g]})
     setCollapsedUnitGroups(c=>({...c,...(parentId?{[parentId]:false}:{}),[id]:false}))
     setTreeRename({type:'folder',id,value:name})
@@ -845,6 +931,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     const key=(e:KeyboardEvent)=>{
       if(e.defaultPrevented||document.querySelector('.vs dialog[open]'))return
       const target=e.target as HTMLElement|null
+      if(e.key==='Escape'&&addMenu){e.preventDefault();setAddMenu(null);return}
       if(e.key==='Escape'&&treeMenu){e.preventDefault();setTreeMenu(null);return}
       if(e.key==='Escape'&&treeRename){e.preventDefault();setTreeRename(null);return}
       if(e.key==='Escape'&&hoverPreview){e.preventDefault();closeHover();return}
@@ -866,8 +953,8 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     return ()=>window.removeEventListener('keydown',key)
   })
   useEffect(()=>{
-    if(!treeMenu)return
-    const close=()=>setTreeMenu(null)
+    if(!treeMenu&&!addMenu)return
+    const close=()=>{setTreeMenu(null);setAddMenu(null)}
     window.addEventListener('pointerdown',close)
     window.addEventListener('blur',close)
     window.addEventListener('resize',close)
@@ -876,7 +963,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
       window.removeEventListener('blur',close)
       window.removeEventListener('resize',close)
     }
-  },[treeMenu])
+  },[treeMenu,addMenu])
   const treeMenuItem=(label:string,fn:()=>void,disabled=false,title?:string)=>
     <button type="button" role="menuitem" key={label} disabled={disabled} title={title}
       onClick={()=>{setTreeMenu(null);fn()}}>{label}</button>
@@ -931,7 +1018,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
       </footer>
     </dialog>
     <nav className="vs-nav">{[['library','单体库'],['stage','预览'],['inspect','属性']].map(([id,name])=><button key={id} className={tab===id?'on':''} onClick={()=>setTab(id)}>{name}</button>)}</nav>
-    <aside className="vs-library" onScroll={()=>{closeHover();setTreeMenu(null)}}>
+    <aside className="vs-library" onScroll={()=>{closeHover();setTreeMenu(null);setAddMenu(null)}}>
       <h3>特效组 <small>{p.groups.length}</small><span className="vs-spacer"/><button title="新建特效组" onClick={()=>makeGroup()}>＋</button></h3>
       <div className="vs-groups">
         {p.groups.map(g=><button key={g.id} className={g===group?'on':''} onClick={()=>{choose(g);setTab('stage')}}>
@@ -952,15 +1039,9 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
             const anyOpen=list.some(g=>!collapsedUnitGroups[g.id])
             setCollapsedUnitGroups(Object.fromEntries(list.map(g=>[g.id,anyOpen])))
           }}>{((p.unitGroups??[]).some(g=>!collapsedUnitGroups[g.id]))?'折叠':'展开'}</button>
-        <button type="button" className="vs-lib-icon" title="新建分组（文件夹）" onClick={()=>addUnitGroup()}>＋组</button>
+        <button type="button" className="vs-lib-icon" title="新建文件夹" onClick={()=>addUnitGroup()}>＋组</button>
       </div>
-      <div className="vs-line vs-new-unit">
-        <select aria-label="新建单体类型" value={newKind} onChange={e=>setNewKind(e.target.value as PresetId)}>
-          {(Object.keys(KINDS) as PresetId[]).map(k=><option key={k} value={k}>{KINDS[k][0]}</option>)}
-        </select>
-        <button title="新建特效单体" onClick={()=>makeUnit(newKind)}>＋ 单体</button>
-      </div>
-      <p>拖拽整理分组；右键或 ⋯ 可新建、重命名、移动、删除</p>
+      <p>文件夹的 ＋ 可从主页面导入 FTX / 轮廓或 JSON 新建单体；拖拽整理</p>
       {(()=>{
         const unitGroups=p.unitGroups??[]
         const ugById=new Map(unitGroups.map(g=>[g.id,g]))
@@ -1031,7 +1112,13 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
             {editing?renameBox('folder',g.id):<span className="vs-tree-folder-name" title="点击折叠/展开，右键重命名"
               onClick={()=>setCollapsedUnitGroups(c=>({...c,[g.id]:!folded}))}>{g.name}</span>}
             <small>{subtreeCount(g.id)}</small>
-            <button type="button" className="vs-tree-more" aria-label={g.name+' 操作'} title="新建、重命名或删除分组"
+            <button type="button" className="vs-tree-add" aria-label={'在 '+g.name+' 新建单体'} title="新建同类型单体"
+              onClick={e=>{
+                e.stopPropagation()
+                const r=e.currentTarget.getBoundingClientRect()
+                addUnitToFolder(g,{clientX:r.right-170,clientY:r.bottom+2})
+              }}>＋</button>
+            <button type="button" className="vs-tree-more" aria-label={g.name+' 操作'} title="新建、重命名或删除文件夹"
               onClick={e=>openTreeMenu(e,'folder',g.id)}>⋯</button>
           </div>
         }
@@ -1060,13 +1147,13 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
         const g=(p.unitGroups??[]).find(x=>x.id===treeMenu.id)
         if(!g)return null
         return <>
-          {treeMenuItem('新建单体',()=>makeUnit(newKind,g.id))}
-          {treeMenuItem('新建子分组',()=>addUnitGroup(g.id))}
+          {treeMenuItem('新建单体',()=>addUnitToFolder(g,{clientX:treeMenu.x+20,clientY:treeMenu.y+20}))}
+          {treeMenuItem('新建子文件夹',()=>addUnitGroup(g.id))}
           <hr/>
           {treeMenuItem('重命名',()=>beginRename('folder',g.id,g.name))}
           {treeMenuItem('移到根目录',()=>moveItem({kind:'folder',id:g.id},undefined),!g.parent)}
           <hr/>
-          {treeMenuItem('删除分组',()=>removeUnitGroup(g.id),false,'组内单体和子分组移到上一级')}
+          {treeMenuItem('删除文件夹',()=>removeUnitGroup(g.id),false,'内部单体和子文件夹移到上一级')}
         </>
       })()}
       {treeMenu.kind==='unit'&&(()=>{
@@ -1083,10 +1170,50 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
         </>
       })()}
       {treeMenu.kind==='root'&&<>
-        {treeMenuItem('新建单体',()=>makeUnit(newKind,null))}
-        {treeMenuItem('新建分组',()=>addUnitGroup())}
+        {treeMenuItem('新建单体',()=>addUnitToFolder(undefined,{clientX:treeMenu.x+20,clientY:treeMenu.y+20}))}
+        {treeMenuItem('新建文件夹',()=>addUnitGroup())}
       </>}
     </div>}
+    {addMenu&&<div className="vs-context-menu vs-add-menu vs-kind-menu" role="menu" aria-label="新建特效单体"
+      onPointerDown={e=>e.stopPropagation()} onContextMenu={e=>e.preventDefault()}
+      style={{left:addMenu.x,top:addMenu.y}}>
+      {addMenu.kind===null?<>
+        <p>{addMenu.folderId?'选择文件夹的单体类型':'选择要新建的单体类型'}</p>
+        {(Object.keys(KINDS) as PresetId[]).map(k=>
+          <button type="button" role="menuitem" key={k} onClick={()=>setAddMenu(m=>m?{...m,kind:k}:null)}>
+            <Glyph kind={k} color="#9fd7e6"/><span>{KINDS[k][0]}</span>
+          </button>)}
+      </>:<>
+        <p>{KINDS[addMenu.kind][0]} · 新建特效</p>
+        {addMenu.kind==='sheet'&&<>
+          <p className="vs-menu-sub">主页面 / 已导入 FTX</p>
+          {textures.length?textures.map(t=>
+            <button type="button" role="menuitem" key={t.id} title={'用「'+t.name+'」创建手绘贴片'}
+              onClick={()=>{setAddMenu(null);makeSheetFromTexture(addMenu.folderId,t.id,t.name)}}>
+              <span className="vs-menu-dot"/><span>{t.name}</span></button>)
+            :<p className="vs-menu-empty">主页面暂无 FTX，可在绘画页刷新区域或导入 FTX 文件</p>}
+        </>}
+        {addMenu.kind==='outline'&&<>
+          <p className="vs-menu-sub">主页面图层轮廓</p>
+          {masks.length?masks.map(l=>
+            <button type="button" role="menuitem" key={l.id} title={'用「'+l.name+'」的轮廓创建击中特效'}
+              onClick={()=>{setAddMenu(null);makeOutlineFromLayer(addMenu.folderId,l.id)}}>
+              <span className="vs-menu-dot"/><span>{l.name}</span></button>)
+            :<p className="vs-menu-empty">绘画页暂无区域图层，可导入 JSON 轮廓</p>}
+        </>}
+        <hr/>
+        {addMenu.kind==='sheet'&&<button type="button" role="menuitem" onClick={()=>launchSheetFtxImport(addMenu.folderId)}>导入 FTX 文件…</button>}
+        {addMenu.kind==='outline'&&<button type="button" role="menuitem" onClick={()=>{setAddMenu(null);makeStarOutline(addMenu.folderId)}}>内置星形轮廓</button>}
+        {addMenu.kind!=='outline'&&addMenu.kind!=='sheet'&&<button type="button" role="menuitem"
+          onClick={()=>{const m=addMenu;setAddMenu(null);makeUnit(m.kind!,m.folderId)}}>新建空白单体</button>}
+        <button type="button" role="menuitem" onClick={()=>launchUnitImport(addMenu.folderId,addMenu.kind)}>导入 JSON 文件…</button>
+        <p className="vs-menu-hint">支持工作台工程 / 单体 JSON{addMenu.kind==='outline'?'、击中特效、绘画页区域注释':''}</p>
+      </>}
+    </div>}
+    <input type="file" hidden accept=".json,application/json" ref={unitJsonInput}
+      onChange={e=>{const f=e.target.files?.[0];if(f)void importUnitJsonFile(f);e.target.value=''}}/>
+    <input type="file" hidden accept=".gz,.ftx3" ref={sheetFtxInput}
+      onChange={e=>{const f=e.target.files?.[0];if(f)void importSheetFtx(f);e.target.value=''}}/>
     <div className={'vs-hover-preview vs-stage'+(light?' vs-light':'')} hidden={!hoverPreview||!!previewTrack||!previewUnit}
       style={hoverPreview?{left:hoverPreview.left,top:hoverPreview.top,width:hoverPreview.width}:undefined} aria-hidden="true">
       <div className="vs-canvas-surface" ref={hoverSurface}/>
