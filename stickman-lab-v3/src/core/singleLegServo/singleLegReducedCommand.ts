@@ -1,6 +1,5 @@
 import type { LowerBodyCommand, LowerBodyContext, LowerBodyOutput } from '../command/lowerBody';
 import { PRI, propose } from '../proposalBus';
-import { qFromRotVec } from '../quat';
 import type { Stage0FootState } from '../servo/pipelineTypes';
 import { buildStandStage2 } from '../standServo/standStage2';
 import type { World } from '../world';
@@ -355,18 +354,10 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     if (!this.plan && entryGeom && entryQuiet && this.entryStableT >= 0.15) {
       const stanceFoot = captureFoot(sf, part('foot_' + side).rotation());
       const swingFoot = captureFoot(wf, part('foot_' + sideSwing).rotation());
-      const stanceLeg = legIndices(w, side), swingLeg = legIndices(w, sideSwing);
-      if (!this.upperRef) this.upperRef = new SingleLegUpperBody(w);
+      // 首步额外只做初始站距归一化；计划/状态/后续迈步都走同一套入口。
       this.lanes = initialLanes(side, stanceFoot.z, swingFoot.z);
-      this.plan = {
-        q: new Float64Array(b.dofs.map(d => d.angle)), pelvis: hip, pelvisYaw: pelvisAngles[1],
-        stanceFoot, swingFoot, stanceLeg, swingLeg, path: new SingleLegFootPath(w, sideSwing, swingLeg, swingFoot),
-        upper: this.upperRef,
-      };
-      this.stepMode = 'first';
-      this.poseT = 0;
-      this.entryStableT = 0;
-      this.phaseT = 0;
+      this.plan = this.makePlan(w, side, hip, pelvisAngles[1], stanceFoot, swingFoot);
+      this.armStep('first');
     }
     const plan = this.plan;
     if (!plan) {
@@ -533,11 +524,6 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     } : undefined;
     const xRef = mix(plan.pelvis[0], stanceFoot.x - 0.012, shiftU);
     const zRef = mix(plan.pelvis[2], stanceFoot.z + sign * lean, shiftU);
-    const hipGoal: V3 = planted && weightCenter ? [
-      mix(planted.hipAtContact[0], weightCenter.x - 0.020, transferU),
-      mix(planted.hipAtContact[1], plan.pelvis[1] - 0.025, transferU),
-      mix(planted.hipAtContact[2], weightCenter.z, transferU),
-    ] : [xRef, hip[1], zRef];
     const prev = this.lastRef;
     this.lastRef = { x: xRef, z: zRef };
     const hipRef = {
@@ -706,38 +692,20 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
           s2.qRef[di] = clamp(stanceSolution.angles[j]![axis]!, d.min, d.max);
         }));
       }
-      if (this.stepMode === 'repeat') {
-        // 接重后两只脚都回落到各自的 planted 锚点同一套 IK；否则旧支撑脚仍用旧 plan 目标，下一次交接会再跳。
-        if (planted) {
-          const u = smooth(clamp(planted.time / 0.15, 0, 1));
-          if (isSwing && wf.contact) {
-            const goal = planted.frontPath.solve(legBase, pq, planted.front.y - this.frontPreload);
-            leg.forEach((axes, j) => axes.forEach((di, axis) => {
-              const d = b.dofs[di]!;
-              s2.qRef[di] = mix(s2.qRef[di]!, clamp(goal.angles[j]![axis]!, d.min, d.max), u);
-            }));
-          } else if (!isSwing) {
-            const goal = planted.rearPath.solve(legBase, pq, planted.rear.y - CONTACT_PRELOAD);
-            leg.forEach((axes, j) => axes.forEach((di, axis) => {
-              const d = b.dofs[di]!;
-              s2.qRef[di] = mix(s2.qRef[di]!, clamp(goal.angles[j]![axis]!, d.min, d.max), u);
-            }));
-          }
-        }
-      } else {
-        const plantedIKWeight = planted
-          ? (handoff ? (handoffWeightPhase ? 1 : handoffPlantedFade)
-            : wf.contact ? smooth(planted.time / 0.9) * smooth(Math.min(1, this.singleExit / 0.6)) : 0)
-          : 0;
-        if (planted && plantedIKWeight > 0) {
+      if (planted) {
+        // 首步/后续步共用同一 planted IK 计算：同一锚点、同一预压、同一 legBase/pq；只按情境区分权重与接触条件。
+        const plantedWeight = this.stepMode === 'repeat'
+          ? smooth(clamp(planted.time / 0.15, 0, 1))
+          : handoff ? (handoffWeightPhase ? 1 : handoffPlantedFade)
+            : smooth(planted.time / 0.9) * smooth(Math.min(1, this.singleExit / 0.6));
+        const plantedUsable = isSwing ? wf.contact : true;
+        if (plantedUsable && plantedWeight > 0) {
           const path = isSwing ? planted.frontPath : planted.rearPath;
           const foot = isSwing ? planted.front : planted.rear;
-          // 前脚用载荷闭环预压，后脚保持 2 mm 基准，避免 IK 接管抬高脚掌造成卸载。
-          const goal = path.solve(legBase, pq,
-            foot.y - (isSwing ? this.frontPreload : CONTACT_PRELOAD));
+          const goal = path.solve(legBase, pq, foot.y - (isSwing ? this.frontPreload : CONTACT_PRELOAD));
           leg.forEach((axes, j) => axes.forEach((di, axis) => {
             const d = b.dofs[di]!;
-            s2.qRef[di] = mix(s2.qRef[di]!, clamp(goal.angles[j]![axis]!, d.min, d.max), plantedIKWeight);
+            s2.qRef[di] = mix(s2.qRef[di]!, clamp(goal.angles[j]![axis]!, d.min, d.max), plantedWeight);
           }));
         }
       }
@@ -948,18 +916,16 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     const hip: V3 = [p.x, p.y, p.z];
     const pq = pelvis.rotation();
     const yaw = worldAngles(pq)[1];
-    if (!this.upperRef) this.upperRef = new SingleLegUpperBody(w);
     const prevPlanted = this.planted;
     const liveStanceFoot = captureFoot(sf, part('foot_' + support).rotation());
     const liveSwingFoot = captureFoot(wf, part('foot_' + swing).rotation());
-    // 过渡沿用上一相固定锚点与预压后的目标高度，使同一只脚在换相前后由同一套 IK 参考解算。
+    // 首步无上一相锚点可继承；后续步沿用上一相固定锚点与预压后的目标高度，同一套 IK 参考解算。
     const stanceFoot: LandingFoot = prevPlanted
       ? { ...prevPlanted.front, y: prevPlanted.front.y - this.frontPreload }
       : liveStanceFoot;
     const swingFoot: LandingFoot = prevPlanted
       ? { ...prevPlanted.rear, y: prevPlanted.rear.y - CONTACT_PRELOAD }
       : liveSwingFoot;
-    const stanceLeg = legIndices(w, support), swingLeg = legIndices(w, swing);
     const prev = this.last;
     const prevReq = prev?.copRequested;
     const prevSwingShare = prev?.swingSupportShare;
@@ -971,15 +937,34 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
         : measuredTotal > 1e-6 ? clamp(wf.fz / measuredTotal, 0, 1) : 0;
     this.carry = prevReq ? { cpX: prevReq.x, cpZ: prevReq.z, swingShare: carryShare } : null;
     this.carryRefs = this.planted ? { stance: this.planted.front, swing: this.planted.rear } : null;
-    this.plan = {
-      q: new Float64Array(b.dofs.map(d => d.angle)), pelvis: hip, pelvisYaw: yaw,
+    this.plan = this.makePlan(w, support, hip, yaw, stanceFoot, swingFoot, {
+      path: prevPlanted?.rearPath,
+      stancePath: prevPlanted?.frontPath,
+    });
+    this.side = support;
+    this.armStep('repeat');
+    return true;
+  }
+
+  private makePlan(
+    w: World, support: SingleLegSide, pelvis: V3, pelvisYaw: number,
+    stanceFoot: LandingFoot, swingFoot: LandingFoot,
+    reuse?: { path?: SingleLegFootPath; stancePath?: SingleLegFootPath },
+  ): StancePlan {
+    const swing: SingleLegSide = support === 'l' ? 'r' : 'l';
+    const stanceLeg = legIndices(w, support), swingLeg = legIndices(w, swing);
+    if (!this.upperRef) this.upperRef = new SingleLegUpperBody(w);
+    return {
+      q: new Float64Array(w.body.dofs.map(d => d.angle)), pelvis, pelvisYaw,
       stanceFoot, swingFoot, stanceLeg, swingLeg,
-      path: prevPlanted?.rearPath ?? new SingleLegFootPath(w, swing, swingLeg, swingFoot),
-      stancePath: prevPlanted?.frontPath ?? new SingleLegFootPath(w, support, stanceLeg, stanceFoot),
+      path: reuse?.path ?? new SingleLegFootPath(w, swing, swingLeg, swingFoot),
+      stancePath: reuse?.stancePath ?? new SingleLegFootPath(w, support, stanceLeg, stanceFoot),
       upper: this.upperRef,
     };
-    this.side = support;
-    this.stepMode = 'repeat';
+  }
+
+  private armStep(mode: StepMode): void {
+    this.stepMode = mode;
     this.escapeT = 0;
     this.poseT = 0;
     this.result = null;
@@ -997,8 +982,8 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     this.lastRef = null;
     this.planted = null;
     this.handoff = this.handoffReturning = false;
+    if (mode === 'first') this.entryStableT = 0;
     this.setPhase('prepare');
-    return true;
   }
 
   private startLanding(swing: Stage0FootState, target: LandingFoot, emergency: boolean): void {
