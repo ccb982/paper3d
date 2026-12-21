@@ -181,6 +181,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
   private entryStableT = 0;
   private planted: PlantedStep | null = null;
   private last: SingleLegState | null = null;
+  private carryRefs: { stance: LandingFoot; swing: LandingFoot } | null = null;
   private readonly armOverrides = new Set<number>();
 
   constructor(n: number) {
@@ -235,6 +236,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     this.landingStart = this.landingTarget = null;
     this.planted = null;
     this.last = null;
+    this.carryRefs = null;
     (globalThis as { __SQC_SLS_STATE?: SingleLegState | null }).__SQC_SLS_STATE = null;
   }
 
@@ -596,8 +598,8 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
       }
     }
     // 双脚错开时，防止支撑腿逆解追随骨盆上浮，反复把膝盖推到伸直极限。
-    const legBase: V3 = this.stepMode === 'repeat' ? [hip[0], Math.min(hip[1], this.supportHeight), hip[2]] : hip;
-    const swingSolution = plan.path.solve(hip, pq, reachY,
+    const legBase: V3 = [hip[0], Math.min(hip[1], this.supportHeight), hip[2]];
+    const swingSolution = plan.path.solve(legBase, pq, reachY,
       (targetSwingX - swingFoot.x) + clamp(footFeedback * (targetSwingX - wf.footX), -0.015, 0.015),
       (targetSwingZ - swingFoot.z) + clamp(footFeedback * (targetSwingZ - wf.footZ), -0.015, 0.015));
     const landingReach = plan.path.solve(hip, pq, landTarget.y + 0.002,
@@ -650,7 +652,9 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     const singleBlend = handoff ? (handoffDouble ? 0 : 1)
       : planted ? 1 - authority : this.singleBlendCmd;
     const support = solveSingleLegSupport(w, st, {
-      stance: sf, swing: wf, stanceRef: planted?.rear ?? stanceFoot, swingRef: planted?.front ?? landTarget,
+      stance: sf, swing: wf,
+      stanceRef: planted ? planted.rear : this.carryRefs?.stance ?? stanceFoot,
+      swingRef: planted ? planted.front : this.carryRefs?.swing ?? landTarget,
       stanceJoints: stanceLeg, swingJoints: swingLeg,
       hipRef, hip, hipAngle: pelvisAngles, hipOmega: [omega.x, omega.y, omega.z],
       blend: entryBlend, swingAllowed, singleBlend,
@@ -703,14 +707,22 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
         }));
       }
       if (this.stepMode === 'repeat') {
-        // 后续步：支撑脚由 stanceSolution 固定；前脚由实测骨盆+接触锚点独立逆解，保持平放。
-        if (planted && wf.contact && isSwing) {
-          const goal = planted.frontPath.solve(legBase, pq, planted.front.y - this.frontPreload);
+        // 接重后两只脚都回落到各自的 planted 锚点同一套 IK；否则旧支撑脚仍用旧 plan 目标，下一次交接会再跳。
+        if (planted) {
           const u = smooth(clamp(planted.time / 0.15, 0, 1));
-          leg.forEach((axes, j) => axes.forEach((di, axis) => {
-            const d = b.dofs[di]!;
-            s2.qRef[di] = mix(s2.qRef[di]!, clamp(goal.angles[j]![axis]!, d.min, d.max), u);
-          }));
+          if (isSwing && wf.contact) {
+            const goal = planted.frontPath.solve(legBase, pq, planted.front.y - this.frontPreload);
+            leg.forEach((axes, j) => axes.forEach((di, axis) => {
+              const d = b.dofs[di]!;
+              s2.qRef[di] = mix(s2.qRef[di]!, clamp(goal.angles[j]![axis]!, d.min, d.max), u);
+            }));
+          } else if (!isSwing) {
+            const goal = planted.rearPath.solve(legBase, pq, planted.rear.y - CONTACT_PRELOAD);
+            leg.forEach((axes, j) => axes.forEach((di, axis) => {
+              const d = b.dofs[di]!;
+              s2.qRef[di] = mix(s2.qRef[di]!, clamp(goal.angles[j]![axis]!, d.min, d.max), u);
+            }));
+          }
         }
       } else {
         const plantedIKWeight = planted
@@ -721,7 +733,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
           const path = isSwing ? planted.frontPath : planted.rearPath;
           const foot = isSwing ? planted.front : planted.rear;
           // 前脚用载荷闭环预压，后脚保持 2 mm 基准，避免 IK 接管抬高脚掌造成卸载。
-          const goal = path.solve(hipGoal, qFromRotVec(hipRef.roll, plan.pelvisYaw, 0),
+          const goal = path.solve(legBase, pq,
             foot.y - (isSwing ? this.frontPreload : CONTACT_PRELOAD));
           leg.forEach((axes, j) => axes.forEach((di, axis) => {
             const d = b.dofs[di]!;
@@ -937,21 +949,34 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     const pq = pelvis.rotation();
     const yaw = worldAngles(pq)[1];
     if (!this.upperRef) this.upperRef = new SingleLegUpperBody(w);
-    const stanceFoot = captureFoot(sf, part('foot_' + support).rotation());
-    const swingFoot = captureFoot(wf, part('foot_' + swing).rotation());
+    const prevPlanted = this.planted;
+    const liveStanceFoot = captureFoot(sf, part('foot_' + support).rotation());
+    const liveSwingFoot = captureFoot(wf, part('foot_' + swing).rotation());
+    // 过渡沿用上一相固定锚点与预压后的目标高度，使同一只脚在换相前后由同一套 IK 参考解算。
+    const stanceFoot: LandingFoot = prevPlanted
+      ? { ...prevPlanted.front, y: prevPlanted.front.y - this.frontPreload }
+      : liveStanceFoot;
+    const swingFoot: LandingFoot = prevPlanted
+      ? { ...prevPlanted.rear, y: prevPlanted.rear.y - CONTACT_PRELOAD }
+      : liveSwingFoot;
     const stanceLeg = legIndices(w, support), swingLeg = legIndices(w, swing);
     const prev = this.last;
     const prevReq = prev?.copRequested;
+    const prevSwingShare = prev?.swingSupportShare;
     const prevTotal = (prev?.stanceLoad ?? 0) + (prev?.swingLoad ?? 0);
     const measuredTotal = sf.fz + wf.fz;
-    const carryShare = prev && prevTotal > 1e-6 ? clamp((prev.stanceLoad ?? 0) / prevTotal, 0, 1)
-      : measuredTotal > 1e-6 ? clamp(wf.fz / measuredTotal, 0, 1) : 0;
+    // 新摆脚就是上一相的支撑脚；接续上一相命令的支撑份额（旧摆脚份额的补），而不是实测载荷比。
+    const carryShare = prev && Number.isFinite(prevSwingShare) ? clamp(1 - prevSwingShare!, 0, 1)
+      : prev && prevTotal > 1e-6 ? clamp((prev.stanceLoad ?? 0) / prevTotal, 0, 1)
+        : measuredTotal > 1e-6 ? clamp(wf.fz / measuredTotal, 0, 1) : 0;
     this.carry = prevReq ? { cpX: prevReq.x, cpZ: prevReq.z, swingShare: carryShare } : null;
+    this.carryRefs = this.planted ? { stance: this.planted.front, swing: this.planted.rear } : null;
     this.plan = {
       q: new Float64Array(b.dofs.map(d => d.angle)), pelvis: hip, pelvisYaw: yaw,
       stanceFoot, swingFoot, stanceLeg, swingLeg,
-      path: new SingleLegFootPath(w, swing, swingLeg, swingFoot),
-      stancePath: new SingleLegFootPath(w, support, stanceLeg, stanceFoot), upper: this.upperRef,
+      path: prevPlanted?.rearPath ?? new SingleLegFootPath(w, swing, swingLeg, swingFoot),
+      stancePath: prevPlanted?.frontPath ?? new SingleLegFootPath(w, support, stanceLeg, stanceFoot),
+      upper: this.upperRef,
     };
     this.side = support;
     this.stepMode = 'repeat';
