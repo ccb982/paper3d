@@ -69,11 +69,13 @@ const pushFrame = (f: Frame): void => {
 const orderedFrames = (): Frame[] => ring.length < ringSize ? ring : [...ring.slice(ringAt), ...ring.slice(0, ringAt)];
 let started = false, stopped = false, stoppedAt = 0, stopCom: [number, number] | null = null;
 let fell = false, failReason = '';
+const STEP_WINDOW = 5;
 const stepEvents: Array<Record<string, unknown>> = [];
 const phaseTimes: Record<string, number> = {};
 const transitions: Array<Record<string, unknown>> = [];
 const topTransitions: Array<Record<string, unknown>> = [];
-const atCompletion: Array<{ t: number; x: number; z: number }> = [];
+let speedSamples = 0, speedFirstT = 0, speedFirstX = 0, speedLastT = 0, speedLastX = 0, speedLeadSum = 0;
+let lastStepCompletedAt = 0;
 let prevPhase = '';
 let prevCompleted = 0;
 let phaseEntered = entry;
@@ -195,10 +197,11 @@ while (w.clock - entry < limit) {
     const front = st.frontFootSide ?? 'r';
     const rear: Side = front === 'l' ? 'r' : 'l';
     const f = footPart(front).translation(), r = footPart(rear).translation();
-    atCompletion.push({ t: w.clock, x: comX, z: comZ });
+    const leadMm = +((f.x - r.x) * 1000).toFixed(2);
     stepEvents.push({
-      step: st.completedSteps, t: +w.clock.toFixed(3), mode: st.stepMode, stance: st.stanceSide,
-      front, rear, leadMm: +((f.x - r.x) * 1000).toFixed(2),
+      step: st.completedSteps, t: +w.clock.toFixed(3), durationS: lastStepCompletedAt > 0 ? +(w.clock - lastStepCompletedAt).toFixed(3) : null,
+      mode: st.stepMode, stance: st.stanceSide,
+      front, rear, leadMm,
       widthMm: +((f.z - r.z) * (front === 'l' ? 1 : -1) * 1000).toFixed(2),
       centerZmm: +(((f.z + r.z) * 0.5) * 1000).toFixed(2),
       frontFzPct: +((Number(feet[front === 'l' ? 0 : 1]?.fz ?? 0) / weight) * 100).toFixed(1),
@@ -211,6 +214,13 @@ while (w.clock - entry < limit) {
       lift: { frames: liftFrames, legalFrames: liftLegalFrames, clearOkFrames: liftClearOkFrames,
         minClearMm: +(liftMinClear * 1000).toFixed(1), maxLegalStreak: liftMaxLegalStreak, issueCounts: liftIssueCounts },
     });
+    if (stepEvents.length > STEP_WINDOW) stepEvents.shift();
+    if (st.completedSteps >= 3) {
+      if (speedSamples === 0) { speedFirstT = w.clock; speedFirstX = comX; }
+      speedLastT = w.clock; speedLastX = comX; speedSamples++;
+      speedLeadSum += leadMm;
+    }
+    lastStepCompletedAt = w.clock;
     stepChestMin = Infinity; stepChestMax = -Infinity; stepCoPMax = 0;
     settlePeak = 0; settleMinAfter = Infinity; settleMinAt = 0; settleMinFrame = 0; settleLost = 0; settleFrames = 0; settleReached = false; settleSample.length = 0;
     liftFrames = 0; liftLegalFrames = 0; liftClearOkFrames = 0; liftMinClear = Infinity; liftLegalStreak = 0; liftMaxLegalStreak = 0; liftIssueCounts = {};
@@ -245,15 +255,12 @@ while (w.clock - entry < limit) {
 if (started && !stopped && ctl.walkActive) ctl.stopWalk();
 const completed = lastFrame ? (g.__SQC_SLS_STATE?.completedSteps ?? 0) : 0;
 const speed: Record<string, number | null> = { meanStepTimeS: null, comXSpeedMmS: null, meanLeadMm: null };
-const validSteps = stepEvents.filter(e => Number(e.step) >= 3);
-if (validSteps.length >= 2) {
-  const first = atCompletion[Number(validSteps[0]!.step) - 1]!;
-  const last = atCompletion[Number(validSteps[validSteps.length - 1]!.step) - 1]!;
-  const dtv = last.t - first.t;
-  const dx = last.x - first.x;
-  speed.meanStepTimeS = +(dtv / (validSteps.length - 1)).toFixed(3);
+if (speedSamples >= 2) {
+  const dtv = speedLastT - speedFirstT;
+  const dx = speedLastX - speedFirstX;
+  speed.meanStepTimeS = +(dtv / (speedSamples - 1)).toFixed(3);
   speed.comXSpeedMmS = dtv > 0 ? +((dx / dtv) * 1000).toFixed(2) : null;
-  speed.meanLeadMm = +(validSteps.reduce((a, e) => a + Number(e.leadMm), 0) / validSteps.length).toFixed(2);
+  speed.meanLeadMm = +(speedLeadSum / speedSamples).toFixed(2);
 }
 const success = !fell && !nonFinite && !failReason && (targetSteps === 0 ? !!started : completed >= targetSteps && stopped && Math.abs(stopHoldDrift) <= 0.05 && stopMaxGap <= 0.10);
 report(JSON.stringify({
@@ -264,6 +271,6 @@ report(JSON.stringify({
   simulatedSeconds: +(w.clock - entry).toFixed(3), minComY: +minComY.toFixed(3), groundMargin,
   speed, phaseTimes: Object.fromEntries(Object.entries(phaseTimes).map(([k, v]) => [k, +v.toFixed(3)])),
   stopHoldDrift: +stopHoldDrift.toFixed(4), stopMaxGap: +stopMaxGap.toFixed(3),
-  stepEvents, topTransitions, transitions,
+  stepWindowLimit: STEP_WINDOW, stepEvents, lastFrame, topTransitions, transitions,
 }));
 if (!success) process.exitCode = 1;
