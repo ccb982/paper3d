@@ -1,0 +1,34 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+
+const root = path.resolve(import.meta.dirname, '..')
+const shader = fs.readFileSync(path.join(root, 'src/vfx/preview/studioShader.ts'), 'utf8')
+const renderer = fs.readFileSync(path.join(root, 'src/vfx/preview/PreviewRenderer.ts'), 'utf8')
+
+test('全部单体共用一份 shader 源码且写明编译契约', () => {
+  assert.match(shader, /所有单体共用这一份源码，只编译一次/)
+  assert.match(shader, /禁止按单体、轨道或实例拼接 GLSL/)
+  assert.match(shader, /UV 与采样层不属于单体/)
+  for (const kind of [0, 1, 2, 3, 4, 5, 6]) {
+    assert.ok(shader.includes(`uKind==${kind}`), `缺少 uKind==${kind} 的单体分支说明/实现`)
+  }
+  assert.match(shader, /attribute vec4 aRig;/)
+  assert.match(shader, /attribute vec4 aRig2;/)
+})
+
+test('预览渲染器只保留一个 ShaderMaterial 入口，不再为轮廓单体另建程序', () => {
+  const materials = renderer.match(/new THREE\.ShaderMaterial\(/g) ?? []
+  assert.equal(materials.length, 1)
+  assert.doesNotMatch(renderer, /outlineVertex|outlineFragment|createOutline|releaseOutline/)
+  assert.match(renderer, /isOutline\?null/)
+  assert.match(renderer, /aRig2/)
+})
+
+test('颜色和形态均由实例属性驱动，不在片元分支里写死颜色', () => {
+  assert.match(shader, /vColor=aColor/)
+  assert.match(shader, /setXYZW\(k,q\.shape,q\.width,q\.warp,q\.cloud\)/)
+  const colorLiterals = shader.match(/vec3\(0?\.[0-9]+,\s*0?\.[0-9]+,\s*0?\.[0-9]+\)/g) ?? []
+  assert.equal(colorLiterals.length, 0)
+})
