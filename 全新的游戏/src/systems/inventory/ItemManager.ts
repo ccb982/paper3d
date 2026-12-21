@@ -428,19 +428,33 @@ export class ItemManager {
   // 用户定 2026-12-14：基地背包页与战场左下角共用同一份弹药栏；基础子弹不占栏。
   // 数据真源 = session.player.ammoSlots（存档持久），这里只做读写与规格校准。
 
-  /** ★ 弹药栏内容（懒初始化 + 校准到 AMMO_SLOT_COUNT 格；null = 空） */
+  /** ★ 弹药栏内容（懒初始化 + 校准到 AMMO_SLOT_COUNT 格；null = 空）
+   *  ★ 2026-07-21：顺带清掉**不再合法**的旧档残留（可部署友军曾被自动塞进弹药栏，
+   *    现在它改为装备 ⇒ 读档时把这类物品移出弹药栏，并解除"已装配过"记忆，
+   *    否则它下次获得时又会被自动塞回去）。 */
   getAmmoSlots(): (string | null)[] {
     const p = this.session.player;
     if (!Array.isArray(p.ammoSlots)) p.ammoSlots = Array<null>(AMMO_SLOT_COUNT).fill(null);
     if (p.ammoSlots.length > AMMO_SLOT_COUNT) p.ammoSlots.length = AMMO_SLOT_COUNT;
     while (p.ammoSlots.length < AMMO_SLOT_COUNT) p.ammoSlots.push(null);
+    for (let i = 0; i < p.ammoSlots.length; i++) {
+      const id = p.ammoSlots[i];
+      if (id && !this.isQuickSlotItem(id)) {
+        p.ammoSlots[i] = null;
+        this.unmarkAmmoKnown(id);
+      }
+    }
     return p.ammoSlots;
   }
 
-  /** 该物品能否放进弹药栏：弹药 / 消耗品 / 可放置物（城墙、祖宗、炮台、无人机…） */
+  /** 该物品能否放进弹药栏：弹药 / 消耗品 / 可放置物（城墙 / 祖宗 / 炮台…）
+   *  ★ 2026-07-21（用户定）：**可部署友军（可露希尔的无人机）不进弹药栏** ——
+   *    它是**装备**（手动放进 12 个出击槽之一，出战自动带出），不是弹药/消耗品。
+   *    这一处同时管住三条路径：自动填充（buildQuickSlots）/ 手动放入（canPut）/ putAmmoSlot。 */
   isQuickSlotItem(itemId: string): boolean {
     const arch = this.archetypes.get(itemId);
     if (!arch) return false;
+    if (arch.deployable) return false;          // ★ 可部署友军 = 装备，不占弹药栏
     if (arch.type === 'ammo' || arch.type === 'consumable') return true;
     return this.isPlaceable(itemId);
   }
