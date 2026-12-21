@@ -1,0 +1,22 @@
+{
+  "id": "sheet",
+  "name": "手绘贴片",
+  "kind": "sheet",
+  "look": {
+    "color": "#ffffff",
+    "power": 1,
+    "opacity": 1,
+    "warp": 0,
+    "cloud": 0.48,
+    "shape": 0.14,
+    "width": 0.32,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0,
+    "blend": "normal",
+    "liveFtx": true
+  },
+  "group": "unitgroup-sheet"
+}

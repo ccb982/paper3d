@@ -1,0 +1,22 @@
+{
+  "id": "ribbon",
+  "name": "弧光刀锋",
+  "kind": "ribbon",
+  "look": {
+    "color": "#28e7ff",
+    "power": 1,
+    "opacity": 1,
+    "warp": 0.11,
+    "cloud": 0.48,
+    "shape": 0.72,
+    "width": 0.56,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "unitgroup-ribbon"
+}

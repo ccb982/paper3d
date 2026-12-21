@@ -1,0 +1,275 @@
+{
+  "version": 1,
+  "unitGroups": [
+    {
+      "id": "unitgroup-ribbon",
+      "name": "弧光刀锋",
+      "kind": "ribbon"
+    },
+    {
+      "id": "unitgroup-ring",
+      "name": "环形冲击",
+      "kind": "ring"
+    },
+    {
+      "id": "unitgroup-spark",
+      "name": "碎星迸射",
+      "kind": "spark"
+    },
+    {
+      "id": "unitgroup-smoke",
+      "name": "流云烟尘",
+      "kind": "smoke"
+    },
+    {
+      "id": "unitgroup-decal",
+      "name": "星轨刻印",
+      "kind": "decal"
+    },
+    {
+      "id": "unitgroup-sheet",
+      "name": "手绘贴片",
+      "kind": "sheet"
+    },
+    {
+      "id": "unitgroup-outline",
+      "name": "轮廓击中",
+      "kind": "outline"
+    }
+  ],
+  "unitIds": [
+    "ribbon",
+    "ring",
+    "spark",
+    "smoke",
+    "decal",
+    "sheet",
+    "outline"
+  ],
+  "groups": [
+    {
+      "id": "lunar",
+      "name": "苍月 · 破空",
+      "tracks": [
+        {
+          "id": "fcacd252-3455-4ab4-8e00-a0db44aaf481",
+          "unit": "ribbon",
+          "start": 0.04,
+          "life": 1.15,
+          "scale": 1.02,
+          "angle": 18,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "7a143699-ddfc-431b-b2e7-6c8419773dac",
+          "unit": "ribbon",
+          "start": 0.18,
+          "life": 0.93,
+          "scale": 0.84,
+          "angle": 26,
+          "x": 0,
+          "y": -0.1,
+          "muted": false,
+          "overrides": {
+            "color": "#9874ff",
+            "width": 0.28,
+            "power": 0.9
+          }
+        },
+        {
+          "id": "a087034c-1d2b-4c4e-b08e-c6fdb23a387f",
+          "unit": "ring",
+          "start": 0.1,
+          "life": 1.04,
+          "scale": 0.82,
+          "angle": -14,
+          "x": 0,
+          "y": -0.12,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "9566af47-ac90-43d8-9bce-f2fa05578b7e",
+          "unit": "spark",
+          "start": 0.15,
+          "life": 1.31,
+          "scale": 1.06,
+          "angle": 0,
+          "x": 0.14,
+          "y": 0.04,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "fdc4de69-d0b7-418f-b3c0-454e9bb5a08d",
+          "unit": "decal",
+          "start": 0,
+          "life": 1.56,
+          "scale": 0.88,
+          "angle": -8,
+          "x": 0,
+          "y": -0.29,
+          "muted": false,
+          "overrides": {
+            "color": "#467fff",
+            "shape": 0.17,
+            "opacity": 0.76
+          }
+        }
+      ]
+    },
+    {
+      "id": "solar",
+      "name": "赤焰 · 星陨",
+      "tracks": [
+        {
+          "id": "4fdabb09-9b45-40c0-bef4-75a92fbadb28",
+          "unit": "smoke",
+          "start": 0.12,
+          "life": 1.58,
+          "scale": 0.84,
+          "angle": 0,
+          "x": 0,
+          "y": -0.18,
+          "muted": false,
+          "overrides": {
+            "color": "#ff8648",
+            "count": 10
+          }
+        },
+        {
+          "id": "ddc29a50-91be-42a5-960d-085a8d6f37c5",
+          "unit": "ring",
+          "start": 0.06,
+          "life": 1.05,
+          "scale": 1,
+          "angle": 0,
+          "x": 0,
+          "y": -0.14,
+          "muted": false,
+          "overrides": {
+            "shape": 0.24,
+            "color": "#ff491f",
+            "width": 0.9
+          }
+        },
+        {
+          "id": "23aa5ee6-c91d-4bc5-aacb-2a1caa3c759c",
+          "unit": "spark",
+          "start": 0.15,
+          "life": 1.25,
+          "scale": 1,
+          "angle": 0,
+          "x": 0,
+          "y": -0.08,
+          "muted": false,
+          "overrides": {
+            "count": 36,
+            "color": "#ff7134",
+            "shape": 0.64
+          }
+        },
+        {
+          "id": "5e6d747a-e5f8-46b1-86ef-ecdfb831eee5",
+          "unit": "spark",
+          "start": 0.02,
+          "life": 0.85,
+          "scale": 0.8,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "count": 36,
+            "color": "#fff789",
+            "width": 0.38
+          }
+        },
+        {
+          "id": "bdf2fd04-cee5-4906-9296-aa2e5d2ccdb5",
+          "unit": "ribbon",
+          "start": 0,
+          "life": 0.94,
+          "scale": 0.85,
+          "angle": 63,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ff5621",
+            "shape": 0.22
+          }
+        }
+      ]
+    },
+    {
+      "id": "bloom",
+      "name": "紫罗 · 星阵",
+      "tracks": [
+        {
+          "id": "fc91112f-fcae-4a83-abf7-58d2392215f6",
+          "unit": "decal",
+          "start": 0,
+          "life": 2,
+          "scale": 1.06,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "shape": 1,
+            "color": "#c05fff"
+          }
+        },
+        {
+          "id": "3cce0d1d-266a-4ebd-9abf-23a45af6142b",
+          "unit": "ring",
+          "start": 0.1,
+          "life": 1.75,
+          "scale": 0.91,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "shape": 1,
+            "color": "#ff85ea"
+          }
+        },
+        {
+          "id": "28199bba-a052-43d1-925d-6aae71cf60ce",
+          "unit": "spark",
+          "start": 0.23,
+          "life": 1.67,
+          "scale": 0.73,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#7ff7ff",
+            "width": 0.22
+          }
+        },
+        {
+          "id": "53bf6bb1-84ac-4325-82be-97add37a5e5a",
+          "unit": "decal",
+          "start": 0.12,
+          "life": 1.78,
+          "scale": 0.52,
+          "angle": 22.5,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "shape": 1,
+            "color": "#9abaff"
+          }
+        }
+      ]
+    }
+  ]
+}

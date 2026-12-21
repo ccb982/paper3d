@@ -1,0 +1,22 @@
+{
+  "id": "ring",
+  "name": "环形冲击",
+  "kind": "ring",
+  "look": {
+    "color": "#648aff",
+    "power": 1,
+    "opacity": 1,
+    "warp": 0,
+    "cloud": 0.48,
+    "shape": 0.48,
+    "width": 0.38,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "unitgroup-ring"
+}

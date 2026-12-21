@@ -3,6 +3,7 @@ import { useAppStore } from '../stores/useAppStore'
 import { KINDS, STORAGE, clamp, duration, factory, findUnit, newUnit, parseProject, resolve, track, uid, upgradeDemo,
   type Group, type Look, type OutlineParams, type OutlineSpec, type PresetId, type Project, type Track, type Unit, type UnitGroup } from './presets'
 import { parseImportUnits } from './unitImport'
+import { fetchSharedProject, saveSharedProject } from './sharedStore'
 import { PreviewRenderer } from './preview/PreviewRenderer'
 import { STUDIO_CLOUD_BASELINE } from './cloud/StudioCloud'
 import { importStudioFtx, listImportedFtx, restoreStudioFtx, studioTextureBytes, studioStencilCost, studioPalette, canIndex } from './studioTextures'
@@ -194,6 +195,8 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   const [light,setLight]=useState(false)
   const [notice,setNotice]=useState(start.error)
   const [saved,setSaved]=useState(!start.error)
+  const [shared,setShared]=useState(false)
+  const [sharedReady,setSharedReady]=useState(false)
   const [error,setError]=useState('')
   const [slots,setSlots]=useState(listImportedFtx)
   const [tab,setTab]=useState('stage')
@@ -329,22 +332,61 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     restoreStudioFtx().then(items=>{if(live)setSlots(items)}).catch(()=>{if(live)tell('无法恢复本地 FTX，请重新导入')})
     return ()=>{live=false}
   },[])
+  // 优先读取项目内唯一的共享特效文件；没有接口时回退浏览器本地保存。
+  useEffect(()=>{
+    let live=true
+    ;(async()=>{
+      const res=await fetchSharedProject()
+      if(!live)return
+      if(res.available){
+        setShared(true)
+        if(res.content){
+          try{
+            const project=upgradeDemo(parseProject(res.content))
+            if(current.current.p===start.p){
+              setP(project)
+              choose(project.groups[0])
+              setHistory({past:[],future:[]})
+              setSaved(true)
+            }else tell('共享特效文件与当前修改冲突，已保留当前修改')
+          }catch(err){
+            tell('共享特效文件解析失败，已保留本地工程 · '+String(err))
+          }
+        }else{
+          const ok=await saveSharedProject(JSON.stringify(current.current.p))
+          if(live&&ok)setSaved(true)
+        }
+      }
+      if(live)setSharedReady(true)
+    })()
+    return ()=>{live=false}
+  },[])
   // 浏览器后退会直接卸载工作台，补存尚在防抖窗口中的最后一次修改。
   useEffect(()=>()=> {
     const project=current.current.p
     if(start.error&&project===start.p)return
-    try{localStorage.setItem(STORAGE,JSON.stringify(project))}catch{/* 页面关闭后无法展示提示 */}
-  },[start])
+    const raw=JSON.stringify(project)
+    try{localStorage.setItem(STORAGE,raw)}catch{/* 页面关闭后无法展示提示 */}
+    if(shared)void saveSharedProject(raw)
+  },[start,shared])
   useEffect(()=>{
+    if(!sharedReady)return
     if(p===start.p && start.error) return
-    const store=()=>{
-      try{localStorage.setItem(STORAGE,JSON.stringify(p));setSaved(true)}
-      catch{setSaved(false)}
+    const store=async()=>{
+      const raw=JSON.stringify(p)
+      let localOk=true
+      try{localStorage.setItem(STORAGE,raw)}catch{localOk=false}
+      if(shared){
+        const ok=await saveSharedProject(raw)
+        setSaved(ok)
+        if(!ok){setShared(false);setSaved(localOk);tell('共享特效文件写入失败，已回退本机保存')}
+      }else setSaved(localOk)
     }
-    const id=setTimeout(store,220)
-    window.addEventListener('pagehide',store)
-    return ()=>{ clearTimeout(id); window.removeEventListener('pagehide',store) }
-  },[p,start])
+    const id=setTimeout(()=>{void store()},220)
+    const onHide=()=>{void store()}
+    window.addEventListener('pagehide',onHide)
+    return ()=>{ clearTimeout(id); window.removeEventListener('pagehide',onHide) }
+  },[p,start,sharedReady,shared])
   useEffect(()=>{
     let raf=0, last=0, lastStat=-1000, lastPreviewWarning=''
     const el=document.createElement('canvas')
@@ -970,10 +1012,15 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   const activeOverride=row?Object.keys(row.overrides) as (keyof Look)[]:[]
   return <div className="vs" data-tab={tab}>
     <header className="vs-top">
-      <button onClick={()=>{try{if(!start.error||p!==start.p)localStorage.setItem(STORAGE,JSON.stringify(p))}catch{if(!confirm('保存失败，仍要离开吗？'))return}onClose()}}>‹ 绘画</button>
+      <button onClick={()=>{
+        const raw=JSON.stringify(p)
+        try{if(!start.error||p!==start.p)localStorage.setItem(STORAGE,raw)}catch{if(!confirm('保存失败，仍要离开吗？'))return}
+        if(shared)void saveSharedProject(raw)
+        onClose()
+      }}>‹ 绘画</button>
       <div className="vs-brand"><b>✧</b> FTX <span>特效工作台</span></div>
       <span className="vs-spacer"/>
-      <span className="vs-saved">{saved?'✓ 已保存至本机':'未保存'}</span>
+      <span className="vs-saved">{saved?(shared?'✓ 已同步至共享特效文件':'✓ 已保存至本机'):'未保存'}</span>
       <button onClick={()=>undo()} disabled={!history.past.length} title="撤销">↶</button>
       <button onClick={()=>undo(true)} disabled={!history.future.length} title="重做">↷</button>
       <button title="重置预览或恢复默认工程" onClick={()=>resetDialog.current?.showModal()}>重置</button>
@@ -1033,6 +1080,11 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
       <div className="vs-lib-head">
         <h3>单体库 <small>{p.units.length}</small></h3>
         <span className="vs-spacer"/>
+        <button type="button" className="vs-lib-icon vs-lib-new" title="新建特效单体"
+          onClick={e=>{
+            const r=e.currentTarget.getBoundingClientRect()
+            addUnitToFolder(undefined,{clientX:r.left-60,clientY:r.bottom+4})
+          }}>＋单体</button>
         <button type="button" className="vs-lib-icon" title="全部折叠 / 展开"
           onClick={()=>{
             const list=p.unitGroups??[]

@@ -7,6 +7,7 @@ import { baseTexture, cropToBbox, hslFloatToU8 } from './texturePool';
 import { PALETTE_BYTES, replacements, textureKey } from './ftxStyle';
 import { rgbToHsl, hslToRgb } from '../utils/colorCompressor';
 import { getRegionGeometryData } from '../core/regionGeometry';
+import { fetchSharedFtx, saveSharedFtx } from './sharedStore';
 import type { Look } from './presets';
 import type { FrameData } from '../types';
 
@@ -272,6 +273,13 @@ async function readFile(file: File, persist: boolean): Promise<Slot[]> {
       console.warn('工作台 FTX 仅在本次会话中可用', err);
     }
   }
+  if (persist) {
+    try {
+      await saveSharedFtx(hash + '-' + file.name, new Uint8Array(await file.arrayBuffer()));
+    } catch (err) {
+      console.warn('共享 FTX 写入失败', err);
+    }
+  }
   for (const slot of slots) if (!imported.has(slot.id)) imported.set(slot.id, slot);
   return slots.map(({ id, name }) => ({ id, name }));
 }
@@ -282,12 +290,22 @@ export function importStudioFtx(file: File): Promise<Slot[]> {
 
 let restoring: Promise<void> | undefined;
 export async function restoreStudioFtx(): Promise<Slot[]> {
-  if (typeof indexedDB === 'undefined') return listImportedFtx();
   restoring ??= (async () => {
-    const files: File[] = await fileStore('readonly', store => store.getAll());
-    for (const file of files) {
-      try { await readFile(file, false); }
-      catch (err) { console.warn('FTX 恢复失败', file.name, err); }
+    const sharedFiles = await fetchSharedFtx().catch(() => null);
+    if (sharedFiles) {
+      for (const item of sharedFiles) {
+        try { await readFile(new File([item.data as BlobPart], item.name), false); }
+        catch (err) { console.warn('共享 FTX 恢复失败', item.name, err); }
+      }
+    }
+    if (typeof indexedDB !== 'undefined') {
+      let files: File[] = [];
+      try { files = await fileStore('readonly', store => store.getAll()); }
+      catch (err) { console.warn('本地 FTX 读取失败', err); }
+      for (const file of files) {
+        try { await readFile(file, sharedFiles !== null); }
+        catch (err) { console.warn('FTX 恢复失败', file.name, err); }
+      }
     }
   })().catch(err => { restoring = undefined; throw err; });
   await restoring;

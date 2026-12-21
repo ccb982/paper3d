@@ -1,0 +1,22 @@
+{
+  "id": "spark",
+  "name": "碎星迸射",
+  "kind": "spark",
+  "look": {
+    "color": "#ffd78a",
+    "power": 1,
+    "opacity": 1,
+    "warp": 0,
+    "cloud": 0,
+    "shape": 0.95,
+    "width": 0.6,
+    "count": 46,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "unitgroup-spark"
+}

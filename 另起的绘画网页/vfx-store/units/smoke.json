@@ -1,0 +1,22 @@
+{
+  "id": "smoke",
+  "name": "流云烟尘",
+  "kind": "smoke",
+  "look": {
+    "color": "#929ffe",
+    "power": 1,
+    "opacity": 0.78,
+    "warp": 0,
+    "cloud": 0.85,
+    "shape": 0.55,
+    "width": 0.52,
+    "count": 15,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "normal",
+    "liveFtx": true
+  },
+  "group": "unitgroup-smoke"
+}

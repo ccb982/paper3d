@@ -1,0 +1,22 @@
+{
+  "id": "decal",
+  "name": "星轨刻印",
+  "kind": "decal",
+  "look": {
+    "color": "#a776ff",
+    "power": 1,
+    "opacity": 1,
+    "warp": 0,
+    "cloud": 0.22,
+    "shape": 0.45,
+    "width": 0.49,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "unitgroup-decal"
+}
