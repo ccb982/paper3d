@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as KeyEvent, type PointerEvent as DragEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent as HtmlDragEvent, type KeyboardEvent as KeyEvent, type PointerEvent as DragEvent, type ReactNode } from 'react'
 import { useAppStore } from '../stores/useAppStore'
 import { KINDS, STORAGE, clamp, duration, factory, findUnit, newUnit, parseProject, resolve, track, uid, upgradeDemo,
-  type Group, type Look, type OutlineParams, type OutlineSpec, type PresetId, type Project, type Track, type Unit } from './presets'
+  type Group, type Look, type OutlineParams, type OutlineSpec, type PresetId, type Project, type Track, type Unit, type UnitGroup } from './presets'
 import { PreviewRenderer } from './preview/PreviewRenderer'
 import { STUDIO_CLOUD_BASELINE } from './cloud/StudioCloud'
 import { importStudioFtx, listImportedFtx, restoreStudioFtx, studioTextureBytes, studioStencilCost, studioPalette, canIndex } from './studioTextures'
@@ -157,6 +157,9 @@ type TimingDrag={
 }
 const timelineSpan=(end:number)=>Math.min(20,Math.max(1,Math.ceil(end*1.25*2)/2))
 const sameTiming=(a:Timing,b:Timing)=>a.start===b.start&&a.life===b.life
+type TreeDrag={kind:'unit'|'folder';id:string}
+type TreeMenu={x:number;y:number;kind:'unit'|'folder'|'root';id?:string}
+type TreeRename={type:'unit'|'folder';id:string;value:string}
 type HoverPreview={track:Track;left:number;top:number;width:number}
 type Surface='stage'|'hover'|'dialog'
 type Panel='time'|'pose'|'look'
@@ -202,6 +205,12 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   const [panel,setPanel]=useState<Panel|null>(null)
   const [poseTool,setPoseTool]=useState('移动')
   const [lookTool,setLookTool]=useState('颜色')
+  const [newKind,setNewKind]=useState<PresetId>('outline')
+  const [collapsedUnitGroups,setCollapsedUnitGroups]=useState<Record<string,boolean>>({})
+  const [treeRename,setTreeRename]=useState<TreeRename|null>(null)
+  const [treeMenu,setTreeMenu]=useState<TreeMenu|null>(null)
+  const [dropTarget,setDropTarget]=useState<string|null>(null)
+  const dragRef=useRef<TreeDrag|null>(null)
   const [poseDraft,setPoseDraft]=useState<PoseDraft|null>(null)
   const editingPose=panel==='pose'&&!source&&!!row&&!noise
   const draft=editingPose&&poseDraft?.row===row?poseDraft?.pose:undefined
@@ -597,17 +606,169 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     const life=u.kind==='outline'?Math.max(.3,u.outline?.params.expand.duration??1):1
     return track(u.id,0,life,{overrides})
   }
-  function makeOutline() {
-    const base=newUnit('outline')
-    const layer=masks[0]
-    const ring=layer?regions[layer.id]?.[0]?.boundary?.[0]:undefined
-    const outline:OutlineSpec=ring&&ring.length>=3
-      ? {...base.outline!,sourceLayerId:layer!.id,outline:ring.map(q=>({x:q.x,y:q.y}))}
-      : base.outline!
-    const count=p.units.filter(u=>u.kind==='outline').length+1
-    const u:Unit={...base,name:'轮廓击中 '+count,outline}
-    edit({...p,units:[...p.units,u]})
-    tell(ring&&ring.length>=3?`已用「${layer!.name}」轮廓新建单体，点击可预览并加入当前组`:'已新建轮廓单体（内置星形），点击可预览并加入当前组')
+  function groupForKind(kind:PresetId){
+    const list=p.unitGroups??[]
+    const existing=list.find(g=>g.id==='unitgroup-'+kind)??list.find(g=>!g.parent&&g.name===KINDS[kind][0])
+    if(existing)return {list,id:existing.id}
+    const id=uid()
+    return {list:[...list,{id,name:KINDS[kind][0]}],id}
+  }
+  /** folderId: undefined=按类型自动归入同名顶层组，null=根目录，字符串=指定分组 */
+  function makeUnit(kind:PresetId,folderId?:string|null) {
+    const base=newUnit(kind)
+    let outline:OutlineSpec|undefined
+    let layerName=''
+    if(kind==='outline'){
+      const layer=masks[0]
+      const ring=layer?regions[layer.id]?.[0]?.boundary?.[0]:undefined
+      if(ring&&ring.length>=3){
+        layerName=layer!.name
+        outline={...base.outline!,sourceLayerId:layer!.id,outline:ring.map(q=>({x:q.x,y:q.y}))}
+      }else outline=base.outline!
+    }
+    const count=p.units.filter(u=>u.kind===kind).length+1
+    let unitGroups=p.unitGroups??[]
+    let groupId=folderId||undefined
+    if(folderId===undefined){
+      const picked=groupForKind(kind)
+      unitGroups=picked.list
+      groupId=picked.id
+    }
+    const u:Unit={...base,name:KINDS[kind][0]+' '+count,...(outline?{outline}:{}),...(groupId?{group:groupId}:{})}
+    edit({...p,units:[...p.units,u],unitGroups})
+    setTreeRename({type:'unit',id:u.id,value:u.name})
+    if(groupId)setCollapsedUnitGroups(c=>c[groupId]?{...c,[groupId]:false}:c)
+    tell(kind==='outline'&&layerName?`已用「${layerName}」轮廓新建单体，输入名称后回车`:'已新建单体，输入名称后回车')
+  }
+  function addUnitGroup(parentId?:string){
+    const id=uid()
+    const name='新建分组 '+((p.unitGroups?.length??0)+1)
+    const g={id,name,...(parentId?{parent:parentId}:{})}
+    edit({...p,unitGroups:[...(p.unitGroups??[]),g]})
+    setCollapsedUnitGroups(c=>({...c,...(parentId?{[parentId]:false}:{}),[id]:false}))
+    setTreeRename({type:'folder',id,value:name})
+  }
+  function commitTreeRename(){
+    const ed=treeRename
+    if(!ed)return
+    setTreeRename(null)
+    const value=ed.value.trim()
+    if(ed.type==='folder'){
+      if(!value)return
+      const g=(p.unitGroups??[]).find(x=>x.id===ed.id)
+      if(g&&g.name!==value)edit({...p,unitGroups:(p.unitGroups??[]).map(x=>x.id===ed.id?{...x,name:value}:x)},'unitgroupname'+ed.id)
+    }else{
+      const u=p.units.find(x=>x.id===ed.id)
+      if(!u)return
+      const final=value||KINDS[u.kind][0]
+      if(u.name!==final)patchUnit({...u,name:final},'rename')
+    }
+  }
+  function removeUnitGroup(id:string){
+    const list=p.unitGroups??[]
+    const parent=list.find(g=>g.id===id)?.parent
+    const up=parent&&list.some(g=>g.id===parent)?parent:undefined
+    const unitGroups=list.filter(g=>g.id!==id).map(g=>{
+      if(g.parent!==id)return g
+      const next={...g}
+      if(up)next.parent=up
+      else delete next.parent
+      return next
+    })
+    const units=p.units.map(u=>{
+      if(u.group!==id)return u
+      const next={...u}
+      if(up)next.group=up
+      else delete next.group
+      return next
+    })
+    edit({...p,units,unitGroups})
+  }
+  function moveItem(d:TreeDrag,folderId?:string){
+    const same=(a?:string)=> (a||undefined)===(folderId||undefined)
+    if(d.kind==='unit'){
+      const u=p.units.find(x=>x.id===d.id)
+      if(!u||same(u.group))return
+      const next={...u}
+      if(folderId)next.group=folderId
+      else delete next.group
+      patchUnit(next,'moveunit'+d.id)
+    }else{
+      const list=p.unitGroups??[]
+      const g=list.find(x=>x.id===d.id)
+      if(!g||same(g.parent))return
+      const next={...g}
+      if(folderId)next.parent=folderId
+      else delete next.parent
+      edit({...p,unitGroups:list.map(x=>x.id===d.id?next:x)},'movefolder'+d.id)
+    }
+    if(folderId)setCollapsedUnitGroups(c=>c[folderId]?{...c,[folderId]:false}:c)
+  }
+  function startDrag(e:HtmlDragEvent<HTMLDivElement>,item:TreeDrag){
+    closeHover()
+    dragRef.current=item
+    e.dataTransfer.effectAllowed='move'
+    e.dataTransfer.setData('text/plain',item.id)
+  }
+  function endDrag(){
+    dragRef.current=null
+    setDropTarget(null)
+  }
+  function canDropInto(folderId:string){
+    const d=dragRef.current
+    if(!d)return false
+    if(d.kind==='unit')return true
+    if(d.id===folderId)return false
+    const list=p.unitGroups??[]
+    let cursor:string|undefined=folderId
+    for(let i=0;cursor&&i<=list.length;i++){
+      if(cursor===d.id)return false
+      cursor=list.find(g=>g.id===cursor)?.parent
+    }
+    return true
+  }
+  function folderDragOver(e:HtmlDragEvent<HTMLDivElement>,id:string){
+    if(!canDropInto(id))return
+    e.preventDefault()
+    e.stopPropagation()
+    e.dataTransfer.dropEffect='move'
+    if(dropTarget!==id)setDropTarget(id)
+    if(dragRef.current?.kind==='folder'&&collapsedUnitGroups[id])setCollapsedUnitGroups(c=>({...c,[id]:false}))
+  }
+  function folderDrop(e:HtmlDragEvent<HTMLDivElement>,id:string){
+    e.preventDefault()
+    e.stopPropagation()
+    const d=dragRef.current
+    if(d&&canDropInto(id))moveItem(d,id)
+    dragRef.current=null
+    setDropTarget(null)
+  }
+  function rootDragOver(e:HtmlDragEvent<HTMLDivElement>){
+    if(!dragRef.current)return
+    e.preventDefault()
+    e.stopPropagation()
+    e.dataTransfer.dropEffect='move'
+    if(dropTarget!=='root')setDropTarget('root')
+  }
+  function rootDrop(e:HtmlDragEvent<HTMLDivElement>){
+    e.preventDefault()
+    e.stopPropagation()
+    const d=dragRef.current
+    if(d)moveItem(d,undefined)
+    dragRef.current=null
+    setDropTarget(null)
+  }
+  function openTreeMenu(e:{clientX:number;clientY:number;preventDefault:()=>void;stopPropagation:()=>void},
+    kind:TreeMenu['kind'],id?:string){
+    e.preventDefault()
+    e.stopPropagation()
+    closeHover()
+    setTreeMenu({x:clamp(e.clientX,8,window.innerWidth-190),y:clamp(e.clientY,8,window.innerHeight-270),kind,id})
+  }
+  function beginRename(type:'unit'|'folder',id:string,value:string){
+    closeHover()
+    setTreeMenu(null)
+    setTreeRename({type,id,value})
   }
   function hoverUnit(e:DragEvent<HTMLButtonElement>,u:Unit){
     if(e.pointerType!=='mouse'||e.buttons||document.querySelector('.vs dialog[open]'))return
@@ -684,6 +845,8 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     const key=(e:KeyboardEvent)=>{
       if(e.defaultPrevented||document.querySelector('.vs dialog[open]'))return
       const target=e.target as HTMLElement|null
+      if(e.key==='Escape'&&treeMenu){e.preventDefault();setTreeMenu(null);return}
+      if(e.key==='Escape'&&treeRename){e.preventDefault();setTreeRename(null);return}
       if(e.key==='Escape'&&hoverPreview){e.preventDefault();closeHover();return}
       if(e.key==='Escape'&&timingDrag.current){
         e.preventDefault();endTiming(timingDrag.current.pointer,true);return
@@ -702,6 +865,21 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     window.addEventListener('keydown',key)
     return ()=>window.removeEventListener('keydown',key)
   })
+  useEffect(()=>{
+    if(!treeMenu)return
+    const close=()=>setTreeMenu(null)
+    window.addEventListener('pointerdown',close)
+    window.addEventListener('blur',close)
+    window.addEventListener('resize',close)
+    return ()=>{
+      window.removeEventListener('pointerdown',close)
+      window.removeEventListener('blur',close)
+      window.removeEventListener('resize',close)
+    }
+  },[treeMenu])
+  const treeMenuItem=(label:string,fn:()=>void,disabled=false,title?:string)=>
+    <button type="button" role="menuitem" key={label} disabled={disabled} title={title}
+      onClick={()=>{setTreeMenu(null);fn()}}>{label}</button>
   const activeOverride=row?Object.keys(row.overrides) as (keyof Look)[]:[]
   return <div className="vs" data-tab={tab}>
     <header className="vs-top">
@@ -753,7 +931,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
       </footer>
     </dialog>
     <nav className="vs-nav">{[['library','单体库'],['stage','预览'],['inspect','属性']].map(([id,name])=><button key={id} className={tab===id?'on':''} onClick={()=>setTab(id)}>{name}</button>)}</nav>
-    <aside className="vs-library" onScroll={closeHover}>
+    <aside className="vs-library" onScroll={()=>{closeHover();setTreeMenu(null)}}>
       <h3>特效组 <small>{p.groups.length}</small><span className="vs-spacer"/><button title="新建特效组" onClick={()=>makeGroup()}>＋</button></h3>
       <div className="vs-groups">
         {p.groups.map(g=><button key={g.id} className={g===group?'on':''} onClick={()=>{choose(g);setTab('stage')}}>
@@ -765,13 +943,150 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
           const groups=p.groups.filter(g=>g!==group)
           edit({...p,groups});choose(groups[0])
         }}>删除组</button></div>
-      <h3>单体库 <small>{p.units.length}</small><span className="vs-spacer"/><button title="新建轮廓击中单体" onClick={makeOutline}>＋</button></h3>
-      <p>悬停快速预览，点击后可确认加入</p>
-      {p.units.map(u=><div key={u.id} className="vs-unit-row"><button className="vs-unit" aria-haspopup="dialog"
-        onPointerEnter={e=>hoverUnit(e,u)} onPointerLeave={closeHover} onClick={()=>openUnitPreview(u)}>
-        <Glyph kind={u.kind} color={u.look.color}/><span>{u.name}<small>{refs(u.id)} 处引用</small></span><b aria-hidden="true">▶</b></button>
-        {refs(u.id)===0&&u.id!==u.kind&&<button title="移除闲置单体" onClick={()=>edit({...p,units:p.units.filter(x=>x!==u)})}>×</button>}</div>)}
+      <div className="vs-lib-head">
+        <h3>单体库 <small>{p.units.length}</small></h3>
+        <span className="vs-spacer"/>
+        <button type="button" className="vs-lib-icon" title="全部折叠 / 展开"
+          onClick={()=>{
+            const list=p.unitGroups??[]
+            const anyOpen=list.some(g=>!collapsedUnitGroups[g.id])
+            setCollapsedUnitGroups(Object.fromEntries(list.map(g=>[g.id,anyOpen])))
+          }}>{((p.unitGroups??[]).some(g=>!collapsedUnitGroups[g.id]))?'折叠':'展开'}</button>
+        <button type="button" className="vs-lib-icon" title="新建分组（文件夹）" onClick={()=>addUnitGroup()}>＋组</button>
+      </div>
+      <div className="vs-line vs-new-unit">
+        <select aria-label="新建单体类型" value={newKind} onChange={e=>setNewKind(e.target.value as PresetId)}>
+          {(Object.keys(KINDS) as PresetId[]).map(k=><option key={k} value={k}>{KINDS[k][0]}</option>)}
+        </select>
+        <button title="新建特效单体" onClick={()=>makeUnit(newKind)}>＋ 单体</button>
+      </div>
+      <p>拖拽整理分组；右键或 ⋯ 可新建、重命名、移动、删除</p>
+      {(()=>{
+        const unitGroups=p.unitGroups??[]
+        const ugById=new Map(unitGroups.map(g=>[g.id,g]))
+        const parentOf=(g:UnitGroup)=>g.parent&&ugById.has(g.parent)?g.parent:undefined
+        const childGroups=(parent?:string)=>unitGroups.filter(g=>parentOf(g)===parent)
+        const unitsIn=(id?:string)=>p.units.filter(u=>{
+          const grp=u.group&&ugById.has(u.group)?u.group:undefined
+          return grp===id
+        })
+        const subtreeCount=(id:string):number=>{
+          let n=unitsIn(id).length
+          for(const c of childGroups(id))n+=subtreeCount(c.id)
+          return n
+        }
+        const renameBox=(type:'unit'|'folder',id:string)=><input className="vs-tree-rename" aria-label={type==='folder'?'分组名称':'单体名称'}
+          autoFocus value={treeRename?.value??''} maxLength={60}
+          onFocus={e=>e.currentTarget.select()}
+          onChange={e=>setTreeRename(r=>r?{...r,value:e.target.value}:r)}
+          onKeyDown={e=>{
+            if(e.key==='Enter'){e.preventDefault();commitTreeRename()}
+            else if(e.key==='Escape'){e.preventDefault();setTreeRename(null)}
+            e.stopPropagation()
+          }}
+          onBlur={()=>commitTreeRename()}
+          onClick={e=>e.stopPropagation()}
+          onPointerDown={e=>e.stopPropagation()}
+          onDoubleClick={e=>e.stopPropagation()}
+        />
+        const unitRow=(u:Unit,depth:number)=>{
+          const editing=treeRename?.type==='unit'&&treeRename.id===u.id
+          return <div key={u.id} className="vs-tree-node vs-tree-unit" role="treeitem" aria-level={depth+1}
+            style={{paddingLeft:6+depth*14}}
+            draggable={!editing}
+            onDragStart={e=>startDrag(e,{kind:'unit',id:u.id})}
+            onDragEnd={endDrag}
+            onContextMenu={e=>openTreeMenu(e,'unit',u.id)}>
+            {editing?<>
+              <span className="vs-tree-glyph"><Glyph kind={u.kind} color={u.look.color}/></span>
+              {renameBox('unit',u.id)}
+            </>:<>
+              <button type="button" className="vs-tree-main" aria-haspopup="dialog" title="点击预览并加入当前组"
+                onPointerEnter={e=>hoverUnit(e,u)} onPointerLeave={closeHover} onClick={()=>openUnitPreview(u)}>
+                <span className="vs-tree-glyph"><Glyph kind={u.kind} color={u.look.color}/></span>
+                <span className="vs-tree-label">{u.name}<small>{refs(u.id)} 处引用</small></span>
+                <b aria-hidden="true">▶</b>
+              </button>
+              <button type="button" className="vs-tree-more" aria-label={u.name+' 操作'} title="预览、重命名、移动或删除"
+                onClick={e=>openTreeMenu(e,'unit',u.id)}>⋯</button>
+            </>}
+          </div>
+        }
+        const folderRow=(g:UnitGroup,depth:number)=>{
+          const folded=!!collapsedUnitGroups[g.id]
+          const editing=treeRename?.type==='folder'&&treeRename.id===g.id
+          return <div key={g.id} className={'vs-tree-node vs-tree-folder'+(dropTarget===g.id?' drop':'')}
+            role="treeitem" aria-level={depth+1} aria-expanded={!folded}
+            style={{paddingLeft:6+depth*14}}
+            draggable={!editing}
+            onDragStart={e=>startDrag(e,{kind:'folder',id:g.id})}
+            onDragEnd={endDrag}
+            onDragOver={e=>folderDragOver(e,g.id)}
+            onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDropTarget(t=>t===g.id?null:t)}}
+            onDrop={e=>folderDrop(e,g.id)}
+            onContextMenu={e=>openTreeMenu(e,'folder',g.id)}>
+            <button type="button" className="vs-tree-chevron" aria-expanded={!folded} aria-label={folded?'展开分组':'收起分组'}
+              onClick={e=>{e.stopPropagation();setCollapsedUnitGroups(c=>({...c,[g.id]:!folded}))}}>{folded?'▸':'▾'}</button>
+            <svg className="vs-folder-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><path d="M1.8 4.2h4.3l1.4 1.6h6.7v6.9H1.8Z"/></svg>
+            {editing?renameBox('folder',g.id):<span className="vs-tree-folder-name" title="点击折叠/展开，右键重命名"
+              onClick={()=>setCollapsedUnitGroups(c=>({...c,[g.id]:!folded}))}>{g.name}</span>}
+            <small>{subtreeCount(g.id)}</small>
+            <button type="button" className="vs-tree-more" aria-label={g.name+' 操作'} title="新建、重命名或删除分组"
+              onClick={e=>openTreeMenu(e,'folder',g.id)}>⋯</button>
+          </div>
+        }
+        const rows:ReactNode[]=[]
+        const walkFolder=(g:UnitGroup,depth:number)=>{
+          rows.push(folderRow(g,depth))
+          if(collapsedUnitGroups[g.id])return
+          for(const c of childGroups(g.id))walkFolder(c,depth+1)
+          for(const u of unitsIn(g.id))rows.push(unitRow(u,depth+1))
+        }
+        for(const g of childGroups(undefined))walkFolder(g,0)
+        for(const u of unitsIn(undefined))rows.push(unitRow(u,0))
+        return <>
+          <div className="vs-tree" role="tree" aria-label="特效单体树">{rows}</div>
+          <div className={'vs-tree-root-drop'+(dropTarget==='root'?' drop':'')}
+            onDragOver={rootDragOver}
+            onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setDropTarget(t=>t==='root'?null:t)}}
+            onDrop={rootDrop}
+            onContextMenu={e=>openTreeMenu(e,'root')}>根目录 · 拖到此处移出分组</div>
+        </>
+      })()}
     </aside>
+    {treeMenu&&<div className="vs-context-menu" role="menu" onPointerDown={e=>e.stopPropagation()}
+      onContextMenu={e=>e.preventDefault()} style={{left:treeMenu.x,top:treeMenu.y}}>
+      {treeMenu.kind==='folder'&&(()=>{
+        const g=(p.unitGroups??[]).find(x=>x.id===treeMenu.id)
+        if(!g)return null
+        return <>
+          {treeMenuItem('新建单体',()=>makeUnit(newKind,g.id))}
+          {treeMenuItem('新建子分组',()=>addUnitGroup(g.id))}
+          <hr/>
+          {treeMenuItem('重命名',()=>beginRename('folder',g.id,g.name))}
+          {treeMenuItem('移到根目录',()=>moveItem({kind:'folder',id:g.id},undefined),!g.parent)}
+          <hr/>
+          {treeMenuItem('删除分组',()=>removeUnitGroup(g.id),false,'组内单体和子分组移到上一级')}
+        </>
+      })()}
+      {treeMenu.kind==='unit'&&(()=>{
+        const u=p.units.find(x=>x.id===treeMenu.id)
+        if(!u)return null
+        const removable=refs(u.id)===0&&u.id!==u.kind
+        return <>
+          {treeMenuItem('预览',()=>openUnitPreview(u))}
+          {treeMenuItem('重命名',()=>beginRename('unit',u.id,u.name))}
+          {treeMenuItem('移到根目录',()=>moveItem({kind:'unit',id:u.id},undefined),!u.group)}
+          <hr/>
+          {treeMenuItem('删除单体',()=>edit({...p,units:p.units.filter(x=>x!==u)}),!removable,
+            removable?'':'仍被引用或为内置单体，请先移除引用')}
+        </>
+      })()}
+      {treeMenu.kind==='root'&&<>
+        {treeMenuItem('新建单体',()=>makeUnit(newKind,null))}
+        {treeMenuItem('新建分组',()=>addUnitGroup())}
+      </>}
+    </div>}
     <div className={'vs-hover-preview vs-stage'+(light?' vs-light':'')} hidden={!hoverPreview||!!previewTrack||!previewUnit}
       style={hoverPreview?{left:hoverPreview.left,top:hoverPreview.top,width:hoverPreview.width}:undefined} aria-hidden="true">
       <div className="vs-canvas-surface" ref={hoverSurface}/>

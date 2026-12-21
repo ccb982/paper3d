@@ -63,7 +63,9 @@ function starOutline(): { x: number; y: number }[] {
   }
   return pts
 }
-export interface Unit { id: string; name: string; kind: PresetId; look: Look; outline?: OutlineSpec }
+/** 单体库分组（文件夹）。parent 指向父分组，省略表示根目录。 */
+export interface UnitGroup { id: string; name: string; parent?: string }
+export interface Unit { id: string; name: string; kind: PresetId; look: Look; outline?: OutlineSpec; group?: string }
 export interface Track {
   id: string
   unit: string
@@ -77,7 +79,7 @@ export interface Track {
   overrides: Partial<Look>
 }
 export interface Group { id: string; name: string; tracks: Track[] }
-export interface Project { version: 1; units: Unit[]; groups: Group[] }
+export interface Project { version: 1; units: Unit[]; groups: Group[]; unitGroups?: UnitGroup[] }
 export const STORAGE = 'ftx-studio-project-v1'
 export const uid = () => crypto.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2)
 export const duration = (g: Group) => g.tracks.length ? Math.max(...g.tracks.map(r => r.start + r.life)) : 1
@@ -111,8 +113,14 @@ export function track(unit: string, start = 0, life = 1, patch: Partial<Track> =
   return { id: uid(), unit, start, life, scale: 1, angle: 0, x: 0, y: 0, muted: false, overrides: {}, ...patch }
 }
 export function factory(): Project {
-  const units = (Object.keys(KINDS) as PresetId[]).map(kind => newUnit(kind, kind))
-  return { version: 1, units, groups: [
+  // 单体库按类型预置分组，用户可自行改名、增删分组并移动单体。
+  const unitGroups: UnitGroup[] = (Object.keys(KINDS) as PresetId[]).map(kind => ({
+    id: 'unitgroup-' + kind, name: KINDS[kind][0],
+  }))
+  const units = (Object.keys(KINDS) as PresetId[]).map(kind => ({
+    ...newUnit(kind, kind), group: 'unitgroup-' + kind,
+  }))
+  return { version: 1, unitGroups, units, groups: [
     { id: 'lunar', name: '苍月 · 破空', tracks: [
       track('ribbon', .04, 1.15, {angle: 18, scale: 1.02}),
       track('ribbon', .18, .93, {angle: 26, scale: .84, y: -.1, overrides: {color: '#9874ff', width: .28, power: .9}}),
@@ -161,6 +169,24 @@ export function parseProject(raw: string): Project {
   check(p?.version === 1 && Array.isArray(p.units) && Array.isArray(p.groups) && p.groups.length && p.units.length)
   const ids = new Set<string>()
   const unique = (id: string) => { check(valid(id) && !ids.has(id)); ids.add(id) }
+  if (p.unitGroups !== undefined) check(Array.isArray(p.unitGroups))
+  const unitGroupIds = new Set<string>()
+  const unitGroupMap = new Map<string, { parent?: unknown }>()
+  for (const ug of p.unitGroups ?? []) {
+    check(ug && typeof ug === 'object' && !Array.isArray(ug))
+    unique(ug.id); check(valid(ug.name))
+    unitGroupIds.add(ug.id)
+    unitGroupMap.set(ug.id, ug)
+  }
+  for (const ug of p.unitGroups ?? []) {
+    if (ug.parent === undefined) continue
+    check(typeof ug.parent === 'string' && ug.parent !== ug.id && unitGroupMap.has(ug.parent))
+    let cursor: unknown = ug.parent
+    for (let step = 0; cursor !== undefined && step <= unitGroupMap.size; step++) {
+      cursor = unitGroupMap.get(cursor as string)?.parent
+    }
+    check(cursor === undefined)
+  }
   function validateLook(look: Partial<Look>, full = false) {
     const defaults = newUnit('ring','test').look
     check(look && typeof look === 'object' && !Array.isArray(look))
@@ -214,6 +240,7 @@ export function parseProject(raw: string): Project {
   for (const u of p.units) {
     unique(u.id); check(valid(u.name) && typeof u.kind==='string' && Object.prototype.hasOwnProperty.call(KINDS,u.kind))
     validateLook(u.look,true); validateOutline(u)
+    if (u.group !== undefined) check(typeof u.group === 'string' && unitGroupIds.has(u.group))
   }
   for (const g of p.groups) {
     unique(g.id); check(valid(g.name) && Array.isArray(g.tracks) && g.tracks.length <= 128)

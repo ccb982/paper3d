@@ -39,6 +39,36 @@
 .vs-unit:hover b,.vs-unit:focus-visible b{color:var(--teal)}
 .vs-unit-row .vs-unit{padding:8px 4px;margin-bottom:3px}
 .vs-glyph{background:radial-gradient(ellipse at center,#192847,#070c16);width:46px;height:46px;padding:6px;border:1px solid var(--line);border-radius:8px}
+.vs-lib-head{display:flex;align-items:center;gap:5px;margin-bottom:4px}
+.vs-lib-head h3{margin-bottom:0}
+.vs .vs-lib-icon{padding:3px 7px;font-size:11px}
+.vs-library .vs-new-unit{margin:6px 0 8px;padding-bottom:8px}
+.vs-tree{display:flex;flex-direction:column;gap:1px}
+.vs-tree-node{display:flex;align-items:center;gap:4px;min-height:30px;padding-right:2px;border-radius:5px;border:1px solid transparent}
+.vs-tree-node:hover{background:#182334}
+.vs-tree-node.drop{background:#1c363e;border-color:var(--teal)}
+.vs-tree-folder{color:#c9d7ea}
+.vs .vs-tree-chevron{background:none;border:0;padding:2px 3px;width:16px;height:22px;font-size:10px;color:var(--sub);flex:none;border-radius:4px}
+.vs-folder-icon{color:#6fb7d8;flex:none}
+.vs-tree-folder-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;cursor:pointer;padding:3px 0}
+.vs-tree-node>small{color:var(--sub);font-size:10px;flex:none}
+.vs .vs-tree-more{background:none;border:0;padding:2px 4px;color:var(--sub);font-size:13px;line-height:1;flex:none;border-radius:4px}
+.vs .vs-tree-more:hover,.vs .vs-tree-more:focus-visible{background:#2f415a;color:#fff}
+.vs .vs-tree-main{display:flex;align-items:center;gap:7px;flex:1;min-width:0;background:none;border:0;padding:3px 2px;text-align:left;border-radius:5px;cursor:pointer}
+.vs .vs-tree-main:hover{background:none;color:inherit}
+.vs-tree-glyph{flex:none;display:flex}
+.vs-tree-glyph .vs-glyph{width:28px;height:28px;padding:3px;border-radius:6px}
+.vs-tree-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.vs-tree-label small{display:block;margin-top:1px;font-size:10px}
+.vs-tree-main b{color:var(--sub);font-size:10px;opacity:.7}
+.vs-tree-main:hover b{color:var(--teal);opacity:1}
+.vs-tree-rename{flex:1;min-width:0;background:#0d1522;border:1px solid var(--teal);border-radius:4px;padding:3px 6px;font-size:12px;color:#e6f1ff;outline:none}
+.vs-tree-root-drop{margin-top:6px;padding:7px 8px;border:1px dashed #324358;border-radius:6px;color:#6f8199;font-size:10px;text-align:center}
+.vs-tree-root-drop.drop{border-color:var(--teal);background:#1c363e;color:var(--teal)}
+.vs-context-menu{position:fixed;z-index:60;min-width:170px;padding:5px;background:#162133;border:1px solid #31435b;border-radius:8px;box-shadow:0 12px 30px #02060eaa;display:flex;flex-direction:column;gap:1px}
+.vs .vs-context-menu button{background:none;text-align:left;padding:6px 10px;font-size:12px;border-radius:5px}
+.vs .vs-context-menu button:hover:not(:disabled){background:#24344c}
+.vs-context-menu hr{border:0;border-top:1px solid #2a3a50;margin:4px 2px}
 .vs-switch{display:flex;background:#0c1320;border-radius:8px;padding:3px}
 .vs-switch button{background:transparent;flex:1}
 .vs-overrides{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:9px}

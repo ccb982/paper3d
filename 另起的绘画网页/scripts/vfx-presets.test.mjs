@@ -153,6 +153,50 @@ test('轮廓击中单体随工程保存轮廓、来源图层和变形参数', ()
   assert.ok(spark)
 })
 
+test('单体组随工程保存，旧工程无分组字段仍可读取', () => {
+  const p = factory()
+  assert.ok(p.unitGroups.length >= 2)
+  const outline = p.units.find(u => u.kind === 'outline')
+  const sheet = p.units.find(u => u.kind === 'sheet')
+  assert.ok(outline.group && sheet.group && outline.group !== sheet.group)
+  const custom = { id: 'ug-custom', name: '我的特效' }
+  const child = { id: 'ug-child', name: '子分组', parent: custom.id }
+  p.unitGroups.push(custom, child)
+  outline.group = custom.id
+  sheet.group = child.id
+  p.groups[0].tracks.push(track(outline.id))
+  const loaded = roundTrip(p)
+  assert.deepEqual(loaded, p)
+  assert.equal(loaded.units.find(u => u.kind === 'outline').group, custom.id)
+  assert.equal(loaded.units.find(u => u.kind === 'sheet').group, child.id)
+  assert.equal(loaded.unitGroups.find(g => g.id === child.id).parent, custom.id)
+  const legacy = factory()
+  delete legacy.unitGroups
+  for (const u of legacy.units) delete u.group
+  const old = roundTrip(legacy)
+  assert.equal(old.unitGroups, undefined)
+  assert.equal(old.units[0].group, undefined)
+})
+
+test('拒绝损坏的单体组与悬空分组引用', () => {
+  const cases = {
+    '单体组不是数组': p => { p.unitGroups = {} },
+    '单体组缺少名称': p => { p.unitGroups.push({ id: 'ug-x' }) },
+    '单体组重复 ID': p => { p.unitGroups.push({ ...p.unitGroups[0] }) },
+    '单体引用不存在的组': p => { p.units[0].group = 'missing' },
+    '单体组字段类型错误': p => { p.units[0].group = 2 },
+    '父分组不存在': p => { p.unitGroups[0].parent = 'missing' },
+    '父分组类型错误': p => { p.unitGroups[0].parent = 1 },
+    '分组自引用': p => { p.unitGroups[0].parent = p.unitGroups[0].id },
+    '分组循环引用': p => { p.unitGroups[0].parent = p.unitGroups[1].id; p.unitGroups[1].parent = p.unitGroups[0].id },
+  }
+  for (const [message, mutate] of Object.entries(cases)) {
+    const p = factory()
+    mutate(p)
+    assert.throws(() => roundTrip(p), Error, message)
+  }
+})
+
 test('拒绝损坏的轮廓单体数据', () => {
   const cases = {
     '缺少轮廓': u => { delete u.outline },
