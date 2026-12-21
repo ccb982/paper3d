@@ -137,6 +137,27 @@ function OutlineControls({spec,masks,regions,onChange}:{
     {p.spinWhileExpand&&<Slider label="转速" unit="°/s" min={0} max={360} step={5} value={Math.round(p.spinSpeed*180/Math.PI)} on={v=>params({spinSpeed:v*Math.PI/180})}/>}
   </>
 }
+type LayoutState={left:number;right:number;bottom:number}
+const LAYOUT_KEY='ftx-studio-layout-v1'
+function defaultLayout():LayoutState{
+  const h=typeof window==='undefined'?900:window.innerHeight
+  return {left:222,right:272,bottom:Math.round(clamp(h*.31,176,310))}
+}
+function loadLayout():LayoutState{
+  try{
+    const raw=localStorage.getItem(LAYOUT_KEY)
+    const data=raw?JSON.parse(raw):null
+    const def=defaultLayout()
+    if(data&&typeof data==='object'){
+      return {
+        left:Math.round(clamp(Number(data.left)||def.left,170,480)),
+        right:Math.round(clamp(Number(data.right)||def.right,220,520)),
+        bottom:Math.round(clamp(Number(data.bottom)||def.bottom,130,600)),
+      }
+    }
+  }catch{/* 忽略损坏的布局缓存 */}
+  return defaultLayout()
+}
 function initial(){
   try {
     const data=localStorage.getItem(STORAGE)
@@ -197,6 +218,11 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   const [saved,setSaved]=useState(!start.error)
   const [shared,setShared]=useState(false)
   const [sharedReady,setSharedReady]=useState(false)
+  const [layout,setLayout]=useState<LayoutState>(loadLayout)
+  const [resizing,setResizing]=useState<keyof LayoutState|null>(null)
+  const layoutRef=useRef<HTMLDivElement>(null)
+  const layoutDrag=useRef<{mode:keyof LayoutState;pointer:number;startX:number;startY:number;
+    base:LayoutState;width:number;height:number;el:HTMLDivElement}|null>(null)
   const [error,setError]=useState('')
   const [slots,setSlots]=useState(listImportedFtx)
   const [tab,setTab]=useState('stage')
@@ -247,6 +273,66 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   const invalidate=()=>{dirty.current=true;wake.current()}
   const current=useRef({p,row,source})
   current.current={p,row,source}
+  useEffect(()=>{try{localStorage.setItem(LAYOUT_KEY,JSON.stringify(layout))}catch{/* 布局缓存失败不影响使用 */}},[layout])
+  useEffect(()=>{
+    const fit=()=>setLayout(l=>{
+      const nl=Math.round(Math.min(l.left,Math.max(170,Math.min(480,window.innerWidth-220-320))))
+      const nr=Math.round(Math.min(l.right,Math.max(220,Math.min(520,window.innerWidth-nl-320))))
+      const nb=Math.round(Math.min(l.bottom,Math.max(130,Math.min(600,window.innerHeight-56-150))))
+      return nl===l.left&&nr===l.right&&nb===l.bottom?l:{left:nl,right:nr,bottom:nb}
+    })
+    fit()
+    window.addEventListener('resize',fit)
+    return ()=>window.removeEventListener('resize',fit)
+  },[])
+  function startLayoutDrag(e:DragEvent<HTMLDivElement>,mode:keyof LayoutState){
+    if(e.button!==0||!e.isPrimary)return
+    e.preventDefault()
+    try{e.currentTarget.setPointerCapture(e.pointerId)}catch{}
+    const root=layoutRef.current?.getBoundingClientRect()
+    layoutDrag.current={mode,pointer:e.pointerId,startX:e.clientX,startY:e.clientY,base:layout,
+      width:root?.width??window.innerWidth,height:root?.height??window.innerHeight,el:e.currentTarget}
+    setResizing(mode)
+  }
+  function moveLayoutDrag(e:DragEvent<HTMLDivElement>){
+    const d=layoutDrag.current
+    if(!d||d.pointer!==e.pointerId)return
+    const dx=e.clientX-d.startX, dy=e.clientY-d.startY
+    if(d.mode==='left'){
+      const max=Math.max(170,Math.min(480,d.width-d.base.right-320))
+      setLayout({...d.base,left:Math.round(clamp(d.base.left+dx,170,max))})
+    }else if(d.mode==='right'){
+      const max=Math.max(220,Math.min(520,d.width-d.base.left-320))
+      setLayout({...d.base,right:Math.round(clamp(d.base.right-dx,220,max))})
+    }else{
+      const max=Math.max(130,Math.min(600,d.height-56-150))
+      setLayout({...d.base,bottom:Math.round(clamp(d.base.bottom-dy,130,max))})
+    }
+  }
+  function endLayoutDrag(e:DragEvent<HTMLDivElement>){
+    const d=layoutDrag.current
+    if(!d||d.pointer!==e.pointerId)return
+    try{d.el.releasePointerCapture(e.pointerId)}catch{/* 已释放 */}
+    layoutDrag.current=null
+    setResizing(null)
+  }
+  function resetLayoutPanel(mode:keyof LayoutState){
+    const def=defaultLayout()
+    setLayout(l=>{
+      const fitW=window.innerWidth, fitH=window.innerHeight
+      if(mode==='left')return {...l,left:Math.round(clamp(def.left,170,Math.max(170,Math.min(480,fitW-l.right-320))))}
+      if(mode==='right')return {...l,right:Math.round(clamp(def.right,220,Math.max(220,Math.min(520,fitW-l.left-320))))}
+      return {...l,bottom:Math.round(clamp(def.bottom,130,Math.max(130,Math.min(600,fitH-56-150))))}
+    })
+  }
+  const resizer=(mode:keyof LayoutState)=><div key={mode} className={'vs-resizer vs-resizer-'+mode+(resizing===mode?' dragging':'')}
+    role="separator" aria-orientation={mode==='bottom'?'horizontal':'vertical'}
+    aria-label={mode==='left'?'调整左侧单体库宽度':mode==='right'?'调整右侧属性栏宽度':'调整底部时间轴高度'}
+    title="拖动调整大小，双击恢复默认"
+    onPointerDown={e=>startLayoutDrag(e,mode)} onPointerMove={moveLayoutDrag}
+    onPointerUp={endLayoutDrag} onPointerCancel={endLayoutDrag}
+    onLostPointerCapture={e=>{if(layoutDrag.current?.pointer===e.pointerId){layoutDrag.current=null;setResizing(null)}}}
+    onDoubleClick={()=>resetLayoutPanel(mode)}/>
   const liveGroup=useMemo(()=>{
     if(!timingDraft&&!draft)return group
     return {...group,tracks:group.tracks.map(t=>t.id===timingDraft?.id?{...t,...timingDraft.timing}
@@ -1010,7 +1096,8 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     <button type="button" role="menuitem" key={label} disabled={disabled} title={title}
       onClick={()=>{setTreeMenu(null);fn()}}>{label}</button>
   const activeOverride=row?Object.keys(row.overrides) as (keyof Look)[]:[]
-  return <div className="vs" data-tab={tab}>
+  return <div className="vs" data-tab={tab} ref={layoutRef}
+    style={{'--left-w':layout.left+'px','--right-w':layout.right+'px','--bottom-h':layout.bottom+'px'} as CSSProperties}>
     <header className="vs-top">
       <button onClick={()=>{
         const raw=JSON.stringify(p)
@@ -1065,6 +1152,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
       </footer>
     </dialog>
     <nav className="vs-nav">{[['library','单体库'],['stage','预览'],['inspect','属性']].map(([id,name])=><button key={id} className={tab===id?'on':''} onClick={()=>setTab(id)}>{name}</button>)}</nav>
+    {resizer('left')}{resizer('right')}{resizer('bottom')}
     <aside className="vs-library" onScroll={()=>{closeHover();setTreeMenu(null);setAddMenu(null)}}>
       <h3>特效组 <small>{p.groups.length}</small><span className="vs-spacer"/><button title="新建特效组" onClick={()=>makeGroup()}>＋</button></h3>
       <div className="vs-groups">
@@ -1125,7 +1213,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
         const unitRow=(u:Unit,depth:number)=>{
           const editing=treeRename?.type==='unit'&&treeRename.id===u.id
           return <div key={u.id} className="vs-tree-node vs-tree-unit" role="treeitem" aria-level={depth+1}
-            style={{paddingLeft:6+depth*14}}
+            style={{paddingLeft:16+depth*14}}
             draggable={!editing}
             onDragStart={e=>startDrag(e,{kind:'unit',id:u.id})}
             onDragEnd={endDrag}
