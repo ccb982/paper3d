@@ -156,6 +156,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
   private supportHeight = Infinity;
   private shiftAtLift = SHIFT;
   private poseT = 0;
+  private entryStableT = 0;
   private carry: { cpX: number; cpZ: number; swingShare: number } | null = null;
   private planted: PlantedStep | null = null;
   private last: SingleLegState | null = null;
@@ -199,6 +200,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     this.supportHeight = Infinity;
     this.shiftAtLift = SHIFT;
     this.poseT = 0;
+    this.entryStableT = 0;
     this.carry = null;
     this.emergencyLand = false;
     this.landingStart = this.landingTarget = null;
@@ -301,15 +303,19 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     if (!st || !sf || !wf) return this.finish('no-entry-support');
 
     this.phaseT += dt;
-    if (!this.plan && supportFoot(sf, weight, 0.18) && supportFoot(wf, weight, 0.18)
-      && Math.hypot(st.comVX, st.comVY, st.comVZ) < 0.10
-      && Math.hypot(sf.footX - wf.footX, sf.footZ - wf.footZ) > 0.15
-      && sign * (sf.footZ - wf.footZ) > 0.12) {
+    // 首步不拿静稳/站距门限卡死：只要双脚有接触就接管并主动把宽站姿收敛到可迈步站距。
+    if (!this.plan && sf.contact && wf.contact) {
       const stanceFoot = captureFoot(sf, part('foot_' + side).rotation());
       const swingFoot = captureFoot(wf, part('foot_' + sideSwing).rotation());
       const stanceLeg = legIndices(w, side), swingLeg = legIndices(w, sideSwing);
       if (!this.upperRef) this.upperRef = new SingleLegUpperBody(w);
-      this.lanes = initialLanes(side, stanceFoot.z, swingFoot.z);
+      const rawWidth = sign * (stanceFoot.z - swingFoot.z);
+      this.lanes = rawWidth > 0 && Math.abs(rawWidth) > 0.30
+        ? (() => {
+          const swingLane = stanceFoot.z - sign * 0.26;
+          return side === 'l' ? { l: stanceFoot.z, r: swingLane } : { l: swingLane, r: stanceFoot.z };
+        })()
+        : initialLanes(side, stanceFoot.z, swingFoot.z);
       this.plan = {
         q: new Float64Array(b.dofs.map(d => d.angle)), pelvis: hip, pelvisYaw: pelvisAngles[1],
         stanceFoot, swingFoot, stanceLeg, swingLeg, path: new SingleLegFootPath(w, sideSwing, swingLeg, swingFoot),
@@ -317,6 +323,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
       };
       this.stepMode = 'first';
       this.poseT = 0;
+      this.entryStableT = 0;
       this.phaseT = 0;
     }
     const plan = this.plan;
@@ -328,7 +335,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
         swingClearance: 0, horizontalError: 0, hipDrift: 0, stanceLoad: sf.fz / weight, swingLoad: wf.fz / weight,
         target: null,
       });
-      if (this.phaseT >= 1.25) return this.finish('no-entry-support');
+      if (this.phaseT >= 3.0) return this.finish('no-entry-support');
       // 申请接管前仍用入场姿态，不启动移重。
       const s2 = buildStandStage2(w, null, 0, dt, false, ENTRY_BLEND);
       b.gravityComp(this.ff, -9.81);
@@ -705,7 +712,11 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     // 实测接触和姿态决定切相，超时只报告失败。
     const stableSupport = supportFoot(sf, weight, 0.85);
     const holdLegal = assessment.legal;
-    const reached = assessment.swingClearanceM >= CLEARANCE - 0.012 && holdLegal;
+    const calmSpeed = Math.hypot(st.comVX, st.comVY, st.comVZ);
+    const firstShiftOk = sf.contact && sf.fz >= 0.60 * weight && calmSpeed < 0.12;
+    const firstLiftOk = sf.contact && sf.fz >= 0.45 * weight && assessment.swingClearanceM >= 0.012;
+    const reached = this.stepMode === 'first' ? firstLiftOk
+      : assessment.swingClearanceM >= CLEARANCE - 0.012 && holdLegal;
 
     const calm = Math.hypot(st.comVX, st.comVY, st.comVZ) < 0.07;
     const recovered = sf.contact && wf.contact && sf.fz >= 0.25 * weight && wf.fz >= 0.25 * weight
@@ -717,11 +728,14 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
       // 后续步的前脚已接重。捕获点在有效足底内且后脚已卸载，就允许起摆。
       // 延续剩余移重轨迹，避免到点前切相令髋参考突然跳到终点。
       const ready = this.stepMode === 'first' || canReleaseRear(st, sf, wf.fz / weight);
-      this.goodT = stableSupport && calm && ready && Math.abs(hip[2] - hipRef.z) < 0.02 ? this.goodT + dt : 0;
+      const shiftOk = this.stepMode === 'first'
+        ? firstShiftOk
+        : stableSupport && calm && ready && Math.abs(hip[2] - hipRef.z) < 0.02;
+      this.goodT = shiftOk ? this.goodT + dt : 0;
       if (this.goodT >= 0.10 && (this.stepMode === 'repeat' || this.phaseT >= SHIFT + 0.20)) {
         this.shiftAtLift = Math.min(this.phaseT, SHIFT);
         this.setPhase('lift');
-      } else if (this.phaseT >= SHIFT + 1.2) {
+      } else if (this.phaseT >= SHIFT + (this.stepMode === 'first' ? 2.0 : 1.2)) {
         // 仍在偏载时直接交给站立会丢失当前的支撑目标，先沿移重轨迹回中。
         this.result = 'no-weight-transfer';
         this.setPhase('return');
