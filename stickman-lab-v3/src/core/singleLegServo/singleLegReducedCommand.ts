@@ -12,6 +12,7 @@ import {
 import { addWorldMoment, solveSingleLegSupport } from './singleLegSupport';
 import { SingleLegUpperBody, type UpperBodyBalance } from './singleLegUpperBody';
 import { canReleaseRear, forwardStep, initialLanes, legPhases, type LegPhases, type StepLanes, type StepPhase } from './alternatingStep';
+import { computeWalkStage2 } from './walkStage2';
 
 type Phase = StepPhase;
 export type StepMode = 'first' | 'repeat';
@@ -87,6 +88,11 @@ const ENTRY_CARRY = 0.30;
 const ENTRY_BLEND = 0.45;
 const RECOVERY_MARGIN = 0.010;
 
+const envNum = (k: string, d: number): number => {
+  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+  const v = Number(env[k]);
+  return Number.isFinite(v) ? v : d;
+};
 const supportFoot = (foot: Stage0FootState, weight: number, share: number): boolean =>
   foot.contact && foot.fz >= share * weight && foot.footTilt < 5 * DEG;
 
@@ -158,6 +164,10 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
   private poseT = 0;
   private entryStableT = 0;
   private carry: { cpX: number; cpZ: number; swingShare: number } | null = null;
+  private walkTargetSpeed = 0;
+  private stage2Enabled = false;
+  private appMode = false;
+  private walkStage2: ReturnType<typeof computeWalkStage2> | null = null;
   private planted: PlantedStep | null = null;
   private last: SingleLegState | null = null;
   private readonly armOverrides = new Set<number>();
@@ -213,6 +223,17 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     this.reset();
     this.side = side;
     this.setPhase('prepare');
+  }
+
+  /** Product/app gait request. Base buttons leave targetSpeed 0 and keep legacy timing. */
+  setWalkOptions(opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean }): void {
+    const v = Number(opts?.targetSpeed ?? 0);
+    this.walkTargetSpeed = Number.isFinite(v) && v > 0 ? v : 0;
+    this.stage2Enabled = !!opts?.stage2;
+    this.appMode = !!opts?.app;
+    (globalThis as { __SQC_WALK_OPTIONS?: unknown }).__SQC_WALK_OPTIONS = {
+      targetSpeed: this.walkTargetSpeed, stage2: this.stage2Enabled, app: this.appMode,
+    };
   }
 
   stop(): void {
@@ -301,6 +322,43 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     const wf = st?.feet[sideSwing === 'l' ? 0 : 1];
     const weight = w.sk.massTotal * 9.81;
     if (!st || !sf || !wf) return this.finish('no-entry-support');
+    const fast = this.walkTargetSpeed > 0;
+    const startupFast = fast && this.stepMode === 'first';
+    const fastLead = fast ? envNum('SQC_FAST_LEAD', clamp(0.12 + this.walkTargetSpeed * 0.30, 0.12, 0.26)) : REPEAT_LEAD_X;
+    const P = fast ? (startupFast ? {
+      prepare: PREPARE, shift: SHIFT, lift: LIFT, land: LAND, emergencyLand: EMERGENCY_LAND,
+      loadIn: LOAD_IN_TIME, settleTime: SETTLE_TIME, returnTime: RETURN,
+      clearance: CLEARANCE, leadRepeat: fastLead, leadFirst: SWING_REACH_X,
+      singleHold: WALK_SINGLE_HOLD, pendingHold: PENDING_SINGLE_HOLD,
+      repeatPose: REPEAT_POSE_BLEND, entryCarry: ENTRY_CARRY,
+      handoffClearance: HANDOFF_CLEARANCE,
+      shiftGood: 0.10, liftGood: 0.12, settleConfirm: 0.30,
+      shiftTimeout: SHIFT + 2.0, settleTimeout: 4.5, returnConfirm: 0.35,
+      calmLim: 0.07, xRefOffset: -0.012, plannedVX: 0,
+    } : {
+      prepare: envNum('SQC_FAST_PREPARE', PREPARE), shift: envNum('SQC_FAST_SHIFT', SHIFT),
+      lift: envNum('SQC_FAST_LIFT', LIFT), land: envNum('SQC_FAST_LAND', LAND), emergencyLand: EMERGENCY_LAND,
+      loadIn: envNum('SQC_FAST_LOADIN', LOAD_IN_TIME), settleTime: envNum('SQC_FAST_SETTLE', SETTLE_TIME),
+      returnTime: RETURN,
+      clearance: envNum('SQC_FAST_CLEAR', CLEARANCE), leadRepeat: fastLead, leadFirst: fastLead,
+      singleHold: envNum('SQC_FAST_SINGLE', WALK_SINGLE_HOLD), pendingHold: envNum('SQC_FAST_PENDING', PENDING_SINGLE_HOLD),
+      repeatPose: REPEAT_POSE_BLEND, entryCarry: ENTRY_CARRY,
+      handoffClearance: HANDOFF_CLEARANCE,
+      shiftGood: envNum('SQC_FAST_SHIFT_GOOD', 0.10), liftGood: envNum('SQC_FAST_LIFT_GOOD', 0.12),
+      settleConfirm: envNum('SQC_FAST_SETTLE_CONFIRM', 0.30),
+      shiftTimeout: envNum('SQC_FAST_SHIFT_TIMEOUT', SHIFT + 1.2), settleTimeout: 4.5, returnConfirm: 0.35,
+      calmLim: 0.22, xRefOffset: envNum('SQC_FAST_XOFF', 0.085), plannedVX: this.walkTargetSpeed,
+    }) : {
+      prepare: PREPARE, shift: SHIFT, lift: LIFT, land: LAND, emergencyLand: EMERGENCY_LAND,
+      loadIn: LOAD_IN_TIME, settleTime: SETTLE_TIME, returnTime: RETURN,
+      clearance: CLEARANCE, leadRepeat: REPEAT_LEAD_X, leadFirst: SWING_REACH_X,
+      singleHold: WALK_SINGLE_HOLD, pendingHold: PENDING_SINGLE_HOLD,
+      repeatPose: REPEAT_POSE_BLEND, entryCarry: ENTRY_CARRY,
+      handoffClearance: HANDOFF_CLEARANCE,
+      shiftGood: 0.10, liftGood: 0.12, settleConfirm: 0.30,
+      shiftTimeout: SHIFT + (this.stepMode === 'first' ? 2.0 : 1.2), settleTimeout: 4.5,
+      returnConfirm: 0.35, calmLim: 0.07, xRefOffset: -0.012, plannedVX: 0,
+    };
 
     this.phaseT += dt;
     // 首步不拿静稳/载荷门限卡死：双脚有接触且基本可动就接管；极宽站姿额外内收目标线。
@@ -355,29 +413,29 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
       ? 1 - smooth(clamp((this.phaseT - HANDOFF_WEIGHT) / 0.18, 0, 1)) : 1;
     const handoffTotal = HANDOFF_WEIGHT + HANDOFF_FOOT;
     const elapsedShift = this.phase === 'shift' ? this.phaseT : this.phase === 'prepare' ? 0
-      : this.phase === 'lift' ? Math.min(SHIFT, this.shiftAtLift + this.phaseT) : SHIFT;
-    const returnU = this.phase === 'return' && !handoff ? smooth(this.phaseT / RETURN) : 0;
-    const shiftU = smooth(elapsedShift / SHIFT) * (1 - returnU);
+      : this.phase === 'lift' ? Math.min(P.shift, this.shiftAtLift + this.phaseT) : P.shift;
+    const returnU = this.phase === 'return' && !handoff ? smooth(this.phaseT / P.returnTime) : 0;
+    const shiftU = smooth(elapsedShift / P.shift) * (1 - returnU);
     const raisedU = this.phase === 'prepare' || this.phase === 'shift' || this.phase === 'return' ? 0
-      : this.phase === 'lift' ? smooth(this.phaseT / LIFT) : 1;
-    const landDur = this.emergencyLand ? EMERGENCY_LAND : LAND;
+      : this.phase === 'lift' ? smooth(this.phaseT / P.lift) : 1;
+    const landDur = this.emergencyLand ? P.emergencyLand : P.land;
     const landU = this.phase === 'land' ? smooth(this.phaseT / landDur)
       : this.phase === 'settle' || this.phase === 'hold' || this.phase === 'return' ? 1 : 0;
     const liftU = raisedU * (1 - landU);
     const stepPose = this.handoffReturning
       ? (this.phase === 'return' ? 1 - smooth(this.phaseT / handoffTotal) : 0)
-      : this.phase === 'lift' ? smooth(this.phaseT / LIFT)
+      : this.phase === 'lift' ? smooth(this.phaseT / P.lift)
         : this.phase === 'single' || this.phase === 'land' || this.phase === 'settle' || this.phase === 'hold' ? 1 : 0;
     const pitchTarget = mix(-3 * DEG, -FORWARD_PITCH, stepPose);
     const { stanceFoot, swingFoot, stanceLeg, swingLeg } = plan;
-    const lean = handoff ? 0.039 : mix(0.012, 0.039, this.phase === 'lift' ? smooth(this.phaseT / 1.1) : liftU);
+    const lean = handoff ? 0.039 : fast && !startupFast ? envNum('SQC_FAST_LEAN', -0.010) : mix(0.012, 0.039, this.phase === 'lift' ? smooth(this.phaseT / 1.1) : liftU);
     const lowering = this.phase === 'land' || this.phase === 'settle';
     const landTarget = this.landingTarget ?? swingFoot;
     const landingError = Math.hypot(wf.footX - landTarget.x, wf.footZ - landTarget.z);
     const nearLand = lowering && wf.contact && wf.footTilt < 5 * DEG && wf.slipSpeed < 0.07
       && sign * (wf.footZ - (stanceFoot.z + swingFoot.z) * 0.5) < 0
       && wf.footY <= landTarget.y + 0.012
-      && landingError <= (this.emergencyLand ? 0.045 : 0.010);
+      && landingError <= (this.emergencyLand ? 0.045 : fast ? 0.035 : 0.010);
     if (nearLand && !this.planted) {
       const front = captureFoot(wf, part('foot_' + sideSwing).rotation());
       const rear = captureFoot(sf, part('foot_' + side).rotation());
@@ -439,7 +497,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
           }
           // 持续接触下的脚位漂移只更新几何锚点，不重置已经建立的换重权限/进度。
         }
-        this.loadInT = Math.min(LOAD_IN_TIME, this.loadInT + dt);
+        this.loadInT = Math.min(P.loadIn, this.loadInT + dt);
         planted.time += dt;
         frontAnchorError = Math.hypot(wf.footX - planted.front.x, wf.footZ - planted.front.z);
         frontAligned = frontAnchorError <= alignTol;
@@ -459,16 +517,16 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
         this.frontPreload = clamp(this.frontPreload + 0.16 * (desiredShare - actualShare) * dt, 0.0005, 0.010);
       }
       const frontConfirmed = bothLoaded && frontAligned;
-      const exitTarget = frontConfirmed ? smooth(this.loadInT / LOAD_IN_TIME) : 0;
+      const exitTarget = frontConfirmed ? smooth(this.loadInT / P.loadIn) : 0;
       const tau = frontConfirmed ? 0.10 : 0.06;
       this.singleExit += (exitTarget - this.singleExit) * (1 - Math.exp(-dt / tau));
-      if (frontConfirmed) this.transferT = Math.min(SETTLE_TIME, this.transferT + dt);
+      if (frontConfirmed) this.transferT = Math.min(P.settleTime, this.transferT + dt);
     } else if (!planted) {
       this.singleExit = 0;
     }
     let authority = this.singleExit;
-    let loadCap = planted && wf.contact ? smooth(this.loadInT / LOAD_IN_TIME) : 0;
-    let transferU = planted ? smooth(this.transferT / SETTLE_TIME) : 0;
+    let loadCap = planted && wf.contact ? smooth(this.loadInT / P.loadIn) : 0;
+    let transferU = planted ? smooth(this.transferT / P.settleTime) : 0;
     if (handoff) {
       if (handoffWeightPhase) {
         transferU = 1 - smooth(this.phaseT / HANDOFF_WEIGHT);
@@ -488,7 +546,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
       x: mix(planted.comAtContact.x, weightCenter.x + 0.008, transferU),
       z: mix(planted.comAtContact.z, weightCenter.z, transferU),
     } : undefined;
-    const xRef = mix(plan.pelvis[0], stanceFoot.x - 0.012, shiftU);
+    const xRef = mix(plan.pelvis[0], stanceFoot.x + P.xRefOffset, shiftU);
     const zRef = mix(plan.pelvis[2], stanceFoot.z + sign * lean, shiftU);
     const hipGoal: V3 = planted && weightCenter ? [
       mix(planted.hipAtContact[0], weightCenter.x - 0.020, transferU),
@@ -497,24 +555,36 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     ] : [xRef, hip[1], zRef];
     const prev = this.lastRef;
     this.lastRef = { x: xRef, z: zRef };
+    const fastDriveVX = fast ? this.walkTargetSpeed * envNum('SQC_FAST_DRIVE', 0.35) : 0;
     const hipRef = {
-      x: xRef, z: zRef, vx: prev ? (xRef - prev.x) / dt : 0, vz: prev ? (zRef - prev.z) / dt : 0,
+      x: xRef, z: zRef,
+      vx: fast && !startupFast && this.stage2Enabled ? fastDriveVX : prev ? (xRef - prev.x) / dt : 0,
+      vz: prev ? (zRef - prev.z) / dt : 0,
       roll: -sign * shiftU * 0.060 * (1 - transferU), yaw: plan.pelvisYaw,
     };
+
+    this.walkStage2 = this.stage2Enabled ? computeWalkStage2({
+      w, st, phase: this.phase, stanceSide: side, swingSide: sideSwing,
+      stance: sf, swing: wf, xRef, zRef, plannedVX: P.plannedVX,
+      pelvisAngles: [pelvisAngles[0]!, pelvisAngles[1]!, pelvisAngles[2]!],
+      chestAngles: [chestAngles[0]!, chestAngles[1]!, chestAngles[2]!],
+      omega: { x: omega.x, y: omega.y, z: omega.z }, weight,
+    }) : null;
+    const s2c = this.walkStage2;
 
     // 控制目标先于支撑求解。反馈微调的是关节，不改变锁定的落点。
     const entryBlend = smooth(time / ENTRY_BLEND);
     const footFeedback = handoff ? 1.25
-      : (lowering ? 1.25 : 0.75) * smooth((elapsedShift - SHIFT) / 0.5 + (raisedU > 0 ? 1 : 0))
+      : (lowering ? 1.25 : 0.75) * smooth((elapsedShift - P.shift) / (fast ? 0.16 : 0.5) + (raisedU > 0 ? 1 : 0))
         * (1 - smooth(returnU / 0.1));
     // 先抬脚获得净空，再前伸。下降阶段锁定实测悬停点的两个水平坐标。
     const lanes = this.lanes!;
     const phases = legPhases(side, this.phase, wf.contact, wf.footX >= sf.footX,
       this.phase === 'lift' && raisedU >= 1, !!planted, this.transferT > dt && wf.contact && wf.fz >= weight * PROBE_SHARE);
-    const reachU = this.phase === 'lift' ? (phases[sideSwing] === 'PSw' ? 0 : smooth((this.phaseT / LIFT - 0.18) / 0.82))
+    const reachU = this.phase === 'lift' ? (phases[sideSwing] === 'PSw' ? 0 : smooth((this.phaseT / P.lift - 0.18) / 0.82))
       : this.phase === 'prepare' || this.phase === 'shift' || this.phase === 'return' ? 0 : 1;
     const finalSwingZ = lanes[sideSwing];
-    const leadX = this.stepMode === 'repeat' ? REPEAT_LEAD_X : SWING_REACH_X;
+    const leadX = this.stepMode === 'repeat' ? P.leadRepeat : P.leadFirst;
     let targetSwingX = mix(swingFoot.x, stanceFoot.x + leadX, reachU);
     let targetSwingZ = mix(swingFoot.z, finalSwingZ, reachU);
     // 后续步卸载后让后膝随载荷屈曲，避免固定地面锚点把后膝推直、重新增载。
@@ -522,7 +592,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     const preLift = this.stepMode === 'repeat' && !this.emergencyLand
       && (this.phase === 'shift' || this.phase === 'lift')
       ? 0.020 * smooth(clamp((0.15 - rearLoad) / 0.15, 0, 1)) : 0;
-    let reachY = swingFoot.y + Math.max(CLEARANCE * raisedU, preLift);
+    let reachY = swingFoot.y + Math.max(P.clearance * raisedU, preLift);
     if (this.phase === 'land' && !planted) {
       const from = this.landingStart ?? [targetSwingX, reachY, targetSwingZ];
       targetSwingX = landTarget.x;
@@ -539,7 +609,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
       if (handoffFootPhase) {
         targetSwingX = mix(planted.front.x, swingFoot.x, handoffFootU);
         targetSwingZ = mix(planted.front.z, swingFoot.z, handoffFootU);
-        reachY = swingFoot.y + HANDOFF_CLEARANCE * Math.sin(Math.PI * handoffFootU);
+        reachY = swingFoot.y + P.handoffClearance * Math.sin(Math.PI * handoffFootU);
       } else {
         targetSwingX = planted.front.x;
         targetSwingZ = planted.front.z;
@@ -558,10 +628,10 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
 
     // 前脚即将接触时让后膝多屈一点，避免靠伸直前膝才够到地面。
     const knee = -0.425 * Math.sqrt(shiftU) - (lowering || planted ? 0.13 * landU : 0);
-    const hipRollTarget = (zRef - plan.pelvis[2]) / 0.8;
+    const hipRollTarget = (zRef - plan.pelvis[2]) / 0.8 + (s2c?.hipRollDelta ?? 0);
     // 后续步以当前支撑脚为基准保持与首步相同的支撑髋仰角，避免取旧骨盆位置导致骨盆前俯。
     const hipPitchRefX = this.stepMode === 'repeat' ? xRef + 0.012 : plan.pelvis[0];
-    const hipPitchTarget = -0.48 * knee + (hipPitchRefX - xRef) / 0.8;
+    const hipPitchTarget = -0.48 * knee + (hipPitchRefX - xRef) / 0.8 + (s2c?.hipPitchDelta ?? 0);
     const stanceSolution = this.stepMode === 'repeat' && plan.stancePath
       ? plan.stancePath.solve(legBase, pq, plan.stanceFoot.y) : null;
     const targetHip0 = this.stepMode === 'repeat' && stanceSolution ? stanceSolution.angles[0][0]! : hipRollTarget;
@@ -570,7 +640,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
       stance: side, restFootZ: stanceFoot.z, restFootY: swingFoot.y,
       restSwingZ: swingFoot.z, restSwingX: swingFoot.x,
       swingTargetX: targetSwingX, swingTargetZ: targetSwingZ,
-      trunkPitchTargetRad: pitchTarget,
+      trunkPitchTargetRad: pitchTarget + (s2c?.trunkPitchDelta ?? 0),
       stanceHipAxis0Rad: targetHip0, stanceKneeFlexRad: targetKneeFlex,
     });
     const deltaHip = this.heldHip ? Math.hypot(...hip.map((x, i) => x - this.heldHip![i]!)) : 0;
@@ -592,7 +662,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
         || (this.phase === 'lift' && liftU < 0.13);
     const singleBlend = handoff ? (handoffDouble ? 0 : 1)
       : this.phase === 'single' || lowering || planted ? 1 - authority : 0;
-    const carryWeight = this.carry ? 1 - smooth(clamp(this.poseT / ENTRY_CARRY, 0, 1)) : 0;
+    const carryWeight = this.carry ? 1 - smooth(clamp(this.poseT / P.entryCarry, 0, 1)) : 0;
     const support = solveSingleLegSupport(w, st, {
       stance: sf, swing: wf, stanceRef: planted?.rear ?? stanceFoot, swingRef: planted?.front ?? landTarget,
       stanceJoints: stanceLeg, swingJoints: swingLeg,
@@ -604,13 +674,14 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
       carry: this.carry && carryWeight > 0
         ? { weight: carryWeight, cpX: this.carry.cpX, cpZ: this.carry.cpZ, swingShare: this.carry.swingShare }
         : undefined,
+      stage2: s2c ? { x: s2c.copDX, z: s2c.copDZ } : undefined,
     }, this.ff);
     if (this.carry && carryWeight <= 0) this.carry = null;
     if (planted && !handoff) this.frontShareCmd = support.swingShare;
 
     // Stage2 把姿态、世界系上身回正和 Stage1 力矩合成现有执行器的 qRef/PD/前馈。
     const s2 = buildStandStage2(w, plan.q, time, dt, false, ENTRY_BLEND);
-    const poseBlend = this.stepMode === 'repeat' ? smooth(this.poseT / REPEAT_POSE_BLEND) : entryBlend;
+    const poseBlend = this.stepMode === 'repeat' ? smooth(this.poseT / P.repeatPose) : entryBlend;
     const cmd = (index: number, goal: number, kp: number, kd: number): void => {
       const d = b.dofs[index]!;
       s2.qRef[index] = clamp(mix(plan.q[index]!, goal, poseBlend), d.min, d.max);
@@ -627,13 +698,13 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
       cmd(k[0], 0, 420, 7);
       cmd(k[1], 0, 130, 6);
       cmd(k[2], mix(knee, -1.07, phaseLift), 520, 9);
-      cmd(a[0], -0.4 * roll, 55 + phaseLift * 40, 0.8);
+      cmd(a[0], -0.4 * roll + (s2c?.ankleRollDelta ?? 0), 55 + phaseLift * 40, 0.8);
       cmd(a[1], 0, 55, 0.6);
       // 后续步支撑脚已有落地姿态，用实测足俯仰闭环把支撑脚压平，避免累计前倾滚出阈值。
-      cmd(a[2], -hipPitchTarget - knee + phaseLift * 0.16, 45 + phaseLift * 40, 0.5);
+      cmd(a[2], -hipPitchTarget - knee + phaseLift * 0.16 + (s2c?.anklePitchDelta ?? 0), 45 + phaseLift * 40, 0.5);
       if (isSwing) {
         const ikWeight = this.phase === 'return' ? smooth((shiftU - 0.55) / 0.30)
-          : smooth((time - (PREPARE + SHIFT - 0.95)) / 0.42);
+          : smooth((time - (P.prepare + P.shift - 0.95)) / 0.42);
         leg.forEach((axes, j) => axes.forEach((di, axis) => {
           const d = b.dofs[di]!;
           s2.qRef[di] = mix(s2.qRef[di]!, clamp(swingSolution.angles[j]![axis]!, d.min, d.max), ikWeight);
@@ -717,39 +788,47 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     const holdLegal = assessment.legal;
     const calmSpeed = Math.hypot(st.comVX, st.comVY, st.comVZ);
     const firstShiftOk = sf.contact && sf.fz >= 0.70 * weight && calmSpeed < 0.10;
+    const fastShiftOk = sf.contact && sf.fz >= 0.78 * weight && wf.fz <= 0.22 * weight
+      && Math.abs(st.comVZ) < 0.18 && Math.abs(st.comVY) < 0.18;
     const firstLiftOk = sf.contact && sf.fz >= 0.50 * weight && assessment.swingClearanceM >= 0.018;
-    const reached = this.stepMode === 'first' ? firstLiftOk
-      : assessment.swingClearanceM >= CLEARANCE - 0.012 && holdLegal;
+    const fastLiftOk = sf.contact && sf.fz >= 0.72 * weight && !wf.contact && assessment.swingClearanceM >= 0.020;
+    const reached = fast && !startupFast ? fastLiftOk : this.stepMode === 'first' ? firstLiftOk
+      : assessment.swingClearanceM >= P.clearance - 0.012 && holdLegal;
 
-    const calm = Math.hypot(st.comVX, st.comVY, st.comVZ) < 0.07;
+    const calm = fast && !startupFast
+      ? Math.abs(st.comVY) < 0.14 && Math.abs(st.comVZ) < 0.18
+      : Math.hypot(st.comVX, st.comVY, st.comVZ) < 0.07;
     const recovered = sf.contact && wf.contact && sf.fz >= 0.25 * weight && wf.fz >= 0.25 * weight
       && calm
       && Math.abs(chestAngles[0]) < 4 * DEG && Math.abs(pelvisAngles[0]) < 4 * DEG;
-    if (this.phase === 'prepare' && this.phaseT >= PREPARE) {
+    if (this.phase === 'prepare' && this.phaseT >= P.prepare) {
       this.setPhase('shift');
     } else if (this.phase === 'shift') {
       // 后续步的前脚已接重。捕获点在有效足底内且后脚已卸载，就允许起摆。
       // 延续剩余移重轨迹，避免到点前切相令髋参考突然跳到终点。
-      const ready = this.stepMode === 'first' || canReleaseRear(st, sf, wf.fz / weight);
-      const shiftOk = this.stepMode === 'first'
-        ? firstShiftOk
-        : stableSupport && calm && ready && Math.abs(hip[2] - hipRef.z) < 0.02;
+      const ready = fast && !startupFast ? (sf.contact && wf.fz <= 0.38 * weight)
+        : this.stepMode === 'first' || canReleaseRear(st, sf, wf.fz / weight);
+      const shiftOk = fast && !startupFast ? fastShiftOk
+        : this.stepMode === 'first' ? firstShiftOk
+          : stableSupport && calm && ready && Math.abs(hip[2] - hipRef.z) < 0.02;
       this.goodT = shiftOk ? this.goodT + dt : 0;
-      if (this.goodT >= 0.10 && (this.stepMode === 'repeat' || this.phaseT >= SHIFT + 0.20)) {
-        this.shiftAtLift = Math.min(this.phaseT, SHIFT);
+      if (this.goodT >= P.shiftGood && ((fast && !startupFast)
+        ? this.phaseT >= P.shift * 0.72
+        : this.stepMode === 'repeat' || this.phaseT >= P.shift + 0.20)) {
+        this.shiftAtLift = Math.min(this.phaseT, P.shift);
         this.setPhase('lift');
-      } else if (this.phaseT >= SHIFT + (this.stepMode === 'first' ? 2.0 : 1.2)) {
+      } else if (this.phaseT >= P.shiftTimeout) {
         // 仍在偏载时直接交给站立会丢失当前的支撑目标，先沿移重轨迹回中。
         this.result = 'no-weight-transfer';
         this.setPhase('return');
       }
     } else if (this.phase === 'lift') {
       this.goodT = reached ? this.goodT + dt : 0;
-      if (this.phaseT >= LIFT && this.goodT >= 0.12) {
+      if (this.phaseT >= P.lift && this.goodT >= P.liftGood) {
         if (this.stepMode === 'first') this.supportHeight = hip[1];
         this.heldHip = hip;
         this.setPhase('single');
-      } else if (this.phaseT >= LIFT + 1.0) {
+      } else if (this.phaseT >= P.lift + (fast ? 0.20 : 1.0)) {
         this.result = 'illegal-posture';
         this.startLanding(wf, swingFoot, false);
       }
@@ -773,8 +852,8 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
       if (stepNow) {
         this.startLanding(wf, swingFoot, true);
       } else {
-        const singleHold = this.stepMode === 'repeat' ? WALK_SINGLE_HOLD
-          : walking || this.pendingSupport !== null ? PENDING_SINGLE_HOLD : HOLD;
+        const singleHold = this.stepMode === 'repeat' ? P.singleHold
+          : walking || this.pendingSupport !== null ? P.pendingHold : HOLD;
         if (this.badT >= 2.50 || (this.badT === 0 && this.phaseT >= singleHold)) {
           if (this.badT >= 2.50) {
             this.result = sf.contact ? 'illegal-posture' : 'lost-support';
@@ -787,11 +866,11 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     } else if (this.phase === 'settle') {
       const forward = forwardStep(sideSwing, wf, sf)
         && (this.stepMode === 'first' || Math.abs(sign * (sf.footZ - wf.footZ) - (lanes.l - lanes.r)) <= 0.020);
-      const steady = planted && this.transferT >= SETTLE_TIME && frontAligned && recovered
+      const steady = planted && this.transferT >= P.settleTime && frontAligned && recovered
         && (forward || this.emergencyLand || this.result !== null || this.handoffReturning)
         && sf.footTilt < 6 * DEG && wf.footTilt < 6 * DEG;
       this.goodT = steady ? this.goodT + dt : 0;
-      if (this.goodT >= 0.30) {
+      if (this.goodT >= P.settleConfirm) {
         this.result ??= this.frontLost || this.emergencyLand ? 'recovered-step' : 'held-step';
         if (this.handoffReturning) {
           this.handoffReturning = false;
@@ -814,9 +893,9 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
         this.publish({ ...this.last!, phase: 'hold', phaseT: 0, result: this.result,
           completedSteps: this.completedSteps, frontFootSide: this.frontFootSide,
           pendingSupport: this.pendingSupport, stepWidth: this.lanes!.l - this.lanes!.r });
-      } else if (!planted && this.phaseT >= 1.8) {
+      } else if (!planted && this.phaseT >= (fast ? 0.8 : 1.8)) {
         return this.finish('no-touchdown');
-      } else if (this.phaseT >= 4.5) {
+      } else if (this.phaseT >= P.settleTimeout) {
         return this.finish('unstable-landing');
       }
     } else if (this.phase === 'return' && this.handoff) {
@@ -825,8 +904,8 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
       }
       if (this.phaseT >= handoffFootEnd + 1.0) return this.finish('no-touchdown');
     } else if (this.phase === 'return') {
-      this.goodT = this.phaseT >= RETURN && recovered ? this.goodT + dt : 0;
-      if (this.goodT >= 0.35) {
+      this.goodT = this.phaseT >= P.returnTime && recovered ? this.goodT + dt : 0;
+      if (this.goodT >= P.returnConfirm) {
         if (this.stepMode === 'first' && this.result === 'no-weight-transfer' && !this.retriedShift) {
           // 双脚已重新承重，按新的实测姿态重新规划一次，禁止在偏载时反复尝试。
           this.start(side);
@@ -835,7 +914,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
           return this.finish('no-weight-transfer');
         }
       }
-      if (this.phaseT >= RETURN + 1.5) return this.finish('unstable-landing');
+      if (this.phaseT >= P.returnTime + 1.5) return this.finish('unstable-landing');
     }
     return { ...s2, ff: this.ff, tauGravity: this.unusedGravity, support: supportSide, copRef: support.copRef, mode: 'singleLegV2' };
   }
@@ -847,9 +926,12 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     const sf = st.feet[support === 'l' ? 0 : 1];
     const wf = st.feet[swing === 'l' ? 0 : 1];
     const weight = w.sk.massTotal * 9.81;
+    const fastHandoff = this.walkTargetSpeed > 0;
+    const speedOk = fastHandoff
+      ? Math.abs(st.comVZ) < 0.18 && Math.abs(st.comVY) < 0.18
+      : Math.hypot(st.comVX, st.comVY, st.comVZ) < 0.10;
     if (!sf || !wf || !supportFoot(sf, weight, 0.18) || !supportFoot(wf, weight, 0.18)
-      || !forwardStep(support, sf, wf)
-      || Math.hypot(st.comVX, st.comVY, st.comVZ) >= 0.10) return false;
+      || !forwardStep(support, sf, wf) || !speedOk) return false;
     const b = w.body;
     const part = (key: string) => b.bodies[b.indexByKey.get(key)!]!;
     const pelvis = part('torso');

@@ -229,6 +229,9 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   const [stats,setStats]=useState({visible:0,calls:0,instances:0,warning:''})
   const [previewTrack,setPreviewTrack]=useState<Track|null>(null)
   const [hoverPreview,setHoverPreview]=useState<HoverPreview|null>(null)
+  const [linkedUnitId,setLinkedUnitId]=useState<string|null>(null)
+  const trackHoverRef=useRef<string|null>(null)
+  const suppressLibraryScroll=useRef<number|undefined>(undefined)
   const [previewWarning,setPreviewWarning]=useState('')
   const [history,setHistory]=useState<{past:Project[],future:Project[]}>({past:[],future:[]})
   const [timingDraft,setTimingDraft]=useState<TimingDraft|null>(null)
@@ -402,6 +405,8 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
 
   function closeHover(){
     window.clearTimeout(hoverTimer.current)
+    trackHoverRef.current=null
+    setLinkedUnitId(null)
     setHoverPreview(null)
   }
   useEffect(()=>{
@@ -409,6 +414,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     window.addEventListener('blur',closeHover)
     return ()=>{
       window.clearTimeout(hoverTimer.current)
+      window.clearTimeout(suppressLibraryScroll.current)
       window.removeEventListener('resize',closeHover)
       window.removeEventListener('blur',closeHover)
     }
@@ -999,6 +1005,58 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
       setHoverPreview({track:makePreviewTrack(u),left,top,width})
     },160)
   }
+  function revealUnitInLibrary(u:Unit){
+    if(!u.group)return
+    const groups=p.unitGroups??[]
+    const chain:string[]=[]
+    const seen=new Set<string>()
+    let cur:string|undefined=u.group
+    while(cur&&!seen.has(cur)){
+      seen.add(cur)
+      chain.push(cur)
+      cur=groups.find(g=>g.id===cur)?.parent
+    }
+    if(chain.some(id=>collapsedUnitGroups[id]))setCollapsedUnitGroups(c=>{
+      const next={...c}
+      let changed=false
+      for(const id of chain)if(next[id]){next[id]=false;changed=true}
+      return changed?next:c
+    })
+  }
+  // 悬停时间轴左侧轨道名时：左侧单体库对应项同步高亮并弹出同一个单体预览。
+  function hoverTrackUnit(e:DragEvent<HTMLButtonElement>,t:Track){
+    if(e.pointerType!=='mouse'||e.buttons||document.querySelector('.vs dialog[open]'))return
+    const u=findUnit(p,t)
+    if(!u)return
+    trackHoverRef.current=t.id
+    setLinkedUnitId(u.id)
+    revealUnitInLibrary(u)
+    window.clearTimeout(hoverTimer.current)
+    const anchor=e.currentTarget.getBoundingClientRect()
+    hoverTimer.current=window.setTimeout(()=>{
+      if(trackHoverRef.current!==t.id||document.hidden||document.querySelector('.vs dialog[open]'))return
+      const card=document.querySelector('.vs-tree-unit[data-unit-id="'+CSS.escape(u.id)+'"]') as HTMLElement|null
+      if(card){
+        suppressLibraryScroll.current=window.setTimeout(()=>{suppressLibraryScroll.current=undefined},120)
+        card.scrollIntoView({block:'nearest',inline:'nearest'})
+      }
+      const rect=card?.getBoundingClientRect()
+      const width=Math.min(216,window.innerWidth-16)
+      const libraryRight=document.querySelector('.vs-library')?.getBoundingClientRect().right??anchor.left
+      const left=clamp((rect?.right??libraryRight)+10,8,window.innerWidth-width-8)
+      const top=clamp(rect?.top??anchor.top,8,Math.max(8,window.innerHeight-176))
+      previewPos.current=0
+      setPreviewWarning('')
+      setHoverPreview({track:makePreviewTrack(u),left,top,width})
+    },160)
+  }
+  function leaveTrackUnit(t:Track){
+    if(trackHoverRef.current!==t.id)return
+    trackHoverRef.current=null
+    window.clearTimeout(hoverTimer.current)
+    setLinkedUnitId(null)
+    setHoverPreview(null)
+  }
   function openUnitPreview(u:Unit) {
     const dialog=previewDialog.current
     if(!dialog || dialog.open)return
@@ -1153,7 +1211,10 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     </dialog>
     <nav className="vs-nav">{[['library','单体库'],['stage','预览'],['inspect','属性']].map(([id,name])=><button key={id} className={tab===id?'on':''} onClick={()=>setTab(id)}>{name}</button>)}</nav>
     {resizer('left')}{resizer('right')}{resizer('bottom')}
-    <aside className="vs-library" onScroll={()=>{closeHover();setTreeMenu(null);setAddMenu(null)}}>
+    <aside className="vs-library" onScroll={()=>{
+      if(suppressLibraryScroll.current!==undefined)return
+      closeHover();setTreeMenu(null);setAddMenu(null)
+    }}>
       <h3>特效组 <small>{p.groups.length}</small><span className="vs-spacer"/><button title="新建特效组" onClick={()=>makeGroup()}>＋</button></h3>
       <div className="vs-groups">
         {p.groups.map(g=><button key={g.id} className={g===group?'on':''} onClick={()=>{choose(g);setTab('stage')}}>
@@ -1212,7 +1273,8 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
         />
         const unitRow=(u:Unit,depth:number)=>{
           const editing=treeRename?.type==='unit'&&treeRename.id===u.id
-          return <div key={u.id} className="vs-tree-node vs-tree-unit" role="treeitem" aria-level={depth+1}
+          return <div key={u.id} className={'vs-tree-node vs-tree-unit'+(linkedUnitId===u.id?' linked':'')}
+            data-unit-id={u.id} role="treeitem" aria-level={depth+1}
             style={{paddingLeft:16+depth*14}}
             draggable={!editing}
             onDragStart={e=>startDrag(e,{kind:'unit',id:u.id})}
@@ -1451,7 +1513,8 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
               })
               return <div key={t.id} title={excluded?describe(excluded,lite):undefined} className={'vs-track'+(t===row?' selected':'')+(t.muted?' muted':'')+(excluded?' excluded':'')}>
                 <div><button title={t.muted?'显示轨道':'隐藏轨道'} onClick={()=>changeRow({muted:!t.muted},t)}>{t.muted?'○':'◉'}</button>
-                <button onClick={()=>select(t)}>{excluded?'⚠ ':''}{name}</button></div>
+                <button onClick={()=>select(t)} onPointerEnter={e=>hoverTrackUnit(e,t)}
+                  onPointerLeave={()=>leaveTrackUnit(t)}>{excluded?'⚠ ':''}{name}</button></div>
                 <div className="vs-track-lane"><div className="vs-clip" style={{color,right:`min(${(1-(live.start+live.life)/axis)*100}%, calc(100% - 36px))`,width:`max(36px, ${live.life/axis*100}%)`}}>
                   <button className="vs-clip-start" aria-label={name+' 起点'} title={`拖动起点，保留结束时间 · ${live.start.toFixed(2)} s`} {...grip('trim-start')}/>
                   <button className="vs-clip-body" aria-label={'移动 '+name} title="拖动整段特效" {...grip('move')}>{live.life.toFixed(2)}s</button>

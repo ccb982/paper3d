@@ -21,6 +21,7 @@ import { Viewer } from './render/viewer';
 import { SquatRuntime } from './core/squatRuntime';
 import { supportCleanReset } from './core/servo/supportClean';
 import { resetRescueState } from './core/servo/rescue';
+import { WalkDisturbanceDirector } from './core/walkServo/walkDisturbance';
 
 const q = new URLSearchParams(location.search);
 const GRAV_OFF = q.get('grav') === 'off';
@@ -89,6 +90,11 @@ async function boot(): Promise<void> {
     return { sim: nextSim, control: nextControl };
   };
   let { sim, control } = makeSim();
+  const appDisturbance = new WalkDisturbanceDirector();
+  const attachAppDisturbanceHook = (target: World): void => {
+    target.externalStepHook = (w, dt) => appDisturbance.step(w, dt);
+  };
+  attachAppDisturbanceHook(sim);
   (globalThis as { __SQC_RISE_WORLD?: unknown }).__SQC_RISE_WORLD = sim;
   const DT = sim.dt;
 
@@ -488,6 +494,8 @@ async function boot(): Promise<void> {
     stepCtx.body = sim.body;
     stepCtx.world = sim;
     squatRt = null;
+    appDisturbance.stop();
+    attachAppDisturbanceHook(sim);
     (globalThis as { __SQC_RISE_WORLD?: unknown }).__SQC_RISE_WORLD = sim;
   }
 
@@ -511,7 +519,8 @@ async function boot(): Promise<void> {
   async function act(name: string, btn: HTMLButtonElement): Promise<void> {
     if (name !== 'squatdown') squatRt = null;
     if (name !== 'court' && name !== 'writerdbg') court = null;
-    const stepping = ['slsR', 'slsL', 'walk', 'walkcycle', 'walkcycleL', 'walkstop'].includes(name);
+    const stepping = ['slsR', 'slsL', 'walk', 'walkcycle', 'walkcycleL', 'walkapp', 'walkstop'].includes(name);
+    if (name !== 'walkapp') appDisturbance.stop();
     if (!stepping && control.singleLegActive) control.cancelSingleLeg();
     if (!stepping && control.walkActive) control.cancelWalk();
     switch (name) {
@@ -531,7 +540,20 @@ async function boot(): Promise<void> {
         if (control.startWalk(name === 'walkcycleL' ? 'l' : 'r', true)) setActive(btn);
         break;
       }
+      case 'walkapp': {
+        const ok = control.startWalk('r', true, { targetSpeed: 0.3275, stage2: true, app: true });
+        if (ok) {
+          // 扰动暂不启用：先完成无扰动 1/4 速，扰动入口保留但默认关闭。
+          appDisturbance.stop();
+          setActive(btn);
+        } else {
+          appDisturbance.stop();
+          setActive(null);
+        }
+        break;
+      }
       case 'walkstop': {
+        appDisturbance.stop();
         control.stopWalk();
         setActive(null);
         break;

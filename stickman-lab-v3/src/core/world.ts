@@ -59,6 +59,9 @@ export class World {
    * 控制器直接经 Executor 记账写入（重力补偿 / CoM 控制 / 手动通道）。
    */
   controller: { step(dt: number): void; project?(dt: number): void } | null = null;
+  /** Test/application external force hook, applied after joint commands and before physics.
+   *  It is intentionally outside the controller: controllers only see the physical result. */
+  externalStepHook: ((world: World, dt: number) => void) | null = null;
 
   constructor(opt: Partial<WorldOptions> = {}) {
     this.opt = {
@@ -120,6 +123,7 @@ export class World {
       if (this.controller) this.controller.step(this.dt);
       if (this.driveEnabled) this.drive.step(this.dt);
       this.executor.applyAll(this.dt);
+      this.externalStepHook?.(this, this.dt);
       this.world.step();
       if (this.controller) this.controller.project?.(this.dt);
       this.perception.update(this.dt);

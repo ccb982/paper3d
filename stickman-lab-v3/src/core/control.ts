@@ -244,9 +244,9 @@ export class ControlModule {
     return this.walkOn;
   }
 
-  startWalk(stanceSide: 'l' | 'r' = 'r', cycle = false): boolean {
+  startWalk(stanceSide: 'l' | 'r' = 'r', cycle = false, opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean }): boolean {
     if (baseState() !== 'stand' || this.walkOn) return false;
-    if (!this.walkCommand.start(stanceSide, cycle, this.singleLegOn)) return false;
+    if (!this.walkCommand.start(stanceSide, cycle, this.singleLegOn, opts)) return false;
     this.actions.abort();
     this.actions.idleEnabled = false;
     if (!this.singleLegOn) resetStandRighting(this.world);

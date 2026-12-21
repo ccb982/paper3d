@@ -7,10 +7,15 @@ export interface WalkState extends SingleLegState {
   stepCount: number;
   cycle: boolean;
   stopping: boolean;
+  targetSpeed?: number;
+  stage2?: boolean;
+  app?: boolean;
 }
 
 type WalkResult = { status: 'completed' | 'failed'; reason: string; steps: number };
-type StepEngine = Pick<SingleLegReducedCommand, 'start' | 'state' | 'requestStep' | 'cancelPending' | 'pendingSide' | 'step'>;
+type StepEngine = Pick<SingleLegReducedCommand, 'start' | 'state' | 'requestStep' | 'cancelPending' | 'pendingSide' | 'step'> & {
+  setWalkOptions?: (opts: { targetSpeed?: number; stage2?: boolean; app?: boolean }) => void;
+};
 const debug = globalThis as typeof globalThis & {
   __SQC_WALK_STATE?: WalkState;
   __SQC_WALK_RESULT?: WalkResult;
@@ -28,6 +33,9 @@ export class WalkServoCommand implements LowerBodyCommand {
   private stopping = false;
   private initialCount = 0;
   private finished = false;
+  private targetSpeed = 0;
+  private stage2 = false;
+  private app = false;
 
   constructor(private readonly steps: StepEngine) {}
 
@@ -42,7 +50,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     delete debug.__SQC_WALK_DBG;
   }
 
-  start(side: SingleLegSide, cycle: boolean, resume: boolean): boolean {
+  start(side: SingleLegSide, cycle: boolean, resume: boolean, opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean }): boolean {
     const previous = resume ? this.steps.state() : null;
     if (resume) {
       if (!previous?.active || previous.phase === 'return' || previous.emergencyLand
@@ -58,6 +66,10 @@ export class WalkServoCommand implements LowerBodyCommand {
     this.reset();
     this.initialCount = previous?.completedSteps ?? 0;
     this.cycle = cycle;
+    this.targetSpeed = Math.max(0, Number(opts?.targetSpeed ?? 0) || 0);
+    this.stage2 = !!opts?.stage2;
+    this.app = !!opts?.app;
+    this.steps.setWalkOptions?.({ targetSpeed: this.targetSpeed, stage2: this.stage2, app: this.app });
     return true;
   }
 
@@ -86,6 +98,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     debug.__SQC_WALK_STATE = {
       ...s, active: !this.finished, stepCount: count, cycle: this.cycle,
       pendingSupport: this.steps.pendingSide, stopping: this.stopping,
+      targetSpeed: this.targetSpeed, stage2: this.stage2, app: this.app,
     };
     debug.__SQC_WALK_DBG = { decision };
     const feet = ctx.stage0?.feet;

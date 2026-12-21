@@ -24,6 +24,8 @@ interface SupportRequest {
   doubleBlend: number;
   /** hold 交接进下一相的首拍目标，按准备时长连续退场。 */
   carry?: { weight: number; cpX: number; cpZ: number; swingShare: number };
+  /** Stage2 bounded CoP demand into the feasible support solver. */
+  stage2?: { x: number; z: number };
 }
 
 export interface SingleLegSupport {
@@ -74,6 +76,10 @@ export function solveSingleLegSupport(
   if (carryWeight > 0) {
     cpX = mix(cpX, req.carry!.cpX, carryWeight);
     cpZ = mix(cpZ, req.carry!.cpZ, carryWeight);
+  }
+  if (req.stage2) {
+    cpX += req.stage2.x;
+    cpZ += req.stage2.z;
   }
   let swingShare = 0;
   if (req.swingAllowed && swing.contact) {

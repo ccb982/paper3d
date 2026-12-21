@@ -9,6 +9,7 @@ import { ControlModule } from '../src/core/control';
 import { World } from '../src/core/world';
 import type { SingleLegState } from '../src/core/singleLegServo/singleLegReducedCommand';
 import { worldAngles } from '../src/core/singleLegServo/singleLegFootPath';
+import { WalkDisturbanceDirector } from '../src/core/walkServo/walkDisturbance';
 
 type Side = 'l' | 'r';
 type Frame = {
@@ -32,6 +33,9 @@ const targetSteps = Math.max(0, Math.floor(Number(stepsArg)));
 const entry = Number(entryArg);
 const seed = Number(seedArg);
 const limit = Number(limitArg);
+const appTargetSpeed = Math.max(0, Number(process.env.PROBE_TARGET_SPEED ?? 0) || 0);
+const appStage2 = String(process.env.PROBE_STAGE2 ?? '0') === '1';
+const appPushPct = Math.max(0, Number(process.env.PROBE_PUSH_PCT ?? 0) || 0);
 if (!Number.isFinite(entry) || !Number.isFinite(limit) || !Number.isSafeInteger(seed)) throw new Error('bad args');
 g.__SQC_WEB_SEED = seed;
 g.__PRED_OFF_RT = true;
@@ -49,6 +53,12 @@ const w = new World();
 const ctl = new ControlModule(w, { postureTone: 8 });
 w.controller = ctl;
 w.reset();
+const appDisturbance = new WalkDisturbanceDirector();
+if (appPushPct > 0) {
+  appDisturbance.configure(appPushPct, 0.15);
+  appDisturbance.start(appPushPct);
+  w.externalStepHook = (world, dt) => appDisturbance.step(world, dt);
+}
 const body = w.body;
 const footPart = (s: Side) => body.bodies[body.indexByKey.get('foot_' + s)!]!;
 const torso = body.bodies[body.indexByKey.get('torso')!]!;
@@ -92,7 +102,7 @@ let nonFinite = false;
 let stopRequestedAt = 0;
 while (w.clock - entry < limit) {
   if (!started && w.clock >= entry) {
-    if (!ctl.startWalk(startSide, true)) throw new Error('start rejected');
+    if (!ctl.startWalk(startSide, true, { targetSpeed: appTargetSpeed, stage2: appStage2, app: appTargetSpeed > 0 })) throw new Error('start rejected');
     started = true;
     phaseEntered = w.clock;
   }
@@ -274,5 +284,8 @@ report(JSON.stringify({
   speed, phaseTimes: Object.fromEntries(Object.entries(phaseTimes).map(([k, v]) => [k, +v.toFixed(3)])),
   stopHoldDrift: +stopHoldDrift.toFixed(4), stopMaxGap: +stopMaxGap.toFixed(3),
   stepWindowLimit: STEP_WINDOW, stepEvents, lastFrame, topTransitions, transitions,
+  app: { targetSpeed: appTargetSpeed, stage2: appStage2, pushPct: appPushPct },
+  stage2: (globalThis as { __SQC_WALK_STAGE2?: unknown }).__SQC_WALK_STAGE2 ?? null,
+  disturbance: (globalThis as { __SQC_WALK_DISTURBANCE?: unknown }).__SQC_WALK_DISTURBANCE ?? null,
 }));
 if (!success) process.exitCode = 1;

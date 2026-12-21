@@ -1,0 +1,223 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="820" viewBox="0 0 1280 820" role="img" aria-labelledby="title desc">
+<title id="title">左起 120 步的分相耗时与压力中心请求变化</title>
+<desc id="desc">第 3 至 120 步，移重与接重占整步时间约 57%。进入单支撑时，右支撑组的压力中心请求变化更大。第 34、74 步的落脚可达性预警均在右支撑时出现。</desc>
+<rect width="1280" height="820" fill="#ffffff"/>
+<g font-family="Microsoft YaHei, Noto Sans CJK SC, SimHei, sans-serif">
+<rect x="0" y="0" width="1280" height="9" fill="#057c77" rx="0"/>
+<text x="52" y="64" font-size="36" fill="#152f43" font-weight="700" text-anchor="start">左起 120 步</text>
+<text x="290" y="63" font-size="29" fill="#152f43" font-weight="600" text-anchor="start">移重和接重合计占一步的 57%</text>
+<text x="52" y="106" font-size="22" fill="#152f43" font-weight="600" text-anchor="start">质心前进速度  0.02043 m/s</text>
+<text x="433" y="106" font-size="22" fill="#057c77" font-weight="600" text-anchor="start">四分之一速目标  0.3275 m/s</text>
+<text x="867" y="106" font-size="22" fill="#496279" font-weight="400" text-anchor="start">目标是当前均速的 16.0 倍</text>
+<line x1="52" y1="131" x2="1228" y2="131" stroke="#dbe5eb" stroke-width="1"/>
+<text x="52" y="174" font-size="24" fill="#152f43" font-weight="700" text-anchor="start">每步分相用时</text>
+<text x="256" y="173" font-size="18" fill="#496279" font-weight="400" text-anchor="start">第 3 至 120 步，按本步支撑脚分组，各 59 步，单位为秒</text>
+<text x="52" y="220" font-size="19" fill="#152f43" font-weight="600" text-anchor="start">准备</text>
+<rect x="52" y="243" width="103" height="11" fill="#eaf0f4" rx="2"/>
+<rect x="52" y="243" width="14.14" height="11" fill="#057c77" rx="2"/>
+<text x="163" y="255" font-size="18" fill="#057c77" font-weight="600" text-anchor="start">0.302</text>
+<rect x="52" y="279" width="103" height="11" fill="#eaf0f4" rx="2"/>
+<rect x="52" y="279" width="14.14" height="11" fill="#bb511d" rx="2"/>
+<text x="163" y="291" font-size="18" fill="#bb511d" font-weight="600" text-anchor="start">0.302</text>
+<text x="250" y="220" font-size="19" fill="#152f43" font-weight="600" text-anchor="start">移重</text>
+<rect x="250" y="243" width="103" height="11" fill="#eaf0f4" rx="2"/>
+<rect x="250" y="243" width="86.17" height="11" fill="#057c77" rx="2"/>
+<text x="361" y="255" font-size="18" fill="#057c77" font-weight="600" text-anchor="start">1.841</text>
+<rect x="250" y="279" width="103" height="11" fill="#eaf0f4" rx="2"/>
+<rect x="250" y="279" width="98.32" height="11" fill="#bb511d" rx="2"/>
+<text x="361" y="291" font-size="18" fill="#bb511d" font-weight="600" text-anchor="start">2.100</text>
+<text x="448" y="220" font-size="19" fill="#152f43" font-weight="600" text-anchor="start">抬脚前摆</text>
+<rect x="448" y="243" width="103" height="11" fill="#eaf0f4" rx="2"/>
+<rect x="448" y="243" width="62.17" height="11" fill="#057c77" rx="2"/>
+<text x="559" y="255" font-size="18" fill="#057c77" font-weight="600" text-anchor="start">1.328</text>
+<rect x="448" y="279" width="103" height="11" fill="#eaf0f4" rx="2"/>
+<rect x="448" y="279" width="58.19" height="11" fill="#bb511d" rx="2"/>
+<text x="559" y="291" font-size="18" fill="#bb511d" font-weight="600" text-anchor="start">1.243</text>
+<text x="646" y="220" font-size="19" fill="#152f43" font-weight="600" text-anchor="start">单支撑保持</text>
+<rect x="646" y="243" width="103" height="11" fill="#eaf0f4" rx="2"/>
+<rect x="646" y="243" width="11.45" height="11" fill="#057c77" rx="2"/>
+<text x="757" y="255" font-size="18" fill="#057c77" font-weight="600" text-anchor="start">0.245</text>
+<rect x="646" y="279" width="103" height="11" fill="#eaf0f4" rx="2"/>
+<rect x="646" y="279" width="10.76" height="11" fill="#bb511d" rx="2"/>
+<text x="757" y="291" font-size="18" fill="#bb511d" font-weight="600" text-anchor="start">0.230</text>
+<text x="844" y="220" font-size="19" fill="#152f43" font-weight="600" text-anchor="start">下降</text>
+<rect x="844" y="243" width="103" height="11" fill="#eaf0f4" rx="2"/>
+<rect x="844" y="243" width="35.6" height="11" fill="#057c77" rx="2"/>
+<text x="955" y="255" font-size="18" fill="#057c77" font-weight="600" text-anchor="start">0.760</text>
+<rect x="844" y="279" width="103" height="11" fill="#eaf0f4" rx="2"/>
+<rect x="844" y="279" width="35.61" height="11" fill="#bb511d" rx="2"/>
+<text x="955" y="291" font-size="18" fill="#bb511d" font-weight="600" text-anchor="start">0.760</text>
+<text x="1042" y="220" font-size="19" fill="#152f43" font-weight="600" text-anchor="start">接重</text>
+<rect x="1042" y="243" width="103" height="11" fill="#eaf0f4" rx="2"/>
+<rect x="1042" y="243" width="73.44" height="11" fill="#057c77" rx="2"/>
+<text x="1153" y="255" font-size="18" fill="#057c77" font-weight="600" text-anchor="start">1.569</text>
+<rect x="1042" y="279" width="103" height="11" fill="#eaf0f4" rx="2"/>
+<rect x="1042" y="279" width="63.67" height="11" fill="#bb511d" rx="2"/>
+<text x="1153" y="291" font-size="18" fill="#bb511d" font-weight="600" text-anchor="start">1.360</text>
+<circle cx="60" cy="336" r="6" fill="#057c77" stroke="none" stroke-width="2"/>
+<text x="76" y="343" font-size="18" fill="#057c77" font-weight="600" text-anchor="start">左支撑</text>
+<circle cx="174" cy="336" r="6" fill="#bb511d" stroke="none" stroke-width="2"/>
+<text x="190" y="343" font-size="18" fill="#bb511d" font-weight="600" text-anchor="start">右支撑</text>
+<text x="330" y="343" font-size="18" fill="#496279" font-weight="400" text-anchor="start">右支撑移重多用约 0.26 秒，接重少用约 0.21 秒。换侧等待均约 0.002 秒。</text>
+<line x1="52" y1="375" x2="1228" y2="375" stroke="#dbe5eb" stroke-width="1"/>
+<text x="52" y="418" font-size="24" fill="#152f43" font-weight="700" text-anchor="start">抬脚转入单支撑时，压力中心请求的相邻两拍位移</text>
+<text x="1228" y="418" font-size="17" fill="#496279" font-weight="500" text-anchor="end">毫米  /  第 1 至 120 步</text>
+<line x1="96" y1="687" x2="1215" y2="687" stroke="#dbe5eb" stroke-width="1"/>
+<text x="77" y="693" font-size="16" fill="#496279" font-weight="400" text-anchor="end">20</text>
+<line x1="96" y1="633.4" x2="1215" y2="633.4" stroke="#dbe5eb" stroke-width="1"/>
+<text x="77" y="639.4" font-size="16" fill="#496279" font-weight="400" text-anchor="end">24</text>
+<line x1="96" y1="579.8" x2="1215" y2="579.8" stroke="#dbe5eb" stroke-width="1"/>
+<text x="77" y="585.8" font-size="16" fill="#496279" font-weight="400" text-anchor="end">28</text>
+<line x1="96" y1="526.2" x2="1215" y2="526.2" stroke="#dbe5eb" stroke-width="1"/>
+<text x="77" y="532.2" font-size="16" fill="#496279" font-weight="400" text-anchor="end">32</text>
+<line x1="96" y1="472.6" x2="1215" y2="472.6" stroke="#dbe5eb" stroke-width="1"/>
+<text x="77" y="478.6" font-size="16" fill="#496279" font-weight="400" text-anchor="end">36</text>
+<line x1="106" y1="687" x2="106" y2="693" stroke="#496279" stroke-width="1"/>
+<text x="106" y="715" font-size="16" fill="#496279" font-weight="500" text-anchor="middle">1</text>
+<line x1="281.31" y1="687" x2="281.31" y2="693" stroke="#496279" stroke-width="1"/>
+<text x="281.31" y="715" font-size="16" fill="#496279" font-weight="500" text-anchor="middle">20</text>
+<line x1="465.85" y1="687" x2="465.85" y2="693" stroke="#496279" stroke-width="1"/>
+<text x="465.85" y="715" font-size="16" fill="#496279" font-weight="500" text-anchor="middle">40</text>
+<line x1="650.39" y1="687" x2="650.39" y2="693" stroke="#496279" stroke-width="1"/>
+<text x="650.39" y="715" font-size="16" fill="#496279" font-weight="500" text-anchor="middle">60</text>
+<line x1="834.92" y1="687" x2="834.92" y2="693" stroke="#496279" stroke-width="1"/>
+<text x="834.92" y="715" font-size="16" fill="#496279" font-weight="500" text-anchor="middle">80</text>
+<line x1="1019.46" y1="687" x2="1019.46" y2="693" stroke="#496279" stroke-width="1"/>
+<text x="1019.46" y="715" font-size="16" fill="#496279" font-weight="500" text-anchor="middle">100</text>
+<line x1="1204" y1="687" x2="1204" y2="693" stroke="#496279" stroke-width="1"/>
+<text x="1204" y="715" font-size="16" fill="#496279" font-weight="500" text-anchor="middle">120</text>
+<polyline points="106,623.31 124.45,586.04 142.91,590.1 161.36,590.09 179.82,596.07 198.27,588.98 216.72,607.28 235.18,619.09 253.63,589.26 272.08,592.49 290.54,616.36 308.99,587.46 327.45,597.13 345.9,612.99 364.35,624.33 382.81,598.37 401.26,596.78 419.71,595.77 438.17,590.39 456.62,612.64 475.08,595.76 493.53,599.19 511.98,594.31 530.44,599.06 548.89,595.2 567.34,597.98 585.8,642.04 604.25,597.8 622.71,603.54 641.16,599.24 659.61,596.44 678.07,595.69 696.52,604.8 714.97,591.47 733.43,596.04 751.88,631.55 770.34,637.27 788.79,606.05 807.24,597.43 825.7,625.41 844.15,606.52 862.61,608.46 881.06,600.28 899.51,597.42 917.97,617.39 936.42,637.67 954.87,641.71 973.33,610.53 991.78,602.2 1010.24,595.61 1028.69,593.92 1047.14,600.57 1065.6,631.22 1084.05,591.11 1102.5,601.29 1120.96,599.67 1139.41,598.48 1157.87,652.17 1176.32,608.6 1194.77,604.98" fill="none" stroke="#057c77" stroke-opacity="0.38" stroke-width="1.75"/>
+<polyline points="115.23,566.57 133.68,545.92 152.13,593.25 170.59,578.02 189.04,540.43 207.5,571.63 225.95,555.44 244.4,551.86 262.86,552.24 281.31,573.65 299.76,594.62 318.22,560.64 336.67,549.77 355.13,495.98 373.58,527.23 392.03,529.19 410.49,517.66 428.94,498.19 447.39,541.34 465.85,566.21 484.3,539.49 502.76,559.65 521.21,543.27 539.66,556.77 558.12,556.5 576.57,532.89 595.03,525.82 613.48,521.15 631.93,568.14 650.39,533.74 668.84,503.76 687.29,539.09 705.75,534.67 724.2,573.5 742.66,514.64 761.11,563.49 779.56,497.36 798.02,507.08 816.47,570.81 834.92,518.16 853.38,561.68 871.83,494.46 890.29,523.09 908.74,548.04 927.19,526.13 945.65,562.42 964.1,586.38 982.55,545.09 1001.01,489.87 1019.46,556.32 1037.92,567.67 1056.37,505.64 1074.82,546.74 1093.28,554.14 1111.73,558.32 1130.18,579.69 1148.64,551.46 1167.09,517.92 1185.55,529.72 1204,557.13" fill="none" stroke="#bb511d" stroke-opacity="0.38" stroke-width="1.75"/>
+<circle cx="106" cy="623.31" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="115.23" cy="566.57" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="124.45" cy="586.04" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="133.68" cy="545.92" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="142.91" cy="590.1" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="152.13" cy="593.25" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="161.36" cy="590.09" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="170.59" cy="578.02" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="179.82" cy="596.07" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="189.04" cy="540.43" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="198.27" cy="588.98" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="207.5" cy="571.63" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="216.72" cy="607.28" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="225.95" cy="555.44" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="235.18" cy="619.09" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="244.4" cy="551.86" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="253.63" cy="589.26" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="262.86" cy="552.24" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="272.08" cy="592.49" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="281.31" cy="573.65" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="290.54" cy="616.36" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="299.76" cy="594.62" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="308.99" cy="587.46" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="318.22" cy="560.64" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="327.45" cy="597.13" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="336.67" cy="549.77" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="345.9" cy="612.99" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="355.13" cy="495.98" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="364.35" cy="624.33" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="373.58" cy="527.23" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="382.81" cy="598.37" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="392.03" cy="529.19" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="401.26" cy="596.78" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="410.49" cy="517.66" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="410.49" cy="517.66" r="8.8" fill="none" stroke="#9b2850" stroke-width="2"/>
+<line x1="410.49" y1="507.65999999999997" x2="410.49" y2="461" stroke="#9b2850" stroke-width="1"/>
+<text x="410.49" y="453" font-size="16" fill="#9b2850" font-weight="600" text-anchor="middle">第 34 步</text>
+<circle cx="419.71" cy="595.77" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="428.94" cy="498.19" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="438.17" cy="590.39" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="447.39" cy="541.34" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="456.62" cy="612.64" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="465.85" cy="566.21" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="475.08" cy="595.76" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="484.3" cy="539.49" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="493.53" cy="599.19" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="502.76" cy="559.65" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="511.98" cy="594.31" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="521.21" cy="543.27" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="530.44" cy="599.06" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="539.66" cy="556.77" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="548.89" cy="595.2" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="558.12" cy="556.5" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="567.34" cy="597.98" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="576.57" cy="532.89" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="585.8" cy="642.04" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="595.03" cy="525.82" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="604.25" cy="597.8" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="613.48" cy="521.15" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="622.71" cy="603.54" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="631.93" cy="568.14" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="641.16" cy="599.24" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="650.39" cy="533.74" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="659.61" cy="596.44" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="668.84" cy="503.76" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="678.07" cy="595.69" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="687.29" cy="539.09" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="696.52" cy="604.8" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="705.75" cy="534.67" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="714.97" cy="591.47" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="724.2" cy="573.5" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="733.43" cy="596.04" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="742.66" cy="514.64" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="751.88" cy="631.55" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="761.11" cy="563.49" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="770.34" cy="637.27" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="779.56" cy="497.36" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="779.56" cy="497.36" r="8.8" fill="none" stroke="#9b2850" stroke-width="2"/>
+<line x1="779.56" y1="487.36" x2="779.56" y2="461" stroke="#9b2850" stroke-width="1"/>
+<text x="779.56" y="453" font-size="16" fill="#9b2850" font-weight="600" text-anchor="middle">第 74 步</text>
+<circle cx="788.79" cy="606.05" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="798.02" cy="507.08" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="807.24" cy="597.43" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="816.47" cy="570.81" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="825.7" cy="625.41" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="834.92" cy="518.16" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="844.15" cy="606.52" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="853.38" cy="561.68" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="862.61" cy="608.46" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="871.83" cy="494.46" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="881.06" cy="600.28" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="890.29" cy="523.09" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="899.51" cy="597.42" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="908.74" cy="548.04" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="917.97" cy="617.39" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="927.19" cy="526.13" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="936.42" cy="637.67" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="945.65" cy="562.42" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="954.87" cy="641.71" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="964.1" cy="586.38" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="973.33" cy="610.53" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="982.55" cy="545.09" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="991.78" cy="602.2" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="1001.01" cy="489.87" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="1010.24" cy="595.61" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="1019.46" cy="556.32" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="1028.69" cy="593.92" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="1037.92" cy="567.67" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="1047.14" cy="600.57" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="1056.37" cy="505.64" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="1065.6" cy="631.22" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="1074.82" cy="546.74" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="1084.05" cy="591.11" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="1093.28" cy="554.14" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="1102.5" cy="601.29" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="1111.73" cy="558.32" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="1120.96" cy="599.67" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="1130.18" cy="579.69" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="1139.41" cy="598.48" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="1148.64" cy="551.46" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="1157.87" cy="652.17" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="1167.09" cy="517.92" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="1176.32" cy="608.6" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="1185.55" cy="529.72" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<circle cx="1194.77" cy="604.98" r="3.8" fill="#057c77" stroke="none" stroke-width="2"/>
+<circle cx="1204" cy="557.13" r="3.8" fill="#bb511d" stroke="none" stroke-width="2"/>
+<text x="1001.01" y="453" font-size="16" fill="#bb511d" font-weight="600" text-anchor="middle">第 98 步最高 34.71</text>
+<line x1="1001.01" y1="461" x2="1001.01" y2="483.87" stroke="#bb511d" stroke-width="1"/>
+<circle cx="59" cy="755" r="7" fill="none" stroke="#9b2850" stroke-width="2"/>
+<text x="76" y="762" font-size="18" fill="#9b2850" font-weight="600" text-anchor="start">第 34、74 步随后在下降入口报告目标超出可达范围，两步最终均接稳。</text>
+<text x="53" y="797" font-size="16" fill="#496279" font-weight="400" text-anchor="start">图中按支撑侧连线。位移取约束裁剪前的请求值，不能代替实测压力中心位移或足底滑移。</text>
+</g>
+</svg>
