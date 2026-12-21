@@ -100,6 +100,8 @@ while (!error && world.clock < limit) {
       lifted = false;
     }
   }
+  // 持续行走没有内置步数上限。由测试在第二次真实接重后显式要求停步。
+  if (mode === 'cycle' && ctl.walkActive && g.__SQC_WALK_STATE?.stepCount === expectedSteps) ctl.stopWalk();
   const result = g.__SQC_WALK_RESULT;
   if (result?.status === 'failed') { error = result.reason || 'walk-failed'; break; }
   if (!stopped && !ctl.walkActive) {

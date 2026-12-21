@@ -1,0 +1,216 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="884" viewBox="0 0 1320 884" role="img" aria-labelledby="title desc">
+<title id="title">第三步的起摆与初触条件</title>
+<desc id="desc">左起第三步，连续合格最多 47 拍。三个采样时刻的后脚分配份额均为零，后脚载荷却升至体重的百分之十七。右起第三步，反推的左脚载荷只有一拍超过体重的百分之三，该拍的水平偏差超过十毫米。</desc>
+<g font-family="Microsoft YaHei,PingFang SC,Noto Sans CJK SC,sans-serif">
+<rect x="0" y="0" width="1320" height="884" fill="#f4f7f9" rx="0"/>
+<rect x="36" y="33" width="7" height="62" fill="#007361" rx="2"/>
+<text x="60" y="58" font-size="32" fill="#153348" font-weight="700" text-anchor="start">第三步的起摆与初触条件</text>
+<text x="60" y="93" font-size="18" fill="#456176" font-weight="400" text-anchor="start">两组试验各完成两步。左起未能释放后脚，右起未能确认新脚接地。</text>
+<text x="1280" y="57" font-size="17" fill="#456176" font-weight="600" text-anchor="end">平地自动循环   /   种子 3009   /   480 Hz</text>
+<rect x="28" y="125" width="624" height="665" fill="#fff" rx="12"/>
+<rect x="668" y="125" width="624" height="665" fill="#fff" rx="12"/>
+<text x="57" y="167" font-size="23" fill="#153348" font-weight="700" text-anchor="start">左起   /   右脚还在承重</text>
+<text x="697" y="167" font-size="23" fill="#153348" font-weight="700" text-anchor="start">右起   /   左脚只有一拍超过 3% 体重</text>
+<text x="57" y="202" font-size="16" fill="#456176" font-weight="400" text-anchor="start">起摆条件需连续满足 48 拍。橙色表示左脚滑移标志。</text>
+<text x="697" y="202" font-size="16" fill="#456176" font-weight="400" text-anchor="start">橙色表示右脚滑移标志。柱形表示左脚受力估计值。</text>
+<rect x="113.45" y="214" width="1.72" height="10" fill="#cc6838" rx="1"/>
+<rect x="116.89" y="214" width="1.72" height="10" fill="#cc6838" rx="1"/>
+<rect x="120.33" y="214" width="39.53" height="10" fill="#cc6838" rx="1"/>
+<rect x="163.3" y="214" width="1.72" height="10" fill="#cc6838" rx="1"/>
+<rect x="245.8" y="214" width="1.72" height="10" fill="#cc6838" rx="1"/>
+<rect x="314.55" y="214" width="1.72" height="10" fill="#cc6838" rx="1"/>
+<rect x="317.98" y="214" width="13.75" height="10" fill="#cc6838" rx="1"/>
+<rect x="333.45" y="214" width="1.72" height="10" fill="#cc6838" rx="1"/>
+<rect x="336.89" y="214" width="5.16" height="10" fill="#cc6838" rx="1"/>
+<rect x="378.14" y="214" width="1.72" height="10" fill="#cc6838" rx="1"/>
+<rect x="436.58" y="214" width="5.16" height="10" fill="#cc6838" rx="1"/>
+<rect x="453.77" y="214" width="1.72" height="10" fill="#cc6838" rx="1"/>
+<rect x="462.36" y="214" width="1.72" height="10" fill="#cc6838" rx="1"/>
+<rect x="465.8" y="214" width="1.72" height="10" fill="#cc6838" rx="1"/>
+<rect x="470.95" y="214" width="1.72" height="10" fill="#cc6838" rx="1"/>
+<rect x="477.83" y="214" width="1.72" height="10" fill="#cc6838" rx="1"/>
+<rect x="498.45" y="214" width="1.72" height="10" fill="#cc6838" rx="1"/>
+<rect x="501.89" y="214" width="1.72" height="10" fill="#cc6838" rx="1"/>
+<rect x="507.05" y="214" width="1.72" height="10" fill="#cc6838" rx="1"/>
+<rect x="763.83" y="214" width="452.16" height="10" fill="#cc6838" rx="1"/>
+<line x1="104" y1="404" x2="599" y2="404" stroke="#d8e3eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="89" y="410" font-size="15" fill="#456176" font-weight="400" text-anchor="end">0</text>
+<line x1="104" y1="368" x2="599" y2="368" stroke="#d8e3eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="89" y="374" font-size="15" fill="#456176" font-weight="400" text-anchor="end">12</text>
+<line x1="104" y1="332" x2="599" y2="332" stroke="#d8e3eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="89" y="338" font-size="15" fill="#456176" font-weight="400" text-anchor="end">24</text>
+<line x1="104" y1="296" x2="599" y2="296" stroke="#d8e3eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="89" y="302" font-size="15" fill="#456176" font-weight="400" text-anchor="end">36</text>
+<line x1="104" y1="260" x2="599" y2="260" stroke="#aa4125" stroke-width="1.5" stroke-dasharray="6 5"/>
+<text x="89" y="266" font-size="15" fill="#aa4125" font-weight="400" text-anchor="end">48</text>
+<line x1="104" y1="673" x2="599" y2="673" stroke="#d8e3eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="89" y="679" font-size="15" fill="#456176" font-weight="400" text-anchor="end">0</text>
+<line x1="104" y1="632" x2="599" y2="632" stroke="#d8e3eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="89" y="638" font-size="15" fill="#456176" font-weight="400" text-anchor="end">5</text>
+<line x1="104" y1="591" x2="599" y2="591" stroke="#d8e3eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="89" y="597" font-size="15" fill="#456176" font-weight="400" text-anchor="end">10</text>
+<line x1="104" y1="550" x2="599" y2="550" stroke="#aa4125" stroke-width="1.5" stroke-dasharray="6 5"/>
+<text x="89" y="556" font-size="15" fill="#aa4125" font-weight="400" text-anchor="end">15</text>
+<line x1="104" y1="509" x2="599" y2="509" stroke="#d8e3eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="89" y="515" font-size="15" fill="#456176" font-weight="400" text-anchor="end">20</text>
+<line x1="744" y1="404" x2="1239" y2="404" stroke="#d8e3eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="729" y="410" font-size="15" fill="#456176" font-weight="400" text-anchor="end">0</text>
+<line x1="744" y1="359" x2="1239" y2="359" stroke="#d8e3eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="729" y="365" font-size="15" fill="#456176" font-weight="400" text-anchor="end">1</text>
+<line x1="744" y1="314" x2="1239" y2="314" stroke="#d8e3eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="729" y="320" font-size="15" fill="#456176" font-weight="400" text-anchor="end">2</text>
+<line x1="744" y1="269" x2="1239" y2="269" stroke="#aa4125" stroke-width="1.5" stroke-dasharray="6 5"/>
+<text x="729" y="275" font-size="15" fill="#aa4125" font-weight="400" text-anchor="end">3</text>
+<line x1="744" y1="673" x2="1239" y2="673" stroke="#d8e3eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="729" y="679" font-size="15" fill="#456176" font-weight="400" text-anchor="end">7</text>
+<line x1="744" y1="645.67" x2="1239" y2="645.67" stroke="#d8e3eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="729" y="651.67" font-size="15" fill="#456176" font-weight="400" text-anchor="end">8</text>
+<line x1="744" y1="618.33" x2="1239" y2="618.33" stroke="#d8e3eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="729" y="624.33" font-size="15" fill="#456176" font-weight="400" text-anchor="end">9</text>
+<line x1="744" y1="591" x2="1239" y2="591" stroke="#aa4125" stroke-width="1.5" stroke-dasharray="6 5"/>
+<text x="729" y="597" font-size="15" fill="#aa4125" font-weight="400" text-anchor="end">10</text>
+<line x1="744" y1="563.67" x2="1239" y2="563.67" stroke="#d8e3eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="729" y="569.67" font-size="15" fill="#456176" font-weight="400" text-anchor="end">11</text>
+<line x1="744" y1="536.33" x2="1239" y2="536.33" stroke="#d8e3eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="729" y="542.33" font-size="15" fill="#456176" font-weight="400" text-anchor="end">12</text>
+<line x1="744" y1="509" x2="1239" y2="509" stroke="#d8e3eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="729" y="515" font-size="15" fill="#456176" font-weight="400" text-anchor="end">13</text>
+<text x="104" y="246" font-size="16" fill="#153348" font-weight="600" text-anchor="start">连续合格拍数</text>
+<text x="599" y="246" font-size="15" fill="#aa4125" font-weight="500" text-anchor="end">起摆要求 48 拍</text>
+<text x="744" y="246" font-size="16" fill="#153348" font-weight="600" text-anchor="start">左脚法向力（% 体重）</text>
+<text x="1239" y="246" font-size="15" fill="#aa4125" font-weight="500" text-anchor="end">确认接触需连续 3 拍过线</text>
+<path stroke="#007361" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="none" fill="none" d="M104 404H105.72V401H107.44V398H109.16V395H110.87V392H112.59V389H114.31V404H116.03V401H117.75V404H119.47V401H121.19V404H122.91V404H124.62V404H126.34V404H128.06V404H129.78V404H131.5V404H133.22V404H134.94V404H136.66V404H138.38V404H140.09V404H141.81V404H143.53V404H145.25V404H146.97V404H148.69V404H150.41V404H152.12V404H153.84V404H155.56V404H157.28V404H159V404H160.72V401H162.44V398H164.16V404H165.87V401H167.59V398H169.31V395H171.03V392H172.75V389H174.47V386H176.19V383H177.91V380H179.63V377H181.34V374H183.06V371H184.78V368H186.5V365H188.22V362H189.94V359H191.66V356H193.37V353H195.09V350H196.81V347H198.53V344H200.25V341H201.97V338H203.69V335H205.41V332H207.13V329H208.84V326H210.56V323H212.28V320H214V317H215.72V314H217.44V311H219.16V308H220.88V305H222.59V302H224.31V299H226.03V296H227.75V293H229.47V290H231.19V287H232.91V284H234.62V281H236.34V278H238.06V275H239.78V272H241.5V269H243.22V266H244.94V263H246.66V404H248.38V401H250.09V398H251.81V395H253.53V392H255.25V389H256.97V386H258.69V383H260.41V380H262.13V377H263.84V374H265.56V371H267.28V368H269V365H270.72V362H272.44V359H274.16V356H275.87V353H277.59V350H279.31V347H281.03V344H282.75V341H284.47V338H286.19V335H287.91V332H289.63V329H291.34V326H293.06V323H294.78V320H296.5V317H298.22V314H299.94V311H301.66V308H303.38V305H305.09V302H306.81V299H308.53V296H310.25V293H311.97V290H313.69V287H315.41V404H317.12V401H318.84V404H320.56V404H322.28V404H324V404H325.72V404H327.44V404H329.16V404H330.87V404H332.59V401H334.31V404H336.03V401H337.75V404H339.47V404H341.19V404H342.91V401H344.63V398H346.34V395H348.06V392H349.78V389H351.5V386H353.22V383H354.94V380H356.66V377H358.37V374H360.09V371H361.81V368H363.53V365H365.25V362H366.97V404H368.69V404H370.41V404H372.12V404H373.84V404H375.56V404H377.28V404H379V404H380.72V404H382.44V404H384.16V404H385.88V404H387.59V404H389.31V404H391.03V404H392.75V404H394.47V404H396.19V404H397.91V404H399.62V404H401.34V404H403.06V404H404.78V404H406.5V404H408.22V404H409.94V404H411.66V404H413.38V404H415.09V404H416.81V404H418.53V404H420.25V404H421.97V404H423.69V404H425.41V404H427.13V404H428.84V404H430.56V404H432.28V404H434V404H435.72V404H437.44V404H439.16V404H440.87V404H442.59V404H444.31V404H446.03V404H447.75V404H449.47V404H451.19V404H452.91V404H454.63V404H456.34V404H458.06V404H459.78V404H461.5V404H463.22V404H464.94V404H466.66V404H468.38V404H470.09V404H471.81V404H473.53V404H475.25V404H476.97V404H478.69V404H480.41V404H482.12V404H483.84V404H485.56V404H487.28V404H489V404H490.72V404H492.44V404H494.16V404H495.88V404H497.59V404H499.31V404H501.03V404H502.75V404H504.47V404H506.19V404H507.91V404H509.63V404H511.34V404H513.06V404H514.78V404H516.5V404H518.22V404H519.94V404H521.66V404H523.37V404H525.09V404H526.81V404H528.53V404H530.25V404H531.97V404H533.69V404H535.41V404H537.12V404H538.84V404H540.56V404H542.28V404H544V404H545.72V404H547.44V404H549.16V404H550.88V404H552.59V404H554.31V404H556.03V404H557.75V404H559.47V404H561.19V404H562.91V404H564.62V404H566.34V404H568.06V404H569.78V404H571.5V404H573.22V404H574.94V404H576.66V404H578.37V404H580.09V404H581.81V404H583.53V404H585.25V404H586.97V404H588.69V404H590.41V404H592.13V404H593.84V404H595.56V404H597.28V404H599V404"/>
+<circle cx="244.94" cy="263" r="5" fill="#007361" stroke="#fff" stroke-width="1.5"/>
+<text x="209.94" y="291" font-size="16" fill="#007361" font-weight="700" text-anchor="end">47 拍</text>
+<text x="325.69" y="294" font-size="16" fill="#007361" font-weight="600" text-anchor="start">39 拍</text>
+<text x="599" y="301" font-size="17" fill="#aa4125" font-weight="600" text-anchor="end">16.1729 s</text>
+<text x="599" y="327" font-size="16" fill="#456176" font-weight="400" text-anchor="end">第 48 拍计时清零</text>
+<rect x="788.9" y="266.53207446766237" width="5.4" height="137.46792553233763" fill="#aa4125" rx="1"/>
+<rect x="828.56" y="362.0564348077615" width="5.4" height="41.94356519223851" fill="#007361" rx="1"/>
+<rect x="852.36" y="383.42856102760857" width="5.4" height="20.571438972391434" fill="#007361" rx="1"/>
+<rect x="860.29" y="395.1579856055658" width="5.4" height="8.842014394434216" fill="#007361" rx="1"/>
+<rect x="868.22" y="398.73567570794603" width="5.4" height="5.264324292053971" fill="#007361" rx="1"/>
+<rect x="876.16" y="396.14143088275364" width="5.4" height="7.858569117246361" fill="#007361" rx="1"/>
+<rect x="884.09" y="382.3193127525444" width="5.4" height="21.68068724745558" fill="#007361" rx="1"/>
+<rect x="892.02" y="383.75568891248594" width="5.4" height="20.244311087514063" fill="#007361" rx="1"/>
+<rect x="899.96" y="384.35682774192577" width="5.4" height="19.64317225807423" fill="#007361" rx="1"/>
+<rect x="907.89" y="376.14512265016424" width="5.4" height="27.85487734983576" fill="#007361" rx="1"/>
+<rect x="915.82" y="367.96873150084133" width="5.4" height="36.03126849915867" fill="#007361" rx="1"/>
+<rect x="923.75" y="366.8639797759055" width="5.4" height="37.13602022409452" fill="#007361" rx="1"/>
+<rect x="931.68" y="369.5018524859752" width="5.4" height="34.49814751402482" fill="#007361" rx="1"/>
+<rect x="939.62" y="369.91937092522835" width="5.4" height="34.08062907477165" fill="#007361" rx="1"/>
+<rect x="947.55" y="367.89652414910233" width="5.4" height="36.10347585089767" fill="#007361" rx="1"/>
+<rect x="955.48" y="367.1298599806659" width="5.4" height="36.87014001933409" fill="#007361" rx="1"/>
+<rect x="963.41" y="368.84161575042066" width="5.4" height="35.15838424957934" fill="#007361" rx="1"/>
+<rect x="971.35" y="371.1777949082385" width="5.4" height="32.822205091761475" fill="#007361" rx="1"/>
+<rect x="979.28" y="372.12288995942856" width="5.4" height="31.877110040571438" fill="#007361" rx="1"/>
+<rect x="987.21" y="372.5521491790551" width="5.4" height="31.447850820944893" fill="#007361" rx="1"/>
+<rect x="995.15" y="373.8537223411204" width="5.4" height="30.146277658879626" fill="#007361" rx="1"/>
+<rect x="1003.08" y="376.1041094456243" width="5.4" height="27.895890554375683" fill="#007361" rx="1"/>
+<rect x="1011.01" y="378.47002938381553" width="5.4" height="25.52997061618447" fill="#007361" rx="1"/>
+<rect x="1018.95" y="380.16466821325537" width="5.4" height="23.835331786744632" fill="#007361" rx="1"/>
+<rect x="1026.88" y="381.64389459919465" width="5.4" height="22.356105400805347" fill="#007361" rx="1"/>
+<rect x="1034.81" y="383.50855531775926" width="5.4" height="20.49144468224074" fill="#007361" rx="1"/>
+<rect x="1042.74" y="385.64918320263666" width="5.4" height="18.350816797363336" fill="#007361" rx="1"/>
+<rect x="1050.68" y="387.66987675488866" width="5.4" height="16.330123245111338" fill="#007361" rx="1"/>
+<rect x="1058.61" y="389.5891250299528" width="5.4" height="14.410874970047189" fill="#007361" rx="1"/>
+<rect x="1066.54" y="391.3389389723915" width="5.4" height="12.661061027608525" fill="#007361" rx="1"/>
+<rect x="1074.47" y="393.074274803955" width="5.4" height="10.925725196044993" fill="#007361" rx="1"/>
+<rect x="1082.4" y="394.8771106355186" width="5.4" height="9.12288936448141" fill="#007361" rx="1"/>
+<rect x="1090.34" y="396.65646835620703" width="5.4" height="7.343531643792971" fill="#007361" rx="1"/>
+<rect x="1098.27" y="398.8127494649584" width="5.4" height="5.187250535041585" fill="#007361" rx="1"/>
+<rect x="1106.2" y="403.6519067336513" width="5.4" height="0.3480932663487124" fill="#007361" rx="1"/>
+<path stroke="#435f9b" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="none" fill="none" d="M744 404L751.93 404L759.87 404L767.8 404L775.73 404L783.66 404L791.6 390.4L799.53 391.75L807.46 392.96L815.39 394.05L823.33 395.04L831.26 391.77L839.19 392.98L847.12 394.07L855.06 393.02L862.99 393.23L870.92 393.78L878.86 394.01L886.79 392.85L894.72 391.95L902.66 391.2L910.59 389.71L918.52 387.56L926.45 385.51L934.38 383.93L942.32 382.54L950.25 381.1L958.18 379.71L966.11 378.64L974.05 377.9L981.98 377.33L989.91 376.86L997.85 376.56L1005.78 376.51L1013.71 376.71L1021.65 377.05L1029.58 377.5L1037.51 378.1L1045.44 378.85L1053.38 379.72L1061.31 380.69L1069.24 381.75L1077.17 382.87L1085.1 384.06L1093.04 385.3L1100.97 386.64L1108.9 388.32L1116.84 389.87L1124.77 391.26L1132.7 392.52L1140.64 393.66L1148.57 394.69L1156.5 395.61L1164.43 396.44L1172.37 397.18L1180.3 397.86L1188.23 398.46L1196.16 399.01L1204.09 399.51L1212.03 399.95L1219.96 400.35L1227.89 400.71L1235.83 401.04"/>
+<circle cx="791.6" cy="266.53" r="5" fill="#aa4125" stroke="#fff" stroke-width="1.5"/>
+<text x="806.6" y="291.53" font-size="17" fill="#aa4125" font-weight="700" text-anchor="start">3.055%</text>
+<line x1="1042" y1="308" x2="1067" y2="308" stroke="#007361" stroke-width="5" stroke-dasharray="none"/>
+<text x="1076" y="314" font-size="15" fill="#153348" font-weight="400" text-anchor="start">反推法向力</text>
+<line x1="1042" y1="334" x2="1067" y2="334" stroke="#435f9b" stroke-width="2.5" stroke-dasharray="none"/>
+<text x="1076" y="340" font-size="15" fill="#153348" font-weight="400" text-anchor="start">滤波记录</text>
+<text x="104" y="480" font-size="16" fill="#153348" font-weight="600" text-anchor="start">后脚载荷（% 体重）</text>
+<text x="599" y="480" font-size="15" fill="#aa4125" font-weight="500" text-anchor="end">卸载要求低于 15%</text>
+<text x="744" y="480" font-size="16" fill="#153348" font-weight="600" text-anchor="start">左脚距下降锁点的水平偏差（mm）</text>
+<text x="1239" y="480" font-size="15" fill="#aa4125" font-weight="500" text-anchor="end">建锚要求 ≤10 mm</text>
+<path stroke="#007361" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="none" fill="none" d="M104 610.99L105.72 610.8L107.44 610.61L109.16 610.41L110.87 610.14L112.59 609.76L114.31 609.33L116.03 608.87L117.75 608.42L119.47 607.78L121.19 607.55L122.91 607.08L124.62 606.75L126.34 606.29L128.06 606.09L129.78 605.91L131.5 605.79L133.22 605.74L134.94 605.71L136.66 605.62L138.38 605.6L140.09 605.5L141.81 605.26L143.53 604.95L145.25 604.4L146.97 603.56L148.69 603.22L150.41 602.72L152.12 602.36L153.84 602.13L155.56 602.01L157.28 601.98L159 602.02L160.72 602.06L162.44 602.1L164.16 602.11L165.87 602.08L167.59 601.99L169.31 601.85L171.03 601.65L172.75 601.41L174.47 601.14L176.19 600.87L177.91 600.59L179.63 600.31L181.34 600.04L183.06 599.78L184.78 599.53L186.5 599.28L188.22 599.01L189.94 598.61L191.66 598.25L193.37 597.95L195.09 597.52L196.81 597.15L198.53 596.71L200.25 596.43L201.97 596.13L203.69 595.93L205.41 595.78L207.13 595.66L208.84 595.55L210.56 595.41L212.28 595.29L214 595.14L215.72 594.95L217.44 594.71L219.16 594.4L220.88 594.05L222.59 593.7L224.31 593.31L226.03 592.92L227.75 592.54L229.47 592.17L231.19 591.8L232.91 591.44L234.62 591.04L236.34 590.57L238.06 589.83L239.78 589.12L241.5 588.51L243.22 587.61L244.94 586.63L246.66 585.81L248.38 584.76L250.09 584.11L251.81 583.45L253.53 582.7L255.25 582.3L256.97 581.53L258.69 581.17L260.41 580.61L262.13 580.12L263.84 579.62L265.56 579.13L267.28 578.66L269 578.22L270.72 577.78L272.44 577.19L274.16 576.82L275.87 576.38L277.59 575.83L279.31 575L281.03 574.34L282.75 573.65L284.47 572.72L286.19 571.98L287.91 571.11L289.63 570.33L291.34 569.36L293.06 568.58L294.78 567.81L296.5 567.15L298.22 566.57L299.94 566.04L301.66 565.69L303.38 565.38L305.09 564.87L306.81 564.08L308.53 563.59L310.25 562.45L311.97 561.88L313.69 560.98L315.41 560.4L317.12 559.86L318.84 558.97L320.56 558.61L322.28 558.21L324 557.94L325.72 557.75L327.44 557.56L329.16 557.4L330.87 557.28L332.59 557.11L334.31 556.83L336.03 556.5L337.75 556.11L339.47 555.7L341.19 555.12L342.91 554.63L344.63 554.19L346.34 553.84L348.06 553.5L349.78 553.11L351.5 552.78L353.22 552.45L354.94 552.12L356.66 551.83L358.37 551.38L360.09 551.04L361.81 550.67L363.53 550.36L365.25 550.09L366.97 549.85L368.69 549.63L370.41 549.42L372.12 549.24L373.84 549.06L375.56 548.87L377.28 548.64L379 548.37L380.72 548.04L382.44 547.72L384.16 547.32L385.88 546.7L387.59 546.26L389.31 545.35L391.03 544.78L392.75 544.11L394.47 543.29L396.19 542.76L397.91 541.89L399.62 541.45L401.34 541.01L403.06 540.44L404.78 540.28L406.5 540.02L408.22 539.86L409.94 539.82L411.66 539.77L413.38 539.76L415.09 539.73L416.81 539.69L418.53 539.61L420.25 539.49L421.97 539.34L423.69 539.16L425.41 538.93L427.13 538.65L428.84 538.33L430.56 538.04L432.28 537.74L434 537.44L435.72 537.15L437.44 536.83L439.16 536.55L440.87 536.3L442.59 536.09L444.31 535.89L446.03 535.33L447.75 535.14L449.47 534.76L451.19 534.51L452.91 534.33L454.63 534.19L456.34 534.07L458.06 534.03L459.78 533.98L461.5 533.95L463.22 533.91L464.94 533.85L466.66 533.81L468.38 533.74L470.09 533.61L471.81 533.54L473.53 533.38L475.25 533.24L476.97 533.09L478.69 532.91L480.41 532.73L482.12 532.56L483.84 532.36L485.56 532.15L487.28 531.9L489 531.66L490.72 531.37L492.44 531.05L494.16 530.76L495.88 530.44L497.59 530.12L499.31 529.97L501.03 530.13L502.75 530.51L504.47 530.91L506.19 531.23L507.91 531.49L509.63 531.72L511.34 531.97L513.06 532.16L514.78 532.26L516.5 532.27L518.22 532.21L519.94 532.1L521.66 531.92L523.37 531.79L525.09 531.61L526.81 531.44L528.53 531.27L530.25 531.18L531.97 531.11L533.69 531.06L535.41 531.04L537.12 531L538.84 530.99L540.56 530.96L542.28 530.88L544 530.8L545.72 530.64L547.44 530.45L549.16 530.21L550.88 529.92L552.59 529.56L554.31 529.17L556.03 528.64L557.75 527.83L559.47 526.89L561.19 525.97L562.91 525.25L564.62 524.7L566.34 524.5L568.06 524.74L569.78 525.49L571.5 526.77L573.22 528.53L574.94 530.75L576.66 533.34L578.37 536.25L580.09 539.38L581.81 542.64L583.53 545.92L585.25 549.1L586.97 552.12L588.69 554.89L590.41 557.36L592.13 559.47L593.84 561.2L595.56 562.54L597.28 563.45L599 563.96"/>
+<circle cx="104" cy="610.99" r="5" fill="#007361" stroke="#fff" stroke-width="1.5"/>
+<circle cx="104" cy="673" r="5" fill="#435f9b" stroke="#fff" stroke-width="1.5"/>
+<text x="112" y="597.99" font-size="16" fill="#007361" font-weight="600" text-anchor="start">7.6%</text>
+<circle cx="310.25" cy="562.45" r="5" fill="#007361" stroke="#fff" stroke-width="1.5"/>
+<circle cx="310.25" cy="673" r="5" fill="#435f9b" stroke="#fff" stroke-width="1.5"/>
+<text x="310.25" y="549.45" font-size="16" fill="#007361" font-weight="600" text-anchor="middle">13.5%</text>
+<circle cx="516.5" cy="532.27" r="5" fill="#007361" stroke="#fff" stroke-width="1.5"/>
+<circle cx="516.5" cy="673" r="5" fill="#435f9b" stroke="#fff" stroke-width="1.5"/>
+<text x="516.5" y="519.27" font-size="16" fill="#007361" font-weight="600" text-anchor="middle">17.2%</text>
+<circle cx="333" cy="640" r="5" fill="#435f9b" stroke="#fff" stroke-width="1.5"/>
+<text x="348" y="646" font-size="15" fill="#456176" font-weight="400" text-anchor="start">三个采样时刻的分配份额均为 0</text>
+<circle cx="366.97" cy="549.85" r="4.5" fill="#aa4125" stroke="#fff" stroke-width="1.5"/>
+<path stroke="#007361" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="none" fill="none" d="M744 654.75L751.93 640.95L759.87 627.31L767.8 613.9L775.73 600.77L783.66 587.99L791.6 580.51L799.53 572.14L807.46 561.17L815.39 554.06L823.33 549.93L831.26 546.94L839.19 541.72L847.12 537.43L855.06 537.34L862.99 537.69L870.92 537.13L878.86 537.3L886.79 538.97L894.72 541.18L902.66 543.28L910.59 545.28L918.52 547.57L926.45 550.21L934.38 552.86L942.32 555.35L950.25 557.78L958.18 560.3L966.11 562.86L974.05 565.33L981.98 567.67L989.91 569.97L997.85 572.25L1005.78 574.45L1013.71 576.56L1021.65 578.57L1029.58 580.51L1037.51 582.39L1045.44 584.19L1053.38 585.89L1061.31 587.51L1069.24 589.07L1077.17 590.54L1085.1 591.95L1093.04 593.29L1100.97 594.6L1108.9 596.16L1116.84 598.09L1124.77 600.06L1132.7 602.15L1140.64 604.6L1148.57 607.36L1156.5 610.26L1164.43 613.36L1172.37 616.75L1180.3 620.36L1188.23 624.14L1196.16 628.09L1204.09 632.28L1212.03 636.69L1219.96 641.27L1227.89 645.98L1235.83 650.86"/>
+<line x1="791.6" y1="502" x2="791.6" y2="673" stroke="#aa4125" stroke-width="1.4" stroke-dasharray="4 4"/>
+<circle cx="791.6" cy="580.51" r="5" fill="#aa4125" stroke="#fff" stroke-width="1.5"/>
+<text x="811.6" y="629.51" font-size="16" fill="#aa4125" font-weight="600" text-anchor="start">受力峰值时偏差 10.38 mm</text>
+<circle cx="1085.1" cy="591.95" r="5" fill="#007361" stroke="#fff" stroke-width="1.5"/>
+<text x="811.6" y="655.51" font-size="15" fill="#153348" font-weight="500" text-anchor="start">回到 10 mm 内时仅剩 0.203%</text>
+<line x1="104" y1="404" x2="104" y2="410" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="104" y="430" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.0</text>
+<line x1="186.5" y1="404" x2="186.5" y2="410" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="186.5" y="430" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.1</text>
+<line x1="269" y1="404" x2="269" y2="410" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="269" y="430" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.2</text>
+<line x1="351.5" y1="404" x2="351.5" y2="410" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="351.5" y="430" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.3</text>
+<line x1="434" y1="404" x2="434" y2="410" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="434" y="430" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.4</text>
+<line x1="516.5" y1="404" x2="516.5" y2="410" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="516.5" y="430" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.5</text>
+<line x1="599" y1="404" x2="599" y2="410" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="599" y="430" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.6</text>
+<line x1="744" y1="404" x2="744" y2="410" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="744" y="430" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.80</text>
+<line x1="820.15" y1="404" x2="820.15" y2="410" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="820.15" y="430" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.82</text>
+<line x1="896.31" y1="404" x2="896.31" y2="410" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="896.31" y="430" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.84</text>
+<line x1="972.46" y1="404" x2="972.46" y2="410" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="972.46" y="430" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.86</text>
+<line x1="1048.62" y1="404" x2="1048.62" y2="410" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="1048.62" y="430" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.88</text>
+<line x1="1124.77" y1="404" x2="1124.77" y2="410" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="1124.77" y="430" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.90</text>
+<line x1="1200.92" y1="404" x2="1200.92" y2="410" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="1200.92" y="430" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.92</text>
+<line x1="104" y1="673" x2="104" y2="679" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="104" y="699" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.0</text>
+<line x1="186.5" y1="673" x2="186.5" y2="679" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="186.5" y="699" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.1</text>
+<line x1="269" y1="673" x2="269" y2="679" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="269" y="699" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.2</text>
+<line x1="351.5" y1="673" x2="351.5" y2="679" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="351.5" y="699" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.3</text>
+<line x1="434" y1="673" x2="434" y2="679" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="434" y="699" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.4</text>
+<line x1="516.5" y1="673" x2="516.5" y2="679" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="516.5" y="699" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.5</text>
+<line x1="599" y1="673" x2="599" y2="679" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="599" y="699" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.6</text>
+<line x1="744" y1="673" x2="744" y2="679" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="744" y="699" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.80</text>
+<line x1="820.15" y1="673" x2="820.15" y2="679" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="820.15" y="699" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.82</text>
+<line x1="896.31" y1="673" x2="896.31" y2="679" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="896.31" y="699" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.84</text>
+<line x1="972.46" y1="673" x2="972.46" y2="679" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="972.46" y="699" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.86</text>
+<line x1="1048.62" y1="673" x2="1048.62" y2="679" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="1048.62" y="699" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.88</text>
+<line x1="1124.77" y1="673" x2="1124.77" y2="679" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="1124.77" y="699" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.90</text>
+<line x1="1200.92" y1="673" x2="1200.92" y2="679" stroke="#456176" stroke-width="1" stroke-dasharray="none"/>
+<text x="1200.92" y="699" font-size="15" fill="#456176" font-weight="400" text-anchor="middle">16.92</text>
+<line x1="57" y1="721" x2="618" y2="721" stroke="#d9e3eb" stroke-width="1" stroke-dasharray="none"/>
+<line x1="697" y1="721" x2="1258" y2="721" stroke="#d9e3eb" stroke-width="1" stroke-dasharray="none"/>
+<text x="57" y="761" font-size="18" fill="#153348" font-weight="600" text-anchor="start">右膝趋向伸直，后脚载荷重新超过卸载上限。</text>
+<text x="697" y="761" font-size="18" fill="#153348" font-weight="600" text-anchor="start">法向力与落点精度没有同时达标，接重未启动。</text>
+<text x="38" y="827" font-size="16" fill="#456176" font-weight="400" text-anchor="start">横轴为仿真秒数，从 0.8 s 启动基准算起。两侧截取不同时间段，载荷用体重百分比表示，分配份额单独标注。</text>
+<text x="38" y="858" font-size="16" fill="#456176" font-weight="400" text-anchor="start">左下曲线取 Stage0 滤波载荷，蓝点取命令分配。右侧柱形由 20 ms 滤波公式反推。滑移标志不能直接量出鞋底滑动距离。</text>
+</g>
+</svg>

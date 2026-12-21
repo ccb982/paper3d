@@ -51,8 +51,8 @@ export interface EventMap {
     damage: number;
     destroyed: boolean;
   };
-  // ★ 无人机召唤事件（WorldMode 订阅；使用「可露希尔的无人机」道具触发）
-  'drone_summon': { x?: number; z?: number };
+  // ★ 无人机召唤事件**已移除**（2026-07-21 用户定：无人机是**手动装备的友军**，
+  //   放进 12 个出击槽之一，出战时由 WorldMode.syncSlotAllies 自动生成）
   // ★ 祖宗召唤事件（WorldMode 订阅；使用「祖宗」局内道具触发 → 身前放置站桩友军）
   'sentinel_summon': { x?: number; z?: number };
   // ★ 城墙/墙部署事件（WorldMode 订阅；「城墙」「墙」→ 沿准星发射投送弹，落点生成）

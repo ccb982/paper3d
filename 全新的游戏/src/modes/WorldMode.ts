@@ -93,6 +93,7 @@ import { RasterMap, chunkKeyOf } from '../services/map/RasterMap';
 import { CHUNK_SIZE } from '../services/map/ChunkGenerator';
 import { ChunkManager, digPerf, type ImpactReport, type DecorPropInstance } from '../services/map/ChunkManager';
 import { terrainPatch } from '../services/map/TerrainPatch';
+import { seedHas325 } from '../services/map/TerrainPresets';
 import { collectibleDropOf, collectibleCapOf } from '../services/map/decor/CollectibleProps';
 import { resolveTileLook } from '../services/map/TileMaterials';
 import { LOD_MAX_DIST, VIS_BODY_H, buildVisibility, type Visibility } from '../services/visibility';
@@ -531,8 +532,6 @@ export class WorldMode implements IGameMode {
   private playerPipeline!: PlayerPipeline;
   /** ★ 遗物属性脏标记（死亡/击杀等事件可能改变遗物结算；每帧最多重算一次） */
   private statsDirty = false;
-  /** ★ 无人机召唤事件订阅（enter 注册 / exit 移除） */
-  private droneSummonUnsub?: () => void;
   /** ★ 祖宗召唤事件订阅（enter 注册 / exit 移除） */
   private sentinelSummonUnsub?: () => void;
   /** ★ 掩体部署订阅（遗物/道具） */
@@ -1421,10 +1420,8 @@ export class WorldMode implements IGameMode {
     this.enemyHitUnsub = eventBus.on('enemy_hit', (payload) => {
       this.swarm.noteHit(payload.squadId, simNow());   // ★ 模拟时钟（与判官同源）
     });
-    // ★ 无人机召唤：使用「可露希尔的无人机」道具 → 近玩家位置放出（不入槽位）
-    this.droneSummonUnsub = eventBus.on('drone_summon', () => {
-      this.spawnDroneNearPlayer();
-    });
+    // ★ 无人机召唤订阅**已移除**（2026-07-21 用户定）：无人机是**手动装备的友军**，
+    //   放进 12 个出击槽之一 → 出战由 syncSlotAllies 按槽位自动生成（槽位空了会回收）。
     // ★ 舰船受击（damageShip 统一发）：明显 UI 报警 + 舰船头顶飘伤害数字
     this.shipDamagedUnsub = eventBus.on('ship_damaged', (payload) => {
       this.worldUIManager?.triggerShipAlert(payload.damage, payload.destroyed);
@@ -2306,8 +2303,7 @@ export class WorldMode implements IGameMode {
     this.enemyRemovedUnsub = undefined;
     this.coverLazy = null;
     // ---- 取消无人机召唤事件订阅 + 销毁无人机 ----
-    this.droneSummonUnsub?.();
-    this.droneSummonUnsub = undefined;
+    // ★ 2026-07-21：无人机召唤事件已移除（无人机改为**手动装备的友军**，走 12 格出击槽）
     // ---- 引擎装配（P2） ----
     this.engineWire?.dispose();
     this.engineWire = null;
@@ -3737,6 +3733,11 @@ export class WorldMode implements IGameMode {
     this.dockSimS = this.simT;
     this.contactSimS = -1;
     this.assaultSimS = -1;
+    // ★★ 「325 地图」彩蛋提示（2026-07-21 用户定）：种子含连续 "325" ⇒ 每个 chunk 都是 325。
+    //   玩家进的是完全不同的世界 ⇒ 给一条横幅，否则会以为地形出错。
+    if (seedHas325(this.raster.worldSeed)) {
+      this.worldUIManager?.showNotice('欢迎进入325领域', 10);
+    }
     // ★ Boss 战：落地后在舰船前方生成普瑞赛斯（一次性）
     if (this.bossRun && !this.bossEntity) this.spawner.spawnBoss(sp.x, sp.z);
     this.ship.position.x = sp.x;

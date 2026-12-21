@@ -10,11 +10,14 @@ const g = globalThis as typeof globalThis & {
   __PROBE_ARGS?: string[];
   __SQC_WEB_SEED?: number;
   __SQC_SLS_STATE?: SingleLegState;
+  __SQC_WALK_RESULT?: { status: string; steps: number };
+  __PRED_OFF_RT?: boolean;
 };
 const [startArg = 'l', stepsArg = '6', modeArg = 'early', entryArg = '0.8', seedArg = '3009', limitArg = '80'] = g.__PROBE_ARGS ?? [];
 const startSide: Side = startArg === 'r' ? 'r' : 'l';
 const steps = Math.max(1, Number(stepsArg));
-const clickMode = modeArg === 'hold' ? 'hold' : 'early';
+const phaseClick = ['lift', 'single', 'land', 'settle', 'prepare', 'shift'].includes(modeArg) ? modeArg : null;
+const clickMode = modeArg === 'cycle' ? 'cycle' : modeArg === 'hold' ? 'hold' : phaseClick ? 'phase' : 'early';
 const entry = Number(entryArg);
 const seed = Number(seedArg);
 const limit = Number(limitArg);
@@ -48,17 +51,21 @@ const phaseLog: Array<Record<string, unknown>> = [];
 const trace: Array<Record<string, unknown>> = [];
 let lastPhase = '', lastMode = '', minComY = Infinity;
 let maxCopJump = 0, prevCop: { x: number; z: number } | undefined;
+let lifted = false, observedSingle = false, orderOK = true, maxLandingDrift = 0;
+let descent: { x: number; z: number } | undefined;
 while (w.clock - entry < limit) {
   const before = g.__SQC_SLS_STATE;
   if (!startedAt && w.clock >= entry) {
     startedAt = w.clock;
-    const status = ctl.requestSingleLegStep(sequence[0]);
+    const status = clickMode === 'cycle' ? (ctl.startWalk(startSide, true) ? 'started' : 'rejected')
+      : ctl.requestSingleLegStep(sequence[0]!);
     if (status === 'started' || status === 'queued') clicks = 1;
-    requests.push({ t: w.clock, side: sequence[0], status, phase: before?.phase ?? '-' });
-  } else if (startedAt && clicks < steps && ctl.singleLegActive && before) {
-    const side = sequence[clicks];
+    requests.push({ t: w.clock, side: startSide, status, phase: before?.phase ?? '-' });
+  } else if (clickMode !== 'cycle' && startedAt && clicks < steps && ctl.singleLegActive && before) {
+    const side = sequence[clicks]!;
     const canClick = clickMode === 'early'
-      || (before.phase === 'hold' && before.completedSteps === clicks && before.phaseT >= 0.25);
+      || (clickMode === 'hold' && before.phase === 'hold' && before.completedSteps === clicks && before.phaseT >= 0.25)
+      || (clickMode === 'phase' && before.phase === phaseClick && before.completedSteps === clicks - 1);
     if (canClick) {
       const status = ctl.requestSingleLegStep(side);
       if (status === 'started' || status === 'queued') {
@@ -102,18 +109,39 @@ while (w.clock - entry < limit) {
       landErr: st.landingError, tgt: st.target ? [st.target.x, st.target.y, st.target.z].map((v: number) => +v.toFixed(3)) : null,
     });
   }
+  const expected = sequence[completedSeen];
+  if (expected && st.swingSide === other(expected)) {
+    const moving = part('foot_' + st.swingSide).translation();
+    const sensor = w.perception.feet[st.swingSide === 'l' ? 0 : 1]!;
+    if (st.phase === 'lift' && !sensor.contact && moving.y > (st.target?.y ?? Infinity) + 0.01) lifted = true;
+    if (st.phase === 'single' && st.legal && !sensor.contact) observedSingle = true;
+    if (st.phase === 'land') {
+      descent ??= { x: moving.x, z: moving.z };
+      maxLandingDrift = Math.max(maxLandingDrift, Math.hypot(moving.x - descent.x, moving.z - descent.z));
+    }
+  }
   if (st.completedSteps !== undefined && st.completedSteps > completedSeen) {
+    orderOK &&= !!expected && st.completedSteps === completedSeen + 1 && st.phase === 'hold'
+      && st.stepMode === (completedSeen === 0 ? 'first' : 'repeat') && st.stanceSide === expected
+      && st.frontFootSide === other(expected) && st.swingSide === st.frontFootSide
+      && lifted && observedSingle && !!descent && st.swingContact && st.support === 'both'
+      && st.stanceLoad >= 0.25 && st.swingLoad >= 0.25 && st.result === 'held-step';
     completedSeen = st.completedSteps;
+    if (clickMode === 'cycle' && completedSeen === steps) ctl.stopWalk();
     const front = st.frontFootSide ?? 'r';
     const rear = other(front);
     const f = part('foot_' + front).translation(), r = part('foot_' + rear).translation();
     stepsDone.push({
       index: completedSeen, t: +(w.clock - entry).toFixed(2), kind: st.stepMode,
-      support: st.stanceSide, front, rear, lead: +(f.x - r.x).toFixed(4), width: +Math.abs(f.z - r.z).toFixed(4),
+      support: st.stanceSide, front, rear, lead: +(f.x - r.x).toFixed(4),
+      width: +((f.z - r.z) * (front === 'l' ? 1 : -1)).toFixed(4), lifted, observedSingle,
       centerZ: +((f.z + r.z) * 0.5).toFixed(4), swingLoad: st.swingLoad, stanceLoad: st.stanceLoad,
       stepWidthTarget: st.stepWidth,
     });
+    lifted = observedSingle = false;
+    descent = undefined;
   }
+  if (st.phase === 'done' || (st.phase === 'hold' && st.result !== 'held-step')) break;
   if (startedAt && completedSeen >= steps && st.phase === 'hold' && st.completedSteps === steps) {
     if (holdStart === null) {
       holdStart = w.clock; holdCom = [ctl.sensors.com[0]!, ctl.sensors.com[2]!];
@@ -131,11 +159,17 @@ while (w.clock - entry < limit) {
 const st = g.__SQC_SLS_STATE;
 const allLeadsPositive = stepsDone.length >= steps && stepsDone.every(s => Number(s.lead) > 0.06);
 const widths = stepsDone.map(s => Number(s.width));
-const widthStable = widths.length >= 2 && Math.max(...widths) - Math.min(...widths) <= 0.08;
-const finished = completedSeen >= steps && st?.phase === 'hold' && (holdStart !== null ? w.clock - holdStart >= 1.9 : false);
-const success = !fell && finished && allLeadsPositive && widthStable && holdDrift <= 0.05 && maxHoldGap <= 0.10;
+const widthStable = widths.length === steps && Math.max(...widths) - Math.min(...widths) <= 0.08
+  && stepsDone.every(s => Number(s.width) > 0.12 && Math.abs(Number(s.width) - Number(s.stepWidthTarget)) <= 0.02
+    && s.stepWidthTarget === stepsDone[0]!.stepWidthTarget);
+const stopped = clickMode !== 'cycle' || (!ctl.walkActive && g.__SQC_WALK_RESULT?.status === 'completed'
+  && g.__SQC_WALK_RESULT.steps === steps && clicks === 1);
+const finished = completedSeen === steps && st?.phase === 'hold' && (holdStart !== null ? w.clock - holdStart >= 1.9 : false);
+const success = !fell && finished && stopped && orderOK && allLeadsPositive && widthStable
+  && maxLandingDrift <= 0.02 && holdDrift <= 0.05 && maxHoldGap <= 0.10;
 report(JSON.stringify({
-  startSide, steps, clickMode, seed, entry, success, fell, finished, clicks,
+  startSide, steps, clickMode, clickPhase: phaseClick, seed, entry, success, fell, finished, clicks,
+  orderOK, stopped, widthStable, maxLandingDrift,
   completedSteps: completedSeen, phase: st?.phase ?? null, result: st?.result ?? null,
   holdDrift: +holdDrift.toFixed(4), maxHoldGap: +maxHoldGap.toFixed(3), maxCopJump: +maxCopJump.toFixed(4),
   minComY: +minComY.toFixed(3),

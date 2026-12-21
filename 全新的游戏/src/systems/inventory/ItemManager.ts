@@ -230,13 +230,14 @@ export class ItemManager {
     return this.archetypes.get(itemId)?.deployable === true;
   }
 
-  /** ★ 物品是否"可放置到世界"（祖宗符 / 城墙 / 墙 / 可部署无人机）。
-   *  开局遗物发放时这类物品优先塞进玩家背包（用户定 2026-12-01）。 */
+  /** ★ 物品是否"可放置到世界"（祖宗符 / 城墙 / 墙 / 可部署友军）。
+   *  开局遗物发放时这类物品优先塞进玩家背包（用户定 2026-12-01）。
+   *  ★ 2026-07-21：无人机不再有 summon_drone 效果（改为手动装备的友军），靠 deployable 判定即可。 */
   isPlaceable(itemId: string): boolean {
     const a = this.archetypes.get(itemId);
     if (!a) return false;
     if (a.deployable) return true;
-    return a.hasEffect('summon_cover') || a.hasEffect('summon_sentinel') || a.hasEffect('summon_drone');
+    return a.hasEffect('summon_cover') || a.hasEffect('summon_sentinel');
   }
 
   /** ★ 入库层偏好（用户定 2026-12-01）：不可使用/不可放置的物资（材料等）
@@ -277,8 +278,14 @@ export class ItemManager {
    *  ★ 弹药**不在内**（2026-09-15 用户定调）：弹药由武器发射消耗（如祖宗），
    *    点背包图标不该把它"用掉"；点弹药 → 打开详情（转移/丢弃）。 */
   canUse(itemId: string): boolean {
-    const t = this.archetypes.get(itemId)?.type;
-    return t === 'consumable' || t === 'equip';
+    const a = this.archetypes.get(itemId);
+    if (!a) return false;
+    // ★ 2026-07-21（用户定）：可部署友军（可露希尔的无人机）是**手动装备的友军**，
+    //   放进 12 个出击槽之一 ⇒ **不是"可用道具"**。
+    //   若按 type 放行：它没有 effects ⇒ use() 会"成功"但什么都不发生，物品却被白扣。
+    //   正确路径 = 背包左键点图标 → equipToFirstFreeSlot（deployable 准入）。
+    if (a.deployable) return false;
+    return a.type === 'consumable' || a.type === 'equip';
   }
 
   /** 物品所属装备位（weapon/armor/headgear；非装备类返回 null；仅信息展示/贴片锚点用） */

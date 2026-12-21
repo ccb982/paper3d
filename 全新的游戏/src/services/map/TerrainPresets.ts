@@ -131,8 +131,27 @@ const presetCache = new Map<number, TerrainPreset>();
 const P325_REGION_SIZE = 4;
 const P325_CHANCE = 0.32;
 
+/**
+ * ★★ 种子彩蛋（2026-07-21 用户定）：**种子里含任意连续的 "325"** ⇒
+ *   进入「325 地图」——**每一个 chunk 都是 325**（全平地面 + 高台刻数字 325）。
+ *   判定口径：种子的十进制表示里**任意位置**出现连续子串 "325"（如 325000 / 1325400 / 5325）。
+ *   ★ 纯函数 ⇒ 同种子永远同结果（存档兼容：老存档的 seed 不含 325 ⇒ 地形不变）。
+ */
+const seedHas325Cache = new Map<number, boolean>();
+export function seedHas325(seed: number): boolean {
+  let v = seedHas325Cache.get(seed);
+  if (v === undefined) {
+    v = String(seed).includes('325');
+    if (seedHas325Cache.size > 256) seedHas325Cache.clear();
+    seedHas325Cache.set(seed, v);
+  }
+  return v;
+}
+
 /** 该 chunk 是否是「325」（独立于区域预设抽样） */
 function is325Chunk(seed: number, cx: number, cz: number): boolean {
+  // ★ 种子含 "325" ⇒ 全图都是 325（用户定：每个 chunk 全是 325）
+  if (seedHas325(seed)) return true;
   const rx = Math.floor(cx / P325_REGION_SIZE);
   const rz = Math.floor(cz / P325_REGION_SIZE);
   if (hash2(rx, rz, seed + 9606) >= P325_CHANCE) return false;

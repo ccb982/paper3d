@@ -106,13 +106,10 @@ effectRegistry.set('equip', (_params, ctx) => {
   return { success: true, message: `已装备到装备栏 ${idx + 1}` };
 });
 
-effectRegistry.set('summon_drone', (_params, ctx) => {
-  // ★ 召唤必须发生在战场上：基地里没有世界侧监听，成功返回会让物品被"用掉"却什么都没发生。
-  if (!ctx.user) return { success: false, message: '需在作战中使用' };
-  // ★ 召唤「可露希尔的无人机」：广播事件，由 WorldMode 近玩家位置生成无人机
-  eventBus.emit('drone_summon', {});
-  return { success: true, message: '已放出可露希尔的无人机' };
-});
+// ★★ 「可露希尔的无人机」**不再走"使用放出"**（2026-07-21 用户定）：
+//   它是**需要手动装备的友军** —— 放进那 12 个出击槽之一（背包左键点图标 = 装备），
+//   出战时由 WorldMode.syncSlotAllies 按出击槽自动生成实体（槽位空了会回收）。
+//   ⇒ summon_drone 效果与 drone_summon 事件一并移除（避免"用一下就消耗掉"）。
 
 effectRegistry.set('summon_sentinel', (_params, ctx) => {
   // ★ 同上：放置类效果只在战场生效（避免基地误点把祖宗消耗掉）

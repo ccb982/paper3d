@@ -511,8 +511,9 @@ async function boot(): Promise<void> {
   async function act(name: string, btn: HTMLButtonElement): Promise<void> {
     if (name !== 'squatdown') squatRt = null;
     if (name !== 'court' && name !== 'writerdbg') court = null;
-    if (name !== 'slsR' && name !== 'slsL' && control.singleLegActive) control.cancelSingleLeg();
-    if (name !== 'walk' && name !== 'walkcycle' && control.walkActive) control.stopWalk();
+    const stepping = ['slsR', 'slsL', 'walk', 'walkcycle', 'walkcycleL', 'walkstop'].includes(name);
+    if (!stepping && control.singleLegActive) control.cancelSingleLeg();
+    if (!stepping && control.walkActive) control.cancelWalk();
     switch (name) {
       case 'bow':
         control.actions.playPart('鞠躬');   // ★ 新动作层（用户：旧关键帧遗留→重写）
@@ -531,11 +532,14 @@ async function boot(): Promise<void> {
         setActive(ok ? btn : null);
         break;
       }
+      case 'walkcycleL':
       case 'walkcycle': {
-        control.actions.abort();
-        control.actions.idleEnabled = false;
-        const ok = control.startWalk('r', true);
-        setActive(ok ? btn : null);
+        if (control.startWalk(name === 'walkcycleL' ? 'l' : 'r', true)) setActive(btn);
+        break;
+      }
+      case 'walkstop': {
+        control.stopWalk();
+        setActive(null);
         break;
       }
       case 'slsR':
@@ -1182,7 +1186,10 @@ ${jointDump().join('\n')}`;
         };
         const posture = sls.phase === 'single' ? (sls.legal ? ' · 姿态合格' : ' · 姿态越界') : '';
         const recovery = sls.emergencyLand ? ' · 应急落脚' : '';
-        return `单腿站立 · ${phases[String(sls.phase)] ?? '-'}${posture}${recovery} · 脚位偏差 ${(1000 * n('horizontalError')).toFixed(1)} mm · 脚掌倾角 ${(n('swingTilt') * 180 / Math.PI).toFixed(1)}° · 髋位移 ${(1000 * n('hipDrift')).toFixed(1)} mm · 落脚承重 ${(100 * n('swingLoad')).toFixed(0)}%\n`;
+        const next = sls.pendingSupport ?? sls.frontFootSide;
+        const nextText = next && (sls.pendingSupport || sls.phase === 'hold')
+          ? ` · ${sls.pendingSupport ? '已预约' : '下一步'}${next === 'l' ? '左' : '右'}支撑` : '';
+        return `交替支撑 · 已完成 ${n('completedSteps')} 步 · ${phases[String(sls.phase)] ?? '-'}${posture}${recovery}${nextText} · 脚位偏差 ${(1000 * n('horizontalError')).toFixed(1)} mm · 脚掌倾角 ${(n('swingTilt') * 180 / Math.PI).toFixed(1)}° · 髋位移 ${(1000 * n('hipDrift')).toFixed(1)} mm · 落脚承重 ${(100 * n('swingLoad')).toFixed(0)}%\n`;
       })() +
       (() => {
         if (!control.walkActive) return '';
@@ -1199,16 +1206,11 @@ ${jointDump().join('\n')}`;
           return `(${Number(o.x).toFixed(2)},${Number(o.y).toFixed(2)},${Number(o.z).toFixed(2)})`;
         };
         const ws = (globalThis as unknown as { __SQC_WALK_STATE?: Record<string, unknown> }).__SQC_WALK_STATE;
-        const pred = f.prediction as Record<string, unknown> | null | undefined;
-        const fmtSpace = (v: unknown): string => {
-          const o = v as Record<string, unknown> | null;
-          if (!o) return '-';
-          return `(${Number(o.step).toFixed(2)},${Number(o.width).toFixed(2)})`;
-        };
-        const predTxt = pred
-          ? ` 预测=(${Number(pred.x).toFixed(2)},${Number(pred.z).toFixed(2)})${pred.clamped ? '!夹紧' : ''}${pred.inRange ? '' : '!越界'} T=${Number(pred.horizon).toFixed(2)}`
-          : '';
-        return `行走: 步=${String(ws?.stepCount ?? 0)} 相位=${String(f.phase ?? '-')} 支撑=${String(f.stance ?? '-')} 落地=${String(f.landStatus ?? '-')} 左=${fmtFoot(f.l)} 右=${fmtFoot(f.r)} 目标=${fmtPt(f.target)} 实际=${fmtPt(f.actual)} 误差=${fmtPt(f.err)} 间隔=${fmtSpace(f.spacing)}${predTxt}
+        const space = f.spacing as { width: number };
+        const side = (s: unknown) => s === 'l' ? '左' : s === 'r' ? '右' : '双脚';
+        const label = ws?.stopping ? '等待落稳' : ws?.cycle ? '持续行走' : '迈一步';
+        return `${label} · 已完成 ${String(ws?.stepCount ?? 0)} 步 · ${ws?.stepMode === 'repeat' ? '后续步' : '首步'} · ${String(f.phase)} · ${side(f.stance)}支撑 · 步宽 ${Math.round(space.width * 1000)} mm / 目标 ${Math.round(Number(ws?.stepWidth ?? 0) * 1000)} mm
+左 ${fmtFoot(f.l)} 右 ${fmtFoot(f.r)} 目标 ${fmtPt(f.target)} 实际 ${fmtPt(f.actual)} 误差 ${fmtPt(f.err)}
 `;
       })() +
       `动作: ${actName}   伺服: ${baseState()}${court ? ' · 法庭' : ''}   起立路径: ${

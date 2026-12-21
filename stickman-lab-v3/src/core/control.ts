@@ -151,7 +151,7 @@ export class ControlModule {
     this.prediction = new PredictionLayer();
     this.standCommand = new StandServoCommand(world.body.dofs.length);
     this.singleLegCommand = new SingleLegReducedCommand(world.body.dofs.length);
-    this.walkCommand = new WalkServoCommand(world.body.dofs.length);
+    this.walkCommand = new WalkServoCommand(this.singleLegCommand);
     this.bounce = new BounceServo(world.body.dofs.length);
     this.lowerCommand = this.standCommand;
     this.squatDownCommand = new SquatDownCommand(world.body.dofs.length);
@@ -208,16 +208,14 @@ export class ControlModule {
   }
 
   requestSingleLegStep(stanceSide: 'l' | 'r' = 'r'): 'started' | 'queued' | 'duplicate' | 'rejected' {
-    if (baseState() !== 'stand') return 'rejected';
+    if (baseState() !== 'stand' || this.walkOn) return 'rejected';
     if (this.singleLegOn && this.lowerCommand === this.singleLegCommand) {
       // 换侧先进入已有命令层的预约入口，不重置世界、上身参考或上一脚状态。
       return this.singleLegCommand.requestStep(stanceSide);
     }
-    if (this.walkOn) this.stopWalk();
     this.actions.abort();
     this.actions.idleEnabled = false;
     resetStandRighting(this.world);
-    this.singleLegCommand.reset();
     this.singleLegCommand.start(stanceSide);
     this.singleLegOn = true;
     this.lowerCommand = this.singleLegCommand;
@@ -250,23 +248,26 @@ export class ControlModule {
   }
 
   startWalk(stanceSide: 'l' | 'r' = 'r', cycle = false): boolean {
-    if (baseState() !== 'stand') return false;
-    if (this.singleLegOn) this.cancelSingleLeg();
+    if (baseState() !== 'stand' || this.walkOn) return false;
+    if (!this.walkCommand.start(stanceSide, cycle, this.singleLegOn)) return false;
     this.actions.abort();
     this.actions.idleEnabled = false;
-    resetStandRighting(this.world);
-    this.walkCommand.reset();
-    this.walkCommand.setCycleMode(cycle);
-    this.walkCommand.setWalking(true, stanceSide);
+    if (!this.singleLegOn) resetStandRighting(this.world);
+    this.singleLegOn = false;
     this.walkOn = true;
     this.lowerCommand = this.walkCommand;
     return true;
   }
 
   stopWalk(): void {
+    if (this.walkOn) this.walkCommand.requestStop();
+  }
+
+  /** 仅供重置或其他动作强制接管。正常停步由当前摆动脚完成接重。 */
+  cancelWalk(): void {
     if (!this.walkOn && this.lowerCommand !== this.walkCommand) return;
     this.walkOn = false;
-    this.walkCommand.stop();
+    this.singleLegCommand.reset();
     this.walkCommand.reset();
     if (this.lowerCommand === this.walkCommand) this.lowerCommand = this.standCommand;
     this.standCommand.reset();
@@ -529,7 +530,7 @@ export class ControlModule {
         }
         if (walkOwned) {
           this.walkOn = false;
-          this.walkCommand.stop();
+          this.singleLegCommand.stop();
           if (this.lowerCommand === this.walkCommand) this.lowerCommand = this.standCommand;
           this.standCommand.reset();
         }
@@ -539,6 +540,12 @@ export class ControlModule {
         this.riseBlend = 1;
       }
       else applyLowerBodyPDDirect(this.world, out);
+      if (walkOwned && !out.delegate && this.walkCommand.complete) {
+        // 继续保持实际落脚形成的双支撑，允许按钮从同一状态接着走。
+        this.walkOn = false;
+        this.singleLegOn = true;
+        this.lowerCommand = this.singleLegCommand;
+      }
       {
         const b = this.world.body;
         const pick = (arr: Float64Array | undefined, n: string): number | null => {
