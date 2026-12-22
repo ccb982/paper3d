@@ -36,6 +36,7 @@ const limit = Number(limitArg);
 const appTargetSpeed = Math.max(0, Number(process.env.PROBE_TARGET_SPEED ?? 0) || 0);
 const appStage2 = String(process.env.PROBE_STAGE2 ?? '0') === '1';
 const appPushPct = Math.max(0, Number(process.env.PROBE_PUSH_PCT ?? 0) || 0);
+const appMaxSteps = Math.max(0, Number(process.env.PROBE_MAX_STEPS ?? 0) || 0);
 if (!Number.isFinite(entry) || !Number.isFinite(limit) || !Number.isSafeInteger(seed)) throw new Error('bad args');
 g.__SQC_WEB_SEED = seed;
 g.__PRED_OFF_RT = true;
@@ -183,7 +184,7 @@ const snapBody = (tag: string): void => {
 };
 while (w.clock - entry < limit) {
   if (!started && w.clock >= entry) {
-    if (!ctl.startWalk(startSide, true, { targetSpeed: appTargetSpeed, stage2: appStage2, app: appTargetSpeed > 0 })) throw new Error('start rejected');
+    if (!ctl.startWalk(startSide, true, { targetSpeed: appTargetSpeed, stage2: appStage2, app: appTargetSpeed > 0, maxSteps: appMaxSteps })) throw new Error('start rejected');
     started = true;
     phaseEntered = w.clock;
   }
@@ -352,6 +353,9 @@ while (w.clock - entry < limit) {
       stopRequestedAt = w.clock;
     }
   }
+  if (appMaxSteps > 0 && started && !stopped && !ctl.walkActive && (g.__SQC_SLS_STATE?.completedSteps ?? 0) >= appMaxSteps) {
+    stopped = true; stoppedAt = 0; stopCom = null; stopRequestedAt = w.clock;
+  }
   if (stopped) {
     if (ctl.walkActive) {
       if (w.clock - stopRequestedAt > 5) { failReason = 'stop-not-consumed'; break; }
@@ -397,6 +401,7 @@ report(JSON.stringify({
   stepWindowLimit: STEP_WINDOW, stepEvents, lastFrame, topTransitions, transitions,
   stepBodies,
   app: { targetSpeed: appTargetSpeed, stage2: appStage2, pushPct: appPushPct },
+  finalWorld: (() => { const st0 = g.__SQC_STAGE0; const c = ctl.sensors.com; const fl = footPart('l').translation(), fr = footPart('r').translation(); return { com: [+c[0]!.toFixed(4), +c[1]!.toFixed(4), +c[2]!.toFixed(4)], feet: { l: [+fl.x.toFixed(3), +fl.y.toFixed(3), +fl.z.toFixed(3)], r: [+fr.x.toFixed(3), +fr.y.toFixed(3), +fr.z.toFixed(3)] }, contacts: st0?.feet?.map(x => x.contact) ?? null, fz: st0?.feet?.map(x => +(Number(x.fz ?? 0) / weight).toFixed(2)) ?? null }; })(),
   stage2: (globalThis as { __SQC_WALK_STAGE2?: unknown }).__SQC_WALK_STAGE2 ?? null,
   disturbance: (globalThis as { __SQC_WALK_DISTURBANCE?: unknown }).__SQC_WALK_DISTURBANCE ?? null,
   fastTrail: fastTraceOn ? fastTrail : undefined,

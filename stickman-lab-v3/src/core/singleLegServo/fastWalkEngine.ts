@@ -121,6 +121,7 @@ export class FastWalkEngine {
   private D: number;
   private S: number;
   private lastOut: LowerBodyOutput;
+  private prevAnkleQ: Float64Array | null = null;
 
   constructor(w: World, stance: SingleLegSide, private readonly targetSpeed: number, stage2 = false) {
     this.w = w;
@@ -132,6 +133,7 @@ export class FastWalkEngine {
     this.D = clamp(envNum('SQC_FAST_DS', 0.22), 0.05, this.T - 0.25);
     this.S = this.T - this.D;
     this.ff = new Float64Array(w.body.dofs.length);
+    this.prevAnkleQ = new Float64Array(w.body.dofs.length).fill(NaN);
     this.unusedGravity = new Float64Array(w.body.dofs.length);
     this.lastOut = {
       qRef: new Float64Array(w.body.dofs.length), tauGravity: this.unusedGravity, ff: new Float64Array(w.body.dofs.length),
@@ -316,7 +318,13 @@ export class FastWalkEngine {
         const di = axes[ax]!;
         const d = b.dofs[di]!;
         const r = gainRows[j * 3 + ax]!;
-        s2.qRef[di] = clamp(angles[j]![ax]!, d.min, d.max);
+        let q = clamp(angles[j]![ax]!, d.min, d.max);
+        if (j === 2 && this.prevAnkleQ && Number.isFinite(this.prevAnkleQ[di]!)) {
+          const maxStep = Math.max(0.001, envNum('SQC_FAST_ANKLE_REF_RATE', 3600) * DEG) * Math.max(0.001, this.w.dt);
+          q = clamp(q, this.prevAnkleQ[di]! - maxStep, this.prevAnkleQ[di]! + maxStep);
+        }
+        if (j === 2 && this.prevAnkleQ) this.prevAnkleQ[di] = q;
+        s2.qRef[di] = q;
         s2.kp[di] = r[0]; s2.kd[di] = r[1];
       }
     }
@@ -387,7 +395,9 @@ export class FastWalkEngine {
       const rearUnloaded = wf.fz <= envNum('SQC_FAST_DOUBLE_REAR_MAX', 0.24) * weight;
       this.unloadT += dt;
       if (this.stopRequested) {
-        if (sf.contact && wf.contact) this.enterHold();
+        // Braking continues below with both feet planted; hold only after the
+        // body has actually stopped (checked after this frame's commands).
+        this.phase = 'settle';
       } else {
         const minDouble = envNum('SQC_FAST_DOUBLE_MIN_T', 0.06);
         const tiltOk = Math.abs(pelvisAngles[0]) < envNum('SQC_FAST_DOUBLE_ROLL_MAX', 0.35)
@@ -431,11 +441,12 @@ export class FastWalkEngine {
     const leadCap = envNum('SQC_FAST_X_LEAD_CAP', 0.045);
     const lagCap = envNum('SQC_FAST_X_LAG_CAP', 0.070);
     const xDes = this.mode === 'hold'
-      ? (anchorStance.foot.x + (this.anchors[this.swing]?.foot.x ?? anchorStance.foot.x)) * 0.5
+      ? (anchorStance.foot.x + (this.anchors[this.swing]?.foot.x ?? anchorStance.foot.x)) * 0.5 - envNum('SQC_FAST_HOLD_X_BIAS', 0.02)
       : clamp(xRef, hip[0] - lagCap, hip[0] + leadCap);
-    const zDes = this.mode === 'hold' ? this.midZ : lat.z;
+    const holdMidZ = 0.5 * (anchorStance.foot.z + (this.anchors[this.swing]?.foot.z ?? anchorStance.foot.z));
+    const zDes = this.mode === 'hold' ? holdMidZ : lat.z;
     const crouch = envNum('SQC_FAST_CROUCH', 0.04) * smooth(clamp(this.t / Math.max(0.3, this.prepEnd * 0.9), 0, 1));
-    const yDes = this.prepActive ? this.pelvis0[1] - crouch : hip[1];
+    const yDes = this.prepActive ? this.pelvis0[1] - crouch : this.mode === 'hold' ? this.pelvis0[1] : hip[1];
     const pelvisDes: V3 = [xDes, yDes, zDes];
     const qDes = this.pelvisQ0;
     // One shared, continuous pelvis reference for anchored-leg IK. In double
@@ -443,7 +454,7 @@ export class FastWalkEngine {
     // eases toward the planned trajectory, so the double->single handoff never
     // jumps the stance knee target.
     {
-      const planned = this.mode === 'prep' || this.mode === 'swing';
+      const planned = this.mode === 'prep' || this.mode === 'swing' || this.mode === 'hold';
       let shiftX = 0, shiftZ = 0;
       if (this.mode === 'double' && this.stage2Enabled && this.stage2Last) {
         const r = this.stage2Last;
@@ -549,19 +560,25 @@ export class FastWalkEngine {
       aCmdX = clamp(-velGainX * comVX + kpX * (this.xHold - comX), -1.4, 1.4);
     }
     let pX = comX - (h / G) * aCmdX;
-    if (this.mode === 'hold') pX = comX + 2.2 * (0.5 * (anchorStance.foot.x + (this.anchors[this.swing]?.foot.x ?? anchorStance.foot.x)) - comX) - 0.35 * comVX;
     const kDcm = envNum('SQC_FAST_DCM_K', 1.8);
     const xi = comZ + comVZ / wp;
     const xiDes = lat.z + lat.vz / wp;
     const xiDotDes = lat.vz + lat.az / wp;
     let pZ = xi - xiDotDes / wp + (kDcm / wp) * (xi - xiDes);
     if (this.mode === 'hold') {
-      const zHold = this.midZ;
-      const xiH = comZ + comVZ / wp;
-      pZ = xiH + (kDcm / wp) * (xiH - zHold);
+      const midX = 0.5 * (anchorStance.foot.x + (this.anchors[this.swing]?.foot.x ?? anchorStance.foot.x));
+      const midHoldZ = (anchorStance.foot.z + (this.anchors[this.swing]?.foot.z ?? anchorStance.foot.z)) * 0.5;
+      const kH = envNum('SQC_FAST_HOLD_KP', 6.0), dH = envNum('SQC_FAST_HOLD_KD', 8.0);
+      pX = comX + (h / G) * clamp(kH * (comX - midX) + dH * comVX, -1.6, 1.6);
+      pZ = comZ + (h / G) * clamp(kH * (comZ - midHoldZ) + dH * comVZ, -1.6, 1.6);
+    }
+    if (this.stopRequested && (this.mode === 'double' || this.mode === 'transfer')) {
+      const stopBrake = envNum('SQC_FAST_STOP_BRAKE_K', 2.4);
+      pX = comX + (h / G) * clamp(stopBrake * comVX, -1.4, 1.4);
+      pZ = comZ + (h / G) * clamp(stopBrake * comVZ, -1.4, 1.4);
     }
     const basePX = pX, basePZ = pZ;
-    const stage2 = this.stage2Enabled && this.mode === 'double'
+    const stage2 = this.stage2Enabled && this.mode === 'double' && !this.stopRequested
       ? computeWalkStage2({
           w, st, phase: `double.${this.doublePhase ?? 'correct'}`,
           stanceSide: frameStance, swingSide: frameSwing, stance: sf, swing: wf,
@@ -612,7 +629,10 @@ export class FastWalkEngine {
         const vv = vx * vx + vz * vz;
         if (vv > 1e-10) share2 = clamp(((tx - a.x) * vx + (tz - a.z) * vz) / vv, 0, 1);
         if (this.mode === 'transfer') share2 = clamp(envNum('SQC_FAST_TRANSFER_SHARE', 0.72), 0.05, 0.95);
-        else if (this.mode === 'double') share2 = clamp(envNum('SQC_FAST_DOUBLE_REAR_SHARE', 0.12), 0.02, 0.45);
+        else if (this.mode === 'double') share2 = this.stopRequested
+          ? clamp(envNum('SQC_FAST_STOP_SHARE', 0.50), 0.25, 0.75)
+          : clamp(envNum('SQC_FAST_DOUBLE_REAR_SHARE', 0.12), 0.02, 0.45);
+        else if (this.mode === 'hold') { const m = envNum('SQC_FAST_HOLD_MIN_SHARE', 0.15); share2 = clamp(share2, m, 1 - m); }
         else if (this.mode === 'prep') {
           const minShare = envNum('SQC_FAST_PREP_MIN_SHARE', 0.22);
           share2 = clamp(share2, minShare, 1 - minShare);
@@ -698,7 +718,9 @@ export class FastWalkEngine {
     }
     this.setLeg(s2, stanceLegJoints, stanceSolution.angles, 'stance');
     if (this.mode !== 'prep' && this.mode !== 'hold') {
-      const ag = this.mode === 'double' ? envNum('SQC_FAST_DOUBLE_ANKLE_GAIN', 2.0) : 1.0;
+      const sideGain = frameStance === 'l' ? envNum('SQC_FAST_SINGLE_ANKLE_L', envNum('SQC_FAST_SINGLE_ANKLE_GAIN', 1.0))
+        : envNum('SQC_FAST_SINGLE_ANKLE_R', envNum('SQC_FAST_SINGLE_ANKLE_GAIN', 1.0));
+      const ag = this.mode === 'double' ? envNum('SQC_FAST_DOUBLE_ANKLE_GAIN', 1.0) : sideGain;
       const damp = envNum('SQC_FAST_STANCE_ANKLE_DAMP', 1.0);
       if (ag !== 1 || damp !== 1) {
         for (const ax of stanceLegJoints[2]) {
@@ -710,7 +732,9 @@ export class FastWalkEngine {
     if (swingSolution) {
       this.setLeg(s2, swingLegJoints, swingSolution.angles, 'swing');
     } else if (this.mode === 'transfer' || this.mode === 'double' || this.mode === 'hold') {
-      const sol = anchorSwing.path.solve(hip, pq, anchorSwing.foot.y, clamp(wf.footX - anchorSwing.foot.x, -0.03, 0.03) * 0.5, clamp(wf.footZ - anchorSwing.foot.z, -0.03, 0.03) * 0.5);
+      const sol = this.mode === 'hold'
+        ? anchorSwing.path.solve(this.ikPos, this.ikQ, anchorSwing.foot.y)
+        : anchorSwing.path.solve(hip, pq, anchorSwing.foot.y, clamp(wf.footX - anchorSwing.foot.x, -0.03, 0.03) * 0.5, clamp(wf.footZ - anchorSwing.foot.z, -0.03, 0.03) * 0.5);
       const heldAngles = this.mode === 'double' && stage2
         ? (() => {
             const g2 = envNum('SQC_FAST_STAGE2_POSTURE_GAIN', 0.2);
@@ -810,7 +834,6 @@ export class FastWalkEngine {
       this.latPhaseRefT = this.t;
       this.latPhase0 = -sideSign(candidate) * Math.PI * 0.5;
       this.setPhase('settle');
-      if (this.stopRequested) this.enterHold();
     } else if (cancelTransfer) {
       this.transferGoodT = 0;
       this.transferLostT = 0;
@@ -825,6 +848,12 @@ export class FastWalkEngine {
       this.transferGoodT = 0;
       this.transferLostT = 0;
       this.setPhase('settle');
+    }
+    if (this.stopRequested && this.mode === 'double' && sf.contact && wf.contact
+      && Math.hypot(st.comVX, st.comVZ) <= envNum('SQC_FAST_STOP_SPEED', 0.40)
+      && Math.abs(st.comVY) <= 0.12
+      && Math.abs(pelvisAngles[0]) < 0.22 && Math.abs(pelvisAngles[2]) < 0.22) {
+      this.enterHold();
     }
     return { out, state };
   }

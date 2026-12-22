@@ -2,6 +2,7 @@ import type { LowerBodyCommand, LowerBodyContext, LowerBodyOutput } from '../com
 import type { SingleLegReducedCommand, SingleLegState } from '../singleLegServo/singleLegReducedCommand';
 import type { SingleLegSide } from '../singleLegServo/singleLegPosture';
 import type { Stage0FootState } from '../servo/pipelineTypes';
+import { WalkStandHandoff } from './walkStandHandoff';
 
 export interface WalkState extends SingleLegState {
   stepCount: number;
@@ -36,6 +37,7 @@ export class WalkServoCommand implements LowerBodyCommand {
   private targetSpeed = 0;
   private stage2 = false;
   private app = false;
+  private readonly handoff = new WalkStandHandoff();
 
   constructor(private readonly steps: StepEngine) {}
 
@@ -43,6 +45,7 @@ export class WalkServoCommand implements LowerBodyCommand {
 
   reset(): void {
     this.cycle = this.stopping = this.finished = false;
+    this.handoff.reset();
     this.initialCount = 0;
     delete debug.__SQC_WALK_STATE;
     delete debug.__SQC_WALK_RESULT;
@@ -50,7 +53,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     delete debug.__SQC_WALK_DBG;
   }
 
-  start(side: SingleLegSide, cycle: boolean, resume: boolean, opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean }): boolean {
+  start(side: SingleLegSide, cycle: boolean, resume: boolean, opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number }): boolean {
     const previous = resume ? this.steps.state() : null;
     if (resume) {
       if (!previous?.active || previous.phase === 'return' || previous.emergencyLand
@@ -69,12 +72,14 @@ export class WalkServoCommand implements LowerBodyCommand {
     this.targetSpeed = Math.max(0, Number(opts?.targetSpeed ?? 0) || 0);
     this.stage2 = !!opts?.stage2;
     this.app = !!opts?.app;
+    this.handoff.beginWalk({ maxSteps: Number(opts?.maxSteps ?? 0) });
     this.steps.setWalkOptions?.({ targetSpeed: this.targetSpeed, stage2: this.stage2, app: this.app });
     return true;
   }
 
   requestStop(): void {
     this.stopping = true;
+    this.handoff.requestStop(Math.max(0, (this.steps.state()?.completedSteps ?? 0) - this.initialCount));
     this.steps.cancelPending();
   }
 
@@ -85,11 +90,18 @@ export class WalkServoCommand implements LowerBodyCommand {
     const count = (s.completedSteps ?? 0) - this.initialCount;
     const held = s.phase === 'hold';
     const failed = out.delegate || (held && s.result !== 'held-step');
+    const handoff = this.handoff.observe(count, s.phase ?? '', failed);
+    if (handoff.stopWalk && !this.stopping) {
+      this.stopping = true;
+      this.steps.cancelPending();
+    }
+    (globalThis as { __SQC_WALK_HANDOFF?: unknown }).__SQC_WALK_HANDOFF = this.handoff.state;
     let decision: string = s.phase;
     if (failed || (held && (this.stopping || (!this.cycle && count > 0)))) {
       this.finished = true;
       this.steps.cancelPending();
       decision = failed ? s.result ?? 'lost-support' : 'double-support';
+      if (failed) this.handoff.fail(); else this.handoff.finishHold();
       debug.__SQC_WALK_RESULT = { status: failed ? 'failed' : 'completed', reason: decision, steps: count };
     } else if (held && this.cycle && s.frontFootSide && !this.steps.pendingSide) {
       this.steps.requestStep(s.frontFootSide);
