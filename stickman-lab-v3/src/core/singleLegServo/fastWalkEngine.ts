@@ -162,7 +162,9 @@ export class FastWalkEngine {
     const stanceFoot = captureFoot(sf, part('foot_' + this.stance).rotation());
     const swingFoot = captureFoot(wf, part('foot_' + this.swing).rotation());
     const groundY = (stanceFoot.y + swingFoot.y) * 0.5;
-    const width = clamp(envNum('SQC_FAST_CORRIDOR_WIDTH', 0.20), 0.12, 0.20);
+    // Use one source of truth for the nominal step width so the corridor and
+    // swing-foot relative target cannot disagree or be capped below it.
+    const width = clamp(envNum('SQC_FAST_CORRIDOR_WIDTH', envNum('SQC_FAST_WIDTH', 0.25)), 0.12, 0.35);
     // Keep the initial stance foot where it already is; only the swing foot
     // narrows to the requested fixed step width. The whole walking corridor is
     // offset toward that initial stance foot, with both foot polygons overlapping.
@@ -445,8 +447,10 @@ export class FastWalkEngine {
       let shiftX = 0, shiftZ = 0;
       if (this.mode === 'double' && this.stage2Enabled && this.stage2Last) {
         const r = this.stage2Last;
-        shiftX = clamp(-0.16 * r.residualX - 0.045 * r.residualVX, -0.020, 0.030);
-        shiftZ = clamp(-0.16 * r.residualZ - 0.045 * r.residualVZ, -0.020, 0.020);
+        const kp = envNum('SQC_FAST_STAGE2_PELVIS_K', 0.16);
+        const kd = envNum('SQC_FAST_STAGE2_PELVIS_KD', 0.045);
+        shiftX = clamp(-kp * r.residualX - kd * r.residualVX, -0.020, 0.030);
+        shiftZ = clamp(-kp * r.residualZ - kd * r.residualVZ, -0.020, 0.020);
       }
       const targetPos: V3 = planned ? pelvisDes : [hip[0] + shiftX, hip[1], hip[2] + shiftZ];
       const targetQ = planned ? qDes : pq;
@@ -489,7 +493,7 @@ export class FastWalkEngine {
       const liveX = clamp(rawX, reachMin, reachMax);
       // Place the swing foot at the fixed step width from the *measured*
       // stance foot so an inward stance slip cannot let the feet converge.
-      const width = envNum('SQC_FAST_WIDTH', 0.22);
+      const width = clamp(envNum('SQC_FAST_WIDTH', 0.25), 0.12, 0.35);
       const stanceFootForWidth = st.feet[this.stance === 'l' ? 0 : 1]!.footZ;
       const relativeZ = stanceFootForWidth - sideSign(this.stance) * width;
       const corridorZ = this.lanes[this.swing];
@@ -594,42 +598,46 @@ export class FastWalkEngine {
       x: clamp(x, Math.min(r.minX, r.maxX), Math.max(r.minX, r.maxX)),
       z: clamp(z, Math.min(r.minZ, r.maxZ), Math.max(r.minZ, r.maxZ)),
     });
-    let wrenches: ContactWrench[] = [];
-    if (contacts.length === 1) {
-      const c = contacts[0]!;
-      const cop = clampPt(pX, pZ, c.rect);
-      wrenches = [{ side: c.side, foot: c.f, joints: c.joints, share: 1, cop }];
-    } else if (contacts.length === 2) {
-      const [c1, c2] = contacts as [typeof contacts[number], typeof contacts[number]];
-      const a = clampPt(pX, pZ, c1.rect);
-      const b = clampPt(pX, pZ, c2.rect);
-      let share2 = 0.5;
-      const vx = b.x - a.x, vz = b.z - a.z;
-      const vv = vx * vx + vz * vz;
-      if (vv > 1e-10) share2 = clamp(((pX - a.x) * vx + (pZ - a.z) * vz) / vv, 0, 1);
-      if (this.mode === 'transfer') {
-        // contacts[0] is the old support foot, contacts[1] the landing candidate.
-        share2 = clamp(envNum('SQC_FAST_TRANSFER_SHARE', 0.72), 0.05, 0.95);
-      } else if (this.mode === 'double') {
-        // contacts[0] is the confirmed new stance, contacts[1] the unloading rear.
-        share2 = clamp(envNum('SQC_FAST_DOUBLE_REAR_SHARE', 0.12), 0.02, 0.45);
-      } else if (this.mode === 'prep') {
-        const minShare = envNum('SQC_FAST_PREP_MIN_SHARE', 0.22);
-        share2 = clamp(share2, minShare, 1 - minShare);
+    const allocAt = (tx: number, tz: number): { wrenches: ContactWrench[]; total: { x: number; z: number } } => {
+      let list: ContactWrench[] = [];
+      if (contacts.length === 1) {
+        const c = contacts[0]!;
+        list = [{ side: c.side, foot: c.f, joints: c.joints, share: 1, cop: clampPt(tx, tz, c.rect) }];
+      } else if (contacts.length === 2) {
+        const [c1, c2] = contacts as [typeof contacts[number], typeof contacts[number]];
+        const a = clampPt(tx, tz, c1.rect);
+        const b = clampPt(tx, tz, c2.rect);
+        let share2 = 0.5;
+        const vx = b.x - a.x, vz = b.z - a.z;
+        const vv = vx * vx + vz * vz;
+        if (vv > 1e-10) share2 = clamp(((tx - a.x) * vx + (tz - a.z) * vz) / vv, 0, 1);
+        if (this.mode === 'transfer') share2 = clamp(envNum('SQC_FAST_TRANSFER_SHARE', 0.72), 0.05, 0.95);
+        else if (this.mode === 'double') share2 = clamp(envNum('SQC_FAST_DOUBLE_REAR_SHARE', 0.12), 0.02, 0.45);
+        else if (this.mode === 'prep') {
+          const minShare = envNum('SQC_FAST_PREP_MIN_SHARE', 0.22);
+          share2 = clamp(share2, minShare, 1 - minShare);
+        }
+        list = [
+          { side: c1.side, foot: c1.f, joints: c1.joints, share: 1 - share2, cop: a },
+          { side: c2.side, foot: c2.f, joints: c2.joints, share: share2, cop: b },
+        ];
       }
-      const s1 = 1 - share2;
-      wrenches = [
-        { side: c1.side, foot: c1.f, joints: c1.joints, share: s1, cop: a },
-        { side: c2.side, foot: c2.f, joints: c2.joints, share: share2, cop: b },
-      ];
-    }
-    const totalCop = wrenches.reduce((acc, q) => ({ x: acc.x + q.share * q.cop.x, z: acc.z + q.share * q.cop.z }), { x: 0, z: 0 });
+      const total = list.reduce((acc, q) => ({ x: acc.x + q.share * q.cop.x, z: acc.z + q.share * q.cop.z }), { x: 0, z: 0 });
+      return { wrenches: list, total };
+    };
+    const baseAlloc = allocAt(basePX, basePZ);
+    const finalAlloc = stage2 ? allocAt(pX, pZ) : baseAlloc;
+    const wrenches = finalAlloc.wrenches;
+    const totalCop = finalAlloc.total;
     if (stage2) {
+      const approvedX = finalAlloc.total.x - baseAlloc.total.x;
+      const approvedZ = finalAlloc.total.z - baseAlloc.total.z;
       this.stage2Applied = {
         requested: { copX: stage2.copDX, copZ: stage2.copDZ },
-        base: { x: basePX, z: basePZ },
-        approved: { copX: totalCop.x - basePX, copZ: totalCop.z - basePZ },
-        remaining: { copX: stage2.copDX - (totalCop.x - basePX), copZ: stage2.copDZ - (totalCop.z - basePZ) },
+        base: { x: baseAlloc.total.x, z: baseAlloc.total.z },
+        corrected: { x: finalAlloc.total.x, z: finalAlloc.total.z },
+        approved: { copX: approvedX, copZ: approvedZ },
+        remaining: { copX: stage2.copDX - approvedX, copZ: stage2.copDZ - approvedZ },
       };
     } else this.stage2Applied = null;
     const hf = envNum('SQC_FAST_HFACTOR', 0);
@@ -689,11 +697,14 @@ export class FastWalkEngine {
       stanceSolution = apply(stanceSolution);
     }
     this.setLeg(s2, stanceLegJoints, stanceSolution.angles, 'stance');
-    if (this.mode === 'double') {
-      const ag = envNum('SQC_FAST_DOUBLE_ANKLE_GAIN', 2.0);
-      for (const ax of stanceLegJoints[2]) {
-        s2.kp[ax] = (s2.kp[ax] ?? 0) * ag;
-        s2.kd[ax] = (s2.kd[ax] ?? 0) * Math.sqrt(ag);
+    if (this.mode !== 'prep' && this.mode !== 'hold') {
+      const ag = this.mode === 'double' ? envNum('SQC_FAST_DOUBLE_ANKLE_GAIN', 2.0) : 1.0;
+      const damp = envNum('SQC_FAST_STANCE_ANKLE_DAMP', 1.0);
+      if (ag !== 1 || damp !== 1) {
+        for (const ax of stanceLegJoints[2]) {
+          s2.kp[ax] = (s2.kp[ax] ?? 0) * ag;
+          s2.kd[ax] = (s2.kd[ax] ?? 0) * Math.sqrt(ag) * damp;
+        }
       }
     }
     if (swingSolution) {
@@ -725,7 +736,8 @@ export class FastWalkEngine {
     const cw = chest.angvel();
     const pitchTarget = -2.5 * DEG;
     if (!this.upperRef) this.upperRef = new SingleLegUpperBody(w);
-    const upperBody = this.upperRef.balance(w, 0.5, 1);
+    const upperBody = this.upperRef.balance(w, envNum('SQC_FAST_UPPER_FORWARD', 0.5), 1);
+    const upperGain = envNum('SQC_FAST_UPPER_GAIN', 1.0);
     for (const [key, share] of [['spine1', 0.4], ['spine2', 0.35], ['spine3', 0.25]] as const) {
       const x = b.dofByName(key, 0), y = b.dofByName(key, 1), z = b.dofByName(key, 2);
       const d = b.dofs[z]!;
@@ -733,7 +745,7 @@ export class FastWalkEngine {
       this.ff[x] = this.ff[x]! + share * (-160 * chestAngles[0] - 10 * cw.x + tg * 160 * (stage2?.trunkRollDelta ?? 0));
       s2.qRef[z] = clamp(s2.qRef[z]! + share * (pitchTarget + 2 * DEG), d.min, d.max);
       this.ff[z] = this.ff[z]! + share * (-160 * (chestAngles[2] - pitchTarget) - 10 * cw.z + tg * 160 * (stage2?.trunkPitchDelta ?? 0));
-      addWorldMoment(w, this.ff, [x, y, z], [upperBody.rollMoment, 0, upperBody.pitchMoment], share);
+      addWorldMoment(w, this.ff, [x, y, z], [upperGain * upperBody.rollMoment, 0, upperGain * upperBody.pitchMoment], share);
     }
 
     const supportSide: LowerBodyOutput['support'] = wrenches.length >= 2 ? 'both' : wrenches[0]?.side ?? 'none';
@@ -871,6 +883,8 @@ export class FastWalkEngine {
         stanceReach: +extra.stanceSolution.reachError.toFixed(4),
         swingReach: extra.swingSolution ? +extra.swingSolution.reachError.toFixed(4) : null,
         swingU: +extra.swingU.toFixed(2),
+        swingTarget: { x: +extra.swingTargetX.toFixed(3), y: +extra.swingTargetY.toFixed(3), z: +extra.swingTargetZ.toFixed(3) },
+        landingError: extra.swingSolution ? +Math.hypot(wf.footX - extra.swingTargetX, wf.footZ - extra.swingTargetZ).toFixed(4) : null,
         substate: this.mode === 'double' ? 'double' : null,
         correctedStepId: this.correctedStepId,
         unloadContactLost: this.unloadContactLost,

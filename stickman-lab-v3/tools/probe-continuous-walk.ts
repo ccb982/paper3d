@@ -105,6 +105,82 @@ let prevSubstate = '';
 const handoffEvents: Array<Record<string, unknown>> = [];
 const fastTrail: Array<Record<string, unknown>> = [];
 const fastTraceOn = String(process.env.PROBE_FAST ?? '0') === '1';
+const stepBodies: Array<Record<string, unknown>> = [];
+let prevFwMode = '';
+type BodySnap = {
+  tag: string; t: number; completedSteps: number | null; phase: string | null;
+  side: Side | null; com: [number, number, number]; vel: [number, number, number]; xcom: [number, number, number];
+  body: Record<string, { p: [number, number, number]; angDeg: [number, number, number]; v: [number, number, number]; w: [number, number, number] }>;
+  upper: { p: [number, number, number]; rel: [number, number, number]; v: [number, number, number]; relV: [number, number, number]; mass: number } | null;
+  feet: Record<string, unknown>;
+  joints: Record<string, { qDeg: number; applied: number; cmd: number }[]>;
+  st: Record<string, unknown>;
+};
+const keyPose = (key: string) => {
+  const i = body.indexByKey.get(key); if (i === undefined) return null;
+  const b = body.bodies[i]!; const p = b.translation(); const a = worldAngles(b.rotation()); const v = b.linvel(); const om = b.angvel();
+  return { p: [+p.x.toFixed(4), +p.y.toFixed(4), +p.z.toFixed(4)] as [number, number, number],
+    angDeg: [+(a[0] * 57.2958).toFixed(2), +(a[1] * 57.2958).toFixed(2), +(a[2] * 57.2958).toFixed(2)] as [number, number, number],
+    v: [+v.x.toFixed(3), +v.y.toFixed(3), +v.z.toFixed(3)] as [number, number, number],
+    w: [+om.x.toFixed(2), +om.y.toFixed(2), +om.z.toFixed(2)] as [number, number, number] };
+};
+const snapBody = (tag: string): void => {
+  const stNow = g.__SQC_SLS_STATE; const st0Now = g.__SQC_STAGE0; const c = ctl.sensors.com; const cv = ctl.sensors.comVel;
+  if (!stNow) return;
+  const com: [number, number, number] = [+c[0]!.toFixed(4), +c[1]!.toFixed(4), +c[2]!.toFixed(4)];
+  const vel: [number, number, number] = [+cv[0]!.toFixed(3), +cv[1]!.toFixed(3), +cv[2]!.toFixed(3)];
+  const wh = Math.sqrt(9.81 / Math.max(0.55, c[1]!));
+  const xcom: [number, number, number] = [+(c[0]! + cv[0]! / wh).toFixed(4), +(c[1]!).toFixed(4), +(c[2]! + cv[2]! / wh).toFixed(4)];
+  const bodyMap: BodySnap['body'] = {};
+  for (const key of ['pelvis','torso','spine1','spine2','spine3','spine4','neck','head','hip_l','hip_r','knee_l','knee_r','foot_l','foot_r','shoulder_l','shoulder_r','elbow_l','elbow_r','hand_l','hand_r']) {
+    const p = keyPose(key); if (p) bodyMap[key] = p;
+  }
+  let um = 0; const uc = [0,0,0], uv = [0,0,0];
+  for (let i = 0; i < body.bodies.length; i++) {
+    const part = w.sk.bodies[i]; if (!part || !/^(head|spine\d+|arm_[lr]|hand_[lr])$/.test(part.key)) continue;
+    const bd = body.bodies[i]!; const m = bd.mass(); const bc = bd.worldCom(); const bv = bd.linvel();
+    um += m; uc[0] += m * bc.x; uc[1] += m * bc.y; uc[2] += m * bc.z; uv[0] += m * bv.x; uv[1] += m * bv.y; uv[2] += m * bv.z;
+  }
+  const torsoI = body.indexByKey.get('torso')!; const tb = body.bodies[torsoI]!; const tp = tb.translation(); const tvel = tb.linvel();
+  const upper = um > 1e-9 ? {
+    p: [+(uc[0] / um).toFixed(4), +(uc[1] / um).toFixed(4), +(uc[2] / um).toFixed(4)] as [number, number, number],
+    rel: [+(uc[0] / um - tp.x).toFixed(4), +(uc[1] / um - tp.y).toFixed(4), +(uc[2] / um - tp.z).toFixed(4)] as [number, number, number],
+    v: [+(uv[0] / um).toFixed(3), +(uv[1] / um).toFixed(3), +(uv[2] / um).toFixed(3)] as [number, number, number],
+    relV: [+(uv[0] / um - tvel.x).toFixed(3), +(uv[1] / um - tvel.y).toFixed(3), +(uv[2] / um - tvel.z).toFixed(3)] as [number, number, number],
+    mass: +um.toFixed(2),
+  } : null;
+  const feetSnap: Record<string, unknown> = {};
+  for (let i = 0; i < 2; i++) {
+    const fs = st0Now?.feet?.[i] ?? {};
+    const row: Record<string, unknown> = {};
+    for (const k of ['contact','fz','footX','footY','footZ','footTilt','gripLevel','gripReason','slipSpeed','frictionUse','copMarginNorm','copX','copZ','supportMinX','supportMaxX','supportMinZ','supportMaxZ']) {
+      const v = fs[k]; row[k] = typeof v === 'number' ? +v.toFixed(typeof v === 'number' && Math.abs(v) > 0.001 && Math.abs(v) < 10 ? 4 : 2) : v;
+    }
+    feetSnap[i === 0 ? 'l' : 'r'] = row;
+  }
+  const joints: BodySnap['joints'] = {};
+  for (const key of ['neck','spine1','spine2','spine3','spine4','hip_l','knee_l','foot_l','hip_r','knee_r','foot_r','shoulder_l','shoulder_r']) {
+    const rows: Array<{ qDeg: number; applied: number; cmd: number }> = [];
+    for (let ax = 0; ax < 3; ax++) {
+      const di = dofIdx(key, ax); if (di < 0) { rows.push({ qDeg: NaN, applied: NaN, cmd: NaN }); continue; }
+      const d = body.dofs[di]!; const led = w.executor.ledger[di];
+      rows.push({ qDeg: +(d.angle * 57.2958).toFixed(2), applied: +(led?.applied ?? 0).toFixed(2), cmd: +(led?.cmd ?? 0).toFixed(2) });
+    }
+    joints[key] = rows;
+  }
+  const fw = (globalThis as { __SQC_FAST_WALK?: Record<string, unknown> }).__SQC_FAST_WALK;
+  const stSnap: Record<string, unknown> = {
+    completedSteps: stNow.completedSteps ?? null, phase: stNow.phase ?? null, stance: stNow.stanceSide ?? null,
+    result: stNow.result ?? null, issues: stNow.issues ?? null, blockers: stNow.nextBlockers ?? null,
+    fastMode: fw?.mode ?? null, fastSubstate: fw?.substate ?? null, correctedStepId: fw?.correctedStepId ?? null,
+    swingTarget: fw?.swingTarget ?? null, landingError: fw?.landingError ?? null, swingReach: fw?.swingReach ?? null,
+    unloadContactLost: fw?.unloadContactLost ?? null, stage2: fw?.stage2 ?? null, gate: fw?.gate ?? null,
+    fz: fw?.fz ?? null, contacts: fw?.contacts ?? null,
+  };
+  stepBodies.push({ tag, t: +w.clock.toFixed(3), completedSteps: stNow.completedSteps ?? null, phase: stNow.phase ?? null,
+    side: startSide, com, vel, xcom, body: bodyMap, upper, feet: feetSnap, joints, st: stSnap } as BodySnap);
+  if (stepBodies.length > 1200) stepBodies.shift();
+};
 while (w.clock - entry < limit) {
   if (!started && w.clock >= entry) {
     if (!ctl.startWalk(startSide, true, { targetSpeed: appTargetSpeed, stage2: appStage2, app: appTargetSpeed > 0 })) throw new Error('start rejected');
@@ -136,6 +212,14 @@ while (w.clock - entry < limit) {
   if (fastTraceOn) {
     const fw = (globalThis as { __SQC_FAST_WALK?: Record<string, unknown> }).__SQC_FAST_WALK;
     if (fw) { fastTrail.push({ ...fw }); if (fastTrail.length > 2400) fastTrail.shift(); }
+  }
+  {
+    const fw = (globalThis as { __SQC_FAST_WALK?: Record<string, unknown> }).__SQC_FAST_WALK;
+    const modeTag = String(fw?.mode ?? '');
+    if (started && modeTag && modeTag !== prevFwMode) {
+      snapBody('mode:' + modeTag + (fw?.substate ? '/' + String(fw.substate) : '') + (fw?.correctedStepId != null ? '#cid' + String(fw.correctedStepId) : ''));
+      prevFwMode = modeTag;
+    }
   }
   const st = g.__SQC_SLS_STATE;
   if (!st) continue;
@@ -255,6 +339,7 @@ while (w.clock - entry < limit) {
       speedLastT = w.clock; speedLastX = comX; speedSamples++;
       speedLeadSum += leadMm;
     }
+    snapBody('step:' + String(st.completedSteps) + ':confirm');
     process.stderr.write(`[walk ${startSide}] step ${st.completedSteps} t=${w.clock.toFixed(1)} front=${front} lead=${leadMm} width=${((f.z - r.z) * (front === 'l' ? 1 : -1) * 1000).toFixed(1)}
 `);
     lastStepCompletedAt = w.clock;
@@ -310,6 +395,7 @@ report(JSON.stringify({
   stopHoldDrift: +stopHoldDrift.toFixed(4), stopMaxGap: +stopMaxGap.toFixed(3), stopConfirmedAt: +holdStartedAt.toFixed(3),
   handoffEvents,
   stepWindowLimit: STEP_WINDOW, stepEvents, lastFrame, topTransitions, transitions,
+  stepBodies,
   app: { targetSpeed: appTargetSpeed, stage2: appStage2, pushPct: appPushPct },
   stage2: (globalThis as { __SQC_WALK_STAGE2?: unknown }).__SQC_WALK_STAGE2 ?? null,
   disturbance: (globalThis as { __SQC_WALK_DISTURBANCE?: unknown }).__SQC_WALK_DISTURBANCE ?? null,

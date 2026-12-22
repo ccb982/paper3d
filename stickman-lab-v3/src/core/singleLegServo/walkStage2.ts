@@ -42,11 +42,16 @@ export interface WalkStage2Result {
  * proposes bounded corrections into the existing command targets and Stage1 CoP demand.
  * It never reads external test disturbance events.
  */
+const envNumLocal = (k: string, d: number): number => {
+  const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
+  return Number.isFinite(v) ? v : d;
+};
 export function computeWalkStage2(i: WalkStage2Input): WalkStage2Result {
   const ex = i.st.comX - i.xRef;
   const ez = i.st.comZ - i.zRef;
   const evx = i.st.comVX - i.plannedVX;
   const evz = i.st.comVZ - (i.plannedVZ ?? 0);
+  const wp = Math.sqrt(9.81 / Math.max(0.55, i.st.comY));
   const margin = Math.max(0, Math.min(
     i.stance.copMarginNorm ?? 0.02,
     i.swing.contact ? (i.swing.copMarginNorm ?? 0.02) : 0.02,
@@ -58,13 +63,16 @@ export function computeWalkStage2(i: WalkStage2Input): WalkStage2Result {
   const copLimit = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_WALK2_COP_LIMIT ?? 0.018));
   const copDX = Math.max(-copLimit, Math.min(copLimit, rawCopX * 0.18)) * auth;
   const copDZ = Math.max(-copLimit, Math.min(copLimit, rawCopZ * 0.18)) * auth;
-  const dead = 0.070;
+  const dead = Math.max(0, envNumLocal('SQC_WALK2_POSTURE_DEADBAND', 0.070));
   const over = (v: number) => Math.sign(v) * Math.max(0, Math.abs(v) - dead);
   const pr = over(i.pelvisAngles[0]), pp = over(i.pelvisAngles[2]);
   const cp = over(i.chestAngles[2]), cr = over(i.chestAngles[0]);
   const hipRollDelta = Math.max(-0.050, Math.min(0.050, (0.45 * pr + 0.050 * i.omega.x) * auth));
   const hipPitchDelta = Math.max(-0.050, Math.min(0.050, (0.45 * pp + 0.050 * i.omega.z) * auth));
-  const trunkPitchDelta = Math.max(-0.045, Math.min(0.045, (-0.40 * cp - 0.045 * i.omega.z) * auth));
+  const xiX = ex + evx / wp;
+  const trunkResidual = Math.max(-0.045, Math.min(0.045,
+    envNumLocal('SQC_WALK2_TRUNK_RESIDUAL_K', 0.0) * xiX * auth));
+  const trunkPitchDelta = Math.max(-0.045, Math.min(0.045, (-0.40 * cp - 0.045 * i.omega.z) * auth + trunkResidual));
   const trunkRollDelta = Math.max(-0.045, Math.min(0.045, (-0.40 * cr - 0.045 * i.omega.x) * auth));
   const ankleRollDelta = Math.max(-0.035, Math.min(0.035, (-0.30 * pr - 0.030 * i.omega.x) * auth));
   const anklePitchDelta = Math.max(-0.035, Math.min(0.035, (-0.30 * pp - 0.030 * i.omega.z) * auth));

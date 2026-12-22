@@ -541,7 +541,7 @@ async function boot(): Promise<void> {
         break;
       }
       case 'walkapp': {
-        const ok = control.startWalk('r', true, { targetSpeed: 0.3275, stage2: true, app: true });
+        const ok = control.startWalk('r', true, { targetSpeed: 0.20, stage2: true, app: true });
         if (ok) {
           // 扰动暂不启用：先完成无扰动 1/4 速，扰动入口保留但默认关闭。
           appDisturbance.stop();
