@@ -497,7 +497,7 @@ export class FastWalkEngine {
       const stanceFootForWidth = st.feet[this.stance === 'l' ? 0 : 1]!.footZ;
       const relativeZ = stanceFootForWidth - sideSign(this.stance) * width;
       const corridorZ = this.lanes[this.swing];
-      const liveZ = mix(corridorZ, relativeZ, envNum('SQC_FAST_REL_WIDTH_GAIN', 1.0));
+      const liveZ = mix(corridorZ, relativeZ, envNum('SQC_FAST_REL_WIDTH_GAIN', 0.0));
       if (!this.swingTarget || swingU < 0.62) {
         this.swingTarget = { x: liveX, z: liveZ };
       }
