@@ -20,6 +20,8 @@ export class StandServoCommand implements LowerBodyCommand {
   private readonly kp: Float64Array;
   private readonly kd: Float64Array;
   private holdEntryPose = false;
+  private handoffSupport: { copX: number; copZ: number; shareL?: number; shareR?: number } | null = null;
+  private handoffBalance = false;
 
   constructor(private readonly n: number) {
     this.tauGravity = new Float64Array(n);
@@ -29,11 +31,18 @@ export class StandServoCommand implements LowerBodyCommand {
     this.kd = new Float64Array(n);
   }
 
-  /** Walk→stand handoff: stabilize at the already risen double-support pose. */
+  /** Walk→stand handoff: capy last hold pose and feasible CoP/load share. */
+  beginHandoff(cop?: { copX: number; copZ: number; shareL?: number; shareR?: number } | null): void {
+    this.holdEntryPose = true;
+    this.handoffBalance = true;
+    this.handoffSupport = cop && Number.isFinite(cop.copX + cop.copZ) ? { ...cop } : null;
+  }
   holdCurrentPose(): void { this.holdEntryPose = true; }
 
   reset(): void {
     this.holdEntryPose = false;
+    this.handoffBalance = false;
+    this.handoffSupport = null;
     this.entryQ = null;
     this.elapsed = 0;
     this.tauGravity.fill(0);
@@ -56,7 +65,7 @@ export class StandServoCommand implements LowerBodyCommand {
     const st0 = ctx.stage0 ?? (globalThis as { __SQC_STAGE0?: Stage0State }).__SQC_STAGE0;
     const s2 = buildStandStage2(ctx.world, this.entryQ, this.elapsed, dt, ctx.upperOnly === true);
     this.qRef.set(s2.qRef);
-    if (this.holdEntryPose && this.entryQ) {
+    if (this.holdEntryPose && this.entryQ && this.elapsed < 0.5) {
       for (let i = 0; i < this.n; i++) {
         const d = body.dofs[i]!;
         if (/^(hip|knee|foot|ankle|spine|neck)_/.test(d.name)) this.qRef[i] = this.entryQ[i]!;
@@ -69,7 +78,23 @@ export class StandServoCommand implements LowerBodyCommand {
 
     let support: LowerBodyOutput['support'] = 'none';
     if (st0) {
-      const s1 = solveStandStage1(ctx.world, st0, dt);
+      let target = this.handoffSupport;
+      this.handoffSupport = null;
+      if (!target && this.handoffBalance) {
+        const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+        const kp = Math.max(0, Number(env.SQC_STAND_HANDOFF_KP ?? 3.0) || 0);
+        const h = Math.max(0.55, Number(st0.comY) || 0.94);
+        const om = Math.sqrt(9.81 / h);
+        const fx = 0.5 * (Number(st0.feet[0]?.footX ?? 0) + Number(st0.feet[1]?.footX ?? 0));
+        const fz = 0.5 * (Number(st0.feet[0]?.footZ ?? 0) + Number(st0.feet[1]?.footZ ?? 0));
+        const cx = Number(st0.comX) || 0, cz = Number(st0.comZ) || 0;
+        const cvx = Number(st0.comVX) || 0, cvz = Number(st0.comVZ) || 0;
+        target = {
+          copX: cx + cvx / om + kp * (cx - fx),
+          copZ: cz + cvz / om + kp * (cz - fz),
+        };
+      }
+      const s1 = solveStandStage1(ctx.world, st0, dt, target ? { copX: target.copX, copZ: target.copZ } : undefined);
       this.ff.set(s1.tau);
       support = s1.support;
       if (ctx.upperOnly) {

@@ -525,22 +525,16 @@ export class ControlModule {
       if (out.delegate) {
         (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD = false;
         if (singleLegOwned) {
-          const wasWalkHandoff = (globalThis as { __SQC_WALK_HANDOFF?: { mode?: string } }).__SQC_WALK_HANDOFF?.mode === 'standHold';
-          if (this.walkHandoffStand) {
-            // 已由稳定双支撑保持器接管站立等待；保持输出驱动，允许其他命令接管。
-            applyLowerBodyPDDirect(this.world, out);
-          } else if (wasWalkHandoff) {
-            // 行走到站立交接：释放 singleLeg 占用，但保留下层稳定双支撑保持器，
-            // 允许用户立即执行其他命令；它会在其他命令接管时自动退出。
-            this.singleLegOn = false;
-            this.walkHandoffStand = true;
-            this.lowerCommand = this.singleLegCommand;
-          } else {
-            this.singleLegOn = false;
-            this.singleLegCommand.stop();
-            if (this.lowerCommand === this.singleLegCommand) this.lowerCommand = this.standCommand;
-            this.standCommand.reset();
-          }
+          // 最后一拍旧保持器仍完整提交；下一拍站立伺服接管并延续 CoP/姿态快照。
+          applyLowerBodyPDDirect(this.world, out);
+          const snap = (globalThis as { __SQC_STAND_HANDOFF_SNAPSHOT?: { copX?: number; copZ?: number; shareL?: number; shareR?: number } }).__SQC_STAND_HANDOFF_SNAPSHOT;
+          this.singleLegOn = false;
+          this.singleLegCommand.stop();
+          if (this.lowerCommand === this.singleLegCommand) this.lowerCommand = this.standCommand;
+          this.standCommand.reset();
+          this.standCommand.beginHandoff(snap && Number.isFinite(snap.copX!) && Number.isFinite(snap.copZ!)
+            ? { copX: snap.copX!, copZ: snap.copZ!, shareL: snap.shareL, shareR: snap.shareR } : null);
+          this.walkHandoffStand = true;
         }
         if (walkOwned) {
           this.walkOn = false;

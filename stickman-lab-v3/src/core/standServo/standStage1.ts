@@ -146,9 +146,13 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
     const zR = feet[1].footZ;
     const dz = zR - zL;
     const minShare = clamp(floorFrac, 0.05, 0.45);
-    const shareL = Math.abs(dz) > 0.03
-      ? clamp((zR - copZ) / dz, minShare, 1 - minShare)
-      : 0.5;
+    const dx = feet[1].footX - feet[0].footX;
+    const span2 = dx * dx + dz * dz;
+    let shareL = 0.5;
+    if (span2 > 0.03 * 0.03) {
+      const t = clamp(((copX - feet[0].footX) * dx + (copZ - feet[0].footZ) * dz) / span2, 0, 1);
+      shareL = clamp(1 - t, minShare, 1 - minShare);
+    }
     fzL = mg * shareL;
     fzR = mg - fzL;
     const lx = clamp(copX, rL.minX + mX, rL.maxX - mX);

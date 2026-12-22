@@ -107,6 +107,9 @@ const handoffEvents: Array<Record<string, unknown>> = [];
 const fastTrail: Array<Record<string, unknown>> = [];
 const fastTraceOn = String(process.env.PROBE_FAST ?? '0') === '1';
 const stepBodies: Array<Record<string, unknown>> = [];
+const standSamples: Array<Record<string, unknown>> = [];
+let standOrigin: [number, number] | null = null;
+let lastStandSampleT = -99;
 let prevFwMode = '';
 type BodySnap = {
   tag: string; t: number; completedSteps: number | null; phase: string | null;
@@ -220,6 +223,42 @@ while (w.clock - entry < limit) {
     if (started && modeTag && modeTag !== prevFwMode) {
       snapBody('mode:' + modeTag + (fw?.substate ? '/' + String(fw.substate) : '') + (fw?.correctedStepId != null ? '#cid' + String(fw.correctedStepId) : ''));
       prevFwMode = modeTag;
+    }
+  }
+  if (started && ctl.lowerCommand?.id === 'stand' && !ctl.walkActive) {
+    const cst = ctl.sensors.com;
+    if (!standOrigin) standOrigin = [cst[0]!, cst[2]!];
+    if (w.clock - lastStandSampleT >= 0.199) {
+      lastStandSampleT = w.clock;
+      const st0s = g.__SQC_STAGE0; const fs = st0s?.feet ?? [];
+      const footRow = (i: number) => {
+        const f = fs[i]; if (!f) return null;
+        return {
+          contact: !!f.contact, fz: +(Number(f.fz ?? 0) / weight).toFixed(3),
+          grip: f.gripLevel ?? null, why: f.gripReason ?? null,
+          tiltDeg: +(Number(f.footTilt ?? 0) * 57.2958).toFixed(1),
+          slip: +Number(f.slipSpeed ?? 0).toFixed(3),
+          frictionUse: +Number(f.frictionUse ?? 0).toFixed(3),
+          copMargin: +Number(f.copMarginNorm ?? 0).toFixed(3),
+          cop: [+Number(f.copX ?? 0).toFixed(3), +Number(f.copZ ?? 0).toFixed(3)],
+          x: +Number(f.footX ?? 0).toFixed(3), y: +Number(f.footY ?? 0).toFixed(3), z: +Number(f.footZ ?? 0).toFixed(3),
+        };
+      };
+      const torque = (name: string) => {
+        const out: number[] = [];
+        for (let ax = 0; ax < 3; ax++) { const di = dofIdx(name, ax); out.push(di >= 0 ? +(w.executor.ledger[di]?.applied ?? 0).toFixed(2) : 0); }
+        return out;
+      };
+      const q = (name: string) => { const di = dofIdx(name, 2); return di >= 0 ? +(w.body.dofs[di]!.angle * 57.2958).toFixed(2) : 0; };
+      standSamples.push({
+        t: +w.clock.toFixed(3), takeoverT: +(w.clock - stoppedAt).toFixed(3),
+        com: [+cst[0]!.toFixed(4), +cst[1]!.toFixed(4), +cst[2]!.toFixed(4)],
+        vel: [+ctl.sensors.comVel[0]!.toFixed(3), +ctl.sensors.comVel[1]!.toFixed(3), +ctl.sensors.comVel[2]!.toFixed(3)],
+        drift: +Math.hypot(cst[0]! - standOrigin[0], cst[2]! - standOrigin[1]).toFixed(4),
+        feet: { l: footRow(0), r: footRow(1) },
+        ankleApplied: { l: torque('foot_l'), r: torque('foot_r') },
+        ankleQ: { l: q('foot_l'), r: q('foot_r') },
+      });
     }
   }
   const st = g.__SQC_SLS_STATE;
@@ -395,7 +434,7 @@ report(JSON.stringify({
   finalBlockers: g.__SQC_SLS_STATE?.nextBlockers ?? null, finalWaitT: g.__SQC_SLS_STATE?.pendingWaitT ?? null,
   finalShiftBlockers: g.__SQC_SLS_STATE?.shiftBlockers ?? null,
   simulatedSeconds: +(w.clock - entry).toFixed(3), minComY: +minComY.toFixed(3), groundMargin,
-  speed, phaseTimes: Object.fromEntries(Object.entries(phaseTimes).map(([k, v]) => [k, +v.toFixed(3)])),
+  speed, standSamples, phaseTimes: Object.fromEntries(Object.entries(phaseTimes).map(([k, v]) => [k, +v.toFixed(3)])),
   stopHoldDrift: +stopHoldDrift.toFixed(4), stopMaxGap: +stopMaxGap.toFixed(3), stopConfirmedAt: +holdStartedAt.toFixed(3),
   handoffEvents,
   stepWindowLimit: STEP_WINDOW, stepEvents, lastFrame, topTransitions, transitions,

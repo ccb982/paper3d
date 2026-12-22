@@ -102,6 +102,7 @@ export class WalkServoCommand implements LowerBodyCommand {
       this.steps.cancelPending();
       decision = failed ? s.result ?? 'lost-support' : 'double-support';
       if (failed) this.handoff.fail(); else this.handoff.finishHold();
+      (globalThis as { __SQC_WALK_HANDOFF?: unknown }).__SQC_WALK_HANDOFF = this.handoff.state;
       debug.__SQC_WALK_RESULT = { status: failed ? 'failed' : 'completed', reason: decision, steps: count };
     } else if (held && this.cycle && s.frontFootSide && !this.steps.pendingSide) {
       this.steps.requestStep(s.frontFootSide);
