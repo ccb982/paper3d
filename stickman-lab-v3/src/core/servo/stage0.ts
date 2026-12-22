@@ -71,19 +71,24 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     if (ref && Math.abs(footPitchError) > rollGate) permitReason.push('ankle-pitch');
     if (anchorError > 0.02) permitReason.push('anchor-err');
     if (copMargin < 0.005) permitReason.push('cop-margin');
-    const gripSpeedOk = fc.footSpeed <= 0.15;
-    const gripOk = permitReason.length === 0 && gripSpeedOk;
+    const gripSpeedOk = fc.contactSlipSpeed <= Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_SLIP_SPEED ?? 0.15));
+    // Keep ankle/foot roll safety in the grip admission: contact-patch slip is
+    // the only quantity changed to patch velocity, but flatness/ankle-roll/tilt
+    // must still be able to reject a rolling/spraining foot.
+    const gripReasons: string[] = [...permitReason];
+    if (!gripSpeedOk) gripReasons.push('foot-speed');
+    const gripOk = gripReasons.length === 0;
     const gripLevel: Stage0GripLevel = !fc.contact || fc.state === 'airborne'
       ? 'lost'
       : gripOk ? 'ok' : 'degraded';
-    const gripReason = gripOk ? 'ok' : ([...permitReason, ...(gripSpeedOk ? [] : ['foot-speed'])].join(',') || `state:${fc.state}`);
+    const gripReason = gripOk ? 'ok' : (gripReasons.join(',') || `state:${fc.state}`);
     const fper = w.perception.feet[side === 'l' ? 0 : 1];
     const contactFxEst = fc.contact ? contactFx * (fc.fzFiltered / fzSum0) : 0;
     const muCwc = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_CWC_MU ?? 0.7));
     const useFxGrip = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_CONTACT_FX_GRIP ?? 1) !== 0;
     const frictionUseEst = fc.contact ? Math.abs(contactFxEst) / Math.max(1, muCwc * fc.fzFiltered) : 0;
     const frictionUse = useFxGrip ? Math.max(fper?.frictionUse ?? 0, frictionUseEst) : (fper?.frictionUse ?? 0);
-    const slip = (fper?.slip ?? false) || (useFxGrip && frictionUseEst > 1);
+    const slip = (useFxGrip && frictionUseEst > 1) || fc.contactSlipSpeed > Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_SLIP_SPEED ?? 0.15));
     const fbi = w.body.indexByKey.get(`foot_${side}`);
     const fv = fbi === undefined ? { x: 0, y: 0, z: 0 } : w.body.bodies[fbi]!.angvel();
     const footAngVel = Math.hypot(fv.x, fv.y, fv.z);
@@ -177,7 +182,7 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     const prevArea = gripAreas[side];
     const supportAreaTrend = prevArea ? (fc.supportPolygonArea - prevArea.area) / Math.max(1e-4, w.clock - prevArea.t) / 0.018 : 0;
     gripAreas[side] = { area: fc.supportPolygonArea, t: w.clock };
-    const slipSpeed = fc.footSpeed;
+    const slipSpeed = fc.contactSlipSpeed;
     const footRotationRate = footAngVel;
     const gripStateReason: string[] = [];
     let gripState: Stage0GripState = 'stable';

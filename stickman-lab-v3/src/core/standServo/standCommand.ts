@@ -65,7 +65,7 @@ export class StandServoCommand implements LowerBodyCommand {
     const st0 = ctx.stage0 ?? (globalThis as { __SQC_STAGE0?: Stage0State }).__SQC_STAGE0;
     const s2 = buildStandStage2(ctx.world, this.entryQ, this.elapsed, dt, ctx.upperOnly === true);
     this.qRef.set(s2.qRef);
-    if (this.holdEntryPose && this.entryQ && this.elapsed < 0.5) {
+    if (this.holdEntryPose && this.entryQ) {
       for (let i = 0; i < this.n; i++) {
         const d = body.dofs[i]!;
         if (/^(hip|knee|foot|ankle|spine|neck)_/.test(d.name)) this.qRef[i] = this.entryQ[i]!;

@@ -181,11 +181,17 @@ export class Perception {
       }
       const fi = body.indexByKey.get(`foot_${side}`);
       const rb = fi !== undefined ? body.bodies[fi] : null;
-      const vx = rb ? rb.linvel().x : 0;
-      const vz = rb ? rb.linvel().z : 0;
-      const vh = Math.hypot(vx, vz);
+      const cs = body.footContactSamples(side, dt);
+      let slipNum = 0, slipDen = 0;
+      for (const c of cs) {
+        const vn = c.vx * c.nx + c.vy * c.ny + c.vz * c.nz;
+        const tx = c.vx - vn * c.nx, ty = c.vy - vn * c.ny, tz = c.vz - vn * c.nz;
+        const wgt = Math.max(1e-6, c.jn || c.fz || 0);
+        slipNum += Math.hypot(tx, ty, tz) * wgt; slipDen += wgt;
+      }
+      const contactSlip = slipDen > 1e-9 ? slipNum / slipDen : 0;
       f.frictionUse = f.fz > 1 ? Math.hypot(fx, fz) / (this.mu * f.fz) : 0;
-      f.slip = f.fz > 20 && vh > this.vSlip;
+      f.slip = f.fz > 20 && contactSlip > this.vSlip;
       if (ok && this.prevCopValid[s]) {
         const rawX = (f.copX - this.prevCop[s]![0]!) / Math.max(dt, 1e-6);
         const rawZ = (f.copZ - this.prevCop[s]![1]!) / Math.max(dt, 1e-6);

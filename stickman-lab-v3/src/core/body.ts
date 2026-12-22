@@ -262,7 +262,7 @@ export class Body implements BodyRuntime {
           .setCollisionGroups(GROUPS_SELF);
         // ★ §2.282 足部接触皮肤（Rapier：虚拟厚度让接触提前柔和提合——针对脚掌多块 120Hz 接触颤振）
         const isFootChain = /^(foot|arch|mfoot)_/.test(b.key);
-        if (isFootChain) desc.setContactSkin(0.002);
+        if (isFootChain) desc.setContactSkin(Math.max(0, Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_CONTACT_SKIN ?? 0.002)));
         cols.push(this.world.createCollider(desc, rb));
       }
       this.collidersByBody.push(cols);
@@ -1154,8 +1154,8 @@ export class Body implements BodyRuntime {
   }
 
   /** 逐接触点采样（世界坐标）。 */
-  footContactSamples(side: 'l' | 'r', dt: number): Array<{ x:number;y:number;z:number; fx:number;fy:number;fz:number; nx:number;ny:number;nz:number; jn:number; jt:number; friction:number; solverContacts:number; colliderFriction:number }> {
-    const out: Array<{ x:number;y:number;z:number; fx:number;fy:number;fz:number; nx:number;ny:number;nz:number; jn:number; jt:number; friction:number; solverContacts:number; colliderFriction:number }> = [];
+  footContactSamples(side: 'l' | 'r', dt: number): Array<{ x:number;y:number;z:number; vx:number;vy:number;vz:number; fx:number;fy:number;fz:number; nx:number;ny:number;nz:number; jn:number; jt:number; friction:number; solverContacts:number; colliderFriction:number }> {
+    const out: Array<{ x:number;y:number;z:number; vx:number;vy:number;vz:number; fx:number;fy:number;fz:number; nx:number;ny:number;nz:number; jn:number; jt:number; friction:number; solverContacts:number; colliderFriction:number }> = [];
     const keys = [`foot_${side}`, `arch_${side}`, `mfoot_${side}`];
     for (const key of keys) {
       const bi = this.indexByKey.get(key); if (bi === undefined) continue;
@@ -1176,7 +1176,13 @@ export class Body implements BodyRuntime {
               if (jt>1e-9) { const vt=m.solverContactTangentVelocity(i); const vn=Math.hypot(vt.x,vt.y,vt.z); if (vn>1e-9) { fxi-=vt.x/vn*jt; fyi-=vt.y/vn*jt; fzi-=vt.z/vn*jt; } }
               const solverContacts = m.numSolverContacts();
               const friction = i < solverContacts ? m.solverContactFriction(i) : 0;
-              out.push({x:wx,y:wy,z:wz,fx:fxi,fy:fyi,fz:fzi,nx:n.x,ny:n.y,nz:n.z,jn,jt,friction,solverContacts,colliderFriction:col.friction()});
+              const rbV = this.bodies[bi]!;
+              const bv = rbV.linvel(), bw = rbV.angvel(), bp = rbV.translation();
+              const rpx = wx - bp.x, rpy = wy - bp.y, rpz = wz - bp.z;
+              const vpx = bv.x + bw.y * rpz - bw.z * rpy;
+              const vpy = bv.y + bw.z * rpx - bw.x * rpz;
+              const vpz = bv.z + bw.x * rpy - bw.y * rpx;
+              out.push({x:wx,y:wy,z:wz,vx:vpx,vy:vpy,vz:vpz,fx:fxi,fy:fyi,fz:fzi,nx:n.x,ny:n.y,nz:n.z,jn,jt,friction,solverContacts,colliderFriction:col.friction()});
             }
           });
         });

@@ -59,6 +59,7 @@ export interface FootSensorReading {
   footY: number;
   footZ: number;
   footSpeed: number;
+  contactSlipSpeed: number;
   parts: { foot: number; arch: number; mfoot: number };
   contactEnterFz: number;
   contactExitFz: number;
@@ -199,6 +200,17 @@ export function sampleFootContact(w: World, side: 'l' | 'r'): FootSensorReading 
       footTilt = Math.acos(Math.max(-1, Math.min(1, ny)));
     }
   }
+  let slipNum = 0, slipDen = 0;
+  for (const c of contactSamples) {
+    const cvx = Number((c as { vx?: number }).vx ?? 0);
+    const cvy = Number((c as { vy?: number }).vy ?? 0);
+    const cvz = Number((c as { vz?: number }).vz ?? 0);
+    const vn = cvx * c.nx + cvy * c.ny + cvz * c.nz;
+    const tx = cvx - vn * c.nx, ty = cvy - vn * c.ny, tz = cvz - vn * c.nz;
+    const wgt = Math.max(1e-6, c.jn || c.fz || 0);
+    slipNum += Math.hypot(tx, ty, tz) * wgt; slipDen += wgt;
+  }
+  const contactSlipSpeed = slipDen > 1e-9 ? slipNum / slipDen : footSpeed;
   const flatTilt = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_FLAT_TILT ?? 0.12));
   const flatArea = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_FLAT_AREA ?? 0.0015));
   const flat = s.contact && contactCount >= 3 && contactArea >= flatArea && footTilt <= flatTilt;
@@ -260,7 +272,7 @@ export function sampleFootContact(w: World, side: 'l' | 'r'): FootSensorReading 
   const copInside = copValid && (hull.length >= 3 ? insideConvex({ x: copXCtrl, z: copZCtrl }, hull) : (copMarginX > 0 && copMarginZ > 0));
   const state: FootContactState = !s.contact
     ? 'airborne'
-    : (!copInside || footSpeed > Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_SLIP_SPEED ?? 0.15)))
+    : (!copInside || contactSlipSpeed > Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_FOOT_SLIP_SPEED ?? 0.15)))
       ? 'slipping'
       : fz > W * 0.15
         ? 'loaded'
@@ -340,6 +352,7 @@ export function sampleFootContact(w: World, side: 'l' | 'r'): FootSensorReading 
     footY: p.y,
     footZ: p.z,
     footSpeed,
+    contactSlipSpeed,
     parts,
     contactEnterFz: enter,
     contactExitFz: exit,
