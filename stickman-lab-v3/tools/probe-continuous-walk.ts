@@ -100,6 +100,9 @@ let minComY = Infinity;
 let groundMargin = Infinity;
 let nonFinite = false;
 let stopRequestedAt = 0;
+let holdStartedAt = 0;
+let prevSubstate = '';
+const handoffEvents: Array<Record<string, unknown>> = [];
 const fastTrail: Array<Record<string, unknown>> = [];
 const fastTraceOn = String(process.env.PROBE_FAST ?? '0') === '1';
 while (w.clock - entry < limit) {
@@ -114,6 +117,22 @@ while (w.clock - entry < limit) {
     // 控制入口已进入保持；开始停稳观察
   }
   w.advance(1);
+  {
+    const fw = (globalThis as { __SQC_FAST_WALK?: Record<string, unknown> }).__SQC_FAST_WALK;
+    if (fw) {
+      const tag = `${fw.mode ?? ''}${fw.substate ? '.' + String(fw.substate) : ''}`;
+      if (tag !== prevSubstate) {
+        handoffEvents.push({
+          t: +w.clock.toFixed(3), from: prevSubstate || null, to: tag,
+          step: fw.completed ?? null, correctedStepId: fw.correctedStepId ?? null,
+          anomalies: fw.unloadAnomalies ?? null, load: fw.fz ?? null,
+          substate: fw.substate ?? null,
+        });
+        if (handoffEvents.length > 240) handoffEvents.shift();
+        prevSubstate = tag;
+      }
+    }
+  }
   if (fastTraceOn) {
     const fw = (globalThis as { __SQC_FAST_WALK?: Record<string, unknown> }).__SQC_FAST_WALK;
     if (fw) { fastTrail.push({ ...fw }); if (fastTrail.length > 2400) fastTrail.shift(); }
@@ -244,7 +263,7 @@ while (w.clock - entry < limit) {
     liftFrames = 0; liftLegalFrames = 0; liftClearOkFrames = 0; liftMinClear = Infinity; liftLegalStreak = 0; liftMaxLegalStreak = 0; liftIssueCounts = {};
     if (targetSteps > 0 && st.completedSteps >= targetSteps && !stopped && ctl.walkActive) {
       ctl.stopWalk();
-      stopped = true; stoppedAt = w.clock; stopCom = [comX, comZ];
+      stopped = true; stoppedAt = 0; stopCom = null;
       stopRequestedAt = w.clock;
     }
   }
@@ -252,7 +271,7 @@ while (w.clock - entry < limit) {
     if (ctl.walkActive) {
       if (w.clock - stopRequestedAt > 5) { failReason = 'stop-not-consumed'; break; }
     } else {
-      if (!stopCom) { stopCom = [comX, comZ]; stoppedAt = w.clock; }
+      if (!stopCom) { stopCom = [comX, comZ]; stoppedAt = w.clock; holdStartedAt = w.clock; }
       stopHoldDrift = Math.max(stopHoldDrift, Math.hypot(comX - stopCom[0], comZ - stopCom[1]));
       const both = !!fl.contact && !!fr.contact;
       stopHoldGap = both ? 0 : stopHoldGap + w.dt;
@@ -288,7 +307,8 @@ report(JSON.stringify({
   finalShiftBlockers: g.__SQC_SLS_STATE?.shiftBlockers ?? null,
   simulatedSeconds: +(w.clock - entry).toFixed(3), minComY: +minComY.toFixed(3), groundMargin,
   speed, phaseTimes: Object.fromEntries(Object.entries(phaseTimes).map(([k, v]) => [k, +v.toFixed(3)])),
-  stopHoldDrift: +stopHoldDrift.toFixed(4), stopMaxGap: +stopMaxGap.toFixed(3),
+  stopHoldDrift: +stopHoldDrift.toFixed(4), stopMaxGap: +stopMaxGap.toFixed(3), stopConfirmedAt: +holdStartedAt.toFixed(3),
+  handoffEvents,
   stepWindowLimit: STEP_WINDOW, stepEvents, lastFrame, topTransitions, transitions,
   app: { targetSpeed: appTargetSpeed, stage2: appStage2, pushPct: appPushPct },
   stage2: (globalThis as { __SQC_WALK_STAGE2?: unknown }).__SQC_WALK_STAGE2 ?? null,

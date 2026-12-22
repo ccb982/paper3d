@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="768" viewBox="0 0 1200 768" role="img" aria-labelledby="ttl desc">
+<title id="ttl">两次起步第 3 步的横向外推质心偏差</title>
+<desc id="desc">右支撑起步从 67.5 毫米增到 75.8 毫米，左支撑起步从 59.8 毫米增到 63.2 毫米。左起第 2 步标记双支撑共 28 拍，仅前 8 拍双脚均确认接触。</desc>
+<g font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<rect x="0" y="0" width="1200" height="768" rx="2" fill="#ffffff"/>
+<rect x="0" y="0" width="1200" height="8" rx="2" fill="#123249"/>
+<text x="48" y="62" font-size="32" fill="#123249" font-weight="700" text-anchor="start">第 3 步接重后，两次起步的横向偏差都在扩大</text>
+<text x="48" y="102" font-size="18" fill="#455e70" font-weight="400" text-anchor="start">左右各一次起步  /  速度请求 0.3275 m/s  /  无外加扰动  /  行走 Stage2 关闭</text>
+<line x1="48" y1="124" x2="1152" y2="124" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="48" y="162" font-size="21" fill="#123249" font-weight="650" text-anchor="start">横向外推质心偏差的绝对值（mm）</text>
+<circle cx="665" cy="155" r="6" fill="#006c69"/>
+<text x="679" y="162" font-size="18" fill="#006c69" font-weight="600" text-anchor="start">右起，第 3 步左脚接重</text>
+<circle cx="920" cy="155" r="6" fill="#965010"/>
+<text x="934" y="162" font-size="18" fill="#965010" font-weight="600" text-anchor="start">左起，第 3 步右脚接重</text>
+<line x1="102" y1="444" x2="1045" y2="444" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="88" y="450" font-size="16" fill="#455e70" font-weight="400" text-anchor="end">55</text>
+<line x1="102" y1="396" x2="1045" y2="396" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="88" y="402" font-size="16" fill="#455e70" font-weight="400" text-anchor="end">60</text>
+<line x1="102" y1="348" x2="1045" y2="348" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="88" y="354" font-size="16" fill="#455e70" font-weight="400" text-anchor="end">65</text>
+<line x1="102" y1="300" x2="1045" y2="300" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="88" y="306" font-size="16" fill="#455e70" font-weight="400" text-anchor="end">70</text>
+<line x1="102" y1="252" x2="1045" y2="252" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="88" y="258" font-size="16" fill="#455e70" font-weight="400" text-anchor="end">75</text>
+<line x1="102" y1="204" x2="1045" y2="204" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="88" y="210" font-size="16" fill="#455e70" font-weight="400" text-anchor="end">80</text>
+<line x1="110" y1="444" x2="110" y2="450" stroke="#455e70" stroke-width="1" stroke-dasharray="none"/>
+<text x="110" y="473" font-size="16" fill="#455e70" font-weight="400" text-anchor="middle">0</text>
+<line x1="242" y1="444" x2="242" y2="450" stroke="#455e70" stroke-width="1" stroke-dasharray="none"/>
+<text x="242" y="473" font-size="16" fill="#455e70" font-weight="400" text-anchor="middle">4</text>
+<line x1="374" y1="444" x2="374" y2="450" stroke="#455e70" stroke-width="1" stroke-dasharray="none"/>
+<text x="374" y="473" font-size="16" fill="#455e70" font-weight="400" text-anchor="middle">8</text>
+<line x1="506" y1="444" x2="506" y2="450" stroke="#455e70" stroke-width="1" stroke-dasharray="none"/>
+<text x="506" y="473" font-size="16" fill="#455e70" font-weight="400" text-anchor="middle">12</text>
+<line x1="638" y1="444" x2="638" y2="450" stroke="#455e70" stroke-width="1" stroke-dasharray="none"/>
+<text x="638" y="473" font-size="16" fill="#455e70" font-weight="400" text-anchor="middle">16</text>
+<line x1="770" y1="444" x2="770" y2="450" stroke="#455e70" stroke-width="1" stroke-dasharray="none"/>
+<text x="770" y="473" font-size="16" fill="#455e70" font-weight="400" text-anchor="middle">20</text>
+<line x1="902" y1="444" x2="902" y2="450" stroke="#455e70" stroke-width="1" stroke-dasharray="none"/>
+<text x="902" y="473" font-size="16" fill="#455e70" font-weight="400" text-anchor="middle">24</text>
+<line x1="1034" y1="444" x2="1034" y2="450" stroke="#455e70" stroke-width="1" stroke-dasharray="none"/>
+<text x="1034" y="473" font-size="16" fill="#455e70" font-weight="400" text-anchor="middle">28</text>
+<line x1="110" y1="204" x2="110" y2="444" stroke="#455e70" stroke-width="1.4" stroke-dasharray="5 5"/>
+<line x1="1034" y1="204" x2="1034" y2="444" stroke="#97344c" stroke-width="1.6" stroke-dasharray="5 5"/>
+<polyline points="110,323.7 143,314.1 176,314.1 209,314.1 242,314.1 275,314.1 308,304.5 341,304.4 374,314 407,304.4 440,307.4 473,304.4 506,294.8 539,294.8 572,291.8 605,291.8 638,294.8 671,282.2 704,282.2 737,279.1 770,269.5 803,279.1 836,276.1 869,266.5 902,263.5 935,256.9 968,253.9 1001,250.9 1034,244.3" fill="none" stroke="#006c69" stroke-width="3.7" stroke-linejoin="round"/>
+<circle cx="110" cy="323.7" r="6" fill="#006c69"/>
+<text x="128" y="308.7" font-size="20" fill="#006c69" font-weight="700" text-anchor="start">67.5</text>
+<circle cx="1034" cy="244.3" r="6" fill="#006c69"/>
+<text x="1052" y="251.3" font-size="20" fill="#006c69" font-weight="700" text-anchor="start">75.8</text>
+<polyline points="110,397.8 143,388.2 176,397.8 209,397.8 242,391.1 275,391.1 308,391.1 341,391.1 374,391.1 407,394.1 440,384.4 473,394 506,384.4 539,384.4 572,384.4 605,374.8 638,387.4 671,387.4 704,374.8 737,374.8 770,368.2 803,368.2 836,374.8 869,365.1 902,368.1 935,365.1 968,355.5 1001,358.5 1034,365.1" fill="none" stroke="#965010" stroke-width="3.7" stroke-linejoin="round"/>
+<circle cx="110" cy="397.8" r="6" fill="#965010"/>
+<text x="128" y="382.8" font-size="20" fill="#965010" font-weight="700" text-anchor="start">59.8</text>
+<circle cx="1034" cy="365.1" r="6" fill="#965010"/>
+<text x="1052" y="372.1" font-size="20" fill="#965010" font-weight="700" text-anchor="start">63.2</text>
+<text x="110" y="503" font-size="17" fill="#455e70" font-weight="500" text-anchor="middle">进入双支撑</text>
+<text x="580" y="503" font-size="17" fill="#455e70" font-weight="400" text-anchor="middle">相对物理拍数（480 Hz）</text>
+<text x="1034" y="503" font-size="17" fill="#97344c" font-weight="600" text-anchor="middle">下一脚收到起摆命令</text>
+<line x1="48" y1="530" x2="1152" y2="530" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="48" y="574" font-size="24" fill="#123249" font-weight="700" text-anchor="start">左起第 2 步，后脚提前失去接触确认</text>
+<rect x="51" y="601" width="35" height="30" rx="2" fill="#006c69"/>
+<rect x="90.3" y="601" width="35" height="30" rx="2" fill="#006c69"/>
+<rect x="129.6" y="601" width="35" height="30" rx="2" fill="#006c69"/>
+<rect x="168.89999999999998" y="601" width="35" height="30" rx="2" fill="#006c69"/>
+<rect x="208.2" y="601" width="35" height="30" rx="2" fill="#006c69"/>
+<rect x="247.5" y="601" width="35" height="30" rx="2" fill="#006c69"/>
+<rect x="286.79999999999995" y="601" width="35" height="30" rx="2" fill="#006c69"/>
+<rect x="326.09999999999997" y="601" width="35" height="30" rx="2" fill="#006c69"/>
+<rect x="365.4" y="601" width="35" height="30" rx="2" fill="#bd5366"/>
+<rect x="404.7" y="601" width="35" height="30" rx="2" fill="#bd5366"/>
+<rect x="444" y="601" width="35" height="30" rx="2" fill="#bd5366"/>
+<rect x="483.29999999999995" y="601" width="35" height="30" rx="2" fill="#bd5366"/>
+<rect x="522.5999999999999" y="601" width="35" height="30" rx="2" fill="#bd5366"/>
+<rect x="561.9" y="601" width="35" height="30" rx="2" fill="#bd5366"/>
+<rect x="601.1999999999999" y="601" width="35" height="30" rx="2" fill="#bd5366"/>
+<rect x="640.5" y="601" width="35" height="30" rx="2" fill="#bd5366"/>
+<rect x="679.8" y="601" width="35" height="30" rx="2" fill="#bd5366"/>
+<rect x="719.0999999999999" y="601" width="35" height="30" rx="2" fill="#bd5366"/>
+<rect x="758.4" y="601" width="35" height="30" rx="2" fill="#bd5366"/>
+<rect x="797.6999999999999" y="601" width="35" height="30" rx="2" fill="#bd5366"/>
+<rect x="837" y="601" width="35" height="30" rx="2" fill="#bd5366"/>
+<rect x="876.3" y="601" width="35" height="30" rx="2" fill="#bd5366"/>
+<rect x="915.5999999999999" y="601" width="35" height="30" rx="2" fill="#bd5366"/>
+<rect x="954.9" y="601" width="35" height="30" rx="2" fill="#bd5366"/>
+<rect x="994.1999999999999" y="601" width="35" height="30" rx="2" fill="#bd5366"/>
+<rect x="1033.5" y="601" width="35" height="30" rx="2" fill="#bd5366"/>
+<rect x="1072.8" y="601" width="35" height="30" rx="2" fill="#bd5366"/>
+<rect x="1112.1" y="601" width="35" height="30" rx="2" fill="#bd5366"/>
+<text x="205" y="663" font-size="18" fill="#006c69" font-weight="600" text-anchor="middle">8 拍双脚均接触</text>
+<text x="754" y="663" font-size="18" fill="#97344c" font-weight="600" text-anchor="middle">20 拍后脚无接触确认</text>
+<line x1="48" y1="692" x2="1152" y2="692" stroke="#d4dfe6" stroke-width="1" stroke-dasharray="none"/>
+<text x="48" y="727" font-size="17" fill="#455e70" font-weight="400" text-anchor="start">数据取自 rep_r_3009 和 rep_l_3009。上图比较实测与同拍计划，虚线标出起止时点。下图每格代表一拍。</text>
+</g>
+</svg>
