@@ -19,6 +19,7 @@ export class StandServoCommand implements LowerBodyCommand {
   private readonly qRef: Float64Array;
   private readonly kp: Float64Array;
   private readonly kd: Float64Array;
+  private holdEntryPose = false;
 
   constructor(private readonly n: number) {
     this.tauGravity = new Float64Array(n);
@@ -28,7 +29,11 @@ export class StandServoCommand implements LowerBodyCommand {
     this.kd = new Float64Array(n);
   }
 
+  /** Walk→stand handoff: stabilize at the already risen double-support pose. */
+  holdCurrentPose(): void { this.holdEntryPose = true; }
+
   reset(): void {
+    this.holdEntryPose = false;
     this.entryQ = null;
     this.elapsed = 0;
     this.tauGravity.fill(0);
@@ -51,6 +56,12 @@ export class StandServoCommand implements LowerBodyCommand {
     const st0 = ctx.stage0 ?? (globalThis as { __SQC_STAGE0?: Stage0State }).__SQC_STAGE0;
     const s2 = buildStandStage2(ctx.world, this.entryQ, this.elapsed, dt, ctx.upperOnly === true);
     this.qRef.set(s2.qRef);
+    if (this.holdEntryPose && this.entryQ) {
+      for (let i = 0; i < this.n; i++) {
+        const d = body.dofs[i]!;
+        if (/^(hip|knee|foot|ankle|spine|neck)_/.test(d.name)) this.qRef[i] = this.entryQ[i]!;
+      }
+    }
     this.kp.set(s2.kp);
     this.kd.set(s2.kd);
     this.tauGravity.fill(0);

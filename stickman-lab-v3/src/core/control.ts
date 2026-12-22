@@ -107,6 +107,7 @@ export class ControlModule {
   private singleLegOn = false;
   private readonly walkCommand: WalkServoCommand;
   private walkOn = false;
+  private walkHandoffStand = false;
   private readonly bounce: BounceServo;
   private prevSquatDownMode = false;
   private prevSquatRiseMode = false;
@@ -173,6 +174,7 @@ export class ControlModule {
     this.singleLegOn = false;
     this.walkCommand.reset();
     this.walkOn = false;
+    this.walkHandoffStand = false;
     this.squatCommand.reset();
     this.actions.status.t = 0;
     this.actions.status.phase = null;
@@ -206,6 +208,7 @@ export class ControlModule {
 
   requestSingleLegStep(stanceSide: 'l' | 'r' = 'r'): 'started' | 'queued' | 'duplicate' | 'rejected' {
     if (baseState() !== 'stand' || this.walkOn) return 'rejected';
+    this.walkHandoffStand = false;
     if (this.singleLegOn && this.lowerCommand === this.singleLegCommand) {
       // 换侧先进入已有命令层的预约入口，不重置世界、上身参考或上一脚状态。
       return this.singleLegCommand.requestStep(stanceSide);
@@ -246,6 +249,7 @@ export class ControlModule {
 
   startWalk(stanceSide: 'l' | 'r' = 'r', cycle = false, opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number }): boolean {
     if (baseState() !== 'stand' || this.walkOn) return false;
+    this.walkHandoffStand = false;
     if (!this.walkCommand.start(stanceSide, cycle, this.singleLegOn, opts)) return false;
     this.actions.abort();
     this.actions.idleEnabled = false;
@@ -469,7 +473,8 @@ export class ControlModule {
     const upperOnly = this.actions.status.active && !actionUsesLower;
     const singleLegRequested = this.singleLegOn && baseState() === 'stand';
     const walkRequested = this.walkOn && baseState() === 'stand';
-    const lowerExternal = lowerRequested && baseState() === 'stand' && (!this.actions.status.active || upperOnly || singleLegRequested || walkRequested);
+    if (this.actions.status.active) this.walkHandoffStand = false;
+    const lowerExternal = lowerRequested && baseState() === 'stand' && (!this.actions.status.active || upperOnly || singleLegRequested || walkRequested || this.walkHandoffStand);
     const squatDownMode = this.actions.status.id === 'squatDown' && this.actions.status.phase === '手下蹲';
     const riseHandoff = (globalThis as { __SQC_RISE_HANDOFF?: { t?: number } }).__SQC_RISE_HANDOFF;
     const riseDone = (globalThis as { __SQC_RISE_CMD?: { done?: number } }).__SQC_RISE_CMD?.done === 1;
@@ -520,10 +525,22 @@ export class ControlModule {
       if (out.delegate) {
         (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD = false;
         if (singleLegOwned) {
-          this.singleLegOn = false;
-          this.singleLegCommand.stop();
-          if (this.lowerCommand === this.singleLegCommand) this.lowerCommand = this.standCommand;
-          this.standCommand.reset();
+          const wasWalkHandoff = (globalThis as { __SQC_WALK_HANDOFF?: { mode?: string } }).__SQC_WALK_HANDOFF?.mode === 'standHold';
+          if (this.walkHandoffStand) {
+            // 已由稳定双支撑保持器接管站立等待；保持输出驱动，允许其他命令接管。
+            applyLowerBodyPDDirect(this.world, out);
+          } else if (wasWalkHandoff) {
+            // 行走到站立交接：释放 singleLeg 占用，但保留下层稳定双支撑保持器，
+            // 允许用户立即执行其他命令；它会在其他命令接管时自动退出。
+            this.singleLegOn = false;
+            this.walkHandoffStand = true;
+            this.lowerCommand = this.singleLegCommand;
+          } else {
+            this.singleLegOn = false;
+            this.singleLegCommand.stop();
+            if (this.lowerCommand === this.singleLegCommand) this.lowerCommand = this.standCommand;
+            this.standCommand.reset();
+          }
         }
         if (walkOwned) {
           this.walkOn = false;

@@ -765,22 +765,38 @@ export class FastWalkEngine {
     const pitchTarget = -2.5 * DEG;
     if (!this.upperRef) this.upperRef = new SingleLegUpperBody(w);
     const upperBody = this.upperRef.balance(w, envNum('SQC_FAST_UPPER_FORWARD', 0.5), 1);
-    const upperGain = envNum('SQC_FAST_UPPER_GAIN', 1.0);
+    const stopUpper = this.stopRequested || this.mode === 'hold';
+    const upperGain = envNum('SQC_FAST_UPPER_GAIN', 1.0)
+      * (stopUpper ? envNum('SQC_FAST_STOP_UPPER_GAIN', 1.8) : 1.0);
+    const spineK = 160 * (stopUpper ? envNum('SQC_FAST_STOP_SPINE_GAIN', 1.4) : 1.0);
+    const spineD = 10 * (stopUpper ? envNum('SQC_FAST_STOP_SPINE_GAIN', 1.4) : 1.0);
     for (const [key, share] of [['spine1', 0.4], ['spine2', 0.35], ['spine3', 0.25]] as const) {
       const x = b.dofByName(key, 0), y = b.dofByName(key, 1), z = b.dofByName(key, 2);
       const d = b.dofs[z]!;
       const tg = this.mode === 'double' && stage2 ? envNum('SQC_FAST_STAGE2_TRUNK_GAIN', 1) : 0;
-      this.ff[x] = this.ff[x]! + share * (-160 * chestAngles[0] - 10 * cw.x + tg * 160 * (stage2?.trunkRollDelta ?? 0));
+      this.ff[x] = this.ff[x]! + share * (-spineK * chestAngles[0] - spineD * cw.x + tg * 160 * (stage2?.trunkRollDelta ?? 0));
       s2.qRef[z] = clamp(s2.qRef[z]! + share * (pitchTarget + 2 * DEG), d.min, d.max);
-      this.ff[z] = this.ff[z]! + share * (-160 * (chestAngles[2] - pitchTarget) - 10 * cw.z + tg * 160 * (stage2?.trunkPitchDelta ?? 0));
+      this.ff[z] = this.ff[z]! + share * (-spineK * (chestAngles[2] - pitchTarget) - spineD * cw.z + tg * 160 * (stage2?.trunkPitchDelta ?? 0));
       addWorldMoment(w, this.ff, [x, y, z], [upperGain * upperBody.rollMoment, 0, upperGain * upperBody.pitchMoment], share);
     }
 
     const supportSide: LowerBodyOutput['support'] = wrenches.length >= 2 ? 'both' : wrenches[0]?.side ?? 'none';
+    if (this.mode === 'hold') {
+      const standUpOk = sf.contact && wf.contact
+        && Math.abs(st.comY - this.comY0) <= envNum('SQC_FAST_STAND_READY_COM_TOL', 0.03)
+        && Math.hypot(st.comVX, st.comVZ) <= envNum('SQC_FAST_STAND_READY_SPEED', 0.06)
+        && Math.abs(st.comVY) <= 0.12
+        && Math.abs(pelvisAngles[0]) < 0.20 && Math.abs(pelvisAngles[2]) < 0.20;
+      this.holdRiseStableT = standUpOk ? this.holdRiseStableT + dt : 0;
+      if (this.holdRiseStableT >= envNum('SQC_FAST_STAND_READY_T', 0.15)) this.standHandoffReady = true;
+    } else {
+      this.holdRiseStableT = 0;
+    }
     const out: LowerBodyOutput = {
       ...s2, ff: this.ff, tauGravity: this.unusedGravity, support: supportSide,
       copRef: totalCop, mode: 'singleLegV2',
     };
+    if (this.standHandoffReady) out.delegate = true;
     this.lastOut = out;
     let confirmTransfer = false;
     let cancelTransfer = false;
@@ -879,9 +895,9 @@ export class FastWalkEngine {
     const wf = st.feet[frameSwing === 'l' ? 0 : 1]!;
     const weight = extra?.weight ?? this.w.sk.massTotal * G;
     const state = {
-      phase: this.phase, active: true, stanceSide: frameStance, swingSide: frameSwing,
+      phase: this.standHandoffReady ? 'done' : this.phase, active: !this.standHandoffReady, stanceSide: frameStance, swingSide: frameSwing,
       phaseT: this.phaseT, shiftU: 0, liftU: this.mode === 'swing' ? extra?.swingU ?? 0 : 0,
-      support: out?.support ?? 'both', legal: true, issues: [], result: this.mode === 'hold' ? 'held-step' : null,
+      support: out?.support ?? 'both', legal: true, issues: [], result: this.standHandoffReady ? 'standing' : this.mode === 'hold' ? 'held-step' : null,
       swingContact: wf.contact, swingY: wf.footY, swingTilt: wf.footTilt,
       swingClearance: Math.max(0, wf.footY - this.groundY ? wf.footY - this.groundY : 0),
       horizontalError: extra ? Math.hypot(wf.footX - extra.swingTargetX, wf.footZ - extra.swingTargetZ) : 0,
