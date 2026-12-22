@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="805" viewBox="0 0 1280 805" role="img" aria-labelledby="title desc">
+<title id="title">第五步接触与受力记录</title>
+<desc id="desc">右支撑起步，无外力。计步当拍两膝的逆解目标交叉。计步后左脚失去接触。在右脚开始起摆时，左脚载荷为零，右脚仍承受体重的 108%。</desc>
+<rect width="1280" height="805" fill="white"/>
+<g font-family="Microsoft YaHei, Noto Sans CJK SC, SimHei, sans-serif">
+<rect x="0" y="0" width="1280" height="9" fill="#112f43"/>
+<text x="53" y="65" font-size="34" fill="#112f43" font-weight="700" text-anchor="start">第 5 步计数后，左脚没有接住体重</text>
+<text x="1227" y="62" font-size="18" fill="#486176" font-weight="500" text-anchor="end">fw36   /   右支撑起步   /   无外加推力</text>
+<line x1="53" y1="94" x2="1227" y2="94" stroke="#d6e1e8" stroke-width="1" stroke-dasharray="none"/>
+<text x="53" y="134" font-size="24" fill="#112f43" font-weight="700" text-anchor="start">两膝逆解目标在同一拍交换</text>
+<text x="198" y="177" font-size="18" fill="#486176" font-weight="400" text-anchor="middle">前一拍</text>
+<text x="489" y="177" font-size="18" fill="#486176" font-weight="400" text-anchor="middle">计步当拍</text>
+<line x1="198" y1="211" x2="489" y2="303" stroke="#00776e" stroke-width="3" stroke-dasharray="none"/>
+<circle cx="198" cy="211" r="6" fill="#00776e"/>
+<circle cx="489" cy="303" r="6" fill="#00776e"/>
+<text x="177" y="218" font-size="21" fill="#00776e" font-weight="600" text-anchor="end">左膝  -0.3°</text>
+<text x="511" y="310" font-size="21" fill="#00776e" font-weight="600" text-anchor="start">左膝  -33.7°</text>
+<line x1="198" y1="303" x2="489" y2="211" stroke="#b95518" stroke-width="3" stroke-dasharray="none"/>
+<circle cx="198" cy="303" r="6" fill="#b95518"/>
+<circle cx="489" cy="211" r="6" fill="#b95518"/>
+<text x="177" y="310" font-size="21" fill="#b95518" font-weight="600" text-anchor="end">右膝  -33.7°</text>
+<text x="511" y="218" font-size="21" fill="#b95518" font-weight="600" text-anchor="start">右膝  -0.3°</text>
+<line x1="670" y1="123" x2="670" y2="325" stroke="#d6e1e8" stroke-width="1" stroke-dasharray="none"/>
+<text x="710" y="142" font-size="23" fill="#112f43" font-weight="700" text-anchor="start">106 拍的换重期里，左脚有 98 拍无接触</text>
+<text x="710" y="199" font-size="20" fill="#486176" font-weight="600" text-anchor="start">0.0 ms</text>
+<text x="857" y="199" font-size="21" fill="#112f43" font-weight="400" text-anchor="start">控制器记为第 5 步</text>
+<text x="710" y="252" font-size="20" fill="#486176" font-weight="600" text-anchor="start">16.7 ms</text>
+<text x="857" y="252" font-size="21" fill="#112f43" font-weight="400" text-anchor="start">左脚失去接触确认</text>
+<text x="710" y="305" font-size="20" fill="#9e3147" font-weight="600" text-anchor="start">220.8 ms</text>
+<text x="857" y="305" font-size="21" fill="#9e3147" font-weight="600" text-anchor="start">右脚进入起摆，仍承重 108%</text>
+<line x1="53" y1="348" x2="1227" y2="348" stroke="#d6e1e8" stroke-width="1" stroke-dasharray="none"/>
+<text x="53" y="391" font-size="24" fill="#112f43" font-weight="700" text-anchor="start">两脚法向载荷占体重的比例</text>
+<circle cx="924" cy="384" r="6" fill="#00776e"/>
+<text x="940" y="391" font-size="18" fill="#00776e" font-weight="600" text-anchor="start">左脚（新支撑）</text>
+<circle cx="1086" cy="384" r="6" fill="#b95518"/>
+<text x="1102" y="391" font-size="18" fill="#b95518" font-weight="600" text-anchor="start">右脚（原支撑）</text>
+<rect x="313" y="464.6" width="643.1" height="206.39999999999998" fill="#faedf0"/>
+<line x1="96" y1="671" x2="1213" y2="671" stroke="#d6e1e8" stroke-width="1" stroke-dasharray="none"/>
+<text x="82" y="677" font-size="16" fill="#486176" font-weight="400" text-anchor="end">0%</text>
+<line x1="96" y1="628" x2="1213" y2="628" stroke="#d6e1e8" stroke-width="1" stroke-dasharray="none"/>
+<text x="82" y="634" font-size="16" fill="#486176" font-weight="400" text-anchor="end">25%</text>
+<line x1="96" y1="585" x2="1213" y2="585" stroke="#d6e1e8" stroke-width="1" stroke-dasharray="none"/>
+<text x="82" y="591" font-size="16" fill="#486176" font-weight="400" text-anchor="end">50%</text>
+<line x1="96" y1="542" x2="1213" y2="542" stroke="#d6e1e8" stroke-width="1" stroke-dasharray="none"/>
+<text x="82" y="548" font-size="16" fill="#486176" font-weight="400" text-anchor="end">75%</text>
+<line x1="96" y1="499" x2="1213" y2="499" stroke="#d6e1e8" stroke-width="1" stroke-dasharray="none"/>
+<text x="82" y="505" font-size="16" fill="#486176" font-weight="400" text-anchor="end">100%</text>
+<line x1="103" y1="671" x2="103" y2="678" stroke="#486176" stroke-width="1" stroke-dasharray="none"/>
+<text x="103" y="701" font-size="16" fill="#486176" font-weight="400" text-anchor="middle">-50</text>
+<line x1="260.5" y1="671" x2="260.5" y2="678" stroke="#486176" stroke-width="1" stroke-dasharray="none"/>
+<text x="260.5" y="701" font-size="16" fill="#486176" font-weight="400" text-anchor="middle">0</text>
+<line x1="418" y1="671" x2="418" y2="678" stroke="#486176" stroke-width="1" stroke-dasharray="none"/>
+<text x="418" y="701" font-size="16" fill="#486176" font-weight="400" text-anchor="middle">50</text>
+<line x1="575.5" y1="671" x2="575.5" y2="678" stroke="#486176" stroke-width="1" stroke-dasharray="none"/>
+<text x="575.5" y="701" font-size="16" fill="#486176" font-weight="400" text-anchor="middle">100</text>
+<line x1="733" y1="671" x2="733" y2="678" stroke="#486176" stroke-width="1" stroke-dasharray="none"/>
+<text x="733" y="701" font-size="16" fill="#486176" font-weight="400" text-anchor="middle">150</text>
+<line x1="890.5" y1="671" x2="890.5" y2="678" stroke="#486176" stroke-width="1" stroke-dasharray="none"/>
+<text x="890.5" y="701" font-size="16" fill="#486176" font-weight="400" text-anchor="middle">200</text>
+<line x1="1048" y1="671" x2="1048" y2="678" stroke="#486176" stroke-width="1" stroke-dasharray="none"/>
+<text x="1048" y="701" font-size="16" fill="#486176" font-weight="400" text-anchor="middle">250</text>
+<line x1="1205.5" y1="671" x2="1205.5" y2="678" stroke="#486176" stroke-width="1" stroke-dasharray="none"/>
+<text x="1205.5" y="701" font-size="16" fill="#486176" font-weight="400" text-anchor="middle">300</text>
+<line x1="260.5" y1="449" x2="260.5" y2="671" stroke="#9e3147" stroke-width="1.8" stroke-dasharray="6 4"/>
+<text x="260.5" y="438" font-size="17" fill="#9e3147" font-weight="600" text-anchor="middle">第 5 步计数</text>
+<line x1="956.1" y1="449" x2="956.1" y2="671" stroke="#9e3147" stroke-width="1.8" stroke-dasharray="6 4"/>
+<text x="956.1" y="438" font-size="17" fill="#9e3147" font-weight="600" text-anchor="middle">第 6 步起摆</text>
+<polyline points="103,492.1 109.6,492.1 116.1,492.1 122.7,493.8 129.2,493.8 135.8,495.6 142.4,495.6 148.9,497.3 155.5,497.3 162.1,497.3 168.6,497.3 175.2,497.3 181.8,497.3 188.3,497.3 194.9,497.3 201.4,497.3 208,497.3 214.6,495.6 221.1,495.6 227.7,495.6 234.3,495.6 240.8,495.6 247.4,497.3 253.9,497.3 260.5,497.3 267.1,500.7 273.6,497.3 280.2,497.3 286.7,499 293.3,499 299.9,500.7 306.4,500.7 313,500.7 319.6,499 326.1,499 332.7,499 339.3,499 345.8,497.3 352.4,497.3 358.9,497.3 365.5,495.6 372.1,495.6 378.6,493.8 385.2,493.8 391.8,493.8 398.3,493.8 404.9,493.8 411.4,492.1 418,493.8 424.6,493.8 431.1,493.8 437.7,493.8 444.2,493.8 450.8,495.6 457.4,495.6 463.9,495.6 470.5,495.6 477.1,495.6 483.6,493.8 490.2,493.8 496.8,493.8 503.3,493.8 509.9,492.1 516.4,497.3 523,492.1 529.6,492.1 536.1,492.1 542.7,488.7 549.3,492.1 555.8,488.7 562.4,493.8 568.9,490.4 575.5,493.8 582.1,490.4 588.6,493.8 595.2,490.4 601.7,493.8 608.3,490.4 614.9,493.8 621.4,490.4 628,493.8 634.6,490.4 641.1,493.8 647.7,490.4 654.3,495.6 660.8,490.4 667.4,495.6 673.9,490.4 680.5,495.6 687.1,490.4 693.6,495.6 700.2,490.4 706.8,495.6 713.3,490.4 719.9,495.6 726.4,490.4 733,495.6 739.6,490.4 746.1,493.8 752.7,488.7 759.2,493.8 765.8,488.7 772.4,492.1 778.9,487 785.5,490.4 792.1,485.2 798.6,488.7 805.2,487 811.8,485.2 818.3,488.7 824.9,487 831.4,485.2 838,488.7 844.6,483.5 851.1,487 857.7,485.2 864.3,485.2 870.8,488.7 877.4,485.2 883.9,488.7 890.5,483.5 897.1,485.2 903.6,483.5 910.2,480.1 916.7,485.2 923.3,480.1 929.9,485.2 936.4,481.8 943,485.2 949.6,481.8 956.1,485.2 962.7,481.8 969.3,485.2 975.8,488.7 982.4,492.1 988.9,495.6 995.5,497.3 1002.1,500.7 1008.6,512.8 1015.2,526.5 1021.8,540.3 1028.3,552.3 1034.9,564.4 1041.4,573 1048,581.6 1054.6,588.4 1061.1,595.3 1067.7,600.5 1074.2,605.6 1080.8,610.8 1087.4,616 1093.9,619.4 1100.5,621.1 1107.1,622.8 1113.6,626.3 1120.2,628 1126.8,629.7 1133.3,631.4 1139.9,633.2 1146.4,633.2 1153,633.2 1159.6,634.9 1166.1,636.6 1172.7,636.6 1179.3,636.6 1185.8,638.3 1192.4,638.3 1198.9,638.3 1205.5,640" fill="none" stroke="#b95518" stroke-width="3.2" stroke-linejoin="round"/>
+<circle cx="956.1" cy="485.2" r="5" fill="#b95518"/>
+<polyline points="103,671 109.6,671 116.1,671 122.7,671 129.2,671 135.8,671 142.4,671 148.9,671 155.5,671 162.1,669.3 168.6,669.3 175.2,669.3 181.8,669.3 188.3,669.3 194.9,669.3 201.4,669.3 208,669.3 214.6,669.3 221.1,669.3 227.7,669.3 234.3,667.6 240.8,667.6 247.4,667.6 253.9,667.6 260.5,662.4 267.1,646.9 273.6,641.8 280.2,641.8 286.7,641.8 293.3,640 299.9,643.5 306.4,646.9 313,671 319.6,671 326.1,671 332.7,671 339.3,671 345.8,671 352.4,671 358.9,671 365.5,671 372.1,671 378.6,671 385.2,671 391.8,671 398.3,671 404.9,671 411.4,671 418,671 424.6,671 431.1,671 437.7,671 444.2,671 450.8,671 457.4,671 463.9,671 470.5,671 477.1,671 483.6,671 490.2,671 496.8,671 503.3,671 509.9,671 516.4,671 523,671 529.6,671 536.1,671 542.7,671 549.3,671 555.8,671 562.4,671 568.9,671 575.5,671 582.1,671 588.6,671 595.2,671 601.7,671 608.3,671 614.9,671 621.4,671 628,671 634.6,671 641.1,671 647.7,671 654.3,671 660.8,671 667.4,671 673.9,671 680.5,671 687.1,671 693.6,671 700.2,671 706.8,671 713.3,671 719.9,671 726.4,671 733,671 739.6,671 746.1,671 752.7,671 759.2,671 765.8,671 772.4,671 778.9,671 785.5,671 792.1,671 798.6,671 805.2,671 811.8,671 818.3,671 824.9,671 831.4,671 838,671 844.6,671 851.1,671 857.7,671 864.3,671 870.8,671 877.4,671 883.9,671 890.5,671 897.1,671 903.6,671 910.2,671 916.7,671 923.3,671 929.9,671 936.4,671 943,671 949.6,671 956.1,671 962.7,671 969.3,671 975.8,671 982.4,671 988.9,652.1 995.5,640 1002.1,512.8 1008.6,514.5 1015.2,521.4 1021.8,531.7 1028.3,542 1034.9,554 1041.4,566.1 1048,576.4 1054.6,583.3 1061.1,590.2 1067.7,598.8 1074.2,605.6 1080.8,610.8 1087.4,616 1093.9,621.1 1100.5,622.8 1107.1,626.3 1113.6,628 1120.2,629.7 1126.8,631.4 1133.3,631.4 1139.9,631.4 1146.4,631.4 1153,631.4 1159.6,629.7 1166.1,629.7 1172.7,628 1179.3,626.3 1185.8,624.6 1192.4,622.8 1198.9,621.1 1205.5,621.1" fill="none" stroke="#00776e" stroke-width="3.2" stroke-linejoin="round"/>
+<circle cx="956.1" cy="671" r="5" fill="#00776e"/>
+<text x="638" y="572" font-size="21" fill="#9e3147" font-weight="600" text-anchor="middle">名义双支撑期间左脚无接触</text>
+<text x="638" y="605" font-size="18" fill="#9e3147" font-weight="500" text-anchor="middle">持续约 204 ms</text>
+<text x="944" y="469" font-size="18" fill="#b95518" font-weight="600" text-anchor="start">右 108%</text>
+<text x="934" y="654" font-size="18" fill="#00776e" font-weight="600" text-anchor="start">左 0%</text>
+<text x="650" y="736" font-size="17" fill="#486176" font-weight="400" text-anchor="middle">相对第 5 次计数的时间（毫秒）</text>
+<text x="53" y="780" font-size="17" fill="#486176" font-weight="400" text-anchor="start">上图是关节逆解目标，身体实际角度未瞬间互换。下图取逐拍滤波载荷，粉色区间截至右脚进入起摆。</text>
+</g>
+</svg>
