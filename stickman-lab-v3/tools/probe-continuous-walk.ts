@@ -401,7 +401,7 @@ report(JSON.stringify({
   stepWindowLimit: STEP_WINDOW, stepEvents, lastFrame, topTransitions, transitions,
   stepBodies,
   app: { targetSpeed: appTargetSpeed, stage2: appStage2, pushPct: appPushPct },
-  finalWorld: (() => { const st0 = g.__SQC_STAGE0; const c = ctl.sensors.com; const fl = footPart('l').translation(), fr = footPart('r').translation(); return { com: [+c[0]!.toFixed(4), +c[1]!.toFixed(4), +c[2]!.toFixed(4)], feet: { l: [+fl.x.toFixed(3), +fl.y.toFixed(3), +fl.z.toFixed(3)], r: [+fr.x.toFixed(3), +fr.y.toFixed(3), +fr.z.toFixed(3)] }, contacts: st0?.feet?.map(x => x.contact) ?? null, fz: st0?.feet?.map(x => +(Number(x.fz ?? 0) / weight).toFixed(2)) ?? null }; })(),
+  finalWorld: (() => { const st0 = g.__SQC_STAGE0; const c = ctl.sensors.com; const fl = footPart('l').translation(), fr = footPart('r').translation(); return { com: [+c[0]!.toFixed(4), +c[1]!.toFixed(4), +c[2]!.toFixed(4)], feet: { l: [+fl.x.toFixed(3), +fl.y.toFixed(3), +fl.z.toFixed(3)], r: [+fr.x.toFixed(3), +fr.y.toFixed(3), +fr.z.toFixed(3)] }, contacts: st0?.feet?.map(x => x.contact) ?? null, fz: st0?.feet?.map(x => +(Number(x.fz ?? 0) / weight).toFixed(2)) ?? null, walkActive: ctl.walkActive, singleLegActive: ctl.singleLegActive }; })(),
   stage2: (globalThis as { __SQC_WALK_STAGE2?: unknown }).__SQC_WALK_STAGE2 ?? null,
   disturbance: (globalThis as { __SQC_WALK_DISTURBANCE?: unknown }).__SQC_WALK_DISTURBANCE ?? null,
   fastTrail: fastTraceOn ? fastTrail : undefined,

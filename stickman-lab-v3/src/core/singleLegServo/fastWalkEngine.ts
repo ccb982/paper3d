@@ -122,6 +122,8 @@ export class FastWalkEngine {
   private S: number;
   private lastOut: LowerBodyOutput;
   private prevAnkleQ: Float64Array | null = null;
+  private holdRiseStableT = 0;
+  private standHandoffReady = false;
 
   constructor(w: World, stance: SingleLegSide, private readonly targetSpeed: number, stage2 = false) {
     this.w = w;
@@ -189,6 +191,8 @@ export class FastWalkEngine {
     };
     void otherFoot;
     this.ready = true;
+    this.holdRiseStableT = 0;
+    this.standHandoffReady = false;
     this.t = 0;
     this.mode = 'prep';
     this.modeT = 0;

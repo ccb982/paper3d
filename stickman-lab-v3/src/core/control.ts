@@ -538,7 +538,7 @@ export class ControlModule {
       }
       else applyLowerBodyPDDirect(this.world, out);
       if (walkOwned && !out.delegate && this.walkCommand.complete) {
-        // 继续保持实际落脚形成的双支撑，允许从同一状态站起或接着走。
+        // 继续保持实际落脚形成的双支撑，允许按钮从同一状态接着走。
         this.walkOn = false;
         this.singleLegOn = true;
         this.lowerCommand = this.singleLegCommand;
