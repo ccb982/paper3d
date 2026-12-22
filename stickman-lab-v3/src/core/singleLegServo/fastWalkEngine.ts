@@ -11,7 +11,7 @@ import type { SingleLegSide } from './singleLegPosture';
 import { addWorldMoment } from './singleLegSupport';
 import { SingleLegUpperBody } from './singleLegUpperBody';
 import type { SingleLegState } from './singleLegReducedCommand';
-import { computeWalkStage2 } from './walkStage2';
+import { computeWalkStage2, type WalkStage2Result } from './walkStage2';
 
 const envNum = (k: string, d: number): number => {
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
@@ -94,7 +94,8 @@ export class FastWalkEngine {
   private unloadT = 0;
   private unloadContactLost = 0;
   private readonly stage2Enabled: boolean;
-  private stage2Last: unknown = null;
+  private stage2Last: WalkStage2Result | null = null;
+  private gateDebug: unknown = null;
   private stage2Applied: unknown = null;
   private swingStartT = 0;
   private swingStart: V3 = [0, 0, 0];
@@ -380,28 +381,23 @@ export class FastWalkEngine {
       const u = clamp(this.modeT / this.S, 0, 1);
       this.phase = u < 0.62 ? 'lift' : u < 0.93 ? 'single' : 'land';
     } else if (this.mode === 'double') {
-      const phase = this.doublePhase ?? 'correct';
       const stanceOk = sf.contact && sf.fz >= envNum('SQC_FAST_DOUBLE_STANCE_MIN', 0.52) * weight;
       const rearUnloaded = wf.fz <= envNum('SQC_FAST_DOUBLE_REAR_MAX', 0.24) * weight;
+      this.unloadT += dt;
       if (this.stopRequested) {
         if (sf.contact && wf.contact) this.enterHold();
-      } else if (phase === 'correct') {
-        const both = sf.contact && wf.contact;
-        const observed = this.modeT >= envNum('SQC_FAST_CORRECT_MIN_T', 0.03);
-        const timeout = this.modeT >= envNum('SQC_FAST_CORRECT_TIMEOUT', 0.50);
-        const rearLostButStanceOk = observed && sf.contact && sf.fz >= envNum('SQC_FAST_DOUBLE_STANCE_MIN', 0.52) * weight;
-        if ((both && observed) || (rearLostButStanceOk && !wf.contact) || (timeout && sf.contact)) {
-          this.doublePhase = 'unload';
-          this.modeT = 0;
-          this.unloadT = 0;
-          this.correctedStepId = this.completedSteps;
-        }
       } else {
-        this.unloadT += dt;
-        const minUnload = envNum('SQC_FAST_UNLOAD_MIN_T', 0.03);
+        const minDouble = envNum('SQC_FAST_DOUBLE_MIN_T', 0.06);
+        const tiltOk = Math.abs(pelvisAngles[0]) < envNum('SQC_FAST_DOUBLE_ROLL_MAX', 0.35)
+          && Math.abs(pelvisAngles[2]) < envNum('SQC_FAST_DOUBLE_PITCH_MAX', 0.35);
+        const feetOk = sf.footTilt < envNum('SQC_FAST_DOUBLE_FOOT_TILT_MAX', 0.35)
+          && (!wf.contact || wf.footTilt < envNum('SQC_FAST_DOUBLE_FOOT_TILT_MAX', 0.35));
         const lostOk = wf.contact || (sf.contact && sf.fz >= envNum('SQC_FAST_DOUBLE_STANCE_MIN', 0.52) * weight);
-        const timeout = this.unloadT >= envNum('SQC_FAST_UNLOAD_TIMEOUT', 0.35);
-        if (this.unloadT >= minUnload && stanceOk && rearUnloaded && lostOk) {
+        const stable = stanceOk && rearUnloaded && lostOk && tiltOk && feetOk;
+        this.gateDebug = { stanceOk, rearUnloaded, lostOk, tiltOk, feetOk, stable, fzS: +(sf.fz / weight).toFixed(2), fzW: +(wf.fz / weight).toFixed(2), tiltS: +(sf.footTilt * 57.2958).toFixed(1), tiltW: +(wf.footTilt * 57.2958).toFixed(1), doubleGoodT: +this.doubleGoodT.toFixed(3), modeT: +this.modeT.toFixed(3) };
+        this.doubleGoodT = stable ? this.doubleGoodT + dt : 0;
+        const stableT = envNum('SQC_FAST_DOUBLE_STABLE_T', 0.005);
+        if (this.modeT >= minDouble && this.doubleGoodT >= stableT) {
           if (!wf.contact) this.unloadContactLost++;
           this.swingStartT = this.t;
           this.swingStart = [wf.footX, wf.footY, wf.footZ];
@@ -409,23 +405,10 @@ export class FastWalkEngine {
           this.mode = 'swing';
           this.modeT = 0;
           this.swingActive = true;
+          this.correctedStepId = this.completedSteps;
           this.doublePhase = null;
           this.doubleGoodT = 0;
           this.setPhase('lift');
-        } else if (timeout && sf.contact && sf.fz >= 0.40 * weight) {
-          this.swingStartT = this.t;
-          this.swingStart = [wf.footX, wf.footY, wf.footZ];
-          this.swingTarget = null;
-          this.mode = 'swing';
-          this.modeT = 0;
-          this.swingActive = true;
-          this.doublePhase = null;
-          this.doubleGoodT = 0;
-          this.setPhase('lift');
-        } else if (timeout) {
-          this.doublePhase = 'correct';
-          this.modeT = 0;
-          this.unloadT = 0;
         }
       }
     } else if (this.mode === 'hold') {
@@ -459,7 +442,13 @@ export class FastWalkEngine {
     // jumps the stance knee target.
     {
       const planned = this.mode === 'prep' || this.mode === 'swing';
-      const targetPos: V3 = planned ? pelvisDes : hip;
+      let shiftX = 0, shiftZ = 0;
+      if (this.mode === 'double' && this.stage2Enabled && this.stage2Last) {
+        const r = this.stage2Last;
+        shiftX = clamp(-0.16 * r.residualX - 0.045 * r.residualVX, -0.020, 0.030);
+        shiftZ = clamp(-0.16 * r.residualZ - 0.045 * r.residualVZ, -0.020, 0.020);
+      }
+      const targetPos: V3 = planned ? pelvisDes : [hip[0] + shiftX, hip[1], hip[2] + shiftZ];
       const targetQ = planned ? qDes : pq;
       const tau = Math.max(0.01, envNum('SQC_FAST_IK_TAU', 0.085));
       const alpha = 1 - Math.exp(-dt / tau);
@@ -572,7 +561,8 @@ export class FastWalkEngine {
       ? computeWalkStage2({
           w, st, phase: `double.${this.doublePhase ?? 'correct'}`,
           stanceSide: frameStance, swingSide: frameSwing, stance: sf, swing: wf,
-          xRef, zRef: lat.z, plannedVX: vp.v, plannedVZ: lat.vz,
+          xRef: sf.footX - envNum('SQC_FAST_DOUBLE_TARGET_BACK', 0.015),
+          zRef: 0.5 * (sf.footZ + wf.footZ), plannedVX: vp.v, plannedVZ: 0,
           pelvisAngles: [pelvisAngles[0]!, pelvisAngles[1]!, pelvisAngles[2]!],
           chestAngles: [worldAngles(part('spine4').rotation())[0]!, worldAngles(part('spine4').rotation())[1]!, worldAngles(part('spine4').rotation())[2]!],
           omega: { x: omega.x, y: omega.y, z: omega.z }, weight,
@@ -687,7 +677,7 @@ export class FastWalkEngine {
     // Base output and leg PD/IK targets.
     const s2 = buildStandStage2(w, this.planQ, this.t, dt, false, 0.45);
     if (this.mode === 'double' && stage2) {
-      const g2 = envNum('SQC_FAST_STAGE2_POSTURE_GAIN', 0);
+      const g2 = envNum('SQC_FAST_STAGE2_POSTURE_GAIN', 0.35);
       const apply = (sol: { angles: [V3, V3, V3]; reachError: number }) => ({
         reachError: sol.reachError,
         angles: [
@@ -699,13 +689,20 @@ export class FastWalkEngine {
       stanceSolution = apply(stanceSolution);
     }
     this.setLeg(s2, stanceLegJoints, stanceSolution.angles, 'stance');
+    if (this.mode === 'double') {
+      const ag = envNum('SQC_FAST_DOUBLE_ANKLE_GAIN', 2.0);
+      for (const ax of stanceLegJoints[2]) {
+        s2.kp[ax] = (s2.kp[ax] ?? 0) * ag;
+        s2.kd[ax] = (s2.kd[ax] ?? 0) * Math.sqrt(ag);
+      }
+    }
     if (swingSolution) {
       this.setLeg(s2, swingLegJoints, swingSolution.angles, 'swing');
     } else if (this.mode === 'transfer' || this.mode === 'double' || this.mode === 'hold') {
       const sol = anchorSwing.path.solve(hip, pq, anchorSwing.foot.y, clamp(wf.footX - anchorSwing.foot.x, -0.03, 0.03) * 0.5, clamp(wf.footZ - anchorSwing.foot.z, -0.03, 0.03) * 0.5);
       const heldAngles = this.mode === 'double' && stage2
         ? (() => {
-            const g2 = envNum('SQC_FAST_STAGE2_POSTURE_GAIN', 0);
+            const g2 = envNum('SQC_FAST_STAGE2_POSTURE_GAIN', 0.2);
             const a = sol.angles;
             return [
               [a[0]![0]! + g2 * stage2.hipRollDelta, a[0]![1]!, a[0]![2]! + g2 * stage2.hipPitchDelta],
@@ -732,9 +729,10 @@ export class FastWalkEngine {
     for (const [key, share] of [['spine1', 0.4], ['spine2', 0.35], ['spine3', 0.25]] as const) {
       const x = b.dofByName(key, 0), y = b.dofByName(key, 1), z = b.dofByName(key, 2);
       const d = b.dofs[z]!;
-      this.ff[x] = this.ff[x]! + share * (-160 * chestAngles[0] - 10 * cw.x);
+      const tg = this.mode === 'double' && stage2 ? envNum('SQC_FAST_STAGE2_TRUNK_GAIN', 1) : 0;
+      this.ff[x] = this.ff[x]! + share * (-160 * chestAngles[0] - 10 * cw.x + tg * 160 * (stage2?.trunkRollDelta ?? 0));
       s2.qRef[z] = clamp(s2.qRef[z]! + share * (pitchTarget + 2 * DEG), d.min, d.max);
-      this.ff[z] = this.ff[z]! + share * (-160 * (chestAngles[2] - pitchTarget) - 10 * cw.z);
+      this.ff[z] = this.ff[z]! + share * (-160 * (chestAngles[2] - pitchTarget) - 10 * cw.z + tg * 160 * (stage2?.trunkPitchDelta ?? 0));
       addWorldMoment(w, this.ff, [x, y, z], [upperBody.rollMoment, 0, upperBody.pitchMoment], share);
     }
 
@@ -873,9 +871,11 @@ export class FastWalkEngine {
         stanceReach: +extra.stanceSolution.reachError.toFixed(4),
         swingReach: extra.swingSolution ? +extra.swingSolution.reachError.toFixed(4) : null,
         swingU: +extra.swingU.toFixed(2),
-        substate: this.mode === 'double' ? this.doublePhase : null,
+        substate: this.mode === 'double' ? 'double' : null,
         correctedStepId: this.correctedStepId,
         unloadContactLost: this.unloadContactLost,
+        stage2: this.stage2Enabled ? { active: !!this.stage2Last, result: this.stage2Last, applied: this.stage2Applied } : { active: false },
+        gate: this.gateDebug,
         height: { comY: +st.comY.toFixed(3), ref: +this.comHeightRef.toFixed(3), scale: +this.lastFyScale.toFixed(3) },
         contacts: { stance: sf.contact, swing: wf.contact },
         fz: [sf.fz / weight, wf.fz / weight].map(v => +v.toFixed(2)),
