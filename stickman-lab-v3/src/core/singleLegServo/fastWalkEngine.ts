@@ -48,6 +48,38 @@ const nlerpQ = (a: { x: number; y: number; z: number; w: number }, b: { x: numbe
   return { x: x / n, y: y / n, z: z / n, w: w / n };
 };
 const sideSign = (s: SingleLegSide): number => (s === 'l' ? 1 : -1);
+type P2 = { x: number; z: number };
+const projectToPolygon = (p: P2, poly: readonly P2[]): P2 => {
+  if (poly.length === 0) return p;
+  if (poly.length === 1) return { x: poly[0]!.x, z: poly[0]!.z };
+  let area = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!, b = poly[(i + 1) % poly.length]!;
+    area += a.x * b.z - b.x * a.z;
+  }
+  const ccw = area >= 0;
+  if (poly.length >= 3) {
+    let inside = true;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]!, b = poly[(i + 1) % poly.length]!;
+      const cr = (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x);
+      if ((ccw && cr < -1e-9) || (!ccw && cr > 1e-9)) { inside = false; break; }
+    }
+    if (inside) return p;
+  }
+  let best = { x: poly[0]!.x, z: poly[0]!.z }, bestD = Infinity;
+  const nSeg = poly.length === 2 ? 1 : poly.length;
+  for (let i = 0; i < nSeg; i++) {
+    const a = poly[i]!, b = poly[(i + 1) % poly.length]!;
+    const vx = b.x - a.x, vz = b.z - a.z;
+    const vv = vx * vx + vz * vz;
+    const t = vv > 1e-18 ? clamp(((p.x - a.x) * vx + (p.z - a.z) * vz) / vv, 0, 1) : 0;
+    const c = { x: a.x + vx * t, z: a.z + vz * t };
+    const dd = (c.x - p.x) ** 2 + (c.z - p.z) ** 2;
+    if (dd < bestD) { bestD = dd; best = c; }
+  }
+  return best;
+};
 
 /**
  * Product fast walker. It uses the measured contact feet as anchors, a periodic
@@ -603,32 +635,55 @@ export class FastWalkEngine {
     const aSmooth = 0.35;
     void aSmooth;
 
-    // Allocate total CoP over actual contacts through their support polygons.
-    const contacts: Array<{ side: SingleLegSide; f: Stage0FootState; joints: LegIndices; rect: { minX: number; maxX: number; minZ: number; maxZ: number } }> = [];
+    // Allocate total CoP over actual contacts through their real support polygon.
+    const envPoly = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+    const polyOn = String(envPoly.SQC_FAST_POLY ?? '0') === '1';
+    const contacts: Array<{ side: SingleLegSide; f: Stage0FootState; joints: LegIndices; poly: P2[] }> = [];
     for (const s of [frameStance, frameSwing] as const) {
       const f = st.feet[s === 'l' ? 0 : 1]!;
       if (!f.contact) continue;
-      contacts.push({
-        side: s, f, joints: this.anchors[s]!.joints,
-        rect: {
-          minX: f.supportMinX + 0.004, maxX: f.supportMaxX - 0.004,
-          minZ: f.supportMinZ + 0.004, maxZ: f.supportMaxZ - 0.004,
-        },
-      });
+      let poly: P2[] = [];
+      if (polyOn && Array.isArray(f.supportPolygon) && f.supportPolygon.length > 0) {
+        poly = f.supportPolygon.map((q) => ({ x: q.x, z: q.z }));
+      } else {
+        const x0 = f.supportMinX + 0.004, x1 = f.supportMaxX - 0.004;
+        const z0 = f.supportMinZ + 0.004, z1 = f.supportMaxZ - 0.004;
+        poly = [
+          { x: Math.min(x0, x1), z: Math.min(z0, z1) },
+          { x: Math.max(x0, x1), z: Math.min(z0, z1) },
+          { x: Math.max(x0, x1), z: Math.max(z0, z1) },
+          { x: Math.min(x0, x1), z: Math.max(z0, z1) },
+        ];
+      }
+      contacts.push({ side: s, f, joints: this.anchors[s]!.joints, poly });
     }
-    const clampPt = (x: number, z: number, r: { minX: number; maxX: number; minZ: number; maxZ: number }): { x: number; z: number } => ({
-      x: clamp(x, Math.min(r.minX, r.maxX), Math.max(r.minX, r.maxX)),
-      z: clamp(z, Math.min(r.minZ, r.maxZ), Math.max(r.minZ, r.maxZ)),
-    });
+    // First isolate the real polygon to true single support only.  In double
+    // support the old rectangle lets the shared CoP span the gap between feet;
+    // replacing both feet independently needs the joint continuous allocator.
+    const usePoly = polyOn && contacts.length === 1 && this.mode !== 'prep';
+    if (!usePoly) {
+      for (const c of contacts) {
+        const f = c.f;
+        const x0 = f.supportMinX + 0.004, x1 = f.supportMaxX - 0.004;
+        const z0 = f.supportMinZ + 0.004, z1 = f.supportMaxZ - 0.004;
+        c.poly = [
+          { x: Math.min(x0, x1), z: Math.min(z0, z1) },
+          { x: Math.max(x0, x1), z: Math.min(z0, z1) },
+          { x: Math.max(x0, x1), z: Math.max(z0, z1) },
+          { x: Math.min(x0, x1), z: Math.max(z0, z1) },
+        ];
+      }
+    }
+    const clampPt = (x: number, z: number, poly: readonly P2[]): P2 => projectToPolygon({ x, z }, poly);
     const allocAt = (tx: number, tz: number): { wrenches: ContactWrench[]; total: { x: number; z: number } } => {
       let list: ContactWrench[] = [];
       if (contacts.length === 1) {
         const c = contacts[0]!;
-        list = [{ side: c.side, foot: c.f, joints: c.joints, share: 1, cop: clampPt(tx, tz, c.rect) }];
+        list = [{ side: c.side, foot: c.f, joints: c.joints, share: 1, cop: clampPt(tx, tz, c.poly) }];
       } else if (contacts.length === 2) {
         const [c1, c2] = contacts as [typeof contacts[number], typeof contacts[number]];
-        const a = clampPt(tx, tz, c1.rect);
-        const b = clampPt(tx, tz, c2.rect);
+        const a = clampPt(tx, tz, c1.poly);
+        const b = clampPt(tx, tz, c2.poly);
         let share2 = 0.5;
         const vx = b.x - a.x, vz = b.z - a.z;
         const vv = vx * vx + vz * vz;
