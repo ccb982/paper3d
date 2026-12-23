@@ -19,6 +19,10 @@ export interface SquatStepState {
   supportZ: number;
   comX0: number;
   comZ0: number;
+  relTargetX: number;
+  relTargetZ: number;
+  relComX0: number;
+  relComZ0: number;
 }
 
 const _state = new WeakMap<World, SquatStepState>();
@@ -32,7 +36,7 @@ const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.m
 function stateOf(w: World): SquatStepState {
   let s = _state.get(w);
   if (!s) {
-    s = { phase: 'idle', side: null, support: null, t: 0, cooldown: 0, startX: 0, startY: 0, startZ: 0, targetX: 0, targetZ: 0, supportX: 0, supportZ: 0, comX0: 0, comZ0: 0 };
+    s = { phase: 'idle', side: null, support: null, t: 0, cooldown: 0, startX: 0, startY: 0, startZ: 0, targetX: 0, targetZ: 0, supportX: 0, supportZ: 0, comX0: 0, comZ0: 0, relTargetX: 0, relTargetZ: 0, relComX0: 0, relComZ0: 0 };
     _state.set(w, s);
   }
   return s;
@@ -74,29 +78,36 @@ export function updateSquatStep(w: World, ctl: ControlModule, plan: StepPlan | u
     s.supportX = sup.p.x; s.supportZ = sup.p.z;
     const c = warner.getComTarget();
     s.comX0 = c.x; s.comZ0 = c.z;
+    s.relTargetX = plan.targetX - sup.p.x; s.relTargetZ = plan.targetZ - sup.p.z;
+    s.relComX0 = c.x - sup.p.x; s.relComZ0 = c.z - sup.p.z;
   }
   if (!s.side) return;
   const swing = pose.get(s.side);
   if (!swing) { s.phase = 'idle'; s.side = null; return; }
+  const supNow = s.support ? pose.get(s.support) : null;
+  if (!supNow) { s.phase = 'idle'; s.side = null; return; }
+  const anchorX = supNow.p.x, anchorZ = supNow.p.z;
+  const targetWX = anchorX + s.relTargetX, targetWZ = anchorZ + s.relTargetZ;
   s.t += w.dt;
 
   if (s.phase === 'transfer') {
     const u = clamp(s.t / tTransfer, 0, 1);
-    warner.setComTarget(s.comX0 + (s.supportX - s.comX0) * smooth(u), s.comZ0 + (s.supportZ - s.comZ0) * smooth(u));
+    const k = 1 - smooth(u);
+    warner.setComTarget(anchorX + s.relComX0 * k, anchorZ + s.relComZ0 * k);
     if (u >= 1) { s.phase = 'lift'; s.t = 0; }
     return;
   }
   if (s.phase === 'lift') {
     const u = clamp(s.t / tLift, 0, 1);
     swing.p.y = s.startY + liftH * smooth(u);
-    warner.setComTarget(s.supportX, s.supportZ);
+    warner.setComTarget(anchorX, anchorZ);
     if (u >= 1) { s.phase = 'swing'; s.t = 0; }
     return;
   }
   if (s.phase === 'swing') {
     const u = clamp(s.t / tSwing, 0, 1);
-    swing.p.x = s.startX + (s.targetX - s.startX) * smooth(u);
-    swing.p.z = s.startZ + (s.targetZ - s.startZ) * smooth(u);
+    swing.p.x = s.startX + (targetWX - s.startX) * smooth(u);
+    swing.p.z = s.startZ + (targetWZ - s.startZ) * smooth(u);
     swing.p.y = s.startY + liftH;
     if (u >= 1) { s.phase = 'land'; s.t = 0; }
     return;
@@ -110,13 +121,13 @@ export function updateSquatStep(w: World, ctl: ControlModule, plan: StepPlan | u
   if (s.phase === 'settle') {
     const u = clamp(s.t / tSettle, 0, 1);
     swing.p.y = s.startY;
-    warner.setComTarget(s.targetX, s.targetZ);
+    warner.setComTarget(targetWX, targetWZ);
     if (u >= 1) {
       s.phase = 'idle';
       s.cooldown = Math.max(0, Math.abs(num('SQC_STEP_COOLDOWN', 0.5)));
       s.side = null;
       s.support = null;
     }
-    (globalThis as { __SQC_SQUAT_STEP_STATE?: unknown }).__SQC_SQUAT_STEP_STATE = { phase: s.phase, side: s.side, targetX: s.targetX, targetZ: s.targetZ };
+    (globalThis as { __SQC_SQUAT_STEP_STATE?: unknown }).__SQC_SQUAT_STEP_STATE = { phase: s.phase, side: s.side, targetX: targetWX, targetZ: targetWZ };
   }
 }

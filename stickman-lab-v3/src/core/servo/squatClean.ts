@@ -43,6 +43,7 @@ import { setPoseRef } from './poseLayer';
 import { stage2Gain, stage2HipPolicy, stage2AccDamp } from './stage2Gains';
 import { recordIkRef } from './poseLayer';
 import { lockHipKneeGeometry } from './stage2GeometryLock';
+import { relToWorldXZ, worldToRelXZ } from '../feetFrame';
 import { evalFootContactTask } from './footContactTask';
 import { evalContactState, getContactPhaseState, setContactPhaseState, type ContactState } from './contactState';
 import { solveFloatingBaseId } from './floatingBaseId';
@@ -1005,7 +1006,11 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const legS = _legRef.get(st)?.[s] ?? captureShankLeg(w, s);
     let hipXZ = _supportHipXZRef.get(st);
     if (!hipXZ) { hipXZ = { l: { x: Number.NaN, z: Number.NaN }, r: { x: Number.NaN, z: Number.NaN } }; _supportHipXZRef.set(st, hipXZ); }
-    if (!Number.isFinite(hipXZ[s].x)) { hipXZ[s].x = legS.hip.x; hipXZ[s].z = legS.hip.z; }
+    if (!Number.isFinite(hipXZ[s].x)) {
+      const rel = worldToRelXZ(w.body, { x: legS.hip.x, z: legS.hip.z });
+      hipXZ[s].x = rel.x;
+      hipXZ[s].z = rel.z;
+    }
     const worldGripOn = num('SQC_WORLD_GRIP_IK', 1) === 1;
     const footTargetPose = ctl.footAnkle.world.pose.get(s);
     let ikHipYs = _supportIkHipYRef.get(st);
@@ -1013,14 +1018,14 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     if (!ikHipYs.has(s)) ikHipYs.set(s, legS.hip.y);
     const lockIkHipY = num('SQC_IK_LOCK_HIP_Y', 1) !== 0;
     const localHipTarget = num('SQC_STAGE2_LOCAL_HIP_TARGET', 0) !== 0;
-    let hipTargetIk = { x: hipXZ[s].x, y: lockIkHipY ? ikHipYs.get(s)! : legS.hip.y, z: hipXZ[s].z };
+    const hipWorld = relToWorldXZ(w.body, hipXZ[s]!);
+    let hipTargetIk = { x: hipWorld.x, y: lockIkHipY ? ikHipYs.get(s)! : legS.hip.y, z: hipWorld.z };
     if (hi >= 0) {
       const hp = w.body.dofs[hi]!.anchorWorld;
       if (localHipTarget || num('SQC_HIP_TARGET_TRACK_ACTUAL', 0) !== 0) {
         hipTargetIk = { x: hp[0]!, y: hp[1]!, z: hp[2]! };
       } else {
-        // 世界参考：x/y/z 锁理想 hip anchor；actual 低于参考时 PD 才抬髋。
-        hipTargetIk = { x: hipXZ[s].x, y: ikHipYs.get(s)!, z: hipXZ[s].z };
+        hipTargetIk = { x: hipWorld.x, y: ikHipYs.get(s)!, z: hipWorld.z };
       }
       (globalThis as { __SQC_HIP_TARGET_TRACK?: unknown }).__SQC_HIP_TARGET_TRACK = {
         ...((globalThis as { __SQC_HIP_TARGET_TRACK?: Record<string, unknown> }).__SQC_HIP_TARGET_TRACK ?? {}),

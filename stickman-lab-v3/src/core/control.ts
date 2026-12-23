@@ -15,6 +15,7 @@ import type { World } from './world';
 import { Sensors } from './sensors';
 import { StabilityWarner, type StabilityProposal } from './stability';
 import { FootPad } from './footPad';
+import { relToWorldXZ } from './feetFrame';
 import { FootAnkleModule } from './servo/footAnkleModule';
 import { applyWobblingMass } from './servo/wobblingMass';
 import { sampleAccObserver } from './servo/accObserver';
@@ -645,7 +646,10 @@ export class ControlModule {
         progSet.add(dof);
       }
       const c = this.actions.comTarget();
-      if (c.x !== 0 || c.z !== 0) this.warner.setComTarget(c.x, c.z);
+      if (c.x !== 0 || c.z !== 0) {
+        const t = relToWorldXZ(this.world.body, c);
+        this.warner.setComTarget(t.x, t.z);
+      }
       // 动作的附着力矩（直控没表态的轴）
       for (const [dof, tau] of this.actions.torqueTargets()) {
         // ★ 2026-10-16 提案制：动作层力矩 → 总线（kind='torque'，PRI.action=40）

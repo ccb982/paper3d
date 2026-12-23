@@ -12,6 +12,7 @@
  */
 import type { Phase, PhaseCtx } from '../program';
 import { propose, PRI } from '../proposalBus';   // ★ 提案制收敛（2026-10-16）
+import { feetMidXZ, relToWorldXZ } from '../feetFrame';
 
 export interface FallProtectOptions {
   /** 绷直刚度倍数（× 姿态基础刚度） */
@@ -56,6 +57,7 @@ function brace(ctx: PhaseCtx, kpScale: number): void {
 export function fallProtectPhases(opt: Partial<FallProtectOptions> = {}): Phase[] {
   const o = { ...DEFAULT_FALL_PROTECT, ...opt };
   let settleT = 0;
+  let shiftTargetX = 0;
   let shiftTargetZ = 0;
   let kneelT = 0;
   return [
@@ -76,10 +78,15 @@ export function fallProtectPhases(opt: Partial<FallProtectOptions> = {}): Phase[
       enter: (ctx) => {
         // 目标 = 当前承重更大的那只脚上方（配合垫脚，把倒的方向让给安全侧）
         const fl = ctx.sensors.feet[0]!, fr = ctx.sensors.feet[1]!;
-        shiftTargetZ = fr.fz >= fl.fz ? fr.z : fl.z;
+        const side = fr.fz >= fl.fz ? 'r' : 'l';
+        const bi = ctx.body.indexByKey.get(`foot_${side}`);
+        const fp = bi !== undefined ? ctx.body.bodies[bi]!.translation() : null;
+        const mid = feetMidXZ(ctx.body);
+        shiftTargetX = fp ? fp.x : mid.x;
+        shiftTargetZ = fp ? fp.z : (side === 'r' ? fr.z : fl.z);
       },
-      update: (ctx) => { ctx.bal.setComTarget(0, shiftTargetZ); },
-      done: (ctx) => Math.abs(ctx.sensors.com[2]! - shiftTargetZ) < 0.02,
+      update: (ctx) => { ctx.bal.setComTarget(shiftTargetX, shiftTargetZ); },
+      done: (ctx) => Math.hypot(ctx.sensors.com[0]! - shiftTargetX, ctx.sensors.com[2]! - shiftTargetZ) < 0.02,
       onTimeout: () => {},
     },
     {
@@ -95,7 +102,10 @@ export function fallProtectPhases(opt: Partial<FallProtectOptions> = {}): Phase[
           propose({ dof: ctx.body.dofByName(`knee_${side}`, 2), kind: 'angle', pri: PRI.action, rad: o.kneelKnee * s, src: 'actions' });
           propose({ dof: ctx.body.dofByName(`foot_${side}`, 2), kind: 'angle', pri: PRI.action, rad: o.kneelAnkle * s, src: 'actions' });
         }
-        ctx.bal.setComTarget(-0.03, 0);
+        {
+          const t = relToWorldXZ(ctx.body, { x: -0.03, z: 0 });
+          ctx.bal.setComTarget(t.x, t.z);
+        }
       },
       done: () => kneelT >= o.kneelTime,
       onTimeout: () => {},

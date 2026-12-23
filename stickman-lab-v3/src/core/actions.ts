@@ -15,7 +15,8 @@
 import type { Keyframe } from './manual';
 import type { Phase, PhaseCtx } from './program';
 import { propose, PRI } from './proposalBus';
-import { squatDynamicSupport } from './servo/squatGravity';   // ★ 蹲下/起立动态重力补偿
+import { squatDynamicSupport } from './servo/squatGravity';
+import { relToWorldXZ } from './feetFrame';
 
 export interface ComPoint { t: number; x: number; z: number }
 
@@ -170,7 +171,10 @@ export function squatPhases(depth = -0.9, descentT = 1.2, holdT = 0.6, riseT = 1
         const u = Math.min(1, t / descentT);
         writeLeg(ctx, depth * smooth(u), dt);
         writeSupport(ctx, dt);
-        ctx.bal.setComTarget(ctx.bal.opt.standX + 0.03, 0);
+        {
+          const t = relToWorldXZ(ctx.body, { x: ctx.bal.opt.standX + 0.03, z: 0 });
+          ctx.bal.setComTarget(t.x, t.z);
+        }
       },
       done: () => t >= descentT,
     },
@@ -181,7 +185,10 @@ export function squatPhases(depth = -0.9, descentT = 1.2, holdT = 0.6, riseT = 1
         t += dt;
         writeLeg(ctx, depth, dt);
         writeSupport(ctx, dt);
-        ctx.bal.setComTarget(ctx.bal.opt.standX + 0.03, 0);
+        {
+          const t = relToWorldXZ(ctx.body, { x: ctx.bal.opt.standX + 0.03, z: 0 });
+          ctx.bal.setComTarget(t.x, t.z);
+        }
       },
       done: () => false,
     },
@@ -194,7 +201,10 @@ export function squatPhases(depth = -0.9, descentT = 1.2, holdT = 0.6, riseT = 1
         const u = Math.min(1, t / riseT);
         writeLeg(ctx, depth * (1 - smooth(u)), dt);
         writeSupport(ctx, dt);
-        ctx.bal.setComTarget(ctx.bal.opt.standX, 0);
+        {
+          const t = relToWorldXZ(ctx.body, { x: ctx.bal.opt.standX, z: 0 });
+          ctx.bal.setComTarget(t.x, t.z);
+        }
       },
       done: () => t >= riseT,
     },
@@ -215,7 +225,10 @@ export function squatPhases(depth = -0.9, descentT = 1.2, holdT = 0.6, riseT = 1
           ctx.bal.manual.pin(`hip_${sd}`, 2, false);
           ctx.bal.manual.pin(`foot_${sd}`, 2, false);
         }
-        ctx.bal.setComTarget(ctx.bal.opt.standX, 0);
+        {
+          const t = relToWorldXZ(ctx.body, { x: ctx.bal.opt.standX, z: 0 });
+          ctx.bal.setComTarget(t.x, t.z);
+        }
       },
       done: () => false,
     },
@@ -856,10 +869,12 @@ function weightMotion(): PartMotion {
       if (t < tIn) z = dir * a * smooth(t / tIn);
       else if (t < tIn + tHold) z = dir * a;
       else z = dir * a * (1 - smooth(Math.min(1, (t - tIn - tHold) / tOut)));
-      ctx.bal.setComTarget(ctx.bal.opt.standX, z);
+      const cw = relToWorldXZ(ctx.body, { x: ctx.bal.opt.standX, z });
+      ctx.bal.setComTarget(cw.x, cw.z);
     },
     end(ctx) {
-      ctx.bal.setComTarget(ctx.bal.opt.standX, 0);
+      const ce = relToWorldXZ(ctx.body, { x: ctx.bal.opt.standX, z: 0 });
+      ctx.bal.setComTarget(ce.x, ce.z);
     },
   };
 }

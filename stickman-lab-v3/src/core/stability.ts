@@ -26,6 +26,7 @@ import { FuturePipe } from './servo/futurePipe';
 import { staticBalance } from './servo/staticBalance';
 import { NowPipe } from './servo/nowPipe';
 import { qRotateVec, type Quat } from './quat';
+import { feetMidXZ, relToWorldXZ, worldToRelXZ } from './feetFrame';
 
 const grfBuf = new Float64Array(3);   // ★ GRF 读缓冲（CoP/法向力）
 
@@ -213,6 +214,9 @@ export class StabilityWarner {
   private readonly jBuf: Float64Array;
   private readonly jBufC: Float64Array;
   private readonly comTarget = { x: 0, z: 0 };
+  private readonly targetRel = { x: 0, z: 0 };
+  private lastFeetX = Number.NaN;
+  private lastFeetZ = Number.NaN;
   /** ★ 目标守护（伺服细节调控）：内部安全目标 z / 时间 / 目标新鲜度 */
   private govZ = 0;
   /** ★ 张力层标准位参考（腿=首帧捕获标准站姿；往外偏判据用） */
@@ -248,6 +252,8 @@ export class StabilityWarner {
     this.sqBaseBuf = null;
     this.gFilt.fill(0);
     this.comTarget.x = 0; this.comTarget.z = 0;
+    this.targetRel.x = 0; this.targetRel.z = 0;
+    this.lastFeetX = Number.NaN; this.lastFeetZ = Number.NaN;
     this.govZ = 0; this.govX = 0; this.govInit = false;
     this.legRest.clear(); this.legRestState = false;
     this.wLSm = 0.5;
@@ -311,6 +317,7 @@ export class StabilityWarner {
     // ★ 默认站姿直接给脚弓目标（standX）——避免"从 0 回中"的一次性过渡
     //   （过渡会让静站 HF 测量窗失真；`_probe-sag` 证明脚弓站姿后推余量翻倍）
     this.comTarget.x = this.opt.standX;
+    this.targetRel.x = this.opt.standX;
     this.torsoIdx = world.body.indexByKey.get('spine4')
       ?? world.body.indexByKey.get('spine3') ?? 0;
     const n = world.body.dofs.length;
@@ -423,6 +430,11 @@ export class StabilityWarner {
     const wasStale = this.timeAcc - this.lastSetT > 0.6;
     this.comTarget.x = x;
     this.comTarget.z = z;
+    {
+      const rel = worldToRelXZ(this.world.body, { x, z });
+      this.targetRel.x = rel.x;
+      this.targetRel.z = rel.z;
+    }
     this.lastSetT = this.timeAcc;   // 记录"新鲜度"（过期 → 伺服回正）
     // ★ 2026-10-16：目标过期后重设 → 守护目标直接重新锁定（否则 govZ 从 0 慢滑，
     //   kCom(2500) 追 13cm 误差 → 上来就 +212 顶格侧向力矩）
@@ -466,7 +478,18 @@ export class StabilityWarner {
     //   ② 限速渐进（0.1 m/s）；③ 目标过期（>0.6s 未更新）且双支撑 → 0.05 m/s 回正到中线。
     const dtg = this.world.dt;
     this.timeAcc += dtg;
-    if (!this.govInit) { this.govZ = this.comTarget.z; this.govX = this.comTarget.x; this.govInit = true; }
+    const feetMid = feetMidXZ(body);
+    if (this.govInit && Number.isFinite(this.lastFeetX)) {
+      this.govX += feetMid.x - this.lastFeetX;
+      this.govZ += feetMid.z - this.lastFeetZ;
+    }
+    if (!this.govInit) {
+      const t0 = relToWorldXZ(body, this.targetRel);
+      this.govX = t0.x;
+      this.govZ = t0.z;
+      this.govInit = true;
+    }
+    this.lastFeetX = feetMid.x; this.lastFeetZ = feetMid.z;
     const Wg = body.sk.massTotal * gAbs;
     const fl = body.footNormalForce('l', dtg);
     const fr = body.footNormalForce('r', dtg);
@@ -509,6 +532,10 @@ export class StabilityWarner {
     }
 
     const fresh = this.timeAcc - this.lastSetT < 0.6;
+    const targetW = relToWorldXZ(body, this.targetRel);
+    const targetWX = targetW.x;
+    const targetWZ = targetW.z;
+    const restW = relToWorldXZ(body, { x: this.opt.standX, z: 0 });
     // ★★ P1 支撑控制③：**落地预测**（单支撑中摆腿下落 → 预测触地时间）。
     //    TTC 用"摆脚相对支撑脚的间隙 / 下降速度"；轻触（fz>5N）也算落地在望。
     let preland = false;
@@ -555,14 +582,16 @@ export class StabilityWarner {
       // 单支撑：主动方还在发话 → 钳在支撑脚 ±6cm（别太过）；
       // 主动方没发话（抬腿是主动的，之后收拾是伺服的）→ 伺服自己把重心管到支撑脚上。
       lo = this.supZ - this.opt.singleClampZ; hi = this.supZ + this.opt.singleClampZ;
-      wanted = fresh ? Math.max(lo, Math.min(hi, this.comTarget.z)) : (lo + hi) / 2;
+      wanted = fresh ? Math.max(lo, Math.min(hi, targetWZ)) : (lo + hi) / 2;
     } else if (phase === 'preshift' && fresh) {
       // ★ P1 支撑保障：一脚在卸/加载（即将单支撑）且主动方还在发话 → 正常双支撑钳制
       //   （目标会被限制在 ±0.17 内）。★ 教训：**过期时绝不能把目标猛拽到"承重脚中心"**
       //   ——放腿落地的瞬间会把目标横跨整个身体拉过去（实测侧向踢飞、外侧翻倒）。
-      wanted = Math.max(-0.17, Math.min(0.17, this.comTarget.z));
+      wanted = feetMid.z + Math.max(-0.17, Math.min(0.17, this.targetRel.z));
     } else {
-      wanted = fresh ? Math.max(-0.17, Math.min(0.17, this.comTarget.z)) : 0;
+      wanted = fresh
+        ? feetMid.z + Math.max(-0.17, Math.min(0.17, this.targetRel.z))
+        : feetMid.z;
       if (!fresh) rate = 0.05;   // 双支撑+目标过期 → 慢慢回正到中线
     }
     const dgv = wanted - this.govZ;
@@ -580,9 +609,9 @@ export class StabilityWarner {
       wantedX = this.govXTmp;
       xrate = 0.05;
     } else if (fresh) {
-      wantedX = Math.max(xlo, Math.min(xhi, this.comTarget.x));
+      wantedX = Math.max(xlo, Math.min(xhi, targetWX));
     } else {
-      wantedX = Math.max(xlo, Math.min(xhi, this.opt.standX));   // ★ 默认回脚弓（不再回 0=踵侧）
+      wantedX = Math.max(xlo, Math.min(xhi, restW.x));   // ★ 默认回脚弓（不再回 0=踵侧）
       xrate = 0.05;
     }
     const dgx = wantedX - this.govX;

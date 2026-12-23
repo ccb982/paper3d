@@ -15,6 +15,7 @@ import { supportCleanReset } from './servo/supportClean';
 import { captureAngFrom } from './servo/baseTable';
 import { sampleFootContact } from './servo/footContact';
 import { setSquatCourt } from './squatCourtContext';
+import { relToWorldXZ, worldToRelXZ } from './feetFrame';
 
 type V3 = { x: number; y: number; z: number };
 type Q4 = { x: number; y: number; z: number; w: number };
@@ -58,6 +59,7 @@ export interface CourtState {
   squatLostT?: number;
   armed?: boolean;        // ★ 释放前预武装感知（ref 在静置末捕获，warmup 覆盖释放瞬态）
   c0: { x: number; z: number };
+  c0Rel?: { x: number; z: number };
   hipRefL?: number;       // ★ 髋任务：释放瞬间 hip_l 锚点 z
   hipRefR?: number;       // ★ 髋任务：释放瞬间 hip_r 锚点 z
   feet0?: Map<string, { p: { x: number; y: number; z: number }; q: { x: number; y: number; z: number; w: number } }>;   // ★ 绝对命令：站立时双脚原始变换（静置期钉住）
@@ -203,6 +205,7 @@ export function courtSetup(w: World, ctl: ControlModule, settle = 2.0): CourtSta
     t: 0,
     settle,
     c0: { x: ctl.sensors.com[0]!, z: ctl.sensors.com[2]! },
+    c0Rel: worldToRelXZ(w.body, { x: ctl.sensors.com[0]!, z: ctl.sensors.com[2]! }),
     released: false,
     fall: -1,
     reason: '',
@@ -525,6 +528,7 @@ export function squatCourtSetup(w: World, ctl: ControlModule, settle = 2.0): Cou
     t: 0,
     settle,
     c0: { x: ctl.sensors.com[0]!, z: ctl.sensors.com[2]! },
+    c0Rel: worldToRelXZ(w.body, { x: ctl.sensors.com[0]!, z: ctl.sensors.com[2]! }),
     hipRefL: (() => { const i = body.dofByName('hip_l', 0); return i >= 0 ? body.dofs[i]!.anchorWorld[2]! : 0; })(),
     hipRefR: (() => { const i = body.dofByName('hip_r', 0); return i >= 0 ? body.dofs[i]!.anchorWorld[2]! : 0; })(),
     feet0,
@@ -627,6 +631,7 @@ export function captureSquatCourt(w: World, ctl: ControlModule): CourtState {
     squatLostT: 0,
     armed: true,
     c0: { x: ctl.sensors.com[0]!, z: ctl.sensors.com[2]! },
+    c0Rel: worldToRelXZ(w.body, { x: ctl.sensors.com[0]!, z: ctl.sensors.com[2]! }),
     hipRefL,
     hipRefR,
     feet0,
@@ -687,6 +692,7 @@ export function courtStep(w: World, ctl: ControlModule, st: CourtState): void {
     const tiltR = torsoTilt(w, ctl);
     st.p0 = tiltR.pitch; st.r0 = tiltR.roll;
     st.c0 = { x: ctl.sensors.com[0]!, z: ctl.sensors.com[2]! };
+    st.c0Rel = worldToRelXZ(w.body, st.c0);
     st.y0 = ctl.sensors.com[1]!;
     {
       const ti = w.body.indexByKey.get('spine4') ?? w.body.indexByKey.get('spine3');
@@ -789,7 +795,11 @@ export function courtStep(w: World, ctl: ControlModule, st: CourtState): void {
       if (st.pose0 && st.g0 !== undefined) w.setGravity(st.g0 * ramp);
     }
   }
-  ctl.warner.setComTarget(st.c0.x, st.c0.z);   // ★ 2026-10-16 每帧维持标准态 com 目标（防过期回中线）
+  if (!st.c0Rel) st.c0Rel = worldToRelXZ(w.body, st.c0);
+  {
+    const t = relToWorldXZ(w.body, st.c0Rel);
+    ctl.warner.setComTarget(t.x, t.z);
+  }
   if (st.t <= st.settle) {
     // ★★ 2026-10-18 用户（'静止期间全身不受力啊，静止结束才从零开始受力'）：静置期重力关——
     //   全身零受力（钉姿只是保险），放开瞬间恢复重力、驱动从零渐入
@@ -858,8 +868,10 @@ export function courtStep(w: World, ctl: ControlModule, st: CourtState): void {
   }
   if (st.t <= st.settle) return;   // ★ 静置期不判死（用户：姿势优先——摆姿+钉脚期间姿势在成形）
   if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_NOJUDGE ?? '0') === '1') return;
-  const offX = Math.abs(ctl.sensors.com[0]! - st.c0.x);
-  const offZ = Math.abs(ctl.sensors.com[2]! - st.c0.z);
+  if (!st.c0Rel) st.c0Rel = worldToRelXZ(w.body, st.c0);
+  const comRel = worldToRelXZ(w.body, { x: ctl.sensors.com[0]!, z: ctl.sensors.com[2]! });
+  const offX = Math.abs(comRel.x - st.c0Rel.x);
+  const offZ = Math.abs(comRel.z - st.c0Rel.z);
   const envC = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
   if (st.ang0 && st.safeExit !== undefined && st.safeExit < 0 && st.t > st.settle + Math.abs(Number(envC.SQC_SAFE_GRACE ?? 0.3))) {
     const sx = Math.abs(Number(envC.SQC_SAFE_X ?? 0.02));

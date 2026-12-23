@@ -1,4 +1,5 @@
 import type { Body } from '../body';
+import { feetMidXZ } from '../feetFrame';
 
 
 
@@ -68,16 +69,10 @@ export function foot1AxialTarget(commonFoot1: number, hipRel: number, kneeRel: n
 
 /** 双脚中线 x（世界位移后的相对基准）。 */
 export function footMidX(body: Body): number {
-  const l = body.indexByKey.get('foot_l');
-  const r = body.indexByKey.get('foot_r');
-  if (l === undefined || r === undefined) return 0;
-  return 0.5 * (body.bodies[l]!.translation().x + body.bodies[r]!.translation().x);
+  return feetMidXZ(body).x;
 }
 
 /** 双脚中线 z（纯函数）。 */
 export function footMidZ(body: Body): number {
-  const l = body.indexByKey.get('foot_l');
-  const r = body.indexByKey.get('foot_r');
-  if (l === undefined || r === undefined) return 0;
-  return 0.5 * (body.bodies[l]!.translation().z + body.bodies[r]!.translation().z);
+  return feetMidXZ(body).z;
 }
