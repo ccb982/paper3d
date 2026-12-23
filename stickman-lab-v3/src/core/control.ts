@@ -165,8 +165,10 @@ export class ControlModule {
 
   /** Return exactly to the page-load default standing state (new Stand pipeline). */
   private restoreDefaultStand(): void {
+    const keepHandoffSupport = Number((globalThis as { __SQC_STAND_HANDOFF_MODE?: unknown }).__SQC_STAND_HANDOFF_MODE ?? 0) === 1;
     this.world.switchPoseState('stand');
     this.resetCourt();
+    if (keepHandoffSupport) (globalThis as { __SQC_STAND_HANDOFF_MODE?: unknown }).__SQC_STAND_HANDOFF_MODE = 1;
     this.world.drive.resetRestToStand();
     this.lowerCommand = this.standCommand;
     this.standCommand.reset();

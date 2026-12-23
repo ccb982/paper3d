@@ -22,6 +22,7 @@ export class StandServoCommand implements LowerBodyCommand {
   private holdEntryPose = false;
   private handoffSupport: { copX: number; copZ: number; shareL?: number; shareR?: number } | null = null;
   private handoffBalance = false;
+  private handoffSettledT = 0;
 
   constructor(private readonly n: number) {
     this.tauGravity = new Float64Array(n);
@@ -35,6 +36,8 @@ export class StandServoCommand implements LowerBodyCommand {
   beginHandoff(cop?: { copX: number; copZ: number; shareL?: number; shareR?: number } | null): void {
     this.holdEntryPose = true;
     this.handoffBalance = true;
+    this.handoffSettledT = 0;
+    (globalThis as { __SQC_STAND_HANDOFF_MODE?: unknown }).__SQC_STAND_HANDOFF_MODE = 1;
     this.handoffSupport = cop && Number.isFinite(cop.copX + cop.copZ) ? { ...cop } : null;
   }
   holdCurrentPose(): void { this.holdEntryPose = true; }
@@ -42,7 +45,9 @@ export class StandServoCommand implements LowerBodyCommand {
   reset(): void {
     this.holdEntryPose = false;
     this.handoffBalance = false;
+    this.handoffSettledT = 0;
     this.handoffSupport = null;
+    (globalThis as { __SQC_STAND_HANDOFF_MODE?: unknown }).__SQC_STAND_HANDOFF_MODE = 0;
     this.entryQ = null;
     this.elapsed = 0;
     this.tauGravity.fill(0);
@@ -63,10 +68,18 @@ export class StandServoCommand implements LowerBodyCommand {
     this.elapsed += dt;
     if (this.elapsed >= 0.5) {
       this.holdEntryPose = false;
-      this.handoffBalance = false;
     }
 
     const st0 = ctx.stage0 ?? (globalThis as { __SQC_STAGE0?: Stage0State }).__SQC_STAGE0;
+    if (this.handoffBalance && st0) {
+      const fx0 = 0.5 * (Number(st0.feet[0]?.footX ?? 0) + Number(st0.feet[1]?.footX ?? 0));
+      const fz0 = 0.5 * (Number(st0.feet[0]?.footZ ?? 0) + Number(st0.feet[1]?.footZ ?? 0));
+      const err = Math.hypot(Number(st0.comX) - fx0, Number(st0.comZ) - fz0);
+      const vel = Math.hypot(Number(st0.comVX) || 0, Number(st0.comVZ) || 0);
+      const settled = this.elapsed >= 0.5 && err <= 0.025 && vel <= 0.06;
+      this.handoffSettledT = settled ? this.handoffSettledT + dt : 0;
+      if (this.handoffSettledT >= 0.25) this.handoffBalance = false;
+    }
     const s2 = buildStandStage2(ctx.world, this.entryQ, this.elapsed, dt, ctx.upperOnly === true);
     this.qRef.set(s2.qRef);
     // Hold the measured handoff pose only while contact support settles. After

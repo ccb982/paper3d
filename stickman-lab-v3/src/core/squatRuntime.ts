@@ -12,7 +12,7 @@ import { resetAnklePosture } from './servo/anklePosture';
 import { resetFootLateral } from './servo/supportReg';
 import { resetFzBudget } from './servo/fzBudget';
 import { qConj, qInvRotateVec, qMul, qOf, qRotateVec } from './quat';
-import { requestStandRighting, isStandRightingSettled, getStandArmHomeTargets } from './standServo/standRighting';
+import { requestStandRighting, isStandRightingSettled } from './standServo/standRighting';
 
 
 
@@ -93,6 +93,8 @@ export class SquatRuntime {
   private awaitRighting = false;
   private rightingT = 0;
   private armStartPose: ArmSnap[] = [];
+  private alignArmTargets: Array<{ name: string; axis: number; angle: number }> = [];
+  private keepHandoffSupport = false;
   private readonly ctx: { sensors: ControlModule['sensors']; bal: ControlModule['warner']; body: World['body']; world: World };
 
   constructor(
@@ -116,7 +118,17 @@ export class SquatRuntime {
     this.riseSupportSince = -1;
     this.awaitRighting = true;
     this.rightingT = 0;
+    this.keepHandoffSupport = Number((globalThis as { __SQC_STAND_HANDOFF_MODE?: unknown }).__SQC_STAND_HANDOFF_MODE ?? 0) === 1;
     this.armStartPose = saveArmPose(w);
+    this.alignArmTargets = [];
+    for (const n of ['shoulder_l', 'shoulder_r', 'elbow_l', 'elbow_r']) {
+      for (const ax of [0, 1, 2]) {
+        const i = w.body.dofByName(n, ax);
+        if (i < 0) continue;
+        const d = w.body.dofs[i]!;
+        this.alignArmTargets.push({ name: d.name, axis: d.axis, angle: d.angle });
+      }
+    }
     // 起立专属状态跨局清空，避免上一局 handoff/trail 让新命令用旧相位启动。
     {
       const g = globalThis as { __SQC_RISE_HANDOFF?: unknown; __SQC_RISE_CMD?: unknown; __SQC_RISE_TRAIL?: unknown[] };
@@ -145,6 +157,7 @@ export class SquatRuntime {
         if (keep.has(k)) continue;
         delete g2[k];
       }
+
     }
     const envS = (globalThis as { process?: { env?: Record<string, string> } }).process?.env;
     if (envS) envS.SQC_RISE_HOLD_T = '999';
@@ -171,15 +184,11 @@ export class SquatRuntime {
         ctl.manual.clear();
       }
       ctl.actions.idleEnabled = false;
-      const arms = getStandArmHomeTargets(w);
-      if (arms) {
-        for (const t of arms) {
-          const d = w.body.dofs[t.dof];
-          if (!d || d.engineMotor) continue;
-          const lim = Math.max(Math.abs(d.min), Math.abs(d.max), 0.3);
-          const kp = Math.max(30, Math.min(90, 0.8 * d.tauMax / lim));
-          ctl.manual.setAngle(t.name, t.axis, t.angle, kp);
-        }
+      for (const t of this.alignArmTargets) {
+        const i = w.body.dofByName(t.name, t.axis);
+        const d = i >= 0 ? w.body.dofs[i] : null;
+        if (!d || d.engineMotor) continue;
+        ctl.manual.setAngle(t.name, t.axis, t.angle, 25, 6);
       }
       w.advance(1);
       this.rightingT += w.dt;
@@ -195,17 +204,16 @@ export class SquatRuntime {
         w.lateral.reset();
         w.switchPoseState('stand');
         ctl.resetCourt();
+        if (this.keepHandoffSupport) (globalThis as { __SQC_STAND_HANDOFF_MODE?: unknown }).__SQC_STAND_HANDOFF_MODE = 1;
         ctl.actions.play('squatDown');
         // Keep the arms under a soft hold across the reset/action boundary.
         // Clearing the alignment targets here lets the arms swing freely for a
         // frame and transfers that impulse into the torso and feet.
-        const armTargets = getStandArmHomeTargets(w);
-        if (armTargets) {
-          for (const t of armTargets) {
-            const d = w.body.dofs[t.dof];
-            if (!d || d.engineMotor) continue;
-            ctl.manual.setAngle(t.name, t.axis, d.angle, 18, 2);
-          }
+        for (const t of this.alignArmTargets) {
+          const i = w.body.dofByName(t.name, t.axis);
+          const d = i >= 0 ? w.body.dofs[i] : null;
+          if (!d || d.engineMotor) continue;
+          ctl.manual.setAngle(t.name, t.axis, d.angle, 18, 6);
         }
       }
       this.court = null;

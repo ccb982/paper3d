@@ -12,6 +12,7 @@ import { addWorldMoment } from './singleLegSupport';
 import { SingleLegUpperBody } from './singleLegUpperBody';
 import type { SingleLegState } from './singleLegReducedCommand';
 import { computeWalkStage2, type WalkStage2Result } from './walkStage2';
+import { WalkStepMarkers } from '../walkServo/walkStepMarkers';
 
 const envNum = (k: string, d: number): number => {
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
@@ -145,7 +146,7 @@ export class FastWalkEngine {
   private comHeightRef = 0.93;
   private lastFyScale = 1;
   private completedSteps = 0;
-  private finalStepArmed = false;
+  private readonly stepMarkers = new WalkStepMarkers();
   private readonly maxSteps: number;
   private frontFootSide: SingleLegSide | null = null;
   private stopRequested = false;
@@ -163,6 +164,7 @@ export class FastWalkEngine {
     this.w = w;
     this.stage2Enabled = !!stage2;
     this.maxSteps = Number.isFinite(maxSteps) && maxSteps > 0 ? Math.floor(maxSteps) : 0;
+    this.stepMarkers.begin(this.maxSteps);
     this.stance = stance;
     this.swing = other(stance);
     this.initialStanceSign = sideSign(stance);
@@ -265,7 +267,7 @@ export class FastWalkEngine {
     this.prepV1 = 0;
     this.frontFootSide = null;
     this.completedSteps = 0;
-    this.finalStepArmed = false;
+    this.stepMarkers.begin(this.maxSteps);
     (globalThis as { __SQC_WALK_FINAL_HANDOFF?: unknown }).__SQC_WALK_FINAL_HANDOFF = 0;
     return true;
   }
@@ -405,14 +407,12 @@ export class FastWalkEngine {
     this.phaseT += dt;
     this.modeT += dt;
 
-    // The final step gets its own stop plan. Arm it only after step N-1 has
-    // been confirmed, so step N still uses the normal swing and landing path.
-    if (!this.finalStepArmed && this.maxSteps > 1 && this.completedSteps >= this.maxSteps - 1) {
-      this.finalStepArmed = true;
-    }
+    // First and last steps are explicit boundaries. The final marker is armed
+    // only while step N is in progress, so stop is requested on its confirmation.
+    const stepMark = this.stepMarkers.mark(this.completedSteps);
 
     const prevMode = this.mode;
-    if (this.mode === 'prep') {
+    if (this.mode === 'prep' && stepMark.first) {
       const wpNow = Math.sqrt(G / Math.max(0.55, st.comY));
       const xiZ = st.comZ + st.comVZ / wpNow;
       const margin = envNum('SQC_FAST_PREP_MARGIN', 0.012);
@@ -849,11 +849,16 @@ export class FastWalkEngine {
 
     const supportSide: LowerBodyOutput['support'] = wrenches.length >= 2 ? 'both' : wrenches[0]?.side ?? 'none';
     if (this.mode === 'hold') {
+      const midXHold = 0.5 * (anchorStance.foot.x + (this.anchors[this.swing]?.foot.x ?? anchorStance.foot.x));
+      const midZHold = 0.5 * (anchorStance.foot.z + (this.anchors[this.swing]?.foot.z ?? anchorStance.foot.z));
+      const centerErr = Math.hypot(st.comX - midXHold, st.comZ - midZHold);
+      const centerOk = centerErr <= envNum('SQC_FAST_STAND_READY_CENTER', 0.015);
       const standUpOk = sf.contact && wf.contact
         && Math.abs(st.comY - this.comY0) <= envNum('SQC_FAST_STAND_READY_COM_TOL', 0.03)
         && Math.hypot(st.comVX, st.comVZ) <= envNum('SQC_FAST_STAND_READY_SPEED', 0.06)
         && Math.abs(st.comVY) <= 0.12
-        && Math.abs(pelvisAngles[0]) < 0.20 && Math.abs(pelvisAngles[2]) < 0.20;
+        && Math.abs(pelvisAngles[0]) < 0.20 && Math.abs(pelvisAngles[2]) < 0.20
+        && centerOk;
       this.holdRiseStableT = standUpOk ? this.holdRiseStableT + dt : 0;
       if (this.holdRiseStableT >= envNum('SQC_FAST_STAND_READY_T', 0.15)) this.standHandoffReady = true;
     } else {
@@ -909,11 +914,9 @@ export class FastWalkEngine {
       const footRot = b.bodies[b.indexByKey.get('foot_' + candidate)!]!.rotation();
       this.anchors[candidate] = this.footAnchor(candidate, wf, footRot, this.t);
       this.frontFootSide = candidate;
+      const confirmed = this.stepMarkers.confirm(this.completedSteps);
       this.completedSteps++;
-      if (this.finalStepArmed && this.maxSteps > 0 && this.completedSteps >= this.maxSteps) {
-        this.finalStepArmed = false;
-        this.stopRequested = true;
-      }
+      if (confirmed.stopNow) this.stopRequested = true;
       this.stance = candidate;
       this.swing = old;
       this.mode = 'double';
@@ -998,12 +1001,15 @@ export class FastWalkEngine {
       motionRef: extra ? { x: st.comX, z: extra.lat.z, vx: extra.vPlan, vz: extra.lat.vz, roll: 0 } : undefined,
       fastDebug: extra ? {
         mode: this.mode, swingU: extra.swingU, vPlan: extra.vPlan,
+        stepMarker: this.stepMarkers.mark(this.completedSteps),
         lat: extra.lat, pDes: { x: extra.pX, z: extra.pZ }, cop: extra.totalCop,
         stanceReach: extra.stanceSolution.reachError, swingReach: extra.swingSolution?.reachError ?? null,
         wrenches: extra.wrenches.map(q => ({ side: q.side, share: q.share, cop: q.cop })),
       } : null,
     } as unknown as SingleLegState;
     if (extra) {
+      const stepMarker = this.stepMarkers.mark(this.completedSteps);
+      (globalThis as { __SQC_WALK_STEP_MARKERS?: unknown }).__SQC_WALK_STEP_MARKERS = stepMarker;
       (globalThis as { __SQC_FAST_WALK?: unknown }).__SQC_FAST_WALK = {
         t: +this.t.toFixed(3), mode: this.mode, phase: this.phase,
         stance: frameStance, swing: frameSwing, completed: this.completedSteps, frontSide: this.frontFootSide,
@@ -1018,6 +1024,7 @@ export class FastWalkEngine {
         swingTarget: { x: +extra.swingTargetX.toFixed(3), y: +extra.swingTargetY.toFixed(3), z: +extra.swingTargetZ.toFixed(3) },
         landingError: extra.swingSolution ? +Math.hypot(wf.footX - extra.swingTargetX, wf.footZ - extra.swingTargetZ).toFixed(4) : null,
         substate: this.mode === 'double' ? 'double' : null,
+        stepMarker,
         correctedStepId: this.correctedStepId,
         unloadContactLost: this.unloadContactLost,
         stage2: this.stage2Enabled ? { active: !!this.stage2Last, result: this.stage2Last, applied: this.stage2Applied } : { active: false },

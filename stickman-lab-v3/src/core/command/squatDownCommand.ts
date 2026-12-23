@@ -1,6 +1,6 @@
 import type { LowerBodyCommand, LowerBodyContext, LowerBodyOutput } from './lowerBody';
 // pose helper is used by the command layer; support remains separate.
-import { samplePPath, axialBaselines, foot1AxialTarget, footMidZ } from './squatCommon';
+import { samplePPath, axialBaselines, foot1AxialTarget, footMidX, footMidZ } from './squatCommon';
 import { computeSquatSupport } from './squatSupport';
 import { ankleLocalTarget } from '../servo/ankleLocal';
 
@@ -97,14 +97,16 @@ export class SquatDownCommand implements LowerBodyCommand {
       if (i >= 0) this.ff[i] = this.ff[i]! + v;
     };
 
-    const comErr = k.comX - ctx.sensors.com[0]!;
-    // 基础支撑和 XCoM 回正共用一个 ankle 目标。
+    // Path comX is an offset from the current double-support midpoint, not a
+    // world origin.  The walker can be metres away from x=0 when squat starts.
+    const targetX = footMidX(body) + k.comX;
+    const comErr = targetX - ctx.sensors.com[0]!;
     const ankleTgt = ankleLocalTarget({
       p,
       comX: ctx.sensors.com[0]!,
       comVX: ctx.sensors.comVel[0]!,
       comY: ctx.sensors.com[1]!,
-      targetX: k.comX,
+      targetX,
     });
     const hipCorr = Math.max(-num('HIP_COM_MAX', 0.15), Math.min(num('HIP_COM_MAX', 0.15), -num('HIP_COM_K', 0) * comErr));
     const kneeCorr = Math.max(-num('KNEE_COM_MAX', 0.15), Math.min(num('KNEE_COM_MAX', 0.15), -num('KNEE_COM_K', 0) * comErr));
@@ -248,7 +250,7 @@ export class SquatDownCommand implements LowerBodyCommand {
       this.kd[f1] = Math.abs(num('SQC_FOOT1_LOCK_KD', 20));
     }
 
-    ctx.setComTarget?.(k.comX, this.footMidZ);
+    ctx.setComTarget?.(targetX, this.footMidZ);
     const noPd = new Set<number>();
     for (const sd of ['l', 'r'] as const) {
       const i = body.dofByName(`foot_${sd}`, 0);

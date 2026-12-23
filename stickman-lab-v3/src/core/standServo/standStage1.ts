@@ -21,6 +21,53 @@ export interface StandStage1Output {
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
+type P2 = { x: number; z: number };
+const cross2 = (o: P2, a: P2, b: P2): number => (a.x - o.x) * (b.z - o.z) - (a.z - o.z) * (b.x - o.x);
+const hullXZ = (raw: readonly P2[]): P2[] => {
+  const pts = raw.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.z)).sort((a, b) => a.x - b.x || a.z - b.z);
+  const uniq: P2[] = [];
+  for (const p of pts) {
+    const q = uniq[uniq.length - 1];
+    if (!q || Math.hypot(p.x - q.x, p.z - q.z) > 1e-7) uniq.push(p);
+  }
+  if (uniq.length <= 2) return uniq;
+  const lo: P2[] = [], hi: P2[] = [];
+  for (const p of uniq) { while (lo.length >= 2 && cross2(lo[lo.length - 2]!, lo[lo.length - 1]!, p) <= 1e-12) lo.pop(); lo.push(p); }
+  for (let i = uniq.length - 1; i >= 0; i--) { const p = uniq[i]!; while (hi.length >= 2 && cross2(hi[hi.length - 2]!, hi[hi.length - 1]!, p) <= 1e-12) hi.pop(); hi.push(p); }
+  hi.pop(); lo.pop();
+  return lo.concat(hi);
+};
+const projectPoly = (p: P2, poly: readonly P2[]): P2 => {
+  if (poly.length === 0) return { x: p.x, z: p.z };
+  if (poly.length === 1) return { x: poly[0]!.x, z: poly[0]!.z };
+  if (poly.length === 2) {
+    const a = poly[0]!, b = poly[1]!;
+    const vx = b.x - a.x, vz = b.z - a.z, vv = vx * vx + vz * vz;
+    const t = vv > 1e-18 ? clamp(((p.x - a.x) * vx + (p.z - a.z) * vz) / vv, 0, 1) : 0;
+    return { x: a.x + vx * t, z: a.z + vz * t };
+  }
+  let area = 0;
+  for (let i = 0; i < poly.length; i++) { const a = poly[i]!, b = poly[(i + 1) % poly.length]!; area += a.x * b.z - b.x * a.z; }
+  const ccw = area >= 0;
+  let inside = true;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!, b = poly[(i + 1) % poly.length]!;
+    const c = (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x);
+    if ((ccw && c < -1e-9) || (!ccw && c > 1e-9)) { inside = false; break; }
+  }
+  if (inside) return { x: p.x, z: p.z };
+  let best = { x: poly[0]!.x, z: poly[0]!.z }, bestD = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!, b = poly[(i + 1) % poly.length]!;
+    const vx = b.x - a.x, vz = b.z - a.z, vv = vx * vx + vz * vz;
+    const t = vv > 1e-18 ? clamp(((p.x - a.x) * vx + (p.z - a.z) * vz) / vv, 0, 1) : 0;
+    const c = { x: a.x + vx * t, z: a.z + vz * t };
+    const dd = (c.x - p.x) ** 2 + (c.z - p.z) ** 2;
+    if (dd < bestD) { bestD = dd; best = c; }
+  }
+  return best;
+};
+
 const footRange = (
   f: Stage0State['feet'][number],
 ): { minX: number; maxX: number; minZ: number; maxZ: number } => {
@@ -89,6 +136,18 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
 
   const rL = footRange(feet[0]);
   const rR = footRange(feet[1]);
+  const rectPoly = (r: { minX: number; maxX: number; minZ: number; maxZ: number }): P2[] => [
+    { x: r.minX, z: r.minZ }, { x: r.maxX, z: r.minZ }, { x: r.maxX, z: r.maxZ }, { x: r.minX, z: r.maxZ },
+  ];
+  const rawPoly = (f: Stage0State['feet'][number] | undefined, r: { minX: number; maxX: number; minZ: number; maxZ: number }): P2[] => {
+    if (!f) return rectPoly(r);
+    const p = (f.supportPolygon ?? []).filter((q) => Number.isFinite(q.x) && Number.isFinite(q.z)).map((q) => ({ x: q.x, z: q.z }));
+    const h = hullXZ(p);
+    return h.length >= 3 ? h : rectPoly(r);
+  };
+  const polyL = rawPoly(feet[0], rL);
+  const polyR = rawPoly(feet[1], rR);
+  const combinedHull = hullXZ([...(activeL ? polyL : []), ...(activeR ? polyR : [])]);
   const activeRanges = [
     ...(activeL ? [rL] : []),
     ...(activeR ? [rR] : []),
@@ -132,8 +191,17 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
     }
   }
 
-  if (supportTarget && Number.isFinite(supportTarget.copX)) copX = clamp(supportTarget.copX!, minX + mX, maxX - mX);
-  if (supportTarget && Number.isFinite(supportTarget.copZ)) copZ = clamp(supportTarget.copZ!, minZ + mZ, maxZ - mZ);
+  const hasSupportTarget = !!(supportTarget && Number.isFinite(supportTarget.copX));
+  const handoffPolyMode = Number((globalThis as { __SQC_STAND_HANDOFF_MODE?: unknown }).__SQC_STAND_HANDOFF_MODE ?? 0) === 1;
+  const usePolyTarget = hasSupportTarget || handoffPolyMode;
+  if (hasSupportTarget) {
+    copX = supportTarget!.copX!;
+    if (Number.isFinite(supportTarget!.copZ)) copZ = supportTarget!.copZ!;
+  }
+  if (usePolyTarget) {
+    const q = projectPoly({ x: copX, z: copZ }, combinedHull);
+    copX = q.x; copZ = q.z;
+  }
 
   let fzL = 0;
   let fzR = 0;
@@ -142,25 +210,48 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
 
   const floorFrac = clamp(Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAND_V2_FOOT_FLOOR_FRAC ?? 0.20)), 0, 0.45);
   if (activeL && activeR) {
-    const zL = feet[0].footZ;
-    const zR = feet[1].footZ;
-    const dz = zR - zL;
     const minShare = clamp(floorFrac, 0.05, 0.45);
-    const dx = feet[1].footX - feet[0].footX;
-    const span2 = dx * dx + dz * dz;
-    let shareL = 0.5;
-    if (span2 > 0.03 * 0.03) {
-      const t = clamp(((copX - feet[0].footX) * dx + (copZ - feet[0].footZ) * dz) / span2, 0, 1);
-      shareL = clamp(1 - t, minShare, 1 - minShare);
+    if (usePolyTarget) {
+      const target: P2 = { x: copX, z: copZ };
+      const pL = projectPoly(target, polyL);
+      const pR = projectPoly(target, polyR);
+      const vx = pR.x - pL.x, vz = pR.z - pL.z;
+      const vv = vx * vx + vz * vz;
+      const t = vv > 1e-10 ? clamp(((target.x - pL.x) * vx + (target.z - pL.z) * vz) / vv, 0, 1) : 0.5;
+      const shareL = clamp(1 - t, minShare, 1 - minShare);
+      let aP = { ...pL }, bP = { ...pR };
+      for (let it = 0; it < 4; it++) {
+        const wL = shareL, wR = 1 - shareL;
+        const ex = target.x - (wL * aP.x + wR * bP.x);
+        const ez = target.z - (wL * aP.z + wR * bP.z);
+        if (ex * ex + ez * ez < 1e-10) break;
+        if (wL > 1e-4) aP = projectPoly({ x: aP.x + ex / wL * 0.5, z: aP.z + ez / wL * 0.5 }, polyL);
+        if (wR > 1e-4) bP = projectPoly({ x: bP.x + ex / wR * 0.5, z: bP.z + ez / wR * 0.5 }, polyR);
+      }
+      fzL = mg * shareL;
+      fzR = mg - fzL;
+      footCopX = [aP.x, bP.x];
+      footCopZ = [aP.z, bP.z];
+    } else {
+      const zL = feet[0].footZ;
+      const zR = feet[1].footZ;
+      const dz = zR - zL;
+      const dx = feet[1].footX - feet[0].footX;
+      const span2 = dx * dx + dz * dz;
+      let shareL = 0.5;
+      if (span2 > 0.03 * 0.03) {
+        const t = clamp(((copX - feet[0].footX) * dx + (copZ - feet[0].footZ) * dz) / span2, 0, 1);
+        shareL = clamp(1 - t, minShare, 1 - minShare);
+      }
+      fzL = mg * shareL;
+      fzR = mg - fzL;
+      const lx = clamp(copX, rL.minX + mX, rL.maxX - mX);
+      const rx = clamp(copX, rR.minX + mX, rR.maxX - mX);
+      const lz = clamp(copZ, rL.minZ + mZ, rL.maxZ - mZ);
+      const rz = clamp(copZ, rR.minZ + mZ, rR.maxZ - mZ);
+      footCopX = [lx, rx];
+      footCopZ = [lz, rz];
     }
-    fzL = mg * shareL;
-    fzR = mg - fzL;
-    const lx = clamp(copX, rL.minX + mX, rL.maxX - mX);
-    const rx = clamp(copX, rR.minX + mX, rR.maxX - mX);
-    const lz = clamp(copZ, rL.minZ + mZ, rL.maxZ - mZ);
-    const rz = clamp(copZ, rR.minZ + mZ, rR.maxZ - mZ);
-    footCopX = [lx, rx];
-    footCopZ = [lz, rz];
   } else if (activeL) {
     fzL = supportTarget && Number.isFinite(supportTarget.fz) ? clamp(supportTarget.fz!, 0.4 * mg, 1.6 * mg) : mg;
     footCopX = [clamp(copX, rL.minX + mX, rL.maxX - mX), feet[1]?.footX ?? 0];

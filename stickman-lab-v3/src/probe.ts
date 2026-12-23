@@ -204,7 +204,9 @@ const sampleFrame = (): AnyRecord => {
       landingError: fw.landingError ?? null, stanceReach: fw.stanceReach ?? null, swingReach: fw.swingReach ?? null,
       swingU: round(fw.swingU, 3), latDes: fw.latDes ?? null, gate: fw.gate ?? null,
       height: fw.height ?? null, stage2: fw.stage2 ?? null,
+      stepMarker: fw.stepMarker ?? null,
     } : null,
+    stepMarker: (fw as AnyRecord | null)?.stepMarker ?? (g.__SQC_WALK_STEP_MARKERS ?? null),
     standV2: stand ? { t: stand.t ?? null, support: stand.support ?? null, elapsed: stand.elapsed ?? null, legs: stand.legs ?? null } : null,
     handoff: g.__SQC_STAND_HANDOFF_SNAPSHOT ?? null,
   };

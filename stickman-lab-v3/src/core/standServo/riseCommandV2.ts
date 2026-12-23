@@ -60,7 +60,22 @@ export class RiseCommandV2 implements LowerBodyCommand {
     let support: LowerBodyOutput['support'] = 'none';
     let feasible = false;
     if (st0) {
-      const s1 = solveStandStage1(ctx.world, st0, dt);
+      const f0 = st0.feet?.[0], f1 = st0.feet?.[1];
+      let supportTarget: { copX: number; copZ: number } | undefined;
+      if (f0 && f1) {
+        const fx = 0.5 * (Number(f0.footX) + Number(f1.footX));
+        const fz = 0.5 * (Number(f0.footZ) + Number(f1.footZ));
+        const cx = Number(st0.comX) || 0, cz = Number(st0.comZ) || 0;
+        const cvx = Number(st0.comVX) || 0, cvz = Number(st0.comVZ) || 0;
+        const h = Math.max(0.55, Number(st0.comY) || 0.94);
+        const om = Math.sqrt(9.81 / h);
+        const kp = Math.max(0, Number(num('SQC_RISE_SUPPORT_KP', num('SQC_STAND_HANDOFF_KP', 3.0))) || 0);
+        supportTarget = {
+          copX: cx + cvx / om + kp * (cx - fx),
+          copZ: cz + cvz / om + kp * (cz - fz),
+        };
+      }
+      const s1 = solveStandStage1(ctx.world, st0, dt, supportTarget);
       this.ff.set(s1.tau);
       support = s1.support;
       feasible = s1.feasible;
