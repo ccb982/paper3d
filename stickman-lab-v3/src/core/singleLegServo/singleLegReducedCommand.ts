@@ -166,6 +166,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
   private entryStableT = 0;
   private carry: { cpX: number; cpZ: number; swingShare: number } | null = null;
   private walkTargetSpeed = 0;
+  private walkMaxSteps = 0;
   private stage2Enabled = false;
   private appMode = false;
   private walkStage2: ReturnType<typeof computeWalkStage2> | null = null;
@@ -229,14 +230,17 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
   }
 
   /** Product/app gait request. Base buttons leave targetSpeed 0 and keep legacy timing. */
-  setWalkOptions(opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean }): void {
+  setWalkOptions(opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number }): void {
     const v = Number(opts?.targetSpeed ?? 0);
     this.walkTargetSpeed = Number.isFinite(v) && v > 0 ? v : 0;
     this.stage2Enabled = !!opts?.stage2;
     this.appMode = !!opts?.app;
+    const maxSteps = Number(opts?.maxSteps ?? 0);
     (globalThis as { __SQC_WALK_OPTIONS?: unknown }).__SQC_WALK_OPTIONS = {
       targetSpeed: this.walkTargetSpeed, stage2: this.stage2Enabled, app: this.appMode,
+      maxSteps: Number.isFinite(maxSteps) && maxSteps > 0 ? Math.floor(maxSteps) : 0,
     };
+    this.walkMaxSteps = Number.isFinite(maxSteps) && maxSteps > 0 ? Math.floor(maxSteps) : 0;
   }
 
   stop(): void {
@@ -306,7 +310,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
   step(ctx: LowerBodyContext, walking = false): LowerBodyOutput {
     const { world: w, dt, stage0: st } = ctx;
     if (this.walkTargetSpeed > 0 && this.appMode && this.side !== null) {
-      if (!this.fastEngine) this.fastEngine = new FastWalkEngine(w, this.side, this.walkTargetSpeed, this.stage2Enabled);
+      if (!this.fastEngine) this.fastEngine = new FastWalkEngine(w, this.side, this.walkTargetSpeed, this.stage2Enabled, this.walkMaxSteps);
       const r = this.fastEngine.step(ctx);
       this.publish(r.state);
       return r.out;

@@ -23,6 +23,7 @@ const g = globalThis as typeof globalThis & {
   __PROBE_ARGS?: string[];
   __SQC_WEB_SEED?: number;
   __SQC_SLS_STATE?: SingleLegState;
+  __SQC_FAST_WALK?: Record<string, unknown>;
   __SQC_STAGE0?: { feet?: Array<Record<string, number | string | boolean>>; comX?: number; comZ?: number; comVX?: number; comVZ?: number };
   __SQC_WALK_RESULT?: { status: string; reason: string; steps: number };
   __PRED_OFF_RT?: boolean;
@@ -89,6 +90,7 @@ let speedSamples = 0, speedFirstT = 0, speedFirstX = 0, speedLastT = 0, speedLas
 let lastStepCompletedAt = 0;
 let prevPhase = '';
 let prevCompleted = 0;
+let completedStepsObserved = 0;
 let phaseEntered = entry;
 let stopHoldDrift = 0, stopHoldGap = 0, stopMaxGap = 0;
 let stepChestMin = Infinity, stepChestMax = -Infinity;
@@ -102,6 +104,19 @@ let groundMargin = Infinity;
 let nonFinite = false;
 let stopRequestedAt = 0;
 let holdStartedAt = 0;
+const observeStop = (comX: number, comZ: number, feet: Array<Record<string, unknown>>): boolean => {
+  if (!stopped) return false;
+  if (ctl.walkActive) {
+    if (w.clock - stopRequestedAt > 5) { failReason = 'stop-not-consumed'; return true; }
+    return false;
+  }
+  if (!stopCom) { stopCom = [comX, comZ]; stoppedAt = w.clock; holdStartedAt = w.clock; }
+  stopHoldDrift = Math.max(stopHoldDrift, Math.hypot(comX - stopCom[0], comZ - stopCom[1]));
+  const both = !!feet[0]?.contact && !!feet[1]?.contact;
+  stopHoldGap = both ? 0 : stopHoldGap + w.dt;
+  stopMaxGap = Math.max(stopMaxGap, stopHoldGap);
+  return w.clock - stoppedAt >= 2.0;
+};
 let prevSubstate = '';
 const handoffEvents: Array<Record<string, unknown>> = [];
 const fastTrail: Array<Record<string, unknown>> = [];
@@ -244,6 +259,20 @@ while (w.clock - entry < limit) {
     if (fw) { fastTrail.push({ ...fw }); if (fastTrail.length > 2400) fastTrail.shift(); }
   }
   {
+    const stateSteps = Number(g.__SQC_SLS_STATE?.completedSteps ?? 0);
+    const fastSteps = Number(g.__SQC_FAST_WALK?.completed ?? 0);
+    completedStepsObserved = Math.max(
+      completedStepsObserved,
+      Number.isFinite(stateSteps) ? stateSteps : 0,
+      Number.isFinite(fastSteps) ? fastSteps : 0,
+    );
+    if (appMaxSteps > 0 && started && !stopped && !ctl.walkActive && completedStepsObserved >= appMaxSteps) {
+      stopped = true; stoppedAt = 0; stopCom = null; stopRequestedAt = w.clock;
+    }
+    const cNow = ctl.sensors.com;
+    if (observeStop(cNow[0]!, cNow[2]!, (g.__SQC_STAGE0?.feet ?? []) as Array<Record<string, unknown>>)) break;
+  }
+  {
     const fw = (globalThis as { __SQC_FAST_WALK?: Record<string, unknown> }).__SQC_FAST_WALK;
     const modeTag = String(fw?.mode ?? '');
     if (started && modeTag && modeTag !== prevFwMode) {
@@ -379,6 +408,7 @@ while (w.clock - entry < limit) {
   lastFrame = frame;
   if (st.completedSteps !== undefined && st.completedSteps > prevCompleted) {
     prevCompleted = st.completedSteps;
+    completedStepsObserved = Math.max(completedStepsObserved, st.completedSteps);
     const front = st.frontFootSide ?? 'r';
     const rear: Side = front === 'l' ? 'r' : 'l';
     const f = footPart(front).translation(), r = footPart(rear).translation();
@@ -418,21 +448,7 @@ while (w.clock - entry < limit) {
       stopRequestedAt = w.clock;
     }
   }
-  if (appMaxSteps > 0 && started && !stopped && !ctl.walkActive && (g.__SQC_SLS_STATE?.completedSteps ?? 0) >= appMaxSteps) {
-    stopped = true; stoppedAt = 0; stopCom = null; stopRequestedAt = w.clock;
-  }
-  if (stopped) {
-    if (ctl.walkActive) {
-      if (w.clock - stopRequestedAt > 5) { failReason = 'stop-not-consumed'; break; }
-    } else {
-      if (!stopCom) { stopCom = [comX, comZ]; stoppedAt = w.clock; holdStartedAt = w.clock; }
-      stopHoldDrift = Math.max(stopHoldDrift, Math.hypot(comX - stopCom[0], comZ - stopCom[1]));
-      const both = !!fl.contact && !!fr.contact;
-      stopHoldGap = both ? 0 : stopHoldGap + w.dt;
-      stopMaxGap = Math.max(stopMaxGap, stopHoldGap);
-      if (w.clock - stoppedAt >= 2.0) break;
-    }
-  }
+  if (observeStop(comX, comZ, feet as Array<Record<string, unknown>>)) break;
   // 自动结果/失败
   const res = g.__SQC_WALK_RESULT;
   if (res?.status === 'failed') { failReason = res.reason || 'walk-failed'; break; }
@@ -444,7 +460,7 @@ while (w.clock - entry < limit) {
   }
 }
 if (started && !stopped && ctl.walkActive) ctl.stopWalk();
-const completed = lastFrame ? (g.__SQC_SLS_STATE?.completedSteps ?? 0) : 0;
+const completed = Math.max(completedStepsObserved, prevCompleted, Number(g.__SQC_SLS_STATE?.completedSteps ?? 0));
 const speed: Record<string, number | null> = { meanStepTimeS: null, comXSpeedMmS: null, meanLeadMm: null };
 if (speedSamples >= 2) {
   const dtv = speedLastT - speedFirstT;
@@ -453,7 +469,10 @@ if (speedSamples >= 2) {
   speed.comXSpeedMmS = dtv > 0 ? +((dx / dtv) * 1000).toFixed(2) : null;
   speed.meanLeadMm = +(speedLeadSum / speedSamples).toFixed(2);
 }
-const success = !fell && !nonFinite && !failReason && (targetSteps === 0 ? !!started : completed >= targetSteps && stopped && Math.abs(stopHoldDrift) <= 0.05 && stopMaxGap <= 0.10);
+const requiredSteps = targetSteps > 0 ? targetSteps : appMaxSteps;
+const stepGoalReached = requiredSteps === 0 || completed >= requiredSteps;
+const stableStopObserved = requiredSteps === 0 || (stopped && holdStartedAt > 0 && Math.abs(stopHoldDrift) <= 0.05 && stopMaxGap <= 0.10);
+const success = !fell && !nonFinite && !failReason && started && stepGoalReached && stableStopObserved;
 report(JSON.stringify({
   side: startSide, targetSteps, completed, success, fell, failReason: failReason || null,
   finalPhase: g.__SQC_SLS_STATE?.phase ?? null, finalResult: g.__SQC_SLS_STATE?.result ?? null,

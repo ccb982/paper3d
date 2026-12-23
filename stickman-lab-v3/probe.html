@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Walk Probe · 足踝/停止/跌倒记录</title>
+    <style>
+      :root { color-scheme: light; --ink:#1c1f24; --dim:#5b6570; --line:#d6dbe1; --panel:rgba(255,255,255,.92); --accent:#b4331f; }
+      * { box-sizing: border-box; }
+      html, body { margin:0; width:100%; height:100%; overflow:hidden; background:#eef1f4; color:var(--ink); font:12px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+      #view { position:fixed; inset:0; width:100%; height:100%; display:block; }
+      .panel { position:fixed; z-index:10; background:var(--panel); border:1px solid var(--line); border-radius:10px; box-shadow:0 6px 24px rgba(28,31,36,.1); backdrop-filter:blur(6px); }
+      #controls { left:12px; top:12px; width:310px; max-height:calc(100vh - 24px); overflow:auto; padding:12px; }
+      #controls h1 { margin:0 0 8px; font-size:14px; letter-spacing:.04em; }
+      #controls .row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:5px 0; }
+      #controls label { color:var(--dim); white-space:nowrap; }
+      #controls input, #controls select { width:112px; font:inherit; padding:3px 6px; border:1px solid var(--line); border-radius:6px; background:#fff; color:var(--ink); }
+      #controls input[type=checkbox] { width:auto; }
+      #controls .btns { display:flex; flex-wrap:wrap; gap:6px; margin-top:9px; }
+      #controls button { appearance:none; cursor:pointer; font:inherit; padding:6px 9px; border:1px solid var(--line); border-radius:7px; background:#fff; color:var(--ink); }
+      #controls button:hover { background:#f4f7fa; border-color:#b9c2cc; }
+      #controls button.primary { background:#fdece9; border-color:var(--accent); color:var(--accent); font-weight:700; }
+      #controls button:disabled { opacity:.45; cursor:default; }
+      #status { left:12px; bottom:12px; width:310px; max-height:42vh; overflow:auto; padding:10px 12px; white-space:pre-wrap; }
+      #summary { right:12px; top:12px; width:360px; max-height:calc(100vh - 24px); overflow:auto; padding:12px; }
+      #summary h2 { margin:0 0 8px; font-size:13px; }
+      #summary pre { margin:0 0 9px; white-space:pre-wrap; word-break:break-word; color:#343b44; font:inherit; }
+      #summary button { appearance:none; cursor:pointer; font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:7px; background:#fff; color:var(--ink); margin:0 6px 6px 0; }
+      #summary button.primary { background:#fdece9; border-color:var(--accent); color:var(--accent); font-weight:700; }
+      #events { margin-top:8px; padding-top:8px; border-top:1px solid var(--line); max-height:220px; overflow:auto; white-space:pre-wrap; color:var(--dim); }
+      .ok { color:#1f6f43; } .bad { color:#a12a1c; } .warn { color:#8a5a00; }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div class="panel" id="controls">
+      <h1>Walk Probe · 实机录制</h1>
+      <div class="row"><label for="side">起步支撑脚</label><select id="side"><option value="r">右 (r)</option><option value="l">左 (l)</option></select></div>
+      <div class="row"><label for="seed">种子</label><input id="seed" type="number" value="3009" /></div>
+      <div class="row"><label for="entry">开始前静置 s</label><input id="entry" type="number" step="0.01" value="1.00" /></div>
+      <div class="row"><label for="target">速度目标 m/s</label><input id="target" type="number" step="0.01" value="0.20" /></div>
+      <div class="row"><label for="maxSteps">自动停步数</label><input id="maxSteps" type="number" value="20" /></div>
+      <div class="row"><label for="limit">录制上限 s</label><input id="limit" type="number" value="30" /></div>
+      <div class="row"><label for="stage2">应用 Stage2</label><input id="stage2" type="checkbox" checked /></div>
+      <div class="row"><label for="speed">仿真速度</label><select id="speed"><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option><option value="8">8×</option></select></div>
+      <div class="row"><label for="autorun">载入后自动开始</label><input id="autorun" type="checkbox" checked /></div>
+      <div class="btns">
+        <button id="start" class="primary">开始 / 触发行走</button>
+        <button id="reload">按当前参数重载</button>
+      </div>
+      <div style="margin-top:8px;color:var(--dim)">录制窗口 = 最后 5 步 + 停步 + 站立交接/跌倒全过程（480Hz）。</div>
+    </div>
+    <div class="panel" id="summary">
+      <h2>录制结果</h2>
+      <pre id="summary-text">等待开始…</pre>
+      <button id="download" class="primary" disabled>下载完整 JSON</button>
+      <button id="copy" disabled>复制摘要</button>
+      <button id="copyAll" disabled>复制完整 JSON</button>
+      <div id="events"></div>
+    </div>
+    <div class="panel" id="status">初始化 wasm/物理…</div>
+    <script type="module" src="/src/probe.ts"></script>
+  </body>
+</html>

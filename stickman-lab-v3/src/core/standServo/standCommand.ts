@@ -61,10 +61,16 @@ export class StandServoCommand implements LowerBodyCommand {
       this.elapsed = 0;
     }
     this.elapsed += dt;
+    if (this.elapsed >= 0.5) {
+      this.holdEntryPose = false;
+      this.handoffBalance = false;
+    }
 
     const st0 = ctx.stage0 ?? (globalThis as { __SQC_STAGE0?: Stage0State }).__SQC_STAGE0;
     const s2 = buildStandStage2(ctx.world, this.entryQ, this.elapsed, dt, ctx.upperOnly === true);
     this.qRef.set(s2.qRef);
+    // Hold the measured handoff pose only while contact support settles. After
+    // that window Stage2 resumes its normal entry-to-default stand blend.
     if (this.holdEntryPose && this.entryQ) {
       for (let i = 0; i < this.n; i++) {
         const d = body.dofs[i]!;

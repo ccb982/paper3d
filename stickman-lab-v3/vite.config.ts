@@ -20,7 +20,7 @@ export default defineConfig({
     target: 'es2020',
     chunkSizeWarningLimit: 2000,
     rollupOptions: {
-      input: { main: 'index.html' },
+      input: { main: 'index.html', probe: 'probe.html' },
     },
   },
 });

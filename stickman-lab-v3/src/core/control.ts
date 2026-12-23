@@ -537,10 +537,24 @@ export class ControlModule {
           this.walkHandoffStand = true;
         }
         if (walkOwned) {
+          const finalHandoff = (globalThis as { __SQC_WALK_FINAL_HANDOFF?: unknown }).__SQC_WALK_FINAL_HANDOFF === 1;
+          if (finalHandoff && out.kp !== undefined && out.kd !== undefined) {
+            // The final step owns this frame. Apply its valid support output
+            // while keeping lower command ownership so Drive cannot duplicate it.
+            (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD = true;
+            applyLowerBodyPDDirect(this.world, out);
+          }
           this.walkOn = false;
           this.singleLegCommand.stop();
           if (this.lowerCommand === this.walkCommand) this.lowerCommand = this.standCommand;
           this.standCommand.reset();
+          if (finalHandoff) {
+            const snap = (globalThis as { __SQC_STAND_HANDOFF_SNAPSHOT?: { copX?: number; copZ?: number; shareL?: number; shareR?: number } }).__SQC_STAND_HANDOFF_SNAPSHOT;
+            this.standCommand.beginHandoff(snap && Number.isFinite(snap.copX!) && Number.isFinite(snap.copZ!)
+              ? { copX: snap.copX!, copZ: snap.copZ!, shareL: snap.shareL, shareR: snap.shareR } : null);
+            this.walkHandoffStand = true;
+            delete (globalThis as { __SQC_WALK_FINAL_HANDOFF?: unknown }).__SQC_WALK_FINAL_HANDOFF;
+          }
         }
       }
       else if (riseV2Active) {

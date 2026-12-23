@@ -145,6 +145,8 @@ export class FastWalkEngine {
   private comHeightRef = 0.93;
   private lastFyScale = 1;
   private completedSteps = 0;
+  private finalStepArmed = false;
+  private readonly maxSteps: number;
   private frontFootSide: SingleLegSide | null = null;
   private stopRequested = false;
   private swingActive = false;
@@ -157,9 +159,10 @@ export class FastWalkEngine {
   private holdRiseStableT = 0;
   private standHandoffReady = false;
 
-  constructor(w: World, stance: SingleLegSide, private readonly targetSpeed: number, stage2 = false) {
+  constructor(w: World, stance: SingleLegSide, private readonly targetSpeed: number, stage2 = false, maxSteps = 0) {
     this.w = w;
     this.stage2Enabled = !!stage2;
+    this.maxSteps = Number.isFinite(maxSteps) && maxSteps > 0 ? Math.floor(maxSteps) : 0;
     this.stance = stance;
     this.swing = other(stance);
     this.initialStanceSign = sideSign(stance);
@@ -262,6 +265,8 @@ export class FastWalkEngine {
     this.prepV1 = 0;
     this.frontFootSide = null;
     this.completedSteps = 0;
+    this.finalStepArmed = false;
+    (globalThis as { __SQC_WALK_FINAL_HANDOFF?: unknown }).__SQC_WALK_FINAL_HANDOFF = 0;
     return true;
   }
 
@@ -399,6 +404,12 @@ export class FastWalkEngine {
     this.t += dt;
     this.phaseT += dt;
     this.modeT += dt;
+
+    // The final step gets its own stop plan. Arm it only after step N-1 has
+    // been confirmed, so step N still uses the normal swing and landing path.
+    if (!this.finalStepArmed && this.maxSteps > 1 && this.completedSteps >= this.maxSteps - 1) {
+      this.finalStepArmed = true;
+    }
 
     const prevMode = this.mode;
     if (this.mode === 'prep') {
@@ -854,6 +865,7 @@ export class FastWalkEngine {
     };
     if (this.standHandoffReady) {
       out.delegate = true;
+      (globalThis as { __SQC_WALK_FINAL_HANDOFF?: unknown }).__SQC_WALK_FINAL_HANDOFF = this.maxSteps > 0 ? 1 : 0;
       const sfH = st.feet[frameStance === 'l' ? 0 : 1]!;
       const wfH = st.feet[frameSwing === 'l' ? 0 : 1]!;
       (globalThis as { __SQC_STAND_HANDOFF_SNAPSHOT?: unknown }).__SQC_STAND_HANDOFF_SNAPSHOT = {
@@ -898,6 +910,10 @@ export class FastWalkEngine {
       this.anchors[candidate] = this.footAnchor(candidate, wf, footRot, this.t);
       this.frontFootSide = candidate;
       this.completedSteps++;
+      if (this.finalStepArmed && this.maxSteps > 0 && this.completedSteps >= this.maxSteps) {
+        this.finalStepArmed = false;
+        this.stopRequested = true;
+      }
       this.stance = candidate;
       this.swing = old;
       this.mode = 'double';

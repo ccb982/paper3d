@@ -15,7 +15,7 @@ export interface WalkState extends SingleLegState {
 
 type WalkResult = { status: 'completed' | 'failed'; reason: string; steps: number };
 type StepEngine = Pick<SingleLegReducedCommand, 'start' | 'state' | 'requestStep' | 'cancelPending' | 'pendingSide' | 'step'> & {
-  setWalkOptions?: (opts: { targetSpeed?: number; stage2?: boolean; app?: boolean }) => void;
+  setWalkOptions?: (opts: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number }) => void;
 };
 const debug = globalThis as typeof globalThis & {
   __SQC_WALK_STATE?: WalkState;
@@ -73,7 +73,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     this.stage2 = !!opts?.stage2;
     this.app = !!opts?.app;
     this.handoff.beginWalk({ maxSteps: Number(opts?.maxSteps ?? 0) });
-    this.steps.setWalkOptions?.({ targetSpeed: this.targetSpeed, stage2: this.stage2, app: this.app });
+    this.steps.setWalkOptions?.({ targetSpeed: this.targetSpeed, stage2: this.stage2, app: this.app, maxSteps: Number(opts?.maxSteps ?? 0) });
     return true;
   }
 
@@ -89,7 +89,10 @@ export class WalkServoCommand implements LowerBodyCommand {
     if (!s) return out;
     const count = (s.completedSteps ?? 0) - this.initialCount;
     const held = s.phase === 'hold';
-    const failed = out.delegate || (held && s.result !== 'held-step');
+    const finalDelegate = out.delegate
+      && out.kp !== undefined && out.kd !== undefined
+      && this.handoff.state.maxSteps > 0;
+    const failed = (out.delegate && !finalDelegate) || (held && s.result !== 'held-step');
     const handoff = this.handoff.observe(count, s.phase ?? '', failed);
     if (handoff.stopWalk && !this.stopping) {
       this.stopping = true;
@@ -97,10 +100,10 @@ export class WalkServoCommand implements LowerBodyCommand {
     }
     (globalThis as { __SQC_WALK_HANDOFF?: unknown }).__SQC_WALK_HANDOFF = this.handoff.state;
     let decision: string = s.phase;
-    if (failed || (held && (this.stopping || (!this.cycle && count > 0)))) {
+    if (finalDelegate || failed || (held && (this.stopping || (!this.cycle && count > 0)))) {
       this.finished = true;
       this.steps.cancelPending();
-      decision = failed ? s.result ?? 'lost-support' : 'double-support';
+      decision = finalDelegate ? 'standing' : failed ? s.result ?? 'lost-support' : 'double-support';
       if (failed) this.handoff.fail(); else this.handoff.finishHold();
       (globalThis as { __SQC_WALK_HANDOFF?: unknown }).__SQC_WALK_HANDOFF = this.handoff.state;
       debug.__SQC_WALK_RESULT = { status: failed ? 'failed' : 'completed', reason: decision, steps: count };
