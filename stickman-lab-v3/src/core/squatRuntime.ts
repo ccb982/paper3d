@@ -156,7 +156,15 @@ export class SquatRuntime {
     (globalThis as { __SQC_RISE_WORLD?: unknown }).__SQC_RISE_WORLD = w;
     w.switchPoseState('stand');
     ctl.resetCourt();
-    requestStandRighting(w, false, true);
+    const fiL = w.body.indexByKey.get('foot_l'), fiR = w.body.indexByKey.get('foot_r');
+    const staggered = fiL !== undefined && fiR !== undefined
+      && Math.abs(w.body.bodies[fiL]!.translation().x - w.body.bodies[fiR]!.translation().x) > 0.02;
+    if (staggered) {
+      this.awaitRighting = false;
+      ctl.actions.play('squatDown');
+    } else {
+      requestStandRighting(w, false, true);
+    }
   }
 
   step(): SquatStepResult {
@@ -189,6 +197,7 @@ export class SquatRuntime {
       };
       if (settled) {
         this.awaitRighting = false;
+        for (const rb of w.body.allBodies) { rb.setLinvel({ x: 0, y: 0, z: 0 }, true); rb.setAngvel({ x: 0, y: 0, z: 0 }, true); }
         w.body.setFootMassScale(1);
         w.executor.pairBank.clear();
         w.perception.reset();
@@ -196,17 +205,6 @@ export class SquatRuntime {
         w.switchPoseState('stand');
         ctl.resetCourt();
         ctl.actions.play('squatDown');
-        // Keep the arms under a soft hold across the reset/action boundary.
-        // Clearing the alignment targets here lets the arms swing freely for a
-        // frame and transfers that impulse into the torso and feet.
-        const armTargets = getStandArmHomeTargets(w);
-        if (armTargets) {
-          for (const t of armTargets) {
-            const d = w.body.dofs[t.dof];
-            if (!d || d.engineMotor) continue;
-            ctl.manual.setAngle(t.name, t.axis, d.angle, 18, 2);
-          }
-        }
       }
       this.court = null;
       return { court: null, handoff: false, handoffT: this.handoffT };

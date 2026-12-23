@@ -1506,10 +1506,6 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
             const L = cfg.soleFootScale * hx;
             const HW = (SOLE_WIDTH_TARGET / 2) * cfg.soleFootScale;
             const soleBottom = local[1] - soleHalfThick;
-            // Keep the right foot as the reference and mirror the left foot
-            // about the body midline.  Templates use -Z = outer edge and
-            // +Z = medial arch; local foot +Z points outward on the left foot.
-            const medialSign = spec.key === 'shin_l' ? -1 : 1;
 
             /** 一块 collider：给 x0..x1 / z0..z1（相对半长半宽的比例）+ 厚度 + 离地抬升 */
             const blk = (fx0: number, fx1: number, fz0: number, fz1: number,
@@ -1529,11 +1525,9 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
               //     合并会把刚拿到的东西丢掉。所以选留缝而不合并。
               //   缝只收计划视图，不动 y（`hy`/`rise` 不变）⇒ 底面仍在同一高度。
               const gap = (cfg.soleBlockGap ?? 0) / 2;
-              const z0m = Math.min(medialSign * fz0, medialSign * fz1);
-              const z1m = Math.max(medialSign * fz0, medialSign * fz1);
               const hxm = Math.max(1e-4, ((fx1 - fx0) * L) / 2 - gap);
-              const hzm = Math.max(1e-4, ((z1m - z0m) * HW) / 2 - gap);
-              const cxm = ((fx0 + fx1) / 2) * L + footShiftX, czm = ((z0m + z1m) / 2) * HW + footShiftZ;
+              const hzm = Math.max(1e-4, ((fz1 - fz0) * HW) / 2 - gap);
+              const cxm = ((fx0 + fx1) / 2) * L + footShiftX, czm = ((fz0 + fz1) / 2) * HW + footShiftZ;
               const vol = 4 * hxm * hzm * hy;   // = (2hx)(2hz)(2hy)/2
               return {
                 shape: 'cuboid', halfHeight: 0, radius: 0,
@@ -1603,7 +1597,7 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
             ARCH_OUT.archBlocks = archBlocks;
             ARCH_OUT.archRise = archRise;
             ARCH_OUT.archCx = ((-0.435 + 0.145) / 2) * L + footShiftX;
-            ARCH_OUT.archCz = medialSign * ((0.40 + 1.00) / 2) * HW;
+            ARCH_OUT.archCz = ((0.40 + 1.00) / 2) * HW;
             ARCH_OUT.archMass = archMass;
 
             // ★ 弓的调试包围盒（从弓块实际偏移推，不写死）
@@ -1748,8 +1742,7 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
           //   这样弓块（在 fz 0.40..1.00 的内侧）与轴的 Δz ≈ 131mm，
           //   压下 rise 需要的旋前角 θ = asin(rise / Δz)。
           const HWm = (SOLE_WIDTH_TARGET / 2) * cfg.soleFootScale;
-          const footMedialSign = isL ? -1 : 1;
-          const rollZ = centerZ + footMedialSign * (-0.70) * HWm; // 外侧接地棱（模板 fz≈−0.70；左脚镜像）
+          const rollZ = centerZ + (-0.70) * HWm;          // 外侧接地棱（fz≈−0.70）
           // ⚠⚠ 必须用 **`ankleY`**（脚掉/踝的体心），不能用 `cy`（**小腿腹**的体心，0.2365m）。
           //   用错了会让锚点落到 y=0.190（而非鞋底 0.022），
           //   表现为关节渲染出现一条**很长的关节线垂到地面**（用户见到）。
@@ -2089,11 +2082,6 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
     const dChild = rotVecByQuat(invQuatOf(restQuatOf(child.restTiltRad, child.restYawRad)),
       [as.wx - child.cx, as.wy - child.cy, as.wz - child.cz]);
     const tauArch = cfg.ankleTorque * 0.25;   // 被动承载件，不是主动执行器
-    // Mirror the flexible sole mechanics with the shaft: left arch/mfoot
-    // lower the −Z mirrored arch with negative X rotation, so its range is
-    // the anatomical mirror of the right range while preserving the axis.
-    const archLo = as.side === 'l' ? -cfg.archLimitDeg[1] * DEG : cfg.archLimitDeg[0] * DEG;
-    const archHi = as.side === 'l' ? -cfg.archLimitDeg[0] * DEG : cfg.archLimitDeg[1] * DEG;
     joints.push({
       name: as.archKey,
       index: joints.length,
@@ -2104,8 +2092,8 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
       childLocal: dChild,
       // 弓的静姿态与足体**相同**（建模时就是同姿态）⇒ 关节零位 = 素材姿势
       restRad: [0, 0, 0],
-      minRad: [archLo, -20 * DEG, -25 * DEG],
-      maxRad: [archHi, 20 * DEG, 25 * DEG],
+      minRad: [cfg.archLimitDeg[0] * DEG, -20 * DEG, -25 * DEG],
+      maxRad: [cfg.archLimitDeg[1] * DEG, 20 * DEG, 25 * DEG],
       revoluteAxis: [1, 0, 0],
       maxTorque: [tauArch, tauArch, tauArch],
     });
@@ -2127,8 +2115,8 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
       parentLocal: mParent,
       childLocal: mChild,
       restRad: [0, 0, 0],
-      minRad: [archLo, -20 * DEG, -25 * DEG],
-      maxRad: [archHi, 20 * DEG, 25 * DEG],
+      minRad: [cfg.archLimitDeg[0] * DEG, -20 * DEG, -25 * DEG],
+      maxRad: [cfg.archLimitDeg[1] * DEG, 20 * DEG, 25 * DEG],
       revoluteAxis: [1, 0, 0],
       maxTorque: [tauArch, tauArch, tauArch],
     });
