@@ -18,6 +18,16 @@ test('全部单体共用一份 shader 源码且写明编译契约', () => {
   assert.match(shader, /attribute vec4 aRig2;/)
 })
 
+test('火焰、激光、魔法子弹的类型编号与共享程序的顶点和片元分支一致', () => {
+  const [vertex, fragment] = shader.split('export const fragmentShader')
+  for (const [kind, id] of Object.entries({flame:7, laser:8, magicBullet:9})) {
+    assert.match(renderer, new RegExp('\\b' + kind + '\\s*:\\s*' + id + '\\b'))
+    const branch = new RegExp('if\\s*\\(\\s*uKind\\s*==\\s*' + id + '\\s*\\)')
+    assert.match(vertex, branch, kind + ' 缺少顶点分支')
+    assert.match(fragment, branch, kind + ' 缺少片元分支')
+  }
+})
+
 test('预览渲染器只保留一个 ShaderMaterial 入口，不再为轮廓单体另建程序', () => {
   const materials = renderer.match(/new THREE\.ShaderMaterial\(/g) ?? []
   assert.equal(materials.length, 1)

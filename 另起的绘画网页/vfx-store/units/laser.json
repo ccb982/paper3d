@@ -1,0 +1,22 @@
+{
+  "id": "laser",
+  "name": "激光",
+  "kind": "laser",
+  "look": {
+    "color": "#18caff",
+    "power": 1,
+    "opacity": 1,
+    "warp": 0,
+    "cloud": 0,
+    "shape": 0.88,
+    "width": 0.47,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "unitgroup-laser"
+}

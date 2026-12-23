@@ -9,8 +9,14 @@ export const KINDS = {
   decal: ['星轨刻印', '透视', '刻线', '旋转星芒、刻印与地面余光'],
   sheet: ['手绘贴片', '扩张', '消散', '按原画布比例显示 FTX'],
   outline: ['轮廓击中', '扩张', '扭曲', '按区域轮廓旋转、扩张、扭曲的击中特效'],
+  flame: ['火焰', '焰高', '焰宽', '外焰断裂成焰片，裹着余烬升腾'],
+  laser: ['激光', '束长', '束宽', '蓄力后光束瞬间贯穿，沿发射方向收束'],
+  magicBullet: ['魔法子弹', '射程', '尾长', '菱形弹芯拖出不对称尾迹，射程为零时原地蓄力'],
 } as const
 export type PresetId = keyof typeof KINDS
+export const isEnergyKind = (kind: PresetId) => kind==='flame' || kind==='laser' || kind==='magicBullet'
+/** 只在显示和渲染时回退，避免旧工程写入多余字段或阻断轨道继承。 */
+export const ENERGY_DEFAULTS = { glow: .65, shards: .72 } as const
 export interface Look {
   color: string
   power: number
@@ -21,6 +27,8 @@ export interface Look {
   cloud: number
   shape: number
   width: number
+  glow?: number
+  shards?: number
   count: number
   texture: string
   /** 绑定 FTX 后默认实时合成。轨道可单独切换到缓存播放。 */
@@ -100,6 +108,9 @@ export function newUnit(kind: PresetId, id: string = uid()): Unit {
     decal: { color: '#a776ff', width: .49, shape: .45, cloud: .22 },
     sheet: { color: '#ffffff', tint: 0, shape: .14, width: .32, blend: 'normal' },
     outline: { color: '#53f6ff', shape: .55, width: .42, cloud: 0, blend: 'add' },
+    flame: { color: '#ff5210', shape: .78, width: .65, cloud: .78 },
+    laser: { color: '#18caff', shape: .88, width: .47, cloud: 0 },
+    magicBullet: { color: '#a259ff', shape: .84, width: .8, cloud: .24 },
   }
   const look: Look = {
     color: '#ffffff', power: 1, opacity: 1, warp: 0, cloud: .48, shape: .5, width: .5, count: 12,
@@ -112,15 +123,16 @@ export function newUnit(kind: PresetId, id: string = uid()): Unit {
 export function track(unit: string, start = 0, life = 1, patch: Partial<Track> = {}): Track {
   return { id: uid(), unit, start, life, scale: 1, angle: 0, x: 0, y: 0, muted: false, overrides: {}, ...patch }
 }
-export function factory(): Project {
+function builtinLibrary(kinds: PresetId[]) {
   // 单体库按类型预置分组，用户可自行改名、增删分组并移动单体。
-  const unitGroups: UnitGroup[] = (Object.keys(KINDS) as PresetId[]).map(kind => ({
+  const unitGroups: UnitGroup[] = kinds.map(kind => ({
     id: 'unitgroup-' + kind, name: KINDS[kind][0], kind,
   }))
-  const units = (Object.keys(KINDS) as PresetId[]).map(kind => ({
-    ...newUnit(kind, kind), group: 'unitgroup-' + kind,
-  }))
-  return { version: 1, unitGroups, units, groups: [
+  const units = kinds.map((kind,i) => ({ ...newUnit(kind, kind), group: unitGroups[i].id }))
+  return { unitGroups, units }
+}
+export function factory(): Project {
+  return { version: 1, ...builtinLibrary(Object.keys(KINDS) as PresetId[]), groups: [
     { id: 'lunar', name: '苍月 · 破空', tracks: [
       track('ribbon', .04, 1.15, {angle: 18, scale: 1.02}),
       track('ribbon', .18, .93, {angle: 26, scale: .84, y: -.1, overrides: {color: '#9874ff', width: .28, power: .9}}),
@@ -141,14 +153,42 @@ export function factory(): Project {
       track('spark', .23, 1.67, {scale:.73, overrides:{color:'#7ff7ff', width:.22}}),
       track('decal', .12, 1.78, {scale:.52, angle:22.5, overrides:{shape:1, color:'#9abaff'}}),
     ] },
+    // 三发汇聚于 (0.85,-0.33)。把同类相邻摆放，先送出弹体，再用光束接引爆。
+    { id: 'starfall', name: '熔星 · 贯穿', tracks: [
+      track('decal', 0, .65, {x:-1.24,y:.31,scale:.52,angle:65,overrides:{shape:.48,color:'#7f69ff'}}),
+      track('magicBullet', .11,.63, {x:-.21,y:.01,scale:1.12,angle:-17,overrides:{shape:1}}),
+      track('magicBullet', .19,.54, {x:.24,y:.21,scale:.76,angle:-42,overrides:{shape:1,color:'#fa6bff',width:.98}}),
+      track('magicBullet', .23,.49, {x:.11,y:-.44,scale:.71,angle:9,overrides:{shape:1,color:'#5ecfff',width:.92}}),
+      track('laser', .54,.66, {x:-.25,y:.01,scale:1.19,angle:-17,overrides:{width:.46}}),
+      track('ring', .75,.73, {x:.85,y:-.36,scale:.87,angle:-4,overrides:{shape:.16,width:.4,color:'#ff467b',power:.75}}),
+      track('flame', .665,1.07, {x:.79,y:.305,scale:.82,angle:5}),
+      track('flame', .698,.75, {x:1.19,y:-.12,scale:.48,angle:-53,overrides:{color:'#ff2449',width:.36,glow:.23,power:.78}}),
+      track('flame', .72,.64, {x:.56,y:-.14,scale:.39,angle:48,overrides:{color:'#ff4073',width:.27,glow:.22,power:.75}}),
+      track('spark', .66,1.12, {x:.85,y:-.33,scale:.94,angle:-14,overrides:{count:58,shape:.61,width:.58,color:'#ffa538',power:.78}}),
+    ] },
   ] }
 }
 
-/** 仅升级浏览器里完全未编辑过的旧示例。保留轨道 ID 和相应的粒子种子。 */
+/** 恢复带有旧内置库的工程时只追加缺少的类型。导入单个 JSON 仍由 parseProject 原样解析。 */
+function extendLibrary(p:Project):Project {
+  const builtins=new Set(p.units.filter(u=>u.id===u.kind).map(u=>u.id))
+  if(!['ribbon','ring','spark','smoke','decal','sheet'].every(id=>builtins.has(id)))return p
+  const folders=p.unitGroups??[]
+  const ids=new Set([...p.units,...folders,...p.groups,...p.groups.flatMap(g=>g.tracks)].map(item=>item.id))
+  const added:PresetId[]=['flame','laser','magicBullet']
+  const missing=added.filter(kind=>!p.units.some(u=>u.kind===kind) && !ids.has(kind) && !ids.has('unitgroup-'+kind))
+  if(!missing.length)return p
+  const library=builtinLibrary(missing)
+  return {...p,unitGroups:[...folders,...library.unitGroups],units:[...p.units,...library.units]}
+}
+
+/** 只有完全未编辑过的旧示例才调整轨道。保留轨道 ID 和相应的粒子种子。 */
 export function upgradeDemo(p:Project):Project {
+  p=extendLibrary(p)
   const old=p.groups.find(g=>g.id==='solar')
   if(!old || old.tracks[2]?.overrides.count!==68 || old.tracks[3]?.overrides.count!==26)return p
   const defaults=factory()
+  if(!p.groups.some(g=>g.id==='starfall'))defaults.groups=defaults.groups.filter(g=>g.id!=='starfall')
   const solar=defaults.groups.find(g=>g.id==='solar')!
   const updated=solar.tracks.map((t,i)=>({...t,id:old.tracks[i]?.id}))
   solar.tracks[0]={...solar.tracks[0],scale:1,overrides:{color:'#ff8648'}}
@@ -188,7 +228,7 @@ export function parseProject(raw: string): Project {
     }
     check(cursor === undefined)
   }
-  function validateLook(look: Partial<Look>, full = false) {
+  function validateLook(look: Partial<Look>, kind: PresetId, full = false) {
     const defaults = newUnit('ring','test').look
     check(look && typeof look === 'object' && !Array.isArray(look))
     // 只补旧单体的默认值，轨道没有该字段时必须继续继承单体。
@@ -196,6 +236,7 @@ export function parseProject(raw: string): Project {
     if (full) check(Object.keys(defaults).every(k => Object.prototype.hasOwnProperty.call(look,k)))
     for (const [key,v] of Object.entries(look)) {
       if(key==='liveFtx'){ check(typeof v==='boolean'); continue }
+      if(key==='glow'||key==='shards'){ check(isEnergyKind(kind) && finite(v,0,1)); continue }
       if(key==='residualGain'){ check(finite(v,0,2)); continue }
       if(key==='palette'){
         const map=look.palette
@@ -240,16 +281,17 @@ export function parseProject(raw: string): Project {
   }
   for (const u of p.units) {
     unique(u.id); check(valid(u.name) && typeof u.kind==='string' && Object.prototype.hasOwnProperty.call(KINDS,u.kind))
-    validateLook(u.look,true); validateOutline(u)
+    validateLook(u.look,u.kind,true); validateOutline(u)
     if (u.group !== undefined) check(typeof u.group === 'string' && unitGroupIds.has(u.group))
   }
   for (const g of p.groups) {
     unique(g.id); check(valid(g.name) && Array.isArray(g.tracks) && g.tracks.length <= 128)
     for (const t of g.tracks) {
       unique(t.id)
-      check(findUnit(p,t) && finite(t.start,0,10) && finite(t.life,.05,10) && finite(t.x,-2,2) && finite(t.y,-2,2)
+      const u=findUnit(p,t)
+      check(u && finite(t.start,0,10) && finite(t.life,.05,10) && finite(t.x,-2,2) && finite(t.y,-2,2)
         && finite(t.angle,-360,360) && finite(t.scale,.05,3) && typeof t.muted === 'boolean')
-      validateLook(t.overrides)
+      validateLook(t.overrides,u.kind)
     }
   }
   return p

@@ -49,6 +49,31 @@ test('全部出厂组在两个固定档位下都完整通过', () => {
   }
 })
 
+test('火焰、激光、魔法子弹每轨一张平面，同类引用合批并沿用云场和 FTX 采样预算', () => {
+  const project = factory()
+  const pairs = ['flame','laser','magicBullet'].map(kind => {
+    const unit = project.units.find(u => u.kind === kind)
+    assert.ok(unit, kind)
+    return [{}, {color:'#ff55aa', shape:0, width:1}].map(overrides =>
+      resolve(project, track(unit.id, 0, 1, {scale:.5, overrides:{cloud:0, ...overrides}})))
+  })
+  for (const plan of [mobile, full]) {
+    const {peak, batches, skipped} = plan(pairs.flat())
+    assert.deepEqual(skipped, [])
+    assert.deepEqual(batches, pairs)
+    assert.equal(peak.calls, 3)
+    assert.equal(peak.instances, 6)
+    assert.equal(peak.triangles, 12)
+    assert.equal(peak.reads, 0)
+    for (const [item] of pairs) {
+      const textured = plan([{...item, look:{...item.look, texture:'b', liveFtx:true, cloud:1}}])
+      assert.deepEqual(textured.skipped, [])
+      assert.ok(textured.peak.coverage > 0)
+      near(textured.peak.reads, textured.peak.coverage * (textured.lite ? 3 : 4))
+    }
+  }
+})
+
 test('4 次绘制到顶，超限行不占位，后面的兼容行仍能合批', () => {
   const rows = ['decal','ring','decal','ring','decal','ring'].map(k=>row(k))
   rows[4].start = .25

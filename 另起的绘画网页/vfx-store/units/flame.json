@@ -1,0 +1,22 @@
+{
+  "id": "flame",
+  "name": "火焰",
+  "kind": "flame",
+  "look": {
+    "color": "#ff5210",
+    "power": 1,
+    "opacity": 1,
+    "warp": 0,
+    "cloud": 0.78,
+    "shape": 0.78,
+    "width": 0.65,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "unitgroup-flame"
+}

@@ -81,6 +81,10 @@ function envelope(r:Resolved, count:number) {
   const {shape:s,width:w} = r.look
   switch(r.kind) {
     case 'sheet': return 4*(.72+.5*s)**2
+    case 'flame': return 4*(.39+.47*w)*(.67+.48*s)
+    case 'laser': return 4*(.52+.8*s)*(.27+.29*w)
+    // 弹头随轨道时间平移，尾迹最长 1.13*w。只计同一帧覆盖的矩形。
+    case 'magicBullet': return (.74+1.13*w)*.74
     case 'outline': {
       const e=r.outline?.params.expand
       const sx=Math.max(1,e?.xMin??1,e?.xMax??1), sy=Math.max(1,e?.yMin??1,e?.yMax??1)

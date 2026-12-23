@@ -7,7 +7,7 @@ import { STUDIO_WARP_GLSL } from './studioWarp'
  * ============================================================
  * 1. 单体 = 数据，不是 shader：
  *    所有特效（弧光刀锋 / 环形冲击 / 碎星迸射 / 流云烟尘 / 星轨刻印 /
- *    手绘贴片 / 轮廓击中）都走这一对 vertexShader + fragmentShader。
+ *    手绘贴片 / 轮廓击中 / 火焰 / 激光 / 魔法子弹）都走这一对 vertexShader + fragmentShader。
  *    禁止按单体、轨道或实例拼接 GLSL、注入 #define、替换源码或新建第二套
  *    着色器；Three 按源码字符串缓存程序，因此整套工作台只会编译一个程序。
  *
@@ -17,7 +17,7 @@ import { STUDIO_WARP_GLSL } from './studioWarp'
  *          同族内的颜色、大小、粗细、数量、弧度、消散等形态差异全部来自
  *          aStyle（shape, width, warp, cloud）、aPose（位置/旋转/缩放）、
  *          aTime（起止时间/着色/随机种子）、aPowerWarp（亮度/扭曲样式/调色板）
- *          以及轮廓单体各自的 aRig / aRig2 参数。
+ *          以及由当前形态族解释的 aRig / aRig2 参数。
  *    新增同类特效只改单体 JSON 数据，不改 shader；新增随机差异用种子驱动，
  *    不得写死颜色常量或依赖 gl_InstanceID 以外的全局随机。
  *
@@ -30,6 +30,9 @@ import { STUDIO_WARP_GLSL } from './studioWarp'
  *    uKind=5 sheet ：手绘贴片，仅做等比适配、缩放与消散遮罩；
  *    uKind=6 outline：任意轮廓几何的击中扩张，形态来自剖分后的轮廓顶点，
  *                     aRig/aRig2 提供时长/缓动/旋转/双向外扩/半径范围。
+ *    uKind=7 flame：纵向翻卷的火焰，shape 控高度、width 控宽度；
+ *    uKind=8 laser：沿局部 X 轴展开的光束，shape 控束长、width 控束宽；
+ *    uKind=9 magicBullet：平移星核和拖尾，shape 控射程、width 控尾长。
  *    所有分支必须：颜色可替换、alpha 随起止时间淡入淡出、无贴图也能成立、
  *    多实例通过 gl_InstanceID + 种子错开，且不读其他单体专属的常量。
  *
@@ -39,7 +42,7 @@ import { STUDIO_WARP_GLSL } from './studioWarp'
  *    都是渲染绑定与采样问题，不是特效单体本体。更换贴图、调色板、UV 采样或
  *    遮罩规则时不需要、也不应该修改任何单体的形态 shader。
  * ============================================================ */
-/* 五组 vec4 共用一条轨道数据，粒子由实例号生成；aRig/aRig2 供轮廓单体使用。 */
+/* 五组 vec4 共用一条轨道数据，粒子由实例号生成。 */
 const common = /* glsl */ `
 uniform int uKind;
 uniform float uClock;
@@ -53,6 +56,7 @@ varying float vPower;
 varying vec2 vPalette;
 varying vec2 vBase;
 varying vec2 vOutline;
+varying vec3 vEnergy;
 const float TAU = 6.283185307;
 float sat(float x) { return clamp(x,0.,1.); }
 float square(float x){return x*x;}
@@ -67,6 +71,7 @@ attribute vec4 aTime;
 attribute vec4 aPowerWarp;
 // 轮廓单体参数：aRig = (扩张时长, 缓动标记, 持续旋转速度, X 外扩倍率)
 //             aRig2 = (Y 外扩倍率, 径向半径范围, 保留, 保留)
+// 火焰、激光、魔法子弹复用 aRig.xyz 存辉光、碎片密度、加色标记。
 attribute vec4 aRig;
 attribute vec4 aRig2;
 flat out int vWarpMode;
@@ -80,6 +85,7 @@ void main() {
   vUv=uv;
   vBase=vec2(0.);
   vOutline=vec2(0.);
+  vEnergy=aRig.xyz;
   vColor=aColor;
   vPower=aPowerWarp.x;
   vWarpMode=int(aPowerWarp.y);
@@ -150,6 +156,21 @@ void main() {
     q=op;
     vBase=position.xy;
     vOutline=vec2(clamp(elapsed/life,0.,1.),aRig2.y);
+  } else if(uKind==7){
+    // flame：保留点火和熄灭时飞离主体的焰片空间，根部在局部 y=-.78。
+    q=vec2(p.x*(.39+.47*w),(p.y+.78)*(.67+.48*shape)-.78);
+  } else if(uKind==8){
+    // laser：蓄能、弹道与命中共用一张平面，传入横纵比以维持冲击波比例。
+    vec2 span=vec2(.52+.8*shape,.27+.29*w);
+    q=p*span;
+    vPhase.y=2.*span.x/span.y;
+  } else if(uKind==9){
+    // magicBullet：短蓄力后发射。四边形跟随弹头，仅向后拉长。
+    float flight=sat((t-.09)/.85);
+    float trail=1.13*w*smoothstep(.08,.52,t);
+    q=p*.37;
+    q.x+=(2.*flight-1.)*.84*shape-trail*(1.-uv.x);
+    vPhase.y=trail/.37;
   }
   q=mat2(aPose.z,aPose.w,-aPose.w,aPose.z)*q+aPose.xy;
   if(uClock<aTime.x || uClock>=aTime.y) q=aPose.xy;
@@ -175,6 +196,37 @@ float lineAt(float x,float width){
   return 1.-smoothstep(width,width+max(fwidth(x),.0008),abs(x));
 }
 float peak(float x,float k){return 1./(1.+k*x*x);}
+// 有符号边距的抗锯齿切面。破片和扫线在局部坐标中生成，不额外读取纹理。
+float facet(float d){
+  float aa=max(.0008,.58*fwidth(d));
+  return smoothstep(-aa,aa,d);
+}
+float tri(float t){return 1.-4.*abs(fract(t)-.5);}
+float falloff(float r){return square(sat(1.-r*r));}
+float glint(vec2 p){
+  vec2 q=abs(p);
+  return facet(1.-q.x-q.y-26.*q.x*q.y);
+}
+// 每条流线独立推进；晶片在格内收尖，速度与观察尺寸无关。
+float debris(vec2 uv,float travel,float seed){
+  float lane=floor(uv.y);
+  float scroll=travel*(.65+.7*fract(.618*lane+seed));
+  uv.x+=lane*.7549-scroll+seed;
+  vec3 id=fract(floor(uv.x)*vec3(.439,.583,.713)+lane*vec3(.718,.398,.615)+seed);
+  vec2 d=fract(uv)-.5;
+  d.y+=.48*(id.y-.5)+.46*d.x*(id.z-.5);
+  float h=.042+.11*id.y;
+  float span=.065+.26*square(id.z);
+  float cut=1.-abs(d.x)/span-abs(d.y)/h;
+  return smoothstep(-.45,.24,cut)*smoothstep(id.x,id.x+.08,.67*vEnergy.y)*(.54+.46*id.z);
+}
+// 瞬发星芒保留明显的主轴和不等长尖角。
+float flashRays(vec2 p,float phase){
+  float angle=atan(p.y,p.x+.00001);
+  float ray=abs(tri(angle*1.432394+phase));
+  float span=.19+.37*square(sin(5.*angle+phase))+.3*square(cos(3.*angle));
+  return facet(.1+span*square(square(square(ray)))-length(p));
+}
 float density(vec2 p){
   if(!uCloud) return .5;
   vec2 pos=fract(p);
@@ -196,7 +248,11 @@ void main(){
   vec2 cuv=uv0*vec2(.56,.37)+vec2(-t*.28,.035*t);
   if(uKind==1 && vStyle.w>0.) cuv=vec2(cos(uv0.x*TAU),sin(uv0.x*TAU))*(.34+.08*uv0.y)+t*.13;
   if(uKind==3) cuv=uv0*.27+vec2(.11*a,-.13*a);
-  float n=vStyle.w>0. ? density(cuv+vec2(seed,seed*.47)) : .5;
+  if(uKind==7) cuv=uv0*vec2(.32,.54)-vec2(0.,.8*t);
+  cuv+=vec2(seed,seed*.47);
+  // 云场两端不连续，长距离平移的采样坐标在边缘镜像折回。
+  if(uKind>=7) cuv=.999-abs(fract(.5*cuv)*2.-1.)*.998;
+  float n=vStyle.w>0. ? density(cuv) : .5;
   float noise=(n-.5)*vStyle.w;
   float alpha=smoothstep(0.,.08,t)*(1.-smoothstep(.49,1.,t));
   vec3 ink=vColor.rgb;
@@ -221,6 +277,7 @@ void main(){
   // ---- 单体形态层：只负责把“这一瞬的形态”变成 body/hot 明暗与遮罩 ----
   // 所有颜色都从 ink（aColor 或 FTX 采样结果）推导，禁止在分支内写死颜色常量。
   float body=0., hot=0.;
+  float halo=0., accent=0.;
   if(uKind==0){
     // ribbon：shape 改弯曲幅度，width 改刃宽；颜色替换只影响 ink。
     float x=uv0.x;
@@ -308,15 +365,210 @@ void main(){
     float fade=smoothstep(1.-max(.001,w*.65),1.,t);
     body=1.;
     alpha*=1.-smoothstep(.0,1.,fade*(1.+noise*1.8));
-  }else{
+  }else if(uKind==6){
     // outline：形态来自轮廓多边形与实例参数；这里只做中心到边缘的受光衰减和
     // 起止时间消隐。颜色使用 aColor 主色与亮度，不依赖 FTX/云场/UV 扭曲。
     float r=clamp(length(vBase)/max(1e-4,vOutline.y),0.,1.);
     body=mix(1.35,.55,smoothstep(0.,1.,r));
     hot=0.;
     alpha=smoothstep(0.,.05,vOutline.x)*(1.-smoothstep(.78,1.,vOutline.x));
+  }else if(uKind==7){
+    // flame：接地爆燃、主焰上卷、余焰脱落。以反向切口把亮面剖成不等长的焰片。
+    float h=uv0.y-.11, x=p.x;
+    float ignite=smoothstep(.0,.14,t);
+    float end=smoothstep(.61,1.,t);
+    float kick=peak(t-.14,350.);
+    float phase=seed*TAU;
+    float height=.17+ignite*(.55+.073*kick-.31*end);
+    float y=(h-.34*end)/height;
+    float advect=h*1.28-1.82*t;
+    float curl=sin(advect*8.+phase);
+    float twist=sin(advect*15.-.75*phase+.8*curl);
+    float fold=tri(advect*2.9+.38*x+.24*seed);
+    float rise=sat(y);
+    float bend=(.29*curl+.12*twist-.16)*rise;
+    float u=x-bend-.1*noise-.024*fold;
+    float blade=u+.096*twist+.041*fold;
+    float spread=1.+.27*kick-.36*end;
+    float side=.23*sin(advect*11.+phase);
+    // 主焰和两道卷边速度不同，顶端切碎后沿原方向继续上升。
+    float spine=.55*spread*(.98-y)-abs(u);
+    float left=.29*spread*(.8-y)-abs(u+.41-.23*y+side*(.32+y));
+    float right=.26*spread*(.64-y)-abs(u-.49+.21*y+.115*twist);
+    float field=max(spine,max(left,right));
+    float splitBase=.078*end*(1.+sin(19.*x+phase+9.*t));
+    field=min(field,2.8*(y-splitBase)-.72*x*x+.055+.043*twist);
+    float ridges=sin(12.*blade+6.*advect+1.15*twist+phase);
+    float veins=tri(3.4*u-1.9*advect+side+.5*noise);
+    float tear=(.062*ridges+.025*veins+.088*noise)*(.47+rise);
+    field+=tear-.22*end;
+    field=min(field,1.07-y-.068*ridges);
+    float slot=abs(blade+.17+.19*y)-.156*smoothstep(.06,.65,y);
+    float slot2=abs(u-.36+.10*twist)-.145*smoothstep(.18,.62,y);
+    field=min(field,min(slot,slot2)+.044-.021*ridges);
+    float inner=field+.022*veins-.046*curl-.058*rise;
+    float core=inner-.15*abs(blade)-.079*rise;
+    float flame=facet(field);
+    float sliver=facet(.014-abs(field+.058)) * smoothstep(.19,.41,y) * smoothstep(.17,.81,ridges);
+    body=.5*flame+.43*facet(inner-.053)*flame+.24*facet(.008-abs(field-.028));
+    hot=(.32*facet(inner-.098)+.31*facet(core-.14)+.35*facet(core-.23))*flame;
+    // 贴地亮缝和扩散的扁环在主焰消失前先退场。
+    float ground=length(vec2(x,9.*h));
+    float base=peak(h,4600.)*falloff(x*1.45)*(1.-smoothstep(.54,.74,t));
+    float ring=lineAt(ground-.26-.63*ignite,.012)*(.5+.5*tri(2.*x))*(1.-smoothstep(.13,.33,t));
+    float drift=x-.58*h*x+.071*sin(10.*h-8.*t+phase);
+    float embers=debris(vec2(h*5.,drift*5.4),t*4.4,seed);
+    float sparks=debris(vec2(h*8.,(x+.07*curl-.42*x*h)*8.),t*7.,seed+.39);
+    float plume=length(vec2(x,(h-.38)*1.84));
+    float chips=(embers+.64*sparks)*smoothstep(.0,.12,h)*(1.-smoothstep(.58,.96,plume));
+    chips*=(1.-smoothstep(.0,.15,h-t*2.9))*smoothstep(.05,.23,h-.39*end);
+    float flash=glint(vec2((x+.11*curl)/.81,h/.075))*kick;
+    body+=base+ring+chips+flash+sliver*.79;
+    hot+=.95*base+.55*chips+.26*sliver+flash;
+    halo=(.54*falloff(u)*falloff((y-.32)*1.22)+.46*peak(field,116.)*smoothstep(-.02,.06,y))*(1.-end);
+    halo+=.84*falloff(ground)*(1.-smoothstep(.58,.78,t))+.36*kick*falloff(h*2.);
+    halo*=falloff(.85*x)*(1.-smoothstep(.71,1.17,y))*(1.-smoothstep(.63,.99,plume));
+    alpha=smoothstep(0.,.037,t)*(1.-smoothstep(.84,1.,t))*(1.-smoothstep(.67,.89,h));
+  }else if(uKind==8){
+    // laser：蓄能在发射端内收，束芯瞬间贯穿，外围的轨迹和冲击环随后追出。
+    float x=uv0.x, y=p.y;
+    float charge=smoothstep(0.,.14,t);
+    float fire=smoothstep(.125,.196,t);
+    float kick=peak(t-.19,490.);
+    float hold=1.-smoothstep(.53,.87,t);
+    float origin=.145;
+    float dx=(x-origin)*a;
+    float head=mix(origin,.932,fire);
+    float beamOn=smoothstep(.12,.161,t)*hold;
+    float flux=tri(3.*x-4.*t+seed)+.37*tri(11.*x-9.*t);
+    float wake=peak(x-(1.7*t-.3),36.);
+    float thick=(.026+.063*w)*(.86+.84*kick+.11*flux+.29*wake);
+    float envelope=smoothstep(-.027,.01,x-origin)*(1.-smoothstep(head-.057,head,x));
+    float along=envelope*beamOn*(1.-smoothstep(.64,.755,t-.094*x));
+    float center=abs(y+noise*.075);
+    float core=facet(thick*hold-center);
+    float outer=facet(thick*2.38+.031*flux-center);
+    // 负形划开外沿，形成流动的斜切面和电弧状断丝。
+    float flow=tri(x*4.7+seed-4.*t+.47*y+.26*flux);
+    float jag=.073*tri(x*7.-3.*t-.33*flux)+.038*tri(x*21.+seed-6.*t+.17*flow);
+    float wire=abs(y-.078*flux)-(.19+.11*kick+.054*flow+jag);
+    float filament=lineAt(wire,.007+.013*sat(flow+.3))*smoothstep(-.59,.27,flow);
+    float skim=lineAt(center-.138-.094*flux-.03*kick,.009)*smoothstep(-.5,.53,flux);
+    body=along*(.57*outer+.48*facet(thick*1.63-center)+.72*filament+skim);
+    hot=along*(.96*core+.38*lineAt(center-thick*1.61,.008)+.5*filament);
+    // 斜向喷口、反冲星芒和脱离喷口的弧面，与远端的泄压锋分开塑形。
+    vec2 muzzle=vec2(dx,y);
+    float r=length(muzzle);
+    vec2 aim=turn(t*5.+seed)*muzzle;
+    float charging=lineAt(r-(.76-.59*charge),.017)*(1.-smoothstep(.1,.18,t));
+    charging*=smoothstep(.0,.18,min(abs(aim.x),abs(aim.y)));
+    if(t<.196) charging+=debris(vec2(-r*3.,atan(aim.y,aim.x+.001)*3.5),3.1*t,seed)*falloff(r)*(1.-fire);
+    float source=charge*(1.-smoothstep(.52,.81,t));
+    float flash=flashRays(muzzle/(.47+.86*kick),seed)*source;
+    float spine=glint(turn(-1.04)*muzzle/vec2(.72+.38*kick,.48))*source;
+    float offset=dx-.25-.28*kick;
+    float rim=length(vec2(3.65*(offset+.23*y),y));
+    float collar=(lineAt(rim-.65,.016)+.56*lineAt(rim-.752,.006))*beamOn;
+    float ringX=dx-(.42+2.5*(t-.16));
+    float front=length(vec2(4.*(ringX+.18*y),y));
+    float shock=facet(.008+.045*abs(y)-abs(front-.51))*beamOn*smoothstep(.2,.42,abs(y));
+    vec2 impact=vec2((x-head+.034)*a,y);
+    float tip=peak(impact.x,25.)*peak(y,16.)*beamOn*falloff(length(impact)*1.31);
+    float split=flashRays(impact/(.43+.58*kick),seed+.17)*beamOn;
+    // 命中碎片沿斜面泄出。束芯先退，放电细丝与折射光斑随后消散。
+    float spread=length(impact);
+    float recoil=debris(vec2(spread*2.35,atan(y,impact.x+.0001)*3.4),t*6.9,seed+.2);
+    recoil*=smoothstep(.18,.24,t)*falloff(spread*.99)*smoothstep(.13,.39,spread)*2.;
+    float scar=lineAt(impact.x+.22*y+.23*y*y,.014)*falloff(y)*beamOn;
+    float shards=debris(vec2(dx*1.19,y*5.-.83*dx),t*6.,seed);
+    float spray=debris(vec2(.74*dx,6.3*y+.58*dx),t*5.,seed+.5);
+    float trail=falloff(y*(1.26-.34*kick))*falloff((x-.47)*1.22);
+    float bits=(shards+spray*.71)*envelope*smoothstep(.11,.26,t)*trail;
+    float strands=debris(vec2(2.65*x,9.*y),t*3.9,seed+.15);
+    float after=1.-smoothstep(.71,.99,t);
+    body+=charging+flash+spine+.74*collar+.73*shock+bits+.57*tip+split+scar+recoil;
+    body+=strands*envelope*after*smoothstep(.29,.67,t)*trail;
+    hot+=.81*spine+.24*flash+.43*collar+.56*bits+.37*shock+.56*tip+.46*split+.54*recoil;
+    accent=.28*scar+.39*filament*along;
+    halo=(1.3*peak(y,18.)+.76*peak(y,6.)*wake)*along*falloff(1.32*y);
+    halo+=falloff(r*1.15)*source*(1.22+kick)+.64*tip+.34*peak(rim-.65,52.)*beamOn;
+    halo*=falloff(y)*smoothstep(0.,.156,x)*(1.-smoothstep(.88,1.,x));
+    alpha=smoothstep(0.,.04,t)*after;
+  }else if(uKind==9){
+    // magicBullet：固定弹头尺度。先蓄能，再切出前锋与反向扫过的两条尾羽。
+    vec2 z=vec2(p.x-(1.-uv0.x)*a,p.y);
+    float charge=smoothstep(0.,.105,t);
+    float surge=peak(t-.16,340.);
+    float phase=TAU*seed-13.*t;
+    float x=z.x,y=z.y;
+    float r=length(z);
+    float f=sat(-x/(a+.48));
+    float tailOn=smoothstep(0.,.3,a);
+    float plume=(1.-f)*smoothstep(.02,.48,-x)*tailOn;
+    float wave=sin(7.*f+phase);
+    float offset=.122*wave+.045*tri(1.5*f-1.8*t+seed)+.085*noise;
+    float center=y-offset*(1.-f);
+    float gap=tri(-.87*x-.48*y-3.4*t+seed);
+    float ribbon=facet(.19*plume+.036*gap-abs(center+.046*gap));
+    float upper=center-(.36-.61*f+.14*wave);
+    float lower=center+.37-.39*f-.14*tri(1.7*f-3.*t);
+    float wings=facet(plume*.115-abs(upper))*smoothstep(-.94,-.28,gap);
+    wings+=facet(.082*plume-abs(lower))*smoothstep(.03,.52,1.-f);
+    float filament=lineAt(upper-.09,.009)+lineAt(lower+.056,.008);
+    float chips=debris(vec2(-.95*x,5.7*y+.75*x),4.9*t,seed);
+    float dust=debris(vec2(-1.75*x,7.3*y-.61*x),6.8*t,seed+.4);
+    float sparks=(chips+.66*dust)*smoothstep(.0,.3,-x)*tailOn*(1.-smoothstep(.58,1.,f));
+    sparks*=falloff(y)*1.65;
+    float streak=facet(.051*plume-abs(center-.013*gap));
+    body=(ribbon+.86*wings)*plume+filament*plume*.73+sparks;
+    hot=plume*(.51*wings+1.16*streak)+.61*sparks;
+    // 菱形晶核的亮暗切面、带缺口的前弧、侧向破空刃。
+    vec2 v=z/(.61+.39*charge+.08*surge);
+    float diamond=abs(v.x-.036)+1.96*abs(v.y);
+    float inside=facet(.59-diamond);
+    float face=facet(.35-diamond-.34*v.y-.15*v.x);
+    float glyph=lineAt(diamond-.68,.012)*smoothstep(-.52,.25,v.x);
+    float ring=length(vec2(.9*v.x,v.y));
+    vec2 rotated=turn(.47*phase)*v;
+    float orbit=lineAt(ring-.44,.018)*smoothstep(.03,.19,min(abs(rotated.x),abs(rotated.y)));
+    float bow=v.x+2.28*v.y*v.y-.72;
+    float cut=1.-smoothstep(.36,.74,abs(v.y));
+    float tip=facet(.063*cut-abs(bow))*cut;
+    float edge=lineAt(bow-.192,.009)*cut;
+    float shard=facet(.058-abs(abs(v.y)+.21*v.x-.418))*(1.-smoothstep(.12,.65,abs(v.x)));
+    float sun=glint(turn(-1.18)*v/vec2(.88,.51));
+    body+=.52*inside+.29*glyph+.75*orbit+.94*tip+.66*edge+.17*shard+sun;
+    hot+=.71*face+.38*facet(.18-diamond)+.76*sun+.26*tip+.06*orbit;
+    accent=.72*glyph+.82*shard+.94*plume*filament;
+    halo=(1.21*peak(r,8.)+.51*peak(bow,38.)*cut+surge*peak(r-.66,55.))*falloff(r);
+    halo+=.89*plume*peak(center,11.)*falloff(1.45*center)*falloff(f);
+    alpha=charge*(1.-smoothstep(.86,1.,t));
   }
   float coverage=sat(alpha*mask*vColor.a);
+  if(uKind>=7){
+    // 深色外沿、饱和受光面、极窄高光都从当前主色求出。辉光使用解析衰减，无模糊通道。
+    vec3 tint=clamp(ink,0.,1.);
+    vec3 wheel=tint.brg-tint.gbr;
+    vec3 deep=max(vec3(0.),tint+wheel*(uKind==7?-.42:.37));
+    deep*=deep;
+    vec3 lit=clamp(tint+wheel*(uKind==7?.47:-.18),0.,1.);
+    vec3 color=mix(deep,tint,smoothstep(.22,.86,body))*sat(1.14*body);
+    color=mix(color,lit,smoothstep(.0,.45,hot));
+    color=mix(color,vec3(1.),smoothstep(.39,.98,hot));
+    color+=accent*clamp(tint-.82*wheel,0.,1.);
+    color+=max(0.,halo)*vEnergy.x*mix(deep,tint,.37)*(1.-.64*sat(body));
+    vec2 margin=min(vUv,1.-vUv);
+    coverage*=smoothstep(0.,.068,margin.x)*smoothstep(0.,.085,margin.y);
+    color=clamp(color*vPower,0.,1.);
+    // 非预乘画布再与页面合成。加色将 a² 写入画布，普通透明写 a；
+    // 两种模式都将亮度均分给 RGB 和画布 alpha，避免弱辉光叠成一片白。
+    float value=max(color.r,max(color.g,color.b));
+    // 在浅色背景上收掉接近黑色的边缘，避免极弱的远光变成灰色底板。
+    float opacity=sqrt(coverage*value)*smoothstep(0.,.115,value);
+    float gain=mix(1.,sqrt(opacity),vEnergy.z);
+    gl_FragColor=vec4(color/max(.001,value)*gain,mix(opacity,gain,vEnergy.z));
+    return;
+  }
   vec3 col=ink*body+mix(ink,vec3(1.),.94)*hot;
   if(uKind==5) col=ink;
   gl_FragColor=vec4(col*vPower,coverage*sat(max(body,hot)*3.));

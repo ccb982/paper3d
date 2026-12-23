@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent as HtmlDragEvent, type KeyboardEvent as KeyEvent, type PointerEvent as DragEvent, type ReactNode } from 'react'
 import { useAppStore } from '../stores/useAppStore'
-import { KINDS, STORAGE, clamp, duration, factory, findUnit, newUnit, parseProject, resolve, track, uid, upgradeDemo,
+import { ENERGY_DEFAULTS, KINDS, STORAGE, clamp, duration, factory, findUnit, isEnergyKind, newUnit, parseProject, resolve, track, uid, upgradeDemo,
   type Group, type Look, type OutlineParams, type OutlineSpec, type PresetId, type Project, type Track, type Unit, type UnitGroup } from './presets'
 import { parseImportUnits } from './unitImport'
 import { fetchSharedProject, saveSharedProject } from './sharedStore'
@@ -24,6 +24,9 @@ const icons: Record<PresetId, string> = {
   decal:'M20 2L36 19L20 36L4 19Z M8 7L32 7L32 31L8 31Z M20 10L29 19L20 28L11 19Z',
   sheet:'M5 6H35V32H5Z M6 28L16 16L22 22L26 17L34 27 M24 12L26 12',
   outline:'M20 4L26 12L35 13L28 20L30 29L20 25L10 29L12 20L5 13L14 12Z M20 14L24 19L20 24L16 19Z',
+  flame:'M20 35C6 35 3 23 12 12Q12 19 16 19C13 11 23 9 20 2Q31 8 27 19L32 14C39 29 28 35 20 35Z M20 35Q10 30 21 19Q21 24 25 26Q28 31 20 35Z',
+  laser:'M3 25L33 8L7 29Z M11 30L37 14 M2 20L23 8 M28 6L36 17 M32 3L33 8L38 9',
+  magicBullet:'M18 19A9 9 0 1 0 36 19A9 9 0 1 0 18 19Z M26 12L28 17L33 19L28 21L26 26L24 21L20 19L24 17Z M24 7L6 13L15 14 M13 19H2 M24 31L6 25L15 24',
 }
 function Glyph({kind,color}:{kind:PresetId;color:string}){
   return <svg className="vs-glyph" viewBox="0 0 40 38" fill="none" stroke={color} strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true"><path d={icons[kind]}/></svg>
@@ -170,7 +173,7 @@ const resources={textureBytes:studioTextureBytes,stencilCost:studioStencilCost,c
 const fields:Record<keyof Look,string>={
   color:'主色',power:'亮度',opacity:'透明度',warp:'扭曲强度',warpMode:'扭曲样式',cloud:'云调制',shape:'形态',width:'宽度',
   count:'数量',texture:'FTX',stencil:'模板',invert:'反选',tint:'着色比例',blend:'混合',
-  palette:'色区替换',liveFtx:'实时合成',residualGain:'残差强度',
+  palette:'色区替换',liveFtx:'实时合成',residualGain:'残差强度',glow:'辉光',shards:'碎片密度',
 }
 type TimingDraft={id:string;timing:Timing;axis:number}
 type TimingDrag={
@@ -857,7 +860,8 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     setTreeMenu(null)
     closeHover()
     const x=anchor?.clientX??220, y=anchor?.clientY??140
-    setAddMenu({x:clamp(x,8,window.innerWidth-220),y:clamp(y,8,window.innerHeight-340),folderId:g?g.id:null,kind:kind??null})
+    const menuHeight=Math.min(window.innerHeight*.7,420)
+    setAddMenu({x:clamp(x,8,window.innerWidth-220),y:clamp(y,8,window.innerHeight-menuHeight-8),folderId:g?g.id:null,kind:kind??null})
   }
   function addUnitGroup(parentId?:string){
     const id=uid()
@@ -1193,6 +1197,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
           {error||(previewIssue&&describe(previewIssue,lite))||previewWarning}
         </div>}
       </div>
+      {previewUnit&&<p className="vs-preview-target">{KINDS[previewUnit.kind][3]}</p>}
       <p className="vs-preview-target">加入到「{group.name}」</p>
       {group.tracks.length>=128&&<p className="vs-note">当前组的轨道已满。</p>}
       {previewGroupIssue&&<p className="vs-note">加入后，{lite?'手机档':'完整档'}会跳过这条轨道。{describe(previewGroupIssue,lite)}</p>}
@@ -1581,6 +1586,10 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
                 onChange={next=>patchUnit({...unit,outline:next},'outline')}/>:<>
                 <Slider label={KINDS[unit.kind][1]} value={look.shape} on={shape=>style({shape})}/>
                 <Slider label={KINDS[unit.kind][2]} value={look.width} on={width=>style({width})}/>
+                {isEnergyKind(unit.kind)&&<>
+                  <Slider label={fields.glow} value={look.glow??ENERGY_DEFAULTS.glow} on={glow=>style({glow})}/>
+                  <Slider label={fields.shards} value={look.shards??ENERGY_DEFAULTS.shards} on={shards=>style({shards})}/>
+                </>}
                 {(unit.kind==='spark'||unit.kind==='smoke')&&<Slider label="数量" min={1} max={96} step={1} value={look.count} on={count=>style({count})}/>}
                 <Slider label="云调制" value={look.cloud} on={cloud=>style({cloud})}/>
                 {source&&<WarpControls look={look} onMode={chooseWarp} onAmount={warp=>style({warp})}/>}

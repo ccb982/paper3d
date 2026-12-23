@@ -35,6 +35,21 @@
       "id": "unitgroup-outline",
       "name": "轮廓击中",
       "kind": "outline"
+    },
+    {
+      "id": "unitgroup-flame",
+      "name": "火焰",
+      "kind": "flame"
+    },
+    {
+      "id": "unitgroup-laser",
+      "name": "激光",
+      "kind": "laser"
+    },
+    {
+      "id": "unitgroup-magicBullet",
+      "name": "魔法子弹",
+      "kind": "magicBullet"
     }
   ],
   "unitIds": [
@@ -44,7 +59,10 @@
     "smoke",
     "decal",
     "sheet",
-    "outline"
+    "outline",
+    "flame",
+    "laser",
+    "magicBullet"
   ],
   "groups": [
     {

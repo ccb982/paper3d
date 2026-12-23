@@ -537,7 +537,8 @@ export class FastWalkEngine {
       const passed = wf.footX > anchorStance.foot.x + envNum('SQC_FAST_TOUCH_LEAD', 0.07);
       const heightOk = wf.footY <= this.groundY + envNum('SQC_FAST_TOUCH_Y', 0.012);
       const tiltOk = wf.footTilt <= envNum('SQC_FAST_TOUCH_TILT', 12) * DEG;
-      if (swingU > 0.80 && wf.contact && passed && heightOk && tiltOk) {
+      const slipOk = wf.slipSpeed <= envNum('SQC_FAST_TOUCH_SLIP_MAX', 0.08);
+      if (swingU > 0.80 && wf.contact && passed && heightOk && tiltOk && slipOk) {
         // Register the physical touchdown only; load acceptance and role swap
         // are committed after the frame's commands are written.
         const footRot = b.bodies[b.indexByKey.get('foot_' + frameSwing)!]!.rotation();

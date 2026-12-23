@@ -1,7 +1,7 @@
 // Node 22.18+，在绘画网页目录运行 node --test scripts/vfx-presets.test.mjs
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { duration, factory, findUnit, parseProject, resolve, track } from '../src/vfx/presets.ts'
+import { ENERGY_DEFAULTS, duration, factory, findUnit, parseProject, resolve, track, upgradeDemo } from '../src/vfx/presets.ts'
 import { DEFAULT_WARP, WARP_MODES } from '../src/vfx/runtime/warpModes.ts'
 
 const roundTrip = project => parseProject(JSON.stringify(project))
@@ -57,6 +57,91 @@ test('示例组跨组共用碎星单体，同组可以多次引用并分别着�
     assert.equal(findUnit(project, row), spark)
     assert.ok(!Object.hasOwn(row, 'look'))
   }
+})
+
+test('火焰、激光和魔法子弹跨组复用同一单体，工程往返后仍能局部覆盖及恢复继承', () => {
+  for (const kind of ['flame', 'laser', 'magicBullet']) {
+    const p = factory()
+    const unit = p.units.find(u => u.kind === kind)
+    assert.ok(unit, kind)
+    assert.equal(p.unitGroups.find(g => g.id === unit.group)?.kind, kind)
+    p.groups[0].tracks = [track(unit.id)]
+    p.groups[1].tracks = [track(unit.id, .2, .8, { overrides: { width: 0, color: '#abcdff' } })]
+    const saved = roundTrip(p)
+    const [a, b] = saved.groups.map(g => g.tracks[0])
+    const shared = findUnit(saved, a)
+    assert.equal(findUnit(saved, b), shared)
+    Object.assign(shared.look, { shape: .79, width: .37, color: '#ff6611' })
+    assert.deepEqual(resolve(saved, a).look, shared.look)
+    assert.deepEqual(resolve(saved, b).look, { ...shared.look, width: 0, color: '#abcdff' })
+    b.overrides = {}
+    assert.deepEqual(resolve(saved, b).look, shared.look)
+  }
+})
+
+test('辉光和碎片密度保留旧工程缺省、共享编辑、零值覆盖与逐项还原', () => {
+  assert.deepEqual(ENERGY_DEFAULTS, { glow: .65, shards: .72 })
+  for (const kind of ['flame', 'laser', 'magicBullet']) {
+    const p = factory()
+    p.groups[0].tracks = [track(kind), track(kind)]
+    const old = roundTrip(p)
+    const [a,b] = old.groups[0].tracks
+    const shared = findUnit(old,a).look
+    for (const key of ['glow','shards']) {
+      assert.ok(!Object.hasOwn(shared,key))
+      assert.ok(!Object.hasOwn(a.overrides,key))
+    }
+    Object.assign(shared, { glow: 1, shards: .48 })
+    b.overrides = { glow: 0, shards: 0 }
+    const saved = roundTrip(old)
+    assert.deepEqual(saved,old)
+    const [inherited,local] = saved.groups[0].tracks
+    assert.deepEqual(resolve(saved,inherited).look,shared)
+    assert.deepEqual(resolve(saved,local).look,{...shared,glow:0,shards:0})
+    delete local.overrides.glow
+    findUnit(saved,inherited).look.glow = .31
+    assert.deepEqual(resolve(saved,local).look,{...shared,glow:.31,shards:0})
+    delete local.overrides.shards
+    assert.deepEqual(resolve(saved,local).look,resolve(saved,inherited).look)
+  }
+})
+
+test('拒绝辉光或碎片密度越界、类型错误以及不受支持的单体', () => {
+  for (const key of ['glow','shards']) {
+    const p = factory()
+    const row = track('laser')
+    p.groups[0].tracks.push(row)
+    for (const target of [findUnit(p,row).look,row.overrides]) {
+      for (const invalid of [-.01,1.01,'0',true,null]) {
+        target[key]=invalid
+        assert.throws(()=>roundTrip(p))
+      }
+      delete target[key]
+    }
+    p.groups[0].tracks[0].overrides[key]=.5
+    assert.throws(()=>roundTrip(p))
+  }
+})
+
+test('旧内置库恢复只补缺失类型，保留编辑并避开已有 ID，单纯解析不扩充单体库', () => {
+  const p=factory()
+  const kinds=['flame','laser','magicBullet']
+  p.groups=p.groups.filter(g=>g.id!=='starfall')
+  p.units=p.units.filter(u=>!kinds.includes(u.kind))
+  p.unitGroups=p.unitGroups.filter(g=>!kinds.includes(g.kind))
+  p.units[0].name='我的刀光'
+  p.groups[0].tracks[0].angle=42
+  assert.deepEqual(roundTrip(p),p)
+  const next=upgradeDemo(roundTrip(p))
+  assert.deepEqual(next.groups,p.groups)
+  assert.deepEqual(next.units.slice(0,p.units.length),p.units)
+  assert.deepEqual(next.units.slice(p.units.length).map(u=>u.kind),kinds)
+  next.units.at(-1).look.width=0
+  assert.deepEqual(upgradeDemo(roundTrip(next)),next)
+  p.groups[0].tracks[0].id='laser'
+  p.groups[1].id='unitgroup-flame'
+  const safe=roundTrip(upgradeDemo(p))
+  assert.deepEqual(safe.units.slice(p.units.length).map(u=>u.kind),['magicBullet'])
 })
 
 test('局部覆盖能保留零值、空值和 false，逐项还原后跟随共享值', () => {
@@ -210,12 +295,12 @@ test('拒绝损坏的轮廓单体数据', () => {
     '缓动类型错误': u => { u.outline.params.expand.easing = 'bounce' },
     '扩张时长越界': u => { u.outline.params.expand.duration = 0 },
     '旋转外扩开关类型错误': u => { u.outline.params.spinWhileExpand = 1 },
-    '非轮廓单体带轮廓': p => { p.units[0].outline = p.units.at(-1).outline },
+    '非轮廓单体带轮廓': (u, p) => { p.units.find(x => x.kind !== 'outline').outline = u.outline },
   }
   for (const [message, mutate] of Object.entries(cases)) {
     const p = factory()
     const u = p.units.find(u => u.kind === 'outline')
-    mutate(message === '非轮廓单体带轮廓' ? p : u)
+    mutate(u, p)
     assert.throws(() => roundTrip(p), Error, message)
   }
 })

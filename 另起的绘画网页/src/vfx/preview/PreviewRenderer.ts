@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { defaultOutlineParams, type OutlineSpec, type PresetId, type Resolved } from '../presets'
+import { ENERGY_DEFAULTS, defaultOutlineParams, isEnergyKind, type OutlineSpec, type PresetId, type Resolved } from '../presets'
 import { generateVariant } from '../../effectShape/variantGenerator'
 import type { EffectShapeDef } from '../../effectShape/types'
 import { triangulateEntity } from '../../core/regionGeometry'
@@ -13,7 +13,10 @@ import { measureDraws } from './ftxTiming'
 import { pixelsPerUnit } from '../transformMath'
 import { DEFAULT_WARP, WARP_MODES } from '../runtime/warpModes'
 
-const kindId: Record<PresetId,number> = { ribbon:0, ring:1, spark:2, smoke:3, decal:4, sheet:5, outline:6 }
+const kindId: Record<PresetId,number> = {
+  ribbon:0, ring:1, spark:2, smoke:3, decal:4, sheet:5, outline:6,
+  flame:7, laser:8, magicBullet:9,
+}
 type Row = Resolved
 type MaskMesh = THREE.Mesh<THREE.BufferGeometry,THREE.MeshBasicMaterial>
 type StencilPass = {row:Row; write:MaskMesh; restore:MaskMesh}
@@ -257,6 +260,8 @@ export class PreviewRenderer {
           geo.getAttribute('aRig').setXYZW(k,base.params.expand.duration,base.params.expand.easing==='easeOut'?1:0,
             base.variant.spin,base.variant.scaleX)
           geo.getAttribute('aRig2').setXYZW(k,base.variant.scaleY,base.extent,0,0)
+        }else if(isEnergyKind(r.kind)){
+          geo.getAttribute('aRig').setXYZW(k,q.glow??ENERGY_DEFAULTS.glow,q.shards??ENERGY_DEFAULTS.shards,q.blend==='add'?1:0,0)
         }
       })
       for(const attr of ['aPose','aColor','aStyle','aTime','aPowerWarp','aRig','aRig2'])geo.getAttribute(attr).needsUpdate=true

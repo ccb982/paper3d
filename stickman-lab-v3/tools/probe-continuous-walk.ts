@@ -185,6 +185,9 @@ const snapBody = (tag: string): void => {
     side: startSide, com, vel, xcom, body: bodyMap, upper, feet: feetSnap, joints, st: stSnap } as BodySnap);
   if (stepBodies.length > 1200) stepBodies.shift();
 };
+const slidePrev: Record<'l'|'r', {x:number;z:number;t:number} | null> = { l: null, r: null };
+const slideTop: Array<Record<string, unknown>> = [];
+let slideMaxContact = 0, slideMaxAir = 0, slideMaxContactGait = 0;
 while (w.clock - entry < limit) {
   if (!started && w.clock >= entry) {
     if (!ctl.startWalk(startSide, true, { targetSpeed: appTargetSpeed, stage2: appStage2, app: appTargetSpeed > 0, maxSteps: appMaxSteps })) throw new Error('start rejected');
@@ -197,6 +200,29 @@ while (w.clock - entry < limit) {
     // 控制入口已进入保持；开始停稳观察
   }
   w.advance(1);
+  {
+    const f0 = g.__SQC_STAGE0?.feet ?? [];
+    const fw0 = g.__SQC_FAST_WALK as Record<string, unknown> | undefined;
+    for (const side of ['l','r'] as const) {
+      const idx = side === 'l' ? 0 : 1;
+      const q = f0[idx]; if (!q) continue;
+      const px = Number(q.footX), pz = Number(q.footZ);
+      const prev = slidePrev[side];
+      if (prev && Number.isFinite(px) && Number.isFinite(pz)) {
+        const dt0 = w.clock - prev.t;
+        if (dt0 > 1e-5) {
+          const sp = Math.hypot(px - prev.x, pz - prev.z) / dt0;
+          const cont = !!q.contact;
+          if (cont) slideMaxContact = Math.max(slideMaxContact, sp); else slideMaxAir = Math.max(slideMaxAir, sp);
+          if (cont && fw0?.mode !== 'prep') slideMaxContactGait = Math.max(slideMaxContactGait, sp);
+          if (sp > 0.12 && fw0?.mode !== 'prep') {
+            slideTop.push({ t:+w.clock.toFixed(3), side, sp:+sp.toFixed(2), contact:cont, fz:+Number(q.fz??0).toFixed(2), slip:+Number(q.slipSpeed??0).toFixed(3), grip:q.gripLevel, mode:fw0?.mode, st:fw0?.stance, sw:fw0?.swing, cx:+px.toFixed(3), cz:+pz.toFixed(3), step:fw0?.completed });
+          }
+        }
+      }
+      slidePrev[side] = { x:px, z:pz, t:w.clock };
+    }
+  }
   {
     const fw = (globalThis as { __SQC_FAST_WALK?: Record<string, unknown> }).__SQC_FAST_WALK;
     if (fw) {
@@ -444,5 +470,6 @@ report(JSON.stringify({
   stage2: (globalThis as { __SQC_WALK_STAGE2?: unknown }).__SQC_WALK_STAGE2 ?? null,
   disturbance: (globalThis as { __SQC_WALK_DISTURBANCE?: unknown }).__SQC_WALK_DISTURBANCE ?? null,
   fastTrail: fastTraceOn ? fastTrail : undefined,
+  slideMaxContact: +slideMaxContact.toFixed(3), slideMaxAir: +slideMaxAir.toFixed(3), slideMaxContactGait: +slideMaxContactGait.toFixed(3), slideTop: slideTop.slice(0,80),
 }));
 if (!success) process.exitCode = 1;

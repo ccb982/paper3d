@@ -34,6 +34,15 @@ test('导入单个单体对象或单体数组', () => {
   assert.throws(() => parseImportUnits(JSON.stringify([spark]), 'sheet'), /没有「手绘贴片」/)
 })
 
+test('火焰、激光和魔法子弹的单体 JSON 保留外观，混合数组可按类型筛选', () => {
+  const units = ['flame', 'laser', 'magicBullet'].map(kind => newUnit(kind))
+  for (const u of units) {
+    Object.assign(u.look, { shape: .86, width: .31, color: '#55ffcc' })
+    assert.deepEqual(parseImportUnits(JSON.stringify(u), null), [u])
+    assert.deepEqual(parseImportUnits(JSON.stringify(units), u.kind), [u])
+  }
+})
+
 test('导入击中特效 JSON 生成轮廓单体并转换颜色', () => {
   const payload = {
     version: 1, type: 'hit-effect', shapes: [{
