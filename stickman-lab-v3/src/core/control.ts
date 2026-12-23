@@ -116,6 +116,7 @@ export class ControlModule {
   private ankleLpInit = false;
   private readonly ankleVelLp = new Float64Array(2);
   private readonly ankleAngLp = new Float64Array(2);
+  private readonly ankleRefLp = new Float64Array(2);
   padEnabled = String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).PAD ?? '1') !== '0';   // pad=踝 CoM 唯一执行器（关掉全灭实测）；PAD=0 对照
   /** 最近一拍的整合输入（回读：预警提案） */
   lastProposal: StabilityProposal | null = null;
@@ -372,11 +373,12 @@ export class ControlModule {
       if (!this.ankleLpInit) {
         this.ankleAngLp[k] = d.angle;
         this.ankleVelLp[k] = d.vel;
+        this.ankleRefLp[k] = d.angle;
       } else {
         this.ankleAngLp[k]! += (d.angle - this.ankleAngLp[k]!) * a;
         this.ankleVelLp[k]! += (d.vel - this.ankleVelLp[k]!) * a;
       }
-      let tau = -K * this.ankleAngLp[k]! - B * this.ankleVelLp[k]!;
+      let tau = -K * (this.ankleAngLp[k]! - this.ankleRefLp[k]!) - B * this.ankleVelLp[k]!;
       tau = Math.max(-CAP, Math.min(CAP, tau));
       if (Math.abs(tau) > 1e-6) this.world.executor.addPassiveTorque(i, tau);
     }
