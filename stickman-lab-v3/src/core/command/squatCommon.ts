@@ -66,7 +66,7 @@ export function foot1AxialTarget(commonFoot1: number, hipRel: number, kneeRel: n
   return Math.max(-cap, Math.min(cap, commonFoot1 - hipRel - kneeRel));
 }
 
-/** 双脚中线 x（纯函数，世界位移后的相对基准）。 */
+/** 双脚中线 x（世界位移后的相对基准）。 */
 export function footMidX(body: Body): number {
   const l = body.indexByKey.get('foot_l');
   const r = body.indexByKey.get('foot_r');

@@ -97,8 +97,7 @@ export class SquatDownCommand implements LowerBodyCommand {
       if (i >= 0) this.ff[i] = this.ff[i]! + v;
     };
 
-    // Path comX is an offset from the current double-support midpoint, not a
-    // world origin.  The walker can be metres away from x=0 when squat starts.
+    // 路径 comX 是相对当前双足中线的偏移，不能当作世界 x=0。
     const targetX = footMidX(body) + k.comX;
     const comErr = targetX - ctx.sensors.com[0]!;
     const ankleTgt = ankleLocalTarget({
