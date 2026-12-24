@@ -2,6 +2,7 @@ import type { World } from '../world';
 import { baseAngFor } from '../servo/baseTable';
 import { applyStandRighting } from './standRighting';
 import { getSquatStanceIntent } from '../squatStance';
+import { readStanceFrame } from '../stanceFrame';
 
 export interface StandStage2Output {
   qRef: Float64Array;
@@ -31,6 +32,7 @@ export function buildStandStage2(
   upperOnly: boolean,
   blendTOverride?: number,
   rightingOpts?: { skipHip?: boolean; skipSym?: boolean },
+  stanceAwareStand = false,
 ): StandStage2Output {
   const body = w.body;
   const n = body.dofs.length;
@@ -44,6 +46,8 @@ export function buildStandStage2(
   const dtSafe = Math.max(1e-5, dt);
   const stanceIntent = getSquatStanceIntent(w);
   const adaptiveStand = !!stanceIntent?.asymmetric && stanceIntent.qStand.length === n;
+  const stance = readStanceFrame(w);
+  const staggeredHold = stanceAwareStand && stance.staggered && !adaptiveStand;
 
   for (let i = 0; i < n; i++) {
     const d = body.dofs[i]!;
@@ -71,7 +75,9 @@ export function buildStandStage2(
     }
 
     const base = baseAngFor('stand', d.name, d.axis);
-    const stanceTarget = adaptiveStand && /^(hip|knee|foot|ankle)_/.test(d.name) ? stanceIntent!.qStand[i] : undefined;
+    const stanceTarget = adaptiveStand && /^(hip|knee|foot|ankle)_/.test(d.name)
+      ? stanceIntent!.qStand[i]
+      : (staggeredHold ? (entryQ ? entryQ[i] : d.angle) : undefined);
     const target = stanceTarget !== undefined && Number.isFinite(stanceTarget)
       ? stanceTarget
       : (base !== undefined && Number.isFinite(base) ? base : 0);
@@ -94,13 +100,18 @@ export function buildStandStage2(
     kd[i] = Math.min(kdWant, kdStable);
   }
 
-  if (blendTOverride === undefined) applyStandRighting(w, qRef, kp, kd, elapsed, dt, upperOnly, true, rightingOpts);
+  if (blendTOverride === undefined) {
+    const ro = staggeredHold ? { ...(rightingOpts ?? {}), skipSym: true, skipHip: true } : rightingOpts;
+    applyStandRighting(w, qRef, kp, kd, elapsed, dt, upperOnly, true, ro);
+  }
 
   (globalThis as { __SQC_STAND_STAGE2?: unknown }).__SQC_STAND_STAGE2 = {
     t: +w.clock.toFixed(3),
     elapsed: +elapsed.toFixed(3),
     u: +u.toFixed(3),
     upperOnly: upperOnly ? 1 : 0,
+    staggered: stance.staggered ? 1 : 0,
+    lowerHold: staggeredHold ? 1 : 0,
     base: { spine1: baseAngFor('stand', 'spine1', 2), spine2: baseAngFor('stand', 'spine2', 2), spine3: baseAngFor('stand', 'spine3', 2), neck: baseAngFor('stand', 'neck', 2) },
     qRef: { spine1: +qRef[body.dofByName('spine1', 2)]?.toFixed(3), spine2: +qRef[body.dofByName('spine2', 2)]?.toFixed(3), spine3: +qRef[body.dofByName('spine3', 2)]?.toFixed(3) },
   };

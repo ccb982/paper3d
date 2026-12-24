@@ -1,13 +1,15 @@
 import type { LowerBodyCommand, LowerBodyContext, LowerBodyOutput } from '../command/lowerBody';
 import type { Stage0State } from '../servo/pipelineTypes';
 import { solveStandStage1 } from './standStage1';
+import { standSupportGeometry, projectPolyMargin, publishStandMargins } from '../standMargin';
 import { buildStandStage2 } from './standStage2';
+import { readStanceFrame } from '../stanceFrame';
 
 /**
  * New standing pipeline command:
  *   Stage0 contact/support (read-only, supplied by Control)
  *   -> Stage1 gravity/support wrench -> leg ID feedforward
- *   -> Stage2 posture targets/PD
+ *   -> Stage2 stance-aware posture targets/PD
  *   -> Control's single FinalPD/Executor output.
  */
 export class StandServoCommand implements LowerBodyCommand {
@@ -20,6 +22,8 @@ export class StandServoCommand implements LowerBodyCommand {
   private readonly kp: Float64Array;
   private readonly kd: Float64Array;
   private holdEntryPose = false;
+  private stanceCenterX = 0;
+  private stanceCenterZ = 0;
   private handoffSupport: { copX: number; copZ: number; shareL?: number; shareR?: number } | null = null;
   private handoffBalance = false;
   private handoffSettledT = 0;
@@ -32,7 +36,7 @@ export class StandServoCommand implements LowerBodyCommand {
     this.kd = new Float64Array(n);
   }
 
-  /** Walk→stand handoff: capy last hold pose and feasible CoP/load share. */
+  /** Walk→stand handoff: capture last hold pose and feasible CoP/load share. */
   beginHandoff(cop?: { copX: number; copZ: number; shareL?: number; shareR?: number } | null): void {
     this.holdEntryPose = true;
     this.handoffBalance = true;
@@ -44,6 +48,8 @@ export class StandServoCommand implements LowerBodyCommand {
 
   reset(): void {
     this.holdEntryPose = false;
+    this.stanceCenterX = 0;
+    this.stanceCenterZ = 0;
     this.handoffBalance = false;
     this.handoffSettledT = 0;
     this.handoffSupport = null;
@@ -66,24 +72,34 @@ export class StandServoCommand implements LowerBodyCommand {
       this.elapsed = 0;
     }
     this.elapsed += dt;
-    if (this.elapsed >= 0.5) {
-      this.holdEntryPose = false;
-    }
-
     const st0 = ctx.stage0 ?? (globalThis as { __SQC_STAGE0?: Stage0State }).__SQC_STAGE0;
+    const stance = readStanceFrame(ctx.world);
+    const staggered = stance.staggered;
+
+    // Staggered stance: COM target is the actual support-hull centroid; keep
+    // active balance feedback and never hold a stale walk CoP target.
+    const standGeo = st0 ? standSupportGeometry(st0) : null;
+    if (staggered && st0 && standGeo) {
+      this.stanceCenterX = standGeo.centroid.x;
+      this.stanceCenterZ = standGeo.centroid.z;
+      this.handoffBalance = true;
+      this.handoffSupport = null;
+      ctx.setComTarget?.(this.stanceCenterX, this.stanceCenterZ);
+    }
+    if (this.elapsed >= 0.5) this.holdEntryPose = false;
+
     if (this.handoffBalance && st0) {
-      const fx0 = 0.5 * (Number(st0.feet[0]?.footX ?? 0) + Number(st0.feet[1]?.footX ?? 0));
-      const fz0 = 0.5 * (Number(st0.feet[0]?.footZ ?? 0) + Number(st0.feet[1]?.footZ ?? 0));
+      const fx0 = staggered ? this.stanceCenterX : 0.5 * (Number(st0.feet[0]?.footX ?? 0) + Number(st0.feet[1]?.footX ?? 0));
+      const fz0 = staggered ? this.stanceCenterZ : 0.5 * (Number(st0.feet[0]?.footZ ?? 0) + Number(st0.feet[1]?.footZ ?? 0));
       const err = Math.hypot(Number(st0.comX) - fx0, Number(st0.comZ) - fz0);
       const vel = Math.hypot(Number(st0.comVX) || 0, Number(st0.comVZ) || 0);
-      const settled = this.elapsed >= 0.5 && err <= 0.025 && vel <= 0.06;
+      const settled = this.elapsed >= 0.5 && err <= 0.015 && vel <= 0.05;
       this.handoffSettledT = settled ? this.handoffSettledT + dt : 0;
-      if (this.handoffSettledT >= 0.25) this.handoffBalance = false;
+      if (this.handoffSettledT >= 0.25 && !staggered) this.handoffBalance = false;
     }
-    const s2 = buildStandStage2(ctx.world, this.entryQ, this.elapsed, dt, ctx.upperOnly === true);
+
+    const s2 = buildStandStage2(ctx.world, this.entryQ, this.elapsed, dt, ctx.upperOnly === true, undefined, undefined, true);
     this.qRef.set(s2.qRef);
-    // Hold the measured handoff pose only while contact support settles. After
-    // that window Stage2 resumes its normal entry-to-default stand blend.
     if (this.holdEntryPose && this.entryQ) {
       for (let i = 0; i < this.n; i++) {
         const d = body.dofs[i]!;
@@ -104,8 +120,8 @@ export class StandServoCommand implements LowerBodyCommand {
         const kp = Math.max(0, Number(env.SQC_STAND_HANDOFF_KP ?? 3.0) || 0);
         const h = Math.max(0.55, Number(st0.comY) || 0.94);
         const om = Math.sqrt(9.81 / h);
-        const fx = 0.5 * (Number(st0.feet[0]?.footX ?? 0) + Number(st0.feet[1]?.footX ?? 0));
-        const fz = 0.5 * (Number(st0.feet[0]?.footZ ?? 0) + Number(st0.feet[1]?.footZ ?? 0));
+        const fx = staggered ? this.stanceCenterX : 0.5 * (Number(st0.feet[0]?.footX ?? 0) + Number(st0.feet[1]?.footX ?? 0));
+        const fz = staggered ? this.stanceCenterZ : 0.5 * (Number(st0.feet[0]?.footZ ?? 0) + Number(st0.feet[1]?.footZ ?? 0));
         const cx = Number(st0.comX) || 0, cz = Number(st0.comZ) || 0;
         const cvx = Number(st0.comVX) || 0, cvz = Number(st0.comVZ) || 0;
         target = {
@@ -113,6 +129,11 @@ export class StandServoCommand implements LowerBodyCommand {
           copZ: cz + cvz / om + kp * (cz - fz),
         };
       }
+      if (target && standGeo && staggered) {
+        const q = projectPolyMargin({ x: target.copX, z: target.copZ }, standGeo.hull, standGeo.targetMargin);
+        target = { copX: q.x, copZ: q.z };
+      }
+      if (standGeo) publishStandMargins(ctx.world, st0, standGeo, target ? { x: target.copX, z: target.copZ } : null);
       const s1 = solveStandStage1(ctx.world, st0, dt, target ? { copX: target.copX, copZ: target.copZ } : undefined);
       this.ff.set(s1.tau);
       support = s1.support;
@@ -145,6 +166,14 @@ export class StandServoCommand implements LowerBodyCommand {
       support,
       elapsed: +this.elapsed.toFixed(3),
       hasStage0: !!st0,
+      stance: {
+        mid: [+stance.midX.toFixed(3), +stance.midZ.toFixed(3)],
+        fwd: [+stance.fwdX.toFixed(3), +stance.fwdZ.toFixed(3)],
+        along: +stance.alongOffset.toFixed(4),
+        staggered: staggered ? 1 : 0,
+        center: [+this.stanceCenterX.toFixed(4), +this.stanceCenterZ.toFixed(4)],
+        handoffBalance: this.handoffBalance ? 1 : 0,
+      },
       legs: legDbg,
     };
     return {
