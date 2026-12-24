@@ -411,11 +411,7 @@ export class FastWalkEngine {
     const anchorSwing = this.anchors[frameSwing]!;
     const stanceLegJoints = anchorStance.joints;
     const swingLegJoints = anchorSwing.joints;
-    // 支撑脚锚点闭环：实际脚相对锚点偏移时，IK 目标反向补偿把脚拉回锚点（而不是跟随滑移）。
-    const stanceFixX = -clamp(sf.footX - anchorStance.foot.x, -0.035, 0.035);
-    const stanceFixZ = -clamp(sf.footZ - anchorStance.foot.z, -0.035, 0.035);
-    const swingFixX = -clamp(wf.footX - anchorSwing.foot.x, -0.035, 0.035);
-    const swingFixZ = -clamp(wf.footZ - anchorSwing.foot.z, -0.035, 0.035);
+    const stanceFixX = 0, stanceFixZ = 0, swingFixX = 0, swingFixZ = 0;
     // 支撑脚有效滑移：接触且有载荷的脚出现锚点漂移或接触面切向速度超限，直接触发停止。
     if (!this.stopRequested) {
       const vLim = Math.max(0.05, envNum('SQC_WALK_SLIP_STOP_V', 0.30));
