@@ -22,9 +22,9 @@ export function readStanceFrame(w: World): StanceFrame {
   const latX = -f.fwdZ, latZ = f.fwdX;
   const dx = f.footR.x - f.footL.x;
   const dz = f.footR.z - f.footL.z;
-  const alongOffset = dx * f.fwdX + dz * f.fwdZ;
+  const alongOffset = f.walkAlong;
   const lateralOffset = dx * latX + dz * latZ;
-  const staggered = Math.abs(alongOffset) > 0.02;
+  const staggered = Math.abs(f.walkAlong) > 0.02;
   return {
     midX: f.midX, midZ: f.midZ,
     fwdX: f.fwdX, fwdZ: f.fwdZ,

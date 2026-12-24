@@ -16,6 +16,7 @@ import { captureAngFrom } from './servo/baseTable';
 import { sampleFootContact } from './servo/footContact';
 import { setSquatCourt } from './squatCourtContext';
 import { relToWorldXZ, worldToRelXZ } from './feetFrame';
+import { getSquatStanceIntent } from './squatStance';
 
 type V3 = { x: number; y: number; z: number };
 type Q4 = { x: number; y: number; z: number; w: number };
@@ -556,6 +557,8 @@ export function captureSquatCourt(w: World, ctl: ControlModule): CourtState {
   const ctx = { sensors: ctl.sensors, bal: ctl.warner, body };
   // 与 squatCourtSetup 的捕获顺序一致，但不做任何运动学摆姿。
   w.switchPoseState('squat');
+  // 不对称站姿：不得把左右髋/膝/脚读数做镜像平均；保留各腿实际姿态。
+  if (getSquatStanceIntent(w)?.asymmetric) body.mirrorSymmetric = false;
   // 交接缓冲：动作层的残余速度清掉，避免把抖动带进 squat 伺服。
   if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_HANDOFF_ZERO_VEL ?? '1') !== '0') {
     for (const rb of body.bodies) {

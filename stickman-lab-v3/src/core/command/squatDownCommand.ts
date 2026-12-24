@@ -142,11 +142,28 @@ export class SquatDownCommand implements LowerBodyCommand {
     const latLean = Math.max(-0.25, Math.min(0.25, latErrUse / 0.50));
     const spW = [0.45, 0.25, 0.30] as const;
 
+    const jIdx = (nm: string): number => body.dofByName(nm, 2);
+    const meanPair = (a: string, b: string): number => {
+      const ia = jIdx(a), ib = jIdx(b);
+      return ia >= 0 && ib >= 0 ? 0.5 * (this.q0[ia]! + this.q0[ib]!) : 0;
+    };
+    const meanHip0 = meanPair('hip_l', 'hip_r');
+    const meanKnee0 = meanPair('knee_l', 'knee_r');
+    const meanFoot0 = meanPair('foot_l', 'foot_r');
     for (const sd of ['l', 'r'] as const) {
-      setAng(`hip_${sd}`, 2, k.hip + hipCorr, 300, 0.02 * Math.max(10, body.dofByName(`hip_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`hip_${sd}`, 2)]!.tauMax : 220));
-      setAng(`knee_${sd}`, 2, k.knee + kneeCorr, 550, 0.02 * Math.max(10, body.dofByName(`knee_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`knee_${sd}`, 2)]!.tauMax : 220));
+      const hi = jIdx(`hip_${sd}`);
+      const ki = jIdx(`knee_${sd}`);
+      const fi = jIdx(`foot_${sd}`);
+      // 不对成站姿：保留左右入口角的**相对差**，绕开绝对路径平均值。
+      // 不能用 q0 + path（把入口平均屈曲叠进蹲深，目标会过深/不合法）；也不能用同一绝对角（拖脚）。
+      const clampD = (v: number, lim: number): number => Math.max(-lim, Math.min(lim, v));
+      const dHip = stance && hi >= 0 ? clampD(this.q0[hi]! - meanHip0, 0.12) : 0;
+      const dKnee = stance && ki >= 0 ? clampD(this.q0[ki]! - meanKnee0, 0.12) : 0;
+      const dFoot = stance && fi >= 0 ? clampD(this.q0[fi]! - meanFoot0, 0.08) : 0;
+      setAng(`hip_${sd}`, 2, k.hip + hipCorr + dHip, 300, 0.02 * Math.max(10, hi >= 0 ? body.dofs[hi]!.tauMax : 220));
+      setAng(`knee_${sd}`, 2, k.knee + kneeCorr + dKnee, 550, 0.02 * Math.max(10, ki >= 0 ? body.dofs[ki]!.tauMax : 220));
       setAng(`shoulder_${sd}`, 2, k.shoulder, 80, 10);
-      setAng(`foot_${sd}`, 2, ankleTgt, 300, 0.02 * Math.max(10, body.dofByName(`foot_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`foot_${sd}`, 2)]!.tauMax : 220));
+      setAng(`foot_${sd}`, 2, ankleTgt + dFoot, 300, 0.02 * Math.max(10, fi >= 0 ? body.dofs[fi]!.tauMax : 220));
     }
     // 与 Stand Stage2 同一稳定 PD 增益域：脊柱为低惯量球铰，显式力矩下 kd=40 会自激振荡，
     // 命令层统一用 140/10（不是调参，是复用已有稳定 PD 执行器的增益界）。

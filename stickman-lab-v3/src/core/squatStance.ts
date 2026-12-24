@@ -7,6 +7,11 @@ export interface SquatStanceFrame {
   fwdX: number;
   fwdZ: number;
   yaw: number;
+  footFwdX: number;
+  footFwdZ: number;
+  lineX: number;
+  lineZ: number;
+  walkAlong: number;
   footL: { x: number; z: number };
   footR: { x: number; z: number };
   leftLocal: { x: number; z: number };
@@ -54,14 +59,25 @@ export function readSquatStanceFrame(w: World): SquatStanceFrame {
   else if (fr) { fx = fr.x; fz = fr.z; }
   const len = Math.hypot(fx, fz);
   if (len < 1e-4) { fx = 1; fz = 0; } else { fx /= len; fz /= len; }
+  const footFwdX = fx, footFwdZ = fz;
   const footL = footXZ(w, 'l');
   const footR = footXZ(w, 'r');
+  const lineX = footR.x - footL.x, lineZ = footR.z - footL.z;
+  const lineLen = Math.hypot(lineX, lineZ);
+  // 站姿朝向 = 双脚连线的法方向（取与双脚实际前向同号的一侧）；脚偏/错步不再用脚 quat 平均作蹲姿轴。
+  let nx = footFwdX, nz = footFwdZ;
+  if (lineLen > 0.03) {
+    nx = -lineZ / lineLen; nz = lineX / lineLen;
+    if (nx * footFwdX + nz * footFwdZ < 0) { nx = -nx; nz = -nz; }
+  }
+  const walkAlong = lineX * footFwdX + lineZ * footFwdZ;
   const local = (p: { x: number; z: number }) => {
     const dx = p.x - mid.x, dz = p.z - mid.z;
-    return { x: dx * fx + dz * fz, z: -dx * fz + dz * fx };
+    return { x: dx * nx + dz * nz, z: -dx * nz + dz * nx };
   };
   return {
-    midX: mid.x, midZ: mid.z, fwdX: fx, fwdZ: fz, yaw: Math.atan2(fz, fx),
+    midX: mid.x, midZ: mid.z, fwdX: nx, fwdZ: nz, yaw: Math.atan2(nz, nx),
+    footFwdX, footFwdZ, lineX: lineX / (lineLen || 1), lineZ: lineZ / (lineLen || 1), walkAlong,
     footL, footR, leftLocal: local(footL), rightLocal: local(footR),
   };
 }
@@ -82,8 +98,7 @@ export function worldToStanceLocalXZ(w: World, x: number, z: number): { x: numbe
 
 export function captureSquatStanceIntent(w: World, qStand: Float64Array): SquatStanceIntent {
   const f = readSquatStanceFrame(w);
-  const asymmetric = Math.abs(f.leftLocal.x - f.rightLocal.x) > 0.025
-    || Math.abs(f.leftLocal.z + f.rightLocal.z) > 0.04;
+  const asymmetric = Math.abs(f.walkAlong) > 0.02;
   const intent: SquatStanceIntent = {
     qStand: new Float64Array(qStand),
     asymmetric,
