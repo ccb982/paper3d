@@ -26,6 +26,8 @@ export interface SquatStanceIntent {
   fwdX: number;
   fwdZ: number;
   yaw: number;
+  hipL: { x: number; y: number; z: number };
+  hipR: { x: number; y: number; z: number };
 }
 
 const byWorld = new WeakMap<World, SquatStanceIntent>();
@@ -99,10 +101,18 @@ export function worldToStanceLocalXZ(w: World, x: number, z: number): { x: numbe
 export function captureSquatStanceIntent(w: World, qStand: Float64Array): SquatStanceIntent {
   const f = readSquatStanceFrame(w);
   const asymmetric = Math.abs(f.walkAlong) > 0.02;
+  const hipAt = (side: 'l' | 'r'): { x: number; y: number; z: number } => {
+    const i = w.body.dofByName(`hip_${side}`, 2);
+    if (i < 0) return { x: 0, y: 0.9, z: 0 };
+    const a = w.body.dofs[i]!.anchorWorld;
+    const dx = a[0]! - f.midX, dz = a[2]! - f.midZ;
+    return { x: dx * f.fwdX + dz * f.fwdZ, y: a[1]!, z: -dx * f.fwdZ + dz * f.fwdX };
+  };
   const intent: SquatStanceIntent = {
     qStand: new Float64Array(qStand),
     asymmetric,
     midX: f.midX, midZ: f.midZ, fwdX: f.fwdX, fwdZ: f.fwdZ, yaw: f.yaw,
+    hipL: hipAt('l'), hipR: hipAt('r'),
   };
   byWorld.set(w, intent);
   return intent;

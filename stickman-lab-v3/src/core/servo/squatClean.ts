@@ -32,7 +32,7 @@ import { buildPdSupportFeedforward, emptyPdSupportFeedforward } from './pdSuppor
 import { captureShankLeg, shankTwistError, shankTwistErrorSagittal, type ShankLegRef } from './shankIK';
 import { stage2PostureTarget } from './stage2IK';
 import { governStage2Ref } from './stage2RefGovernor';
-import { updateFootAnchor, publishFootAnchors, getFootAnchor, anchorAnklePos } from './footGrip';
+import { updateFootAnchor, publishFootAnchors, getFootAnchor, anchorAnklePos, anchorQRef, resetFootAnchors } from './footGrip';
 import { updateStage0, getStage0 } from './stage0Frame';
 import { getAnklePosture } from './anklePosture';
 import { stage1Frame } from './stage1Frame';
@@ -45,6 +45,7 @@ import { recordIkRef } from './poseLayer';
 import { lockHipKneeGeometry } from './stage2GeometryLock';
 import { relToWorldXZ, worldToRelXZ } from '../feetFrame';
 import { getSquatStanceIntent, stanceLocalToWorldXZ, worldToStanceLocalXZ } from '../squatStance';
+import { computeSquatSupport } from '../command/squatSupport';
 import { evalFootContactTask } from './footContactTask';
 import { evalContactState, getContactPhaseState, setContactPhaseState, type ContactState } from './contactState';
 import { solveFloatingBaseId } from './floatingBaseId';
@@ -64,6 +65,8 @@ const _tauPrev = new WeakMap<World, Map<number, number>>();
 const _velLp = new WeakMap<World, Map<number, number>>();
 const _owState = new WeakMap<World, Map<number, { t: number; hold: number; target: number }>>();
 const _legRef = new WeakMap<CS, { l: ShankLegRef; r: ShankLegRef }>();
+const _asymHoldQ = new WeakMap<CS, Float64Array>();
+const _asymHoldFlag = new WeakMap<World, boolean>();
 const _pdGroups = new WeakMap<World, Map<string, { hip: HipTaskPD; shank: ShankTaskPD }>>();
 const _upperPd = new WeakMap<World, UpperTaskPD>();
 /** 力链模式滞回（上一帧是否 FORCE_CHAIN） */
@@ -1335,10 +1338,69 @@ function levelFootTargets(ctl: ControlModule): void {
   }
 }
 
+export function isAsymStanceHold(w: World): boolean {
+  return _asymHoldFlag.get(w) === true;
+}
+
+/** 不对称站姿的 court 保持：继续用下降命令层已验证的姿态/双脚锚定，不换成旧的对称 IK 参考。 */
+function applyAsymCourtHold(w: World, ctl: ControlModule, st: CS): void {
+  const body = w.body;
+  const n = body.dofs.length;
+  let qHold = _asymHoldQ.get(st);
+  if (!qHold) {
+    qHold = new Float64Array(n);
+    for (let i = 0; i < n; i++) qHold[i] = body.dofs[i]!.angle;
+    _asymHoldQ.set(st, qHold);
+    resetFootAnchors(w);
+    updateFootAnchor(w, 'l', true, true, true);
+    updateFootAnchor(w, 'r', true, true, true);
+  }
+  const aL = getFootAnchor(w, 'l');
+  const aR = getFootAnchor(w, 'r');
+  const qrL = aL ? anchorQRef(w, aL) : null;
+  const qrR = aR ? anchorQRef(w, aR) : null;
+  const anchorTarget = (nm: string, ax: number, fallback: number): number => {
+    const qr = nm.endsWith('_l') ? qrL : qrR;
+    if (!qr) return fallback;
+    if (nm.startsWith('hip_')) return ax === 0 ? qr.hip0 : ax === 2 ? qr.hip2 : fallback;
+    if (nm.startsWith('knee_')) return ax === 0 ? qr.knee0 : ax === 2 ? qr.knee2 : fallback;
+    if (nm.startsWith('foot_')) return ax === 0 ? qr.foot0 : ax === 1 ? qr.foot1 : qr.foot2;
+    return fallback;
+  };
+  const g = new Float64Array(n), sb = new Float64Array(n), tg = new Float64Array(n);
+  computeSquatSupport(body, g, sb, tg);
+  updateStage0(w, ctl);
+  _asymHoldFlag.set(w, true);
+  for (let i = 0; i < n; i++) {
+    const d = body.dofs[i]!;
+    const nm = d.name;
+    let kp = 0, kd = 0;
+    if (/^(hip|knee|foot|ankle)_/.test(nm)) {
+      kp = d.axis === 2 ? (/^knee_/.test(nm) ? 550 : 300) : (/^knee_/.test(nm) ? 220 : /^hip_/.test(nm) ? 300 : 200);
+      kd = 0.02 * Math.max(10, d.tauMax);
+    } else if (/^spine[123]$/.test(nm)) {
+      kp = 140; kd = 10;
+    } else continue;
+    const target = anchorTarget(nm, d.axis, qHold[i]!);
+    const ff = d.axis === 2 && /^(hip|knee|spine)/.test(nm) ? (tg[i] ?? 0) : 0;
+    const cap = 0.8 * Math.max(1, d.tauMax);
+    const tau = Math.max(-cap, Math.min(cap, kp * (target - d.angle) - kd * d.vel + ff));
+    if (Math.abs(tau) > 1e-6) propose({ dof: i, kind: 'ext', pri: PRI.reflex, channel: 'support', tau, src: 'stage1.hold' });
+  }
+}
+
 export function squatFrame(w: World, ctl: ControlModule, st: CS): void {
   const g = globalThis as { __V3_SQUAT_FRAME_CLOCK?: number };
   if (g.__V3_SQUAT_FRAME_CLOCK === w.clock) return;
   g.__V3_SQUAT_FRAME_CLOCK = w.clock;
+  const asymIntent = getSquatStanceIntent(w);
+  const rg = globalThis as { __SQC_RISE_ACTIVE?: unknown; __SQC_RISE_CMD?: unknown; __SQC_RISE_HANDOFF?: unknown };
+  const risingNow = rg.__SQC_RISE_ACTIVE === 1 || !!rg.__SQC_RISE_CMD || !!rg.__SQC_RISE_HANDOFF;
+  if (asymIntent?.asymmetric && !risingNow) {
+    applyAsymCourtHold(w, ctl, st);
+    return;
+  }
+  _asymHoldFlag.delete(w);
   sampleMotionAcceleration(w);
   levelFootTargets(ctl);
   courtStep(w, ctl, st);

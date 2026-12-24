@@ -1,7 +1,7 @@
 import type { LowerBodyCommand, LowerBodyContext, LowerBodyOutput } from './lowerBody';
 import type { ControlModule } from '../control';
 import type { CourtState } from '../court';
-import { squatFrame } from '../servo/squat';
+import { squatFrame, isAsymStanceHold } from '../servo/squat';
 import { proposeFootPosture } from './footPosture';
 import { poseFrame } from '../servo/poseFrame';
 import { detectStage2 } from '../servo/stage2Detect';
@@ -46,9 +46,10 @@ export class SquatCommand implements LowerBodyCommand {
       const prevPlan = (globalThis as { __SQC_STEP_PLAN?: any }).__SQC_STEP_PLAN;
       updateSquatStep(ctx.world, ctl, prevPlan);
       squatFrame(ctx.world, ctl, court);
+      const asymHold = isAsymStanceHold(ctx.world);
       const footTargets = ctl.footAnkle.getTargets();
-      if (footTargets) proposeFootPosture(ctx.world, footTargets, 'squat.footPosture');
-      if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_POSEREF ?? '1') === '1') poseFrame(ctx.world);
+      if (!asymHold && footTargets) proposeFootPosture(ctx.world, footTargets, 'squat.footPosture');
+      if (!asymHold && String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_POSEREF ?? '1') === '1') poseFrame(ctx.world);
       const st2 = detectStage2(ctx.world, ctl);
       (globalThis as { __SQC_STAGE2_STATE?: unknown }).__SQC_STAGE2_STATE = st2;
       const plan = planStep((globalThis as { __SQC_STAGE0?: any }).__SQC_STAGE0, st2);

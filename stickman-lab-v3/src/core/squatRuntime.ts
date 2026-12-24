@@ -87,6 +87,7 @@ export class SquatRuntime {
   private pending = false;
   private armed = false;
   private autoRise = false;
+  private staggered = false;
   private squatHoldT = -1;
   private riseSupportSince = -1;
   private riseReadySince = -1;
@@ -159,6 +160,7 @@ export class SquatRuntime {
     const fiL = w.body.indexByKey.get('foot_l'), fiR = w.body.indexByKey.get('foot_r');
     const staggered = fiL !== undefined && fiR !== undefined
       && Math.abs(w.body.bodies[fiL]!.translation().x - w.body.bodies[fiR]!.translation().x) > 0.02;
+    this.staggered = staggered;
     if (staggered) {
       this.awaitRighting = false;
       ctl.actions.play('squatDown');
@@ -435,5 +437,15 @@ export class SquatRuntime {
     };
     this.court = captureSquatCourt(w, ctl);
     this.handoffT = w.clock;
+    const envA = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+    if (this.staggered && envA.SQC_AUTO_RISE_ENABLE !== '0') {
+      // 不对称站姿不等待 court 保持；下降完成直接交给同一站姿路径的 RiseCommand。
+      this.autoRise = true;
+      (globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE = {
+        t: +w.clock.toFixed(3), handoffT: +this.handoffT.toFixed(3), holdT: 0, autoT: 0,
+        fzL: +body.footNormalForce('l', w.dt).toFixed(0), fzR: +body.footNormalForce('r', w.dt).toFixed(0),
+      };
+      (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE = 1;
+    }
   }
 }
