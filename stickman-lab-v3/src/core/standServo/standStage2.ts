@@ -1,7 +1,6 @@
 import type { World } from '../world';
 import { baseAngFor } from '../servo/baseTable';
 import { applyStandRighting } from './standRighting';
-import { getSquatStanceQ0 } from '../squatStance';
 
 export interface StandStage2Output {
   qRef: Float64Array;
@@ -42,7 +41,6 @@ export function buildStandStage2(
     : Math.max(0.05, Math.abs(num('SQC_STAND_V2_BLEND_T', 0.45)));
   const u = entryQ ? smooth(elapsed / blendT) : 1;
   const dtSafe = Math.max(1e-5, dt);
-  const stanceQ0 = getSquatStanceQ0(w);
 
   for (let i = 0; i < n; i++) {
     const d = body.dofs[i]!;
@@ -70,10 +68,7 @@ export function buildStandStage2(
     }
 
     const base = baseAngFor('stand', d.name, d.axis);
-    const stanceTarget = stanceQ0 && /^(hip|knee|foot|ankle)_/.test(d.name) ? stanceQ0[i] : undefined;
-    const target = stanceTarget !== undefined && Number.isFinite(stanceTarget)
-      ? stanceTarget
-      : (base !== undefined && Number.isFinite(base) ? base : 0);
+    const target = base !== undefined && Number.isFinite(base) ? base : 0;
     qRef[i] = entryQ ? entryQ[i]! + (target - entryQ[i]!) * u : target;
     const inertia = Math.max(1e-6, Number((d as unknown as { inertiaLow?: number }).inertiaLow ?? d.inertia ?? 0.05));
     const kpStable = Math.max(1e-4, 0.18 * inertia / (dtSafe * dtSafe));

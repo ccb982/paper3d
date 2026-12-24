@@ -161,16 +161,6 @@ export class SquatRuntime {
       && Math.abs(w.body.bodies[fiL]!.translation().x - w.body.bodies[fiR]!.translation().x) > 0.02;
     if (staggered) {
       this.awaitRighting = false;
-      for (const rb of w.body.allBodies) {
-        rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
-        rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
-      }
-      w.body.setFootMassScale(1);
-      w.executor.pairBank.clear();
-      w.perception.reset();
-      w.lateral.reset();
-      w.body.updateDofState();
-      ctl.resetCourt();
       ctl.actions.play('squatDown');
     } else {
       requestStandRighting(w, false, true);
@@ -234,7 +224,7 @@ export class SquatRuntime {
     {
       const riseCmd = (globalThis as { __SQC_RISE_CMD?: { done?: number } }).__SQC_RISE_CMD;
       const lowerV2Active = (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE === 1;
-      if (!(this.autoRise && riseCmd?.done === 1) && !lowerV2Active) {
+      if (!(this.autoRise && riseCmd?.done === 1) && !lowerV2Active && (this.ctx.sensors.com[1] ?? 0) > 0.3) {
         supportClean(this.ctx, 'r');
         supportClean(this.ctx, 'l');
       }

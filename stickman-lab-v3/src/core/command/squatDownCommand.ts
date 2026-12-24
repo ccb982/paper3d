@@ -3,7 +3,6 @@ import type { LowerBodyCommand, LowerBodyContext, LowerBodyOutput } from './lowe
 import { samplePPath, axialBaselines, foot1AxialTarget, footMidX, footMidZ } from './squatCommon';
 import { computeSquatSupport } from './squatSupport';
 import { ankleLocalTarget } from '../servo/ankleLocal';
-import { captureSquatStance } from '../squatStance';
 
 
 const smooth = (u: number): number => u * u * (3 - 2 * u);
@@ -73,7 +72,6 @@ export class SquatDownCommand implements LowerBodyCommand {
     const n = body.dofs.length;
     if (!this.q0Valid) {
       for (let i = 0; i < n; i++) this.q0[i] = body.dofs[i]!.angle;
-      captureSquatStance(ctx.world, this.q0);
       this.q0Valid = true;
     }
 

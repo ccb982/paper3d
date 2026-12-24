@@ -142,6 +142,9 @@ async function boot(): Promise<void> {
   (globalThis as { __SQC_MAIN_READY?: unknown }).__SQC_MAIN_READY = { t: performance.now(), reset: true };
   let court: CourtState | null = null;
   let squatRt: SquatRuntime | null = null;
+  let pendingSquat: 'squat' | 'squatdown' | null = null;
+  let pendingSquatBtn: HTMLButtonElement | null = null;
+  let pendingSquatReadyT = -1;
   const probeOn = __ENV.SQC_BROWSER_PROBE === '1';
   const probeFrames: Array<Record<string, number | string>> = [];
   if (probeOn) {
@@ -515,12 +518,30 @@ async function boot(): Promise<void> {
     for (const b of buttons) b.classList.toggle('active', b === btn);
   };
 
+  const startSquatRequest = (name: 'squat' | 'squatdown', btn: HTMLButtonElement): void => {
+    supportCleanReset();
+    resetRescueState();
+    __ENV.SQC_AUTO_RISE_ENABLE = name === 'squat' ? '1' : '0';
+    squatRt = new SquatRuntime(sim, control);
+    squatRt.start();
+    setActive(btn);
+  };
 
   async function act(name: string, btn: HTMLButtonElement): Promise<void> {
+    const isSquatReq = name === 'squat' || name === 'squatdown';
+    if (!isSquatReq) { pendingSquat = null; pendingSquatBtn = null; pendingSquatReadyT = -1; }
     if (name !== 'squatdown') squatRt = null;
     if (name !== 'court' && name !== 'writerdbg') court = null;
     const stepping = ['slsR', 'slsL', 'walk', 'walkcycle', 'walkcycleL', 'walkapp', 'walkstop'].includes(name);
     if (name !== 'walkapp') appDisturbance.stop();
+    if (isSquatReq && (control.walkActive || control.singleLegActive)) {
+      if (control.walkActive) control.stopWalk();
+      pendingSquat = name as 'squat' | 'squatdown';
+      pendingSquatBtn = btn;
+      pendingSquatReadyT = -1;
+      setActive(btn);
+      return;
+    }
     if (!stepping && control.singleLegActive) control.cancelSingleLeg();
     if (!stepping && control.walkActive) control.cancelWalk();
     switch (name) {
@@ -576,12 +597,8 @@ async function boot(): Promise<void> {
         setActive(btn);
         break;
       case 'squat': {
-        supportCleanReset();
-        resetRescueState();
-        __ENV.SQC_AUTO_RISE_ENABLE = '1';
-        squatRt = new SquatRuntime(sim, control);
-        squatRt.start();
-        setActive(btn);
+        pendingSquat = null; pendingSquatBtn = null; pendingSquatReadyT = -1;
+        startSquatRequest('squat', btn);
         break;
       }
       case 'g:对折': case 'g:举手': case 'g:叉腰': case 'g:抱胸': case 'g:摸头': case 'g:摸脸':
@@ -721,12 +738,8 @@ async function boot(): Promise<void> {
         setActive(btn);
         break;
       case 'squatdown': {
-        supportCleanReset();
-        resetRescueState();
-        __ENV.SQC_AUTO_RISE_ENABLE = '0';
-        squatRt = new SquatRuntime(sim, control);
-        squatRt.start();
-        setActive(btn);
+        pendingSquat = null; pendingSquatBtn = null; pendingSquatReadyT = -1;
+        startSquatRequest('squatdown', btn);
         break;
       }
       case 'writerdbg': {
@@ -1031,6 +1044,19 @@ ${jointDump().join('\n')}`;
     gFrame.__SQC_LAST_FRAME_AT = now;
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
+    if (pendingSquat && !squatRt) {
+      const busy = control.walkActive || control.singleLegActive;
+      if (!busy && baseState() === 'stand') {
+        if (pendingSquatReadyT < 0) pendingSquatReadyT = sim.clock;
+        const feetDown = sim.body.footNormalForce('l', sim.dt) > 5 && sim.body.footNormalForce('r', sim.dt) > 5;
+        if (feetDown && sim.clock - pendingSquatReadyT >= 0.12) {
+          const nm = pendingSquat;
+          const bt = pendingSquatBtn ?? squatButton;
+          pendingSquat = null; pendingSquatBtn = null; pendingSquatReadyT = -1;
+          if (bt) startSquatRequest(nm, bt);
+        }
+      } else pendingSquatReadyT = -1;
+    }
     // ★ §2.670 刚体上身（任何时刻切换都生效：世界冻结+脊柱超刚锁，独立于控制器）
     freezeUpperStep(
       sim.body as unknown as { indexByKey: Map<string, number>; bodies: Array<unknown>; dofByName(j: string, a: number): number },
