@@ -89,6 +89,15 @@ export class WalkServoCommand implements LowerBodyCommand {
     if (!s) return out;
     const count = (s.completedSteps ?? 0) - this.initialCount;
     const held = s.phase === 'hold';
+    if (s.slipStop && !this.stopping) {
+      // 有效脚滑：立即停止行走，取消未执行步，当前摆动脚安全落地后进入双支撑/站立交接。
+      this.stopping = true;
+      this.handoff.requestStop(count);
+      this.steps.cancelPending();
+      (globalThis as { __SQC_WALK_SLIP_STOP_CMD?: unknown }).__SQC_WALK_SLIP_STOP_CMD = {
+        t: +(ctx.world.clock).toFixed(3), reason: s.slipStopReason ?? 'slip', completed: count,
+      };
+    }
     const finalDelegate = out.delegate
       && out.kp !== undefined && out.kd !== undefined
       && this.handoff.state.maxSteps > 0;
@@ -103,7 +112,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     if (finalDelegate || failed || (held && (this.stopping || (!this.cycle && count > 0)))) {
       this.finished = true;
       this.steps.cancelPending();
-      decision = finalDelegate ? 'standing' : failed ? s.result ?? 'lost-support' : 'double-support';
+      decision = finalDelegate ? 'standing' : failed ? s.result ?? 'lost-support' : s.slipStop ? 'slip-stop' : 'double-support';
       if (failed) this.handoff.fail(); else this.handoff.finishHold();
       (globalThis as { __SQC_WALK_HANDOFF?: unknown }).__SQC_WALK_HANDOFF = this.handoff.state;
       debug.__SQC_WALK_RESULT = { status: failed ? 'failed' : 'completed', reason: decision, steps: count };

@@ -59,6 +59,8 @@ export interface SingleLegState {
   frontFootSide?: SingleLegSide | null;
   stepWidth?: number;
   legPhases?: LegPhases;
+  slipStop?: boolean;
+  slipStopReason?: string;
 }
 
 const PREPARE = 0.30;

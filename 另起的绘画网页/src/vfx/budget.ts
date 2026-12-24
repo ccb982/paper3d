@@ -223,7 +223,7 @@ export function planBudget(rows:Resolved[],lite:boolean,resources:Resources):Pla
       area:envelope(row,instances)*scale,maskArea:2*(stencil?.area??0)*scale,
       triangles:row.kind==='outline'?Math.max(1,(row.outline?.outline.length??3)-2):2*instances*segments(row.kind,lite),
       maskTriangles:2*(stencil?.triangles??0),
-      reads:(l.texture?(l.liveFtx?2:1):0)+(l.cloud>0?(lite?1:2):0),
+      reads:(l.texture?(l.liveFtx?2:1):0)+(l.cloud>0?(lite?1:2)*(row.kind==='smoke'&&!l.texture?2:1):0),
     }
     const last=batches[batches.length-1]
     const merge=last && compatible(last[0],entry)

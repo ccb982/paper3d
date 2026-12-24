@@ -150,6 +150,10 @@ export class FastWalkEngine {
   private readonly maxSteps: number;
   private frontFootSide: SingleLegSide | null = null;
   private stopRequested = false;
+  private slipStop = false;
+  private slipStopReason = '';
+  private slipGoodT = 0;
+  private slipDriftIgnore: Record<'l' | 'r', boolean> = { l: false, r: false };
   private swingActive = false;
   private stepSwingStartZ = 0;
   private T: number;
@@ -266,6 +270,10 @@ export class FastWalkEngine {
     this.prepZ1 = stanceFoot.z + this.latSideSign * off;
     this.prepV1 = 0;
     this.frontFootSide = null;
+    this.slipStop = false;
+    this.slipStopReason = '';
+    this.slipGoodT = 0;
+    this.slipDriftIgnore = { l: false, r: false };
     this.completedSteps = 0;
     this.stepMarkers.begin(this.maxSteps);
     (globalThis as { __SQC_WALK_FINAL_HANDOFF?: unknown }).__SQC_WALK_FINAL_HANDOFF = 0;
@@ -403,6 +411,47 @@ export class FastWalkEngine {
     const anchorSwing = this.anchors[frameSwing]!;
     const stanceLegJoints = anchorStance.joints;
     const swingLegJoints = anchorSwing.joints;
+    // 支撑脚锚点闭环：实际脚相对锚点偏移时，IK 目标反向补偿把脚拉回锚点（而不是跟随滑移）。
+    const stanceFixX = -clamp(sf.footX - anchorStance.foot.x, -0.035, 0.035);
+    const stanceFixZ = -clamp(sf.footZ - anchorStance.foot.z, -0.035, 0.035);
+    const swingFixX = -clamp(wf.footX - anchorSwing.foot.x, -0.035, 0.035);
+    const swingFixZ = -clamp(wf.footZ - anchorSwing.foot.z, -0.035, 0.035);
+    // 支撑脚有效滑移：接触且有载荷的脚出现锚点漂移或接触面切向速度超限，直接触发停止。
+    if (!this.stopRequested) {
+      const vLim = Math.max(0.05, envNum('SQC_WALK_SLIP_STOP_V', 0.30));
+      const dLim = Math.max(0.005, envNum('SQC_WALK_SLIP_STOP_DRIFT', 0.02));
+      const check = (sd: SingleLegSide, f: Stage0FootState, a: ContactAnchor, allowV: boolean, allowDrift: boolean): string | null => {
+        if (!f.contact || f.fz < 0.12 * weight) {
+          // 支撑脚卸载/离地期间允许随换步移动；这段位移不能当作着地滑移累计。
+          this.slipDriftIgnore[sd] = true;
+          return null;
+        }
+        const drift = !allowDrift || this.slipDriftIgnore[sd] ? 0 : Math.hypot(f.footX - a.foot.x, f.footZ - a.foot.z);
+        const fast = allowV && f.slipSpeed > vLim;
+        if (drift > dLim || fast) return `slip:${sd}:v=${f.slipSpeed.toFixed(2)}:drift=${drift.toFixed(3)}`;
+        return null;
+      };
+      const checks: Array<string | null> = [];
+      if (this.mode !== 'hold' && this.mode !== 'prep') {
+        const bothAnchored = this.mode === 'double' || this.mode === 'transfer';
+        checks.push(check(frameStance, sf, anchorStance, true, true));
+        // 摆动脚一旦接触承重也要检查（落地瞬间高切向速度/持续滑移）；swing 期它没有新锚点，只看接触滑移速度。
+        if (bothAnchored || wf.contact) checks.push(check(frameSwing, wf, anchorSwing, true, bothAnchored));
+      }
+      const hit = checks.find((q) => q !== null) ?? null;
+      if (hit) {
+        this.slipGoodT += dt;
+        if (this.slipGoodT >= envNum('SQC_WALK_SLIP_STOP_T', 0.05)) {
+          this.slipStop = true;
+          this.slipStopReason = hit;
+          this.stopRequested = true;
+          (globalThis as { __SQC_WALK_SLIP_STOP?: unknown }).__SQC_WALK_SLIP_STOP = {
+            t: +this.t.toFixed(3), mode: this.mode, phase: this.phase, reason: hit,
+            stance: frameStance, swing: frameSwing, completed: this.completedSteps,
+          };
+        }
+      } else this.slipGoodT = 0;
+    }
     this.t += dt;
     this.phaseT += dt;
     this.modeT += dt;
@@ -528,7 +577,7 @@ export class FastWalkEngine {
     let swingTargetY = this.groundY;
     let swingU = 0;
     let swingSolution: { angles: [V3, V3, V3]; reachError: number } | null = null;
-    let stanceSolution: { angles: [V3, V3, V3]; reachError: number } = anchorStance.path.solve(this.ikPos, this.ikQ, anchorStance.foot.y);
+    let stanceSolution: { angles: [V3, V3, V3]; reachError: number } = anchorStance.path.solve(this.ikPos, this.ikQ, anchorStance.foot.y, stanceFixX, stanceFixZ);
 
     let beginTransfer = false;
     let pendingAnchor: ContactAnchor | null = null;
@@ -575,7 +624,7 @@ export class FastWalkEngine {
       // otherwise a small pelvis tracking offset leaves the foot hovering.
       swingSolution = path.solve(hip, pq, swingTargetY, sx - x0, sz - z0);
       // Stance foot stays on its measured anchor during single support.
-      stanceSolution = anchorStance.path.solve(this.ikPos, this.ikQ, anchorStance.foot.y);
+      stanceSolution = anchorStance.path.solve(this.ikPos, this.ikQ, anchorStance.foot.y, stanceFixX, stanceFixZ);
       // Actual touchdown event.
       const passed = wf.footX > anchorStance.foot.x + envNum('SQC_FAST_TOUCH_LEAD', 0.07);
       const heightOk = wf.footY <= this.groundY + envNum('SQC_FAST_TOUCH_Y', 0.012);
@@ -593,9 +642,7 @@ export class FastWalkEngine {
     } else if (this.mode === 'transfer' || this.mode === 'double' || this.mode === 'hold') {
       // Both feet are planted. Solve both legs from the measured pelvis so a
       // small posture-height offset cannot pull the newly landed foot off the ground.
-      stanceSolution = anchorStance.path.solve(this.ikPos, this.ikQ, anchorStance.foot.y,
-        clamp(sf.footX - anchorStance.foot.x, -0.03, 0.03) * 0.5,
-        clamp(sf.footZ - anchorStance.foot.z, -0.03, 0.03) * 0.5);
+      stanceSolution = anchorStance.path.solve(this.ikPos, this.ikQ, anchorStance.foot.y, stanceFixX, stanceFixZ);
       swingSolution = null;
     }
 
@@ -805,7 +852,7 @@ export class FastWalkEngine {
     } else if (this.mode === 'transfer' || this.mode === 'double' || this.mode === 'hold') {
       const sol = this.mode === 'hold'
         ? anchorSwing.path.solve(this.ikPos, this.ikQ, anchorSwing.foot.y)
-        : anchorSwing.path.solve(hip, pq, anchorSwing.foot.y, clamp(wf.footX - anchorSwing.foot.x, -0.03, 0.03) * 0.5, clamp(wf.footZ - anchorSwing.foot.z, -0.03, 0.03) * 0.5);
+        : anchorSwing.path.solve(hip, pq, anchorSwing.foot.y, swingFixX, swingFixZ);
       const heldAngles = (this.mode === 'double' || this.mode === 'hold') && stage2
         ? (() => {
             const g2 = envNum('SQC_FAST_STAGE2_POSTURE_GAIN', 0.2);
@@ -819,7 +866,7 @@ export class FastWalkEngine {
         : sol.angles;
       this.setLeg(s2, swingLegJoints, heldAngles, 'stance');
     } else if (this.mode === 'prep') {
-      const sol = anchorSwing.path.solve(this.ikPos, this.ikQ, anchorSwing.foot.y, clamp(wf.footX - anchorSwing.foot.x, -0.05, 0.05) * 0.5, clamp(wf.footZ - anchorSwing.foot.z, -0.05, 0.05) * 0.5);
+      const sol = anchorSwing.path.solve(this.ikPos, this.ikQ, anchorSwing.foot.y, 0, 0);
       this.setLeg(s2, swingLegJoints, sol.angles, 'stance');
     } else {
       this.setLeg(s2, swingLegJoints, stanceSolution.angles, 'relaxed');
@@ -913,6 +960,7 @@ export class FastWalkEngine {
       const old = frameStance;
       const footRot = b.bodies[b.indexByKey.get('foot_' + candidate)!]!.rotation();
       this.anchors[candidate] = this.footAnchor(candidate, wf, footRot, this.t);
+      this.slipDriftIgnore[candidate] = false;
       this.frontFootSide = candidate;
       const confirmed = this.stepMarkers.confirm(this.completedSteps);
       this.completedSteps++;
@@ -995,6 +1043,7 @@ export class FastWalkEngine {
       landingTarget: extra ? { x: extra.swingTargetX, y: extra.swingTargetY, z: extra.swingTargetZ, yaw: 0 } : undefined,
       landingError: extra ? Math.hypot(wf.footX - extra.swingTargetX, wf.footZ - extra.swingTargetZ) : undefined,
       stepMode: 'repeat', completedSteps: this.completedSteps, pendingSupport: null,
+      slipStop: this.slipStop, slipStopReason: this.slipStopReason || undefined,
       frontFootSide: this.frontFootSide, stepWidth: this.lanes.l - this.lanes.r,
       singleBlend: extra?.wrenches.length === 1 ? 1 : 0, carryWeight: 0,
       balanceTarget: extra ? { x: extra.pX, z: extra.pZ } : undefined,

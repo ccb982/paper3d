@@ -129,9 +129,15 @@ void main() {
       vec2 offs=star ? turn(.32+a*.72)*p*hw*4.8 : turn(r)*vec2(p.x*len,p.y*hw);
       q=dir*d+offs-vec2(0.,a*a*.31);
     }else{
-      float size=(.15+.27*a)*(.55+w)*(.69+.6*s.z);
-      vec2 center=vec2(cos(r)*(.08+.55*a),.18*sin(r)+a*(.12+shape*.92)-.18);
-      q=center+turn(r+a*(s.y-.5)*2.)*p*size;
+      // Expanding, overlapping parcels; a coherent puff instead of isolated disks.
+      a=sat((t-.16*s.y)/(.79+.19*s.z));
+      vPhase.y=a;
+      float expansion=(1.-exp(-3.8*a))/(1.-exp(-3.8));
+      float size=.42*(.55+w)*(.69+.6*s.z)*(.37+.63*expansion);
+      float drift=(s.y-.5)*(.11+.27*a);
+      vec2 center=vec2(cos(r)*(.045+.28*expansion)+drift,
+                       .095*sin(r)+a*(.24+shape*.73)-.24);
+      q=center+turn(.24*sin(r)+a*(s.y-.5)*.88)*p*size;
     }
     if(a<=0.||a>=1.) q=vec2(0.);
   } else if(uKind==4){
@@ -247,7 +253,14 @@ void main(){
   vec2 p=uv0*2.-1.;
   vec2 cuv=uv0*vec2(.56,.37)+vec2(-t*.28,.035*t);
   if(uKind==1 && vStyle.w>0.) cuv=vec2(cos(uv0.x*TAU),sin(uv0.x*TAU))*(.34+.08*uv0.y)+t*.13;
-  if(uKind==3) cuv=turn(seed*TAU+.19*t)*(uv0-.5)*vec2(.82,.60)+.5+vec2(.14*a,-.18*a);
+  if(uKind==3) {
+    // Advect the shared cloud through a rolling local flow (no new texture).
+    float spin=seed*TAU;
+    vec2 z=turn(.35*sin(spin))*(uv0-.5);
+    z=turn((.65+1.1*a)*exp(-3.4*dot(z,z))+.17*sin(7.*z.y+spin))*z;
+    z+=vec2(.045*sin(8.*z.y+spin+2.*a),.036*sin(9.*z.x-spin+1.7*a));
+    cuv=z*vec2(.30,.40)+.5+vec2(.055*a,-.092*a);
+  }
   if(uKind==7) cuv=uv0*vec2(.32,.54)-vec2(0.,.8*t);
   cuv+=vec2(seed,seed*.47);
   // 云场两端不连续，长距离平移的采样坐标在边缘镜像折回。
@@ -339,19 +352,58 @@ void main(){
     hot*=1.32-.82*a;
   }else if(uKind==3){
     // smoke：由实例种子决定每团上升位置，shape/width 改体积与受光边缘。
-    float d=length(p)+noise*.46;
-    float edge=.73-a*.23;
     float light=.52*p.y+.26*p.x+noise*.40;
-    // An internal volume, not a hollow ring: coarse lighting + density-driven fill.
-    // The same cloud field creates torn edges, patches of dark pigment and bright veins.
-    float densityFill=mix(1.,mix(.69,1.09,material),materialStrength);
-    float shade=.52+.32*smoothstep(-.34,.54,light);
-    float cloudRidge=materialVein*materialStrength*smoothstep(-.22,.34,light);
-    body=shade*densityFill+.085*cloudRidge;
-    hot=.11*smoothstep(.10,.65,light)*mix(1.,material,materialStrength);
-    alpha*=smoothstep(.0,.24,a)*(1.-smoothstep(.28,1.,a))*(1.-smoothstep(edge-.14,edge+.17,d));
-    alpha*=mix(1.,.74+.26*material,materialStrength*0.66);
-    alpha*=1.-smoothstep(.85,1.,length(p));
+    // Soft signed density lobes + a second scale of the SAME cloud field.
+    // Unlike a disk, each parcel has a torn contour, cavities, and a dense core.
+    vec2 z=p;
+    float phase=seed*TAU;
+    z.x+=.095*sin(5.*z.y+phase+2.4*a);
+    z.y+=.075*sin(5.5*z.x-phase+1.4*a);
+    vec2 lobe=turn(.45*sin(phase)+.32*a)*z;
+    float m0=falloff(length((lobe-vec2(-.20,-.13))*vec2(1.42,1.35)));
+    float m1=falloff(length((lobe-vec2(.25,.05))*vec2(1.65,1.34)));
+    float m2=falloff(length((lobe-vec2(-.05,.36))*vec2(1.74,1.78)));
+    float mass=1.-(1.-m0)*(1.-.86*m1)*(1.-.77*m2);
+    float fringe=falloff(length(lobe*vec2(1.06,1.12)));
+    mass=mix(fringe,mass,.79);
+    float detail=n;
+    if(!uFtx && materialStrength>0.) {
+      vec2 detailUv=turn(.53)*(cuv-.5)*1.8+vec2(.31,-.17)+vec2(-.045,.04)*a;
+      detailUv=.999-abs(fract(.5*detailUv)*2.-1.)*.998;
+      detail=density(detailUv);
+    }
+    float cloudPattern=mix(.56,n*.86+detail*.14,materialStrength);
+    // The density texture participates in extinction instead of merely coloring a round mask.
+    float erosion=.035+.15*a+.10*(1.-cloudPattern)*(1.-.52*mass);
+    float rho=max(0.,mass*(.61+.50*cloudPattern)-erosion);
+    rho=smoothstep(0.,.86,rho);
+    // Thin optical depth: a translucent supporting effect, rather than solid clouds.
+    float opacity=1.-exp(-(uFtx?3.0:.68)*rho);
+    float life=smoothstep(0.,.105,a)*(1.-smoothstep(.52,1.,a));
+    float outer=1.-smoothstep(.76,1.,max(abs(p.x),abs(p.y)));
+    if(!uFtx){
+      // Approximate self-shadowing and a bright cloud-facing side from the density slope.
+      // Derivatives use the current sample (no extra light-ray texture fetches).
+      float gradX=dFdx(rho)/max(length(dFdx(p)),.0001);
+      float gradY=dFdy(rho)/max(length(dFdy(p)),.0001);
+      float slope=.67*gradY+.38*gradX;
+      float diffuse=sat(.51-.13*slope/(1.+abs(slope))+.16*p.y-.08*p.x);
+      float depth=smoothstep(.10,.79,rho);
+      float lift=smoothstep(.20,.85,diffuse)*(.35+.65*cloudPattern);
+      float luma=dot(ink,vec3(.299,.587,.114));
+      vec3 neutral=mix(ink,vec3(luma),.38);
+      vec3 dark=neutral*vec3(.33,.36,.40);
+      vec3 mid=neutral*.67;
+      vec3 lit=mix(neutral,vec3(.98),.16);
+      vec3 smokeColor=mix(dark,mid,smoothstep(.12,.73,diffuse));
+      smokeColor=mix(smokeColor,lit,lift*(1.-.25*depth));
+      smokeColor*=mix(.98,1.02,detail);
+      gl_FragColor=vec4(smokeColor*vPower,sat(opacity*life*outer*vColor.a));
+      return;
+    }
+    body=.52+.32*smoothstep(-.34,.54,light);
+    hot=.11*smoothstep(.10,.65,light);
+    alpha*=opacity*life*outer;
   }else if(uKind==4){
     // 八重对称星轨，内外环反向转动。
     float r=length(p);

@@ -62,9 +62,7 @@
     "outline",
     "flame",
     "laser",
-    "magicBullet",
-    "c85b888a-0a07-4e10-9ffa-a57ff30416f4",
-    "670a97a8-9a05-49ee-95da-4a2fc6cba497"
+    "magicBullet"
   ],
   "groups": [
     {
@@ -297,7 +295,7 @@
       "tracks": [
         {
           "id": "7d460ae5-79d9-4147-be10-d24134ac9ecb",
-          "unit": "c85b888a-0a07-4e10-9ffa-a57ff30416f4",
+          "unit": "ribbon",
           "start": 0,
           "life": 1,
           "scale": 1,
@@ -305,11 +303,20 @@
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#a6c3d2",
+            "power": 0.82,
+            "opacity": 0.92,
+            "warp": 0.22,
+            "cloud": 0.92,
+            "shape": 0.64,
+            "width": 0.37,
+            "warpMode": "slices"
+          }
         },
         {
           "id": "32316270-85a3-4d96-807f-cb5d749eb48a",
-          "unit": "670a97a8-9a05-49ee-95da-4a2fc6cba497",
+          "unit": "smoke",
           "start": 0,
           "life": 1,
           "scale": 1,
@@ -317,7 +324,16 @@
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#d4ba96",
+            "power": 1.4,
+            "opacity": 0.92,
+            "cloud": 1,
+            "shape": 0.35,
+            "width": 0.72,
+            "count": 6,
+            "warpMode": "heat"
+          }
         }
       ]
     }

@@ -78,6 +78,7 @@ export class PreviewRenderer {
     stencilWrite:true, stencilWriteMask:1, stencilFunc:THREE.AlwaysStencilFunc, stencilZPass:THREE.InvertStencilOp
   })
   private meshes: Batch[]=[]
+  private effectProgramWarmed=false
   private palettes?:THREE.DataTexture
   private stencilPasses: StencilPass[]=[]
   private planes=new Map<number,THREE.PlaneGeometry>()
@@ -211,7 +212,19 @@ export class PreviewRenderer {
       look:{color:'#ffffff',opacity:1,shape:.44,power:1,blend:'normal',width:0,warp:0,cloud:1,tint:0}
     } as Row]]:plan.batches
     const paletteRows=this.configurePalettes(groups)
-    while(this.meshes.length>groups.length) this.release(this.meshes.pop()!)
+    // Keep the first batch's material alive even for an empty group. Three releases
+    // a WebGLProgram when its final material is disposed; changing data must not
+    // evict the common effect program. The idle batch submits no geometry.
+    while(this.meshes.length>Math.max(1,groups.length)) this.release(this.meshes.pop()!)
+    if(!groups.length && this.meshes[0]){
+      const idle=this.meshes[0]
+      idle.rows=[]
+      idle.stencil=undefined
+      idle.mesh.visible=false
+      idle.mesh.geometry.instanceCount=0
+      idle.mesh.material.uniforms.uImage.value=null
+      idle.mesh.material.uniforms.uPalettes.value=null
+    }
     let pass:StencilPass|undefined
     let passCount=0
     groups.forEach((items,i)=>{
@@ -289,6 +302,12 @@ export class PreviewRenderer {
       }
     })
     this.releaseStencilPasses(passCount)
+    // Warm the common program with real instance attributes once per WebGL context.
+    // Subsequent edits update geometry/instance buffers and uniforms, not source.
+    if(groups.length && !this.effectProgramWarmed){
+      this.gl.compile(this.scene,this.camera)
+      this.effectProgramWarmed=true
+    }
   }
   render(time:number,dt:number) {
     this.clock.value=time
