@@ -3,6 +3,7 @@ import type { LowerBodyCommand, LowerBodyContext, LowerBodyOutput } from './lowe
 import { samplePPath, axialBaselines, foot1AxialTarget, footMidX, footMidZ } from './squatCommon';
 import { computeSquatSupport } from './squatSupport';
 import { ankleLocalTarget } from '../servo/ankleLocal';
+import { captureSquatStanceIntent, getSquatStanceIntent, readSquatStanceFrame } from '../squatStance';
 
 
 const smooth = (u: number): number => u * u * (3 - 2 * u);
@@ -72,8 +73,12 @@ export class SquatDownCommand implements LowerBodyCommand {
     const n = body.dofs.length;
     if (!this.q0Valid) {
       for (let i = 0; i < n; i++) this.q0[i] = body.dofs[i]!.angle;
+      captureSquatStanceIntent(ctx.world, this.q0);
       this.q0Valid = true;
     }
+    const stanceIntent = getSquatStanceIntent(ctx.world);
+    const adaptive = !!stanceIntent?.asymmetric;
+    const stance = adaptive ? readSquatStanceFrame(ctx.world) : null;
 
     for (let i = 0; i < n; i++) {
       const d = body.dofs[i]!;
@@ -98,15 +103,25 @@ export class SquatDownCommand implements LowerBodyCommand {
     };
 
     // 路径 comX 是相对当前双足中线的偏移，不能当作世界 x=0。
-    const targetX = footMidX(body) + k.comX;
-    const comErr = targetX - ctx.sensors.com[0]!;
-    const ankleTgt = ankleLocalTarget({
-      p,
-      comX: ctx.sensors.com[0]!,
-      comVX: ctx.sensors.comVel[0]!,
-      comY: ctx.sensors.com[1]!,
-      targetX,
-    });
+    let targetX: number;
+    let targetZ: number;
+    let comErr: number;
+    let ankleTgt: number;
+    if (stance) {
+      const mid = { x: 0.5 * (stance.footL.x + stance.footR.x), z: 0.5 * (stance.footL.z + stance.footR.z) };
+      targetX = mid.x + stance.fwdX * k.comX;
+      targetZ = mid.z + stance.fwdZ * k.comX;
+      const dx = ctx.sensors.com[0]! - mid.x, dz = ctx.sensors.com[2]! - mid.z;
+      const comFwd = dx * stance.fwdX + dz * stance.fwdZ;
+      const velFwd = ctx.sensors.comVel[0]! * stance.fwdX + ctx.sensors.comVel[2]! * stance.fwdZ;
+      comErr = k.comX - comFwd;
+      ankleTgt = ankleLocalTarget({ p, comX: comFwd, comVX: velFwd, comY: ctx.sensors.com[1]!, targetX: k.comX });
+    } else {
+      targetX = footMidX(body) + k.comX;
+      targetZ = footMidZ(body);
+      comErr = targetX - ctx.sensors.com[0]!;
+      ankleTgt = ankleLocalTarget({ p, comX: ctx.sensors.com[0]!, comVX: ctx.sensors.comVel[0]!, comY: ctx.sensors.com[1]!, targetX });
+    }
     const hipCorr = Math.max(-num('HIP_COM_MAX', 0.15), Math.min(num('HIP_COM_MAX', 0.15), -num('HIP_COM_K', 0) * comErr));
     const kneeCorr = Math.max(-num('KNEE_COM_MAX', 0.15), Math.min(num('KNEE_COM_MAX', 0.15), -num('KNEE_COM_K', 0) * comErr));
 
@@ -127,7 +142,7 @@ export class SquatDownCommand implements LowerBodyCommand {
     const a = 1 - Math.exp(-ctx.dt / 0.05);
     this.fzLp += (fzL - this.fzLp) * a;
     this.fzRp += (fzR - this.fzRp) * a;
-    this.footMidZ = footMidZ(body);
+    this.footMidZ = targetZ;
     this.latLocked = p > 0.55;
 
     if (this.latLocked) {

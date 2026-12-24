@@ -3,6 +3,7 @@ import type { Stage0State } from '../servo/pipelineTypes';
 import { baseAng } from '../servo/baseTable';
 import { solveStandStage1 } from './standStage1';
 import { buildStandStage2 } from './standStage2';
+import { getSquatStanceIntent } from '../squatStance';
 
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
@@ -81,10 +82,15 @@ export class RiseCommandV2 implements LowerBodyCommand {
     const bothContact = !!feet && feet[0]?.contact === true && feet[1]?.contact === true && feet[0].state !== 'airborne' && feet[1].state !== 'airborne';
     const supportReady = fzL >= 0.25 * mg && fzR >= 0.25 * mg;
     let poseErr = 0;
+    const stanceIntent = getSquatStanceIntent(ctx.world);
+    const adaptiveStand = !!stanceIntent?.asymmetric && stanceIntent.qStand.length === this.n;
     for (const nm of ['hip_l', 'hip_r', 'knee_l', 'knee_r', 'foot_l', 'foot_r', 'spine1', 'spine2', 'spine3']) {
       const i = body.dofByName(nm, 2);
       if (i < 0) continue;
-      const target = baseAng(nm, 2) ?? 0;
+      const base = baseAng(nm, 2) ?? 0;
+      const target = adaptiveStand && /^(hip|knee|foot|ankle)_/.test(nm) && Number.isFinite(stanceIntent!.qStand[i])
+        ? stanceIntent!.qStand[i]!
+        : base;
       poseErr = Math.max(poseErr, Math.abs(body.dofs[i]!.angle - target));
     }
     const poseOk = poseErr <= Math.max(0.15, Math.abs(num('SQC_RISE_V2_DONE_POSE', 0.25)));

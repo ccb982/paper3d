@@ -44,6 +44,7 @@ import { stage2Gain, stage2HipPolicy, stage2AccDamp } from './stage2Gains';
 import { recordIkRef } from './poseLayer';
 import { lockHipKneeGeometry } from './stage2GeometryLock';
 import { relToWorldXZ, worldToRelXZ } from '../feetFrame';
+import { getSquatStanceIntent, stanceLocalToWorldXZ, worldToStanceLocalXZ } from '../squatStance';
 import { evalFootContactTask } from './footContactTask';
 import { evalContactState, getContactPhaseState, setContactPhaseState, type ContactState } from './contactState';
 import { solveFloatingBaseId } from './floatingBaseId';
@@ -1003,11 +1004,15 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
       ...((globalThis as { __SQC_STAGE2_HIP0_LAT?: Record<string, unknown> }).__SQC_STAGE2_HIP0_LAT ?? {}),
       [s]: { roll: +latErr.toFixed(4), hip0: +hip0Lat.toFixed(4), knee0: +knee0Lat.toFixed(4), load: +loadBias.toFixed(4), t: w.clock },
     };
+    const stanceIntent = getSquatStanceIntent(w);
+    const adaptiveStance = !!stanceIntent?.asymmetric;
     const legS = _legRef.get(st)?.[s] ?? captureShankLeg(w, s);
     let hipXZ = _supportHipXZRef.get(st);
     if (!hipXZ) { hipXZ = { l: { x: Number.NaN, z: Number.NaN }, r: { x: Number.NaN, z: Number.NaN } }; _supportHipXZRef.set(st, hipXZ); }
     if (!Number.isFinite(hipXZ[s].x)) {
-      const rel = worldToRelXZ(w.body, { x: legS.hip.x, z: legS.hip.z });
+      const rel = adaptiveStance
+        ? worldToStanceLocalXZ(w, legS.hip.x, legS.hip.z)
+        : worldToRelXZ(w.body, { x: legS.hip.x, z: legS.hip.z });
       hipXZ[s].x = rel.x;
       hipXZ[s].z = rel.z;
     }
@@ -1018,7 +1023,9 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     if (!ikHipYs.has(s)) ikHipYs.set(s, legS.hip.y);
     const lockIkHipY = num('SQC_IK_LOCK_HIP_Y', 1) !== 0;
     const localHipTarget = num('SQC_STAGE2_LOCAL_HIP_TARGET', 0) !== 0;
-    const hipWorld = relToWorldXZ(w.body, hipXZ[s]!);
+    const hipWorld = adaptiveStance
+      ? stanceLocalToWorldXZ(w, hipXZ[s]!.x, hipXZ[s]!.z)
+      : relToWorldXZ(w.body, hipXZ[s]!);
     let hipTargetIk = { x: hipWorld.x, y: lockIkHipY ? ikHipYs.get(s)! : legS.hip.y, z: hipWorld.z };
     if (hi >= 0) {
       const hp = w.body.dofs[hi]!.anchorWorld;
@@ -1050,7 +1057,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     const footBody = w.body.bodies[w.body.indexByKey.get(`foot_${s}`) ?? -1];
     const actualFoot = footBody ? footBody.translation() : null;
     const ikFootTarget = actualFoot ? { x: actualFoot.x, y: actualFoot.y, z: actualFoot.z } : null;
-    const localFootTarget = num('SQC_STAGE2_LOCAL_FOOT_TARGET', 0) !== 0;
+    const localFootTarget = adaptiveStance || num('SQC_STAGE2_LOCAL_FOOT_TARGET', 0) !== 0;
     const footAnchor = getFootAnchor(w, s);
     const targetFoot = localFootTarget
       ? actualFoot ? { x: actualFoot.x, y: actualFoot.y, z: actualFoot.z } : null
