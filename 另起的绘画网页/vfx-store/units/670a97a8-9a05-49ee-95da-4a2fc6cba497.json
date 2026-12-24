@@ -1,0 +1,23 @@
+{
+  "id": "670a97a8-9a05-49ee-95da-4a2fc6cba497",
+  "name": "蚀刻·源石灰烬",
+  "kind": "smoke",
+  "look": {
+    "color": "#d4ba96",
+    "power": 1.4,
+    "opacity": 0.92,
+    "warp": 0,
+    "cloud": 1,
+    "shape": 0.35,
+    "width": 0.72,
+    "count": 6,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "normal",
+    "liveFtx": true,
+    "warpMode": "heat"
+  },
+  "group": "unitgroup-smoke"
+}

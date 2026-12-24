@@ -1,0 +1,23 @@
+{
+  "id": "c85b888a-0a07-4e10-9ffa-a57ff30416f4",
+  "name": "蚀刻·冷银裂刃",
+  "kind": "ribbon",
+  "look": {
+    "color": "#a6c3d2",
+    "power": 0.82,
+    "opacity": 0.92,
+    "warp": 0.22,
+    "cloud": 0.92,
+    "shape": 0.64,
+    "width": 0.37,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true,
+    "warpMode": "slices"
+  },
+  "group": "unitgroup-ribbon"
+}

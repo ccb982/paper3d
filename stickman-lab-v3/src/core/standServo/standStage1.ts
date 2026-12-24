@@ -296,7 +296,7 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
           const hi = foot.supportMaxZ - margin - foot.copZ;
           if (hi > lo) {
             const dz = clamp(latShift, lo, hi);
-            tau[fj0] = latCoef * fzA * dz;
+            tau[fj0] = -latCoef * fzA * dz;
           }
         } else {
           const az = body.dofs[fj0]!.anchorWorld[2]!;

@@ -62,7 +62,9 @@
     "outline",
     "flame",
     "laser",
-    "magicBullet"
+    "magicBullet",
+    "c85b888a-0a07-4e10-9ffa-a57ff30416f4",
+    "670a97a8-9a05-49ee-95da-4a2fc6cba497"
   ],
   "groups": [
     {
@@ -286,6 +288,36 @@
             "shape": 1,
             "color": "#9abaff"
           }
+        }
+      ]
+    },
+    {
+      "id": "c37946e2-dd3a-4a2d-922e-b146de42fd24",
+      "name": "蚀刻系列 · 单体检视",
+      "tracks": [
+        {
+          "id": "7d460ae5-79d9-4147-be10-d24134ac9ecb",
+          "unit": "c85b888a-0a07-4e10-9ffa-a57ff30416f4",
+          "start": 0,
+          "life": 1,
+          "scale": 1,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "32316270-85a3-4d96-807f-cb5d749eb48a",
+          "unit": "670a97a8-9a05-49ee-95da-4a2fc6cba497",
+          "start": 0,
+          "life": 1,
+          "scale": 1,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
         }
       ]
     }

@@ -108,6 +108,29 @@ export class RiseCommandV2 implements LowerBodyCommand {
       const meanHip0 = meanPair('hip_l', 'hip_r');
       const meanKnee0 = meanPair('knee_l', 'knee_r');
       const meanFoot0 = meanPair('foot_l', 'foot_r');
+      // 骨盆侧向回中：按真实髋外展轴几何把 XCoM 侧偏换成双髋 0 轴目标修正。
+      const latX2 = -stFrame.fwdZ, latZ2 = stFrame.fwdX;
+      const cX0 = 0.5 * (stFrame.footL.x + stFrame.footR.x), cZ0 = 0.5 * (stFrame.footL.z + stFrame.footR.z);
+      const comNow = ctx.sensors?.com ?? new Float64Array(3);
+      const velNow = ctx.sensors?.comVel ?? new Float64Array(3);
+      const omLat = Math.sqrt(9.81 / Math.max(0.3, comNow[1] ?? 0.8));
+      const latOff = (comNow[0]! - cX0) * latX2 + (comNow[2]! - cZ0) * latZ2;
+      const latVel = velNow[0]! * latX2 + velNow[2]! * latZ2;
+      const shiftDesired = clamp(-(latOff + latVel / omLat), -0.10, 0.10);
+      const hipLatDelta: Record<'l' | 'r', number> = { l: 0, r: 0 };
+      for (const sd of ['l', 'r'] as const) {
+        const i0 = body.dofByName(`hip_${sd}`, 0);
+        if (i0 < 0) continue;
+        const hd = body.dofs[i0]!;
+        const fb = body.indexByKey.get(`foot_${sd}`);
+        if (fb === undefined) continue;
+        const fp = body.bodies[fb]!.translation();
+        const rx = fp.x - hd.anchorWorld[0]!, ry = fp.y - hd.anchorWorld[1]!, rz = fp.z - hd.anchorWorld[2]!;
+        const ax = hd.axisWorld[0]!, ay = hd.axisWorld[1]!, az = hd.axisWorld[2]!;
+        const cx = ay * rz - az * ry, cz = ax * ry - ay * rx;
+        const shiftPerQ = -(cx * latX2 + cz * latZ2);
+        if (Math.abs(shiftPerQ) > 0.05) hipLatDelta[sd] = clamp(shiftDesired / shiftPerQ, -0.25, 0.25);
+      }
       for (const sd of ['l', 'r'] as const) {
         const hi = jIdx(`hip_${sd}`), ki = jIdx(`knee_${sd}`), fi = jIdx(`foot_${sd}`);
         const dHip = hi >= 0 ? clamp(q0[hi]! - meanHip0, -0.12, 0.12) : 0;
@@ -119,7 +142,8 @@ export class RiseCommandV2 implements LowerBodyCommand {
         for (const [nm, ax] of [[`hip_${sd}`, 0], [`hip_${sd}`, 1], [`knee_${sd}`, 0], [`knee_${sd}`, 1], [`foot_${sd}`, 0], [`foot_${sd}`, 1]] as const) {
           const i = body.dofByName(nm, ax);
           if (i < 0) continue;
-          setAng(nm, ax, q0[i]!, nm.startsWith('knee') ? 220 : nm.startsWith('hip') ? 300 : 200, 0.02 * Math.max(10, body.dofs[i]!.tauMax));
+          const latAdd = nm === `hip_${sd}` && ax === 0 ? hipLatDelta[sd] : 0;
+          setAng(nm, ax, q0[i]! + latAdd, nm.startsWith('knee') ? 220 : nm.startsWith('hip') ? 300 : 200, 0.02 * Math.max(10, body.dofs[i]!.tauMax));
         }
       }
       // 躯干任务：专用 TorsoCommand 生成脊柱 PD 目标；起立初段允许躯干保持适度前倾，再回竖直。

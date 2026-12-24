@@ -247,13 +247,18 @@ void main(){
   vec2 p=uv0*2.-1.;
   vec2 cuv=uv0*vec2(.56,.37)+vec2(-t*.28,.035*t);
   if(uKind==1 && vStyle.w>0.) cuv=vec2(cos(uv0.x*TAU),sin(uv0.x*TAU))*(.34+.08*uv0.y)+t*.13;
-  if(uKind==3) cuv=uv0*.27+vec2(.11*a,-.13*a);
+  if(uKind==3) cuv=turn(seed*TAU+.19*t)*(uv0-.5)*vec2(.82,.60)+.5+vec2(.14*a,-.18*a);
   if(uKind==7) cuv=uv0*vec2(.32,.54)-vec2(0.,.8*t);
   cuv+=vec2(seed,seed*.47);
   // 云场两端不连续，长距离平移的采样坐标在边缘镜像折回。
-  if(uKind>=7) cuv=.999-abs(fract(.5*cuv)*2.-1.)*.998;
+  if(uKind==3 || uKind>=7) cuv=.999-abs(fract(.5*cuv)*2.-1.)*.998;
   float n=vStyle.w>0. ? density(cuv) : .5;
   float noise=(n-.5)*vStyle.w;
+  // One shared density sample, two tone responses. Do not add a texture read or pass.
+  // Shape keeps the existing silhouette; material grain modulates internal pigment and light.
+  float material=smoothstep(.02,.98,n);
+  float materialVein=1.-smoothstep(.045,.24,abs(n-.53));
+  float materialStrength=sat(vStyle.w)*float(uCloud);
   float alpha=smoothstep(0.,.08,t)*(1.-smoothstep(.49,1.,t));
   vec3 ink=vColor.rgb;
   float mask=1.;
@@ -334,13 +339,18 @@ void main(){
     hot*=1.32-.82*a;
   }else if(uKind==3){
     // smoke：由实例种子决定每团上升位置，shape/width 改体积与受光边缘。
-    float d=length(p)+noise*.58;
+    float d=length(p)+noise*.46;
     float edge=.73-a*.23;
-    float light=.53*p.y+.26*p.x+noise*.33;
-    float shade=.16+step(-.03,light)*.22+step(.24,light)*.27;
-    body=shade+peak(d-edge+.14,240.)*.32;
-    hot=smoothstep(.24,.55,light)*.34;
-    alpha*=smoothstep(.0,.2,a)*(1.-smoothstep(.34,1.,a))*(1.-smoothstep(edge-.06,edge+.09,d));
+    float light=.52*p.y+.26*p.x+noise*.40;
+    // An internal volume, not a hollow ring: coarse lighting + density-driven fill.
+    // The same cloud field creates torn edges, patches of dark pigment and bright veins.
+    float densityFill=mix(1.,mix(.69,1.09,material),materialStrength);
+    float shade=.52+.32*smoothstep(-.34,.54,light);
+    float cloudRidge=materialVein*materialStrength*smoothstep(-.22,.34,light);
+    body=shade*densityFill+.085*cloudRidge;
+    hot=.11*smoothstep(.10,.65,light)*mix(1.,material,materialStrength);
+    alpha*=smoothstep(.0,.24,a)*(1.-smoothstep(.28,1.,a))*(1.-smoothstep(edge-.14,edge+.17,d));
+    alpha*=mix(1.,.74+.26*material,materialStrength*0.66);
     alpha*=1.-smoothstep(.85,1.,length(p));
   }else if(uKind==4){
     // 八重对称星轨，内外环反向转动。
@@ -544,17 +554,31 @@ void main(){
     halo+=.89*plume*peak(center,11.)*falloff(1.45*center)*falloff(f);
     alpha=charge*(1.-smoothstep(.86,1.,t));
   }
+  // A shared, continuous tonal ramp from shaded pigment through a muted midtone
+  // to a pale highlight. Same single cloud sample; baked FTX and outlines are untouched.
+  float paintedWeight=(!uFtx && uKind!=5 && uKind!=6)?materialStrength:0.;
+  vec3 paintedInk=ink;
+  if(paintedWeight>0.){
+    float luma=dot(ink,vec3(.299,.587,.114));
+    vec3 mid=mix(ink,vec3(luma),.34);
+    vec3 shadow=max(vec3(0.),mid*.69+(ink.brg-ink.gbr)*.07);
+    vec3 pale=mix(mid,vec3(1.),.19);
+    vec3 pigment=mix(shadow,mid,smoothstep(.0,.64,material));
+    pigment=mix(pigment,pale,smoothstep(.30,1.,material));
+    pigment=mix(pigment,pale,materialVein*.075);
+    paintedInk=mix(ink,pigment,paintedWeight*(uKind==3?.66:.88));
+  }
   float coverage=sat(alpha*mask*vColor.a);
   if(uKind>=7){
     // 深色外沿、饱和受光面、极窄高光都从当前主色求出。辉光使用解析衰减，无模糊通道。
-    vec3 tint=clamp(ink,0.,1.);
+    vec3 tint=clamp(paintedInk,0.,1.);
     vec3 wheel=tint.brg-tint.gbr;
     vec3 deep=max(vec3(0.),tint+wheel*(uKind==7?-.42:.37));
-    deep*=deep;
+    deep=mix(deep*deep,deep*.77,paintedWeight*.56);
     vec3 lit=clamp(tint+wheel*(uKind==7?.47:-.18),0.,1.);
     vec3 color=mix(deep,tint,smoothstep(.22,.86,body))*sat(1.14*body);
-    color=mix(color,lit,smoothstep(.0,.45,hot));
-    color=mix(color,vec3(1.),smoothstep(.39,.98,hot));
+    color=mix(color,lit,smoothstep(0.,mix(.45,.72,paintedWeight),hot));
+    color=mix(color,vec3(1.),smoothstep(mix(.39,.54,paintedWeight),mix(.98,1.15,paintedWeight),hot));
     color+=accent*clamp(tint-.82*wheel,0.,1.);
     color+=max(0.,halo)*vEnergy.x*mix(deep,tint,.37)*(1.-.64*sat(body));
     vec2 margin=min(vUv,1.-vUv);
@@ -569,7 +593,8 @@ void main(){
     gl_FragColor=vec4(color/max(.001,value)*gain,mix(opacity,gain,vEnergy.z));
     return;
   }
-  vec3 col=ink*body+mix(ink,vec3(1.),.94)*hot;
+  vec3 hotInk=mix(mix(ink,vec3(1.),.94),mix(paintedInk,vec3(1.),.44+.50*smoothstep(.36,.95,hot)),paintedWeight);
+  vec3 col=paintedInk*body+hotInk*hot;
   if(uKind==5) col=ink;
   gl_FragColor=vec4(col*vPower,coverage*sat(max(body,hot)*3.));
 }

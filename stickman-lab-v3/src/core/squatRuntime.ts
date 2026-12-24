@@ -438,8 +438,8 @@ export class SquatRuntime {
     this.court = captureSquatCourt(w, ctl);
     this.handoffT = w.clock;
     const envA = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
-    if (this.staggered && envA.SQC_AUTO_RISE_ENABLE !== '0') {
-      // 不对称站姿不等待 court 保持；下降完成直接交给同一站姿路径的 RiseCommand。
+    if (envA.SQC_AUTO_RISE_ENABLE !== '0') {
+      // 下降完成直接交给同一站姿路径的 RiseCommand，避免 court 保持/就绪门控之间出现无支撑死区。
       this.autoRise = true;
       (globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE = {
         t: +w.clock.toFixed(3), handoffT: +this.handoffT.toFixed(3), holdT: 0, autoT: 0,

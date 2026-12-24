@@ -141,7 +141,21 @@ export class SquatDownCommand implements LowerBodyCommand {
     const sagLean = Math.max(-0.25, Math.min(0.25, -sagErrUse / 0.55));
     const latLean = Math.max(-0.25, Math.min(0.25, latErrUse / 0.50));
     const spW = [0.45, 0.25, 0.30] as const;
-
+    // 下降段骨盆侧向回中：按真实髋外展轴几何把 XCoM 侧偏换成双髋 0 轴目标修正。
+    const latShiftGoal = Math.max(-0.10, Math.min(0.10, -(comLatUse + velLatUse / omegaC)));
+    const hipLatDelta: Record<'l' | 'r', number> = { l: 0, r: 0 };
+    for (const sd of ['l', 'r'] as const) {
+      const i0 = body.dofByName(`hip_${sd}`, 0);
+      const fb = body.indexByKey.get(`foot_${sd}`);
+      if (i0 < 0 || fb === undefined) continue;
+      const hd = body.dofs[i0]!;
+      const fp = body.bodies[fb]!.translation();
+      const rx = fp.x - hd.anchorWorld[0]!, ry = fp.y - hd.anchorWorld[1]!, rz = fp.z - hd.anchorWorld[2]!;
+      const ax = hd.axisWorld[0]!, ay = hd.axisWorld[1]!, az = hd.axisWorld[2]!;
+      const cx = ay * rz - az * ry, cz = ax * ry - ay * rx;
+      const shiftPerQ = -(cx * latX + cz * latZ);
+      if (Math.abs(shiftPerQ) > 0.05) hipLatDelta[sd] = Math.max(-0.20, Math.min(0.20, latShiftGoal / shiftPerQ));
+    }
     const jIdx = (nm: string): number => body.dofByName(nm, 2);
     const meanPair = (a: string, b: string): number => {
       const ia = jIdx(a), ib = jIdx(b);
@@ -161,6 +175,8 @@ export class SquatDownCommand implements LowerBodyCommand {
       const dKnee = stance && ki >= 0 ? clampD(this.q0[ki]! - meanKnee0, 0.12) : 0;
       const dFoot = stance && fi >= 0 ? clampD(this.q0[fi]! - meanFoot0, 0.08) : 0;
       setAng(`hip_${sd}`, 2, k.hip + hipCorr + dHip, 300, 0.02 * Math.max(10, hi >= 0 ? body.dofs[hi]!.tauMax : 220));
+      const hi0 = body.dofByName(`hip_${sd}`, 0);
+      if (hi0 >= 0) setAng(`hip_${sd}`, 0, this.q0[hi0]! + hipLatDelta[sd], 800, 0.02 * Math.max(10, body.dofs[hi0]!.tauMax));
       setAng(`knee_${sd}`, 2, k.knee + kneeCorr + dKnee, 550, 0.02 * Math.max(10, ki >= 0 ? body.dofs[ki]!.tauMax : 220));
       setAng(`shoulder_${sd}`, 2, k.shoulder, 80, 10);
       setAng(`foot_${sd}`, 2, ankleTgt + dFoot, 300, 0.02 * Math.max(10, fi >= 0 ? body.dofs[fi]!.tauMax : 220));
