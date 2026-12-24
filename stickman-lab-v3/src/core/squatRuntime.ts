@@ -161,6 +161,16 @@ export class SquatRuntime {
       && Math.abs(w.body.bodies[fiL]!.translation().x - w.body.bodies[fiR]!.translation().x) > 0.02;
     if (staggered) {
       this.awaitRighting = false;
+      for (const rb of w.body.allBodies) {
+        rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      }
+      w.body.setFootMassScale(1);
+      w.executor.pairBank.clear();
+      w.perception.reset();
+      w.lateral.reset();
+      w.body.updateDofState();
+      ctl.resetCourt();
       ctl.actions.play('squatDown');
     } else {
       requestStandRighting(w, false, true);

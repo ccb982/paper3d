@@ -278,6 +278,23 @@ export class ControlModule {
     this.standCommand.reset();
   }
 
+  private clearWalkResidual(): void {
+    this.walkOn = false;
+    this.singleLegOn = false;
+    this.walkHandoffStand = false;
+    this.walkCommand.reset();
+    this.singleLegCommand.stop();
+    this.singleLegCommand.reset();
+    this.warner.drive.legReflex.side = null;
+    this.warner.drive.legReflex.pelvisDamp = 0;
+    const g = globalThis as Record<string, unknown>;
+    for (const k of [
+      '__SQC_FAST_WALK', '__SQC_WALK_HANDOFF', '__SQC_WALK_STATE', '__SQC_WALK_RESULT',
+      '__SQC_WALK_FEET', '__SQC_SLS_STATE', '__SQC_STAND_HANDOFF_SNAPSHOT',
+      '__SQC_WALK_FINAL_HANDOFF', '__SQC_WALK_OPTIONS',
+    ]) delete g[k];
+  }
+
   /** 法庭重开：清控制器/执行器跨局残留。 */
   resetCourt(): void {
     // Failure/reset/abort must release the rise owner; otherwise the next run in
@@ -291,6 +308,7 @@ export class ControlModule {
     delete (globalThis as { __SQC_STAND_V2?: unknown }).__SQC_STAND_V2;
     delete (globalThis as { __SQC_STAND_STAGE1?: unknown }).__SQC_STAND_STAGE1;
     delete (globalThis as { __SQC_STAND_STAGE2?: unknown }).__SQC_STAND_STAGE2;
+    this.clearWalkResidual();
     resetStandRighting(this.world);
     this.actions.abort();
     this.actions.idleEnabled = false;
@@ -540,6 +558,7 @@ export class ControlModule {
           this.standCommand.beginHandoff(snap && Number.isFinite(snap.copX!) && Number.isFinite(snap.copZ!)
             ? { copX: snap.copX!, copZ: snap.copZ!, shareL: snap.shareL, shareR: snap.shareR } : null);
           this.walkHandoffStand = true;
+          this.clearWalkResidual();
         }
         if (walkOwned) {
           const finalHandoff = (globalThis as { __SQC_WALK_FINAL_HANDOFF?: unknown }).__SQC_WALK_FINAL_HANDOFF === 1;
@@ -560,6 +579,7 @@ export class ControlModule {
             this.walkHandoffStand = true;
             delete (globalThis as { __SQC_WALK_FINAL_HANDOFF?: unknown }).__SQC_WALK_FINAL_HANDOFF;
           }
+          this.clearWalkResidual();
         }
       }
       else if (riseV2Active) {
