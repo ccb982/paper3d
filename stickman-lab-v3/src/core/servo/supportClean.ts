@@ -23,6 +23,7 @@ import { Loop2, CopLoop, pdDev, baseTorque, baseRef, clamp } from './kernel';   
 import type { ServoRefs } from './supportReg';
 import { rescueOffsets } from './rescue';
 import { readContact } from './contactRead';
+import { squatCommandOwner, isSquatOwnedDofName } from '../squatOwnership';
 
 const envOf = (): Record<string, string | undefined> =>
   ((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {});
@@ -86,6 +87,7 @@ const AXES: Array<[string, number]> = [
 
 export function supportClean(ctx: ServoRefs, side: 'l' | 'r'): void {
   syncRefState();   // ★ 状态变化→清目标缓存
+  const squatOwner = squatCommandOwner();
   if (side === 'r') _tcFrame++;   // v2 Loop2 帧计数（每帧一次）
   rescueOffsets(ctx, 1 / 240);   // standardPose 捕获（保留旧链）
   // ★ 2026-10-17 合并：trunkClean 已并入本写手（ARM_AXES 含脊柱/颈）——不再调用独立写手
@@ -147,6 +149,7 @@ export function supportClean(ctx: ServoRefs, side: 'l' | 'r'): void {
   // 站立腿 PD；蹲姿腿由 squat.pairBase 唯一写手，本函数在蹲姿不 propose 腿。
   for (const [jn, ax] of AXES) {
     if (isSquat) continue;
+    if (squatOwner && isSquatOwnedDofName(`${jn}_${side}`)) continue;  // 蹲起命令层独占下肢
     const di = body.dofByName(`${jn}_${side}`, ax);
     if (di < 0) continue;
     const d = body.dofs[di]!;
@@ -257,6 +260,7 @@ export function supportClean(ctx: ServoRefs, side: 'l' | 'r'): void {
   for (const [jn, ax] of ARM_AXES) {
     const di = body.dofByName(jn, ax);
     if (di < 0) continue;
+    if (squatOwner && isSquatOwnedDofName(jn)) continue;  // 躯干由蹲起命令层写；手臂/头颈不动
     const d = body.dofs[di]!;
     if (d.engineMotor) continue;
     if (d.preRing) continue;

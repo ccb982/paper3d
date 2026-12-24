@@ -43,6 +43,7 @@ import { RiseCommandV2 } from './standServo/riseCommandV2';
 import { SquatCommand } from './command/squatCommand';
 import { proposeFootPosture } from './command/footPosture';
 import { applyLowerBodyPDDirect } from './command/lowerBodyPD';
+import { squatCommandOwner, isSquatOwnedDofName } from './squatOwnership';
 import { advanceStage, createFrameCommand, patchJoint } from './command/frameCommand';
 import { auditStage3Commands } from './servo/stage3Gate';
 import { auditJointCommands, snapshotJointAudit } from './servo/jointAudit';
@@ -157,6 +158,17 @@ export class ControlModule {
     this.squatDownCommand = new SquatDownCommand(world.body.dofs.length);
     this.riseV2Command = new RiseCommandV2(world.body.dofs.length);
     this.squatCommand = new SquatCommand(world.body.dofs.length);
+  }
+
+  /** 清掉不属于蹲起专属命令层的历史 PD 目标（仅下肢+脊柱；手臂/头颈不碰）。 */
+  private clearSquatOwnedPD(): void {
+    const b = this.world.body;
+    for (const d of b.dofs) {
+      if (!isSquatOwnedDofName(d.name)) continue;
+      if (this.manual.hasAngle(d.dofIndex)) this.manual.clearAngle(d.name, d.axis);
+      this.world.drive.clearAngle(d.dofIndex);
+      this.world.drive.setTorque(d.dofIndex, 0);
+    }
   }
 
 
@@ -493,6 +505,7 @@ export class ControlModule {
       this.world.drive.resetRestToStand();
       (globalThis as { __SQC_RISE_V2_ACTIVE?: unknown }).__SQC_RISE_V2_ACTIVE = 1;
       this.riseV2Command.reset();
+      this.clearSquatOwnedPD();
       riseV2Active = true;
     }
     (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE = riseV2Active ? 1 : 0;
@@ -505,13 +518,18 @@ export class ControlModule {
     if (squatDownMode && !this.prevSquatDownMode) {
       resetStandRighting(this.world);
       this.squatDownCommand.reset();
+      this.clearSquatOwnedPD();
       this.kneeGuard.reset();
       this.setAnkleWide(true);
     } else if (!squatDownMode && this.prevSquatDownMode) {
       this.setAnkleWide(false);
     }
-    if (squatMode && !this.prevSquatMode) this.lowerCommand = this.squatCommand;
-    else if (!squatMode && this.prevSquatMode) this.lowerCommand = this.standCommand;
+    if (squatMode && !this.prevSquatMode) {
+      this.clearSquatOwnedPD();
+      this.lowerCommand = this.squatCommand;
+    } else if (!squatMode && this.prevSquatMode) {
+      this.lowerCommand = this.standCommand;
+    }
     this.prevSquatDownMode = squatDownMode;
     this.prevSquatRiseMode = riseV2Active;
     this.prevSquatMode = squatMode;
@@ -664,6 +682,7 @@ export class ControlModule {
     this.lastProposal = prop;
 
     // ⑥ 反射执行：按预警提案里的 directives（被动工具箱）
+    const squatOwnerReflex = squatCommandOwner();
     let sawLean = false, sawPosture = false, sawTrunk = false, sawSupport = false;
     for (const d of prop.reflexDirectives) {
       if (d.id === 'pad') {
@@ -673,18 +692,18 @@ export class ControlModule {
         // ★ 差动加载力偶（Winter 律=双支撑机制）在单腿动作期间让位（用户定调 2026-10）：
         //   u* 上限 ±0.85×半跨距——单支撑时支撑脚 CoP 必超限 → u* 顶格、载差 u→1.0 天然，
         //   该律满舵 −45 恒定压住支撑外展、还主动把转移往 0.85 封顶拉回（实测拦截转移）。
-        if (!lowerExternal) { this.lean.applyLateral(p.copZ ?? this.sensors.com[2]!, dt); sawLean = true; }
+        if (!lowerExternal && !squatOwnerReflex) { this.lean.applyLateral(p.copZ ?? this.sensors.com[2]!, dt); sawLean = true; }
       } else if (d.id === 'load') {
         const p = d.params ?? {};
-        if (!lowerExternal) this.lean.applySupportBrace((p.side ?? 0) === 0 ? 'l' : 'r', p.tau ?? 0);
+        if (!lowerExternal && !squatOwnerReflex) this.lean.applySupportBrace((p.side ?? 0) === 0 ? 'l' : 'r', p.tau ?? 0);
       } else if (d.id === 'posture') {
         // ★ 腰椎 · 轴L（侧向/滚转）执行
         const p = d.params ?? {};
-        if (!lowerExternal) { this.lean.applyPosture(p.hip ?? 0, p.spine ?? 0, dt); sawPosture = true; }
+        if (!lowerExternal && !squatOwnerReflex) { this.lean.applyPosture(p.hip ?? 0, p.spine ?? 0, dt); sawPosture = true; }
       } else if (d.id === 'trunk') {
         // ★ 腰椎 · 轴S（矢状/俯仰）执行
         const p = d.params ?? {};
-        if (!lowerExternal) { this.lean.applyTrunk(p.tau ?? 0, p.fold ?? 0, (p.side ?? 0) as 0 | 1 | 2, dt); sawTrunk = true; }
+        if (!lowerExternal && !squatOwnerReflex) { this.lean.applyTrunk(p.tau ?? 0, p.fold ?? 0, (p.side ?? 0) as 0 | 1 | 2, dt); sawTrunk = true; }
       } else if (d.id === 'support') {
         const p = d.params ?? {};
         sawSupport = true;
@@ -741,10 +760,16 @@ export class ControlModule {
       const standV2ActiveFlag = (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE === 1;
       const activeWriters = standV2ActiveFlag ? null : squatMode ? SQUAT_WRITERS : null;
       (globalThis as { __SQC_CONTROL_BUS?: unknown }).__SQC_CONTROL_BUS = { id: PROPOSAL_BUS_ID, len: PROPOSALS.length, stage1: PROPOSALS.filter((p) => (p.src ?? '').startsWith('stage1.')).length };
+      const squatOwnerBus = squatCommandOwner();
       const proposalsRaw = bounceActive ? [] : (activeWriters
         ? PROPOSALS.filter((p) => activeWriters.has(p.src))
         : PROPOSALS).filter((p) => !(standV2ActiveFlag && p.src === 'lowerCommand.ankleComp')).filter((p) => {
           const nm = this.world.body.dofs[p.dof]?.name ?? '';
+          if (squatOwnerBus && isSquatOwnedDofName(nm)) {
+            const src = p.src ?? '';
+            return src.startsWith('squat.') || src.startsWith('stage1.') || src.startsWith('stage2.')
+              || src.startsWith('muscle.foot') || src === 'lowerCommand.ankleComp';
+          }
           if (standV2ActiveFlag && /^(spine\d*|neck)$/.test(nm) && p.src !== 'actions' && !(p.src ?? '').startsWith('manual')) return false;
           return !lowerExternalNow || !/^(hip|knee|foot|ankle|spine|neck|shoulder)_/.test(nm) || !!p.src?.startsWith('lowerCommand') || !!p.src?.startsWith('stage1.') || !!p.src?.startsWith('stage2.');
         });
@@ -764,7 +789,10 @@ export class ControlModule {
       // ★ 2026-10-16 antiG（抗重力）：**叠加通道，不参与仲裁**——力矩物理叠加
       const antiG = new Map<number, number>();
       for (const p of proposals) {
-        if (p.kind === 'antiG') antiG.set(p.dof, (antiG.get(p.dof) ?? 0) + (p.tau ?? 0));
+        if (p.kind !== 'antiG') continue;
+        const d = this.world.body.dofs[p.dof];
+        if (squatOwnerBus && d && isSquatOwnedDofName(d.name)) continue;
+        antiG.set(p.dof, (antiG.get(p.dof) ?? 0) + (p.tau ?? 0));
       }
       const best = new Map<string, (typeof PROPOSALS)[number]>();
       for (const p of proposals) {

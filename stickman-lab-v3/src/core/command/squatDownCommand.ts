@@ -131,9 +131,11 @@ export class SquatDownCommand implements LowerBodyCommand {
       setAng(`shoulder_${sd}`, 2, k.shoulder, 80, 10);
       setAng(`foot_${sd}`, 2, ankleTgt, 300, 0.02 * Math.max(10, body.dofByName(`foot_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`foot_${sd}`, 2)]!.tauMax : 220));
     }
-    setAng('spine1', 2, k.sp1, 300, 40);
-    setAng('spine2', 2, k.sp2, 300, 40);
-    setAng('spine3', 2, k.sp3, 300, 40);
+    // 与 Stand Stage2 同一稳定 PD 增益域：脊柱为低惯量球铰，显式力矩下 kd=40 会自激振荡，
+    // 命令层统一用 140/10（不是调参，是复用已有稳定 PD 执行器的增益界）。
+    setAng('spine1', 2, k.sp1, 140, 10);
+    setAng('spine2', 2, k.sp2, 140, 10);
+    setAng('spine3', 2, k.sp3, 140, 10);
     setAng('neck', 2, k.neck, 60, 8);
 
     if (!this.gBuf || this.gBuf.length !== n) { this.gBuf = new Float64Array(n); this.sBuf = new Float64Array(n); }
@@ -171,7 +173,7 @@ export class SquatDownCommand implements LowerBodyCommand {
     const blend = smooth(Math.min(1, this.t / entryT));
     for (let i = 0; i < n; i++) {
       const d = body.dofs[i]!;
-      if (!/^(hip|knee|foot|ankle|spine|neck|shoulder)_/.test(d.name)) continue;
+      if (!/^(hip|knee|foot|ankle|shoulder)_|^spine[123]$/.test(d.name)) continue;
       this.qRef[i] = this.q0[i]! + (this.qRef[i]! - this.q0[i]!) * blend;
       this.kp[i] = this.kp[i]! * blend;
       this.kd[i] = this.kd[i]! * blend;
@@ -218,50 +220,66 @@ export class SquatDownCommand implements LowerBodyCommand {
       if (i < 0) continue;
       const sign = side === 'l' ? 1 : -1;
       // 交接前保持与旧基线相同的 hip0 目标结构，避免锁定后目标突变。
-      this.qRef[i] = this.q0[i]! + sign * hipIn;
+      // 不对称站姿（行走后）保持该腿实际髋外展角，不再强加对称内收偏置。
+      this.qRef[i] = stance ? this.q0[i]! : this.q0[i]! + sign * hipIn;
       this.kp[i] = hipLockKp;
       this.kd[i] = hipLockKd;
       this.ff[i] = 0;
     }
 
-    // 轴向基线取左右 q0 的公共值：保留支撑，不再把左右各自的 q0 差异带进去。
-    const h1l = body.dofByName('hip_l',1), h1r = body.dofByName('hip_r',1);
-    const k1l = body.dofByName('knee_l',1), k1r = body.dofByName('knee_r',1);
-    const f1l = body.dofByName('foot_l',1), f1r = body.dofByName('foot_r',1);
-    const axial = axialBaselines(this.q0, body);
-    const commonHip1 = axial.hip1;
-    const commonKnee1 = axial.knee1;
-    const commonFoot1 = axial.foot1;
-    for (const side of ['l', 'r'] as const) {
-      for (const [jn, kpV, kdV, capV] of [
-        ['hip', 300, 10, 120],
-        ['knee', 300, 10, 90],
-        ['foot', 300, 10, 50],
-      ] as const) {
-        const i = body.dofByName(`${jn}_${side}`, 1);
-        if (i < 0) continue;
-        const axialEnv = 0.35 + 0.65 * smooth(Math.max(0, Math.min(1, p / 0.25)));
-        const active = jn === 'hip' ? Math.abs(num('SQC_HIP1_ACTIVE_ROT', 0)) * axialEnv * (side === 'l' ? 1 : -1) : 0;
-        const base = jn === 'hip' ? commonHip1 : jn === 'knee' ? commonKnee1 : commonFoot1;
-        this.qRef[i] = base + active;
-        this.kp[i] = Math.abs(num(`SQC_${jn.toUpperCase()}1_LOCK_KP`, kpV));
-        this.kd[i] = Math.abs(num(`SQC_${jn.toUpperCase()}1_LOCK_KD`, kdV));
-        this.ff[i] = 0;
-        void capV;
+    if (stance) {
+      // 不对称站姿：每腿保持自己的髋/膝/足轴向（yaw/twist），不强行共线化。
+      for (const side of ['l', 'r'] as const) {
+        for (const [jn, kpV, kdV] of [
+          ['hip', 300, 10],
+          ['knee', 300, 10],
+          ['foot', 300, 20],
+        ] as const) {
+          const i = body.dofByName(`${jn}_${side}`, 1);
+          if (i < 0) continue;
+          this.qRef[i] = this.q0[i]!;
+          this.kp[i] = Math.abs(num(`SQC_${jn.toUpperCase()}1_LOCK_KP`, kpV));
+          this.kd[i] = Math.abs(num(`SQC_${jn.toUpperCase()}1_LOCK_KD`, kdV));
+          this.ff[i] = 0;
+        }
       }
-    }
+    } else {
+      // 轴向基线取左右 q0 的公共值：保留支撑，不再把左右各自的 q0 差异带进去。
+      const axial = axialBaselines(this.q0, body);
+      const commonHip1 = axial.hip1;
+      const commonKnee1 = axial.knee1;
+      const commonFoot1 = axial.foot1;
+      for (const side of ['l', 'r'] as const) {
+        for (const [jn, kpV, kdV, capV] of [
+          ['hip', 300, 10, 120],
+          ['knee', 300, 10, 90],
+          ['foot', 300, 10, 50],
+        ] as const) {
+          const i = body.dofByName(`${jn}_${side}`, 1);
+          if (i < 0) continue;
+          const axialEnv = 0.35 + 0.65 * smooth(Math.max(0, Math.min(1, p / 0.25)));
+          const active = jn === 'hip' ? Math.abs(num('SQC_HIP1_ACTIVE_ROT', 0)) * axialEnv * (side === 'l' ? 1 : -1) : 0;
+          const base = jn === 'hip' ? commonHip1 : jn === 'knee' ? commonKnee1 : commonFoot1;
+          this.qRef[i] = base + active;
+          this.kp[i] = Math.abs(num(`SQC_${jn.toUpperCase()}1_LOCK_KP`, kpV));
+          this.kd[i] = Math.abs(num(`SQC_${jn.toUpperCase()}1_LOCK_KD`, kdV));
+          this.ff[i] = 0;
+          void capV;
+        }
+      }
 
-    // 轴向配平：用命令目标相对公共基线，并 clamp。
-    for (const side of ['l', 'r'] as const) {
-      const h1 = body.dofByName(`hip_${side}`,1);
-      const k1 = body.dofByName(`knee_${side}`,1);
-      const f1 = body.dofByName(`foot_${side}`,1);
-      if (h1 < 0 || f1 < 0) continue;
-      const hRel = this.qRef[h1]! - commonHip1;
-      const kRel = k1 >= 0 ? this.qRef[k1]! - commonKnee1 : 0;
-      this.qRef[f1] = foot1AxialTarget(commonFoot1, hRel, kRel);
-      this.kp[f1] = Math.abs(num('SQC_FOOT1_LOCK_KP', 300));
-      this.kd[f1] = Math.abs(num('SQC_FOOT1_LOCK_KD', 20));
+      // 轴向配平：用命令目标相对公共基线，并 clamp。
+      for (const side of ['l', 'r'] as const) {
+        const h1 = body.dofByName(`hip_${side}`,1);
+        const k1 = body.dofByName(`knee_${side}`,1);
+        const f1 = body.dofByName(`foot_${side}`,1);
+        if (h1 < 0 || f1 < 0) continue;
+        const hRel = this.qRef[h1]! - commonHip1;
+        const kRel = k1 >= 0 ? this.qRef[k1]! - commonKnee1 : 0;
+        this.qRef[f1] = foot1AxialTarget(commonFoot1, hRel, kRel);
+        this.kp[f1] = Math.abs(num('SQC_FOOT1_LOCK_KP', 300));
+        this.kd[f1] = Math.abs(num('SQC_FOOT1_LOCK_KD', 20));
+      }
     }
 
     ctx.setComTarget?.(targetX, this.footMidZ);

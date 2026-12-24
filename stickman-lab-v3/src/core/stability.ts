@@ -17,6 +17,7 @@
  */
 
 import type { World } from './world';
+import { squatCommandOwner, isSquatOwnedDofName } from './squatOwnership';
 import type { Drive } from './drive';
 import { ManualControl } from './manual';
 import { propose, PRI } from './proposalBus';
@@ -839,6 +840,7 @@ export class StabilityWarner {
     const body = this.world.body;
     const ex = this.world.executor;
     const gY = this.world.world.gravity.y;
+    const squatOwner = squatCommandOwner();
 
     // ⓪ 姿势张力：手动没管的关节，默认回零位（τmax/量程 量级的小刚度）
     // ★ 自然站姿：肩轴0（外展轴）的姿势目标 = −armInward（下垂+内收），而非 0
@@ -863,6 +865,7 @@ export class StabilityWarner {
       // ★★★ 2026-10-18 用户（'还要有单向阻尼啥啥的——看站立咋做的'）：蹲姿张力层**全轴**（站立同款）
 
       if (d.engineMotor) continue;
+      if (squatOwner && isSquatOwnedDofName(d.name)) continue;  // 蹲起专属命令层独占 PD
       if (this.manual.hasAngle(d.dofIndex)) continue;          // 直控接管
       if (String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).ARM_OFF ?? '0') === '1' && /^(shoulder|elbow)/.test(d.name)) continue;   // ★ 手臂控制全关（被动测试）
       if (skip?.has(d.dofIndex)) continue;                     // 动作层/保护程序接管
@@ -933,6 +936,7 @@ export class StabilityWarner {
       body.gravityComp(this.gBuf, gY);
       for (const d of body.dofs) {
         if (d.engineMotor) continue;
+        if (squatOwner && isSquatOwnedDofName(d.name)) continue;  // 命令层自带重力/支撑前馈
         const t = this.gBuf[d.dofIndex]!;
         if (Math.abs(t) < 1e-9) continue;
         propose({ dof: d.dofIndex, kind: 'antiG', pri: PRI.servo, tau: t, src: 'gravityComp' });
