@@ -8,6 +8,7 @@ import { samplePPath } from '../command/squatCommon';
 import { computeSquatSupport } from '../command/squatSupport';
 import { ankleLocalTarget } from '../servo/ankleLocal';
 import { solveStaticLegTorques } from '../servo/legInverseDynamics';
+import { TorsoCommand } from '../command/torsoCommand';
 
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
@@ -26,6 +27,8 @@ export class RiseCommandV2 implements LowerBodyCommand {
   private readonly qRef: Float64Array;
   private readonly kp: Float64Array;
   private readonly kd: Float64Array;
+  private readonly torso = new TorsoCommand();
+  private riseDeltaY = 0;
 
   constructor(private readonly n: number) {
     this.tauGravity = new Float64Array(n);
@@ -43,6 +46,7 @@ export class RiseCommandV2 implements LowerBodyCommand {
     this.qRef.fill(0);
     this.kp.fill(Number.NaN);
     this.kd.fill(Number.NaN);
+    this.riseDeltaY = 0;
   }
 
   step(ctx: LowerBodyContext): LowerBodyOutput {
@@ -62,6 +66,12 @@ export class RiseCommandV2 implements LowerBodyCommand {
     if (stanceIntent && stanceIntent.qStand.length === this.n) {
       const q0 = stanceIntent.qStand;
       const bodyN = this.n;
+      if (this.riseDeltaY === 0) {
+        const hiL = body.dofByName('hip_l', 2), hiR = body.dofByName('hip_r', 2);
+        const curY = hiL >= 0 && hiR >= 0 ? 0.5 * (body.dofs[hiL]!.anchorWorld[1]! + body.dofs[hiR]!.anchorWorld[1]!) : 0.8;
+        const standY = 0.5 * (stanceIntent.hipL.y + stanceIntent.hipR.y);
+        this.riseDeltaY = standY - curY;
+      }
       const k = samplePPath(p);
       const stFrame = readSquatStanceFrame(ctx.world);
       const fwdX = stFrame.fwdX, fwdZ = stFrame.fwdZ;
@@ -112,15 +122,14 @@ export class RiseCommandV2 implements LowerBodyCommand {
           setAng(nm, ax, q0[i]!, nm.startsWith('knee') ? 220 : nm.startsWith('hip') ? 300 : 200, 0.02 * Math.max(10, body.dofs[i]!.tauMax));
         }
       }
-      const spNames = ['spine1', 'spine2', 'spine3'] as const;
-      const spSag = [k.sp1, k.sp2, k.sp3] as const;
-      for (let j = 0; j < 3; j++) {
-        const nm = spNames[j]!;
-        setAng(nm, 2, spSag[j]! + sagLean * spW[j]!, 140, 10);
-        const i0 = body.dofByName(nm, 0), i1 = body.dofByName(nm, 1);
-        if (i0 >= 0) setAng(nm, 0, q0[i0]! + latLean * spW[j]!, 140, 10);
-        if (i1 >= 0) setAng(nm, 1, q0[i1]!, 140, 10);
+      // 躯干任务：专用 TorsoCommand 生成脊柱 PD 目标；起立初段允许躯干保持适度前倾，再回竖直。
+      const uPitch = clamp(this.elapsed / Math.max(0.05, riseT), 0, 1);
+      const wantPitch = 0.20 * Math.max(0, 1 - uPitch / 0.65) * Math.max(0, Math.min(1, uPitch / 0.12));
+      const torso = this.torso.step(ctx.world, { pitch: wantPitch, fwdX: stFrame.fwdX, fwdZ: stFrame.fwdZ });
+      for (const [i, target] of torso.targets) {
+        this.qRef[i] = target; this.kp[i] = torso.kp; this.kd[i] = torso.kd;
       }
+      void spW; void sagLean; void latLean;
       const ni = body.dofByName('neck', 2);
       if (ni >= 0) setAng('neck', 2, q0[ni]!, 60, 8);
       const g = new Float64Array(bodyN), sb = new Float64Array(bodyN);
@@ -135,7 +144,10 @@ export class RiseCommandV2 implements LowerBodyCommand {
         const shareR = clamp(tShare, 0.22, 0.78), shareL = 1 - shareR;
         for (const sd of ['l', 'r'] as const) {
           const f = st0.feet[sd === 'l' ? 0 : 1]!;
-          const fzT = mg * (sd === 'l' ? shareL : shareR);
+          const uProg = Math.max(0, Math.min(1, this.elapsed / riseT));
+          const aUp = this.riseDeltaY * 6 * (1 - 2 * uProg) / Math.max(0.04, riseT * riseT);
+          const fzScale = Math.max(0.7, Math.min(1.6, 1 + aUp / 9.81));
+          const fzT = mg * (sd === 'l' ? shareL : shareR) * fzScale;
           const copX = clamp(com[0]!, f.supportMinX + 0.008, f.supportMaxX - 0.008);
           const copZ = clamp(com[2]!, f.supportMinZ + 0.008, f.supportMaxZ - 0.008);
           const id = solveStaticLegTorques(ctx.world, sd, { ...f.sensor, copX, copZ }, fzT, {}, {}, [], 0);
