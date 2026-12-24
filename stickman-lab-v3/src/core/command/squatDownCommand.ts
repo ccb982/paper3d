@@ -125,6 +125,23 @@ export class SquatDownCommand implements LowerBodyCommand {
     const hipCorr = Math.max(-num('HIP_COM_MAX', 0.15), Math.min(num('HIP_COM_MAX', 0.15), -num('HIP_COM_K', 0) * comErr));
     const kneeCorr = Math.max(-num('KNEE_COM_MAX', 0.15), Math.min(num('KNEE_COM_MAX', 0.15), -num('KNEE_COM_K', 0) * comErr));
 
+    // 命令层主动上身内收：以当前双脚中线为站姿坐标，按 CoM/XCoM 误差向支撑中心
+    // 折叠脊柱（前后+侧向）；不再依赖反射 lean 层写脊柱。
+    const fwdX = stance ? stance.fwdX : 1, fwdZ = stance ? stance.fwdZ : 0;
+    const latX = -fwdZ, latZ = fwdX;
+    const fmx = footMidX(body), fmz = footMidZ(body);
+    const cdx = ctx.sensors.com[0]! - fmx, cdz = ctx.sensors.com[2]! - fmz;
+    const comFwdUse = cdx * fwdX + cdz * fwdZ;
+    const comLatUse = cdx * latX + cdz * latZ;
+    const velFwdUse = ctx.sensors.comVel[0]! * fwdX + ctx.sensors.comVel[2]! * fwdZ;
+    const velLatUse = ctx.sensors.comVel[0]! * latX + ctx.sensors.comVel[2]! * latZ;
+    const omegaC = Math.sqrt(9.81 / Math.max(0.3, ctx.sensors.com[1] ?? 0.8));
+    const sagErrUse = k.comX - (comFwdUse + velFwdUse / omegaC);
+    const latErrUse = -(comLatUse + velLatUse / omegaC);
+    const sagLean = Math.max(-0.25, Math.min(0.25, -sagErrUse / 0.55));
+    const latLean = Math.max(-0.25, Math.min(0.25, latErrUse / 0.50));
+    const spW = [0.45, 0.25, 0.30] as const;
+
     for (const sd of ['l', 'r'] as const) {
       setAng(`hip_${sd}`, 2, k.hip + hipCorr, 300, 0.02 * Math.max(10, body.dofByName(`hip_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`hip_${sd}`, 2)]!.tauMax : 220));
       setAng(`knee_${sd}`, 2, k.knee + kneeCorr, 550, 0.02 * Math.max(10, body.dofByName(`knee_${sd}`, 2) >= 0 ? body.dofs[body.dofByName(`knee_${sd}`, 2)]!.tauMax : 220));
@@ -133,9 +150,16 @@ export class SquatDownCommand implements LowerBodyCommand {
     }
     // 与 Stand Stage2 同一稳定 PD 增益域：脊柱为低惯量球铰，显式力矩下 kd=40 会自激振荡，
     // 命令层统一用 140/10（不是调参，是复用已有稳定 PD 执行器的增益界）。
-    setAng('spine1', 2, k.sp1, 140, 10);
-    setAng('spine2', 2, k.sp2, 140, 10);
-    setAng('spine3', 2, k.sp3, 140, 10);
+    const spNames = ['spine1', 'spine2', 'spine3'] as const;
+    const spSagBase = [k.sp1, k.sp2, k.sp3] as const;
+    for (let j = 0; j < 3; j++) {
+      const nm = spNames[j]!;
+      setAng(nm, 2, spSagBase[j]! + sagLean * spW[j]!, 140, 10);
+      const i0 = body.dofByName(nm, 0);
+      if (i0 >= 0) setAng(nm, 0, this.q0[i0]! + latLean * spW[j]!, 140, 10);
+      const i1 = body.dofByName(nm, 1);
+      if (i1 >= 0) setAng(nm, 1, this.q0[i1]!, 140, 10);
+    }
     setAng('neck', 2, k.neck, 60, 8);
 
     if (!this.gBuf || this.gBuf.length !== n) { this.gBuf = new Float64Array(n); this.sBuf = new Float64Array(n); }
