@@ -676,17 +676,20 @@ export class FastWalkEngine {
         if (!this.swingTarget || swingU < 0.62) this.swingTarget = { x: liveX, z: liveZ };
       }
       // 第20步停止步 / 急停步：摆动脚落点对齐到当前支撑脚并排线（同前向线、另一侧固定步宽、朝向对齐）。
-      const finalStep = this.stepMarkers.mark(this.completedSteps).last;
+      const finalStep = this.maxSteps > 0 && this.completedSteps >= this.maxSteps - 1;
       const emergencyStopStep = this.slipStop || (this.stopRequested && this.mode === 'swing') || this.stopBiasActive;
       if (!this.explicitPlan && (finalStep || emergencyStopStep)) {
         // 第20步停止步/急停步：摆动脚（后腿）对齐到当前支撑脚（前腿）并排线：
         // 同一前向线、另一侧固定步宽、yaw 对齐；着地门控改用并排落点误差，不用前向 lead。
         const sf0 = anchorStance.foot;
         const widthA = clamp(envNum('SQC_FAST_WIDTH', 0.25), 0.12, 0.35);
-        const yawA = sf0.yaw, fxA = Math.cos(yawA), fzA = -Math.sin(yawA), lxA = -fzA, lzA = fxA;
+        // 横向对齐轴必须沿行走/骨盆朝向，不能用支撑脚自身 yaw（脚 yaw 偏转会把“并排”变成斜向前方）。
+        const yawH = this.pelvisYaw0;
+        const fxH = Math.cos(yawH), fzH = -Math.sin(yawH), lxH = -fzH, lzH = fxH;
         const sg = frameSwing === 'l' ? 1 : -1;
-        const tx = sf0.x + lxA * sg * widthA;
-        const tz = sf0.z + lzA * sg * widthA;
+        const tx = sf0.x + lxH * sg * widthA;
+        const tz = sf0.z + lzH * sg * widthA;
+        const yawA = sf0.yaw;
         const ya = Math.atan2(Math.sin(sf0.yaw - anchorSwing.foot.yaw), Math.cos(sf0.yaw - anchorSwing.foot.yaw));
         planNow = { side: frameSwing, kind: 'align', forward: 0, lateral: 0, yaw: ya, targetX: tx, targetZ: tz, targetY: this.groundY, clearance: envNum('SQC_FAST_CLEARANCE', 0.055), maxFeedback: 0.02 };
         liveX = tx; liveZ = tz;
@@ -726,7 +729,7 @@ export class FastWalkEngine {
       // Actual touchdown event.
       const alignLand = this.alignLandingStep;
       const passed = alignLand
-        ? Math.hypot(wf.footX - swingTargetX, wf.footZ - swingTargetZ) <= envNum('SQC_FAST_ALIGN_TOUCH_ERR', 0.035)
+        ? Math.hypot(wf.footX - swingTargetX, wf.footZ - swingTargetZ) <= envNum('SQC_FAST_ALIGN_TOUCH_ERR', 0.06)
         : wf.footX > anchorStance.foot.x + envNum('SQC_FAST_TOUCH_LEAD', 0.07);
       const heightOk = wf.footY <= this.groundY + envNum('SQC_FAST_TOUCH_Y', 0.012);
       const tiltOk = wf.footTilt <= envNum('SQC_FAST_TOUCH_TILT', 12) * DEG;
@@ -1032,12 +1035,13 @@ export class FastWalkEngine {
       const midZHold = 0.5 * (anchorStance.foot.z + (this.anchors[this.swing]?.foot.z ?? anchorStance.foot.z));
       const centerErr = Math.hypot(st.comX - midXHold, st.comZ - midZHold);
       // 滑移急停：不再苛刻等 COM 严格居中，只要双脚着地、姿态未倒就尽快交给 StandCommand 稳住。
-      const centerOk = centerErr <= (this.slipStop ? 0.12 : envNum('SQC_FAST_STAND_READY_CENTER', 0.015));
+      const stopGate = this.stopRequested || this.slipStop;
+      const centerOk = centerErr <= (stopGate ? 0.08 : envNum('SQC_FAST_STAND_READY_CENTER', 0.015));
       const standUpOk = sf.contact && wf.contact
-        && Math.abs(st.comY - this.comY0) <= (this.slipStop ? 0.10 : envNum('SQC_FAST_STAND_READY_COM_TOL', 0.03))
-        && Math.hypot(st.comVX, st.comVZ) <= (this.slipStop ? 0.9 : envNum('SQC_FAST_STAND_READY_SPEED', 0.06))
-        && Math.abs(st.comVY) <= (this.slipStop ? 0.6 : 0.12)
-        && Math.abs(pelvisAngles[0]) < (this.slipStop ? 0.38 : 0.20) && Math.abs(pelvisAngles[2]) < (this.slipStop ? 0.38 : 0.20)
+        && Math.abs(st.comY - this.comY0) <= (stopGate ? 0.30 : envNum('SQC_FAST_STAND_READY_COM_TOL', 0.03))
+        && Math.hypot(st.comVX, st.comVZ) <= (stopGate ? 0.45 : envNum('SQC_FAST_STAND_READY_SPEED', 0.06))
+        && Math.abs(st.comVY) <= (stopGate ? 0.45 : 0.12)
+        && Math.abs(pelvisAngles[0]) < (stopGate ? 0.30 : 0.20) && Math.abs(pelvisAngles[2]) < (stopGate ? 0.30 : 0.20)
         && centerOk;
       this.holdRiseStableT = standUpOk ? this.holdRiseStableT + dt : 0;
       if (this.holdRiseStableT >= envNum('SQC_FAST_STAND_READY_T', 0.15)) this.standHandoffReady = true;
