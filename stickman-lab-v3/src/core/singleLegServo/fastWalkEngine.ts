@@ -154,6 +154,7 @@ export class FastWalkEngine {
   private slipStopReason = '';
   private slipGoodT = 0;
   private slipDriftIgnore: Record<'l' | 'r', boolean> = { l: false, r: false };
+  private slipAcc: Record<'l' | 'r', number> = { l: 0, r: 0 };
   private swingActive = false;
   private stepSwingStartZ = 0;
   private T: number;
@@ -274,6 +275,7 @@ export class FastWalkEngine {
     this.slipStopReason = '';
     this.slipGoodT = 0;
     this.slipDriftIgnore = { l: false, r: false };
+    this.slipAcc = { l: 0, r: 0 };
     this.completedSteps = 0;
     this.stepMarkers.begin(this.maxSteps);
     (globalThis as { __SQC_WALK_FINAL_HANDOFF?: unknown }).__SQC_WALK_FINAL_HANDOFF = 0;
@@ -414,16 +416,20 @@ export class FastWalkEngine {
     const stanceFixX = 0, stanceFixZ = 0, swingFixX = 0, swingFixZ = 0;
     // 支撑脚有效滑移：接触且有载荷的脚出现锚点漂移或接触面切向速度超限，直接触发停止。
     if (!this.stopRequested) {
-      const vLim = Math.max(0.05, envNum('SQC_WALK_SLIP_STOP_V', 0.30));
+      const vLim = Math.max(0.05, envNum('SQC_WALK_SLIP_STOP_V', 0.45));
       const dLim = Math.max(0.005, envNum('SQC_WALK_SLIP_STOP_DRIFT', 0.02));
-      const check = (sd: SingleLegSide, f: Stage0FootState, a: ContactAnchor, allowV: boolean, allowDrift: boolean): string | null => {
+      const check = (sd: SingleLegSide, f: Stage0FootState, a: ContactAnchor, allowV: boolean, _allowDrift: boolean): string | null => {
         if (!f.contact || f.fz < 0.12 * weight) {
-          // 支撑脚卸载/离地期间允许随换步移动；这段位移不能当作着地滑移累计。
+          // 卸载/离地期间允许随换步移动；重踏后重新从 0 计实际锚点漂移。
           this.slipDriftIgnore[sd] = true;
+          this.slipAcc[sd] = 0;
           return null;
         }
-        const drift = !allowDrift || this.slipDriftIgnore[sd] ? 0 : Math.hypot(f.footX - a.foot.x, f.footZ - a.foot.z);
-        const fast = allowV && f.slipSpeed > vLim;
+        // 真正的滑移 = 承重脚相对世界锚点的水平位移；接触点切向速度只在位移已接近阈值时加速确认，
+        // 避免脚绕接触边滚动（脚体转、锚点几乎不动、接触点速度短时很高）被误判为滑移。
+        const drift = this.slipDriftIgnore[sd] ? 0 : Math.hypot(f.footX - a.foot.x, f.footZ - a.foot.z);
+        this.slipAcc[sd] = Math.max(this.slipAcc[sd], drift);
+        const fast = allowV && f.slipSpeed > vLim && drift > dLim * 0.75;
         if (drift > dLim || fast) return `slip:${sd}:v=${f.slipSpeed.toFixed(2)}:drift=${drift.toFixed(3)}`;
         return null;
       };
@@ -700,8 +706,9 @@ export class FastWalkEngine {
       if (polyOn && Array.isArray(f.supportPolygon) && f.supportPolygon.length > 0) {
         poly = f.supportPolygon.map((q) => ({ x: q.x, z: q.z }));
       } else {
-        const x0 = f.supportMinX + 0.004, x1 = f.supportMaxX - 0.004;
-        const z0 = f.supportMinZ + 0.004, z1 = f.supportMaxZ - 0.004;
+        const cm = Math.max(0, this.mode === 'swing' ? envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.010) : envNum('SQC_FAST_COP_MARGIN', 0.004));
+        const x0 = f.supportMinX + cm, x1 = f.supportMaxX - cm;
+        const z0 = f.supportMinZ + cm, z1 = f.supportMaxZ - cm;
         poly = [
           { x: Math.min(x0, x1), z: Math.min(z0, z1) },
           { x: Math.max(x0, x1), z: Math.min(z0, z1) },
@@ -718,8 +725,9 @@ export class FastWalkEngine {
     if (!usePoly) {
       for (const c of contacts) {
         const f = c.f;
-        const x0 = f.supportMinX + 0.004, x1 = f.supportMaxX - 0.004;
-        const z0 = f.supportMinZ + 0.004, z1 = f.supportMaxZ - 0.004;
+        const cm = Math.max(0, this.mode === 'swing' ? envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.010) : envNum('SQC_FAST_COP_MARGIN', 0.004));
+        const x0 = f.supportMinX + cm, x1 = f.supportMaxX - cm;
+        const z0 = f.supportMinZ + cm, z1 = f.supportMaxZ - cm;
         c.poly = [
           { x: Math.min(x0, x1), z: Math.min(z0, z1) },
           { x: Math.max(x0, x1), z: Math.min(z0, z1) },
@@ -842,6 +850,22 @@ export class FastWalkEngine {
           s2.kd[ax] = (s2.kd[ax] ?? 0) * Math.sqrt(ag) * damp;
         }
       }
+      // 支撑脚保持平贴/朝向：单独加强脚 roll/yaw 与 pitch 的目标跟踪，避免踝被支撑力掀翻导致接触点滑移。
+      const fRollG = Math.max(0.5, envNum('SQC_FAST_STANCE_FOOT_ROLL_GAIN', 1.0));
+      const fPitchG = Math.max(0.5, envNum('SQC_FAST_STANCE_FOOT_PITCH_GAIN', 1.0));
+      const fIdx = stanceLegJoints[2];
+      const f0 = fIdx[0]!, f2 = fIdx[2]!;
+      if (fRollG !== 1) {
+        if (s2.kp[f0] !== undefined) s2.kp[f0] = s2.kp[f0]! * fRollG;
+        if (s2.kd[f0] !== undefined) s2.kd[f0] = s2.kd[f0]! * Math.sqrt(fRollG);
+        const f1 = fIdx[1]!;
+        if (s2.kp[f1] !== undefined) s2.kp[f1] = s2.kp[f1]! * fRollG;
+        if (s2.kd[f1] !== undefined) s2.kd[f1] = s2.kd[f1]! * Math.sqrt(fRollG);
+      }
+      if (fPitchG !== 1) {
+        if (s2.kp[f2] !== undefined) s2.kp[f2] = s2.kp[f2]! * fPitchG;
+        if (s2.kd[f2] !== undefined) s2.kd[f2] = s2.kd[f2]! * Math.sqrt(fPitchG);
+      }
     }
     if (swingSolution) {
       this.setLeg(s2, swingLegJoints, swingSolution.angles, 'swing');
@@ -957,6 +981,7 @@ export class FastWalkEngine {
       const footRot = b.bodies[b.indexByKey.get('foot_' + candidate)!]!.rotation();
       this.anchors[candidate] = this.footAnchor(candidate, wf, footRot, this.t);
       this.slipDriftIgnore[candidate] = false;
+      this.slipAcc[candidate] = 0;
       this.frontFootSide = candidate;
       const confirmed = this.stepMarkers.confirm(this.completedSteps);
       this.completedSteps++;
