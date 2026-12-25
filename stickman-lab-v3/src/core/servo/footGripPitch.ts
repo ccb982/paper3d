@@ -8,7 +8,7 @@ const num = (k: string, d: number): number => {
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
 export function applyFootGripPitch(w: World, frame: FrameCommand): void {
-  if (num('SQC_FOOT_GRIP_PITCH', 0) === 0) return;
+  if (num('SQC_FOOT_GRIP_PITCH', 1) === 0) return;
   const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ footPitchTargetError: number; footWorldPitch: number; contact: boolean }> } }).__SQC_STAGE0;
   const kp = Math.abs(num('SQC_FOOT_GRIP_PITCH_KP', 80));
   const kd = Math.abs(num('SQC_FOOT_GRIP_PITCH_KD', 8));

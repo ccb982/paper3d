@@ -4,6 +4,8 @@ import { samplePPath, axialBaselines, foot1AxialTarget, footMidX, footMidZ } fro
 import { computeSquatSupport } from './squatSupport';
 import { ankleLocalTarget } from '../servo/ankleLocal';
 import { captureSquatStanceIntent, getSquatStanceIntent, readSquatStanceFrame } from '../squatStance';
+import { applyStage0FootPosture } from '../servo/stage0FootPosture';
+import type { Stage0State } from '../servo/pipelineTypes';
 
 
 const smooth = (u: number): number => u * u * (3 - 2 * u);
@@ -176,7 +178,7 @@ export class SquatDownCommand implements LowerBodyCommand {
       const dFoot = stance && fi >= 0 ? clampD(this.q0[fi]! - meanFoot0, 0.08) : 0;
       setAng(`hip_${sd}`, 2, k.hip + hipCorr + dHip, 300, 0.02 * Math.max(10, hi >= 0 ? body.dofs[hi]!.tauMax : 220));
       const hi0 = body.dofByName(`hip_${sd}`, 0);
-      if (hi0 >= 0) setAng(`hip_${sd}`, 0, this.q0[hi0]! + hipLatDelta[sd], 800, 0.02 * Math.max(10, body.dofs[hi0]!.tauMax));
+      if (hi0 >= 0) setAng(`hip_${sd}`, 0, this.q0[hi0]! + hipLatDelta[sd], 150, 0.05 * Math.max(10, body.dofs[hi0]!.tauMax));
       setAng(`knee_${sd}`, 2, k.knee + kneeCorr + dKnee, 550, 0.02 * Math.max(10, ki >= 0 ? body.dofs[ki]!.tauMax : 220));
       setAng(`shoulder_${sd}`, 2, k.shoulder, 80, 10);
       setAng(`foot_${sd}`, 2, ankleTgt + dFoot, 300, 0.02 * Math.max(10, fi >= 0 ? body.dofs[fi]!.tauMax : 220));
@@ -237,8 +239,9 @@ export class SquatDownCommand implements LowerBodyCommand {
       this.tauGravity[i] = this.tauGravity[i]! * blend;
       this.ff[i] = this.ff[i]! * blend;
       if (d.axis === 0 && /^(hip|knee|foot)_/.test(d.name)) {
-        this.kp[i] = d.name.startsWith('hip') ? 800 : d.name.startsWith('knee') ? 800 : 300;
-        this.kd[i] = 0.02 * Math.max(10, d.tauMax);
+        const hip0Axis = d.name.startsWith('hip');
+        this.kp[i] = hip0Axis ? 150 : d.name.startsWith('knee') ? 800 : 300;
+        this.kd[i] = (hip0Axis ? 0.05 : 0.02) * Math.max(10, d.tauMax);
         if (d.name.startsWith('hip')) this.ff[i] = 0;
       }
     }
@@ -255,10 +258,10 @@ export class SquatDownCommand implements LowerBodyCommand {
     }
     // 大腿根侧向虚拟锁：高刚度目标，不做物理硬约束。
     // 膝内收作为随机变量：每次蹲下抽一次 hip0 偏置（0..amp），保持旧交接目标结构。
-    const hipLockKp = Math.abs(num('SQC_HIP0_LOCK_KP', 1000));
-    const hipLockKd = Math.abs(num('SQC_HIP0_LOCK_KD', 30));
+    const hipLockKp = Math.abs(num('SQC_HIP0_LOCK_KP', 300));
+    const hipLockKd = Math.abs(num('SQC_HIP0_LOCK_KD', 20));
     if (this.hipInRandom === null) {
-      const fixed = num('SQC_HIP_IN_TARGET', 0.10);
+      const fixed = num('SQC_HIP_IN_TARGET', 0);
       if (num('SQC_HIP_IN_RANDOM', 1) === 0) {
         this.hipInRandom = fixed;
       } else {
@@ -345,6 +348,12 @@ export class SquatDownCommand implements LowerBodyCommand {
       const i = body.dofByName(`foot_${sd}`, 0);
       if (i >= 0) noPd.add(i);
     }
+    applyStage0FootPosture(ctx.world, this.qRef, 0.5, ctx.stage0 ?? (globalThis as { __SQC_STAGE0?: Stage0State }).__SQC_STAGE0);
+    (globalThis as { __SQC_SQUAT_DOWN_LAST?: unknown }).__SQC_SQUAT_DOWN_LAST = {
+      t: +ctx.world.clock.toFixed(4),
+      qRef: new Float64Array(this.qRef), kp: new Float64Array(this.kp), kd: new Float64Array(this.kd),
+      tauGravity: new Float64Array(this.tauGravity), ff: new Float64Array(this.ff),
+    };
     this.output = {
       qRef: this.qRef,
       noPd,

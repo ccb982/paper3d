@@ -101,7 +101,13 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     if (footAngVel > Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_CWC_ANGVEL ?? 10))) cwcReason.push('foot-angvel');
     const cwcOk = cwcReason.length === 0;
     const supportOk = cwcOk && fc.flat;
-    const margin = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_CWC_COP_MARGIN ?? 0.005));
+    // Stage0 公共抓地任务：足底越倾斜/翻倒趋势越大，CoP 允许区收缩越多，
+    // 让所有命令层/S Stage1 都直接消费同一份抓地安全区，而不是各自写固定边距。
+    const baseMargin = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_CWC_COP_MARGIN ?? 0.005));
+    const tiltMarginMax = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_CWC_COP_TILT_MARGIN ?? 0.020));
+    const tiltNow = Math.max(0, Number(fc.footTilt) || 0, Number(pose.worldTilt) || 0);
+    const tiltNorm = Math.max(0, Math.min(1, (tiltNow - 0.03) / 0.20));
+    const margin = Math.min(0.045, baseMargin + tiltNorm * tiltMarginMax);
     const minX = fc.supportMinX + margin, maxX = fc.supportMaxX - margin;
     const minZ = fc.supportMinZ + margin, maxZ = fc.supportMaxZ - margin;
     const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
@@ -351,7 +357,9 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     f.footRollTargetError = wrap(f.footRollTarget - f.footWorldRoll);
     f.footPitchTargetError = wrap(f.footPitchTarget - f.footWorldPitch);
     f.footPoseError = [f.footRollTargetError, f.footPitchTargetError, 0];
-    f.footAngularVelocity = [0, 0, f.footAngVel];
+    const fbiW = w.body.indexByKey.get(`foot_${f.side}`);
+    const fvW = fbiW === undefined ? { x: 0, y: 0, z: 0 } : w.body.bodies[fbiW]!.angvel();
+    f.footAngularVelocity = [fvW.x, fvW.y, fvW.z];
     const cwcFootOk = f.cwcOk
       || (footArchitectureOn && f.contact && f.copMarginNorm > 0.02 && f.gripState !== 'slipping' && f.gripState !== 'lost');
     f.footOrientationWeight = gripModeOn

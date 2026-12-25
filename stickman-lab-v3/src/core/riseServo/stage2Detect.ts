@@ -1,7 +1,7 @@
 import type { World } from '../world';
 import type { Stage0State, Stage1Out } from './pipelineTypes';
 import { getLastPoseRefs, getLastIkRefs } from './poseLayer';
-import { sampleFootContact } from './footContact';
+import { getStage0 } from './stage0Frame';
 import { detectHipBalance, type HipBalanceState } from './hipBalance';
 
 export interface Stage2DetectCtl {
@@ -113,8 +113,9 @@ export function detectStage2(w: World, ctl: Stage2DetectCtl): Stage2State {
   const xcomZ = comZ + comVZ / omega;
   const l = { hip: joint(w, 'hip_l', dt), knee: joint(w, 'knee_l', dt), ankle: joint(w, 'foot_l', dt) };
   const r = { hip: joint(w, 'hip_r', dt), knee: joint(w, 'knee_r', dt), ankle: joint(w, 'foot_r', dt) };
-  const fl = sampleFootContact(w, 'l');
-  const fr = sampleFootContact(w, 'r');
+  const st0Shared = getStage0(w, ctl);
+  const fl = st0Shared.feet[0].sensor;
+  const fr = st0Shared.feet[1].sensor;
   const wl = fl.contact ? Math.max(0, fl.fzFiltered) : 0;
   const wr = fr.contact ? Math.max(0, fr.fzFiltered) : 0;
   const sum = wl + wr;

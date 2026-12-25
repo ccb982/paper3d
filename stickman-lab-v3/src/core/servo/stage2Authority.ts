@@ -1,6 +1,7 @@
 import type { World } from '../world';
 import { buildLegJacobian6 } from './contact6d';
 import { sampleFootContact } from './footContact';
+import type { Stage0State } from './pipelineTypes';
 import type { Stage1Out } from './pipelineTypes';
 
 export interface LegAuthority {
@@ -39,8 +40,8 @@ function solve6(A: number[][], b: number[]): number[] | null {
   return a.map((row) => row[n]!);
 }
 
-function legAuthority(w: World, side: 'l' | 'r'): LegAuthority {
-  const f = sampleFootContact(w, side);
+function legAuthority(w: World, side: 'l' | 'r', shared?: Stage0State): LegAuthority {
+  const f = shared?.feet?.[side === 'l' ? 0 : 1]?.sensor ?? sampleFootContact(w, side);
   if (!f.contact) return { fCorrN: 0, fCopN: 0, fFzN: 0, authorityN: 0, copReserveX: 0, copReserveZ: 0, tauCapNorm: 0 };
   const jac = buildLegJacobian6(w, side, f.footX, f.footY, f.footZ);
   const tau = new Array<number>(jac.dofs.length).fill(0);
@@ -82,9 +83,9 @@ function legAuthority(w: World, side: 'l' | 'r'): LegAuthority {
   };
 }
 
-export function authorityStage2(w: World): Stage2Authority {
-  const l = legAuthority(w, 'l');
-  const r = legAuthority(w, 'r');
+export function authorityStage2(w: World, shared?: Stage0State): Stage2Authority {
+  const l = legAuthority(w, 'l', shared);
+  const r = legAuthority(w, 'r', shared);
   const st1 = (globalThis as { __SQC_STAGE1_OUT?: Stage1Out }).__SQC_STAGE1_OUT;
   const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
   const gateOn = Number(env.SQC_STAGE2_SUPPORT_GATE ?? 1) !== 0;

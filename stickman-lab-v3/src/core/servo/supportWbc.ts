@@ -8,6 +8,7 @@ import type { World } from '../world';
 import type { Sensors } from '../sensors';
 import { computeFzBudget } from './fzBudget';
 import { sampleFootContact } from './footContact';
+import type { Stage0State } from './pipelineTypes';
 import { solveStaticLegTorques, type LegIdTorque } from './legInverseDynamics';
 
 export interface SupportWbcResult {
@@ -22,10 +23,10 @@ export interface SupportWbcResult {
   valid: boolean;
 }
 
-export function computeSupportWbc(w: World, s: Sensors): SupportWbcResult {
+export function computeSupportWbc(w: World, s: Sensors, shared?: Stage0State): SupportWbcResult {
   const body = w.body;
-  const cL0 = sampleFootContact(w, 'l');
-  const cR0 = sampleFootContact(w, 'r');
+  const cL0 = shared?.feet?.[0]?.sensor ?? sampleFootContact(w, 'l');
+  const cR0 = shared?.feet?.[1]?.sensor ?? sampleFootContact(w, 'r');
   const cL = cL0.loadValid ? { ...cL0, fz: cL0.fzHeld, copX: cL0.copXHeld, copZ: cL0.copZHeld } : cL0;
   const cR = cR0.loadValid ? { ...cR0, fz: cR0.fzHeld, copX: cR0.copXHeld, copZ: cR0.copZHeld } : cR0;
   const zL = body.bodies[body.indexByKey.get('foot_l')!]!.translation().z;

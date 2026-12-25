@@ -543,9 +543,10 @@ export class ControlModule {
       const singleLegOwned = cmd === this.singleLegCommand;
       const walkOwned = cmd === this.walkCommand;
       const lowerV2Owned = standV2Owned || riseV2Owned || singleLegOwned || walkOwned;
-      const stage0ForStand = lowerV2Owned ? updateStage0(this.world, this) : undefined;
+      // 全阶段统一 Stage0：每 tick 只构建一次，所有命令层都消费同一快照。
+      const stage0Now = updateStage0(this.world, this);
       (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE = lowerV2Owned ? 1 : 0;
-      const out = cmd.step({ world: this.world, sensors: this.sensors, dt, upperOnly, setComTarget: (x, z) => this.warner.setComTarget(x, z), supportClean: (side) => supportClean({ sensors: this.sensors, bal: this.warner, body: this.world.body, world: this.world }, side), stage0: stage0ForStand });
+      const out = cmd.step({ world: this.world, sensors: this.sensors, dt, upperOnly, setComTarget: (x, z) => this.warner.setComTarget(x, z), supportClean: (side) => supportClean({ sensors: this.sensors, bal: this.warner, body: this.world.body, world: this.world }, side), stage0: stage0Now });
       if (out.delegate) {
         (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD = false;
         if (singleLegOwned) {

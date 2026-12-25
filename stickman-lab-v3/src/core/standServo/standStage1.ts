@@ -85,6 +85,10 @@ const footRange = (
     minZ = f.footZ - hz;
     maxZ = f.footZ + hz;
   }
+  const cMinX = Number(f.cwc?.copMinX), cMaxX = Number(f.cwc?.copMaxX);
+  const cMinZ = Number(f.cwc?.copMinZ), cMaxZ = Number(f.cwc?.copMaxZ);
+  if (Number.isFinite(cMinX) && Number.isFinite(cMaxX) && cMaxX > cMinX) { minX = Math.max(minX, cMinX); maxX = Math.min(maxX, cMaxX); }
+  if (Number.isFinite(cMinZ) && Number.isFinite(cMaxZ) && cMaxZ > cMinZ) { minZ = Math.max(minZ, cMinZ); maxZ = Math.min(maxZ, cMaxZ); }
   return { minX, maxX, minZ, maxZ };
 };
 

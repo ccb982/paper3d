@@ -707,8 +707,10 @@ export class FastWalkEngine {
         poly = f.supportPolygon.map((q) => ({ x: q.x, z: q.z }));
       } else {
         const cm = Math.max(0, this.mode === 'swing' ? envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.010) : envNum('SQC_FAST_COP_MARGIN', 0.004));
-        const x0 = f.supportMinX + cm, x1 = f.supportMaxX - cm;
-        const z0 = f.supportMinZ + cm, z1 = f.supportMaxZ - cm;
+        const x0 = Math.max(f.supportMinX + cm, Number.isFinite(f.cwc?.copMinX) ? f.cwc.copMinX : -Infinity);
+        const x1 = Math.min(f.supportMaxX - cm, Number.isFinite(f.cwc?.copMaxX) ? f.cwc.copMaxX : Infinity);
+        const z0 = Math.max(f.supportMinZ + cm, Number.isFinite(f.cwc?.copMinZ) ? f.cwc.copMinZ : -Infinity);
+        const z1 = Math.min(f.supportMaxZ - cm, Number.isFinite(f.cwc?.copMaxZ) ? f.cwc.copMaxZ : Infinity);
         poly = [
           { x: Math.min(x0, x1), z: Math.min(z0, z1) },
           { x: Math.max(x0, x1), z: Math.min(z0, z1) },
@@ -726,8 +728,10 @@ export class FastWalkEngine {
       for (const c of contacts) {
         const f = c.f;
         const cm = Math.max(0, this.mode === 'swing' ? envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.010) : envNum('SQC_FAST_COP_MARGIN', 0.004));
-        const x0 = f.supportMinX + cm, x1 = f.supportMaxX - cm;
-        const z0 = f.supportMinZ + cm, z1 = f.supportMaxZ - cm;
+        const x0 = Math.max(f.supportMinX + cm, Number.isFinite(f.cwc?.copMinX) ? f.cwc.copMinX : -Infinity);
+        const x1 = Math.min(f.supportMaxX - cm, Number.isFinite(f.cwc?.copMaxX) ? f.cwc.copMaxX : Infinity);
+        const z0 = Math.max(f.supportMinZ + cm, Number.isFinite(f.cwc?.copMinZ) ? f.cwc.copMinZ : -Infinity);
+        const z1 = Math.min(f.supportMaxZ - cm, Number.isFinite(f.cwc?.copMaxZ) ? f.cwc.copMaxZ : Infinity);
         c.poly = [
           { x: Math.min(x0, x1), z: Math.min(z0, z1) },
           { x: Math.max(x0, x1), z: Math.min(z0, z1) },
@@ -810,14 +814,22 @@ export class FastWalkEngine {
       const fx = q.share * reactionX;
       const fz = q.share * reactionZ * fyScale;
       const gain = 1;
+      let ankleFfGain = Math.max(0, envNum('SQC_FAST_STANCE_ANKLE_FF_GAIN', 1.0));
+      const lowGain = Math.max(0, envNum('SQC_FAST_STANCE_ANKLE_FF_LOW_GAIN', 1.0));
+      if (lowGain < 1) {
+        const fq = st.feet[q.side === 'l' ? 0 : 1];
+        const lowMargin = Math.max(0, envNum('SQC_FAST_STANCE_ANKLE_FF_LOW_MARGIN', 0.18));
+        if (fq && fq.contact && fq.cwcMargin < lowMargin) ankleFfGain *= lowGain;
+      }
       for (const axes of [q.joints[0], q.joints[1], q.joints[2]]) {
         const anchor = b.dofs[axes[0]]!.anchorWorld;
         const rx = q.cop.x - anchor[0]!, ry = -anchor[1]!, rz = q.cop.z - anchor[2]!;
+        const rowGain = axes === q.joints[2] ? gain * ankleFfGain : gain;
         addWorldMoment(w, this.ff, axes, [
           rz * wfz - ry * fz,
           rx * fz - rz * fx + q.share * contactYaw,
           ry * fx - rx * wfz,
-        ], gain);
+        ], rowGain);
       }
       this.ff[q.joints[0][0]] = this.ff[q.joints[0][0]]! + gain * q.share * hipRollFF;
       this.ff[q.joints[0][2]] = this.ff[q.joints[0][2]]! + gain * q.share * hipPitchFF;
@@ -891,6 +903,7 @@ export class FastWalkEngine {
     } else {
       this.setLeg(s2, swingLegJoints, stanceSolution.angles, 'relaxed');
     }
+    // Stage0 足底平贴任务：支撑/接触脚的目标踝角追加 Stage0 修正，抑制支撑力把脚踝掀翻。
 
     // Torso/chest balance, matching the legacy walker's upper-body candidate path.
     const chest = part('spine4');

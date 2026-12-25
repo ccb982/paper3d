@@ -9,6 +9,7 @@ import { computeSquatSupport } from '../command/squatSupport';
 import { ankleLocalTarget } from '../servo/ankleLocal';
 import { solveStaticLegTorques } from '../servo/legInverseDynamics';
 import { TorsoCommand } from '../command/torsoCommand';
+import { applyStage0FootPosture } from '../servo/stage0FootPosture';
 
 const num = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.[k]);
@@ -142,8 +143,9 @@ export class RiseCommandV2 implements LowerBodyCommand {
         for (const [nm, ax] of [[`hip_${sd}`, 0], [`hip_${sd}`, 1], [`knee_${sd}`, 0], [`knee_${sd}`, 1], [`foot_${sd}`, 0], [`foot_${sd}`, 1]] as const) {
           const i = body.dofByName(nm, ax);
           if (i < 0) continue;
-          const latAdd = nm === `hip_${sd}` && ax === 0 ? hipLatDelta[sd] : 0;
-          setAng(nm, ax, q0[i]! + latAdd, nm.startsWith('knee') ? 220 : nm.startsWith('hip') ? 300 : 200, 0.02 * Math.max(10, body.dofs[i]!.tauMax));
+          const vTgt = q0[i]! + (nm === `hip_${sd}` && ax === 0 ? hipLatDelta[sd] : 0);
+          const isHip0 = nm === `hip_${sd}` && ax === 0;
+          setAng(nm, ax, vTgt, isHip0 ? 150 : nm.startsWith('knee') ? 220 : nm.startsWith('hip') ? 300 : 200, (isHip0 ? 0.05 : 0.02) * Math.max(10, body.dofs[i]!.tauMax));
         }
       }
       // 躯干任务：专用 TorsoCommand 生成脊柱 PD 目标；起立初段允许躯干保持适度前倾，再回竖直。
@@ -172,12 +174,43 @@ export class RiseCommandV2 implements LowerBodyCommand {
           const aUp = this.riseDeltaY * 6 * (1 - 2 * uProg) / Math.max(0.04, riseT * riseT);
           const fzScale = Math.max(0.7, Math.min(1.6, 1 + aUp / 9.81));
           const fzT = mg * (sd === 'l' ? shareL : shareR) * fzScale;
-          const copX = clamp(com[0]!, f.supportMinX + 0.008, f.supportMaxX - 0.008);
-          const copZ = clamp(com[2]!, f.supportMinZ + 0.008, f.supportMaxZ - 0.008);
+          const minXf = Math.max(f.supportMinX + 0.008, Number.isFinite(f.cwc?.copMinX) ? f.cwc.copMinX : -Infinity);
+          const maxXf = Math.min(f.supportMaxX - 0.008, Number.isFinite(f.cwc?.copMaxX) ? f.cwc.copMaxX : Infinity);
+          const minZf = Math.max(f.supportMinZ + 0.008, Number.isFinite(f.cwc?.copMinZ) ? f.cwc.copMinZ : -Infinity);
+          const maxZf = Math.min(f.supportMaxZ - 0.008, Number.isFinite(f.cwc?.copMaxZ) ? f.cwc.copMaxZ : Infinity);
+          const copX = clamp(com[0]!, minXf, maxXf);
+          const copZ = clamp(com[2]!, minZf, maxZf);
           const id = solveStaticLegTorques(ctx.world, sd, { ...f.sensor, copX, copZ }, fzT, {}, {}, [], 0);
           const setT = (nm: string, v: number): void => { const i = body.dofByName(nm, 2); if (i >= 0) this.tauGravity[i] = v; };
           setT(`hip_${sd}`, id.hip); setT(`knee_${sd}`, id.knee); setT(`foot_${sd}`, id.ankle);
         }
+      }
+      applyStage0FootPosture(ctx.world, this.qRef, 0.5, st0);
+      // 下降 → 起立交接：前 0.22s 从 SquatDown 最后一帧的输出平滑过渡到 RiseV2，
+      // 避免目标/支撑前馈切换造成的脚部冲击与瞬时卸载。
+      const lastSq = (globalThis as { __SQC_SQUAT_DOWN_LAST?: { t: number; qRef: Float64Array; kp: Float64Array; kd: Float64Array; tauGravity: Float64Array; ff: Float64Array } }).__SQC_SQUAT_DOWN_LAST;
+      const uHand = clamp(this.elapsed / 0.22, 0, 1);
+      const sHand = uHand * uHand * (3 - 2 * uHand);
+      if (lastSq && ctx.world.clock - lastSq.t < 0.6 && sHand < 1) {
+        const mixv = (a: number, b: number): number => a + (b - a) * sHand;
+        for (let i = 0; i < this.n; i++) {
+          const d = body.dofs[i]!;
+          if (!/^(hip|knee|foot|ankle)_|^spine[123]$/.test(d.name)) continue;
+          if (Number.isFinite(lastSq.qRef[i]!)) this.qRef[i] = mixv(lastSq.qRef[i]!, this.qRef[i]!);
+          if (Number.isFinite(lastSq.kp[i]!)) this.kp[i] = mixv(lastSq.kp[i]!, Number.isFinite(this.kp[i]!) ? this.kp[i]! : lastSq.kp[i]!);
+          if (Number.isFinite(lastSq.kd[i]!)) this.kd[i] = mixv(lastSq.kd[i]!, Number.isFinite(this.kd[i]!) ? this.kd[i]! : lastSq.kd[i]!);
+          this.tauGravity[i] = mixv(lastSq.tauGravity[i] ?? 0, this.tauGravity[i] ?? 0);
+          this.ff[i] = mixv(lastSq.ff[i] ?? 0, this.ff[i] ?? 0);
+        }
+      }
+      {
+        const iL0 = body.dofByName('hip_l', 0), iR0 = body.dofByName('hip_r', 0);
+        (globalThis as { __SQC_RISE_HIP0?: unknown }).__SQC_RISE_HIP0 = iL0 >= 0 ? {
+          qRef: +this.qRef[iL0]!.toFixed(4), kp: +this.kp[iL0]!.toFixed(1), kd: +this.kd[iL0]!.toFixed(2),
+          ff: +(this.ff[iL0] ?? 0).toFixed(1), tg: +(this.tauGravity[iL0] ?? 0).toFixed(1),
+          q: +body.dofs[iL0]!.angle.toFixed(4), v: +body.dofs[iL0]!.vel.toFixed(2),
+          qR: iR0 >= 0 ? +body.dofs[iR0]!.angle.toFixed(4) : null,
+        } : null;
       }
       const fzL = body.footNormalForce('l', ctx.dt), fzR = body.footNormalForce('r', ctx.dt);
       const bothContact = fzL > 0.1 * mg && fzR > 0.1 * mg;

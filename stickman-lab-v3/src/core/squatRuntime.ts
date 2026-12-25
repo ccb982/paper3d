@@ -7,6 +7,7 @@ import { freezeUpperStep } from './servo/rescue';
 import { setHandoffTorque } from './squatHandoffContext';
 import { resetFootSensor } from './servo/footContact';
 import { resetFootPoseRefs } from './servo/stage0';
+import { getStage0 } from './servo/stage0Frame';
 import { resetFootAnchors } from './servo/footGrip';
 import { resetAnklePosture } from './servo/anklePosture';
 import { resetFootLateral } from './servo/supportReg';
@@ -256,16 +257,16 @@ export class SquatRuntime {
         // 交接只看抓地/稳定是否成立：双脚有载荷、下肢速度收敛，不按时间硬切进起立。
         const minFz = Math.max(5, Number(env.SQR_RISE_MIN_FZ ?? 30));
         const vMax = Math.max(0.2, Number(env.SQR_RISE_MAX_VEL ?? 3));
-        const fzL = w.body.footNormalForce('l', w.dt);
-        const fzR = w.body.footNormalForce('r', w.dt);
+        const st0 = getStage0(w, ctl);
+        const feet = st0.feet;
+        const fzL = feet[0]?.fz ?? 0;
+        const fzR = feet[1]?.fz ?? 0;
         const velMax = Math.max(
           ...['hip_l', 'hip_r', 'knee_l', 'knee_r', 'foot_l', 'foot_r'].map((n) => {
             const i = w.body.dofByName(n, 2);
             return i >= 0 ? Math.abs(w.body.dofs[i]!.vel) : 0;
           }),
         );
-        const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ contact: boolean; gripState: string }> } }).__SQC_STAGE0;
-        const feet = st0?.feet ?? [];
         const gripOk = feet.length >= 2 && feet.every((f) => f.contact && (f.gripState === 'stable' || f.gripState === 'partial'));
         const gripGate = String(env.SQR_READY_GRIP ?? '1') !== '0';
         const ready = fzL >= minFz && fzR >= minFz && velMax <= vMax && (!gripGate || gripOk);

@@ -33,7 +33,7 @@ import { captureShankLeg, shankTwistError, shankTwistErrorSagittal, type ShankLe
 import { stage2PostureTarget } from './stage2IK';
 import { governStage2Ref } from './stage2RefGovernor';
 import { updateFootAnchor, publishFootAnchors, getFootAnchor, anchorAnklePos, anchorQRef, resetFootAnchors } from './footGrip';
-import { updateStage0, getStage0 } from './stage0Frame';
+import { getStage0 } from './stage0Frame';
 import { getAnklePosture } from './anklePosture';
 import { stage1Frame } from './stage1Frame';
 import { footGripPerturbation } from './footGripPerturbation';
@@ -558,8 +558,9 @@ function supportChainV2Frame(w: World, ctl: ControlModule, st: CS): void {
 function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   footGripPerturbation(w, st.t);
   (globalThis as { __SQC_POSTURE_GATE?: unknown }).__SQC_POSTURE_GATE = { t: w.clock, at: 'start' };
+  const st0Pre = getStage0(w, ctl);
   {
-    const sw = computeSupportWbc(w, ctl.sensors);
+    const sw = computeSupportWbc(w, ctl.sensors, st0Pre);
     (globalThis as { __SQC_SUPPORT_WBC?: unknown }).__SQC_SUPPORT_WBC = sw;
   }
   if (!_legRef.get(st)) {
@@ -590,8 +591,8 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
     }
   }
   getUpperPd(w).step(w, { ...upperCmd, targets: upperTargets });
-  const fcL = sampleFootContact(w, 'l');
-  const fcR = sampleFootContact(w, 'r');
+  const fcL = st0Pre.feet[0].sensor;
+  const fcR = st0Pre.feet[1].sensor;
   const zL = w.body.bodies[w.body.indexByKey.get('foot_l') ?? 0]?.translation().z ?? 0;
   const zR = w.body.bodies[w.body.indexByKey.get('foot_r') ?? 0]?.translation().z ?? 0;
   const fzBudget = computeFzBudget(w, {
@@ -735,7 +736,6 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   updateFootAnchor(w, 'l', contactStateL.supportActive, footAnchorOn, fcL.flat);
   updateFootAnchor(w, 'r', contactStateR.supportActive, footAnchorOn, fcR.flat);
   publishFootAnchors(w);
-  updateStage0(w, ctl);
   const st0 = getStage0(w, ctl);
   const stage1 = stage1Frame(w, st0, w.sk.massTotal, fzBudget);
   const stage1Cmd = stage1.target.feasible
@@ -1369,7 +1369,7 @@ function applyAsymCourtHold(w: World, ctl: ControlModule, st: CS): void {
   };
   const g = new Float64Array(n), sb = new Float64Array(n), tg = new Float64Array(n);
   computeSquatSupport(body, g, sb, tg);
-  updateStage0(w, ctl);
+  getStage0(w, ctl);
   _asymHoldFlag.set(w, true);
   for (let i = 0; i < n; i++) {
     const d = body.dofs[i]!;

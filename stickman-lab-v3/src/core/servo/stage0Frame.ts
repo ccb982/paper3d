@@ -2,15 +2,21 @@ import type { World } from '../world';
 import type { Stage0State } from './pipelineTypes';
 import { buildStage0, type Stage0Ctl } from './stage0';
 
-const _last = new WeakMap<World, Stage0State>();
+const _last = new WeakMap<World, { clock: number; state: Stage0State }>();
 
 export function updateStage0(w: World, ctl: Stage0Ctl): Stage0State {
+  const hit = _last.get(w);
+  // 同一世界时钟只构建一次 Stage0：所有阶段/命令共享同一份只读快照。
+  if (hit && hit.clock === w.clock) {
+    (globalThis as { __SQC_STAGE0?: unknown }).__SQC_STAGE0 = hit.state;
+    return hit.state;
+  }
   const st = buildStage0(w, ctl);
-  _last.set(w, st);
+  _last.set(w, { clock: w.clock, state: st });
   (globalThis as { __SQC_STAGE0?: unknown }).__SQC_STAGE0 = st;
   return st;
 }
 
 export function getStage0(w: World, ctl: Stage0Ctl): Stage0State {
-  return _last.get(w) ?? updateStage0(w, ctl);
+  return updateStage0(w, ctl);
 }

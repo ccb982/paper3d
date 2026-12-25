@@ -21,6 +21,8 @@ export function applyFootGripRoll(w: World, frame: FrameCommand): void {
   const kp = Math.abs(num('SQC_FOOT_GRIP_ROLL_KP', 50));
   const kd = Math.abs(num('SQC_FOOT_GRIP_ROLL_KD', 5));
   const cap = Math.abs(num('SQC_FOOT_GRIP_ROLL_CAP', 60));
+  const stage0On = num('SQC_FOOT_GRIP_ROLL_STAGE0', 1) !== 0;
+  const st0 = (globalThis as { __SQC_STAGE0?: { feet?: Array<{ contact: boolean; footRollTargetError: number; footAngularVelocity: [number, number, number]; gripState?: string }> } }).__SQC_STAGE0;
   const out: Record<string, unknown> = {};
   for (const side of ['l', 'r'] as const) {
     const bi = w.body.indexByKey.get(`foot_${side}`);
@@ -29,8 +31,14 @@ export function applyFootGripRoll(w: World, frame: FrameCommand): void {
     const actualQ = rb.rotation() as { x: number; y: number; z: number; w: number };
     const anchor = getFootAnchor(w, side);
     const targetRoll = anchor ? tiltRoll(anchor.q) : 0;
-    const roll = tiltRoll(actualQ) - targetRoll;
-    const wx = rb.angvel().x;
+    let roll = tiltRoll(actualQ) - targetRoll;
+    let wx = rb.angvel().x;
+    const f0 = st0?.feet?.[side === 'l' ? 0 : 1];
+    if (stage0On && f0?.contact) {
+      // 与所有动作共用 Stage0 既算好的目标 roll 误差/脚角速度（err = target - actual）。
+      roll = -f0.footRollTargetError;
+      wx = f0.footAngularVelocity[0]!;
+    }
     let best = -1;
     let bestAx = 0;
     for (const ax of [0, 1] as const) {
