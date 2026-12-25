@@ -193,7 +193,7 @@ export class ControlModule {
     this.squatCommand.reset();
     this.actions.status.t = 0;
     this.actions.status.phase = null;
-    this.actions.idleEnabled = true;
+    this.actions.idleEnabled = false;
     resetFootSensor(this.world);
     resetFootPoseRefs(this.world);
     resetFootAnchors(this.world);

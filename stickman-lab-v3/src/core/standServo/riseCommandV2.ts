@@ -216,6 +216,7 @@ export class RiseCommandV2 implements LowerBodyCommand {
       const bothContact = fzL > 0.1 * mg && fzR > 0.1 * mg;
       const support: LowerBodyOutput['support'] = bothContact ? 'both' : fzL > 0.1 * mg ? 'l' : fzR > 0.1 * mg ? 'r' : 'none';
       const done = this.elapsed >= riseT + 0.12 && bothContact;
+      if (done) (globalThis as { __SQC_RISE_V2_DONE?: unknown }).__SQC_RISE_V2_DONE = 1;
       (globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD = {
         p: +p.toFixed(3), done: done ? 1 : 0, exit: done ? 'success' : 'run',
         elapsed: +this.elapsed.toFixed(3), mode: 'riseV2-path',
@@ -238,6 +239,7 @@ export class RiseCommandV2 implements LowerBodyCommand {
       this.ff.set(s1.tau); support = s1.support; feasible = s1.feasible;
     } else body.gravityComp(this.tauGravity, -9.81);
     const done = p <= 0.01 && feasible;
+    if (done) (globalThis as { __SQC_RISE_V2_DONE?: unknown }).__SQC_RISE_V2_DONE = 1;
     (globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD = { p: +p.toFixed(3), done: done ? 1 : 0, exit: done ? 'success' : 'run', elapsed: +this.elapsed.toFixed(3), mode: 'riseV2' };
     return { qRef: this.qRef, tauGravity: this.tauGravity, ff: this.ff, support, mode: 'riseV2', kp: this.kp, kd: this.kd };
   }

@@ -259,7 +259,7 @@ export class SquatDownCommand implements LowerBodyCommand {
     }
     // 大腿根侧向虚拟锁：高刚度目标，不做物理硬约束。
     // 膝内收作为随机变量：每次蹲下抽一次 hip0 偏置（0..amp），保持旧交接目标结构。
-    const hipLockKp = Math.abs(num('SQC_HIP0_LOCK_KP', 300));
+    const hipLockKp = stance ? Math.abs(num('SQC_HIP0_LOCK_KP_STANCE', 900)) : Math.abs(num('SQC_HIP0_LOCK_KP', 300));
     const hipLockKd = Math.abs(num('SQC_HIP0_LOCK_KD', 20));
     if (this.hipInRandom === null) {
       const fixed = num('SQC_HIP_IN_TARGET', 0);
