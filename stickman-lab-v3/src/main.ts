@@ -511,6 +511,18 @@ async function boot(): Promise<void> {
 
   // ── 动作按钮 → 动作层（独立系统）──
   const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('#actions button'));
+  const walkComBtn = document.getElementById('walkcom') as HTMLButtonElement | null;
+  if (walkComBtn) {
+    const modes = ['calibrated', 'compare', 'dynamic'] as const;
+    let modeIdx = 0;
+    walkComBtn.textContent = '步态CoM: calibrated';
+    walkComBtn.addEventListener('click', () => {
+      modeIdx = (modeIdx + 1) % modes.length;
+      const m = modes[modeIdx]!;
+      (globalThis as { __SQC_WALK_STEP_COM_MODE?: string }).__SQC_WALK_STEP_COM_MODE = m;
+      walkComBtn.textContent = `步态CoM: ${m}`;
+    });
+  }
   const squatButton = buttons.find((b) => b.dataset.act === 'squat') ?? null;
   const pairBtn = buttons.find((b) => b.dataset.act === 'pairpause');
   if (pairBtn) pairBtn.textContent = `驱动层：${__ENV.SQC_PASSIVE_MODE === '1' ? '被动刚度' : 'pairPD'}`;

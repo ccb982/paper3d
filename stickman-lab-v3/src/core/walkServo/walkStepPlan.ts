@@ -8,12 +8,17 @@ export interface StepPlan {
   forward: number;
   lateral: number;
   yaw: number;
+  /** 世界系实际落点位置（优先于 forward/lateral 换算结果）。 */
+  targetX?: number;
+  targetZ?: number;
   /** 落点地面高度（世界 y）；缺省沿用当前地面。 */
   targetY?: number;
   /** 该步抬脚净空高度。 */
   clearance?: number;
   duration?: number;
   maxFeedback?: number;
+  /** 该步动态计算的 CoM/XCoM/前向 lead 结果（用于诊断与标定比较）。 */
+  comPlan?: { mode: 'calibrated' | 'dynamic' | 'compare'; comX: number; xcomX: number; omega: number; leadOldCalibrated: number; leadDynamic: number; leadCalibratedMin: number; leadCalibratedMax: number; leadUsed: number; deltaDynamicVsCalibrated: number };
 }
 
 export interface WalkIntent {
