@@ -51,6 +51,20 @@ function footXZ(w: World, side: 'l' | 'r'): { x: number; z: number } {
   return { x: p.x, z: p.z };
 }
 
+/** 骨盆水平前向（世界 XZ）。行走/停步后脚可能外撇且左右外撇角不同，用脚平均前向判错步会把已对齐脚误判成 staggered。 */
+function pelvisForwardXZ(w: World): { x: number; z: number } | null {
+  const bi = w.body.indexByKey.get('torso');
+  if (bi === undefined) return null;
+  const q = w.body.bodies[bi]!.rotation();
+  const n = Math.hypot(q.x, q.y, q.z, q.w) || 1;
+  const x = q.x / n, y = q.y / n, z = q.z / n, ww = q.w / n;
+  const fx = 1 - 2 * (y * y + z * z);
+  const fz = 2 * (x * z - y * ww);
+  const len = Math.hypot(fx, fz);
+  if (len < 1e-4) return null;
+  return { x: fx / len, z: fz / len };
+}
+
 export function readSquatStanceFrame(w: World): SquatStanceFrame {
   const mid = feetMidXZ(w.body);
   const fl = footForward(w, 'l');
@@ -59,20 +73,23 @@ export function readSquatStanceFrame(w: World): SquatStanceFrame {
   if (fl && fr) { fx = fl.x + fr.x; fz = fl.z + fr.z; }
   else if (fl) { fx = fl.x; fz = fl.z; }
   else if (fr) { fx = fr.x; fz = fr.z; }
-  const len = Math.hypot(fx, fz);
-  if (len < 1e-4) { fx = 1; fz = 0; } else { fx /= len; fz /= len; }
+  const footLen = Math.hypot(fx, fz);
+  if (footLen < 1e-4) { fx = 1; fz = 0; } else { fx /= footLen; fz /= footLen; }
   const footFwdX = fx, footFwdZ = fz;
   const footL = footXZ(w, 'l');
   const footR = footXZ(w, 'r');
   const lineX = footR.x - footL.x, lineZ = footR.z - footL.z;
   const lineLen = Math.hypot(lineX, lineZ);
-  // 站姿朝向 = 双脚连线的法方向（取与双脚实际前向同号的一侧）；脚偏/错步不再用脚 quat 平均作蹲姿轴。
-  let nx = footFwdX, nz = footFwdZ;
-  if (lineLen > 0.03) {
+  // 站姿朝向优先用骨盆水平前向（行走/停步实际朝向）。脚外撇角左右略有差异时，
+  // 用脚平均前向算 along 会把“并排对齐但脚外撇不对称”误判为 staggered/错步。
+  const pelv = pelvisForwardXZ(w);
+  let nx = pelv ? pelv.x : footFwdX;
+  let nz = pelv ? pelv.z : footFwdZ;
+  if (!pelv && lineLen > 0.03) {
     nx = -lineZ / lineLen; nz = lineX / lineLen;
     if (nx * footFwdX + nz * footFwdZ < 0) { nx = -nx; nz = -nz; }
   }
-  const walkAlong = lineX * footFwdX + lineZ * footFwdZ;
+  const walkAlong = lineX * nx + lineZ * nz;
   const local = (p: { x: number; z: number }) => {
     const dx = p.x - mid.x, dz = p.z - mid.z;
     return { x: dx * nx + dz * nz, z: -dx * nz + dz * nx };

@@ -1,6 +1,7 @@
 import type { World } from './world';
 import type { ControlModule } from './control';
 import { captureSquatCourt, type CourtState } from './court';
+import { readStanceFrame } from './stanceFrame';
 import { squatFrame } from './servo/squat';
 import { supportClean } from './servo/supportClean';
 import { freezeUpperStep } from './servo/rescue';
@@ -158,16 +159,16 @@ export class SquatRuntime {
     (globalThis as { __SQC_RISE_WORLD?: unknown }).__SQC_RISE_WORLD = w;
     w.switchPoseState('stand');
     ctl.resetCourt();
-    const fiL = w.body.indexByKey.get('foot_l'), fiR = w.body.indexByKey.get('foot_r');
-    const staggered = fiL !== undefined && fiR !== undefined
-      && Math.abs(w.body.bodies[fiL]!.translation().x - w.body.bodies[fiR]!.translation().x) > 0.02;
+    // 错步判定跟站姿坐标系（骨盆朝向）一致，不能只看世界 x 差：行走后脚并排但朝向略偏时 x 差≈2cm 会误判错步。
+    const sf0 = readStanceFrame(w);
+    const staggered = sf0.staggered && Math.abs(sf0.alongOffset) > 0.02;
     this.staggered = staggered;
-    if (staggered) {
-      this.awaitRighting = false;
-      ctl.actions.play('squatDown');
-    } else {
-      requestStandRighting(w, false, true);
-    }
+    // 行走末步已对齐并已由 StandCommand 稳定站立：不再用 world-home StandRighting 预对齐
+    // （它会把行走后不在世界原点的 COM 往旧 home 拉，造成侧移/冲击后再交给蹲下）。
+    // 蹲下命令自身有 0.15s 站立清理 + 0.35s 入口平滑，并从当前实际站姿捕获 q0。
+    this.awaitRighting = false;
+    ctl.actions.play('squatDown');
+    void staggered;
   }
 
   step(): SquatStepResult {

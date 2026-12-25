@@ -108,6 +108,44 @@ export class StandServoCommand implements LowerBodyCommand {
         if (/^(hip|knee|foot|ankle|spine|neck)_/.test(d.name)) this.qRef[i] = this.entryQ[i]!;
       }
     }
+    // 站立姿态层横向平衡：仅靠 CoP/载荷分配不能把 COM 拉回脚中心（PD 锁住站姿形状），
+    // 按实测 COM 侧偏与侧向速度调整双髋 0 轴外展角，使 COM 真正移到实际双脚中线上，再交给 CoP 细调。
+    if (st0 && st0.feet[0]?.contact && st0.feet[1]?.contact) {
+      const envL = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+      const kP = Math.max(0, Number(envL.SQC_STAND_LAT_KP ?? 1.5) || 0);
+      const kD = Math.max(0, Number(envL.SQC_STAND_LAT_KD ?? 0.30) || 0);
+      const midX = 0.5 * (Number(st0.feet[0]?.footX ?? 0) + Number(st0.feet[1]?.footX ?? 0));
+      const midZ = 0.5 * (Number(st0.feet[0]?.footZ ?? 0) + Number(st0.feet[1]?.footZ ?? 0));
+      const ex = (Number(st0.comX) || 0) - midX;
+      const ez = (Number(st0.comZ) || 0) - midZ;
+      const fwd = stance.fwdX !== 0 || stance.fwdZ !== 0 ? stance : { fwdX: 1, fwdZ: 0 };
+      const latX = -fwd.fwdZ, latZ = fwd.fwdX;
+      const offLat = ex * latX + ez * latZ;
+      const velLat = (Number(st0.comVX) || 0) * latX + (Number(st0.comVZ) || 0) * latZ;
+      const desiredShift = Math.max(-0.08, Math.min(0.08, -(kP * offLat + kD * velLat)));
+      const delta: Record<'l' | 'r', number> = { l: 0, r: 0 };
+      for (const sd of ['l', 'r'] as const) {
+        const i0 = body.dofByName(`hip_${sd}`, 0);
+        const fb = body.indexByKey.get(`foot_${sd}`);
+        if (i0 < 0 || fb === undefined) continue;
+        const hd = body.dofs[i0]!;
+        const fp = body.bodies[fb]!.translation();
+        const rx = fp.x - hd.anchorWorld[0]!, ry = fp.y - hd.anchorWorld[1]!, rz = fp.z - hd.anchorWorld[2]!;
+        const ax = hd.axisWorld[0]!, ay = hd.axisWorld[1]!, az = hd.axisWorld[2]!;
+        const cx = ay * rz - az * ry, cz = ax * ry - ay * rx;
+        const shiftPerQ = -(cx * latX + cz * latZ);
+        if (Math.abs(shiftPerQ) > 0.05) {
+          delta[sd] = Math.max(-0.20, Math.min(0.20, desiredShift / shiftPerQ));
+          this.qRef[i0] = this.qRef[i0]! + delta[sd];
+        }
+      }
+      (globalThis as { __SQC_STAND_LAT?: unknown }).__SQC_STAND_LAT = {
+        t: +ctx.world.clock.toFixed(3), offLat: +offLat.toFixed(4), velLat: +velLat.toFixed(3),
+        desiredShift: +desiredShift.toFixed(4), dL: +delta.l.toFixed(3), dR: +delta.r.toFixed(3),
+        qRefL: body.dofByName('hip_l', 0) >= 0 ? +this.qRef[body.dofByName('hip_l', 0)]!.toFixed(3) : null,
+        qRefR: body.dofByName('hip_r', 0) >= 0 ? +this.qRef[body.dofByName('hip_r', 0)]!.toFixed(3) : null,
+      };
+    }
     this.tauGravity.fill(0);
     this.ff.fill(0);
 
@@ -115,21 +153,40 @@ export class StandServoCommand implements LowerBodyCommand {
     if (st0) {
       let target = this.handoffSupport;
       this.handoffSupport = null;
-      if (!target && this.handoffBalance) {
+      if (!target && st0) {
+        const activeFootX = st0.feet[0]?.contact ? Number(st0.feet[0]?.footX ?? 0) : Number(st0.feet[1]?.footX ?? 0);
+        const activeFootZ = st0.feet[0]?.contact ? Number(st0.feet[0]?.footZ ?? 0) : Number(st0.feet[1]?.footZ ?? 0);
+        // 站姿/起立交接后持续用 XCoM 动态 CoP 目标：以实际双脚中点为平衡中心，
+        // 不再只在 handoff/staggered 的前 0.5s 做一次；否则行走后脚位略偏/略斜时
+        // 交接站立会长期 60/40 偏载（COM 停在脚中点一侧）。
         const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
-        const kp = Math.max(0, Number(env.SQC_STAND_HANDOFF_KP ?? 3.0) || 0);
+        const kp = Math.max(0, Number(env.SQC_STAND_BALANCE_KP ?? 0.75) || 0);
         const h = Math.max(0.55, Number(st0.comY) || 0.94);
         const om = Math.sqrt(9.81 / h);
-        const fx = staggered ? this.stanceCenterX : 0.5 * (Number(st0.feet[0]?.footX ?? 0) + Number(st0.feet[1]?.footX ?? 0));
-        const fz = staggered ? this.stanceCenterZ : 0.5 * (Number(st0.feet[0]?.footZ ?? 0) + Number(st0.feet[1]?.footZ ?? 0));
+        // 平衡中心用实际双脚中心（不是 hull 质心）：staggered/脚外撇不对称时 hull 质心会偏移，
+        // 把 COM 吊在质心上仍会造成 55/45 长期偏载。脚中心让左右竖直载荷收敛到 50/50。
+        const haveBoth = !!st0.feet[0]?.contact && !!st0.feet[1]?.contact;
+        const fx = haveBoth
+          ? 0.5 * (Number(st0.feet[0]?.footX ?? 0) + Number(st0.feet[1]?.footX ?? 0))
+          : (activeFootX);
+        const fz = haveBoth
+          ? 0.5 * (Number(st0.feet[0]?.footZ ?? 0) + Number(st0.feet[1]?.footZ ?? 0))
+          : (activeFootZ);
         const cx = Number(st0.comX) || 0, cz = Number(st0.comZ) || 0;
         const cvx = Number(st0.comVX) || 0, cvz = Number(st0.comVZ) || 0;
+        const spd = Math.hypot(cvx, cvz);
         target = {
           copX: cx + cvx / om + kp * (cx - fx),
           copZ: cz + cvz / om + kp * (cz - fz),
         };
+        (globalThis as { __SQC_STAND_BALANCE?: unknown }).__SQC_STAND_BALANCE = {
+          t: +ctx.world.clock.toFixed(3), com: [+cx.toFixed(4), +cz.toFixed(4)],
+          center: [+fx.toFixed(4), +fz.toFixed(4)], vel: [+cvx.toFixed(3), +cvz.toFixed(3)],
+          err: +Math.hypot(cx - fx, cz - fz).toFixed(4), speed: +spd.toFixed(3),
+          target: [+target.copX.toFixed(4), +target.copZ.toFixed(4)],
+        };
       }
-      if (target && standGeo && staggered) {
+      if (target && standGeo) {
         const q = projectPolyMargin({ x: target.copX, z: target.copZ }, standGeo.hull, standGeo.targetMargin);
         target = { copX: q.x, copZ: q.z };
       }

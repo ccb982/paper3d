@@ -30,6 +30,10 @@ export class RiseCommandV2 implements LowerBodyCommand {
   private readonly kd: Float64Array;
   private readonly torso = new TorsoCommand();
   private riseDeltaY = 0;
+  private depthInit = false;
+  private pStart = 1;
+  private riseAdaptiveT = 1.4;
+  private settleT = 0;
 
   constructor(private readonly n: number) {
     this.tauGravity = new Float64Array(n);
@@ -48,6 +52,10 @@ export class RiseCommandV2 implements LowerBodyCommand {
     this.kp.fill(Number.NaN);
     this.kd.fill(Number.NaN);
     this.riseDeltaY = 0;
+    this.depthInit = false;
+    this.pStart = 1;
+    this.riseAdaptiveT = Math.max(0.2, Math.abs(num('SQC_RISE_V2_T', 1.4)));
+    this.settleT = 0;
   }
 
   step(ctx: LowerBodyContext): LowerBodyOutput {
@@ -59,11 +67,35 @@ export class RiseCommandV2 implements LowerBodyCommand {
       this.elapsed = 0;
     }
     this.elapsed += dt;
-    const riseT = Math.max(0.2, Math.abs(num('SQC_RISE_V2_T', 1.4)));
-    const p = Math.max(0, 1 - smooth(Math.min(1, this.elapsed / riseT)));
     const st0 = ctx.stage0 ?? (globalThis as { __SQC_STAGE0?: Stage0State }).__SQC_STAGE0;
     const stanceIntent = getSquatStanceIntent(ctx.world);
+    const riseBase = Math.max(0.2, Math.abs(num('SQC_RISE_V2_T', 1.4)));
 
+    // 自适应起立：从当前真实髋/膝屈曲深度求起始路径参数 pStart（不再总从 p=1 底部重新往下压），
+    // 不同蹲深/起始姿态只走剩余行程；行程越浅用时越短，避免固定 1.4s 路径对浅蹲/深蹲都硬套。
+    if (!this.depthInit) {
+      this.depthInit = true;
+      this.pStart = 1;
+      this.riseAdaptiveT = riseBase;
+      if (stanceIntent && stanceIntent.qStand.length === this.n && this.entryQ) {
+        const q0 = stanceIntent.qStand;
+        const avgQ = (n: string, arr: Float64Array): number => {
+          const a = body.dofByName(`${n}_l`, 2), b = body.dofByName(`${n}_r`, 2);
+          return a >= 0 && b >= 0 ? 0.5 * (arr[a]! + arr[b]!) : 0;
+        };
+        const p1 = samplePPath(1);
+        const curHip = avgQ('hip', this.entryQ), curKnee = avgQ('knee', this.entryQ);
+        const standHip = avgQ('hip', q0), standKnee = avgQ('knee', q0);
+        const dHip = p1.hip - standHip, dKnee = p1.knee - standKnee;
+        const fHip = Math.abs(dHip) > 1e-4 ? (curHip - standHip) / dHip : 1;
+        const fKnee = Math.abs(dKnee) > 1e-4 ? (curKnee - standKnee) / dKnee : 1;
+        this.pStart = clamp(0.5 * (fHip + fKnee), 0.08, 1);
+        this.riseAdaptiveT = riseBase * (0.55 + 0.45 * this.pStart);
+      }
+    }
+    const riseT = this.riseAdaptiveT;
+    let p = this.pStart * (1 - smooth(Math.min(1, this.elapsed / riseT)));
+    if (this.elapsed >= riseT) p = 0;
     if (stanceIntent && stanceIntent.qStand.length === this.n) {
       const q0 = stanceIntent.qStand;
       const bodyN = this.n;
@@ -117,7 +149,7 @@ export class RiseCommandV2 implements LowerBodyCommand {
       const omLat = Math.sqrt(9.81 / Math.max(0.3, comNow[1] ?? 0.8));
       const latOff = (comNow[0]! - cX0) * latX2 + (comNow[2]! - cZ0) * latZ2;
       const latVel = velNow[0]! * latX2 + velNow[2]! * latZ2;
-      const shiftDesired = clamp(-(latOff + latVel / omLat), -0.10, 0.10);
+      const shiftDesired = clamp(-2.5 * (latOff + latVel / omLat), -0.15, 0.15);
       const hipLatDelta: Record<'l' | 'r', number> = { l: 0, r: 0 };
       for (const sd of ['l', 'r'] as const) {
         const i0 = body.dofByName(`hip_${sd}`, 0);
@@ -130,7 +162,7 @@ export class RiseCommandV2 implements LowerBodyCommand {
         const ax = hd.axisWorld[0]!, ay = hd.axisWorld[1]!, az = hd.axisWorld[2]!;
         const cx = ay * rz - az * ry, cz = ax * ry - ay * rx;
         const shiftPerQ = -(cx * latX2 + cz * latZ2);
-        if (Math.abs(shiftPerQ) > 0.05) hipLatDelta[sd] = clamp(shiftDesired / shiftPerQ, -0.25, 0.25);
+        if (Math.abs(shiftPerQ) > 0.05) hipLatDelta[sd] = clamp(shiftDesired / shiftPerQ, -0.30, 0.30);
       }
       for (const sd of ['l', 'r'] as const) {
         const hi = jIdx(`hip_${sd}`), ki = jIdx(`knee_${sd}`), fi = jIdx(`foot_${sd}`);
@@ -145,7 +177,7 @@ export class RiseCommandV2 implements LowerBodyCommand {
           if (i < 0) continue;
           const vTgt = q0[i]! + (nm === `hip_${sd}` && ax === 0 ? hipLatDelta[sd] : 0);
           const isHip0 = nm === `hip_${sd}` && ax === 0;
-          setAng(nm, ax, vTgt, isHip0 ? 150 : nm.startsWith('knee') ? 220 : nm.startsWith('hip') ? 300 : 200, (isHip0 ? 0.05 : 0.02) * Math.max(10, body.dofs[i]!.tauMax));
+          setAng(nm, ax, vTgt, isHip0 ? 600 : nm.startsWith('knee') ? 220 : nm.startsWith('hip') ? 300 : 200, (isHip0 ? 0.08 : 0.02) * Math.max(10, body.dofs[i]!.tauMax));
         }
       }
       // 躯干任务：专用 TorsoCommand 生成脊柱 PD 目标；起立初段允许躯干保持适度前倾，再回竖直。
@@ -214,8 +246,35 @@ export class RiseCommandV2 implements LowerBodyCommand {
       }
       const fzL = st0!.feet[0]!.sensor.fz, fzR = st0!.feet[1]!.sensor.fz;
       const bothContact = fzL > 0.1 * mg && fzR > 0.1 * mg;
+      {
+        const iL = body.dofByName('hip_l', 0), iR = body.dofByName('hip_r', 0);
+        (globalThis as { __SQC_RISE_LAT?: unknown }).__SQC_RISE_LAT = {
+          t: +ctx.world.clock.toFixed(3), p: +p.toFixed(3), latOff: +latOff.toFixed(4), latVel: +latVel.toFixed(3),
+          shiftDesired: +shiftDesired.toFixed(4), dL: +hipLatDelta.l.toFixed(3), dR: +hipLatDelta.r.toFixed(3),
+          q0L: iL >= 0 ? +q0[iL]!.toFixed(3) : null, q0R: iR >= 0 ? +q0[iR]!.toFixed(3) : null,
+          qRefL: iL >= 0 ? +this.qRef[iL]!.toFixed(3) : null, qRefR: iR >= 0 ? +this.qRef[iR]!.toFixed(3) : null,
+          qL: iL >= 0 ? +body.dofs[iL]!.angle.toFixed(3) : null, qR: iR >= 0 ? +body.dofs[iR]!.angle.toFixed(3) : null,
+          fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0),
+        };
+      }
       const support: LowerBodyOutput['support'] = bothContact ? 'both' : fzL > 0.1 * mg ? 'l' : fzR > 0.1 * mg ? 'r' : 'none';
-      const done = this.elapsed >= riseT + 0.12 && bothContact;
+      // 起立完成门控：不仅看时间+双脚接触，还要 COM/XCoM 收回实际双脚中点、
+      // 横向/纵向速度收敛且达到站立膝/髋伸展，稳定保持一小段才交接给 StandCommand。
+      // 否则刚起立就带侧向摆动/偏载交给站立，出现交接后站立晃动和长期 60/40 偏载。
+      const comNowE = ctx.sensors?.com ?? new Float64Array(3);
+      const velNowE = ctx.sensors?.comVel ?? new Float64Array(3);
+      const midX = 0.5 * (st0!.feet[0]!.footX + st0!.feet[1]!.footX);
+      const midZ = 0.5 * (st0!.feet[0]!.footZ + st0!.feet[1]!.footZ);
+      const comErrE = Math.hypot((comNowE[0] ?? 0) - midX, (comNowE[2] ?? 0) - midZ);
+      const spdE = Math.hypot(velNowE[0] ?? 0, velNowE[2] ?? 0);
+      const avgAbs = (n: string): number => {
+        const a = body.dofByName(`${n}_l`, 2), b = body.dofByName(`${n}_r`, 2);
+        return a >= 0 && b >= 0 ? 0.5 * (Math.abs(body.dofs[a]!.angle) + Math.abs(body.dofs[b]!.angle)) : 9;
+      };
+      const poseOk = avgAbs('hip') <= 0.10 && avgAbs('knee') <= 0.10;
+      const settled = this.elapsed >= riseT + 0.10 && bothContact && poseOk && comErrE <= 0.03 && spdE <= 0.08;
+      this.settleT = settled ? this.settleT + dt : 0;
+      const done = settled && this.settleT >= 0.20;
       if (done) (globalThis as { __SQC_RISE_V2_DONE?: unknown }).__SQC_RISE_V2_DONE = 1;
       (globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD = {
         p: +p.toFixed(3), done: done ? 1 : 0, exit: done ? 'success' : 'run',
@@ -223,7 +282,8 @@ export class RiseCommandV2 implements LowerBodyCommand {
       };
       (globalThis as { __SQC_RISE_V2?: unknown }).__SQC_RISE_V2 = {
         t: +ctx.world.clock.toFixed(3), elapsed: +this.elapsed.toFixed(3), p: +p.toFixed(3),
-        support, feasible: bothContact, done: done ? 1 : 0, poseErr: 0,
+        support, feasible: bothContact, done: done ? 1 : 0, poseErr: +comErrE.toFixed(4),
+        comErr: +comErrE.toFixed(4), speed: +spdE.toFixed(3), settleT: +this.settleT.toFixed(2), poseOk: poseOk ? 1 : 0,
         fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0), bothContact, mode: 'path',
       };
       return { qRef: this.qRef, tauGravity: this.tauGravity, ff: this.ff, support, mode: 'riseV2', kp: this.kp, kd: this.kd };

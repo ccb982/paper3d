@@ -771,6 +771,15 @@ export class FastWalkEngine {
       pX = comX + (h / G) * clamp(kH * (comX - midX) + dH * comVX, -1.6, 1.6);
       pZ = comZ + (h / G) * clamp(kH * (comZ - midHoldZ) + dH * comVZ, -1.6, 1.6);
     }
+    // 最后一步/急停步在摆动期就开始削前向动量：把 CoP 目标放到 COM 前方脚趾侧，
+    // 避免小步落稳后 COM 已越过足尖，再进入 hold/Stand 已经无法制动。
+    const finalBrakeSwing = (this.maxSteps > 0 && this.completedSteps >= this.maxSteps - 1 && this.mode === 'swing')
+      || this.alignLandingStep;
+    if (finalBrakeSwing && !this.stopRequested) {
+      const bk = envNum('SQC_FAST_FINAL_BRAKE_K', 2.4);
+      pX = comX + (h / G) * clamp(bk * comVX, -1.4, 1.4);
+      pZ = comZ + (h / G) * clamp(bk * comVZ, -1.4, 1.4);
+    }
     if (this.stopRequested && (this.mode === 'double' || this.mode === 'transfer')) {
       const stopBrake = envNum('SQC_FAST_STOP_BRAKE_K', 2.4);
       pX = comX + (h / G) * clamp(stopBrake * comVX, -1.4, 1.4);
@@ -1034,12 +1043,16 @@ export class FastWalkEngine {
       const midXHold = 0.5 * (anchorStance.foot.x + (this.anchors[this.swing]?.foot.x ?? anchorStance.foot.x));
       const midZHold = 0.5 * (anchorStance.foot.z + (this.anchors[this.swing]?.foot.z ?? anchorStance.foot.z));
       const centerErr = Math.hypot(st.comX - midXHold, st.comZ - midZHold);
-      // 滑移急停：不再苛刻等 COM 严格居中，只要双脚着地、姿态未倒就尽快交给 StandCommand 稳住。
+      // 正常计划停止必须等 COM 真正收回双支撑内且速度收敛后再交给 StandCommand；
+      // 之前为防 hold 死等把速度/中心一起放宽到 0.45m/s、8cm，会让行走末步在 COM 仍远离脚中线时
+      // 就宣告 standing，随后蹲下预对齐阶段直接后倒（“行走后蹲起爆”）。急停(slipStop)才保留放宽。
       const stopGate = this.stopRequested || this.slipStop;
-      const centerOk = centerErr <= (stopGate ? 0.08 : envNum('SQC_FAST_STAND_READY_CENTER', 0.015));
+      const centerLimit = this.slipStop ? 0.08 : this.stopRequested ? envNum('SQC_FAST_STOP_READY_CENTER', 0.035) : envNum('SQC_FAST_STAND_READY_CENTER', 0.015);
+      const speedLimit = this.slipStop ? 0.45 : this.stopRequested ? envNum('SQC_FAST_STOP_READY_SPEED', 0.12) : envNum('SQC_FAST_STAND_READY_SPEED', 0.06);
+      const centerOk = centerErr <= centerLimit;
       const standUpOk = sf.contact && wf.contact
         && Math.abs(st.comY - this.comY0) <= (stopGate ? 0.30 : envNum('SQC_FAST_STAND_READY_COM_TOL', 0.03))
-        && Math.hypot(st.comVX, st.comVZ) <= (stopGate ? 0.45 : envNum('SQC_FAST_STAND_READY_SPEED', 0.06))
+        && Math.hypot(st.comVX, st.comVZ) <= speedLimit
         && Math.abs(st.comVY) <= (stopGate ? 0.45 : 0.12)
         && Math.abs(pelvisAngles[0]) < (stopGate ? 0.30 : 0.20) && Math.abs(pelvisAngles[2]) < (stopGate ? 0.30 : 0.20)
         && centerOk;
@@ -1071,8 +1084,13 @@ export class FastWalkEngine {
     if (this.mode === 'transfer') {
       const denom = sf.fz + wf.fz;
       const shareNew = denom > 1e-6 ? wf.fz / denom : 0;
+      // 对齐停止步/急停步双足并排，最终是 50/50 支撑；不能等新脚达到 58% 才确认，
+      // 否则新脚永远到不了门槛，旧支撑脚在长等待中承重漂移触发误报 slip-stop。
+      const alignTransfer = this.alignLandingStep;
+      const confirmShare = envNum(alignTransfer ? 'SQC_FAST_ALIGN_CONFIRM_SHARE' : 'SQC_FAST_TRANSFER_CONFIRM_SHARE', alignTransfer ? 0.35 : 0.58);
+      const confirmT = envNum(alignTransfer ? 'SQC_FAST_ALIGN_CONFIRM_T' : 'SQC_FAST_TRANSFER_CONFIRM_T', alignTransfer ? 0.025 : 0.045);
       const loaded = sf.contact && wf.contact && wf.footTilt < 12 * DEG
-        && shareNew >= envNum('SQC_FAST_TRANSFER_CONFIRM_SHARE', 0.58);
+        && shareNew >= confirmShare;
       if (loaded) {
         this.transferGoodT += dt;
         this.transferLostT = 0;
@@ -1080,7 +1098,7 @@ export class FastWalkEngine {
         this.transferGoodT = 0;
         this.transferLostT = wf.contact ? 0 : this.transferLostT + dt;
       }
-      if (this.transferGoodT >= envNum('SQC_FAST_TRANSFER_CONFIRM_T', 0.045)) confirmTransfer = true;
+      if (this.transferGoodT >= confirmT) confirmTransfer = true;
       else if (this.transferLostT >= envNum('SQC_FAST_TRANSFER_CANCEL_T', 0.05)) cancelTransfer = true;
     }
     const state = this.publishState(st, out, {
@@ -1200,11 +1218,24 @@ export class FastWalkEngine {
     if (extra) {
       const stepMarker = this.stepMarkers.mark(this.completedSteps);
       (globalThis as { __SQC_WALK_STEP_MARKERS?: unknown }).__SQC_WALK_STEP_MARKERS = stepMarker;
+      const omegaM = Math.sqrt(9.81 / Math.max(0.3, st.comY));
+      const xcomX = st.comX + st.comVX / omegaM;
+      const xcomZ = st.comZ + st.comVZ / omegaM;
+      const supMinX = Math.min(sf.supportMinX, wf.supportMinX), supMaxX = Math.max(sf.supportMaxX, wf.supportMaxX);
+      const supMinZ = Math.min(sf.supportMinZ, wf.supportMinZ), supMaxZ = Math.max(sf.supportMaxZ, wf.supportMaxZ);
       (globalThis as { __SQC_FAST_WALK?: unknown }).__SQC_FAST_WALK = {
         t: +this.t.toFixed(3), mode: this.mode, phase: this.phase,
         stance: frameStance, swing: frameSwing, completed: this.completedSteps, frontSide: this.frontFootSide,
         com: [st.comX, st.comY, st.comZ].map(v => +v.toFixed(3)),
         vel: [st.comVX, st.comVY, st.comVZ].map(v => +v.toFixed(3)),
+        momentum: {
+          mass: +this.w.sk.massTotal.toFixed(1),
+          linear: +Math.hypot(st.comVX, st.comVZ).toFixed(3) * this.w.sk.massTotal,
+          omega: +omegaM.toFixed(3), xcomX: +xcomX.toFixed(3), xcomZ: +xcomZ.toFixed(3),
+          captureMarginX: +(Math.min(xcomX - supMinX, supMaxX - xcomX)).toFixed(3),
+          captureMarginZ: +(Math.min(xcomZ - supMinZ, supMaxZ - xcomZ)).toFixed(3),
+          finalBrake: +( (this.maxSteps > 0 && this.completedSteps >= this.maxSteps - 1 && this.mode === 'swing') || this.stopBiasActive ? 1 : 0),
+        },
         latDes: { z: +extra.lat.z.toFixed(3), vz: +extra.lat.vz.toFixed(3) },
         pDes: { x: +extra.pX.toFixed(3), z: +extra.pZ.toFixed(3) },
         cop: { x: +extra.totalCop.x.toFixed(3), z: +extra.totalCop.z.toFixed(3) },

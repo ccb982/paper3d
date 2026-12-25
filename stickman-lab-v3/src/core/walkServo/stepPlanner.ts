@@ -102,8 +102,8 @@ export function planCruiseStep(inp: CruiseStepInput): StepPlan {
   // 默认仍走标定旧路径；动态 CoM 只在对照/显式启用模式下影响输出，不直接替换源路径。
   const envC = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
   const overrideMode = (globalThis as { __SQC_WALK_STEP_COM_MODE?: string }).__SQC_WALK_STEP_COM_MODE;
-  const comModeRaw = String(overrideMode ?? envC.SQC_WALK_STEP_COM_MODE ?? 'calibrated');
-  const comMode: 'calibrated' | 'dynamic' | 'compare' = comModeRaw === 'dynamic' ? 'dynamic' : comModeRaw === 'compare' ? 'compare' : 'calibrated';
+  const comModeRaw = String(overrideMode ?? envC.SQC_WALK_STEP_COM_MODE ?? 'dynamic');
+  const comMode: 'calibrated' | 'dynamic' | 'compare' = comModeRaw === 'calibrated' ? 'calibrated' : comModeRaw === 'compare' ? 'compare' : 'dynamic';
   const leadOldCalibrated = Math.max(0.08, vPlace * inp.stepHorizon * 0.5);
   const leadDynamic = Math.max(0.08, vPlace * inp.stepHorizon * 0.5 + 0.20 * (xcomX - predictedX));
   const aLead = comMode === 'dynamic' ? clamp(leadDynamic, inp.minLead, inp.maxLead) : clamp(leadOldCalibrated, inp.minLead, inp.maxLead);

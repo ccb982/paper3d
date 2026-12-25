@@ -513,9 +513,9 @@ async function boot(): Promise<void> {
   const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('#actions button'));
   const walkComBtn = document.getElementById('walkcom') as HTMLButtonElement | null;
   if (walkComBtn) {
-    const modes = ['calibrated', 'compare', 'dynamic'] as const;
+    const modes = ['dynamic', 'calibrated', 'compare'] as const;
     let modeIdx = 0;
-    walkComBtn.textContent = '步态CoM: calibrated';
+    walkComBtn.textContent = '步态CoM: dynamic';
     walkComBtn.addEventListener('click', () => {
       modeIdx = (modeIdx + 1) % modes.length;
       const m = modes[modeIdx]!;

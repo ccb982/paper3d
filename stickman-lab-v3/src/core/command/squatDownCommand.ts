@@ -208,12 +208,11 @@ export class SquatDownCommand implements LowerBodyCommand {
     this.latLocked = p > 0.55;
 
     if (this.latLocked) {
-      if (!this.latRef) {
-        const g0 = (name: string, axis: number): number => { const i = body.dofByName(name, axis); return i >= 0 ? body.dofs[i]!.angle : 0; };
-        this.latRef = { kneeL: g0('knee_l', 0), kneeR: g0('knee_r', 0) };
-      }
-      setAng('knee_l', 0, this.latRef.kneeL, 200, 0.02 * Math.max(10, body.dofs[body.dofByName('knee_l', 0)]!.tauMax));
-      setAng('knee_r', 0, this.latRef.kneeR, 200, 0.02 * Math.max(10, body.dofs[body.dofByName('knee_r', 0)]!.tauMax));
+      // 深蹲段膝侧向保持入口基线，不能锁定在已经发生侧漂后的姿态上；
+      // 侧向纠偏始终由 hip0 目标承担（见下），否则行走后非对称落脚会把偏移锁死。
+      const k0l = body.dofByName('knee_l', 0), k0r = body.dofByName('knee_r', 0);
+      if (k0l >= 0) setAng('knee_l', 0, this.q0[k0l]!, 200, 0.02 * Math.max(10, body.dofs[k0l]!.tauMax));
+      if (k0r >= 0) setAng('knee_r', 0, this.q0[k0r]!, 200, 0.02 * Math.max(10, body.dofs[k0r]!.tauMax));
     } else {
       const e = (this.fzLp - this.fzRp) / Math.max(1, this.fzLp + this.fzRp);
       const hipExcess = Math.abs(e) - num('HIP_TH', 0.10);
@@ -282,10 +281,23 @@ export class SquatDownCommand implements LowerBodyCommand {
       const sign = side === 'l' ? 1 : -1;
       // 交接前保持与旧基线相同的 hip0 目标结构，避免锁定后目标突变。
       // 不对称站姿（行走后）保持该腿实际髋外展角，不再强加对称内收偏置。
-      this.qRef[i] = stance ? this.q0[i]! : this.q0[i]! + sign * hipIn;
+      // 叠加基于 XCoM-脚中线侧偏的 hip0 几何纠偏（之前算出的 hipLatDelta 被此处覆盖，导致行走后蹲下侧漂）。
+      this.qRef[i] = (stance ? this.q0[i]! : this.q0[i]! + sign * hipIn) - hipLatDelta[side];
       this.kp[i] = hipLockKp;
       this.kd[i] = hipLockKd;
       this.ff[i] = 0;
+    }
+    {
+      const iL = body.dofByName('hip_l', 0), iR = body.dofByName('hip_r', 0);
+      (globalThis as { __SQC_SQD_LAT?: unknown }).__SQC_SQD_LAT = {
+        t: +ctx.world.clock.toFixed(3), p: +p.toFixed(3), stance: stance ? 1 : 0,
+        comLat: +comLatUse.toFixed(4), velLat: +velLatUse.toFixed(3), goal: +latShiftGoal.toFixed(4),
+        dL: +hipLatDelta.l.toFixed(3), dR: +hipLatDelta.r.toFixed(3), latLocked: this.latLocked ? 1 : 0,
+        q0L: iL >= 0 ? +this.q0[iL]!.toFixed(3) : null, q0R: iR >= 0 ? +this.q0[iR]!.toFixed(3) : null,
+        qRefL: iL >= 0 ? +this.qRef[iL]!.toFixed(3) : null, qRefR: iR >= 0 ? +this.qRef[iR]!.toFixed(3) : null,
+        qL: iL >= 0 ? +body.dofs[iL]!.angle.toFixed(3) : null, qR: iR >= 0 ? +body.dofs[iR]!.angle.toFixed(3) : null,
+        fzL: +fzL.toFixed(0), fzR: +fzR.toFixed(0),
+      };
     }
 
     if (stance) {
