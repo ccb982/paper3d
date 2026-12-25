@@ -14,6 +14,7 @@ import { SingleLegUpperBody, type UpperBodyBalance } from './singleLegUpperBody'
 import { canReleaseRear, forwardStep, initialLanes, legPhases, type LegPhases, type StepLanes, type StepPhase } from './alternatingStep';
 import { computeWalkStage2 } from './walkStage2';
 import { FastWalkEngine } from './fastWalkEngine';
+import type { StepPlan } from '../walkServo/walkStepPlan';
 
 type Phase = StepPhase;
 export type StepMode = 'first' | 'repeat';
@@ -285,6 +286,8 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
   get pendingSide(): SingleLegSide | null { return this.pendingSupport; }
 
   cancelPending(): void { this.pendingSupport = null; this.fastEngine?.requestStop(); }
+  requestStepPlan(plan: StepPlan | null): void { this.fastEngine?.requestStepPlan(plan); }
+  requestStopAlign(align: boolean): void { this.pendingSupport = null; this.fastEngine?.requestStopWithAlign(align); }
 
   private setPhase(phase: Phase): void {
     this.phase = phase;

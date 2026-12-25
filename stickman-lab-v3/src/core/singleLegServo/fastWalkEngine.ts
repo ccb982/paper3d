@@ -13,6 +13,8 @@ import { SingleLegUpperBody } from './singleLegUpperBody';
 import type { SingleLegState } from './singleLegReducedCommand';
 import { computeWalkStage2, type WalkStage2Result } from './walkStage2';
 import { WalkStepMarkers } from '../walkServo/walkStepMarkers';
+import type { StepPlan } from '../walkServo/walkStepPlan';
+import { planCruiseStep, planStopAlignment } from '../walkServo/stepPlanner';
 
 const envNum = (k: string, d: number): number => {
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
@@ -134,6 +136,9 @@ export class FastWalkEngine {
   private swingStart: V3 = [0, 0, 0];
   private swingYaw = 0;
   private swingTarget: { x: number; z: number } | null = null;
+  private explicitPlan: StepPlan | null = null;
+  private stopAlignWanted = false;
+  private alignDone = false;
   private latOrigin = 0;
   private latSideSign = -1;
   private useLatPhase = false;
@@ -186,6 +191,13 @@ export class FastWalkEngine {
   }
 
   requestStop(): void { this.stopRequested = true; }
+  requestStepPlan(plan: StepPlan | null): void { this.explicitPlan = plan; }
+  requestStopWithAlign(align: boolean): void {
+    if (!align) { this.requestStop(); return; }
+    this.stopAlignWanted = true;
+    this.alignDone = false;
+    this.stopRequested = false;
+  }
 
   private init(ctx: LowerBodyContext): boolean {
     const st = ctx.stage0;
@@ -492,6 +504,22 @@ export class FastWalkEngine {
       const stanceOk = sf.contact && sf.fz >= envNum('SQC_FAST_DOUBLE_STANCE_MIN', 0.52) * weight;
       const rearUnloaded = wf.fz <= envNum('SQC_FAST_DOUBLE_REAR_MAX', 0.24) * weight;
       this.unloadT += dt;
+      if (this.stopAlignWanted && !this.alignDone) {
+        // 停止对齐：在本步落地后的双支撑里规划后腿一条 align 步；规划失败则直接停。
+        const yaw = this.pelvisYaw0;
+        const fx = Math.cos(yaw), fz = -Math.sin(yaw);
+        const aL = this.anchors.l?.foot, aR = this.anchors.r?.foot;
+        const plan = aL && aR ? planStopAlignment({ l: { x: aL.x, z: aL.z, yaw: aL.yaw }, r: { x: aR.x, z: aR.z, yaw: aR.yaw }, fwdX: fx, fwdZ: fz }) : null;
+        if (plan && plan.side === this.swing) {
+          this.explicitPlan = { ...plan };
+          this.alignDone = true;
+          this.stopAlignWanted = false;
+          this.stopRequested = false;
+        } else {
+          this.stopAlignWanted = false;
+          this.stopRequested = true;
+        }
+      }
       if (this.stopRequested) {
         // Braking continues below with both feet planted; hold only after the
         // body has actually stopped (checked after this frame's commands).
@@ -599,28 +627,54 @@ export class FastWalkEngine {
       const rawX = predictedX + aLead + kv * (comVX - vLand);
       const reachMin = anchorStance.foot.x + envNum('SQC_FAST_MIN_LEAD', 0.10);
       const reachMax = anchorStance.foot.x + envNum('SQC_FAST_MAX_LEAD', 0.34);
-      const liveX = clamp(rawX, reachMin, reachMax);
-      // Place the swing foot at the fixed step width from the *measured*
-      // stance foot so an inward stance slip cannot let the feet converge.
+      // Place the swing foot at the fixed step width from the measured stance foot.
       const width = clamp(envNum('SQC_FAST_WIDTH', 0.25), 0.12, 0.35);
       const stanceFootForWidth = st.feet[this.stance === 'l' ? 0 : 1]!.footZ;
       const relativeZ = stanceFootForWidth - sideSign(this.stance) * width;
       const corridorZ = this.lanes[this.swing];
-      const liveZ = mix(corridorZ, relativeZ, envNum('SQC_FAST_REL_WIDTH_GAIN', 0.0));
-      if (!this.swingTarget || swingU < 0.62) {
-        this.swingTarget = { x: liveX, z: liveZ };
+      let planNow = this.explicitPlan && this.explicitPlan.side === frameSwing ? this.explicitPlan : null;
+      let liveX = clamp(rawX, reachMin, reachMax);
+      let liveZ = mix(corridorZ, relativeZ, envNum('SQC_FAST_REL_WIDTH_GAIN', 0.0));
+      if (!planNow) {
+        // 正常巡航也走 StepPlanner：由速度/COM 预测/步宽生成名义 StepPlan，引擎只执行。
+        planNow = planCruiseStep({
+          side: frameSwing,
+          stance: { x: anchorStance.foot.x, z: anchorStance.foot.z, yaw: anchorStance.foot.yaw },
+          comX, comVX, vLand, remaining,
+          minLead: envNum('SQC_FAST_MIN_LEAD', 0.10), maxLead: envNum('SQC_FAST_MAX_LEAD', 0.34),
+          width, relativeZ, corridorZ, relWidthGain: envNum('SQC_FAST_REL_WIDTH_GAIN', 0.0),
+          placeKv: envNum('SQC_FAST_PLACE_KV', 0.12), stepHorizon: this.T + this.D,
+          landY: this.groundY, clearance: envNum('SQC_FAST_CLEARANCE', 0.055),
+          maxFeedback: envNum('SQC_FAST_CRUISE_FB', 0.025),
+        });
+        const yaw0 = anchorStance.foot.yaw;
+        const fx = Math.cos(yaw0), fz = -Math.sin(yaw0), lx = -fz, lz = fx;
+        liveX = anchorStance.foot.x + fx * planNow.forward + lx * planNow.lateral;
+        liveZ = anchorStance.foot.z + fz * planNow.forward + lz * planNow.lateral;
+        if (!this.swingTarget || swingU < 0.62) this.swingTarget = { x: liveX, z: liveZ };
       }
-      swingTargetX = this.swingTarget.x;
-      swingTargetZ = this.swingTarget.z;
-      const clear = envNum('SQC_FAST_CLEARANCE', 0.055);
+      if (this.explicitPlan && planNow?.side === frameSwing) {
+        const yaw0 = this.pelvisYaw0;
+        const fx = Math.cos(yaw0), fz = -Math.sin(yaw0), lx = -fz, lz = fx;
+        const nominalX = anchorStance.foot.x + fx * planNow.forward + lx * planNow.lateral;
+        const nominalZ = anchorStance.foot.z + fz * planNow.forward + lz * planNow.lateral;
+        const fb = Math.max(0, planNow.maxFeedback ?? 0);
+        const corrX = fb > 0 ? clamp(liveX - nominalX, -fb, fb) : 0;
+        const corrZ = fb > 0 ? clamp(liveZ - nominalZ, -fb, fb) : 0;
+        this.swingTarget = { x: nominalX + corrX, z: nominalZ + corrZ };
+      }
+      swingTargetX = this.swingTarget!.x;
+      swingTargetZ = this.swingTarget!.z;
+      const clear = planNow?.clearance ?? envNum('SQC_FAST_CLEARANCE', 0.055);
+      const landY = planNow?.targetY ?? this.groundY;
       const bump = Math.pow(Math.sin(Math.PI * swingU), 2);
-      swingTargetY = this.groundY + clear * bump - envNum('SQC_FAST_LAND_PRE', 0.002) * smooth(clamp((swingU - 0.75) / 0.25, 0, 1));
-      if (uRaw > 1) swingTargetY = this.groundY - envNum('SQC_FAST_LAND_PUSH', 0.006);
+      swingTargetY = landY + clear * bump - envNum('SQC_FAST_LAND_PRE', 0.002) * smooth(clamp((swingU - 0.75) / 0.25, 0, 1));
+      if (uRaw > 1) swingTargetY = landY - envNum('SQC_FAST_LAND_PUSH', 0.006);
       const x0 = this.swingStart[0], z0 = this.swingStart[2];
       const sx = mix(x0, swingTargetX, smooth(swingU));
       const sz = mix(z0, swingTargetZ, smooth(swingU));
       const path = new SingleLegFootPath(w, this.swing, anchorSwing.joints, {
-        x: x0, y: this.swingStart[1], z: z0, yaw: anchorSwing.foot.yaw,
+        x: x0, y: this.swingStart[1], z: z0, yaw: anchorSwing.foot.yaw + (planNow?.yaw ?? 0),
       });
       // Swing foot must hit its world target from the measured pelvis pose,
       // otherwise a small pelvis tracking offset leaves the foot hovering.
@@ -997,11 +1051,13 @@ export class FastWalkEngine {
       this.slipDriftIgnore[candidate] = false;
       this.slipAcc[candidate] = 0;
       this.frontFootSide = candidate;
+      if (this.explicitPlan?.side === candidate) this.explicitPlan = null;
       const confirmed = this.stepMarkers.confirm(this.completedSteps);
       this.completedSteps++;
       if (confirmed.stopNow) this.stopRequested = true;
       this.stance = candidate;
       this.swing = old;
+      if (this.alignDone) { this.alignDone = false; this.stopRequested = true; }
       this.mode = 'double';
       this.doublePhase = 'correct';
       this.modeT = 0;

@@ -3,6 +3,8 @@ import type { SingleLegReducedCommand, SingleLegState } from '../singleLegServo/
 import type { SingleLegSide } from '../singleLegServo/singleLegPosture';
 import type { Stage0FootState } from '../servo/pipelineTypes';
 import { WalkStandHandoff } from './walkStandHandoff';
+import type { StepPlan } from './walkStepPlan';
+import { planStopAlignment, planTurnStep, type FootPlace, type StopAlignInput } from './stepPlanner';
 
 export interface WalkState extends SingleLegState {
   stepCount: number;
@@ -14,7 +16,7 @@ export interface WalkState extends SingleLegState {
 }
 
 type WalkResult = { status: 'completed' | 'failed'; reason: string; steps: number };
-type StepEngine = Pick<SingleLegReducedCommand, 'start' | 'state' | 'requestStep' | 'cancelPending' | 'pendingSide' | 'step'> & {
+type StepEngine = Pick<SingleLegReducedCommand, 'start' | 'state' | 'requestStep' | 'cancelPending' | 'pendingSide' | 'step' | 'requestStepPlan' | 'requestStopAlign'> & {
   setWalkOptions?: (opts: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number }) => void;
 };
 const debug = globalThis as typeof globalThis & {
@@ -77,10 +79,16 @@ export class WalkServoCommand implements LowerBodyCommand {
     return true;
   }
 
-  requestStop(): void {
+  requestStepPlan(plan: StepPlan | null): void { this.steps.requestStepPlan(plan); }
+  static planStopAlignment(inp: StopAlignInput): StepPlan | null { return planStopAlignment(inp); }
+  static planTurnStep(inp: Parameters<typeof planTurnStep>[0]): StepPlan { return planTurnStep(inp); }
+
+  requestStop(opts: { align?: boolean } = {}): void {
+    const align = opts.align !== false;
     this.stopping = true;
     this.handoff.requestStop(Math.max(0, (this.steps.state()?.completedSteps ?? 0) - this.initialCount));
-    this.steps.cancelPending();
+    if (align) this.steps.requestStopAlign(true);
+    else this.steps.cancelPending();
   }
 
   step(ctx: LowerBodyContext): LowerBodyOutput {
@@ -105,7 +113,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     const handoff = this.handoff.observe(count, s.phase ?? '', failed);
     if (handoff.stopWalk && !this.stopping) {
       this.stopping = true;
-      this.steps.cancelPending();
+      this.steps.requestStopAlign(true);
     }
     (globalThis as { __SQC_WALK_HANDOFF?: unknown }).__SQC_WALK_HANDOFF = this.handoff.state;
     let decision: string = s.phase;
