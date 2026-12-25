@@ -20,3 +20,10 @@ export function updateStage0(w: World, ctl: Stage0Ctl): Stage0State {
 export function getStage0(w: World, ctl: Stage0Ctl): Stage0State {
   return updateStage0(w, ctl);
 }
+
+/** 读取最新 Stage0 快照（HUD/物理步后读取可落后半拍，但绝不重新采样/回退 raw）。 */
+export function getStage0IfCurrent(w: World): Stage0State {
+  const hit = _last.get(w);
+  if (!hit) throw new Error('Stage0 not built yet');
+  return hit.state;
+}

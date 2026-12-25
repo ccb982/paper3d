@@ -23,6 +23,7 @@ import { Loop2, CopLoop, pdDev, baseTorque, baseRef, clamp } from './kernel';   
 import type { ServoRefs } from './supportReg';
 import { rescueOffsets } from './rescue';
 import { readContact } from './contactRead';
+import { getStage0 } from './stage0Frame';
 import { squatCommandOwner, isSquatOwnedDofName } from '../squatOwnership';
 
 const envOf = (): Record<string, string | undefined> =>
@@ -86,6 +87,7 @@ const AXES: Array<[string, number]> = [
 ];
 
 export function supportClean(ctx: ServoRefs, side: 'l' | 'r'): void {
+  if (ctx.world) getStage0(ctx.world, { sensors: { com: ctx.sensors.com, comVel: ctx.sensors.comVel } });
   syncRefState();   // ★ 状态变化→清目标缓存
   const squatOwner = squatCommandOwner();
   if (side === 'r') _tcFrame++;   // v2 Loop2 帧计数（每帧一次）

@@ -1,4 +1,5 @@
 import type { World } from '../world';
+import { getStage0IfCurrent } from '../servo/stage0Frame';
 import { updateRiseApplied } from './riseSession';
 
 export interface StepFootRec {
@@ -63,13 +64,14 @@ export function captureStepReceipt(
     const rb = bi !== undefined ? w.body.bodies[bi]! : null;
     const p = rb ? rb.translation() : { x: 0, y: 0, z: 0 };
     const v = rb ? rb.linvel() : { x: 0, y: 0, z: 0 };
-    const ok = w.body.footCoP(s, w.dt, _cop);
+    const st0 = getStage0IfCurrent(w);
+    const sf = st0.feet[side === 'l' ? 0 : 1]!;
     return {
       side: s,
-      fz: w.body.footNormalForce(s, w.dt),
-      copValid: ok,
-      copX: ok ? _cop[0]! : Number.NaN,
-      copZ: ok ? _cop[1]! : Number.NaN,
+      fz: sf.sensor.fz,
+      copValid: sf.copValid,
+      copX: sf.copValid ? sf.copX : Number.NaN,
+      copZ: sf.copValid ? sf.copZ : Number.NaN,
       x: p.x, y: p.y, z: p.z,
       vx: v.x, vy: v.y, vz: v.z,
     };

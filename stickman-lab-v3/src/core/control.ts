@@ -19,7 +19,6 @@ import { relToWorldXZ } from './feetFrame';
 import { FootAnkleModule } from './servo/footAnkleModule';
 import { applyWobblingMass } from './servo/wobblingMass';
 import { sampleAccObserver } from './servo/accObserver';
-import { sampleFootContact } from './servo/footContact';
 import { sampleJointEkf } from './servo/jointEkf';
 import { KneeGuard } from './servo/kneeGuard';
 import { ActionSystem } from './actionSystem';
@@ -440,6 +439,8 @@ export class ControlModule {
     applyWobblingMass(this.world);
     sampleAccObserver(this.world);
     sampleJointEkf(this.world);
+    // 统一基本层：本 tick 的 Stage0 快照在动作/弹跳/稳定/所有命令之前只构建一次。
+    const stage0ThisTick = updateStage0(this.world, this);
     let bounceEvent: 'none' | 'enter' | 'handoff' | 'release' = this.bounce.update(this.world, this.sensors, dt);
     if (bounceEvent === 'handoff') {
       this.handoverBounceToStand();
@@ -543,8 +544,8 @@ export class ControlModule {
       const singleLegOwned = cmd === this.singleLegCommand;
       const walkOwned = cmd === this.walkCommand;
       const lowerV2Owned = standV2Owned || riseV2Owned || singleLegOwned || walkOwned;
-      // 全阶段统一 Stage0：每 tick 只构建一次，所有命令层都消费同一快照。
-      const stage0Now = updateStage0(this.world, this);
+      // 全阶段统一 Stage0：消费本 tick 开头构建的同一快照。
+      const stage0Now = stage0ThisTick;
       (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE = lowerV2Owned ? 1 : 0;
       const out = cmd.step({ world: this.world, sensors: this.sensors, dt, upperOnly, setComTarget: (x, z) => this.warner.setComTarget(x, z), supportClean: (side) => supportClean({ sensors: this.sensors, bal: this.warner, body: this.world.body, world: this.world }, side), stage0: stage0Now });
       if (out.delegate) {
@@ -601,7 +602,7 @@ export class ControlModule {
         const applied = (n: string): number => { const i = b.dofByName(n, 2); return i >= 0 ? +((this.world.executor.ledger[i]?.applied ?? 0)).toFixed(2) : 0; };
         const cmdOf = (n: string): number => { const i = b.dofByName(n, 2); return i >= 0 ? +((this.world.executor.ledger[i]?.cmd ?? 0)).toFixed(2) : 0; };
         const qOf = (n: string): number => { const i = b.dofByName(n, 2); return i >= 0 ? +(b.dofs[i]!.angle).toFixed(3) : 0; };
-        const fl = sampleFootContact(this.world, 'l'), fr = sampleFootContact(this.world, 'r');
+        const fl = stage0Now.feet[0]!.sensor, fr = stage0Now.feet[1]!.sensor;
         const rec = {
           t: +this.world.clock.toFixed(3), cmd: cmd.id, mode: out.mode, delegate: out.delegate ? 1 : 0,
           riseMode: riseV2Active ? 1 : 0, downMode: squatDownMode ? 1 : 0, squatMode: squatMode ? 1 : 0,

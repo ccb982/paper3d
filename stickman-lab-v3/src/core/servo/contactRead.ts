@@ -1,4 +1,6 @@
-import { sampleFootContact, type FootSensorReading } from './footContact';
+import type { World } from '../world';
+import { getStage0IfCurrent } from './stage0Frame';
+import type { FootSensorReading } from './footContact';
 
 export interface ContactRead {
   fc: FootSensorReading;
@@ -16,8 +18,9 @@ export interface GripOptions {
   footSpeedMax?: number;
 }
 
-export function readContact(w: Parameters<typeof sampleFootContact>[0], side: 'l' | 'r', fzGate: number): ContactRead {
-  const fc = sampleFootContact(w, side);
+export function readContact(w: World, side: 'l' | 'r', fzGate: number): ContactRead {
+  const st0 = getStage0IfCurrent(w);
+  const fc = st0.feet[side === 'l' ? 0 : 1]!.sensor;
   return {
     fc,
     active: fc.contact || fc.loadValid || fc.fzHeld > fzGate,

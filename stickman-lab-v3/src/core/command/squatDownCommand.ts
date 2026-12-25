@@ -65,8 +65,9 @@ export class SquatDownCommand implements LowerBodyCommand {
 
   step(ctx: LowerBodyContext): LowerBodyOutput {
     const body = ctx.world.body;
-    const fzL = body.footNormalForce('l', ctx.dt);
-    const fzR = body.footNormalForce('r', ctx.dt);
+    const st0f = ctx.stage0!;
+    const fzL = st0f.feet[0]!.sensor.fz;
+    const fzR = st0f.feet[1]!.sensor.fz;
     const both = fzL > 5 && fzR > 5;
     if (both) this.t += ctx.dt;
     const descentT = Math.max(0.1, num('SQD_T', 5.0));

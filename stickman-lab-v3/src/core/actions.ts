@@ -17,6 +17,7 @@ import type { Phase, PhaseCtx } from './program';
 import { propose, PRI } from './proposalBus';
 import { squatDynamicSupport } from './servo/squatGravity';
 import { relToWorldXZ } from './feetFrame';
+import type { Stage0State } from './servo/pipelineTypes';
 
 export interface ComPoint { t: number; x: number; z: number }
 
@@ -261,8 +262,9 @@ export function squatDownPhases(descentT = Number(((globalThis as { process?: { 
         ctx.bal.opt.gravityComp = false;
       },
       update: (ctx, dt) => {
-        const fzL = ctx.body.footNormalForce('l', dt);
-        const fzR = ctx.body.footNormalForce('r', dt);
+        const st0 = (globalThis as { __SQC_STAGE0?: Stage0State }).__SQC_STAGE0!;
+        const fzL = st0.feet[0]!.sensor.fz;
+        const fzR = st0.feet[1]!.sensor.fz;
         const both = fzL > 5 && fzR > 5;
         if (both) t += dt;
         const p = smooth(Math.min(1, t / descentT));

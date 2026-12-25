@@ -1,4 +1,5 @@
 import type { World } from '../world';
+import { getStage0IfCurrent } from '../servo/stage0Frame';
 import type { Sensors } from '../sensors';
 import type { LowerBodyOutput } from './lowerBody';
 
@@ -85,8 +86,9 @@ export class BounceServo {
   update(w: World, sensors: Sensors, dt: number): 'none' | 'enter' | 'handoff' | 'release' {
     const body = w.body;
     const mg = Math.max(1, w.sk.massTotal * 9.81);
-    const fzL = body.footNormalForce('l', w.dt) || 0;
-    const fzR = body.footNormalForce('r', w.dt) || 0;
+    const st0 = getStage0IfCurrent(w);
+    const fzL = st0.feet[0]!.sensor.fz || 0;
+    const fzR = st0.feet[1]!.sensor.fz || 0;
     const airFz = Math.max(3, Math.abs(num('SQC_BOUNCE_AIR_FZ', 0.015)) * mg);
     const contactFz = Math.max(4, Math.abs(num('SQC_BOUNCE_CONTACT_FZ', 0.03)) * mg);
     const scanSupport = this.phase !== 'idle' || (fzL < airFz && fzR < airFz);
@@ -177,8 +179,9 @@ export class BounceServo {
   build(w: World, _sensors: Sensors, dt: number): LowerBodyOutput {
     const body = w.body;
     const mg = Math.max(1, w.sk.massTotal * 9.81);
-    const fzL = Math.max(0, body.footNormalForce('l', w.dt) || 0);
-    const fzR = Math.max(0, body.footNormalForce('r', w.dt) || 0);
+    const st0b = getStage0IfCurrent(w);
+    const fzL = Math.max(0, st0b.feet[0]!.sensor.fz || 0);
+    const fzR = Math.max(0, st0b.feet[1]!.sensor.fz || 0);
     const supportScale = this.phase === 'air' ? 0 : clamp((fzL + fzR) / (0.6 * mg), 0, 1);
     this.tauGravity.fill(0);
     if (supportScale > 0) {

@@ -17,6 +17,7 @@
  */
 
 import type { World } from './world';
+import { getStage0IfCurrent } from './servo/stage0Frame';
 import { squatCommandOwner, isSquatOwnedDofName } from './squatOwnership';
 import type { Drive } from './drive';
 import { ManualControl } from './manual';
@@ -492,8 +493,9 @@ export class StabilityWarner {
     }
     this.lastFeetX = feetMid.x; this.lastFeetZ = feetMid.z;
     const Wg = body.sk.massTotal * gAbs;
-    const fl = body.footNormalForce('l', dtg);
-    const fr = body.footNormalForce('r', dtg);
+    const st0g = getStage0IfCurrent(this.world);
+    const fl = st0g.feet[0]!.sensor.fz;
+    const fr = st0g.feet[1]!.sensor.fz;
     const fTotG = fl + fr;
     const imb = fTotG > 1e-6 ? Math.abs(fl - fr) / fTotG : 0;
     // ★ P1 修正：仅**卸载**（脚还踩在地上）不等于单支撑——摆动脚必须真的离地
@@ -925,8 +927,9 @@ export class StabilityWarner {
     let gsum = 0;
     if (this.opt.gravityComp && baseState() !== 'squat') {
       const dtg2 = this.world.dt;
-      const flg = body.footNormalForce('l', dtg2);
-      const frg = body.footNormalForce('r', dtg2);
+      const st0g2 = getStage0IfCurrent(this.world);
+      const flg = st0g2.feet[0]!.sensor.fz;
+      const frg = st0g2.feet[1]!.sensor.fz;
       const totF = flg + frg;
       const wRaw = totF > 1e-6 ? flg / totF : this.wLSm;
       const aW = 1 - Math.exp(-dtg2 / 0.08);

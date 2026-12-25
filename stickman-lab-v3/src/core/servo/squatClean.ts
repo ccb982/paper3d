@@ -23,7 +23,7 @@ import type { World } from '../world';
 import type { ControlModule } from '../control';
 import type { CourtState as CS } from '../court';
 import { courtStep } from '../court';
-import { sampleFootContact, resetFootSensor } from './footContact';
+import { resetFootSensor, type FootSensorReading } from './footContact';
 import { handoffState, setHandoff } from '../squatHandoffContext';
 import { sampleMotionAcceleration } from './motionAcceleration';
 import { computeMuscleDamping, computeSoftGate } from './muscleDamping';
@@ -606,7 +606,7 @@ function postureHoldFrame(w: World, ctl: ControlModule, st: CS): void {
   });
   (globalThis as { __FZ_BUDGET?: typeof fzBudget }).__FZ_BUDGET = fzBudget;
 
-  const evalGrip = (side: 'l' | 'r', fc: ReturnType<typeof sampleFootContact>) => {
+  const evalGrip = (side: 'l' | 'r', fc: FootSensorReading) => {
     const bi = w.body.indexByKey.get(`foot_${side}`);
     const target = ctl.footAnkle.world.pose.get(side);
     if (bi === undefined || !target) return null;

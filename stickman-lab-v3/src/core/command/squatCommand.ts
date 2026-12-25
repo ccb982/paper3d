@@ -64,7 +64,7 @@ export class SquatCommand implements LowerBodyCommand {
       (globalThis as { __SQC_STEP_PLAN?: unknown }).__SQC_STEP_PLAN = plan;
       updateStage3Gate(ctx.world, st2);
       updateStage2Gains(st2, ctx.dt, ctx.world);
-      (globalThis as { __SQC_STAGE2_AUTHORITY?: unknown }).__SQC_STAGE2_AUTHORITY = authorityStage2(ctx.world, ctx.stage0);
+      (globalThis as { __SQC_STAGE2_AUTHORITY?: unknown }).__SQC_STAGE2_AUTHORITY = authorityStage2(ctx.world, ctx.stage0!);
       for (let i = 0; i < this.qRef.length; i++) this.qRef[i] = ctx.world.body.dofs[i]!.angle;
       return {
         qRef: this.qRef,

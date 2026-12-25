@@ -212,7 +212,7 @@ export class RiseCommandV2 implements LowerBodyCommand {
           qR: iR0 >= 0 ? +body.dofs[iR0]!.angle.toFixed(4) : null,
         } : null;
       }
-      const fzL = body.footNormalForce('l', ctx.dt), fzR = body.footNormalForce('r', ctx.dt);
+      const fzL = st0!.feet[0]!.sensor.fz, fzR = st0!.feet[1]!.sensor.fz;
       const bothContact = fzL > 0.1 * mg && fzR > 0.1 * mg;
       const support: LowerBodyOutput['support'] = bothContact ? 'both' : fzL > 0.1 * mg ? 'l' : fzR > 0.1 * mg ? 'r' : 'none';
       const done = this.elapsed >= riseT + 0.12 && bothContact;

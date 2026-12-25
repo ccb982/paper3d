@@ -5,6 +5,7 @@
  */
 import type { World } from '../world';
 import type { CourtState as CS } from '../court';
+import { getStage0IfCurrent } from './stage0Frame';
 
 export interface HipLevelState {
   hipRoll: number;     // rad
@@ -28,8 +29,9 @@ export function estimateHipLevel(w: World, st: CS): HipLevelState {
   const hr = anchor(w, 'hip_r', 0);
   const dy = hl.y - hr.y;
   const dz = hl.z - hr.z;
-  const fl = w.body.footNormalForce('l', w.dt);
-  const fr = w.body.footNormalForce('r', w.dt);
+  const st0 = getStage0IfCurrent(w);
+  const fl = st0.feet[0]!.sensor.fz;
+  const fr = st0.feet[1]!.sensor.fz;
   const tot = Math.max(1e-6, fl + fr);
   const af = (n: string): number => { const i = w.body.dofByName(n, 0); return i >= 0 ? w.body.dofs[i]!.angle : 0; };
   return {

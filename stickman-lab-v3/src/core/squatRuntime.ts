@@ -293,12 +293,11 @@ export class SquatRuntime {
             handAngles[i] = w.body.dofs[i]!.angle;
             handQd[i] = w.body.dofs[i]!.vel;
           }
-          const cop = new Float64Array(3);
-          const copOkL = w.body.footCoP('l', w.dt, cop);
-          const copL = copOkL ? cop[0]! : Number.NaN;
-          const copZL = copOkL ? cop[1]! : Number.NaN;
-          const copOkR = w.body.footCoP('r', w.dt, cop);
-          const copR = copOkR ? cop[0]! : Number.NaN;
+          const copOkL = st0.feet[0]!.copValid;
+          const copL = copOkL ? st0.feet[0]!.copX : Number.NaN;
+          const copZL = copOkL ? st0.feet[0]!.copZ : Number.NaN;
+          const copOkR = st0.feet[1]!.copValid;
+          const copR = copOkR ? st0.feet[1]!.copX : Number.NaN;
           const support: Record<string, number> = {};
           for (const n of ['hip_l', 'hip_r', 'knee_l', 'knee_r', 'foot_l', 'foot_r']) {
             const i = w.body.dofByName(n, 2);
@@ -307,11 +306,8 @@ export class SquatRuntime {
           const stg = (globalThis as { __SQC_STAGE1?: {
             fzL?: number; fzR?: number; copL?: number; copR?: number; copZL?: number; copZR?: number;
           } }).__SQC_STAGE1;
-          const st0H = (globalThis as { __SQC_STAGE0?: {
-            feet?: Array<{ fz?: number; copX?: number; copZ?: number; anchorError?: number; contact?: boolean; gripState?: string }>;
-          } }).__SQC_STAGE0;
-          const f0 = st0H?.feet?.[0];
-          const f1 = st0H?.feet?.[1];
+          const f0 = st0.feet[0];
+          const f1 = st0.feet[1];
           const stFzL = Number(f0?.fz ?? 0);
           const stFzR = Number(f1?.fz ?? 0);
           const stSum = stFzL + stFzR;
@@ -395,8 +391,9 @@ export class SquatRuntime {
     const jt = 5 / 57.29578;
     const tgtHip = 103.1 / 57.29578;
     const tgtKnee = -102.1 / 57.29578;
-    const fzL = body.footNormalForce('l', w.dt);
-    const fzR = body.footNormalForce('r', w.dt);
+    const st0H = getStage0(w, ctl);
+    const fzL = st0H.feet[0]!.sensor.fz;
+    const fzR = st0H.feet[1]!.sensor.fz;
     const minFz = Math.max(5, Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_HANDOFF_MIN_FZ ?? 20));
     const poseOk = Number.isFinite(ang('hip_l', 2)) && Number.isFinite(ang('knee_l', 2))
       && Math.abs(ang('hip_l', 2) - tgtHip) < jt
@@ -421,19 +418,18 @@ export class SquatRuntime {
     setHandoffTorque(w, holdTorques);
     const qd = new Float64Array(body.dofs.length);
     for (let i = 0; i < qd.length; i++) qd[i] = body.dofs[i]!.vel;
-    const cop = new Float64Array(3);
-    const copOkL = body.footCoP('l', w.dt, cop);
-    const copL = copOkL ? cop[0]! : Number.NaN;
-    const copZel = copOkL ? cop[1]! : Number.NaN;
-    const copOkR = body.footCoP('r', w.dt, cop);
-    const copR = copOkR ? cop[0]! : Number.NaN;
+    const copOkL = st0H.feet[0]!.copValid;
+    const copL = copOkL ? st0H.feet[0]!.copX : Number.NaN;
+    const copZel = copOkL ? st0H.feet[0]!.copZ : Number.NaN;
+    const copOkR = st0H.feet[1]!.copValid;
+    const copR = copOkR ? st0H.feet[1]!.copX : Number.NaN;
     const support: Record<string, number> = {};
     for (const n of ['hip_l', 'hip_r', 'knee_l', 'knee_r', 'foot_l', 'foot_r']) {
       const i = body.dofByName(n, 2);
       support[n] = i >= 0 ? (w.executor.ledger[i]?.applied ?? 0) : 0;
     }
     (globalThis as { __SQC_SQUAT_HANDOFF?: unknown }).__SQC_SQUAT_HANDOFF = {
-      keep: 0, qd, fzL: body.footNormalForce('l', w.dt), fzR: body.footNormalForce('r', w.dt),
+      keep: 0, qd, fzL: st0H.feet[0]!.sensor.fz, fzR: st0H.feet[1]!.sensor.fz,
       copL, copR, copZL: copZel, support, torques: holdTorques, t: w.clock,
     };
     this.court = captureSquatCourt(w, ctl);
@@ -444,7 +440,7 @@ export class SquatRuntime {
       this.autoRise = true;
       (globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE = {
         t: +w.clock.toFixed(3), handoffT: +this.handoffT.toFixed(3), holdT: 0, autoT: 0,
-        fzL: +body.footNormalForce('l', w.dt).toFixed(0), fzR: +body.footNormalForce('r', w.dt).toFixed(0),
+        fzL: +st0H.feet[0]!.sensor.fz.toFixed(0), fzR: +st0H.feet[1]!.sensor.fz.toFixed(0),
       };
       (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE = 1;
     }

@@ -1,5 +1,6 @@
 import type { World } from '../world';
 import type { Stage2State } from './stage2Detect';
+import { getStage0IfCurrent } from './stage0Frame';
 
 export interface Stage2Feasibility {
   ok: boolean;
@@ -54,7 +55,8 @@ export function checkStage2Feasibility(w: World, st: Stage2State): Stage2Feasibi
     Math.abs(st.l.hip.qdd), Math.abs(st.r.hip.qdd),
     Math.abs(st.l.knee.qdd), Math.abs(st.r.knee.qdd),
   );
-  const fzTotal = Math.max(0, w.body.footNormalForce('l', w.dt)) + Math.max(0, w.body.footNormalForce('r', w.dt));
+  const st0g = getStage0IfCurrent(w);
+  const fzTotal = Math.max(0, st0g.feet[0]!.sensor.fz) + Math.max(0, st0g.feet[1]!.sensor.fz);
   const acc = accMax <= Math.abs(num('SQC_S2_FEAS_ACC', 80));
   const ik = ikErr <= Math.abs(num('SQC_S2_FEAS_IK', 0.35));
   const tau = tauUtil <= Math.abs(num('SQC_S2_FEAS_TAU', 0.90)) && tauReqUtil <= Math.abs(num('SQC_S2_FEAS_REQ_TAU', 0.90));

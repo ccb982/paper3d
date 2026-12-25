@@ -1,4 +1,5 @@
 import type { World } from '../world';
+import { getStage0IfCurrent } from '../servo/stage0Frame';
 import { baseAngFor } from '../servo/baseTable';
 import { qConj, qMul, qOf, qRotateVec, qToRotVec, type Quat } from '../quat';
 
@@ -235,8 +236,9 @@ function currentErrors(w: World, home: StandHomePose): RightingErrors {
     centerZ = curRelZ;
     centerErr = Math.hypot(centerX, centerZ);
   }
-  const fzL = w.body.footNormalForce('l', w.dt);
-  const fzR = w.body.footNormalForce('r', w.dt);
+  const st0g = getStage0IfCurrent(w);
+  const fzL = st0g.feet[0]!.sensor.fz;
+  const fzR = st0g.feet[1]!.sensor.fz;
   const loadAsym = (fzL - fzR) / Math.max(1e-6, Math.abs(fzL) + Math.abs(fzR));
   let symErr = 0;
   for (const [lName, rName] of [['hip_l', 'hip_r'], ['knee_l', 'knee_r'], ['foot_l', 'foot_r']] as const) {
