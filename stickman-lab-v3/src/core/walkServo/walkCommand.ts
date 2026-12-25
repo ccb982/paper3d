@@ -100,7 +100,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     }
     const finalDelegate = out.delegate
       && out.kp !== undefined && out.kd !== undefined
-      && this.handoff.state.maxSteps > 0;
+      && (this.handoff.state.maxSteps > 0 || !!s.slipStop);
     const failed = (out.delegate && !finalDelegate) || (held && s.result !== 'held-step');
     const handoff = this.handoff.observe(count, s.phase ?? '', failed);
     if (handoff.stopWalk && !this.stopping) {
@@ -109,7 +109,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     }
     (globalThis as { __SQC_WALK_HANDOFF?: unknown }).__SQC_WALK_HANDOFF = this.handoff.state;
     let decision: string = s.phase;
-    if (finalDelegate || failed || (held && (this.stopping || (!this.cycle && count > 0)))) {
+    if (finalDelegate || failed || (held && !s.slipStop && (this.stopping || (!this.cycle && count > 0)))) {
       this.finished = true;
       this.steps.cancelPending();
       decision = finalDelegate ? 'standing' : failed ? s.result ?? 'lost-support' : s.slipStop ? 'slip-stop' : 'double-support';

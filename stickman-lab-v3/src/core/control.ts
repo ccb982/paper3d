@@ -267,6 +267,7 @@ export class ControlModule {
     this.walkHandoffStand = false;
     if (!this.walkCommand.start(stanceSide, cycle, this.singleLegOn, opts)) return false;
     this.actions.abort();
+    this.manual.clear();
     this.actions.idleEnabled = false;
     if (!this.singleLegOn) resetStandRighting(this.world);
     this.singleLegOn = false;

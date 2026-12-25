@@ -38,7 +38,7 @@ export class ActionSystem {
   /** ★ 本动作是否走相位程序（runner）——squatRise / squatDown / 空闲行为等 */
   private usingRunner = false;
   /** ★ 空闲行为（动作层）：无动作一段时间后随机插入微摆/重心转移/上身调整 */
-  idleEnabled = true;
+  idleEnabled = false;
   private idleWait = 0;
   private nextIdle = 3;
   private readonly pose = new Map<number, { rad: number; kp: number }>();

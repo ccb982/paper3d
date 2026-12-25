@@ -884,16 +884,10 @@ function weightMotion(): PartMotion {
 /** ★ 一次空闲事件 = 各部位独立掷骰后并发做（用户定调：每部位概率独立） */
 export function idlePhases(): Phase[] {
   const parts: PartMotion[] = [];
+  // 空闲只动头/手臂：不得改动躯干/腰/髋/膝/踝/重心，避免把随机COM残差带进后续行走。
   if (Math.random() < 0.55) parts.push(headMotion());
   if (Math.random() < 0.45) parts.push(armMotion('l'));
   if (Math.random() < 0.45) parts.push(armMotion('r'));
-  if (Math.random() < 0.30) parts.push(torsoMotion());
-  if (Math.random() < 0.35) parts.push(waistMotion());
-  if (Math.random() < 0.25) parts.push(ankleMotion());
-  if (Math.random() < 0.30) parts.push(kneeMotion());
-  if (Math.random() < 0.25) parts.push(secondaryMotion());
-  if (Math.random() < 0.22) parts.push(gesturePart());
-  if (Math.random() < 0.40) parts.push(weightMotion());
   if (parts.length === 0) parts.push(headMotion());          // 保底：至少动一下
   const dur = Math.max(...parts.map((m) => m.dur));
   let t = 0, ended = false;

@@ -84,7 +84,7 @@ async function boot(): Promise<void> {
   const makeSim = (): { sim: World; control: ControlModule } => {
     const nextSim = new World({ ...DEFAULT_WORLD_OPTIONS, gravityY: GRAV_OFF ? 0 : -9.81 });
     const nextControl = new ControlModule(nextSim, { postureTone: 8 });
-    nextControl.actions.idleEnabled = true;
+    nextControl.actions.idleEnabled = false;
     nextSim.controller = nextControl;
     nextSim.reset();
     return { sim: nextSim, control: nextControl };
@@ -118,7 +118,7 @@ async function boot(): Promise<void> {
     __ENV.SQC_NB_LOAD_BALANCE = on ? '1' : '0';
     console.log(`[NO_UPPER] upper gravityScale=${on ? 0 : 1} pairScale=${__ENV.SQC_PAIR_SCALE}`);
   };
-  control.actions.idleEnabled = true;   // ★ 2026-10-17 恢复（用户：动作层覆盖伺服——上身小力矩不影响平衡；站立已稳定）
+  control.actions.idleEnabled = false;   // 行走优先：空闲随机微动会在起步前留下 COM/肢体残差，干扰支撑脚抓地
   (globalThis as { __PRED_OFF_RT?: boolean }).__PRED_OFF_RT = true;   // ★ 2026-10-16 用户："让反射默认关吧"（预测层默认暂停；按钮可开）
   sim.controller = control;
   sim.reset();

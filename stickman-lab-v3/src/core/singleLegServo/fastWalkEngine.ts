@@ -706,7 +706,7 @@ export class FastWalkEngine {
       if (polyOn && Array.isArray(f.supportPolygon) && f.supportPolygon.length > 0) {
         poly = f.supportPolygon.map((q) => ({ x: q.x, z: q.z }));
       } else {
-        const cm = Math.max(0, this.mode === 'swing' ? envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.010) : envNum('SQC_FAST_COP_MARGIN', 0.004));
+        const cm = Math.max(0, this.mode === 'swing' ? envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.012) : envNum('SQC_FAST_COP_MARGIN', 0.004));
         const x0 = Math.max(f.supportMinX + cm, Number.isFinite(f.cwc?.copMinX) ? f.cwc.copMinX : -Infinity);
         const x1 = Math.min(f.supportMaxX - cm, Number.isFinite(f.cwc?.copMaxX) ? f.cwc.copMaxX : Infinity);
         const z0 = Math.max(f.supportMinZ + cm, Number.isFinite(f.cwc?.copMinZ) ? f.cwc.copMinZ : -Infinity);
@@ -727,7 +727,7 @@ export class FastWalkEngine {
     if (!usePoly) {
       for (const c of contacts) {
         const f = c.f;
-        const cm = Math.max(0, this.mode === 'swing' ? envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.010) : envNum('SQC_FAST_COP_MARGIN', 0.004));
+        const cm = Math.max(0, this.mode === 'swing' ? envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.012) : envNum('SQC_FAST_COP_MARGIN', 0.004));
         const x0 = Math.max(f.supportMinX + cm, Number.isFinite(f.cwc?.copMinX) ? f.cwc.copMinX : -Infinity);
         const x1 = Math.min(f.supportMaxX - cm, Number.isFinite(f.cwc?.copMaxX) ? f.cwc.copMaxX : Infinity);
         const z0 = Math.max(f.supportMinZ + cm, Number.isFinite(f.cwc?.copMinZ) ? f.cwc.copMinZ : -Infinity);
@@ -932,12 +932,13 @@ export class FastWalkEngine {
       const midXHold = 0.5 * (anchorStance.foot.x + (this.anchors[this.swing]?.foot.x ?? anchorStance.foot.x));
       const midZHold = 0.5 * (anchorStance.foot.z + (this.anchors[this.swing]?.foot.z ?? anchorStance.foot.z));
       const centerErr = Math.hypot(st.comX - midXHold, st.comZ - midZHold);
-      const centerOk = centerErr <= envNum('SQC_FAST_STAND_READY_CENTER', 0.015);
+      // 滑移急停：不再苛刻等 COM 严格居中，只要双脚着地、姿态未倒就尽快交给 StandCommand 稳住。
+      const centerOk = centerErr <= (this.slipStop ? 0.12 : envNum('SQC_FAST_STAND_READY_CENTER', 0.015));
       const standUpOk = sf.contact && wf.contact
-        && Math.abs(st.comY - this.comY0) <= envNum('SQC_FAST_STAND_READY_COM_TOL', 0.03)
-        && Math.hypot(st.comVX, st.comVZ) <= envNum('SQC_FAST_STAND_READY_SPEED', 0.06)
-        && Math.abs(st.comVY) <= 0.12
-        && Math.abs(pelvisAngles[0]) < 0.20 && Math.abs(pelvisAngles[2]) < 0.20
+        && Math.abs(st.comY - this.comY0) <= (this.slipStop ? 0.10 : envNum('SQC_FAST_STAND_READY_COM_TOL', 0.03))
+        && Math.hypot(st.comVX, st.comVZ) <= (this.slipStop ? 0.9 : envNum('SQC_FAST_STAND_READY_SPEED', 0.06))
+        && Math.abs(st.comVY) <= (this.slipStop ? 0.6 : 0.12)
+        && Math.abs(pelvisAngles[0]) < (this.slipStop ? 0.38 : 0.20) && Math.abs(pelvisAngles[2]) < (this.slipStop ? 0.38 : 0.20)
         && centerOk;
       this.holdRiseStableT = standUpOk ? this.holdRiseStableT + dt : 0;
       if (this.holdRiseStableT >= envNum('SQC_FAST_STAND_READY_T', 0.15)) this.standHandoffReady = true;
@@ -950,7 +951,7 @@ export class FastWalkEngine {
     };
     if (this.standHandoffReady) {
       out.delegate = true;
-      (globalThis as { __SQC_WALK_FINAL_HANDOFF?: unknown }).__SQC_WALK_FINAL_HANDOFF = this.maxSteps > 0 ? 1 : 0;
+      (globalThis as { __SQC_WALK_FINAL_HANDOFF?: unknown }).__SQC_WALK_FINAL_HANDOFF = 1;
       const sfH = st.feet[frameStance === 'l' ? 0 : 1]!;
       const wfH = st.feet[frameSwing === 'l' ? 0 : 1]!;
       (globalThis as { __SQC_STAND_HANDOFF_SNAPSHOT?: unknown }).__SQC_STAND_HANDOFF_SNAPSHOT = {

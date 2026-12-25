@@ -27,7 +27,7 @@ export class KneeGuard {
     const DEAD = Math.abs(num('V3_KNEE_GUARD_DEADBAND', 0.045));
     if (!this.target) {
       const fixed = Math.abs(num('V3_KNEE_GUARD_OUT', 0.02));
-      const random = String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).V3_KNEE_GUARD_RANDOM ?? '1') !== '0';
+      const random = String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).V3_KNEE_GUARD_RANDOM ?? '0') !== '0';
       if (random) {
         const lo = Number(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).V3_KNEE_GUARD_OUT_MIN ?? -0.03);
         const hi = Number(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).V3_KNEE_GUARD_OUT_MAX ?? 0.03);
