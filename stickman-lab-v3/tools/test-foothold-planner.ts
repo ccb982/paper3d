@@ -180,6 +180,15 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
     doubleSupport: false, supportSide: 'r',
   } });
   check(lowGate.capabilityGate < 0.6 && Math.abs(lowGate.copAngularX) <= 0.025, '支撑能力低时角动量修正被限幅');
+
+  const stopCtl = new WalkMomentumController();
+  let stopOut = stopCtl.step({ ...baseInput, momentum: errMomentum, stopRequested: true });
+  for (let i = 0; i < 80; i++) stopOut = stopCtl.step({ ...baseInput, momentum: errMomentum, stopRequested: true });
+  check(Math.abs(stopOut.copAngularX) > 1e-4, '停止阶段仍保留角动量→CoP 控制（不再清零）');
+  const holdCtl = new WalkMomentumController();
+  let holdOut = holdCtl.step({ ...baseInput, mode: 'hold', momentum: { ...errMomentum, angular: { x: 0, y: 0, z: 5 } }, stopRequested: true, strong: true });
+  for (let i = 0; i < 120; i++) holdOut = holdCtl.step({ ...baseInput, mode: 'hold', momentum: { ...errMomentum, angular: { x: 0, y: 0, z: 5 } }, stopRequested: true, strong: true });
+  check(Math.abs(holdOut.copAngularX) > 1e-4, 'hold 阶段仍有角动量→CoP 控制');
 }
 
 console.log(JSON.stringify({ pass: true, checks }));

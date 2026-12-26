@@ -239,7 +239,8 @@ export class SquatRuntime {
     const widthMin = num('SQC_PRE_SQUAT_WIDTH_MIN', 0.26);
     const widthMax = num('SQC_PRE_SQUAT_WIDTH_MAX', 0.40);
     const width = Math.max(widthMin, Math.min(widthMax, num('SQC_PRE_SQUAT_WIDTH', 0.30)));
-    const tol = Math.max(0.006, num('SQC_PRE_SQUAT_TOL', 0.014));
+    // 脚距在 30cm 左右且中点在 COM 附近（<=3cm）时不折腾脚，避免只挪一只脚造成不对称站姿。
+    const tol = Math.max(0.006, num('SQC_PRE_SQUAT_TOL', 0.03));
     const tL = { x: cx + lx * width * 0.5, z: cz + lz * width * 0.5 };
     const tR = { x: cx - lx * width * 0.5, z: cz - lz * width * 0.5 };
     const eL = Math.hypot(pL.x - tL.x, pL.z - tL.z);

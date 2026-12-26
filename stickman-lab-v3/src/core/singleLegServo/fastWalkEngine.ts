@@ -511,8 +511,10 @@ export class FastWalkEngine {
     const swingFixX = 0, swingFixZ = 0;
     // 支撑脚有效滑移：接触且有载荷的脚出现锚点漂移或接触面切向速度超限，直接触发停止。
     if (!this.stopRequested) {
-      const vLim = Math.max(0.05, envNum('SQC_WALK_SLIP_STOP_V', 0.45));
-      const dLim = Math.max(0.005, envNum('SQC_WALK_SLIP_STOP_DRIFT', 0.02));
+      // 2cm/0.08m/s 会把正常落地滚动和脚掌受力后的 2~3cm 锚点漂移误判成滑移并急停；
+      // 真正滑移是持续数厘米以上的漂移，同时保留高切向速度的急停通道。
+      const vLim = Math.max(0.05, envNum('SQC_WALK_SLIP_STOP_V', 0.55));
+      const dLim = Math.max(0.005, envNum('SQC_WALK_SLIP_STOP_DRIFT', 0.035));
       const check = (sd: SingleLegSide, f: Stage0FootState, a: ContactAnchor, allowV: boolean, _allowDrift: boolean): string | null => {
         if (!f.contact || f.fz < 0.12 * weight) {
           // 卸载/离地期间允许随换步移动；重踏后重新从 0 计实际锚点漂移。
@@ -526,7 +528,7 @@ export class FastWalkEngine {
         this.slipAcc[sd] = Math.max(this.slipAcc[sd], drift);
         // 足体原点会随足跟/前掌滚动而移动；纯漂移必须同时有接触面切向速度，且脚掌接近放平，
         // 避免把正常落地滚动（倾斜中）当成真实滑移急停。
-        const minSlipV = Math.max(0.01, envNum('SQC_WALK_SLIP_STOP_MIN_V', 0.08));
+        const minSlipV = Math.max(0.01, envNum('SQC_WALK_SLIP_STOP_MIN_V', 0.15));
         const flatTol = Math.max(2, envNum('SQC_WALK_SLIP_FLAT_TILT', 8)) * DEG;
         const driftSlip = drift > dLim && f.slipSpeed > minSlipV && f.footTilt < flatTol;
         const fast = allowV && f.slipSpeed > vLim && drift > dLim * 0.75;
