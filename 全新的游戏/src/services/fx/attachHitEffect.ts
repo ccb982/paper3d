@@ -50,6 +50,7 @@ export function attachHitEffect(
     const e = target.entity.position;
     // ★ 击中点相对实体偏移：实体槽每帧传实体位置 → 特效 = 实体位置 + 偏移 = 击中点跟随
     handle.setFollowOffset(hitPoint.x - e.x, hitPoint.y - e.y, hitPoint.z - e.z);
+    handle.setAnchor(()=>target.entity.position);
     target.attachEffect(options?.slotName ?? 'hit', handle);
     return null;
   }

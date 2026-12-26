@@ -10,7 +10,11 @@
 // ============================================================
 
 import type * as THREE from 'three';
+import {FxFrame} from './FxFrame';
+import type {Visibility} from '../../services/visibility';
+import {StudioSmokeTrail,type TrailVisualSource} from '../channels/studio/StudioSmokeTrail';
 import { BeamChannel } from '../channels/BeamChannel';
+import { StudioChannel,type StudioCloudFrame } from '../channels/StudioChannel';
 import { ExplosionChannel, type ExplosionPlayback } from '../channels/ExplosionChannel';
 import { HitEffectChannel, type FxHitHandle } from '../channels/HitEffectChannel';
 import { MoonChannel } from '../channels/MoonChannel';
@@ -24,10 +28,13 @@ import type {
   FxHandle,
   FxHitSpec,
   FxSpawnSpec,
+  FxStudioSpec, FxStudioHandle,
 } from '../core/types';
 
 export interface FxRuntimeOptions {
   readonly scene?: THREE.Scene;
+  readonly studioCloud?: ()=>StudioCloudFrame;
+  readonly studioViewportHeight?: ()=>number;
 }
 
 /** 击中特效的预置参数（形状来自素材包 hit_effects.json） */
@@ -41,6 +48,16 @@ export class FxRuntime {
   private explosion: ExplosionChannel | null = null;
   private pickupGlow: PickupGlowChannel | null = null;
   private beam: BeamChannel | null = null;
+  private studio: StudioChannel | null = null;
+  private trail:StudioSmokeTrail|null=null;
+  private readonly worldPresentation=new Set<(dt:number,camera:THREE.Camera,frame:FxFrame)=>void>();
+  private lastFrame:FxFrame|null=null;
+  get frameCost(){return this.lastFrame?{...this.lastFrame.used}:null;}
+  registerWorldPresentation(update:(dt:number,camera:THREE.Camera,frame:FxFrame)=>void){
+    this.worldPresentation.add(update);return ()=>this.worldPresentation.delete(update);
+  }
+  private readonly studioCloud?: ()=>StudioCloudFrame;
+  private readonly studioViewportHeight?: ()=>number;
   /** 击中特效（形状预置后才有；三个子弹池共用同一份 shapes → 只建一次） */
   private hitEffects: HitEffectChannel | null = null;
   private hitShapes: HitEffectShapeExport[] | null = null;
@@ -48,16 +65,20 @@ export class FxRuntime {
 
   constructor(opts: FxRuntimeOptions = {}) {
     this.scene = opts.scene ?? null;
+    this.studioCloud=opts.studioCloud;
+    this.studioViewportHeight=opts.studioViewportHeight;
   }
 
   /** 光束：返回的句柄可每帧刷新端点（目标移动） */
   spawn(spec: FxBeamSpec): FxBeamHandle;
   /** 击中特效：句柄实现 EntityEffect 契约（update/render/dispose），dispose = 归还池 */
   spawn(spec: FxHitSpec): FxHitHandle;
+  spawn(spec: FxStudioSpec): FxStudioHandle;
   /** 生成一次效果实例；返回句柄只用于撤销该实例 */
   spawn(spec: FxSpawnSpec): FxHandle;
-  spawn(spec: FxSpawnSpec): FxHandle | FxBeamHandle | FxHitHandle {
+  spawn(spec: FxSpawnSpec): FxHandle | FxBeamHandle | FxHitHandle | FxStudioHandle {
     switch (spec.kind) {
+      case 'studio': return this.ensureStudio().spawn(spec);
       case 'explosion': {
         const playback = this.ensureExplosion();
         const id = playback.spawn(spec);
@@ -99,6 +120,15 @@ export class FxRuntime {
     }
   }
 
+  registerSmokeTrail(sources:()=>Iterable<TrailVisualSource>){
+    if(!this.scene)throw new Error('[fx] smoke trail requires scene');
+    const studio=this.ensureStudio();
+    return (this.trail??(this.trail=new StudioSmokeTrail(this.scene,this.studioCloud,()=>studio.smokeLook))).register(sources);
+  }
+  get studioGroups(){return this.ensureStudio().groups;}
+  installStudioPackage(pack:unknown){this.ensureStudio().install(pack);}
+  installStudioZip(bytes:ArrayBuffer|Uint8Array){this.ensureStudio().installZip(bytes);}
+
   /**
    * 预置击中特效的形状定义（幂等：同一个 shapes 数组引用只建一次通道）。
    * ★ 三个子弹池传的是同一份 `hitEffectAsset.hitEffects` ⇒ 全项目只会有一个击中特效池。
@@ -137,15 +167,27 @@ export class FxRuntime {
    * @param camera billboard/视向计算用（beam 需要；其他通道忽略）
    * ★ 月亮由 SkyDome 的渲染节拍单独驱动，避免双推进。
    */
-  update(dt: number, camera?: THREE.Camera): void {
-    this.explosion?.update(dt);
-    this.pickupGlow?.update(dt);
-    this.beam?.update(dt, camera);
+  update(dt:number,camera?:THREE.Camera,view?:Visibility|null,emitTrails=true):void {
+    if(!Number.isFinite(dt)||dt<0)return;
+    const frame=new FxFrame(camera,this.studioViewportHeight?.()??720,view);
+    this.lastFrame=frame;
+    this.hitEffects?.update(dt,camera,frame);
+    this.beam?.update(dt,camera,frame);
+    if(camera)for(const update of this.worldPresentation)update(dt,camera,frame);
+    this.explosion?.update(dt,camera,frame);
+    this.pickupGlow?.update(dt,camera,frame);
+    this.studio?.update(dt,camera,frame);
+    this.trail?.update(dt,frame,emitTrails);
   }
 
   /** 按效果清场（模式退出等）；不影响其他效果与运行时本身 */
+  resetTransient():void {
+    this.explosion?.clear();this.pickupGlow?.clear();this.beam?.clear();this.hitEffects?.clear();
+    this.studio?.clear();this.trail?.clear();this.lastFrame=null;
+  }
   reset(kind: FxEffectKind): void {
     switch (kind) {
+      case 'studio': this.studio?.clear();this.trail?.clear(); return;
       case 'moon':
         return; // 月亮视图归 SkyDome 持有，不在此清场
       case 'explosion':
@@ -175,6 +217,9 @@ export class FxRuntime {
     this.pickupGlow = null;
     this.beam?.dispose();
     this.beam = null;
+    this.studio?.dispose();this.studio=null;
+    this.trail?.dispose();this.trail=null;
+    this.worldPresentation.clear();this.lastFrame=null;
     this.hitEffects?.dispose();
     this.hitEffects = null;
     this.hitShapes = null;
@@ -196,6 +241,11 @@ export class FxRuntime {
       this.pickupGlow = new PickupGlowChannel(this.scene);
     }
     return this.pickupGlow;
+  }
+
+  private ensureStudio(): StudioChannel {
+    if(!this.scene)throw new Error('[fx] studio requires scene');
+    return this.studio??(this.studio=new StudioChannel(this.scene,this.studioCloud,this.studioViewportHeight));
   }
 
   private ensureBeam(): BeamChannel {

@@ -16,6 +16,7 @@
 // ============================================================
 
 import * as THREE from 'three';
+import {FxFrame} from '../runtime/FxFrame';
 import type { HitEffectShapeExport } from '../../vendor/player/core/types';
 import {
   generateVariant,
@@ -82,6 +83,7 @@ interface HitInstance {
   readonly geometry: THREE.PlaneGeometry;
   readonly uv: THREE.BufferAttribute;
   followOffset: { x: number; y: number; z: number };
+  anchor?:()=>{x:number;y:number;z:number};
 }
 
 /** 借出的句柄：结构上满足 EntityEffect（update/render/dispose），dispose = 归还池 */
@@ -89,6 +91,7 @@ export interface FxHitHandle {
   readonly kind: 'hit';
   readonly active: boolean;
   setFollowOffset(dx: number, dy: number, dz: number): void;
+  setAnchor(anchor:()=>{x:number;y:number;z:number}):void;
   update(dt: number, x: number, y: number, z: number): boolean;
   render(camera: THREE.Camera): void;
   dispose(): void;
@@ -190,7 +193,7 @@ export class HitEffectChannel implements FxChannel {
 
     inst.id = this.nextId++;
     inst.active = true;
-    inst.elapsed = 0;
+    inst.elapsed = 0;inst.anchor=undefined;
     inst.worldSize = worldSize;
     inst.variantRow = Math.floor(Math.random() * ATLAS_VARIANTS);
     inst.lastFrame = -1;
@@ -200,39 +203,21 @@ export class HitEffectChannel implements FxChannel {
 
     inst.group.position.set(x, y, z);
     inst.mesh.scale.set(worldSize, worldSize, 1);
-    inst.mesh.visible = true;
+    inst.mesh.visible=false;
     this.applyUv(inst, 0);
 
     return this.makeHandle(inst.id);
   }
 
   /** EntityEffect 兼容：推进 + 跟随（x/y/z = 跟随点，位置 = 跟随点 + 偏移） */
-  updateLease(id: number, dt: number, x: number, y: number, z: number): boolean {
-    const inst = this.find(id);
-    if (!inst) return true;
-    inst.elapsed += dt;
-    inst.group.position.set(
-      x + inst.followOffset.x,
-      y + inst.followOffset.y,
-      z + inst.followOffset.z,
-    );
-    if (inst.elapsed >= this.totalDuration) {
-      this.retire(inst);
-      return true;
-    }
-    const frame = Math.min(
-      ATLAS_FRAMES - 1,
-      Math.floor((inst.elapsed / this.totalDuration) * ATLAS_FRAMES),
-    );
-    if (frame !== inst.lastFrame) this.applyUv(inst, frame);
+  // Entity effect slots retain attachment/disposal ownership; the runtime alone advances time.
+  updateLease(id:number,_dt:number,x:number,y:number,z:number):boolean {
+    const inst=this.find(id);if(!inst)return true;
+    if(!inst.anchor)inst.group.position.set(x+inst.followOffset.x,y+inst.followOffset.y,z+inst.followOffset.z);
     return false;
   }
-
-  /** EntityEffect 兼容：billboard 面相机 */
-  renderLease(id: number, camera: THREE.Camera): void {
-    const inst = this.find(id);
-    if (inst) inst.group.quaternion.copy(camera.quaternion);
-  }
+  renderLease(_id:number,_camera:THREE.Camera):void { /* final frame presentation lives in update */ }
+  setAnchor(id:number,anchor:()=>{x:number;y:number;z:number}){const inst=this.find(id);if(inst)inst.anchor=anchor;}
 
   setFollowOffset(id: number, dx: number, dy: number, dz: number): void {
     const inst = this.find(id);
@@ -262,16 +247,24 @@ export class HitEffectChannel implements FxChannel {
     this.pendingRebake = true;
   }
 
-  update(_dt: number, _camera?: THREE.Camera): void {
-    // 推进由持有者（实体槽 / 固定点列表）逐实例驱动；这里只处理"换日重烘焙"的时机
-    if (!this.pendingRebake) return;
-    for (const inst of this.instances) {
-      if (inst.active) return; // 有人还在播 → 下一帧再看
+  update(dt:number,camera?:THREE.Camera,frame=new FxFrame(camera)):void {
+    for(const inst of this.instances){
+      if(!inst.active)continue;
+      inst.elapsed+=dt;
+      if(inst.elapsed>=this.totalDuration){this.retire(inst);continue;}
+      const anchor=inst.anchor?.();
+      if(anchor)inst.group.position.set(anchor.x+inst.followOffset.x,anchor.y+inst.followOffset.y,anchor.z+inst.followOffset.z);
+      const p=inst.group.position,r=inst.worldSize*.75;
+      const pixels=frame.pixels(p.x,p.y,p.z,r);
+      inst.mesh.visible=frame.visible(p.x,p.y,p.z,r)&&frame.simple(1,1,pixels);
+      if(!inst.mesh.visible)continue;
+      if(frame.view)inst.group.quaternion.copy(frame.view.cameraQuaternion);
+      const index=Math.min(ATLAS_FRAMES-1,Math.floor(inst.elapsed/this.totalDuration*ATLAS_FRAMES));
+      if(index!==inst.lastFrame)this.applyUv(inst,index);
     }
-    this.pendingRebake = false;
-    const canvas = this.bakeAtlas();
-    this.atlas.image = canvas;
-    this.atlas.needsUpdate = true;
+    if(!this.pendingRebake||this.instances.some(i=>i.active))return;
+    this.pendingRebake=false;
+    const canvas=this.bakeAtlas();this.atlas.image=canvas;this.atlas.needsUpdate=true;
   }
 
   dispose(): void {
@@ -292,6 +285,7 @@ export class HitEffectChannel implements FxChannel {
       kind: 'hit',
       get active() { return self.isPlaying(id); },
       setFollowOffset(dx, dy, dz) { self.setFollowOffset(id, dx, dy, dz); },
+      setAnchor(anchor){self.setAnchor(id,anchor);},
       update(dt, x, y, z) { return self.updateLease(id, dt, x, y, z); },
       render(camera) { self.renderLease(id, camera); },
       dispose() { self.release(id); },
@@ -305,7 +299,7 @@ export class HitEffectChannel implements FxChannel {
   }
 
   private retire(inst: HitInstance): void {
-    inst.active = false;
+    inst.active = false;inst.anchor=undefined;
     inst.elapsed = 0;
     inst.lastFrame = -1;
     inst.mesh.visible = false;

@@ -234,9 +234,11 @@ export class SquatRuntime {
     const frame = readSquatStanceFrame(w);
     const fx = frame.fwdX, fz = frame.fwdZ;
     const lx = -fz, lz = fx;
-    const home = getStandHomeFeet(w);
-    const homeWidth = home ? Math.hypot(home.l.x - home.r.x, home.l.z - home.r.z) : 0.30;
-    const width = Math.max(0.22, Math.min(0.36, num('SQC_PRE_SQUAT_WIDTH', homeWidth)));
+    // 目标脚距：优先用实测站宽，并夹在稳定区间 [0.26,0.32]；仅当偏离该区间才强制改宽度。
+    // 这样行走后通常只需 1~2cm 微调并居中对齐，不会把脚硬拉到更宽的标准站姿再被蹲下伺服拖回。
+    const measuredWidth = Math.abs((pL.x - pR.x) * lx + (pL.z - pR.z) * lz);
+    const width = Math.max(0.22, Math.min(0.36,
+      num('SQC_PRE_SQUAT_WIDTH', Math.max(0.26, Math.min(0.32, measuredWidth)))));
     const tol = Math.max(0.006, num('SQC_PRE_SQUAT_TOL', 0.014));
     const tL = { x: cx + lx * width * 0.5, z: cz + lz * width * 0.5 };
     const tR = { x: cx - lx * width * 0.5, z: cz - lz * width * 0.5 };

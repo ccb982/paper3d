@@ -72,7 +72,10 @@ class RenderManager {
     gameLights.setup(scene);
     this.skyDome.attach(scene);
     this.skyDome.setMoonEffectRenderer(renderer);
-    if (!this.fx) this.fx = new FxRuntime({ scene });
+    if (!this.fx) this.fx = new FxRuntime({scene,studioViewportHeight:()=>renderer.domElement.height,studioCloud:()=>{
+      const cloud=this.cloudSolvers[0];
+      return {current:cloud?.getCurrentTexture()??null,previous:cloud?.getPrevTexture()??null,blend:cloud?.getBlend()??1};
+    }});
     if (this.cloudSolvers.length === 0) {
       // ★ 地面只建最低层；航行（setCloudFlight(true)）才懒创建另外两层，
       //   落地后释放 → 地面战斗少占 ~17MB 显存。

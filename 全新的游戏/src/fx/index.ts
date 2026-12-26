@@ -18,6 +18,7 @@ export type {
   FxPickupGlowSpec,
   FxPoint,
   FxSpawnSpec,
+  FxStudioSpec, FxStudioHandle,
 } from './core/types';
 export type { FxChannel } from './runtime/FxChannel';
 export type { FxHitHandle } from './channels/HitEffectChannel';

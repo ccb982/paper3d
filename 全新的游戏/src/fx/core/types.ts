@@ -7,7 +7,7 @@
 // ============================================================
 
 /** 当前已接入统一运行时（src/fx）的效果种类 */
-export type FxEffectKind = 'explosion' | 'moon' | 'pickupGlow' | 'beam' | 'hit';
+export type FxEffectKind = 'explosion' | 'moon' | 'pickupGlow' | 'beam' | 'hit' | 'studio';
 
 /** 世界坐标点（纯数据，不依赖 Three.Vector3） */
 export interface FxPoint {
@@ -58,7 +58,21 @@ export interface FxHitSpec {
   readonly worldSize?: number;
 }
 
-export type FxSpawnSpec = FxExplosionSpec | FxPickupGlowSpec | FxBeamSpec | FxHitSpec;
+// Assets are addressed by stable group ID, never an editor filename or UI object.
+export interface FxStudioSpec {
+  readonly kind:'studio';
+  readonly groupId:string;
+  readonly x:number; readonly y:number; readonly z:number;
+  readonly scale?:number; readonly angle?:number;
+  readonly space?:'billboard'|'ground'|'upright';
+  readonly quality?:'mobile'|'full';
+  readonly seed?:number;
+}
+export interface FxStudioHandle extends FxHandle {
+  readonly kind:'studio'; readonly active:boolean;
+  setPosition(x:number,y:number,z:number):void;
+}
+export type FxSpawnSpec = FxExplosionSpec | FxPickupGlowSpec | FxBeamSpec | FxHitSpec | FxStudioSpec;
 
 /** spawn 返回的句柄：只负责撤销这一次实例，不动运行时本身 */
 export interface FxHandle {

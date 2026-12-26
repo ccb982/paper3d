@@ -28,6 +28,9 @@ const CLOUD_H = 512;
 const STEPS_PER_SECOND = 2;
 /** ★ 飞行期 step 频率（2026-11-28：三层各自独立计算 → 每层 8 次/秒，合计 24 次/秒） */
 const FLIGHT_STEPS_PER_SECOND = 8;
+// Match VFX studio: damp velocity, not density, independent of solver step rate.
+const VELOCITY_HALF_LIFE=0.4;
+const velocityRetention=(dt:number)=>Math.pow(0.5,dt/VELOCITY_HALF_LIFE);
 
 /** 随机注入周期（秒）：每隔多久撒一团小云 */
 const INJECT_INTERVAL = 3.0;
@@ -117,7 +120,7 @@ export class CloudSolver {
       pressureBoundaryMode: 'dirichlet',
       enableWarmStart: true,
       gravity: { x: 0, y: 0 },
-      velocityScale: 1,
+      velocityScale: velocityRetention(1/STEPS_PER_SECOND),
       maxVelocity: 600,            // ★ 限速 600 px/s
       viscosity: 0,
       colorBoundaryMode: 'repeat', // 云绕四周循环（无边界突变）
@@ -344,6 +347,7 @@ export class CloudSolver {
     while (this.stepAccum >= stepDt) {
       this.stepAccum -= stepDt;
       this.freezePrev();          // ① 旧帧冻结进 prev
+      this.solver.config.velocityScale=velocityRetention(stepDt);
       this.solver.step(stepDt);   // ② 结算新帧
       didStep = true;
       this.blendProgress = 0;     // ③ 过渡重启：prev → cur

@@ -1,0 +1,893 @@
+{
+  "manifest": {
+    "type": "studio-vfx",
+    "formatVersion": 1,
+    "runtimeAbi": 1,
+    "coreHash": "e32ff5ba16d1bb02e054f78dd3971bc9a18c6469754ba774971f41814e6a480d",
+    "revision": "bf0ca0b0fa5fabcf05454f392ba5592358ee81ba1f75886ebaf7b8ed6125d796",
+    "projectChecksum": "3da65b87",
+    "requiredFeatures": [
+      "procedural-groups",
+      "shared-cloud",
+      "instanced-particles",
+      "volume-fire"
+    ],
+    "groupIds": [
+      "lunar",
+      "solar",
+      "bloom",
+      "c37946e2-dd3a-4a2d-922e-b146de42fd24",
+      "drone-beam",
+      "starfall",
+      "volume-fire-demo"
+    ]
+  },
+  "project": {
+    "version": 1,
+    "units": [
+      {
+        "id": "ribbon",
+        "name": "弧光刀锋",
+        "kind": "ribbon",
+        "look": {
+          "color": "#28e7ff",
+          "power": 1,
+          "opacity": 1,
+          "warp": 0.11,
+          "cloud": 0.65,
+          "shape": 0.72,
+          "width": 0.56,
+          "count": 12,
+          "texture": "",
+          "stencil": "",
+          "invert": false,
+          "tint": 0.5,
+          "blend": "add",
+          "liveFtx": true
+        }
+      },
+      {
+        "id": "ring",
+        "name": "环形冲击",
+        "kind": "ring",
+        "look": {
+          "color": "#648aff",
+          "power": 1,
+          "opacity": 1,
+          "warp": 0,
+          "cloud": 0.58,
+          "shape": 0.48,
+          "width": 0.38,
+          "count": 12,
+          "texture": "",
+          "stencil": "",
+          "invert": false,
+          "tint": 0.5,
+          "blend": "add",
+          "liveFtx": true
+        }
+      },
+      {
+        "id": "spark",
+        "name": "碎星迸射",
+        "kind": "spark",
+        "look": {
+          "color": "#ffd78a",
+          "power": 1,
+          "opacity": 1,
+          "warp": 0,
+          "cloud": 0.35,
+          "shape": 0.95,
+          "width": 0.6,
+          "count": 34,
+          "texture": "",
+          "stencil": "",
+          "invert": false,
+          "tint": 0.5,
+          "blend": "add",
+          "liveFtx": true
+        }
+      },
+      {
+        "id": "smoke",
+        "name": "流云烟尘",
+        "kind": "smoke",
+        "look": {
+          "color": "#929ffe",
+          "power": 1,
+          "opacity": 0.78,
+          "warp": 0,
+          "cloud": 0.85,
+          "shape": 0.55,
+          "width": 0.52,
+          "count": 10,
+          "texture": "",
+          "stencil": "",
+          "invert": false,
+          "tint": 0.5,
+          "blend": "normal",
+          "liveFtx": true
+        }
+      },
+      {
+        "id": "decal",
+        "name": "星轨刻印",
+        "kind": "decal",
+        "look": {
+          "color": "#a776ff",
+          "power": 1,
+          "opacity": 1,
+          "warp": 0,
+          "cloud": 0.42,
+          "shape": 0.45,
+          "width": 0.49,
+          "count": 12,
+          "texture": "",
+          "stencil": "",
+          "invert": false,
+          "tint": 0.5,
+          "blend": "add",
+          "liveFtx": true
+        }
+      },
+      {
+        "id": "sheet",
+        "name": "手绘贴片",
+        "kind": "sheet",
+        "look": {
+          "color": "#ffffff",
+          "power": 1,
+          "opacity": 1,
+          "warp": 0,
+          "cloud": 0.48,
+          "shape": 0.14,
+          "width": 0.32,
+          "count": 12,
+          "texture": "",
+          "stencil": "",
+          "invert": false,
+          "tint": 0,
+          "blend": "normal",
+          "liveFtx": true
+        }
+      },
+      {
+        "id": "outline",
+        "name": "轮廓击中",
+        "kind": "outline",
+        "look": {
+          "color": "#53f6ff",
+          "power": 1,
+          "opacity": 1,
+          "warp": 0,
+          "cloud": 0.42,
+          "shape": 0.55,
+          "width": 0.42,
+          "count": 12,
+          "texture": "",
+          "stencil": "",
+          "invert": false,
+          "tint": 0.5,
+          "blend": "add",
+          "liveFtx": true
+        },
+        "outline": {
+          "sourceLayerId": "",
+          "outline": [
+            {
+              "x": 3.061616997868383e-17,
+              "y": -0.5
+            },
+            {
+              "x": 0.1293127555043441,
+              "y": -0.17798373876248844
+            },
+            {
+              "x": 0.47552825814757677,
+              "y": -0.1545084971874737
+            },
+            {
+              "x": 0.2092324335849338,
+              "y": 0.06798373876248842
+            },
+            {
+              "x": 0.29389262614623657,
+              "y": 0.4045084971874737
+            },
+            {
+              "x": 1.3471114790620885e-17,
+              "y": 0.22
+            },
+            {
+              "x": -0.2938926261462365,
+              "y": 0.4045084971874737
+            },
+            {
+              "x": -0.2092324335849338,
+              "y": 0.06798373876248845
+            },
+            {
+              "x": -0.4755282581475768,
+              "y": -0.15450849718747364
+            },
+            {
+              "x": -0.12931275550434412,
+              "y": -0.1779837387624884
+            }
+          ],
+          "params": {
+            "distortion": {
+              "amplitude": 0.03,
+              "frequency": 8,
+              "randomRange": 0.6
+            },
+            "rotation": {
+              "min": 0,
+              "max": 6.283185307179586
+            },
+            "expand": {
+              "xMin": 1.3,
+              "xMax": 2.5,
+              "yMin": 1.3,
+              "yMax": 2.5,
+              "duration": 0.5,
+              "easing": "easeOut"
+            },
+            "spinWhileExpand": true,
+            "spinSpeed": 2
+          }
+        }
+      },
+      {
+        "id": "flame",
+        "name": "火焰",
+        "kind": "flame",
+        "look": {
+          "color": "#ff5210",
+          "power": 1,
+          "opacity": 1,
+          "warp": 0,
+          "cloud": 0.78,
+          "shape": 0.78,
+          "width": 0.65,
+          "count": 12,
+          "texture": "",
+          "stencil": "",
+          "invert": false,
+          "tint": 0.5,
+          "blend": "add",
+          "liveFtx": true
+        }
+      },
+      {
+        "id": "magic-core",
+        "name": "魔法弹芯",
+        "kind": "magic-core",
+        "look": {
+          "color": "#a259ff",
+          "power": 1,
+          "opacity": 1,
+          "warp": 0,
+          "cloud": 0.42,
+          "shape": 0.84,
+          "width": 0.8,
+          "count": 12,
+          "texture": "",
+          "stencil": "",
+          "invert": false,
+          "tint": 0.5,
+          "blend": "add",
+          "liveFtx": true
+        }
+      },
+      {
+        "id": "magic-trail",
+        "name": "魔法尾迹",
+        "kind": "magic-trail",
+        "look": {
+          "color": "#a259ff",
+          "power": 1,
+          "opacity": 0.83,
+          "warp": 0,
+          "cloud": 0.72,
+          "shape": 0.84,
+          "width": 0.8,
+          "count": 12,
+          "texture": "",
+          "stencil": "",
+          "invert": false,
+          "tint": 0.5,
+          "blend": "add",
+          "liveFtx": true
+        }
+      },
+      {
+        "id": "beam-emitter",
+        "name": "聚能喷口",
+        "kind": "beam-emitter",
+        "look": {
+          "color": "#38dcff",
+          "power": 1,
+          "opacity": 0.68,
+          "warp": 0,
+          "cloud": 0.45,
+          "shape": 0.88,
+          "width": 0.42,
+          "count": 12,
+          "texture": "",
+          "stencil": "",
+          "invert": false,
+          "tint": 0.5,
+          "blend": "add",
+          "liveFtx": true
+        }
+      },
+      {
+        "id": "beam-core",
+        "name": "光束芯",
+        "kind": "beam-core",
+        "look": {
+          "color": "#38dcff",
+          "power": 1,
+          "opacity": 0.68,
+          "warp": 0,
+          "cloud": 0.28,
+          "shape": 0.88,
+          "width": 0.42,
+          "count": 12,
+          "texture": "",
+          "stencil": "",
+          "invert": false,
+          "tint": 0.5,
+          "blend": "add",
+          "liveFtx": true
+        }
+      },
+      {
+        "id": "beam-flow",
+        "name": "脉冲流线",
+        "kind": "beam-flow",
+        "look": {
+          "color": "#38dcff",
+          "power": 1,
+          "opacity": 0.68,
+          "warp": 0,
+          "cloud": 0.68,
+          "shape": 0.88,
+          "width": 0.42,
+          "count": 12,
+          "texture": "",
+          "stencil": "",
+          "invert": false,
+          "tint": 0.5,
+          "blend": "add",
+          "liveFtx": true
+        }
+      },
+      {
+        "id": "beam-impact",
+        "name": "命中碎光",
+        "kind": "beam-impact",
+        "look": {
+          "color": "#38dcff",
+          "power": 1,
+          "opacity": 0.68,
+          "warp": 0,
+          "cloud": 0.5,
+          "shape": 0.88,
+          "width": 0.42,
+          "count": 12,
+          "texture": "",
+          "stencil": "",
+          "invert": false,
+          "tint": 0.5,
+          "blend": "add",
+          "liveFtx": true
+        }
+      },
+      {
+        "id": "volume-flame",
+        "name": "体积火焰",
+        "kind": "volume-flame",
+        "look": {
+          "color": "#ff681c",
+          "power": 1,
+          "opacity": 0.95,
+          "warp": 0,
+          "cloud": 0.45,
+          "shape": 0.78,
+          "width": 0.62,
+          "count": 12,
+          "texture": "",
+          "stencil": "",
+          "invert": false,
+          "tint": 0.5,
+          "blend": "add",
+          "liveFtx": true
+        }
+      }
+    ],
+    "groups": [
+      {
+        "id": "lunar",
+        "name": "苍月 · 破空",
+        "tracks": [
+          {
+            "id": "36fae63c-43be-4aa6-be39-d0e4bfe9bc0f",
+            "unit": "ribbon",
+            "start": 0.04,
+            "life": 1.15,
+            "scale": 1.02,
+            "angle": 18,
+            "x": 0,
+            "y": 0,
+            "muted": false,
+            "overrides": {}
+          },
+          {
+            "id": "076ced34-5e82-4a9e-8226-4aab69bf8816",
+            "unit": "ribbon",
+            "start": 0.18,
+            "life": 0.93,
+            "scale": 0.84,
+            "angle": 26,
+            "x": 0,
+            "y": -0.1,
+            "muted": false,
+            "overrides": {
+              "color": "#9874ff",
+              "width": 0.28,
+              "power": 0.9
+            }
+          },
+          {
+            "id": "90f94ac4-ef43-4a97-bd34-e0c617983d9d",
+            "unit": "ring",
+            "start": 0.1,
+            "life": 1.04,
+            "scale": 0.82,
+            "angle": -14,
+            "x": 0,
+            "y": -0.12,
+            "muted": false,
+            "overrides": {}
+          },
+          {
+            "id": "f50cf9a2-a757-4453-9dcb-51661f3b89b0",
+            "unit": "spark",
+            "start": 0.15,
+            "life": 1.31,
+            "scale": 1.06,
+            "angle": 0,
+            "x": 0.14,
+            "y": 0.04,
+            "muted": false,
+            "overrides": {}
+          },
+          {
+            "id": "ce2ed0e5-b492-40b0-a113-095603c7f8cc",
+            "unit": "decal",
+            "start": 0,
+            "life": 1.56,
+            "scale": 0.88,
+            "angle": -8,
+            "x": 0,
+            "y": -0.29,
+            "muted": false,
+            "overrides": {
+              "color": "#467fff",
+              "shape": 0.17,
+              "opacity": 0.76
+            }
+          }
+        ]
+      },
+      {
+        "id": "solar",
+        "name": "赤焰 · 星陨",
+        "tracks": [
+          {
+            "id": "2df63599-966e-4a80-9def-c4e279867903",
+            "unit": "smoke",
+            "start": 0.12,
+            "life": 1.58,
+            "scale": 0.84,
+            "angle": 0,
+            "x": 0,
+            "y": -0.18,
+            "muted": false,
+            "overrides": {
+              "color": "#ff8648",
+              "count": 10
+            }
+          },
+          {
+            "id": "d523ce06-99c2-4f61-b4e7-17f14675ae86",
+            "unit": "ring",
+            "start": 0.06,
+            "life": 1.05,
+            "scale": 1,
+            "angle": 0,
+            "x": 0,
+            "y": -0.14,
+            "muted": false,
+            "overrides": {
+              "shape": 0.24,
+              "color": "#ff491f",
+              "width": 0.9
+            }
+          },
+          {
+            "id": "69f0d682-0b60-4673-919d-02a3f7b67700",
+            "unit": "spark",
+            "start": 0.15,
+            "life": 1.25,
+            "scale": 1,
+            "angle": 0,
+            "x": 0,
+            "y": -0.08,
+            "muted": false,
+            "overrides": {
+              "count": 36,
+              "color": "#ff7134",
+              "shape": 0.64
+            }
+          },
+          {
+            "id": "1f0d00ae-9838-468f-b685-b5afbaf85aa8",
+            "unit": "spark",
+            "start": 0.02,
+            "life": 0.85,
+            "scale": 0.8,
+            "angle": 0,
+            "x": 0,
+            "y": 0,
+            "muted": false,
+            "overrides": {
+              "count": 36,
+              "color": "#fff789",
+              "width": 0.38
+            }
+          },
+          {
+            "id": "d785e4e1-4ed5-4746-8bed-d91c59ab5cec",
+            "unit": "ribbon",
+            "start": 0,
+            "life": 0.94,
+            "scale": 0.85,
+            "angle": 63,
+            "x": 0,
+            "y": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#ff5621",
+              "shape": 0.22
+            }
+          }
+        ]
+      },
+      {
+        "id": "bloom",
+        "name": "紫罗 · 星阵",
+        "tracks": [
+          {
+            "id": "5f0230cc-b00e-4899-8f31-b95e95df1eeb",
+            "unit": "decal",
+            "start": 0,
+            "life": 2,
+            "scale": 1.06,
+            "angle": 0,
+            "x": 0,
+            "y": 0,
+            "muted": false,
+            "overrides": {
+              "shape": 1,
+              "color": "#c05fff"
+            }
+          },
+          {
+            "id": "b25649f3-a315-4b03-9d45-82a175f3edef",
+            "unit": "ring",
+            "start": 0.1,
+            "life": 1.75,
+            "scale": 0.91,
+            "angle": 0,
+            "x": 0,
+            "y": 0,
+            "muted": false,
+            "overrides": {
+              "shape": 1,
+              "color": "#ff85ea"
+            }
+          },
+          {
+            "id": "72eb8b13-2ed1-47c2-86fd-483fbb761975",
+            "unit": "spark",
+            "start": 0.23,
+            "life": 1.67,
+            "scale": 0.73,
+            "angle": 0,
+            "x": 0,
+            "y": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#7ff7ff",
+              "width": 0.22
+            }
+          },
+          {
+            "id": "48785fbf-204b-481a-9d2b-f8d0337c2fe6",
+            "unit": "decal",
+            "start": 0.12,
+            "life": 1.78,
+            "scale": 0.52,
+            "angle": 22.5,
+            "x": 0,
+            "y": 0,
+            "muted": false,
+            "overrides": {
+              "shape": 1,
+              "color": "#9abaff"
+            }
+          }
+        ]
+      },
+      {
+        "id": "c37946e2-dd3a-4a2d-922e-b146de42fd24",
+        "name": "蚀刻系列 · 单体检视",
+        "tracks": [
+          {
+            "id": "7d460ae5-79d9-4147-be10-d24134ac9ecb",
+            "unit": "ribbon",
+            "start": 0,
+            "life": 1,
+            "scale": 1,
+            "angle": 0,
+            "x": 0,
+            "y": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#a6c3d2",
+              "power": 0.82,
+              "opacity": 0.92,
+              "warp": 0.22,
+              "cloud": 0.92,
+              "shape": 0.64,
+              "width": 0.37,
+              "warpMode": "slices"
+            }
+          },
+          {
+            "id": "32316270-85a3-4d96-807f-cb5d749eb48a",
+            "unit": "smoke",
+            "start": 0,
+            "life": 1,
+            "scale": 1,
+            "angle": 0,
+            "x": 0,
+            "y": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#d4ba96",
+              "power": 1.4,
+              "opacity": 0.92,
+              "cloud": 1,
+              "shape": 0.35,
+              "width": 0.72,
+              "count": 6,
+              "warpMode": "heat"
+            }
+          }
+        ]
+      },
+      {
+        "id": "drone-beam",
+        "name": "无人机 · 远距脉冲",
+        "tracks": [
+          {
+            "id": "883ef3a1-7bcf-4b7e-a52b-0b76602dee88",
+            "unit": "beam-emitter",
+            "start": 0,
+            "life": 0.84,
+            "scale": 0.84,
+            "angle": -14.000000000000002,
+            "x": -0.9702957262759965,
+            "y": 0.24192189559966773,
+            "muted": false,
+            "overrides": {}
+          },
+          {
+            "id": "c2c5f905-cfd2-4efe-9710-40a5fe0ee4f7",
+            "unit": "beam-core",
+            "start": 0,
+            "life": 0.84,
+            "scale": 0.84,
+            "angle": -14.000000000000002,
+            "x": 0,
+            "y": 0,
+            "muted": false,
+            "overrides": {
+              "beamLength": 2.380952380952381
+            }
+          },
+          {
+            "id": "8a4911b7-6a41-4db4-8af3-1dfb890b9b43",
+            "unit": "beam-flow",
+            "start": 0,
+            "life": 0.84,
+            "scale": 0.84,
+            "angle": -14.000000000000002,
+            "x": 0,
+            "y": 0,
+            "muted": false,
+            "overrides": {
+              "beamLength": 2.380952380952381
+            }
+          },
+          {
+            "id": "82039056-f5ce-4242-81d6-2f354a91a9c0",
+            "unit": "beam-impact",
+            "start": 0,
+            "life": 0.84,
+            "scale": 0.84,
+            "angle": -14.000000000000002,
+            "x": 0.9702957262759965,
+            "y": -0.24192189559966773,
+            "muted": false,
+            "overrides": {}
+          }
+        ]
+      },
+      {
+        "id": "starfall",
+        "name": "紫晶 · 魔法子弹",
+        "tracks": [
+          {
+            "id": "253f3c1a-c72d-4dfa-b4b2-ee4d0deca88e",
+            "unit": "decal",
+            "start": 0,
+            "life": 0.42,
+            "scale": 0.47,
+            "angle": -12,
+            "x": -0.9038083830780365,
+            "y": 0.22211040231560963,
+            "muted": false,
+            "overrides": {
+              "shape": 0.72,
+              "color": "#9d92ff",
+              "power": 0.75,
+              "opacity": 0.73
+            }
+          },
+          {
+            "id": "2e72f5bc-fdfa-4bc7-9dd0-cc6782c4ba36",
+            "unit": "magic-trail",
+            "start": 0.26,
+            "life": 0.72,
+            "scale": 1.1,
+            "angle": -12,
+            "x": 0,
+            "y": 0.03,
+            "muted": false,
+            "overrides": {
+              "shape": 1,
+              "width": 0.9,
+              "color": "#8da6ff",
+              "cloud": 0.74
+            }
+          },
+          {
+            "id": "a3ef7243-748c-4d32-b876-3b9b23945908",
+            "unit": "magic-core",
+            "start": 0.26,
+            "life": 0.72,
+            "scale": 1.1,
+            "angle": -12,
+            "x": 0,
+            "y": 0.03,
+            "muted": false,
+            "overrides": {
+              "shape": 1,
+              "color": "#b98bff"
+            }
+          },
+          {
+            "id": "b084dbd3-72ae-4f33-9383-0eeb642696a4",
+            "unit": "ring",
+            "start": 0.94,
+            "life": 0.57,
+            "scale": 0.53,
+            "angle": -12,
+            "x": 0.9038083830780365,
+            "y": -0.16211040231560964,
+            "muted": false,
+            "overrides": {
+              "shape": 0.72,
+              "width": 0.26,
+              "color": "#ae8dff",
+              "opacity": 0.68
+            }
+          },
+          {
+            "id": "33e54b83-1553-4b2c-9a47-dfcc3d0b960e",
+            "unit": "spark",
+            "start": 0.96,
+            "life": 0.82,
+            "scale": 0.73,
+            "angle": -12,
+            "x": 0.9038083830780365,
+            "y": -0.16211040231560964,
+            "muted": false,
+            "overrides": {
+              "count": 20,
+              "shape": 0.94,
+              "width": 0.43,
+              "color": "#d5c0ff",
+              "power": 0.85
+            }
+          }
+        ]
+      },
+      {
+        "id": "volume-fire-demo",
+        "name": "余烬 · 体积火焰",
+        "tracks": [
+          {
+            "id": "4dc36b38-ad1d-4be6-bd9d-78a35fa45079",
+            "unit": "smoke",
+            "start": 0.08,
+            "life": 2.12,
+            "scale": 0.82,
+            "angle": 0,
+            "x": 0,
+            "y": -0.73,
+            "muted": false,
+            "overrides": {
+              "color": "#b0a69e",
+              "count": 8,
+              "width": 0.63,
+              "shape": 0.68,
+              "opacity": 0.88,
+              "power": 1.25,
+              "smokeDensity": 2.4,
+              "smokeRise": 2.6
+            }
+          },
+          {
+            "id": "1bf327c8-101d-4d4a-a716-a9b664366628",
+            "unit": "volume-flame",
+            "start": 0,
+            "life": 1.75,
+            "scale": 1.04,
+            "angle": 0,
+            "x": 0,
+            "y": 0,
+            "muted": false,
+            "overrides": {}
+          },
+          {
+            "id": "800f9b2d-c59e-4865-91cf-26646c299c7f",
+            "unit": "spark",
+            "start": 0.08,
+            "life": 1.82,
+            "scale": 0.86,
+            "angle": 0,
+            "x": 0,
+            "y": -0.31,
+            "muted": false,
+            "overrides": {
+              "color": "#ffbd69",
+              "shape": 0.43,
+              "width": 0.42,
+              "count": 25,
+              "opacity": 0.9,
+              "power": 1.15,
+              "particleMotion": "ember",
+              "cloud": 0.12
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

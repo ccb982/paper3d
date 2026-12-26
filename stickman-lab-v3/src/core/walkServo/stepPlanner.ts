@@ -108,7 +108,10 @@ export function planCruiseStep(inp: CruiseStepInput): StepPlan {
   const leadDynamic = Math.max(0.08, vPlace * inp.stepHorizon * 0.5 + 0.20 * (xcomX - predictedX));
   const aLead = comMode === 'dynamic' ? clamp(leadDynamic, inp.minLead, inp.maxLead) : clamp(leadOldCalibrated, inp.minLead, inp.maxLead);
   const rawX = predictedX + aLead + inp.placeKv * (inp.comVX - inp.vLand);
-  const liveX = clamp(rawX, inp.stance.x + inp.minLead, inp.stance.x + inp.maxLead);
+  // 下限不再用 stance+minLead 强迫前伸：支撑脚已越过 COM 时允许向后追脚接回 COM；
+  // 只保留腿部向后可达极限。上限仍为最大步幅。
+  const liveMin = Math.max(inp.stance.x - 0.22, Math.min(inp.stance.x + inp.minLead, rawX));
+  const liveX = clamp(rawX, Math.min(liveMin, inp.stance.x + inp.maxLead), inp.stance.x + inp.maxLead);
   const liveZ = inp.corridorZ + (inp.relativeZ - inp.corridorZ) * inp.relWidthGain;
   const yaw = inp.stance.yaw;
   const fx = Math.cos(yaw), fz = -Math.sin(yaw);

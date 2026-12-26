@@ -65,7 +65,12 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
     nextStepLead: 0.10,
   };
   const nominal = planCruiseFoothold(baseInput);
-  check(near(nominal.plan.targetX!, 0.10, 1e-6), '名义跟踪时落点等于名义落点');
+  const xiBase = td.x + td.vx / omega;
+  const loBase = Math.max(0 - 0.22, td.x - 0.22);
+  const hiBase = Math.min(0.34, td.x + 0.30);
+  const expectedBase = Math.max(Math.min(xiBase + 0.018, hiBase), loBase);
+  check(near(nominal.plan.targetX!, expectedBase, 1e-6), '巡航落点以触地捕获点为锚并受腿部可达约束');
+  check(nominal.plan.targetX! > 0.10 + 0.01, '旧名义落点明显滞后时，落点改由触地捕获点决定而非盲从名义');
   check(nominal.plan.targetZ === 0.25, '巡航横向保持固定落脚线');
   check(nominal.plan.kind === 'cruise' && nominal.prediction.feasible, '巡航规划可行');
 
@@ -73,6 +78,18 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   check(faster.plan.targetX! > 0.10 + 0.01, 'COM 超速时落点前移');
   check(faster.prediction.deltaX > 0 && faster.prediction.correctionX > 0, '超速修正量可解释');
   check(faster.plan.targetX! <= 0.34 + 1e-6, '落点受最大步幅约束');
+
+  const lagging = planCruiseFoothold({
+    ...baseInput,
+    side: 'r' as const, stanceSide: 'l' as const,
+    stance: { x: 0.70, z: 0, yaw: 0 },
+    com: { x: 0.55, z: 0, vx: 0.05, vz: 0 },
+    copSwing: { x: 0.58, z: 0 }, copTransfer: { x: 0.60, z: 0 },
+    nominalFoot: { x: 0.81, z: -0.25 }, laneZ: -0.25,
+    nominalTouchdown: { x: 0.70, z: 0, vx: 0.2, vz: 0 },
+  });
+  check(lagging.plan.targetX! < 0.70, '支撑脚已越过 COM 时落点可回收到支撑脚后方追脚');
+  check(lagging.plan.targetX! >= 0.70 - 0.22 - 1e-6, '回收落点仍受腿部后向可达约束');
 
   const cap: SupportCapabilitySnapshot = {
     t: 0, omega, comX: 0, comY, comZ: 0, comVX: 0.2, comVZ: 0,

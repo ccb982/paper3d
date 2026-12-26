@@ -15,6 +15,7 @@
 // ============================================================
 
 import * as THREE from 'three';
+import {FxFrame} from '../runtime/FxFrame';
 import type { FxExplosionSpec } from '../core/types';
 
 /** 同时最多几发爆炸（超出 → 抢播得最久的复用，不新建） */
@@ -47,7 +48,7 @@ export interface ExplosionPlayback {
   spawn(spec: FxExplosionSpec): number;
   kill(id: number): void;
   clear(): void;
-  update(dt: number): void;
+  update(dt: number,camera?:THREE.Camera,frame?:FxFrame): void;
   dispose(): void;
 }
 
@@ -68,7 +69,7 @@ export class ExplosionChannel implements ExplosionPlayback {
       const mkMat = (color: number, opacity: number): THREE.MeshBasicMaterial =>
         new THREE.MeshBasicMaterial({
           color, transparent: true, opacity, side: THREE.DoubleSide,
-          depthWrite: false, blending: THREE.AdditiveBlending,
+          depthWrite: false, blending: THREE.AdditiveBlending, forceSinglePass:true,
         });
       const ring1Mat = mkMat(0xffe9b0, 1);
       const ring2Mat = mkMat(0xff8a3c, 0.9);
@@ -121,17 +122,17 @@ export class ExplosionChannel implements ExplosionPlayback {
     b.ring1.position.set(spec.x, spec.y + 0.25, spec.z);
     b.ring1.scale.set(0.35, 0.35, 0.35);
     b.ring1Mat.opacity = 1;
-    b.ring1.visible = true;
+    b.ring1.visible = false;
 
     b.ring2.position.set(spec.x, spec.y + 0.35, spec.z);
     b.ring2.scale.set(0.2, 0.2, 0.2);
     b.ring2Mat.opacity = 0.9;
-    b.ring2.visible = true;
+    b.ring2.visible = false;
 
     b.core.position.set(spec.x, spec.y + 0.5, spec.z);
     b.core.scale.set(0.9, 0.9, 0.9);
     b.coreMat.opacity = 1;
-    b.core.visible = true;
+    b.core.visible = false;
 
     // 复位火花（位置/速度/旋转/尺寸/透明度）
     b.sparkMat.opacity = 1;
@@ -140,7 +141,7 @@ export class ExplosionChannel implements ExplosionPlayback {
       s.position.set(spec.x, spec.y + 0.6, spec.z);
       s.scale.set(1, 1, 1);
       s.rotation.z = 0;
-      s.visible = true;
+      s.visible = false;
       const a = (i / SPARK_COUNT) * Math.PI * 2 + Math.random() * 0.6;
       const sp = (2.2 + Math.random() * 2.6) * Math.max(0.6, spec.radius / 3);
       b.sparkVel[i * 3] = Math.cos(a) * sp;
@@ -159,7 +160,7 @@ export class ExplosionChannel implements ExplosionPlayback {
     for (const b of this.bursts) if (b.active) this.retire(b);
   }
 
-  update(dt: number): void {
+  update(dt: number,camera?:THREE.Camera,frame=new FxFrame(camera)): void {
     for (const b of this.bursts) {
       if (!b.active) continue;
       b.age += dt;
@@ -169,6 +170,16 @@ export class ExplosionChannel implements ExplosionPlayback {
         continue;
       }
       // 主环：快速扩散、快速淡出
+      const p=b.ring1.position,r=Math.max(2.8,b.radius*1.5+1);
+      const pixels=frame.pixels(p.x,p.y,p.z,r);
+      const visible=frame.visible(p.x,p.y,p.z,r);
+      const primary=visible&&frame.simple(1,1,Math.min(pixels,180));
+      const core=primary&&t<1/2.4&&pixels>=32&&frame.simple(1,1,Math.min(pixels,150));
+      const second=primary&&pixels>=100&&frame.simple(1,1,Math.min(pixels,150));
+      b.ring1.visible=primary;b.core.visible=core;b.ring2.visible=second;
+      const sparks=second&&frame.simple(SPARK_COUNT,SPARK_COUNT,Math.min(pixels,120))?SPARK_COUNT:0;
+      for(let k=0;k<SPARK_COUNT;k++)b.sparks[k].visible=k<sparks;
+      if(!primary)continue;
       const s1 = 0.35 + t * b.radius * 0.95;
       b.ring1.scale.set(s1, s1, s1);
       b.ring1Mat.opacity = Math.pow(1 - t, 1.4);
@@ -186,12 +197,10 @@ export class ExplosionChannel implements ExplosionPlayback {
       const ss = Math.max(0.15, 1 - t * 0.9);
       for (let k = 0; k < b.sparks.length; k++) {
         const s = b.sparks[k]!;
-        b.sparkVel[k * 3 + 1] -= 9 * dt;
-        s.position.x += b.sparkVel[k * 3] * dt;
-        s.position.y += b.sparkVel[k * 3 + 1] * dt;
-        s.position.z += b.sparkVel[k * 3 + 2] * dt;
-        s.scale.set(ss, ss, ss);
-        s.rotation.z += dt * 6;
+        if(!s.visible)continue;
+        // Analytic age-based visual trajectory; re-entry never resumes stale transforms.
+        s.position.set(p.x+b.sparkVel[k*3]*b.age,p.y+.35+b.sparkVel[k*3+1]*b.age-4.5*b.age*b.age,p.z+b.sparkVel[k*3+2]*b.age);
+        s.scale.set(ss,ss,ss);s.rotation.z=b.age*6;
       }
     }
   }

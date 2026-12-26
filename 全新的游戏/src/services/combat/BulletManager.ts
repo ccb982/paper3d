@@ -13,13 +13,11 @@ import { BulletEntity, type BulletEntityOptions, type BulletHitPayload } from '.
 export type { BulletHitPayload };
 import { BulletVisual } from './BulletVisual';
 import { BulletRenderer } from '../render/BulletRenderer';
-import { SharedSmokeTrail } from '../fx/SharedSmokeTrail';
 import { makeSilhouetteCanvas } from '../render/SilhouetteShadow';
 import type { EntityManager } from '../../entity/EntityManager';
 import type { EntityBase } from '../../entity/EntityBase';
 import type { FrameAssetSource } from '../fx/AssetSource';
 import { attachHitEffect } from '../fx/attachHitEffect';
-import type { EntityEffect } from '../fx/EntityEffect';
 import { renderManager } from '../render/RenderManager';
 import type { HitEffectShapeExport } from '../../vendor/player';
 import {
@@ -74,9 +72,8 @@ export class BulletManager {
   private visual: BulletVisual | null;
   private renderer: BulletRenderer;
   /** ★ 共享流体烟雾尾迹（本池全部子弹共用一份流体；null = 无尾迹） */
-  private smoke: SharedSmokeTrail | null = null;
+  private unregisterSmoke:(()=>void)|null=null;
   /** ★ 地形命中特效（固定点播放列表：fx + 命中坐标；播完自回收） */
-  private terrainFxViews: { fx: EntityEffect; x: number; y: number; z: number }[] = [];
   /** 击中特效形状定义（素材包 hit_effects.json；空 = 无矢量动画） */
   private hitEffectShapes: HitEffectShapeExport[];
   /** 插桩：池标签 + 上次 update 时间（算帧间隔） */
@@ -132,7 +129,7 @@ export class BulletManager {
     this.renderer.setTexture(this.visual ? this.visual.getTexture() : null);
     // ---- ④ 共享流体烟雾尾迹（一场一份流体；与渲染器解耦）----
     if (opts?.smokeTrail && glRenderer) {
-      this.smoke = new SharedSmokeTrail(glRenderer, scene);
+      this.unregisterSmoke=renderManager.fxRuntime?.registerSmokeTrail(()=>this.activeBullets)??null;
     }
     // ★ 扭曲/纹理旋转参数（素材包 per_frame_data 携带；纯纹理包无 → 关闭）
     const anyBundle = asset as {
@@ -253,15 +250,7 @@ export class BulletManager {
     }
     this.renderer.sync(this.allBullets, camera);
     // ★ 共享烟雾尾迹：本池全部子弹共用一份流体（失活槽自动跳过）
-    this.smoke?.update(dt, camera, this.allBullets);
     // ★ 地形命中特效驱动（固定点：播完回收）
-    for (let i = this.terrainFxViews.length - 1; i >= 0; i--) {
-      const item = this.terrainFxViews[i];
-      if (item.fx.update(dt, item.x, item.y, item.z)) {
-        item.fx.dispose();
-        this.terrainFxViews.splice(i, 1);
-      }
-    }
     if (BULLET_PROBE) {
       this.probeLastFrameMs = tFrame;
       const ms = nowMs() - tFrame;
@@ -294,10 +283,6 @@ export class BulletManager {
   }
 
   /** ★ 命中特效 billboard 朝向（render 前调用；实体槽特效由实体骨架驱动） */
-  syncHitEffects(camera: THREE.Camera): void {
-    for (const item of this.terrainFxViews) item.fx.render(camera);
-  }
-
   /** ★ 命中特效挂载（共用服务层函数 attachHitEffect）：
    *   实体 → 函数内完成偏移计算 + attachEffect（击中点跟着实体走）；
    *   地形 → 返回 fx 进固定点列表（命中坐标原地播放） */
@@ -307,13 +292,12 @@ export class BulletManager {
     if (!fxRuntime) return;
     const p = b.entity.position;
     const t = BULLET_PROBE ? nowMs() : 0;
-    const fx = attachHitEffect(fxRuntime, this.hitEffectShapes, { x: p.x, y: p.y, z: p.z }, other, { worldSize: 3 });
+    attachHitEffect(fxRuntime, this.hitEffectShapes, { x: p.x, y: p.y, z: p.z }, other, { worldSize: 3 });
     if (BULLET_PROBE) {
       const ms = nowMs() - t;
       bulletProbe.fxMs += ms;
       if (ms > bulletProbe.maxFxMs) bulletProbe.maxFxMs = ms;
     }
-    if (fx) this.terrainFxViews.push({ fx, x: p.x, y: p.y, z: p.z });
   }
 
   dispose(): void {
@@ -321,12 +305,9 @@ export class BulletManager {
     this.allBullets = [];
     this.pool = [];
     this.activeBullets.clear();
-    for (const item of this.terrainFxViews) item.fx.dispose();
-    this.terrainFxViews = [];
     this.visual?.dispose();
     this.visual = null;
     this.renderer.dispose();
-    this.smoke?.dispose();
-    this.smoke = null;
+    this.unregisterSmoke?.();this.unregisterSmoke=null;
   }
 }

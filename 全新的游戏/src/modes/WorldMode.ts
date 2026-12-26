@@ -130,6 +130,7 @@ import {
   createFireballAsset, FIREBALL_BASE_WIDTH,
 } from '../services/fx/SolidBulletAsset';
 import { CharacterFxManager } from '../services/fx/CharacterFxManager';
+import { createShipFireProbe } from '../services/debug/ShipFireProbe';
 import { healthBarBatch } from '../services/fx/HealthBarBatch';
 // ★ 贴片接地补偿（量素材底部透明余量；详见该文件头注释）
 import { footSinkRatioOf } from '../services/fx/FootAnchor';
@@ -297,6 +298,7 @@ export class WorldMode implements IGameMode {
   private shipDestroyed = false;
   /** 舰船状态 HUD 刷新节拍（0.1s） */
   private shipStatusAccum = 0;
+  private readonly shipFireProbe=createShipFireProbe();
   /** ★ 地图上所有杂兵（按 chunk 波次生成，逐个独立 AI） */
   enemies: EnemyBase[] = [];
 
@@ -491,6 +493,7 @@ export class WorldMode implements IGameMode {
   private turretBullets: BulletManager | null = null;
   /** ★ 炮台命中粉色特效（池化，纯程序化） */
   private turretImpacts: TurretImpactFx | null = null;
+  private unregisterWorldFx:(()=>void)|null=null;
   /** ★ 装备提供的友军每秒回血（黍姐的XX 等；refreshPlayerStats 汇总，无人机/祖宗每帧结算） */
   private allyRegen = 0;
   /** ★ 友军伤害减免（鱼生萌萌香等装备汇总；每帧覆盖到所有友军） */
@@ -1212,6 +1215,10 @@ export class WorldMode implements IGameMode {
       { baseWidth: TURRET_BULLET_WIDTH },
     );
     this.turretImpacts = new TurretImpactFx(this.scene);
+    this.unregisterWorldFx=renderManager.fxRuntime?.registerWorldPresentation((dt,camera,frame)=>{
+      this.turretImpacts?.update(dt,camera,frame);
+      CharacterFxManager.update(dt,camera,frame);
+    })??null;
     // ★ 击中特效：进战场预热图集 + 出击天数变了换一组（详见 HitFxWarmup）
     ensureHitFxForDay(renderManager.fxRuntime, ctx.hitEffectAsset?.hitEffects ?? [], ctx.session.meta.day);
 
@@ -1826,7 +1833,7 @@ export class WorldMode implements IGameMode {
       this.spawner.notifyForceExhausted(dt);
     }
     // ---- ★ 统一特效运行时推进（**全阶段**：拾取粒子/爆炸播到一半切舱不该冻住） ----
-    renderManager.fxRuntime?.update(dt, this.camera ?? undefined);
+
     // ---- ★ 舰船遇围警示（无条件下方执行）：只要舰船活着就一直盯着，
     //   跟"大规模进攻"节奏无关（详见 updateShipGroupWarning）----
     this.spawner.updateShipGroupWarning(dt);
@@ -2113,7 +2120,6 @@ export class WorldMode implements IGameMode {
       this.enemyBolts.update(dt, this.camera);
       // ★ 炮台子弹 + 粉色命中特效（炮台子弹走独立池：紫弹/粉特效）
       this.turretBullets?.update(dt, this.camera);
-      this.turretImpacts?.update(dt, this.camera);
       // ★ 子弹扫掠采集物 → 顶部扭曲（2026-09-14）：角色子弹经过植被附近，
       //   触发 CPU 大摆（复用 propRegistry 索引、不另建检测体系）
       this.updatePlantGustSweep(dt);
@@ -2121,7 +2127,6 @@ export class WorldMode implements IGameMode {
       this.updateSentinelShots(dt);
       // ★ 治疗转伤害 proc（鱼生萌萌香/遥·幽隙栖萤）
       this.updateHealProc();
-      CharacterFxManager.update(dt, this.camera);
       // ★ 死亡实例预热完成（队列空）→ 补一次全场景 program 预热：
       //   死亡材质是 die 前才第一次渲染的，晚于航行期那次 compileAsync ⇒ 不补就会在第一次死亡时现场编译。
       //   compileAsync 遍历 scene（含隐藏对象）、灯光取真实 scene ⇒ 键与实战一致。
@@ -2135,6 +2140,8 @@ export class WorldMode implements IGameMode {
       auditLodBodies(this.enemies, this.swarm, dt);
     }
 
+    this.shipFireProbe?.update(renderManager.fxRuntime,this.ship);
+    renderManager.fxRuntime?.update(dt,this.camera??undefined,this.vis,this.phase==='explore');
     const _t6 = performance.now();
 
     // ---- 物理固定步长（航行期无物理需求：舰船无刚体、无实体推进 → 全免） ----
@@ -2243,9 +2250,6 @@ export class WorldMode implements IGameMode {
     //   ★ 传 vis：代理与实体共用同一份可见性判据（2026-11-07 架构重构）
     const playerP = this.player?.controllerPosition;
     this.swarm.syncRender(this.camera, playerP?.x ?? 0, playerP?.y ?? 0, this.vis ?? undefined);
-    this.bullets.syncHitEffects(this.camera);
-    this.enemyBullets.syncHitEffects(this.camera);
-    this.enemyBolts.syncHitEffects(this.camera);
     this.renderer.render(this.scene, this.camera);
 
     // ★ 调试：F9 置位后本帧末同步回读（渲染刚完成、缓冲未 swap，读数有效）
@@ -2308,7 +2312,6 @@ export class WorldMode implements IGameMode {
     this.engineWire?.dispose();
     this.engineWire = null;
     // ---- 爆炸视觉（统一运行时按效果清场；月亮/其他效果不受影响） ----
-    renderManager.fxRuntime?.reset('explosion');
     delete (window as unknown as { __swarm?: unknown }).__swarm;
     this.sentinelSummonUnsub?.();
     this.sentinelSummonUnsub = undefined;
@@ -2357,14 +2360,15 @@ export class WorldMode implements IGameMode {
     this.enemyBolts?.dispose();
     this.turretBullets?.dispose();
     this.turretBullets = null;
+    this.unregisterWorldFx?.();this.unregisterWorldFx=null;
     this.turretImpacts?.dispose();
     this.turretImpacts = null;
     CharacterFxManager.dispose();
     healthBarBatch.dispose();
 
     // ---- 特效实例清场（池与 GPU 资源留在运行时，跨局复用） ----
-    renderManager.fxRuntime?.reset('pickupGlow');
-    renderManager.fxRuntime?.reset('beam');
+    this.shipFireProbe?.clear();
+    renderManager.fxRuntime?.resetTransient();
 
     // ---- ★ 入水表现系统：跨局清理 + 涉水轨必停（否则水声会跟着你进基地） ----
     this.waterFx?.reset();

@@ -438,19 +438,26 @@ export class DeathAnimEffect {
   }
 
   /** 每帧推进：流体 step → 淡出 → 播完返回 true */
-  update(dt: number, camera: THREE.Camera): boolean {
+  update(dt: number, camera: THREE.Camera,frame?:import("../../fx/runtime/FxFrame").FxFrame): boolean {
     // ★ 卡顿保护：单帧最多推进 0.1s。首帧 dt 可能是几百 ms（建池/加载），
     //   直接累加会让"推散段"一帧跳过 ⇒ 观感就是"先快速播一下"。
     const step = Math.min(dt, 0.1);
-    this.elapsed += step;
-    if (this.elapsed >= this.maxLifetime) return true;
+    this.elapsed += Math.max(0,dt);
+    if (this.elapsed >= this.maxLifetime||this.elapsed>=this.fadeStart+this.fadeDuration*.98) return true;
+    if(frame){
+      const p=this.position,r=Math.hypot(this.scaleX,this.scaleY)*.75;
+      const px=frame.pixels(p.x,p.y,p.z,r);
+      this.mesh.visible=frame.visible(p.x,p.y,p.z,r)&&frame.simple(1,1,Math.min(px,220));
+      // No hidden live fluid solve; atlas re-entry resumes exact age, live fallback fades at current age.
+      if(!this.mesh.visible){this.solveAccum=0;return false;}
+    }
 
     // ★★ 烘焙模式：纯图集播放（零解算）。帧 → 纹理索引 + 通道（4 帧/张 RGBA）。
     if (this.clip) {
       const clip = this.clip;
-      const frame = Math.min(clip.frameCount - 1, Math.floor(this.elapsed * clip.fps));
-      const texIndex = frame >> 2;
-      const channel = frame & 3;
+      const clipFrame = Math.min(clip.frameCount - 1, Math.floor(this.elapsed * clip.fps));
+      const texIndex = clipFrame >> 2;
+      const channel = clipFrame & 3;
       if (texIndex !== this.lastClipTexIndex || channel !== this.lastClipChannel) {
         const u = this.material.uniforms;
         u.uClipTex.value = clip.textures[texIndex] ?? clip.textures[0] ?? null;
@@ -465,7 +472,7 @@ export class DeathAnimEffect {
         if (opacity <= 0.02) return true;
       }
       this.material.uniforms.uOpacity.value = opacity;
-      this.mesh.quaternion.copy(camera.quaternion);
+      this.mesh.quaternion.copy(frame?.view?.cameraQuaternion??camera.quaternion);
       return false;
     }
 
@@ -508,7 +515,7 @@ export class DeathAnimEffect {
     this.material.uniforms.uFluidTex.value = this.fluid?.getCompositeTexture() ?? null;
 
     // ★ billboard 面相机
-    this.mesh.quaternion.copy(camera.quaternion);
+    this.mesh.quaternion.copy(frame?.view?.cameraQuaternion??camera.quaternion);
     return false;
   }
 

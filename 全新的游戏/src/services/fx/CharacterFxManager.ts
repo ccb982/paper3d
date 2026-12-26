@@ -439,12 +439,12 @@ export class CharacterFxManager {
   }
 
   /** 每帧推进死亡动画（播完移除；billboard 面相机在 update 内处理） */
-  static update(dt: number, camera: THREE.Camera): void {
+  static update(dt: number, camera: THREE.Camera,frame?:import("../../fx/runtime/FxFrame").FxFrame): void {
     const inst = CharacterFxManager.instance;
     if (!inst) return;
     for (let i = inst.active.length - 1; i >= 0; i--) {
       const a = inst.active[i]!;
-      if (a.update(dt, camera)) {
+      if (a.update(dt, camera,frame)) {
         if (FX_DEBUG) {
           console.info(`[DeathFx] 结束 age=${a.age.toFixed(2)}s / 预计 ${a.plannedLifetime.toFixed(2)}s`);
         }

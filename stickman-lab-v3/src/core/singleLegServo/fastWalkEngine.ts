@@ -16,7 +16,7 @@ import { computeWalkStage2, type WalkStage2Result } from './walkStage2';
 import { WalkStepMarkers } from '../walkServo/walkStepMarkers';
 import type { StepKind, StepPlan } from '../walkServo/walkStepPlan';
 import { planCruiseStep } from '../walkServo/stepPlanner';
-import { planCruiseFoothold, planStopFoothold, type FootholdPlanResult, type StopFootholdResult } from '../walkServo/footholdPlanner';
+import { planCruiseFoothold, planStopFoothold, predictCruiseTouchdown, type FootholdPlanResult, type StopFootholdResult } from '../walkServo/footholdPlanner';
 import { WalkMomentumController, type WalkMomentumOutput } from '../walkServo/walkMomentum';
 import { propose, PRI } from '../proposalBus';
 
@@ -167,6 +167,7 @@ export class FastWalkEngine {
   private latPhaseRefT = 0;
   private latOmega = Math.PI / 0.915;
   private latAmp = 0.13;
+  private latPhi = 0;
   private stepInterval = 0.82;
   private prevConfirmT = 0;
   private comY0 = 0.94;
@@ -257,7 +258,7 @@ export class FastWalkEngine {
     this.midZ = (this.lanes.l + this.lanes.r) * 0.5 + envNum('SQC_FAST_MID_OFFSET', 0.004);
     // 横向 COM/骨盆摆幅必须让质心在单支撑期真正进入支撑脚横向范围（宽站距），
     // 默认跟名义步宽/2 走，而不是固定的 4.5cm。
-    this.latAmp = clamp(envNum('SQC_FAST_LAT_AMP', width * 0.22 + 0.003), 0.045, 0.10);
+    this.latAmp = clamp(envNum('SQC_FAST_LAT_AMP', width * 0.29 + 0.003), 0.045, 0.11);
     if (this.alignMode) {
       // 蹲下前微抬挪脚：COM 先压到支撑脚，摆动期不再做行走横向摆动。
       this.midZ = stanceFoot.z;
@@ -319,6 +320,7 @@ export class FastWalkEngine {
     // genuinely enters that footprint before the swing starts.
     this.prepZ1 = stanceFoot.z + this.latSideSign * off;
     this.prepV1 = 0;
+    this.latPhi = 0;
     this.frontFootSide = null;
     this.slipStop = false;
     this.slipStopReason = '';
@@ -549,6 +551,7 @@ export class FastWalkEngine {
     this.t += dt;
     this.phaseT += dt;
     this.modeT += dt;
+    if (this.mode !== 'prep') this.latPhi = (this.latPhi + this.latOmega * dt) % (2 * Math.PI);
 
     // First and last steps are explicit boundaries. The final marker is armed
     // only while step N is in progress, so stop is requested on its confirmation.
@@ -607,6 +610,7 @@ export class FastWalkEngine {
         this.currentPlanKind = 'cruise';
         this.lastFoothold = null;
         this.swingTarget = null;
+        this.latPhi = clamp(this.latOmega * this.D, 0, Math.PI);
         this.setPhase('lift');
       }
     } else if (this.mode === 'swing') {
@@ -664,20 +668,47 @@ export class FastWalkEngine {
     const vp = this.vPlanAt(this.t);
     const lat = this.latDerivatives(this.t);
     let latRef: { z: number; vz: number; az: number } = lat;
-    if (this.alignMode && this.mode !== 'prep') {
-      let zTarget: number;
-      if (this.mode === 'swing') {
-        const tz = Number.isFinite(this.explicitPlan?.targetZ) ? this.explicitPlan!.targetZ! : anchorSwing.foot.z;
-        const mid = 0.5 * (anchorStance.foot.z + tz);
+    if (this.mode !== 'prep') {
+      if (this.alignMode) {
+        // 微抬挪脚：COM 先压在支撑脚，晚期再移向两脚中点。
+        const targetZ = Number.isFinite(this.explicitPlan?.targetZ) ? this.explicitPlan!.targetZ! : anchorSwing.foot.z;
+        const mid = 0.5 * (anchorStance.foot.z + targetZ);
         const u = clamp(this.S > 1e-6 ? this.modeT / this.S : 0, 0, 1);
-        zTarget = mix(anchorStance.foot.z, mid, smooth(clamp((u - 0.55) / 0.45, 0, 1)));
+        let zt: number;
+        if (this.mode === 'swing') zt = mix(anchorStance.foot.z, mid, smooth(clamp((u - 0.55) / 0.45, 0, 1)));
+        else if (this.mode === 'transfer' || this.mode === 'double') {
+          const otherZ = this.anchors[this.swing]?.foot.z ?? anchorStance.foot.z;
+          zt = 0.5 * (anchorStance.foot.z + otherZ);
+        } else {
+          zt = 0.5 * (anchorStance.foot.z + (this.anchors[this.swing]?.foot.z ?? anchorStance.foot.z));
+        }
+        latRef = { z: zt, vz: 0, az: 0 };
+      } else if (this.mode === 'swing') {
+        // 横向 COM 参考按摆动进度 u 做五次平滑：从当前支撑脚一侧摆向摆动脚一侧，
+        // 端点 z 速度/加速度均为 0，与双支撑保持目标无缝衔接；相位由步态进度驱动，
+        // 不受换重/落地延迟影响（延迟时目标停在落点一侧，把重心压到新脚上）。
+        const uL = clamp(this.modeT / Math.max(0.15, this.S), 0, 1);
+        const sm = uL * uL * uL * (uL * (uL * 6 - 15) + 10);
+        const dsm = 30 * uL * uL * (1 - uL) * (1 - uL);
+        const d2sm = 60 * uL * (1 - uL) * (1 - 2 * uL);
+        const sgn = sideSign(frameStance);
+        const A = this.latAmp;
+        const z0 = this.midZ + sgn * A;
+        const z1 = this.midZ - sgn * A;
+        const dur = Math.max(0.15, this.S);
+        latRef = {
+          z: z0 + (z1 - z0) * sm,
+          vz: (z1 - z0) * dsm / dur,
+          az: (z1 - z0) * d2sm / (dur * dur),
+        };
       } else if (this.mode === 'transfer' || this.mode === 'double') {
-        const otherZ = this.anchors[this.swing]?.foot.z ?? anchorStance.foot.z;
-        zTarget = 0.5 * (anchorStance.foot.z + otherZ);
+        // 双支撑/换重：COM 目标停在新支撑脚一侧（transfer 时新脚是 frameSwing，
+        // double 时已确认成 frameStance），保证新脚确实接重而不是停在脚间中点。
+        const targetSide = this.mode === 'transfer' ? frameSwing : frameStance;
+        latRef = { z: this.midZ + sideSign(targetSide) * this.latAmp, vz: 0, az: 0 };
       } else {
-        zTarget = 0.5 * (anchorStance.foot.z + (this.anchors[this.swing]?.foot.z ?? anchorStance.foot.z));
+        latRef = { z: this.midZ, vz: 0, az: 0 };
       }
-      latRef = { z: zTarget, vz: 0, az: 0 };
     }
     const comX = st.comX, comY = st.comY, comZ = st.comZ;
     const comVX = st.comVX, comVY = st.comVY, comVZ = st.comVZ;
@@ -878,6 +909,16 @@ export class FastWalkEngine {
         const nominalDisplacement = this.xTravelAt(tTD) - this.xTravelAt(this.t);
         const vNomAtTD = this.vPlanAt(tTD).v;
         const latTD = this.latDerivatives(tTD);
+        // 闭环触地预测：按真实速度跟踪律 + 支撑脚 CoP 可行域积分，替代开环恒定 CoP 外推。
+        const predictedTouchdown = predictCruiseTouchdown({
+          com: { x: comX, z: comZ, vx: comVX, vz: comVZ },
+          comY, remaining,
+          vRefStart: vp.v, vRefEnd: vNomAtTD, aRef: aPlan,
+          velocityGain: velGainX,
+          copMinX: Math.min(sfX0, sfX1), copMaxX: Math.max(sfX0, sfX1),
+          nominalZ: this.latEval(tTD), nominalVZ: latTD.vz,
+          maxAccel: envNum('SQC_FAST_ACCEL_MAX', 1.4),
+        });
         const res: FootholdPlanResult | null = footholdOn
           ? planCruiseFoothold({
               side: frameSwing,
@@ -892,11 +933,17 @@ export class FastWalkEngine {
               swingTime: this.S,
               nominalTouchdown: { x: comX + nominalDisplacement, z: this.latEval(tTD), vx: vNomAtTD, vz: latTD.vz },
               nominalFoot: { x: nominalX, z: nominalZ },
+              predictedTouchdown,
               minLead, maxLead, laneZ,
-              correctionGain: envNum('SQC_WALK_FOOTHOLD_GAIN', 1),
-              maxCorrection: envNum('SQC_WALK_FOOTHOLD_MAX_CORR', 0.12),
+              correctionGain: envNum('SQC_WALK_FOOTHOLD_GAIN', 0.6),
+              maxCorrection: envNum('SQC_WALK_FOOTHOLD_MAX_CORR', 0.07),
               footHalfX, footHalfZ,
-              nextStepLead: Math.max(minLead, nominalX - anchorStance.foot.x),
+              nextStepLead: clamp(vNomAtTD * (this.T + this.D) * 0.5, minLead, maxLead),
+              desiredVX: vNomAtTD,
+              captureMargin: envNum('SQC_WALK_CAPTURE_MARGIN', 0.018),
+              speedGain: envNum('SQC_WALK_CAPTURE_SPEED_GAIN', 0.18),
+              frontReach: envNum('SQC_FAST_FRONT_REACH', 0.30),
+              backReach: envNum('SQC_FAST_BACK_REACH', 0.22),
               capability: st.capability,
             })
           : null;
@@ -942,14 +989,21 @@ export class FastWalkEngine {
       stanceSolution = anchorStance.path.solve(this.ikPos, this.ikQ, anchorStance.foot.y, stanceFixX, stanceFixZ);
       // Actual touchdown event.
       const alignLand = this.alignLandingStep;
-      const alignTouchErr = envNum('SQC_FAST_ALIGN_TOUCH_ERR', this.alignMode ? 0.025 : 0.06);
+      const alignTouchErr = envNum('SQC_FAST_ALIGN_TOUCH_ERR', this.alignMode ? 0.025 : 0.03);
+      // 触地判据用「到达本步规划落点」而不是固定前向 lead：低速/回收步的落点可能
+      // 只比支撑脚前几厘米甚至在其后方，固定 lead 门限会让脚永远不算触地。
+      // 前向与横向分开容差：横向通道漂移几厘米不该阻止已经落到目标 x 的脚接重，
+      // 否则脚会在地面干等/滑移，反而拖倒支撑期。横向由下一步落点继续修回。
+      const xErr = Math.abs(wf.footX - swingTargetX);
+      const zErr = Math.abs(wf.footZ - swingTargetZ);
       const passed = alignLand
-        ? Math.hypot(wf.footX - swingTargetX, wf.footZ - swingTargetZ) <= alignTouchErr
-        : wf.footX > anchorStance.foot.x + envNum('SQC_FAST_TOUCH_LEAD', 0.07);
+        ? Math.hypot(xErr, zErr) <= alignTouchErr
+        : xErr <= envNum('SQC_FAST_TOUCH_X_ERR', 0.035) && zErr <= envNum('SQC_FAST_TOUCH_Z_ERR', 0.09);
       const heightOk = wf.footY <= this.groundY + envNum('SQC_FAST_TOUCH_Y', 0.012);
       const tiltOk = wf.footTilt <= envNum('SQC_FAST_TOUCH_TILT', 12) * DEG;
       const slipOk = wf.slipSpeed <= envNum('SQC_FAST_TOUCH_SLIP_MAX', 0.08);
-      if (swingU > 0.80 && wf.contact && passed && heightOk && tiltOk && slipOk) {
+      const touchMinU = envNum('SQC_FAST_TOUCH_MIN_U', 0.80);
+      if (swingU > touchMinU && wf.contact && passed && heightOk && tiltOk && slipOk) {
         // Register the physical touchdown only; load acceptance and role swap
         // are committed after the frame's commands are written.
         const footRot = b.bodies[b.indexByKey.get('foot_' + frameSwing)!]!.rotation();
@@ -1306,7 +1360,9 @@ export class FastWalkEngine {
       // 对齐停止步/急停步双足并排，最终是 50/50 支撑；不能等新脚达到 58% 才确认，
       // 否则新脚永远到不了门槛，旧支撑脚在长等待中承重漂移触发误报 slip-stop。
       const alignTransfer = this.currentPlanKind === 'align';
-      const confirmShare = envNum(alignTransfer ? 'SQC_FAST_ALIGN_CONFIRM_SHARE' : 'SQC_FAST_TRANSFER_CONFIRM_SHARE', alignTransfer ? 0.35 : 0.58);
+      // 横向参考在触地时回到两脚中线（50/50 分配），确认门槛与计划的对称载荷一致；
+      // 旧 58% 是为旧正弦在触地时偏向新脚补偿的硬门槛。
+      const confirmShare = envNum(alignTransfer ? 'SQC_FAST_ALIGN_CONFIRM_SHARE' : 'SQC_FAST_TRANSFER_CONFIRM_SHARE', alignTransfer ? 0.35 : 0.50);
       const confirmT = envNum(alignTransfer ? 'SQC_FAST_ALIGN_CONFIRM_T' : 'SQC_FAST_TRANSFER_CONFIRM_T', alignTransfer ? 0.025 : 0.045);
       const loaded = sf.contact && wf.contact && wf.footTilt < 12 * DEG
         && shareNew >= confirmShare;
@@ -1322,7 +1378,7 @@ export class FastWalkEngine {
     }
     const state = this.publishState(st, out, {
       swingTargetX, swingTargetY, swingTargetZ, swingU, stanceSolution, swingSolution,
-      vPlan: vp.v, lat, pX, pZ, totalCop, wrenches, weight,
+      vPlan: vp.v, lat: latRef, pX, pZ, totalCop, wrenches, weight,
       torso: [hip[0], hip[1], hip[2]], pelvisDes,
       footL: { x: st.feet[0]!.footX, y: st.feet[0]!.footY, z: st.feet[0]!.footZ },
       footR: { x: st.feet[1]!.footX, y: st.feet[1]!.footY, z: st.feet[1]!.footZ },
@@ -1364,6 +1420,8 @@ export class FastWalkEngine {
       this.latOmega = Math.PI / Math.max(0.45, this.stepInterval);
       this.latPhaseRefT = this.t;
       this.latPhase0 = -sideSign(candidate) * Math.PI * 0.5;
+      // 相位随支撑脚符号翻转平移 π：新旧参考在 z 与 vz 上连续（不重置到中点/零速）。
+      this.latPhi = (this.latPhi + Math.PI) % (2 * Math.PI);
       this.setPhase('settle');
     } else if (cancelTransfer) {
       this.transferGoodT = 0;
@@ -1380,11 +1438,23 @@ export class FastWalkEngine {
       this.transferLostT = 0;
       this.setPhase('settle');
     }
-    if (this.stopRequested && this.mode === 'double' && sf.contact && wf.contact
-      && Math.hypot(st.comVX, st.comVZ) <= envNum('SQC_FAST_STOP_SPEED', 0.40)
-      && Math.abs(st.comVY) <= 0.12
-      && Math.abs(pelvisAngles[0]) < 0.22 && Math.abs(pelvisAngles[2]) < 0.22) {
-      this.enterHold();
+    {
+      // 进入静止 hold 前必须真的被双支撑捕获：XCoM 在双脚支撑凸包内。
+      // 否则 CoP 物理上只能落在支撑边缘，再怎么给目标也只会继续前/后倒。
+      const fL = st.feet[0]!, fR = st.feet[1]!;
+      const wH = Math.sqrt(G / Math.max(0.3, st.comY));
+      const xcXH = st.comX + st.comVX / wH;
+      const xcZH = st.comZ + st.comVZ / wH;
+      const hx0 = Math.min(fL.supportMinX, fR.supportMinX), hx1 = Math.max(fL.supportMaxX, fR.supportMaxX);
+      const hz0 = Math.min(fL.supportMinZ, fR.supportMinZ), hz1 = Math.max(fL.supportMaxZ, fR.supportMaxZ);
+      const capturedH = xcXH >= hx0 + 0.004 && xcXH <= hx1 - 0.004 && xcZH >= hz0 + 0.004 && xcZH <= hz1 - 0.004;
+      if (this.stopRequested && this.mode === 'double' && fL.contact && fR.contact
+        && Math.hypot(st.comVX, st.comVZ) <= envNum('SQC_FAST_STOP_SPEED', 0.28)
+        && Math.abs(st.comVY) <= 0.12
+        && Math.abs(pelvisAngles[0]) < 0.22 && Math.abs(pelvisAngles[2]) < 0.22
+        && capturedH) {
+        this.enterHold();
+      }
     }
     return { out, state };
   }

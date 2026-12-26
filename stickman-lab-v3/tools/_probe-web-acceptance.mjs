@@ -77,6 +77,7 @@ const pick = () => {
     mode: cp?.mode ?? null,
     base: /伺服: (\w+)/.exec(hud)?.[1] ?? null,
     stage: /阶段: ([^\s|]+)/.exec(hud)?.[1] ?? null,
+    fps: +( /FPS (\d+)/.exec(hud)?.[1] ?? 0 ),
     fall: /倒下@([\d.]+)/.exec(hud)?.[1] ?? null,
     riseActive: g.__SQC_RISE_V2_ACTIVE ?? 0,
     riseCmd: g.__SQC_RISE_CMD ? { p: g.__SQC_RISE_CMD.p ?? null, done: g.__SQC_RISE_CMD.done ?? null } : null,
@@ -104,6 +105,13 @@ const pick = () => {
     hud: hud.replace(/\n/g, ' | ').slice(0, 200),
   };
 };
+
+let lastFocusAt = 0;
+async function heartbeat() {
+  if (Date.now() - lastFocusAt < 5000) return;
+  lastFocusAt = Date.now();
+  try { await page.bringToFront(); } catch {}
+}
 
 const isStanding = (s) => !!s && !s.err && !s.fall
   && s.cmd === 'stand' && s.mode === 'standV2' && s.base === 'stand'
@@ -154,10 +162,11 @@ async function runSquatCycle(tag) {
   let lastTrailAt = 0;
   for (;;) {
     if (Date.now() - t0 > SQUAT_TIMEOUT) {
-      log(`[${tag}] TIMEOUT`, JSON.stringify({ cmd: last.cmd, mode: last.mode, base: last.base, stage: last.stage, rise: last.riseActive, rt: last.rt, aw: last.aw, com: last.com, preAlign: last.preAlign }));
+      log(`[${tag}] TIMEOUT`, JSON.stringify({ cmd: last.cmd, mode: last.mode, base: last.base, stage: last.stage, rise: last.riseActive, rt: last.rt, aw: last.aw, com: last.com, preAlign: last.preAlign, t: last.t, fps: last.fps }));
       return { tag, ok: false, reason: 'timeout', last, trail };
     }
     await wait(100);
+    await heartbeat();
     const s = await page.evaluate(pick);
     if (s.err) continue;
     last = s;
@@ -217,6 +226,7 @@ async function walk20(tag) {
       return { tag, ok: false, reason: 'timeout', maxSteps, result, stepsTimeline, trail, before, last };
     }
     await wait(100);
+    await heartbeat();
     const s = await page.evaluate(pick);
     if (s.err) continue;
     last = s;

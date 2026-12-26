@@ -8,6 +8,7 @@
 // ============================================================
 
 import * as THREE from 'three';
+import {FxFrame} from '../../fx/runtime/FxFrame';
 
 /** 同时最多几发（超出抢最老的复用） */
 const MAX_IMPACTS = 28;
@@ -68,7 +69,7 @@ export class TurretImpactFx {
         opacity: 1,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
+        side: THREE.DoubleSide,forceSinglePass:true,
       });
       const mesh = new THREE.Mesh(_sharedGeo, mat);
       mesh.frustumCulled = false;
@@ -92,11 +93,11 @@ export class TurretImpactFx {
     s.mat.opacity = 1;
     s.mesh.position.set(x, y, z);
     s.mesh.scale.setScalar(worldSize * 0.35);
-    s.mesh.visible = true;
+    s.mesh.visible = false;
   }
 
   /** 每帧：面向相机 + 放大 + 淡出 */
-  update(dt: number, camera: THREE.Camera): void {
+  update(dt: number, camera: THREE.Camera,frame=new FxFrame(camera)): void {
     for (const s of this.slots) {
       if (!s.active) continue;
       s.age += dt;
@@ -106,7 +107,11 @@ export class TurretImpactFx {
         s.mesh.visible = false;
         continue;
       }
-      s.mesh.quaternion.copy(camera.quaternion);
+      const p=s.mesh.position,r=s.size;
+      const px=frame.pixels(p.x,p.y,p.z,r);
+      s.mesh.visible=frame.visible(p.x,p.y,p.z,r)&&frame.simple(1,1,Math.min(px,180));
+      if(!s.mesh.visible)continue;
+      s.mesh.quaternion.copy(frame.view?.cameraQuaternion??camera.quaternion);
       const k = 0.35 + t * 0.9;               // 快速撑开
       s.mesh.scale.setScalar(s.size * k);
       s.mat.opacity = Math.pow(1 - t, 1.5);

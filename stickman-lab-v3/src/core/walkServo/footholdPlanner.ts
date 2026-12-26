@@ -68,6 +68,51 @@ export interface FootholdPlanResult {
   prediction: FootholdPrediction;
 }
 
+export interface CruiseTouchdownPredictInput {
+  com: ComState2;
+  comY: number;
+  remaining: number;
+  vRefStart: number;
+  vRefEnd: number;
+  aRef: number;
+  velocityGain: number;
+  copMinX: number;
+  copMaxX: number;
+  nominalZ?: number;
+  nominalVZ?: number;
+  maxAccel?: number;
+}
+
+/**
+ * 前向触地预测：按引擎真实的前向速度跟踪律（aCmd = aRef + kv(vRef - v)）在支撑
+ * 鞋底 CoP 可行域内积分 LIPM。恒定 CoP 开环推进在摆动期会指数发散（初始 5cm 偏差
+ * 在 0.8s 摆动后放大成 0.5m 的落点），闭环绕过这一点且自动计入 CoP 饱和导致的制动。
+ */
+export function predictCruiseTouchdown(inp: CruiseTouchdownPredictInput): ComState2 {
+  const h = Math.max(0.3, inp.comY);
+  const omega = Math.sqrt(GRAVITY / h);
+  const r = Math.max(0, inp.remaining);
+  const z = inp.nominalZ ?? inp.com.z;
+  const vz = inp.nominalVZ ?? inp.com.vz;
+  if (r < 1e-4) return { x: inp.com.x, z, vx: inp.com.vx, vz };
+  const n = Math.max(8, Math.min(80, Math.ceil(r / 0.02)));
+  const dt = r / n;
+  const pLo = Math.min(inp.copMinX, inp.copMaxX);
+  const pHi = Math.max(inp.copMinX, inp.copMaxX);
+  const aMax = Math.max(0.2, inp.maxAccel ?? 1.4);
+  let x = inp.com.x, vx = inp.com.vx;
+  for (let i = 0; i < n; i++) {
+    const u = (i + 0.5) / n;
+    const vRef = inp.vRefStart + (inp.vRefEnd - inp.vRefStart) * u;
+    const aCmd = clampN(inp.aRef + inp.velocityGain * (vRef - vx), -aMax, aMax);
+    const p = clampN(x - aCmd / (omega * omega), pLo, pHi);
+    const a = omega * omega * (x - p);
+    vx += a * dt;
+    x += vx * dt;
+  }
+  return { x, z, vx, vz };
+}
+
 export interface CruiseFootholdInput {
   side: SingleLegSide;
   stanceSide: SingleLegSide;
@@ -92,6 +137,15 @@ export interface CruiseFootholdInput {
   footHalfZ?: number;
   nextStepLead?: number;
   capability?: SupportCapabilitySnapshot;
+  /** 相对触地 COM 的腿部可达包络（前后），防止支撑脚已越过 COM 时继续被推着前伸。 */
+  frontReach?: number;
+  backReach?: number;
+  /** 触地捕获点相对脚中心的余量与速度误差增益。 */
+  captureMargin?: number;
+  speedGain?: number;
+  desiredVX?: number;
+  /** 由 predictCruiseTouchdown 给出的闭环触地预测；缺省时退回开环 LIPM 推进。 */
+  predictedTouchdown?: ComState2;
 }
 
 function footCapGate(
@@ -115,28 +169,34 @@ function footCapGate(
 export function planCruiseFoothold(inp: CruiseFootholdInput): FootholdPlanResult {
   const h = Math.max(0.3, inp.comY);
   const omega = Math.sqrt(GRAVITY / h);
-  const touchdown = advanceLipm(inp.com, inp.copSwing, omega, inp.remaining);
+  const touchdown = inp.predictedTouchdown ?? advanceLipm(inp.com, inp.copSwing, omega, inp.remaining);
   const dTD = brakingDistance(touchdown.vx, h);
   const dNom = brakingDistance(inp.nominalTouchdown.vx, h);
-  const reachMin = inp.stance.x + inp.minLead;
-  const g = footCapGate(inp.stanceSide, inp.capability);
-  // 支撑能力不足时缩步幅会让 COM 越落点越远（正反馈）；能力门控只缩放残差修正，
-  // 可达包络仍用名义最大步幅，由 CoP/速度门控负责减速与制动。
-  const reachMax = inp.stance.x + inp.maxLead;
   const halfX = Math.max(0.05, inp.footHalfX ?? 0.10);
   const halfZ = Math.max(0.03, inp.footHalfZ ?? 0.055);
-  const maxCorr = Math.max(0, inp.maxCorrection ?? 0.12);
-  const gain = inp.correctionGain ?? 1;
-  const rawDelta = (touchdown.x - inp.nominalTouchdown.x) + (dTD - dNom);
-  const correction = clampN(rawDelta * gain * g.gate, -maxCorr, maxCorr);
-  const rawX = inp.nominalFoot.x + correction;
-  const reasons: string[] = [];
-  let x = clampN(rawX, reachMin, reachMax);
-  if (rawX < reachMin - 1e-4) reasons.push('reach-min');
-  if (rawX > reachMax + 1e-4) reasons.push('reach-max');
+  const g = footCapGate(inp.stanceSide, inp.capability);
+  // 根因：落点必须以「触地时 COM 的捕获点」为锚，而不是以支撑脚 + 固定 minLead 为锚。
+  // 一旦支撑脚已越过 COM，旧下限 stance+minLead 会强迫下一步继续前伸，形成越落越远/
+  // 越走越向后倒的正反馈（支撑脚整个在 COM 前方，CoP 只能加速倒立摆后倒）。
   const xiX = touchdown.x + touchdown.vx / omega;
   const xiZ = touchdown.z + touchdown.vz / omega;
-  const nextLead = Math.max(inp.minLead, inp.nextStepLead ?? (inp.nominalFoot.x - inp.stance.x));
+  const vDes = inp.desiredVX ?? inp.nominalTouchdown.vx;
+  const captureMargin = inp.captureMargin ?? 0.018;
+  const speedGain = inp.speedGain ?? 0.18;
+  const maxBias = halfX * 0.55;
+  const biasX = clampN((captureMargin + speedGain * (touchdown.vx - vDes)) * g.gate, -maxBias, maxBias);
+  const rawX = xiX + biasX;
+  // 可达包络同时受摆动腿（相对触地 COM）与步长上限约束；允许向后追脚（负步长）把 COM 接回来。
+  const frontReach = Math.max(0.05, inp.frontReach ?? 0.30);
+  const backReach = Math.max(0.05, inp.backReach ?? 0.22);
+  const reachMin = Math.max(inp.stance.x - backReach, touchdown.x - backReach);
+  const reachMax = Math.min(inp.stance.x + inp.maxLead, touchdown.x + frontReach);
+  const reasons: string[] = [];
+  let x = clampN(rawX, Math.min(reachMin, reachMax), reachMax);
+  if (rawX < reachMin - 1e-4) reasons.push('reach-min');
+  if (rawX > reachMax + 1e-4) reasons.push('reach-max');
+  if (reachMin > reachMax + 1e-4) reasons.push('reach-conflict');
+  const nextLead = Math.max(inp.minLead, inp.nextStepLead ?? (x - inp.stance.x));
   const transferCop = {
     x: inp.copTransfer.x + (x - inp.nominalFoot.x) * 0.5,
     z: inp.copTransfer.z,
@@ -146,7 +206,7 @@ export function planCruiseFoothold(inp: CruiseFootholdInput): FootholdPlanResult
   const xiNextX = nextTD.x + nextTD.vx / omega;
   const nextCatchMarginX = (x + nextLead + halfX) - xiNextX;
   if (nextCatchMarginX < -0.005) reasons.push('next-catch');
-  const hardReasons = reasons.some((r) => r === 'reach-min' || r === 'reach-max');
+  const hardReasons = reasons.some((r) => r === 'reach-min' || r === 'reach-max' || r === 'reach-conflict');
   const captureOffsetX = xiX - x;
   const captureOffsetZ = xiZ - inp.laneZ;
   const lateralMarginZ = halfZ - Math.abs(captureOffsetZ);
@@ -181,7 +241,7 @@ export function planCruiseFoothold(inp: CruiseFootholdInput): FootholdPlanResult
       nominalVelocityX: inp.nominalTouchdown.vx,
       brakingDistance: dTD,
       nominalBrakingDistance: dNom,
-      deltaX: rawDelta,
+      deltaX: (touchdown.x - inp.nominalTouchdown.x) + (dTD - dNom),
       correctionX: x - inp.nominalFoot.x,
       capturePointX: xiX,
       capturePointZ: xiZ,
@@ -203,7 +263,7 @@ export function planCruiseFoothold(inp: CruiseFootholdInput): FootholdPlanResult
       terminal,
       brakingAtTouchdown: dTD,
       nominalBrakingAtTouchdown: dNom,
-      deltaX: rawDelta,
+      deltaX: (touchdown.x - inp.nominalTouchdown.x) + (dTD - dNom),
       correctionX: x - inp.nominalFoot.x,
       captureOffsetX,
       captureOffsetZ,
@@ -237,6 +297,8 @@ export interface StopFootholdInput {
   capability?: SupportCapabilitySnapshot;
   nominalFoot?: { x: number; z: number };
   maxLateralShift?: number;
+  frontReach?: number;
+  backReach?: number;
 }
 
 export interface StopFootholdResult {
@@ -283,11 +345,13 @@ export function planStopFoothold(inp: StopFootholdInput): StopFootholdResult {
     z = alignZ;
   } else {
     kind = 'brake';
-    const reachMin = inp.stance.x + inp.minLead;
-    const reachMax = inp.stance.x + inp.maxLead;
+    const frontReach = Math.max(0.05, inp.frontReach ?? 0.30);
+    const backReach = Math.max(0.05, inp.backReach ?? 0.22);
+    const reachMin = Math.max(inp.stance.x - backReach, touchdown.x - backReach);
+    const reachMax = Math.min(inp.stance.x + inp.maxLead, touchdown.x + frontReach);
     const xNeed = xiX + margin - halfX;
     if (xNeed > reachMax + 1e-4) reasons.push('brake-reach');
-    x = clampN(Math.max(xNeed, reachMin), reachMin, reachMax);
+    x = clampN(Math.max(xNeed, reachMin), Math.min(reachMin, reachMax), reachMax);
     const maxLat = Math.max(0.02, inp.maxLateralShift ?? 0.08);
     let zWant = inp.laneZ;
     for (let i = 0; i < 3; i++) {

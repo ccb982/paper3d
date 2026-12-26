@@ -116,14 +116,22 @@ export class Visibility {
   /** 水平半视场角切线（cot(halfFovH)）—— 快速锥筛用 */
   readonly tanHalfH: number;
 
+  /** Immutable final-camera projection, shared by world effects and entities. */
+  readonly viewMatrix: THREE.Matrix4;
+  readonly cameraQuaternion: THREE.Quaternion;
+  readonly projectionY: number;
+  readonly perspective: boolean;
   private readonly projScreen = new THREE.Matrix4();
   private readonly sphere = new THREE.Sphere();
 
   constructor(camera: THREE.Camera) {
-    camera.updateMatrixWorld();
-    this.camX = camera.position.x;
-    this.camY = camera.position.y;
-    this.camZ = camera.position.z;
+    camera.updateWorldMatrix(true,false);
+    const pos=camera.getWorldPosition(new THREE.Vector3());
+    this.camX=pos.x;this.camY=pos.y;this.camZ=pos.z;
+    this.viewMatrix=camera.matrixWorldInverse.clone();
+    this.cameraQuaternion=camera.getWorldQuaternion(new THREE.Quaternion());
+    this.projectionY=Math.abs(camera.projectionMatrix.elements[5]);
+    this.perspective=!!(camera as THREE.PerspectiveCamera).isPerspectiveCamera;
     this.projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum = new THREE.Frustum().setFromProjectionMatrix(this.projScreen);
     const e = camera.matrixWorld.elements;
@@ -142,6 +150,20 @@ export class Visibility {
    * @param y 目标的世界高度（实体用身体中心高度；代理用贴地高度）
    * @param r 容差半径（默认 VIS_RADIUS；边缘柔化，防硬切闪烁）
    */
+  /** Raw 3-D sphere: no entity-specific horizontal cone or distance policy. */
+  intersectsSphere(x:number,y:number,z:number,r:number):boolean {
+    this.sphere.center.set(x,y,z);this.sphere.radius=r;
+    return this.frustum.intersectsSphere(this.sphere);
+  }
+
+  /** Projected diameter in physical framebuffer pixels (conservative near surface). */
+  projectedDiameter(x:number,y:number,z:number,r:number,height:number):number {
+    const m=this.viewMatrix.elements;
+    const depth=-(m[2]*x+m[6]*y+m[10]*z+m[14]);
+    const pixels=r*this.projectionY*height;
+    return this.perspective?pixels/Math.max(.05,depth-r):pixels;
+  }
+
   isVisible(x: number, y: number, z: number, r = VIS_RADIUS): boolean {
     const dx = x - this.camX;
     const dz = z - this.camZ;

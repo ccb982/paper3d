@@ -10,6 +10,7 @@
 // ============================================================
 
 import * as THREE from 'three';
+import {FxFrame} from '../runtime/FxFrame';
 import type { FxBeamSpec } from '../core/types';
 import type { FxChannel } from '../runtime/FxChannel';
 
@@ -165,11 +166,10 @@ export class BeamChannel implements FxChannel {
     beam.originMesh.scale.set(originSize, originSize, 1);
     beam.hitMesh.scale.set(hitSize, hitSize, 1);
 
-    beam.mesh.visible = true;
-    beam.originMesh.visible = true;
-    beam.hitMesh.visible = true;
+    beam.mesh.visible = false;
+    beam.originMesh.visible = false;
+    beam.hitMesh.visible = false;
     // 先摆一次姿态（否则首帧落在原点，肉眼可见闪一下）
-    this.applyPose(beam);
     return beam.id;
   }
 
@@ -193,7 +193,7 @@ export class BeamChannel implements FxChannel {
     for (const b of this.beams) if (b.active) this.retire(b);
   }
 
-  update(dt: number, camera?: THREE.Camera): void {
+  update(dt: number, camera?: THREE.Camera,frame=new FxFrame(camera)): void {
     for (const b of this.beams) {
       if (!b.active) continue;
       b.elapsed += dt;
@@ -205,10 +205,20 @@ export class BeamChannel implements FxChannel {
       // ★ 保持高亮：0.08s 快速亮起 → 全程 ~1 → 末端 25% 时间淡出
       const fade = t < 0.08 ? t / 0.08 : 1 - Math.max(0, (t - 0.75) / 0.25);
       const op = Math.max(0, Math.min(1, fade));
+      const mx=(b.start.x+b.end.x)*.5,my=(b.start.y+b.end.y)*.5,mz=(b.start.z+b.end.z)*.5;
+      const len=b.start.distanceTo(b.end);
+      const visible=frame.visible(mx,my,mz,len*.5+b.width);
+      const px=frame.pixels(mx,my,mz,Math.max(.01,b.width*.5));
+      // The beam remains a meaningful line at distance; optional endpoint glows degrade first.
+      const core=visible&&len>1e-5&&frame.simple(1,1,Math.min(240,px));
+      b.mesh.visible=core;
+      b.originMesh.visible=core&&frame.visible(b.start.x,b.start.y,b.start.z,b.originMesh.scale.x)&&px>=36&&frame.simple(1,1,Math.min(px,96));
+      b.hitMesh.visible=core&&frame.visible(b.end.x,b.end.y,b.end.z,b.hitMesh.scale.x)&&px>=36&&frame.simple(1,1,Math.min(px,96));
+      if(!core)continue;
       b.material.uniforms.uOpacity.value = op;
       b.originMat.uniforms.uOpacity.value = op;
       b.hitMat.uniforms.uOpacity.value = op;
-      this.applyPose(b, camera);
+      this.applyPose(b,camera,frame);
     }
   }
 
@@ -224,7 +234,7 @@ export class BeamChannel implements FxChannel {
   }
 
   /** 束拉伸 + 端点光斑定位（圆柱 billboard 面向相机） */
-  private applyPose(b: BeamInst, camera?: THREE.Camera): void {
+  private applyPose(b: BeamInst, camera?: THREE.Camera,frame?:FxFrame): void {
     const { start, end, mesh } = b;
     const axis = _axis.copy(end).sub(start);
     const len = axis.length();
@@ -234,7 +244,8 @@ export class BeamChannel implements FxChannel {
     mesh.position.copy(_mid);
 
     // 视向 = 相机 → 束中点；无相机时退化为 +Z（首帧兜底，下一帧即被真实视向覆盖）
-    if (camera) _toCam.copy(camera.position).sub(_mid).normalize();
+    if(frame?.view)_toCam.set(frame.view.camX,frame.view.camY,frame.view.camZ).sub(_mid).normalize();
+    else if (camera) _toCam.copy(camera.position).sub(_mid).normalize();
     else _toCam.set(0, 0, 1);
     const widthAxis = _widthAxis.copy(axis).cross(_toCam);
     if (widthAxis.lengthSq() < 1e-6) widthAxis.set(0, 1, 0).cross(axis);
@@ -246,8 +257,8 @@ export class BeamChannel implements FxChannel {
     b.originMesh.position.copy(start);
     b.hitMesh.position.copy(end);
     if (camera) {
-      b.originMesh.quaternion.copy(camera.quaternion);
-      b.hitMesh.quaternion.copy(camera.quaternion);
+      b.originMesh.quaternion.copy(frame?.view?.cameraQuaternion??camera.quaternion);
+      b.hitMesh.quaternion.copy(frame?.view?.cameraQuaternion??camera.quaternion);
     }
   }
 

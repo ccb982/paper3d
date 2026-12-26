@@ -1,0 +1,71 @@
+// Versioned data catalog. Never accepts a newer renderer ABI or silently drops tracks.
+import catalog from '../../studio-v1/catalog.json';
+import lock from '../../studio-v1/abi-lock.json';
+import { parseProject, resolve, type Resolved } from '../../studio-v1/presets';
+import { planBudget, activeAt, type Plan, type Cost } from '../../studio-v1/budget';
+import { readZip,fnv1a32 } from '../../../vendor/player/core/bundle';
+import {groupRadius} from './visibility';
+
+export type StudioGroup = { id:string; name:string; rows:Resolved[]; duration:number; radius:number; mobile:Plan; full:Plan };
+export const STUDIO_FEATURES = ['procedural-groups','shared-cloud','instanced-particles','volume-fire'] as const;
+const supportedKinds = new Set(['ribbon','ring','spark','smoke','decal','flame','volume-flame','beam-emitter','beam-core','beam-flow','beam-impact','magic-core','magic-trail']);
+const resources={textureBytes:()=>null,stencilCost:()=>null};
+const schedules=new WeakMap<Plan,{at:number;cost:Cost}[]>();
+function compileSchedule(plan:Plan,rows:Resolved[]){
+  const starts=Array.from(new Set([0,...rows.flatMap(r=>[Math.fround(r.start),Math.fround(r.start+r.life)])])).sort((a,b)=>a-b);
+  schedules.set(plan,starts.map(at=>{
+    const active=rows.filter(r=>activeAt(r,at));
+    const cost=planBudget(active,plan.lite,resources).peak;
+    cost.calls=plan.batches.filter(batch=>batch.some(r=>activeAt(r,at))).length;
+    return {at,cost};
+  }));
+}
+export function studioFrameCost(plan:Plan,time:number){
+  const schedule=schedules.get(plan);
+  if(!schedule)return plan.peak;
+  const t=Math.fround(time);let cost=schedule[0].cost;
+  for(const entry of schedule){if(entry.at>t)break;cost=entry.cost;}
+  return cost;
+}
+export function readStudioCatalog(input:unknown):Map<string,StudioGroup> {
+  const p=input as typeof catalog;
+  if(!p?.manifest || p.manifest.type!=='studio-vfx' || p.manifest.formatVersion!==1
+      || p.manifest.runtimeAbi!==lock.runtimeAbi || p.manifest.coreHash!==lock.coreHash
+      || !Array.isArray(p.manifest.requiredFeatures)
+      || p.manifest.requiredFeatures.some(f=>!(STUDIO_FEATURES as readonly string[]).includes(f)))
+    throw new Error('[fx] incompatible studio package');
+  if(!/^[a-f0-9]{64}$/.test(p.manifest.revision))throw new Error('[fx] invalid package revision');
+  const project=parseProject(JSON.stringify(p.project));
+  if(fnv1a32(new TextEncoder().encode(JSON.stringify(p.project)))!==p.manifest.projectChecksum)
+    throw new Error('[fx] studio package checksum mismatch');
+  if(JSON.stringify(project.groups.map(g=>g.id))!==JSON.stringify(p.manifest.groupIds))
+    throw new Error('[fx] inconsistent studio group list');
+  const result=new Map<string,StudioGroup>();
+  for(const g of project.groups){
+    const rows=g.tracks.map(t=>resolve(project,t)).filter(r=>!r.muted);
+    if(rows.some(r=>!supportedKinds.has(r.kind)||r.look.texture||r.look.stencil))
+      throw new Error('[fx] unsupported track in '+g.id);
+    const mobile=planBudget(rows,true,resources), full=planBudget(rows,false,resources);
+    if(mobile.skipped.length||full.skipped.length)throw new Error('[fx] budget overflow in '+g.id);
+    compileSchedule(mobile,rows);compileSchedule(full,rows);
+    result.set(g.id,{id:g.id,name:g.name,rows,duration:Math.max(0,...rows.map(r=>r.start+r.life)),radius:groupRadius(rows),mobile,full});
+  }
+  return result;
+}
+export function readStudioZip(input:ArrayBuffer|Uint8Array):unknown {
+  if(input.byteLength<22||input.byteLength>2*1024*1024)throw new Error('[fx] invalid studio ZIP size');
+  const bytes=input instanceof Uint8Array?input.slice().buffer:input;
+  const entries=readZip(bytes);
+  if(entries.size!==2||!entries.has('manifest.json')||!entries.has('project.json'))throw new Error('[fx] invalid studio ZIP members');
+  const decode=(name:string)=>JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(entries.get(name)!));
+  return {manifest:decode('manifest.json'),project:decode('project.json')};
+}
+export function packageSmokeLook(pack:unknown){
+  const unit=parseProject(JSON.stringify((pack as typeof catalog).project)).units.find(u=>u.id==='smoke'&&u.kind==='smoke'&&!u.look.texture&&!u.look.stencil);
+  return unit?.look;
+}
+export function builtinSmokeLook(){
+  const look=packageSmokeLook(catalog);
+  if(!look)throw new Error('[fx] package requires smoke unit');return look;
+}
+export function builtinStudioCatalog(){return readStudioCatalog(catalog);}

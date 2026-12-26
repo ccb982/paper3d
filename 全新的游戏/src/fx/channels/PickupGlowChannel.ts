@@ -10,6 +10,7 @@
 // ============================================================
 
 import * as THREE from 'three';
+import {FxFrame} from '../runtime/FxFrame';
 import type { FxPickupGlowSpec } from '../core/types';
 import type { FxChannel } from '../runtime/FxChannel';
 
@@ -112,7 +113,7 @@ export class PickupGlowChannel implements FxChannel {
       const s = burst.sprites[i];
       s.position.set(burst.ox, burst.oy, burst.oz);
       s.scale.set(0.35, 0.35, 1);
-      s.visible = true;
+      s.visible = false;
     }
     return id;
   }
@@ -127,7 +128,7 @@ export class PickupGlowChannel implements FxChannel {
     for (const b of this.bursts) if (b.active) this.retire(b);
   }
 
-  update(dt: number): void {
+  update(dt:number,camera?:THREE.Camera,frame=new FxFrame(camera)):void {
     for (const b of this.bursts) {
       if (!b.active) continue;
       b.age += dt;
@@ -136,11 +137,17 @@ export class PickupGlowChannel implements FxChannel {
         this.retire(b);
         continue;
       }
+      const px=frame.pixels(b.ox,b.oy,b.oz,2.5);
+      let count=px>=100?PARTICLES:px>=30?4:1;
+      if(!frame.visible(b.ox,b.oy,b.oz,2.5))count=0;
+      while(count>0&&!frame.simple(count,count,Math.min(px,130)))count=Math.floor(count/2);
+      for(let i=0;i<PARTICLES;i++)b.sprites[i].visible=i<count;
+      if(!count)continue;
       const alpha = 1 - progress;
       const scale = 0.35 + progress * 0.6;
       b.mat.opacity = alpha;
       // ★ 解析解（匀速、无加速度）⇒ 与旧的逐帧累加逐值等价，且复位只需清 age
-      for (let i = 0; i < PARTICLES; i++) {
+      for (let i = 0; i < count; i++) {
         const s = b.sprites[i];
         s.position.set(
           b.ox + b.vel[i * 3] * b.age,

@@ -34,6 +34,8 @@ import { DialogueSystem } from '../systems/dialogue/DialogueSystem';
 import { EventSystem } from '../systems/events/EventSystem';
 import { getPlatformAdapter } from '../platform';
 import { CharacterFxManager } from '../services/fx/CharacterFxManager';
+import { renderManager } from '../services/render/RenderManager';
+import { createShipFireProbe } from '../services/debug/ShipFireProbe';
 
 /**
  * ★ 出击提示音（点击「开始行动」/「开始突袭」后播放）
@@ -73,6 +75,7 @@ export class BaseMode implements IGameMode {
   private mainButtons: MainButtons | null = null;
   /** ★ 房间屏幕叠加（暗角；在场景直渲之后叠加） */
   private roomFx: RoomPostFx | null = null;
+  private readonly shipFireProbe=createShipFireProbe();
   /** ★ 出击槽变动订阅（基地内换装：装备贴片/无人机即时刷新） */
   private deploymentUnsub: (() => void) | null = null;
 
@@ -194,6 +197,8 @@ export class BaseMode implements IGameMode {
   }
 
   exit(): void {
+    this.shipFireProbe?.clear();
+    renderManager.fxRuntime?.resetTransient();
     // ⓪ 退订出击槽变动
     this.deploymentUnsub?.();
     this.deploymentUnsub = null;
@@ -233,6 +238,8 @@ export class BaseMode implements IGameMode {
   update(dt: number): void {
     // 基地：角色行走 + 帧动画 + 镜头跟随/缩放（UI 仍为事件驱动）
     this.baseScene?.update(dt);
+    this.shipFireProbe?.updateBase(renderManager.fxRuntime);
+    renderManager.fxRuntime?.update(dt,this.camera??undefined);
     // ★ 死亡特效图集：每帧烘 1~2 帧（跨帧增量，不卡基地）
     CharacterFxManager.bakeClipStep();
   }
