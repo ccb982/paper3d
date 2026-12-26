@@ -18,6 +18,7 @@ import { FrameAnimatorBase } from '../fx/FrameAnimatorBase';
 import { DroneCompositeRender } from '../render/DroneCompositeRender';
 import { OffscreenBake } from '../render/OffscreenBake';
 import { getGameRenderer } from '../render/GameRenderer';
+import { readIconPixelsAsync } from './readIconPixels';
 import type { ItemManager } from '../../systems/inventory/ItemManager';
 
 /** 图标烘焙分辨率（像素，方形；128 足够 38~64px 显示，回读/拷贝量比 256 少 4 倍） */
@@ -214,10 +215,7 @@ export class DroneIconAnimator {
       this.lastPaint = t;
 
       try {
-        await renderer.readRenderTargetPixelsAsync(
-          bake.target, 0, 0,
-          ICON_SIZE, ICON_SIZE, buf,
-        );
+        await readIconPixelsAsync(renderer, bake.target, ICON_SIZE, ICON_SIZE, buf);
       } catch {
         // 异步路径不可用 → 退回同步（老设备）
         renderer.readRenderTargetPixels(

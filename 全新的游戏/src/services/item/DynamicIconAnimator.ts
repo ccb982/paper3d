@@ -22,6 +22,7 @@ import type { FluidEffect } from '../../vendor/player/fluid/FluidEffect';
 import { OffscreenBake } from '../render/OffscreenBake';
 import { FTXQuad } from '../render/FTXQuad';
 import { getGameRenderer } from '../render/GameRenderer';
+import { readIconPixelsAsync } from './readIconPixels';
 import { fluidSteppedRecently } from '../fx/FluidShared';
 
 const ICON_SIZE = 128;
@@ -282,7 +283,7 @@ class DynamicIconAnimator {
         p.painting = false;
         return;
       }
-      renderer.readRenderTargetPixelsAsync(p.bake.target, 0, 0, p.srcW, p.srcH, p.buf)
+      readIconPixelsAsync(renderer, p.bake.target, p.srcW, p.srcH, p.buf)
         .then(() => { upload(); })
         .catch(() => {
           // 异步路径不可用（老设备）→ 退回同步

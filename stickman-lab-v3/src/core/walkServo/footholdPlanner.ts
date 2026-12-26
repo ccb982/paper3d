@@ -124,15 +124,11 @@ export interface CruiseFootholdInput {
   remaining: number;
   transferTime: number;
   swingTime: number;
-  /** 同一触地时刻的名义状态（由步态时钟/速度参考给出） */
+  /** 同一触地时刻的名义 COM 状态（由步态时钟/速度参考给出；用于速度参考与诊断） */
   nominalTouchdown: { x: number; z: number; vx: number; vz: number };
-  /** 名义落点（未叠加 COM 动量修正前） */
-  nominalFoot: { x: number; z: number };
   minLead: number;
   maxLead: number;
   laneZ: number;
-  correctionGain?: number;
-  maxCorrection?: number;
   footHalfX?: number;
   footHalfZ?: number;
   nextStepLead?: number;
@@ -182,6 +178,9 @@ export function planCruiseFoothold(inp: CruiseFootholdInput): FootholdPlanResult
   const xiZ = touchdown.z + touchdown.vz / omega;
   const vDes = inp.desiredVX ?? inp.nominalTouchdown.vx;
   const captureMargin = inp.captureMargin ?? 0.018;
+  // 名义步幅用于诊断与 transfer CoP 参考，不再并行运行一套独立落点规划。
+  const nominalStepLead = Math.max(0, vDes * (inp.swingTime + inp.transferTime) * 0.5);
+  const nominalFootX = inp.stance.x + nominalStepLead;
   const speedGain = inp.speedGain ?? 0.18;
   const maxBias = halfX * 0.55;
   const biasX = clampN((captureMargin + speedGain * (touchdown.vx - vDes)) * g.gate, -maxBias, maxBias);
@@ -197,10 +196,7 @@ export function planCruiseFoothold(inp: CruiseFootholdInput): FootholdPlanResult
   if (rawX > reachMax + 1e-4) reasons.push('reach-max');
   if (reachMin > reachMax + 1e-4) reasons.push('reach-conflict');
   const nextLead = Math.max(inp.minLead, inp.nextStepLead ?? (x - inp.stance.x));
-  const transferCop = {
-    x: inp.copTransfer.x + (x - inp.nominalFoot.x) * 0.5,
-    z: inp.copTransfer.z,
-  };
+  const transferCop = { x: inp.copTransfer.x, z: inp.copTransfer.z };
   const terminal = advanceLipm(touchdown, transferCop, omega, inp.transferTime);
   const nextTD = advanceLipm(terminal, { x, z: inp.laneZ }, omega, inp.swingTime);
   const xiNextX = nextTD.x + nextTD.vx / omega;
@@ -228,12 +224,12 @@ export function planCruiseFoothold(inp: CruiseFootholdInput): FootholdPlanResult
       comX: inp.com.x,
       xcomX: xiX,
       omega,
-      leadOldCalibrated: inp.nominalFoot.x - inp.stance.x,
+      leadOldCalibrated: nominalStepLead,
       leadDynamic: x - inp.stance.x,
       leadCalibratedMin: inp.minLead,
       leadCalibratedMax: inp.maxLead,
       leadUsed: x - inp.stance.x,
-      deltaDynamicVsCalibrated: x - inp.nominalFoot.x,
+      deltaDynamicVsCalibrated: x - inp.stance.x - nominalStepLead,
       source: 'foothold',
       predictedTouchdownX: touchdown.x,
       predictedVelocityX: touchdown.vx,
@@ -242,7 +238,7 @@ export function planCruiseFoothold(inp: CruiseFootholdInput): FootholdPlanResult
       brakingDistance: dTD,
       nominalBrakingDistance: dNom,
       deltaX: (touchdown.x - inp.nominalTouchdown.x) + (dTD - dNom),
-      correctionX: x - inp.nominalFoot.x,
+      correctionX: x - nominalFootX,
       capturePointX: xiX,
       capturePointZ: xiZ,
       nextCatchMarginX,
@@ -264,7 +260,7 @@ export function planCruiseFoothold(inp: CruiseFootholdInput): FootholdPlanResult
       brakingAtTouchdown: dTD,
       nominalBrakingAtTouchdown: dNom,
       deltaX: (touchdown.x - inp.nominalTouchdown.x) + (dTD - dNom),
-      correctionX: x - inp.nominalFoot.x,
+      correctionX: x - nominalFootX,
       captureOffsetX,
       captureOffsetZ,
       nextCatchMarginX,

@@ -23,6 +23,7 @@ import { applyShaderDebug } from '../../services/render/GameRenderer';
 import { FTX_COMPOSITE_GLSL } from '../../vendor/player/core/ftxGlsl';
 import { warmupMinimap } from '../../services/ui/MinimapWarmup';
 import { FluidEffect } from '../../vendor/player/fluid/FluidEffect';
+import type { SupplyOpening } from './unseal/SupplyOpening';
 import { registerBaseAsset } from '../../services/fx/baseAssetScope';
 import { loadAssetCached, loadFtxCached } from '../../services/fx/AssetCache';
 import type { PhysicsConfig } from '../../vendor/player/core/types';
@@ -141,6 +142,9 @@ export class GachaOverlay {
   
   private resultOverlay: HTMLDivElement;
   private resultList: HTMLDivElement;
+  private opening: SupplyOpening | null = null;
+  private pendingDraw: GachaResultEntry[] | null = null;
+  private frame = 0;
   private _charMats: THREE.ShaderMaterial[] = [];
   private bgFluidEffect: FluidEffect | null = null;
   private isPointerDown = false;
@@ -329,7 +333,7 @@ export class GachaOverlay {
     }
   }
   private handlePointerMove(e: PointerEvent): void {
-    if (!this.ready) return;
+    if (!this.ready || this.pendingDraw) return;
     const rect = this.canvas.getBoundingClientRect();
     const aspect = window.innerWidth / window.innerHeight;
     let wx: number, wy: number;
@@ -365,7 +369,7 @@ export class GachaOverlay {
     this.root.id = 'gacha-overlay';
     this.root.style.cssText = [
       'position:fixed', 'top:0', 'left:0', 'width:100%', 'height:100%',
-      'z-index:150', 'display:none',
+      'z-index:var(--gacha-layer,150)', 'display:none',
     ].join(';');
     document.body.appendChild(this.root);
 
@@ -401,6 +405,7 @@ export class GachaOverlay {
     this.resultList = this.resultOverlay.querySelector('#gacha-result-list')!;
     this.resultOverlay.querySelector('#gacha-close-result')!.addEventListener('click', () => {
       this.resultOverlay.style.display = 'none';
+      this.root.style.removeProperty('--gacha-layer');
       // ★ 2026-09-15：抽卡按钮已在点击抽卡时换成行动按钮，这里只关结果弹窗；
       //   若素材缺失导致没换成行动按钮，则退回旧行为（关闭即出击），避免卡死。
       if (!this._departMode) {
@@ -1204,7 +1209,7 @@ export class GachaOverlay {
   // ============================================================
 
   private handleCanvasClick(e: PointerEvent): void {
-    if (!this.ready) return;
+    if (!this.ready || this.pendingDraw || this.resultOverlay.style.display !== 'none') return;
 
     const rect = this.canvas.getBoundingClientRect();
     const aspect = window.innerWidth / window.innerHeight;
@@ -1436,7 +1441,38 @@ export class GachaOverlay {
     SaveSystem.save(s);
     // ★ 点击抽卡的瞬间就把抽卡按钮换成行动按钮（不等结果列表关闭）
     this.switchToDepartButton();
-    this.showResult(results);
+    void this.playOpening(results);
+  }
+
+  /** 结算和存档已完成。开包页只接收每张卡的星级。 */
+  private async playOpening(results: GachaResultEntry[]): Promise<void> {
+    this.pendingDraw = results;
+    this.isPointerDown = false;
+    // 开包与结果展示期间避开常驻的性能面板，不改动玩家的 HUD 开关。
+    this.root.style.setProperty('--gacha-layer', '1000');
+    try {
+      if (!this.opening) {
+        const { SupplyOpening } = await import('./unseal/SupplyOpening');
+        // 加载期间可能离开基地或重新打开抽卡页。
+        if (this.pendingDraw !== results || !this.isOpen()) return;
+        this.opening = new SupplyOpening(this.renderer, this.root);
+      }
+      this.opening.start({ rarities: results.map(r => r.rarity) }, this.finishOpening);
+    } catch (error) {
+      if (this.pendingDraw === results) this.skipFailedOpening(error);
+    }
+  }
+
+  private finishOpening = (): void => {
+    const results = this.pendingDraw;
+    this.pendingDraw = null;
+    if (results && this.isOpen()) this.showResult(results);
+  };
+
+  private skipFailedOpening(error: unknown): void {
+    console.warn('[GachaOverlay] 开包演出不可用，直接展示已结算的结果', error);
+    this.opening?.stop();
+    this.finishOpening();
   }
 
   private showResult(results: GachaResultEntry[]): void {
@@ -1485,6 +1521,7 @@ export class GachaOverlay {
       this.resultList.appendChild(item);
     }
     this.resultOverlay.style.display = 'flex';
+    this.resultOverlay.querySelector<HTMLButtonElement>('#gacha-close-result')?.focus({ preventScroll: true });
   }
 
 /** ★ 结果卡片图标：与背包/加工台同一条绘制管线（局外 FTX 纹理、局内物品色块/无人机动态播放） */
@@ -1515,6 +1552,7 @@ export class GachaOverlay {
 
   show(onDepart: () => void): void {
     this.onDepart = onDepart;
+    if (this.isOpen()) return;
     // ★ 抽卡页预热小地图（当天地图种子 + 出生格已知、地形色纯函数）：
     //   分帧算好 探索圆盘 / 底图 / LOD 边带索引 → 出击进世界时直接交接，首帧零成本。
     //   幂等（同种子直接返回）；换天换局换种子自动重算；失败一律回退冷路径。
@@ -1534,6 +1572,11 @@ export class GachaOverlay {
   }
 
   hide(): void {
+    cancelAnimationFrame(this.frame);
+    this.lastTickTime = 0;
+    this.pendingDraw = null;
+    this.opening?.stop();
+    this.root.style.removeProperty('--gacha-layer');
     this.root.style.display = 'none';
     this.resultOverlay.style.display = 'none';
     this._pendingDepart = false;
@@ -1634,6 +1677,19 @@ export class GachaOverlay {
     const dt = this.lastTickTime > 0 ? now - this.lastTickTime : 0;
     this.lastTickTime = now;
 
+    // 共用抽卡页的时钟与 WebGL 上下文。开包时暂停原页面的流体和粒子。
+    if (this.pendingDraw) {
+      try {
+        this.opening?.update(dt);
+      } catch (error) {
+        this.skipFailedOpening(error);
+      }
+      if (this.pendingDraw) {
+        this.frame = requestAnimationFrame(() => this.tick());
+        return;
+      }
+    }
+
     // 步进流体模拟（首次交互后才启动）
     if (this.bgFluidEffect && this._fluidStarted) {
       this.bgFluidEffect.step(dt);
@@ -1690,11 +1746,13 @@ export class GachaOverlay {
       if (mat.uniforms.uTime) mat.uniforms.uTime.value = now;
     }
     this.renderer.render(this.scene, this.camera);
-    requestAnimationFrame(() => this.tick());
+    this.frame = requestAnimationFrame(() => this.tick());
   }
 
   dispose(): void {
     this.hide();
+    this.opening?.dispose();
+    this.opening = null;
     window.removeEventListener('resize', this.onResize);
     this._charMats.length = 0;
 

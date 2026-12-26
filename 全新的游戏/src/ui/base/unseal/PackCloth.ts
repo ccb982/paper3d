@@ -1,4 +1,4 @@
-/** 帆布包使用局部坐标，X 沿拉链，Y 向上，+Z 朝向玩家。两道包唇保留各自的顶点。 */
+/** 物资包使用局部坐标，X 沿拉链，Y 向上，+Z 朝向玩家。两道包唇保留各自的顶点。 */
 export const COLS = 32, SIDES = 32, STRIDE = SIDES + 1;
 export const VERTS = (COLS + 1) * STRIDE;
 export const HALF = 1.86;
@@ -9,9 +9,9 @@ const smooth = (x:number) => { x=clamp01(x); return x*x*(3-2*x); };
 
 // 从后唇沿背面到底缝的裁片截面。另一半镜像到前面，拐角保留弯曲半径。
 const profile = [
-  [.68,.012],[.682,.17],[.677,.33],[.65,.49],[.596,.642],[.50,.765],
-  [.35,.84],[.18,.871],[.01,.875],[-.16,.869],[-.33,.85],[-.49,.794],
-  [-.606,.683],[-.672,.52],[-.691,.35],[-.695,.175],[-.695,0],
+  [.526,.012],[.528,.164],[.521,.321],[.493,.466],[.451,.602],[.372,.716],
+  [.254,.797],[.127,.837],[-.015,.858],[-.148,.851],[-.282,.834],[-.413,.783],
+  [-.538,.698],[-.638,.558],[-.685,.379],[-.698,.185],[-.699,0],
 ];
 export interface Grip { index:number; x:number; y:number; z:number }
 
@@ -21,7 +21,6 @@ export class PackCloth {
   private readonly last = new Float32Array(VERTS * 3);
   private readonly weight = new Float32Array(VERTS);
   private readonly seam = new Float32Array(COLS + 1);
-  private readonly open = new Float32Array(COLS + 1);
   private readonly edges: Float32Array;
   private readonly lambda: Float32Array;
   private leftover = 0;
@@ -35,17 +34,19 @@ export class PackCloth {
     const p=this.rest, links:number[]=[];
     for(let i=0;i<=COLS;i++) {
       const u=i/COLS, x=2*u-1;
-      const round=1-.14*Math.pow(x,10);
-      const belt=Math.exp(-Math.pow((Math.abs(x)-.5625)*17,2));
+      const round=1-.22*x**10;
+      const belt=Math.exp(-(((Math.abs(x)-.397)*15)**2));
       for(let j=0;j<=SIDES;j++) {
         const k=at(i,j), m=Math.min(j,SIDES-j), s=j>SIDES/2?1:-1;
         const [y,z]=profile[m];
-        const crease=(.023*Math.sin(28*x+.8*m)+.015*Math.sin(17*x-.57*m)
-          +.012*Math.sin(47*x-.33*m)) * Math.sin(m*Math.PI/16);
-        const shape=round*(1-.042*belt+crease);
-        p[k]=x*HALF;
-        p[k+1]=y*shape+.018*Math.cos(8*u)*Math.max(0,y);
-        p[k+2]=s*z*shape;
+        // 装满后包底平整，两头收拢。正反面的褶子不同，提带的缝线处略微收紧。
+        const side=smooth(m/3)*smooth((14-m)/4);
+        const fold=.022*Math.sin(29*x+.28*m*s)+.017*Math.sin(17*x-.34*m)
+          +.009*Math.sin(46*x+.16*m)+.016*Math.sin(7*x-1.35*m*s);
+        const dent=side*(fold*(s>0?1:.4)-.033*belt-.01);
+        p[k]=x*(HALF-(.114+.062*Math.sin(m*.27))*x**8);
+        p[k+1]=y*round+dent*.88+.012*Math.cos(8*u)*Math.max(0,y);
+        p[k+2]=s*z*(round+dent);
         this.weight[k/3]=(i===0||i===COLS)?.31:(m>12?.5:1);
       }
     }
@@ -76,7 +77,7 @@ export class PackCloth {
     this.last.set(this.rest);
     this.progress=this.leftover=this.forceX=this.forceY=this.forceZ=0;
     this.grab=null;
-    this.open.fill(0);this.seam.fill(0);
+    this.seam.fill(0);
   }
 
   setZip(value:number) {
@@ -94,23 +95,23 @@ export class PackCloth {
   }
   private step(){
     const p=this.position, prev=this.last, rest=this.rest;
-    const zip=this.progress*COLS;
+    // 从右端开到左端，进度和屏幕方向解耦，翻转包体后同样适用。
+    const zip=(1-this.progress)*COLS;
     const grip=this.grab;
     for(let i=0;i<=COLS;i++){
       const end=smooth(Math.min(i,COLS-i)/5);
-      const released=smooth((zip-i)/1.25)*end;
-      this.seam[i]=1-smooth((zip-i)/.85)*Math.min(1,end*4);
-      this.open[i]=released;
+      const released=smooth((i-zip)/1.25)*end;
+      this.seam[i]=1-smooth((i-zip)/.85)*Math.min(1,end*4);
       for(let j=0;j<=SIDES;j++){
         const k=at(i,j), m=Math.min(j,SIDES-j), side=j>16?1:-1;
         const lip=1-smooth(m/6);
         const tension=lip*released;
         // 内衬弹性与布口预张力。目标只施力，最终位置由质量、缝线和接触共同决定。
         const spring=(m>=12?1150: i===0||i===COLS?720:115)+lip*178;
-        const aperture=(.31+.23*this.progress)*tension;
+        const aperture=(.13+.08*this.progress+.27*smooth((this.progress-.85)/.15))*tension;
         const pull=side*aperture;
-        const fold=tension*(side>0?-.32:.095)+.06*lip*Math.exp(-.75*(i-zip)**2);
-        const ripple=.052*tension*Math.sin(1.7*i+.45*j);
+        const fold=tension*(side>0?-.19:.075)+.024*lip*Math.exp(-.75*(i-zip)**2);
+        const ripple=.028*tension*Math.sin(1.7*i+.45*j);
         const inertia=.25+.75*this.weight[k/3];
         const vx=(p[k]-prev[k])*.958, vy=(p[k+1]-prev[k+1])*.958, vz=(p[k+2]-prev[k+2])*.958;
         prev[k]=p[k];prev[k+1]=p[k+1];prev[k+2]=p[k+2];
@@ -154,6 +155,9 @@ export class PackCloth {
       }
       for(let k=1;k<p.length;k+=3)if(p[k]<-.706)p[k]=-.706;
     }
+  }
+  sliderPoint(progress:number,out:{x:number;y:number;z:number}){
+    return this.seamPoint(.982-.964*clamp01(progress),out);
   }
   /** 插值采样缝线中心，供金属拉头、光源和烟雾共同跟随。 */
   seamPoint(t:number,out:{x:number;y:number;z:number}){

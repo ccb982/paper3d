@@ -1,7 +1,6 @@
 import type { World } from './world';
 import type { ControlModule } from './control';
 import { captureSquatCourt, type CourtState } from './court';
-import { readStanceFrame } from './stanceFrame';
 import { squatFrame } from './servo/squat';
 import { supportClean } from './servo/supportClean';
 import { freezeUpperStep } from './servo/rescue';
@@ -91,7 +90,6 @@ export class SquatRuntime {
   private pending = false;
   private armed = false;
   private autoRise = false;
-  private staggered = false;
   private squatHoldT = -1;
   private riseSupportSince = -1;
   private riseReadySince = -1;
@@ -169,10 +167,6 @@ export class SquatRuntime {
     (globalThis as { __SQC_RISE_WORLD?: unknown }).__SQC_RISE_WORLD = w;
     w.switchPoseState('stand');
     ctl.resetCourt();
-    // 错步判定跟站姿坐标系（骨盆朝向）一致，不能只看世界 x 差：行走后脚并排但朝向略偏时 x 差≈2cm 会误判错步。
-    const sf0 = readStanceFrame(w);
-    const staggered = sf0.staggered && Math.abs(sf0.alongOffset) > 0.02;
-    this.staggered = staggered;
     // 行走末步已对齐并已由 StandCommand 稳定站立：不再用 world-home StandRighting 预对齐
     // （它会把行走后不在世界原点的 COM 往旧 home 拉，造成侧移/冲击后再交给蹲下）。
     // 蹲下前先做站姿归一：脚距/脚位偏离标准站姿时，用低净空微抬步把脚挪回。
@@ -199,10 +193,9 @@ export class SquatRuntime {
       };
       ctl.actions.play('squatDown');
     }
-    void staggered;
   }
 
-  /** 蹲下前站姿归一：目标为当前 COM 正下方、朝向对齐、脚距取世界初始标准站姿宽度。 */
+  /** 蹲下前站姿归一：目标为当前 COM 正下方、朝向对齐、默认 30cm 站距；3cm 容差内不挪脚。 */
   private computePreSquatAlign(): Array<{ support: 'l' | 'r'; swing: 'l' | 'r'; plan: StepPlan }> {
     const { world: w, control: ctl } = this;
     const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};

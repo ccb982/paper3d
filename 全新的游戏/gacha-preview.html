@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>物资交接 · 布料演算预览</title><link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#081019;color:#dfebee;font:14px system-ui,sans-serif;overflow:hidden}
+main,canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+nav{position:absolute;z-index:185;left:clamp(16px,3.4vw,58px);bottom:5vh;display:flex;gap:7px;align-items:center}
+nav button,nav select,aside button{padding:9px 12px;font:inherit;background:#111f27ed;border:1px solid #78949d66;color:#d8e8ec;border-radius:2px;cursor:pointer}
+button:hover{border-color:#fd9959;color:white}
+aside{position:absolute;inset:0;z-index:190;display:grid;place-content:center;text-align:center;background:#030a13b3;backdrop-filter:blur(14px)}
+aside[hidden]{display:none}aside b{font-size:26px;letter-spacing:.2em}aside p{color:#afc6d0;letter-spacing:.1em}aside button{margin:15px auto;border-color:#e59157;padding:12px 40px}
+@media(max-width:850px){nav{bottom:14vh;left:50%;transform:translateX(-50%);white-space:nowrap}nav button,nav select{font-size:12px;padding:6px 8px}}
+@media(max-width:640px){nav{bottom:2vh}}
+@media(max-height:450px){nav{bottom:12px;left:14px;transform:none}nav button,nav select{padding:6px;font-size:11px}}
+</style></head><body>
+<main><canvas></canvas></main>
+<nav aria-label="仅预览">
+<select aria-label="预览稀有度"><option value="4">四星</option><option value="5">五星</option><option value="6" selected>六星</option></select>
+<button id="count">单抽</button><button id="reset">重置</button>
+</nav>
+<aside hidden><b>交接完成</b><p>演算预览 · 不写入存档</p><button id="again">再次预览</button></aside>
+<script type="module">
+import * as THREE from 'three';
+import {SupplyOpening} from './src/ui/base/unseal/SupplyOpening.ts';
+const gl=new THREE.WebGLRenderer({canvas:document.querySelector('canvas'),antialias:true});
+function resize(){gl.setPixelRatio(Math.min(devicePixelRatio,1.6));gl.setSize(innerWidth,innerHeight,false)}
+resize();addEventListener('resize',resize);
+const show=new SupplyOpening(gl,document.querySelector('main'));
+const pick=document.querySelector('select'),count=document.querySelector('#count'),end=document.querySelector('aside');
+function reset(){
+  show.stop();end.hidden=true;
+  const rarities=count.textContent==='单抽'?[+pick.value]:[4,4,4,4,+pick.value,4,4,4,4,4];
+  show.start({rarities},()=>{end.hidden=false;document.querySelector('#again').focus()});
+}
+document.querySelector('#reset').onclick=reset;document.querySelector('#again').onclick=reset;
+pick.onchange=reset;count.onclick=()=>{count.textContent=count.textContent==='单抽'?'十连':'单抽';reset()};
+reset();
+let last=performance.now();
+gl.setAnimationLoop(now=>{show.update((now-last)/1000);last=now});
+addEventListener('pagehide',e=>{if(!e.persisted){gl.setAnimationLoop(null);show.dispose();gl.dispose()}});
+</script></body></html>

@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import type { FluidEffect } from '../../vendor/player/fluid/FluidEffect';
 import { getGameRenderer } from '../render/GameRenderer';
+import { readIconPixelsAsync } from './readIconPixels';
 import { stepFluidShared } from '../fx/FluidShared';
 
 const ICON_SIZE = 128;
@@ -222,7 +223,7 @@ class FluidIconAnimator {
         g.painting = false;
         return;
       }
-      renderer.readRenderTargetPixelsAsync(g.rt, 0, 0, ICON_SIZE, ICON_SIZE, g.buf)
+      readIconPixelsAsync(renderer, g.rt, ICON_SIZE, ICON_SIZE, g.buf)
         .then(() => {
           for (const c of g.canvases) c.getContext('2d')?.putImageData(g.pixels, 0, 0);
         })

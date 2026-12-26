@@ -1,0 +1,26 @@
+.supply-opening{
+  --edge:clamp(9px,1.6vw,26px);
+  position:absolute;inset:0;overflow:hidden;isolation:isolate;z-index:180;
+  font-family:"Microsoft YaHei",system-ui,sans-serif;color:#fff;
+  touch-action:none;user-select:none;cursor:grab;outline:none;
+}
+.supply-opening[hidden]{display:none}
+.supply-opening::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse closest-side,#fff 80%,color-mix(in srgb,white 78%,var(--seal-light)));opacity:var(--flash,0)}
+.supply-opening[data-gesture]{cursor:grabbing}
+.supply-opening button{cursor:pointer;color:#fff;border:1px solid #1214169e;background:#242627d9;box-shadow:0 1px 4px #0005;font:600 13px "Microsoft YaHei",sans-serif;letter-spacing:.09em;padding:9px 17px;transition:.16s}
+.supply-opening button:hover,.supply-opening button:focus-visible{background:#53555a;border-color:#fff8}
+.supply-opening .so-skip{position:absolute;right:var(--edge);top:var(--edge);font:700 10px/1.1 Arial;letter-spacing:.02em;padding:8px 17px}
+.so-skip b{display:block;font-size:13px;margin-bottom:2px}
+.so-cue{position:absolute;top:0;left:0;pointer-events:none;opacity:0;transition:opacity .2s}
+.so-cue i{position:absolute;inset:-22px;border:1px solid #fff9;border-radius:100%;box-shadow:0 0 10px #fff3,inset 0 0 10px #fff3;animation:so-guide 1.8s ease-in-out infinite}
+.so-cue em{position:absolute;right:31px;top:-21px;color:#fff;letter-spacing:-3px;font:500 27px system-ui;text-shadow:0 1px 4px black}
+@keyframes so-guide{0%,100%{transform:scale(.84);opacity:.4}50%{transform:scale(1.1);opacity:.9}}
+.so-controls{position:absolute;bottom:var(--edge);right:var(--edge);display:flex;align-items:center;gap:16px;opacity:0;pointer-events:none;transition:opacity .16s}
+.so-instruction{font-size:13px;letter-spacing:.14em;font-weight:600;text-shadow:0 1px 4px #000}
+.so-meter{position:absolute;left:0;bottom:3px;width:89px;height:1px;background:#ffffff42}
+.so-meter i{display:block;height:100%;background:#fff;transform-origin:right}
+.supply-opening[data-phase=ready] .so-controls,.supply-opening[data-phase=ready]:not([data-gesture]) .so-cue{opacity:1}
+.supply-opening[data-phase=ready] .so-auto{pointer-events:auto}
+@media(max-width:640px){.so-controls{bottom:10vh;left:50%;right:auto;transform:translateX(-50%);white-space:nowrap}.so-cue i{inset:-16px}.so-cue em{right:22px}}
+@media(max-height:450px){.so-controls{bottom:10px;left:auto;right:10px;transform:none}.supply-opening .so-skip{padding:5px 9px}.supply-opening .so-auto{padding:7px 10px}.so-instruction,.so-meter{display:none}}
+@media(prefers-reduced-motion:reduce){.so-cue i{animation:none}}

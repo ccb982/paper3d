@@ -59,7 +59,6 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
     copSwing: { x: 0, z: 0 }, copTransfer: { x: 0.05, z: 0 },
     remaining, transferTime: 0.22, swingTime: 0.695,
     nominalTouchdown: { x: td.x, z: td.z, vx: td.vx, vz: td.vz },
-    nominalFoot: { x: 0.10, z: 0.25 },
     minLead: 0.10, maxLead: 0.34, laneZ: 0.25,
     footHalfX: 0.09, footHalfZ: 0.05,
     nextStepLead: 0.10,
@@ -85,7 +84,7 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
     stance: { x: 0.70, z: 0, yaw: 0 },
     com: { x: 0.55, z: 0, vx: 0.05, vz: 0 },
     copSwing: { x: 0.58, z: 0 }, copTransfer: { x: 0.60, z: 0 },
-    nominalFoot: { x: 0.81, z: -0.25 }, laneZ: -0.25,
+    laneZ: -0.25,
     nominalTouchdown: { x: 0.70, z: 0, vx: 0.2, vz: 0 },
   });
   check(lagging.plan.targetX! < 0.70, '支撑脚已越过 COM 时落点可回收到支撑脚后方追脚');
@@ -186,8 +185,8 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   for (let i = 0; i < 80; i++) stopOut = stopCtl.step({ ...baseInput, momentum: errMomentum, stopRequested: true });
   check(Math.abs(stopOut.copAngularX) > 1e-4, '停止阶段仍保留角动量→CoP 控制（不再清零）');
   const holdCtl = new WalkMomentumController();
-  let holdOut = holdCtl.step({ ...baseInput, mode: 'hold', momentum: { ...errMomentum, angular: { x: 0, y: 0, z: 5 } }, stopRequested: true, strong: true });
-  for (let i = 0; i < 120; i++) holdOut = holdCtl.step({ ...baseInput, mode: 'hold', momentum: { ...errMomentum, angular: { x: 0, y: 0, z: 5 } }, stopRequested: true, strong: true });
+  let holdOut = holdCtl.step({ ...baseInput, mode: 'hold', momentum: { ...errMomentum, angular: { x: 0, y: 0, z: 5 } }, stopRequested: true, level: 'hold' });
+  for (let i = 0; i < 120; i++) holdOut = holdCtl.step({ ...baseInput, mode: 'hold', momentum: { ...errMomentum, angular: { x: 0, y: 0, z: 5 } }, stopRequested: true, level: 'hold' });
   check(Math.abs(holdOut.copAngularX) > 1e-4, 'hold 阶段仍有角动量→CoP 控制');
 }
 
