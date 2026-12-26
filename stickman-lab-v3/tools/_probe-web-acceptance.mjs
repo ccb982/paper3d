@@ -27,6 +27,7 @@ const browser = await puppeteer.launch({
   executablePath: CHROME,
   headless: false,
   userDataDir: profile,
+  protocolTimeout: Math.max(180000, Number(process.env.PROTOCOL_TIMEOUT ?? 600000) || 600000),
   defaultViewport: { width: 1280, height: 900 },
   args: [
     '--no-first-run', '--no-default-browser-check', '--window-size=1280,900',

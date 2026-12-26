@@ -31,6 +31,7 @@ export interface StepPlan {
     brakingDistance?: number; nominalBrakingDistance?: number;
     deltaX?: number; correctionX?: number;
     capturePointX?: number; capturePointZ?: number;
+    lateralCorrectionZ?: number;
     nextCatchMarginX?: number; lateralMarginZ?: number;
     capabilityGate?: number; strideScale?: number;
     feasible?: boolean; reasons?: string[];

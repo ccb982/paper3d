@@ -142,6 +142,11 @@ export interface CruiseFootholdInput {
   desiredVX?: number;
   /** 由 predictCruiseTouchdown 给出的闭环触地预测；缺省时退回开环 LIPM 推进。 */
   predictedTouchdown?: ComState2;
+  /** 当前横向 COM 参考（z/vz）与闭环衰减系数：用于横向捕获点落点修正。 */
+  lateralNow?: { z: number; vz: number };
+  lateralDecay?: number;
+  lateralPlaceGain?: number;
+  maxLateralShift?: number;
 }
 
 function footCapGate(
@@ -175,7 +180,23 @@ export function planCruiseFoothold(inp: CruiseFootholdInput): FootholdPlanResult
   // 一旦支撑脚已越过 COM，旧下限 stance+minLead 会强迫下一步继续前伸，形成越落越远/
   // 越走越向后倒的正反馈（支撑脚整个在 COM 前方，CoP 只能加速倒立摆后倒）。
   const xiX = touchdown.x + touchdown.vx / omega;
-  const xiZ = touchdown.z + touchdown.vz / omega;
+  const xiZTd = touchdown.z + touchdown.vz / omega;
+  // 横向捕获点落点修正：正常 COM 横向误差若只靠窄支撑区内的 CoP 去拉，会越走越偏；
+  // 让本步落脚线朝预测触地捕获点偏移（有界），下一步再自然回 lane。
+  let xiZ = xiZTd;
+  let lateralCorr = 0;
+  let targetZ = inp.laneZ;
+  if (inp.lateralNow && inp.predictedTouchdown) {
+    const xiNow = inp.com.z + inp.com.vz / omega;
+    const xiDesNow = inp.lateralNow.z + inp.lateralNow.vz / omega;
+    const decay = clampN(inp.lateralDecay ?? Math.exp(-1.4 * inp.remaining), 0, 1);
+    const xiPred = xiZTd + (xiNow - xiDesNow) * decay;
+    const gain = inp.lateralPlaceGain ?? 1;
+    const maxShift = Math.max(0, inp.maxLateralShift ?? 0.08);
+    lateralCorr = clampN(gain * (xiPred - xiZTd), -maxShift, maxShift);
+    targetZ = inp.laneZ + lateralCorr;
+    xiZ = xiPred;
+  }
   const vDes = inp.desiredVX ?? inp.nominalTouchdown.vx;
   const captureMargin = inp.captureMargin ?? 0.018;
   // 名义步幅用于诊断与 transfer CoP 参考，不再并行运行一套独立落点规划。
@@ -204,19 +225,19 @@ export function planCruiseFoothold(inp: CruiseFootholdInput): FootholdPlanResult
   if (nextCatchMarginX < -0.005) reasons.push('next-catch');
   const hardReasons = reasons.some((r) => r === 'reach-min' || r === 'reach-max' || r === 'reach-conflict');
   const captureOffsetX = xiX - x;
-  const captureOffsetZ = xiZ - inp.laneZ;
+  const captureOffsetZ = xiZ - targetZ;
   const lateralMarginZ = halfZ - Math.abs(captureOffsetZ);
 
   const yaw = inp.stance.yaw;
   const fx = Math.cos(yaw), fz = -Math.sin(yaw), lx = -fz, lz = fx;
-  const dx = x - inp.stance.x, dz = inp.laneZ - inp.stance.z;
+  const dx = x - inp.stance.x, dz = targetZ - inp.stance.z;
   const plan: StepPlan = {
     side: inp.side,
     kind: 'cruise',
     forward: dx * fx + dz * fz,
     lateral: dx * lx + dz * lz,
     targetX: x,
-    targetZ: inp.laneZ,
+    targetZ,
     yaw: 0,
     maxFeedback: 0.025,
     comPlan: {
@@ -241,6 +262,7 @@ export function planCruiseFoothold(inp: CruiseFootholdInput): FootholdPlanResult
       correctionX: x - nominalFootX,
       capturePointX: xiX,
       capturePointZ: xiZ,
+      lateralCorrectionZ: lateralCorr,
       nextCatchMarginX,
       lateralMarginZ,
       capabilityGate: g.gate,

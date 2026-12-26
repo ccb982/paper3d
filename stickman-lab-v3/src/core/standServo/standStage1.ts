@@ -174,7 +174,10 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
     const fzRa = Math.max(0, Number(feet[1]?.sensor.fz) || 0);
     loadErrDbg = (fzLa - fzRa) / Math.max(1, fzLa + fzRa);
     const envB = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
-    const kLoad = Math.max(0, Number(envB.SQC_STAND_LOAD_BALANCE_K ?? 0.25) || 0);
+    // 负载均衡 CoP 偏置默认关闭：站立时它把 CoP 推向轻载脚（偏离支撑中心），
+    // 对倒立摆是正反馈——蹲起后 COM 有 2~4cm 偏移会被放大成 1/3~2/3 偏载并让全身漂移。
+    // 需要静态均载时可显式设 SQC_STAND_LOAD_BALANCE_K>0；默认依靠 COM 回中/踝回正。
+    const kLoad = Math.max(0, Number(envB.SQC_STAND_LOAD_BALANCE_K ?? 0) || 0);
     const spanZ = Number(feet[1]?.footZ ?? 0) - Number(feet[0]?.footZ ?? 0);
     loadKickDbg = kLoad * loadErrDbg * spanZ;
     copZ = clamp(copZ + loadKickDbg, minZ + mZ, maxZ - mZ);

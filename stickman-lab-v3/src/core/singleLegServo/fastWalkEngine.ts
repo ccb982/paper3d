@@ -4,6 +4,7 @@ import type { Stage0FootState } from '../servo/pipelineTypes';
 import type { World } from '../world';
 import { qFromRotVec } from '../quat';
 import { buildStandStage2 } from '../standServo/standStage2';
+import { getStandHomeFootYaw } from '../standServo/standRighting';
 import {
   captureFoot, clamp, DEG, legIndices, mix, SingleLegFootPath, smooth, worldAngles,
   type LandingFoot, type LegIndices, type V3,
@@ -147,6 +148,8 @@ export class FastWalkEngine {
   private swingStartT = 0;
   private swingStart: V3 = [0, 0, 0];
   private swingYaw = 0;
+  /** 每只脚的标准朝向（世界初始站姿）；每个摆动步都朝它收敛，避免落地扭转逐步累积。 */
+  private footYawRef: { l: number; r: number } = { l: 0, r: 0 };
   private swingTarget: { x: number; z: number } | null = null;
   private explicitPlan: StepPlan | null = null;
   private lastCapability = {
@@ -241,6 +244,13 @@ export class FastWalkEngine {
     this.ikQ = { x: pq.x, y: pq.y, z: pq.z, w: pq.w };
     const stanceFoot = captureFoot(sf, part('foot_' + this.stance).rotation());
     const swingFoot = captureFoot(wf, part('foot_' + this.swing).rotation());
+    const homeYaw = getStandHomeFootYaw(w);
+    this.footYawRef = homeYaw
+      ? { l: homeYaw.l, r: homeYaw.r }
+      : {
+          l: this.stance === 'l' ? stanceFoot.yaw : swingFoot.yaw,
+          r: this.stance === 'r' ? stanceFoot.yaw : swingFoot.yaw,
+        };
     const groundY = (stanceFoot.y + swingFoot.y) * 0.5;
     // Use one source of truth for the nominal step width so the corridor and
     // swing-foot relative target cannot disagree or be capped below it.
@@ -693,13 +703,16 @@ export class FastWalkEngine {
     const xRef = this.xHold + this.xTravelAt(this.t);
     const leadCap = envNum('SQC_FAST_X_LEAD_CAP', 0.045);
     const lagCap = envNum('SQC_FAST_X_LAG_CAP', 0.070);
+    // hold 以实测双脚中心为目标（锚点可能因脚体滚动/滑移与真实脚位差 2~4cm，
+    // 若按锚点回中，交接给 StandCommand 时 COM 相对真实脚心偏移，站立会侧飘/偏载）。
+    const feetMidX = 0.5 * (st.feet[0]!.footX + st.feet[1]!.footX);
+    const feetMidZ = 0.5 * (st.feet[0]!.footZ + st.feet[1]!.footZ);
     const xDes = this.mode === 'hold'
-      ? (anchorStance.foot.x + (this.anchors[this.swing]?.foot.x ?? anchorStance.foot.x)) * 0.5 - envNum('SQC_FAST_HOLD_X_BIAS', 0.02)
+      ? feetMidX - envNum('SQC_FAST_HOLD_X_BIAS', 0.02)
       : this.alignMode
         ? this.xHold
         : clamp(xRef, hip[0] - lagCap, hip[0] + leadCap);
-    const holdMidZ = 0.5 * (anchorStance.foot.z + (this.anchors[this.swing]?.foot.z ?? anchorStance.foot.z));
-    const zDes = this.mode === 'hold' ? holdMidZ : latRef.z;
+    const zDes = this.mode === 'hold' ? feetMidZ : latRef.z;
     const crouch = envNum('SQC_FAST_CROUCH', 0.04) * smooth(clamp(this.t / Math.max(0.3, this.prepEnd * 0.9), 0, 1));
     const yDes = this.prepActive ? this.pelvis0[1] - crouch : this.mode === 'hold' ? this.pelvis0[1] : hip[1];
     const pelvisDes: V3 = [xDes, yDes, zDes];
@@ -760,11 +773,9 @@ export class FastWalkEngine {
     const xiDotDes = latRef.vz + latRef.az / wp;
     let pZ = xi - xiDotDes / wp + (kDcm / wp) * (xi - xiDes);
     if (this.mode === 'hold') {
-      const midX = 0.5 * (anchorStance.foot.x + (this.anchors[this.swing]?.foot.x ?? anchorStance.foot.x));
-      const midHoldZ = (anchorStance.foot.z + (this.anchors[this.swing]?.foot.z ?? anchorStance.foot.z)) * 0.5;
       const kH = envNum('SQC_FAST_HOLD_KP', 6.0), dH = envNum('SQC_FAST_HOLD_KD', 8.0);
-      pX = comX + (h / G) * clamp(kH * (comX - midX) + dH * comVX, -1.6, 1.6);
-      pZ = comZ + (h / G) * clamp(kH * (comZ - midHoldZ) + dH * comVZ, -1.6, 1.6);
+      pX = comX + (h / G) * clamp(kH * (comX - feetMidX) + dH * comVX, -1.6, 1.6);
+      pZ = comZ + (h / G) * clamp(kH * (comZ - feetMidZ) + dH * comVZ, -1.6, 1.6);
     }
 
     // Swing target trajectory and IK.
@@ -897,6 +908,10 @@ export class FastWalkEngine {
               swingTime: this.S,
               nominalTouchdown: { x: comX + nominalDisplacement, z: latTD.z, vx: vNomAtTD, vz: latTD.vz },
               predictedTouchdown,
+              lateralNow: { z: latRef.z, vz: latRef.vz },
+              lateralDecay: Math.exp(-kDcm * remaining),
+              lateralPlaceGain: envNum('SQC_WALK_LATERAL_PLACE_GAIN', 0.6),
+              maxLateralShift: envNum('SQC_WALK_LATERAL_PLACE_MAX', 0.06),
               minLead, maxLead, laneZ,
               footHalfX, footHalfZ,
               nextStepLead: clamp(vNomAtTD * (this.T + this.D) * 0.5, minLead, maxLead),
@@ -932,6 +947,9 @@ export class FastWalkEngine {
       if (planNow) {
         if (planNow.targetY === undefined) planNow.targetY = this.groundY;
         if (planNow.clearance === undefined) planNow.clearance = clearance;
+        // 本步摆动脚朝向固定回标准脚朝向，不继承上一次落地被扭歪的实测 yaw。
+        const yawErr = this.footYawRef[frameSwing] - anchorSwing.foot.yaw;
+        planNow.yaw = Math.atan2(Math.sin(yawErr), Math.cos(yawErr));
       }
       const lockU = 0.62;
       if (this.explicitPlan || !this.swingTarget || swingU < lockU) {
@@ -960,7 +978,9 @@ export class FastWalkEngine {
       stanceSolution = anchorStance.path.solve(this.ikPos, this.ikQ, anchorStance.foot.y, stanceFixX, stanceFixZ);
       // Actual touchdown event.
       const alignLand = this.alignLandingStep;
-      const alignTouchErr = envNum('SQC_FAST_ALIGN_TOUCH_ERR', this.alignMode ? 0.025 : 0.03);
+      // 微抬预对齐一步可能跨 8~12cm；路径在 u<1 就触地，常停在距目标 2.5~3.5cm 处，
+      // 2.5cm 容差会让脚已踏地承重却永不接重、卡在 land 直到超时。
+      const alignTouchErr = envNum('SQC_FAST_ALIGN_TOUCH_ERR', this.alignMode ? 0.04 : 0.03);
       // 触地判据用「到达本步规划落点」而不是固定前向 lead：低速/回收步的落点可能
       // 只比支撑脚前几厘米甚至在其后方，固定 lead 门限会让脚永远不算触地。
       // 前向与横向分开容差：横向通道漂移几厘米不该阻止已经落到目标 x 的脚接重，
@@ -1303,9 +1323,7 @@ export class FastWalkEngine {
 
     const supportSide: LowerBodyOutput['support'] = wrenches.length >= 2 ? 'both' : wrenches[0]?.side ?? 'none';
     if (this.mode === 'hold') {
-      const midXHold = 0.5 * (anchorStance.foot.x + (this.anchors[this.swing]?.foot.x ?? anchorStance.foot.x));
-      const midZHold = 0.5 * (anchorStance.foot.z + (this.anchors[this.swing]?.foot.z ?? anchorStance.foot.z));
-      const centerErr = Math.hypot(st.comX - midXHold, st.comZ - midZHold);
+      const centerErr = Math.hypot(st.comX - feetMidX, st.comZ - feetMidZ);
       // 正常计划停止必须等 COM 真正收回双支撑内且速度收敛后再交给 StandCommand；
       // 之前为防 hold 死等把速度/中心一起放宽到 0.45m/s、8cm，会让行走末步在 COM 仍远离脚中线时
       // 就宣告 standing，随后蹲下预对齐阶段直接后倒（“行走后蹲起爆”）。急停(slipStop)才保留放宽。

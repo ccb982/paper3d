@@ -530,6 +530,8 @@ export class ControlModule {
       this.clearSquatOwnedPD();
       this.lowerCommand = this.squatCommand;
     } else if (!squatMode && this.prevSquatMode) {
+      // 蹲起开始/结束后进入新一轮站立：清掉上一轮行走交接留下的 handoff 状态/entryQ。
+      this.standCommand.reset();
       this.lowerCommand = this.standCommand;
     }
     this.prevSquatDownMode = squatDownMode;

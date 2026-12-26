@@ -132,6 +132,7 @@ import {
 import { CharacterFxManager } from '../services/fx/CharacterFxManager';
 import { createShipFireProbe } from '../services/debug/ShipFireProbe';
 import { SceneFireHazards } from '../services/combat/SceneFireHazards';
+import { CrystalFallContact } from '../services/combat/CrystalFallContact';
 import { ShipLandingPresentation, emergencyLandingPose, EMERGENCY_SETTLE_SECONDS } from '../services/ship/ShipLandingPresentation';
 import { DepartureSequence } from '../ui/base/DepartureSequence';
 import { healthBarBatch } from '../services/fx/HealthBarBatch';
@@ -305,6 +306,7 @@ export class WorldMode implements IGameMode {
   private readonly shipFireProbe=createShipFireProbe();
   private readonly landingFire=new ShipLandingPresentation();
   private readonly fireHazards=new SceneFireHazards();
+  private readonly crystalFall=new CrystalFallContact();
   private returnSequence: DepartureSequence|null=null;
   private returning=false;
   /** ★ 地图上所有杂兵（按 chunk 波次生成，逐个独立 AI） */
@@ -622,7 +624,7 @@ export class WorldMode implements IGameMode {
     this.renderer = ctx.renderer;
     this.session = ctx.session;
     // Landing and environmental fires belong exclusively to this sortie/day.
-    this.landingFire.beginDay(ctx.day);this.fireHazards.reset();
+    this.landingFire.beginDay(ctx.day);this.fireHazards.reset();this.crystalFall.reset();
     this.onReturn = ctx.onReturn ?? null;
 
     // ---- ★ 创建私有物理世界 ----
@@ -1946,6 +1948,7 @@ export class WorldMode implements IGameMode {
       // ★ P3 相位：Simulate（玩法相）。**Present（表现相）已后移到相机定稿之后**——
       //   它必须读到**本帧**的可见性判据，否则会用到上一帧的裁剪结果（差一帧）。
       //   见下方「★★ 可见性裁决」段（cull → present）。
+      if(this.phase==='explore')this.crystalFall.beginFrame(this.player);
       this.entities.simulate(dt, input, this.cameraCtrl.getFrame());
     }
     // ★ 玩家专属每帧管线：效果队列 → 属性脏刷新（基础+遗物+装备一次聚合）→ 复活倒计时
@@ -1980,7 +1983,10 @@ export class WorldMode implements IGameMode {
     const clampAll = this._clampAccum >= 0.2;
     const clampDt = clampAll ? this._clampAccum : dt;
     if (clampAll) this._clampAccum = 0;
-    if (this.phase === 'explore') this.charClamp.update(this.player, dt);
+    if (this.phase === 'explore') {
+      this.charClamp.update(this.player, dt);
+      this.crystalFall.finishFrame(this.player,dt,this.chunks);
+    }
     for (const e of this.enemies) {
       if (!clampAll) {
         const dx = e.position.x - pp.x, dz = e.position.z - pp.y;
@@ -4145,6 +4151,7 @@ export class WorldMode implements IGameMode {
    *   ★ 与 `shipDestroyed` 的冻结互不冲突：那条不是 phase 变化，单独维护。
    */
   private setPhase(next: 'sail' | 'explore' | 'interior'): void {
+    this.crystalFall.reset();
     this.phase = next;
     if (next !== 'explore') this.deployPreview?.hide();
     const env: 'ship' | 'world' = next === 'interior' ? 'ship' : 'world';

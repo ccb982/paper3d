@@ -67,7 +67,7 @@ import { planChunkDecals, type PlannedDecal } from './decor/TileDecalBase';
 import {
   planChunkProps, buildPropLayer, computePropVolumes, mapDecorByKey,
   CRYSTAL_YIELD_MIN, CRYSTAL_YIELD_MAX, CRYSTAL_SHARD_EVERY,
-  crystalBreakPiece, crystalMaterial,
+  crystalBreakPiece, crystalMaterial, forEachCrystalWorldTip,
   type ChunkGroundHost, type PlannedProp,
 } from './decor/MapEntityDecorBase';
 // ★ 采集物植被（side-effect 注册：草丛/花丛/浆果丛/小树）
@@ -4149,6 +4149,39 @@ const key2 = chunkKeyOf(cx, cz);
               cx: p.cx, cz: p.cz, index: p.index,
             };
           }
+        }
+      }
+    }
+    return best;
+  }
+
+  /** Falling character vs actual surviving crystal tips; reads only loaded prop data.
+   *  Segment is the player's feet before and after THIS simulation frame. */
+  queryCrystalFallTip(from:{x:number;y:number;z:number},to:{x:number;y:number;z:number},footRadius:number,peakY:number,minDrop:number):{x:number;y:number;z:number}|null{
+    if(this.boss4D||this.propRegistry.size===0||from.y<=to.y)return null;
+    // Crystal needles lean outside the nominal cuboid. Conservative broad phase,
+    // then the exact authored transformed point against the swept foot disk.
+    const margin=5+footRadius;
+    const minX=Math.min(from.x,to.x)-margin,maxX=Math.max(from.x,to.x)+margin;
+    const minZ=Math.min(from.z,to.z)-margin,maxZ=Math.max(from.z,to.z)+margin;
+    let best:{x:number;y:number;z:number}|null=null,bestT=Infinity;
+    for(let cz=Math.floor(minZ/CHUNK_SIZE);cz<=Math.floor(maxZ/CHUNK_SIZE);cz++){
+      for(let cx=Math.floor(minX/CHUNK_SIZE);cx<=Math.floor(maxX/CHUNK_SIZE);cx++){
+        const key=chunkKeyOf(cx,cz),list=this.propRegistry.get(key),plan=this.decorCache.get(key);
+        if(!list||!plan)continue;
+        for(const p of list){
+          if(p.key!=='depleted_crystal'||p.x<minX||p.x>maxX||p.z<minZ||p.z>maxZ||this.isPropGone(cx,cz,p.index))continue;
+          const authored=plan.props[p.index];if(!authored||authored.propKey!==p.key)continue;
+          const removed=Math.floor(this.raster.crystalCollectedAt(cx,cz,p.index)/CRYSTAL_SHARD_EVERY);
+          forEachCrystalWorldTip(authored,p.x,p.z,removed,(x,y,z)=>{
+            if(y>=from.y||y<to.y||peakY-y<minDrop)return;
+            const t=(from.y-y)/(from.y-to.y);if(t>=bestT)return;
+            const dx=from.x+(to.x-from.x)*t-x,dz=from.z+(to.z-from.z)*t-z;
+            if(dx*dx+dz*dz>footRadius*footRadius)return;
+            // A buried tip does not hurt through the intervening terrain.
+            if(y<=this.raster.surfaceHeightAtFor(x,z,y)+.02)return;
+            best={x,y,z};bestT=t;
+          });
         }
       }
     }

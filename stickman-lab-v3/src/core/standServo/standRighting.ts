@@ -145,6 +145,13 @@ export function getStandHomeFeet(w: World): { l: { x: number; z: number }; r: { 
   };
 }
 
+/** 世界初始标准站姿的脚朝向（yaw，rad）；用于行走/预对齐逐步把脚朝向拉回标准。 */
+export function getStandHomeFootYaw(w: World): { l: number; r: number } | null {
+  const home = homeByWorld.get(w);
+  if (!home) return null;
+  return { l: home.feet.l.yaw, r: home.feet.r.yaw };
+}
+
 export function resetStandRighting(w: World): void {
   stateByWorld.set(w, {
     active: false,

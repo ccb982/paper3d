@@ -13,7 +13,7 @@ import { resetAnklePosture } from './servo/anklePosture';
 import { resetFootLateral } from './servo/supportReg';
 import { resetFzBudget } from './servo/fzBudget';
 import { qConj, qInvRotateVec, qMul, qOf, qRotateVec } from './quat';
-import { requestStandRighting, isStandRightingSettled, getStandArmHomeTargets, getStandHomeFeet } from './standServo/standRighting';
+import { requestStandRighting, isStandRightingSettled, getStandArmHomeTargets, getStandHomeFeet, getStandHomeFootYaw } from './standServo/standRighting';
 import { readSquatStanceFrame } from './squatStance';
 import type { StepPlan } from './walkServo/walkStepPlan';
 
@@ -221,6 +221,18 @@ export class SquatRuntime {
     };
     const pL = footBody('l');
     const pR = footBody('r');
+    const footYaw = (side: 'l' | 'r'): number => {
+      const bi = w.body.indexByKey.get(`foot_${side}`);
+      if (bi === undefined) return 0;
+      const q = w.body.bodies[bi]!.rotation();
+      return Math.atan2(2 * (q.y * q.w - q.z * q.x), 1 - 2 * (q.y * q.y + q.z * q.z));
+    };
+    const yL = footYaw('l'), yR = footYaw('r');
+    const homeYaw = getStandHomeFootYaw(w);
+    const yawErr = (now: number, ref: number): number => Math.abs(Math.atan2(Math.sin(now - ref), Math.cos(now - ref)));
+    const yawTol = Math.max(0.02, num('SQC_PRE_SQUAT_YAW_TOL', 0.08));
+    const yErrL = homeYaw ? yawErr(yL, homeYaw.l) : 0;
+    const yErrR = homeYaw ? yawErr(yR, homeYaw.r) : 0;
     // 用 Stage0 同一拍滤波载荷决定先后：先挪轻载脚（支撑重载脚），避免压向未承重脚。
     const fzL = fL.fz;
     const fzR = fR.fz;
@@ -238,7 +250,8 @@ export class SquatRuntime {
     const tR = { x: cx - lx * width * 0.5, z: cz - lz * width * 0.5 };
     const eL = Math.hypot(pL.x - tL.x, pL.z - tL.z);
     const eR = Math.hypot(pR.x - tR.x, pR.z - tR.z);
-    const needL = eL > tol, needR = eR > tol;
+    // 行走后脚体可能被扭歪 5~10°；只按位置容差会漏掉偏航的脚，蹲起时左右受力/滚动不对称。
+    const needL = eL > tol || yErrL > yawTol, needR = eR > tol || yErrR > yawTol;
     if (!needL && !needR) return [];
     const order: Array<'l' | 'r'> = needL && needR
       ? (fzL <= fzR ? ['l', 'r'] : ['r', 'l'])
@@ -247,12 +260,15 @@ export class SquatRuntime {
     for (const swing of order) {
       const target = swing === 'l' ? tL : tR;
       const err = swing === 'l' ? eL : eR;
+      const yawNow = swing === 'l' ? yL : yR;
+      const yawRef = homeYaw ? (swing === 'l' ? homeYaw.l : homeYaw.r) : yawNow;
+      const dyaw = Math.atan2(Math.sin(yawRef - yawNow), Math.cos(yawRef - yawNow));
       const support: 'l' | 'r' = swing === 'l' ? 'r' : 'l';
       const clearance = Math.max(0.010, Math.min(0.026, 0.010 + 0.25 * err));
       steps.push({
         support, swing,
         plan: {
-          side: swing, kind: 'align', forward: 0, lateral: 0, yaw: 0,
+          side: swing, kind: 'align', forward: 0, lateral: 0, yaw: dyaw,
           targetX: target.x, targetZ: target.z,
           clearance, maxFeedback: 0.02,
         },

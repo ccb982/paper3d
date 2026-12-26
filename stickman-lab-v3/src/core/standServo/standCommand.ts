@@ -99,7 +99,7 @@ export class StandServoCommand implements LowerBodyCommand {
       const vel = Math.hypot(Number(st0.comVX) || 0, Number(st0.comVZ) || 0);
       const settled = this.elapsed >= 0.5 && err <= 0.015 && vel <= 0.05;
       this.handoffSettledT = settled ? this.handoffSettledT + dt : 0;
-      if (this.handoffSettledT >= 0.25 && !staggered) this.handoffBalance = false;
+      if (this.handoffSettledT >= 0.25 && !staggered) { this.handoffBalance = false; this.handoffFromWalk = false; }
     }
 
     const s2 = buildStandStage2(ctx.world, this.entryQ, this.elapsed, dt, ctx.upperOnly === true, undefined, undefined, true);

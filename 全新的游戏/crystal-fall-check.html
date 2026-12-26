@@ -1,0 +1,25 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>原石晶体高处下落 QA</title><body style="font:16px sans-serif;background:#17232d;color:#fff;padding:20px"><h2>原石晶体高处下落测试</h2><pre id="out">测试中...</pre><script type="module">
+import {forEachCrystalWorldTip,crystalGeometryFor,mapDecorByKey,CRYSTAL_SHARD_EVERY} from './src/services/map/decor/MapEntityDecorBase';
+import {ChunkManager} from './src/services/map/ChunkManager';
+import {chunkKeyOf} from './src/services/map/RasterMap';
+import {CrystalFallContact} from './src/services/combat/CrystalFallContact';
+import {CharacterClamp} from './src/systems/world/CharacterClamp';
+import {EntityBase} from './src/entity/EntityBase';
+import {createCombatStats} from './src/entity/CombatStats';
+import {eventBus} from './src/core/EventBus';
+const planned={propKey:'depleted_crystal',x:20,y:0,z:20,scale:1.4,rotY:1.23,variant:3};let removed=0,gone=false,ground=0;
+const tips=[];forEachCrystalWorldTip(planned,20,20,0,(x,y,z)=>tips.push({x,y,z}));tips.sort((a,b)=>b.y-a.y);const top=tips[0];
+const geo=crystalGeometryFor(3,0,mapDecorByKey('depleted_crystal').geometry.params);const vertices=geo.getAttribute('position');let exact=false;for(let i=0;i<vertices.count;i++){const x=vertices.getX(i)*planned.scale,z=vertices.getZ(i)*planned.scale,y=vertices.getY(i)*planned.scale*(.85+.15*3/4);const wx=20+Math.cos(planned.rotY)*x+Math.sin(planned.rotY)*z,wz=20-Math.sin(planned.rotY)*x+Math.cos(planned.rotY)*z;if(Math.hypot(wx-top.x,y-top.y,wz-top.z)<.0001)exact=true;}
+const chunks=Object.create(ChunkManager.prototype);Object.assign(chunks,{boss4D:false,propRegistry:new Map([[chunkKeyOf(0,0),[{key:'depleted_crystal',x:20,y:0,z:20,r:1.61,h:3.92,index:0,cx:0,cz:0}]]]),decorCache:new Map([[chunkKeyOf(0,0),{props:[planned]}]]),raster:{crystalCollectedAt:()=>removed*CRYSTAL_SHARD_EVERY,surfaceHeightAtFor:()=>ground,surfaceHeightAt:()=>ground,tileDefAt:()=>({genRole:'ground'})},isPropGone:()=>gone});
+const p={position:{x:top.x,y:top.y+3.4,z:top.z},dead:false,hp:100,maxHp:100,isClimbing:false,airborne:false,controller:{isAirborne:()=>false},entity:{kind:'player'},damageReduction:0,collisionVolume:{shape:{type:'cuboid',hx:.28,hy:1,hz:.15}},onTakeDamage(d,source,pt){this.hp-=d;this.lastPoint=pt;}};
+const clamp=new CharacterClamp({raster:chunks.raster,player:p,clampVehicle(){}});const hazard=new CrystalFallContact();let events=0;const unsub=eventBus.on('damage',e=>{if(e.target===p&&e.type==='crystal_fall'&&e.source===null)events++;});const frame=dt=>{hazard.beginFrame(p);clamp.update(p,dt);return hazard.finishFrame(p,dt,chunks);};for(let i=0;i<24;i++)frame(.04);const highFall=p.hp<100&&events===1&&Math.abs(p.lastPoint.y-top.y)<.00001;const hp=p.hp;for(let i=0;i<10;i++)frame(.04);const once=p.hp===hp&&events===1;
+const lowStart={x:top.x,y:top.y+.8,z:top.z};const small=chunks.queryCrystalFallTip(lowStart,{...lowStart,y:top.y-.1},.34,lowStart.y,1)===null;
+const side=chunks.queryCrystalFallTip({x:top.x-1,y:top.y,z:top.z},{x:top.x+1,y:top.y,z:top.z},.34,top.y+2,1)===null;
+const miss=chunks.queryCrystalFallTip({x:25,y:top.y+3,z:25},{x:25,y:0,z:25},.34,top.y+3,1)===null;
+gone=true;const minedGone=chunks.queryCrystalFallTip({...top,y:top.y+3},{...top,y:0},.34,top.y+3,1)===null;gone=false;
+removed=3;const survivors=[];forEachCrystalWorldTip(planned,20,20,removed,(x,y,z)=>survivors.push({x,y,z}));const matches=survivors.length===tips.length-3&&survivors.every(s=>tips.some(t=>Math.hypot(t.x-s.x,t.y-s.y,t.z-s.z)<.00001));removed=0;
+ground=top.y+.1;const buried=chunks.queryCrystalFallTip({...top,y:top.y+3},{...top,y:0},.34,top.y+3,1)===null;ground=0;
+p.position={...top,y:top.y+5};hazard.reset();hazard.beginFrame(p);p.position={...top,y:0};hazard.finishFrame(p,.016,chunks);const teleport=p.hp===hp;
+p.position={...top,y:top.y+3};hazard.reset();for(let i=0;i<24;i++)frame(.04);const nextFall=events===2&&p.hp<hp;unsub();
+const result={exact,highFall,once,small,side,miss,minedGone,matches,buried,teleport,nextFall,tipCount:tips.length,damage:100-hp,events};Object.assign(document.body.dataset,result,{ready:true});document.querySelector('#out').textContent=JSON.stringify(result,null,2);
+</script></body></html>

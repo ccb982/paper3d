@@ -869,6 +869,21 @@ export function crystalGeometryFor(
   return geo;
 }
 
+/** The last vertex of each column is its authored apex. Reuse the same surviving
+ * part order and transform as the renderer; no extra mesh/collider or noise.
+ * The disk (part 0) is never a sharp tip. */
+export function forEachCrystalWorldTip(p:PlannedProp,worldX:number,worldZ:number,removed:number,cb:(x:number,y:number,z:number)=>void):void{
+  const def=mapDecorByKey(p.propKey);if(def?.geometry?.type!=='crystal')return;
+  const vc=Math.max(1,def.variantCount??INST_VARIANT_COUNT),v=p.variant%vc;
+  const info=crystalPartsInfo(v,def.geometry.params??{}),c=Math.cos(p.rotY),s=Math.sin(p.rotY);
+  const sy=p.scale*(.85+.15*(v/vc));
+  for(let i=Math.max(0,Math.floor(removed));i<info.order.length;i++){
+    const a=info.parts[info.order[i]],n=a.length;
+    const x=a[n-3]*p.scale,y=a[n-2]*sy,z=a[n-1]*p.scale;
+    cb(worldX+c*x+s*z,p.y+y,worldZ-s*x+c*z);
+  }
+}
+
 /**
  * ★ 第 removedCount 次掉块对应的那块碎片（2026-11-28）：
  * 几何以该块包围盒中心为原点 → 下落时可原地自转，不会绕晶簇根甩大弧。
