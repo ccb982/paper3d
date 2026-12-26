@@ -1,13 +1,13 @@
 {
-  "id": "magicBullet",
-  "name": "魔法子弹",
-  "kind": "magicBullet",
+  "id": "magic-trail",
+  "name": "魔法尾迹",
+  "kind": "magic-trail",
   "look": {
     "color": "#a259ff",
     "power": 1,
-    "opacity": 1,
+    "opacity": 0.83,
     "warp": 0,
-    "cloud": 0.6,
+    "cloud": 0.72,
     "shape": 0.84,
     "width": 0.8,
     "count": 12,

@@ -1,0 +1,22 @@
+{
+  "id": "magic-core",
+  "name": "魔法弹芯",
+  "kind": "magic-core",
+  "look": {
+    "color": "#a259ff",
+    "power": 1,
+    "opacity": 1,
+    "warp": 0,
+    "cloud": 0.42,
+    "shape": 0.84,
+    "width": 0.8,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "unitgroup-magicBullet"
+}

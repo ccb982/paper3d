@@ -35,7 +35,7 @@ test('导入单个单体对象或单体数组', () => {
 })
 
 test('火焰、四个光束部件和魔法子弹的单体 JSON 保留外观，混合数组可按类型筛选', () => {
-  const units = ['flame','beam-emitter','beam-core','beam-flow','beam-impact','magicBullet'].map(kind => newUnit(kind))
+  const units = ['flame','beam-emitter','beam-core','beam-flow','beam-impact','magic-core','magic-trail'].map(kind => newUnit(kind))
   for (const u of units) {
     Object.assign(u.look, { shape: .86, width: .31, color: '#55ffcc' })
     assert.deepEqual(parseImportUnits(JSON.stringify(u), null), [u])

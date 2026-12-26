@@ -41,7 +41,7 @@ import { SPARK_VERTEX_GLSL, SPARK_FRAGMENT_GLSL } from '../runtime/sparkGlsl'
  *                     aRig/aRig2 提供时长/缓动/旋转/双向外扩/半径范围。
  *    uKind=7 flame：纵向翻卷的火焰，shape 控高度、width 控宽度；
  *    uKind=8：每个实例只画喷口、束芯、流线、命中四者之一，射程与宽度独立；
- *    uKind=9 magicBullet：平移星核和拖尾，shape 控射程、width 控尾长。
+ *    uKind=9 magic：按 aRig.w 选择独立弹芯或尾迹，同一射程和时间曲线，width 分别控制晶核大小/尾长。
  *    所有分支必须：颜色可替换、alpha 随起止时间淡入淡出、除手绘贴片外无外部贴图也能成立、
  *    多实例通过 gl_InstanceID + 种子错开，且不读其他单体专属的常量。
  *
@@ -238,11 +238,21 @@ void main() {
     float padding=aRig.w==2. || aRig.w==3. ? 0. : aRig2.w;
     vUv.x=(aRig2.x+q.x+padding)/max(.00001,aRig2.x+aRig2.y+2.*padding);
   } else if(uKind==9){
-    // magicBullet：短蓄力后发射。四边形跟随弹头，仅向后拉长。
+    // Core and trail are independent billboards but share the same local flight position.
     float flight=sat((t-.09)/.85);
     float trail=1.13*w*smoothstep(.08,.52,t);
-    q=p*.37;
-    q.x+=(2.*flight-1.)*.84*shape-trail*(1.-uv.x);
+    bool trailPart=aRig.w>1.5;
+    if(trailPart){
+      q=vec2(mix(-.37-trail,.03,uv.x),p.y*.37);
+      vBase=q/.37;
+      vOutline.y=(.40+trail)/.37;
+    }else{
+      q=p*(.29+.10*w);
+      vBase=p;
+      vOutline.y=2.;
+    }
+    vOutline.x=aRig.w;
+    q.x+=(2.*flight-1.)*.84*shape;
     vPhase.y=trail/.37;
   }
   q=mat2(aPose.z,aPose.w,-aPose.w,aPose.z)*q+aPose.xy;
@@ -626,13 +636,15 @@ void main(){
     body=beam.x; hot=beam.y; halo=beam.z; accent=beam.w;
     alpha=smoothstep(0.,.028,t)*(1.-smoothstep(.89,1.,t));
   }else if(uKind==9){
-    // magicBullet：固定弹头尺度。先蓄能，再切出前锋与反向扫过的两条尾羽。
-    vec2 z=vec2(p.x-(1.-uv0.x)*a,p.y);
+    // Same shader, independent geometry/material branches. A trail never renders the crystal head.
+    vec2 z=vBase+(uv0-vUv)*vec2(vOutline.y,2.);
+    bool trailPart=vOutline.x>1.5;
     float charge=smoothstep(0.,.105,t);
     float surge=peak(t-.16,340.);
     float phase=TAU*seed-13.*t;
     float x=z.x,y=z.y;
     float r=length(z);
+    if(trailPart){
     float f=sat(-x/(a+.48));
     float tailOn=smoothstep(0.,.3,a);
     float plume=(1.-f)*smoothstep(.02,.48,-x)*tailOn;
@@ -657,6 +669,9 @@ void main(){
     float trailEcho=peak(upper+.05,110.)+peak(lower-.05,110.);
     auxiliary=1.52*cloudTail+.49*ghostDensity*plume*trailEcho;
     hot=plume*(.51*wings+1.16*streak)+.61*sparks;
+    accent=.94*plume*filament;
+    halo=.89*plume*peak(center,11.)*falloff(1.45*center)*falloff(f);
+    }else{
     // 菱形晶核的亮暗切面、带缺口的前弧、侧向破空刃。
     vec2 v=z/(.61+.39*charge+.08*surge);
     float diamond=abs(v.x-.036)+1.96*abs(v.y);
@@ -674,9 +689,9 @@ void main(){
     float sun=glint(turn(-1.18)*v/vec2(.88,.51));
     body+=.52*inside+.29*glyph+.75*orbit+.94*tip+.66*edge+.17*shard+sun;
     hot+=.71*face+.38*facet(.18-diamond)+.76*sun+.26*tip+.06*orbit;
-    accent=.72*glyph+.82*shard+.94*plume*filament;
+    accent=.72*glyph+.82*shard;
     halo=(1.21*peak(r,8.)+.51*peak(bow,38.)*cut+surge*peak(r-.66,55.))*falloff(r);
-    halo+=.89*plume*peak(center,11.)*falloff(1.45*center)*falloff(f);
+    }
     alpha=charge*(1.-smoothstep(.86,1.,t));
   }
   // Shared material modulates pigment, body and scattered light, never geometry.

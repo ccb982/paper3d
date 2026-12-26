@@ -1,0 +1,317 @@
+/**
+ * 可见网页验收主循环：蹲起×2 → 20步行走 → 蹲起×2 → 20步行走。
+ * 必须用真实可见 Chrome（headless=false），回读页面全局与 HUD，不读无头结果。
+ * 用法：node tools/_probe-web-acceptance.mjs
+ * 环境变量：SEQ=full|walk|squat（默认 full）；SEED 默认 3009；WEB_URL 默认 http://127.0.0.1:5274/
+ */
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import puppeteer from 'puppeteer-core';
+
+const CHROME = process.env.WEB_CHROME ?? 'C:/Users/22641/AppData/Local/Google/Chrome/Application/chrome.exe';
+const BASE = process.env.WEB_URL ?? 'http://127.0.0.1:5274/';
+const SEED = Number(process.env.SEED ?? 3009);
+const SEQ = String(process.env.SEQ ?? 'full');
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const T = (ms) => Number(process.env[ms] ?? 0) || undefined;
+const SQUAT_TIMEOUT = T('SQUAT_TIMEOUT') ?? 25000;
+const WALK_TIMEOUT = T('WALK_TIMEOUT') ?? 45000;
+const STAND_HOLD_MS = T('STAND_HOLD_MS') ?? 2000;
+
+const profile = mkdtempSync(join(tmpdir(), 'chrome-accept-'));
+const log = (...a) => console.log(...a);
+const report = { seed: SEED, seq: SEQ, startedAt: new Date().toISOString(), phases: [], errors: [] };
+
+const browser = await puppeteer.launch({
+  executablePath: CHROME,
+  headless: false,
+  userDataDir: profile,
+  defaultViewport: { width: 1280, height: 900 },
+  args: [
+    '--no-first-run', '--no-default-browser-check', '--window-size=1280,900',
+    '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding', '--disable-features=CalculateNativeWinOcclusion',
+  ],
+});
+const page = await browser.newPage();
+page.on('pageerror', (e) => { report.errors.push(String(e)); log('PAGEERROR', String(e)); });
+page.on('console', (m) => { if (m.type() === 'error') { report.errors.push(m.text()); log('CONSOLEERR', m.text()); } });
+const envPatch = {};
+for (const [k, v] of Object.entries(process.env)) if (k.startsWith('SQC_') || k.startsWith('IAP')) envPatch[k] = v;
+await page.evaluateOnNewDocument((patch) => {
+  const g = globalThis;
+  const p = g.process || (g.process = { env: {} });
+  p.env = p.env || {};
+  Object.assign(p.env, patch);
+}, envPatch);
+
+const q = new URLSearchParams({ SQC_BROWSER_PROBE: '1', SQC_AUTO_RISE_ENABLE: '0', seed: String(SEED) });
+await page.goto(`${BASE}?${q.toString()}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+await page.waitForFunction(() => !!globalThis.__SQC_MAIN_READY, { timeout: 60000 });
+await wait(1500);
+await page.bringToFront();
+
+const pick = () => {
+  const g = globalThis;
+  const w = g.__SQC_RISE_WORLD;
+  if (!w) return { err: 'no-world' };
+  const buf = new Float64Array(3);
+  w.body.com(buf);
+  const st0 = g.__SQC_STAGE0 ?? null;
+  const feet = st0?.feet?.map((f) => ({
+    c: f.contact ? 1 : 0, fz: +Number(f.fz || 0).toFixed(1),
+    x: +Number(f.footX ?? 0).toFixed(3), z: +Number(f.footZ ?? 0).toFixed(3),
+    tilt: +Number(f.footTilt ?? 0).toFixed(3), slip: +Number(f.slipSpeed ?? 0).toFixed(3), grip: f.gripLevel,
+  })) ?? null;
+  const hud = (document.getElementById('hud')?.textContent ?? '');
+  const ws = g.__SQC_WALK_STATE ?? null;
+  const wr = g.__SQC_WALK_RESULT ?? null;
+  const fw = g.__SQC_FAST_WALK ?? null;
+  const cp = g.__SQC_CMD_PD ?? null;
+  return {
+    t: +w.clock.toFixed(3),
+    com: [+buf[0].toFixed(4), +buf[1].toFixed(4), +buf[2].toFixed(4)],
+    feet,
+    cmd: cp?.cmd ?? null,
+    mode: cp?.mode ?? null,
+    base: /伺服: (\w+)/.exec(hud)?.[1] ?? null,
+    stage: /阶段: ([^\s|]+)/.exec(hud)?.[1] ?? null,
+    fall: /倒下@([\d.]+)/.exec(hud)?.[1] ?? null,
+    riseActive: g.__SQC_RISE_V2_ACTIVE ?? 0,
+    riseCmd: g.__SQC_RISE_CMD ? { p: g.__SQC_RISE_CMD.p ?? null, done: g.__SQC_RISE_CMD.done ?? null } : null,
+    aw: g.__SQC_SQUAT_ALIGN_WAIT ? { w: g.__SQC_SQUAT_ALIGN_WAIT.t_wait ?? null, s: g.__SQC_SQUAT_ALIGN_WAIT.settled ?? null } : null,
+    rt: g.__SQC_STAND_RIGHTING ? { a: g.__SQC_STAND_RIGHTING.active ?? null, b: g.__SQC_STAND_RIGHTING.blend ?? null, al: g.__SQC_STAND_RIGHTING.align ?? null, force: g.__SQC_STAND_RIGHTING.force ?? null } : null,
+    walk: ws ? {
+      active: ws.active, phase: ws.phase ?? null, stepCount: ws.stepCount ?? null,
+      stopping: ws.stopping ?? null, result: ws.result ?? null,
+    } : null,
+    walkResult: wr ? { status: wr.status ?? null, reason: wr.reason ?? null, steps: wr.steps ?? null } : null,
+    fast: fw ? {
+      mode: fw.mode ?? null, phase: fw.phase ?? null, completed: fw.completed ?? null,
+      stance: fw.stance ?? null, swing: fw.swing ?? null, fz: fw.fz ?? null,
+      com: fw.com ?? null, swingU: fw.swingU ?? null,
+      stop: fw.stop ?? null,
+      foothold: fw.foothold ? {
+        source: fw.foothold.source ?? null, kind: fw.foothold.kind ?? null,
+        target: fw.foothold.target ?? null,
+        feasible: fw.foothold.prediction?.feasible ?? null,
+        reasons: fw.foothold.prediction?.reasons ?? null,
+      } : null,
+    } : null,
+    handoff: g.__SQC_WALK_HANDOFF ?? null,
+    hud: hud.replace(/\n/g, ' | ').slice(0, 200),
+  };
+};
+
+const isStanding = (s) => !!s && !s.err && !s.fall
+  && s.cmd === 'stand' && s.mode === 'standV2' && s.base === 'stand'
+  && !s.riseCmd && !s.aw && !(s.rt && (s.rt.al || s.rt.force))
+  && !(s.walk && s.walk.active);
+
+async function waitCalm(label, timeout = 10000) {
+  const t0 = Date.now();
+  let prev = null, stable = 0, last = null;
+  for (;;) {
+    if (Date.now() - t0 > timeout) {
+      log(`[${label}] calm timeout`, JSON.stringify(last ? { com: last.com, feet: last.feet, cmd: last.cmd, mode: last.mode, rt: last.rt } : null));
+      return false;
+    }
+    await wait(100);
+    const s = await page.evaluate(pick);
+    if (s.err) continue;
+    last = s;
+    if (s.fall) { log(`[${label}] calm fall`, s.fall); return false; }
+    const v = prev ? Math.hypot(s.com[0] - prev.com[0], s.com[2] - prev.com[2]) / Math.max(0.01, s.t - prev.t) : 9;
+    const f = s.feet;
+    const loadAsym = f ? Math.abs(f[0].fz - f[1].fz) / Math.max(1, f[0].fz + f[1].fz) : 1;
+    const both = !!f && f.every((x) => x.c === 1);
+    const calm = isStanding(s) && both && v < 0.08 && loadAsym < 0.25;
+    stable = calm ? stable + 1 : 0;
+    prev = s;
+    if (stable >= 4) {
+      log(`[${label}] calm wall=${((Date.now() - t0) / 1000).toFixed(2)}s simT=${s.t} com=(${s.com[0]},${s.com[2]}) v=${v.toFixed(3)} loadAsym=${loadAsym.toFixed(2)} feetZ=${f.map(x => x.z).join('/')}`);
+      return true;
+    }
+  }
+}
+
+async function runSquatCycle(tag) {
+  if (!(await waitCalm(tag + '-pre', 8000))) return { tag, ok: false, reason: 'pre-not-calm' };
+  const start = await page.evaluate(pick);
+  if (!isStanding(start)) {
+    log(`[${tag}] skip: not standing`, JSON.stringify({ cmd: start.cmd, mode: start.mode, base: start.base, aw: start.aw, rt: start.rt, riseCmd: start.riseCmd, walk: start.walk }));
+    return { tag, ok: false, reason: 'not-standing-before' };
+  }
+  const feetBefore = start.feet;
+  await page.click('[data-act="squat"]');
+  const t0 = Date.now();
+  let sawLeave = false, sawSquat = false, sawRise = false, last = start, stable = 0;
+  let minComY = start.com[1];
+  for (;;) {
+    if (Date.now() - t0 > SQUAT_TIMEOUT) {
+      log(`[${tag}] TIMEOUT`, JSON.stringify({ cmd: last.cmd, mode: last.mode, base: last.base, stage: last.stage, rise: last.riseActive, rt: last.rt, aw: last.aw, com: last.com }));
+      return { tag, ok: false, reason: 'timeout', last };
+    }
+    await wait(100);
+    const s = await page.evaluate(pick);
+    if (s.err) continue;
+    last = s;
+    if (s.fall) {
+      log(`[${tag}] FALL`, s.fall);
+      return { tag, ok: false, reason: 'fall', fall: s.fall, last: s };
+    }
+    if (s.com[1] < minComY) minComY = s.com[1];
+    if (!sawLeave) {
+      if (s.cmd !== 'stand' || s.base !== 'stand' || s.riseActive === 1 || (s.rt && (s.rt.al || s.rt.force))) {
+        sawLeave = true;
+      } else continue;
+    }
+    if (s.base === 'squat' || s.stage?.includes('蹲') || s.cmd === 'squat') sawSquat = true;
+    if (s.riseActive === 1 || s.riseCmd) sawRise = true;
+    if (sawLeave && isStanding(s)) {
+      stable++;
+      if (stable >= 3) {
+        log(`[${tag}] OK wall=${((Date.now() - t0) / 1000).toFixed(2)}s simT=${s.t} com=(${s.com[0]},${s.com[1]},${s.com[2]}) fz=${(s.feet ?? []).map(f => f.fz).join('/')}`);
+        return { tag, ok: true, sawSquat, sawRise, wallS: +((Date.now() - t0) / 1000).toFixed(2), simStart: start.t, simEnd: s.t, minComY, feetBefore, feetAfter: s.feet, com: s.com };
+      }
+    } else stable = 0;
+  }
+}
+
+async function walk20(tag) {
+  const before = await page.evaluate(pick);
+  if (!isStanding(before)) {
+    log(`[${tag}] skip: not standing`, JSON.stringify({ cmd: before.cmd, mode: before.mode, base: before.base, aw: before.aw, rt: before.rt, walk: before.walk }));
+    return { tag, ok: false, reason: 'not-standing-before' };
+  }
+  await page.click('[data-act="walkapp"]');
+  const t0 = Date.now();
+  let maxSteps = 0, minComY = before.com[1], fall = null, result = null, last = before;
+  let stepsTimeline = [], trail = [], resultAt = 0, sawStarted = false, lastTrailAt = 0;
+  let sawStartTarget = null;
+  let standStart = null, standDrift = 0, standGap = 0, standMaxGap = 0, standFeetOk = true, standingTicks = 0;
+  for (;;) {
+    if (Date.now() - t0 > WALK_TIMEOUT + STAND_HOLD_MS + 2000) {
+      log(`[${tag}] TIMEOUT`, JSON.stringify({ result, last: { walk: last.walk, fast: last.fast, cmd: last.cmd, mode: last.mode, base: last.base, com: last.com, feet: last.feet } }));
+      return { tag, ok: false, reason: 'timeout', maxSteps, result, stepsTimeline, trail, before, last };
+    }
+    await wait(100);
+    const s = await page.evaluate(pick);
+    if (s.err) continue;
+    last = s;
+    if (s.fall) { fall = s.fall; break; }
+    if (s.walk && s.walk.active) sawStarted = true;
+    const wallNow = Date.now() - t0;
+    if (wallNow - lastTrailAt >= 250) {
+      lastTrailAt = wallNow;
+      trail.push({
+        w: +(wallNow / 1000).toFixed(2), t: s.t,
+        walk: s.walk, fast: s.fast ? {
+          mode: s.fast.mode, phase: s.fast.phase, completed: s.fast.completed,
+          stance: s.fast.stance, swing: s.fast.swing, swingU: s.fast.swingU,
+          fz: s.fast.fz, com: s.fast.com, stop: s.fast.stop, foothold: s.fast.foothold,
+        } : null,
+        com: s.com, feet: s.feet, cmd: s.cmd, mode2: s.mode, base: s.base, fall: s.fall,
+      });
+      if (trail.length > 400) trail.shift();
+    }
+    if (s.fast && s.fast.com && s.fast.com[1] < minComY) minComY = s.fast.com[1];
+    if (s.com[1] < minComY) minComY = s.com[1];
+    const comp = s.fast?.completed ?? s.walk?.stepCount ?? 0;
+    if (comp > maxSteps) {
+      maxSteps = comp;
+      stepsTimeline.push({
+        wallS: +((Date.now() - t0) / 1000).toFixed(2), t: s.t, completed: comp,
+        fz: s.fast?.fz ?? null, stance: s.fast?.stance ?? null,
+        foot: s.fast?.foothold ?? null,
+        feet: s.feet ? s.feet.map(f => ({ c: f.c, z: f.z, x: f.x, fz: f.fz })) : null,
+      });
+    }
+    if (s.walkResult) { result = s.walkResult; if (!resultAt) resultAt = Date.now(); }
+    // 20 步完成并已把控制权交回站立后，观察 STAND_HOLD_MS
+    if (result && (result.steps ?? 0) >= 20 && result.status === 'completed' && !(s.walk && s.walk.active)
+      && isStanding(s) && (s.fast?.mode === 'hold' || !s.fast)) {
+      if (!standStart) {
+        standStart = { t: s.t, com: s.com, wallS: +((Date.now() - t0) / 1000).toFixed(2) };
+        log(`[${tag}] stand handoff wall=${standStart.wallS}s simT=${s.t} steps=${result.steps}`);
+      }
+      const both = !!s.feet && s.feet[0].c === 1 && s.feet[1].c === 1;
+      if (!both) { standGap += 100; standMaxGap = Math.max(standMaxGap, standGap); standFeetOk = false; } else standGap = 0;
+      standDrift = Math.max(standDrift, Math.hypot(s.com[0] - standStart.com[0], s.com[2] - standStart.com[2]));
+      standingTicks++;
+      if (Date.now() - resultAt >= STAND_HOLD_MS && standingTicks >= 5) break;
+    }
+  }
+  const ok = !fall && !!result && result.status === 'completed' && result.steps === 20
+    && standDrift <= 0.05 && standMaxGap <= 100 && standFeetOk;
+  log(`[${tag}] ${ok ? 'OK' : 'FAIL'} completed=${maxSteps} result=${JSON.stringify(result)} fall=${fall ?? '-'} minComY=${minComY.toFixed(3)} standDrift=${(standDrift * 1000).toFixed(1)}mm gap=${standMaxGap}ms`);
+  return {
+    tag, ok, fall, result, maxSteps, minComY,
+    standDrift: +standDrift.toFixed(4), standMaxGap, standFeetOk,
+    wallS: +((Date.now() - t0) / 1000).toFixed(2),
+    stepsTimeline, trail, lastFeet: last.feet, lastCom: last.com,
+  };
+}
+
+let ok = true;
+try {
+  if (SEQ === 'squat') {
+    const r = await runSquatCycle('squat-1');
+    report.phases.push(r); ok = ok && r.ok;
+  } else if (SEQ === 'walksquat') {
+    const w = await walk20('walk20');
+    report.phases.push(w); ok = ok && w.ok;
+    if (w.ok) {
+      await wait(800);
+      await waitCalm('walk->squat');
+      for (let k = 1; k <= 2; k++) {
+        const r = await runSquatCycle(`postwalk-squat-${k}`);
+        report.phases.push(r); ok = ok && r.ok;
+        if (!r.ok) throw new Error(`postwalk squat ${k} failed`);
+        await wait(600);
+      }
+    }
+  } else if (SEQ === 'squatwalk') {
+    for (let k = 1; k <= 2; k++) {
+      const r = await runSquatCycle(`squat-${k}`);
+      report.phases.push(r); ok = ok && r.ok;
+      if (!r.ok) throw new Error(`squat ${k} failed`);
+      await wait(600);
+    }
+    await waitCalm('sq->walk');
+    const w = await walk20('walk20');
+    report.phases.push(w); ok = ok && w.ok;
+  } else if (SEQ === 'walk') {
+    const r = await walk20('walk-1');
+    report.phases.push(r); ok = ok && r.ok;
+  } else {
+    for (let cycle = 1; cycle <= 2; cycle++) {
+      log(`\n=== CYCLE ${cycle}: 蹲起×2 ===`);
+      for (let k = 1; k <= 2; k++) {
+        const r = await runSquatCycle(`c${cycle}-squat-${k}`);
+        report.phases.push(r); ok = ok && r.ok;
+        if (!r.ok) throw new Error(`squat cycle ${cycle}.${k} failed`);
+        await wait(600);
+      }
+      log(`\n=== CYCLE ${cycle}: 20步行走 ===`);
+      const w = await walk20(`c${cycle}-walk20`);
+      report.phases.push(w); ok = ok && w.ok;
+      if (!w.ok) throw new Error(`walk20 cycle ${cycle} failed`);
+      await wait(800);
+    }
+  }
+} catch (e) {
+  ok = false;
+  report.fatal = String(e);
+  log('FATAL', String(e));
+}
+report.ok = ok;
+report.finishedAt = new Date().toISOString();
+mkdirSync('.tmp', { recursive: true });
+const out = `.tmp/web-acceptance-${SEED}-${SEQ}.json`;
+writeFileSync(out, JSON.stringify(report, null, 2));
+log(`\nACCEPTANCE ${ok ? 'PASS' : 'FAIL'} report=${out}`);
+await browser.close();
+try { rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); } catch {}
+process.exitCode = ok ? 0 : 1;

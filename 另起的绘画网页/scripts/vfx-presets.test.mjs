@@ -96,12 +96,13 @@ test('示例组跨组共用碎星单体，同组可以多次引用并分别着�
 })
 
 test('火焰、四个光束部件和魔法子弹跨组复用，工程往返后可局部覆盖及恢复继承', () => {
-  for (const kind of ['flame', ...BEAM_PARTS, 'magicBullet']) {
+  for (const kind of ['flame', ...BEAM_PARTS, 'magic-core','magic-trail']) {
     const p = factory()
     const unit = p.units.find(u => u.kind === kind)
     assert.ok(unit, kind)
     const folder=p.unitGroups.find(g => g.id === unit.group)
     if(isBeamKind(kind))assert.equal(folder.name,'光束部件')
+    else if(kind.startsWith('magic-'))assert.equal(folder.name,'魔法子弹部件')
     else assert.equal(folder.kind,kind)
     p.groups[0].tracks = [track(unit.id)]
     p.groups[1].tracks = [track(unit.id, .2, .8, { overrides: { width: 0, color: '#abcdff' } })]
@@ -119,7 +120,7 @@ test('火焰、四个光束部件和魔法子弹跨组复用，工程往返后�
 
 test('辉光和碎片密度保留旧工程缺省、共享编辑、零值覆盖与逐项还原', () => {
   assert.deepEqual(ENERGY_DEFAULTS, { glow: .65, shards: .72 })
-  for (const kind of ['flame', ...BEAM_PARTS, 'magicBullet']) {
+  for (const kind of ['flame', ...BEAM_PARTS, 'magic-core','magic-trail']) {
     const p = factory()
     p.groups[0].tracks = [track(kind), track(kind)]
     const old = roundTrip(p)
@@ -163,10 +164,10 @@ test('拒绝辉光或碎片密度越界、类型错误以及不受支持的单�
 
 test('旧内置库恢复只补缺失类型，保留编辑并避开已有 ID，单纯解析不扩充单体库', () => {
   const p=factory()
-  const kinds=['flame',...BEAM_PARTS,'magicBullet']
+  const kinds=['flame',...BEAM_PARTS,'magic-core','magic-trail']
   p.groups=p.groups.filter(g=>g.id!=='starfall'&&g.id!=='drone-beam')
   p.units=p.units.filter(u=>!kinds.includes(u.kind))
-  p.unitGroups=p.unitGroups.filter(g=>!kinds.includes(g.kind)&&g.id!=='unitgroup-laser')
+  p.unitGroups=p.unitGroups.filter(g=>!kinds.includes(g.kind)&&g.id!=='unitgroup-laser'&&g.id!=='unitgroup-magicBullet')
   p.units[0].name='我的刀光'
   p.groups[0].tracks[0].angle=42
   assert.deepEqual(roundTrip(p),p)
@@ -179,7 +180,7 @@ test('旧内置库恢复只补缺失类型，保留编辑并避开已有 ID，�
   p.groups[0].tracks[0].id='beam-emitter'
   p.groups[1].id='unitgroup-flame'
   const safe=roundTrip(upgradeDemo(p))
-  assert.deepEqual(safe.units.slice(p.units.length).map(u=>u.kind),['beam-core','beam-flow','beam-impact','magicBullet'])
+  assert.deepEqual(safe.units.slice(p.units.length).map(u=>u.kind),['beam-core','beam-flow','beam-impact','magic-core','magic-trail'])
 })
 
 test('局部覆盖能保留零值、空值和 false，逐项还原后跟随共享值', () => {
@@ -365,4 +366,25 @@ test('拒绝损坏或无法正确解析的工程', () => {
     mutate(p, p.groups[0].tracks[0])
     assert.throws(() => roundTrip(p), Error, message)
   }
+})
+
+test('legacy magic projectile migrates into two reusable definitions preserving original pose and references',()=>{
+  const p=factory()
+  const base=p.units.find(u=>u.kind==='magic-core')
+  p.units=p.units.filter(u=>!u.kind.startsWith('magic-'))
+  p.unitGroups=p.unitGroups.map(g=>g.id==='unitgroup-magicBullet'?{...g,name:'魔法子弹',kind:'magicBullet'}:g)
+  p.units.push({...base,id:'magicBullet',kind:'magicBullet',name:'魔法子弹'})
+  p.groups=p.groups.filter(g=>g.id!=='starfall')
+  const a=track('magicBullet',.22,.8,{x:.3,y:-.1,angle:27,overrides:{color:'#ff8855',width:.9}})
+  const b=track('magicBullet',.3,.7,{x:-.3,y:.1,muted:true})
+  p.groups[0].tracks=[a,b]
+  const migrated=roundTrip(p)
+  assert.equal(migrated.units.some(u=>u.kind==='magicBullet'),false)
+  const rows=migrated.groups[0].tracks
+  assert.deepEqual(rows.map(r=>r.unit),['magic-trail','magic-core','magic-trail','magic-core'])
+  assert.equal(rows[1].id,a.id); assert.equal(rows[3].id,b.id)
+  assert.equal(rows[0].x,a.x); assert.equal(rows[0].angle,a.angle)
+  assert.deepEqual(rows[0].overrides,a.overrides)
+  assert.equal(rows[2].muted,true)
+  assert.deepEqual(roundTrip(migrated),migrated)
 })

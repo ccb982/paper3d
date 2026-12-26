@@ -47,8 +47,7 @@
     },
     {
       "id": "unitgroup-magicBullet",
-      "name": "魔法子弹",
-      "kind": "magicBullet"
+      "name": "魔法子弹部件"
     }
   ],
   "unitIds": [
@@ -60,7 +59,8 @@
     "sheet",
     "outline",
     "flame",
-    "magicBullet",
+    "magic-core",
+    "magic-trail",
     "beam-emitter",
     "beam-core",
     "beam-flow",
@@ -394,6 +394,96 @@
           "y": -0.24192189559966773,
           "muted": false,
           "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "starfall",
+      "name": "紫晶 · 魔法子弹",
+      "tracks": [
+        {
+          "id": "253f3c1a-c72d-4dfa-b4b2-ee4d0deca88e",
+          "unit": "decal",
+          "start": 0,
+          "life": 0.42,
+          "scale": 0.47,
+          "angle": -12,
+          "x": -0.9038083830780365,
+          "y": 0.22211040231560963,
+          "muted": false,
+          "overrides": {
+            "shape": 0.72,
+            "color": "#9d92ff",
+            "power": 0.75,
+            "opacity": 0.73
+          }
+        },
+        {
+          "id": "2e72f5bc-fdfa-4bc7-9dd0-cc6782c4ba36",
+          "unit": "magic-trail",
+          "start": 0.26,
+          "life": 0.72,
+          "scale": 1.1,
+          "angle": -12,
+          "x": 0,
+          "y": 0.03,
+          "muted": false,
+          "overrides": {
+            "shape": 1,
+            "width": 0.9,
+            "color": "#8da6ff",
+            "cloud": 0.74
+          }
+        },
+        {
+          "id": "a3ef7243-748c-4d32-b876-3b9b23945908",
+          "unit": "magic-core",
+          "start": 0.26,
+          "life": 0.72,
+          "scale": 1.1,
+          "angle": -12,
+          "x": 0,
+          "y": 0.03,
+          "muted": false,
+          "overrides": {
+            "shape": 1,
+            "color": "#b98bff"
+          }
+        },
+        {
+          "id": "b084dbd3-72ae-4f33-9383-0eeb642696a4",
+          "unit": "ring",
+          "start": 0.94,
+          "life": 0.57,
+          "scale": 0.53,
+          "angle": -12,
+          "x": 0.9038083830780365,
+          "y": -0.16211040231560964,
+          "muted": false,
+          "overrides": {
+            "shape": 0.72,
+            "width": 0.26,
+            "color": "#ae8dff",
+            "opacity": 0.68
+          }
+        },
+        {
+          "id": "33e54b83-1553-4b2c-9a47-dfcc3d0b960e",
+          "unit": "spark",
+          "start": 0.96,
+          "life": 0.82,
+          "scale": 0.73,
+          "angle": -12,
+          "x": 0.9038083830780365,
+          "y": -0.16211040231560964,
+          "muted": false,
+          "overrides": {
+            "count": 20,
+            "shape": 0.94,
+            "width": 0.43,
+            "color": "#d5c0ff",
+            "power": 0.85
+          }
         }
       ]
     }

@@ -1,5 +1,6 @@
 import type { Resolved } from './presets'
 import { beamEnvelope, isBeamKind } from './runtime/beam.ts'
+import { magicEnvelope, isMagicKind } from './runtime/magic.ts'
 import { PALETTE_BYTES, paletteKey, textureKey } from './ftxStyle.ts'
 
 /** 单次释放的固定规格。配置和工程导入都不能改写上限。 */
@@ -40,7 +41,7 @@ export function segments(kind: Resolved['kind'],lite:boolean) {
 function compatible(a:Entry,b:Entry) {
   return a.row.kind!=='outline' && b.row.kind!=='outline'
     && !a.row.look.stencil && !b.row.look.stencil
-    && (a.row.kind===b.row.kind || (isBeamKind(a.row.kind) && isBeamKind(b.row.kind)))
+    && (a.row.kind===b.row.kind || (isBeamKind(a.row.kind) && isBeamKind(b.row.kind)) || (isMagicKind(a.row.kind) && isMagicKind(b.row.kind)))
     && a.imageKey===b.imageKey && a.row.look.blend===b.row.look.blend && a.instances===b.instances
 }
 /** 反选只改变模板测试值，模板写入的轮廓由图层和变换决定。 */
@@ -86,8 +87,8 @@ function envelope(r:Resolved, count:number) {
     case 'flame': return 4*(.39+.47*w)*(.67+.48*s)
     case 'beam-core': case 'beam-flow': case 'beam-emitter': case 'beam-impact':
       return beamEnvelope(r.kind,r.look,r.scale,SPAN)
-    // 弹头随轨道时间平移，尾迹最长 1.13*w。只计同一帧覆盖的矩形。
-    case 'magicBullet': return (.74+1.13*w)*.74
+    // Two independent quads with the same flight trajectory. Only simultaneous coverage is charged.
+    case 'magic-core': case 'magic-trail': return magicEnvelope(r.kind,w)
     case 'outline': {
       const e=r.outline?.params.expand
       const sx=Math.max(1,e?.xMin??1,e?.xMax??1), sy=Math.max(1,e?.yMin??1,e?.yMax??1)

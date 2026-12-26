@@ -1,5 +1,6 @@
 import { isWarpMode, type WarpMode } from './runtime/warpModes.ts'
 import { aimBeam, BEAM_PARTS, beamLength, isBeamKind, spansBeam, type BeamPart } from './runtime/beam.ts'
+import { MAGIC_PARTS, isMagicKind } from './runtime/magic.ts'
 
 /** 单体定义只保存一次，组内轨道只持有引用、时序及局部覆盖。 */
 export const KINDS = {
@@ -17,10 +18,11 @@ export const KINDS = {
   'beam-core': ['光束芯', '束长', '束宽', '白芯与半透明辉光，独立延伸至目标'],
   'beam-flow': ['脉冲流线', '束长', '束宽', '沿射线匀速前进的导轨、刻线与碎光'],
   'beam-impact': ['命中碎光', '闪光', '半径', '倾斜闪光、冲击刻环和沿射击方向溅射的切片'],
-  magicBullet: ['魔法子弹', '射程', '尾长', '菱形弹芯拖出不对称尾迹，射程为零时原地蓄力'],
+  'magic-core': ['魔法弹芯', '射程', '晶核大小', '独立飞行的菱形晶核，可单独用于能量球、弹体与原地聚能'],
+  'magic-trail': ['魔法尾迹', '射程', '尾长', '独立的云纹尾羽与逸散碎光，和弹芯同步移动，也可单独使用'],
 } as const
 export type PresetId = keyof typeof KINDS
-export const isEnergyKind = (kind: PresetId) => kind==='flame' || isBeamKind(kind) || kind==='magicBullet'
+export const isEnergyKind = (kind: PresetId) => kind==='flame' || isBeamKind(kind) || isMagicKind(kind)
 /** 只在显示和渲染时回退，避免旧工程写入多余字段或阻断轨道继承。 */
 export const ENERGY_DEFAULTS = { glow: .65, shards: .72 } as const
 export interface Look {
@@ -147,7 +149,8 @@ export function newUnit(kind: PresetId, id: string = uid()): Unit {
     outline: { color: '#53f6ff', shape: .55, width: .42, cloud: .42, blend: 'add' },
     flame: { color: '#ff5210', shape: .78, width: .65, cloud: .78 },
     'beam-emitter': {...beam,cloud:.45}, 'beam-core': {...beam,cloud:.28}, 'beam-flow': {...beam,cloud:.68}, 'beam-impact': {...beam,cloud:.50},
-    magicBullet: { color: '#a259ff', shape: .84, width: .8, cloud: .60 },
+    'magic-core': { color: '#a259ff', shape: .84, width: .8, cloud: .42 },
+    'magic-trail': { color: '#a259ff', shape: .84, width: .8, cloud: .72, opacity:.83 },
   }
   const look: Look = {
     color: '#ffffff', power: 1, opacity: 1, warp: 0, cloud: .48, shape: .5, width: .5, count: 12,
@@ -173,11 +176,29 @@ export function droneBeamDemo():Group {
   return {id:'drone-beam',name:'无人机 · 远距脉冲',tracks:beamTracks(from,to,.84,0,.84)}
 }
 const BEAM_FOLDER={id:'unitgroup-laser',name:'光束部件'}
+const MAGIC_FOLDER={id:'unitgroup-magicBullet',name:'魔法子弹部件'}
 function builtinLibrary(kinds: PresetId[]) {
-  const unitGroups:UnitGroup[] = kinds.filter(k=>!isBeamKind(k)).map(kind => ({ id:'unitgroup-'+kind, name:KINDS[kind][0], kind }))
+  const unitGroups:UnitGroup[] = kinds.filter(k=>!isBeamKind(k)&&!isMagicKind(k)).map(kind => ({ id:'unitgroup-'+kind, name:KINDS[kind][0], kind }))
   if(kinds.some(isBeamKind))unitGroups.push(BEAM_FOLDER)
-  const units = kinds.map(kind => ({ ...newUnit(kind,kind), group:isBeamKind(kind)?BEAM_FOLDER.id:'unitgroup-'+kind }))
+  if(kinds.some(isMagicKind))unitGroups.push(MAGIC_FOLDER)
+  const units = kinds.map(kind => ({ ...newUnit(kind,kind), group:isBeamKind(kind)?BEAM_FOLDER.id:isMagicKind(kind)?MAGIC_FOLDER.id:'unitgroup-'+kind }))
   return { unitGroups, units }
+}
+
+/** Shared flight pose and timing, independent material overrides. Impact and charge reuse existing units. */
+export function magicBulletDemo():Group {
+  const angle=-12, scale=1.10, shape=1, y=.03
+  const r=angle*Math.PI/180, d=.84*shape*scale
+  const from={x:-d*Math.cos(r),y:y-d*Math.sin(r)}
+  const to={x:d*Math.cos(r),y:y+d*Math.sin(r)}
+  const pose={x:0,y,scale,angle}
+  return {id:'starfall',name:'紫晶 · 魔法子弹',tracks:[
+    track('decal',0,.42,{...from,scale:.47,angle,overrides:{shape:.72,color:'#9d92ff',power:.75,opacity:.73}}),
+    track('magic-trail',.26,.72,{...pose,overrides:{shape,width:.90,color:'#8da6ff',cloud:.74}}),
+    track('magic-core',.26,.72,{...pose,overrides:{shape,color:'#b98bff'}}),
+    track('ring',.94,.57,{...to,scale:.53,angle,overrides:{shape:.72,width:.26,color:'#ae8dff',opacity:.68}}),
+    track('spark',.96,.82,{...to,scale:.73,angle,overrides:{count:20,shape:.94,width:.43,color:'#d5c0ff',power:.85}}),
+  ]}
 }
 export function factory(): Project {
   return { version: 1, ...builtinLibrary(Object.keys(KINDS) as PresetId[]), groups: [
@@ -201,19 +222,7 @@ export function factory(): Project {
       track('spark', .23, 1.67, {scale:.73, overrides:{color:'#7ff7ff', width:.22}}),
       track('decal', .12, 1.78, {scale:.52, angle:22.5, overrides:{shape:1, color:'#9abaff'}}),
     ] },
-    // 三发汇聚于 (0.85,-0.33)。把同类相邻摆放，先送出弹体，再用光束接引爆。
-    { id: 'starfall', name: '熔星 · 贯穿', tracks: [
-      track('decal', 0, .65, {x:-1.24,y:.31,scale:.52,angle:65,overrides:{shape:.48,color:'#7f69ff'}}),
-      track('magicBullet', .11,.63, {x:-.21,y:.01,scale:1.12,angle:-17,overrides:{shape:1}}),
-      track('magicBullet', .19,.54, {x:.24,y:.21,scale:.76,angle:-42,overrides:{shape:1,color:'#fa6bff',width:.98}}),
-      track('magicBullet', .23,.49, {x:.11,y:-.44,scale:.71,angle:9,overrides:{shape:1,color:'#5ecfff',width:.92}}),
-      ...beamTracks({x:-1.24,y:.31},{x:.85,y:-.33},1.19,.54,.36,{width:.46}),
-      track('ring', .75,.73, {x:.85,y:-.36,scale:.87,angle:-4,overrides:{shape:.16,width:.4,color:'#ff467b',power:.75}}),
-      track('flame', .74,1.04, {x:.79,y:.305,scale:.82,angle:5}),
-      track('flame', .77,.75, {x:1.19,y:-.12,scale:.48,angle:-53,overrides:{color:'#ff2449',width:.36,glow:.23,power:.78}}),
-      track('flame', .90,.64, {x:.56,y:-.14,scale:.39,angle:48,overrides:{color:'#ff4073',width:.27,glow:.22,power:.75}}),
-      track('spark', .66,1.12, {x:.85,y:-.33,scale:.94,angle:-14,overrides:{count:58,shape:.61,width:.58,color:'#ffa538',power:.78}}),
-    ] },
+    magicBulletDemo(),
     droneBeamDemo(),
   ] }
 }
@@ -224,10 +233,11 @@ function extendLibrary(p:Project):Project {
   if(!['ribbon','ring','spark','smoke','decal','sheet'].every(id=>builtins.has(id)))return p
   const folders=p.unitGroups??[]
   const ids=new Set([...p.units,...folders,...p.groups,...p.groups.flatMap(g=>g.tracks)].map(item=>item.id))
-  const added:PresetId[]=['flame',...BEAM_PARTS,'magicBullet']
+  const added:PresetId[]=['flame',...BEAM_PARTS,...MAGIC_PARTS]
   const exists=folders.some(g=>g.id===BEAM_FOLDER.id)
+  const magicExists=folders.some(g=>g.id===MAGIC_FOLDER.id)
   const missing=added.filter(kind=>!p.units.some(u=>u.kind===kind) && !ids.has(kind)
-    && (isBeamKind(kind)?exists||!ids.has(BEAM_FOLDER.id):!ids.has('unitgroup-'+kind)))
+    && (isBeamKind(kind)?exists||!ids.has(BEAM_FOLDER.id):isMagicKind(kind)?magicExists||!ids.has(MAGIC_FOLDER.id):!ids.has('unitgroup-'+kind)))
   if(!missing.length)return p
   const library=builtinLibrary(missing)
   const extra=library.unitGroups.filter(g=>!ids.has(g.id))
@@ -312,6 +322,35 @@ function splitOldBeams(p:Project,ids:Set<string>,old:Unit[]) {
   return parseProject(JSON.stringify(p))
 }
 
+/** Legacy whole projectile is migrated once; every reference uses the same pair of unit definitions. */
+function splitOldMagic(p:Project,ids:Set<string>,old:Unit[]) {
+  function allocate(id:string){
+    const prefix=id.slice(0,110); let name=prefix
+    for(let i=2;ids.has(name);i++)name=prefix+'-'+i
+    ids.add(name);return name
+  }
+  const parts=new Map<string,Unit[]>()
+  for(const u of old){
+    const plain=u.id==='magicBullet' && u.name==='魔法子弹'
+    parts.set(u.id,MAGIC_PARTS.map(kind=>({...u,kind,
+      id:allocate(plain?kind:u.id.slice(0,88)+'-'+kind),
+      name:(plain?'':u.name.slice(0,180)+' · ')+KINDS[kind][0],look:{...u.look}})))
+  }
+  p.units=p.units.flatMap(u=>parts.get(u.id)??[u])
+  for(const g of p.groups){
+    g.tracks=g.tracks.flatMap(t=>{
+      const pair=parts.get(t.unit)
+      if(!pair)return [t]
+      // Tail first, then core. Same pose, duration, overrides; preserve original reference ID on core.
+      return [pair[1],pair[0]].map(u=>({...t,unit:u.id,
+        id:u.kind==='magic-core'?t.id:allocate(t.id.slice(0,88)+'-magic-trail'),
+        overrides:{...t.overrides}}))
+    })
+    if(g.tracks.length>128)throw new Error('旧魔法子弹拆分后超过 128 条轨道，已保留原工程')
+  }
+  return parseProject(JSON.stringify(p))
+}
+
 // 工程导入和浏览器恢复使用同一个校验入口。
 const finite = (v: unknown, a: number, b: number) => typeof v === 'number' && Number.isFinite(v) && v >= a && v <= b
 export function parseProject(raw: string): Project {
@@ -321,6 +360,7 @@ export function parseProject(raw: string): Project {
   check(p?.version === 1 && Array.isArray(p.units) && Array.isArray(p.groups) && p.groups.length && p.units.length)
   const ids = new Set<string>()
   const oldBeams:Unit[]=[]
+  const oldMagic:Unit[]=[]
   const unique = (id: string) => { check(valid(id) && !ids.has(id)); ids.add(id) }
   if (p.unitGroups !== undefined) check(Array.isArray(p.unitGroups))
   const unitGroupIds = new Set<string>()
@@ -331,6 +371,10 @@ export function parseProject(raw: string): Project {
     if ((ug.kind as string)==='laser'){
       delete ug.kind
       if(ug.name==='激光')ug.name=BEAM_FOLDER.name
+    }
+    if ((ug.kind as string)==='magicBullet'){
+      delete ug.kind
+      if(ug.name==='魔法子弹')ug.name=MAGIC_FOLDER.name
     }
     if (ug.kind !== undefined) check(typeof ug.kind === 'string' && Object.prototype.hasOwnProperty.call(KINDS, ug.kind))
     unitGroupIds.add(ug.id)
@@ -396,10 +440,11 @@ export function parseProject(raw: string): Project {
       && (e.easing === 'linear' || e.easing === 'easeOut'))
   }
   for (const u of p.units) {
-    const legacy=(u.kind as string)==='laser'
-    unique(u.id); check(valid(u.name) && typeof u.kind==='string' && (legacy || Object.prototype.hasOwnProperty.call(KINDS,u.kind)))
+    const legacy=(u.kind as string)==='laser', legacyMagic=(u.kind as string)==='magicBullet'
+    unique(u.id); check(valid(u.name) && typeof u.kind==='string' && (legacy || legacyMagic || Object.prototype.hasOwnProperty.call(KINDS,u.kind)))
     if(legacy)oldBeams.push(u)
-    validateLook(u.look,legacy?'beam-core':u.kind,true)
+    if(legacyMagic)oldMagic.push(u)
+    validateLook(u.look,legacy?'beam-core':legacyMagic?'magic-core':u.kind,true)
     if (u.kind==='outline') validateOutline(u.outline)
     else check(u.outline === undefined)
     if (u.group !== undefined) check(typeof u.group === 'string' && unitGroupIds.has(u.group))
@@ -412,7 +457,7 @@ export function parseProject(raw: string): Project {
       const positionLimit=u && isBeamKind(u.kind)?3.40282346e38:2
       check(u && finite(t.start,0,10) && finite(t.life,.05,10) && finite(t.x,-positionLimit,positionLimit) && finite(t.y,-positionLimit,positionLimit)
         && finite(t.angle,-360,360) && finite(t.scale,.05,3) && typeof t.muted === 'boolean')
-      validateLook(t.overrides,(u.kind as string)==='laser'?'beam-core':u.kind)
+      validateLook(t.overrides,(u.kind as string)==='laser'?'beam-core':(u.kind as string)==='magicBullet'?'magic-core':u.kind)
       const patch = t.outlineOverrides
       if (patch !== undefined) {
         check(u.kind==='outline' && patch && typeof patch==='object' && !Array.isArray(patch))
@@ -430,5 +475,6 @@ export function parseProject(raw: string): Project {
       }
     }
   }
-  return oldBeams.length?splitOldBeams(p,ids,oldBeams):p
+  if(oldBeams.length)return splitOldBeams(p,ids,oldBeams)
+  return oldMagic.length?splitOldMagic(p,ids,oldMagic):p
 }

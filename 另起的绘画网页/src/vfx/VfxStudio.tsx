@@ -32,7 +32,8 @@ const icons: Record<PresetId, string> = {
   'beam-core':'M3 25L33 8L7 29Z M11 30L37 14 M2 20L23 8',
   'beam-flow':'M3 16L14 11 M18 9L30 4 M8 28L19 22 M24 20L37 14 M18 16L25 13L21 20 M9 15L15 18L12 24',
   'beam-impact':'M17 16L22 2L23 16L37 21L23 22L18 36L17 22L3 18Z M6 7L11 12M31 28L35 31M26 11L33 6M10 25L5 30',
-  magicBullet:'M18 19A9 9 0 1 0 36 19A9 9 0 1 0 18 19Z M26 12L28 17L33 19L28 21L26 26L24 21L20 19L24 17Z M24 7L6 13L15 14 M13 19H2 M24 31L6 25L15 24',
+  'magic-core':'M18 19A9 9 0 1 0 36 19A9 9 0 1 0 18 19Z M26 12L28 17L33 19L28 21L26 26L24 21L20 19L24 17Z',
+  'magic-trail':'M35 8Q21 13 3 15Q23 16 35 19Q18 22 3 23Q19 25 35 30 M29 13L9 19L29 25',
 }
 function Glyph({kind,color}:{kind:PresetId;color:string}){
   return <svg className="vs-glyph" viewBox="0 0 40 38" fill="none" stroke={color} strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true"><path d={icons[kind]}/></svg>
