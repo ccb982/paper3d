@@ -505,11 +505,13 @@ export class FastWalkEngine {
         // 避免脚绕接触边滚动（脚体转、锚点几乎不动、接触点速度短时很高）被误判为滑移。
         const drift = this.slipDriftIgnore[sd] ? 0 : Math.hypot(f.footX - a.foot.x, f.footZ - a.foot.z);
         this.slipAcc[sd] = Math.max(this.slipAcc[sd], drift);
-        // 足体原点会随足跟/前掌滚动而移动；纯漂移必须同时有接触面切向速度，避免把正常滚动当滑移急停。
+        // 足体原点会随足跟/前掌滚动而移动；纯漂移必须同时有接触面切向速度，且脚掌接近放平，
+        // 避免把正常落地滚动（倾斜中）当成真实滑移急停。
         const minSlipV = Math.max(0.01, envNum('SQC_WALK_SLIP_STOP_MIN_V', 0.08));
-        const driftSlip = drift > dLim && f.slipSpeed > minSlipV;
+        const flatTol = Math.max(2, envNum('SQC_WALK_SLIP_FLAT_TILT', 8)) * DEG;
+        const driftSlip = drift > dLim && f.slipSpeed > minSlipV && f.footTilt < flatTol;
         const fast = allowV && f.slipSpeed > vLim && drift > dLim * 0.75;
-        if (driftSlip || fast) return `slip:${sd}:v=${f.slipSpeed.toFixed(2)}:drift=${drift.toFixed(3)}`;
+        if (driftSlip || fast) return `slip:${sd}:v=${f.slipSpeed.toFixed(2)}:drift=${drift.toFixed(3)}:tilt=${(f.footTilt / DEG).toFixed(1)}`;
         return null;
       };
       const checks: Array<string | null> = [];

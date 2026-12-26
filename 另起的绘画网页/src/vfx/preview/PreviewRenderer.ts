@@ -14,6 +14,7 @@ import { measureDraws } from './ftxTiming'
 import { pixelsPerUnit } from '../transformMath'
 import { DEFAULT_WARP, WARP_MODES } from '../runtime/warpModes'
 import { beamFrame, BEAM_ID, isBeamKind } from '../runtime/beam'
+import { smokeSeedNext, smokeVariant, type SmokeChannel } from '../runtime/smoke'
 
 const kindId: Record<PresetId,number> = {
   ribbon:0, ring:1, spark:2, smoke:3, decal:4, sheet:5, outline:6,
@@ -91,6 +92,8 @@ export class PreviewRenderer {
   private lite=false
   private zoom=1
   private showNoise=false
+  private smokeChannel:SmokeChannel='stage'
+  private smokeSeeds={stage:Math.floor(Math.random()*0x100000000),detail:Math.floor(Math.random()*0x100000000)}
   private clock={value:0}
   private cur={value:null as THREE.Texture|null}
   private prev={value:null as THREE.Texture|null}
@@ -213,7 +216,23 @@ export class PreviewRenderer {
     return rows
   }
   /** 槽位按需借用，切组、悬停、改粒子数都保留已分配的网格和材质。 */
-  configure(plan:Plan,zoom:number,noise:boolean) {
+  restartSmokePlayback(channel:SmokeChannel=this.smokeChannel) {
+    this.smokeSeeds[channel]=smokeSeedNext(this.smokeSeeds[channel])
+    if(channel!==this.smokeChannel)return
+    for(let i=0;i<this.batchCount;i++){
+      const b=this.meshes[i]
+      b.rows.forEach((row,k)=>this.setSmokeVariant(b,k,row))
+    }
+  }
+
+  private setSmokeVariant(b:Batch,k:number,row:Row){
+    if(row.kind!=='smoke'||row.look.texture)return
+    const variant=smokeVariant(row.id,this.smokeSeeds[this.smokeChannel],particleCount(row,this.lite))
+    b.buffers.setSmokeVariant(k,variant.count,variant.seed)
+  }
+
+  configure(plan:Plan,zoom:number,noise:boolean,smokeChannel:SmokeChannel='stage') {
+    this.smokeChannel=smokeChannel
     const {lite}=plan
     if(lite!==this.lite || zoom!==this.zoom){
       this.lite=lite
@@ -264,7 +283,7 @@ export class PreviewRenderer {
         }
         b.geoKey=geoKey
       }
-      buffers.begin(n)
+      buffers.begin(n,first.kind==='smoke'&&!l.texture)
       items.forEach((r,k)=>{
         const {look:q}=r
         const rgb=parseInt(q.color.slice(1),16)
@@ -275,6 +294,7 @@ export class PreviewRenderer {
         buffers.getAttribute('aPowerWarp').setXYZW(k,q.power,WARP_MODES[q.warpMode??DEFAULT_WARP].id,slot,q.residualGain??1)
         buffers.getAttribute('aStyle').setXYZW(k,q.shape,q.width,q.warp,q.cloud)
         buffers.getAttribute('aTime').setXYZW(k,r.start,r.start+r.life,q.tint,seed(r.id))
+        this.setSmokeVariant(b,k,r)
         if(r.kind==='outline'){
           const base=b.outline!
           buffers.getAttribute('aRig').setXYZW(k,base.params.expand.duration,base.params.expand.easing==='easeOut'?1:0,

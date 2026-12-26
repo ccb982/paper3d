@@ -2,6 +2,7 @@ import { FTX_COMPOSITE_GLSL } from '../runtime/ftxGlsl'
 import { UV_WARP_GLSL } from '../runtime/uvWarp'
 import { STUDIO_WARP_GLSL } from './studioWarp'
 import { BEAM_GLSL } from '../runtime/beamGlsl'
+import { SMOKE_GLSL } from '../runtime/smokeGlsl'
 
 /* ============================================================
  * 特效单体 Shader 契约（所有单体共用这一份源码，只编译一次）
@@ -65,6 +66,7 @@ mat2 turn(float a) {float c=cos(a),s=sin(a);return mat2(c,s,-s,c);}
 `
 
 export const vertexShader = common + /* glsl */ `
+uniform bool uFtx;
 attribute vec4 aPose;
 attribute vec4 aColor;
 attribute vec4 aStyle;
@@ -114,7 +116,7 @@ void main() {
   } else if(uKind==2 || uKind==3) {
     // spark / smoke：同一实例模板按种子展开成多个粒子；count 决定实例数量，
     // shape/width 分别改变散角/上升与拖尾/蓬松，颜色与透明度由 aColor 决定。
-    float i=float(gl_InstanceID % uParticles);
+    float i=(uKind==3&&!uFtx)?aRig.w:float(gl_InstanceID % uParticles);
     vec3 s=fract((i+seed*17.)*vec3(.618034,.754878,.438579)+vec3(.2,.4,.14));
     float a=sat((t-.15*s.y)/(.56+.28*s.z));
     vPhase.y=a;
@@ -131,15 +133,29 @@ void main() {
       vec2 offs=star ? turn(.32+a*.72)*p*hw*4.8 : turn(r)*vec2(p.x*len,p.y*hw);
       q=dir*d+offs-vec2(0.,a*a*.31);
     }else{
-      // Expanding, overlapping parcels; a coherent puff instead of isolated disks.
-      a=sat((t-.16*s.y)/(.79+.19*s.z));
+      // Smoke: seeded overlapping density volumes; no fixed ribbon silhouette.
+      a=uFtx?sat((t-.16*s.y)/(.79+.19*s.z)):
+        sat((t-.23*(i+.35*s.y)/max(1.,float(uParticles)))/(.74+.23*s.z));
       vPhase.y=a;
       float expansion=(1.-exp(-3.8*a))/(1.-exp(-3.8));
       float size=.42*(.55+w)*(.69+.6*s.z)*(.37+.63*expansion);
       float drift=(s.y-.5)*(.11+.27*a);
       vec2 center=vec2(cos(r)*(.045+.28*expansion)+drift,
                        .095*sin(r)+a*(.24+shape*.73)-.24);
-      q=center+turn(.24*sin(r)+a*(s.y-.5)*.88)*p*size;
+      if(uFtx){
+        q=center+turn(.24*sin(r)+a*(s.y-.5)*.88)*p*size;
+      }else{
+        // Clustered, unequal density billboards drift together as one plume.
+        // The base size is still the full-budget upper bound, and area never increases.
+        float aspect=.83+.49*s.x;
+        float angle=(s.z-.5)*1.8+a*(s.y-.5)*.8;
+        // Quasi-continuous ascending plume: older parcels expand and spread, younger
+        // ones remain near the origin. Seed controls the gentle sideways drift.
+        float spread=.19+.38*expansion;
+        float rise=a*(.28+shape*.71);
+        vec2 clustered=vec2((s.x-.5)*spread*1.3+.075*sin(3.4*a+r),rise-.23+(s.y-.5)*.16);
+        q=clustered+turn(angle)*(p*vec2(aspect,.94/aspect))*size;
+      }
     }
     if(a<=0.||a>=1.) q=vec2(0.);
   } else if(uKind==4){
@@ -239,6 +255,7 @@ float flashRays(vec2 p,float phase){
   return facet(.1+span*square(square(square(ray)))-length(p));
 }
 ${BEAM_GLSL}
+${SMOKE_GLSL}
 float density(vec2 p){
   if(!uCloud) return .5;
   vec2 pos=fract(p);
@@ -359,51 +376,55 @@ void main(){
   }else if(uKind==3){
     // smoke：由实例种子决定每团上升位置，shape/width 改体积与受光边缘。
     float light=.52*p.y+.26*p.x+noise*.40;
-    // Soft signed density lobes + a second scale of the SAME cloud field.
-    // Unlike a disk, each parcel has a torn contour, cavities, and a dense core.
-    vec2 z=p;
+    // The old FTX envelope is unchanged; untextured smoke synthesizes density.
     float phase=seed*TAU;
-    z.x+=.095*sin(5.*z.y+phase+2.4*a);
-    z.y+=.075*sin(5.5*z.x-phase+1.4*a);
-    vec2 lobe=turn(.45*sin(phase)+.32*a)*z;
-    float m0=falloff(length((lobe-vec2(-.20,-.13))*vec2(1.42,1.35)));
-    float m1=falloff(length((lobe-vec2(.25,.05))*vec2(1.65,1.34)));
-    float m2=falloff(length((lobe-vec2(-.05,.36))*vec2(1.74,1.78)));
-    float mass=1.-(1.-m0)*(1.-.86*m1)*(1.-.77*m2);
-    float fringe=falloff(length(lobe*vec2(1.06,1.12)));
-    mass=mix(fringe,mass,.79);
+    float mass=0.;
+    if(uFtx){
+      vec2 z=p;
+      z.x+=.095*sin(5.*z.y+phase+2.4*a);
+      z.y+=.075*sin(5.5*z.x-phase+1.4*a);
+      vec2 lobe=turn(.45*sin(phase)+.32*a)*z;
+      float m0=falloff(length((lobe-vec2(-.20,-.13))*vec2(1.42,1.35)));
+      float m1=falloff(length((lobe-vec2(.25,.05))*vec2(1.65,1.34)));
+      float m2=falloff(length((lobe-vec2(-.05,.36))*vec2(1.74,1.78)));
+      mass=mix(falloff(length(lobe*vec2(1.06,1.12))),1.-(1.-m0)*(1.-.86*m1)*(1.-.77*m2),.79);
+    }
     float detail=n;
     if(!uFtx && materialStrength>0.) {
       vec2 detailUv=turn(.53)*(cuv-.5)*1.8+vec2(.31,-.17)+vec2(-.045,.04)*a;
       detailUv=.999-abs(fract(.5*detailUv)*2.-1.)*.998;
       detail=density(detailUv);
     }
-    float cloudPattern=mix(.56,n*.86+detail*.14,materialStrength);
+    float cloudPattern=mix(.56,n*.73+detail*.27,materialStrength);
+    if(!uFtx) mass=smokeMass(p,seed,a,w,cloudPattern);
     // The density texture participates in extinction instead of merely coloring a round mask.
-    float erosion=.035+.15*a+.10*(1.-cloudPattern)*(1.-.52*mass);
-    float rho=max(0.,mass*(.61+.50*cloudPattern)-erosion);
-    rho=smoothstep(0.,.86,rho);
-    // Thin optical depth: a translucent supporting effect, rather than solid clouds.
-    float opacity=1.-exp(-(uFtx?3.0:.68)*rho);
+    float rho;
+    if(uFtx){
+      float erosion=.035+.15*a+.10*(1.-cloudPattern)*(1.-.52*mass);
+      rho=smoothstep(0.,.86,max(0.,mass*(.61+.50*cloudPattern)-erosion));
+    }else{
+      // Density decreases smoothly with parcel expansion. Texture only adds small-scale
+      // extinction variation; the underlying cloud volume retains coherent soft edges.
+      rho=mass*mix(.76,1.18,cloudPattern)*mix(1.,.48,a);
+    }
+    // Beer-Lambert extinction with deliberately modest optical depth.
+    float opacity=1.-exp(-(uFtx?3.0:.52)*rho);
     float life=smoothstep(0.,.105,a)*(1.-smoothstep(.52,1.,a));
     float outer=1.-smoothstep(.76,1.,max(abs(p.x),abs(p.y)));
     if(!uFtx){
       // Approximate self-shadowing and a bright cloud-facing side from the density slope.
       // Derivatives use the current sample (no extra light-ray texture fetches).
-      float gradX=dFdx(rho)/max(length(dFdx(p)),.0001);
-      float gradY=dFdy(rho)/max(length(dFdy(p)),.0001);
+      // Shade the smooth body, never the sharp cloud texture gradient (which resembles metal folds).
+      float gradX=dFdx(mass)/max(length(dFdx(p)),.0001);
+      float gradY=dFdy(mass)/max(length(dFdy(p)),.0001);
       float slope=.67*gradY+.38*gradX;
-      float diffuse=sat(.51-.13*slope/(1.+abs(slope))+.16*p.y-.08*p.x);
-      float depth=smoothstep(.10,.79,rho);
-      float lift=smoothstep(.20,.85,diffuse)*(.35+.65*cloudPattern);
+      float diffuse=sat(.54-.09*slope/(1.+abs(slope))+.12*p.y-.055*p.x);
       float luma=dot(ink,vec3(.299,.587,.114));
-      vec3 neutral=mix(ink,vec3(luma),.38);
-      vec3 dark=neutral*vec3(.33,.36,.40);
-      vec3 mid=neutral*.67;
-      vec3 lit=mix(neutral,vec3(.98),.16);
-      vec3 smokeColor=mix(dark,mid,smoothstep(.12,.73,diffuse));
-      smokeColor=mix(smokeColor,lit,lift*(1.-.25*depth));
-      smokeColor*=mix(.98,1.02,detail);
+      vec3 neutral=mix(ink,vec3(luma),.48);
+      vec3 dark=neutral*vec3(.53,.56,.59);
+      vec3 lit=mix(neutral,vec3(.98),.12);
+      vec3 smokeColor=mix(dark,lit,smoothstep(.06,.93,diffuse));
+      smokeColor*=mix(.9,1.09,cloudPattern)*mix(.97,1.03,detail);
       gl_FragColor=vec4(smokeColor*vPower,sat(opacity*life*outer*vColor.a));
       return;
     }

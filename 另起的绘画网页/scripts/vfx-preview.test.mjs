@@ -84,10 +84,12 @@ test('切组、空组、悬停、粒子数、细分和轮廓复用缓冲，退�
   t.after(()=>assert.equal(released,slots.length*2))
   for(const rows of [[row('smoke',{count:4})],[],[row('ring')],[row('outline')],[row('ribbon')],initial]){
     for(const lite of [true,false]){
+      const randomSmoke=rows.some(r=>r.kind==='smoke'&&!r.look.texture)
       const plan=configure(rows,lite)
       const stats=engine.render(.3,0)
       assert.equal(stats.calls,plan.peak.calls)
-      assert.equal(stats.instances,plan.peak.instances)
+      if(randomSmoke)assert.ok(stats.instances>0 && stats.instances<=plan.peak.instances)
+      else assert.equal(stats.instances,plan.peak.instances)
       assert.equal(released,0)
       let triangles=0
       for(const [i,{mesh,geo,index,attrs,mat}] of slots.entries()){
@@ -98,7 +100,8 @@ test('切组、空组、悬停、粒子数、细分和轮廓复用缓冲，退�
         for(const [name,attr] of Object.entries(attrs))assert.equal(geo.attributes[name],attr)
         triangles+=geo.drawRange.count/3*geo.instanceCount
       }
-      assert.equal(triangles,plan.peak.triangles)
+      if(randomSmoke)assert.ok(triangles>0 && triangles<=plan.peak.triangles)
+      else assert.equal(triangles,plan.peak.triangles)
     }
   }
 })
@@ -146,4 +149,37 @@ test('FTX 区域换色只换调色板行，轨道压紧后仍选用正确配色'
   assert.equal(uImage.value,image)
   assert.equal(uPalettes.value,palette)
   assert.ok(palette.version>version)
+})
+
+test('smoke replay randomizes count and seed within budget, stable while scrubbing and reused across batches',t=>{
+  const {engine,configure}=setup(t)
+  const rows=[row('smoke',{count:10}),row('smoke',{count:10})]
+  const plan=configure(rows,false)
+  const b=engine.meshes[0]
+  const geo=b.mesh.geometry, mat=b.mesh.material, seeds=new Set(), counts=new Set()
+  for(let i=0;i<24;i++){
+    engine.restartSmokePlayback('stage')
+    const stats=engine.render(.3,0)
+    assert.ok(stats.instances>=16 && stats.instances<=plan.peak.instances)
+    const av=geo.attributes.aTime, rig=geo.attributes.aRig
+    const first=av.getW(0)
+    let split=1
+    while(split<stats.instances&&av.getW(split)===first)split++
+    assert.ok(split>=8 && split<=10)
+    assert.ok(stats.instances-split>=8 && stats.instances-split<=10)
+    assert.equal(rig.getW(0),0)
+    assert.equal(rig.getW(split-1),split-1)
+    assert.equal(rig.getW(split),0)
+    seeds.add(first);counts.add(stats.instances)
+    const version=av.version
+    engine.render(.4,0);engine.render(.15,0)
+    assert.equal(av.version,version)
+    assert.equal(geo.instanceCount,stats.instances)
+    engine.restartSmokePlayback('detail')
+    engine.render(.2,0)
+    assert.equal(av.version,version)
+    assert.equal(b.mesh.geometry,geo);assert.equal(b.mesh.material,mat)
+  }
+  assert.ok(seeds.size>20);assert.ok(counts.size>1)
+  assert.equal(engine.gl.warmups,1)
 })
