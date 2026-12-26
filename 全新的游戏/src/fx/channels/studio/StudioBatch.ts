@@ -8,6 +8,7 @@ import { beamFrame,isBeamKind,BEAM_ID } from '../../studio-v1/runtime/beam';
 import { isMagicKind,MAGIC_ID } from '../../studio-v1/runtime/magic';
 import { particleVariant } from '../../studio-v1/runtime/particleRandom';
 import { WARP_MODES,DEFAULT_WARP } from '../../studio-v1/runtime/warpModes';
+import type {StudioBeamLayout} from './StudioBeamLayout';
 
 const KIND:Record<PresetId,number>={ribbon:0,ring:1,spark:2,smoke:3,decal:4,sheet:5,outline:6,flame:7,
   'beam-emitter':8,'beam-core':8,'beam-flow':8,'beam-impact':8,'magic-core':9,'magic-trail':9,'volume-flame':10};
@@ -29,7 +30,7 @@ export class StudioBatch {
     this.mesh.visible=false;this.mesh.frustumCulled=false;
     group.add(this.mesh);
   }
-  configure(rows:Resolved[],lite:boolean,seed:number,order:number,clock=0){
+  configure(rows:Resolved[],lite:boolean,seed:number,order:number,clock=0,beam?:StudioBeamLayout){
     this.rows=rows;
     const first=rows[0],q=first.look,n=particleCount(first,lite),div=segments(first.kind,lite);
     if(this.divisions!==div){
@@ -65,11 +66,33 @@ export class StudioBatch {
     u.uKind.value=KIND[first.kind];u.uParticles.value=n;u.uLite.value=lite;
     m.blending=q.blend==='add'?THREE.AdditiveBlending:THREE.NormalBlending;
     this.mesh.renderOrder=order;
-    this.update(clock);
+    this.update(clock,beam);
   }
-  update(t:number){
-    let mask=0;for(let i=0;i<this.rows.length;i++)if(activeAt(this.rows[i],t))mask|=1<<i;
+  update(t:number,beam?:StudioBeamLayout){
+    let mask=0;for(let i=0;i<this.rows.length;i++)
+      if(activeAt(this.rows[i],t)&&(!beam||beam.rowVisible(this.rows[i])))mask|=1<<i;
     this.buffers.submit(mask);this.mesh.visible=mask!==0;
+    if(!beam||!mask)return;
+    // Only the two varying instance attributes are rewritten; all style data,
+    // material program and topology remain pooled and unchanged.
+    const pose=this.mesh.geometry.getAttribute('aPose') as THREE.InstancedBufferAttribute;
+    const rig=this.mesh.geometry.getAttribute('aRig2') as THREE.InstancedBufferAttribute;
+    let n=0,changedPose=false,changedRig=false;
+    for(let i=0;i<this.rows.length;i++){
+      if(!(mask&(1<<i)))continue;
+      const f=beam.layout(this.rows[i]);
+      const x=Math.fround(f.x),scale=Math.fround(f.scale);
+      if(pose.getX(n)!==x||pose.getY(n)!==0||pose.getZ(n)!==scale||pose.getW(n)!==0){
+        pose.setXYZW(n,x,0,scale,0);changedPose=true;
+      }
+      const a=Math.fround(f.source),b=Math.fround(f.target),c=Math.fround(f.half),d=Math.fround(f.height);
+      if(rig.getX(n)!==a||rig.getY(n)!==b||rig.getZ(n)!==c||rig.getW(n)!==d){
+        rig.setXYZW(n,a,b,c,d);changedRig=true;
+      }
+      n++;
+    }
+    if(changedPose){pose.clearUpdateRanges();pose.addUpdateRange(0,n*4);pose.needsUpdate=true;}
+    if(changedRig){rig.clearUpdateRanges();rig.addUpdateRange(0,n*4);rig.needsUpdate=true;}
   }
   clear(){this.mesh.visible=false;this.buffers.submit(0);this.rows=[];}
   dispose(){this.clear();this.mesh.removeFromParent();this.buffers.geometry.dispose();this.mesh.material.dispose();}

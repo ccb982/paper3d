@@ -3,9 +3,11 @@
 import * as THREE from 'three';
 import {worldVertexShader,worldFragmentShader} from './studioWorldShader';
 import type {CloudUniforms,StudioBatch} from './StudioBatch';
+import type {StudioBeamLayout} from './StudioBeamLayout';
+import {BEAM_ID} from '../../studio-v1/runtime/beam';
 const CAP=256;
 const attrs=['aPose','aColor','aStyle','aTime','aPowerWarp','aRig','aRig2'] as const;
-type Source={batch:StudioBatch;group:THREE.Group;clock:number;seed:number};
+type Source={batch:StudioBatch;group:THREE.Group;clock:number;seed:number;beam?:StudioBeamLayout};
 const right=new THREE.Vector3(),up=new THREE.Vector3();
 class Merged {
   readonly mesh:THREE.Mesh<THREE.InstancedBufferGeometry,THREE.ShaderMaterial>;
@@ -30,7 +32,8 @@ class Merged {
   submit(sources:Source[]){
     this.count=0;const dst=this.mesh.geometry;
     const attr=(name:string)=>dst.getAttribute(name) as THREE.InstancedBufferAttribute;
-    for(const {batch,group,clock,seed} of sources){
+    if(sources.length===1)this.mesh.position.copy(sources[0].group.position);else this.mesh.position.set(0,0,0);
+    for(const {batch,group,clock,seed,beam} of sources){
       const src=batch.mesh.geometry,n=src.instanceCount;
       if(this.count+n>CAP)throw new Error('[fx] merged instance budget overflow');
       const p=group.position;
@@ -42,8 +45,19 @@ class Merged {
       }
       for(let i=this.count;i<this.count+n;i++){
         const time=attr('aTime');time.setX(i,time.getX(i)-clock);time.setY(i,time.getY(i)-clock);
-        attr('aWorldOrigin').setXYZ(i,p.x,p.y,p.z);attr('aWorldRight').setXYZ(i,right.x,right.y,right.z);
-        attr('aWorldUp').setXYZ(i,up.x,up.y,up.z);attr('aReleaseSeed').setX(i,seed);
+        const part=beam?attr('aRig').getW(i):0;
+        const endpoint=beam&&(part===BEAM_ID['beam-emitter']||part===BEAM_ID['beam-impact']);
+        if(endpoint&&beam){
+          const origin=part===BEAM_ID['beam-emitter']?beam.from:beam.to;
+          attr('aPose').setX(i,0);attr('aPose').setY(i,0);
+          attr('aWorldOrigin').setXYZ(i,origin.x,origin.y,origin.z);
+          attr('aWorldRight').setXYZ(i,beam.endpointRight.x,beam.endpointRight.y,beam.endpointRight.z);
+          attr('aWorldUp').setXYZ(i,beam.endpointUp.x,beam.endpointUp.y,beam.endpointUp.z);
+        }else{
+          attr('aWorldOrigin').setXYZ(i,p.x,p.y,p.z);attr('aWorldRight').setXYZ(i,right.x,right.y,right.z);
+          attr('aWorldUp').setXYZ(i,up.x,up.y,up.z);
+        }
+        attr('aReleaseSeed').setX(i,seed);
       }
       this.count+=n;batch.mesh.visible=false;
     }
@@ -69,16 +83,35 @@ export class StudioMergedBatches {
       const bin=bins.get(key);if(bin)bin.push(s);else bins.set(key,[s]);
     }
     for(const [key,bin] of bins){
-      // Never change ordering relative to normal-alpha draws in the same layer.
-      if(bin.length<2||normalOrders.has(bin[0].batch.mesh.renderOrder))continue;
-      let batch=this.batches.get(key);
-      if(!batch){
-        // Bound GPU resources even with data upgrades; unmerged playback is always valid.
-        if(this.batches.size>=24)continue;
-        batch=new Merged(this.scene,bin[0],this.cloud);this.batches.set(key,batch);
+      // A single dynamic beam also uses world-instance layout: endpoint billboards
+      // and the connecting strip share one draw, but have independent bases.
+      if(normalOrders.has(bin[0].batch.mesh.renderOrder)){
+        // Preserve order relative to normal-alpha layers. Adapt each dynamic beam
+        // individually rather than merging those additive instances together.
+        let solo=0;for(const source of bin)if(source.beam)this.present(key+':solo:'+solo++,[source]);
+      }else if(bin.length>=2||bin.some(s=>s.beam)){
+        let used=0,chunk:Source[]=[],page=0;
+        for(const source of bin){
+          const n=source.batch.mesh.geometry.instanceCount;
+          if(used+n>CAP&&chunk.length){this.present(key+':'+page++,chunk);chunk=[];used=0;}
+          chunk.push(source);used+=n;
+        }
+        if(chunk.length)this.present(key+':'+page,chunk);
       }
-      batch.submit(bin);
     }
+  }
+  private present(key:string,bin:Source[]){
+    let batch=this.batches.get(key);
+    if(!batch){
+      // Evict only idle cached batches, not visible authored effects.
+      if(this.batches.size>=24){
+        const idle=Array.from(this.batches).find(([,b])=>!b.mesh.visible);
+        if(idle){idle[1].dispose();this.batches.delete(idle[0]);}
+        else if(!bin.some(s=>s.beam))return;
+      }
+      batch=new Merged(this.scene,bin[0],this.cloud);this.batches.set(key,batch);
+    }
+    batch.submit(bin);
   }
   clear(){for(const b of this.batches.values())b.hide();}
   dispose(){for(const b of this.batches.values())b.dispose();this.batches.clear();}

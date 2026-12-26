@@ -24,6 +24,10 @@ export type AttackOptions =
   | {
       type: 'melee';
       source: EntityBase;
+      /** Optional notification of this game's already-resolved hit event. */
+      onResolved?:(target:EntityBase)=>void;
+      /** Optional single actor for a fictional game hit; other melee area effects are unchanged. */
+      onlyActor?:EntityBase;
       /** 挥击中心（世界 xyz） */
       x: number;
       y: number;
@@ -87,6 +91,7 @@ export function executeAttack(
       // 范围瞬时判定（RasterMap 分块查询）→ 敌对目标 → 伤害管线
       const targets = em.querySphere(opts.x, opts.z, opts.range);
       for (const t of targets) {
+        if(opts.onlyActor&&t!==opts.onlyActor)continue;
         if (t === opts.source || sameTeam(t.camp, opts.camp)) continue; // ★ 友军过滤（唯一真源）
         if (Math.abs(t.position.y - opts.y) > 2) continue; // 高度过滤（不同层）
         // ★ 墙挡近战（2026-09-19）：挥击中心 → 目标 的线段被城墙/墙截断 → 打不到
@@ -99,6 +104,7 @@ export function executeAttack(
           includeSourceAttack: true,
           hitPoint: { x: opts.x, y: t.hitAnchorY(), z: opts.z },
         });
+        opts.onResolved?.(t);
       }
       break;
     }

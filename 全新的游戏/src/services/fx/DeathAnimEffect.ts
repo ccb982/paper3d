@@ -447,7 +447,7 @@ export class DeathAnimEffect {
     if(frame){
       const p=this.position,r=Math.hypot(this.scaleX,this.scaleY)*.75;
       const px=frame.pixels(p.x,p.y,p.z,r);
-      this.mesh.visible=frame.visible(p.x,p.y,p.z,r)&&frame.simple(1,1,Math.min(px,220));
+      this.mesh.visible=frame.visible(p.x,p.y,p.z,r)&&frame.simple(1,1,Math.min(px,220),1,frame.near(p.x,p.y,p.z,r));
       // No hidden live fluid solve; atlas re-entry resumes exact age, live fallback fades at current age.
       if(!this.mesh.visible){this.solveAccum=0;return false;}
     }

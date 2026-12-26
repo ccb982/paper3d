@@ -234,11 +234,11 @@ export class SquatRuntime {
     const frame = readSquatStanceFrame(w);
     const fx = frame.fwdX, fz = frame.fwdZ;
     const lx = -fz, lz = fx;
-    // 目标脚距：优先用实测站宽，并夹在稳定区间 [0.26,0.32]；仅当偏离该区间才强制改宽度。
-    // 这样行走后通常只需 1~2cm 微调并居中对齐，不会把脚硬拉到更宽的标准站姿再被蹲下伺服拖回。
-    const measuredWidth = Math.abs((pL.x - pR.x) * lx + (pL.z - pR.z) * lz);
-    const width = Math.max(0.22, Math.min(0.36,
-      num('SQC_PRE_SQUAT_WIDTH', Math.max(0.26, Math.min(0.32, measuredWidth)))));
+    // 蹲起支撑脚距：30cm 左右（可调）；不再沿用行走/站立的 0.31~0.32m 实测值硬夹，
+    // 也不拉到过宽。SQC_PRE_SQUAT_WIDTH 可覆盖，允许范围 [0.26, 0.40]。
+    const widthMin = num('SQC_PRE_SQUAT_WIDTH_MIN', 0.26);
+    const widthMax = num('SQC_PRE_SQUAT_WIDTH_MAX', 0.40);
+    const width = Math.max(widthMin, Math.min(widthMax, num('SQC_PRE_SQUAT_WIDTH', 0.30)));
     const tol = Math.max(0.006, num('SQC_PRE_SQUAT_TOL', 0.014));
     const tL = { x: cx + lx * width * 0.5, z: cz + lz * width * 0.5 };
     const tR = { x: cx - lx * width * 0.5, z: cz - lz * width * 0.5 };

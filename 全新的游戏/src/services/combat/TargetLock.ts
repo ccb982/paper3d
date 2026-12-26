@@ -18,6 +18,8 @@ import { aimRaycast, raySphereHit } from './Targeting';
 import { BULLET_HIT_RADIUS } from './BulletEntity';
 
 export interface TargetLock {
+  /** Existing game entity selected by the HUD; absent for a virtual swarm proxy. */
+  entity?:EntityBase;
   /** 稳定身份（实体 / 代理通用；0 = 目标不可追踪，仅用于取命中点） */
   uid: number;
   /** 命中点（y = 脖子高度，非脚底） */
@@ -65,6 +67,7 @@ export function resolveTargetLock(
     const e = hit.target;
     const y = e.aimAnchorY();
     best = {
+      entity:e,
       uid: (e as unknown as { swarmUid?: number }).swarmUid ?? 0,
       x: e.position.x, y, z: e.position.z,
       distance: hit.distance,

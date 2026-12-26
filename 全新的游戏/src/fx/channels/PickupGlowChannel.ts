@@ -138,9 +138,10 @@ export class PickupGlowChannel implements FxChannel {
         continue;
       }
       const px=frame.pixels(b.ox,b.oy,b.oz,2.5);
-      let count=px>=100?PARTICLES:px>=30?4:1;
+      const near=frame.near(b.ox,b.oy,b.oz,2.5);
+      let count=near||px>=100?PARTICLES:px>=30?4:1;
       if(!frame.visible(b.ox,b.oy,b.oz,2.5))count=0;
-      while(count>0&&!frame.simple(count,count,Math.min(px,130)))count=Math.floor(count/2);
+      while(count>0&&!frame.simple(count,count,Math.min(px,130),1,near))count=Math.floor(count/2);
       for(let i=0;i<PARTICLES;i++)b.sprites[i].visible=i<count;
       if(!count)continue;
       const alpha = 1 - progress;

@@ -403,9 +403,7 @@ export class FastWalkEngine {
     this.modeT = 0;
     this.swingActive = false;
     this.swingTarget = null;
-    this.lastMomentum = null;
-    this.momentumCtl.reset();
-    this.releaseArms();
+    // 保持动量控制器状态与躯干/摆臂控制，hold 阶段仍用 CoP/上身继续收敛角动量。
     this.setPhase('hold');
   }
 
@@ -496,6 +494,15 @@ export class FastWalkEngine {
     const anchorSwing = this.anchors[frameSwing]!;
     const stanceLegJoints = anchorStance.joints;
     const swingLegJoints = anchorSwing.joints;
+    // stop/hold 阶段需要更靠近真实鞋底边缘的 CoP 权限来制动（双脚均着地，安全）；
+    // 行走单/双支撑仍保持原余量避免 CoP 越界滚动。
+    const copMarginNow = this.mode === 'hold'
+      ? Math.max(0, envNum('SQC_FAST_HOLD_COP_MARGIN', 0.006))
+      : this.mode === 'swing'
+        ? Math.max(0, envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.025))
+        : this.stopRequested
+          ? Math.max(0, envNum('SQC_FAST_STOP_COP_MARGIN', 0.018))
+          : Math.max(0, envNum('SQC_FAST_COP_MARGIN', 0.035));
     // 支撑脚锚点反馈：将脚相对世界锚点的实测漂移反号加入 IK 目标，主动拉回锚点（小幅限幅，避免振荡）。
     const stanceDriftGain = Math.max(0, envNum('SQC_FAST_STANCE_DRIFT_K', 0.35));
     const stanceDriftCap = Math.max(0, envNum('SQC_FAST_STANCE_DRIFT_CAP', 0.012));
@@ -985,11 +992,17 @@ export class FastWalkEngine {
       // 否则脚会在地面干等/滑移，反而拖倒支撑期。横向由下一步落点继续修回。
       const xErr = Math.abs(wf.footX - swingTargetX);
       const zErr = Math.abs(wf.footZ - swingTargetZ);
+      // 停止对齐步也用前向/横向分开容差：脚已经落在目标附近但横向差几厘米时若不接重，
+      // 摆动腿会在地面空等，COM 继续前移越过支撑区后倒。预对齐(alignMode)仍用紧容差保精度。
       const passed = alignLand
-        ? Math.hypot(xErr, zErr) <= alignTouchErr
+        ? (this.alignMode
+          ? Math.hypot(xErr, zErr) <= alignTouchErr
+          : xErr <= envNum('SQC_FAST_ALIGN_TOUCH_X_ERR', 0.035) && zErr <= envNum('SQC_FAST_ALIGN_TOUCH_Z_ERR', 0.07))
         : xErr <= envNum('SQC_FAST_TOUCH_X_ERR', 0.035) && zErr <= envNum('SQC_FAST_TOUCH_Z_ERR', 0.09);
       const heightOk = wf.footY <= this.groundY + envNum('SQC_FAST_TOUCH_Y', 0.012);
-      const tiltOk = wf.footTilt <= envNum('SQC_FAST_TOUCH_TILT', 12) * DEG;
+      // 触地允许脚掌带一定俯仰/滚动（落地先着踵/前掌很正常）；12° 会把已压在目标
+      // 位置上、fz 已承重的脚判成未触地，脚在地上滑等直至 COM 越过支撑后倒。
+      const tiltOk = wf.footTilt <= envNum('SQC_FAST_TOUCH_TILT', 22) * DEG;
       const slipOk = wf.slipSpeed <= envNum('SQC_FAST_TOUCH_SLIP_MAX', 0.08);
       const touchMinU = envNum('SQC_FAST_TOUCH_MIN_U', 0.80);
       if (swingU > touchMinU && wf.contact && passed && heightOk && tiltOk && slipOk) {
@@ -1035,7 +1048,9 @@ export class FastWalkEngine {
       pX += envNum('SQC_FAST_STAGE2_COP_GAIN', 1) * stage2.copDX;
       pZ += envNum('SQC_FAST_STAGE2_COP_GAIN', 1) * stage2.copDZ;
     }
-    // 全身动量控制：把质心角动量误差转为 CoP/CMP 修正，并生成躯干/摆臂参考。
+    // 全身动量控制：所有阶段都工作（含 prep/停止/hold）；启动与第一步、停止与 hold
+    // 使用更强的响应与 CoP 权限，不再在 stopIntent 时把角动量项清零。
+    const strongMomentum = this.completedSteps === 0 || this.mode === 'prep' || this.mode === 'hold' || stopIntent;
     const momentum = this.alignMode ? null : this.momentumCtl.step({
       dt,
       mode: this.mode,
@@ -1046,9 +1061,10 @@ export class FastWalkEngine {
       momentum: st.momentum, capability: st.capability, weight,
       stopRequested: stopIntent,
       pelvisYaw: pelvisAngles[1], pelvisYawRef: this.pelvisYaw0, pelvisOmegaY: omega.y,
+      strong: strongMomentum,
     });
     this.lastMomentum = momentum;
-    if (momentum && (this.mode === 'swing' || this.mode === 'transfer' || this.mode === 'double')) {
+    if (momentum) {
       pX += momentum.copAngularX;
       pZ += momentum.copAngularZ;
     }
@@ -1068,7 +1084,7 @@ export class FastWalkEngine {
       if (polyOn && Array.isArray(f.supportPolygon) && f.supportPolygon.length > 0) {
         poly = f.supportPolygon.map((q) => ({ x: q.x, z: q.z }));
       } else {
-        const cm = Math.max(0, this.mode === 'swing' ? envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.025) : envNum('SQC_FAST_COP_MARGIN', 0.035));
+        const cm = copMarginNow;
         const x0 = Math.max(f.supportMinX + cm, Number.isFinite(f.cwc?.copMinX) ? f.cwc.copMinX : -Infinity);
         const x1 = Math.min(f.supportMaxX - cm, Number.isFinite(f.cwc?.copMaxX) ? f.cwc.copMaxX : Infinity);
         const z0 = Math.max(f.supportMinZ + cm, Number.isFinite(f.cwc?.copMinZ) ? f.cwc.copMinZ : -Infinity);
@@ -1089,7 +1105,7 @@ export class FastWalkEngine {
     if (!usePoly) {
       for (const c of contacts) {
         const f = c.f;
-        const cm = Math.max(0, this.mode === 'swing' ? envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.025) : envNum('SQC_FAST_COP_MARGIN', 0.035));
+        const cm = copMarginNow;
         const x0 = Math.max(f.supportMinX + cm, Number.isFinite(f.cwc?.copMinX) ? f.cwc.copMinX : -Infinity);
         const x1 = Math.min(f.supportMaxX - cm, Number.isFinite(f.cwc?.copMaxX) ? f.cwc.copMaxX : Infinity);
         const z0 = Math.max(f.supportMinZ + cm, Number.isFinite(f.cwc?.copMinZ) ? f.cwc.copMinZ : -Infinity);
@@ -1298,7 +1314,7 @@ export class FastWalkEngine {
       }
       addWorldMoment(w, this.ff, [x, y, z], [upperGain * upperBody.rollMoment, 0, upperGain * upperBody.pitchMoment], share);
     }
-    if (this.mode !== 'hold') this.applyArmMomentum(this.lastMomentum);
+    this.applyArmMomentum(this.lastMomentum);
 
     const supportSide: LowerBodyOutput['support'] = wrenches.length >= 2 ? 'both' : wrenches[0]?.side ?? 'none';
     if (this.mode === 'hold') {
@@ -1319,7 +1335,10 @@ export class FastWalkEngine {
         && Math.abs(pelvisAngles[0]) < (stopGate ? 0.30 : 0.20) && Math.abs(pelvisAngles[2]) < (stopGate ? 0.30 : 0.20)
         && centerOk;
       this.holdRiseStableT = standUpOk ? this.holdRiseStableT + dt : 0;
-      if (this.holdRiseStableT >= envNum('SQC_FAST_STAND_READY_T', 0.15)) this.standHandoffReady = true;
+      if (this.holdRiseStableT >= envNum('SQC_FAST_STAND_READY_T', 0.15)) {
+        if (!this.standHandoffReady) this.releaseArms();
+        this.standHandoffReady = true;
+      }
     } else {
       this.holdRiseStableT = 0;
     }
@@ -1500,7 +1519,7 @@ export class FastWalkEngine {
       const supMinX = Math.min(sf.supportMinX, wf.supportMinX), supMaxX = Math.max(sf.supportMaxX, wf.supportMaxX);
       const supMinZ = Math.min(sf.supportMinZ, wf.supportMinZ), supMaxZ = Math.max(sf.supportMaxZ, wf.supportMaxZ);
       const sb = this.mode === 'swing' ? sf : { supportMinX: supMinX, supportMaxX: supMaxX, supportMinZ: supMinZ, supportMaxZ: supMaxZ, copX: st.comX, copZ: st.comZ };
-      const cmCap = this.mode === 'swing' ? envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.025) : envNum('SQC_FAST_COP_MARGIN', 0.035);
+      const cmCap = this.mode === 'hold' ? Math.max(0, envNum('SQC_FAST_HOLD_COP_MARGIN', 0.006)) : this.mode === 'swing' ? Math.max(0, envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.025)) : this.stopRequested ? Math.max(0, envNum('SQC_FAST_STOP_COP_MARGIN', 0.018)) : Math.max(0, envNum('SQC_FAST_COP_MARGIN', 0.035));
       const copEdge = this.mode === 'swing'
         ? Math.min(sf.copX - (sf.supportMinX + cmCap), (sf.supportMaxX - cmCap) - sf.copX, sf.copZ - (sf.supportMinZ + cmCap), (sf.supportMaxZ - cmCap) - sf.copZ)
         : 0.02;

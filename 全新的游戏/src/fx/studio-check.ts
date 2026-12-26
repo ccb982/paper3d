@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import {FxRuntime,type FxStudioHandle} from './index';
+import {FxRuntime,type FxStudioHandle,type FxBeamHandle} from './index';
+import {DRONE_BEAM_VISUAL} from '../config/droneVisual';
 
 // QA only: exact production FxRuntime in the game Three.js context (no editor renderer).
 const scene=new THREE.Scene();scene.background=new THREE.Color('#101924');
@@ -16,6 +17,7 @@ const testCloud=new THREE.DataTexture(data,32,32);testCloud.needsUpdate=true;tes
 const fx=new FxRuntime({scene,studioViewportHeight:()=>gl.domElement.height,studioCloud:()=>({current:testCloud,previous:testCloud,blend:.5})});
 const menu=document.getElementById('group') as HTMLSelectElement,status=document.getElementById('status')!;
 for(const g of fx.studioGroups)menu.add(new Option(g.name,g.id));
+menu.add(new Option("可露希尔 · 游戏动态光效","__livebeam"));
 let passed=0,fail:string[]=[];
 let shaderErrors=0;
 gl.debug.onShaderError=()=>{shaderErrors++};
@@ -36,6 +38,33 @@ const merged=scene.children.some(o=>o.name==='StudioMergedAdditive'&&o.visible);
 if(!merged||shaderErrors||gl.info.render.calls!==1)fail.push('merged additive');
 document.body.dataset.mergedDraws=String(gl.info.render.calls);
 a.dispose();b.dispose();
+// The actual gameplay-facing visual entry point: no combat simulation in QA.
+camera.top=6;camera.bottom=-6;camera.left=-8;camera.right=8;camera.updateProjectionMatrix();
+const live=fx.spawn({kind:'beam',start:{x:-3,y:.5,z:0},end:{x:3,y:-.4,z:-1},...DRONE_BEAM_VISUAL});
+fx.update(.12,camera);gl.render(scene,camera);
+const liveDraws=gl.info.render.calls;
+document.body.dataset.dynamicBeamDraws=String(liveDraws);
+document.body.dataset.dynamicBeamParts=String(fx.frameCost?.instances);
+if(!live.active||liveDraws!==1||fx.frameCost?.instances!==4||shaderErrors)fail.push('dynamic drone beam');
+live.setEndpoints({x:-100,y:0,z:0},{x:100,y:0,z:0});
+fx.update(.05,camera);gl.render(scene,camera);
+document.body.dataset.dynamicClippedParts=String(fx.frameCost?.instances);
+if(gl.info.render.calls!==1||!fx.frameCost?.instances||fx.frameCost.instances>2)fail.push('dynamic beam viewport crossing');
+live.setEndpoints({x:-100,y:100,z:0},{x:100,y:100,z:0});
+fx.update(.05,camera);gl.render(scene,camera);
+document.body.dataset.dynamicBeamOffscreenDraws=String(gl.info.render.calls);
+if(gl.info.render.calls!==0||!live.active)fail.push('dynamic beam culling');
+live.dispose();
+// Close perspective reproduction at a wall/delivery-free visual-only fixture.
+const closeCamera=new THREE.PerspectiveCamera(60,16/9,.1,200);
+closeCamera.position.set(0,2,4);closeCamera.lookAt(0,1,0);
+const close=fx.spawn({kind:'beam',start:{x:-2,y:1,z:0},end:{x:2,y:1,z:0},...DRONE_BEAM_VISUAL});
+fx.update(.18,closeCamera);gl.render(scene,closeCamera);
+const nearMesh=scene.children.find(o=>o.name==='StudioMergedAdditive'&&o.visible) as THREE.Mesh<THREE.InstancedBufferGeometry>|undefined;
+const nearIds=nearMesh?Array.from({length:nearMesh.geometry.instanceCount},(_,i)=>nearMesh.geometry.getAttribute('aRig').getW(i)):[];
+document.body.dataset.nearBeamParts=nearIds.join(',');
+if(!nearIds.includes(1)||!nearIds.includes(2)||!nearIds.includes(3)||!nearIds.includes(4)||gl.info.render.calls!==1)fail.push('close endpoint retention');
+close.dispose();camera.top=4;camera.bottom=-4;camera.left=-5;camera.right=5;camera.updateProjectionMatrix();
 const visual={position:{x:0,y:0,z:0},velocity:{x:5,y:0,z:0},isActive:true};
 const unregister=fx.registerSmokeTrail(()=>[visual]);
 for(let i=0;i<7;i++){visual.position.x=i*.15;fx.update(.06,camera);gl.render(scene,camera);}
@@ -62,9 +91,20 @@ camera.position.copy(originalCamera);camera.top=1.5;camera.bottom=-1.5;resize();
 document.body.dataset.fxQa=fail.length?'failed':'passed';
 document.body.dataset.shaderErrors=String(shaderErrors);
 status.textContent=fail.length?'失败：'+fail.join(', '):'七组 WebGL 渲染验证 '+passed+'/7';
-menu.value='volume-fire-demo';
-let playback:FxStudioHandle;
-function play(){fx.reset('studio');playback=fx.spawn({kind:'studio',groupId:menu.value,x:0,y:0,z:0});}
+menu.value=new URLSearchParams(location.search).has('droneBeam')?'__livebeam':'volume-fire-demo';
+let playback:FxStudioHandle|FxBeamHandle;
+let previewTime=0;
+function play(){
+  fx.resetTransient();previewTime=0;
+  playback=menu.value==='__livebeam'
+    ?fx.spawn({kind:'beam',start:{x:-1.2,y:.45,z:0},end:{x:1.2,y:-.2,z:-.3},...DRONE_BEAM_VISUAL})
+    :fx.spawn({kind:'studio',groupId:menu.value,x:0,y:0,z:0});
+}
 play();menu.onchange=play;(document.getElementById('play') as HTMLButtonElement).onclick=play;
 let previous=performance.now();
-gl.setAnimationLoop(now=>{fx.update(Math.min(.05,(now-previous)/1000),camera);previous=now;if(!playback.active)play();gl.render(scene,camera);});
+gl.setAnimationLoop(now=>{
+  const dt=Math.min(.05,(now-previous)/1000);previous=now;previewTime+=dt;
+  if(playback.kind==='beam')playback.setEndpoints({x:-1.2,y:.45+.10*Math.sin(previewTime*3),z:0},
+    {x:1.2,y:-.2+.18*Math.sin(previewTime*4),z:-.3});
+  fx.update(dt,camera);if(!playback.active)play();gl.render(scene,camera);
+});

@@ -109,7 +109,7 @@ export class TurretImpactFx {
       }
       const p=s.mesh.position,r=s.size;
       const px=frame.pixels(p.x,p.y,p.z,r);
-      s.mesh.visible=frame.visible(p.x,p.y,p.z,r)&&frame.simple(1,1,Math.min(px,180));
+      s.mesh.visible=frame.visible(p.x,p.y,p.z,r)&&frame.simple(1,1,Math.min(px,180),1,frame.near(p.x,p.y,p.z,r));
       if(!s.mesh.visible)continue;
       s.mesh.quaternion.copy(frame.view?.cameraQuaternion??camera.quaternion);
       const k = 0.35 + t * 0.9;               // 快速撑开

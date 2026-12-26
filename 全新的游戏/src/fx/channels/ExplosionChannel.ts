@@ -172,12 +172,12 @@ export class ExplosionChannel implements ExplosionPlayback {
       // 主环：快速扩散、快速淡出
       const p=b.ring1.position,r=Math.max(2.8,b.radius*1.5+1);
       const pixels=frame.pixels(p.x,p.y,p.z,r);
-      const visible=frame.visible(p.x,p.y,p.z,r);
-      const primary=visible&&frame.simple(1,1,Math.min(pixels,180));
-      const core=primary&&t<1/2.4&&pixels>=32&&frame.simple(1,1,Math.min(pixels,150));
-      const second=primary&&pixels>=100&&frame.simple(1,1,Math.min(pixels,150));
+      const visible=frame.visible(p.x,p.y,p.z,r),near=frame.near(p.x,p.y,p.z,r);
+      const primary=visible&&frame.simple(1,1,Math.min(pixels,180),1,near);
+      const core=primary&&t<1/2.4&&(near||pixels>=32)&&frame.simple(1,1,Math.min(pixels,150),1,near);
+      const second=primary&&(near||pixels>=100)&&frame.simple(1,1,Math.min(pixels,150),1,near);
       b.ring1.visible=primary;b.core.visible=core;b.ring2.visible=second;
-      const sparks=second&&frame.simple(SPARK_COUNT,SPARK_COUNT,Math.min(pixels,120))?SPARK_COUNT:0;
+      const sparks=second&&frame.simple(SPARK_COUNT,SPARK_COUNT,Math.min(pixels,120),1,near)?SPARK_COUNT:0;
       for(let k=0;k<SPARK_COUNT;k++)b.sparks[k].visible=k<sparks;
       if(!primary)continue;
       const s1 = 0.35 + t * b.radius * 0.95;

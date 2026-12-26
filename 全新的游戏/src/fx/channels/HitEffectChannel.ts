@@ -256,7 +256,7 @@ export class HitEffectChannel implements FxChannel {
       if(anchor)inst.group.position.set(anchor.x+inst.followOffset.x,anchor.y+inst.followOffset.y,anchor.z+inst.followOffset.z);
       const p=inst.group.position,r=inst.worldSize*.75;
       const pixels=frame.pixels(p.x,p.y,p.z,r);
-      inst.mesh.visible=frame.visible(p.x,p.y,p.z,r)&&frame.simple(1,1,pixels);
+      inst.mesh.visible=frame.visible(p.x,p.y,p.z,r)&&frame.simple(1,1,pixels,1,frame.near(p.x,p.y,p.z,r));
       if(!inst.mesh.visible)continue;
       if(frame.view)inst.group.quaternion.copy(frame.view.cameraQuaternion);
       const index=Math.min(ATLAS_FRAMES-1,Math.floor(inst.elapsed/this.totalDuration*ATLAS_FRAMES));

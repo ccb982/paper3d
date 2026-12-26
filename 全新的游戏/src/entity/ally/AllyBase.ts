@@ -21,7 +21,7 @@ import type { FtxAsset } from '../../vendor/player/FtxAsset';
 import { DroneCompositeRender } from '../../services/render/DroneCompositeRender';
 import type { FxRendererBase } from '../../services/render/FxRendererBase';
 import { renderManager } from '../../services/render/RenderManager';
-import type { FxBeamHandle } from '../../fx';
+import type { FxBeamHandle,FxBeamSpec } from '../../fx';
 import { executeAttack } from '../../services/combat/Attack';
 import { queryFinalStats } from '../../services/combat/FinalStats';
 import type { ShadowFrameSource } from '../../services/render/SilhouetteShadow';
@@ -84,6 +84,9 @@ export abstract class AllyBase extends EntityBase {
 
   // ---- 世界端口（WorldMode 实现、AllySystem 一次性注入；见 AllyWorldPort） ----
   worldPort: AllyWorldPort | null = null;
+  playerFocus?:()=>EntityBase|null;
+  /** Current game camera visibility of a character sprite. */
+  gameActorInView?:(e:EntityBase)=>boolean;
 
   /** 当前代理目标下标（-1 = 无；与 target 互斥：有实体目标时优先打实体） */
   agentIdx = -1;
@@ -102,6 +105,9 @@ export abstract class AllyBase extends EntityBase {
   protected readonly sceneRef: THREE.Scene;
   /** ★ 光束句柄（统一特效播放器 src/fx 的实例；每帧刷新端点） */
   private beamHandle: FxBeamHandle | null = null;
+  private visualShot:{entity:EntityBase;uid:number}|null=null;
+  private visualShotBound=false;
+  protected readonly beamVisualOptions: Readonly<Pick<FxBeamSpec,'width'|'originSize'|'hitSize'>> = {};
   protected lastCamera: THREE.Camera | null = null;
   private _beamEnd = new THREE.Vector3();
   /** 传给播放器的纯数据点（复用，零分配） */
@@ -166,11 +172,11 @@ export abstract class AllyBase extends EntityBase {
   }
 
   /** ★ 半径内最近的存活敌人（默认绕玩家；站桩模式传自身坐标） */
-  protected findNearestEnemy(radius: number, px = this.playerPos.x, pz = this.playerPos.z): EntityBase | null {
+  protected findNearestEnemy(radius: number, px = this.playerPos.x, pz = this.playerPos.z,accept?:(e:EntityBase)=>boolean): EntityBase | null {
     let best: EntityBase | null = null;
     let bestD2 = Infinity;
     for (const b of this.em.querySphere(px, pz, radius)) {
-      if (!this.targetAlive(b)) continue;
+      if (!this.targetAlive(b)|| (accept&&!accept(b))) continue;
       const dx = b.position.x - px, dz = b.position.z - pz;
       const d2 = dx * dx + dz * dz;
       if (d2 < bestD2) { bestD2 = d2; best = b; }
@@ -183,8 +189,15 @@ export abstract class AllyBase extends EntityBase {
   protected swing(t: EntityBase, range: number, minDamage: number, ratio = 1): void {
     const atk = this.owner ? queryFinalStats(this.owner).attackPower : 0;
     const dmg = Math.max(minDamage, Math.round(atk * ratio));
+    // Capture the game entity and rendered hit anchor before damage can retire/recycle it.
+    const point={x:t.position.x,y:t.hitAnchorY(),z:t.position.z};
+    const uid=(t as EntityBase&{swarmUid?:number}).swarmUid??0;
+    let resolved=false;
     executeAttack(this.em, null, {
       type: 'melee',
+      // Single-character game hit: no collateral damage to neutral scenery.
+      onlyActor:t,
+      onResolved:(entity)=>{if(entity===t)resolved=true;},
       source: this,
       x: t.position.x, y: t.position.y + ALLY_ATTACK_AIM_Y, z: t.position.z,
       range: range + 0.8,
@@ -192,7 +205,7 @@ export abstract class AllyBase extends EntityBase {
       camp: 'ally',
       dmgType: 'physical',
     });
-    this.playBeam();
+    if(resolved)this.playBeam({entity:t,uid,point});
   }
 
   /**
@@ -201,21 +214,24 @@ export abstract class AllyBase extends EntityBase {
    *   ★ 音效带距离门：射程远，玩家不在附近时不响（否则远处自动开火会很吵）。
    *   ★ 节流 60ms：多只同帧开火只响一次，避免叠加成噪音。
    */
-  playBeam(): void {
+  playBeam(shot?:{entity:EntityBase;uid:number;point:{x:number;y:number;z:number}}): void {
     // ★ 上一束未播完先撤销（与旧实现同语义）；实例由统一播放器池化复用
     this.beamHandle?.dispose();
     this.beamHandle = null;
+    this.visualShotBound=!!shot;
+    this.visualShot=shot?{entity:shot.entity,uid:shot.uid}:null;
     const fx = renderManager.fxRuntime;
     if (fx) {
       const p = this.entity.position;
-      this.resolveBeamEnd(this._beamEnd);
+      if(shot)this._beamEnd.set(shot.point.x,shot.point.y,shot.point.z);
+      else this.resolveBeamEnd(this._beamEnd);
       this._beamStartPt.x = p.x;
       this._beamStartPt.y = p.y;
       this._beamStartPt.z = p.z;
       this._beamEndPt.x = this._beamEnd.x;
       this._beamEndPt.y = this._beamEnd.y;
       this._beamEndPt.z = this._beamEnd.z;
-      this.beamHandle = fx.spawn({ kind: 'beam', start: this._beamStartPt, end: this._beamEndPt });
+      this.beamHandle = fx.spawn({ kind: 'beam', start: this._beamStartPt, end: this._beamEndPt, ...this.beamVisualOptions });
     }
     const dx = this.entity.position.x - this.playerPos.x;
     const dz = this.entity.position.z - this.playerPos.z;
@@ -248,10 +264,19 @@ export abstract class AllyBase extends EntityBase {
     if (!handle) return;
     if (!handle.active) {
       this.beamHandle = null;
+      this.visualShot=null;this.visualShotBound=false;
       return;
     }
     const p = this.entity.position;
-    this.resolveBeamEnd(this._beamEnd);
+    if(this.visualShotBound){
+      // The visual belongs to the hit event that created it, never a new selection.
+      // If the game entity is gone or recycled, retain the last confirmed hit point.
+      const shot=this.visualShot,e=shot?.entity;
+      if(shot&&e&&this.targetAlive(e)&&!e.dead&&!e.tierStashed&&e.lifeState==='active'
+        &&((e as EntityBase&{swarmUid?:number}).swarmUid??0)===shot.uid){
+        this._beamEnd.set(e.position.x,e.hitAnchorY(),e.position.z);
+      }else this.visualShot=null;
+    }else this.resolveBeamEnd(this._beamEnd);
     this._beamStartPt.x = p.x;
     this._beamStartPt.y = p.y;
     this._beamStartPt.z = p.z;
@@ -320,6 +345,7 @@ export abstract class AllyBase extends EntityBase {
   override dispose(): void {
     this.beamHandle?.dispose();
     this.beamHandle = null;
+    this.visualShot=null;this.playerFocus=undefined;this.gameActorInView=undefined;
     super.dispose();
   }
 }

@@ -22,7 +22,7 @@ export function groupRadius(rows:readonly Resolved[]):number{
   }
   return radius;
 }
-// Hysteresis: enter full at >=144px, drop to lite below 100px. No global quality UI.
+// Distant-only projected-size hysteresis. The FxFrame near zone bypasses this.
 export function wantsFull(pixels:number,wasFull:boolean){
   return pixels>=(wasFull?100:144);
 }

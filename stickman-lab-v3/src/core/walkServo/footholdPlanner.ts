@@ -324,8 +324,14 @@ export function planStopFoothold(inp: StopFootholdInput): StopFootholdResult {
   const yawH = inp.widthAxisYaw ?? inp.stance.yaw;
   const fxH = Math.cos(yawH), fzH = -Math.sin(yawH), lxH = -fzH, lzH = fxH;
   const sg = inp.side === 'l' ? 1 : -1;
-  const alignX = inp.stance.x + lxH * sg * inp.targetWidth;
-  const alignZ = inp.stance.z + lzH * sg * inp.targetWidth;
+  // 制动结束时 COM/XCoM 通常已在支撑脚前方；并排对齐若把新脚放回支撑脚同 x，
+  // 两脚中心会落在 COM 后方，hold 中心误差过大、脚趾 CoP 饱和后前倒。
+  // 让新脚朝预测捕获点前移一部分（最多 10cm 的分腿制动站姿），把 COM 夹在两脚之间。
+  const stanceFwd = inp.stance.x * fxH + inp.stance.z * fzH;
+  const xiFwd = xiX * fxH + xiZ * fzH;
+  const alignFwd = clampN((xiFwd - stanceFwd) * 0.5, -0.02, 0.10);
+  const alignX = inp.stance.x + fxH * alignFwd + lxH * sg * inp.targetWidth;
+  const alignZ = inp.stance.z + fzH * alignFwd + lzH * sg * inp.targetWidth;
   const hullOf = (x: number, z: number) => ({
     minX: Math.min(inp.stance.x - stanceHalfX, x - halfX),
     maxX: Math.max(inp.stance.x + stanceHalfX, x + halfX),

@@ -2,21 +2,25 @@
 // One scene, one frame clock owner, existing sky texture, shared program + bounded pools.
 import * as THREE from 'three';
 import type { FxChannel } from '../runtime/FxChannel';
-import type { FxStudioSpec,FxStudioHandle } from '../core/types';
+import type { FxStudioSpec,FxStudioHandle,FxBeamSpec,FxBeamHandle } from '../core/types';
 import { builtinStudioCatalog,readStudioCatalog,readStudioZip,studioFrameCost,packageSmokeLook,builtinSmokeLook,type StudioGroup } from './studio/catalog';
 import { StudioBatch,type CloudUniforms } from './studio/StudioBatch';
 import { type Plan } from '../studio-v1/budget';
 import {wantsFull} from './studio/visibility';
 import {FxFrame} from '../runtime/FxFrame';
 import {StudioMergedBatches} from './studio/StudioMergedBatches';
+import {StudioBeamLayout,validBeamVisual} from './studio/StudioBeamLayout';
+import {isBeamKind,BEAM_PARTS} from '../studio-v1/runtime/beam';
 
 export interface StudioCloudFrame {current:THREE.Texture|null;previous:THREE.Texture|null;blend:number}
-const MAX_RELEASES=24; // Logical leases, independent of the visible GPU budget.
+const MAX_RELEASES=24; // Generic logical leases, independent of the visible GPU budget.
+const BEAM_RESERVE=4; // Preserve the old visual channel capacity without a separate renderer.
 type Slot={id:number;active:boolean;group:THREE.Group;clock:{value:number};seed:{value:number};
-  batches:StudioBatch[];plan:Plan|null;definition:StudioGroup|null;randomSeed:number;mobileOnly:boolean;duration:number;space:'billboard'|'ground'|'upright';angle:number;};
+  batches:StudioBatch[];plan:Plan|null;definition:StudioGroup|null;randomSeed:number;mobileOnly:boolean;duration:number;rate:number;beam?:StudioBeamLayout;space:'billboard'|'ground'|'upright';angle:number;};
 const cameraPos=new THREE.Vector3(),yAxis=new THREE.Vector3(0,1,0),zAxis=new THREE.Vector3(0,0,1),xAxis=new THREE.Vector3(1,0,0),rotation=new THREE.Quaternion();
 export class StudioChannel implements FxChannel {
   private catalog=builtinStudioCatalog();
+  private readonly fallbackBeam=this.catalog.get('drone-beam');
   smokeLook=builtinSmokeLook();
   private slots:Slot[]=[];
   private nextId=1;
@@ -28,55 +32,78 @@ export class StudioChannel implements FxChannel {
   installZip(bytes:ArrayBuffer|Uint8Array){this.install(readStudioZip(bytes));}
   /** Validate the complete replacement before changing the active catalog. Playing slots retain their old data. */
   install(pack:unknown){const next=readStudioCatalog(pack);const smoke=packageSmokeLook(pack)??builtinSmokeLook();this.catalog=next;this.smokeLook=smoke;}
-  private claim(s:Slot,plan:Plan,frame:FxFrame){
+  private claim(s:Slot,plan:Plan,frame:FxFrame,near=false){
+    if(s.beam){const cost=s.beam.cost(plan,s.clock.value);return !!cost.calls&&frame.claim(cost,near); }
     // Convert editor-local area to projected screen area; guard large/near instances.
     const pos=s.group.position;
     const unitPixels=frame.pixels(pos.x,pos.y,pos.z,.01)*s.group.scale.x/.01;
     const factor=frame.view?Math.min(4,(unitPixels/240)**2):1;
     const p=studioFrameCost(plan,s.clock.value);
     if(!p.calls)return false;
-    return frame.claim({calls:p.calls,instances:p.instances,coverage:p.coverage*factor,reads:p.reads*factor,volume:p.volume*factor});
+    return frame.claim({calls:p.calls,instances:p.instances,coverage:p.coverage*factor,reads:p.reads*factor,volume:p.volume*factor},near);
   }
   private newSlot():Slot{
     const group=new THREE.Group();group.visible=false;this.scene.add(group);
-    const s:Slot={id:0,active:false,group,clock:{value:0},seed:{value:0},batches:[],plan:null,definition:null,randomSeed:0,mobileOnly:false,duration:0,space:'billboard',angle:0};
+    const s:Slot={id:0,active:false,group,clock:{value:0},seed:{value:0},batches:[],plan:null,definition:null,randomSeed:0,mobileOnly:false,duration:0,rate:1,space:'billboard',angle:0};
     this.slots.push(s);return s;
   }
-  spawn(spec:FxStudioSpec):FxStudioHandle{
-    const def=this.catalog.get(spec.groupId);
-    const invalid=!def||def.duration<=0||![spec.x,spec.y,spec.z,spec.scale??1,spec.angle??0].every(Number.isFinite)||(spec.scale??1)<=0;
-    const no=():FxStudioHandle=>({kind:'studio',active:false,setPosition(){},dispose(){}});
-    if(invalid)return no();
-    let s=this.slots.find(s=>!s.active);
+  private lease(spec:FxStudioSpec,def:StudioGroup,beam?:StudioBeamLayout,lifetime?:number){
+    const genericActive=this.slots.reduce((n,s)=>n+(s.active&&!s.beam?1:0),0);
+    const canGrow=!!beam||genericActive<MAX_RELEASES;
+    let s=canGrow?this.slots.find(s=>!s.active):undefined;
     if(!s){
-      if(this.slots.length<MAX_RELEASES)s=this.newSlot();
-      else if(this.lastView?.visible(spec.x,spec.y,spec.z,def.radius*(spec.scale??1))){
-        // A visible release may reclaim the oldest currently offscreen logical lease.
-        s=this.slots.filter(slot=>{const p=slot.group.position;return !this.lastView!.visible(p.x,p.y,p.z,slot.definition!.radius*slot.group.scale.x);})
+      if(canGrow&&this.slots.length<MAX_RELEASES+BEAM_RESERVE)s=this.newSlot();
+      else if(this.lastView?.visible(spec.x,spec.y,spec.z,beam?.boundsRadius??def.radius*(spec.scale??1))){
+        s=this.slots.filter(slot=>{if(!slot.active||(!beam&&slot.beam))return false;const p=slot.group.position;return !this.lastView!.visible(p.x,p.y,p.z,slot.beam?.boundsRadius??slot.definition!.radius*slot.group.scale.x);})
           .sort((a,b)=>b.clock.value-a.clock.value)[0];
         if(s)this.retire(s);
       }
-      if(!s)return no();
+      if(!s)return null;
     }
     const id=this.nextId++,seed=(spec.seed??Math.floor(Math.random()*0x100000000))>>>0;
-    s.id=id;s.active=true;s.definition=def;s.randomSeed=seed;s.mobileOnly=spec.quality==='mobile';s.duration=def.duration;s.clock.value=0;s.seed.value=(seed>>>8)/16777216;
+    s.id=id;s.active=true;s.definition=def;s.randomSeed=seed;s.mobileOnly=spec.quality==='mobile';s.duration=def.duration;
+    s.rate=lifetime===undefined?1:def.duration/lifetime;s.beam=beam;s.clock.value=0;s.seed.value=(seed>>>8)/16777216;
     s.space=spec.space??'billboard';s.angle=(spec.angle??0)*Math.PI/180;
     s.group.position.set(spec.x,spec.y,spec.z);s.group.scale.setScalar(spec.scale??1);
-    s.plan=null;s.group.visible=false; // Deferred until final camera and frame budget are known.
-    const slot=s;
+    s.plan=null;s.group.visible=false;
+    return {slot:s,id};
+  }
+  spawn(spec:FxStudioSpec):FxStudioHandle{
+    const def=this.catalog.get(spec.groupId);
+    const no=():FxStudioHandle=>({kind:'studio',active:false,setPosition(){},dispose(){}});
+    if(!def||def.duration<=0||![spec.x,spec.y,spec.z,spec.scale??1,spec.angle??0].every(Number.isFinite)||(spec.scale??1)<=0)return no();
+    const lease=this.lease(spec,def);if(!lease)return no();
+    const {slot,id}=lease;
     return{kind:'studio',get active(){return slot.active&&slot.id===id;},
       setPosition(x,y,z){if(slot.active&&slot.id===id&&Number.isFinite(x)&&Number.isFinite(y)&&Number.isFinite(z))slot.group.position.set(x,y,z);},
+      dispose:()=>{if(slot.id===id)this.retire(slot);}};
+  }
+  spawnBeam(spec:FxBeamSpec):FxBeamHandle{
+    const no=():FxBeamHandle=>({kind:'beam',active:false,setEndpoints(){},dispose(){}});
+    if(!validBeamVisual(spec))return no();
+    const installed=this.catalog.get('drone-beam');
+    const compatible=(g:StudioGroup|undefined):g is StudioGroup=>!!g&&g.duration>0&&g.rows.every(r=>isBeamKind(r.kind))&&BEAM_PARTS.every(k=>g.rows.some(r=>r.kind===k));
+    const def=compatible(installed)?installed:this.fallbackBeam;
+    if(!def)return no();
+    const beam=new StudioBeamLayout(def.rows,spec);
+    const p=beam.center;
+    const lease=this.lease({kind:'studio',groupId:def.id,x:p.x,y:p.y,z:p.z},def,beam,spec.lifetime??.55);
+    if(!lease)return no();
+    const {slot,id}=lease;
+    return {kind:'beam',get active(){return slot.active&&slot.id===id;},
+      setEndpoints(from,to){if(slot.active&&slot.id===id&&beam.set(from,to))slot.group.position.copy(beam.center);},
       dispose:()=>{if(slot.id===id)this.retire(slot);}};
   }
   private configure(s:Slot,plan:Plan){
     s.plan=plan;
     for(let j=0;j<plan.batches.length;j++){
       const b=s.batches[j]??(s.batches[j]=new StudioBatch(s.group,s.clock,s.seed,this.cloud));
-      b.configure(plan.batches[j],plan.lite,s.randomSeed,j+1,s.clock.value);
+      b.configure(plan.batches[j],plan.lite,s.randomSeed,j+1,s.clock.value,s.beam);
     }
     for(let j=plan.batches.length;j<s.batches.length;j++)s.batches[j].clear();
   }
   private pose(s:Slot,frame:FxFrame){
+    if(s.beam){s.group.quaternion.copy(s.beam.orientation);return;}
     const view=frame.view;
     if(s.space==='ground')s.group.quaternion.setFromAxisAngle(xAxis,-Math.PI/2);
     else if(view&&s.space==='upright'){
@@ -87,40 +114,77 @@ export class StudioChannel implements FxChannel {
     else s.group.quaternion.identity();
     s.group.quaternion.multiply(rotation.setFromAxisAngle(zAxis,s.angle));
   }
-  update(dt:number,camera?:THREE.Camera,frame=new FxFrame(camera,this.viewportHeight())){
+  update(dt:number,camera?:THREE.Camera,frame=new FxFrame(camera,this.viewportHeight()),afterBeams?:()=>void){
     this.lastView=frame;
-    if(!this.slots.some(s=>s.active)){this.merged.clear();return;}
+    if(!this.slots.some(s=>s.active)){this.merged.clear();afterBeams?.();return;}
     const c=this.cloudFrame?.();
     this.cloud.uCur.value=c?.current??null;
     this.cloud.uPrev.value=c?.previous??c?.current??null;
     this.cloud.uBlend.value=c?.blend??1;this.cloud.uCloud.value=!!c?.current;
-    const visible:{s:Slot;pixels:number}[]=[];
+    const visible:{s:Slot;pixels:number;near:boolean}[]=[];
     for(const s of this.slots){
       if(!s.active)continue;
-      s.clock.value+=Math.max(0,Number.isFinite(dt)?dt:0);
+      s.clock.value+=Math.max(0,Number.isFinite(dt)?dt:0)*s.rate;
       if(s.clock.value>=s.duration){this.retire(s);continue;}
       const p=s.group.position,r=s.definition!.radius*s.group.scale.x;
       s.group.visible=false;
-      if(frame.visible(p.x,p.y,p.z,r))visible.push({s,pixels:frame.pixels(p.x,p.y,p.z,r)});
+      if(s.beam){if(s.beam.prepare(frame))visible.push({s,pixels:s.beam.pixels,near:s.beam.near});}
+      else if(frame.visible(p.x,p.y,p.z,r))visible.push({s,pixels:frame.pixels(p.x,p.y,p.z,r),near:frame.near(p.x,p.y,p.z,r)});
     }
     // Nearby effects take precedence; logical clocks continue even if rendering is deferred.
-    visible.sort((a,b)=>b.pixels-a.pixels);
-    const presented:{batch:StudioBatch;group:THREE.Group;clock:number;seed:number}[]=[];
-    for(const {s,pixels} of visible){
+    visible.sort((a,b)=>Number(!!b.s.beam)-Number(!!a.s.beam)||Number(b.near)-Number(a.near)||b.pixels-a.pixels);
+    const presented:{batch:StudioBatch;group:THREE.Group;clock:number;seed:number;beam?:StudioBeamLayout}[]=[];
+    // Preserve the pre-migration critical visual priority: hit -> connecting light
+    // -> legacy ancillary effects -> other Studio groups -> trails. One frame clock
+    // and one shared budget; never update the channel twice.
+    let legacyPending=afterBeams;
+    for(const {s,pixels,near} of visible){
+      if(!s.beam&&legacyPending){legacyPending();legacyPending=undefined;}
       const def=s.definition!;
-      let plan=!s.mobileOnly&&wantsFull(pixels,s.plan?.lite===false)?def.full:def.mobile;
-      if(!this.claim(s,plan,frame)){
-        if(plan===def.mobile||!this.claim(s,def.mobile,frame))continue;
-        plan=def.mobile;
+      let plan=!s.mobileOnly&&(near||wantsFull(pixels,s.plan?.lite===false))?def.full:def.mobile;
+      if(!this.claim(s,plan,frame,near)){
+        if(near)continue; // No active rows; never degrade a visible near release.
+        if(plan!==def.mobile&&this.claim(s,def.mobile,frame))plan=def.mobile;
+        else if(s.beam){
+          // Shed the decorative flow first, retaining both body-sized end glows
+          // and the central line before resorting to the minimum representation.
+          s.beam.omitFlow=true;plan=def.mobile;
+          if(!this.claim(s,plan,frame)){
+            // Preserve both visible end cues. Crop the empty transverse margin
+            // of the core quad before shrinking its endpoint glows. All values
+            // reset to authored sizes on the very next frame that fits.
+            let accepted=false;
+            for(const [crop,cap] of [[.8,1],[.65,1],[.8,.8],[.65,.8],[.5,.8],[.5,.65],[.38,.65],[.5,.5],[.38,.5],[.38,.35],[.30,.35],[.30,.3],[.25,.3]]){
+              s.beam.coreCrop=crop;s.beam.capScale=cap;
+              if(this.claim(s,plan,frame)){accepted=true;break;}
+            }
+            if(!accepted){
+              // In the exceptional case that the remaining global budget is
+              // too small for the connecting strip, keep the endpoint cues.
+              s.beam.capsOnly=true;
+              for(const cap of [.65,.5,.35,.25]){
+                s.beam.capScale=cap;
+                if(this.claim(s,plan,frame)){accepted=true;break;}
+              }
+            }
+            if(!accepted){
+              s.beam.capsOnly=false;s.beam.coreOnly=true;
+              if(!this.claim(s,plan,frame))continue;
+            }
+          }
+        }else continue;
       }
       if(s.plan!==plan)this.configure(s,plan);
-      else for(let j=0;j<plan.batches.length;j++)s.batches[j].update(s.clock.value);
+      else for(let j=0;j<plan.batches.length;j++)s.batches[j].update(s.clock.value,s.beam);
       s.group.visible=true;this.pose(s,frame);
-      for(let j=0;j<plan.batches.length;j++)presented.push({batch:s.batches[j],group:s.group,clock:s.clock.value,seed:s.seed.value});
+      for(let j=0;j<plan.batches.length;j++)presented.push({batch:s.batches[j],group:s.group,clock:s.clock.value,seed:s.seed.value,beam:s.beam});
     }
+    legacyPending?.();
     this.merged.update(presented);
   }
-  private retire(s:Slot){if(s.active)this.merged.clear();s.active=false;s.plan=null;s.definition=null;s.group.visible=false;for(const b of s.batches)b.clear();}
+  private retire(s:Slot){if(s.active)this.merged.clear();s.active=false;s.plan=null;s.definition=null;s.beam=undefined;s.group.visible=false;for(const b of s.batches)b.clear();}
+  clearBeams(){for(const s of this.slots)if(s.active&&s.beam)this.retire(s);}
+  clearGroups(){for(const s of this.slots)if(s.active&&!s.beam)this.retire(s);}
   clear(){this.lastView=null;this.merged.clear();for(const s of this.slots)this.retire(s);}
   dispose(){this.clear();this.merged.dispose();for(const s of this.slots){for(const b of s.batches)b.dispose();s.group.removeFromParent();}this.slots=[];}
 }

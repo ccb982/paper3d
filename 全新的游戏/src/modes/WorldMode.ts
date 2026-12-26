@@ -1856,7 +1856,17 @@ export class WorldMode implements IGameMode {
       }
       const dp = this.player.position;
       // ★ 统一更新入口（AllySystem：喂编队槽位偏移 + playerPos → updateAI）
+      // Reuse the actual game crosshair result, lazily at most once in this frame.
+      let cachedFocus:EntityBase|null|undefined;
+      const playerFocus=()=>{
+        if(cachedFocus!==undefined)return cachedFocus;
+        const lock=this.aimLock();
+        const e=lock?.entity??(lock?.uid?this.spawner.entityByUid(lock.uid):null);
+        return cachedFocus=e&&!e.dead&&!e.tierStashed&&e.lifeState==='active'?e:null;
+      };
       allySystem.update(dt, {
+        playerFocus,
+        gameActorInView:(e)=>!this.vis||this.vis.intersectsSphere(e.position.x,e.hitAnchorY(),e.position.z,1),
         frame: this.cameraCtrl.getFrame(),
         camera: this.camera,
         playerX: dp.x,

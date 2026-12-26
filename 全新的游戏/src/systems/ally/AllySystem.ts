@@ -13,7 +13,7 @@ import type { CameraFrame } from '../../services/camera/CameraController';
 import { droneFollowOffset } from '../../services/fx/DroneFormation';
 import type { AllyBase, AllyWorldPort } from '../../entity/ally/AllyBase';
 import { GroundStationaryAlly } from '../../entity/ally/GroundStationaryAlly';
-import type { RetireReason } from '../../entity/EntityBase';
+import type { RetireReason,EntityBase } from '../../entity/EntityBase';
 
 /** 每帧上下文（WorldMode 喂入；玩家位置 + 相机帧） */
 export interface AllyUpdateContext {
@@ -22,6 +22,9 @@ export interface AllyUpdateContext {
   playerX: number;
   playerY: number;
   playerZ: number;
+  /** Lazy, frame-local game HUD selection shared by companions. */
+  playerFocus?:()=>EntityBase|null;
+  gameActorInView?:(e:EntityBase)=>boolean;
 }
 
 export class AllySystem {
@@ -74,6 +77,8 @@ export class AllySystem {
       d.playerPos.x = playerX;
       d.playerPos.y = playerY;
       d.playerPos.z = playerZ;
+      d.playerFocus=ctx.playerFocus;
+      d.gameActorInView=ctx.gameActorInView;
       // （友军伤害在攻击瞬间 queryFinalStats(d.owner) 实时查询，无需逐帧注入）
       d.updateAI(dt, camera);
     }

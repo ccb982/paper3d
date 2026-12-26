@@ -20,7 +20,7 @@ const attrs=['aPose','aColor','aStyle','aTime','aPowerWarp','aRig','aRig2'] as c
 export class StudioSmokeTrail {
   private readonly sources=new Set<Sources>();
   private readonly puffs:Puff[]=[];
-  private readonly visible:{p:Puff;pixels:number;depth:number}[]=[];
+  private readonly visible:{p:Puff;pixels:number;depth:number;near:boolean}[]=[];
   private readonly geometry=new THREE.InstancedBufferGeometry();
   private readonly material:THREE.ShaderMaterial;
   readonly mesh:THREE.Mesh<THREE.InstancedBufferGeometry,THREE.ShaderMaterial>;
@@ -68,7 +68,7 @@ export class StudioSmokeTrail {
       const speed=Math.hypot(v.x,v.y,v.z);if(speed<3)continue;
       if(!frame.visible(p.x,p.y,p.z,3))continue;
       const pixels=frame.pixels(p.x,p.y,p.z,.8);
-      if(pixels<3||(pixels<36&&Math.random()<.65))continue;
+      if(!frame.near(p.x,p.y,p.z,3)&&(pixels<3||(pixels<36&&Math.random()<.65)))continue;
       if(this.puffs.length>=CAP)continue;
       this.puffs.push({x:p.x-v.x/speed*.45+(Math.random()-.5)*.18,y:p.y-v.y/speed*.45+(Math.random()-.5)*.18,
         z:p.z-v.z/speed*.45+(Math.random()-.5)*.18,vx:-v.x*.07+(Math.random()-.5)*.5,
@@ -86,22 +86,24 @@ export class StudioSmokeTrail {
       const r=p.scale*1.5;
       if(!frame.visible(p.x,p.y,p.z,r))continue;
       const pixels=frame.pixels(p.x,p.y,p.z,p.scale*.55);
-      if(pixels<2)continue;
+      const near=frame.near(p.x,p.y,p.z,r);
+      if(!near&&pixels<2)continue;
       const v=frame.view;
       const m=v?.viewMatrix.elements;
       const depth=m?-(m[2]*p.x+m[6]*p.y+m[10]*p.z+m[14]):0;
-      this.visible.push({p,pixels,depth});
+      this.visible.push({p,pixels,depth,near});
     }
     this.puffs.length=kept;
     if(!this.visible.length){this.hide();if(!kept&&!this.sources.size){this.time=0;this.accum=0;}return;}
     // First admit nearby parcels, then render back-to-front to preserve normal alpha blending.
-    this.visible.sort((a,b)=>b.pixels-a.pixels);
-    this.full=this.visible[0].pixels>=(this.full?36:54);
+    this.visible.sort((a,b)=>Number(b.near)-Number(a.near)||b.pixels-a.pixels);
+    // One depth-sorted smoke batch: when a near puff is visible it uses full quality.
+    this.full=this.visible[0].near||this.visible[0].pixels>=(this.full?36:54);
     const accepted:typeof this.visible=[];
     let first=true;
     for(const candidate of this.visible){
       const coverage=frame.area(candidate.pixels)*.6;
-      if(frame.claim({calls:first?1:0,instances:1,coverage,reads:coverage*(this.full?4:2),volume:0})){
+      if(frame.claim({calls:first?1:0,instances:1,coverage,reads:coverage*(this.full?4:2),volume:0},candidate.near)){
         first=false;accepted.push(candidate);
       }
     }

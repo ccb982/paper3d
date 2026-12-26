@@ -5,7 +5,7 @@
 // 通道（channels/）自己持池与场景对象，但生命周期只由这里驱动：
 //   explosion  —— 程序化爆炸（geo）
 //   pickupGlow —— 拾取金色粒子（sprite 池）
-//   beam       —— 无人机激光束（3 mesh 池，端点可每帧刷新）
+//   beam       : Studio package drone-beam, visual endpoints supplied by the game
 //   moon       —— 月亮 VAT + 离屏 RT（走 attachMoon，由 SkyDome 的节拍驱动）
 // ============================================================
 
@@ -13,7 +13,6 @@ import type * as THREE from 'three';
 import {FxFrame} from './FxFrame';
 import type {Visibility} from '../../services/visibility';
 import {StudioSmokeTrail,type TrailVisualSource} from '../channels/studio/StudioSmokeTrail';
-import { BeamChannel } from '../channels/BeamChannel';
 import { StudioChannel,type StudioCloudFrame } from '../channels/StudioChannel';
 import { ExplosionChannel, type ExplosionPlayback } from '../channels/ExplosionChannel';
 import { HitEffectChannel, type FxHitHandle } from '../channels/HitEffectChannel';
@@ -47,7 +46,6 @@ export class FxRuntime {
   private readonly scene: THREE.Scene | null;
   private explosion: ExplosionChannel | null = null;
   private pickupGlow: PickupGlowChannel | null = null;
-  private beam: BeamChannel | null = null;
   private studio: StudioChannel | null = null;
   private trail:StudioSmokeTrail|null=null;
   private readonly worldPresentation=new Set<(dt:number,camera:THREE.Camera,frame:FxFrame)=>void>();
@@ -95,17 +93,7 @@ export class FxRuntime {
           dispose: () => channel.kill(id),
         };
       }
-      case 'beam': {
-        const channel = this.ensureBeam();
-        const id = channel.spawn(spec);
-        const handle: FxBeamHandle = {
-          kind: 'beam',
-          get active() { return channel.isPlaying(id); },
-          setEndpoints(start, end) { channel.setEndpoints(id, start, end); },
-          dispose() { channel.kill(id); },
-        };
-        return handle;
-      }
+      case 'beam': return this.ensureStudio().spawnBeam(spec);
       case 'hit': {
         if (!this.hitEffects) {
           throw new Error('[fx] 未配置击中特效形状（先调 configureHitEffects）');
@@ -172,22 +160,24 @@ export class FxRuntime {
     const frame=new FxFrame(camera,this.studioViewportHeight?.()??720,view);
     this.lastFrame=frame;
     this.hitEffects?.update(dt,camera,frame);
-    this.beam?.update(dt,camera,frame);
-    if(camera)for(const update of this.worldPresentation)update(dt,camera,frame);
-    this.explosion?.update(dt,camera,frame);
-    this.pickupGlow?.update(dt,camera,frame);
-    this.studio?.update(dt,camera,frame);
+    const ancillary=()=>{
+      if(camera)for(const update of this.worldPresentation)update(dt,camera,frame);
+      this.explosion?.update(dt,camera,frame);
+      this.pickupGlow?.update(dt,camera,frame);
+    };
+    if(this.studio)this.studio.update(dt,camera,frame,ancillary);
+    else ancillary();
     this.trail?.update(dt,frame,emitTrails);
   }
 
   /** 按效果清场（模式退出等）；不影响其他效果与运行时本身 */
   resetTransient():void {
-    this.explosion?.clear();this.pickupGlow?.clear();this.beam?.clear();this.hitEffects?.clear();
+    this.explosion?.clear();this.pickupGlow?.clear();this.hitEffects?.clear();
     this.studio?.clear();this.trail?.clear();this.lastFrame=null;
   }
   reset(kind: FxEffectKind): void {
     switch (kind) {
-      case 'studio': this.studio?.clear();this.trail?.clear(); return;
+      case 'studio': this.studio?.clearGroups();this.trail?.clear(); return;
       case 'moon':
         return; // 月亮视图归 SkyDome 持有，不在此清场
       case 'explosion':
@@ -197,7 +187,7 @@ export class FxRuntime {
         this.pickupGlow?.clear();
         return;
       case 'beam':
-        this.beam?.clear();
+        this.studio?.clearBeams();
         return;
       case 'hit':
         this.hitEffects?.clear();
@@ -215,8 +205,6 @@ export class FxRuntime {
     this.explosion = null;
     this.pickupGlow?.dispose();
     this.pickupGlow = null;
-    this.beam?.dispose();
-    this.beam = null;
     this.studio?.dispose();this.studio=null;
     this.trail?.dispose();this.trail=null;
     this.worldPresentation.clear();this.lastFrame=null;
@@ -248,11 +236,4 @@ export class FxRuntime {
     return this.studio??(this.studio=new StudioChannel(this.scene,this.studioCloud,this.studioViewportHeight));
   }
 
-  private ensureBeam(): BeamChannel {
-    if (!this.beam) {
-      if (!this.scene) throw new Error('[fx] 未注入 scene，无法创建光束效果');
-      this.beam = new BeamChannel(this.scene);
-    }
-    return this.beam;
-  }
 }
