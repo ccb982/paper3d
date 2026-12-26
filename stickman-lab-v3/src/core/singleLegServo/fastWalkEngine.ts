@@ -756,7 +756,7 @@ export class FastWalkEngine {
         : envNum('SQC_FAST_MAX_LEAD', 0.34);
       const clearance = envNum('SQC_FAST_CLEARANCE', 0.055);
       const footholdOn = Number(envNum('SQC_WALK_FOOTHOLD', 1)) !== 0;
-      const capMargin = Math.max(0, envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.012));
+      const capMargin = Math.max(0, envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.025));
       const sfX0 = Math.max(sf.supportMinX + capMargin, Number.isFinite(sf.cwc?.copMinX) ? sf.cwc.copMinX! : -Infinity);
       const sfX1 = Math.min(sf.supportMaxX - capMargin, Number.isFinite(sf.cwc?.copMaxX) ? sf.cwc.copMaxX! : Infinity);
       const sfZ0 = Math.max(sf.supportMinZ + capMargin, Number.isFinite(sf.cwc?.copMinZ) ? sf.cwc.copMinZ! : -Infinity);
@@ -981,7 +981,7 @@ export class FastWalkEngine {
       if (polyOn && Array.isArray(f.supportPolygon) && f.supportPolygon.length > 0) {
         poly = f.supportPolygon.map((q) => ({ x: q.x, z: q.z }));
       } else {
-        const cm = Math.max(0, this.mode === 'swing' ? envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.012) : envNum('SQC_FAST_COP_MARGIN', 0.004));
+        const cm = Math.max(0, this.mode === 'swing' ? envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.025) : envNum('SQC_FAST_COP_MARGIN', 0.035));
         const x0 = Math.max(f.supportMinX + cm, Number.isFinite(f.cwc?.copMinX) ? f.cwc.copMinX : -Infinity);
         const x1 = Math.min(f.supportMaxX - cm, Number.isFinite(f.cwc?.copMaxX) ? f.cwc.copMaxX : Infinity);
         const z0 = Math.max(f.supportMinZ + cm, Number.isFinite(f.cwc?.copMinZ) ? f.cwc.copMinZ : -Infinity);
@@ -1002,7 +1002,7 @@ export class FastWalkEngine {
     if (!usePoly) {
       for (const c of contacts) {
         const f = c.f;
-        const cm = Math.max(0, this.mode === 'swing' ? envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.012) : envNum('SQC_FAST_COP_MARGIN', 0.004));
+        const cm = Math.max(0, this.mode === 'swing' ? envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.025) : envNum('SQC_FAST_COP_MARGIN', 0.035));
         const x0 = Math.max(f.supportMinX + cm, Number.isFinite(f.cwc?.copMinX) ? f.cwc.copMinX : -Infinity);
         const x1 = Math.min(f.supportMaxX - cm, Number.isFinite(f.cwc?.copMaxX) ? f.cwc.copMaxX : Infinity);
         const z0 = Math.max(f.supportMinZ + cm, Number.isFinite(f.cwc?.copMinZ) ? f.cwc.copMinZ : -Infinity);
@@ -1398,7 +1398,7 @@ export class FastWalkEngine {
       const supMinX = Math.min(sf.supportMinX, wf.supportMinX), supMaxX = Math.max(sf.supportMaxX, wf.supportMaxX);
       const supMinZ = Math.min(sf.supportMinZ, wf.supportMinZ), supMaxZ = Math.max(sf.supportMaxZ, wf.supportMaxZ);
       const sb = this.mode === 'swing' ? sf : { supportMinX: supMinX, supportMaxX: supMaxX, supportMinZ: supMinZ, supportMaxZ: supMaxZ, copX: st.comX, copZ: st.comZ };
-      const cmCap = this.mode === 'swing' ? envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.012) : envNum('SQC_FAST_COP_MARGIN', 0.004);
+      const cmCap = this.mode === 'swing' ? envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.025) : envNum('SQC_FAST_COP_MARGIN', 0.035);
       const copEdge = this.mode === 'swing'
         ? Math.min(sf.copX - (sf.supportMinX + cmCap), (sf.supportMaxX - cmCap) - sf.copX, sf.copZ - (sf.supportMinZ + cmCap), (sf.supportMaxZ - cmCap) - sf.copZ)
         : 0.02;

@@ -42,3 +42,12 @@ test('颜色和形态均由实例属性驱动，不在片元分支里写死颜�
   assert.match(renderer, /setXYZW\(k,base\.variant\.scaleY,base\.extent/)
   assert.doesNotMatch(shader, /uColor|uOpacity/)
 })
+
+test('shared cloud material and ghost fill use existing samples with no extra texture fetch',()=>{
+  const shared=fs.readFileSync(path.join(root,'src/vfx/runtime/cloudMaterialGlsl.ts'),'utf8')
+  assert.match(shader,/\$\{CLOUD_MATERIAL_GLSL\}/)
+  assert.match(shader,/ghostDensity=cloudFill\(material,materialStrength\)/)
+  assert.match(shader,/cloudTail=plume\*ghostDensity/)
+  assert.match(shader,/echoBand=.*echoRadius/)
+  assert.doesNotMatch(shared,/sampler|texture2D\(|texelFetch\(/)
+})

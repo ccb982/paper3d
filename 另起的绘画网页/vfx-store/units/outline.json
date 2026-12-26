@@ -7,7 +7,7 @@
     "power": 1,
     "opacity": 1,
     "warp": 0,
-    "cloud": 0,
+    "cloud": 0.42,
     "shape": 0.55,
     "width": 0.42,
     "count": 12,

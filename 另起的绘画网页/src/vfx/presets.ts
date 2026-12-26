@@ -134,18 +134,18 @@ export function resolve(p: Project, ref: Track) {
 }
 export type Resolved = ReturnType<typeof resolve>
 export function newUnit(kind: PresetId, id: string = uid()): Unit {
-  const beam:Partial<Look> = { color:'#38dcff',shape:.88,width:.42,cloud:0,opacity:.68 }
+  const beam:Partial<Look> = { color:'#38dcff',shape:.88,width:.42,cloud:.48,opacity:.68 }
   const partial: Record<PresetId, Partial<Look>> = {
-    ribbon: { color: '#28e7ff', shape: .72, width: .56, warp: .11 },
-    ring: { color: '#648aff', shape: .48, width: .38 },
+    ribbon: { color: '#28e7ff', shape: .72, width: .56, warp: .11, cloud:.65 },
+    ring: { color: '#648aff', shape: .48, width: .38, cloud:.58 },
     smoke: { color: '#929ffe', shape: .55, width: .52, count: 10, blend: 'normal', opacity: .78, cloud: .85 },
-    spark: { color: '#ffd78a', count: 46, width: .6, shape: .95, cloud: 0 },
-    decal: { color: '#a776ff', width: .49, shape: .45, cloud: .22 },
+    spark: { color: '#ffd78a', count: 46, width: .6, shape: .95, cloud: .35 },
+    decal: { color: '#a776ff', width: .49, shape: .45, cloud: .42 },
     sheet: { color: '#ffffff', tint: 0, shape: .14, width: .32, blend: 'normal' },
-    outline: { color: '#53f6ff', shape: .55, width: .42, cloud: 0, blend: 'add' },
+    outline: { color: '#53f6ff', shape: .55, width: .42, cloud: .42, blend: 'add' },
     flame: { color: '#ff5210', shape: .78, width: .65, cloud: .78 },
-    'beam-emitter': beam, 'beam-core': beam, 'beam-flow': beam, 'beam-impact': beam,
-    magicBullet: { color: '#a259ff', shape: .84, width: .8, cloud: .24 },
+    'beam-emitter': {...beam,cloud:.45}, 'beam-core': {...beam,cloud:.28}, 'beam-flow': {...beam,cloud:.68}, 'beam-impact': {...beam,cloud:.50},
+    magicBullet: { color: '#a259ff', shape: .84, width: .8, cloud: .60 },
   }
   const look: Look = {
     color: '#ffffff', power: 1, opacity: 1, warp: 0, cloud: .48, shape: .5, width: .5, count: 12,

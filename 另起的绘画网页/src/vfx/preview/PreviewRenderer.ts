@@ -93,7 +93,8 @@ export class PreviewRenderer {
   private zoom=1
   private showNoise=false
   private smokeChannel:SmokeChannel='stage'
-  private smokeSeeds={stage:Math.floor(Math.random()*0x100000000),detail:Math.floor(Math.random()*0x100000000)}
+  private playbackSeeds={stage:Math.floor(Math.random()*0x100000000),detail:Math.floor(Math.random()*0x100000000)}
+  private materialSeed={value:(this.playbackSeeds.stage>>>8)/16777216}
   private clock={value:0}
   private cur={value:null as THREE.Texture|null}
   private prev={value:null as THREE.Texture|null}
@@ -159,7 +160,7 @@ export class PreviewRenderer {
         uKind:{value:0}, uClock:this.clock, uParticles:{value:1}, uAspect:{value:1},
         uFtx:{value:false}, uLiveFtx:{value:false}, uImage:{value:null}, uPalettes:{value:null}, uBox:{value:new THREE.Vector4()},
         uCur:this.cur, uPrev:this.prev, uBlend:this.blend, uCloud:this.cloudAvailable,
-        uLite:{value:false}, uNoiseView:{value:false},
+        uLite:{value:false}, uNoiseView:{value:false}, uMaterialSeed:this.materialSeed,
       }, vertexShader, fragmentShader, transparent:true, side:THREE.DoubleSide, depthWrite:false, depthTest:false,
       toneMapped:false, stencilWriteMask:0, stencilFuncMask:1, stencilFunc:THREE.EqualStencilFunc,
     })
@@ -216,9 +217,10 @@ export class PreviewRenderer {
     return rows
   }
   /** 槽位按需借用，切组、悬停、改粒子数都保留已分配的网格和材质。 */
-  restartSmokePlayback(channel:SmokeChannel=this.smokeChannel) {
-    this.smokeSeeds[channel]=smokeSeedNext(this.smokeSeeds[channel])
+  restartPlayback(channel:SmokeChannel=this.smokeChannel) {
+    this.playbackSeeds[channel]=smokeSeedNext(this.playbackSeeds[channel])
     if(channel!==this.smokeChannel)return
+    this.materialSeed.value=(this.playbackSeeds[channel]>>>8)/16777216
     for(let i=0;i<this.batchCount;i++){
       const b=this.meshes[i]
       b.rows.forEach((row,k)=>this.setSmokeVariant(b,k,row))
@@ -227,12 +229,13 @@ export class PreviewRenderer {
 
   private setSmokeVariant(b:Batch,k:number,row:Row){
     if(row.kind!=='smoke'||row.look.texture)return
-    const variant=smokeVariant(row.id,this.smokeSeeds[this.smokeChannel],particleCount(row,this.lite))
+    const variant=smokeVariant(row.id,this.playbackSeeds[this.smokeChannel],particleCount(row,this.lite))
     b.buffers.setSmokeVariant(k,variant.count,variant.seed)
   }
 
   configure(plan:Plan,zoom:number,noise:boolean,smokeChannel:SmokeChannel='stage') {
     this.smokeChannel=smokeChannel
+    this.materialSeed.value=(this.playbackSeeds[smokeChannel]>>>8)/16777216
     const {lite}=plan
     if(lite!==this.lite || zoom!==this.zoom){
       this.lite=lite

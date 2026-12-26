@@ -86,8 +86,8 @@ export function computeSupportCapabilitySnapshot(
   const xcomX = st.comX + st.comVX / omega;
   const xcomZ = st.comZ + st.comVZ / omega;
   const mu = Math.max(0.1, numEnv(env, 'SQC_STAGE0_MU', 0.8));
-  const singleMargin = numEnv(env, 'SQC_FAST_SINGLE_COP_MARGIN', 0.012);
-  const bothMargin = numEnv(env, 'SQC_FAST_COP_MARGIN', 0.004);
+  const singleMargin = numEnv(env, 'SQC_FAST_SINGLE_COP_MARGIN', 0.025);
+  const bothMargin = numEnv(env, 'SQC_FAST_COP_MARGIN', 0.035);
   const activeL = st.feet[0].contact, activeR = st.feet[1].contact;
   const feet = st.feet.map((f) => computeFootSupportCapability(f, {
     comX: st.comX, comY: st.comY, comZ: st.comZ, comVX: st.comVX, comVZ: st.comVZ,

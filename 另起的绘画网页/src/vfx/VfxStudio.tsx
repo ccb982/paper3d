@@ -595,7 +595,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
         previewPos.current+=dt*.8
         if(previewPos.current>=previewLife.current+.2){
           previewPos.current%=previewLife.current+.2
-          engine.restartSmokePlayback('detail')
+          engine.restartPlayback('detail')
         }
         try {
           const m=engine.render(previewPos.current,s.fixed?0:dt)
@@ -612,7 +612,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
         dirty.current=false
         if(s.playing)pos.current+=dt*s.speed
         if(pos.current>=s.total && s.playing) {
-          if(s.loop){pos.current%=s.total;engine.restartSmokePlayback('stage')}
+          if(s.loop){pos.current%=s.total;engine.restartPlayback('stage')}
           else {pos.current=s.total;setPlaying(false)}
         }
         syncTimeline()
@@ -778,7 +778,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   function choose(g:Group){
     setPanel(null)
     setGid(g.id);setRid(g.tracks[0]?.id);setSource(false);setSingle(false);setNoise(false)
-    renderer.current?.restartSmokePlayback('stage')
+    renderer.current?.restartPlayback('stage')
     pos.current=duration(g)*.29;invalidate()
   }
   function resetStudio(restoreProject:boolean){
@@ -791,7 +791,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
       tell('已恢复默认工程，可点击 ↶ 撤销')
     }else{
       setSingle(false);setNoise(false)
-      renderer.current?.restartSmokePlayback('stage')
+      renderer.current?.restartPlayback('stage')
       pos.current=0
       setNotice('')
     }
@@ -1065,7 +1065,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
       const width=Math.min(216,window.innerWidth-16)
       const left=clamp(rect.right+10,8,window.innerWidth-width-8)
       const top=clamp(rect.top,8,Math.max(8,window.innerHeight-176))
-      renderer.current?.restartSmokePlayback('detail')
+      renderer.current?.restartPlayback('detail')
       previewPos.current=0
       setPreviewWarning('')
       setHoverPreview({track:makePreviewTrack(u),left,top,width})
@@ -1111,7 +1111,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
       const libraryRight=document.querySelector('.vs-library')?.getBoundingClientRect().right??anchor.left
       const left=clamp((rect?.right??libraryRight)+10,8,window.innerWidth-width-8)
       const top=clamp(rect?.top??anchor.top,8,Math.max(8,window.innerHeight-176))
-      renderer.current?.restartSmokePlayback('detail')
+      renderer.current?.restartPlayback('detail')
       previewPos.current=0
       setPreviewWarning('')
       setHoverPreview({track:makePreviewTrack(u),left,top,width})
@@ -1130,7 +1130,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     closeHover()
     setPreviewTrack(makePreviewTrack(u))
     setPreviewWarning('')
-    renderer.current?.restartSmokePlayback('detail')
+    renderer.current?.restartPlayback('detail')
     previewPos.current=0
     dialog.showModal()
     cancelPreviewButton.current?.focus()
@@ -1181,7 +1181,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
       tell('已添加 '+loaded.length+' 帧 FTX'+(bind?'，已绑定首帧':'，请在纹理列表中选择'))
     }catch(err){tell('FTX 导入失败 · '+String(err))}
   }
-  const toggle=()=>{if(timingDrag.current?.moving)return;if(pos.current>=total){renderer.current?.restartSmokePlayback('stage');seek(0)}setPlaying(v=>!v)}
+  const toggle=()=>{if(timingDrag.current?.moving)return;if(pos.current>=total){renderer.current?.restartPlayback('stage');seek(0)}setPlaying(v=>!v)}
   useEffect(()=>{
     const key=(e:KeyboardEvent)=>{
       if(e.defaultPrevented||document.querySelector('.vs dialog[open]'))return
@@ -1266,7 +1266,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
       {group.tracks.length>=128&&<p className="vs-note">当前组的轨道已满。</p>}
       {previewGroupIssue&&<p className="vs-note">加入后，{lite?'手机档':'完整档'}会跳过这条轨道。{describe(previewGroupIssue,lite)}</p>}
       <footer className="vs-preview-actions">
-        <button type="button" onClick={()=>{renderer.current?.restartSmokePlayback('detail');previewPos.current=0;invalidate()}} disabled={!previewPlan||!!previewIssue||!!error}>重播</button>
+        <button type="button" onClick={()=>{renderer.current?.restartPlayback('detail');previewPos.current=0;invalidate()}} disabled={!previewPlan||!!previewIssue||!!error}>重播</button>
         <span className="vs-spacer"/>
         <button ref={cancelPreviewButton} type="button" onClick={()=>previewDialog.current?.close()}>取消</button>
         <button className="vs-primary" type="button" disabled={!previewUnit||group.tracks.length>=128}
@@ -1523,7 +1523,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
       </section>
       <footer className="vs-timeline">
         <div className="vs-bar">
-          <button title="回到开头" onClick={()=>{renderer.current?.restartSmokePlayback('stage');seek(0)}}>⏮</button>
+          <button title="回到开头" onClick={()=>{renderer.current?.restartPlayback('stage');seek(0)}}>⏮</button>
           <button className="vs-primary" title={playing?'暂停':'播放'} onClick={toggle}>{playing?'Ⅱ':'▶'}</button>
           <button className={loop?'on':''} onClick={()=>setLoop(!loop)}>循环</button>
           <select aria-label="播放速度" value={speed} onChange={e=>setSpeed(+e.target.value)}>{[.25,.5,.65,1,1.5].map(z=><option key={z} value={z}>{z}×</option>)}</select>

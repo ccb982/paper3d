@@ -158,7 +158,7 @@ test('smoke replay randomizes count and seed within budget, stable while scrubbi
   const b=engine.meshes[0]
   const geo=b.mesh.geometry, mat=b.mesh.material, seeds=new Set(), counts=new Set()
   for(let i=0;i<24;i++){
-    engine.restartSmokePlayback('stage')
+    engine.restartPlayback('stage')
     const stats=engine.render(.3,0)
     assert.ok(stats.instances>=16 && stats.instances<=plan.peak.instances)
     const av=geo.attributes.aTime, rig=geo.attributes.aRig
@@ -175,11 +175,34 @@ test('smoke replay randomizes count and seed within budget, stable while scrubbi
     engine.render(.4,0);engine.render(.15,0)
     assert.equal(av.version,version)
     assert.equal(geo.instanceCount,stats.instances)
-    engine.restartSmokePlayback('detail')
+    engine.restartPlayback('detail')
     engine.render(.2,0)
     assert.equal(av.version,version)
     assert.equal(b.mesh.geometry,geo);assert.equal(b.mesh.material,mat)
   }
   assert.ok(seeds.size>20);assert.ok(counts.size>1)
+  assert.equal(engine.gl.warmups,1)
+})
+
+test('cloud auxiliary layers reseed only upon replay and share identical program and buffers',t=>{
+  const {engine,configure}=setup(t)
+  configure([row('decal'),row('ribbon')],true)
+  engine.render(.35,0)
+  const [a,b]=engine.meshes
+  const seed=a.mesh.material.uniforms.uMaterialSeed
+  assert.equal(seed,b.mesh.material.uniforms.uMaterialSeed)
+  const geo=a.mesh.geometry,mat=a.mesh.material,first=seed.value
+  const version=geo.attributes.aTime.version
+  engine.render(.4,0);engine.render(.1,0)
+  assert.equal(seed.value,first)
+  engine.restartPlayback('detail')
+  assert.equal(seed.value,first)
+  engine.restartPlayback('stage')
+  assert.notEqual(seed.value,first)
+  const next=seed.value
+  engine.render(.35,0)
+  assert.equal(seed.value,next)
+  assert.equal(geo.attributes.aTime.version,version)
+  assert.equal(a.mesh.geometry,geo);assert.equal(a.mesh.material,mat)
   assert.equal(engine.gl.warmups,1)
 })

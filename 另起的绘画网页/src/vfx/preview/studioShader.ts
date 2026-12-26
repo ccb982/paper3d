@@ -3,6 +3,7 @@ import { UV_WARP_GLSL } from '../runtime/uvWarp'
 import { STUDIO_WARP_GLSL } from './studioWarp'
 import { BEAM_GLSL } from '../runtime/beamGlsl'
 import { SMOKE_GLSL } from '../runtime/smokeGlsl'
+import { CLOUD_MATERIAL_GLSL } from '../runtime/cloudMaterialGlsl'
 
 /* ============================================================
  * 特效单体 Shader 契约（所有单体共用这一份源码，只编译一次）
@@ -218,6 +219,7 @@ uniform float uBlend;
 uniform bool uCloud;
 uniform bool uLite;
 uniform bool uNoiseView;
+uniform float uMaterialSeed;
 
 float lineAt(float x,float width){
   return 1.-smoothstep(width,width+max(fwidth(x),.0008),abs(x));
@@ -256,6 +258,7 @@ float flashRays(vec2 p,float phase){
 }
 ${BEAM_GLSL}
 ${SMOKE_GLSL}
+${CLOUD_MATERIAL_GLSL}
 float density(vec2 p){
   if(!uCloud) return .5;
   vec2 pos=fract(p);
@@ -274,8 +277,21 @@ void main(){
   // ---- 采样层（UV / 贴图 / 云场 / 模板）：属于绑定与采样，不属于单体本体 ----
   if(vStyle.z>0.) uv0=warpStudioUv(uv0,t,vStyle.z,vWarpMode);
   vec2 p=uv0*2.-1.;
-  vec2 cuv=uv0*vec2(.56,.37)+vec2(-t*.28,.035*t);
-  if(uKind==1 && vStyle.w>0.) cuv=vec2(cos(uv0.x*TAU),sin(uv0.x*TAU))*(.34+.08*uv0.y)+t*.13;
+  // Coordinate transforms reuse one shared texture: stretch along each effect's local motion.
+  vec2 cuv=uv0*vec2(.82,.43)+vec2(-t*.28,.035*t);
+  if(uKind==1 && vStyle.w>0.) cuv=vec2(cos(uv0.x*TAU),sin(uv0.x*TAU))*(.34+.16*uv0.y)+t*.13;
+  if(uKind==2) cuv=uv0*vec2(.34,.20)+vec2(-t*.22,.05*t);
+  if(uKind==4) cuv=turn(.26*t)*(uv0-.5)*.74+.5;
+  if(uKind==5) cuv=uv0*.73+vec2(-.09*t,.035*t);
+  if(uKind==6) cuv=vBase*.84+.5+vec2(-.12*t,.08*t);
+  if(uKind==8){
+    // Beam core/flow sample local longitudinal distance, NOT normalized total length.
+    // A long beam keeps the same grain scale as a short one.
+    int part=int(a+.5);
+    if(part==2 || part==3) cuv=vec2((mod(vOutline.x,12.)+vBase.x)*.70-.85*t,vBase.y*4.6+.04*t);
+    else cuv=(vBase+vec2(vOutline.x,0.))*1.65+vec2(-.18*t,.26*t);
+  }
+  if(uKind==9) cuv=uv0*vec2(.90,.36)+vec2(-t*.68,.07*t);
   if(uKind==3) {
     // Advect the shared cloud through a rolling local flow (no new texture).
     float spin=seed*TAU;
@@ -286,15 +302,18 @@ void main(){
   }
   if(uKind==7) cuv=uv0*vec2(.32,.54)-vec2(0.,.8*t);
   cuv+=vec2(seed,seed*.47);
+  // Stable per-release material variation; smoke already carries its independent instance seed.
+  float ghostPhase=TAU*fract(uMaterialSeed+seed*.618034);
+  if(uKind!=3)cuv+=vec2(fract(uMaterialSeed*1.618034),fract(uMaterialSeed*2.414214));
   // 云场两端不连续，长距离平移的采样坐标在边缘镜像折回。
-  if(uKind==3 || uKind>=7) cuv=.999-abs(fract(.5*cuv)*2.-1.)*.998;
+  cuv=.999-abs(fract(.5*cuv)*2.-1.)*.998;
   float n=vStyle.w>0. ? density(cuv) : .5;
   float noise=(n-.5)*vStyle.w;
-  // One shared density sample, two tone responses. Do not add a texture read or pass.
-  // Shape keeps the existing silhouette; material grain modulates internal pigment and light.
-  float material=smoothstep(.02,.98,n);
-  float materialVein=1.-smoothstep(.045,.24,abs(n-.53));
+  // One shared density sample, continuous material response. No extra texture read or pass.
+  float material=cloudGrain(n);
+  float materialVein=cloudVein(n);
   float materialStrength=sat(vStyle.w)*float(uCloud);
+  float ghostDensity=cloudFill(material,materialStrength)*(.84+.24*sin(ghostPhase));
   float alpha=smoothstep(0.,.08,t)*(1.-smoothstep(.49,1.,t));
   vec3 ink=vColor.rgb;
   float mask=1.;
@@ -335,6 +354,9 @@ void main(){
     float drag=smoothstep(.51,.85,fract((g+taper*.9)*8.+x*1.5-t*1.6));
     float strands=drag*peak(g+.34*taper,35.)*smoothstep(.24,.84,n+.18);
     body=slab*(.67-.5*cut)+peak(outer,28.)*.76+arc*.86+inner+strands*.85;
+    // Wispy residual fill behind the cutting edge, bounded by the original ribbon mesh.
+    float wake=peak(g+(.37+.07*sin(ghostPhase))*taper,13.)*smoothstep(-.94,-.54,g)*(1.-smoothstep(-.10,.02,g));
+    body+=.36*wake*ghostDensity*taper*(1.-.30*t);
     // 沿已有刃线移动的高光，色块与细丝共用这次采样。
     float glint=peak(x-(t*2.65-.19),100.);
     hot=lineAt(outer,.049*taper)*(.72+.75*glint)+.49*peak(outer,530.)+(.32+.61*glint)*arc;
@@ -355,6 +377,7 @@ void main(){
     float dash=lineAt(y-.19,.022)*step(.3,fract(x*48.-2.*t));
     body=peak(y,32.)*.7+lineAt(v,broad)*(.3+.4*broken)+dash+echo;
     body+=spike*peak(v+.32,6.)*.94+broken*lineAt(v+.23*blade,.045);
+    body+=.27*ghostDensity*peak(v+.27+.055*sin(ghostPhase),14.)*smoothstep(-.89,-.62,v)*(1.-smoothstep(-.10,.10,v));
     hot=lineAt(y,.026+broad*.11)+.52*echo+spike*.4*peak(y,4.);
     alpha*=1.-smoothstep(.79,1.,abs(p.y));
   }else if(uKind==2){
@@ -446,6 +469,14 @@ void main(){
     float inset=lineAt(r-(.18+.28*square(1.-2.*f)),lw*.72);
     float halo=lineAt(r-.87,lw)+lineAt(r-.64,lw)+lineAt(r-.61,lw*.5);
     body=(halo+star+inset+ray+glyph+ticks)*(.82+noise*.48)+peak(r-.73,230.)*.25+peak(r,25.)*.68;
+    // A faint delayed copy of the star+ring is filled by moving cloud density.
+    // It is not a solid disc and never obscures the fine original glyph strokes.
+    float echoAngle=abs(fract((theta-.035-.017*sin(ghostPhase)-t*.08)*8.+.5)-.5);
+    float echoRadius=.30+(.35+.05*cos(ghostPhase))*square(1.-2.*echoAngle);
+    float echoBand=peak(r-echoRadius-.042,75.)*smoothstep(.20,.33,r)*(1.-smoothstep(.72,.88,r));
+    float ghostRing=peak(r-.78,125.)*(.46+.54*smoothstep(.06,.36,echoAngle));
+    float fill=ghostDensity*(.72*echoBand+.38*ghostRing)*smoothstep(.07,.28,t)*(1.-smoothstep(.65,1.,t));
+    body+=.46*fill;
     // 一次扫光依次点亮刻线，复用现有距离场。
     hot=(.38+.72*peak(r-(.12+1.65*t),110.))*(glyph+star+ticks)+peak(r,450.)+lineAt(c,.009)*peak(r-.86,60.);
     alpha=smoothstep(0.,.17,t)*(1.-smoothstep(.6,1.,t));
@@ -455,8 +486,7 @@ void main(){
     body=1.;
     alpha*=1.-smoothstep(.0,1.,fade*(1.+noise*1.8));
   }else if(uKind==6){
-    // outline：形态来自轮廓多边形与实例参数；这里只做中心到边缘的受光衰减和
-    // 起止时间消隐。颜色使用 aColor 主色与亮度，不依赖 FTX/云场/UV 扭曲。
+    // outline：真实多边形确定形态，云材质仅施加在内部，不修改轮廓。
     float r=clamp(length(vBase)/max(1e-4,vOutline.y),0.,1.);
     body=mix(1.35,.55,smoothstep(0.,1.,r));
     hot=0.;
@@ -553,6 +583,9 @@ void main(){
     sparks*=falloff(y)*1.65;
     float streak=facet(.051*plume-abs(center-.013*gap));
     body=(ribbon+.86*wings)*plume+filament*plume*.73+sparks;
+    // Cloud-filled wakes remain bounded to the tail, never the crystal head.
+    float cloudTail=plume*ghostDensity*falloff((center-.065*sin(ghostPhase+f*6.)*plume)/(.24+(.24+.06*cos(ghostPhase))*plume))*(1.-smoothstep(.70,1.,f));
+    body+=.47*cloudTail;
     hot=plume*(.51*wings+1.16*streak)+.61*sparks;
     // 菱形晶核的亮暗切面、带缺口的前弧、侧向破空刃。
     vec2 v=z/(.61+.39*charge+.08*surge);
@@ -573,22 +606,24 @@ void main(){
     hot+=.71*face+.38*facet(.18-diamond)+.76*sun+.26*tip+.06*orbit;
     accent=.72*glyph+.82*shard+.94*plume*filament;
     halo=(1.21*peak(r,8.)+.51*peak(bow,38.)*cut+surge*peak(r-.66,55.))*falloff(r);
-    halo+=.89*plume*peak(center,11.)*falloff(1.45*center)*falloff(f);
+    halo+=.89*plume*peak(center,11.)*falloff(1.45*center)*falloff(f)+.42*cloudTail;
     alpha=charge*(1.-smoothstep(.86,1.,t));
   }
-  // A shared, continuous tonal ramp from shaded pigment through a muted midtone
-  // to a pale highlight. Same single cloud sample; baked FTX and outlines are untouched.
-  float paintedWeight=(!uFtx && uKind!=5 && uKind!=6)?materialStrength:0.;
+  // Shared material modulates pigment, body and scattered light, never geometry.
+  // Keep FTX palette/alpha and crisp luminous cores: only a subtle material wash there.
+  float paintedWeight=materialStrength*(uFtx?.34:(uKind==6?.72:1.));
+  if(uKind==3)paintedWeight=0.; // procedural smoke has its own density/lighting response.
+  float shapeCoverage=sat(max(body,hot)*3.);
   vec3 paintedInk=ink;
-  if(paintedWeight>0.){
-    float luma=dot(ink,vec3(.299,.587,.114));
-    vec3 mid=mix(ink,vec3(luma),.34);
-    vec3 shadow=max(vec3(0.),mid*.69+(ink.brg-ink.gbr)*.07);
-    vec3 pale=mix(mid,vec3(1.),.19);
-    vec3 pigment=mix(shadow,mid,smoothstep(.0,.64,material));
-    pigment=mix(pigment,pale,smoothstep(.30,1.,material));
-    pigment=mix(pigment,pale,materialVein*.075);
-    paintedInk=mix(ink,pigment,paintedWeight*(uKind==3?.66:.88));
+  if(paintedWeight>0.)paintedInk=cloudPigment(ink,material,materialVein,paintedWeight);
+  if(paintedWeight>0. && uKind!=3 && uKind!=5){
+    float core=smoothstep(.40,1.05,hot);
+    float bodyWeight=paintedWeight*(1.-.76*core);
+    body*=mix(1.,mix(.60,1.16,material),bodyWeight*.82);
+    halo*=mix(1.,mix(.38,1.20,material),paintedWeight*.78);
+    accent*=mix(1.,mix(.74,1.08,material),paintedWeight*.55);
+    // Leave the narrow white core/edge legible rather than dissolving it into noise.
+    hot*=mix(1.,mix(.91,1.03,material),paintedWeight*(1.-core)*.48);
   }
   float coverage=sat(alpha*mask*vColor.a);
   if(uKind>=7){
@@ -625,7 +660,7 @@ void main(){
   }
   vec3 hotInk=mix(mix(ink,vec3(1.),.94),mix(paintedInk,vec3(1.),.44+.50*smoothstep(.36,.95,hot)),paintedWeight);
   vec3 col=paintedInk*body+hotInk*hot;
-  if(uKind==5) col=ink;
-  gl_FragColor=vec4(col*vPower,coverage*sat(max(body,hot)*3.));
+  if(uKind==5) col=paintedInk;
+  gl_FragColor=vec4(col*vPower,coverage*shapeCoverage);
 }
 `
