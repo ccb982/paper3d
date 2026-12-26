@@ -7,6 +7,7 @@
 // ============================================================
 
 import { RasterMap } from '../../services/map/RasterMap';
+import { BOMBER_BLAST } from '../ai/aiconfig';
 import type { Visibility } from '../../services/visibility';
 import { simNow } from '../../services/SimClock';
 import { entityPerf } from '../../entity/EntityPerf';
@@ -81,6 +82,7 @@ export interface SwarmHooks {
   nearestTaunt?: (x: number, z: number) => { x: number; z: number } | null;
   /** 代理被击杀（掉落/遗物击杀统计由模式层结算） */
   onAgentKilled?: (mobIndex: number, x: number, y: number, z: number) => void;
+  onAgentDetonated?: (x: number, y: number, z: number, attackPower: number) => void;
   /** ★ 代理**真离场**（击杀/回收；升格换载体不触发）——模式层清对象仓同 uid 冻结副本 */
   onAgentRemoved?: (uid: number, killed: boolean) => void;
   /** ★ 步骤 5：队长变更（池侧选举/接任）→ 模式层镜像到 L3 实体 */
@@ -381,6 +383,17 @@ export class SwarmSystem {
         hooks.onAgentKilled?.(mobIndex, kx, ky, kz);   // 掉落/遗物/狂暴（与账本无关）
         continue;
       }
+      // 引信中被击杀优先走上面的击杀通道。引信按帧计时，不随低频 AI 或升格重置。
+      if (p.suicide[i] && p.attackHold[i] > 0) {
+        p.attackHold[i] -= dt;
+        if (p.attackHold[i] <= 0) {
+          const x=p.x[i], y=p.y[i], z=p.z[i], attack=p.attackPower[i];
+          this.removeAgent(i, true, true);
+          this.ledger.reportCasualty(1);
+          hooks.onAgentDetonated?.(x,y,z,attack);
+        }
+        continue;
+      }
       // ★ 掉坑（深坑底）：代理直接结算死亡（实体层掉半血并爬回；代理简化——防永久卡坑底）
       //   ★ 空中层（2026-09-18）：飞行兵悬在空中，不吃坑 —— 否则飞过坑口就被判死
       if (raster && p.isAir[i] !== 1) {
@@ -664,6 +677,11 @@ export class SwarmSystem {
         const needToken = p.ranged[i] === 0;
         const tokenOk = !needToken || this.tokenUsed[tk] < SWARM.ATTACK_TOKENS;
         if (p.atomFire[i] === 1 && p.attackHold[i] <= 0 && p.attackCd[i] <= 0 && tokenOk) {
+          if (p.suicide[i]) {
+            p.attackHold[i] = BOMBER_BLAST.fuse;
+            p.dirX[i] = p.dirZ[i] = 0;
+            return;
+          }
           // ★ 远距 = 掩护性零星散射（慢 + 大散布）；近距（<20m）= 疯狂精准（统一节拍表）
           const prof = fireProfile(d);
           p.attackCd[i] = prof.cd;

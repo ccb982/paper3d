@@ -44,17 +44,20 @@ export class SeamLight {
       void main(){
         float h=v.y;
         float beam=stripe(v.x,27.,1.7)+.56*stripe(v.x,42.,-2.1);
-        float streak=.13*stripe(v.x,140.,1.1)+.12*stripe(v.x,290.,-1.3);
+        float streak=.09*stripe(v.x,140.,1.1)+.05*stripe(v.x,290.,-1.3);
         float fall=pow(max(0.,1.-h),2.3);
         float light=(.26+beam*1.45+streak)*fall + .93*exp(-h*9.);
-        float white=clamp(.12+beam*.54+exp(-h*7.)*.82+pulse*.38,0.,1.);
+        float white=clamp(.06+beam*.34+exp(-h*13.)*.74+pulse*.18,0.,1.);
         // 彩光保留包口白芯，向外散开的各束光仍能分辨颜色。
         if(rainbow){
           white=.07+.21*beam+.6*exp(-h*18.)+.12*pulse;
           light+=.28*fall;
         }
         vec3 col=mix(tint,vec3(1.),min(1.,white*white));
-        gl_FragColor=vec4(col,min(1.,power*light*(.97+pulse*.84)));
+        // 光束升起后向拉链两端淡出，避免直边截断经过的冲击环。
+        float sides=smoothstep(0.,.12,min(v.x,1.-v.x));
+        float feather=mix(sides,1.,exp(-h*18.));
+        gl_FragColor=vec4(col,feather*min(1.,power*light*(.82+pulse*.65)));
         #include <colorspace_fragment>
       }`,
   });

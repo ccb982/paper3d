@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FxRuntime } from '../../../fx';
-import { lightColors, openingLight, type GachaResultKind } from '../GachaLight';
+import { lightColors, openingLight } from '../GachaLight';
 import { PackMesh } from './PackMesh';
 import { COLS, SIDES, at } from './PackCloth';
 import { UnsealRoom } from './UnsealRoom';
@@ -9,7 +9,7 @@ import './unseal.css';
 type Gesture={id:number;mode:'zip'|'grab'|'turn';x:number;y:number;startX:number;startY:number;yaw:number;
   index:number;point:THREE.Vector3;offset:number};
 type Phase='off'|'landing'|'ready'|'opening'|'reveal';
-export type SupplyDraw={kinds:readonly GachaResultKind[]};
+export type SupplyDraw={rarities:readonly number[]};
 const V=()=>new THREE.Vector3();
 const clamp=THREE.MathUtils.clamp;
 const smooth=(s:number)=>THREE.MathUtils.smoothstep(s,0,1);
@@ -91,7 +91,7 @@ export class SupplyOpening {
     if(this.disposed||this.active)return;
     this.done=done;
     this.wasFocused=document.activeElement instanceof HTMLElement?document.activeElement:null;
-    const light=openingLight(draw.kinds);
+    const light=openingLight(draw.rarities);
     this.pack.cloth.reset();this.pack.setLight(light);
     this.room.setLight(light);
     this.elapsed=this.phaseTime=0;this.yaw=baseYaw;this.tilt=-.075;this.tiltSpeed=0;

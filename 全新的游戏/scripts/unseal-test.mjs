@@ -1,6 +1,16 @@
 // Node 22.18+   node scripts/unseal-test.mjs
 import assert from 'node:assert/strict';
 import {PackCloth, STEP, SIDES, COLS, at} from '../src/ui/base/unseal/PackCloth.ts';
+import {openingLight} from '../src/ui/base/GachaLight.ts';
+
+for(const [rarities,color] of [
+  [[], 'white'], [[3],'white'], [[4],'purple'], [[5],'gold'], [[6],'rainbow'],
+  [[3,4,3,4,3,3,4,3,3,3],'purple'], [[3,5,4,3,3,4,3,3,4,3],'gold'],
+  [[3,4,3,3,6,5,3,3,4,4],'rainbow'],
+]){
+  assert.equal(openingLight(rarities),color);
+  assert.equal(openingLight([...rarities].reverse()),color);
+}
 
 const cloth = new PackCloth();
 const v = cloth.position;
@@ -56,4 +66,4 @@ for(const x of [.1,.7,1,.5,0]){
     assert.ok(v[i+1]>=-.70601,'布面不应穿过台面');
   }
 }
-console.log('unseal: zipper, grip, impact, floor and fixed step passed');
+console.log('unseal: star colors, highest of ten, zipper, grip, impact, floor and fixed step passed');

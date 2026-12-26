@@ -1,5 +1,30 @@
 <!doctype html>
-<html lang="zh-CN"><meta charset="utf-8"><title>游戏 FxRuntime · 特效验收</title>
-<style>body{margin:0;background:#101924;color:#d0e2ec;font:16px system-ui}canvas{display:block;width:100%;height:calc(100vh - 66px)}header{display:flex;gap:12px;padding:12px;align-items:center}button,select{background:#203849;color:white;padding:8px;border:1px solid #4a6577;border-radius:4px}#status{font-size:14px}</style>
-<header><strong>游戏 FxRuntime 验收</strong><select id="group" aria-label="选择特效组"></select><button id="play">重播</button><span id="status">验证中</span></header>
-<script type="module" src="/src/fx/studio-check.ts"></script></html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>游戏 FxRuntime · 特效验收</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101924;color:#d0e2ec;font:14px system-ui,sans-serif}
+canvas{display:block}
+header{display:flex;gap:.7rem;padding:12px 3vw;align-items:center;flex-wrap:wrap;background:#132232;border-bottom:1px solid #284053}
+strong{letter-spacing:.05em;font-size:15px;margin-right:12px}
+button,select{font:inherit;background:#192f42;color:#eff8ff;padding:8px 12px;border:1px solid #415e73;border-radius:4px;cursor:pointer;max-width:100%}
+button{background:#ffc17d;color:#221a16;font-weight:bold;border-color:transparent;padding-inline:18px}
+button:hover{background:#ffd9b1}
+select:hover{border-color:#ffc17d}
+#status{color:#9fc2cb;margin-left:auto;font-size:13px}
+@media (max-width:720px){header{gap:6px}strong,#status{font-size:12px}#group{width:100%;order:1}#play,#speed{order:2}}
+</style>
+<header>
+  <strong>游戏 FxRuntime 验收</strong>
+  <select id="group" aria-label="选择特效组"></select>
+  <select id="speed" aria-label="播放速度">
+    <option value="1">正常速度</option><option value=".5">0.5 倍速</option><option value=".25">0.25 倍速</option><option value="0">暂停</option>
+  </select>
+  <button id="play">重播</button>
+  <span id="status">验证中</span>
+</header>
+<script type="module" src="/src/fx/studio-check.ts"></script>
+</html>

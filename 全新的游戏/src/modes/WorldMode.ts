@@ -132,6 +132,7 @@ import {
 import { CharacterFxManager } from '../services/fx/CharacterFxManager';
 import { createShipFireProbe } from '../services/debug/ShipFireProbe';
 import { SceneFireHazards } from '../services/combat/SceneFireHazards';
+import { BomberBursts } from '../services/combat/BomberBursts';
 import { CrystalFallContact } from '../services/combat/CrystalFallContact';
 import { ShipLandingPresentation, emergencyLandingPose, EMERGENCY_SETTLE_SECONDS } from '../services/ship/ShipLandingPresentation';
 import { DepartureSequence } from '../ui/base/DepartureSequence';
@@ -306,6 +307,8 @@ export class WorldMode implements IGameMode {
   private readonly shipFireProbe=createShipFireProbe();
   private readonly landingFire=new ShipLandingPresentation();
   private readonly fireHazards=new SceneFireHazards();
+  private readonly bomberBursts=new BomberBursts();
+  private readonly fireSurface=(x:number,z:number,y:number)=>this.deploySurfaceAt(x,z,y);
   private readonly crystalFall=new CrystalFallContact();
   private returnSequence: DepartureSequence|null=null;
   private returning=false;
@@ -625,6 +628,7 @@ export class WorldMode implements IGameMode {
     this.session = ctx.session;
     // Landing and environmental fires belong exclusively to this sortie/day.
     this.landingFire.beginDay(ctx.day);this.fireHazards.reset();this.crystalFall.reset();
+    this.bomberBursts.clear();
     this.onReturn = ctx.onReturn ?? null;
 
     // ---- ★ 创建私有物理世界 ----
@@ -996,6 +1000,7 @@ export class WorldMode implements IGameMode {
     this.swarmHooks.melee = (tk, dmg, x, z) => this.spawner.agentMelee(tk, dmg, x, z);
     this.swarmHooks.nearestTaunt = (x, z) => this.spawner.nearestTauntSentinel(x, z);
     this.swarmHooks.onAgentKilled = (mobIndex, x, y, z) => this.onAgentKilled(mobIndex, x, y, z);
+    this.swarmHooks.onAgentDetonated = (x,y,z,power) => this.bomberBursts.enqueue('fuse',x,y,z,power);
     // ★ 代理真离场（击杀/回收；升格换载体不触发）→ 对象仓同 uid 冻结副本已成孤儿：立即回收
     this.swarmHooks.onAgentRemoved = (uid) => this.spawner.dropStashByUid(uid);
     // ★ 友军世界端口（一次性注入所有友军；替代逐个体的 6 个回调）
@@ -1289,7 +1294,7 @@ export class WorldMode implements IGameMode {
         const pp = this.player.position;
         const dx = opts.x - pp.x, dz = opts.z - pp.z;
         const d = Math.hypot(dx, dz);
-        if (d < 18) this.worldUIManager?.flashExplosion(1 - d / 18);
+        if (d < 18) this.worldUIManager?.flashExplosion((1 - d / 18) * .32);
       }
       if (opts.type === 'projectile' && opts.camp === 'enemy') {
         // ★ 敌掩体非孔部分：背面豁免敌弹（方向判定；用户定 2026-09-29）
@@ -1410,6 +1415,10 @@ export class WorldMode implements IGameMode {
         return; // 不参与杂兵掉落结算
       }
       const enemy = payload.target as EnemyBase;
+      if (enemy.suicide) {
+        const {x,y,z}=enemy.position;
+        this.bomberBursts.enqueue('destroyed',x,y,z,enemy.attackPower);
+      }
       // ★ 击败普瑞赛斯 = 通关
       if (enemy === this.bossEntity) {
         this.bossEntity = null;
@@ -2175,7 +2184,10 @@ export class WorldMode implements IGameMode {
        this.ship.position.y-this.raster.surfaceHeightAt(this.ship.position.x,this.ship.position.z)<90){
       this.landingFire.updateEmergencyApproach(renderManager.fxRuntime,this.ship);
     }
-    if(this.phase==='explore')this.fireHazards.update(dt,this.landingFire.fires,this.player,this.entities,this.swarm);
+    if(this.phase==='explore'){
+      this.bomberBursts.update(dt,this.aiCtx.attack,this.swarm,this.fireSurface,this.landingFire.fires,renderManager.fxRuntime);
+      this.fireHazards.update(dt,this.landingFire.fires,this.player,this.entities,this.swarm);
+    }
     this.landingFire.update(dt,renderManager.fxRuntime,this.vis);
     this.shipFireProbe?.update(renderManager.fxRuntime,this.ship);
     renderManager.fxRuntime?.update(dt,this.camera??undefined,this.vis,this.phase==='explore');
@@ -2302,6 +2314,7 @@ export class WorldMode implements IGameMode {
     this.returnSequence?.dispose();
     this.returnSequence=null;
     this.returning=false;
+    this.bomberBursts.clear();
     this.landingFire.clear();
     // ★ 世界状态缓存：退出前落盘（同种子下次进入不重建）
     this.saveWorldStateNow();
@@ -2662,8 +2675,9 @@ export class WorldMode implements IGameMode {
   }
 
   /** ★ P2：代理被子弹击杀（掉落 + 遗物击杀统计，与实体击杀同口径） */
-  private onAgentKilled(mobIndex: number, x: number, _y: number, z: number): void {
+  private onAgentKilled(mobIndex: number, x: number, y: number, z: number): void {
     const def = this.mobDefs[mobIndex];
+    if (def?.suicide) this.bomberBursts.enqueue('destroyed',x,y,z,def.attackPower);
     if (def) this.rollDropsFromDef(def);
     if (this.session) {
       dispatchRelicEvent(this.session, RELIC_ITEM_CONFIG, 'onKill', {});
@@ -4364,6 +4378,7 @@ export class WorldMode implements IGameMode {
   private beginReturnSequence(): void {
     if(this.returning || !this.onReturn)return;
     this.returning=true;
+    this.bomberBursts.clear();
     this.landingFire.clear();
     try{this.returnSequence=new DepartureSequence(null,'return');}
     catch(err){console.warn('[WorldMode] 返航镜头不可用',err);this.finishReturnSequence();}

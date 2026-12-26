@@ -1,7 +1,5 @@
-// 奖励归属决定开包和结果卡的颜色。白光只留给空预览，没有对应的奖池条目。
-export const rewardLight = { care: 'white', inRun: 'purple', outRun: 'gold', boss: 'rainbow' } as const;
-export type GachaResultKind = keyof typeof rewardLight;
-export type OpeningLight = typeof rewardLight[GachaResultKind] | 'white';
+export type GachaResultKind = 'care' | 'inRun' | 'outRun' | 'boss';
+export type OpeningLight = 'white' | 'purple' | 'gold' | 'rainbow';
 
 export const lightColors = {
   purple: ['#a34fff'],
@@ -10,11 +8,14 @@ export const lightColors = {
   white: ['#ffffff'],
 } as const satisfies Record<OpeningLight, readonly string[]>;
 
-/** 混合十连按最高档开包，不依赖抽中顺序或星级数值。 */
-export function openingLight(kinds: readonly GachaResultKind[]): OpeningLight {
-  if (kinds.includes('boss')) return rewardLight.boss;
-  if (kinds.includes('outRun')) return rewardLight.outRun;
-  if (kinds.includes('inRun')) return rewardLight.inRun;
-  if (kinds.includes('care')) return rewardLight.care;
+/** 包口、冲击环和结果卡共用同一套星级色。 */
+export function rarityLight(rarity: number): OpeningLight {
+  if (rarity >= 6) return 'rainbow';
+  if (rarity >= 5) return 'gold';
+  if (rarity >= 4) return 'purple';
   return 'white';
+}
+
+export function openingLight(rarities: readonly number[]): OpeningLight {
+  return rarityLight(Math.max(0, ...rarities));
 }

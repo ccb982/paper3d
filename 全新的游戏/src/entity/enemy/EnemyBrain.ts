@@ -145,6 +145,7 @@ export class EnemyBrain {
       // ★ 自爆保底：范围爆炸 + 自身死亡（与 selfDestruct 行为同口径）
       ctx.attack({
         type: 'aoe',
+        bomber: 'fuse',
         source: entity,
         x: entity.position.x,
         y: entity.position.y + 0.8,

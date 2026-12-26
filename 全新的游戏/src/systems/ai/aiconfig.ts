@@ -236,13 +236,14 @@ export const SHIELD_GUARD_AI: AIConfig = mobAI({
   meleeDuration: 0.8, meleeDamage: 10,
 });
 
+export const BOMBER_BLAST = { radius: 3.2, damage: 22, fuse: 0.25 } as const;
 /** ★ 爆炸飞行怪：快速自爆型。全兵种最快 + 最脆 + 单发最痛 */
 export const BOMBER_AI: AIConfig = mobAI({
   wanderSpeed: 3, chaseSpeed: 4.2, aggroRadius: 14,
   attackRadius: 2.0, attackRange: 2.0, loseRadius: 22,
   meleeDuration: 0.45, meleeDamage: 22,
   // ★ 自爆：冲到近身 → 短引信 → 范围爆炸 + 自身死亡（用户定调）
-  suicide: { radius: 3.2, damage: 22, fuse: 0.25 },
+  suicide: BOMBER_BLAST,
 });
 
 /** ★ 远程·轻档：弩手。**射程 50m**（2026-09-20 用户定调：开火距离拉到 50m+）、射速最快、单发最低

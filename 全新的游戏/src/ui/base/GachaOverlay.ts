@@ -26,7 +26,7 @@ import { FTX_COMPOSITE_GLSL } from '../../vendor/player/core/ftxGlsl';
 import { warmupMinimap } from '../../services/ui/MinimapWarmup';
 import { FluidEffect } from '../../vendor/player/fluid/FluidEffect';
 import type { SupplyOpening } from './unseal/SupplyOpening';
-import { lightColors, rewardLight, type GachaResultKind } from './GachaLight';
+import { lightColors, rarityLight, type GachaResultKind } from './GachaLight';
 import { registerBaseAsset } from '../../services/fx/baseAssetScope';
 import { loadAssetCached, loadFtxCached } from '../../services/fx/AssetCache';
 import type { PhysicsConfig } from '../../vendor/player/core/types';
@@ -1461,7 +1461,7 @@ export class GachaOverlay {
     void this.playOpening(results);
   }
 
-  /** 结算和存档已完成。开包页只接收每张卡的奖励类别。 */
+  /** 结算和存档已完成。开包页只接收每张卡的星级。 */
   private async playOpening(results: GachaResultEntry[]): Promise<void> {
     this.pendingDraw = results;
     this.isPointerDown = false;
@@ -1474,7 +1474,7 @@ export class GachaOverlay {
         if (this.pendingDraw !== results || !this.isOpen()) return;
         this.opening = new SupplyOpening(this.renderer, this.root);
       }
-      this.opening.start({ kinds: results.map(r => r.kind) }, this.finishOpening);
+      this.opening.start({ rarities: results.map(r => r.rarity) }, this.finishOpening);
     } catch (error) {
       if (this.pendingDraw === results) this.skipFailedOpening(error);
     }
@@ -1508,7 +1508,8 @@ export class GachaOverlay {
       ].join(';');
 
       const rarityLabel = r.rarity >= 6 ? '\u26056' : r.rarity >= 5 ? '\u26055' : r.rarity >= 4 ? '\u26054' : '\u26053';
-      const color = lightColors[rewardLight[r.kind]][0];
+      const light = rarityLight(r.rarity);
+      const color = lightColors[light][0];
       item.style.borderLeftColor = color;
       const newBadge = r.isNew ? ' \uD83C\uDD95' : '';
 
@@ -1532,7 +1533,7 @@ export class GachaOverlay {
       const raritySpan = document.createElement('span');
       raritySpan.style.cssText = 'font-size:12px;padding:2px 8px;border-radius:4px;';
       raritySpan.style.cssText += 'color:'+color+';background:'+color+'25;';
-      if(r.kind==='boss')raritySpan.style.background='linear-gradient(100deg,#ff386c55,#ffe34c55,#25d9ff55,#bd49ff55)';
+      if(light==='rainbow')raritySpan.style.background='linear-gradient(100deg,#ff386c55,#ffe34c55,#25d9ff55,#bd49ff55)';
       raritySpan.textContent = rarityLabel;
 
       item.appendChild(nameDiv);
@@ -1546,7 +1547,7 @@ export class GachaOverlay {
 /** ★ 结果卡片图标：与背包/加工台同一条绘制管线（局外 FTX 纹理、局内物品色块/无人机动态播放） */
   private makeResultIcon(r: GachaResultEntry): HTMLElement {
     const box = document.createElement('div');
-    const borderColor = lightColors[rewardLight[r.kind]][0];
+    const borderColor = lightColors[rarityLight(r.rarity)][0];
     box.style.cssText = [
       'width:48px', 'height:48px', 'border-radius:8px', 'overflow:hidden', 'flex:none',
       `border:2px solid ${borderColor}`, 'background:rgba(15,15,30,0.7)',

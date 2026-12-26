@@ -1,6 +1,6 @@
-// 离屏验收：ExplosionChannel 池化 + CharacterFxManager 全局并发闸门
+// 离屏验收：编辑器空爆组池化 + CharacterFxManager 全局并发闸门（后者使用 ?bakeDeath=0 的实时模式）
 import * as THREE from 'three';
-import { ExplosionChannel } from './src/fx/channels/ExplosionChannel';
+import { FxRuntime } from './src/fx';
 import { CharacterFxManager } from './src/services/fx/CharacterFxManager';
 import { DeathAnimEffect } from './src/services/fx/DeathAnimEffect';
 import { packAlphaChannel, type DeathClip } from './src/services/fx/DeathClip';
@@ -11,45 +11,26 @@ const ok = (cond: boolean, label: string, extra = '') => {
   if (!cond) fails++;
 };
 
-// ---------- ① ExplosionChannel ----------
+// ---------- ① 编辑器空爆组 ----------
 {
   const scene = new THREE.Scene();
-  const fx = new ExplosionChannel(scene);
-  ok(scene.children.length === 1, '爆炸通道只加 1 个 group');
-  const group = scene.children[0] as THREE.Group;
-  ok(group.children.length === 12 * 13, '池 = 12 发 × 13 网格', `实际 ${group.children.length}`);
-
-  const mats = new Set<string>();
-  group.traverse((o) => {
-    const m = (o as THREE.Mesh).material as THREE.Material | undefined;
-    if (m) mats.add(m.uuid);
-  });
-  ok(mats.size === 12 * 4, '材质总数 = 12 × 4（火花共享）', `实际 ${mats.size}`);
-
-  // 同一发的 10 个火花是否共享同一材质
-  const burst0 = (fx as unknown as { bursts: { sparks: THREE.Mesh[] }[] }).bursts[0]!;
-  const sparkMat0 = burst0.sparks[0]!.material;
-  ok(burst0.sparks.every((s) => s.material === sparkMat0), '10 个火花共享 1 个材质');
-
-  const id = fx.spawn({ kind: 'explosion', x: 1, y: 2, z: 3, radius: 3 });
-  const b0 = (fx as unknown as { bursts: { id: number; active: boolean; ring1: THREE.Mesh; sparks: THREE.Mesh[] }[] }).bursts.find((b) => b.id === id)!;
-  ok(b0.active, 'spawn 后槽位 active');
-  ok(b0.ring1.visible && b0.sparks.every((s) => s.visible), 'spawn 后网格可见');
-
-  fx.update(0.3);
-  const s1 = b0.ring1.scale.x;
-  const expect = 0.35 + (0.3 / 0.55) * 3 * 0.95;
-  ok(Math.abs(s1 - expect) < 1e-6, 't=0.3 主环 scale 正确', `${s1.toFixed(4)} vs ${expect.toFixed(4)}`);
-
-  fx.update(0.3); // 总 0.6 > 0.55
-  ok(!b0.active && !b0.ring1.visible && b0.sparks.every((s) => !s.visible), '播完 → 隐藏、不销毁');
-  ok(group.children.length === 12 * 13, '播完子对象数不变（未 rebuild）');
-
-  // 连开 30 发 → 仍只 12 槽、网格数不变
-  for (let i = 0; i < 30; i++) fx.spawn({ kind: 'explosion', x: 0, y: 0, z: 0, radius: 2 });
-  ok(group.children.length === 12 * 13, '连开 30 发网格数仍 156');
-  ok((fx as unknown as { bursts: unknown[] }).bursts.length === 12, '槽位数恒 12');
-
+  const fx = new FxRuntime({scene});
+  const spawn=()=>fx.spawn({kind:'explosion', x:1, y:2, z:3, radius:3});
+  const groups=()=>scene.children.filter(g=>g instanceof THREE.Group);
+  const stale=spawn();
+  for(let i=1;i<12;i++)spawn();
+  fx.update(.1);
+  ok(groups().length===12,'空爆组最多同时保留 12 个');
+  const meshes=new Set<THREE.Object3D>();
+  scene.traverse(o=>{if(o instanceof THREE.Mesh)meshes.add(o)});
+  for(let i=0;i<30;i++)spawn();
+  stale.dispose();fx.update(.1);
+  ok(groups().filter(g=>g.visible).length===12,'连续开火复用槽位，旧句柄不会清掉新爆炸');
+  let added=0;
+  scene.traverse(o=>{if(o instanceof THREE.Mesh&&!meshes.has(o))added++});
+  ok(added===0,'复用材质与几何缓冲区');
+  fx.update(1.5);
+  ok(groups().every(g=>!g.visible),'播完隐藏');
   fx.dispose();
   ok(scene.children.length === 0, 'dispose 后 scene 干净');
 }

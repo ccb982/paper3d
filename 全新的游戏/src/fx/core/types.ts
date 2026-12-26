@@ -16,7 +16,7 @@ export interface FxPoint {
   readonly z: number;
 }
 
-/** 程序化爆炸：几何参数驱动，无资产依赖 */
+/** 编辑器爆炸组，radius 为游戏判定半径，坐标为实际爆心。 */
 export interface FxExplosionSpec {
   readonly kind: 'explosion';
   readonly x: number;

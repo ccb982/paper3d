@@ -3,7 +3,7 @@
 // ============================================================
 // 统一调度：spawn（创建实例）/ update（推进）/ reset（按效果清场）/ dispose。
 // 通道（channels/）自己持池与场景对象，但生命周期只由这里驱动：
-//   explosion  —— 程序化爆炸（geo）
+//   explosion  —— 编辑器空爆组（按伤害半径缩放）
 //   pickupGlow —— 拾取金色粒子（sprite 池）
 //   beam       : Studio package drone-beam, visual endpoints supplied by the game
 //   moon       —— 月亮 VAT + 离屏 RT（走 attachMoon，由 SkyDome 的节拍驱动）
@@ -14,7 +14,6 @@ import {FxFrame} from './FxFrame';
 import type {Visibility} from '../../services/visibility';
 import {StudioSmokeTrail,type TrailVisualSource} from '../channels/studio/StudioSmokeTrail';
 import { StudioChannel,type StudioCloudFrame } from '../channels/StudioChannel';
-import { ExplosionChannel, type ExplosionPlayback } from '../channels/ExplosionChannel';
 import { HitEffectChannel, type FxHitHandle } from '../channels/HitEffectChannel';
 import { MoonChannel } from '../channels/MoonChannel';
 import type { MoonRenderBackend, MoonSource, MoonView } from '../channels/MoonChannel';
@@ -44,7 +43,6 @@ export interface FxHitEffectConfig {
 
 export class FxRuntime {
   private readonly scene: THREE.Scene | null;
-  private explosion: ExplosionChannel | null = null;
   private pickupGlow: PickupGlowChannel | null = null;
   private studio: StudioChannel | null = null;
   private trail:StudioSmokeTrail|null=null;
@@ -77,14 +75,7 @@ export class FxRuntime {
   spawn(spec: FxSpawnSpec): FxHandle | FxBeamHandle | FxHitHandle | FxStudioHandle {
     switch (spec.kind) {
       case 'studio': return this.ensureStudio().spawn(spec);
-      case 'explosion': {
-        const playback = this.ensureExplosion();
-        const id = playback.spawn(spec);
-        return {
-          kind: 'explosion',
-          dispose: () => playback.kill(id),
-        };
-      }
+      case 'explosion': return this.ensureStudio().spawnExplosion(spec);
       case 'pickupGlow': {
         const channel = this.ensurePickupGlow();
         const id = channel.spawn(spec);
@@ -162,7 +153,6 @@ export class FxRuntime {
     this.hitEffects?.update(dt,camera,frame);
     const ancillary=()=>{
       if(camera)for(const update of this.worldPresentation)update(dt,camera,frame);
-      this.explosion?.update(dt,camera,frame);
       this.pickupGlow?.update(dt,camera,frame);
     };
     if(this.studio)this.studio.update(dt,camera,frame,ancillary);
@@ -172,7 +162,7 @@ export class FxRuntime {
 
   /** 按效果清场（模式退出等）；不影响其他效果与运行时本身 */
   resetTransient():void {
-    this.explosion?.clear();this.pickupGlow?.clear();this.hitEffects?.clear();
+    this.pickupGlow?.clear();this.hitEffects?.clear();
     this.studio?.clear();this.trail?.clear();this.lastFrame=null;
   }
   reset(kind: FxEffectKind): void {
@@ -181,7 +171,7 @@ export class FxRuntime {
       case 'moon':
         return; // 月亮视图归 SkyDome 持有，不在此清场
       case 'explosion':
-        this.explosion?.clear();
+        this.studio?.clearExplosions();
         return;
       case 'pickupGlow':
         this.pickupGlow?.clear();
@@ -201,8 +191,6 @@ export class FxRuntime {
   }
 
   dispose(): void {
-    this.explosion?.dispose();
-    this.explosion = null;
     this.pickupGlow?.dispose();
     this.pickupGlow = null;
     this.studio?.dispose();this.studio=null;
@@ -213,14 +201,6 @@ export class FxRuntime {
     this.hitShapes = null;
     for (const m of this.moonChannels) m.dispose();
     this.moonChannels.length = 0;
-  }
-
-  private ensureExplosion(): ExplosionPlayback {
-    if (!this.explosion) {
-      if (!this.scene) throw new Error('[fx] 未注入 scene，无法创建爆炸效果');
-      this.explosion = new ExplosionChannel(this.scene);
-    }
-    return this.explosion;
   }
 
   private ensurePickupGlow(): PickupGlowChannel {

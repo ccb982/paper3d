@@ -172,6 +172,7 @@ registerBehavior('selfDestruct', (entity, ctx, params) => {
     entity.aiSwingDone = true;
     ctx.attack({
       type: 'aoe',
+      bomber: 'fuse',
       source: entity,
       x: entity.position.x,
       y: entity.position.y + 0.8,

@@ -41,7 +41,9 @@ export type AttackOptions =
     }
   | {
       type: 'aoe';
-      source: EntityBase;
+      // 被打爆和代理引爆时本体已注销，使用已快照的总伤害。
+      source: EntityBase | null;
+      bomber?: 'fuse' | 'destroyed';
       x: number;
       y: number;
       z: number;
@@ -112,7 +114,14 @@ export function executeAttack(
       // 范围结算（延迟效果后续：delay 到点再结算）
       const targets = em.querySphere(opts.x, opts.z, opts.radius);
       for (const t of targets) {
-        if (t === opts.source || sameTeam(t.camp, opts.camp)) continue; // ★ 友军过滤（唯一真源）
+        if (t === opts.source) continue;
+        if (opts.bomber) {
+          if (t.hp <= 0 || t.dead || t.tierStashed || t.lifeState !== 'active') continue;
+          // 舰船与玩家同阵营，构筑物可能与敌人同阵营。爆炸只结算战斗角色。
+          const friendly = sameTeam(t.camp, 'player') && (t.entity.kind === 'player' || t.camp === 'ally');
+          const enemy = opts.bomber === 'destroyed' && t.camp === 'enemy' && t.entity.kind === 'enemy';
+          if (!friendly && !enemy) continue;
+        } else if (sameTeam(t.camp, opts.camp)) continue;
         if (Math.abs(t.position.y - opts.y) > 3) continue;
         // ★ 命中点同上：横向取爆心，纵向问目标自己（染料落在"离爆心最近的那一侧"）
         applyDamage(opts.damage, opts.source, t, {
