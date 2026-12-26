@@ -551,7 +551,7 @@ export class FastWalkEngine {
     this.t += dt;
     this.phaseT += dt;
     this.modeT += dt;
-    if (this.mode !== 'prep') this.latPhi = (this.latPhi + this.latOmega * dt) % (2 * Math.PI);
+    if (this.mode !== 'prep') this.latPhi = Math.min(Math.PI, this.latPhi + this.latOmega * dt);
 
     // First and last steps are explicit boundaries. The final marker is armed
     // only while step N is in progress, so stop is requested on its confirmation.
@@ -683,31 +683,20 @@ export class FastWalkEngine {
           zt = 0.5 * (anchorStance.foot.z + (this.anchors[this.swing]?.foot.z ?? anchorStance.foot.z));
         }
         latRef = { z: zt, vz: 0, az: 0 };
-      } else if (this.mode === 'swing') {
-        // 横向 COM 参考按摆动进度 u 做五次平滑：从当前支撑脚一侧摆向摆动脚一侧，
-        // 端点 z 速度/加速度均为 0，与双支撑保持目标无缝衔接；相位由步态进度驱动，
-        // 不受换重/落地延迟影响（延迟时目标停在落点一侧，把重心压到新脚上）。
-        const uL = clamp(this.modeT / Math.max(0.15, this.S), 0, 1);
-        const sm = uL * uL * uL * (uL * (uL * 6 - 15) + 10);
-        const dsm = 30 * uL * uL * (1 - uL) * (1 - uL);
-        const d2sm = 60 * uL * (1 - uL) * (1 - 2 * uL);
+      } else {
+        // 横向 COM 参考：半周期正弦，相位在 π 处钳住（停在脚间中线，避免长延迟后反向摆走）。
+        const phi = this.latPhi;
         const sgn = sideSign(frameStance);
         const A = this.latAmp;
-        const z0 = this.midZ + sgn * A;
-        const z1 = this.midZ - sgn * A;
-        const dur = Math.max(0.15, this.S);
-        latRef = {
-          z: z0 + (z1 - z0) * sm,
-          vz: (z1 - z0) * dsm / dur,
-          az: (z1 - z0) * d2sm / (dur * dur),
-        };
-      } else if (this.mode === 'transfer' || this.mode === 'double') {
-        // 双支撑/换重：COM 目标停在新支撑脚一侧（transfer 时新脚是 frameSwing，
-        // double 时已确认成 frameStance），保证新脚确实接重而不是停在脚间中点。
-        const targetSide = this.mode === 'transfer' ? frameSwing : frameStance;
-        latRef = { z: this.midZ + sideSign(targetSide) * this.latAmp, vz: 0, az: 0 };
-      } else {
-        latRef = { z: this.midZ, vz: 0, az: 0 };
+        if (phi < Math.PI - 1e-9) {
+          latRef = {
+            z: this.midZ + sgn * A * Math.sin(phi),
+            vz: sgn * A * this.latOmega * Math.cos(phi),
+            az: -sgn * A * this.latOmega * this.latOmega * Math.sin(phi),
+          };
+        } else {
+          latRef = { z: this.midZ, vz: 0, az: 0 };
+        }
       }
     }
     const comX = st.comX, comY = st.comY, comZ = st.comZ;
@@ -1420,8 +1409,7 @@ export class FastWalkEngine {
       this.latOmega = Math.PI / Math.max(0.45, this.stepInterval);
       this.latPhaseRefT = this.t;
       this.latPhase0 = -sideSign(candidate) * Math.PI * 0.5;
-      // 相位随支撑脚符号翻转平移 π：新旧参考在 z 与 vz 上连续（不重置到中点/零速）。
-      this.latPhi = (this.latPhi + Math.PI) % (2 * Math.PI);
+      this.latPhi = 0;
       this.setPhase('settle');
     } else if (cancelTransfer) {
       this.transferGoodT = 0;
