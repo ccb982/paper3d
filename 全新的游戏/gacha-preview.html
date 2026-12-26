@@ -16,7 +16,12 @@ aside[hidden]{display:none}aside b{font-size:26px;letter-spacing:.2em}aside p{co
 </style></head><body>
 <main><canvas></canvas></main>
 <nav aria-label="仅预览">
-<select aria-label="预览稀有度"><option value="4">四星</option><option value="5">五星</option><option value="6" selected>六星</option></select>
+<select aria-label="预览开包光效">
+  <option value="boss" selected>普瑞塞斯 · 彩色</option>
+  <option value="outRun">遗物 · 金色</option>
+  <option value="inRun">道具 · 紫色</option>
+  <option value="care">普瑞塞斯的关爱 · 白色</option>
+</select>
 <button id="count">单抽</button><button id="reset">重置</button>
 </nav>
 <aside hidden><b>交接完成</b><p>演算预览 · 不写入存档</p><button id="again">再次预览</button></aside>
@@ -30,8 +35,13 @@ const show=new SupplyOpening(gl,document.querySelector('main'));
 const pick=document.querySelector('select'),count=document.querySelector('#count'),end=document.querySelector('aside');
 function reset(){
   show.stop();end.hidden=true;
-  const rarities=count.textContent==='单抽'?[+pick.value]:[4,4,4,4,+pick.value,4,4,4,4,4];
-  show.start({rarities},()=>{end.hidden=false;document.querySelector('#again').focus()});
+  count.disabled=!pick.value;
+  const kinds=pick.value?[pick.value]:[];
+  if(pick.value && count.textContent==='十连'){
+    kinds.push(...Array(9).fill(pick.value==='care'?'care':'inRun'));
+    if(pick.value==='boss')kinds[4]='outRun';
+  }
+  show.start({kinds},()=>{end.hidden=false;document.querySelector('#again').focus()});
 }
 document.querySelector('#reset').onclick=reset;document.querySelector('#again').onclick=reset;
 pick.onchange=reset;count.onclick=()=>{count.textContent=count.textContent==='单抽'?'十连':'单抽';reset()};

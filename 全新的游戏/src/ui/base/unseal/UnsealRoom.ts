@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import type { OpeningLight } from '../GachaLight';
+import { sampleLight } from './SeamLight';
 
 function map(n:number,draw:(c:CanvasRenderingContext2D)=>void) {
   const canvas=document.createElement('canvas');canvas.width=canvas.height=n;
@@ -61,8 +63,8 @@ export class UnsealRoom {
       c.stroke(new Path2D('M132 312Q229 486 400 321M182 150Q236 31 352 154'));
     }),
   }));
-  private readonly wave=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.MeshBasicMaterial({
-    map:impactRing(),transparent:true,depthWrite:false,depthTest:false,blending:THREE.AdditiveBlending,
+  private readonly wave=new THREE.Mesh(new THREE.RingGeometry(.56,1,96),new THREE.MeshBasicMaterial({
+    map:impactRing(),vertexColors:true,transparent:true,depthWrite:false,depthTest:false,blending:THREE.AdditiveBlending,
   }));
   private readonly specks=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({
     size:.016,color:0xf6f7ff,transparent:true,opacity:.63,depthWrite:false,blending:THREE.AdditiveBlending,
@@ -75,6 +77,8 @@ export class UnsealRoom {
     floor.position.y=-.712;floor.rotation.x=-Math.PI/2;s.add(floor);
     this.shadow.position.y=-.706;this.shadow.rotation.x=-Math.PI/2;s.add(this.shadow);
     this.wave.rotation.x=-Math.PI*.5;
+    const ring=this.wave.geometry;
+    ring.setAttribute('color',new THREE.BufferAttribute(new Float32Array(ring.attributes.position.count*3),3));
     this.wave.renderOrder=10;this.wave.visible=false;s.add(this.wave);
     const dots=new Float32Array(96*3);
     this.specks.geometry.setAttribute('position',new THREE.BufferAttribute(dots,3).setUsage(THREE.DynamicDrawUsage));
@@ -94,7 +98,17 @@ export class UnsealRoom {
     cam.position.set(0,d*Math.sin(angle),d*Math.cos(angle));
     cam.lookAt(0,-.19-.07*focus,0);cam.updateProjectionMatrix();cam.updateMatrixWorld();
   }
-  reveal(t:number,time:number,origin:THREE.Vector3,tint:number){
+  setLight(light:OpeningLight){
+    const {position,color}=this.wave.geometry.attributes;
+    const c=new THREE.Color();
+    for(let i=0;i<position.count;i++){
+      const phase=Math.atan2(position.getY(i),position.getX(i))/(2*Math.PI);
+      sampleLight(c,light,phase).lerp(this.white,light==='rainbow'?.08:.28);
+      color.setXYZ(i,c.r,c.g,c.b);
+    }
+    color.needsUpdate=true;
+  }
+  reveal(t:number,time:number,origin:THREE.Vector3){
     const wave=this.wave;
     wave.visible=t>0 && t<.57;
     if(wave.visible){
@@ -102,7 +116,6 @@ export class UnsealRoom {
       wave.position.copy(origin);
       wave.position.y+=.075;
       wave.scale.setScalar(.41+5.3*(1-(1-u)**2));
-      wave.material.color.setHex(tint).lerp(this.white,.71);
       wave.material.opacity=(1-u*u)*Math.min(1,t*32);
     }
     const dot=this.specks.geometry.attributes.position;

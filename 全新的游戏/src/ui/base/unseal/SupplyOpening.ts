@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FxRuntime } from '../../../fx';
+import { lightColors, openingLight, type GachaResultKind } from '../GachaLight';
 import { PackMesh } from './PackMesh';
 import { COLS, SIDES, at } from './PackCloth';
 import { UnsealRoom } from './UnsealRoom';
@@ -8,14 +9,12 @@ import './unseal.css';
 type Gesture={id:number;mode:'zip'|'grab'|'turn';x:number;y:number;startX:number;startY:number;yaw:number;
   index:number;point:THREE.Vector3;offset:number};
 type Phase='off'|'landing'|'ready'|'opening'|'reveal';
-export type SupplyDraw={rarities:readonly number[]};
+export type SupplyDraw={kinds:readonly GachaResultKind[]};
 const V=()=>new THREE.Vector3();
 const clamp=THREE.MathUtils.clamp;
 const smooth=(s:number)=>THREE.MathUtils.smoothstep(s,0,1);
 const baseYaw=.247;
 const dropDelay=.32, readyTime=1.73;
-const inks=[0xadcaff,0xa34fff,0xffa326];
-const inkFor=(rarity:number)=>inks[rarity>=6?2:rarity===5?1:0];
 
 /** 只借用调用方的 renderer 和时钟。无奖池、存档、物品 ID 或额外动画循环。 */
 export class SupplyOpening {
@@ -44,7 +43,6 @@ export class SupplyOpening {
   private readonly listeners=new AbortController();
   private finger:Gesture|null=null;
   private phase:Phase='off';
-  private tone=inks[0];
   private elapsed=0;
   private phaseTime=0;
   private startProgress=0;
@@ -93,9 +91,9 @@ export class SupplyOpening {
     if(this.disposed||this.active)return;
     this.done=done;
     this.wasFocused=document.activeElement instanceof HTMLElement?document.activeElement:null;
-    const rarities=draw.rarities.slice(0,10);
-    this.tone=inkFor(Math.max(...rarities));
-    this.pack.cloth.reset();this.pack.setRarity(this.tone);
+    const light=openingLight(draw.kinds);
+    this.pack.cloth.reset();this.pack.setLight(light);
+    this.room.setLight(light);
     this.elapsed=this.phaseTime=0;this.yaw=baseYaw;this.tilt=-.075;this.tiltSpeed=0;
     this.pack.root.position.set(-.77,4.08,-5.2);
     this.velocity.set(0,-3.8,0);this.target.set(0,0,0);
@@ -103,7 +101,8 @@ export class SupplyOpening {
     this.lastImpact=-1;
     this.phase='landing';
     this.surface.hidden=false;
-    this.surface.style.setProperty('--seal-light','#'+this.tone.toString(16).padStart(6,'0'));
+    this.surface.dataset.light=light;
+    this.surface.style.setProperty('--seal-light',light==='rainbow'?'#fff':lightColors[light][0]);
     this.action.disabled=true;
     this.surface.focus({preventScroll:true});
     this.update(0);
@@ -267,7 +266,7 @@ export class SupplyOpening {
     for(const source of this.dust)source.isActive=this.elapsed-this.lastImpact<.083;
     pack.cloth.seamPoint(.5,this.worldOrigin);
     pack.root.localToWorld(this.worldOrigin);
-    room.reveal(reveal,this.elapsed,this.worldOrigin,this.tone);
+    room.reveal(reveal,this.elapsed,this.worldOrigin);
     this.fx.update(dt,room.camera);
     this.renderer.render(room.scene,room.camera);
     this.surface.dataset.phase=this.phase;

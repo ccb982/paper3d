@@ -1,22 +1,39 @@
 import * as THREE from 'three';
+import { lightColors, type OpeningLight } from '../GachaLight';
 import { COLS, SIDES, at } from './PackCloth';
 import { surface, dirty } from './PackSurface';
 
+const spectrum=lightColors.rainbow.map(hex=>new THREE.Color(hex));
+
+/** 在同一条连续色带上取样，内衬、光束和冲击波共用。 */
+export function sampleLight(out:THREE.Color,light:OpeningLight,phase:number){
+  if(light!=='rainbow')return out.set(lightColors[light][0]);
+  // Tiny negative phases may round to exactly one after subtracting floor.
+  // Wrap the index as well, so the rainbow seam never accesses past its palette.
+  const s=Number.isFinite(phase)?((phase%1+1)%1)*spectrum.length:0;
+  const base=Math.floor(s),i=base%spectrum.length;
+  return out.copy(spectrum[i]).lerp(spectrum[(i+1)%spectrum.length],s-base);
+}
+
 // 以两排拉链齿之间的实际空隙为光源。每列顶点只按当地的开口量发光，合上后熄灭。
 export class SeamLight {
+  readonly colors=Array.from({length:COLS+1},()=>new THREE.Color());
   private readonly material=new THREE.ShaderMaterial({
     transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,
-    uniforms:{tint:{value:new THREE.Color()},time:{value:0},pulse:{value:0}},
+    vertexColors:true,
+    uniforms:{time:{value:0},pulse:{value:0},rainbow:{value:false}},
     vertexShader:`
       attribute float gap;
       varying vec2 v;
+      varying vec3 tint;
       varying float power;
       void main(){
-        v=uv; power=gap;
+        v=uv; power=gap; tint=color;
         gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
       }`,
     fragmentShader:`
-      uniform vec3 tint;
+      varying vec3 tint;
+      uniform bool rainbow;
       uniform float time, pulse;
       varying vec2 v;
       varying float power;
@@ -31,7 +48,12 @@ export class SeamLight {
         float fall=pow(max(0.,1.-h),2.3);
         float light=(.26+beam*1.45+streak)*fall + .93*exp(-h*9.);
         float white=clamp(.12+beam*.54+exp(-h*7.)*.82+pulse*.38,0.,1.);
-        vec3 col=mix(tint,vec3(1.),white*white);
+        // 彩光保留包口白芯，向外散开的各束光仍能分辨颜色。
+        if(rainbow){
+          white=.07+.21*beam+.6*exp(-h*18.)+.12*pulse;
+          light+=.28*fall;
+        }
+        vec3 col=mix(tint,vec3(1.),min(1.,white*white));
         gl_FragColor=vec4(col,min(1.,power*light*(.97+pulse*.84)));
         #include <colorspace_fragment>
       }`,
@@ -47,12 +69,15 @@ export class SeamLight {
     const n=2*(COLS+1);
     const geometry=surface(n,index,uv);
     geometry.setAttribute('gap',new THREE.BufferAttribute(new Float32Array(n),1).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute('color',new THREE.BufferAttribute(new Float32Array(n*3),3).setUsage(THREE.DynamicDrawUsage));
     this.mesh=new THREE.Mesh(geometry,this.material);
     this.material.forceSinglePass=true;
     this.mesh.renderOrder=4;
   }
-  update(p:Float32Array,tone:THREE.Color,time:number,pulse:number){
-    const {position,gap}=this.mesh.geometry.attributes;
+  update(p:Float32Array,light:OpeningLight,open:number,time:number,pulse:number){
+    const {position,gap,color}=this.mesh.geometry.attributes;
+    // 把色带铺到已拉开的区间，半开时也能同时看到多种颜色。
+    const span=Math.max(.28,open);
     let bright=0;
     for(let i=0;i<=COLS;i++){
       const a=at(i,0),b=at(i,SIDES),width=p[b+2]-p[a+2]-.024;
@@ -60,14 +85,16 @@ export class SeamLight {
       bright+=strength;
       const x=(p[a]+p[b])*.5,y=p[b+1]+.004,z=p[b+2]-.017;
       const k=i*2;
+      const c=sampleLight(this.colors[i],light,(1-i/COLS)/span+time*.14);
+      color.setXYZ(k,c.r,c.g,c.b);color.setXYZ(k+1,c.r,c.g,c.b);
       position.setXYZ(k,x,y,z);
       position.setXYZ(k+1,x*1.64+.25,y+2.6+pulse*.7,z-.96);
       gap.setX(k,strength);gap.setX(k+1,strength);
     }
     this.mesh.visible=bright>.01;
     if(!this.mesh.visible)return;
-    gap.needsUpdate=true;dirty(this.mesh.geometry,false);
+    color.needsUpdate=gap.needsUpdate=true;dirty(this.mesh.geometry,false);
     const u=this.material.uniforms;
-    u.tint.value.copy(tone);u.time.value=time;u.pulse.value=pulse;
+    u.rainbow.value=light==='rainbow';u.time.value=time;u.pulse.value=pulse;
   }
 }

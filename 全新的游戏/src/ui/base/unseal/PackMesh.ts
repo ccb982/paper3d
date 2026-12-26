@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { Shell, Webbing, surface, dirty } from './PackSurface';
 import { SeamLight } from './SeamLight';
+import type { OpeningLight } from '../GachaLight';
 import { PackCloth, at, SIDES, COLS } from './PackCloth';
 import { fabricAtlas, endAtlas, webbingAtlas } from './Textiles';
 
@@ -45,7 +46,7 @@ export class PackMesh {
   private readonly dummy=vec();
   private readonly tmp=vec();
   private readonly scale=new THREE.Vector3(1,1,1);
-  private readonly glow=new THREE.Color();
+  private lightKind:OpeningLight='white';
   private readonly base=new THREE.Color(0x111819);
   constructor(){
     const fabric=fabricAtlas();
@@ -96,9 +97,8 @@ export class PackMesh {
     this.update(0,0,0);
   }
 
-  setRarity(color:number){
-    this.light.color.setHex(color);
-    this.glow.copy(this.light.color);
+  setLight(light:OpeningLight){
+    this.lightKind=light;
   }
   private updateLining(time:number){
     const {position,color}=this.liners.attributes,p=this.p;
@@ -106,6 +106,7 @@ export class PackMesh {
       const a=at(i,0),b=at(i,SIDES);
       const gap=Math.max(0,p[b+2]-p[a+2]-.024);
       const depth=Math.min(1,gap*1.7);
+      const glow=this.lightSheet.colors[i];
       const power=Math.min(1,gap*4)*(1.18+.1*Math.sin(time*4+i*.61)+.07*Math.cos(time*6-i*.35));
       for(let j=0;j<liningProfile.length;j++){
         const [u,y,light]=liningProfile[j], k=i*liningProfile.length+j;
@@ -113,8 +114,8 @@ export class PackMesh {
           p[a+2]*(1-u)+p[b+2]*u);
         const gain=light*power;
         const core=Math.max(0,gain-1.72)*.42;
-        color.setXYZ(k,this.base.r+gain*this.glow.r+core,this.base.g+gain*this.glow.g+core,
-          this.base.b+gain*this.glow.b+core);
+        color.setXYZ(k,this.base.r+gain*glow.r+core,this.base.g+gain*glow.g+core,
+          this.base.b+gain*glow.b+core);
       }
     }
     color.needsUpdate=true;
@@ -122,7 +123,7 @@ export class PackMesh {
   }
   update(time:number,sway:number,pulse:number){
     this.shell.update(this.p);
-    this.lightSheet.update(this.p,this.glow,time,pulse);
+    this.lightSheet.update(this.p,this.lightKind,this.cloth.progress,time,pulse);
     for(const strap of this.carry)strap.update(this.p,sway);
     for(let s=0;s<2;s++){
       const edge=s?COLS:0, attr=this.cap[s].attributes.position;
@@ -167,6 +168,7 @@ export class PackMesh {
     this.tab.rotation.z=.08+.91*Math.sin(Math.PI*open)+.24*sway;
     this.tab.rotation.y=.11*sway;
     this.cloth.seamPoint(.95-.45*open,this.light.position);
+    this.light.color.copy(this.lightSheet.colors[Math.round((.95-.45*open)*COLS)]);
     this.light.position.y+=.22;
     this.light.intensity=gain*(.46+.09*Math.sin(time*11)+pulse*1.2);
   }

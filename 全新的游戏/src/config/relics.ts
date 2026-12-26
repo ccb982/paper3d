@@ -39,7 +39,7 @@ export const RELIC_ITEM_CONFIG: Record<string, RelicItemConfig> = {
     rarity: 6,
     /** ★ 她不是遗物，是 Boss（抽卡结果标「BOSS」，不计入遗物数量/列表） */
     kind: 'boss',
-    description: '唯一的 6★（明日方舟 6★ 规则：基础 2%，50 抽未出后每抽 +2%，99 抽必出）。抽到她之后，下一次出击将进入「四维空间」——击败她，这一切就结束了。',
+    description: '唯一的 6★（本卡池 6★ 规则：基础 2%，50 抽未出后逐抽提升，100 抽必出）。抽到她之后，下一次出击将进入「四维空间」——击败她，这一切就结束了。',
     effects: [],
   },
 

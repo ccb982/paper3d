@@ -12,6 +12,8 @@ import * as THREE from 'three';
 import { FtxAsset } from '../../vendor/player/FtxAsset';
 import { Asset } from '../../vendor/player/index';
 import gachaPool from '../../config/gachaPool.json';
+import {drawCare,priestessCare,collectedCare,hasUncollectedCare} from '../../core/PriestessCare';
+import {ordinaryPool,priestessChance,gachaRates,bossPity,relicPityLimit,tierChances} from '../../core/GachaRates';
 import itemsJson from '../../config/items.json';
 import type { GameSession } from '../../core/Session';
 import { ItemManager } from '../../systems/inventory/ItemManager';
@@ -24,6 +26,7 @@ import { FTX_COMPOSITE_GLSL } from '../../vendor/player/core/ftxGlsl';
 import { warmupMinimap } from '../../services/ui/MinimapWarmup';
 import { FluidEffect } from '../../vendor/player/fluid/FluidEffect';
 import type { SupplyOpening } from './unseal/SupplyOpening';
+import { lightColors, rewardLight, type GachaResultKind } from './GachaLight';
 import { registerBaseAsset } from '../../services/fx/baseAssetScope';
 import { loadAssetCached, loadFtxCached } from '../../services/fx/AssetCache';
 import type { PhysicsConfig } from '../../vendor/player/core/types';
@@ -112,8 +115,6 @@ const HSL_FRAG_CHAR = `
  *   - 'outRun' 遗物：永久生效、进遗物面板、重置遗物保底
  *   - 'boss'  BOSS（普瑞赛斯）：唯一的 6★，牌子是「BOSS」不是「遗物」
  */
-type GachaResultKind = 'inRun' | 'outRun' | 'boss';
-
 interface GachaResultEntry {
   kind: GachaResultKind;
   id: string;
@@ -1189,12 +1190,15 @@ export class GachaOverlay {
       'white-space:pre-line',
     ].join(';');
     const relicPity = this.session.gacha?.pityCounter ?? 0;
-    info.textContent = owned
-      ? `6★ 普瑞赛斯：已获得 —— 下一次出击进入「四维空间」，击败她即通关
-遗物保底：每 10 抽内必出遗物（当前累计 ${relicPity} 抽）`
-      : `6★ 普瑞赛斯（唯一 6★）：基础 2%；连续 50 抽未出后每抽 +2%；第 99 抽必出
-当前已累计 ${pity} 抽（获得后重置）
-遗物保底：每 10 抽内必出遗物（当前累计 ${relicPity} 抽）`;
+    const baseRates='基础概率：关爱 '+gachaRates.care+'% · 道具 '+gachaRates.inRun+'% · 遗物 '+gachaRates.outRun+'% · 普瑞塞斯 '+gachaRates.boss+'%';
+    const careState=this.session.gacha??{};
+    const careCount=collectedCare(careState).length;
+    const careAvailable=hasUncollectedCare(careState);
+    const odds=(100*tierChances(pity+1,owned,careAvailable).boss).toFixed(2);
+    info.textContent = baseRates+'\n'+`关爱收集：${careCount}/${priestessCare.lines.length}`+(careAvailable?'':'（已集齐，不再抽出）')+'\n'+(owned
+      ? `6★ 普瑞塞斯已获得，下次出击进入四维空间`
+      : `6★ 普瑞塞斯（唯一 6★）：前 ${bossPity.softAfter} 抽 ${gachaRates.boss}%，之后逐抽提升，第 ${bossPity.hardAt} 抽必出。已累积 ${pity} 抽，下一抽 ${odds}%`)
+      +'\n'+`遗物保底：每 ${relicPityLimit} 抽内必出遗物（当前累积 ${relicPity} 抽）`;
     overlay.appendChild(info);
     this.root.appendChild(overlay);
 
@@ -1326,8 +1330,8 @@ export class GachaOverlay {
     if (!s.outOfRun.owned) s.outOfRun.owned = {};
 
     // ★ 单一综合池 = 物资（进背包）+ 遗物（永久生效）；kind 决定落账目标
-    type PoolEntry = { kind: 'inRun' | 'outRun'; id: string; rarity: number; weight: number; name: string; description: string };
-    const pool: PoolEntry[] = [];
+    type PoolEntry = { kind: 'inRun' | 'outRun' | 'care'; id: string; rarity: number; weight: number; name: string; description: string };
+    let pool: PoolEntry[] = [];
     for (const it of (gachaPool.items ?? [])) {
       const cfg = itemsJson.items.find((i) => i.id === it.id);
       pool.push({
@@ -1351,19 +1355,24 @@ export class GachaOverlay {
       });
     }
 
+    if (gachaPool.care?.weight > 0 && hasUncollectedCare(s.gacha)) {
+      pool.push({kind:'care', id:priestessCare.id, rarity:priestessCare.rarity,
+        weight:gachaPool.care.weight, name:priestessCare.name, description:''});
+    }
     if (pool.length === 0) {
       this.showResult([{ kind: 'inRun', id: '', name: '卡池为空', rarity: 0, description: '卡池还没有收录任何道具', isNew: false }]);
       return;
     }
 
+    pool = ordinaryPool(pool);
     let totalWeight = 0;
     for (const p of pool) totalWeight += p.weight;
     // ★ 遗物保底（2026-09-13 用户定调）：连续 10 抽未出遗物 → 下一抽必出遗物
-    const PITY_LIMIT = 10;
+    const PITY_LIMIT = relicPityLimit;
 
     // ★ 6★ 普瑞赛斯（唯一 6★）：明日方舟 6★ 规则——
-    //   基础 2%；连续 50 抽未出 6★ → 第 51 抽起每抽 +2%（第 51 抽 4%）；
-    //   第 99 抽必出（100%）；获得即重置计数
+    // Base 2%; after pull 50 increase by 1.96 percentage points each pull.
+    // Configured soft pity after 50 pulls; 100th pull guaranteed.
     const bossCfg = (gachaPool as unknown as { boss?: { id: string; rarity: number } }).boss;
 
     const results: GachaResultEntry[] = [];
@@ -1375,8 +1384,8 @@ export class GachaOverlay {
       if (bossCfg && !s.outOfRun.owned[bossCfg.id]) {
         s.gacha.bossPity = (s.gacha.bossPity ?? 0) + 1;
         const n = s.gacha.bossPity;
-        // 明日方舟 6★ 概率：≤50 抽恒 2%；第 51 抽起 +2%/抽；第 99 抽 100%
-        const chance = n <= 50 ? 0.02 : Math.min(1, 0.02 + 0.02 * (n - 50));
+    // Configured soft pity after 50 pulls; 100th pull guaranteed.
+        const chance = priestessChance(n);
         if (Math.random() < chance) {
           s.outOfRun.owned[bossCfg.id] = 1;
           s.gacha.bossPity = 0;
@@ -1408,7 +1417,15 @@ export class GachaOverlay {
         }
       }
 
-      if (picked.kind === 'inRun') {
+      if (picked.kind === 'care') {
+        results.push(drawCare(s.gacha));
+        // The final unique line can be drawn in the middle of a ten-pull.
+        // Remove the exhausted tier immediately; later slots preserve other odds.
+        if (!hasUncollectedCare(s.gacha)) {
+          pool = pool.filter(p => p.kind !== 'care');
+          totalWeight = pool.reduce((sum,p)=>sum+p.weight,0);
+        }
+      } else if (picked.kind === 'inRun') {
         // 局内道具 → 走统一入账入口（按物品偏好落层：材料进飞船仓，可用道具进玩家背包）
         //   ★ 池内目前全是消耗品/装备 → 仍是玩家背包优先；装满才回落，不再"白抽"
         const granted = this.itemManager.grantItem(picked.id, 1, 'gacha');
@@ -1444,7 +1461,7 @@ export class GachaOverlay {
     void this.playOpening(results);
   }
 
-  /** 结算和存档已完成。开包页只接收每张卡的星级。 */
+  /** 结算和存档已完成。开包页只接收每张卡的奖励类别。 */
   private async playOpening(results: GachaResultEntry[]): Promise<void> {
     this.pendingDraw = results;
     this.isPointerDown = false;
@@ -1457,7 +1474,7 @@ export class GachaOverlay {
         if (this.pendingDraw !== results || !this.isOpen()) return;
         this.opening = new SupplyOpening(this.renderer, this.root);
       }
-      this.opening.start({ rarities: results.map(r => r.rarity) }, this.finishOpening);
+      this.opening.start({ kinds: results.map(r => r.kind) }, this.finishOpening);
     } catch (error) {
       if (this.pendingDraw === results) this.skipFailedOpening(error);
     }
@@ -1491,10 +1508,14 @@ export class GachaOverlay {
       ].join(';');
 
       const rarityLabel = r.rarity >= 6 ? '\u26056' : r.rarity >= 5 ? '\u26055' : r.rarity >= 4 ? '\u26054' : '\u26053';
+      const color = lightColors[rewardLight[r.kind]][0];
+      item.style.borderLeftColor = color;
       const newBadge = r.isNew ? ' \uD83C\uDD95' : '';
 
       // ★ 牌子三态：物资（蓝）/ 遗物（金）/ BOSS（赤红）—— 普瑞赛斯走 BOSS
-      const badge = r.kind === 'boss'
+      const badge = r.kind === 'care'
+        ? '<span style="color:#eee;font-size:12px;padding:1px 6px;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.35);border-radius:4px;margin-right:6px;">关爱</span>'
+        : r.kind === 'boss'
         ? '<span style="color:#f96;font-size:12px;padding:1px 6px;background:rgba(255,86,64,0.15);border:1px solid rgba(255,86,64,0.45);border-radius:4px;margin-right:6px;">BOSS</span>'
         : r.kind === 'outRun'
           ? '<span style="color:#ff9;font-size:12px;padding:1px 6px;background:rgba(255,215,0,0.15);border:1px solid rgba(255,215,0,0.4);border-radius:4px;margin-right:6px;">遗物</span>'
@@ -1510,10 +1531,8 @@ export class GachaOverlay {
 
       const raritySpan = document.createElement('span');
       raritySpan.style.cssText = 'font-size:12px;padding:2px 8px;border-radius:4px;';
-      if (r.rarity >= 6) raritySpan.style.cssText += 'color:#ffd700;background:rgba(255,215,0,0.2);';
-      else if (r.rarity >= 5) raritySpan.style.cssText += 'color:#c8a0ff;background:rgba(170,68,170,0.2);';
-      else if (r.rarity >= 4) raritySpan.style.cssText += 'color:#8af;background:rgba(68,136,255,0.2);';
-      else raritySpan.style.cssText += 'color:#8c8;background:rgba(68,170,68,0.2);';
+      raritySpan.style.cssText += 'color:'+color+';background:'+color+'25;';
+      if(r.kind==='boss')raritySpan.style.background='linear-gradient(100deg,#ff386c55,#ffe34c55,#25d9ff55,#bd49ff55)';
       raritySpan.textContent = rarityLabel;
 
       item.appendChild(nameDiv);
@@ -1527,13 +1546,21 @@ export class GachaOverlay {
 /** ★ 结果卡片图标：与背包/加工台同一条绘制管线（局外 FTX 纹理、局内物品色块/无人机动态播放） */
   private makeResultIcon(r: GachaResultEntry): HTMLElement {
     const box = document.createElement('div');
-    const borderColor = r.rarity >= 5 ? '#c8a0ff' : r.rarity >= 4 ? '#8af' : '#8c8';
+    const borderColor = lightColors[rewardLight[r.kind]][0];
     box.style.cssText = [
       'width:48px', 'height:48px', 'border-radius:8px', 'overflow:hidden', 'flex:none',
       `border:2px solid ${borderColor}`, 'background:rgba(15,15,30,0.7)',
       'display:flex', 'align-items:center', 'justify-content:center',
     ].join(';');
     // ★ 多帧纹理：局外条目（遗物 / BOSS）按拥有数选帧（如砾小姐的爱：1件=帧1、≥2件=帧2）
+    if(r.kind==='care'){
+      box.style.color='#f6f4f1';
+      box.style.background='radial-gradient(circle,#323a42,#171c22)';
+      box.textContent='♡';
+      box.style.fontSize='30px';
+      box.setAttribute('aria-hidden','true');
+      return box;
+    }
     const isOutRun = r.kind !== 'inRun';
     const owned = isOutRun ? (this.session.outOfRun?.owned?.[r.id] ?? 0) : 0;
     const cfg = isOutRun ? RELIC_ITEM_CONFIG[r.id] : undefined;

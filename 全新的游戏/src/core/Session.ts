@@ -102,6 +102,8 @@ export interface GameSession {
   gacha: {
     pityCounter: number;
     totalPulls: number;
+    /** Run-local collected care messages; old saves may omit the field. */
+    priestessCareIds?: string[];
     /** ★ 累计**十连**次数（2026-10-27 难度曲线用）：
      *  只记 totalPulls 分不出「10 连」和「10 次单抽」⇒ 难度系数里
      *  「**十连比单抽有额外惩罚**」需要单独记账（见 systems/difficulty）。 */
