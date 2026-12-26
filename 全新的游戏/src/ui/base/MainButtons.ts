@@ -17,6 +17,7 @@
 import * as THREE from 'three';
 import { registerBaseAsset } from '../../services/fx/baseAssetScope';
 import { loadFtxCached } from '../../services/fx/AssetCache';
+import {PriestessCareDisplay} from './PriestessCareDisplay';
 
 // ============================================================
 // 主页面按钮标注（屏幕坐标 0-1，Y=0 底部，Y=1 顶部）
@@ -58,6 +59,10 @@ const BUTTON_ANNOTATIONS: ButtonAnno[] = [
 
 export class MainButtons {
   private renderer: THREE.WebGLRenderer | null = null;
+  private careDisplay:PriestessCareDisplay|null=null;
+  private careMessages:readonly string[]=[];
+  setCareMessages(messages:readonly string[]){this.careMessages=messages;this.careDisplay?.setMessages(messages);}
+  updateCare(dt:number,active:boolean){this.careDisplay?.update(dt,active);}
 
   private _btnScene: THREE.Scene | null = null;
   private _btnCamera: THREE.OrthographicCamera | null = null;
@@ -239,6 +244,10 @@ export class MainButtons {
       this._btnScene.add(mesh);
       this._btnMeshes.push(mesh);
       this._btnMaterials.set(anno.id, mat);
+      if(anno.id==='action'&&mat.map instanceof THREE.CanvasTexture){
+        this.careDisplay=new PriestessCareDisplay(mat.map,anno.corners,aspect);
+        this.careDisplay.setMessages(this.careMessages);
+      }
 
       // 底部发光阴影（黑色 glow，始终显示，自然过渡）
       const glowCanvas = document.createElement('canvas');
@@ -524,6 +533,7 @@ export class MainButtons {
   }
 
   dispose(): void {
+    this.careDisplay?.dispose();this.careDisplay=null;
     if (this._btnBoundClick && this.renderer) {
       this.renderer.domElement.removeEventListener('pointerdown', this._btnBoundClick);
       this._btnBoundClick = null;

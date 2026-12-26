@@ -59,9 +59,16 @@ const pick = () => {
   const buf = new Float64Array(3);
   w.body.com(buf);
   const st0 = g.__SQC_STAGE0 ?? null;
+  const yawOf = (key) => {
+    const bi = w.body.indexByKey.get(key);
+    if (bi === undefined) return null;
+    const q = w.body.bodies[bi].rotation();
+    return +(Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.z * q.z)) * 57.2958).toFixed(1);
+  };
   const feet = st0?.feet?.map((f) => ({
     c: f.contact ? 1 : 0, fz: +Number(f.fz || 0).toFixed(1),
     x: +Number(f.footX ?? 0).toFixed(3), z: +Number(f.footZ ?? 0).toFixed(3),
+    yaw: yawOf('foot_' + f.side),
     tilt: +Number(f.footTilt ?? 0).toFixed(3), slip: +Number(f.slipSpeed ?? 0).toFixed(3), grip: f.gripLevel,
   })) ?? null;
   const hud = (document.getElementById('hud')?.textContent ?? '');
@@ -73,6 +80,7 @@ const pick = () => {
     t: +w.clock.toFixed(3),
     com: [+buf[0].toFixed(4), +buf[1].toFixed(4), +buf[2].toFixed(4)],
     feet,
+    yaw: { footL: yawOf('foot_l'), footR: yawOf('foot_r'), pelvis: yawOf('torso') },
     cmd: cp?.cmd ?? null,
     mode: cp?.mode ?? null,
     base: /伺服: (\w+)/.exec(hud)?.[1] ?? null,

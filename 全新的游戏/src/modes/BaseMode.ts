@@ -28,6 +28,7 @@ import { CraftingOverlay } from '../ui/base/CraftingOverlay';
 import { BaseScene } from '../ui/base/BaseScene';
 import { RoomPostFx } from '../services/render/RoomPostFx';
 import { MainButtons, type ButtonId } from '../ui/base/MainButtons';
+import {collectedCare} from '../core/PriestessCare';
 import { releaseBaseAssets } from '../services/fx/baseAssetScope';
 import { DialogueView } from '../ui/shared/DialogueView';
 import { DialogueSystem } from '../systems/dialogue/DialogueSystem';
@@ -73,6 +74,7 @@ export class BaseMode implements IGameMode {
   // ★ 基地内部 3D 剖切空间（固定侧视；返回后的界面）与主按钮
   private baseScene: BaseScene | null = null;
   private mainButtons: MainButtons | null = null;
+  private careIds:readonly string[]|undefined;
   /** ★ 房间屏幕叠加（暗角；在场景直渲之后叠加） */
   private roomFx: RoomPostFx | null = null;
   private readonly shipFireProbe=createShipFireProbe();
@@ -169,6 +171,8 @@ export class BaseMode implements IGameMode {
 
     // ④ 加载主页面按钮（FTX 纹理，梯形透视；异步不阻塞进入）
     this.mainButtons = new MainButtons();
+    this.careIds=ctx.session.gacha?.priestessCareIds;
+    this.mainButtons.setCareMessages(collectedCare(ctx.session.gacha??{}).map(line=>line.text));
     this.mainButtons.onPress(id => this.onButtonPress(id));
     this.mainButtons.init(ctx.renderer!).catch(err => {
       console.error('[BaseMode] 主页面按钮加载失败:', err);
@@ -205,6 +209,7 @@ export class BaseMode implements IGameMode {
     // ① 销毁主页面按钮
     this.mainButtons?.dispose();
     this.mainButtons = null;
+    this.careIds=undefined;
 
     // ② 销毁抽卡覆盖层
     this.gachaOverlay?.dispose();
@@ -238,6 +243,12 @@ export class BaseMode implements IGameMode {
   update(dt: number): void {
     // 基地：角色行走 + 帧动画 + 镜头跟随/缩放（UI 仍为事件驱动）
     this.baseScene?.update(dt);
+    const ids=this.session?.gacha?.priestessCareIds;
+    if(ids!==this.careIds){
+      this.careIds=ids;
+      this.mainButtons?.setCareMessages(collectedCare(this.session?.gacha??{}).map(line=>line.text));
+    }
+    this.mainButtons?.updateCare(dt,!this.isUiBlocking());
     this.shipFireProbe?.updateBase(renderManager.fxRuntime);
     renderManager.fxRuntime?.update(dt,this.camera??undefined);
     // ★ 死亡特效图集：每帧烘 1~2 帧（跨帧增量，不卡基地）

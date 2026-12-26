@@ -27,6 +27,8 @@ export class StandServoCommand implements LowerBodyCommand {
   private handoffSupport: { copX: number; copZ: number; shareL?: number; shareR?: number } | null = null;
   private handoffBalance = false;
   private handoffSettledT = 0;
+  /** walk→stand 交接用完整 DCM 阻尼目标；其他交接保持旧增益。 */
+  private handoffFromWalk = false;
 
   constructor(private readonly n: number) {
     this.tauGravity = new Float64Array(n);
@@ -37,9 +39,10 @@ export class StandServoCommand implements LowerBodyCommand {
   }
 
   /** Walk→stand handoff: capture last hold pose and feasible CoP/load share. */
-  beginHandoff(cop?: { copX: number; copZ: number; shareL?: number; shareR?: number } | null): void {
+  beginHandoff(cop?: { copX: number; copZ: number; shareL?: number; shareR?: number } | null, fromWalk = false): void {
     this.holdEntryPose = true;
     this.handoffBalance = true;
+    this.handoffFromWalk = fromWalk;
     this.handoffSettledT = 0;
     (globalThis as { __SQC_STAND_HANDOFF_MODE?: unknown }).__SQC_STAND_HANDOFF_MODE = 1;
     this.handoffSupport = cop && Number.isFinite(cop.copX + cop.copZ) ? { ...cop } : null;
@@ -51,6 +54,7 @@ export class StandServoCommand implements LowerBodyCommand {
     this.stanceCenterX = 0;
     this.stanceCenterZ = 0;
     this.handoffBalance = false;
+    this.handoffFromWalk = false;
     this.handoffSettledT = 0;
     this.handoffSupport = null;
     (globalThis as { __SQC_STAND_HANDOFF_MODE?: unknown }).__SQC_STAND_HANDOFF_MODE = 0;
@@ -124,10 +128,22 @@ export class StandServoCommand implements LowerBodyCommand {
         const fz = staggered ? this.stanceCenterZ : 0.5 * (Number(st0.feet[0]?.footZ ?? 0) + Number(st0.feet[1]?.footZ ?? 0));
         const cx = Number(st0.comX) || 0, cz = Number(st0.comZ) || 0;
         const cvx = Number(st0.comVX) || 0, cvz = Number(st0.comVZ) || 0;
-        target = {
-          copX: cx + cvx / om + kp * (cx - fx),
-          copZ: cz + cvz / om + kp * (cz - fz),
-        };
+        if (this.handoffFromWalk) {
+          // 行走→站立：在捕获点目标上加入适度速度阻尼（kv 可调），避免步行末速在站立
+          // 首秒内把 COM 横向甩出 5cm，同时不像满 DCM 那样把 CoP 目标推到支撑边缘饱和。
+          const envH = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+          const kv = Math.max(0, Number(envH.SQC_STAND_WALK_HANDOFF_KV ?? 1.5) || 0);
+          const damp = (1 + kv) / om;
+          target = {
+            copX: cx + damp * cvx + kp * (cx - fx),
+            copZ: cz + damp * cvz + kp * (cz - fz),
+          };
+        } else {
+          target = {
+            copX: cx + cvx / om + kp * (cx - fx),
+            copZ: cz + cvz / om + kp * (cz - fz),
+          };
+        }
       }
       if (target && standGeo && staggered) {
         const q = projectPolyMargin({ x: target.copX, z: target.copZ }, standGeo.hull, standGeo.targetMargin);

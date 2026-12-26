@@ -1,0 +1,41 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Terminal care QA</title>
+<style>body{margin:0;background:#222d35}canvas{display:block}header{position:fixed;color:#eee;font:14px sans-serif;padding:16px}</style>
+<header>QA: simulated collected care messages; no game save.</header>
+<script type="module">
+import * as THREE from 'three';
+import {MainButtons} from './src/ui/base/MainButtons';
+import {priestessCare} from './src/core/PriestessCare';
+const gl=new THREE.WebGLRenderer({alpha:true,antialias:true});
+gl.setSize(innerWidth,innerHeight);
+document.body.appendChild(gl.domElement);
+const buttons=new MainButtons();
+const lines=priestessCare.lines.slice().sort((a,b)=>b.text.length-a.text.length).slice(0,4).map(x=>x.text);
+await buttons.init(gl);
+gl.clear();buttons.render(gl);
+const baselineDraws=gl.info.render.calls;
+const display=buttons.careDisplay;
+const original=display.ctx.getImageData(display.patch.x,display.patch.y,display.original.width,display.original.height).data;
+let fit=0,minFont=Infinity,maxFont=0,maxRows=0;for(const line of priestessCare.lines){
+  const pages=display.layout(line.text);
+  if(pages.length===1&&pages[0].rows.length<=2&&pages[0].rows.map(r=>r.text).join('')===line.text){
+    fit++;minFont=Math.min(minFont,pages[0].font);maxFont=Math.max(maxFont,pages[0].font);maxRows=Math.max(maxRows,pages[0].rows.length);
+  }
+}
+Object.assign(document.body.dataset,{minFont:String(minFont),maxFont:String(maxFont),maxRows:String(maxRows)});
+buttons.setCareMessages(lines);
+const first=display.current;
+buttons.updateCare(100,false);
+const paused=display.current===first;
+let changed=false;
+for(let i=0;i<8;i++){buttons.updateCare(9,true);if(display.current!==first){changed=true;break;}}
+gl.clear();buttons.render(gl);const careDraws=gl.info.render.calls;
+buttons.setCareMessages([]);
+const cleared=display.ctx.getImageData(display.patch.x,display.patch.y,display.original.width,display.original.height).data;
+const restored=original.every((v,i)=>v===cleared[i]);
+buttons.setCareMessages(lines);
+Object.assign(document.body.dataset,{fit:String(fit),baselineDraws:String(baselineDraws),careDraws:String(careDraws),paused:String(paused),changed:String(changed),restored:String(restored),textureSize:display.ctx.canvas.width+'x'+display.ctx.canvas.height});
+let prior=performance.now();
+gl.setAnimationLoop(now=>{buttons.updateCare(Math.min(.1,(now-prior)/1000),true);prior=now;gl.clear();buttons.render(gl);});
+window.addEventListener('pagehide',()=>{gl.setAnimationLoop(null);buttons.dispose();gl.dispose();},{once:true});
+document.body.dataset.ready='true';
+</script></html>

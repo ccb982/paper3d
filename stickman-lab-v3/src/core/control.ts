@@ -578,7 +578,7 @@ export class ControlModule {
           if (finalHandoff) {
             const snap = (globalThis as { __SQC_STAND_HANDOFF_SNAPSHOT?: { copX?: number; copZ?: number; shareL?: number; shareR?: number } }).__SQC_STAND_HANDOFF_SNAPSHOT;
             this.standCommand.beginHandoff(snap && Number.isFinite(snap.copX!) && Number.isFinite(snap.copZ!)
-              ? { copX: snap.copX!, copZ: snap.copZ!, shareL: snap.shareL, shareR: snap.shareR } : null);
+              ? { copX: snap.copX!, copZ: snap.copZ!, shareL: snap.shareL, shareR: snap.shareR } : null, true);
             this.walkHandoffStand = true;
             delete (globalThis as { __SQC_WALK_FINAL_HANDOFF?: unknown }).__SQC_WALK_FINAL_HANDOFF;
           }

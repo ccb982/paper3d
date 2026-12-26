@@ -24,7 +24,9 @@ export function readStanceFrame(w: World): StanceFrame {
   const dz = f.footR.z - f.footL.z;
   const alongOffset = f.walkAlong;
   const lateralOffset = dx * latX + dz * latZ;
-  const staggered = Math.abs(f.walkAlong) > 0.02;
+  // 脚体原点会随足跟/前掌滚动移动；2cm 会把行走末步/站立的正常滚动误判成分腿站姿，
+  // 这里只在明显前后错步（>6cm）时才走分腿交接路径。
+  const staggered = Math.abs(f.walkAlong) > 0.06;
   return {
     midX: f.midX, midZ: f.midZ,
     fwdX: f.fwdX, fwdZ: f.fwdZ,

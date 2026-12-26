@@ -1007,6 +1007,15 @@ export class FastWalkEngine {
       pX = comX + (h / G) * clamp(stopBrake * comVX, -1.4, 1.4);
       pZ = comZ + (h / G) * clamp(stopBrake * comVZ, -1.4, 1.4);
     }
+    if (this.alignMode && this.mode !== 'hold') {
+      // 蹲下前微抬挪脚：目标速度=0，用专门的 COM 位置/速度 PD 把重心钉在支撑脚/两脚中点，
+      // 避免大横向挪脚时 COM 前漂 5~6cm，随后 hold 前倾失控。
+      const alignTargetX = this.mode === 'swing'
+        ? anchorStance.foot.x
+        : 0.5 * (anchorStance.foot.x + (this.anchors[this.swing]?.foot.x ?? anchorStance.foot.x));
+      const kpA = envNum('SQC_ALIGN_X_KP', 8), kdA = envNum('SQC_ALIGN_X_KD', 8);
+      pX = comX + (h / G) * clamp(kpA * (comX - alignTargetX) + kdA * comVX, -1.6, 1.6);
+    }
     const stage2 = this.stage2Enabled && (this.mode === 'double' || this.mode === 'hold')
       ? computeWalkStage2({
           w, st, phase: `double.${this.doublePhase ?? 'correct'}`,
@@ -1301,8 +1310,9 @@ export class FastWalkEngine {
       // 之前为防 hold 死等把速度/中心一起放宽到 0.45m/s、8cm，会让行走末步在 COM 仍远离脚中线时
       // 就宣告 standing，随后蹲下预对齐阶段直接后倒（“行走后蹲起爆”）。急停(slipStop)才保留放宽。
       const stopGate = this.stopRequested || this.slipStop;
+      // 交接给 StandCommand 前把 COM 收回双支撑中心且速度基本归零；否则站立首秒的残余速度会变成 5~8cm 漂移。
       const centerLimit = this.slipStop ? 0.08 : this.stopRequested ? envNum('SQC_FAST_STOP_READY_CENTER', 0.035) : envNum('SQC_FAST_STAND_READY_CENTER', 0.015);
-      const speedLimit = this.slipStop ? 0.45 : this.stopRequested ? envNum('SQC_FAST_STOP_READY_SPEED', 0.12) : envNum('SQC_FAST_STAND_READY_SPEED', 0.06);
+      const speedLimit = this.slipStop ? 0.45 : this.stopRequested ? envNum('SQC_FAST_STOP_READY_SPEED', 0.04) : envNum('SQC_FAST_STAND_READY_SPEED', 0.06);
       const centerOk = centerErr <= centerLimit;
       const standUpOk = sf.contact && wf.contact
         && Math.abs(st.comY - this.comY0) <= (stopGate ? 0.30 : envNum('SQC_FAST_STAND_READY_COM_TOL', 0.03))
