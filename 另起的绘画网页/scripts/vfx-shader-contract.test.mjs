@@ -51,3 +51,15 @@ test('shared cloud material and ghost fill use existing samples with no extra te
   assert.match(shader,/echoBand=.*echoRadius/)
   assert.doesNotMatch(shared,/sampler|texture2D\(|texelFetch\(/)
 })
+
+test('cloud ghost has a separate alpha and composites in the original fragment',()=>{
+  assert.match(shader,/float auxiliary=0\./)
+  assert.match(shader,/float auxAlpha=coverage\*sat\(auxiliary\)/)
+  assert.match(shader,/cloudComposite\(col\*vPower,mainAlpha,auxiliaryTint\*vPower,auxAlpha\)/)
+})
+
+test('procedural particle radiance uses a separate alpha composition and existing instance slot',()=>{
+  assert.match(shader,/if\(uKind==2 && !uFtx\)\{[\s\S]*?vec3 radiance=/)
+  assert.match(shader,/float opacity=pow\(energy,mix\(\.5,1\.\/3\.,vOutline\.x\)\)/)
+  assert.match(renderer,/r\.kind==='spark'\)\{[\s\S]*?aRig2'\)\.setXYZW\(k,0,0,q\.blend==='add'\?1:0,0\)/)
+})

@@ -3,9 +3,11 @@ import { aimBeam, BEAM_PARTS, beamLength, isBeamKind, spansBeam, type BeamPart }
 
 /** 单体定义只保存一次，组内轨道只持有引用、时序及局部覆盖。 */
 export const KINDS = {
+  // 通用斩击、剑气的基础单体。复用几何/材质，轨迹及外观通过实例数据驱动。
   ribbon: ['弧光刀锋', '弧度', '刃宽', '弧长方向展开，沿刀背抽丝'],
   ring: ['环形冲击', '透视', '环宽', '双环扩散与刻度扫光'],
-  spark: ['碎星迸射', '散角', '拖尾', '种子驱动的菱形碎光和针状拖尾'],
+  // 通用粒子系统的第一种材质，未来可复用发射、运动、寿命和拖尾模块。
+  spark: ['碎星迸射', '散角', '拖尾', '随机碎晶、渐变光核与云纹尾迹'],
   smoke: ['流云烟尘', '上升', '蓬松', '错层烟团与受光边缘'],
   decal: ['星轨刻印', '透视', '刻线', '旋转星芒、刻印与地面余光'],
   sheet: ['手绘贴片', '扩张', '消散', '按原画布比例显示 FTX'],
@@ -139,7 +141,7 @@ export function newUnit(kind: PresetId, id: string = uid()): Unit {
     ribbon: { color: '#28e7ff', shape: .72, width: .56, warp: .11, cloud:.65 },
     ring: { color: '#648aff', shape: .48, width: .38, cloud:.58 },
     smoke: { color: '#929ffe', shape: .55, width: .52, count: 10, blend: 'normal', opacity: .78, cloud: .85 },
-    spark: { color: '#ffd78a', count: 46, width: .6, shape: .95, cloud: .35 },
+    spark: { color: '#ffd78a', count: 34, width: .6, shape: .95, cloud: .35 },
     decal: { color: '#a776ff', width: .49, shape: .45, cloud: .42 },
     sheet: { color: '#ffffff', tint: 0, shape: .14, width: .32, blend: 'normal' },
     outline: { color: '#53f6ff', shape: .55, width: .42, cloud: .42, blend: 'add' },

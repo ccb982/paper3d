@@ -14,7 +14,7 @@ import { measureDraws } from './ftxTiming'
 import { pixelsPerUnit } from '../transformMath'
 import { DEFAULT_WARP, WARP_MODES } from '../runtime/warpModes'
 import { beamFrame, BEAM_ID, isBeamKind } from '../runtime/beam'
-import { smokeSeedNext, smokeVariant, type SmokeChannel } from '../runtime/smoke'
+import { nextPlaybackSeed, particleVariant, type PlaybackChannel } from '../runtime/particleRandom'
 
 const kindId: Record<PresetId,number> = {
   ribbon:0, ring:1, spark:2, smoke:3, decal:4, sheet:5, outline:6,
@@ -92,7 +92,7 @@ export class PreviewRenderer {
   private lite=false
   private zoom=1
   private showNoise=false
-  private smokeChannel:SmokeChannel='stage'
+  private playbackChannel:PlaybackChannel='stage'
   private playbackSeeds={stage:Math.floor(Math.random()*0x100000000),detail:Math.floor(Math.random()*0x100000000)}
   private materialSeed={value:(this.playbackSeeds.stage>>>8)/16777216}
   private clock={value:0}
@@ -217,25 +217,25 @@ export class PreviewRenderer {
     return rows
   }
   /** 槽位按需借用，切组、悬停、改粒子数都保留已分配的网格和材质。 */
-  restartPlayback(channel:SmokeChannel=this.smokeChannel) {
-    this.playbackSeeds[channel]=smokeSeedNext(this.playbackSeeds[channel])
-    if(channel!==this.smokeChannel)return
+  restartPlayback(channel:PlaybackChannel=this.playbackChannel) {
+    this.playbackSeeds[channel]=nextPlaybackSeed(this.playbackSeeds[channel])
+    if(channel!==this.playbackChannel)return
     this.materialSeed.value=(this.playbackSeeds[channel]>>>8)/16777216
     for(let i=0;i<this.batchCount;i++){
       const b=this.meshes[i]
-      b.rows.forEach((row,k)=>this.setSmokeVariant(b,k,row))
+      b.rows.forEach((row,k)=>this.setParticleVariant(b,k,row))
     }
   }
 
-  private setSmokeVariant(b:Batch,k:number,row:Row){
-    if(row.kind!=='smoke'||row.look.texture)return
-    const variant=smokeVariant(row.id,this.playbackSeeds[this.smokeChannel],particleCount(row,this.lite))
-    b.buffers.setSmokeVariant(k,variant.count,variant.seed)
+  private setParticleVariant(b:Batch,k:number,row:Row){
+    if((row.kind!=='smoke'&&row.kind!=='spark')||row.look.texture)return
+    const variant=particleVariant(row.id,this.playbackSeeds[this.playbackChannel],particleCount(row,this.lite),row.kind==='spark'?.72:.80)
+    b.buffers.setParticleVariant(k,variant.count,variant.seed)
   }
 
-  configure(plan:Plan,zoom:number,noise:boolean,smokeChannel:SmokeChannel='stage') {
-    this.smokeChannel=smokeChannel
-    this.materialSeed.value=(this.playbackSeeds[smokeChannel]>>>8)/16777216
+  configure(plan:Plan,zoom:number,noise:boolean,playbackChannel:PlaybackChannel='stage') {
+    this.playbackChannel=playbackChannel
+    this.materialSeed.value=(this.playbackSeeds[playbackChannel]>>>8)/16777216
     const {lite}=plan
     if(lite!==this.lite || zoom!==this.zoom){
       this.lite=lite
@@ -286,7 +286,7 @@ export class PreviewRenderer {
         }
         b.geoKey=geoKey
       }
-      buffers.begin(n,first.kind==='smoke'&&!l.texture)
+      buffers.begin(n,(first.kind==='smoke'||first.kind==='spark')&&!l.texture)
       items.forEach((r,k)=>{
         const {look:q}=r
         const rgb=parseInt(q.color.slice(1),16)
@@ -297,12 +297,15 @@ export class PreviewRenderer {
         buffers.getAttribute('aPowerWarp').setXYZW(k,q.power,WARP_MODES[q.warpMode??DEFAULT_WARP].id,slot,q.residualGain??1)
         buffers.getAttribute('aStyle').setXYZW(k,q.shape,q.width,q.warp,q.cloud)
         buffers.getAttribute('aTime').setXYZW(k,r.start,r.start+r.life,q.tint,seed(r.id))
-        this.setSmokeVariant(b,k,r)
+        this.setParticleVariant(b,k,r)
         if(r.kind==='outline'){
           const base=b.outline!
           buffers.getAttribute('aRig').setXYZW(k,base.params.expand.duration,base.params.expand.easing==='easeOut'?1:0,
             base.variant.spin,base.variant.scaleX)
           buffers.getAttribute('aRig2').setXYZW(k,base.variant.scaleY,base.extent,0,0)
+        }else if(r.kind==='spark'){
+          // 程序粒子未来共用发射、运动、拖尾和材质；现阶段只传递混合类型。
+          buffers.getAttribute('aRig2').setXYZW(k,0,0,q.blend==='add'?1:0,0)
         }else if(isEnergyKind(r.kind)){
           buffers.getAttribute('aRig').setXYZW(k,q.glow??ENERGY_DEFAULTS.glow,q.shards??ENERGY_DEFAULTS.shards,q.blend==='add'?1:0,0)
           if(isBeamKind(r.kind))this.writeBeam(buffers,k,r)

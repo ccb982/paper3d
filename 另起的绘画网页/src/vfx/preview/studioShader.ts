@@ -4,6 +4,7 @@ import { STUDIO_WARP_GLSL } from './studioWarp'
 import { BEAM_GLSL } from '../runtime/beamGlsl'
 import { SMOKE_GLSL } from '../runtime/smokeGlsl'
 import { CLOUD_MATERIAL_GLSL } from '../runtime/cloudMaterialGlsl'
+import { SPARK_VERTEX_GLSL, SPARK_FRAGMENT_GLSL } from '../runtime/sparkGlsl'
 
 /* ============================================================
  * 特效单体 Shader 契约（所有单体共用这一份源码，只编译一次）
@@ -25,9 +26,14 @@ import { CLOUD_MATERIAL_GLSL } from '../runtime/cloudMaterialGlsl'
  *    不得写死颜色常量或依赖 gl_InstanceID 以外的全局随机。
  *
  * 3. 每个单体的着色器要求（详见顶点/片元分支内注释）：
- *    uKind=0 ribbon：窄条展开弧刃，shape 控弧度、width 控刃宽；
+ *    uKind=0 ribbon：基础斩击 / 剑气单体，未来多数斩击技能共享此轨迹渲染原语；
+ *                    近身挥砍、远程剑气、横扫均由轨迹、曲率、宽度、颜色及时间参数组合，
+ *                    不为技能新建单体/着色器。轨迹与材质保持分离，允许复用同一条带实例。
  *    uKind=1 ring  ：环形带扩散，shape 控透视椭圆、width 控环宽；
- *    uKind=2 spark ：种子化碎星/针状拖尾，shape 控散角、width 控拖尾；
+ *    uKind=2 spark ：通用粒子系统的原型，碎星仅为第一种粒子材质，不是最终独立系统；
+ *                    后续拆分发射器、种子化生成、运动/寿命、拖尾及材质，支持不同粒子形态、
+ *                    任意颜色与合理范围随机，保持实例池、批处理和共享云纹理；
+ *                    shape 控散角、width 控拖尾。禁止为每种粒子效果重新编译 shader。
  *    uKind=3 smoke ：错层烟团，shape 控上升、width 控蓬松；
  *    uKind=4 decal ：八重对称星轨刻印，shape 控透视、width 控刻线；
  *    uKind=5 sheet ：手绘贴片，仅做等比适配、缩放与消散遮罩；
@@ -66,7 +72,7 @@ float square(float x){return x*x;}
 mat2 turn(float a) {float c=cos(a),s=sin(a);return mat2(c,s,-s,c);}
 `
 
-export const vertexShader = common + /* glsl */ `
+export const vertexShader = common + SPARK_VERTEX_GLSL + /* glsl */ `
 uniform bool uFtx;
 attribute vec4 aPose;
 attribute vec4 aColor;
@@ -77,6 +83,7 @@ attribute vec4 aPowerWarp;
 //             aRig2 = (Y 外扩倍率, 径向半径范围, 保留, 保留)
 // 火焰、激光、魔法子弹复用 aRig.xyz 存辉光、碎片密度、加色标记。
 // 光束用 aRig.w 选择单体，aRig2 存裁剪中心到两端的距离、可见半长和半高。
+// 程序粒子使用 aRig2.z 保存混合模式，供光能合成使用；aRig.w 仍为粒子索引。
 attribute vec4 aRig;
 attribute vec4 aRig2;
 flat out int vWarpMode;
@@ -117,22 +124,60 @@ void main() {
   } else if(uKind==2 || uKind==3) {
     // spark / smoke：同一实例模板按种子展开成多个粒子；count 决定实例数量，
     // shape/width 分别改变散角/上升与拖尾/蓬松，颜色与透明度由 aColor 决定。
-    float i=(uKind==3&&!uFtx)?aRig.w:float(gl_InstanceID % uParticles);
+    float i=!uFtx?aRig.w:float(gl_InstanceID % uParticles);
     vec3 s=fract((i+seed*17.)*vec3(.618034,.754878,.438579)+vec3(.2,.4,.14));
     float a=sat((t-.15*s.y)/(.56+.28*s.z));
     vPhase.y=a;
     vPhase.z=s.z;
     float r=(s.x-.5)*TAU;
     if(uKind==2){
-      r=r*shape+1.570796;
-      vec2 dir=vec2(cos(r),sin(r));
-      float d=(1.-pow(1.-a,3.))*(.32+s.y*.86);
-      float hw=(.004+.017*w)*(.45+s.z);
-      float len=(.024+w*.22)*(.32+s.y)*(.18+1.-a);
-      bool star=(gl_InstanceID % uParticles)%7==0;
-      vPhase.z=star ? -max(.0001,s.z) : s.z;
-      vec2 offs=star ? turn(.32+a*.72)*p*hw*4.8 : turn(r)*vec2(p.x*len,p.y*hw);
-      q=dir*d+offs-vec2(0.,a*a*.31);
+      if(uFtx){
+        r=r*shape+1.570796;
+        vec2 dir=vec2(cos(r),sin(r));
+        float d=(1.-pow(1.-a,3.))*(.32+s.y*.86);
+        float hw=(.004+.017*w)*(.45+s.z);
+        float len=(.024+w*.22)*(.32+s.y)*(.18+1.-a);
+        bool star=(gl_InstanceID % uParticles)%7==0;
+        vPhase.z=star ? -max(.0001,s.z) : s.z;
+        vec2 offs=star ? turn(.32+a*.72)*p*hw*4.8 : turn(r)*vec2(p.x*len,p.y*hw);
+        q=dir*d+offs-vec2(0.,a*a*.31);
+      }else{
+        // Independent pseudo-random draws instead of a shifted low-discrepancy lattice.
+        uint key=sparkHash(uint(seed*16777216.)^sparkHash(uint(i)+1u));
+        vec3 sr=vec3(sparkRandom(key,11u),sparkRandom(key,29u),sparkRandom(key,71u));
+        vec3 extra=vec3(sparkRandom(key,131u),sparkRandom(key,197u),sparkRandom(key,257u));
+        a=sat((t-.16*extra.x)/(.54+.32*extra.y));
+        vPhase.y=a;
+        float angle=(sr.x-.5)*TAU*shape+1.570796;
+        vec2 dir=vec2(cos(angle),sin(angle));
+        float distance=.32+sr.y*.86;
+        float d=(1.-pow(1.-a,3.))*distance;
+        // A continuous distribution: a few long luminous comets, many tiny fragments.
+        // Main comet slots use a seed-shifted permutation; each still has independent shape.
+        bool hero=mod(i+floor(seed*4.),4.)<.5;
+        float rank=hero?(.76+.24*extra.z):(.12+.49*smoothstep(.15,.9,extra.z));
+        float hw=(.004+.017*w)*(.72+.73*sr.z);
+        float maxLen=(.024+w*.22)*(.32+sr.y)*(.18+1.-a)*(hero?2.1:1.05);
+        float age=max(0.,a-(.10+.40*rank));
+        vec2 center=dir*d-vec2(0.,a*a*.31);
+        vec2 past=dir*((1.-pow(1.-age,3.))*distance)-vec2(0.,age*age*.31);
+        vec2 chord=center-past;
+        float span=length(chord);
+        vec2 heading=span>.00001?chord/span:dir;
+        // At most ceil(count/7) glints; other particles carry individual tail lengths.
+        bool star=mod(i+floor(seed*7.),7.)<.5;
+        vPhase.z=star?-max(.0001,extra.z):max(.0001,extra.z);
+        float prominence=.27+.73*rank;
+        vEnergy=vec3(.28+.72*prominence,extra.y,rank);
+        vOutline.x=aRig2.z; // 程序粒子：选择与透明画布相符的光能分配。
+        float lengthScale=min(maxLen,max(hw*2.0,span*.94))*(hero?1.:(.42+.58*rank));
+        float widthScale=hw*(hero?(2.05+.75*extra.z):(.65+.35*extra.z));
+        // The trailing quad follows the chord from actual earlier motion, not an arbitrary rotation.
+        vec2 normal=vec2(-heading.y,heading.x);
+        vec2 offs=star?turn((extra.z-.5)*TAU+a*.9)*p*hw*(2.1+2.7*rank):
+          heading*(p.x-.59)*lengthScale+normal*p.y*widthScale;
+        q=center+offs;
+      }
     }else{
       // Smoke: seeded overlapping density volumes; no fixed ribbon silhouette.
       a=uFtx?sat((t-.16*s.y)/(.79+.19*s.z)):
@@ -259,6 +304,7 @@ float flashRays(vec2 p,float phase){
 ${BEAM_GLSL}
 ${SMOKE_GLSL}
 ${CLOUD_MATERIAL_GLSL}
+${SPARK_FRAGMENT_GLSL}
 float density(vec2 p){
   if(!uCloud) return .5;
   vec2 pos=fract(p);
@@ -338,6 +384,7 @@ void main(){
   // 所有颜色都从 ink（aColor 或 FTX 采样结果）推导，禁止在分支内写死颜色常量。
   float body=0., hot=0.;
   float halo=0., accent=0.;
+  float auxiliary=0.;
   if(uKind==0){
     // ribbon：shape 改弯曲幅度，width 改刃宽；颜色替换只影响 ink。
     float x=uv0.x;
@@ -355,8 +402,11 @@ void main(){
     float strands=drag*peak(g+.34*taper,35.)*smoothstep(.24,.84,n+.18);
     body=slab*(.67-.5*cut)+peak(outer,28.)*.76+arc*.86+inner+strands*.85;
     // Wispy residual fill behind the cutting edge, bounded by the original ribbon mesh.
-    float wake=peak(g+(.37+.07*sin(ghostPhase))*taper,13.)*smoothstep(-.94,-.54,g)*(1.-smoothstep(-.10,.02,g));
-    body+=.36*wake*ghostDensity*taper*(1.-.30*t);
+    float wakeCenter=g+(.46+.10*sin(ghostPhase))*taper;
+    float wake=falloff(wakeCenter/max(.06,.36*taper))*(1.-smoothstep(-.11,.02,g));
+    float echoBlade=peak(g+.62*taper,245.)+.65*peak(g+.79*taper,135.);
+    float tail=smoothstep(.02,.13,x)*(1.-smoothstep(.70,.99,x))*taper;
+    auxiliary=ghostDensity*tail*(1.47*wake+.74*echoBlade)*(1.-.23*t);
     // 沿已有刃线移动的高光，色块与细丝共用这次采样。
     float glint=peak(x-(t*2.65-.19),100.);
     hot=lineAt(outer,.049*taper)*(.72+.75*glint)+.49*peak(outer,530.)+(.32+.61*glint)*arc;
@@ -377,25 +427,45 @@ void main(){
     float dash=lineAt(y-.19,.022)*step(.3,fract(x*48.-2.*t));
     body=peak(y,32.)*.7+lineAt(v,broad)*(.3+.4*broken)+dash+echo;
     body+=spike*peak(v+.32,6.)*.94+broken*lineAt(v+.23*blade,.045);
-    body+=.27*ghostDensity*peak(v+.27+.055*sin(ghostPhase),14.)*smoothstep(-.89,-.62,v)*(1.-smoothstep(-.10,.10,v));
+    float echoFog=peak(v+.38+.07*sin(ghostPhase),12.)*smoothstep(-.99,-.78,v)*(1.-smoothstep(-.06,.10,v));
+    float echoTrace=peak(v+.58+.065*cos(ghostPhase),250.);
+    auxiliary=ghostDensity*(1.12*echoFog+.78*echoTrace)*(1.-.30*t);
     hot=lineAt(y,.026+broad*.11)+.52*echo+spike*.4*peak(y,4.);
     alpha*=1.-smoothstep(.79,1.,abs(p.y));
   }else if(uKind==2){
     // spark：vPhase.z<0 画星芒轮廓，否则画菱形碎片；形状由顶点阶段参数决定。
     vec2 z=abs(p);
-    if(vPhase.z<0.){
-      float rays=max(peak(p.x,970.)*peak(p.y,5.),peak(p.y,970.)*peak(p.x,5.));
-      body=peak(length(z),15.)+rays;
-      hot=rays+lineAt(z.x+z.y,.19);
+    if(uFtx){
+      if(vPhase.z<0.){
+        float rays=max(peak(p.x,970.)*peak(p.y,5.),peak(p.y,970.)*peak(p.x,5.));
+        body=peak(length(z),15.)+rays;
+        hot=rays+lineAt(z.x+z.y,.19);
+      }else{
+        float tip=1.-abs(p.x-.45)*.69;
+        body=lineAt(z.y,.55*max(0.,tip))*.78+peak(p.y,11.);
+        hot=lineAt(z.y,.19*max(0.,tip))*smoothstep(-.6,.55,p.x);
+        body*=smoothstep(-1.,-.2,p.x);
+      }
+      alpha*=1.+noise*.9;
+    }else if(vPhase.z<0.){
+      // Small irregular four-point star with off-axis glint and a granular outer glow.
+      vec2 g=turn(.37*sin(seed*TAU))*p;
+      float rays=max(peak(g.x,1080.)*peak(g.y,5.),.63*peak(g.y,1150.)*peak(g.x,9.));
+      float diagonal=glint(turn(.65)*g/vec2(.57,.28));
+      body=.25*falloff(length(z))+.65*rays+.10*diagonal;
+      hot=.68*rays+facet(.16-z.x-z.y)+.19*diagonal;
+      auxiliary=ghostDensity*.29*falloff(length(g)*1.20);
+      alpha*=vEnergy.x;
     }else{
-      float tip=1.-abs(p.x-.45)*.69;
-      body=lineAt(z.y,.55*max(0.,tip))*.78+peak(p.y,11.);
-      hot=lineAt(z.y,.19*max(0.,tip))*smoothstep(-.6,.55,p.x);
-      body*=smoothstep(-1.,-.2,p.x);
+      vec3 trail=sparkTrail(p,seed,a,vEnergy,ghostDensity,material,noise);
+      body=trail.x;hot=trail.y;auxiliary=trail.z;
+      alpha*=vEnergy.x;
     }
-    alpha*=smoothstep(0.,.09,a)*(1.-smoothstep(.42,1.,a))*(1.-smoothstep(.73,1.,max(z.x,z.y)));
-    alpha*=1.+noise*.9;
-    hot*=1.32-.82*a;
+    float particleLife=smoothstep(0.,.09,a)*(1.-smoothstep(uFtx?.42:.46,1.,a));
+    if(!uFtx) alpha=vEnergy.x*particleLife*(1.-smoothstep(.84,1.,t));
+    else alpha*=particleLife;
+    alpha*=1.-smoothstep(.81,1.,max(z.x,z.y));
+    hot*=1.24-.64*a;
   }else if(uKind==3){
     // smoke：由实例种子决定每团上升位置，shape/width 改体积与受光边缘。
     float light=.52*p.y+.26*p.x+noise*.40;
@@ -469,14 +539,13 @@ void main(){
     float inset=lineAt(r-(.18+.28*square(1.-2.*f)),lw*.72);
     float halo=lineAt(r-.87,lw)+lineAt(r-.64,lw)+lineAt(r-.61,lw*.5);
     body=(halo+star+inset+ray+glyph+ticks)*(.82+noise*.48)+peak(r-.73,230.)*.25+peak(r,25.)*.68;
-    // A faint delayed copy of the star+ring is filled by moving cloud density.
-    // It is not a solid disc and never obscures the fine original glyph strokes.
+    // A single restrained, partial echo in the outer ring; leave the original seal untouched.
     float echoAngle=abs(fract((theta-.035-.017*sin(ghostPhase)-t*.08)*8.+.5)-.5);
-    float echoRadius=.30+(.35+.05*cos(ghostPhase))*square(1.-2.*echoAngle);
-    float echoBand=peak(r-echoRadius-.042,75.)*smoothstep(.20,.33,r)*(1.-smoothstep(.72,.88,r));
-    float ghostRing=peak(r-.78,125.)*(.46+.54*smoothstep(.06,.36,echoAngle));
-    float fill=ghostDensity*(.72*echoBand+.38*ghostRing)*smoothstep(.07,.28,t)*(1.-smoothstep(.65,1.,t));
-    body+=.46*fill;
+    float echoRadius=.82+.026*sin(ghostPhase+TAU*theta);
+    float echoBand=peak(r-echoRadius,170.)*smoothstep(.70,.78,r)*(1.-smoothstep(.88,.96,r));
+    float brokenEcho=smoothstep(.25,.46,echoAngle)*smoothstep(.1,.66,material);
+    auxiliary=ghostDensity*echoBand*brokenEcho*.39
+      *smoothstep(.20,.40,t)*(1.-smoothstep(.65,.95,t));
     // 一次扫光依次点亮刻线，复用现有距离场。
     hot=(.38+.72*peak(r-(.12+1.65*t),110.))*(glyph+star+ticks)+peak(r,450.)+lineAt(c,.009)*peak(r-.86,60.);
     alpha=smoothstep(0.,.17,t)*(1.-smoothstep(.6,1.,t));
@@ -584,8 +653,9 @@ void main(){
     float streak=facet(.051*plume-abs(center-.013*gap));
     body=(ribbon+.86*wings)*plume+filament*plume*.73+sparks;
     // Cloud-filled wakes remain bounded to the tail, never the crystal head.
-    float cloudTail=plume*ghostDensity*falloff((center-.065*sin(ghostPhase+f*6.)*plume)/(.24+(.24+.06*cos(ghostPhase))*plume))*(1.-smoothstep(.70,1.,f));
-    body+=.47*cloudTail;
+    float cloudTail=plume*ghostDensity*falloff((center-.10*sin(ghostPhase+f*6.)*plume)/(.30+(.44+.08*cos(ghostPhase))*plume))*(1.-smoothstep(.82,1.,f));
+    float trailEcho=peak(upper+.05,110.)+peak(lower-.05,110.);
+    auxiliary=1.52*cloudTail+.49*ghostDensity*plume*trailEcho;
     hot=plume*(.51*wings+1.16*streak)+.61*sparks;
     // 菱形晶核的亮暗切面、带缺口的前弧、侧向破空刃。
     vec2 v=z/(.61+.39*charge+.08*surge);
@@ -606,7 +676,7 @@ void main(){
     hot+=.71*face+.38*facet(.18-diamond)+.76*sun+.26*tip+.06*orbit;
     accent=.72*glyph+.82*shard+.94*plume*filament;
     halo=(1.21*peak(r,8.)+.51*peak(bow,38.)*cut+surge*peak(r-.66,55.))*falloff(r);
-    halo+=.89*plume*peak(center,11.)*falloff(1.45*center)*falloff(f)+.42*cloudTail;
+    halo+=.89*plume*peak(center,11.)*falloff(1.45*center)*falloff(f);
     alpha=charge*(1.-smoothstep(.86,1.,t));
   }
   // Shared material modulates pigment, body and scattered light, never geometry.
@@ -626,6 +696,8 @@ void main(){
     hot*=mix(1.,mix(.91,1.03,material),paintedWeight*(1.-core)*.48);
   }
   float coverage=sat(alpha*mask*vColor.a);
+  // Auxiliary light is a distinct density/opacity layer, not a second draw.
+  vec3 auxiliaryTint=mix(ink,vec3(1.),.27+.19*materialVein);
   if(uKind>=7){
     // 深色外沿、饱和受光面、极窄高光都从当前主色求出。辉光使用解析衰减，无模糊通道。
     vec3 tint=clamp(paintedInk,0.,1.);
@@ -638,6 +710,7 @@ void main(){
     color=mix(color,vec3(1.),smoothstep(mix(.39,.54,paintedWeight),mix(.98,1.15,paintedWeight),hot));
     color+=accent*(uKind==8?tint.bgr:clamp(tint-.82*wheel,0.,1.));
     color+=max(0.,halo)*vEnergy.x*mix(deep,tint,.37)*(1.-.64*sat(body));
+    color+=auxiliaryTint*sat(auxiliary)*(1.-.80*smoothstep(.42,1.05,hot));
     vec2 margin=min(vUv,1.-vUv);
     if(uKind!=8)coverage*=smoothstep(0.,.068,margin.x)*smoothstep(0.,.085,margin.y);
     color=clamp(color*vPower,0.,1.);
@@ -658,9 +731,31 @@ void main(){
     gl_FragColor=vec4(color/max(.001,value)*gain,mix(opacity,gain,vEnergy.z));
     return;
   }
+  if(uKind==2 && !uFtx){
+    // Particle radiance: the generic body/alpha path multiplies weak scattered light
+    // several times (body, source alpha, and unpremultiplied transparent canvas).
+    // Keep pigment and emitted energy independent. The same cloud sample controls
+    // the trailing envelope; the crystal core maintains a sharp pale highlight.
+    vec3 baseTint=mix(ink,paintedInk,.62);
+    vec3 coreTint=mix(ink,vec3(1.),.38+.49*smoothstep(.35,1.,hot));
+    vec3 veilTint=mix(baseTint,baseTint*baseTint,.42);
+    vec3 radiance=baseTint*(.78*body)+coreTint*(.96*hot)+veilTint*(.52*auxiliary);
+    vec3 light=vec3(1.)-exp(-max(vec3(0.),radiance)*vPower);
+    float value=max(light.r,max(light.g,light.b));
+    float energy=coverage*value*smoothstep(.002,.05,value);
+    // For this straight-alpha renderer, additive blends write alpha squared.
+    // Split emitted energy between source alpha and page composition exactly once.
+    float opacity=pow(energy,mix(.5,1./3.,vOutline.x));
+    gl_FragColor=vec4(light/max(.0001,value),opacity);
+    return;
+  }
   vec3 hotInk=mix(mix(ink,vec3(1.),.94),mix(paintedInk,vec3(1.),.44+.50*smoothstep(.36,.95,hot)),paintedWeight);
   vec3 col=paintedInk*body+hotInk*hot;
   if(uKind==5) col=paintedInk;
-  gl_FragColor=vec4(col*vPower,coverage*shapeCoverage);
+  float mainAlpha=coverage*shapeCoverage;
+  if(auxiliary>0.){
+    float auxAlpha=coverage*sat(auxiliary);
+    gl_FragColor=cloudComposite(col*vPower,mainAlpha,auxiliaryTint*vPower,auxAlpha);
+  }else gl_FragColor=vec4(col*vPower,mainAlpha);
 }
 `

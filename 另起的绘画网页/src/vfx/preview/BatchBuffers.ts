@@ -21,8 +21,8 @@ export class BatchBuffers {
   private readonly rows = {} as Record<AttributeName,THREE.BufferAttribute>
   private mask = -1
   private particles = 1
-  private smokeVariants = false
-  private readonly smokeCounts = new Int32Array(FULL.rows)
+  private particleVariants = false
+  private readonly particleCounts = new Int32Array(FULL.rows)
 
   constructor() {
     const geo = this.geometry
@@ -50,19 +50,19 @@ export class BatchBuffers {
   }
 
   // 编辑时只暂存每条轨道的一份数据。实例属性的 divisor 固定为 1，切换粒子数量不重建 VAO。
-  begin(particles:number,smokeVariants=false) {
+  begin(particles:number,particleVariants=false) {
     this.particles = particles
-    this.smokeVariants = smokeVariants
-    if(smokeVariants)this.smokeCounts.fill(particles)
+    this.particleVariants = particleVariants
+    if(particleVariants)this.particleCounts.fill(particles)
     this.mask = -1
   }
 
-  setSmokeVariant(row:number, count:number, seed:number) {
-    if(!this.smokeVariants)return
+  setParticleVariant(row:number, count:number, seed:number) {
+    if(!this.particleVariants)return
     const n=Math.max(1,Math.min(this.particles,count|0))
     const value=Math.fround(seed)
-    if(this.smokeCounts[row]===n && this.rows.aTime.getW(row)===value)return
-    this.smokeCounts[row]=n
+    if(this.particleCounts[row]===n && this.rows.aTime.getW(row)===value)return
+    this.particleCounts[row]=n
     this.rows.aTime.setW(row,value)
     this.mask=-1
   }
@@ -83,11 +83,11 @@ export class BatchBuffers {
       let offset = 0, dirty = false
       for (let bits=mask, i=0; bits; bits>>>=1, i+=4) {
         if (!(bits & 1)) continue
-        const count=this.smokeVariants?this.smokeCounts[i/4]:this.particles
+        const count=this.particleVariants?this.particleCounts[i/4]:this.particles
         for (let n=0; n<count; n++) {
           for (let c=0; c<4; c++, offset++) {
-            // aRig.w is otherwise unused by smoke: local particle index survives variable row compaction.
-            const value = this.smokeVariants&&name==='aRig'&&c===3?n:src[i+c]
+            // aRig.w is otherwise unused by procedural smoke/spark: local particle index survives variable row compaction.
+            const value = this.particleVariants&&name==='aRig'&&c===3?n:src[i+c]
             if (dst[offset] !== value) {
               dst[offset] = value
               dirty = true

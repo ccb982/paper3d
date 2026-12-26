@@ -84,7 +84,7 @@ test('切组、空组、悬停、粒子数、细分和轮廓复用缓冲，退�
   t.after(()=>assert.equal(released,slots.length*2))
   for(const rows of [[row('smoke',{count:4})],[],[row('ring')],[row('outline')],[row('ribbon')],initial]){
     for(const lite of [true,false]){
-      const randomSmoke=rows.some(r=>r.kind==='smoke'&&!r.look.texture)
+      const randomSmoke=rows.some(r=>(r.kind==='smoke'||r.kind==='spark')&&!r.look.texture)
       const plan=configure(rows,lite)
       const stats=engine.render(.3,0)
       assert.equal(stats.calls,plan.peak.calls)
@@ -112,18 +112,21 @@ test('错峰批次按时间压紧粒子，轨道顺序、颜色和边界保持�
   const plan=configure(rows)
   assert.equal(plan.batches.length,1)
   const geo=engine.meshes[0].mesh.geometry
-  assert.equal(engine.render(.25,0).instances,48)
-  assert.equal(geo.attributes.aColor.getX(23),1)
-  assert.equal(geo.attributes.aColor.getZ(24),1)
+  const initialCount=engine.render(.25,0).instances
+  assert.ok(initialCount>=36 && initialCount<=48)
+  const red=Array.from({length:initialCount},(_,i)=>geo.attributes.aColor.getX(i)).filter(v=>v===1).length
+  assert.ok(red>=18 && red<=24)
+  assert.equal(geo.attributes.aColor.getZ(red),1)
   const revision=geo.attributes.aColor.version
   engine.render(.99,0)
   assert.equal(geo.attributes.aColor.version,revision)
-  assert.equal(engine.render(1,0).instances,24)
-  assert.equal(geo.attributes.aColor.getY(23),1)
+  const green=engine.render(1,0).instances
+  assert.ok(green>=18 && green<=24)
+  assert.equal(geo.attributes.aColor.getY(green-1),1)
   assert.equal(engine.render(2,0).instances,0)
   assert.equal(geo.instanceCount,0)
-  assert.equal(engine.render(.2,0).instances,48)
-  assert.equal(geo.attributes.aColor.getZ(47),1)
+  assert.equal(engine.render(.2,0).instances,initialCount)
+  assert.equal(geo.attributes.aColor.getZ(initialCount-1),1)
 })
 
 test('FTX 区域换色只换调色板行，轨道压紧后仍选用正确配色',t=>{
@@ -204,5 +207,26 @@ test('cloud auxiliary layers reseed only upon replay and share identical program
   assert.equal(seed.value,next)
   assert.equal(geo.attributes.aTime.version,version)
   assert.equal(a.mesh.geometry,geo);assert.equal(a.mesh.material,mat)
+  assert.equal(engine.gl.warmups,1)
+})
+
+test('sparks reroll independently on playback, retain the same particle budget and geometry',t=>{
+  const {engine,configure}=setup(t)
+  const rows=[row('spark',{count:30})]
+  const plan=configure(rows,false)
+  const batch=engine.meshes[0],geo=batch.mesh.geometry,mat=batch.mesh.material
+  const counts=new Set(),seeds=new Set()
+  for(let j=0;j<20;j++){
+    engine.restartPlayback('stage')
+    const stats=engine.render(.35,0)
+    assert.ok(stats.instances>=22&&stats.instances<=plan.peak.instances)
+    counts.add(stats.instances);seeds.add(geo.attributes.aTime.getW(0))
+    assert.equal(geo.attributes.aRig.getW(stats.instances-1),stats.instances-1)
+    const ver=geo.attributes.aTime.version
+    engine.render(.4,0)
+    assert.equal(geo.attributes.aTime.version,ver)
+    assert.equal(batch.mesh.geometry,geo);assert.equal(batch.mesh.material,mat)
+  }
+  assert.ok(counts.size>1&&seeds.size>18)
   assert.equal(engine.gl.warmups,1)
 })

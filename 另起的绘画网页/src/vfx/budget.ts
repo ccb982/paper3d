@@ -103,7 +103,13 @@ function envelope(r:Resolved, count:number) {
     case 'smoke': return count*4*(.42*(.55+w)*1.29)**2
     case 'spark': {
       const stars=Math.ceil(count/7), hw=(.004+.017*w)*1.45
-      return 4*(stars*(4.8*hw)**2+(count-stars)*hw*(.024+.22*w)*1.32*1.18)
+      const chip=hw*(.024+.22*w)*1.32*1.18
+      const star=(4.8*hw)**2
+      if(r.look.texture)return 4*(stars*star+(count-stars)*chip)
+      // A seeded role offset bounds main comets to ceil(count/4) and star glints to ceil(count/7).
+      // Count both possible maxima conservatively, even when roles overlap.
+      const dust=chip*1.05, comet=chip*2.1*2.8
+      return 4*(count*dust+stars*Math.max(0,star-dust)+Math.ceil(count/4)*(comet-dust))
     }
   }
 }
