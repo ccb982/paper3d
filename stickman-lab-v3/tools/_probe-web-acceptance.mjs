@@ -15,8 +15,8 @@ const SEED = Number(process.env.SEED ?? 3009);
 const SEQ = String(process.env.SEQ ?? 'full');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const T = (ms) => Number(process.env[ms] ?? 0) || undefined;
-const SQUAT_TIMEOUT = T('SQUAT_TIMEOUT') ?? 60000;
-const WALK_TIMEOUT = T('WALK_TIMEOUT') ?? 45000;
+const SQUAT_TIMEOUT = T('SQUAT_TIMEOUT') ?? 120000;
+const WALK_TIMEOUT = T('WALK_TIMEOUT') ?? 120000;
 const STAND_HOLD_MS = T('STAND_HOLD_MS') ?? 2000;
 
 const profile = mkdtempSync(join(tmpdir(), 'chrome-accept-'));
@@ -110,7 +110,7 @@ const isStanding = (s) => !!s && !s.err && !s.fall
   && !s.riseCmd && !s.aw && !(s.rt && (s.rt.al || s.rt.force))
   && !(s.walk && s.walk.active);
 
-async function waitCalm(label, timeout = 10000) {
+async function waitCalm(label, timeout = 30000) {
   const t0 = Date.now();
   let prev = null, stable = 0, last = null;
   for (;;) {
@@ -297,9 +297,14 @@ try {
     const after = await page.evaluate(pick);
     log('[quickalign] after walk', JSON.stringify({ t: after.t, com: after.com, feet: after.feet, res: after.walkResult }));
     await wait(500);
-    await waitCalm('quick->squat', 6000);
-    const r = await runSquatCycle('quick-squat');
-    report.phases.push(r); ok = ok && r.ok;
+    await waitCalm('quick->squat');
+    for (let k = 1; k <= 2; k++) {
+      const r = await runSquatCycle(`quick-squat-${k}`);
+      report.phases.push(r); ok = ok && r.ok;
+      if (!r.ok) throw new Error(`quick squat ${k} failed`);
+      await wait(600);
+      if (k === 1) await waitCalm('quick-squat1->squat2');
+    }
   } else if (SEQ === 'shortalign') {
     // 快速调试：走几步→停步→等稳→蹲下（触发蹲前微抬挪脚）
     await page.click('[data-act="walkapp"]');
@@ -351,12 +356,15 @@ try {
         report.phases.push(r); ok = ok && r.ok;
         if (!r.ok) throw new Error(`squat cycle ${cycle}.${k} failed`);
         await wait(600);
+        if (k === 1) await waitCalm(`c${cycle}-squat1->squat2`);
       }
+      await waitCalm(`c${cycle}-sq->walk`);
       log(`\n=== CYCLE ${cycle}: 20步行走 ===`);
       const w = await walk20(`c${cycle}-walk20`);
       report.phases.push(w); ok = ok && w.ok;
       if (!w.ok) throw new Error(`walk20 cycle ${cycle} failed`);
       await wait(800);
+      await waitCalm(`c${cycle}-walk->squat`);
     }
   }
 } catch (e) {

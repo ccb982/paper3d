@@ -942,8 +942,9 @@ export class FastWalkEngine {
       stanceSolution = anchorStance.path.solve(this.ikPos, this.ikQ, anchorStance.foot.y, stanceFixX, stanceFixZ);
       // Actual touchdown event.
       const alignLand = this.alignLandingStep;
+      const alignTouchErr = envNum('SQC_FAST_ALIGN_TOUCH_ERR', this.alignMode ? 0.025 : 0.06);
       const passed = alignLand
-        ? Math.hypot(wf.footX - swingTargetX, wf.footZ - swingTargetZ) <= envNum('SQC_FAST_ALIGN_TOUCH_ERR', 0.06)
+        ? Math.hypot(wf.footX - swingTargetX, wf.footZ - swingTargetZ) <= alignTouchErr
         : wf.footX > anchorStance.foot.x + envNum('SQC_FAST_TOUCH_LEAD', 0.07);
       const heightOk = wf.footY <= this.groundY + envNum('SQC_FAST_TOUCH_Y', 0.012);
       const tiltOk = wf.footTilt <= envNum('SQC_FAST_TOUCH_TILT', 12) * DEG;
