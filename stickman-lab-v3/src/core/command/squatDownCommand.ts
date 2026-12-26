@@ -282,6 +282,8 @@ export class SquatDownCommand implements LowerBodyCommand {
       // 交接前保持与旧基线相同的 hip0 目标结构，避免锁定后目标突变。
       // 不对称站姿（行走后）保持该腿实际髋外展角，不再强加对称内收偏置。
       // 叠加基于 XCoM-脚中线侧偏的 hip0 几何纠偏（之前算出的 hipLatDelta 被此处覆盖，导致行走后蹲下侧漂）。
+      // 骨盆/COM 侧移需要双髋在镜像坐标里取相反号（同号只会把两脚向内夹/外展、改变站宽不挪 COM）。
+      // 按脚位移雅可比算出的 delta 含镜像轴符号，这里显式转为左右相反。
       this.qRef[i] = (stance ? this.q0[i]! : this.q0[i]! + sign * hipIn) - hipLatDelta[side];
       this.kp[i] = hipLockKp;
       this.kd[i] = hipLockKd;

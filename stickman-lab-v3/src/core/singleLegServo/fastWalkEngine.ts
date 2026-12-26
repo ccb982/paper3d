@@ -1,4 +1,5 @@
 import type { LowerBodyContext, LowerBodyOutput } from '../command/lowerBody';
+import { computeSupportCapabilitySnapshot } from '../servo/supportCapability';
 import type { Stage0FootState } from '../servo/pipelineTypes';
 import type { World } from '../world';
 import { qFromRotVec } from '../quat';
@@ -112,6 +113,7 @@ export class FastWalkEngine {
   private midZ = 0;
   private prepEnd = 1.2;
   private prepActive = true;
+  private prepReadyT = 0;
   private walkStartT = 0;
   private prepZ0 = 0;
   private prepZ1 = 0;
@@ -137,6 +139,9 @@ export class FastWalkEngine {
   private swingYaw = 0;
   private swingTarget: { x: number; z: number } | null = null;
   private explicitPlan: StepPlan | null = null;
+  private lastCapability = {
+    copEdge: 0, copSaturated: false, frictionRatio: 0, torqueUtil: 0, xcomMargin: 0, throttle: 1,
+  };
   private stopAlignWanted = false;
   private debugStopCause = '';
   private alignDone = false;
@@ -271,6 +276,7 @@ export class FastWalkEngine {
     this.phaseT = 0;
     this.prepEnd = Math.max(0.25, envNum('SQC_FAST_PREP_TIME', 1.4));
     this.prepActive = true;
+    this.prepReadyT = 0;
     this.walkStartT = 0;
     this.transferGoodT = 0;
     this.transferLostT = 0;
@@ -506,9 +512,21 @@ export class FastWalkEngine {
       const zHi = Math.max(sf.supportMinZ, sf.supportMaxZ) - margin;
       const dcmReady = xiZ >= zLo && xiZ <= zHi;
       const comInside = st.comZ >= zLo - margin * 0.5 && st.comZ <= zHi + margin * 0.5;
-      const loadReady = sf.contact && sf.fz >= 0.55 * weight;
+      // 首步准备：必须先把重心/载荷真正移到支撑脚，且支撑脚抓地与横向速度收敛，
+      // 再允许抬另一只脚；否则二次蹲起后的偏载站姿直接进单支撑会摔。
+      const firstStep = this.completedSteps === 0;
+      const loadMin = envNum('SQC_FAST_PREP_LOAD_MIN', firstStep ? 0.65 : 0.55);
+      const loadReady = sf.contact && sf.fz >= loadMin * weight;
+      const gripReady = !firstStep || sf.gripOk !== false;
+      const velReady = !firstStep || Math.hypot(st.comVX, st.comVZ) <= envNum('SQC_FAST_PREP_SPEED_MAX', 0.30);
+      const dcmCap = envNum('SQC_FAST_PREP_DCM_MARGIN', firstStep ? 0.018 : margin);
+      const xiZCap = st.comZ + st.comVZ / wpNow;
+      const dcmCapReady = !firstStep || (xiZCap >= zLo + dcmCap && xiZCap <= zHi - dcmCap);
+      const prepHold = 0;
+      const readyNow = dcmReady && dcmCapReady && comInside && loadReady && gripReady && velReady;
+      this.prepReadyT = readyNow ? this.prepReadyT + dt : 0;
       const minPrep = Math.max(0.4, envNum('SQC_FAST_PREP_MIN', this.prepEnd));
-      if (this.modeT >= minPrep && dcmReady && comInside && loadReady) {
+      if (this.modeT >= minPrep && readyNow && this.prepReadyT >= prepHold) {
         this.prepActive = false;
         this.walkStartT = this.t;
         this.latOrigin = this.t - this.D;
@@ -647,24 +665,31 @@ export class FastWalkEngine {
       const kv = envNum('SQC_FAST_PLACE_KV', 0.12);
       const predictedX = comX + comVX * remaining;
       const rawX = predictedX + aLead + kv * (comVX - vLand);
+      const firstStepSwing = this.completedSteps === 0 && this.walkStartT > 0;
+      const omegaF = Math.sqrt(G / Math.max(0.3, st.comY));
+      const xcomFirstLead = clamp(0.06 + 0.45 * Math.max(0, (comX + comVX / omegaF) - anchorStance.foot.x), 0.08, 0.16);
+      const firstLeadMax = envNum('SQC_FAST_FIRST_LEAD_MAX', xcomFirstLead);
       const reachMin = anchorStance.foot.x + envNum('SQC_FAST_MIN_LEAD', 0.10);
-      const reachMax = anchorStance.foot.x + envNum('SQC_FAST_MAX_LEAD', 0.34);
-      // Place the swing foot at the fixed step width from the measured stance foot.
-      const width = clamp(envNum('SQC_FAST_WIDTH', 0.25), 0.12, 0.35);
+      const reachMax = anchorStance.foot.x + envNum('SQC_FAST_MAX_LEAD', firstStepSwing ? firstLeadMax : 0.34);
+      // 首步前向 lead 由当前 COM/XCoM 与支撑脚距离前向计算，并限制摆动飞行期内可捕获范围。
+      const width = firstStepSwing
+        ? clamp(envNum('SQC_FAST_FIRST_STEP_WIDTH', 0.30), 0.12, 0.35)
+        : clamp(envNum('SQC_FAST_WIDTH', 0.25), 0.12, 0.35);
+      const relGain = firstStepSwing ? 1 : envNum('SQC_FAST_REL_WIDTH_GAIN', 0.0);
       const stanceFootForWidth = st.feet[this.stance === 'l' ? 0 : 1]!.footZ;
       const relativeZ = stanceFootForWidth - sideSign(this.stance) * width;
       const corridorZ = this.lanes[this.swing];
       let planNow = this.explicitPlan && this.explicitPlan.side === frameSwing ? this.explicitPlan : null;
       let liveX = clamp(rawX, reachMin, reachMax);
-      let liveZ = mix(corridorZ, relativeZ, envNum('SQC_FAST_REL_WIDTH_GAIN', 0.0));
+      let liveZ = mix(corridorZ, relativeZ, relGain);
       if (!planNow) {
         // 正常巡航也走 StepPlanner：由速度/COM 预测/步宽生成名义 StepPlan，引擎只执行。
         planNow = planCruiseStep({
           side: frameSwing,
           stance: { x: anchorStance.foot.x, z: anchorStance.foot.z, yaw: anchorStance.foot.yaw },
           comX, comY, comVX, vLand, remaining,
-          minLead: envNum('SQC_FAST_MIN_LEAD', 0.10), maxLead: envNum('SQC_FAST_MAX_LEAD', 0.34),
-          width, relativeZ, corridorZ, relWidthGain: envNum('SQC_FAST_REL_WIDTH_GAIN', 0.0),
+          minLead: envNum('SQC_FAST_MIN_LEAD', 0.10), maxLead: firstStepSwing ? Math.min(envNum('SQC_FAST_MAX_LEAD', 0.34), firstLeadMax) : envNum('SQC_FAST_MAX_LEAD', 0.34),
+          width, relativeZ, corridorZ, relWidthGain: relGain,
           placeKv: envNum('SQC_FAST_PLACE_KV', 0.12), stepHorizon: this.T + this.D,
           landY: this.groundY, clearance: envNum('SQC_FAST_CLEARANCE', 0.055),
           maxFeedback: envNum('SQC_FAST_CRUISE_FB', 0.025),
@@ -682,7 +707,7 @@ export class FastWalkEngine {
         // 第20步停止步/急停步：摆动脚（后腿）对齐到当前支撑脚（前腿）并排线：
         // 同一前向线、另一侧固定步宽、yaw 对齐；着地门控改用并排落点误差，不用前向 lead。
         const sf0 = anchorStance.foot;
-        const widthA = clamp(envNum('SQC_FAST_WIDTH', 0.25), 0.12, 0.35);
+        const widthA = clamp(envNum('SQC_SQUAT_STANCE_WIDTH', 0.30), 0.12, 0.42);
         // 横向对齐轴必须沿行走/骨盆朝向，不能用支撑脚自身 yaw（脚 yaw 偏转会把“并排”变成斜向前方）。
         const yawH = this.pelvisYaw0;
         const fxH = Math.cos(yawH), fzH = -Math.sin(yawH), lxH = -fzH, lzH = fxH;
@@ -753,7 +778,16 @@ export class FastWalkEngine {
     // Desired total CoP from LIPM tracking.
     const aPlan = vp.a;
     const velGainX = envNum('SQC_FAST_VEL_KX', 2.4);
-    let aCmdX = clamp(aPlan + velGainX * (vp.v - comVX), -1.4, 1.4);
+    let capThrottle = 1;
+    if (this.mode === 'swing') {
+      const snap = (globalThis as { __SQC_SUPPORT_CAP?: { feet: Array<{ copEdge: number; frictionHeadroom: number; torqueHeadroom: number; captureHeadroom: number }> } }).__SQC_SUPPORT_CAP;
+      const f = snap?.feet[this.stance === 'l' ? 0 : 1];
+      if (f) {
+        const head = Math.min(f.captureHeadroom / 0.02, f.frictionHeadroom, f.torqueHeadroom);
+        if (head < 0.5) capThrottle = clamp(0.85 + 0.15 * (head / 0.5), 0.85, 1);
+      }
+    }
+    let aCmdX = clamp((aPlan + velGainX * (vp.v - comVX)) * capThrottle, -1.4, 1.4);
     if (this.mode === 'prep') {
       const kpX = envNum('SQC_FAST_PREP_X_KP', 3.0);
       aCmdX = clamp(-velGainX * comVX + kpX * (this.xHold - comX), -1.4, 1.4);
@@ -1223,6 +1257,37 @@ export class FastWalkEngine {
       const xcomZ = st.comZ + st.comVZ / omegaM;
       const supMinX = Math.min(sf.supportMinX, wf.supportMinX), supMaxX = Math.max(sf.supportMaxX, wf.supportMaxX);
       const supMinZ = Math.min(sf.supportMinZ, wf.supportMinZ), supMaxZ = Math.max(sf.supportMaxZ, wf.supportMaxZ);
+      const sb = this.mode === 'swing' ? sf : { supportMinX: supMinX, supportMaxX: supMaxX, supportMinZ: supMinZ, supportMaxZ: supMaxZ, copX: st.comX, copZ: st.comZ };
+      const cmCap = this.mode === 'swing' ? envNum('SQC_FAST_SINGLE_COP_MARGIN', 0.012) : envNum('SQC_FAST_COP_MARGIN', 0.004);
+      const copEdge = this.mode === 'swing'
+        ? Math.min(sf.copX - (sf.supportMinX + cmCap), (sf.supportMaxX - cmCap) - sf.copX, sf.copZ - (sf.supportMinZ + cmCap), (sf.supportMaxZ - cmCap) - sf.copZ)
+        : 0.02;
+      const cw = sf.sensor.contactWrench;
+      const mu = Math.max(0.1, envNum('SQC_FAST_FOOT_MU', 0.8));
+      const frictionRatio = sf.contact && sf.sensor.fz > 5 ? Math.hypot(cw.fx, cw.fy) / (mu * sf.sensor.fz) : 0;
+      const ledger = (this.w as unknown as { executor?: { ledger?: Array<{ applied?: number }> } }).executor?.ledger;
+      let torqueUtil = 0;
+      for (const nm of ['hip_l', 'hip_r', 'knee_l', 'knee_r', 'foot_l', 'foot_r'] as const) {
+        for (const ax of [0, 2]) {
+          const ii = this.w.body.dofByName(nm, ax);
+          if (ii < 0) continue;
+          const d = this.w.body.dofs[ii]!;
+          torqueUtil = Math.max(torqueUtil, Math.abs(ledger?.[ii]?.applied ?? 0) / Math.max(1, d.tauMax));
+        }
+      }
+      const xcomMargin = Math.min(xcomX - sb.supportMinX, sb.supportMaxX - xcomX, xcomZ - sb.supportMinZ, sb.supportMaxZ - xcomZ);
+      const edgeN = clamp((copEdge + 0.003) / 0.02, 0, 1);
+      const thr = this.mode === 'swing'
+        ? clamp(Math.min(edgeN, 0.25 + 0.75 * clamp(1 - frictionRatio, 0, 1), 0.25 + 0.75 * clamp(1 - torqueUtil / 0.85, 0, 1)), 0.9, 1)
+        : 1;
+      this.lastCapability = { copEdge, copSaturated: this.mode === 'swing' && copEdge <= 0.001, frictionRatio, torqueUtil, xcomMargin, throttle: thr };
+      const cap = this.lastCapability;
+      const capSnap = computeSupportCapabilitySnapshot(st, {
+        t: this.t,
+        appliedTorque: (nm, ax) => { const ii = this.w.body.dofByName(nm, ax); return ii >= 0 ? (ledger?.[ii]?.applied ?? 0) : 0; },
+        tauMax: (nm, ax) => { const ii = this.w.body.dofByName(nm, ax); return ii >= 0 ? this.w.body.dofs[ii]!.tauMax : 1; },
+      });
+      (globalThis as { __SQC_SUPPORT_CAP?: unknown }).__SQC_SUPPORT_CAP = capSnap;
       (globalThis as { __SQC_FAST_WALK?: unknown }).__SQC_FAST_WALK = {
         t: +this.t.toFixed(3), mode: this.mode, phase: this.phase,
         stance: frameStance, swing: frameSwing, completed: this.completedSteps, frontSide: this.frontFootSide,
@@ -1235,6 +1300,12 @@ export class FastWalkEngine {
           captureMarginX: +(Math.min(xcomX - supMinX, supMaxX - xcomX)).toFixed(3),
           captureMarginZ: +(Math.min(xcomZ - supMinZ, supMaxZ - xcomZ)).toFixed(3),
           finalBrake: +( (this.maxSteps > 0 && this.completedSteps >= this.maxSteps - 1 && this.mode === 'swing') || this.stopBiasActive ? 1 : 0),
+          capability: {
+            copEdge: +cap.copEdge.toFixed(4), copSaturated: cap.copSaturated ? 1 : 0,
+            frictionRatio: +cap.frictionRatio.toFixed(3), torqueUtil: +cap.torqueUtil.toFixed(3),
+            xcomMargin: +cap.xcomMargin.toFixed(4), throttle: +cap.throttle.toFixed(3),
+          },
+          firstStep: this.completedSteps === 0 ? { prep: this.mode === 'prep' ? 1 : 0, loadL: +sf.fz.toFixed(0), loadR: +wf.fz.toFixed(0), speed: +Math.hypot(st.comVX, st.comVZ).toFixed(2), gripOk: sf.gripOk ? 1 : 0 } : null,
         },
         latDes: { z: +extra.lat.z.toFixed(3), vz: +extra.lat.vz.toFixed(3) },
         pDes: { x: +extra.pX.toFixed(3), z: +extra.pZ.toFixed(3) },

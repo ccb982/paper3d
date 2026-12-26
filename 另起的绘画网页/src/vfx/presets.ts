@@ -53,6 +53,34 @@ export interface OutlineSpec {
   outline: { x: number; y: number }[]
   params: OutlineParams
 }
+/** 图层 ID 与轮廓点成对覆盖，其余参数逐项继承。 */
+export interface OutlineOverrides {
+  geometry?: Pick<OutlineSpec,'sourceLayerId'|'outline'>
+  distortion?: Partial<OutlineParams['distortion']>
+  rotation?: Partial<OutlineParams['rotation']>
+  expand?: Partial<OutlineParams['expand']>
+  spinWhileExpand?: boolean
+  spinSpeed?: number
+}
+export function mergeOutlineOverrides(current: OutlineOverrides | undefined, patch: OutlineOverrides): OutlineOverrides {
+  const next = { ...current, ...patch }
+  if (patch.distortion) next.distortion = { ...current?.distortion, ...patch.distortion }
+  if (patch.rotation) next.rotation = { ...current?.rotation, ...patch.rotation }
+  if (patch.expand) next.expand = { ...current?.expand, ...patch.expand }
+  return next
+}
+export function resolveOutline(base: OutlineSpec, patch?: OutlineOverrides): OutlineSpec {
+  if (!patch) return base
+  const { geometry, distortion, rotation, expand, spinSpeed, spinWhileExpand } = patch
+  const p = base.params
+  return { ...(geometry ?? base), params: {
+    distortion: { ...p.distortion, ...distortion },
+    rotation: { ...p.rotation, ...rotation },
+    expand: { ...p.expand, ...expand },
+    spinWhileExpand: spinWhileExpand ?? p.spinWhileExpand,
+    spinSpeed: spinSpeed ?? p.spinSpeed,
+  } }
+}
 export function defaultOutlineParams(): OutlineParams {
   return {
     distortion: { amplitude: 0.03, frequency: 8, randomRange: 0.6 },
@@ -62,7 +90,7 @@ export function defaultOutlineParams(): OutlineParams {
     spinSpeed: 2,
   }
 }
-function starOutline(): { x: number; y: number }[] {
+export function starOutline(): { x: number; y: number }[] {
   const pts: { x: number; y: number }[] = []
   for (let i = 0; i < 10; i++) {
     const a = -Math.PI / 2 + i * Math.PI / 5
@@ -85,6 +113,7 @@ export interface Track {
   angle: number
   muted: boolean
   overrides: Partial<Look>
+  outlineOverrides?: OutlineOverrides
 }
 export interface Group { id: string; name: string; tracks: Track[] }
 export interface Project { version: 1; units: Unit[]; groups: Group[]; unitGroups?: UnitGroup[] }
@@ -96,14 +125,14 @@ export const findUnit = (p: Project, ref: Track) => p.units.find(u => u.id === r
 export function resolve(p: Project, ref: Track) {
   const u = findUnit(p, ref)
   return { ...ref, kind: u.kind, look: { ...u.look, ...ref.overrides },
-    outline: u.kind === 'outline' ? u.outline : undefined }
+    outline: u.kind === 'outline' ? resolveOutline(u.outline!,ref.outlineOverrides) : undefined }
 }
 export type Resolved = ReturnType<typeof resolve>
 export function newUnit(kind: PresetId, id: string = uid()): Unit {
   const partial: Record<PresetId, Partial<Look>> = {
     ribbon: { color: '#28e7ff', shape: .72, width: .56, warp: .11 },
     ring: { color: '#648aff', shape: .48, width: .38 },
-    smoke: { color: '#929ffe', shape: .55, width: .52, count: 15, blend: 'normal', opacity: .78, cloud: .85 },
+    smoke: { color: '#929ffe', shape: .55, width: .52, count: 10, blend: 'normal', opacity: .78, cloud: .85 },
     spark: { color: '#ffd78a', count: 46, width: .6, shape: .95, cloud: 0 },
     decal: { color: '#a776ff', width: .49, shape: .45, cloud: .22 },
     sheet: { color: '#ffffff', tint: 0, shape: .14, width: .32, blend: 'normal' },
@@ -182,12 +211,26 @@ function extendLibrary(p:Project):Project {
   return {...p,unitGroups:[...folders,...library.unitGroups],units:[...p.units,...library.units]}
 }
 
-/** 只有完全未编辑过的旧示例才调整轨道。保留轨道 ID 和相应的粒子种子。 */
 export function upgradeDemo(p:Project):Project {
-  p=extendLibrary(p)
+  p=upgradeSolar(extendLibrary(p))
+  // 旧内置烟雾只在外观未编辑且没有轨道依赖其默认数量时升级。
+  const smoke=p.units.find(u=>u.id==='smoke' && u.kind==='smoke')
+  if(smoke?.look.count===15){
+    const defaults=newUnit('smoke','smoke').look
+    if(JSON.stringify({...smoke.look,count:defaults.count})===JSON.stringify(defaults)
+      && !p.groups.some(g=>g.tracks.some(t=>t.unit===smoke.id && t.overrides.count===undefined))){
+      p={...p,units:p.units.map(u=>u===smoke?{...u,look:defaults}:u)}
+    }
+  }
+  return p
+}
+
+/** 只有完全未编辑过的旧示例才调整轨道。保留轨道 ID 和相应的粒子种子。 */
+function upgradeSolar(p:Project):Project {
   const old=p.groups.find(g=>g.id==='solar')
   if(!old || old.tracks[2]?.overrides.count!==68 || old.tracks[3]?.overrides.count!==26)return p
   const defaults=factory()
+  if(p.units.some(u=>u.id==='smoke' && u.look.count===15))defaults.units.find(u=>u.id==='smoke')!.look.count=15
   if(!p.groups.some(g=>g.id==='starfall'))defaults.groups=defaults.groups.filter(g=>g.id!=='starfall')
   const solar=defaults.groups.find(g=>g.id==='solar')!
   const updated=solar.tracks.map((t,i)=>({...t,id:old.tracks[i]?.id}))
@@ -261,9 +304,7 @@ export function parseProject(raw: string): Project {
       else check(finite(v,0,key === 'power' ? 3 : 1))
     }
   }
-  function validateOutline(u: Unit) {
-    if (u.kind !== 'outline') { check(u.outline === undefined); return }
-    const o = u.outline
+  function validateOutline(o: OutlineSpec | undefined) {
     check(o && typeof o === 'object' && !Array.isArray(o))
     check(typeof o!.sourceLayerId === 'string' && o!.sourceLayerId.length < 1024)
     check(Array.isArray(o!.outline) && o!.outline.length >= 3 && o!.outline.length <= 4096)
@@ -281,7 +322,9 @@ export function parseProject(raw: string): Project {
   }
   for (const u of p.units) {
     unique(u.id); check(valid(u.name) && typeof u.kind==='string' && Object.prototype.hasOwnProperty.call(KINDS,u.kind))
-    validateLook(u.look,u.kind,true); validateOutline(u)
+    validateLook(u.look,u.kind,true)
+    if (u.kind==='outline') validateOutline(u.outline)
+    else check(u.outline === undefined)
     if (u.group !== undefined) check(typeof u.group === 'string' && unitGroupIds.has(u.group))
   }
   for (const g of p.groups) {
@@ -292,6 +335,21 @@ export function parseProject(raw: string): Project {
       check(u && finite(t.start,0,10) && finite(t.life,.05,10) && finite(t.x,-2,2) && finite(t.y,-2,2)
         && finite(t.angle,-360,360) && finite(t.scale,.05,3) && typeof t.muted === 'boolean')
       validateLook(t.overrides,u.kind)
+      const patch = t.outlineOverrides
+      if (patch !== undefined) {
+        check(u.kind==='outline' && patch && typeof patch==='object' && !Array.isArray(patch))
+        for (const [key, value] of Object.entries(patch)) {
+          if (key==='spinWhileExpand') { check(typeof value==='boolean'); continue }
+          if (key==='spinSpeed') { check(finite(value,-20,20)); continue }
+          check(value && typeof value==='object' && !Array.isArray(value))
+          if (key==='geometry') {
+            check(Object.keys(value).length===2 && 'sourceLayerId' in value && 'outline' in value)
+          } else if (key==='distortion' || key==='rotation' || key==='expand') {
+            check(Object.keys(value).every(k=>Object.prototype.hasOwnProperty.call(u.outline!.params[key],k)))
+          } else check(false)
+        }
+        validateOutline(resolveOutline(u.outline!,patch))
+      }
     }
   }
   return p

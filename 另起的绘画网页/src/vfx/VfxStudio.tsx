@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent as HtmlDragEvent, type KeyboardEvent as KeyEvent, type PointerEvent as DragEvent, type ReactNode } from 'react'
 import { useAppStore } from '../stores/useAppStore'
 import { ENERGY_DEFAULTS, KINDS, STORAGE, clamp, duration, factory, findUnit, isEnergyKind, newUnit, parseProject, resolve, track, uid, upgradeDemo,
-  type Group, type Look, type OutlineParams, type OutlineSpec, type PresetId, type Project, type Track, type Unit, type UnitGroup } from './presets'
+  mergeOutlineOverrides, resolveOutline, starOutline,
+  type Group, type Look, type OutlineOverrides, type OutlineParams, type OutlineSpec, type PresetId, type Project, type Track, type Unit, type UnitGroup } from './presets'
 import { parseImportUnits } from './unitImport'
-import { fetchSharedProject, saveSharedProject } from './sharedStore'
+import { openSharedProject, type SharedWriter } from './sharedStore'
 import { PreviewRenderer } from './preview/PreviewRenderer'
 import { STUDIO_CLOUD_BASELINE } from './cloud/StudioCloud'
 import { importStudioFtx, listImportedFtx, restoreStudioFtx, studioTextureBytes, studioStencilCost, studioPalette, canIndex } from './studioTextures'
@@ -96,18 +97,17 @@ function FtxControls({look,on}:{look:Look;on:(patch:Partial<Look>,key?:string)=>
 type MaskLayer={id:string;name:string}
 type RegionMap=Record<string,readonly { boundary: readonly (readonly { x:number; y:number }[])[] }[]>
 function OutlineControls({spec,masks,regions,onChange}:{
-  spec:OutlineSpec; masks:MaskLayer[]; regions:RegionMap; onChange:(next:OutlineSpec)=>void
+  spec:OutlineSpec; masks:MaskLayer[]; regions:RegionMap; onChange:(patch:OutlineOverrides)=>void
 }){
   const p=spec.params
-  const params=(patch:Partial<OutlineParams>)=>onChange({...spec,params:{...p,...patch}})
-  const dist=(patch:Partial<OutlineParams['distortion']>)=>params({distortion:{...p.distortion,...patch}})
-  const rot=(patch:Partial<OutlineParams['rotation']>)=>params({rotation:{...p.rotation,...patch}})
-  const exp=(patch:Partial<OutlineParams['expand']>)=>params({expand:{...p.expand,...patch}})
+  const dist=(distortion:Partial<OutlineParams['distortion']>)=>onChange({distortion})
+  const rot=(rotation:Partial<OutlineParams['rotation']>)=>onChange({rotation})
+  const exp=(expand:Partial<OutlineParams['expand']>)=>onChange({expand})
   const pick=(layerId:string)=>{
-    if(!layerId)return onChange({...spec,sourceLayerId:''})
+    if(!layerId)return onChange({geometry:{sourceLayerId:'',outline:starOutline()}})
     const ring=regions[layerId]?.[0]?.boundary?.[0]
     if(!ring || ring.length<3)return
-    onChange({...spec,sourceLayerId:layerId,outline:ring.map(q=>({x:q.x,y:q.y}))})
+    onChange({geometry:{sourceLayerId:layerId,outline:ring.map(q=>({x:q.x,y:q.y}))}})
   }
   const deg=(v:number)=>Math.round(v*180/Math.PI)
   return <>
@@ -135,9 +135,9 @@ function OutlineControls({spec,masks,regions,onChange}:{
     <Slider label="振幅" min={0} max={.1} step={.001} value={p.distortion.amplitude} on={amplitude=>dist({amplitude})}/>
     <Slider label="频率" min={1} max={30} step={.5} value={p.distortion.frequency} on={frequency=>dist({frequency})}/>
     <Slider label="随机幅度" min={0} max={1} step={.05} value={p.distortion.randomRange} on={randomRange=>dist({randomRange})}/>
-    <div className="vs-line"><button className={p.spinWhileExpand?'on':''} onClick={()=>params({spinWhileExpand:!p.spinWhileExpand})}>
+    <div className="vs-line"><button className={p.spinWhileExpand?'on':''} onClick={()=>onChange({spinWhileExpand:!p.spinWhileExpand})}>
       外扩时继续旋转 · {p.spinWhileExpand?'开':'关'}</button></div>
-    {p.spinWhileExpand&&<Slider label="转速" unit="°/s" min={0} max={360} step={5} value={Math.round(p.spinSpeed*180/Math.PI)} on={v=>params({spinSpeed:v*Math.PI/180})}/>}
+    {p.spinWhileExpand&&<Slider label="转速" unit="°/s" min={0} max={360} step={5} value={Math.round(p.spinSpeed*180/Math.PI)} on={v=>onChange({spinSpeed:v*Math.PI/180})}/>}
   </>
 }
 type LayoutState={left:number;right:number;bottom:number}
@@ -219,6 +219,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   const [light,setLight]=useState(false)
   const [notice,setNotice]=useState(start.error)
   const [saved,setSaved]=useState(!start.error)
+  const sharedWrite=useRef<SharedWriter>()
   const [shared,setShared]=useState(false)
   const [sharedReady,setSharedReady]=useState(false)
   const [layout,setLayout]=useState<LayoutState>(loadLayout)
@@ -371,7 +372,11 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     if(!single||!liveRow)return groupPlan
     const item=resolve(p,liveRow)
     item.muted=false
-    if(source)item.look=findUnit(p,liveRow).look
+    if(source){
+      const base=findUnit(p,liveRow)
+      item.look=base.look
+      item.outline=base.outline
+    }
     return planBudget([item],lite,resources)
   },[groupPlan,single,liveRow,p,lite,source])
   const skipped=useMemo(()=>new Map(groupPlan.skipped.map(x=>[x.row.id,x])),[groupPlan])
@@ -388,7 +393,8 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     return planBudget(rows,lite,resources).skipped.find(item=>item.row.id===previewTrack.id)
   },[previewTrack,previewUnit,previewIssue,p,group,lite,textures,regions])
   const masks=layers.filter(l=>regions[l.id]?.some(e=>e.boundary.some(r=>r.length>=3)))
-  const look=unit && row ? source?unit.look:resolve(p,row).look : null
+  const appearance=unit && row ? source?unit:resolve(p,row) : null
+  const look=appearance?.look
   const refCounts=useMemo(()=>{
     const counts=new Map<string,number>()
     for(const g of p.groups)for(const t of g.tracks)counts.set(t.unit,(counts.get(t.unit)??0)+1)
@@ -427,61 +433,68 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     restoreStudioFtx().then(items=>{if(live)setSlots(items)}).catch(()=>{if(live)tell('无法恢复本地 FTX，请重新导入')})
     return ()=>{live=false}
   },[])
-  // 优先读取项目内唯一的共享特效文件；没有接口时回退浏览器本地保存。
+  // 自动保存、返回绘画、浏览器后退和 pagehide 都只能使用本次校验后获得的写入器。
+  function persist(project:Project,notify=false) {
+    if(start.error&&project===start.p)return true
+    const raw=JSON.stringify(project)
+    // 例如重命名时暂时清空名称，保留最后一份能重新打开的本地与共享工程。
+    try{parseProject(raw)}catch{
+      if(notify){setSaved(false);tell('工程尚未通过校验，请检查名称与参数，已保留上次保存')}
+      return false
+    }
+    let localOk=true
+    try{localStorage.setItem(STORAGE,raw)}catch{localOk=false}
+    const write=sharedWrite.current
+    if(write){
+      void write(raw).then(error=>{
+        if(sharedWrite.current!==write)return
+        if(error){
+          sharedWrite.current=undefined
+          setShared(false)
+          tell(error+' · 已暂停共享写入，请导出本机修改后重新载入')
+        }
+        if(notify&&current.current.p===project)setSaved(!error||localOk)
+      })
+    }else if(notify)setSaved(localOk)
+    return localOk
+  }
   useEffect(()=>{
     let live=true
-    ;(async()=>{
-      const res=await fetchSharedProject()
+    void openSharedProject().then(session=>{
       if(!live)return
-      if(res.available){
-        setShared(true)
-        if(res.content){
-          try{
-            const project=upgradeDemo(parseProject(res.content))
-            if(current.current.p===start.p){
-              setP(project)
-              choose(project.groups[0])
-              setHistory({past:[],future:[]})
-              setSaved(true)
-            }else tell('共享特效文件与当前修改冲突，已保留当前修改')
-          }catch(err){
-            tell('共享特效文件解析失败，已保留本地工程 · '+String(err))
-          }
-        }else{
-          const ok=await saveSharedProject(JSON.stringify(current.current.p))
-          if(live&&ok)setSaved(true)
+      if(session.error){
+        tell(session.error+' · 已暂停共享写入，仅保存到本机')
+      }else if(session.write){
+        if(session.project && current.current.p!==start.p){
+          tell('读取期间工程已修改，已暂停共享写入，请导出本机修改后重新载入')
+        }else if(session.project || !start.error){
+          if(session.project){
+            current.current.p=session.project
+            setP(session.project)
+            choose(session.project.groups[0])
+            setHistory({past:[],future:[]})
+            setSaved(true)
+          }else setSaved(false)
+          sharedWrite.current=session.write
+          setShared(true)
         }
       }
-      if(live)setSharedReady(true)
-    })()
-    return ()=>{live=false}
+      setSharedReady(true)
+    })
+    const flush=()=>{persist(current.current.p)}
+    window.addEventListener('pagehide',flush)
+    return ()=>{
+      live=false
+      window.removeEventListener('pagehide',flush)
+      flush()
+      sharedWrite.current=undefined
+    }
   },[])
-  // 浏览器后退会直接卸载工作台，补存尚在防抖窗口中的最后一次修改。
-  useEffect(()=>()=> {
-    const project=current.current.p
-    if(start.error&&project===start.p)return
-    const raw=JSON.stringify(project)
-    try{localStorage.setItem(STORAGE,raw)}catch{/* 页面关闭后无法展示提示 */}
-    if(shared)void saveSharedProject(raw)
-  },[start,shared])
   useEffect(()=>{
     if(!sharedReady)return
-    if(p===start.p && start.error) return
-    const store=async()=>{
-      const raw=JSON.stringify(p)
-      let localOk=true
-      try{localStorage.setItem(STORAGE,raw)}catch{localOk=false}
-      if(shared){
-        const ok=await saveSharedProject(raw)
-        setSaved(ok)
-        if(!ok){setShared(false);setSaved(localOk);tell('共享特效文件写入失败，已回退本机保存')}
-      }else setSaved(localOk)
-    }
-    const id=setTimeout(()=>{void store()},220)
-    const onHide=()=>{void store()}
-    window.addEventListener('pagehide',onHide)
-    return ()=>{ clearTimeout(id); window.removeEventListener('pagehide',onHide) }
-  },[p,start,sharedReady,shared])
+    const id=setTimeout(()=>{persist(p,true)},220)
+    return ()=>clearTimeout(id)
+  },[p,sharedReady,shared])
   useEffect(()=>{
     let raf=0, last=0, lastStat=-1000, lastPreviewWarning=''
     const el=document.createElement('canvas')
@@ -622,6 +635,12 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     if(!unit)return
     if(source)patchUnit({...unit,look:{...unit.look,...patch}},key)
     else changeRow({overrides:{...row.overrides,...patch}},row,key)
+  }
+  function changeOutline(patch:OutlineOverrides){
+    if(!unit?.outline)return
+    const key=['outline',Object.keys(patch)[0],Object.keys(patch.expand??patch.distortion??patch.rotation??{})[0]].join('.')
+    if(source)patchUnit({...unit,outline:resolveOutline(unit.outline,patch)},key)
+    else changeRow({outlineOverrides:mergeOutlineOverrides(row.outlineOverrides,patch)},row,key)
   }
   function chooseWarp(mode:WarpMode){
     if(!look)return
@@ -1080,8 +1099,9 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   }
   function detach(){
     if(!unit||!look)return
-    const u:Unit={...unit,id:uid(),name:unit.name.slice(0,50)+' '+(p.units.length+1),look:{...resolve(p,row).look}}
-    const g={...group,tracks:group.tracks.map(t=>t===row?{...row,unit:u.id,overrides:{}}:t)}
+    const effective=resolve(p,row)
+    const u:Unit={...unit,id:uid(),name:unit.name.slice(0,50)+' '+(p.units.length+1),look:effective.look,outline:effective.outline}
+    const g={...group,tracks:group.tracks.map(t=>t===row?{...row,unit:u.id,overrides:{},outlineOverrides:undefined}:t)}
     edit({...p,units:[...p.units,u],groups:p.groups.map(x=>x===group?g:x)})
     setPanel('look');setSource(true)
   }
@@ -1158,13 +1178,12 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     <button type="button" role="menuitem" key={label} disabled={disabled} title={title}
       onClick={()=>{setTreeMenu(null);fn()}}>{label}</button>
   const activeOverride=row?Object.keys(row.overrides) as (keyof Look)[]:[]
+  const overrideCount=activeOverride.length+(row?.outlineOverrides?1:0)
   return <div className="vs" data-tab={tab} ref={layoutRef}
     style={{'--left-w':layout.left+'px','--right-w':layout.right+'px','--bottom-h':layout.bottom+'px'} as CSSProperties}>
     <header className="vs-top">
       <button onClick={()=>{
-        const raw=JSON.stringify(p)
-        try{if(!start.error||p!==start.p)localStorage.setItem(STORAGE,raw)}catch{if(!confirm('保存失败，仍要离开吗？'))return}
-        if(shared)void saveSharedProject(raw)
+        if(!persist(current.current.p)&&!confirm('当前修改未能保存到本机，仍要离开吗？'))return
         onClose()
       }}>‹ 绘画</button>
       <div className="vs-brand"><b>✧</b> FTX <span>特效工作台</span></div>
@@ -1539,7 +1558,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
           <button className={!source?'on':''} onClick={()=>setSource(false)}>当前引用</button>
           <button className={source?'on':''} onClick={()=>{setSource(true);setPanel('look')}}>共享单体</button>
         </div>
-        {source?<><p className="vs-note">影响 {refs(unit.id)} 处引用，{activeOverride.length} 项覆盖仍保留</p>
+        {source?<><p className="vs-note">影响 {refs(unit.id)} 处引用，{overrideCount} 项覆盖仍保留</p>
           <input className="vs-name" aria-label="单体名称" value={unit.name} maxLength={56} onChange={e=>patchUnit({...unit,name:e.target.value},'name')} onBlur={()=>{if(!unit.name.trim())patchUnit({...unit,name:KINDS[unit.kind][0]})}}/>
         </>:null}
         <div className="vs-panels">
@@ -1582,8 +1601,8 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
               <Slider label="透明度" value={look.opacity} on={opacity=>style({opacity})}/>
             </div>
             <div hidden={lookTool!=='形态'}>
-              {unit.kind==='outline'?unit.outline&&<OutlineControls spec={unit.outline} masks={masks} regions={regions}
-                onChange={next=>patchUnit({...unit,outline:next},'outline')}/>:<>
+              {unit.kind==='outline'?appearance?.outline&&<OutlineControls spec={appearance.outline} masks={masks} regions={regions}
+                onChange={changeOutline}/>:<>
                 <Slider label={KINDS[unit.kind][1]} value={look.shape} on={shape=>style({shape})}/>
                 <Slider label={KINDS[unit.kind][2]} value={look.width} on={width=>style({width})}/>
                 {isEnergyKind(unit.kind)&&<>
@@ -1624,11 +1643,12 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
         {!source&&<>
           <details className="vs-reference-tools"><summary>引用设置</summary>
             <div className="vs-line">
-              <button onClick={()=>changeRow({overrides:{}})} disabled={!activeOverride.length}>清除覆盖 · {activeOverride.length}</button>
+              <button onClick={()=>changeRow({overrides:{},outlineOverrides:undefined})} disabled={!overrideCount}>清除覆盖 · {overrideCount}</button>
               <button onClick={detach} title="用当前效果新建单体，并切换这条引用">另存为单体</button>
             </div>
-            {!!activeOverride.length&&<div className="vs-overrides">
+            {!!overrideCount&&<div className="vs-overrides">
               <small>逐项恢复共享值</small>
+              {row.outlineOverrides&&<button title="恢复共享轮廓形态" onClick={()=>changeRow({outlineOverrides:undefined})}>轮廓形态 ×</button>}
               {activeOverride.map(k=>{
                 const name=k==='shape'?KINDS[unit.kind][1]:k==='width'?KINDS[unit.kind][2]:fields[k]
                 return <button key={k} title={'恢复共享'+name} onClick={()=>{

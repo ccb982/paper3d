@@ -2,6 +2,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import fs from 'node:fs'
 import path from 'node:path'
+import { createProjectStore, ProjectConflict } from './scripts/lib/vfxProjectStore'
 
 /**
  * 开发期导出落盘：把导出文件直接写进项目内的 exports/ 目录。
@@ -71,15 +72,8 @@ function exportSaver() {
 function vfxStore() {
   const mount = (server: any) => {
     const root = path.resolve(server.config.root, 'vfx-store')
-    const projectFile = path.join(root, 'project.json')
-    const unitsDir = path.join(root, 'units')
+    const projects = createProjectStore(root)
     const ftxDir = path.join(root, 'ftx')
-    const safeId = (id: string) => String(id).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120) || 'unit'
-    const writeJson = (file: string, value: unknown) => {
-      const tmp = file + '.tmp'
-      fs.writeFileSync(tmp, JSON.stringify(value, null, 2))
-      fs.renameSync(tmp, file)
-    }
     const readBody = (req: any, limit: number) => new Promise<Buffer>((resolve, reject) => {
       const chunks: Buffer[] = []
       let size = 0
@@ -99,66 +93,25 @@ function vfxStore() {
     }
     const safeName = (name: string) => String(name).replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^\.+/, '').slice(0, 140) || 'file'
 
-    const readUnitFiles = () => {
-      const map = new Map<string, any>()
-      if (!fs.existsSync(unitsDir)) return map
-      for (const name of fs.readdirSync(unitsDir).filter(n => n.endsWith('.json') && !n.startsWith('.'))) {
-        try {
-          const unit = JSON.parse(fs.readFileSync(path.join(unitsDir, name), 'utf8'))
-          if (unit && typeof unit.id === 'string') map.set(unit.id, unit)
-        } catch (err) {
-          console.warn('[vfx-store] 跳过无法解析的单体文件', name, err)
-        }
-      }
-      return map
-    }
-    // 单体文件（units/*.json）是本体；project.json 只保存特效组、轨道引用和库分组。
     server.middlewares.use('/__vfx/project', (req: any, res: any) => {
       if (req.method === 'GET') {
-        try {
-          if (!fs.existsSync(projectFile)) { send(res, 200, { ok: true, content: null }); return }
-          const config = JSON.parse(fs.readFileSync(projectFile, 'utf8'))
-          const map = readUnitFiles()
-          if (map.size) {
-            const ordered: any[] = []
-            const seen = new Set<string>()
-            for (const id of Array.isArray(config.unitIds) ? config.unitIds : []) {
-              const unit = map.get(id)
-              if (unit && !seen.has(id)) { ordered.push(unit); seen.add(id) }
-            }
-            for (const [id, unit] of map) if (!seen.has(id)) ordered.push(unit)
-            config.units = ordered
-          }
-          delete config.unitIds
-          send(res, 200, { ok: true, content: JSON.stringify(config) })
-        } catch (err: any) { send(res, 500, { ok: false, error: err?.message || 'read failed' }) }
+        try { send(res, 200, { ok: true, ...projects.read() }) }
+        catch (err: any) { send(res, 422, { ok: false, error: err?.message || '共享工程读取失败' }) }
         return
       }
-      if (req.method !== 'PUT' && req.method !== 'POST') { send(res, 405, { ok: false, error: 'method not allowed' }); return }
+      if (req.method !== 'PUT' && req.method !== 'POST') {
+        send(res, 405, { ok: false, error: 'method not allowed' })
+        return
+      }
+      if (!req.headers['if-match']) {
+        send(res, 428, { ok: false, error: '缺少共享工程版本，请重新载入' })
+        return
+      }
       readBody(req, 8 * 1024 * 1024).then(buf => {
-        const project = JSON.parse(buf.toString('utf8'))
-        if (!project || typeof project !== 'object' || Array.isArray(project)) throw new Error('工程内容不是对象')
-        fs.mkdirSync(unitsDir, { recursive: true })
-        const units: any[] = Array.isArray(project.units) ? project.units : []
-        const wanted = new Set<string>()
-        for (const unit of units) {
-          if (!unit || typeof unit.id !== 'string') continue
-          const file = safeId(unit.id) + '.json'
-          wanted.add(file)
-          writeJson(path.join(unitsDir, file), unit)
-        }
-        for (const name of fs.readdirSync(unitsDir).filter(n => n.endsWith('.json') && !n.startsWith('.'))) {
-          if (!wanted.has(name)) fs.unlinkSync(path.join(unitsDir, name))
-        }
-        const config = {
-          version: project.version,
-          unitGroups: project.unitGroups ?? [],
-          unitIds: units.map((u: any) => u?.id).filter((id: unknown) => typeof id === 'string'),
-          groups: project.groups,
-        }
-        writeJson(projectFile, config)
-        send(res, 200, { ok: true })
-      }).catch((err: any) => send(res, 500, { ok: false, error: err?.message || 'write failed' }))
+        const revision = projects.save(buf.toString('utf8'), req.headers['if-match'])
+        send(res, 200, { ok: true, revision })
+      }).catch((err: any) => send(res, err instanceof ProjectConflict ? 409 : 422,
+        { ok: false, error: err?.message || '共享工程写入失败' }))
     })
 
     server.middlewares.use('/__vfx/ftx', (req: any, res: any) => {

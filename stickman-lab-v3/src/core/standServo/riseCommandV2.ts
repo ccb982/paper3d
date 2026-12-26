@@ -272,7 +272,11 @@ export class RiseCommandV2 implements LowerBodyCommand {
         return a >= 0 && b >= 0 ? 0.5 * (Math.abs(body.dofs[a]!.angle) + Math.abs(body.dofs[b]!.angle)) : 9;
       };
       const poseOk = avgAbs('hip') <= 0.10 && avgAbs('knee') <= 0.10;
-      const settled = this.elapsed >= riseT + 0.10 && bothContact && poseOk && comErrE <= 0.03 && spdE <= 0.08;
+      // 主门控：COM 收回双脚中点附近（<=5cm）+ 速度收敛；另加“已到顶且完全静止”的兜底，
+      // 避免残差停在 3~5cm（脚位/站宽略偏）时 done 永不置位，court 不释放、下一轮蹲下被卡死。
+      const settledStrict = this.elapsed >= riseT + 0.10 && bothContact && poseOk && comErrE <= 0.05 && spdE <= 0.08;
+      const settledTop = this.elapsed >= riseT + 0.70 && bothContact && poseOk && comErrE <= 0.08 && spdE <= 0.05;
+      const settled = settledStrict || settledTop;
       this.settleT = settled ? this.settleT + dt : 0;
       const done = settled && this.settleT >= 0.20;
       if (done) (globalThis as { __SQC_RISE_V2_DONE?: unknown }).__SQC_RISE_V2_DONE = 1;

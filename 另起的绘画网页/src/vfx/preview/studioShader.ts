@@ -9,7 +9,7 @@ import { STUDIO_WARP_GLSL } from './studioWarp'
  *    所有特效（弧光刀锋 / 环形冲击 / 碎星迸射 / 流云烟尘 / 星轨刻印 /
  *    手绘贴片 / 轮廓击中 / 火焰 / 激光 / 魔法子弹）都走这一对 vertexShader + fragmentShader。
  *    禁止按单体、轨道或实例拼接 GLSL、注入 #define、替换源码或新建第二套
- *    着色器；Three 按源码字符串缓存程序，因此整套工作台只会编译一个程序。
+ *    着色器。固定上下文和渲染状态下复用同一特效程序，云求解和模板有独立的绘制流程。
  *
  * 2. 颜色与形态只由属性/uniform 数据驱动：
  *    颜色：aColor.rgb + aColor.a（透明度）+ aPowerWarp.x（亮度）
@@ -33,7 +33,7 @@ import { STUDIO_WARP_GLSL } from './studioWarp'
  *    uKind=7 flame：纵向翻卷的火焰，shape 控高度、width 控宽度；
  *    uKind=8 laser：沿局部 X 轴展开的光束，shape 控束长、width 控束宽；
  *    uKind=9 magicBullet：平移星核和拖尾，shape 控射程、width 控尾长。
- *    所有分支必须：颜色可替换、alpha 随起止时间淡入淡出、无贴图也能成立、
+ *    所有分支必须：颜色可替换、alpha 随起止时间淡入淡出、除手绘贴片外无外部贴图也能成立、
  *    多实例通过 gl_InstanceID + 种子错开，且不读其他单体专属的常量。
  *
  * 4. UV 与采样层不属于单体：
@@ -42,7 +42,7 @@ import { STUDIO_WARP_GLSL } from './studioWarp'
  *    都是渲染绑定与采样问题，不是特效单体本体。更换贴图、调色板、UV 采样或
  *    遮罩规则时不需要、也不应该修改任何单体的形态 shader。
  * ============================================================ */
-/* 五组 vec4 共用一条轨道数据，粒子由实例号生成。 */
+/* 七组 vec4 按活跃轨道填入实例缓冲，粒子由实例号生成。 */
 const common = /* glsl */ `
 uniform int uKind;
 uniform float uClock;

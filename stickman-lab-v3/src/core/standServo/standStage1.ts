@@ -167,6 +167,18 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
   const kPos = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAND_V2_COM_KP ?? 0.5));
   let copX = clamp(dcmX + kPos * (st.comX - refX), minX + mX, maxX - mX);
   let copZ = clamp(dcmZ + kPos * (st.comZ - refZ), minZ + mZ, maxZ - mZ);
+  // 双支撑载荷分配：按实测左右垂直力差，把 CoP 向轻侧脚中心偏置，避免长期 65/35 偏载交给单支撑。
+  let loadErrDbg = 0, loadKickDbg = 0;
+  if (activeL && activeR) {
+    const fzLa = Math.max(0, Number(feet[0]?.sensor.fz) || 0);
+    const fzRa = Math.max(0, Number(feet[1]?.sensor.fz) || 0);
+    loadErrDbg = (fzLa - fzRa) / Math.max(1, fzLa + fzRa);
+    const envB = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+    const kLoad = Math.max(0, Number(envB.SQC_STAND_LOAD_BALANCE_K ?? 0.25) || 0);
+    const spanZ = Number(feet[1]?.footZ ?? 0) - Number(feet[0]?.footZ ?? 0);
+    loadKickDbg = kLoad * loadErrDbg * spanZ;
+    copZ = clamp(copZ + loadKickDbg, minZ + mZ, maxZ - mZ);
+  }
   const ra = getStandRightingAnkle(w);
   if (ra) {
     const envR = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
@@ -351,6 +363,7 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
     },
     com: [+st.comX.toFixed(4), +st.comY.toFixed(4), +st.comZ.toFixed(4)],
     comV: [+st.comVX.toFixed(3), +st.comVY.toFixed(3), +st.comVZ.toFixed(3)],
+    loadErr: +loadErrDbg.toFixed(3), loadKickZ: +loadKickDbg.toFixed(4),
     ref: [+refX.toFixed(4), +refZ.toFixed(4)],
   };
   return out;

@@ -19,6 +19,31 @@ const mobile = rows => planBudget(rows, true, assets)
 const full = rows => planBudget(rows, false, assets)
 const near = (a,b) => assert.ok(Math.abs(a-b)<1e-9, a+' != '+b)
 
+test('每个内置单体均能在两档独立播放，手绘贴片提供必需的素材',()=>{
+  const p=factory()
+  for(const u of p.units){
+    const row=resolve(p,track(u.id,0,1,{overrides:u.kind==='sheet'?{texture:'b'}:{}}))
+    for(const plan of [mobile,full]){
+      const result=plan([row])
+      assert.deepEqual(result.skipped,[],u.kind)
+      assert.equal(result.peak.active,1)
+    }
+  }
+})
+
+test('只有未编辑且没有轨道依赖原数量的内置烟雾自动升级',()=>{
+  const p=factory()
+  const smoke=p.units.find(u=>u.id==='smoke')
+  smoke.look.count=15
+  assert.equal(upgradeDemo(p).units.find(u=>u.id==='smoke').look.count,10)
+  assert.equal(smoke.look.count,15)
+  p.groups[0].tracks.push(track('smoke'))
+  assert.equal(upgradeDemo(p),p)
+  p.groups[0].tracks.pop()
+  smoke.look.color='#ffffff'
+  assert.equal(upgradeDemo(p),p)
+})
+
 test('只迁移未改动的本地出厂工程，保留引用 ID 和作者改动', () => {
   const before=factory()
   const old=structuredClone(before)
@@ -86,16 +111,18 @@ test('4 次绘制到顶，超限行不占位，后面的兼容行仍能合批', 
   assert.deepEqual(rows,original)
 })
 
-test('同批两条错峰碎星，活跃仅一条也提交整批 48 个实例', () => {
+test('同批两条错峰碎星只提交当前活跃的 24 个实例，重叠时仍检查上限', () => {
   const rows = [0,1].map(start=>row('spark',{count:43},{start}))
   const { peak } = mobile(rows)
   assert.equal(peak.active,1)
   assert.equal(peak.calls,1)
-  assert.equal(peak.instances,48)
-  assert.equal(peak.triangles,96)
+  assert.equal(peak.instances,24)
+  assert.equal(peak.triangles,48)
   near(peak.coverage,mobile(rows.slice(0,1)).peak.coverage)
-  assert.equal(full(rows).peak.instances,86)
+  assert.equal(full(rows).peak.instances,43)
   const extra = row('spark',{count:1},{start:.125})
+  assert.equal(mobile([...rows,extra]).peak.instances,25)
+  rows[1].start=.1
   const plan = mobile([...rows,extra])
   assert.deepEqual(plan.skipped,[{row:extra,reason:'instances',requested:49,at:.125}])
   assert.equal(plan.peak.instances,48)

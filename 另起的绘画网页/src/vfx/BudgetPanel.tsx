@@ -11,7 +11,7 @@ function value(k:Metric,n:number) {
 }
 const tips:Record<Metric,string>={
   rows:'关闭闲置轨道或拆组',active:'错开轨道起点或缩短寿命',calls:'错峰，或相邻排列可合批或共享模板的轨道',
-  triangles:'简化模板轮廓或减少几何层数',instances:'减少粒子数量。合批时整个批次都会提交',
+  triangles:'简化模板轮廓或减少几何层数',instances:'减少同时活跃的粒子数量，或错开轨道时间',
   coverage:'缩小大面积烟团、贴片或模板',warped:'降低扭曲区域的缩放，或把扭曲设为 0',
   reads:'缩小覆盖、缓存配色或减少云调制',bytes:'多配色可共享实时索引图，或缩小 FTX 有效区域',
 }

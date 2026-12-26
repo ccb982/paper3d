@@ -1,10 +1,45 @@
 // Node 22.18+，在绘画网页目录运行 node --test scripts/vfx-presets.test.mjs
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { ENERGY_DEFAULTS, duration, factory, findUnit, parseProject, resolve, track, upgradeDemo } from '../src/vfx/presets.ts'
+import { ENERGY_DEFAULTS, duration, factory, findUnit, mergeOutlineOverrides, parseProject, resolve, resolveOutline, track, upgradeDemo } from '../src/vfx/presets.ts'
 import { DEFAULT_WARP, WARP_MODES } from '../src/vfx/runtime/warpModes.ts'
 
 const roundTrip = project => parseProject(JSON.stringify(project))
+
+test('仅当前轮廓引用逐字段覆盖，未覆盖字段继承共享值，工程往返后可以恢复',()=>{
+  const p=factory(),a=track('outline'),b=track('outline')
+  p.groups[0].tracks=[a,b]
+  const unit=findUnit(p,a)
+  a.outlineOverrides=mergeOutlineOverrides(undefined,{expand:{xMax:3.8},spinWhileExpand:false})
+  a.outlineOverrides=mergeOutlineOverrides(a.outlineOverrides,{expand:{xMin:1},spinSpeed:0})
+  assert.equal(resolve(p,b).outline.params.expand.xMax,2.5)
+  unit.outline=resolveOutline(unit.outline,{expand:{xMax:2.9,yMax:3.5},rotation:{min:.7}})
+  const q=roundTrip(p)
+  const [first,second]=q.groups[0].tracks
+  const local=resolve(q,first).outline.params
+  assert.deepEqual([local.expand.xMax,local.expand.xMin,local.expand.yMax,local.rotation.min],[3.8,1,3.5,.7])
+  assert.equal(local.spinSpeed,0)
+  assert.equal(local.spinWhileExpand,false)
+  assert.equal(resolve(q,second).outline.params.expand.xMax,2.9)
+  delete first.outlineOverrides
+  assert.deepEqual(resolve(q,first).outline,resolve(q,second).outline)
+})
+
+test('轨道轮廓图层和顶点成对覆盖，拒绝跨类型、缺顶点、错键与数值越界',()=>{
+  const p=factory(),a=track('outline')
+  p.groups[0].tracks=[a]
+  const geometry={sourceLayerId:'mask-a',outline:[{x:0,y:0},{x:1,y:0},{x:0,y:1}]}
+  a.outlineOverrides={geometry}
+  assert.deepEqual(resolve(roundTrip(p),a).outline.outline,geometry.outline)
+  for (const patch of [{geometry:{}},{geometry:{...geometry,outline:[]}},{expand:{xMax:11}},
+    {spinSpeed:null},{spinWhileExpand:1},{rotation:{foo:1}},{expand:null},[],null]){
+    a.outlineOverrides=patch
+    assert.throws(()=>roundTrip(p))
+  }
+  a.unit='ring'
+  a.outlineOverrides={geometry}
+  assert.throws(()=>roundTrip(p))
+})
 
 test('旧工程只补单体的实时合成默认值，保留手动关闭和轨道继承',()=>{
   const p=factory()

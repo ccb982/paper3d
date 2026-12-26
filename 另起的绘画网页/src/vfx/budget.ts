@@ -132,6 +132,9 @@ function measure(e:Entry[][]):Report {
         if(!activeAt(row,t))continue
         active=true
         now.active++
+        // 批内按原顺序压紧活跃轨道，未到起点或已结束的实例不提交。
+        now.instances+=item.instances
+        now.triangles+=item.triangles
         now.coverage+=area
         now.warped+=row.look.warp>0 ? area : 0
         now.reads+=area*reads
@@ -145,11 +148,6 @@ function measure(e:Entry[][]):Report {
         now.calls+=2
         now.coverage+=maskArea
         now.triangles+=maskTriangles
-      }
-      // GPU divisor 覆盖同批所有实例。非活跃引用顶点虽缩成一点，仍然提交。
-      for(const item of batch){
-        now.instances+=item.instances
-        now.triangles+=item.triangles
       }
     }
     for(const k of METRICS)if(now[k]>peak[k]){peak[k]=now[k];time[k]=t}
