@@ -20,7 +20,7 @@ test('全部单体共用一份 shader 源码且写明编译契约', () => {
 
 test('火焰、激光、魔法子弹的类型编号与共享程序的顶点和片元分支一致', () => {
   const [vertex, fragment] = shader.split('export const fragmentShader')
-  for (const [kind, id] of Object.entries({flame:7, 'beam-emitter':8, 'beam-core':8, 'beam-flow':8, 'beam-impact':8, 'magic-core':9, 'magic-trail':9})) {
+  for (const [kind, id] of Object.entries({flame:7, 'beam-emitter':8, 'beam-core':8, 'beam-flow':8, 'beam-impact':8, 'magic-core':9, 'magic-trail':9, 'volume-flame':10})) {
     assert.match(renderer, new RegExp('\\b' + kind + "'?\\s*:\\s*" + id + '\\b'))
     const branch = new RegExp('if\\s*\\(\\s*uKind\\s*==\\s*' + id + '\\s*\\)')
     assert.match(vertex, branch, kind + ' 缺少顶点分支')
@@ -61,5 +61,24 @@ test('cloud ghost has a separate alpha and composites in the original fragment',
 test('procedural particle radiance uses a separate alpha composition and existing instance slot',()=>{
   assert.match(shader,/if\(uKind==2 && !uFtx\)\{[\s\S]*?vec3 radiance=/)
   assert.match(shader,/float opacity=pow\(energy,mix\(\.5,1\.\/3\.,vOutline\.x\)\)/)
-  assert.match(renderer,/r\.kind==='spark'\)\{[\s\S]*?aRig2'\)\.setXYZW\(k,0,0,q\.blend==='add'\?1:0,0\)/)
+  assert.match(renderer,/r\.kind==='spark'\)\{[\s\S]*?aRig2'\)\.setXYZW\(k,0,0,q\.blend==='add'\?1:0,q\.particleMotion==='ember'\?1:0\)/)
+})
+
+test('live volume fire integrates emission and absorption with bounded tier steps and no atlas',()=>{
+  const volume=fs.readFileSync(path.join(root,'src/vfx/runtime/volumeFire.ts'),'utf8')
+  assert.match(shader,/VOLUME_FIRE_GLSL/)
+  assert.match(shader,/fireVolume\(uv0,a,fract\(seed\+uMaterialSeed\)/)
+  assert.match(volume,/FIRE_STEPS = Object.freeze\(\{ lite:6, full:12 \}\)/)
+  assert.match(volume,/emission\+=trans\*opacity/)
+  assert.match(volume,/trans\*=1\.-opacity/)
+  assert.doesNotMatch(shader,/uFireAtlas/)
+  assert.doesNotMatch(renderer,/syncFireAtlas/)
+})
+
+
+test('volume fire integrates direct local coordinates with no extra UV or root remapping',()=>{
+  const volume=fs.readFileSync(path.join(root,'src/vfx/runtime/volumeFire.ts'),'utf8')
+  assert.match(volume,/vec3 v=vec3\(p\.x,y,z\)/)
+  assert.doesNotMatch(volume,/sourceExpansion|invSourceExpansion|v\.xz=turn/)
+  assert.doesNotMatch(shader,/rootMask/)
 })

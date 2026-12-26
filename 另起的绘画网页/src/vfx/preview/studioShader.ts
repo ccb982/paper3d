@@ -5,6 +5,7 @@ import { BEAM_GLSL } from '../runtime/beamGlsl'
 import { SMOKE_GLSL } from '../runtime/smokeGlsl'
 import { CLOUD_MATERIAL_GLSL } from '../runtime/cloudMaterialGlsl'
 import { SPARK_VERTEX_GLSL, SPARK_FRAGMENT_GLSL } from '../runtime/sparkGlsl'
+import { VOLUME_FIRE_GLSL } from '../runtime/volumeFire'
 
 /* ============================================================
  * 特效单体 Shader 契约（所有单体共用这一份源码，只编译一次）
@@ -42,6 +43,7 @@ import { SPARK_VERTEX_GLSL, SPARK_FRAGMENT_GLSL } from '../runtime/sparkGlsl'
  *    uKind=7 flame：纵向翻卷的火焰，shape 控高度、width 控宽度；
  *    uKind=8：每个实例只画喷口、束芯、流线、命中四者之一，射程与宽度独立；
  *    uKind=9 magic：按 aRig.w 选择独立弹芯或尾迹，同一射程和时间曲线，width 分别控制晶核大小/尾长。
+ *    uKind=10 volume-flame：实时三维密度积分、温度分层和云纹扰动；烟/余烬独立复用。
  *    所有分支必须：颜色可替换、alpha 随起止时间淡入淡出、除手绘贴片外无外部贴图也能成立、
  *    多实例通过 gl_InstanceID + 种子错开，且不读其他单体专属的常量。
  *
@@ -83,7 +85,7 @@ attribute vec4 aPowerWarp;
 //             aRig2 = (Y 外扩倍率, 径向半径范围, 保留, 保留)
 // 火焰、激光、魔法子弹复用 aRig.xyz 存辉光、碎片密度、加色标记。
 // 光束用 aRig.w 选择单体，aRig2 存裁剪中心到两端的距离、可见半长和半高。
-// 程序粒子使用 aRig2.z 保存混合模式，供光能合成使用；aRig.w 仍为粒子索引。
+// 程序粒子使用 aRig2.z 保存混合模式，w 选择发射模式；aRig.w 仍为粒子索引。
 attribute vec4 aRig;
 attribute vec4 aRig2;
 flat out int vWarpMode;
@@ -141,6 +143,31 @@ void main() {
         vPhase.z=star ? -max(.0001,s.z) : s.z;
         vec2 offs=star ? turn(.32+a*.72)*p*hw*4.8 : turn(r)*vec2(p.x*len,p.y*hw);
         q=dir*d+offs-vec2(0.,a*a*.31);
+      }else if(aRig2.w>.5){
+        // The same particle pool serves a continuous ember emitter, rather than a burst.
+        uint key=sparkHash(uint(seed*16777216.)^sparkHash(uint(i)+1u));
+        vec3 sr=vec3(sparkRandom(key,11u),sparkRandom(key,29u),sparkRandom(key,71u));
+        vec3 ex=vec3(sparkRandom(key,131u),sparkRandom(key,197u),sparkRandom(key,257u));
+        float birth=.025+.66*sr.x;
+        float life=min(1.-birth,.31+.38*ex.y);
+        a=sat((t-birth)/life);
+        vPhase.y=a;
+        vPhase.z=max(.0001,ex.z);
+        float spread=.16+.42*shape;
+        float originX=(sr.y-.5)*spread;
+        float originY=.30+.66*ex.x;
+        float rise=.74+.58*sr.z;
+        float drift=(ex.z-.5)*(.28+.70*shape);
+        float phase=ex.x*TAU;
+        float older=max(0.,a-.075);
+        vec2 center=vec2(originX+drift*a+.075*sin(phase+5.3*a)*a,originY+rise*a-.18*a*a);
+        vec2 prev=vec2(originX+drift*older+.075*sin(phase+5.3*older)*older,originY+rise*older-.18*older*older);
+        vec2 heading=normalize(center-prev+vec2(0.,.0001));
+        float hw=(.005+.013*w)*(.62+.75*sr.z)*(1.-.24*a);
+        float tail=(.018+.050*w)*(.65+.68*ex.y)*(1.-.42*a);
+        q=center+heading*(p.x-.38)*tail+vec2(-heading.y,heading.x)*p.y*hw;
+        vEnergy=vec3(.52+.48*sr.z,ex.y,sr.z);
+        vOutline=vec2(aRig2.z,1.);
       }else{
         // Independent pseudo-random draws instead of a shifted low-discrepancy lattice.
         uint key=sparkHash(uint(seed*16777216.)^sparkHash(uint(i)+1u));
@@ -180,6 +207,7 @@ void main() {
       }
     }else{
       // Smoke: seeded overlapping density volumes; no fixed ribbon silhouette.
+      vOutline=vec2(aRig2.y,aRig2.w); // anchored plume flag and optical density
       a=uFtx?sat((t-.16*s.y)/(.79+.19*s.z)):
         sat((t-.23*(i+.35*s.y)/max(1.,float(uParticles)))/(.74+.23*s.z));
       vPhase.y=a;
@@ -200,6 +228,14 @@ void main() {
         float spread=.19+.38*expansion;
         float rise=a*(.28+shape*.71);
         vec2 clustered=vec2((s.x-.5)*spread*1.3+.075*sin(3.4*a+r),rise-.23+(s.y-.5)*.16);
+        if(aRig2.y>.5){
+          // Continuous parcels originate at the local combustion source; hot gas rises
+          // and expands, and the plume only drifts sideways after leaving its root.
+          float travel=aRig2.x*(.6*a+.4*sqrt(a));
+          float spreadUp=mix(.10,.58,expansion);
+          clustered=vec2((s.x-.5)*spreadUp+.10*a*sin(4.6*a+r),travel);
+          size*=mix(.64,1.,expansion);
+        }
         q=clustered+turn(angle)*(p*vec2(aspect,.94/aspect))*size;
       }
     }
@@ -254,6 +290,10 @@ void main() {
     vOutline.x=aRig.w;
     q.x+=(2.*flight-1.)*.84*shape;
     vPhase.y=trail/.37;
+  }else if(uKind==10){
+    // Ground-anchored local view of a real-time 3-D fire volume; shape and width independent.
+    q=vec2(p.x*(.46+.36*w),(p.y+1.)*(.49+.45*shape)-.78);
+    vPhase.y=max(0.,uClock-aTime.x);
   }
   q=mat2(aPose.z,aPose.w,-aPose.w,aPose.z)*q+aPose.xy;
   if(uClock<aTime.x || uClock>=aTime.y) q=aPose.xy;
@@ -315,6 +355,7 @@ ${BEAM_GLSL}
 ${SMOKE_GLSL}
 ${CLOUD_MATERIAL_GLSL}
 ${SPARK_FRAGMENT_GLSL}
+${VOLUME_FIRE_GLSL}
 float density(vec2 p){
   if(!uCloud) return .5;
   vec2 pos=fract(p);
@@ -356,7 +397,7 @@ void main(){
     z+=vec2(.045*sin(8.*z.y+spin+2.*a),.036*sin(9.*z.x-spin+1.7*a));
     cuv=z*vec2(.30,.40)+.5+vec2(.055*a,-.092*a);
   }
-  if(uKind==7) cuv=uv0*vec2(.32,.54)-vec2(0.,.8*t);
+  if(uKind==7 || uKind==10) cuv=uv0*vec2(.32,.54)-vec2(0.,.8*t);
   cuv+=vec2(seed,seed*.47);
   // Stable per-release material variation; smoke already carries its independent instance seed.
   float ghostPhase=TAU*fract(uMaterialSeed+seed*.618034);
@@ -389,6 +430,25 @@ void main(){
       mask=pixel.a;
     }
     ink=mix(ftx,ink*(.25+1.1*dot(ftx,vec3(.299,.587,.114))),vPhase.w);
+  }
+  if(uKind==10){
+    // Live emission/absorption integration through turbulent 3-D combustion gas.
+    vec4 volume=fireVolume(uv0,a,fract(seed+uMaterialSeed),n,materialStrength);
+    float optical=volume.a;
+    vec3 base=pow(max(ink,vec3(0.)),vec3(1.45));
+    vec3 warm=pow(max(ink,vec3(0.)),vec3(.62));
+    vec3 hotTint=mix(warm,vec3(1.),.60);
+    // Optical emission is integrated in the live volume. Tone-map intensity separately
+    // from chromaticity; per-channel clipping washes the entire fire into pale yellow.
+    vec3 light=base*volume.r*.8+warm*volume.g*1.5+hotTint*volume.b*2.2;
+    light*=mix(1.,.78+.44*material,materialStrength*.65);
+    float value=max(light.r,max(light.g,light.b));
+    float brightness=1.-exp(-value*vPower*2.9);
+    float ignition=smoothstep(0.,.10,t)*(1.-smoothstep(.74,1.,t));
+    float energy=ignition*mask*vColor.a*brightness*smoothstep(.006,.065,optical);
+    float opacity=pow(energy,mix(.53,.40,vEnergy.z));
+    gl_FragColor=vec4(light/max(.0001,value),opacity);
+    return;
   }
   // ---- 单体形态层：只负责把“这一瞬的形态”变成 body/hot 明暗与遮罩 ----
   // 所有颜色都从 ink（aColor 或 FTX 采样结果）推导，禁止在分支内写死颜色常量。
@@ -457,6 +517,15 @@ void main(){
         body*=smoothstep(-1.,-.2,p.x);
       }
       alpha*=1.+noise*.9;
+    }else if(vOutline.y>.5){
+      // Tiny irregular glowing coal with a short, tapered incandescent wake, no star flare.
+      float head=falloff(length(vec2((p.x-.38)*3.2,p.y*1.65)));
+      float tail=smoothstep(-.96,-.55,p.x)*(1.-smoothstep(.26,.48,p.x));
+      float taper=mix(.12,.60,smoothstep(-.92,.34,p.x));
+      float filament=falloff(p.y/max(.06,taper))*tail;
+      body=.88*head+.37*filament;
+      hot=head*(1.-.63*a)+.20*filament;
+      auxiliary=.13*falloff(length(vec2((p.x-.36)*1.42,p.y*.86)))*(1.-a);
     }else if(vPhase.z<0.){
       // Small irregular four-point star with off-axis glint and a granular outer glow.
       vec2 g=turn(.37*sin(seed*TAU))*p;
@@ -511,8 +580,8 @@ void main(){
       rho=mass*mix(.76,1.18,cloudPattern)*mix(1.,.48,a);
     }
     // Beer-Lambert extinction with deliberately modest optical depth.
-    float opacity=1.-exp(-(uFtx?3.0:.52)*rho);
-    float life=smoothstep(0.,.105,a)*(1.-smoothstep(.52,1.,a));
+    float opacity=1.-exp(-(uFtx?3.0:.52*vOutline.y)*rho);
+    float life=smoothstep(0.,.105,a)*(1.-smoothstep(vOutline.x>.5?.66:.52,1.,a));
     float outer=1.-smoothstep(.76,1.,max(abs(p.x),abs(p.y)));
     if(!uFtx){
       // Approximate self-shadowing and a bright cloud-facing side from the density slope.

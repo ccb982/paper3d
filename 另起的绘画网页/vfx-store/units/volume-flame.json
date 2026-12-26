@@ -1,0 +1,22 @@
+{
+  "id": "volume-flame",
+  "name": "体积火焰",
+  "kind": "volume-flame",
+  "look": {
+    "color": "#ff681c",
+    "power": 1,
+    "opacity": 0.95,
+    "warp": 0,
+    "cloud": 0.45,
+    "shape": 0.78,
+    "width": 0.62,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "unitgroup-volume-flame"
+}

@@ -1,23 +1,24 @@
 import type { Resolved } from './presets'
 import { beamEnvelope, isBeamKind } from './runtime/beam.ts'
 import { magicEnvelope, isMagicKind } from './runtime/magic.ts'
+import { FIRE_STEPS, fireEnvelope } from './runtime/volumeFire.ts'
 import { PALETTE_BYTES, paletteKey, textureKey } from './ftxStyle.ts'
 
 /** 单次释放的固定规格。配置和工程导入都不能改写上限。 */
 export const MOBILE = Object.freeze({
   rows: 16, active: 8, calls: 4, instances: 48, triangles: 512,
-  coverage: 2, warped: 1, reads: 4, bytes: 2 * 1024 ** 2,
+  coverage: 2, warped: 1, reads: 4, volume: 6, bytes: 2 * 1024 ** 2,
 })
 export type Metric = keyof typeof MOBILE
 export type Cost = Record<Metric,number>
 export const FULL = Object.freeze({
   rows: 24, active: 12, calls: 6, instances: 96, triangles: 1024,
-  coverage: 3, warped: 1.5, reads: 9, bytes: 4 * 1024 ** 2,
+  coverage: 3, warped: 1.5, reads: 9, volume: 12, bytes: 4 * 1024 ** 2,
 })
 export const METRICS = Object.keys(MOBILE) as Metric[]
 export const NAMES: Record<Metric,string> = {
   rows:'启用轨道', active:'活跃轨道', calls:'绘制次数', instances:'提交实例', triangles:'三角形',
-  coverage:'覆盖估算', warped:'扭曲覆盖', reads:'采样估算', bytes:'FTX 驻留',
+  coverage:'覆盖估算', warped:'扭曲覆盖', reads:'采样估算', volume:'体积积分估算', bytes:'纹理驻留',
 }
 export const SPAN = 1.24
 // 与顶点着色器共用 float32 的起止边界。先计算终点再量化，避免 0.1 + 0.6 在 GPU 上多画一帧。
@@ -66,6 +67,7 @@ type Entry = {
   imageKey:string
   paletteKey?:string
   reads:number
+  volume:number
 }
 type Report = {peak:Cost; time:Cost}
 export type Plan = Report & {
@@ -76,7 +78,7 @@ export type Plan = Report & {
   stencils:Set<string>
   lite:boolean
 }
-const zero = ():Cost => ({rows:0,active:0,calls:0,instances:0,triangles:0,coverage:0,warped:0,reads:0,bytes:0})
+const zero = ():Cost => ({rows:0,active:0,calls:0,instances:0,triangles:0,coverage:0,warped:0,reads:0,volume:0,bytes:0})
 
 // 按时间段取几何包络，透明区域也计入。单位为标准取景短边的平方。
 // 调整顶点公式时必须同步此处。它不代表 GPU 计时或硬件实际执行的片元数。
@@ -85,6 +87,7 @@ function envelope(r:Resolved, count:number) {
   switch(r.kind) {
     case 'sheet': return 4*(.72+.5*s)**2
     case 'flame': return 4*(.39+.47*w)*(.67+.48*s)
+    case 'volume-flame': return fireEnvelope(s,w)
     case 'beam-core': case 'beam-flow': case 'beam-emitter': case 'beam-impact':
       return beamEnvelope(r.kind,r.look,r.scale,SPAN)
     // Two independent quads with the same flight trajectory. Only simultaneous coverage is charged.
@@ -103,6 +106,9 @@ function envelope(r:Resolved, count:number) {
     }
     case 'smoke': return count*4*(.42*(.55+w)*1.29)**2
     case 'spark': {
+      // Ember quads use the maximum width/length from the seeded vertex path.
+      if(r.look.particleMotion==='ember'&&!r.look.texture)
+        return 4*count*(.005+.013*w)*1.37*(.018+.050*w)*1.33
       const stars=Math.ceil(count/7), hw=(.004+.017*w)*1.45
       const chip=hw*(.024+.22*w)*1.32*1.18
       const star=(4.8*hw)**2
@@ -148,6 +154,7 @@ function measure(e:Entry[][]):Report {
         now.coverage+=area
         now.warped+=row.look.warp>0 ? area : 0
         now.reads+=area*reads
+        now.volume+=area*item.volume
       }
       if(!active)continue
       now.calls++
@@ -232,6 +239,7 @@ export function planBudget(rows:Resolved[],lite:boolean,resources:Resources):Pla
       triangles:row.kind==='outline'?Math.max(1,(row.outline?.outline.length??3)-2):2*instances*segments(row.kind,lite),
       maskTriangles:2*(stencil?.triangles??0),
       reads:(l.texture?(l.liveFtx?2:1):0)+(l.cloud>0?(lite?1:2)*(row.kind==='smoke'&&!l.texture?2:1):0),
+      volume:row.kind==='volume-flame'?(lite?FIRE_STEPS.lite:FIRE_STEPS.full):0,
     }
     const last=batches[batches.length-1]
     const merge=last && compatible(last[0],entry)

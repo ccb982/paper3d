@@ -135,6 +135,16 @@ export function getStandArmHomeTargets(w: World): ArmHomeTarget[] | null {
   return homeByWorld.get(w)?.arms ?? null;
 }
 
+/** 世界初始标准站姿的双脚水平位置（只读；用于蹲下前脚距归一）。 */
+export function getStandHomeFeet(w: World): { l: { x: number; z: number }; r: { x: number; z: number } } | null {
+  const home = homeByWorld.get(w);
+  if (!home) return null;
+  return {
+    l: { x: home.feet.l.p[0], z: home.feet.l.p[2] },
+    r: { x: home.feet.r.p[0], z: home.feet.r.p[2] },
+  };
+}
+
 export function resetStandRighting(w: World): void {
   stateByWorld.set(w, {
     active: false,

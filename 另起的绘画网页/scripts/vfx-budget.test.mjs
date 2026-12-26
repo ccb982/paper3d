@@ -365,3 +365,21 @@ test('magic core and trail batch together with independent appearance; complete 
     assert.equal(plan(g.tracks.map(t=>resolve(p,t))).skipped.length,0)
   }
 })
+
+test('live volume fire charges bounded ray steps, without extra texture memory or reads',()=>{
+  const p=factory(),g=p.groups.find(g=>g.id==='volume-fire-demo')
+  assert.deepEqual(g.tracks.map(t=>t.unit),['smoke','volume-flame','spark'])
+  const fire=resolve(p,track('volume-flame',0,1,{scale:.4,overrides:{cloud:0,warp:0}}))
+  const other={...fire,id:'other-fire',look:{...fire.look,color:'#4477ff'}}
+  for(const plan of [mobile,full]){
+    const result=plan([fire,other])
+    assert.equal(result.skipped.length,0)
+    assert.equal(result.peak.bytes,0)
+    assert.equal(result.peak.calls,1)
+    assert.equal(result.peak.reads,0)
+    near(result.peak.volume,result.peak.coverage*(result.lite?6:12))
+    assert.equal(plan(g.tracks.map(t=>resolve(p,t))).skipped.length,0)
+    const big={...fire,scale:1.5}
+    assert.ok(plan([big,{...big,id:'large2'}]).skipped.some(x=>x.reason==='volume'||x.reason==='coverage'))
+  }
+})

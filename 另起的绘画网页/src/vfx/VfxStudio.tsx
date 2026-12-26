@@ -28,6 +28,7 @@ const icons: Record<PresetId, string> = {
   sheet:'M5 6H35V32H5Z M6 28L16 16L22 22L26 17L34 27 M24 12L26 12',
   outline:'M20 4L26 12L35 13L28 20L30 29L20 25L10 29L12 20L5 13L14 12Z M20 14L24 19L20 24L16 19Z',
   flame:'M20 35C6 35 3 23 12 12Q12 19 16 19C13 11 23 9 20 2Q31 8 27 19L32 14C39 29 28 35 20 35Z M20 35Q10 30 21 19Q21 24 25 26Q28 31 20 35Z',
+  'volume-flame':'M20 2Q32 10 28 17Q38 26 28 34Q14 39 8 28Q3 17 14 10Q11 22 20 19Q25 13 20 2Z M19 22Q28 27 22 34Q11 31 19 22Z',
   'beam-emitter':'M13 6L20 18L13 31L6 18Z M18 4Q33 18 18 33 M13 18H39 M25 7L29 12M29 25L25 30',
   'beam-core':'M3 25L33 8L7 29Z M11 30L37 14 M2 20L23 8',
   'beam-flow':'M3 16L14 11 M18 9L30 4 M8 28L19 22 M24 20L37 14 M18 16L25 13L21 20 M9 15L15 18L12 24',
@@ -194,7 +195,7 @@ const fields:Record<keyof Look,string>={
   color:'主色',power:'亮度',opacity:'透明度',warp:'扭曲强度',warpMode:'扭曲样式',cloud:'云调制',shape:'形态',width:'宽度',
   count:'数量',texture:'FTX',stencil:'模板',invert:'反选',tint:'着色比例',blend:'混合',
   palette:'色区替换',liveFtx:'实时合成',residualGain:'残差强度',glow:'辉光',shards:'碎片密度',
-  beamLength:'束长',
+  beamLength:'束长',particleMotion:'发射模式',smokeDensity:'烟雾浓度',smokeRise:'烟羽升程',
 }
 type TimingDraft={id:string;timing:Timing;axis:number}
 type TimingDrag={
@@ -1663,6 +1664,14 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
                 {isEnergyKind(unit.kind)&&<>
                   <Slider label={fields.glow} value={look.glow??ENERGY_DEFAULTS.glow} on={glow=>style({glow})}/>
                   <Slider label={fields.shards} value={look.shards??ENERGY_DEFAULTS.shards} on={shards=>style({shards})}/>
+                </>}
+                {unit.kind==='spark'&&!look.texture&&<label className="vs-line">发射模式
+                  <select aria-label="粒子发射模式" value={look.particleMotion??'burst'} onChange={e=>style({particleMotion:e.target.value as 'burst'|'ember'})}>
+                    <option value="burst">碎星迸射</option><option value="ember">上升火星</option>
+                  </select></label>}
+                {unit.kind==='smoke'&&!look.texture&&<>
+                  <Slider label="烟雾浓度" min={0} max={3} value={look.smokeDensity??1} on={smokeDensity=>style({smokeDensity})}/>
+                  <Slider label="烟羽升程" min={0} max={3} value={look.smokeRise??(.28+.71*look.shape)} on={smokeRise=>style({smokeRise})}/>
                 </>}
                 {(unit.kind==='spark'||unit.kind==='smoke')&&<Slider label="数量" min={1} max={96} step={1} value={look.count} on={count=>style({count})}/>}
                 <Slider label="云调制" value={look.cloud} on={cloud=>style({cloud})}/>

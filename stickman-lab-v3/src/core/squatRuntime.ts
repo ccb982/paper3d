@@ -14,7 +14,9 @@ import { resetAnklePosture } from './servo/anklePosture';
 import { resetFootLateral } from './servo/supportReg';
 import { resetFzBudget } from './servo/fzBudget';
 import { qConj, qInvRotateVec, qMul, qOf, qRotateVec } from './quat';
-import { requestStandRighting, isStandRightingSettled, getStandArmHomeTargets } from './standServo/standRighting';
+import { requestStandRighting, isStandRightingSettled, getStandArmHomeTargets, getStandHomeFeet } from './standServo/standRighting';
+import { readSquatStanceFrame } from './squatStance';
+import type { StepPlan } from './walkServo/walkStepPlan';
 
 
 
@@ -96,6 +98,10 @@ export class SquatRuntime {
   private awaitRighting = false;
   private rightingT = 0;
   private armStartPose: ArmSnap[] = [];
+  private preSteps: Array<{ support: 'l' | 'r'; swing: 'l' | 'r'; plan: StepPlan }> = [];
+  private preIndex = 0;
+  private prePhase: 'idle' | 'wait-start' | 'walking' | 'settle' = 'idle';
+  private preTimer = 0;
   private readonly ctx: { sensors: ControlModule['sensors']; bal: ControlModule['warner']; body: World['body']; world: World };
 
   constructor(
@@ -119,6 +125,10 @@ export class SquatRuntime {
     this.riseSupportSince = -1;
     this.awaitRighting = true;
     this.rightingT = 0;
+    this.preSteps = [];
+    this.preIndex = 0;
+    this.prePhase = 'idle';
+    this.preTimer = 0;
     this.armStartPose = saveArmPose(w);
     // 起立专属状态跨局清空，避免上一局 handoff/trail 让新命令用旧相位启动。
     {
@@ -165,16 +175,215 @@ export class SquatRuntime {
     this.staggered = staggered;
     // 行走末步已对齐并已由 StandCommand 稳定站立：不再用 world-home StandRighting 预对齐
     // （它会把行走后不在世界原点的 COM 往旧 home 拉，造成侧移/冲击后再交给蹲下）。
-    // 蹲下命令自身有 0.15s 站立清理 + 0.35s 入口平滑，并从当前实际站姿捕获 q0。
+    // 蹲下前先做站姿归一：脚距/脚位偏离标准站姿时，用低净空微抬步把脚挪回。
     this.awaitRighting = false;
-    ctl.actions.play('squatDown');
+    this.preSteps = this.computePreSquatAlign();
+    this.preIndex = 0;
+    this.preTimer = 0;
+    if (this.preSteps.length > 0) {
+      this.prePhase = 'wait-start';
+      this.pending = false;
+      (globalThis as { __SQC_PRE_SQUAT_ALIGN?: unknown }).__SQC_PRE_SQUAT_ALIGN = {
+        active: true, total: this.preSteps.length, index: 1,
+        phase: 'wait-start', t: +w.clock.toFixed(2), timer: 0,
+        step: {
+          support: this.preSteps[0]!.support, swing: this.preSteps[0]!.swing,
+          targetX: this.preSteps[0]!.plan.targetX, targetZ: this.preSteps[0]!.plan.targetZ,
+          clearance: this.preSteps[0]!.plan.clearance,
+        },
+      };
+    } else {
+      this.prePhase = 'idle';
+      (globalThis as { __SQC_PRE_SQUAT_ALIGN?: unknown }).__SQC_PRE_SQUAT_ALIGN = {
+        active: false, done: true, total: 0, reason: 'already-aligned', t: +w.clock.toFixed(2),
+      };
+      ctl.actions.play('squatDown');
+    }
     void staggered;
+  }
+
+  /** 蹲下前站姿归一：目标为当前 COM 正下方、朝向对齐、脚距取世界初始标准站姿宽度。 */
+  private computePreSquatAlign(): Array<{ support: 'l' | 'r'; swing: 'l' | 'r'; plan: StepPlan }> {
+    const { world: w, control: ctl } = this;
+    const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+    const num = (k: string, d: number): number => {
+      const v = Number(env[k]);
+      return Number.isFinite(v) ? v : d;
+    };
+    // 注意：start() 刚调用 resetCourt() 清过 sensors；这里必须从 body 读实时 COM，
+    // 不能用 ctl.sensors.com（否则会得到 0，把脚目标算到世界原点）。
+    const comBuf = new Float64Array(3);
+    w.body.com(comBuf);
+    const cx = comBuf[0]!;
+    const cz = comBuf[2]!;
+    const st = getStage0(w, ctl);
+    const fL = st.feet[0]!;
+    const fR = st.feet[1]!;
+    if (!fL.contact || !fR.contact) return [];
+    const footBody = (side: 'l' | 'r'): { x: number; z: number } => {
+      const bi = w.body.indexByKey.get(`foot_${side}`);
+      if (bi === undefined) return { x: 0, z: 0 };
+      const p = w.body.bodies[bi]!.translation();
+      return { x: p.x, z: p.z };
+    };
+    const pL = footBody('l');
+    const pR = footBody('r');
+    // 用 Stage0 同一拍滤波载荷决定先后：先挪轻载脚（支撑重载脚），避免压向未承重脚。
+    const fzL = fL.fz;
+    const fzR = fR.fz;
+    const frame = readSquatStanceFrame(w);
+    const fx = frame.fwdX, fz = frame.fwdZ;
+    const lx = -fz, lz = fx;
+    const home = getStandHomeFeet(w);
+    const homeWidth = home ? Math.hypot(home.l.x - home.r.x, home.l.z - home.r.z) : 0.30;
+    const width = Math.max(0.22, Math.min(0.36, num('SQC_PRE_SQUAT_WIDTH', homeWidth)));
+    const tol = Math.max(0.006, num('SQC_PRE_SQUAT_TOL', 0.014));
+    const tL = { x: cx + lx * width * 0.5, z: cz + lz * width * 0.5 };
+    const tR = { x: cx - lx * width * 0.5, z: cz - lz * width * 0.5 };
+    const eL = Math.hypot(pL.x - tL.x, pL.z - tL.z);
+    const eR = Math.hypot(pR.x - tR.x, pR.z - tR.z);
+    const needL = eL > tol, needR = eR > tol;
+    if (!needL && !needR) return [];
+    const order: Array<'l' | 'r'> = needL && needR
+      ? (fzL <= fzR ? ['l', 'r'] : ['r', 'l'])
+      : needL ? ['l'] : ['r'];
+    const steps: Array<{ support: 'l' | 'r'; swing: 'l' | 'r'; plan: StepPlan }> = [];
+    for (const swing of order) {
+      const target = swing === 'l' ? tL : tR;
+      const err = swing === 'l' ? eL : eR;
+      const support: 'l' | 'r' = swing === 'l' ? 'r' : 'l';
+      const clearance = Math.max(0.010, Math.min(0.026, 0.010 + 0.25 * err));
+      steps.push({
+        support, swing,
+        plan: {
+          side: swing, kind: 'align', forward: 0, lateral: 0, yaw: 0,
+          targetX: target.x, targetZ: target.z,
+          clearance, maxFeedback: 0.02,
+        },
+      });
+    }
+    return steps;
+  }
+
+  private finishPreAlign(): SquatStepResult {
+    const { world: w, control: ctl } = this;
+    this.prePhase = 'idle';
+    this.preSteps = [];
+    this.preIndex = 0;
+    (globalThis as { __SQC_PRE_SQUAT_ALIGN?: unknown }).__SQC_PRE_SQUAT_ALIGN = {
+      active: false, done: true, t: +w.clock.toFixed(2),
+    };
+    this.court = null;
+    this.finished = false;
+    this.handoffT = -1;
+    this.pending = true;
+    this.armed = false;
+    this.autoRise = false;
+    this.squatHoldT = -1;
+    this.riseSupportSince = -1;
+    this.riseReadySince = -1;
+    this.awaitRighting = false;
+    ctl.actions.idleEnabled = false;
+    ctl.manual.clear();
+    w.controller = ctl;
+    w.driveEnabled = true;
+    w.switchPoseState('stand');
+    ctl.resetCourt();
+    ctl.actions.play('squatDown');
+    return { court: null, handoff: false, handoffT: this.handoffT };
+  }
+
+  private stepPreAlign(): SquatStepResult {
+    const { world: w, control: ctl } = this;
+    const g = globalThis as {
+      __SQC_PRE_SQUAT_ALIGN?: Record<string, unknown>;
+      __SQC_WALK_RESULT?: { status?: string; steps?: number };
+    };
+    const step = this.preSteps[this.preIndex] ?? null;
+    const dbg: Record<string, unknown> = {
+      active: true, total: this.preSteps.length, index: this.preIndex + 1,
+      phase: this.prePhase, t: +w.clock.toFixed(2), timer: +this.preTimer.toFixed(2),
+      step: step ? {
+        support: step.support, swing: step.swing,
+        targetX: step.plan.targetX, targetZ: step.plan.targetZ, clearance: step.plan.clearance,
+      } : null,
+    };
+    g.__SQC_PRE_SQUAT_ALIGN = dbg;
+    if (!step) return this.finishPreAlign();
+    if (this.prePhase === 'wait-start') {
+      w.advance(1);
+      this.preTimer += w.dt;
+      const st = getStage0(w, ctl);
+      const feetOk = st.feet.every((f) => f.contact && f.footTilt < 8 * Math.PI / 180);
+      if (this.preTimer >= 0.15 && feetOk) {
+        const ok = ctl.startWalk(step.support, false, {
+          targetSpeed: 0, stage2: true, app: true, maxSteps: 1, align: true, plan: step.plan,
+        });
+        if (ok) {
+          this.prePhase = 'walking';
+          this.preTimer = 0;
+          dbg.started = true;
+        }
+      }
+      if (this.preTimer > 8) {
+        dbg.timeout = 'start';
+        return this.advancePreAlign();
+      }
+      g.__SQC_PRE_SQUAT_ALIGN = dbg;
+      return { court: null, handoff: false, handoffT: this.handoffT };
+    }
+    if (this.prePhase === 'walking') {
+      w.advance(1);
+      this.preTimer += w.dt;
+      if (!ctl.walkActive && this.preTimer > 0.08) {
+        dbg.result = g.__SQC_WALK_RESULT ?? null;
+        this.prePhase = 'settle';
+        this.preTimer = 0;
+      } else if (this.preTimer > 25) {
+        dbg.timeout = 'walk';
+        ctl.stopWalk();
+        this.prePhase = 'settle';
+        this.preTimer = 0;
+      }
+      g.__SQC_PRE_SQUAT_ALIGN = dbg;
+      return { court: null, handoff: false, handoffT: this.handoffT };
+    }
+    // settle: 让脚重新踩实、COM 收敛后再进入下一个挪脚或蹲下。
+    w.advance(1);
+    this.preTimer += w.dt;
+    const st = getStage0(w, ctl);
+    const calm = st.feet.every((f) => f.contact) && Math.hypot(st.comVX, st.comVZ) < 0.25;
+    if ((this.preTimer >= 0.55 && calm) || this.preTimer >= 6) return this.advancePreAlign();
+    g.__SQC_PRE_SQUAT_ALIGN = dbg;
+    return { court: null, handoff: false, handoffT: this.handoffT };
+  }
+
+  private advancePreAlign(): SquatStepResult {
+    this.preIndex++;
+    this.preTimer = 0;
+    if (this.preIndex >= this.preSteps.length) return this.finishPreAlign();
+    this.prePhase = 'wait-start';
+    const g = globalThis as { __SQC_PRE_SQUAT_ALIGN?: Record<string, unknown> };
+    if (g.__SQC_PRE_SQUAT_ALIGN) {
+      const step = this.preSteps[this.preIndex]!;
+      g.__SQC_PRE_SQUAT_ALIGN = {
+        active: true, total: this.preSteps.length, index: this.preIndex + 1,
+        phase: 'wait-start', timer: 0,
+        t: g.__SQC_PRE_SQUAT_ALIGN.t,
+        step: {
+          support: step.support, swing: step.swing,
+          targetX: step.plan.targetX, targetZ: step.plan.targetZ, clearance: step.plan.clearance,
+        },
+      };
+    }
+    return { court: null, handoff: false, handoffT: this.handoffT };
   }
 
   step(): SquatStepResult {
     const { world: w, control: ctl } = this;
     const handoffBefore = this.handoffT;
     freezeUpperStep(w.body as never, ctl.warner.manual as never);
+    if (this.prePhase !== 'idle') return this.stepPreAlign();
     if (this.awaitRighting) {
       // Pre-squat align owns the body: cancel any action/idle takeover and drive arms
       // back to the canonical symmetric stand pose while righting centers COM/loads.

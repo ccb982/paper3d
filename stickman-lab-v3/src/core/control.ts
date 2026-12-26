@@ -262,7 +262,7 @@ export class ControlModule {
     return this.walkOn;
   }
 
-  startWalk(stanceSide: 'l' | 'r' = 'r', cycle = false, opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number }): boolean {
+  startWalk(stanceSide: 'l' | 'r' = 'r', cycle = false, opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number; align?: boolean; plan?: import('./walkServo/walkStepPlan').StepPlan | null }): boolean {
     if (baseState() !== 'stand' || this.walkOn) return false;
     this.walkHandoffStand = false;
     if (!this.walkCommand.start(stanceSide, cycle, this.singleLegOn, opts)) return false;

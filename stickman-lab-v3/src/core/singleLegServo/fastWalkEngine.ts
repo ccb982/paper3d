@@ -184,6 +184,7 @@ export class FastWalkEngine {
   private slipAcc: Record<'l' | 'r', number> = { l: 0, r: 0 };
   private swingActive = false;
   private stepSwingStartZ = 0;
+  private readonly alignMode: boolean;
   private T: number;
   private D: number;
   private S: number;
@@ -192,11 +193,13 @@ export class FastWalkEngine {
   private holdRiseStableT = 0;
   private standHandoffReady = false;
 
-  constructor(w: World, stance: SingleLegSide, private readonly targetSpeed: number, stage2 = false, maxSteps = 0) {
+  constructor(w: World, stance: SingleLegSide, private readonly targetSpeed: number, stage2 = false, maxSteps = 0, alignPlan: StepPlan | null = null) {
     this.w = w;
+    this.alignMode = alignPlan !== null;
     this.stage2Enabled = !!stage2;
-    this.maxSteps = Number.isFinite(maxSteps) && maxSteps > 0 ? Math.floor(maxSteps) : 0;
+    this.maxSteps = this.alignMode ? 1 : Number.isFinite(maxSteps) && maxSteps > 0 ? Math.floor(maxSteps) : 0;
     this.stepMarkers.begin(this.maxSteps);
+    if (alignPlan) this.explicitPlan = alignPlan;
     this.stance = stance;
     this.swing = other(stance);
     this.initialStanceSign = sideSign(stance);
@@ -255,6 +258,11 @@ export class FastWalkEngine {
     // 横向 COM/骨盆摆幅必须让质心在单支撑期真正进入支撑脚横向范围（宽站距），
     // 默认跟名义步宽/2 走，而不是固定的 4.5cm。
     this.latAmp = clamp(envNum('SQC_FAST_LAT_AMP', width * 0.22 + 0.003), 0.045, 0.10);
+    if (this.alignMode) {
+      // 蹲下前微抬挪脚：COM 先压到支撑脚，摆动期不再做行走横向摆动。
+      this.midZ = stanceFoot.z;
+      this.latAmp = 0;
+    }
     this.groundY = groundY;
     this.planQ = new Float64Array(b.dofs.map(d => d.angle));
     this.pelvis0 = [p.x, p.y, p.z];
@@ -278,7 +286,9 @@ export class FastWalkEngine {
     this.modeT = 0;
     this.phase = 'prepare';
     this.phaseT = 0;
-    this.prepEnd = Math.max(0.25, envNum('SQC_FAST_PREP_TIME', 1.4));
+    this.prepEnd = this.alignMode
+      ? Math.max(0.45, envNum('SQC_ALIGN_PREP_TIME', 0.9))
+      : Math.max(0.25, envNum('SQC_FAST_PREP_TIME', 1.4));
     this.prepActive = true;
     this.prepReadyT = 0;
     this.walkStartT = 0;
@@ -303,7 +313,7 @@ export class FastWalkEngine {
     const a = this.latAmp;
     const wl = Math.PI / this.T;
     const ph = wl * this.D;
-    const off = envNum('SQC_FAST_PREP_FOOT_OFFSET', 0.008);
+    const off = this.alignMode ? 0 : envNum('SQC_FAST_PREP_FOOT_OFFSET', 0.008);
     this.prepZ0 = st.comZ;
     // Move the pelvis target over the initial stance foot so the measured DCM
     // genuinely enters that footprint before the swing starts.
@@ -564,9 +574,24 @@ export class FastWalkEngine {
       const xiZCap = st.comZ + st.comVZ / wpNow;
       const dcmCapReady = !firstStep || (xiZCap >= zLo + dcmCap && xiZCap <= zHi - dcmCap);
       const prepHold = 0;
-      const readyNow = dcmReady && dcmCapReady && comInside && loadReady && gripReady && velReady;
+      // 微抬挪脚：只要求 COM/DCM 已进入支撑脚、支撑脚已真正承重且速度收敛；
+      // 不沿用完整行走首步的 gripOk/DCM 余量门控（宽站距压脚时足底会短时 degraded）。
+      const alignLoadReady = sf.contact && sf.fz >= 0.50 * weight;
+      const alignVelReady = Math.hypot(st.comVX, st.comVZ) <= 0.40;
+      const readyNow = this.alignMode
+        ? dcmReady && comInside && alignLoadReady && alignVelReady
+        : dcmReady && dcmCapReady && comInside && loadReady && gripReady && velReady;
       this.prepReadyT = readyNow ? this.prepReadyT + dt : 0;
-      const minPrep = Math.max(0.4, envNum('SQC_FAST_PREP_MIN', this.prepEnd));
+      (globalThis as { __SQC_FAST_PREP?: unknown }).__SQC_FAST_PREP = {
+        t: +this.t.toFixed(2), align: this.alignMode ? 1 : 0,
+        xiZ: +xiZ.toFixed(3), zLo: +zLo.toFixed(3), zHi: +zHi.toFixed(3),
+        dcmReady, dcmCapReady, comInside, loadReady, gripReady, velReady, readyNow,
+        comZ: +st.comZ.toFixed(3), comVZ: +st.comVZ.toFixed(2), comVX: +st.comVX.toFixed(2),
+        fzS: +(sf.fz / weight).toFixed(2), gripOk: sf.gripOk !== false,
+      };
+      const minPrep = this.alignMode
+        ? Math.max(0.3, envNum('SQC_ALIGN_PREP_MIN', 0.55))
+        : Math.max(0.4, envNum('SQC_FAST_PREP_MIN', this.prepEnd));
       if (this.stopRequested) {
         this.enterHold();
       } else if (this.modeT >= minPrep && readyNow && this.prepReadyT >= prepHold) {
@@ -638,6 +663,22 @@ export class FastWalkEngine {
     // Desired pelvis/horizontal references.
     const vp = this.vPlanAt(this.t);
     const lat = this.latDerivatives(this.t);
+    let latRef: { z: number; vz: number; az: number } = lat;
+    if (this.alignMode && this.mode !== 'prep') {
+      let zTarget: number;
+      if (this.mode === 'swing') {
+        const tz = Number.isFinite(this.explicitPlan?.targetZ) ? this.explicitPlan!.targetZ! : anchorSwing.foot.z;
+        const mid = 0.5 * (anchorStance.foot.z + tz);
+        const u = clamp(this.S > 1e-6 ? this.modeT / this.S : 0, 0, 1);
+        zTarget = mix(anchorStance.foot.z, mid, smooth(clamp((u - 0.55) / 0.45, 0, 1)));
+      } else if (this.mode === 'transfer' || this.mode === 'double') {
+        const otherZ = this.anchors[this.swing]?.foot.z ?? anchorStance.foot.z;
+        zTarget = 0.5 * (anchorStance.foot.z + otherZ);
+      } else {
+        zTarget = 0.5 * (anchorStance.foot.z + (this.anchors[this.swing]?.foot.z ?? anchorStance.foot.z));
+      }
+      latRef = { z: zTarget, vz: 0, az: 0 };
+    }
     const comX = st.comX, comY = st.comY, comZ = st.comZ;
     const comVX = st.comVX, comVY = st.comVY, comVZ = st.comVZ;
     const h = Math.max(0.55, comY);
@@ -649,9 +690,11 @@ export class FastWalkEngine {
     const lagCap = envNum('SQC_FAST_X_LAG_CAP', 0.070);
     const xDes = this.mode === 'hold'
       ? (anchorStance.foot.x + (this.anchors[this.swing]?.foot.x ?? anchorStance.foot.x)) * 0.5 - envNum('SQC_FAST_HOLD_X_BIAS', 0.02)
-      : clamp(xRef, hip[0] - lagCap, hip[0] + leadCap);
+      : this.alignMode
+        ? this.xHold
+        : clamp(xRef, hip[0] - lagCap, hip[0] + leadCap);
     const holdMidZ = 0.5 * (anchorStance.foot.z + (this.anchors[this.swing]?.foot.z ?? anchorStance.foot.z));
-    const zDes = this.mode === 'hold' ? holdMidZ : lat.z;
+    const zDes = this.mode === 'hold' ? holdMidZ : latRef.z;
     const crouch = envNum('SQC_FAST_CROUCH', 0.04) * smooth(clamp(this.t / Math.max(0.3, this.prepEnd * 0.9), 0, 1));
     const yDes = this.prepActive ? this.pelvis0[1] - crouch : this.mode === 'hold' ? this.pelvis0[1] : hip[1];
     const pelvisDes: V3 = [xDes, yDes, zDes];
@@ -708,8 +751,8 @@ export class FastWalkEngine {
     let pX = comX - (h / G) * aCmdX;
     const kDcm = envNum('SQC_FAST_DCM_K', 1.4);
     const xi = comZ + comVZ / wp;
-    const xiDes = lat.z + lat.vz / wp;
-    const xiDotDes = lat.vz + lat.az / wp;
+    const xiDes = latRef.z + latRef.vz / wp;
+    const xiDotDes = latRef.vz + latRef.az / wp;
     let pZ = xi - xiDotDes / wp + (kDcm / wp) * (xi - xiDes);
     if (this.mode === 'hold') {
       const midX = 0.5 * (anchorStance.foot.x + (this.anchors[this.swing]?.foot.x ?? anchorStance.foot.x));
@@ -949,19 +992,19 @@ export class FastWalkEngine {
       pZ += envNum('SQC_FAST_STAGE2_COP_GAIN', 1) * stage2.copDZ;
     }
     // 全身动量控制：把质心角动量误差转为 CoP/CMP 修正，并生成躯干/摆臂参考。
-    const momentum = this.momentumCtl.step({
+    const momentum = this.alignMode ? null : this.momentumCtl.step({
       dt,
       mode: this.mode,
       stance: frameStance, swing: frameSwing,
       swingU: this.mode === 'swing' ? swingU : 0,
       vRef: vp.v, aRef: vp.a,
-      comZ, comVZ, latZ: lat.z, latVz: lat.vz, latAz: lat.az,
+      comZ, comVZ, latZ: latRef.z, latVz: latRef.vz, latAz: latRef.az,
       momentum: st.momentum, capability: st.capability, weight,
       stopRequested: stopIntent,
       pelvisYaw: pelvisAngles[1], pelvisYawRef: this.pelvisYaw0, pelvisOmegaY: omega.y,
     });
     this.lastMomentum = momentum;
-    if (this.mode === 'swing' || this.mode === 'transfer' || this.mode === 'double') {
+    if (momentum && (this.mode === 'swing' || this.mode === 'transfer' || this.mode === 'double')) {
       pX += momentum.copAngularX;
       pZ += momentum.copAngularZ;
     }

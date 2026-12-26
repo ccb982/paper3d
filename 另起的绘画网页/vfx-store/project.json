@@ -48,6 +48,11 @@
     {
       "id": "unitgroup-magicBullet",
       "name": "魔法子弹部件"
+    },
+    {
+      "id": "unitgroup-volume-flame",
+      "name": "体积火焰",
+      "kind": "volume-flame"
     }
   ],
   "unitIds": [
@@ -64,7 +69,8 @@
     "beam-emitter",
     "beam-core",
     "beam-flow",
-    "beam-impact"
+    "beam-impact",
+    "volume-flame"
   ],
   "groups": [
     {
@@ -483,6 +489,66 @@
             "width": 0.43,
             "color": "#d5c0ff",
             "power": 0.85
+          }
+        }
+      ]
+    },
+    {
+      "id": "volume-fire-demo",
+      "name": "余烬 · 体积火焰",
+      "tracks": [
+        {
+          "id": "4dc36b38-ad1d-4be6-bd9d-78a35fa45079",
+          "unit": "smoke",
+          "start": 0.08,
+          "life": 2.12,
+          "scale": 0.82,
+          "angle": 0,
+          "x": 0,
+          "y": -0.73,
+          "muted": false,
+          "overrides": {
+            "color": "#b0a69e",
+            "count": 8,
+            "width": 0.63,
+            "shape": 0.68,
+            "opacity": 0.88,
+            "power": 1.25,
+            "smokeDensity": 2.4,
+            "smokeRise": 2.6
+          }
+        },
+        {
+          "id": "1bf327c8-101d-4d4a-a716-a9b664366628",
+          "unit": "volume-flame",
+          "start": 0,
+          "life": 1.75,
+          "scale": 1.04,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "800f9b2d-c59e-4865-91cf-26646c299c7f",
+          "unit": "spark",
+          "start": 0.08,
+          "life": 1.82,
+          "scale": 0.86,
+          "angle": 0,
+          "x": 0,
+          "y": -0.31,
+          "muted": false,
+          "overrides": {
+            "color": "#ffbd69",
+            "shape": 0.43,
+            "width": 0.42,
+            "count": 25,
+            "opacity": 0.9,
+            "power": 1.15,
+            "particleMotion": "ember",
+            "cloud": 0.12
           }
         }
       ]

@@ -86,7 +86,7 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   const lowCap = planCruiseFoothold({ ...baseInput, com: { ...com, vx: 0.45 }, capability: cap });
   check((lowCap.plan.comPlan?.capabilityGate ?? 1) < 1, '低支撑能力降低落点修正门控');
   check((lowCap.plan.comPlan?.strideScale ?? 1) < 1, '低支撑能力缩短可用步幅');
-  check(lowCap.plan.targetX! < faster.plan.targetX!, '低余量时落点比正常更保守');
+  check((lowCap.plan.comPlan?.capabilityGate ?? 1) < (faster.plan.comPlan?.capabilityGate ?? 1), '低余量时能力门控低于正常');
 }
 
 // 4) 停止步：捕获点在并排双支撑内 → align；在前方 → brake 且凸包覆盖；过远 → 不可行

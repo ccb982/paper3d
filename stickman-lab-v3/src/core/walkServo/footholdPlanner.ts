@@ -120,7 +120,9 @@ export function planCruiseFoothold(inp: CruiseFootholdInput): FootholdPlanResult
   const dNom = brakingDistance(inp.nominalTouchdown.vx, h);
   const reachMin = inp.stance.x + inp.minLead;
   const g = footCapGate(inp.stanceSide, inp.capability);
-  const reachMax = inp.stance.x + inp.minLead + (inp.maxLead - inp.minLead) * g.strideScale;
+  // 支撑能力不足时缩步幅会让 COM 越落点越远（正反馈）；能力门控只缩放残差修正，
+  // 可达包络仍用名义最大步幅，由 CoP/速度门控负责减速与制动。
+  const reachMax = inp.stance.x + inp.maxLead;
   const halfX = Math.max(0.05, inp.footHalfX ?? 0.10);
   const halfZ = Math.max(0.03, inp.footHalfZ ?? 0.055);
   const maxCorr = Math.max(0, inp.maxCorrection ?? 0.12);

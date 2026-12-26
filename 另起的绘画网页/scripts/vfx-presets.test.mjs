@@ -164,8 +164,8 @@ test('拒绝辉光或碎片密度越界、类型错误以及不受支持的单�
 
 test('旧内置库恢复只补缺失类型，保留编辑并避开已有 ID，单纯解析不扩充单体库', () => {
   const p=factory()
-  const kinds=['flame',...BEAM_PARTS,'magic-core','magic-trail']
-  p.groups=p.groups.filter(g=>g.id!=='starfall'&&g.id!=='drone-beam')
+  const kinds=['flame','volume-flame',...BEAM_PARTS,'magic-core','magic-trail']
+  p.groups=p.groups.filter(g=>g.id!=='starfall'&&g.id!=='drone-beam'&&g.id!=='volume-fire-demo')
   p.units=p.units.filter(u=>!kinds.includes(u.kind))
   p.unitGroups=p.unitGroups.filter(g=>!kinds.includes(g.kind)&&g.id!=='unitgroup-laser'&&g.id!=='unitgroup-magicBullet')
   p.units[0].name='我的刀光'
@@ -180,7 +180,7 @@ test('旧内置库恢复只补缺失类型，保留编辑并避开已有 ID，�
   p.groups[0].tracks[0].id='beam-emitter'
   p.groups[1].id='unitgroup-flame'
   const safe=roundTrip(upgradeDemo(p))
-  assert.deepEqual(safe.units.slice(p.units.length).map(u=>u.kind),['beam-core','beam-flow','beam-impact','magic-core','magic-trail'])
+  assert.deepEqual(safe.units.slice(p.units.length).map(u=>u.kind),['volume-flame','beam-core','beam-flow','beam-impact','magic-core','magic-trail'])
 })
 
 test('局部覆盖能保留零值、空值和 false，逐项还原后跟随共享值', () => {
@@ -387,4 +387,16 @@ test('legacy magic projectile migrates into two reusable definitions preserving 
   assert.deepEqual(rows[0].overrides,a.overrides)
   assert.equal(rows[2].muted,true)
   assert.deepEqual(roundTrip(migrated),migrated)
+})
+
+test('fire group reuses ember motion and optical smoke density as independent reference overrides',()=>{
+  const p=factory(),g=p.groups.find(g=>g.id==='volume-fire-demo')
+  const q=roundTrip(p),tracks=q.groups.find(g=>g.id==='volume-fire-demo').tracks
+  assert.equal(resolve(q,tracks[2]).look.particleMotion,'ember')
+  assert.equal(resolve(q,tracks[0]).look.smokeDensity,2.4)
+  assert.equal(resolve(q,tracks[0]).look.smokeRise,2.6)
+  assert.ok(tracks[0].y<-.7)
+  assert.equal(p.units.find(u=>u.id==='spark').look.particleMotion,undefined)
+  assert.equal(p.units.find(u=>u.id==='smoke').look.smokeDensity,undefined)
+  assert.equal(resolve(p,g.tracks[2]).look.particleMotion,'ember')
 })

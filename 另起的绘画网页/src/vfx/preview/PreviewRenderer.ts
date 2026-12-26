@@ -19,7 +19,7 @@ import { nextPlaybackSeed, particleVariant, type PlaybackChannel } from '../runt
 
 const kindId: Record<PresetId,number> = {
   ribbon:0, ring:1, spark:2, smoke:3, decal:4, sheet:5, outline:6,
-  flame:7, 'beam-emitter':8, 'beam-core':8, 'beam-flow':8, 'beam-impact':8, 'magic-core':9, 'magic-trail':9,
+  flame:7, 'beam-emitter':8, 'beam-core':8, 'beam-flow':8, 'beam-impact':8, 'magic-core':9, 'magic-trail':9, 'volume-flame':10,
 }
 type Row = Resolved
 type MaskMesh = THREE.Mesh<THREE.BufferGeometry,THREE.MeshBasicMaterial>
@@ -305,8 +305,10 @@ export class PreviewRenderer {
             base.variant.spin,base.variant.scaleX)
           buffers.getAttribute('aRig2').setXYZW(k,base.variant.scaleY,base.extent,0,0)
         }else if(r.kind==='spark'){
-          // 程序粒子未来共用发射、运动、拖尾和材质；现阶段只传递混合类型。
-          buffers.getAttribute('aRig2').setXYZW(k,0,0,q.blend==='add'?1:0,0)
+          // 程序粒子未来共用发射、运动、拖尾和材质；aRig2.w 选择发射模式，z 保存混合类型。
+          buffers.getAttribute('aRig2').setXYZW(k,0,0,q.blend==='add'?1:0,q.particleMotion==='ember'?1:0)
+        }else if(r.kind==='smoke'){
+          buffers.getAttribute('aRig2').setXYZW(k,q.smokeRise??0,q.smokeRise!==undefined?1:0,0,q.smokeDensity??1)
         }else if(isEnergyKind(r.kind)){
           buffers.getAttribute('aRig').setXYZW(k,q.glow??ENERGY_DEFAULTS.glow,q.shards??ENERGY_DEFAULTS.shards,q.blend==='add'?1:0,isMagicKind(r.kind)?MAGIC_ID[r.kind]:0)
           if(isBeamKind(r.kind))this.writeBeam(buffers,k,r)

@@ -13,7 +13,8 @@ export const KINDS = {
   decal: ['星轨刻印', '透视', '刻线', '旋转星芒、刻印与地面余光'],
   sheet: ['手绘贴片', '扩张', '消散', '按原画布比例显示 FTX'],
   outline: ['轮廓击中', '扩张', '扭曲', '按区域轮廓旋转、扩张、扭曲的击中特效'],
-  flame: ['火焰', '焰高', '焰宽', '外焰断裂成焰片，裹着余烬升腾'],
+  flame: ['火焰（旧二维）', '焰高', '焰宽', '旧版二维剪影，保留旧工程兼容'],
+  'volume-flame': ['体积火焰', '焰高', '焰宽', '实时三维燃烧密度与温度积分，乱流火舌与内部燃烧层；共享动态云纹'],
   'beam-emitter': ['聚能喷口', '聚焦', '口径', '收拢的瞄准环与发射瞬间的聚光，可用于武器、蓄能与传送'],
   'beam-core': ['光束芯', '束长', '束宽', '白芯与半透明辉光，独立延伸至目标'],
   'beam-flow': ['脉冲流线', '束长', '束宽', '沿射线匀速前进的导轨、刻线与碎光'],
@@ -22,7 +23,7 @@ export const KINDS = {
   'magic-trail': ['魔法尾迹', '射程', '尾长', '独立的云纹尾羽与逸散碎光，和弹芯同步移动，也可单独使用'],
 } as const
 export type PresetId = keyof typeof KINDS
-export const isEnergyKind = (kind: PresetId) => kind==='flame' || isBeamKind(kind) || isMagicKind(kind)
+export const isEnergyKind = (kind: PresetId) => kind==='flame' || kind==='volume-flame' || isBeamKind(kind) || isMagicKind(kind)
 /** 只在显示和渲染时回退，避免旧工程写入多余字段或阻断轨道继承。 */
 export const ENERGY_DEFAULTS = { glow: .65, shards: .72 } as const
 export interface Look {
@@ -39,6 +40,12 @@ export interface Look {
   shards?: number
   beamLength?: number
   count: number
+  /** 粒子发射模式：默认迸射，ember 为持续上升的余烬。 */
+  particleMotion?: 'burst' | 'ember'
+  /** 烟雾光学密度倍率，旧单体默认 1。 */
+  smokeDensity?: number
+  /** 可选烟羽升程（单体局部坐标），省略为原有烟团运动。 */
+  smokeRise?: number
   texture: string
   /** 绑定 FTX 后默认实时合成。轨道可单独切换到缓存播放。 */
   liveFtx: boolean
@@ -148,6 +155,7 @@ export function newUnit(kind: PresetId, id: string = uid()): Unit {
     sheet: { color: '#ffffff', tint: 0, shape: .14, width: .32, blend: 'normal' },
     outline: { color: '#53f6ff', shape: .55, width: .42, cloud: .42, blend: 'add' },
     flame: { color: '#ff5210', shape: .78, width: .65, cloud: .78 },
+    'volume-flame': { color:'#ff681c',shape:.78,width:.62,cloud:.45,opacity:.95 },
     'beam-emitter': {...beam,cloud:.45}, 'beam-core': {...beam,cloud:.28}, 'beam-flow': {...beam,cloud:.68}, 'beam-impact': {...beam,cloud:.50},
     'magic-core': { color: '#a259ff', shape: .84, width: .8, cloud: .42 },
     'magic-trail': { color: '#a259ff', shape: .84, width: .8, cloud: .72, opacity:.83 },
@@ -200,6 +208,14 @@ export function magicBulletDemo():Group {
     track('spark',.96,.82,{...to,scale:.73,angle,overrides:{count:20,shape:.94,width:.43,color:'#d5c0ff',power:.85}}),
   ]}
 }
+/** 火焰仅保存火本身；烟尘与余烬复用现有烟雾/粒子材质，不复制单体。 */
+export function volumeFireDemo():Group {
+  return {id:'volume-fire-demo',name:'余烬 · 体积火焰',tracks:[
+    track('smoke',.08,2.12,{x:0,y:-.73,scale:.82,overrides:{color:'#b0a69e',count:8,width:.63,shape:.68,opacity:.88,power:1.25,smokeDensity:2.4,smokeRise:2.6}}),
+    track('volume-flame',0,1.75,{scale:1.04}),
+    track('spark',.08,1.82,{x:0,y:-.31,scale:.86,overrides:{particleMotion:'ember',color:'#ffbd69',shape:.43,width:.42,count:25,opacity:.9,power:1.15,cloud:.12}}),
+  ]}
+}
 export function factory(): Project {
   return { version: 1, ...builtinLibrary(Object.keys(KINDS) as PresetId[]), groups: [
     { id: 'lunar', name: '苍月 · 破空', tracks: [
@@ -224,6 +240,7 @@ export function factory(): Project {
     ] },
     magicBulletDemo(),
     droneBeamDemo(),
+    volumeFireDemo(),
   ] }
 }
 
@@ -233,7 +250,7 @@ function extendLibrary(p:Project):Project {
   if(!['ribbon','ring','spark','smoke','decal','sheet'].every(id=>builtins.has(id)))return p
   const folders=p.unitGroups??[]
   const ids=new Set([...p.units,...folders,...p.groups,...p.groups.flatMap(g=>g.tracks)].map(item=>item.id))
-  const added:PresetId[]=['flame',...BEAM_PARTS,...MAGIC_PARTS]
+  const added:PresetId[]=['flame','volume-flame',...BEAM_PARTS,...MAGIC_PARTS]
   const exists=folders.some(g=>g.id===BEAM_FOLDER.id)
   const magicExists=folders.some(g=>g.id===MAGIC_FOLDER.id)
   const missing=added.filter(kind=>!p.units.some(u=>u.kind===kind) && !ids.has(kind)
@@ -266,6 +283,7 @@ function upgradeSolar(p:Project):Project {
   if(p.units.some(u=>u.id==='smoke' && u.look.count===15))defaults.units.find(u=>u.id==='smoke')!.look.count=15
   if(!p.groups.some(g=>g.id==='starfall'))defaults.groups=defaults.groups.filter(g=>g.id!=='starfall')
   if(!p.groups.some(g=>g.id==='drone-beam'))defaults.groups=defaults.groups.filter(g=>g.id!=='drone-beam')
+  if(!p.groups.some(g=>g.id==='volume-fire-demo'))defaults.groups=defaults.groups.filter(g=>g.id!=='volume-fire-demo')
   const solar=defaults.groups.find(g=>g.id==='solar')!
   const updated=solar.tracks.map((t,i)=>({...t,id:old.tracks[i]?.id}))
   solar.tracks[0]={...solar.tracks[0],scale:1,overrides:{color:'#ff8648'}}
@@ -397,6 +415,8 @@ export function parseProject(raw: string): Project {
     if (full) check(Object.keys(defaults).every(k => Object.prototype.hasOwnProperty.call(look,k)))
     for (const [key,v] of Object.entries(look)) {
       if(key==='liveFtx'){ check(typeof v==='boolean'); continue }
+      if(key==='particleMotion'){check(kind==='spark' && (v==='burst'||v==='ember'));continue}
+      if(key==='smokeDensity'||key==='smokeRise'){check(kind==='smoke' && finite(v,0,3));continue}
       if(key==='glow'||key==='shards'){ check(isEnergyKind(kind) && finite(v,0,1)); continue }
       if(key==='beamLength'){check(spansBeam(kind) && typeof v==='number' && Math.fround(v)>0 && Number.isFinite(Math.fround(v)));continue}
       if(key==='residualGain'){ check(finite(v,0,2)); continue }

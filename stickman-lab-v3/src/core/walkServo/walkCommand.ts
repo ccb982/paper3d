@@ -17,7 +17,7 @@ export interface WalkState extends SingleLegState {
 
 type WalkResult = { status: 'completed' | 'failed'; reason: string; steps: number };
 type StepEngine = Pick<SingleLegReducedCommand, 'start' | 'state' | 'requestStep' | 'cancelPending' | 'pendingSide' | 'step' | 'requestStepPlan' | 'requestStopAlign'> & {
-  setWalkOptions?: (opts: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number }) => void;
+  setWalkOptions?: (opts: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number; align?: boolean; plan?: StepPlan | null }) => void;
 };
 const debug = globalThis as typeof globalThis & {
   __SQC_WALK_STATE?: WalkState;
@@ -39,6 +39,7 @@ export class WalkServoCommand implements LowerBodyCommand {
   private targetSpeed = 0;
   private stage2 = false;
   private app = false;
+  private alignMode = false;
   private readonly handoff = new WalkStandHandoff();
 
   constructor(private readonly steps: StepEngine) {}
@@ -47,6 +48,7 @@ export class WalkServoCommand implements LowerBodyCommand {
 
   reset(): void {
     this.cycle = this.stopping = this.finished = false;
+    this.alignMode = false;
     this.handoff.reset();
     this.initialCount = 0;
     delete debug.__SQC_WALK_STATE;
@@ -55,7 +57,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     delete debug.__SQC_WALK_DBG;
   }
 
-  start(side: SingleLegSide, cycle: boolean, resume: boolean, opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number }): boolean {
+  start(side: SingleLegSide, cycle: boolean, resume: boolean, opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number; align?: boolean; plan?: StepPlan | null }): boolean {
     const previous = resume ? this.steps.state() : null;
     if (resume) {
       if (!previous?.active || previous.phase === 'return' || previous.emergencyLand
@@ -74,8 +76,9 @@ export class WalkServoCommand implements LowerBodyCommand {
     this.targetSpeed = Math.max(0, Number(opts?.targetSpeed ?? 0) || 0);
     this.stage2 = !!opts?.stage2;
     this.app = !!opts?.app;
+    this.alignMode = !!opts?.align;
     this.handoff.beginWalk({ maxSteps: Number(opts?.maxSteps ?? 0) });
-    this.steps.setWalkOptions?.({ targetSpeed: this.targetSpeed, stage2: this.stage2, app: this.app, maxSteps: Number(opts?.maxSteps ?? 0) });
+    this.steps.setWalkOptions?.({ targetSpeed: this.targetSpeed, stage2: this.stage2, app: this.app, maxSteps: Number(opts?.maxSteps ?? 0), align: !!opts?.align, plan: opts?.plan ?? null });
     return true;
   }
 
@@ -117,7 +120,9 @@ export class WalkServoCommand implements LowerBodyCommand {
     }
     (globalThis as { __SQC_WALK_HANDOFF?: unknown }).__SQC_WALK_HANDOFF = this.handoff.state;
     let decision: string = s.phase;
-    if (finalDelegate || failed || (held && !s.slipStop && (this.stopping || (!this.cycle && count > 0)))) {
+    // 挪脚对齐一步必须等 FastWalkEngine 真正完成站立交接（或失败），
+    // 不能在刚进入 hold 时就按普通单步命令提前结束，否则控制会切回单腿保持而丢支撑。
+    if (finalDelegate || failed || (held && !s.slipStop && !this.alignMode && (this.stopping || (!this.cycle && count > 0)))) {
       this.finished = true;
       this.steps.cancelPending();
       decision = s.slipStop ? 'slip-stop' : finalDelegate ? 'standing' : failed ? s.result ?? 'lost-support' : 'double-support';
