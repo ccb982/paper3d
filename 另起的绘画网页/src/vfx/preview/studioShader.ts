@@ -1,6 +1,7 @@
 import { FTX_COMPOSITE_GLSL } from '../runtime/ftxGlsl'
 import { UV_WARP_GLSL } from '../runtime/uvWarp'
 import { STUDIO_WARP_GLSL } from './studioWarp'
+import { BEAM_GLSL } from '../runtime/beamGlsl'
 
 /* ============================================================
  * 特效单体 Shader 契约（所有单体共用这一份源码，只编译一次）
@@ -31,7 +32,7 @@ import { STUDIO_WARP_GLSL } from './studioWarp'
  *    uKind=6 outline：任意轮廓几何的击中扩张，形态来自剖分后的轮廓顶点，
  *                     aRig/aRig2 提供时长/缓动/旋转/双向外扩/半径范围。
  *    uKind=7 flame：纵向翻卷的火焰，shape 控高度、width 控宽度；
- *    uKind=8 laser：沿局部 X 轴展开的光束，shape 控束长、width 控束宽；
+ *    uKind=8：每个实例只画喷口、束芯、流线、命中四者之一，射程与宽度独立；
  *    uKind=9 magicBullet：平移星核和拖尾，shape 控射程、width 控尾长。
  *    所有分支必须：颜色可替换、alpha 随起止时间淡入淡出、除手绘贴片外无外部贴图也能成立、
  *    多实例通过 gl_InstanceID + 种子错开，且不读其他单体专属的常量。
@@ -72,6 +73,7 @@ attribute vec4 aPowerWarp;
 // 轮廓单体参数：aRig = (扩张时长, 缓动标记, 持续旋转速度, X 外扩倍率)
 //             aRig2 = (Y 外扩倍率, 径向半径范围, 保留, 保留)
 // 火焰、激光、魔法子弹复用 aRig.xyz 存辉光、碎片密度、加色标记。
+// 光束用 aRig.w 选择单体，aRig2 存裁剪中心到两端的距离、可见半长和半高。
 attribute vec4 aRig;
 attribute vec4 aRig2;
 flat out int vWarpMode;
@@ -166,10 +168,13 @@ void main() {
     // flame：保留点火和熄灭时飞离主体的焰片空间，根部在局部 y=-.78。
     q=vec2(p.x*(.39+.47*w),(p.y+.78)*(.67+.48*shape)-.78);
   } else if(uKind==8){
-    // laser：蓄能、弹道与命中共用一张平面，传入横纵比以维持冲击波比例。
-    vec2 span=vec2(.52+.8*shape,.27+.29*w);
-    q=p*span;
-    vPhase.y=2.*span.x/span.y;
+    q=p*aRig2.zw;
+    vBase=q;
+    vOutline=aRig2.xy;
+    vPhase.y=aRig.w;
+    // 纹理按完整画布取样。程序细节在局部距离上生成，不随屏幕裁剪伸缩。
+    float padding=aRig.w==2. || aRig.w==3. ? 0. : aRig2.w;
+    vUv.x=(aRig2.x+q.x+padding)/max(.00001,aRig2.x+aRig2.y+2.*padding);
   } else if(uKind==9){
     // magicBullet：短蓄力后发射。四边形跟随弹头，仅向后拉长。
     float flight=sat((t-.09)/.85);
@@ -233,6 +238,7 @@ float flashRays(vec2 p,float phase){
   float span=.19+.37*square(sin(5.*angle+phase))+.3*square(cos(3.*angle));
   return facet(.1+span*square(square(square(ray)))-length(p));
 }
+${BEAM_GLSL}
 float density(vec2 p){
   if(!uCloud) return .5;
   vec2 pos=fract(p);
@@ -492,70 +498,13 @@ void main(){
     halo*=falloff(.85*x)*(1.-smoothstep(.71,1.17,y))*(1.-smoothstep(.63,.99,plume));
     alpha=smoothstep(0.,.037,t)*(1.-smoothstep(.84,1.,t))*(1.-smoothstep(.67,.89,h));
   }else if(uKind==8){
-    // laser：蓄能在发射端内收，束芯瞬间贯穿，外围的轨迹和冲击环随后追出。
-    float x=uv0.x, y=p.y;
-    float charge=smoothstep(0.,.14,t);
-    float fire=smoothstep(.125,.196,t);
-    float kick=peak(t-.19,490.);
-    float hold=1.-smoothstep(.53,.87,t);
-    float origin=.145;
-    float dx=(x-origin)*a;
-    float head=mix(origin,.932,fire);
-    float beamOn=smoothstep(.12,.161,t)*hold;
-    float flux=tri(3.*x-4.*t+seed)+.37*tri(11.*x-9.*t);
-    float wake=peak(x-(1.7*t-.3),36.);
-    float thick=(.026+.063*w)*(.86+.84*kick+.11*flux+.29*wake);
-    float envelope=smoothstep(-.027,.01,x-origin)*(1.-smoothstep(head-.057,head,x));
-    float along=envelope*beamOn*(1.-smoothstep(.64,.755,t-.094*x));
-    float center=abs(y+noise*.075);
-    float core=facet(thick*hold-center);
-    float outer=facet(thick*2.38+.031*flux-center);
-    // 负形划开外沿，形成流动的斜切面和电弧状断丝。
-    float flow=tri(x*4.7+seed-4.*t+.47*y+.26*flux);
-    float jag=.073*tri(x*7.-3.*t-.33*flux)+.038*tri(x*21.+seed-6.*t+.17*flow);
-    float wire=abs(y-.078*flux)-(.19+.11*kick+.054*flow+jag);
-    float filament=lineAt(wire,.007+.013*sat(flow+.3))*smoothstep(-.59,.27,flow);
-    float skim=lineAt(center-.138-.094*flux-.03*kick,.009)*smoothstep(-.5,.53,flux);
-    body=along*(.57*outer+.48*facet(thick*1.63-center)+.72*filament+skim);
-    hot=along*(.96*core+.38*lineAt(center-thick*1.61,.008)+.5*filament);
-    // 斜向喷口、反冲星芒和脱离喷口的弧面，与远端的泄压锋分开塑形。
-    vec2 muzzle=vec2(dx,y);
-    float r=length(muzzle);
-    vec2 aim=turn(t*5.+seed)*muzzle;
-    float charging=lineAt(r-(.76-.59*charge),.017)*(1.-smoothstep(.1,.18,t));
-    charging*=smoothstep(.0,.18,min(abs(aim.x),abs(aim.y)));
-    if(t<.196) charging+=debris(vec2(-r*3.,atan(aim.y,aim.x+.001)*3.5),3.1*t,seed)*falloff(r)*(1.-fire);
-    float source=charge*(1.-smoothstep(.52,.81,t));
-    float flash=flashRays(muzzle/(.47+.86*kick),seed)*source;
-    float spine=glint(turn(-1.04)*muzzle/vec2(.72+.38*kick,.48))*source;
-    float offset=dx-.25-.28*kick;
-    float rim=length(vec2(3.65*(offset+.23*y),y));
-    float collar=(lineAt(rim-.65,.016)+.56*lineAt(rim-.752,.006))*beamOn;
-    float ringX=dx-(.42+2.5*(t-.16));
-    float front=length(vec2(4.*(ringX+.18*y),y));
-    float shock=facet(.008+.045*abs(y)-abs(front-.51))*beamOn*smoothstep(.2,.42,abs(y));
-    vec2 impact=vec2((x-head+.034)*a,y);
-    float tip=peak(impact.x,25.)*peak(y,16.)*beamOn*falloff(length(impact)*1.31);
-    float split=flashRays(impact/(.43+.58*kick),seed+.17)*beamOn;
-    // 命中碎片沿斜面泄出。束芯先退，放电细丝与折射光斑随后消散。
-    float spread=length(impact);
-    float recoil=debris(vec2(spread*2.35,atan(y,impact.x+.0001)*3.4),t*6.9,seed+.2);
-    recoil*=smoothstep(.18,.24,t)*falloff(spread*.99)*smoothstep(.13,.39,spread)*2.;
-    float scar=lineAt(impact.x+.22*y+.23*y*y,.014)*falloff(y)*beamOn;
-    float shards=debris(vec2(dx*1.19,y*5.-.83*dx),t*6.,seed);
-    float spray=debris(vec2(.74*dx,6.3*y+.58*dx),t*5.,seed+.5);
-    float trail=falloff(y*(1.26-.34*kick))*falloff((x-.47)*1.22);
-    float bits=(shards+spray*.71)*envelope*smoothstep(.11,.26,t)*trail;
-    float strands=debris(vec2(2.65*x,9.*y),t*3.9,seed+.15);
-    float after=1.-smoothstep(.71,.99,t);
-    body+=charging+flash+spine+.74*collar+.73*shock+bits+.57*tip+split+scar+recoil;
-    body+=strands*envelope*after*smoothstep(.29,.67,t)*trail;
-    hot+=.81*spine+.24*flash+.43*collar+.56*bits+.37*shock+.56*tip+.46*split+.54*recoil;
-    accent=.28*scar+.39*filament*along;
-    halo=(1.3*peak(y,18.)+.76*peak(y,6.)*wake)*along*falloff(1.32*y);
-    halo+=falloff(r*1.15)*source*(1.22+kick)+.64*tip+.34*peak(rim-.65,52.)*beamOn;
-    halo*=falloff(y)*smoothstep(0.,.156,x)*(1.-smoothstep(.88,1.,x));
-    alpha=smoothstep(0.,.04,t)*after;
+    int part=int(a+.5);
+    float height=part==2 || part==3 ? .082+.084*w : .30+.16*w;
+    vec2 point=vBase+(uv0-vUv)*vec2(.43,2.*height);
+    point.y+=noise*.025;
+    vec4 beam=beamLayers(point,vOutline,part,height,t,seed,w);
+    body=beam.x; hot=beam.y; halo=beam.z; accent=beam.w;
+    alpha=smoothstep(0.,.028,t)*(1.-smoothstep(.89,1.,t));
   }else if(uKind==9){
     // magicBullet：固定弹头尺度。先蓄能，再切出前锋与反向扫过的两条尾羽。
     vec2 z=vec2(p.x-(1.-uv0.x)*a,p.y);
@@ -631,14 +580,22 @@ void main(){
     vec3 color=mix(deep,tint,smoothstep(.22,.86,body))*sat(1.14*body);
     color=mix(color,lit,smoothstep(0.,mix(.45,.72,paintedWeight),hot));
     color=mix(color,vec3(1.),smoothstep(mix(.39,.54,paintedWeight),mix(.98,1.15,paintedWeight),hot));
-    color+=accent*clamp(tint-.82*wheel,0.,1.);
+    color+=accent*(uKind==8?tint.bgr:clamp(tint-.82*wheel,0.,1.));
     color+=max(0.,halo)*vEnergy.x*mix(deep,tint,.37)*(1.-.64*sat(body));
     vec2 margin=min(vUv,1.-vUv);
-    coverage*=smoothstep(0.,.068,margin.x)*smoothstep(0.,.085,margin.y);
+    if(uKind!=8)coverage*=smoothstep(0.,.068,margin.x)*smoothstep(0.,.085,margin.y);
     color=clamp(color*vPower,0.,1.);
     // 非预乘画布再与页面合成。加色将 a² 写入画布，普通透明写 a；
     // 两种模式都将亮度均分给 RGB 和画布 alpha，避免弱辉光叠成一片白。
     float value=max(color.r,max(color.g,color.b));
+    if(uKind==8){
+      // 让窄高光保留明度，压低透明区在浅底上的暗边。与其他能量单体共用同一混合状态。
+      float luminous=mix(coverage,coverage*(2.-coverage),smoothstep(.52,1.,hot));
+      float strength=luminous*value*smoothstep(0.,.14,value);
+      float opacity=pow(strength,mix(.5,1./3.,vEnergy.z));
+      gl_FragColor=vec4(color/max(.001,value),opacity);
+      return;
+    }
     // 在浅色背景上收掉接近黑色的边缘，避免极弱的远光变成灰色底板。
     float opacity=sqrt(coverage*value)*smoothstep(0.,.115,value);
     float gain=mix(1.,sqrt(opacity),vEnergy.z);

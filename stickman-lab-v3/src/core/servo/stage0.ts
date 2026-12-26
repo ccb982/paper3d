@@ -3,6 +3,8 @@ import { sampleFootContact } from './footContact';
 import type { Stage0ContactMode, Stage0FootState, Stage0GripLevel, Stage0GripState, Stage0State } from './pipelineTypes';
 import { estimateFootPose } from './footPose';
 import { estimateContactFx } from './contactFxEstimate';
+import { computeSupportCapabilitySnapshot } from './supportCapability';
+import { computeStage0Momentum } from './momentumSnapshot';
 
 const _footRef = new WeakMap<World, Partial<Record<'l' | 'r', { roll: number; pitch: number }>>>();
 const _footTargetActive = new WeakMap<World, Partial<Record<'l' | 'r', boolean>>>();
@@ -396,7 +398,7 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
   const frameRollError = pelvis.roll - supportRoll;
   const framePitchError = pelvis.pitch - supportPitch;
   (globalThis as { __SQC_SUPPORT_FRAME?: unknown }).__SQC_SUPPORT_FRAME = { supportNormal, supportRoll, supportPitch, pelvisRoll: pelvis.roll, pelvisPitch: pelvis.pitch, frameRollError, framePitchError };
-  return {
+  const state: Stage0State = {
     q, qd,
     comX: ctl.sensors.com[0]!, comY: ctl.sensors.com[1]!, comZ: ctl.sensors.com[2]!,
     comVX: ctl.sensors.comVel[0]!, comVY: ctl.sensors.comVel[1]!, comVZ: ctl.sensors.comVel[2]!,
@@ -411,4 +413,16 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     framePitchError,
     rightingMode,
   };
+  // 只读快照：上一拍实际交付力矩用于扭矩余量，避免在命令提交前读本拍空账本。
+  const appliedTorque = (name: string, axis: number): number => {
+    const dof = w.body.dofByName(name, axis);
+    return dof >= 0 ? w.executor.appliedLast(dof) : 0;
+  };
+  const tauMax = (name: string, axis: number): number => {
+    const dof = w.body.dofByName(name, axis);
+    return dof >= 0 ? w.body.dofs[dof]!.tauMax : 1;
+  };
+  state.capability = computeSupportCapabilitySnapshot(state, { t: w.clock, appliedTorque, tauMax });
+  state.momentum = computeStage0Momentum(w, state);
+  return state;
 }

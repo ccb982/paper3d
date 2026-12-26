@@ -1,12 +1,12 @@
 // ============================================================
 // vfx/cloud/CloudSolver —— 天空云朵 GPU 流体（512×512）
 // ============================================================
-// ★ 本文件是游戏 `src/services/render/CloudSolver.ts` 的**逐行照搬**
+// ★ 本文件是游戏 `src/services/render/CloudSolver.ts` 的派生版本
 //   （只去掉游戏的显存计量 vramAdd/vramRemove 与 config.vramCategory，
 //     求解器换成同目录本仓库的 `src/fluid/FluidSolver`——游戏那份本来就是从这里搬出去的）。
-//   因此编辑器的云与游戏天上的云是同一份代码、同一组参数、同一套 update 节奏：
+//   编辑器沿用游戏的天气求解器与 update 节奏；以下单独加入云场速度阻尼：
 //   · 速度平流（半拉格朗日）ON + 压力投影（SOR）ON
-//   · maxVelocity = 600 px/s
+//   · maxVelocity = 600 px/s；无外力时速度每 0.4 秒衰减至一半
 //   · 每秒 step 2 次（飞行期 8 次）
 //   · vector 模式：colorGrid HSLA，alpha = 云的遮盖度
 //   · 每 3s 随机撒一小团云（radius 0.04~0.08）
@@ -27,6 +27,10 @@ const CLOUD_H = 512;
 const STEPS_PER_SECOND = 2;
 /** ★ 飞行期 step 频率：每层 8 次/秒 */
 const FLIGHT_STEPS_PER_SECOND = 8;
+
+/** 速度半衰期（秒）；按实际 stepDt 换算，2Hz / 8Hz 的每秒速率一致。 */
+const VELOCITY_HALF_LIFE = 0.4;
+const velocityRetention = (dt: number) => Math.pow(0.5, dt / VELOCITY_HALF_LIFE);
 
 /** 随机注入周期（秒）：每隔多久撒一团小云 */
 const INJECT_INTERVAL = 3.0;
@@ -113,7 +117,7 @@ export class CloudSolver {
       pressureBoundaryMode: 'dirichlet',
       enableWarmStart: true,
       gravity: { x: 0, y: 0 },
-      velocityScale: 1,
+      velocityScale: velocityRetention(1 / STEPS_PER_SECOND),
       maxVelocity: 600,
       viscosity: 0,
       colorBoundaryMode: 'repeat', // 云绕四周循环（无边界突变）
@@ -331,6 +335,8 @@ export class CloudSolver {
     while (this.stepAccum >= stepDt) {
       this.stepAccum -= stepDt;
       this.freezePrev();          // ① 旧帧冻结进 prev
+      // 复用 FluidSolver 现有速度缩放 pass：阻尼不作用于 HSLA 云密度。
+      this.solver.config.velocityScale = velocityRetention(stepDt);
       this.solver.step(stepDt);   // ② 结算新帧
       didStep = true;
       this.blendProgress = 0;     // ③ 过渡重启：prev → cur

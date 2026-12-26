@@ -18,7 +18,23 @@ export interface StepPlan {
   duration?: number;
   maxFeedback?: number;
   /** 该步动态计算的 CoM/XCoM/前向 lead 结果（用于诊断与标定比较）。 */
-  comPlan?: { mode: 'calibrated' | 'dynamic' | 'compare'; comX: number; xcomX: number; omega: number; leadOldCalibrated: number; leadDynamic: number; leadCalibratedMin: number; leadCalibratedMax: number; leadUsed: number; deltaDynamicVsCalibrated: number };
+  comPlan?: {
+    mode: 'calibrated' | 'dynamic' | 'compare';
+    comX: number; xcomX: number; omega: number;
+    leadOldCalibrated: number; leadDynamic: number;
+    leadCalibratedMin: number; leadCalibratedMax: number;
+    leadUsed: number; deltaDynamicVsCalibrated: number;
+    /** 落点规划来源与触地 COM 预测（新落点规划器输出）。 */
+    source?: 'legacy' | 'foothold' | 'stop';
+    predictedTouchdownX?: number; predictedVelocityX?: number;
+    nominalTouchdownX?: number; nominalVelocityX?: number;
+    brakingDistance?: number; nominalBrakingDistance?: number;
+    deltaX?: number; correctionX?: number;
+    capturePointX?: number; capturePointZ?: number;
+    nextCatchMarginX?: number; lateralMarginZ?: number;
+    capabilityGate?: number; strideScale?: number;
+    feasible?: boolean; reasons?: string[];
+  };
 }
 
 export interface WalkIntent {

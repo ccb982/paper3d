@@ -9,7 +9,9 @@ import { PreviewRenderer } from './preview/PreviewRenderer'
 import { STUDIO_CLOUD_BASELINE } from './cloud/StudioCloud'
 import { importStudioFtx, listImportedFtx, restoreStudioFtx, studioTextureBytes, studioStencilCost, studioPalette, canIndex } from './studioTextures'
 import { replacements } from './ftxStyle'
-import { planBudget } from './budget'
+import { planBudget, SPAN } from './budget'
+import { beamLength, isBeamKind, spansBeam } from './runtime/beam'
+import { beamAssembly, retargetBeam } from './beamGroup'
 import { BudgetPanel, describe } from './BudgetPanel'
 import { listTextureSlots } from './texturePool'
 import { shiftTiming, type Timing, type TimingMode } from './timeline'
@@ -26,7 +28,10 @@ const icons: Record<PresetId, string> = {
   sheet:'M5 6H35V32H5Z M6 28L16 16L22 22L26 17L34 27 M24 12L26 12',
   outline:'M20 4L26 12L35 13L28 20L30 29L20 25L10 29L12 20L5 13L14 12Z M20 14L24 19L20 24L16 19Z',
   flame:'M20 35C6 35 3 23 12 12Q12 19 16 19C13 11 23 9 20 2Q31 8 27 19L32 14C39 29 28 35 20 35Z M20 35Q10 30 21 19Q21 24 25 26Q28 31 20 35Z',
-  laser:'M3 25L33 8L7 29Z M11 30L37 14 M2 20L23 8 M28 6L36 17 M32 3L33 8L38 9',
+  'beam-emitter':'M13 6L20 18L13 31L6 18Z M18 4Q33 18 18 33 M13 18H39 M25 7L29 12M29 25L25 30',
+  'beam-core':'M3 25L33 8L7 29Z M11 30L37 14 M2 20L23 8',
+  'beam-flow':'M3 16L14 11 M18 9L30 4 M8 28L19 22 M24 20L37 14 M18 16L25 13L21 20 M9 15L15 18L12 24',
+  'beam-impact':'M17 16L22 2L23 16L37 21L23 22L18 36L17 22L3 18Z M6 7L11 12M31 28L35 31M26 11L33 6M10 25L5 30',
   magicBullet:'M18 19A9 9 0 1 0 36 19A9 9 0 1 0 18 19Z M26 12L28 17L33 19L28 21L26 26L24 21L20 19L24 17Z M24 7L6 13L15 14 M13 19H2 M24 31L6 25L15 24',
 }
 function Glyph({kind,color}:{kind:PresetId;color:string}){
@@ -38,6 +43,20 @@ function Slider({label,value,on,min=0,max=1,step=.01,unit=''}:{
   return <label className="vs-slider"><span>{label}</span><input type="range" aria-label={label} value={value}
     onChange={e=>on(+e.target.value)} min={min} max={max} step={step}
     style={{'--progress':(value-min)*100/(max-min)+'%'} as CSSProperties}/><output>{value.toFixed(step===1?0:2)}{unit}</output></label>
+}
+function BeamDistance({label,value,on,fit}:{label:string;value:number;on:(n:number)=>void;fit:()=>void}){
+  const [draft,setDraft]=useState<string|null>(null)
+  const valid=(n:number)=>Math.fround(n)>0&&Number.isFinite(Math.fround(n))
+  return <div className="vs-beam-distance">
+    <div className="vs-line"><label>{label}
+      <input type="number" aria-label={label} value={draft??Number(value.toPrecision(6))} min={0} step="any"
+        aria-invalid={draft!==null&&!valid(Number(draft))}
+        onChange={e=>{setDraft(e.target.value);if(valid(e.target.valueAsNumber))on(e.target.valueAsNumber)}}
+        onBlur={()=>setDraft(null)} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur()}}/>
+    </label><button onClick={fit} title="调整舞台缩放以查看两端">取景</button></div>
+    <div className="vs-line">{[2,6.5,12].map(n=><button key={n} className={Math.abs(value-n)<.0001?'on':''}
+      onClick={()=>on(n)}>{n}</button>)}<button title="长度翻倍" disabled={!valid(value*2)} onClick={()=>on(value*2)}>×2</button></div>
+  </div>
 }
 function WarpControls({look,onMode,onAmount}:{look:Look;onMode:(mode:WarpMode)=>void;onAmount:(amount:number)=>void}){
   const selected=look.warpMode??DEFAULT_WARP
@@ -174,6 +193,7 @@ const fields:Record<keyof Look,string>={
   color:'主色',power:'亮度',opacity:'透明度',warp:'扭曲强度',warpMode:'扭曲样式',cloud:'云调制',shape:'形态',width:'宽度',
   count:'数量',texture:'FTX',stencil:'模板',invert:'反选',tint:'着色比例',blend:'混合',
   palette:'色区替换',liveFtx:'实时合成',residualGain:'残差强度',glow:'辉光',shards:'碎片密度',
+  beamLength:'束长',
 }
 type TimingDraft={id:string;timing:Timing;axis:number}
 type TimingDrag={
@@ -395,6 +415,22 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   const masks=layers.filter(l=>regions[l.id]?.some(e=>e.boundary.some(r=>r.length>=3)))
   const appearance=unit && row ? source?unit:resolve(p,row) : null
   const look=appearance?.look
+  const assembly=useMemo(()=>unit&&isBeamKind(unit.kind)&&!source?beamAssembly(p,group):undefined,[p,group,unit,source])
+  function fitBeam(all:boolean){
+    if(!look)return
+    const {clientWidth:w,clientHeight:h}=stageSurface.current??{clientWidth:1,clientHeight:1}
+    const points=all&&assembly?[assembly.parts['beam-emitter'],assembly.parts['beam-impact']]:[row]
+    let right=0,top=0
+    for(const t of points){
+      const half=all?0:beamLength(look)*t.scale*.5, a=t.angle*Math.PI/180
+      right=Math.max(right,Math.abs(t.x)+half*Math.abs(Math.cos(a))+.46*t.scale)
+      top=Math.max(top,Math.abs(t.y)+half*Math.abs(Math.sin(a))+.46*t.scale)
+    }
+    const width=w||1,height=h||1
+    setZoom(Math.min(2,SPAN*.96*Math.min(width/right,height/top)/Math.min(width,height)))
+    setTab('stage');setNoise(false)
+    if(all)setSingle(false)
+  }
   const refCounts=useMemo(()=>{
     const counts=new Map<string,number>()
     for(const g of p.groups)for(const t of g.tracks)counts.set(t.unit,(counts.get(t.unit)??0)+1)
@@ -875,7 +911,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     return undefined
   }
   function addUnitToFolder(g?:UnitGroup,anchor?:{clientX:number;clientY:number}){
-    const kind=g?kindForFolder(g.id):undefined
+    const kind=g&&g.id!=='unitgroup-laser'?kindForFolder(g.id):undefined
     setTreeMenu(null)
     closeHover()
     const x=anchor?.clientX??220, y=anchor?.clientY??140
@@ -1451,7 +1487,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
     <main className="vs-center">
       <section className={'vs-stage'+(light?' vs-light':'')}>
         <div className="vs-canvas-surface" ref={stageSurface}/>
-        {editingPose&&!activePreview&&<StageTransform key={row.id} row={row} pose={liveRow} zoom={zoom}
+        {editingPose&&!activePreview&&<StageTransform key={row.id} row={row} pose={liveRow} zoom={zoom} limit={unit&&isBeamKind(unit.kind)?Infinity:2}
           onBegin={()=>{state.current.playing=false;setPlaying(false)}}
           onDraft={setPoseDraft}
           onCommit={(original,next,key)=>{if(original===row)changeRow(next,original,key)}}
@@ -1459,7 +1495,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
         <div className="vs-stage-top"><span className="vs-live">●</span><input aria-label="特效组名称" value={group.name} maxLength={56} onChange={e=>change({...group,name:e.target.value},group.id+'groupname')} onBlur={()=>{if(!group.name.trim())change({...group,name:'未命名组'})}}/>
           <span className="vs-spacer"/><button className={light?'on':''} onClick={()=>setLight(!light)}>{light?'浅色':'深色'}</button>
           <button className={lite?'on':''} onClick={()=>setLite(!lite)}>{lite?'手机档':'完整档'}</button>
-          <select aria-label="预览缩放" value={zoom} onChange={e=>setZoom(+e.target.value)}>{[.5,.75,1,1.25,1.5,2].map(z=><option value={z} key={z}>{z*100}%</option>)}</select>
+          <select aria-label="预览缩放" value={zoom} onChange={e=>setZoom(+e.target.value)}>{[...new Set([.5,.75,1,1.25,1.5,2,zoom])].sort((a,b)=>a-b).map(z=><option value={z} key={z}>{Number((z*100).toPrecision(3))}%</option>)}</select>
         </div>
         <div className="vs-meter">
           <BudgetPanel phone={plans.phone} full={plans.full} p={p} lite={lite} compare={compareFtx} jump={(time,phone,id)=>{
@@ -1561,6 +1597,13 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
         {source?<><p className="vs-note">影响 {refs(unit.id)} 处引用，{overrideCount} 项覆盖仍保留</p>
           <input className="vs-name" aria-label="单体名称" value={unit.name} maxLength={56} onChange={e=>patchUnit({...unit,name:e.target.value},'name')} onBlur={()=>{if(!unit.name.trim())patchUnit({...unit,name:KINDS[unit.kind][0]})}}/>
         </>:null}
+        {assembly&&<div className="vs-beam-group">
+          <BeamDistance label="整组射程" value={assembly.distance} fit={()=>fitBeam(true)}
+            on={distance=>change(retargetBeam(group,assembly.parts,distance,assembly.angle),'beam-range')}/>
+          <Slider label="射击角" unit="°" value={assembly.angle} min={-180} max={180} step={1}
+            on={angle=>change(retargetBeam(group,assembly.parts,assembly.distance||2,angle),'beam-angle')}/>
+          <small>固定喷口，联动束芯、流线和命中点</small>
+        </div>}
         <div className="vs-panels">
           {!source&&<>
             {panelButton('time',liveRow.start.toFixed(2)+' – '+(liveRow.start+liveRow.life).toFixed(2)+' s')}
@@ -1572,8 +1615,8 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
             <div className="vs-panel-body" id="vs-panel-pose" hidden={panel!=='pose'}>
               <SubTools items={['移动','缩放','旋转','UV 扭曲']} value={poseTool} onChange={setPoseTool}/>
               <div hidden={poseTool!=='移动'}>
-                <Slider label="横向" min={-2} max={2} value={liveRow.x} on={x=>changeRow({x},row,'x')}/>
-                <Slider label="纵向" min={-2} max={2} value={liveRow.y} on={y=>changeRow({y},row,'y')}/>
+                <Slider label="横向" min={Math.min(-2,liveRow.x)} max={Math.max(2,liveRow.x)} value={liveRow.x} on={x=>changeRow({x},row,'x')}/>
+                <Slider label="纵向" min={Math.min(-2,liveRow.y)} max={Math.max(2,liveRow.y)} value={liveRow.y} on={y=>changeRow({y},row,'y')}/>
                 <button onClick={()=>changeRow({x:0,y:0})}>回到中心</button>
               </div>
               <div hidden={poseTool!=='缩放'}>
@@ -1603,7 +1646,9 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
             <div hidden={lookTool!=='形态'}>
               {unit.kind==='outline'?appearance?.outline&&<OutlineControls spec={appearance.outline} masks={masks} regions={regions}
                 onChange={changeOutline}/>:<>
-                <Slider label={KINDS[unit.kind][1]} value={look.shape} on={shape=>style({shape})}/>
+                {spansBeam(unit.kind)?<BeamDistance label="单体束长" value={beamLength(look)}
+                  on={beamLength=>style({beamLength})} fit={()=>fitBeam(false)}/>
+                  :!isBeamKind(unit.kind)&&<Slider label={KINDS[unit.kind][1]} value={look.shape} on={shape=>style({shape})}/>}
                 <Slider label={KINDS[unit.kind][2]} value={look.width} on={width=>style({width})}/>
                 {isEnergyKind(unit.kind)&&<>
                   <Slider label={fields.glow} value={look.glow??ENERGY_DEFAULTS.glow} on={glow=>style({glow})}/>

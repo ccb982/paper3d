@@ -1,4 +1,6 @@
 import type { FootSensorReading } from './footContact';
+import type { SupportCapabilitySnapshot } from './supportCapability';
+import type { Stage0MomentumSnapshot } from './momentumSnapshot';
 
 export type Stage0GripLevel = 'ok' | 'degraded' | 'lost';
 export type Stage0RightingMode = 'hold' | 'foot' | 'shank' | 'recover';
@@ -142,6 +144,10 @@ export interface Stage0State {
   frameRollError: number;
   framePitchError: number;
   rightingMode: Stage0RightingMode;
+  /** 只读支撑能力快照（CoP/摩擦/力矩余量、capture/XCoM margin、支撑凸包） */
+  capability?: SupportCapabilitySnapshot;
+  /** 只读全身动量快照（CoM、角动量 L/Ldot、CMP、上身 COM/L） */
+  momentum?: Stage0MomentumSnapshot;
 }
 
 export interface PoseRef {

@@ -33,6 +33,8 @@ class RecordedEvents {
       frontFootSide: this.phase === 'hold' ? other(this.side) : null } as SingleLegState;
   }
   cancelPending() { this.pendingSide = null; }
+  requestStepPlan(_plan: unknown) {}
+  requestStopAlign(_align: boolean) { this.pendingSide = null; }
   requestStep(side: Side): StepRequestStatus {
     check(!this.pendingSide && this.phase === 'hold' && this.result === 'held-step'
       && side === other(this.side), '预约只能来自已接稳的前脚');

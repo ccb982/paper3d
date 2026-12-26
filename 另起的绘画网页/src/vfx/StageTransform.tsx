@@ -7,8 +7,8 @@ export type PoseDraft={row:Track;pose:Pose}
 type Gesture={row:Track;pose:Pose;mode:TransformMode;pointer:number;target:HTMLButtonElement;x:number;y:number;ppu:number}
 const equal=(a:Pose,b:Pose)=>a.x===b.x&&a.y===b.y&&a.scale===b.scale
 
-export function StageTransform({row,pose,zoom,onBegin,onDraft,onCommit,onClose,onDetails}:{
-  row:Track;pose:Pose;zoom:number
+export function StageTransform({row,pose,zoom,limit,onBegin,onDraft,onCommit,onClose,onDetails}:{
+  row:Track;pose:Pose;zoom:number;limit?:number
   onBegin:()=>void;onDraft:(draft:PoseDraft|null)=>void
   onCommit:(row:Track,pose:Pose,key?:string)=>void;onClose:()=>void;onDetails:()=>void
 }){
@@ -57,7 +57,7 @@ export function StageTransform({row,pose,zoom,onBegin,onDraft,onCommit,onClose,o
   const safeY=(y:number)=>clamp(y,Math.min(78,height/2),Math.max(height/2,height-49))
   const valueAt=(d:Gesture,e:PointerEvent<HTMLButtonElement>)=>{
     const dx=e.clientX-d.x, dy=e.clientY-d.y
-    return Math.hypot(dx,dy)<2?d.row:transformPose(d.row,d.mode,dx,dy,d.ppu)
+    return Math.hypot(dx,dy)<2?d.row:transformPose(d.row,d.mode,dx,dy,d.ppu,limit)
   }
   function pointerDown(e:PointerEvent<HTMLButtonElement>,mode:TransformMode){
     if(!e.isPrimary||e.button!==0||!ppu||gesture.current)return
@@ -92,7 +92,7 @@ export function StageTransform({row,pose,zoom,onBegin,onDraft,onCommit,onClose,o
     e.preventDefault()
     const step=e.shiftKey ? .1 : .02
     const next=mode==='scale'?{x:row.x,y:row.y,scale:clamp(row.scale+(dx-dy)*step,.05,3)}
-      :transformPose(row,mode,dx*step,dy*step,1)
+      :transformPose(row,mode,dx*step,dy*step,1,limit)
     if(!equal(next,row)){onBegin();onCommit(row,next,mode)}
   }
   const handle=(mode:TransformMode)=>({

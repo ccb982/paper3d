@@ -85,6 +85,8 @@ export interface DofLedger {
 export class Executor {
   readonly nDofs: number;
   readonly ledger: DofLedger[];
+  /** 上一物理步真正交付的力矩（applyAll 快照；beginStep 不清，供下一拍 Stage0 只读能力快照） */
+  readonly lastApplied: Float64Array;
   /** 本步 applyAll 是否已调用过（beginStep 复位；重复调用 = 违例） */
   private appliedThisStep = false;
   /** ★ 肌肉对（唯一主动发力执行器；执行层） */
@@ -112,6 +114,7 @@ export class Executor {
     this.nDofs = dofs.length;
     this.pairBank = new MusclePairBank(this.nDofs);
     this.ledger = new Array(this.nDofs);
+    this.lastApplied = new Float64Array(this.nDofs);
     for (let i = 0; i < this.nDofs; i++) {
       this.ledger[i] = { cmd: 0, applied: 0, limit: 0, passive: 0, external: 0, externalCap: 0, pair: 0, writes: 0, saturated: false };
     }
@@ -204,6 +207,7 @@ export class Executor {
       // ★ 预环已物理锁死 [rest,rest]：清账并不施加（防任何残余写手脏账/浪费算力）
         if (d.preRing) {
         l.cmd = 0; l.passive = 0; l.limit = 0; l.pair = 0; l.applied = 0; l.saturated = false;
+        this.lastApplied[i] = 0;
         continue;
       }
       let t = l.cmd;
@@ -314,6 +318,7 @@ export class Executor {
       const jl = l.limit > d.impulseMax ? d.impulseMax : l.limit < -d.impulseMax ? -d.impulseMax : l.limit;
       l.limit = jl;
       const imp = impMain + jl;
+      this.lastApplied[i] = l.applied;
       if (imp === 0) continue;
 
       const b1 = this.bodies[d.applyB1]!;
@@ -354,5 +359,10 @@ export class Executor {
   /** 供探针回读：本步某自由度的实际下发力矩 */
   appliedOf(dofIdx: number): number {
     return this.ledger[dofIdx]!.applied;
+  }
+
+  /** 上一拍交付给某自由度的实际力矩（命令计算时账本已清，读这个） */
+  appliedLast(dofIdx: number): number {
+    return this.lastApplied[dofIdx] ?? 0;
   }
 }

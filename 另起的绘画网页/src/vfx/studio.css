@@ -37,6 +37,13 @@
 .vs p{margin:6px 0 10px}
 .vs .vs-note{color:#f1bd77}
 .vs-line{margin:10px 0}
+.vs-beam-group{margin:10px 0;padding:2px 9px 10px;background:#101f2c;border:1px solid #264554;border-radius:7px}
+.vs-beam-group small{color:#88a9bd;font-size:11px}
+.vs-beam-distance .vs-line{margin:6px 0}
+.vs-beam-distance label{display:flex;align-items:center;flex:3;gap:7px;min-width:0;white-space:nowrap;font-size:12px}
+.vs-beam-distance input{width:100%;border:1px solid #345362;padding:5px;border-radius:4px;background:#091323;font-variant-numeric:tabular-nums}
+.vs-beam-distance input[aria-invalid=true]{border-color:#ff9568}
+.vs .vs-beam-distance button{padding-inline:5px}
 .vs-line :is(select,button){flex:1}
 .vs-line select{max-width:100%;text-overflow:ellipsis;flex:5}
 .vs-name{cursor:text;width:100%}

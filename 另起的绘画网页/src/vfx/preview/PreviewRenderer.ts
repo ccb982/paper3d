@@ -13,10 +13,11 @@ import { BatchBuffers } from './BatchBuffers'
 import { measureDraws } from './ftxTiming'
 import { pixelsPerUnit } from '../transformMath'
 import { DEFAULT_WARP, WARP_MODES } from '../runtime/warpModes'
+import { beamFrame, BEAM_ID, isBeamKind } from '../runtime/beam'
 
 const kindId: Record<PresetId,number> = {
   ribbon:0, ring:1, spark:2, smoke:3, decal:4, sheet:5, outline:6,
-  flame:7, laser:8, magicBullet:9,
+  flame:7, 'beam-emitter':8, 'beam-core':8, 'beam-flow':8, 'beam-impact':8, magicBullet:9,
 }
 type Row = Resolved
 type MaskMesh = THREE.Mesh<THREE.BufferGeometry,THREE.MeshBasicMaterial>
@@ -134,6 +135,19 @@ export class PreviewRenderer {
     this.camera.right=this.width/(2*px)
     this.camera.left=-this.camera.right
     this.camera.updateProjectionMatrix()
+    for(let i=0;i<this.batchCount;i++){
+      const {rows,buffers}=this.meshes[i]
+      if(!rows.length||!isBeamKind(rows[0].kind))continue
+      buffers.begin(1)
+      rows.forEach((r,k)=>this.writeBeam(buffers,k,r))
+    }
+  }
+  private writeBeam(buffers:BatchBuffers,k:number,r:Row) {
+    if(!isBeamKind(r.kind))return
+    const frame=beamFrame(r,this.camera.right,this.camera.top)
+    buffers.getAttribute('aPose').setXY(k,frame.x,frame.y)
+    buffers.getAttribute('aRig').setW(k,BEAM_ID[r.kind])
+    buffers.getAttribute('aRig2').setXYZW(k,frame.source,frame.target,frame.halfWidth,frame.height)
   }
   private createBatch():Batch {
     const buffers=new BatchBuffers()
@@ -268,6 +282,7 @@ export class PreviewRenderer {
           buffers.getAttribute('aRig2').setXYZW(k,base.variant.scaleY,base.extent,0,0)
         }else if(isEnergyKind(r.kind)){
           buffers.getAttribute('aRig').setXYZW(k,q.glow??ENERGY_DEFAULTS.glow,q.shards??ENERGY_DEFAULTS.shards,q.blend==='add'?1:0,0)
+          if(isBeamKind(r.kind))this.writeBeam(buffers,k,r)
         }
       })
       const mat=b.mesh.material,u=mat.uniforms

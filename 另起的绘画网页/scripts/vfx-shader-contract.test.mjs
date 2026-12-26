@@ -20,8 +20,8 @@ test('全部单体共用一份 shader 源码且写明编译契约', () => {
 
 test('火焰、激光、魔法子弹的类型编号与共享程序的顶点和片元分支一致', () => {
   const [vertex, fragment] = shader.split('export const fragmentShader')
-  for (const [kind, id] of Object.entries({flame:7, laser:8, magicBullet:9})) {
-    assert.match(renderer, new RegExp('\\b' + kind + '\\s*:\\s*' + id + '\\b'))
+  for (const [kind, id] of Object.entries({flame:7, 'beam-emitter':8, 'beam-core':8, 'beam-flow':8, 'beam-impact':8, magicBullet:9})) {
+    assert.match(renderer, new RegExp('\\b' + kind + "'?\\s*:\\s*" + id + '\\b'))
     const branch = new RegExp('if\\s*\\(\\s*uKind\\s*==\\s*' + id + '\\s*\\)')
     assert.match(vertex, branch, kind + ' 缺少顶点分支')
     assert.match(fragment, branch, kind + ' 缺少片元分支')

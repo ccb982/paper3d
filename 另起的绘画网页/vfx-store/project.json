@@ -43,8 +43,7 @@
     },
     {
       "id": "unitgroup-laser",
-      "name": "激光",
-      "kind": "laser"
+      "name": "光束部件"
     },
     {
       "id": "unitgroup-magicBullet",
@@ -61,8 +60,11 @@
     "sheet",
     "outline",
     "flame",
-    "laser",
-    "magicBullet"
+    "magicBullet",
+    "beam-emitter",
+    "beam-core",
+    "beam-flow",
+    "beam-impact"
   ],
   "groups": [
     {
@@ -334,6 +336,64 @@
             "count": 6,
             "warpMode": "heat"
           }
+        }
+      ]
+    },
+    {
+      "id": "drone-beam",
+      "name": "无人机 · 远距脉冲",
+      "tracks": [
+        {
+          "id": "883ef3a1-7bcf-4b7e-a52b-0b76602dee88",
+          "unit": "beam-emitter",
+          "start": 0,
+          "life": 0.84,
+          "scale": 0.84,
+          "angle": -14.000000000000002,
+          "x": -0.9702957262759965,
+          "y": 0.24192189559966773,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "c2c5f905-cfd2-4efe-9710-40a5fe0ee4f7",
+          "unit": "beam-core",
+          "start": 0,
+          "life": 0.84,
+          "scale": 0.84,
+          "angle": -14.000000000000002,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "beamLength": 2.380952380952381
+          }
+        },
+        {
+          "id": "8a4911b7-6a41-4db4-8af3-1dfb890b9b43",
+          "unit": "beam-flow",
+          "start": 0,
+          "life": 0.84,
+          "scale": 0.84,
+          "angle": -14.000000000000002,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "beamLength": 2.380952380952381
+          }
+        },
+        {
+          "id": "82039056-f5ce-4242-81d6-2f354a91a9c0",
+          "unit": "beam-impact",
+          "start": 0,
+          "life": 0.84,
+          "scale": 0.84,
+          "angle": -14.000000000000002,
+          "x": 0.9702957262759965,
+          "y": -0.24192189559966773,
+          "muted": false,
+          "overrides": {}
         }
       ]
     }

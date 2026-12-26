@@ -1,4 +1,5 @@
 import { isWarpMode, type WarpMode } from './runtime/warpModes.ts'
+import { aimBeam, BEAM_PARTS, beamLength, isBeamKind, spansBeam, type BeamPart } from './runtime/beam.ts'
 
 /** 单体定义只保存一次，组内轨道只持有引用、时序及局部覆盖。 */
 export const KINDS = {
@@ -10,11 +11,14 @@ export const KINDS = {
   sheet: ['手绘贴片', '扩张', '消散', '按原画布比例显示 FTX'],
   outline: ['轮廓击中', '扩张', '扭曲', '按区域轮廓旋转、扩张、扭曲的击中特效'],
   flame: ['火焰', '焰高', '焰宽', '外焰断裂成焰片，裹着余烬升腾'],
-  laser: ['激光', '束长', '束宽', '蓄力后光束瞬间贯穿，沿发射方向收束'],
+  'beam-emitter': ['聚能喷口', '聚焦', '口径', '收拢的瞄准环与发射瞬间的聚光，可用于武器、蓄能与传送'],
+  'beam-core': ['光束芯', '束长', '束宽', '白芯与半透明辉光，独立延伸至目标'],
+  'beam-flow': ['脉冲流线', '束长', '束宽', '沿射线匀速前进的导轨、刻线与碎光'],
+  'beam-impact': ['命中碎光', '闪光', '半径', '倾斜闪光、冲击刻环和沿射击方向溅射的切片'],
   magicBullet: ['魔法子弹', '射程', '尾长', '菱形弹芯拖出不对称尾迹，射程为零时原地蓄力'],
 } as const
 export type PresetId = keyof typeof KINDS
-export const isEnergyKind = (kind: PresetId) => kind==='flame' || kind==='laser' || kind==='magicBullet'
+export const isEnergyKind = (kind: PresetId) => kind==='flame' || isBeamKind(kind) || kind==='magicBullet'
 /** 只在显示和渲染时回退，避免旧工程写入多余字段或阻断轨道继承。 */
 export const ENERGY_DEFAULTS = { glow: .65, shards: .72 } as const
 export interface Look {
@@ -29,6 +33,7 @@ export interface Look {
   width: number
   glow?: number
   shards?: number
+  beamLength?: number
   count: number
   texture: string
   /** 绑定 FTX 后默认实时合成。轨道可单独切换到缓存播放。 */
@@ -129,6 +134,7 @@ export function resolve(p: Project, ref: Track) {
 }
 export type Resolved = ReturnType<typeof resolve>
 export function newUnit(kind: PresetId, id: string = uid()): Unit {
+  const beam:Partial<Look> = { color:'#38dcff',shape:.88,width:.42,cloud:0,opacity:.68 }
   const partial: Record<PresetId, Partial<Look>> = {
     ribbon: { color: '#28e7ff', shape: .72, width: .56, warp: .11 },
     ring: { color: '#648aff', shape: .48, width: .38 },
@@ -138,7 +144,7 @@ export function newUnit(kind: PresetId, id: string = uid()): Unit {
     sheet: { color: '#ffffff', tint: 0, shape: .14, width: .32, blend: 'normal' },
     outline: { color: '#53f6ff', shape: .55, width: .42, cloud: 0, blend: 'add' },
     flame: { color: '#ff5210', shape: .78, width: .65, cloud: .78 },
-    laser: { color: '#18caff', shape: .88, width: .47, cloud: 0 },
+    'beam-emitter': beam, 'beam-core': beam, 'beam-flow': beam, 'beam-impact': beam,
     magicBullet: { color: '#a259ff', shape: .84, width: .8, cloud: .24 },
   }
   const look: Look = {
@@ -152,12 +158,23 @@ export function newUnit(kind: PresetId, id: string = uid()): Unit {
 export function track(unit: string, start = 0, life = 1, patch: Partial<Track> = {}): Track {
   return { id: uid(), unit, start, life, scale: 1, angle: 0, x: 0, y: 0, muted: false, overrides: {}, ...patch }
 }
+// 特效组保存四条引用。只按起止点计算布局，不复制单体外观。
+function beamTracks(from:{x:number;y:number},to:{x:number;y:number},scale:number,start:number,life:number,overrides:Partial<Look>={}){
+  return BEAM_PARTS.map(part=>{
+    const pose=aimBeam(from,to,scale,part)!
+    return track(part,start,life,{...pose,overrides:{...overrides,...pose.overrides}})
+  })
+}
+export function droneBeamDemo():Group {
+  const angle=14*Math.PI/180
+  const from={x:-Math.cos(angle),y:Math.sin(angle)}, to={x:-from.x,y:-from.y}
+  return {id:'drone-beam',name:'无人机 · 远距脉冲',tracks:beamTracks(from,to,.84,0,.84)}
+}
+const BEAM_FOLDER={id:'unitgroup-laser',name:'光束部件'}
 function builtinLibrary(kinds: PresetId[]) {
-  // 单体库按类型预置分组，用户可自行改名、增删分组并移动单体。
-  const unitGroups: UnitGroup[] = kinds.map(kind => ({
-    id: 'unitgroup-' + kind, name: KINDS[kind][0], kind,
-  }))
-  const units = kinds.map((kind,i) => ({ ...newUnit(kind, kind), group: unitGroups[i].id }))
+  const unitGroups:UnitGroup[] = kinds.filter(k=>!isBeamKind(k)).map(kind => ({ id:'unitgroup-'+kind, name:KINDS[kind][0], kind }))
+  if(kinds.some(isBeamKind))unitGroups.push(BEAM_FOLDER)
+  const units = kinds.map(kind => ({ ...newUnit(kind,kind), group:isBeamKind(kind)?BEAM_FOLDER.id:'unitgroup-'+kind }))
   return { unitGroups, units }
 }
 export function factory(): Project {
@@ -188,13 +205,14 @@ export function factory(): Project {
       track('magicBullet', .11,.63, {x:-.21,y:.01,scale:1.12,angle:-17,overrides:{shape:1}}),
       track('magicBullet', .19,.54, {x:.24,y:.21,scale:.76,angle:-42,overrides:{shape:1,color:'#fa6bff',width:.98}}),
       track('magicBullet', .23,.49, {x:.11,y:-.44,scale:.71,angle:9,overrides:{shape:1,color:'#5ecfff',width:.92}}),
-      track('laser', .54,.66, {x:-.25,y:.01,scale:1.19,angle:-17,overrides:{width:.46}}),
+      ...beamTracks({x:-1.24,y:.31},{x:.85,y:-.33},1.19,.54,.36,{width:.46}),
       track('ring', .75,.73, {x:.85,y:-.36,scale:.87,angle:-4,overrides:{shape:.16,width:.4,color:'#ff467b',power:.75}}),
-      track('flame', .665,1.07, {x:.79,y:.305,scale:.82,angle:5}),
-      track('flame', .698,.75, {x:1.19,y:-.12,scale:.48,angle:-53,overrides:{color:'#ff2449',width:.36,glow:.23,power:.78}}),
-      track('flame', .72,.64, {x:.56,y:-.14,scale:.39,angle:48,overrides:{color:'#ff4073',width:.27,glow:.22,power:.75}}),
+      track('flame', .74,1.04, {x:.79,y:.305,scale:.82,angle:5}),
+      track('flame', .77,.75, {x:1.19,y:-.12,scale:.48,angle:-53,overrides:{color:'#ff2449',width:.36,glow:.23,power:.78}}),
+      track('flame', .90,.64, {x:.56,y:-.14,scale:.39,angle:48,overrides:{color:'#ff4073',width:.27,glow:.22,power:.75}}),
       track('spark', .66,1.12, {x:.85,y:-.33,scale:.94,angle:-14,overrides:{count:58,shape:.61,width:.58,color:'#ffa538',power:.78}}),
     ] },
+    droneBeamDemo(),
   ] }
 }
 
@@ -204,11 +222,14 @@ function extendLibrary(p:Project):Project {
   if(!['ribbon','ring','spark','smoke','decal','sheet'].every(id=>builtins.has(id)))return p
   const folders=p.unitGroups??[]
   const ids=new Set([...p.units,...folders,...p.groups,...p.groups.flatMap(g=>g.tracks)].map(item=>item.id))
-  const added:PresetId[]=['flame','laser','magicBullet']
-  const missing=added.filter(kind=>!p.units.some(u=>u.kind===kind) && !ids.has(kind) && !ids.has('unitgroup-'+kind))
+  const added:PresetId[]=['flame',...BEAM_PARTS,'magicBullet']
+  const exists=folders.some(g=>g.id===BEAM_FOLDER.id)
+  const missing=added.filter(kind=>!p.units.some(u=>u.kind===kind) && !ids.has(kind)
+    && (isBeamKind(kind)?exists||!ids.has(BEAM_FOLDER.id):!ids.has('unitgroup-'+kind)))
   if(!missing.length)return p
   const library=builtinLibrary(missing)
-  return {...p,unitGroups:[...folders,...library.unitGroups],units:[...p.units,...library.units]}
+  const extra=library.unitGroups.filter(g=>!ids.has(g.id))
+  return {...p,unitGroups:[...folders,...extra],units:[...p.units,...library.units]}
 }
 
 export function upgradeDemo(p:Project):Project {
@@ -232,6 +253,7 @@ function upgradeSolar(p:Project):Project {
   const defaults=factory()
   if(p.units.some(u=>u.id==='smoke' && u.look.count===15))defaults.units.find(u=>u.id==='smoke')!.look.count=15
   if(!p.groups.some(g=>g.id==='starfall'))defaults.groups=defaults.groups.filter(g=>g.id!=='starfall')
+  if(!p.groups.some(g=>g.id==='drone-beam'))defaults.groups=defaults.groups.filter(g=>g.id!=='drone-beam')
   const solar=defaults.groups.find(g=>g.id==='solar')!
   const updated=solar.tracks.map((t,i)=>({...t,id:old.tracks[i]?.id}))
   solar.tracks[0]={...solar.tracks[0],scale:1,overrides:{color:'#ff8648'}}
@@ -243,6 +265,51 @@ function upgradeSolar(p:Project):Project {
   return {...p,groups:p.groups.map(g=>g===old?{...g,tracks:updated}:g)}
 }
 
+// 仅兼容旧文件。每份旧定义只拆一次，所有旧引用共享拆出的四个部件。
+// 新 ID 必须稳定，同一份共享文件多次读取应具有相同版本。
+function splitOldBeams(p:Project,ids:Set<string>,old:Unit[]) {
+  function allocate(id:string) {
+    const prefix=id.slice(0,110)
+    let name=prefix
+    for(let i=2;ids.has(name);i++)name=prefix+'-'+i
+    ids.add(name)
+    return name
+  }
+  const parts=new Map<string,Unit[]>()
+  for(const original of old){
+    const plain=original.id==='laser' && original.name==='激光'
+    const units=BEAM_PARTS.map(kind=>{
+      const id=allocate(plain?kind:original.id.slice(0,88)+'-'+kind)
+      const name=(plain?'':original.name.slice(0,180)+' · ')+KINDS[kind][0]
+      const look={...original.look}
+      if(!spansBeam(kind))delete look.beamLength
+      return {...original,id,kind,name,look}
+    })
+    parts.set(original.id,units)
+  }
+  p.units=p.units.flatMap(u=>parts.get(u.id)??[u])
+  for(const group of p.groups){
+    group.tracks=group.tracks.flatMap(t=>{
+      const units=parts.get(t.unit)
+      if(!units)return [t]
+      const look={...units[1].look,...t.overrides}
+      const d=beamLength(look)*t.scale, a=t.angle*Math.PI/180
+      const start=-.71*(.52+.8*look.shape)*t.scale
+      const point=(s:number)=>({x:t.x+s*Math.cos(a),y:t.y+s*Math.sin(a)})
+      return units.map((u,i)=>{
+        const part=BEAM_PARTS[i]
+        const pose=aimBeam(point(start),point(start+d),t.scale,part)!
+        const overrides={...t.overrides,...pose.overrides}
+        if(!spansBeam(part))delete overrides.beamLength
+        const id=part==='beam-core'?t.id:allocate(t.id.slice(0,88)+'-'+part)
+        return {...t,...pose,id,unit:u.id,overrides}
+      })
+    })
+    if(group.tracks.length>128)throw new Error('旧光束拆分后超过 128 条轨道，已保留原工程')
+  }
+  return parseProject(JSON.stringify(p))
+}
+
 // 工程导入和浏览器恢复使用同一个校验入口。
 const finite = (v: unknown, a: number, b: number) => typeof v === 'number' && Number.isFinite(v) && v >= a && v <= b
 export function parseProject(raw: string): Project {
@@ -251,6 +318,7 @@ export function parseProject(raw: string): Project {
   function check(v: unknown) { if (!v) throw new Error('工作台工程格式、数值或单体引用无效') }
   check(p?.version === 1 && Array.isArray(p.units) && Array.isArray(p.groups) && p.groups.length && p.units.length)
   const ids = new Set<string>()
+  const oldBeams:Unit[]=[]
   const unique = (id: string) => { check(valid(id) && !ids.has(id)); ids.add(id) }
   if (p.unitGroups !== undefined) check(Array.isArray(p.unitGroups))
   const unitGroupIds = new Set<string>()
@@ -258,6 +326,10 @@ export function parseProject(raw: string): Project {
   for (const ug of p.unitGroups ?? []) {
     check(ug && typeof ug === 'object' && !Array.isArray(ug))
     unique(ug.id); check(valid(ug.name))
+    if ((ug.kind as string)==='laser'){
+      delete ug.kind
+      if(ug.name==='激光')ug.name=BEAM_FOLDER.name
+    }
     if (ug.kind !== undefined) check(typeof ug.kind === 'string' && Object.prototype.hasOwnProperty.call(KINDS, ug.kind))
     unitGroupIds.add(ug.id)
     unitGroupMap.set(ug.id, ug)
@@ -280,6 +352,7 @@ export function parseProject(raw: string): Project {
     for (const [key,v] of Object.entries(look)) {
       if(key==='liveFtx'){ check(typeof v==='boolean'); continue }
       if(key==='glow'||key==='shards'){ check(isEnergyKind(kind) && finite(v,0,1)); continue }
+      if(key==='beamLength'){check(spansBeam(kind) && typeof v==='number' && Math.fround(v)>0 && Number.isFinite(Math.fround(v)));continue}
       if(key==='residualGain'){ check(finite(v,0,2)); continue }
       if(key==='palette'){
         const map=look.palette
@@ -321,8 +394,10 @@ export function parseProject(raw: string): Project {
       && (e.easing === 'linear' || e.easing === 'easeOut'))
   }
   for (const u of p.units) {
-    unique(u.id); check(valid(u.name) && typeof u.kind==='string' && Object.prototype.hasOwnProperty.call(KINDS,u.kind))
-    validateLook(u.look,u.kind,true)
+    const legacy=(u.kind as string)==='laser'
+    unique(u.id); check(valid(u.name) && typeof u.kind==='string' && (legacy || Object.prototype.hasOwnProperty.call(KINDS,u.kind)))
+    if(legacy)oldBeams.push(u)
+    validateLook(u.look,legacy?'beam-core':u.kind,true)
     if (u.kind==='outline') validateOutline(u.outline)
     else check(u.outline === undefined)
     if (u.group !== undefined) check(typeof u.group === 'string' && unitGroupIds.has(u.group))
@@ -332,9 +407,10 @@ export function parseProject(raw: string): Project {
     for (const t of g.tracks) {
       unique(t.id)
       const u=findUnit(p,t)
-      check(u && finite(t.start,0,10) && finite(t.life,.05,10) && finite(t.x,-2,2) && finite(t.y,-2,2)
+      const positionLimit=u && isBeamKind(u.kind)?3.40282346e38:2
+      check(u && finite(t.start,0,10) && finite(t.life,.05,10) && finite(t.x,-positionLimit,positionLimit) && finite(t.y,-positionLimit,positionLimit)
         && finite(t.angle,-360,360) && finite(t.scale,.05,3) && typeof t.muted === 'boolean')
-      validateLook(t.overrides,u.kind)
+      validateLook(t.overrides,(u.kind as string)==='laser'?'beam-core':u.kind)
       const patch = t.outlineOverrides
       if (patch !== undefined) {
         check(u.kind==='outline' && patch && typeof patch==='object' && !Array.isArray(patch))
@@ -352,5 +428,5 @@ export function parseProject(raw: string): Project {
       }
     }
   }
-  return p
+  return oldBeams.length?splitOldBeams(p,ids,oldBeams):p
 }

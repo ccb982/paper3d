@@ -74,9 +74,9 @@ test('全部出厂组在两个固定档位下都完整通过', () => {
   }
 })
 
-test('火焰、激光、魔法子弹每轨一张平面，同类引用合批并沿用云场和 FTX 采样预算', () => {
+test('火焰、光束芯、魔法子弹每轨一张平面，同类引用合批并沿用云场和 FTX 采样预算', () => {
   const project = factory()
-  const pairs = ['flame','laser','magicBullet'].map(kind => {
+  const pairs = ['flame','beam-core','magicBullet'].map(kind => {
     const unit = project.units.find(u => u.kind === kind)
     assert.ok(unit, kind)
     return [{}, {color:'#ff55aa', shape:0, width:1}].map(overrides =>
