@@ -131,7 +131,7 @@ function buildDecorMats(cockpit: boolean): DecorMats {
     wall: createRoomSurfaceMaterial({ preset: cockpit ? 'cockpit' : 'wall' }),
     ceil: createRoomSurfaceMaterial({ preset: 'ceil' }),
     struct: createRoomSurfaceMaterial({ preset: 'struct' }),
-    furn: createRoomSurfaceMaterial({ preset: 'furn' }),
+    furn: createRoomSurfaceMaterial({ preset: 'furn', ...(cockpit ? {} : { base: 0x48535c, gain: 1.13 }) }),
     crate: createRoomSurfaceMaterial({ preset: 'crate' }),
     screen: createScreenMaterial(cockpit ? 0xffb060 : 0x76d2ea, 0),
     screenAlt: createScreenMaterial(cockpit ? 0xff9840 : 0x63dcc0, 3.1),

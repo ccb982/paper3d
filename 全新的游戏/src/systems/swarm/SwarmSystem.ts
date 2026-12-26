@@ -881,12 +881,16 @@ export class SwarmSystem {
   }
 
   /** 代理承伤（防御减法 + 取整，与实体伤害管线同口径；死亡在下一帧 update 顶部结算） */
-  damageAgent(i: number, base: number): number {
-    const raw = base - this.pool.defense[i];
+  damageAgent(i: number, base: number, environmental = false): number {
+    if(!this.agentAlive(i))return 0;
+    const raw = environmental ? base : base - this.pool.defense[i];
     const final = raw > 0 ? Math.max(1, Math.round(raw)) : 0;
     if (final > 0) {
       this.pool.hp[i] -= final;
       this.pool.flash[i] = 1; // ★ P3：受击白闪
+      // Environment ticks have no attacker and must not force a distant proxy to materialize.
+      // Existing death/ledger path still settles the casualty.
+      if(environmental)return final;
       // ★ 步骤 10：被击 → 单位免降格 + 小队警觉 + 大队警觉累积
       const now = simNow();   // ★ 模拟时钟（倍速同步）
       this.pool.noDemoteUntil[i] = now + AUTONOMY.UNIT_HOLD_S;

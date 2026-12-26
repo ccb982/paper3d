@@ -1,0 +1,35 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>舰船扩建 QA</title>
+<style>body{margin:0;background:#111a21;color:#e4edf2;font:14px sans-serif}nav{position:fixed;z-index:2;left:12px;top:12px;background:#1b2932;padding:12px;border:1px solid #536976}button{margin:3px;padding:7px 12px}canvas{display:block}#status{display:block;margin-top:6px}</style>
+<nav><button id="left">动力舱</button><button id="mid">仓库</button><button id="right">生态舱</button><span id="status">正在加载</span></nav>
+<script type="module">
+import * as THREE from 'three';
+import {BaseScene} from './src/ui/base/BaseScene';
+import {ensureRapierReady} from './src/services/physics/PhysicsWorld';
+await ensureRapierReady();
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x18232d);
+const gl=new THREE.WebGLRenderer({antialias:true});gl.setSize(innerWidth,innerHeight);document.body.append(gl.domElement);
+const camera=new THREE.PerspectiveCamera(45,innerWidth/innerHeight,.1,150);
+const base=new BaseScene(scene,{renderer:gl});
+const select=x=>{base.charPos.set(x,0,4);base.setupCamera(camera);base.update(0);};
+select(0);
+base.update(1/60);
+const doors=base.bays.slice(0,-1).map(x=>x+14.2);
+const doorClear=doors.every(x=>!base.blockedCircle(x,0,.55,0));
+const oldPositions=base.bays.slice(1,4).every((x,i)=>Math.abs(x-(i-1)*28.4)<.001);
+const solidFacilities=base.blockedCircle(-56.8, -6.5,.55,0)&&base.blockedCircle(56.8,-6.6,.55,0);
+const corridorClear=[-56.8,56.8].every(x=>!base.blockedCircle(x,0,.55,0));
+const count=[0,0];
+base.facilityAnims.forEach((entry,i)=>{const prev=entry.fn;entry.fn=(t,dt)=>{count[i]++;prev(t,dt)}});
+select(0);base.update(.01);const sleep=count.every(n=>n===0);
+select(-56.8);base.update(.01);const leftRuns=count[0]>0 && count[1]===0;
+const prev=count[0];select(56.8);base.update(.01);const rightRuns=count[1]>0 && count[0]===prev;
+Object.assign(document.body.dataset,{width:String(base.hallW),area:String(base.hallW*18),rooms:String(base.bays.length),doorClear:String(doorClear),oldPositions:String(oldPositions),solidFacilities:String(solidFacilities),corridorClear:String(corridorClear),sleep:String(sleep),leftRuns:String(leftRuns),rightRuns:String(rightRuns)});
+select(-56.8);
+document.querySelector('#left').onclick=()=>select(-56.8);
+document.querySelector('#mid').onclick=()=>select(0);
+document.querySelector('#right').onclick=()=>select(56.8);
+document.querySelector('#status').textContent='5舱 / '+base.hallW.toFixed(1)+'m / 碰撞 '+(doorClear&&solidFacilities&&corridorClear?'PASS':'FAIL')+' / 休眠 '+(sleep&&leftRuns&&rightRuns?'PASS':'FAIL');
+document.body.dataset.ready='true';
+let last=performance.now();gl.setAnimationLoop(now=>{base.update(Math.min(.05,(now-last)/1000));last=now;gl.render(scene,camera);});
+window.addEventListener('pagehide',()=>{gl.setAnimationLoop(null);base.dispose();gl.dispose()},{once:true});
+</script></html>

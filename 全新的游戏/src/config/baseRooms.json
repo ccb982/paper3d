@@ -1,7 +1,7 @@
 {
   "version": "1.0",
   "source": "一个存地图区域注释json的文件夹/页面布局/真正的房间.json（用户手绘标注）",
-  "note": "归一化多边形（0..1，y 向下）；剖面壳体：外框/地板/背墙/天花板/左右侧壁。渲染时按房间矩形缩放。基地 = 3 房间（返回后的界面）；战机内部 = 1 房间（仅此可决定起飞）。",
+  "note": "归一化多边形（0..1，y 向下）；剖面壳体：外框/地板/背墙/天花板/左右侧壁。渲染时按房间矩形缩放。基地 = 5 房间（返回后的界面）；战机内部 = 1 房间（仅此可决定起飞）。",
   "shell": {
     "frame": [
       [0.0156, 0.2503], [0.02295, 0.24805], [0.95145, 0.24805], [0.96094, 0.25025],
@@ -31,9 +31,11 @@
     ]
   },
   "rooms": [
+    { "id": "engineering", "name": "动力舱", "kind": "engineering", "label": "能源与环境循环" },
     { "id": "control", "name": "指挥室", "kind": "placeholder", "label": "航行调度中枢" },
     { "id": "storage", "name": "仓库", "kind": "placeholder", "label": "物资仓储区" },
-    { "id": "workshop", "name": "加工站", "kind": "placeholder", "label": "合成与加工" }
+    { "id": "workshop", "name": "加工站", "kind": "placeholder", "label": "合成与加工" },
+    { "id": "hydroponics", "name": "生态舱", "kind": "hydroponics", "label": "水培与生命维持" }
   ],
   "shipRoom": {
     "id": "cockpit",

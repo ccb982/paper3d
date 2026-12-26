@@ -1,7 +1,8 @@
 // Native game-Three adaptation of the frozen editor shader and batch buffer ABI.
 import * as THREE from 'three';
 import { BatchBuffers } from '../../studio-v1/preview/BatchBuffers';
-import { vertexShader,fragmentShader } from '../../studio-v1/preview/studioShader';
+import { runtimeVertexShader } from './studioRuntimeShader';
+import { fragmentShader } from '../../studio-v1/preview/studioShader';
 import { particleCount,segments,activeAt } from '../../studio-v1/budget';
 import { isEnergyKind,ENERGY_DEFAULTS,type PresetId,type Resolved } from '../../studio-v1/presets';
 import { beamFrame,isBeamKind,BEAM_ID } from '../../studio-v1/runtime/beam';
@@ -18,19 +19,22 @@ export class StudioBatch {
   readonly mesh:THREE.Mesh<THREE.InstancedBufferGeometry,THREE.ShaderMaterial>;
   private rows:Resolved[]=[];
   private divisions=0;
+  private sustain=false;
+  private strength=1;
   constructor(group:THREE.Group,clock:{value:number},seed:{value:number},cloud:CloudUniforms){
     const material=new THREE.ShaderMaterial({
       uniforms:{uKind:{value:0},uClock:clock,uParticles:{value:1},uAspect:{value:1},
         uFtx:{value:false},uLiveFtx:{value:false},uImage:{value:null},uPalettes:{value:null},uBox:{value:new THREE.Vector4()},
         ...cloud,uLite:{value:true},uNoiseView:{value:false},uMaterialSeed:seed},
-      vertexShader,fragmentShader,transparent:true,side:THREE.DoubleSide,depthWrite:false,depthTest:true,toneMapped:false
+      vertexShader:runtimeVertexShader,fragmentShader,transparent:true,side:THREE.DoubleSide,depthWrite:false,depthTest:true,toneMapped:false
     });
     material.forceSinglePass=true;
     this.mesh=new THREE.Mesh(this.buffers.geometry,material);
     this.mesh.visible=false;this.mesh.frustumCulled=false;
     group.add(this.mesh);
   }
-  configure(rows:Resolved[],lite:boolean,seed:number,order:number,clock=0,beam?:StudioBeamLayout){
+  configure(rows:Resolved[],lite:boolean,seed:number,order:number,clock=0,beam?:StudioBeamLayout,sustain=false,strength=1){
+    this.sustain=sustain;this.strength=strength;
     this.rows=rows;
     const first=rows[0],q=first.look,n=particleCount(first,lite),div=segments(first.kind,lite);
     if(this.divisions!==div){
@@ -46,7 +50,7 @@ export class StudioBatch {
       b.getAttribute('aPose').setXYZW(k,r.x,r.y,Math.cos(angle)*r.scale,Math.sin(angle)*r.scale);
       b.getAttribute('aColor').setXYZW(k,(rgb>>16)/255,((rgb>>8)&255)/255,(rgb&255)/255,l.opacity);
       b.getAttribute('aStyle').setXYZW(k,l.shape,l.width,l.warp,l.cloud);
-      b.getAttribute('aPowerWarp').setXYZW(k,l.power,WARP_MODES[l.warpMode??DEFAULT_WARP].id,0,l.residualGain??1);
+      b.getAttribute('aPowerWarp').setXYZW(k,l.power,WARP_MODES[l.warpMode??DEFAULT_WARP].id,sustain?1+strength:0,l.residualGain??1);
       b.getAttribute('aTime').setXYZW(k,r.start,r.start+r.life,l.tint,random.seed);
       b.getAttribute('aRig').setXYZW(k,0,0,0,0);b.getAttribute('aRig2').setXYZW(k,0,0,0,0);
       if(first.kind==='spark'||first.kind==='smoke')b.setParticleVariant(k,random.count,random.seed);
@@ -68,10 +72,16 @@ export class StudioBatch {
     this.mesh.renderOrder=order;
     this.update(clock,beam);
   }
-  update(t:number,beam?:StudioBeamLayout){
+  update(t:number,beam?:StudioBeamLayout,strength=this.strength){
     let mask=0;for(let i=0;i<this.rows.length;i++)
-      if(activeAt(this.rows[i],t)&&(!beam||beam.rowVisible(this.rows[i])))mask|=1<<i;
+      if((this.sustain||activeAt(this.rows[i],t))&&(!beam||beam.rowVisible(this.rows[i])))mask|=1<<i;
     this.buffers.submit(mask);this.mesh.visible=mask!==0;
+    if(this.sustain&&this.strength!==strength){
+      this.strength=strength;
+      const a=this.mesh.geometry.getAttribute('aPowerWarp') as THREE.InstancedBufferAttribute;
+      for(let i=0;i<this.mesh.geometry.instanceCount;i++)a.setZ(i,1+strength);
+      a.clearUpdateRanges();a.addUpdateRange(0,this.mesh.geometry.instanceCount*4);a.needsUpdate=true;
+    }
     if(!beam||!mask)return;
     // Only the two varying instance attributes are rewritten; all style data,
     // material program and topology remain pooled and unchanged.

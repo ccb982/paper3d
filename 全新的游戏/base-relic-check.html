@@ -1,0 +1,40 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>仓库遗物 QA</title>
+<style>body{margin:0;background:#111a21;color:#e4edf2;font:14px sans-serif;overflow:hidden}nav{position:fixed;z-index:2;left:12px;top:12px;background:#1b2932;padding:12px;border:1px solid #536976}canvas{display:block}button{padding:7px;margin:3px}</style>
+<nav><span id="status">加载遗物纹理</span><button id="push">推一下遗物</button></nav>
+<script type="module">
+import * as THREE from 'three';
+import {BaseScene} from './src/ui/base/BaseScene';
+import {ensureRapierReady} from './src/services/physics/PhysicsWorld';
+await ensureRapierReady();
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x18232d);
+const gl=new THREE.WebGLRenderer({antialias:true});gl.setSize(innerWidth,innerHeight);document.body.append(gl.domElement);
+const camera=new THREE.PerspectiveCamera(45,innerWidth/innerHeight,.1,150);
+const owned={black_crown:2,kaltsit_coat:1,priestess:1};
+const base=new BaseScene(scene,{renderer:gl,relicOwned:owned});base.charPos.set(0,0,5);base.camDistTarget=19;base.setupCamera(camera);
+await base.relicProps.ready;
+const getProps=()=>{const arr=[];base.root.traverse(o=>{if(o.userData.baseRelicProp)arr.push(o)});return arr;};
+const initial=getProps();const correctInitial=initial.length===3 && initial.filter(o=>o.name.endsWith('black_crown')).length===2 && initial.every(o=>!o.name.endsWith('priestess'));
+const stable=initial[0];owned.black_crown=3;owned.xiyangyang=1;base.syncRelicProps(owned);
+const afterAdd=getProps();const adds=afterAdd.length===5 && afterAdd.includes(stable);
+owned.black_crown=2;base.syncRelicProps(owned);
+const props=getProps();const removes=props.length===4 && props.includes(stable);
+const sameGeometry=new Set(props.map(o=>o.geometry)).size===1;
+const sameVisualMaterial=new Set(props.map(o=>o.children[0].material)).size===1;
+const duplicateVisualGeometry=props.filter(o=>o.name.endsWith('black_crown')).every(o=>o.children[0].geometry===stable.children[0].geometry);
+for(let i=0;i<5;i++)base.update(1/60);
+const textures=new Set(props.map(o=>o.children[0].material.map));
+const visual=props.every(o=>o.children[0].isMesh&&o.children[0].material.map&&o.material.visible===false);
+const unique= new Set(props.map(o=>o.parent.uuid)).size===props.length;
+const collides=props.every(o=>{let p=o.getWorldPosition(new THREE.Vector3());return base.blockedCircle(p.x,p.z,.55,0)});
+const prop=props[2];const start=prop.getWorldPosition(new THREE.Vector3());
+for(let i=0;i<30;i++){
+ let p=prop.getWorldPosition(new THREE.Vector3());base.roomPhys.pushAt(p.x,p.z+.55,.55,0,-1);base.update(1/60);
+}
+const end=prop.getWorldPosition(new THREE.Vector3());
+const moved=end.distanceTo(start)>.2;
+document.querySelector('#push').onclick=()=>{let p=prop.getWorldPosition(new THREE.Vector3());base.roomPhys.pushAt(p.x,p.z+.5,.55,0,-1);};
+Object.assign(document.body.dataset,{count:String(props.length),correctInitial:String(correctInitial),adds:String(adds),removes:String(removes),sameGeometry:String(sameGeometry),sameVisualMaterial:String(sameVisualMaterial),duplicateVisualGeometry:String(duplicateVisualGeometry),textures:String(textures.size),visual:String(visual),unique:String(unique),collides:String(collides),moved:String(moved),distance:String(end.distanceTo(start).toFixed(3)),ready:'true'});
+document.querySelector('#status').textContent='遗物 '+props.length+' / 数量同步 '+(correctInitial&&adds&&removes?'PASS':'FAIL')+' / 图集 '+textures.size+' / 独立碰撞 '+(unique&&collides?'PASS':'FAIL')+' / 推动 '+(moved?'PASS':'FAIL');
+let last=performance.now();gl.setAnimationLoop(now=>{base.update(Math.min(.05,(now-last)/1000));last=now;gl.render(scene,camera);});
+window.addEventListener('pagehide',()=>{gl.setAnimationLoop(null);base.dispose();gl.dispose()},{once:true});
+</script></html>

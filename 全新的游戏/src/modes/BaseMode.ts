@@ -26,6 +26,7 @@ import { ShipUIManager } from '../ui/base/ShipUIManager';
 import { GachaOverlay } from '../ui/base/GachaOverlay';
 import { CraftingOverlay } from '../ui/base/CraftingOverlay';
 import { BaseScene } from '../ui/base/BaseScene';
+import { DepartureSequence } from '../ui/base/DepartureSequence';
 import { RoomPostFx } from '../services/render/RoomPostFx';
 import { MainButtons, type ButtonId } from '../ui/base/MainButtons';
 import {collectedCare} from '../core/PriestessCare';
@@ -77,6 +78,8 @@ export class BaseMode implements IGameMode {
   private careIds:readonly string[]|undefined;
   /** ★ 房间屏幕叠加（暗角；在场景直渲之后叠加） */
   private roomFx: RoomPostFx | null = null;
+  private departure: DepartureSequence | null = null;
+  private departing = false;
   private readonly shipFireProbe=createShipFireProbe();
   /** ★ 出击槽变动订阅（基地内换装：装备贴片/无人机即时刷新） */
   private deploymentUnsub: (() => void) | null = null;
@@ -136,6 +139,7 @@ export class BaseMode implements IGameMode {
       protagonistAsset: ctx.protagonistAsset,
       droneAsset: ctx.droneAsset,
       itemManager: this.itemManager,
+      relicOwned: ctx.session.outOfRun?.owned,
       renderer: ctx.renderer,
       spaceBackdrop: true,        // ★ 基地背景：星空 + 自转地球
       bossAsset: ctx.bossAsset,   // ★ 彩蛋：地球转满 100 圈 → 普瑞赛斯出现
@@ -147,6 +151,7 @@ export class BaseMode implements IGameMode {
     this.baseScene.onCraftStation(() => this.uiManager.openCrafting('ship'));
     // ★ UI 遮挡：抽卡页/加工台/背包等任何覆盖层打开时，不绘制加工站提示且 F 不响应
     this.baseScene.setUiBlocking(() => this.isUiBlocking());
+    this.baseScene.setUiPointerBlocking((x,y)=>this.mainButtons?.isButtonAt(x,y)??false);
     // ★ 出击槽变动（背包页穿脱/互换）：装备贴片与无人机三帧合成即时刷新
     this.deploymentUnsub = eventBus.on('deployment_changed', () => {
       this.baseScene?.refreshDeployment();
@@ -201,6 +206,10 @@ export class BaseMode implements IGameMode {
   }
 
   exit(): void {
+    this.departure?.dispose();
+    this.departure=null;
+    this.departing=false;
+    (globalThis as { setSettingsSuppressed?: (v:boolean)=>void }).setSettingsSuppressed?.(false);
     this.shipFireProbe?.clear();
     renderManager.fxRuntime?.resetTransient();
     // ⓪ 退订出击槽变动
@@ -241,7 +250,14 @@ export class BaseMode implements IGameMode {
   }
 
   update(dt: number): void {
+    if(this.departure){
+      const done=this.departure.update(dt);
+      CharacterFxManager.bakeClipStep();
+      if(done)this.finishDepart();
+      return;
+    }
     // 基地：角色行走 + 帧动画 + 镜头跟随/缩放（UI 仍为事件驱动）
+    this.baseScene?.syncRelicProps(this.session?.outOfRun?.owned);
     this.baseScene?.update(dt);
     const ids=this.session?.gacha?.priestessCareIds;
     if(ids!==this.careIds){
@@ -257,6 +273,7 @@ export class BaseMode implements IGameMode {
 
   /** 是否有 UI 遮挡（模态面板 / 抽卡 / 加工台 / 全屏背包页 / 对话） */
   private isUiBlocking(): boolean {
+    if(this.departing)return true;
     if (this.uiManager?.hasModalOpen) return true;
     if (this.uiManager?.craftingOpen) return true;   // ★ 改查 ShipUIManager 的加工台实例
     if (this.craftingOverlay?.isOpen()) return true; // 兜底：本地另建的那份
@@ -278,6 +295,7 @@ export class BaseMode implements IGameMode {
   }
 
   render(): void {
+    if(this.departure && this.renderer){this.departure.render(this.renderer);return;}
     if (this.scene && this.camera && this.renderer) {
       // ★ 场景照旧直渲（材质色彩空间 / 立绘深度关系零改动），随后叠暗角
       this.renderer.render(this.scene, this.camera);
@@ -294,16 +312,35 @@ export class BaseMode implements IGameMode {
    *   所以只需挂这一处就同时覆盖两者（含素材缺失时的「确定」兜底路径）。
    */
   private doDepart(): void {
-    if (!this.session || !this.onDepart) return;
-    // 音频统一走平台适配器（业务层不直接 new Audio）；无适配器时静默跳过
+    if (!this.session || !this.onDepart || this.departing) return;
+    this.departing=true;
+    // 原有提示音保持，不增加新的音乐。
     getPlatformAdapter()?.audio.playSfx(DEPART_SFX);
-    this.session.dayProgress.hasDepartedToday = true;
-    SaveSystem.save(this.session);
-    this.onDepart(this.session.meta.day);
+    const backdrop=this.baseScene?.getDepartureBackdrop();
+    if(backdrop && this.renderer){
+      try{
+        this.departure=new DepartureSequence(backdrop);
+        (globalThis as { setSettingsSuppressed?: (v:boolean)=>void }).setSettingsSuppressed?.(true);
+        return;
+      }catch(err){console.warn('[BaseMode] 出击镜头不可用，直接进入战场',err);}
+    }
+    this.finishDepart();
+  }
+
+  private finishDepart(): void {
+    const session=this.session, cb=this.onDepart;
+    if(!session || !cb || !this.departing)return;
+    this.departure?.dispose();
+    this.departure=null;
+    session.dayProgress.hasDepartedToday = true;
+    SaveSystem.save(session);
+    this.onDepart=undefined;
+    cb(session.meta.day);
   }
 
   /** 主页面按钮业务路由（action→抽卡覆盖层；其余→面板开关）——原逻辑不变 */
   private onButtonPress(id: ButtonId): void {
+    if(this.departing)return;
     if (id === 'action') {
       const gacha = this.gachaOverlay;
       if (gacha) {

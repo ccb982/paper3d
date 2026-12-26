@@ -1,11 +1,22 @@
 import type * as THREE from 'three';
-import {buildVisibility,type Visibility} from '../../services/visibility';
+import {buildVisibility,fadeForDistance,LOD_MAX_DIST,type Visibility} from '../../services/visibility';
 
 // One frame's visible rendering budget; idle and culled releases never charge it.
 export type FxCost={calls:number;instances:number;coverage:number;reads:number;volume:number};
 // Near visible effects keep authored quality. The shared limits are soft for
 // near effects and remain strict for distant effects; record real cost either way.
 export const FX_FULL_DISTANCE=50;
+// Persistent environmental effects use the world's existing 90-140m fade;
+// use the real 3D camera distance, including flight altitude.
+export const PERSISTENT_FX_MAX_DISTANCE=LOD_MAX_DIST;
+export function persistentFxDistance(view:Visibility|null,x:number,y:number,z:number){
+  return view?Math.hypot(x-view.camX,y-view.camY,z-view.camZ):0;
+}
+export function persistentFxFade(distance:number){return fadeForDistance(distance);}
+export function persistentFxFull(distance:number,wasFull:boolean){
+  // Near fire never loses detail below 50m; a narrow exit hysteresis prevents thrashing.
+  return distance<=(wasFull?FX_FULL_DISTANCE+5:FX_FULL_DISTANCE);
+}
 const LIMIT:FxCost={calls:48,instances:256,coverage:5,reads:12,volume:12};
 const KEYS=Object.keys(LIMIT) as (keyof FxCost)[];
 export class FxFrame {

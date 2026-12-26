@@ -107,6 +107,14 @@ function loadSharedFtxIcons(): Promise<Map<string, FtxAsset>> {
   return sharedFtxIconsPromise;
 }
 
+/** Non-inventory display customers may bake a real static icon without fallback,
+ *  using the same canonical source table and shared decoded FTX asset. */
+export async function loadStaticFtxIconCanvas(itemId: string, frameIndex = 0): Promise<HTMLCanvasElement | null> {
+  const url = FTX_ICON_SOURCES[itemId];
+  if (!url) return null;
+  return compositeFrameToCanvas(await loadFtxCached(url), FTX_ICON_DEFAULT_FRAME[itemId] ?? frameIndex);
+}
+
 export class ItemIconRegistry {
   /** ★ 探针（__iconDbg）：图标动画器的烘焙次数/耗时/活跃画布（用户定 2026-09-30） */
   static iconDbg(): { fluid: unknown; dynamic: unknown } {

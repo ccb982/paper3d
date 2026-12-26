@@ -76,6 +76,7 @@ const CLUSTER_MARGIN = 0.12;    // 部件"算接触"的间距
 export class RoomPhysics {
   private world = new PhysicsWorld({ x: 0, y: -22, z: 0 });
   private clusters: Cluster[] = [];
+  private readonly heldStandalone = new Set<Cluster>();
   /** ★ 静态实体盒（建筑构件：地台 / 挂板 / 舱门柱…）：不能推，但要挡人 */
   private statics: SolidBox[] = [];
   private kinetic: { id: number; mover: KineticMover }[] = [];
@@ -209,6 +210,100 @@ export class RoomPhysics {
 
   /** ★ 静态实体（建筑构件）：挡人但不参与推动（地台、墙上的挂板、舱门柱等）。
    *  这些构件的材质是 wall / floor / ceil —— 不做可推家具，但必须有体积。 */
+  /** Remove only an explicitly independent decorative prop. */
+  removeStandaloneFurniture(mesh: THREE.Mesh): boolean {
+    const i = this.clusters.findIndex(c => c.group.children.length === 1 && c.group.children[0] === mesh);
+    if (i < 0) return false;
+    const c = this.clusters[i];
+    this.heldStandalone.delete(c);
+    this.world.removeBody(c.id);
+    c.group.parent?.remove(c.group);
+    this.clusters.splice(i, 1);
+    return true;
+  }
+
+  /** Each hand can carry one independent prop. Bodies are disabled, never rebuilt. */
+  beginStandaloneCarry(mesh: THREE.Mesh): boolean {
+    if (this.heldStandalone.size>=2) return false;
+    const c = this.clusters.find(c => c.group.children.length === 1 && c.group.children[0] === mesh);
+    if (!c || this.heldStandalone.has(c)) return false;
+    this.heldStandalone.add(c);
+    this.world.setBodyEnabled(c.id, false);
+    return true;
+  }
+
+  private findCarried(mesh: THREE.Mesh): Cluster | undefined {
+    for(const c of this.heldStandalone)if(c.group.children[0]===mesh)return c;
+    return undefined;
+  }
+
+  moveStandaloneCarry(mesh: THREE.Mesh, x: number, y: number, z: number): boolean {
+    const c=this.findCarried(mesh);
+    if (!c || c.group.children[0] !== mesh) return false;
+    c.group.position.set(x,y,z);
+    c.group.quaternion.identity();
+    c.center.set(x,y,z);
+    return true;
+  }
+
+  /** Test proposed upright box against real room furniture/architectural volumes. */
+  canPlaceStandaloneCarry(mesh: THREE.Mesh, x: number, y: number, z: number): boolean {
+    const c=this.findCarried(mesh);
+    if (!c || c.group.children[0] !== mesh) return false;
+    const h=c.half;
+    const overlap=(b: SolidBox): boolean =>
+      x-h.x < b.maxX-.01 && x+h.x > b.minX+.01 &&
+      y-h.y < b.maxY-.01 && y+h.y > b.minY+.01 &&
+      z-h.z < b.maxZ-.01 && z+h.z > b.minZ+.01;
+    if (this.statics.some(overlap)) return false;
+    for (const other of this.clusters) {
+      if(other===c)continue;
+      if(this.heldStandalone.has(other)){
+        // The other hand is suspended and does not have valid worldBoxes.
+        const p=other.group.position,h=other.half;
+        if(overlap({minX:p.x-h.x,maxX:p.x+h.x,minY:p.y-h.y,maxY:p.y+h.y,minZ:p.z-h.z,maxZ:p.z+h.z}))return false;
+      }else if(other.worldBoxes.some(overlap))return false;
+    }
+    return true;
+  }
+
+  /** Restore the same rigid body and let normal gravity/contact take over. */
+  endStandaloneCarry(mesh: THREE.Mesh, x: number, y: number, z: number): boolean {
+    const c=this.findCarried(mesh);
+    if (!c || c.group.children[0]!==mesh || !this.canPlaceStandaloneCarry(mesh,x,y,z)) return false;
+    this.moveStandaloneCarry(mesh,x,y,z);
+    this.world.setBodyEnabled(c.id,true);
+    this.world.setPosition(c.id,x,y,z);
+    this.world.setRotation(c.id,{x:0,y:0,z:0,w:1});
+    this.world.setLinearVelocity(c.id,0,0,0);
+    this.world.setAngularVelocity(c.id,0,0,0);
+    this.world.wake(c.id);
+    this.heldStandalone.delete(c);
+    return true;
+  }
+
+  /** Reach through open space, not through a dividing wall/large piece of furniture. */
+  canReachStandalone(mesh: THREE.Mesh, origin: THREE.Vector3, target: THREE.Vector3): boolean {
+    const dir=new THREE.Vector3().subVectors(target,origin);
+    const distance=dir.length();
+    if(distance<.001)return true;
+    const ray=new THREE.Ray(origin,dir.multiplyScalar(1/distance));
+    const hit=new THREE.Vector3();
+    const box=new THREE.Box3();
+    const obstructs=(b: SolidBox):boolean=>{
+      box.min.set(b.minX,b.minY,b.minZ);box.max.set(b.maxX,b.maxY,b.maxZ);
+      if(box.containsPoint(origin))return false;
+      const p=ray.intersectBox(box,hit);
+      return !!p && p.distanceTo(origin)<distance-.06;
+    };
+    if(this.statics.some(obstructs))return false;
+    for(const c of this.clusters){
+      if(this.heldStandalone.has(c) || c.group.children[0]===mesh)continue;
+      if(c.worldBoxes.some(obstructs))return false;
+    }
+    return true;
+  }
+
   addStaticBoxes(boxes: { minX: number; maxX: number; minY: number; maxY: number; minZ: number; maxZ: number }[]): void {
     for (const b of boxes) {
       const hx = (b.maxX - b.minX) / 2;
@@ -247,6 +342,7 @@ export class RoomPhysics {
    *  只加速不减速：家具已经在沿同方向更快移动时不干预（避免把飞出去的货箱拽住）。 */
   pushAt(x: number, z: number, r: number, dirX: number, dirZ: number): void {
     for (const c of this.clusters) {
+      if (this.heldStandalone.has(c)) continue;
       const cx = Math.max(c.center.x - c.half.x, Math.min(x, c.center.x + c.half.x));
       const cz = Math.max(c.center.z - c.half.z, Math.min(z, c.center.z + c.half.z));
       const dx = x - cx;
@@ -286,6 +382,7 @@ export class RoomPhysics {
     solids.length = 0;
     for (const st of this.statics) solids.push(st);
     for (const c of this.clusters) {
+      if (this.heldStandalone.has(c)) continue;
       const p = this.world.getPosition(c.id);
       const q = this.world.getRotation(c.id);
       c.group.position.set(p.x, p.y, p.z);
@@ -331,6 +428,7 @@ export class RoomPhysics {
       c.group.parent?.remove(c.group);
     }
     this.clusters.length = 0;
+    this.heldStandalone.clear();
     for (const k of this.kinetic) this.world.removeBody(k.id);
     this.kinetic.length = 0;
     this._box.makeEmpty();

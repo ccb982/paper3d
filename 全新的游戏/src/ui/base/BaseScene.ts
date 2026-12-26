@@ -31,6 +31,8 @@ import {
   decorateShell, decorateStorage, decorateWorkshop, updateRoomTime,
   type AddFn, type DecorMats, type RegisterAnim, type RegisterClick, type RegisterKinetic,
 } from './RoomDecor';
+import { BaseRelicProps, RELIC_PROP_SIZE, type RelicHand } from './BaseRelicProps';
+import { decorateEngineering, decorateHydroponics } from './BaseFacilities';
 import { chamferRectProfile, extrudeProfile, wedgeProfile } from '../../services/render/RoomDecoGeo';
 import { createSpaceBackdrop, spinDome, type SpaceBackdrop } from '../../services/render/SpaceBackdrop';
 import { promptHTML } from '../shared/UIConstants';
@@ -98,6 +100,8 @@ export interface StationPadSpec {
 export interface BaseSceneOptions {
   /** 房间定义（缺省 = 基地三间；舰内 = [shipRoom]） */
   rooms?: RoomDef[];
+  /** Actual owned relic counts, read-only input for decorative replicas. */
+  relicOwned?: Readonly<Record<string, number>>;
   /** 主角立绘（维维美） */
   protagonistAsset?: FrameAssetSource;
   /** 盟友立绘素材（无人机；祖宗为弹药消耗品不再绘制） */
@@ -128,6 +132,10 @@ export class BaseScene {
   private t = 0;
   /** ★ 房间可动元素（传送带/机械臂/行车/全息…）：装饰期注册，每帧统一驱动 */
   private roomAnims: ((t: number, dt: number) => void)[] = [];
+  /** New anchored facility animations are analytic in time and can sleep offscreen. */
+  private facilityAnims: { bounds: THREE.Box3; fn: (t: number, dt: number) => void }[] = [];
+  private facilityFrustum = new THREE.Frustum();
+  private facilityViewProjection = new THREE.Matrix4();
   /** ★ 实体碰撞体（2026-09-16 用户定调：基地/舰内**所有实体都要有物理体积**）
    *  收集体：房间建好后遍历 root 自动生成（xz 平面 AABB，人走路的圆去撞）
    *  过滤：只收"人走会撞到的高度区间"（0.35 ~ 1.6m）、排除薄片/小零件/
@@ -135,6 +143,7 @@ export class BaseScene {
   private solids: import('../../services/physics/RoomPhysics').SolidBox[] = [];
   /** ★ 可推家具物理（rapier；家具被推走后 solids 每帧跟着刷新） */
   private roomPhys: RoomPhysics | null = null;
+  private relicProps: BaseRelicProps | null = null;
   /** ★ 运动学道具（AGV 小车 / 行车吊箱）：动画位置 → 物理刚体 */
   private kineticMovers: KineticMover[] = [];
   /** ★ 可点击目标（房间彩蛋：双击命中 → 回调） */
@@ -201,6 +210,7 @@ export class BaseScene {
   private promptKey = 'f';
   /** ★ UI 遮挡判定（面板/覆盖层打开 → 隐藏加工台提示并禁用 F；BaseMode 注入） */
   private uiBlocking: (() => boolean) | null = null;
+  private uiPointerBlocking: ((x:number,y:number)=>boolean)|null=null;
 
   // ---- 身上的各种图标（装备贴片）与盟友跟随 ----
   //   无人机 = DroneCompositeRender（★ 三帧叠加合成：主体 + 左翼 + 右翼，与游戏内同管线）
@@ -285,6 +295,7 @@ export class BaseScene {
       this.bays.push((i - (defs.length - 1) / 2) * (ROOM_W + ROOM_GAP));
     }
     this.buildHall(defs);
+    this.syncRelicProps(opts.relicOwned);
 
     // 角色（无素材时跳过，仅保留空间）
     const protagonistAsset = opts.protagonistAsset;
@@ -323,6 +334,7 @@ export class BaseScene {
     window.addEventListener('wheel', this.onWheel, { passive: true });
     window.addEventListener('dblclick', this.onDblClick);
     window.addEventListener('click', this.onClick);
+    window.addEventListener('contextmenu', this.onRelicContextMenu);
   }
 
   /** ★ 交互站列表（F 触发；本地大厅坐标） */
@@ -477,15 +489,33 @@ export class BaseScene {
     camera.lookAt(this.charPos.x, 1.6, this.charPos.z);
   }
 
+  /** Cinematic borrows existing backdrop geometry and materials for the departure shot. */
+  getDepartureBackdrop(): SpaceBackdrop | null { return this.backdrop; }
+
+  /** Only read counts; this display cannot grant or consume items. */
+  syncRelicProps(owned: Readonly<Record<string, number>> | undefined): void {
+    this.relicProps?.sync(owned);
+  }
+
   /** 每帧：角色行走 → 帧动画 → 相机跟随/缩放（BaseMode.update 调用） */
   update(dt: number): void {
     this.t += dt;
     updateRoomTime(this.t); // ★ 驱动全部房间 shader（灯带呼吸 / 屏幕数据块 / 光圈脉冲）
     // ★ 驱动房间里的可动元素（几十个小变换，开销可忽略）
     for (let i = 0; i < this.roomAnims.length; i++) this.roomAnims[i](this.t, dt);
+    if (this.camera && this.facilityAnims.length) {
+      this.camera.updateMatrixWorld();
+      this.facilityFrustum.setFromProjectionMatrix(this.facilityViewProjection.multiplyMatrices(
+        this.camera.projectionMatrix, this.camera.matrixWorldInverse,
+      ));
+    }
+    for (const entry of this.facilityAnims) {
+      if (!this.camera || this.facilityFrustum.intersectsBox(entry.bounds)) entry.fn(this.t, dt);
+    }
     // ★ 家具物理步进（同步 mesh + 把新位置刷进 solids：挡路判定永远跟着家具走）
     this.roomPhys?.step(dt, this.t, this.solids);
     this.updateInput(dt);
+    this.followCarriedRelic();
     if (this.anim && this.quad) {
       if (this.moving !== this.wasMoving) {
         this.anim.playFrames(['前0', '前1'], { fps: this.moving ? 6 : 2, loop: true });
@@ -620,6 +650,7 @@ export class BaseScene {
     window.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('dblclick', this.onDblClick);
     window.removeEventListener('click', this.onClick);
+    window.removeEventListener('contextmenu', this.onRelicContextMenu);
     this.promptEl.remove();
     this.quad?.dispose();
     this.anim?.dispose();
@@ -638,13 +669,17 @@ export class BaseScene {
     this.droneAllies.length = 0;
     this.pads = [];
     this.roomAnims.length = 0;
+    this.facilityAnims.length = 0;
     this.clickTargets.length = 0;
     this.solids.length = 0;
+    this.relicProps?.dispose();
+    this.relicProps = null;
     this.roomPhys?.dispose();
     this.roomPhys = null;
     this.kineticMovers.length = 0;
     this.priestess?.dispose();
     this.priestess = null;
+    this.backdrop?.dispose();
     this.backdrop = null;
     this.mats = null;
     this.root.traverse((o) => {
@@ -760,20 +795,35 @@ export class BaseScene {
         bay.add(m);
         return m;
       };
-      if (defs[i].id === 'control') decorateControl(addIn, mats, anim, click);
+      const facilityAnim: RegisterAnim = fn => {
+        const x = this.bays[i];
+        this.facilityAnims.push({
+          bounds: new THREE.Box3(new THREE.Vector3(x - ROOM_W / 2, 0, -ROOM_D / 2),
+            new THREE.Vector3(x + ROOM_W / 2, ROOM_H, ROOM_D / 2)),
+          fn,
+        });
+      };
+      if (defs[i].id === 'engineering') decorateEngineering(addIn, mats, facilityAnim);
+      else if (defs[i].id === 'hydroponics') decorateHydroponics(addIn, mats, facilityAnim);
+      else if (defs[i].id === 'control') decorateControl(addIn, mats, anim, click);
       else if (defs[i].id === 'storage') decorateStorage(addIn, mats, anim, kinetic);
       else if (defs[i].id === 'workshop') {
         decorateWorkshop(addIn, mats, anim);
         this.craftBayX = this.bays[i]; // ★ 加工站房间（进房间就显示"打开加工台"提示）
       } else if (defs[i].id === 'cockpit') decorateCockpit(addIn, mats, anim);
       else decorateWorkshop(addIn, mats, anim);
-      const plate = this.makeNameplate(defs[i].name, defs[i].label);
-      addIn(new THREE.PlaneGeometry(5.4, 1.5), plate, 0, ROOM_H * 0.58, -ROOM_D / 2 + 0.14);
+      const plate = this.makeNameplate(defs[i].name, defs[i].label, isShip ? undefined : i);
+      addIn(new THREE.PlaneGeometry(isShip ? 5.4 : 6.8, 1.5), plate, 0, isShip ? ROOM_H * 0.58 : 6.35, -ROOM_D / 2 + 0.14);
       addIn(new THREE.BoxGeometry(ROOM_W * 0.5, 0.08, 0.3), mats.strip, 0, ROOM_H - 0.06, 0.4);
     }
 
     // ---- ★ 可推家具物理（rapier）：家具成簇建 dynamic 刚体，能被角色/小车推开 ----
     this.buildRoomPhysics();
+    // Decorative replicas, no Session/ItemManager/state write and no WorldMode registration.
+    const storage = defs.findIndex(d => d.id === 'storage');
+    if (storage >= 0 && this.roomPhys) {
+      this.relicProps = new BaseRelicProps(this.root, this.roomPhys, this.bays[storage]);
+    }
   }
 
   /** ★ 建可推家具物理：把"家具 mesh"交给 RoomPhysics（聚簇 → dynamic 复合刚体）。
@@ -807,7 +857,7 @@ export class BaseScene {
       if (!(o instanceof THREE.Mesh)) return;
       if (o.userData.noSolid === true) return;
       const mat = Array.isArray(o.material) ? o.material[0] : o.material;
-      if (!arch.has(mat)) return;
+      if (!arch.has(mat) && o.userData.fixedFacility !== true) return;
       const geo = o.geometry as THREE.BufferGeometry;
       if (!geo.boundingBox) geo.computeBoundingBox();
       if (!geo.boundingBox) return;
@@ -841,7 +891,7 @@ export class BaseScene {
     const box = new THREE.Box3();
     this.root.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;                 // 点云/组不算
-      if (o.userData.noSolid === true) return;                // 会动的道具
+      if (o.userData.noSolid === true || o.userData.fixedFacility === true) return; // 动态饰件/固定设备
       // ★ pushable：显式要求"可推"的物件（分界墙整组：两段墙 + 门楣 + 门柱 + 遮檐）
       //   → 绕过材质/高度/尺寸过滤，保证整组进同一簇（不然门楣/遮檐会被"头顶的梁"过滤掉，
       //   推墙时只剩两段墙在滑、门楣悬空不动）
@@ -944,13 +994,36 @@ export class BaseScene {
   }
 
   /** 名牌贴片：Canvas 文本 → 纹理（极简版：无框、无底、只留一条发丝线 + 两级文字） */
-  private makeNameplate(name: string, label: string): THREE.MeshBasicMaterial {
+  private makeNameplate(name: string, label: string, bay?: number): THREE.MeshBasicMaterial {
     const cv = document.createElement('canvas');
     cv.width = 512;
     cv.height = 144;
     const g = cv.getContext('2d')!;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
+    if (bay !== undefined) {
+      // One existing plate texture per room, with an architectural wayfinding identity.
+      const accent = ['#d4ac6f', '#74bad0', '#81c5b4', '#d4ac6f', '#9bc783'][bay % 5];
+      g.fillStyle = '#17222a';
+      g.fillRect(0, 13, 512, 118);
+      g.fillStyle = accent;
+      g.fillRect(0, 13, 7, 118);
+      g.fillRect(7, 13, 505, 2);
+      g.fillStyle = accent;
+      g.font = 'bold 56px Arial, sans-serif';
+      g.fillText(String(bay + 1).padStart(2, '0'), 78, 72);
+      g.fillRect(145, 32, 2, 78);
+      g.textAlign = 'left';
+      g.fillStyle = '#f0f3f4';
+      g.font = 'bold 47px "Microsoft YaHei", sans-serif';
+      g.fillText(name, 168, 59);
+      g.fillStyle = '#b2c3cb';
+      g.font = '24px "Microsoft YaHei", sans-serif';
+      g.fillText(label, 170, 105);
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return new THREE.MeshBasicMaterial({ map: tex, transparent: true });
+    }
     // 顶置发丝线（代替旧版的整圈描边方框）
     g.strokeStyle = 'rgba(168,196,214,0.55)';
     g.lineWidth = 2;
@@ -1039,6 +1112,8 @@ export class BaseScene {
   };
 
   /** UI 遮挡判定（未注入时视为不遮挡） */
+  setUiPointerBlocking(cb: (x:number,y:number)=>boolean): void { this.uiPointerBlocking=cb; }
+
   private isUiBlocked(): boolean {
     return this.uiBlocking?.() ?? false;
   }
@@ -1048,7 +1123,9 @@ export class BaseScene {
   private onClick = (e: MouseEvent): void => {
     const canvas = this.renderer3d?.domElement;
     if (!canvas || (e.target !== canvas && e.target !== document.body)) return;
-    if (!this.camera || !this.backdrop || this.isUiBlocked()) return;
+    if (this.isUiBlocked() || this.uiPointerBlocking?.(e.clientX,e.clientY)) return;
+    if(e.button===0 && this.toggleRelicHand('left')){e.preventDefault();return;}
+    if (!this.camera || !this.backdrop) return;
     this.ndc.set(
       (e.clientX / window.innerWidth) * 2 - 1,
       -(e.clientY / window.innerHeight) * 2 + 1,
@@ -1063,6 +1140,49 @@ export class BaseScene {
     const idx = (hits[0] as THREE.Intersection & { index?: number }).index ?? -1;
     this.backdrop.extinguish(idx);
   };
+
+  /** Relic controls use the same canvas; the overlay buttons have priority. */
+  private onRelicContextMenu = (e: MouseEvent): void => {
+    const canvas=this.renderer3d?.domElement;
+    if(!canvas || (e.target!==canvas && e.target!==document.body) || e.button!==2
+       || this.isUiBlocked() || !this.relicProps) return;
+    if(this.uiPointerBlocking?.(e.clientX,e.clientY)){e.preventDefault();return;}
+    if(this.toggleRelicHand('right'))e.preventDefault();
+  };
+
+  private toggleRelicHand(hand: RelicHand): boolean {
+    const props=this.relicProps;
+    if(!props)return false;
+    if(props.hasHand(hand)){this.releaseCarriedRelic(hand);return true;}
+    if(!props.canGrab(hand,this.charPos.x,this.feetY,this.charPos.z))return false;
+    if(props.grab(hand,this.charPos.x,this.feetY,this.charPos.z))this.followCarriedRelic();
+    return true;
+  }
+
+  private followCarriedRelic(): void {
+    const props=this.relicProps;
+    if(!props?.carrying)return;
+    const z=THREE.MathUtils.clamp(this.charPos.z+.38,-ROOM_D/2+.34,ROOM_D/2-.34);
+    for(const hand of RELIC_HANDS){
+      if(!props.hasHand(hand))continue;
+      const side=hand==='left'?-1:1;
+      const x=THREE.MathUtils.clamp(this.charPos.x+side*1.12,-this.hallW/2+.94,this.hallW/2-.94);
+      props.follow(hand,x,this.feetY+1.38,z);
+    }
+  }
+
+  /** Drop one hand only; never overlap the other carried object. */
+  private releaseCarriedRelic(hand: RelicHand): void {
+    const props=this.relicProps;
+    if(!props?.hasHand(hand))return;
+    const side=hand==='left'?-1:1;
+    const y=Math.max(RELIC_PROP_SIZE*.5+.04,this.feetY+1.38);
+    for(const [dx,dz] of [[side*1.57,.38],[side*1.57,-.38],[side*.4,1.15],[side*.4,-1.15],[-side*1.57,.38]]){
+      const x=this.charPos.x+dx,z=this.charPos.z+dz;
+      if(Math.abs(x)>this.hallW/2-RELIC_PROP_SIZE*.5-.02 || Math.abs(z)>ROOM_D/2-.35)continue;
+      if(props.release(hand,x,y,z))return;
+    }
+  }
 
   private updateInput(dt: number): void {
     // ★ UI 遮挡（面板/对话打开）：角色站定 + **交互提示必须立即隐藏**
@@ -1160,15 +1280,22 @@ export class BaseScene {
         if (d < bestD) { bestD = d; best = st; }
       }
       this.activeStation = best;
-      const showPrompt = !!best && !(this.uiBlocking?.() ?? false);
+      const leftLabel=this.relicProps?.hasHand('left')?'放下遗物':
+        this.relicProps?.canGrab('left',lx,this.feetY,lz)?'抓取遗物':'';
+      const rightLabel=this.relicProps?.hasHand('right')?'放下遗物':
+        this.relicProps?.canGrab('right',lx,this.feetY,lz)?'抓取遗物':'';
+      const showPrompt = (!!best || !!leftLabel || !!rightLabel) && !(this.uiBlocking?.() ?? false);
       if (showPrompt !== this.promptShown) {
         this.promptShown = showPrompt;
         this.promptEl.style.display = showPrompt ? 'inline-flex' : 'none';
       }
-      if (best) {
-        if (this.promptEl.dataset.label !== best.label) {
-          this.promptEl.dataset.label = best.label;
-          this.promptEl.innerHTML = promptHTML(this.promptKey, best.label);
+      if (showPrompt) {
+        const label=(best?.label??'')+'|'+leftLabel+'|'+rightLabel;
+        if (this.promptEl.dataset.label !== label) {
+          this.promptEl.dataset.label = label;
+          this.promptEl.innerHTML = (best?promptHTML(this.promptKey,best.label):'')
+            +(leftLabel?promptHTML('左键',leftLabel):'')
+            +(rightLabel?promptHTML('右键',rightLabel):'');
         }
       }
     } else {
@@ -1177,6 +1304,7 @@ export class BaseScene {
   }
 }
 
+const RELIC_HANDS: readonly RelicHand[]=['left','right'];
 const MOVE_KEYS = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright']);
 
 /** 跟随机位目标：x 跟角色，高度/距离随缩放（y = 4.5 + dist×0.18，z = 角色 z + dist） */

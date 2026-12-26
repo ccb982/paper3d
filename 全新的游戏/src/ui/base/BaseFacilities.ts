@@ -1,0 +1,149 @@
+// 舰船扩展舱：手工几何 + 原有共享材质。仅展示舰内设施运行，不改经济/任务系统。
+// 固定装置用真实碰撞体；附属零件不重复建物理体。动画由 BaseScene 按舱室视锥调度。
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { chamferRectProfile, extrudeProfile } from '../../services/render/RoomDecoGeo';
+import type { AddFn, DecorMats, RegisterAnim } from './RoomDecor';
+
+function fixed(mesh: THREE.Mesh): THREE.Mesh {
+  mesh.userData.fixedFacility = true;
+  return mesh;
+}
+function detail(mesh: THREE.Mesh): THREE.Mesh {
+  mesh.userData.noSolid = true;
+  return mesh;
+}
+function panel(w: number, h: number, d: number): THREE.BufferGeometry {
+  return extrudeProfile(chamferRectProfile(w, h, Math.min(w,h) * 0.09), d);
+}
+/** Construction-time batch; no allocation or mesh rebuild in animation. */
+function batch(geometries: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const merged = mergeGeometries(geometries, false);
+  for (const g of geometries) g.dispose();
+  if (!merged) throw new Error('[BaseFacilities] incompatible geometry batch');
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+export function decorateEngineering(add: AddFn, mats: DecorMats, anim: RegisterAnim): void {
+  // Central enclosed energy exchanger: a fixed foundation and two visible circulating rotors.
+  fixed(add(panel(10.5, 1.25, 3.0), mats.furn, 0, 0.625, -6.5));
+  fixed(add(panel(10.0, 3.9, 1.3), mats.struct, 0, 3.0, -7.15));
+  const rotors: THREE.Mesh[] = [];
+  for (const x of [-3.1, 3.1]) {
+    detail(add(new THREE.CylinderGeometry(1.75, 1.75, .44, 24), mats.furn, x, 3.0, -6.37, Math.PI / 2));
+    detail(add(new THREE.TorusGeometry(1.51, .12, 8, 36), mats.stripWarm, x, 3.0, -6.10));
+    detail(add(new THREE.CylinderGeometry(1.38, 1.38, .10, 24), mats.struct, x, 3.0, -6.09, Math.PI / 2));
+    const blades: THREE.BufferGeometry[] = [];
+    for (let k = 0; k < 7; k++) {
+      const a = k * Math.PI * 2 / 7;
+      blades.push(new THREE.BoxGeometry(.30, 1.22, .23).rotateZ(-.34).translate(0,.72,0).rotateZ(a));
+    }
+    rotors.push(detail(add(batch(blades), mats.crate, x, 3.0, -5.94)));
+    detail(add(new THREE.CylinderGeometry(.4, .4, .35, 12), mats.furn, x, 3.0, -5.76, Math.PI / 2));
+  }
+  // Left/right utility cabinets: real volume with moving visual readouts and flow conduits.
+  for (const x of [-10, 10]) {
+    fixed(add(panel(3.5, 3.2, 2.3), mats.furn, x, 1.6, -6.8));
+    detail(add(new THREE.PlaneGeometry(2.65, 1.05), mats.screenAlt, x, 2.35, -5.62));
+    detail(add(new THREE.BoxGeometry(2.8,.09,.12), mats.flow, x, .65, -5.56));
+    detail(add(new THREE.CylinderGeometry(.32,.32,4.4,12), mats.struct, x, 5.4, -7.3));
+  }
+  // A continuous overhead return manifold and working pistons, supported by the machine base.
+  detail(add(new THREE.CylinderGeometry(.25,.25,20,12), mats.struct, 0, 7.6,-7.3,0,0,Math.PI/2));
+  detail(add(new THREE.BoxGeometry(19.8,.075,.08), mats.flow, 0,7.6,-7.02));
+  const pistons: THREE.Mesh[] = [];
+  for (const x of [-6.8,6.8]) {
+    fixed(add(panel(1.8,1.3,1.8), mats.furn, x,.65,-3.9));
+    detail(add(new THREE.CylinderGeometry(.56,.56,1.7,12), mats.struct, x,2.05,-3.9));
+    pistons.push(detail(add(new THREE.CylinderGeometry(.25,.25,1.8,12), mats.crate, x,3.0,-3.9)));
+    detail(add(new THREE.TorusGeometry(.58,.07,6,20), mats.stripWarm, x,2.8,-3.9,Math.PI/2));
+  }
+  // Forward service stations: visible load/return indicators, outside the through-lane.
+  for (const x of [-7.0,7.0]) {
+    fixed(add(panel(3.3,.85,2.3),mats.furn,x,.425,5.2));
+    fixed(add(new THREE.CylinderGeometry(.64,.79,1.75,12),mats.struct,x-.82,1.70,5.2));
+    fixed(add(new THREE.CylinderGeometry(.64,.79,1.75,12),mats.furn,x+.82,1.70,5.2));
+    detail(add(new THREE.BoxGeometry(2.85,.09,.12),mats.flow,x,.63,6.39));
+    detail(add(new THREE.TorusGeometry(.68,.055,6,22),mats.stripWarm,x-.82,2.55,5.2,Math.PI/2));
+    detail(add(new THREE.TorusGeometry(.68,.055,6,22),mats.strip,x+.82,2.55,5.2,Math.PI/2));
+    detail(add(new THREE.PlaneGeometry(1.9,.94),mats.screen,x,1.35,6.01));
+    detail(add(new THREE.PlaneGeometry(4,3),mats.shadow,x,.012,5.2,-Math.PI/2));
+  }
+  // Low contact shadows are shared and never cast expensive runtime shadow maps.
+  detail(add(new THREE.PlaneGeometry(12,5), mats.shadow, 0,.012,-6.5,-Math.PI/2));
+  anim(t => {
+    rotors[0].rotation.z = t * 1.65;
+    rotors[1].rotation.z = -t * 1.35;
+    for (let i=0;i<pistons.length;i++) pistons[i].position.y = 3.08 + .41*Math.sin(t*1.3+i*Math.PI);
+  });
+}
+
+export function decorateHydroponics(add: AddFn, mats: DecorMats, anim: RegisterAnim): void {
+  // Two planting beds behind the corridor, leaving the z=0 door passage free.
+  const beds = [-6.6,-3.35];
+  const leafSource = new THREE.SphereGeometry(1, 7, 5);
+  const leaves: THREE.BufferGeometry[] = [];
+  for (const z of beds) {
+    fixed(add(panel(15.4,.88,2.45), mats.furn, 0,.44,z));
+    detail(add(panel(15.0,.12,2.18), mats.struct, 0,.91,z));
+    detail(add(new THREE.BoxGeometry(14.6,.06,.08), mats.flow, 0,.72,z+1.24));
+    for (let i=0;i<11;i++) for (const dz of [-.55,.55]) {
+      const x = (i-5)*1.29;
+      const phase = i*2.399 + dz;
+      for (let j=0;j<4;j++) {
+        const a = phase+j*Math.PI*.5;
+        const len=.43+.18*(.5+.5*Math.sin(phase+j));
+        leaves.push(leafSource.clone().scale(.23,len,.095)
+          .rotateZ(.43).rotateY(a)
+          .translate(x+.16*Math.cos(a),1.13+len*.32,z+dz+.16*Math.sin(a)));
+      }
+    }
+    detail(add(new THREE.PlaneGeometry(16.0,3.0), mats.shadow, 0,.012,z,-Math.PI/2));
+  }
+  // Sampling bed in the front-left; a furnished space rather than one wall of props.
+  fixed(add(panel(7.4,.88,2.4),mats.furn,-5.8,.44,5.15));
+  detail(add(panel(7.0,.12,2.12),mats.struct,-5.8,.91,5.15));
+  detail(add(new THREE.BoxGeometry(7.0,.06,.08),mats.flow,-5.8,.71,6.37));
+  for(let i=0;i<6;i++) for(const dz of [-.5,.5]) for(let j=0;j<4;j++) {
+    const a=i*2.399+j*Math.PI*.5+dz;
+    leaves.push(leafSource.clone().scale(.21,.44,.10).rotateZ(.53).rotateY(a)
+      .translate(-5.8+(i-2.5)*1.08+.15*Math.cos(a),1.28,5.15+dz+.15*Math.sin(a)));
+  }
+  detail(add(new THREE.PlaneGeometry(8.1,3.1),mats.shadow,-5.8,.012,5.15,-Math.PI/2));
+  fixed(add(panel(4.8,1.25,2.0),mats.furn,6.1,.625,5.1));
+  detail(add(panel(5.0,.14,2.13),mats.struct,6.1,1.30,5.1));
+  detail(add(new THREE.PlaneGeometry(2.1,1.17),mats.screenAlt,6.4,1.91,5.1,-.32));
+  detail(add(new THREE.BoxGeometry(4.4,.075,.11),mats.strip,6.1,1.26,6.17));
+  detail(add(new THREE.PlaneGeometry(5.6,3.0),mats.shadow,6.1,.012,5.1,-Math.PI/2));
+  leafSource.dispose();
+  detail(add(batch(leaves), mats.plant, 0,0,0));
+  // Overhead lighting and rails, separate from the movable inspection/irrigation trolley.
+  for (const z of [-7.75,-2.12]) {
+    detail(add(new THREE.BoxGeometry(17,.19,.22), mats.struct,0,3.45,z));
+    detail(add(new THREE.BoxGeometry(16.6,.06,.10), mats.strip,0,3.29,z));
+    for (const x of [-8.3,8.3]) fixed(add(panel(.26,3.4,.30), mats.struct,x,1.70,z));
+  }
+  const carriage = detail(add(panel(1.0,.40,5.85), mats.furn, -7.2,3.16,-4.94));
+  const light = detail(add(new THREE.BoxGeometry(.13,.08,5.25), mats.strip, -7.2,2.91,-4.94));
+  const nozzleGeos: THREE.BufferGeometry[] = [];
+  const drops: THREE.BufferGeometry[] = [];
+  for (const z of beds) for (const dz of [-.55,.55]) {
+    nozzleGeos.push(new THREE.CylinderGeometry(.105,.075,.35,8).translate(0,-.19,z+dz+4.94));
+    for(let j=0;j<3;j++) drops.push(new THREE.BoxGeometry(.035,.25,.035)
+      .translate((j-1)*.13,-.2-j*.30,z+dz+4.94+(j-1)*.12));
+  }
+  const nozzles = detail(add(batch(nozzleGeos), mats.struct, -7.2,2.94,-4.94));
+  const water = detail(add(batch(drops), mats.flow, -7.2,2.49,-4.94));
+  for (const x of [-10.6,10.6]) {
+    fixed(add(new THREE.CylinderGeometry(.85,.85,2.8,16), mats.furn,x,1.4,-6.1));
+    detail(add(new THREE.CylinderGeometry(.88,.88,.16,16), mats.strip,x,2.65,-6.1));
+    detail(add(new THREE.PlaneGeometry(1.25,.70), mats.screenAlt,x,1.75,-5.23));
+  }
+  // Motion follows absolute room time, so returning into view never needs catch-up.
+  anim(t => {
+    const x = 7.2*Math.sin(t*.26);
+    carriage.position.x = light.position.x = nozzles.position.x = water.position.x = x;
+    water.position.y = 2.49 - (t*.64%0.28);
+  });
+}

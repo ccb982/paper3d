@@ -31,11 +31,11 @@ export class ShipRenderer extends FxRendererBase {
   private readonly nozzleBase = new THREE.Color(0x8fdcff);
   private disposed = false;
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene, modelScale = MODEL_SCALE) {
     super();
     const g = new THREE.Group();
     g.rotation.order = 'YXZ';
-    g.scale.setScalar(MODEL_SCALE); // ★ 2× 大船（模型/G 尾焰/GLB 一起放大）
+    g.scale.setScalar(modelScale); // ★ 2× 大船（模型/G 尾焰/GLB 一起放大）
     scene.add(g);
     this.group = g;
     this.mesh = g as unknown as THREE.Mesh;

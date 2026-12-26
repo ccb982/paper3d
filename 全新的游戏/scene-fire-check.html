@@ -1,0 +1,48 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>持续场景火焰 QA</title>
+<style>body{margin:0;background:#142031;color:white;font:15px sans-serif;overflow:hidden}nav{position:fixed;z-index:2;top:15px;left:15px;background:#172434e8;padding:12px;border:1px solid #788898}button{margin:5px;padding:7px}</style>
+<nav><span id="status">测试中</span><button id="hit">虚拟子弹命中左侧火焰</button><button id="reset">重置火焰</button></nav><script type="module">
+import * as THREE from 'three';
+import {FxRuntime} from './src/fx';
+import {SceneFirePool} from './src/services/fx/SceneFirePool';
+import {CombatSystem} from './src/systems/combat/CombatSystem';
+import {ShipLandingPresentation} from './src/services/ship/ShipLandingPresentation';
+import {buildVisibility} from './src/services/visibility';
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x202b37);
+const gl=new THREE.WebGLRenderer({antialias:true});gl.setSize(innerWidth,innerHeight);document.body.append(gl.domElement);let errors=0;gl.debug.onShaderError=()=>errors++;
+const camera=new THREE.PerspectiveCamera(48,innerWidth/innerHeight,.1,250);camera.position.set(0,6,21);camera.lookAt(0,2,0);camera.updateMatrixWorld(true);
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(150,150),new THREE.MeshBasicMaterial({color:0x484944}));ground.rotation.x=-Math.PI/2;scene.add(ground);
+const fx=new FxRuntime({scene,studioViewportHeight:()=>gl.domElement.height});const fire=new SceneFirePool();
+const view=()=>buildVisibility(camera);
+const step=dt=>{fire.update(dt,fx,view());fx.update(dt,camera,view());gl.render(scene,camera);};
+const reset=()=>{fire.clear();fire.ignite(-4,0,0,2.6,31);fire.ignite(4,0,0,2.6,32);step(.5);};reset();
+const firstGeoms=gl.info.memory.geometries,firstPrograms=gl.info.programs.length;
+for(let i=0;i<36;i++)step(.5);
+const sustained=fire.size===2&&fire.visualCount===2&&fx.frameCost.instances>0&&gl.info.memory.geometries===firstGeoms&&gl.info.programs.length===firstPrograms;
+const invokeContact=()=>{const b={camp:'player',isActive:true,entity:{rigidBody:{handle:1}},prevPhysPos:{x:-4,y:2.4,z:5},sweepEndH:{h:null},prevGroundH:null,hitStaticByPhysics:false,hitEntityByPhysics:false};
+const pool={forEachActive(cb){cb(b);}};const combat=new CombatSystem({physics:{getPosition(){return {x:-4,y:2.4,z:-5};}},allBulletPools:[pool],terrainHeightAt:()=>0,onSceneContact:(a,z)=>fire.touch(a,z)});combat.hitAgentOnSegment=()=>false;combat.updateGroundHits();};
+invokeContact();const f=[...fire.live].find(f=>f.x===-4);const hit=f.fade===0;step(.5);const fade=f.strength<1&&f.strength>0&&fire.size===2;const repeated=!fire.touch({x:-4,y:2.4,z:0},{x:-4,y:2.4,z:0});step(1.2);const retired=fire.size===1&&fire.visualCount===1&&fire.allocated===2;
+const warmedGeoms=gl.info.memory.geometries,warmedPrograms=gl.info.programs.length;
+const reused=fire.ignite(-4,0,0,2.6,99)&&fire.allocated===2;step(.5);
+// Solo rendering may lazily upload its own pooled geometry on the first merged→solo transition.
+// From that warmed state, repeated retire/release operations must not allocate more.
+invokeContact();step(1.7);fire.ignite(-4,0,0,2.6,100);step(.5);
+const stableReuse=gl.info.memory.geometries===warmedGeoms&&gl.info.programs.length===warmedPrograms;
+camera.lookAt(0,6,100);camera.updateMatrixWorld(true);step(.5);const culled=fire.size===2&&fire.visualCount===0&&fx.frameCost.instances===0;
+camera.lookAt(0,2,0);camera.updateMatrixWorld(true);step(.5);const resumed=fire.visualCount===2&&fx.frameCost.instances>0;
+const landing=new ShipLandingPresentation();landing.trigger(fx,0,0,{x:0,z:1},()=>0,false);const normal=landing.fires.size===4;landing.clear();landing.trigger(fx,0,0,{x:0,z:1},()=>0,true);const emergency=landing.fires.size===6;landing.clear();
+fire.clear();for(let i=0;i<100;i++)fire.ignite((i%10-5)*2.6,0,Math.floor(i/10)*-3,1,100+i);fire.update(.5,fx,view());fx.update(.5,camera,view());const capped=fire.size===100&&fire.visualCount<=12;fire.clear();step(.1);const idle=fx.frameCost.instances===0&&fire.size===0&&fire.allocated===100;reset();
+// Actual runtime plan and uploaded instance strength: full -> mobile -> fade -> no lease.
+fire.clear();fire.beginDay(1);fire.ignite(0,0,0,2.6,101);
+const moveCamera=d=>{camera.position.set(0,6,d);camera.lookAt(0,2,0);camera.updateMatrixWorld(true);step(.5);};
+const activeSlot=()=>fx.studio.slots.find(s=>s.active&&s.sustain);
+moveCamera(30);const lodNear=activeSlot()?.plan?.lite===false;const nearCost=fx.frameCost.instances;
+moveCamera(70);const lodFar=activeSlot()?.plan?.lite===true;const farCost=fx.frameCost.instances;
+moveCamera(115);const slot=activeSlot();const v=slot?.batches.find(b=>b.mesh.material.uniforms.uKind.value===10)?.mesh.geometry.getAttribute('aPowerWarp').getZ(0);const lodFade=slot?.active&&v>1&&v<2;
+moveCamera(160);const lodCulled=fire.size===1&&fire.visualCount===0&&fx.frameCost.instances===0;
+moveCamera(30);const lodRestored=fire.visualCount===1&&activeSlot()?.plan?.lite===false;
+fire.beginDay(1);const sameDay=fire.size===1;fire.beginDay(2);step(.1);const overnight=fire.size===0&&fire.visualCount===0&&fx.frameCost.instances===0;
+moveCamera(21);reset();
+Object.assign(document.body.dataset,{sustained,hit,fade,repeated,retired,reused,stableReuse,culled,resumed,normal,emergency,capped,idle,lodNear,lodFar,lodFade,lodCulled,lodRestored,sameDay,overnight,nearCost,farCost,errors,ready:true});
+document.querySelector('#hit').onclick=invokeContact;document.querySelector('#reset').onclick=reset;
+let last=performance.now();gl.setAnimationLoop(now=>{step(Math.min(.08,(now-last)/1000));last=now;document.getElementById('status').textContent=`逻辑火焰 ${fire.size} | 可见槽 ${fire.visualCount} | Shader 错误 ${errors} | draw ${gl.info.render.calls}`;});
+</script></html>

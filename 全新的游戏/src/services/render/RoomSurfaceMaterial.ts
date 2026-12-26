@@ -61,12 +61,14 @@ export interface RoomSurfaceOpts {
   /** ★ 纹理坐标系：false = 世界坐标（静态壳体，相邻构件格线连续）；
    *  true = **物体坐标**（会被推动的家具/货箱 —— 否则"物品动、纹理不动"） */
   local: boolean;
+  /** 0=existing, 1=base deck, 2=base bulkhead; no additional draw or texture. */
+  deckDetail: number;
 }
 
 const ROOM_DEFAULTS: RoomSurfaceOpts = {
   base: 0x333a42, tint: 0x9fc4d8, grout: 0x14171b,
   panel: 3.6, jitter: 0.06, vign: 0.55, metal: 0.16, gain: 1.0,
-  bandY: 0, band: 0x2b3138, local: false,
+  bandY: 0, band: 0x2b3138, local: false, deckDetail: 0,
 };
 
 /** 房间标配调色板（由 BaseScene.buildHall 取用；配色改动集中在这里）
@@ -76,9 +78,9 @@ const ROOM_DEFAULTS: RoomSurfaceOpts = {
  *    · accent 只出现在功能位（灯带 / 屏幕 / 交互光圈）。 */
 export const ROOM_PALETTES: Record<string, Partial<RoomSurfaceOpts>> = {
   /** 地板：深炭灰、金属感最强（与墙裙同族） */
-  floor: { base: 0x2a2e33, tint: 0xbfc2c5, grout: 0x101214, panel: 3.6, jitter: 0.05, vign: 0.22, metal: 0.34, gain: 1.0 },
+  floor: { base: 0x3c454e, tint: 0xbfc2c5, grout: 0x20282f, panel: 3.6, jitter: 0.05, vign: 0.22, metal: 0.34, gain: 1.0, deckDetail: 1 },
   /** 墙：**上亮下暗**双色调（上段骨灰 / 下段炭黑，分界 y=3.0） */
-  wall: { base: 0xacafa8, tint: 0xcac3ba, grout: 0x1e2124, panel: 4.0, jitter: 0.06, vign: 0.34, metal: 0.08, gain: 1.0, bandY: 3.0, band: 0x2b3138 },
+  wall: { base: 0xb9c3c6, tint: 0xcac3ba, grout: 0x47545a, panel: 4.0, jitter: 0.06, vign: 0.34, metal: 0.08, gain: 1.0, bandY: 3.0, band: 0x3c4a54, deckDetail: 2 },
   /** 天花板：最暗（几乎不反光） */
   ceil: { base: 0x1a1d21, tint: 0xa9adb2, grout: 0x0b0d0e, panel: 4.0, jitter: 0.05, vign: 0.50, metal: 0.04, gain: 0.95 },
   /** 结构件（梁 / 柱 / 框架 / 踢脚）：深炭骨架 —— 压在亮墙上的暗线 */
@@ -124,6 +126,7 @@ const SURF_FRAG = /* glsl */ `
   uniform float uRoomH;
   /** 0 = 世界坐标（静态壳体格线连续）/ 1 = 物体坐标（可推动的家具） */
   uniform float uLocal;
+  uniform float uDeckDetail;
 
   // ★ 把 BaseScene 的光烘进 shader（线性空间值，与场景里的真实灯同色同强度）
   const vec3 HEMI_SKY = vec3(0.5026, 0.6312, 0.7446); // 0xbcd0e0
@@ -195,6 +198,51 @@ const SURF_FRAG = /* glsl */ `
       + WARM_COL * dWarm * 0.13
       + FILL_COL * dFill * 0.18;
 
+    // Base only: broad pools from the existing ceiling lamps, and painted
+    // navigation lanes. No new lights, meshes, textures, or animated passes.
+    if (uDeckDetail > 0.5 && uLocal < 0.5) {
+      float bayX = mod(vW.x + 14.2, 28.4) - 14.2;
+      float bay = floor((vW.x + 14.2) / 28.4);
+      vec3 accent = bay < -1.5 ? vec3(0.70, 0.44, 0.17)
+                  : bay < -0.5 ? vec3(0.18, 0.52, 0.68)
+                  : bay > 1.5 ? vec3(0.40, 0.65, 0.28)
+                  : bay > 0.5 ? vec3(0.70, 0.44, 0.17)
+                  : vec3(0.22, 0.60, 0.52);
+      if (uDeckDetail < 1.5 && n.y > 0.7) {
+        float z = vW.z;
+        float lamp = max(0.0, 1.0 - abs(bayX) / 13.5);
+        float pools = max(0.0, 1.0 - abs(abs(z) - 3.4) / 5.8);
+        lit += vec3(0.19, 0.25, 0.31) * lamp * pools;
+        float edge = abs(abs(z) - 1.15);
+        float aa = max(fwidth(z), 0.008);
+        float stripe = 1.0 - smoothstep(0.035, 0.035 + aa, edge);
+        float aisle = 1.0 - smoothstep(1.08, 1.15, abs(z));
+        base = mix(base, base * 1.17, aisle);
+        base = mix(base, accent * 0.74, stripe * 0.64);
+        float front = 1.0 - smoothstep(0.045, 0.045 + aa, abs(z - 7.15));
+        float dash = 1.0 - smoothstep(0.48, 0.48 + fwidth(vW.x), abs(mod(vW.x + 0.6, 2.4) - 1.2));
+        base = mix(base, vec3(0.47, 0.52, 0.54), front * dash * 0.44);
+        // Shallow contact tint near the shell; a painted deck, not luminous grid.
+        float back = 1.0 - smoothstep(0.1, 2.2, z + 9.0);
+        lit *= 1.0 - back * 0.24;
+      } else if (uDeckDetail > 1.5 && an.y < 0.7) {
+        // Brushed panel bevels and restrained upper/lower light gradients.
+        // Anti-alias the inset lip and suppress detail when zoomed out.
+        float bevel = min(g.x, g.y);
+        float bevelAA = max(fw.x, fw.y);
+        float lip = smoothstep(0.022, 0.022 + bevelAA, bevel)
+                  * (1.0 - smoothstep(0.036, 0.036 + bevelAA, bevel));
+        base *= 1.0 + lip * 0.11;
+        float wash = max(0.0, 1.0 - abs(vW.y - 5.7) / 5.5);
+        float center = max(0.0, 1.0 - abs(bayX) / 12.0);
+        lit += vec3(0.08, 0.12, 0.16) * wash * center;
+        // Narrow painted identification band, not a luminous outline.
+        float bandDist = abs(vW.y - 3.35);
+        float bandPaint = 1.0 - smoothstep(0.035, 0.035 + max(fwidth(vW.y), 0.01), bandDist);
+        base = mix(base, accent * 0.60, bandPaint * 0.62);
+      }
+    }
+
     vec3 col = base * lit * grad * foot * uGain;
 
     // 金属高光（Blinn-Phong，很淡：只在掠射角给一点点板面反光）
@@ -232,6 +280,7 @@ export function createRoomSurfaceMaterial(
       uGain: { value: o.gain },
       uRoomH: { value: 12.6 },
       uLocal: { value: o.local ? 1 : 0 },
+      uDeckDetail: { value: o.deckDetail },
     },
     vertexShader: SURF_VERT,
     fragmentShader: SURF_FRAG,

@@ -676,7 +676,7 @@ export class RasterMap {
    * 返回"是否有可见变化"（决定是否重建）：用包络场在 footprint cell 中心
    * 的前后差分判定 —— 层数再涨但被几何饱和吸收（无内墙窄坑的硬上限）→ 跳过。
    */
-  digCells(cx: number, cz: number, cells: { lx: number; lz: number }[]): boolean {
+  digCells(cx: number, cz: number, cells: { lx: number; lz: number; layers?: number }[]): boolean {
     const levels = this.levelsOf(cx, cz);
     if (cells.length === 0) return false;
     const before = new Uint8Array(levels); // 3.6KB 拷贝，用于差分
@@ -684,7 +684,7 @@ export class RasterMap {
     // ★ 先落层数（+1/格；255 = 已饱和，不再加）
     for (const c of cells) {
       const i = c.lz * CHUNK_SIZE + c.lx;
-      if (levels[i] < 255) levels[i]++;
+      if (levels[i] < 255) levels[i] = Math.min(255, levels[i] + (c.layers ?? 1));
     }
     // ★★ 差分判定（changed = 本次挖掘是否改变了「可见地表」）：
     //   语义 = 对 footprint 内每格，比较【挖前/挖后】的包络场 u（envelopeLevelAt），

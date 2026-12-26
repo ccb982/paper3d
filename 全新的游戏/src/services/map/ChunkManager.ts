@@ -4260,7 +4260,7 @@ const key2 = chunkKeyOf(cx, cz);
   /** ★ 统一挖坑落地：逐 chunk digCells → 帧间合并重建 + 跨块联动（playBulletImpact / digRect 共用） */
   private applyDigGroups(byChunk: Map<number, {
     cx: number; cz: number;
-    cells: { lx: number; lz: number }[];
+    cells: { lx: number; lz: number; layers?: number }[];
     dirty: Set<number>;
   }>): void {
     // ★ 挖坑有实质变化 → 通知上层（L1 战壕层用）；收集世界包围盒
@@ -4307,6 +4307,32 @@ const key2 = chunkKeyOf(cx, cz);
       const r = Math.max(1, Math.ceil((Math.max(maxWX - minWX, maxWZ - minWZ) + 1) / 2));
       this.onTerrainDig(cx, cz, r);
     }
+  }
+
+  /** Fictional ship touchdown scar: one graded circular batch through the existing
+   * terrain data/mesh/physics and persistence pipeline, not a gameplay damage event. */
+  digLandingCrater(x:number,z:number,emergency:boolean): boolean {
+    if(this.boss4D)return false;
+    const radius=emergency?23:16;
+    const maxLayers=emergency?8:4;
+    const byChunk=new Map<number,{cx:number;cz:number;cells:{lx:number;lz:number;layers:number}[];dirty:Set<number>}>();
+    for(const cell of circleCells(x,z,radius,CHUNK_SIZE)){
+      const wx=cell.cx*CHUNK_SIZE+cell.lx+.5,wz=cell.cz*CHUNK_SIZE+cell.lz+.5;
+      const rho=Math.hypot(wx-x,wz-z)/radius;
+      if(rho>=1 || this.raster.tileDefAt(wx,wz).genRole==='liquid')continue;
+      // Shallow, flattened central floor, progressively softer edge.
+      const layers=Math.ceil(maxLayers*(1-THREE.MathUtils.smoothstep(rho,.38,1)));
+      if(layers<=0)continue;
+      const key=chunkKeyOf(cell.cx,cell.cz);
+      let rec=byChunk.get(key);
+      if(!rec){rec={cx:cell.cx,cz:cell.cz,cells:[],dirty:new Set()};byChunk.set(key,rec);}
+      rec.cells.push({lx:cell.lx,lz:cell.lz,layers});
+      rec.dirty.add(worldBlockKey(cell.cx*BLOCKS_PER_SIDE+(cell.lx>>2),cell.cz*BLOCKS_PER_SIDE+(cell.lz>>2)));
+    }
+    if(!byChunk.size)return false;
+    this.dugFocusKey=chunkKeyOf(Math.floor(x/CHUNK_SIZE),Math.floor(z/CHUNK_SIZE));
+    this.applyDigGroups(byChunk);
+    return true;
   }
 
   /** ★ 敌人工程兵挖战壕（2026-09-19）：矩形区域（halfW × halfL，1m 格）逐格 +1 层（慢挖，一次一层） */

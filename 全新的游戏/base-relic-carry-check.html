@@ -1,0 +1,48 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>遗物抓取 QA</title>
+<style>body{margin:0;background:#111a21;color:#e4edf2;font:14px sans-serif;overflow:hidden}nav{position:fixed;z-index:2;left:12px;top:12px;background:#1b2932;padding:12px;border:1px solid #536976}canvas{display:block}</style>
+<nav id="status">加载中</nav>
+<script type="module">
+import * as THREE from 'three';
+import {BaseScene} from './src/ui/base/BaseScene';
+import {ensureRapierReady} from './src/services/physics/PhysicsWorld';
+await ensureRapierReady();
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x18232d);
+const gl=new THREE.WebGLRenderer({antialias:true});gl.setSize(innerWidth,innerHeight);document.body.append(gl.domElement);
+const camera=new THREE.PerspectiveCamera(45,innerWidth/innerHeight,.1,150);
+const owned={black_crown:1,kaltsit_coat:1};
+const base=new BaseScene(scene,{renderer:gl,relicOwned:owned});base.camDistTarget=19;base.setupCamera(camera);
+await base.relicProps.ready;
+const props=[];base.root.traverse(o=>{if(o.userData.baseRelicProp)props.push(o)});
+for(let i=0;i<10;i++)base.update(1/60);
+const before=props.map(p=>p.getWorldPosition(new THREE.Vector3()));
+const click=hand=>gl.domElement.dispatchEvent(new MouseEvent(hand==='left'?'click':'contextmenu',{button:hand==='left'?0:2,bubbles:true,cancelable:true}));
+base.charPos.set(28.4,0,4);click('left');click('right');const distant=!base.relicProps.carrying;
+base.charPos.set((before[0].x+before[1].x)/2,0,before[0].z-1.5);base.update(1/60);
+let blocked=true;base.setUiBlocking(()=>blocked);click('left');click('right');const uiGuard=!base.relicProps.carrying;blocked=false;
+base.setUiPointerBlocking(()=>true);click('left');click('right');const overlayGuard=!base.relicProps.carrying;
+base.setUiPointerBlocking(()=>false);
+const oldCount=base.solids.length;
+click('left');base.update(1/60);const left=base.relicProps.held.left;
+click('right');base.update(1/60);const right=base.relicProps.held.right;
+const grabbed=!!left&&!!right&&left!==right;
+const noCollider=base.solids.length===oldCount-2;
+const clusters=[...base.roomPhys.heldStandalone];
+base.charPos.set(-8.5,0,-1.5);base.update(1/60);
+const l=left?.getWorldPosition(new THREE.Vector3()),r=right?.getWorldPosition(new THREE.Vector3());
+const follows=!!l&&!!r&&Math.abs(l.x-(-8.5-1.12))<.01&&Math.abs(r.x-(-8.5+1.12))<.01&&Math.abs(l.y-1.38)<.01&&Math.abs(r.y-1.38)<.01;
+click('left');base.update(1/60);
+const separateRelease=!base.relicProps.hasHand('left')&&base.relicProps.hasHand('right');
+click('right');base.update(1/60);
+const released=!base.relicProps.carrying&&base.roomPhys.heldStandalone.size===0;
+const sameBody=clusters.length===2&&clusters.every(c=>base.roomPhys.clusters.includes(c));
+for(let i=0;i<45;i++)base.update(1/60);
+const landed=[left,right].filter(Boolean).map(p=>p.getWorldPosition(new THREE.Vector3()));
+const gravity=landed.length===2&&landed.every(p=>p.y<1.1&&p.y>.7);
+const colliderRestored=landed.length===2&&landed.every(p=>base.blockedCircle(p.x,p.z,.55,0));
+const countsUnchanged=owned.black_crown===1&&owned.kaltsit_coat===1;
+Object.assign(document.body.dataset,Object.fromEntries(Object.entries({distant,uiGuard,overlayGuard,grabbed,noCollider,follows,separateRelease,released,sameBody,gravity,colliderRestored,countsUnchanged,ready:true}).map(([k,v])=>[k,String(v)])));
+document.querySelector('#status').textContent='双手 '+(grabbed?'PASS':'FAIL')+' / 跟随 '+(follows&&noCollider?'PASS':'FAIL')+' / 独立放下 '+(separateRelease&&released&&sameBody&&gravity&&colliderRestored?'PASS':'FAIL')+' / UI '+(uiGuard&&overlayGuard?'PASS':'FAIL');
+base.setupCamera(camera);base.update(0);gl.render(scene,camera);
+let last=performance.now();gl.setAnimationLoop(now=>{base.update(Math.min(.05,(now-last)/1000));last=now;gl.render(scene,camera);});
+window.addEventListener('pagehide',()=>{gl.setAnimationLoop(null);base.dispose();gl.dispose()},{once:true});
+</script></html>

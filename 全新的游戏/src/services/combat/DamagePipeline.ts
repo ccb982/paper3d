@@ -44,7 +44,7 @@ export interface DamageResult {
 /** ★ 结算上下文（modifier 链共享；伤害类型元素后续扩展） */
 export interface DamageContext {
   base: number;
-  source: EntityBase;
+  source: EntityBase | null;
   target: EntityBase;
   /** 伤害类型（'physical' 默认；元素后续） */
   type: string;
@@ -66,7 +66,7 @@ export type DamageModifier = (ctx: DamageContext) => void;
 
 /** 闪避：roll < target.dodgeRate → 伤害归零 + 标记 */
 const modifierDodge: DamageModifier = (ctx) => {
-  if (ctx.target.dodgeRate > 0 && Math.random() < ctx.target.dodgeRate) {
+  if (ctx.source && ctx.target.dodgeRate > 0 && Math.random() < ctx.target.dodgeRate) {
     ctx.dodged = true;
     ctx.damage = 0;
   }
@@ -74,7 +74,7 @@ const modifierDodge: DamageModifier = (ctx) => {
 
 /** 格挡：roll < target.blockRate → 伤害 × blockMult（格挡减伤） */
 const modifierBlock: DamageModifier = (ctx) => {
-  if (ctx.target.blockRate > 0 && Math.random() < ctx.target.blockRate) {
+  if (ctx.source && ctx.target.blockRate > 0 && Math.random() < ctx.target.blockRate) {
     ctx.blocked = true;
     ctx.damage *= ctx.target.blockMult;
   }
@@ -83,7 +83,7 @@ const modifierBlock: DamageModifier = (ctx) => {
 /** 防御：减法（damage [ + attackPower（显式开启时）] - defense） */
 const modifierDefense: DamageModifier = (ctx) => {
   if (ctx.ignoreDefense) return;
-  const atk = ctx.includeSourceAttack ? ctx.source.attackPower : 0;
+  const atk = ctx.includeSourceAttack ? (ctx.source?.attackPower ?? 0) : 0;
   ctx.damage = ctx.damage + atk - ctx.target.defense;
 };
 
@@ -95,7 +95,7 @@ const modifierDamageReduction: DamageModifier = (ctx) => {
 
 /** 暴击：roll < critRate → × critMult（放在防御后，暴击作用于净伤害） */
 const modifierCrit: DamageModifier = (ctx) => {
-  if (ctx.source.critRate > 0 && Math.random() < ctx.source.critRate) {
+  if (ctx.source && ctx.source.critRate > 0 && Math.random() < ctx.source.critRate) {
     ctx.crit = true;
     ctx.damage *= ctx.source.critMult;
   }
@@ -118,7 +118,7 @@ function normalize(raw: number): number {
 /** ★ 结算：base → modifiers 链 → 结果（不修改实体状态，纯计算；final 恒 ≥ 0） */
 export function resolveDamage(
   base: number,
-  source: EntityBase,
+  source: EntityBase | null,
   target: EntityBase,
   opts: DamageOptions = {},
 ): DamageResult {
@@ -144,7 +144,7 @@ export function resolveDamage(
 /** ★ 命中入口：结算 → 应用（未闪避且伤害>0 才扣血）→ 统一发 damage 事件 */
 export function applyDamage(
   base: number,
-  source: EntityBase,
+  source: EntityBase | null,
   target: EntityBase,
   opts: DamageOptions = {},
 ): DamageResult {

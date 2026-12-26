@@ -437,8 +437,17 @@ export class MainButtons {
     }
   }
 
+  /** Shared canvas UI hit area for gameplay input routing. */
+  isButtonAt(clientX: number, clientY: number): boolean {
+    if (!this.renderer || !this._btnCamera) return false;
+    const rect=this.renderer.domElement.getBoundingClientRect();
+    const px=(clientX/rect.width)*(window.innerWidth/window.innerHeight);
+    const py=1-clientY/rect.height;
+    return this._btnHitAreas.some(hit=>px>=hit.x && px<=hit.x+hit.w && py>=hit.y && py<=hit.y+hit.h);
+  }
+
   private handleButtonClick(e: PointerEvent): void {
-    if (!this.renderer || !this._btnCamera) return;
+    if (e.button!==0 || !this.renderer || !this._btnCamera) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     const aspect = window.innerWidth / window.innerHeight;
     const px = (e.clientX / rect.width) * aspect;

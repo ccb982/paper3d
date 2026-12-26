@@ -1,0 +1,83 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>往返地球与落地 QA</title>
+<style>body{margin:0;background:#03060b;color:#e4edf2;font:14px sans-serif;overflow:hidden}nav{position:fixed;z-index:13000;left:12px;top:12px;background:#1b2932;padding:12px;border:1px solid #536976}button{padding:7px;margin:3px}canvas{display:block}</style>
+<nav><span id="status">加载</span><button id="space">太空起航</button><button id="approach">接近地球</button><button id="air">穿越大气</button><button id="play">出击播放</button><button id="back">返航播放</button><button id="fire">迫降火焰</button></nav>
+<script type="module">
+import * as THREE from 'three';
+import {createSpaceBackdrop} from './src/services/render/SpaceBackdrop';
+import {DepartureSequence,DEPARTURE_DURATION,RETURN_DURATION} from './src/ui/base/DepartureSequence';
+import {BaseMode} from './src/modes/BaseMode';
+import {WorldMode} from './src/modes/WorldMode';
+import {SaveSystem} from './src/core/SaveSystem';
+import {RasterMap} from './src/services/map/RasterMap';
+import {ChunkManager} from './src/services/map/ChunkManager';
+import {ShipLandingPresentation,emergencyLandingPose,EMERGENCY_SETTLE_SECONDS} from './src/services/ship/ShipLandingPresentation';
+import {ShipRenderer} from './src/entity/ship/ShipRenderer';
+import {FxRuntime} from './src/fx';
+const gl=new THREE.WebGLRenderer({antialias:true});gl.setSize(innerWidth,innerHeight);document.body.append(gl.domElement);
+const backdrop=createSpaceBackdrop(new THREE.Scene(),{pixelRatio:1});
+const base=new BaseMode();const mockSession={meta:{day:3},dayProgress:{hasDepartedToday:false}};
+let commits=0,callbacks=0,day=0;
+const actualSave=SaveSystem.save;SaveSystem.save=()=>{commits++};
+base.renderer=gl;base.session=mockSession;base.baseScene={getDepartureBackdrop:()=>backdrop};
+base.onDepart=d=>{callbacks++;day=d};
+base.doDepart();const seq0=base.departure;base.doDepart();
+const onceStarted=base.departure===seq0&&!!seq0;
+const deferred=!mockSession.dayProgress.hasDepartedToday&&commits===0&&callbacks===0;
+for(let i=0;i<100&&base.departure;i++)base.update(.12);
+base.doDepart();base.finishDepart();
+const completed=commits===1&&callbacks===1&&day===3&&mockSession.dayProgress.hasDepartedToday&&base.departure===null;
+SaveSystem.save=actualSave;
+let returns=0;
+const world=Object.create(WorldMode.prototype);Object.assign(world,{returning:false,returnSequence:null,onReturn:()=>returns++,landingFire:{clear(){}}});
+world.beginReturnSequence();const originalReturn=world.returnSequence;world.beginReturnSequence();
+const returnOnce=world.returnSequence===originalReturn&&!!originalReturn;
+for(let i=0;i<100&&world.returnSequence;i++){if(world.returnSequence.update(.12))world.finishReturnSequence();}
+world.finishReturnSequence();
+const returnComplete=returns===1&&world.returnSequence===null;
+let seq=new DepartureSequence(backdrop),running=false,last=performance.now(),mode='flight';
+const shared=seq.earth.geometry===backdrop.earth.geometry&&seq.earth.material===backdrop.earth.material;
+const measure=t=>{seq.applyFrame(t);seq.render(gl);seq.camera.updateMatrixWorld(true);const p=seq.pos.clone().project(seq.camera);return {distance:seq.pos.distanceTo(seq.earth.position),ndc:[p.x,p.y,p.z],air:seq.atmosphere.visible};};
+const early=measure(1.0),mid=measure(3.3),near=measure(5.5),air=measure(8.2);
+const approach=early.distance>mid.distance&&mid.distance>near.distance&&!near.air&&air.air;
+const framed=[early,mid,near,air].every(p=>Math.abs(p.ndc[0])<1&&Math.abs(p.ndc[1])<1);
+function crater(emergency){
+ const raster=new RasterMap(8219);
+ for(let x=-1;x<=1;x++)for(let z=-1;z<=1;z++)raster.ensureChunk(x,z);
+ let x=30,z=30;
+ for(let i=0;i<40&&raster.tileDefAt(x,z).genRole==='liquid';i++)x+=1;
+ const before=raster.surfaceHeightAt(x,z);
+ let cells=0,peak=0,batches=0;
+ const mock={boss4D:false,raster,applyDigGroups(groups){batches++;for(const v of groups.values()){cells+=v.cells.length;for(const c of v.cells)peak=Math.max(peak,c.layers);raster.digCells(v.cx,v.cz,v.cells);}}};
+ const ok=ChunkManager.prototype.digLandingCrater.call(mock,x,z,emergency);
+ return {ok,cells,peak,batches,depth:before-raster.surfaceHeightAt(x,z)};
+}
+const normal=crater(false),emergency=crater(true);
+const craterPass=normal.ok&&emergency.ok&&normal.batches===1&&emergency.batches===1&&emergency.cells>normal.cells&&emergency.peak>normal.peak&&normal.depth>.3&&emergency.depth>normal.depth;
+const fs=new THREE.Scene();fs.background=new THREE.Color(0x283749);
+fs.add(new THREE.HemisphereLight(0xcad9ea,0x49433b,1.4));
+const fcam=new THREE.PerspectiveCamera(44,innerWidth/innerHeight,.1,200);fcam.position.set(-40,22,34);fcam.lookAt(0,0,0);
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(90,90),new THREE.MeshStandardMaterial({color:0x4d493f}));floor.rotation.x=-Math.PI/2;fs.add(floor);
+const ship=new ShipRenderer(fs);ship.setPosition(0,2,0);ship.setThrottle(0);
+const fx=new FxRuntime({scene:fs,studioViewportHeight:()=>gl.domElement.height});
+const pose0=emergencyLandingPose(0),poseBounce=emergencyLandingPose(.61),poseEnd=emergencyLandingPose(EMERGENCY_SETTLE_SECONDS);
+const special=EMERGENCY_SETTLE_SECONDS>2.8&&pose0.shake>.5&&poseBounce.bounce>.5&&Math.abs(poseBounce.roll)>.01&&poseEnd.shake<.01&&poseEnd.bounce===0&&Math.abs(poseEnd.roll)<.001;
+const fire=new ShipLandingPresentation();
+fire.updateEmergencyApproach(fx,{position:{x:0,y:5,z:0},forward:{x:0,y:0,z:1}});
+const approachFire=fire.approach.filter(Boolean).length===2;
+fire.trigger(fx,0,0,{x:0,z:1},()=>0,false);const normalFire=fire.fires.size===4;fire.clear();
+fire.trigger(fx,0,0,{x:0,z:1},()=>0,true);const emergencyFire=fire.fires.size===6;fire.update(.45,fx);
+fx.update(.45,fcam);gl.render(fs,fcam);
+const visibleFire=fx.frameCost.instances>0;
+function show(t){mode='flight';running=false;if(seq.disposed||seq.direction==='return'){seq.dispose();seq=new DepartureSequence(backdrop);}seq.t=t;measure(t);}
+document.querySelector('#space').onclick=()=>show(1);
+document.querySelector('#approach').onclick=()=>show(5.5);
+document.querySelector('#air').onclick=()=>show(8.2);
+document.querySelector('#play').onclick=()=>{seq.dispose();seq=new DepartureSequence(backdrop);mode='flight';running=true;};
+document.querySelector('#back').onclick=()=>{seq.dispose();seq=new DepartureSequence(null,'return');mode='flight';running=true;};
+document.querySelector('#fire').onclick=()=>{seq.dispose();mode='fire';running=false;fire.clear();fire.trigger(fx,0,0,{x:0,z:1},()=>0,true);fire.update(.4,fx);fx.update(.4,fcam);gl.render(fs,fcam);};
+show(1);
+Object.assign(document.body.dataset,{onceStarted:String(onceStarted),deferred:String(deferred),completed:String(completed),returnOnce:String(returnOnce),returnComplete:String(returnComplete),shared:String(shared),approach:String(approach),framed:String(framed),air:JSON.stringify(air),normal:JSON.stringify(normal),emergency:JSON.stringify(emergency),craterPass:String(craterPass),normalFire:String(normalFire),emergencyFire:String(emergencyFire),visibleFire:String(visibleFire),special:String(special),approachFire:String(approachFire),ready:'true'});
+document.querySelector('#status').textContent='出击 '+(onceStarted&&deferred&&completed?'PASS':'FAIL')+' / 返航 '+(returnOnce&&returnComplete?'PASS':'FAIL')+' / 大气 '+(approach&&framed?'PASS':'FAIL')+' / 地形 '+(craterPass?'PASS':'FAIL')+' / 火焰 '+(normalFire&&emergencyFire&&visibleFire?'PASS':'FAIL')+' / 迫降 '+(special&&approachFire?'PASS':'FAIL');
+gl.setAnimationLoop(now=>{const dt=Math.min(.1,(now-last)/1000);last=now;if(mode==='fire'){gl.render(fs,fcam);return;}if(running&&seq.update(dt))running=false;seq.render(gl);});
+window.addEventListener('pagehide',()=>{gl.setAnimationLoop(null);seq.dispose();fire.clear();fx.dispose();ship.dispose();gl.dispose();},{once:true});
+</script></html>

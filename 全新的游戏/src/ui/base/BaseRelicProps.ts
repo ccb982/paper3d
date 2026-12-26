@@ -1,0 +1,197 @@
+// 仓库遗物：纯装饰的 FTX 纹理实体。与实际遗物所有权、数值、掉落、出击完全隔离。
+// 只存在于 BaseScene 生命周期；一个共享纹理图集、按实际持有数量生成独立刚体。
+import * as THREE from 'three';
+import { RELIC_ITEM_CONFIG } from '../../config/relics';
+import { loadStaticFtxIconCanvas } from '../../services/item/ItemIconRegistry';
+import type { RoomPhysics } from '../../services/physics/RoomPhysics';
+const CELL = 256;
+const PAD = 8;
+export const RELIC_PROP_SIZE = 1.85;
+export type RelicHand = "left" | "right";
+const WORLD_SIZE = RELIC_PROP_SIZE;
+// 避开出生点、两侧门洞、中央货箱、行车及仓库两侧料桶。
+const SLOTS = [[-8.0,7.25],[-4.8,7.25],[-1.6,7.25],[1.6,7.25],[4.8,7.25],[8.0,7.25]] as const;
+type Icon = {id: string; canvas: HTMLCanvasElement; x: number; y: number; w: number; h: number};
+
+/** Downsample and crop transparent padding before creating collider dimensions. */
+function trim(id: string, source: HTMLCanvasElement): Icon | null {
+  const canvas = document.createElement('canvas');
+  const scale = Math.min(1, (CELL - PAD * 2) / Math.max(source.width, source.height));
+  canvas.width = Math.max(1, Math.round(source.width * scale));
+  canvas.height = Math.max(1, Math.round(source.height * scale));
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  ctx.drawImage(source,0,0,canvas.width,canvas.height);
+  const data=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+  let l=canvas.width, r=-1, t=canvas.height, b=-1;
+  for(let y=0;y<canvas.height;y++) for(let x=0;x<canvas.width;x++) {
+    if(data[(y*canvas.width+x)*4+3] < 24) continue;
+    l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);
+  }
+  return r<l || b<t ? null : {id,canvas,x:l,y:t,w:r-l+1,h:b-t+1};
+}
+
+export class BaseRelicProps {
+  readonly ready: Promise<void>;
+  private alive=true;
+  private readonly held: Record<RelicHand,THREE.Mesh|null>={left:null,right:null};
+  private readonly queryPos = new THREE.Vector3();
+  private material: THREE.MeshBasicMaterial | null=null;
+  private invisible: THREE.MeshBasicMaterial | null=null;
+  private atlas: THREE.CanvasTexture | null=null;
+  private bodyGeo: THREE.BoxGeometry | null=null;
+  private readonly spriteGeos=new Map<string,THREE.PlaneGeometry>();
+  private readonly instances=new Map<string,THREE.Mesh[]>();
+  private readonly wanted=new Map<string,number>();
+  private readonly ids=Object.values(RELIC_ITEM_CONFIG).filter(d=>d.kind!=='boss' && !!d.texture).map(d=>d.id);
+  constructor(private readonly root: THREE.Group, private readonly physics: RoomPhysics, private readonly storageX: number) {
+    this.ready=this.build().catch(err=>console.warn('[BaseRelicProps] 装饰载入失败',err));
+  }
+  /** One common prop implementation: ID selects only texture and count. */
+  sync(owned: Readonly<Record<string,number>> | undefined): void {
+    if(!this.alive)return;
+    for(const id of this.ids){
+      const raw=owned?.[id]??0;
+      const n=Number.isFinite(raw)?Math.max(0,Math.floor(raw)):0;
+      if(this.wanted.get(id)!==n)this.wanted.set(id,n);
+    }
+    this.reconcile();
+  }
+
+  get carrying(): boolean { return !!(this.held.left||this.held.right); }
+  hasHand(hand:RelicHand):boolean { return this.held[hand]!==null; }
+
+  private nearest(x:number, feetY:number, z:number, checkReach:boolean): THREE.Mesh | null {
+    let best:THREE.Mesh|null=null, bestD=2.65*2.65;
+    const origin=checkReach?new THREE.Vector3(x,feetY+1.08,z):null;
+    for(const list of this.instances.values())for(const body of list){
+      if(body===this.held.left||body===this.held.right)continue;
+      const p=body.getWorldPosition(this.queryPos);
+      const dy=p.y-(feetY+1.08);
+      const d=(p.x-x)**2+(p.z-z)**2+dy*dy*.45;
+      if(Math.abs(dy)>2.0||d>=bestD)continue;
+      if(origin && !this.physics.canReachStandalone(body,origin,p))continue;
+      bestD=d;best=body;
+    }
+    return best;
+  }
+  canGrab(hand:RelicHand,x:number,feetY:number,z:number): boolean {
+    return !this.held[hand] && !!this.nearest(x,feetY,z,false);
+  }
+  grab(hand:RelicHand,x:number,feetY:number,z:number): boolean {
+    if(this.held[hand])return false;
+    const body=this.nearest(x,feetY,z,true);
+    if(!body || !this.physics.beginStandaloneCarry(body))return false;
+    this.held[hand]=body;
+    return true;
+  }
+  follow(hand:RelicHand,x:number,y:number,z:number): void {
+    const body=this.held[hand];
+    if(body)this.physics.moveStandaloneCarry(body,x,y,z);
+  }
+  release(hand:RelicHand,x:number,y:number,z:number): boolean {
+    const body=this.held[hand];
+    if(!body || !this.physics.endStandaloneCarry(body,x,y,z))return false;
+    this.held[hand]=null;
+    return true;
+  }
+
+  private async build(): Promise<void> {
+    await new Promise<void>(resolve=>setTimeout(resolve,450));
+    if(!this.alive)return;
+    const icons=await Promise.all(this.ids.map(async id=>{
+      try{
+        const cv=await loadStaticFtxIconCanvas(id);
+        return cv ? trim(id,cv) : null;
+      }catch(err){console.warn('[BaseRelicProps] 纹理缺失',id,err);return null;}
+    }));
+    if(!this.alive)return;
+    const valid=icons.filter((v): v is Icon=>v!==null);
+    if(!valid.length)return;
+    const cols=Math.ceil(Math.sqrt(valid.length)), rows=Math.ceil(valid.length/cols);
+    const cv=document.createElement('canvas');cv.width=cols*CELL;cv.height=rows*CELL;
+    const ctx=cv.getContext('2d')!;
+    this.atlas=new THREE.CanvasTexture(cv);
+    this.atlas.colorSpace=THREE.SRGBColorSpace;
+    this.material=new THREE.MeshBasicMaterial({map:this.atlas,alphaTest:.12,side:THREE.DoubleSide,toneMapped:false});
+    this.invisible=new THREE.MeshBasicMaterial({visible:false});
+    this.material.userData.shared=true;
+    this.invisible.userData.shared=true;
+    this.bodyGeo=new THREE.BoxGeometry(WORLD_SIZE,WORLD_SIZE,.65);
+    for(let i=0;i<valid.length;i++){
+      const icon=valid[i];const x=(i%cols)*CELL,y=Math.floor(i/cols)*CELL;
+      const scale=(CELL-PAD*2)/Math.max(icon.w,icon.h);
+      const w=icon.w*scale,h=icon.h*scale;
+      // Identical square sprite + identical body; original aspect ratio, bottom aligned.
+      ctx.drawImage(icon.canvas,icon.x,icon.y,icon.w,icon.h,x+(CELL-w)/2,y+CELL-PAD-h,w,h);
+      const geo=new THREE.PlaneGeometry(WORLD_SIZE,WORLD_SIZE);
+      const uv=geo.getAttribute('uv') as THREE.BufferAttribute;
+      for(let j=0;j<uv.count;j++){
+        uv.setXY(j,(x+uv.getX(j)*CELL)/cv.width,
+          1-(y+(1-uv.getY(j))*CELL)/cv.height);
+      }
+      this.spriteGeos.set(icon.id,geo);
+      this.instances.set(icon.id,[]);
+    }
+    this.atlas.needsUpdate=true;
+    this.reconcile();
+  }
+
+  private spawn(id: string, list: THREE.Mesh[]): void {
+    const geo=this.spriteGeos.get(id);
+    if(!geo||!this.material||!this.invisible||!this.bodyGeo)return;
+    const body=new THREE.Mesh(this.bodyGeo,this.invisible);
+    const visual=new THREE.Mesh(geo,this.material);
+    visual.userData.noSolid=true;
+    body.add(visual);
+    body.name='base-relic-prop:'+id;
+    body.userData.baseRelicProp=true;
+    // Prefer vacant original floor slots, then stack vertically if the display becomes crowded.
+    // Find current world bounds rather than rely on an ever-increasing spawn serial.
+    const occupied:Array<THREE.Vector3>=[];
+    for(const other of this.instances.values())for(const item of other)occupied.push(item.getWorldPosition(new THREE.Vector3()));
+    let chosen: (typeof SLOTS)[number]=SLOTS[0],height=Infinity;
+    for(const slot of SLOTS){
+      let y=WORLD_SIZE/2+.05;
+      for(const pos of occupied){
+        if(Math.abs(pos.x-this.storageX-slot[0])<WORLD_SIZE+.05 && Math.abs(pos.z-slot[1])<.75){
+          y=Math.max(y,pos.y+WORLD_SIZE+.05);
+        }
+      }
+      if(y<height){height=y;chosen=slot;}
+    }
+    body.position.set(this.storageX+chosen[0],height,chosen[1]);
+    this.root.add(body);
+    this.physics.addFurniture([body],this.root);
+    list.push(body);
+  }
+
+  private reconcile(): void {
+    if(!this.alive||!this.bodyGeo)return;
+    let budget=8;
+    for(const [id,list] of this.instances){
+      const n=this.wanted.get(id)??0;
+      while(list.length>n){
+        const body=list[list.length-1];
+        if(!this.physics.removeStandaloneFurniture(body))break;
+        if(body===this.held.left)this.held.left=null;
+        if(body===this.held.right)this.held.right=null;
+        list.pop();
+      }
+      while(list.length<n && budget>0){this.spawn(id,list);budget--;}
+    }
+  }
+  dispose(): void {
+    this.alive=false;
+    for(const list of this.instances.values())for(const body of list)this.physics.removeStandaloneFurniture(body);
+    this.instances.clear();
+    this.held.left=this.held.right=null;
+    for(const geo of this.spriteGeos.values())geo.dispose();
+    this.spriteGeos.clear();
+    this.bodyGeo?.dispose();
+    this.material?.dispose();
+    this.invisible?.dispose();
+    this.atlas?.dispose();
+    this.material=this.invisible=null;
+    this.atlas=null;this.bodyGeo=null;
+  }
+}

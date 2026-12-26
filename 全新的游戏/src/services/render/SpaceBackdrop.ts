@@ -74,6 +74,7 @@ export function createSpaceBackdrop(
   const domeGeo = new THREE.SphereGeometry(260, 48, 24);
   // ★ 共享材质（2026-07-13）：每材质实例一个 shaderID ⇒ 每 new 一次就多一个 program
   const domeMat = (sharedBackdropMats.dome ??= createStarDomeMaterial(opts.nebula ?? 0x5a7fd0));
+  domeMat.userData.shared=true;
   const dome = new THREE.Mesh(domeGeo, domeMat);
   dome.frustumCulled = false;
   dome.renderOrder = -10;
@@ -121,6 +122,7 @@ export function createSpaceBackdrop(
   // ---- ③ 自转地球 ----
   const earthGeo = new THREE.SphereGeometry(er, 64, 40);
   const earthMat = (sharedBackdropMats.earth ??= createEarthMaterial(EARTH_SPIN));
+  earthMat.userData.shared=true;
   const earth = new THREE.Mesh(earthGeo, earthMat);
   earth.position.set(ex, ey, ez);
   earth.rotation.z = 0.41;         // 23.4° 轴倾角
@@ -142,14 +144,12 @@ export function createSpaceBackdrop(
     },
     dispose(): void {
       domeGeo.dispose();
-      domeMat.dispose();
       starGeo.dispose();
-      starMat.dispose();
       earthGeo.dispose();
-      earthMat.dispose();
-      scene.remove(dome);
-      scene.remove(stars);
-      scene.remove(earth);
+      // Materials are module-level shared; only this backdrop's geometry is owned here.
+      dome.removeFromParent();
+      stars.removeFromParent();
+      earth.removeFromParent();
     },
   };
 }

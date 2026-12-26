@@ -1,0 +1,24 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>场景灼烧机制 QA</title><body style="font:16px sans-serif;background:#16212b;color:#eee;padding:24px"><h2>场景灼烧机制独立验证</h2><pre id="results">正在测试...</pre><script type="module">
+import {SceneFirePool} from './src/services/fx/SceneFirePool';
+import {SceneFireHazards,SCENE_FIRE_DAMAGE} from './src/services/combat/SceneFireHazards';
+import {CharacterBase} from './src/entity/CharacterBase';
+import {AllyBase} from './src/entity/ally/AllyBase';
+import {EntityBase} from './src/entity/EntityBase';
+import {createCombatStats} from './src/entity/CombatStats';
+import {SwarmSystem} from './src/systems/swarm/SwarmSystem';
+import {eventBus} from './src/core/EventBus';
+const actor=(proto,kind,x,y,z)=>{let a=Object.create(proto);Object.assign(a,{entity:{kind,position:{x,y,z}},stats:createCombatStats(),dead:false,_tierStashed:false,_life:'active',onTakeDamage:EntityBase.prototype.onTakeDamage,onDeath(){this.dead=true;}});return a;};
+const p=actor(CharacterBase.prototype,'player',-5,0,0),e=actor(CharacterBase.prototype,'enemy',5,0,0),ally=actor(AllyBase.prototype,'enemy',5,0,0),visitor=actor(CharacterBase.prototype,'npc',5,0,0),high=actor(CharacterBase.prototype,'enemy',5,12,0),prop=actor(EntityBase.prototype,'decoration',5,0,0);
+p.stats.dodgeRate=1;p.stats.blockRate=1;p.stats.defense=99;e.stats.defense=99;
+const events=[];const unsub=eventBus.on('damage',ev=>events.push(ev));
+const pool=new SceneFirePool();pool.beginDay(1);pool.ignite(-5,0,0,2.6);pool.ignite(5,0,0,2.6);pool.update(.5,null);
+const s=Object.create(SwarmSystem.prototype);Object.assign(s,{pool:{count:2,x:[5,5],y:[0,12],z:[0,0],hp:[100,100],defense:[99,99],flash:[0,0],forcePromote:[0,0]},noteHit(){throw new Error('environment cannot force combat alert');}});
+const list=[p,e,ally,visitor,high,prop];let scans=0;const em={fillBasesInto(out){scans++;out.push(...list)}};const h=new SceneFireHazards();const step=dt=>{h.update(dt,pool,p,em,s);pool.update(dt,null);};
+step(.1);const playerOnce=p.hp===90&&pool.burningCount===1&&pool.size===2&&events.length===1;for(let i=0;i<4;i++)step(.1);const tick1=e.hp===95&&ally.hp===95&&visitor.hp===95&&s.pool.hp[0]===95;for(let i=0;i<5;i++)step(.1);const tick2=e.hp===90&&ally.hp===90&&visitor.hp===90&&s.pool.hp[0]===90&&p.hp===90;
+const unaffected=high.hp===100&&prop.hp===100&&s.pool.hp[1]===100;const noPromote=s.pool.forcePromote.every(v=>v===0);const neutral=events.every(ev=>ev.source===null&&ev.type==='fire'&&!ev.crit&&!ev.dodged&&!ev.blocked);const noGpu=pool.visualCount===0;
+e.position.x=25;ally.position.x=25;visitor.position.x=25;s.pool.x[0]=25;for(let i=0;i<6;i++)step(.1);const leaving=e.hp===90&&ally.hp===90&&visitor.hp===90&&s.pool.hp[0]===90&&p.hp===90&&pool.size===1;
+p.position.x=5;step(.1);const second=p.hp===80&&pool.burningCount===0;const before=scans;for(let i=0;i<20;i++)step(.1);const inactiveNoWork=pool.size===0&&p.hp===80&&scans===before;
+pool.ignite(5,0,0,2.6);pool.update(.5,null);pool.touch({x:5,y:2,z:-4},{x:5,y:2,z:4});step(.1);const extinguishedNoDamage=p.hp===80&&pool.burningCount===0;
+pool.beginDay(2);const dayReset=pool.burningCount===0&&pool.size===0;unsub();
+const result={playerOnce,tick1,tick2,unaffected,noPromote,neutral,noGpu,leaving,second,inactiveNoWork,extinguishedNoDamage,dayReset,scans,events:events.length,playerHP:p.hp,enemyHP:e.hp,allyHP:ally.hp,visitorHP:visitor.hp,agentHP:s.pool.hp[0]};Object.assign(document.body.dataset,result,{ready:true});document.querySelector('#results').textContent=JSON.stringify(result,null,2);
+</script></body></html>

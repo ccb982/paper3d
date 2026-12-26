@@ -57,6 +57,8 @@ export interface CombatSystemDeps {
    *   返回 null = 该处数据未加载 → 判为未知（不判命中）。
    */
   terrainHeightAt(x: number, z: number): number | null;
+  /** Optional game environmental contact: visual triggers, never modifies projectile physics. */
+  onSceneContact?(from: {x:number;y:number;z:number},to:{x:number;y:number;z:number}):void;
 }
 
 export class CombatSystem {
@@ -73,6 +75,7 @@ export class CombatSystem {
    *     反弹由物理层 restitution 处理（子弹刚体 restitution=0.8）。
    */
   resolveBulletHit({ self, other, staticKind, point, damage }: BulletHitPayload): void {
+    if(self.camp==='player')this.deps.onSceneContact?.(point,point);
     // ★ 祖宗弹：命中/落地 → 在落点生成站桩友军，子弹就地回收（不结算伤害、不改地形）
     if (self.allyOnHit) {
       self.deactivate();
@@ -306,6 +309,7 @@ export class CombatSystem {
         }
         // ★ 起点高度提示：上一步终点的高度（相邻步首尾相接 ⇒ 免一次重复采样）
         const hit = sweepTerrainCrossing(prev, cur, heightAt, b.prevGroundH, endH);
+        if(b.camp==='player'&&!physHitEntity)this.deps.onSceneContact?.(prev,hit??cur);
         if (!hit) {
           b.prevPhysPos = { x: cur.x, y: cur.y, z: cur.z };
           b.prevGroundH = endH.h;

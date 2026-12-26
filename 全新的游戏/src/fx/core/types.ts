@@ -67,10 +67,14 @@ export interface FxStudioSpec {
   readonly space?:'billboard'|'ground'|'upright';
   readonly quality?:'mobile'|'full';
   readonly seed?:number;
+  /** Game-owned persistent fire: continuous playback until dispose. */
+  readonly sustain?:boolean;
 }
 export interface FxStudioHandle extends FxHandle {
   readonly kind:'studio'; readonly active:boolean;
   setPosition(x:number,y:number,z:number):void;
+  /** Instance-only intensity (0..1); no shader recompilation. */
+  setStrength(strength:number):void;
 }
 export type FxSpawnSpec = FxExplosionSpec | FxPickupGlowSpec | FxBeamSpec | FxHitSpec | FxStudioSpec;
 

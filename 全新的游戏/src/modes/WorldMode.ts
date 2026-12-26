@@ -131,6 +131,9 @@ import {
 } from '../services/fx/SolidBulletAsset';
 import { CharacterFxManager } from '../services/fx/CharacterFxManager';
 import { createShipFireProbe } from '../services/debug/ShipFireProbe';
+import { SceneFireHazards } from '../services/combat/SceneFireHazards';
+import { ShipLandingPresentation, emergencyLandingPose, EMERGENCY_SETTLE_SECONDS } from '../services/ship/ShipLandingPresentation';
+import { DepartureSequence } from '../ui/base/DepartureSequence';
 import { healthBarBatch } from '../services/fx/HealthBarBatch';
 // ★ 贴片接地补偿（量素材底部透明余量；详见该文件头注释）
 import { footSinkRatioOf } from '../services/fx/FootAnchor';
@@ -254,7 +257,7 @@ export class WorldMode implements IGameMode {
   private landing: {
     phase: 'approach' | 'settle';
     t: number;
-    fromX: number; fromZ: number;
+    fromX: number; fromZ: number; fromY: number;
     toX: number; toZ: number;
     /** 玩家下机点（舰船侧旁，beginSettle 时解析） */
     exitX: number; exitY: number; exitZ: number;
@@ -270,7 +273,7 @@ export class WorldMode implements IGameMode {
   private contactSimS = -1;   // 首敌进舰（≤24m）时刻（落地起算秒；-1 未发生）
   private assaultSimS = -1;   // 总攻开始时刻（落地起算秒；-1 未发生）
   /** 落稳段时长（秒）：镜头保持追尾，看舰船贴地/滑到安全点 */
-  private static readonly LAND_SETTLE_SECONDS = 1.8;
+  private static readonly LAND_SETTLE_SECONDS = 2.8;
   /** ★ 起飞段（登船后自动爬升到最低净空；期间锁输入） */
   private takeoff = false;
   /** ★ 登船半径（米）：探索期靠近舰船按 F = 再次起飞（舰船当实体载具）
@@ -289,6 +292,7 @@ export class WorldMode implements IGameMode {
     /** 每帧刷新目标机位（跟运动目标；如起飞时舰船仍在爬升） */
     follow?: () => void;
     onDone?: () => void;
+    emergencyLanding?: boolean;
   } | null = null;
   /** 登机上机镜头时长（秒；角色第三人称 → 追尾机位） */
   private static readonly CAM_BLEND_UP = 1.2;
@@ -299,6 +303,10 @@ export class WorldMode implements IGameMode {
   /** 舰船状态 HUD 刷新节拍（0.1s） */
   private shipStatusAccum = 0;
   private readonly shipFireProbe=createShipFireProbe();
+  private readonly landingFire=new ShipLandingPresentation();
+  private readonly fireHazards=new SceneFireHazards();
+  private returnSequence: DepartureSequence|null=null;
+  private returning=false;
   /** ★ 地图上所有杂兵（按 chunk 波次生成，逐个独立 AI） */
   enemies: EnemyBase[] = [];
 
@@ -605,7 +613,7 @@ export class WorldMode implements IGameMode {
       get bossAsset() { return self.bossAsset; },
       showFloatingAt: (x, y, z, text, type) => self.showFloatingAt(x, y, z, text, type),
       syncSceneBgm: () => self.syncSceneBgm(),
-      returnToBase: () => self.onReturn?.(),
+      returnToBase: () => self.beginReturnSequence(),
     };
     this.spawner = new WorldSpawner(deps);
     this.spawner.reset();
@@ -613,6 +621,8 @@ export class WorldMode implements IGameMode {
     this.camera = ctx.camera;
     this.renderer = ctx.renderer;
     this.session = ctx.session;
+    // Landing and environmental fires belong exclusively to this sortie/day.
+    this.landingFire.beginDay(ctx.day);this.fireHazards.reset();
     this.onReturn = ctx.onReturn ?? null;
 
     // ---- ★ 创建私有物理世界 ----
@@ -1254,6 +1264,7 @@ export class WorldMode implements IGameMode {
       bullets: this.bullets,
       // ★ 全部子弹池（地形兜底扫掠用；玩家/友军/敌方弹走同一条判据）
       allBulletPools: [this.bullets, this.enemyBullets, this.enemyBolts, this.turretBullets],
+      onSceneContact: (from,to) => { this.landingFire.fires.touch(from,to); },
       chunks: this.chunks,
       spawnSentinelAt: (x, z) => this.spawnSentinelAt(x, z),
       spawnItemDrops: (impact) => this.spawnItemDrops(impact),
@@ -1346,7 +1357,7 @@ export class WorldMode implements IGameMode {
       if (this.session) {
         const kind = target.entity.kind;
         // ★ 舰船受击不算"造成/受到伤害"遗物时机（伤害由 ShipState 结算）
-        if (kind !== 'ship') {
+        if (kind !== 'ship' && (kind === 'player' || payload.source !== null)) {
           dispatchRelicEvent(this.session, RELIC_ITEM_CONFIG, kind === 'player' ? 'onDamageTaken' : 'onDamageDealt', {
             damage: payload.damage, crit: payload.crit, blocked: payload.blocked, dodged: payload.dodged,
           });
@@ -1475,6 +1486,10 @@ export class WorldMode implements IGameMode {
 
   /** 每帧驱动（自包含：输入 → 物理 → 相机 → 实体 → AI） */
   update(dt: number): void {
+    if(this.returnSequence){
+      if(this.returnSequence.update(dt))this.finishReturnSequence();
+      return;
+    }
     if (!this.binding || !this.physics || !this.scene || !this.camera || !this.renderer) return;
 
     const _t0 = performance.now();
@@ -2150,6 +2165,12 @@ export class WorldMode implements IGameMode {
       auditLodBodies(this.enemies, this.swarm, dt);
     }
 
+    if(this.landing?.phase==='approach' && this.landing.emergency &&
+       this.ship.position.y-this.raster.surfaceHeightAt(this.ship.position.x,this.ship.position.z)<90){
+      this.landingFire.updateEmergencyApproach(renderManager.fxRuntime,this.ship);
+    }
+    if(this.phase==='explore')this.fireHazards.update(dt,this.landingFire.fires,this.player,this.entities,this.swarm);
+    this.landingFire.update(dt,renderManager.fxRuntime,this.vis);
     this.shipFireProbe?.update(renderManager.fxRuntime,this.ship);
     renderManager.fxRuntime?.update(dt,this.camera??undefined,this.vis,this.phase==='explore');
     const _t6 = performance.now();
@@ -2236,6 +2257,7 @@ export class WorldMode implements IGameMode {
 
   /** 渲染：实体管线 + 场景 */
   render(): void {
+    if(this.returnSequence && this.renderer){this.returnSequence.render(this.renderer);return;}
     if (!this.scene || !this.camera || !this.renderer) return;
     // ★ 防御：任何离屏 pass（流体/月亮/云/子弹特效）若遗留 FBO，主场景渲染会与
     //   采样纹理形成 Feedback loop（GL_INVALID_OPERATION）。渲染前强制回默认帧缓冲。
@@ -2271,6 +2293,10 @@ export class WorldMode implements IGameMode {
 
   /** 退出模式：完整清理所有私有资源 */
   exit(): void {
+    this.returnSequence?.dispose();
+    this.returnSequence=null;
+    this.returning=false;
+    this.landingFire.clear();
     // ★ 世界状态缓存：退出前落盘（同种子下次进入不重建）
     this.saveWorldStateNow();
     if (this.worldStateUnload) {
@@ -3553,9 +3579,16 @@ export class WorldMode implements IGameMode {
     if (!B || !cam) return;
     B.follow?.();
     B.t += dt;
-    const k = Math.min(1, B.t / B.dur);
+    const hold=B.emergencyLanding?1.0:0;
+    const k = Math.min(1,Math.max(0,(B.t-hold)/(B.dur-hold)));
     const e = k * k * (3 - 2 * k);
     interpCamPose(B.fromPos, B.fromQuat, B.toPos, B.toQuat, e, B.pivot, cam.position, cam.quaternion);
+    if(B.emergencyLanding && k<1){
+      const shake=emergencyLandingPose(B.t).shake;
+      cam.position.x+=shake*Math.sin(B.t*29);
+      cam.position.y+=shake*.7*Math.cos(B.t*37);
+      cam.position.z+=shake*.45*Math.sin(B.t*19);
+    }
     if (k >= 1) {
       this.camBlend = null;
       B.onDone?.();
@@ -3588,7 +3621,7 @@ export class WorldMode implements IGameMode {
     if (this.phase !== 'sail' || !this.session || !this.ship || this.landing
       || this.takeoff || this.camBlend) return;
     this.landing = {
-      phase: 'approach', t: 0, fromX: 0, fromZ: 0, toX: 0, toZ: 0,
+      phase: 'approach', t: 0, fromX: 0, fromZ: 0, fromY: 0, toX: 0, toZ: 0,
       exitX: 0, exitY: 0, exitZ: 0, emergency,
     };
     this.landingTouchdown = false;
@@ -3611,8 +3644,13 @@ export class WorldMode implements IGameMode {
     L.t = 0;
     L.fromX = cur.x;
     L.fromZ = cur.z;
+    L.fromY = cur.y;
     L.toX = sp.x;
     L.toZ = sp.z;
+    // One real terrain batch at touchdown, before calculating exit height and settled pose.
+    if(!this.bossRun)this.chunks.digLandingCrater(sp.x,sp.z,L.emergency);
+    this.landingFire.trigger(renderManager.fxRuntime,sp.x,sp.z,this.ship.forward,
+      (x,z)=>this.raster.surfaceHeightAt(x,z),L.emergency);
     landingCamera.shot = null; // 观察机位结束，交棒落稳段镜头
     // ★ 触地期预算化布置：分析表+可行表分帧预计算（落稳收尾只提交；修 F 卡顿）
     {
@@ -3639,7 +3677,8 @@ export class WorldMode implements IGameMode {
     cam.position.copy(fromPos);
     cam.quaternion.copy(fromQuat);
     this.camBlend = {
-      t: 0, dur: WorldMode.LAND_SETTLE_SECONDS,
+      t: 0, dur: L.emergency?EMERGENCY_SETTLE_SECONDS:WorldMode.LAND_SETTLE_SECONDS,
+      emergencyLanding:L.emergency,
       fromPos, fromQuat, toPos, toQuat,
       // 绕"角色焦点"的球面弧收尾（观察机位 → 角色机位，不直线穿地）
       pivot: new THREE.Vector3(exit.x, exit.y + 1.6, exit.z),
@@ -3652,12 +3691,17 @@ export class WorldMode implements IGameMode {
     const L = this.landing;
     if (!L || !this.ship) return;
     L.t += dt;
-    const k = Math.min(1, L.t / WorldMode.LAND_SETTLE_SECONDS);
+    const dur=L.emergency?EMERGENCY_SETTLE_SECONDS:WorldMode.LAND_SETTLE_SECONDS;
+    const k = Math.min(1,L.t/dur);
     const e = k * k * (3 - 2 * k);
     const x = L.fromX + (L.toX - L.fromX) * e;
     const z = L.fromZ + (L.toZ - L.fromZ) * e;
-    const gy = RasterMap.current?.surfaceHeightAt(x, z) ?? 0;
-    this.ship.settleStep(x, gy + SHIP_LANDED_HEIGHT, z);
+    const gy = RasterMap.current?.surfaceHeightAt(x,z) ?? 0;
+    if(L.emergency){
+      const impact=emergencyLandingPose(L.t);
+      this.ship.settleStep(x,THREE.MathUtils.lerp(L.fromY,gy+SHIP_LANDED_HEIGHT,impact.sink)+impact.bounce,
+        z,impact.pitch,impact.roll,.0);
+    }else this.ship.settleStep(x,THREE.MathUtils.lerp(L.fromY,gy+SHIP_LANDED_HEIGHT,e),z);
     if (k >= 1) this.finishDock();
   }
 
@@ -4309,6 +4353,23 @@ export class WorldMode implements IGameMode {
     });
   }
 
+  /** Both ordinary return and existing story completion use the same visual transition. */
+  private beginReturnSequence(): void {
+    if(this.returning || !this.onReturn)return;
+    this.returning=true;
+    this.landingFire.clear();
+    try{this.returnSequence=new DepartureSequence(null,'return');}
+    catch(err){console.warn('[WorldMode] 返航镜头不可用',err);this.finishReturnSequence();}
+  }
+  private finishReturnSequence(): void {
+    const cb=this.onReturn;
+    if(!this.returning||!cb)return;
+    this.returnSequence?.dispose();
+    this.returnSequence=null;
+    this.onReturn=null;
+    cb();
+  }
+
   /** ★ 返回罗德岛号确认面板（舰内按钮触发；确认后才出舱返航） */
   private openReturnConfirm(): void {
     const content = document.createElement('div');
@@ -4330,7 +4391,7 @@ export class WorldMode implements IGameMode {
       onClick: () => {
         this.worldUIManager?.closePanel('interior-return');
         this.exitShipInterior();
-        this.onReturn?.();
+        this.beginReturnSequence();
       },
     });
     row.append(cancel, confirm);

@@ -299,14 +299,14 @@ export class ShipEntity extends EntityBase {
 
   /** ★ 落稳段步进：只固定位置（贴地 + 水平滑向安全点），**姿态角度保持玩家操作结果**；
    *  同步刚体（落稳结束时刚体正好在最终落点） */
-  settleStep(x: number, y: number, z: number): void {
+  settleStep(x: number, y: number, z: number, pitchOffset=0, rollOffset=0, visualThrottle=.15): void {
     const p = this.entity.position;
     p.x = x; p.y = y; p.z = z;
     this.renderer?.setPosition(x, y, z);
     this.syncBody();
     const sr = this.renderer as ShipRenderer | null;
-    sr?.setAttitude?.(this.heading, this.pitch, this.roll);
-    sr?.setThrottle?.(0.15);
+    sr?.setAttitude?.(this.heading, this.pitch+pitchOffset, this.roll+rollOffset);
+    sr?.setThrottle?.(visualThrottle);
   }
 
   /** ★ 航行推进（WorldMode 航行帧直接调用——航行期实体管线全免，不进 EntityBase.update）

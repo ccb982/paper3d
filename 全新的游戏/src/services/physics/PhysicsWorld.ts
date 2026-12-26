@@ -385,6 +385,10 @@ export class PhysicsWorld {
   }
 
   /** 设刚体速度（子弹发射） */
+  setAngularVelocity(id: number, x: number, y: number, z: number): void {
+    this.getBody(id)?.setAngvel({ x, y, z }, true);
+  }
+
   setLinearVelocity(id: number, x: number, y: number, z: number): void {
     const body = this.getBody(id);
     if (!body) { return; }

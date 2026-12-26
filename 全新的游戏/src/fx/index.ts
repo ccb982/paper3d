@@ -6,6 +6,7 @@
 // ============================================================
 
 export { FxRuntime } from './runtime/FxRuntime';
+export {persistentFxDistance,PERSISTENT_FX_MAX_DISTANCE} from './runtime/FxFrame';
 export type { FxRuntimeOptions } from './runtime/FxRuntime';
 export type { MoonRenderBackend, MoonSource, MoonView } from './channels/MoonChannel';
 export type {
