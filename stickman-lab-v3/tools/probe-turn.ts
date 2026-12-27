@@ -160,6 +160,16 @@ while (w.clock - startedAt < simLimit) {
       standStartDbg: (globalThis as { __SQC_FAST_TURN_STAND_START?: unknown }).__SQC_FAST_TURN_STAND_START ?? null,
       turnCop: (globalThis as { __SQC_FAST_TURN_COP?: unknown }).__SQC_FAST_TURN_COP ?? null,
       turnSettle: (globalThis as { __SQC_FAST_TURN_SETTLE?: unknown }).__SQC_FAST_TURN_SETTLE ?? null,
+      margin: st0?.feet?.map((f) => ({
+        c: f.contact ? 1 : 0, fz: +Number(f.fz).toFixed(0),
+        x: +Number(f.footX).toFixed(3), z: +Number(f.footZ).toFixed(3),
+        cop: [+Number(f.copX).toFixed(3), +Number(f.copZ).toFixed(3)],
+        mX: +Math.min(Number(f.copX) - Number(f.supportMinX), Number(f.supportMaxX) - Number(f.copX)).toFixed(3),
+        mZ: +Math.min(Number(f.copZ) - Number(f.supportMinZ), Number(f.supportMaxZ) - Number(f.copZ)).toFixed(3),
+        tilt: +(Number(f.footTilt) * 57.2958).toFixed(1),
+        slip: +Number(f.slipSpeed).toFixed(2),
+        grip: String(f.gripLevel ?? ''),
+      })) ?? null,
     });
     if (t.length > 500) t.shift();
   }
