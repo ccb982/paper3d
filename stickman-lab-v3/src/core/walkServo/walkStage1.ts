@@ -11,6 +11,7 @@
 import type { World } from '../world';
 import type { Stage0State } from '../servo/pipelineTypes';
 import { addWorldMoment } from '../singleLegServo/singleLegSupport';
+import { buildAllowableZmpRegion, azrMargin } from './supportCommand';
 
 export interface WalkStage1FootTarget {
   side: 'l' | 'r';
@@ -75,6 +76,8 @@ export interface WalkStage1Output {
     yawFrictionUseMax: number;
     yawFrictionMarginMin: number;
     yawSlip: boolean;
+    /** 公共 AZR（接触脚 CWC 凸包）对总目标 CoP 的边距（m，内正外负）。 */
+    azrMargin: number;
   };
   yawFrame: boolean;
 }
@@ -135,8 +138,6 @@ export function solveWalkStage1(inp: WalkStage1Input): WalkStage1Output {
   const fzMaxFrac = Math.max(0.2, Number(env.SQC_WALK_STAGE1_FZ_MAX ?? 10) || 10);
   const edgeMin = Math.max(0, Number(env.SQC_WALK_STAGE1_EDGE_MIN ?? 0) || 0);
   const cwcClipOn = Number(env.SQC_WALK_STAGE1_CWC_CLIP ?? 0) !== 0;
-  const copFbK = Math.max(0, Number(env.SQC_WALK_STAGE1_COP_FB_K ?? 0) || 0);
-  const copFbMax = Math.max(0, Number(env.SQC_WALK_STAGE1_COP_FB_MAX ?? 8) || 8);
   const weight = Math.max(1, w.sk.massTotal * 9.81);
   const torsoBi = body.indexByKey.get('torso');
   const yawWrapped = torsoBi !== undefined
@@ -150,6 +151,7 @@ export function solveWalkStage1(inp: WalkStage1Input): WalkStage1Output {
   let reason = 'ok';
   let copEdge = Infinity, frictionUseMax = 0, gripOk = true, contactCount = 0, footTiltMax = 0, slipMax = 0;
   let yawFrictionUseMax = 0, yawFrictionMarginMin = Infinity, yawSlipAny = false;
+  let azrWeight = 0, azrCopX = 0, azrCopZ = 0;
 
   for (const t of inp.targets) {
     if (t.fz <= 0) continue;
@@ -179,6 +181,9 @@ export function solveWalkStage1(inp: WalkStage1Input): WalkStage1Output {
     else if (!clipOk) footReason = clip.clipped ? 'cop-clipped' : 'cop-edge';
     else if (!fzOk) footReason = 'fz';
     else if (gripBad) footReason = 'grip-lost';
+    azrWeight += fzClamped;
+    azrCopX += fzClamped * clip.x;
+    azrCopZ += fzClamped * clip.z;
     perFoot.push({
       side: t.side, fz: fzClamped, copX: t.copX, copZ: t.copZ,
       copClippedX: clip.x, copClippedZ: clip.z, clipped: clip.clipped || fzClipped,
@@ -221,19 +226,11 @@ export function solveWalkStage1(inp: WalkStage1Input): WalkStage1Output {
         ry * fx - rx * wfz,
       ], gain);
     }
-    // Stage1 CoP 闭环（可选）：用 Stage0 实测 CoP 与目标 CoP 的误差在踝关节补一个纯力矩，
-    // 把实际压力中心拉回目标/公共抓地安全区。dx/dz 对应 Mz/Mx（ΔCoPx=-Mz/Fy, ΔCoPz=Mx/Fy）。
-    if (copFbK > 0 && foot?.copValid) {
-      const ex = clip.x - (Number(foot.copX) || 0);
-      const ez = clip.z - (Number(foot.copZ) || 0);
-      const mz = clamp(-copFbK * ex * wfz, -copFbMax, copFbMax);
-      const mx = clamp(copFbK * ez * wfz, -copFbMax, copFbMax);
-      const ankleAxes: [number, number, number] = [
-        body.dofByName(`foot_${t.side}`, 0), body.dofByName(`foot_${t.side}`, 1), body.dofByName(`foot_${t.side}`, 2),
-      ];
-      if (!ankleAxes.some((i) => i < 0)) addWorldMoment(w, tau, ankleAxes, [mx, 0, mz], 1);
-    }
   }
+  const azrPoly = buildAllowableZmpRegion(st.feet, 0);
+  const totalCopX = azrWeight > 1e-6 ? azrCopX / azrWeight : 0;
+  const totalCopZ = azrWeight > 1e-6 ? azrCopZ / azrWeight : 0;
+  const azrM = azrWeight > 1e-6 ? azrMargin({ x: totalCopX, z: totalCopZ }, azrPoly) : 0;
   return {
     tau, perFoot, feasible, reason,
     margins: {
@@ -242,6 +239,7 @@ export function solveWalkStage1(inp: WalkStage1Input): WalkStage1Output {
       yawFrictionUseMax,
       yawFrictionMarginMin: Number.isFinite(yawFrictionMarginMin) ? yawFrictionMarginMin : 1,
       yawSlip: yawSlipAny,
+      azrMargin: azrM,
     },
     yawFrame,
   };

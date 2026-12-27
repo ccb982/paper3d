@@ -58,6 +58,8 @@ export function wireCommanderPorts(d: CommanderWiringDeps): void {
     const place = (px: number, pz: number) => d.data.deploymentPoint(px, pz, !!def.isAir);
     return d.spawner.spawnOne(def, x, d.raster.surfaceHeightAt(x, z), z, -1, false, place);
   };
+  // 施工兵也可带盾。普通近战补员不能绕过工程队的分区、在途和编制上限。
+  const combatDefs = d.mobDefs.filter(m => !m.canBuild);
   const pickAcc: { [k: string]: number } = {};
   const spawnMobPort = (x: number, z: number, role: UnitRole, elite = false, near = false) => {
     // ★ 兵力闸门（唯一判据 = SwarmLedger.canSpawn）：**配额 total**（累计消耗，击杀不返还）
@@ -75,7 +77,7 @@ export function wireCommanderPorts(d: CommanderWiringDeps): void {
     }
     // ★ 兵种选取（用户定 2026-09-27）：同 role **按名册权重轮询全部非精英兵种**（不再只取第一个）；
     //   精英 → 精英；飞行兵包括自爆兵（用户定）。acc 常驻本接线作用域（确定性、均匀）。
-    const def = pickDef<MobDef>(d.mobDefs, role, elite, pickAcc) ?? d.mobDefs[0];
+    const def = pickDef<MobDef>(combatDefs, role, elite, pickAcc);
     if (!def) return false;
     // ★ 可站性微调：环位可能落在水里（此前直接失败 → 施工队只剩 1 只，永远开不了工）
     for (let i = 0; i < 6; i++) {
@@ -87,11 +89,10 @@ export function wireCommanderPorts(d: CommanderWiringDeps): void {
     }
     return false;
   };
-  // ★ 施工兵生成（独有施工战术）：名册 canBuild 兵种优先；无 → 杂兵兜底
+  // 缺少可施工兵种时如实返回失败，避免把普通兵计成工兵并占用补队宽限。
   const spawnBuilderPort = (x: number, z: number) => {
     if (d.canSpawn && !d.canSpawn()) return false;
-    const def = d.mobDefs.find((m) => m.canBuild)
-      ?? d.mobDefs.find((m) => m.role === 'assault') ?? d.mobDefs[0];
+    const def = d.mobDefs.find(m => m.canBuild);
     if (!def) return false;
     for (let i = 0; i < 6; i++) {
       const a = Math.random() * Math.PI * 2;

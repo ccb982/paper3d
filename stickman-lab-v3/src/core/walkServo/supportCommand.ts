@@ -155,3 +155,117 @@ export function turnSupportInnerLocal(
   const ou = ux * t, ov = uz * t;
   return { x: foot.x + c * ou + s * ov, z: foot.z - s * ou + c * ov };
 }
+
+
+export interface SupportFootRegionLike {
+  contact?: boolean;
+  supportPolygon?: Array<{ x: number; z: number }>;
+  supportMinX?: number;
+  supportMaxX?: number;
+  supportMinZ?: number;
+  supportMaxZ?: number;
+  cwc?: { copMinX?: number; copMaxX?: number; copMinZ?: number; copMaxZ?: number };
+}
+
+/** 2D (x,z) 凸包（Andrew monotone chain），逆时针/顺时针无关，供 AZR 与余量计算共用。 */
+export function convexHullXZ(points: Array<{ x: number; z: number }>): Array<{ x: number; z: number }> {
+  const pts = points
+    .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.z))
+    .map((p) => ({ x: p.x, z: p.z }))
+    .sort((a, b) => (a.x === b.x ? a.z - b.z : a.x - b.x));
+  if (pts.length <= 1) return pts;
+  const cross = (o: { x: number; z: number }, a: { x: number; z: number }, b: { x: number; z: number }): number =>
+    (a.x - o.x) * (b.z - o.z) - (a.z - o.z) * (b.x - o.x);
+  const lower: Array<{ x: number; z: number }> = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2]!, lower[lower.length - 1]!, p) <= 1e-12) lower.pop();
+    lower.push(p);
+  }
+  const upper: Array<{ x: number; z: number }> = [];
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i]!;
+    while (upper.length >= 2 && cross(upper[upper.length - 2]!, upper[upper.length - 1]!, p) <= 1e-12) upper.pop();
+    upper.push(p);
+  }
+  lower.pop(); upper.pop();
+  return lower.concat(upper);
+}
+
+function footRegionCorners(f: SupportFootRegionLike, inset: number): Array<{ x: number; z: number }> {
+  const m = Math.max(0, inset);
+  const c = f.cwc;
+  const useCwc = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+  if (useCwc(c?.copMinX) && useCwc(c?.copMaxX) && useCwc(c?.copMinZ) && useCwc(c?.copMaxZ)
+    && c!.copMaxX! > c!.copMinX! && c!.copMaxZ! > c!.copMinZ!) {
+    const x0 = c!.copMinX! + m, x1 = c!.copMaxX! - m, z0 = c!.copMinZ! + m, z1 = c!.copMaxZ! - m;
+    const xa = Math.min(x0, x1), xb = Math.max(x0, x1), za = Math.min(z0, z1), zb = Math.max(z0, z1);
+    return [{ x: xa, z: za }, { x: xb, z: za }, { x: xb, z: zb }, { x: xa, z: zb }];
+  }
+  if (Array.isArray(f.supportPolygon) && f.supportPolygon.length >= 3) {
+    return f.supportPolygon.map((p) => ({ x: p.x, z: p.z }));
+  }
+  const x0 = Number(f.supportMinX), x1 = Number(f.supportMaxX), z0 = Number(f.supportMinZ), z1 = Number(f.supportMaxZ);
+  if ([x0, x1, z0, z1].every(Number.isFinite) && x1 > x0 && z1 > z0) {
+    const xa = x0 + m, xb = x1 - m, za = z0 + m, zb = z1 - m;
+    if (xb > xa && zb > za) return [{ x: xa, z: za }, { x: xb, z: za }, { x: xb, z: zb }, { x: xa, z: zb }];
+  }
+  return [];
+}
+
+/**
+ * 双/单支撑 Allowable ZMP Region（AZR）：当前接触脚公共支撑可行区（世界 x,z 凸包）。
+ * 论文（MDPI 2018 Turning Gait）指出转向双支撑两脚 yaw 不同时，AZR 必须取两脚公共支撑区，
+ * 不能只看单一支撑脚 AABB；本函数供命令层/Stage1/诊断共用。
+ */
+export function buildAllowableZmpRegion(
+  feet: readonly SupportFootRegionLike[],
+  inset = 0,
+): Array<{ x: number; z: number }> {
+  const pts: Array<{ x: number; z: number }> = [];
+  for (const f of feet) {
+    if (f.contact === false) continue;
+    pts.push(...footRegionCorners(f, inset));
+  }
+  return convexHullXZ(pts);
+}
+
+/** 点到 AZR 凸包的有符号边距（内正外负），用于统一支撑余量诊断/门控。 */
+export function azrMargin(point: { x: number; z: number }, polygon: Array<{ x: number; z: number }>): number {
+  if (polygon.length < 3) return -1;
+  // 凸包方向：用面积符号决定内侧法线方向。
+  let area = 0;
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i]!, b = polygon[(i + 1) % polygon.length]!;
+    area += a.x * b.z - b.x * a.z;
+  }
+  const sign = area >= 0 ? 1 : -1;
+  let minD = Infinity;
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i]!, b = polygon[(i + 1) % polygon.length]!;
+    const ex = b.x - a.x, ez = b.z - a.z;
+    const len = Math.hypot(ex, ez);
+    if (len < 1e-9) continue;
+    // 2D 有符号距离：左侧为正（面积正时为多边形内部）。
+    const d = (sign * (ex * (point.z - a.z) - ez * (point.x - a.x))) / len;
+    minD = Math.min(minD, d);
+  }
+  return Number.isFinite(minD) ? minD : -1; // 内部边距取正（距离边界最小值）
+}
+
+
+/**
+ * 由站姿 Stage0 支撑 AABB 半宽（含 toe-out 投影）反解脚掌局部半长/半宽。
+ * 行走/转向/站立共用同一几何约定，避免各层重复写投影反解。
+ */
+export function estimateFootLocalHalfExtents(
+  footHalfX: number,
+  footHalfZ: number,
+  footYawRef: { l: number; r: number },
+): { localL: number; localW: number } {
+  const th = Math.max(Math.abs(footYawRef.l), Math.abs(footYawRef.r), 0.08);
+  const ct = Math.cos(th), st = Math.sin(th), c2 = Math.cos(2 * th) || 1;
+  return {
+    localL: Math.max(0.08, Math.min(0.25, (ct * footHalfX - st * footHalfZ) / c2)),
+    localW: Math.max(0.02, Math.min(0.15, (-st * footHalfX + ct * footHalfZ) / c2)),
+  };
+}

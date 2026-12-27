@@ -55,7 +55,7 @@ export const RANGED_TACTICS: UnitTactics = {
 // ============================================================
 // 选位是纯查询。决策和发令仍由 EngineBridge 驱动，阵地内的换墙由队长执行。
 export interface GarrisonSite extends Pt {
-  why: 'sentry' | 'peak' | 'high' | 'cover' | 'line' | 'air';
+  why: 'sentry' | 'peak' | 'high' | 'cover' | 'trench' | 'line' | 'air';
 }
 export interface GarrisonQuery {
   ring?: { minD: number; maxD: number };
@@ -63,6 +63,7 @@ export interface GarrisonQuery {
   standoff: number;
   airHeight?: number;
   secured: readonly Pt[];
+  trenches?: readonly Pt[];
   occupied(x: number, z: number): number;
   reachable(x: number, z: number): boolean;
   previous?: Pt;
@@ -92,7 +93,7 @@ export function rangedGarrisonSpot(ctx: TacticalCtx, from: Pt, sector: number, o
   const ref = playerClose ? ctx.player : ship;
   const baseAngle = Math.atan2(from.z-ship.z,from.x-ship.x);
   let best: GarrisonSite | null = null, bestScore = -Infinity;
-  const consider = (x: number, z: number, sheltered: boolean) => {
+  const consider = (x: number, z: number, sheltered: boolean, trench = false) => {
     const dx = x - ship.x, dz = z - ship.z, d2 = dx*dx + dz*dz;
     if (d2 > outer*outer || d2 < inner*inner) return;
     if (!assault && sector >= 0 && secOfPoint(x,z,ship.x,ship.z) !== sector) return;
@@ -106,7 +107,7 @@ export function rangedGarrisonSpot(ctx: TacticalCtx, from: Pt, sector: number, o
     const same = opts.previous && Math.hypot(opts.previous.x-x,opts.previous.z-z) < 1;
     // 优先有射界的山顶，实掩体和同来向加分。临近友军已占的阵地优先让给原队。
     const angle = Math.cos(Math.atan2(dz,dx) - baseAngle);
-    let score = (peak ? 22 : high ? 10 : 0) + (sheltered ? 14 : 0)
+    let score = (peak ? 22 : high ? 10 : 0) + (trench ? 8 : sheltered ? 14 : 0)
       - Math.abs(d - preferred) * 0.44 - approach * 0.055 + angle * 5
       + (same ? 4 : 0) - opts.occupied(x,z);
     if (exposure > range - 1 && playerClose) score -= 15;
@@ -114,10 +115,11 @@ export function rangedGarrisonSpot(ctx: TacticalCtx, from: Pt, sector: number, o
     if (exposure <= range && !overlooks(ctx,x,z,ref,opts.airHeight ?? 0)) score -= 30;
     if (score <= bestScore) return;
     bestScore = score;
-    best = { x, z, why: air ? 'air' : sheltered ? peak || high ? 'sentry' : 'cover'
+    best = { x, z, why: air ? 'air' : trench ? 'trench' : sheltered ? peak || high ? 'sentry' : 'cover'
         : peak ? 'peak' : high ? 'high' : 'line' };
   };
   for (const c of opts.secured) consider(c.x,c.z,true);
+  if (!air) for (const p of opts.trenches ?? []) consider(p.x,p.z,true,true);
   // 格心与通行表、地形事实表对齐，不能站在两个层高的交界上。
   const startX = Math.floor((ship.x - outer) / L1_CELL) * L1_CELL + L1_CELL / 2;
   const startZ = Math.floor((ship.z - outer) / L1_CELL) * L1_CELL + L1_CELL / 2;

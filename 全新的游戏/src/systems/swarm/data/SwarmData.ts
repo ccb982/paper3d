@@ -22,6 +22,7 @@ import { type TacticalCtx, scoreFor, scoreTileAt } from '../engine/UnitScoring';
 import { rangedGarrisonSpot, type GarrisonQuery, type GarrisonSite } from '../engine/RangedManager';
 import { shieldsTorso, type CoverSite } from '../../../entity/CoverEntity';
 import { coveredSlots } from '../squad/HoldCover';
+import { trenchSeat } from './EngineerTerrain';
 import type { Pt } from '../CoverGeom';
 import { flyerSupportSpot } from '../engine/FlyerManager';
 import { CoverTables } from './CoverTables';
@@ -463,9 +464,9 @@ export class SwarmData {
         }
         if (this.refreshMask) {
           this.refreshMask = false;
-          // ★ 独立坑洞掩码（同锚窗口）：真源 = RasterMap.levelDepthAt（权威挖掘深度）
+          // 壕沟和工事防区以舰为中心。保留固定大小的分帧扫描窗口，远处按需读深度。
           this.holeMask.build({ digDepthAt: (x, z) => raster.levelDepthAt(x, z) },
-            plan.cx, plan.cz);
+            Math.floor(cxs), Math.floor(czs));
           const dbg = typeof location !== 'undefined'
             && (location.search.includes('l1dbg') || location.search.includes('swarmdbg'));
           if (dbg) {
@@ -540,8 +541,8 @@ export class SwarmData {
     return makeCombatCreationPort(this);
   }
 
-  engineerPort(): EngineerPort {
-    return makeEngineerPort(this);
+  engineerPort(guardSlot?: (id: number, anchor: Pt, q: Pt) => boolean): EngineerPort {
+    return makeEngineerPort(this, guardSlot);
   }
 
   /** 旧部署维护（engineeringTick）已删除（用户定 2026-09-25）：战斗队由新引擎发令、工兵由 EngineerManager。 */
@@ -700,14 +701,24 @@ export class SwarmData {
     const ship = this.planning.ship(), assault = this.battlePosture === 'assault';
     const reachable = (px: number,pz: number) => !!opts.airHeight ||
       (this.swarm.reachFrom(sid,px,pz) && this.canAdvanceFrom(px,pz) && !this.isWaterAt(px,pz));
-    const secured: Pt[] = [];
+    const secured: Pt[] = [], trenches: Pt[] = [];
     if (!opts.airHeight) {
       for (const c of this.coverSitesNear(ship.x,ship.z,assault ? opts.range + 5 : 190)) {
         secured.push(...coveredSlots(c, ctx.player, { shelter: (wall,ref,q) => this.shelters(wall,ref,q) }));
       }
     }
+    const raster = RasterMap.current;
+    if (raster && !opts.airHeight) {
+      const ring = this.ring;
+      for (const p of this.fortify.builtList()) {
+        if (p.kind !== 'trench') continue;
+        const d = Math.hypot(p.x-ship.x,p.z-ship.z);
+        if (assault ? d > opts.range-1 : d < ring.minD || (ring.maxD >= 0 && d > ring.maxD)) continue;
+        if (trenchSeat(raster,p,ctx.player)) trenches.push(p);
+      }
+    }
     return rangedGarrisonSpot(ctx,from,secOfPoint(from.x,from.z,ship.x,ship.z),
-      { ...opts, secured, reachable, ring: assault ? undefined : this.ring });
+      { ...opts, secured, trenches, reachable, ring: assault ? undefined : this.ring });
   }
 
   /** ★ 水域查询（地形真相：地块角色 liquid；用户定 2026-09-25 三张表原则） */

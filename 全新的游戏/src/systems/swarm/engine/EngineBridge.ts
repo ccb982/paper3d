@@ -11,10 +11,10 @@ import { SquadManager } from './SquadManager';
 import { MeleeManager } from './MeleeManager';
 import { RangedManager } from './RangedManager';
 import { FlyerManager } from './FlyerManager';
-import { EngineerManager, type EngineerPort } from './EngineerManager';
+import { EngineerManager, type EngineerPort, type EngineerPost } from './EngineerManager';
 import { OrderWriter, SquadOrderStore } from './OrderWriter';
 import { releaseAt } from '../PostureFn';
-import { coverPoint, threePoint, THREAT_NEAR, type Pt } from '../CoverGeom';
+import type { Pt } from '../CoverGeom';
 import { Protect } from './Protect';
 import { rangedStep, type RangedSpot } from './RangedDeploy';
 import type { GarrisonSite } from './RangedManager';
@@ -123,17 +123,12 @@ export class EngineBridge {
   private static readonly PLAN_MOVE_TIMEOUT = 25; // 单段安全超时（秒）
   private static readonly HOLD_R = 8;             // 到达判定（=队长到位口径）
 
-  /** ★ §3.C 总攻掩护施工（用户定 2026-09-29）：工兵 → 保护对象（远程队）/ 动态建造点 / 已建点 */
-  private readonly engineerWard = new Map<number, number>();
-  private readonly wardSpot = new Map<number, { x: number; z: number }>();
   private readonly rangedSpots = new Map<number, RangedSpot>();
   private readonly rangedRetry = new Map<number, number>();
   private rangedAssault = false;
 
   /** 只查询阵地，不产生额外发令口。 */
   garrisonOf(id: number): Readonly<RangedSpot> | undefined { return this.rangedSpots.get(id); }
-  private readonly wardBuilt = new Map<number, { x: number; z: number }>();
-
   /** ★ 飞行支援：非飞行队被打 → 调最近飞行队赶来（支援点=被支援队实时位置，漂移>8m 重发；8s 归建）。 */
   private readonly flyerSupport = new Map<number, { atkId: number; x: number; z: number; hitAt: number }>();
   /** ★ §3.G 工兵保护-支援（用户定 2026-09-29；第一波之后启用） */
@@ -189,8 +184,16 @@ export class EngineBridge {
     this.engineer = new EngineerManager(this.squads, () => {
       const p = this.live.engineer?.() ?? null;
       if (!p) return null;
-      // ★ §3.C：给工兵管理器接上"保护对象建造点"（引擎查询；非保护态返回 null → 走原查询）
-      return { ...p, wardSpot: (id: number) => this.wardSpotOf(id), wardCoverDone: (id: number, x: number, z: number) => this.wardCoverDone(id, x, z), playerOf: () => this.pos.player() };
+      return {
+        ...p, playerOf: () => this.pos.player(),
+        posts: () => this.engineerPosts(),
+        suspended: (id) => {
+          if (!p.assault() && this.writer.store.get(id)?.order.source === 'player') return true;
+          const guard = this.protectorOf.get(id);
+          return this.wave1Sent && (this.live.underAttack?.(id) === true ||
+            (guard !== undefined && this.live.underAttack?.(guard) === true));
+        },
+      };
     });
     this.core = new EngineCore({
       perceive: (now) => this.perceive(now),
@@ -433,7 +436,6 @@ export class EngineBridge {
   /** 管理器只编成/补兵（架构第 9 条；ctx = 只读输入） */
   private decide(now: number): void {
     if (this.directMode) return;
-    this.updateWards();   // §3.C：先算保护对象建造点（管理器本拍取用）
     const ctx = { pos: this.pos, now };
     this.melee.sync();
     this.ranged.sync();
@@ -558,17 +560,18 @@ export class EngineBridge {
       }
       const stale = cur?.order.kind === 'protect' || cur?.order.mission === 'build';
 
-      // ③ 工兵活源（纯数据）：有件→march 到件（施工计时独立）；无件→不发兜底（永不参与 ④）。
+      // 工兵由管理器给定工位或后方集结点，不进入普通近战推进。
       if (rec.role === 'engineer') {
         const t = this.engineer.targets.get(rec.id);
         if (t) {
           // 队令没有 TTL，正常行军期间保持执行腿。走完后离岗才重新派回。
-          const same = cur?.order.mission === 'build' &&
+          const mission = this.engineer.isStaging(rec.id) ? 'stage' : 'build';
+          const same = cur?.order.mission === mission &&
             Math.hypot(cur.order.target.x - t.x, cur.order.target.z - t.z) <= 1 &&
             !(rec.phase === 'done' && Math.hypot(sp.x - t.x, sp.z - t.z) > EngineBridge.HOLD_R);
           if (!same) {
-            // ★ noLock：施工令不做防区夹取（件已由 targetOf 保证在本扇区，见 send 的说明）
-            if (this.send(rec.id, 'march', { x: t.x, z: t.z }, now, { kind: 'act', mission: 'build', force: true, noLock: true })) issued++;
+            // 工位已通过最终分区和可达性检查。
+            if (this.send(rec.id, 'march', { x: t.x, z: t.z }, now, { kind: 'act', mission, force: true, noLock: true })) issued++;
           }
         } else if (cur?.order.source === 'engine') {
           // 工兵无件只取消旧行军，不派巡逻或驻守等兜底任务。
@@ -621,75 +624,18 @@ export class EngineBridge {
     this.dbg.refreshed = 0;
   }
 
-  /** ★ §3.C 总攻掩护施工：工兵配对最近远程（sticky）+ 产出建造点；非总攻清空。 */
-  private updateWards(): void {
+  /** 只提供地面射手已经接到的驻守任务。工兵自己认领，不干预射手移动或开火。 */
+  private engineerPosts(): EngineerPost[] {
+    const out: EngineerPost[] = [];
     const assault = this.live.assault?.() === true;
-    if (!assault) {
-      if (this.engineerWard.size > 0) { this.engineerWard.clear(); this.wardSpot.clear(); this.wardBuilt.clear(); }
-      return;
+    for (const [id, site] of this.rangedSpots) {
+      if (site.assault !== assault || this.squads.get(id)?.role !== 'ranged') continue;
+      const from = this.pos.squad(id);
+      const order = this.writer.store.get(id)?.order;
+      if (!from || order?.mission !== 'garrison' || order.source === 'player') continue;
+      out.push({ id, x: site.x, z: site.z, from, high: site.why === 'peak' || site.why === 'high' });
     }
-    const lv = this.live.squads();
-    const byId = new Map<number, LiveSquad>();
-    for (const r of lv) byId.set(r.id, r);
-    for (const r of lv) {
-      if (r.role !== 'engineer') continue;
-      let w = this.engineerWard.get(r.id);
-      if (w !== undefined && !byId.get(w)) w = undefined;
-      if (w === undefined) {
-        let best: number | undefined;
-        let bd = Infinity;
-        for (const q of lv) {
-          if (q.role !== 'ranged') continue;
-          const d = Math.hypot(q.x - r.x, q.z - r.z);
-          if (d < bd - 1e-9 || (Math.abs(d - bd) < 1e-9 && best !== undefined && q.id < best)) { bd = d; best = q.id; }
-        }
-        if (best !== undefined) {
-          w = best;
-          this.engineerWard.set(r.id, w);
-          this.wardSpot.delete(r.id);
-          this.wardBuilt.delete(r.id);
-        }
-      }
-      if (w === undefined) { this.wardSpot.delete(r.id); continue; }
-      const ward = byId.get(w) as LiveSquad;
-      const built = this.wardBuilt.get(r.id);
-      if (built && Math.hypot(ward.x - built.x, ward.z - built.z) <= 6) { this.wardSpot.delete(r.id); continue; }
-      const p = this.wardBuildPoint(r, ward);
-      // ★ 同点不重建：与落成点 ≤2.5m 一律不产点（防原地刷件被回收）。
-      if (p && built && Math.hypot(p.x - built.x, p.z - built.z) <= 2.5) { this.wardSpot.delete(r.id); continue; }
-      if (p) this.wardSpot.set(r.id, p); else this.wardSpot.delete(r.id);
-    }
-  }
-
-  /** 建造点（与舰共线）：威胁=舰（无舰退玩家）；受护=工兵/保护对象中更靠舰者；落点=受护点朝舰 1.6~3.2m 首可站点。 */
-  private wardBuildPoint(eng: LiveSquad, ward: LiveSquad): Pt | null {
-    // ★ 参照（用户定 2026-09-29）：玩家进到 THREAT_NEAR 内 → 玩家；否则舰
-    const player = this.pos.player();
-    const near = player && Math.hypot(player.x - eng.x, player.z - eng.z) <= THREAT_NEAR;
-    const threat = near ? player : (this.pos.ship() ?? player);
-    if (!threat) return null;
-    const dEng = Math.hypot(eng.x - threat.x, eng.z - threat.z);
-    const dWard = Math.hypot(ward.x - threat.x, ward.z - threat.z);
-    const unit: Pt = dEng < dWard ? { x: eng.x, z: eng.z } : { x: ward.x, z: ward.z };
-    for (const off of [1.6, 2.4, 3.2]) {
-      const p = coverPoint(threat, unit, off);
-      if (!threePoint(threat, unit, p)) continue;
-      if (this.live.blockedAt?.(p.x, p.z) ?? false) continue;
-      if (this.live.canReach && !this.live.canReach(eng.id, p.x, p.z)) continue;
-      return p;
-    }
-    return null;
-  }
-
-  /** 工兵管理器查询口：本拍建造点（null = 非保护状态 → 原查询机制） */
-  wardSpotOf(id: number): { x: number; z: number } | null {
-    return this.wardSpot.get(id) ?? null;
-  }
-
-  /** 掩护掩体落成回执：抑制同点重复产点（直到保护对象移动 >6m） */
-  wardCoverDone(id: number, x: number, z: number): void {
-    this.wardBuilt.set(id, { x, z });
-    this.wardSpot.delete(id);
+    return out;
   }
 
   /** ★ §3.G 工兵保护-支援：只产标签（protect/march）；第一波后启用。 */
@@ -868,11 +814,7 @@ export class EngineBridge {
     opt?: { kind?: SquadOrder['kind']; mission?: string; force?: boolean; noLock?: boolean },
   ): boolean {
     // ★ §0.3 防区锁（2026-09-30）：非总攻 → 引擎令目标夹进该队扇区（环带外的兵不受锁）
-    // ★★ 工兵的**施工令**豁免（2026-11-15「4 队有件、挖坑 0 次」）：
-    //   件点由 `FortifyPlanner.targetOf(sec, …)` 保证在本队扇区内（按 sec 角度过滤）；
-    //   这里再按「队长**当前**所在扇区」夹一次 = 双重约束 —— 队长刚生成/走偏一格跨了扇区，
-    //   目标就会被转到别的角度 ⇒ march 到夹后的点，而 `buildAt` 用**原始件点**算距离
-    //   ⇒ 距离永远 > WORK_R ⇒ t 永不增长 ⇒ 永不施工（掩体也不出）。
+    // 工兵的工位由 EngineerManager 按实际坐标认领，不能按队长当前分区二次夹取。
     // 保护载荷是被保护人的真实位置，防区锁施加在队长解出的拦截点上。
     if (!opt?.noLock && state !== 'protect') target = this.movementCandidate(id, target.x, target.z);
     // 比较的是最终下发的坐标。战线收缩时，未夹取的计划点可能每拍都不同。

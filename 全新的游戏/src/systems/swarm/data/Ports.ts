@@ -5,10 +5,10 @@
 // 工厂只依赖 PortHost 接口（SwarmData 实现），不再把 God Object 撑大。
 // ============================================================
 
-import { RasterMap } from '../../../services/map/RasterMap';
-import { sectorMid } from '../Sectors';
+import { engineerTerrain } from './EngineerTerrain';
+import type { Pt } from '../CoverGeom';
+import { secOfPoint, sectorMid, SECTOR_COUNT } from '../Sectors';
 import { NEED_DONE } from '../FortifyPlanner';
-import { SECTOR_COUNT } from '../Sectors';
 import type { FortifyPlanner } from '../FortifyPlanner';
 import type { TerrainSemantics } from '../TerrainSemantics';
 import type { RosterController } from '../RosterController';
@@ -19,8 +19,6 @@ import type { CreationPort } from '../engine/SquadCreation';
 import { aliveRoleInSector as aliveRoleInSectorFn, fillTargetOf as fillTargetOfFn, combatUnitTarget as combatUnitTargetFn } from './CombatTargets';
 import type { MobRole } from '../engine/contracts';
 
-/** ★ 坑底硬阈值（低于此高度不可走 → 禁止再挖；与 EngineerManager 端口同口径） */
-const FLOOR_MIN = -1.2;
 
 /** 端口宿主（SwarmData 实现；只暴露端口真正需要的东西） */
 export interface PortHost {
@@ -97,7 +95,7 @@ export function makeCombatCreationPort(h: PortHost): CreationPort {
 }
 
 /** ★ 工兵端口（EngineerManager 消费；数据 = 分区/需求/环带/可达 + 施工落地） */
-export function makeEngineerPort(h: PortHost): EngineerPort {
+export function makeEngineerPort(h: PortHost, guardSlot?: (id: number, anchor: Pt, q: Pt) => boolean): EngineerPort {
   const needAt = (x: number, z: number): number | null => (h.onShipPlateau(x, z) ? null : h.fortifyNeed(x, z));
   return {
     band: () => { const b = h.band(); return { rLo: b.rLo, rHi: b.rHi }; },
@@ -122,19 +120,33 @@ export function makeEngineerPort(h: PortHost): EngineerPort {
     refreshSector: (cx, cz, rLo, rHi) => h.fortify.refreshOne(cx, cz, rLo, rHi, needAt),
     pickSpot: (sec, rLo, rHi, canReach, exclude, from) => {
       const s = h.ship();
+      // 区域有无需求只读已扫描首选点，避免第一次决策强制重扫全部八区。
+      if (!canReach && !exclude && !from) {
+        const head = h.fortify.candidates[sec]?.[0];
+        if (!head) return null;
+        const d = Math.hypot(head.x-s.x,head.z-s.z);
+        return d >= rLo-1 && d <= rHi+1 ? head : null;
+      }
       h.fortify.ensureFresh(sec, s.x, s.z, rLo, rHi, needAt, h.postureP);   // ★ 查询前保新
       return h.fortify.targetOf(s.x, s.z, sec, rLo, rHi, NEED_DONE, canReach, exclude, from);
     },
-    canDig: (x, z) => {
-      const raster = RasterMap.current;
-      return !raster || raster.surfaceHeightAt(x, z) - 0.2 >= FLOOR_MIN;
-    },
-    /** ★ 战壕线（S0 勘察的三环直线；每 4m 一个战壕块中心）。
-     *  之前这份数据**零消费者**（只有 LandingTerrain 写入）⇒ 工兵的战壕全靠
-     *  "掩体密度够高时原地挖几个坑" 产生，永远连不成防线。 */
+    ...engineerTerrain(h, guardSlot),
     trenchLine: () => h.defensePlanOf()?.trenchLines ?? null,
-    coversNear: (x, z, r) => h.fortify.countNear(x, z, r),
-    coverCountsBySector: h.coverCountsBySector ?? undefined,
+    // 常规账本包含待物化墙，现场表还可能有读档恢复的墙。已计入的工事只算一次。
+    coversNear: (x, z, r) => {
+      let n = h.fortify.countNear(x,z,r);
+      for (const c of h.system.data.holeTable.covers) {
+        if (c.hp>0 && (x-c.x)**2+(z-c.z)**2 <= r*r && !h.fortify.hasCover(c.x,c.z)) n++;
+      }
+      return n;
+    },
+    coverCountsBySector: h.coverCountsBySector ?? (() => {
+      const counts = Array<number>(SECTOR_COUNT).fill(0), ship = h.ship();
+      for (const c of h.fortify.builtList()) {
+        if (c.kind === 'cover') counts[secOfPoint(c.x,c.z,ship.x,ship.z)]++;
+      }
+      return counts;
+    }),
     cover: (x, z, v, face) => { h.fortify.recordBuilt(x, z, 'cover'); h.buildCover?.(x, z, v, face); },
     requestSpawn: (role, x, z) => role === 'builder' && h.spawnBuilderAt(x, z),
     posture: () => h.postureP,

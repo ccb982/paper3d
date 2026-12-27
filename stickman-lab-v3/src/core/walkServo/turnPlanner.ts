@@ -323,3 +323,50 @@ export function turnYawHold(geom: TurnGeometry, k: number): TurnYawSample {
 export function turnYawProgress(geom: TurnGeometry, completedSteps: number, u: number): number {
   return turnYawSwing(geom, completedSteps + 1, u, 1).psi;
 }
+
+
+const envNumWalk = (k: string, d: number): number => {
+  const v = Number((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[k]);
+  return Number.isFinite(v) ? v : d;
+};
+
+/**
+ * 行走引擎转向几何初始化（命令层唯一入口）：
+ * 把 env 默认值（yaw authority / 收窄步数 / turnWidth）与 WalkTurnOptions 合并后交给 initTurnGeometry。
+ * 引擎不再自己拼 authority 默认值，stand/walk/turn 共用 turnYaw 默认能力。
+ */
+export function initTurnGeometryForWalk(input: {
+  turn: WalkTurnOptions;
+  footL: PlanarPoint2;
+  footR: PlanarPoint2;
+  footYawRef: { l: number; r: number };
+  pelvisYaw0: number;
+}): TurnGeometry {
+  const ti = input.turn;
+  const yawAuthority = {
+    ...resolveTurnYawAuthority({
+      ankleShare: envNumWalk('SQC_FAST_TURN_ANKLE_SHARE', TURN_YAW_AUTHORITY_DEFAULT.ankleShare),
+      ankleMax: envNumWalk('SQC_FAST_TURN_ANKLE_MAX', TURN_YAW_AUTHORITY_DEFAULT.ankleMax),
+      ankleRollComp: envNumWalk('SQC_FAST_TURN_ANKLE_ROLL_COMP', TURN_YAW_AUTHORITY_DEFAULT.ankleRollComp),
+      maxPlantTwist: envNumWalk('SQC_FAST_TURN_MAX_PLANT_TWIST', TURN_YAW_AUTHORITY_DEFAULT.maxPlantTwist),
+      doubleLeadFrac: envNumWalk('SQC_FAST_TURN_DOUBLE_YAW_LEAD_FRAC', TURN_YAW_AUTHORITY_DEFAULT.doubleLeadFrac),
+    }),
+    ...(ti.yawAuthority ?? {}),
+  };
+  const turnCfg: WalkTurnOptions = ti.mode === 'in-place'
+    ? {
+        ...ti,
+        yawAuthority,
+        turnWidth: ti.turnWidth ?? Math.max(0, envNumWalk('SQC_FAST_TURN_WIDTH', 0.24)),
+        narrowSteps: ti.narrowSteps ?? Math.max(1, Math.floor(envNumWalk('SQC_FAST_TURN_NARROW_STEPS', 1))),
+        widenSteps: ti.widenSteps ?? Math.max(0, Math.floor(envNumWalk('SQC_FAST_TURN_WIDEN_STEPS', 2))),
+      }
+    : { ...ti, yawAuthority };
+  return initTurnGeometry({
+    turn: turnCfg,
+    footL: input.footL,
+    footR: input.footR,
+    footYawRef: input.footYawRef,
+    pelvisYaw0: input.pelvisYaw0,
+  });
+}

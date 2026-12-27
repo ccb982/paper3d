@@ -3,7 +3,7 @@
  * node tools/run.mjs test-step-command
  */
 import {
-  allocateTwoFootCop, comCenterTarget, projectToPolygonXZ, swingComCompensation, turnSupportInnerLocal,
+  allocateTwoFootCop, azrMargin, buildAllowableZmpRegion, comCenterTarget, convexHullXZ, estimateFootLocalHalfExtents, projectToPolygonXZ, swingComCompensation, turnSupportInnerLocal,
 } from '../src/core/walkServo/supportCommand';
 import { resolveTurnDoubleEnd, resolveTurnSingleSupportTarget } from '../src/core/walkServo/stepCommand';
 import { clipCopToFoot } from '../src/core/walkServo/walkStage1';
@@ -173,6 +173,30 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   check(turnAir.touchBase, '转向沿用允许触地前确认的既有行为');
   const cruiseAir = evaluateTouchdownGate(t({ contact: false }));
   check(!cruiseAir.touchBase, '直行仍要求真实接触');
+}
+
+// 9) AZR 凸包与边距（双支撑不同脚 yaw 公共支撑区）
+{
+  const hull = convexHullXZ([{ x: 0, z: 0 }, { x: 1, z: 0 }, { x: 1, z: 1 }, { x: 0, z: 1 }, { x: 0.5, z: 0.5 }]);
+  check(hull.length === 4, 'AZR 凸包剔除内部点');
+  const azr = buildAllowableZmpRegion([
+    { contact: true, cwc: { copMinX: -0.1, copMaxX: 0.1, copMinZ: -0.05, copMaxZ: 0.05 } },
+    { contact: true, cwc: { copMinX: 0.3, copMaxX: 0.5, copMinZ: -0.05, copMaxZ: 0.05 } },
+  ], 0);
+  check(azr.length === 4, '双支撑 AZR = 两脚公共支撑凸包');
+  const inside = azrMargin({ x: 0.2, z: 0 }, azr);
+  check(inside > 0.03, 'AZR 内点边距为正');
+  check(azrMargin({ x: 0.2, z: 0.2 }, azr) < 0, 'AZR 外点边距为负');
+  check(azrMargin({ x: 0, z: 0.1 }, buildAllowableZmpRegion([{ contact: false, cwc: { copMinX: -1, copMaxX: 1, copMinZ: -1, copMaxZ: 1 } }])) < 0, '无接触脚时 AZR 无效');
+}
+
+// 10) 脚掌局部半长/半宽反解（toe-out AABB → 局部尺寸）
+{
+  const L = 0.14, W = 0.04, th = 25 * Math.PI / 180;
+  const hx = L * Math.cos(th) + W * Math.sin(th);
+  const hz = L * Math.sin(th) + W * Math.cos(th);
+  const est = estimateFootLocalHalfExtents(hx, hz, { l: th, r: th });
+  check(near(est.localL, L, 1e-9) && near(est.localW, W, 1e-9), '脚掌局部尺寸反解与 toe-out 投影一致');
 }
 
 console.log(JSON.stringify({ pass: true, checks }));

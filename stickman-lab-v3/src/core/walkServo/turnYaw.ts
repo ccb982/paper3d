@@ -222,3 +222,38 @@ export function measureYawRomBudget(input: {
     },
   };
 }
+
+
+/** 将躯干 yaw 目标按当前实际 ROM 余量收口（不改控制器参考，只用于可行性门控/诊断）。 */
+export function clampTorsoYawTargetToRom(
+  currentTorsoYaw: number,
+  targetTorsoYaw: number,
+  rom: YawRomBudget,
+  marginFrac = 0.05,
+): { target: number; clamped: boolean; available: number } {
+  const delta = wrapPi(targetTorsoYaw - currentTorsoYaw);
+  const m = clamp(marginFrac, 0, 0.5);
+  const available = delta >= 0 ? rom.torso.positive * (1 - m) : rom.torso.negative * (1 - m);
+  const mag = Math.abs(delta);
+  if (mag <= available) return { target: currentTorsoYaw + delta, clamped: false, available };
+  return { target: currentTorsoYaw + Math.sign(delta) * available, clamped: true, available };
+}
+
+
+export interface TurnDoubleYawAssistInput {
+  desiredTorsoYawDelta: number;
+  assistGain: number;
+  authority?: Partial<TurnYawAuthority>;
+  hipMax?: number;
+}
+
+/** 双支撑 yaw 闭环补正：把剩余 yaw 误差按公用髋/踝能力分给 qRef（PD 执行）。 */
+export function resolveTurnDoubleYawAssist(input: TurnDoubleYawAssistInput): PlantedYawAllocation {
+  const auth = resolveYawAuthority(input.authority);
+  return allocatePlantedYaw({
+    desiredTorsoYawDelta: input.desiredTorsoYawDelta * Math.max(0, input.assistGain),
+    ankleShare: auth.ankleShare,
+    ankleMax: auth.ankleMax,
+    hipMax: Math.min(auth.hipMax, Math.max(0.02, input.hipMax ?? auth.hipMax)),
+  });
+}

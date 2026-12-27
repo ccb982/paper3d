@@ -2,7 +2,7 @@
 // L1 语义表无头自测（合成地形 → 断言 + 回读指标）
 // 运行：npx esbuild scripts/l1-selftest.ts --bundle --platform=node --format=esm --outfile=scripts/tmp/l1-selftest.mjs && node scripts/tmp/l1-selftest.mjs
 // ============================================================
-import { TerrainSemantics, Sem, SEM_NAMES, type FieldSampler } from '../src/systems/swarm/TerrainSemantics';
+import { TerrainSemantics, KIND, KIND_NAMES, SLOPE_DIR, type FieldSampler } from '../src/systems/swarm/TerrainSemantics';
 import { HoleMask } from '../src/systems/swarm/HoleMask';
 import { HoleTable, HOLE_MIN_DEPTH, HOLE_FULL_DEPTH, HOLE_NEAR_R, HOLE_FAR_R } from '../src/systems/swarm/HoleTable';
 
@@ -17,7 +17,7 @@ function field(hAt: (x: number, z: number) => number, roleAt: (x: number, z: num
 }
 
 function histOf(s: ReturnType<TerrainSemantics['stats']>): string {
-  return SEM_NAMES.map((n) => `${n}:${s.hist[n]}`).join('  ');
+  return KIND_NAMES.map((n) => `${n}:${s.kinds[n]}`).join('  ');
 }
 
 // ---- 1) 平原：开阔地主导，无高地/关口 ----
@@ -26,11 +26,10 @@ function histOf(s: ReturnType<TerrainSemantics['stats']>): string {
   const l1 = new TerrainSemantics();
   l1.build(field(() => 0), 0, 0);
   const s = l1.stats();
-  console.log('  stats:', JSON.stringify({ ms: s.buildMs, passable: s.passable, regions: s.regionCount, concealed: s.concealed }));
-  console.log('  hist: ', histOf(s));
-  ok(s.hist['开阔地'] > s.passable * 0.5, '开阔地占可站格 >50%', `开阔地=${s.hist['开阔地']} passable=${s.passable}`);
-  ok(l1.regionsOf(Sem.HighGround).length === 0, '无高地区块');
-  ok(l1.regionsOf(Sem.Choke).length === 0, '无关口区块');
+  console.log('  hist',histOf(s));
+  ok(s.kinds['平地'] === s.cells, '平原全为平地');
+  ok(s.peakCells + s.plateauCells === 0, '无高地');
+  ok(s.narrow === 0, '无缝道');
 }
 
 // ---- 2) 高斯山：高地 + 迎/背船坡 + 隐蔽 ----
@@ -43,28 +42,17 @@ function histOf(s: ReturnType<TerrainSemantics['stats']>): string {
   const l1 = new TerrainSemantics();
   l1.build(field(hill), 0, 0);
   const s = l1.stats();
-  console.log('  stats:', JSON.stringify({ ms: s.buildMs, regions: s.regionCount, concealed: s.concealed }));
-  console.log('  hist: ', histOf(s));
-  const highs = l1.regionsOf(Sem.HighGround);
-  const top = highs[0];
-  if (top) console.log(`  高地区块: area=${top.area} rep=(${top.rx.toFixed(0)},${top.rz.toFixed(0)}) h=[${top.minH.toFixed(1)},${top.maxH.toFixed(1)}]`);
-  ok(highs.length > 0, '存在高地区块');
-  ok(!!top && Math.hypot(top.rx - 0, top.rz + 60) <= 16, '高地区块代表点在山顶 16m 内', top ? `rep=(${top.rx.toFixed(0)},${top.rz.toFixed(0)})` : 'none');
-  ok(s.hist['迎船坡'] > 0, '有迎船坡格');
-  ok(s.hist['背船坡'] > 0, '有背船坡格');
-  // 迎/背坡向符号：抽样找迎船坡与背船坡格
-  let aspFront = 0, aspBack = 0, nF = 0, nB = 0;
-  for (let z = -140; z <= 140; z += 4) {
-    for (let x = -140; x <= 140; x += 4) {
-      const c = l1.classAt(x, z) as Sem;
-      if (c === Sem.FrontSlope) { aspFront += l1.aspectAt(x, z); nF++; }
-      if (c === Sem.ReverseSlope) { aspBack += l1.aspectAt(x, z); nB++; }
-    }
-  }
-  ok(nF > 0 && aspFront / nF > 0.3, `迎船坡平均坡向 > +0.3（n=${nF}）`, `mean=${(aspFront / Math.max(1, nF)).toFixed(2)}`);
-  ok(nB > 0 && aspBack / nB < -0.3, `背船坡平均坡向 < -0.3（n=${nB}）`, `mean=${(aspBack / Math.max(1, nB)).toFixed(2)}`);
-  ok(l1.concealedAt(0, -140), '山后 (0,-140) 判定为隐蔽（LOS 被山挡）');
-  ok(!l1.concealedAt(0, 80), '舰船南侧 (0,80) 不隐蔽');
+  console.log('  hist',histOf(s));
+  // 当前高地判据同时要求 3×3 平台与外圈落差。圆峰只用来验证坡向和遮蔽。
+  ok(l1.rawHeightAt(0,-60)>24 && l1.isPassableAt(0,-60),'圆峰顶可达海拔 24m 以上');
+  const summit = new TerrainSemantics();
+  summit.build(field((x,z) => Math.max(0,Math.min(6,10-Math.max(Math.abs(x-2),Math.abs(z+58))/2))),0,0);
+  ok(summit.kindAt(2,-58)===KIND.Peak && summit.isPassableAt(2,-58),'独立平顶可部署岗哨');
+  ok(s.frontShip>0 && s.backShip>0,'能区分两侧坡向');
+  ok(l1.slopeDirAt(0,-30)===SLOPE_DIR.Front,'南坡朝舰');
+  ok(l1.slopeDirAt(0,-90)===SLOPE_DIR.Back,'北坡背舰');
+  ok(l1.occludedAt(0, -140), '山后 (0,-140) 判定为隐蔽（LOS 被山挡）');
+  ok(!l1.occludedAt(0, 80), '舰船南侧 (0,80) 不隐蔽');
 }
 
 // ---- 3) 横脊 + 单格门：关口 + 隐蔽区 + 门后可见 ----
@@ -78,11 +66,9 @@ function histOf(s: ReturnType<TerrainSemantics['stats']>): string {
   const l1 = new TerrainSemantics();
   l1.build(field(ridge), 0, 0);
   const s = l1.stats();
-  console.log('  stats:', JSON.stringify({ ms: s.buildMs, regions: s.regionCount, concealed: s.concealed }));
-  console.log('  hist: ', histOf(s));
-  ok(l1.concealedAt(30, -60), '脊后 (30,-60) 隐蔽');
-  ok(!l1.concealedAt(2, -60), '门后 (2,-60) 不隐蔽（可穿过门看到）');
-  ok(s.hist['隐蔽'] > 0, '有隐蔽格（背脊侧）');
+  ok(l1.occludedAt(30, -60), '脊后 (30,-60) 隐蔽');
+  ok(!l1.occludedAt(2, -60), '门后 (2,-60) 不隐蔽（可穿过门看到）');
+  ok(s.occluded > 0, '有隐蔽格（背脊侧）');
 }
 
 // ---- 3b) 双峰鞍部：关口（真实山口，可走） ----
@@ -96,12 +82,13 @@ function histOf(s: ReturnType<TerrainSemantics['stats']>): string {
   const l1 = new TerrainSemantics();
   l1.build(field(saddle), 0, 0);
   const s = l1.stats();
-  console.log('  stats:', JSON.stringify({ ms: s.buildMs, regions: s.regionCount }));
-  console.log('  hist: ', histOf(s));
-  const chokes = l1.regionsOf(Sem.Choke);
-  for (const r of chokes.slice(0, 3)) console.log(`  关区块: area=${r.area} rep=(${r.rx.toFixed(0)},${r.rz.toFixed(0)}) h=[${r.minH.toFixed(1)},${r.maxH.toFixed(1)}]`);
-  ok(chokes.length > 0, '存在关口区块（鞍部）');
-  ok(!!chokes[0] && Math.abs(chokes[0].rx - 2) <= 10 && Math.abs(chokes[0].rz + 40) <= 12, '关口区块在两峰之间', chokes[0] ? `rep=(${chokes[0].rx.toFixed(0)},${chokes[0].rz.toFixed(0)})` : 'none');
+  console.log('  hist',histOf(s));
+  // 结构层标的是可通行的瓶颈格，双峰之间的入口和出口分别断言。
+  for (const z of [-54,-26]) {
+    const neck=l1.cellAt(2,z);
+    ok(neck?.kind===KIND.Gap && neck.narrowW>=1 && neck.narrowW<=2 && l1.isPassableAt(2,z),
+      '鞍部进出口识别为可封口的窄道 z='+z);
+  }
   ok(l1.isPassableAt(2, -40), '鞍部可走');
 }
 
@@ -114,11 +101,11 @@ function histOf(s: ReturnType<TerrainSemantics['stats']>): string {
     return 'ground';
   };
   const l1 = new TerrainSemantics();
-  l1.build(field(() => 0, roleAt), 0, 0);
+  l1.build(field((x,z) => roleAt(x,z)==='pit' ? -20 : 0, roleAt), 0, 0);
   const s = l1.stats();
   console.log('  hist: ', histOf(s));
-  ok(l1.classAt(60, 60) === Sem.Pit, '坑区 → 坑类');
-  ok(l1.classAt(-60, 60) === Sem.Water, '水区 → 水类');
+  ok(l1.rawHeightAt(60,60)===-20,'坑区保留物理高度');
+  ok(l1.kindAt(-60,60)===KIND.Flat,'水域材质与地形结构分开处理');
   ok(!l1.isPassableAt(60, 60), '坑不可走');
   ok(l1.isPassableAt(-60, 60), '水可走');
 }
@@ -139,10 +126,12 @@ function histOf(s: ReturnType<TerrainSemantics['stats']>): string {
   // a) 初始破坏（掩码独立于语义表）：开局既有坑 → build 首扫算进掩码；L1 类不受影响
   ok(mask.isDug(-30, -30), '掩码识别初始破坏格');
   ok(Math.abs(mask.depthAt(-30, -30) - 0.6) < 0.01, '掩码记录挖掘深度');
-  ok(sem.classAt(-30, -30) === Sem.Open, 'L1 纯初始：破坏格仍是平地类（不改变语义类）');
-  ok(sem.stats().hist['开阔地'] === 5329, 'L1 hist 无破坏桶（12 类）');
-  ok(SEM_NAMES.length === 12, 'SEM_NAMES 共 12 类（战壕已剥离）');
-  // b) 打分：近+深 → 高分；深但远 → 分塌；浅但近 → 分塌
+  ok(sem.kindAt(-30,-30)===KIND.Flat,'挖掘不覆盖初始地形结构');
+  ok(sem.stats().kinds['平地']===sem.stats().cells,'掩码不改写地形分类');
+  ok(KIND_NAMES.length===5,'战壕不属于静态结构');
+  const far=new HoleMask();
+  far.build({digDepthAt:(x,z)=>Math.abs(x-160)<2&&Math.abs(z)<2?0.8:0},0,0);
+  ok(far.isDug(160,0)&&!far.isDug(150,0),'落点在窗口之外也能按需读取');
   holes.rebuild(mask, sem, 3, 3);        // 玩家贴近满深探针格 (2,2)=1.2m
   const sProbe = holes.scoreAt(2, 2);     // 深满 × 近(<40m) = 高分
   const sMid = holes.scoreAt(-30, -30);   // 深半(0.6) × 距 45m(≈0.9) = 中分

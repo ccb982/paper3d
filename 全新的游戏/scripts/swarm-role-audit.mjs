@@ -11,6 +11,7 @@ import {KIND,L1_R} from './src/systems/swarm/TerrainSemantics';
 import {secOfPoint} from './src/systems/swarm/Sectors';
 import {SWARM} from './src/systems/swarm/SwarmConfig';
 import {EngineerManager} from './src/systems/swarm/engine/EngineerManager';
+import {wardPieces,trenchSeat} from './src/systems/swarm/data/EngineerTerrain';
 import {coveredSlots} from './src/systems/swarm/squad/HoldCover';
 import {EntityManager} from './src/entity/EntityManager';
 import {CoverEntity,forEachCover,shieldsTorso} from './src/entity/CoverEntity';
@@ -32,7 +33,9 @@ assert.ok(Number.isInteger(seed)&&Number.isInteger(seconds)&&seconds>0);
 let now=0, rng=65020;
 Math.random=()=>((rng=Math.imul(rng,1664525)+1013904223)>>>0)/4294967296;
 Object.defineProperty(performance,'now',{value:()=>now*1000});
-const ship={x:300,y:1,z:300}, player={x:304,y:0,z:302};
+// --front 单独复测玩家逼近东侧防线，默认种子和原始玩家位置不变。
+const front=process.argv.includes('--front');
+const ship={x:300,y:1,z:300}, player=front?{x:448,y:0,z:300}:{x:304,y:0,z:302};
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z), sec=q=>secOfPoint(q.x,q.z,ship.x,ship.z);
 const count=(xs,fn)=>xs.filter(fn).length;
 const bump=(obj,key)=>obj[key]=(obj[key]||0)+1;
@@ -74,22 +77,22 @@ while(!data.stepPlan(0))assert.ok(++slices<3000);
 assert.ok(data.commitPlan(0));
 const pool=swarm.pool, bridge=wire.bridge, eng=bridge.engineer, cores=globalThis.__wire.cores;
 // 只在当前 Node 进程内包裹管理器，保留原来的求值顺序和返回值。
-const records=[], digStarts=[], digs=[], selection={}, attempts={}, used=new Set(), fuse=[];
+const records=[], digStarts=[], digs=[], digCosts=[], selection={}, attempts={}, used=new Set(), fuse=[];
 const mob=roster.map(def=>({id:def.id,seen:0,teams:new Set(),orders:{},actions:0,
   workTicks:0,holdPeak:0,shielded:0,dug:0,final:0,close:0}));
 let job=null, wardAttempts=0, overCap=0, assaultAt=-1, maxBuilders=0, losses=0;
 const dropped={wrongSector:0,sameAsPrevious:0,occupied:0,tactical:0,started:0,other:0};
 const seenDrops=new Map();
-let abandons=0, supportRequests=0, excludedByCap=0, excludedByLast=0;
+let abandons=0;
 // 每次释放预约时区分正常交件、卡住和复检弃件。
 const free=eng.releaseFor;
 eng.releaseFor=function(id){
   const spot=this.spots.get(id);
   if(spot&&this.fortDbg.abandon>abandons){
     abandons=this.fortDbg.abandon;
-    const tactical=!!spot.plan?.[0]&&spot.plan[0].tactic!=='cover';
+    const tactical=spot.tactic==='choke'||spot.tactic==='sentry';
     const tag=cell(spot.x,spot.z);
-    if(this.built.has(spot.x+','+spot.z))dropped.occupied++;
+    if(this.built.has(tag))dropped.occupied++;
     else if(!tactical&&this.zoneOf.get(id)!==sec(spot))dropped.wrongSector++;
     else if(tactical)dropped.tactical++;
     else dropped.other++;
@@ -99,14 +102,23 @@ eng.releaseFor=function(id){
   }
   return free.call(this,id);
 };
-const assign=eng.assign;
+const assign=eng.assign, decisionCosts=[];
 eng.assign=function(ctx){
-  for(const [id] of bridge.wardSpot){
-    supportRequests++;
-    if(this.lastKind.get(id)==='cover')excludedByLast++;
-    else if(data.coverCountsBySector()[this.zoneOf.get(id)]>=5)excludedByCap++;
+  const t0=process.hrtime.bigint();
+  const ret=assign.call(this,ctx);
+  decisionCosts.push(Number(process.hrtime.bigint()-t0)/1e6);
+  assert.equal(this.spots.size,this.reserved.size);
+  assert.equal(this.zoneOf.size,new Set(this.zoneOf.values()).size);
+  const clients=new Set(), counts=data.coverCountsBySector();
+  for(const [id,q] of this.spots){
+    assert.equal(this.zoneOf.get(id),sec(q));
+    assert.equal(this.reserved.get(cell(q.x,q.z)),id);
+    assert.ok(this.targets.has(id));
+    if(q.post){assert.ok(!clients.has(q.post.id));clients.add(q.post.id)}
+    if(q.kind==='cover')assert.ok(++counts[sec(q)]<=5);
   }
-  return assign.call(this,ctx);
+  for(const id of this.work.keys())assert.ok(this.spots.has(id));
+  return ret;
 };
 const cell=(x,z)=>Math.floor(x)+','+Math.floor(z);
 function watchMethod(name,after){
@@ -117,23 +129,31 @@ function watchMethod(name,after){
     return result;
   };
 }
-for(const method of ['behindCoverSpot','nearTrenchPick','nearSpot','pickTactic']){
+for(const method of ['pickWard','pickTrench','pickTactic']){
   watchMethod(method,(r)=>{if(r)bump(selection,method)});
 }
 const perform=eng.buildAt;
-eng.buildAt=function(port,id,s,spot,kind,dt){
-  const ward=kind==='cover'&&port.wardSpot?.(id)===spot;
-  const owner=ward?bridge.engineerWard.get(id):null;
+eng.buildAt=function(port,id,s,spot,dt){
+  const kind=spot.kind;
+  const ward=kind==='cover'&&!!spot.post;
+  const owner=ward?spot.post.id:null;
   const target=owner!=null?swarm.squads.get(owner):null;
   const mate=target?.members.get(target.leaderUid);
-  const type=ward?'ward':eng.spots.get(id)?.plan?.[0]?.tactic??kind;
+  const type=ward?'ward':spot.tactic??kind;
   job={id,type,time:now,zone:eng.zoneOf.get(id),x:spot.x,z:spot.z,worker:{x:s.x,z:s.z},
     owner,mate:mate?{x:mate.x,z:mate.z}:null,stage:data.stage};
   if(ward)wardAttempts++;
-  const result=perform.call(this,port,id,s,spot,kind,dt);
+  const result=perform.call(this,port,id,s,spot,dt);
   if(result==='done'){
     bump(attempts,type);
-    if(kind==='trench')digStarts.push(job);
+    if(kind==='trench'){
+      job.seat=trenchSeat(raster,job,player);
+      job.depth=raster.levelDepthAt(job.x,job.z);
+      job.exit=[[5,0],[-5,0],[0,5],[0,-5]].some(([x,z])=>
+        !data.isWaterAt(job.x+x,job.z+z)&&data.canTraverse(job.x,job.z,job.x+x,job.z+z)&&
+        data.canTraverse(job.x+x,job.z+z,job.x,job.z));
+      digStarts.push(job);
+    }
   }
   job=null;
   return result;
@@ -141,7 +161,9 @@ eng.buildAt=function(port,id,s,spot,kind,dt){
 const dig=data.digTrenchBatch;
 data.digTrenchBatch=points=>{
   for(const q of points)digs.push({...q,id:job.id,time:now});
+  const begin=process.hrtime.bigint();
   dig(points);
+  digCosts.push(Number(process.hrtime.bigint()-begin)/1e6);
 };
 data.buildCover=(x,z,v,face)=>{
   const actual={x,z}, position=sec(actual), before=data.coverCountsBySector()[position];
@@ -175,10 +197,10 @@ if(inject){
   }
 }
 // 同坐标对照，不把天然低地或仅有开挖标签的格子算成新增遮蔽。每 0.5 米采样一次。
-const terrain={lowered:0,missingMask:0,outsideMask:0,held:0,becameHidden:0,heldHidden:0,becameExposed:0,holdRanged:0,rangedHidden:0};
-function blocked(map,q){
+const terrain={lowered:0,heldLowerBody:0,missingMask:0,outsideMask:0,held:0,becameHidden:0,heldHidden:0,becameExposed:0,holdRanged:0,rangedHidden:0};
+function blocked(map,q,height=1.5){
   const n=Math.ceil(dist(player,q)/.5), start=map.surfaceHeightAt(player.x,player.z)+1.6;
-  const end=map.surfaceHeightAt(q.x,q.z)+1.5;
+  const end=map.surfaceHeightAt(q.x,q.z)+height;
   for(let j=1;j<n;j++){
     const t=j/n;
     if(map.surfaceHeightAt(player.x+(q.x-player.x)*t,player.z+(q.z-player.z)*t)>start+(end-start)*t)return true;
@@ -297,6 +319,7 @@ for(let i=1;i<=seconds/dt;i++){
       const anchor=data.holeMask.anchor;
       if(x<anchor.x-L1_R||x>=anchor.x+L1_R||z<anchor.z-L1_R||z>=anchor.z+L1_R)terrain.outsideMask++;
       terrain.held+=+hold;
+      if(hold && !blocked(baseline,pos,.8)&&blocked(raster,pos,.8))terrain.heldLowerBody++;
       terrain.becameHidden+=+(!before&&after);
       terrain.heldHidden+=+(!before&&after&&hold);
       terrain.becameExposed+=+(before&&!after);
@@ -335,21 +358,22 @@ assert.equal(eng.fortDbg.abandon,dropped.wrongSector+dropped.occupied+dropped.ta
 // 单独复现守护点到落墙的偏移，不计入整局。模拟工兵与受保护射手相隔 6 米。
 function wardProbe(){
   const worker={id:41,x:6,z:40}, mate={id:42,x:0,z:40}, threat={x:0,z:0};
-  const planned=bridge.wardBuildPoint.call({
-    pos:{player:()=>threat,ship:()=>threat},
-    live:{canReach:()=>true,blockedAt:()=>false}
-  },worker,mate);
+  const planned=wardPieces(mate,threat)[0];
   if(!planned)return {planned:null};
   let actual;
   const port={ship:()=>threat,playerOf:()=>threat,cover:(x,z,variant,face)=>{actual={x,z,variant,face}},markBuiltOnly:()=>{}};
   const isolated=new EngineerManager(bridge.squads);
-  isolated.spots.set(worker.id,{...planned,at:0,score:0});
-  const status=isolated.buildAt(port,worker.id,worker,planned,'cover',.85);
+  planned.zone=0;planned.kind='cover';
+  const status=isolated.buildAt(port,worker.id,worker,planned,.85);
   const blocks=q=>shieldsTorso({...q,y:0,heading:Math.atan2((q.face??threat).x-q.x,(q.face??threat).z-q.z),
     variant:q.variant??'cover',hp:400},{...threat,y:1.6},{...mate,y:1.5});
   return {planned,status,actual,error:actual?dist(planned,actual):null,planBlocks:blocks(planned),actualBlocks:!!actual&&blocks(actual)};
 }
-const result={seed,seconds,moving,inject,wardProbe:wardProbe(),assaultAt,postures,maxBuilders,losses,maskAnchor:data.holeMask.anchor,recalls:swarm.ledger.recalled,
+digCosts.sort((a,b)=>a-b);
+decisionCosts.sort((a,b)=>a-b);
+const decisionMs={p95:+(decisionCosts[Math.floor(.95*decisionCosts.length)]??0).toFixed(3),
+  max:+(decisionCosts.at(-1)??0).toFixed(3),sweeps:data.fortify.dbg.sweeps,calls:decisionCosts.length};
+const result={seed,seconds,front,decisionMs,moving,inject,wardProbe:wardProbe(),assaultAt,postures,maxBuilders,losses,maskAnchor:data.holeMask.anchor,recalls:swarm.ledger.recalled,
   units:mob.map(({teams,...m})=>({...m,teams:teams.size})),attempts,selection,kinds,
   walls:{total:records.length,liveWater:count(walls,w=>w.water),
     assaultWalls:count(records,w=>w.time>=assaultAt&&assaultAt>0),
@@ -364,15 +388,39 @@ const result={seed,seconds,moving,inject,wardProbe:wardProbe(),assaultAt,posture
     canShield:count(walls,w=>w.canShield),canServe:count(walls,w=>w.canServe),
     stood:count(walls,w=>w.ever.size>0),held:count(walls,w=>w.held.size>0),occupants:used.size,
     in55:count(walls,w=>dist(w.at,ship)<=55),sentryCenters:count(records,w=>w.type==='sentry'&&w.ground===KIND.Peak)},
-  wards:{supportRequests,excludedByLast,excludedByCap,wardAttempts,total:guards.length,actualMismatch:count(guards,w=>w.error>1),median:errors[Math.floor(errors.length/2)]??0,max:errors.at(-1)??0,
+  wards:{candidates:eng.fortDbg.requests,deferredCap:eng.fortDbg.deferredCap,wardAttempts,total:guards.length,actualMismatch:count(guards,w=>w.error>1),median:errors[Math.floor(errors.length/2)]??0,max:errors.at(-1)??0,
     immediate:count(guards,w=>w.shieldAtBirth),near20:count(guards,w=>w.adjacent),protected20:count(guards,w=>w.client)},
-  trenches:{jobs:digStarts.length,unique:union(digStarts),digPoints:digs.length,uniqueDigs:union(digs),
+  trenches:{jobs:digStarts.length,usableAtFinish:count(digStarts,t=>t.seat&&t.exit),
+  noExit:count(digStarts,t=>!t.exit),maxDepth:Math.max(0,...digStarts.map(t=>t.depth)),
+  p95DigMs:+(digCosts[Math.floor(.95*digCosts.length)]??0).toFixed(3),unique:union(digStarts),digPoints:digs.length,uniqueDigs:union(digs),
     dugUnitSeconds:anyDug,underWall:count(records,w=>digs.some(d=>d.time>w.time&&Math.abs(d.x-w.at.x)<3&&Math.abs(d.z-w.at.z)<3))},
   dropped,terrain,fuse,alerts,debug:eng.fortDbg};
 // 最后一秒刚生成的实体可能尚未进入半秒刷新的掩体表。
 result.walls.awaitingSample=records.length-walls.length-lazy.pendingCount;
 assert.ok(result.walls.awaitingSample>=0);
 assert.equal(result.walls.total,result.walls.bySector.reduce((a,b)=>a+b,0));
+if(process.argv.includes('--check')){
+  const w=result.walls,p=result.wardProbe;
+  assert.ok(p.planBlocks&&p.actualBlocks&&p.error===0);
+  for(const key of ['overCap','otherSector','water','sameCell','lessThan2m'])assert.equal(w[key],0,key);
+  assert.equal(result.wards.actualMismatch,0);
+  assert.equal(result.trenches.jobs,result.trenches.unique);
+  assert.equal(result.trenches.underWall,0);
+  assert.equal(result.trenches.noExit,0);
+  assert.ok(result.trenches.maxDepth<=1.001);
+  assert.ok(!result.trenches.jobs || result.trenches.digPoints<=5*result.trenches.uniqueDigs);
+  if(!inject&&!process.argv.includes('--assault'))assert.ok(maxBuilders<=3);
+  if(seconds===600&&[4242,4244,4245].includes(seed)&&!front&&!inject&&!alertTest&&!process.argv.includes('--assault')){
+    assert.ok(result.wards.protected20>0);
+    assert.ok(w.assaultWalls>0&&w.held>0);
+  }
+  if(front&&seed===4242&&seconds>=340&&!moving&&!inject&&!alertTest&&!process.argv.includes('--assault')){
+    assert.ok(result.trenches.usableAtFinish>0);
+    assert.ok(terrain.holdRanged>0);
+  }
+  assert.equal(result.dropped.wrongSector,0);
+}
+if(process.argv.includes('--details'))result.digDetails=digStarts;
 if(process.argv.includes('--details'))result.details=records.map(w=>({...w,ever:[...w.ever],held:[...w.held]}));
 console.log(JSON.stringify(result));
 wire.dispose();swarm.dispose();

@@ -7,6 +7,7 @@
  *   输出 = 各分量 + 是否允许换步；引擎只按结果推进同一套 prep→swing→double→hold 流程。
  */
 import type { StepKind } from './walkStepPlan';
+import { azrMargin, buildAllowableZmpRegion } from './supportCommand';
 
 export type FootGateState = {
   contact: boolean;
@@ -18,6 +19,8 @@ export type FootGateState = {
   supportMaxX?: number;
   supportMinZ?: number;
   supportMaxZ?: number;
+  supportPolygon?: Array<{ x: number; z: number }>;
+  cwc?: { copMinX?: number; copMaxX?: number; copMinZ?: number; copMaxZ?: number };
   gripState?: string;
   gripOk?: boolean;
   gripLevel?: string;
@@ -43,7 +46,6 @@ export interface GateSpec {
   requireComOver: boolean;
   comFwdTol: number;
   comLatTol: number;
-  requireGripState: boolean;
 }
 
 export interface DoubleGateInput {
@@ -91,13 +93,14 @@ export interface DoubleGateOutput {
   comSpeed: number;
   lf: number;
   ll: number;
+  /** 双支撑公共 AZR 对 XCoM 的边距（内正外负）；诊断/后续命令层共用。 */
+  azrMargin: number;
 }
 
 const envNum = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[k]);
   return Number.isFinite(v) ? v : d;
 };
-const envOn = (k: string, d = 0): boolean => envNum(k, d) !== 0;
 
 /** 计划种类 → 门控规格（唯一参数来源；转向与直行只差 StepPlan.kind/几何/可选 yaw）。 */
 export function resolveGateSpec(kind: StepKind, isTurnPlan: boolean, psi: number): GateSpec {
@@ -119,7 +122,6 @@ export function resolveGateSpec(kind: StepKind, isTurnPlan: boolean, psi: number
     requireComOver: false,
     comFwdTol: 0,
     comLatTol: 0,
-    requireGripState: envOn('SQC_FAST_GRIP_GATE', 0),
   };
   if (!turn) return base;
   let latTol = envNum('SQC_FAST_TURN_DOUBLE_COM_LAT_TOL', 0.06);
@@ -149,11 +151,7 @@ export function evaluateDoubleSupportGate(inp: DoubleGateInput): DoubleGateOutpu
   const rearUnloaded = wf.fz <= spec.rearMaxFrac * ws;
   const lostOk = wf.contact || (sf.contact && sf.fz >= spec.stanceMinFrac * ws);
   const tiltOk = Math.abs(inp.pelvisRoll) < spec.rollMax && Math.abs(inp.pelvisPitch) < spec.pitchMax;
-  let feetOk = sf.footTilt < spec.footTiltMax && (!wf.contact || wf.footTilt < spec.footTiltMax);
-  if (spec.requireGripState) {
-    const healthy = (f: FootGateState) => f.gripState !== 'slipping' && f.gripState !== 'rocking' && f.gripState !== 'lost';
-    feetOk = feetOk && healthy(sf) && (!wf.contact || healthy(wf));
-  }
+  const feetOk = sf.footTilt < spec.footTiltMax && (!wf.contact || wf.footTilt < spec.footTiltMax);
   const omegaD = Math.sqrt(9.81 / Math.max(0.3, inp.comY));
   const xcX = inp.comX + inp.comVX / omegaD;
   const xcZ = inp.comZ + inp.comVZ / omegaD;
@@ -188,10 +186,12 @@ export function evaluateDoubleSupportGate(inp: DoubleGateInput): DoubleGateOutpu
   const speedOk = !spec.requireSpeedGate || comSpeed <= spec.comSpeedMax;
   const rearGateOk = spec.requireRearUnloaded ? rearUnloaded : true;
   const stable = stanceOk && rearGateOk && lostOk && tiltOk && feetOk && xcomOk && comOverOk && yawGateOk && speedOk;
+  const azrPoly = buildAllowableZmpRegion([inp.stance, inp.swing], 0);
+  const azrM = azrPoly.length >= 3 ? azrMargin({ x: xcX, z: xcZ }, azrPoly) : 0;
   return {
     stanceOk, rearUnloaded, rearGateOk, lostOk, tiltOk, feetOk,
     xcomOk, comOverOk, yawGateOk, speedOk, stable,
-    xcX, xcZ, comSpeed, lf, ll,
+    xcX, xcZ, comSpeed, lf, ll, azrMargin: azrM,
   };
 }
 
@@ -216,7 +216,6 @@ export interface TouchGateInput {
   gripState?: string;
   actualFootYaw: number;
   targetFootYaw: number;
-  emergencyAbort?: boolean;
 }
 
 export interface TouchGateOutput {
@@ -243,9 +242,7 @@ export interface TouchGateSpec {
   slipMax: number;
   yawMax: number;
   requireYaw: boolean;
-  requireGripState: boolean;
   allowNoContact: boolean;
-  emergencyMinU: number;
 }
 
 export function resolveTouchSpec(kind: StepKind, isTurnPlan: boolean, alignMode: boolean, alignLandingStep: boolean): TouchGateSpec {
@@ -259,9 +256,7 @@ export function resolveTouchSpec(kind: StepKind, isTurnPlan: boolean, alignMode:
       slipMax: envNum('SQC_FAST_TOUCH_SLIP_MAX', 0.08),
       yawMax: envNum('SQC_FAST_TURN_TOUCH_YAW', 0.22),
       requireYaw: true,
-      requireGripState: envOn('SQC_FAST_GRIP_GATE', 0),
       allowNoContact: true,
-      emergencyMinU: envNum('SQC_FAST_TURN_STANCE_LOSS_TOUCH_U', 0.2),
     };
   }
   if (alignLandingStep) {
@@ -274,9 +269,7 @@ export function resolveTouchSpec(kind: StepKind, isTurnPlan: boolean, alignMode:
       slipMax: envNum('SQC_FAST_TOUCH_SLIP_MAX', 0.08),
       yawMax: 0,
       requireYaw: false,
-      requireGripState: false,
       allowNoContact: isTurnPlan,
-      emergencyMinU: envNum('SQC_FAST_TURN_STANCE_LOSS_TOUCH_U', 0.2),
     };
   }
   return {
@@ -287,9 +280,7 @@ export function resolveTouchSpec(kind: StepKind, isTurnPlan: boolean, alignMode:
     slipMax: envNum('SQC_FAST_TOUCH_SLIP_MAX', 0.08),
     yawMax: 0,
     requireYaw: false,
-    requireGripState: false,
     allowNoContact: isTurnPlan,
-    emergencyMinU: envNum('SQC_FAST_TURN_STANCE_LOSS_TOUCH_U', 0.2),
   };
 }
 
@@ -305,11 +296,8 @@ export function evaluateTouchdownGate(inp: TouchGateInput): TouchGateOutput {
   const slipOk = inp.slipSpeed <= spec.slipMax;
   const touchYawErr = Math.abs(Math.atan2(Math.sin(inp.actualFootYaw - inp.targetFootYaw), Math.cos(inp.actualFootYaw - inp.targetFootYaw)));
   const yawOk = !spec.requireYaw || touchYawErr <= spec.yawMax;
-  const touchGripOk = !spec.requireGripState
-    || (inp.contact && inp.gripState !== 'slipping' && inp.gripState !== 'rocking' && inp.gripState !== 'lost');
+  const touchGripOk = true;
   const contactOk = inp.contact || spec.allowNoContact;
-  const touchBase = inp.emergencyAbort
-    ? (inp.swingU > spec.emergencyMinU && contactOk && heightOk)
-    : (inp.swingU > spec.minU && contactOk && touchGripOk && passed && heightOk && tiltOk && slipOk && yawOk);
+  const touchBase = inp.swingU > spec.minU && contactOk && passed && heightOk && tiltOk && slipOk && yawOk;
   return { touchBase, xErr, zErr, passed, heightOk, tiltOk, slipOk, yawOk, touchYawErr, touchGripOk };
 }

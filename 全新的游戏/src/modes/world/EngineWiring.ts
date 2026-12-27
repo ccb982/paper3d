@@ -78,6 +78,14 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
     const def = sq ? host.mobDefs()[sq.mobKind] as { role?: string; isAir?: boolean } | undefined : undefined;
     return sq?.builders ? 'engineer' : def?.isAir ? 'flyer' : def?.role === 'ranged' ? 'ranged' : 'melee';
   };
+  const guardSlot = (id: number, anchor: { x: number; z: number }, q: { x: number; z: number }) => {
+    const sem = swarm.data.semantics;
+    const kind = sem.kindAt(anchor.x,anchor.z);
+    if ((kind === KIND.Peak || kind === KIND.Plateau) && sem.kindAt(q.x,q.z) !== kind) return false;
+    if (swarm.data.battlePosture !== 'assault') return true;
+    const s = host.ship(), sq = swarm.squads.get(id), def = sq && host.mobDefs()[sq.mobKind];
+    return !!s && !!def && Math.hypot(q.x-s.x,q.z-s.z) <= spawner.mobAgentStats(def).range - 1;
+  };
   let bridge: EngineBridge | null = null;
   setLiveOrderSource((id: number) => {
     const cur = bridge?.writer.store.get(id);
@@ -113,14 +121,7 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
       playerPoint: () => host.player(),
       coversNear: (x,z,r) => swarm.data.coverSitesNear(x,z,r),
       shelter: (c, threat, slot) => swarm.data.shelters(c, threat, slot),
-      guardSlot: (id, anchor, q) => {
-        const sem = swarm.data.semantics;
-        const kind = sem.kindAt(anchor.x,anchor.z);
-        if ((kind === KIND.Peak || kind === KIND.Plateau) && sem.kindAt(q.x,q.z) !== kind) return false;
-        if (swarm.data.battlePosture !== 'assault') return true;
-        const s = host.ship(), sq = swarm.squads.get(id), def = sq && host.mobDefs()[sq.mobKind];
-        return !!s && !!def && Math.hypot(q.x-s.x,q.z-s.z) <= spawner.mobAgentStats(def).range - 1;
-      },
+      guardSlot,
       canReach: (id, x, z) => swarm.reachFrom(id, x, z),
       protectNext: (id, x, z, ax, az, r, leg) => {
         const p = swarm.patrolNext(x, z, ax, az, r, leg);
@@ -199,7 +200,7 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
       }
       return out;
     },
-    engineer: () => swarm.data.engineerPort(),
+    engineer: () => swarm.data.engineerPort(guardSlot),
     creation: () => swarm.data.combatCreationPort(),
     posture: () => swarm.data.postureP,
     assault: () => swarm.data.battlePosture === 'assault',

@@ -50,7 +50,9 @@ export class HoleMask {
   depthAt(x: number, z: number): number {
     if (!this.ready) return 0;
     const ix = Math.floor(x - this.sx), iz = Math.floor(z - this.sz);
-    if (ix < 0 || iz < 0 || ix >= MASK_SIDE || iz >= MASK_SIDE) return 0;
+    if (ix < 0 || iz < 0 || ix >= MASK_SIDE || iz >= MASK_SIDE) {
+      return this.src?.digDepthAt(this.sx + ix + 0.5, this.sz + iz + 0.5) ?? 0;
+    }
     return this.depth[iz * MASK_SIDE + ix];
   }
 

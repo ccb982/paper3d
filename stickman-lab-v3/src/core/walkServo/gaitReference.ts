@@ -14,6 +14,7 @@ import {
   rotYaw, turnYawAtStep, turnYawDoubleLead, turnYawHold, turnYawSwingRange,
   type TurnGeometry,
 } from './turnPlanner';
+import { clampTorsoYawTargetToRom, type YawRomBudget } from './turnYaw';
 
 export interface GaitReference2D { x: number; z: number }
 export interface GaitReference {
@@ -48,6 +49,10 @@ export interface TurnGaitReferenceInput {
   footLocalW: number;
   turnDoubleStart: GaitReference2D | null;
   comI: ComIntegralState;
+  /** 当前髋/踝实测 ROM 余量（可选；仅双支撑 yaw lead 参考按余量收口）。 */
+  yawRom?: YawRomBudget;
+  currentTorsoYaw?: number;
+  romMargin?: number;
 }
 
 export interface TurnGaitReferenceOutput {
@@ -90,11 +95,36 @@ export function resolveGaitYaw(
   return { psi: 0, psiD: 0, psiDD: 0 };
 }
 
+/** 转向计划 yaw 目标（含双支撑 lead；若提供当前 ROM 余量则把双支撑 lead 收口到可达范围）。 */
+export function resolveTurnYawTarget(input: {
+  geom: TurnGeometry;
+  mode: TurnGaitReferenceInput['mode'];
+  completedSteps: number;
+  modeT: number;
+  S: number;
+  yawRom?: YawRomBudget;
+  currentTorsoYaw?: number;
+  romMargin?: number;
+}): { psi: number; psiD: number; psiDD: number; clamped: boolean } {
+  const yaw = resolveGaitYaw(input.geom, input.mode, input.completedSteps, input.modeT, input.S);
+  if (!input.yawRom || input.currentTorsoYaw === undefined || input.mode !== 'double') {
+    return { ...yaw, clamped: false };
+  }
+  const targetAbs = input.geom.pelvisYaw0 + yaw.psi;
+  const clamped = clampTorsoYawTargetToRom(input.currentTorsoYaw, targetAbs, input.yawRom, input.romMargin ?? 0.05);
+  if (!clamped.clamped) return { ...yaw, clamped: false };
+  // 固定脚可用扭转到上限：参考目标停在可达处（导数置零），不再把髋往限位里推。
+  return { psi: clamped.target - input.geom.pelvisYaw0, psiD: 0, psiDD: 0, clamped: true };
+}
+
 /** 转向参考求解（从 FastWalkEngine.turnRefNow 迁出的纯命令层实现，行为逐项保持）。 */
 export function resolveTurnGaitReference(inp: TurnGaitReferenceInput): TurnGaitReferenceOutput {
   const geom = inp.geom;
   const opt = geom.opt;
-  const yaw = resolveGaitYaw(geom, inp.mode, inp.completedSteps, inp.modeT, inp.S);
+  const yaw = resolveTurnYawTarget({
+    geom, mode: inp.mode, completedSteps: inp.completedSteps, modeT: inp.modeT, S: inp.S,
+    yawRom: inp.yawRom, currentTorsoYaw: inp.currentTorsoYaw, romMargin: inp.romMargin,
+  });
   const { psi, psiD, psiDD } = yaw;
   let comI = inp.comI;
 

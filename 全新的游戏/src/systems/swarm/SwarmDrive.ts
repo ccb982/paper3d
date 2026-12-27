@@ -59,7 +59,8 @@ export function driveAgent(host: DriveHost, i: number, dt: number, now: number):
       if (!step.dx && !step.dz && !step.climbing) break;
     }
   }
-  if ((_sep.x || _sep.z) && (air || host.nav.validLanding(p.x[i], p.z[i],
+  // 攀爬承诺期间由坡道控制法向推进与横向回中，邻兵分离不能把单位挤出已认领的坡带。
+  if (!p.core[i].climbing && (_sep.x || _sep.z) && (air || host.nav.validLanding(p.x[i], p.z[i],
     Math.fround(p.x[i] + _sep.x), Math.fround(p.z[i] + _sep.z)))) {
     p.shiftAgent(i, _sep.x, _sep.z);
   }

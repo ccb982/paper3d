@@ -9,11 +9,12 @@ import {
 import { qFromRotVec, qRotateVec } from '../src/core/quat';
 import {
   allocatePlantedYaw, ankleYawAssist, plantedYawFromJoints, PLANTED_YAW_ANKLE_MAX, PLANTED_YAW_HIP_MAX,
-  PLANTED_YAW_TORSO_PER_JOINT, PLANTED_YAW_CAPABILITY, resolveYawAuthority, splitRelativeYaw, measureYawRomBudget,
+  PLANTED_YAW_TORSO_PER_JOINT, PLANTED_YAW_CAPABILITY, resolveYawAuthority, splitRelativeYaw, measureYawRomBudget, clampTorsoYawTargetToRom, resolveTurnDoubleYawAssist,
 } from '../src/core/walkServo/turnYaw';
 import {
   resolveGaitYaw, resolveTurnGaitReference, resolveWalkGaitReference, copTargetFromGaitReference,
 } from '../src/core/walkServo/gaitReference';
+import { resolveTurnSwingFoothold } from '../src/core/walkServo/turnFootstepCommand';
 
 let checks = 0;
 function check(ok: boolean, name: string): void {
@@ -168,6 +169,10 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   check(near(budget.hip.negative, Math.min(hi - 0.60, 0.10 + hi), 1e-9), 'yaw 余量按当前角度而非零位计算（负向取两腿较小值）');
   check(budget.hip.negative < hi - 0.10 && budget.hip.positive > 0.5, '髋接近限位时正/负余量不对称');
   check(near(budget.torso.negative, PLANTED_YAW_TORSO_PER_JOINT * (budget.hip.negative + budget.ankle.negative), 1e-9), '躯干 yaw 余量 = K·(两腿髋+踝可用余量)');
+  const clampedPos = clampTorsoYawTargetToRom(0, 1.0, budget, 0.05);
+  check(clampedPos.clamped && near(Math.abs(clampedPos.target), budget.torso.positive * 0.95, 1e-9), '目标超出当前 ROM 时收口到可用躯干 yaw');
+  const within = clampTorsoYawTargetToRom(0, 0.1, budget, 0.05);
+  check(!within.clamped && near(within.target, 0.1, 1e-9), '目标在 ROM 内保持不变');
 
   check(PLANTED_YAW_HIP_MAX <= 40 * Math.PI / 180 && PLANTED_YAW_ANKLE_MAX <= 10 * Math.PI / 180, '安全上限在关节硬限内');
   // 踝同向助力：+share 与髋同号；反向补偿与髋异号
@@ -277,6 +282,32 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   });
   const holdInside = Math.max(-1.6, Math.min(1.6, 6 * (com.x - 0.02) + 8 * com.vx));
   check(near(holdCop.x, com.x + holdInside / (wp * wp), 1e-9), '保持 CoP 与统一律+夹幅等价');
+}
+// 9) 转向摆动落脚命令（命令层统一输出 StepPlan + 转向捕获诊断）
+{
+  const geom = initTurnGeometry({
+    turn: { mode: 'in-place', headingDelta: -1.6 },
+    footL: { x: 0.02, z: 0.12 }, footR: { x: 0.02, z: -0.12 },
+    footYawRef: { l: 0, r: 0 }, pelvisYaw0: 0,
+  });
+  const res = resolveTurnSwingFoothold({
+    geom, side: 'l', completedSteps: 0,
+    stanceFoot: { x: 0.02, z: -0.12, yaw: 0 },
+    com: { x: 0.02, z: 0, vx: 0, vz: 0 }, comY: 0.93, remaining: 0.9,
+    vRefStart: 0, aRef: 0, velocityGain: 1, copMinX: -0.1, copMaxX: 0.1,
+  });
+  check(res.plan.kind === 'turn' && Number.isFinite(res.targetX) && Number.isFinite(res.targetZ), '转向摆动落脚输出标准 StepPlan/目标');
+  check(res.debug.source === 'turn' && Number.isFinite(res.debug.turn.captureX) && Number.isFinite(res.debug.turn.correctionZ), '转向落脚命令返回捕获诊断');
+  check(res.plan.targetX === res.targetX && res.plan.targetZ === res.targetZ, 'StepPlan 落点与命令目标一致');
+}
+
+// 10) 双支撑 yaw 闭环补正命令（公用髋/踝分配）
+{
+  const assist = resolveTurnDoubleYawAssist({ desiredTorsoYawDelta: -0.4, assistGain: 0.5, hipMax: 0.45 });
+  check(near(assist.torsoYawAchieved + assist.residual, -0.2, 1e-9), '双支撑 yaw 补正按 assistGain 缩放目标');
+  check(Math.abs(assist.hipDelta) <= 0.45 + 1e-9 && Math.abs(assist.ankleDelta) <= PLANTED_YAW_ANKLE_MAX + 1e-9, '双支撑 yaw 补正遵守公用髋/踝上限');
+  const off = resolveTurnDoubleYawAssist({ desiredTorsoYawDelta: -0.4, assistGain: 0 });
+  check(off.hipDelta === 0 && off.ankleDelta === 0, 'assistGain=0 时不写 yaw 补正');
 }
 
 console.log(JSON.stringify({ pass: true, checks }));

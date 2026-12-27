@@ -334,15 +334,21 @@ export class SquadNavigator {
     const t = this.table;
     if (!t?.ready) return null;
     const a = Math.atan2(q.z - z, q.x - x);
+    let fallback: ViaPt | null = null;
     for (const turn of [side, -side, 2]) {
       const gx = x + 4 * Math.cos(a + turn * Math.PI / 2);
       const gz = z + 4 * Math.sin(a + turn * Math.PI / 2);
       const seg = canSegment(t, x, z, gx, gz);
       if (!seg.ok || seg.climb || !t.reachable(gx, gz, target.x, target.z)) continue;
       if (coverBlocksLine(x, z, gx, gz)) continue;
-      return { x: gx, z: gz };
+      // 能横移未必能前进。优先选绕过障碍之后还有一格通路的方向，防止反复回到同一墙角。
+      const p = { x:gx, z:gz };
+      fallback ??= p;
+      const tx = gx + 4*Math.cos(a), tz = gz + 4*Math.sin(a);
+      if (turn !== 2 && canSegment(t,gx,gz,tx,tz).ok && t.reachable(tx,tz,target.x,target.z) &&
+          !coverBlocksLine(gx,gz,tx,tz)) return p;
     }
-    return null;
+    return fallback;
   }
 
   ensurePath(_squads: SquadTable, squad: Squad, st: SquadOrderState, now: number, leaderAir = false): void {

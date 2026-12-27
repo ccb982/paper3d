@@ -137,7 +137,8 @@ export class FortifyPlanner {
   get builtVersion(): number { return this.version; }
 
   private keyFor(x: number, z: number, kind: 'cover' | 'trench'): string {
-    return kind + ':' + bonusKey(x, z);
+    // 邻近两座墙可同属一个 4m 评分格，销毁时也必须各自精确销账。
+    return kind === 'cover' ? 'cover:' + x + ',' + z : 'trench:' + bonusKey(x, z);
   }
 
   recordBuilt(x: number, z: number, kind: 'cover' | 'trench'): void {
@@ -146,6 +147,10 @@ export class FortifyPlanner {
     if (old?.x === x && old.z === z) return;
     this.builtCovers.set(key, { x, z, kind });
     this.version++;
+  }
+
+  hasCover(x: number, z: number): boolean {
+    return this.builtCovers.has(this.keyFor(x,z,'cover'));
   }
 
   /** 只撤销曾物化且确实消失的那一件，保护同格战壕与尚未物化的新件。 */

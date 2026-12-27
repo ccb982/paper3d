@@ -376,6 +376,14 @@ for(const s of burst)testNav.ensurePath(null,{...squad,id:s.squadId},s,23);
 assert.equal(burst.filter(s=>s.corridor).length,NAV.LEADER_BUDGET);
 for(const now of [23.1,23.2,23.3])for(const s of burst)testNav.ensurePath(null,{...squad,id:s.squadId},s,now);
 assert.ok(burst.every(s=>s.corridor));
+// 左右都能横移。左侧紧贴下一面墙时，应选择还有前进空间的右侧。
+{
+  const sideNav=new SquadNavigator();
+  const grid={...open,ready:true,canStand:()=>true,reachable:()=>true,
+    heightAt:()=>0,climbAt:()=>false,canStep:(x,z,dx,dz)=>!(x<0&&dz>0)};
+  sideNav.setPathTable(grid);
+  assert.ok(sideNav.escape(2,2,{x:2,z:6},{x:2,z:26},1).x>2);
+}
 const pool=new AgentPool();
 pool.count=2; pool.swarmUid[0]=9090; pool.swarmUid[1]=9091;
 const own=pool.core[1];
