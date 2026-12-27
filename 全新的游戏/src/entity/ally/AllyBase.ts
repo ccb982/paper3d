@@ -26,6 +26,7 @@ import { executeAttack } from '../../services/combat/Attack';
 import { queryFinalStats } from '../../services/combat/FinalStats';
 import type { ShadowFrameSource } from '../../services/render/SilhouetteShadow';
 import { playSfx } from '../../services/audio/Sfx';
+import { HealthBar, FRIENDLY_HEALTH_COLOR } from '../../services/fx/HealthBar';
 
 
 
@@ -135,6 +136,11 @@ export abstract class AllyBase extends EntityBase {
     // 按画布宽高比设贴片尺寸（宽 = scale；不压扁）
     const r = this.renderer as unknown as { setScaleKeepAspect?: (s: number) => void } | null;
     r?.setScaleKeepAspect?.(opts.scale ?? 1.2);
+    // All allied sprites share the existing health effect slot and batch; no per-unit meshes.
+    if (!this.getEffect('health')) this.attachEffect('health', new HealthBar(scene, this, {
+      width: 0.9, height: 0.08, color: FRIENDLY_HEALTH_COLOR,
+      offsetY: () => (this.renderer?.healthBarTopOffset() ?? .5) + this.heightOffset() + .18,
+    }));
   }
 
   /** 渲染器统一为无人机复合渲染（主体 FTX + 双翼 VAT）

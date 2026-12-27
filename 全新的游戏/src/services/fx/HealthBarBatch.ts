@@ -3,7 +3,7 @@
 // ============================================================
 // 收敛前：每个实体一组 `2×PlaneGeometry + 2×MeshBasicMaterial + Group`，
 //   升格层上限 L3_CAP=128 ⇒ 最坏 512 个 GPU 对象 / 256 次 draw call。
-// 现在：底部条 + 前景条各 1 个 InstancedMesh（固定 CAPACITY 槽）⇒ **2 次 draw call**，
+// 现在：底部条 + 前景条各 1 个 InstancedMesh（按需扩容槽位）⇒ **2 次 draw call**，
 //   每实体只占一个槽（int）+ 一份 CPU 端状态（位置 / 比例 / 尺寸）。
 //
 // ★ 血条挂在实体特效槽（EntityEffect），是**常驻**对象：不走"播完回收"那套池，
@@ -16,7 +16,7 @@
 import * as THREE from 'three';
 
 /** 槽位上限（L3_CAP=128 的敌人 + 掉落物 + 掩体的余量） */
-const CAPACITY = 256;
+const INITIAL_CAPACITY = 256;
 
 const _pos = new THREE.Vector3();
 const _offset = new THREE.Vector3();
@@ -43,36 +43,35 @@ class HealthBarBatchImpl {
   private bg: THREE.InstancedMesh | null = null;
   private fg: THREE.InstancedMesh | null = null;
   private next = 0;
+  private active = 0;
   private readonly freeList: number[] = [];
-  private readonly used = new Uint8Array(CAPACITY);
+  private used = new Uint8Array(INITIAL_CAPACITY);
   /** 1 = 可见（实体没被剔除） */
-  private readonly shown = new Uint8Array(CAPACITY);
-  private readonly px = new Float32Array(CAPACITY);
-  private readonly py = new Float32Array(CAPACITY);
-  private readonly pz = new Float32Array(CAPACITY);
+  private shown = new Uint8Array(INITIAL_CAPACITY);
+  private px = new Float32Array(INITIAL_CAPACITY);
+  private py = new Float32Array(INITIAL_CAPACITY);
+  private pz = new Float32Array(INITIAL_CAPACITY);
   /** 血量比例（0~1） */
-  private readonly ratio = new Float32Array(CAPACITY);
-  private readonly w = new Float32Array(CAPACITY);
-  private readonly h = new Float32Array(CAPACITY);
-  private warnedFull = false;
+  private ratio = new Float32Array(INITIAL_CAPACITY);
+  private w = new Float32Array(INITIAL_CAPACITY);
+  private h = new Float32Array(INITIAL_CAPACITY);
 
-  /** 占用一个槽；返回 -1 = 满（该实体不显示血条，不抢占别人的） */
+
+  /** Occupy a slot; grow the shared buffers only when actual concurrency requires it. */
   acquire(scene: THREE.Scene, opts: HealthBarSlotOptions): number {
     this.ensureScene(scene);
 
     let idx: number;
     if (this.freeList.length > 0) {
       idx = this.freeList.pop()!;
-    } else if (this.next < CAPACITY) {
-      idx = this.next++;
     } else {
-      if (!this.warnedFull) {
-        this.warnedFull = true;
-        console.warn(`[HealthBarBatch] 槽位已满（${CAPACITY}），后续实体不显示血条`);
-      }
-      return -1;
+      if (this.next >= this.used.length) this.grow();
+      idx = this.next++;
     }
 
+    this.active++;
+    this.bg!.count = this.next;
+    this.fg!.count = this.next;
     this.used[idx] = 1;
     this.shown[idx] = 1;
     this.w[idx] = opts.width;
@@ -89,23 +88,24 @@ class HealthBarBatchImpl {
   }
 
   release(idx: number): void {
-    if (idx < 0 || idx >= CAPACITY || !this.used[idx]) return;
+    if (idx < 0 || idx >= this.used.length || !this.used[idx]) return;
     this.used[idx] = 0;
     this.shown[idx] = 0;
     this.hide(idx);
     this.freeList.push(idx);
+    if (--this.active === 0) { this.bg!.count = 0; this.fg!.count = 0; }
   }
 
   /** 可见性：隐藏要**立刻**写零矩阵，否则实体被剔除后血条会留在屏幕上（幽灵血条） */
   setVisible(idx: number, visible: boolean): void {
-    if (idx < 0 || idx >= CAPACITY || !this.used[idx]) return;
+    if (idx < 0 || idx >= this.used.length || !this.used[idx]) return;
     this.shown[idx] = visible ? 1 : 0;
     if (!visible) this.hide(idx);
   }
 
   /** 记录位置与血量比例（矩阵留到 render 阶段算，因为要相机朝向） */
   updateState(idx: number, x: number, y: number, z: number, ratio: number): void {
-    if (idx < 0 || idx >= CAPACITY || !this.used[idx]) return;
+    if (idx < 0 || idx >= this.used.length || !this.used[idx]) return;
     this.px[idx] = x;
     this.py[idx] = y;
     this.pz[idx] = z;
@@ -114,7 +114,7 @@ class HealthBarBatchImpl {
 
   /** 写矩阵（每实体每帧一次，只动自己那一格） */
   render(idx: number, camera: THREE.Camera): void {
-    if (idx < 0 || idx >= CAPACITY || !this.used[idx] || !this.bg || !this.fg) return;
+    if (idx < 0 || idx >= this.used.length || !this.used[idx] || !this.bg || !this.fg) return;
     if (!this.shown[idx]) return;
 
     const width = this.w[idx];
@@ -160,10 +160,37 @@ class HealthBarBatchImpl {
     this.fg = null;
     this.scene = null;
     this.next = 0;
+    this.active = 0;
     this.freeList.length = 0;
     this.used.fill(0);
     this.shown.fill(0);
-    this.warnedFull = false;
+  }
+
+  /** Expand without changing slot IDs, materials, geometries, or the two-draw architecture. */
+  private grow(): void {
+    const oldCapacity = this.used.length, capacity = oldCapacity * 2;
+    const bytes = (old: Uint8Array) => { const next = new Uint8Array(capacity); next.set(old); return next; };
+    const floats = (old: Float32Array) => { const next = new Float32Array(capacity); next.set(old); return next; };
+    this.used = bytes(this.used); this.shown = bytes(this.shown);
+    this.px = floats(this.px); this.py = floats(this.py); this.pz = floats(this.pz);
+    this.ratio = floats(this.ratio); this.w = floats(this.w); this.h = floats(this.h);
+    const resize = (old: THREE.InstancedMesh): THREE.InstancedMesh => {
+      const mesh = new THREE.InstancedMesh(old.geometry, old.material, capacity);
+      mesh.renderOrder = old.renderOrder; mesh.frustumCulled = false; mesh.count = this.next;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.instanceMatrix.array.set(old.instanceMatrix.array);
+      for (let i = oldCapacity; i < capacity; i++) mesh.setMatrixAt(i, _HIDDEN);
+      mesh.instanceMatrix.needsUpdate = true;
+      if (old.instanceColor) {
+        const color = new Float32Array(capacity * 3);
+        color.set(old.instanceColor.array);
+        mesh.instanceColor = new THREE.InstancedBufferAttribute(color, 3);
+        mesh.instanceColor.needsUpdate = true;
+      }
+      old.removeFromParent(); old.dispose(); this.scene!.add(mesh);
+      return mesh;
+    };
+    this.bg = resize(this.bg!); this.fg = resize(this.fg!);
   }
 
   private hide(idx: number): void {
@@ -186,11 +213,12 @@ class HealthBarBatchImpl {
       depthTest: true, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
     });
-    this.bg = new THREE.InstancedMesh(bgGeo, bgMat, CAPACITY);
+    this.bg = new THREE.InstancedMesh(bgGeo, bgMat, this.used.length);
     this.bg.renderOrder = 20;
     this.bg.frustumCulled = false;
-    this.bg.count = CAPACITY;
-    for (let i = 0; i < CAPACITY; i++) this.bg.setMatrixAt(i, _HIDDEN);
+    this.bg.count = 0;
+    this.bg.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < this.used.length; i++) this.bg.setMatrixAt(i, _HIDDEN);
     this.bg.instanceMatrix.needsUpdate = true;
     scene.add(this.bg);
 
@@ -202,11 +230,12 @@ class HealthBarBatchImpl {
       depthTest: true, depthWrite: false,
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
     });
-    this.fg = new THREE.InstancedMesh(fgGeo, fgMat, CAPACITY);
+    this.fg = new THREE.InstancedMesh(fgGeo, fgMat, this.used.length);
     this.fg.renderOrder = 21;
     this.fg.frustumCulled = false;
-    this.fg.count = CAPACITY;
-    for (let i = 0; i < CAPACITY; i++) this.fg.setMatrixAt(i, _HIDDEN);
+    this.fg.count = 0;
+    this.fg.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < this.used.length; i++) this.fg.setMatrixAt(i, _HIDDEN);
     this.fg.instanceMatrix.needsUpdate = true;
     scene.add(this.fg);
 

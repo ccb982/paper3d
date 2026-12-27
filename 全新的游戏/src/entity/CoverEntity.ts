@@ -14,7 +14,7 @@ import type * as THREE from 'three';
 import { StructureEntity, type StructureOptions } from './StructureEntity';
 import type { EntityManager } from './EntityManager';
 import { addStaticObstacleRect, removeStaticObstacle } from '../services/physics/StaticObstacleRegistry';
-import { HealthBar } from '../services/fx/HealthBar';
+import { HealthBar, FRIENDLY_HEALTH_COLOR } from '../services/fx/HealthBar';
 import { GROUP_WALL, GROUP_COVER_PLAYER, GROUP_COVER_SOLID } from '../services/physics/PhysicsWorld';
 import { RasterMap } from '../services/map/RasterMap';
 import {
@@ -430,6 +430,7 @@ export class CoverEntity extends StructureEntity {
     this.attachEffect('health', new HealthBar(scene, this, {
       width: 1.2,
       offsetY: COVER_H + 0.4,
+      color: this.owner === 'player' ? FRIENDLY_HEALTH_COLOR : 0xff3333,
     }));
     // ★ 角色阻挡（所有 CharacterBase 的 separateFromStatics 消费）：
     //   半宽/半厚/半高；yaw = 墙朝向；walkableTop=true（顶面可站/可攀）

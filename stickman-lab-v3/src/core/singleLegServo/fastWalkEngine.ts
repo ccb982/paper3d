@@ -29,7 +29,10 @@ import {
 } from '../walkServo/turnYaw';
 import { resolveTurnDoubleEnd, resolveTurnSingleSupportTarget } from '../walkServo/stepCommand';
 import { evaluateDoubleSupportGate, evaluateTouchdownGate } from '../walkServo/stepGate';
-import { resolveTurnGaitReference, type GaitReference } from '../walkServo/gaitReference';
+import {
+  resolveTurnGaitReference, resolveWalkGaitReference, copTargetFromGaitReference,
+  type GaitReference, type GaitTrackingGains,
+} from '../walkServo/gaitReference';
 import { allocateTwoFootCop, comCenterTarget, turnSupportInnerLocal } from '../walkServo/supportCommand';
 import { solveWalkStage1 } from '../walkServo/walkStage1';
 import { propose, PRI } from '../proposalBus';
@@ -1118,31 +1121,42 @@ export class FastWalkEngine {
         }
       }
     }
-    let aCmdX = clamp((aPlan + velGainX * (vp.v - comVX)) * capThrottle, -1.4, 1.4);
-    if (this.mode === 'prep') {
-      const kpX = envNum('SQC_FAST_PREP_X_KP', 3.0);
-      aCmdX = clamp(-velGainX * comVX + kpX * (this.xHold - comX), -1.4, 1.4);
-    }
-    let pX = comX - (h / G) * aCmdX;
     const kDcm = envNum('SQC_FAST_DCM_K', 1.4) * (startStep ? envNum('SQC_FAST_START_DCM_GAIN', 1.2) : 1);
-    const xi = comZ + comVZ / wp;
-    const xiDes = latRef.z + latRef.vz / wp;
-    const xiDotDes = latRef.vz + latRef.az / wp;
-    let pZ = xi - xiDotDes / wp + (kDcm / wp) * (xi - xiDes);
-    if (this.mode === 'hold') {
+    // 统一 CoP 跟踪：直行/对齐/保持/转向都先得到同一 GaitReference，再走同一 copTargetFromGaitReference。
+    // 转向不另写 DCM 方程；差异只在参考来源（turnRef vs walkRef）与跟踪增益（DCM/直行/保持）。
+    const comTrack = { x: comX, vx: comVX, z: comZ, vz: comVZ };
+    let gaitRef: GaitReference;
+    let trackingGains: GaitTrackingGains;
+    if (turnPath && turnRef && this.mode !== 'prep' && this.mode !== 'hold') {
+      gaitRef = turnRef;
+      trackingGains = { kpX: kDcm * wp, kvX: wp + kDcm, kpZ: kDcm * wp, kvZ: wp + kDcm };
+    } else if (this.mode === 'hold') {
+      gaitRef = resolveWalkGaitReference({
+        xRef: feetMidX, vRef: 0, aRef: 0,
+        latRef: { z: feetMidZ, vz: 0, az: 0 }, pelvisYaw0: this.pelvisYaw0,
+      });
       const kH = envNum('SQC_FAST_HOLD_KP', 6.0), dH = envNum('SQC_FAST_HOLD_KD', 8.0);
-      pX = comX + (h / G) * clamp(kH * (comX - feetMidX) + dH * comVX, -1.6, 1.6);
-      pZ = comZ + (h / G) * clamp(kH * (comZ - feetMidZ) + dH * comVZ, -1.6, 1.6);
-    } else if (turnPath && turnRef) {
-      // 转向：世界系 2D DCM 跟踪（路径中心 + 随朝向旋转的局部横向摆动）。
-      const xiX = comX + comVX / wp, xiZ = comZ + comVZ / wp;
-      const xiDX = turnRef.pos.x + turnRef.vel.x / wp;
-      const xiDZ = turnRef.pos.z + turnRef.vel.z / wp;
-      const xiDotDX = turnRef.vel.x + turnRef.acc.x / wp;
-      const xiDotDZ = turnRef.vel.z + turnRef.acc.z / wp;
-      pX = xiX - xiDotDX / wp + (kDcm / wp) * (xiX - xiDX);
-      pZ = xiZ - xiDotDZ / wp + (kDcm / wp) * (xiZ - xiDZ);
+      trackingGains = { kpX: kH, kvX: dH, kpZ: kH, kvZ: dH, accClampX: 1.6, accClampZ: 1.6 };
+    } else if (this.mode === 'prep') {
+      gaitRef = resolveWalkGaitReference({
+        xRef: this.xHold, vRef: 0, aRef: 0, latRef, pelvisYaw0: this.pelvisYaw0,
+      });
+      trackingGains = {
+        kpX: envNum('SQC_FAST_PREP_X_KP', 3.0), kvX: velGainX,
+        kpZ: kDcm * wp, kvZ: wp + kDcm, accClampX: 1.4,
+      };
+    } else {
+      gaitRef = resolveWalkGaitReference({
+        xRef, vRef: vp.v, aRef: aPlan * capThrottle, latRef, pelvisYaw0: this.pelvisYaw0,
+      });
+      trackingGains = {
+        kpX: 0, kvX: velGainX * capThrottle,
+        kpZ: kDcm * wp, kvZ: wp + kDcm, accClampX: 1.4,
+      };
     }
+    const copTarget = copTargetFromGaitReference(gaitRef, comTrack, wp, trackingGains);
+    let pX = copTarget.x;
+    let pZ = copTarget.z;
 
     // Swing target trajectory and IK.
     let swingTargetX = anchorSwing.foot.x;

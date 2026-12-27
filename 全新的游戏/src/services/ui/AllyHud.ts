@@ -30,7 +30,8 @@ export interface AllyHudEntry {
   name?: string;
   /** ★ 头像来源覆盖（合体炮台：洗衣机 + 吹风机 双头像并排） */
   iconIds?: string[];
-  kind?: 'following' | 'placed';
+  /** 来源类别由世界投影确定，不由面板猜测。 */
+  kind: 'following' | 'placed';
   dormant?: boolean;
   x?: number; y?: number; z?: number;
   stats?: Omit<FinalStats, 'hp' | 'maxHp'>;

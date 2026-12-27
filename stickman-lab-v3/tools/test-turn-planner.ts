@@ -11,7 +11,9 @@ import {
   allocatePlantedYaw, ankleYawAssist, plantedYawFromJoints, PLANTED_YAW_ANKLE_MAX, PLANTED_YAW_HIP_MAX,
   PLANTED_YAW_TORSO_PER_JOINT, PLANTED_YAW_CAPABILITY, resolveYawAuthority, splitRelativeYaw,
 } from '../src/core/walkServo/turnYaw';
-import { resolveGaitYaw, resolveTurnGaitReference } from '../src/core/walkServo/gaitReference';
+import {
+  resolveGaitYaw, resolveTurnGaitReference, resolveWalkGaitReference, copTargetFromGaitReference,
+} from '../src/core/walkServo/gaitReference';
 
 let checks = 0;
 function check(ok: boolean, name: string): void {
@@ -222,6 +224,46 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
     turnDoubleStart: null, comI: { step: -1, x: 0, z: 0 },
   });
   check(Number.isFinite(arcOut.ref.pos.x) && Number.isFinite(arcOut.ref.vel.z) && near(arcOut.ref.psi, turnYawAtStep(arcGeom, 1), 1e-9), 'GaitReference 圆弧参考与转向规划同源');
+}
+
+// 8) 直行/转向共用 CoP 跟踪律：同一 GaitReference + 同一 copTargetFromGaitReference
+{
+  const wp = Math.sqrt(9.81 / 0.93);
+  const walkRef = resolveWalkGaitReference({
+    xRef: 0.1, vRef: 0.2, aRef: 0.3,
+    latRef: { z: 0.05, vz: 0.02, az: 0.04 }, pelvisYaw0: 0.1,
+  });
+  check(walkRef.psi === 0 && near(walkRef.qYaw, 0.1, 1e-9) && near(walkRef.pos.x, 0.1, 1e-9) && near(walkRef.acc.z, 0.04, 1e-9), '直行参考产出同一 GaitReference 契约');
+  const com = { x: 0.02, vx: 0.15, z: 0.01, vz: 0.03 };
+  const walkCop = copTargetFromGaitReference(walkRef, com, wp, {
+    kpX: 0, kvX: 2.4, kpZ: 1.4 * wp, kvZ: wp + 1.4,
+  });
+  const expectX = com.x - (0.3 + 2.4 * (0.2 - com.vx)) / (wp * wp);
+  check(near(walkCop.x, expectX, 1e-9), '直行 x CoP 与原加速度律等价');
+  // 转向 DCM 与统一律等价（同一公式，仅增益不同）
+  const kDcm = 1.4;
+  const ref = {
+    psi: 0.5, psiD: 0.2, psiDD: 0.1,
+    pos: { x: 0.04, z: 0.06 }, vel: { x: 0.08, z: 0.03 }, acc: { x: 0.02, z: 0.01 }, qYaw: 0.6,
+  };
+  const turnCop = copTargetFromGaitReference(ref, com, wp, {
+    kpX: kDcm * wp, kvX: wp + kDcm, kpZ: kDcm * wp, kvZ: wp + kDcm,
+  });
+  const xiX = com.x + com.vx / wp, xiZ = com.z + com.vz / wp;
+  const xiDX = ref.pos.x + ref.vel.x / wp, xiDZ = ref.pos.z + ref.vel.z / wp;
+  const xiDotDX = ref.vel.x + ref.acc.x / wp, xiDotDZ = ref.vel.z + ref.acc.z / wp;
+  const expectTurnX = xiX - xiDotDX / wp + (kDcm / wp) * (xiX - xiDX);
+  const expectTurnZ = xiZ - xiDotDZ / wp + (kDcm / wp) * (xiZ - xiDZ);
+  check(near(turnCop.x, expectTurnX, 1e-9) && near(turnCop.z, expectTurnZ, 1e-9), '转向 DCM 与统一 CoP 跟踪律等价');
+  // 保持：同一律 + 位置/速度增益 + 加速度夹幅
+  const holdRef = resolveWalkGaitReference({
+    xRef: 0.0, vRef: 0, aRef: 0, latRef: { z: 0, vz: 0, az: 0 }, pelvisYaw0: 0,
+  });
+  const holdCop = copTargetFromGaitReference({ ...holdRef, pos: { x: 0.02, z: -0.01 } }, com, wp, {
+    kpX: 6, kvX: 8, kpZ: 6, kvZ: 8, accClampX: 1.6, accClampZ: 1.6,
+  });
+  const holdInside = Math.max(-1.6, Math.min(1.6, 6 * (com.x - 0.02) + 8 * com.vx));
+  check(near(holdCop.x, com.x + holdInside / (wp * wp), 1e-9), '保持 CoP 与统一律+夹幅等价');
 }
 
 console.log(JSON.stringify({ pass: true, checks }));

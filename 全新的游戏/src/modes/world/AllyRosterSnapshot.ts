@@ -21,7 +21,7 @@ export function buildAllyRoster(allies: readonly AllyBase[], placements: MapPlac
         hpRegen:st.hpRegen,critRate:st.critRate,critMult:st.critMult,dodgeRate:st.dodgeRate,blockRate:st.blockRate,blockMult:st.blockMult} });
   };
   const appendAlly=(d:AllyBase)=>{
-    const kind=d.stationary?'placed':'following';
+    const kind=d instanceof GroundStationaryAlly || d.stationary ? 'placed' : 'following';
     const dormant=d instanceof GroundStationaryAlly&&d.dormant;
     if(d instanceof TurretAlly) append(d,d.itemId,kind,d.slotIndex,TURRET_CONFIG[d.kind].name,
       d.kind==='merged'?['washing_machine','hair_dryer']:[d.itemId],dormant);

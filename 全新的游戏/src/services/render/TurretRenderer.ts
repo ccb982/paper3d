@@ -178,6 +178,8 @@ export class TurretRenderer extends FxRendererBase {
     for (const l of this.layers) l.quad.setFade(fade);
   }
 
+  override healthBarTopOffset(): number { return this.totalH; }
+
   override visBounds(): { centerH: number; radius: number } {
     return {
       centerH: this.totalH / 2,

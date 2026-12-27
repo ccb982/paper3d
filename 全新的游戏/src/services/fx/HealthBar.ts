@@ -13,20 +13,22 @@ import type { EntityEffect } from './EntityEffect';
 import type { EntityBase } from '../../entity/EntityBase';
 import { healthBarBatch } from './HealthBarBatch';
 
+export const FRIENDLY_HEALTH_COLOR = 0x82de75;
+
 export interface HealthBarOptions {
   /** 条宽（世界单位，默认 0.8） */
   width?: number;
   /** 条高（默认 0.1） */
   height?: number;
   /** 头顶偏移（默认 2.3） */
-  offsetY?: number;
+  offsetY?: number | (() => number);
   /** 颜色（默认红） */
   color?: number;
 }
 
 export class HealthBar implements EntityEffect {
   private readonly target: EntityBase;
-  private readonly offsetY: number;
+  private readonly offsetY: number | (() => number);
   /** 槽号（-1 = 批量缓冲已满，本实体不显示血条） */
   private readonly slot: number;
   private readonly maxHp: number;
@@ -52,7 +54,8 @@ export class HealthBar implements EntityEffect {
     // ★ 上限每帧从实体读（含"构造后才写入 maxHp"的升格路径 / 上限被 buff 改动）
     const maxHp = this.target.maxHp > 0 ? this.target.maxHp : this.maxHp;
     const ratio = maxHp > 0 ? Math.max(0, Math.min(1, this.target.hp / maxHp)) : 0;
-    healthBarBatch.updateState(this.slot, x, y + this.offsetY, z, ratio);
+    const offset = typeof this.offsetY === 'function' ? this.offsetY() : this.offsetY;
+    healthBarBatch.updateState(this.slot, x, y + offset, z, ratio);
     return false; // 常驻（随实体销毁）
   }
 

@@ -36,6 +36,9 @@ export class FxRendererBase {
     if (this.mesh) this.mesh.visible = visible;
   }
 
+  /** Visual-only upper extent from renderer anchor for floating name/health UI. */
+  healthBarTopOffset(): number { return Math.abs(this.baseScale.y); }
+
   /** 基准缩放（flip 状态保持） */
   setScale(sx: number, sy: number): void {
     this.baseScale.set(sx, sy, 1);

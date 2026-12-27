@@ -217,3 +217,54 @@ export function resolveTurnGaitReference(inp: TurnGaitReferenceInput): TurnGaitR
   };
   return { ref: { psi, psiD, psiDD, pos, vel, acc, qYaw: geom.pelvisYaw0 + psi }, comI };
 }
+
+
+/** 直行/对齐/保持的步态参考：与转向参考共用同一 GaitReference 输出契约（psi=0）。 */
+export function resolveWalkGaitReference(input: {
+  xRef: number;
+  vRef: number;
+  aRef: number;
+  latRef: { z: number; vz: number; az: number };
+  pelvisYaw0: number;
+}): GaitReference {
+  return {
+    psi: 0,
+    psiD: 0,
+    psiDD: 0,
+    pos: { x: input.xRef, z: input.latRef.z },
+    vel: { x: input.vRef, z: input.latRef.vz },
+    acc: { x: input.aRef, z: input.latRef.az },
+    qYaw: input.pelvisYaw0,
+  };
+}
+
+/**
+ * 统一 CoP 跟踪律（行走/转向/保持同一公式）：
+ *   aCmd = ref.acc + kp·(ref.pos − com) + kv·(ref.vel − com.vel)
+ *   cop  = com − clamp(aCmd) / ω²
+ * 直行 x 用 kp=0/kv=velGain；直行 z 与转向用 DCM 等价增益 kp=kDcm·ω, kv=ω+kDcm；
+ * 保持/对齐只改参考与增益，不再另写一套 CoP 方程。
+ */
+export interface GaitTrackingGains {
+  kpX: number;
+  kvX: number;
+  kpZ: number;
+  kvZ: number;
+  accClampX?: number;
+  accClampZ?: number;
+}
+
+export function copTargetFromGaitReference(
+  ref: GaitReference,
+  com: { x: number; vx: number; z: number; vz: number },
+  wp: number,
+  gains: GaitTrackingGains,
+): { x: number; z: number } {
+  const ax = ref.acc.x + gains.kpX * (ref.pos.x - com.x) + gains.kvX * (ref.vel.x - com.vx);
+  const az = ref.acc.z + gains.kpZ * (ref.pos.z - com.z) + gains.kvZ * (ref.vel.z - com.vz);
+  const mx = gains.accClampX;
+  const mz = gains.accClampZ;
+  const axc = mx !== undefined && mx > 0 ? clamp(ax, -mx, mx) : ax;
+  const azc = mz !== undefined && mz > 0 ? clamp(az, -mz, mz) : az;
+  return { x: com.x - axc / (wp * wp), z: com.z - azc / (wp * wp) };
+}

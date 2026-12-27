@@ -186,6 +186,7 @@ export class DroneCompositeRender extends FxRendererBase {
   private worldWidth = 1.2;
   private canvasW = 512;
   private canvasH = 512;
+  private healthTop = 0.5;
   /** FTXQuad 贴片（主体 + 兜底翼）：[0]=主体, [1]=左翼, [2]=右翼 */
   private quads: FTXQuad[] = [];
   private layout: LayerLayout[] = [];
@@ -419,16 +420,22 @@ export class DroneCompositeRender extends FxRendererBase {
     this.applyScale();
   }
 
+  override healthBarTopOffset(): number { return this.healthTop; }
+
   private applyScale(): void {
     const kx = this.worldWidth / this.canvasW;
+    let top = 0;
     for (let i = 0; i < this.quads.length; i++) {
       const l = this.layout[i];
       if (!l) continue;
       this.quads[i].setScale(l.w * kx * this.canvasW, l.h * kx * this.canvasW);
+      top = Math.max(top, l.offY*kx*this.canvasH+l.h*this.worldWidth/2);
     }
     for (const w of this.vatWings) {
       w.quad.setScale(w.bake.cs * kx, w.bake.chh * kx);
+      top = Math.max(top, (w.bake.offY*this.canvasH+w.bake.chh/2)*kx);
     }
+    this.healthTop = Math.max(.1,top);
   }
 
   override setPosition(x: number, y: number, z = 0): void {

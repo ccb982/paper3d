@@ -38,7 +38,7 @@ export class AllyRosterPanel {
   private lastEntries: readonly AllyHudEntry[]|null=null;
   private filter:Filter='all';
   private playerX=0; private playerZ=0;
-  private listKey='';
+  private listKey:string|null=null;
   private empty=node('div','ally-roster-empty','暂无友军');
   private opened=false;
 
@@ -53,7 +53,7 @@ export class AllyRosterPanel {
     const filterBar=node('div','ally-roster-filters');
     for(const [id,label] of [['all','全部'],['following','随行装备'],['placed','放置物']] as const){
       const btn=node('button','',label);btn.type='button';
-      btn.onclick=()=>{this.filter=id;this.listKey='';this.refresh();};
+      btn.onclick=()=>{this.filter=id;this.refresh();this.list.scrollTop=0;};
       this.filters.set(id,btn);filterBar.appendChild(btn);
     }
     left.append(filterBar,this.list);
@@ -70,8 +70,8 @@ export class AllyRosterPanel {
     }
     this.detail.append(identity,hpHead,lifebar,position,node('div','ally-roster-section-label','当前属性'),statGrid);
     const right=node('aside','ally-roster-right');
-    const slotHead=node('div','ally-roster-section-label','主界面关注位');
-    const slotHint=node('p','ally-roster-hint','选中左侧友军，再点击目标位置。已关注的友军可互换。');
+    const slotHead=node('div','ally-roster-section-label','全局关注位');
+    const slotHint=node('p','ally-roster-hint','八格全局共用；选中左侧友军，再点击位置即可替换或互换。');
     for(let i=0;i<ALLY_WATCH_COUNT;i++){
       const btn=node('button','ally-roster-slot');btn.type='button';btn.dataset.slot=String(i+1);
       btn.onclick=()=>{if(this.selected){this.hud.assign(i,this.selected);this.refresh();}};
@@ -124,9 +124,9 @@ export class AllyRosterPanel {
 
   private refresh():void{
     const all=this.hud.entries;this.lastEntries=all;
-    const filtered=all.filter(a=>this.filter==='all'||(a.kind??'following')===this.filter);
+    const filtered=all.filter(a=>this.filter==='all'||a.kind===this.filter);
     for(const [id,btn] of this.filters) btn.dataset.active=String(id===this.filter);
-    text(this.overview,'共 '+all.length+' 个 · 已关注 '+this.hud.watchSlots.filter(Boolean).length+'/8');
+    text(this.overview,(this.filter==='all'?'共 '+all.length:'当前 '+filtered.length+' / 全部 '+all.length)+' 个 · 已关注 '+this.hud.watchSlots.filter(Boolean).length+'/8');
     if(!filtered.some(a=>a.id===this.selected)) this.selected=filtered[0]?.id??null;
     const key=filtered.map(a=>a.id).join('|');
     if(this.listKey!==key){
@@ -170,7 +170,8 @@ export class AllyRosterPanel {
     }
     this.slotButtons.forEach((btn,i)=>{
       const id=this.hud.watchSlots[i];const a=id?this.hud.getEntry(id):undefined;
-      const title=a?this.hud.nameOf(a):'空位';text(btn,String(i+1).padStart(2,'0')+'  '+title);
+      const other=!!a&&this.filter!=='all'&&a.kind!==this.filter;
+      const title=other?'其他分类已占用':a?this.hud.nameOf(a):'空位';text(btn,String(i+1).padStart(2,'0')+'  '+title);
       btn.dataset.filled=String(!!a);btn.dataset.selected=String(!!id&&id===this.selected);btn.disabled=!selected;
     });
     this.remove.disabled=!selected||!this.hud.watchSlots.includes(selected.id);
