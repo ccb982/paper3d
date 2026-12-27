@@ -14,6 +14,7 @@
 import type { ItemManager } from '../../systems/inventory/ItemManager';
 import { ItemIconRegistry } from '../item/ItemIconRegistry';
 import { AMMO_SLOT_COUNT } from '../../core/Session';
+import { CONTROL_LABELS, createControlHint } from '../../ui/shared/KeyHints';
 
 /** 一格弹药槽的视图数据（空槽 id = ''） */
 export interface QuickSlotView {
@@ -82,6 +83,9 @@ export class QuickSlotPanel {
       `font-size:${px(9)};color:#ffffff;letter-spacing:${px(1)};`
       + 'text-shadow:0 1px 3px rgba(0,0,0,.9),0 0 6px rgba(0,0,0,.6);';
     head.appendChild(hint);
+    const backpack = createControlHint(CONTROL_LABELS.inventory);
+    backpack.style.marginLeft = 'auto';
+    head.appendChild(backpack);
     this.root.appendChild(head);
 
     // ★ 操作提示：SVG 鼠标（左键 / 滚轮 / 右键 = 棕黄色）+ 对应说明

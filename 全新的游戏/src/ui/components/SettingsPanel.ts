@@ -15,6 +15,7 @@
 
 import { createButton } from './Button';
 import { createBackButton } from './BackButton';
+import { createControlGuide } from '../shared/KeyHints';
 import { SaveSystem } from '../../core/SaveSystem';
 import { clearWorldStates } from '../../core/WorldStateCache';
 import { Minimap } from '../../services/ui/Minimap';
@@ -52,6 +53,7 @@ export interface SettingsDeps {
 
 export function createSettingsUI(deps: SettingsDeps): SettingsUi {
   let open = false;
+  let guideOpen = false;
 
   // ---- 左上角白齿轮按钮 ----
   const gear = document.createElement('button');
@@ -84,21 +86,23 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
   card.style.cssText =
     'width:352px;max-width:88vw;background:#f9f9f9;border:1px solid #c4c4c8;border-top-color:#313131;'
     + 'border-radius:0;box-shadow:0 24px 80px rgba(0,0,0,0.45);'
-    + 'color:#313131;font:14px "Microsoft YaHei",sans-serif;overflow:hidden';
+    + 'color:#313131;font:14px "Microsoft YaHei",sans-serif;overflow:hidden;display:flex;flex-direction:column;max-height:86vh';
 
   // ★ 标题栏：统一「返回」按钮（左上角；与背包/加工台/抽卡页同一套 UI）
   const head = document.createElement('div');
   head.style.cssText =
-    'display:flex;align-items:center;gap:10px;'
+    'display:flex;align-items:center;gap:10px;flex:none;'
     + 'padding:10px 14px;background:#f2f2f3;border-bottom:1px solid #c4c4c8';
   const headTitle = document.createElement('div');
   headTitle.textContent = '设置';
   headTitle.style.cssText = 'font-size:15px;font-weight:bold;letter-spacing:4px;color:#313131';
-  const backBtn = createBackButton({ onClick: () => setOpen(false), height: 30 });
+  const backBtn = createBackButton({ onClick: () => guideOpen ? setGuide(false) : setOpen(false), height: 30 });
   head.append(backBtn, headTitle);
 
   const body = document.createElement('div');
-  body.style.cssText = 'display:flex;flex-direction:column';
+  body.style.cssText = 'display:flex;flex-direction:column;min-height:0;overflow-y:auto';
+  const guide = createControlGuide();
+  guide.style.display = 'none';
 
   /** 一行设置：左侧标题+说明，返回右侧控件插槽 */
   function mkRow(title: string, desc: string): HTMLDivElement {
@@ -121,6 +125,22 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
     body.appendChild(row);
     return right;
   }
+
+  function setGuide(v: boolean): void {
+    guideOpen = v;
+    body.style.display = v ? 'none' : 'flex';
+    guide.style.display = v ? 'block' : 'none';
+    headTitle.textContent = v ? '操作说明' : '设置';
+    card.style.width = v ? '510px' : '352px';
+    if (v) guide.scrollTop = 0;
+  }
+
+  // ---- 操作说明（替代原右下角常驻快捷键条） ----
+  const guideSlot = mkRow('操作说明', '键盘、鼠标与战斗快捷栏。');
+  guideSlot.appendChild(createButton({
+    label: '查看', style: 'secondary', size: 'sm',
+    onClick: () => setGuide(true),
+  }));
 
   // ---- 行 1：性能面板 ----
   const perfSlot = mkRow('性能面板', '显示 FPS / 绘制调用 / 各阶段耗时。关闭时不累加、不写 DOM，零开销。');
@@ -213,7 +233,7 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
   }
   delSlot.appendChild(delBtn);
 
-  card.append(head, body);
+  card.append(head, body, guide);
   mask.appendChild(card);
   document.body.append(gear, mask);
 
@@ -224,7 +244,8 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
     gear.style.background = v ? 'rgba(20,20,20,0.85)' : 'rgba(0,0,0,0.45)';
     gear.style.transform = 'none';
     gear.title = v ? '关闭设置' : '设置';
-    if (v) { syncPerf(); syncSeed(); resetArm(); }
+    if (v) { setGuide(false); syncPerf(); syncSeed(); resetArm(); }
+    else if (guideOpen) setGuide(false);
   }
 
   gear.addEventListener('click', () => setOpen(!open)); // 开 / 关（返回）都是它
@@ -232,7 +253,10 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
   // capture 阶段拦截：面板打开时吃掉按键（ESC 关闭 + 其余不下传，防角色乱走）
   window.addEventListener('keydown', (e) => {
     if (!open) return;
-    if (e.key === 'Escape') setOpen(false);
+    if (e.key === 'Escape') {
+      if (guideOpen) setGuide(false);
+      else setOpen(false);
+    }
     e.stopPropagation();
   }, true);
 

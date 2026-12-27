@@ -25,6 +25,7 @@
 // ============================================================
 
 import { RasterMap } from '../map/RasterMap';
+import { CONTROL_LABELS, createControlHint } from '../../ui/shared/KeyHints';
 import { ExploredMask, mergeExploredMask } from '../map/ExploredMask';
 import { loadWorldState } from '../../core/WorldStateCache';
 import type { EntityBase } from '../../entity/EntityBase';
@@ -54,11 +55,13 @@ export class Minimap {
   /** ★ 标记层（可见·上层；每帧 clear + 实体点 + 箭头；小画布、零回读） */
   private canvas!: HTMLCanvasElement;
   private ctx!: CanvasRenderingContext2D;
+  private readonly mapHint: HTMLSpanElement;
   /** ★ 显隐（舰内房间：隐藏世界小地图；隐藏期间 update 直接返回，零开销） */
   setVisible(v: boolean): void {
     this.visible = v;
     this.canvas.style.display = v ? 'block' : 'none';
     this.baseCanvas.style.display = v ? 'block' : 'none';
+    this.mapHint.style.display = v ? 'inline-flex' : 'none';
     // ★ 重新显示时立刻重绘一次标记层（否则要等下一个 12Hz 节拍）
     if (v) this.markerAccum = Minimap.MARKER_INTERVAL;
   }
@@ -162,6 +165,9 @@ export class Minimap {
     this.canvas.style.cssText = posCss + 'z-index:999;';
     this.ctx = this.canvas.getContext('2d')!;
     document.body.appendChild(this.canvas);
+    this.mapHint = createControlHint(CONTROL_LABELS.map);
+    this.mapHint.style.cssText = `position:fixed;top:8px;left:${displaySize + 16}px;z-index:999;pointer-events:none`;
+    document.body.appendChild(this.mapHint);
 
     // ★ 预加载交接：整段"开局点亮"在抽卡页已经算完，这里只做两次字节拷贝
     const w = warm === undefined
@@ -682,6 +688,7 @@ export class Minimap {
     Minimap.persistMask = { seed: this.raster.worldSeed, mask: this.explored.clone() };
     this.canvas.remove();
     this.baseCanvas.remove();
+    this.mapHint.remove();
     this.explored = new ExploredMask(0, 0, 0, 0);
     this.baseImg = null;
     this.lastCellX = NaN;

@@ -1,0 +1,38 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Controls UI QA</title>
+<style>body{margin:0;background:#586267;font-family:"Microsoft YaHei",sans-serif}</style>
+<script type="module">
+import './src/ui/shared/ui-styles.css';
+import {createSettingsUI} from './src/ui/components/SettingsPanel';
+import {createNewSession} from './src/core/Session';
+import {ItemManager} from './src/systems/inventory/ItemManager';
+import {ShipUIManager} from './src/ui/base/ShipUIManager';
+import {WorldUIManager} from './src/ui/world/WorldUIManager';
+import {ItemIconRegistry} from './src/services/item/ItemIconRegistry';
+const session=createNewSession(1234),items=new ItemManager(session,{baseAvailable:true}),icons=new ItemIconRegistry(items);
+const ship=new ShipUIManager(session,items,null,null,icons,null,null,null);
+const settings=createSettingsUI({isHudVisible:()=>false,setHudVisible:()=>{},getSeed:()=>1234});
+window.checkSettings=settings;window.checkShip=ship;
+settings.toggle();
+const guide=document.querySelector('.ak-control-guide');
+const controlsBtn=[...document.querySelectorAll('button')].find(b=>b.textContent==='查看');
+controlsBtn.click();
+const opened=getComputedStyle(guide).display!=='none';
+const guideText=guide.textContent;
+window.checkGuide=guide;
+window.openBattle=()=>{
+  settings.setVisible(false);ship.dispose();
+  const world=new WorldUIManager(session,items,null,{worldSeed:1234});
+  window.checkWorld=world;
+  const labels=()=>[...document.querySelectorAll('.ak-context-control')].filter(el=>el.getClientRects().length>0).map(el=>el.textContent);
+  const battle=labels();
+  world.setCombatHudVisible(false);
+  const hiddenAmmo=!labels().includes('Tab背包');
+  world.setMinimapVisible(false);
+  const hiddenMap=!labels().includes('Q世界地图');
+  world.setCombatHudVisible(true);world.setMinimapVisible(true);
+  world.setBoardPrompt(true,'进入舰船');
+  const f=[...document.querySelectorAll('.ui-interact-prompt')].some(el=>el.textContent==='F进入舰船'&&el.style.display!=='none');
+  Object.assign(document.body.dataset,{battle:String(battle.includes('Tab背包')&&battle.includes('Q世界地图')),hiddenAmmo:String(hiddenAmmo),hiddenMap:String(hiddenMap),f:String(f),oldBar:String(!!document.getElementById('key-hints'))});
+};
+Object.assign(document.body.dataset,{guide:String(opened&&['Tab','Q','Space','1 — 6','Alt + 滚轮'].every(k=>guideText.includes(k))),ready:'true'});
+</script></html>

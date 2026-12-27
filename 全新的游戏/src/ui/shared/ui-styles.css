@@ -942,3 +942,37 @@
 @media(prefers-reduced-motion:reduce) {
   .ak-dossier .ak-inv-pool-cell--filled:hover{transform:none;}
 }
+
+/* 操作说明与局部战斗键帽：不再挂载独立常驻快捷键栏。 */
+.ak-context-control {
+  display:inline-flex;align-items:center;gap:5px;flex:none;
+  padding:2px 6px 2px 3px;border:1px solid #ffffff35;border-radius:4px;
+  background:linear-gradient(180deg,#252525dc,#101010e6);
+  color:#fff;font:600 12px/1.15 "Microsoft YaHei",sans-serif;
+  box-shadow:0 2px 4px #0005;pointer-events:none;white-space:nowrap;
+}
+.ak-context-control kbd,.ak-control-guide-row kbd {
+  display:inline-flex;align-items:center;justify-content:center;flex:none;
+  background:linear-gradient(180deg,#fff,#e5e5e5 85%,#bcbcbc);
+  color:#171717;border:1px solid #acacac;border-top-color:#fff;
+  border-radius:3px;box-shadow:inset 0 1px #fff,0 1px 2px #0005;
+  min-height:19px;min-width:21px;box-sizing:border-box;padding:1px 5px;
+  font:700 11px/1.25 "Bahnschrift","Microsoft YaHei",sans-serif;
+}
+.ak-control-guide {
+  padding:12px 16px 15px;overflow-y:auto;overscroll-behavior:contain;
+  min-height:0;scrollbar-width:none;background:#f8f8f8;
+}
+.ak-control-guide::-webkit-scrollbar{display:none;}
+.ak-control-guide section {margin-bottom:13px;}
+.ak-control-guide h3 {
+  background:linear-gradient(175deg,#373737,#151515);color:#fff;
+  font-size:13px;letter-spacing:1px;margin:0;padding:7px 10px;border-radius:5px 5px 0 0;
+  border-top:1px solid #7a7a7a;box-shadow:0 2px 3px #0003;
+}
+.ak-control-guide-row {
+  display:grid;grid-template-columns:minmax(132px,1fr) minmax(0,1.8fr);align-items:center;
+  gap:12px;padding:8px 10px;border-bottom:1px solid #ddd;color:#313131;font-size:12.5px;
+  line-height:1.55;background:#fff;
+}
+.ak-control-guide-row kbd{justify-self:start;font-size:12px;padding:3px 8px;white-space:nowrap;}

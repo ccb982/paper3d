@@ -1,22 +1,68 @@
 // ============================================================
-// ui/shared/KeyHints —— 快捷键说明条（主页面/舰船/世界 HUD 共用；用户定 2026-09-30）
-// ============================================================
-// 只做显示（固定左下角小字）；点击不绑定行为（行为键保持单一来源）。
+// 操作说明：仅在设置页完整展示；战斗 HUD 仅保留对应控件的短标签。
+// 按键行为仍由 DesktopBinding / BaseScene 处理，这里只表示当前绑定。
 // ============================================================
 
-export function mountKeyHints(): HTMLDivElement {
-  const el = document.createElement('div');
-  el.id = 'key-hints';
-  el.style.cssText =
-    'position:fixed;right:10px;bottom:8px;z-index:25;pointer-events:none;text-align:right;'
-    + 'background:rgba(255,255,255,.88);border:1px solid #c4c4c8;border-radius:0;'
-    + 'padding:6px 12px;color:#313131;font:11.5px/1.7 "Microsoft YaHei",sans-serif;'
-    + 'letter-spacing:1px;max-width:520px;user-select:none';
-  el.innerHTML = [
-    '<b>快捷键</b>',
-    'WASD 移动 ｜ 空格 跳跃 ｜ 左键 攻击 ｜ F 交互/停靠',
-    '滚轮 切武器 ｜ Alt+滚轮 缩放视角 ｜ Tab 背包 ｜ Q 世界地图',
-  ].join('<br>');
-  document.body.appendChild(el);
+export const CONTROL_LABELS = {
+  inventory: { key: 'Tab', label: '背包' },
+  map: { key: 'Q', label: '世界地图' },
+  interact: { key: 'F', label: '交互 / 停靠' },
+} as const;
+
+const CONTROL_GROUPS = [
+  { title: '基础操作', rows: [
+    ['W A S D / 方向键', '移动'],
+    ['Space', '跳跃'],
+    ['鼠标移动', '转动视角（战斗）'],
+    ['Alt + 滚轮', '缩放视角（战斗）'],
+    [CONTROL_LABELS.interact.key, CONTROL_LABELS.interact.label],
+  ] },
+  { title: '战斗操作', rows: [
+    ['鼠标左键', '攻击、使用选中物资（长按可连续发射）'],
+    ['滚轮', '切换快捷弹药'],
+    ['1 — 6', '选择快捷栏物资；再次按同一键取消'],
+    ['鼠标右键', '取消选中，回到基础弹药'],
+    [CONTROL_LABELS.inventory.key, '打开 / 关闭背包'],
+    [CONTROL_LABELS.map.key, '打开 / 关闭世界地图'],
+  ] },
+  { title: '基地与舰内', rows: [
+    ['F', '与附近设施、人物交互'],
+    ['鼠标左键 / 右键', '左手 / 右手拿起或放下附近遗物（基地）'],
+    ['Esc', '关闭设置或当前支持退出的界面'],
+  ] },
+] as const;
+
+/** 小键帽与用途文字；纯展示，不装配新的输入监听或点击动作。 */
+export function createControlHint(control: { key: string; label: string }): HTMLSpanElement {
+  const el = document.createElement('span');
+  el.className = 'ak-context-control';
+  const key = document.createElement('kbd');
+  key.textContent = control.key;
+  const label = document.createElement('span');
+  label.textContent = control.label;
+  el.append(key, label);
   return el;
+}
+
+export function createControlGuide(): HTMLDivElement {
+  const guide = document.createElement('div');
+  guide.className = 'ak-control-guide';
+  for (const group of CONTROL_GROUPS) {
+    const section = document.createElement('section');
+    const heading = document.createElement('h3');
+    heading.textContent = group.title;
+    section.appendChild(heading);
+    for (const [key, label] of group.rows) {
+      const row = document.createElement('div');
+      row.className = 'ak-control-guide-row';
+      const cap = document.createElement('kbd');
+      cap.textContent = key;
+      const description = document.createElement('span');
+      description.textContent = label;
+      row.append(cap, description);
+      section.appendChild(row);
+    }
+    guide.appendChild(section);
+  }
+  return guide;
 }

@@ -36,7 +36,6 @@ import { compositeFrameToCanvas } from '../shared/ftxFrameToCanvas';
 
 export type FloatingTextType = 'normal' | 'crit' | 'heal' | 'miss' | 'pickup';
 
-import { mountKeyHints } from '../shared/KeyHints';
 
 /** 一条「获得物品」播报条目（底图 + 图标槽 + 名字/数量两行） */
 interface PickupToastRec {
@@ -82,8 +81,6 @@ function loadPickupPlate(): Promise<string | null> {
 
 export class WorldUIManager extends BaseInteractionUI {
   private minimap: Minimap;
-  /** ★ 快捷键说明条（世界 HUD；用户定 2026-09-30） */
-  private readonly keyHints = mountKeyHints();
   /** ★ 小地图可见（Q 开关；用户定 2026-09-30） */
   private minimapVisible = true;
   /** ★ 世界地图面板（M 键；读地形记录表，chunk 卸载不丢） */
@@ -1518,7 +1515,6 @@ export class WorldUIManager extends BaseInteractionUI {
 
   override dispose(): void {
     super.dispose();
-    this.keyHints?.parentNode?.removeChild(this.keyHints);
     this.minimap.dispose();
     this.mapPanel?.dispose();
     this.mapPanel = null;
