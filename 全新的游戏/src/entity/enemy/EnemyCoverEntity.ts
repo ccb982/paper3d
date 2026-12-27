@@ -13,6 +13,7 @@ import { CoverEntity, type CoverOptions } from '../CoverEntity';
 import type { EntityManager } from '../EntityManager';
 
 export class EnemyCoverEntity extends CoverEntity {
+  override get mapPlacementType():null{return null;}
   constructor(
     em: EntityManager,
     scene: THREE.Scene,

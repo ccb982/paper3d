@@ -21,10 +21,9 @@ import type { FluidEffect } from '../vendor/player/fluid/FluidEffect';
 import { compositeFrameToCanvas } from '../services/item/BasicMaterialsIcons';
 import { SentinelProjectile } from '../services/fx/SentinelProjectile';
 import { CoverEntity, COVER_DEPLOY_BUILD_TIME, coverTopAt, updateWallAuras, snapshotCovers, ownCoverBlocksFrom, coverCount, forEachCover } from '../entity/CoverEntity';
-import { restoreWalls } from './world/RestoreWalls';
 import {
   loadWorldState, saveWorldState, pruneWorldStates,
-  type WorldStateData, type AllyRec, type TurretRec,
+  type WorldStateData,
 } from '../core/WorldStateCache';
 import { coverBrickTexture, COVER_W, COVER_T } from '../services/render/CoverRenderer';
 import { DeployPreview } from '../services/fx/DeployPreview';
@@ -54,6 +53,8 @@ import { ensureHitFxForDay } from './world/HitFxWarmup';
 import { prewarmTerrainPrograms, terrainProgramsReady } from '../services/map/TerrainProgramPrewarm';
 import { prewarmDeathFxForDay, stepDeathFxWarmup } from './world/DeathFxWarmup';
 import { saveWorldStateNow, restoreWorldState } from './world/WorldPersistence';
+import {registerWorldPlacementFactories} from './world/PlacementFactories';
+import type {MapPlacementRecord} from '../core/MapPlacementRecord';
 import {
   DRONE_ITEM, PLAYER_MOVE_SPEED, VEHICLE_BRIDGE_RADIUS, VEHICLE_CLIMB_SPEED,
   PLAYER_BULLET_MIN_DAMAGE, PLAYER_BULLET_ATK_RATIO, PLAYER_ATTACK_INTERVAL,
@@ -569,7 +570,7 @@ export class WorldMode implements IGameMode {
   private deployPreview: DeployPreview | null = null;
   /** ★ 世界状态缓存（同种子不重建）：进入时读到的待恢复数据（地形在 chunk 生成前灌入） */
   private pendingWorldState: WorldStateData | null = null;
-  private pendingTurrets:TurretRec[]=[];
+  private pendingPlacedObjects:MapPlacementRecord[]=[];
   /** ★ beforeunload 存档回调（刷新页面也保住世界状态） */
   private worldStateUnload: (() => void) | null = null;
   /** ★ 周期自动保存计时（15s；防崩溃/关页丢进度） */
@@ -2751,10 +2752,10 @@ export class WorldMode implements IGameMode {
   }
 
   /** ★ 在指定落点生成祖宗（站桩友军）：每个祖宗都是独立实体，可多个并存（列表按落地顺序追加） */
-  private spawnSentinelAt(x: number, z: number, dormant = false): void {
-    if (!this.scene || !this.player) return;
+  private spawnSentinelAt(x: number, z: number, dormant = false): SentinelAlly|null {
+    if (!this.scene || !this.player) return null;
     const asset = this.sentinelAsset ?? this.droneAsset;
-    if (!asset) return;
+    if (!asset) return null;
     // ★ 与主角同尺寸（主角 applyRenderScale(2.0)）；中心锚点 → 半身高贴身摆放（可调）
     const py = this.raster.surfaceHeightAt(x, z) + 0.5;
     const s = new SentinelAlly(this.entities, this.scene, asset, { x, y: py, z, scale: 2.0 });
@@ -2781,6 +2782,7 @@ export class WorldMode implements IGameMode {
       };
       this.sentinelFluid ??= fxSrc.getFluidEffect?.(0, this.renderer) ?? null;
     }
+    return s;
   }
 
   // ============================================================
@@ -2926,16 +2928,14 @@ export class WorldMode implements IGameMode {
 
   /** ★ 世界状态落盘（exit / beforeunload）：实现在 world/WorldPersistence.ts */
   private saveWorldStateNow(): void {
-    saveWorldStateNow(this.session, this.raster, this.worldUIManager ?? null,this.pendingTurrets);
+    saveWorldStateNow(this.session, this.raster, this.worldUIManager ?? null,this.entities,this.pendingPlacedObjects);
   }
 
   /** ★ 世界状态恢复：实现在 world/WorldPersistence.ts */
   private restoreWorldState(data: WorldStateData): void {
-    this.pendingTurrets=restoreWorldState(
-      this.scene, this.entities, this.playerCovers, this.worldUIManager ?? null, data,
-      (x, z, dormant) => this.spawnSentinelAt(x, z, dormant),
-      (kind,x,z)=>this.spawnTurret(kind,x,z),
-    );
+    if(this.scene)registerWorldPlacementFactories(this.entities,this.scene,this.playerCovers,
+      (x,z,dormant)=>this.spawnSentinelAt(x,z,dormant),(kind,x,z)=>this.spawnTurret(kind,x,z));
+    this.pendingPlacedObjects=restoreWorldState(this.scene,this.entities,this.worldUIManager??null,data);
   }
 
 

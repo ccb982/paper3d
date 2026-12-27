@@ -103,7 +103,7 @@ export class AllySystem {
   suspendForTravel():void {
     const retained:AllyBase[]=[];
     for(const a of [...this.list]){
-      if(a instanceof GroundStationaryAlly&&a.slotIndex<0&&!a.dead&&a.hp>0){a.sleep();retained.push(a);}
+      if(a.snapshotMapPlacement()){if(a instanceof GroundStationaryAlly)a.sleep();retained.push(a);}
       else a.retire('despawned');
     }
     this.list=retained;

@@ -528,7 +528,10 @@ export class FastWalkEngine {
           // 准静态换重终点 = 新支撑脚支撑矩形内、朝旧支撑脚方向的留 margin 点：
           // 在两脚心连线上（避开不可控法向），且比脚心更靠近旧脚，给 COM 到达后留脚心处 CoP 的制动余量。
           const oldCenter = oldF ? { x: oldF.x, z: oldF.z } : geom.center0;
-          const end = envNum('SQC_FAST_TURN_DOUBLE_TARGET_CENTER', 0) !== 0
+          const centerAfter = Math.max(0, envNum('SQC_FAST_TURN_DOUBLE_CENTER_AFTER_YAW', 0));
+          const useCenter = envNum('SQC_FAST_TURN_DOUBLE_TARGET_CENTER', 0) !== 0
+            || (centerAfter > 0 && Math.abs(psi) >= centerAfter);
+          const end = useCenter
             ? { x: newF.x, z: newF.z }
             : this.turnSupportInner(newF, oldCenter, innerMargin);
           const startF = this.turnDoubleStart ?? { x: oldF?.x ?? end.x, z: oldF?.z ?? end.z };
@@ -777,6 +780,7 @@ export class FastWalkEngine {
     // 否则双支撑的内缘目标/局部脚掌门控全程与真实脚位错位（大 yaw 时 COM 被拉到脚掌外）。
     if (this.turnMode && this.mode === 'double' && envNum('SQC_FAST_TURN_REANCHOR', 0) !== 0
       && this.turnReanchorStep !== this.completedSteps
+      && this.modeT >= envNum('SQC_FAST_TURN_REANCHOR_T', 0)
       && sf.contact && sf.fz >= envNum('SQC_FAST_TURN_REANCHOR_FZ', 0.25) * weight
       && sf.footTilt <= envNum('SQC_FAST_TURN_REANCHOR_TILT', 12) * DEG) {
       const fb = part('foot_' + frameStance);

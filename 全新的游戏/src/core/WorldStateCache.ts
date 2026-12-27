@@ -1,20 +1,18 @@
 // ============================================================
-// WorldStateCache —— 世界 / 地图持久化（v2，2026-09-19 彻底重构）
+// WorldStateCache —— 世界 / 地图持久化（v3：统一常驻放置物）
 // ============================================================
 // 设计（用户定调）：**每个存档一张持久地图**；每天随机出生点；植被每天重建；
 //   其余不重建（坑洞 / 地形记录 / 已探索 / 地图标记 / 墙 / 召唤友军）。
 //
 // 单一记录（按主种子）：`arknights_rogue_world_<seed>`
-//   v2 字段：
+//   v3 字段：
 //     · levels      挖坑层数（chunkKey → 层数数组；b64）
 //     · mapRecords  地形记录（chunkKey → blockTypes；大地图回放用；b64）
 //     · explored    小地图已探索记忆（稠密位图 + 稀疏格；b64）
 //     · markers     玩家地图标记（x/z/label/color）
-//     · walls       玩家城墙 / 墙
 //     · enemyWalls  敌人施工的掩体/墙（**独立记录**：不占玩家墙上限、不吃玩家墙光环；
 //                   实体类型 EnemyCoverEntity）
-//     · allies      召唤友军（祖宗：留存回位+休眠，接触唤醒；跟随无人机由配装重建）
-//     · turrets     地图常驻的莱伊、提丰及合体形态（同种子、原位留存）
+//     · placedObjects 玩家所有常驻放置物（统一协议；旧 walls/allies/turrets 自动迁移）
 //
 // 写入时机：WorldMode exit / beforeunload / 周期自动保存（15s）
 // 清理：LRU 保留最近 MAX_ENTRIES 份；删档 clearWorldStates()
@@ -24,6 +22,7 @@
 import type { ExploredMaskState } from '../services/map/ExploredMask';
 import { cellKeyToXZ, chunkKeyOf } from '../services/map/RasterMap';
 import { CHUNK_SIZE } from '../services/map/ChunkGenerator';
+import {readMapPlacement,type MapPlacementRecord} from './MapPlacementRecord';
 
 /** 城墙/墙记录（对应 CoverEntity 的持久化面） */
 export interface WallRec {
@@ -65,11 +64,9 @@ export interface WorldStateData {
   levels: [number, Uint8Array][];
   /** ★ 地形记录（chunkKey → blockTypes；大地图回放） */
   mapRecords: [number, Uint8Array][];
-  walls: WallRec[];
-  /** ★ 敌人施工的掩体/墙（独立记录；与玩家墙分开存档） */
+  placedObjects: MapPlacementRecord[];
+  /** 敌人施工仍保留独立记录；玩家放置物走公共协议。 */
   enemyWalls: WallRec[];
-  allies: AllyRec[];
-  turrets: TurretRec[];
   /** ★ 小地图已探索记忆（持久；每天只换出生点） */
   explored?: ExploredMaskState | null;
   /** ★ 玩家地图标记（跨模式/跨天保留） */
@@ -77,15 +74,16 @@ export interface WorldStateData {
 }
 
 interface WorldStateRec {
-  v: 2;
+  v: 2|3;
   seed: number;
   savedAt: number;
   levels: [number, string][];
   mapRecords: [number, string][];
-  walls: WallRec[];
-  /** ★ 敌人墙（旧档无此字段 → 空数组；旧的混存记录在恢复时按 owner 分流） */
+  placedObjects?:MapPlacementRecord[];
+  /** v1/v2 旧数据仅用于迁移；v3 不重复写入。 */
+  walls?: WallRec[];
   enemyWalls?: WallRec[];
-  allies: AllyRec[];
+  allies?: AllyRec[];
   turrets?: TurretRec[];
   markers: MarkerRec[];
   explored?: {
@@ -193,8 +191,8 @@ function decodeLevelsMask(s: string, len: number): Uint8Array {
   return b64ToBytes(s.startsWith('b:') ? s.slice(2) : s);
 }
 
-/** 保存世界状态（v2）。★ 容量降级链（2026-09-19）：完整 → 丢地形记录 → 丢探索位图 →
- *  最小集（坑洞/墙/友军/标记）。任何一级成功即返回；全失败才告警（缓存非关键路径）。 */
+/** 保存世界状态（v3）。★ 容量降级链（2026-09-19）：完整 → 丢地形记录 → 丢探索位图 →
+ *  最小集（坑洞/敌墙/常驻物/标记）。任何一级成功即返回；全失败才告警（缓存非关键路径）。 */
 export function saveWorldState(data: WorldStateData): void {
   // ★ 探索稀疏区：**直接用 ExploredMask 已维护好的 chunk 位图**（零重扫）。
   //   ★ 2026-07-13：旧实现每次保存都 encodeSparseChunks(sparse) 重扫全部稀疏格
@@ -214,15 +212,13 @@ export function saveWorldState(data: WorldStateData): void {
   const build = (withRecords: boolean, withExplored: boolean): WorldStateRec => {
     const ex = withExplored ? data.explored : null;
     return {
-      v: 2,
+      v: 3,
       seed: data.seed,
       savedAt: Date.now(),
       levels: data.levels.map(([k, lv]) => [k, encodeLevelsMask(lv)]),
       mapRecords: withRecords ? data.mapRecords.map(([k, bt]) => [k, bytesToB64(bt)]) : [],
-      walls: data.walls,
+      placedObjects:data.placedObjects,
       enemyWalls: data.enemyWalls,
-      allies: data.allies,
-      turrets: data.turrets,
       markers: data.markers,
       explored: ex ? {
         x0: ex.x0, z0: ex.z0, w: ex.w, h: ex.h,
@@ -248,7 +244,7 @@ export function saveWorldState(data: WorldStateData): void {
       localStorage.setItem(keyOf(data.seed), json);
       console.info(
         `[世界缓存] 保存 seed=${data.seed} 坑洞=${data.levels.length} 地形记录=${recs ? data.mapRecords.length : 0}`
-        + ` 探索=${exp && data.explored ? data.explored.count : 0} 标记=${data.markers.length} 墙=${data.walls.length}`
+        + ` 探索=${exp && data.explored ? data.explored.count : 0} 标记=${data.markers.length} 常驻物=${data.placedObjects.length}`
         + ` 敌墙=${data.enemyWalls.length}`
         + ` 体积=${(json.length / 1024).toFixed(0)}KB`,
       );
@@ -261,7 +257,26 @@ export function saveWorldState(data: WorldStateData): void {
   console.warn('[世界缓存] 保存失败（已降级到最小集仍失败）');
 }
 
-/** 读取世界状态（同 seed）；无/损坏 → null。v1 旧记录只迁移 levels。 */
+/** 旧混存敌墙迁移时去重，避免同时存在于两个旧字段的记录重复恢复。 */
+function readEnemyWalls(rec:Partial<WorldStateRec>):WallRec[]{
+  const seen=new Set<string>(),out:WallRec[]=[];
+  for(const w of [...(rec.enemyWalls??[]),...(rec.walls??[]).filter(w=>w?.owner==='enemy')]){
+    if(!w||![w.x,w.y,w.z,w.heading,w.hp].every(Number.isFinite)||w.hp<=0)continue;
+    const key=[w.x,w.y,w.z,w.heading,w.variant].join(':');if(seen.has(key))continue;seen.add(key);out.push({...w,owner:'enemy'});
+  }return out;
+}
+
+/** v3 单一真源优先，即使为空也不从旧字段复活已拆除的物体。 */
+function readPlacedObjects(rec:Partial<WorldStateRec>):MapPlacementRecord[]{
+  const raw:unknown[]=Array.isArray(rec.placedObjects)?rec.placedObjects:[
+    ...(rec.walls??[]).filter(w=>w&&w.owner!=='enemy').map(w=>({type:'wall',x:w.x,y:w.y,z:w.z,hp:w.hp,data:{variant:w.variant,heading:w.heading,baseMaxHp:w.hp}})),
+    ...(rec.allies??[]).filter(a=>a&&a.kind==='sentinel').map(a=>({type:'sentinel',x:a.x,y:a.y,z:a.z,hp:a.hp,data:{itemId:a.itemId,stationaryBaseY:a.stationaryBaseY??a.y}})),
+    ...(rec.turrets??[]).filter(t=>t&&['dryer','washer','merged'].includes(t.kind)).map(t=>({type:'turret',x:t.x,y:t.y,z:t.z,hp:t.hp,maxHp:t.maxHp,data:{variant:t.kind,stationaryBaseY:t.stationaryBaseY}})),
+  ];
+  return raw.map(readMapPlacement).filter((r):r is MapPlacementRecord=>r!==null);
+}
+
+/** 读取世界状态（同 seed）；v1/v2 旧记录迁移至统一常驻物协议。 */
 export function loadWorldState(seed: number): WorldStateData | null {
   try {
     const raw = localStorage.getItem(keyOf(seed));
@@ -277,10 +292,8 @@ export function loadWorldState(seed: number): WorldStateData | null {
       seed: rec.seed,
       levels: (rec.levels ?? []).map(([k, b]) => [k, decodeLevelsMask(b, CHUNK_SIZE * CHUNK_SIZE)] as [number, Uint8Array]),
       mapRecords: (rec.mapRecords ?? []).map(([k, b]) => [k, b64ToBytes(b)] as [number, Uint8Array]),
-      walls: rec.walls ?? [],
-      enemyWalls: rec.enemyWalls ?? [],
-      allies: rec.allies ?? [],
-      turrets: Array.isArray(rec.turrets) ? rec.turrets.filter(t=>t&&['dryer','washer','merged'].includes(t.kind)&&[t.x,t.y,t.z,t.hp,t.maxHp,t.stationaryBaseY].every(Number.isFinite)&&t.hp>0&&t.maxHp>0) : [],
+      placedObjects:readPlacedObjects(rec),
+      enemyWalls: readEnemyWalls(rec),
       markers: rec.markers ?? [],
       explored: ex ? {
         x0: ex.x0, z0: ex.z0, w: ex.w, h: ex.h,

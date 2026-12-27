@@ -297,6 +297,8 @@ export function coverTopAt(x: number, z: number): number | null {
 }
 
 export class CoverEntity extends StructureEntity {
+  override get mapPlacementType():string|null{return 'wall';}
+  protected override mapPlacementDetails():Record<string,unknown>|null{return this.owner==='player'?{variant:this.variant,heading:this.heading,baseMaxHp:this.baseMaxHp}:null;}
   readonly owner: 'player' | 'enemy';
   /** ★ 变体（城墙 = 带射击孔+光环；墙 = 实心） */
   readonly variant: 'cover' | 'wall';

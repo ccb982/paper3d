@@ -101,6 +101,8 @@ export interface TurretOptions {
 }
 
 export class TurretAlly extends GroundStationaryAlly {
+  override get mapPlacementType():string{return 'turret';}
+  protected override mapPlacementDetails():Record<string,unknown>|null{const data=super.mapPlacementDetails();return data?{...data,variant:this.kind}:null;}
   readonly kind: TurretKind;
   readonly cfg: TurretConfig;
   /** 开火回调（WorldMode 注入：生成紫色子弹；炮台自己不碰子弹池） */

@@ -15,6 +15,12 @@ export abstract class GroundStationaryAlly extends AllyBase {
   /** ★ 站桩基座高度（放置时的 y；贴地 + 微浮动，不移动） */
   stationaryBaseY = 0;
 
+  protected override mapPlacementDetails():Record<string,unknown>|null{return this.slotIndex<0?{itemId:this.itemId,stationaryBaseY:this.stationaryBaseY}:null;}
+  protected override restoreMapPlacementDetails(data:Record<string,unknown>):void{
+    this.stationaryBaseY=typeof data.stationaryBaseY==='number'&&Number.isFinite(data.stationaryBaseY)?data.stationaryBaseY:this.position.y;
+    this.sleep();
+  }
+
   // ============ ★ 休眠 / 启用（站桩友军留存通用 API，2026-09-19） ============
   // 语义：留存回位的站桩友军先 sleep() 入场——不索敌/不攻击/不挖矿、不入队友列表；
   //       玩家回到原地接触 → AllySystem.wakeStationaryNear → wake() 恢复全部行为。

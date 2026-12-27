@@ -20,6 +20,7 @@ const SENTINEL_ATTACK_CD = 1.1; // 激光冷却（秒）
 const SENTINEL_MINE_CD = 1.8;
 
 export class SentinelAlly extends GroundStationaryAlly {
+  override get mapPlacementType():string{return 'sentinel';}
   // Presentation only: shared runtime preset and visual sizes.
   protected override readonly beamVisualOptions=Object.freeze({groupId:'sentinel-beam' as const,width:.64,originSize:.95,hitSize:1.15});
   /** 挖矿冷却计时 */

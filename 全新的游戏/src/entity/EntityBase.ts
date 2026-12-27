@@ -17,6 +17,7 @@
 import * as THREE from 'three';
 import type { Entity, EntityKind } from './Entity';
 import type { EntityManager } from './EntityManager';
+import type {MapPlacementRecord} from '../core/MapPlacementRecord';
 import type { BodyOptions, ColliderShape } from '../services/physics/PhysicsWorld';
 import { levelForDistance, fadeForDistance, VIS_BODY_H, VIS_RADIUS } from '../services/visibility';
 import type { ShadowFrameSource } from '../services/render/SilhouetteShadow';
@@ -369,6 +370,21 @@ export abstract class EntityBase {
 
   get lifeState(): EntityLifeState {
     return this._life;
+  }
+
+  /** 常驻放置物覆写类型即可自动注册；普通实体、弹道和临时特效保持 null。 */
+  get mapPlacementType():string|null{return null;}
+  protected mapPlacementDetails():Record<string,unknown>|null{return {};}
+  protected restoreMapPlacementDetails(_data:Record<string,unknown>):void{}
+  snapshotMapPlacement():MapPlacementRecord|null{
+    const type=this.mapPlacementType;if(!type||this.lifeState!=='active'||this.dead||!(this.hp>0))return null;
+    const data=this.mapPlacementDetails();if(!data)return null;const p=this.position;
+    return {type,x:p.x,y:p.y,z:p.z,hp:this.hp,maxHp:this.maxHp,data};
+  }
+  restoreMapPlacement(record:MapPlacementRecord):void{
+    const p=this.position;p.x=record.x;p.y=record.y;p.z=record.z;
+    if(record.maxHp!==undefined)this.maxHp=record.maxHp;
+    this.hp=Math.min(record.hp,this.maxHp);this.restoreMapPlacementDetails(record.data);
   }
 
   /** ★ 档位收纳（用户定 2026-09-27；《移动执行重写.md》§7.4）：**冻结不销毁**——

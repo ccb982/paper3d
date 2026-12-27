@@ -9,6 +9,7 @@
 import type { Entity, EntityKind } from './Entity';
 import type { PhysicsWorld, BodyOptions } from '../services/physics/PhysicsWorld';
 import type { EntityBase } from './EntityBase';
+import {MapPlacementRegistry} from './MapPlacementRegistry';
 import type { InputActions } from '../platform/input/InputActions';
 import type { CameraFrame } from '../services/camera/CameraController';
 import type { RasterMap } from '../services/map/RasterMap';
@@ -26,6 +27,7 @@ export interface EntityCreateOptions {
 
 export class EntityManager {
   private entities = new Map<number, Entity>();
+  readonly mapPlacements=new MapPlacementRegistry();
   /** 基类实例集合（管线驱动：update/renderAll；★ 按 entity.id 索引，碰撞分发用） */
   private bases = new Map<number, EntityBase>();
   /** ★ 统一空间层（RasterMap：实体索引 + 梯形剔除 + 地形数据；架构 3.10） */
@@ -96,12 +98,14 @@ export class EntityManager {
   /** 注册基类实例（EntityBase 构造时自动调用） */
   register(base: EntityBase): void {
     this.bases.set(base.entity.id, base);
+    this.mapPlacements.register(base);
     this.raster.insert(base);
   }
 
   /** 注销基类实例（EntityBase.dispose 时自动调用） */
   unregister(base: EntityBase): void {
     this.bases.delete(base.entity.id);
+    this.mapPlacements.unregister(base);
     this.raster.remove(base);
   }
 
@@ -259,6 +263,7 @@ export class EntityManager {
   /** 销毁全部（模式切换/场景卸载；走统一退役入口 mode_cleanup） */
   clear(): void {
     for (const base of this.bases.values()) base.retire('mode_cleanup');
+    this.mapPlacements.clear();
     this.bases.clear();
     this.entities.clear();
     this.raster.clear();
