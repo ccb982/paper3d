@@ -37,7 +37,7 @@ export const COVER_HP_W = 0.5;
 
 /** 构造工事·掩体条目（动态：每次重排从活注册表取数） */
 export interface CoverWork {
-  x: number; z: number;
+  x: number; z: number; y?: number;
   hp: number; maxHp: number;
   variant: string; heading: number;
   /** 是否挡住"玩家 → 掩体"的射界（随玩家移动/墙倒动态变） */
@@ -50,7 +50,7 @@ export interface CoverWork {
 
 /** 掩体输入记录（调用方从 CoverEntity 注册表快照 + 现场判遮蔽） */
 export interface CoverRec {
-  x: number; z: number; hp: number; variant: string; heading: number; hidden: boolean;
+  x: number; z: number; y?: number; hp: number; variant: string; heading: number; hidden: boolean;
   /** 满血基准（缺省 = COVER_FULL_HP） */
   maxHp?: number;
 }
@@ -156,7 +156,7 @@ export class HoleTable {
       const dist = Math.hypot(c.x - px, c.z - pz);
       const prox = Math.min(1, Math.max(0, (HOLE_FAR_R - dist) / (HOLE_FAR_R - HOLE_NEAR_R)));
       const hpF = (1 - COVER_HP_W) + COVER_HP_W * hpRatio;
-      return { x: c.x, z: c.z, hp: c.hp, maxHp, variant: c.variant, heading: c.heading,
+      return { x: c.x, y: c.y, z: c.z, hp: c.hp, maxHp, variant: c.variant, heading: c.heading,
         hidden: c.hidden, dist, score: (c.hidden ? COVER_HIDDEN_W : COVER_OPEN_W) * prox * hpF };
     }).sort((a, b) => b.score - a.score);
     // 占用过期清理

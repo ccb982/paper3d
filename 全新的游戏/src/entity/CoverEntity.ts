@@ -129,6 +129,61 @@ export function ownCoverBlocksFrom(x: number, z: number, dx: number, dz: number,
   return false;
 }
 
+export interface CoverSite {
+  x: number; z: number; y?: number; heading?: number; variant?: string; hp?: number;
+}
+
+/** 驻守选位用的躯干射线。与下方碰撞盒共用宽、高、厚、立柱及窗口尺寸。
+ *  这里只检验指定的敌军工事，避免把中途另一面墙、墙内或射击孔当作掩护。 */
+export function shieldsTorso(c: CoverSite, from: { x: number; y: number; z: number },
+  to: { x: number; y: number; z: number }): boolean {
+  if (c.heading === undefined || c.y === undefined || (c.hp ?? 1) <= 0) return false;
+  const sx = Math.sin(c.heading), sz = Math.cos(c.heading);
+  const u = (from.x - c.x) * sz - (from.z - c.z) * sx;
+  const v = (from.x - c.x) * sx + (from.z - c.z) * sz;
+  const endU = (to.x - c.x) * sz - (to.z - c.z) * sx;
+  const endV = (to.x - c.x) * sx + (to.z - c.z) * sz;
+  const half = COVER_T / 2;
+  if (Math.abs(endV) < half + 0.55 || v * endV >= 0 || Math.abs(v) <= half) return false;
+  let lo = 0, hi = 1;
+  const clip = (a: number, delta: number, extent: number): boolean => {
+    if (Math.abs(delta) < 1e-8) return Math.abs(a) <= extent;
+    const l = (-extent - a) / delta, h = (extent - a) / delta;
+    lo = Math.max(lo, Math.min(l,h)); hi = Math.min(hi, Math.max(l,h));
+    return lo <= hi;
+  };
+  const du = endU - u, dy = to.y - from.y;
+  if (!clip(v, endV - v, half) || !clip(u, du, COVER_W / 2) ||
+      !clip(from.y - c.y - COVER_H / 2, dy, COVER_H / 2)) return false;
+  if (c.variant === 'wall') return true;
+  // 线段在盒内的两端都穿过同一个凸窗口时，整条线都在窗口内。
+  const solid = (t: number) => {
+    const h = from.y + t * dy - c.y!;
+    return h <= COVER_SLIT_Y0 || h >= COVER_SLIT_Y1 || Math.abs(u + t * du) >= COVER_SLIT_W / 2;
+  };
+  return solid(lo) || solid(hi);
+}
+
+/** 后方站位覆盖中心和两侧立柱，按玩家来向修正斜射时的侧移。 */
+export function rearPositions(c: CoverSite, threat: { x: number; z: number }, depth: number): { x: number; z: number }[] {
+  const dx = threat.x - c.x, dz = threat.z - c.z;
+  if (Math.hypot(dx, dz) < 0.5) return [];
+  const heading = c.heading ?? Math.atan2(dx, dz);
+  const sx = Math.sin(heading), sz = Math.cos(heading);
+  const front = dx * sx + dz * sz, side = dx * sz - dz * sx;
+  if (Math.abs(front) <= COVER_T / 2) return [];
+  const back = -Math.sign(front) * depth;
+  const post = (COVER_W + COVER_SLIT_W) / 4;
+  const offsets = c.variant === 'wall' || c.heading === undefined ? [0, post, -post] : [post, -post, 0];
+  const out: { x: number; z: number }[] = [];
+  for (const u of offsets) {
+    const lane = u + (side - u) * back / front;
+    if (Math.abs(lane) > COVER_W / 2 + depth) continue;
+    out.push({ x: c.x + back * sx + lane * sz, z: c.z + back * sz - lane * sx });
+  }
+  return out;
+}
+
 export function coverBlocksLine(ax: number, az: number, bx: number, bz: number): boolean {
   for (const c of gridRect(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz))) {
     const p = c.position;

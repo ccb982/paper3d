@@ -34,7 +34,8 @@ export interface SquadDrivePorts {
   /** ★ 驻守（队长状态）：舰位（自主掩体循环的方向参照） */
   shipPoint?(): { x: number; z: number } | null;
   /** ★ 驻守：附近掩体查询（掩体表；毁件自然消失 → 触发后撤） */
-  coversNear?(x: number, z: number, r: number): { x: number; z: number }[];
+  coversNear?(x: number, z: number, r: number): readonly import('../../../entity/CoverEntity').CoverSite[];
+  shelter?(cover: import('../../../entity/CoverEntity').CoverSite, threat: { x: number; z: number }, slot: { x: number; z: number }): boolean;
   /** ★ 驻守：玩家位（近旁时用玩家做参照 + 掩体检测） */
   playerPoint?(): { x: number; z: number } | null;
   /** ★ 掩体检测（保护/驻守取目标用）：(x,z) 是否被 (tx,tz) 方向的掩体挡住 */
@@ -144,6 +145,7 @@ export class SquadCore {
       ?? (o.kind === 'protect' ? 'protect' : o.kind === 'defend' || o.kind === 'garrison' ? 'hold'
         : o.kind === 'patrol' ? 'patrol' : 'march');
     st.execState = label;
+    st.coverSlots = undefined;
     const engT = o.target;
     // ---- 运动单源 ----
     // 掩体点=纯行军目标（建造位置由管理器按当前位置向参照侧决定；用户定 2026-09-29）
@@ -160,7 +162,7 @@ export class SquadCore {
         this.patrolLeg = -this.patrolLeg;
       }
       st.order.target = { x: pg.x, z: pg.z };
-    } else if (label === 'hold') {
+    } else if (label === 'hold' && this.role !== 'flyer') {
       // ★★ 驻守 = 队长状态（用户定 2026-09-29）：**不钉死一点**——自主掩体循环：
       //   藏（更靠舰掩体背舰侧）→ 毁（掩体没了）→ 撤（更安全的掩体/背舰脱离）→ 过段时间再进。
       //   引擎给坐标（> 搜索半径 → 先到坐标；≤ → 就地起循环）；只给驻守（目标≈自身）→ 立起循环。
@@ -170,10 +172,16 @@ export class SquadCore {
       if (shipPt && Math.hypot(engT.x - lx, engT.z - lz) <= HOLD_COVER.SEARCH_R) {
         const t = stepHoldCover(this.hold, now, { x: lx, z: lz }, shipPt, covers, {
           player: port.playerPoint?.() ?? null,
-          coverFrom: port.coverFrom,
+          coverFrom: port.coverFrom, shelter: port.shelter,
+          guard: o.mission === 'garrison',
+          project: (x, z) => {
+            const q = o.source !== 'player' && port.movementGoal ? port.movementGoal(this.id, x, z) : { x, z };
+            return port.canReach && !port.canReach(this.id, q.x, q.z) ? null : q;
+          },
           anchor: { x: engT.x, z: engT.z },   // ★ 指定驻守件点：走进岗哨（用户定 2026-09-30）
         });
         st.order.target = { x: t.x, z: t.z };
+        if (this.hold.slots.length) st.coverSlots = this.hold.slots;
       } else {
         st.order.target = { x: engT.x, z: engT.z };   // 先到引擎坐标（锚），进场再循环
       }

@@ -90,7 +90,7 @@ export class CoverTables {
       this.clock = 0;
       this.dirty = false;
       const cov = snapshotCovers('enemy').map((c) => ({
-        x: c.x, z: c.z, hp: c.hp, maxHp: COVER_HP, variant: c.variant, heading: c.heading,
+        x: c.x, y: c.y, z: c.z, hp: c.hp, maxHp: COVER_HP, variant: c.variant, heading: c.heading,
         hidden: coverBlocksLine(c.x, c.z, playerX, playerZ),
       }));
       const point = (c: { x: number; z: number }) => c.x + ',' + c.z;

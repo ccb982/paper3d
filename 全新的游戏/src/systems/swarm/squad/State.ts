@@ -44,6 +44,8 @@ export interface SquadOrderState {
   tgtIdx?: number;
   /** 只对明确许可的短路段开放攀爬尝试，实际跨越仍由 CharacterCore 判定。 */
   forcedLeg?: boolean;
+  /** 仅驻守时使用。首位给队长，其余为同一掩体的可达侧位。 */
+  coverSlots?: readonly { x: number; z: number }[];
   routeLeader?: number;
   escape?: boolean;
   watch?: { x: number; z: number; at: number; attempts: number };

@@ -164,7 +164,20 @@ export class SquadNavigator {
     if (!lead || !st.order.target) return null;
     const leader = uid === squad.leaderUid;
     if (air) return this.toward(x, z, leader ? st.order.target : lead, leader ? STOP_R : MEMBER_ARRIVE_R);
-    if (!leader) return this.memberStep(uid, x, z, lead.x, lead.z, now, st);
+    if (!leader) {
+      const seats = st.coverSlots;
+      if (seats && seats.length > 1 && Math.hypot(lead.x - seats[0].x, lead.z - seats[0].z) <= 3) {
+        let rank = 1;
+        for (const other of squad.members.keys()) if (other !== squad.leaderUid && other < uid) rank++;
+        const slot = seats[rank];
+        if (slot && this.validStep(x, z, slot.x, slot.z) && Math.hypot(slot.x - x, slot.z - z) < 6 &&
+            !canSegment(this.table!, x, z, slot.x, slot.z).climb) {
+          this.dropMemberRoute(uid);
+          return this.toward(x, z, slot, 0.16);
+        }
+      }
+      return this.memberStep(uid, x, z, lead.x, lead.z, now, st);
+    }
     if (st.routeLeader !== uid) return null;
     const q = this.routeCursor(st, x, z);
     if (!q) return null;
