@@ -89,7 +89,7 @@ export function resolveTurnSwingFoothold(inp: TurnSwingFootholdInput): TurnSwing
   const captureZ = predicted.z + predicted.vz / omegaP;
   let corrX = 0, corrZ = 0;
   const capInPlace = Math.max(0, envNum('SQC_FAST_TURN_INPLACE_CAPTURE_CORR', 0));
-  if (isArc || capInPlace > 0) {
+  if (isArc || (capInPlace > 0 && inp.remaining <= 1)) {
     const cap = isArc ? Math.max(0, envNum('SQC_FAST_TURN_CAPTURE_CORR', 0.035)) : capInPlace;
     corrX = clamp(captureX - targetX, -cap, cap);
     corrZ = clamp(captureZ - targetZ, -cap, cap);

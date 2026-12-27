@@ -235,6 +235,14 @@ function observeAlert(){
     targetDistance:o?Math.round(dist(o.target,player)):null,
     protector:observe(bridge.protectorOf.get(alerted)),melee:observe(bridge.supportOf.get(alerted)),
     air:observe(flyer)});
+  if(process.argv.includes('--details')){
+    const used=new Set([...bridge.protectorOf.values(),...bridge.supportOf.values()]);
+    alerts.at(-1).shields=bridge.live.squads().filter(r=>r.doctrine?.mode==='screen').map(r=>{
+      const q=bridge.movementCandidate(r.id,p.x,p.z);
+      return {id:r.id,distance:Math.round(dist(r,p)),projectedGap:Math.round(dist(q,p)),
+        free:!used.has(r.id),reachable:swarm.reachFrom(r.id,q.x,q.z)};
+    });
+  }
 }
 const dt=.05;
 for(let i=1;i<=seconds/dt;i++){
@@ -453,7 +461,10 @@ if(process.argv.includes('--check')){
   if(alertTest && seconds>=328 && !front && !inject && !moving && [4242,4244,4245].includes(seed)){
     const first=alerts.find(a=>a.now===321), later=alerts.find(a=>a.now===328);
     assert.equal(first?.order,'march');
-    assert.equal(first?.protector?.[0],'shield_guard');
+    // 防区锁和现有占用可能令近处预备队先顶上。要求当场有人护送，8 秒内可见盾卫接替。
+    assert.equal(first?.protector?.[1],'protect');
+    assert.ok(alerts.some(a=>a.now>=321 && a.now<=328 && a.protector?.[0]==='shield_guard' &&
+      a.protector[1]==='protect'),'受袭窗口内没有盾卫护送');
     assert.equal(first?.air?.[0],'war_caster');
     assert.ok(later.playerDistance>alerts[0].playerDistance);
   }

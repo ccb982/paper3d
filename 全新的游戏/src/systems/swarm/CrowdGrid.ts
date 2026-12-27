@@ -107,7 +107,7 @@ export class CrowdGrid {
    * 分离：把 i 从邻域其他代理推开（水平位移增量写入 out）。
    * 只处理"互相重叠"的邻居（距离 < 半径和）；重叠越深推力越大。
    */
-  separation(pool: AgentPool, i: number, out: { x: number; z: number }): void {
+  separation(pool: AgentPool, i: number, out: { x: number; z: number }, sidestep = true): void {
     out.x = 0; out.z = 0;
     const x = pool.x[i], z = pool.z[i];
     const rSelf = pool.scale[i] * 0.45; // 碰撞半径近似（贴片宽 × 系数）
@@ -115,7 +115,7 @@ export class CrowdGrid {
     // ★ 侧向让路（用户定 2026-09-27）：两人相遇 → 各沿**自身运动方向的右侧**给侧向力
     //   （对向相遇自然成"相反侧向"，互相滑过；同向跟随只有后者让）。
     const dirX = pool.dirX[i], dirZ = pool.dirZ[i];
-    const dirL = Math.hypot(dirX, dirZ);
+    const dirL = sidestep ? Math.hypot(dirX, dirZ) : 0;
     const rx = dirL > 0.1 ? -dirZ / dirL : 0;
     const rz = dirL > 0.1 ? dirX / dirL : 0;
     for (let dx = -1; dx <= 1; dx++) {

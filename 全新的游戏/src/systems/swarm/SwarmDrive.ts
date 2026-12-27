@@ -22,13 +22,15 @@ const _sep = { x: 0, z: 0 };
 /** 按本拍导航结果推进，再做被动分离。 */
 export function driveAgent(host: DriveHost, i: number, dt: number, now: number): void {
   const p = host.pool;
-  // 分离只修正拥挤，不参与路线选向。
-  const t0 = entityPerf.enabled ? performance.now() : 0;
-  host.grid.separation(p, i, _sep);
-  entityPerf.swarmSep += (entityPerf.enabled ? performance.now() : 0) - t0;
   const uid = p.swarmUid[i], air = p.isAir[i] === 1;
   const squad = host.squads.squadOf(uid);
   const state = squad && host.squadStateOf(squad.id);
+  // 驻守末段保留径向分离。此时队员正朝同一站位靠拢，持续向右让路会绕着队长旋转。
+  const station = state?.execState === 'hold' && state.order.mission === 'garrison' && state.order.target;
+  const near = station && (p.x[i]-station.x)**2+(p.z[i]-station.z)**2 <= 9;
+  const t0 = entityPerf.enabled ? performance.now() : 0;
+  host.grid.separation(p, i, _sep, !near);
+  entityPerf.swarmSep += (entityPerf.enabled ? performance.now() : 0) - t0;
   const plan = squad && state ? host.nav.movement(uid, air, p.x[i], p.z[i], squad, state, now) : null;
   const speed = l2ExecuteDirective(p, i, plan ?? null, now);
   if (plan || p.core[i].climbing) {
@@ -61,7 +63,7 @@ export function driveAgent(host: DriveHost, i: number, dt: number, now: number):
   }
   // 攀爬承诺期间由坡道控制法向推进与横向回中，邻兵分离不能把单位挤出已认领的坡带。
   if (!p.core[i].climbing && (_sep.x || _sep.z) && (air || host.nav.validLanding(p.x[i], p.z[i],
-    Math.fround(p.x[i] + _sep.x), Math.fround(p.z[i] + _sep.z)))) {
+    Math.fround(p.x[i] + _sep.x), Math.fround(p.z[i] + _sep.z), undefined, !!near))) {
     p.shiftAgent(i, _sep.x, _sep.z);
   }
 }

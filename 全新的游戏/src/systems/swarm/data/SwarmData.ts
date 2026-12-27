@@ -64,7 +64,7 @@ export class SwarmData {
   /** ★ 工程阶段（S1）：造掩体端口（模式层注入；生成 CoverEntity(owner:'enemy', poster:false)）
    *  face = 正面朝向点（D5 战术件：岗哨斜件 45° / 封口横向；缺省 = 朝舰） */
   buildCover: ((x: number, z: number, variant: 'cover' | 'wall', face?: { x: number; z: number }) => void) | null = null;
-  /** ★ S1：挖战壕端口（模式层注入；每次一块 4×4m、1 层） */
+  /** ★ S1：挖战壕端口（模式层注入；每次一块 7×7m、1 层） */
   digTrench: ((x: number, z: number) => void) | null = null;
   /**
    * ★★ 批量挖战壕端口（模式层注入；一次 tick 的多遍挖掘合并为一批）。

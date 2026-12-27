@@ -1,4 +1,4 @@
-// 在游戏目录执行 node scripts/swarm-movement-test.mjs [地图种子] [秒数] [--assault] [--sliced] [--stress] [--covers]
+// 在游戏目录执行 node scripts/swarm-movement-test.mjs [地图种子] [秒数] [--assault] [--sliced] [--stress] [--covers] [--trace=队号]
 // 真实地图、指挥、代理和物理。无渲染、升格、玩家还击或动态施工写入。性能仅计两次更新。
 import {build} from 'esbuild';
 import {Buffer} from 'node:buffer';
@@ -96,12 +96,12 @@ for(let i=1; i<=seconds/dt; i++){
   longSearch.push(swarm.feasDbg.calls-calls);
   if(ms>peakTime){peakTime=ms;peakAt=now}
   if(swarm.data.battlePosture==='assault' && assaultAt<0)assaultAt=now;
-  if(traceId && i%100===0 && now>=seconds-45){
+  if(traceId && i%20===0 && now>=seconds-30){
     const sq=swarm.squads.get(traceId), st=cores.stateOf(traceId);
     if(sq&&st){
       const pts=[...sq.members].map(([uid,m])=>[uid,+m.x.toFixed(2),+m.z.toFixed(2),+(m.y??0).toFixed(2)]);
       const post=wire.bridge.garrisonOf(traceId);
-      console.log('TRACE',JSON.stringify([now,sq.leaderUid,pts,post?.x,post?.z,st.order.target,st.coverSlots]));
+      console.log('TRACE',JSON.stringify([now,sq.leaderUid,pts,post?.x,post?.z,st.order.target,st.coverSlots,!!st.escape,st.watch?.at,st.corridor?.[st.followIdx??0],st.corridor?.length]));
     }
   }
   if(i%20===0){
@@ -135,7 +135,7 @@ function stats(arr){
           p99:round(arr[Math.floor(arr.length*.99)]),max:round(arr.at(-1))};
 }
 let near=0, far140=0, assaultFar=0;
-const distant=[], posts=[], failures=[];
+const distant=[], posts=[], failures=[], unreached=[];
 const lanes=new Set(), actualLanes=new Set();
 const lane=(x,z)=>Math.round(Math.atan2(z-ship.z,x-ship.x)*4/Math.PI)&7;
 const shooters={count:0,hold:0,inRange:0,peak:0,high:0,air:0,atPost:0,inside10:0,protected:0};
@@ -173,6 +173,7 @@ for(let i=0;i<p.count;i++){
     if(r<=10) group.in10++;
     if(st.execState==='hold')group.hold++;
     if(reached10.has(p.swarmUid[i]))group.ever10++;
+    else unreached.push([sq.id,p.swarmUid[i],sq.leaderUid,Math.round(p.x[i]),Math.round(p.z[i]),st.execState,st.order.target]);
     group.maxD=Math.max(group.maxD,Math.ceil(r));
   }
   if(assaultAt>0 && p.isAir[i] && sq.leaderUid===p.swarmUid[i]){
@@ -184,7 +185,7 @@ for(let i=0;i<p.count;i++){
       Math.round(p.x[i]),Math.round(p.z[i]),st?.followIdx,st?.corridor?.length]);
   }
 }
-console.log(JSON.stringify({seed,seconds,slices,assaultAt,ground,lanes:lanes.size,actualLanes:actualLanes.size,air,shooters,walls:walls.length,observed:Object.fromEntries(Object.entries(marks).map(([k,v])=>[k,v.size])),failures,posts,firstMelee,peakUnits,count:p.count,recalls:swarm.ledger.recalled,near,far140,assaultFar,distant,
+console.log(JSON.stringify({seed,seconds,slices,assaultAt,ground,lanes:lanes.size,actualLanes:actualLanes.size,air,shooters,walls:walls.length,observed:Object.fromEntries(Object.entries(marks).map(([k,v])=>[k,v.size])),failures,posts,firstMelee,peakUnits,count:p.count,recalls:swarm.ledger.recalled,near,far140,assaultFar,distant,unreached,
   pits,bombs,maxOutside,ms:stats(times),decisionMs:stats(decisionTimes),peakAt,longPerTick:stats(longSearch),
   astar:swarm.feasDbg,nav:swarm.navDbg,orders:wire.bridge.writer.dbg.issued}));
 assert.equal(maxOutside,0);
@@ -192,6 +193,14 @@ assert.equal(pits,0);
 assert.equal(swarm.ledger.recalled,0);
 assert.ok(stats(longSearch).max<=NAV.LEADER_BUDGET+NAV.MEMBER_BUDGET);
 if(seconds>=60) assert.ok(p.count>0);
+if(seconds===180 && [4242,4244,4245].includes(seed) && stress && assault && useCovers){
+  assert.ok(peakUnits===200 && shooters.count>0 && ground.total>0);
+  assert.equal(ground.ever10,ground.total);
+  assert.equal(shooters.atPost,shooters.count);
+  assert.equal(shooters.inRange,shooters.count);
+  assert.equal(shooters.hold,shooters.count);
+  assert.equal(failures.length,0);
+}
 if(seconds===600 && [4242,4244,4245].includes(seed) && !assault && !stress){
   assert.ok(firstMelee>0 && assaultAt>0);
   assert.ok(near>p.count/2);
@@ -330,6 +339,10 @@ bandNav.setPathTable({...open,regionAt:x=>+(x>=8),reachable:(x,z,tx,tz)=>x<8||tx
 assert.equal(bandNav.validLanding(7,2,9,2),false);
 assert.equal(bandNav.validLanding(7,2,9,2,{x:3,z:2}),false);
 assert.equal(bandNav.validLanding(7,2,9,2,{x:13,z:2}),true);
+// 同区也可能要走很远才能绕回。推挤不能替主动路线跨过单向边。
+bandNav.setPathTable({...grid,regionAt:()=>1,reachable:()=>true});
+assert.equal(bandNav.validLanding(9,2,7,2,undefined,true),false);
+assert.equal(bandNav.validLanding(9,2,7,2,{x:7,z:2}),true);
 const testNav=new SquadNavigator();
 testNav.setPathTable(grid);
 const order={kind:'patrol',state:'assault',source:'engine',target:{x:-2,z:-10},seq:1,ttl:0};
@@ -379,6 +392,13 @@ const priorDetours=testNav.dbg.detours;
 testNav.ensurePath(null,squad,job,12.1);
 testNav.ensurePath(null,squad,job,12.1+NAV.STUCK_S+.1);
 assert.ok(job.corridor && !job.escape);
+assert.equal(testNav.dbg.detours,priorDetours);
+// 驻守时队长被队友推离一米，仍要向站位移动，不触发四米横移。
+const guardPost=stateFromOrder(1,{...order,kind:'defend',state:'hold',mission:'garrison',target:{x:-29,z:-10}},null,0,0);
+guardPost.execState='hold';  // SquadCore.drive 在接令后写入执行标签
+testNav.ensurePath(null,squad,guardPost,17.5);
+testNav.ensurePath(null,squad,guardPost,17.5+NAV.STUCK_S+.1);
+assert.ok(!guardPost.escape && guardPost.corridor?.length);
 assert.equal(testNav.dbg.detours,priorDetours);
 const burst=Array.from({length:12},(_,i)=>stateFromOrder(i+1,order,null,0,0));
 for(const s of burst)testNav.ensurePath(null,{...squad,id:s.squadId},s,23);

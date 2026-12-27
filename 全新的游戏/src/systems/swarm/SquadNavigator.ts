@@ -125,9 +125,16 @@ export class SquadNavigator {
   }
 
   /** 单向落差只允许按路线主动下去。分离推挤不得越过回不来的边。 */
-  validLanding(x: number, z: number, tx: number, tz: number, next?: ViaPt): boolean {
+  validLanding(x: number, z: number, tx: number, tz: number, next?: ViaPt, settling = false): boolean {
     const t = this.table;
-    if (!t?.ready || !canSegment(t,x,z,tx,tz).ok) return false;
+    if (!t?.ready) return false;
+    const step = canSegment(t,x,z,tx,tz);
+    if (!step.ok) return false;
+    // 同一连通区也可能只能绕山返回。稳守时不允许邻居把射手推下坡。
+    if (settling && !next) {
+      const back = canSegment(t,tx,tz,x,z);
+      if (!back.ok || step.climb || back.climb) return false;
+    }
     if (t.regionAt(x,z) === t.regionAt(tx,tz)) return true;
     return !!next && t.reachable(tx,tz,next.x,next.z);
   }
@@ -206,7 +213,12 @@ export class SquadNavigator {
           }
         }
       }
-      return this.approachCover(st,x,z,this.memberStep(uid, x, z, lead.x, lead.z, now, st));
+      // 队长已守住无墙阵位时，队员以固定阵位收拢，避免追逐队长被挤出的微小偏移。
+      const anchor = st.order.target;
+      const formed = !seats?.length && st.execState === 'hold' && st.order.mission === 'garrison' &&
+        Math.hypot(lead.x-anchor.x,lead.z-anchor.z) <= NAV.STUCK_R;
+      const goal = formed ? anchor : lead;
+      return this.approachCover(st,x,z,this.memberStep(uid,x,z,goal.x,goal.z,now,st));
     }
     if (st.routeLeader !== uid) return null;
     const q = this.routeCursor(st, x, z);
@@ -385,7 +397,14 @@ export class SquadNavigator {
     if (!watch || changed || working || (!st.escape && Math.hypot(watch.x - x, watch.z - z) >= NAV.STUCK_R)) {
       watch = st.watch = { x, z, at: now, attempts: 0 };
     }
-    const stuck = !!tail && !ended && !working && now - watch.at >= NAV.STUCK_S;
+    let stuck = !!tail && !ended && !working && now - watch.at >= NAV.STUCK_S;
+    // 驻守时队友分离可能让队长在落脚位附近微动。近距离仍能直走就继续回位，
+    // 不把整个队伍带出阵地。墙、台阶、不可通行边仍走原有救援。
+    if (stuck && !st.escape && st.execState === 'hold' && st.order.mission === 'garrison' &&
+        d <= NAV.STUCK_R && !coverBlocksLine(x,z,tgt.x,tgt.z)) {
+      const segment = canSegment(this.table,x,z,tgt.x,tgt.z);
+      if (segment.ok && !segment.climb) { stuck = false; watch.at = now; }
+    }
     if (st.stallAt === undefined || d < (st.stallD ?? Infinity) - 2) {
       st.stallAt = now; st.stallD = d;
     }
