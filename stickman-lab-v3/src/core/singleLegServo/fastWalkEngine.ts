@@ -781,6 +781,7 @@ export class FastWalkEngine {
             completedSteps: this.completedSteps,
             modeT: this.modeT,
             S: this.S,
+            T: this.T,
           });
           yawGateRef = this.pelvisYaw0 + yawT.psi;
         }
@@ -789,9 +790,10 @@ export class FastWalkEngine {
           : 0;
         const yawDelta = Math.atan2(Math.sin(pelvisAngles[1] - this.pelvisYaw0), Math.cos(pelvisAngles[1] - this.pelvisYaw0));
         // 统一双支撑门控（行走/转向同类）：判据收口到 stepGate，转向仅通过 StepPlan/几何参数进入同一函数。
+        const arcWalkGate = this.turnMode && this.turnGeom?.opt.mode === 'arc' && envNum('SQC_FAST_TURN_ARC_WALK_GATE', 1) !== 0;
         const gate = evaluateDoubleSupportGate({
-          kind: this.currentPlanKind as StepKind,
-          isTurnPlan: this.turnMode,
+          kind: arcWalkGate ? 'cruise' : this.currentPlanKind as StepKind,
+          isTurnPlan: this.turnMode && !arcWalkGate,
           stance: sf,
           swing: wf,
           weight,
@@ -869,6 +871,7 @@ export class FastWalkEngine {
         maxSteps: this.maxSteps,
         modeT: this.modeT,
         S: this.S,
+        T: this.T,
         geom: this.turnGeom,
         frameStance,
         stance: this.stance,

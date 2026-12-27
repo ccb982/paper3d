@@ -6,7 +6,7 @@
  */
 import type { SingleLegSide } from '../singleLegServo/singleLegPosture';
 import type { StepPlan } from './walkStepPlan';
-import { planTurnFootstep, type TurnGeometry } from './turnPlanner';
+import { planTurnFootstep, turnYawAtStep, type TurnGeometry } from './turnPlanner';
 import { predictCruiseTouchdown } from './footholdPlanner';
 
 const envNum = (k: string, d: number): number => {
@@ -47,8 +47,47 @@ export interface TurnSwingFootholdResult {
   };
 }
 
+/** 行走圆弧相对落脚：沿当前 heading 切线前进 + 左右脚宽度（与直行同源，不再用绝对圆槽位）。 */
+export function planArcSwingFoothold(
+  geom: TurnGeometry,
+  side: SingleLegSide,
+  completedSteps: number,
+  stanceFoot: { x: number; z: number; yaw: number },
+): StepPlan {
+  const k = completedSteps + 1;
+  const psi = turnYawAtStep(geom, k);
+  const heading = geom.pelvisYaw0 + psi;
+  const fx = Math.cos(heading), fz = -Math.sin(heading);
+  const lx = -fz, lz = fx; // 前进方向左侧
+  const width = Math.max(0.14, Math.min(0.36, envNum('SQC_FAST_TURN_ARC_WIDTH', 0.25)));
+  const dPsi = Math.abs(turnYawAtStep(geom, k) - turnYawAtStep(geom, Math.max(0, k - 1)));
+  const inner = (side === 'l') === (geom.opt.headingDelta < 0);
+  const footRadius = Math.max(0.15, geom.opt.radius + (inner ? -0.5 : 0.5) * width);
+  const lead = Math.max(0.02, envNum('SQC_FAST_TURN_ARC_LEAD_GAIN', 1) * dPsi * footRadius);
+  const lat = side === 'l' ? width : -width;
+  const targetX = stanceFoot.x + fx * lead + lx * lat;
+  const targetZ = stanceFoot.z + fz * lead + lz * lat;
+  const targetYaw = geom.footYawRef[side] + psi;
+  const dx = targetX - stanceFoot.x, dz = targetZ - stanceFoot.z;
+  const fx0 = Math.cos(stanceFoot.yaw), fz0 = -Math.sin(stanceFoot.yaw);
+  const lx0 = -fz0, lz0 = fx0;
+  return {
+    side,
+    kind: 'turn',
+    forward: dx * fx0 + dz * fz0,
+    lateral: dx * lx0 + dz * lz0,
+    yaw: Math.atan2(Math.sin(targetYaw - stanceFoot.yaw), Math.cos(targetYaw - stanceFoot.yaw)),
+    targetX,
+    targetZ,
+    targetYaw,
+    maxFeedback: 0,
+  };
+}
+
 export function resolveTurnSwingFoothold(inp: TurnSwingFootholdInput): TurnSwingFootholdResult {
-  const plan = planTurnFootstep(inp.geom, inp.side, inp.completedSteps + 1, inp.stanceFoot);
+  const plan = inp.geom.opt.mode === 'arc'
+    ? planArcSwingFoothold(inp.geom, inp.side, inp.completedSteps, inp.stanceFoot)
+    : planTurnFootstep(inp.geom, inp.side, inp.completedSteps + 1, inp.stanceFoot);
   const yaw0 = inp.stanceFoot.yaw;
   const fx = Math.cos(yaw0), fz = -Math.sin(yaw0), lx = -fz, lz = fx;
   let targetX = Number.isFinite(plan.targetX)
@@ -77,6 +116,24 @@ export function resolveTurnSwingFoothold(inp: TurnSwingFootholdInput): TurnSwing
   });
   const captureX = predicted.x + predicted.vx / omegaP;
   const captureZ = predicted.z + predicted.vz / omegaP;
+  if (isArc) {
+    // 弧线落脚锚定到当前 COM 的触地捕获点（heading 局部系），避免固定步长落脚跑在 COM 前面。
+    const heading = inp.geom.pelvisYaw0 + turnYawAtStep(inp.geom, inp.completedSteps + 1);
+    const fx = Math.cos(heading), fz = -Math.sin(heading);
+    const lx = -fz, lz = fx;
+    const width = Math.max(0.14, Math.min(0.36, envNum('SQC_FAST_TURN_ARC_WIDTH', 0.25)));
+    const capF = (captureX - inp.stanceFoot.x) * fx + (captureZ - inp.stanceFoot.z) * fz;
+    const vFwd = predicted.vx * fx + predicted.vz * fz;
+    const vDes = inp.geom.opt.forwardSpeed;
+    const margin = envNum('SQC_FAST_TURN_ARC_CAPTURE_MARGIN', 0.018);
+    const gain = envNum('SQC_FAST_TURN_ARC_CAPTURE_GAIN', 0.18);
+    const lead = clamp(capF + margin + gain * (vFwd - vDes), 0.02, 0.34);
+    const lat = inp.side === 'l' ? width : -width;
+    targetX = inp.stanceFoot.x + fx * lead + lx * lat;
+    targetZ = inp.stanceFoot.z + fz * lead + lz * lat;
+    plan.targetX = targetX;
+    plan.targetZ = targetZ;
+  }
   let corrX = 0, corrZ = 0;
   const capInPlace = Math.max(0, envNum('SQC_FAST_TURN_INPLACE_CAPTURE_CORR', 0));
   if (isArc || capInPlace > 0) {

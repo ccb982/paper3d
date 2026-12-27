@@ -35,6 +35,8 @@ export interface TurnGaitReferenceInput {
   maxSteps: number;
   modeT: number;
   S: number;
+  /** 步周期 T=S+D（弧线连续 yaw/路径参考用；原地可缺省）。 */
+  T?: number;
   geom: TurnGeometry;
   frameStance: SingleLegSide;
   stance: SingleLegSide;
@@ -74,10 +76,29 @@ export function resolveGaitYaw(
   completedSteps: number,
   modeT: number,
   S: number,
+  T?: number,
 ): { psi: number; psiD: number; psiDD: number } {
   const opt = geom.opt;
   const leadFrac = opt.mode === 'in-place' ? clamp(geom.authority.doubleLeadFrac, 0, 0.8) : 0;
   const leadDur = Math.max(0.15, envNum('SQC_FAST_TURN_DOUBLE_YAW_T', 0.6));
+  // 行走圆弧：yaw/路径按整步 T 连续匀速推进（swing 占 S/T、double 占 D/T），无停-冲-停。
+  if (opt.mode === 'arc' && T && T > S + 1e-6) {
+    const D = Math.max(0.03, T - S);
+    const k = mode === 'swing' ? completedSteps + 1 : completedSteps;
+    const psiA = turnYawAtStep(geom, Math.max(0, k - 1));
+    const psiB = turnYawAtStep(geom, k);
+    const dPsi = psiB - psiA;
+    const fS = S / T;
+    const rate = dPsi / T;
+    if (mode === 'swing') {
+      const u = clamp(modeT / Math.max(0.15, S), 0, 1);
+      return { psi: psiA + dPsi * fS * u, psiD: rate, psiDD: 0 };
+    }
+    if (mode === 'double' || mode === 'transfer') {
+      const u = clamp(modeT / D, 0, 1);
+      return { psi: psiA + dPsi * (fS + (1 - fS) * u), psiD: u < 1 ? rate : 0, psiDD: 0 };
+    }
+  }
   if (mode === 'swing') {
     const k = completedSteps + 1;
     const psi0 = turnYawAtStep(geom, Math.max(0, k - 1));
@@ -102,11 +123,12 @@ export function resolveTurnYawTarget(input: {
   completedSteps: number;
   modeT: number;
   S: number;
+  T?: number;
   yawRom?: YawRomBudget;
   currentTorsoYaw?: number;
   romMargin?: number;
 }): { psi: number; psiD: number; psiDD: number; clamped: boolean } {
-  const yaw = resolveGaitYaw(input.geom, input.mode, input.completedSteps, input.modeT, input.S);
+  const yaw = resolveGaitYaw(input.geom, input.mode, input.completedSteps, input.modeT, input.S, input.T);
   if (!input.yawRom || input.currentTorsoYaw === undefined || input.mode !== 'double') {
     return { ...yaw, clamped: false };
   }
@@ -122,7 +144,7 @@ export function resolveTurnGaitReference(inp: TurnGaitReferenceInput): TurnGaitR
   const geom = inp.geom;
   const opt = geom.opt;
   const yaw = resolveTurnYawTarget({
-    geom, mode: inp.mode, completedSteps: inp.completedSteps, modeT: inp.modeT, S: inp.S,
+    geom, mode: inp.mode, completedSteps: inp.completedSteps, modeT: inp.modeT, S: inp.S, T: inp.T,
     yawRom: inp.yawRom, currentTorsoYaw: inp.currentTorsoYaw, romMargin: inp.romMargin,
   });
   const { psi, psiD, psiDD } = yaw;
