@@ -105,7 +105,7 @@ export class CombatSystem {
       if (impact.water !== 'none') this.deps.agitateWaterNear(point.x, point.z, false);
       return;
     }
-    this.deps.chunks.playBulletImpact(impact); // 地形修改：消费解析结果（含地块资格门；capHit 走挖洞顶）
+    this.deps.chunks.queueBulletImpact(impact,self.camp==='player'); // 玩家独立即时地形通道；其余游戏实体帧末合批
     // ★ 击地 / 击水音：water='hit' = 真打在水面上 → 水花；
     //   'edge'（岸边地块）和 'none' 都算打到实地 → 击地音（水面另有波动，不重复响）
     if (impact.water === 'hit') playSfx('bulletWater', 70);

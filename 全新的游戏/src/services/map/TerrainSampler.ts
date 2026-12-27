@@ -9,6 +9,7 @@
 // ============================================================
 
 import type { RasterMap } from './RasterMap';
+import type { TerrainDigArea } from './TerrainDigArea';
 
 /** 4m 采样格（与表/寻路同网格） */
 const CELL = 4;
@@ -65,6 +66,19 @@ export class TerrainSampler {
       const b = (ix + 32768) << 16;
       for (let iz = iz0; iz <= iz1; iz++) this.map.delete(b | ((iz + 32768) & 0xffff));
     }
+  }
+
+  /** 一帧多个局部编辑：只清理实际窗口覆盖的 4m 缓存格，不清理远隔区域。 */
+  invalidateAreas(areas:readonly TerrainDigArea[], pad=0):void {
+    if(areas.length===1){const a=areas[0];this.invalidateArea(a.x,a.z,a.r+pad);return;}
+    const keys=new Set<number>();
+    for(const a of areas){
+      const r=a.r+pad;
+      const ix0=Math.floor((a.x-r)/CELL),ix1=Math.floor((a.x+r)/CELL);
+      const iz0=Math.floor((a.z-r)/CELL),iz1=Math.floor((a.z+r)/CELL);
+      for(let ix=ix0;ix<=ix1;ix++)for(let iz=iz0;iz<=iz1;iz++)keys.add(TerrainSampler.key(ix,iz));
+    }
+    for(const key of keys)this.map.delete(key);
   }
 
   clear(): void {

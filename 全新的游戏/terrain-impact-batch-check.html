@@ -1,0 +1,72 @@
+<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><title>Terrain edit batch check</title><body><script type="module">
+import '/src/modes/WorldMode.ts';
+import * as THREE from 'three';
+import { RasterMap, chunkKeyOf } from '/src/services/map/RasterMap.ts';
+import { ChunkManager, digPerf } from '/src/services/map/ChunkManager.ts';
+import { HoleMask, MASK_SIDE } from '/src/systems/swarm/HoleMask.ts';
+import { SwarmData } from '/src/systems/swarm/data/SwarmData.ts';
+import { terrainPatch } from '/src/services/map/TerrainPatch.ts';
+import { FINE_S_NEAR } from '/src/services/map/FaceBuild.ts';
+const sourceCoordinates=[[20,20],[35,35],[59.8,30],[-.1,50],[100,100],[-85,-65],[15,-70],[70,-65]];
+// Simulated independent graphical terrain-edit sources, spatially interleaved.
+const points=[];for(let k=0;k<15;k++)for(const [x,z] of sourceCoordinates)points.push({x:x+((k%3)-1)*.32,z:z+((Math.floor(k/3)%3)-1)*.32});
+const chunks=[];for(let x=-3;x<=2;x++)for(let z=-3;z<=2;z++)chunks.push([x,z]);
+function run(batch, edits=points){
+ const raster=new RasterMap(12345);for(const [x,z] of chunks)raster.ensureData(x,z);
+ let samples=0,coverMarks=0,notifications=0;
+ const mask=new HoleMask();mask.build({digDepthAt:(x,z)=>{samples++;return raster.levelDepthAt(x,z)}},.2,.7);samples=0;
+ const data=Object.assign(Object.create(SwarmData.prototype),{covers:{mask,markDirty:()=>coverMarks++},digPerf:{noteMs:0}});
+ const meshes=new Map(chunks.map(([x,z])=>[chunkKeyOf(x,z),new THREE.Group()]));
+ const m=Object.assign(Object.create(ChunkManager.prototype),{boss4D:false,raster,meshes,voidKeys:new Set(),pendingGroundImpacts:[],pendingPatches:new Map(),decorDirty:new Map(),platformFlagCache:new Map(),lastPatchStart:new Map(),patchRebuilds:new Map(),onTerrainDig:(x,z,r)=>{notifications++;data.noteTerrainDig(x,z,r)}});
+ if(batch)m.onTerrainDigBatch=a=>{notifications++;data.noteTerrainDigBatch(a)};
+ digPerf.reset();let queuedNoWrite=true;
+ const initial=batch?new Uint8Array(raster.levelsOf(0,0)):null;
+ const t=performance.now();
+ for(const p of edits){
+   if(batch)m.queueBulletImpact({...p,capHit:false});
+   else m.playBulletImpact({...p,capHit:false});
+ }
+ if(batch){queuedNoWrite=raster.levelsOf(0,0).every((x,i)=>x===initial[i]);m.flushBulletImpactBatch();}
+ const elapsed=performance.now()-t;
+ const perf={hits:digPerf.hits,batches:digPerf.impactBatches,chunks:digPerf.impactChunks,cells:digPerf.impactCells,applyMs:digPerf.digCells,neighborsMs:digPerf.neighbors,ms:elapsed,samples,notifications,coverMarks,queuedNoWrite,pendingPatches:m.pendingPatches.size};
+ const levels=new Map(chunks.map(([x,z])=>[chunkKeyOf(x,z),[...raster.levelsOf(x,z)]]));
+ return {raster,m,mask,perf,levels,keys:[...m.pendingPatches.keys()].sort((a,b)=>a-b)};
+}
+const warm=run(true,points.slice(0,10));
+const pairs=[];let sequential,last;
+for(let i=0;i<3;i++){
+ sequential=run(false);last=run(true);
+ pairs.push({sequential:sequential.perf,batch:last.perf});
+}
+const sameLayers=JSON.stringify([...sequential.levels])===JSON.stringify([...last.levels]);
+const dirtyCoverage=sequential.keys.every(k=>last.keys.includes(k));
+let maxMaskDiff=0,oldStale=0,newStale=0;for(let z=0;z<MASK_SIDE;z++)for(let x=0;x<MASK_SIDE;x++){
+ const wx=.2-144+x+.5,wz=.7-144+z+.5;
+ const a=sequential.mask.depthAt(wx,wz),b=last.mask.depthAt(wx,wz);
+ const delta=Math.abs(a-b);maxMaskDiff=Math.max(maxMaskDiff,delta);
+ if(delta>1e-6){const truth=last.raster.levelDepthAt(wx,wz);if(Math.abs(a-truth)>Math.abs(b-truth)+1e-6)oldStale++;else if(Math.abs(b-truth)>Math.abs(a-truth)+1e-6)newStale++;}
+}
+const spread=[];for(let k=0;k<15;k++)for(const [x,z] of sourceCoordinates)spread.push({x:x+((k%5)-2)*1.05,z:z+(Math.floor(k/5)-1)*1.05});
+const spreadSequential=run(false,spread),spreadBatch=run(true,spread);
+const spreadLayers=JSON.stringify([...spreadSequential.levels])===JSON.stringify([...spreadBatch.levels]);
+const sat=Array.from({length:280},()=>({x:20.5,z:20.5}));
+const satResult=run(true,sat);
+const saturated=satResult.raster.levelsOf(0,0)[20*60+20]===255;
+const expectedMask=new HoleMask();let referenceSamples=0,actualSamples=0,mode=0;
+const depth={digDepthAt:(x,z)=>{if(mode===1)actualSamples++;if(mode===2)referenceSamples++;return Math.max(0,3-Math.hypot(x-3,z-2))}};
+const unionMask=new HoleMask();expectedMask.build(depth,.2,.7);unionMask.build(depth,.2,.7);
+const areas=[{x:0.5,z:0,r:2},{x:1,z:1,r:1},{x:90,z:-90,r:1},{x:-90,z:90,r:1}];
+mode=2;for(const a of areas)expectedMask.refresh(a.x,a.z,a.r+12);
+mode=1;unionMask.refreshBatch(areas,12);mode=0;
+let maskUnionExact=true;for(let z=0;z<MASK_SIDE;z++)for(let x=0;x<MASK_SIDE;x++)if(expectedMask.depthAt(.2-144+x+.5,.7-144+z+.5)!==unionMask.depthAt(.2-144+x+.5,.7-144+z+.5))maskUnionExact=false;
+// Measure actual geometry worker cold and warm requests, isolated from rendering.
+const raster=last.raster;terrainPatch.setCacheWindow(0,0,3);
+const compute=async()=>{
+ const start=performance.now();const promise=terrainPatch.compute({seed:raster.worldSeed,cx:0,cz:0,levels:new Uint8Array(raster.levelsOf(0,0)),dirty:[...(last.m.pendingPatches.get(chunkKeyOf(0,0))?.dirty??[])],fineS:FINE_S_NEAR,waterMode:'none'},(x,z)=>raster.getChunkData(x,z));
+ const dispatched=performance.now();const geom=await promise;
+ return {dispatchMs:dispatched-start,workerMs:performance.now()-dispatched,vertices:geom?.top?.vertices?.length??0,ok:!!geom};
+};
+const cold=await compute();raster.digCells(0,0,[{lx:20,lz:20}]);const hot=await compute();
+window.batchReport={count:points.length,pairs,sameLayers,dirtyCoverage,maxMaskDiff,oldStale,newStale,spreadLayers,spread:{sequential:spreadSequential.perf,batch:spreadBatch.perf},saturated,maskUnionExact,referenceSamples,actualSamples,cold,hot};
+document.body.dataset.ready='yes';
+</script></body></html>

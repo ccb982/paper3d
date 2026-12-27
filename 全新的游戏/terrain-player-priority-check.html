@@ -1,0 +1,52 @@
+<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><title>Interactive terrain priority check</title><body><script type="module">
+import '/src/modes/WorldMode.ts';
+import * as THREE from 'three';
+import { RasterMap,chunkKeyOf } from '/src/services/map/RasterMap.ts';
+import { ChunkManager } from '/src/services/map/ChunkManager.ts';
+import { terrainPatch } from '/src/services/map/TerrainPatch.ts';
+import { FINE_S_FAR } from '/src/services/map/FaceBuild.ts';
+const report={};
+const raster=new RasterMap(12345);
+const coords=[];for(let cx=-2;cx<=3;cx++)for(let cz=-2;cz<=3;cz++){coords.push([cx,cz]);raster.ensureData(cx,cz);}
+const meshes=new Map(coords.map(([x,z])=>[chunkKeyOf(x,z),new THREE.Group()]));
+const sent=[];
+const mode=Object.assign(Object.create(ChunkManager.prototype),{boss4D:false,raster,meshes,voidKeys:new Set(),pendingGroundImpacts:[],pendingPatches:new Map(),decorDirty:new Map(),platformFlagCache:new Map(),lastPatchStart:new Map(),patchRebuilds:new Map(),assembleQueue:[],onTerrainDig:()=>{},onTerrainDigBatch:()=>{},decideDecorMode:()=> 'props',patchRebuildChunk(cx,cz,dirty,decor,interactive){sent.push({cx,cz,interactive});this.patchRebuilds.set(chunkKeyOf(cx,cz),Promise.resolve())}});
+const key=chunkKeyOf(0,0),ix=20*60+20,allyIndex=23*60+23,playerBefore=raster.levelsOf(0,0)[ix],allyBefore=raster.levelsOf(0,0)[allyIndex];
+mode.lastPatchStart.set(key,performance.now());
+mode.queueBulletImpact({x:23.5,z:23.5,capHit:false},false);
+report.backgroundDeferred=raster.levelsOf(0,0)[allyIndex]===allyBefore&&mode.pendingGroundImpacts.length===1&&sent.length===0;
+mode.queueBulletImpact({x:20.5,z:20.5,capHit:false},true);
+report.playerImmediate=raster.levelsOf(0,0)[ix]===Math.min(255,playerBefore+1)&&raster.levelsOf(0,0)[allyIndex]===allyBefore&&sent.some(s=>s.cx===0&&s.cz===0&&s.interactive)&&mode.pendingGroundImpacts.length===1;
+mode.flushBulletImpactBatch();
+report.backgroundCommitted=raster.levelsOf(0,0)[allyIndex]===Math.min(255,allyBefore+1)&&mode.pendingGroundImpacts.length===0&&mode.pendingPatches.has(key);
+report.noDuplicateInFlight=sent.length===1;
+mode.patchRebuilds.clear();mode.lastPatchStart.set(key,-Infinity);mode.flushPatchRebuilds();
+report.backgroundNormal=sent.some(s=>s.cx===0&&s.cz===0&&!s.interactive);
+// Production assembly selector: budget is exceeded and background cooldown active; only player job may pass.
+const built=[];
+const q=Object.assign(Object.create(ChunkManager.prototype),{assembleQueue:[
+ {key:chunkKeyOf(0,0),cx:0,cz:0,decor:null,maps:{},interactive:false},
+ {key:chunkKeyOf(1,0),cx:1,cz:0,decor:null,maps:{},interactive:true}
+],frameStartMs:performance.now()-100,assembleCooldownUntil:performance.now()+5000,hotPcx:0,hotPcz:0,geoInflight:new Map(),allowFirstBuild:()=>true,buildPriorityScore:(cx,cz)=>Math.abs(cx)+Math.abs(cz),rebuildTerrainOnly(cx,cz){built.push([cx,cz]);}});
+q.drainAssembleQueue();q.drainAssembleQueue();
+report.assemblyPriority=JSON.stringify(built)==='[[1,0]]'&&q.assembleQueue.length===1;
+// Exercise existing real Worker pool with four distinct chunks on the same affinity slot.
+const slot=(cx,cz)=>{let h=(Math.imul(cx,73856093)^Math.imul(cz,19349663))>>>0;return ((h^(h>>>13))>>>0)%3;};
+const same=coords.filter(([x,z])=>slot(x,z)===slot(0,0)).slice(0,4);
+const original=Worker.prototype.postMessage,posts=[];
+Worker.prototype.postMessage=function(message,...rest){if(message.type==='patchBuild')posts.push([message.cx,message.cz]);return original.call(this,message,...rest);};
+terrainPatch.setCacheWindow(0,0,3);
+const compute=(i,interactive=false)=>{
+ const [cx,cz]=same[i];return terrainPatch.compute({seed:raster.worldSeed,cx,cz,levels:new Uint8Array(raster.levelsOf(cx,cz)),fineS:FINE_S_FAR,waterMode:'none',interactive},(x,z)=>raster.getChunkData(x,z));
+};
+const jobs=[compute(0),compute(1),compute(2),compute(3,true)];
+const before=posts.length;
+const results=await Promise.all(jobs);
+report.workerPriority=JSON.stringify(posts)===JSON.stringify([same[0],same[3],same[1],same[2]])&&before===1&&results.every(Boolean);
+report.postOrder=posts;report.expectedOrder=[same[0],same[3],same[1],same[2]];
+// Queued (not started) jobs cancel on cache epoch change and no promise is stranded.
+const jobs2=[compute(0),compute(1),compute(2)];terrainPatch.clearCaches();
+const clear=await Promise.all(jobs2);report.clearQueue=!!clear[0]&&clear[1]===null&&clear[2]===null&&terrainPatch.isIdle();
+Worker.prototype.postMessage=original;
+window.playerPriorityReport=report;document.body.dataset.ready='yes';
+</script></body></html>

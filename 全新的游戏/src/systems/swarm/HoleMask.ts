@@ -12,6 +12,7 @@
 // ============================================================
 
 import { L1_R } from './TerrainSemantics';
+import type { TerrainDigArea } from '../../services/map/TerrainDigArea';
 
 /** 掩码格边长（米）：1m × 1m 二维深度场 */
 export const MASK_CELL = 1;
@@ -32,6 +33,10 @@ export class HoleMask {
   private ready = false;
   private src: HoleDepthSource | null = null;
   private readonly depth = new Float32Array(MASK_SIDE * MASK_SIDE);
+  // 单帧批次复用位图，重叠的局部窗口只计算一次实际地表深度。
+  private dirtyScratch?: Uint8Array;
+  private rowMin?: Int16Array;
+  private rowMax?: Int16Array;
 
   get isReady(): boolean { return this.ready; }
   get side(): number { return MASK_SIDE; }
@@ -59,6 +64,36 @@ export class HoleMask {
   /** 该格是否算破坏（深度 ≥ 挖深阈值） */
   isDug(x: number, z: number): boolean {
     return this.depthAt(x, z) >= HOLE_MIN_MARK;
+  }
+
+  /** 精确并集：和逐窗 refresh 同一格范围，近处去重，远处不扫中间无关区域。 */
+  refreshBatch(areas:readonly TerrainDigArea[], pad=0):number {
+    if(!this.ready||!this.src||!areas.length)return 0;
+    if(areas.length===1){const a=areas[0];return this.refresh(a.x,a.z,a.r+pad);}
+    const marks=this.dirtyScratch??=new Uint8Array(MASK_SIDE*MASK_SIDE);
+    const mins=this.rowMin??=new Int16Array(MASK_SIDE);
+    const maxs=this.rowMax??=new Int16Array(MASK_SIDE);
+    marks.fill(0);mins.fill(MASK_SIDE);maxs.fill(-1);
+    for(const a of areas){
+      const r=a.r+pad;
+      const ix0=Math.max(0,Math.floor(a.x-r-this.sx)),ix1=Math.min(MASK_SIDE-1,Math.ceil(a.x+r-this.sx));
+      const iz0=Math.max(0,Math.floor(a.z-r-this.sz)),iz1=Math.min(MASK_SIDE-1,Math.ceil(a.z+r-this.sz));
+      if(ix0>ix1||iz0>iz1)continue;
+      for(let iz=iz0;iz<=iz1;iz++){
+        const base=iz*MASK_SIDE;
+        marks.fill(1,base+ix0,base+ix1+1);
+        mins[iz]=Math.min(mins[iz],ix0);maxs[iz]=Math.max(maxs[iz],ix1);
+      }
+    }
+    let n=0;
+    for(let iz=0;iz<MASK_SIDE;iz++)for(let ix=mins[iz];ix<=maxs[iz];ix++){
+      const i=iz*MASK_SIDE+ix;
+      if(!marks[i])continue;
+      const d=this.src.digDepthAt(this.sx+ix+.5,this.sz+iz+.5);
+      if(d>=HOLE_MIN_MARK&&this.depth[i]<HOLE_MIN_MARK)n++;
+      this.depth[i]=d;
+    }
+    return n;
   }
 
   /** ★★ 窗扫（任何挖掘后调用；r = 破坏半径米）：逐 1m 格点采样真源。

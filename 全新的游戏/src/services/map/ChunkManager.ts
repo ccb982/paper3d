@@ -18,6 +18,7 @@ import * as THREE from 'three';
 import { CHUNK_SIZE, BLOCKS_PER_SIDE, BLOCK_SIZE } from './ChunkGenerator';
 import travelConfig from '../../config/travel.json';
 import { RasterMap, chunkKeyOf } from './RasterMap';
+import type { TerrainDigArea } from './TerrainDigArea';
 
 /** ★ 水面细网格档的判定半径（m）：body 中心距玩家在此范围内 ⇒ 1m 网格；否则粗（每块一张 quad） */
 const WATER_FINE_DIST = 120;
@@ -108,6 +109,8 @@ interface CrystalShardFx {
 export const digPerf = {
   /** 命中次数（playBulletImpact 进入次数） */
   hits: 0,
+  /** 同帧所有普通地形接触共用批次，分账便于实际测量合并率。 */
+  impactBatches: 0, impactChunks: 0, impactCells: 0, impactBatchMs: 0,
   /** 同步落库 + 包络差分（digCells） */
   digCells: 0,
   /** 跨块破坏联动登记（markNeighborsForDug） */
@@ -167,6 +170,7 @@ export const digPerf = {
   /** 重置（脚本按段采样用） */
   reset(): void {
     this.hits = 0; this.digCells = 0; this.neighbors = 0; this.neighborEnq = 0;
+    this.impactBatches = 0; this.impactChunks = 0; this.impactCells = 0; this.impactBatchMs = 0;
     this.decorFull = 0; this.decorLocal = 0; this.dispatch = 0; this.assemble = 0;
     this.workerWait = 0; this.rebuilds = 0;
     this.ground = 0; this.groundCount = 0; this.decorDrainFull = 0; this.decorDrainProps = 0;
@@ -297,6 +301,9 @@ export class ChunkManager {
   /** ★ 所有地形破坏的中央回调（子弹/战壕/任何 digCells 都经此）：告诉上层"这挖了"
    *  上层用它把挖改格刷进 L1 战壕层。由模式接线（CommanderWiring）在 enter 时设置。 */
   onTerrainDig: (x: number, z: number, r: number) => void = () => {};
+  /** 同一帧的远近编辑窗口保持离散；不把遥远的两处坑合成巨幅包围盒。 */
+  onTerrainDigBatch?: (areas: readonly TerrainDigArea[]) => void;
+  private pendingGroundImpacts: {x:number;z:number}[] = [];
 
   /** 视觉网格（key → group/mesh） */
   private meshes = new Map<number, THREE.Object3D>();
@@ -449,6 +456,7 @@ export class ChunkManager {
   /** 几何就绪、待帧预算装配的 chunk（maps/decor/几何字节就绪） */
   private assembleQueue: {
     key: number; cx: number; cz: number;
+    interactive?: boolean; // 玩家直接改变的可见地形优先装配
     maps: ChunkMaps; decor: DecorPlan | null; // null = 破坏重建(只换地形，见 rebuildTerrainOnly)
     deferDecor?: boolean; // 首建：先上地形，装饰层延后见 pendingDecorJobs
     decorMode?: 'none' | 'props' | 'full'; // ★ 挖坑局部重贴地：无影响/仅道具/整块（缺省 full）
@@ -1204,6 +1212,7 @@ export class ChunkManager {
     this.tickFogBlend(dt);
     // ★ 晶体碎块下落（一次性视觉；在早退前推动，任何阶段都能自然落地消失）
     this.tickCrystalShards(dt);
+    this.flushBulletImpactBatch(); // 上帧被转场/早退中断时的保底提交
     // ★ 玩家位置（水面 LOD 判档用：按 body 到玩家的距离选粗/细）
     this.playerX = px; this.playerZ = pz;
     // ★ 水面档位巡检（玩家走近/走远 ⇒ 粗↔细切换）
@@ -1634,6 +1643,7 @@ export class ChunkManager {
 
   /** 完整清理（模式退出调用）：队列/在途作废 → 刚体 → 视觉 → 烘焙缓存 */
   dispose(): void {
+    this.flushBulletImpactBatch();
     this.queue.length = 0;        // ★ 清空构建队列
     this.queuedKeys.clear();
     this.bakeGen++;
@@ -2008,21 +2018,24 @@ export class ChunkManager {
     //   单块装配 10~30ms，若直接叠加在本帧已用的 15ms 之上就是 45ms 尖峰。
     //   本帧（chunks.update 起算）已超 12ms 就跳过装配，留到下一帧 ——
     //   装配总进度不变，只是不再把两个重活压进同一帧。
-    if (this.frameStartMs > 0 && performance.now() - this.frameStartMs > 8) return;
+    const urgent=this.assembleQueue.some(q=>q.interactive);
+    if (!urgent&&this.frameStartMs > 0 && performance.now() - this.frameStartMs > 8) return;
     let n = ChunkManager.ASSEMBLE_PER_FRAME;
+    // 玩家结果先越过背景装配冷却，但每帧仍只上一个地形块，避免整帧同步重建。
     while (n-- > 0 && this.assembleQueue.length > 0
-      && performance.now() >= this.assembleCooldownUntil) {
+      && (urgent || performance.now() >= this.assembleCooldownUntil)) {
       // ★ 装配顺序 = 构建优先级（角色所在 chunk 第一；用户定调 2026-09-12）：
       //   装配队列按 bake 结果**到达顺序**堆积，若按 FIFO 装配，角色 chunk 会被
       //   先到的远处结果插队 → 这里按 buildPriorityScore 选出最高优先级项。
       //   首建限流时只放行重建（decor===null，挖坑链路）；没有则本帧停装。
       const onlyRebuild = !this.allowFirstBuild();
-      let idx = -1, bestScore = Infinity;
+      let idx = -1, bestScore = Infinity, bestInteractive=false;
       for (let i = 0; i < this.assembleQueue.length; i++) {
         const q = this.assembleQueue[i];
         if (onlyRebuild && q.decor !== null) continue;
         const sc = this.buildPriorityScore(q.cx, q.cz);
-        if (sc < bestScore) { bestScore = sc; idx = i; }
+        const priority=!!q.interactive;
+        if ((priority&&!bestInteractive)||(priority===bestInteractive&&sc<bestScore)) {bestInteractive=priority;bestScore=sc;idx=i;}
       }
       if (idx === -1) break;
       const a = this.assembleQueue.splice(idx, 1)[0];
@@ -4260,34 +4273,72 @@ const key2 = chunkKeyOf(cx, cz);
    *      Worker 不可用 → 主线程同步同函数；纹理缓存缺失 → 既有标准烘焙管线兜底
    *   3) chunk 未建成（未达构建半径）只登记（levels 随数据落库）→ 将来烘焙自然带补丁
    */
+  /** 非帧驱动调用保留同步提交语义（编辑器/专项检查等）；游戏入口使用 queueBulletImpact。 */
   playBulletImpact(r: ImpactReport): void {
-    if (this.boss4D) return; // 四维空间不扣地形
-    // ★ 浮空洞顶：命中岩板 → 挖岩板（出天窗/洞口），不挖下方地形
+    this.queueBulletImpact(r);
+    this.flushBulletImpactBatch();
+  }
+
+  /** 普通地形编辑只记录坐标；不同实体共用同一个 ChunkManager 队列。命中反馈仍由调用层即时处理。 */
+  queueBulletImpact(r: ImpactReport, interactive=false): void {
+    if (this.boss4D) return;
+    // 洞顶是独立浮空结构，不属于普通高度层编辑；保持其原有即时处理。
     if (r.capHit) {
       this.digCaveCap(r.tile.cx, r.tile.cz, r.tile.bx, r.tile.bz);
       return;
     }
-    // ★ 打坑半径：0.6 → 0.49（面积 ×2/3，即"打坑面积缩小 1/3"；0.6×√(2/3)≈0.49）
-    const R = 0.49; // §14.10 T2 轻量档（破坏小）
-    // ★ 命中点所在 chunk 记为本帧焦点：与玩家所在 chunk 同享 40ms 短节流
-    this.dugFocusKey = chunkKeyOf(Math.floor(r.x / CHUNK_SIZE), Math.floor(r.z / CHUNK_SIZE));
-    const byChunk = new Map<number, {
-      cx: number; cz: number;
-      cells: { lx: number; lz: number }[];
-      dirty: Set<number>; // 世界 4m 块 key（水体增量边界探针失效用）
-    }>();
-    for (const c of circleCells(r.x, r.z, R, CHUNK_SIZE)) {
-      const key = chunkKeyOf(c.cx, c.cz);
-      let rec = byChunk.get(key);
-      if (!rec) {
-        rec = { cx: c.cx, cz: c.cz, cells: [], dirty: new Set() };
-        byChunk.set(key, rec);
-      }
-      rec.cells.push({ lx: c.lx, lz: c.lz });
-      rec.dirty.add(worldBlockKey(c.cx * BLOCKS_PER_SIDE + (c.lx >> 2), c.cz * BLOCKS_PER_SIDE + (c.lz >> 2)));
-    }
-    this.applyDigGroups(byChunk);
     digPerf.hits++;
+    const point={x:r.x,z:r.z};
+    if(interactive){
+      // 玩家独立即时通道：直接提交当前编辑，不等待其他实体的帧末批次。
+      this.commitGroundImpacts([point],true);
+      this.flushPatchRebuilds(true);
+    }else this.pendingGroundImpacts.push(point);
+  }
+
+  /** 在整帧所有物理接触及地形扫掠之后一次提交。相同 1m 格累加层数而非丢弃重复。 */
+  flushBulletImpactBatch(): void {
+    if (!this.pendingGroundImpacts.length) return;
+    const points=this.pendingGroundImpacts;
+    this.pendingGroundImpacts=[];
+    this.commitGroundImpacts(points,false);
+  }
+
+  /** 两通道共享一套层数合并、局部脏区和网格更新实现。 */
+  private commitGroundImpacts(points:readonly {x:number;z:number}[],interactive:boolean):void {
+    const start=performance.now();
+    const grouped=new Map<number,{cx:number;cz:number;levels:Map<number,number>;dirty:Set<number>}>();
+    const areas=new Map<string,TerrainDigArea>();
+    const R=0.49; // 原有游戏地形修改范围不变
+    for(const r of points){
+      this.dugFocusKey=chunkKeyOf(Math.floor(r.x/CHUNK_SIZE),Math.floor(r.z/CHUNK_SIZE));
+      let minX=Infinity,minZ=Infinity,maxX=-Infinity,maxZ=-Infinity;
+      for(const c of circleCells(r.x,r.z,R,CHUNK_SIZE)){
+        const key=chunkKeyOf(c.cx,c.cz);
+        let rec=grouped.get(key);
+        if(!rec){rec={cx:c.cx,cz:c.cz,levels:new Map(),dirty:new Set()};grouped.set(key,rec);}
+        const index=c.lz*CHUNK_SIZE+c.lx;
+        rec.levels.set(index,Math.min(255,(rec.levels.get(index)??0)+1));
+        rec.dirty.add(worldBlockKey(c.cx*BLOCKS_PER_SIDE+(c.lx>>2),c.cz*BLOCKS_PER_SIDE+(c.lz>>2)));
+        const wx=c.cx*CHUNK_SIZE+c.lx,wz=c.cz*CHUNK_SIZE+c.lz;
+        minX=Math.min(minX,wx);maxX=Math.max(maxX,wx);minZ=Math.min(minZ,wz);maxZ=Math.max(maxZ,wz);
+      }
+      if(Number.isFinite(minX)){
+        const x=(minX+maxX)/2,z=(minZ+maxZ)/2,radius=Math.max(1,Math.ceil((Math.max(maxX-minX,maxZ-minZ)+1)/2));
+        areas.set(x+':'+z+':'+radius,{x,z,r:radius});
+      }
+    }
+    if(!grouped.size)return;
+    const byChunk=new Map<number,{cx:number;cz:number;cells:{lx:number;lz:number;layers:number}[];dirty:Set<number>}>();
+    for(const [key,rec] of grouped){
+      const cells=[...rec.levels].map(([idx,layers])=>({lx:idx%CHUNK_SIZE,lz:Math.floor(idx/CHUNK_SIZE),layers}));
+      byChunk.set(key,{cx:rec.cx,cz:rec.cz,cells,dirty:rec.dirty});
+      digPerf.impactCells+=cells.length;
+    }
+    digPerf.impactBatches++;
+    digPerf.impactChunks+=byChunk.size;
+    this.applyDigGroups(byChunk,[...areas.values()],interactive);
+    digPerf.impactBatchMs+=performance.now()-start;
   }
 
   /** ★ 统一挖坑落地：逐 chunk digCells → 帧间合并重建 + 跨块联动（playBulletImpact / digRect 共用） */
@@ -4295,8 +4346,8 @@ const key2 = chunkKeyOf(cx, cz);
     cx: number; cz: number;
     cells: { lx: number; lz: number; layers?: number }[];
     dirty: Set<number>;
-  }>): void {
-    // ★ 挖坑有实质变化 → 通知上层（L1 战壕层用）；收集世界包围盒
+  }>, areas?: readonly TerrainDigArea[], interactive=false): void {
+    // ★ 挖坑有实质变化 → 通知上层；普通批次保留原始局部窗口。
     let minWX = Infinity, minWZ = Infinity, maxWX = -Infinity, maxWZ = -Infinity;
     for (const [, rec] of byChunk) {
       for (const c of rec.cells) {
@@ -4322,6 +4373,7 @@ const key2 = chunkKeyOf(cx, cz);
             p = { cx: rec.cx, cz: rec.cz, dirty: new Set() };
             this.pendingPatches.set(key, p);
           }
+          if(interactive)this.prioritizePlayerPatch(p,key);
           for (const d of rec.dirty) p.dirty.add(d);
           // ★ 装饰脏区（局部 1m cell）：flushPatchRebuilds 据此判定局部重贴地
           let dd = this.decorDirty.get(key);
@@ -4329,13 +4381,18 @@ const key2 = chunkKeyOf(cx, cz);
           for (const c of rec.cells) dd.cells.add(c.lz * CHUNK_SIZE + c.lx);
         }
       }
-      // ★ 跨 chunk 联动（2026-09-10）：本块挖动改变邻块包络场/共享边 → 邻块也要重建
+    }
+    // 整批层数全部提交后再看邻块的边界层数，不重复扫描同一块的每次接触。
+    for (const rec of byChunk.values()) {
       const _tn = performance.now();
-      this.markNeighborsForDug(rec);
+      this.markNeighborsForDug(rec,interactive);
       digPerf.neighbors += performance.now() - _tn;
     }
     // ★ 有实质挖动 → 通知上层（L1 战壕层）：统一"所有地形破坏 → 战壕"
-    if (dugSomething && Number.isFinite(minWX)) {
+    if (dugSomething && areas?.length) {
+      if(this.onTerrainDigBatch)this.onTerrainDigBatch(areas);
+      else for(const a of areas)this.onTerrainDig(a.x,a.z,a.r);
+    } else if (dugSomething && Number.isFinite(minWX)) {
       const cx = (minWX + maxWX) / 2, cz = (minWZ + maxWZ) / 2;
       const r = Math.max(1, Math.ceil((Math.max(maxWX - minWX, maxWZ - minWZ) + 1) / 2));
       this.onTerrainDig(cx, cz, r);
@@ -4431,7 +4488,7 @@ const key2 = chunkKeyOf(cx, cz);
    *      全量重建 + full 重贴地。收窄后仍为安全超集，只是不再无谓放大。
    *   ② 同一次调用内按 (邻块, 朝向) 缓存边界层数 → 多 cell 命中不再重复扫描。
    */
-  private markNeighborsForDug(rec: { cx: number; cz: number; cells: { lx: number; lz: number }[] }): void {
+  private markNeighborsForDug(rec: { cx: number; cz: number; cells: { lx: number; lz: number }[] },interactive=false): void {
     const N = CHUNK_SIZE;
     // 本帧本次调用的边界层数缓存（4 邻 × 朝向 ≤ 4 次 60 格扫描）
     const edgeCache = new Map<number, number>();
@@ -4453,7 +4510,7 @@ const key2 = chunkKeyOf(cx, cz);
         }
         if (lv <= 0) continue; // 邻块该边界线无补丁 → 不受本块影响
         if (dist > lv * PATCH_LEVEL_WIDTH) continue;
-        this.enqueuePatch(ncx, ncz, side, dist, ortho, lv);
+        this.enqueuePatch(ncx, ncz, side, dist, ortho, lv,interactive);
       }
     }
   }
@@ -4488,7 +4545,7 @@ const key2 = chunkKeyOf(cx, cz);
    *  并把「本块挖动 cell 映射到邻块贴 seam 的影响带」写进装饰脏区，供精确判定消费。
    */
   private enqueuePatch(
-    cx: number, cz: number, side: 0 | 1 | 2 | 3, dist: number, ortho: number, edgeLevel: number,
+    cx: number, cz: number, side: 0 | 1 | 2 | 3, dist: number, ortho: number, edgeLevel: number,interactive=false,
   ): void {
     const key = chunkKeyOf(cx, cz);
     if (!this.meshes.has(key) && !this.voidKeys.has(key)) return;
@@ -4497,6 +4554,7 @@ const key2 = chunkKeyOf(cx, cz);
       p = { cx, cz, dirty: new Set() };
       this.pendingPatches.set(key, p);
     }
+    if(interactive)this.prioritizePlayerPatch(p,key);
     digPerf.neighborEnq++;
     const dd = this.decorDirtyAt(key);
     if (this.chunkHasPlatform(cx, cz)) {
@@ -4691,22 +4749,19 @@ const key2 = chunkKeyOf(cx, cz);
    *   同 chunk 同帧 N 挖 → 1 次重建（dirty 取并集，worker 收敛终态）；
    *   跨帧连续挖 → 按节流间隔分批，未到期/在途的继续攒缓冲。
    *   ★ 热点 chunk（玩家当前 / 本帧命中点）节流 40ms；其他 chunk 120ms。 */
-  private flushPatchRebuilds(): void {
+  private flushPatchRebuilds(interactiveOnly=false): void {
     if (this.pendingPatches.size === 0) return;
     const now = performance.now();
-    const items = [...this.pendingPatches.values()];
-    this.pendingPatches.clear();
+    const items = [...this.pendingPatches.values()].sort((a,b)=>Number(!!b.interactive)-Number(!!a.interactive));
     for (const p of items) {
+      if(interactiveOnly&&!p.interactive)continue;
       const key = chunkKeyOf(p.cx, p.cz);
       const hot = key === this.hotChunkKey || key === this.dugFocusKey;
-      const minMs = hot ? ChunkManager.PATCH_REBUILD_MIN_MS_HOT : ChunkManager.PATCH_REBUILD_MIN_MS;
+      // 玩家独立通道不受40/120ms节流；同一区块最多一个在途快照，避免重复并发重建。
+      const minMs = p.interactive?0:hot?ChunkManager.PATCH_REBUILD_MIN_MS_HOT:ChunkManager.PATCH_REBUILD_MIN_MS;
       const last = this.lastPatchStart.get(key) ?? -Infinity;
-      if (now - last < minMs || this.patchRebuilds.has(key)) {
-        let q = this.pendingPatches.get(key);
-        if (!q) { q = { cx: p.cx, cz: p.cz, dirty: new Set() }; this.pendingPatches.set(key, q); }
-        for (const d of p.dirty) q.dirty.add(d);
-        continue;
-      }
+      if (now - last < minMs || this.patchRebuilds.has(key)) continue;
+      this.pendingPatches.delete(key);
       this.lastPatchStart.set(key, now);
       // ★ 装饰脏区快照 + 模式判定（与本次几何的 levels 快照同时消费；期间新挖的
       //   会留在 decorDirty 里随下一次重建处理，不丢）
@@ -4714,7 +4769,7 @@ const key2 = chunkKeyOf(cx, cz);
       this.decorDirty.delete(key);
       const mode = this.decideDecorMode(p.cx, p.cz, dd);
       digPerf.rebuilds++;
-      this.patchRebuildChunk(p.cx, p.cz, p.dirty.size > 0 ? [...p.dirty] : null, mode);
+      this.patchRebuildChunk(p.cx, p.cz, p.dirty.size > 0 ? [...p.dirty] : null, mode,!!p.interactive);
     }
   }
 
@@ -4723,15 +4778,23 @@ const key2 = chunkKeyOf(cx, cz);
 
   /** ★ 破坏重建帧间合并缓冲：本帧内多发射击/多跳弹对同一 chunk 的挖坑
    *   先攒在这，flushPatchRebuilds 每帧开头合并为一次重建（≈同帧 N 挖 → 1 重建）。 */
-  private pendingPatches = new Map<number, { cx: number; cz: number; dirty: Set<number> }>();
+  private pendingPatches = new Map<number, { cx: number; cz: number; dirty: Set<number>; interactive?:boolean }>();
+
+  private prioritizePlayerPatch(p:{cx:number;cz:number;dirty:Set<number>;interactive?:boolean},key:number):void{
+    p.interactive=true;
+    // 同块较早的结果按顺序装配，以免旧网格随后覆盖新坑。已有任务提优先级而非另建第二份网格。
+    for(const a of this.assembleQueue)if(a.key===key&&a.decor===null)a.interactive=true;
+    terrainPatch.promote(this.raster.worldSeed,p.cx,p.cz);
+  }
 
   /**
    * ★ 破坏重建（异步）：几何字节来自 terrainPatch（Worker 优先 / 主线程同函数回退），
    * 装配与同步路径共用 assembleTableChunk。纹理缓存缺失 → requestStandardBake 兜底
    * （其完成装配的几何在主线程内联生成，与无 Worker 回退同一函数，字节一致）。
    */
-  private patchRebuildChunk(cx: number, cz: number, dirty?: number[] | null, decorMode: 'none' | 'props' | 'full' = 'full'): void {
+  private patchRebuildChunk(cx: number, cz: number, dirty?: number[] | null, decorMode: 'none' | 'props' | 'full' = 'full',interactive=false): void {
     const key = chunkKeyOf(cx, cz);
+    const gen=this.bakeGen;
     // ★ 并发合并：同 chunk 在途 → 等其完成后再重算一次（掩码只增，第二次即终态）
     const prev = this.patchRebuilds.get(key);
     const run = async (): Promise<void> => {
@@ -4761,6 +4824,7 @@ const key2 = chunkKeyOf(cx, cz);
             seed: this.raster.worldSeed, cx, cz, levels, dirty,
             fineS: this.chunkFineS.get(key) ?? FINE_S_NEAR,
             waterMode: 'none', // ★ 水面永远不阻塞坑洞
+            interactive,
           },
           (ccx, ccz) => this.raster.getChunkData(ccx, ccz),
         );
@@ -4779,6 +4843,7 @@ const key2 = chunkKeyOf(cx, cz);
         digPerf.dispatch += _tDispatched - _tSync;
         const geom = await geomP;
         digPerf.workerWait += performance.now() - _tDispatched; // 异步等待（非帧内成本）
+        if(this.bakeGen!==gen||(!this.meshes.has(key)&&!this.voidKeys.has(key)))return;
         if (!geom) { this.requestStandardBake(cx, cz); return; } // Worker 失败 → 兜底
         if (!this.meshes.has(key) && !this.voidKeys.has(key)) return;
         const maps2 = getCachedChunkMaps(this.raster.worldSeed, cx, cz);
@@ -4789,6 +4854,7 @@ const key2 = chunkKeyOf(cx, cz);
         //  2026-09-09 原地更新：视觉 attr 原地写 + 受影响物理分区原位换，失败回退全量
         this.assembleQueue.push({
           key, cx, cz, maps: maps2, decor: null, decorMode,
+          interactive:interactive||!!this.pendingPatches.get(key)?.interactive,
           // ★ geom.water 为 null（waterMode:'none'）→ 传 undefined = 保持旧水面，
           //   由 WaterSolve 异步结果（applyWaterResult）覆盖；绝不能传 null（会拆旧水面）
           top: geom.top, wall: geom.wall, water: geom.water ?? undefined,
@@ -4796,12 +4862,16 @@ const key2 = chunkKeyOf(cx, cz);
           bounds: { top: geom.topBounds, wall: geom.wallBounds },
         });
       } catch (e) {
+        if(this.bakeGen!==gen||(!this.meshes.has(key)&&!this.voidKeys.has(key)))return;
         console.error(`[ChunkManager] chunk(${cx},${cz}) 破坏重建失败，回退标准烘焙`, e);
         this.requestStandardBake(cx, cz);
       }
     };
     const p = run().finally(() => {
-      if (this.patchRebuilds.get(key) === p) this.patchRebuilds.delete(key);
+      if (this.patchRebuilds.get(key) === p) {
+        this.patchRebuilds.delete(key);
+        if(this.bakeGen===gen&&this.pendingPatches.get(key)?.interactive)this.flushPatchRebuilds(true);
+      }
     });
     this.patchRebuilds.set(key, p);
   }

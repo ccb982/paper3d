@@ -28,6 +28,7 @@ import { flyerSupportSpot } from '../engine/FlyerManager';
 import { CoverTables } from './CoverTables';
 import { PlanData } from './PlanData';
 import { samplerFor } from '../../../services/map/TerrainSampler';
+import type { TerrainDigArea } from '../../../services/map/TerrainDigArea';
 import { PassTable } from '../nav/PassTable';
 import { RosterController } from '../RosterController';
 import { makeCombatCreationPort, makeEngineerPort } from './Ports';
@@ -742,6 +743,17 @@ export class SwarmData {
     if (raster) samplerFor(raster).invalidateArea(x, z, r + 6); // ★ 统一采样缓存同步失效
     this.covers.markDirty();       // ★ 掩体/坑洞表：立即触发分片重建（不等 0.5s 拍 → 修改延迟最小）
     this.digPerf.noteMs = performance.now() - t0;
+  }
+
+  /** 地形编辑同帧批量数据通知：不改变读取语义，只去重深度采样与缓存失效。 */
+  noteTerrainDigBatch(areas:readonly TerrainDigArea[]):void {
+    if(!areas.length)return;
+    const t0=performance.now();
+    this.holeMask.refreshBatch(areas,12);
+    const raster=RasterMap.current;
+    if(raster)samplerFor(raster).invalidateAreas(areas,6);
+    this.covers.markDirty();
+    this.digPerf.noteMs=performance.now()-t0;
   }
 
   /** ★ 地形脏区（模式层挖改/建造都调这个）：noteTerrainDig 单入口别名 */

@@ -2236,6 +2236,8 @@ export class WorldMode implements IGameMode {
       if (steps > 0) this.combatSystem.updateGroundHits();
       if (steps >= 5) this.acc = 0;
     }
+    // 所有物理步及游戏地形接触均完成后统一提交；同帧所有来源共用一个地形批次。
+    this.chunks.flushBulletImpactBatch();
 
     // ★ 性能细分落账（每帧覆写；main.ts HUD 读取）
     const _t7 = performance.now();
@@ -2836,6 +2838,7 @@ export class WorldMode implements IGameMode {
 
   /** ★ 世界状态落盘（exit / beforeunload）：实现在 world/WorldPersistence.ts */
   private saveWorldStateNow(): void {
+    this.chunks?.flushBulletImpactBatch(); // beforeunload/回航保证层数已落库
     saveWorldStateNow(this.session, this.raster, this.worldUIManager ?? null,this.entities,this.pendingPlacedObjects);
   }
 

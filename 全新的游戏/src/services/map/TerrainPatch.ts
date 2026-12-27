@@ -55,6 +55,10 @@ interface PatchChunkData {
   levels?: Uint8Array;
 }
 
+/** 同一 Worker 只投一份计算；未投递的快照仍在主线程排队，交互地形优先。 */
+interface QueuedPatchJob {
+  id:number; seed:number; cx:number; cz:number; interactive:boolean; send:()=>void;
+}
 const NEI = [-1, 0, 1];
 
 /** ★ 3×3 邻域 levels 拷贝 → 世界 cell 层数查询（主线程回退/Worker 同构） */
@@ -78,6 +82,43 @@ class TerrainPatchService {
   private brokenStates: boolean[] = [];
   private nextIds: number[] = [];
   private pendings: Map<number, (r: PatchGeomResult | null) => void>[] = [];
+  private queued: QueuedPatchJob[][] = [];
+  private activeIds: (number|undefined)[] = [];
+  private warmWorker = -1;
+
+  /** 不抢占正在计算的任务、不另建 Worker；只调整尚未投递任务的顺序。 */
+  private pump(i:number):void {
+    const q=this.queued[i];
+    if(!q?.length||this.activeIds[i]!==undefined||this.warmWorker===i||!this.workers[i])return;
+    const urgent=q.findIndex(j=>j.interactive);
+    const job=q.splice(urgent<0?0:urgent,1)[0];
+    this.activeIds[i]=job.id;
+    try {job.send();}
+    catch(err){
+      this.activeIds[i]=undefined;
+      const cb=this.pendings[i]?.get(job.id);this.pendings[i]?.delete(job.id);cb?.(null);
+      setTimeout(()=>this.pump(i),0);
+    }
+  }
+
+  /** 一个玩家地形编辑到达时，已有同块待处理快照也提优先级，避免被背景任务卡住。 */
+  promote(seed:number,cx:number,cz:number):void {
+    for(let i=0;i<this.queued.length;i++){
+      let promoted=false;
+      for(const job of this.queued[i]??[])if(job.seed===seed&&job.cx===cx&&job.cz===cz){job.interactive=true;promoted=true;}
+      if(promoted)this.pump(i);
+    }
+  }
+
+  private cancelQueued(predicate:(job:QueuedPatchJob)=>boolean):void {
+    for(let i=0;i<this.queued.length;i++){
+      const q=this.queued[i];if(!q)continue;
+      for(let j=q.length-1;j>=0;j--)if(predicate(q[j])){
+        const job=q.splice(j,1)[0],cb=this.pendings[i]?.get(job.id);
+        this.pendings[i]?.delete(job.id);cb?.(null);
+      }
+    }
+  }
   /** ★ 当前缓存窗口（玩家所在 chunk + 半径）：新 Worker 就绪时补发一次 */
   private cacheWindow: { cx: number; cz: number; radius: number } | null = null;
   /** ★ 出生点基座预热在途（同拍只发一块；消息都是排队执行，不并发） */
@@ -154,18 +195,23 @@ class TerrainPatchService {
           reportWorkerMem(`tp${i}`, m);
           return;
         }
-        if (msg.type === "warmResult") { this.warmBusy = false; return; }
+        if (msg.type === "warmResult") {
+          this.warmBusy=false;this.warmWorker=-1;setTimeout(()=>this.pump(i),0);return;
+        }
         if (msg.type !== "result") return;
         const cb = pending.get(msg.id);
         pending.delete(msg.id);
-        if (!cb) return;
-        cb(msg);
+        if (this.activeIds[i]===msg.id)this.activeIds[i]=undefined;
+        cb?.(msg);
+        // 给已完成的同块请求的 Promise 回调机会先补入玩家的最新快照。
+        setTimeout(()=>this.pump(i),0);
       };
       w.onerror = () => {
         console.warn(`[TerrainPatch] Worker#${i} 异常终止，该归属 chunk 回退主线程同步`);
         this.brokenStates[i] = true;
         this.workers[i] = null;
-        this.warmBusy = false;
+        if(this.warmWorker===i){this.warmBusy=false;this.warmWorker=-1;}
+        this.activeIds[i]=undefined;this.queued[i]=[];
         const cbs = [...pending.values()];
         pending.clear();
         for (const cb of cbs) cb(null);
@@ -207,7 +253,7 @@ class TerrainPatchService {
    * ★ 是否空闲（没有几何请求在途；出生点预热让路用 —— 挖坑/重建永远优先）。
    */
   isIdle(): boolean {
-    if (this.warmBusy) return false;
+    if (this.warmBusy || this.warmWorker>=0) return false;
     for (const p of this.pendings) if (p && p.size > 0) return false;
     return true;
   }
@@ -224,13 +270,14 @@ class TerrainPatchService {
     seed: number, cx: number, cz: number,
     readChunk: (ccx: number, ccz: number) => ChunkDataLite | undefined,
   ): boolean {
-    if (this.warmBusy) return false;
+    if (!this.isIdle()) return false;
     const i = this.workerForChunk(cx, cz);
     const w = i >= 0 ? this.ensure(i) : null;
     if (!w) return false;
     const chunks = this.snapshotNeighborhood(cx, cz, readChunk);
     if (chunks.length !== NEI.length * NEI.length) return false; // 邻域未就绪
     this.warmBusy = true;
+    this.warmWorker=i;
     const id = ++this.warmIds;
     const transfer: ArrayBuffer[] = [];
     for (const c of chunks) {
@@ -248,7 +295,7 @@ class TerrainPatchService {
   clearCaches(): void {
     incrementalDropCache();
     dropPatchSourceCache();
-    this.warmBusy = false;
+    this.cancelQueued(()=>true);
     for (let i = 0; i < TerrainPatchService.WORKER_COUNT; i++) {
       if (this.workers[i]) {
         this.workers[i]!.postMessage({ type: "clearCache" });
@@ -263,6 +310,7 @@ class TerrainPatchService {
    *   回程重建走正常 compute（miss ⇒ 重算），不影响正确性。
    */
   dropChunk(seed: number, cx: number, cz: number): void {
+    this.cancelQueued(j=>j.seed===seed&&j.cx===cx&&j.cz===cz);
     for (let i = 0; i < TerrainPatchService.WORKER_COUNT; i++) {
       const w = this.workers[i];
       if (w) w.postMessage({ type: "dropChunk", seed, cx, cz });
@@ -286,6 +334,8 @@ class TerrainPatchService {
       fineS?: number;
       /** ★ 水面求解档：'none' = 跳过水体（坑洞优先；水面由 WaterSolve 异步补算） */
       waterMode?: 'full' | 'none';
+      /** 玩家直接产生的可见地形变化优先于未投递的后台工作。 */
+      interactive?: boolean;
     },
     readChunk: (ccx: number, ccz: number) => ChunkDataLite | undefined,
   ): Promise<PatchGeomResult | null> {
@@ -320,7 +370,7 @@ class TerrainPatchService {
       }
       if (req.levels) transfer.push(req.levels.buffer);
       // 层数表所有权转移：调用方必须传拷贝（ChunkManager 已拷贝，本体在 chunk 数据）
-      w.postMessage(
+      const send=()=>w.postMessage(
         {
           type: "patchBuild",
           id,
@@ -336,6 +386,9 @@ class TerrainPatchService {
         },
         transfer,
       );
+      const q=this.queued[i]??=[];
+      q.push({id,seed,cx,cz,interactive:req.interactive===true,send});
+      this.pump(i);
     });
   }
 }

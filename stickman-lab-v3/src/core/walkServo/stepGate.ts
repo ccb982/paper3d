@@ -167,7 +167,11 @@ export function evaluateDoubleSupportGate(inp: DoubleGateInput): DoubleGateOutpu
       const dxX = xcX - sf.footX, dzX = xcZ - sf.footZ;
       const luX = cX * dxX - sX * dzX;
       const lvX = sX * dxX + cX * dzX;
-      const latSlack = Math.max(0, envNum('SQC_FAST_TURN_DOUBLE_LAT_SLACK', 0.012));
+      let latSlack = Math.max(0, envNum('SQC_FAST_TURN_DOUBLE_LAT_SLACK', 0.012));
+      const slackHi = envNum('SQC_FAST_TURN_DOUBLE_LAT_SLACK_HI', -1);
+      if (slackHi >= 0 && Math.abs(inp.yawDelta) >= envNum('SQC_FAST_TURN_DOUBLE_LAT_SLACK_HI_YAW', 2.4)) {
+        latSlack = Math.max(latSlack, slackHi);
+      }
       xcomOk = Math.abs(luX) <= Math.max(0.01, inp.footLocalL - spec.xcomMargin)
         && Math.abs(lvX) <= Math.max(0.005, inp.footLocalW - spec.xcomMargin + latSlack);
     } else xcomOk = false;
