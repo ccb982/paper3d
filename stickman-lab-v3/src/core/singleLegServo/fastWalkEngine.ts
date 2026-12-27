@@ -203,6 +203,8 @@ export class FastWalkEngine {
   private turnGeom: TurnGeometry | null = null;
   private turnDoubleStart: P2 | null = null;
   private turnReanchorStep = -1;
+  private turnComI = { x: 0, z: 0 };
+  private turnComIStep = -1;
   private turnStand: StandServoCommand | null = null;
   private turnStandPrimed = false;
   private footHalfX = 0.143;
@@ -487,7 +489,7 @@ export class FastWalkEngine {
     frameStance: SingleLegSide,
     latRef: { z: number; vz: number; az: number },
     feet?: readonly Stage0FootState[],
-    com?: { x: number; z: number; vx?: number; vz?: number },
+    com?: { x: number; z: number; vx?: number; vz?: number; dt?: number },
   ): { psi: number; psiD: number; psiDD: number; pos: P2; vel: P2; acc: P2; qYaw: number } | null {
     const geom = this.turnGeom;
     if (!this.turnMode || !geom) return null;
@@ -545,16 +547,31 @@ export class FastWalkEngine {
           Pp = { x: 0, z: 0 };
           // COM 闭环回中（命令层目标修正）：把骨盆/CoP 目标按“实测 COM → 实测新支撑脚心”的误差拉回，
           // 抵消腿/躯干质量带来的静态 COM 偏移（yaw 旋转后该偏移方向也随支撑脚 yaw 改变）。
-          const kCenter = Math.max(0, envNum('SQC_FAST_TURN_COM_CENTER_K', 0.4));
+          let kCenter = Math.max(0, envNum('SQC_FAST_TURN_COM_CENTER_K', 0.4));
+          const kCenterHi = Math.max(0, envNum('SQC_FAST_TURN_COM_CENTER_K_HI', kCenter));
+          if (Math.abs(psi) >= Math.max(0, envNum('SQC_FAST_TURN_COM_CENTER_K_HI_YAW', 1.4))) kCenter = kCenterHi;
+          // 后期微调档：换重基本停稳后提高回中增益（瞬态仍用低增益避免过冲振荡）。
+          const kTrim = Math.max(0, envNum('SQC_FAST_TURN_COM_CENTER_K_TRIM', 0));
+          const trimSpeed = Math.max(0, envNum('SQC_FAST_TURN_COM_CENTER_TRIM_SPEED', 0.15));
+          if (kTrim > 0 && com && Math.abs(psi) >= Math.max(0, envNum('SQC_FAST_TURN_COM_CENTER_TRIM_YAW', 1.4))
+            && this.modeT >= Math.max(0, envNum('SQC_FAST_TURN_COM_CENTER_TRIM_T', 0.25))
+            && Math.hypot(com.vx ?? 0, com.vz ?? 0) <= trimSpeed) kCenter = kTrim;
           if (kCenter > 0 && com && this.modeT >= envNum('SQC_FAST_TURN_COM_CENTER_T', 0)) {
             const fm = feet?.[this.stance === 'l' ? 0 : 1];
             const fx = fm && fm.contact ? fm.footX : newF.x;
             const fz = fm && fm.contact ? fm.footZ : newF.z;
             const kdC = Math.max(0, envNum('SQC_FAST_TURN_COM_CENTER_KD', 0.12));
             const capC = Math.max(0.01, envNum('SQC_FAST_TURN_COM_CENTER_CLAMP', 0.10));
+            if (this.turnComIStep !== this.completedSteps) { this.turnComI = { x: 0, z: 0 }; this.turnComIStep = this.completedSteps; }
+            const kiC = Math.max(0, envNum('SQC_FAST_TURN_COM_CENTER_KI', 0));
+            if (kiC > 0 && Math.abs(psi) >= Math.max(0, envNum('SQC_FAST_TURN_COM_CENTER_KI_YAW', 1.4))) {
+              const dtI = Math.max(1e-4, com.dt ?? 0.004);
+              this.turnComI.x = clamp(this.turnComI.x + kiC * (fx - com.x) * dtI, -0.08, 0.08);
+              this.turnComI.z = clamp(this.turnComI.z + kiC * (fz - com.z) * dtI, -0.08, 0.08);
+            }
             P = {
-              x: P.x + clamp(kCenter * (fx - com.x) - kdC * (com.vx ?? 0), -capC, capC),
-              z: P.z + clamp(kCenter * (fz - com.z) - kdC * (com.vz ?? 0), -capC, capC),
+              x: P.x + clamp(kCenter * (fx - com.x) - kdC * (com.vx ?? 0) + this.turnComI.x, -capC, capC),
+              z: P.z + clamp(kCenter * (fz - com.z) - kdC * (com.vz ?? 0) + this.turnComI.z, -capC, capC),
             };
           }
         }
@@ -1041,7 +1058,7 @@ export class FastWalkEngine {
     } else {
       latRef = this.oscLatAt(this.latPhi, sideSign(frameStance));
     }
-    const turnRef = this.turnRefNow(frameStance, latRef, st.feet, { x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ });
+    const turnRef = this.turnRefNow(frameStance, latRef, st.feet, { x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ, dt });
     const turnPath = this.turnMode && turnRef !== null && this.mode !== 'prep' && this.mode !== 'hold' && envNum('SQC_FAST_TURN_PATH', 1) !== 0;
     const turnPlanHeading = turnRef ? turnRef.psi : 0;
     const turnActualHeading = this.turnMode && turnRef

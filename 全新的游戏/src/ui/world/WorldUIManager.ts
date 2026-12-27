@@ -1389,6 +1389,7 @@ export class WorldUIManager extends BaseInteractionUI {
 
     // ★ 标题栏：统一返回按钮（左上角）+ 标题
     const head = document.createElement('div');
+    head.className = 'ak-dossier-header ak-dossier-header--embedded';
     head.style.cssText = 'display:flex;align-items:center;gap:10px;flex:none;';
     head.appendChild(createBackButton({
       onClick: () => this.closePanel('inventory-panel'),
@@ -1396,6 +1397,7 @@ export class WorldUIManager extends BaseInteractionUI {
     const title = document.createElement('div');
     title.className = CSS.panelTitle;
     title.style.marginBottom = '0';
+    title.classList.add('ak-dossier-header-title');
     title.textContent = '背包';
     head.appendChild(title);
     content.appendChild(head);

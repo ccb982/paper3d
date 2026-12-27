@@ -212,16 +212,18 @@ export class CharacterStatsPanel {
     const bright = ACCENT;
     const dim = isBoss ? BOSS_DIM : LINE;
     const row = document.createElement('div');
+    row.className = 'ak-relic-card';
     row.style.cssText = [
       'display:flex', 'align-items:center', 'gap:8px',
-      'padding:9px 8px', 'background:#f7f7f8',
+      'padding:9px 8px',
       `border:1px solid ${dim}`, 'border-radius:0',
     ].join(';');
     const iconBox = document.createElement('div');
+    iconBox.className = 'ak-relic-icon-well';
     iconBox.style.cssText = [
       'width:38px', 'height:38px', 'flex:none', 'display:flex',
       'align-items:center', 'justify-content:center',
-      'background:#f9f9f9', `border:1px solid ${dim}`,
+      `border:1px solid ${dim}`,
       'border-radius:0', 'overflow:hidden',
     ].join(';');
     try {
