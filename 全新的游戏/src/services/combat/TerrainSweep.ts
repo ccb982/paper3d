@@ -173,3 +173,31 @@ export function terrainNormalAt(
   nz /= len;
   return { x: nx, y: ny, z: nz };
 }
+
+/** Screen-centre selection of the rendered game map; independent of lazy colliders.
+ * Unknown chunks are not invented, and a sky ray returns null. */
+export function pickTerrainCursor(origin: SweepPoint, dir: SweepPoint, maxDist: number,
+  heightAt: (x:number,z:number)=>number|null): SweepPoint|null {
+  const step=.5;
+  let previous=0, above=false;
+  for(let t=0;;t=Math.min(maxDist,t+step)){
+    const x=origin.x+dir.x*t,y=origin.y+dir.y*t,z=origin.z+dir.z*t;
+    const h=heightAt(x,z);
+    if(h!==null&&Number.isFinite(h)){
+      if(above&&y<=h){
+        let lo=previous,hi=t;
+        for(let i=0;i<10;i++){
+          const m=(lo+hi)*.5,mx=origin.x+dir.x*m,my=origin.y+dir.y*m,mz=origin.z+dir.z*m;
+          const mh=heightAt(mx,mz);
+          if(mh!==null&&Number.isFinite(mh)&&my<=mh)hi=m;else lo=m;
+        }
+        const tHit=(lo+hi)*.5;
+        return {x:origin.x+dir.x*tHit,y:origin.y+dir.y*tHit,z:origin.z+dir.z*tHit};
+      }
+      above=y>h;
+    }else above=false;
+    previous=t;
+    if(t>=maxDist)break;
+  }
+  return null;
+}

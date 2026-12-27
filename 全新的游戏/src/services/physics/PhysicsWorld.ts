@@ -128,6 +128,8 @@ export interface CollisionEvent {
   bId: number;
   /** 接触开始（true）/ 结束（false） */
   started: boolean;
+  /** Actual world-space game contact, when the solver supplies one. */
+  point?: {x:number;y:number;z:number};
 }
 
 export class PhysicsWorld {
@@ -424,7 +426,19 @@ export class PhysicsWorld {
       const col1 = this.world.getCollider(c1);
       const col2 = this.world.getCollider(c2);
       if (!col1 || !col2) return;
+      // Only round dynamic game objects need an exact contact for impact visuals.
+      let point: CollisionEvent['point'];
+      if(started&&((col1.shapeType()===RAPIER.ShapeType.Ball&&col1.parent()?.isDynamic())||(col2.shapeType()===RAPIER.ShapeType.Ball&&col2.parent()?.isDynamic()))){
+        let best=Infinity;
+        this.world.contactPair(col1,col2,manifold=>{
+          for(let i=0;i<manifold.numSolverContacts();i++){
+            const d=manifold.solverContactDist(i),p=manifold.solverContactPoint(i);
+            if(d<best&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z)){best=d;point={x:p.x,y:p.y,z:p.z};}
+          }
+        });
+      }
       events.push({
+        point,
         aId: (col1.parent()?.userData ?? 0) as number,
         bId: (col2.parent()?.userData ?? 0) as number,
         started,

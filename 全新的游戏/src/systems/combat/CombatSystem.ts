@@ -217,7 +217,8 @@ export class CombatSystem {
         applyDamage(b.damageAtHit(), b, best, {
           hitPoint: { x: qx, y: by, z: qz },
         });
-        b.hitFx?.(null);
+        b.clearWeakAim();
+        b.hitFx?.(null,{x:qx,y:by,z:qz});
         // ★ 反弹（不清除子弹）：本路径只在"物理没打中"时触发（速度还是入射的），
         //   所以这里手动反射即可；物理已命中的情况由 Rapier 的接触响应负责。
         this.bounceBullet(b, best.position.x, best.position.z);
@@ -233,6 +234,7 @@ export class CombatSystem {
         final,
       );
     }
+    b.clearWeakAim();
     b.hitFx?.(null);
     // ★ 反弹（用户定 2026-12-08）：**不清除子弹**——代理没有刚体，物理层不会弹，
     //   这里按"弹着点 → 代理中心"的法线手动反射速度，子弹继续飞。
@@ -335,7 +337,8 @@ export class CombatSystem {
         b.prevPhysPos = { x: hit.x, y: hit.y + BULLET_GROUND_LIFT, z: hit.z };
         // ★ 位置被改写到落点 ⇒ 上一步终点高度提示作废（下一步起点高度需重采）
         b.prevGroundH = null;
-        b.hitFx?.(null);
+        b.clearWeakAim();
+        b.hitFx?.(null,hit);
         this.resolveBulletHit({
           self: b,
           other: null,

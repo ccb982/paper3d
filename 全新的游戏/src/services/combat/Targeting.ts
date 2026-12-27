@@ -34,6 +34,9 @@ export interface AimOptions {
   /** ★ 物理兜底忽略的实体（如友军/舰船）：命中它不算落点，越过它继续投。
    *  典型用例：TPS 准星射线不被自己的舰船/友军劫持。 */
   skipPhysics?: (e: EntityBase) => boolean;
+  /** Extra game sprite selection tolerance, only for weak cursor assistance. */
+  actorMargin?:number;
+  actorRadiusCap?:number;
 }
 
 /** ★ 公共射线检测：实体优先 → 物理兜底（见文件头注释） */
@@ -46,7 +49,7 @@ export function aimRaycast(em: EntityManager, opts: AimOptions): AimHit | null {
   // ① 实体优先（分块遍历射线路径上的块 → 3D 射线-碰撞体测试）
   let bestPoint: { x: number; y: number; z: number } | null = null;
   let bestTarget: EntityBase | null = null;
-  let bestT = Infinity;
+  let bestT = maxDist;
   const candidates = em.queryRay({ x: o.x, z: o.z }, { x: d.x, z: d.z }, maxDist);
   for (const b of candidates) {
     if (b === opts.exclude) continue;
@@ -55,7 +58,7 @@ export function aimRaycast(em: EntityManager, opts: AimOptions): AimHit | null {
     if (!cv) continue;
     // 球近似（公共规则库：按碰撞体类型估半径，保守不漏判）
     const center = { x: b.position.x, y: b.position.y + cv.offsetY, z: b.position.z };
-    const radius = estimateRadius(cv.shape);
+    const radius = Math.min(opts.actorRadiusCap??Infinity,estimateRadius(cv.shape)+(opts.actorMargin??0));
     const t = raySphereHit(o, d, center, radius);
     if (t !== null && t > 0.1 && t < bestT) {
       bestT = t;

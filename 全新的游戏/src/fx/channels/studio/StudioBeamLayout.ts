@@ -52,8 +52,8 @@ export class StudioBeamLayout {
     // Derive the transverse dimensions once from the package's own geometry function.
     for(const row of rows){
       if(!isBeamKind(row.kind)){
-        // Existing ring/spark units are small end-anchored visual accents.
-        const scale=row.scale*(spec.hitSize??.75),radius=scale*(row.kind==='spark'?2.1:1.3);
+        // Existing additive ring, spark and smoke units are end-anchored visual accents.
+        const scale=row.scale*(spec.hitSize??.75),radius=scale*(row.kind==='spark'?2.1:row.kind==='smoke'?1.6:1.3);
         this.parts.set(row.id,{kind:'decoration',scale,halfHeight:radius,radius});this.endRadius=Math.max(this.endRadius,radius);continue;
       }
       const f=beamFrame({...row,x:0,y:0,angle:0},1e6,1e6);

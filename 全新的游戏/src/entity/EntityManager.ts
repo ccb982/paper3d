@@ -49,19 +49,19 @@ export class EntityManager {
    *   分不清是**地形**（该挖坑）还是**结构件**（水泥台座 → 该反弹）。
    *   ⇒ 命中解析层会把水泥高台挖出坑。
    *   现在：查 entities map 拿 kind ⇒ 透传给 onCollision 的 staticKind 参数。 */
-  private dispatchCollision(e: { aId: number; bId: number; started: boolean }): void {
+  private dispatchCollision(e: { aId: number; bId: number; started: boolean; point?: {x:number;y:number;z:number} }): void {
     const a = this.bases.get(e.aId);
     const b = this.bases.get(e.bId);
     // ★ 静态体类别（'ground' 地形 / 'structure' 结构件 / undefined 无实体）
     const staticKindA = a ? undefined : this.entities.get(e.aId)?.kind;
     const staticKindB = b ? undefined : this.entities.get(e.bId)?.kind;
     if (a && b) {
-      a.onCollision(b, e.started);
-      b.onCollision(a, e.started);
+      a.onCollision(b, e.started, undefined, e.point);
+      b.onCollision(a, e.started, undefined, e.point);
     } else if (a) {
-      a.onCollision(null, e.started, staticKindB);
+      a.onCollision(null, e.started, staticKindB, e.point);
     } else if (b) {
-      b.onCollision(null, e.started, staticKindA);
+      b.onCollision(null, e.started, staticKindA, e.point);
     }
   }
 

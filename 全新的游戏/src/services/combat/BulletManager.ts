@@ -57,6 +57,8 @@ export interface SpawnBulletOptions {
   ignoreOwnCovers?: boolean;
   /** ★ 开火时锁定的敌人 uid（0/缺省 = 无锁：不追击，直线弹道） */
   lockUid?: number;
+  weakAimUid?:number;
+  weakAimTime?:number;
   /** ★ 弹种标签（**组合层路由用**：选哪个子弹池 → 哪种程序化视觉）。
    *  BulletEntity 不读它；WorldMode 按它把敌方弹分派到箭池 / 法球池。缺省 = 'arrow'。 */
   bulletSkin?: string;
@@ -175,7 +177,7 @@ export class BulletManager {
       // ★ 命中特效（每次碰撞只触发一次）：
       //   命中实体 → attachEffect 挂实体槽（实体骨架驱动坐标 → 自动跟随 + 播完自动回收）
       //   命中地形 → 固定点播放列表（每帧重传同一命中坐标）
-      b.hitFx = (other: EntityBase | null) => this.spawnHitEffect(b, other);
+      b.hitFx = (other,point) => this.spawnHitEffect(b, other,point);
       // ★ 命中解析层回调：每次碰撞开始把命中（敌人/装饰物/地块）交给解析层分类结算
       //   ★ 插桩：包一层计时，定位「命中同步链路」是否吃掉单帧预算
       b.onHit = onHit
@@ -286,11 +288,11 @@ export class BulletManager {
   /** ★ 命中特效挂载（共用服务层函数 attachHitEffect）：
    *   实体 → 函数内完成偏移计算 + attachEffect（击中点跟着实体走）；
    *   地形 → 返回 fx 进固定点列表（命中坐标原地播放） */
-  private spawnHitEffect(b: BulletEntity, other: EntityBase | null): void {
+  private spawnHitEffect(b: BulletEntity, other: EntityBase | null, point?:{x:number;y:number;z:number}): void {
     if (this.hitEffectShapes.length === 0) return;
     const fxRuntime = renderManager.fxRuntime;
     if (!fxRuntime) return;
-    const p = b.entity.position;
+    const p = point ?? b.entity.position;
     const t = BULLET_PROBE ? nowMs() : 0;
     attachHitEffect(fxRuntime, this.hitEffectShapes, { x: p.x, y: p.y, z: p.z }, other, { worldSize: 3 });
     if (BULLET_PROBE) {

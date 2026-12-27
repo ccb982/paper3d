@@ -1,0 +1,51 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>游戏准星与地面命中 QA</title><body><pre id="out">Testing</pre><script type="module">
+import {WorldMode} from './src/modes/WorldMode';
+import {PlayerAim} from './src/modes/world/PlayerAim';
+import {pickTerrainCursor} from './src/services/combat/TerrainSweep';
+import {BulletEntity} from './src/services/combat/BulletEntity';
+import {CombatSystem} from './src/systems/combat/CombatSystem';
+import {PhysicsWorld,ensureRapierReady} from './src/services/physics/PhysicsWorld';
+const near=(a,b,e=.001)=>Math.abs(a-b)<e;
+const origin={x:0,y:5,z:-4},dir={x:0,y:-.6,z:.8};
+const terrain=()=>0,point=pickTerrainCursor(origin,dir,200,terrain);
+const flat=near(point.y,0)&&near(point.z,8/3);
+const hill=pickTerrainCursor(origin,dir,200,(_x,z)=>z>0?2:0);
+const slopes=hill&&near(hill.y,2)&&near(hill.z,0,.01);
+const sky=pickTerrainCursor(origin,{x:0,y:1,z:0},200,terrain)===null;
+const missing=pickTerrainCursor(origin,dir,200,()=>null)===null;
+let spawned=null,physical=null,actors=[],reads=0;
+const player={position:{x:0,y:0,z:0},entity:{}};
+const entities={queryRay:()=>{reads++;return actors;},physics:{castRay:()=>physical},get:()=>null,baseOf:()=>null};
+const swarm={count:0,alertAt(){},agentIndexByUid:()=>-1,pool:{hp:[]}};
+const gameAim=new PlayerAim(()=>({player,entities,swarm,entityByUid:uid=>actors.find(a=>a.swarmUid===uid),terrainAt:terrain,skipPhysics:()=>false}));
+const world=Object.create(WorldMode.prototype);
+Object.assign(world,{selectedQuickItem:'default',player,playerAim:gameAim,entities,swarm,bullets:{spawn(o){spawned=o;}}});
+const begin=()=>gameAim.beginRay({origin,dir},null);
+const actor=(uid,x,y,z,r=.4)=>({swarmUid:uid,camp:'enemy',entity:{kind:'enemy'},position:{x,y,z},visible:true,dead:false,hp:100,lifeState:'active',collisionVolume:{shape:{type:'ball',radius:r},offsetY:0},aimAnchorY:()=>y});
+begin();const chosen=gameAim.point();world.firePlayerBullet();
+const unlocked=near(chosen.y,0)&&near(chosen.z,point.z)&&spawned.lockUid===0&&spawned.targetX===undefined&&spawned.weakAimUid===0;
+const t=(point.z-spawned.z)/spawned.dirZ;const converges=near(spawned.y+spawned.dirY*t,point.y)&&near(spawned.x+spawned.dirX*t,point.x);
+physical={handle:99,point:{x:0,y:2,z:0}};begin();const obstruction=gameAim.point();const nearer=near(obstruction.y,2);
+physical=null;const hard=actor(77,0,2,0);const soft=actor(88,.85,.6,1.4);actors=[hard,soft];begin();const before=reads;const selected=gameAim.locked;const focus=gameAim.focusEntity();world.firePlayerBullet();const keepsLock=spawned.lockUid===77&&spawned.targetX===0&&spawned.targetY===2&&spawned.targetZ===0&&spawned.weakAimUid===0;
+const shared=selected===gameAim.locked&&focus===hard&&reads===before+1;
+actors=[soft];begin();world.firePlayerBullet();const softOnly=gameAim.locked===null&&spawned.lockUid===0&&spawned.weakAimUid===88&&spawned.targetX===undefined&&near(gameAim.point().z,point.z);
+let turns=[];const v={isActive:true,camp:'player',lockUid:0,weakAimUid:spawned.weakAimUid,weakAimTime:spawned.weakAimTime,entity:{position:{x:0,y:1.1,z:0}},velocity:{x:0,y:-.2,z:1},steerToward(x,y,z,strength,dt){turns.push({x,y,z,strength,dt});},clearWeakAim(){this.weakAimUid=0;this.weakAimTime=0;}};
+const pool={forEachActive(cb){cb(v);}};gameAim.updateProjectiles(.1,pool);gameAim.updateProjectiles(.1,pool);gameAim.updateProjectiles(.1,pool);const weakExpires=turns.length===2&&v.weakAimUid===0&&v.lockUid===0;
+// The game never follows a dead or departing character under weak assistance.
+soft.dead=true;soft.hp=0;begin();world.firePlayerBullet();const noCorpse=spawned.weakAimUid===0&&gameAim.locked===null;soft.dead=false;soft.hp=100;
+v.weakAimUid=88;v.weakAimTime=.18;soft.position.x=10;gameAim.updateProjectiles(.05,pool);const leavesPath=v.weakAimUid===0&&turns.length===2;soft.position.x=.85;
+// A large game sprite outside the 1-unit weak corridor cannot extend its radius.
+actors=[actor(99,1.1,.6,1.4,.55)];begin();world.firePlayerBullet();const cappedRadius=gameAim.locked===null&&spawned.weakAimUid===0;
+actors=[];gameAim.beginRay({origin:{x:0,y:1,z:0},dir:{x:0,y:-1,z:0}},null);world.firePlayerBullet();const close=spawned.y>0&&spawned.y<1.1;
+gameAim.clear();const cleared=gameAim.locked===null&&gameAim.point()===null;
+let fxPoint,gamePoint;const fake={active:true,entity:{position:{x:0,y:9,z:0},rigidBody:{handle:1}},em:{physics:{getPosition:()=>({x:1,y:.06,z:3})}},camp:'player',damageAtHit:()=>10,clearWeakAim(){},hitFx:(_o,p)=>fxPoint=p,onHit:p=>gamePoint=p.point};
+const contact={x:1,y:0,z:3};BulletEntity.prototype.onCollision.call(fake,null,true,'ground',contact);const samePoint=fxPoint===gamePoint&&fxPoint.y===0&&fake.hitStaticByPhysics;
+BulletEntity.prototype.onCollision.call(fake,null,true,'ground');const freshFallback=fxPoint===gamePoint&&fxPoint.y===.06;
+await ensureRapierReady();const phys=new PhysicsWorld();phys.addFixed({x:0,y:-.5,z:0},{type:'cuboid',hx:5,hy:.5,hz:5},90);phys.addDynamic({x:0,y:1,z:0},{shape:{type:'ball',radius:.2},userData:91});let ev=null;phys.onCollision(e=>{if(e.started&&[e.aId,e.bId].includes(91))ev=e;});for(let i=0;i<120&&!ev;i++)phys.step();const actualEnginePoint=!!ev?.point&&Math.abs(ev.point.y)<.21;
+// Rendered map with no Rapier partition: the existing game data-layer callback
+// must still use one identical world point for the effect and terrain event.
+let sweepFx=null,sweepGame=null;
+const ball={isActive:true,camp:'player',entity:{rigidBody:{handle:1}},prevPhysPos:{x:0,y:.4,z:0},prevGroundH:0,sweepEndH:{h:null},hitStaticByPhysics:false,hitEntityByPhysics:false,clearWeakAim(){},hitFx:(_o,p)=>sweepFx=p,damageAtHit:()=>1};
+const combat=new CombatSystem({physics:{getPosition:()=>({x:0,y:-.4,z:1}),getLinearVelocity:()=>({x:0,y:-1,z:1}),setLinearVelocity(){},setPosition(){}},allBulletPools:[{forEachActive(cb){cb(ball);}}],swarm:{count:0},terrainHeightAt:()=>0});combat.resolveBulletHit=p=>sweepGame=p.point;combat.updateGroundHits();const sameGroundFallback=!!sweepFx&&!!sweepGame&&near(sweepFx.x,sweepGame.x)&&near(sweepFx.y,sweepGame.y)&&near(sweepFx.z,sweepGame.z)&&Math.abs(sweepGame.y)<.01;
+const out={cappedRadius,noCorpse,leavesPath,shared,softOnly,weakExpires,cleared,sameGroundFallback,flat,slopes:!!slopes,sky,missing,unlocked,converges,nearer,keepsLock,close,samePoint,freshFallback,actualEnginePoint,actual:ev?.point};Object.assign(document.body.dataset,out,{ready:true});document.querySelector('#out').textContent=JSON.stringify(out,null,2);
+</script></body></html>

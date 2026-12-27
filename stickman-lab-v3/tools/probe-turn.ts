@@ -160,6 +160,8 @@ while (w.clock - startedAt < simLimit) {
       standStartDbg: (globalThis as { __SQC_FAST_TURN_STAND_START?: unknown }).__SQC_FAST_TURN_STAND_START ?? null,
       turnCop: (globalThis as { __SQC_FAST_TURN_COP?: unknown }).__SQC_FAST_TURN_COP ?? null,
       turnSettle: (globalThis as { __SQC_FAST_TURN_SETTLE?: unknown }).__SQC_FAST_TURN_SETTLE ?? null,
+      walkStage1: (globalThis as { __SQC_WALK_STAGE1?: unknown }).__SQC_WALK_STAGE1 ?? null,
+      s1cmp: (globalThis as { __SQC_S1_CMP?: unknown }).__SQC_S1_CMP ?? null,
       margin: st0?.feet?.map((f) => ({
         c: f.contact ? 1 : 0, fz: +Number(f.fz).toFixed(0),
         x: +Number(f.footX).toFixed(3), z: +Number(f.footZ).toFixed(3),

@@ -27,6 +27,7 @@ import {
 import { allocatePlantedYaw, PLANTED_YAW_HIP_MAX } from '../walkServo/turnYaw';
 import { resolveTurnDoubleEnd, resolveTurnSingleSupportTarget } from '../walkServo/stepCommand';
 import { allocateTwoFootCop, comCenterTarget, turnSupportInnerLocal } from '../walkServo/supportCommand';
+import { solveWalkStage1 } from '../walkServo/walkStage1';
 import { propose, PRI } from '../proposalBus';
 
 const envNum = (k: string, d: number): number => {
@@ -1547,9 +1548,18 @@ export class FastWalkEngine {
       this.swingTargetYaw = yawTargetWorld;
       const clear = planNow?.clearance ?? clearance;
       const landY = planNow?.targetY ?? this.groundY;
+      // 单支撑支撑脚已丢抓地/大倾角/滑移时，允许提前结束摆动把摆动脚快速放地接重（默认关）。
+      let stanceLossAbort = false;
+      if (this.turnMode && envNum('SQC_FAST_TURN_STANCE_LOSS_ABORT', 0) !== 0 && swingU > envNum('SQC_FAST_TURN_STANCE_LOSS_MIN_U', 0.2)
+        && Math.abs(turnRef?.psi ?? 0) >= envNum('SQC_FAST_TURN_STANCE_LOSS_MIN_PSI', 0)) {
+        const fm = st.feet[frameStance === 'l' ? 0 : 1];
+        const tiltLim = envNum('SQC_FAST_TURN_STANCE_LOSS_TILT', 0.15);
+        const slipLim = envNum('SQC_FAST_TURN_STANCE_LOSS_SLIP', 0.12);
+        stanceLossAbort = !!fm && (!fm.contact || fm.gripOk === false || (fm.footTilt ?? 0) > tiltLim || (fm.slipSpeed ?? 0) > slipLim);
+      }
       const bump = Math.pow(Math.sin(Math.PI * swingU), 2);
-      swingTargetY = landY + clear * bump - envNum('SQC_FAST_LAND_PRE', 0.002) * smooth(clamp((swingU - 0.75) / 0.25, 0, 1));
-      if (uRaw > 1) swingTargetY = landY - envNum('SQC_FAST_LAND_PUSH', 0.006);
+      swingTargetY = landY + (stanceLossAbort ? 0 : clear) * bump - envNum('SQC_FAST_LAND_PRE', 0.002) * smooth(clamp((swingU - 0.75) / 0.25, 0, 1));
+      if (uRaw > 1 || stanceLossAbort) swingTargetY = landY - envNum('SQC_FAST_LAND_PUSH', 0.006);
       const x0 = this.swingStart[0], z0 = this.swingStart[2];
       const sx = mix(x0, swingTargetX, smooth(swingU));
       const sz = mix(z0, swingTargetZ, smooth(swingU));
@@ -1612,13 +1622,16 @@ export class FastWalkEngine {
       const touchYawErr = Math.abs(Math.atan2(Math.sin(actualFootYaw - yawTargetWorld), Math.cos(actualFootYaw - yawTargetWorld)));
       const yawOk = !(this.turnMode && this.currentPlanKind === 'turn')
         || touchYawErr <= envNum('SQC_FAST_TURN_TOUCH_YAW', 0.22);
-      const touchBase = swingU > touchMinU && (wf.contact || this.turnMode) && passed && heightOk && tiltOk && slipOk && yawOk;
+      const passedEff = stanceLossAbort ? true : passed;
+      const touchBase = stanceLossAbort
+        ? (swingU > envNum('SQC_FAST_TURN_STANCE_LOSS_TOUCH_U', 0.2) && (wf.contact || this.turnMode) && heightOk)
+        : (swingU > touchMinU && (wf.contact || this.turnMode) && passedEff && heightOk && tiltOk && slipOk && yawOk);
       // 转向步落地稳定：必须在接触后连续保持「位置/朝向到点 + 脚掌放平 + 低滑移」一段时间，
       // 才登记触地/换重，锚点也在这一稳定姿态捕获（避免触地瞬间倾斜/滑动脚被记成 anchor）。
       let turnTouchSettled = true;
       if (this.turnMode && this.currentPlanKind === 'turn') {
-        this.turnTouchSettleT = touchBase ? this.turnTouchSettleT + dt : 0;
-        turnTouchSettled = this.turnTouchSettleT >= Math.max(0, envNum('SQC_FAST_TURN_TOUCH_SETTLE_T', 0));
+        this.turnTouchSettleT = stanceLossAbort ? 0 : (touchBase ? this.turnTouchSettleT + dt : 0);
+        turnTouchSettled = stanceLossAbort ? true : this.turnTouchSettleT >= Math.max(0, envNum('SQC_FAST_TURN_TOUCH_SETTLE_T', 0));
       }
       if (touchBase && turnTouchSettled) {
         // Register the physical touchdown only; load acceptance and role swap
@@ -1923,32 +1936,65 @@ export class FastWalkEngine {
       contactYaw = clamp(yawPd + (this.lastMomentum?.groundYawMoment ?? 0), -60, 60);
     }
     const hdNoWrench = inPlaceHipDrive && envNum('SQC_FAST_TURN_HD_NO_WRENCH', 0) !== 0;
-    for (const q of wrenches) {
-      if (hdNoWrench) continue;
-      if (q.share <= 1e-5) continue;
-      const wfz = q.share * weight * fyScale;
-      const fx = q.share * reactionX;
-      const fz = q.share * reactionZ * fyScale;
-      const gain = 1;
-      let ankleFfGain = Math.max(0, envNum('SQC_FAST_STANCE_ANKLE_FF_GAIN', 1.0));
-      const lowGain = Math.max(0, envNum('SQC_FAST_STANCE_ANKLE_FF_LOW_GAIN', 1.0));
-      if (lowGain < 1) {
-        const fq = st.feet[q.side === 'l' ? 0 : 1];
-        const lowMargin = Math.max(0, envNum('SQC_FAST_STANCE_ANKLE_FF_LOW_MARGIN', 0.18));
-        if (fq && fq.contact && fq.cwcMargin < lowMargin) ankleFfGain *= lowGain;
+    const stage1On = envNum('SQC_FAST_WALK_STAGE1', 1) !== 0;
+    if (stage1On) {
+      const targets = hdNoWrench ? [] : wrenches.filter((q) => q.share > 1e-5).map((q) => {
+        let ankleGain = Math.max(0, envNum('SQC_FAST_STANCE_ANKLE_FF_GAIN', 1.0));
+        const lowGain = Math.max(0, envNum('SQC_FAST_STANCE_ANKLE_FF_LOW_GAIN', 1.0));
+        if (lowGain < 1) {
+          const fq = st.feet[q.side === 'l' ? 0 : 1];
+          const lowMargin = Math.max(0, envNum('SQC_FAST_STANCE_ANKLE_FF_LOW_MARGIN', 0.18));
+          if (fq && fq.contact && fq.cwcMargin < lowMargin) ankleGain *= lowGain;
+        }
+        return {
+          side: q.side,
+          fz: q.share * weight * fyScale,
+          copX: q.cop.x, copZ: q.cop.z,
+          fx: q.share * reactionX,
+          fzLat: q.share * reactionZ * fyScale,
+          contactYaw: q.share * contactYaw,
+          ankleGain,
+        };
+      });
+      const s1 = solveWalkStage1({ w, st, targets, yawAware: this.turnMode });
+      for (let i = 0; i < this.ff.length; i++) this.ff[i]! += s1.tau[i]!;
+      for (const q of wrenches) {
+        if (hdNoWrench || q.share <= 1e-5) continue;
+        this.ff[q.joints[0][0]] = this.ff[q.joints[0][0]]! + q.share * hipRollFF;
+        this.ff[q.joints[0][2]] = this.ff[q.joints[0][2]]! + q.share * hipPitchFF;
       }
-      for (const axes of [q.joints[0], q.joints[1], q.joints[2]]) {
-        const anchor = b.dofs[axes[0]]!.anchorWorld;
-        const rx = q.cop.x - anchor[0]!, ry = -anchor[1]!, rz = q.cop.z - anchor[2]!;
-        const rowGain = axes === q.joints[2] ? gain * ankleFfGain : gain;
-        addWorldMoment(w, this.ff, axes, [
-          rz * wfz - ry * fz,
-          rx * fz - rz * fx + q.share * contactYaw,
-          ry * fx - rx * wfz,
-        ], rowGain);
+      (globalThis as { __SQC_WALK_STAGE1?: unknown }).__SQC_WALK_STAGE1 = {
+        t: +this.t.toFixed(3), mode: this.mode, completed: this.completedSteps,
+        feasible: s1.feasible, reason: s1.reason, margins: s1.margins, perFoot: s1.perFoot, yawFrame: s1.yawFrame,
+      };
+    } else {
+      for (const q of wrenches) {
+        if (hdNoWrench) continue;
+        if (q.share <= 1e-5) continue;
+        const wfz = q.share * weight * fyScale;
+        const fx = q.share * reactionX;
+        const fz = q.share * reactionZ * fyScale;
+        const gain = 1;
+        let ankleFfGain = Math.max(0, envNum('SQC_FAST_STANCE_ANKLE_FF_GAIN', 1.0));
+        const lowGain = Math.max(0, envNum('SQC_FAST_STANCE_ANKLE_FF_LOW_GAIN', 1.0));
+        if (lowGain < 1) {
+          const fq = st.feet[q.side === 'l' ? 0 : 1];
+          const lowMargin = Math.max(0, envNum('SQC_FAST_STANCE_ANKLE_FF_LOW_MARGIN', 0.18));
+          if (fq && fq.contact && fq.cwcMargin < lowMargin) ankleFfGain *= lowGain;
+        }
+        for (const axes of [q.joints[0], q.joints[1], q.joints[2]]) {
+          const anchor = b.dofs[axes[0]]!.anchorWorld;
+          const rx = q.cop.x - anchor[0]!, ry = -anchor[1]!, rz = q.cop.z - anchor[2]!;
+          const rowGain = axes === q.joints[2] ? gain * ankleFfGain : gain;
+          addWorldMoment(w, this.ff, axes, [
+            rz * wfz - ry * fz,
+            rx * fz - rz * fx + q.share * contactYaw,
+            ry * fx - rx * wfz,
+          ], rowGain);
+        }
+        this.ff[q.joints[0][0]] = this.ff[q.joints[0][0]]! + gain * q.share * hipRollFF;
+        this.ff[q.joints[0][2]] = this.ff[q.joints[0][2]]! + gain * q.share * hipPitchFF;
       }
-      this.ff[q.joints[0][0]] = this.ff[q.joints[0][0]]! + gain * q.share * hipRollFF;
-      this.ff[q.joints[0][2]] = this.ff[q.joints[0][2]]! + gain * q.share * hipPitchFF;
     }
 
     // Base output and leg PD/IK targets.

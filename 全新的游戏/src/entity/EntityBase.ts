@@ -688,7 +688,7 @@ export abstract class EntityBase {
    *   staticKind = 静态对方的类别（other===null 时有效）：
    *     'ground' = 地形（可挖）/ 'structure' = 结构件（水泥台座 → 子弹反弹）
    *     undefined = 无实体的静态世界 */
-  onCollision(_other: EntityBase | null, _started: boolean, _staticKind?: EntityKind): void {
+  onCollision(_other: EntityBase | null, _started: boolean, _staticKind?: EntityKind, _point?: {x:number;y:number;z:number}): void {
     // 默认无处理（角色碰撞由物理响应，子弹/伤害逻辑覆写）
   }
 

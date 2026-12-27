@@ -65,6 +65,9 @@ export interface BulletEntityOptions {
   /** ★ 开火时锁定的敌人 uid（0/缺省 = 无锁：不追击，走纯直线弹道）。
    *  追击目标每帧按 uid 重新解析（实体 ↔ 代理升降格往返不变）。 */
   lockUid?: number;
+  /** Private, brief game-only assistance; not a shared selection. */
+  weakAimUid?:number;
+  weakAimTime?:number;
 }
 
 /** ★ 子弹命中判定半径（米）——逻辑命中口径（蜂群线段判定等）×
@@ -135,11 +138,14 @@ export class BulletEntity extends EntityBase {
   allyOnHit: string | null = null;
   /** ★ 锁定追击的敌人 uid（0 = 无锁）。开火时一次性写入，飞行中只追这一个目标。 */
   lockUid = 0;
+  weakAimUid=0;
+  weakAimTime=0;
+  clearWeakAim(){this.weakAimUid=0;this.weakAimTime=0;}
   /** ★ 回收回调（BulletManager 注册：超时 → 回池） */
   recycle: (() => void) | null = null;
   /** ★ 命中特效回调（BulletManager 注册：每次碰撞开始只调用一次；
    *   other=null 表示静态世界；由组合层决定挂实体槽/固定点播放） */
-  hitFx: ((other: EntityBase | null) => void) | null = null;
+  hitFx: ((other: EntityBase | null, point?: {x:number;y:number;z:number}) => void) | null = null;
   /** ★ 命中解析层回调（BulletManager 注册）：每次碰撞开始把所有命中——
    *   敌人实体 / 装饰物 / 地块 —— 一律交给解析层（WorldMode.resolveBulletHit）分类结算 */
   onHit: ((payload: BulletHitPayload) => void) | null = null;
@@ -204,6 +210,8 @@ export class BulletEntity extends EntityBase {
     this.owner = opts.owner ?? null;
     this.allyOnHit = opts.allyOnHit ?? null;
     this.lockUid = opts.lockUid ?? 0;
+    this.weakAimUid=this.lockUid?0:opts.weakAimUid??0;
+    this.weakAimTime=this.weakAimUid?opts.weakAimTime??0:0;
     this.ignoreWalls = opts.ignoreWalls ?? false;
     this.ignoreOwnCovers = opts.ignoreOwnCovers ?? false;
     this.entity.position.x = opts.x;
@@ -253,6 +261,7 @@ export class BulletEntity extends EntityBase {
    *  模拟/宽相（物理步空转清零），发射时 activate 恢复。 */
   deactivate(): void {
     this.active = false;
+    this.clearWeakAim();
     this.visible = false;
     this.em.unregister(this);
     this.entity.position.x = 0;
@@ -322,7 +331,7 @@ export class BulletEntity extends EntityBase {
    *   每次碰撞开始（started）只触发一次命中特效（不再一直播放）。
    *   子弹实体零世界认知：不判地形不判装饰物不扣伤害——全是解析层（组合层）的事。
    *   ★ 2026-11-07：staticKind 透传（'structure' = 水泥台座等结构件 → 解析层走反弹，不挖地形）。 */
-  override onCollision(other: EntityBase | null, started: boolean, staticKind?: EntityKind): void {
+  override onCollision(other: EntityBase | null, started: boolean, staticKind?: EntityKind, contact?: {x:number;y:number;z:number}): void {
     if (!this.active) return;
     if (!started) return;
     // ★ 静态命中标记（供数据层扫掠去重；other===null 即静态世界）
@@ -331,16 +340,18 @@ export class BulletEntity extends EntityBase {
     // ★ 本帧已**物理命中实体**（供数据层兜底命中让位：子弹命中后是弹开、不是消失，
     //   同一帧的轨迹段仍穿过该实体 ⇒ 不让位会对同一目标结算两次伤害）
     if (other) this.hitEntityByPhysics = true;
-    this.hitFx?.(other);
+    this.clearWeakAim();
+    // Collision callbacks run after the physics step, before entity interpolation.
+    // Both the scene effect and gameplay terrain event use exactly the same point.
+    const rb=this.entity.rigidBody;
+    const p=contact??(rb&&this.em.physics?this.em.physics.getPosition(rb.handle):this.entity.position);
+    const point={x:p.x,y:p.y,z:p.z};
+    this.hitFx?.(other,point);
     this.onHit?.({
       self: this,
       other,
       staticKind,
-      point: {
-        x: this.entity.position.x,
-        y: this.entity.position.y,
-        z: this.entity.position.z,
-      },
+      point,
       damage: this.damageAtHit(),
     });
   }

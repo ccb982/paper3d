@@ -57,6 +57,8 @@ const LASER_SFX_RANGE = 40;
  *   由 WorldMode 实现一次、经 AllySystem 注入所有友军（不再逐个体回调）。
  */
 export interface AllyWorldPort {
+  /** Current explicitly selected fictional actor, including stable proxy uid; never weak assist. */
+  playerSelection?:()=>Readonly<import('../../services/combat/TargetLock').TargetLock>|null;
   /** 远程攻击（实体目标；from = 发起友军，模式层据此算伤害/命中点） */
   rangedAttack(from: AllyBase, target: EntityBase): void;
   /** 代理层索敌（返回池下标；-1 = 无） */

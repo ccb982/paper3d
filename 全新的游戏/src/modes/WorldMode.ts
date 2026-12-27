@@ -59,8 +59,6 @@ import {
   DRONE_ITEM, PLAYER_MOVE_SPEED, VEHICLE_BRIDGE_RADIUS, VEHICLE_CLIMB_SPEED,
   PLAYER_BULLET_MIN_DAMAGE, PLAYER_BULLET_ATK_RATIO, PLAYER_ATTACK_INTERVAL,
   PLAYER_BULLET_SPEED, PLAYER_BULLET_LIFETIME,
-  AIM_ASSIST_ANGLE, AIM_ASSIST_MAX, AIM_ASSIST_RANGE, AIM_ASSIST_STRENGTH,
-  BULLET_LOCK_TURN,
   CROSSHAIR_CONVERGE_DIST, FIREABLE_AMMO,
   SENTINEL_IMPACT_MIN_DAMAGE, SENTINEL_IMPACT_ATK_RATIO, SENTINEL_MIN_DAMAGE, SENTINEL_ATK_RATIO,
   SENTINEL_MINE_RANGE, SENTINEL_WAKE_R, SENTINEL_MINE_SAMPLES, HEAL_PROC_MIN_HEAL,
@@ -142,8 +140,7 @@ import { DepartureSequence } from '../ui/base/DepartureSequence';
 import { healthBarBatch } from '../services/fx/HealthBarBatch';
 // ★ 贴片接地补偿（量素材底部透明余量；详见该文件头注释）
 import { footSinkRatioOf } from '../services/fx/FootAnchor';
-import { aimRaycast } from '../services/combat/Targeting';
-import { resolveTargetLock, type TargetLock } from '../services/combat/TargetLock';
+import { PlayerAim, gameCameraRay } from './world/PlayerAim';
 import { BulletManager, type BulletHitPayload } from '../services/combat/BulletManager';
 import { applyDamage } from '../services/combat/DamagePipeline';
 import { scatterDir } from '../services/combat/Scatter';
@@ -422,6 +419,12 @@ export class WorldMode implements IGameMode {
    * ★ 生命周期：相机定稿后（update 末尾）构建 → 本帧 render() 与下一帧 update() 消费。
    */
   private vis: Visibility | null = null;
+  /** Shared, read-only game selection for the player and all companion consumers. */
+  readonly playerAim=new PlayerAim(()=>({entities:this.entities,swarm:this.swarm,player:this.player,
+    entityByUid:uid=>this.spawner.entityByUid(uid),
+    terrainAt:(x,z)=>this.raster.getChunkData(Math.floor(x/CHUNK_SIZE),Math.floor(z/CHUNK_SIZE))?this.raster.baseSurfaceHeightAt(x,z):null,
+    skipPhysics:e=>e.camp==='player'||e.camp==='ally'||e instanceof CoverEntity,
+  }));
   private renderer: THREE.WebGLRenderer | null = null;
   private session: GameSession | null = null;
   private onReturn: (() => void) | null = null;
@@ -1010,6 +1013,7 @@ export class WorldMode implements IGameMode {
     this.swarmHooks.onAgentRemoved = (uid) => this.spawner.dropStashByUid(uid);
     // ★ 友军世界端口（一次性注入所有友军；替代逐个体的 6 个回调）
     allySystem.setWorldPort({
+      playerSelection:()=>this.playerAim.locked,
       rangedAttack: (from, target) => this.fireSentinelShot(from, target),
       findAgentTarget: (x, z, r) => this.swarm.nearestAgentIndex(x, z, r),
       agentPosOf: (i) => (
@@ -1877,6 +1881,8 @@ export class WorldMode implements IGameMode {
     //   远离准星正前方），各自 updateAI（跟随→锁定最近敌人→贴脸攻击→返回重锁）
     //   先于实体管线，保证本帧 syncRender 使用新位置。
     const _e0 = performance.now();
+    // One input-frame snapshot for both companion focus and the later player action.
+    this.playerAim.beginFrame(this.camera,this.vis,this.phase==='explore'&&!this.player.dead&&!uiLocked&&!this.worldUIManager.isMapPanelOpen);
     if (this.drones.length > 0) {
       // ★ 祖宗共享流体：每帧只步进一次（有存活祖宗时），且 30Hz 节流省 GPU
       //   与图标动画器共用同一实例 → stepFluidShared 去重，全局每帧仅一次求解
@@ -1889,16 +1895,8 @@ export class WorldMode implements IGameMode {
       }
       const dp = this.player.position;
       // ★ 统一更新入口（AllySystem：喂编队槽位偏移 + playerPos → updateAI）
-      // Reuse the actual game crosshair result, lazily at most once in this frame.
-      let cachedFocus:EntityBase|null|undefined;
-      const playerFocus=()=>{
-        if(cachedFocus!==undefined)return cachedFocus;
-        const lock=this.aimLock();
-        const e=lock?.entity??(lock?.uid?this.spawner.entityByUid(lock.uid):null);
-        return cachedFocus=e&&!e.dead&&!e.tierStashed&&e.lifeState==='active'?e:null;
-      };
       allySystem.update(dt, {
-        playerFocus,
+        playerFocus:()=>this.playerAim.focusEntity(),
         gameActorInView:(e)=>!this.vis||this.vis.intersectsSphere(e.position.x,e.hitAnchorY(),e.position.z,1),
         frame: this.cameraCtrl.getFrame(),
         camera: this.camera,
@@ -2233,7 +2231,7 @@ export class WorldMode implements IGameMode {
         }
       }
       // ★ 锁定追击：物理步之前转向（本帧物理即用新速度；只追开火时锁定的那一个）
-      this.updateBulletHoming(dt);
+      this.playerAim.updateProjectiles(dt,this.bullets);
       this.acc += dt;
       const FIXED = 1 / 60;
       let steps = 0;
@@ -2388,6 +2386,7 @@ export class WorldMode implements IGameMode {
     this.shipDamagedUnsub?.();
     this.shipDamagedUnsub = undefined;
     allySystem.setWorldPort(null);
+    this.playerAim.clear();
     allySystem.disposeAll('mode_cleanup');
     for (const s of this.sentinelShots) s.proj.dispose();
     this.sentinelShots = [];
@@ -2483,7 +2482,7 @@ export class WorldMode implements IGameMode {
 
     // 游标位置（射线方向投影到屏幕中心附近）
     let sx = Math.round(cw / 2), sy = Math.round(ch / 2);
-    const aim = this.crosshairPoint();
+    const aim = this.playerAim.point();
     if (aim && this.camera) {
       const v = new THREE.Vector3(aim.x, aim.y, aim.z).project(this.camera);
       sx = Math.round((v.x * 0.5 + 0.5) * cw);
@@ -2520,73 +2519,7 @@ export class WorldMode implements IGameMode {
     console.log(lines.join('\n'));
   }
 
-  private cameraRay(): { origin: { x: number; y: number; z: number }; dir: { x: number; y: number; z: number } } {
-    this.camera!.updateMatrixWorld();
-    const rayDir = new THREE.Vector3();
-    this.camera!.getWorldDirection(rayDir);
-    const cam = this.camera!.position;
-    return {
-      origin: { x: cam.x, y: cam.y, z: cam.z },
-      dir: { x: rayDir.x, y: rayDir.y, z: rayDir.z },
-    };
-  }
-
-  /** ★ 准星锁定（每次开火只判定一次）：射线 → 敌人实体 / 蜂群代理 → 稳定 uid。
-   *  没对准敌人返回 null（子弹走直线弹道，不做任何吸附）。 */
-  private aimLock(): TargetLock | null {
-    if (!this.camera) return null;
-    const ray = this.cameraRay();
-    return resolveTargetLock(
-      this.entities, this.swarm, ray, this.player, CROSSHAIR_CONVERGE_DIST,
-      // ★ 城墙/墙不影响射击判定线（2026-09-19）：准星射线跳过墙（含遮挡校验），
-      //   与"我方近墙射击无视墙"同一口径；子弹物理仍按实心处理（敌弹照常被挡）
-      (e) => e.camp === 'player' || e.camp === 'ally' || e instanceof CoverEntity,
-      this.vis,
-    );
-  }
-
-  /** ★ 经典 TPS 准星落点（弹道收敛点）：
-   *  ① 锁定成功 → 锁定目标的脖子命中点（一次判定，见 aimLock / TargetLock）
-   *  ② 未锁定 → 敌人实体 / 地形静态物兜底（phys 射线，越过自家舰船/友军/飞行弹体）
-   *  ③ 全无命中（对天/虚空）→ 相机射线上 CROSSHAIR_CONVERGE_DIST 处虚拟落点。
-   *  子弹方向 = 枪口 → 本落点 ⇒ 无论哪种情况，弹道都经过准星所指处。 */
-  private crosshairPoint(lock: TargetLock | null = this.aimLock()): { x: number; y: number; z: number } {
-    if (lock) return { x: lock.x, y: lock.y, z: lock.z };
-    const ray = this.cameraRay();
-    const hit = aimRaycast(this.entities, {
-      origin: ray.origin, dir: ray.dir, maxDist: CROSSHAIR_CONVERGE_DIST,
-      exclude: this.player,
-      filter: (e) => e.camp === 'enemy',
-      skipPhysics: (e) => e.camp === 'player' || e.camp === 'ally' || e instanceof CoverEntity,
-    });
-    if (hit && isFinite(hit.point.x) && isFinite(hit.point.y) && isFinite(hit.point.z)) {
-      return hit.point;
-    }
-    return {
-      x: ray.origin.x + ray.dir.x * CROSSHAIR_CONVERGE_DIST,
-      y: ray.origin.y + ray.dir.y * CROSSHAIR_CONVERGE_DIST,
-      z: ray.origin.z + ray.dir.z * CROSSHAIR_CONVERGE_DIST,
-    };
-  }
-
-  /** ★ 枪口 → 指定落点 的发射方向（近距退化保险：太近退回相机方向） */
-  private dirTo(
-    muzzle: { x: number; y: number; z: number },
-    aim: { x: number; y: number; z: number },
-  ): { x: number; y: number; z: number } {
-    const ax = aim.x - muzzle.x, ay = aim.y - muzzle.y, az = aim.z - muzzle.z;
-    const len = Math.hypot(ax, ay, az);
-    if (len > 0.6) return { x: ax / len, y: ay / len, z: az / len };
-    const ray = this.cameraRay();
-    return { x: ray.dir.x, y: ray.dir.y, z: ray.dir.z };
-  }
-
-  /** ★ 枪口 → 准星落点 的发射方向（祖宗弹等共用；普通弹为复用落点走 dirTo） */
-  private aimDirectionFromMuzzle(
-    muzzle: { x: number; y: number; z: number },
-  ): { x: number; y: number; z: number } {
-    return this.dirTo(muzzle, this.crosshairPoint());
-  }
+  private cameraRay(){return gameCameraRay(this.camera!);}
 
   private firePlayerBullet(): void {
     // ★ 弹药槽里的消耗品：攻击键 = 使用（回血/增益等；用户定 2026-12-14）
@@ -2637,30 +2570,18 @@ export class WorldMode implements IGameMode {
     }
     const p = this.player.position;
     const muzzle = { x: p.x, y: p.y + 1.1, z: p.z };
-    // ★ 经典 TPS：枪口 → 准星落点（命中点/虚拟远点），再叠轻微自瞄修正；
-    //   落点同时下发给子弹（命中窗口放大基准：临近落点放大体积，过点缩回）
-    // ★ 准星锁定只判定一次：命中点（脖子）+ 稳定 uid 一起下发给子弹（飞行中只追这一个）
-    const lock = this.aimLock();
-    const aim = this.crosshairPoint(lock);
-    const dir = this.dirTo(muzzle, aim);
-    let dx = dir.x, dy = dir.y, dz = dir.z;
-    const assisted = this.aimAssist(muzzle, dx, dy, dz);
-    dx = assisted.x; dy = assisted.y; dz = assisted.z;
-    // ★ 自瞄命中点与弹道同口径：有自瞄目标时，落点也改用该目标（否则放大窗口/收敛
-    //   还停在"原本要打的地面点"，子弹朝敌人飞、判定窗口却在敌人身后）。
-    //   没有任何目标可自瞄 → 保持原落点（正常子弹，照常吃地形/掩体碰撞）。
-    const tx = assisted.tx ?? aim.x;
-    const ty = assisted.ty ?? aim.y;
-    const tz = assisted.tz ?? aim.z;
+    const plan=this.playerAim.plan(muzzle);if(!plan)return;
+    const {aim,lock,offset,weakUid,weakTime,dir:{x:dx,y:dy,z:dz}}=plan;
     // ★ 子弹伤害在命中瞬间按角色最终攻击力现算（攻击公式：遗物/装备/限时效果全实时）
     executeAttack(this.entities, this.bullets, {
       type: 'projectile', source: this.player,
-      x: muzzle.x + dx * 1.5, y: muzzle.y + dy * 1.5, z: muzzle.z + dz * 1.5,
+      x: muzzle.x + dx * offset, y: muzzle.y + dy * offset, z: muzzle.z + dz * offset,
       dirX: dx, dirY: dy, dirZ: dz,
       speed: PLAYER_BULLET_SPEED, camp: 'player', lifetime: PLAYER_BULLET_LIFETIME,
       attackFormula: { min: PLAYER_BULLET_MIN_DAMAGE, ratio: PLAYER_BULLET_ATK_RATIO },
-      targetX: tx, targetY: ty, targetZ: tz,
-      lockUid: lock?.uid ?? 0,
+      // Only a HUD-locked game entity uses the enlarged contact window.
+      ...(lock ? {targetX: aim.x, targetY: aim.y, targetZ: aim.z} : {}),
+      lockUid: lock?.uid ?? 0, weakAimUid:weakUid,weakAimTime:weakTime,
       // ★ 城墙背面豁免玩家弹（用户定 2026-09-29）
       ignoreOwnCovers: !ownCoverBlocksFrom(this.player.position.x, this.player.position.z, dx, dz, 'player'),
     });
@@ -3319,103 +3240,6 @@ export class WorldMode implements IGameMode {
       if (idx === 0) { this.selectQuickSlot(0); return; }
       if (this.quickSlots[idx - 1]) { this.selectQuickSlot(idx); return; }
     }
-  }
-
-  /** ★ 轻微弹道修正（自瞄）：从枪口看，偏角 ≤ AIM_ASSIST_ANGLE 的最近方向目标 →
-   *  方向按 AIM_ASSIST_STRENGTH 混合，且相对原方向最多修正 AIM_ASSIST_MAX 弧度。
-   *  保持"一点点"：大角度甩枪、无目标时不生效。 */
-  private aimAssist(
-    muzzle: { x: number; y: number; z: number },
-    dx: number, dy: number, dz: number,
-  ): { x: number; y: number; z: number; tx?: number; ty?: number; tz?: number } {
-    if (this.enemies.length === 0 && this.swarm.count === 0) return { x: dx, y: dy, z: dz };
-    let bx = 0, by = 0, bz = 0;
-    // ★ 自瞄目标的脖子点（一并返回给调用方做"落点"；无目标留 undefined）
-    let tx = 0, ty = 0, tz = 0;
-    let bestAng = AIM_ASSIST_ANGLE;
-    for (const e of this.enemies) {
-      if (e.hp <= 0) continue;
-      const ex = e.position.x - muzzle.x;
-      const ey = e.aimAnchorY() - muzzle.y; // ★ 瞄脖子（与锁定/追击同一口径）
-      const ez = e.position.z - muzzle.z;
-      const len = Math.hypot(ex, ey, ez);
-      if (len < 0.6 || len > AIM_ASSIST_RANGE) continue;
-      const dot = (ex * dx + ey * dy + ez * dz) / len;
-      const ang = Math.acos(Math.max(-1, Math.min(1, dot)));
-      if (ang < bestAng) {
-        bestAng = ang;
-        bx = ex / len; by = ey / len; bz = ez / len;
-        tx = e.position.x; ty = e.aimAnchorY(); tz = e.position.z;
-      }
-    }
-    // ★ 蜂群代理（L2 远层 / 刚出视锥）同样参与自瞄：
-    //   它们没有实体碰撞体，若不参与，同一发子弹打实体能中、打代理就从身边擦过去
-    //   （用户 2026-12-01："友军能打到、玩家打不到，转视角回来才能打"）。
-    for (let i = 0; i < this.swarm.count; i++) {
-      if (this.swarm.pool.hp[i] <= 0) continue;
-      const ex = this.swarm.agentX(i) - muzzle.x;
-      const ey = this.swarm.agentAimY(i) - muzzle.y;
-      const ez = this.swarm.agentZ(i) - muzzle.z;
-      const len = Math.hypot(ex, ey, ez);
-      if (len < 0.6 || len > AIM_ASSIST_RANGE) continue;
-      const dot = (ex * dx + ey * dy + ez * dz) / len;
-      const ang = Math.acos(Math.max(-1, Math.min(1, dot)));
-      if (ang < bestAng) {
-        bestAng = ang;
-        bx = ex / len; by = ey / len; bz = ez / len;
-        tx = this.swarm.agentX(i); ty = this.swarm.agentAimY(i); tz = this.swarm.agentZ(i);
-      }
-    }
-    if (bestAng >= AIM_ASSIST_ANGLE) return { x: dx, y: dy, z: dz };
-    // 按强度混合 + 归一化
-    let mx = dx + (bx - dx) * AIM_ASSIST_STRENGTH;
-    let my = dy + (by - dy) * AIM_ASSIST_STRENGTH;
-    let mz = dz + (bz - dz) * AIM_ASSIST_STRENGTH;
-    let ml = Math.hypot(mx, my, mz) || 1;
-    mx /= ml; my /= ml; mz /= ml;
-    // 限制相对原方向的最大修正角（把偏移向量按比例缩回）
-    const dot2 = Math.max(-1, Math.min(1, mx * dx + my * dy + mz * dz));
-    const ang2 = Math.acos(dot2);
-    if (ang2 > AIM_ASSIST_MAX) {
-      const t = AIM_ASSIST_MAX / Math.max(1e-6, ang2);
-      mx = dx + (mx - dx) * t;
-      my = dy + (my - dy) * t;
-      mz = dz + (mz - dz) * t;
-      ml = Math.hypot(mx, my, mz) || 1;
-      mx /= ml; my /= ml; mz /= ml;
-    }
-    return { x: mx, y: my, z: mz, tx, ty, tz };
-  }
-
-  /** ★ 锁定追击（2026-11-28）：只追开火时锁定的那一个 uid——
-   *  每帧按 uid 解析目标当前位置（L3 实体优先，降格后回代理池），瞄脖子持续转向；
-   *  目标死亡/回收 → 解锁并保持直线；已越过目标（速度背向它）→ 解锁，不绕圈。
-   *  ★ 不重新索敌：准星没锁到的敌人永远不会被吸（用户定调）。 */
-  private updateBulletHoming(dt: number): void {
-    this.bullets.forEachActive((b) => {
-      if (!b.isActive || b.camp !== 'player' || b.lockUid <= 0) return;
-      const uid = b.lockUid;
-      let tx = 0, ty = 0, tz = 0;
-      const e = this.spawner.entityByUid(uid);
-      // ★ 已 L1 收纳的实体是"冻结的停车位"（位置停在收纳那一刻），不能当追击目标；
-      //   byUid 在收纳时不清，直接取它会朝死点拐（用户 2026-12-01 报的"子弹拐弯飞走"）。
-      if (e && !e.dead && e.hp > 0 && !e.tierStashed) {
-        tx = e.position.x; ty = e.aimAnchorY(); tz = e.position.z;
-      } else {
-        const i = this.swarm.agentIndexByUid(uid);
-        if (i < 0 || this.swarm.pool.hp[i] <= 0) { b.lockUid = 0; return; }
-        tx = this.swarm.agentX(i); ty = this.swarm.agentAimY(i); tz = this.swarm.agentZ(i);
-      }
-      const p = b.entity.position;
-      const dx = tx - p.x, dy = ty - p.y, dz = tz - p.z;
-      const d = Math.hypot(dx, dy, dz);
-      if (d < 1.2) return; // 已贴脸：交给命中判定
-      const v = b.velocity;
-      const sp = Math.hypot(v.x, v.y, v.z);
-      if (sp < 1e-3) return;
-      if ((v.x * dx + v.y * dy + v.z * dz) / (sp * d) <= 0) { b.lockUid = 0; return; } // 已越过 → 解锁
-      b.steerToward(tx, ty, tz, BULLET_LOCK_TURN, dt);
-    });
   }
 
   /** ★ 统一属性刷新（唯一入口）：基础 = 存档原值；遗物 = 'relic' 效果源；装备 = 'equipment' 效果源；

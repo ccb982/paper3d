@@ -6,6 +6,7 @@ import {
   allocateTwoFootCop, comCenterTarget, projectToPolygonXZ, swingComCompensation, turnSupportInnerLocal,
 } from '../src/core/walkServo/supportCommand';
 import { resolveTurnDoubleEnd, resolveTurnSingleSupportTarget } from '../src/core/walkServo/stepCommand';
+import { clipCopToFoot } from '../src/core/walkServo/walkStage1';
 
 let checks = 0;
 function check(ok: boolean, name: string): void {
@@ -100,6 +101,29 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   // 与 turnSupportInnerLocal 同口径
   const direct = turnSupportInnerLocal(newFoot, oldFoot, 0.02, 0.14, 0.04);
   check(near(lo.end.x, direct.x, 1e-9) && near(lo.end.z, direct.z, 1e-9), '双支撑终点与局部内缘一致');
+}
+
+// 6) Stage1 CoP 裁剪/余量
+{
+  const foot = { supportMinX: -0.1, supportMaxX: 0.1, supportMinZ: -0.05, supportMaxZ: 0.05 } as never;
+  const out = clipCopToFoot(foot, 0.2, 0, 0);
+  check(out.clipped && near(out.x, 0.1, 1e-9) && near(out.marginX, 0, 1e-9), 'Stage1 CoP 越界裁剪');
+  const inside = clipCopToFoot(foot, 0.02, 0, 0.004);
+  check(!inside.clipped && near(inside.x, 0.02, 1e-9) && near(inside.marginX, 0.08, 1e-9) && near(inside.marginZ, 0.05, 1e-9), 'Stage1 CoP 余量计算');
+  const pushed = clipCopToFoot(foot, 0.099, 0, 0.004);
+  check(pushed.clipped && near(pushed.x, 0.096, 1e-9) && near(pushed.marginX, 0.004, 1e-9), 'Stage1 CoP 按 margin 内缩');
+  // 复用 Stage0 公共抓地：仅 Stage0 判 slipping/rocking/lost 时收紧到 CWC；稳定阶段不改变支撑区。
+  const footCwc = {
+    supportMinX: -0.1, supportMaxX: 0.1, supportMinZ: -0.05, supportMaxZ: 0.05,
+    gripState: 'slipping', gripLevel: 'degraded', gripOk: false,
+    cwc: { copMinX: -0.08, copMaxX: 0.08, copMinZ: -0.03, copMaxZ: 0.03 },
+  } as never;
+  const riskyClip = clipCopToFoot(footCwc, 0.095, 0, 0, true);
+  check(riskyClip.clipped && near(riskyClip.x, 0.08, 1e-9), 'Stage1 风险抓地时复用 Stage0 CWC 安全区');
+  const riskyNoClip = clipCopToFoot(footCwc, 0.095, 0, 0, false);
+  check(!riskyNoClip.clipped && near(riskyNoClip.x, 0.095, 1e-9), 'Stage1 CWC 裁剪可开关');
+  const stableClip = clipCopToFoot({ ...(footCwc as object), gripState: 'stable', gripLevel: 'ok', gripOk: true } as never, 0.095, 0, 0, true);
+  check(!stableClip.clipped && near(stableClip.x, 0.095, 1e-9), 'Stage1 稳定阶段保持物理支撑范围');
 }
 
 console.log(JSON.stringify({ pass: true, checks }));

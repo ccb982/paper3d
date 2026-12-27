@@ -444,42 +444,69 @@
           }
         },
         {
-          "id": "sentinel-impact-ring",
-          "unit": "ring",
-          "start": 0.07,
-          "life": 0.4,
-          "scale": 0.51,
+          "id": "sentinel-impact-flash",
+          "unit": "smoke",
+          "start": 0.025,
+          "life": 0.18,
+          "scale": 0.56,
           "angle": -14,
           "x": 0.9702957262759965,
           "y": -0.24192189559966773,
           "muted": false,
           "overrides": {
-            "color": "#f44745",
-            "shape": 0.6,
-            "width": 0.23,
-            "cloud": 0.18,
-            "opacity": 0.62,
-            "power": 0.75
+            "color": "#ff985e",
+            "power": 1.13,
+            "opacity": 0.7,
+            "cloud": 0.32,
+            "shape": 0.18,
+            "width": 0.85,
+            "count": 2,
+            "blend": "add",
+            "smokeRise": 0.04,
+            "smokeDensity": 2.1
+          }
+        },
+        {
+          "id": "sentinel-impact-haze",
+          "unit": "smoke",
+          "start": 0.07,
+          "life": 0.49,
+          "scale": 0.96,
+          "angle": -14,
+          "x": 0.9702957262759965,
+          "y": -0.24192189559966773,
+          "muted": false,
+          "overrides": {
+            "color": "#b93832",
+            "power": 0.73,
+            "opacity": 0.5,
+            "cloud": 0.74,
+            "shape": 0.25,
+            "width": 0.82,
+            "count": 2,
+            "blend": "add",
+            "smokeRise": 0.12,
+            "smokeDensity": 1.65
           }
         },
         {
           "id": "sentinel-impact-sparks",
           "unit": "spark",
-          "start": 0.05,
-          "life": 0.44,
-          "scale": 0.52,
+          "start": 0.045,
+          "life": 0.46,
+          "scale": 1.02,
           "angle": -14,
           "x": 0.9702957262759965,
           "y": -0.24192189559966773,
           "muted": false,
           "overrides": {
-            "color": "#ff9570",
-            "count": 7,
-            "shape": 0.82,
-            "width": 0.36,
-            "cloud": 0.12,
-            "opacity": 0.85,
-            "power": 0.65
+            "color": "#ff905b",
+            "count": 14,
+            "shape": 1,
+            "width": 0.69,
+            "cloud": 0.19,
+            "opacity": 0.98,
+            "power": 1.34
           }
         }
       ]
