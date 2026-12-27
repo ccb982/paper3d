@@ -22,6 +22,7 @@ import { SquatRuntime } from './core/squatRuntime';
 import { supportCleanReset } from './core/servo/supportClean';
 import { resetRescueState } from './core/servo/rescue';
 import { WalkDisturbanceDirector } from './core/walkServo/walkDisturbance';
+import { worldAngles } from './core/singleLegServo/singleLegFootPath';
 
 const q = new URLSearchParams(location.search);
 const GRAV_OFF = q.get('grav') === 'off';
@@ -134,11 +135,43 @@ async function boot(): Promise<void> {
     return control.startWalk(side === 'l' ? 'l' : 'r');
   };
   (globalThis as { __SQC_STOP_WALK?: unknown }).__SQC_STOP_WALK = (): void => control.stopWalk();
+  (globalThis as { __SQC_STAND_TURN?: unknown }).__SQC_STAND_TURN = (
+    hipYawDeg = 40, duration = 2.0, ankleYawShare = 0.15, ankleRollComp = 0.5,
+  ): boolean => {
+    control.actions.abort();
+    control.actions.idleEnabled = false;
+    return control.startStandTurn({
+      hipYaw: hipYawDeg * Math.PI / 180,
+      duration, ankleYawShare, ankleRollComp,
+    });
+  };
   (globalThis as { __SQC_START_WALK_CYCLE?: unknown }).__SQC_START_WALK_CYCLE = (side: 'l' | 'r' = 'r'): boolean => {
     control.actions.abort();
     control.actions.idleEnabled = false;
     return control.startWalk(side === 'l' ? 'l' : 'r', true);
   };
+  const startTurn = (
+    mode: 'in-place' | 'arc' = 'in-place',
+    dir: 'ccw' | 'cw' = 'ccw',
+    opts?: { radius?: number; forwardSpeed?: number; maxStepYaw?: number; targetYaw?: number; stance?: 'l' | 'r' },
+  ): boolean => {
+    control.actions.abort();
+    control.actions.idleEnabled = false;
+    // worldAngles yaw 正方向把 +x 转向 -z（右/顺时针）；CCW 左转为负 yaw 增量。
+    const headingDelta = opts?.targetYaw ?? (dir === 'ccw' ? -2 * Math.PI : 2 * Math.PI);
+    const turn = {
+      mode: mode === 'arc' ? 'arc' as const : 'in-place' as const,
+      headingDelta,
+      radius: opts?.radius,
+      forwardSpeed: opts?.forwardSpeed,
+      maxStepYaw: opts?.maxStepYaw,
+    };
+    // step-turn：首摆脚 = 转向同侧（CCW→左，CW→右）；FastWalkEngine 的 side 是初始支撑脚。
+    const stance = opts?.stance ?? (dir === 'ccw' ? 'r' : 'l');
+    const targetSpeed = turn.mode === 'arc' ? (opts?.forwardSpeed ?? 0.16) : 0;
+    return control.startWalk(stance, true, { targetSpeed, stage2: true, app: true, turn });
+  };
+  (globalThis as { __SQC_START_TURN?: unknown }).__SQC_START_TURN = startTurn;
   (globalThis as { __SQC_MAIN_READY?: unknown }).__SQC_MAIN_READY = { t: performance.now(), reset: true };
   let court: CourtState | null = null;
   let squatRt: SquatRuntime | null = null;
@@ -544,7 +577,7 @@ async function boot(): Promise<void> {
     if (!isSquatReq) { pendingSquat = null; pendingSquatBtn = null; pendingSquatReadyT = -1; }
     if (name !== 'squatdown') squatRt = null;
     if (name !== 'court' && name !== 'writerdbg') court = null;
-    const stepping = ['slsR', 'slsL', 'walk', 'walkcycle', 'walkcycleL', 'walkapp', 'walkstop'].includes(name);
+    const stepping = ['slsR', 'slsL', 'walk', 'walkcycle', 'walkcycleL', 'walkapp', 'walkstop', 'turnInL', 'turnInR', 'turnArcL', 'turnArcR'].includes(name);
     if (name !== 'walkapp') appDisturbance.stop();
     if (isSquatReq && (control.walkActive || control.singleLegActive)) {
       if (control.walkActive) control.stopWalk();
@@ -589,6 +622,31 @@ async function boot(): Promise<void> {
         appDisturbance.stop();
         control.stopWalk();
         setActive(null);
+        break;
+      }
+      case 'standTurnL':
+      case 'standTurnR': {
+        appDisturbance.stop();
+        if (control.walkActive) control.cancelWalk();
+        if (control.singleLegActive) control.cancelSingleLeg();
+        const ok = control.startStandTurn({
+          hipYaw: (name === 'standTurnL' ? 40 : -40) * Math.PI / 180,
+          duration: 2.0,
+          ankleYawShare: 0.15,
+          ankleRollComp: 0.5,
+        });
+        setActive(ok ? btn : null);
+        break;
+      }
+      case 'turnInL':
+      case 'turnInR':
+      case 'turnArcL':
+      case 'turnArcR': {
+        appDisturbance.stop();
+        const arc = name.startsWith('turnArc');
+        const dir = name.endsWith('L') ? 'ccw' as const : 'cw' as const;
+        const ok = startTurn(arc ? 'arc' : 'in-place', dir);
+        setActive(ok ? btn : null);
         break;
       }
       case 'slsR':
@@ -740,6 +798,7 @@ async function boot(): Promise<void> {
         break;
       }
       case 'reset':
+        control.stopStandTurn();
         control.actions.abort();
         control.manual.clear();
         sim.controller = control;
@@ -1265,6 +1324,16 @@ ${jointDump().join('\n')}`;
         const label = ws?.stopping ? '等待落稳' : ws?.cycle ? '持续行走' : '迈一步';
         return `${label} · 已完成 ${String(ws?.stepCount ?? 0)} 步 · ${ws?.stepMode === 'repeat' ? '后续步' : '首步'} · ${String(f.phase)} · ${side(f.stance)}支撑 · 步宽 ${Math.round(space.width * 1000)} mm / 目标 ${Math.round(Number(ws?.stepWidth ?? 0) * 1000)} mm
 左 ${fmtFoot(f.l)} 右 ${fmtFoot(f.r)} 目标 ${fmtPt(f.target)} 实际 ${fmtPt(f.actual)} 误差 ${fmtPt(f.err)}
+`;
+      })() +
+      (() => {
+        if (!control.walkActive) return '';
+        const tr = (globalThis as unknown as { __SQC_FAST_TURN?: { mode?: string; phase?: string; completed?: number; psi?: number; targetYaw?: number; feetTarget?: { x: number; z: number } | null } }).__SQC_FAST_TURN;
+        if (!tr || tr.psi === undefined) return '';
+        const torsoYaw = worldAngles(sim.torso().rotation())[1] * 180 / Math.PI;
+        const psi = Number(tr.psi) * 180 / Math.PI;
+        const tgt = tr.feetTarget ? ` 落点(${tr.feetTarget.x.toFixed(2)},${tr.feetTarget.z.toFixed(2)})` : '';
+        return `转向 · 已完成 ${tr.completed ?? 0} 步 · ${String(tr.mode)}/${String(tr.phase)} · 计划 ${psi.toFixed(1)}° / 躯干 ${torsoYaw.toFixed(1)}°${tgt}
 `;
       })() +
       `动作: ${actName}   伺服: ${baseState()}${court ? ' · 法庭' : ''}   起立路径: ${

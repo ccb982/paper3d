@@ -14,6 +14,7 @@ import { SingleLegUpperBody, type UpperBodyBalance } from './singleLegUpperBody'
 import { canReleaseRear, forwardStep, initialLanes, legPhases, type LegPhases, type StepLanes, type StepPhase } from './alternatingStep';
 import { computeWalkStage2 } from './walkStage2';
 import { FastWalkEngine } from './fastWalkEngine';
+import type { WalkTurnOptions } from '../walkServo/turnPlanner';
 import type { StepPlan } from '../walkServo/walkStepPlan';
 
 type Phase = StepPhase;
@@ -174,6 +175,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
   private appMode = false;
   private alignMode = false;
   private alignPlan: StepPlan | null = null;
+  private turn: WalkTurnOptions | null = null;
   private walkStage2: ReturnType<typeof computeWalkStage2> | null = null;
   private planted: PlantedStep | null = null;
   private fastEngine: FastWalkEngine | null = null;
@@ -226,6 +228,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     this.fastEngine = null;
     this.alignMode = false;
     this.alignPlan = null;
+    this.turn = null;
     this.last = null;
     (globalThis as { __SQC_SLS_STATE?: SingleLegState | null }).__SQC_SLS_STATE = null;
   }
@@ -237,18 +240,19 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
   }
 
   /** Product/app gait request. Base buttons leave targetSpeed 0 and keep legacy timing. */
-  setWalkOptions(opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number; align?: boolean; plan?: StepPlan | null }): void {
+  setWalkOptions(opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number; align?: boolean; plan?: StepPlan | null; turn?: WalkTurnOptions | null }): void {
     const v = Number(opts?.targetSpeed ?? 0);
     this.walkTargetSpeed = Number.isFinite(v) && v > 0 ? v : 0;
     this.stage2Enabled = !!opts?.stage2;
     this.appMode = !!opts?.app;
     this.alignMode = !!opts?.align && !!opts?.plan;
     this.alignPlan = this.alignMode ? (opts?.plan ?? null) : null;
+    this.turn = opts?.turn ?? null;
     const maxSteps = Number(opts?.maxSteps ?? 0);
     (globalThis as { __SQC_WALK_OPTIONS?: unknown }).__SQC_WALK_OPTIONS = {
       targetSpeed: this.walkTargetSpeed, stage2: this.stage2Enabled, app: this.appMode,
       maxSteps: Number.isFinite(maxSteps) && maxSteps > 0 ? Math.floor(maxSteps) : 0,
-      align: this.alignMode,
+      align: this.alignMode, turn: this.turn ? { mode: this.turn.mode, headingDelta: this.turn.headingDelta } : null,
     };
     this.walkMaxSteps = Number.isFinite(maxSteps) && maxSteps > 0 ? Math.floor(maxSteps) : 0;
   }
@@ -321,8 +325,8 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
 
   step(ctx: LowerBodyContext, walking = false): LowerBodyOutput {
     const { world: w, dt, stage0: st } = ctx;
-    if ((this.walkTargetSpeed > 0 || this.alignMode) && this.appMode && this.side !== null) {
-      if (!this.fastEngine) this.fastEngine = new FastWalkEngine(w, this.side, this.walkTargetSpeed, this.stage2Enabled, this.walkMaxSteps, this.alignMode ? this.alignPlan : null);
+    if ((this.walkTargetSpeed > 0 || this.alignMode || this.turn !== null) && this.appMode && this.side !== null) {
+      if (!this.fastEngine) this.fastEngine = new FastWalkEngine(w, this.side, this.walkTargetSpeed, this.stage2Enabled, this.walkMaxSteps, this.alignMode ? this.alignPlan : null, this.turn);
       const r = this.fastEngine.step(ctx);
       this.publish(r.state);
       return r.out;

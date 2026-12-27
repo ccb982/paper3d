@@ -63,11 +63,12 @@ export class SingleLegFootPath {
   private readonly hipRest: Quat;
   private readonly kneeRest: Quat;
   private readonly ankleRest: V3;
-  private readonly rt: Quat;
+  private readonly rtBase: Quat;
   private readonly sign: number;
+  private readonly heading: number;
   private readonly scratch = new Float64Array(3);
 
-  constructor(w: World, side: SingleLegSide, indices: LegIndices, private readonly foot: LandingFoot) {
+  constructor(w: World, side: SingleLegSide, indices: LegIndices, private readonly foot: LandingFoot, headingYaw = 0) {
     const joint = (dof: number) => w.sk.joints[w.body.dofs[dof]!.joint]!;
     const hip = joint(indices[0][0]), knee = joint(indices[1][0]), ankle = joint(indices[2][0]);
     this.v1 = sub(knee.parentLocal, hip.childLocal);
@@ -81,8 +82,9 @@ export class SingleLegFootPath {
     const rest = (axis: number) => w.body.dofs[indices[2][axis]]!.rest;
     this.ankleRest = [rest(0), rest(1), rest(2)];
     this.sign = side === 'l' ? 1 : -1;
+    this.heading = headingYaw;
     // 略向外转的股骨参考系，给膝轴和踝轴保留双向修正余量。
-    this.rt = qMul(qFromRotVec(0, -this.sign * 0.21, 0), this.hipRest);
+    this.rtBase = qMul(qFromRotVec(0, -this.sign * 0.21, 0), this.hipRest);
   }
 
   private rotate(q: Quat, v: V3): V3 {
@@ -107,10 +109,13 @@ export class SingleLegFootPath {
     return { x: x / n, y: y / n, z: z / n, w: w / n };
   }
 
-  solve(pelvis: V3, rotation: Quat, footY: number, correctionX = 0, correctionZ = 0): {
+  solve(pelvis: V3, rotation: Quat, footY: number, correctionX = 0, correctionZ = 0, headingOverride?: number): {
     angles: LegAngles;
     reachError: number;
   } {
+    const heading = headingOverride !== undefined ? headingOverride : this.heading;
+    const qYaw = Math.abs(heading) > 1e-9 ? qFromRotVec(0, heading, 0) : null;
+    const rt = qYaw ? qMul(qYaw, this.rtBase) : this.rtBase;
     const qFoot = qFromRotVec(0, this.foot.yaw, 0);
     const hip = add(pelvis, this.rotate(rotation, this.hipParent));
     const pFoot: V3 = [this.foot.x + correctionX, footY, this.foot.z + correctionZ];
@@ -120,14 +125,17 @@ export class SingleLegFootPath {
     const along = (this.l1 ** 2 - this.l2 ** 2 + reach ** 2) / (2 * reach);
     const radius = Math.sqrt(Math.max(0, this.l1 ** 2 - along ** 2));
     const axis = unit(line);
-    const lateral = unit(cross([1, 0, 0], axis));
+    const fwdHead: V3 = Math.abs(heading) > 1e-9
+      ? [Math.cos(heading), 0, -Math.sin(heading)]
+      : [1, 0, 0];
+    const lateral = unit(cross(fwdHead, axis));
     const forward = cross(axis, lateral);
     const outward = -this.sign * Math.min(0.018 + 0.32 * radius, 0.98 * radius);
     const thigh = add(scale(axis, along),
       add(scale(lateral, outward), scale(forward, Math.sqrt(radius ** 2 - outward ** 2))));
     const shin = sub(scale(axis, reach), thigh);
 
-    const qThigh = qMul(this.align(this.rotate(this.rt, this.v1), thigh), this.rt);
+    const qThigh = qMul(this.align(this.rotate(rt, this.v1), thigh), rt);
     const rs = qMul(qThigh, this.kneeRest);
     const qShin = qMul(qMul(this.align(this.rotate(rs, this.v2), shin), rs),
       qFromRotVec(0, this.sign * 0.062, 0));

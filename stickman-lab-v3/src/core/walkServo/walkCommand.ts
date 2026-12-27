@@ -5,6 +5,7 @@ import type { Stage0FootState } from '../servo/pipelineTypes';
 import { WalkStandHandoff } from './walkStandHandoff';
 import type { StepPlan } from './walkStepPlan';
 import { planStopAlignment, planTurnStep, type FootPlace, type StopAlignInput } from './stepPlanner';
+import { turnStepCount, type WalkTurnOptions } from './turnPlanner';
 
 export interface WalkState extends SingleLegState {
   stepCount: number;
@@ -13,11 +14,12 @@ export interface WalkState extends SingleLegState {
   targetSpeed?: number;
   stage2?: boolean;
   app?: boolean;
+  turn?: { mode: 'in-place' | 'arc'; headingDelta: number; radius: number | null } | null;
 }
 
 type WalkResult = { status: 'completed' | 'failed'; reason: string; steps: number };
 type StepEngine = Pick<SingleLegReducedCommand, 'start' | 'state' | 'requestStep' | 'cancelPending' | 'pendingSide' | 'step' | 'requestStepPlan' | 'requestStopAlign'> & {
-  setWalkOptions?: (opts: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number; align?: boolean; plan?: StepPlan | null }) => void;
+  setWalkOptions?: (opts: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number; align?: boolean; plan?: StepPlan | null; turn?: WalkTurnOptions | null }) => void;
 };
 const debug = globalThis as typeof globalThis & {
   __SQC_WALK_STATE?: WalkState;
@@ -40,6 +42,7 @@ export class WalkServoCommand implements LowerBodyCommand {
   private stage2 = false;
   private app = false;
   private alignMode = false;
+  private turn: WalkTurnOptions | null = null;
   private readonly handoff = new WalkStandHandoff();
 
   constructor(private readonly steps: StepEngine) {}
@@ -49,6 +52,7 @@ export class WalkServoCommand implements LowerBodyCommand {
   reset(): void {
     this.cycle = this.stopping = this.finished = false;
     this.alignMode = false;
+    this.turn = null;
     this.handoff.reset();
     this.initialCount = 0;
     delete debug.__SQC_WALK_STATE;
@@ -57,7 +61,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     delete debug.__SQC_WALK_DBG;
   }
 
-  start(side: SingleLegSide, cycle: boolean, resume: boolean, opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number; align?: boolean; plan?: StepPlan | null }): boolean {
+  start(side: SingleLegSide, cycle: boolean, resume: boolean, opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number; align?: boolean; plan?: StepPlan | null; turn?: WalkTurnOptions | null }): boolean {
     const previous = resume ? this.steps.state() : null;
     if (resume) {
       if (!previous?.active || previous.phase === 'return' || previous.emergencyLand
@@ -73,12 +77,14 @@ export class WalkServoCommand implements LowerBodyCommand {
     this.reset();
     this.initialCount = previous?.completedSteps ?? 0;
     this.cycle = cycle;
-    this.targetSpeed = Math.max(0, Number(opts?.targetSpeed ?? 0) || 0);
+    this.turn = opts?.turn ?? null;
+    this.targetSpeed = Math.max(0, Number(opts?.targetSpeed ?? (this.turn?.mode === 'arc' ? this.turn.forwardSpeed ?? 0.16 : 0)) || 0);
     this.stage2 = !!opts?.stage2;
-    this.app = !!opts?.app;
+    this.app = !!opts?.app || this.turn !== null;
     this.alignMode = !!opts?.align;
-    this.handoff.beginWalk({ maxSteps: Number(opts?.maxSteps ?? 0) });
-    this.steps.setWalkOptions?.({ targetSpeed: this.targetSpeed, stage2: this.stage2, app: this.app, maxSteps: Number(opts?.maxSteps ?? 0), align: !!opts?.align, plan: opts?.plan ?? null });
+    const maxSteps = this.turn ? turnStepCount(this.turn) : Number(opts?.maxSteps ?? 0);
+    this.handoff.beginWalk({ maxSteps });
+    this.steps.setWalkOptions?.({ targetSpeed: this.targetSpeed, stage2: this.stage2, app: this.app, maxSteps, align: !!opts?.align, plan: opts?.plan ?? null, turn: this.turn });
     return true;
   }
 
@@ -137,6 +143,7 @@ export class WalkServoCommand implements LowerBodyCommand {
       ...s, active: !this.finished, stepCount: count, cycle: this.cycle,
       pendingSupport: this.steps.pendingSide, stopping: this.stopping,
       targetSpeed: this.targetSpeed, stage2: this.stage2, app: this.app,
+      turn: this.turn ? { mode: this.turn.mode, headingDelta: this.turn.headingDelta, radius: this.turn.radius ?? null } : null,
     };
     debug.__SQC_WALK_DBG = { decision };
     const feet = ctx.stage0?.feet;

@@ -31,6 +31,7 @@ import { FortifyPlanner, NEED_DONE } from '../FortifyPlanner';
 import { angleOfPoint, secOfPoint, clampAngleToSector } from '../Sectors';
 import type { EngineerPort } from '../engine/EngineerManager';
 import { hasCoverFrom } from '../UnitTactics';
+import { canSegment } from '../nav/LocalStep';
 import { setSteerTable } from '../../../entity/SteerPick';
 import type { UnitRole, SquadType } from '../../../entity/SwarmUnit';
 import type { MobRole } from '../engine/contracts';
@@ -164,6 +165,14 @@ export class SwarmData {
   }
 
   /** ★ §0.3 防区锁：非总攻 + 队长在环带内 → 目标夹进本扇区楔形；带外（溢出/外面）→ 原样 */
+  /** 总攻使用引擎已验过的舰旁站位（含工兵和保护任务），不把它们二次压成舰心。 */
+  movementGoal(id: number, x: number, z: number): { x: number; z: number } {
+    if (this.battlePosture === 'assault') return { x, z };
+    const q = this.clampToRing(x, z);
+    const sq = this.swarm.squads.get(id);
+    return sq?.builders ? q : this.sectorLockTarget(id, q.x, q.z);
+  }
+
   sectorLockTarget(id: number, x: number, z: number): { x: number; z: number } {
     return this.planning.sectorLockTarget(x, z, (sid) => {
       const sq = this.swarm.squads.get(sid);
@@ -252,6 +261,7 @@ export class SwarmData {
   /** ★ 提交共用尾段：状态落位/表绑定/节律复位（与同步口径完全一致） */
   private applyPlan(plan: DefensePlan, cx: number, cz: number, radius: number, now: number, shipX?: number, shipZ?: number): DefensePlan | null {
     this.planning.setPlan(plan);
+    this.planning.tick(0, 0, shipX ?? cx, shipZ ?? cz);
     this.scoreStamp++;          // ★ 评分表触发戳（换落点重算）
     this.tacticCtx = null;
     const pcx = shipX !== undefined ? shipX : cx;
@@ -318,7 +328,6 @@ export class SwarmData {
     this.fortifyAccum += dt;
     if (this.fortifyAccum >= 0.5) {
       this.fortifyAccum = 0;
-      if (this.planning.stage === 'S1' && this.lastDayRaw >= 0.45) this.planning.stage = 'S2';   // 第一波后停新增（就绪）
       const DONE = NEED_DONE;   // ★ 需求达标线（need < DONE = 该区已够工事）
       // ★ 前推（§13.4）：8 区全达标才推进；每拍 ≤0.5m；封顶 frontP×120m（事态允许）
       // ★ 未扫描 → 不算达标；已扫描但**无可行点**（-∞，如海面）→ 视为达标（不可施工，不阻塞前推）
@@ -356,6 +365,7 @@ export class SwarmData {
       ? this.swarm.ledger.alive / this.aliveAtPosture : 1;
     const st = this.postureFn.update(dt, t01, aliveRatio, now);
     this.postureP = st.p;
+    if (this.planning.stage === 'S1' && st.p >= 0.45) this.planning.stage = 'S2';
     this.frontP = st.frontP;
     this.postureSchedule = st.schedule;
     this.postureProvocation = st.provocation;
@@ -367,13 +377,14 @@ export class SwarmData {
       this.aliveAtPosture = next === 'assault' ? this.swarm.ledger.alive : 0;
     }
     // ★ 地块评分表重建（换落点/态势变化才全量重算；掩体/挖掘走局部重算）
+    this.planning.tick(dt, this.postureP, shipX, shipZ);
     const plan = this.planning.defensePlan;
     if (plan) {
       const raster = RasterMap.current;
       if (raster) {
         const smp0 = samplerFor(raster);
         // ★ 战术上下文（D3：事实 + 事态 → 兵种管理器策略合成；本层不再有评分表）
-        const hasShip0 = shipX !== 0 || shipZ !== 0;
+        const hasShip0 = Number.isFinite(shipX + shipZ);
         this.tacticCtx = {
           facts: this.semantics,
           heightAt: (x: number, z: number) => smp0.heightAt(raster, x, z),
@@ -384,11 +395,11 @@ export class SwarmData {
           ship: hasShip0 ? { x: shipX, z: shipZ } : { x: plan.cx, z: plan.cz },
           player: { x: playerX, z: playerZ },
           p: this.postureP, posture: this.battlePosture,
-          distGain: this.distGain,
+          distGain: this.distGain, weights: new Map(),
         };
         setSteerTable(this);   // ★ 表桥：实体侧 SteerPick 也能读表（同内核）
         // ★ 地形事实表（静态·**舰心窗**）：未建/舰动/换落点时重建；半径罩住 舰↔落点 走廊（dist+60）
-        const hasShip = shipX !== 0 || shipZ !== 0;
+        const hasShip = Number.isFinite(shipX + shipZ);
         const cxs = hasShip ? shipX : plan.cx, czs = hasShip ? shipZ : plan.cz;
         const corridor = Math.hypot(plan.cx - cxs, plan.cz - czs);
         const radius = Math.min(R_MAX, Math.max(L1_R, corridor + 60));
@@ -422,7 +433,7 @@ export class SwarmData {
       }
     }
     // ★ 事态环（1Hz；用户定）：范围按秒更新——避免每子步抖动引发夹环改令
-    this.planning.tick(dt, this.postureP, shipX, shipZ);
+
     // ★ 波次判定/兵力放行已迁新引擎（`EngineBridge.situation`：t01 + releaseAt → setReleaseCap/spawnBattalion）
     //   本层只留原子生成口与地形/工事数据。
   }
@@ -433,7 +444,7 @@ export class SwarmData {
   onShipPlateau(x: number, z: number): boolean {
     const raster = RasterMap.current;
     if (!raster) return false;
-    if (this.lastShipX === 0 && this.lastShipZ === 0) return false;
+    if (!this.planning.defensePlan) return false;
     const shipY = raster.surfaceHeightAt(this.lastShipX, this.lastShipZ);
     return this.shipHi.contains(this.lastShipX, this.lastShipZ, shipY, x, z,
       (px, pz) => raster.surfaceHeightAt(px, pz));   // ★ 连通高原整片排除（用户定 2026-09-27②）
@@ -482,6 +493,10 @@ export class SwarmData {
   /** ★ 坡面方位（表标注；上坡函数用）：weld+climb 位 → 轴向法线 + 边中点 */
   canStep(x: number, z: number, dx: number, dz: number): boolean {
     return this.passTable.canStep(x, z, dx, dz);
+  }
+
+  canTraverse(x: number, z: number, tx: number, tz: number): boolean {
+    return canSegment(this.passTable, x, z, tx, tz).ok;
   }
 
   climbRunAt(x: number, z: number, dx = 0, dz = 0): { x: number; z: number; ux: number; uz: number; width: number; rise: number; lx: number; lz: number } | null {
@@ -533,7 +548,7 @@ export class SwarmData {
     if (this.covers.blockedNow(x, z)) return null;
     const ctx = this.tacticCtx;
     if (!ctx) return null;
-    const val = scoreFor('defense', ctx, x, z, this.viewPX, this.viewPZ);
+    const val = scoreFor('logistics', ctx, x, z, this.viewPX, this.viewPZ);
     if (val <= -1e8) return null;
     const cover = ctx.bonus.get(`${Math.round(x / 4)},${Math.round(z / 4)}`) ?? 0;
     const deficit = 1 - Math.min(1, Math.max(0, cover) / 2.5);   // COVER_FULL = 2.5
@@ -555,7 +570,9 @@ export class SwarmData {
   /** ★ 近寻路分（D7）：有队 → 按该队兵种策略（近战/远程/工兵各自消费）；无上下文 → null */
   scoreForSquad(sid: number, x: number, z: number): number | null {
     if (!this.tacticCtx) return null;
-    const type = this.swarm.squads.get(sid)?.type ?? 'mixed';
+    const squad = this.swarm.squads.get(sid);
+    // 生成池和行动职责分离。能施工的盾类用工兵的背坡/掩体系数。
+    const type = squad?.builders ? 'logistics' : squad?.type ?? 'mixed';
     return scoreFor(type, this.tacticCtx, x, z, this.viewPX, this.viewPZ);
   }
 
@@ -582,6 +599,7 @@ export class SwarmData {
     const from = lead ? { x: lead.x, z: lead.z } : { x, z };
     const ship = this.planning.ship();
     return rangedGarrisonSpot(ctx, from, ship, 180, 4, secOfPoint(from.x, from.z, ship.x, ship.z), {
+      ring: this.ring,
       reachable: (px, pz) => this.swarm.reachFrom(sid, px, pz),
     });
   }

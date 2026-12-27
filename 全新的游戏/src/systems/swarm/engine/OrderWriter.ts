@@ -66,7 +66,7 @@ export class OrderWriter {
         // ★ 同签名容差 1m（用户定 2026-09-27）：validate/spread 每拍给出的**亚米级目标微移**
         //   不算换令（精确相等会导致每帧重发 → 队长核 pending 重置 → 巡腿目标每帧重选 = 拖抽）。
         const sameSig =
-          cur.order.kind === order.kind &&
+          cur.order.kind === order.kind && cur.order.state === order.state && cur.order.source === order.source &&
           (cur.order.mission ?? '') === (order.mission ?? '') &&
           Math.hypot(cur.order.target.x - order.target.x, cur.order.target.z - order.target.z) <= 1;
         if (sameSig) { this.dbg.kept++; return false; }

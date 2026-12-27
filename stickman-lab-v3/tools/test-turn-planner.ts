@@ -1,0 +1,133 @@
+/**
+ * 转向规划纯函数回归。
+ * node tools/run.mjs test-turn-planner
+ */
+import {
+  initTurnGeometry, planTurnFootstep, resolveTurnOptions, resolveTurnYawAuthority, rotYaw, turnLegHeading,
+  turnPathPoint, turnStepCount, turnYawAtStep, turnYawProgress, turnYawSwing, turnYawHold, type WalkTurnOptions,
+} from '../src/core/walkServo/turnPlanner';
+import { qFromRotVec, qRotateVec } from '../src/core/quat';
+
+let checks = 0;
+function check(ok: boolean, name: string): void {
+  if (!ok) throw new Error(name);
+  ++checks;
+}
+const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= tol;
+
+// 1) 选项与步数
+{
+  const inPlace: WalkTurnOptions = { mode: 'in-place', headingDelta: -2 * Math.PI };
+  const ro = resolveTurnOptions(inPlace);
+  check(near(ro.maxStepYaw, 0.40, 1e-9), '原地转默认每步 0.40rad');
+  check(turnStepCount(inPlace) === 16, '原地 360° 默认 16 步');
+  const arc: WalkTurnOptions = { mode: 'arc', headingDelta: 2 * Math.PI, radius: 0.55, forwardSpeed: 0.16 };
+  const ra = resolveTurnOptions(arc);
+  check(ra.maxStepYaw > 0.2 && ra.maxStepYaw < 0.32, '圆弧每步 yaw 由弧长速度/半径推导');
+  check(turnStepCount(arc) >= 20 && turnStepCount(arc) <= 30, '圆弧 360° 步数在合理区间');
+}
+
+// 2) 平面旋转与方向约定：CCW/左转=负 yaw；左槽位绕中心转向后方 -x
+{
+  const v = rotYaw(-Math.PI / 2, { x: 0, z: 1 });
+  check(near(v.x, -1, 1e-9) && near(v.z, 0, 1e-9), 'CCW(-yaw) 把左侧 +z 转到后方 -x');
+  const q = qFromRotVec(0, -Math.PI / 2, 0);
+  const out = new Float64Array(3);
+  qRotateVec(q, 1, 0, 0, out);
+  check(near(out[0]!, 0, 1e-6) && near(out[2]!, 1, 1e-6), 'world yaw -90° 把 +x 转向 +z（左转）');
+}
+
+// 3) 无旋转时目标就是原始槽位；360° 回到原始槽位和脚朝向
+{
+  const geom = initTurnGeometry({
+    turn: { mode: 'in-place', headingDelta: -2 * Math.PI },
+    footL: { x: 0.02, z: 0.16 }, footR: { x: -0.01, z: -0.15 },
+    footYawRef: { l: -0.4, r: 0.45 }, pelvisYaw0: 0.01,
+  });
+  const first = planTurnFootstep(geom, 'l', 1);
+  const last = planTurnFootstep(geom, 'l', geom.stepCount);
+  check(last.kind === 'turn' && last.side === 'l', '生成 turn StepPlan');
+  check(near(last.targetX!, geom.center0.x + geom.slots.l.x, 1e-6) && near(last.targetZ!, geom.center0.z + geom.slots.l.z, 1e-6), '360° 后目标脚位回到初始槽位');
+  check(near(Math.atan2(Math.sin(last.targetYaw! - geom.footYawRef.l), Math.cos(last.targetYaw! - geom.footYawRef.l)), 0, 1e-6), '360° 后脚 yaw 回到初始朝向');
+  check(first.targetYaw! < geom.footYawRef.l, 'CCW 第一步脚 yaw 向负方向转');
+  check(near(turnYawAtStep(geom, geom.stepCount), -2 * Math.PI, 1e-9), '累计 yaw 精确到 -2π');
+  const pMid = turnYawProgress(geom, geom.stepCount - 1, 0.5);
+  const expectMid = turnYawAtStep(geom, geom.stepCount - 1) + 0.5 * (turnYawAtStep(geom, geom.stepCount) - turnYawAtStep(geom, geom.stepCount - 1));
+  check(near(pMid, expectMid, 1e-6), '阶段内 yaw 进度平滑到步目标');
+  const sw0 = turnYawSwing(geom, 2, 0, 0.8);
+  const sw1 = turnYawSwing(geom, 2, 1, 0.8);
+  const swm = turnYawSwing(geom, 2, 0.5, 0.8);
+  check(near(sw0.psi, turnYawAtStep(geom, 1), 1e-9) && near(sw0.psiD, 0, 1e-9) && near(sw0.psiDD, 0, 1e-9), '摆动 yaw 轨迹起点位置/速度/加速度连续');
+  check(near(sw1.psi, turnYawAtStep(geom, 2), 1e-9) && near(sw1.psiD, 0, 1e-9) && near(sw1.psiDD, 0, 1e-9), '摆动 yaw 轨迹终点位置/速度/加速度连续');
+  check(near(swm.psi, 0.5 * (turnYawAtStep(geom, 1) + turnYawAtStep(geom, 2)), 1e-9), '摆动 yaw 轨迹中点半程');
+  const hold = turnYawHold(geom, 2);
+  check(near(hold.psi, turnYawAtStep(geom, 2), 1e-9) && hold.psiD === 0 && hold.psiDD === 0, '静态 yaw 目标导数为零');
+}
+
+// 4) 行走圆弧：内/外脚弧长不同；一整圈回到起点；半径保持 R
+{
+  const arc: WalkTurnOptions = { mode: 'arc', headingDelta: 2 * Math.PI, radius: 0.6, forwardSpeed: 0.16, maxStepYaw: 0.25 };
+  const geom = initTurnGeometry({
+    turn: arc, footL: { x: 0, z: 0.14 }, footR: { x: 0, z: -0.14 },
+    footYawRef: { l: -0.4, r: 0.45 }, pelvisYaw0: 0,
+  });
+  const p0 = turnPathPoint(geom, 0);
+  const pEnd = turnPathPoint(geom, 2 * Math.PI);
+  check(near(p0.x, 0, 1e-9) && near(p0.z, 0, 1e-9) && near(pEnd.x, p0.x, 1e-6) && near(pEnd.z, p0.z, 1e-6), '行走圆弧 360° 路径闭合');
+  const q1 = turnPathPoint(geom, 0.25);
+  const dCenter = Math.hypot(q1.x - geom.circle.x, q1.z - geom.circle.z);
+  const r0 = Math.hypot(p0.x - geom.circle.x, p0.z - geom.circle.z);
+  check(near(dCenter, r0, 1e-6), '圆心到路径点距离恒为半径');
+  check(geom.circle.z < geom.center0.z, 'CW(正 yaw) 圆心在右侧 -z');
+  const N = geom.stepCount;
+  const l1 = planTurnFootstep(geom, 'l', 1);
+  const r1 = planTurnFootstep(geom, 'r', 1);
+  const lLen = Math.hypot(l1.targetX! - 0, l1.targetZ! - 0.14);
+  const rLen = Math.hypot(r1.targetX! - 0, r1.targetZ! - (-0.14));
+  // 右转：左脚本是外侧，应走更长弧；右脚本是内侧，更短
+  check(lLen > rLen, '右转时左侧外脚步弧长大于右侧内脚');
+  check(turnStepCount(arc) === Math.ceil(2 * Math.PI / 0.25), '圆弧步数等于 ceil(|Δ|/maxStepYaw)');
+}
+
+// 5) 顺/逆时针镜像
+{
+  const ccw = initTurnGeometry({ turn: { mode: 'in-place', headingDelta: -Math.PI, maxStepYaw: 0.5 }, footL: { x: 0, z: 0.15 }, footR: { x: 0, z: -0.15 }, footYawRef: { l: -0.3, r: 0.3 }, pelvisYaw0: 0 });
+  const cw = initTurnGeometry({ turn: { mode: 'in-place', headingDelta: Math.PI, maxStepYaw: 0.5 }, footL: { x: 0, z: 0.15 }, footR: { x: 0, z: -0.15 }, footYawRef: { l: 0.3, r: -0.3 }, pelvisYaw0: 0 });
+  const a = planTurnFootstep(ccw, 'l', 1);
+  const b = planTurnFootstep(cw, 'r', 1);
+  check(near(a.targetX!, b.targetX!, 1e-6) && near(a.targetZ!, -b.targetZ!, 1e-6), '原地顺/逆时针左右脚位置镜像');
+  check(a.targetYaw! < ccw.footYawRef.l && b.targetYaw! > cw.footYawRef.r, '顺/逆时针脚 yaw 反向');
+}
+
+// 6) 髋/踝 yaw 分工：IK heading = Δfoot + clamp(ankleShare·rel, ±ankleMax)
+{
+  const auth = resolveTurnYawAuthority({ ankleShare: 0.2, ankleMax: 0.14 });
+  // 落地步态（rel=0）：Δfoot=Δpelvis=-0.4（左脚本体 -0.4→-0.8），踝不分担
+  const landed = turnLegHeading({ footYaw: -0.8, footYawRef: -0.4, pelvisYaw: -0.4, pelvisYaw0: 0, authority: auth });
+  check(near(landed.rel, 0, 1e-9) && near(landed.anklePart, 0, 1e-9), '落地 rel=0 踝不分担');
+  check(near(landed.heading, -0.4, 1e-9), '落地 heading=Δfoot');
+  // 单支撑：脚锚定在落地 yaw(-0.8)，骨盆再转 -0.4（-0.4→-0.8），髋拿 80%，踝拿 20%
+  const turn = turnLegHeading({ footYaw: -0.8, footYawRef: -0.4, pelvisYaw: -0.8, pelvisYaw0: 0, authority: auth });
+  check(near(turn.rel, -0.4, 1e-9), 'rel=Δpelvis−Δfoot');
+  check(near(turn.anklePart, -0.08, 1e-9), '踝承担 20%');
+  check(near(turn.hipPart, -0.32, 1e-9), '髋承担 80%');
+  check(near(turn.heading, -0.48, 1e-9), 'heading=Δfoot+踝承担');
+  // 踝限幅：大 rel 时踝不超过 ankleMax，余量回髋
+  const big = turnLegHeading({ footYaw: 0, footYawRef: 0, pelvisYaw: -1.2, pelvisYaw0: 0, authority: auth });
+  check(near(big.anklePart, -0.14, 1e-9), '踝 yaw 限幅 ±ankleMax');
+  check(near(big.hipPart, -1.06, 1e-9), '限幅余量由髋承担');
+  // share=0 → 全髋；share=1 → 全踝（在限幅内）
+  const hipAll = turnLegHeading({ footYaw: -0.4, footYawRef: -0.4, pelvisYaw: -0.6, pelvisYaw0: 0, authority: resolveTurnYawAuthority({ ankleShare: 0 }) });
+  check(near(hipAll.anklePart, 0, 1e-9) && near(hipAll.heading, 0, 1e-9), 'share=0 全髋');
+  const ankleAll = turnLegHeading({ footYaw: -0.8, footYawRef: -0.4, pelvisYaw: -0.55, pelvisYaw0: 0, authority: resolveTurnYawAuthority({ ankleShare: 1, ankleMax: 0.17 }) });
+  check(near(ankleAll.anklePart, -0.15, 1e-9) && near(ankleAll.hipPart, 0, 1e-9) && near(ankleAll.heading, -0.55, 1e-9), 'share=1 全踝');
+  // 几何绑定：New TurnGeometry 默认带 authority
+  const geom = initTurnGeometry({
+    turn: { mode: 'in-place', headingDelta: -2 * Math.PI },
+    footL: { x: 0, z: 0.16 }, footR: { x: 0, z: -0.16 },
+    footYawRef: { l: -0.4, r: 0.45 }, pelvisYaw0: 0,
+  });
+  check(near(geom.authority.ankleShare, 0.2, 1e-9) && near(geom.authority.ankleMax, 0.14, 1e-9), 'TurnGeometry 带默认髋/踝分工');
+}
+
+console.log(JSON.stringify({ pass: true, checks }));

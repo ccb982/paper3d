@@ -33,7 +33,7 @@ import { JointLimitConstraint } from './constraints/jointLimit';
 import { HipLateralConstraint } from './constraints/hipLateral';
 import { PredictionLayer } from './prediction/predictionLayer';
 import type { LowerBodyCommand } from './command/lowerBody';
-import { StandServoCommand } from './standServo/standCommand';
+import { StandServoCommand, type StandTurnOptions } from './standServo/standCommand';
 import { SingleLegReducedCommand } from './singleLegServo/singleLegReducedCommand';
 import { WalkServoCommand } from './walkServo/walkCommand';
 import { updateStage0 } from './servo/stage0Frame';
@@ -262,10 +262,12 @@ export class ControlModule {
     return this.walkOn;
   }
 
-  startWalk(stanceSide: 'l' | 'r' = 'r', cycle = false, opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number; align?: boolean; plan?: import('./walkServo/walkStepPlan').StepPlan | null }): boolean {
+  startWalk(stanceSide: 'l' | 'r' = 'r', cycle = false, opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number; align?: boolean; plan?: import('./walkServo/walkStepPlan').StepPlan | null; turn?: import('./walkServo/turnPlanner').WalkTurnOptions | null }): boolean {
     if (baseState() !== 'stand' || this.walkOn) return false;
+    this.standCommand.stopTurn();
     this.walkHandoffStand = false;
-    if (!this.walkCommand.start(stanceSide, cycle, this.singleLegOn, opts)) return false;
+    const effOpts = opts?.turn ? { ...opts, app: true, stage2: opts.stage2 ?? true } : opts;
+    if (!this.walkCommand.start(stanceSide, cycle, this.singleLegOn, effOpts)) return false;
     this.actions.abort();
     this.manual.clear();
     this.actions.idleEnabled = false;
@@ -280,6 +282,21 @@ export class ControlModule {
     if (this.walkOn) this.walkCommand.requestStop();
   }
 
+  /** 站立平衡下的髋/踝转向基元（固定双脚；命令层写 PD 目标，执行器 PD 出力）。 */
+  startStandTurn(opts: StandTurnOptions = {}): boolean {
+    if (baseState() !== 'stand' || this.walkOn || this.singleLegOn) return false;
+    this.actions.abort();
+    this.manual.clear();
+    this.actions.idleEnabled = false;
+    this.lowerCommand = this.standCommand;
+    this.standCommand.startTurn(opts);
+    return true;
+  }
+
+  stopStandTurn(): void {
+    this.standCommand.stopTurn();
+  }
+
   /** 仅供重置或其他动作强制接管。正常停步由当前摆动脚完成接重。 */
   cancelWalk(): void {
     if (!this.walkOn && this.lowerCommand !== this.walkCommand) return;
@@ -292,6 +309,7 @@ export class ControlModule {
 
   /** 法庭重开：清控制器/执行器跨局残留。 */
   resetCourt(): void {
+    this.standCommand.stopTurn();
     // Failure/reset/abort must release the rise owner; otherwise the next run in
     // the same World inherits the old mask and stage1.hold torque.
     endRiseSession(this.world);

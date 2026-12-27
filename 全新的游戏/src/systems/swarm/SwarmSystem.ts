@@ -24,7 +24,6 @@ import {
   type AgentSnapshot,
 } from './AgentPool';
 import { CrowdGrid } from './CrowdGrid';
-import { l2ExecuteDirective } from './tiers/L2';
 import { agentTierAt } from './tiers/policy';   // ★ L2 档行为（用户定 2026-09-27：分层，不与 L1/L3 混写）
 import { unbuyGroundY } from '../../entity/base/CharacterCore';
 import { SwarmBatch } from './SwarmBatch';
@@ -63,6 +62,7 @@ export interface SwarmHooks {
   camForwardZ: number;
   /** 当前 L3 实体数（升格上限判定） */
   entityCount: number;
+  areaMovementScale?: (x:number,y:number,z:number)=>number;
   dayT01?: number;   // ★ M2 当日进度 0~1（太阳钟 6:00=0/18:00=1；缺省 → 引擎落地兜底钟）
   /** ★ E4a：L3 实体只读列表（编队 steer 消费；模式层给 EntityManager 的敌人数组） */
   activeUnits?: () => readonly SwarmCarrier[];
@@ -98,7 +98,6 @@ export interface SwarmHooks {
   ) => void;
 }
 
-const _flow = { x: 0, z: 0 };
 /** ★ 统一决策内核输出 scratch（零分配） */
 const _run: DirectiveRun = { moveIdx: 255, move: 'hold', fire: false, inRange: false };
 /** ★ 实体名额里预留给"击中升格"的数量：距离升格不得占用这批名额，
@@ -156,21 +155,14 @@ export class SwarmSystem {
     pool: this.pool,
     squads: this.squads,
     nav: this.nav,
-    data: this.data,
     grid: this.grid,
+    areaMovementScale: (x,y,z)=>this.lastHooks?.areaMovementScale?.(x,y,z)??1,
     squadStateOf: (id) => this.squadStateOf?.(id) ?? null,
-    memberStep: (uid, x, z, lx, lz, now, st) => this.nav.memberStep(uid, x, z, lx, lz, now, st),
   };
   private batch: SwarmBatch | null = null;
   /** ★ P2：群体导航流场 + 警戒场（与网格共存） */
   private flow = new FlowField();
   private flowTimer = 0;
-  /** ★ P2：攻击槽（每个目标一圈扇区；owner = 代理下标，-1 空；索引含祖宗 2） */
-  private slotOwner: Int16Array[] = [
-    new Int16Array(SWARM.SLOT_ANGLES).fill(-1),
-    new Int16Array(SWARM.SLOT_ANGLES).fill(-1),
-    new Int16Array(SWARM.SLOT_ANGLES).fill(-1),
-  ];
   /** ★ P2：攻击令牌计数（每目标同时挥击数；索引含祖宗 2） */
   private tokenUsed = [0, 0, 0];
 
@@ -210,6 +202,7 @@ export class SwarmSystem {
     const i = this.pool.push(data);
     if (i < 0) return i;
     this.ledger.noteSpawn(1);
+    this.unitAir.set(data.uid, data.isAir === true);
     // ★ 步骤 5：同质就近编队 + 首员即队长
     const squad = this.squads.assign(
       data.uid, roleFromCode(this.pool.role[i]), data.x, data.z,
@@ -286,6 +279,7 @@ export class SwarmSystem {
     });
     if (i < 0) return false;
     // ★ 步骤 5：编队归属兜底（正常随快照保留）+ 队长标记同步
+    this.unitAir.set(uid, this.pool.isAir[i] === 1);
     const role = roleFromCode(this.pool.role[i]);
     const squad = this.squads.squadOf(uid)
       ?? (snap.squadId !== undefined && snap.squadId >= 0
@@ -470,7 +464,7 @@ export class SwarmSystem {
       if (p.moveAcc[i] >= moveGap) {
         const step = p.moveAcc[i];
         p.moveAcc[i] = 0;
-        driveAgent(this.driveHost, i, step);
+        driveAgent(this.driveHost, i, step, now);
       }
     }
     // ★ 池成员位置回写（用户定 2026-09-27；0.25s 拍）：**队长位置=载体真值**——
@@ -607,21 +601,8 @@ export class SwarmSystem {
       }
     }
 
-    if (!chasing || d < 1e-4) {
-      // 圈外：先执行小队令（有令），否则家附近游走；释放槽/令牌
-      this.releaseSlot(i);
-      p.fromFlow[i] = 0;
-      // ★ L2 令执行（用户定 2026-09-27；《移动执行重写.md》§7.5）：行为已归 **tiers/L2**
-      //   （队长核 → `applyDirective` 写池列 `directiveTargetX/Z`；本处只调用，不再混写）。
-      const executing = l2ExecuteDirective(p, i, px, pz, now, p.squadId[i], this.squadStateOf?.(p.squadId[i]) ?? null);
-      if (!executing) {
-        // ★ 无令/到点=停（用户定 2026-09-27：池队"游走兜底"不存在——状态目标由引擎标签驱动）。
-        p.dirX[i] = 0; p.dirZ[i] = 0; p.curSpeed[i] = 0;
-      }
-    } else {
-      // 察觉/进入仇恨 → 刷警戒（同伴延迟响应）
+    if (chasing && d >= 1e-4) {
       if (aware) this.flow.paintAlert(px, pz, SWARM.ALERT_PAINT_RADIUS, now, SWARM.ALERT_SECONDS);
-      p.curSpeed[i] = p.speed[i] * (p.rageUntil[i] > now ? SWARM.RAGE_SPEED : 1);
       // ★ 感知上报（逻辑单位）：接敌中持续刷新最后目击（小队评级/选举/威胁数用）
       if (aware || d <= p.aggro[i]) {
         p.lastSeenX[i] = gx;
@@ -629,49 +610,9 @@ export class SwarmSystem {
         p.lastSeenAt[i] = now;
       }
       // 目标点：近距占攻击槽（环形包围），远距走流场
-      let destX = gx, destZ = gz;
-      if (d <= SWARM.SLOT_COMMIT) {
-        if (p.slotIdx[i] < 0) p.slotIdx[i] = this.claimSlot(i, tk, gx, gz, px, pz);
-        const s = p.slotIdx[i];
-        if (s >= 0) {
-          const a = (s / SWARM.SLOT_ANGLES) * Math.PI * 2;
-          destX = gx + Math.cos(a) * SWARM.SLOT_RADIUS;
-          destZ = gz + Math.sin(a) * SWARM.SLOT_RADIUS;
-        }
-        p.fromFlow[i] = 0;
-      } else {
-        if (p.slotIdx[i] >= 0) this.releaseSlot(i);
-        if (tk === AGENT_TARGET_SENTINEL || p.isAir[i] === 1) {
-          // ★ 祖宗静止/飞行兵：不借流场直走（流场是地面路径场，飞兵沿走会贴障碍绕圈）
-          p.fromFlow[i] = 0;
-        } else {
-          p.fromFlow[i] = this.flow.dirAt(px, pz, _flow) ? 1 : 0;
-          if (p.fromFlow[i]) {
-            destX = px + _flow.x * SWARM.FLOW_LOOKAHEAD;
-            destZ = pz + _flow.z * SWARM.FLOW_LOOKAHEAD;
-          }
-        }
-      }
-      // ★ 运动/开火解耦（用户定 2026-09-27）：远程**不再**选位/风筝/站住——追敌移动与其他兵种相同，
-      //   射击由独立开火子系统负责（可边走边打）。此处删除旧"远程不追打"运动覆盖。
-      const mx = destX - px, mz = destZ - pz;
-      const md = Math.hypot(mx, mz);
-      if (md > 0.05) {
-        p.dirX[i] = mx / md;
-        p.dirZ[i] = mz / md;
-      } else {
-        p.dirX[i] = 0;
-        p.dirZ[i] = 0;
-      }
       // 进射程：令牌攻击（同目标同时挥击上限）
       const fireRange = p.meleeRange[i] + (p.ranged[i] === 1 ? 2.5 : SWARM.MELEE_PAD);
       if (d <= fireRange) {
-        // ★ 移动/开火正交（用户设计）：指令活跃（原子掷接管）→ **不停步**；
-        //   无指令（atomMove=255）→ 保留旧行为（停步挥击，防穿过目标）
-        if (p.atomMove[i] === 255) {
-          p.dirX[i] = 0;
-          p.dirZ[i] = 0;
-        }
         // ★ 攻击令牌只约束**近战**挥击可读性；远程走独立冷却（否则大团压上时
         //   3 个令牌被近战占满 → 远程全程哑火：用户实测"远程不射箭"）
         const needToken = p.ranged[i] === 0;
@@ -702,22 +643,6 @@ export class SwarmSystem {
           }
           this.flow.paintAlert(px, pz, SWARM.ALERT_PAINT_RADIUS_ATTACK, now, SWARM.ALERT_SECONDS);
         }
-      }
-      // ★ 远程保距（2026-09-19）：太近 → 反向拉开（不追脸；边退边打）
-      if (p.ranged[i] === 1 && d < p.meleeRange[i] * 0.55 && d > 1e-4) {
-        p.dirX[i] = -tx / d;
-        p.dirZ[i] = -tz / d;
-      }
-    }
-
-    // ★ 到位静止（防"左右抽风"）：指令点附近 + 目标不在射程 → 完全站住（不左右来回转）
-    if (directiveActive) {
-      const hx = p.directiveTargetX[i] - p.x[i];
-      const hz = p.directiveTargetZ[i] - p.z[i];
-      if (hx * hx + hz * hz < 16 && d > p.meleeRange[i] + SWARM.MELEE_PAD) {
-        p.dirX[i] = 0;
-        p.dirZ[i] = 0;
-        p.atomMove[i] = 255;
       }
     }
 
@@ -752,46 +677,9 @@ export class SwarmSystem {
     return false;
   }
 
-  /** 移动积分（★ SteerPick：16 向候选 + softmax 选择；禁止向量合成） */
-  // ============================================================
-  // 攻击槽 / 移除清理
-  // ============================================================
-  /** 占槽：取离自己最近的空扇区（无空位 → -1，直走目标） */
-  private claimSlot(i: number, tk: number, gx: number, gz: number, px: number, pz: number): number {
-    const owners = this.slotOwner[tk];
-    if (!owners) return -1;
-    let best = -1;
-    let bestD = Infinity;
-    for (let s = 0; s < owners.length; s++) {
-      if (owners[s] !== -1) continue;
-      const a = (s / SWARM.SLOT_ANGLES) * Math.PI * 2;
-      const sx = gx + Math.cos(a) * SWARM.SLOT_RADIUS;
-      const sz = gz + Math.sin(a) * SWARM.SLOT_RADIUS;
-      const d = Math.hypot(sx - px, sz - pz);
-      if (d < bestD) {
-        bestD = d;
-        best = s;
-      }
-    }
-    if (best >= 0) owners[best] = i;
-    return best;
-  }
-
-  private releaseSlot(i: number): void {
-    const p = this.pool;
-    const s = p.slotIdx[i];
-    if (s < 0) return;
-    // 目标可能已切换 → 两个目标数组都扫（10×2，可忽略）
-    for (const owners of this.slotOwner) {
-      if (owners[s] === i) owners[s] = -1;
-    }
-    p.slotIdx[i] = -1;
-  }
-
-  /** 释放代理的槽位与令牌（移除/降格前调用） */
+  /** 移除/降格前归还近战攻击令牌。 */
   private releaseAgent(i: number): void {
     const p = this.pool;
-    this.releaseSlot(i);
     if (p.hasToken[i]) {
       p.hasToken[i] = 0;
       const tk = p.tokenTarget[i];
@@ -842,6 +730,8 @@ export class SwarmSystem {
 
   private unregisterMember(uid: number, killed: boolean, fromPool = false, reason?: string): void {
     if (!fromPool) this.logGone(uid, 'entity', killed, reason);   // ★ 实体路径快照（含队长/路线状态）
+    this.unitAir.delete(uid);
+    this.nav.dropMemberRoute(uid);
     const res = this.squads.remove(uid, killed);
     if (!res) return;
     for (const c of res.changes) this.leaderChanges.push(c);
@@ -857,20 +747,12 @@ export class SwarmSystem {
     this.leaderChanges.push({ uid, isLeader });
   }
 
-  /** swap-remove 包装：释放槽/令牌 + 修正槽主索引；★ public（迷失销毁等非击杀离场用，
+  /** swap-remove 包装：释放令牌；★ public（迷失销毁等非击杀离场用，
    *  调用方负责 ledger.noteRemoved）；unregister=false（升格路径）→ 小队归属/队长保留 */
   removeAgent(i: number, unregister = true, killed = false, reason?: string): void {
-    const last = this.pool.count - 1;
     const uid = this.pool.swarmUid[i];
     if (unregister) this.logGone(uid, 'pool', killed, reason, i);   // ★ 销毁前快照（用户建议）
     this.releaseAgent(i);
-    if (i !== last) {
-      for (const owners of this.slotOwner) {
-        for (let s = 0; s < owners.length; s++) {
-          if (owners[s] === last) owners[s] = i;
-        }
-      }
-    }
     this.pool.removeAt(i);
     if (!unregister) {
       // ★ 升/降格换载体：归属/队长保留，但池标志要跟上（防升回后丢队长标志）
@@ -1048,8 +930,8 @@ export class SwarmSystem {
   reachFrom(id: number, x: number, z: number): boolean {
     const sq = this.squads.get(id);
     const lead = sq?.members.get(sq.leaderUid);
-    if (!lead) return false;
-    return this.reachable(lead.x, lead.z, x, z);
+    if (!sq || !lead) return false;
+    return this.unitAir.get(sq.leaderUid) === true || this.reachable(lead.x, lead.z, x, z);
   }
 
   /** ★ 批量可达（用户定 2026-12-14）：一个队长起点 × 多个候选终点 → **一次 BFS 铺开**
@@ -1059,26 +941,23 @@ export class SwarmSystem {
     const out: boolean[] = [];
     const sq = this.squads.get(id);
     const lead = sq?.members.get(sq.leaderUid);
-    if (!lead) { for (let i = 0; i < pts.length; i++) out.push(false); return out; }
+    if (!sq || !lead) { for (let i = 0; i < pts.length; i++) out.push(false); return out; }
+    if (this.unitAir.get(sq.leaderUid)) return pts.map(() => true);
     this.nav.feas.reachBatch(lead.x, lead.z, pts, out);
     return out;
   }
 
-  /** ★ 有向可达（表图 BFS；可绕障）——**blocked 才拒绝；表外无法裁决 → 放行**（用户定 2026-09-29：不用 LOS） */
+  /** 只查连通性。不可达或超出本次部署地形窗都不能作为地面任务目标。 */
   reachable(ax: number, az: number, bx: number, bz: number): boolean {
-    const out: { x: number; z: number }[] = [];
-    return this.nav.feas.find(ax, az, bx, bz, out) !== 'blocked';
+    return this.nav.feas.reachable(ax, az, bx, bz);
   }
 
-  /** ★ N1：可行性表 → 小队寻路/命令门（表就绪后可行性寻路接管） */
-  /** ★ 爬坡到落点：强制重寻路一次（队长走廊 + 成员/代理路线失效）——防爬完又掉下去 */
-  /** ★ 兜底命令（用户定 2026-09-27）：强制队长重寻路（消费一次） */
   forceRepath(squadId: number): void {
     this.nav.forceRepath(squadId);
   }
 
   forceRepathClimb(squadId: number, uid: number): void {
-    this.nav.forceRepath(squadId);
+    if (this.squads.get(squadId)?.leaderUid === uid) this.nav.forceRepath(squadId);
     this.nav.dropMemberRoute(uid);
   }
 
@@ -1104,11 +983,13 @@ export class SwarmSystem {
     return this.nav.patrolNext(x, z, ax, az, r, leg);
   }
 
+  leaderTarget(state: SquadOrderState, x: number, z: number) {
+    return this.nav.routeCursor(state, x, z) ?? state.order.target ?? null;
+  }
+
   ensurePathFor(state: SquadOrderState, squad: Squad, now: number): void {
     // ★ 寻路只认 2D 格（用户定 2026-09-27：删同层机制）——只需知"队长是否空中"（空中不建走廊）
-    let leaderAir = this.unitAir.get(squad.leaderUid) === true;
-    const p = this.pool;
-    for (let i = 0; i < p.count; i++) if (p.swarmUid[i] === squad.leaderUid) { leaderAir = p.isAir[i] === 1; break; }
+    const leaderAir = this.unitAir.get(squad.leaderUid) === true;
     this.nav.ensurePath(this.squads, squad, state, now, leaderAir);
   }
 
@@ -1186,6 +1067,7 @@ export class SwarmSystem {
     this.lastPlayerX = 0;
     this.lastPlayerZ = 0;
     this.steerAccum = 0;
+    this.unitAir.clear();
     this.nav.clear();
     this.atoms.clear();
   }

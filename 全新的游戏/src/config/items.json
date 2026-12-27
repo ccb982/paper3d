@@ -1,6 +1,29 @@
 {
   "items": [
     {
+      "id": "ifrit_residual_flame",
+      "name": "小火龙的残焰",
+      "type": "ammo",
+      "description": "伊芙利特留下的术式火种。前30秒为双层术式火墙，只灼烧并减速敌方，无法提前熄灭；30秒后转化为普通火焰，可伤害所有角色，按普通火焰规则熄灭。",
+      "maxStack": 99,
+      "color": {
+        "h": 0.98,
+        "s": 0.8,
+        "l": 0.55
+      },
+      "world": {
+        "shape": {
+          "type": "cuboid",
+          "hx": 0.18,
+          "hy": 0.2,
+          "hz": 0.18
+        },
+        "scale": 0.45,
+        "pickupRadius": 1.5
+      },
+      "effects": []
+    },
+    {
       "id": "gummy_honey_candy",
       "name": "古米的蜂蜜糖",
       "type": "consumable",

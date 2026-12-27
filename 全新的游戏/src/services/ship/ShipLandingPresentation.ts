@@ -35,16 +35,14 @@ export class ShipLandingPresentation {
   trigger(fx:FxRuntime|null,x:number,z:number,forward:{x:number;z:number},
           heightAt:(x:number,z:number)=>number,emergency:boolean):void{
     this.clearApproach();
-    // Ground fires are persistent; landing again does not erase earlier fires.
+    // 正常停靠不点火，也不清掉附近已经存在的战斗火场。
+    if(!emergency)return;
     const len=Math.hypot(forward.x,forward.z)||1;
     const fxDir=forward.x/len,fzDir=forward.z/len;
-    const slots=emergency?[[-10,-5],[-7,6],[0,-7],[3,7],[10,-5],[10,5]]
-      :[[-8,-5],[-8,5],[7,-5],[7,5]];
-    for(let i=0;i<slots.length;i++){
-      const [along,side]=slots[i];
+    const slots=[[-10,-5],[-7,6],[0,-7],[3,7],[10,-5],[10,5]];
+    for(const [along,side] of slots){
       const px=x+along*fxDir+side*fzDir,pz=z+along*fzDir-side*fxDir;
-      const scale=emergency?3.6:2.65;
-      this.fires.ignite(px,heightAt(px,pz),pz,scale);
+      this.fires.ignite(px,heightAt(px,pz),pz,3.6);
     }
     this.fires.update(0,fx);
   }

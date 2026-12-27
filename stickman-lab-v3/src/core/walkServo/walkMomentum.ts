@@ -39,6 +39,12 @@ export interface WalkMomentumInput {
   pelvisYaw: number;
   pelvisYawRef: number;
   pelvisOmegaY: number;
+  /** 转向模式：计划 yaw 速度/角加速度参考（世界 yaw，CCW 为负）。 */
+  pelvisOmegaRef?: number;
+  pelvisAlphaRef?: number;
+  turnYaw?: boolean;
+  /** 转向地面 yaw 摩擦矩上限（N·m，由接触脚能力预算给出）。 */
+  yawMomentCap?: number;
   /** 单一强度档位（由命令层按阶段决定）：normal=巡航；strong=启动/第一步/停止双支撑；hold=静止保持。 */
   level?: MomentumLevel;
 }
@@ -115,9 +121,11 @@ export class WalkMomentumController {
     this.armL += (targetL - this.armL) * alpha;
     this.armR += (targetR - this.armR) * alpha;
 
-    // 躯干扭转：骨盆 yaw 相对初始朝向偏离时，用胸段反向扭转提供内部反作用。
-    const yawErr = inp.pelvisYaw - inp.pelvisYawRef;
-    const yawTarget = clamp(-0.8 * yawErr - 0.06 * inp.pelvisOmegaY, -0.10, 0.10);
+    // 躯干扭转：骨盆 yaw 相对目标朝向偏离时，用胸段反向扭转提供内部反作用。
+    // 转向时误差相对计划 yaw（实际-计划），阻尼相对计划 yaw 角速度。
+    const yawErr = Math.atan2(Math.sin(inp.pelvisYaw - inp.pelvisYawRef), Math.cos(inp.pelvisYaw - inp.pelvisYawRef));
+    const omegaErr = inp.pelvisOmegaY - (inp.turnYaw ? (inp.pelvisOmegaRef ?? 0) : 0);
+    const yawTarget = clamp(-0.8 * yawErr - 0.06 * omegaErr, -0.10, 0.10);
     this.yawF += (yawTarget - this.yawF) * alpha;
 
     // 躯干前倾预算：随所需前进速度/加速度小幅前倾（轴 2 负=前倾），强档更强。
@@ -171,7 +179,20 @@ export class WalkMomentumController {
 
     const copAngularX = clamp(this.ldot.z / fy, -maxCop, maxCop);
     const copAngularZ = clamp(-this.ldot.x / fy, -maxCop, maxCop);
-    const groundYawMoment = clamp(this.ldot.y, -(boosted ? 16 : 10) * gate, (boosted ? 16 : 10) * gate);
+    // 转向 yaw 控制：接触 yaw 矩正方向使身体世界 yaw 减小（CCW）；因此
+    // tau = +kp*(实际-目标) + kd*(omega-omegaRef) - I*alphaRef。
+    // 与普通行走共用同一个输出通道 groundYawMoment，上限由接触摩擦预算给出。
+    let groundYawMoment: number;
+    if (inp.turnYaw) {
+      const kpYaw = 80, kdYaw = 11, inertiaYaw = 0.4;
+      const tau = kpYaw * yawErr + kdYaw * omegaErr - inertiaYaw * (inp.pelvisAlphaRef ?? 0);
+      const cap = Math.max(0, inp.yawMomentCap ?? (boosted ? 24 : 20));
+      groundYawMoment = clamp(tau * (0.55 + 0.45 * gate), -cap, cap);
+      // 仅用于诊断回读：世界 yaw 力矩与接触 yaw 通道反号。
+      this.ldot.y += ((-groundYawMoment) - this.ldot.y) * alphaL;
+    } else {
+      groundYawMoment = clamp(this.ldot.y, -(boosted ? 16 : 10) * gate, (boosted ? 16 : 10) * gate);
+    }
 
     return {
       angularError,

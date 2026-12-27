@@ -6,9 +6,30 @@ import assert from 'node:assert/strict';
 import {BomberBursts} from './src/services/combat/BomberBursts';
 import {executeAttack} from './src/services/combat/Attack';
 import {SceneFirePool} from './src/services/fx/SceneFirePool';
+import {ShipLandingPresentation} from './src/services/ship/ShipLandingPresentation';
 import {SwarmSystem} from './src/systems/swarm/SwarmSystem';
 import {BOMBER_BLAST} from './src/systems/ai/aiconfig';
 import {behaviorTable} from './src/systems/ai/behaviors';
+
+// 正常停靠不采样火点，不清空战斗火场。迫降仍有机尾双焰和六个落点。
+const landing=new ShipLandingPresentation();
+const forward={x:0,y:0,z:1}, ship={position:{x:0,y:10,z:0},forward};
+const noFire=()=>assert.fail('normal landing must not ignite fires');
+landing.trigger(null,0,0,forward,noFire,false);
+assert.equal(landing.fires.burningCount,0);
+landing.fires.ignite(0,0,0);
+landing.trigger(null,0,0,forward,noFire,false);
+assert.equal(landing.fires.burningCount,1);
+let engines=0;
+landing.updateEmergencyApproach({spawn(){engines++;return {active:true,dispose(){engines--}}}},ship);
+assert.equal(engines,2);
+const landingPoints=[];
+landing.trigger(null,0,0,forward,(x,z)=>{landingPoints.push([x,z]);return .5},true);
+assert.equal(engines,0);
+assert.equal(landing.fires.burningCount,7);
+assert.equal(landingPoints.length,6);
+for(const [x,z] of landingPoints)assert.equal(landing.fires.touchActor(x,.5,z),1);
+landing.clear();
 
 const {radius,damage,fuse}=BOMBER_BLAST;
 const attackPower=4, hit=damage+attackPower;
@@ -46,11 +67,14 @@ assert.equal(swarm.pool.hp[inside],100);
 assert.equal(fires.burningCount,0);
 
 // 被击毁后火种下落，落地才产生与画面无关的火场。代理也要走防御。
-const positions=[];
+const traces=[];
 let released=0;
 const fx={spawn(spec){
   assert.equal(spec.groupId,'bomber-embers');
-  return {active:true,setPosition(x,y,z){positions.push([x,y,z])},dispose(){released++}};
+  const {vx,vy,vz,gravity}=spec.trajectory;
+  const positions=[];
+  traces.push({vx,vy,vz,gravity,positions});
+  return {active:true,setPosition(x,y,z){positions.push({x,y,z})},dispose(){released++}};
 }};
 bursts.enqueue('destroyed',0,1.8,0,attackPower);
 step(.016,fx);
@@ -58,13 +82,30 @@ assert.deepEqual([player.hp,ally.hp,enemy.hp],[200-2*hit,200-2*hit,200-hit]);
 assert.equal(swarm.pool.hp[inside],100-hit+1);
 assert.equal(swarm.pool.hp[outside],100);
 for(const t of excluded)assert.equal(t.hp,200);
-step(.1,fx);step(.3,fx);
-assert.equal(positions.length,2);
-assert.ok(positions[1][1]<positions[0][1]);
+assert.equal(traces.length,7);
+assert.equal(traces.filter(t=>Math.hypot(t.vx,t.vz)>3).length,6);
+step(.12,fx);step(.30,fx);
+for(const {vx,vy,vz,gravity,positions} of traces){
+  assert.equal(positions.length,2);
+  assert.ok(positions[0].y>2.6,'launch upwards');
+  for(const [i,t] of [.12,.42].entries()){
+    const {x,y,z}=positions[i];
+    assert.ok(Math.abs(x-vx*t)<1e-6 && Math.abs(z-vz*t)<1e-6);
+    assert.ok(Math.abs(y-(2.6+vy*t-.5*gravity*t*t))<1e-6,'parabola');
+  }
+}
 assert.equal(fires.burningCount,0);
-step(.25,fx);step(1,fx);
-assert.equal(released,1);
+step(.18,fx);
 assert.equal(fires.burningCount,1);
+step(.14,fx);
+assert.ok(fires.burningCount>1 && fires.burningCount<7,'different impact times');
+step(.5,fx);
+assert.equal(released,7);
+assert.equal(fires.burningCount,7);
+for(const {vx,vy,vz,gravity} of traces){
+  const impact=(vy+Math.sqrt(vy*vy+2*gravity*2.4))/gravity;
+  assert.equal(fires.touchActor(vx*impact,.2,vz*impact),1,'fire below its own arc');
+}
 assert.equal(fires.touchActor(0,.2,0),1);
 assert.equal(fires.touchActor(0,2.6,0),0);
 assert.deepEqual(events,['fuse','destroyed']);
@@ -79,11 +120,11 @@ events.length=0;
 bursts.enqueue('destroyed',0,1.8,0,attackPower);
 step(.016);step(1);
 assert.deepEqual(events,['destroyed','destroyed']);
-assert.equal(fires.burningCount,3);
+assert.equal(fires.burningCount,21);
 bursts.enqueue('destroyed',0,1.8,0,attackPower);step(.01,fx);
 bursts.enqueue('destroyed',0,1.8,0,attackPower);bursts.clear();step(1);
-assert.equal(fires.burningCount,3);
-assert.equal(released,2);
+assert.equal(fires.burningCount,21);
+assert.equal(released,14);
 assert.equal(events.length,3);
 swarm.dispose();
 fires.clear();
@@ -110,7 +151,7 @@ for(const destroyed of [false,true]){
   group.dispose();
 }
 
-console.log('Bomber: fuse, direct kill, chain, damage filters, falling embers, fire and cleanup passed');
+console.log('Landing: normal, emergency, retained fires. Bomber: fuse, kill, chain, damage filters, seven arcs, separate impacts and cleanup passed');
 `;
 const out=await build({stdin:{contents:code,resolveDir:process.cwd(),loader:'ts'},loader:{'.wasm':'empty'},define:{'import.meta.env.DEV':'false'},bundle:true,platform:'node',format:'esm',write:false,logLevel:'error'});
 try {

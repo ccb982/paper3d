@@ -3,21 +3,24 @@
 import * as THREE from 'three';
 import type { FxChannel } from '../runtime/FxChannel';
 import type { FxStudioSpec,FxStudioHandle,FxBeamSpec,FxBeamHandle,FxExplosionSpec,FxHandle } from '../core/types';
-import { builtinStudioCatalog,readStudioCatalog,readStudioZip,studioFrameCost,packageSmokeLook,builtinSmokeLook,type StudioGroup } from './studio/catalog';
+import { builtinStudioCatalog,readStudioCatalog,readStudioZip,studioFrameCost,packageSmokeLook,builtinSmokeLook,spellFireVariant,type StudioGroup } from './studio/catalog';
 import { StudioBatch,type CloudUniforms } from './studio/StudioBatch';
 import { type Plan } from '../studio-v1/budget';
 import {wantsFull} from './studio/visibility';
 import {FxFrame,persistentFxDistance,persistentFxFade,persistentFxFull} from '../runtime/FxFrame';
 import {StudioMergedBatches} from './studio/StudioMergedBatches';
+import {BallisticTrails} from './studio/BallisticTrails';
 import {StudioBeamLayout,validBeamVisual} from './studio/StudioBeamLayout';
 import {isBeamKind,BEAM_PARTS} from '../studio-v1/runtime/beam';
 
 export interface StudioCloudFrame {current:THREE.Texture|null;previous:THREE.Texture|null;blend:number}
 const MAX_RELEASES=24; // Generic logical leases, independent of the visible GPU budget.
-const PERSISTENT_RESERVE=12; // Scene fire leases never consume transient/beam capacity.
+const PERSISTENT_RESERVE=24; // Scene fire leases never consume transient/beam capacity.
 const BEAM_RESERVE=4; // Preserve the old visual channel capacity without a separate renderer.
 const EXPLOSION_RESERVE=12;
-type Slot={id:number;active:boolean;explosion?:boolean;group:THREE.Group;clock:{value:number};seed:{value:number};
+// 空爆组的亮焰只占局部画布约六成，让它接近判定半径，不改变伤害计算。
+const BLAST_VISUAL_SCALE=1.6;
+type Slot={id:number;active:boolean;explosion?:boolean;trajectory?:FxStudioSpec['trajectory'];group:THREE.Group;clock:{value:number};seed:{value:number};
   batches:StudioBatch[];plan:Plan|null;definition:StudioGroup|null;randomSeed:number;mobileOnly:boolean;duration:number;rate:number;sustain:boolean;strength:number;beam?:StudioBeamLayout;space:'billboard'|'ground'|'upright';angle:number;};
 const cameraPos=new THREE.Vector3(),yAxis=new THREE.Vector3(0,1,0),zAxis=new THREE.Vector3(0,0,1),xAxis=new THREE.Vector3(1,0,0),rotation=new THREE.Quaternion();
 export class StudioChannel implements FxChannel {
@@ -25,17 +28,19 @@ export class StudioChannel implements FxChannel {
   private readonly fallbackBeam=this.catalog.get('drone-beam');
   private readonly builtinBlast=this.catalog.get('bomber-explosion');
   private readonly builtinEmbers=this.catalog.get('bomber-embers');
+  private spellFire=spellFireVariant(this.catalog.get('volume-fire-demo')!);
   smokeLook=builtinSmokeLook();
   private slots:Slot[]=[];
   private nextId=1;
   private lastView:FxFrame|null=null;
   private readonly cloud:CloudUniforms={uCur:{value:null},uPrev:{value:null},uBlend:{value:1},uCloud:{value:false}};
   private readonly merged:StudioMergedBatches;
+  private arcs?:BallisticTrails;
   constructor(private scene:THREE.Scene,private cloudFrame?:()=>StudioCloudFrame,private viewportHeight:()=>number=()=>720){this.merged=new StudioMergedBatches(scene,this.cloud); }
   get groups(){return Array.from(this.catalog.values(),g=>({id:g.id,name:g.name}));}
   installZip(bytes:ArrayBuffer|Uint8Array){this.install(readStudioZip(bytes));}
   /** Validate the complete replacement before changing the active catalog. Playing slots retain their old data. */
-  install(pack:unknown){const next=readStudioCatalog(pack);const smoke=packageSmokeLook(pack)??builtinSmokeLook();this.catalog=next;this.smokeLook=smoke;}
+  install(pack:unknown){const next=readStudioCatalog(pack);const smoke=packageSmokeLook(pack)??builtinSmokeLook();const base=next.get('volume-fire-demo');const spell=base?spellFireVariant(base):this.spellFire;this.catalog=next;this.smokeLook=smoke;this.spellFire=spell;}
   private claim(s:Slot,plan:Plan,frame:FxFrame,near=false){
     if(s.beam){const cost=s.beam.cost(plan,s.clock.value);return !!cost.calls&&frame.claim(cost,near); }
     // Convert editor-local area to projected screen area; guard large/near instances.
@@ -80,7 +85,7 @@ export class StudioChannel implements FxChannel {
     const id=this.nextId++,seed=(spec.seed??Math.floor(Math.random()*0x100000000))>>>0;
     s.id=id;s.active=true;s.definition=def;s.randomSeed=seed;s.mobileOnly=spec.quality==='mobile';s.duration=def.duration;
     s.sustain=sustain;s.strength=1;s.rate=lifetime===undefined?1:def.duration/lifetime;s.beam=beam;s.clock.value=0;s.seed.value=(seed>>>8)/16777216;
-    s.explosion=explosion;s.space=spec.space??'billboard';s.angle=(spec.angle??0)*Math.PI/180;
+    s.explosion=explosion;s.trajectory=spec.trajectory;s.space=spec.space??'billboard';s.angle=(spec.angle??0)*Math.PI/180;
     s.group.position.set(spec.x,spec.y,spec.z);s.group.scale.setScalar(spec.scale??1);
     s.plan=null;s.group.visible=false;
     return {slot:s,id};
@@ -89,11 +94,11 @@ export class StudioChannel implements FxChannel {
     const {x,y,z,radius}=spec;
     const def=this.catalog.get('bomber-explosion')??this.builtinBlast;
     const lease=def&&radius>0&&[x,y,z,radius].every(Number.isFinite)
-      ?this.lease({kind:'studio',groupId:def.id,x,y,z,scale:radius},def,undefined,undefined,true):null;
+      ?this.lease({kind:'studio',groupId:def.id,x,y,z,scale:radius*BLAST_VISUAL_SCALE},def,undefined,undefined,true):null;
     return {kind:'explosion',dispose:()=>{if(lease&&lease.slot.id===lease.id)this.retire(lease.slot);}};
   }
   spawn(spec:FxStudioSpec):FxStudioHandle{
-    const def=this.catalog.get(spec.groupId)??(spec.groupId==='bomber-embers'?this.builtinEmbers:undefined);
+    const def=spec.groupId==='ifrit-spell-flame'?this.spellFire:this.catalog.get(spec.groupId)??(spec.groupId==='bomber-embers'?this.builtinEmbers:undefined);
     const no=():FxStudioHandle=>({kind:'studio',active:false,setPosition(){},setStrength(){},dispose(){}});
     if(!def||def.duration<=0||(spec.sustain&&!def.rows.every(r=>r.kind==='volume-flame'||r.kind==='smoke'||r.kind==='spark'))||![spec.x,spec.y,spec.z,spec.scale??1,spec.angle??0].every(Number.isFinite)||(spec.scale??1)<=0)return no();
     const lease=this.lease(spec,def);if(!lease)return no();
@@ -141,6 +146,7 @@ export class StudioChannel implements FxChannel {
   }
   update(dt:number,camera?:THREE.Camera,frame=new FxFrame(camera,this.viewportHeight()),afterBeams?:()=>void){
     this.lastView=frame;
+    this.arcs?.clear();
     if(!this.slots.some(s=>s.active)){this.merged.clear();afterBeams?.();return;}
     const c=this.cloudFrame?.();
     this.cloud.uCur.value=c?.current??null;
@@ -208,15 +214,27 @@ export class StudioChannel implements FxChannel {
       if(s.plan!==plan)this.configure(s,plan,strength);
       else for(let j=0;j<plan.batches.length;j++)s.batches[j].update(s.clock.value,s.beam,strength);
       s.group.visible=true;this.pose(s,frame);
+      if(s.explosion||s.trajectory){
+        const arcs=this.arcs??=new BallisticTrails(this.scene,EXPLOSION_RESERVE,MAX_RELEASES);
+        const {position,scale}=s.group;
+        if(s.trajectory)arcs.cinder(frame,near,position,s.trajectory,scale.x);
+        else arcs.scatter(frame,near,position,s.clock.value,scale.x,s.seed.value);
+      }
       for(let j=0;j<plan.batches.length;j++)presented.push({batch:s.batches[j],group:s.group,clock:s.clock.value,seed:s.seed.value,beam:s.beam});
     }
     legacyPending?.();
     this.merged.update(presented);
+    this.arcs?.flush();
   }
-  private retire(s:Slot){if(s.active)this.merged.clear();s.active=false;s.plan=null;s.definition=null;s.beam=undefined;s.group.visible=false;for(const b of s.batches)b.clear();}
+  private retire(s:Slot){
+    if(s.active)this.merged.clear();
+    if(s.explosion||s.trajectory)this.arcs?.clear();
+    s.active=false;s.plan=null;s.definition=null;s.beam=undefined;s.trajectory=undefined;s.explosion=false;
+    s.group.visible=false;for(const b of s.batches)b.clear();
+  }
   clearBeams(){for(const s of this.slots)if(s.active&&s.beam)this.retire(s);}
   clearExplosions(){for(const s of this.slots)if(s.active&&s.explosion)this.retire(s);}
   clearGroups(){for(const s of this.slots)if(s.active&&!s.beam&&!s.explosion)this.retire(s);}
   clear(){this.lastView=null;this.merged.clear();for(const s of this.slots)this.retire(s);}
-  dispose(){this.clear();this.merged.dispose();for(const s of this.slots){for(const b of s.batches)b.dispose();s.group.removeFromParent();}this.slots=[];}
+  dispose(){this.clear();this.merged.dispose();this.arcs?.dispose();for(const s of this.slots){for(const b of s.batches)b.dispose();s.group.removeFromParent();}this.slots=[];}
 }

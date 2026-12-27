@@ -30,6 +30,7 @@
 // 运行时不采样，只读边值（O(1)）。
 // ============================================================
 
+import { DANGER } from '../SwarmDanger';
 import { RasterMap } from '../../../services/map/RasterMap';
 import { finalRuling, EDGE_CLIFF_BAND, type EdgeRuling } from '../../../services/map/Refinements';
 /** ★ 上坡点余量（米；用户定 2026-09-26）：上坡点标在**坡面前**此距离（低侧法线上） */
@@ -62,6 +63,15 @@ export class PassTable {
   private drop = new Float32Array(0);
   /** 水域格（可走；寻路加价用） */
   private water = new Uint8Array(0);
+  // 只记录地图自带的致死深坑。可挖战壕、掩体、水面不改变静态连通性。
+  private lethal = new Uint8Array(0);
+  // 双向边收为连通片，剩下的单向落差保留方向。所有查询共用本代地形。
+  private region = new Int32Array(0);
+  private readonly drops: number[] = [];
+  private readonly exits = new Map<number, Set<number>>();
+  private readonly reached = new Set<number>();
+  private reachStart = -1;
+
   /** ★ 爬坡位（用户定 2026-09-24）：weld（坡面）且该向净升 > CLIMB_MARK_RISE → 必须"程序化爬坡" */
   private climb = new Uint8Array(0);
   /** ★ 坡边显式标注（B1，用户定 2026-09-25）：该向边 = weld（坡）→ 1；cliff（硬边）→ 0。
@@ -94,6 +104,7 @@ export class PassTable {
   beginBuild(raster: RasterMap, cx: number, cz: number, r: number): void {
     this.bT0 = performance.now();
     this.gen++;
+    this.exits.clear(); this.drops.length = 0; this.reached.clear(); this.reachStart = -1;
     // ★ 格对齐块格（4m=块）：格心即块心 → 高度/角色/裁决与地形表 1:1（用户定 2026-09-24）
     this.ox = Math.floor((cx - r) / CELL) * CELL;
     this.oz = Math.floor((cz - r) / CELL) * CELL;
@@ -104,6 +115,8 @@ export class PassTable {
       this.drop = new Float32Array(n * 4);
       this.h = new Float32Array(n);
       this.water = new Uint8Array(n);
+      this.lethal = new Uint8Array(n);
+      this.region = new Int32Array(n);
       this.climb = new Uint8Array(n * 4);
       this.weld = new Uint8Array(n * 4);
     } else {
@@ -136,7 +149,9 @@ export class PassTable {
           const wz = this.oz + iz * CELL + CELL / 2;
           const hh = raster.surfaceHeightAt(wx, wz);
           this.h[i] = hh;
+          this.region[i] = i;
           const role = raster.tileDefAt(wx, wz).genRole;
+          this.lethal[i] = role === 'pit' && hh < DANGER.PIT_H ? 1 : 0;
           if (role === 'liquid') this.water[i] = 1;
         }
       }
@@ -153,6 +168,7 @@ export class PassTable {
           if (ix + 1 < this.side) {
             const j = i + 1;
             const [fwd, rev, dropQ, kind, cf, cr, wf] = this.edge(raster, ix, iz, i, j, this.h[i], this.h[j], DIR_E);
+            this.connect(i, j, fwd, rev);
             this.setDir(i, DIR_E, fwd, dropQ);
             this.setDir(j, DIR_W, rev, -dropQ);
             this.climb[i * 4 + DIR_E] = cf ? 1 : 0;
@@ -164,6 +180,7 @@ export class PassTable {
           if (iz + 1 < this.side) {
             const k = i + this.side;
             const [fwd, rev, dropQ, kind, cf, cr, wf] = this.edge(raster, ix, iz, i, k, this.h[i], this.h[k], DIR_S);
+            this.connect(i, k, fwd, rev);
             this.setDir(i, DIR_S, fwd, dropQ);
             this.setDir(k, DIR_N, rev, -dropQ);
             this.climb[i * 4 + DIR_S] = cf ? 1 : 0;
@@ -178,7 +195,15 @@ export class PassTable {
       this.bPhase = 2;
     }
     if (this.bPhase === 2) {
-      this.buildClimbRuns();   // ★ 上坡位置预处理（坡宽 + 段中心 + 前 CLIMB_MARGIN）
+      this.buildClimbRuns();
+      for (let k = 0; k < this.drops.length; k += 2) {
+        const a = this.root(this.drops[k]), b = this.root(this.drops[k + 1]);
+        if (a === b) continue;
+        let set = this.exits.get(a);
+        if (!set) this.exits.set(a, set = new Set());
+        set.add(b);
+      }
+      this.drops.length = 0;   // ★ 上坡位置预处理（坡宽 + 段中心 + 前 CLIMB_MARGIN）
       this.ready = true;
       this.stats.ms = +(performance.now() - this.bT0).toFixed(1);
       this.bPhase = -1;
@@ -196,6 +221,7 @@ export class PassTable {
     i: number, j: number, hA: number, hB: number, dir: 0 | 1 | 2 | 3,
   ): [boolean, boolean, number, number, boolean, boolean, boolean] {
     const net = hB - hA;
+    if (this.lethal[i] || this.lethal[j]) return [false, false, net, 1, false, false, false];
     // ★ 地形表裁决（与渲染同源）：4m 格 = 4m 块，直接问该块边
     const bx = Math.floor(this.ox / BLOCK_SIZE) + ix * BLOCKS_PER_CELL;
     const bz = Math.floor(this.oz / BLOCK_SIZE) + iz * BLOCKS_PER_CELL;
@@ -213,6 +239,42 @@ export class PassTable {
     const fwd = net < 0;   // i→j 向下 → 可走；向上 → 不可行
     const rev = net > 0;
     return [fwd, rev, net, 2, false, false, false];
+  }
+
+  private root(i: number): number {
+    const r = this.region;
+    while (i !== r[i]) { r[i] = r[r[i]]; i = r[i]; }
+    return i;
+  }
+
+  private connect(i: number, j: number, forward: boolean, reverse: boolean): void {
+    if (forward && reverse) {
+      const a = this.root(i), b = this.root(j);
+      if (a !== b) this.region[Math.max(a, b)] = Math.min(a, b);
+    } else if (forward) this.drops.push(i, j);
+    else if (reverse) this.drops.push(j, i);
+  }
+
+  /** 与寻路共用有向边。合法斜步必须也能拆成正交两步，所以不改变连通片。 */
+  reachable(sx: number, sz: number, gx: number, gz: number): boolean {
+    const a = this.cellAt(sx, sz), b = this.cellAt(gx, gz);
+    if (a < 0 || b < 0 || this.lethal[a] || this.lethal[b]) return false;
+    const from = this.root(a), to = this.root(b);
+    if (from === to) return true;
+    if (this.reachStart !== from) {
+      this.reachStart = from;
+      this.reached.clear(); this.reached.add(from);
+      for (const r of this.reached) {
+        const adj = this.exits.get(r);
+        if (adj) for (const next of adj) this.reached.add(next);
+      }
+    }
+    return this.reached.has(to);
+  }
+
+  canStand(x: number, z: number): boolean {
+    const i = this.cellAt(x, z);
+    return i >= 0 && !this.lethal[i];
   }
 
   private setDir(i: number, d: number, ok: boolean, dropM: number): void {
@@ -299,7 +361,7 @@ export class PassTable {
   }
 
   private cellAt(x: number, z: number): number {
-    if (!this.ready) return -1;
+    if (!this.ready || !Number.isFinite(x) || !Number.isFinite(z)) return -1;
     const ix = Math.floor((x - this.ox) / CELL);
     const iz = Math.floor((z - this.oz) / CELL);
     if (ix < 0 || iz < 0 || ix >= this.side || iz >= this.side) return -1;
@@ -307,15 +369,21 @@ export class PassTable {
   }
 
   /** 可走判定（世界坐标；dx,dz ∈ {-1,0,1}，斜向需两条正交分量均可走）。
-   *  表外/未就绪 → 放行（N0 过渡期由旧口径兜底；表就绪后全覆盖）。 */
+   *  表外、未就绪和天然深坑均不放行。 */
   canStep(x: number, z: number, dx: number, dz: number): boolean {
     const i = this.cellAt(x, z);
-    if (i < 0) return true;
+    if (i < 0 || this.lethal[i]) return false;
     const b = i * 4;
     if (dx > 0 && this.can[b + DIR_E] === 0) return false;
     if (dx < 0 && this.can[b + DIR_W] === 0) return false;
     if (dz > 0 && this.can[b + DIR_S] === 0) return false;
     if (dz < 0 && this.can[b + DIR_N] === 0) return false;
+    if (dx && dz) {
+      const ix = i + Math.sign(dx), iz = i + Math.sign(dz) * this.side;
+      if (!this.can[ix * 4 + (dz > 0 ? DIR_S : DIR_N)] ||
+          !this.can[iz * 4 + (dx > 0 ? DIR_E : DIR_W)] ||
+          this.h[ix + iz - i] > this.h[i]) return false;
+    }
     return true;
   }
 
@@ -376,6 +444,8 @@ export class PassTable {
   clear(): void {
     this.ready = false;
     this.side = 0;
+    this.region = new Int32Array(0); this.lethal = new Uint8Array(0);
+    this.exits.clear(); this.reached.clear(); this.drops.length = 0; this.reachStart = -1;
     this.can = new Uint8Array(0);
     this.drop = new Float32Array(0);
     this.h = new Float32Array(0);

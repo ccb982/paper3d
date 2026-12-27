@@ -33,7 +33,7 @@ export interface PortHost {
   sectorAnchorOf: ((sec: number) => { x: number; z: number } | null) | null;
   battlePosture: BattlePosture;
   postureP: number;
-  dayRaw(): number;
+  readonly stage: string;
   band(): { rLo: number; rHi: number };
   outerRing(): number;
   ship(): { x: number; z: number };
@@ -106,9 +106,16 @@ export function makeEngineerPort(h: PortHost): EngineerPort {
     facts: () => h.semantics,
     needAt,
     // ★ 取件门=可行性表 BFS（用户定 2026-09-29：不用 LOS）
-    canReach: (id, x, z) => h.system.reachFrom(id, x, z),
+    canReach: (id, x, z) => {
+      if (h.battlePosture !== 'assault') {
+        const ship = h.ship(), ring = h.system.data.ring;
+        const d = Math.hypot(x - ship.x, z - ship.z);
+        if (d < ring.minD || (ring.maxD >= 0 && d > ring.maxD)) return false;
+      }
+      return h.system.reachFrom(id, x, z);
+    },
     assault: () => h.battlePosture === 'assault',
-    noNewBuild: () => h.dayRaw() >= 0.45,
+    noNewBuild: () => h.stage === 'S2',
     aliveOfSquad: (id) => h.system.squads.get(id)?.members.size ?? 0,
     refreshSector: (cx, cz, rLo, rHi) => h.fortify.refreshOne(cx, cz, rLo, rHi, needAt),
     pickSpot: (sec, rLo, rHi, canReach, exclude, from) => {

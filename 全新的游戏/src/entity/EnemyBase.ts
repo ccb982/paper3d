@@ -206,7 +206,7 @@ export class EnemyBase extends CharacterBase implements SwarmCarrier {
   }
 
   /** ★ E4a：消费 steer（编队槽位求导 + 局部避障 + 位移）；超时未刷新 → 回落 local */
-  private applySteerMovement(dt: number): void {
+  private applySteerMovement(dt: number, areaScale=1): void {
     if (this.controlSource !== 'swarm') return;
     if (!this.hasFreshSteer) {
       this.controlSource = 'local';
@@ -232,7 +232,7 @@ export class EnemyBase extends CharacterBase implements SwarmCarrier {
     // ★ 运动/开火解耦（用户定 2026-09-27）：移动速度**不消费 directive**（指令只服务开火/表现）。
     const base = s.speed > 0 ? s.speed : this.moveSpeed;
     this.applyingSteer = true;
-    this.moveBy(dx, dz, dt, base);
+    this.moveBy(dx, dz, dt, base*areaScale);
     this.applyingSteer = false;
   }
 
@@ -503,7 +503,8 @@ export class EnemyBase extends CharacterBase implements SwarmCarrier {
     // ★ E5：执行层（原子覆盖）+ 保底攻击（EnemyBrain；纯搬运）
     this.brain.tick(this, dt, ctx);
     // ★ E4a：swarm steer 消费（编队移动；本地 AI 的 moveBy 已被让位）
-    this.applySteerMovement(dt);
+    const p=this.entity.position;
+    this.applySteerMovement(dt,ctx.areaMovementScale?.(p.x,p.y,p.z)??1);
     // ★ 感知上报（逻辑单位）：有目标 → 持续刷新最后目击（小队评级/选举/威胁数用）
     const t = ctx.target;
     if (t) {

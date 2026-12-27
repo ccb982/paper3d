@@ -1,0 +1,29 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>小火龙的残焰 · 道具预览</title><link rel="icon" href="data:,"><style>
+body{margin:0;background:#142031;color:white;font:15px sans-serif;overflow:hidden}nav{position:fixed;z-index:2;top:15px;left:15px;padding:12px;background:#152132dd;border:1px solid #8898aa;display:flex;align-items:center;gap:12px}nav img{width:64px;height:64px}button{padding:8px}
+</style><nav id="panel"><strong>小火龙的残焰</strong><span id="status"></span><button id="restart">重新播放</button></nav><script type="module">
+import * as THREE from 'three';
+import {FxRuntime} from './src/fx';
+import {SpellWallPool} from './src/services/fx/SpellWallPool';
+import {SceneFirePool} from './src/services/fx/SceneFirePool';
+import {ItemIconRegistry} from './src/services/item/ItemIconRegistry';
+import {buildVisibility} from './src/services/visibility';
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x202b37);
+const gl=new THREE.WebGLRenderer({antialias:true});gl.setSize(innerWidth,innerHeight);document.body.append(gl.domElement);let errors=0;gl.debug.onShaderError=()=>errors++;
+const cam=new THREE.PerspectiveCamera(48,innerWidth/innerHeight,.1,250);
+cam.position.set(9,9,22);cam.lookAt(0,2,0);cam.updateMatrixWorld(true);
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(150,150),new THREE.MeshBasicMaterial({color:0x484944}));ground.rotation.x=-Math.PI/2;scene.add(ground);
+const fx=new FxRuntime({scene,studioViewportHeight:()=>gl.domElement.height});
+const wall=new SpellWallPool(),ordinary=new SceneFirePool();
+const registry=new ItemIconRegistry({getArchetype:()=>null});document.getElementById('panel').prepend(registry.createIconElement('ifrit_residual_flame'));
+const view=()=>buildVisibility(cam);
+function step(dt){wall.advance(dt,ordinary);wall.present(fx,view(),scene);ordinary.update(dt,fx,view());fx.update(dt,cam,view());gl.render(scene,cam);}
+function reset(){wall.clear();ordinary.clear();wall.spawn(0,0,0,()=>0);ordinary.ignite(-10,0,-2,2.65,133);step(.6);}
+reset();const count=wall.visualCount===12&&ordinary.visualCount===1;
+const warm=gl.info.memory.geometries,programs=gl.info.programs.length;
+for(let i=0;i<8;i++)step(.2);
+const stable=gl.info.memory.geometries===warm&&gl.info.programs.length===programs;
+const cost=fx.frameCost;document.body.dataset.ready='true';
+Object.assign(document.body.dataset,{count,stable,errors,draw:gl.info.render.calls,instances:cost.instances,volume:cost.volume});
+document.getElementById('restart').onclick=reset;
+let last=performance.now();gl.setAnimationLoop(now=>{step(Math.min(.05,(now-last)/1000));last=now;document.getElementById('status').textContent='双层术式火墙 · 左侧普通场景火 · Shader错误 '+errors;});
+</script></html>

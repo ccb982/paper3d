@@ -67,6 +67,8 @@ export interface FxStudioSpec {
   readonly space?:'billboard'|'ground'|'upright';
   readonly quality?:'mobile'|'full';
   readonly seed?:number;
+  /** 由游戏每帧推进的弹道，拖尾从当前速度和向下的重力加速度回溯。 */
+  readonly trajectory?: Readonly<{age:number;vx:number;vy:number;vz:number;gravity:number}>;
   /** Game-owned persistent fire: continuous playback until dispose. */
   readonly sustain?:boolean;
 }

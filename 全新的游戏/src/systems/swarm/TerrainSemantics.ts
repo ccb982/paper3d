@@ -152,8 +152,8 @@ export class TerrainSemantics {
     this.aox = aoX; this.aoz = aoZ;
     this.r = Math.max(L1_CELL, Math.min(R_MAX, radius));
     this.n = Math.floor((this.r * 2) / L1_CELL) + 1;
-    this.sx = cx - this.r;
-    this.sz = cz - this.r;
+    this.sx = Math.floor((cx - this.r) / L1_CELL) * L1_CELL;
+    this.sz = Math.floor((cz - this.r) / L1_CELL) * L1_CELL;
     this.samplerRef = sampler;
     this.eyeY = sampler.heightAt(cx, cz) + EYE_SHIP;
     const n = this.n, n2 = n * n;
@@ -170,6 +170,7 @@ export class TerrainSemantics {
         const x = this.sx + ix * L1_CELL + L1_CELL / 2;
         const z = this.sz + iz * L1_CELL + L1_CELL / 2;
         this.rawH[i] = sampler.heightAt(x, z);
+        if (sampler.roleAt?.(x, z) === 'pit') this.standable[i] = 0;
         this.slope[i] = 0;
       }
     }
@@ -422,7 +423,7 @@ export class TerrainSemantics {
         if (ix < n - 1) dh = Math.max(dh, Math.abs(this.rawH[i + 1] - h));
         if (iz > 0) dh = Math.max(dh, Math.abs(this.rawH[i - n] - h));
         if (iz < n - 1) dh = Math.max(dh, Math.abs(this.rawH[i + n] - h));
-        out[i] = dh <= SLOPE_DH ? 1 : 0;
+        out[i] = this.standable[i] && dh <= SLOPE_DH ? 1 : 0;
       }
     }
     return out;
@@ -448,7 +449,7 @@ export class TerrainSemantics {
         if (ix < n - 1) dh = Math.max(dh, Math.abs(this.rawH[i + 1] - h));
         if (iz > 0) dh = Math.max(dh, Math.abs(this.rawH[i - n] - h));
         if (iz < n - 1) dh = Math.max(dh, Math.abs(this.rawH[i + n] - h));
-        this.standable[i] = dh <= WALL_DH ? 1 : 0;
+        if (!Number.isFinite(h) || dh > WALL_DH) this.standable[i] = 0;
       }
     }
     const walk = this.walkableFlat();

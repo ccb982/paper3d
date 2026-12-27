@@ -44,7 +44,7 @@ export interface SquadDrivePorts {
   /** 队长站位锚（走廊前瞻路点/令目标；由接线层提供 currentTargetOf） */
   leaderTarget(state: SquadOrderState, squad: Squad, lx: number, lz: number, now: number): { x: number; z: number; climb?: boolean } | null;
   /** 事态环夹取（队长目标/指令目标同门） */
-  clampRing?(x: number, z: number): { x: number; z: number };
+  movementGoal?(id: number, x: number, z: number): { x: number; z: number };
   mobTactics(mobIndex: number): MobTactics | null;
   /** 开火闩锁（引擎）：false → 软禁火（fire=hold） */
   fireAllowed(uid: number): boolean;
@@ -106,6 +106,7 @@ export class SquadCore {
     this.progress = 0;
     this.stillS = 0;
     this.lastGainProg = 0;
+    this.hasDrive = false;
     this.d0 = Math.hypot(order.target.x - this.x, order.target.z - this.z);
     this.dbg.orders++;
     this.dbg.last = `#${this.id} ${order.kind}→${order.target.x.toFixed(0)},${order.target.z.toFixed(0)}`;
@@ -121,6 +122,8 @@ export class SquadCore {
     const o = this.order;
     if (!o) return;
     if (this.pending) {
+      const liveLead = squad.members.get(squad.leaderUid);
+      if (liveLead) this.d0 = Math.hypot(o.target.x - liveLead.x, o.target.z - liveLead.z);
       this.state = stateFromOrder(this.id, o, this.state, now, 0);   // ★ 无 TTL
       this.pending = null;
       this.patrolAnchor = null;
@@ -177,16 +180,7 @@ export class SquadCore {
       st.order.target = { x: engT.x, z: engT.z };
     }
     // ---- 不停调用长/短寻路（唯一方向来源） ----
-    port.ensurePath(st, squad, now);
-    const anchor = port.leaderTarget(st, squad, lx, lz, now);
-    // ---- 复合 → 原子（解释器 = `squad/CommandLang.ts`；保护走保护圈逻辑） ----
-    const sel = interpretLeader(st, lx, lz, anchor, port.coverFrom);
-    // ★★ 保护（用户定 2026-09-29）：**不断调用短寻路、类似巡逻、范围限定死**——
-    //   圈中心 A = G 朝威胁方向 min(PROTECT_NEAR_G, |PG|−STANDOFF) 处（玩家贴近 → 自然退化为 7m 拦截）；
-    //   离 A 超过 PROTECT_RANGE → 走向 A；进圈 → 绕 A 半径 PROTECT_LOOP_R 的**短寻路巡逻腿**，
-    //   换腿即清路重建（不走 3s 停等）；无腿 → 原位（不硬发不可走点）。
-    let ax: number;
-    let az: number;
+    // 先解释标签、确定本腿终点，再向导航申请一条路线。不可将中途绕障点投影回环上。
     if (st.order.kind === 'protect') {
       const G = o.target;
       const P = port.playerPoint?.() ?? (st.order.threatX !== undefined
@@ -200,8 +194,6 @@ export class SquadCore {
       if (dA > SquadCore.PROTECT_RANGE) {
         this.patrolGoal = null;   // 走向圈心（短/长分流在 ensurePath）
         st.order.target = { x: A.x, z: A.z };
-        port.ensurePath(st, squad, now);
-        ax = A.x; az = A.z;
       } else {
         if (!this.patrolAnchor || Math.hypot(this.patrolAnchor.x - A.x, this.patrolAnchor.z - A.z) > 2) {
           this.patrolAnchor = { x: A.x, z: A.z }; this.patrolGoal = null;
@@ -216,22 +208,23 @@ export class SquadCore {
             ?? null;
           this.patrolGoal = pg;
           this.patrolLeg = -this.patrolLeg;
-          if (pg) { st.corridor = undefined; st.followIdx = undefined; st.tgtIdx = undefined; st.mvAt = undefined; }
+          if (pg) { st.corridor = undefined; st.followIdx = undefined; st.tgtIdx = undefined; }
         }
         if (pg) {
           st.order.target = { x: pg.x, z: pg.z };
-          port.ensurePath(st, squad, now);
-          ax = pg.x; az = pg.z;
         } else {
-          ax = lx; az = lz;   // 无可行腿 → 原位（下一拍再试；不硬发不可走点）
+          st.order.target = { x: lx, z: lz };
         }
       }
-    } else {
-      // 行军/总攻/驻守：队长位移目标 = 路点/令目标（anchor）
-      ax = anchor ? anchor.x : lx;
-      az = anchor ? anchor.z : lz;
     }
-    if (port.clampRing) { const c = port.clampRing(ax, az); ax = c.x; az = c.z; }
+    const dest = st.order.target!;
+    if (port.movementGoal && o.source !== 'player') {
+      st.order.target = port.movementGoal(this.id, dest.x, dest.z);
+    }
+    port.ensurePath(st, squad, now);
+    const anchor = port.leaderTarget(st, squad, lx, lz, now);
+    const sel = interpretLeader(st, lx, lz, anchor, port.coverFrom);
+    const ax = anchor?.x ?? lx, az = anchor?.z ?? lz;
     this.atom = sel.atom;
     this.hasDrive = true;
     // ---- 成员调遣：分解矩阵（火力/低血）+ 围队长（位移=槽位） ----

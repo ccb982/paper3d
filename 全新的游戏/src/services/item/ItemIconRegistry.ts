@@ -250,6 +250,7 @@ export class ItemIconRegistry {
 
   /** 色块兜底图标（装弹器/药水等无专用纹理物品） */
   private makeFallbackCanvas(itemId: string): HTMLCanvasElement {
+    if(itemId==='ifrit_residual_flame')return residualFlameIcon();
     const arch = this.itemManager.getArchetype(itemId);
     const color = arch?.color || { h: 0.55, s: 0.8, l: 0.6 };
     const canvas = document.createElement('canvas');
@@ -266,4 +267,25 @@ export class ItemIconRegistry {
     ctx.stroke();
     return canvas;
   }
+}
+
+// Original game icon: a dark source-crystal with glowing pink/amber flame trapped inside.
+let residualIcon:HTMLCanvasElement|undefined;
+function residualFlameIcon(){
+  if(residualIcon)return residualIcon;
+  const canvas=document.createElement('canvas');canvas.width=128;canvas.height=128;
+  const c=canvas.getContext('2d')!;
+  const poly=(pts:number[],fill:string)=>{c.beginPath();c.moveTo(pts[0],pts[1]);for(let i=2;i<pts.length;i+=2)c.lineTo(pts[i],pts[i+1]);c.closePath();c.fillStyle=fill;c.fill();};
+  c.save();c.shadowColor='#ff4976';c.shadowBlur=12;
+  poly([65,6,99,31,111,69,82,119,37,111,18,64,36,21],'#351d35');c.restore();
+  poly([65,6,63,44,36,21],'#b56769');poly([65,6,99,31,63,44],'#67384d');
+  poly([36,21,63,44,42,85,18,64],'#634052');poly([99,31,111,69,86,85,63,44],'#4d283b');
+  poly([18,64,42,85,37,111],'#251d31');poly([111,69,82,119,86,85],'#30192c');
+  poly([42,85,86,85,82,119,37,111],'#241827');
+  c.save();c.shadowBlur=15;c.shadowColor='#ff5564';
+  const g=c.createLinearGradient(0,25,0,105);g.addColorStop(0,'#f98f9f');g.addColorStop(.55,'#fa4857');g.addColorStop(1,'#ffdf94');c.fillStyle=g;
+  c.beginPath();c.moveTo(64,22);c.bezierCurveTo(86,48,53,55,81,63);c.bezierCurveTo(96,83,77,106,63,107);c.bezierCurveTo(41,105,33,85,43,67);c.bezierCurveTo(46,81,59,69,53,58);c.bezierCurveTo(48,45,63,37,64,22);c.fill();c.restore();
+  c.fillStyle='#fff1be';c.beginPath();c.moveTo(65,62);c.bezierCurveTo(81,84,76,97,64,101);c.bezierCurveTo(50,97,52,85,65,62);c.fill();
+  c.strokeStyle='#d28a8c';c.lineWidth=1.5;c.beginPath();c.moveTo(36,21);c.lineTo(65,6);c.lineTo(99,31);c.moveTo(42,85);c.lineTo(37,111);c.lineTo(82,119);c.stroke();
+  residualIcon=canvas;return canvas;
 }

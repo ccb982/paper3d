@@ -1,6 +1,26 @@
 {
   "recipes": [
     {
+      "id": "ifrit_residual_flame",
+      "name": "小火龙的残焰",
+      "inputs": [
+        {
+          "itemId": "raw_rock",
+          "count": 5
+        },
+        {
+          "itemId": "iron_grain",
+          "count": 2
+        }
+      ],
+      "output": {
+        "itemId": "ifrit_residual_flame",
+        "count": 1
+      },
+      "station": "ship",
+      "sort": 261
+    },
+    {
       "id": "kaltsit_drone",
       "name": "可露希尔的无人机",
       "inputs": [

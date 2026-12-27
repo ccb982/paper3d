@@ -105,10 +105,10 @@ export class SquadTable {
     const existing = this.ofUid.get(uid);
     if (existing !== undefined) return this.squads.get(existing)!;
     const type = squadTypeOf(role);
-    if (singleton) return this.create(type, mobKind, suicide, true, canBuild);
     let best: Squad | null = null;
     let bestD2 = SQUAD_JOIN_R * SQUAD_JOIN_R;
     for (const s of this.squads.values()) {
+      if (singleton) break;
       if (s.singleton) continue;
       const cap = canBuild ? BUILDER_SQUAD_MAX : SQUAD_MAX;
       if (s.type !== type || s.mobKind !== mobKind || s.builders !== canBuild || s.members.size >= cap) continue;
@@ -116,7 +116,7 @@ export class SquadTable {
       const d2 = (c.x - x) * (c.x - x) + (c.z - z) * (c.z - z);
       if (d2 < bestD2) { bestD2 = d2; best = s; }
     }
-    const squad = best ?? this.create(type, mobKind, suicide, false, canBuild);
+    const squad = best ?? this.create(type, mobKind, suicide, singleton, canBuild);
     squad.members.set(uid, { hp: 0, maxHp: 0, x, z, lastSeenAt: 0 });
     this.ofUid.set(uid, squad.id);
     if (squad.leaderUid === 0) squad.leaderUid = uid;

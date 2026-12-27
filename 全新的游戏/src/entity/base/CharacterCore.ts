@@ -81,6 +81,7 @@ export interface TerrainProbe {
   topAt?(x: number, z: number): number;
   /** ★ 可行性表查询（可选；生产 = PassTable.canStep）：该向边是否可行（硬墙/坑/单向=不可行） */
   canStep?(x: number, z: number, dx: number, dz: number): boolean;
+  canTraverse?(x: number, z: number, tx: number, tz: number): boolean;
   /** ★ 上坡点（表预处理；连续性段中心、坡面前 2m）——凭证式上坡的"点位" */
   climbPoint?(x: number, z: number, dx: number, dz: number): { x: number; z: number; ux: number; uz: number; width?: number; rise?: number; lx?: number; lz?: number } | null;
 }
@@ -378,6 +379,28 @@ export class CharacterCore {
           dx += (rx / rl) * inp.speed * inp.dt * WALL_PUSH;
           dz += (rz / rl) * inp.speed * inp.dt * WALL_PUSH;
         }
+      }
+    }
+
+    // 跨格后再校核被动修正。坡面横向居中可能指向隔壁的硬边，优先保留合法的沿坡分量。
+    // 仅当已承诺的坡本身不可通过时才弃约，普通换令、停步和凭证过期都不打断爬坡。
+    if (inp.blockCliffClimb && !inp.climbAnyTerrain && probe.canTraverse &&
+        (Math.floor(inp.x / 4) !== Math.floor((inp.x + dx) / 4) ||
+         Math.floor(inp.z / 4) !== Math.floor((inp.z + dz) / 4)) &&
+        !probe.canTraverse(inp.x, inp.z, inp.x + dx, inp.z + dz)) {
+      const run = this.session?.run;
+      if (run?.ux && probe.canTraverse(inp.x, inp.z, inp.x + dx, inp.z)) dz = 0;
+      else if (run?.uz && probe.canTraverse(inp.x, inp.z, inp.x, inp.z + dz)) dx = 0;
+      else {
+        if (this.session) {
+          this.session.tr.phase = 'abandoned';
+          this.session = null;
+          climbBook.release(uid);
+          CLIMB_STATS.abandoned++;
+        }
+        dx = dz = 0;
+        out.blocked = true;
+        out.climbing = false;
       }
     }
 

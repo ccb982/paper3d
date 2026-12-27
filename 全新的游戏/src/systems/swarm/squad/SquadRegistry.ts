@@ -55,8 +55,8 @@ export class SquadRegistry {
     const sameThreat = (!cur?.threat && !order.threat)
       || (!!cur?.threat && !!order.threat
         && Math.hypot(cur.threat.x - order.threat.x, cur.threat.z - order.threat.z) <= 2);
-    if (cur && cur.kind === order.kind && (cur.mission ?? '') === (order.mission ?? '')
-      && Math.hypot(cur.target.x - order.target.x, cur.target.z - order.target.z) <= 2
+    if (cur && cur.kind === order.kind && cur.state === order.state && cur.source === order.source && (cur.mission ?? '') === (order.mission ?? '')
+      && Math.hypot(cur.target.x - order.target.x, cur.target.z - order.target.z) <= 1
       && sameThreat) {
       // ★★ 同签名重发 = **真去重**（用户定 2026-09-27）：直接 return，
       //   **不再** core.accept（否则每帧把 phase/progress/stillS/d0 清零——

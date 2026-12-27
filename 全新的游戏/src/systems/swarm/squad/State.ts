@@ -42,12 +42,11 @@ export interface SquadOrderState {
   followIdx?: number;
   /** ★ M3：发布目标的**单调游标**（与行走游标 followIdx 分离；防“最近点回跳”） */
   tgtIdx?: number;
-  /** ★★ 短寻路命令提交（用户定 2026-09-27）：一次发放的格边步方向 + 目标点 + 时刻 */
-  mvDx?: number;
-  mvDz?: number;
-  mvGx?: number;
-  mvGz?: number;
-  mvAt?: number;
+  /** 只对明确许可的短路段开放攀爬尝试，实际跨越仍由 CharacterCore 判定。 */
+  forcedLeg?: boolean;
+  routeLeader?: number;
+  escape?: boolean;
+  watch?: { x: number; z: number; at: number; attempts: number };
   /** 最近一次求解时的队长位（位移 >12m → 从当前位置重算） */
   pathFromX?: number;
   pathFromZ?: number;
@@ -95,9 +94,10 @@ export function toBoardOrder(o: SquadOrder): TacticalOrder {
 /** 由引擎令构建执行态（保留同令的路径缓存） */
 export function stateFromOrder(squadId: number, order: SquadOrder, prev: SquadOrderState | null, now: number, ttl: number): SquadOrderState {
   const o = toBoardOrder(order);
-  const sameKind = prev?.order.kind === o.kind;
+  const sameKind = prev?.order.kind === o.kind && prev?.execState === order.state
+    && prev?.order.mission === o.mission && prev.source === order.source;
   const near = !!prev?.order.target && !!o.target
-    && Math.hypot(prev.order.target!.x - o.target.x, prev.order.target!.z - o.target.z) <= 12;
+    && Math.hypot(prev.order.target!.x - o.target.x, prev.order.target!.z - o.target.z) <= 1;
   const st: SquadOrderState = {
     squadId,
     order: o,
@@ -115,7 +115,10 @@ export function stateFromOrder(squadId: number, order: SquadOrder, prev: SquadOr
     st.corridor = prev.corridor;
     st.followIdx = prev.followIdx;
     st.tgtIdx = prev.tgtIdx;
-    st.mvDx = prev.mvDx; st.mvDz = prev.mvDz; st.mvGx = prev.mvGx; st.mvGz = prev.mvGz; st.mvAt = prev.mvAt;
+    st.routeLeader = prev.routeLeader;
+    st.forcedLeg = prev.forcedLeg;
+    st.escape = prev.escape;
+    st.watch = prev.watch;
     st.climbCred = prev.climbCred;
     st.pathFromX = prev.pathFromX;
     st.pathFromZ = prev.pathFromZ;

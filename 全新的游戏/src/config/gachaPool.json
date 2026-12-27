@@ -16,6 +16,11 @@
   "relicPity": 10,
   "items": [
     {
+      "id": "ifrit_residual_flame",
+      "rarity": 4,
+      "weight": 175
+    },
+    {
       "id": "gummy_honey_candy",
       "rarity": 4,
       "weight": 350

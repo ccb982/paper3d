@@ -1,3 +1,4 @@
+import { canSegment } from './LocalStep';
 // ============================================================
 // nav/ClimbVia —— 上坡点插入（共享件；用户定 2026-09-26）
 // ============================================================
@@ -29,26 +30,15 @@ export interface ViaPt {
 function scanClimb(
   t: PassTable, ax: number, az: number, bx: number, bz: number,
 ): { run: { x: number; z: number; ux: number; uz: number; width: number; rise: number; lx: number; lz: number }; cross: { x: number; z: number }; after: { x: number; z: number } } | null {
-  const d = Math.hypot(bx - ax, bz - az);
-  const n = Math.max(1, Math.ceil(d / STEP));
-  let px = ax, pz = az;
-  for (let k = 1; k <= n; k++) {
-    const q = k / n;
-    const x = ax + (bx - ax) * q, z = az + (bz - az) * q;
-    const dx = x - px, dz = z - pz;
-    const sx = Math.abs(dx) < 0.4 ? 0 : dx > 0 ? 1 : -1;
-    const sz = Math.abs(dz) < 0.4 ? 0 : dz > 0 ? 1 : -1;
-    if ((sx !== 0 || sz !== 0) && t.climbAt(px, pz, sx, sz)) {
-      const run = t.climbRunAt(px, pz, sx, sz);
-      const ccx = Math.floor(px / CELL) * CELL + CELL / 2;
-      const ccz = Math.floor(pz / CELL) * CELL + CELL / 2;
-      const cross = { x: ccx + sx * (CELL / 2), z: ccz + sz * (CELL / 2) };
-      const after = { x: cross.x + sx * 0.6, z: cross.z + sz * 0.6 };
-      if (run) return { run, cross, after };
-    }
-    px = x; pz = z;
-  }
-  return null;
+  let hit: ReturnType<typeof scanClimb> = null;
+  canSegment(t, ax, az, bx, bz, false, (x, z, sx, sz) => {
+    if (hit) return;
+    const run = t.climbRunAt(x, z, sx, sz);
+    if (!run) return;
+    const cross = { x: x + sx * CELL / 2, z: z + sz * CELL / 2 };
+    hit = { run, cross, after: { x: cross.x + sx * 0.6, z: cross.z + sz * 0.6 } };
+  });
+  return hit;
 }
 
 /** 在路线上插入上坡点（跨可爬坡边处；任何情况先走中间上坡点再跨）；返回新数组 */
@@ -65,6 +55,10 @@ export function viaClimbPoints(
       const hit = scanClimb(t, cur.x, cur.z, q.x, q.z);
       if (!hit) break;
       // ① 中间上坡点（该连续坡段中心、坡面前 2m）② 跨坡点（★ + 凭证点）
+      // 连续坡中点若绕过另一堵墙，保持原始可达段，绝不发布穿墙捷径。
+      if (!canSegment(t, cur.x, cur.z, hit.run.x, hit.run.z).ok ||
+          !canSegment(t, hit.run.x, hit.run.z, hit.cross.x, hit.cross.z).ok ||
+          !canSegment(t, hit.cross.x, hit.cross.z, q.x, q.z).ok) break;
       res.push({ x: hit.run.x, z: hit.run.z });
       res.push({
         x: hit.cross.x, z: hit.cross.z, climb: true,

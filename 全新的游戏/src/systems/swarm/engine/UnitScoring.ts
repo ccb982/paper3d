@@ -44,6 +44,8 @@ export interface TacticalCtx {
   posture: BattlePosture;
   /** 距离系数时间增益（用户定 2026-09-25；日报末放大） */
   distGain: number;
+  /** 同一帧的态势与曲线相同，所有候选格共享。 */
+  weights?: Map<UnitTactics, ScoreWeights>;
 }
 
 /** 事实快照（中性；无兵种权重） */
@@ -221,7 +223,11 @@ const AWAY_CAP = 80, AWAY_W = 0.06;
 export function composeScore(t: UnitTactics, f: CellFeats | null, ctx: TacticalCtx): number {
   if (!f || !f.pass) return -1e9;
   if (t.avoidHigh && f.high > 0) return -1e9;   // 近战谓词：不走高地（山顶/高原排除）
-  const w = weightsOf(t, ctx.p, ctx.posture);
+  let w = ctx.weights?.get(t);
+  if (!w) {
+    w = weightsOf(t, ctx.p, ctx.posture);
+    ctx.weights?.set(t, w);
+  }
   const k = Math.max(0, Math.min(1, 1 - f.shipD / DIST_SCALE));
   const distBoost = 1 + (NEAR_DIST_BOOST - 1) * k;          // 近舰距离项放大
   const terrainDamp = 1 - (1 - NEAR_TERRAIN_DAMP) * k;      // 近舰地形项衰减

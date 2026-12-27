@@ -27,7 +27,7 @@ export class PlanData {
   clamps = 0;
 
   get defensePlan(): DefensePlan | null { return this.plan; }
-  setPlan(p: DefensePlan | null): void { this.plan = p; }
+  setPlan(p: DefensePlan | null): void { this.plan = p; this.resetClock(); }
   get lastX(): number { return this.sx; }
   get lastZ(): number { return this.sz; }
   get outerMax(): number { return this.frontMaxD; }
@@ -103,10 +103,10 @@ export class PlanData {
   /** ★ 环形夹取（队长核 port.clampRing）：径向夹进 [下限,上限]；收拢态 → 上限主导 */
   clampToRing(x: number, z: number): { x: number; z: number } {
     if (this.frontMinD < 0 || this.frontMaxD < 0) return { x, z };
-    if (this.sx === 0 && this.sz === 0) return { x, z };
+    if (!this.plan) return { x, z };
     const dx = x - this.sx, dz = z - this.sz;
     const d = Math.hypot(dx, dz);
-    if (d < 1e-3) return { x, z };
+    if (d < 1e-3) return { x: this.sx + this.frontMinD, z: this.sz };
     const rMin = this.frontMinD, rMax = this.frontMaxD;
     const rWant = rMax < rMin ? Math.min(d, Math.max(0, rMax)) : Math.min(Math.max(d, rMin), rMax);
     if (Math.abs(rWant - d) <= 0.01) return { x, z };

@@ -46,7 +46,7 @@ export function aliveRoleInSector(d: CombatDeps, role: string, sec: number): num
   const t = squadTypeOf(role as Parameters<typeof squadTypeOf>[0]);
   let n = 0;
   for (const s of d.squads.all()) {
-    if (s.members.size <= 0 || s.type !== t) continue;
+    if (s.members.size <= 0 || (s.type !== t && !(role === 'melee' && s.type === 'defense'))) continue;
     if (s.builders !== (role === 'engineer')) continue;
     let sq = d.sectorOf(s.id);
     if (sq < 0) {
@@ -65,7 +65,7 @@ export function fillTargetOf(d: CombatDeps, role: string, sec: number): { x: num
   const FULL = role === 'engineer' ? BUILDER_FULL : SQUAD_FULL;
   let best: { x: number; z: number; gap: number } | null = null;
   for (const s of d.squads.all()) {
-    if (s.members.size <= 0 || s.members.size >= FULL || s.type !== t) continue;
+    if (s.members.size <= 0 || s.members.size >= FULL || (s.type !== t && !(role === 'melee' && s.type === 'defense'))) continue;
     if (s.builders !== (role === 'engineer')) continue;
     const lead = s.members.get(s.leaderUid);
     if (!lead) continue;

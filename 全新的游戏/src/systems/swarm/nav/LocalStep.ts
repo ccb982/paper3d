@@ -7,7 +7,7 @@
 //   · 无解 → **null**（上层停/换令/请求长寻路），不得原地打转、不得近似终点
 //   · **上坡显式**：每段标 `climb`（来源 climbAt）；跨坡由寻路经上坡点（ClimbVia）+凭证执行
 // 实现：有限窗口 Dijkstra（同一张表；8 向有向边；斜向禁上坡）；代价 = 步长 + 上坡 + 水 + 语义风险。
-// 本文件同时提供 **唯一段校验 canSegment**（2m 采样；S3 起执行层也改用它）。
+// 本文件同时提供 **唯一段校验 canSegment**（逐格检查真实跨边）。
 // ============================================================
 
 /** 短寻路参数（集中调参） */
@@ -31,6 +31,7 @@ export const LOCAL = {
 
 /** 只读网格端口（生产 = PassTable；自检 = 合成图） */
 export interface LocalGrid {
+  canStand?(x: number, z: number): boolean;
   /** 有向可走（dx,dz ∈ {-1,0,1}；斜向需两正交分量均可走） */
   canStep(x: number, z: number, dx: number, dz: number): boolean;
   /** 该向是否需**程序化爬坡** */
@@ -56,56 +57,34 @@ export interface SegmentCheck {
 }
 
 /** ★ 段校验（force 版；用户定 2026-09-30）：force=true 时穿硬边也算过、标 climb */
-function canSegmentF(
-  g: LocalGrid, ax: number, az: number, bx: number, bz: number, force: boolean,
-): SegmentCheck {
-  if (!force) return canSegment(g, ax, az, bx, bz);
-  const d = Math.hypot(bx - ax, bz - az);
-  const n = Math.max(1, Math.ceil(d / 2));
-  let px = ax, pz = az;
-  let climb = false;
-  for (let k = 1; k <= n; k++) {
-    const t = k / n;
-    const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
-    const dx = x - px, dz = z - pz;
-    const sx = Math.abs(dx) < 0.4 ? 0 : (dx > 0 ? 1 : -1);
-    const sz = Math.abs(dz) < 0.4 ? 0 : (dz > 0 ? 1 : -1);
-    if (sx !== 0 || sz !== 0) {
-      if (!g.canStep(px, pz, sx, sz)) climb = true;             // 穿硬边 → 程序化爬
-      else if (!climb && g.climbAt(px, pz, sx, sz)) climb = true;
-    }
-    px = x; pz = z;
-  }
-  return { ok: true, climb };
-}
-
-/** ★ 唯一段校验（2m 采样；与执行层同规则）：可走 + 爬坡标注。
- *  · 采样步进用 canStep（有向边；斜向需两轴均可走）
- *  · 斜向禁上坡（表只校四向边，斜线可能切折面/脊）
- *  · climb = 段内任一步 climbAt（执行层必须走程序化爬坡） */
+/** 按线段实际跨过的格边检查。格内靠墙移动不应被下一格的墙挡住。
+ *  只有恰好过格角才算斜跨。沿同一序列找爬坡点，避免凭证来自相邻平行边。 */
 export function canSegment(
   g: LocalGrid, ax: number, az: number, bx: number, bz: number,
+  force = false, onClimb?: (x: number, z: number, dx: number, dz: number) => void,
 ): SegmentCheck {
-  const d = Math.hypot(bx - ax, bz - az);
-  const n = Math.max(1, Math.ceil(d / 2));
-  let px = ax, pz = az;
+  const cell = LOCAL.CELL;
+  const dx = bx - ax, dz = bz - az;
+  if (!Number.isFinite(dx + dz) || (g.canStand && (!g.canStand(ax, az) || !g.canStand(bx, bz))))
+    return { ok: false, climb: false };
+  const ux = Math.sign(dx), uz = Math.sign(dz);
+  let ix = Math.floor(ax / cell), iz = Math.floor(az / cell);
+  const ex = Math.floor(bx / cell), ez = Math.floor(bz / cell);
   let climb = false;
-  for (let k = 1; k <= n; k++) {
-    const t = k / n;
-    const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
-    const dx = x - px, dz = z - pz;
-    const sx = Math.abs(dx) < 0.4 ? 0 : (dx > 0 ? 1 : -1);
-    const sz = Math.abs(dz) < 0.4 ? 0 : (dz > 0 ? 1 : -1);
-    if (sx !== 0 || sz !== 0) {
-      if (!g.canStep(px, pz, sx, sz)) return { ok: false, climb: false };
-      if (!climb && g.climbAt(px, pz, sx, sz)) climb = true;
-      if (sx !== 0 && sz !== 0) {
-        const h0 = g.heightAt(px, pz);
-        const h1 = g.heightAt(x, z);
-        if (Number.isFinite(h0) && Number.isFinite(h1) && h1 > h0) return { ok: false, climb: false };
-      }
+  while (ix !== ex || iz !== ez) {
+    const tx = ix === ex ? Infinity : ((ix + (ux > 0 ? 1 : 0)) * cell - ax) / dx;
+    const tz = iz === ez ? Infinity : ((iz + (uz > 0 ? 1 : 0)) * cell - az) / dz;
+    const sx = tx <= tz + 1e-10 ? ux : 0, sz = tz <= tx + 1e-10 ? uz : 0;
+    const x = (ix + 0.5) * cell, z = (iz + 0.5) * cell;
+    const nx = x + sx * cell, nz = z + sz * cell;
+    const can = g.canStep(x, z, sx, sz);
+    if ((!can && (!force || (sx && sz))) || (sx && sz && g.heightAt(nx, nz) > g.heightAt(x, z)) ||
+        (g.canStand && !g.canStand(nx, nz))) return { ok: false, climb: false };
+    if (!can || g.climbAt(x, z, sx, sz)) {
+      climb = true;
+      onClimb?.(x, z, sx, sz);
     }
-    px = x; pz = z;
+    ix += sx; iz += sz;
   }
   return { ok: true, climb };
 }
@@ -179,17 +158,36 @@ export function localStep(
   /** ★ 显式强制许可（用户定 2026-09-30）：允许穿越硬边（代价加重、标 climb）——
    *  只给"强制攀爬/进岗哨"这类显式场景；**位移仍然全部出自本函数** */
   force = false,
+  route?: { x: number; z: number; climb?: boolean }[],
 ): LocalStepOut | null {
+  if (route) route.length = 0;
   const d = Math.hypot(gx - sx, gz - sz);
   if (d <= LOCAL.ARRIVE) return null;   // 已到（无需段）
   // ★ 先找安全路线（用户定）：不做"直线可走就直走"的短路——直线只是 Dijkstra 的一个候选，
   //   语义风险会自然把路线推离危险格；只有明显风险才值得绕（"不要求很安全"）。
   // 窗口 Dijkstra（起点为中心；半径保证能绕）
   const cell = LOCAL.CELL;
-  const RW = Math.max(LOCAL.R, d * 1.5 + 8);
+  // 只处理队长附近的有限窗口。长距离掉队由全局走廊接回。
+  if (d > 2 * LOCAL.R + 0.01) return null;
+  const RW = Math.max(LOCAL.R, d + 8);
+  if (g.canStand && (!g.canStand(sx, sz) || !g.canStand(gx, gz))) return null;
   const sxi = Math.floor(sx / cell), szi = Math.floor(sz / cell);
   const gxi = Math.floor(gx / cell), gzi = Math.floor(gz / cell);
   const sk = key(sxi, szi), gk = key(gxi, gzi);
+  // 大范围的距离项会令绝对分全部饱和。局部只取相对偏好，每格算一次。
+  const base = g.scoreAt?.(sx, sz) ?? 0;
+  const offset = base > -1e8 ? base : 0;
+  const scores = new Map<number, number>();
+  const preference = (x: number, z: number): number => {
+    if (!g.scoreAt) return 0;
+    const k = key(Math.floor(x / cell), Math.floor(z / cell));
+    const cached = scores.get(k);
+    if (cached !== undefined) return cached;
+    const sc = g.scoreAt(cxOf(k) * cell + cell / 2, czOf(k) * cell + cell / 2);
+    const value = sc === null ? 0 : Math.max(-1, Math.min(1, (sc - offset) / LOCAL.SCORE_N));
+    scores.set(k, value);
+    return value;
+  };
   const dist = new Map<number, number>();
   const parent = new Map<number, number>();
   hKey.length = 0; hCost.length = 0;
@@ -198,7 +196,7 @@ export function localStep(
     return Math.max(Math.abs(dx), Math.abs(dz)) + 0.4142 * Math.min(Math.abs(dx), Math.abs(dz));
   };
   dist.set(sk, 0);
-  parent.set(sk, -1);
+  parent.set(sk, sk);
   hPush(sk, hOf(sk));
   let found = false;
   while (hKey.length > 0) {
@@ -214,7 +212,7 @@ export function localStep(
       // 窗口（有限 → 必终止）
       if (Math.hypot(wx2 - sx, wz2 - sz) > RW) continue;
       const can = g.canStep(wx, wz, dx, dz);
-      if (!can && !force) continue;
+      if (!can && (!force || (dx && dz) || (g.canStand && !g.canStand(wx2, wz2)))) continue;
       if (dx !== 0 && dz !== 0 && !force) {
         const h0 = g.heightAt(wx, wz), h1 = g.heightAt(wx2, wz2);
         if (Number.isFinite(h0) && Number.isFinite(h1) && h1 > h0) continue;   // 斜向禁上坡
@@ -225,8 +223,7 @@ export function localStep(
       if (drop > 0) c += drop * LOCAL.K_UP;
       if (g.waterAt(wx2, wz2)) c += LOCAL.K_WATER;
       // ★ 贪心消费统一评分（用户定 2026-09-26）：分数越高越便宜（地形+掩体+事态×舰距）
-      const sc = g.scoreAt ? g.scoreAt(wx2, wz2) : null;
-      if (sc !== null && sc > -1e8) c -= Math.max(-1, Math.min(1, sc / LOCAL.SCORE_N)) * LOCAL.K_SCORE;
+      c -= preference(wx2, wz2) * LOCAL.K_SCORE;
       const nk = key(nx, nz);
       const nd = curD + c;
       const old = dist.get(nk);
@@ -241,23 +238,22 @@ export function localStep(
   // 回溯 → 世界点（格心）
   const cells: number[] = [];
   let c = gk;
-  while (c >= 0) { cells.push(c); c = parent.get(c) as number; }
+  for (;;) { cells.push(c); if (c === sk) break; c = parent.get(c)!; }
   cells.reverse();
   const pts: { x: number; z: number }[] = cells.map((k) => ({
     x: cxOf(k) * cell + cell / 2, z: czOf(k) * cell + cell / 2,
   }));
-  pts[0] = { x: sx, z: sz };                       // 起点精确（避免先绕到格心）
-  pts[pts.length - 1] = { x: gx, z: gz };          // 末点精确 = 目标（不许近似）
-  // 沿路线取"≤SEG_MAX 的最远可视点"（从远到近找第一个可直连的）；
-  // ★ 拉直不得把"高分路线"变成"低分直线"（负分总和不得超过原路线该段；评分=统一评分）
+  // 保留起终格心作为贴边转弯的备选，不能把第一段的偏移套在余下的格边上。
+  pts.unshift({ x: sx, z: sz });
+  pts.push({ x: gx, z: gz });
+
   const posRisk = (ax: number, az: number, bx: number, bz: number): number => {
     const len = Math.hypot(bx - ax, bz - az);
     const n = Math.max(1, Math.ceil(len / 2));
     let sum = 0;
     for (let k = 1; k <= n; k++) {
       const t = k / n;
-      const sc = g.scoreAt ? g.scoreAt(ax + (bx - ax) * t, az + (bz - az) * t) : null;
-      if (sc !== null && sc > -1e8 && sc < 0) sum += -sc / LOCAL.SCORE_N;
+      sum += Math.max(0, -preference(ax + (bx - ax) * t, az + (bz - az) * t));
     }
     return sum;
   };
@@ -268,33 +264,28 @@ export function localStep(
     const b = pts[i] as { x: number; z: number };
     cum.push((cum[i - 1] as number) + posRisk(a.x, a.z, b.x, b.z));
   }
-  if (pts.length === 1) {
-    // 同格：直接给精确目标（爬坡显式）
-    const p0 = pts[0] as { x: number; z: number };
-    const seg = canSegmentF(g, sx, sz, p0.x, p0.z, force);
-    return seg.ok ? { next: { x: p0.x, z: p0.z }, climb: seg.climb } : null;
-  }
-  let next: { x: number; z: number } | null = null;
-  let climb = false;
-  const MAXI = Math.min(pts.length - 1, 8);   // 扫描上限（10m/4m ≈ 3 格，留余量）
-  for (let i = MAXI; i >= 1; i--) {
-    const p = pts[i] as { x: number; z: number };
-    if (Math.hypot(p.x - sx, p.z - sz) > LOCAL.SEG_MAX) continue;
-    const seg = canSegmentF(g, sx, sz, p.x, p.z, force);
-    if (!seg.ok) continue;
-    if (posRisk(sx, sz, p.x, p.z) > (cum[i] as number) + 0.01) continue;   // 不得拉直成更险直线
-    next = p; climb = seg.climb;
-    break;
-  }
-  if (!next) {
-    // ★ 拉直被安全门全部否决时：**退化为沿安全路线的第一段**（不是 null——路是安全的、可执行的）
-    for (let i = 1; i <= MAXI; i++) {
-      const p = pts[i] as { x: number; z: number };
-      if (Math.hypot(p.x - sx, p.z - sz) < 0.1) continue;
-      const seg = canSegmentF(g, sx, sz, p.x, p.z, force);
-      if (seg.ok) { next = p; climb = seg.climb; break; }
+  // 一次搜索可交付完整的短走廊。每段独立校验，禁止把未走过的尾段直接拼到目标。
+  let first: LocalStepOut | null = null;
+  for (let i = 0; i < pts.length - 1;) {
+    const a = pts[i];
+    let next = i;
+    let climb = false;
+    for (let j = Math.min(pts.length - 1, i + 8); j > i; j--) {
+      const b = pts[j];
+      if (Math.hypot(b.x - a.x, b.z - a.z) > LOCAL.SEG_MAX) continue;
+      const seg = canSegment(g, a.x, a.z, b.x, b.z, force);
+      if (!seg.ok || (seg.climb && force && j > i + 1 && !canSegment(g, a.x, a.z, b.x, b.z).ok)) continue;
+      if (j > i + 1 && posRisk(a.x, a.z, b.x, b.z) > cum[j] - cum[i] + 0.01) continue;
+      next = j; climb = seg.climb; break;
     }
-    if (!next) return null;   // 第一段也不可执行 → 宁可不发
+    if (next === i) { if (route) route.length = 0; return null; }
+    const b = pts[next];
+    if (a.x !== b.x || a.z !== b.z) {
+      first ??= { next: b, climb };
+      if (!route) return first;
+      route.push({ ...b, climb });
+    }
+    i = next;
   }
-  return { next, climb };
+  return first;
 }

@@ -59,6 +59,7 @@ export interface LiveView {
   assault?(): boolean;
   /** 硬通行（总攻目标吸附用） */
   blockedAt?(x: number, z: number): boolean;
+  scoreAt?(id: number, x: number, z: number): number | null;
   /** ★ 附近已建掩体（账本；常驻驻守门用——有"更靠舰"的掩体才驻守，否则先随前进循环走） */
   coversNear?(x: number, z: number, r: number): readonly { x: number; z: number }[];
   /** ★ 飞行支援驻位（缺省=被支援队位） */
@@ -158,7 +159,7 @@ export class EngineBridge {
       // 判官在册：只判 L3 实体（live.enemies() 含代理 → 用 agents() 剔除）
       roster: () => {
         const out: number[] = [];
-        for (const e of this.live.enemies?.() ?? []) if (!this.poolAgentUids.has(e.uid)) out.push(e.uid);
+        for (const e of this.live.enemies?.() ?? []) if (e.uid > 0 && !this.poolAgentUids.has(e.uid)) out.push(e.uid);
         return out;
       },
       posOf: (uid) => {
@@ -252,10 +253,10 @@ export class EngineBridge {
     this.poolAgentUids.clear();
     for (const a of this.live.agents?.() ?? []) this.poolAgentUids.add(a.uid);
     // 阵亡清册：不在世的旧记录即删
-    const liveIds = new Set<number>();
-    for (const sq of this.live.squads()) liveIds.add(sq.id);
+    const visible = this.live.squads();
+    const liveIds = new Set(visible.map(s => s.id));
     for (const rec of [...this.squads.all()]) if (!liveIds.has(rec.id)) this.squads.remove(rec.id);
-    for (const sq of this.live.squads()) {
+    for (const sq of visible) {
       if (!this.squads.get(sq.id)) this.squads.register(sq.id, sq.role, sq.alive, now);
       this.pos.setSquad(sq.id, sq.x, sq.z);
       this.squads.report(
@@ -329,6 +330,12 @@ export class EngineBridge {
 
   /** 下一段推进点：朝舰 PLAN_ADV 米（不越带缘）；可行性由队长核长/短寻路负责。 */
   /** ★ 游荡点：非保护近战到处游荡——绕舰 8 向大半径取**可达**点；未接/全不可达 → 退回朝舰推进 */
+  private movementCandidate(id: number, x: number, z: number): { x: number; z: number } {
+    if (this.live.assault?.()) return { x, z };
+    const q = this.live.clampRing?.(x, z) ?? { x, z };
+    return this.live.sectorLock?.(id, q.x, q.z) ?? q;
+  }
+
   private wanderPoint(sp: { x: number; z: number }, id: number): { x: number; z: number } | null {
     if (!this.live.canReach && !this.live.canReachBatch) return this.advancePoint(sp, id);
     const ship = this.pos.ship() ?? this.pos.player();
@@ -338,11 +345,17 @@ export class EngineBridge {
     const pts: { x: number; z: number }[] = [];
     for (let k = 1; k <= 8; k++) {
       const a = base + dir * k * (Math.PI / 4);
-      pts.push({ x: sp.x + Math.cos(a) * R, z: sp.z + Math.sin(a) * R });
+      pts.push(this.movementCandidate(id, sp.x + Math.cos(a) * R, sp.z + Math.sin(a) * R));
     }
     const ok = this.reachAny(id, pts);
-    for (let i = 0; i < pts.length; i++) if (ok[i]) return pts[i]!;
-    return this.advancePoint(sp, id);
+    let best = -1, bestScore = -Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const q = pts[i];
+      if (!ok[i] || Math.hypot(q.x - sp.x, q.z - sp.z) <= EngineBridge.HOLD_R) continue;
+      const score = this.live.scoreAt?.(id, q.x, q.z) ?? 0;
+      if (score > -1e8 && score > bestScore) { best = i; bestScore = score; }
+    }
+    return best < 0 ? this.advancePoint(sp, id) : pts[best];
   }
 
   /** ★ 前进点（**可行性校验**）：朝舰 3 距离 × 5 角度取首个可达点；全不可达 → null（回巡逻） */
@@ -361,11 +374,11 @@ export class EngineBridge {
     for (const k of [1, 0.6, 0.3]) {
       for (const a of [0, 0.45, -0.45, 0.9, -0.9]) {
         const s = step0 * k;
-        pts.push({ x: sp.x + Math.cos(base + a) * s, z: sp.z + Math.sin(base + a) * s });
+        pts.push(this.movementCandidate(id, sp.x + Math.cos(base + a) * s, sp.z + Math.sin(base + a) * s));
       }
     }
     const ok = this.reachAny(id, pts);
-    for (let i = 0; i < pts.length; i++) if (ok[i]) return pts[i]!;
+    for (let i = 0; i < pts.length; i++) if (ok[i] && Math.hypot(pts[i].x - sp.x, pts[i].z - sp.z) > EngineBridge.HOLD_R) return pts[i]!;
     return null;
   }
 
@@ -455,14 +468,16 @@ export class EngineBridge {
         if (step.spot === null) this.rangedSpots.delete(rec.id);
         else if (step.spot) this.rangedSpots.set(rec.id, step.spot);
         if (step.action === 'hold') {
-          const sameH = cur && cur.order.state === 'hold' && cur.order.kind === 'defend';
-          if (!sameH && this.send(rec.id, 'hold', { x: sp.x, z: sp.z }, now, { kind: 'defend', force: true })) issued++;
+          const q = step.target ?? sp;
+          const same = cur?.order.state === 'hold' && (!step.spot ||
+            Math.hypot(cur.order.target.x - q.x, cur.order.target.z - q.z) <= 1);
+          if (!same && this.send(rec.id, 'hold', q, now, { kind: 'defend', force: true })) issued++;
           continue;
         }
         if (step.action === 'march' && step.target) {
           // ★ 不可达且近位 → 强制攀爬（mission='force'；远位已在部署位选择时放弃）
           const mission = step.forced ? 'force' : undefined;
-          const sameT = !!cur && cur.order.mission === mission && Math.hypot(cur.order.target.x - step.target.x, cur.order.target.z - step.target.z) <= 4;
+          const sameT = cur?.order.state === 'march' && cur.order.mission === mission && Math.hypot(cur.order.target.x - step.target.x, cur.order.target.z - step.target.z) <= 4;
           if (!sameT && this.send(rec.id, 'march', step.target, now, { kind: 'march', force: true, mission })) issued++;
           continue;
         }
@@ -475,9 +490,9 @@ export class EngineBridge {
           // ★ 到点转驻守：近战/飞天到点后改发 hold（判官豁免；开火独立）。
           const arrived = Math.hypot(at.x - sp.x, at.z - sp.z) <= EngineBridge.HOLD_R;
           if (arrived) {
-            const sameH = cur && cur.order.state === 'hold' && cur.order.kind === 'defend';
+            const sameH = cur?.order.state === 'hold' && Math.hypot(cur.order.target.x - at.x, cur.order.target.z - at.z) <= 1;
             if (!sameH) {
-              if (this.send(rec.id, 'hold', { x: sp.x, z: sp.z }, now, { kind: 'defend', force: true })) issued++;
+              if (this.send(rec.id, 'hold', at, now, { kind: 'defend', force: true })) issued++;
             }
             continue;
           }
@@ -503,14 +518,10 @@ export class EngineBridge {
       if (rec.role === 'engineer') {
         const t = this.engineer.targets.get(rec.id);
         if (t) {
-          // ★★ 是否重发施工令：**必须同时看"队长真的在件点附近"**（2026-11-15「距件 44.5m」）。
-          //   原实现只比"令的目标 == 件点"，发过一次就永不重发 ⇒ 引擎 march 是短时效
-          //   （走完/被打断后不保留"站住"语义）⇒ 队长走开几十米也没人把它拉回来
-          //   ⇒ buildAt 的距离判定永远 > WORK_R ⇒ 永不施工（掩体也造不出来）。
-          const distToSpot = Math.hypot(sp.x - t.x, sp.z - t.z);
-          const same = cur && cur.order.mission === 'build'
-            && Math.hypot(cur.order.target.x - t.x, cur.order.target.z - t.z) <= 2
-            && distToSpot <= EngineBridge.HOLD_R;
+          // 队令没有 TTL，正常行军期间保持执行腿。走完后离岗才重新派回。
+          const same = cur?.order.mission === 'build' &&
+            Math.hypot(cur.order.target.x - t.x, cur.order.target.z - t.z) <= 1 &&
+            !(rec.phase === 'done' && Math.hypot(sp.x - t.x, sp.z - t.z) > EngineBridge.HOLD_R);
           if (!same) {
             // ★ noLock：施工令不做防区夹取（件已由 targetOf 保证在本扇区，见 send 的说明）
             if (this.send(rec.id, 'march', { x: t.x, z: t.z }, now, { kind: 'act', mission: 'build', force: true, noLock: true })) issued++;
@@ -811,7 +822,7 @@ export class EngineBridge {
     //   这里再按「队长**当前**所在扇区」夹一次 = 双重约束 —— 队长刚生成/走偏一格跨了扇区，
     //   目标就会被转到别的角度 ⇒ march 到夹后的点，而 `buildAt` 用**原始件点**算距离
     //   ⇒ 距离永远 > WORK_R ⇒ t 永不增长 ⇒ 永不施工（掩体也不出）。
-    if (!opt?.noLock && !(this.live.assault?.() ?? false) && this.live.sectorLock) target = this.live.sectorLock(id, target.x, target.z);
+    if (!opt?.noLock) target = this.movementCandidate(id, target.x, target.z);
     const order: SquadOrder = {
       kind: opt?.kind ?? 'act',
       source: 'engine',

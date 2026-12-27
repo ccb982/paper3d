@@ -421,7 +421,12 @@ export class AgentPool {
   removeAt(i: number): void {
     climbBook.release(this.swarmUid[i]);   // ★ 认领制：回收即释放坡点
     const last = this.count - 1;
-    if (i !== last) this.copy(last, i);
+    // 核内保存爬坡承诺和脱困计时，必须随 uid 搬迁，空槽也不能留下前一人的状态。
+    if (i !== last) {
+      this.copy(last, i);
+      this.core[i] = this.core[last];
+    }
+    this.core[last] = new CharacterCore();
     this.count = last;
   }
 
@@ -559,6 +564,6 @@ export class AgentPool {
   }
 
   clear(): void {
-    this.count = 0;
+    while (this.count) this.removeAt(this.count - 1);
   }
 }

@@ -23,6 +23,7 @@ export interface SteerTable {
   climbRunAt?(x: number, z: number, dx: number, dz: number): { x: number; z: number; ux: number; uz: number; width: number; rise: number; lx: number; lz: number } | null;
   /** ★ 可行性表查询（实体层硬墙斥力用；生产 = PassTable.canStep） */
   canStep?(x: number, z: number, dx: number, dz: number): boolean;
+  canTraverse?(x: number, z: number, tx: number, tz: number): boolean;
 }
 
 /** ★ 全局表桥（模式/引擎侧调用 setSteerTable；实体不依赖 systems，靠这个拿表分） */

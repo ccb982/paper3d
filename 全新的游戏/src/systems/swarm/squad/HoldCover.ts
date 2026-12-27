@@ -126,5 +126,5 @@ export function stepHoldCover(
     return base;
   }
   if (st.back) return { x: st.back.x, z: st.back.z };
-  return { x: pos.x, z: pos.z };   // 无掩体可动 → 原地（表现交给巡逻/兜底）
+  return opt?.anchor ?? { x: pos.x, z: pos.z };   // 无掩体时仍须走完驻守锚点的最后一段。
 }

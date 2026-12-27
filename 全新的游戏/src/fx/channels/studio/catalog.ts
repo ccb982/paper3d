@@ -69,3 +69,13 @@ export function builtinSmokeLook(){
   if(!look)throw new Error('[fx] package requires smoke unit');return look;
 }
 export function builtinStudioCatalog(){return readStudioCatalog(catalog);}
+/** Game-only palette variant, preserving the installed package and shared shader ABI. */
+export function spellFireVariant(source:StudioGroup):StudioGroup {
+  const rows=source.rows.filter(r=>r.kind==='volume-flame'||r.kind==='spark').map(r=>({
+    ...r,look:{...r.look,...(r.kind==='volume-flame'?{color:'#db3c33',opacity:.69,power:.65,cloud:.72,width:.92}:{color:'#ffbd80',count:12,opacity:.55})},
+  }));
+  const mobile=planBudget(rows,true,resources),full=planBudget(rows,false,resources);
+  if(!rows.some(r=>r.kind==='volume-flame')||mobile.skipped.length||full.skipped.length)throw new Error('[fx] spell fire budget');
+  compileSchedule(mobile,rows);compileSchedule(full,rows);
+  return {id:'ifrit-spell-flame',name:'小火龙的残焰',rows,duration:source.duration,radius:groupRadius(rows),mobile,full};
+}

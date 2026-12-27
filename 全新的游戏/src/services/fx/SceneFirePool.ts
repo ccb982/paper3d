@@ -19,11 +19,11 @@ export class SceneFirePool{
   get size(){return this.live.size;}
   get allocated(){return this.live.size+this.free.length;}
   get visualCount(){let n=0;for(const f of this.live)if(f.handle?.active)n++;return n;}
-  ignite(x:number,groundY:number,z:number,scale=1,seed=this.nextSeed++):boolean{
-    if(this.live.size>=MAX_LOGICAL||![x,groundY,z,scale,seed].every(Number.isFinite)||scale<=0||scale>MAX_SCALE)return false;
+  ignite(x:number,groundY:number,z:number,scale=1,seed=this.nextSeed++,initialAge=0):boolean{
+    if(this.live.size>=MAX_LOGICAL||![x,groundY,z,scale,seed,initialAge].every(Number.isFinite)||scale<=0||scale>MAX_SCALE)return false;
     const key=Math.floor(x/CELL)+','+Math.floor(z/CELL);
     const f=this.free.pop()??{} as Fire;
-    Object.assign(f,{x,y:groundY,z,scale,seed,age:0,fade:-1,from:1,strength:0,score:0,key,handle:null});
+    Object.assign(f,{x,y:groundY,z,scale,seed,age:Math.max(0,initialAge),fade:-1,from:1,strength:0,score:0,key,handle:null});
     this.live.add(f);this.burning++;let bucket=this.grid.get(key);if(!bucket)this.grid.set(key,bucket=new Set());bucket.add(f);return true;
   }
   // Contact with a virtual projectile is a non-solid environmental trigger only.

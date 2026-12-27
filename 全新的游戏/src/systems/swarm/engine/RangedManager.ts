@@ -69,13 +69,16 @@ export function rangedGarrisonSpot(
   /** ★ 限定防区楔形（2026-09-30：只在本队防区选岗哨——防跨区远征 + 与防区锁一致） */
   sector = -1,
   /** ★ 可达判据（引擎发令门）：优先选**可达**的位；全不可达时只有 ≤forceR 的近位才带 forced 返回 */
-  opts?: { reachable?: (x: number, z: number) => boolean; forceR?: number },
+  opts?: { ring?: { minD: number; maxD: number }; reachable?: (x: number, z: number) => boolean; forceR?: number },
 ): { x: number; z: number; why: 'sentry' | 'high'; forced: boolean } | null {
   const { facts, bonus } = ctx;
   const cands: { x: number; z: number; why: 'sentry' | 'high'; score: number; d: number }[] = [];
   const R = Math.ceil(radius / step) * step;
   for (let dz = -R; dz <= R; dz += step) {
     for (let dx = -R; dx <= R; dx += step) {
+      const r2 = dx * dx + dz * dz, ring = opts?.ring;
+      if (r2 > radius * radius || (ring && ring.maxD >= 0 &&
+          (r2 < ring.minD ** 2 || r2 > ring.maxD ** 2))) continue;
       const x = center.x + dx, z = center.z + dz;
       if (sector >= 0 && secOfPoint(x, z, center.x, center.z) !== sector) continue;
       const c = facts.cellAt(x, z);
@@ -98,9 +101,9 @@ export function rangedGarrisonSpot(
     }
   }
   if (cands.length === 0) return null;
-  cands.sort((a, b) => b.score - a.score);
+  cands.sort((a, b) => Number(b.why === 'sentry') - Number(a.why === 'sentry') || b.score - a.score);
   const forceR = opts?.forceR ?? 24;
-  const n = Math.min(cands.length, 12);   // 可达检查封顶（BFS 贵）
+  const n = cands.length;   // 可达检查封顶（BFS 贵）
   for (let i = 0; i < n; i++) {
     const c = cands[i];
     if (opts?.reachable && !opts.reachable(c.x, c.z)) continue;   // 可达优先

@@ -21,7 +21,7 @@ import { AGENT_TARGET_SHIP } from '../../systems/swarm/AgentPool';
 import { EngineBridge, type LiveSquad } from '../../systems/swarm/engine/EngineBridge';
 import { CharacterFxManager } from '../../services/fx/CharacterFxManager';
 import { SquadRegistry } from '../../systems/swarm/squad/SquadRegistry';
-import { setLiveOrderSource, currentTargetOf } from '../../systems/swarm/squad/Anchor';
+import { setLiveOrderSource } from '../../systems/swarm/squad/Anchor';
 import { SectorBuilder } from '../../systems/swarm/tactics/SectorBuilder';
 import { BattalionManager } from '../../systems/swarm/tactics/BattalionManager';
 
@@ -90,40 +90,24 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
     (r, now) => bridge?.squads.report(r, now),
     (id: number) => {
       const sq = swarm.squads.get(id);
-      return sq ? Math.max(0, sq.members.size - sq.casualties) : 0;
+      return sq ? sq.members.size : 0;
     },
     {
       squadOf: (id: number) => swarm.squads.get(id) ?? null,
       ensurePath: (state, squad, now) => swarm.ensurePathFor(state, squad, now),
-      patrolNext: (id, x, z, _ax, _az, r, leg) => {
-        const sq = swarm.squads.get(id);
-        let air = false;
-        if (sq) {
-          const p = swarm.pool;
-          for (let i = 0; i < p.count; i++) if (p.swarmUid[i] === sq.leaderUid) { air = p.isAir[i] === 1; break; }
-          if (!air) for (const e of host.enemies()) if (e.swarmUid === sq.leaderUid) { air = e.isAir; break; }
-        }
-        const ring = swarm.data.ring;
-        let ox = x - ring.cx, oz = z - ring.cz;
-        const od = Math.hypot(ox, oz);
-        if (od < 1e-3) { ox = 1; oz = 0; } else { ox /= od; oz /= od; }
-        const tx2 = -oz, tz2 = ox;
-        const R = Math.max(24, r);
-        const drift = R * 0.25;
-        const s0 = leg >= 0 ? 1 : -1;
-        const cands: [number, number][] = [];
-        for (const rr of [R, R * 0.6, R * 0.3]) {
-          cands.push([x + tx2 * s0 * rr + ox * drift, z + tz2 * s0 * rr + oz * drift]);
-          cands.push([x - tx2 * s0 * rr + ox * drift, z - tz2 * s0 * rr + oz * drift]);
-        }
-        cands.push([x + ox * drift, z + oz * drift]);
-        for (const [gx, gz] of cands) {
-          if (air) return swarm.data.clampToRing(gx, gz);
-          if (swarm.reachFrom(id, gx, gz)) return { x: gx, z: gz };
+      // 巡逻腿围绕固定锚点交替，不能每次把当前位置当圆心向外漂。
+      patrolNext: (id, x, z, ax, az, r, leg) => {
+        const base = Math.atan2(z - az, x - ax) + (leg > 0 ? 1 : -1) * Math.PI / 2;
+        for (const radius of [r, r * 0.6, r * 0.3]) {
+          for (let i = 0; i < 8; i++) {
+            const angle = base + i * Math.PI / 4;
+            const q = swarm.data.movementGoal(id, ax + Math.cos(angle) * radius, az + Math.sin(angle) * radius);
+            if (Math.hypot(q.x - x, q.z - z) > 2 && swarm.reachFrom(id, q.x, q.z)) return q;
+          }
         }
         return null;
       },
-      leaderTarget: (state, _squad, lx, lz) => currentTargetOf(state, lx, lz),
+      leaderTarget: (state, _squad, lx, lz) => swarm.leaderTarget(state, lx, lz),
       shipPoint: () => host.ship(),
       playerPoint: () => host.player(),
       coversNear: (x, z, r) => {
@@ -133,9 +117,9 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
         }
         return out;
       },
-      protectNext: (x, z, ax, az, r, leg) => swarm.patrolNext(x, z, ax, az, r, leg),
+      protectNext: (_id, x, z, ax, az, r, leg) => swarm.patrolNext(x, z, ax, az, r, leg),
       coverFrom: (tx, tz, x, z) => swarm.data.debugHasCover(tx, tz, x, z),
-      clampRing: (x, z) => swarm.data.clampToRing(x, z),
+      movementGoal: (id, x, z) => swarm.data.movementGoal(id, x, z),
       fireAllowed: (uid) => bridge?.timers.canFire(uid) ?? true,
       applyDirective: (uid, order, dir, until, ax, az) => swarm.applyDirectivePort(uid, order, dir, until, ax, az),
       mobTactics: (mi) => host.mobDefs()[mi]?.tactics ?? null,
@@ -166,7 +150,7 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
         const cv = cores.viewOf(sq.id);
         out.push({
           id: sq.id, leaderUid: sq.leaderUid, role, x: lx, z: lz,
-          alive: Math.max(0, sq.members.size - sq.casualties), full: sq.members.size,
+          alive: sq.members.size, full: sq.members.size + sq.casualties,
           hpRatio: sm > 0 ? sh / sm : 1,
           phase: cv?.phase, atom: cv?.atom, progress: cv?.progress, stillS: cv?.stillS,
         });
@@ -217,6 +201,7 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
     sectorLock: (id, x, z) => swarm.data.sectorLockTarget(id, x, z),
     flyerSpot: (id, x, z) => swarm.data.flyerSupportPoint(id, x, z),
     blockedAt: (x, z) => raster.tileDefAt(x, z).genRole === 'pit',
+    scoreAt: (id, x, z) => swarm.data.scoreForSquad(id, x, z),
     canReach: (id, x, z) => swarm.reachFrom(id, x, z),
     // ★ 批量可达（治"engine 卡数秒"）：一个队长起点 × 多候选 → 一次 BFS 铺开
     canReachBatch: (id, pts) => swarm.reachBatchFrom(id, pts),
@@ -323,7 +308,7 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
     const shipY = raster.surfaceHeightAt(ship.x, ship.z);
     const band = swd.fortifyBand;
     sectors.buildOne(ship.x, ship.z, shipY, band.rLo, band.rHi,
-      (x, z) => raster.surfaceHeightAt(x, z), (x, z) => swd.blockedAt(x, z));
+      (x, z) => raster.surfaceHeightAt(x, z), (x, z) => !swd.passTable.canStand(x, z) || raster.tileDefAt(x, z).genRole === 'pit');
     const recs: { id: number; role: 'engineer' | 'melee' | 'ranged' | 'flyer'; alive: number; x: number; z: number; atom?: string; phase?: string; progress?: number; stillS?: number }[] = [];
     for (const r of bridge!.squads.all()) recs.push({ id: r.id, role: r.role, alive: r.alive, x: r.x, z: r.z, atom: r.atom, phase: r.phase, progress: r.progress, stillS: r.stillS });
     battalions.refresh(recs);
@@ -353,7 +338,7 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
       let bestReach: { x: number; z: number } | null = null;
       let bestReachD = Infinity;
       for (const p of near) {
-        if (p.d < bestReachD && swarm.reachable(ship.x, ship.z, p.x, p.z)) { bestReachD = p.d; bestReach = { x: p.x, z: p.z }; }
+        if (p.d < bestReachD && swarm.reachable(p.x, p.z, ship.x, ship.z)) { bestReachD = p.d; bestReach = { x: p.x, z: p.z }; }
       }
       const a = bestReach ?? { x: near[0]!.x, z: near[0]!.z };
       anchorCache.set(sec, { stamp, a });

@@ -34,6 +34,8 @@ export interface BehaviorContext {
   focusZ?: number;
   /** ★ 焦点（玩家）的世界高度 y —— 远程弹道瞄准用（focusX/Z 是无高度的平面坐标） */
   focusY?: number;
+  /** Transient game-area status modifier; never changes base stats. */
+  areaMovementScale?: (x:number,y:number,z:number)=>number;
 }
 
 export type BehaviorFn = (entity: EnemyBase, ctx: BehaviorContext, params: Record<string, string | number>) => void;

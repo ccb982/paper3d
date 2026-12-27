@@ -4,6 +4,7 @@ import { solveStandStage1 } from './standStage1';
 import { standSupportGeometry, projectPolyMargin, publishStandMargins } from '../standMargin';
 import { buildStandStage2 } from './standStage2';
 import { readStanceFrame } from '../stanceFrame';
+import { worldAngles } from '../singleLegServo/singleLegFootPath';
 
 /**
  * New standing pipeline command:
@@ -12,6 +13,23 @@ import { readStanceFrame } from '../stanceFrame';
  *   -> Stage2 stance-aware posture targets/PD
  *   -> Control's single FinalPD/Executor output.
  */
+export interface StandTurnOptions {
+  /** 髋 yaw 目标偏转（rad，相对起始站姿；双侧同向）。 */
+  hipYaw?: number;
+  /** 斜坡时长（s）。 */
+  duration?: number;
+  /** 踝 yaw 参与分配比例（0=踝只保持/补偿，髋承担全部）。 */
+  ankleYawShare?: number;
+  /** 踝 roll 平贴补偿增益（基于脚 roll 误差的 PD 目标修正）。 */
+  ankleRollComp?: number;
+  /** 髋 roll 目标偏转（rad，相对起始站姿；用于站立换重基元验证）。 */
+  hipRoll?: number;
+  /** 目标 COM 侧向位移（m，+z=左）；闭环命令髋 roll，踝 roll 保持脚平贴。 */
+  comShiftZ?: number;
+  /** 目标 COM 沿起始朝向局部左方向位移（m，+左）；闭环命令髋 roll。 */
+  comShiftLocalLeft?: number;
+}
+
 export class StandServoCommand implements LowerBodyCommand {
   readonly id = 'stand' as const;
   private entryQ: Float64Array | null = null;
@@ -29,6 +47,25 @@ export class StandServoCommand implements LowerBodyCommand {
   private handoffSettledT = 0;
   /** walk→stand 交接用完整 DCM 阻尼目标；其他交接保持旧增益。 */
   private handoffFromWalk = false;
+  // 站立平衡下的髋/踝转向基元（固定双脚，命令层只写 qRef/kp/kd，PD 出力）
+  private turnActive = false;
+  private turnT = 0;
+  private turnDuration = 2.0;
+  private turnHipTarget = 0.6;
+  private turnAnkleYawShare = 0;
+  private turnAnkleRollComp = 0;
+  private turnHipRollTarget = 0;
+  private turnComShiftZ = 0;
+  private turnComShiftLeft = 0;
+  private turnBaseComZ = 0;
+  private turnBaseComX = 0;
+  private turnBaseTorsoYaw = 0;
+  private turnBaseReady = false;
+  private readonly turnBaseHipRoll = [0, 0];
+  private readonly turnBaseHipYaw = [0, 0];
+  private readonly turnBaseAnkleYaw = [0, 0];
+  private readonly turnBaseAnkleRoll = [0, 0];
+  private readonly turnBaseFootRoll = [0, 0];
 
   constructor(private readonly n: number) {
     this.tauGravity = new Float64Array(n);
@@ -49,7 +86,32 @@ export class StandServoCommand implements LowerBodyCommand {
   }
   holdCurrentPose(): void { this.holdEntryPose = true; }
 
+  /** 开启站立转向基元：固定双脚，命令层用髋 yaw 主转向、踝限位内补偿。 */
+  startTurn(opts: StandTurnOptions = {}): void {
+    this.turnActive = true;
+    this.turnT = 0;
+    this.turnBaseReady = false;
+    this.turnHipTarget = Number.isFinite(opts.hipYaw) ? Number(opts.hipYaw) : 0.6;
+    this.turnDuration = Math.max(0.1, Number.isFinite(opts.duration) ? Number(opts.duration) : 2.0);
+    this.turnAnkleYawShare = Math.max(0, Number(opts.ankleYawShare ?? 0) || 0);
+    this.turnAnkleRollComp = Math.max(0, Number(opts.ankleRollComp ?? 0) || 0);
+    this.turnHipRollTarget = Number.isFinite(opts.hipRoll) ? Number(opts.hipRoll) : 0;
+    this.turnComShiftZ = Number.isFinite(opts.comShiftZ) ? Number(opts.comShiftZ) : 0;
+    this.turnComShiftLeft = Math.max(-0.05, Math.min(0.05, Number.isFinite(opts.comShiftLocalLeft) ? Number(opts.comShiftLocalLeft) : 0));
+  }
+
+  stopTurn(): void {
+    this.turnActive = false;
+    this.turnT = 0;
+    this.turnBaseReady = false;
+  }
+
+  get turnRunning(): boolean { return this.turnActive; }
+
   reset(): void {
+    this.turnActive = false;
+    this.turnT = 0;
+    this.turnBaseReady = false;
     this.holdEntryPose = false;
     this.stanceCenterX = 0;
     this.stanceCenterZ = 0;
@@ -163,6 +225,80 @@ export class StandServoCommand implements LowerBodyCommand {
       body.gravityComp(this.tauGravity, -9.81);
     }
 
+    if (this.turnActive && st0) {
+      this.turnT += dt;
+      const bodyNow = ctx.world.body;
+      const idx = (name: string, ax: number) => bodyNow.dofByName(name, ax);
+      if (!this.turnBaseReady) {
+        for (const [k, sd] of (['l', 'r'] as const).entries()) {
+          const hi = idx(`hip_${sd}`, 1), ai = idx(`foot_${sd}`, 1), ar = idx(`foot_${sd}`, 0), hr = idx(`hip_${sd}`, 0);
+          this.turnBaseHipYaw[k] = hi >= 0 ? bodyNow.dofs[hi]!.angle : 0;
+          this.turnBaseHipRoll[k] = hr >= 0 ? bodyNow.dofs[hr]!.angle : 0;
+          this.turnBaseAnkleYaw[k] = ai >= 0 ? bodyNow.dofs[ai]!.angle : 0;
+          this.turnBaseAnkleRoll[k] = ar >= 0 ? bodyNow.dofs[ar]!.angle : 0;
+          this.turnBaseFootRoll[k] = Number(st0.feet[k]?.footWorldRoll ?? 0) || 0;
+        }
+        this.turnBaseComZ = Number(st0.comZ ?? 0) || 0;
+        this.turnBaseComX = Number(st0.comX ?? 0) || 0;
+        const tbi = bodyNow.indexByKey.get('torso');
+        this.turnBaseTorsoYaw = tbi !== undefined ? worldAngles(bodyNow.bodies[tbi]!.rotation())[1] : 0;
+        this.turnBaseReady = true;
+      }
+      const u = Math.max(0, Math.min(1, this.turnT / this.turnDuration));
+      const sm = u * u * (3 - 2 * u);
+      const delta = this.turnHipTarget * sm;
+      let deltaRoll = this.turnHipRollTarget * sm;
+      if (Math.abs(this.turnComShiftLeft) > 1e-9) {
+        const lx = Math.sin(this.turnBaseTorsoYaw), lz = Math.cos(this.turnBaseTorsoYaw);
+        const shift = this.turnComShiftLeft * sm;
+        const tx = this.turnBaseComX + lx * shift, tz = this.turnBaseComZ + lz * shift;
+        const comX = Number(st0.comX ?? 0) || 0, comZ = Number(st0.comZ ?? 0) || 0;
+        const errLeft = (tx - comX) * lx + (tz - comZ) * lz;
+        deltaRoll = Math.max(-0.095, Math.min(0.095, 2.0 * shift + 1.0 * errLeft));
+      } else if (Math.abs(this.turnComShiftZ) > 1e-9) {
+        // 站立换重基元：COM 侧向闭环 -> 双侧髋 roll 命令（限幅在稳定区 ±4.6°），
+        // 踝 roll 仍只做平贴限位补偿；PD 由现有执行器完成。
+        const targetZ = this.turnBaseComZ + this.turnComShiftZ * sm;
+        const comZ = Number(st0.comZ ?? 0) || 0;
+        // 前馈近似逆增益 + COM 误差反馈；限幅在站立换重稳定区（约 ±5.4° 髋 roll）。
+        deltaRoll = Math.max(-0.095, Math.min(0.095, 2.0 * this.turnComShiftZ * sm + 1.0 * (targetZ - comZ)));
+      }
+      for (const [k, sd] of (['l', 'r'] as const).entries()) {
+        const hr = idx(`hip_${sd}`, 0);
+        if (hr >= 0 && Math.abs(deltaRoll) > 1e-9) {
+          const d = bodyNow.dofs[hr]!;
+          this.qRef[hr] = Math.max(d.min, Math.min(d.max, this.turnBaseHipRoll[k]! + deltaRoll));
+          if (Number.isFinite(this.kp[hr]!)) this.kp[hr] = Math.max(this.kp[hr]!, 300);
+          if (Number.isFinite(this.kd[hr]!)) this.kd[hr] = Math.max(this.kd[hr]!, 12);
+        }
+        const hi = idx(`hip_${sd}`, 1);
+        if (hi >= 0) {
+          const d = bodyNow.dofs[hi]!;
+          this.qRef[hi] = Math.max(d.min, Math.min(d.max, this.turnBaseHipYaw[k]! + delta));
+          if (Number.isFinite(this.kp[hi]!)) this.kp[hi] = Math.max(this.kp[hi]!, 300);
+          if (Number.isFinite(this.kd[hi]!)) this.kd[hi] = Math.max(this.kd[hi]!, 12);
+        }
+        const ai = idx(`foot_${sd}`, 1);
+        if (ai >= 0) {
+          const d = bodyNow.dofs[ai]!;
+          const lim = Math.max(0.02, Math.min(0.17, Math.min(Math.abs(d.min), Math.abs(d.max)) * 0.9));
+          const share = Math.max(-lim, Math.min(lim, -this.turnAnkleYawShare * delta));
+          this.qRef[ai] = Math.max(d.min, Math.min(d.max, this.turnBaseAnkleYaw[k]! + share));
+          if (Number.isFinite(this.kp[ai]!)) this.kp[ai] = Math.max(this.kp[ai]!, 80);
+          if (Number.isFinite(this.kd[ai]!)) this.kd[ai] = Math.max(this.kd[ai]!, 8);
+        }
+        const ar = idx(`foot_${sd}`, 0);
+        if (ar >= 0) {
+          const d = bodyNow.dofs[ar]!;
+          const rollErr = (Number(st0.feet[k]?.footWorldRoll ?? this.turnBaseFootRoll[k]) || 0) - this.turnBaseFootRoll[k]!;
+          const lim = Math.max(0.02, Math.min(0.22, Math.min(Math.abs(d.min), Math.abs(d.max)) * 0.9));
+          const comp = Math.max(-lim, Math.min(lim, -this.turnAnkleRollComp * rollErr));
+          this.qRef[ar] = Math.max(d.min, Math.min(d.max, this.turnBaseAnkleRoll[k]! + comp));
+          if (Number.isFinite(this.kp[ar]!)) this.kp[ar] = Math.max(this.kp[ar]!, 90);
+          if (Number.isFinite(this.kd[ar]!)) this.kd[ar] = Math.max(this.kd[ar]!, 8);
+        }
+      }
+    }
     const legDbg: Record<string, unknown> = {};
     for (const n of ['hip_l', 'knee_l', 'foot_l', 'hip_r', 'knee_r', 'foot_r', 'spine1', 'spine2', 'spine3', 'neck']) {
       const i = body.dofByName(n, 2);

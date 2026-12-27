@@ -11,6 +11,8 @@ export interface StepPlan {
   /** 世界系实际落点位置（优先于 forward/lateral 换算结果）。 */
   targetX?: number;
   targetZ?: number;
+  /** 世界系目标脚朝向（rad）；优先于 anchorSwing.yaw + plan.yaw。 */
+  targetYaw?: number;
   /** 落点地面高度（世界 y）；缺省沿用当前地面。 */
   targetY?: number;
   /** 该步抬脚净空高度。 */
@@ -43,4 +45,10 @@ export interface WalkIntent {
   targetSpeed?: number;
   turnTargetYaw?: number;
   alignOnStop?: boolean;
+  /** turn 意图：原地 / 行走圆弧；headingDelta 为世界 yaw 增量（CCW<0, CW>0）。 */
+  turnMode?: 'in-place' | 'arc';
+  headingDelta?: number;
+  turnRadius?: number;
+  turnForwardSpeed?: number;
+  maxStepYaw?: number;
 }
