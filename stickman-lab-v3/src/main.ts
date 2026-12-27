@@ -597,15 +597,13 @@ async function boot(): Promise<void> {
       case 'walk': {
         control.actions.abort();
         control.actions.idleEnabled = false;
-        // 默认网页按钮走同一条 FastWalkEngine/应用步态路径（旧 targetSpeed=0 路径首步可达 10s）。
-        const ok = control.startWalk('r', true, { targetSpeed: 0.20, stage2: true, app: true, maxSteps: 1 });
+        const ok = control.startWalk('r');
         setActive(ok ? btn : null);
         break;
       }
       case 'walkcycleL':
       case 'walkcycle': {
-        const ok = control.startWalk(name === 'walkcycleL' ? 'l' : 'r', true, { targetSpeed: 0.20, stage2: true, app: true });
-        setActive(ok ? btn : null);
+        if (control.startWalk(name === 'walkcycleL' ? 'l' : 'r', true)) setActive(btn);
         break;
       }
       case 'walkapp': {

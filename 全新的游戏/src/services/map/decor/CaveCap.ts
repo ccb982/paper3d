@@ -200,7 +200,25 @@ export function buildCaveCaps(
   geo.setAttribute('color', new THREE.BufferAttribute(col8, 4, true));
   geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uv), 2));
   geo.setIndex(new THREE.BufferAttribute(indices, 1));
-  geo.computeBoundingSphere();
+  // ★ 视锥裁剪使用 CPU 局部米制包围体；GPU 的地形 decPos 才会将 normalized
+  // U16 position 解码回米制。computeBoundingSphere() 直接读 position 会得到
+  // 位于 chunk 角附近、半径不足 1m 的错误球，即使膨胀 12m 仍会误裁真实洞顶。
+  // 原始浮点坐标已经是 decor 层的 chunk 角坐标；量化/解码是各轴单调映射，
+  // 只需对 min/max 同样执行一次编码和解码，覆盖实际 GPU 顶点（含 clamp）。
+  const bounds = new THREE.Box3().setFromArray(meshPos);
+  if (terrainMaterial) {
+    const roundTrip = (v: number, off: number, span: number): number =>
+      off + toU16((v - off) / span) * span / 65535;
+    for (const p of [bounds.min, bounds.max]) {
+      p.set(roundTrip(p.x, POS_XZ_OFF, POS_XZ_SPAN),
+        roundTrip(p.y, POS_Y_OFF, POS_Y_SPAN),
+        roundTrip(p.z, POS_XZ_OFF, POS_XZ_SPAN));
+    }
+  }
+  // GPU float32 解码、世界变换与包围球角点平方距离的微小舍入误差。
+  bounds.expandByScalar(0.001);
+  geo.boundingBox = bounds;
+  geo.boundingSphere = bounds.getBoundingSphere(new THREE.Sphere());
   const mesh = new THREE.Mesh(geo, terrainMaterial ?? FALLBACK_MAT);
   // ★ 借用材质标记：disposeVisual 不得释放（材质归地形顶面网格所有）
   (mesh.userData as { decorKind?: string; borrowedMaterial?: boolean }).decorKind = 'decor';

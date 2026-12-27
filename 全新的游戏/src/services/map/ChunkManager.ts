@@ -5029,6 +5029,8 @@ const key2 = chunkKeyOf(cx, cz);
     const topMat = Array.isArray(topM2) ? (topM2[0] ?? null) : (topM2 ?? null);
     const cap = buildCaveCaps(cx, cz, this.raster.worldSeed, cd.caveCap, topMat);
     if (cap) {
+      // 与初次装配共用同一装饰包围球余量；不能在破坏重建时退回错误/不一致的裁剪。
+      this.inflateDecorCull(cap.mesh);
       if (parent) parent.add(cap.mesh);
       else this.pendingDecorJobs.set(key, { cx, cz, maps: null as unknown as ChunkMaps, mode: 'full' });
       this.caveMeshes.set(key, cap.mesh as THREE.Mesh);

@@ -711,9 +711,16 @@ export class FastWalkEngine {
       // 首步准备：必须先把重心/载荷真正移到支撑脚，且支撑脚抓地与横向速度收敛，
       // 再允许抬另一只脚；否则二次蹲起后的偏载站姿直接进单支撑会摔。
       const firstStep = this.completedSteps === 0;
-      const loadMin = envNum('SQC_FAST_PREP_LOAD_MIN', firstStep ? 0.65 : 0.55);
+      // 转向首步：两脚静止站姿约 50/50 承重；原 0.65 负载门控在网页随机站姿/低帧率下
+      // 可能永远等不到（prepare 卡死 0 步），转向只要求支撑脚确实接触且有基本承重。
+      const loadMin = this.turnMode
+        ? Math.min(0.5, envNum('SQC_FAST_TURN_PREP_LOAD_MIN', 0.5))
+        : envNum('SQC_FAST_PREP_LOAD_MIN', firstStep ? 0.65 : 0.55);
       const loadReady = sf.contact && sf.fz >= loadMin * weight;
-      const gripReady = !firstStep || sf.gripOk !== false;
+      // 转向首步：站姿残余 degrded 多来自踝滚转/脚掌余量，并不等于打滑；
+      // 只拒绝 Stage0 真正 slipping/lost，避免网页静止站立被 gripOk 全量条件永久卡在 prepare。
+      const turnGripHealthy = sf.gripState !== 'slipping' && sf.gripState !== 'lost' && sf.gripLevel !== 'lost';
+      const gripReady = !firstStep || (this.turnMode ? turnGripHealthy : sf.gripOk !== false);
       const velReady = !firstStep || Math.hypot(st.comVX, st.comVZ) <= envNum('SQC_FAST_PREP_SPEED_MAX', 0.30);
       const dcmCap = envNum('SQC_FAST_PREP_DCM_MARGIN', firstStep ? 0.018 : margin);
       const xiZCap = st.comZ + st.comVZ / wpNow;
@@ -1376,8 +1383,13 @@ export class FastWalkEngine {
       const x0 = this.swingStart[0], z0 = this.swingStart[2];
       const sx = mix(x0, swingTargetX, smooth(swingU));
       const sz = mix(z0, swingTargetZ, smooth(swingU));
-      // 摆动期脚朝向从起摆实测 yaw 平滑转到本步目标 yaw（转向步不再瞬间扭脚）。
-      const pathYaw = anchorSwing.foot.yaw + (yawTargetWorld - anchorSwing.foot.yaw) * smooth(swingU);
+      // 摆动期脚朝向从起摆实测 yaw 平滑转到本步目标 yaw；目标 yaw 累计可能超过 ±π，
+      // 必须按相对起摆脚的最短有符号差 wrap，否则 180°/360° 处会绕一整圈甩脚。
+      const swingYawDelta = Math.atan2(
+        Math.sin(yawTargetWorld - anchorSwing.foot.yaw),
+        Math.cos(yawTargetWorld - anchorSwing.foot.yaw),
+      );
+      const pathYaw = anchorSwing.foot.yaw + swingYawDelta * smooth(swingU);
       const path = new SingleLegFootPath(w, this.swing, anchorSwing.joints, {
         x: x0, y: this.swingStart[1], z: z0, yaw: pathYaw,
       }, this.turnSolveHeading(this.swing, pathYaw, worldAngles(pq)[1]));

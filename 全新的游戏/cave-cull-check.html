@@ -1,0 +1,81 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><title>Cave roof culling check</title></head><body><script type="module">
+import * as THREE from 'three';
+import { generateChunk, CHUNK_SIZE, BLOCKS_PER_SIDE } from '/src/services/map/ChunkGenerator.ts';
+import { setTestPreset } from '/src/services/map/TerrainPresets.ts';
+import { buildCaveCaps } from '/src/services/map/decor/CaveCap.ts';
+import { TerrainMaterial } from '/src/services/map/TerrainMaterial.ts';
+import { POS_XZ_OFF, POS_XZ_SPAN, POS_Y_OFF, POS_Y_SPAN } from '/src/services/map/FaceBuild.ts';
+import { ChunkManager } from '/src/services/map/ChunkManager.ts';
+import { chunkKeyOf } from '/src/services/map/RasterMap.ts';
+const report={cases:0,oldMisses:0,newMisses:0,offscreen:true,decodedBounds:true,rebuild:true,physicsUnchanged:true,render:true};
+const white=new THREE.DataTexture(new Uint8Array([255,255,255,255]),1,1);white.needsUpdate=true;
+const mat=new TerrainMaterial(white,white,white,undefined,true);
+const scene=new THREE.Scene(),renderer=new THREE.WebGLRenderer({antialias:false});
+renderer.setSize(256,256);document.body.append(renderer.domElement);
+const camera=new THREE.PerspectiveCamera(37,1,.1,110);
+const frustum=new THREE.Frustum(),prj=new THREE.Matrix4();
+const v=new THREE.Vector3();
+function setupCamera(target,offset){
+ camera.position.copy(target).add(offset);camera.up.set(0,1,0);camera.lookAt(target);camera.updateMatrixWorld(true);
+ frustum.setFromProjectionMatrix(prj.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+}
+function contained(mesh){
+ const g=mesh.geometry,a=g.getAttribute('position');
+ for(let i=0;i<a.count;i++){
+  if(a.normalized)v.set(a.getX(i)*POS_XZ_SPAN+POS_XZ_OFF,a.getY(i)*POS_Y_SPAN+POS_Y_OFF,a.getZ(i)*POS_XZ_SPAN+POS_XZ_OFF);
+  else v.fromBufferAttribute(a,i);
+  if(!g.boundingBox.containsPoint(v)||!g.boundingSphere.containsPoint(v)){console.log('BOUNDS FAILURE',JSON.stringify({normal:a.normalized,p:v.toArray(),min:g.boundingBox.min.toArray(),max:g.boundingBox.max.toArray(),radius:g.boundingSphere.radius,distance:g.boundingSphere.center.distanceTo(v),box:g.boundingBox.containsPoint(v)}));return false;}
+ }
+ return true;
+}
+function capCenters(cd,cx,cz){
+ return [...cd.caveCap].flatMap((y,i)=>Number.isFinite(y)?[new THREE.Vector3(cx*CHUNK_SIZE+(i%BLOCKS_PER_SIDE)*4+2,y,cz*CHUNK_SIZE+Math.floor(i/BLOCKS_PER_SIDE)*4+2)]:[]);
+}
+function verify(mesh,centers){
+ const g=mesh.geometry;
+ report.decodedBounds&&=contained(mesh);
+ const correct=g.boundingSphere.clone();g.computeBoundingSphere();const old=g.boundingSphere.clone();old.radius+=12;g.boundingSphere=correct;
+ for(const center of centers)for(const offset of [new THREE.Vector3(0,8,2),new THREE.Vector3(0,-4,2),new THREE.Vector3(8,5,0)]){
+  setupCamera(center,offset);
+  if(!frustum.containsPoint(center))throw Error('fixture target not visible');
+  g.boundingSphere=old;
+  if(!frustum.intersectsObject(mesh))report.oldMisses++;
+  g.boundingSphere=correct;
+  if(!frustum.intersectsObject(mesh))report.newMisses++;
+  report.cases++;
+ }
+ // Actual terrain vertex shader must render when the camera aims at the roof.
+ const center=centers[Math.floor(centers.length/2)];
+ setupCamera(center,new THREE.Vector3(0,8,2));renderer.render(scene,camera);
+ report.render&&=renderer.info.render.calls>0;
+ setupCamera(center.clone().add(new THREE.Vector3(160,0,160)),new THREE.Vector3(0,8,2));
+ report.offscreen&&=!frustum.intersectsObject(mesh);
+ renderer.render(scene,camera);report.offscreen&&=renderer.info.render.calls===0;
+}
+setTestPreset('cave');
+try{
+ for(const [seed,cx,cz] of [[12345,0,0],[827,-4,3],[275,6,-8],[42,2,3]]){
+  const cd=generateChunk(seed,cx,cz),centers=capCenters(cd,cx,cz);
+  if(!centers.length)throw Error('missing generated roof');
+  const cap=buildCaveCaps(cx,cz,seed,cd.caveCap,mat);
+  const chunk=new THREE.Group();chunk.position.set((cx+.5)*CHUNK_SIZE,0,(cz+.5)*CHUNK_SIZE);
+  const decor=new THREE.Group();decor.position.set(-CHUNK_SIZE/2,0,-CHUNK_SIZE/2);chunk.add(decor);decor.add(cap.mesh);scene.add(chunk);scene.updateMatrixWorld(true);
+  // Same padding used by production when the decor layer is first assembled.
+  const mgr=Object.assign(Object.create(ChunkManager.prototype),{
+   raster:{getChunkData:()=>cd,worldSeed:seed},terrainVisuals:new Map([[chunkKeyOf(cx,cz),{top:{material:mat}}]]),
+   caveMeshes:new Map([[chunkKeyOf(cx,cz),cap.mesh]]),caveBodies:new Map([[chunkKeyOf(cx,cz),1]]),
+   pendingDecorJobs:new Map(),host:{destroyGround:()=>{},createGround:(x,z,pv,pi)=>{report.physicsUnchanged&&=pv instanceof Float32Array&&pi instanceof Uint32Array;return 2;}}
+  });
+  mgr.inflateDecorCull(decor);
+  verify(cap.mesh,centers);
+  const bi=cd.caveCap.findIndex(Number.isFinite),bx=cx*BLOCKS_PER_SIDE+bi%BLOCKS_PER_SIDE,bz=cz*BLOCKS_PER_SIDE+Math.floor(bi/BLOCKS_PER_SIDE);
+  const before=cap.mesh,ret=mgr.digCaveCap(cx,cz,bx,bz),after=mgr.caveMeshes.get(chunkKeyOf(cx,cz));
+  report.rebuild&&=ret&&Number.isNaN(cd.caveCap[bi])&&before.parent===null&&after?.parent===decor;
+  scene.updateMatrixWorld(true);
+  verify(after,capCenters(cd,cx,cz));
+  after.geometry.dispose();scene.remove(chunk);
+  const fallback=buildCaveCaps(cx,cz,seed,cd.caveCap,null);report.decodedBounds&&=contained(fallback.mesh);fallback.mesh.geometry.dispose();
+ }
+}finally{setTestPreset(null);mat.dispose();white.dispose();renderer.dispose();}
+window.caveReport=report;document.body.dataset.ready='yes';
+</script></body></html>
