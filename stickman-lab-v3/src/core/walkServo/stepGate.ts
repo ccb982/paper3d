@@ -125,7 +125,7 @@ export function resolveGateSpec(kind: StepKind, isTurnPlan: boolean, psi: number
   };
   if (!turn) return base;
   let latTol = envNum('SQC_FAST_TURN_DOUBLE_COM_LAT_TOL', 0.06);
-  const latHi = envNum('SQC_FAST_TURN_DOUBLE_COM_LAT_TOL_HI', 0.04);
+  const latHi = envNum('SQC_FAST_TURN_DOUBLE_COM_LAT_TOL_HI', 0.045);
   if (latHi >= 0 && Math.abs(psi) >= envNum('SQC_FAST_TURN_DOUBLE_COM_LAT_TOL_HI_YAW', 1.4)) latTol = latHi;
   return {
     ...base,
@@ -167,11 +167,7 @@ export function evaluateDoubleSupportGate(inp: DoubleGateInput): DoubleGateOutpu
       const dxX = xcX - sf.footX, dzX = xcZ - sf.footZ;
       const luX = cX * dxX - sX * dzX;
       const lvX = sX * dxX + cX * dzX;
-      let latSlack = Math.max(0, envNum('SQC_FAST_TURN_DOUBLE_LAT_SLACK', 0.012));
-      const slackHi = envNum('SQC_FAST_TURN_DOUBLE_LAT_SLACK_HI', -1);
-      if (slackHi >= 0 && Math.abs(inp.yawDelta) >= envNum('SQC_FAST_TURN_DOUBLE_LAT_SLACK_HI_YAW', 2.4)) {
-        latSlack = Math.max(latSlack, slackHi);
-      }
+      const latSlack = Math.max(0, envNum('SQC_FAST_TURN_DOUBLE_LAT_SLACK', 0.02));
       xcomOk = Math.abs(luX) <= Math.max(0.01, inp.footLocalL - spec.xcomMargin)
         && Math.abs(lvX) <= Math.max(0.005, inp.footLocalW - spec.xcomMargin + latSlack);
     } else xcomOk = false;

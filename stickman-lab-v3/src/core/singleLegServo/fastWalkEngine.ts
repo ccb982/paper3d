@@ -1121,7 +1121,8 @@ export class FastWalkEngine {
         xRef: feetMidX, vRef: 0, aRef: 0,
         latRef: { z: feetMidZ, vz: 0, az: 0 }, pelvisYaw0: this.pelvisYaw0,
       });
-      const kH = envNum('SQC_FAST_HOLD_KP', 6.0), dH = envNum('SQC_FAST_HOLD_KD', 8.0);
+      const kH = this.turnMode ? envNum('SQC_FAST_TURN_HOLD_KP', 10.0) : envNum('SQC_FAST_HOLD_KP', 6.0);
+      const dH = this.turnMode ? envNum('SQC_FAST_TURN_HOLD_KD', 10.0) : envNum('SQC_FAST_HOLD_KD', 8.0);
       trackingGains = { kpX: kH, kvX: dH, kpZ: kH, kvZ: dH, accClampX: 1.6, accClampZ: 1.6 };
     } else if (this.mode === 'prep') {
       gaitRef = resolveWalkGaitReference({

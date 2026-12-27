@@ -1,0 +1,58 @@
+<!doctype html><html lang="zh-CN"><meta charset="UTF-8"><title>Crystal fracture check</title><body style="margin:0;background:#18202a;color:white;font:15px sans-serif"><script type="module">
+import * as THREE from 'three';
+import { crystalGeometryFor,crystalBreakPiece,crystalRemovedCount,crystalMaterial,forEachCrystalWorldTip,buildPropLayer,mapDecorByKey } from '/src/services/map/decor/MapEntityDecorBase.ts';
+import {ChunkManager} from '/src/services/map/ChunkManager.ts';
+import {RasterMap,chunkKeyOf} from '/src/services/map/RasterMap.ts';
+const params=mapDecorByKey('depleted_crystal').geometry.params,report={variants:[],everyHit:true,exactVolume:true,healthyPeak:true,texture:true,stageGeometry:true,impact:true,pool:true};
+const material=crystalMaterial(params);
+report.texture=!!material.map&&material.map.image.width===256&&material.vertexColors;
+function volume(g){
+ const a=g.getAttribute('position').array;let v=0;
+ for(let i=0;i<a.length;i+=9){v+=(a[i]*(a[i+4]*a[i+8]-a[i+5]*a[i+7])+a[i+1]*(a[i+5]*a[i+6]-a[i+3]*a[i+8])+a[i+2]*(a[i+3]*a[i+7]-a[i+4]*a[i+6]))/6;}
+ return v;
+}
+for(let v=0;v<4;v++){
+ const count=crystalRemovedCount(v,100,100,params),g=crystalGeometryFor(v,0,params);g.computeBoundingBox();
+ const early=crystalGeometryFor(v,3,params);early.computeBoundingBox();
+ report.healthyPeak&&=Math.abs(g.boundingBox.max.y-early.boundingBox.max.y)<.0001;
+ let maxError=0;
+ for(let r=1;r<=count;r++){
+   const a=crystalGeometryFor(v,r-1,params),b=crystalGeometryFor(v,r,params),piece=crystalBreakPiece(v,r,params);
+   if(!piece){report.stageGeometry=false;continue;}
+   const error=Math.abs(volume(a)-volume(b)-volume(piece.geo));maxError=Math.max(maxError,error);
+   if(!piece.geo.getAttribute('uv')||!b.getAttribute('color'))report.stageGeometry=false;
+ }
+ // Sliver clipping is geometrically conservative for the underlying closed columns.
+ report.exactVolume&&=maxError<.02;
+ for(let budget=60;budget<=100;budget++)for(let got=0;got<budget-3;got+=3)if(crystalRemovedCount(v,got+3,budget,params)<=crystalRemovedCount(v,got,budget,params))report.everyHit=false;
+ report.variants.push({variant:v,count,maxError,initialHeight:g.boundingBox.max.y,firstThree:early.boundingBox.max.y});
+}
+const scene=new THREE.Scene(),raster=new RasterMap(42);raster.ensureData(0,0);const key=chunkKeyOf(0,0);
+const plans=Array.from({length:4},(_,v)=>({propKey:'depleted_crystal',x:8+v*5,y:0,z:10,scale:1.1,rotY:.2,variant:v,sink:0}));
+const layer=buildPropLayer(plans,{cx:0,cz:0,originX:0,originZ:0,planIdx:[0,1,2,3],removedOf:()=>0});
+scene.add(layer);let rebuild=0;
+const chunks=Object.assign(Object.create(ChunkManager.prototype),{scene,raster,decorCache:new Map([[key,{props:plans}]]),propLayers:new Map([[key,layer]]),shards:[],crystalShardPool:[],refreshPropLayer:()=>{rebuild++;}});
+const old=Math.random;Math.random=()=>.2;
+for(let i=0;i<4;i++){
+ let mesh;layer.traverse(o=>{if(o.userData.crystalPlanIndex===i)mesh=o});
+ const initialScale=mesh.scale.clone(),initialGeo=mesh.geometry;
+ const r=chunks.mineCrystalProp(0,0,i,plans[i].x,0,10);
+ report.impact&&=r.iron===3&&r.shard&&!r.gone&&mesh.geometry!==initialGeo&&mesh.scale.equals(initialScale)&&rebuild===i&&chunks.shards.length>0;
+ while(!chunks.isPropGone(0,0,i)){const g=mesh.geometry,hit=chunks.mineCrystalProp(0,0,i,plans[i].x,0,10);if(!hit.gone)report.impact&&=hit.shard&&mesh.geometry!==g&&mesh.scale.equals(initialScale);}
+}
+Math.random=old;
+report.pool=chunks.shards.length<=96&&rebuild===4;
+chunks.tickCrystalShards(3);report.pool&&=chunks.shards.length===0&&chunks.crystalShardPool.length<=96;
+// Visual QA: same variant at original, 35% and 70% collected, identical external scale.
+const gallery=new THREE.Scene();gallery.background=new THREE.Color(0x202a32);
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(30,20),new THREE.MeshStandardMaterial({color:0x3a4348,roughness:1}));ground.rotation.x=-Math.PI/2;gallery.add(ground);
+for(let i=0;i<3;i++){
+ const g=crystalGeometryFor(0,crystalRemovedCount(0,[0,35,70][i],100,params),params);
+ const m=new THREE.Mesh(g,material);m.position.x=(i-1)*3;m.rotation.y=.35;gallery.add(m);
+}
+gallery.add(new THREE.HemisphereLight(0xcfe2f7,0x524941,2.1));
+const sun=new THREE.DirectionalLight(0xffe8ce,3);sun.position.set(3,7,5);gallery.add(sun);
+const camera=new THREE.OrthographicCamera(-5.2,5.2,3.35,-3.35,.1,50);camera.position.set(2,4,10);camera.lookAt(0,1.6,0);
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(1000,650);renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.render(gallery,camera);document.body.append(renderer.domElement);
+window.crystalReport=report;document.body.dataset.ready='yes';
+</script></body></html>

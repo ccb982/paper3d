@@ -15,6 +15,7 @@
 // ============================================================
 
 import * as THREE from 'three';
+import { crystalSolid, fractureColumn, crystalSurfaceGeometry, crystalTexture, disposeCrystalTexture, type CrystalColumn, type CrystalSolid } from './CrystalFracture';
 import { hash2 } from '../TerrainNoise';
 import { tileById, type TileDef } from '../Tiles';
 import { LOD_RANGES } from '../../visibility';
@@ -204,7 +205,7 @@ export const FOUNDATION_PROP_GROUP = 'foundation';
 //   ★ 地面为主、总体 ~0.5%（用户定稿）：ground+platform 双角色都长，
 //     地面方格多于高台 → 晶簇多数落在地面平地；perCellProb 0.005。
 //   ★ 2026-11-28 击打开采：每命中一次按「累计采集量」产出异铁（ChunkManager.mineCrystalProp），
-//     每收满 CRYSTAL_SHARD_EVERY 个掉一小块碎片（视觉），累计到 CRYSTAL_YIELD_* 区间
+//     每次按采集进度剥落预计算的小晶片，累计到 CRYSTAL_YIELD_* 区间
 //     的随机总量后整颗采空消失。★ 状态**每天重置**（不跨天缓存）。
 registerMapDecor(new MapEntityDecorBase({
   key: 'depleted_crystal', label: '耗尽原石晶体', groups: [FOUNDATION_PROP_GROUP],
@@ -220,8 +221,6 @@ registerMapDecor(new MapEntityDecorBase({
 /** ★ 单颗晶体可采出的异铁总量范围（用户 2026-11-28：保证 60~100 个） */
 export const CRYSTAL_YIELD_MIN = 60;
 export const CRYSTAL_YIELD_MAX = 100;
-/** ★ 每采满这么多异铁掉一小块（视觉反馈；一颗约 5~8 次） */
-export const CRYSTAL_SHARD_EVERY = 12;
 
 // ★ 水泥台座不在本库（独立结构模块 decor/CementPlinth.ts）：
 //   4×4 整格正置铺满高台、顶面进 RasterMap.surfaceHeightAt 叠加层
@@ -416,7 +415,7 @@ export interface PropRenderContext {
   /** ★ 实例 → 装饰计划序号（planChunkProps 输出下标；与 ChunkManager propRegistry.index 对齐） */
   planIdx?: number[];
   /** ★ 该计划序号的已掉块数（晶体真实掉块用；缺省 0 = 完整） */
-  removedOf?: (planIndex: number) => number;
+  removedOf?: (planIndex: number, variant?:number) => number;
 }
 
 export interface PropRenderer {
@@ -581,23 +580,7 @@ export function buildTrapezoidPlinth(params: Record<string, number>): THREE.Buff
  */
 export function buildCrystalCluster(params: Record<string, number>, variant: number): THREE.BufferGeometry {
   const parts = buildCrystalClusterParts(params, variant);
-  return mergeCrystalParts(parts)!;
-}
-
-/** 若干晶块 → 合并 BufferGeometry（skip = 要丢弃的块下标；全丢 → null） */
-function mergeCrystalParts(parts: number[][], skip?: Set<number>): THREE.BufferGeometry | null {
-  const V: number[] = [];
-  for (let i = 0; i < parts.length; i++) {
-    if (skip && skip.has(i)) continue;
-    const p = parts[i];
-    for (let k = 0; k < p.length; k++) V.push(p[k]);
-  }
-  if (V.length === 0) return null;
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(V, 3));
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
+  return crystalSurfaceGeometry(parts.map(crystalSolid))!;
 }
 
 /**
@@ -665,8 +648,9 @@ function buildCrystalClusterParts(params: Record<string, number>, variant: numbe
     for (let k = 0; k < sides; k++) {
       const k1 = (k + 1) % sides;
       tr(0, yF, 0);
-      tr(R0[k1 * 3], R0[k1 * 3 + 1], R0[k1 * 3 + 2]);
+      // 底盖向外（-Y）；保持顶点位置不变，分裂后闭合碎片绕向一致。
       tr(R0[k * 3], R0[k * 3 + 1], R0[k * 3 + 2]);
+      tr(R0[k1 * 3], R0[k1 * 3 + 1], R0[k1 * 3 + 2]);
     }
     // 侧壁（下环→上环 的四边形；绕向沿用台座已验证朝外序）
     const lateral = (A: number[], B: number[]): void => {
@@ -812,116 +796,93 @@ function buildCrystalClusterParts(params: Record<string, number>, variant: numbe
 
 // ---- ★ 晶体分块缓存（真实掉块的母体/碎片几何；按 variant+noise 共享，模式退出前常驻） ----
 interface CrystalPartsInfo {
-  parts: number[][];
-  /** 脱落顺序（parts 下标，不含底座 0）：按最高点升序 —— 矮小块先掉、主峰最后 */
-  order: number[];
-  /** 各块包围盒中心 + 最高点 */
-  boxes: { cx: number; cy: number; cz: number; maxY: number }[];
+  base: CrystalSolid;
+  columns: CrystalColumn[];
+  order: {column:number;step:number}[];
 }
 const CRYSTAL_PARTS_CACHE = new Map<string, CrystalPartsInfo>();
-/** 已掉块数 → 母体剩余几何（null = 全掉光） */
 const CRYSTAL_SURVIVOR_GEO = new Map<string, THREE.BufferGeometry | null>();
-/** 第 n 次掉块的碎片几何（质心为原点）+ 质心 */
-const CRYSTAL_PIECE_CACHE = new Map<
-  string, { geo: THREE.BufferGeometry; center: [number, number, number] } | null
->();
+const CRYSTAL_PIECE_CACHE = new Map<string,{geo:THREE.BufferGeometry;center:[number,number,number]}|null>();
 
-function crystalPartsInfo(variant: number, params: Record<string, number>): CrystalPartsInfo {
-  const noise = params.noise ?? 0.12;
-  const key = `v${variant}|n${noise}`;
-  const hit = CRYSTAL_PARTS_CACHE.get(key);
-  if (hit) return hit;
-  const parts = buildCrystalClusterParts(params, variant);
-  const boxes = parts.map((p) => {
-    let minX = Infinity, minY = Infinity, minZ = Infinity;
-    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-    for (let i = 0; i < p.length; i += 3) {
-      const x = p[i], y = p[i + 1], z = p[i + 2];
-      if (x < minX) minX = x; if (x > maxX) maxX = x;
-      if (y < minY) minY = y; if (y > maxY) maxY = y;
-      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
-    }
-    return { cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, cz: (minZ + maxZ) / 2, maxY };
-  });
-  const order: number[] = [];
-  for (let i = 1; i < parts.length; i++) order.push(i);
-  order.sort((a, b) => (boxes[a].maxY - boxes[b].maxY) || (a - b));
-  const info: CrystalPartsInfo = { parts, order, boxes };
-  CRYSTAL_PARTS_CACHE.set(key, info);
-  return info;
+function crystalPartsInfo(variant:number,params:Record<string,number>):CrystalPartsInfo{
+  const key='v'+variant+'|n'+(params.noise??.12);
+  const hit=CRYSTAL_PARTS_CACHE.get(key);if(hit)return hit;
+  const raw=buildCrystalClusterParts(params,variant);
+  const columns=raw.slice(1).map((part,i)=>fractureColumn(part,variant,i));
+  const ranked=columns.map((c,i)=>({c,i})).sort((a,b)=>b.c.maxY-a.c.maxY);
+  // Keep the highest central silhouette during the first rounds. Successive chips
+  // jump between different crystalline facets instead of shrinking the whole mass.
+  const primary=ranked.filter((x,i)=>i===0||x.c.maxY>2.8).map(x=>x.i);
+  const outer=ranked.filter(x=>!primary.includes(x.i)).sort((a,b)=>{
+    const ha=a.c.maxY-a.c.minY,hb=b.c.maxY-b.c.minY;
+    return (hb>.6?1:0)-(ha>.6?1:0)||a.i-b.i;
+  }).map(x=>x.i);
+  const order:{column:number;step:number}[]=[];
+  const push=(ids:number[],step:number)=>{for(const column of ids)if(step<columns[column].pieces.length)order.push({column,step});};
+  push(outer,0);push(outer,1);push(primary,0);push(outer,2);push(primary,1);push(outer,3);push(primary,2);push(primary,3);
+  const info={base:crystalSolid(raw[0]),columns,order};
+  CRYSTAL_PARTS_CACHE.set(key,info);return info;
 }
 
-/**
- * ★ 母体剩余几何（2026-11-28）：已掉去 removedCount 块之后的晶簇。
- * 缓存的共享几何（userData.decorShared → ChunkManager 不得释放）；全掉光 → null。
- */
-export function crystalGeometryFor(
-  variant: number, removedCount: number, params: Record<string, number>,
-): THREE.BufferGeometry | null {
-  const info = crystalPartsInfo(variant, params);
-  const noise = params.noise ?? 0.12;
-  const r = Math.max(0, Math.min(Math.floor(removedCount), info.order.length));
-  const key = `v${variant}|n${noise}|r${r}`;
-  if (CRYSTAL_SURVIVOR_GEO.has(key)) return CRYSTAL_SURVIVOR_GEO.get(key)!;
-  const geo = mergeCrystalParts(info.parts, new Set(info.order.slice(0, r)));
-  if (geo) geo.userData.decorShared = true;
-  CRYSTAL_SURVIVOR_GEO.set(key, geo);
-  return geo;
+/** A hit collects 3~6 units. Convert progress to real visible fragments proportional
+ * to this crystal's own yield, so every hit (including the last) has an actual loss. */
+export function crystalRemovedCount(variant:number,collected:number,budget:number,params:Record<string,number>):number{
+  if(collected<=0||budget<=0)return 0;
+  const n=crystalPartsInfo(variant,params).order.length;
+  return Math.min(n,Math.max(1,Math.floor(collected*n/budget)));
+}
+function crystalStage(info:CrystalPartsInfo,removed:number):number[]{
+  const stages=info.columns.map(()=>0);
+  for(let i=0;i<Math.min(Math.max(0,Math.floor(removed)),info.order.length);i++){
+    const order=info.order[i];stages[order.column]=order.step+1;
+  }
+  return stages;
 }
 
-/** The last vertex of each column is its authored apex. Reuse the same surviving
- * part order and transform as the renderer; no extra mesh/collider or noise.
- * The disk (part 0) is never a sharp tip. */
+export function crystalGeometryFor(variant:number,removedCount:number,params:Record<string,number>):THREE.BufferGeometry|null{
+  const info=crystalPartsInfo(variant,params);
+  const r=Math.max(0,Math.min(Math.floor(removedCount),info.order.length));
+  const key='v'+variant+'|n'+(params.noise??.12)+'|r'+r;
+  if(CRYSTAL_SURVIVOR_GEO.has(key))return CRYSTAL_SURVIVOR_GEO.get(key)!;
+  const stage=crystalStage(info,r);
+  const geo=crystalSurfaceGeometry([info.base,...info.columns.map((c,i)=>c.remainder[stage[i]])]);
+  if(geo)geo.userData.decorShared=true;
+  CRYSTAL_SURVIVOR_GEO.set(key,geo);return geo;
+}
+
+/** Only authored sharp tips still present in the remaining geometry. Fracture
+ * caps are blunt; removing a peak also removes its previous fall contact tip. */
 export function forEachCrystalWorldTip(p:PlannedProp,worldX:number,worldZ:number,removed:number,cb:(x:number,y:number,z:number)=>void):void{
   const def=mapDecorByKey(p.propKey);if(def?.geometry?.type!=='crystal')return;
   const vc=Math.max(1,def.variantCount??INST_VARIANT_COUNT),v=p.variant%vc;
-  const info=crystalPartsInfo(v,def.geometry.params??{}),c=Math.cos(p.rotY),s=Math.sin(p.rotY);
+  const info=crystalPartsInfo(v,def.geometry.params??{}),stage=crystalStage(info,removed),c=Math.cos(p.rotY),s=Math.sin(p.rotY);
   const sy=p.scale*(.85+.15*(v/vc));
-  for(let i=Math.max(0,Math.floor(removed));i<info.order.length;i++){
-    const a=info.parts[info.order[i]],n=a.length;
-    const x=a[n-3]*p.scale,y=a[n-2]*sy,z=a[n-1]*p.scale;
+  for(let i=0;i<info.columns.length;i++){
+    const col=info.columns[i],a=col.remainder[stage[i]].pos,tip=col.apex;
+    let exists=false;
+    for(let j=0;j<a.length;j+=3)if(Math.abs(a[j]-tip.x)+Math.abs(a[j+1]-tip.y)+Math.abs(a[j+2]-tip.z)<1e-6){exists=true;break;}
+    if(!exists)continue;
+    const x=tip.x*p.scale,y=tip.y*sy,z=tip.z*p.scale;
     cb(worldX+c*x+s*z,p.y+y,worldZ-s*x+c*z);
   }
 }
 
-/**
- * ★ 第 removedCount 次掉块对应的那块碎片（2026-11-28）：
- * 几何以该块包围盒中心为原点 → 下落时可原地自转，不会绕晶簇根甩大弧。
- * 返回的 center 是原块心（母体局部坐标），调用方用实例变换把它放到世界上。
- */
-export function crystalBreakPiece(
-  variant: number, removedCount: number, params: Record<string, number>,
-): { geo: THREE.BufferGeometry; center: [number, number, number] } | null {
-  const info = crystalPartsInfo(variant, params);
-  const noise = params.noise ?? 0.12;
-  const key = `v${variant}|n${noise}|b${removedCount}`;
-  const hit = CRYSTAL_PIECE_CACHE.get(key);
-  if (hit !== undefined) return hit;
-  let out: { geo: THREE.BufferGeometry; center: [number, number, number] } | null = null;
-  if (removedCount >= 1 && removedCount <= info.order.length) {
-    const pi = info.order[removedCount - 1];
-    const b = info.boxes[pi];
-    const src = info.parts[pi];
-    const V: number[] = new Array(src.length);
-    for (let i = 0; i < src.length; i += 3) {
-      V[i] = src[i] - b.cx;
-      V[i + 1] = src[i + 1] - b.cy;
-      V[i + 2] = src[i + 2] - b.cz;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(V, 3));
-    geo.computeVertexNormals();
-    geo.computeBoundingSphere();
-    geo.userData.decorShared = true;
-    out = { geo, center: [b.cx, b.cy, b.cz] };
-  }
-  CRYSTAL_PIECE_CACHE.set(key, out);
-  return out;
+export function crystalBreakPiece(variant:number,removedCount:number,params:Record<string,number>):{geo:THREE.BufferGeometry;center:[number,number,number]}|null{
+  const info=crystalPartsInfo(variant,params);
+  const key='v'+variant+'|n'+(params.noise??.12)+'|b'+removedCount;
+  if(CRYSTAL_PIECE_CACHE.has(key))return CRYSTAL_PIECE_CACHE.get(key)!;
+  const order=info.order[removedCount-1];
+  if(!order)return null;
+  const solid=info.columns[order.column].pieces[order.step];
+  const box=new THREE.Box3().setFromArray(solid.pos),center=box.getCenter(new THREE.Vector3()).toArray() as [number,number,number];
+  const geo=crystalSurfaceGeometry([solid],center);
+  const out=geo?{geo,center}:null;
+  if(geo)geo.userData.decorShared=true;
+  CRYSTAL_PIECE_CACHE.set(key,out);return out;
 }
 
-/** ★ 晶体共享材质（碎片下落用；与母体同材质同色） */
-export function crystalMaterial(params: Record<string, number>): THREE.Material {
-  return getSharedRockMat('depleted_crystal|crystal', params);
+export function crystalMaterial(params:Record<string,number>):THREE.Material{
+  return getSharedRockMat('depleted_crystal|crystal',params);
 }
 
 // ============================================================
@@ -1711,11 +1672,13 @@ function getSharedRock(key: string, type: string | undefined, params: Record<str
 function getSharedRockMat(key: string, params: Record<string, number>): THREE.MeshStandardMaterial {
   let mat = SHARED_MAT.get(key);
   if (!mat) {
+    const crystal=key==='depleted_crystal|crystal';
     mat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(params.color ?? 0x8a7f74),
-      roughness: 0.95, metalness: 0, flatShading: true,
+      color: new THREE.Color(crystal?0xffffff:(params.color ?? 0x8a7f74)),
+      map:crystal?crystalTexture():null,
+      roughness: crystal ? .66 : .95, metalness: crystal ? .13 : 0, flatShading: true,
       // ★ 植被等程序化几何用逐顶点色；薄叶双面可见（params 显式开启）
-      vertexColors: params.vertexColors === 1,
+      vertexColors: crystal||params.vertexColors === 1,
       side: params.doubleSide === 1 ? THREE.DoubleSide : THREE.FrontSide,
     });
     mat.userData.decorShared = true;
@@ -1754,11 +1717,12 @@ registerPropRenderer('instanced', {
       for (let i = 0; i < instances.length; i++) {
         const p = instances[i];
         const v = p.variant % VC;
-        const removed = removedOf && planIdx ? removedOf(planIdx[i]) : 0;
+        const removed = removedOf && planIdx ? removedOf(planIdx[i],v) : 0;
         const geo = crystalGeometryFor(v, removed, params);
         if (!geo) continue;   // 全掉光（通常已被采空过滤）
         const mesh = new THREE.Mesh(geo, getSharedRockMat(matKey, params));
         mesh.name = `${def.key}|v${v}`;
+        mesh.userData.crystalPlanIndex=planIdx?.[i];
         const yScale = 0.85 + 0.15 * (v / VC);
         mesh.position.set(p.x, p.y, p.z);
         mesh.rotation.y = p.rotY;
@@ -1798,6 +1762,10 @@ registerPropRenderer('instanced', {
     for (const mat of SHARED_MAT.values()) mat.dispose();
     SHARED_GEO.clear();
     SHARED_MAT.clear();
+    for(const g of CRYSTAL_SURVIVOR_GEO.values())g?.dispose();
+    for(const piece of CRYSTAL_PIECE_CACHE.values())piece?.geo.dispose();
+    CRYSTAL_SURVIVOR_GEO.clear();CRYSTAL_PIECE_CACHE.clear();CRYSTAL_PARTS_CACHE.clear();
+    disposeCrystalTexture();
   },
 });
 

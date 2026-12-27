@@ -67,8 +67,8 @@ import {
 import { planChunkDecals, type PlannedDecal } from './decor/TileDecalBase';
 import {
   planChunkProps, buildPropLayer, computePropVolumes, mapDecorByKey,
-  CRYSTAL_YIELD_MIN, CRYSTAL_YIELD_MAX, CRYSTAL_SHARD_EVERY,
-  crystalBreakPiece, crystalMaterial, forEachCrystalWorldTip,
+  CRYSTAL_YIELD_MIN, CRYSTAL_YIELD_MAX,
+  crystalBreakPiece, crystalMaterial, crystalGeometryFor, crystalRemovedCount, forEachCrystalWorldTip,
   type ChunkGroundHost, type PlannedProp,
 } from './decor/MapEntityDecorBase';
 // ★ 采集物植被（side-effect 注册：草丛/花丛/浆果丛/小树）
@@ -327,6 +327,8 @@ export class ChunkManager {
   private boss4D = false;
   /** ★ 晶体开采碎块动画（一次性视觉；落地或寿命到即移除，几何/材质共享不释放） */
   private shards: CrystalShardFx[] = [];
+  private crystalShardPool: THREE.Mesh[] = [];
+  private static readonly CRYSTAL_SHARD_LIMIT=96;
 
   // ---- ★ 构建预算队列：跨区爆发不再同帧全部构建 ----
   private queue: { cx: number; cz: number; rebuild: boolean }[] = [];
@@ -1684,6 +1686,7 @@ export class ChunkManager {
     // ★ 晶体碎块动画随 dispose 清场景（共享几何/材质保留）
     for (const s of this.shards) this.scene.remove(s.mesh);
     this.shards.length = 0;
+    this.crystalShardPool.length=0;
     this.pendingPatches.clear();
     this.patchRebuilds.clear();
     for (const id of this.apronBodies.values()) {
@@ -3828,12 +3831,10 @@ const key2 = chunkKeyOf(cx, cz);
     this.propRegistry.delete(key);
   }
 
-  /** ★ 晶体已掉块数查询（渲染器逐实例用）：floor(已采量 / 每块产量) */
-  private crystalRemovedOf(cx: number, cz: number): (planIndex: number) => number {
-    return (i) => {
-      const got = this.raster.crystalCollectedAt(cx, cz, i);
-      return got > 0 ? Math.floor(got / CRYSTAL_SHARD_EVERY) : 0;
-    };
+  /** 晶体剩余几何与尖端查询使用相同的累计采集进度，不缩放原件。 */
+  private crystalRemovedOf(cx: number, cz: number): (planIndex: number,variant?:number) => number {
+    const params=mapDecorByKey('depleted_crystal')?.geometry?.params??{};
+    return (i,v=0) => crystalRemovedCount(v,this.raster.crystalCollectedAt(cx,cz,i),this.crystalYieldOf(cx,cz,i),params);
   }
 
   /**
@@ -4185,7 +4186,7 @@ const key2 = chunkKeyOf(cx, cz);
         for(const p of list){
           if(p.key!=='depleted_crystal'||p.x<minX||p.x>maxX||p.z<minZ||p.z>maxZ||this.isPropGone(cx,cz,p.index))continue;
           const authored=plan.props[p.index];if(!authored||authored.propKey!==p.key)continue;
-          const removed=Math.floor(this.raster.crystalCollectedAt(cx,cz,p.index)/CRYSTAL_SHARD_EVERY);
+          const removed=this.crystalRemovedOf(cx,cz)(p.index,authored.variant%4);
           forEachCrystalWorldTip(authored,p.x,p.z,removed,(x,y,z)=>{
             if(y>=from.y||y<to.y||peakY-y<minDrop)return;
             const t=(from.y-y)/(from.y-to.y);if(t>=bestT)return;
@@ -5135,7 +5136,7 @@ const key2 = chunkKeyOf(cx, cz);
 
   /** ★ 晶体开采（2026-11-28 用户）：按「累计已采量」产出异铁，不再缩体/染色。
    *  单颗晶体总量 60~100（seed/chunk/序号确定性 → 同一天内卸载重载不变）；
-   *  每采满 CRYSTAL_SHARD_EVERY 个，母体上对应的那一块**真的剥离**并下抛；
+   *  按实际采集进度剥离小片晶体断面；每次命中都有可见缺口和碎片；
    *  采满 → 整颗消失。★ 状态存 RasterMap.crystalCollected（每天重置 → 晶体可再生）。
    *  返回本发产出：iron = 异铁数量；shard = 是否触发掉块；gone = 是否采空。 */
   mineCrystalProp(
@@ -5148,24 +5149,17 @@ const key2 = chunkKeyOf(cx, cz);
     const want = 3 + Math.floor(Math.random() * 4);          // 每发 3~6 个
     const iron = Math.min(want, budget - before);
     const after = this.raster.addCrystalCollected(cx, cz, index, iron);
-    const removedBefore = Math.floor(before / CRYSTAL_SHARD_EVERY);
-    const removedAfter = Math.floor(after / CRYSTAL_SHARD_EVERY);
-    const shard = removedAfter > removedBefore;
-    const gone = after >= budget;
-    let changed = false;
-    if (shard) {
-      // ★ 这一块真的从母体剥离：先在原位置生成掉落碎片，再重贴道具层让母体少一块
-      this.spawnCrystalPiece(cx, cz, index, removedAfter, wx, wy, wz);
-      changed = true;
-    }
-    if (gone) {
-      // ★ 采空：再把剩下的块崩掉两块（不写 harvestedStore —— 采集量本身即采空依据，
-      //   每天 beginDay 清量后晶体复活）
-      this.spawnCrystalPiece(cx, cz, index, removedAfter + 1, wx, wy, wz);
-      this.spawnCrystalPiece(cx, cz, index, removedAfter + 2, wx, wy, wz);
-      changed = true;
-    }
-    if (changed) this.refreshPropLayer(cx, cz);
+    const variant=(this.decorCache.get(chunkKeyOf(cx,cz))?.props[index]?.variant??0)%4;
+    const params=mapDecorByKey('depleted_crystal')?.geometry?.params??{};
+    const removedBefore=crystalRemovedCount(variant,before,budget,params);
+    const removedAfter=crystalRemovedCount(variant,after,budget,params);
+    const shard=removedAfter>removedBefore;
+    const gone=after>=budget;
+    // 每发剥离一到数小片，均从材质/位置完全相同的真实切面分离。
+    for(let r=removedBefore+1;r<=removedAfter;r++)this.spawnCrystalPiece(cx,cz,index,r,wx,wy,wz);
+    // 仅采空才重建装饰碰撞索引；每次受击只换目标晶体共享几何，避免整区植被重建。
+    if(gone)this.refreshPropLayer(cx,cz);
+    else if(shard)this.refreshCrystalGeometry(cx,cz,index,variant,removedAfter,params);
     return { iron, shard, gone };
   }
 
@@ -5178,7 +5172,18 @@ const key2 = chunkKeyOf(cx, cz);
     return CRYSTAL_YIELD_MIN + ((h >>> 0) % (CRYSTAL_YIELD_MAX - CRYSTAL_YIELD_MIN + 1));
   }
 
-  /** ★ 重贴本 chunk 道具层（晶体掉块后母体几何变化；地形/围裙/其它装饰不动） */
+  private refreshCrystalGeometry(cx:number,cz:number,index:number,variant:number,removed:number,params:Record<string,number>):void{
+    const layer=this.propLayers.get(chunkKeyOf(cx,cz));
+    if(!layer)return; // 未装配的区块下次由累计进度直接恢复。
+    const geo=crystalGeometryFor(variant,removed,params);
+    layer.traverse(node=>{
+      if(node.userData.crystalPlanIndex!==index||!(node as THREE.Mesh).isMesh)return;
+      const mesh=node as THREE.Mesh;
+      if(geo)mesh.geometry=geo;else mesh.visible=false;
+    });
+  }
+
+  /** ★ 重贴本 chunk 道具层（晶体完全采空后去掉碰撞；其它结构不动） */
   private refreshPropLayer(cx: number, cz: number): void {
     const key = chunkKeyOf(cx, cz);
     const group = this.meshes.get(key);
@@ -5202,7 +5207,13 @@ const key2 = chunkKeyOf(cx, cz);
     const variant = plan ? plan.variant % 4 : 0;
     const piece = crystalBreakPiece(variant, removedCount, params);
     if (!piece) return;
-    const mesh = new THREE.Mesh(piece.geo, crystalMaterial(params));
+    // 碎片实例池：上限后复用最早的视觉碎片，母体缺口/采集量不受影响。
+    if(this.shards.length>=ChunkManager.CRYSTAL_SHARD_LIMIT){
+      const old=this.shards.shift()!;this.scene.remove(old.mesh);this.crystalShardPool.push(old.mesh);
+    }
+    const mat=crystalMaterial(params);
+    const mesh=this.crystalShardPool.pop()??new THREE.Mesh(piece.geo,mat);
+    mesh.geometry=piece.geo;mesh.material=mat;
     const rotY = plan ? plan.rotY : 0;
     const scl = plan ? plan.scale : 1;
     const yScale = 0.85 + 0.15 * (variant / 4);
@@ -5223,9 +5234,9 @@ const key2 = chunkKeyOf(cx, cz);
     this.scene.add(mesh);
     this.shards.push({
       mesh,
-      vx: (Math.random() - 0.5) * 1.2,
-      vy: 0.4 + Math.random() * 0.8,
-      vz: (Math.random() - 0.5) * 1.2,
+      vx: (mesh.position.x-bx)*.7+(Math.random()-.5)*1.8,
+      vy: .55+Math.random()*1.1,
+      vz: (mesh.position.z-bz)*.7+(Math.random()-.5)*1.8,
       rx: (Math.random() - 0.5) * 2.4,
       ry: (Math.random() - 0.5) * 2.4,
       rz: (Math.random() - 0.5) * 2.4,
@@ -5258,6 +5269,7 @@ const key2 = chunkKeyOf(cx, cz);
       s.life -= dt;
       if (s.life <= 0) {
         this.scene.remove(s.mesh);
+        this.crystalShardPool.push(s.mesh);
         this.shards.splice(i, 1);
       }
     }
