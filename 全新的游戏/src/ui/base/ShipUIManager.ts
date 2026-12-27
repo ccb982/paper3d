@@ -218,7 +218,7 @@ export class ShipUIManager extends BaseInteractionUI {
     this.ensureOperatorStyle();
 
     const content = document.createElement('div');
-    content.className = 'ak-op-page';
+    content.className = 'ak-op-page ak-dossier';
 
     // ★ 方舟风筛选条（与背包页同一套）：左 = 小方块 + 「干员」，右 = 角色页签
     const tabs = document.createElement('div');
@@ -229,12 +229,13 @@ export class ShipUIManager extends BaseInteractionUI {
     tabs.appendChild(tabMark);
     const tabLabel = document.createElement('div');
     tabLabel.className = 'ui-tab-label';
-    tabLabel.textContent = '干员';
+    tabLabel.innerHTML = '干员档案 <small>OPERATOR FILE</small>';
     tabs.appendChild(tabLabel);
     const tabList = document.createElement('div');
     tabList.className = 'ui-tab-list';
     tabs.appendChild(tabList);
     const bodyHost = document.createElement('div');
+    bodyHost.className = 'ak-op-body';
     content.append(tabs, bodyHost);
 
     type OpTab = 'hero' | 'boss';
@@ -288,19 +289,24 @@ export class ShipUIManager extends BaseInteractionUI {
   /** 单个角色档案：左动态立绘舞台 + 右介绍 */
   private buildOperatorProfile(kind: 'hero' | 'boss'): { el: HTMLElement; cleanup: () => void } {
     const row = document.createElement('div');
-    row.style.cssText = 'display:flex;gap:18px;align-items:stretch;min-height:460px;';
+    row.className = 'ak-op-profile';
+    row.dataset.profile = kind;
 
     const stage = document.createElement('div');
     // ★ 方舟风立绘舞台：浅底 + 顶部黑高光条 + 底部深色渐隐 + 卡片下方模糊阴影
     stage.className = 'ak-op-stage';
+    const backdrop = document.createElement('div');
+    backdrop.className = 'ak-op-backdrop';
+    backdrop.setAttribute('aria-hidden', 'true');
+    backdrop.innerHTML = `<span>RHODES ISLAND / PERSONNEL</span><b>${kind === 'hero' ? '01' : '02'}</b><i></i><small>VISUAL RECORD • ${kind === 'hero' ? 'OPERATOR' : 'BOSS'}</small>`;
+    stage.appendChild(backdrop);
 
     const floatWrap = document.createElement('div');
-    floatWrap.style.cssText = 'position:absolute;left:0;right:0;top:6%;bottom:3%;display:flex;'
-      + 'align-items:flex-end;justify-content:center;animation:opFloat 4.6s ease-in-out infinite;';
+    floatWrap.className = 'ak-op-portrait';
     stage.appendChild(floatWrap);
 
     const info = document.createElement('div');
-    info.style.cssText = 'flex:1 1 auto;min-width:0;padding:8px 4px 8px 10px;';
+    info.className = 'ak-op-info';
     row.append(stage, info);
 
     const isHero = kind === 'hero';
@@ -326,7 +332,13 @@ export class ShipUIManager extends BaseInteractionUI {
       : '四维空间的访客，这条路的尽头。\n\n'
         + '她不会先动手——她只是把时间折成一条回廊，看着你一步一步走过来。\n\n'
         + '击败她，这一场循环才会真正结束。';
-    info.append(nameEl, subEl, rule, descEl);
+    const kicker = document.createElement('div');
+    kicker.className = 'ak-op-kicker';
+    kicker.textContent = isHero ? 'PERSONNEL RECORD / 01' : 'SPECIAL RECORD / 02';
+    const section = document.createElement('div');
+    section.className = 'ak-op-section';
+    section.textContent = '基础档案  /  PROFILE';
+    info.append(kicker, nameEl, subEl, rule, section, descEl);
     if (!isHero) {
       // ★ 档案卡：黑底标题条 + 白底正文 + 下方模糊阴影
       const card = document.createElement('div');
@@ -345,7 +357,7 @@ export class ShipUIManager extends BaseInteractionUI {
     let timer: number | null = null;
     const putCanvas = (canvas: HTMLCanvasElement) => {
       if (!alive) return;
-      canvas.style.cssText = 'height:100%;width:auto;max-width:96%;animation:opGlow 4.2s ease-in-out infinite;';
+      canvas.className = 'ak-op-art';
       floatWrap.appendChild(canvas);
     };
 
@@ -391,7 +403,7 @@ export class ShipUIManager extends BaseInteractionUI {
         // 兜底：退回已注册的动态图标（小尺寸，等比放大）
         console.warn('[干员] 普瑞赛斯立绘合成失败，回退图标:', e);
         const icon = this.iconRegistry.createIconElement('priestess', 0);
-        icon.style.cssText = 'height:72%;width:auto;max-width:82%;animation:opGlow 4.2s ease-in-out infinite;';
+        icon.className = 'ak-op-art ak-op-art--fallback';
         if (alive) floatWrap.appendChild(icon);
       }
     }
@@ -441,21 +453,20 @@ export class ShipUIManager extends BaseInteractionUI {
     // ★ 每次打开都回到默认层（玩家背包）；否则会留着上次点的那个仓库当选中态
     this.inventoryPanel.resetLayer();
     const content = document.createElement('div');
-    content.className = 'ui-panel-inner';
+    content.className = 'ui-panel-inner ak-dossier ak-inventory-page';
 
     // ★ 方舟风深色筛选条：横跨背包页整宽（上方是面板标题栏，下方是左右分栏）
     content.appendChild(this.inventoryTopbar);
 
     // 左右分栏：左 = 角色属性（橙色）；右 = 背包 + 出击槽
     const columns = document.createElement('div');
-    columns.style.cssText =
-      'display:flex;gap:12px;align-items:flex-start;width:min(86vw,1120px);box-sizing:border-box;';
+    columns.className = 'ak-inventory-columns';
     const statsRoot = document.createElement('div');
     this.inventoryStatsRoot = statsRoot;
     this.characterStatsPanel.render(statsRoot, this.buildStatsSnapshot(), this.iconRegistry);
     columns.appendChild(statsRoot);
     const gridRoot = document.createElement('div');
-    gridRoot.style.cssText = 'flex:1 1 auto;min-width:0;overflow-y:auto;overflow-x:hidden;';
+    gridRoot.className = 'ak-inventory-content';
     columns.appendChild(gridRoot);
     content.appendChild(columns);
     this.inventoryPanel.render(gridRoot);

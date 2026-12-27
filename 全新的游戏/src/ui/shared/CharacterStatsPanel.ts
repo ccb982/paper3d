@@ -61,8 +61,6 @@ const BOSS_DIM = '#8a8a90';
 /** 局内装备临时加成色（黑；靠 +N 语义与图例区分） */
 const TEMP = '#313131';
 const TEXT_DIM = '#5f5f66';
-/** ★ 遗物滚动区最大高度（px）：条目再多也只占这么高，内部滚动，不撑大背包页 */
-const RELIC_SCROLL_MAX_HEIGHT_PX = 188;
 
 export class CharacterStatsPanel {
   private hpText: HTMLDivElement | null = null;
@@ -70,37 +68,29 @@ export class CharacterStatsPanel {
 
   /** 组装属性栏（挂到 root；调用方可每帧 updateHp 刷实时血） */
   render(root: HTMLElement, snapshot: CharacterStatsSnapshot, iconRegistry: ItemIconRegistry): void {
+    const previousScroll = root.scrollTop;
     root.innerHTML = '';
-    root.style.cssText = [
-      'flex:0 0 232px', 'width:232px', 'box-sizing:border-box',
-      'display:flex', 'flex-direction:column', 'gap:8px',
-      'padding:10px 12px',
-      'background:#f9f9f9',
-      `border:1px solid ${LINE}`, 'border-top-color:#313131', 'border-radius:0',
-      'font-size:12px', 'color:#313131',
-    ].join(';');
+    root.classList.add('ak-inventory-stats');
+    root.style.cssText = '';
 
     // ---- 标题 ----
     const title = document.createElement('div');
-    title.textContent = '角色属性';
-    title.style.cssText = [
-      `color:${ACCENT}`, 'font-weight:bold', 'font-size:13px',
-      'letter-spacing:3px',
-      `border-bottom:1px solid ${LINE}`, 'padding-bottom:6px',
-    ].join(';');
+    title.className = 'ak-inventory-stats-title';
+    title.innerHTML = '<small>PERSONNEL / STATUS</small><strong>角色状态</strong>';
     root.appendChild(title);
 
     // ---- 生命（实时）----
     const hpRow = this.statRow('生命');
+    hpRow.el.classList.add('ak-inventory-hp');
     const hpValue = document.createElement('div');
     hpValue.style.cssText = `color:${ACCENT};font-weight:bold;`;
     this.hpText = hpValue;
     hpRow.value.appendChild(hpValue);
     root.appendChild(hpRow.el);
     const bar = document.createElement('div');
-    bar.style.cssText = 'height:6px;background:#e7e7ea;border:1px solid #c4c4c8;border-radius:0;overflow:hidden;';
+    bar.className = 'ak-inventory-hpbar';
     const fill = document.createElement('div');
-    fill.style.cssText = 'height:100%;width:100%;background:#313131;';
+    fill.style.cssText = 'height:100%;width:100%;background:#167f8f;';
     bar.appendChild(fill);
     this.hpFill = fill;
     root.appendChild(bar);
@@ -130,8 +120,7 @@ export class CharacterStatsPanel {
     const relicEntries = snapshot.relics.filter((r) => r.kind !== 'boss');
     const bossEntries = snapshot.relics.filter((r) => r.kind === 'boss');
 
-    // ★ 遗物 / BOSS 共用一条独立滚动区（隐藏滚动条）：条目再多也只占固定高度，
-    //   不再把「角色属性」栏（及其所在的整个背包页）撑高。
+    // 遗物和 BOSS 自然展开：只由左侧属性栏滚动，避免嵌套小滚动窗。
     const total = relicEntries.length + bossEntries.length;
     if (total === 0) {
       root.appendChild(this.sectionTitle('遗物', ACCENT, LINE));
@@ -140,52 +129,20 @@ export class CharacterStatsPanel {
       empty.style.cssText = `color:${TEXT_DIM};`;
       root.appendChild(empty);
     } else {
-      const scroll = this.scrollBox(RELIC_SCROLL_MAX_HEIGHT_PX);
+      const list = document.createElement('div');
+      list.className = 'ak-relic-list';
       if (relicEntries.length > 0) {
-        scroll.appendChild(this.sectionTitle('遗物', ACCENT, LINE));
-        for (const r of relicEntries) scroll.appendChild(this.relicRow(r, iconRegistry));
+        list.appendChild(this.sectionTitle(`遗物 · ${relicEntries.length}`, ACCENT, LINE));
+        for (const r of relicEntries) list.appendChild(this.relicRow(r, iconRegistry));
       }
       // ---- BOSS（唯一 6★；牌子是「BOSS」不是「遗物」）----
       if (bossEntries.length > 0) {
-        scroll.appendChild(this.sectionTitle('BOSS', ACCENT, BOSS_DIM));
-        for (const r of bossEntries) scroll.appendChild(this.relicRow(r, iconRegistry));
+        list.appendChild(this.sectionTitle('BOSS', ACCENT, BOSS_DIM));
+        for (const r of bossEntries) list.appendChild(this.relicRow(r, iconRegistry));
       }
-      root.appendChild(scroll);
+      root.appendChild(list);
     }
-  }
-
-  /**
-   * ★ 隐藏滚动条的纵向滚动容器（遗物列表专用）。
-   *   - 条目不超 maxHeight 时高度自适应（不浪费空间），超出才内部滚动
-   *   - overscroll-behavior:contain + 滚轮 stopPropagation：滚到底不带动外层背包页
-   */
-  private scrollBox(maxHeight: number): HTMLDivElement {
-    const box = document.createElement('div');
-    box.style.cssText = [
-      `max-height:${maxHeight}px`,
-      'overflow-y:auto',
-      'overflow-x:hidden',
-      'display:flex',
-      'flex-direction:column',
-      'gap:8px',
-      'min-height:0',
-      'overscroll-behavior:contain',
-      // 隐藏滚动条（Firefox / IE）
-      'scrollbar-width:none',
-      '-ms-overflow-style:none',
-      // 右侧留一点内边距，避免内容贴边（补偿滚动条消失）
-      'padding-right:2px',
-    ].join(';');
-    // 隐藏滚动条（WebKit / Blink：Chrome / Edge / Electron）
-    const style = document.createElement('style');
-    style.textContent = `.ui-relic-scroll::-webkit-scrollbar{width:0;height:0;display:none;}`;
-    box.className = 'ui-relic-scroll';
-    box.appendChild(style);
-    // 滚轮只滚这一块，不冒泡给外层（gridRoot / 弹窗 wrapper 都是可滚的）
-    box.addEventListener('wheel', (e) => {
-      e.stopPropagation();
-    }, { passive: true });
-    return box;
+    root.scrollTop = previousScroll;
   }
 
   /** 分区标题（遗物 / BOSS 共用样式，仅配色不同） */
@@ -209,7 +166,7 @@ export class CharacterStatsPanel {
   /** 单行基础结构：左标签 + 右值容器 */
   private statRow(label: string): { el: HTMLDivElement; value: HTMLDivElement } {
     const el = document.createElement('div');
-    el.style.cssText = 'display:flex;align-items:center;justify-content:space-between;';
+    el.className = 'ak-stat-row';
     const l = document.createElement('span');
     l.textContent = label;
     l.style.cssText = `color:${TEXT_DIM};`;
@@ -257,12 +214,12 @@ export class CharacterStatsPanel {
     const row = document.createElement('div');
     row.style.cssText = [
       'display:flex', 'align-items:center', 'gap:8px',
-      'padding:5px 7px', 'background:#f7f7f8',
+      'padding:9px 8px', 'background:#f7f7f8',
       `border:1px solid ${dim}`, 'border-radius:0',
     ].join(';');
     const iconBox = document.createElement('div');
     iconBox.style.cssText = [
-      'width:32px', 'height:32px', 'flex:none', 'display:flex',
+      'width:38px', 'height:38px', 'flex:none', 'display:flex',
       'align-items:center', 'justify-content:center',
       'background:#f9f9f9', `border:1px solid ${dim}`,
       'border-radius:0', 'overflow:hidden',
@@ -287,7 +244,7 @@ export class CharacterStatsPanel {
     name.style.cssText = `color:${bright};font-weight:bold;`;
     const desc = document.createElement('div');
     desc.textContent = r.description;
-    desc.style.cssText = `color:${TEXT_DIM};font-size:11px;margin-top:2px;line-height:1.35;`;
+    desc.style.cssText = `color:${TEXT_DIM};font-size:12px;margin-top:4px;line-height:1.5;overflow-wrap:anywhere;`;
     text.appendChild(name);
     text.appendChild(desc);
     row.appendChild(text);

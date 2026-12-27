@@ -153,7 +153,7 @@ export class InventoryPanel {
     tabBar.appendChild(tabMark);
     const tabLabel = document.createElement('div');
     tabLabel.className = CSS.tabLabel;
-    tabLabel.textContent = '仓库';
+    tabLabel.innerHTML = '物资管理 <small>LOGISTICS / STORAGE</small>';
     tabBar.appendChild(tabLabel);
     const tabList = document.createElement('div');
     tabList.className = CSS.tabList;
@@ -168,7 +168,7 @@ export class InventoryPanel {
     };
     for (const layer of layers) {
       const tab = document.createElement('button');
-      tab.textContent = layer.label;
+      tab.textContent = layer.label.replace(/^[^\p{L}\p{N}]+/u, '');
       tab.className = CSS.tabButton;
       tab.addEventListener('click', () => {
         this.currentLayer = layer.key;
@@ -183,6 +183,46 @@ export class InventoryPanel {
 
     // 网格容器
     const gridView = document.createElement('div');
+    gridView.className = 'ak-inventory-grid';
+    const workspace = document.createElement('div');
+    workspace.className = 'ak-inventory-workspace';
+    const inspection = document.createElement('aside');
+    inspection.className = 'ak-item-inspection';
+    const inspectLabel = document.createElement('small');
+    inspectLabel.textContent = 'MATERIAL FILE / 物资档案';
+    const inspectArt = document.createElement('div');
+    inspectArt.className = 'ak-item-inspection-art';
+    const inspectName = document.createElement('strong');
+    const inspectDesc = document.createElement('div');
+    const inspectCount = document.createElement('small');
+    inspection.append(inspectLabel, inspectArt, inspectName, inspectCount, inspectDesc);
+    let inspectedId: string | null = null;
+    const inspect = (id: string | null, count = 0, source?: HTMLElement) => {
+      if (id === inspectedId && id && inspectCount.textContent === `数量 / ${count}`) return;
+      inspectedId = id;
+      inspectArt.replaceChildren();
+      const config = id ? this.opts.itemManager.getItemConfig(id) : null;
+      inspectName.textContent = config?.name ?? '选择物资';
+      inspectCount.textContent = id ? `数量 / ${count}` : 'STORAGE RECORD';
+      inspectDesc.textContent = config?.description ?? '悬停查看物资说明，点击打开操作面板。';
+      // 只复制现有静态图标或当前画布帧，不再注册动态图标播放器。
+      const icon = source?.querySelector<HTMLImageElement | HTMLCanvasElement>('.ui-slot-icon');
+      if (icon instanceof HTMLImageElement) {
+        const copy = document.createElement('img');
+        copy.src = icon.src;
+        inspectArt.appendChild(copy);
+      } else if (icon instanceof HTMLCanvasElement) {
+        const copy = document.createElement('canvas');
+        copy.width = icon.width; copy.height = icon.height;
+        copy.getContext('2d')?.drawImage(icon, 0, 0);
+        inspectArt.appendChild(copy);
+      }
+    };
+    const gridHeader = document.createElement('div');
+    gridHeader.className = 'ak-inventory-section ak-inventory-grid-header';
+    const gridHeading = document.createElement('span');
+    const gridCapacity = document.createElement('span');
+    gridHeader.append(gridHeading, gridCapacity);
     const refresh = () => this.render(container, flashItemId);
     // ★ 可拖拽集合：可部署友军（→ 友军槽位）+ 可装备（→ 装备栏），跨全部层
     const allItems = new Set<string>();
@@ -196,6 +236,10 @@ export class InventoryPanel {
     const showGrid = (layer: keyof GameSession['inventories']) => {
       const grid = inv[layer];
       if (!Array.isArray(grid)) return;
+      const used = grid.reduce((n, row) => n + row.filter(Boolean).length, 0);
+      const capacity = grid.reduce((n, row) => n + row.length, 0);
+      gridHeading.textContent = (layers.find(l => l.key === layer)?.label ?? layer).replace(/^[^\p{L}\p{N}]+/u, '');
+      gridCapacity.textContent = `SLOTS  ${used} / ${capacity}`;
       // ★ 已在弹药栏里的物品不再出现在玩家背包格子里（与装备栏一致，用户定 2026-12-14）
       const quickIds = new Set<string>();
       for (const id of this.opts.quickSlots?.list() ?? []) if (id) quickIds.add(id);
@@ -227,6 +271,17 @@ export class InventoryPanel {
           }
         },
       });
+      // 实际格子的顺序与原始网格一致（包含快捷栏隐藏格）。
+      const flat = grid.flat();
+      const cells = gridView.querySelectorAll<HTMLElement>('.ui-slot');
+      inspectedId = null;
+      inspect(null);
+      for (let i = 0; i < cells.length; i++) {
+        const cell = cells[i];
+        const item = flat[i];
+        if (!item || !cell.classList.contains('ui-slot--filled')) continue;
+        cell.addEventListener('pointerenter', () => inspect(item.itemId, item.stackSize, cell));
+      }
     };
 
     // ★ 出击槽池（SLOT_COUNT 格，2 行 × SLOT_COLS 列）：友军/装备任意混放。
@@ -239,7 +294,7 @@ export class InventoryPanel {
     slotPool.title = `出击槽（${SLOT_COUNT} 格，2 行 × ${SLOT_COLS} 列：可部署友军 / 装备任意混放；在槽装备即已穿戴）`;
     const poolTitle = document.createElement('div');
     poolTitle.className = 'ak-inv-pool-title';
-    poolTitle.textContent = '出击槽 · 友军 / 装备';
+    poolTitle.innerHTML = '出击配置 <small>LOADOUT / 友军 · 装备</small>';
     slotPool.appendChild(poolTitle);
     const slots = this.opts.itemManager.getSlots();
     for (let s = 0; s < SLOT_COUNT; s++) {
@@ -337,7 +392,7 @@ export class InventoryPanel {
     quickPool.title = '弹药栏（6 格：弹药 / 消耗品 / 可放置物；基础子弹不占栏；游戏内数字键 1-6 使用）';
     const quickTitle = document.createElement('div');
     quickTitle.className = 'ak-inv-pool-title';
-    quickTitle.textContent = '弹药栏 · 弹药 / 消耗品 / 放置物（数字键 1-6 使用）';
+    quickTitle.innerHTML = '快捷物资 <small>QUICK USE / 1–6</small>';
     quickPool.appendChild(quickTitle);
     if (qs) {
       const list = qs.list();
@@ -462,9 +517,15 @@ export class InventoryPanel {
     } else {
       container.appendChild(tabBar);
     }
-    container.appendChild(slotPool);
-    container.appendChild(quickPool);
-    container.appendChild(gridView);
+    const loadout = document.createElement('div');
+    loadout.className = 'ak-inventory-loadout';
+    loadout.appendChild(slotPool);
+    if (qs) loadout.appendChild(quickPool);
+    const storage = document.createElement('div');
+    storage.className = 'ak-inventory-storage';
+    storage.append(gridHeader, gridView);
+    workspace.append(storage, inspection);
+    container.append(loadout, workspace);
   }
 
   /** 转移目标：优先用 transferTargets 定制，否则 = 除自己外的所有层 */

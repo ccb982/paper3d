@@ -1381,7 +1381,7 @@ export class WorldUIManager extends BaseInteractionUI {
 
   private renderInventoryPanel(): void {
     const content = document.createElement('div');
-    content.className = 'ui-panel-inner';
+    content.className = 'ui-panel-inner ak-dossier ak-inventory-page';
     // ★ 2026-12-01：面板高度封顶 90vh 并内部滚动 —— 飞船仓库 30 行也不会溢出屏幕，
     //   否则整块比视口还高、gridRoot 撑开不滚 → 卡在仓库页
     content.style.cssText = 'display:flex;flex-direction:column;max-height:90vh;'
@@ -1406,16 +1406,11 @@ export class WorldUIManager extends BaseInteractionUI {
     // ★ 独立背包模块渲染（标签页 + 网格）—— 渲染进独立子容器，避免清空标题栏
     const gridRoot = document.createElement('div');
     // ★ 无横向滚动条：宽度交给分栏总宽，纵向可滚（min-height:0 才能在高面板里正常滚动）
-    gridRoot.style.cssText = 'flex:1 1 auto;min-width:0;min-height:0;'
-      + 'overflow-y:auto;overflow-x:hidden;padding-right:4px;';
+    gridRoot.className = 'ak-inventory-content';
 
     // ★ 左右分栏：左 = 角色属性（橘色），右 = 背包；总宽加宽，避免横向滑块
     const columns = document.createElement('div');
-    columns.style.cssText = [
-      'display:flex', 'gap:12px', 'align-items:stretch',
-      'flex:1 1 auto', 'min-height:0', 'overflow:hidden',
-      'width:min(94vw,1120px)', 'box-sizing:border-box',
-    ].join(';');
+    columns.className = 'ak-inventory-columns';
     const statsRoot = document.createElement('div');
     statsRoot.style.cssText = 'flex:0 0 auto;min-height:0;max-height:100%;overflow-y:auto;';
     this.iconRegistry ??= new ItemIconRegistry(this.itemManager);

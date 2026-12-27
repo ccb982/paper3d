@@ -1,0 +1,36 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Dossier UI check</title>
+<style>body{margin:0;background:linear-gradient(120deg,#26353a,#576970);font-family:"Microsoft YaHei",sans-serif}</style>
+<script type="module">
+import './src/ui/shared/ui-styles.css';
+import {createNewSession,addItemToGrid} from './src/core/Session';
+import {ItemManager} from './src/systems/inventory/ItemManager';
+import {ItemIconRegistry} from './src/services/item/ItemIconRegistry';
+import {ShipUIManager} from './src/ui/base/ShipUIManager';
+import {loadFtxCached} from './src/services/fx/AssetCache';
+const session=createNewSession(1234), im=new ItemManager(session,{baseAvailable:true}), icons=new ItemIconRegistry(im);
+for(const [id,n] of [['ifrit_residual_flame',4],['gummy_honey_candy',6],['frostnova_spicy_candy',3],['shu_jie_xx',2],['yuandeng',2]]) addItemToGrid(session.inventories.player,id,n);
+addItemToGrid(session.inventories.ship,'gummy_honey_candy',3);
+const hero=await loadFtxCached('/characters/protagonist/维维美.ftx3.gz');
+const manager=new ShipUIManager(session,im,null,null,icons,null,hero,null);
+window.checkManager=manager;
+manager.togglePanel('formation');
+await new Promise(r=>setTimeout(r,600));
+const inv=document.querySelector('.ak-inventory-page');
+const active=()=>document.querySelector('.ui-tab-btn-active')?.textContent;
+const capacity=()=>document.querySelector('.ak-inventory-grid-header span:last-child')?.textContent;
+const firstCapacity=capacity();
+const count=document.querySelectorAll('.ak-inventory-grid .ui-slot--filled').length;
+const cells=document.querySelectorAll('.ak-inv-pool-cell').length;
+const noOverflow=inv.scrollWidth<=inv.clientWidth+1;
+document.querySelectorAll('.ui-tab-btn')[1].click();
+const ship=active()?.includes('飞船')&&capacity()!==firstCapacity;
+document.querySelectorAll('.ui-tab-btn')[2].click();
+const player=active()?.includes('玩家')&&capacity()===firstCapacity;
+const oldCount=document.querySelectorAll('.ak-inventory-grid .ui-slot--filled').length;
+const slot=document.querySelector('.ak-inventory-grid .ui-slot--filled');
+slot.click();
+const detail=!!manager.inventoryPanel.isDetailOpen;
+manager.inventoryPanel.actionOverlay.close();
+document.body.dataset.ready='true';
+Object.assign(document.body.dataset,{count:String(count),cells:String(cells),ship:String(ship),player:String(player),restored:String(count===oldCount),noOverflow:String(noOverflow),detail:String(detail)});
+</script></html>

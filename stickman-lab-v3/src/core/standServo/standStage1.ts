@@ -1,7 +1,8 @@
 import type { World } from '../world';
 import type { Stage0State } from '../servo/pipelineTypes';
-import { solveStaticLegTorques } from '../servo/legInverseDynamics';
+import { solveStaticLegTorques, solveStaticLegTorques3D } from '../servo/legInverseDynamics';
 import { getStandRightingAnkle } from './standRighting';
+import { worldAngles } from '../singleLegServo/singleLegFootPath';
 
 export type StandSupportMode = 'both' | 'l' | 'r' | 'none';
 
@@ -283,12 +284,23 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
 
   let feasible = true;
   let reason = 'ok';
+  // 站立平衡的矢状面默认沿世界 +x；原地转身后身体朝向 yaw 可能任意，必须把“前/侧向”转到
+  // 当前躯干朝向，否则 180° 时矢状面力矩方向反号（StandCommand 接手后直接后倒）。
+  const envStand = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+  const yawAware = String(envStand.SQC_STAND_V2_YAW_AWARE ?? '1') !== '0';
+  const torsoBi = body.indexByKey.get('torso');
+  const headingYaw = torsoBi !== undefined ? worldAngles(body.bodies[torsoBi]!.rotation())[1] : 0;
+  const headingYawWrapped = Math.atan2(Math.sin(headingYaw), Math.cos(headingYaw));
+  const yawAwareMin = Math.max(0, Number(envStand.SQC_STAND_V2_YAW_AWARE_MIN ?? 2.2) || 2.2);
+  const headingFrame = yawAware && Math.abs(headingYawWrapped) > yawAwareMin;
   const applyLeg = (side: 'l' | 'r', fz: number, copFootX: number, copFootZ: number): void => {
     if (fz <= 0) return;
     const idx = side === 'l' ? 0 : 1;
     const foot = feet[idx]!;
     const fc = { ...foot.sensor, copX: copFootX, copZ: copFootZ };
-    const id = solveStaticLegTorques(w, side, fc, fz, {}, {}, [], 0);
+    const id = headingFrame
+      ? solveStaticLegTorques3D(w, side, fc, fz, {}, {}, [], 0)
+      : solveStaticLegTorques(w, side, fc, fz, {}, {}, [], 0);
     const legIdOn = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAND_V2_LEG_ID ?? '1') !== '0';
     const legIdSign = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAND_V2_LEG_ID_SIGN ?? 1) < 0 ? -1 : 1;
     if (!legIdOn) return;
@@ -302,25 +314,39 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
     if (ankleCopOn) {
       const fj2 = body.dofByName(`foot_${side}`, 2);
       const fj0 = body.dofByName(`foot_${side}`, 0);
-      if (fj2 >= 0) {
-        const ax = body.dofs[fj2]!.anchorWorld[0]!;
-        const dx = clamp(copFootX - ax, -0.05, 0.14);
-        tau[fj2] = -fz * dx;
-      }
-      if (fj0 >= 0) {
-        const fzA = Math.max(0, Number(foot.fz) || 0);
-        if (ra && fzA > 5 && foot.copValid) {
-          const margin = 0.004;
-          const lo = foot.supportMinZ + margin - foot.copZ;
-          const hi = foot.supportMaxZ - margin - foot.copZ;
-          if (hi > lo) {
-            const dz = clamp(latShift, lo, hi);
-            tau[fj0] = -latCoef * fzA * dz;
+      if (headingFrame) {
+        // 按该脚实际朝向投影 CoP 前/侧向偏移（踝 pitch/roll 关节轴随脚体 yaw 旋转）。
+        const fbi = body.indexByKey.get(`foot_${side}`);
+        const fyaw = fbi !== undefined ? worldAngles(body.bodies[fbi]!.rotation())[1] : headingYaw;
+        const cF = Math.cos(fyaw), sF = Math.sin(fyaw);
+        const ax = fj2 >= 0 ? body.dofs[fj2]!.anchorWorld[0]! : foot.footX;
+        const az = fj0 >= 0 ? body.dofs[fj0]!.anchorWorld[2]! : foot.footZ;
+        const dxw = copFootX - ax, dzw = copFootZ - az;
+        const u = cF * dxw - sF * dzw;
+        const v = sF * dxw + cF * dzw;
+        if (fj2 >= 0) tau[fj2] = -fz * clamp(u, -0.05, 0.14);
+        if (fj0 >= 0) tau[fj0] = 0.6 * fz * clamp(v, -0.02, 0.02);
+      } else {
+        if (fj2 >= 0) {
+          const ax = body.dofs[fj2]!.anchorWorld[0]!;
+          const dx = clamp(copFootX - ax, -0.05, 0.14);
+          tau[fj2] = -fz * dx;
+        }
+        if (fj0 >= 0) {
+          const fzA = Math.max(0, Number(foot.fz) || 0);
+          if (ra && fzA > 5 && foot.copValid) {
+            const margin = 0.004;
+            const lo = foot.supportMinZ + margin - foot.copZ;
+            const hi = foot.supportMaxZ - margin - foot.copZ;
+            if (hi > lo) {
+              const dz = clamp(latShift, lo, hi);
+              tau[fj0] = -latCoef * fzA * dz;
+            }
+          } else {
+            const az = body.dofs[fj0]!.anchorWorld[2]!;
+            const dz = clamp(copFootZ - az, -0.02, 0.02);
+            tau[fj0] = 0.6 * fz * dz;
           }
-        } else {
-          const az = body.dofs[fj0]!.anchorWorld[2]!;
-          const dz = clamp(copFootZ - az, -0.02, 0.02);
-          tau[fj0] = 0.6 * fz * dz;
         }
       }
     } else {
