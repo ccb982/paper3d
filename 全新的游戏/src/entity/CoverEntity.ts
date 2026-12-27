@@ -184,6 +184,37 @@ export function rearPositions(c: CoverSite, threat: { x: number; z: number }, de
   return out;
 }
 
+type GroundPoint = { x: number; z: number };
+
+/** 4m 地形格表示不了墙厚。换边时沿实体外侧绕过墙端，过不去的两侧交还给脱困逻辑。
+ *  undefined 表示直达没有横穿，null 表示两侧都被堵住。 */
+export function viaCoverEnd(c: CoverSite, from: GroundPoint, to: GroundPoint,
+  clear: (a: GroundPoint, b: GroundPoint) => boolean): GroundPoint | null | undefined {
+  if (c.heading === undefined || (c.hp ?? 1) <= 0) return;
+  const sx = Math.sin(c.heading), sz = Math.cos(c.heading);
+  const u = (from.x-c.x)*sz - (from.z-c.z)*sx, v = (from.x-c.x)*sx + (from.z-c.z)*sz;
+  const gu = (to.x-c.x)*sz - (to.z-c.z)*sx, gv = (to.x-c.x)*sx + (to.z-c.z)*sz;
+  const w = COVER_W/2 + 0.55, h = COVER_T/2 + 0.55;
+  if (Math.abs(gv) < h || v * Math.sign(gv) >= COVER_T/2) return;
+  const dir = Math.sign(gv);
+  const near = Math.max(0, (-h*dir - v)/(gv-v)), far = (h*dir - v)/(gv-v);
+  const a = u+(gu-u)*near, b = u+(gu-u)*far;
+  if (Math.min(a,b) >= w || Math.max(a,b) <= -w) return;
+  const point = (p: number, q: number) => ({ x:c.x+p*sz+q*sx, z:c.z-p*sx+q*sz });
+  const span = (a: GroundPoint, b: GroundPoint) => Math.hypot(b.x-a.x,b.z-a.z);
+  let best: GroundPoint | null = null, distance = Infinity;
+  for (const side of [1,-1]) {
+    const edge = side*(w+0.6);
+    const exit = point(edge,dir*(h+0.5));
+    const entry = side*u >= w ? exit : point(edge,-dir*(h+0.5));
+    if (Math.abs(v) < h && side*u < 0) continue;
+    const len = span(from,entry) + span(entry,exit) + span(exit,to);
+    if (len >= distance || !clear(from,entry) || (entry !== exit && !clear(entry,exit)) || !clear(exit,to)) continue;
+    distance = len; best = entry;
+  }
+  return best;
+}
+
 export function coverBlocksLine(ax: number, az: number, bx: number, bz: number): boolean {
   for (const c of gridRect(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz))) {
     const p = c.position;

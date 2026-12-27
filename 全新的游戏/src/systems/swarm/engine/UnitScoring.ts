@@ -186,7 +186,7 @@ export function featsAt(ctx: TacticalCtx, x: number, z: number, px?: number, pz?
   const trench = ctx.isDugAt ? ctx.isDugAt(x, z) : false;
   const high = c.kind === KIND.Peak || c.kind === KIND.Plateau ? 1 : 0;
   const cover = ctx.bonus.get(bonusKey(x, z)) ?? 0;
-  // ★ D7-2：掩体遮挡只在**靠掩体**（bonus>0）时才算（控开销；遮挡参照=舰）
+  // ★ D7-2：掩体遮挡只在**靠掩体**（bonus>0）时才算（控开销；遮挡参照=玩家）
   const coverLOS = cover > 0 && ctx.coverFromAt ? (ctx.coverFromAt(x, z) ? 1 : 0) : 0;
   return {
     pass,

@@ -7,7 +7,7 @@ import { FeasibilityPath } from './nav/LongPath';
 import type { PassTable } from './nav/PassTable';
 import { localStep, canSegment, preferTerrain, type LocalGrid } from './nav/LocalStep';
 import { viaClimbPoints, type ViaPt } from './nav/ClimbVia';
-import { coverBlocksLine } from '../../entity/CoverEntity';
+import { coverBlocksLine, viaCoverEnd } from '../../entity/CoverEntity';
 
 export interface NavStep {
   dx: number; dz: number;
@@ -166,6 +166,18 @@ export class SquadNavigator {
     return { dx: dx / distance, dz: dz / distance, goal };
   }
 
+  // 只在已选的墙附近检查末段，平时不扫描工事。绕行不改命令或路线游标。
+  private approachCover(st: SquadOrderState, x: number, z: number, step: NavStep | null): NavStep | null {
+    const c = st.coverWall, t = this.table;
+    if (!c || !step || !t?.ready || step.goal.climbPt || (x-c.x)**2 + (z-c.z)**2 > 64) return step;
+    const turn = viaCoverEnd(c,{x,z},step.goal,(a,b) => {
+      const leg = canSegment(t,a.x,a.z,b.x,b.z);
+      return leg.ok && !leg.climb && !coverBlocksLine(a.x,a.z,b.x,b.z);
+    });
+    if (turn === undefined) return step;
+    return turn && this.toward(x,z,turn,COVER_STOP_R);
+  }
+
   /** 空中直航。地面只消费校验后的当前路段，偏出走廊交回队长核重接。 */
   movement(uid: number, air: boolean, x: number, z: number, squad: Squad, st: SquadOrderState, now: number): NavStep | null {
     if (now < st.notBefore || (st.until > 0 && now > st.until)) return null;
@@ -180,13 +192,16 @@ export class SquadNavigator {
         for (const other of squad.members.keys()) if (other !== squad.leaderUid && other < uid) rank++;
         const slot = seats[rank];
         if (slot && Math.hypot(slot.x - x, slot.z - z) < 6 && this.validStep(x, z, slot.x, slot.z) &&
-            !coverBlocksLine(x, z, slot.x, slot.z) &&
             !canSegment(this.table!, x, z, slot.x, slot.z).climb) {
-          this.dropMemberRoute(uid);
-          return this.toward(x, z, slot, COVER_STOP_R);
+          const towards = this.toward(x, z, slot, COVER_STOP_R);
+          const approach = this.approachCover(st,x,z,towards);
+          if (!towards || (approach && !coverBlocksLine(x,z,approach.goal.x,approach.goal.z))) {
+            this.dropMemberRoute(uid);
+            return approach;
+          }
         }
       }
-      return this.memberStep(uid, x, z, lead.x, lead.z, now, st);
+      return this.approachCover(st,x,z,this.memberStep(uid, x, z, lead.x, lead.z, now, st));
     }
     if (st.routeLeader !== uid) return null;
     const q = this.routeCursor(st, x, z);
@@ -198,7 +213,7 @@ export class SquadNavigator {
     const atCover = st.coverSlots?.length && !st.escape && q === st.corridor?.[st.corridor.length - 1];
     const step = this.toward(x, z, q, atCover ? COVER_STOP_R : STOP_R);
     if (step && st.climbCred && !q.climbPt) step.goal = { ...q, climb: true, climbPt: st.climbCred };
-    return step;
+    return this.approachCover(st,x,z,step);
   }
 
   /** 近距先验证短线。掉队后独立缓存接回队长的路线，不挪用队长游标或旧爬坡凭证。 */

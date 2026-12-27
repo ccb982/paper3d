@@ -164,6 +164,7 @@ export class FastWalkEngine {
   private swingStartT = 0;
   private swingStart: V3 = [0, 0, 0];
   private swingYaw = 0;
+  private swingTargetYaw = 0;
   /** 每只脚的标准朝向（世界初始站姿）；每个摆动步都朝它收敛，避免落地扭转逐步累积。 */
   private footYawRef: { l: number; r: number } = { l: 0, r: 0 };
   private swingTarget: { x: number; z: number } | null = null;
@@ -936,7 +937,7 @@ export class FastWalkEngine {
         const minDouble = envNum('SQC_FAST_DOUBLE_MIN_T', 0.06);
         const tiltOk = Math.abs(pelvisLocalAngles[0]) < envNum('SQC_FAST_DOUBLE_ROLL_MAX', 0.35)
           && Math.abs(pelvisLocalAngles[2]) < envNum('SQC_FAST_DOUBLE_PITCH_MAX', 0.35);
-        const footTiltMax = this.turnMode ? envNum('SQC_FAST_TURN_DOUBLE_FOOT_TILT_MAX', 0.55) : envNum('SQC_FAST_DOUBLE_FOOT_TILT_MAX', 0.35);
+        const footTiltMax = this.turnMode ? envNum('SQC_FAST_TURN_DOUBLE_FOOT_TILT_MAX', 0.25) : envNum('SQC_FAST_DOUBLE_FOOT_TILT_MAX', 0.35);
         const feetOk = sf.footTilt < footTiltMax && (!wf.contact || wf.footTilt < footTiltMax);
         const lostOk = wf.contact || (sf.contact && sf.fz >= envNum('SQC_FAST_DOUBLE_STANCE_MIN', 0.52) * weight);
         // 重心交接门控：不能只看 fz，还要求 XCoM 已进入新支撑脚支撑区，避免 old 脚刚卸载就开始摆动。
@@ -1541,6 +1542,7 @@ export class FastWalkEngine {
       const yawTargetWorld = planNow && Number.isFinite(planNow.targetYaw)
         ? planNow.targetYaw!
         : anchorSwing.foot.yaw + (planNow?.yaw ?? 0);
+      this.swingTargetYaw = yawTargetWorld;
       const clear = planNow?.clearance ?? clearance;
       const landY = planNow?.targetY ?? this.groundY;
       const bump = Math.pow(Math.sin(Math.PI * swingU), 2);
@@ -1586,7 +1588,7 @@ export class FastWalkEngine {
       // 停止对齐步也用前向/横向分开容差：脚已经落在目标附近但横向差几厘米时若不接重，
       // 摆动腿会在地面空等，COM 继续前移越过支撑区后倒。预对齐(alignMode)仍用紧容差保精度。
       const passed = this.turnMode && this.currentPlanKind === 'turn'
-        ? xErr <= envNum('SQC_FAST_TURN_TOUCH_X_ERR', 0.06) && zErr <= envNum('SQC_FAST_TURN_TOUCH_Z_ERR', 0.08)
+        ? xErr <= envNum('SQC_FAST_TURN_TOUCH_X_ERR', 0.045) && zErr <= envNum('SQC_FAST_TURN_TOUCH_Z_ERR', 0.06)
         : alignLand
           ? (this.alignMode
             ? Math.hypot(xErr, zErr) <= alignTouchErr
@@ -1596,7 +1598,7 @@ export class FastWalkEngine {
       // 触地允许脚掌带一定俯仰/滚动（落地先着踵/前掌很正常）；12° 会把已压在目标
       // 位置上、fz 已承重的脚判成未触地，脚在地上滑等直至 COM 越过支撑后倒。
       const touchTiltDeg = this.turnMode && this.currentPlanKind === 'turn'
-        ? envNum('SQC_FAST_TURN_TOUCH_TILT', 18)
+        ? envNum('SQC_FAST_TURN_TOUCH_TILT', 10)
         : envNum('SQC_FAST_TOUCH_TILT', 22);
       const tiltOk = wf.footTilt <= touchTiltDeg * DEG;
       const slipOk = wf.slipSpeed <= envNum('SQC_FAST_TOUCH_SLIP_MAX', 0.08);
@@ -1605,7 +1607,7 @@ export class FastWalkEngine {
       const actualFootYaw = worldAngles(footRot)[1];
       const touchYawErr = Math.abs(Math.atan2(Math.sin(actualFootYaw - yawTargetWorld), Math.cos(actualFootYaw - yawTargetWorld)));
       const yawOk = !(this.turnMode && this.currentPlanKind === 'turn')
-        || touchYawErr <= envNum('SQC_FAST_TURN_TOUCH_YAW', 0.22);
+        || touchYawErr <= envNum('SQC_FAST_TURN_TOUCH_YAW', 0.14);
       if (swingU > touchMinU && (wf.contact || this.turnMode) && passed && heightOk && tiltOk && slipOk && yawOk) {
         // Register the physical touchdown only; load acceptance and role swap
         // are committed after the frame's commands are written.
@@ -2132,14 +2134,37 @@ export class FastWalkEngine {
       const confirmShare = envNum(alignTransfer ? 'SQC_FAST_ALIGN_CONFIRM_SHARE' : 'SQC_FAST_TRANSFER_CONFIRM_SHARE', alignTransfer ? 0.35 : 0.50);
       const softTurnTransfer = this.turnMode && this.turnGeom?.opt.mode === 'in-place';
       const confirmT = softTurnTransfer
-        ? envNum('SQC_FAST_TURN_TRANSFER_CONFIRM_T', 0.08)
+        ? envNum('SQC_FAST_TURN_TRANSFER_CONFIRM_T', 0.10)
         : envNum(alignTransfer ? 'SQC_FAST_ALIGN_CONFIRM_T' : 'SQC_FAST_TRANSFER_CONFIRM_T', alignTransfer ? 0.025 : 0.045);
-      // 转向落脚先等脚掌放平且切向速度收敛再确认/捕获锚点：
-      // 旧实现触地即 confirmTransfer，锚点记在倾斜/滑动中的脚上，随后脚掌沉平滑 2~3cm，
-      // 双支撑的脚心/内缘目标与实测脚位全程错位，COM 被拉向脚掌外而发散。
+      // 转向落脚稳定门控：必须连续满足「脚掌放平 + 切向速度低 + 停在计划落点/朝向 + 有接触载荷」
+      // 才 confirmTransfer 并捕获锚点；旧实现触地即确认，锚点记在倾斜/滑动/偏离中的脚上，
+      // 随后脚掌沉平滑 2~9cm，双支撑目标与实测脚位错位、COM 被拉向脚掌外。
+      let turnSettleOk = false;
+      if (softTurnTransfer) {
+        const fb = part('foot_' + frameSwing);
+        const actualYaw = worldAngles(fb.rotation())[1];
+        const tgtX = this.swingTarget?.x ?? anchorSwing.foot.x;
+        const tgtZ = this.swingTarget?.z ?? anchorSwing.foot.z;
+        const sxE = Math.abs(wf.footX - tgtX);
+        const szE = Math.abs(wf.footZ - tgtZ);
+        const yawE = Math.abs(Math.atan2(Math.sin(actualYaw - this.swingTargetYaw), Math.cos(actualYaw - this.swingTargetYaw)));
+        const poseOk = sxE <= envNum('SQC_FAST_TURN_SETTLE_X_ERR', 0.045)
+          && szE <= envNum('SQC_FAST_TURN_SETTLE_Z_ERR', 0.06)
+          && yawE <= envNum('SQC_FAST_TURN_SETTLE_YAW', 0.16);
+        const flatOk = wf.footTilt < envNum('SQC_FAST_TURN_TRANSFER_TILT', 8) * DEG;
+        const slipOkT = wf.slipSpeed < envNum('SQC_FAST_TURN_TRANSFER_SLIP', 0.12);
+        const loadOkT = wf.fz >= envNum('SQC_FAST_TURN_SETTLE_LOAD', 0) * weight;
+        turnSettleOk = sf.contact && wf.contact && poseOk && flatOk && slipOkT && loadOkT;
+        (globalThis as { __SQC_FAST_TURN_SETTLE?: unknown }).__SQC_FAST_TURN_SETTLE = {
+          t: +this.t.toFixed(3), step: this.completedSteps, sxE: +sxE.toFixed(3), szE: +szE.toFixed(3),
+          yawE: +yawE.toFixed(3), tilt: +(wf.footTilt / DEG).toFixed(1), slip: +wf.slipSpeed.toFixed(3),
+          fzFrac: +(wf.fz / weight).toFixed(2), poseOk, flatOk, slipOkT, loadOkT, loaded: turnSettleOk,
+          tgtX: +tgtX.toFixed(3), tgtZ: +tgtZ.toFixed(3), fx: +wf.footX.toFixed(3), fz: +wf.footZ.toFixed(3),
+          yawTgt: +this.swingTargetYaw.toFixed(3), yawAct: +actualYaw.toFixed(3),
+        };
+      }
       const loaded = softTurnTransfer
-        ? sf.contact && wf.contact && wf.footTilt < envNum('SQC_FAST_TURN_TRANSFER_TILT', 9) * DEG
-          && wf.slipSpeed < envNum('SQC_FAST_TURN_TRANSFER_SLIP', 0.25)
+        ? turnSettleOk
         : sf.contact && wf.contact && wf.footTilt < 12 * DEG && shareNew >= confirmShare;
       if (loaded) {
         this.transferGoodT += dt;
@@ -2151,7 +2176,7 @@ export class FastWalkEngine {
       if (this.transferGoodT >= confirmT) confirmTransfer = true;
       else if (this.transferLostT >= envNum('SQC_FAST_TRANSFER_CANCEL_T', 0.05)) cancelTransfer = true;
     }
-    if (beginTransfer && this.turnMode && !confirmTransfer && envNum('SQC_FAST_TURN_CONFIRM_NOW', 1) !== 0) {
+    if (beginTransfer && this.turnMode && !confirmTransfer && envNum('SQC_FAST_TURN_CONFIRM_NOW', 0) !== 0) {
       // 转向步落地即确认（换重由随后的双支撑阶段闭环完成，不沿用直行 transfer 载荷门槛）。
       // 可设 SQC_FAST_TURN_CONFIRM_NOW=0 改为软门控（等脚掌放平/切向收敛再捕获锚点，实验）。
       confirmTransfer = true;

@@ -146,7 +146,7 @@ export class SquadCore {
       ?? (o.kind === 'protect' ? 'protect' : o.kind === 'defend' || o.kind === 'garrison' ? 'hold'
         : o.kind === 'patrol' ? 'patrol' : 'march');
     st.execState = label;
-    st.coverSlots = undefined;
+    st.coverSlots = undefined; st.coverWall = undefined;
     const engT = o.target;
     // ---- 运动单源 ----
     // 掩体点=纯行军目标（建造位置由管理器按当前位置向参照侧决定；用户定 2026-09-29）
@@ -183,7 +183,10 @@ export class SquadCore {
           anchor: { x: engT.x, z: engT.z },   // ★ 指定驻守件点：走进岗哨（用户定 2026-09-30）
         });
         st.order.target = { x: t.x, z: t.z };
-        if (this.hold.slots.length) st.coverSlots = this.hold.slots;
+        if (this.hold.slots.length && this.hold.cover) {
+          st.coverSlots = this.hold.slots;
+          st.coverWall = this.hold.cover;
+        }
       } else {
         st.order.target = { x: engT.x, z: engT.z };   // 先到引擎坐标（锚），进场再循环
       }

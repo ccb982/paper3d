@@ -1,4 +1,4 @@
-// 在游戏目录执行 node scripts/swarm-movement-test.mjs [地图种子] [秒数] [--assault] [--sliced] [--stress]
+// 在游戏目录执行 node scripts/swarm-movement-test.mjs [地图种子] [秒数] [--assault] [--sliced] [--stress] [--covers]
 // 真实地图、指挥、代理和物理。无渲染、升格、玩家还击或动态施工写入。性能仅计两次更新。
 import {build} from 'esbuild';
 import {Buffer} from 'node:buffer';
@@ -15,7 +15,9 @@ import {wireCommanderPorts} from './src/modes/world/CommanderWiring';
 import {installEngineWiring} from './src/modes/world/EngineWiring';
 import {setSimNow} from './src/services/SimClock';
 import {NAV, SquadNavigator} from './src/systems/swarm/SquadNavigator';
-import {canSegment, localStep} from './src/systems/swarm/nav/LocalStep';
+import {shieldsTorso,viaCoverEnd} from './src/entity/CoverEntity';
+import {rangedGarrisonSpot} from './src/systems/swarm/engine/RangedManager';
+import {canSegment, localStep, preferTerrain} from './src/systems/swarm/nav/LocalStep';
 import {stateFromOrder} from './src/systems/swarm/squad/State';
 import {newHoldCoverState,stepHoldCover} from './src/systems/swarm/squad/HoldCover';
 import {l2ExecuteDirective} from './src/systems/swarm/tiers/L2';
@@ -41,7 +43,21 @@ const spawner=new WorldSpawner(deps);
 swarm.ledger.beginDay(deps.difficulty);
 wireCommanderPorts({data:swarm.data,spawner,raster,mobDefs:roster,entities,scene,chunks:null,
   surfaceAt,playerPos:()=>ship,canSpawn:()=>swarm.ledger.canSpawn()});
-swarm.data.buildCover=()=>{};
+// 可选场景向正常的掩体表输入 12 道开孔墙和工兵本局的建造快照，不创建渲染器。
+const useCovers=process.argv.includes('--covers'), walls=[];
+swarm.data.buildCover=(x,z,v,face)=>{
+  if(!useCovers || walls.some(c=>Math.hypot(x-c.x,z-c.z)<2))return;
+  const ref=face??ship;
+  walls.push({x,y:surfaceAt(x,z),z,variant:v??'cover',hp:400,hidden:false,heading:Math.atan2(ref.x-x,ref.z-z)});
+};
+if(useCovers){
+  for(let j=0;j<12;j++){
+    const a=j*Math.PI/6;
+    swarm.data.buildCover(300+40*Math.cos(a),300+40*Math.sin(a),'cover',ship);
+  }
+  const ht=swarm.data.holeTable, begin=ht.rebuildBegin.bind(ht);
+  ht.rebuildBegin=(mask,sem,x,z)=>begin(mask,sem,x,z,walls);
+}
 const wire=installEngineWiring({swarm,spawner,raster,scene,entities,chunks:null,enemies:()=>enemies,
   mobDefs:()=>roster,player:()=>player,ship:()=>ship,surfaceAt});
 let slices=0;
@@ -152,7 +168,7 @@ for(let i=0;i<p.count;i++){
       Math.round(p.x[i]),Math.round(p.z[i]),st?.followIdx,st?.corridor?.length]);
   }
 }
-console.log(JSON.stringify({seed,seconds,slices,assaultAt,ground,air,shooters,observed:Object.fromEntries(Object.entries(marks).map(([k,v])=>[k,v.size])),failures,posts,firstMelee,peakUnits,count:p.count,recalls:swarm.ledger.recalled,near,far140,assaultFar,distant,
+console.log(JSON.stringify({seed,seconds,slices,assaultAt,ground,air,shooters,walls:walls.length,observed:Object.fromEntries(Object.entries(marks).map(([k,v])=>[k,v.size])),failures,posts,firstMelee,peakUnits,count:p.count,recalls:swarm.ledger.recalled,near,far140,assaultFar,distant,
   pits,bombs,maxOutside,ms:stats(times),decisionMs:stats(decisionTimes),peakAt,longPerTick:stats(longSearch),
   astar:swarm.feasDbg,nav:swarm.navDbg,orders:wire.bridge.writer.dbg.issued}));
 assert.equal(maxOutside,0);
@@ -170,6 +186,12 @@ if(seconds===600 && [4242,4244,4245].includes(seed) && !assault && !stress){
   assert.equal(shooters.hold,shooters.count);
   assert.equal(shooters.inRange,shooters.count);
   assert.equal(shooters.atPost,shooters.count);
+  assert.ok(marks.onPeak.size>0);
+  assert.ok(swarm.navDbg.terrainRoutes>0);
+  if(useCovers){
+    assert.ok(marks.behindWall.size>0);
+    assert.ok(shooters.protected>0);
+  }
   assert.ok(ground.total>0 && ground.maxD<=40 && air.maxD<=40);
   for(const group of [ground,air]){
     assert.equal(group.ever10,group.total);
@@ -265,6 +287,20 @@ assert.ok(around.length>=2);
 let sx=-10, sz=2;
 for(const q of around){assert.ok(canSegment(grid,sx,sz,q.x,q.z).ok);sx=q.x;sz=q.z}
 assert.deepEqual([sx,sz],[6,2]);
+// 两条走得通的路，短路线的拉直和长路线的修整都要保留有利地形。
+const open={...grid,canStand:()=>true,canStep:()=>true,scoreAt:(x,z)=>z>=4&&z<8?8:0};
+const shortPref=[];
+assert.ok(localStep(open,2,2,34,2,false,shortPref));
+assert.ok(shortPref.some(p=>p.z>=4));
+const longPref=Array.from({length:8},(_,i)=>({x:2+(i+1)*8,z:2}));
+assert.ok(preferTerrain(open,2,2,longPref));
+assert.ok(longPref.some(p=>p.z===6));
+assert.deepEqual(longPref.at(-1),{x:66,z:2});
+const bandNav=new SquadNavigator();
+bandNav.setPathTable({...open,regionAt:x=>+(x>=8),reachable:(x,z,tx,tz)=>x<8||tx>=8});
+assert.equal(bandNav.validLanding(7,2,9,2),false);
+assert.equal(bandNav.validLanding(7,2,9,2,{x:3,z:2}),false);
+assert.equal(bandNav.validLanding(7,2,9,2,{x:13,z:2}),true);
 const testNav=new SquadNavigator();
 testNav.setPathTable(grid);
 const order={kind:'patrol',state:'assault',source:'engine',target:{x:-2,z:-10},seq:1,ttl:0};
@@ -350,6 +386,52 @@ assert.equal(fort.countNear(-90,-90,1),1);
 fort.forgetCover(-90,-90);
 assert.equal(fort.countNear(-90,-90,1),0);
 assert.ok([...fort.builtList()].some(c=>c.x===-90 && c.kind==='trench'));
+// 有两座山时排除走不到的一座。友军占领后改去别的点，不能向舰心聚集。
+const ctx={posture:'assault',ship:{x:0,z:0},player:{x:0,z:0},
+  facts:{kindAt:(x,z)=>x===42&&Math.abs(z)===6?KIND.Peak:KIND.Flat,rawHeightAt:()=>0,isPassableAt:()=>true}};
+const opts={range:50,standoff:45,occupied:()=>0,secured:[],reachable:(x,z)=>z>=0};
+const choose=opt=>rangedGarrisonSpot(ctx,{x:80,z:-10},-1,opt);
+assert.deepEqual(choose(opts),{x:42,z:6,why:'peak'});
+const spread=choose({...opts,occupied:(x,z)=>Math.hypot(x-42,z-6)<6?90:0});
+assert.ok(spread&&Math.hypot(spread.x-42,spread.z-6)>=6);
+assert.equal(choose({...opts,reachable:()=>false}),null);
+// 射击孔、换边、侧向备用墙、毁墙、投影偏出隐蔽区。只认玩家到实际落脚点的遮挡。
+const wall={x:0,z:0,y:0,hp:400,heading:0,variant:'cover'}, side={...wall,x:1,z:2,heading:Math.PI/2};
+const guard=newHoldCoverState(0), origin={x:0,z:3}, front={x:0,z:-12}, back={x:0,z:12}, flank={x:13,z:0};
+const shelter=(c,t,q)=>shieldsTorso(c,{...t,y:1.6},{...q,y:1.5});
+assert.ok(!shelter(wall,front,origin));
+assert.ok(shelter({...wall,variant:'wall'},front,origin));
+assert.ok(!shieldsTorso(wall,{...front,y:30},{...origin,y:1.5}));
+const hide=(now,player,sites,project)=>stepHoldCover(guard,now,origin,front,sites,{anchor:origin,guard:true,player,shelter,project});
+const rear=hide(0,front,[wall]);
+assert.ok(rear.z>0 && shelter(wall,front,rear));
+assert.equal(guard.slots.length,2);
+assert.ok(guard.slots.every(q=>shelter(wall,front,q)));
+const swapped=hide(.2,back,[wall]);
+assert.ok(swapped.z<0 && shelter(wall,back,swapped));
+// 沿实际转向逐步换边，途中不能穿过墙。堵一端走另一端，双端堵塞不硬穿。
+const edge=viaCoverEnd(wall,rear,swapped,(a,b)=>a.x<0||b.x<0);
+assert.ok(edge && edge.x<0);
+assert.equal(viaCoverEnd(wall,rear,swapped,()=>false),null);
+const mobile={...rear}, aroundWall={id:77,leaderUid:12,members:new Map([[12,mobile]])};
+const guardNav=new SquadNavigator();
+guardNav.setPathTable(open);
+const orderToWall=stateFromOrder(77,{...order,target:swapped,state:'hold'},null,0,0);
+Object.assign(orderToWall,{routeLeader:12,coverSlots:guard.slots,coverWall:wall,corridor:[swapped]});
+for(let i=0;i<100;i++){
+  const a=guardNav.movement(12,false,mobile.x,mobile.z,aroundWall,orderToWall,i*.05);
+  if(!a) break;
+  mobile.x+=a.dx*.14;mobile.z+=a.dz*.14;
+  assert.ok(Math.abs(mobile.z)>.8 || Math.abs(mobile.x)>2.4);
+}
+assert.ok(Math.hypot(mobile.x-swapped.x,mobile.z-swapped.z)<=.13);
+assert.ok(shelter(wall,back,mobile));
+const second=hide(.4,flank,[wall,side]);
+assert.ok(guard.cover===side&&shelter(side,flank,second));
+assert.deepEqual(hide(.5,flank,[wall,{...side,hp:0}]),origin);
+assert.equal(guard.cover,null);
+assert.deepEqual(hide(2,front,[wall],()=>origin),origin);
+assert.equal(guard.phase,'seek');
 const hold=newHoldCoverState(0);
 stepHoldCover(hold,0,{x:10,z:0},{x:0,z:0},[{x:6,z:0}]);
 assert.equal(hold.phase,'hide');

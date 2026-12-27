@@ -4,7 +4,7 @@ import type { Pt } from '../CoverGeom';
 
 export const HOLD_COVER = {
   SEARCH_R: 40, HIDE: 1.6, ADVANCE_S: 15, RETREAT_D: 15, RETREAT_MARGIN: 6,
-  ANCHOR_R: 10, CHECK_S: 0.5,
+  ANCHOR_R: 10, GUARD_R: 6, CHECK_S: 0.5,
 } as const;
 
 export interface HoldCoverState {
@@ -41,7 +41,7 @@ export function coveredSlots(c: CoverSite, ref: Pt, opt: CoverOptions): Pt[] {
     for (const p of rearPositions(c, ref, depth)) {
       const q = opt.project ? opt.project(p.x, p.z) : p;
       if (!q || dist(q, p) > 0.6 || out.some(s => dist(s, q) < 1.6)) continue;
-      if (opt.guard && opt.anchor && dist(q, opt.anchor) > HOLD_COVER.ANCHOR_R) continue;
+      if (opt.guard && opt.anchor && dist(q, opt.anchor) > HOLD_COVER.GUARD_R) continue;
       if (opt.shelter ? !opt.shelter(c, ref, q) : opt.coverFrom && !opt.coverFrom(ref.x, ref.z, q.x, q.z)) continue;
       out.push(q);
     }
@@ -92,7 +92,8 @@ export function stepHoldCover(st: HoldCoverState, now: number, pos: Pt, ship: Pt
   for (const { c } of candidates) {
     const slots = coveredSlots(c, ref, opt);
     if (!slots.length) continue;
-    slots.sort((a,b) => dist(a,pos) - dist(b,pos));
+    const base = opt.guard && anchor ? anchor : pos;
+    slots.sort((a,b) => dist(a,base) - dist(b,base));
     st.cover = c; st.slots = slots; st.phase = 'hide'; st.at = now; st.back = null;
     return slots[0];
   }
