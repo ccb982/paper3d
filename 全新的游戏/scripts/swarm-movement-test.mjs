@@ -1,0 +1,336 @@
+// 在游戏目录执行 node scripts/swarm-movement-test.mjs [地图种子] [秒数] [--assault] [--sliced] [--stress]
+// 真实地图、指挥、代理和物理。无渲染、升格、玩家还击或动态施工写入。性能仅计两次更新。
+import {build} from 'esbuild';
+import {Buffer} from 'node:buffer';
+
+const code=String.raw`
+import assert from 'node:assert/strict';
+import {RasterMap} from './src/services/map/RasterMap';
+import {ENEMY_ROSTER as roster} from './src/config/enemyRoster';
+import {DEFAULT_DIFFICULTY} from './src/systems/difficulty/profile';
+import {SwarmSystem} from './src/systems/swarm/SwarmSystem';
+import {WorldSpawner} from './src/systems/spawn/WorldSpawner';
+import {wireCommanderPorts} from './src/modes/world/CommanderWiring';
+import {installEngineWiring} from './src/modes/world/EngineWiring';
+import {setSimNow} from './src/services/SimClock';
+import {NAV, SquadNavigator} from './src/systems/swarm/SquadNavigator';
+import {canSegment, localStep} from './src/systems/swarm/nav/LocalStep';
+import {stateFromOrder} from './src/systems/swarm/squad/State';
+import {newHoldCoverState,stepHoldCover} from './src/systems/swarm/squad/HoldCover';
+import {l2ExecuteDirective} from './src/systems/swarm/tiers/L2';
+import {CharacterCore} from './src/entity/base/CharacterCore';
+import {AgentPool} from './src/systems/swarm/AgentPool';
+
+const seed=+(process.argv[2]||4242), seconds=+(process.argv[3]||600);
+const assault=process.argv.includes('--assault'), stress=process.argv.includes('--stress');
+assert.ok(Number.isInteger(seed) && Number.isInteger(seconds) && seconds>0);
+let rng=65020;
+Math.random=()=>((rng=Math.imul(rng,1664525)+1013904223)>>>0)/4294967296;
+let now=0;
+Object.defineProperty(performance,'now',{value:()=>now*1000});
+const ship={x:300,y:1,z:300}, player={x:304,y:0,z:302};
+const raster=new RasterMap(seed);
+while(raster.updateChunks(300,300,6).length){}
+const surfaceAt=(x,z)=>raster.surfaceHeightAt(x,z);
+const swarm=new SwarmSystem();
+const scene={}, camera={}, entities={}, enemies=[];
+const deps={scene,camera,entities,enemies,mobDefs:roster,swarm,raster,ship:{position:ship},player:{position:player},
+  difficulty:stress?{...DEFAULT_DIFFICULTY,dailyTotal:200}:DEFAULT_DIFFICULTY,enemyDefs:new Map(),drones:[]};
+const spawner=new WorldSpawner(deps);
+swarm.ledger.beginDay(deps.difficulty);
+wireCommanderPorts({data:swarm.data,spawner,raster,mobDefs:roster,entities,scene,chunks:null,
+  surfaceAt,playerPos:()=>ship,canSpawn:()=>swarm.ledger.canSpawn()});
+swarm.data.buildCover=()=>{};
+const wire=installEngineWiring({swarm,spawner,raster,scene,entities,chunks:null,enemies:()=>enemies,
+  mobDefs:()=>roster,player:()=>player,ship:()=>ship,surfaceAt});
+let slices=0;
+if(process.argv.includes('--sliced')){
+  swarm.data.preparePlan(ship.x+160,ship.z,220,ship.x,ship.z);
+  // 仿真时钟在开局冻结，零预算确保每次只执行一片。
+  while(!swarm.data.stepPlan(0))assert.ok(++slices<3000);
+  assert.ok(slices>10);
+  assert.ok(swarm.data.commitPlan(0));
+  assert.ok(swarm.data.semantics.isReady);
+}else swarm.data.planDefense(ship.x+160,ship.z,220,0,ship.x,ship.z);
+const p=swarm.pool, table=swarm.data.passTable, cores=globalThis.__wire.cores;
+let pits=0, bombs=0, firstMelee=-1, assaultAt=-1, maxOutside=0;
+const hooks={playerX:player.x,playerZ:player.z,shipX:ship.x,shipZ:ship.z,camForwardX:1,camForwardZ:0,
+  dayT01:assault?1:-1,entityCount:0,inView:()=>false,activeUnits:()=>[],
+  onAgentKilled:(_mi,x,y,z)=>{if(raster.tileDefAt(x,z).genRole==='pit')pits++},
+  melee:()=>{if(firstMelee<0)firstMelee=now},onAgentRanged:()=>{},onAgentDetonated:()=>{bombs++}};
+const radius=(x,z)=>Math.hypot(x-ship.x,z-ship.z);
+const times=[], decisionTimes=[], longSearch=[];
+const reached10=new Set();
+let peakTime=0, peakAt=0, peakUnits=0;
+const dt=.05;
+for(let i=1; i<=seconds/dt; i++){
+  now=i*dt;
+  setSimNow(now);
+  const calls=swarm.feasDbg.calls, a=process.hrtime.bigint();
+  swarm.update(dt,hooks);
+  const b=process.hrtime.bigint();
+  wire.tick(dt);
+  const end=process.hrtime.bigint(), ms=Number(end-a)/1e6;
+  peakUnits=Math.max(peakUnits,p.count);
+  times.push(ms);
+  decisionTimes.push(Number(end-b)/1e6);
+  longSearch.push(swarm.feasDbg.calls-calls);
+  if(ms>peakTime){peakTime=ms;peakAt=now}
+  if(swarm.data.battlePosture==='assault' && assaultAt<0)assaultAt=now;
+  if(i%20===0){
+    let outside=0;
+    for(let j=0;j<p.count;j++){
+      assert.ok(Number.isFinite(p.x[j]+p.y[j]+p.z[j]));
+      if(!p.isAir[j] && !table.canStand(p.x[j],p.z[j]))outside++;
+      if(assaultAt>0 && radius(p.x[j],p.z[j])<=10)reached10.add(p.swarmUid[j]);
+    }
+    maxOutside=Math.max(maxOutside,outside);
+  }
+}
+function stats(arr){
+  arr.sort((a,b)=>a-b);
+  const round=v=>+v.toFixed(3);
+  return {mean:round(arr.reduce((a,b)=>a+b,0)/arr.length),p95:round(arr[Math.floor(arr.length*.95)]),
+          p99:round(arr[Math.floor(arr.length*.99)]),max:round(arr.at(-1))};
+}
+let near=0, far140=0, assaultFar=0;
+const distant=[];
+// 分开统计总攻中已进舰旁、转驻守后主动离开掩体的单位。排除工兵和护卫。
+const ground={total:0,in10:0,ever10:0,hold:0,maxD:0}, air={...ground};
+for(let i=0;i<p.count;i++){
+  const sq=swarm.squads.squadOf(p.swarmUid[i]), r=radius(p.x[i],p.z[i]);
+  const st=cores.stateOf(sq.id);
+  near+=+(r<=65); far140+=+(r>140);
+  if(r>65 && st?.execState==='assault')assaultFar++;
+  if(assaultAt>0 && !sq.builders && (st?.execState==='assault'||st?.execState==='hold')){
+    const group=p.isAir[i]?air:ground;
+    group.total++;
+    if(r<=10) group.in10++;
+    if(st.execState==='hold')group.hold++;
+    if(reached10.has(p.swarmUid[i]))group.ever10++;
+    group.maxD=Math.max(group.maxD,Math.ceil(r));
+  }
+  if(assaultAt>0 && p.isAir[i] && sq.leaderUid===p.swarmUid[i]){
+    // 远程桶中的飞行单位不受地面表外、坑或单向坡影响。
+    assert.deepEqual(swarm.data.movementGoal(sq.id,-100,-100),{x:-100,z:-100});
+  }
+  if(r>65 && sq.leaderUid===p.swarmUid[i]){
+    distant.push([sq.id,wire.bridge.squads.get(sq.id)?.role,st?.execState,Math.round(r),
+      Math.round(p.x[i]),Math.round(p.z[i]),st?.followIdx,st?.corridor?.length]);
+  }
+}
+console.log(JSON.stringify({seed,seconds,slices,assaultAt,ground,air,firstMelee,peakUnits,count:p.count,recalls:swarm.ledger.recalled,near,far140,assaultFar,distant,
+  pits,bombs,maxOutside,ms:stats(times),decisionMs:stats(decisionTimes),peakAt,longPerTick:stats(longSearch),
+  astar:swarm.feasDbg,nav:swarm.navDbg,orders:wire.bridge.writer.dbg.issued}));
+assert.equal(maxOutside,0);
+assert.equal(pits,0);
+assert.equal(swarm.ledger.recalled,0);
+assert.ok(stats(longSearch).max<=NAV.LEADER_BUDGET+NAV.MEMBER_BUDGET);
+if(seconds>=60) assert.ok(p.count>0);
+if(seconds===600 && [4242,4244,4245].includes(seed) && !assault && !stress){
+  assert.ok(firstMelee>0 && assaultAt>0);
+  assert.ok(near>p.count/2);
+  assert.ok(swarm.feasDbg.calls<5000);
+  assert.equal(swarm.feasDbg.outside,0);
+  assert.equal(assaultFar,0);
+  assert.ok(ground.total>0 && ground.maxD<=40 && air.maxD<=40);
+  for(const group of [ground,air]){
+    assert.equal(group.ever10,group.total);
+    assert.equal(group.hold,group.total);
+  }
+}
+
+
+// 不使用连通片缓存，按四向有向边独立泛洪，比对候选、完整路线和每段格边。
+if(seed===4245){
+  // 两侧格心差 0.35m，硬边中点实际差 0.65m。不能把它当成双向小台阶。
+  assert.equal(table.canStep(450,394,-1,0),false);
+  assert.equal(table.canStep(446,394,1,0),true);
+}
+const nav=new SquadNavigator();
+nav.setPathTable(table);
+const steps=[[1,0],[-1,0],[0,1],[0,-1]];
+const cellKey=(x,z)=>Math.floor(x/4)*100000+Math.floor(z/4);
+function flood(x,z){
+  const seen=new Set(), queue=[[x,z]];
+  if(!table.canStand(x,z))return seen;
+  seen.add(cellKey(x,z));
+  for(let i=0;i<queue.length;i++){
+    const [ax,az]=queue[i];
+    for(const [dx,dz] of steps){
+      const bx=ax+4*dx,bz=az+4*dz,key=cellKey(bx,bz);
+      if(seen.has(key)||!table.canStep(ax,az,dx,dz))continue;
+      seen.add(key);
+      queue.push([bx,bz]);
+    }
+  }
+  return seen;
+}
+function checkRoute(x,z,path,gx,gz){
+  assert.ok(path.length);
+  for(const q of path){
+    assert.ok(canSegment(table,x,z,q.x,q.z).ok,JSON.stringify({x,z,q}));
+    assert.ok(Math.hypot(q.x-x,q.z-z)<=10.0001,JSON.stringify({x,z,q}));
+    x=q.x; z=q.z;
+  }
+  assert.ok(Math.hypot(gx-x,gz-z)<1e-6);
+}
+rng=1225;
+let answers=0,paths=0,short=0;
+const coord=()=>ship.x+Math.random()*432-216;
+for(let i=0;i<12;i++){
+  const x=coord(),z=coord();
+  const seen=flood(x,z);
+  const goals=Array.from({length:100},()=>({x:coord(),z:coord()}));
+  const reach=[];
+  nav.feas.reachBatch(x,z,goals,reach);
+  for(let j=0;j<goals.length;j++){
+    const {x:gx,z:gz}=goals[j];
+    const expected=seen.has(cellKey(gx,gz));
+    assert.equal(reach[j],expected);
+    answers++;
+    if(j<8){
+      const path=[];
+      assert.equal(nav.feas.find(x,z,gx,gz,path)==='ok',expected,JSON.stringify({x,z,gx,gz}));
+      if(expected){checkRoute(x,z,path,gx,gz);paths++}
+    }
+  }
+  for(let j=0;j<8;j++){
+    const gx=x+Math.random()*40-20,gz=z+Math.random()*40-20,route=[];
+    if(localStep(table,x,z,gx,gz,false,route)){
+      checkRoute(x,z,route,gx,gz);
+      short++;
+    }
+  }
+}
+assert.ok(paths && short);
+console.log({answers,paths,short});
+
+// 合成夹角、负坐标、致命坑、单向落差、不可解、队长交接、路径冷却、短绕行和限额。
+const grid={
+  ready:true,canStand:(x,z)=>Math.abs(x)<64 && Math.abs(z)<64 && !(x>=0&&x<4&&z>=0&&z<4),
+  canStep(x,z,dx,dz){
+    return this.canStand(x,z) && this.canStand(x+4*dx,z+4*dz) && !(x<8 && x+4*dx>=8)
+      && (!dx || !dz || (this.canStep(x,z,dx,0)&&this.canStep(x,z,0,dz)
+         &&this.canStep(x+dx*4,z,0,dz)&&this.canStep(x,z+dz*4,dx,0)));
+  },
+  reachable(x,z,gx,gz){return this.canStand(x,z)&&this.canStand(gx,gz)&&!(x<8&&gx>=8)},
+  climbAt:()=>false,climbRunAt:()=>null,waterAt:()=>false,heightAt:()=>0,dropAt:()=>0,
+};
+assert.equal(canSegment(grid,-2,2,6,2,true).ok,false);
+assert.equal(canSegment(grid,-2,2,2,-2).ok,false);
+assert.equal(canSegment(grid,7,1,7.9,2).ok,true);
+assert.equal(canSegment(grid,7,1,9,2).ok,false);
+assert.equal(canSegment(grid,9,2,7,1).ok,true);
+const around=[];
+assert.ok(localStep(grid,-10,2,6,2,false,around));
+assert.ok(around.length>=2);
+let sx=-10, sz=2;
+for(const q of around){assert.ok(canSegment(grid,sx,sz,q.x,q.z).ok);sx=q.x;sz=q.z}
+assert.deepEqual([sx,sz],[6,2]);
+const testNav=new SquadNavigator();
+testNav.setPathTable(grid);
+const order={kind:'patrol',state:'assault',source:'engine',target:{x:-2,z:-10},seq:1,ttl:0};
+const st=stateFromOrder(1,order,null,0,0);
+st.execState='assault';
+const leader={x:-22,z:-10};
+const squad={id:1,leaderUid:1,members:new Map([[1,leader],[2,{x:-30,z:-10}]])};
+testNav.ensurePath(null,squad,st,0);
+assert.ok(st.corridor?.length);
+const other=stateFromOrder(1,{...order,state:'patrol'},st,1,0);
+assert.equal(other.corridor,undefined);
+const move=testNav.movement(1,false,leader.x,leader.z,squad,st,1);
+assert.ok(move && move.dx>0);
+let entityMove;
+testNav.steerEntities([{carrier:'entity',activation:'active',squadId:1,swarmUid:1,isAir:false,
+  position:leader,moveSpeed:2,applySteer:v=>entityMove=v}],{get:()=>squad},()=>st,1);
+assert.deepEqual([entityMove.dirX,entityMove.dirZ],[move.dx,move.dz]);
+const cursor=st.followIdx;
+assert.ok(testNav.memberStep(2,-30,-10,leader.x,leader.z,1,st));
+const sideStep=testNav.memberStep(2,-30,-10,leader.x,leader.z,1.1+NAV.STUCK_S,st);
+assert.ok(sideStep && testNav.dbg.memberDetours===1);
+assert.ok(canSegment(grid,-30,-10,sideStep.goal.x,sideStep.goal.z).ok);
+assert.equal(st.followIdx,cursor);
+assert.equal(testNav.memberStep(3,-2,2,2,2,1,st),null);
+testNav.ensurePath(null,squad,st,NAV.STUCK_S+.1);
+assert.ok(st.escape && testNav.dbg.detours===1);
+assert.deepEqual(st.order.target,order.target);
+Object.assign(leader,st.corridor.at(-1));
+testNav.ensurePath(null,squad,st,6);
+assert.ok(!st.escape && st.corridor?.length);
+assert.equal(st.corridor.at(-1).x,order.target.x);
+squad.leaderUid=2;
+testNav.ensurePath(null,squad,st,7);
+assert.equal(st.routeLeader,2);
+assert.equal(st.pathFromX,-30);
+const blocked=stateFromOrder(1,{...order,target:{x:10,z:2}},null,0,0);
+testNav.ensurePath(null,squad,blocked,8);
+assert.equal(blocked.corridor,undefined);
+const solves=testNav.dbg.solves;
+testNav.ensurePath(null,squad,blocked,9);
+assert.equal(testNav.dbg.solves,solves);
+testNav.ensurePath(null,squad,blocked,12);
+assert.equal(testNav.dbg.solves,solves+1);
+// 工兵进入施工范围后仍能接近件位，但施工停留不触发横移。
+const job=stateFromOrder(1,{...order,mission:'build',target:{x:-23,z:-10}},null,0,0);
+const priorDetours=testNav.dbg.detours;
+testNav.ensurePath(null,squad,job,12.1);
+testNav.ensurePath(null,squad,job,12.1+NAV.STUCK_S+.1);
+assert.ok(job.corridor && !job.escape);
+assert.equal(testNav.dbg.detours,priorDetours);
+const burst=Array.from({length:12},(_,i)=>stateFromOrder(i+1,order,null,0,0));
+for(const s of burst)testNav.ensurePath(null,{...squad,id:s.squadId},s,23);
+assert.equal(burst.filter(s=>s.corridor).length,NAV.LEADER_BUDGET);
+for(const now of [23.1,23.2,23.3])for(const s of burst)testNav.ensurePath(null,{...squad,id:s.squadId},s,now);
+assert.ok(burst.every(s=>s.corridor));
+const pool=new AgentPool();
+pool.count=2; pool.swarmUid[0]=9090; pool.swarmUid[1]=9091;
+const own=pool.core[1];
+pool.removeAt(0);
+assert.equal(pool.core[0],own);
+assert.notEqual(pool.core[1],own);
+// 射击指令和低频思考都不能停掉已有位移，取消导航后才停。
+pool.speed[0]=2; pool.directiveSpeedMul[0]=0;
+assert.equal(l2ExecuteDirective(pool,0,move,1),2);
+assert.equal(l2ExecuteDirective(pool,0,null,2),0);
+// 5 秒爬坡兜底。真正落顶后沿新任务往回走，不能再用 1.5 秒快速重试反复吸回原坡。
+const actor=new CharacterCore();
+const rise=x=>x>=2?1:0;
+const probe={heightAt:rise,topAt:rise,layerAt:rise,wetAt:()=>false,slopeGradAt:()=>null,
+  isWeldEdge:()=>true,climbPoint:()=>({x:0,z:0,ux:1,uz:0,lx:3.5,lz:0,width:1})};
+const stepIn={x:0,y:0,z:0,dt:.25,dirX:-1,dirZ:0,speed:1,hx:.3,hz:.3,
+  uid:999999,blockCliffClimb:true,climbAnyTerrain:false,suspended:false};
+for(let i=0;i<20;i++)assert.ok(!actor.step(stepIn,probe,i*.25).climbing);
+assert.ok(actor.step(stepIn,probe,5).climbing);
+assert.ok(actor.step({...stepIn,x:3.5,y:1},probe,5.25).landed);
+for(let i=0;i<=8;i++)assert.ok(!actor.step(stepIn,probe,5.5+i*.25).climbing);
+
+// 壕和墙可以在同一格。撤销墙不影响壕，驻守失去墙后必须脱离。
+const fort=swarm.data.fortify;
+fort.recordBuilt(-90,-90,'cover');
+fort.recordBuilt(-90,-90,'trench');
+assert.equal(fort.countNear(-90,-90,1),1);
+fort.forgetCover(-90,-90);
+assert.equal(fort.countNear(-90,-90,1),0);
+assert.ok([...fort.builtList()].some(c=>c.x===-90 && c.kind==='trench'));
+const hold=newHoldCoverState(0);
+stepHoldCover(hold,0,{x:10,z:0},{x:0,z:0},[{x:6,z:0}]);
+assert.equal(hold.phase,'hide');
+stepHoldCover(hold,1,{x:10,z:0},{x:0,z:0},[]);
+assert.equal(hold.phase,'retreat');
+swarm.data.attachSpawnPorts({mob:()=>false,builder:()=>false});
+assert.equal(swarm.data.spawnRole('melee',10,10),false);
+assert.equal(swarm.data.spawnBuilderAt(10,10),false);
+console.log('Movement checks passed');
+
+wire.dispose();
+swarm.dispose();
+`;
+const out=await build({stdin:{contents:code,resolveDir:process.cwd(),loader:'ts'},loader:{'.wasm':'empty'},
+  define:{'import.meta.env.DEV':'false'},bundle:true,platform:'node',format:'esm',write:false,logLevel:'error'});
+try {
+  await import('data:text/javascript;base64,'+Buffer.from(out.outputFiles[0].contents).toString('base64'));
+} catch (error) {
+  console.error(error.name, error.message, error.stack?.match(/:\d+:\d+\)?$/gm)?.slice(0,4));
+  process.exitCode=1;
+}

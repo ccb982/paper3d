@@ -15,7 +15,7 @@ import type { MobRole } from '../engine/contracts';
 export interface CombatDeps {
   squads: {
     all(): IterableIterator<{
-      id: number; type: string; builders: boolean; leaderUid: number;
+      id: number; type: string; builders: boolean; leaderUid: number; singleton?: boolean;
       members: Map<number, { x: number; z: number }>;
     }>;
   };
@@ -65,7 +65,7 @@ export function fillTargetOf(d: CombatDeps, role: string, sec: number): { x: num
   const FULL = role === 'engineer' ? BUILDER_FULL : SQUAD_FULL;
   let best: { x: number; z: number; gap: number } | null = null;
   for (const s of d.squads.all()) {
-    if (s.members.size <= 0 || s.members.size >= FULL || (s.type !== t && !(role === 'melee' && s.type === 'defense'))) continue;
+    if (s.singleton || s.members.size <= 0 || s.members.size >= FULL || (s.type !== t && !(role === 'melee' && s.type === 'defense'))) continue;
     if (s.builders !== (role === 'engineer')) continue;
     const lead = s.members.get(s.leaderUid);
     if (!lead) continue;

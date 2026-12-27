@@ -31,6 +31,7 @@ export class FlowField {
   private originCx = 0;
   private originCz = 0;
   private hasField = false;
+  private hasAlerts = false;
 
   private readonly dist = new Float32Array(CELL_COUNT);
   private readonly finalized = new Uint8Array(CELL_COUNT);
@@ -62,18 +63,18 @@ export class FlowField {
 
   /** 是否需要重建（3Hz 节流 + 中心移动 > 1 格由调用方判断时间；此处只管中心位移） */
   needsRebuild(centerX: number, centerZ: number): boolean {
-    if (!this.hasField) return true;
+    if (!this.hasAlerts) return true;
     const cx = Math.floor(centerX / FLOW_CELL);
     const cz = Math.floor(centerZ / FLOW_CELL);
     return Math.abs(cx - this.lastCx) > 1 || Math.abs(cz - this.lastCz) > 1;
   }
 
-  /** 重建距离场（多源 Dijkstra；sources = 玩家 / 舰船等） */
-  rebuild(raster: RasterMap, centerX: number, centerZ: number, sources: { x: number; z: number }[]): void {
+  /** 小队导航只需滚动警戒窗。距离场仍可由独立调用方按需构建。 */
+  centerAlerts(centerX: number, centerZ: number): void {
     const cx = Math.floor(centerX / FLOW_CELL);
     const cz = Math.floor(centerZ / FLOW_CELL);
     // 警戒场随窗口滚动（保住既有警戒）；大跳（传送/复活）直接清空
-    if (this.hasField) {
+    if (this.hasAlerts) {
       const ddx = cx - HALF - this.originCx;
       const ddz = cz - HALF - this.originCz;
       if (ddx === 0 && ddz === 0) {
@@ -86,10 +87,17 @@ export class FlowField {
     } else {
       this.alertUntil.fill(0);
     }
+    if (this.lastCx !== cx || this.lastCz !== cz) this.hasField = false;
     this.originCx = cx - HALF;
     this.originCz = cz - HALF;
     this.lastCx = cx;
     this.lastCz = cz;
+    this.hasAlerts = true;
+  }
+
+  /** 重建距离场（多源 Dijkstra；sources = 玩家 / 舰船等） */
+  rebuild(raster: RasterMap, centerX: number, centerZ: number, sources: { x: number; z: number }[]): void {
+    this.centerAlerts(centerX, centerZ);
 
     const dist = this.dist;
     const fin = this.finalized;
@@ -193,7 +201,7 @@ export class FlowField {
 
   /** 刷警戒（发现玩家的单位 / 玩家开火点；radiusMeters 半径内） */
   paintAlert(x: number, z: number, radiusMeters: number, now: number, seconds: number): void {
-    if (!this.hasField) return;
+    if (!this.hasAlerts) return;
     const r = Math.max(1, Math.round(radiusMeters / FLOW_CELL));
     const c = this.cellIndex(x, z);
     if (c < 0) return;
@@ -213,7 +221,7 @@ export class FlowField {
 
   /** 该点是否处于警戒状态（now = 模拟时钟秒；倍速同步） */
   isAlerted(x: number, z: number, now: number): boolean {
-    if (!this.hasField) return false;
+    if (!this.hasAlerts) return false;
     const idx = this.cellIndex(x, z);
     return idx >= 0 && this.alertUntil[idx] > now;
   }
@@ -297,7 +305,7 @@ export class FlowField {
   }
 
   clear(): void {
-    this.hasField = false;
+    this.hasField = this.hasAlerts = false;
     this.alertUntil.fill(0);
   }
 }

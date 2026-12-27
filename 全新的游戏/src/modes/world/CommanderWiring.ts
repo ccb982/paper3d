@@ -53,11 +53,16 @@ export function wireCommanderPorts(d: CommanderWiringDeps): void {
   //   → 走唯一收口 spawnOne（落点闸门 / MAX_ALIVE / 记账；绕过旧每日配额）
   //   ★ **生成点必须距玩家 ≥80m**：不够就**沿来向向外推**（保持正面阵形，
   //   绝不从玩家径向外推——那会把阵形推成围着玩家的一圈）；到位靠行军
+  const deploy = (def: MobDef, x: number, z: number): boolean => {
+    if (d.canSpawn && !d.canSpawn()) return false;
+    const place = (px: number, pz: number) => d.data.deploymentPoint(px, pz, !!def.isAir);
+    return d.spawner.spawnOne(def, x, d.raster.surfaceHeightAt(x, z), z, -1, false, place);
+  };
   const pickAcc: { [k: string]: number } = {};
   const spawnMobPort = (x: number, z: number, role: UnitRole, elite = false, near = false) => {
     // ★ 兵力闸门（唯一判据 = SwarmLedger.canSpawn）：**配额 total**（累计消耗，击杀不返还）
     //   与**上限 releaseCap**（并发在场，随事态增大）两个变量同时卡
-    if (d.canSpawn && !d.canSpawn()) return;
+    if (d.canSpawn && !d.canSpawn()) return false;
     const p = d.playerPos();
     const plan = d.data.defensePlan;
     const ax = plan?.approachX ?? 1, az = plan?.approachZ ?? 0;
@@ -71,28 +76,31 @@ export function wireCommanderPorts(d: CommanderWiringDeps): void {
     // ★ 兵种选取（用户定 2026-09-27）：同 role **按名册权重轮询全部非精英兵种**（不再只取第一个）；
     //   精英 → 精英；飞行兵包括自爆兵（用户定）。acc 常驻本接线作用域（确定性、均匀）。
     const def = pickDef<MobDef>(d.mobDefs, role, elite, pickAcc) ?? d.mobDefs[0];
-    if (!def) return;
+    if (!def) return false;
     // ★ 可站性微调：环位可能落在水里（此前直接失败 → 施工队只剩 1 只，永远开不了工）
     for (let i = 0; i < 6; i++) {
       const a = Math.random() * Math.PI * 2;
       const r = i === 0 ? 0 : 2 + Math.random() * 6;
       const qx = sx + Math.cos(a) * r;
       const qz = sz + Math.sin(a) * r;
-      if (d.spawner.spawnOne(def, qx, d.raster.surfaceHeightAt(qx, qz), qz, -1)) return;
+      if (deploy(def, qx, qz)) return true;
     }
+    return false;
   };
   // ★ 施工兵生成（独有施工战术）：名册 canBuild 兵种优先；无 → 杂兵兜底
   const spawnBuilderPort = (x: number, z: number) => {
+    if (d.canSpawn && !d.canSpawn()) return false;
     const def = d.mobDefs.find((m) => m.canBuild)
       ?? d.mobDefs.find((m) => m.role === 'assault') ?? d.mobDefs[0];
-    if (!def) return;
+    if (!def) return false;
     for (let i = 0; i < 6; i++) {
       const a = Math.random() * Math.PI * 2;
       const r = i === 0 ? 0 : 2 + Math.random() * 6;
       const sx = x + Math.cos(a) * r;
       const sz = z + Math.sin(a) * r;
-      if (d.spawner.spawnOne(def, sx, d.raster.surfaceHeightAt(sx, sz), sz, -1)) return;
+      if (deploy(def, sx, sz)) return true;
     }
+    return false;
   };
   // ★ 统一装配原子生成口（此后创建只经四兵种管理器；旧名单/班底/大队创建已删）
   d.data.attachSpawnPorts({ mob: spawnMobPort, builder: spawnBuilderPort });

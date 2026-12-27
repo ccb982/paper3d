@@ -106,11 +106,13 @@ export function makeEngineerPort(h: PortHost): EngineerPort {
     facts: () => h.semantics,
     needAt,
     // ★ 取件门=可行性表 BFS（用户定 2026-09-29：不用 LOS）
+    projectSite: (x, z) => h.battlePosture === 'assault' ? { x, z } : h.system.data.clampToRing(x, z),
     canReach: (id, x, z) => {
       if (h.battlePosture !== 'assault') {
         const ship = h.ship(), ring = h.system.data.ring;
         const d = Math.hypot(x - ship.x, z - ship.z);
-        if (d < ring.minD || (ring.maxD >= 0 && d > ring.maxD)) return false;
+        if (d < ring.minD - 0.01 || (ring.maxD >= 0 && d > ring.maxD + 0.01)) return false;
+        if (!h.system.data.canAdvanceFrom(x, z)) return false;
       }
       return h.system.reachFrom(id, x, z);
     },

@@ -79,7 +79,9 @@ export class SquadCreation {
         if (!port.spawn(this.role, a.x + (k - 1) * 1.5, a.z)) break;
         n++;
       }
-      if (n > 0) { this.grace.set(sec, now + everySec); this.spawned += n; }
+      // 账本未放行也等下一拍补员，失败不占用编制、不虚报在途。
+      this.grace.set(sec, now + everySec);
+      this.spawned += n;
     }
     // ★ §0.3 溢出（用户定 2026-09-30）：**防区全满 → 到处放小队、无约束**（放置点随机；工兵除外）
     if (allFull && this.role !== 'engineer' && port.overflowAnchor) {
@@ -93,7 +95,8 @@ export class SquadCreation {
             if (!port.spawn(this.role, a.x + (k - 1) * 1.5, a.z)) break;
             n++;
           }
-          if (n > 0) { this.grace.set(key, now + everySec); this.spawned += n; }
+          this.grace.set(key, now + everySec);
+          this.spawned += n;
         }
       }
     }

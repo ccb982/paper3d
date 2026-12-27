@@ -45,12 +45,15 @@ export class SwarmData {
   /** ★ 落点计划 / 活动环 / 施工带（PlanData；2026-09-30 抽出） */
   readonly planning = new PlanData();
   /** ★ L1 敌人地形语义表（静态主体 + ★动态战壕覆盖层；《RTS架构.md》§1；落地/换落点重算） */
-  readonly semantics = new TerrainSemantics();
+  private terrainFacts = new TerrainSemantics();
+  get semantics(): TerrainSemantics { return this.terrainFacts; }
+  private refreshMask = false;
   /** ★ 工事表集合（HoleMask/HoleTable + 掩体加成 + LOS 地形层；2026-09-30 抽出） */
   readonly covers = new CoverTables({
     plan: () => this.planning.defensePlan,
     builtList: () => this.fortify.builtList(),
-    builtCount: () => this.fortify.builtCount,
+    builtVersion: () => this.fortify.builtVersion,
+    forgetCover: (x, z) => this.fortify.forgetCover(x, z),
     pass: () => this.passTable,
   });
   get holeMask(): import('../HoleMask').HoleMask { return this.covers.mask; }
@@ -70,12 +73,12 @@ export class SwarmData {
   digTrenchBatch: ((points: { x: number; z: number }[]) => void) | null = null;
   /** ★ 每防区敌人掩体数量（模式层注入：存活实体 + 待物化；工兵掩体上限用；null = 不设上限） */
   coverCountsBySector: (() => number[]) | null = null;
-  private spawnMob: ((x: number, z: number, role: UnitRole, elite?: boolean, near?: boolean) => void) | null = null;
-  private spawnBuilder: ((x: number, z: number) => void) | null = null;
+  private spawnMob: ((x: number, z: number, role: UnitRole, elite?: boolean, near?: boolean) => boolean) | null = null;
+  private spawnBuilder: ((x: number, z: number) => boolean) | null = null;
   /** ★ 装配原子生成口（模式层一次性注入；此后再无其他创建入口） */
   attachSpawnPorts(ports: {
-    mob: (x: number, z: number, role: UnitRole, elite?: boolean, near?: boolean) => void;
-    builder: (x: number, z: number) => void;
+    mob: (x: number, z: number, role: UnitRole, elite?: boolean, near?: boolean) => boolean;
+    builder: (x: number, z: number) => boolean;
   }): void {
     this.spawnMob = ports.mob;
     this.spawnBuilder = ports.builder;
@@ -164,15 +167,33 @@ export class SwarmData {
     return this.planning.clampToRing(x, z);
   }
 
-  /** ★ §0.3 防区锁：非总攻 + 队长在环带内 → 目标夹进本扇区楔形；带外（溢出/外面）→ 原样 */
   /** 总攻使用引擎已验过的舰旁站位（含工兵和保护任务），不把它们二次压成舰心。 */
-  movementGoal(id: number, x: number, z: number): { x: number; z: number } {
-    if (this.battlePosture === 'assault') return { x, z };
-    const q = this.clampToRing(x, z);
+  movementGoal(id: number, x: number, z: number, exact = false): { x: number; z: number } {
     const sq = this.swarm.squads.get(id);
-    return sq?.builders ? q : this.sectorLockTarget(id, q.x, q.z);
+    const lead = sq?.members.get(sq.leaderUid);
+    const project = (px: number, pz: number) => {
+      if (this.battlePosture === 'assault') return { x: px, z: pz };
+      const p = this.clampToRing(px, pz);
+      return sq?.builders ? p : this.sectorLockTarget(id, p.x, p.z);
+    };
+    const q = project(x, z);
+    if (!sq || !lead || exact || this.swarm.isAirUnit(sq.leaderUid) || !this.passTable.ready) return q;
+    // 战线运动可能把合法目标挤进坑，单向落差也可能切断下一阶段的推进路线。
+    const keepExit = this.canAdvanceFrom(lead.x, lead.z);
+    const usable = (p: { x: number; z: number }): boolean =>
+      this.passTable.reachable(lead.x, lead.z, p.x, p.z) && (!keepExit || this.canAdvanceFrom(p.x, p.z));
+    if (usable(q)) return q;
+    for (const r of [4, 8, 12]) {
+      for (let k = 0; k < 8; k++) {
+        const a = k * Math.PI / 4;
+        const side = project(q.x + Math.cos(a) * r, q.z + Math.sin(a) * r);
+        if (usable(side)) return side;
+      }
+    }
+    return { x: lead.x, z: lead.z };
   }
 
+  /** 非总攻且队长在环带内时，将目标夹进本扇区。 */
   sectorLockTarget(id: number, x: number, z: number): { x: number; z: number } {
     return this.planning.sectorLockTarget(x, z, (sid) => {
       const sq = this.swarm.squads.get(sid);
@@ -204,6 +225,10 @@ export class SwarmData {
   //   落稳收尾 commitPlan 只做提交（几毫秒）。prepare/step/commit 与 planDefense 完全同口径。
   private planPrep: {
     scan: ScanBuild;
+    facts: TerrainSemantics;
+    build: Generator<void>;
+    highland: ShipHighland;
+    flood: Generator<void>;
     cx: number; cz: number; radius: number;
     shipX: number; shipZ: number;
   } | null = null;
@@ -212,8 +237,17 @@ export class SwarmData {
   preparePlan(cx: number, cz: number, radius: number, shipX: number, shipZ: number): void {
     const raster = RasterMap.current;
     if (!raster) return;
+    const facts = new TerrainSemantics(), sampler = samplerFor(raster), highland = new ShipHighland();
+    const factR = Math.min(R_MAX, Math.max(L1_R, Math.hypot(cx - shipX, cz - shipZ) + 60));
     this.planPrep = {
       scan: scanBegin(raster, cx, cz, radius),
+      facts, highland,
+      flood: highland.buildSteps(shipX, shipZ, raster.surfaceHeightAt(shipX, shipZ),
+        (x, z) => this.deploymentHeight(x, z)),
+      build: facts.buildSteps({
+        heightAt: (x, z) => sampler.heightAt(raster, x, z),
+        roleAt: (x, z) => sampler.roleAt(raster, x, z),
+      }, shipX, shipZ, factR, cx, cz),
       cx, cz, radius, shipX, shipZ,
     };
     this.passTable.beginBuild(raster, shipX, shipZ, radius);
@@ -229,7 +263,9 @@ export class SwarmData {
         scanStep(P.scan, 2);
       } else if (!this.passTable.ready) {
         this.passTable.stepBuild(2);
-      } else {
+      } else if (!P.facts.isReady) {
+        P.build.next();
+      } else if (P.flood.next().done) {
         return true;
       }
       if (performance.now() - t0 >= msBudget) return false;
@@ -248,9 +284,14 @@ export class SwarmData {
     const _tA = performance.now();
     // ★ 与 planDefense 同口径：战术轴参照 = 舰船位置（战壕线/掩体位朝舰侧摆）
     const plan = analyzeScanBody(scanTake(P.scan), P.shipX, P.shipZ);
+    for (const _ of P.build) { /* 落地时如有剩余，补完再替换 */ }
+    for (const _ of P.flood) { /* 共用防区和工兵的高原判定 */ }
+    this.terrainFacts = P.facts;
     this.planPerf.analyze = performance.now() - _tA;
     this.planPerf.pass = 0;
-    return this.applyPlan(plan, P.cx, P.cz, P.radius, now, P.shipX, P.shipZ);
+    const result = this.applyPlan(plan, P.cx, P.cz, P.radius, now, P.shipX, P.shipZ);
+    this.shipHighland.adopt(P.highland);
+    return result;
   }
 
   /** ★ 分片：放弃预计算（落点漂移/取消） */
@@ -261,11 +302,12 @@ export class SwarmData {
   /** ★ 提交共用尾段：状态落位/表绑定/节律复位（与同步口径完全一致） */
   private applyPlan(plan: DefensePlan, cx: number, cz: number, radius: number, now: number, shipX?: number, shipZ?: number): DefensePlan | null {
     this.planning.setPlan(plan);
+    this.shipHighland.clear();
+    this.approach.clear();
+    this.refreshMask = true;
     this.planning.tick(0, 0, shipX ?? cx, shipZ ?? cz);
     this.scoreStamp++;          // ★ 评分表触发戳（换落点重算）
     this.tacticCtx = null;
-    const pcx = shipX !== undefined ? shipX : cx;
-    const pcz = shipZ !== undefined ? shipZ : cz;
     this.swarm.attachPassTable(this.passTable);     // ★ N1：表 → 命令门/小队寻路（可行性寻路启用）
     this.planning.stage = 'S1';
     // ★ 换登陆点 = 重新部署：取消上一落点排队的兵力，本落点重新起一个大队
@@ -377,6 +419,7 @@ export class SwarmData {
       this.aliveAtPosture = next === 'assault' ? this.swarm.ledger.alive : 0;
     }
     // ★ 地块评分表重建（换落点/态势变化才全量重算；掩体/挖掘走局部重算）
+    if (this.lastShipX !== shipX || this.lastShipZ !== shipZ) this.approach.clear();
     this.planning.tick(dt, this.postureP, shipX, shipZ);
     const plan = this.planning.defensePlan;
     if (plan) {
@@ -411,6 +454,10 @@ export class SwarmData {
             heightAt: (x, z) => smp.heightAt(raster, x, z),
             roleAt: (x, z) => smp.roleAt(raster, x, z),
           }, cxs, czs, radius, plan.cx, plan.cz);
+          this.refreshMask = true;
+        }
+        if (this.refreshMask) {
+          this.refreshMask = false;
           // ★ 独立坑洞掩码（同锚窗口）：真源 = RasterMap.levelDepthAt（权威挖掘深度）
           this.holeMask.build({ digDepthAt: (x, z) => raster.levelDepthAt(x, z) },
             plan.cx, plan.cz);
@@ -446,12 +493,18 @@ export class SwarmData {
     if (!raster) return false;
     if (!this.planning.defensePlan) return false;
     const shipY = raster.surfaceHeightAt(this.lastShipX, this.lastShipZ);
-    return this.shipHi.contains(this.lastShipX, this.lastShipZ, shipY, x, z,
-      (px, pz) => raster.surfaceHeightAt(px, pz));   // ★ 连通高原整片排除（用户定 2026-09-27②）
+    return this.shipHighland.contains(this.lastShipX, this.lastShipZ, shipY, x, z,
+      (px, pz) => this.deploymentHeight(px, pz));   // ★ 连通高原整片排除（用户定 2026-09-27②）
   }
 
   /** ★ 与主角相连高原缓存（工兵建造点门；用户定 2026-09-27） */
-  private readonly shipHi = new ShipHighland();
+  readonly shipHighland = new ShipHighland();
+
+  /** 窗口内复用静态通行表，连通高原的外围一圈才需要查地形。 */
+  deploymentHeight(x: number, z: number): number {
+    const h = this.passTable.heightAt(x, z);
+    return Number.isFinite(h) ? h : RasterMap.current?.surfaceHeightAt(x, z) ?? NaN;
+  }
 
   /** ★ 主攻扇区（tactics 注入；工兵优先投放） */
   mainSectors: number[] = [];
@@ -471,13 +524,11 @@ export class SwarmData {
     const ur = role === 'melee'
       ? meleeRole(this.meleeMix, ROSTER_TARGET.shield / Math.max(0.01, ROSTER_TARGET.shield + ROSTER_TARGET.assault))
       : role === 'engineer' ? 'logistics' : role;
-    this.spawnMob(x, z, ur as Parameters<typeof this.spawnMob>[2], false, true);
-    return true;
+    return this.spawnMob(x, z, ur as Parameters<typeof this.spawnMob>[2], false, true);
   }
   spawnBuilderAt(x: number, z: number): boolean {
     if (!this.spawnBuilder) return false;
-    this.spawnBuilder(x, z);
-    return true;
+    return this.spawnBuilder(x, z);
   }
 
   combatCreationPort(): import('../engine/SquadCreation').CreationPort {
@@ -511,12 +562,44 @@ export class SwarmData {
     this.aliveAtPosture = p === 'assault' ? this.swarm.ledger.alive : 0;
   }
 
-  /** ★ 硬边界查询（墙面/坑水；表未就绪 → false）：移动/寻路的危险地形判定 */
-  /** ★ 硬通行（用户定 2026-09-29）：**坑/战壕不参与寻路** → 无硬格。 */
-  blockedAt(_x: number, _z: number): boolean {
+  /** 仅静态禁区。后挖的战壕和掩体不修改连通图。 */
+  blockedAt(x: number, z: number): boolean {
+    return this.passTable.ready && !this.passTable.canStand(x, z);
+  }
+
+  private readonly approach = new Map<number, boolean>();
+
+  /** 从部署格能否向舰旁推进。舰船本格可能是孤立高台，不能用反向可达替代。 */
+  canAdvanceFrom(x: number, z: number): boolean {
+    const t = this.passTable;
+    const region = t.regionAt(x, z);
+    if (region < 0) return false;
+    const cached = this.approach.get(region);
+    if (cached !== undefined) return cached;
+    const ok = this.canReachShipArea(x, z);
+    this.approach.set(region, ok);
+    return ok;
+  }
+
+  private canReachShipArea(x: number, z: number): boolean {
+    const t = this.passTable;
+    const sx = this.lastShipX, sz = this.lastShipZ;
+    if (t.reachable(x, z, sx, sz)) return true;
+    for (let r = 2; r <= 40; r += 2) {
+      for (let k = 0; k < 8; k++) {
+        const a = k * Math.PI / 4;
+        if (t.reachable(x, z, sx + Math.cos(a) * r, sz + Math.sin(a) * r)) return true;
+      }
+    }
     return false;
   }
 
+  /** 编队散布后逐员验点；总攻保留 50m 投放锚，不能把援兵夹到舰心。 */
+  deploymentPoint(x: number, z: number, air: boolean): { x: number; z: number } | null {
+    if (!this.defensePlan) return { x, z };
+    const q = this.battlePosture === 'assault' ? { x, z } : this.clampToRing(x, z);
+    return air || this.canAdvanceFrom(q.x, q.z) ? q : null;
+  }
 
   /** ★ 表高（SteerTable 桥；出水爬岸判定用） */
   heightAt(x: number, z: number): number {
@@ -601,6 +684,7 @@ export class SwarmData {
     return rangedGarrisonSpot(ctx, from, ship, 180, 4, secOfPoint(from.x, from.z, ship.x, ship.z), {
       ring: this.ring,
       reachable: (px, pz) => this.swarm.reachFrom(sid, px, pz),
+      hasCover: (px, pz) => this.fortify.countNear(px, pz, 6) > 0,
     });
   }
 
@@ -669,7 +753,12 @@ export class SwarmData {
     this.postureSchedule = 0;
     this.postureProvocation = 0;
     this.tacticCtx = null;
+    this.abortPlan();
     this.passTable.clear();
+    this.semantics.clear();
+    this.shipHighland.clear();
+    this.approach.clear();
+    setSteerTable(null);
     this.fortify.clear();
   }
 }

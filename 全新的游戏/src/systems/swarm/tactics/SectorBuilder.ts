@@ -14,7 +14,7 @@
 // ============================================================
 
 /** 扇区数（全环；单源 = Sectors） */
-import { SECTOR_COUNT, sectorStart } from '../Sectors';
+import { SECTOR_COUNT } from '../Sectors';
 export { SECTOR_COUNT };
 /** 部署点采样格（米，与可行性表同格） */
 export const SECTOR_CELL = 4;
@@ -49,76 +49,73 @@ export interface SectorInfo {
  *  从主角格出发对 "层高 ≥ shipY-0.5" 的格做**连通泛洪**（4m 格），再收编**被高原包住的坑洞**
  *  （≥6/8 邻域在高原内）→ 整片相连高原（含坑）都算“主角所在高原”，不算防区。
  *  断开的高地不在连通域内 → 照常占领（并标 `high` 优先占位）。
- *  缓存按 (shipX|0, shipZ|0, shipY) —— 主角不动不重算。共享：防区构建 + 工兵建造点查询。 */
+ *  缓存按 (舰格 x, 舰格 z, shipY) —— 主角不动不重算。共享：防区构建 + 工兵建造点查询。 */
 export class ShipHighland {
-  private key = '';
-  private cells = new Set<number>();
-  private readonly R = 260;   // 泛洪半径（米；覆盖带内所有点与连通路径）
+  private readonly radius = Math.ceil(260 / SECTOR_CELL);
+  private readonly side = 2 * this.radius + 1;
+  private readonly cells = new Uint8Array(this.side * this.side);
+  private readonly queue = new Uint32Array(this.side * this.side);
+  private originX = NaN;
+  private originZ = NaN;
+  private shipY = NaN;
 
-  private ensure(shipX: number, shipZ: number, shipY: number, surfaceAt: (x: number, z: number) => number): void {
-    const k = `${shipX | 0},${shipZ | 0},${shipY.toFixed(1)}`;
-    if (k === this.key) return;
-    this.key = k;
-    this.cells.clear();
-    const cs = SECTOR_CELL;
-    const hi = (x: number, z: number): boolean => {
-      const h = surfaceAt(x, z);
-      return Number.isFinite(h) && h >= shipY - 0.5;
+  clear(): void { this.originX = this.originZ = this.shipY = NaN; }
+
+  /** 触地期在独立缓存上分片生成，换防时只拷贝已完成的位图。 */
+  adopt(src: ShipHighland): void {
+    this.cells.set(src.cells);
+    this.originX = src.originX; this.originZ = src.originZ; this.shipY = src.shipY;
+  }
+
+  *buildSteps(shipX: number, shipZ: number, shipY: number, surfaceAt: (x: number, z: number) => number): Generator<void> {
+    const cs = SECTOR_CELL, r = this.radius, n = this.side;
+    const ox = Math.floor(shipX / cs) - r, oz = Math.floor(shipZ / cs) - r;
+    // 局部下标也适用于负坐标。每格只采一次，0 未访、1 相连、2 低洼、3 无效。
+    const a = this.cells, q = this.queue;
+    a.fill(0);
+    let head = 0, end = 0;
+    q[end++] = r * n + r;
+    a[q[0]] = 1;
+    const visit = (i: number): void => {
+      if (a[i]) return;
+      const h = surfaceAt((ox + i % n + 0.5) * cs, (oz + Math.floor(i / n) + 0.5) * cs);
+      if (!Number.isFinite(h)) a[i] = 3;
+      else if (h < shipY - 0.5) a[i] = 2;
+      else { a[i] = 1; q[end++] = i; }
     };
-    const keyOf = (gx: number, gz: number): number => gx * 100000 + gz;
-    const g0x = Math.floor(shipX / cs), g0z = Math.floor(shipZ / cs);
-    const rCells = Math.ceil(this.R / cs);
-    const q: Array<[number, number]> = [[g0x, g0z]];
-    this.cells.add(keyOf(g0x, g0z));
-    while (q.length) {
-      const [gx, gz] = q.pop() as [number, number];
-      const cx = gx * cs + cs / 2, cz = gz * cs + cs / 2;
-      for (const [ox, oz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-        const nx = gx + ox, nz = gz + oz;
-        if (Math.abs(nx - g0x) > rCells || Math.abs(nz - g0z) > rCells) continue;
-        const kk = keyOf(nx, nz);
-        if (this.cells.has(kk)) continue;
-        const px = nx * cs + cs / 2, pz = nz * cs + cs / 2;
-        if (!hi(px, pz)) continue;
-        this.cells.add(kk);
-        q.push([nx, nz]);
-      }
-      void cx; void cz;
+    while (head < end) {
+      const i = q[head++], x = i % n;
+      if (x > 0) visit(i - 1);
+      if (x < n - 1) visit(i + 1);
+      if (i >= n) visit(i - n);
+      if (i < a.length - n) visit(i + n);
+      if ((head & 127) === 0) yield;
     }
-    // 收编被高原包住的坑洞/凹陷（≥6/8 邻域在高原内；迭代两轮足够）
+    // 两次同步收编。只补被 6/8 个邻格环绕的低洼，不把孤立的山并入舰船高原。
+    const offsets = [-n-1, -n, -n+1, -1, 1, n-1, n, n+1];
     for (let pass = 0; pass < 2; pass++) {
-      const add: Array<[number, number]> = [];
-      for (const kk of this.cells) {
-        const gx = Math.floor(kk / 100000), gz = kk % 100000;
-        for (const [ox, oz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
-          const nx = gx + ox, nz = gz + oz;
-          const nk = keyOf(nx, nz);
-          if (this.cells.has(nk)) continue;
-          const px = nx * cs + cs / 2, pz = nz * cs + cs / 2;
-          const h = surfaceAt(px, pz);
-          if (!Number.isFinite(h) || h >= shipY - 0.5) continue;
-          let cnt = 0;
-          for (let k2 = 0; k2 < 8; k2++) {
-            const a2 = sectorStart(k2);
-            const qx = px + Math.cos(a2) * 4, qz = pz + Math.sin(a2) * 4;
-            if (this.cells.has(keyOf(Math.floor(qx / cs), Math.floor(qz / cs)))) cnt++;
-          }
-          if (cnt >= 6) add.push([nx, nz]);
-        }
+      let count = 0;
+      for (let i = n + 1; i < a.length - n - 1; i++) {
+        if (a[i] !== 2 || i % n === 0 || i % n === n - 1) continue;
+        let around = 0;
+        for (let j = 0; j < offsets.length; j++) if (a[i + offsets[j]] === 1) around++;
+        if (around >= 6) q[count++] = i;
       }
-      for (const [ax, az] of add) {
-        const kk = keyOf(ax, az);
-        if (!this.cells.has(kk)) { this.cells.add(kk); }
-      }
-      if (add.length === 0) break;
+      if (!count) break;
+      for (let i = 0; i < count; i++) a[q[i]] = 1;
     }
+    this.originX = ox; this.originZ = oz; this.shipY = shipY;
   }
 
   /** 该点是否属于“与主角相连的高原”（含被包住的坑洞） */
   contains(shipX: number, shipZ: number, shipY: number, x: number, z: number,
     surfaceAt: (x: number, z: number) => number): boolean {
-    this.ensure(shipX, shipZ, shipY, surfaceAt);
-    return this.cells.has(Math.floor(x / SECTOR_CELL) * 100000 + Math.floor(z / SECTOR_CELL));
+    if (Math.floor(shipX / SECTOR_CELL) - this.radius !== this.originX ||
+        Math.floor(shipZ / SECTOR_CELL) - this.radius !== this.originZ || this.shipY !== shipY) {
+      for (const _ of this.buildSteps(shipX, shipZ, shipY, surfaceAt)) { /* 同步初始化或舰船换格 */ }
+    }
+    const ix = Math.floor(x / SECTOR_CELL) - this.originX, iz = Math.floor(z / SECTOR_CELL) - this.originZ;
+    return ix >= 0 && iz >= 0 && ix < this.side && iz < this.side && this.cells[iz * this.side + ix] === 1;
   }
 }
 
@@ -129,7 +126,7 @@ export class SectorBuilder {
   private cursor = 0;
   readonly dbg = { builds: 0, points: 0, scanned: 0, last: '' };
   /** ★ 与主角相连高原缓存（连通泛洪；用户定 2026-09-27） */
-  readonly shipHighland = new ShipHighland();
+  constructor(readonly shipHighland = new ShipHighland()) {}
 
   /** 摊销构建：每次刷新一个扇区（cursor 轮转）。
    *  @param surfaceAt 地表高（单源：raster/表）

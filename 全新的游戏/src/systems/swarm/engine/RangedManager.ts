@@ -69,7 +69,7 @@ export function rangedGarrisonSpot(
   /** ★ 限定防区楔形（2026-09-30：只在本队防区选岗哨——防跨区远征 + 与防区锁一致） */
   sector = -1,
   /** ★ 可达判据（引擎发令门）：优先选**可达**的位；全不可达时只有 ≤forceR 的近位才带 forced 返回 */
-  opts?: { ring?: { minD: number; maxD: number }; reachable?: (x: number, z: number) => boolean; forceR?: number },
+  opts?: { ring?: { minD: number; maxD: number }; reachable?: (x: number, z: number) => boolean; hasCover?: (x: number, z: number) => boolean; forceR?: number },
 ): { x: number; z: number; why: 'sentry' | 'high'; forced: boolean } | null {
   const { facts, bonus } = ctx;
   const cands: { x: number; z: number; why: 'sentry' | 'high'; score: number; d: number }[] = [];
@@ -95,7 +95,8 @@ export function rangedGarrisonSpot(
       const d = Math.hypot(x - from.x, z - from.z);
       const hidden = c.occluded ? 1 : 0;
       const front = c.slopeDir === SLOPE_DIR.Front ? 1 : 0;
-      const sentry = c.kind === KIND.Peak && cov > 0;
+      // 地形加分里还含规划件和战壕，只有实建掩体才构成岗哨。
+      const sentry = c.kind === KIND.Peak && (opts?.hasCover?.(x, z) ?? cov > 0);
       const score = (sentry ? cov * 2 + hidden + front * 0.5 : cov * 2 + hidden + (c.kind === KIND.Peak ? 0.5 : 0) + front * 0.2) - d * 0.01;
       cands.push({ x, z, why: sentry ? 'sentry' : 'high', score, d });
     }
@@ -103,7 +104,7 @@ export function rangedGarrisonSpot(
   if (cands.length === 0) return null;
   cands.sort((a, b) => Number(b.why === 'sentry') - Number(a.why === 'sentry') || b.score - a.score);
   const forceR = opts?.forceR ?? 24;
-  const n = cands.length;   // 可达检查封顶（BFS 贵）
+  const n = cands.length;
   for (let i = 0; i < n; i++) {
     const c = cands[i];
     if (opts?.reachable && !opts.reachable(c.x, c.z)) continue;   // 可达优先
@@ -112,7 +113,7 @@ export function rangedGarrisonSpot(
   // 全不可达：仅近位（≤forceR）允许强制攀爬；远位放弃（交给旧门/兜底，别送死）
   for (let i = 0; i < n; i++) {
     const c = cands[i];
-    if (c.d <= forceR) return { x: c.x, z: c.z, why: c.why, forced: true };
+    if (c.why === 'sentry' && c.d <= forceR) return { x: c.x, z: c.z, why: c.why, forced: true };
   }
   return null;
 }

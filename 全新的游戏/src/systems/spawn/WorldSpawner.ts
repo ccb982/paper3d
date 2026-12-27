@@ -699,10 +699,10 @@ export class WorldSpawner implements SwarmTierPort {
     assaultIndex = -1,
     /** ★ 手动放置接口（调试）：true = 忽略"水/坑不可站"与存活上限（可放水里） */
     force = false,
+    deploy?: (x: number, z: number) => { x: number; z: number } | null,
   ): boolean {
     // ★ P-L1（用户定 2026-09-27）：**L1 档只放队长**——落点在 L2 半径外时，
     //   其余成员记**预留名册**（不物化、不占算力）；走近（≤L2_RADIUS）由 tickReserved 物化。
-    const sp0 = this.deps.ship?.position;
     let any = false;
     for (let k = 0; k < def.pack; k++) {
       let sx = x, sz = z;
@@ -712,6 +712,11 @@ export class WorldSpawner implements SwarmTierPort {
         const dist = 1.2 + Math.random() * 1.6;
         sx = x + Math.cos(ang) * dist;
         sz = z + Math.sin(ang) * dist;
+      }
+      if (deploy) {
+        const q = deploy(sx, sz);
+        if (!q) continue;
+        sx = q.x; sz = q.z;
       }
       if (this.spawnSingle(def, sx, _y, sz, assaultIndex, force)) {
         any = true;

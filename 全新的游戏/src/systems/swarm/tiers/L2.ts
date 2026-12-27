@@ -12,5 +12,5 @@ export function l2ExecuteDirective(pool: AgentPool, i: number, plan: NavStep | n
     pool.homeX[i] = plan.goal.x;
     pool.homeZ[i] = plan.goal.z;
   }
-  return pool.curSpeed[i] * pool.directiveSpeedMul[i];
+  return pool.curSpeed[i];
 }

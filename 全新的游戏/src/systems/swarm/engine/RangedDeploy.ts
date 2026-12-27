@@ -17,6 +17,8 @@ export interface RangedStepInput {
   garrisonSpot: ((id: number, x: number, z: number) => { x: number; z: number; forced: boolean } | null) | null;
   coversNear: ((x: number, z: number, r: number) => readonly { x: number; z: number }[]) | null;
   holdR: number;
+  canReach?(id: number, x: number, z: number): boolean;
+  project?(x: number, z: number): { x: number; z: number };
 }
 
 export interface RangedStep {
@@ -33,6 +35,11 @@ const STICKY_S = 10;
 
 export function rangedStep(i: RangedStepInput): RangedStep {
   let spot = i.cached && i.now - i.cached.at < STICKY_S ? i.cached : null;
+  if (spot) {
+    const q = i.project?.(spot.x, spot.z) ?? spot;
+    if (Math.hypot(q.x - spot.x, q.z - spot.z) > 1 ||
+        (!spot.forced && i.canReach && !i.canReach(i.squadId, spot.x, spot.z))) spot = null;
+  }
   if (!spot) {
     const g = i.garrisonSpot?.(i.squadId, i.from.x, i.from.z) ?? null;
     if (g) spot = { x: g.x, z: g.z, at: i.now, forced: g.forced };
@@ -45,6 +52,7 @@ export function rangedStep(i: RangedStepInput): RangedStep {
   }
   const covers = i.coversNear?.(i.from.x, i.from.z, 40) ?? [];
   const d0 = Math.hypot(i.from.x - i.ship.x, i.from.z - i.ship.z);
-  const ahead = covers.some((c) => Math.hypot(c.x - i.ship.x, c.z - i.ship.z) < d0 - 0.5);
+  const ahead = covers.some((c) => Math.hypot(c.x - i.ship.x, c.z - i.ship.z) < d0 - 0.5 &&
+    (!i.canReach || i.canReach(i.squadId, c.x, c.z)));
   return ahead ? { action: 'hold', target: { x: i.from.x, z: i.from.z }, spot: null } : { action: 'fallback', spot: null };
 }

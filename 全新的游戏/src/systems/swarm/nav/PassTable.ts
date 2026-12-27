@@ -31,6 +31,7 @@
 // ============================================================
 
 import { DANGER } from '../SwarmDanger';
+import { samplerFor } from '../../../services/map/TerrainSampler';
 import { RasterMap } from '../../../services/map/RasterMap';
 import { finalRuling, EDGE_CLIFF_BAND, type EdgeRuling } from '../../../services/map/Refinements';
 /** ★ 上坡点余量（米；用户定 2026-09-26）：上坡点标在**坡面前**此距离（低侧法线上） */
@@ -140,6 +141,7 @@ export class PassTable {
     const raster = this.bRaster;
     if (this.bPhase === 0) {
       if (!raster) return true;
+      const sampler = samplerFor(raster);
       const end = Math.min(this.side, this.bIz + Math.max(1, rowBudget));
       for (; this.bIz < end; this.bIz++) {
         const iz = this.bIz;
@@ -147,10 +149,10 @@ export class PassTable {
           const i = iz * this.side + ix;
           const wx = this.ox + ix * CELL + CELL / 2;
           const wz = this.oz + iz * CELL + CELL / 2;
-          const hh = raster.surfaceHeightAt(wx, wz);
+          const hh = sampler.heightAt(raster, wx, wz);
           this.h[i] = hh;
           this.region[i] = i;
-          const role = raster.tileDefAt(wx, wz).genRole;
+          const role = sampler.roleAt(raster, wx, wz);
           this.lethal[i] = role === 'pit' && hh < DANGER.PIT_H ? 1 : 0;
           if (role === 'liquid') this.water[i] = 1;
         }
@@ -233,12 +235,19 @@ export class PassTable {
     if (ruling === 'weld') {
       return [true, true, net, 0, net > CLIMB_MARK_RISE, -net > CLIMB_MARK_RISE, true];
     }
-    // 硬边（cliff）：≤ 台阶豁免（与移动层同源常量）→ 可走（平地地块间零落差也走这里）
-    if (Math.abs(net) <= EDGE_CLIFF_BAND) return [true, true, net, 0, false, false, false];
-    // 硬边大落差：**上不可行（墙）、下可行**
-    const fwd = net < 0;   // i→j 向下 → 可走；向上 → 不可行
-    const rev = net > 0;
-    return [fwd, rev, net, 2, false, false, false];
+    // 台座、围裙会使格心高差小于墙边高差。只在可能享受台阶豁免的非平硬边
+    // 补采边中点两侧，避开按格心缓存的 sampler；运行时仍然只查表。
+    let rise = net;
+    if (net !== 0 && Math.abs(net) <= EDGE_CLIFF_BAND + 1e-6) {
+      const dx = DVX[dir], dz = DVZ[dir];
+      const x = this.ox + (ix + 0.5 + dx * 0.5) * CELL;
+      const z = this.oz + (iz + 0.5 + dz * 0.5) * CELL;
+      const edgeRise = raster.surfaceHeightAt(x + dx * 0.05, z + dz * 0.05)
+        - raster.surfaceHeightAt(x - dx * 0.05, z - dz * 0.05);
+      if (Math.abs(edgeRise) > Math.abs(net)) rise = edgeRise;
+    }
+    if (Math.abs(rise) <= EDGE_CLIFF_BAND + 1e-6) return [true, true, net, 0, false, false, false];
+    return [rise < 0, rise > 0, net, 2, false, false, false];
   }
 
   private root(i: number): number {
@@ -270,6 +279,12 @@ export class PassTable {
       }
     }
     return this.reached.has(to);
+  }
+
+  /** 双向连通分区只在本次建表内稳定，表外和静态禁区无分区。 */
+  regionAt(x: number, z: number): number {
+    const i = this.cellAt(x, z);
+    return i < 0 || this.lethal[i] ? -1 : this.root(i);
   }
 
   canStand(x: number, z: number): boolean {

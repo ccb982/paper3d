@@ -133,8 +133,28 @@ export class FortifyPlanner {
   private readonly builtCovers = new Map<string, { x: number; z: number; kind: 'cover' | 'trench' }>();
   private postureMark = Number.NaN;
 
+  private version = 0;
+  get builtVersion(): number { return this.version; }
+
+  private keyFor(x: number, z: number, kind: 'cover' | 'trench'): string {
+    return kind + ':' + bonusKey(x, z);
+  }
+
   recordBuilt(x: number, z: number, kind: 'cover' | 'trench'): void {
-    this.builtCovers.set(`${Math.round(x / 4)},${Math.round(z / 4)}`, { x, z, kind });
+    const key = this.keyFor(x, z, kind);
+    const old = this.builtCovers.get(key);
+    if (old?.x === x && old.z === z) return;
+    this.builtCovers.set(key, { x, z, kind });
+    this.version++;
+  }
+
+  /** 只撤销曾物化且确实消失的那一件，保护同格战壕与尚未物化的新件。 */
+  forgetCover(x: number, z: number): void {
+    const key = this.keyFor(x, z, 'cover');
+    const old = this.builtCovers.get(key);
+    if (old?.x !== x || old.z !== z) return;
+    this.builtCovers.delete(key);
+    this.version++;
   }
 
   builtList(): Iterable<{ x: number; z: number; kind: 'cover' | 'trench' }> {
@@ -217,6 +237,10 @@ export class FortifyPlanner {
   }
 
   clear(): void {
+    this.builtCovers.clear();
+    this.version++;
+    this.postureMark = NaN;
+    this.dirty.fill(true);
     this.safety.fill(-Infinity);
     for (const l of this.candidates) l.length = 0;
     this.scanned.fill(false);

@@ -47,15 +47,21 @@ const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 const yawOf = (rb: { rotation(): { x: number; y: number; z: number; w: number } }): number => worldAngles(rb.rotation())[1];
 const startYaw = yawOf(torso);
 const startCom = ctl.sensors.com.slice() as Float64Array;
+const targetDegEnv = Number(process.env.SQC_PROBE_TARGET_DEG);
 const turn = {
   mode,
-  headingDelta: dir === 'ccw' ? -2 * Math.PI : 2 * Math.PI,
+  headingDelta: Number.isFinite(targetDegEnv) && targetDegEnv !== 0
+    ? targetDegEnv * Math.PI / 180
+    : (dir === 'ccw' ? -2 * Math.PI : 2 * Math.PI),
   radius: radiusArg ? Number(radiusArg) : undefined,
   forwardSpeed: speedArg ? Number(speedArg) : undefined,
   maxStepYaw: maxYawArg ? Number(maxYawArg) : undefined,
 };
 const stepCount = turnStepCount(turn);
-const stance = dir === 'ccw' ? 'r' as const : 'l' as const;
+const stanceArg = process.env.SQC_PROBE_STANCE;
+const stance = stanceArg === 'l' || stanceArg === 'r'
+  ? stanceArg
+  : (dir === 'ccw' ? 'r' as const : 'l' as const);
 let started = false;
 let fell = false;
 let failReason = '';

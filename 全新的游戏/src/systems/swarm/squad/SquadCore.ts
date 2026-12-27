@@ -44,7 +44,8 @@ export interface SquadDrivePorts {
   /** 队长站位锚（走廊前瞻路点/令目标；由接线层提供 currentTargetOf） */
   leaderTarget(state: SquadOrderState, squad: Squad, lx: number, lz: number, now: number): { x: number; z: number; climb?: boolean } | null;
   /** 事态环夹取（队长目标/指令目标同门） */
-  movementGoal?(id: number, x: number, z: number): { x: number; z: number };
+  canReach?(id: number, x: number, z: number): boolean;
+  movementGoal?(id: number, x: number, z: number, exact?: boolean): { x: number; z: number };
   mobTactics(mobIndex: number): MobTactics | null;
   /** 开火闩锁（引擎）：false → 软禁火（fire=hold） */
   fireAllowed(uid: number): boolean;
@@ -155,6 +156,7 @@ export class SquadCore {
         pg = port.patrolNext?.(this.id, lx, lz, this.patrolAnchor.x, this.patrolAnchor.z, pr, this.patrolLeg)
           ?? { x: this.patrolAnchor.x, z: this.patrolAnchor.z };
         this.patrolGoal = pg;
+        st.corridor = undefined; st.followIdx = st.tgtIdx = undefined;
         this.patrolLeg = -this.patrolLeg;
       }
       st.order.target = { x: pg.x, z: pg.z };
@@ -181,15 +183,23 @@ export class SquadCore {
     }
     // ---- 不停调用长/短寻路（唯一方向来源） ----
     // 先解释标签、确定本腿终点，再向导航申请一条路线。不可将中途绕障点投影回环上。
+    let protection: ReturnType<typeof interpretLeader> | undefined;
     if (st.order.kind === 'protect') {
-      const G = o.target;
+      const G = o.anchor ?? o.target;
       const P = port.playerPoint?.() ?? (st.order.threatX !== undefined
         ? { x: st.order.threatX, z: st.order.threatZ ?? G.z } : null);
+      // 先对真实的 G 和本拍威胁做阻挡与掩体校正，不能拿上次的巡逻腿当作 G。
+      st.order.target = { ...G };
+      if (P) { st.order.threatX = P.x; st.order.threatZ = P.z; }
+      protection = interpretLeader(st, lx, lz, null, port.coverFrom);
       const dGP = P ? Math.hypot(G.x - P.x, G.z - P.z) : 0;
       const dFromG = P && dGP > 1e-3 ? Math.min(SquadCore.PROTECT_NEAR_G, Math.max(0, dGP - 7)) : 0;
       const ux = P && dGP > 1e-3 ? (P.x - G.x) / dGP : 0;
       const uz = P && dGP > 1e-3 ? (P.z - G.z) / dGP : 0;
-      const A = { x: G.x + ux * dFromG, z: G.z + uz * dFromG };
+      const nearG = Math.hypot(protection.x - G.x, protection.z - G.z) <= SquadCore.PROTECT_NEAR_G;
+      const A = nearG && protection.atom !== 'garrison' && (port.canReach?.(this.id, protection.x, protection.z) ?? true)
+        ? { x: protection.x, z: protection.z }
+        : { x: G.x + ux * dFromG, z: G.z + uz * dFromG };
       const dA = Math.hypot(A.x - lx, A.z - lz);
       if (dA > SquadCore.PROTECT_RANGE) {
         this.patrolGoal = null;   // 走向圈心（短/长分流在 ensurePath）
@@ -219,11 +229,15 @@ export class SquadCore {
     }
     const dest = st.order.target!;
     if (port.movementGoal && o.source !== 'player') {
-      st.order.target = port.movementGoal(this.id, dest.x, dest.z);
+      // 施工与强爬有精确件位，不能自动换到别处后对着原件计时。
+      if (o.mission !== 'build') st.order.target = port.movementGoal(this.id, dest.x, dest.z, o.mission === 'force');
+    }
+    if (this.patrolGoal && (label === 'patrol' || label === 'protect')) {
+      this.patrolGoal = st.order.target ?? null;
     }
     port.ensurePath(st, squad, now);
     const anchor = port.leaderTarget(st, squad, lx, lz, now);
-    const sel = interpretLeader(st, lx, lz, anchor, port.coverFrom);
+    const sel = protection ?? interpretLeader(st, lx, lz, anchor);
     const ax = anchor?.x ?? lx, az = anchor?.z ?? lz;
     this.atom = sel.atom;
     this.hasDrive = true;

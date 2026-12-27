@@ -12,6 +12,8 @@
 //   isPassableAt 仅为旧消费兼容（非陡壁），新代码请用 cellAt/字段口 + PassTable。
 // ============================================================
 
+import { DANGER } from './SwarmDanger';
+
 /** 采样接口：游戏内 = TerrainSampler + RasterMap 的适配器；自测 = 合成高度场 */
 export interface FieldSampler {
   heightAt(x: number, z: number): number;
@@ -147,6 +149,12 @@ export class TerrainSemantics {
   // @param aoX/aoZ 落点 AO（仅记录；用于重建检测）
   // ============================================================
   build(sampler: FieldSampler, cx: number, cz: number, radius = L1_R, aoX = cx, aoZ = cz): void {
+    for (const _ of this.buildSteps(sampler, cx, cz, radius, aoX, aoZ)) { /* 同步入口 */ }
+  }
+
+  /** 与通行表共用触地预计算预算，完成前禁止读到半张表。 */
+  *buildSteps(sampler: FieldSampler, cx: number, cz: number, radius: number, aoX: number, aoZ: number): Generator<void> {
+    this.ready = false;
     const t0 = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     this.ax = cx; this.az = cz;
     this.aox = aoX; this.aoz = aoZ;
@@ -170,14 +178,17 @@ export class TerrainSemantics {
         const x = this.sx + ix * L1_CELL + L1_CELL / 2;
         const z = this.sz + iz * L1_CELL + L1_CELL / 2;
         this.rawH[i] = sampler.heightAt(x, z);
-        if (sampler.roleAt?.(x, z) === 'pit') this.standable[i] = 0;
+        if (this.rawH[i] < DANGER.PIT_H && sampler.roleAt?.(x, z) === 'pit') this.standable[i] = 0;
         this.slope[i] = 0;
       }
+      if (iz % 4 === 3) yield;
     }
     this.smoothHeights();
+    yield;
     this.computeGradients();     // C1.h → |∇h|（C2）与坡向（C3）
-    this.computeLos();           // C3.occluded（舰眼点 3D）
-    this.computeStructure();     // C2：缝道 → 高地分档 → 坡面 → 平地
+    yield;
+    yield* this.computeLos();           // C3.occluded（舰眼点 3D）
+    yield* this.computeStructure();     // C2：缝道 → 高地分档 → 坡面 → 平地
     this.ready = true;
     this.buildMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
   }
@@ -354,7 +365,7 @@ export class TerrainSemantics {
   }
 
   /** 舰眼点 → 每格的高度场 3D LOS（原始高度采样；水不挡视线） */
-  private computeLos(): void {
+  private *computeLos(): Generator<void> {
     const n = this.n;
     const cx = this.ax, cz = this.az;
     const eye = this.eyeY;
@@ -377,6 +388,7 @@ export class TerrainSemantics {
         }
         this.occluded[i] = blocked;
       }
+      if (iz % 4 === 3) yield;
     }
   }
 
@@ -437,7 +449,7 @@ export class TerrainSemantics {
    *   坡面   = 非缝道 ∧ 非高地 ∧ |∇h| ≥0.25（米/格；小起伏也算）
    *   平地   = 其余；不可走格（陡壁）不参与分档（kind 保持平地）
    */
-  private computeStructure(): void {
+  private *computeStructure(): Generator<void> {
     const n = this.n;
     // ① 陡壁（兼容口 standable；doc：不参与结构分档）
     for (let iz = 0; iz < n; iz++) {
@@ -462,6 +474,7 @@ export class TerrainSemantics {
       return cnt;
     };
     for (let iz = 1; iz < n - 1; iz++) {
+      if (iz % 8 === 1) yield;
       for (let ix = 1; ix < n - 1; ix++) {
         const i = iz * n + ix;
         if (!walk[i] || !this.standable[i]) continue;
@@ -479,6 +492,7 @@ export class TerrainSemantics {
     // ③ 高地面（排除已成缝道格）
     const hi = new Uint8Array(n * n);
     for (let iz = 1; iz < n - 1; iz++) {
+      if (iz % 8 === 1) yield;
       for (let ix = 1; ix < n - 1; ix++) {
         const i = iz * n + ix;
         if (!walk[i] || this.kind[i] === KIND.Gap) continue;
@@ -518,6 +532,7 @@ export class TerrainSemantics {
     }
     // ⑤ 坡面 → 平地
     for (let iz = 1; iz < n - 1; iz++) {
+      if (iz % 8 === 1) yield;
       for (let ix = 1; ix < n - 1; ix++) {
         const i = iz * n + ix;
         if (this.kind[i] !== KIND.Flat) continue;
@@ -529,7 +544,7 @@ export class TerrainSemantics {
 
   private indexAt(x: number, z: number): number {
     const n = this.n;
-    if (n <= 1) return -1;
+    if (!this.ready || n <= 1 || !Number.isFinite(x + z)) return -1;
     const ix = Math.round((x - this.sx - L1_CELL / 2) / L1_CELL);
     const iz = Math.round((z - this.sz - L1_CELL / 2) / L1_CELL);
     if (ix < 0 || iz < 0 || ix >= n || iz >= n) return -1;

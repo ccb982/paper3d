@@ -50,7 +50,7 @@ export interface LocalGrid {
 }
 
 export interface SegmentCheck {
-  /** 可走（2m 采样通过） */
+  /** 经过的所有格边均可走 */
   ok: boolean;
   /** 该段是否需要程序化爬坡 */
   climb: boolean;
@@ -191,9 +191,12 @@ export function localStep(
   const dist = new Map<number, number>();
   const parent = new Map<number, number>();
   hKey.length = 0; hCost.length = 0;
+  // 每步最多优惠 K_SCORE。按同样的最小边价估计余额，避免先弹出次优终点。
+  const minStep = g.scoreAt ? 1 - LOCAL.K_SCORE : 1;
+  const diagExtra = Math.min(Math.SQRT2 - 1, minStep);
   const hOf = (k: number): number => {
     const dx = cxOf(k) - gxi, dz = czOf(k) - gzi;
-    return Math.max(Math.abs(dx), Math.abs(dz)) + 0.4142 * Math.min(Math.abs(dx), Math.abs(dz));
+    return minStep * Math.max(Math.abs(dx), Math.abs(dz)) + diagExtra * Math.min(Math.abs(dx), Math.abs(dz));
   };
   dist.set(sk, 0);
   parent.set(sk, sk);
@@ -213,11 +216,11 @@ export function localStep(
       if (Math.hypot(wx2 - sx, wz2 - sz) > RW) continue;
       const can = g.canStep(wx, wz, dx, dz);
       if (!can && (!force || (dx && dz) || (g.canStand && !g.canStand(wx2, wz2)))) continue;
-      if (dx !== 0 && dz !== 0 && !force) {
+      if (dx !== 0 && dz !== 0) {
         const h0 = g.heightAt(wx, wz), h1 = g.heightAt(wx2, wz2);
         if (Number.isFinite(h0) && Number.isFinite(h1) && h1 > h0) continue;   // 斜向禁上坡
       }
-      let c = (dx !== 0 && dz !== 0) ? 1.414 : 1;
+      let c = (dx !== 0 && dz !== 0) ? Math.SQRT2 : 1;
       if (!can) c += 50;   // ★ 强制穿硬边：重罚（有正常路就走正常路）
       const drop = g.dropAt(wx, wz, dx, dz);
       if (drop > 0) c += drop * LOCAL.K_UP;

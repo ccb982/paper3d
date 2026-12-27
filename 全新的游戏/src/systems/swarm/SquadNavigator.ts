@@ -2,6 +2,7 @@
 import type { SwarmCarrier } from '../../entity/SwarmUnit';
 import type { SquadOrderState } from './squad/State';
 import type { Squad, SquadTable } from './SquadTable';
+import { ENGINEER_WORK_R } from './SwarmConfig';
 import { FeasibilityPath } from './nav/LongPath';
 import type { PassTable } from './nav/PassTable';
 import { localStep, canSegment, type LocalGrid } from './nav/LocalStep';
@@ -9,9 +10,8 @@ import { viaClimbPoints, type ViaPt } from './nav/ClimbVia';
 import { coverBlocksLine } from '../../entity/CoverEntity';
 
 export interface NavStep {
-  dx: number; dz: number; distance: number;
+  dx: number; dz: number;
   goal: ViaPt;
-  force?: boolean;
 }
 type MemberRoute = { path: ViaPt[]; at: number; gx: number; gz: number; idx: number; force: boolean };
 const STOP_R = 0.6; // 与实体的 0.55m 停步线留出余量
@@ -49,7 +49,7 @@ export const CLIMB_ROUTE_STATS = { issued: 0, cleared: 0, kept: 0 };
 export class SquadNavigator {
   /** ★ 寻路代价倍率（注入 SwarmSystem；★ 重构 P1-3：带小队兵种 → L3 兵种亲和折扣） */
   /** ★ P4 重规划计数（白名单探针：队路径重解次数/分钟口径） */
-  readonly dbg = { solves: 0, fail: 0, feasOk: 0, feasBlocked: 0, seg: 0, localOk: 0, localNull: 0, deferred: 0, rescues: 0, detours: 0 };
+  readonly dbg = { solves: 0, fail: 0, feasOk: 0, feasBlocked: 0, seg: 0, localOk: 0, localNull: 0, deferred: 0, rescues: 0, detours: 0, memberDetours: 0 };
   /** ★ 失败取证（诊断用）：最近 ensurePath 失败的 起点/目标/结果 */
   readonly dbgFail: { sx: number; sz: number; tx: number; tz: number; res: string }[] = [];
   private noteFail(res: string, tx: number, tz: number): void {
@@ -66,6 +66,7 @@ export class SquadNavigator {
 
   /** ★ N1：接可行性表（表就绪后可行性寻路接管命令门） */
   setPathTable(t: PassTable | null): void {
+    this.clear();
     this.table = t;
     this.feas.setTable(t);
   }
@@ -88,6 +89,9 @@ export class SquadNavigator {
   }
 
   private readonly memberRoutes = new Map<number, MemberRoute>();
+  private readonly memberWatch = new Map<number, {
+    x: number; z: number; at: number; leader?: number; escape?: ViaPt; attempts: number;
+  }>();
   private readonly repath = new Set<number>();
   private budgetAt = -1;
   private leaders = 0;
@@ -108,7 +112,10 @@ export class SquadNavigator {
   }
 
   forceRepath(squadId: number): void { this.repath.add(squadId); }
-  dropMemberRoute(uid: number): void { this.memberRoutes.delete(uid); }
+  dropMemberRoute(uid: number): void {
+    this.memberRoutes.delete(uid);
+    this.memberWatch.delete(uid);
+  }
   memberRouteInfo(uid: number): number { return this.memberRoutes.get(uid)?.path.length ?? -1; }
 
   /** 路径校验和物理落脚共用同一张表，推挤也不能把单位挤进坑。 */
@@ -143,11 +150,11 @@ export class SquadNavigator {
     return q;
   }
 
-  private toward(x: number, z: number, goal: ViaPt, radius: number, force = false): NavStep | null {
+  private toward(x: number, z: number, goal: ViaPt, radius: number): NavStep | null {
     const dx = goal.x - x, dz = goal.z - z;
     const distance = Math.hypot(dx, dz);
     if (distance <= radius) return null;
-    return { dx: dx / distance, dz: dz / distance, distance, goal, force };
+    return { dx: dx / distance, dz: dz / distance, goal };
   }
 
   /** 空中直航。地面只消费校验后的当前路段，偏出走廊交回队长核重接。 */
@@ -165,7 +172,7 @@ export class SquadNavigator {
       this.forceRepath(squad.id);
       return null;
     }
-    const step = this.toward(x, z, q, STOP_R, st.forcedLeg);
+    const step = this.toward(x, z, q, STOP_R);
     if (step && st.climbCred && !q.climbPt) step.goal = { ...q, climb: true, climbPt: st.climbCred };
     return step;
   }
@@ -173,7 +180,36 @@ export class SquadNavigator {
   /** 近距先验证短线。掉队后独立缓存接回队长的路线，不挪用队长游标或旧爬坡凭证。 */
   memberStep(uid: number, x: number, z: number, lx: number, lz: number, now: number, st?: SquadOrderState | null): NavStep | null {
     const d = Math.hypot(lx - x, lz - z);
-    if (!this.table?.ready || d <= MEMBER_ARRIVE_R) return null;
+    if (!this.table?.ready || d <= MEMBER_ARRIVE_R) {
+      this.dropMemberRoute(uid);
+      return null;
+    }
+    // 队员只向队长接回。避让时不沿用先前路线，也不改变小队的任务或进度。
+    let w = this.memberWatch.get(uid);
+    if (!w || w.leader !== st?.routeLeader) {
+      w = { x, z, at: now, leader: st?.routeLeader, attempts: 0 };
+      this.memberWatch.set(uid, w);
+      this.memberRoutes.delete(uid);
+    }
+    if (w.escape) {
+      const q = w.escape;
+      if (now - w.at < NAV.STUCK_S && Math.hypot(q.x - x, q.z - z) > STOP_R &&
+          this.validStep(x, z, q.x, q.z)) return this.toward(x, z, q, STOP_R);
+      w.escape = undefined;
+      w.at = now; w.x = x; w.z = z;
+    }
+    if (d < 4 || Math.hypot(x - w.x, z - w.z) >= NAV.STUCK_R) {
+      w.x = x; w.z = z; w.at = now; w.attempts = 0;
+    } else if (now - w.at >= NAV.STUCK_S) {
+      w.at = now;
+      const target = { x: lx, z: lz };
+      w.escape = this.escape(x, z, target, target, (uid + w.attempts++) % 2 ? 1 : -1) ?? undefined;
+      this.memberRoutes.delete(uid);
+      if (w.escape) {
+        this.dbg.memberDetours++;
+        return this.toward(x, z, w.escape, STOP_R);
+      }
+    }
     if (d <= 10) {
       const seg = canSegment(this.table, x, z, lx, lz);
       if (seg.ok && !seg.climb) {
@@ -198,7 +234,7 @@ export class SquadNavigator {
       return null;
     }
     const cred = q.climbPt ?? path[i + 1]?.climbPt;
-    return this.toward(x, z, cred ? { ...q, climb: true, climbPt: cred } : q, STOP_R, memo.force);
+    return this.toward(x, z, cred ? { ...q, climb: true, climbPt: cred } : q, STOP_R);
   }
 
   private localGrid(squadId?: number): LocalGrid | null {
@@ -217,15 +253,10 @@ export class SquadNavigator {
     };
   }
 
-  /** ★ 阶段二：偏好重算（掩体代次变化触发一次；由 commander 注入） */
+  /** 记录解路时的工事版本。仅在重接或换路时消费新偏好，避免造墙触发全队重算。 */
   stampFn: (() => number) | null = null;
-  /** ★ 走廊生成（2026-09-23 定稿）：**LOS 10m 短路 + 贪心校验**——
-   *  每次从当前位置取 ~10m 内 LOS 可走的候选，按"推进+安全"贪心选一点（一次一跳，滚动重算）；
-   *  自然就是可行路，不需要后向 LOS/BFS 优先。贪心全无推进才回落表图 BFS。 */
   weighted = true;
   private readonly unitsBySquad = new Map<number, SwarmCarrier[]>();
-  /** ★ 远程选位锁存（用户定 2026-09-27）：一次选位沿它走/到位就站住打——
-   *  只有目标位移/风筝模式（带滞回）/走不动 才重选。防 10Hz 重算 → 目标翻转 → 原地来回。 */
   private readonly _from = { x: 0, z: 0 };
 
   /** 短路一次产出所有合法段。仅显式任务、近岗和掉队允许尝试强爬，禁区仍不可进。 */
@@ -258,7 +289,7 @@ export class SquadNavigator {
   }
 
   /** 先试左右邻格，再试后撤。候选本身要能走，绕开后也要能回到原任务。 */
-  private escape(x: number, z: number, q: ViaPt, target: ViaPt, side: number): ViaPt[] | null {
+  private escape(x: number, z: number, q: ViaPt, target: ViaPt, side: number): ViaPt | null {
     const t = this.table;
     if (!t?.ready) return null;
     const a = Math.atan2(q.z - z, q.x - x);
@@ -268,7 +299,7 @@ export class SquadNavigator {
       const seg = canSegment(t, x, z, gx, gz);
       if (!seg.ok || seg.climb || !t.reachable(gx, gz, target.x, target.z)) continue;
       if (coverBlocksLine(x, z, gx, gz)) continue;
-      return [{ x: gx, z: gz }];
+      return { x: gx, z: gz };
     }
     return null;
   }
@@ -288,7 +319,9 @@ export class SquadNavigator {
     const forced = this.repath.has(squad.id) || changed;
     const tail = path?.[path.length - 1];
     const ended = tail && Math.hypot(tail.x - x, tail.z - z) <= STOP_R;
-    if (d <= STOP_R && this.validStep(x, z, tgt.x, tgt.z)) {
+    const working = st.order.mission === 'build' && d <= ENGINEER_WORK_R;
+    // 已在件位停步范围内时，即使被挤到格边另一侧也不需要跨边，施工计时仍归工兵管理器。
+    if (d <= STOP_R && (working || this.validStep(x, z, tgt.x, tgt.z))) {
       st.watch = undefined; st.escape = false;
       st.corridor = undefined; st.climbCred = undefined; st.followIdx = st.tgtIdx = undefined;
       this.repath.delete(squad.id);
@@ -296,7 +329,6 @@ export class SquadNavigator {
     }
     // 按实际位移观测，绕山时距目标增大不算卡死。到位施工、驻守不触发横移。
     let watch = st.watch;
-    const working = st.order.mission === 'build' && d <= 3.5;
     if (!watch || changed || working || (!st.escape && Math.hypot(watch.x - x, watch.z - z) >= NAV.STUCK_R)) {
       watch = st.watch = { x, z, at: now, attempts: 0 };
     }
@@ -311,7 +343,7 @@ export class SquadNavigator {
     if (!this.take(now, false)) return;
     this.repath.delete(squad.id);
     this.dbg.solves++;
-    let detour: ViaPt[] | null = null;
+    let detour: ViaPt | null = null;
     if (stuck && !retarget) {
       watch.at = now;
       const side = (squad.id + watch.attempts++) % 2 ? 1 : -1;
@@ -321,7 +353,7 @@ export class SquadNavigator {
     }
     const canForce = st.order.mission === 'force' ||
       (st.execState === 'hold' && d <= 6 && !coverBlocksLine(x, z, tgt.x, tgt.z));
-    const route = detour ? { path: detour, force: false } : this.solve(x, z, tgt.x, tgt.z, squad.id, canForce);
+    const route = detour ? { path: [detour], force: false } : this.solve(x, z, tgt.x, tgt.z, squad.id, canForce);
     st.escape = !!detour;
     st.forcedLeg = route.force;
     st.corridor = route.path.length ? route.path : undefined;
@@ -391,6 +423,7 @@ export class SquadNavigator {
   clear(): void {
     this.unitsBySquad.clear();
     this.memberRoutes.clear();
+    this.memberWatch.clear();
     this.repath.clear();
     this.budgetAt = -1;
   }

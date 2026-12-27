@@ -19,10 +19,10 @@ export interface DriveHost {
 /** 人群分离 scratch（本模块独占；零分配） */
 const _sep = { x: 0, z: 0 };
 
-/** 移动积分（★ 方向只来自统一链：走廊格边步 / 路线修正 / 成员贪心；禁止向量合成） */
+/** 按本拍导航结果推进，再做被动分离。 */
 export function driveAgent(host: DriveHost, i: number, dt: number, now: number): void {
   const p = host.pool;
-  // ---- 人群分离：本拍只算一次（方向决策里当"反向惩罚"，移动后做一次物理外推） ----
+  // 分离只修正拥挤，不参与路线选向。
   const t0 = entityPerf.enabled ? performance.now() : 0;
   host.grid.separation(p, i, _sep);
   entityPerf.swarmSep += (entityPerf.enabled ? performance.now() : 0) - t0;
@@ -45,7 +45,7 @@ export function driveAgent(host: DriveHost, i: number, dt: number, now: number):
       const step = p.stepAgent(i, dx / (d || 1), dz / (d || 1),
         p.core[i].climbing ? v : Math.min(v, d / subDt), subDt, now, plan?.goal.climb, plan?.goal.climbPt);
       const tx = Math.fround(x + step.dx), tz = Math.fround(z + step.dz);
-      if (!air && !host.nav.validStep(x, z, tx, tz, false)) {
+      if (!air && !host.nav.validStep(x, z, tx, tz)) {
         p.y[i] = y;
         break;
       }

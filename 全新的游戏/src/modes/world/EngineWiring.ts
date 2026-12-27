@@ -117,9 +117,15 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
         }
         return out;
       },
-      protectNext: (_id, x, z, ax, az, r, leg) => swarm.patrolNext(x, z, ax, az, r, leg),
+      canReach: (id, x, z) => swarm.reachFrom(id, x, z),
+      protectNext: (id, x, z, ax, az, r, leg) => {
+        const p = swarm.patrolNext(x, z, ax, az, r, leg);
+        if (!p) return null;
+        const q = swarm.data.movementGoal(id, p.x, p.z);
+        return swarm.reachFrom(id, q.x, q.z) && Math.hypot(q.x - x, q.z - z) > 1.5 ? q : null;
+      },
       coverFrom: (tx, tz, x, z) => swarm.data.debugHasCover(tx, tz, x, z),
-      movementGoal: (id, x, z) => swarm.data.movementGoal(id, x, z),
+      movementGoal: (id, x, z, exact) => swarm.data.movementGoal(id, x, z, exact),
       fireAllowed: (uid) => bridge?.timers.canFire(uid) ?? true,
       applyDirective: (uid, order, dir, until, ax, az) => swarm.applyDirectivePort(uid, order, dir, until, ax, az),
       mobTactics: (mi) => host.mobDefs()[mi]?.tactics ?? null,
@@ -293,38 +299,49 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
       spawner.dropStashByUid(uid);
       return swarm.recycleByUid(uid, why);
     },
+    cancel: (squadId) => cores.drop(squadId),
     emit: (squadId, order, now) => { cores.accept(squadId, order, now); },
   });
 
   // ---------- 战术侧（扇区/大队；0.5s 摊销；只读计划，不发令） ----------
-  const sectors = new SectorBuilder();
+  const sectors = new SectorBuilder(swarm.data.shipHighland);
   const battalions = new BattalionManager();
   const mainSectors: number[] = [0];
   let acc = 0, roll = 0;
+  let planSeen: typeof swarm.data.defensePlan = null;
   const seed = host.seed ?? 4242;
   const tacticalTick = (): void => {
     const swd = swarm.data;
     const ship = host.ship();
     const shipY = raster.surfaceHeightAt(ship.x, ship.z);
+    if (planSeen !== swd.defensePlan) {
+      planSeen = swd.defensePlan;
+      sectors.clear();
+      battalions.clear();
+      mainSectors.length = 0;
+      roll = 0;
+    }
     const band = swd.fortifyBand;
     sectors.buildOne(ship.x, ship.z, shipY, band.rLo, band.rHi,
-      (x, z) => raster.surfaceHeightAt(x, z), (x, z) => !swd.passTable.canStand(x, z) || raster.tileDefAt(x, z).genRole === 'pit');
+      (x, z) => swd.deploymentHeight(x, z), (x, z) => !swd.passTable.canStand(x, z) || raster.tileDefAt(x, z).genRole === 'pit');
     const recs: { id: number; role: 'engineer' | 'melee' | 'ranged' | 'flyer'; alive: number; x: number; z: number; atom?: string; phase?: string; progress?: number; stillS?: number }[] = [];
     for (const r of bridge!.squads.all()) recs.push({ id: r.id, role: r.role, alive: r.alive, x: r.x, z: r.z, atom: r.atom, phase: r.phase, progress: r.progress, stillS: r.stillS });
     battalions.refresh(recs);
     battalions.regroup();
-    battalions.deploy(mainSectors, ship.x, ship.z);
-    battalions.gaps(mainSectors);
     {
       const p01 = swarm.data.postureP;
       const k = p01 < 0.4 ? 1 : p01 < 0.75 ? 2 : 3;
-      if (mainSectors.length !== k) {
-        roll++;
+      // 初轮等各扇区采样完成后再随机选，避免默认值 [0] 永远锁死首波。
+      const unavailable = mainSectors.some((sec) => !sectors.sectors[sec]?.points.length);
+      if (mainSectors.length !== k || unavailable || (roll === 0 && sectors.sectors.every(s => s.scanned))) {
+        if (sectors.sectors.every(s => s.scanned)) roll++;
         const sel = sectors.selectMain(k, (seed * 2654435761 + roll * 7919) >>> 0);
         if (sel.length > 0) mainSectors.length = 0, mainSectors.push(...sel);
         else if (mainSectors.length === 0) mainSectors.push(0);
       }
     }
+    battalions.deploy(mainSectors, ship.x, ship.z);
+    battalions.gaps(mainSectors);
     swarm.data.mainSectors = [...mainSectors];
     swarm.data.squadSectorOf = (id) => battalions.deployPlan.get(id) ?? -1;
     const anchorCache = new Map<number, { stamp: number; a: { x: number; z: number } | null }>();
@@ -334,13 +351,12 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
       if (hit && hit.stamp === stamp) return hit.a;
       const pts = sectors.sectors[sec]?.points;
       if (!pts || pts.length === 0) { anchorCache.set(sec, { stamp, a: null }); return null; }
-      const near = [...pts].sort((a, b) => a.d - b.d).slice(0, 8);
-      let bestReach: { x: number; z: number } | null = null;
+      let a: { x: number; z: number } | null = null;
       let bestReachD = Infinity;
-      for (const p of near) {
-        if (p.d < bestReachD && swarm.reachable(p.x, p.z, ship.x, ship.z)) { bestReachD = p.d; bestReach = { x: p.x, z: p.z }; }
+      for (const p of pts) {
+        if (p.d >= bestReachD || !swd.canAdvanceFrom(p.x, p.z)) continue;
+        bestReachD = p.d; a = { x: p.x, z: p.z };
       }
-      const a = bestReach ?? { x: near[0]!.x, z: near[0]!.z };
       anchorCache.set(sec, { stamp, a });
       return a;
     };

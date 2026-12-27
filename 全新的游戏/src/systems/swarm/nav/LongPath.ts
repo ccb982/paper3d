@@ -2,7 +2,7 @@
 // FeasibilityPath —— 可行性寻路（《RTS架构.md》§4 分工纪律）
 // ============================================================
 // 「两套寻路直接分开」之一：本模块**只保证路能走**——
-//   · 代价恒 = 1（不做权重/偏好；那属于 WeightedPath，且只在队长侧）
+//   · 代价只含步长与坡度，兵种和掩体偏好由短路处理
 //   · 边判定只读 PassTable 的有向边位（绝对墙禁 / 单向边只可下）
 //   · 输出「可达性 + 可行走廊（稀疏路点，大队 coarse 用）」
 // 大队门（命令核验）与小队寻路的底座都用它；表外/未就绪 → 'outside'（回落旧口径）。
@@ -14,7 +14,6 @@ import { canSegment, LOCAL } from './LocalStep';   // ★ S2：段长口径与�
 
 const CELL = 4;
 
-/** ★ 最近一次 lineOk 段是否含爬坡位（模块级 scratch；避免分配） */
 const DIRS: readonly (readonly [number, number])[] = [
   [1, 0], [-1, 0], [0, 1], [0, -1],
   [1, 1], [1, -1], [-1, 1], [-1, -1],
@@ -34,7 +33,7 @@ export class FeasibilityPath {
   private readonly hKey: number[] = [];
   private readonly hCost: number[] = [];
   private popCost = 0;
-  /** ★ 批量可达 scratch（一次 BFS 铺开的访问标记 + 队列；按表尺寸复用） */
+  /** 路径回溯缓冲，按表尺寸复用。 */
   private parents = new Int32Array(0);
 
   setTable(t: PassTable | null): void {
@@ -124,8 +123,7 @@ export class FeasibilityPath {
     const gk = key(gcx, gcz);
     if (!t.reachable(sx, sz, gx, gz)) { this.dbg.blocked++; return 'blocked'; }
     if (sk === gk) { out.push({ x: gx, z: gz }); this.dbg.ok++; return 'ok'; }
-    // ★ 爬山/涉水优化（2026-09-24）：恒权 BFS → **坡度/涉水加权 Dijkstra**（可达性语义不变）：
-    //   上坡（drop>0）加价 0.6/米 → 偏好缓坡/垭口；涉水格加价 0.35（可走，只是稍贵）；斜向 ×1.414。
+    // 长路按有向格边做 A*，上坡加价 0.6/米，水按正常地块计价。
     const n = side * side;
     if (this.dist.length !== n) {
       this.dist = new Float64Array(n);
@@ -137,7 +135,7 @@ export class FeasibilityPath {
     const hOf = (k: number): number => {
       const cx = b.ox + (k % side), cz = b.oz + Math.floor(k / side);
       const ax = Math.abs(cx - gcx), az = Math.abs(cz - gcz);
-      return Math.max(ax, az) + 0.4142 * Math.min(ax, az);
+      return Math.max(ax, az) + (Math.SQRT2 - 1) * Math.min(ax, az);
     };
     const parent = this.parents;
     this.hKey.length = 0;
@@ -166,7 +164,7 @@ export class FeasibilityPath {
           if (h1 > h0) continue;
         }
         const nk = (nz - b.oz) * side + (nx - b.ox);
-        let c = (dx !== 0 && dz !== 0) ? 1.414 : 1;
+        let c = (dx !== 0 && dz !== 0) ? Math.SQRT2 : 1;
         const drop = t.dropAt(wx, wz, dx, dz);
         if (drop > 0) c += drop * 0.6;   // 上坡加价（爬坡偏好缓线）；★ 水=正常地块（无涉水加价）
         const nd = cc + c;
@@ -211,7 +209,7 @@ export class FeasibilityPath {
       if (next === anchor) { out.length = 0; this.dbg.blocked++; return 'blocked'; }
       anchor = next;
     }
-    // ★ 派令侧爬坡几何（用户定 2026-09-26）：**细采样**找真实跨坡处 → 插
+    // ★ 派令侧爬坡几何（用户定 2026-09-26）：沿格边找真实跨坡处 → 插
     //   ① 该连续坡的**中间上坡点**（段中心、坡面前 1m）② 跨坡点（★）——任何情况先走中间上坡点。
     {
       const withClimbs = viaClimbPoints(t, sx, sz, out);

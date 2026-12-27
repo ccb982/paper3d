@@ -27,7 +27,7 @@ const CLIMB_POINT_TOL = 1.2;
 const BASE_NEAR = 2.5;
 /** ★ 兜底触发半径（用户定 2026-09-26 加强）：坡点附近这么远内、**还在下面**就算卡 */
 const FALLBACK_R = 14;
-/** ★ 兜底阈值：首次 10s；之后**反反复复**（1.5s 就重试） */
+/** ★ 兜底阈值：同坡停滞 5s；未成功的同坡 1.5s 重试 */
 const FALLBACK_S = 5;   // ★ 爬上坡兜底（用户定 2026-09-27）：移动中同一坡点卡满 5s → 无条件送上坡（原 10s 太慢）
 const FALLBACK_RETRY_S = 1.5;
 /** ★ 爬升自主速下限（用户定 2026-09-26）：承诺期内停步/零限速不得压死爬坡 */
@@ -139,7 +139,7 @@ export const CLIMB_STATS = {
   cred: 0,        // 凭证抵达核心（climbOrdered 帧）
   noRun: 0,       // 有凭证但查不到坡带
   run: 0,         // 查到坡带
-  forced: 0,      // ★ 10s 兜底强制上送次数（用户定 2026-09-26）
+  forced: 0,      // ★ 5s 兜底强制上送次数（用户定 2026-09-26）
   climbSteps: 0,  // 执行上升帧
   units: 0,       // 曾进入爬升态的核数
   sessions: 0,    // 起爬会话（提交）数
@@ -155,7 +155,8 @@ export class CharacterCore {
   private nearS = 0;
   private nearX = 0;
   private nearZ = 0;
-  private forcedEver = false;
+  /** 只有同一坡尝试失败才快速重试；成功后不能把下一段正常绕行拽回坡顶。 */
+  private retrySlope: string | null = null;
   /** ★ 爬升承诺（用户定 2026-09-26）：一旦起爬 → 锁存本次坡+落点，不受凭证丢失/steer 过期/限速/到达停步影响，直到落点。 */
   private session: {
     run: { x: number; z: number; ux: number; uz: number; rise?: number; lx?: number; lz?: number; w?: number };
@@ -197,15 +198,15 @@ export class CharacterCore {
     dz = inp.dirZ * inp.speed * inp.dt;
 
     // ---- 凭证式上坡（用户定 2026-09-26 最终口径：传送带 + 统一上坡点管理）：
-    //   抓上（凭证入区，或 10s 兜底）→ **承诺（ClimbCommit）**：锁存本次坡+落点，凭证丢失/steer 过期/限速/停步均不得中断，直到落点（脚着地）；
-    //   上坡点统一管理：**ClimbBook 认领制**（一单位只归一点；别的点不抢）+ 兜底计时（移动中卡点 10s）；
+    //   抓上（凭证入区，或 5s 兜底）→ **承诺（ClimbCommit）**：锁存本次坡+落点，凭证丢失/steer 过期/限速/停步均不得中断，直到落点（脚着地）；
+    //   上坡点统一管理：**ClimbBook 认领制**（一单位只归一点；别的点不抢）+ 兜底计时（移动中卡点 5s）；
     //   硬性防线在抓取时查（本格有 climb 位，禁硬边上爬）；记录：CLIMB_TRACE（起点/点位/实测距/结局）。
     const committed = this.session !== null;
     const uid = inp.uid ?? 0;
     if (committed && inp.climbAnyTerrain) { this.session = null; CLIMB_STATS.abandoned++; climbBook.release(uid); }   // 切到自由爬坡 → 弃约
-    // ★★ 统一上坡点管理 + 10s 兜底（用户定 2026-09-26）：
+    // ★★ 统一上坡点管理 + 5s 兜底（用户定 2026-09-26）：
     //   · 认领制：一个单位同一时刻**只归一个上坡点**（其他点不抢）；
-    //   · 兜底：任何兵（不论有无凭证）**移动中**在同一坡点旁卡满 10s → 无条件送上坡。
+    //   · 兜底：任何兵（不论有无凭证）**移动中**在同一坡点旁卡满 5s → 无条件送上坡。
     const moving = inp.speed > 0.5 && (inp.dirX !== 0 || inp.dirZ !== 0);
     let forced: ClimbRun | null = null;
     let owned: ClimbRun | null = null;
@@ -238,15 +239,22 @@ export class CharacterCore {
         below = !Number.isFinite(topY) || inp.y < topY - 0.5;
       }
       if (cand && below && moving) {
-        const key = cand.x.toFixed(1) + ',' + cand.z.toFixed(1);
-        if (this.nearKey === key && (this.forcedEver || Math.hypot(inp.x - this.nearX, inp.z - this.nearZ) <= 3)) this.nearS += inp.dt;
-        else if (this.nearKey === key) { this.nearX = inp.x; this.nearZ = inp.z; }   // 未兜底过：仅重记锚（快速移动不算卡）
-        else { this.nearKey = key; this.nearS = 0; this.nearX = inp.x; this.nearZ = inp.z; }
-        const need = this.forcedEver ? FALLBACK_RETRY_S : FALLBACK_S;   // ★ 反反复复：之后快速重试
-        const crossed = this.nearS >= need && this.nearS - inp.dt < need;
-        if (this.nearS >= need) forced = cand;
-        if (crossed) { CLIMB_STATS.forced++; this.forcedEver = true; }
-      } else { this.nearKey = null; this.nearS = 0; }
+        const key = cand.x.toFixed(1) + ',' + cand.z.toFixed(1) + ',' + cand.ux + ',' + cand.uz;
+        if (key !== this.retrySlope) this.retrySlope = null;
+        if (this.nearKey !== key || Math.hypot(inp.x - this.nearX, inp.z - this.nearZ) > 3) {
+          if (this.nearKey === key) this.retrySlope = null;
+          this.nearKey = key; this.nearS = 0; this.nearX = inp.x; this.nearZ = inp.z;
+        } else this.nearS += inp.dt;
+        const need = this.retrySlope === key ? FALLBACK_RETRY_S : FALLBACK_S;
+        if (this.nearS >= need) {
+          forced = cand;
+          if (this.nearS - inp.dt < need) CLIMB_STATS.forced++;
+          this.retrySlope = key;
+        }
+      } else {
+        this.nearKey = null; this.nearS = 0;
+        if (!cand || !below) this.retrySlope = null;
+      }
     } else { this.nearKey = null; this.nearS = 0; }
     // ★ 爬坡点（**只地形坡点**；掩体"被动爬/靠近就爬"已整条删除 ——
     //   2026-12-08 用户定：靠近墙不被吸附；玩家翻墙一律按键，见 CharacterBase 攀爬门）
@@ -278,7 +286,7 @@ export class CharacterCore {
           if (-tr.footGap > tr.buryMax) tr.buryMax = -tr.footGap;
           const far = sOff < -(BASE_NEAR + 8) || Math.abs(tOff) > halfSpan + 8;
           if (far) { this.session = null; CLIMB_STATS.abandoned++; climbBook.release(uid); tr.phase = 'abandoned'; tr.x = inp.x; tr.z = inp.z; tr.y = inp.y; }
-          else if (atLand) { this.session = null; CLIMB_STATS.landed++; climbBook.release(uid); out.landed = true; tr.phase = 'landed'; tr.x = inp.x; tr.z = inp.z; tr.y = inp.y; }
+          else if (atLand) { this.session = null; this.retrySlope = null; CLIMB_STATS.landed++; climbBook.release(uid); out.landed = true; tr.phase = 'landed'; tr.x = inp.x; tr.z = inp.z; tr.y = inp.y; }
           else {
             out.climbing = true;
             CLIMB_STATS.climbSteps++;

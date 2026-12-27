@@ -4,8 +4,7 @@ import { canSegment } from './LocalStep';
 // ============================================================
 // 上坡点 = **可行性表构建期预处理**（`PassTable.climbRuns`：每条连续坡按宽度取段中心，
 //   标在**坡面前 2m**（低侧法线上））。本件把"过坡"变成合法路线几何：
-//   · 沿路线**细采样（2m）**找**真实跨可爬坡边**的位置（LOS 斜线也要命中，
-//     不得用轴序格步近似——那样会错过真坡、漏插上坡点）；
+//   · 沿实际穿过的格边找首个可爬坡边，与长短路校验共用口径。
 //   · 跨坡时在路线上插入：① **该连续坡的中间上坡点**（`climbRunAt` 段中心，坡面前 2m）
 //     → ② 跨坡点（climb=true）；同一段最多迭代数次（多坡）。
 //   → 单位**任何情况都先走中间上坡点**，再正面爬升（不蹭侧壁/不推崖）。
@@ -15,8 +14,6 @@ import { canSegment } from './LocalStep';
 import type { PassTable } from './PassTable';
 
 const CELL = 4;
-/** 细采样步长（米；与 climbAlong/canSegment 同口径） */
-const STEP = 2;
 
 export interface ViaPt {
   x: number;
@@ -56,7 +53,8 @@ export function viaClimbPoints(
       if (!hit) break;
       // ① 中间上坡点（该连续坡段中心、坡面前 2m）② 跨坡点（★ + 凭证点）
       // 连续坡中点若绕过另一堵墙，保持原始可达段，绝不发布穿墙捷径。
-      if (!canSegment(t, cur.x, cur.z, hit.run.x, hit.run.z).ok ||
+      const prev = res[res.length - 1] ?? from;
+      if (!canSegment(t, prev.x, prev.z, hit.run.x, hit.run.z).ok ||
           !canSegment(t, hit.run.x, hit.run.z, hit.cross.x, hit.cross.z).ok ||
           !canSegment(t, hit.cross.x, hit.cross.z, q.x, q.z).ok) break;
       res.push({ x: hit.run.x, z: hit.run.z });

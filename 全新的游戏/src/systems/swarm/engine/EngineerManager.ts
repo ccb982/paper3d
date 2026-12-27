@@ -22,6 +22,7 @@
 import { RoleManager, type RoleCtx } from './RoleManager';
 import { THREAT_NEAR } from '../CoverGeom';
 import type { SquadManager } from './SquadManager';
+import { ENGINEER_WORK_R } from '../SwarmConfig';
 import { BUILDER_SQUAD_MAX } from '../SquadTable';
 import { FORTIFY_SECTORS } from '../FortifyPlanner';
 import type { UnitTactics } from './UnitScoring';
@@ -33,7 +34,7 @@ export const ENGINEER_POLICY = {
    *  ★ 2026-11-15 3 → 8：引擎 march 的到达判定就是 `HOLD_R = 8m`（走到 8m 内就停），
    *    原来要求 3m ⇒ 工兵永远差 5 米、`到位 0`、`t` 永不增长。
    *    取 8（= HOLD_R）：引擎认为"到了"的位置，施工机制也认，两边口径彻底对齐。 */
-  WORK_R: 8,
+  WORK_R: ENGINEER_WORK_R,
   /** ★★ 掩体 : 战壕 的产出比（用户定 2026-11-15「压制一半掩体，多造战壕」）：
    *  每造 1 件掩体后连挖 N 件战壕，再回头造 1 件掩体。N=2 ⇒ 1:2。 */
   TRENCH_PER_COVER: 2,
@@ -108,6 +109,8 @@ export interface EngineerPort {
   needAt(x: number, z: number): number | null;
   /** 从该队队长位直达可达 */
   canReach(id: number, x: number, z: number): boolean;
+  /** 事态环移动时，把自选的近处件先投到带内，随后对实际件位验收和施工。 */
+  projectSite?(x: number, z: number): { x: number; z: number };
   /** 总攻中（**只用于掩护施工 `wardSpot`**；不再停战壕 —— 用户定 2026-11-15） */
   assault(): boolean;
   /** 第一波后停止新增施工 */
@@ -508,7 +511,8 @@ export class EngineerManager extends RoleManager {
       for (const a of [0, 0.52, -0.52, 1.05, -1.05, 1.57, -1.57]) {
         const ca = Math.cos(a), sa = Math.sin(a);
         const dx = bx * ca - bz * sa, dz = bx * sa + bz * ca;
-        const x = from.x + dx * d, z = from.z + dz * d;
+        const px = from.x + dx * d, pz = from.z + dz * d;
+        const { x, z } = port.projectSite?.(px, pz) ?? { x: px, z: pz };
         if (exclude(x, z)) continue;
         if (!port.canDig(x, z)) continue;
         if (!canReach(x, z)) continue;

@@ -120,8 +120,6 @@ export class SwarmSystem {
   private readonly leaderChanges: { uid: number; isLeader: boolean }[] = [];
   /** ★ 步骤 9：待上报的全灭小队（帧末统一回调） */
   private readonly pendingWiped: number[] = [];
-  /** ★ 步骤 9：成员状态同步节拍（4Hz） */
-  private ratingAccum = 0;
   /** ★ 执行态单源（队长核；main 接线）：执行层读走廊/锚点用 */
   private squadStateOf: ((id: number) => SquadOrderState | null) | null = null;
   /** ★ 队注销回调（全灭/收编）：main 接线清队长核/引擎 store */
@@ -301,31 +299,16 @@ export class SwarmSystem {
     const t0 = _te ? performance.now() : 0;
     this.grid.rebuild(this.pool);
     const t1 = _te ? performance.now() : 0;
-    // ★ P2：流场重建（3Hz 或中心移动 > 1 格）——源 = 玩家 + 舰船
+    // 保持原来的警戒窗口位置和节拍。主动移动由小队导航计算。
     this.flowTimer -= dt;
     if (raster && (this.flowTimer <= 0 || this.flow.needsRebuild(hooks.playerX, hooks.playerZ))) {
       this.flowTimer = 1 / SWARM.FLOW_HZ;
-      this.flow.rebuild(raster, hooks.playerX, hooks.playerZ, [
-        { x: hooks.playerX, z: hooks.playerZ },
-        { x: hooks.shipX, z: hooks.shipZ },
-      ]);
+      this.flow.centerAlerts(hooks.playerX, hooks.playerZ);
     }
     const now = simNow();   // ★ 模拟时钟（倍速同步）
     this.lastHooks = hooks;
     this.lastPlayerX = hooks.playerX;
     this.lastPlayerZ = hooks.playerZ;
-
-    // ★ 步骤 9：成员状态同步（4Hz；池侧 hp/位置 → 小队表，评级/选举用）
-    this.ratingAccum += dt;
-    if (this.ratingAccum >= 0.25) {
-      this.ratingAccum = 0;
-      for (let i = 0; i < this.pool.count; i++) {
-        this.squads.syncMember(
-          this.pool.swarmUid[i], this.pool.hp[i], this.pool.maxHp[i],
-          this.pool.x[i], this.pool.z[i], this.pool.lastSeenAt[i],
-        );
-      }
-    }
 
     // ★ 指挥器：大队任务周期重发 + S1 工程 + 态势函数（M2：接当日进度）
     this.data.tick(dt, now, hooks.playerX, hooks.playerZ, hooks.dayT01 ?? -1, hooks.shipX, hooks.shipZ);
@@ -465,6 +448,8 @@ export class SwarmSystem {
         const step = p.moveAcc[i];
         p.moveAcc[i] = 0;
         driveAgent(this.driveHost, i, step, now);
+        // 队长核每次重接路线用实际落脚点。普通成员仍在帧末 4Hz 汇总。
+        if (p.isLeader[i]) this.squads.syncMember(p.swarmUid[i], p.hp[i], p.maxHp[i], p.x[i], p.z[i], p.lastSeenAt[i]);
       }
     }
     // ★ 池成员位置回写（用户定 2026-09-27；0.25s 拍）：**队长位置=载体真值**——
@@ -475,6 +460,7 @@ export class SwarmSystem {
       this.memberSyncAcc = 0;
       const p0 = this.pool;
       for (let i = 0; i < p0.count; i++) {
+        if (p0.isLeader[i]) continue;
         this.squads.syncMember(p0.swarmUid[i], p0.hp[i], p0.maxHp[i], p0.x[i], p0.z[i], p0.lastSeenAt[i]);
       }
     }
@@ -925,13 +911,15 @@ export class SwarmSystem {
   /** ★ P4 白名单探针：队路径重规划计数 */
   get navDbg(): SquadNavigator['dbg'] { return this.nav.dbg; }
 
-  /** ★ 队长可达核验（**唯一口径**；用户定 2026-09-25/29）：**只认可行性表 BFS**（不用 LOS）。
-   *  取件门与巡逻腿共用本实现。 */
+  /** 按实际移动能力判断。能飞的射手也可能属于远程编队。 */
+  isAirUnit(uid: number): boolean { return this.unitAir.get(uid) === true; }
+
+  /** 取件门与巡逻腿共用有向连通表，空中单元直航。 */
   reachFrom(id: number, x: number, z: number): boolean {
     const sq = this.squads.get(id);
     const lead = sq?.members.get(sq.leaderUid);
     if (!sq || !lead) return false;
-    return this.unitAir.get(sq.leaderUid) === true || this.reachable(lead.x, lead.z, x, z);
+    return this.isAirUnit(sq.leaderUid) || this.reachable(lead.x, lead.z, x, z);
   }
 
   /** ★ 批量可达（用户定 2026-12-14）：一个队长起点 × 多个候选终点 → **一次 BFS 铺开**
@@ -942,7 +930,7 @@ export class SwarmSystem {
     const sq = this.squads.get(id);
     const lead = sq?.members.get(sq.leaderUid);
     if (!sq || !lead) { for (let i = 0; i < pts.length; i++) out.push(false); return out; }
-    if (this.unitAir.get(sq.leaderUid)) return pts.map(() => true);
+    if (this.isAirUnit(sq.leaderUid)) return pts.map(() => true);
     this.nav.feas.reachBatch(lead.x, lead.z, pts, out);
     return out;
   }
@@ -989,7 +977,7 @@ export class SwarmSystem {
 
   ensurePathFor(state: SquadOrderState, squad: Squad, now: number): void {
     // ★ 寻路只认 2D 格（用户定 2026-09-27：删同层机制）——只需知"队长是否空中"（空中不建走廊）
-    const leaderAir = this.unitAir.get(squad.leaderUid) === true;
+    const leaderAir = this.isAirUnit(squad.leaderUid);
     this.nav.ensurePath(this.squads, squad, state, now, leaderAir);
   }
 
@@ -1060,7 +1048,7 @@ export class SwarmSystem {
     this.nextUid = 1;
     this.leaderChanges.length = 0;
     this.pendingWiped.length = 0;
-    this.ratingAccum = 0;
+    this.memberSyncAcc = 0;
     this.data.clear();
     this.recentHits.clear();
     this.counterUntil = 0;
@@ -1069,6 +1057,7 @@ export class SwarmSystem {
     this.steerAccum = 0;
     this.unitAir.clear();
     this.nav.clear();
+    this.flow.clear();
     this.atoms.clear();
   }
 

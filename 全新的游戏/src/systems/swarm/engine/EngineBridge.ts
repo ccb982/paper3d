@@ -44,6 +44,7 @@ export interface LiveView {
   ship(): { x: number; z: number } | null;
   squads(): LiveSquad[];
   /** 下发回调（实机：队长核 accept；影子模式不调） */
+  cancel?(squadId: number): void;
   emit?(squadId: number, order: SquadOrder, now: number): void;
   /** 全体敌方单位（含代理）——攻击队列/统一计时；缺省 → 不跑 */
   enemies?(): { uid: number; x: number; z: number }[];
@@ -292,32 +293,35 @@ export class EngineBridge {
   /** 负缓存（找不到可达点的时刻；2s 内不重扫——扫描含 BFS，防每拍重算） */
   private readonly assaultNoSpot = new Map<number, number>();
 
-  private shipSidePoint(squadId: number, sx: number, sz: number, now: number): { x: number; z: number } | null {
+  private shipSidePoint(squadId: number, sx: number, sz: number, now: number, sp: { x: number; z: number }, air: boolean): { x: number; z: number } | null {
     const cached = this.assaultSpot.get(squadId);
     if (cached && now - cached.at < 2 && (this.live.canReach?.(squadId, cached.x, cached.z) ?? true)) {
       return { x: cached.x, z: cached.z };
     }
     const noAt = this.assaultNoSpot.get(squadId);
     if (noAt !== undefined && now - noAt < 2) return null;
-    // ★ 候选先收齐 → **一次批量可达**（原逐点 canReach = 最多 160 次点对点 A*，
-    //   不可达时每次都要扫完整连通域 → 单拍数秒；用户定 2026-12-14）
+    // 同半径优先本队来向，等距时复用既有落脚点。逐圈批查，找到最近可达圈即停。
+    const offset = Math.round(Math.atan2(sp.z - sz, sp.x - sx) * 4 / Math.PI);
     const cands: { x: number; z: number }[] = [];
     for (let r = 2; r <= 40; r += 2) {
-      for (let k = 0; k < 8; k++) {
-        const a = (k / 8) * Math.PI * 2;
-        const qx = sx + Math.cos(a) * r, qz = sz + Math.sin(a) * r;
-        if (this.live.blockedAt?.(qx, qz) ?? false) continue;
-        cands.push({ x: qx, z: qz });
+      cands.length = 0;
+      if (cached && Math.abs(Math.hypot(cached.x - sx, cached.z - sz) - r) < 0.01 &&
+          (air || !this.live.blockedAt?.(cached.x, cached.z))) cands.push({ x: cached.x, z: cached.z });
+      for (const k of [0, 1, -1, 2, -2, 3, -3, 4]) {
+        const a = ((offset + k + 8) % 8) * Math.PI / 4;
+        const x = sx + Math.cos(a) * r, z = sz + Math.sin(a) * r;
+        if (!air && this.live.blockedAt?.(x, z)) continue;
+        cands.push({ x, z });
       }
-    }
-    const ok = this.reachAny(squadId, cands);
-    for (let i = 0; i < cands.length; i++) {
-      if (!ok[i]) continue;
-      const c = cands[i]!;
-      this.assaultSpot.set(squadId, { x: c.x, z: c.z, at: now });
+      const ok = this.reachAny(squadId, cands);
+      const i = ok.indexOf(true);
+      if (i < 0) continue;
+      const c = cands[i];
+      this.assaultSpot.set(squadId, { ...c, at: now });
       this.assaultNoSpot.delete(squadId);
-      return { x: c.x, z: c.z };
+      return c;
     }
+    this.assaultSpot.delete(squadId);
     this.assaultNoSpot.set(squadId, now);
     return null;   // 40m 内没有本队可达的点 → 交 ② 兜底（常规巡逻前进循环）
   }
@@ -461,6 +465,8 @@ export class EngineBridge {
         const step = rangedStep({
           squadId: rec.id, from: sp, ship, now,
           cached: this.rangedSpots.get(rec.id) ?? null,
+          canReach: this.live.canReach,
+          project: (x, z) => this.movementCandidate(rec.id, x, z),
           garrisonSpot: this.live.garrisonSpot ?? null,
           coversNear: this.live.coversNear ?? null,
           holdR: EngineBridge.HOLD_R,
@@ -477,6 +483,8 @@ export class EngineBridge {
         if (step.action === 'march' && step.target) {
           // ★ 不可达且近位 → 强制攀爬（mission='force'；远位已在部署位选择时放弃）
           const mission = step.forced ? 'force' : undefined;
+          if (cur?.order.state === 'hold' && step.spot &&
+              Math.hypot(cur.order.target.x - step.spot.x, cur.order.target.z - step.spot.z) <= 1) continue;
           const sameT = cur?.order.state === 'march' && cur.order.mission === mission && Math.hypot(cur.order.target.x - step.target.x, cur.order.target.z - step.target.z) <= 4;
           if (!sameT && this.send(rec.id, 'march', step.target, now, { kind: 'march', force: true, mission })) issued++;
           continue;
@@ -485,18 +493,18 @@ export class EngineBridge {
       // ② 总攻：全体到舰旁可站点（同签名去重）；工兵系豁免；远程不压舰（驻守躲掩体）。
       if (assault && !tactical.has(rec.id) && rec.role !== 'engineer') {
         // ★ 目标=**以舰为中心、从本队真的可达的最近可站点**（每队各算各的；2s 缓存复检）
-        const at = this.shipSidePoint(rec.id, ship.x, ship.z, now);
+        const at = this.shipSidePoint(rec.id, ship.x, ship.z, now, sp, rec.role === 'flyer');
         if (at) {
           // ★ 到点转驻守：近战/飞天到点后改发 hold（判官豁免；开火独立）。
           const arrived = Math.hypot(at.x - sp.x, at.z - sp.z) <= EngineBridge.HOLD_R;
+          // 已转驻守的队长会主动到掩体背面，避让或换掩体越过 8m 时不能反复切回总攻。
+          if (cur?.order.source === 'engine' && cur.order.state === 'hold' &&
+              Math.hypot(cur.order.target.x - at.x, cur.order.target.z - at.z) <= 1) continue;
           if (arrived) {
-            const sameH = cur?.order.state === 'hold' && Math.hypot(cur.order.target.x - at.x, cur.order.target.z - at.z) <= 1;
-            if (!sameH) {
-              if (this.send(rec.id, 'hold', at, now, { kind: 'defend', force: true })) issued++;
-            }
+            if (this.send(rec.id, 'hold', at, now, { kind: 'defend', force: true })) issued++;
             continue;
           }
-          const same = cur && cur.order.state === 'assault' && cur.order.kind === 'patrol'
+          const same = cur?.order.source === 'engine' && cur.order.state === 'assault' && cur.order.kind === 'patrol'
             && Math.hypot(cur.order.target.x - at.x, cur.order.target.z - at.z) <= 1;
           if (!same) {
             if (this.send(rec.id, 'assault', at, now, { kind: 'patrol', force: true })) issued++;
@@ -526,6 +534,10 @@ export class EngineBridge {
             // ★ noLock：施工令不做防区夹取（件已由 targetOf 保证在本扇区，见 send 的说明）
             if (this.send(rec.id, 'march', { x: t.x, z: t.z }, now, { kind: 'act', mission: 'build', force: true, noLock: true })) issued++;
           }
+        } else if (cur?.order.source === 'engine') {
+          // 工兵无件只取消旧行军，不派巡逻或驻守等兜底任务。
+          this.writer.release(rec.id);
+          if (!this.shadow) this.live.cancel?.(rec.id);
         }
         continue;
       }
@@ -627,6 +639,7 @@ export class EngineBridge {
       const p = coverPoint(threat, unit, off);
       if (!threePoint(threat, unit, p)) continue;
       if (this.live.blockedAt?.(p.x, p.z) ?? false) continue;
+      if (this.live.canReach && !this.live.canReach(eng.id, p.x, p.z)) continue;
       return p;
     }
     return null;
@@ -728,7 +741,8 @@ export class EngineBridge {
       if (prot !== undefined && protLive) {
         const G = { x: eng.x, z: eng.z };
         const last = this.protG.get(eng.id);
-        if (!last || Math.hypot(G.x - last.x, G.z - last.z) > EngineBridge.PROTECT_G_MOVE) {
+        if (!last || this.writer.store.get(prot)?.order.state !== 'protect' ||
+            Math.hypot(G.x - last.x, G.z - last.z) > EngineBridge.PROTECT_G_MOVE) {
           this.protG.set(eng.id, G);
           out.set(prot, { state: 'protect', target: G, kind: 'protect', force: true });
         } else {
@@ -800,10 +814,11 @@ export class EngineBridge {
     const dx = eng.x - p.x, dz = eng.z - p.z;
     const d = Math.hypot(dx, dz) || 1;
     let t = { x: eng.x + (dx / d) * EngineBridge.RETREAT_DIST, z: eng.z + (dz / d) * EngineBridge.RETREAT_DIST };
-    const c = this.live.clampRing?.(t.x, t.z);
+    const c = this.live.assault?.() ? null : this.live.clampRing?.(t.x, t.z);
     if (c) t = { x: c.x, z: c.z };
     const old = this.retreatT.get(eng.id);
     if (old && Math.hypot(t.x - old.x, t.z - old.z) <= EngineBridge.RETREAT_REFRESH_D) return { x: old.x, z: old.z };
+    if (this.live.canReach && !this.live.canReach(eng.id, t.x, t.z)) return null;
     this.retreatT.set(eng.id, t);
     return t;
   }
@@ -822,7 +837,13 @@ export class EngineBridge {
     //   这里再按「队长**当前**所在扇区」夹一次 = 双重约束 —— 队长刚生成/走偏一格跨了扇区，
     //   目标就会被转到别的角度 ⇒ march 到夹后的点，而 `buildAt` 用**原始件点**算距离
     //   ⇒ 距离永远 > WORK_R ⇒ t 永不增长 ⇒ 永不施工（掩体也不出）。
-    if (!opt?.noLock) target = this.movementCandidate(id, target.x, target.z);
+    // 保护载荷是被保护人的真实位置，防区锁施加在队长解出的拦截点上。
+    if (!opt?.noLock && state !== 'protect') target = this.movementCandidate(id, target.x, target.z);
+    // 比较的是最终下发的坐标。战线收缩时，未夹取的计划点可能每拍都不同。
+    const active = this.writer.store.get(id)?.order;
+    if (active?.source === 'engine' && active.kind === (opt?.kind ?? 'act') && active.state === state &&
+        active.mission === opt?.mission && Math.hypot(active.target.x - target.x, active.target.z - target.z) <= 1 &&
+        state !== 'protect') return false;
     const order: SquadOrder = {
       kind: opt?.kind ?? 'act',
       source: 'engine',

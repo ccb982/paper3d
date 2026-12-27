@@ -33,7 +33,8 @@ export class CoverTables {
   constructor(private readonly deps: {
     plan(): DefensePlan | null;
     builtList(): Iterable<{ x: number; z: number; kind: 'cover' | 'trench' }>;
-    builtCount(): number;
+    builtVersion(): number;
+    forgetCover(x: number, z: number): void;
     pass(): PassTable;
   }) {}
 
@@ -66,7 +67,7 @@ export class CoverTables {
   /** ★ 掩体加成缓存（键=掩体集/已建数/落点） */
   bonusCached(): ReadonlyMap<string, number> {
     const plan = this.deps.plan();
-    const key = plan ? `${this.table.covers.length}|${this.deps.builtCount()}|${plan.cx},${plan.cz}` : '';
+    const key = plan ? `${this.table.covers.length}|${this.deps.builtVersion()}|${plan.cx},${plan.cz}` : '';
     if (plan && key !== this.bonus.key) {
       this.bonus = { key, map: buildBonus(plan, [...this.table.covers, ...this.deps.builtList()]) };
     }
@@ -76,6 +77,7 @@ export class CoverTables {
   /** ★ 标记掩体/地形表脏（挖坑/建造后调用；不等 0.5s 拍，立即触发重建） */
   markDirty(): void {
     this.dirty = true;
+    this.bonus.key = '';
   }
 
   /** 重建敌用工事表（分片驱动版）；返回 true = 掩体集合变化（评分代次 +1 信号）。
@@ -91,7 +93,16 @@ export class CoverTables {
         x: c.x, z: c.z, hp: c.hp, maxHp: COVER_HP, variant: c.variant, heading: c.heading,
         hidden: coverBlocksLine(c.x, c.z, playerX, playerZ),
       }));
-      this.pendingTag = `${cov.length}:${cov.map((c) => `${c.x | 0},${c.z | 0}`).join(';')}`;
+      const point = (c: { x: number; z: number }) => c.x + ',' + c.z;
+      const keys = cov.map(point);
+      this.pendingTag = keys.join('|');
+      if (this.pendingTag !== this.tag) {
+        const live = new Set(keys);
+        for (const old of this.table.covers) {
+          if (!live.has(point(old))) this.deps.forgetCover(old.x, old.z);
+        }
+        this.bonus.key = '';
+      }
       this.tableT0 = performance.now();
       this.table.rebuildBegin(this.mask, sem, playerX, playerZ, cov);
       this.rebuilding = this.table.isRebuilding;
@@ -112,7 +123,9 @@ export class CoverTables {
 
   clear(): void {
     this.table.clear();
-    this.tag = '';
+    this.tag = this.pendingTag = '';
+    this.rebuilding = false;
+    this.dirty = true;
     this.clock = 0;
     this.bonus = { key: '', map: new Map() };
   }
