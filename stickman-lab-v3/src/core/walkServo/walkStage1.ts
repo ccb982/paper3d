@@ -54,6 +54,9 @@ export interface WalkStage1FootResult {
   gripOk?: boolean;
   gripReason?: string;
   cwcMargin?: number;
+  yawFrictionUse?: number;
+  yawFrictionMargin?: number;
+  yawSlip?: boolean;
 }
 
 export interface WalkStage1Output {
@@ -69,6 +72,9 @@ export interface WalkStage1Output {
     contactCount: number;
     footTiltMax: number;
     slipMax: number;
+    yawFrictionUseMax: number;
+    yawFrictionMarginMin: number;
+    yawSlip: boolean;
   };
   yawFrame: boolean;
 }
@@ -143,6 +149,7 @@ export function solveWalkStage1(inp: WalkStage1Input): WalkStage1Output {
   let feasible = true;
   let reason = 'ok';
   let copEdge = Infinity, frictionUseMax = 0, gripOk = true, contactCount = 0, footTiltMax = 0, slipMax = 0;
+  let yawFrictionUseMax = 0, yawFrictionMarginMin = Infinity, yawSlipAny = false;
 
   for (const t of inp.targets) {
     if (t.fz <= 0) continue;
@@ -157,7 +164,13 @@ export function solveWalkStage1(inp: WalkStage1Input): WalkStage1Output {
     const footGripOk = foot?.gripOk !== false;
     const footGripState = String(foot?.gripState ?? 'stable');
     const footGripLevel = String(foot?.gripLevel ?? (footGripOk ? 'ok' : 'degraded'));
-    const gripBad = !footGripOk || footGripLevel === 'lost' || footGripState === 'lost' || footGripState === 'slipping' || footGripState === 'rocking';
+    const footYawUse = Number(foot?.yawFrictionUse ?? 0) || 0;
+    const footYawMargin = typeof foot?.yawFrictionMargin === 'number' ? foot.yawFrictionMargin : 1 - footYawUse;
+    const footYawSlip = foot?.yawSlip === true;
+    const gripBad = !footGripOk || footGripLevel === 'lost' || footGripState === 'lost' || footGripState === 'slipping' || footGripState === 'rocking' || footYawSlip;
+    yawFrictionUseMax = Math.max(yawFrictionUseMax, footYawUse);
+    yawFrictionMarginMin = Math.min(yawFrictionMarginMin, footYawMargin);
+    yawSlipAny = yawSlipAny || footYawSlip;
     const clipOk = !clip.clipped && clip.marginX >= edgeMin && clip.marginZ >= edgeMin;
     const fzOk = fzClamped - fzMinFrac * weight >= 0 && fzMaxFrac * weight - fzClamped >= 0;
     const footOk = contactOk && clipOk && !gripBad && fzOk;
@@ -174,6 +187,7 @@ export function solveWalkStage1(inp: WalkStage1Input): WalkStage1Output {
       feasible: footOk, reason: footReason,
       gripState: footGripState, gripLevel: footGripLevel, gripOk: footGripOk,
       gripReason: foot?.gripReason, cwcMargin: numberOrUndefined(foot?.cwcMargin),
+      yawFrictionUse: footYawUse, yawFrictionMargin: footYawMargin, yawSlip: footYawSlip,
     });
     if (!footOk) { feasible = false; if (reason === 'ok') reason = `${footReason}-${t.side}`; }
     if (contactOk) {
@@ -225,6 +239,9 @@ export function solveWalkStage1(inp: WalkStage1Input): WalkStage1Output {
     margins: {
       copEdge: Number.isFinite(copEdge) ? copEdge : 0,
       frictionUseMax, gripOk, contactCount, footTiltMax, slipMax,
+      yawFrictionUseMax,
+      yawFrictionMarginMin: Number.isFinite(yawFrictionMarginMin) ? yawFrictionMarginMin : 1,
+      yawSlip: yawSlipAny,
     },
     yawFrame,
   };

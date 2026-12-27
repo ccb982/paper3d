@@ -1,0 +1,28 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><title>ZC summon check</title></head><body><script type="module">
+import * as THREE from 'three';
+import { SaveSystem } from '/src/core/SaveSystem.ts';
+import { createNewSession } from '/src/core/Session.ts';
+import { ItemManager } from '/src/systems/inventory/ItemManager.ts';
+import { ZcSummonOrder, ZC_MATERIALS, ZC_RELICS } from '/src/minigames/zc/ZcSummonOrder.ts';
+import { ZcSummonGame } from '/src/minigames/zc/ZcSummonGame.ts';
+import { isZcSummonField } from '/src/minigames/zc/ZcSummonLocation.ts';
+import { RasterMap } from '/src/services/map/RasterMap.ts';
+import { EntityManager } from '/src/entity/EntityManager.ts';
+import { WorldMode } from '/src/modes/WorldMode.ts';
+import { startMiniGameInstance, isMiniGameRunning, closeMiniGame } from '/src/minigames/index.ts';
+const saves=[];SaveSystem.save=s=>saves.push(JSON.stringify(s));
+const session=createNewSession(325),items=new ItemManager(session),grants=[];
+for(const m of ZC_MATERIALS)items.addItem('ship',m.id,3000);
+const raster=new RasterMap(325);raster.ensureData(0,0);
+const other=new RasterMap(4);other.ensureData(0,0);
+const scene=new THREE.Scene(),entities=new EntityManager(null,raster);
+let lastSpawn=null, lock=false;
+const mode=Object.assign(Object.create(WorldMode.prototype),{
+session,scene,raster,entities,itemManager:items,iconRegistry:null,phase:'explore',
+player:{dead:false,position:{x:25,y:0,z:25},controlLocked:false},shipDestroyed:false,returning:false,
+worldUIManager:{hasModalOpen:false,showPickupResult:(id,ok,count)=>grants.push({id,ok,count})},
+binding:{setLockSuspended:v=>{lock=v}},timedRelics:[],showFloatingAt:(x,y,z,text)=>{lastSpawn={x,y,z,text}}
+});
+window.zcCheck={session,items,grants,saves,raster,other,scene,entities,mode,ZcSummonOrder,ZC_MATERIALS,ZC_RELICS,isZcSummonField,ZcSummonGame,startMiniGameInstance,isMiniGameRunning,closeMiniGame,get lock(){return lock},get lastSpawn(){return lastSpawn}};
+document.body.dataset.ready='yes';
+</script></body></html>

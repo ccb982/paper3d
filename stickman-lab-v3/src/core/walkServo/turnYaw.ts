@@ -165,3 +165,60 @@ export function ankleYawAssist(hipDelta: number, share: number, ankleMax = PLANT
 export function plantedYawFromJoints(hipDelta: number, ankleDelta: number): number {
   return -PLANTED_YAW_TORSO_PER_JOINT * (hipDelta + ankleDelta);
 }
+
+
+export interface YawJointReading {
+  current: number;
+  min: number;
+  max: number;
+}
+
+export interface YawRomBudget {
+  hip: { positive: number; negative: number };
+  ankle: { positive: number; negative: number };
+  torso: { positive: number; negative: number };
+}
+
+const yawHeadroom = (j: YawJointReading, safeMax: number): { positive: number; negative: number } => {
+  const hi = Math.min(j.max, safeMax);
+  const lo = Math.max(j.min, -safeMax);
+  return {
+    positive: Math.max(0, hi - j.current),
+    negative: Math.max(0, j.current - lo),
+  };
+};
+
+/**
+ * 从“当前髋/踝 yaw 实际角度 + 关节限位”计算还能朝正/负方向转多少（rad）。
+ * 同时把两条腿都纳入：骨盆相对双脚 yaw 变化由两腿同向关节增量共同承担，
+ * 可用量取两腿同向余量的最小值，再按 K 折算到躯干 yaw。
+ * 供 turn planner / stand turn / 命令层统一使用，避免只按静态 ±36°/±8° 上限误判。
+ */
+export function measureYawRomBudget(input: {
+  hipL: YawJointReading;
+  hipR: YawJointReading;
+  ankleL: YawJointReading;
+  ankleR: YawJointReading;
+  hipSafeMax?: number;
+  ankleSafeMax?: number;
+}): YawRomBudget {
+  const hipSafe = Math.min(PLANTED_YAW_HIP_MAX, Math.abs(input.hipSafeMax ?? PLANTED_YAW_HIP_MAX));
+  const ankleSafe = Math.min(PLANTED_YAW_ANKLE_MAX, Math.abs(input.ankleSafeMax ?? PLANTED_YAW_ANKLE_MAX));
+  const hL = yawHeadroom(input.hipL, hipSafe);
+  const hR = yawHeadroom(input.hipR, hipSafe);
+  const aL = yawHeadroom(input.ankleL, ankleSafe);
+  const aR = yawHeadroom(input.ankleR, ankleSafe);
+  const hipPositive = Math.min(hL.positive, hR.positive);
+  const hipNegative = Math.min(hL.negative, hR.negative);
+  const anklePositive = Math.min(aL.positive, aR.positive);
+  const ankleNegative = Math.min(aL.negative, aR.negative);
+  const K = PLANTED_YAW_TORSO_PER_JOINT;
+  return {
+    hip: { positive: hipPositive, negative: hipNegative },
+    ankle: { positive: anklePositive, negative: ankleNegative },
+    torso: {
+      positive: K * (hipPositive + anklePositive),
+      negative: K * (hipNegative + ankleNegative),
+    },
+  };
+}

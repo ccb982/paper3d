@@ -94,14 +94,7 @@ const VISITOR_MODEL = {
 } as const;
 
 export const VISITORS: VisitorDef[] = [
-  {
-    id: 'zc',
-    name: 'ZC',
-    assetUrl: '/characters/protagonist/zc.ftx3.gz',
-    dialogue: 'visitor_zc',
-    moveSpeed: 3.1,
-    model: { ...VISITOR_MODEL, height: 3.3 },
-  },
+  // ZC 改由 325 地块的召唤事件生成（不再作为每日普通访客登舰）。
   {
     id: 'buxiaoxiao',
     name: '不许笑',
@@ -147,6 +140,8 @@ export const VISITORS: VisitorDef[] = [
     name: '普瑞印刷',
     assetUrl: '/characters/protagonist/普瑞印刷.ftx3.gz',
     dialogue: 'visitor_puruiyinshua',
+    leaveAfterDialogue: true,
+    visitConsumedDayFlag: 'purui_print_day',
     moveSpeed: 3.0,
     model: { ...VISITOR_MODEL, height: 3.2 },
   },

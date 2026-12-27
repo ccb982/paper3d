@@ -57,6 +57,7 @@ export class VisitorManager {
     const ship = this.opts.getShipPosition();
     if (!ship) return;
     VISITORS.forEach((def, i) => {
+      if (def.visitConsumedDayFlag && this.opts.session.story.flags[def.visitConsumedDayFlag] === day) return;
       void this.spawn(def, day, i, ship.x, ship.z);
     });
   }
@@ -82,6 +83,12 @@ export class VisitorManager {
     if (i < 0) return;
     this.insiders.splice(i, 1);
     v.dispose();
+  }
+
+  /** 完成访问：沿用已有世界/舰内实体回收路径。 */
+  dismiss(v: VisitorNpcBase): void {
+    if (this.insiders.includes(v)) this.removeInsider(v);
+    else this.removeWorld(v);
   }
 
   /** 模式退出：全部销毁 */

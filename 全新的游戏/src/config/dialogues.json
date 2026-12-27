@@ -593,43 +593,104 @@
       "start": "n1",
       "nodes": {
         "n1": {
-          "text": "让一让，油墨还没干——蹭你身上我可不赔。",
-          "choices": [
-            {
-              "text": "你是谁？",
-              "next": "n2"
-            },
-            {
-              "text": "油墨？你印东西的？",
-              "next": "n3"
-            },
-            {
-              "text": "（默默后退半步）",
-              "next": "n4"
-            }
-          ]
+          "speaker": "维维美",
+          "portrait": "/characters/protagonist/维维美.ftx3.gz",
+          "text": "你叫普瑞印刷？你和普瑞塞斯到底是什么关系？",
+          "next": "n2"
         },
         "n2": {
-          "text": "普瑞印刷。名字是压出来的，人也是——可惜那一版墨重了点。",
+          "text": "没有关系。我是印刷的，普瑞印刷。你看，连名字都是印上去的。",
           "next": "n3"
         },
         "n3": {
-          "text": "废土上什么都缺，唯独不缺替身。这个给你，正品我自己留着。",
-          "effects": [
-            {
-              "kind": "item",
-              "id": "polyester",
-              "count": 1
-            },
-            {
-              "kind": "flag",
-              "key": "met_puruiyinshua"
-            }
-          ],
-          "end": true
+          "speaker": "维维美",
+          "portrait": "/characters/protagonist/维维美.ftx3.gz",
+          "text": "反正这个世界大家都是纸片人……那你能不能直接印刷道具？",
+          "next": "n4"
         },
         "n4": {
-          "text": "退得挺快。上一位没你这么机灵——他现在还在我的版上。",
+          "text": "……这个我还真没试过。让我试试吧。先转数量，再转材料，最后转每份的单价。",
+          "choices": [
+            {
+              "text": "试试看。",
+              "effects": [
+                {
+                  "kind": "flag",
+                  "key": "purui_print_start"
+                }
+              ]
+            },
+            {
+              "text": "下次再印吧。",
+              "next": "leave"
+            }
+          ]
+        },
+        "leave": {
+          "text": "行，油墨还没干呢。",
+          "end": true
+        }
+      }
+    },
+    "purui_print_broken": {
+      "speaker": "普瑞印刷",
+      "portrait": "/characters/protagonist/普瑞印刷.ftx3.gz",
+      "start": "n1",
+      "nodes": {
+        "n1": {
+          "text": "…………",
+          "next": "n2"
+        },
+        "n2": {
+          "text": "没办法了，我送你吧。下次还是别这样转了。",
+          "end": true
+        }
+      }
+    },
+    "purui_print_paid": {
+      "speaker": "普瑞印刷",
+      "portrait": "/characters/protagonist/普瑞印刷.ftx3.gz",
+      "start": "n1",
+      "nodes": {
+        "n1": {
+          "text": "连续三单！你是真有材料啊。",
+          "next": "n2"
+        },
+        "n2": {
+          "text": "这个给你，AMA-10的毛。算是老客户的小礼物。",
+          "end": true
+        }
+      }
+    },
+    "purui_print_leave": {
+      "speaker": "普瑞印刷",
+      "portrait": "/characters/protagonist/普瑞印刷.ftx3.gz",
+      "start": "n1",
+      "nodes": {
+        "n1": {
+          "text": "没材料就没办法印了。下次见。",
+          "end": true
+        }
+      }
+    },
+    "purui_print_cancel": {
+      "speaker": "普瑞印刷",
+      "portrait": "/characters/protagonist/普瑞印刷.ftx3.gz",
+      "start": "n1",
+      "nodes": {
+        "n1": {
+          "text": "那今天就到这儿吧，油墨等会儿要干了。",
+          "end": true
+        }
+      }
+    },
+    "purui_print_full": {
+      "speaker": "普瑞印刷",
+      "portrait": "/characters/protagonist/普瑞印刷.ftx3.gz",
+      "start": "n1",
+      "nodes": {
+        "n1": {
+          "text": "东西装不下了。等你腾出地方，再来印吧。",
           "end": true
         }
       }

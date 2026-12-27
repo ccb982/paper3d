@@ -14,7 +14,7 @@
 
 import { MiniGameOverlay } from './MiniGameOverlay';
 import { createMiniGame, hasMiniGame, listMiniGames } from './registry';
-import type { MiniGameResult } from './MiniGameTypes';
+import type { MiniGame, MiniGameResult } from './MiniGameTypes';
 
 export type { MiniGame, MiniGameHost, MiniGameResult } from './MiniGameTypes';
 export { registerMiniGame, hasMiniGame, listMiniGames } from './registry';
@@ -49,6 +49,12 @@ export function startMiniGame(id: string, opts: StartMiniGameOptions): boolean {
   const game = createMiniGame(id);
   if (!game) return false;
 
+  return startMiniGameInstance(game, opts);
+}
+
+/** 需要运行时业务依赖的小玩法，也复用唯一的小游戏外壳和生命周期。 */
+export function startMiniGameInstance(game: MiniGame, opts: StartMiniGameOptions): boolean {
+  if (current) return false;
   const overlay = new MiniGameOverlay({
     game,
     onFinish: (r) => {

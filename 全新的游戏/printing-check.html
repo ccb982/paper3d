@@ -1,0 +1,23 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><title>Printing encounter check</title></head><body><script type="module">
+import { SaveSystem } from '/src/core/SaveSystem.ts';
+import { createNewSession } from '/src/core/Session.ts';
+import { ItemManager } from '/src/systems/inventory/ItemManager.ts';
+import { DialogueSystem } from '/src/systems/dialogue/DialogueSystem.ts';
+import { DialogueView } from '/src/ui/shared/DialogueView.ts';
+import { tryStartPrintingFromFlags } from '/src/minigames/printing/startPrinting.ts';
+import { PrintingWheel } from '/src/minigames/printing/PrintingWheel.ts';
+import { PrintingOrder, PAYMENT_MATERIALS } from '/src/minigames/printing/PrintingOrder.ts';
+import { isMiniGameRunning, closeMiniGame } from '/src/minigames/index.ts';
+// Test fixture: never overwrite a user's real save even when opened on the regular dev origin.
+const saved=[];SaveSystem.save=s=>{saved.push(JSON.stringify(s))};
+const session=createNewSession(42), items=new ItemManager(session), grants=[];
+const params=new URL(location.href).searchParams;
+if(params.get('funded')==='1') for(const id of PAYMENT_MATERIALS)items.addItem('ship',id,150);
+if(params.get('empty')!=='1')items.addItem('player','gummy_honey_candy',1);
+let ended=0;
+const view=new DialogueView(document.body);
+const dialogue=new DialogueSystem({session,itemManager:items,view,onEnd:()=>{if(!tryStartPrintingFromFlags(session,items,null,id=>dialogue.start(id),g=>grants.push(g)))ended++;}});
+window.printCheck={session,items,grants,saved,dialogue,view,PrintingWheel,PrintingOrder,PAYMENT_MATERIALS,isMiniGameRunning,closeMiniGame,get ended(){return ended}};
+dialogue.start('visitor_puruiyinshua');
+document.body.dataset.ready='yes';
+</script></body></html>

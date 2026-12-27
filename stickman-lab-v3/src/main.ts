@@ -829,7 +829,7 @@ async function boot(): Promise<void> {
   // ── 渲染 + 物理循环 ──
   let last = performance.now();
   let acc = 0;
-  const MAX_STEPS = 32;   // 低帧率也保持实时（8 步在 30fps 下=半速慢动作）
+  const MAX_STEPS = 80;   // 480Hz 下 32 步在 6FPS 只有 0.4× 实时（网页转弯慢动作）；80 步覆盖 6FPS 实时（80/480=0.167s）
   // ★ §2.250 帧控（用户：慢速/暂停/单帧逐帧查）
   let timeScale = 1;    // 0=暂停
   let stepRemain = 0;   // 单帧剩余物理帧数
@@ -1113,7 +1113,7 @@ ${jointDump().join('\n')}`;
     const gFrame = globalThis as { __SQC_FRAME_COUNT?: number; __SQC_LAST_FRAME_AT?: number };
     gFrame.__SQC_FRAME_COUNT = (gFrame.__SQC_FRAME_COUNT ?? 0) + 1;
     gFrame.__SQC_LAST_FRAME_AT = now;
-    const dt = Math.min(0.1, (now - last) / 1000);
+    const dt = Math.min(0.2, (now - last) / 1000);
     last = now;
     if (pendingSquat && !squatRt) {
       const busy = control.walkActive || control.singleLegActive;

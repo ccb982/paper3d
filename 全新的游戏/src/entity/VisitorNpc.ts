@@ -70,6 +70,10 @@ export interface VisitorDef {
   eventId?: string;
   /** 途中对话树覆盖（缺省 = dialogue；途中对话由上层决定是否落事件账） */
   dialogueOnApproach?: string;
+  /** 特殊交易结束后，即使途中遇到也结束本次访问。 */
+  leaveAfterDialogue?: boolean;
+  /** 特殊访问已消耗当天的剧情标记；同日重新读档不再次生成。 */
+  visitConsumedDayFlag?: string;
   /** 步行速度覆盖（缺省 VISITOR_MOVE_SPEED） */
   moveSpeed?: number;
   /** 贴片缩放覆盖（世界宽；缺省 2.0，与主角一致） */

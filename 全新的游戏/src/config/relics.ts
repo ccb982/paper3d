@@ -127,6 +127,15 @@ export const RELIC_ITEM_CONFIG: Record<string, RelicItemConfig> = {
     ],
   },
 
+  // 普瑞印刷连续三笔真实成交的赠礼。效果和正式纹理待设计，不加入抽卡池。
+  ama10_hair: {
+    id: 'ama10_hair',
+    name: 'AMA-10的毛',
+    rarity: 5,
+    description: '普瑞印刷送给老客户的一根毛。效果待定。',
+    effects: [],
+  },
+
   // 新增遗物只需在这里加配置（效果类型在 RelicEffects 注册表），代码零改动
 };
 

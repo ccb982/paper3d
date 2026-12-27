@@ -33,6 +33,8 @@ import {collectedCare} from '../core/PriestessCare';
 import { releaseBaseAssets } from '../services/fx/baseAssetScope';
 import { DialogueView } from '../ui/shared/DialogueView';
 import { DialogueSystem } from '../systems/dialogue/DialogueSystem';
+import { closeMiniGame, isMiniGameRunning } from '../minigames';
+import { tryStartPrintingFromFlags } from '../minigames/printing/startPrinting';
 import { EventSystem } from '../systems/events/EventSystem';
 import { getPlatformAdapter } from '../platform';
 import { CharacterFxManager } from '../services/fx/CharacterFxManager';
@@ -169,6 +171,8 @@ export class BaseMode implements IGameMode {
           this.eventSystem.complete(eventId);
           SaveSystem.save(ctx.session);
         }
+        if (tryStartPrintingFromFlags(ctx.session, this.itemManager, this.iconRegistry,
+          tree => this.dialogue.start(tree))) return;
         this.refreshBaseEvents();
       },
     });
@@ -228,6 +232,7 @@ export class BaseMode implements IGameMode {
     this.craftingOverlay = null;
 
     // ③.5 销毁对话模块
+    closeMiniGame();
     this.dialogue?.close();
     this.dialogueView?.dispose();
     this.dialogueView = null;
@@ -278,7 +283,7 @@ export class BaseMode implements IGameMode {
     if (this.uiManager?.craftingOpen) return true;   // ★ 改查 ShipUIManager 的加工台实例
     if (this.craftingOverlay?.isOpen()) return true; // 兜底：本地另建的那份
     if (this.gachaOverlay?.isOpen()) return true;
-    if (this.dialogue?.isActive) return true;
+    if (this.dialogue?.isActive || isMiniGameRunning()) return true;
     return false;
   }
 

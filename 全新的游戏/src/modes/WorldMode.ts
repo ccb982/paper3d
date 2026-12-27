@@ -170,7 +170,11 @@ import { CraftingManager } from '../systems/inventory/CraftingManager';
 import { InteractionManager } from '../systems/interaction/InteractionManager';
 import { WorldUIManager } from '../ui/world/WorldUIManager';
 import { rollDrops } from '../services/item/ItemDropPipeline';
-import { startMiniGame, closeMiniGame, isMiniGameRunning } from '../minigames';
+import { startMiniGame, startMiniGameInstance, closeMiniGame, isMiniGameRunning } from '../minigames';
+import { ZcSummonGame } from '../minigames/zc/ZcSummonGame';
+import { ZcSummonOrder, ZC_ASSET } from '../minigames/zc/ZcSummonOrder';
+import { isZcSummonField } from '../minigames/zc/ZcSummonLocation';
+import { tryStartPrintingFromFlags } from '../minigames/printing/startPrinting';
 import { WorldSpawner, type SpawnDeps, type MobDef, SENTINEL_TAUNT_RADIUS, COVER_TAUNT_RADIUS, AGENT_SOURCE } from '../systems/spawn/WorldSpawner';
 
 // ★ 复活倒计时阶梯 / 血量保底已下沉 systems/player/PlayerPipeline.ts（架构 §7）
@@ -1118,6 +1122,11 @@ export class WorldMode implements IGameMode {
         }
         // ★ 小游戏请求（对话以 flag 点名要开哪局）：开了就直接返回 ——
         //   访客**暂不离舰**、玩家**保持锁定**，等结果对话播完再走下面的收尾。
+        if (tryStartPrintingFromFlags(ctx.session, this.itemManager, this.iconRegistry,
+          tree => this.dialogue.start(tree), g => this.onDialogueGrant(g))) {
+          this.binding?.setLockSuspended(true);
+          return;
+        }
         if (this.tryStartMiniGameFromFlags(ctx.session)) return;
         if (this.phase === 'explore') this.player.controlLocked = false;
         // 事件完成 → 消耗该 NPC；舰内则刷新固定位（once/冷却生效）
@@ -1131,10 +1140,10 @@ export class WorldMode implements IGameMode {
         if (this.pendingVisitor) {
           const v = this.pendingVisitor;
           this.pendingVisitor = null;
-          if (v.visitPhase === 'approaching') {
+          if (v.visitPhase === 'approaching' && !v.def.leaveAfterDialogue) {
             v.setPaused(false);
           } else {
-            this.visitorManager?.removeInsider(v);
+            this.visitorManager?.dismiss(v);
             if ((this.visitorManager?.insiders.length ?? 0) === 0) {
               this.worldUIManager.clearVisitorNotice();
             }
@@ -1575,7 +1584,7 @@ export class WorldMode implements IGameMode {
     // ★ 探索期事件 NPC / 途中访客：就近判定（E 对话优先于 E 进舰）
     this.nearbyNpc = null;
     this.nearbyVisitor = null;
-    if (this.phase === 'explore' && !inInterior && !talking && !this.player.dead
+    if (this.phase === 'explore' && !inInterior && !talking && !miniGameRunning && !this.player.dead
       && !this.worldUIManager.hasModalOpen) {
       const p0 = this.player.position;
       let bestD = Infinity;
@@ -1591,7 +1600,7 @@ export class WorldMode implements IGameMode {
     }
     // ★ 采集物：接触即自动入包（2026-09-14 用户定调；0.1s 节拍省查询，JS 查 propRegistry）
     this.autoPickToastCd = Math.max(0, this.autoPickToastCd - dt);
-    if (this.phase === 'explore' && !inInterior && !talking && !this.player.dead
+    if (this.phase === 'explore' && !inInterior && !talking && !miniGameRunning && !this.player.dead
       && !this.worldUIManager.hasModalOpen) {
       this.autoPickAccum += dt;
       if (this.autoPickAccum >= 0.1) {
@@ -1610,7 +1619,7 @@ export class WorldMode implements IGameMode {
       if (nearTurret) this.recallTurret(nearTurret);
       else if (this.nearbyNpc) this.startNpcDialogue(this.nearbyNpc);
       else if (this.nearbyVisitor) this.startVisitorDialogue(this.nearbyVisitor);
-      else this.enterShipInterior();
+      else if (!this.enterShipInterior() && this.canSummonZcHere()) this.startZcSummon();
     }
     // ★ 交互提示（对话中隐藏；炮台 > NPC/访客 > 舰船）
     {
@@ -1622,11 +1631,14 @@ export class WorldMode implements IGameMode {
       // ★ 炮台收回提示（仅探索期；每帧查找代价极小 —— 炮台数量个位数）
       const recallable = this.phase === 'explore' && !this.player.dead
         ? this.nearestTurret(p0.x, p0.z, TURRET_RECALL_R) : null;
-      if (talking) this.worldUIManager.setBoardPrompt(false);
+      if (talking || miniGameRunning) this.worldUIManager.setBoardPrompt(false);
       else if (recallable) this.worldUIManager.setBoardPrompt(true, `收回${TURRET_CONFIG[recallable.kind].name}`);
       else if (this.nearbyNpc) this.worldUIManager.setBoardPrompt(true, `与${this.nearbyNpc.displayName}交谈`);
       else if (this.nearbyVisitor) this.worldUIManager.setBoardPrompt(true, `与${this.nearbyVisitor.displayName}交谈`);
-      else this.worldUIManager.setBoardPrompt(nearShip);
+      else if (nearShip) this.worldUIManager.setBoardPrompt(true);
+      else if (!this.worldUIManager.hasModalOpen && this.canSummonZcHere() && !this.player.controlLocked) {
+        this.worldUIManager.setBoardPrompt(true, '召唤ZC');
+      } else this.worldUIManager.setBoardPrompt(false);
     }
 
     // ★ 指针锁定唯一事实来源 = 是否有"非战斗 UI"打开：
@@ -1638,7 +1650,7 @@ export class WorldMode implements IGameMode {
     //     那时对话已结束(talking=false)、没开面板(hasModalOpen=false)、phase 仍 explore，
     //     三个条件全不成立就漏了；舰内因 interior 恰好躲过，所以只有舰船外复现。
     const uiOpen = this.worldUIManager.hasModalOpen || talking
-      || miniGameRunning || this.phase === 'interior';
+      || isMiniGameRunning() || this.phase === 'interior';
     this.binding.setLockSuspended(uiOpen);
     this.binding.setPointerLock(!uiOpen);
 
@@ -3668,6 +3680,48 @@ export class WorldMode implements IGameMode {
       .catch((err) => console.warn('[事件] NPC 立绘加载失败:', assetUrl, err));
   }
 
+  /** 只有实际生成的 325 地块允许召唤，原有登舰/访客/事件交互优先。 */
+  private canSummonZcHere(): boolean {
+    if (!this.session || this.phase !== 'explore' || this.player.dead || this.shipDestroyed || this.returning) return false;
+    const p=this.player.position;
+    return isZcSummonField(this.raster,p.x,p.z);
+  }
+
+  private startZcSummon(): void {
+    if (!this.session || !this.scene || !this.canSummonZcHere() || this.player.controlLocked
+      || this.worldUIManager.hasModalOpen || isMiniGameRunning()) return;
+    const session=this.session;
+    const scene=this.scene;
+    const order=new ZcSummonOrder(session,this.itemManager,()=>this.canSummonZcHere(),g=>this.onDialogueGrant(g));
+    let alive=true, requested=false, summoned:NpcEntity|null=null;
+    const showNpc=()=>{
+      if(requested)return;requested=true;
+      void loadFtxCached(ZC_ASSET).then(asset=>{
+        if(!alive||this.session!==session||this.scene!==scene||!this.canSummonZcHere())return;
+        const p=this.player.position;
+        const cx=Math.floor(p.x/CHUNK_SIZE),cz=Math.floor(p.z/CHUNK_SIZE);
+        // Spawn beside the player without crossing out of this actual 325 chunk.
+        const center=(cx+.5)*CHUNK_SIZE;
+        const x=Math.min((cx+1)*CHUNK_SIZE-1,Math.max(cx*CHUNK_SIZE+1,p.x+(p.x<center?3:-3)));
+        const z=Math.min((cz+1)*CHUNK_SIZE-1,Math.max(cz*CHUNK_SIZE+1,p.z));
+        const y=this.raster.surfaceHeightAt(x,z);
+        summoned=new NpcEntity(this.entities,scene,asset,{x,y,z,npcId:'zc_summoned',name:'ZC',dialogue:'visitor_zc'});
+        this.showFloatingAt(x,y+2.6,z,'ZC 已召唤','heal');
+      }).catch(err=>console.warn('[ZC] 立绘加载失败，遗物仍可正常领取',err));
+    };
+    const game=new ZcSummonGame(order,this.iconRegistry,{onSummoned:showNpc,onDispose:()=>{
+      alive=false;summoned?.dispose();summoned=null;
+    }});
+    const close=()=>{
+      if(this.session===session&&this.phase==='explore'){
+        this.player.controlLocked=false;this.binding?.setLockSuspended(false);
+      }
+    };
+    if(startMiniGameInstance(game,{onFinish:close,onCancel:close})){
+      this.player.controlLocked=true;this.binding?.setLockSuspended(true);
+    }
+  }
+
   /** ★ 开始与事件 NPC 对话（探索期；锁玩家操作，结束回调恢复） */
   private startNpcDialogue(npc: NpcEntity): void {
     if (!this.dialogue) return;
@@ -3708,6 +3762,15 @@ export class WorldMode implements IGameMode {
     // ★ 遗物不入背包：播报照常（success 决定文案），但不闪背包格子（本来就没有那个格子）
     this.worldUIManager?.showPickupResult(g.id, g.success, g.count);
     if (g.success && g.kind === 'item') this.worldUIManager?.flashItemAndRefresh(g.id);
+    else if (g.success && g.kind==='relic' && this.session) {
+      // Shared mid-sortie relic grant path: refresh stats and periodic supplies,
+      // preserving existing accumulated timers rather than starting their clocks over.
+      this.statsDirty=true;
+      const old=this.timedRelics;
+      this.timedRelics=relicTimedFor(this.session,RELIC_ITEM_CONFIG).map(t=>({
+        itemId:t.itemId,interval:t.interval,timer:Math.min(t.interval,old.find(o=>o.itemId===t.itemId)?.timer??0),
+      }));
+    }
   }
 
   /**
@@ -4066,7 +4129,7 @@ export class WorldMode implements IGameMode {
       renderer: this.renderer,
     });
     interior.setupCamera(this.camera);
-    interior.setUiBlocking(() => this.dialogue?.isActive
+    interior.setUiBlocking(() => this.dialogue?.isActive || isMiniGameRunning()
       || (this.worldUIManager?.hasModalOpen ?? false)
       || (this.craftingOverlay?.isOpen() ?? false));       // ★ 加工台打开时也要收提示（2026-09-16 修）
     } catch (err) {

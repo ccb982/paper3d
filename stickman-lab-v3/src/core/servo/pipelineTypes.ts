@@ -96,6 +96,12 @@ export interface Stage0FootState {
   contactAreaRatio: number;
   contactConfidence: number;
   frictionMargin: number;
+  /** 足底转动（yaw 轴）摩擦能力/余量（公共抓地，供命令层/Stage1 共用）。 */
+  yawMoment?: number;
+  yawFrictionCap?: number;
+  yawFrictionUse?: number;
+  yawFrictionMargin?: number;
+  yawSlip?: boolean;
   contactFxEst: number;
   slipSpeed: number;
   footRotationRate: number;

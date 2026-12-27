@@ -9,7 +9,7 @@ import {
 import { qFromRotVec, qRotateVec } from '../src/core/quat';
 import {
   allocatePlantedYaw, ankleYawAssist, plantedYawFromJoints, PLANTED_YAW_ANKLE_MAX, PLANTED_YAW_HIP_MAX,
-  PLANTED_YAW_TORSO_PER_JOINT, PLANTED_YAW_CAPABILITY, resolveYawAuthority, splitRelativeYaw,
+  PLANTED_YAW_TORSO_PER_JOINT, PLANTED_YAW_CAPABILITY, resolveYawAuthority, splitRelativeYaw, measureYawRomBudget,
 } from '../src/core/walkServo/turnYaw';
 import {
   resolveGaitYaw, resolveTurnGaitReference, resolveWalkGaitReference, copTargetFromGaitReference,
@@ -156,6 +156,19 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   check(near(overReq.ankleMax, PLANTED_YAW_CAPABILITY.ankleMax, 1e-9) && near(overReq.hipMax, PLANTED_YAW_CAPABILITY.hipMax, 1e-9), '髋/踝能力覆盖统一夹到公用上限');
   const split = splitRelativeYaw(-0.4, resolveYawAuthority({ ankleShare: 0.2 }));
   check(near(split.anklePart, -0.08, 1e-9) && near(split.hipPart, -0.32, 1e-9) && near(split.residual, 0, 1e-9), '公用髋/踝相对 yaw 分工一致');
+  // 当前姿态相关 yaw 余量：一侧髋已接近负限时，负向余量明显小于正向
+  const lim = { min: -40 * Math.PI / 180, max: 40 * Math.PI / 180 };
+  const zero = { current: 0, ...lim };
+  const hi = PLANTED_YAW_HIP_MAX;
+  const budget = measureYawRomBudget({
+    hipL: { current: -0.60, ...lim },
+    hipR: { current: 0.10, ...lim },
+    ankleL: zero, ankleR: zero,
+  });
+  check(near(budget.hip.negative, Math.min(hi - 0.60, 0.10 + hi), 1e-9), 'yaw 余量按当前角度而非零位计算（负向取两腿较小值）');
+  check(budget.hip.negative < hi - 0.10 && budget.hip.positive > 0.5, '髋接近限位时正/负余量不对称');
+  check(near(budget.torso.negative, PLANTED_YAW_TORSO_PER_JOINT * (budget.hip.negative + budget.ankle.negative), 1e-9), '躯干 yaw 余量 = K·(两腿髋+踝可用余量)');
+
   check(PLANTED_YAW_HIP_MAX <= 40 * Math.PI / 180 && PLANTED_YAW_ANKLE_MAX <= 10 * Math.PI / 180, '安全上限在关节硬限内');
   // 踝同向助力：+share 与髋同号；反向补偿与髋异号
   check(ankleYawAssist(0.60, 0.2) > 0, '正 share 为正/同向助力');

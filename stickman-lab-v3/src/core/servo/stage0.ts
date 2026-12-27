@@ -185,6 +185,30 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
     } else {
       cwcMarginReason.push('no-contact');
     }
+    // 公共抓地补充：足底 yaw 扭转摩擦能力（接触斑压力加权半径 × μ × fz）。
+    // 与 contactWrench.my（绕足体竖轴）同口径；用于命令层 yaw 预算/Stage1 余量，
+    // 先作为只读能力输出，不改变现有 grip 判定阈值。
+    let yawMoment = 0;
+    let yawFrictionCap = 0;
+    let yawFrictionUse = 0;
+    let yawFrictionMargin = 0;
+    let yawSlip = false;
+    if (fc.contact && fc.fzFiltered > 1) {
+      yawMoment = Math.abs(Number(fc.contactWrench.my) || 0);
+      let sumFn = 0, sumR = 0;
+      for (const cp of fc.contactPoints) {
+        const fn = Math.max(0, Number(cp.fn) || 0);
+        if (fn <= 0) continue;
+        const r = Math.hypot(cp.x - fc.footX, cp.z - fc.footZ);
+        sumFn += fn;
+        sumR += fn * r;
+      }
+      const rEff = sumFn > 1e-6 ? sumR / sumFn : 0.06;
+      yawFrictionCap = Math.max(1e-6, muCwc * fc.fzFiltered * Math.max(0, rEff));
+      yawFrictionUse = yawMoment / yawFrictionCap;
+      yawFrictionMargin = 1 - yawFrictionUse;
+      yawSlip = yawFrictionUse > 1;
+    }
     let gripAreas = _gripArea.get(w);
     if (!gripAreas) { gripAreas = {}; _gripArea.set(w, gripAreas); }
     const prevArea = gripAreas[side];
@@ -266,6 +290,11 @@ export function buildStage0(w: World, ctl: Stage0Ctl): Stage0State {
       contactAreaRatio,
       contactConfidence,
       frictionMargin,
+      yawMoment,
+      yawFrictionCap,
+      yawFrictionUse,
+      yawFrictionMargin,
+      yawSlip,
       contactFxEst,
       slipSpeed,
       footRotationRate,

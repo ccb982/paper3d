@@ -220,6 +220,67 @@ export class ItemManager {
     return total;
   }
 
+  /** 交易材料只允许从当前可访问的仓库扣除，战场不可隔空消费基地库存。 */
+  accessibleCount(itemId: string): number {
+    return this.paymentLayers().reduce((sum, layer) => sum + this.countItem(layer, itemId), 0);
+  }
+
+  private paymentLayers(): readonly InventoryLayer[] {
+    return this.storageAccess.baseAvailable ? ['ship', 'player', 'base'] : ['ship', 'player'];
+  }
+
+  /** 材料交换：统一 NPC 入库路径，扣款及产出为一个原子事务。 */
+  exchangeMaterials(cost: readonly {itemId: string; count: number}[], itemId: string, count: number): GrantResult {
+    const failed: GrantResult = {ok: false, layer: null, itemId, count};
+    if (!Number.isSafeInteger(count) || count <= 0 || !this.getArchetype(itemId)) return failed;
+    return this.withMaterialPayment(cost, () => {
+      const result = this.grantItem(itemId, count, 'npc');
+      return result.ok ? result : null;
+    }) ?? failed;
+  }
+
+  /** 单纯支付材料（例如召唤仪式），与 NPC 交换共用原子扣料路径。 */
+  spendMaterials(cost: readonly {itemId: string; count: number}[]): boolean {
+    return this.withMaterialPayment(cost, () => true) === true;
+  }
+
+  private withMaterialPayment<T>(cost: readonly {itemId: string; count: number}[], commit: () => T|null): T|null {
+    const totals = new Map<string, number>();
+    for (const c of cost) {
+      if (!this.isMaterial(c.itemId) || !Number.isSafeInteger(c.count) || c.count <= 0) return null;
+      totals.set(c.itemId, (totals.get(c.itemId) ?? 0) + c.count);
+    }
+    if ([...totals].some(([id, n]) => !Number.isSafeInteger(n) || this.accessibleCount(id) < n)) return null;
+    const layers = this.paymentLayers();
+    const snapshots = layers.map(layer => ({
+      grid: this.session.inventories[layer],
+      rows: this.session.inventories[layer].map(row => row.map(cell => cell ? {...cell} : null)),
+    }));
+    const rollback = () => {
+      for (const {grid, rows} of snapshots) for (let r = 0; r < rows.length; r++) {
+        grid[r].splice(0, grid[r].length, ...rows[r]);
+      }
+      return null;
+    };
+    for (const [id, n] of totals) {
+      let left = n;
+      for (const layer of layers) {
+        const take = Math.min(left, this.countItem(layer, id));
+        if (take && !this.removeItem(layer, id, take)) return rollback();
+        left -= take;
+        if (!left) break;
+      }
+      if (left) return rollback();
+    }
+    try {
+      const result = commit();
+      return result === null ? rollback() : result;
+    } catch (err) {
+      rollback();
+      throw err;
+    }
+  }
+
   /** 指定层某物品是否满足数量 */
   hasItem(layer: keyof GameSession['inventories'], itemId: string, count: number): boolean {
     if (count <= 0) return true;

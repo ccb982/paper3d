@@ -1073,6 +1073,7 @@ export class FastWalkEngine {
         psi: +turnRef.psi.toFixed(4), targetYaw: +Math.atan2(Math.sin(turnRef.qYaw), Math.cos(turnRef.qYaw)).toFixed(4),
         qDesYaw: +worldAngles(qDes)[1].toFixed(4), ikQYaw: +worldAngles(this.ikQ)[1].toFixed(4),
         pos: [+turnRef.pos.x.toFixed(3), +turnRef.pos.z.toFixed(3)],
+        footL: +this.footLocalL.toFixed(3), footW: +this.footLocalW.toFixed(3),
         feetTarget: this.swingTarget ? { x: +this.swingTarget.x.toFixed(3), z: +this.swingTarget.z.toFixed(3) } : null,
       };
     }
