@@ -286,6 +286,8 @@ export class FastWalkEngine {
           ankleShare: envNum('SQC_FAST_TURN_ANKLE_SHARE', 0.2),
           ankleMax: envNum('SQC_FAST_TURN_ANKLE_MAX', 0.14),
           ankleRollComp: envNum('SQC_FAST_TURN_ANKLE_ROLL_COMP', 0.5),
+          maxPlantTwist: envNum('SQC_FAST_TURN_MAX_PLANT_TWIST', 0.60),
+          doubleLeadFrac: envNum('SQC_FAST_TURN_DOUBLE_YAW_LEAD_FRAC', 0.45),
         }),
         ...(ti.yawAuthority ?? {}),
       };
@@ -488,7 +490,7 @@ export class FastWalkEngine {
     const opt = geom.opt;
     // 统一的计划 yaw 轨迹（位置/速度/加速度）：摆动期 quintic，双支撑/停止期保持步目标。
     let yaw: { psi: number; psiD: number; psiDD: number };
-    const leadFrac = opt.mode === 'in-place' ? clamp(envNum('SQC_FAST_TURN_DOUBLE_YAW_LEAD_FRAC', 0.45), 0, 0.8) : 0;
+    const leadFrac = opt.mode === 'in-place' ? clamp(geom.authority.doubleLeadFrac, 0, 0.8) : 0;
     const leadDur = Math.max(0.15, envNum('SQC_FAST_TURN_DOUBLE_YAW_T', 0.6));
     if (this.mode === 'swing') {
       const k = this.completedSteps + 1;
@@ -901,7 +903,7 @@ export class FastWalkEngine {
         let yawGateRef = 0;
         if (this.turnMode && this.turnGeom) {
           if (this.turnGeom.opt.mode === 'in-place' && this.completedSteps < this.turnGeom.stepCount) {
-            const lf = clamp(envNum('SQC_FAST_TURN_DOUBLE_YAW_LEAD_FRAC', 0.45), 0, 0.8);
+            const lf = clamp(this.turnGeom.authority.doubleLeadFrac, 0, 0.8);
             const ld = Math.max(0.15, envNum('SQC_FAST_TURN_DOUBLE_YAW_T', 0.6));
             yawGateRef = this.pelvisYaw0 + turnYawDoubleLead(this.turnGeom, this.completedSteps, this.modeT / ld, ld, lf).psi;
           } else {
@@ -1001,7 +1003,7 @@ export class FastWalkEngine {
       const stand = this.turnStand ?? (this.turnStand = new StandServoCommand(w.body.dofs.length));
       stand.reset();
       const geom = this.turnGeom;
-      const leadFrac = clamp(envNum('SQC_FAST_TURN_DOUBLE_YAW_LEAD_FRAC', 0.45), 0, 0.8);
+      const leadFrac = clamp(geom?.authority.doubleLeadFrac ?? envNum('SQC_FAST_TURN_DOUBLE_YAW_LEAD_FRAC', 0.45), 0, 0.8);
       let plannedPsi = turnRef ? turnRef.psi : turnPlanHeading;
       let targetP = turnRef ? turnRef.pos : { x: st.comX, z: st.comZ };
       if (geom && this.completedSteps < geom.stepCount) {

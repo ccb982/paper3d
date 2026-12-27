@@ -179,7 +179,7 @@ class HealthBarBatchImpl {
     if (this.bg || this.fg) this.dispose();
 
     const bgGeo = new THREE.PlaneGeometry(1, 1);
-    // ★ 与子弹同款层级：水面 renderOrder=10 先画，血条排 20/21 后画；
+    // ★ 20/21 preserve health-bar background/foreground ordering; water depth is independent.
     //   不写深度（透明排序安全），depthTest 仍读地形/角色深度 → 遮挡关系保持正确
     const bgMat = new THREE.MeshBasicMaterial({
       color: 0x1a1a1a, transparent: true, opacity: 0.7,

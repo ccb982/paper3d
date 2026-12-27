@@ -1,0 +1,108 @@
+/**
+ * 行走/站立命令层 · 支撑脚固定时的髋/踝 yaw 旋转能力（纯函数 + 目标分配）
+ *
+ * 执行器始终是 PD：本模块只输出/分配关节目标角与能力余量，不写力矩、不引入第二执行器。
+ *
+ * 标定（probe-stand-turn，双脚固定、髋 yaw 目标 40°）：
+ *   ankleYawShare(assist)   hipDelta   ankleYaw   torsoYaw
+ *        0                  39.4°      -2.2°      -35.9°
+ *       +0.15 (comp)        39.5°      -7.9°      -30.5°
+ *       -0.15 (assist)      39.3°      +3.8°      -41.6°
+ *       -0.25 (assist)      39.3°      +6.9°      -44.7°
+ *   ⇒ torsoYaw ≈ -K · (ΔhipYaw + ΔankleYaw)，K ≈ 0.965
+ *   ⇒ 踝必须是“同向助力”才增加净身体转角；反向只抵消（旧 +share 是补偿/平贴）。
+ *
+ * 硬限：髋 yaw ±40°，踝 yaw ±10°。本模块默认踝助力上限取 ≤0.14rad(≈8°)，
+ * 并在髋到限后把余量回给踝（仍不越踝限）；剩余部分作为 residual 交给落点/下一步。
+ */
+
+export const DEG = Math.PI / 180;
+
+/** 实测：躯干 yaw 变化 / (髋 + 踝 yaw 变化之和)（符号：关节 +delta → 躯干负 yaw/CCW）。 */
+export const PLANTED_YAW_TORSO_PER_JOINT = 0.965;
+
+/** 关节硬限（rad）。 */
+export const PLANTED_YAW_HIP_LIMIT = 40 * DEG;
+export const PLANTED_YAW_ANKLE_LIMIT = 10 * DEG;
+
+/** 安全可用上限（留余量；踝 assist 到 ~7° 时足底倾角/滑移仍可接受）。 */
+export const PLANTED_YAW_HIP_MAX = 36 * DEG;
+export const PLANTED_YAW_ANKLE_MAX = 7 * DEG;
+
+const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+const wrapPi = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+
+export interface PlantedYawAllocationInput {
+  /** 期望躯干世界 yaw 变化（rad；CCW/左转 < 0），相对起始站姿。 */
+  desiredTorsoYawDelta: number;
+  /** 踝 yaw 在所需关节 yaw 和中的份额（0..1，同向助力）。 */
+  ankleShare?: number;
+  /** 踝助力上限（rad，缺省 PLANTED_YAW_ANKLE_MAX；硬限 ≤10°）。 */
+  ankleMax?: number;
+  /** 髋上限（rad，缺省 PLANTED_YAW_HIP_MAX；硬限 ≤40°）。 */
+  hipMax?: number;
+  /** 可选：当前已用髋/踝 yaw（相对起始），用于剩余能力计算；缺省从 0 起算。 */
+  hipDeltaUsed?: number;
+  ankleDeltaUsed?: number;
+}
+
+export interface PlantedYawAllocation {
+  /** 髋 yaw 目标增量（rad，双侧同向；正 → 躯干负 yaw/CCW）。 */
+  hipDelta: number;
+  /** 踝 yaw 目标增量（rad，双侧同向；正 → 与髋同向助力）。 */
+  ankleDelta: number;
+  /** 预计能达到的躯干 yaw 变化（世界 yaw，CCW<0）。 */
+  torsoYawAchieved: number;
+  /** 未达成的躯干 yaw（desired − achieved；需由落点/下一步/接触矩补齐）。 */
+  residual: number;
+  saturated: boolean;
+}
+
+/**
+ * 把“期望躯干 yaw 变化”分配成髋/踝关节 yaw 目标增量（同向助力）。
+ * 顺序：按 ankleShare 给踝 → 髋拿剩余 → 髋到限则余量回给踝 → 仍不够则 residual。
+ */
+export function allocatePlantedYaw(input: PlantedYawAllocationInput): PlantedYawAllocation {
+  const K = PLANTED_YAW_TORSO_PER_JOINT;
+  const desired = Number.isFinite(input.desiredTorsoYawDelta) ? input.desiredTorsoYawDelta : 0;
+  const share = clamp(Number.isFinite(input.ankleShare) ? input.ankleShare! : 0.2, 0, 1);
+  const ankleMax = clamp(
+    Number.isFinite(input.ankleMax) ? input.ankleMax! : PLANTED_YAW_ANKLE_MAX,
+    0,
+    PLANTED_YAW_ANKLE_LIMIT * 0.9,
+  );
+  const hipMax = clamp(
+    Number.isFinite(input.hipMax) ? input.hipMax! : PLANTED_YAW_HIP_MAX,
+    0,
+    PLANTED_YAW_HIP_LIMIT * 0.95,
+  );
+  const needJointSum = -desired / K;
+  let ankleDelta = clamp(needJointSum * share, -ankleMax, ankleMax);
+  let hipDelta = clamp(needJointSum - ankleDelta, -hipMax, hipMax);
+  // 髋到限：剩余同向余量回给踝（不超过踝上限）
+  const rem = needJointSum - hipDelta - ankleDelta;
+  if (Math.abs(rem) > 1e-12) {
+    ankleDelta = clamp(ankleDelta + rem, -ankleMax, ankleMax);
+    hipDelta = clamp(needJointSum - ankleDelta, -hipMax, hipMax);
+  }
+  const torsoYawAchieved = -K * (hipDelta + ankleDelta);
+  const residual = wrapPi(desired - torsoYawAchieved);
+  return {
+    hipDelta,
+    ankleDelta,
+    torsoYawAchieved,
+    residual,
+    saturated: Math.abs(residual) > 1e-3,
+  };
+}
+
+/** 踝同向助力目标：share>0 与髋同向（增加净转角）；share<0 反向补偿（仅平贴需要时用）。 */
+export function ankleYawAssist(hipDelta: number, share: number, ankleMax = PLANTED_YAW_ANKLE_MAX): number {
+  const cap = clamp(ankleMax, 0, PLANTED_YAW_ANKLE_LIMIT * 0.9);
+  return clamp((Number.isFinite(share) ? share : 0) * hipDelta, -cap, cap);
+}
+
+/** 由髋/踝 yaw 增量估计净躯干 yaw 变化（用于诊断/门控）。 */
+export function plantedYawFromJoints(hipDelta: number, ankleDelta: number): number {
+  return -PLANTED_YAW_TORSO_PER_JOINT * (hipDelta + ankleDelta);
+}

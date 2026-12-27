@@ -17,7 +17,7 @@
 //   · 一个全局共享实例喂所有 chunk（材质不参与地形分发）；防 chunk 重建误杀：
 //     userData.decorShared = true（ChunkManager.disposeVisual 跳过 shared 释放）。
 //   · 光照喂值挂 wallRegistry（updateWallMaterialsLighting 昼夜同 feed，uTime 每帧）。
-//   · 半透明：透明 pass 里 renderOrder=10（地形不透明之后）；depthWrite=false。
+//   · 半透明：depthWrite=false；WaterDepthCompositor handles per-pixel water/transparent ordering.
 // ============================================================
 
 import * as THREE from "three";
@@ -514,7 +514,7 @@ const WATER_FRAG = /* glsl */ `
   }
 `;
 
-/** 全局共享水体材质（所有 chunk 共用一份；透明 pass renderOrder=10） */
+/** 全局共享水体材质（所有 chunk 共用一份；水面深度合成独立于材质排序） */
 export class WaterMaterial extends THREE.ShaderMaterial {
   /** ★ 离屏细节法线图（共享同一份 Gerstner uniform ⇒ 淡出/淡入自动同步） */
   private detailRT: NormalDetailRT | null = null;
@@ -762,7 +762,7 @@ export class WaterMaterial extends THREE.ShaderMaterial {
 export const sharedWaterMaterial = new WaterMaterial();
 
 /**
- * WaterSurfaceRaw → 已装配水 Mesh（共享材质 + 透明 pass renderOrder=10）。
+ * WaterSurfaceRaw → 水 Mesh（共享材质；renderOrder=10 is fallback only）。
  * 标准地形水与 boss4D 漂浮水幕共用这一装配路径。
  */
 export function createWaterMesh(raw: WaterSurfaceRaw): THREE.Mesh {

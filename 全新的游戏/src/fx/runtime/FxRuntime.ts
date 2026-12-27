@@ -33,6 +33,7 @@ export interface FxRuntimeOptions {
   readonly scene?: THREE.Scene;
   readonly studioCloud?: ()=>StudioCloudFrame;
   readonly studioViewportHeight?: ()=>number;
+  readonly renderer?: THREE.WebGLRenderer;
 }
 
 /** 击中特效的预置参数（形状来自素材包 hit_effects.json） */
@@ -54,6 +55,7 @@ export class FxRuntime {
   }
   private readonly studioCloud?: ()=>StudioCloudFrame;
   private readonly studioViewportHeight?: ()=>number;
+  private readonly renderer?: THREE.WebGLRenderer;
   /** 击中特效（形状预置后才有；三个子弹池共用同一份 shapes → 只建一次） */
   private hitEffects: HitEffectChannel | null = null;
   private hitShapes: HitEffectShapeExport[] | null = null;
@@ -63,6 +65,7 @@ export class FxRuntime {
     this.scene = opts.scene ?? null;
     this.studioCloud=opts.studioCloud;
     this.studioViewportHeight=opts.studioViewportHeight;
+    this.renderer=opts.renderer;
   }
 
   /** 光束：返回的句柄可每帧刷新端点（目标移动） */
@@ -213,7 +216,7 @@ export class FxRuntime {
 
   private ensureStudio(): StudioChannel {
     if(!this.scene)throw new Error('[fx] studio requires scene');
-    return this.studio??(this.studio=new StudioChannel(this.scene,this.studioCloud,this.studioViewportHeight));
+    return this.studio??(this.studio=new StudioChannel(this.scene,this.studioCloud,this.studioViewportHeight,this.renderer));
   }
 
 }

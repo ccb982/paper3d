@@ -1,5 +1,6 @@
 import type { SingleLegSide } from '../singleLegServo/singleLegPosture';
 import type { StepPlan } from './walkStepPlan';
+import { PLANTED_YAW_ANKLE_MAX, PLANTED_YAW_HIP_MAX, PLANTED_YAW_TORSO_PER_JOINT } from './turnYaw';
 
 /**
  * 行走命令层 · 原地转身 / 行走圆弧转向规划（纯函数）
@@ -15,12 +16,20 @@ export interface TurnYawAuthority {
   ankleMax: number;
   /** 踝 roll 平贴补偿增益。 */
   ankleRollComp: number;
+  /** 双脚固定时骨盆相对支撑脚可用的最大安全 yaw 扭转（rad）。
+   *  实测站立基元（髋40°→躯干30.5°补偿；髋39.3°+踝6.9°同向助力→躯干44.7°）：
+   *  躯干 yaw ≈ 0.965·(髋+踝)。默认取 0.60rad≈34.4°（留余量；含踝同向助力）。 */
+  maxPlantTwist: number;
+  /** 双支撑阶段 yaw 提前量比例（相对下一步 Δψ）。 */
+  doubleLeadFrac: number;
 }
 
 export const TURN_YAW_AUTHORITY_DEFAULT: Readonly<TurnYawAuthority> = {
   ankleShare: 0.2,
   ankleMax: 0.14,
   ankleRollComp: 0.5,
+  maxPlantTwist: 0.60,
+  doubleLeadFrac: 0.45,
 };
 
 const numOr = (v: unknown, d: number): number => (Number.isFinite(Number(v)) ? Number(v) : d);
@@ -30,6 +39,8 @@ export function resolveTurnYawAuthority(part?: Partial<TurnYawAuthority>): TurnY
     ankleShare: clamp(numOr(part?.ankleShare, TURN_YAW_AUTHORITY_DEFAULT.ankleShare), 0, 1),
     ankleMax: clamp(numOr(part?.ankleMax, TURN_YAW_AUTHORITY_DEFAULT.ankleMax), 0.02, 0.17),
     ankleRollComp: clamp(numOr(part?.ankleRollComp, TURN_YAW_AUTHORITY_DEFAULT.ankleRollComp), 0, 1),
+    maxPlantTwist: clamp(numOr(part?.maxPlantTwist, TURN_YAW_AUTHORITY_DEFAULT.maxPlantTwist), 0.20, 0.74),
+    doubleLeadFrac: clamp(numOr(part?.doubleLeadFrac, TURN_YAW_AUTHORITY_DEFAULT.doubleLeadFrac), 0, 0.8),
   };
 }
 
@@ -71,11 +82,20 @@ export function resolveTurnOptions(turn: WalkTurnOptions): ResolvedTurnOptions {
   const radius = Math.max(0.20, Number(turn.radius ?? 0.55) || 0.55);
   const forwardSpeed = Math.max(0.02, Number(turn.forwardSpeed ?? 0.16) || 0.16);
   const derivedArcYaw = clamp((forwardSpeed * TURN_STEP_PERIOD) / radius, 0.10, 0.45);
-  const maxStepYaw = clamp(
+  const yawAuthority = resolveTurnYawAuthority(turn.yawAuthority);
+  const rawMaxStepYaw = clamp(
     Number(turn.maxStepYaw ?? (turn.mode === 'arc' ? derivedArcYaw : 0.40)) || 0.40,
     0.08,
     0.80,
   );
+  // 髋/踝旋转能力上限：原地双支撑提前量让旧支撑脚承受 (1+lead)·Δψ，不能超过脚固定可扭转量。
+  const plantCap = Math.min(
+    yawAuthority.maxPlantTwist,
+    PLANTED_YAW_TORSO_PER_JOINT * (PLANTED_YAW_HIP_MAX + PLANTED_YAW_ANKLE_MAX),
+  );
+  const plantScale = turn.mode === 'in-place' ? 1 + yawAuthority.doubleLeadFrac : 1;
+  const feasibleMaxStepYaw = Math.max(0.08, plantCap / plantScale);
+  const maxStepYaw = Math.min(rawMaxStepYaw, feasibleMaxStepYaw);
   return {
     mode: turn.mode,
     headingDelta: Number.isFinite(turn.headingDelta) ? turn.headingDelta : 0,
@@ -86,7 +106,7 @@ export function resolveTurnOptions(turn: WalkTurnOptions): ResolvedTurnOptions {
     turnWidth: Math.max(0, Number(turn.turnWidth ?? 0) || 0),
     narrowSteps: Math.max(1, Math.floor(Number(turn.narrowSteps ?? 1) || 1)),
     widenSteps: Math.max(0, Math.floor(Number(turn.widenSteps ?? 2) || 0)),
-    yawAuthority: resolveTurnYawAuthority(turn.yawAuthority),
+    yawAuthority,
   };
 }
 

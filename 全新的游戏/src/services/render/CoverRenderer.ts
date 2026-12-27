@@ -202,7 +202,7 @@ function posterBatch(slit: boolean, iconUrl: string, scene: THREE.Scene): Poster
   mesh.count = 0;
   // ★ 实例散布在全地图 ⇒ 逐实例由置死矩阵控制（setVisible），不做整体视锥剔除
   mesh.frustumCulled = false;
-  mesh.renderOrder = 20; // 与旧单张海报同档（排在水面之后）
+  // World water/transparent depth is composed per pixel by RenderManager.
   mesh.name = `posterBatch:${kind}`;
   scene.add(mesh);
   loadIconTexture(iconUrl, (tex) => {

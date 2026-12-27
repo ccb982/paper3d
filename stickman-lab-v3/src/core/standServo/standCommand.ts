@@ -5,6 +5,7 @@ import { standSupportGeometry, projectPolyMargin, publishStandMargins } from '..
 import { buildStandStage2 } from './standStage2';
 import { readStanceFrame } from '../stanceFrame';
 import { worldAngles } from '../singleLegServo/singleLegFootPath';
+import { ankleYawAssist, PLANTED_YAW_ANKLE_MAX } from '../walkServo/turnYaw';
 
 /**
  * New standing pipeline command:
@@ -18,7 +19,7 @@ export interface StandTurnOptions {
   hipYaw?: number;
   /** 斜坡时长（s）。 */
   duration?: number;
-  /** 踝 yaw 参与分配比例（0=踝只保持/补偿，髋承担全部）。 */
+  /** 踝 yaw 参与分配比例（>0 与髋同向助力；<0 反向补偿/仅平贴）。 */
   ankleYawShare?: number;
   /** 踝 roll 平贴补偿增益（基于脚 roll 误差的 PD 目标修正）。 */
   ankleRollComp?: number;
@@ -93,7 +94,7 @@ export class StandServoCommand implements LowerBodyCommand {
     this.turnBaseReady = false;
     this.turnHipTarget = Number.isFinite(opts.hipYaw) ? Number(opts.hipYaw) : 0.6;
     this.turnDuration = Math.max(0.1, Number.isFinite(opts.duration) ? Number(opts.duration) : 2.0);
-    this.turnAnkleYawShare = Math.max(0, Number(opts.ankleYawShare ?? 0) || 0);
+    this.turnAnkleYawShare = Math.max(-1, Math.min(1, Number(opts.ankleYawShare ?? 0) || 0));
     this.turnAnkleRollComp = Math.max(0, Number(opts.ankleRollComp ?? 0) || 0);
     this.turnHipRollTarget = Number.isFinite(opts.hipRoll) ? Number(opts.hipRoll) : 0;
     this.turnComShiftZ = Number.isFinite(opts.comShiftZ) ? Number(opts.comShiftZ) : 0;
@@ -281,8 +282,9 @@ export class StandServoCommand implements LowerBodyCommand {
         const ai = idx(`foot_${sd}`, 1);
         if (ai >= 0) {
           const d = bodyNow.dofs[ai]!;
-          const lim = Math.max(0.02, Math.min(0.17, Math.min(Math.abs(d.min), Math.abs(d.max)) * 0.9));
-          const share = Math.max(-lim, Math.min(lim, -this.turnAnkleYawShare * delta));
+          const lim = Math.max(0.02, Math.min(PLANTED_YAW_ANKLE_MAX, Math.min(Math.abs(d.min), Math.abs(d.max)) * 0.9));
+          // 命令层：踝 yaw 同向助力（与髋同向才增加净躯干 yaw）；踝只做 PD 目标，不出力矩。
+          const share = ankleYawAssist(delta, this.turnAnkleYawShare, lim);
           this.qRef[ai] = Math.max(d.min, Math.min(d.max, this.turnBaseAnkleYaw[k]! + share));
           if (Number.isFinite(this.kp[ai]!)) this.kp[ai] = Math.max(this.kp[ai]!, 80);
           if (Number.isFinite(this.kd[ai]!)) this.kd[ai] = Math.max(this.kd[ai]!, 8);

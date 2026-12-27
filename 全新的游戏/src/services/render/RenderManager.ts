@@ -22,6 +22,7 @@ import { CloudSolver } from './CloudSolver';
 import { setCloudNoiseTexture } from '../fx/cloudNoise';
 import { updateTerrainLighting, updateWallMaterialsLighting as updateWallLighting } from '../map/TerrainMaterial';
 import { sharedWaterMaterial } from '../map/WaterMaterial';
+import { WaterDepthCompositor } from './WaterDepthCompositor';
 import { updateApronLighting } from '../map/decor/PlatformApron';
 
 import { FxRuntime } from '../../fx';
@@ -48,8 +49,15 @@ class RenderManager {
   private skyDome = new SkyDome();
   /** ★ renderer 引用（离屏细节法线图每帧渲染用） */
   private renderer: THREE.WebGLRenderer | null = null;
+  private waterDepth: WaterDepthCompositor | null = null;
   /** ★ 三层独立云海（2026-11-28 用户定）：每层一份独立流体场与纹理，互不共用 */
   private cloudSolvers: CloudSolver[] = [];
+  /** Outdoor scene composition is centralized; offscreen and interior passes are untouched. */
+  renderWorld(scene:THREE.Scene,camera:THREE.Camera):void {
+    if(this.waterDepth)this.waterDepth.render(scene,camera);
+    else this.renderer?.render(scene,camera);
+  }
+
   /** ★ 游戏内唯一特效播放器（src/fx）：爆炸/月亮统一从这里调度 */
   private fx: FxRuntime | null = null;
 
@@ -68,11 +76,12 @@ class RenderManager {
    *  renderer 用于构造 GPU 云朵求解器；scene 挂天空穹顶
    */
   setup(scene: THREE.Scene, renderer: THREE.WebGLRenderer): void {
+    if(this.renderer!==renderer){this.waterDepth?.dispose();this.waterDepth=new WaterDepthCompositor(renderer);}
     this.renderer = renderer;
     gameLights.setup(scene);
     this.skyDome.attach(scene);
     this.skyDome.setMoonEffectRenderer(renderer);
-    if (!this.fx) this.fx = new FxRuntime({scene,studioViewportHeight:()=>renderer.domElement.height,studioCloud:()=>{
+    if (!this.fx) this.fx = new FxRuntime({scene,renderer,studioViewportHeight:()=>renderer.domElement.height,studioCloud:()=>{
       const cloud=this.cloudSolvers[0];
       return {current:cloud?.getCurrentTexture()??null,previous:cloud?.getPrevTexture()??null,blend:cloud?.getBlend()??1};
     }});

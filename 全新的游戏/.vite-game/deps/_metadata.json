@@ -2,54 +2,63 @@
   "hash": "fef68dd5",
   "configHash": "a9ab6640",
   "lockfileHash": "0b7b1036",
-  "browserHash": "976739bd",
+  "browserHash": "7cf4f954",
   "optimized": {
     "@dimforge/rapier3d": {
       "src": "../../node_modules/@dimforge/rapier3d/rapier.js",
       "file": "@dimforge_rapier3d.js",
-      "fileHash": "2b4acff3",
+      "fileHash": "c9620e27",
       "needsInterop": false
     },
     "@dimforge/rapier3d/rapier_wasm3d_bg.js": {
       "src": "../../node_modules/@dimforge/rapier3d/rapier_wasm3d_bg.js",
       "file": "@dimforge_rapier3d_rapier_wasm3d_bg__js.js",
-      "fileHash": "02e68070",
+      "fileHash": "d7f88b42",
       "needsInterop": false
     },
     "earcut": {
       "src": "../../node_modules/earcut/src/earcut.js",
       "file": "earcut.js",
-      "fileHash": "4d02b013",
+      "fileHash": "ddb0cfbf",
       "needsInterop": false
     },
     "three": {
       "src": "../../node_modules/three/build/three.module.js",
       "file": "three.js",
-      "fileHash": "59760f7a",
+      "fileHash": "5012f1e0",
       "needsInterop": false
     },
     "three/examples/jsm/geometries/RoundedBoxGeometry.js": {
       "src": "../../node_modules/three/examples/jsm/geometries/RoundedBoxGeometry.js",
       "file": "three_examples_jsm_geometries_RoundedBoxGeometry__js.js",
-      "fileHash": "59b1376e",
+      "fileHash": "231ab7c5",
       "needsInterop": false
     },
     "three/examples/jsm/loaders/GLTFLoader.js": {
       "src": "../../node_modules/three/examples/jsm/loaders/GLTFLoader.js",
       "file": "three_examples_jsm_loaders_GLTFLoader__js.js",
-      "fileHash": "4ddf0ff4",
+      "fileHash": "2a6eef3c",
       "needsInterop": false
     },
     "three/examples/jsm/utils/SkeletonUtils.js": {
       "src": "../../node_modules/three/examples/jsm/utils/SkeletonUtils.js",
       "file": "three_examples_jsm_utils_SkeletonUtils__js.js",
-      "fileHash": "40effbe0",
+      "fileHash": "9c2825b5",
+      "needsInterop": false
+    },
+    "three/examples/jsm/utils/BufferGeometryUtils.js": {
+      "src": "../../node_modules/three/examples/jsm/utils/BufferGeometryUtils.js",
+      "file": "three_examples_jsm_utils_BufferGeometryUtils__js.js",
+      "fileHash": "4ccddc49",
       "needsInterop": false
     }
   },
   "chunks": {
     "chunk-N7L3NDBU": {
       "file": "chunk-N7L3NDBU.js"
+    },
+    "chunk-EKXCBNB3": {
+      "file": "chunk-EKXCBNB3.js"
     },
     "chunk-FUCKTJGN": {
       "file": "chunk-FUCKTJGN.js"

@@ -1,0 +1,55 @@
+<!doctype html><html><meta charset="utf-8"><title>World water depth regression</title>
+<style>body{margin:0;background:#1b2836;color:white;font:16px sans-serif}canvas{display:block}pre{white-space:pre-wrap}</style>
+<body><pre id="status">Testing world water composition...</pre><script type="module">
+import * as THREE from 'three';
+import {WaterDepthCompositor} from './src/services/render/WaterDepthCompositor';
+import {sharedWaterMaterial,createWaterMesh} from './src/services/map/WaterMaterial';
+import {FxRuntime} from './src/fx';
+const gl=new THREE.WebGLRenderer({antialias:false,preserveDrawingBuffer:true});gl.setPixelRatio(1);gl.setSize(720,440);document.body.append(gl.domElement);
+let errors=0;gl.debug.onShaderError=()=>errors++;
+const scene=new THREE.Scene();scene.background=new THREE.Color('#203040');
+const camera=new THREE.OrthographicCamera(-9,9,5.5,-5.5,.1,100);camera.position.set(0,0,20);camera.lookAt(0,0,0);
+const compositor=new WaterDepthCompositor(gl);
+const geo=new THREE.PlaneGeometry(12,8),n=geo.attributes.position.count;
+const raw={vertices:geo.attributes.position.array,normals:geo.attributes.normal.array,uvs:geo.attributes.uv.array,deep:new Float32Array(n).fill(1),border:new Float32Array(n).fill(1),spin:new Float32Array(n*2),indices:new Uint32Array(geo.index.array),quads:1};
+const water=createWaterMesh(raw);scene.add(water);
+const read=(x,y)=>{const a=new Uint8Array(4);gl.getContext().readPixels(Math.round((x+9)/18*720),Math.round((y+5.5)/11*440),1,1,gl.getContext().RGBA,gl.getContext().UNSIGNED_BYTE,a);return [...a];};
+const equal=(a,b)=>a.every((v,i)=>Math.abs(v-b[i])<=3);
+const geom=new THREE.PlaneGeometry(2.5,2.5);
+const basic=new THREE.MeshBasicMaterial({color:0xff4020,transparent:true,opacity:.65,depthWrite:false});
+const left=new THREE.Mesh(geom,basic),right=new THREE.Mesh(geom,basic);left.position.set(-3,0,1);right.position.set(3,0,-1);
+left.renderOrder=20;right.renderOrder=-1;scene.add(left,right);gl.render(scene,camera);
+const refFront=read(-3,0),refBack=read(3,0);
+scene.remove(left,right);
+const instances=new THREE.InstancedMesh(geom,basic,2);instances.setMatrixAt(0,new THREE.Matrix4().makeTranslation(-3,0,1));instances.setMatrixAt(1,new THREE.Matrix4().makeTranslation(3,0,-1));instances.instanceMatrix.needsUpdate=true;scene.add(instances);
+compositor.render(scene,camera);const front=read(-3,0),back=read(3,0);
+const instanced=equal(front,refFront)&&equal(back,refBack)&&!equal(front,back);
+const originalState=instances.visible&&basic.visible&&water.visible&&scene.background!==null&&gl.autoClear&&gl.getRenderTarget()===null;
+scene.remove(instances);
+// A newly created custom shader, spanning from in front to behind within a single quad.
+const material=new THREE.ShaderMaterial({transparent:true,depthWrite:false,vertexShader:'void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:'void main(){gl_FragColor=vec4(1.,.25,.125,.65);}'});
+const cross=new THREE.Mesh(new THREE.PlaneGeometry(9,2.5),material);cross.rotation.y=Math.PI/4;scene.add(cross);
+const referenceColor=(x,y,z,order)=>{const m=new THREE.Mesh(geom,material);m.position.set(x,y,z);m.renderOrder=order;scene.add(m);return m;};
+scene.remove(cross);
+const rf=referenceColor(-2,0,2,20),rb=referenceColor(2,0,-2,-1);gl.render(scene,camera);const rfpx=read(-2,0),rbpx=read(2,0);scene.remove(rf,rb);
+scene.add(cross);compositor.render(scene,camera);const crossing=equal(read(-2,0),rfpx)&&equal(read(2,0),rbpx);
+// Solid foreground geometry must still occlude an otherwise visible fire/translucent object.
+const solid=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({color:'#00ff00'}));solid.position.set(-2,0,4);scene.add(solid);
+compositor.render(scene,camera);const occ=read(-2,0);const occlusion=occ[1]>200&&occ[0]<10&&occ[2]<10;scene.remove(solid,cross);
+// Actual pooled fire renderer must work through the same new compositor.
+const fx=new FxRuntime({scene,renderer:gl,studioViewportHeight:()=>gl.domElement.height});
+const fireA=fx.spawn({kind:'studio',groupId:'volume-fire-demo',x:-3,y:-2,z:1,scale:1.5,seed:1,sustain:true});
+const fireB=fx.spawn({kind:'studio',groupId:'volume-fire-demo',x:3,y:-2,z:-1,scale:1.5,seed:1,sustain:true});
+fx.update(.7,camera);compositor.render(scene,camera);const fireWorks=fireA.visible&&fireB.visible&&errors===0;
+const warm=gl.info.programs.length;for(let i=0;i<5;i++){fx.update(.05,camera);compositor.render(scene,camera);}
+const stablePrograms=gl.info.programs.length===warm;
+const active=compositor.active;
+// Reuse programs/materials after resize and renderer/compositor recreation.
+gl.setPixelRatio(1.5);compositor.render(scene,camera);const resized=gl.getContext().getError()===gl.getContext().NO_ERROR&&errors===0;
+gl.setPixelRatio(1);compositor.dispose();const second=new WaterDepthCompositor(gl);second.render(scene,camera);const recreation=second.active&&errors===0;second.dispose();
+const finalCompositor=new WaterDepthCompositor(gl);water.visible=false;finalCompositor.render(scene,camera);const noWaterFastPath=!finalCompositor.active&&gl.info.render.calls<=5;
+water.visible=true;finalCompositor.render(scene,camera);
+const results={instanced,crossing,occlusion,originalState,fireWorks,stablePrograms,noWaterFastPath,active,resized,recreation,errors,front,back,refFront,refBack};
+document.getElementById('status').textContent=JSON.stringify(results);
+Object.assign(document.body.dataset,{...results,ready:true});
+</script></body></html>

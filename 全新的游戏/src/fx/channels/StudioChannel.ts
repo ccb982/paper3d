@@ -11,6 +11,7 @@ import {FxFrame,persistentFxDistance,persistentFxFade,persistentFxFull} from '..
 import {StudioMergedBatches} from './studio/StudioMergedBatches';
 import {BallisticTrails} from './studio/BallisticTrails';
 import {StudioBeamLayout,validBeamVisual} from './studio/StudioBeamLayout';
+import {SharedFirePool} from './studio/SharedFirePool';
 import {isBeamKind,BEAM_PARTS} from '../studio-v1/runtime/beam';
 
 export interface StudioCloudFrame {current:THREE.Texture|null;previous:THREE.Texture|null;blend:number}
@@ -35,8 +36,9 @@ export class StudioChannel implements FxChannel {
   private lastView:FxFrame|null=null;
   private readonly cloud:CloudUniforms={uCur:{value:null},uPrev:{value:null},uBlend:{value:1},uCloud:{value:false}};
   private readonly merged:StudioMergedBatches;
+  private readonly fires:SharedFirePool;
   private arcs?:BallisticTrails;
-  constructor(private scene:THREE.Scene,private cloudFrame?:()=>StudioCloudFrame,private viewportHeight:()=>number=()=>720){this.merged=new StudioMergedBatches(scene,this.cloud); }
+  constructor(private scene:THREE.Scene,private cloudFrame?:()=>StudioCloudFrame,private viewportHeight:()=>number=()=>720,renderer?:THREE.WebGLRenderer){this.merged=new StudioMergedBatches(scene,this.cloud); this.fires=new SharedFirePool(scene,this.cloud,renderer);}
   get groups(){return Array.from(this.catalog.values(),g=>({id:g.id,name:g.name}));}
   installZip(bytes:ArrayBuffer|Uint8Array){this.install(readStudioZip(bytes));}
   /** Validate the complete replacement before changing the active catalog. Playing slots retain their old data. */
@@ -98,6 +100,7 @@ export class StudioChannel implements FxChannel {
     return {kind:'explosion',dispose:()=>{if(lease&&lease.slot.id===lease.id)this.retire(lease.slot);}};
   }
   spawn(spec:FxStudioSpec):FxStudioHandle{
+    if(spec.sustain&&(spec.groupId==='volume-fire-demo'||spec.groupId==='ifrit-spell-flame'))return this.fires.spawn(spec);
     const def=spec.groupId==='ifrit-spell-flame'?this.spellFire:this.catalog.get(spec.groupId)??(spec.groupId==='bomber-embers'?this.builtinEmbers:undefined);
     const no=():FxStudioHandle=>({kind:'studio',active:false,setPosition(){},setStrength(){},dispose(){}});
     if(!def||def.duration<=0||(spec.sustain&&!def.rows.every(r=>r.kind==='volume-flame'||r.kind==='smoke'||r.kind==='spark'))||![spec.x,spec.y,spec.z,spec.scale??1,spec.angle??0].every(Number.isFinite)||(spec.scale??1)<=0)return no();
@@ -147,11 +150,12 @@ export class StudioChannel implements FxChannel {
   update(dt:number,camera?:THREE.Camera,frame=new FxFrame(camera,this.viewportHeight()),afterBeams?:()=>void){
     this.lastView=frame;
     this.arcs?.clear();
-    if(!this.slots.some(s=>s.active)){this.merged.clear();afterBeams?.();return;}
     const c=this.cloudFrame?.();
     this.cloud.uCur.value=c?.current??null;
     this.cloud.uPrev.value=c?.previous??c?.current??null;
     this.cloud.uBlend.value=c?.blend??1;this.cloud.uCloud.value=!!c?.current;
+    this.fires.update(dt,frame,this.catalog.get('volume-fire-demo'),this.spellFire);
+    if(!this.slots.some(s=>s.active)){this.merged.clear();afterBeams?.();return;}
     const visible:{s:Slot;pixels:number;near:boolean;strength:number}[]=[];
     for(const s of this.slots){
       if(!s.active)continue;
@@ -234,7 +238,7 @@ export class StudioChannel implements FxChannel {
   }
   clearBeams(){for(const s of this.slots)if(s.active&&s.beam)this.retire(s);}
   clearExplosions(){for(const s of this.slots)if(s.active&&s.explosion)this.retire(s);}
-  clearGroups(){for(const s of this.slots)if(s.active&&!s.beam&&!s.explosion)this.retire(s);}
-  clear(){this.lastView=null;this.merged.clear();for(const s of this.slots)this.retire(s);}
-  dispose(){this.clear();this.merged.dispose();this.arcs?.dispose();for(const s of this.slots){for(const b of s.batches)b.dispose();s.group.removeFromParent();}this.slots=[];}
+  clearGroups(){this.fires.clear();for(const s of this.slots)if(s.active&&!s.beam&&!s.explosion)this.retire(s);}
+  clear(){this.fires.clear();this.lastView=null;this.merged.clear();for(const s of this.slots)this.retire(s);}
+  dispose(){this.clear();this.fires.dispose();this.merged.dispose();this.arcs?.dispose();for(const s of this.slots){for(const b of s.batches)b.dispose();s.group.removeFromParent();}this.slots=[];}
 }

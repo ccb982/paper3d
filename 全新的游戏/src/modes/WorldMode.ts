@@ -2307,7 +2307,7 @@ export class WorldMode implements IGameMode {
     //   ★ 传 vis：代理与实体共用同一份可见性判据（2026-11-07 架构重构）
     const playerP = this.player?.controllerPosition;
     this.swarm.syncRender(this.camera, playerP?.x ?? 0, playerP?.y ?? 0, this.vis ?? undefined);
-    this.renderer.render(this.scene, this.camera);
+    renderManager.renderWorld(this.scene, this.camera);
 
     // ★ 调试：F9 置位后本帧末同步回读（渲染刚完成、缓冲未 swap，读数有效）
     if (this._pendingReadback) {

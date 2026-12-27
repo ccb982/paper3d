@@ -19,7 +19,7 @@ resize();addEventListener('resize',resize);
 const data=new Uint8Array(32*32*4);
 for(let y=0;y<32;y++)for(let x=0;x<32;x++)data[(y*32+x)*4+3]=Math.round(100+60*Math.sin(x*.3)*Math.cos(y*.4));
 const testCloud=new THREE.DataTexture(data,32,32);testCloud.needsUpdate=true;testCloud.minFilter=THREE.LinearFilter;testCloud.magFilter=THREE.LinearFilter;
-const fx=new FxRuntime({scene,studioViewportHeight:()=>gl.domElement.height,studioCloud:()=>({current:testCloud,previous:testCloud,blend:.5})});
+const fx=new FxRuntime({scene,renderer:gl,studioViewportHeight:()=>gl.domElement.height,studioCloud:()=>({current:testCloud,previous:testCloud,blend:.5})});
 const menu=document.getElementById('group') as HTMLSelectElement,status=document.getElementById('status')!;
 for(const g of fx.studioGroups)menu.add(new Option(g.name,g.id));
 menu.add(new Option("可露希尔 · 游戏动态光效","__livebeam"));

@@ -73,7 +73,7 @@ export interface FxStudioSpec {
   readonly sustain?:boolean;
 }
 export interface FxStudioHandle extends FxHandle {
-  readonly kind:'studio'; readonly active:boolean;
+  readonly kind:'studio'; readonly active:boolean; readonly visible?:boolean;
   setPosition(x:number,y:number,z:number):void;
   /** Instance-only intensity (0..1); no shader recompilation. */
   setStrength(strength:number):void;

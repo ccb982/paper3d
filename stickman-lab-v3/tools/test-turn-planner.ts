@@ -7,6 +7,10 @@ import {
   turnPathPoint, turnStepCount, turnYawAtStep, turnYawProgress, turnYawSwing, turnYawHold, type WalkTurnOptions,
 } from '../src/core/walkServo/turnPlanner';
 import { qFromRotVec, qRotateVec } from '../src/core/quat';
+import {
+  allocatePlantedYaw, ankleYawAssist, plantedYawFromJoints, PLANTED_YAW_ANKLE_MAX, PLANTED_YAW_HIP_MAX,
+  PLANTED_YAW_TORSO_PER_JOINT,
+} from '../src/core/walkServo/turnYaw';
 
 let checks = 0;
 function check(ok: boolean, name: string): void {
@@ -19,8 +23,18 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
 {
   const inPlace: WalkTurnOptions = { mode: 'in-place', headingDelta: -2 * Math.PI };
   const ro = resolveTurnOptions(inPlace);
-  check(near(ro.maxStepYaw, 0.40, 1e-9), '原地转默认每步 0.40rad');
-  check(turnStepCount(inPlace) === 16, '原地 360° 默认 16 步');
+  // 髋/踝固定脚可扭转能力上限：旧支撑脚承受 (1+lead)·Δψ ≤ maxPlantTwist
+  check(ro.maxStepYaw <= ro.yawAuthority.maxPlantTwist / (1 + ro.yawAuthority.doubleLeadFrac) + 1e-9, '原地转步 yaw 不超髋/踝固定脚能力上限');
+  check(near(ro.maxStepYaw, 0.40, 1e-9), '默认 0.40rad/步在髋+踝助力能力内');
+  check((1 + ro.yawAuthority.doubleLeadFrac) * ro.maxStepYaw <= ro.yawAuthority.maxPlantTwist + 1e-9, '双支撑提前量不超出可扭转量');
+  check(turnStepCount(inPlace) === Math.ceil(2 * Math.PI / ro.maxStepYaw - 1e-9), '原地 360° 步数由能力约束后的步 yaw 决定');
+  check(turnStepCount(inPlace) === 16, '原地 360° 默认 16 步（髋+踝助力能力内）');
+  // 显式指定更小步 yaw 时不被放大
+  const smallStep = resolveTurnOptions({ mode: 'in-place', headingDelta: -2 * Math.PI, maxStepYaw: 0.2 });
+  check(near(smallStep.maxStepYaw, 0.2, 1e-9), '显式小步 yaw 保持');
+  // 显式指定更大步 yaw 时仍被能力上限夹住
+  const bigStep = resolveTurnOptions({ mode: 'in-place', headingDelta: -2 * Math.PI, maxStepYaw: 0.8 });
+  check(near(bigStep.maxStepYaw, ro.yawAuthority.maxPlantTwist / (1 + ro.yawAuthority.doubleLeadFrac), 1e-9), '显式大步 yaw 被能力上限夹住');
   const arc: WalkTurnOptions = { mode: 'arc', headingDelta: 2 * Math.PI, radius: 0.55, forwardSpeed: 0.16 };
   const ra = resolveTurnOptions(arc);
   check(ra.maxStepYaw > 0.2 && ra.maxStepYaw < 0.32, '圆弧每步 yaw 由弧长速度/半径推导');
@@ -128,6 +142,34 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
     footYawRef: { l: -0.4, r: 0.45 }, pelvisYaw0: 0,
   });
   check(near(geom.authority.ankleShare, 0.2, 1e-9) && near(geom.authority.ankleMax, 0.14, 1e-9), 'TurnGeometry 带默认髋/踝分工');
+}
+
+// 7) 支撑脚固定髋/踝 yaw 旋转能力（命令层分配，PD 执行）
+{
+  check(near(PLANTED_YAW_TORSO_PER_JOINT, 0.965, 1e-9), '躯干/关节 yaw 标定 K=0.965');
+  check(PLANTED_YAW_HIP_MAX <= 40 * Math.PI / 180 && PLANTED_YAW_ANKLE_MAX <= 10 * Math.PI / 180, '安全上限在关节硬限内');
+  // 踝同向助力：+share 与髋同号；反向补偿与髋异号
+  check(ankleYawAssist(0.60, 0.2) > 0, '正 share 为正/同向助力');
+  check(ankleYawAssist(0.60, -0.15) < 0, '负 share 为反向补偿');
+  check(near(ankleYawAssist(0.60, 0.2), 0.12, 1e-9), '踝助力=share×髋');
+  check(near(ankleYawAssist(0.60, 0.9), PLANTED_YAW_ANKLE_MAX, 1e-9), '踝助力不超过安全上限');
+  // 分配：0.60rad 躯干扭转 → 髋/踝和 0.60/K；踝≈20%，髋余量
+  const a = allocatePlantedYaw({ desiredTorsoYawDelta: -0.60, ankleShare: 0.15 });
+  check(a.hipDelta > 0 && a.ankleDelta > 0, 'CCW/负 yaw 目标→髋、踝同为正（同向助力）');
+  check(near(a.hipDelta + a.ankleDelta, 0.60 / PLANTED_YAW_TORSO_PER_JOINT, 1e-9), '关节 yaw 和 = 目标/K');
+  check(near(a.ankleDelta, 0.60 / PLANTED_YAW_TORSO_PER_JOINT * 0.15, 1e-9), '踝拿 15% 份额');
+  check(near(a.torsoYawAchieved, -0.60, 1e-9) && !a.saturated && near(a.residual, 0, 1e-9), '能力内精确达成、无残差');
+  check(a.hipDelta <= PLANTED_YAW_HIP_MAX && a.ankleDelta <= PLANTED_YAW_ANKLE_MAX, '不超髋/踝安全上限');
+  // 超能力：夹到髋/踝上限，残差交落点/下一步
+  const big = allocatePlantedYaw({ desiredTorsoYawDelta: -1.5, ankleShare: 0.2 });
+  check(big.saturated && big.hipDelta > 0 && big.ankleDelta > 0, '超能力目标饱和');
+  check(big.hipDelta <= PLANTED_YAW_HIP_MAX + 1e-9 && big.ankleDelta <= PLANTED_YAW_ANKLE_MAX + 1e-9, '饱和仍守上限');
+  check(Math.sign(big.residual) === -1 && Math.abs(big.residual) > 0.1, '残差同向且交回规划');
+  // 踝助力比纯髋多转：同目标下 ankleShare>0 的达成角/髋需求应不低于 share=0（能力内）
+  const hipOnly = allocatePlantedYaw({ desiredTorsoYawDelta: -0.50, ankleShare: 0 });
+  const withAnkle = allocatePlantedYaw({ desiredTorsoYawDelta: -0.50, ankleShare: 0.3 });
+  check(hipOnly.ankleDelta === 0 && withAnkle.ankleDelta > 0 && withAnkle.hipDelta < hipOnly.hipDelta, '踝同向助力分担髋 yaw');
+  check(near(plantedYawFromJoints(0.6, 0.12), -PLANTED_YAW_TORSO_PER_JOINT * 0.72, 1e-9), '诊断公式与标定一致');
 }
 
 console.log(JSON.stringify({ pass: true, checks }));
