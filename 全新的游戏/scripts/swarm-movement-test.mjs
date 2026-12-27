@@ -127,6 +127,8 @@ function stats(arr){
 }
 let near=0, far140=0, assaultFar=0;
 const distant=[], posts=[], failures=[];
+const lanes=new Set(), actualLanes=new Set();
+const lane=(x,z)=>Math.round(Math.atan2(z-ship.z,x-ship.x)*4/Math.PI)&7;
 const shooters={count:0,hold:0,inRange:0,peak:0,high:0,air:0,atPost:0,inside10:0,protected:0};
 
 // 分开统计总攻中已进舰旁、转驻守后主动离开掩体的单位。排除工兵和护卫。
@@ -152,6 +154,11 @@ for(let i=0;i<p.count;i++){
     if(!inRange||d>8||r<=10||st?.execState!=='hold')failures.push([sq.id,st?.execState,Math.round(r),Math.round(d),post?.why,p.swarmUid[i]===sq.leaderUid]);
   }
   if(assaultAt>0 && !ranged && !sq.builders && (st?.execState==='assault'||st?.execState==='hold')){
+    if(!p.isAir[i] && sq.leaderUid===p.swarmUid[i]){
+      const goal=cores.get(sq.id).current().target;
+      lanes.add(lane(goal.x,goal.z));
+      actualLanes.add(lane(p.x[i],p.z[i]));
+    }
     const group=p.isAir[i]?air:ground;
     group.total++;
     if(r<=10) group.in10++;
@@ -168,7 +175,7 @@ for(let i=0;i<p.count;i++){
       Math.round(p.x[i]),Math.round(p.z[i]),st?.followIdx,st?.corridor?.length]);
   }
 }
-console.log(JSON.stringify({seed,seconds,slices,assaultAt,ground,air,shooters,walls:walls.length,observed:Object.fromEntries(Object.entries(marks).map(([k,v])=>[k,v.size])),failures,posts,firstMelee,peakUnits,count:p.count,recalls:swarm.ledger.recalled,near,far140,assaultFar,distant,
+console.log(JSON.stringify({seed,seconds,slices,assaultAt,ground,lanes:lanes.size,actualLanes:actualLanes.size,air,shooters,walls:walls.length,observed:Object.fromEntries(Object.entries(marks).map(([k,v])=>[k,v.size])),failures,posts,firstMelee,peakUnits,count:p.count,recalls:swarm.ledger.recalled,near,far140,assaultFar,distant,
   pits,bombs,maxOutside,ms:stats(times),decisionMs:stats(decisionTimes),peakAt,longPerTick:stats(longSearch),
   astar:swarm.feasDbg,nav:swarm.navDbg,orders:wire.bridge.writer.dbg.issued}));
 assert.equal(maxOutside,0);
@@ -193,6 +200,7 @@ if(seconds===600 && [4242,4244,4245].includes(seed) && !assault && !stress){
     assert.ok(shooters.protected>0);
   }
   assert.ok(ground.total>0 && ground.maxD<=40 && air.maxD<=40);
+  assert.ok(lanes.size>=2 && actualLanes.size>=2);
   for(const group of [ground,air]){
     assert.equal(group.ever10,group.total);
     assert.equal(group.hold,group.total);
@@ -206,6 +214,12 @@ if(seed===4245){
   assert.equal(table.canStep(450,394,-1,0),false);
   assert.equal(table.canStep(446,394,1,0),true);
 }
+// 即使从同一侧赶来，也应分配不同的接敌方向；复检保持已有位置。
+const sides={assaultSpot:new Map(),assaultNoSpot:new Map(),live:{},reachAny:(id,pts)=>pts.map(()=>true)};
+const frontOfShip=(id,t)=>wire.bridge.shipSidePoint.call(sides,id,300,300,t,{x:400,z:300},false);
+const fronts=Array.from({length:8},(_,i)=>frontOfShip(i,10));
+assert.equal(new Set(fronts.map(c=>lane(c.x,c.z))).size,8);
+assert.deepEqual(frontOfShip(2,13),fronts[2]);
 const nav=new SquadNavigator();
 nav.setPathTable(table);
 const steps=[[1,0],[-1,0],[0,1],[0,-1]];
@@ -235,6 +249,8 @@ function checkRoute(x,z,path,gx,gz){
   assert.ok(Math.hypot(gx-x,gz-z)<1e-6);
 }
 rng=1225;
+const semantic=Object.create(table);
+semantic.scoreAt=(x,z)=>swarm.data.scoreTypeAt('ranged',x,z);
 let answers=0,paths=0,short=0;
 const coord=()=>ship.x+Math.random()*432-216;
 for(let i=0;i<12;i++){
@@ -251,7 +267,11 @@ for(let i=0;i<12;i++){
     if(j<8){
       const path=[];
       assert.equal(nav.feas.find(x,z,gx,gz,path)==='ok',expected,JSON.stringify({x,z,gx,gz}));
-      if(expected){checkRoute(x,z,path,gx,gz);paths++}
+      if(expected){
+        checkRoute(x,z,path,gx,gz);
+        if(preferTerrain(semantic,x,z,path))checkRoute(x,z,path,gx,gz);
+        paths++;
+      }
     }
   }
   for(let j=0;j<8;j++){

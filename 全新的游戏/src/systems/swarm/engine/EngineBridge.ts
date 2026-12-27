@@ -295,7 +295,7 @@ export class EngineBridge {
   }
 
   /** ★ 舰旁可站点：以舰为中心 8 向 ≤40m 圆环 → 离舰最近 ∧ 本队真可达（发令门）的可站点；缓存 2s 复检。 */
-  private readonly assaultSpot = new Map<number, { x: number; z: number; at: number }>();
+  private readonly assaultSpot = new Map<number, { x: number; z: number; at: number; air: boolean }>();
   /** 负缓存（找不到可达点的时刻；2s 内不重扫——扫描含 BFS，防每拍重算） */
   private readonly assaultNoSpot = new Map<number, number>();
 
@@ -306,7 +306,7 @@ export class EngineBridge {
     }
     const noAt = this.assaultNoSpot.get(squadId);
     if (noAt !== undefined && now - noAt < 2) return null;
-    // 同半径优先本队来向，等距时复用既有落脚点。逐圈批查，找到最近可达圈即停。
+    // 仍取最近可达圈。新到近战分占较空的方向，同样空闲时优先本队来向。既有落点不随友队挪动。
     const offset = Math.round(Math.atan2(sp.z - sz, sp.x - sx) * 4 / Math.PI);
     const cands: { x: number; z: number }[] = [];
     for (let r = 2; r <= 40; r += 2) {
@@ -320,10 +320,22 @@ export class EngineBridge {
         cands.push({ x, z });
       }
       const ok = this.reachAny(squadId, cands);
-      const i = ok.indexOf(true);
+      let i = ok.indexOf(true);
       if (i < 0) continue;
+      if (!air && (!cached || cached.x !== cands[i].x || cached.z !== cands[i].z)) {
+        let min = Infinity;
+        for (let j = i; j < cands.length && min > 0; j++) {
+          if (!ok[j]) continue;
+          let count = 0;
+          for (const [id,p] of this.assaultSpot) {
+            if (id === squadId || p.air) continue;
+            if ((p.x-cands[j].x)**2 + (p.z-cands[j].z)**2 < 1) count++;
+          }
+          if (count < min) { i = j; min = count; }
+        }
+      }
       const c = cands[i];
-      this.assaultSpot.set(squadId, { ...c, at: now });
+      this.assaultSpot.set(squadId, { ...c, at: now, air });
       this.assaultNoSpot.delete(squadId);
       return c;
     }
@@ -453,7 +465,10 @@ export class EngineBridge {
     // 阵地扫描单独分摊。没有合适位置时短暂负缓存，避免整张防区反复扫。
     let scans = 3;
     const tactical = this.tacticalPlan(now);
-    for (const id of tactical.keys()) this.rangedSpots.delete(id);
+    for (const id of tactical.keys()) {
+      this.rangedSpots.delete(id);
+      this.assaultSpot.delete(id);
+    }
     let issued = 0;
 
     for (const rec of [...this.squads.all()]) {
