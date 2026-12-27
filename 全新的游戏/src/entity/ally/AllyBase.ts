@@ -214,12 +214,15 @@ export abstract class AllyBase extends EntityBase {
    *   ★ 音效带距离门：射程远，玩家不在附近时不响（否则远处自动开火会很吵）。
    *   ★ 节流 60ms：多只同帧开火只响一次，避免叠加成噪音。
    */
-  playBeam(shot?:{entity:EntityBase;uid:number;point:{x:number;y:number;z:number}}): void {
+  /** 资源表现只绑定已确认的地图位置，不跟随其它对象或上一次残留坐标。 */
+  playResourceEffect(point:{x:number;y:number;z:number}):void{this.playBeam({point});}
+
+  playBeam(shot?:{entity:EntityBase;uid:number;point:{x:number;y:number;z:number}}|{point:{x:number;y:number;z:number}}): void {
     // ★ 上一束未播完先撤销（与旧实现同语义）；实例由统一播放器池化复用
     this.beamHandle?.dispose();
     this.beamHandle = null;
     this.visualShotBound=!!shot;
-    this.visualShot=shot?{entity:shot.entity,uid:shot.uid}:null;
+    this.visualShot=shot&&'entity' in shot?{entity:shot.entity,uid:shot.uid}:null;
     const fx = renderManager.fxRuntime;
     if (fx) {
       const p = this.entity.position;
@@ -269,7 +272,8 @@ export abstract class AllyBase extends EntityBase {
     }
     const p = this.entity.position;
     if(this.visualShotBound){
-      // The visual belongs to the hit event that created it, never a new selection.
+      // The visual belongs to the event that created it, never a new selection.
+      // A point-only resource event keeps its fixed world position.
       // If the game entity is gone or recycled, retain the last confirmed hit point.
       const shot=this.visualShot,e=shot?.entity;
       if(shot&&e&&this.targetAlive(e)&&!e.dead&&!e.tierStashed&&e.lifeState==='active'

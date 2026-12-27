@@ -93,6 +93,7 @@ import { playSfx, playLoopSfx, stopLoopSfx } from '../services/audio/Sfx';
 import { RasterMap, chunkKeyOf } from '../services/map/RasterMap';
 import { CHUNK_SIZE } from '../services/map/ChunkGenerator';
 import { ChunkManager, digPerf, type ImpactReport, type DecorPropInstance } from '../services/map/ChunkManager';
+import {miningPresentationPoint} from '../services/item/MiningPresentation';
 import { terrainPatch } from '../services/map/TerrainPatch';
 import { seedHas325 } from '../services/map/TerrainPresets';
 import { collectibleDropOf, collectibleCapOf } from '../services/map/decor/CollectibleProps';
@@ -4536,9 +4537,11 @@ export class WorldMode implements IGameMode {
     const p = from.position;
     const pt = this.pickMinePoint(p.x, p.z);
     if (!pt) return;
-    from.playBeam();
     const y = this.raster.surfaceHeightAt(pt.x, pt.z);
     const impact = this.chunks.resolveImpact(pt.x, y, pt.z);
+    const point=miningPresentationPoint(impact);
+    if(!point)return; // 不存在的资源地块不播放，不发放资源。
+    from.playResourceEffect(point);
     this.spawnItemDrops(impact);      // 掉落：铁/水/地面 → 异铁/酮凝集/固原岩
     if (impact.water !== 'none') this.waterFx.agitateNear(pt.x, pt.z);
   }
@@ -4569,6 +4572,8 @@ export class WorldMode implements IGameMode {
         if (prop) return { x: prop.x, z: prop.z };
         continue;
       }
+      // 未加载 chunk 的 tileDefAt 会返回默认地块，不能当成可采集资源。
+      if(!this.raster.getChunkData(Math.floor(px/CHUNK_SIZE),Math.floor(pz/CHUNK_SIZE)))continue;
       const role = this.raster.tileDefAt(px, pz).genRole;
       if (kind === 'water') {
         if (role === 'liquid') return { x: px, z: pz };

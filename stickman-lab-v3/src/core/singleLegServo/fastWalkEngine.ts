@@ -529,8 +529,9 @@ export class FastWalkEngine {
           // 在两脚心连线上（避开不可控法向），且比脚心更靠近旧脚，给 COM 到达后留脚心处 CoP 的制动余量。
           const oldCenter = oldF ? { x: oldF.x, z: oldF.z } : geom.center0;
           const centerAfter = Math.max(0, envNum('SQC_FAST_TURN_DOUBLE_CENTER_AFTER_YAW', 0));
+          // 最后一步的双支撑要交给 hold/站立（交接口径是立姿中心），不用新脚脚心目标。
           const useCenter = envNum('SQC_FAST_TURN_DOUBLE_TARGET_CENTER', 0) !== 0
-            || (centerAfter > 0 && Math.abs(psi) >= centerAfter);
+            || (centerAfter > 0 && Math.abs(psi) >= centerAfter && this.completedSteps < this.maxSteps);
           const end = useCenter
             ? { x: newF.x, z: newF.z }
             : this.turnSupportInner(newF, oldCenter, innerMargin);
@@ -2053,7 +2054,7 @@ export class FastWalkEngine {
       const stopGate = this.stopRequested || this.slipStop;
       // 交接给 StandCommand 前把 COM 收回双支撑中心且速度基本归零；否则站立首秒的残余速度会变成 5~8cm 漂移。
       const centerLimit = this.slipStop ? 0.08
-        : this.turnMode ? envNum('SQC_FAST_TURN_READY_CENTER', 0.012)
+        : this.turnMode ? envNum('SQC_FAST_TURN_READY_CENTER', 0.022)
           : this.stopRequested ? envNum('SQC_FAST_STOP_READY_CENTER', 0.035) : envNum('SQC_FAST_STAND_READY_CENTER', 0.015);
       const speedLimit = this.slipStop ? 0.45
         : this.turnMode ? envNum('SQC_FAST_TURN_READY_SPEED', 0.02)
@@ -2061,8 +2062,8 @@ export class FastWalkEngine {
       const centerOk = centerErr <= centerLimit;
       const turnReadyOk = !this.turnMode
         || (Math.abs(omega.y) <= envNum('SQC_FAST_TURN_READY_YAW_RATE', 0.15)
-          && sf.footTilt < envNum('SQC_FAST_TURN_READY_FOOT_TILT', 8) * DEG
-          && wf.footTilt < envNum('SQC_FAST_TURN_READY_FOOT_TILT', 8) * DEG);
+          && sf.footTilt < envNum('SQC_FAST_TURN_READY_FOOT_TILT', 12) * DEG
+          && wf.footTilt < envNum('SQC_FAST_TURN_READY_FOOT_TILT', 12) * DEG);
       const standUpOk = sf.contact && wf.contact
         && Math.abs(st.comY - this.comY0) <= (stopGate ? 0.30 : envNum('SQC_FAST_STAND_READY_COM_TOL', 0.03))
         && Math.hypot(st.comVX, st.comVZ) <= speedLimit

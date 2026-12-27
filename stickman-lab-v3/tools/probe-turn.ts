@@ -85,7 +85,8 @@ let holdT = 0;
 let maxStepsSeen = 0;
 let lastTrailAt = -1;
 const startedAt = w.clock;
-while (w.clock - startedAt < limit + 30) {
+const simLimit = Number(process.env.SQC_PROBE_SIM_LIMIT) > 0 ? Number(process.env.SQC_PROBE_SIM_LIMIT) : limit + 30;
+while (w.clock - startedAt < simLimit) {
   if (!started && w.clock >= entry) {
     if (!ctl.startWalk(stance, true, { targetSpeed: mode === 'arc' ? (turn.forwardSpeed ?? 0.16) : 0, stage2: process.env.SQC_PROBE_STAGE2 !== '0', app: true, turn })) {
       failReason = 'start-rejected';

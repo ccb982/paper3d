@@ -1,0 +1,14 @@
+<!doctype html><html><meta charset="utf-8"><title>Resource collection presentation QA</title><script type="module">
+import * as THREE from 'three';import {WorldMode} from './src/modes/WorldMode';import {AllyBase} from './src/entity/ally/AllyBase';import {renderManager} from './src/services/render/RenderManager';
+const events=[],updates=[],grants=[];let plays=0,water=0;
+renderManager.fx={spawn(spec){plays++;events.push({...spec.end});return {active:true,setEndpoints(start,end){updates.push({...end});},dispose(){}};}};
+const actor=Object.create(AllyBase.prototype);Object.assign(actor,{entity:{position:{x:1,y:2,z:3}},playerPos:{x:10000,y:0,z:10000},_beamStartPt:{x:0,y:0,z:0},_beamEndPt:{x:0,y:0,z:0},_beamEnd:new THREE.Vector3(999,999,999),beamVisualOptions:{groupId:'sentinel-beam'},target:null,agentIdx:-1});
+const mode=Object.create(WorldMode.prototype);let report;Object.assign(mode,{itemManager:{},worldUIManager:{},pickMinePoint:()=>({x:10,z:12}),raster:{surfaceHeightAt:()=>5},chunks:{resolveImpact(){return report}},spawnItemDrops(r){grants.push(r)},waterFx:{agitateNear(){water++}}});
+const ground={x:10,y:5,z:12,tile:{role:'ground'},water:'none',prop:null};report=ground;mode.sentinelMine(actor);
+const groundCorrect=events[0]?.x===10&&events[0]?.y===5&&events[0]?.z===12&&grants[0]===ground;
+actor.agentIdx=4;actor.worldPort={agentPosOf(){throw new Error('resource visual must not use an unrelated selection')}};actor.updateBeam();const fixed=JSON.stringify(updates[0])===JSON.stringify(events[0]);
+report={...ground,prop:{key:'depleted_crystal',x:10.1,y:5,z:12.1,h:4}};mode.sentinelMine(actor);actor.updateBeam();const crystal=events[1]?.x===10.1&&events[1]?.y===7&&events[1]?.z===12.1&&JSON.stringify(updates[1])===JSON.stringify(events[1])&&grants[1]===report;
+report={...ground,tile:{role:'liquid'},water:'hit'};mode.sentinelMine(actor);const liquid=events[2]?.x===10&&events[2]?.y===5&&events[2]?.z===12&&water===1;
+report={...ground,tile:{role:''}};mode.sentinelMine(actor);report={...ground,capHit:true};mode.sentinelMine(actor);const invalid=plays===3&&grants.length===3;
+const results={groundCorrect,fixed,crystal,liquid,invalid,ready:true};Object.assign(document.body.dataset,results);document.body.textContent=JSON.stringify(results);
+</script></html>
