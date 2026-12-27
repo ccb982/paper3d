@@ -15,6 +15,8 @@ import {
   resolveGaitYaw, resolveTurnGaitReference, resolveWalkGaitReference, copTargetFromGaitReference,
 } from '../src/core/walkServo/gaitReference';
 import { resolveTurnSwingFoothold } from '../src/core/walkServo/turnFootstepCommand';
+import { planTurnCycle } from '../src/core/walkServo/turnCyclePlanner';
+import { evaluateTurnCycleHandoff } from '../src/core/walkServo/turnCycleHandoff';
 
 let checks = 0;
 function check(ok: boolean, name: string): void {
@@ -308,6 +310,49 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   check(Math.abs(assist.hipDelta) <= 0.45 + 1e-9 && Math.abs(assist.ankleDelta) <= PLANTED_YAW_ANKLE_MAX + 1e-9, '双支撑 yaw 补正遵守公用髋/踝上限');
   const off = resolveTurnDoubleYawAssist({ desiredTorsoYawDelta: -0.4, assistGain: 0 });
   check(off.hipDelta === 0 && off.ankleDelta === 0, 'assistGain=0 时不写 yaw 补正');
+}
+
+// 11) 单步转向周期：左右转镜像、从实测脚位出发、可重复扩展
+{
+  const cw = planTurnCycle({
+    mode: 'in-place', direction: 1, stepYaw: 0.4, bodyYaw: 0,
+    swingSide: 'r', stanceFoot: { x: 0, z: 0.16 }, swingFoot: { x: 0, z: -0.16 },
+    com: { x: 0, z: 0.1, vx: 0, vz: 0 }, swingTargetYaw: 0.4,
+  });
+  const ccw = planTurnCycle({
+    mode: 'in-place', direction: -1, stepYaw: 0.4, bodyYaw: 0,
+    swingSide: 'l', stanceFoot: { x: 0, z: -0.16 }, swingFoot: { x: 0, z: 0.16 },
+    com: { x: 0, z: -0.1, vx: 0, vz: 0 }, swingTargetYaw: -0.4,
+  });
+  check(near(cw.swingTarget.x, ccw.swingTarget.x, 1e-9) && near(cw.swingTarget.z, -ccw.swingTarget.z, 1e-9), '左右转周期落点镜像');
+  check(near(cw.width, 0.32, 1e-9) && near(ccw.width, 0.32, 1e-9), '周期宽度来自实测脚间距而非固定参数');
+  check(near(ccw.nextBodyYaw, -0.4, 1e-9), '周期推进 heading');
+  // 从新支撑脚（上次落点）重读再跑一步：应继续推进而不是围绕初始 center0
+  const next = planTurnCycle({
+    mode: 'in-place', direction: 1, stepYaw: 0.4, bodyYaw: cw.nextBodyYaw,
+    swingSide: 'l', stanceFoot: { x: cw.swingTarget.x, z: cw.swingTarget.z }, swingFoot: { x: 0, z: 0.16 },
+    com: { x: cw.swingTarget.x, z: cw.swingTarget.z, vx: 0, vz: 0 }, swingTargetYaw: 0.8,
+  });
+  check(near(next.nextBodyYaw, 0.8, 1e-9) && next.width >= 0.12, '周期完成后以实测支撑脚重入下一周期');
+}
+
+// 12) 周期交接：由 Stage0 公共支撑/AZR 判定，交接后从实测双脚重新初始化
+{
+  const foot = (side: 'l' | 'r', x: number, z: number, extra: Record<string, unknown> = {}) => ({
+    side, contact: true, state: 'loaded', footX: x, footZ: z,
+    supportMinX: x - 0.1, supportMaxX: x + 0.1, supportMinZ: z - 0.06, supportMaxZ: z + 0.06,
+    cwc: { copMinX: x - 0.08, copMaxX: x + 0.08, copMinZ: z - 0.05, copMaxZ: z + 0.05 },
+    gripLevel: 'ok', ...extra,
+  }) as never;
+  const feet = [foot('l', 0, 0.16), foot('r', 0, -0.16)] as never;
+  const base = { feet, com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, stance: 'r' as const, swing: 'l' as const, direction: 1 as const, nextStepYaw: 0.4 };
+  const ok = evaluateTurnCycleHandoff(base);
+  check(ok.ready && ok.nextStance === 'l' && ok.nextSwing === 'r', '周期交接按 Stage0 loaded/AZR 判定并互换角色');
+  check(near(ok.nextCenter.x, 0, 1e-9) && near(ok.nextCenter.z, 0, 1e-9) && near(ok.nextWidth, 0.32, 1e-9), '交接后用实测双脚重建下一周期中点/宽度');
+  const air = evaluateTurnCycleHandoff({ ...base, feet: [foot('l', 0, 0.16, { contact: false, state: 'airborne' }), foot('r', 0, -0.16)] as never });
+  check(!air.ready && air.reasons.includes('contact'), '无真实接触不得交接周期');
+  const lost = evaluateTurnCycleHandoff({ ...base, feet: [foot('l', 0, 0.16, { gripLevel: 'lost' }), foot('r', 0, -0.16)] as never });
+  check(!lost.ready && lost.reasons.includes('grip-lost'), 'Stage0 grip lost 不得交接周期');
 }
 
 console.log(JSON.stringify({ pass: true, checks }));

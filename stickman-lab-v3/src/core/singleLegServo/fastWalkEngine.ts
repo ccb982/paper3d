@@ -29,12 +29,13 @@ import {
 } from '../walkServo/turnYaw';
 import { resolveTurnDoubleEnd, resolveTurnSingleSupportTarget } from '../walkServo/stepCommand';
 import { evaluateDoubleSupportGate, evaluateTouchdownGate } from '../walkServo/stepGate';
+import { evaluateTurnCycleHandoff } from '../walkServo/turnCycleHandoff';
 import { resolveTurnSwingFoothold } from '../walkServo/turnFootstepCommand';
 import {
   resolveTurnGaitReference, resolveTurnYawTarget, resolveWalkGaitReference, copTargetFromGaitReference,
   type GaitReference, type GaitTrackingGains,
 } from '../walkServo/gaitReference';
-import { allocateTwoFootCop, comCenterTarget, estimateFootLocalHalfExtents, turnSupportInnerLocal } from '../walkServo/supportCommand';
+import { allocateTwoFootCop, azrMargin, buildAllowableZmpRegion, comCenterTarget, estimateFootLocalHalfExtents, turnSupportInnerLocal } from '../walkServo/supportCommand';
 import { solveWalkStage1 } from '../walkServo/walkStage1';
 import { propose, PRI } from '../proposalBus';
 
@@ -810,9 +811,24 @@ export class FastWalkEngine {
         });
         const {
           stanceOk, rearUnloaded, rearGateOk, lostOk, tiltOk, feetOk,
-          xcomOk, comOverOk, yawGateOk, speedOk, stable, xcX, xcZ, comSpeed, azrMargin,
+          xcomOk, comOverOk, yawGateOk, speedOk, stable: gateStable, xcX, xcZ, comSpeed, azrMargin,
         } = gate;
-        this.gateDebug = { stanceOk, rearUnloaded, lostOk, tiltOk, feetOk, xcomOk, comOverOk, yawGateOk, yawGateErr: +(yawGateErr * 57.2958).toFixed(1), azrMargin: +azrMargin.toFixed(3), speedOk, comSpeed: +comSpeed.toFixed(3), xcX: +xcX.toFixed(3), xcZ: +xcZ.toFixed(3), stable, fzS: +(sf.fz / weight).toFixed(2), fzW: +(wf.fz / weight).toFixed(2), tiltS: +(sf.footTilt * 57.2958).toFixed(1), tiltW: +(wf.footTilt * 57.2958).toFixed(1), doubleGoodT: +this.doubleGoodT.toFixed(3), modeT: +this.modeT.toFixed(3) };
+        let stable = gateStable;
+        let handoffReady = false;
+        if (this.turnMode && this.turnGeom?.opt.mode === 'in-place') {
+          const hand = evaluateTurnCycleHandoff({
+            feet: st.feet,
+            com: { x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ },
+            comY: st.comY,
+            stance: this.stance,
+            swing: this.swing,
+            direction: (Math.sign(this.turnGeom.opt.headingDelta) || 1) as 1 | -1,
+            nextStepYaw: Math.abs(this.turnGeom.opt.maxStepYaw),
+          });
+          handoffReady = hand.ready && stanceOk && lostOk && tiltOk && feetOk;
+          if (handoffReady) stable = true;
+        }
+        this.gateDebug = { stanceOk, rearUnloaded, lostOk, tiltOk, feetOk, xcomOk, comOverOk, yawGateOk, yawGateErr: +(yawGateErr * 57.2958).toFixed(1), azrMargin: +azrMargin.toFixed(3), speedOk, comSpeed: +comSpeed.toFixed(3), xcX: +xcX.toFixed(3), xcZ: +xcZ.toFixed(3), stable, handoffReady, fzS: +(sf.fz / weight).toFixed(2), fzW: +(wf.fz / weight).toFixed(2), tiltS: +(sf.footTilt * 57.2958).toFixed(1), tiltW: +(wf.footTilt * 57.2958).toFixed(1), doubleGoodT: +this.doubleGoodT.toFixed(3), modeT: +this.modeT.toFixed(3) };
         this.doubleGoodT = stable ? this.doubleGoodT + dt : 0;
         const stableT = this.turnMode && this.turnGeom?.opt.mode === 'in-place'
           ? envNum('SQC_FAST_TURN_DOUBLE_STABLE_T', 0.025)
@@ -1229,6 +1245,7 @@ export class FastWalkEngine {
           comY, remaining,
           vRefStart: vp.v, aRef: aPlan, velocityGain: velGainX,
           copMinX: Math.min(sfX0, sfX1), copMaxX: Math.max(sfX0, sfX1),
+          S: this.S, T: this.T,
         });
         planNow = res.plan;
         targetXPlan = res.targetX;
@@ -1938,25 +1955,29 @@ export class FastWalkEngine {
     const supportSide: LowerBodyOutput['support'] = wrenches.length >= 2 ? 'both' : wrenches[0]?.side ?? 'none';
     if (this.mode === 'hold') {
       const centerErr = Math.hypot(st.comX - feetMidX, st.comZ - feetMidZ);
-      // 正常计划停止必须等 COM 真正收回双支撑内且速度收敛后再交给 StandCommand；
-      // 之前为防 hold 死等把速度/中心一起放宽到 0.45m/s、8cm，会让行走末步在 COM 仍远离脚中线时
-      // 就宣告 standing，随后蹲下预对齐阶段直接后倒（“行走后蹲起爆”）。急停(slipStop)才保留放宽。
       const stopGate = this.stopRequested || this.slipStop;
-      // 交接给 StandCommand 前把 COM 收回双支撑中心且速度基本归零；否则站立首秒的残余速度会变成 5~8cm 漂移。
+      // 转向交接用公共 AZR/XCoM 判据（Stage0 CWC 内缩 + 双支撑凸包），不再用固定脚倾角/固定 COM 误差：
+      // COM 与 XCoM 都落在双脚 AZR 内，说明重心已贴合当前支撑且速度可被支撑吸收。
+      const holdAzrPoly = buildAllowableZmpRegion(st.feet, 0);
+      const omegaH = Math.sqrt(9.81 / Math.max(0.3, st.comY));
+      const xcomHX = st.comX + st.comVX / omegaH;
+      const xcomHZ = st.comZ + st.comVZ / omegaH;
+      const azrComM = holdAzrPoly.length >= 3 ? azrMargin({ x: st.comX, z: st.comZ }, holdAzrPoly) : centerErr <= 0.03 ? 0 : -1;
+      const azrXcomM = holdAzrPoly.length >= 3 ? azrMargin({ x: xcomHX, z: xcomHZ }, holdAzrPoly) : 0;
       const centerLimit = this.slipStop ? 0.08
         : this.turnMode ? envNum('SQC_FAST_TURN_READY_CENTER', 0.022)
           : this.stopRequested ? envNum('SQC_FAST_STOP_READY_CENTER', 0.035) : envNum('SQC_FAST_STAND_READY_CENTER', 0.015);
       const speedLimit = this.slipStop ? 0.45
         : this.turnMode ? envNum('SQC_FAST_TURN_READY_SPEED', 0.02)
           : this.stopRequested ? envNum('SQC_FAST_STOP_READY_SPEED', 0.04) : envNum('SQC_FAST_STAND_READY_SPEED', 0.06);
-      const centerOk = centerErr <= centerLimit;
+      const centerOk = this.turnMode ? azrComM >= 0 : centerErr <= centerLimit;
       const turnReadyOk = !this.turnMode
-        || (Math.abs(omega.y) <= envNum('SQC_FAST_TURN_READY_YAW_RATE', 0.15)
-          && sf.footTilt < envNum('SQC_FAST_TURN_READY_FOOT_TILT', 12) * DEG
-          && wf.footTilt < envNum('SQC_FAST_TURN_READY_FOOT_TILT', 12) * DEG);
+        || (azrXcomM >= 0
+          && Math.abs(omega.y) <= envNum('SQC_FAST_TURN_READY_YAW_RATE', 0.15)
+          && sf.gripState !== 'lost' && wf.gripState !== 'lost');
       const standUpOk = sf.contact && wf.contact
         && Math.abs(st.comY - this.comY0) <= (stopGate ? 0.30 : envNum('SQC_FAST_STAND_READY_COM_TOL', 0.03))
-        && Math.hypot(st.comVX, st.comVZ) <= speedLimit
+        && (this.turnMode || Math.hypot(st.comVX, st.comVZ) <= speedLimit)
         && Math.abs(st.comVY) <= (stopGate ? 0.45 : 0.12)
         && Math.abs(pelvisLocalAngles[0]) < (stopGate ? 0.30 : 0.20) && Math.abs(pelvisLocalAngles[2]) < (stopGate ? 0.30 : 0.20)
         && centerOk && turnReadyOk;
@@ -2116,7 +2137,14 @@ export class FastWalkEngine {
       const hx0 = Math.min(fL.supportMinX, fR.supportMinX), hx1 = Math.max(fL.supportMaxX, fR.supportMaxX);
       const hz0 = Math.min(fL.supportMinZ, fR.supportMinZ), hz1 = Math.max(fL.supportMaxZ, fR.supportMaxZ);
       const capturedH = xcXH >= hx0 + 0.004 && xcXH <= hx1 - 0.004 && xcZH >= hz0 + 0.004 && xcZH <= hz1 - 0.004;
-      if (this.stopRequested && this.mode === 'double' && fL.contact && fR.contact
+      const turnHoldHandoffOk = !this.turnMode || !this.turnGeom || evaluateTurnCycleHandoff({
+        feet: st.feet,
+        com: { x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ },
+        comY: st.comY, stance: this.stance, swing: this.swing,
+        direction: (Math.sign(this.turnGeom.opt.headingDelta) || 1) as 1 | -1,
+        nextStepYaw: Math.abs(this.turnGeom.opt.maxStepYaw),
+      }).ready;
+      if (this.stopRequested && this.mode === 'double' && fL.contact && fR.contact && turnHoldHandoffOk
         && Math.hypot(st.comVX, st.comVZ) <= envNum('SQC_FAST_STOP_SPEED', 0.28)
         && Math.abs(st.comVY) <= 0.12
         && Math.abs(pelvisAngles[0]) < 0.22 && Math.abs(pelvisAngles[2]) < 0.22

@@ -15,6 +15,7 @@ import {
   type TurnGeometry,
 } from './turnPlanner';
 import { clampTorsoYawTargetToRom, type YawRomBudget } from './turnYaw';
+import { arcPhaseAt } from './walkTurnPlanner';
 
 export interface GaitReference2D { x: number; z: number }
 export interface GaitReference {
@@ -81,23 +82,10 @@ export function resolveGaitYaw(
   const opt = geom.opt;
   const leadFrac = opt.mode === 'in-place' ? clamp(geom.authority.doubleLeadFrac, 0, 0.8) : 0;
   const leadDur = Math.max(0.15, envNum('SQC_FAST_TURN_DOUBLE_YAW_T', 0.6));
-  // 行走圆弧：yaw/路径按整步 T 连续匀速推进（swing 占 S/T、double 占 D/T），无停-冲-停。
+  // 行走圆弧：yaw/路径按整步 T 连续匀速推进（单一来源 walkTurnPlanner.arcPhaseAt）。
   if (opt.mode === 'arc' && T && T > S + 1e-6) {
-    const D = Math.max(0.03, T - S);
-    const k = mode === 'swing' ? completedSteps + 1 : completedSteps;
-    const psiA = turnYawAtStep(geom, Math.max(0, k - 1));
-    const psiB = turnYawAtStep(geom, k);
-    const dPsi = psiB - psiA;
-    const fS = S / T;
-    const rate = dPsi / T;
-    if (mode === 'swing') {
-      const u = clamp(modeT / Math.max(0.15, S), 0, 1);
-      return { psi: psiA + dPsi * fS * u, psiD: rate, psiDD: 0 };
-    }
-    if (mode === 'double' || mode === 'transfer') {
-      const u = clamp(modeT / D, 0, 1);
-      return { psi: psiA + dPsi * (fS + (1 - fS) * u), psiD: u < 1 ? rate : 0, psiDD: 0 };
-    }
+    const s = arcPhaseAt(geom, mode, completedSteps, modeT, S, T);
+    return { psi: s.psi, psiD: s.psiD, psiDD: s.psiDD };
   }
   if (mode === 'swing') {
     const k = completedSteps + 1;
