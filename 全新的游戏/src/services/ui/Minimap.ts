@@ -65,6 +65,8 @@ export class Minimap {
     // ★ 重新显示时立刻重绘一次标记层（否则要等下一个 12Hz 节拍）
     if (v) this.markerAccum = Minimap.MARKER_INTERVAL;
   }
+  /** Map's rendered outer edge, for adjacent HUDs (read only when attaching). */
+  get hudRightEdge(): number { return this.baseCanvas.offsetLeft + this.baseCanvas.offsetWidth; }
   private visible = true;
   private raster: RasterMap;
   private displaySize: number;

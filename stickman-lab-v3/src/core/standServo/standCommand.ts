@@ -5,7 +5,9 @@ import { standSupportGeometry, projectPolyMargin, publishStandMargins } from '..
 import { buildStandStage2 } from './standStage2';
 import { readStanceFrame } from '../stanceFrame';
 import { worldAngles } from '../singleLegServo/singleLegFootPath';
-import { ankleYawAssist, PLANTED_YAW_ANKLE_MAX } from '../walkServo/turnYaw';
+import {
+  ankleYawAssist, PLANTED_YAW_ANKLE_MAX, PLANTED_YAW_HIP_MAX, TURN_YAW_AUTHORITY_DEFAULT,
+} from '../walkServo/turnYaw';
 
 /**
  * New standing pipeline command:
@@ -92,9 +94,11 @@ export class StandServoCommand implements LowerBodyCommand {
     this.turnActive = true;
     this.turnT = 0;
     this.turnBaseReady = false;
-    this.turnHipTarget = Number.isFinite(opts.hipYaw) ? Number(opts.hipYaw) : 0.6;
+    const hipRaw = Number.isFinite(opts.hipYaw) ? Number(opts.hipYaw) : 0.6;
+    this.turnHipTarget = Math.max(-PLANTED_YAW_HIP_MAX, Math.min(PLANTED_YAW_HIP_MAX, hipRaw));
     this.turnDuration = Math.max(0.1, Number.isFinite(opts.duration) ? Number(opts.duration) : 2.0);
     this.turnAnkleYawShare = Math.max(-1, Math.min(1, Number(opts.ankleYawShare ?? 0) || 0));
+    void TURN_YAW_AUTHORITY_DEFAULT;
     this.turnAnkleRollComp = Math.max(0, Number(opts.ankleRollComp ?? 0) || 0);
     this.turnHipRollTarget = Number.isFinite(opts.hipRoll) ? Number(opts.hipRoll) : 0;
     this.turnComShiftZ = Number.isFinite(opts.comShiftZ) ? Number(opts.comShiftZ) : 0;

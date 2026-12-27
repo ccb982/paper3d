@@ -22,6 +22,7 @@ import { PlayerHud } from '../../services/ui/PlayerHud';
 import { Crosshair } from '../../services/ui/Crosshair';
 import { QuickSlotPanel } from '../../services/ui/QuickSlotPanel';
 import { AllyHud } from '../../services/ui/AllyHud';
+import { AllyRosterPanel } from './AllyRosterPanel';
 import { EnemyKillHud } from '../../services/ui/EnemyKillHud';
 import { DayClockHud, type DayClockState } from '../../services/ui/DayClockHud';
 import { RasterMap } from '../../services/map/RasterMap';
@@ -96,6 +97,7 @@ export class WorldUIManager extends BaseInteractionUI {
   private ammoPanel: QuickSlotPanel;
   /** ★ 左侧友军编队列表（方舟风：图标 + 血条） */
   private allyHud: AllyHud;
+  private allyRoster: AllyRosterPanel | null = null;
   private interactPrompt: HTMLDivElement;
   private readonly floatingPool: HTMLDivElement[] = [];
   private static readonly FLOAT_LIMIT = 64;
@@ -223,12 +225,13 @@ export class WorldUIManager extends BaseInteractionUI {
       spawn ? Math.floor(spawn.z) : undefined,
       initialExplored ?? null,
     );
+    this.dayClock.dockToMap(this.minimap.hudRightEdge);
     this.hud = new PlayerHud();
     this.crosshair = new Crosshair();
     // ★ 左下角弹药槽（基础子弹 + 5 个可放槽；两列；点击/数字键切换）
     this.ammoPanel = new QuickSlotPanel(itemManager);
     // ★ 左侧友军编队列表（图标 + 血条）
-    this.allyHud = new AllyHud(itemManager);
+    this.allyHud = new AllyHud(itemManager, () => this.toggleAllyRoster());
 
     // 交互提示
     this.interactPrompt = document.createElement('div');
@@ -283,6 +286,7 @@ export class WorldUIManager extends BaseInteractionUI {
       this.hud.update(ctx.playerStats.hp, ctx.playerStats.maxHp, dt);
       this.ammoPanel.update(ctx.quickSlots);
       this.allyHud.update(ctx.allies);
+      if (this.isAllyRosterOpen) this.allyRoster?.update(ctx.playerPosition.x,ctx.playerPosition.z);
     }
     // ★ 背包打开时：实时刷新属性栏生命（关着零开销）
     if (this.isInventoryOpen) {
@@ -720,6 +724,15 @@ export class WorldUIManager extends BaseInteractionUI {
   /** ★ 小地图探索记忆（世界状态持久化用） */
   getMinimapExploredState(): import('../../services/map/ExploredMask').ExploredMaskState | null {
     return this.minimap?.exportExploredState() ?? null;
+  }
+
+  get isAllyRosterOpen(): boolean { return this.panels.isOpen('ally-roster'); }
+
+  toggleAllyRoster(): void {
+    if(this.isAllyRosterOpen){this.closePanel('ally-roster');return;}
+    if(!this.combatHudVisible || this.hasModalOpen)return;
+    const panel=this.allyRoster??=new AllyRosterPanel(this.allyHud,this.itemManager,()=>this.closePanel('ally-roster'));
+    this.openPanel({id:'ally-roster',onOpen:()=>panel.open(),onClose:()=>panel.close(),render:()=>panel.root});
   }
 
   /** ★ 地图标记持久化面（世界状态持久化用） */
@@ -1233,6 +1246,7 @@ export class WorldUIManager extends BaseInteractionUI {
     this.hud.setVisible(v);
     this.ammoPanel.setVisible(v);
     this.allyHud.setVisible(v);
+    if(!v && this.isAllyRosterOpen) this.closePanel('ally-roster');
     this.crosshair.setVisible(v);
     this.dayClock.setVisible(v);   // ★ 每日进度条/计时随战斗 HUD 显隐（舰内/航行收起）
   }

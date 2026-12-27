@@ -116,6 +116,7 @@ export class EnemyKillHud {
     const initW = Math.round(HUD_TARGET_HEIGHT_PX * this.ratio);
     // ---- 容器：等比缩放 + 水平居中（★ 不拉满通栏） ----
     this.root = document.createElement('div');
+    this.root.className = 'combat-enemy-kill-hud';
     this.root.style.cssText = [
       'position:fixed', 'top:0', 'left:50%',
       'transform:translateX(-50%)',

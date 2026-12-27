@@ -129,6 +129,8 @@ export function solveWalkStage1(inp: WalkStage1Input): WalkStage1Output {
   const fzMaxFrac = Math.max(0.2, Number(env.SQC_WALK_STAGE1_FZ_MAX ?? 10) || 10);
   const edgeMin = Math.max(0, Number(env.SQC_WALK_STAGE1_EDGE_MIN ?? 0) || 0);
   const cwcClipOn = Number(env.SQC_WALK_STAGE1_CWC_CLIP ?? 0) !== 0;
+  const copFbK = Math.max(0, Number(env.SQC_WALK_STAGE1_COP_FB_K ?? 0) || 0);
+  const copFbMax = Math.max(0, Number(env.SQC_WALK_STAGE1_COP_FB_MAX ?? 8) || 8);
   const weight = Math.max(1, w.sk.massTotal * 9.81);
   const torsoBi = body.indexByKey.get('torso');
   const yawWrapped = torsoBi !== undefined
@@ -204,6 +206,18 @@ export function solveWalkStage1(inp: WalkStage1Input): WalkStage1Output {
         rx * fzLat - rz * fx + yawM,
         ry * fx - rx * wfz,
       ], gain);
+    }
+    // Stage1 CoP 闭环（可选）：用 Stage0 实测 CoP 与目标 CoP 的误差在踝关节补一个纯力矩，
+    // 把实际压力中心拉回目标/公共抓地安全区。dx/dz 对应 Mz/Mx（ΔCoPx=-Mz/Fy, ΔCoPz=Mx/Fy）。
+    if (copFbK > 0 && foot?.copValid) {
+      const ex = clip.x - (Number(foot.copX) || 0);
+      const ez = clip.z - (Number(foot.copZ) || 0);
+      const mz = clamp(-copFbK * ex * wfz, -copFbMax, copFbMax);
+      const mx = clamp(copFbK * ez * wfz, -copFbMax, copFbMax);
+      const ankleAxes: [number, number, number] = [
+        body.dofByName(`foot_${t.side}`, 0), body.dofByName(`foot_${t.side}`, 1), body.dofByName(`foot_${t.side}`, 2),
+      ];
+      if (!ankleAxes.some((i) => i < 0)) addWorldMoment(w, tau, ankleAxes, [mx, 0, mz], 1);
     }
   }
   return {

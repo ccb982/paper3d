@@ -6,6 +6,7 @@
 export const CONTROL_LABELS = {
   inventory: { key: 'Tab', label: '背包' },
   map: { key: 'Q', label: '世界地图' },
+  allies: { key: 'G', label: '友军列表' },
   interact: { key: 'F', label: '交互 / 停靠' },
 } as const;
 
@@ -24,6 +25,7 @@ const CONTROL_GROUPS = [
     ['鼠标右键', '取消选中，回到基础弹药'],
     [CONTROL_LABELS.inventory.key, '打开 / 关闭背包'],
     [CONTROL_LABELS.map.key, '打开 / 关闭世界地图'],
+    [CONTROL_LABELS.allies.key, '打开 / 关闭友军列表、设置关注位'],
   ] },
   { title: '基地与舰内', rows: [
     ['F', '与附近设施、人物交互'],

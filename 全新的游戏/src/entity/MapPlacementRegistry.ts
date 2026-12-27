@@ -8,6 +8,8 @@ export class MapPlacementRegistry{
   register(entity:EntityBase){if(entity.mapPlacementType)this.objects.add(entity);}
   unregister(entity:EntityBase){if(!entity.tierStashed||entity.lifeState!=='active')this.objects.delete(entity);}
   registerFactory(type:string,factory:MapPlacementFactory){this.factories.set(type,factory);}
+  /** Read-only traversal for map-side UI; includes retained dormant placements. */
+  forEachActive(visit:(entity:EntityBase)=>void):void{for(const entity of this.objects)if(entity.lifeState==='active'&&!entity.dead&&entity.hp>0)visit(entity);}
   snapshot():MapPlacementRecord[]{const out:MapPlacementRecord[]=[];for(const entity of this.objects){const record=readMapPlacement(entity.snapshotMapPlacement());if(record)out.push(record);}return out;}
   restore(records:readonly MapPlacementRecord[]):MapPlacementRecord[]{
     const pending:MapPlacementRecord[]=[];

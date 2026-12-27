@@ -87,32 +87,46 @@ export class DayClockHud {
       this.dial.appendChild(label);
     }
     this.dial.append(this.hourHand, this.minuteHand, svg('circle', {cx:40,cy:40,r:2.4,class:'combat-clock-pin'}));
+    const header = document.createElement('div');
+    header.className = 'combat-clock-header';
     const copy = document.createElement('div');
     copy.className = 'combat-clock-copy';
-    const timeRow = document.createElement('div');
-    timeRow.className = 'combat-clock-time-row';
+    const meta = document.createElement('div');
+    meta.className = 'combat-clock-meta';
     this.meridiem.className = 'combat-clock-meridiem';
+    this.dayText.className = 'combat-clock-day';
+    meta.append(this.dayText, this.meridiem);
     this.timeText.className = 'combat-clock-main-time';
     this.timeText.textContent = '--:--';
-    this.dayText.className = 'combat-clock-day';
-    timeRow.append(this.meridiem, this.timeText, this.dayText);
+    copy.append(meta, this.timeText);
+    header.append(copy, this.dial);
+
     this.status.className = 'combat-clock-status';
+    const caption = document.createElement('div');
+    caption.className = 'combat-clock-caption';
+    caption.textContent = '当前战况';
+    const statusRow = document.createElement('div');
+    statusRow.className = 'combat-clock-status-row';
     const dot = document.createElement('i');
     dot.className = 'combat-clock-status-dot';
     this.postureText.textContent = '战场待命';
     this.tierText.className = 'combat-clock-tier';
-    this.status.append(dot, this.postureText, this.tierText);
-    copy.append(timeRow, this.status);
-    this.root.append(this.dial, copy);
+    statusRow.append(dot, this.postureText);
+    this.status.append(caption, statusRow, this.tierText);
+
     this.historyRoot.className = 'combat-clock-history';
-    this.historyRoot.style.display = 'none';
     this.historyRoot.append(this.timeMain, this.timeEvents);
-    document.body.append(this.root, this.historyRoot);
+    this.root.append(header, this.status, this.historyRoot);
+    document.body.appendChild(this.root);
+  }
+
+  /** Layout uses the actual map's outer right edge; no per-frame measurement. */
+  dockToMap(right: number): void {
+    this.root.style.left = `${right + 10}px`;
   }
 
   setVisible(v: boolean): void {
     this.root.style.display = v ? 'flex' : 'none';
-    this.historyRoot.style.display = v ? 'block' : 'none';
   }
 
   /** Existing threat classification from WorldSpawner; no duplicate UI layer. */
@@ -131,10 +145,10 @@ export class DayClockHud {
       posture === 'withdraw' ? 'withdraw' : 'normal';
     this.root.dataset.state = state;
     this.postureText.textContent = cleared ? '敌军已肃清' :
-      this.lastBoss ? '首领战 · 总攻锁定' : posture ? `敌军${POSTURE_CN[posture] ?? '行动中'}` : '战场待命';
-    this.tierText.textContent = cleared ? '' : this.threatText.replace(/^敌军攻势：/, '攻势：');
+      this.lastBoss ? '首领战 · 总攻' : posture ? `敌军${POSTURE_CN[posture] ?? '行动中'}` : '战场待命';
+    this.tierText.textContent = cleared ? '' : this.threatText.replace(/^敌军攻势：/, '攻势  ');
     this.tierText.style.color = this.threatColor;
-    this.tierText.style.display = this.tierText.textContent ? 'inline' : 'none';
+    this.tierText.style.display = this.tierText.textContent ? 'block' : 'none';
   }
 
   update(s: DayClockState): void {
@@ -174,6 +188,5 @@ export class DayClockHud {
 
   dispose(): void {
     this.root.remove();
-    this.historyRoot.remove();
   }
 }

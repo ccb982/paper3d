@@ -25,9 +25,68 @@ export const PLANTED_YAW_TORSO_PER_JOINT = 0.965;
 export const PLANTED_YAW_HIP_LIMIT = 40 * DEG;
 export const PLANTED_YAW_ANKLE_LIMIT = 10 * DEG;
 
-/** 安全可用上限（留余量；踝 assist 到 ~7° 时足底倾角/滑移仍可接受）。 */
+/** 安全可用上限（留余量；踝 assist ~8° 仍在硬限 10° 内，公用一套上限）。 */
 export const PLANTED_YAW_HIP_MAX = 36 * DEG;
-export const PLANTED_YAW_ANKLE_MAX = 7 * DEG;
+export const PLANTED_YAW_ANKLE_MAX = 8 * DEG;
+
+/** 行走/站立/转向公用的髋踝转向能力（唯一来源；各模式不得再自写限值/默认值）。 */
+export const PLANTED_YAW_CAPABILITY = Object.freeze({
+  hipLimit: PLANTED_YAW_HIP_LIMIT,
+  hipMax: PLANTED_YAW_HIP_MAX,
+  ankleLimit: PLANTED_YAW_ANKLE_LIMIT,
+  ankleMax: PLANTED_YAW_ANKLE_MAX,
+  torsoPerJoint: PLANTED_YAW_TORSO_PER_JOINT,
+  maxPlantTwist: 0.60,
+  defaultAnkleShare: 0.2,
+  defaultAnkleRollComp: 0.5,
+  defaultDoubleLeadFrac: 0.45,
+});
+
+export interface TurnYawAuthority {
+  /** 相对骨盆-脚 yaw 差中由踝 yaw 承担的份额（0..1）。 */
+  ankleShare: number;
+  /** 踝 yaw 承担上限（rad，受公用安全上限约束）。 */
+  ankleMax: number;
+  /** 踝 roll 平贴补偿增益。 */
+  ankleRollComp: number;
+  /** 双脚固定时骨盆相对支撑脚可用的最大安全 yaw 扭转（rad）。 */
+  maxPlantTwist: number;
+  /** 双支撑阶段 yaw 提前量比例（相对下一步 Δψ）。 */
+  doubleLeadFrac: number;
+  /** 髋 yaw 承担上限（rad，受公用安全上限约束）。 */
+  hipMax: number;
+}
+
+export const TURN_YAW_AUTHORITY_DEFAULT: Readonly<TurnYawAuthority> = Object.freeze({
+  ankleShare: PLANTED_YAW_CAPABILITY.defaultAnkleShare,
+  ankleMax: PLANTED_YAW_CAPABILITY.ankleMax,
+  ankleRollComp: PLANTED_YAW_CAPABILITY.defaultAnkleRollComp,
+  maxPlantTwist: PLANTED_YAW_CAPABILITY.maxPlantTwist,
+  doubleLeadFrac: PLANTED_YAW_CAPABILITY.defaultDoubleLeadFrac,
+  hipMax: PLANTED_YAW_CAPABILITY.hipMax,
+});
+
+const numOr = (v: unknown, d: number): number => (Number.isFinite(Number(v)) ? Number(v) : d);
+
+/** 公用能力解析：把任意覆盖值夹到髋/踝硬限与安全上限内（所有模式共用）。 */
+export function resolveYawAuthority(part?: Partial<TurnYawAuthority>): TurnYawAuthority {
+  const cap = PLANTED_YAW_CAPABILITY;
+  return {
+    ankleShare: clamp(numOr(part?.ankleShare, cap.defaultAnkleShare), 0, 1),
+    ankleMax: clamp(numOr(part?.ankleMax, cap.ankleMax), 0.02, cap.ankleMax),
+    ankleRollComp: clamp(numOr(part?.ankleRollComp, cap.defaultAnkleRollComp), 0, 1),
+    maxPlantTwist: clamp(numOr(part?.maxPlantTwist, cap.maxPlantTwist), 0.20, cap.torsoPerJoint * (cap.hipMax + cap.ankleMax)),
+    doubleLeadFrac: clamp(numOr(part?.doubleLeadFrac, cap.defaultDoubleLeadFrac), 0, 0.8),
+    hipMax: clamp(numOr(part?.hipMax, cap.hipMax), 0.02, cap.hipMax),
+  };
+}
+
+/** 公用髋/踝相对 yaw 分工（turnLegHeading/IK heading 用）：踝先按 share 限幅，髋上限后余量进 residual。 */
+export function splitRelativeYaw(rel: number, authority: TurnYawAuthority): { hipPart: number; anklePart: number; residual: number } {
+  const anklePart = clamp(authority.ankleShare * rel, -authority.ankleMax, authority.ankleMax);
+  const hipPart = clamp(rel - anklePart, -authority.hipMax, authority.hipMax);
+  return { hipPart, anklePart, residual: clamp(rel - hipPart - anklePart, -Math.PI, Math.PI) };
+}
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 const wrapPi = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
@@ -65,7 +124,7 @@ export interface PlantedYawAllocation {
 export function allocatePlantedYaw(input: PlantedYawAllocationInput): PlantedYawAllocation {
   const K = PLANTED_YAW_TORSO_PER_JOINT;
   const desired = Number.isFinite(input.desiredTorsoYawDelta) ? input.desiredTorsoYawDelta : 0;
-  const share = clamp(Number.isFinite(input.ankleShare) ? input.ankleShare! : 0.2, 0, 1);
+  const share = clamp(Number.isFinite(input.ankleShare) ? input.ankleShare! : PLANTED_YAW_CAPABILITY.defaultAnkleShare, 0, 1);
   const ankleMax = clamp(
     Number.isFinite(input.ankleMax) ? input.ankleMax! : PLANTED_YAW_ANKLE_MAX,
     0,

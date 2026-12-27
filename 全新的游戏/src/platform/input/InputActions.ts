@@ -39,6 +39,7 @@ export interface InputActions {
     useItem: boolean;
     /** ★ 世界地图面板（Q；用户定 2026-09-30） */
     map: boolean;
+    allyRoster: boolean;
     /** ★ 取消当前弹药槽选中（右键；用户定 2026-12-14：右键/再按该物品键 = 取消使用） */
     cancelUse: boolean;
   };
@@ -61,7 +62,7 @@ export function createInputActions(): InputActions {
     switchAxis: 0,
     quickSlot: 0,
     pointer: null,
-    pressed: { attack: false, interact: false, jump: false, inventory: false, useItem: false, map: false, cancelUse: false },
+    pressed: { attack: false, interact: false, jump: false, inventory: false, useItem: false, map: false, allyRoster: false, cancelUse: false },
     held: { attack: false, jump: false, interact: false },
     interactions: [],
   };

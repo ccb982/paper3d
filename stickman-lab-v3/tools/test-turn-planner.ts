@@ -9,8 +9,9 @@ import {
 import { qFromRotVec, qRotateVec } from '../src/core/quat';
 import {
   allocatePlantedYaw, ankleYawAssist, plantedYawFromJoints, PLANTED_YAW_ANKLE_MAX, PLANTED_YAW_HIP_MAX,
-  PLANTED_YAW_TORSO_PER_JOINT,
+  PLANTED_YAW_TORSO_PER_JOINT, PLANTED_YAW_CAPABILITY, resolveYawAuthority, splitRelativeYaw,
 } from '../src/core/walkServo/turnYaw';
+import { resolveGaitYaw, resolveTurnGaitReference } from '../src/core/walkServo/gaitReference';
 
 let checks = 0;
 function check(ok: boolean, name: string): void {
@@ -115,7 +116,8 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
 
 // 6) 髋/踝 yaw 分工：IK heading = Δfoot + clamp(ankleShare·rel, ±ankleMax)
 {
-  const auth = resolveTurnYawAuthority({ ankleShare: 0.2, ankleMax: 0.14 });
+  const auth = resolveTurnYawAuthority({ ankleShare: 0.2 });
+  check(near(auth.ankleMax, PLANTED_YAW_ANKLE_MAX, 1e-9), '转向默认踝上限来自公用能力');
   // 落地步态（rel=0）：Δfoot=Δpelvis=-0.4（左脚本体 -0.4→-0.8），踝不分担
   const landed = turnLegHeading({ footYaw: -0.8, footYawRef: -0.4, pelvisYaw: -0.4, pelvisYaw0: 0, authority: auth });
   check(near(landed.rel, 0, 1e-9) && near(landed.anklePart, 0, 1e-9), '落地 rel=0 踝不分担');
@@ -128,25 +130,30 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   check(near(turn.heading, -0.48, 1e-9), 'heading=Δfoot+踝承担');
   // 踝限幅：大 rel 时踝不超过 ankleMax，余量回髋
   const big = turnLegHeading({ footYaw: 0, footYawRef: 0, pelvisYaw: -1.2, pelvisYaw0: 0, authority: auth });
-  check(near(big.anklePart, -0.14, 1e-9), '踝 yaw 限幅 ±ankleMax');
-  check(near(big.hipPart, -1.06, 1e-9), '限幅余量由髋承担');
+  check(near(big.anklePart, -PLANTED_YAW_ANKLE_MAX, 1e-9), '踝 yaw 限幅到公用安全上限');
+  check(near(big.hipPart, -PLANTED_YAW_HIP_MAX, 1e-9), '髋 yaw 限幅到公用安全上限');
+  check(big.residual < 0, '超髋+踝能力的残余交落点/下一步');
   // share=0 → 全髋；share=1 → 全踝（在限幅内）
   const hipAll = turnLegHeading({ footYaw: -0.4, footYawRef: -0.4, pelvisYaw: -0.6, pelvisYaw0: 0, authority: resolveTurnYawAuthority({ ankleShare: 0 }) });
   check(near(hipAll.anklePart, 0, 1e-9) && near(hipAll.heading, 0, 1e-9), 'share=0 全髋');
-  const ankleAll = turnLegHeading({ footYaw: -0.8, footYawRef: -0.4, pelvisYaw: -0.55, pelvisYaw0: 0, authority: resolveTurnYawAuthority({ ankleShare: 1, ankleMax: 0.17 }) });
-  check(near(ankleAll.anklePart, -0.15, 1e-9) && near(ankleAll.hipPart, 0, 1e-9) && near(ankleAll.heading, -0.55, 1e-9), 'share=1 全踝');
+  const ankleAll = turnLegHeading({ footYaw: -0.8, footYawRef: -0.4, pelvisYaw: -0.55, pelvisYaw0: 0, authority: resolveTurnYawAuthority({ ankleShare: 1 }) });
+  check(near(ankleAll.anklePart, -PLANTED_YAW_ANKLE_MAX, 1e-9) && near(ankleAll.hipPart, -(0.15 - PLANTED_YAW_ANKLE_MAX), 1e-9), 'share=1 踝仍受公用安全上限约束');
   // 几何绑定：New TurnGeometry 默认带 authority
   const geom = initTurnGeometry({
     turn: { mode: 'in-place', headingDelta: -2 * Math.PI },
     footL: { x: 0, z: 0.16 }, footR: { x: 0, z: -0.16 },
     footYawRef: { l: -0.4, r: 0.45 }, pelvisYaw0: 0,
   });
-  check(near(geom.authority.ankleShare, 0.2, 1e-9) && near(geom.authority.ankleMax, 0.14, 1e-9), 'TurnGeometry 带默认髋/踝分工');
+  check(near(geom.authority.ankleShare, 0.2, 1e-9) && near(geom.authority.ankleMax, PLANTED_YAW_ANKLE_MAX, 1e-9), 'TurnGeometry 带公用默认髋/踝分工');
 }
 
 // 7) 支撑脚固定髋/踝 yaw 旋转能力（命令层分配，PD 执行）
 {
   check(near(PLANTED_YAW_TORSO_PER_JOINT, 0.965, 1e-9), '躯干/关节 yaw 标定 K=0.965');
+  const overReq = resolveYawAuthority({ ankleMax: 0.5, hipMax: 2 });
+  check(near(overReq.ankleMax, PLANTED_YAW_CAPABILITY.ankleMax, 1e-9) && near(overReq.hipMax, PLANTED_YAW_CAPABILITY.hipMax, 1e-9), '髋/踝能力覆盖统一夹到公用上限');
+  const split = splitRelativeYaw(-0.4, resolveYawAuthority({ ankleShare: 0.2 }));
+  check(near(split.anklePart, -0.08, 1e-9) && near(split.hipPart, -0.32, 1e-9) && near(split.residual, 0, 1e-9), '公用髋/踝相对 yaw 分工一致');
   check(PLANTED_YAW_HIP_MAX <= 40 * Math.PI / 180 && PLANTED_YAW_ANKLE_MAX <= 10 * Math.PI / 180, '安全上限在关节硬限内');
   // 踝同向助力：+share 与髋同号；反向补偿与髋异号
   check(ankleYawAssist(0.60, 0.2) > 0, '正 share 为正/同向助力');
@@ -170,6 +177,51 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   const withAnkle = allocatePlantedYaw({ desiredTorsoYawDelta: -0.50, ankleShare: 0.3 });
   check(hipOnly.ankleDelta === 0 && withAnkle.ankleDelta > 0 && withAnkle.hipDelta < hipOnly.hipDelta, '踝同向助力分担髋 yaw');
   check(near(plantedYawFromJoints(0.6, 0.12), -PLANTED_YAW_TORSO_PER_JOINT * 0.72, 1e-9), '诊断公式与标定一致');
+}
+
+// 6) 命令层统一参考（转向=行走同类）：GaitReference 输出契约与阶段 yaw 轨迹
+{
+  const geom = initTurnGeometry({
+    turn: { mode: 'in-place', headingDelta: -1.6 },
+    footL: { x: 0.02, z: 0.12 }, footR: { x: 0.02, z: -0.12 },
+    footYawRef: { l: 0, r: 0 }, pelvisYaw0: 0,
+  });
+  const psiEnd = turnYawAtStep(geom, 1);
+  const yaw0 = resolveGaitYaw(geom, 'swing', 0, 0, 0.9);
+  const yaw1 = resolveGaitYaw(geom, 'swing', 0, 0.9, 0.9);
+  check(near(yaw0.psi, 0, 1e-9) && near(yaw1.psi, psiEnd, 1e-9), 'GaitReference 摆动 yaw 轨迹端点');
+  const out = resolveTurnGaitReference({
+    mode: 'swing', completedSteps: 0, maxSteps: geom.stepCount, modeT: 0.45, S: 0.9, geom,
+    frameStance: 'r', stance: 'r', swing: 'l',
+    anchors: { r: { foot: { x: 0.02, z: -0.12, yaw: 0 } }, l: { foot: { x: 0.02, z: 0.12, yaw: 0 } } },
+    swingTarget: null, feet: undefined, com: undefined,
+    latRef: { z: 0, vz: 0, az: 0 }, midZ: 0, footLocalL: 0.14, footLocalW: 0.04,
+    turnDoubleStart: null, comI: { step: -1, x: 0, z: 0 },
+  });
+  check(near(out.ref.pos.x, 0.02, 1e-9) && near(out.ref.pos.z, -0.12, 1e-9), 'GaitReference 单支撑目标来自 StepPlan/支撑脚锚点');
+  check(near(out.ref.qYaw, geom.pelvisYaw0 + out.ref.psi, 1e-9), 'GaitReference 输出 qYaw 与 psi 同源');
+  const dbl = resolveTurnGaitReference({
+    mode: 'double', completedSteps: 1, maxSteps: geom.stepCount, modeT: 0.3, S: 0.9, geom,
+    frameStance: 'l', stance: 'l', swing: 'r',
+    anchors: { l: { foot: { x: 0.02, z: 0.12, yaw: 0 } }, r: { foot: { x: 0.02, z: -0.12, yaw: 0 } } },
+    swingTarget: null, feet: undefined, com: { x: 0.02, z: -0.05, vx: 0, vz: 0, dt: 0.004 },
+    latRef: { z: 0, vz: 0, az: 0 }, midZ: 0, footLocalL: 0.14, footLocalW: 0.04,
+    turnDoubleStart: { x: 0.02, z: -0.12 }, comI: { step: -1, x: 0, z: 0 },
+  });
+  check(dbl.comI.step === 1 && Number.isFinite(dbl.ref.pos.z), 'GaitReference 双支撑输出积分状态/COM 目标');
+  const arcGeom = initTurnGeometry({
+    turn: { mode: 'arc', headingDelta: -1.0, radius: 0.55, forwardSpeed: 0.16 },
+    footL: { x: 0, z: 0.12 }, footR: { x: 0, z: -0.12 }, footYawRef: { l: 0, r: 0 }, pelvisYaw0: 0,
+  });
+  const arcOut = resolveTurnGaitReference({
+    mode: 'swing', completedSteps: 0, maxSteps: arcGeom.stepCount, modeT: 0.9, S: 0.9, geom: arcGeom,
+    frameStance: 'r', stance: 'r', swing: 'l',
+    anchors: { r: { foot: { x: 0, z: -0.12, yaw: 0 } }, l: { foot: { x: 0, z: 0.12, yaw: 0 } } },
+    swingTarget: null, feet: undefined, com: undefined,
+    latRef: { z: 0, vz: 0, az: 0 }, midZ: 0, footLocalL: 0.14, footLocalW: 0.04,
+    turnDoubleStart: null, comI: { step: -1, x: 0, z: 0 },
+  });
+  check(Number.isFinite(arcOut.ref.pos.x) && Number.isFinite(arcOut.ref.vel.z) && near(arcOut.ref.psi, turnYawAtStep(arcGeom, 1), 1e-9), 'GaitReference 圆弧参考与转向规划同源');
 }
 
 console.log(JSON.stringify({ pass: true, checks }));

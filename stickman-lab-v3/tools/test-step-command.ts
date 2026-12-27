@@ -7,6 +7,7 @@ import {
 } from '../src/core/walkServo/supportCommand';
 import { resolveTurnDoubleEnd, resolveTurnSingleSupportTarget } from '../src/core/walkServo/stepCommand';
 import { clipCopToFoot } from '../src/core/walkServo/walkStage1';
+import { evaluateDoubleSupportGate, evaluateTouchdownGate } from '../src/core/walkServo/stepGate';
 
 let checks = 0;
 function check(ok: boolean, name: string): void {
@@ -124,6 +125,54 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   check(!riskyNoClip.clipped && near(riskyNoClip.x, 0.095, 1e-9), 'Stage1 CWC 裁剪可开关');
   const stableClip = clipCopToFoot({ ...(footCwc as object), gripState: 'stable', gripLevel: 'ok', gripOk: true } as never, 0.095, 0, 0, true);
   check(!stableClip.clipped && near(stableClip.x, 0.095, 1e-9), 'Stage1 稳定阶段保持物理支撑范围');
+}
+
+// 7) 通用双支撑门控：行走/转向走同一 evaluator，仅 StepPlan/几何参数不同
+{
+  const foot = (o: Record<string, unknown> = {}) => ({
+    contact: true, fz: 400, footTilt: 0.05, footX: 0, footZ: 0,
+    supportMinX: -0.14, supportMaxX: 0.14, supportMinZ: -0.10, supportMaxZ: 0.10,
+    gripState: 'stable', gripOk: true, gripLevel: 'ok', ...o,
+  });
+  const base = {
+    stance: foot(), swing: foot({ fz: 60 }), weight: 700, pelvisRoll: 0, pelvisPitch: 0,
+    comX: 0, comY: 0.93, comZ: 0, comVX: 0.01, comVZ: 0.01,
+    stanceAnchorYaw: 0, footLocalL: 0.14, footLocalW: 0.04,
+    yawDelta: 0, yawGateErr: 0, completedSteps: 1, maxSteps: 8,
+  };
+  const walk = evaluateDoubleSupportGate({ ...base, kind: 'cruise', isTurnPlan: false });
+  check(walk.stable && walk.rearGateOk && walk.yawGateOk, '直行双支撑门控通过');
+  const walkIgnoresYaw = evaluateDoubleSupportGate({ ...base, stance: foot({ supportMinX: -0.5, supportMaxX: 0.5 }), kind: 'cruise', isTurnPlan: false, yawGateErr: 3, comVX: 0.5 });
+  check(walkIgnoresYaw.stable && walkIgnoresYaw.yawGateOk && walkIgnoresYaw.speedOk, '直行不受转向 yaw/速度门控影响');
+  const turnBad = evaluateDoubleSupportGate({ ...base, kind: 'turn', isTurnPlan: true, yawDelta: 2.0, yawGateErr: 0.05, comZ: 0.06 });
+  check(!turnBad.stable && !turnBad.comOverOk, '转向双支撑 COM 超出脚掌局部容差被拒');
+  const turnOk = evaluateDoubleSupportGate({ ...base, kind: 'turn', isTurnPlan: true, yawDelta: 2.0, yawGateErr: 0.05, comZ: 0.03 });
+  check(turnOk.stable && turnOk.comOverOk && turnOk.rearGateOk, '转向双支撑同一门控通过');
+  const turnYawLag = evaluateDoubleSupportGate({ ...base, kind: 'turn', isTurnPlan: true, yawDelta: 2.0, yawGateErr: 0.2, comZ: 0.03 });
+  check(!turnYawLag.stable && !turnYawLag.yawGateOk, '转向 yaw 门控生效');
+}
+
+// 8) 通用触地门控：行走/转向/对齐走同一 evaluator
+{
+  const t = (o: Record<string, unknown> = {}) => ({
+    kind: 'cruise' as const, isTurnPlan: false, alignMode: false, alignLandingStep: false,
+    swingU: 0.9, footX: 0.01, footZ: 0.01, targetX: 0, targetZ: 0, footY: 0, groundY: 0,
+    footTilt: 0.1, slipSpeed: 0.01, contact: true, gripState: 'stable',
+    actualFootYaw: 0, targetFootYaw: 0, ...o,
+  });
+  check(evaluateTouchdownGate(t()).touchBase, '直行触地门控通过');
+  const yawBad = evaluateTouchdownGate(t({ kind: 'turn', isTurnPlan: true, targetFootYaw: 0.5 }));
+  check(!yawBad.touchBase && !yawBad.yawOk, '转向触地 yaw 超限被拒');
+  const yawOk = evaluateTouchdownGate(t({ kind: 'turn', isTurnPlan: true, targetFootYaw: 0.1 }));
+  check(yawOk.touchBase && yawOk.yawOk, '转向触地 yaw 到点通过');
+  const alignBad = evaluateTouchdownGate(t({ alignLandingStep: true, alignMode: true, footX: 0.05, footZ: 0 }));
+  check(!alignBad.touchBase && !alignBad.passed, '对齐步径向误差超限被拒');
+  const alignOk = evaluateTouchdownGate(t({ alignLandingStep: true, alignMode: false, footX: 0.03, footZ: 0.05 }));
+  check(alignOk.touchBase && alignOk.passed, '对齐步分轴容差生效');
+  const turnAir = evaluateTouchdownGate(t({ kind: 'turn', isTurnPlan: true, contact: false }));
+  check(turnAir.touchBase, '转向沿用允许触地前确认的既有行为');
+  const cruiseAir = evaluateTouchdownGate(t({ contact: false }));
+  check(!cruiseAir.touchBase, '直行仍要求真实接触');
 }
 
 console.log(JSON.stringify({ pass: true, checks }));

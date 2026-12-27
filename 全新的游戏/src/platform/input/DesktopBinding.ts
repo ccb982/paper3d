@@ -64,6 +64,7 @@ export class DesktopBinding {
         // 上升沿：记录按下（消费式）
         // ★ 键位（用户定 2026-09-30）：攻击=鼠标左键（无键盘键）；不设闪避/技能键
         if (e.code === 'Tab') this.state.pressed.inventory = true;   // ★ 背包（I→Tab）
+        if (e.code === 'KeyG' && !e.ctrlKey && !e.metaKey && !e.altKey) this.state.pressed.allyRoster = true;
         if (e.code === 'KeyQ') this.state.pressed.map = true;        // ★ 世界地图（Q；小地图常显无需开关）
         if (e.code === 'KeyF') { this.state.pressed.useItem = true; this.state.pressed.interact = true; }   // ★ F = 交互 + 停靠
         if (e.code === 'Space') this.state.pressed.jump = true;
@@ -150,7 +151,7 @@ export class DesktopBinding {
     const onBlur = () => {
       this.keyState.clear();
       this.state.moveAxis = { x: 0, y: 0 };
-      this.state.pressed = { attack: false, interact: false, jump: false, inventory: false, useItem: false, map: false, cancelUse: false };
+      this.state.pressed = { attack: false, interact: false, jump: false, inventory: false, useItem: false, map: false, allyRoster: false, cancelUse: false };
       this.state.interactions = [];
       this.state.zoomAxis = 0;
       this.state.switchAxis = 0;
@@ -323,6 +324,10 @@ export class DesktopBinding {
     const v = this.state.pressed.map;
     this.state.pressed.map = false;
     return v;
+  }
+
+  consumeAllyRoster(): boolean {
+    const v = this.state.pressed.allyRoster; this.state.pressed.allyRoster = false; return v;
   }
 
   get input(): InputActions {

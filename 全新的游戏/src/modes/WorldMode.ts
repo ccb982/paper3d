@@ -40,6 +40,7 @@ import { applyShipDamage, damageShip, isShipDestroyed, reviveShip } from '../sys
 import travelConfig from '../config/travel.json';
 import { EnemyBase } from '../entity/EnemyBase';
 import type { AllyBase, AllyWorldPort } from '../entity/ally/AllyBase';
+import { buildAllyRoster } from './world/AllyRosterSnapshot';
 import { DroneAlly } from '../entity/ally/DroneAlly';
 import { SentinelAlly } from '../entity/ally/SentinelAlly';
 import { TurretAlly, TURRET_CONFIG, TURRET_MERGED_HP_SCALE, type TurretKind } from '../entity/turret/TurretAlly';
@@ -1530,7 +1531,7 @@ export class WorldMode implements IGameMode {
     const _tpWorld = performance.now();
     worldPerf.pre = _tpWorld - _t0;
     // ★ 大地图打开：鼠标用于拖拽/缩放 → 丢弃视角与缩放输入（防镜头跟着转/拉）
-    if (this.worldUIManager.isMapPanelOpen) {
+    if (this.worldUIManager.isMapPanelOpen || this.worldUIManager.isAllyRosterOpen) {
       look.x = 0;
       look.y = 0;
       zoom = 0;
@@ -1554,15 +1555,17 @@ export class WorldMode implements IGameMode {
     if (!uiLocked && this.binding.consumeMap()) {
       this.worldUIManager.toggleMapPanel();
     }
+    const rosterPressed = this.binding.consumeAllyRoster();
+    if (rosterPressed && !uiLocked && this.phase === 'explore' && !this.player.dead) this.worldUIManager.toggleAllyRoster();
     // ★ 裸滚轮 = 自动切换武器/快捷弹药（用户定 2026-09-30）；Alt+滚轮 = 缩放（在 consumeZoom 分流）
     const switchAxis = this.binding.consumeSwitchAxis();
-    if (!uiLocked && switchAxis !== 0) this.cycleQuickItem(switchAxis > 0 ? 1 : -1);
+    if (!uiLocked && !this.worldUIManager.isAllyRosterOpen && switchAxis !== 0) this.cycleQuickItem(switchAxis > 0 ? 1 : -1);
     // ★ 数字键 1-6 = 直选弹药槽（用户定 2026-12-14）；再按同一个键 = 取消选中
     const slotKey = this.binding.consumeQuickSlot();
-    if (!uiLocked && slotKey > 0) this.selectQuickSlot(slotKey);
+    if (!uiLocked && !this.worldUIManager.isAllyRosterOpen && slotKey > 0) this.selectQuickSlot(slotKey);
     // ★ 右键 = 取消选中（回基础子弹）；与"再按物品键取消"同一语义
     const cancelUse = this.binding.consumeCancelUse();
-    if (!uiLocked && cancelUse) this.selectQuickSlot(0);
+    if (!uiLocked && !this.worldUIManager.isAllyRosterOpen && cancelUse) this.selectQuickSlot(0);
     // ★ 点按 Q 仍顺序切换（保留）
     // ★ F：航行期 = 停靠；探索期的消耗品请在背包（Tab）内点击使用
     if (!uiLocked && this.binding.consumeUseItem() && this.phase === 'sail') {
@@ -1722,37 +1725,7 @@ export class WorldMode implements IGameMode {
     this._uiAllyAccum += dt;
     if (this._uiAllyAccum >= 0.1) {
       this._uiAllyAccum = 0;
-      this._uiAllies = this.drones
-        .filter((d) => !(d instanceof GroundStationaryAlly && d.dormant)) // ★ 休眠站桩友军不入队友列表（接触唤醒后自动出现）
-        .map((d) => {
-          // ★ 炮台：名字按形态（合体 = 提丰·莱伊），合体头像是洗衣机 + 吹风机两张并排
-          if (d instanceof TurretAlly) {
-            return {
-              id: `a${d.entity.id}`,
-              itemId: d.itemId,
-              hp: d.hp,
-              maxHp: d.maxHp,
-              slot: d.slotIndex,
-              name: TURRET_CONFIG[d.kind].name,
-              iconIds: d.kind === 'merged' ? ['washing_machine', 'hair_dryer'] : [d.itemId],
-            };
-          }
-          return {
-            id: `a${d.entity.id}`,
-            itemId: d.itemId,
-            hp: d.hp,
-            maxHp: d.maxHp,
-            slot: d.slotIndex,
-          };
-        })
-        // ★ 列表顺序始终跟随出击槽位号（顶→下递增；道具召唤不入槽的沉底），
-        //   槽位交换/移动后新实体生成顺序 ≠ 槽位顺序 → 在此重排，确保序号自上而下递增
-        .sort((p, q) => {
-          const sp = p.slot ?? -1, sq = q.slot ?? -1;
-          if (sp < 0) return sq < 0 ? 0 : 1;
-          if (sq < 0) return -1;
-          return sp - sq;
-        });
+      this._uiAllies=buildAllyRoster(this.drones,this.entities.mapPlacements);
     }
     uic.allies = this._uiAllies;
     this.worldUIManager.update(dt, uic);
@@ -2114,7 +2087,7 @@ export class WorldMode implements IGameMode {
     //    ★ 基础间隔 0.9s（2026-09-10 用户定调）× 攻速修正（装备/遗物 attackSpeed 点数）
     this.bulletCooldown -= dt;
     if (this.phase === 'explore' && !this.player.dead && !talking
-      && !this.worldUIManager.isMapPanelOpen // ★ 地图上拖拽/点击不触发开火
+      && !this.worldUIManager.isMapPanelOpen && !this.worldUIManager.isAllyRosterOpen // ★ 地图上拖拽/点击不触发开火
       && this.bulletCooldown <= 0 && (input.held.attack || attackPressed)) {
       this.bulletCooldown = PLAYER_ATTACK_INTERVAL * 100 / (100 + queryFinalStats(this.player).attackSpeed);
       this.firePlayerBullet();
