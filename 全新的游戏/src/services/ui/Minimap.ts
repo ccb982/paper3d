@@ -155,18 +155,18 @@ export class Minimap {
     this.baseCanvas.width = displaySize;
     this.baseCanvas.height = displaySize;
     this.baseCanvas.style.cssText = posCss +
-      'z-index:998;border:1px solid rgba(255,255,255,0.35);background:#000;';
+      'z-index:54;border:1px solid rgba(255,255,255,0.35);background:#000;';
     this.baseCtx = this.baseCanvas.getContext('2d')!;
     document.body.appendChild(this.baseCanvas);
     // ★ 标记层（透明；每帧实体点/箭头 → clearRect 小画布，无 GPU 回读/合成停顿）
     this.canvas = document.createElement('canvas');
     this.canvas.width = displaySize;
     this.canvas.height = displaySize;
-    this.canvas.style.cssText = posCss + 'z-index:999;';
+    this.canvas.style.cssText = posCss + 'z-index:55;';
     this.ctx = this.canvas.getContext('2d')!;
     document.body.appendChild(this.canvas);
     this.mapHint = createControlHint(CONTROL_LABELS.map);
-    this.mapHint.style.cssText = `position:fixed;top:8px;left:${displaySize + 16}px;z-index:999;pointer-events:none`;
+    this.mapHint.style.cssText = `position:fixed;top:${displaySize + 12}px;left:8px;z-index:56;pointer-events:none`;
     document.body.appendChild(this.mapHint);
 
     // ★ 预加载交接：整段"开局点亮"在抽卡页已经算完，这里只做两次字节拷贝

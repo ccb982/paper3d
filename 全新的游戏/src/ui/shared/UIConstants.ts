@@ -20,8 +20,6 @@ export const CSS = {
   overlay: 'ui-overlay',
   /** 底部居中交互提示 */
   interactPrompt: 'ui-interact-prompt',
-  /** 浮动文字（拾取/伤害数值） */
-  floatingText: 'ui-floating-text',
   /** 深色面板 */
   panel: 'ui-panel',
   /** 背包标签栏（方舟风深色筛选条） */

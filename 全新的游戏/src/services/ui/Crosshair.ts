@@ -16,22 +16,22 @@ export class Crosshair {
       'position:fixed',
       'left:50%',
       'top:50%',
-      'width:22px',
-      'height:22px',
+      'width:20px',
+      'height:20px',
       'transform:translate(-50%,-50%)',
       'pointer-events:none',
-      'z-index:999',
-      'opacity:0.85',
+      'z-index:57',
+      'opacity:0.9',
     ].join(';');
     // 十字线（四条短线 + 中心点）
     this.el.innerHTML = `
       <style>
-        .ch { position:absolute; background:#fff; box-shadow:0 0 2px rgba(0,0,0,0.9); }
-        .ch-t { left:10px; top:0; width:2px; height:7px; }
-        .ch-b { left:10px; bottom:0; width:2px; height:7px; }
-        .ch-l { top:10px; left:0; height:2px; width:7px; }
-        .ch-r { top:10px; right:0; height:2px; width:7px; }
-        .ch-dot { left:9px; top:9px; width:4px; height:4px; border-radius:50%; background:#fff; }
+        .ch { position:absolute; background:#fff; box-shadow:0 0 0 1px #050505b3; }
+        .ch-t { left:9.5px; top:0; width:1px; height:5px; }
+        .ch-b { left:9.5px; bottom:0; width:1px; height:5px; }
+        .ch-l { top:9.5px; left:0; height:1px; width:5px; }
+        .ch-r { top:9.5px; right:0; height:1px; width:5px; }
+        .ch-dot { left:9px; top:9px; width:2px; height:2px; border-radius:50%; background:#fff; }
       </style>
       <div class="ch ch-t"></div><div class="ch ch-b"></div>
       <div class="ch ch-l"></div><div class="ch ch-r"></div>

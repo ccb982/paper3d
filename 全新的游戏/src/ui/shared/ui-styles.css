@@ -130,18 +130,7 @@
 }
 
 /* ---- 浮动文字（拾取/伤害数值） ---- */
-.ui-floating-text {
-  position: fixed;
-  left: 50%;
-  bottom: 50%;
-  font-size: 18px;
-  font-weight: bold;
-  pointer-events: none;
-  z-index: 400;
-  text-shadow: 0 0 4px rgba(0, 0, 0, 0.8);
-  transform: translate(-50%, 0);
-  transition: opacity 0.1s;
-}
+
 
 /* ---- 面板（白底黑字 + 直角 + 细边 + 顶部黑色高光条） ---- */
 .ui-panel {
@@ -592,13 +581,13 @@
   --doc-line:#c1c1c1;
   --doc-accent:#242424;
   --doc-signal:#f4f4f4;
-  --doc-satin:linear-gradient(161deg,#ffffff 0%,#fdfdfd 38%,#f8f8f8 78%,#ededed 100%);
-  --doc-mold:linear-gradient(178deg,#363636 0%,#252525 10%,#171717 46%,#0d0d0d 96%);
-  --doc-recess:linear-gradient(155deg,#d0d0d0 0%,#e8e8e8 25%,#f8f8f8 70%,#fff 100%);
-  --doc-lip:inset 0 1px 0 #fff9,inset 1px 0 0 #fff5,inset 0 -2px 0 #6868682d;
-  --doc-raised:var(--doc-lip),0 2px 0 #67676765,0 4px 7px #24242436;
-  --doc-well:inset 0 2px 3px #2e2e2e44,inset 2px 0 3px #2e2e2e26,inset 0 -1px 0 #fff;
-  --doc-glass:linear-gradient(138deg,#fff9 0%,#ffffff27 22%,transparent 32%,transparent 70%,#ffffff19 76%,transparent 88%);
+  --doc-satin:linear-gradient(165deg,#fdfdfd 0%,#fafafa 70%,#f4f4f4 100%);
+  --doc-mold:linear-gradient(175deg,#282828 0%,#1e1e1e 65%,#171717 100%);
+  --doc-recess:linear-gradient(155deg,#e5e5e5 0%,#eeeeee 52%,#f7f7f7 100%);
+  --doc-lip:inset 0 1px 0 #fff6,inset 0 -1px 0 #68686818;
+  --doc-raised:var(--doc-lip),0 1px 0 #67676735,0 3px 6px #24242419;
+  --doc-well:inset 0 1px 3px #2e2e2e22,inset 0 -1px 0 #ffffff70;
+  --doc-glass:linear-gradient(138deg,#ffffff25 0%,transparent 48%);
 
   box-sizing:border-box;
   width:min(86vw,1120px);
@@ -608,9 +597,8 @@
   border:1px solid #4f4f4f;
   border-top-color:#a8a8a8;border-radius:9px;
   background:
-    radial-gradient(ellipse at 18% -5%,#fff 0%,#ffffff3b 30%,transparent 58%),
-    linear-gradient(155deg,#fafafa 0%,#f2f2f2 52%,#e4e4e4 100%);
-  box-shadow:inset 0 2px #fff8,inset 2px 0 #fff6,inset 0 -4px #66666655,0 4px 10px #1a1a1a80;
+    linear-gradient(155deg,#f8f8f8 0%,#efefef 100%);
+  box-shadow:inset 0 1px #fff7,inset 0 -2px #66666625,0 3px 6px #1a1a1a35;
   font-family:"Microsoft YaHei","Segoe UI",sans-serif;
 }
 .ak-dossier .ui-tab-bar {
@@ -619,18 +607,17 @@
   padding:10px 18px;
   position:relative;
   background:
-    radial-gradient(ellipse at 12% -14%,#ffffff32 0%,#ffffff12 24%,transparent 66%),
     var(--doc-mold);
   border:0;
   border-bottom:2px solid var(--doc-signal);
-  box-shadow:inset 0 1px #ffffff7a,inset 0 -3px #17171790,0 3px 8px #27272772;
+  box-shadow:inset 0 1px #ffffff28,inset 0 -1px #17171770,0 2px 4px #27272736;
 }
 .ak-dossier .ui-tab-mark {
   width:32px;height:32px;color:#111;
   border:0;font-size:20px;
   clip-path:polygon(0 0,100% 0,100% 78%,78% 100%,0 100%);
-  background:linear-gradient(149deg,#fff 0%,#f9f9f9 23%,#e3e3e3 76%,#ccc 100%);
-  box-shadow:inset 0 1px #fff9,inset 0 -3px #58585852;
+  background:linear-gradient(149deg,#fafafa 0%,#efefef 100%);
+  box-shadow:inset 0 1px #fff7,inset 0 -1px #58585832;
 }
 .ak-dossier .ui-tab-label {
   display:flex;flex-direction:column;gap:4px;
@@ -645,16 +632,16 @@
 .ak-dossier .ui-tab-btn {
   padding:11px 17px;font-size:13px;letter-spacing:1px;
   border:1px solid #272727;border-top-color:#7e7e7e;border-radius:5px;
-  background:linear-gradient(178deg,#3b3b3b 0%,#242424 11%,#181818 40%,#101010 100%);
-  color:#f3f3f3;box-shadow:inset 0 1px #ebebeb55,inset 0 -2px #19191977,0 2px 3px #16161670;
+  background:linear-gradient(175deg,#292929 0%,#202020 100%);
+  color:#f3f3f3;box-shadow:inset 0 1px #ebebeb20,inset 0 -1px #19191960,0 1px 2px #16161638;
   transition:background .13s,color .13s,border-color .13s,box-shadow .13s;
 }
- .ak-dossier .ui-tab-btn:hover {background:linear-gradient(178deg,#4e4e4e,#333333 17%,#171717 100%);color:#fff;}
-.ak-dossier .ui-tab-btn:active{transform:translateY(1px);box-shadow:inset 0 2px 3px #23232390,0 1px 1px #fff3;}
+ .ak-dossier .ui-tab-btn:hover {background:linear-gradient(175deg,#383838,#292929);color:#fff;}
+.ak-dossier .ui-tab-btn:active{transform:translateY(1px);box-shadow:inset 0 1px 2px #23232350,0 1px 1px #fff2;}
 .ak-dossier .ui-tab-btn-active,
 .ak-dossier .ui-tab-btn-active:hover {
-  color:#252525;background:linear-gradient(167deg,#fff 0%,#fafafa 65%,#ebebeb 92%,#ddd 100%);border-color:#aaaaaa;border-top-color:#fff;
-  box-shadow:inset 0 1px #fff,inset 0 -3px #b5b5b5,0 3px 6px #0008;
+  color:#252525;background:linear-gradient(165deg,#fff 0%,#f2f2f2 100%);border-color:#aaaaaa;border-top-color:#fff;
+  box-shadow:inset 0 1px #fff8,inset 0 -1px #b5b5b5,0 2px 3px #0004;
 }
 .ak-inventory-page {display:flex;flex-direction:column;max-height:80vh;overflow:hidden;}
 .ak-inventory-page > :first-child:not(.ak-inventory-columns) {flex:none;}
@@ -675,8 +662,8 @@
 .ak-inventory-stats-title {
   border-radius:6px 6px 0 0;display:flex;flex-direction:column;gap:5px;
   padding:15px 14px;margin:0 -14px 5px;
-  background:radial-gradient(ellipse at 0 -15%,#ffffff2e,transparent 65%),var(--doc-mold);color:#f5f5f5;border-bottom:2px solid #8d8d8d;
-  box-shadow:inset 0 1px #ffffff75,inset 0 -2px #22222285,0 3px 4px #2e2e2e35;
+  background:var(--doc-mold);color:#f5f5f5;border-bottom:2px solid #8d8d8d;
+  box-shadow:inset 0 1px #ffffff24,0 2px 3px #2e2e2e23;
 }
 .ak-inventory-stats-title small {font:600 10px "Bahnschrift",sans-serif;letter-spacing:2px;color:#c0c0c0;}
 .ak-inventory-stats-title strong {font-size:21px;letter-spacing:3px;}
@@ -689,7 +676,7 @@
 .ak-inventory-loadout {display:flex;flex-direction:column;gap:9px;margin:0 0 15px;}
 .ak-dossier .ak-inv-pool {
   justify-content:start;gap:6px;padding:9px 12px 12px;margin:0;
-  background:radial-gradient(ellipse at 0% 0%,#fff8,transparent 65%),var(--doc-satin);border:1px solid #9c9c9c;border-top-color:#f9f9f9;border-radius:7px;
+  background:var(--doc-satin);border:1px solid #9c9c9c;border-top-color:#f9f9f9;border-radius:7px;
   box-shadow:var(--doc-raised);
 }
 .ak-dossier .ak-inv-pool-title {
@@ -708,12 +695,12 @@
   border:1px solid #aeaeae;background:var(--doc-recess);color:#747474;border-radius:5px;
   box-shadow:var(--doc-well);
 }
- .ak-dossier .ak-inv-pool-cell--filled:hover {transform:translateY(-1px);box-shadow:var(--doc-raised),0 6px 9px #3a3a3a55;outline:1px solid #b4b4b4;outline-offset:-1px;}
+ .ak-dossier .ak-inv-pool-cell--filled:hover {transform:translateY(-1px);box-shadow:var(--doc-raised),0 3px 6px #3a3a3a25;outline:1px solid #b4b4b4;outline-offset:-1px;}
 .ak-inventory-section {
   display:flex;align-items:center;justify-content:space-between;
   min-height:30px;padding:0 12px;border-left:5px solid var(--doc-accent);
-  background:radial-gradient(ellipse at 12% -15%,#ffffff3b,transparent 66%),var(--doc-mold);color:#f5f5f5;font-size:14px;font-weight:bold;letter-spacing:1px;
-  border-radius:5px;box-shadow:inset 0 1px #ffffff73,inset 0 -2px #1d1d1d77,0 2px 5px #24242450;
+  background:var(--doc-mold);color:#f5f5f5;font-size:14px;font-weight:bold;letter-spacing:1px;
+  border-radius:5px;box-shadow:inset 0 1px #ffffff24,0 2px 3px #24242428;
 }
 .ak-inventory-grid-header span:last-child {font:700 12px "Bahnschrift","Segoe UI",sans-serif;letter-spacing:1px;color:#cdcdcd;}
 .ak-inventory-grid {padding:12px 0 16px;}
@@ -721,12 +708,12 @@
 /* Keep the original authored FTX item-slot texture, with its name,
    count and icon anchor points intact. Only soften its ambient shadow. */
 .ak-inventory-grid .ui-slot--filled {
-  box-shadow:0 1px 1px #22222238,0 3px 5px #26262655,0 6px 8px #34343428;
+  box-shadow:0 1px 1px #22222226,0 2px 4px #26262625;
 }
 .ak-inventory-grid .ui-slot--filled:hover {
-  filter:brightness(1.07);
+  filter:brightness(1.035);
   transform:translateY(-1px);
-  box-shadow:0 0 0 1px #e7e7e7,0 4px 7px #26262675,0 8px 11px #2a2a2a3b;
+  box-shadow:0 0 0 1px #e7e7e7,0 3px 6px #26262638;
 }
 .ak-inventory-grid .ui-slot--empty {opacity:.46;}
 .ak-op-page {min-height:0;}
@@ -740,13 +727,13 @@
 .ak-op-profile[data-profile="boss"] {--profile-accent:#9c454c;}
 .ak-op-stage {
   position:relative;min-width:0;min-height:340px;isolation:isolate;
-  box-shadow:inset 5px 5px 12px #31313132,inset -2px -2px 8px #4c4c4c45;
+  box-shadow:inset 0 1px 4px #31313118,inset 0 -1px 2px #4c4c4c12;
   border:1px solid #999999;border-top-color:#6a6a6a;border-left-color:#747474;border-bottom-color:#fff;
   background:
-    linear-gradient(134deg,#ffffff77,transparent 18%,transparent 56%,#b1b1b127 56.3%,#b1b1b127 65%,transparent 65.3%),
-    radial-gradient(ellipse at 42% 28%,#fff 8%,#f6f6f6 55%,#d7d7d7 100%);
+    linear-gradient(134deg,transparent 56%,#b1b1b118 56.3%,#b1b1b118 65%,transparent 65.3%),
+    linear-gradient(155deg,#fcfcfc,#eaeaea);
 }
-.ak-op-stage::after {height:19%;background:linear-gradient(180deg,transparent,#55555534);z-index:3;}
+.ak-op-stage::after {height:19%;background:linear-gradient(180deg,transparent,#55555515);z-index:3;}
 .ak-op-backdrop {position:absolute;inset:0;pointer-events:none;overflow:hidden;}
 .ak-op-backdrop span,.ak-op-backdrop small {
   position:absolute;left:16px;color:#686868;
@@ -765,7 +752,7 @@
   mask-image:radial-gradient(ellipse,#000 15%,transparent 84%);
 }
 .ak-op-portrait {position:absolute;inset:11% 7% 8%;display:flex;align-items:flex-end;justify-content:center;z-index:2;animation:opFloat 4.6s ease-in-out infinite;}
-.ak-op-art {height:100%;width:auto;max-width:100%;object-fit:contain;filter:drop-shadow(0 3px 2px #30303029) drop-shadow(0 13px 17px #30303029);}
+.ak-op-art {height:100%;width:auto;max-width:100%;object-fit:contain;filter:drop-shadow(0 5px 6px #30303022);}
 .ak-op-art--fallback {height:72%;}
 .ak-op-info {min-width:0;padding:clamp(18px,3vw,38px);display:flex;flex-direction:column;justify-content:center;position:relative;}
 .ak-op-info::before {
@@ -774,7 +761,7 @@
 }
 .ak-op-kicker {font:700 12px "Bahnschrift","Segoe UI",sans-serif;letter-spacing:2.5px;color:var(--profile-accent);margin-bottom:10px;}
 .ak-op-name {font-size:clamp(31px,4.4vw,58px);line-height:1.06;letter-spacing:3px;color:#252525;display:flex;align-items:flex-end;flex-wrap:wrap;gap:12px;}
-.ak-op-badge {margin:0 0 4px;padding:5px 12px;background:var(--doc-mold);box-shadow:inset 0 1px #ffffff70,inset 0 -2px #2121217a,0 2px 3px #34343450;letter-spacing:2px;font-size:12px;}
+.ak-op-badge {margin:0 0 4px;padding:5px 12px;background:var(--doc-mold);box-shadow:inset 0 1px #ffffff25,0 1px 3px #34343424;letter-spacing:2px;font-size:12px;}
 .ak-op-badge--boss {background:#9c454c;}
 .ak-op-sub {margin-top:12px;color:#707070;letter-spacing:2px;font-size:13px;}
 .ak-op-rule {height:3px;margin:18px 0 19px;background:linear-gradient(90deg,var(--profile-accent) 0 20%,#bfbfbf 20%);}
@@ -815,11 +802,11 @@
   position:relative;width:100%;aspect-ratio:1;display:grid;place-items:center;overflow:hidden;
   background:
     radial-gradient(circle,transparent 51%,#89898966 51.2%,#89898966 52%,transparent 52.3%),
-    radial-gradient(ellipse at 34% 20%,#fff 0%,#f6f6f6 55%,#dedede 100%);
+    linear-gradient(158deg,#fcfcfc,#eeeeee);
   border:1px solid #9f9f9f;border-top-color:#8e8e8e;border-bottom-color:#fefefe;border-radius:5px;box-shadow:var(--doc-well);
 }
 .ak-item-inspection-art:empty::after {content:'+';font:42px "Bahnschrift",sans-serif;color:#a0a0a0;}
-.ak-item-inspection-art > :is(img,canvas) {position:absolute;inset:9%;width:82%;height:82%;object-fit:contain;filter:drop-shadow(0 3px 5px #39393935);}
+.ak-item-inspection-art > :is(img,canvas) {position:absolute;inset:9%;width:82%;height:82%;object-fit:contain;filter:drop-shadow(0 2px 3px #39393922);}
 @container (min-width:760px) {
   .ak-inventory-loadout {display:grid;grid-template-columns:minmax(442px,1.45fr) minmax(230px,1fr);align-items:stretch;}
   .ak-inventory-loadout .ak-inv-pool {align-content:start;}
@@ -863,9 +850,8 @@
 }
 .ak-op-info {
   background:
-    radial-gradient(ellipse at 8% 0%,#fffffff0,transparent 38%),
     var(--doc-satin);
-  box-shadow:inset 0 1px #fff,inset -2px -2px #90909027;
+  box-shadow:inset 0 1px #fff7;
 }
 .ak-op-rule {height:2px;box-shadow:0 1px #fff;}
 .ak-dossier .ui-tab-btn:focus-visible,.ak-dossier .ak-inv-pool-cell:focus-visible{
@@ -880,12 +866,12 @@
    The inline styles in PanelManager are intentionally retained for other panels. */
 .ak-dossier-frame {
   /* Outer black molded bezel, white enamel inner surround. Keep original thickness. */
-  background:linear-gradient(155deg,#fff 0%,#f9f9f9 72%,#e8e8e8 100%) padding-box,
-    linear-gradient(164deg,#363636 0%,#151515 15%,#080808 100%) border-box!important;
+  background:linear-gradient(155deg,#fdfdfd 0%,#f5f5f5 100%) padding-box,
+    linear-gradient(164deg,#282828 0%,#151515 100%) border-box!important;
   color:#191919!important;border:6px solid transparent!important;
   border-radius:15px!important;padding:7px 8px 10px!important;
-  box-shadow:inset 0 2px #fff,inset 2px 0 #ffffffb8,inset 0 -3px #bbb6,
-    0 0 0 1px #171717,0 4px 0 #151515,0 9px 11px #1212124d,0 28px 75px #10101088!important;
+  box-shadow:inset 0 1px #fff8,inset 0 -1px #bbb4,
+    0 0 0 1px #171717,0 3px 0 #151515,0 6px 9px #12121236,0 18px 48px #10101055!important;
   scrollbar-width:none;
 }
 .ak-dossier-frame::-webkit-scrollbar{display:none;}
@@ -902,18 +888,18 @@
 .ak-dossier-header::after {
   content:'';position:absolute;right:7px;top:8px;width:34px;height:5px;pointer-events:none;
   background:repeating-linear-gradient(115deg,#bbbbbb8a 0 3px,transparent 3px 7px);
-  filter:drop-shadow(0 1px #181818b0);
+  filter:drop-shadow(0 1px #18181836);
 }
 .ak-dossier-header--embedded {
   background:var(--doc-satin);margin:0!important;border-radius:8px 8px 0 0;min-height:46px;padding:6px 13px!important;
-  box-shadow:inset 0 1px #fff,0 3px 6px #22222238;
+  box-shadow:inset 0 1px #fff8,0 2px 3px #22222220;
 }
 .ak-dossier-header--embedded + div .ui-tab-bar{border-radius:0;}
-.ak-dossier-header button[aria-label="返回"] {filter:drop-shadow(0 2px 2px #14141499);}
+.ak-dossier-header button[aria-label="返回"] {filter:drop-shadow(0 1px 2px #14141444);}
 .ak-dossier .ak-relic-card {
   background:var(--doc-satin);
   border-top-color:#fff!important;border-radius:6px!important;
-  box-shadow:var(--doc-lip),0 2px 3px #34343428;
+  box-shadow:var(--doc-lip),0 1px 3px #34343420;
 }
 .ak-dossier .ak-relic-icon-well {
   background:var(--doc-recess);border-radius:4px!important;
@@ -922,36 +908,30 @@
 .ak-inventory-grid .ui-slot--filled::after {
   /* Narrow highlight on the original FTX tile edge only; artwork untouched. */
   content:'';position:absolute;inset:1px;pointer-events:none;
-  border-top:1px solid #ffffff9c;border-left:1px solid #ffffff45;
+  border-top:1px solid #ffffff38;border-left:1px solid #ffffff20;
 }
 .ak-item-inspection-art::before {
   content:'';position:absolute;inset:0;z-index:2;pointer-events:none;
-  background:linear-gradient(126deg,#fff5 0%,#fff1 17%,transparent 18%,transparent 76%,#ffffff24 77%,transparent 100%);
+  background:linear-gradient(126deg,#ffffff19 0%,transparent 28%);
 }
 .ak-op-stage::before {
   content:'';position:absolute;left:14%;right:14%;bottom:8%;height:9%;pointer-events:none;
-  background:radial-gradient(ellipse,#3232326e 0%,#4f4f4f38 33%,transparent 72%);
+  background:radial-gradient(ellipse,#32323246 0%,#4f4f4f22 33%,transparent 72%);
   z-index:1;
 }
 .ak-op-backdrop::after {
-  opacity:.48;
+  opacity:.26;
 }
 .ak-inventory-hpbar > div {
-  background:linear-gradient(180deg,#565656 0%,#383838 23%,#1a1a1a 55%,#090909 100%)!important;
+  background:linear-gradient(180deg,#333 0%,#191919 100%)!important;
 }
 @media(prefers-reduced-motion:reduce) {
   .ak-dossier .ak-inv-pool-cell--filled:hover{transform:none;}
 }
 
 /* 操作说明与局部战斗键帽：不再挂载独立常驻快捷键栏。 */
-.ak-context-control {
-  display:inline-flex;align-items:center;gap:5px;flex:none;
-  padding:2px 6px 2px 3px;border:1px solid #ffffff35;border-radius:4px;
-  background:linear-gradient(180deg,#252525dc,#101010e6);
-  color:#fff;font:600 12px/1.15 "Microsoft YaHei",sans-serif;
-  box-shadow:0 2px 4px #0005;pointer-events:none;white-space:nowrap;
-}
-.ak-context-control kbd,.ak-control-guide-row kbd {
+
+.ak-control-guide-row kbd {
   display:inline-flex;align-items:center;justify-content:center;flex:none;
   background:linear-gradient(180deg,#fff,#e5e5e5 85%,#bcbcbc);
   color:#171717;border:1px solid #acacac;border-top-color:#fff;
@@ -976,3 +956,153 @@
   line-height:1.55;background:#fff;
 }
 .ak-control-guide-row kbd{justify-self:start;font-size:12px;padding:3px 8px;white-space:nowrap;}
+
+/* ============================================================
+   Combat HUD: compact high-contrast language. No decorative dossier panels.
+   White = neutral/normal, gold = critical, red = received damage,
+   green = restoration, amber = danger. All visual only.
+   ============================================================ */
+.ak-context-control {
+  display:inline-flex;align-items:center;flex:none;white-space:nowrap;pointer-events:none;
+  padding:0 2px;gap:5px;border:0;border-radius:0;
+  background:none;box-shadow:none;color:#fff;font-size:13px;font-weight:600;
+  text-shadow:0 1px 3px #000,0 0 5px #0009;
+}
+.ak-context-control kbd {
+  display:inline-flex;align-items:center;justify-content:center;flex:none;box-sizing:border-box;padding:1px 5px;
+  background:linear-gradient(180deg,#fff 0%,#f2f2f2 52%,#d0d0d0 100%);color:#171717;
+  border:1px solid #aaa;border-bottom:2px solid #777;box-shadow:inset 0 1px #fff,0 1px 2px #0009;
+  border-radius:3px;font:700 12px/1.25 "Bahnschrift","Microsoft YaHei",sans-serif;min-height:21px;min-width:23px;
+  text-shadow:none;
+}
+.combat-player-hud {
+  position:fixed;left:8px;top:220px;width:180px;z-index:56;
+  color:#fff;pointer-events:none;font:600 13px/1.2 "Microsoft YaHei",sans-serif;
+  text-shadow:0 1px 3px #000,0 0 2px #000;
+}
+.combat-player-header {display:flex;align-items:baseline;gap:7px;margin-bottom:5px;}
+.combat-player-label {font:700 12px "Bahnschrift","Segoe UI",sans-serif;letter-spacing:1px;}
+.combat-player-value {font:700 15px "Bahnschrift","Segoe UI",sans-serif;flex:none;letter-spacing:.15px;}
+.combat-player-change {margin-left:auto;font:800 16px "Bahnschrift","Segoe UI",sans-serif;}
+.combat-player-change[data-feedback="hurt"] {color:#ff777d;}
+.combat-player-change[data-feedback="heal"] {color:#7cf0ad;}
+.combat-player-bar {
+  height:7px;position:relative;background:#111b;border:1px solid #ffffff6a;overflow:hidden;
+  box-shadow:0 1px 3px #0006;
+}
+.combat-player-bar::after {
+  content:'';pointer-events:none;position:absolute;inset:0;
+  background:repeating-linear-gradient(90deg,transparent 0 calc(10% - 1px),#16161680 calc(10% - 1px) 10%);
+}
+.combat-player-fill,.combat-player-trail {
+  position:absolute;inset:0;transform-origin:left center;transform:scaleX(0);
+}
+.combat-player-trail {background:#ff656a;}
+.combat-player-fill {background:#fff;}
+.combat-player-hud[data-state="low"] .combat-player-fill {background:#ffcf75;}
+.combat-player-hud[data-state="critical"] .combat-player-fill {background:#ff5c63;}
+.combat-player-hud[data-state="critical"] .combat-player-value {color:#ff858a;}
+.combat-player-vignette {position:fixed;inset:0;z-index:71;pointer-events:none;opacity:0;}
+.combat-player-vignette[data-feedback="hurt"] {box-shadow:inset 0 0 48px 4px #ff3036b0;}
+.combat-player-vignette[data-feedback="heal"] {box-shadow:inset 0 0 32px 2px #4bdc8b90;}
+.combat-float {
+  position:fixed;pointer-events:none;white-space:nowrap;z-index:64;
+  font:800 20px/1 "Bahnschrift","Microsoft YaHei","Segoe UI",sans-serif;
+  font-variant-numeric:tabular-nums;letter-spacing:.4px;color:#fff;
+  -webkit-text-stroke:.7px #171717;paint-order:stroke fill;
+  text-shadow:0 2px 3px #000d,0 0 2px #000;transform-origin:center center;
+}
+.combat-float[data-type="crit"] {color:#ffd477;font-size:29px;-webkit-text-stroke:1px #2b1c0b;}
+.combat-float[data-type="crit"][data-numeric="false"] {font-size:19px;}
+.combat-float[data-type="crit"][data-numeric="true"]::before {
+  content:'暴击';display:block;text-align:center;font:700 10px/1.1 "Microsoft YaHei",sans-serif;
+  letter-spacing:1px;margin-bottom:2px;color:#ffe09c;
+}
+.combat-float[data-type="hurt"] {color:#ff6a71;font-size:23px;}
+.combat-float[data-type="heal"] {color:#80f5ac;}
+.combat-float[data-type="miss"],.combat-float[data-type="block"] {color:#d7e4e8;font-size:15px;letter-spacing:1px;}
+.combat-float[data-type="pickup"] {color:#e4f4e8;font-size:16px;}
+.combat-alert-stack {
+  position:fixed;top:130px;left:50%;transform:translateX(-50%);z-index:70;
+  display:flex;flex-direction:column;align-items:stretch;gap:3px;
+  pointer-events:none;width:280px;max-width:68vw;
+}
+.combat-alert {
+  --notice-color:#f3f3f3;
+  display:none;padding:5px 10px;max-width:100%;box-sizing:border-box;
+  color:var(--notice-color);font:700 14px/1.3 "Microsoft YaHei",sans-serif;
+  letter-spacing:.6px;text-align:left;white-space:normal;
+  background:linear-gradient(90deg,#111e,#111b 85%,#1116);
+  border-left:3px solid var(--notice-color);text-shadow:0 1px 3px #000;
+  box-shadow:none;
+}
+.combat-alert[data-severity="danger"] {--notice-color:#ff8588;}
+.combat-alert[data-severity="warning"] {--notice-color:#ffcf7b;}
+.combat-alert[data-severity="info"] {--notice-color:#f1f1f1;}
+.combat-alert[data-channel="ship"] {order:0;}
+.combat-alert[data-channel="assault"] {order:1;}
+.combat-alert[data-channel="group"] {order:2;}
+.combat-alert[data-channel="visitor"] {order:3;}
+.combat-alert[data-channel="notice"] {order:4;}
+.combat-respawn {
+  position:fixed;left:50%;top:57%;transform:translateX(-50%);z-index:70;
+  font:700 22px/1.4 "Microsoft YaHei",sans-serif;color:#fff;
+  text-shadow:0 2px 5px #000;background:#111c;border-left:3px solid #ff777d;
+  padding:8px 16px;pointer-events:none;
+}
+.combat-alert[data-channel="proximity"] {order:-1;}
+.combat-float[data-failed="true"] {color:#ff8588;}
+@media(max-height:740px) {
+  .combat-ally-grid {grid-template-rows:repeat(3,auto)!important;}
+}
+@media(max-height:575px) {
+  .combat-ally-grid {grid-template-rows:repeat(3,auto)!important;}
+}
+
+/* White or sky-coloured terrain: an extremely fine contrast edge, no extra boxes. */
+.ak-context-control > span,
+.combat-player-label,.combat-player-value,.combat-player-change {
+  -webkit-text-stroke:.35px #151515;paint-order:stroke fill;
+}
+
+/* Twelve-hour game clock, separate hands from actual enemy posture. */
+.combat-day-clock {
+  position:fixed;top:51px;left:50%;transform:translateX(-50%);
+  display:flex;align-items:center;gap:10px;z-index:60;
+  pointer-events:none;color:#fff;text-shadow:0 1px 3px #000,0 0 2px #000;
+  font:600 12px/1.25 "Microsoft YaHei",sans-serif;
+  --clock-status:#f0f0f0;
+}
+.combat-day-clock[data-state="warning"]{--clock-status:#ffcd75;}
+.combat-day-clock[data-state="assault"]{--clock-status:#ff777d;}
+.combat-day-clock[data-state="withdraw"]{--clock-status:#c5d2d3;}
+.combat-day-clock[data-state="cleared"]{--clock-status:#8be6ad;}
+.combat-clock-dial {width:72px;height:72px;flex:none;overflow:visible;filter:drop-shadow(0 1px 2px #0009);}
+.combat-clock-face {fill:#0c0c0cbd;stroke:var(--clock-status);stroke-width:2;}
+.combat-clock-tick {stroke:#dedede;stroke-width:1;}
+.combat-clock-tick-major {stroke:#fff;stroke-width:1.5;}
+.combat-clock-digit {fill:#f7f7f7;font:700 10px "Bahnschrift","Segoe UI",sans-serif;}
+.combat-clock-hour {stroke:#fff;stroke-width:3.2;stroke-linecap:round;}
+.combat-clock-minute {stroke:#fff;stroke-width:1.8;stroke-linecap:round;}
+.combat-clock-pin {fill:#fff;}
+.combat-clock-copy {min-width:0;display:flex;flex-direction:column;gap:6px;}
+.combat-clock-time-row {display:flex;align-items:baseline;gap:5px;white-space:nowrap;}
+.combat-clock-meridiem {font-size:11px;color:#f1f1f1;}
+.combat-clock-main-time {font:800 27px/.95 "Bahnschrift","Segoe UI",sans-serif;font-variant-numeric:tabular-nums;letter-spacing:.4px;}
+.combat-clock-day {margin-left:3px;color:#e1e1e1;font-size:11px;}
+.combat-clock-status {
+  display:flex;align-items:center;gap:5px;padding:3px 5px;
+  border-bottom:1px solid #ffffff42;background:#1119;white-space:nowrap;color:var(--clock-status);
+}
+.combat-clock-status-dot {height:6px;width:6px;border-radius:50%;background:var(--clock-status);flex:none;}
+.combat-clock-status strong {font-size:13px;}
+.combat-clock-tier {font-size:10px;margin-left:3px;font-weight:500;}
+.combat-clock-history {
+  position:fixed;top:10px;right:12px;z-index:60;pointer-events:none;text-align:right;
+  color:#e9e9e9;text-shadow:0 1px 3px #000;font:600 11px/1.5 "Microsoft YaHei",sans-serif;
+  font-variant-numeric:tabular-nums;
+}
+.combat-clock-history > div:first-child {font-size:12px;}
+.combat-clock-history > div:last-child {color:#ffcf7b;}
+
+.combat-clock-time-row,.combat-clock-history { -webkit-text-stroke:.35px #151515;paint-order:stroke fill; }

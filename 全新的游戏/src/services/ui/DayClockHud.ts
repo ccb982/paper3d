@@ -1,138 +1,179 @@
-// ============================================================
-// DayClockHud —— 每日进度条（顶部）+ 计时/接敌/总攻时刻（右上角）
-// ============================================================
-// 用户定 2026-09-30：
-//   · 顶部 = **每日进度条**（事态 p；80% 处一根总攻刻度线，随姿态换色/标签）；
-//   · 右上角 = **计时**：落地起算的现实计时 + 游戏内时钟（SunCycle；900 现实秒 = 24h）+ 日期，
-//     以及事件戳「接敌 mm:ss ｜ 总攻 mm:ss」（只在发生后显示，便于确知敌人第几分钟进舰）。
-// 数据由 WorldMode 每 0.25s 推一次（本组件不主动查）。
-// ============================================================
-
+// 局内十二小时制时钟：时间来自 SunCycle，敌情来自已有战场状态。
+// 原事态进度仍由战场模拟驱动；显示层不再画百分比进度条。
+// WorldMode 每 0.25 秒更新一次，不建立独立计时器或渲染循环。
 export interface DayClockState {
-  /** 事态进度 p（0~1；蜂群事态函数） */
   p: number;
-  /** 当前姿态（fortify/patrol/advance/mass/assault/withdraw） */
   posture: string;
-  /** 落地起算的现实秒（= 模拟秒；HUD 主计时） */
   elapsedS: number;
-  /** 游戏内时钟（0~24）与累计天数 */
   hour: number;
   day: number;
-  /** 首敌进舰（≤24m）时刻（秒；-1 = 未发生） */
   contactS: number;
-  /** 总攻开始时刻（秒；-1 = 未发生） */
   assaultS: number;
-  /** Boss 局（顶部条标签提示"总攻锁定"） */
   boss: boolean;
 }
 
 const POSTURE_CN: Record<string, string> = {
   fortify: '布防', patrol: '巡逻', advance: '推进', mass: '集结', assault: '总攻', withdraw: '撤退',
 };
-const POSTURE_COLOR: Record<string, string> = {
-  fortify: '#7f8fa6', patrol: '#4a90d9', advance: '#f0a020', mass: '#ff7043', assault: '#e53935', withdraw: '#8e8e8e',
-};
-const ASSAULT_P = 0.80;
 
-function fmt(sec: number): string {
+export function clock12(hour: number): { time: string; meridiem: string; minuteOfDay: number } {
+  const wrapped = Number.isFinite(hour) ? ((hour % 24) + 24) % 24 : 0;
+  const minuteOfDay = Math.floor(wrapped * 60 + 1e-8) % 1440;
+  const h24 = Math.floor(minuteOfDay / 60);
+  const h12 = h24 % 12 || 12;
+  const mm = minuteOfDay % 60;
+  return {
+    time: `${String(h12).padStart(2, '0')}:${String(mm).padStart(2, '0')}`,
+    meridiem: h24 < 12 ? '上午' : '下午',
+    minuteOfDay,
+  };
+}
+
+function elapsed(sec: number): string {
   if (sec < 0 || !Number.isFinite(sec)) return '--:--';
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  return `${m}:${s.toString().padStart(2, '0')}`;
+  return `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>):
+SVGElementTagNameMap[K] {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, String(value));
+  return el;
 }
 
 export class DayClockHud {
-  /** 顶部进度条（居中，状态条下方） */
-  private barRoot: HTMLDivElement;
-  private barFill: HTMLDivElement;
-  private barTick: HTMLDivElement;
-  private barLabelL: HTMLSpanElement;
-  private barLabelR: HTMLSpanElement;
-  /** 右上角计时块 */
-  private clockRoot: HTMLDivElement;
-  private timeMain: HTMLDivElement;
-  private timeWorld: HTMLDivElement;
-  private timeEvents: HTMLDivElement;
-  /** 上帧值（节流） */
-  private last = { p: -1, posture: '', elapsed: -1, hour: -1, day: -1, contact: -2, assault: -2 };
+  private readonly root = document.createElement('div');
+  private readonly historyRoot = document.createElement('div');
+  private readonly dial = svg('svg', {viewBox: '0 0 80 80', class: 'combat-clock-dial', 'aria-hidden': 'true'});
+  private readonly hourHand = svg('line', {x1:40,y1:40,x2:40,y2:22,class:'combat-clock-hour'});
+  private readonly minuteHand = svg('line', {x1:40,y1:40,x2:40,y2:13,class:'combat-clock-minute'});
+  private readonly meridiem = document.createElement('span');
+  private readonly timeText = document.createElement('strong');
+  private readonly dayText = document.createElement('span');
+  private readonly status = document.createElement('div');
+  private readonly postureText = document.createElement('strong');
+  private readonly tierText = document.createElement('span');
+  private readonly timeMain = document.createElement('div');
+  private readonly timeEvents = document.createElement('div');
+  private lastMinute = -1;
+  private lastDay = -1;
+  private lastElapsed = -1;
+  private lastContact = -2;
+  private lastAssault = -2;
+  private lastPosture = '';
+  private lastBoss = false;
+  private threatText = '';
+  private threatColor = '#f0f0f0';
 
   constructor() {
-    // ---- 顶部进度条 ----
-    const root = document.createElement('div');
-    root.style.cssText = [
-      'position:fixed', 'top:52px', 'left:50%', 'transform:translateX(-50%)',
-      'width:360px', 'z-index:60', 'pointer-events:none',
-      'font:11px/14px ui-monospace,Consolas,monospace', 'color:#cfd8e3',
-      'display:none',
-    ].join(';');
-    const row = document.createElement('div');
-    row.style.cssText = 'display:flex;justify-content:space-between;align-items:baseline;margin-bottom:2px;text-shadow:0 1px 2px rgba(0,0,0,.8)';
-    const l = document.createElement('span'); l.textContent = '事态 0%';
-    const r = document.createElement('span'); r.style.cssText = 'opacity:.7'; r.textContent = '总攻 80%';
-    row.append(l, r);
-    const bar = document.createElement('div');
-    bar.style.cssText = 'position:relative;height:6px;background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.25);box-sizing:border-box';
-    const fill = document.createElement('div');
-    fill.style.cssText = 'position:absolute;left:0;top:0;bottom:0;width:0%;background:#7f8fa6;transition:width .2s linear,background .3s';
-    const tick = document.createElement('div');
-    tick.style.cssText = `position:absolute;left:${ASSAULT_P * 100}%;top:-2px;bottom:-2px;width:1px;background:rgba(255,255,255,.8)`;
-    bar.append(fill, tick);
-    root.append(row, bar);
-
-    // ---- 右上角计时 ----
-    const clock = document.createElement('div');
-    clock.style.cssText = [
-      'position:fixed', 'top:10px', 'right:12px', 'z-index:60', 'pointer-events:none',
-      'text-align:right', 'font:12px/18px ui-monospace,Consolas,monospace', 'color:#e8eef5',
-      'text-shadow:0 1px 3px rgba(0,0,0,.9)', 'display:none',
-    ].join(';');
-    const main = document.createElement('div');
-    main.style.cssText = 'font-size:16px;font-weight:700;letter-spacing:.5px';
-    const world = document.createElement('div');
-    world.style.cssText = 'opacity:.85';
-    const events = document.createElement('div');
-    events.style.cssText = 'opacity:.85;color:#ffd24a';
-    clock.append(main, world, events);
-
-    document.body.append(root, clock);
-    this.barRoot = root; this.barFill = fill; this.barTick = tick;
-    this.barLabelL = l; this.barLabelR = r;
-    this.clockRoot = clock; this.timeMain = main; this.timeWorld = world; this.timeEvents = events;
+    this.root.className = 'combat-day-clock';
+    this.root.style.display = 'none';
+    this.dial.appendChild(svg('circle', {cx:40,cy:40,r:37, class:'combat-clock-face'}));
+    for (let i = 0; i < 12; i++) {
+      const angle = i * Math.PI / 6;
+      const sin = Math.sin(angle), cos = Math.cos(angle);
+      const r1 = i % 3 === 0 ? 29 : 32;
+      this.dial.appendChild(svg('line', {
+        x1:40 + r1 * sin, y1:40 - r1 * cos,
+        x2:40 + 35 * sin, y2:40 - 35 * cos,
+        class: i % 3 === 0 ? 'combat-clock-tick combat-clock-tick-major' : 'combat-clock-tick',
+      }));
+    }
+    for (const n of [12, 3, 6, 9]) {
+      const angle = n * Math.PI / 6;
+      const label = svg('text', {x:40 + 23 * Math.sin(angle),y:40 - 23 * Math.cos(angle),class:'combat-clock-digit','text-anchor':'middle','dominant-baseline':'central'});
+      label.textContent = String(n);
+      this.dial.appendChild(label);
+    }
+    this.dial.append(this.hourHand, this.minuteHand, svg('circle', {cx:40,cy:40,r:2.4,class:'combat-clock-pin'}));
+    const copy = document.createElement('div');
+    copy.className = 'combat-clock-copy';
+    const timeRow = document.createElement('div');
+    timeRow.className = 'combat-clock-time-row';
+    this.meridiem.className = 'combat-clock-meridiem';
+    this.timeText.className = 'combat-clock-main-time';
+    this.timeText.textContent = '--:--';
+    this.dayText.className = 'combat-clock-day';
+    timeRow.append(this.meridiem, this.timeText, this.dayText);
+    this.status.className = 'combat-clock-status';
+    const dot = document.createElement('i');
+    dot.className = 'combat-clock-status-dot';
+    this.postureText.textContent = '战场待命';
+    this.tierText.className = 'combat-clock-tier';
+    this.status.append(dot, this.postureText, this.tierText);
+    copy.append(timeRow, this.status);
+    this.root.append(this.dial, copy);
+    this.historyRoot.className = 'combat-clock-history';
+    this.historyRoot.style.display = 'none';
+    this.historyRoot.append(this.timeMain, this.timeEvents);
+    document.body.append(this.root, this.historyRoot);
   }
 
   setVisible(v: boolean): void {
-    this.barRoot.style.display = v ? 'block' : 'none';
-    this.clockRoot.style.display = v ? 'block' : 'none';
+    this.root.style.display = v ? 'flex' : 'none';
+    this.historyRoot.style.display = v ? 'block' : 'none';
   }
 
-  /** 每 0.25s 推一次；未变不写 DOM */
+  /** Existing threat classification from WorldSpawner; no duplicate UI layer. */
+  setThreatLabel(text: string, color = '#ffcf9a'): void {
+    if (text === this.threatText && color === this.threatColor) return;
+    this.threatText = text;
+    this.threatColor = color;
+    this.refreshStatus();
+  }
+
+  private refreshStatus(): void {
+    const cleared = this.threatText.includes('已肃清');
+    const posture = this.lastPosture;
+    const state = cleared ? 'cleared' : this.lastBoss || posture === 'assault' ? 'assault' :
+      posture === 'mass' || posture === 'advance' ? 'warning' :
+      posture === 'withdraw' ? 'withdraw' : 'normal';
+    this.root.dataset.state = state;
+    this.postureText.textContent = cleared ? '敌军已肃清' :
+      this.lastBoss ? '首领战 · 总攻锁定' : posture ? `敌军${POSTURE_CN[posture] ?? '行动中'}` : '战场待命';
+    this.tierText.textContent = cleared ? '' : this.threatText.replace(/^敌军攻势：/, '攻势：');
+    this.tierText.style.color = this.threatColor;
+    this.tierText.style.display = this.tierText.textContent ? 'inline' : 'none';
+  }
+
   update(s: DayClockState): void {
-    if (s.elapsedS !== this.last.elapsed) {
-      this.timeMain.textContent = `落地 +${fmt(s.elapsedS)}`;
+    const now = clock12(s.hour);
+    if (now.minuteOfDay !== this.lastMinute) {
+      this.lastMinute = now.minuteOfDay;
+      this.meridiem.textContent = now.meridiem;
+      this.timeText.textContent = now.time;
+      const hAngle = (now.minuteOfDay % 720) / 2;
+      const mAngle = (now.minuteOfDay % 60) * 6;
+      this.hourHand.setAttribute('transform', `rotate(${hAngle} 40 40)`);
+      this.minuteHand.setAttribute('transform', `rotate(${mAngle} 40 40)`);
     }
-    if (s.hour !== this.last.hour || s.day !== this.last.day) {
-      const hh = Math.floor(s.hour);
-      const mm = Math.floor((s.hour - hh) * 60);
-      this.timeWorld.textContent = `游戏内 ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} · 第${s.day + 1}天`;
+    if (s.day !== this.lastDay) {
+      this.lastDay = s.day;
+      this.dayText.textContent = `第${s.day + 1}天`;
     }
-    if (s.contactS !== this.last.contact || s.assaultS !== this.last.assault) {
+    const second = Math.floor(s.elapsedS);
+    if (second !== this.lastElapsed) {
+      this.lastElapsed = second;
+      this.timeMain.textContent = `落地 +${elapsed(second)}`;
+    }
+    if (s.contactS !== this.lastContact || s.assaultS !== this.lastAssault) {
+      this.lastContact = s.contactS;
+      this.lastAssault = s.assaultS;
       const parts: string[] = [];
-      if (s.contactS >= 0) parts.push(`接敌 ${fmt(s.contactS)}`);
-      if (s.assaultS >= 0) parts.push(`总攻 ${fmt(s.assaultS)}`);
-      this.timeEvents.textContent = parts.join(' ｜ ');
+      if (s.contactS >= 0) parts.push(`接敌 +${elapsed(s.contactS)}`);
+      if (s.assaultS >= 0) parts.push(`总攻 +${elapsed(s.assaultS)}`);
+      this.timeEvents.textContent = parts.join(' · ');
     }
-    if (s.p !== this.last.p || s.posture !== this.last.posture) {
-      const pct = Math.round(Math.max(0, Math.min(1, s.p)) * 100);
-      const cn = POSTURE_CN[s.posture] ?? s.posture;
-      this.barLabelL.textContent = `事态 ${pct}% · ${cn}${s.boss ? '（Boss 总攻锁定）' : ''}`;
-      this.barFill.style.width = `${pct}%`;
-      this.barFill.style.background = POSTURE_COLOR[s.posture] ?? '#7f8fa6';
+    if (s.posture !== this.lastPosture || s.boss !== this.lastBoss) {
+      this.lastPosture = s.posture;
+      this.lastBoss = s.boss;
+      this.refreshStatus();
     }
-    this.last = { p: s.p, posture: s.posture, elapsed: s.elapsedS, hour: s.hour, day: s.day, contact: s.contactS, assault: s.assaultS };
   }
 
   dispose(): void {
-    this.barRoot.remove();
-    this.clockRoot.remove();
+    this.root.remove();
+    this.historyRoot.remove();
   }
 }

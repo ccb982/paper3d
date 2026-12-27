@@ -218,7 +218,7 @@ export class EnemyBase extends CharacterBase implements SwarmCarrier {
     const dx = s.dirX, dz = s.dirZ;
     if (this.moveTarget && s.source === 'formation') {
       const d = Math.hypot(this.moveTarget.x - this.entity.position.x, this.moveTarget.z - this.entity.position.z);
-      if (d < 0.55) {
+      if (d < (s.stopRadius ?? 0.55)) {
         this.controller.moveDir.x = 0;
         this.controller.moveDir.y = 0;
         return;

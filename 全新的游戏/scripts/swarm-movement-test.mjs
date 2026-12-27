@@ -5,6 +5,7 @@ import {Buffer} from 'node:buffer';
 
 const code=String.raw`
 import assert from 'node:assert/strict';
+import {KIND} from './src/systems/swarm/TerrainSemantics';
 import {RasterMap} from './src/services/map/RasterMap';
 import {ENEMY_ROSTER as roster} from './src/config/enemyRoster';
 import {DEFAULT_DIFFICULTY} from './src/systems/difficulty/profile';
@@ -61,6 +62,7 @@ const hooks={playerX:player.x,playerZ:player.z,shipX:ship.x,shipZ:ship.z,camForw
 const radius=(x,z)=>Math.hypot(x-ship.x,z-ship.z);
 const times=[], decisionTimes=[], longSearch=[];
 const reached10=new Set();
+const marks={ground:new Set(),peakOrders:new Set(),onPeak:new Set(),onPlateau:new Set(),behindWall:new Set()};
 let peakTime=0, peakAt=0, peakUnits=0;
 const dt=.05;
 for(let i=1; i<=seconds/dt; i++){
@@ -81,6 +83,20 @@ for(let i=1; i<=seconds/dt; i++){
     let outside=0;
     for(let j=0;j<p.count;j++){
       assert.ok(Number.isFinite(p.x[j]+p.y[j]+p.z[j]));
+      const sq=swarm.squads.squadOf(p.swarmUid[j]);
+      if(sq?.leaderUid===p.swarmUid[j] && !p.isAir[j] && !sq.builders){
+        const q={x:p.x[j],z:p.z[j]}, c=cores.get(sq.id)?.hold?.cover;
+        if(c && swarm.data.shelters(c,player,q))marks.behindWall.add(sq.id);
+        if(roster[sq.mobKind]?.tactics?.engine?.mode==='garrison'){
+          marks.ground.add(sq.id);
+          const at=wire.bridge.garrisonOf(sq.id), kind=swarm.data.semantics.kindAt(q.x,q.z);
+          if(at && swarm.data.semantics.kindAt(at.x,at.z)===KIND.Peak)marks.peakOrders.add(sq.id);
+          if(at && cores.stateOf(sq.id)?.execState==='hold' && Math.hypot(q.x-at.x,q.z-at.z)<=8){
+            if(kind===KIND.Peak)marks.onPeak.add(sq.id);
+            if(kind===KIND.Plateau)marks.onPlateau.add(sq.id);
+          }
+        }
+      }
       if(!p.isAir[j] && !table.canStand(p.x[j],p.z[j]))outside++;
       if(assaultAt>0 && radius(p.x[j],p.z[j])<=10)reached10.add(p.swarmUid[j]);
     }
@@ -94,7 +110,9 @@ function stats(arr){
           p99:round(arr[Math.floor(arr.length*.99)]),max:round(arr.at(-1))};
 }
 let near=0, far140=0, assaultFar=0;
-const distant=[];
+const distant=[], posts=[], failures=[];
+const shooters={count:0,hold:0,inRange:0,peak:0,high:0,air:0,atPost:0,inside10:0,protected:0};
+
 // 分开统计总攻中已进舰旁、转驻守后主动离开掩体的单位。排除工兵和护卫。
 const ground={total:0,in10:0,ever10:0,hold:0,maxD:0}, air={...ground};
 for(let i=0;i<p.count;i++){
@@ -102,7 +120,22 @@ for(let i=0;i<p.count;i++){
   const st=cores.stateOf(sq.id);
   near+=+(r<=65); far140+=+(r>140);
   if(r>65 && st?.execState==='assault')assaultFar++;
-  if(assaultAt>0 && !sq.builders && (st?.execState==='assault'||st?.execState==='hold')){
+  const def=roster[sq.mobKind], ranged=!sq.builders && def?.tactics?.engine?.mode==='garrison';
+  if(assaultAt>0 && ranged){
+    const post=wire.bridge.garrisonOf(sq.id);
+    const d=post?Math.hypot(post.x-p.x[i],post.z-p.z[i]):Infinity;
+    const inRange=r<=spawner.mobAgentStats(def).range;
+    const kind=swarm.data.semantics.kindAt(p.x[i],p.z[i]);
+    shooters.count++; shooters.hold+=+(st?.execState==='hold'); shooters.inRange+=+inRange;
+    shooters.peak+=+(!p.isAir[i]&&kind===KIND.Peak);
+    shooters.high+=+(!p.isAir[i]&&kind===KIND.Plateau);
+    shooters.air+=p.isAir[i];shooters.atPost+=+(d<=8);shooters.inside10+=+(r<=10);
+    const c=cores.get(sq.id)?.hold?.cover;
+    if(c&&swarm.data.shelters(c,player,{x:p.x[i],z:p.z[i]}))shooters.protected++;
+    if(sq.leaderUid===p.swarmUid[i]&&post)posts.push([sq.id,post.why,Math.round(post.x),Math.round(post.z)]);
+    if(!inRange||d>8||r<=10||st?.execState!=='hold')failures.push([sq.id,st?.execState,Math.round(r),Math.round(d),post?.why,p.swarmUid[i]===sq.leaderUid]);
+  }
+  if(assaultAt>0 && !ranged && !sq.builders && (st?.execState==='assault'||st?.execState==='hold')){
     const group=p.isAir[i]?air:ground;
     group.total++;
     if(r<=10) group.in10++;
@@ -119,7 +152,7 @@ for(let i=0;i<p.count;i++){
       Math.round(p.x[i]),Math.round(p.z[i]),st?.followIdx,st?.corridor?.length]);
   }
 }
-console.log(JSON.stringify({seed,seconds,slices,assaultAt,ground,air,firstMelee,peakUnits,count:p.count,recalls:swarm.ledger.recalled,near,far140,assaultFar,distant,
+console.log(JSON.stringify({seed,seconds,slices,assaultAt,ground,air,shooters,observed:Object.fromEntries(Object.entries(marks).map(([k,v])=>[k,v.size])),failures,posts,firstMelee,peakUnits,count:p.count,recalls:swarm.ledger.recalled,near,far140,assaultFar,distant,
   pits,bombs,maxOutside,ms:stats(times),decisionMs:stats(decisionTimes),peakAt,longPerTick:stats(longSearch),
   astar:swarm.feasDbg,nav:swarm.navDbg,orders:wire.bridge.writer.dbg.issued}));
 assert.equal(maxOutside,0);
@@ -133,6 +166,10 @@ if(seconds===600 && [4242,4244,4245].includes(seed) && !assault && !stress){
   assert.ok(swarm.feasDbg.calls<5000);
   assert.equal(swarm.feasDbg.outside,0);
   assert.equal(assaultFar,0);
+  assert.ok(shooters.count>0 && shooters.inside10===0);
+  assert.equal(shooters.hold,shooters.count);
+  assert.equal(shooters.inRange,shooters.count);
+  assert.equal(shooters.atPost,shooters.count);
   assert.ok(ground.total>0 && ground.maxD<=40 && air.maxD<=40);
   for(const group of [ground,air]){
     assert.equal(group.ever10,group.total);

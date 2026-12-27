@@ -5,7 +5,7 @@ import type { Squad, SquadTable } from './SquadTable';
 import { ENGINEER_WORK_R } from './SwarmConfig';
 import { FeasibilityPath } from './nav/LongPath';
 import type { PassTable } from './nav/PassTable';
-import { localStep, canSegment, type LocalGrid } from './nav/LocalStep';
+import { localStep, canSegment, preferTerrain, type LocalGrid } from './nav/LocalStep';
 import { viaClimbPoints, type ViaPt } from './nav/ClimbVia';
 import { coverBlocksLine } from '../../entity/CoverEntity';
 
@@ -14,6 +14,7 @@ export interface NavStep {
   goal: ViaPt;
 }
 type MemberRoute = { path: ViaPt[]; at: number; gx: number; gz: number; idx: number; force: boolean };
+const COVER_STOP_R = 0.12; // 射击孔两侧立柱只有 0.5m 宽，最后一段对准立柱。
 const STOP_R = 0.6; // 与实体的 0.55m 停步线留出余量
 /** ★ 路线覆盖门（用户定 2026-09-27）：路线=命令执行队列的一部分——未执行 ≥80% 不得覆盖
  *  （长短切换/换路型同理）；仅 目标大位移 / 强制救援 / 已执行≥80% 后的停滞 才允许换。 */
@@ -49,7 +50,7 @@ export const CLIMB_ROUTE_STATS = { issued: 0, cleared: 0, kept: 0 };
 export class SquadNavigator {
   /** ★ 寻路代价倍率（注入 SwarmSystem；★ 重构 P1-3：带小队兵种 → L3 兵种亲和折扣） */
   /** ★ P4 重规划计数（白名单探针：队路径重解次数/分钟口径） */
-  readonly dbg = { solves: 0, fail: 0, feasOk: 0, feasBlocked: 0, seg: 0, localOk: 0, localNull: 0, deferred: 0, rescues: 0, detours: 0, memberDetours: 0 };
+  readonly dbg = { solves: 0, fail: 0, feasOk: 0, feasBlocked: 0, seg: 0, localOk: 0, localNull: 0, deferred: 0, rescues: 0, detours: 0, memberDetours: 0, terrainRoutes: 0 };
   /** ★ 失败取证（诊断用）：最近 ensurePath 失败的 起点/目标/结果 */
   readonly dbgFail: { sx: number; sz: number; tx: number; tz: number; res: string }[] = [];
   private noteFail(res: string, tx: number, tz: number): void {
@@ -123,6 +124,14 @@ export class SquadNavigator {
     return !!this.table?.ready && canSegment(this.table, x, z, tx, tz, force).ok;
   }
 
+  /** 单向落差只允许按路线主动下去。分离推挤不得越过回不来的边。 */
+  validLanding(x: number, z: number, tx: number, tz: number, next?: ViaPt): boolean {
+    const t = this.table;
+    if (!t?.ready || !canSegment(t,x,z,tx,tz).ok) return false;
+    if (t.regionAt(x,z) === t.regionAt(tx,tz)) return true;
+    return !!next && t.reachable(tx,tz,next.x,next.z);
+  }
+
   private advance(path: readonly ViaPt[], i: number, x: number, z: number, force: boolean): number {
     i = Math.max(0, Math.min(i, path.length - 1));
     while (i < path.length - 1) {
@@ -170,10 +179,11 @@ export class SquadNavigator {
         let rank = 1;
         for (const other of squad.members.keys()) if (other !== squad.leaderUid && other < uid) rank++;
         const slot = seats[rank];
-        if (slot && this.validStep(x, z, slot.x, slot.z) && Math.hypot(slot.x - x, slot.z - z) < 6 &&
+        if (slot && Math.hypot(slot.x - x, slot.z - z) < 6 && this.validStep(x, z, slot.x, slot.z) &&
+            !coverBlocksLine(x, z, slot.x, slot.z) &&
             !canSegment(this.table!, x, z, slot.x, slot.z).climb) {
           this.dropMemberRoute(uid);
-          return this.toward(x, z, slot, 0.16);
+          return this.toward(x, z, slot, COVER_STOP_R);
         }
       }
       return this.memberStep(uid, x, z, lead.x, lead.z, now, st);
@@ -185,7 +195,8 @@ export class SquadNavigator {
       this.forceRepath(squad.id);
       return null;
     }
-    const step = this.toward(x, z, q, STOP_R);
+    const atCover = st.coverSlots?.length && !st.escape && q === st.corridor?.[st.corridor.length - 1];
+    const step = this.toward(x, z, q, atCover ? COVER_STOP_R : STOP_R);
     if (step && st.climbCred && !q.climbPt) step.goal = { ...q, climb: true, climbPt: st.climbCred };
     return step;
   }
@@ -296,8 +307,10 @@ export class SquadNavigator {
       }
       this.dbg.localNull++;
     }
-    if (reachable && this.feas.find(x, z, gx, gz, path) === 'ok') this.dbg.feasOk++;
-    else this.dbg.feasBlocked++;
+    if (reachable && this.feas.find(x, z, gx, gz, path) === 'ok') {
+      this.dbg.feasOk++;
+      if (this.weighted && !member && preferTerrain(this.localGrid(id)!,x,z,path)) this.dbg.terrainRoutes++;
+    } else this.dbg.feasBlocked++;
     return { path, force: false };
   }
 
@@ -331,10 +344,11 @@ export class SquadNavigator {
     const changed = st.routeLeader !== squad.leaderUid;
     const forced = this.repath.has(squad.id) || changed;
     const tail = path?.[path.length - 1];
-    const ended = tail && Math.hypot(tail.x - x, tail.z - z) <= STOP_R;
+    const stop = st.coverSlots?.length ? COVER_STOP_R : STOP_R;
+    const ended = tail && Math.hypot(tail.x - x, tail.z - z) <= (st.escape ? STOP_R : stop);
     const working = st.order.mission === 'build' && d <= ENGINEER_WORK_R;
     // 已在件位停步范围内时，即使被挤到格边另一侧也不需要跨边，施工计时仍归工兵管理器。
-    if (d <= STOP_R && (working || this.validStep(x, z, tgt.x, tgt.z))) {
+    if (d <= stop && (working || this.validStep(x, z, tgt.x, tgt.z))) {
       st.watch = undefined; st.escape = false;
       st.corridor = undefined; st.climbCred = undefined; st.followIdx = st.tgtIdx = undefined;
       this.repath.delete(squad.id);
@@ -350,7 +364,8 @@ export class SquadNavigator {
       st.stallAt = now; st.stallD = d;
     }
     const late = !!path && (st.followIdx ?? 0) >= (path.length - 1) * ROUTE_REPLACE_PROGRESS;
-    const retarget = moved > NAV.RETARGET_DIST || (moved > STOP_R && late && now - st.stallAt >= NAV.STALL_S);
+    const retarget = moved > NAV.RETARGET_DIST || (!!st.coverSlots?.length && moved > STOP_R) ||
+      (moved > stop && late && now - st.stallAt >= NAV.STALL_S);
     if (!forced && !stuck && !retarget && tail && !ended) return;
     if (!forced && !retarget && !tail && st.pathFailedAt > 0 && now - st.pathFailedAt < NAV.FAIL_COOLDOWN_S) return;
     if (!this.take(now, false)) return;
@@ -426,6 +441,7 @@ export class SquadNavigator {
         u.controlSource = 'swarm';
         u.applySteer({
           dirX: step?.dx ?? 0, dirZ: step?.dz ?? 0, speed: u.moveSpeed > 0 ? u.moveSpeed : 2.5,
+          stopRadius: state.coverSlots?.length ? COVER_STOP_R : undefined,
           source: 'formation', targetX: x, targetY: 0, targetZ: z,
           climb: q?.climb, climbPt: q?.climbPt,
         });

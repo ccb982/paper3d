@@ -1389,12 +1389,13 @@ export class WorldMode implements IGameMode {
       const y = (-vec.y * 0.5 + 0.5) * window.innerHeight;
       // 只显示实际造成的伤害（大于0），并且没有被闪避/格挡免疫
       if (payload.damage > 0) {
-        const type = payload.crit ? 'crit' : 'normal';
-        this.worldUIManager.showFloatingText(x, y - 30, String(payload.damage), type);
+        const friendly = target === this.player || target.camp === 'ally' || target.camp === 'player';
+        const type = friendly ? 'hurt' : payload.crit ? 'crit' : 'normal';
+        this.worldUIManager.showFloatingText(x, y - 30, friendly ? `−${payload.damage}` : String(payload.damage), type);
       } else if (payload.dodged) {
-        this.worldUIManager.showFloatingText(x, y - 30, 'Miss', 'miss');
+        this.worldUIManager.showFloatingText(x, y - 30, '闪避', 'miss');
       } else if (payload.blocked) {
-        this.worldUIManager.showFloatingText(x, y - 30, 'Blocked', 'normal');
+        this.worldUIManager.showFloatingText(x, y - 30, '格挡', 'block');
       }
     });
     // ★ 击杀结算：无人机与杂兵分流（无人机损毁 = 清空槽位 + 从编队移除）
@@ -1460,7 +1461,7 @@ export class WorldMode implements IGameMode {
     this.shipDamagedUnsub = eventBus.on('ship_damaged', (payload) => {
       this.worldUIManager?.triggerShipAlert(payload.damage, payload.destroyed);
       const sp = this.ship?.position;
-      if (sp) this.showFloatingAt(sp.x, sp.y + 3.2, sp.z, `-${payload.damage}`, 'crit');
+      if (sp) this.showFloatingAt(sp.x, sp.y + 3.2, sp.z, `−${payload.damage}`, 'hurt');
     });
     // ★ 祖宗放置：使用「祖宗」→ 从枪口沿准星发射祖宗弹，命中/落地生成站桩友军
     this.sentinelSummonUnsub = eventBus.on('sentinel_summon', () => {
@@ -4587,7 +4588,7 @@ export class WorldMode implements IGameMode {
   /** ★ 回收指定槽位友军（槽位被卸载/替换/损毁）：销毁对应无人机（池固定 12 格，索引不移位）。
    *  装备类槽位无对应实体，安全 no-op。 */
   /** 世界坐标 → 屏幕浮动文字（距相机 >20m 不显示，与伤害数字同 LOD 口径） */
-  private showFloatingAt(x: number, y: number, z: number, text: string, type: 'normal' | 'crit' | 'heal' | 'miss' | 'pickup'): void {
+  private showFloatingAt(x: number, y: number, z: number, text: string, type: 'normal' | 'crit' | 'hurt' | 'heal' | 'miss' | 'block' | 'pickup'): void {
     if (!this.camera || !this.worldUIManager) return;
     const cam = this.camera.position;
     const dx = x - cam.x, dz = z - cam.z;

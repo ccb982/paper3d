@@ -45,7 +45,7 @@ export function driveAgent(host: DriveHost, i: number, dt: number, now: number):
       const step = p.stepAgent(i, dx / (d || 1), dz / (d || 1),
         p.core[i].climbing ? v : Math.min(v, d / subDt), subDt, now, plan?.goal.climb, plan?.goal.climbPt);
       const tx = Math.fround(x + step.dx), tz = Math.fround(z + step.dz);
-      if (!air && !host.nav.validStep(x, z, tx, tz)) {
+      if (!air && !host.nav.validLanding(x, z, tx, tz, plan?.goal)) {
         p.y[i] = y;
         break;
       }
@@ -59,7 +59,7 @@ export function driveAgent(host: DriveHost, i: number, dt: number, now: number):
       if (!step.dx && !step.dz && !step.climbing) break;
     }
   }
-  if ((_sep.x || _sep.z) && (air || host.nav.validStep(p.x[i], p.z[i],
+  if ((_sep.x || _sep.z) && (air || host.nav.validLanding(p.x[i], p.z[i],
     Math.fround(p.x[i] + _sep.x), Math.fround(p.z[i] + _sep.z)))) {
     p.shiftAgent(i, _sep.x, _sep.z);
   }

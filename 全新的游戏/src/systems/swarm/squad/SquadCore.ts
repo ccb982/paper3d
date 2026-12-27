@@ -35,6 +35,7 @@ export interface SquadDrivePorts {
   shipPoint?(): { x: number; z: number } | null;
   /** ★ 驻守：附近掩体查询（掩体表；毁件自然消失 → 触发后撤） */
   coversNear?(x: number, z: number, r: number): readonly import('../../../entity/CoverEntity').CoverSite[];
+  guardSlot?(id: number, anchor: { x: number; z: number }, q: { x: number; z: number }): boolean;
   shelter?(cover: import('../../../entity/CoverEntity').CoverSite, threat: { x: number; z: number }, slot: { x: number; z: number }): boolean;
   /** ★ 驻守：玩家位（近旁时用玩家做参照 + 掩体检测） */
   playerPoint?(): { x: number; z: number } | null;
@@ -176,6 +177,7 @@ export class SquadCore {
           guard: o.mission === 'garrison',
           project: (x, z) => {
             const q = o.source !== 'player' && port.movementGoal ? port.movementGoal(this.id, x, z) : { x, z };
+            if (o.mission === 'garrison' && port.guardSlot && !port.guardSlot(this.id, engT, q)) return null;
             return port.canReach && !port.canReach(this.id, q.x, q.z) ? null : q;
           },
           anchor: { x: engT.x, z: engT.z },   // ★ 指定驻守件点：走进岗哨（用户定 2026-09-30）

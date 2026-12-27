@@ -19,7 +19,10 @@ import type { BattlePosture } from '../Posture';
 import { PostureFn } from '../PostureFn';
 import { TerrainSemantics, L1_R, R_MAX } from '../TerrainSemantics';
 import { type TacticalCtx, scoreFor, scoreTileAt } from '../engine/UnitScoring';
-import { rangedGarrisonSpot } from '../engine/RangedManager';
+import { rangedGarrisonSpot, type GarrisonQuery, type GarrisonSite } from '../engine/RangedManager';
+import { shieldsTorso, type CoverSite } from '../../../entity/CoverEntity';
+import { coveredSlots } from '../squad/HoldCover';
+import type { Pt } from '../CoverGeom';
 import { flyerSupportSpot } from '../engine/FlyerManager';
 import { CoverTables } from './CoverTables';
 import { PlanData } from './PlanData';
@@ -30,7 +33,6 @@ import { makeCombatCreationPort, makeEngineerPort } from './Ports';
 import { FortifyPlanner, NEED_DONE } from '../FortifyPlanner';
 import { angleOfPoint, secOfPoint, clampAngleToSector } from '../Sectors';
 import type { EngineerPort } from '../engine/EngineerManager';
-import { hasCoverFrom } from '../UnitTactics';
 import { canSegment } from '../nav/LocalStep';
 import { setSteerTable } from '../../../entity/SteerPick';
 import type { UnitRole, SquadType } from '../../../entity/SwarmUnit';
@@ -433,8 +435,11 @@ export class SwarmData {
           heightAt: (x: number, z: number) => smp0.heightAt(raster, x, z),
           bonus: this.covers.bonusCached(),
           waterAt: (x, z) => this.isWaterAt(x, z), isDugAt: (x, z) => this.holeMask.isDug(x, z),
-          // ★ D7-2 掩体遮挡（参照=舰；实体掩体 LOS + 地形掩体）——近寻路消费
-          coverFromAt: (x, z) => hasCoverFrom(this.lastShipX, this.lastShipZ, x, z, this.covers.blocker),
+          // 路线只认玩家方向的实墙遮挡。地形遮挡与战壕另有独立特征。
+          coverFromAt: (x, z) => this.holeTable.covers.some(c =>
+            (x-c.x)**2 + (z-c.z)**2 <= 25 && shieldsTorso(c,
+              { x:playerX, z:playerZ, y:this.passTable.heightAt(playerX,playerZ)+1.6 },
+              { x, z, y:this.passTable.heightAt(x,z)+1.5 })),
           ship: hasShip0 ? { x: shipX, z: shipZ } : { x: plan.cx, z: plan.cz },
           player: { x: playerX, z: playerZ },
           p: this.postureP, posture: this.battlePosture,
@@ -651,12 +656,12 @@ export class SwarmData {
   }
 
   /** ★ 近寻路分（D7）：有队 → 按该队兵种策略（近战/远程/工兵各自消费）；无上下文 → null */
-  scoreForSquad(sid: number, x: number, z: number): number | null {
+  scoreForSquad(sid: number, x: number, z: number, route = false): number | null {
     if (!this.tacticCtx) return null;
     const squad = this.swarm.squads.get(sid);
     // 生成池和行动职责分离。能施工的盾类用工兵的背坡/掩体系数。
     const type = squad?.builders ? 'logistics' : squad?.type ?? 'mixed';
-    return scoreFor(type, this.tacticCtx, x, z, this.viewPX, this.viewPZ);
+    return scoreFor(type, this.tacticCtx, x, z, this.viewPX, this.viewPZ, route);
   }
 
   /** ★ parity 断言用：同上下文复算 mixed */
@@ -673,19 +678,36 @@ export class SwarmData {
     return flyerSupportSpot({ x, z }, this.planning.ship(), id);
   }
 
-  /** ★ 远程部署位（D7 接线）：高地+岗哨驻守位（**限本队防区**；可达优先，近位不可达才 forced） */
-  rangedGarrison(sid: number, x: number, z: number): { x: number; z: number; forced: boolean } | null {
+  /** 只有已经物化的活墙提供几何保护。规划掩体、待建件和战壕只影响地形偏好。 */
+  coverSitesNear(x: number, z: number, r: number): readonly CoverSite[] {
+    return this.holeTable.covers.filter(c => c.hp > 0 && (c.x-x)**2 + (c.z-z)**2 <= r*r);
+  }
+
+  shelters(c: CoverSite, threat: Pt, slot: Pt): boolean {
+    const raster = RasterMap.current;
+    if (!raster) return false;
+    return shieldsTorso(c,
+      { ...threat, y: raster.surfaceHeightAt(threat.x,threat.z) + 1.6 },
+      { ...slot, y: raster.surfaceHeightAt(slot.x,slot.z) + 1.5 });
+  }
+
+  rangedGarrison(sid: number, x: number, z: number,
+    opts: Pick<GarrisonQuery,'range'|'standoff'|'occupied'|'previous'|'airHeight'>): GarrisonSite | null {
     const ctx = this.tacticCtx;
-    if (!ctx) return null;
+    if (!ctx || !ctx.facts.isReady) return null;
     const rec = this.swarm.squads.get(sid);
-    const lead = rec ? rec.members.get(rec.leaderUid) : undefined;
-    const from = lead ? { x: lead.x, z: lead.z } : { x, z };
-    const ship = this.planning.ship();
-    return rangedGarrisonSpot(ctx, from, ship, 180, 4, secOfPoint(from.x, from.z, ship.x, ship.z), {
-      ring: this.ring,
-      reachable: (px, pz) => this.swarm.reachFrom(sid, px, pz),
-      hasCover: (px, pz) => this.fortify.countNear(px, pz, 6) > 0,
-    });
+    const from = rec?.members.get(rec.leaderUid) ?? { x, z };
+    const ship = this.planning.ship(), assault = this.battlePosture === 'assault';
+    const reachable = (px: number,pz: number) => !!opts.airHeight ||
+      (this.swarm.reachFrom(sid,px,pz) && this.canAdvanceFrom(px,pz) && !this.isWaterAt(px,pz));
+    const secured: Pt[] = [];
+    if (!opts.airHeight) {
+      for (const c of this.coverSitesNear(ship.x,ship.z,assault ? opts.range + 5 : 190)) {
+        secured.push(...coveredSlots(c, ctx.player, { shelter: (wall,ref,q) => this.shelters(wall,ref,q) }));
+      }
+    }
+    return rangedGarrisonSpot(ctx,from,secOfPoint(from.x,from.z,ship.x,ship.z),
+      { ...opts, secured, reachable, ring: assault ? undefined : this.ring });
   }
 
   /** ★ 水域查询（地形真相：地块角色 liquid；用户定 2026-09-25 三张表原则） */

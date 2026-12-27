@@ -1,0 +1,35 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Combat HUD QA</title>
+<style>body{margin:0;background:radial-gradient(ellipse at 55% 45%,#69775e,#26312e 80%);font-family:"Microsoft YaHei",sans-serif}</style>
+<script type="module">
+import './src/ui/shared/ui-styles.css';
+import {createNewSession} from './src/core/Session';
+import {ItemManager} from './src/systems/inventory/ItemManager';
+import {WorldUIManager} from './src/ui/world/WorldUIManager';
+const session=createNewSession(1234), items=new ItemManager(session,{baseAvailable:true});
+const world=new WorldUIManager(session,items,null,{worldSeed:1234});
+world.minimap.update=()=>{};world.navHints.update=()=>{};
+window.checkWorld=world;
+const slots=[{id:'ifrit_residual_flame',name:'小火龙的残焰',count:7,iconId:'ifrit_residual_flame',selected:true,key:'1'},{id:'gummy_honey_candy',name:'古米的蜂蜜糖',count:3,iconId:'gummy_honey_candy',selected:false,key:'2'},...Array.from({length:4},(_,i)=>({id:'',name:'',count:0,iconId:'',selected:false,key:String(i+3)}))];
+const allies=[{id:'a',name:'友军 A',itemId:'ifrit_residual_flame',hp:80,maxHp:100,slot:0},{id:'b',name:'友军 B',itemId:'gummy_honey_candy',hp:24,maxHp:100,slot:1}];
+const ctx={playerPosition:{x:0,z:0},cameraYaw:0,entities:[],swarm:null,playerStats:{hp:105,maxHp:105},quickSlots:slots,allies,nearbyItem:null};
+window.checkCtx=ctx;
+world.update(.016,ctx);
+ctx.playerStats.hp=63;world.update(.016,ctx);
+const damage=document.querySelector('.combat-player-change').textContent==='-42'&&document.querySelector('.combat-player-vignette').dataset.feedback==='hurt';
+world.showFloatingText(600,305,'248','normal');
+world.showFloatingText(760,265,'512','crit');
+world.showFloatingText(490,430,'−125','hurt');
+world.showFloatingText(810,430,'+35','heal');
+world.showFloatingText(880,340,'格挡','block');
+world.showFloatingText(430,480,'闪避','miss');
+world.showFloatingText(940,470,'访客离开','miss');
+world.setAssaultBanner('敌军来袭',true);
+world.triggerShipAlert(32);
+world.showEnemyGroupWarning(7);
+world.setDangerVignette(.8);
+world.showVisitorNotice('访客到达',3);
+world.showNotice('任务进度已更新',3);
+world.setBoardPrompt(true,'进入舰船');
+world.update(.016,ctx);
+Object.assign(document.body.dataset,{ready:'true',damage:String(damage),noticeCount:String(document.querySelectorAll('.combat-alert').length)});
+</script></html>

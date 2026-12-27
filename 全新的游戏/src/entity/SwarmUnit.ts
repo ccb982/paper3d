@@ -215,6 +215,8 @@ export function squadBucket(type: SquadType): DirectiveRoleBucket {
 
 /** ★ 移动意图（Brain → Simulate 下发；hold 语义） */
 export interface SteerIntent {
+  /** 近距离掩体槽位用更小的停步半径。 */
+  stopRadius?: number;
   /** 单位方向（0,0 = 停） */
   dirX: number;
   dirZ: number;

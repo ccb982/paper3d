@@ -25,6 +25,8 @@ import {
   type TurnGeometry, type WalkTurnOptions,
 } from '../walkServo/turnPlanner';
 import { allocatePlantedYaw, PLANTED_YAW_HIP_MAX } from '../walkServo/turnYaw';
+import { resolveTurnDoubleEnd, resolveTurnSingleSupportTarget } from '../walkServo/stepCommand';
+import { allocateTwoFootCop, comCenterTarget, turnSupportInnerLocal } from '../walkServo/supportCommand';
 import { propose, PRI } from '../proposalBus';
 
 const envNum = (k: string, d: number): number => {
@@ -449,32 +451,6 @@ export class FastWalkEngine {
    * 转向模式的 COM/身体中心参考：在“路径中心 + 随朝向旋转的局部横向摆动”上取
    * 位置与一二阶导数（世界系），供 2D DCM 跟踪与骨盆 IK 目标使用。
    */
-  /**
-   * 脚掌名义支撑矩形内、朝 center 方向且留 margin 的点（双支撑换重 COM 目标）。
-   * 在“脚局部坐标系”（脚长 L 沿脚朝向、脚宽 W 侧向）里求矩形射线交，再转回世界：
-   * 不依赖刚落脚时 Stage0 只有足跟/局部接触点的残缺 support bounds，也不会把两轴半宽相加。
-   */
-  private turnSupportInner(
-    foot: { x: number; z: number; yaw?: number }, center: P2, margin: number,
-  ): P2 {
-    const yaw = Number.isFinite(foot.yaw) ? foot.yaw! : 0;
-    const c = Math.cos(yaw), s = Math.sin(yaw);
-    const dx = center.x - foot.x, dz = center.z - foot.z;
-    // 世界向量 → 脚局部（local +x=脚朝向，local +z=脚侧向）
-    const lu = c * dx - s * dz, lv = s * dx + c * dz;
-    const m = Math.max(0.005, margin);
-    const hL = Math.max(0.02, this.footLocalL - m);
-    const hW = Math.max(0.008, this.footLocalW - m);
-    const len = Math.hypot(lu, lv);
-    if (len < 1e-4) return { x: foot.x, z: foot.z };
-    const ux = lu / len, uz = lv / len;
-    const tu = Math.abs(ux) > 1e-9 ? hL / Math.abs(ux) : Infinity;
-    const tv = Math.abs(uz) > 1e-9 ? hW / Math.abs(uz) : Infinity;
-    const t = Math.max(0, Math.min(len, tu, tv));
-    const ou = ux * t, ov = uz * t;
-    return { x: foot.x + c * ou + s * ov, z: foot.z - s * ou + c * ov };
-  }
-
   /** 转向腿 IK heading：把髋/踝 yaw 分工交给命令层 authority（非转向模式 = 0）。 */
   private turnSolveHeading(side: SingleLegSide, footYaw: number, pelvisYaw: number): number {
     if (!this.turnMode || !this.turnGeom) return 0;
@@ -527,16 +503,19 @@ export class FastWalkEngine {
         const newF = this.anchors[this.stance]?.foot;
         const oldF = this.anchors[this.swing]?.foot ?? newF;
         if (newF) {
-          // 准静态换重终点 = 新支撑脚支撑矩形内、朝旧支撑脚方向的留 margin 点：
-          // 在两脚心连线上（避开不可控法向），且比脚心更靠近旧脚，给 COM 到达后留脚心处 CoP 的制动余量。
-          const oldCenter = oldF ? { x: oldF.x, z: oldF.z } : geom.center0;
-          const centerAfter = Math.max(0, envNum('SQC_FAST_TURN_DOUBLE_CENTER_AFTER_YAW', 1.4));
-          // 最后一步的双支撑要交给 hold/站立（交接口径是立姿中心），不用新脚脚心目标。
-          const useCenter = envNum('SQC_FAST_TURN_DOUBLE_TARGET_CENTER', 0) !== 0
-            || (centerAfter > 0 && Math.abs(psi) >= centerAfter && this.completedSteps < this.maxSteps);
-          const end = useCenter
-            ? { x: newF.x, z: newF.z }
-            : this.turnSupportInner(newF, oldCenter, innerMargin);
+          // 准静态换重终点由 stepCommand 决策：高 yaw/非末步用新脚脚心，否则朝旧脚留边内缘点。
+          const { end } = resolveTurnDoubleEnd({
+            newFoot: newF,
+            oldFoot: oldF,
+            center0: geom.center0,
+            psi,
+            isLastStep: this.completedSteps >= this.maxSteps,
+            forceCenter: envNum('SQC_FAST_TURN_DOUBLE_TARGET_CENTER', 0) !== 0,
+            centerAfterYaw: Math.max(0, envNum('SQC_FAST_TURN_DOUBLE_CENTER_AFTER_YAW', 1.4)),
+            innerMargin,
+            localL: this.footLocalL,
+            localW: this.footLocalW,
+          });
           const startF = this.turnDoubleStart ?? { x: oldF?.x ?? end.x, z: oldF?.z ?? end.z };
           const dur = Math.max(0.25, envNum('SQC_FAST_TURN_SHIFT_T', 0.25));
           const u = clamp(this.modeT / dur, 0, 1);
@@ -569,18 +548,28 @@ export class FastWalkEngine {
               this.turnComI.x = clamp(this.turnComI.x + kiC * (fx - com.x) * dtI, -0.08, 0.08);
               this.turnComI.z = clamp(this.turnComI.z + kiC * (fz - com.z) * dtI, -0.08, 0.08);
             }
-            P = {
-              x: P.x + clamp(kCenter * (fx - com.x) - kdC * (com.vx ?? 0) + this.turnComI.x, -capC, capC),
-              z: P.z + clamp(kCenter * (fz - com.z) - kdC * (com.vz ?? 0) + this.turnComI.z, -capC, capC),
-            };
+            P = comCenterTarget({
+              base: P, foot: { x: fx, z: fz }, com, kp: kCenter, kd: kdC, clamp: capC,
+              integ: { x: this.turnComI.x, z: this.turnComI.z },
+            });
           }
         }
       } else {
         const side = this.mode === 'hold' ? this.stance : frameStance;
         const f = this.anchors[side]?.foot;
-        // 单支撑/摆动期 COM 目标 = 当前支撑脚脚心：实测脚底 CoP 基本钉在脚心附近，
-        // 参照离脚心太远会变成无控倒立摆（COM 朝远离脚心方向加速）；也避免 center0 落在脚掌内时被误当成目标。
-        P = f ? { x: f.x, z: f.z } : { ...geom.center0 };
+        // 单支撑/摆动期 COM 目标 = 当前支撑脚脚心；高 yaw 摆动期叠加摆动腿质量前馈（stepCommand）。
+        const baseStance: P2 = f ? { x: f.x, z: f.z } : { ...geom.center0 };
+        const swingFoot = (this.swingTarget ?? this.anchors[this.swing]?.foot) as P2 | null | undefined;
+        const single = resolveTurnSingleSupportTarget({
+          stanceFoot: baseStance,
+          swingFoot: swingFoot ?? null,
+          swingCompGain: Math.max(0, envNum('SQC_FAST_TURN_SWING_COM_COMP', 0)),
+          swingCompClamp: Math.max(0, envNum('SQC_FAST_TURN_SWING_COM_COMP_CLAMP', 0.05)),
+          minAbsPsi: Math.max(0, envNum('SQC_FAST_TURN_SWING_COM_COMP_MIN_YAW', 1.4)),
+          psi,
+          enabled: this.mode === 'swing',
+        });
+        P = single.target;
         // 单支撑 COM 闭环回中（命令层目标修正）：抵消旋转后腿/躯干质量造成的 COM—脚心静偏移，
         // 否则大 yaw 角下 COM 会骑到脚掌边缘，落地后双支撑无解。
         const kCenterSwing = Math.max(0, envNum('SQC_FAST_TURN_COM_CENTER_SWING_K', 0));
@@ -1314,6 +1303,22 @@ export class FastWalkEngine {
       this.ikPos, this.ikQ, anchorStance.foot.y, stanceFixX, stanceFixZ,
       this.turnSolveHeading(frameStance, anchorStance.foot.yaw, worldAngles(this.ikQ)[1]),
     );
+    // 单支撑高 yaw：按“支撑脚实测心 → COM”的局部左向误差给支撑腿髋 roll qRef 偏置，
+    // 把 COM 拉回支撑脚心（命令层姿态/移重，PD 出力）；避免 COM 骑脚宽边缘进入单支撑即倒。
+    let singleHipRollAdd = 0;
+    if (this.turnMode && this.mode === 'swing') {
+      const kRoll = Math.max(0, envNum('SQC_FAST_TURN_SINGLE_HIP_ROLL_K', 0));
+      const psiNow = turnRef?.psi ?? 0;
+      if (kRoll > 0 && Math.abs(psiNow) >= Math.max(0, envNum('SQC_FAST_TURN_SINGLE_HIP_ROLL_MIN_YAW', 1.4))) {
+        const fm = st.feet[frameStance === 'l' ? 0 : 1];
+        const fx = fm && fm.contact ? fm.footX : anchorStance.foot.x;
+        const fz = fm && fm.contact ? fm.footZ : anchorStance.foot.z;
+        const lx = Math.sin(pelvisAngles[1]), lz = Math.cos(pelvisAngles[1]);
+        const errLeft = (fx - st.comX) * lx + (fz - st.comZ) * lz;
+        const maxRoll = Math.max(0.01, envNum('SQC_FAST_TURN_SINGLE_HIP_ROLL_MAX', 0.09));
+        singleHipRollAdd = clamp(kRoll * errLeft, -maxRoll, maxRoll);
+      }
+    }
 
     const stopIntent = this.stopRequested || this.stopBiasActive || this.slipStop
       || (this.maxSteps > 0 && this.completedSteps >= this.maxSteps - 1);
@@ -1387,8 +1392,10 @@ export class FastWalkEngine {
           const captureX = predicted.x + predicted.vx / omegaP;
           const captureZ = predicted.z + predicted.vz / omegaP;
           let corrX = 0, corrZ = 0;
-          if (isArc) {
-            const cap = Math.max(0, envNum('SQC_FAST_TURN_CAPTURE_CORR', 0.035));
+          const capInPlace = Math.max(0, envNum('SQC_FAST_TURN_INPLACE_CAPTURE_CORR', 0));
+          if (isArc || capInPlace > 0) {
+            // 落地预测参与落点：把触地捕获点偏差有界叠加到槽位落点（原地也支持，保留槽位意图）
+            const cap = isArc ? Math.max(0, envNum('SQC_FAST_TURN_CAPTURE_CORR', 0.035)) : capInPlace;
             corrX = clamp(captureX - targetXPlan, -cap, cap);
             corrZ = clamp(captureZ - targetZPlan, -cap, cap);
             targetXPlan += corrX;
@@ -1555,6 +1562,16 @@ export class FastWalkEngine {
         this.ikPos, this.ikQ, anchorStance.foot.y, stanceFixX, stanceFixZ,
         this.turnSolveHeading(frameStance, anchorStance.foot.yaw, worldAngles(this.ikQ)[1]),
       );
+      if (singleHipRollAdd !== 0) {
+        const a = stanceSolution.angles;
+        stanceSolution = {
+          reachError: stanceSolution.reachError,
+          angles: [
+            [a[0]![0]! + singleHipRollAdd, a[0]![1]!, a[0]![2]!],
+            a[1]!, a[2]!,
+          ],
+        };
+      }
       // Actual touchdown event.
       const alignLand = this.alignLandingStep;
       // 微抬预对齐一步可能跨 8~12cm；路径在 u<1 就触地，常停在距目标 2.5~3.5cm 处，
@@ -1799,38 +1816,26 @@ export class FastWalkEngine {
         list = [{ side: c.side, foot: c.f, joints: c.joints, share: 1, cop: clampPt(tx, tz, c.poly) }];
       } else if (contacts.length === 2) {
         const [c1, c2] = contacts as [typeof contacts[number], typeof contacts[number]];
-        const a = clampPt(tx, tz, c1.poly);
-        const b = clampPt(tx, tz, c2.poly);
-        let share2 = 0.5;
-        const vx = b.x - a.x, vz = b.z - a.z;
-        const vv = vx * vx + vz * vz;
-        if (vv > 1e-10) share2 = clamp(((tx - a.x) * vx + (tz - a.z) * vz) / vv, 0, 1);
         // 支撑交接份额必须由实际 LIPM/CoP 目标在两脚之间的投影决定，不能用固定前后份额硬切；
-        // 固定 72%/88% 会在 COM 还没到新脚时强行把载荷推过去，造成支撑脚被拖滑。
+        // 两脚投影/迭代 CoP 分配统一由 supportCommand.allocateTwoFootCop 计算。
+        let share2Min = 0, share2Max = 1;
         if (this.mode === 'transfer' || this.mode === 'double') {
-          share2 = clamp(share2, this.stopRequested ? 0.15 : 0.0, this.stopRequested ? 0.85 : 0.98);
-        } else if (this.mode === 'hold') { const m = envNum('SQC_FAST_HOLD_MIN_SHARE', 0.15); share2 = clamp(share2, m, 1 - m); }
-        else if (this.mode === 'prep') {
+          share2Min = this.stopRequested ? 0.15 : 0.0;
+          share2Max = this.stopRequested ? 0.85 : 0.98;
+        } else if (this.mode === 'hold') {
+          const m = envNum('SQC_FAST_HOLD_MIN_SHARE', 0.15);
+          share2Min = m; share2Max = 1 - m;
+        } else if (this.mode === 'prep') {
           const minShare = envNum('SQC_FAST_PREP_MIN_SHARE', 0.22);
-          share2 = clamp(share2, minShare, 1 - minShare);
+          share2Min = minShare; share2Max = 1 - minShare;
         }
-        // 转向双支撑：两脚 CoP 迭代分配，使加权总 CoP 真正落在目标点（如站立 Stage1 的做法）。
-        // 只把目标按 share 投影到两只脚各一次会让总 CoP 偏离目标（脚心连线外分量丢失），
-        // 倒立摆平衡点就跑不起来；这里在固定 share 下交替修正两脚 CoP，直到加权和命中目标。
-        let aP: P2 = a, bP: P2 = b;
-        if (this.turnMode && share2 > 1e-4 && share2 < 1 - 1e-4) {
-          const w1 = 1 - share2, w2 = share2;
-          for (let it = 0; it < 6; it++) {
-            const ex = tx - (w1 * aP.x + w2 * bP.x);
-            const ez = tz - (w1 * aP.z + w2 * bP.z);
-            if (ex * ex + ez * ez < 1e-10) break;
-            aP = clampPt(aP.x + (ex / w1) * 0.5, aP.z + (ez / w1) * 0.5, c1.poly);
-            bP = clampPt(bP.x + (ex / w2) * 0.5, bP.z + (ez / w2) * 0.5, c2.poly);
-          }
-        }
+        const alloc = allocateTwoFootCop({
+          target: { x: tx, z: tz }, poly1: c1.poly, poly2: c2.poly,
+          share2Min, share2Max, iterate: this.turnMode,
+        });
         list = [
-          { side: c1.side, foot: c1.f, joints: c1.joints, share: 1 - share2, cop: aP },
-          { side: c2.side, foot: c2.f, joints: c2.joints, share: share2, cop: bP },
+          { side: c1.side, foot: c1.f, joints: c1.joints, share: alloc.share1, cop: alloc.cop1 },
+          { side: c2.side, foot: c2.f, joints: c2.joints, share: alloc.share2, cop: alloc.cop2 },
         ];
       }
       const total = list.reduce((acc, q) => ({ x: acc.x + q.share * q.cop.x, z: acc.z + q.share * q.cop.z }), { x: 0, z: 0 });

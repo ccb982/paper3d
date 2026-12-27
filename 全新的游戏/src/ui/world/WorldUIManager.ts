@@ -34,7 +34,7 @@ import type { FinalStats } from '../../services/combat/FinalStats';
 import { loadFtxCached } from '../../services/fx/AssetCache';
 import { compositeFrameToCanvas } from '../shared/ftxFrameToCanvas';
 
-export type FloatingTextType = 'normal' | 'crit' | 'heal' | 'miss' | 'pickup';
+export type FloatingTextType = 'normal' | 'crit' | 'hurt' | 'heal' | 'miss' | 'block' | 'pickup';
 
 
 /** 一条「获得物品」播报条目（底图 + 图标槽 + 名字/数量两行） */
@@ -97,12 +97,13 @@ export class WorldUIManager extends BaseInteractionUI {
   /** ★ 左侧友军编队列表（方舟风：图标 + 血条） */
   private allyHud: AllyHud;
   private interactPrompt: HTMLDivElement;
+  private readonly floatingPool: HTMLDivElement[] = [];
+  private static readonly FLOAT_LIMIT = 64;
   private floatingTexts: {
     el: HTMLDivElement;
     life: number;
     maxLife: number;
     type: FloatingTextType;
-    startY: number;   // 初始 Y 坐标（屏幕像素）
     speed: number;    // 上浮速度
   }[] = [];
   private inventoryPanel: InventoryPanel;
@@ -154,11 +155,12 @@ export class WorldUIManager extends BaseInteractionUI {
   private enemyKillHud = new EnemyKillHud();
   /** ★ 每日进度条（顶部）+ 计时/接敌/总攻时刻（右上角）；用户定 2026-09-30 */
   private dayClock = new DayClockHud();
-  /** ★ 舰船受击报警：顶部大横幅 + 全屏红晕（脉冲闪烁；剩余秒数） */
+  /** 舰船受击报警及共同通知栏（各通道独立时长） */
   private shipAlertEl: HTMLDivElement | null = null;
-  private shipVignetteEl: HTMLDivElement | null = null;
+  private alertStack: HTMLDivElement | null = null;
   /** ★ 自爆单位逼近提醒（边框红晕；强度 0~1 驱动 + 脉冲） */
   private dangerVignetteEl: HTMLDivElement | null = null;
+  private dangerNoticeEl: HTMLDivElement | null = null;
   /** ★ 爆炸闪光（近处爆炸全屏橙白闪） */
   private explosionFlashEl: HTMLDivElement | null = null;
   private shipAlertTimer = 0;
@@ -171,7 +173,6 @@ export class WorldUIManager extends BaseInteractionUI {
   private noticeEl: HTMLDivElement | null = null;
   private noticeTimer = 0;
   /** ★ 敌军攻势档位（顶部小字；systems/difficulty 难度画像） */
-  private enemyScaleEl: HTMLDivElement | null = null;
   /** ★ 舰船遇围警示横幅（顶部红色播报；WorldMode 统计近舰敌军数驱动） */
   private enemyGroupWarnEl: HTMLDivElement | null = null;
   private lastEnemyGroupWarnText = '';
@@ -247,18 +248,12 @@ export class WorldUIManager extends BaseInteractionUI {
       ctx.playerPosition.x, ctx.playerPosition.z, ctx.cameraYaw,
       ctx.shipPosition ?? null, this.mapMarkers,
     );
-    // ★ 舰船受击报警：横幅脉冲闪烁 + 红晕随剩余时间渐隐
+    // 舰船警告独立于角色受伤边缘反馈；仅在最后阶段淡出
     if (this.shipAlertTimer > 0) {
       this.shipAlertTimer -= dt;
-      const pulse = 0.55 + 0.45 * Math.abs(Math.sin(performance.now() / 1000 * 9));
-      if (this.shipAlertEl) this.shipAlertEl.style.opacity = String(pulse);
-      if (this.shipVignetteEl) {
-        const fade = Math.max(0, Math.min(1, this.shipAlertTimer / 1.8));
-        this.shipVignetteEl.style.opacity = String(fade * (0.35 + 0.45 * pulse));
-      }
-      if (this.shipAlertTimer <= 0) {
-        if (this.shipAlertEl) this.shipAlertEl.style.display = 'none';
-        if (this.shipVignetteEl) this.shipVignetteEl.style.display = 'none';
+      if (this.shipAlertEl) {
+        this.shipAlertEl.style.opacity = String(Math.min(1, this.shipAlertTimer * 4));
+        if (this.shipAlertTimer <= 0) this.shipAlertEl.style.display = 'none';
       }
     }
     // ★ 访客到访提示：到时淡出（最后一秒渐隐）
@@ -285,7 +280,7 @@ export class WorldUIManager extends BaseInteractionUI {
     }
     // ★ 航行操船期：战斗 HUD（血条/快捷栏/友军列表）不绘制也不更新
     if (this.combatHudVisible) {
-      this.hud.update(ctx.playerStats.hp, ctx.playerStats.maxHp);
+      this.hud.update(ctx.playerStats.hp, ctx.playerStats.maxHp, dt);
       this.ammoPanel.update(ctx.quickSlots);
       this.allyHud.update(ctx.allies);
     }
@@ -306,71 +301,57 @@ export class WorldUIManager extends BaseInteractionUI {
       this.interactPrompt.style.display = 'none';
     }
 
-    // 浮动文字更新
+    // Active float count is bounded; only transform/opacity are changed per frame.
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
       const ft = this.floatingTexts[i];
       ft.life -= dt;
       if (ft.life <= 0) {
         ft.el.remove();
+        this.floatingPool.push(ft.el);
         this.floatingTexts.splice(i, 1);
       } else {
         const progress = 1 - ft.life / ft.maxLife;
-        ft.el.style.opacity = String(ft.life / ft.maxLife);
-        // 上浮：修改 top 值，同时水平居中保持不变
-        const offset = ft.speed * progress;
-        ft.el.style.top = (ft.startY - offset) + 'px';
+        const rise = 1 - (1 - progress) * (1 - progress);
+        const scale = progress < .18 ? 1 + (1 - progress / .18) * (ft.type === 'crit' ? .22 : .08) : 1;
+        ft.el.style.opacity = String(Math.min(1, ft.life / .32));
+        ft.el.style.transform = `translate(-50%,${-ft.speed * rise}px) scale(${scale})`;
       }
     }
   }
 
-  /** 显示浮动文字（屏幕坐标，单位 px，相对于视口左上角） */
-  showFloatingText(
-    screenX: number,
-    screenY: number,
-    text: string,
-    type: FloatingTextType = 'normal',
-  ): void {
-    const el = document.createElement('div');
-    el.className = CSS.floatingText;
-    el.textContent = type === 'miss' ? 'Miss' : text;
-    // 定位到屏幕坐标，水平居中
-    el.style.left = screenX + 'px';
-    el.style.top = screenY + 'px';
-    el.style.transform = 'translateX(-50%)';
-    el.style.margin = '0';
-
-    // 按类型设置样式
-    switch (type) {
-      case 'crit':
-        el.style.color = '#ff8800';
-        el.style.fontSize = '22px';
-        el.style.fontWeight = 'bold';
-        break;
-      case 'heal':
-        el.style.color = '#44dd88';
-        break;
-      case 'miss':
-        el.style.color = '#888';
-        el.style.fontSize = '14px';
-        break;
-      case 'pickup':
-        el.style.color = text.startsWith('拾取了') ? '#44dd88' : '#ff4444';
-        break;
-      default:
-        el.style.color = '#fff';
-        break;
+  /** Screen-space feedback; no changes to combat values or selection. */
+  showFloatingText(screenX: number, screenY: number, text: string, type: FloatingTextType = 'normal'): void {
+    if (!Number.isFinite(screenX) || !Number.isFinite(screenY) ||
+        screenX < -40 || screenX > innerWidth + 40 || screenY < -40 || screenY > innerHeight + 40) return;
+    if (this.floatingTexts.length >= WorldUIManager.FLOAT_LIMIT) {
+      const old = this.floatingTexts.shift()!;
+      old.el.remove();
+      this.floatingPool.push(old.el);
     }
-
-    const speed = type === 'crit' ? 90 : 60;
+    const el = this.floatingPool.pop() ?? document.createElement('div');
+    el.className = 'combat-float';
+    el.dataset.type = type;
+    el.dataset.numeric = /^[+−-]?\d+(?:\.\d+)?$/.test(text) ? 'true' : 'false';
+    el.dataset.failed = type === 'pickup' && /满|失败|不足/.test(text) ? 'true' : 'false';
+    el.textContent = text;
+    el.style.cssText = `left:${screenX}px;top:${screenY}px;opacity:1;transform:translate(-50%,0)`;
+    const life = type === 'crit' ? 1.20 : type === 'pickup' ? 1.35 : 1.05;
     document.body.appendChild(el);
-    this.floatingTexts.push({
-      el,
-      life: 1.5,
-      maxLife: 1.5,
-      type,
-      startY: screenY,
-      speed,
-    });
+    this.floatingTexts.push({el, life, maxLife: life, type, speed: type === 'crit' ? 58 : 44});
+  }
+
+  private createCombatNotice(channel: string, severity: string): HTMLDivElement {
+    if (!this.alertStack) {
+      this.alertStack = document.createElement('div');
+      this.alertStack.className = 'combat-alert-stack';
+      document.body.appendChild(this.alertStack);
+    }
+    const el = document.createElement('div');
+    el.className = 'combat-alert';
+    el.dataset.channel = channel;
+    el.dataset.severity = severity;
+    this.alertStack.appendChild(el);
+    return el;
   }
 
   /** ★ 注入玩家最终属性提供者（打开属性面板时实时取；缺省回退装备配置计算） */
@@ -608,40 +589,15 @@ export class WorldUIManager extends BaseInteractionUI {
     this.enemyKillHud.setVisible(v);
   }
 
-  /** ★ 舰船受击：明显 UI 报警（顶部大横幅 + 全屏红晕脉冲 + 状态条闪红）——
-   *  持续 ~1.8s（摧毁时 3s）；每次受击刷新计时与伤害数字。
-   *  由 WorldMode 订阅 `ship_damaged` 事件调用；与"敌袭预警横幅"分层（top 不同）。 */
+  /** 舰船受损仅显示独立紧凑警示，避免与玩家本人受伤的红边混淆。 */
   triggerShipAlert(damage: number, destroyed = false): void {
-    if (!this.shipAlertEl) {
-      const el = document.createElement('div');
-      el.style.cssText = [
-        'position:fixed', 'top:66px', 'left:50%', 'transform:translateX(-50%)',
-        'z-index:70', 'pointer-events:none', 'text-align:center', 'white-space:nowrap',
-        'font-size:22px', 'font-weight:bold', 'letter-spacing:3px',
-        'padding:8px 26px', 'border-radius:6px',
-        'background:rgba(60,6,6,0.72)', 'border:2px solid rgba(255,70,70,0.85)',
-        'color:#ffd9d0', 'text-shadow:0 2px 4px #000, 0 0 16px rgba(255,60,50,0.85)',
-      ].join(';');
-      document.body.appendChild(el);
-      this.shipAlertEl = el;
-    }
-    if (!this.shipVignetteEl) {
-      const v = document.createElement('div');
-      v.style.cssText = [
-        'position:fixed', 'inset:0', 'z-index:69', 'pointer-events:none',
-        'box-shadow:inset 0 0 140px rgba(255,30,30,0.85)',
-      ].join(';');
-      document.body.appendChild(v);
-      this.shipVignetteEl = v;
-    }
+    this.shipAlertEl ??= this.createCombatNotice('ship', 'danger');
     this.shipAlertTimer = destroyed ? 3.0 : 1.8;
     this.shipAlertEl.textContent = destroyed
-      ? '⚠ 舰船已被摧毁！'
-      : `⚠ 舰船正在遭受攻击！  -${Math.ceil(damage)}`;
+      ? '舰船已被摧毁'
+      : `舰船受损  −${Math.ceil(damage)}`;
     this.shipAlertEl.style.display = 'block';
-    this.shipVignetteEl.style.display = 'block';
     this.shipAlertEl.style.opacity = '1';
-    this.shipVignetteEl.style.opacity = '0.75';
   }
 
   /** ★ 自爆危急提醒（2026-09-19）：屏幕边框发红（强度 0~1，随距离逐强）。
@@ -649,20 +605,27 @@ export class WorldUIManager extends BaseInteractionUI {
   setDangerVignette(intensity: number): void {
     if (intensity <= 0.01) {
       if (this.dangerVignetteEl) this.dangerVignetteEl.style.opacity = '0';
+      if (this.dangerNoticeEl) this.dangerNoticeEl.style.display = 'none';
       return;
     }
     if (!this.dangerVignetteEl) {
       const v = document.createElement('div');
       v.style.cssText = [
         'position:fixed', 'inset:0', 'z-index:68', 'pointer-events:none',
-        'box-shadow:inset 0 0 120px 28px rgba(255,20,20,0.92)',
+        'box-shadow:inset 0 0 42px 3px rgba(255,178,70,0.85)',
         'opacity:0', 'transition:opacity 0.12s linear',
       ].join(';');
       document.body.appendChild(v);
       this.dangerVignetteEl = v;
     }
-    // 脉冲（时间正弦：不依赖 CSS 关键帧注入，与舰船预警同节奏感）
-    const pulse = 0.72 + 0.28 * Math.sin(performance.now() / 90);
+    // A distinct short amber label accompanies the edge warning only when meaningful.
+    if (intensity >= .3) {
+      this.dangerNoticeEl ??= this.createCombatNotice('proximity', 'warning');
+      if (this.dangerNoticeEl.textContent !== '危险 · 近处威胁') this.dangerNoticeEl.textContent = '危险 · 近处威胁';
+      if (this.dangerNoticeEl.style.display !== 'block') this.dangerNoticeEl.style.display = 'block';
+    } else if (intensity < .18 && this.dangerNoticeEl) this.dangerNoticeEl.style.display = 'none';
+    // Soft, low-frequency warning rather than a flashing red full screen.
+    const pulse = 0.65 + 0.15 * Math.sin(performance.now() / 220);
     this.dangerVignetteEl.style.opacity = String(Math.min(1, intensity * pulse));
   }
 
@@ -683,7 +646,7 @@ export class WorldUIManager extends BaseInteractionUI {
     }
     const el = this.explosionFlashEl;
     el.style.transition = 'none';
-    el.style.opacity = String(Math.min(0.85, intensity));
+    el.style.opacity = String(Math.min(0.5, intensity));
     requestAnimationFrame(() => {
       el.style.transition = 'opacity 0.28s ease-out';
       el.style.opacity = '0';
@@ -697,43 +660,16 @@ export class WorldUIManager extends BaseInteractionUI {
       if (this.assaultBannerEl) this.assaultBannerEl.style.display = 'none';
       return;
     }
-    if (!this.assaultBannerEl) {
-      const el = document.createElement('div');
-      el.style.cssText = [
-        'position:fixed', 'top:38px', 'left:50%', 'transform:translateX(-50%)',
-        'z-index:65', 'pointer-events:none', 'text-align:center', 'white-space:nowrap',
-        'font-size:17px', 'font-weight:bold', 'letter-spacing:2px',
-        'padding:6px 18px', 'border-radius:4px',
-        'background:rgba(30,10,10,0.55)',
-        'color:#ffb3a0', 'text-shadow:0 1px 3px #000, 0 0 10px rgba(255,80,60,0.55)',
-      ].join(';');
-      document.body.appendChild(el);
-      this.assaultBannerEl = el;
-    }
+    this.assaultBannerEl ??= this.createCombatNotice('assault', 'danger');
     const el = this.assaultBannerEl;
     el.style.display = 'block';
-    el.style.color = danger ? '#ffb3a0' : '#cfe8ff';
-    el.style.background = danger ? 'rgba(30,10,10,0.55)' : 'rgba(10,16,26,0.55)';
+    el.dataset.severity = danger ? 'danger' : 'info';
     el.textContent = text;
   }
 
   /** ★ 访客到访提示（金色大横幅：停留 seconds 秒后淡出；与敌袭横幅互不干扰） */
   showVisitorNotice(text: string, seconds = 14): void {
-    if (!this.visitorNoticeEl) {
-      const el = document.createElement('div');
-      el.style.cssText = [
-        'position:fixed', 'top:84px', 'left:50%', 'transform:translateX(-50%)',
-        'z-index:65', 'pointer-events:none', 'text-align:center', 'white-space:nowrap',
-        'font-size:20px', 'font-weight:bold', 'letter-spacing:3px',
-        'padding:9px 27px', 'border-radius:7px',
-        'background:rgba(28,21,7,0.78)', 'color:#ffd87a',
-        'border:1px solid rgba(255,216,122,0.45)',
-        'text-shadow:0 2px 8px #000, 0 0 22px rgba(255,210,120,0.9)',
-        'transition:opacity 0.4s',
-      ].join(';');
-      document.body.appendChild(el);
-      this.visitorNoticeEl = el;
-    }
+    this.visitorNoticeEl ??= this.createCombatNotice('visitor', 'warning');
     this.visitorNoticeEl.textContent = text;
     this.visitorNoticeEl.style.display = 'block';
     this.visitorNoticeEl.style.opacity = '1';
@@ -744,21 +680,7 @@ export class WorldUIManager extends BaseInteractionUI {
    *  用途：非战斗、非访客的状态播报，如「今日敌军已肃清」。
    *  通道独立于 setAssaultBanner（敌袭）与 showVisitorNotice（访客），三者互不覆盖。 */
   showNotice(text: string, seconds = 8): void {
-    if (!this.noticeEl) {
-      const el = document.createElement('div');
-      el.style.cssText = [
-        'position:fixed', 'top:124px', 'left:50%', 'transform:translateX(-50%)',
-        'z-index:65', 'pointer-events:none', 'text-align:center', 'white-space:nowrap',
-        'font-size:18px', 'font-weight:bold', 'letter-spacing:2px',
-        'padding:8px 22px', 'border-radius:6px',
-        'background:rgba(12,20,30,0.74)', 'color:#bfe0ff',
-        'border:1px solid rgba(150,200,255,0.40)',
-        'text-shadow:0 2px 6px #000, 0 0 16px rgba(140,200,255,0.75)',
-        'transition:opacity 0.4s',
-      ].join(';');
-      document.body.appendChild(el);
-      this.noticeEl = el;
-    }
+    this.noticeEl ??= this.createCombatNotice('notice', 'info');
     this.noticeEl.textContent = text;
     this.noticeEl.style.display = 'block';
     this.noticeEl.style.opacity = '1';
@@ -773,40 +695,16 @@ export class WorldUIManager extends BaseInteractionUI {
 
   /** ★ 敌军攻势档位（顶部小字；《systems/difficulty》统一口径：低/较低/中/较高/极高） */
   setThreatLabel(text: string, color = '#ffcf9a'): void {
-    if (!this.enemyScaleEl) {
-      const el = document.createElement('div');
-      el.style.cssText = [
-        'position:fixed', 'top:28px', 'left:50%', 'transform:translateX(-50%)',
-        'z-index:60', 'pointer-events:none', 'text-align:center',
-        'font-size:12px', 'letter-spacing:1px',
-        'color:#ffcf9a', 'text-shadow:0 1px 2px #000',
-      ].join(';');
-      document.body.appendChild(el);
-      this.enemyScaleEl = el;
-    }
-    this.enemyScaleEl.textContent = text;
-    this.enemyScaleEl.style.color = color;
+    this.dayClock.setThreatLabel(text, color);
   }
 
   /** ★ 舰船遇围警示播报（顶部红色横幅，独立于敌袭预警/访客横幅）：
    *   count = 近舰敌军数；文本不变不重写（WorldMode 每帧驱动）；clear 隐藏。 */
   showEnemyGroupWarning(count: number): void {
-    const text = `⚠ 大量敌人正在逼近舰船！　当前 ${count} 名接近中`;
+    const text = `舰船周围敌情 · ${count} 名接近中`;
     if (text === this.lastEnemyGroupWarnText) return;
     this.lastEnemyGroupWarnText = text;
-    if (!this.enemyGroupWarnEl) {
-      const el = document.createElement('div');
-      el.style.cssText = [
-        'position:fixed', 'top:112px', 'left:50%', 'transform:translateX(-50%)',
-        'z-index:65', 'pointer-events:none', 'text-align:center', 'white-space:nowrap',
-        'font-size:18px', 'font-weight:bold', 'letter-spacing:2px',
-        'padding:7px 20px', 'border-radius:5px',
-        'background:rgba(46,10,8,0.82)', 'border:1px solid rgba(255,96,70,0.85)',
-        'color:#ffc9a0', 'text-shadow:0 1px 3px #000, 0 0 12px rgba(255,70,40,0.8)',
-      ].join(';');
-      document.body.appendChild(el);
-      this.enemyGroupWarnEl = el;
-    }
+    this.enemyGroupWarnEl ??= this.createCombatNotice('group', 'warning');
     const el = this.enemyGroupWarnEl;
     el.textContent = text;
     el.style.display = 'block';
@@ -940,13 +838,7 @@ export class WorldUIManager extends BaseInteractionUI {
     }
     if (!this.respawnEl) {
       const el = document.createElement('div');
-      el.style.cssText = [
-        'position:fixed', 'left:50%', 'top:38%', 'transform:translate(-50%,-50%)',
-        'z-index:400', 'pointer-events:none', 'text-align:center',
-        'color:#ff6b6b', 'font-size:30px', 'font-weight:bold', 'font-style:italic',
-        'letter-spacing:2px',
-        'text-shadow:0 0 12px rgba(255,60,60,0.8),1px 1px 3px #000',
-      ].join(';');
+      el.className = 'combat-respawn';
       document.body.appendChild(el);
       this.respawnEl = el;
     }
@@ -1543,11 +1435,12 @@ export class WorldUIManager extends BaseInteractionUI {
     // ★ 舰船受击报警 DOM（横幅 + 红晕）跨局防残留
     this.shipAlertEl?.remove();
     this.shipAlertEl = null;
-    this.shipVignetteEl?.remove();
-    this.shipVignetteEl = null;
+    this.alertStack?.remove();
+    this.alertStack = null;
     // ★ 自爆危急提醒（边框红晕）跨局防残留
     this.dangerVignetteEl?.remove();
     this.dangerVignetteEl = null;
+    this.dangerNoticeEl = null;
     this.explosionFlashEl?.remove();
     this.explosionFlashEl = null;
     this.shipAlertTimer = 0;
@@ -1559,8 +1452,6 @@ export class WorldUIManager extends BaseInteractionUI {
     this.noticeEl?.remove();
     this.noticeEl = null;
     this.noticeTimer = 0;
-    this.enemyScaleEl?.remove();
-    this.enemyScaleEl = null;
     this.boardPromptEl?.remove();
     this.boardPromptEl = null;
     this.respawnEl?.remove();
@@ -1568,6 +1459,7 @@ export class WorldUIManager extends BaseInteractionUI {
     this.interactPrompt.remove();
     for (const ft of this.floatingTexts) ft.el.remove();
     this.floatingTexts = [];
+    this.floatingPool.length = 0;
     // ★ 获得物品播报栈（各条独立计时）
     for (const rec of this.pickupToasts) {
       clearTimeout(rec.timer);

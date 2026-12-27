@@ -14,6 +14,7 @@ export interface HoldCoverState {
   at: number;
   back: Pt | null;
   checked: number;
+  lastCount?: number;
   threat?: Pt;
 }
 
@@ -54,12 +55,13 @@ export function stepHoldCover(st: HoldCoverState, now: number, pos: Pt, ship: Pt
   const ref = opt.player ?? ship, anchor = opt.anchor;
   const current = st.cover && covers.find(c => c.x === st.cover!.x && c.z === st.cover!.z && (c.hp ?? 1) > 0);
   if (st.cover && !current) {
-    st.phase = 'retreat'; st.cover = null; st.slots = []; st.back = null; st.at = now; st.checked = -Infinity;
+    st.phase = opt.guard ? 'seek' : 'retreat'; st.cover = null; st.slots = []; st.back = null; st.at = now; st.checked = -Infinity;
   }
   // 同一位置短期复用。掩体被拆、玩家绕侧，立即恢复校核。
   const stable = st.threat && dist(st.threat, ref) < 0.8 && now - st.checked < HOLD_COVER.CHECK_S;
   if (stable && st.slots.length && current) return st.slots[0];
-  if (stable && !st.cover && !covers.length) return st.back ?? anchor ?? pos;
+  if (stable && !st.cover && covers.length === st.lastCount) return st.back ?? anchor ?? pos;
+  st.lastCount = covers.length;
   st.checked = now; st.threat = { x: ref.x, z: ref.z };
   if (current && now - st.at < HOLD_COVER.ADVANCE_S) {
     const slots = coveredSlots(current, ref, opt);

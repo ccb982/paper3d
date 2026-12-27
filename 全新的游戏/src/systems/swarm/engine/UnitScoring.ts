@@ -220,7 +220,7 @@ const BAND_LO = 25, BAND_HI = 55, BAND_W = 0.06;
 const AWAY_CAP = 80, AWAY_W = 0.06;
 
 /** ★ 合成（共享数学；系数全来自管理器策略）：无特征/不可站 → -1e9 */
-export function composeScore(t: UnitTactics, f: CellFeats | null, ctx: TacticalCtx): number {
+export function composeScore(t: UnitTactics, f: CellFeats | null, ctx: TacticalCtx, route = false): number {
   if (!f || !f.pass) return -1e9;
   if (t.avoidHigh && f.high > 0) return -1e9;   // 近战谓词：不走高地（山顶/高原排除）
   let w = ctx.weights?.get(t);
@@ -233,7 +233,8 @@ export function composeScore(t: UnitTactics, f: CellFeats | null, ctx: TacticalC
   const terrainDamp = 1 - (1 - NEAR_TERRAIN_DAMP) * k;      // 近舰地形项衰减
   let s =
     w.h * f.h * terrainDamp +
-    w.dist * f.shipD * distBoost * ctx.distGain +
+    // 终点由指令决定。寻路有自己的步长，重复叠加远近舰的大倍率会淹没侧翼高差和隐蔽。
+    w.dist * f.shipD * (route ? 1 : distBoost * ctx.distGain) +
     w.threat * f.threatN * terrainDamp +
     w.cover * f.cover * terrainDamp +
     (w.gap * f.gap + w.narrow * f.choke) * FEAT_SCALE * terrainDamp +
@@ -248,9 +249,9 @@ export function composeScore(t: UnitTactics, f: CellFeats | null, ctx: TacticalC
 }
 
 /** ★ 兵种分（路由）：该格对该兵种的有利度 */
-export function scoreFor(type: SquadType, ctx: TacticalCtx, x: number, z: number, px?: number, pz?: number): number {
+export function scoreFor(type: SquadType, ctx: TacticalCtx, x: number, z: number, px?: number, pz?: number, route = false): number {
   const t = BY_TYPE[type] ?? MIXED_TACTICS;
-  return composeScore(t, featsAt(ctx, x, z, px, pz), ctx);
+  return composeScore(t, featsAt(ctx, x, z, px, pz), ctx, route);
 }
 
 /** ★ 中立表分（执行层候选方向打分用；无上下文 → null） */

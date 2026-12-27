@@ -1,103 +1,127 @@
-// ============================================================
-// PlayerHud —— 玩家血量 HUD（分段血条 + 低血量脉冲）
-// ============================================================
-// 左上角画布自绘，数据由模式层每帧传入（hp/maxHp）。
-// 每 10% 一段，共 10 格；低血量时（<25%）透明度呼吸闪烁。
-// ============================================================
-
+// Player status: one retained HUD tree, actual HP only; no new render loop.
 export class PlayerHud {
-  private canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
-  private w = 200;
-  private h = 22;
-  private readonly segCount = 10;
-  private readonly gap = 1;
+  private readonly root = document.createElement('div');
+  private readonly value = document.createElement('span');
+  private readonly change = document.createElement('span');
+  private readonly fill = document.createElement('div');
+  private readonly trail = document.createElement('div');
+  private readonly vignette = document.createElement('div');
+  private prevHp = -1;
+  private prevMax = -1;
+  private trailHp = 0;
+  private timer = 0;
+  private edgeTimer = 0;
+  private accumulated = 0;
+  private lastSigned = '';
+  private lastRatio = -1;
+  private lastTrail = -1;
+  private lastState = '';
+  private edge = 0;
 
   constructor() {
-    this.canvas = document.createElement('canvas');
-    this.canvas.width = this.w;
-    this.canvas.height = this.h;
-    this.canvas.style.cssText = [
-      // ★ top 跟随小地图高度：小地图 8(top) + MINIMAP_SIZE + 2(border) + 6(缝)
-      //   （2026-09-15 小地图 160 → 180 → 176 → 196，防重叠）
-      'position:fixed;top:196px;left:8px;',
-      `width:${this.w}px;height:${this.h}px;`,
-      'z-index:998;pointer-events:none;',
-    ].join('');
-    this.ctx = this.canvas.getContext('2d')!;
-    document.body.appendChild(this.canvas);
+    this.root.className = 'combat-player-hud';
+    this.vignette.className = 'combat-player-vignette';
+    const header = document.createElement('div');
+    header.className = 'combat-player-header';
+    const label = document.createElement('span');
+    label.textContent = 'HP';
+    label.className = 'combat-player-label';
+    this.value.className = 'combat-player-value';
+    this.change.className = 'combat-player-change';
+    header.append(label, this.value, this.change);
+    const bar = document.createElement('div');
+    bar.className = 'combat-player-bar';
+    this.trail.className = 'combat-player-trail';
+    this.fill.className = 'combat-player-fill';
+    bar.append(this.trail, this.fill);
+    this.root.append(header, bar);
+    document.body.append(this.vignette, this.root);
   }
 
-  /** ★ 显隐（航行操船期隐藏战斗 HUD） */
   setVisible(v: boolean): void {
-    this.canvas.style.display = v ? 'block' : 'none';
+    this.root.style.display = v ? 'block' : 'none';
+    if (!v) {
+      this.prevHp = this.prevMax = -1;
+      this.timer = this.edgeTimer = this.accumulated = 0;
+      this.vignette.style.opacity = '0';
+      this.change.textContent = '';
+      this.lastSigned = '';
+    }
   }
 
-  /** 每帧绘制：10 段血条 + 低血量呼吸 + HP 数字 */
-  update(hp: number, maxHp: number): void {
-    const ctx = this.ctx;
-    const ratio = maxHp > 0 ? Math.max(0, Math.min(1, hp / maxHp)) : 0;
-    ctx.clearRect(0, 0, this.w, this.h);
-
-    const pad = 2;
-    const innerW = this.w - pad * 2;
-    const innerH = this.h - pad * 2;
-    const segW = (innerW - this.gap * (this.segCount - 1)) / this.segCount;
-    const filledSegs = Math.ceil(ratio * this.segCount);
-
-    // 低血量脉冲（< 25% 时透明度呼吸）
-    let pulseAlpha = 1;
-    if (ratio < 0.25) {
-      const t = performance.now() * 0.005; // 约 0.8 秒一个完整周期
-      pulseAlpha = 0.55 + 0.45 * Math.sin(t);
-    }
-
-    // 绘制 10 段
-    for (let i = 0; i < this.segCount; i++) {
-      const x = pad + i * (segW + this.gap);
-      const isFilled = i < filledSegs;
-
-      if (isFilled) {
-        // 填充段：根据区间渐变颜色
-        const segPos = (i + 1) / this.segCount;
-        let color: string;
-        if (segPos <= 0.25) {
-          color = '#ff2222';       // 危急——亮红
-        } else if (segPos <= 0.5) {
-          color = '#e04545';       // 受伤——深红
+  /** Real net HP change, not an inferred hit or an extra healing mechanic.
+   *  Max-HP changes, first spawn and revival initialise the display silently. */
+  update(hp: number, maxHp: number, dt = 1 / 60): void {
+    if (!Number.isFinite(maxHp) || maxHp <= 0) return;
+    hp = Math.max(0, Math.min(maxHp, hp));
+    dt = Math.max(0, Math.min(.25, dt));
+    const reset = this.prevMax !== maxHp || this.prevHp < 0 || (this.prevHp === 0 && hp > 0);
+    if (reset) {
+      this.trailHp = hp;
+      this.accumulated = this.timer = this.edgeTimer = 0;
+      this.vignette.style.opacity = '0';
+    } else {
+      const delta = Math.ceil(hp) - Math.ceil(this.prevHp);
+      if (delta !== 0) {
+        if (Math.sign(delta) !== Math.sign(this.accumulated) || this.timer <= 0) this.accumulated = 0;
+        this.accumulated += delta;
+        this.timer = .95;
+        if (delta < 0) {
+          this.trailHp = Math.max(this.trailHp, this.prevHp);
+          this.edge = Math.min(.8, .24 + Math.abs(delta) / maxHp * 2);
+          this.edgeTimer = .42;
+          this.vignette.dataset.feedback = 'hurt';
         } else {
-          color = '#d06040';       // 健康——橙红
+          this.trailHp = hp;
+          // Small regeneration changes remain at the HP label; large heals get a light rim.
+          if (delta >= 3) {
+            this.edge = Math.min(.34, .12 + delta / maxHp * .7);
+            this.edgeTimer = .38;
+            this.vignette.dataset.feedback = 'heal';
+          }
         }
-        ctx.globalAlpha = pulseAlpha;
-        ctx.fillStyle = color;
-        ctx.fillRect(x, pad, segW, innerH);
-        ctx.globalAlpha = 1;
-      } else {
-        // 空段——暗底
-        ctx.fillStyle = 'rgba(255,255,255,0.08)';
-        ctx.fillRect(x, pad, segW, innerH);
       }
-
-      // 段间细线
-      ctx.strokeStyle = 'rgba(255,255,255,0.15)';
-      ctx.lineWidth = 0.5;
-      ctx.strokeRect(x, pad, segW, innerH);
     }
-
-    // 外边框
-    ctx.strokeStyle = 'rgba(255,255,255,0.4)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(pad - 0.5, pad - 0.5, innerW + 1, innerH + 1);
-
-    // HP 数字
-    ctx.fillStyle = '#fff';
-    ctx.font = '12px monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`${Math.ceil(hp)} / ${maxHp}`, this.w / 2, this.h / 2);
+    this.prevHp = hp;
+    this.prevMax = maxHp;
+    this.trailHp = Math.max(hp, this.trailHp - maxHp * dt * .65);
+    const ratio = hp / maxHp;
+    const trailRatio = this.trailHp / maxHp;
+    const state = ratio <= .25 ? 'critical' : ratio <= .5 ? 'low' : 'normal';
+    if (state !== this.lastState) {
+      this.lastState = state;
+      this.root.dataset.state = state;
+    }
+    if (ratio !== this.lastRatio) {
+      this.fill.style.transform = `scaleX(${ratio})`;
+      this.lastRatio = ratio;
+    }
+    if (trailRatio !== this.lastTrail) {
+      this.trail.style.transform = `scaleX(${trailRatio})`;
+      this.lastTrail = trailRatio;
+    }
+    const label = `${Math.ceil(hp)} / ${Math.ceil(maxHp)}`;
+    if (this.value.textContent !== label) this.value.textContent = label;
+    if (this.timer > 0) {
+      this.timer = Math.max(0, this.timer - dt);
+      const signed = this.accumulated > 0 ? `+${this.accumulated}` : String(this.accumulated);
+      if (signed !== this.lastSigned) {
+        this.change.textContent = signed;
+        this.lastSigned = signed;
+        this.change.dataset.feedback = this.accumulated < 0 ? 'hurt' : 'heal';
+      }
+      this.change.style.opacity = String(Math.min(1, this.timer * 3));
+    } else if (this.lastSigned) {
+      this.change.textContent = '';
+      this.lastSigned = '';
+    }
+    if (this.edgeTimer > 0) {
+      this.edgeTimer = Math.max(0, this.edgeTimer - dt);
+      this.vignette.style.opacity = String(this.edge * this.edgeTimer / .42);
+    }
   }
-
   dispose(): void {
-    this.canvas.remove();
+    this.root.remove();
+    this.vignette.remove();
   }
 }

@@ -20,6 +20,7 @@ import { simNow } from '../../services/SimClock';
 import { AGENT_TARGET_SHIP } from '../../systems/swarm/AgentPool';
 import { EngineBridge, type LiveSquad } from '../../systems/swarm/engine/EngineBridge';
 import { CharacterFxManager } from '../../services/fx/CharacterFxManager';
+import { KIND } from '../../systems/swarm/TerrainSemantics';
 import { SquadRegistry } from '../../systems/swarm/squad/SquadRegistry';
 import { setLiveOrderSource } from '../../systems/swarm/squad/Anchor';
 import { SectorBuilder } from '../../systems/swarm/tactics/SectorBuilder';
@@ -110,12 +111,15 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
       leaderTarget: (state, _squad, lx, lz) => swarm.leaderTarget(state, lx, lz),
       shipPoint: () => host.ship(),
       playerPoint: () => host.player(),
-      coversNear: (x, z, r) => {
-        const out: { x: number; z: number }[] = [];
-        for (const c of swarm.data.fortify.builtList()) {
-          if (c.kind === 'cover' && Math.hypot(c.x - x, c.z - z) <= r) out.push({ x: c.x, z: c.z });
-        }
-        return out;
+      coversNear: (x,z,r) => swarm.data.coverSitesNear(x,z,r),
+      shelter: (c, threat, slot) => swarm.data.shelters(c, threat, slot),
+      guardSlot: (id, anchor, q) => {
+        const sem = swarm.data.semantics;
+        const kind = sem.kindAt(anchor.x,anchor.z);
+        if ((kind === KIND.Peak || kind === KIND.Plateau) && sem.kindAt(q.x,q.z) !== kind) return false;
+        if (swarm.data.battlePosture !== 'assault') return true;
+        const s = host.ship(), sq = swarm.squads.get(id), def = sq && host.mobDefs()[sq.mobKind];
+        return !!s && !!def && Math.hypot(q.x-s.x,q.z-s.z) <= spawner.mobAgentStats(def).range - 1;
       },
       canReach: (id, x, z) => swarm.reachFrom(id, x, z),
       protectNext: (id, x, z, ax, az, r, leg) => {
@@ -211,12 +215,20 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
     canReach: (id, x, z) => swarm.reachFrom(id, x, z),
     // ★ 批量可达（治"engine 卡数秒"）：一个队长起点 × 多候选 → 一次 BFS 铺开
     canReachBatch: (id, pts) => swarm.reachBatchFrom(id, pts),
-    coversNear: (x, z, r) => {
-      const out: { x: number; z: number }[] = [];
-      for (const c of swarm.data.fortify.builtList()) if (c.kind === 'cover' && Math.hypot(c.x - x, c.z - z) <= r) out.push(c);
-      return out;
+    coversNear: (x,z,r) => swarm.data.coverSitesNear(x,z,r),
+    airGarrison: (id) => {
+      const sq = swarm.squads.get(id);
+      return !!sq && host.mobDefs()[sq.mobKind]?.tactics?.engine?.mode === 'garrison';
     },
-    garrisonSpot: (id, x, z) => swarm.data.rangedGarrison(id, x, z),
+    garrisonSpot: (id,x,z,occupied,previous) => {
+      const sq = swarm.squads.get(id), def = sq && host.mobDefs()[sq.mobKind];
+      if (!def) return null;
+      const { range } = spawner.mobAgentStats(def);
+      return swarm.data.rangedGarrison(id,x,z,{
+        range, standoff: def.tactics?.engine?.standoff ?? range * 0.9, occupied, previous,
+        airHeight: def.isAir ? def.airAltitude ?? 3 : 0,
+      });
+    },
     stuckR: (uid: number) => {
       const sq = swarm.squads.squadOf(uid);
       if (!sq) return undefined;

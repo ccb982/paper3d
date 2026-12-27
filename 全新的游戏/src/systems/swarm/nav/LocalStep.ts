@@ -256,11 +256,12 @@ export function localStep(
     let sum = 0;
     for (let k = 1; k <= n; k++) {
       const t = k / n;
-      sum += Math.max(0, -preference(ax + (bx - ax) * t, az + (bz - az) * t));
+      // 与选路共用正负偏好。拉直不能把有掩护的一段悄悄换成暴露直线。
+      sum += 1 - LOCAL.K_SCORE * preference(ax + (bx - ax) * t, az + (bz - az) * t);
     }
-    return sum;
+    return len * sum / n;
   };
-  // 路线累计正风险（逐段采样，与 pts 对齐：cum[i] = 起点→pts[i]）
+  // 路线累计代价（逐段采样，与 pts 对齐：cum[i] = 起点→pts[i]）
   const cum: number[] = [0];
   for (let i = 1; i < pts.length; i++) {
     const a = pts[i - 1] as { x: number; z: number };
@@ -291,4 +292,63 @@ export function localStep(
     i = next;
   }
   return first;
+}
+
+/** 长路只在已有走廊左右各看一格。按层比较三条线，不再跑第二次全图搜索。
+ * 原线始终可选，跨坡、坡前和落点固定，只把两端可接回的有利路段交给执行层。 */
+export function preferTerrain(g: LocalGrid, sx: number, sz: number,
+  route: { x: number; z: number; climb?: boolean }[]): boolean {
+  if (!g.scoreAt || route.length < 3) return false;
+  type Node = { x: number; z: number; cost: number; prev: number; gain: number };
+  const rows: Node[][] = [[{ x:sx, z:sz, cost:0, prev:-1, gain:0 }]];
+  let length = 0;
+  for (let i = 0; i < route.length; i++) {
+    const p = route[i], a = i ? route[i-1] : rows[0][0], b = route[i+1];
+    length += Math.hypot(p.x-a.x,p.z-a.z);
+    const row: Node[] = [{ x:p.x, z:p.z, cost:Infinity, prev:-1, gain:0 }];
+    if (b && !route[i-1]?.climb && !p.climb && !b.climb && !route[i+2]?.climb) {
+      const lateralZ = Math.abs(b.x-a.x) >= Math.abs(b.z-a.z);
+      const original = g.scoreAt(p.x,p.z) ?? 0;
+      for (const side of [-LOCAL.CELL, LOCAL.CELL]) {
+        const x = p.x + (lateralZ ? 0 : side), z = p.z + (lateralZ ? side : 0);
+        if (g.canStand && !g.canStand(x,z)) continue;
+        const score = g.scoreAt(x,z);
+        if (score == null || score <= -1e8 || score <= original + 0.25) continue;
+        const gain = Math.min(0.35,(score - original) * LOCAL.K_SCORE / LOCAL.SCORE_N);
+        row.push({ x, z, cost:Infinity, prev:-1, gain });
+      }
+    }
+    const prev = rows[i];
+    for (let j=0; j<row.length; j++) {
+      const v = row[j];
+      for (let k=0; k<prev.length; k++) {
+        const u = prev[k];
+        if (!Number.isFinite(u.cost)) continue;
+        const d = Math.hypot(u.x-v.x,u.z-v.z);
+        if (j || k) {
+          if (d > LOCAL.SEG_MAX || d < 0.6) continue;
+          const check = canSegment(g,u.x,u.z,v.x,v.z);
+          if (!check.ok || check.climb) continue;
+        }
+        const cost = u.cost + d * (1 - (u.gain + v.gain) / 2);
+        if (cost < v.cost) { v.cost = cost; v.prev = k; }
+      }
+    }
+    rows.push(row);
+  }
+  const last = rows[route.length][0];
+  if (last.cost >= length - 0.1) return false;
+  let actual = 0;
+  for (let i=route.length, j=0; i>0; i--) {
+    const v = rows[i][j], u = rows[i-1][v.prev];
+    actual += Math.hypot(v.x-u.x,v.z-u.z);
+    j = v.prev;
+  }
+  if (actual > 1.15 * length) return false;
+  for (let i=route.length, j=0; i>0; i--) {
+    const v = rows[i][j];
+    if (j) route[i-1] = { x:v.x, z:v.z };
+    j = v.prev;
+  }
+  return true;
 }

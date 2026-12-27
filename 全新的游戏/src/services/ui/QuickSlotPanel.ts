@@ -56,12 +56,12 @@ export class QuickSlotPanel {
     this.iconRegistry = new ItemIconRegistry(itemManager);
     this.root = document.createElement('div');
     this.root.style.cssText = [
-      'position:fixed', 'left:8px', 'bottom:12px', 'z-index:998',
+      'position:fixed', 'left:8px', 'bottom:12px', 'z-index:56', 'max-width:calc(100vw - 16px)',
       'display:flex', 'flex-direction:column', `gap:${px(4)}`,
       'pointer-events:auto',
     ].join(';');
 
-    // ★ 标题条：标题 + 键帽 1-6（"按什么键"直接用键帽画出来，而不是写"1-6"）
+    // 标题单独保留；快捷键说明统一放在鼠标图标右侧。
     const head = document.createElement('div');
     head.style.cssText = [
       'display:flex', 'align-items:center', `gap:${px(5)}`,
@@ -73,32 +73,35 @@ export class QuickSlotPanel {
       `font-size:${px(12)};font-weight:bold;color:#ffd87a;letter-spacing:${px(2)};`
       + 'text-shadow:0 1px 3px rgba(0,0,0,.85);';
     head.appendChild(title);
+    const shortcutLine = document.createElement('div');
+    shortcutLine.className = 'combat-ammo-shortcuts';
+    shortcutLine.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;align-self:flex-end;margin-left:14px;min-width:0;';
+    const backpack = createControlHint(CONTROL_LABELS.inventory);
+    shortcutLine.appendChild(backpack);
     const keys = document.createElement('span');
     keys.style.cssText = 'display:inline-flex;align-items:center;gap:2px;flex:none;';
     for (let i = 1; i <= QUICK_SLOT_TOTAL; i++) keys.appendChild(this.buildKeycap(String(i), true));
-    head.appendChild(keys);
+    shortcutLine.appendChild(keys);
     const hint = document.createElement('span');
-    hint.textContent = '切换弹药（点击格子也行）';
+    hint.textContent = '切换弹药';
     hint.style.cssText =
       `font-size:${px(9)};color:#ffffff;letter-spacing:${px(1)};`
       + 'text-shadow:0 1px 3px rgba(0,0,0,.9),0 0 6px rgba(0,0,0,.6);';
-    head.appendChild(hint);
-    const backpack = createControlHint(CONTROL_LABELS.inventory);
-    backpack.style.marginLeft = 'auto';
-    head.appendChild(backpack);
+    shortcutLine.appendChild(hint);
     this.root.appendChild(head);
 
     // ★ 操作提示：SVG 鼠标（左键 / 滚轮 / 右键 = 棕黄色）+ 对应说明
     const useRow = document.createElement('div');
     useRow.style.cssText = [
-      'display:flex', 'align-items:center', `gap:${px(6)}`,
+      'display:flex', 'align-items:center', 'flex-wrap:wrap', `gap:${px(6)}`,
       `padding:${px(2)} 0 0 ${px(3)}`, `font-family:${FONT}`,
       `font-size:${px(9)}`, 'letter-spacing:1px',
       'text-shadow:0 1px 3px rgba(0,0,0,.9),0 0 6px rgba(0,0,0,.6)',
     ].join(';');
     useRow.appendChild(this.buildMouseIcon());
     const mouseText = document.createElement('div');
-    mouseText.style.cssText = 'display:flex;flex-direction:column;gap:1px;line-height:1.25;';
+    mouseText.style.cssText = 'display:flex;flex-direction:column;gap:2px;line-height:1.25;flex:none;';
+
     const line = (parts: [string, boolean][]) => {
       const el = document.createElement('div');
       for (const [text, gold] of parts) {
@@ -111,7 +114,7 @@ export class QuickSlotPanel {
     };
     mouseText.appendChild(line([['左键', true], [' 使用 / 发射', false]]));
     mouseText.appendChild(line([['滚轮', true], [' 换弹 · ', false], ['右键', true], [' 取消使用', false]]));
-    useRow.appendChild(mouseText);
+    useRow.append(mouseText, shortcutLine);
     this.root.appendChild(useRow);
 
     // 6 格：列优先两列 × 三行
@@ -187,12 +190,12 @@ export class QuickSlotPanel {
       'flex:none', `min-width:${px(small ? 14 : 17)}`, `height:${px(small ? 14 : 16)}`,
       'display:inline-flex', 'align-items:center', 'justify-content:center',
       'padding:0 2px', 'box-sizing:border-box',
-      'background:linear-gradient(180deg,#ffffff 0%,#e8ecf1 52%,#ccd3db 100%)',
-      'border:1px solid #9ea7b1',
-      `border-bottom:${px(2)} solid #7b858f`,
+      'background:linear-gradient(180deg,#fff 0%,#f2f2f2 52%,#d0d0d0 100%)',
+      'border:1px solid #aaa',
+      `border-bottom:${px(2)} solid #777`,
       `border-radius:${px(3)}`,
       'box-shadow:0 1px 2px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.95)',
-      'color:#1b222b',
+      'color:#171717',
       `font:bold ${px(small ? 9 : 10)}/${px(small ? 11 : 13)} ${FONT}`,
       'text-shadow:0 1px 0 rgba(255,255,255,.9)',
     ].join(';');
@@ -251,10 +254,10 @@ export class QuickSlotPanel {
       `font-size:${px(11)};color:#ffffff;text-shadow:0 1px 3px rgba(0,0,0,.85);`
       + 'max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;';
     const tagEl = document.createElement('span');
-    tagEl.textContent = '装填中';
+    tagEl.textContent = '装填中 右键取消装填';
     tagEl.style.cssText =
-      `display:none;font-size:${px(8)};line-height:${px(10)};color:#ffd87a;`
-      + `border:1px solid rgba(255,216,122,.6);padding:0 ${px(3)};border-radius:${px(2)};`;
+      `display:none;font-size:9.5px;line-height:${px(10)};color:#ffd87a;max-width:100%;box-sizing:border-box;overflow-wrap:anywhere;white-space:normal;`
+      + `border:1px solid rgba(255,216,122,.6);padding:0 1px;border-radius:${px(2)};`;
     nameWrap.append(nameEl, tagEl);
     el.appendChild(nameWrap);
 

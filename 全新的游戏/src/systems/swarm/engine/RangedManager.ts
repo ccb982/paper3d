@@ -1,18 +1,14 @@
 // ============================================================
 // engine/RangedManager —— 远程兵管理器（重写 2026-09-27；用户定）
 // ============================================================
-// 设计（《移动执行重写.md》定稿）：
-//   · 本管理器职责**只有一个：编成与补充**（按防区缺口补远程小队）。
-//   · **不给任何目标**——你从未设计的"射程环/保距/边撤边打/躲掩体"**一律不存在**。
-//     移动由**引擎命令标签**驱动：命令标签 / **唯一兜底（行军↔巡逻交替）**；
-//     开火是**独立子系统**（自行决定打谁/打哪，与移动解耦，可边走边打）。
-//   · 位置只从 Positions 单源取；不越权管其他兵种。
-// ============================================================
+// 管理器负责按防区补充小队。下方选点函数只返回部署建议，由原有指令出口下达。
+// 攻击仍由原有战斗系统自主决定，行军途中也可以攻击。
 
 import { RoleManager, type RoleCtx } from './RoleManager';
 import type { SquadManager } from './SquadManager';
 import type { UnitTactics, TacticalCtx } from './UnitScoring';
-import { KIND, SLOPE_DIR } from '../TerrainSemantics';
+import { KIND, L1_CELL } from '../TerrainSemantics';
+import type { Pt } from '../CoverGeom';
 import { secOfPoint } from '../Sectors';
 
 /** 远程策略参数（集中可调） */
@@ -57,63 +53,76 @@ export const RANGED_TACTICS: UnitTactics = {
 };
 
 // ============================================================
-// ★ 远程部署函数（D7；用户定 2026-09-30）：**优势区 = 有掩体岗哨的高地**
-//   候选序：① 岗哨位（山顶 ∧ 近旁有已建掩体=账本加成）
-//           ② 高地面（山顶/高原；遮挡/掩体/迎舰加分；**无掩体也收**，作次优）
-//           ③ null（交给既有驻守/兜底）
-//   消费：地形事实（kind/occluded/slopeDir）+ 掩体表（bonus 账本）；产出=**位数据**（位置）。
-//   可达性由引擎查（不可达 → 强制攀爬 mission='force'）；背舰面上山由近寻路（back 权重）负责。
-// ============================================================
-export function rangedGarrisonSpot(
-  ctx: TacticalCtx, from: { x: number; z: number }, center: { x: number; z: number } = from, radius = 180, step = 4,
-  /** ★ 限定防区楔形（2026-09-30：只在本队防区选岗哨——防跨区远征 + 与防区锁一致） */
-  sector = -1,
-  /** ★ 可达判据（引擎发令门）：优先选**可达**的位；全不可达时只有 ≤forceR 的近位才带 forced 返回 */
-  opts?: { ring?: { minD: number; maxD: number }; reachable?: (x: number, z: number) => boolean; hasCover?: (x: number, z: number) => boolean; forceR?: number },
-): { x: number; z: number; why: 'sentry' | 'high'; forced: boolean } | null {
-  const { facts, bonus } = ctx;
-  const cands: { x: number; z: number; why: 'sentry' | 'high'; score: number; d: number }[] = [];
-  const R = Math.ceil(radius / step) * step;
-  for (let dz = -R; dz <= R; dz += step) {
-    for (let dx = -R; dx <= R; dx += step) {
-      const r2 = dx * dx + dz * dz, ring = opts?.ring;
-      if (r2 > radius * radius || (ring && ring.maxD >= 0 &&
-          (r2 < ring.minD ** 2 || r2 > ring.maxD ** 2))) continue;
-      const x = center.x + dx, z = center.z + dz;
-      if (sector >= 0 && secOfPoint(x, z, center.x, center.z) !== sector) continue;
-      const c = facts.cellAt(x, z);
-      if (!c || (c.kind !== KIND.Peak && c.kind !== KIND.Plateau)) continue;
-      if (!facts.isPassableAt(x, z)) continue;
-      // 掩体账本：±1 格内最高加成（岗哨=已建掩体在近旁）
-      let cov = 0;
-      for (let a = -1; a <= 1; a++) {
-        for (let b = -1; b <= 1; b++) {
-          const v = bonus.get(`${Math.round((x + a * 4) / 4)},${Math.round((z + b * 4) / 4)}`) ?? 0;
-          if (v > cov) cov = v;
-        }
-      }
-      const d = Math.hypot(x - from.x, z - from.z);
-      const hidden = c.occluded ? 1 : 0;
-      const front = c.slopeDir === SLOPE_DIR.Front ? 1 : 0;
-      // 地形加分里还含规划件和战壕，只有实建掩体才构成岗哨。
-      const sentry = c.kind === KIND.Peak && (opts?.hasCover?.(x, z) ?? cov > 0);
-      const score = (sentry ? cov * 2 + hidden + front * 0.5 : cov * 2 + hidden + (c.kind === KIND.Peak ? 0.5 : 0) + front * 0.2) - d * 0.01;
-      cands.push({ x, z, why: sentry ? 'sentry' : 'high', score, d });
-    }
+// 选位是纯查询。决策和发令仍由 EngineBridge 驱动，阵地内的换墙由队长执行。
+export interface GarrisonSite extends Pt {
+  why: 'sentry' | 'peak' | 'high' | 'cover' | 'line' | 'air';
+}
+export interface GarrisonQuery {
+  ring?: { minD: number; maxD: number };
+  range: number;
+  standoff: number;
+  airHeight?: number;
+  secured: readonly Pt[];
+  occupied(x: number, z: number): number;
+  reachable(x: number, z: number): boolean;
+  previous?: Pt;
+}
+
+/** 只用于部署比较。复用地形表估计到威胁的视野，不接管索敌和射击。 */
+function overlooks(ctx: TacticalCtx, x: number, z: number, ref: Pt, altitude: number): boolean {
+  const dx = ref.x - x, dz = ref.z - z, n = Math.ceil(Math.hypot(dx,dz) / L1_CELL);
+  const y = ctx.facts.rawHeightAt(x,z) + 1.6 + altitude;
+  const end = ctx.facts.rawHeightAt(ref.x,ref.z) + 1.5;
+  for (let i = 1; i < n; i++) {
+    const t = i / n;
+    if (ctx.facts.rawHeightAt(x + t*dx, z + t*dz) > y + t*(end-y)) return false;
   }
-  if (cands.length === 0) return null;
-  cands.sort((a, b) => Number(b.why === 'sentry') - Number(a.why === 'sentry') || b.score - a.score);
-  const forceR = opts?.forceR ?? 24;
-  const n = cands.length;
-  for (let i = 0; i < n; i++) {
-    const c = cands[i];
-    if (opts?.reachable && !opts.reachable(c.x, c.z)) continue;   // 可达优先
-    return { x: c.x, z: c.z, why: c.why, forced: false };
+  return true;
+}
+
+export function rangedGarrisonSpot(ctx: TacticalCtx, from: Pt, sector: number, opts: GarrisonQuery): GarrisonSite | null {
+  const ship = ctx.ship, facts = ctx.facts;
+  const air = (opts.airHeight ?? 0) > 0;
+  const assault = ctx.posture === 'assault';
+  const ring = opts.ring;
+  const range = opts.range, preferred = Math.min(opts.standoff, range - 1);
+  const outer = assault ? range - 1 : ring && ring.maxD >= 0 ? ring.maxD : 180;
+  const inner = assault ? Math.max(8, preferred * 0.5) : Math.max(0, ring?.minD ?? 0);
+  const playerClose = Math.hypot(ctx.player.x-ship.x,ctx.player.z-ship.z) <= range;
+  const ref = playerClose ? ctx.player : ship;
+  const baseAngle = Math.atan2(from.z-ship.z,from.x-ship.x);
+  let best: GarrisonSite | null = null, bestScore = -Infinity;
+  const consider = (x: number, z: number, sheltered: boolean) => {
+    const dx = x - ship.x, dz = z - ship.z, d2 = dx*dx + dz*dz;
+    if (d2 > outer*outer || d2 < inner*inner) return;
+    if (!assault && sector >= 0 && secOfPoint(x,z,ship.x,ship.z) !== sector) return;
+    const kind = facts.kindAt(x,z);
+    const peak = !air && kind === KIND.Peak, high = !air && kind === KIND.Plateau;
+    // 防守期找不到高地或实掩体，仍按原来的行军/巡逻节律移动。
+    if (!assault && !peak && !high && !sheltered) return;
+    if (!air && !facts.isPassableAt(x,z)) return;
+    const d = Math.sqrt(d2), approach = Math.hypot(from.x-x,from.z-z);
+    const exposure = Math.hypot(ref.x-x,ref.z-z);
+    const same = opts.previous && Math.hypot(opts.previous.x-x,opts.previous.z-z) < 1;
+    // 优先有射界的山顶，实掩体和同来向加分。临近友军已占的阵地优先让给原队。
+    const angle = Math.cos(Math.atan2(dz,dx) - baseAngle);
+    let score = (peak ? 22 : high ? 10 : 0) + (sheltered ? 14 : 0)
+      - Math.abs(d - preferred) * 0.44 - approach * 0.055 + angle * 5
+      + (same ? 4 : 0) - opts.occupied(x,z);
+    if (exposure > range - 1 && playerClose) score -= 15;
+    if (score <= bestScore || !opts.reachable(x,z)) return;
+    if (exposure <= range && !overlooks(ctx,x,z,ref,opts.airHeight ?? 0)) score -= 30;
+    if (score <= bestScore) return;
+    bestScore = score;
+    best = { x, z, why: air ? 'air' : sheltered ? peak || high ? 'sentry' : 'cover'
+        : peak ? 'peak' : high ? 'high' : 'line' };
+  };
+  for (const c of opts.secured) consider(c.x,c.z,true);
+  // 格心与通行表、地形事实表对齐，不能站在两个层高的交界上。
+  const startX = Math.floor((ship.x - outer) / L1_CELL) * L1_CELL + L1_CELL / 2;
+  const startZ = Math.floor((ship.z - outer) / L1_CELL) * L1_CELL + L1_CELL / 2;
+  for (let z = startZ; z <= ship.z + outer; z += L1_CELL) {
+    for (let x = startX; x <= ship.x + outer; x += L1_CELL) consider(x,z,false);
   }
-  // 全不可达：仅近位（≤forceR）允许强制攀爬；远位放弃（交给旧门/兜底，别送死）
-  for (let i = 0; i < n; i++) {
-    const c = cands[i];
-    if (c.why === 'sentry' && c.d <= forceR) return { x: c.x, z: c.z, why: c.why, forced: true };
-  }
-  return null;
+  return best;
 }

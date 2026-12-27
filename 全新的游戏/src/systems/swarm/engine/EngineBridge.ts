@@ -16,7 +16,8 @@ import { OrderWriter, SquadOrderStore } from './OrderWriter';
 import { releaseAt } from '../PostureFn';
 import { coverPoint, threePoint, THREAT_NEAR, type Pt } from '../CoverGeom';
 import { Protect } from './Protect';
-import { rangedStep } from './RangedDeploy';
+import { rangedStep, type RangedSpot } from './RangedDeploy';
+import type { GarrisonSite } from './RangedManager';
 import { AttackQueues } from './AttackQueues';
 import { TimerManager } from './TimerManager';
 import { EngineCore } from './EngineCore';
@@ -65,8 +66,9 @@ export interface LiveView {
   coversNear?(x: number, z: number, r: number): readonly { x: number; z: number }[];
   /** ★ 飞行支援驻位（缺省=被支援队位） */
   flyerSpot?(squadId: number, x: number, z: number): { x: number; z: number };
-  /** ★ 远程部署位（用户定 2026-09-30）：找"高地+岗哨"驻守位（可达优先；forced=近位强爬；缺省 = 未接） */
-  garrisonSpot?(squadId: number, x: number, z: number): { x: number; z: number; forced: boolean } | null;
+  /** 地面远程、使用驻守策略的飞行射手。自爆、保护和支援另按原职责发令。 */
+  airGarrison?(id: number): boolean;
+  garrisonSpot?(id: number, x: number, z: number, occupied: (x: number, z: number) => number, previous?: Pt): GarrisonSite | null;
   /** 池代理位置（卡死判官在册） */
   agents?(): readonly { uid: number; x: number; z: number }[];
   /** 卡死豁免（驻守/交战…） */
@@ -124,8 +126,12 @@ export class EngineBridge {
   /** ★ §3.C 总攻掩护施工（用户定 2026-09-29）：工兵 → 保护对象（远程队）/ 动态建造点 / 已建点 */
   private readonly engineerWard = new Map<number, number>();
   private readonly wardSpot = new Map<number, { x: number; z: number }>();
-  /** ★ 远程部署位缓存（D7；粘性 10s 防抖；总攻清空） */
-  private readonly rangedSpots = new Map<number, { x: number; z: number; at: number }>();
+  private readonly rangedSpots = new Map<number, RangedSpot>();
+  private readonly rangedRetry = new Map<number, number>();
+  private rangedAssault = false;
+
+  /** 只查询阵地，不产生额外发令口。 */
+  garrisonOf(id: number): Readonly<RangedSpot> | undefined { return this.rangedSpots.get(id); }
   private readonly wardBuilt = new Map<number, { x: number; z: number }>();
 
   /** ★ 飞行支援：非飞行队被打 → 调最近飞行队赶来（支援点=被支援队实时位置，漂移>8m 重发；8s 归建）。 */
@@ -401,7 +407,6 @@ export class EngineBridge {
   private situation(_now: number): void {
     const p = this.pos.player();
     if (!p) return;
-    if (this.live.assault?.()) this.rangedSpots.clear();   // 总攻：部署位作废（回压舰/掩体逻辑）
     this.protect.refresh(this.pos.squadOf, p.x, p.z);
     const t01 = this.live.t01?.() ?? 0;
     if (t01 < this.lastT01 - 0.2) { this.wave1Sent = false; this.finalSent = false; }
@@ -431,10 +436,10 @@ export class EngineBridge {
   /** ★ 发令（唯一出口）：每队一个标签 + 载荷；段切换强制、稳态同签名去重（不打断执行腿）。 */
   private write(now: number): void {
     if (this.directMode) return;
-    if (this.plan.size > 0) {
-      const live = new Set<number>();
-      for (const sq of this.live.squads()) live.add(sq.id);
-      for (const id of [...this.plan.keys()]) if (!live.has(id)) this.plan.delete(id);
+    const live = new Set<number>();
+    for (const sq of this.live.squads()) live.add(sq.id);
+    for (const cache of [this.plan, this.rangedSpots, this.rangedRetry, this.assaultSpot, this.assaultNoSpot]) {
+      for (const id of cache.keys()) if (!live.has(id)) cache.delete(id);
     }
     const ship = this.pos.ship() ?? this.pos.player();
     if (!ship) return;
@@ -442,7 +447,13 @@ export class EngineBridge {
     if (!assault && (this.assaultSpot.size > 0 || this.assaultNoSpot.size > 0)) {
       this.assaultSpot.clear(); this.assaultNoSpot.clear();   // 总攻结束 → 清目标/负缓存
     }
+    if (this.rangedAssault !== assault) {
+      this.rangedSpots.clear(); this.rangedRetry.clear(); this.rangedAssault = assault;
+    }
+    // 阵地扫描单独分摊。没有合适位置时短暂负缓存，避免整张防区反复扫。
+    let scans = 3;
     const tactical = this.tacticalPlan(now);
+    for (const id of tactical.keys()) this.rangedSpots.delete(id);
     let issued = 0;
 
     for (const rec of [...this.squads.all()]) {
@@ -460,38 +471,48 @@ export class EngineBridge {
         continue;
       }
 
-      // ★ 远程兵种（用户定 2026-09-29/30）：非总攻=常驻驻守（RangedDeploy：部署位→行军/驻守；无→掩体门；再无→④）。
-      if (rec.role === 'ranged' && !assault) {
+      const shooter = rec.role === 'ranged' ||
+        (assault && rec.role === 'flyer' && this.live.airGarrison?.(rec.id));
+      if (shooter && !tactical.has(rec.id) && this.live.garrisonSpot) {
+        const prev = this.rangedSpots.get(rec.id);
+        let deferred = false;
         const step = rangedStep({
-          squadId: rec.id, from: sp, ship, now,
-          cached: this.rangedSpots.get(rec.id) ?? null,
-          canReach: this.live.canReach,
-          project: (x, z) => this.movementCandidate(rec.id, x, z),
-          garrisonSpot: this.live.garrisonSpot ?? null,
-          coversNear: this.live.coversNear ?? null,
+          squadId: rec.id, from: sp, now, assault, player: this.pos.player() ?? ship,
+          cached: prev ?? null, canReach: this.live.canReach,
+          project: (x,z) => this.movementCandidate(rec.id,x,z),
+          garrisonSpot: () => {
+            if ((this.rangedRetry.get(rec.id) ?? 0) > now) return null;
+            if (scans <= 0) { deferred = true; return null; }
+            scans--;
+            const neighbours = [...this.rangedSpots].filter(([id]) => id !== rec.id);
+            const site = this.live.garrisonSpot!(rec.id,sp.x,sp.z,(x,z) => {
+              let cost = 0;
+              for (const [,p] of neighbours) {
+                const dd = (p.x-x)**2 + (p.z-z)**2;
+                if (dd < 36) return 90;
+                if (dd < 100) cost += 6;
+              }
+              return cost;
+            },prev);
+            if (!site) this.rangedRetry.set(rec.id,now + 1.5);
+            else this.rangedRetry.delete(rec.id);
+            return site;
+          },
           holdR: EngineBridge.HOLD_R,
         });
-        if (step.spot === null) this.rangedSpots.delete(rec.id);
-        else if (step.spot) this.rangedSpots.set(rec.id, step.spot);
-        if (step.action === 'hold') {
-          const q = step.target ?? sp;
-          const same = cur?.order.state === 'hold' && (!step.spot ||
-            Math.hypot(cur.order.target.x - q.x, cur.order.target.z - q.z) <= 1);
-          if (!same && this.send(rec.id, 'hold', q, now, { kind: 'defend', force: true })) issued++;
+        if (deferred) continue;
+        if (step.spot && step.action !== 'fallback') {
+          this.rangedSpots.set(rec.id,step.spot);
+          const holding = cur?.order.mission === 'garrison' && cur.order.state === 'hold' &&
+            Math.hypot(cur.order.target.x-step.spot.x,cur.order.target.z-step.spot.z) <= 1;
+          if (!holding && this.send(rec.id,step.action,step.spot,now,
+            { kind: step.action === 'hold' ? 'defend' : 'march', mission: 'garrison', force: true })) issued++;
           continue;
         }
-        if (step.action === 'march' && step.target) {
-          // ★ 不可达且近位 → 强制攀爬（mission='force'；远位已在部署位选择时放弃）
-          const mission = step.forced ? 'force' : undefined;
-          if (cur?.order.state === 'hold' && step.spot &&
-              Math.hypot(cur.order.target.x - step.spot.x, cur.order.target.z - step.spot.z) <= 1) continue;
-          const sameT = cur?.order.state === 'march' && cur.order.mission === mission && Math.hypot(cur.order.target.x - step.target.x, cur.order.target.z - step.target.z) <= 4;
-          if (!sameT && this.send(rec.id, 'march', step.target, now, { kind: 'march', force: true, mission })) issued++;
-          continue;
-        }
+        this.rangedSpots.delete(rec.id);
       }
       // ② 总攻：全体到舰旁可站点（同签名去重）；工兵系豁免；远程不压舰（驻守躲掩体）。
-      if (assault && !tactical.has(rec.id) && rec.role !== 'engineer') {
+      if (assault && !shooter && !tactical.has(rec.id) && rec.role !== 'engineer') {
         // ★ 目标=**以舰为中心、从本队真的可达的最近可站点**（每队各算各的；2s 缓存复检）
         const at = this.shipSidePoint(rec.id, ship.x, ship.z, now, sp, rec.role === 'flyer');
         if (at) {
