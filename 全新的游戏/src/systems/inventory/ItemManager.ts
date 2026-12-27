@@ -36,10 +36,12 @@ export type ItemSource =
   | 'relic_return'  // 返回基地 · 遗物发放
   | 'relic_tick'    // 遗物周期补给（如祖宗发射器）
   | 'recall'        // 战场收回（炮台等可收放道具原位返还）
-  | 'gacha';        // 抽卡产出
+  | 'gacha'         // 抽卡产出
+  | 'craft';        // 合成产出
 
 /** ★ 标准落层表（唯一真源）：获得方式 → 尝试顺序
- *  'auto' = 按物品类型：材料等不可用物资 ship→player→base；
+ *  材料统一走公共路径 ship→player→base（基地只在舰船模式可达），不受来源覆盖。
+ *  'auto' = 其它不可用物资 ship→player→base；
  *           可用 / 可放置道具 player→ship→base（用户定 2026-12-01） */
 export const GRANT_POLICY: Record<ItemSource, 'auto' | readonly InventoryLayer[]> = {
   enemy_drop: 'auto',
@@ -50,6 +52,7 @@ export const GRANT_POLICY: Record<ItemSource, 'auto' | readonly InventoryLayer[]
   relic_tick: ['player'],
   recall: ['player'],
   gacha: 'auto',
+  craft: ['player'],
 };
 
 /** ★ 获得物品结果（落账层 + 成败，供上层播报） */
@@ -69,7 +72,7 @@ export class ItemManager {
   /** ★ 效果执行用户（世界模式注入玩家实体；buff 类消耗品作用于实体效果队列） */
   private effectUser: EntityBase | null = null;
 
-  constructor(private session: GameSession) {
+  constructor(private session: GameSession, private readonly storageAccess: {baseAvailable?: boolean} = {}) {
     this.loadArchetypes();
   }
 
@@ -249,19 +252,26 @@ export class ItemManager {
     return !this.canUse(itemId) && !this.isPlaceable(itemId) && a.type !== 'ammo';
   }
 
-  /** ★ 获得物品统一入口：参数只表达"是什么 + 怎么获得的"，
-   *  "放到哪里"由 GRANT_POLICY 决定（材料→飞船仓，可用/可放置→玩家背包）。
-   *  · 合成产出不走这里：CraftingManager 的目标层由加工台 UI 明确选择。
-   *  · 返回实际落账层；全部放不下 = ok:false / layer:null */
+  isMaterial(itemId: string): boolean { return this.archetypes.get(itemId)?.type === 'material'; }
+
+  /** 材料入库唯一真源。舰船模式显式注入基地访问权，战场默认不可用。 */
+  private grantLayers(itemId: string, source: ItemSource): readonly InventoryLayer[] {
+    if (this.isMaterial(itemId)) return this.storageAccess.baseAvailable ? ['ship', 'player', 'base'] : ['ship', 'player'];
+    const policy = GRANT_POLICY[source];
+    return policy === 'auto'
+      ? (this.prefersShipStorage(itemId) ? ['ship', 'player', 'base'] : ['player', 'ship', 'base'])
+      : policy;
+  }
+
+  /** 先查实际有空间的仓库，不改变库存；合成可在扣料前复用同一路径。 */
+  findGrantDestination(itemId: string, count: number, source: ItemSource): InventoryLayer | null {
+    return this.grantLayers(itemId, source).find(layer => this.hasSpace(layer, itemId, count)) ?? null;
+  }
+
+  /** 获得物品统一入口；返回实际落账层，全部不可用时拒绝。 */
   grantItem(itemId: string, count: number, source: ItemSource): GrantResult {
     if (count <= 0) return { ok: true, layer: null, itemId, count };
-    const policy = GRANT_POLICY[source];
-    const layers = policy === 'auto'
-      ? (this.prefersShipStorage(itemId)
-        ? (['ship', 'player', 'base'] as const)
-        : (['player', 'ship', 'base'] as const))
-      : policy;
-    for (const layer of layers) {
+    for (const layer of this.grantLayers(itemId, source)) {
       if (this.hasSpace(layer, itemId, count) && this.addItem(layer, itemId, count)) {
         return { ok: true, layer, itemId, count };
       }

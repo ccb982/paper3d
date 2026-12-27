@@ -28,6 +28,7 @@ const cameraPos=new THREE.Vector3(),yAxis=new THREE.Vector3(0,1,0),zAxis=new THR
 export class StudioChannel implements FxChannel {
   private catalog:PreparedStudio['groups'];
   private readonly fallbackBeam:StudioGroup|undefined;
+  private readonly fallbackSentinel:StudioGroup|undefined;
   private readonly builtinBlast:StudioGroup|undefined;
   private readonly builtinEmbers:StudioGroup|undefined;
   private spellFire:StudioGroup;
@@ -39,7 +40,7 @@ export class StudioChannel implements FxChannel {
   private readonly merged:StudioMergedBatches;
   private readonly fires:SharedFirePool;
   private arcs?:BallisticTrails;
-  constructor(private scene:THREE.Scene,private cloudFrame?:()=>StudioCloudFrame,private viewportHeight:()=>number=()=>720,renderer?:THREE.WebGLRenderer,prepared?:PreparedStudio){const data=prepared??prepareBuiltinStudio();this.catalog=data.groups;this.fallbackBeam=this.catalog.get('drone-beam');this.builtinBlast=this.catalog.get('bomber-explosion');this.builtinEmbers=this.catalog.get('bomber-embers');this.spellFire=data.spell;this.smokeLook=data.smoke;this.merged=new StudioMergedBatches(scene,this.cloud); this.fires=new SharedFirePool(scene,this.cloud,renderer);}
+  constructor(private scene:THREE.Scene,private cloudFrame?:()=>StudioCloudFrame,private viewportHeight:()=>number=()=>720,renderer?:THREE.WebGLRenderer,prepared?:PreparedStudio){const data=prepared??prepareBuiltinStudio();this.catalog=data.groups;this.fallbackBeam=this.catalog.get('drone-beam');this.fallbackSentinel=this.catalog.get('sentinel-beam');this.builtinBlast=this.catalog.get('bomber-explosion');this.builtinEmbers=this.catalog.get('bomber-embers');this.spellFire=data.spell;this.smokeLook=data.smoke;this.merged=new StudioMergedBatches(scene,this.cloud); this.fires=new SharedFirePool(scene,this.cloud,renderer);}
   get groups(){return Array.from(this.catalog.values(),g=>({id:g.id,name:g.name}));}
   get idle(){return !this.slots.some(s=>s.active)&&this.fires.stats.placements===0;}
   /** Automatically visit the installed catalog and both quality plans. The
@@ -152,9 +153,12 @@ export class StudioChannel implements FxChannel {
   spawnBeam(spec:FxBeamSpec):FxBeamHandle{
     const no=():FxBeamHandle=>({kind:'beam',active:false,setEndpoints(){},dispose(){}});
     if(!validBeamVisual(spec))return no();
-    const installed=this.catalog.get('drone-beam');
-    const compatible=(g:StudioGroup|undefined):g is StudioGroup=>!!g&&g.duration>0&&g.rows.every(r=>isBeamKind(r.kind))&&BEAM_PARTS.every(k=>g.rows.some(r=>r.kind===k));
-    const def=compatible(installed)?installed:this.fallbackBeam;
+    const sentinel=spec.groupId==='sentinel-beam';
+    const installed=this.catalog.get(sentinel?'sentinel-beam':'drone-beam');
+    const compatible=(g:StudioGroup|undefined):g is StudioGroup=>!!g&&g.duration>0&&(sentinel
+      ?g.rows.every(r=>isBeamKind(r.kind)||((r.kind==='ring'||r.kind==='spark')&&r.look.blend==='add'))&&g.rows.some(r=>r.kind==='beam-core')
+      :g.rows.every(r=>isBeamKind(r.kind))&&BEAM_PARTS.every(k=>g.rows.some(r=>r.kind===k)));
+    const def=compatible(installed)?installed:sentinel?this.fallbackSentinel:this.fallbackBeam;
     if(!def)return no();
     const beam=new StudioBeamLayout(def.rows,spec);
     const p=beam.center;

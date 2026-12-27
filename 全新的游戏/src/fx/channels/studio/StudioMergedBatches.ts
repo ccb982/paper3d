@@ -47,9 +47,10 @@ class Merged {
       for(let i=this.count;i<this.count+n;i++){
         const time=attr('aTime');time.setX(i,time.getX(i)-clock);time.setY(i,time.getY(i)-clock);
         const part=beam?attr('aRig').getW(i):0;
-        const endpoint=beam&&(part===BEAM_ID['beam-emitter']||part===BEAM_ID['beam-impact']);
+        const decoration=!!beam&&batch.endpointDecoration;
+        const endpoint=beam&&(decoration||part===BEAM_ID['beam-emitter']||part===BEAM_ID['beam-impact']);
         if(endpoint&&beam){
-          const origin=part===BEAM_ID['beam-emitter']?beam.from:beam.to;
+          const origin=!decoration&&part===BEAM_ID['beam-emitter']?beam.from:beam.to;
           attr('aPose').setX(i,0);attr('aPose').setY(i,0);
           attr('aWorldOrigin').setXYZ(i,origin.x,origin.y,origin.z);
           attr('aWorldRight').setXYZ(i,beam.endpointRight.x,beam.endpointRight.y,beam.endpointRight.z);

@@ -404,6 +404,87 @@
       ]
     },
     {
+      "id": "sentinel-beam",
+      "name": "祖宗 · 赤痕",
+      "tracks": [
+        {
+          "id": "sentinel-emitter",
+          "unit": "beam-emitter",
+          "start": 0,
+          "life": 0.25,
+          "scale": 0.6,
+          "angle": -14.000000000000002,
+          "x": -0.9702957262759965,
+          "y": 0.24192189559966773,
+          "muted": false,
+          "overrides": {
+            "color": "#f24d39",
+            "opacity": 0.72,
+            "cloud": 0.3,
+            "power": 0.75
+          }
+        },
+        {
+          "id": "sentinel-core",
+          "unit": "beam-core",
+          "start": 0,
+          "life": 0.3,
+          "scale": 0.84,
+          "angle": -14.000000000000002,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "beamLength": 2.380952380952381,
+            "color": "#e9363f",
+            "width": 0.33,
+            "opacity": 0.76,
+            "cloud": 0.18,
+            "power": 0.85
+          }
+        },
+        {
+          "id": "sentinel-impact-ring",
+          "unit": "ring",
+          "start": 0.07,
+          "life": 0.4,
+          "scale": 0.51,
+          "angle": -14,
+          "x": 0.9702957262759965,
+          "y": -0.24192189559966773,
+          "muted": false,
+          "overrides": {
+            "color": "#f44745",
+            "shape": 0.6,
+            "width": 0.23,
+            "cloud": 0.18,
+            "opacity": 0.62,
+            "power": 0.75
+          }
+        },
+        {
+          "id": "sentinel-impact-sparks",
+          "unit": "spark",
+          "start": 0.05,
+          "life": 0.44,
+          "scale": 0.52,
+          "angle": -14,
+          "x": 0.9702957262759965,
+          "y": -0.24192189559966773,
+          "muted": false,
+          "overrides": {
+            "color": "#ff9570",
+            "count": 7,
+            "shape": 0.82,
+            "width": 0.36,
+            "cloud": 0.12,
+            "opacity": 0.85,
+            "power": 0.65
+          }
+        }
+      ]
+    },
+    {
       "id": "starfall",
       "name": "紫晶 · 魔法子弹",
       "tracks": [

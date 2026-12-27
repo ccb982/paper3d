@@ -19,6 +19,7 @@ export class StudioBatch {
   readonly buffers=new BatchBuffers();
   readonly mesh:THREE.Mesh<THREE.InstancedBufferGeometry,THREE.ShaderMaterial>;
   private rows:Resolved[]=[];
+  get endpointDecoration(){return this.rows.length>0&&!isBeamKind(this.rows[0].kind);}
   private divisions=0;
   private sustain=false;
   private strength=1;
@@ -48,7 +49,8 @@ export class StudioBatch {
       const r=rows[k],l=r.look,rgb=parseInt(l.color.slice(1),16),angle=r.angle*Math.PI/180;
       const b=this.buffers;
       const random=particleVariant(r.id,seed,n,r.kind==='spark'?.72:.80);
-      b.getAttribute('aPose').setXYZW(k,r.x,r.y,Math.cos(angle)*r.scale,Math.sin(angle)*r.scale);
+      const decoration=beam&&!isBeamKind(r.kind),scale=decoration?beam.decorationScale(r):r.scale;
+      b.getAttribute('aPose').setXYZW(k,decoration?0:r.x,decoration?0:r.y,Math.cos(angle)*scale,Math.sin(angle)*scale);
       b.getAttribute('aColor').setXYZW(k,(rgb>>16)/255,((rgb>>8)&255)/255,(rgb&255)/255,l.opacity);
       b.getAttribute('aStyle').setXYZW(k,l.shape,l.width,l.warp,l.cloud);
       b.getAttribute('aPowerWarp').setXYZW(k,l.power,WARP_MODES[l.warpMode??DEFAULT_WARP].id,sustain?1+strength:0,l.residualGain??1);
@@ -83,7 +85,7 @@ export class StudioBatch {
       for(let i=0;i<this.mesh.geometry.instanceCount;i++)a.setZ(i,1+strength);
       a.clearUpdateRanges();a.addUpdateRange(0,this.mesh.geometry.instanceCount*4);a.needsUpdate=true;
     }
-    if(!beam||!mask)return;
+    if(!beam||!mask||this.endpointDecoration)return;
     // Only the two varying instance attributes are rewritten; all style data,
     // material program and topology remain pooled and unchanged.
     const pose=this.mesh.geometry.getAttribute('aPose') as THREE.InstancedBufferAttribute;

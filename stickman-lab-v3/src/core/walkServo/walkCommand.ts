@@ -126,16 +126,20 @@ export class WalkServoCommand implements LowerBodyCommand {
     }
     (globalThis as { __SQC_WALK_HANDOFF?: unknown }).__SQC_WALK_HANDOFF = this.handoff.state;
     let decision: string = s.phase;
-    // 挪脚对齐一步必须等 FastWalkEngine 真正完成站立交接（或失败），
-    // 不能在刚进入 hold 时就按普通单步命令提前结束，否则控制会切回单腿保持而丢支撑。
-    if (finalDelegate || failed || (held && !s.slipStop && !this.alignMode && (this.stopping || (!this.cycle && count > 0)))) {
+    const turnMode = this.turn !== null;
+    // 挪脚对齐一步 / 转向：必须等 FastWalkEngine 真正完成站立交接（out.delegate），
+    // 不能在刚进入 hold 时就按普通单步命令提前结束——否则控制会切回单腿保持而丢支撑
+    // （转向结束是旋转后的站姿，单腿保持 hold 处理不了，必须交接给 StandCommand）。
+    const earlyHoldFinish = held && !s.slipStop && !this.alignMode && !turnMode
+      && (this.stopping || (!this.cycle && count > 0));
+    if (finalDelegate || failed || earlyHoldFinish) {
       this.finished = true;
       this.steps.cancelPending();
       decision = s.slipStop ? 'slip-stop' : finalDelegate ? 'standing' : failed ? s.result ?? 'lost-support' : 'double-support';
       if (failed) this.handoff.fail(); else this.handoff.finishHold();
       (globalThis as { __SQC_WALK_HANDOFF?: unknown }).__SQC_WALK_HANDOFF = this.handoff.state;
       debug.__SQC_WALK_RESULT = { status: failed ? 'failed' : 'completed', reason: decision, steps: count };
-    } else if (held && this.cycle && s.frontFootSide && !this.steps.pendingSide) {
+    } else if (held && this.cycle && !turnMode && s.frontFootSide && !this.steps.pendingSide) {
       this.steps.requestStep(s.frontFootSide);
       decision = 'next-' + s.frontFootSide;
     }

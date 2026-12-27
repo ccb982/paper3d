@@ -433,6 +433,8 @@ export class CraftModule {
   private confirmCraft(): void {
     if (this.qtyValue <= 0) return;
     const planned = this.qtyValue;
+    const failureReason = () => !this.deps.craftingManager.canCraft(this.recipe.id, 'player') ? '材料不足'
+      : this.deps.craftingManager.getOutputDestination(this.recipe.id, 'player') === null ? '可用背包空间不足' : '加工失败';
     let done = 0;
     for (let i = 0; i < planned; i++) {
       if (this.deps.craftingManager.craft(this.recipe.id, 'player', 'player')) done++;
@@ -445,10 +447,10 @@ export class CraftModule {
       //   注意用 planned 判定部分成功（通知后数量窗会把 qtyValue 钳到剩余上限）
       this.deps.onCrafted?.(this);
       if (done < planned) {
-        window.alert(`材料不足，已加工 ${done} 个`);
+        window.alert(`${failureReason()}，已加工 ${done} 个`);
       }
     } else {
-      window.alert('材料不足');
+      window.alert(failureReason());
     }
   }
 

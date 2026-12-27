@@ -58,7 +58,17 @@ export class CraftingManager {
     return true;
   }
 
-  /** 执行合成（★ 扣料跨层：按 基地→飞船→玩家 顺序；产出放 dstLayer） */
+  /** 材料复用 ItemManager 的公共入库路径；其它产出保留调用者目的层。 */
+  getOutputDestination(recipeId: string, dstLayer: keyof GameSession['inventories']): keyof GameSession['inventories'] | null {
+    const recipe = this.recipes.find(r => r.id === recipeId);
+    if (!recipe) return null;
+    const { itemId, count } = recipe.output;
+    return this.itemManager.isMaterial(itemId)
+      ? this.itemManager.findGrantDestination(itemId, count, 'craft')
+      : this.itemManager.hasSpace(dstLayer, itemId, count) ? dstLayer : null;
+  }
+
+  /** 执行合成（★ 扣料跨层保持原规则，产出先通过统一落层预检） */
   craft(
     recipeId: string,
     srcLayer: keyof GameSession['inventories'],
@@ -67,10 +77,9 @@ export class CraftingManager {
     const recipe = this.recipes.find(r => r.id === recipeId);
     if (!recipe || !this.canCraft(recipeId, srcLayer)) return false;
 
-    // 产出目标：同层合并语义下，目标层已有同类 → 恒有空间；否则需空格
-    if (!this.itemManager.hasSpace(dstLayer, recipe.output.itemId, recipe.output.count)) {
-      return false;
-    }
+    const destination = this.getOutputDestination(recipeId, dstLayer);
+    // 产出目标：全部可用仓库都放不下时，不扣材料。
+    if (destination === null) return false;
 
     // 扣材料（基地优先 → 飞船 → 玩家；canCraft 已保证总量足够）
     const deductOrder: (keyof GameSession['inventories'])[] = ['base', 'ship', 'player'];
@@ -85,7 +94,7 @@ export class CraftingManager {
       }
     }
 
-    this.itemManager.addItem(dstLayer, recipe.output.itemId, recipe.output.count);
+    this.itemManager.addItem(destination, recipe.output.itemId, recipe.output.count);
     return true;
   }
 }

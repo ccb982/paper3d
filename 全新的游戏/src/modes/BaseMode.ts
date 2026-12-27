@@ -111,7 +111,7 @@ export class BaseMode implements IGameMode {
     }
 
     // ① 初始化业务逻辑层（共享模块）
-    this.itemManager = new ItemManager(ctx.session);
+    this.itemManager = new ItemManager(ctx.session, { baseAvailable: true });
     this.craftingManager = new CraftingManager(ctx.session, this.itemManager);
     this.iconRegistry = new ItemIconRegistry(this.itemManager);
     this.interactionManager = new InteractionManager({

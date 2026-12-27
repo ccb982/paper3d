@@ -296,7 +296,7 @@ export class FastWalkEngine {
         ? {
             ...ti,
             yawAuthority,
-            turnWidth: ti.turnWidth ?? Math.max(0, envNum('SQC_FAST_TURN_WIDTH', 0.14)),
+            turnWidth: ti.turnWidth ?? Math.max(0, envNum('SQC_FAST_TURN_WIDTH', 0.24)),
             narrowSteps: ti.narrowSteps ?? Math.max(1, Math.floor(envNum('SQC_FAST_TURN_NARROW_STEPS', 1))),
             widenSteps: ti.widenSteps ?? Math.max(0, Math.floor(envNum('SQC_FAST_TURN_WIDEN_STEPS', 2))),
           }
@@ -485,7 +485,7 @@ export class FastWalkEngine {
     frameStance: SingleLegSide,
     latRef: { z: number; vz: number; az: number },
     feet?: readonly Stage0FootState[],
-    com?: { x: number; z: number },
+    com?: { x: number; z: number; vx?: number; vz?: number },
   ): { psi: number; psiD: number; psiDD: number; pos: P2; vel: P2; acc: P2; qYaw: number } | null {
     const geom = this.turnGeom;
     if (!this.turnMode || !geom) return null;
@@ -544,9 +544,10 @@ export class FastWalkEngine {
             const fm = feet?.[this.stance === 'l' ? 0 : 1];
             const fx = fm && fm.contact ? fm.footX : newF.x;
             const fz = fm && fm.contact ? fm.footZ : newF.z;
+            const kdC = Math.max(0, envNum('SQC_FAST_TURN_COM_CENTER_KD', 0.12));
             P = {
-              x: P.x + clamp(kCenter * (fx - com.x), -0.06, 0.06),
-              z: P.z + clamp(kCenter * (fz - com.z), -0.06, 0.06),
+              x: P.x + clamp(kCenter * (fx - com.x) - kdC * (com.vx ?? 0), -0.06, 0.06),
+              z: P.z + clamp(kCenter * (fz - com.z) - kdC * (com.vz ?? 0), -0.06, 0.06),
             };
           }
         }
@@ -559,7 +560,8 @@ export class FastWalkEngine {
         // 单支撑 COM 闭环回中（命令层目标修正）：抵消旋转后腿/躯干质量造成的 COM—脚心静偏移，
         // 否则大 yaw 角下 COM 会骑到脚掌边缘，落地后双支撑无解。
         const kCenterSwing = Math.max(0, envNum('SQC_FAST_TURN_COM_CENTER_SWING_K', 0));
-        if (kCenterSwing > 0 && com && this.mode === 'swing') {
+        if (kCenterSwing > 0 && com && this.mode === 'swing'
+          && Math.abs(psi) >= Math.max(0, envNum('SQC_FAST_TURN_COM_CENTER_SWING_MIN_YAW', 0))) {
           const fm = feet?.[side === 'l' ? 0 : 1];
           const fx = fm && fm.contact ? fm.footX : P.x;
           const fz = fm && fm.contact ? fm.footZ : P.z;
@@ -1015,7 +1017,7 @@ export class FastWalkEngine {
     } else {
       latRef = this.oscLatAt(this.latPhi, sideSign(frameStance));
     }
-    const turnRef = this.turnRefNow(frameStance, latRef, st.feet, { x: st.comX, z: st.comZ });
+    const turnRef = this.turnRefNow(frameStance, latRef, st.feet, { x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ });
     const turnPath = this.turnMode && turnRef !== null && this.mode !== 'prep' && this.mode !== 'hold' && envNum('SQC_FAST_TURN_PATH', 1) !== 0;
     const turnPlanHeading = turnRef ? turnRef.psi : 0;
     const turnActualHeading = this.turnMode && turnRef

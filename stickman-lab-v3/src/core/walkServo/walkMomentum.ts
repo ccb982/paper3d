@@ -185,7 +185,9 @@ export class WalkMomentumController {
     let groundYawMoment: number;
     if (inp.turnYaw) {
       const kpYaw = 80, kdYaw = 11, inertiaYaw = 0.4;
-      const tau = kpYaw * yawErr + kdYaw * omegaErr - inertiaYaw * (inp.pelvisAlphaRef ?? 0);
+      const envYaw = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+      const yawMomentSign = Number(envYaw.SQC_FAST_TURN_YAW_MOMENT_SIGN ?? 1) < 0 ? -1 : 1;
+      const tau = yawMomentSign * (kpYaw * yawErr + kdYaw * omegaErr) - inertiaYaw * (inp.pelvisAlphaRef ?? 0);
       const cap = Math.max(0, inp.yawMomentCap ?? (boosted ? 24 : 20));
       groundYawMoment = clamp(tau * (0.55 + 0.45 * gate), -cap, cap);
       // 仅用于诊断回读：世界 yaw 力矩与接触 yaw 通道反号。

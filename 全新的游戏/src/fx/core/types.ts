@@ -36,6 +36,8 @@ export interface FxPickupGlowSpec {
 /** 无人机激光束（外红内白 + 两端光斑，默认 0.55s） */
 export interface FxBeamSpec {
   readonly kind: 'beam';
+  /** Optional released visual preset; omitted keeps the existing drone presentation. */
+  readonly groupId?: 'drone-beam'|'sentinel-beam';
   readonly start: FxPoint;
   readonly end: FxPoint;
   /** 生命时长（秒，默认 0.55） */

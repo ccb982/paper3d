@@ -167,7 +167,7 @@ while (w.clock - startedAt < limit + 30) {
     if (res.status === 'failed') failReason = res.reason || 'turn-failed';
   }
   if (com[1]! < 0.55) { fell = true; failReason = failReason || 'low-com'; break; }
-  if (preState?.phase === 'done' && !ctl.walkActive) {
+  if (!ctl.walkActive && (resultSeen || preState?.phase === 'done')) {
     finished = true;
     const both = !!st0?.feet?.[0]?.contact && !!st0?.feet?.[1]?.contact;
     if (!handoffCom) { handoffCom = [com[0]!, com[2]!]; handoffT = w.clock; }
@@ -176,9 +176,6 @@ while (w.clock - startedAt < limit + 30) {
     holdGapMax = Math.max(holdGapMax, holdGap);
     holdT += w.dt;
     if (holdT >= 2.0) break;
-  }
-  if (!ctl.walkActive && resultSeen && preState?.phase !== 'done') {
-    // 命令已结束但状态未标 done（不应发生）；给一点时间再判定
   }
 }
 if (started && ctl.walkActive) ctl.stopWalk();

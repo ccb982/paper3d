@@ -1281,7 +1281,7 @@ async function enterWorldMode(
       // 返回时：★ 行囊（弹药背包）保持原样——不转移祖宗，随存档原样落盘
       //   → 遗物"返回/天数"时机管线 → 推进天数 → BaseMode（内部 SaveSystem.save）
       if (currentSession) {
-        const im = new ItemManager(currentSession);
+        const im = new ItemManager(currentSession, { baseAvailable: true });
         // ★ 遗物「返回」时机（可授予道具；落层策略与开局发放同口径 → ItemManager.grantItem）
         for (const g of relicGrantsFor(currentSession, RELIC_ITEM_CONFIG, 'onRunEnd')) {
           im.grantItem(g.itemId, g.count, 'relic_return');

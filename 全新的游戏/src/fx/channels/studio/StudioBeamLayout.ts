@@ -5,9 +5,9 @@ import type {FxBeamSpec,FxPoint} from '../../core/types';
 import type {FxFrame,FxCost} from '../../runtime/FxFrame';
 import type {Resolved} from '../../studio-v1/presets';
 import {beamFrame,isBeamKind,spansBeam,type BeamPart} from '../../studio-v1/runtime/beam';
-import {activeAt,type Plan} from '../../studio-v1/budget';
+import {activeAt,particleCount,type Plan} from '../../studio-v1/budget';
 
-type Part={kind:BeamPart;scale:number;halfHeight:number;radius:number};
+type Part={kind:BeamPart|'decoration';scale:number;halfHeight:number;radius:number};
 const finitePoint=(p:FxPoint)=>Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z);
 const positive=(n:number|undefined)=>n===undefined||Number.isFinite(n)&&n>0;
 export function validBeamVisual(spec:FxBeamSpec){
@@ -51,7 +51,11 @@ export class StudioBeamLayout {
   constructor(rows:Resolved[],spec:FxBeamSpec){
     // Derive the transverse dimensions once from the package's own geometry function.
     for(const row of rows){
-      if(!isBeamKind(row.kind))continue;
+      if(!isBeamKind(row.kind)){
+        // Existing ring/spark units are small end-anchored visual accents.
+        const scale=row.scale*(spec.hitSize??.75),radius=scale*(row.kind==='spark'?2.1:1.3);
+        this.parts.set(row.id,{kind:'decoration',scale,halfHeight:radius,radius});this.endRadius=Math.max(this.endRadius,radius);continue;
+      }
       const f=beamFrame({...row,x:0,y:0,angle:0},1e6,1e6);
       const diameter=spansBeam(row.kind)?spec.width:row.kind==='beam-emitter'?spec.originSize:spec.hitSize;
       const scale=diameter===undefined?row.scale:diameter/Math.max(.001,2*f.height);
@@ -157,9 +161,10 @@ export class StudioBeamLayout {
     const p=this.parts.get(row.id);if(!p)return false;
     if(this.coreOnly&&p.kind!=='beam-core')return false;
     if(this.capsOnly&&spansBeam(p.kind))return false;
-    if(this.omitFlow&&p.kind==='beam-flow')return false;
+    if(this.omitFlow&&(p.kind==='beam-flow'||p.kind==='decoration'))return false;
     return spansBeam(p.kind)?this.showSpan:p.kind==='beam-emitter'?this.showStart:this.showEnd;
   }
+  decorationScale(row:Resolved){return this.parts.get(row.id)?.scale??row.scale;}
   layout(row:Resolved){
     const p=this.parts.get(row.id)!;
     if(spansBeam(p.kind)){
@@ -182,8 +187,9 @@ export class StudioBeamLayout {
         const area=spansBeam(p.kind)
           ?Math.min(4,this.spanPixels*this.spanWidthPixels*(p.kind==='beam-core'?this.coreCrop:1)/(240*240))
           :Math.min(4,((p.kind==='beam-emitter'?this.fromPixels:this.toPixels)*this.capScale)**2/(240*240));
-        active=true;cost.instances++;cost.coverage+=area;
-        cost.reads+=area*(row.look.cloud>0?(plan.lite?1:2):0);
+        const n=p.kind==='decoration'?particleCount(row,plan.lite):1;
+        active=true;cost.instances+=n;cost.coverage+=area*n;
+        cost.reads+=area*n*(row.look.cloud>0?(plan.lite?1:2):0);
       }
       if(active)cost.calls++;
     }

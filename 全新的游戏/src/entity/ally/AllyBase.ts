@@ -107,7 +107,7 @@ export abstract class AllyBase extends EntityBase {
   private beamHandle: FxBeamHandle | null = null;
   private visualShot:{entity:EntityBase;uid:number}|null=null;
   private visualShotBound=false;
-  protected readonly beamVisualOptions: Readonly<Pick<FxBeamSpec,'width'|'originSize'|'hitSize'>> = {};
+  protected readonly beamVisualOptions: Readonly<Pick<FxBeamSpec,'groupId'|'width'|'originSize'|'hitSize'>> = {};
   protected lastCamera: THREE.Camera | null = null;
   private _beamEnd = new THREE.Vector3();
   /** 传给播放器的纯数据点（复用，零分配） */
