@@ -62,6 +62,7 @@ export interface GarrisonQuery {
   range: number;
   standoff: number;
   airHeight?: number;
+  preferCover?: boolean;
   secured: readonly Pt[];
   trenches?: readonly Pt[];
   occupied(x: number, z: number): number;
@@ -90,7 +91,9 @@ export function rangedGarrisonSpot(ctx: TacticalCtx, from: Pt, sector: number, o
   const outer = assault ? range - 1 : ring && ring.maxD >= 0 ? ring.maxD : 180;
   const inner = assault ? Math.max(8, preferred * 0.5) : Math.max(0, ring?.minD ?? 0);
   const playerClose = Math.hypot(ctx.player.x-ship.x,ctx.player.z-ship.z) <= range;
-  const ref = playerClose ? ctx.player : ship;
+  // 防御期玩家可能已经出舰逼近防线。仍守本区，按实际威胁计算有效射距。
+  const forward = !assault && !playerClose;
+  const ref = playerClose || forward ? ctx.player : ship;
   const baseAngle = Math.atan2(from.z-ship.z,from.x-ship.x);
   let best: GarrisonSite | null = null, bestScore = -Infinity;
   const consider = (x: number, z: number, sheltered: boolean, trench = false) => {
@@ -107,10 +110,11 @@ export function rangedGarrisonSpot(ctx: TacticalCtx, from: Pt, sector: number, o
     const same = opts.previous && Math.hypot(opts.previous.x-x,opts.previous.z-z) < 1;
     // 优先有射界的山顶，实掩体和同来向加分。临近友军已占的阵地优先让给原队。
     const angle = Math.cos(Math.atan2(dz,dx) - baseAngle);
-    let score = (peak ? 22 : high ? 10 : 0) + (trench ? 8 : sheltered ? 14 : 0)
-      - Math.abs(d - preferred) * 0.44 - approach * 0.055 + angle * 5
+    const rangeError = Math.abs((forward ? exposure : d) - preferred);
+    let score = (peak ? 22 : high ? 10 : 0) + (trench ? 12 : sheltered && opts.preferCover !== false ? 14 : 0)
+      - rangeError * (forward ? 0.65 : 0.44) - approach * 0.055 + angle * 5
       + (same ? 4 : 0) - opts.occupied(x,z);
-    if (exposure > range - 1 && playerClose) score -= 15;
+    if (exposure > range - 1 && (playerClose || forward)) score -= 15;
     if (score <= bestScore || !opts.reachable(x,z)) return;
     if (exposure <= range && !overlooks(ctx,x,z,ref,opts.airHeight ?? 0)) score -= 30;
     if (score <= bestScore) return;

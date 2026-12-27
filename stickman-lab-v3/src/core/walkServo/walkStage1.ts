@@ -66,6 +66,10 @@ export interface WalkStage1Output {
   perFoot: WalkStage1FootResult[];
   feasible: boolean;
   reason: string;
+  /** 目标总 CoP 与可达总 CoP 的残差（世界系，命令层据此降速/改步/yaw，而不是只写 debug）。 */
+  residual: { copX: number; copZ: number; fz: number };
+  /** 当前目标在 Stage1 约束裁剪后真正可达的总 CoP（fz 加权）。 */
+  maxReachableCop: { x: number; z: number };
   margins: {
     copEdge: number;
     frictionUseMax: number;
@@ -87,6 +91,28 @@ const numberOrUndefined = (v: unknown): number | undefined => (typeof v === 'num
 const wrapPi = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 
 /** 将目标 CoP 裁剪到该脚 Stage0 支撑区/CWC 内缩范围，返回裁剪结果与余量（纯函数）。 */
+/** 汇总 Stage1 目标与裁剪后可达总 CoP/法向力残差（纯函数）。 */
+export function summarizeStage1Residual(
+  targets: ReadonlyArray<{ fz: number; copX: number; copZ: number }>,
+  achieved: ReadonlyArray<{ fz: number; copX: number; copZ: number }>,
+): { residual: { copX: number; copZ: number; fz: number }; maxReachableCop: { x: number; z: number } } {
+  let tf = 0, tx = 0, tz = 0, af = 0, ax = 0, az = 0;
+  for (const t of targets) {
+    if (!(t.fz > 0)) continue;
+    tf += t.fz; tx += t.fz * t.copX; tz += t.fz * t.copZ;
+  }
+  for (const a of achieved) {
+    if (!(a.fz > 0)) continue;
+    af += a.fz; ax += a.fz * a.copX; az += a.fz * a.copZ;
+  }
+  const tcx = tf > 1e-9 ? tx / tf : 0, tcz = tf > 1e-9 ? tz / tf : 0;
+  const acx = af > 1e-9 ? ax / af : 0, acz = af > 1e-9 ? az / af : 0;
+  return {
+    residual: { copX: tcx - acx, copZ: tcz - acz, fz: tf - af },
+    maxReachableCop: { x: acx, z: acz },
+  };
+}
+
 export function clipCopToFoot(
   foot: Stage0State['feet'][number] | undefined,
   copX: number,
@@ -231,8 +257,14 @@ export function solveWalkStage1(inp: WalkStage1Input): WalkStage1Output {
   const totalCopX = azrWeight > 1e-6 ? azrCopX / azrWeight : 0;
   const totalCopZ = azrWeight > 1e-6 ? azrCopZ / azrWeight : 0;
   const azrM = azrWeight > 1e-6 ? azrMargin({ x: totalCopX, z: totalCopZ }, azrPoly) : 0;
+  const residualSummary = summarizeStage1Residual(
+    inp.targets.map((t) => ({ fz: t.fz, copX: t.copX, copZ: t.copZ })),
+    perFoot.map((p) => ({ fz: p.fz, copX: p.copClippedX, copZ: p.copClippedZ })),
+  );
   return {
     tau, perFoot, feasible, reason,
+    residual: residualSummary.residual,
+    maxReachableCop: residualSummary.maxReachableCop,
     margins: {
       copEdge: Number.isFinite(copEdge) ? copEdge : 0,
       frictionUseMax, gripOk, contactCount, footTiltMax, slipMax,

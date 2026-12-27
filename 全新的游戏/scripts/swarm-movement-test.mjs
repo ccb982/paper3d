@@ -78,6 +78,7 @@ const hooks={playerX:player.x,playerZ:player.z,shipX:ship.x,shipZ:ship.z,camForw
 const radius=(x,z)=>Math.hypot(x-ship.x,z-ship.z);
 const times=[], decisionTimes=[], longSearch=[];
 const reached10=new Set();
+const traceId=+(process.argv.find(x=>x.startsWith('--trace='))?.split('=')[1]??0);
 const marks={ground:new Set(),peakOrders:new Set(),onPeak:new Set(),onPlateau:new Set(),behindWall:new Set()};
 let peakTime=0, peakAt=0, peakUnits=0;
 const dt=.05;
@@ -95,6 +96,14 @@ for(let i=1; i<=seconds/dt; i++){
   longSearch.push(swarm.feasDbg.calls-calls);
   if(ms>peakTime){peakTime=ms;peakAt=now}
   if(swarm.data.battlePosture==='assault' && assaultAt<0)assaultAt=now;
+  if(traceId && i%100===0 && now>=seconds-45){
+    const sq=swarm.squads.get(traceId), st=cores.stateOf(traceId);
+    if(sq&&st){
+      const pts=[...sq.members].map(([uid,m])=>[uid,+m.x.toFixed(2),+m.z.toFixed(2),+(m.y??0).toFixed(2)]);
+      const post=wire.bridge.garrisonOf(traceId);
+      console.log('TRACE',JSON.stringify([now,sq.leaderUid,pts,post?.x,post?.z,st.order.target,st.coverSlots]));
+    }
+  }
   if(i%20===0){
     let outside=0;
     for(let j=0;j<p.count;j++){

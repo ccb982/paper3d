@@ -159,7 +159,7 @@ export const ENEMY_ROSTER: EnemySpec[] = [
       { itemId: 'ketone', chance: 0.2, min: 1, max: 1 },
     ],
   },
-  // 萨卡兹大剑手：主力近战，"较强的杂兵"——血厚于牢杰、攻低于牢杰、速度居中
+  // 萨卡兹大剑手平时后方集结，遇袭补位，总攻时投入近战。
   {
     id: 'sarkaz_swordsman', name: '萨卡兹大剑手',
     file: '萨卡兹大剑手，较强的杂兵.ftx3.gz',
@@ -180,7 +180,7 @@ export const ENEMY_ROSTER: EnemySpec[] = [
     file: '盾卫，重装.ftx3.gz',
     role: 'shield', attackType: 'melee',
     // ★ 逐兵种战术：前出掩护、死守不退
-    tactics: { engine: { mode: 'screen', chase: true, retreatHp: 0 }, unit: { lowHp: 'fight' } },
+    tactics: { engine: { mode: 'screen', chase: true, screenDist: 6, retreatHp: 0 }, unit: { lowHp: 'fight' } },
     ai: SHIELD_GUARD_AI,
     hp: 160, defense: 10, attackPower: 1,
     scale: 2.4, collisionScale: 1.4, pack: 1, weight: 5,
@@ -211,7 +211,7 @@ export const ENEMY_ROSTER: EnemySpec[] = [
     file: '扩音术士，远程.ftx3.gz',
     role: 'ranged', attackType: 'ranged',
     // ★ 逐兵种战术：掩体后驻守（射程 52 → 站 48）
-    tactics: { engine: { mode: 'garrison', chase: false, standoff: 48, preferCover: true, retreatHp: 0.35 } },
+    tactics: { engine: { mode: 'garrison', chase: false, standoff: 48, preferCover: true, crossfire: true, retreatHp: 0.35 } },
     ai: AMP_CASTER_AI,
     hp: 40, defense: 0, attackPower: 2,
     scale: 2.0, collisionScale: 1.15, pack: 1, weight: 5,

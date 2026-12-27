@@ -6,7 +6,7 @@ import {
   allocateTwoFootCop, azrMargin, buildAllowableZmpRegion, comCenterTarget, convexHullXZ, estimateFootLocalHalfExtents, projectToPolygonXZ, swingComCompensation, turnSupportInnerLocal,
 } from '../src/core/walkServo/supportCommand';
 import { resolveTurnDoubleEnd, resolveTurnSingleSupportTarget } from '../src/core/walkServo/stepCommand';
-import { clipCopToFoot } from '../src/core/walkServo/walkStage1';
+import { clipCopToFoot, summarizeStage1Residual } from '../src/core/walkServo/walkStage1';
 import { evaluateDoubleSupportGate, evaluateTouchdownGate } from '../src/core/walkServo/stepGate';
 
 let checks = 0;
@@ -104,7 +104,19 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   check(near(lo.end.x, direct.x, 1e-9) && near(lo.end.z, direct.z, 1e-9), '双支撑终点与局部内缘一致');
 }
 
-// 6) Stage1 CoP 裁剪/余量
+// 6) Stage1 CoP 裁剪/余量 + 命令层 residual 契约
+{
+  const r = summarizeStage1Residual(
+    [{ fz: 500, copX: 0.2, copZ: 0 }, { fz: 500, copX: 0.2, copZ: 0 }],
+    [{ fz: 500, copX: 0.1, copZ: 0 }, { fz: 450, copX: 0.1, copZ: 0 }],
+  );
+  check(near(r.residual.copX, 0.1, 1e-9) && near(r.residual.copZ, 0, 1e-9), 'Stage1 residual 输出目标/可达 CoP 差');
+  check(near(r.residual.fz, 50, 1e-9), 'Stage1 residual 输出法向力差');
+  check(near(r.maxReachableCop.x, 0.1, 1e-9), 'Stage1 maxReachableCop 为裁剪后加权 CoP');
+  const zero = summarizeStage1Residual([], []);
+  check(zero.residual.copX === 0 && zero.residual.fz === 0, '无目标时 residual 清零');
+}
+
 {
   const foot = { supportMinX: -0.1, supportMaxX: 0.1, supportMinZ: -0.05, supportMaxZ: 0.05 } as never;
   const out = clipCopToFoot(foot, 0.2, 0, 0);

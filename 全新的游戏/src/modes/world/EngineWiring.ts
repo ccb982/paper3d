@@ -86,6 +86,13 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
     const s = host.ship(), sq = swarm.squads.get(id), def = sq && host.mobDefs()[sq.mobKind];
     return !!s && !!def && Math.hypot(q.x-s.x,q.z-s.z) <= spawner.mobAgentStats(def).range - 1;
   };
+  // 只缓存静态名册参数。位置、血量和队令仍从本拍读取。
+  const motionStats = new WeakMap<MobDef, { speed: number; range: number }>();
+  const statsOf = (def: MobDef) => {
+    let stats = motionStats.get(def);
+    if (!stats) { stats = spawner.mobAgentStats(def); motionStats.set(def,stats); }
+    return stats;
+  };
   let bridge: EngineBridge | null = null;
   setLiveOrderSource((id: number) => {
     const cur = bridge?.writer.store.get(id);
@@ -150,7 +157,7 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
     squads: () => {
       const out: LiveSquad[] = [];
       for (const sq of swarm.squads.all()) {
-        const def = host.mobDefs()[sq.mobKind] as { role?: string; isAir?: boolean } | undefined;
+        const def = host.mobDefs()[sq.mobKind];
         const role = sq.builders ? 'engineer' : def?.isAir ? 'flyer' : def?.role === 'ranged' ? 'ranged' : 'melee';
         const lead = sq.members.get(sq.leaderUid);
         let lx = 0, lz = 0;
@@ -161,6 +168,8 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
         const cv = cores.viewOf(sq.id);
         out.push({
           id: sq.id, leaderUid: sq.leaderUid, role, x: lx, z: lz,
+          doctrine: def?.tactics?.engine, suicide: sq.suicide, singleton: sq.singleton, elite: def?.elite,
+          speed: def && statsOf(def).speed, range: def && statsOf(def).range,
           alive: sq.members.size, full: sq.members.size + sq.casualties,
           hpRatio: sm > 0 ? sh / sm : 1,
           phase: cv?.phase, atom: cv?.atom, progress: cv?.progress, stillS: cv?.stillS,
@@ -213,6 +222,15 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
     flyerSpot: (id, x, z) => swarm.data.flyerSupportPoint(id, x, z),
     blockedAt: (x, z) => raster.tileDefAt(x, z).genRole === 'pit',
     scoreAt: (id, x, z) => swarm.data.scoreForSquad(id, x, z),
+    openAt: (x,z) => {
+      // 大体型优先选周围留有一格余量的落脚点，硬通行仍由队长导航验证。
+      let n = 0;
+      for (const d of [-3,3]) {
+        if (swarm.data.canTraverse(x,z,x+d,z)) n++;
+        if (swarm.data.canTraverse(x,z,x,z+d)) n++;
+      }
+      return n;
+    },
     canReach: (id, x, z) => swarm.reachFrom(id, x, z),
     // ★ 批量可达（治"engine 卡数秒"）：一个队长起点 × 多候选 → 一次 BFS 铺开
     canReachBatch: (id, pts) => swarm.reachBatchFrom(id, pts),
@@ -224,9 +242,10 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
     garrisonSpot: (id,x,z,occupied,previous) => {
       const sq = swarm.squads.get(id), def = sq && host.mobDefs()[sq.mobKind];
       if (!def) return null;
-      const { range } = spawner.mobAgentStats(def);
+      const { range } = statsOf(def);
       return swarm.data.rangedGarrison(id,x,z,{
         range, standoff: def.tactics?.engine?.standoff ?? range * 0.9, occupied, previous,
+        preferCover: def.tactics?.engine?.preferCover,
         airHeight: def.isAir ? def.airAltitude ?? 3 : 0,
       });
     },

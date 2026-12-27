@@ -169,6 +169,12 @@ for(const reason of ['quota','retreat','relocate','water','unreachable','destroy
   mask.build({digDepthAt:(x,z)=>x>170?0.8:0},0,0);
   assert.ok(mask.isDug(175,0)&&!mask.isDug(130,0));
 }
+{
+  const {eng}=setup();
+  assert.equal(eng.safeStage({x:42,z:0},{x:-40,z:0},ship),false);
+  assert.equal(eng.safeStage({x:42,z:0},{x:0,z:42},ship),true);
+  assert.equal(eng.safeStage({x:5,z:0},{x:30,z:0},ship),true);
+}
 console.log('Engineer checks passed');
 `;
 const out=await build({stdin:{contents:code,resolveDir:process.cwd(),loader:'ts'},loader:{'.wasm':'empty'},

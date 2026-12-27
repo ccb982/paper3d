@@ -5,6 +5,7 @@
  * 周期完成后重新读取实测状态，因此同一周期可重复扩展为任意角度（45°→90°→完整一圈）。
  */
 import type { SingleLegSide } from '../singleLegServo/singleLegPosture';
+import { predictCom } from './predictCom';
 
 export interface SupportBounds2D { minX: number; maxX: number; minZ: number; maxZ: number }
 
@@ -62,8 +63,7 @@ export function planTurnCycle(inp: TurnCycleInput): TurnCyclePlan {
   const midX = inp.stanceFoot.x + hx, midZ = inp.stanceFoot.z + hz;
   let baseX = midX + rx;
   let baseZ = midZ + rz;
-  const omega = Math.sqrt(9.81 / Math.max(0.3, 0.93));
-  const xcom = { x: inp.com.x + (inp.com.vx ?? 0) / omega, z: inp.com.z + (inp.com.vz ?? 0) / omega };
+  const xcom = predictCom({ com: inp.com, comY: 0.93, headingYaw: nextBodyYaw }).xcom;
   if (inp.mode === 'arc' && (inp.forwardSpeed ?? 0) > 0) {
     // 行走转圈：脚落在当前 heading 切线的捕获点附近，并限制在可达前向 lead。
     const margin = Math.max(0, inp.captureMargin ?? 0.018);

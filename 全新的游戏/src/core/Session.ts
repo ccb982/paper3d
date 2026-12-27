@@ -131,6 +131,7 @@ export interface GameSession {
       alive: number;
       kills: number;
       recalled: number;
+      eliteDeployed?: boolean;
     };
     /** ★ 已为哪一天初始化过敌人总数（防同日重复出击把进度清零）。
      *  = session.meta.day 时表示当天账本已就绪；换日不等 → 引擎重算。 */

@@ -56,6 +56,7 @@ export interface PortHost {
 export function makeCombatCreationPort(h: PortHost): CreationPort {
   const deps = {
     squads: h.system.squads,
+    isAir: (uid: number) => h.system.isAirUnit(uid),
     sectorOf: (id: number) => h.squadSectorOf?.(id) ?? -1,
     shipX: () => h.ship().x,
     shipZ: () => h.ship().z,

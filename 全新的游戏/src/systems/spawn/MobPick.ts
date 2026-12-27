@@ -3,7 +3,7 @@
 // ============================================================
 // 修"一大堆原石虫/很多兵种没生成"：创建口不再 `find(role)` 只取第一个，
 // 而是**按名册权重**在同 role 的**全部非精英/非 singleton**兵种里轮询；
-// 近战按 ROSTER_TARGET 的 shield:assault 比例混合（确定性计数，不用随机）。
+// 普通近战按在场人数补足盾、突击与后勤，具体兵种仍用名册权重。
 // 纯函数 → 可独立自检。
 // ============================================================
 
@@ -24,9 +24,15 @@ export function pickDef<T extends PickableDef>(
   elite: boolean,
   acc: { [k: string]: number },
 ): T | undefined {
-  if (elite) return defs.find((m) => m.elite === true);
+  if (elite) {
+    const pool = defs.filter(m => m.elite === true && m.role === role && m.squadMode !== 'singleton');
+    if (!pool.length) return undefined;
+    const index = acc.elite ?? 0;
+    acc.elite = (index + 1) % pool.length;
+    return pool[index % pool.length];
+  }
   const pool = defs.filter((m) => m.role === role && m.elite !== true && m.squadMode !== 'singleton');
-  if (pool.length === 0) return defs.find((m) => m.role === role) ?? defs[0];
+  if (pool.length === 0) return undefined;
   let total = 0;
   for (const m of pool) total += Math.max(0.01, m.weight ?? 1);
   acc[role] = ((acc[role] ?? GOLDEN) + GOLDEN) % 1;

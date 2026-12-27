@@ -184,7 +184,12 @@ export class SquadNavigator {
     const lead = squad.members.get(squad.leaderUid);
     if (!lead || !st.order.target) return null;
     const leader = uid === squad.leaderUid;
-    if (air) return this.toward(x, z, leader ? st.order.target : lead, leader ? STOP_R : MEMBER_ARRIVE_R);
+    if (air) {
+      const terminal = squad.suicide && st.order.mission === 'breach' &&
+        (leader || Math.hypot(lead.x-st.order.target.x,lead.z-st.order.target.z)<8);
+      if (terminal) return this.toward(x,z,st.order.target,0.3);
+      return this.toward(x,z,leader ? st.order.target : lead,leader ? STOP_R : MEMBER_ARRIVE_R);
+    }
     if (!leader) {
       const seats = st.coverSlots;
       if (seats && seats.length > 1 && Math.hypot(lead.x - seats[0].x, lead.z - seats[0].z) <= 3) {
@@ -462,7 +467,7 @@ export class SquadNavigator {
         u.controlSource = 'swarm';
         u.applySteer({
           dirX: step?.dx ?? 0, dirZ: step?.dz ?? 0, speed: u.moveSpeed > 0 ? u.moveSpeed : 2.5,
-          stopRadius: state.coverSlots?.length ? COVER_STOP_R : undefined,
+          stopRadius: state.coverSlots?.length ? COVER_STOP_R : state.order.mission === 'breach' ? 0.3 : undefined,
           source: 'formation', targetX: x, targetY: 0, targetZ: z,
           climb: q?.climb, climbPt: q?.climbPt,
         });

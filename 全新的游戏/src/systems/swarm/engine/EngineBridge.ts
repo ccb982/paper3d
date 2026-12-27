@@ -6,6 +6,8 @@
 // ============================================================
 
 import type { MobRole, SquadOrder } from './contracts';
+import type { EngineTactics } from '../../../entity/SwarmUnit';
+import { FormationMovement, supportPosition, crossfireCost } from './FormationMovement';
 import { Positions } from './Positions';
 import { SquadManager } from './SquadManager';
 import { MeleeManager } from './MeleeManager';
@@ -29,7 +31,13 @@ export interface LiveSquad {
   x: number;
   z: number;
   alive: number;
-  /** 整队血量比（HUD/账本用；命令侧不消费） */
+  doctrine?: EngineTactics;
+  suicide?: boolean;
+  singleton?: boolean;
+  elite?: boolean;
+  speed?: number;
+  range?: number;
+  /** 整队存活成员血量比，供轮换和撤收使用。 */
   hpRatio?: number;
   /** ★ 满编人数（§3.G 存活占比判据） */
   full?: number;
@@ -62,6 +70,7 @@ export interface LiveView {
   /** 硬通行（总攻目标吸附用） */
   blockedAt?(x: number, z: number): boolean;
   scoreAt?(id: number, x: number, z: number): number | null;
+  openAt?(x: number,z: number): number;
   /** ★ 附近已建掩体（账本；常驻驻守门用——有"更靠舰"的掩体才驻守，否则先随前进循环走） */
   coversNear?(x: number, z: number, r: number): readonly { x: number; z: number }[];
   /** ★ 飞行支援驻位（缺省=被支援队位） */
@@ -155,8 +164,10 @@ export class EngineBridge {
   directMode = false;
 
   private readonly core: EngineCore;
+  private readonly formation: FormationMovement;
 
   constructor(private readonly live: LiveView) {
+    this.formation = new FormationMovement(live);
     this.timers = new TimerManager({
       // 判官在册：只判 L3 实体（live.enemies() 含代理 → 用 agents() 剔除）
       roster: () => {
@@ -302,7 +313,7 @@ export class EngineBridge {
   /** 负缓存（找不到可达点的时刻；2s 内不重扫——扫描含 BFS，防每拍重算） */
   private readonly assaultNoSpot = new Map<number, number>();
 
-  private shipSidePoint(squadId: number, sx: number, sz: number, now: number, sp: { x: number; z: number }, air: boolean): { x: number; z: number } | null {
+  private shipSidePoint(squadId: number, sx: number, sz: number, now: number, sp: { x: number; z: number }, air: boolean, wide = false): { x: number; z: number } | null {
     const cached = this.assaultSpot.get(squadId);
     if (cached && now - cached.at < 2 && (this.live.canReach?.(squadId, cached.x, cached.z) ?? true)) {
       return { x: cached.x, z: cached.z };
@@ -327,13 +338,14 @@ export class EngineBridge {
       if (i < 0) continue;
       if (!air && (!cached || cached.x !== cands[i].x || cached.z !== cands[i].z)) {
         let min = Infinity;
-        for (let j = i; j < cands.length && min > 0; j++) {
+        for (let j = i; j < cands.length && (wide || min > 0); j++) {
           if (!ok[j]) continue;
           let count = 0;
           for (const [id,p] of this.assaultSpot) {
             if (id === squadId || p.air) continue;
             if ((p.x-cands[j].x)**2 + (p.z-cands[j].z)**2 < 1) count++;
           }
+          if (wide) count += 2*(4-(this.live.openAt?.(cands[j].x,cands[j].z) ?? 4));
           if (count < min) { i = j; min = count; }
         }
       }
@@ -450,8 +462,7 @@ export class EngineBridge {
   /** ★ 发令（唯一出口）：每队一个标签 + 载荷；段切换强制、稳态同签名去重（不打断执行腿）。 */
   private write(now: number): void {
     if (this.directMode) return;
-    const live = new Set<number>();
-    for (const sq of this.live.squads()) live.add(sq.id);
+    const live = new Map(this.live.squads().map(s => [s.id,s]));
     for (const cache of [this.plan, this.rangedSpots, this.rangedRetry, this.assaultSpot, this.assaultNoSpot]) {
       for (const id of cache.keys()) if (!live.has(id)) cache.delete(id);
     }
@@ -466,8 +477,11 @@ export class EngineBridge {
     }
     // 阵地扫描单独分摊。没有合适位置时短暂负缓存，避免整张防区反复扫。
     let scans = 3;
-    const tactical = this.tacticalPlan(now);
+    this.formation.sync(live,assault);
+    const tactical = this.tacticalPlan(now,live);
     for (const id of tactical.keys()) {
+      this.formation.release(id);
+      this.plan.delete(id);
       this.rangedSpots.delete(id);
       this.assaultSpot.delete(id);
     }
@@ -480,6 +494,7 @@ export class EngineBridge {
 
       // ① 玩家令：原样执行到被新命令覆盖；**march 短时效**（到达→引擎换标 hold）。总攻阶段无例外（被②覆盖）。
       if (!assault && cur && cur.order.source === 'player') {
+        this.formation.release(rec.id);
         const label = cur.order.state ?? EngineBridge.labelOf(cur.order.kind);
         if (label === 'march'
           && Math.hypot(cur.order.target.x - sp.x, cur.order.target.z - sp.z) <= EngineBridge.HOLD_R) {
@@ -488,6 +503,22 @@ export class EngineBridge {
         continue;
       }
 
+      const unit = live.get(rec.id);
+      if (!unit) continue;
+      if (unit.role !== 'engineer' && !tactical.has(rec.id)) {
+        const leg = this.formation.next({
+          from:unit, now, ship, player:this.pos.player() ?? ship, assault,
+          project:(x,z) => this.movementCandidate(rec.id,x,z), line:this.rangedSpots.values(),
+        });
+        if (leg) {
+          this.rangedSpots.delete(rec.id);
+          this.plan.delete(rec.id);
+          const at = Math.hypot(sp.x-leg.x,sp.z-leg.z) <= 4;
+          if (this.send(rec.id, at ? 'hold' : 'march', leg, now,
+            {kind:at ? 'defend' : 'march', mission:leg.mission, force:true})) issued++;
+          continue;
+        }
+      }
       const shooter = rec.role === 'ranged' ||
         (assault && rec.role === 'flyer' && this.live.airGarrison?.(rec.id));
       if (shooter && !tactical.has(rec.id) && this.live.garrisonSpot) {
@@ -503,13 +534,14 @@ export class EngineBridge {
             scans--;
             const neighbours = [...this.rangedSpots].filter(([id]) => id !== rec.id);
             const site = this.live.garrisonSpot!(rec.id,sp.x,sp.z,(x,z) => {
-              let cost = 0;
+              let cost = 0, arc = 0;
               for (const [,p] of neighbours) {
                 const dd = (p.x-x)**2 + (p.z-z)**2;
                 if (dd < 36) return 90;
                 if (dd < 100) cost += 6;
+                if (unit.doctrine?.crossfire) arc = Math.max(arc,crossfireCost(ship,x,z,p));
               }
-              return cost;
+              return cost + arc;
             },prev);
             if (!site) this.rangedRetry.set(rec.id,now + 1.5);
             else this.rangedRetry.delete(rec.id);
@@ -531,7 +563,16 @@ export class EngineBridge {
       // ② 总攻：全体到舰旁可站点（同签名去重）；工兵系豁免；远程不压舰（驻守躲掩体）。
       if (assault && !shooter && !tactical.has(rec.id) && rec.role !== 'engineer') {
         // ★ 目标=**以舰为中心、从本队真的可达的最近可站点**（每队各算各的；2s 缓存复检）
-        const at = this.shipSidePoint(rec.id, ship.x, ship.z, now, sp, rec.role === 'flyer');
+        if (unit.suicide) {
+          // 接舰点在引信范围内留出刹停余量。飞行队员最后一段各自到点。
+          const a = rec.id * 2.39996323, radius = Math.max(0.2,Math.min(1,(unit.range ?? 1.8)*0.55));
+          const goal = { x:ship.x+radius*Math.cos(a), z:ship.z+radius*Math.sin(a) };
+          const near = Math.hypot(sp.x-ship.x,sp.z-ship.z) <= (unit.range ?? 1.8);
+          if (this.send(rec.id,near ? 'hold' : 'assault',goal,now,
+            {kind:near ? 'defend' : 'march',mission:'breach',force:true})) issued++;
+          continue;
+        }
+        const at = this.shipSidePoint(rec.id, ship.x, ship.z, now, sp, rec.role === 'flyer',unit.singleton);
         if (at) {
           // ★ 到点转驻守：近战/飞天到点后改发 hold（判官豁免；开火独立）。
           const arrived = Math.hypot(at.x - sp.x, at.z - sp.z) <= EngineBridge.HOLD_R;
@@ -639,25 +680,22 @@ export class EngineBridge {
   }
 
   /** ★ §3.G 工兵保护-支援：只产标签（protect/march）；第一波后启用。 */
-  private tacticalPlan(now: number): Map<number, {
+  private tacticalPlan(now: number, byId: Map<number, LiveSquad>): Map<number, {
     state: 'protect' | 'march'; target: { x: number; z: number };
     kind: SquadOrder['kind']; force: boolean; keep?: boolean;
   }> {
     const out = new Map<number, { state: 'protect' | 'march'; target: { x: number; z: number };
       kind: SquadOrder['kind']; force: boolean; keep?: boolean }>();
     if (!this.wave1Sent) return out;
-    const byId = new Map<number, LiveSquad>();
-    for (const r of this.live.squads()) byId.set(r.id, r);
     // ★★ 飞行支援：非飞行队被打 → 调最近健康未占用飞行队赶来（漂移>8m 重发）；威胁解除 8s 归建。
     {
       const flyers: LiveSquad[] = [];
-      for (const r of byId.values()) if (r.role === 'flyer' && r.alive > 0) flyers.push(r);
+      for (const r of byId.values()) if (r.role === 'flyer' && !r.suicide && r.alive > 0 && !this.worn(r) &&
+        (this.live.assault?.() || this.writer.store.get(r.id)?.order.source !== 'player')) flyers.push(r);
       // 清理：支援者/被支援者不在场，或威胁解除
       for (const [fid, s] of [...this.flyerSupport]) {
-        if (!byId.has(fid) || !byId.has(s.atkId) || now - s.hitAt >= EngineBridge.SUPPORT_RELEASE_S) this.flyerSupport.delete(fid);
+        if (!flyers.some(f=>f.id===fid) || !byId.has(s.atkId) || now - s.hitAt >= EngineBridge.SUPPORT_RELEASE_S) this.flyerSupport.delete(fid);
       }
-      const supported = new Set<number>();
-      for (const s of this.flyerSupport.values()) supported.add(s.atkId);
       for (const r of byId.values()) {
         if (r.role === 'flyer') continue;
         if (this.live.underAttack?.(r.id) !== true) continue;
@@ -679,14 +717,16 @@ export class EngineBridge {
         }
         if (best) {
           this.flyerSupport.set(best.id, { atkId: r.id, x: r.x, z: r.z, hitAt: now });
-          supported.add(r.id);
         }
       }
       for (const [fid, s] of this.flyerSupport) {
-        const dst = this.live.flyerSpot ? this.live.flyerSpot(fid, s.x, s.z) : { x: s.x, z: s.z };
+        const ward = byId.get(s.atkId)!;
+        const nominal = this.live.flyerSpot?.(fid,ward.x,ward.z) ?? ward;
+        const dst = supportPosition(ward,this.pos.player() ?? ward,nominal,byId.get(fid)?.range ?? 50,
+          (x,z) => this.movementCandidate(fid,x,z));
         const cur = this.writer.store.get(fid);
         const same = cur && cur.order.state === 'march'
-          && Math.hypot(cur.order.target.x - dst.x, cur.order.target.z - dst.z) <= 8;
+          && Math.hypot(cur.order.target.x - dst.x, cur.order.target.z - dst.z) <= 3;
         out.set(fid, {
           state: 'march', target: dst, kind: 'act',
           force: !same, keep: same,
@@ -706,13 +746,19 @@ export class EngineBridge {
       // 配对/换队：保护队残（存活≤50% 或 血比<0.5）→ 5s 滞回后换最近健康未占用近战
       let prot = this.protectorOf.get(eng.id);
       let protLive = prot !== undefined ? byId.get(prot) : undefined;
-      if ((!protLive || this.worn(protLive))
+      const guardGoal = protLive && this.movementCandidate(protLive.id,eng.x,eng.z);
+      const lost = !!guardGoal && Math.hypot(guardGoal.x-eng.x,guardGoal.z-eng.z)>12;
+      // 护卫失联、跨区跟不上、伤亡过重或有盾卫能接替时才考虑换防。
+      if ((!protLive || lost || this.worn(protLive) || protLive.doctrine?.mode !== 'screen')
         && now - (this.switchAt.get(eng.id) ?? -1e9) >= EngineBridge.PROTECT_SWITCH_S) {
         const used = new Set<number>();
         for (const [e2, p2] of this.protectorOf) if (e2 !== eng.id) used.add(p2);
         for (const p2 of this.supportOf.values()) used.add(p2);
         const pick = this.pickMelee(eng, byId, used);
-        if (pick !== undefined) {
+        if (pick === undefined && protLive && this.worn(protLive)) {
+          this.protectorOf.delete(eng.id); this.protG.delete(eng.id);
+          prot = undefined; protLive = undefined;
+        } else if (pick !== undefined && (pick !== prot || !protLive)) {
           this.protectorOf.set(eng.id, pick);
           this.switchAt.set(eng.id, now);
           this.protG.delete(eng.id);
@@ -724,7 +770,7 @@ export class EngineBridge {
         const G = { x: eng.x, z: eng.z };
         const last = this.protG.get(eng.id);
         if (!last || this.writer.store.get(prot)?.order.state !== 'protect' ||
-            Math.hypot(G.x - last.x, G.z - last.z) > EngineBridge.PROTECT_G_MOVE) {
+            Math.hypot(G.x - last.x, G.z - last.z) > (protLive.doctrine?.mode === 'screen' ? 3 : EngineBridge.PROTECT_G_MOVE)) {
           this.protG.set(eng.id, G);
           out.set(prot, { state: 'protect', target: G, kind: 'protect', force: true });
         } else {
@@ -751,7 +797,7 @@ export class EngineBridge {
           const used2 = new Set<number>();
           for (const p2 of this.protectorOf.values()) used2.add(p2);
           for (const p2 of this.supportOf.values()) used2.add(p2);
-          const pick2 = this.pickMelee(eng, byId, used2);
+          const pick2 = this.pickMelee(eng, byId, used2, true);
           if (pick2 !== undefined) { this.supportOf.set(eng.id, pick2); sup = pick2; }
         }
         if (sup !== undefined) {
@@ -777,14 +823,21 @@ export class EngineBridge {
     return aliveRatio <= 0.5 || (r.hpRatio ?? 1) < 0.5;
   }
 
-  /** 挑最近、健康、未占用近战（等距取 id 小者；确定性） */
-  private pickMelee(eng: LiveSquad, byId: Map<number, LiveSquad>, used: Set<number>): number | undefined {
-    let best: number | undefined;
-    let bd = Infinity;
+  /** 优先由能及时到达的盾卫护送，警报增援优先从预备队抽调。 */
+  private pickMelee(eng: LiveSquad, byId: Map<number,LiveSquad>, used: Set<number>, rescue=false): number | undefined {
+    let best: number | undefined, cost = Infinity;
     for (const r of byId.values()) {
-      if (r.role !== 'melee' || used.has(r.id) || this.worn(r)) continue;
-      const d = Math.hypot(r.x - eng.x, r.z - eng.z);
-      if (d < bd - 1e-9 || (Math.abs(d - bd) < 1e-9 && best !== undefined && r.id < best)) { bd = d; best = r.id; }
+      if (r.role!=='melee' || used.has(r.id) || this.worn(r) || r.elite || r.singleton) continue;
+      if (this.writer.store.get(r.id)?.order.source==='player' && !this.live.assault?.()) continue;
+      const mode = r.doctrine?.mode;
+      const eta = Math.hypot(r.x-eng.x,r.z-eng.z)/Math.max(0.5,r.speed ?? 2.5);
+      const bias = rescue ? (mode==='regroup' ? -8 : 0)
+        : mode==='screen' ? -14 : mode==='flank' ? 10 : mode==='regroup' ? 5 : 0;
+      const value = eta+bias;
+      if (value>cost || (value===cost && r.id>=(best ?? Infinity))) continue;
+      const goal=this.movementCandidate(r.id,eng.x,eng.z);
+      if (Math.hypot(goal.x-eng.x,goal.z-eng.z)>12 || this.live.canReach?.(r.id,goal.x,goal.z)===false) continue;
+      best=r.id; cost=value;
     }
     return best;
   }

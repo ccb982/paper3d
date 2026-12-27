@@ -1094,7 +1094,7 @@ export class WorldMode implements IGameMode {
       const e = dp.enemies;
       this.swarm.ledger.seed({
         total: e.total ?? 0, spawned: e.spawned ?? 0, alive: e.alive ?? -1,
-        kills: e.kills ?? 0, recalled: e.recalled ?? 0,
+        kills: e.kills ?? 0, recalled: e.recalled ?? 0, eliteDeployed: e.eliteDeployed,
       });
       // 旧存档迁移 / 威胁晚到：总数缺失 → 引擎补算（幂等）
       if (this.swarm.ledger.total <= 0 && this.difficulty) this.swarm.ledger.beginDay(this.difficulty);
@@ -2130,7 +2130,7 @@ export class WorldMode implements IGameMode {
       const e = this.session.dayProgress.enemies;
       if (e) {
         e.total = L.total; e.spawned = L.spawned; e.alive = L.alive;
-        e.kills = L.kills; e.recalled = L.recalled;
+        e.kills = L.kills; e.recalled = L.recalled; e.eliteDeployed = L.eliteDeployed;
       }
     }
     if (this.session && !this.shipDestroyed && isShipDestroyed(this.session)) {

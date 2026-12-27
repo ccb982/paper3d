@@ -8,6 +8,7 @@
  */
 import type { StepKind } from './walkStepPlan';
 import { azrMargin, buildAllowableZmpRegion } from './supportCommand';
+import { xcomPoint } from './predictCom';
 
 export type FootGateState = {
   contact: boolean;
@@ -152,9 +153,8 @@ export function evaluateDoubleSupportGate(inp: DoubleGateInput): DoubleGateOutpu
   const lostOk = wf.contact || (sf.contact && sf.fz >= spec.stanceMinFrac * ws);
   const tiltOk = Math.abs(inp.pelvisRoll) < spec.rollMax && Math.abs(inp.pelvisPitch) < spec.pitchMax;
   const feetOk = sf.footTilt < spec.footTiltMax && (!wf.contact || wf.footTilt < spec.footTiltMax);
-  const omegaD = Math.sqrt(9.81 / Math.max(0.3, inp.comY));
-  const xcX = inp.comX + inp.comVX / omegaD;
-  const xcZ = inp.comZ + inp.comVZ / omegaD;
+  const xc = xcomPoint({ x: inp.comX, z: inp.comZ, vx: inp.comVX, vz: inp.comVZ }, inp.comY);
+  const xcX = xc.x, xcZ = xc.z;
   let xcomOk = !!sf.contact && sf.supportMinX !== undefined && sf.supportMaxX !== undefined
     && sf.supportMinZ !== undefined && sf.supportMaxZ !== undefined
     && xcX >= sf.supportMinX + spec.xcomMargin && xcX <= sf.supportMaxX - spec.xcomMargin

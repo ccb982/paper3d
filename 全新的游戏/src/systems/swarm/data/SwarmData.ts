@@ -10,7 +10,6 @@
 // ============================================================
 
 import { ROSTER_TARGET } from '../RosterController';
-import { meleeRole } from '../../spawn/MobPick';
 import { RasterMap } from '../../../services/map/RasterMap';
 import { ShipHighland } from '../tactics/SectorBuilder';
 import type { SwarmSystem } from '../SwarmSystem';
@@ -153,8 +152,6 @@ export class SwarmData {
   readonly roster = new RosterController();
   /** ★ §13.3 工事规划（最危险区域选择） */
   readonly fortify = new FortifyPlanner();
-  /** ★ 近战混编计数（shield:assault 轮询；用户定 2026-09-27） */
-  private meleeMix = { mix: 0 };
 
   /** ★ 施工带（PlanData 公式；总攻不收敛为点） */
   get fortifyBand(): { rLo: number; rHi: number; minD: number; maxD: number; frontP: number; pushM: number } {
@@ -525,13 +522,31 @@ export class SwarmData {
   band(): { rLo: number; rHi: number } { const b = this.fortifyBand; return { rLo: b.rLo, rHi: b.rHi }; }
   outerRing(): number { return this.planning.outerMax; }
   dayRaw(): number { return this.lastDayRaw; }
-  /** ★ 近战按 盾:突击 占比混合生成（ROSTER_TARGET；用户定 2026-09-27） */
+  /** 普通近战按实际人数补缺，原石虫一窝多人也只占用自己的编制。 */
   spawnRole(role: MobRole, x: number, z: number): boolean {
-    if (!this.spawnMob) return false;
-    const ur = role === 'melee'
-      ? meleeRole(this.meleeMix, ROSTER_TARGET.shield / Math.max(0.01, ROSTER_TARGET.shield + ROSTER_TARGET.assault))
-      : role === 'engineer' ? 'logistics' : role;
-    return this.spawnMob(x, z, ur as Parameters<typeof this.spawnMob>[2], false, true);
+    const ledger = this.swarm.ledger;
+    if (!this.spawnMob || !ledger.canSpawn() || role === 'engineer') return false;
+    if (role !== 'melee') return this.spawnMob(x,z,role,false,true);
+    // 牢杰随首波正常补入，直接进入总攻也能补。单体首领没有日常名额。
+    if (!ledger.eliteDeployed && (this.battlePosture === 'assault' || this.postureP >= 0.45)
+        && this.spawnMob(x,z,'assault',true,true)) {
+      ledger.eliteDeployed = true;
+      return true;
+    }
+    const counts = { assault: 0, shield: 0, logistics: 0 };
+    for (const sq of this.swarm.squads.all()) {
+      if (sq.builders) continue;
+      if (sq.type === 'defense') counts.shield += sq.members.size;
+      else if (sq.type === 'assault' || sq.type === 'logistics') counts[sq.type] += sq.members.size;
+    }
+    const roles = ['assault','shield','logistics'] as const;
+    const total = counts.assault + counts.shield + counts.logistics + 1;
+    const share = ROSTER_TARGET.assault + ROSTER_TARGET.shield + ROSTER_TARGET.logistics;
+    const gap = (r: typeof roles[number]) => total * ROSTER_TARGET[r] / share - counts[r];
+    for (const r of [...roles].sort((a,b) => gap(b)-gap(a))) {
+      if (this.spawnMob(x,z,r,false,true)) return true;
+    }
+    return false;
   }
   spawnBuilderAt(x: number, z: number): boolean {
     if (!this.spawnBuilder) return false;
@@ -694,7 +709,7 @@ export class SwarmData {
   }
 
   rangedGarrison(sid: number, x: number, z: number,
-    opts: Pick<GarrisonQuery,'range'|'standoff'|'occupied'|'previous'|'airHeight'>): GarrisonSite | null {
+    opts: Pick<GarrisonQuery,'range'|'standoff'|'occupied'|'previous'|'airHeight'|'preferCover'>): GarrisonSite | null {
     const ctx = this.tacticCtx;
     if (!ctx || !ctx.facts.isReady) return null;
     const rec = this.swarm.squads.get(sid);

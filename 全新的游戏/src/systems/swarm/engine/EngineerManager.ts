@@ -28,6 +28,7 @@ export const ENGINEER_POLICY = {
   REPLENISH_FAST_S: 2,
   SQUAD_QUOTA: 3,
   ZONE_IDLE_S: 15,
+  STAGE_CLEARANCE: 18,
   // ---- ★ 工兵战术实施（D5；用户定 2026-09-30：消费地形语义 → 战术决策） ----
   /** 岗哨三件：斜件后退（米） */
   SENTRY_BACK: 3.5,
@@ -460,11 +461,19 @@ export class EngineerManager extends RoleManager {
     return this.pickTrench(port,id,from,zone,threat,posts,anchors.get(zone));
   }
 
-  /** 暂时无件可做时向前沿后方集结，跟随推进环收缩。集结不占工位，也不产生施工计时。 */
+  /** 待命不值得横穿玩家身边。已在危险区时允许沿远离玩家的方向离开。 */
+  private safeStage(from: Pt, to: Pt, threat: Pt): boolean {
+    const dx=to.x-from.x, dz=to.z-from.z;
+    const t=Math.max(0,Math.min(1,((threat.x-from.x)*dx+(threat.z-from.z)*dz)/(dx*dx+dz*dz || 1)));
+    const nearest=Math.hypot(from.x+dx*t-threat.x,from.z+dz*t-threat.z);
+    return nearest+0.01 >= Math.min(P.STAGE_CLEARANCE,distance(from,threat));
+  }
+
+  /** 暂时无件可做时向前沿后方集结。集结不占工位，也不产生施工计时。 */
   private stage(port: EngineerPort, id: number, from: Pt, posts: readonly EngineerPost[], threat: Pt): void {
     const ship = port.ship();
     const old = this.staging.get(id);
-    if (old && distance(old,from)>6 && port.canReach(id,old.x,old.z)) {
+    if (old && distance(old,from)>6 && this.safeStage(from,old,threat) && port.canReach(id,old.x,old.z)) {
       const d = distance(old,from);
       if (d < old.best-1) { old.best = d; old.progressAt = this.lastNow; }
       if (this.lastNow-old.progressAt <= P.STUCK_S) {
@@ -477,7 +486,7 @@ export class EngineerManager extends RoleManager {
     this.staging.delete(id);
     const propose = (q: Pt): boolean => {
       const p = port.projectSite?.(q.x,q.z) ?? q;
-      if (distance(p,from)<9 || port.canStage?.(p) === false || !port.canReach(id,p.x,p.z)) return false;
+      if (distance(p,from)<9 || !this.safeStage(from,p,threat) || port.canStage?.(p) === false || !port.canReach(id,p.x,p.z)) return false;
       for (const [other,site] of this.staging) if (other !== id && distance(site,p)<8) return false;
       const failed = this.failed.get(id);
       if (failed && distance(p,failed.site)<4) return false;
@@ -676,7 +685,7 @@ export class EngineerManager extends RoleManager {
       if (!q) {
         if (assault === this.lastAssault && (this.retries.get(id) ?? 0) > now) {
           const destination = this.staging.get(id);
-          if (destination) this.targets.set(id,destination);
+          if (destination && this.safeStage(from,destination,threat)) this.targets.set(id,destination);
           continue;
         }
         const old = this.zoneOf.get(id);

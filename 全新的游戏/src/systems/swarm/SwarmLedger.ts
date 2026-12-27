@@ -27,6 +27,7 @@ export interface SwarmLedgerSnapshot {
   recalled: number;
   /** 非击杀离场（可省：seed 时按 spawned − alive − kills − recalled 推导） */
   removed?: number;
+  eliteDeployed?: boolean;
 }
 
 export class SwarmLedger {
@@ -42,6 +43,8 @@ export class SwarmLedger {
   recalled = 0;
   /** 其他非击杀离场累计（主动清场等；同样归还编制） */
   removed = 0;
+  /** 当天是否已正常补入精英。成功后记一次，仍由 noteSpawn 扣人头。 */
+  eliteDeployed = false;
   /** ★ M2：日节律放行上限（指挥器每拍按 releaseAt(t01) 写入；早间只放少量，波峰放宽） */
   releaseCap = 0;
 
@@ -80,6 +83,7 @@ export class SwarmLedger {
    *    旧的「场数×波数×人数 + 环境补怪」兜底算法已删——它的输入字段已全部是死字段）。 */
   beginDay(profile: DifficultyProfile, aliveNow = 0): void {
     this.total = profile.dailyTotal;
+    this.eliteDeployed = false;
     this.spawned = Math.max(0, Math.round(aliveNow));
     this.alive = this.spawned;
     this.kills = 0;
@@ -92,6 +96,7 @@ export class SwarmLedger {
   /** 同日再出击：从存档镜像回灌（进度累计，总数不重算） */
   seed(s: SwarmLedgerSnapshot): void {
     this.total = s.total;
+    this.eliteDeployed = s.eliteDeployed ?? false;
     this.spawned = s.spawned;
     this.kills = s.kills;
     this.recalled = s.recalled;
@@ -111,6 +116,7 @@ export class SwarmLedger {
   snapshot(out?: SwarmLedgerSnapshot): SwarmLedgerSnapshot {
     const o = out ?? { total: 0, spawned: 0, alive: 0, kills: 0, recalled: 0, removed: 0 };
     o.total = this.total;
+    o.eliteDeployed = this.eliteDeployed;
     o.spawned = this.spawned;
     o.alive = this.alive;
     o.kills = this.kills;
@@ -154,6 +160,7 @@ export class SwarmLedger {
 
   clear(): void {
     this.total = 0;
+    this.eliteDeployed = false;
     this.spawned = 0;
     this.alive = 0;
     this.kills = 0;

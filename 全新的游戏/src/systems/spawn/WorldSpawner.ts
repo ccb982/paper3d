@@ -374,15 +374,16 @@ export class WorldSpawner implements SwarmTierPort {
 
   /** ★ 随机取一条杂兵配置（按 weight 加权：原石虫权重大 → 成群出现）；
    *  preferPack = 突涌期偏成群（洪流感） */
-  pickMob(preferPack = false): MobDef {
+  pickMob(preferPack = false): MobDef | undefined {
     let total = 0;
-    for (const d of this.deps.mobDefs) total += d.weight * (preferPack && d.pack > 1 ? 4 : 1);
+    for (const d of this.deps.mobDefs) if (d.squadMode !== 'singleton') total += d.weight * (preferPack && d.pack > 1 ? 4 : 1);
     let r = Math.random() * total;
     for (const d of this.deps.mobDefs) {
+      if (d.squadMode === 'singleton') continue;
       r -= d.weight * (preferPack && d.pack > 1 ? 4 : 1);
       if (r <= 0) return d;
     }
-    return this.deps.mobDefs[this.deps.mobDefs.length - 1];
+    return this.deps.mobDefs.find(d=>d.squadMode !== 'singleton');
   }
 
   /** ★ 远距实体降格（《RTS架构.md》§6）：实体超出 DEMOTE_RADIUS →
@@ -605,6 +606,7 @@ export class WorldSpawner implements SwarmTierPort {
       const z = pp.z + Math.sin(ang) * dist;
       const role = this.deps.raster.tileDefAt(x, z).genRole;
       const def = this.pickMob();
+      if (!def) break;
       // ★ 空中层（2026-09-18）：飞行兵可以铺在水/坑上方（它不落地）；地面兵照旧排除
       const air = def.isAir === true;
       if (!air && (role === 'pit' || role === 'liquid')) continue;

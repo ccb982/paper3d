@@ -17,6 +17,8 @@ import {
 import { resolveTurnSwingFoothold } from '../src/core/walkServo/turnFootstepCommand';
 import { planTurnCycle } from '../src/core/walkServo/turnCyclePlanner';
 import { evaluateTurnCycleHandoff } from '../src/core/walkServo/turnCycleHandoff';
+import { predictCom, xcomPoint } from '../src/core/walkServo/predictCom';
+import { initTurnCycleState, stepTurnCycle } from '../src/core/walkServo/turnCycleState';
 
 let checks = 0;
 function check(ok: boolean, name: string): void {
@@ -353,6 +355,55 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   check(!air.ready && air.reasons.includes('contact'), '无真实接触不得交接周期');
   const lost = evaluateTurnCycleHandoff({ ...base, feet: [foot('l', 0, 0.16, { gripLevel: 'lost' }), foot('r', 0, -0.16)] as never });
   check(!lost.ready && lost.reasons.includes('grip-lost'), 'Stage0 grip lost 不得交接周期');
+}
+
+// 13) 单一 COM/XCoM 预测契约：LIPM 前视、capture point、heading frame
+{
+  const st = { x: 0, z: 0, vx: 0.2, vz: -0.1 };
+  const xi = xcomPoint(st, 0.9);
+  const w = Math.sqrt(9.81 / 0.9);
+  check(near(xi.x, 0.2 / w, 1e-9) && near(xi.z, -0.1 / w, 1e-9), 'xcomPoint 统一公式 com+v/omega');
+  const p0 = predictCom({ com: st, comY: 0.9, horizon: 0 });
+  check(near(p0.predicted.x, st.x, 1e-9) && near(p0.predicted.z, st.z, 1e-9), 'horizon=0 预测回到当前 COM');
+  const p = predictCom({ com: st, comY: 0.9, horizon: 0.3, cop: { x: 0.02, z: 0.01 }, headingYaw: Math.PI / 2 });
+  const wt = w * 0.3;
+  check(near(p.predicted.x, 0.02 + (st.x - 0.02) * Math.cosh(wt) + (st.vx / w) * Math.sinh(wt), 1e-9), 'LIPM 解析预测 x');
+  check(near(p.predicted.z, 0.01 + (st.z - 0.01) * Math.cosh(wt) + (st.vz / w) * Math.sinh(wt), 1e-9), 'LIPM 解析预测 z');
+  check(near(p.capturePoint.x, 2 * 0.02 - xi.x, 1e-9) && near(p.capturePoint.z, 2 * 0.01 - xi.z, 1e-9), 'capture point 由目标 CoP 与当前 DCM 给出');
+  check(near(p.heading.xcomForward, p.xcom.x * Math.cos(Math.PI / 2) - p.xcom.z * Math.sin(Math.PI / 2), 1e-9), 'heading frame 前向投影');
+  check(near(p.heading.xcomLateral, p.xcom.x * Math.sin(Math.PI / 2) + p.xcom.z * Math.cos(Math.PI / 2), 1e-9), 'heading frame 侧向投影');
+}
+
+// 14) 显式周期状态机：必须逐阶段交接，最后一周期 stop 不得跳过 handoff
+{
+  let s = initTurnCycleState('l');
+  check(s.phase === 'prep' && s.stance === 'l' && s.swing === 'r', '周期从 prep 开始且左右脚角色明确');
+  const wait = stepTurnCycle(s, { prepReady: false, transferReady: false, swingArrived: false, touchdown: false, settled: false, handoffReady: false, stopRequested: false });
+  check(!wait.changed && wait.state.phase === 'prep', '观测未满足时状态机保持等待');
+  const seq = [
+    [{ prepReady: true }, 'transfer'],
+    [{ transferReady: true }, 'swing'],
+    [{ swingArrived: true }, 'touchdown'],
+    [{ touchdown: true }, 'load-settle'],
+    [{ settled: true, handoffReady: true }, 'handoff'],
+  ] as const;
+  for (const [obs, next] of seq) {
+    const base = { prepReady: false, transferReady: false, swingArrived: false, touchdown: false, settled: false, handoffReady: false, stopRequested: false };
+    const r = stepTurnCycle(s, { ...base, ...obs });
+    check(r.changed && r.state.phase === next, `周期状态推进到 ${next}`);
+    s = r.state;
+  }
+  const stopBefore = stepTurnCycle(s, { prepReady: false, transferReady: false, swingArrived: false, touchdown: false, settled: false, handoffReady: false, stopRequested: true });
+  check(!stopBefore.changed && stopBefore.state.phase === 'handoff', 'handoff 未满足时不得结束周期');
+  const done = stepTurnCycle(s, { prepReady: false, transferReady: false, swingArrived: false, touchdown: false, settled: false, handoffReady: true, stopRequested: true });
+  check(done.changed && done.state.phase === 'done' && done.state.cyclesCompleted === 1, '最后一周期必须经 handoff 才能 done');
+  let s2 = initTurnCycleState('l');
+  for (const [obs] of seq) {
+    const base = { prepReady: false, transferReady: false, swingArrived: false, touchdown: false, settled: false, handoffReady: false, stopRequested: false };
+    s2 = stepTurnCycle(s2, { ...base, ...obs }).state;
+  }
+  const repeat = stepTurnCycle(s2, { prepReady: false, transferReady: false, swingArrived: false, touchdown: false, settled: false, handoffReady: true, stopRequested: false });
+  check(repeat.state.phase === 'prep' && repeat.state.stance === 'r' && repeat.state.swing === 'l' && repeat.state.cyclesCompleted === 1, 'handoff 后角色互换并重入下一周期');
 }
 
 console.log(JSON.stringify({ pass: true, checks }));

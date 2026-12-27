@@ -1,4 +1,4 @@
-// 用法 node scripts/swarm-role-audit.mjs 4242 600 [--moving] [--inject] [--assault] [--alert]
+// 用法 node scripts/swarm-role-audit.mjs 4242 600 [--moving] [--inject] [--assault] [--alert] [--front] [--check] [--details]
 // 独立无渲染审计。使用生产编队、施工、地形和掩体实体。无玩家伤害、弹道碰撞、实体升格。
 // --inject 在开局人工补一只每种敌人，仅用来查没有正常生成的兵种进入指挥链后的表现。
 import {build} from 'esbuild';
@@ -197,7 +197,7 @@ if(inject){
   }
 }
 // 同坐标对照，不把天然低地或仅有开挖标签的格子算成新增遮蔽。每 0.5 米采样一次。
-const terrain={lowered:0,heldLowerBody:0,missingMask:0,outsideMask:0,held:0,becameHidden:0,heldHidden:0,becameExposed:0,holdRanged:0,rangedHidden:0};
+const terrain={lowered:0,heldLowerBody:0,missingMask:0,staleCenters:0,outsideMask:0,held:0,becameHidden:0,heldHidden:0,becameExposed:0,holdRanged:0,rangedHidden:0};
 function blocked(map,q,height=1.5){
   const n=Math.ceil(dist(player,q)/.5), start=map.surfaceHeightAt(player.x,player.z)+1.6;
   const end=map.surfaceHeightAt(q.x,q.z)+height;
@@ -208,6 +208,9 @@ function blocked(map,q,height=1.5){
   return false;
 }
 const ids=new Set(), streaks=new Map(), postures={}, fuses=new Map();
+const siteLog=[], approaches=new Map(), wings={left:0,right:0,arrived:0};
+const rosterSeen=new Map(), guardSeconds={}, garrisonSeconds={};
+const metrics={blockedGuard:0,guardSamples:0,airOnStation:0,airInRange:0,airSupport:0};
 let anyDug=0, maxPending=0;
 // 在 320 秒向最近的工兵队注入单次遇袭事件，不修改血量或开火许可。
 const alertTest=process.argv.includes('--alert'), alerts=[];
@@ -255,7 +258,11 @@ for(let i=1;i<=seconds/dt;i++){
   if(assaultAt<0&&data.battlePosture==='assault')assaultAt=now;
   for(let j=0;j<pool.count;j++){
     const uid=pool.swarmUid[j];
-    if(!ids.has(uid)){ids.add(uid);mob[pool.mobIndex[j]].seen++}
+    if(!ids.has(uid)){
+      ids.add(uid);mob[pool.mobIndex[j]].seen++;
+      const key=roster[pool.mobIndex[j]].id;
+      if (!rosterSeen.has(key)) rosterSeen.set(key,+now.toFixed(2));
+    }
   }
   if(i%20)continue;
   if(alertTest)observeAlert();
@@ -304,6 +311,41 @@ for(let i=1;i<=seconds/dt;i++){
       m.teams.add(sq.id);
       const label=o?.mission||o?.state||'idle';
       bump(m.orders,label);
+      if(o?.mission==='flank' && data.battlePosture==='assault'){
+        let a=approaches.get(sq.id);
+        if(!a){
+          a={from:pos,to:o.target,arrived:false};
+          approaches.set(sq.id,a);
+          const turn=(x-ship.x)*(o.target.z-ship.z)-(z-ship.z)*(o.target.x-ship.x);
+          if(turn>0)wings.left++;else wings.right++;
+        }
+        if(!a.arrived&&dist(pos,a.to)<=6){wings.arrived++;a.arrived=true}
+      }
+      if(o?.kind==='protect'){
+        bump(guardSeconds,m.id);
+        const ward=[...bridge.protectorOf].find(([,v])=>v===sq.id)?.[0];
+        const q=leaderOf(ward);
+        if(q && dist(q,pos)<=12){
+          metrics.guardSamples++;
+          const v=(x-q.x)*(player.x-q.x)+(z-q.z)*(player.z-q.z);
+          const cross=Math.abs((x-q.x)*(player.z-q.z)-(z-q.z)*(player.x-q.x));
+          if(v>=0&&v<=dist(q,player)**2&&cross<=dist(q,player)*3)metrics.blockedGuard++;
+        }
+      }
+      if(bridge.flyerSupport.has(sq.id)){
+        metrics.airSupport++;
+        if(dist(pos,o.target)<=8){
+          metrics.airOnStation++;
+          if(dist(pos,player)<=pool.meleeRange[j])metrics.airInRange++;
+        }
+      }
+      if(o?.mission==='garrison'){
+        const q=bridge.garrisonOf(sq.id);
+        if(q) bump(garrisonSeconds,q.why);
+        if(q && process.argv.includes('--details') && now%10===0){
+          siteLog.push([now,sq.id,Math.round(x),Math.round(z),q.why,Math.round(q.x),Math.round(q.z),Math.round(dist(q,player)),sec(q)]);
+        }
+      }
       if(sq.builders){
         builders++;
         if(eng.work.has(sq.id))m.workTicks++;
@@ -315,7 +357,12 @@ for(let i=1;i<=seconds/dt;i++){
     if(baseline.surfaceHeightAt(x,z)-raster.surfaceHeightAt(x,z)>=.15){
       const before=blocked(baseline,pos), after=blocked(raster,pos), hold=st?.execState==='hold';
       terrain.lowered++;
-      if(!data.holeMask.isDug(x,z))terrain.missingMask++;
+      if(!data.holeMask.isDug(x,z)){
+        terrain.missingMask++;
+        // 区分格心缓存失效与坑缘连续高度、1 米格心采样的差异。
+        const d=raster.levelDepthAt(Math.floor(x)+.5,Math.floor(z)+.5);
+        if(Math.abs(data.holeMask.depthAt(x,z)-d)>1e-5)terrain.staleCenters++;
+      }
       const anchor=data.holeMask.anchor;
       if(x<anchor.x-L1_R||x>=anchor.x+L1_R||z<anchor.z-L1_R||z>=anchor.z+L1_R)terrain.outsideMask++;
       terrain.held+=+hold;
@@ -394,7 +441,7 @@ const result={seed,seconds,front,decisionMs,moving,inject,wardProbe:wardProbe(),
   noExit:count(digStarts,t=>!t.exit),maxDepth:Math.max(0,...digStarts.map(t=>t.depth)),
   p95DigMs:+(digCosts[Math.floor(.95*digCosts.length)]??0).toFixed(3),unique:union(digStarts),digPoints:digs.length,uniqueDigs:union(digs),
     dugUnitSeconds:anyDug,underWall:count(records,w=>digs.some(d=>d.time>w.time&&Math.abs(d.x-w.at.x)<3&&Math.abs(d.z-w.at.z)<3))},
-  dropped,terrain,fuse,alerts,debug:eng.fortDbg};
+  dropped,terrain,fuse,alerts,debug:eng.fortDbg,firstSeen:Object.fromEntries(rosterSeen),wings,guardSeconds,garrisonSeconds,metrics};
 // 最后一秒刚生成的实体可能尚未进入半秒刷新的掩体表。
 result.walls.awaitingSample=records.length-walls.length-lazy.pendingCount;
 assert.ok(result.walls.awaitingSample>=0);
@@ -402,15 +449,34 @@ assert.equal(result.walls.total,result.walls.bySector.reduce((a,b)=>a+b,0));
 if(process.argv.includes('--check')){
   const w=result.walls,p=result.wardProbe;
   assert.ok(p.planBlocks&&p.actualBlocks&&p.error===0);
+  if(!inject) assert.equal(rosterSeen.has('rock_giant'),false,'单体首领混入正常补兵');
+  if(alertTest && seconds>=328 && !front && !inject && !moving && [4242,4244,4245].includes(seed)){
+    const first=alerts.find(a=>a.now===321), later=alerts.find(a=>a.now===328);
+    assert.equal(first?.order,'march');
+    assert.equal(first?.protector?.[0],'shield_guard');
+    assert.equal(first?.air?.[0],'war_caster');
+    assert.ok(later.playerDistance>alerts[0].playerDistance);
+  }
   for(const key of ['overCap','otherSector','water','sameCell','lessThan2m'])assert.equal(w[key],0,key);
   assert.equal(result.wards.actualMismatch,0);
   assert.equal(result.trenches.jobs,result.trenches.unique);
   assert.equal(result.trenches.underWall,0);
   assert.equal(result.trenches.noExit,0);
+  assert.equal(terrain.staleCenters,0);
   assert.ok(result.trenches.maxDepth<=1.001);
   assert.ok(!result.trenches.jobs || result.trenches.digPoints<=5*result.trenches.uniqueDigs);
   if(!inject&&!process.argv.includes('--assault'))assert.ok(maxBuilders<=3);
   if(seconds===600&&[4242,4244,4245].includes(seed)&&!front&&!inject&&!alertTest&&!process.argv.includes('--assault')){
+    for(const u of result.units) if(u.id!=='rock_giant') assert.ok(u.seen>0,u.id+' 未出场');
+    const byName=id=>result.units.find(u=>u.id===id);
+    assert.equal(byName('laojie').seen,1);
+    for(const [name,mission] of [['rock_bug','flank'],['laojie','flank'],['sea_monster','press'],
+      ['sarkaz_swordsman','reserve'],['shield_guard','screen'],['war_caster','garrison'],
+      ['crossbow','garrison'],['amp_caster','garrison']])assert.ok(byName(name).orders[mission]>0,name+' 缺少任务 '+mission);
+    assert.ok(wings.left&&wings.right&&wings.arrived);
+    assert.ok(guardSeconds.shield_guard>0&&metrics.blockedGuard>0);
+    assert.equal(byName('bomber').actions,byName('bomber').seen,'自爆单位未完成接近');
+    assert.equal(fuse.length,0);
     assert.ok(result.wards.protected20>0);
     assert.ok(w.assaultWalls>0&&w.held>0);
   }
@@ -420,7 +486,7 @@ if(process.argv.includes('--check')){
   }
   assert.equal(result.dropped.wrongSector,0);
 }
-if(process.argv.includes('--details'))result.digDetails=digStarts;
+if(process.argv.includes('--details')){result.digDetails=digStarts;result.siteLog=siteLog;}
 if(process.argv.includes('--details'))result.details=records.map(w=>({...w,ever:[...w.ever],held:[...w.held]}));
 console.log(JSON.stringify(result));
 wire.dispose();swarm.dispose();

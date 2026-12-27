@@ -35,6 +35,8 @@ export interface EngineTactics {
   standoff?: number;
   /** 优先掩体后驻守 */
   preferCover?: boolean;
+  /** 同一目标有其他射手时，偏好不同的射击方向。 */
+  crossfire?: boolean;
   /** 低血后撤阈值（0 = 不撤） */
   retreatHp?: number;
   /** 施工期前出掩护距离（米；0 = 不掩护） */

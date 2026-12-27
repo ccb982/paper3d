@@ -80,7 +80,13 @@ export function wireCommanderPorts(d: CommanderWiringDeps): void {
     }
     // ★ 兵种选取（用户定 2026-09-27）：同 role **按名册权重轮询全部非精英兵种**（不再只取第一个）；
     //   精英 → 精英；飞行兵包括自爆兵（用户定）。acc 常驻本接线作用域（确定性、均匀）。
+    // 出场窗口由补兵端口决定。读档或跨日有同类精英存活时，不重复投放。
     const def = pickDef<MobDef>(combatDefs, role, elite, pickAcc);
+    if (elite && def) {
+      for (const s of d.data.system.squads.all()) {
+        if (s.members.size && d.mobDefs[s.mobKind]?.id === def.id) return false;
+      }
+    }
     if (!def) return false;
     // ★ 可站性微调：环位可能落在水里（此前直接失败 → 施工队只剩 1 只，永远开不了工）
     for (let i = 0; i < 6; i++) {

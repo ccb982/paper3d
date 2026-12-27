@@ -10,6 +10,7 @@
 import type { Stage0FootState } from '../servo/pipelineTypes';
 import type { SingleLegSide } from '../singleLegServo/singleLegPosture';
 import { azrMargin, buildAllowableZmpRegion } from './supportCommand';
+import { predictCom } from './predictCom';
 
 export interface TurnCycleHandoffInput {
   feet: readonly [Stage0FootState, Stage0FootState];
@@ -48,8 +49,7 @@ export function evaluateTurnCycleHandoff(inp: TurnCycleHandoffInput): TurnCycleH
   if (fl.gripLevel === 'lost' || fr.gripLevel === 'lost') reasons.push('grip-lost');
 
   const azr = buildAllowableZmpRegion(inp.feet, 0);
-  const omega = Math.sqrt(9.81 / Math.max(0.3, inp.comY));
-  const xcom = { x: inp.com.x + (inp.com.vx ?? 0) / omega, z: inp.com.z + (inp.com.vz ?? 0) / omega };
+  const xcom = predictCom({ com: inp.com, comY: inp.comY }).xcom;
   const comM = azr.length >= 3 ? azrMargin({ x: inp.com.x, z: inp.com.z }, azr) : -1;
   const xcomM = azr.length >= 3 ? azrMargin(xcom, azr) : -1;
   if (comM < 0) reasons.push('com-outside-azr');

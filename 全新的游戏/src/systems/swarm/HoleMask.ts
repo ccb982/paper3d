@@ -51,7 +51,7 @@ export class HoleMask {
     this.refresh(cx, cz, L1_R + 2);
   }
 
-  /** 深度读取（世界坐标 → 所在 1m 格；表外/未就绪 → 0） */
+  /** 深度读取（世界坐标 → 所在 1m 格；表外按需采样，未就绪返回 0） */
   depthAt(x: number, z: number): number {
     if (!this.ready) return 0;
     const ix = Math.floor(x - this.sx), iz = Math.floor(z - this.sz);

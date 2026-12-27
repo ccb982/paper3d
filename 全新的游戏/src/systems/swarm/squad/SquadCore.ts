@@ -209,12 +209,17 @@ export class SquadCore {
       const dFromG = P && dGP > 1e-3 ? Math.min(SquadCore.PROTECT_NEAR_G, Math.max(0, dGP - 7)) : 0;
       const ux = P && dGP > 1e-3 ? (P.x - G.x) / dGP : 0;
       const uz = P && dGP > 1e-3 ? (P.z - G.z) / dGP : 0;
+      const doctrine = port.mobTactics(squad.mobKind)?.engine;
+      const screen = doctrine?.mode === 'screen' && (doctrine.screenDist ?? 6)>0;
+      const stand = Math.min(doctrine?.screenDist ?? 6,dGP*0.6);
+      const intercept = { x:G.x+ux*stand, z:G.z+uz*stand };
       const nearG = Math.hypot(protection.x - G.x, protection.z - G.z) <= SquadCore.PROTECT_NEAR_G;
-      const A = nearG && protection.atom !== 'garrison' && (port.canReach?.(this.id, protection.x, protection.z) ?? true)
+      const block = screen && (port.canReach?.(this.id,intercept.x,intercept.z) ?? true);
+      const A = block ? intercept : nearG && protection.atom !== 'garrison' && (port.canReach?.(this.id, protection.x, protection.z) ?? true)
         ? { x: protection.x, z: protection.z }
         : { x: G.x + ux * dFromG, z: G.z + uz * dFromG };
       const dA = Math.hypot(A.x - lx, A.z - lz);
-      if (dA > SquadCore.PROTECT_RANGE) {
+      if (block || dA > SquadCore.PROTECT_RANGE) {
         this.patrolGoal = null;   // 走向圈心（短/长分流在 ensurePath）
         st.order.target = { x: A.x, z: A.z };
       } else {

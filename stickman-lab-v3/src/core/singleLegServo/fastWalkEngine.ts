@@ -30,6 +30,7 @@ import {
 import { resolveTurnDoubleEnd, resolveTurnSingleSupportTarget } from '../walkServo/stepCommand';
 import { evaluateDoubleSupportGate, evaluateTouchdownGate } from '../walkServo/stepGate';
 import { evaluateTurnCycleHandoff } from '../walkServo/turnCycleHandoff';
+import { predictCom, xcomPoint } from '../walkServo/predictCom';
 import { resolveTurnSwingFoothold } from '../walkServo/turnFootstepCommand';
 import {
   resolveTurnGaitReference, resolveTurnYawTarget, resolveWalkGaitReference, copTargetFromGaitReference,
@@ -1790,6 +1791,7 @@ export class FastWalkEngine {
       (globalThis as { __SQC_WALK_STAGE1?: unknown }).__SQC_WALK_STAGE1 = {
         t: +this.t.toFixed(3), mode: this.mode, completed: this.completedSteps,
         feasible: s1.feasible, reason: s1.reason, margins: s1.margins, perFoot: s1.perFoot, yawFrame: s1.yawFrame,
+        residual: s1.residual, maxReachableCop: s1.maxReachableCop,
       };
     } else {
       for (const q of wrenches) {
@@ -1959,9 +1961,8 @@ export class FastWalkEngine {
       // 转向交接用公共 AZR/XCoM 判据（Stage0 CWC 内缩 + 双支撑凸包），不再用固定脚倾角/固定 COM 误差：
       // COM 与 XCoM 都落在双脚 AZR 内，说明重心已贴合当前支撑且速度可被支撑吸收。
       const holdAzrPoly = buildAllowableZmpRegion(st.feet, 0);
-      const omegaH = Math.sqrt(9.81 / Math.max(0.3, st.comY));
-      const xcomHX = st.comX + st.comVX / omegaH;
-      const xcomHZ = st.comZ + st.comVZ / omegaH;
+      const xcomH = xcomPoint({ x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ }, st.comY);
+      const xcomHX = xcomH.x, xcomHZ = xcomH.z;
       const azrComM = holdAzrPoly.length >= 3 ? azrMargin({ x: st.comX, z: st.comZ }, holdAzrPoly) : centerErr <= 0.03 ? 0 : -1;
       const azrXcomM = holdAzrPoly.length >= 3 ? azrMargin({ x: xcomHX, z: xcomHZ }, holdAzrPoly) : 0;
       const centerLimit = this.slipStop ? 0.08
@@ -2131,20 +2132,12 @@ export class FastWalkEngine {
       // 进入静止 hold 前必须真的被双支撑捕获：XCoM 在双脚支撑凸包内。
       // 否则 CoP 物理上只能落在支撑边缘，再怎么给目标也只会继续前/后倒。
       const fL = st.feet[0]!, fR = st.feet[1]!;
-      const wH = Math.sqrt(G / Math.max(0.3, st.comY));
-      const xcXH = st.comX + st.comVX / wH;
-      const xcZH = st.comZ + st.comVZ / wH;
+      const xcH = xcomPoint({ x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ }, st.comY);
+      const xcXH = xcH.x, xcZH = xcH.z;
       const hx0 = Math.min(fL.supportMinX, fR.supportMinX), hx1 = Math.max(fL.supportMaxX, fR.supportMaxX);
       const hz0 = Math.min(fL.supportMinZ, fR.supportMinZ), hz1 = Math.max(fL.supportMaxZ, fR.supportMaxZ);
       const capturedH = xcXH >= hx0 + 0.004 && xcXH <= hx1 - 0.004 && xcZH >= hz0 + 0.004 && xcZH <= hz1 - 0.004;
-      const turnHoldHandoffOk = !this.turnMode || !this.turnGeom || evaluateTurnCycleHandoff({
-        feet: st.feet,
-        com: { x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ },
-        comY: st.comY, stance: this.stance, swing: this.swing,
-        direction: (Math.sign(this.turnGeom.opt.headingDelta) || 1) as 1 | -1,
-        nextStepYaw: Math.abs(this.turnGeom.opt.maxStepYaw),
-      }).ready;
-      if (this.stopRequested && this.mode === 'double' && fL.contact && fR.contact && turnHoldHandoffOk
+      if (this.stopRequested && this.mode === 'double' && fL.contact && fR.contact
         && Math.hypot(st.comVX, st.comVZ) <= envNum('SQC_FAST_STOP_SPEED', 0.28)
         && Math.abs(st.comVY) <= 0.12
         && Math.abs(pelvisAngles[0]) < 0.22 && Math.abs(pelvisAngles[2]) < 0.22
@@ -2207,9 +2200,10 @@ export class FastWalkEngine {
     if (extra) {
       const stepMarker = this.stepMarkers.mark(this.completedSteps);
       (globalThis as { __SQC_WALK_STEP_MARKERS?: unknown }).__SQC_WALK_STEP_MARKERS = stepMarker;
-      const omegaM = Math.sqrt(9.81 / Math.max(0.3, st.comY));
-      const xcomX = st.comX + st.comVX / omegaM;
-      const xcomZ = st.comZ + st.comVZ / omegaM;
+      const predM = predictCom({ com: { x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ }, comY: st.comY });
+      const omegaM = predM.omega;
+      const xcomX = predM.xcom.x;
+      const xcomZ = predM.xcom.z;
       const supMinX = Math.min(sf.supportMinX, wf.supportMinX), supMaxX = Math.max(sf.supportMaxX, wf.supportMaxX);
       const supMinZ = Math.min(sf.supportMinZ, wf.supportMinZ), supMaxZ = Math.max(sf.supportMaxZ, wf.supportMaxZ);
       const sb = this.mode === 'swing' ? sf : { supportMinX: supMinX, supportMaxX: supMaxX, supportMinZ: supMinZ, supportMaxZ: supMaxZ, copX: st.comX, copZ: st.comZ };

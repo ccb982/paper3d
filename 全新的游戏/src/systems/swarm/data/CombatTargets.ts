@@ -8,7 +8,6 @@
 // 纪律：不依赖 SwarmData 内部（deps 注入）；不写任何表。
 // ============================================================
 
-import { squadTypeOf } from '../../../entity/SwarmUnit';
 import { combatShare } from '../RosterController';
 import type { MobRole } from '../engine/contracts';
 
@@ -20,6 +19,7 @@ export interface CombatDeps {
     }>;
   };
   /** 大队部署计划（-1 = 未部署） */
+  isAir?(uid: number): boolean;
   sectorOf(id: number): number;
   shipX(): number;
   shipZ(): number;
@@ -41,13 +41,18 @@ function sectorOfPoint(d: CombatDeps, x: number, z: number): number {
   return Math.floor((ang / TAU) * SECTORS) % SECTORS;
 }
 
+// 与 EngineWiring 的四类管理器一致。飞行射手不挤占地面驻守名额。
+function matches(d: CombatDeps, role: string, s: { type: string; builders: boolean; leaderUid: number }): boolean {
+  if (s.builders) return role === 'engineer';
+  if (s.type === 'flyer' || d.isAir?.(s.leaderUid)) return role === 'flyer';
+  return role === (s.type === 'ranged' ? 'ranged' : 'melee');
+}
+
 /** 该防区本兵种现役人数（未部署队按物理扇区角归档） */
 export function aliveRoleInSector(d: CombatDeps, role: string, sec: number): number {
-  const t = squadTypeOf(role as Parameters<typeof squadTypeOf>[0]);
   let n = 0;
   for (const s of d.squads.all()) {
-    if (s.members.size <= 0 || (s.type !== t && !(role === 'melee' && s.type === 'defense'))) continue;
-    if (s.builders !== (role === 'engineer')) continue;
+    if (s.members.size <= 0 || !matches(d,role,s)) continue;
     let sq = d.sectorOf(s.id);
     if (sq < 0) {
       const lead = s.members.get(s.leaderUid);
@@ -61,12 +66,10 @@ export function aliveRoleInSector(d: CombatDeps, role: string, sec: number): num
 
 /** 该防区最缺编的本兵种小队 → 队长位置 + 缺口（新兵在队长身旁投放 → 并入该队） */
 export function fillTargetOf(d: CombatDeps, role: string, sec: number): { x: number; z: number; gap: number } | null {
-  const t = squadTypeOf(role as Parameters<typeof squadTypeOf>[0]);
   const FULL = role === 'engineer' ? BUILDER_FULL : SQUAD_FULL;
   let best: { x: number; z: number; gap: number } | null = null;
   for (const s of d.squads.all()) {
-    if (s.singleton || s.members.size <= 0 || s.members.size >= FULL || (s.type !== t && !(role === 'melee' && s.type === 'defense'))) continue;
-    if (s.builders !== (role === 'engineer')) continue;
+    if (s.singleton || s.members.size <= 0 || s.members.size >= FULL || !matches(d,role,s)) continue;
     const lead = s.members.get(s.leaderUid);
     if (!lead) continue;
     let sq = d.sectorOf(s.id);
@@ -85,7 +88,7 @@ export function combatUnitTarget(rosterGap: string, role: MobRole | string, assa
   if (role !== 'melee' && role !== 'ranged' && role !== 'flyer') return 0;
   if (assault) return ALL_IN_TARGET;
   let n = Math.max(1, Math.round(combatShare(role) * PER_SECTOR_UNITS));
-  if ((rosterGap === 'shield' || rosterGap === 'assault') && role === 'melee') n += 2;
+  if ((rosterGap === 'shield' || rosterGap === 'assault' || rosterGap === 'logistics') && role === 'melee') n += 2;
   else if (rosterGap === 'ranged' && role === 'ranged') n += 2;
   return n;
 }
