@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { BatchBuffers } from '../../studio-v1/preview/BatchBuffers';
 import { runtimeVertexShader } from './studioRuntimeShader';
+import {prepareWorldTransparentMaterial} from '../../../services/render/WorldWaterClip';
 import { fragmentShader } from '../../studio-v1/preview/studioShader';
 import { particleCount,segments,activeAt } from '../../studio-v1/budget';
 import { isEnergyKind,ENERGY_DEFAULTS,type PresetId,type Resolved } from '../../studio-v1/presets';
@@ -21,14 +22,14 @@ export class StudioBatch {
   private divisions=0;
   private sustain=false;
   private strength=1;
-  constructor(group:THREE.Group,clock:{value:number},seed:{value:number},cloud:CloudUniforms){
+  constructor(group:THREE.Group,clock:{value:number},seed:{value:number},cloud:CloudUniforms,world=true){
     const material=new THREE.ShaderMaterial({
       uniforms:{uKind:{value:0},uClock:clock,uParticles:{value:1},uAspect:{value:1},
         uFtx:{value:false},uLiveFtx:{value:false},uImage:{value:null},uPalettes:{value:null},uBox:{value:new THREE.Vector4()},
         ...cloud,uLite:{value:true},uNoiseView:{value:false},uMaterialSeed:seed},
       vertexShader:runtimeVertexShader,fragmentShader,transparent:true,side:THREE.DoubleSide,depthWrite:false,depthTest:true,toneMapped:false
     });
-    material.forceSinglePass=true;
+    material.forceSinglePass=true;if(world)prepareWorldTransparentMaterial(material);
     this.mesh=new THREE.Mesh(this.buffers.geometry,material);
     this.mesh.visible=false;this.mesh.frustumCulled=false;
     group.add(this.mesh);

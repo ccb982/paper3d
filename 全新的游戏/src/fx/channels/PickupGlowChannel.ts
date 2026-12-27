@@ -11,6 +11,8 @@
 
 import * as THREE from 'three';
 import {FxFrame} from '../runtime/FxFrame';
+import type {FxWarmupPass} from '../runtime/FxWarmupPass';
+import {prepareWorldTransparentMaterial} from '../../services/render/WorldWaterClip';
 import type { FxPickupGlowSpec } from '../core/types';
 import type { FxChannel } from '../runtime/FxChannel';
 
@@ -69,6 +71,7 @@ export class PickupGlowChannel implements FxChannel {
         blending: THREE.AdditiveBlending,
         opacity: 1,
       });
+      prepareWorldTransparentMaterial(mat);
       const sprites: THREE.Sprite[] = [];
       for (let i = 0; i < PARTICLES; i++) {
         const sprite = new THREE.Sprite(mat);
@@ -159,6 +162,8 @@ export class PickupGlowChannel implements FxChannel {
       }
     }
   }
+
+  prewarm(pass:FxWarmupPass){this.spawn({kind:"pickupGlow",x:0,y:0,z:0});this.update(.1,pass.camera,new FxFrame(pass.camera,64));pass.draw([this.group]);this.clear();}
 
   dispose(): void {
     for (const b of this.bursts) {

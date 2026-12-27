@@ -73,6 +73,13 @@
   color: var(--ak-text);
 }
 
+/* Gold on white: distinguish a relic name from the action without recoloring the key. */
+.ui-interact-prompt .ak-relic-name {
+  color: #94600c;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
 /* ---- 航行期停靠按钮（同款白底黑键帽；悬停反色） ---- */
 .ui-dock-btn {
   position: fixed;

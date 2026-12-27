@@ -9,6 +9,7 @@
 
 import * as THREE from 'three';
 import { RasterMap } from '../map/RasterMap';
+import {type DeployItemArc,sampleDeployArc} from './DeployItemArc';
 
 /** 世界尺寸（贴片宽，米；祖宗攻击用小号） */
 const SHOT_SIZE = 1.3;
@@ -23,6 +24,13 @@ export class SentinelProjectile {
   readonly sprite: THREE.Sprite;
   private readonly vel: THREE.Vector3;
   private life: number;
+  private deploy:DeployItemArc|null=null;
+  private deployAge=0;
+  static forDeployment(scene:THREE.Scene,texture:THREE.Texture,arc:DeployItemArc,size=SHOT_SIZE){
+    const f=arc.from;
+    const shot=new SentinelProjectile(scene,texture,f.x,f.y,f.z,0,1,0,0,arc.duration,size);
+    shot.deploy=arc;shot.sprite.name="GameDeployItem";return shot;
+  }
 
   constructor(
     scene: THREE.Scene,
@@ -51,8 +59,16 @@ export class SentinelProjectile {
 
   /** 每帧推进：返回 null=飞行中；返回 {x,z}=落点（寿命到/触地，需生成祖宗） */
   update(dt: number, camera: THREE.Camera): { x: number; z: number } | null {
-    this.life -= dt;
     const p = this.sprite.position;
+    if(this.deploy){
+      this.deployAge+=Math.max(0,dt);
+      const phase=Math.min(1,this.deployAge/this.deploy.duration);
+      sampleDeployArc(this.deploy,phase,p,this.vel);
+      _q.copy(camera.quaternion).invert();_v.copy(this.vel).applyQuaternion(_q);
+      this.sprite.material.rotation=Math.atan2(_v.x,-_v.y);
+      return phase>=1?{x:p.x,z:p.z}:null;
+    }
+    this.life -= dt;
     p.x += this.vel.x * dt;
     p.y += this.vel.y * dt;
     p.z += this.vel.z * dt;

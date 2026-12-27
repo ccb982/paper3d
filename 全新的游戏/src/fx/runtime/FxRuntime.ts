@@ -11,6 +11,10 @@
 
 import type * as THREE from 'three';
 import {FxFrame} from './FxFrame';
+import {FxWarmupPass} from './FxWarmupPass';
+import {FxPreloadClient} from './FxPreloadClient';
+import type {PreparedStudio} from '../channels/studio/catalog';
+import {DEFAULT_BAKE_SIZE,type PreparedHitAtlas} from '../channels/HitAtlasBaker';
 import type {Visibility} from '../../services/visibility';
 import {StudioSmokeTrail,type TrailVisualSource} from '../channels/studio/StudioSmokeTrail';
 import { StudioChannel,type StudioCloudFrame } from '../channels/StudioChannel';
@@ -49,9 +53,68 @@ export class FxRuntime {
   private trail:StudioSmokeTrail|null=null;
   private readonly worldPresentation=new Set<(dt:number,camera:THREE.Camera,frame:FxFrame)=>void>();
   private lastFrame:FxFrame|null=null;
+  private warmPass:FxWarmupPass|null=null;
+  private warmed=false;
+  private warmDirty=true;
+  private trailWarmed=false;
+  private preloadClient:FxPreloadClient|null=null;
+  private catalogJob:Promise<PreparedStudio>|null=null;
+  private hitJob:{config:FxHitEffectConfig;promise:Promise<PreparedHitAtlas>}|null=null;
+  private preparedStudio?:PreparedStudio;
+  private preloadEpoch=0;
+  get preloadStats(){return {workerJobs:this.preloadClient?.completed??0,fallbackJobs:this.preloadClient?.fallbacks??0};}
+  private preparation(){return this.preloadClient??(this.preloadClient=new FxPreloadClient());}
+  /** Start CPU work while the rest of the game's loading is still in progress. */
+  startPreload(){if(!this.studio&&!this.catalogJob){this.catalogJob=this.preparation().catalog();void this.catalogJob.catch(()=>{});}}
+  preloadHitEffects(config:FxHitEffectConfig){
+    if(!config.shapes.length||this.hitShapes===config.shapes||this.hitJob?.config.shapes===config.shapes)return;
+    const promise=this.preparation().hitAtlas(config.shapes,config.bakeSize??DEFAULT_BAKE_SIZE);this.hitJob={config,promise};void promise.catch(()=>{});
+  }
+  /** Wait for the worker, then prepare only the real game's GPU resources. */
+  async finishPreload(deferred=false):Promise<boolean>{
+    this.startPreload();const epoch=this.preloadEpoch;
+    const catalog=this.catalogJob,hit=this.hitJob;
+    const [studioData,hitData]=await Promise.all([catalog,hit?.promise??null]);
+    if(epoch!==this.preloadEpoch)return false;
+    if(studioData&&!this.studio)this.preparedStudio=studioData;
+    this.catalogJob=null;
+    if(hit&&hitData&&this.hitJob===hit){this.configureHitEffects(hit.config,hitData);this.hitJob=null;}
+    return deferred?this.prewarmDeferred():this.prewarm();
+  }
+  private async prewarmDeferred():Promise<boolean>{
+    const pass=this.getWarmPass();if(!pass||!this.warmDirty)return this.warmed;
+    const studio=this.ensureStudio();if(!studio.idle)return false;
+    const epoch=this.preloadEpoch;
+    try{
+      for(const _ of studio.prewarmSteps(pass)){await new Promise<void>(r=>setTimeout(r,16));if(epoch!==this.preloadEpoch)return false;}
+      this.prewarmTrail(pass);await new Promise<void>(r=>setTimeout(r,16));if(epoch!==this.preloadEpoch)return false;
+      this.ensurePickupGlow().prewarm(pass);this.hitEffects?.prewarm(pass);this.warmed=true;this.warmDirty=false;return true;
+    }catch(err){console.warn('[fx] deferred GPU prewarm failed',err);return false;}
+  }
   get frameCost(){return this.lastFrame?{...this.lastFrame.used}:null;}
-  registerWorldPresentation(update:(dt:number,camera:THREE.Camera,frame:FxFrame)=>void){
-    this.worldPresentation.add(update);return ()=>this.worldPresentation.delete(update);
+  registerWorldPresentation(update:(dt:number,camera:THREE.Camera,frame:FxFrame)=>void,warm?:(pass:FxWarmupPass)=>void){
+    this.worldPresentation.add(update);if(warm)this.preparePresentation(warm);return ()=>this.worldPresentation.delete(update);
+  }
+  private getWarmPass(){
+    return this.renderer&&this.scene?(this.warmPass??(this.warmPass=new FxWarmupPass(this.renderer,this.scene))):null;
+  }
+  /** World-presentation registration automatically prepares actual GPU resources. */
+  preparePresentation(warm:(pass:FxWarmupPass)=>void){
+    const pass=this.getWarmPass();if(!pass)return;
+    try{warm(pass);}catch(err){console.warn('[fx] presentation prewarm failed',err);}
+  }
+  /** Loading-boundary entry: enumerate the installed package and registered
+   * channels. Repeated calls are idempotent; publication invalidates the plan. */
+  prewarm():boolean{
+    const pass=this.getWarmPass();if(!pass||!this.warmDirty)return this.warmed;
+    const studio=this.ensureStudio();if(!studio.idle)return false;
+    try{
+      studio.prewarm(pass);
+      this.prewarmTrail(pass);
+      this.ensurePickupGlow().prewarm(pass);
+      this.hitEffects?.prewarm(pass);
+      this.warmed=true;this.warmDirty=false;return true;
+    }catch(err){console.warn('[fx] prewarm failed',err);return false;}
   }
   private readonly studioCloud?: ()=>StudioCloudFrame;
   private readonly studioViewportHeight?: ()=>number;
@@ -102,20 +165,32 @@ export class FxRuntime {
     }
   }
 
-  registerSmokeTrail(sources:()=>Iterable<TrailVisualSource>){
+  private ensureTrail(){
     if(!this.scene)throw new Error('[fx] smoke trail requires scene');
     const studio=this.ensureStudio();
-    return (this.trail??(this.trail=new StudioSmokeTrail(this.scene,this.studioCloud,()=>studio.smokeLook))).register(sources);
+    return this.trail??(this.trail=new StudioSmokeTrail(this.scene,this.studioCloud,()=>studio.smokeLook));
+  }
+  private prewarmTrail(pass:FxWarmupPass){
+    if(this.trailWarmed)return;
+    const trail=this.ensureTrail();
+    const detach=trail.register(()=>[{isActive:true,position:{x:0,y:0,z:0},velocity:{x:6,y:0,z:0}}]);
+    try{trail.update(.1,new FxFrame(pass.camera,64),true);pass.draw([trail.mesh]);this.trailWarmed=true;}
+    finally{detach();trail.clear();}
+  }
+  registerSmokeTrail(sources:()=>Iterable<TrailVisualSource>){
+    const trail=this.ensureTrail();
+    if(!this.trailWarmed)this.preparePresentation(pass=>this.prewarmTrail(pass));
+    return trail.register(sources);
   }
   get studioGroups(){return this.ensureStudio().groups;}
-  installStudioPackage(pack:unknown){this.ensureStudio().install(pack);}
-  installStudioZip(bytes:ArrayBuffer|Uint8Array){this.ensureStudio().installZip(bytes);}
+  installStudioPackage(pack:unknown){this.ensureStudio().install(pack);this.warmDirty=true;if(this.warmed)this.prewarm();}
+  installStudioZip(bytes:ArrayBuffer|Uint8Array){this.ensureStudio().installZip(bytes);this.warmDirty=true;if(this.warmed)this.prewarm();}
 
   /**
    * 预置击中特效的形状定义（幂等：同一个 shapes 数组引用只建一次通道）。
    * ★ 三个子弹池传的是同一份 `hitEffectAsset.hitEffects` ⇒ 全项目只会有一个击中特效池。
    */
-  configureHitEffects(config: FxHitEffectConfig): void {
+  configureHitEffects(config: FxHitEffectConfig,prepared?:PreparedHitAtlas): void {
     // ★ 空形状 = 什么都不做（**不要**清掉已有池）：`?? []` 每次都是新数组引用，
     //   若在这里记引用/重建，会让"资产某个时刻为空"把已建好的池拆掉。
     if (config.shapes.length === 0) return;
@@ -124,7 +199,8 @@ export class FxRuntime {
     this.hitEffects = null;
     this.hitShapes = config.shapes;
     if (!this.scene) throw new Error('[fx] 未注入 scene，无法创建击中特效');
-    this.hitEffects = new HitEffectChannel(this.scene, config.shapes, { bakeSize: config.bakeSize });
+    this.hitEffects = new HitEffectChannel(this.scene, config.shapes, {bakeSize:config.bakeSize,prepared,prepareAtlas:this.preloadClient?(shapes,size)=>this.preparation().hitAtlas(shapes,size):undefined,uploadAtlas:texture=>this.renderer?.initTexture(texture)});
+    this.preparePresentation(pass=>this.hitEffects?.prewarm(pass));
   }
 
   /** 击中特效是否已就绪（未配置形状时为 false） */
@@ -167,6 +243,7 @@ export class FxRuntime {
   resetTransient():void {
     this.pickupGlow?.clear();this.hitEffects?.clear();
     this.studio?.clear();this.trail?.clear();this.lastFrame=null;
+    if(this.warmed&&this.warmDirty)this.prewarm();
   }
   reset(kind: FxEffectKind): void {
     switch (kind) {
@@ -194,11 +271,12 @@ export class FxRuntime {
   }
 
   dispose(): void {
+    this.preloadEpoch++;this.preloadClient?.dispose();this.preloadClient=null;this.catalogJob=null;this.hitJob=null;this.preparedStudio=undefined;this.trailWarmed=false;
     this.pickupGlow?.dispose();
     this.pickupGlow = null;
     this.studio?.dispose();this.studio=null;
     this.trail?.dispose();this.trail=null;
-    this.worldPresentation.clear();this.lastFrame=null;
+    this.worldPresentation.clear();this.lastFrame=null;this.warmPass?.dispose();this.warmPass=null;this.warmed=false;this.warmDirty=true;
     this.hitEffects?.dispose();
     this.hitEffects = null;
     this.hitShapes = null;
@@ -216,7 +294,7 @@ export class FxRuntime {
 
   private ensureStudio(): StudioChannel {
     if(!this.scene)throw new Error('[fx] studio requires scene');
-    return this.studio??(this.studio=new StudioChannel(this.scene,this.studioCloud,this.studioViewportHeight,this.renderer));
+    return this.studio??(this.studio=new StudioChannel(this.scene,this.studioCloud,this.studioViewportHeight,this.renderer,this.preparedStudio));
   }
 
 }

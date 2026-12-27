@@ -280,11 +280,10 @@ export function buildFrameTexture(
   palette: PaletteColor[],
   /** base 上传格式：世界模式传 'u8' 省显存；基地默认 'f32'（基地不吃缓存） */
   baseFormat: 'f32' | 'u8' = 'f32',
+  prepared?:import('./ftxPrepare').PreparedFrame|null,
 ): { base: THREE.DataTexture; residual: THREE.DataTexture } {
-  const baseHsl = baseFormat === 'u8'
-    ? buildBaseHslDataU8(frame, palette)
-    : buildBaseHslData(frame, palette);
-  const residual = buildResidualData(frame);
+  const baseHsl = prepared?.base??(baseFormat==='u8'?buildBaseHslDataU8(frame,palette):buildBaseHslData(frame,palette));
+  const residual = prepared?.residual??buildResidualData(frame);
   if (!baseHsl || !residual) throw new Error('无法构建 HSL/残差数据');
 
   const baseTex = new THREE.DataTexture(

@@ -28,6 +28,7 @@ import {
 } from '../core/WorldStateCache';
 import { coverBrickTexture, COVER_W, COVER_T } from '../services/render/CoverRenderer';
 import { DeployPreview } from '../services/fx/DeployPreview';
+import {DEPLOY_ITEM_RADIUS,clampDeployPoint,makeDeployArc} from '../services/fx/DeployItemArc';
 import { stepFluidShared } from '../services/fx/FluidShared';
 import { CharacterBase } from '../entity/CharacterBase';
 import { EntityManager } from '../entity/EntityManager';
@@ -60,7 +61,6 @@ import {
   AIM_ASSIST_ANGLE, AIM_ASSIST_MAX, AIM_ASSIST_RANGE, AIM_ASSIST_STRENGTH,
   BULLET_LOCK_TURN,
   CROSSHAIR_CONVERGE_DIST, FIREABLE_AMMO,
-  SENTINEL_SHOT_SPEED, SENTINEL_SHOT_LIFETIME, COVER_SHOT_SPEED,
   SENTINEL_IMPACT_MIN_DAMAGE, SENTINEL_IMPACT_ATK_RATIO, SENTINEL_MIN_DAMAGE, SENTINEL_ATK_RATIO,
   SENTINEL_MINE_RANGE, SENTINEL_WAKE_R, SENTINEL_MINE_SAMPLES, HEAL_PROC_MIN_HEAL,
   TURRET_MERGE_R, TURRET_RECALL_R, TURRET_BULLET_WIDTH, TURRET_BULLET_SPEED, TURRET_BULLET_LIFETIME,
@@ -535,10 +535,7 @@ export class WorldMode implements IGameMode {
     heading: number;
     /** ★ 掩体/墙弹的**预定落点**（预览点 = 实际落点；飞行仅视觉） */
     targetX: number;
-    targetY: number;
     targetZ: number;
-    /** 剩余飞行时间（到点即落成） */
-    flyLeft: number;
   }[] = [];
   /** 祖宗弹共享纹理（懒建；exit 释放） */
   private sentinelTex: THREE.CanvasTexture | null = null;
@@ -1240,7 +1237,7 @@ export class WorldMode implements IGameMode {
     this.unregisterWorldFx=renderManager.fxRuntime?.registerWorldPresentation((dt,camera,frame)=>{
       this.turretImpacts?.update(dt,camera,frame);
       CharacterFxManager.update(dt,camera,frame);
-    })??null;
+    },pass=>this.turretImpacts?.prewarm(pass))??null;
     // ★ 击中特效：进战场预热图集 + 出击天数变了换一组（详见 HitFxWarmup）
     ensureHitFxForDay(renderManager.fxRuntime, ctx.hitEffectAsset?.hitEffects ?? [], ctx.session.meta.day);
 
@@ -2601,8 +2598,10 @@ export class WorldMode implements IGameMode {
     if (this.selectedQuickItem !== 'default' && FIREABLE_AMMO.has(this.selectedQuickItem)
       && this.itemManager?.hasItem('player', this.selectedQuickItem, 1)) {
       if (this.selectedQuickItem === SPELL_WALL.itemId) {
-        const aim=this.deployAimPoint(),p=this.player.position;
-        if(this.spellWalls.cast({x:p.x,y:p.y+1.25,z:p.z},aim,Math.atan2(aim.x-p.x,aim.z-p.z),(x,z)=>this.deploySurfaceAt(x,z,aim.y+1)))
+        this.spellWalls.preloadPresentation(renderManager.fxRuntime,this.scene);
+        if(!this.spellWalls.castReady)return; // Don't consume the item before its visible icon is loaded.
+        const {aim,arc}=this.throwItemPlan(),p=this.player.position;
+        if(this.spellWalls.cast(arc.from,aim,Math.atan2(aim.x-p.x,aim.z-p.z),(x,z)=>this.deploySurfaceAt(x,z,aim.y+1)))
           this.itemManager.removeItem('player',SPELL_WALL.itemId,1);
         return;
       }
@@ -2911,27 +2910,16 @@ export class WorldMode implements IGameMode {
   private launchSentinelProjectile(): void {    if (!this.player || !this.scene) return;
     const tex = this.getSentinelTexture();
     if (!tex) return;
-    const p = this.player.position;
-    const muzzle = { x: p.x, y: p.y + 1.1, z: p.z };
-    // 与普通子弹同口径：枪口 → 准星落点（命中点/虚拟远点）
-    const dir = this.aimDirectionFromMuzzle(muzzle);
-    let dx = dir.x, dy = dir.y, dz = dir.z;
-    // 轻微弹道修正（与普通子弹同口径）
-    const assisted = this.aimAssist(muzzle, dx, dy, dz);
-    dx = assisted.x; dy = assisted.y; dz = assisted.z;
+    const {arc}=this.throwItemPlan();
     this.sentinelShots.push({
-      proj: new SentinelProjectile(
-        this.scene, tex,
-        muzzle.x + dx * 1.5, muzzle.y + dy * 1.5, muzzle.z + dz * 1.5,
-        dx, dy, dz, SENTINEL_SHOT_SPEED, SENTINEL_SHOT_LIFETIME,
-      ),
+      proj: SentinelProjectile.forDeployment(this.scene,tex,arc),
       spawnOnLand: true,
       damage: -1,
       source: this.player,
       kind: 'sentinel',
       variant: 'cover',
       heading: 0,
-      targetX: 0, targetY: 0, targetZ: 0, flyLeft: 0,
+      targetX: 0, targetZ: 0,
     });
   }
 
@@ -2959,44 +2947,22 @@ export class WorldMode implements IGameMode {
     return h;
   }
 
-  /** ★ 沿射线的第一个放置面交点（与 deployAimPoint 同口径；给祖宗弹预览/落点用） */
-  private landingAlong(
-    origin: { x: number; y: number; z: number },
-    dir: { x: number; y: number; z: number },
-  ): { x: number; y: number; z: number } {
-    const maxD = CROSSHAIR_CONVERGE_DIST;
-    const step = 1.5;
-    let prevT = 0;
-    for (let t = step; t <= maxD; t += step) {
-      const x = origin.x + dir.x * t;
-      const y = origin.y + dir.y * t;
-      const z = origin.z + dir.z * t;
-      if (y <= this.deploySurfaceAt(x, z, y)) {
-        let lo = prevT, hi = t;
-        for (let i = 0; i < 8; i++) {
-          const mid = (lo + hi) / 2;
-          const mx = origin.x + dir.x * mid;
-          const my = origin.y + dir.y * mid;
-          const mz = origin.z + dir.z * mid;
-          if (my <= this.deploySurfaceAt(mx, mz, my)) hi = mid; else lo = mid;
-        }
-        const x2 = origin.x + dir.x * hi;
-        const z2 = origin.z + dir.z * hi;
-        return { x: x2, y: this.deploySurfaceAt(x2, z2, origin.y), z: z2 };
-      }
-      prevT = t;
-    }
-    const x = origin.x + dir.x * maxD;
-    const z = origin.z + dir.z * maxD;
-    return { x, y: this.deploySurfaceAt(x, z, origin.y), z };
+  /** Shared bounded game placement + authored visual arc for all three thrown items. */
+  private throwItemPlan(){
+    const p=this.player.position,ray=this.cameraRay();
+    const cameraOffset=Math.hypot(ray.origin.x-p.x,ray.origin.z-p.z);
+    const selected=this.deployAimPoint(Math.min(CROSSHAIR_CONVERGE_DIST,DEPLOY_ITEM_RADIUS+cameraOffset),ray);
+    const aim=clampDeployPoint(p,selected,(x,z)=>this.deploySurfaceAt(x,z,p.y+1));
+    const dx=aim.x-p.x,dz=aim.z-p.z,d=Math.hypot(dx,dz),offset=Math.min(1.05,d*.25);
+    const from={x:p.x+(d?dx/d*offset:0),y:p.y+1.25,z:p.z+(d?dz/d*offset:0)};
+    const arc=makeDeployArc(from,{x:aim.x,y:aim.y+.18,z:aim.z});
+    return {aim,arc};
   }
 
   /** ★ 投送落点（2026-09-19 用户定调）：**正中心一条射线**打到"放置面"的第一个交点
    *  —— 不锁敌人/代理、不做范围判定；预览与实际落点共用本函数（预览 = 实际）。
    *  放置面包含墙顶 → 允许"墙上加墙"。 */
-  private deployAimPoint(): { x: number; y: number; z: number } {
-    const ray = this.cameraRay();
-    const maxD = CROSSHAIR_CONVERGE_DIST;
+  private deployAimPoint(maxD=CROSSHAIR_CONVERGE_DIST,ray=this.cameraRay()): { x: number; y: number; z: number } {
     const step = 1.5;
     let prevT = 0;
     for (let t = step; t <= maxD; t += step) {
@@ -3035,21 +3001,19 @@ export class WorldMode implements IGameMode {
       dp.hide();
       return;
     }
-    if (q === 'zuzong') {
-      // ★ 祖宗：预览 = 枪口沿准星方向的第一个放置面交点（与实际弹道同射线）
-      const p0 = this.player.position;
-      const muzzle = { x: p0.x, y: p0.y + 1.1, z: p0.z };
-      const dir = this.aimDirectionFromMuzzle(muzzle);
-      const land = this.landingAlong(muzzle, dir);
-      dp.showCircle(land.x, land.y + 0.06, land.z, 1.6);
-      return;
+    dp.hideArc();
+    const plan=isTurret?null:this.throwItemPlan();
+    const aim=plan?.aim??this.deployAimPoint();
+    if(q==='zuzong'&&plan){
+      dp.showCircle(aim.x,aim.y+.06,aim.z,1.6);
+      dp.showArc(plan.arc,0x8fdcff);return;
     }
-    const aim = this.deployAimPoint();
     const gy = aim.y + 0.06;
     if(q===SPELL_WALL.itemId){
       const p=this.player.position;
       if(!this.spellWalls.canPlace){dp.hide();return;}
       dp.showRect(aim.x,gy,aim.z,SPELL_WALL.width,SPELL_WALL.depth,Math.atan2(aim.x-p.x,aim.z-p.z),0xff718e);
+      if(plan)dp.showArc(plan.arc,0xff718e);
       return;
     }
     if (isTurret) {
@@ -3062,6 +3026,7 @@ export class WorldMode implements IGameMode {
     const wall = q === 'tumu_laojie';
     dp.showRect(aim.x, gy, aim.z, COVER_W, COVER_T,
       Math.atan2(aim.x - p.x, aim.z - p.z), wall ? 0xffcc66 : 0xffffff);
+    if(plan)dp.showArc(plan.arc,wall?0xffcc66:0xffffff);
   }
 
   /** ★ 城墙/墙弹（遗物「死仇时代的恨意」/ 道具「城墙」「墙」）：像祖宗弹一样从枪口沿准星发射；
@@ -3069,18 +3034,9 @@ export class WorldMode implements IGameMode {
   private launchCoverProjectile(variant: 'cover' | 'wall' = 'cover'): void {
     if (!this.player || !this.scene) return;
     const p = this.player.position;
-    const muzzle = { x: p.x, y: p.y + 1.1, z: p.z };
-    // ★ 落点 = 预览点（同一函数）→ 预览位置 == 实际位置
-    const aim = this.deployAimPoint();
-    const dx = aim.x - muzzle.x, dy = aim.y - muzzle.y, dz = aim.z - muzzle.z;
-    const dist = Math.hypot(dx, dy, dz);
-    const dirX = dx / (dist || 1), dirY = dy / (dist || 1), dirZ = dz / (dist || 1);
+    const {aim,arc}=this.throwItemPlan();
     this.sentinelShots.push({
-      proj: new SentinelProjectile(
-        this.scene, coverBrickTexture(),
-        muzzle.x + dirX * 1.5, muzzle.y + dirY * 1.5, muzzle.z + dirZ * 1.5,
-        dirX, dirY, dirZ, COVER_SHOT_SPEED, Math.max(0.15, dist / COVER_SHOT_SPEED),
-      ),
+      proj: SentinelProjectile.forDeployment(this.scene,coverBrickTexture(),arc),
       spawnOnLand: false,
       damage: -1,
       source: this.player,
@@ -3088,8 +3044,7 @@ export class WorldMode implements IGameMode {
       variant,
       // 朝向 = 玩家 → 落点（墙法线背对玩家）
       heading: Math.atan2(aim.x - p.x, aim.z - p.z),
-      targetX: aim.x, targetY: aim.y, targetZ: aim.z,
-      flyLeft: Math.max(0.15, dist / COVER_SHOT_SPEED),
+      targetX: aim.x, targetZ: aim.z,
     });
   }
 
@@ -3135,8 +3090,7 @@ export class WorldMode implements IGameMode {
       const land = shot.update(dt, this.camera);
       // ★ 城墙/墙弹：不结算命中（直接飞过敌人）；飞行纯视觉，到点落在**预定落点**
       if (rec.kind === 'cover') {
-        rec.flyLeft -= dt;
-        if (rec.flyLeft <= 0) {
+        if (land) {
           this.sentinelShots.splice(i, 1);
           shot.dispose();
           this.spawnCoverAt(rec.targetX, rec.targetZ, rec.heading, rec.variant);

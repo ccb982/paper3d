@@ -21,7 +21,8 @@ import * as THREE from 'three';
 import { RasterMap } from './RasterMap';
 import { CHUNK_SIZE } from './ChunkGenerator';
 import { chunkKeyOf } from './RasterMap';
-import { computeTableGeometry } from './PatchCompute';
+import { computeTableGeometry,type PatchGeomResult } from './PatchCompute';
+import {coarsePatch} from './CoarsePatch';
 import { groupByKey } from './TileGroups';
 import type { GroupPalette } from './TileGroups';
 
@@ -170,6 +171,7 @@ export interface PrewarmJob {
   /** 待建总块数（已存在的块不计入） */
   readonly total: number;
   readonly built: number;
+  cancel():void;
 }
 
 export function createPrewarmJob(
@@ -203,12 +205,30 @@ export function createPrewarmJob(
   // ★ 数据层整局复用：已有 current 就用它（与实战同数据），否则自造同 seed 实例
   const raster = RasterMap.current ?? new RasterMap(seed);
   let i = 0;
-  let built = 0;
+  let built = 0,cancelled=false,inflight=0;
+  const completed:{bx:number;bz:number;geom:PatchGeomResult|null}[]=[];
+  const attach=(bx:number,bz:number,geom:PatchGeomResult|null)=>{
+    if(!geom||cancelled)return;
+    const group=buildCoarseGroup(geom,mat,bx,bz);group.userData[COARSE_CHUNK_FLAG]=chunkKeyOf(bx,bz);group.visible=visible;scene.add(group);built++;
+  };
   const job: PrewarmJob = {
     total: todo.length,
     get built() { return built; },
+    cancel(){cancelled=true;completed.length=0;},
     step(budgetMs: number): boolean {
+      if(cancelled)return true;
       const t0 = performance.now();
+      // Hidden base preloads reuse the existing three-worker coarse geometry pool.
+      // Only commit returned BufferGeometry on this thread, within the frame budget.
+      if(!visible){
+        while(completed.length&&performance.now()-t0<budgetMs){const r=completed.shift()!;attach(r.bx,r.bz,r.geom);}
+        while(i<todo.length&&inflight<3&&performance.now()-t0<budgetMs){
+          const {bx,bz}=todo[i++];raster.ensureData(bx,bz);const data=raster.getChunkData(bx,bz);if(!data)continue;
+          const palette=data.groupKey?groupByKey(data.groupKey)?.palette:undefined;
+          inflight++;coarsePatch.compute({seed:raster.worldSeed,cx:bx,cz:bz,palette},(ax,az)=>raster.getChunkData(ax,az)).then(geom=>{if(!cancelled)completed.push({bx,bz,geom});},err=>console.warn('[coarse preload]',err)).finally(()=>inflight--);
+        }
+        return i>=todo.length&&!inflight&&!completed.length;
+      }
       while (i < todo.length) {
         const { bx, bz } = todo[i++];
         // 同步确保数据（纯函数生成，幂等）
@@ -226,11 +246,7 @@ export function createPrewarmJob(
           palette,
         );
         if (!geom) continue;
-        const group = buildCoarseGroup(geom, mat, bx, bz);
-        group.userData[COARSE_CHUNK_FLAG] = chunkKeyOf(bx, bz);
-        group.visible = visible;
-        scene.add(group);
-        built++;
+        attach(bx,bz,geom);
         if (performance.now() - t0 > budgetMs) break;
       }
       return i >= todo.length;

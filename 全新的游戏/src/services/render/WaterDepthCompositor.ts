@@ -5,26 +5,10 @@
 import * as THREE from 'three';
 import {sharedWaterMaterial} from '../map/WaterMaterial';
 import {vramAdd,vramRemove} from '../debug/VramMeter';
+import {prepareWorldTransparentMaterial,depth,size,side} from './WorldWaterClip';
 
 type SortItem={material:THREE.Material;groupOrder:number;renderOrder:number;z:number;id:number};
 type RenderObject=THREE.Object3D&{material?:THREE.Material|THREE.Material[];geometry?:THREE.BufferGeometry};
-const MASK_GLSL = `uniform sampler2D uWorldWaterDepth;
-uniform vec2 uWorldWaterSize;
-uniform float uWorldWaterSide;
-void worldWaterClip(){
-  if(uWorldWaterSide==0.)return;
-  vec2 uv=gl_FragCoord.xy/uWorldWaterSize;
-  #if __VERSION__ >= 300
-    float surface=texture(uWorldWaterDepth,uv).r;
-  #else
-    float surface=texture2D(uWorldWaterDepth,uv).r;
-  #endif
-  // Empty depth texels contain 1. Only actual water pixels split the fragments.
-  bool behind=surface<1. && gl_FragCoord.z>surface+0.00000012;
-  if((uWorldWaterSide<0. && !behind)||(uWorldWaterSide>0. && behind))discard;
-}
-`;
-const MAIN=/void\s+main\s*\(\s*(?:void\s*)?\)\s*\{/;
 function standardTransparent(a:SortItem,b:SortItem){
   return a.groupOrder-b.groupOrder||a.renderOrder-b.renderOrder||b.z-a.z||a.id-b.id;
 }
@@ -33,10 +17,6 @@ function waterFirst(a:SortItem,b:SortItem){
 }
 // One active world composition at a time; uniforms are shared by every patched
 // material, so a renderer recreation cannot wrap the same shader twice.
-const patched=new WeakSet<THREE.Material>();
-const depth={value:null as THREE.DepthTexture|null};
-const size={value:new THREE.Vector2(1,1)};
-const side={value:0};
 const enum Phase {OpaqueOrCutout=0,Split=1,Overlay=2,Water=3}
 export class WaterDepthCompositor{
   private readonly depthScene=new THREE.Scene();
@@ -65,27 +45,6 @@ export class WaterDepthCompositor{
   get visibleWaterCount(){return this.waters.length;}
 
   constructor(private readonly renderer:THREE.WebGLRenderer){}
-
-  private patch(material:THREE.Material){
-    if(patched.has(material))return;
-    patched.add(material);
-    const original=material.onBeforeCompile,originalKey=material.customProgramCacheKey;
-    material.onBeforeCompile=function(shader,renderer){
-      original.call(this,shader,renderer);
-      if(!MAIN.test(shader.fragmentShader))throw new Error('[water] fragment main required for world transparency');
-      // Insertion before main preserves #version and precision declarations.
-      shader.fragmentShader=shader.fragmentShader.replace(MAIN,m=>MASK_GLSL+m+'\nworldWaterClip();\n');
-      shader.uniforms.uWorldWaterDepth=depth;
-      shader.uniforms.uWorldWaterSize=size;
-      shader.uniforms.uWorldWaterSide=side;
-    };
-    // A single reusable shader variant per existing material program, not per
-    // phase, position, item, frame or water state. Preserve prior shader hooks.
-    material.customProgramCacheKey=function(){
-      return originalKey.call(this)+'|'+original.toString()+'|world-water-split-v1';
-    };
-    material.needsUpdate=true;
-  }
 
   private collect(scene:THREE.Scene,camera:THREE.Camera){
     this.materials.clear();this.waters.length=0;this.splitCount=0;
@@ -181,7 +140,7 @@ export class WaterDepthCompositor{
     if(infoReset)renderer.info.reset();
     renderer.info.autoReset=false;scene.matrixWorldAutoUpdate=false;
     try{
-      for(const [mat,phase] of this.materials)if(phase===Phase.Split)this.patch(mat);
+      for(const [mat,phase] of this.materials)if(phase===Phase.Split)prepareWorldTransparentMaterial(mat);
       this.renderDepth(camera);
       renderer.setRenderTarget(null);renderer.setViewport(this.viewport);renderer.setScissor(this.scissor);renderer.setScissorTest(scissorTest);
       renderer.setClearColor(this.clearColor,clearAlpha);

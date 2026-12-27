@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { CharacterFxAssetSource } from '../../services/fx/AssetSource';
 import { loadBundle, type BundleLoadResult } from './core/bundle';
+import type {PreparedBundle} from './core/ftxPrepare';
+import {prepareBundleInWorker,ftxPrepareStats} from './core/ftxPrepareClient';
 import { decodeMultiFrame, buildFrameTexture, type DecodedMultiFrame } from './core/ftx';
 import { textureBytes, vramAdd, vramRemove } from '../../services/debug/VramMeter';
 import { buildDisplacementTextureData } from './core/entity';
@@ -68,9 +70,9 @@ export class Asset implements CharacterFxAssetSource {
   private _controllers: Set<FramePlaybackController> = new Set();
   private _fluidEffects: Map<number, FluidEffect> = new Map();
 
-  constructor(raw: BundleLoadResult, options: { resolution: number; baseFormat?: 'f32' | 'u8' }) {
+  constructor(raw: BundleLoadResult, options: { resolution: number; baseFormat?: 'f32' | 'u8' },prepared?:PreparedBundle) {
     const resolution = options.resolution ?? 512;
-    const multiFrame = decodeMultiFrame(raw.ftxBinary.buffer);
+    const multiFrame = prepared?.decoded??decodeMultiFrame(raw.ftxBinary.buffer);
     const { palette, frames: ftxFrames } = multiFrame;
     this._ftx = multiFrame;
     this.resolver = new FrameResolver(raw.frames.map((f) => f.name));
@@ -98,8 +100,8 @@ export class Asset implements CharacterFxAssetSource {
 
     const baseTextures: THREE.DataTexture[] = [];
     const residualTextures: THREE.DataTexture[] = [];
-    for (const ftxFrame of ftxFrames) {
-      const { base, residual } = buildFrameTexture(ftxFrame, palette, options.baseFormat);
+    for (const [i,ftxFrame] of ftxFrames.entries()) {
+      const { base, residual } = buildFrameTexture(ftxFrame, palette, options.baseFormat,prepared?.decoded.pairs[i]);
       baseTextures.push(base);
       residualTextures.push(residual);
     }
@@ -117,8 +119,8 @@ export class Asset implements CharacterFxAssetSource {
         ? ftxFrames[frameData.textureIndex].height
         : resolution;
 
-      for (const entityData of frameData.regionEntities) {
-        const dispResult = buildDisplacementTextureData(
+      for (const [entityIdx,entityData] of frameData.regionEntities.entries()) {
+        const dispResult = prepared?prepared.displacements[frameIdx][entityIdx]:buildDisplacementTextureData(
           entityData.boundary,
           entityData.maskEffect || null,
           resolution,
@@ -168,6 +170,10 @@ export class Asset implements CharacterFxAssetSource {
   }
 
   static async load(input: ArrayBuffer | Uint8Array | string, options: LoadOptions = {}): Promise<Asset> {
+    if(typeof input==='string'&&typeof Worker!=='undefined'&&typeof location!=='undefined'){
+      try{const prepared=await prepareBundleInWorker(input,options.baseFormat??'f32',options.resolution??512,options.verifyHashes);return new Asset(prepared.raw,{resolution:options.resolution??512,baseFormat:options.baseFormat},prepared);}
+      catch(err){ftxPrepareStats.fallbackJobs++;console.warn('[asset] worker prepare fallback',err);}
+    }
     const buf = typeof input === 'string' ? await (await fetch(input)).arrayBuffer() : input;
     const raw = await loadBundle(buf, options.verifyHashes);
     return new Asset(raw, { resolution: options.resolution ?? 512, baseFormat: options.baseFormat });

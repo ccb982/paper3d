@@ -1,0 +1,44 @@
+<!doctype html><html><meta charset="utf-8"><title>FX automatic prewarm QA</title><style>body{margin:0;background:#182230;color:white;font:14px sans-serif}nav{padding:8px}</style><nav id="status">Testing</nav>
+<script type="module">
+import * as THREE from 'three';
+import {FxRuntime} from './src/fx';
+import {SpellWallPool} from './src/services/fx/SpellWallPool';
+import {SceneFirePool} from './src/services/fx/SceneFirePool';
+import {buildVisibility} from './src/services/visibility';
+const scene=new THREE.Scene();scene.background=new THREE.Color('#202b37');scene.fog=new THREE.Fog('#cccccc',80,200);
+const gl=new THREE.WebGLRenderer({antialias:false});gl.setSize(640,480);document.body.append(gl.domElement);
+let errors=0;gl.debug.onShaderError=()=>errors++;
+const ctx=gl.getContext(),originalLink=ctx.linkProgram;let links=0;ctx.linkProgram=function(p){links++;return originalLink.call(this,p);};
+const camera=new THREE.PerspectiveCamera(48,640/480,.1,250);camera.position.set(0,8,22);camera.lookAt(0,2,0);camera.updateMatrixWorld(true);
+const fx=new FxRuntime({scene,renderer:gl,studioViewportHeight:()=>gl.domElement.height});
+fx.startPreload();
+fx.preloadHitEffects({bakeSize:64,shapes:[{name:'qa',outline:[{x:0,y:0},{x:1,y:0},{x:.5,y:1}],fillMode:'solid',solid:{h:.5,s:.8,l:.6,a:1},ftx:null,residualLayer:null,
+ params:{distortion:{amplitude:0,frequency:1,randomRange:0},rotation:{min:0,max:0},expand:{xMin:.5,xMax:1,yMin:.5,yMax:1,duration:.3,easing:'linear'},spinWhileExpand:false,spinSpeed:0}}]});
+let start=performance.now();const warmed=await fx.finishPreload(true);const workerStats=fx.preloadStats;const elapsed=Math.round(performance.now()-start),firstLinks=links;
+const again=fx.prewarm()&&links===firstLinks;
+const templates=fx.studio.fires.templates.filter(Boolean).length;
+const idle=fx.studio.idle&&fx.studio.fires.stats.worldDraws===0;
+const w=new SpellWallPool(),ordinary=new SceneFirePool();w.preloadPresentation(fx,scene);
+for(let i=0;i<150&&!w.castReady;i++)await new Promise(r=>setTimeout(r,20));
+const ready=w.castReady,baseLinks=links,view=()=>buildVisibility(camera);
+const tick=dt=>{w.advance(dt,ordinary);w.present(fx,view(),scene);ordinary.update(dt,fx,view());fx.update(dt,camera,view());gl.render(scene,camera);};
+const cast=w.cast({x:-8,y:1.25,z:0},{x:0,y:0,z:0},0,()=>0);tick(.1);
+const firstCastLinks=links-baseLinks,visible=scene.getObjectByName('IfritCastIcon')?.visible===true&&w.flightCount===1;
+for(let i=0;i<22;i++)tick(.1);
+const firstLandingLinks=links-baseLinks,landed=w.flightCount===0&&w.visualCount===12;
+w.clear();ordinary.clear();fx.resetTransient();tick(.05);
+const groups=fx.studioGroups.filter(g=>g.id!=='drone-beam');
+let previous=links;const groupLinks={};
+for(const {id} of groups){const h=fx.spawn({kind:'studio',groupId:id,x:0,y:1,z:0,scale:1,seed:9});for(let j=0;j<18;j++){fx.update(.1,camera);gl.render(scene,camera);}groupLinks[id]=links-previous;previous=links;h.dispose();fx.resetTransient();}
+const exercise=(spec)=>{const before=links;const h=fx.spawn(spec);fx.update(.15,camera);gl.render(scene,camera);h.dispose();fx.resetTransient();return links-before;};
+const beamLinks=exercise({kind:'beam',start:{x:-2,y:1,z:0},end:{x:2,y:1,z:0}});
+const explosionLinks=exercise({kind:'explosion',x:0,y:1,z:0,radius:2});
+const pickupLinks=exercise({kind:'pickupGlow',x:0,y:1,z:0});
+
+const hitLinks=exercise({kind:'hit',x:0,y:1,z:0});
+fx.requestHitEffectRebake();
+for(let i=0;i<500&&fx.preloadStats.workerJobs<3;i++)await new Promise(r=>setTimeout(r,20));
+fx.update(.05,camera);gl.render(scene,camera);const rebakeWorker=fx.preloadStats.workerJobs===3;
+const results={workerJobs:workerStats.workerJobs,fallbackJobs:workerStats.fallbackJobs,rebakeWorker,rebakeJobs:fx.preloadStats.workerJobs,rebakeFallbacks:fx.preloadStats.fallbackJobs,warmed,again,templates,idle,ready,cast,visible,landed,firstCastLinks,firstLandingLinks,groupLinks,beamLinks,explosionLinks,pickupLinks,hitLinks,elapsed,errors};
+document.querySelector('#status').textContent=JSON.stringify(results);Object.assign(document.body.dataset,{...results,groupLinks:JSON.stringify(groupLinks),ready:'true'});
+</script></html>

@@ -57,11 +57,7 @@ export const TURRET_BULLET_SPEED = 42;
 export const TURRET_BULLET_LIFETIME = 2.2;
 /** 炮口高度（脚点之上；开火起点） */
 export const TURRET_MUZZLE_Y = 1.2;
-/** ★ 祖宗弹（专属投影物）：速度（m/s）/ 寿命（s） */
-export const SENTINEL_SHOT_SPEED = 20;
-export const SENTINEL_SHOT_LIFETIME = 3.0;
-/** ★ 掩体弹（玩家遗物部署）：速度/寿命/同时存在上限 */
-export const COVER_SHOT_SPEED = 18;
+// 玩家投送道具统一由 services/fx/DeployItemArc.ts 负责显示曲线及范围。
 
 /** ★ 祖宗弹命中伤害 = max(下限, 主角攻击力 × 系数)，结算后立即落地生成祖宗 */
 export const SENTINEL_IMPACT_MIN_DAMAGE = 8;

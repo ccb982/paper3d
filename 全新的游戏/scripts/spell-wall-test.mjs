@@ -4,6 +4,7 @@ const code=String.raw`
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {SpellWallPool,SPELL_WALL} from './src/services/fx/SpellWallPool';
+import {makeDeployArc,clampDeployPoint,DEPLOY_ITEM_RADIUS,sampleDeployArc} from './src/services/fx/DeployItemArc';
 import {SceneFirePool} from './src/services/fx/SceneFirePool';
 import {FxRuntime} from './src/fx';
 import {SwarmSystem} from './src/systems/swarm/SwarmSystem';
@@ -77,12 +78,18 @@ w.clear();assert.equal(w.count,0);assert.equal(w.speedScale(1.5,0,0),1);
 assert.equal(w.cast({x:-5,y:1,z:0},{x:0,y:0,z:0},0,height),true);
 assert.equal(w.flightCount,1);assert.equal(w.contains(0,0,1.5),false);
 w.advance(.4,regular);assert.equal(w.contains(0,0,1.5),false);
-w.advance(.46,regular);assert.equal(w.flightCount,0);assert.equal(w.contains(0,0,1.5),true);
+const duration=makeDeployArc({x:-5,y:1,z:0},{x:0,y:.18,z:0}).duration;
+w.advance(duration-.4+.01,regular);assert.equal(w.flightCount,0);assert.equal(w.contains(0,0,1.5),true);
 w.advance(29.98,regular);assert.equal(regular.burningCount,0);
 w.advance(.02,regular);assert.equal(regular.burningCount,12);
 w.clear();regular.clear();
 assert.equal(w.cast({x:-5,y:1,z:0},{x:0,y:0,z:0},0,height),true);
 w.clear();assert.equal(w.flightCount,0);assert.equal(w.contains(0,0,1.5),false);
+assert.equal(w.cast({x:0,y:1,z:0},{x:1000,y:0,z:0},0,height),false);
+const clamped=clampDeployPoint({x:0,y:0,z:0},{x:1000,y:0,z:0},height);assert.equal(clamped.x,DEPLOY_ITEM_RADIUS);
+const arc=makeDeployArc({x:0,y:1,z:0},clamped),point={x:0,y:0,z:0};
+sampleDeployArc(arc,.5,point);assert.ok(point.y>1&&point.x===20);
+sampleDeployArc(arc,1,point);assert.deepEqual(point,clamped);
 
 fx.dispose();console.log('Spell wall: item, card pool, two strips, rotated placement, enemy-only ticks, proxy, slow, non-extinguishable, visual leases, culling, expiry and reuse passed');
 `;

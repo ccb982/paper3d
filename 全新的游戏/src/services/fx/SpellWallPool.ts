@@ -1,7 +1,8 @@
 // Game-only area spell. A wall is one logical lease, independent of camera,
 // with two rows of pooled visual nodes using the existing Studio runtime.
 import {type FxRuntime,type FxStudioHandle,type FxPoint} from '../../fx';
-import {SpellCastPresentation,makeCastVisual,sampleCastVisual,cancelCastVisual,CAST_VISUAL_SECONDS,type SpellCastVisual} from './SpellCastPresentation';
+import {DEPLOY_ITEM_RADIUS} from './DeployItemArc';
+import {SpellCastPresentation,makeCastVisual,sampleCastVisual,cancelCastVisual,type SpellCastVisual} from './SpellCastPresentation';
 import type {Visibility} from '../visibility';
 import type * as THREE from 'three';
 import {SpellWallMarker} from './SpellWallMarker';
@@ -29,14 +30,32 @@ export class SpellWallPool {
   private readonly flights=new Set<SpellCastVisual>();
   private castPresentation:SpellCastPresentation|null=null;
   get flightCount(){return this.flights.size;}
-  preloadPresentation(fx:FxRuntime|null,scene:THREE.Scene|null){if(fx&&scene&&!this.castPresentation)this.castPresentation=new SpellCastPresentation(scene,fx,()=>this.flights);}
+  get castReady(){return this.castPresentation?.ready??false;}
+  preloadPresentation(fx:FxRuntime|null,scene:THREE.Scene|null){
+    if(!fx||!scene)return;
+    if(!this.castPresentation)this.castPresentation=new SpellCastPresentation(scene,fx,()=>this.flights);
+    if(!this.marker){
+      const marker=this.marker=new SpellWallMarker(scene);
+      this.detachMarker=fx.registerWorldPresentation((_dt,_camera,frame)=>{
+        if(!this.live.size){marker.hide();return;}
+        marker.begin();
+        for(const w of this.live){
+          if(w.age<0)continue;
+          const a=smooth(w.age/.35)*(1-smooth((w.age-SPELL_WALL.lifetime)/SPELL_WALL.fade));
+          const heading=Math.atan2(w.sin,w.cos);
+          for(const p of w.nodes)marker.add(frame,p.x,p.y,p.z,heading,STEP,2*ROW_HALF,a);
+        }
+        marker.end(frame);
+      },pass=>marker.prewarm(pass));
+    }
+  }
   private marker:SpellWallMarker|null=null;
   private detachMarker:(()=>void)|null=null;
   get count(){return this.live.size;}
   get canPlace(){return this.live.size<MAX_WALLS;}
   get visualCount(){let n=0;for(const w of this.live)for(const p of w.nodes)if(p.handle?.visible??p.handle?.active)n++;return n;}
   cast(from:FxPoint,to:FxPoint,heading:number,height:(x:number,z:number)=>number):boolean{
-    if(![from.x,from.y,from.z,to.x,to.y,to.z].every(Number.isFinite))return false;
+    if(![from.x,from.y,from.z,to.x,to.y,to.z].every(Number.isFinite)||Math.hypot(to.x-from.x,to.z-from.z)>DEPLOY_ITEM_RADIUS+1e-5)return false;
     const c=makeCastVisual(from,{x:to.x,y:to.y+.18,z:to.z},this.nextSeed++);
     if(!this.spawn(to.x,to.z,heading,height,c))return false;
     sampleCastVisual(c,0);this.flights.add(c);return true;
@@ -45,7 +64,7 @@ export class SpellWallPool {
     if(!this.canPlace||![x,z,heading].every(Number.isFinite))return false;
     const cos=Math.cos(heading),sin=Math.sin(heading);
     const w=this.free.pop()??{x:0,z:0,cos:0,sin:0,age:0,cast:null,keys:[],nodes:Array.from({length:SPELL_WALL.rows*SPELL_WALL.segments},()=>({x:0,y:0,z:0,seed:0,handle:null,strength:0}))};
-    Object.assign(w,{x,z,cos,sin,age:cast?-CAST_VISUAL_SECONDS:0,cast});
+    Object.assign(w,{x,z,cos,sin,age:cast?-cast.arc.duration:0,cast});
     for(let row=0;row<SPELL_WALL.rows;row++)for(let col=0;col<SPELL_WALL.segments;col++){
       const along=(col+.5-SPELL_WALL.segments*.5)*STEP,side=(row===0?-1:1)*ROW_OFFSET;
       const px=x+along*cos+side*sin,pz=z-along*sin+side*cos;
@@ -80,7 +99,7 @@ export class SpellWallPool {
     for(const w of this.live){
       const pending=w.age<0,was=w.age<SPELL_WALL.lifetime;w.age+=delta;
       if(pending&&w.cast){
-        sampleCastVisual(w.cast,1+w.age/CAST_VISUAL_SECONDS);
+        sampleCastVisual(w.cast,1+w.age/w.cast.arc.duration);
         if(w.age>=0){this.active++;this.flights.delete(w.cast);}
       }
       if(was&&w.age>=SPELL_WALL.lifetime){
@@ -105,21 +124,7 @@ export class SpellWallPool {
     for(let i=0;i<swarm.count;i++)if(swarm.agentAlive(i)&&this.contains(swarm.agentX(i),swarm.agentY(i),swarm.agentZ(i)))swarm.damageAgent(i,SPELL_WALL.tickDamage,true);
   }
   present(fx:FxRuntime|null,view:Visibility|null,scene?:THREE.Scene|null){
-    if(fx&&scene&&this.flights.size)this.preloadPresentation(fx,scene);
-    if(fx&&scene&&this.live.size&&!this.marker){
-      const marker=this.marker=new SpellWallMarker(scene);
-      this.detachMarker=fx.registerWorldPresentation((_dt,_camera,frame)=>{
-        if(!this.live.size){marker.hide();return;}
-        marker.begin();
-        for(const w of this.live){
-          if(w.age<0)continue;
-          const a=smooth(w.age/.35)*(1-smooth((w.age-SPELL_WALL.lifetime)/SPELL_WALL.fade));
-          const heading=Math.atan2(w.sin,w.cos);
-          for(const p of w.nodes)marker.add(frame,p.x,p.y,p.z,heading,STEP,2*ROW_HALF,a);
-        }
-        marker.end(frame);
-      });
-    }
+    if(fx&&scene&&this.live.size)this.preloadPresentation(fx,scene);
     for(const w of this.live){
       if(w.cast)this.castPresentation?.present(w.cast,view);
       if(w.age<0)continue;

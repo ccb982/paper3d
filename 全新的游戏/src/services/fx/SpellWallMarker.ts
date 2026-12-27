@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type {FxFrame} from '../../fx/runtime/FxFrame';
+import {FxFrame} from '../../fx/runtime/FxFrame';
+import type {FxWarmupPass} from '../../fx/runtime/FxWarmupPass';
 const MAX=192;
 const pos=new THREE.Vector3(),scale=new THREE.Vector3(),q=new THREE.Quaternion(),groundQ=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1,0,0),-Math.PI/2),axis=new THREE.Vector3(0,1,0),m=new THREE.Matrix4(),color=new THREE.Color();
 export class SpellWallMarker {
@@ -31,6 +32,10 @@ export class SpellWallMarker {
   end(frame:FxFrame){
     if(!this.count||!frame.claim({calls:1,instances:this.count,coverage:this.coverage,reads:this.coverage,volume:0},true)){this.hide();return;}
     this.mesh.count=this.count;this.mesh.visible=true;this.mesh.instanceMatrix.needsUpdate=true;if(this.mesh.instanceColor)this.mesh.instanceColor.needsUpdate=true;
+  }
+  prewarm(pass:FxWarmupPass){
+    const frame=new FxFrame(pass.camera,64);this.begin();this.add(frame,0,0,0,0,2,2,1);this.end(frame);
+    try{pass.draw([this.mesh]);}finally{this.hide();}
   }
   hide(){this.mesh.count=0;this.mesh.visible=false;}
   dispose(){this.mesh.removeFromParent();this.mesh.geometry.dispose();this.mesh.material.dispose();this.texture.dispose();}

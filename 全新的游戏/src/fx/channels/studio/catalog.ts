@@ -10,18 +10,18 @@ export type StudioGroup = { id:string; name:string; rows:Resolved[]; duration:nu
 export const STUDIO_FEATURES = ['procedural-groups','shared-cloud','instanced-particles','volume-fire'] as const;
 const supportedKinds = new Set(['ribbon','ring','spark','smoke','decal','flame','volume-flame','beam-emitter','beam-core','beam-flow','beam-impact','magic-core','magic-trail']);
 const resources={textureBytes:()=>null,stencilCost:()=>null};
-const schedules=new WeakMap<Plan,{at:number;cost:Cost}[]>();
+type ScheduledPlan=Plan&{fxSchedule?:{at:number;cost:Cost}[]};
 function compileSchedule(plan:Plan,rows:Resolved[]){
   const starts=Array.from(new Set([0,...rows.flatMap(r=>[Math.fround(r.start),Math.fround(r.start+r.life)])])).sort((a,b)=>a-b);
-  schedules.set(plan,starts.map(at=>{
+  (plan as ScheduledPlan).fxSchedule=starts.map(at=>{
     const active=rows.filter(r=>activeAt(r,at));
     const cost=planBudget(active,plan.lite,resources).peak;
     cost.calls=plan.batches.filter(batch=>batch.some(r=>activeAt(r,at))).length;
     return {at,cost};
-  }));
+  });
 }
 export function studioFrameCost(plan:Plan,time:number){
-  const schedule=schedules.get(plan);
+  const schedule=(plan as ScheduledPlan).fxSchedule;
   if(!schedule)return plan.peak;
   const t=Math.fround(time);let cost=schedule[0].cost;
   for(const entry of schedule){if(entry.at>t)break;cost=entry.cost;}
@@ -79,3 +79,6 @@ export function spellFireVariant(source:StudioGroup):StudioGroup {
   compileSchedule(mobile,rows);compileSchedule(full,rows);
   return {id:'ifrit-spell-flame',name:'小火龙的残焰',rows,duration:source.duration,radius:groupRadius(rows),mobile,full};
 }
+
+export function prepareBuiltinStudio(){const groups=builtinStudioCatalog();return {groups,spell:spellFireVariant(groups.get('volume-fire-demo')!),smoke:builtinSmokeLook()};}
+export type PreparedStudio=ReturnType<typeof prepareBuiltinStudio>;

@@ -296,7 +296,7 @@ export class FastWalkEngine {
         ? {
             ...ti,
             yawAuthority,
-            turnWidth: ti.turnWidth ?? Math.max(0, envNum('SQC_FAST_TURN_WIDTH', 0.24)),
+            turnWidth: ti.turnWidth ?? Math.max(0, envNum('SQC_FAST_TURN_WIDTH', 0.14)),
             narrowSteps: ti.narrowSteps ?? Math.max(1, Math.floor(envNum('SQC_FAST_TURN_NARROW_STEPS', 1))),
             widenSteps: ti.widenSteps ?? Math.max(0, Math.floor(envNum('SQC_FAST_TURN_WIDEN_STEPS', 2))),
           }
@@ -485,6 +485,7 @@ export class FastWalkEngine {
     frameStance: SingleLegSide,
     latRef: { z: number; vz: number; az: number },
     feet?: readonly Stage0FootState[],
+    com?: { x: number; z: number },
   ): { psi: number; psiD: number; psiDD: number; pos: P2; vel: P2; acc: P2; qYaw: number } | null {
     const geom = this.turnGeom;
     if (!this.turnMode || !geom) return null;
@@ -525,15 +526,29 @@ export class FastWalkEngine {
           // 准静态换重终点 = 新支撑脚支撑矩形内、朝旧支撑脚方向的留 margin 点：
           // 在两脚心连线上（避开不可控法向），且比脚心更靠近旧脚，给 COM 到达后留脚心处 CoP 的制动余量。
           const oldCenter = oldF ? { x: oldF.x, z: oldF.z } : geom.center0;
-          const end = this.turnSupportInner(newF, oldCenter, innerMargin);
+          const end = envNum('SQC_FAST_TURN_DOUBLE_TARGET_CENTER', 0) !== 0
+            ? { x: newF.x, z: newF.z }
+            : this.turnSupportInner(newF, oldCenter, innerMargin);
           const startF = this.turnDoubleStart ?? { x: oldF?.x ?? end.x, z: oldF?.z ?? end.z };
-          const dur = Math.max(0.25, envNum('SQC_FAST_TURN_SHIFT_T', 1.0));
+          const dur = Math.max(0.25, envNum('SQC_FAST_TURN_SHIFT_T', 0.25));
           const u = clamp(this.modeT / dur, 0, 1);
           const s = u * u * u * (10 + u * (-15 + 6 * u));
           const frac = clamp(envNum('SQC_FAST_TURN_SHIFT_FRAC', 1), 0.5, 1);
           const dx = (end.x - startF.x) * frac, dz = (end.z - startF.z) * frac;
           P = { x: startF.x + dx * s, z: startF.z + dz * s };
           Pp = { x: 0, z: 0 };
+          // COM 闭环回中（命令层目标修正）：把骨盆/CoP 目标按“实测 COM → 实测新支撑脚心”的误差拉回，
+          // 抵消腿/躯干质量带来的静态 COM 偏移（yaw 旋转后该偏移方向也随支撑脚 yaw 改变）。
+          const kCenter = Math.max(0, envNum('SQC_FAST_TURN_COM_CENTER_K', 0.4));
+          if (kCenter > 0 && com && this.modeT >= envNum('SQC_FAST_TURN_COM_CENTER_T', 0)) {
+            const fm = feet?.[this.stance === 'l' ? 0 : 1];
+            const fx = fm && fm.contact ? fm.footX : newF.x;
+            const fz = fm && fm.contact ? fm.footZ : newF.z;
+            P = {
+              x: P.x + clamp(kCenter * (fx - com.x), -0.06, 0.06),
+              z: P.z + clamp(kCenter * (fz - com.z), -0.06, 0.06),
+            };
+          }
         }
       } else {
         const side = this.mode === 'hold' ? this.stance : frameStance;
@@ -541,6 +556,18 @@ export class FastWalkEngine {
         // 单支撑/摆动期 COM 目标 = 当前支撑脚脚心：实测脚底 CoP 基本钉在脚心附近，
         // 参照离脚心太远会变成无控倒立摆（COM 朝远离脚心方向加速）；也避免 center0 落在脚掌内时被误当成目标。
         P = f ? { x: f.x, z: f.z } : { ...geom.center0 };
+        // 单支撑 COM 闭环回中（命令层目标修正）：抵消旋转后腿/躯干质量造成的 COM—脚心静偏移，
+        // 否则大 yaw 角下 COM 会骑到脚掌边缘，落地后双支撑无解。
+        const kCenterSwing = Math.max(0, envNum('SQC_FAST_TURN_COM_CENTER_SWING_K', 0));
+        if (kCenterSwing > 0 && com && this.mode === 'swing') {
+          const fm = feet?.[side === 'l' ? 0 : 1];
+          const fx = fm && fm.contact ? fm.footX : P.x;
+          const fz = fm && fm.contact ? fm.footZ : P.z;
+          P = {
+            x: P.x + clamp(kCenterSwing * (fx - com.x), -0.06, 0.06),
+            z: P.z + clamp(kCenterSwing * (fz - com.z), -0.06, 0.06),
+          };
+        }
       }
       return { psi, psiD, psiDD, pos: P, vel: Pp, acc: Ppp, qYaw: geom.pelvisYaw0 + psi };
     }
@@ -896,8 +923,9 @@ export class FastWalkEngine {
             const dxX = xcX - sf.footX, dzX = xcZ - sf.footZ;
             const luX = cX * dxX - sX * dzX;
             const lvX = sX * dxX + cX * dzX;
+            const latSlack = Math.max(0, envNum('SQC_FAST_TURN_DOUBLE_LAT_SLACK', 0.012));
             xcomOk = Math.abs(luX) <= Math.max(0.01, this.footLocalL - xmD)
-              && Math.abs(lvX) <= Math.max(0.005, this.footLocalW - xmD);
+              && Math.abs(lvX) <= Math.max(0.005, this.footLocalW - xmD + latSlack);
           } else xcomOk = false;
         }
         // 转向双支撑：换重完成前还必须把躯干 yaw 收到当前计划目标（含提前量），避免带着大 yaw 滞后抬脚。
@@ -923,18 +951,20 @@ export class FastWalkEngine {
         if (this.turnMode) {
           const nf = this.anchors[this.stance]?.foot;
           if (nf) {
-            const dxN = st.comX - nf.x, dzN = st.comZ - nf.z;
+            // 用实测脚心（sf）而非落地锚点算 COM 局部偏移：脚掌落死后会沉平滑 2~3cm，
+            // 锚点固定记录在触地瞬间，用锚点会把已收进脚掌的 COM 误判为在脚掌外。
+            const dxN = st.comX - sf.footX, dzN = st.comZ - sf.footZ;
             const cN = Math.cos(nf.yaw), sN = Math.sin(nf.yaw);
             const lf = cN * dxN - sN * dzN;
             const ll = sN * dxN + cN * dzN;
             comOverOk = Math.abs(lf) <= envNum('SQC_FAST_TURN_DOUBLE_COM_FWD_TOL', 0.06)
-              && Math.abs(ll) <= envNum('SQC_FAST_TURN_DOUBLE_COM_LAT_TOL', 0.03);
+              && Math.abs(ll) <= envNum('SQC_FAST_TURN_DOUBLE_COM_LAT_TOL', 0.06);
           }
         }
         // 转向双支撑：XCoM 已进入新支撑脚 + COM 收拢 + yaw 到位即可抬旧脚；抬脚本身会把残余载荷转走。
         const rearGateOk = this.turnMode ? true : rearUnloaded;
         const stable = stanceOk && rearGateOk && lostOk && tiltOk && feetOk && xcomOk && comOverOk && yawGateOk && speedOk;
-        this.gateDebug = { stanceOk, rearUnloaded, lostOk, tiltOk, feetOk, xcomOk, yawGateOk, yawGateErr: +(yawGateErr * 57.2958).toFixed(1), speedOk, comSpeed: +comSpeed.toFixed(3), xcX: +xcX.toFixed(3), xcZ: +xcZ.toFixed(3), stable, fzS: +(sf.fz / weight).toFixed(2), fzW: +(wf.fz / weight).toFixed(2), tiltS: +(sf.footTilt * 57.2958).toFixed(1), tiltW: +(wf.footTilt * 57.2958).toFixed(1), doubleGoodT: +this.doubleGoodT.toFixed(3), modeT: +this.modeT.toFixed(3) };
+        this.gateDebug = { stanceOk, rearUnloaded, lostOk, tiltOk, feetOk, xcomOk, comOverOk, yawGateOk, yawGateErr: +(yawGateErr * 57.2958).toFixed(1), speedOk, comSpeed: +comSpeed.toFixed(3), xcX: +xcX.toFixed(3), xcZ: +xcZ.toFixed(3), stable, fzS: +(sf.fz / weight).toFixed(2), fzW: +(wf.fz / weight).toFixed(2), tiltS: +(sf.footTilt * 57.2958).toFixed(1), tiltW: +(wf.footTilt * 57.2958).toFixed(1), doubleGoodT: +this.doubleGoodT.toFixed(3), modeT: +this.modeT.toFixed(3) };
         this.doubleGoodT = stable ? this.doubleGoodT + dt : 0;
         const stableT = this.turnMode && this.turnGeom?.opt.mode === 'in-place'
           ? envNum('SQC_FAST_TURN_DOUBLE_STABLE_T', 0.025)
@@ -985,7 +1015,7 @@ export class FastWalkEngine {
     } else {
       latRef = this.oscLatAt(this.latPhi, sideSign(frameStance));
     }
-    const turnRef = this.turnRefNow(frameStance, latRef, st.feet);
+    const turnRef = this.turnRefNow(frameStance, latRef, st.feet, { x: st.comX, z: st.comZ });
     const turnPath = this.turnMode && turnRef !== null && this.mode !== 'prep' && this.mode !== 'hold' && envNum('SQC_FAST_TURN_PATH', 1) !== 0;
     const turnPlanHeading = turnRef ? turnRef.psi : 0;
     const turnActualHeading = this.turnMode && turnRef
@@ -1715,9 +1745,23 @@ export class FastWalkEngine {
           const minShare = envNum('SQC_FAST_PREP_MIN_SHARE', 0.22);
           share2 = clamp(share2, minShare, 1 - minShare);
         }
+        // 转向双支撑：两脚 CoP 迭代分配，使加权总 CoP 真正落在目标点（如站立 Stage1 的做法）。
+        // 只把目标按 share 投影到两只脚各一次会让总 CoP 偏离目标（脚心连线外分量丢失），
+        // 倒立摆平衡点就跑不起来；这里在固定 share 下交替修正两脚 CoP，直到加权和命中目标。
+        let aP: P2 = a, bP: P2 = b;
+        if (this.turnMode && share2 > 1e-4 && share2 < 1 - 1e-4) {
+          const w1 = 1 - share2, w2 = share2;
+          for (let it = 0; it < 6; it++) {
+            const ex = tx - (w1 * aP.x + w2 * bP.x);
+            const ez = tz - (w1 * aP.z + w2 * bP.z);
+            if (ex * ex + ez * ez < 1e-10) break;
+            aP = clampPt(aP.x + (ex / w1) * 0.5, aP.z + (ez / w1) * 0.5, c1.poly);
+            bP = clampPt(bP.x + (ex / w2) * 0.5, bP.z + (ez / w2) * 0.5, c2.poly);
+          }
+        }
         list = [
-          { side: c1.side, foot: c1.f, joints: c1.joints, share: 1 - share2, cop: a },
-          { side: c2.side, foot: c2.f, joints: c2.joints, share: share2, cop: b },
+          { side: c1.side, foot: c1.f, joints: c1.joints, share: 1 - share2, cop: aP },
+          { side: c2.side, foot: c2.f, joints: c2.joints, share: share2, cop: bP },
         ];
       }
       const total = list.reduce((acc, q) => ({ x: acc.x + q.share * q.cop.x, z: acc.z + q.share * q.cop.z }), { x: 0, z: 0 });
@@ -1996,10 +2040,14 @@ export class FastWalkEngine {
       const confirmShare = envNum(alignTransfer ? 'SQC_FAST_ALIGN_CONFIRM_SHARE' : 'SQC_FAST_TRANSFER_CONFIRM_SHARE', alignTransfer ? 0.35 : 0.50);
       const softTurnTransfer = this.turnMode && this.turnGeom?.opt.mode === 'in-place';
       const confirmT = softTurnTransfer
-        ? envNum('SQC_FAST_TURN_TRANSFER_CONFIRM_T', 0.03)
+        ? envNum('SQC_FAST_TURN_TRANSFER_CONFIRM_T', 0.08)
         : envNum(alignTransfer ? 'SQC_FAST_ALIGN_CONFIRM_T' : 'SQC_FAST_TRANSFER_CONFIRM_T', alignTransfer ? 0.025 : 0.045);
+      // 转向落脚先等脚掌放平且切向速度收敛再确认/捕获锚点：
+      // 旧实现触地即 confirmTransfer，锚点记在倾斜/滑动中的脚上，随后脚掌沉平滑 2~3cm，
+      // 双支撑的脚心/内缘目标与实测脚位全程错位，COM 被拉向脚掌外而发散。
       const loaded = softTurnTransfer
-        ? sf.contact && wf.contact && wf.footTilt < envNum('SQC_FAST_TURN_TRANSFER_TILT', 22) * DEG
+        ? sf.contact && wf.contact && wf.footTilt < envNum('SQC_FAST_TURN_TRANSFER_TILT', 9) * DEG
+          && wf.slipSpeed < envNum('SQC_FAST_TURN_TRANSFER_SLIP', 0.25)
         : sf.contact && wf.contact && wf.footTilt < 12 * DEG && shareNew >= confirmShare;
       if (loaded) {
         this.transferGoodT += dt;
@@ -2011,8 +2059,9 @@ export class FastWalkEngine {
       if (this.transferGoodT >= confirmT) confirmTransfer = true;
       else if (this.transferLostT >= envNum('SQC_FAST_TRANSFER_CANCEL_T', 0.05)) cancelTransfer = true;
     }
-    if (beginTransfer && this.turnMode && !confirmTransfer) {
+    if (beginTransfer && this.turnMode && !confirmTransfer && envNum('SQC_FAST_TURN_CONFIRM_NOW', 1) !== 0) {
       // 转向步落地即确认（换重由随后的双支撑阶段闭环完成，不沿用直行 transfer 载荷门槛）。
+      // 可设 SQC_FAST_TURN_CONFIRM_NOW=0 改为软门控（等脚掌放平/切向收敛再捕获锚点，实验）。
       confirmTransfer = true;
     }
     const state = this.publishState(st, out, {

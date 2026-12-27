@@ -1,0 +1,51 @@
+<!doctype html><html><meta charset="utf-8"><title>World item deployment QA</title><style>body{margin:0;background:#202b37;color:white;font:14px sans-serif}nav{position:absolute;z-index:2;top:10px;left:10px;padding:8px;background:#182230dd}</style><nav id="status">Testing</nav>
+<script type="module">
+import * as THREE from 'three';
+import {WorldMode} from './src/modes/WorldMode';
+import {renderManager} from './src/services/render/RenderManager';
+import {FxRuntime} from './src/fx';
+import {SpellWallPool} from './src/services/fx/SpellWallPool';
+import {SceneFirePool} from './src/services/fx/SceneFirePool';
+import {DeployPreview} from './src/services/fx/DeployPreview';
+import {DEPLOY_ITEM_RADIUS} from './src/services/fx/DeployItemArc';
+import {loadStaticFtxIconCanvas} from './src/services/item/ItemIconRegistry';
+import {buildVisibility} from './src/services/visibility';
+const scene=new THREE.Scene();scene.background=new THREE.Color('#202b37');
+const gl=new THREE.WebGLRenderer({antialias:true});gl.setSize(innerWidth,innerHeight);document.body.append(gl.domElement);let errors=0;gl.debug.onShaderError=()=>errors++;
+const cam=new THREE.PerspectiveCamera(50,innerWidth/innerHeight,.1,500);cam.position.set(1,10,27);cam.lookAt(0,1,0);cam.updateMatrixWorld(true);
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(160,160),new THREE.MeshBasicMaterial({color:'#454644'}));ground.rotation.x=-Math.PI/2;scene.add(ground);
+const fx=new FxRuntime({scene,renderer:gl,studioViewportHeight:()=>gl.domElement.height});renderManager.fx=fx;
+const w=new SpellWallPool(),ordinary=new SceneFirePool(),mode=Object.create(WorldMode.prototype);
+let spent=0,landed=[];
+const texture=new THREE.CanvasTexture(await loadStaticFtxIconCanvas('ifrit_residual_flame'));texture.colorSpace=THREE.SRGBColorSpace;
+Object.assign(mode,{scene,camera:cam,phase:'explore',player:{position:new THREE.Vector3(-12,0,0),dead:false,controlLocked:false},spellWalls:w,deployPreview:new DeployPreview(scene),sentinelShots:[],enemies:[],itemManager:{hasItem(){return true},getArchetype(){return {type:'ammo'}},removeItem(){spent++}},deploySurfaceAt:()=>0,getSentinelTexture:()=>texture,spawnSentinelAt(x,z){landed.push({x,z,type:'sentinel'});},spawnCoverAt(x,z,h,variant){landed.push({x,z,type:variant});}});
+mode.cameraRay=()=>({origin:{x:-12,y:5,z:0},dir:{x:1,y:0,z:0}});
+const far=mode.throwItemPlan(),range=Math.hypot(far.aim.x-mode.player.position.x,far.aim.z-mode.player.position.z)<=DEPLOY_ITEM_RADIUS+.0001;
+const dr=new THREE.Vector3(16,-5,0).normalize();
+mode.cameraRay=()=>({origin:{x:-12,y:5,z:0},dir:dr});
+const near=mode.throwItemPlan(),expected=near.aim;
+const view=()=>buildVisibility(cam);
+const step=dt=>{w.advance(dt,ordinary);mode.updateSentinelShots(dt);w.present(fx,view(),scene);ordinary.update(dt,fx,view());fx.update(dt,cam,view());gl.render(scene,cam);};
+w.preloadPresentation(fx,scene);
+for(let i=0;i<100&&!w.castReady;i++)await new Promise(r=>setTimeout(r,40));
+const textureReady=w.castReady;
+const arcLine=()=>scene.getObjectByName('DeployItemArcPreview');
+const actual={};
+for(const item of ['zuzong','tumu_laojie','ifrit_residual_flame']){
+ mode.selectedQuickItem=item;mode.updateDeployPreview();
+ const a=arcLine().geometry.getAttribute('position'),end=new THREE.Vector3().fromBufferAttribute(a,24),middle=new THREE.Vector3().fromBufferAttribute(a,12);
+ const preview=arcLine().visible&&Math.abs(end.x-expected.x)<.01&&Math.abs(end.z-expected.z)<.01&&middle.y>3;
+ mode.firePlayerBullet();step(.35);
+ const sprite=item==='ifrit_residual_flame'?scene.getObjectByName('IfritCastIcon'):scene.getObjectByName('GameDeployItem');
+ const visible=!!sprite?.visible&&sprite.position.y>2;
+ const noPremature=item!=='ifrit_residual_flame'||w.visualCount===0&&w.flightCount===1;
+ step(near.arc.duration-.35+.1);
+ const arrived=item==='ifrit_residual_flame'?w.flightCount===0&&w.visualCount===12:landed.at(-1)?.type===(item==='zuzong'?'sentinel':'wall')&&Math.abs(landed.at(-1).x-expected.x)<.01;
+ actual[item]=preview&&visible&&noPremature&&arrived;
+ if(item==='ifrit_residual_flame')w.clear();
+ mode.deployPreview.hide();
+}
+const results={range,textureReady,allItems:Object.values(actual).every(Boolean),spent:spent===3,errors,...actual};
+document.querySelector('#status').textContent=JSON.stringify(results);Object.assign(document.body.dataset,{...results,ready:true});
+mode.selectedQuickItem='ifrit_residual_flame';mode.updateDeployPreview();mode.firePlayerBullet();for(let i=0;i<10;i++)step(.05);
+</script></html>

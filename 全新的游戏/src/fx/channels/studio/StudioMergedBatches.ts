@@ -2,6 +2,7 @@
 // Normal-alpha groups retain their own depth ordering; opaque/custom state is never merged.
 import * as THREE from 'three';
 import {worldVertexShader,worldFragmentShader} from './studioWorldShader';
+import {prepareWorldTransparentMaterial} from '../../../services/render/WorldWaterClip';
 import type {CloudUniforms,StudioBatch} from './StudioBatch';
 import type {StudioBeamLayout} from './StudioBeamLayout';
 import {BEAM_ID} from '../../studio-v1/runtime/beam';
@@ -24,7 +25,7 @@ class Merged {
     const mat=new THREE.ShaderMaterial({vertexShader:worldVertexShader,fragmentShader:worldFragmentShader,
       transparent:true,depthWrite:false,depthTest:true,side:THREE.DoubleSide,toneMapped:false,blending:THREE.AdditiveBlending,
       uniforms:{...Object.fromEntries(Object.entries(u).map(([key,v])=>[key,{value:v.value}])),...cloud,uClock:{value:0}}});
-    mat.forceSinglePass=true;
+    mat.forceSinglePass=true;prepareWorldTransparentMaterial(mat);
     this.mesh=new THREE.Mesh(g,mat);this.mesh.name='StudioMergedAdditive';this.mesh.renderOrder=src.renderOrder;
     this.mesh.frustumCulled=false;this.mesh.visible=false;g.instanceCount=0;scene.add(this.mesh);
   }
@@ -113,6 +114,7 @@ export class StudioMergedBatches {
     }
     batch.submit(bin);
   }
+  get visibleMeshes(){return [...this.batches.values()].filter(b=>b.mesh.visible).map(b=>b.mesh);}
   clear(){for(const b of this.batches.values())b.hide();}
   dispose(){for(const b of this.batches.values())b.dispose();this.batches.clear();}
 }

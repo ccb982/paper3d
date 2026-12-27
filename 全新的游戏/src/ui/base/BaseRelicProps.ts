@@ -8,6 +8,7 @@ const CELL = 256;
 const PAD = 8;
 export const RELIC_PROP_SIZE = 1.85;
 export type RelicHand = "left" | "right";
+export type RelicHandPrompt={action:"拿起"|"放下";name:string};
 const WORLD_SIZE = RELIC_PROP_SIZE;
 // 避开出生点、两侧门洞、中央货箱、行车及仓库两侧料桶。
 const SLOTS = [[-8.0,7.25],[-4.8,7.25],[-1.6,7.25],[1.6,7.25],[4.8,7.25],[8.0,7.25]] as const;
@@ -35,6 +36,7 @@ export class BaseRelicProps {
   private alive=true;
   private readonly held: Record<RelicHand,THREE.Mesh|null>={left:null,right:null};
   private readonly queryPos = new THREE.Vector3();
+  private readonly queryOrigin = new THREE.Vector3();
   private material: THREE.MeshBasicMaterial | null=null;
   private invisible: THREE.MeshBasicMaterial | null=null;
   private atlas: THREE.CanvasTexture | null=null;
@@ -62,7 +64,7 @@ export class BaseRelicProps {
 
   private nearest(x:number, feetY:number, z:number, checkReach:boolean): THREE.Mesh | null {
     let best:THREE.Mesh|null=null, bestD=2.65*2.65;
-    const origin=checkReach?new THREE.Vector3(x,feetY+1.08,z):null;
+    const origin=checkReach?this.queryOrigin.set(x,feetY+1.08,z):null;
     for(const list of this.instances.values())for(const body of list){
       if(body===this.held.left||body===this.held.right)continue;
       const p=body.getWorldPosition(this.queryPos);
@@ -73,6 +75,14 @@ export class BaseRelicProps {
       bestD=d;best=body;
     }
     return best;
+  }
+  /** Names are read from the same actual reachable candidate used by grab().
+   * Empty hands share one nearby query; occupied hands refer to their own prop. */
+  handPrompts(x:number,feetY:number,z:number):Record<RelicHand,RelicHandPrompt|null>{
+    const candidate=(!this.held.left||!this.held.right)?this.nearest(x,feetY,z,true):null;
+    const name=(body:THREE.Mesh|null)=>body?RELIC_ITEM_CONFIG[body.userData.relicId]?.name??'遗物':'';
+    const label=(hand:RelicHand):RelicHandPrompt|null=>this.held[hand]?{action:'放下',name:name(this.held[hand])}:candidate?{action:'拿起',name:name(candidate)}:null;
+    return {left:label('left'),right:label('right')};
   }
   canGrab(hand:RelicHand,x:number,feetY:number,z:number): boolean {
     return !this.held[hand] && !!this.nearest(x,feetY,z,false);
@@ -145,6 +155,7 @@ export class BaseRelicProps {
     body.add(visual);
     body.name='base-relic-prop:'+id;
     body.userData.baseRelicProp=true;
+    body.userData.relicId=id; // Same visual identifier; no separate gameplay attributes.
     // Prefer vacant original floor slots, then stack vertically if the display becomes crowded.
     // Find current world bounds rather than rely on an ever-increasing spawn serial.
     const occupied:Array<THREE.Vector3>=[];

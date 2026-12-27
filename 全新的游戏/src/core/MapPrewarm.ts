@@ -90,6 +90,7 @@ export class MapPrewarm {
    *   @param upload   是否顺带做一次离屏渲染把几何送进 GPU
    */
   warmSpawn(x: number, z: number, visible: boolean, upload: boolean): void {
+    this.cancelSpawnJob();
     // ★ 先清「未被认领」的旧预创建粗块（2026-11-14 跨天显存炸弹修复）：
     //   出生点每天不同 ⇒ 每天预创建的是新位置的一片；旧位置那些没被
     //   ChunkManager 认领的块会永久留在共享 scene 里累积 ⇒ 显存爆掉。
@@ -113,9 +114,8 @@ export class MapPrewarm {
     if (visible) setPrewarmedVisible(this.scene, true);
     // ★ 进场先同步跑一小段（~150ms，按距离升序 ≈ 覆盖出生点 ±2 格），
     //   保证首帧脚下不是虚空；其余 ±8 由后台分帧继续铺，航行中由粗块管线补。
-    this.cancelSpawnJob();
     this.spawnJob = job;
-    job.step(150);
+    job.step(visible?150:4);
     // ★ 2026-11-14：后台分帧 8ms → 4ms，且**出击可取消**。
     //   旧行为：船飞走后仍在铺出生点那 289 块（每帧 8ms，且跑在主循环外、
     //   不计入 worldPerf）→ 这是「飞行帧率低 + 粗块建不出来 + 预加载没见效」
@@ -136,6 +136,7 @@ export class MapPrewarm {
   /** ★ 取消出生点预创建（出击瞬间调用：船会飞走，旧出生点的块没用了） */
   cancelSpawnJob(): void {
     if (this.spawnTimer !== null) { clearTimeout(this.spawnTimer); this.spawnTimer = null; }
+    this.spawnJob?.cancel();
     this.spawnJob = null;
   }
 }

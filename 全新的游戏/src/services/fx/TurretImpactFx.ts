@@ -9,6 +9,7 @@
 
 import * as THREE from 'three';
 import {FxFrame} from '../../fx/runtime/FxFrame';
+import type {FxWarmupPass} from '../../fx/runtime/FxWarmupPass';
 
 /** 同时最多几发（超出抢最老的复用） */
 const MAX_IMPACTS = 28;
@@ -116,6 +117,12 @@ export class TurretImpactFx {
       s.mesh.scale.setScalar(s.size * k);
       s.mat.opacity = Math.pow(1 - t, 1.5);
     }
+  }
+
+  /** Prepare retained visual resources without activating a slot. */
+  prewarm(pass:FxWarmupPass):void{
+    if(this.slots.some(s=>s.active))return;
+    pass.draw(this.slots.map(s=>s.mesh));
   }
 
   dispose(): void {

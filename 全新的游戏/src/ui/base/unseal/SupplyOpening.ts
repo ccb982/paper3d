@@ -56,7 +56,7 @@ export class SupplyOpening {
   constructor(private renderer:THREE.WebGLRenderer,parent:HTMLElement) {
     const {scene}=this.room;
     scene.add(this.pack.root);
-    this.fx=new FxRuntime({scene,studioViewportHeight:()=>renderer.domElement.height});
+    this.fx=new FxRuntime({scene,renderer,studioViewportHeight:()=>renderer.domElement.height});
     const sources=[this.trail,...this.dust];
     this.unregister=this.fx.registerSmokeTrail(()=>sources);
     const ui=this.surface;

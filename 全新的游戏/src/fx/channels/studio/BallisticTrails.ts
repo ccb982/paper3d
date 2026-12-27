@@ -77,6 +77,7 @@ export class BallisticTrails {
     this.clear();
     scene.add(this.mesh);
   }
+  get warmMesh(){return this.mesh;}
   clear(){
     this.mesh.visible=false;
     this.geometry.instanceCount=0;

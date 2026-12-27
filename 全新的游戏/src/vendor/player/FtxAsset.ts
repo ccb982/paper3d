@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { textureBytes, vramAdd, vramRemove } from '../../services/debug/VramMeter';
 import type { CharacterFxAssetSource } from '../../services/fx/AssetSource';
 import { decodeMultiFrame, buildBaseHslData, buildBaseHslDataU8, buildResidualData } from './core/ftx';
+import {maybeGunzip,type PreparedFtx,type PreparedFrame} from './core/ftxPrepare';
+import {prepareFtxInWorker,ftxPrepareStats} from './core/ftxPrepareClient';
 import { FTX_COMPOSITE_GLSL } from './core/ftxGlsl';
 import { FrameResolver, type FrameNameEntry } from './core/frameResolver';
 import type { FrameTextureData, PaletteColor, PhysicsConfig } from './core/types';
@@ -47,16 +49,16 @@ export class FtxAsset implements CharacterFxAssetSource {
   private _controllers: Set<FramePlaybackController> = new Set();
   private _baseFormat: FtxBaseFormat;
 
-  constructor(buffer: ArrayBuffer, options: FtxLoadOptions = {}) {
+  constructor(buffer: ArrayBuffer|PreparedFtx, options: FtxLoadOptions = {}) {
     this._baseFormat = options.baseFormat ?? 'f32';
-    const decoded = decodeMultiFrame(buffer);
+    const decoded = buffer instanceof ArrayBuffer?decodeMultiFrame(buffer):buffer;
     this.frames = decoded.frames;
     this.palette = decoded.palette;
     this.frameCount = decoded.frames.length;
     this.resolver = new FrameResolver(this.frames.map((f) => f.name));
 
     for (let i = 0; i < this.frames.length; i++) {
-      const pair = this.buildFramePair(i);
+      const pair = this.buildFramePair(i,buffer instanceof ArrayBuffer?undefined:buffer.pairs[i]);
       if (pair) this._frameTextures.push(pair);
     }
 
@@ -72,6 +74,10 @@ export class FtxAsset implements CharacterFxAssetSource {
   static async load(input: ArrayBuffer | Uint8Array | string, options: FtxLoadOptions = {}): Promise<FtxAsset> {
     let buf: ArrayBuffer;
     if (typeof input === 'string') {
+      if(typeof Worker!=='undefined'&&typeof location!=='undefined'){
+        try{return new FtxAsset(await prepareFtxInWorker(input,options.baseFormat??'f32'),options);}
+        catch(err){ftxPrepareStats.fallbackJobs++;console.warn('[ftx] worker prepare fallback',err);}
+      }
       buf = await (await fetch(input)).arrayBuffer();
     } else if (input instanceof Uint8Array) {
       buf = input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength) as ArrayBuffer;
@@ -82,15 +88,13 @@ export class FtxAsset implements CharacterFxAssetSource {
   }
 
   /** 构建第 i 帧的 base + residual 纹理（数据保留，合成在 GPU） */
-  private buildFramePair(index: number): { base: THREE.DataTexture; residual: THREE.DataTexture } | null {
+  private buildFramePair(index: number,prepared?:PreparedFrame|null): { base: THREE.DataTexture; residual: THREE.DataTexture } | null {
     const frame = this.frames[index];
-    if (!frame) return null;
+    if (!frame||prepared===null) return null;
 
     // ★ 基地资产用 Float32（不吃缓存），世界模式用 RGBA8 省显存
-    const baseHsl = this._baseFormat === 'u8'
-      ? buildBaseHslDataU8(frame, this.palette)
-      : buildBaseHslData(frame, this.palette);
-    const residualData = buildResidualData(frame);
+    const baseHsl=prepared?.base??(this._baseFormat==='u8'?buildBaseHslDataU8(frame,this.palette):buildBaseHslData(frame,this.palette));
+    const residualData=prepared?.residual??buildResidualData(frame);
     if (!baseHsl || !residualData) return null;
 
     const base = new THREE.DataTexture(
@@ -395,18 +399,5 @@ export class FtxAsset implements CharacterFxAssetSource {
     }
     this._frameTextures.length = 0;
     this.clearFluidEffect();
-  }
-}
-
-/** 自动识别 gzip（1f 8b 魔数）并解压 */
-async function maybeGunzip(buffer: ArrayBuffer): Promise<ArrayBuffer> {
-  const bytes = new Uint8Array(buffer);
-  const isGzip = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
-  if (!isGzip) return buffer;
-  try {
-    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-    return await new Response(stream).arrayBuffer();
-  } catch (err) {
-    throw new Error('Gzip 解压失败: ' + (err as Error).message);
   }
 }

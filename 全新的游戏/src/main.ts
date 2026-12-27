@@ -35,6 +35,7 @@ import { setTestPreset } from './services/map/TerrainPresets';
 import { showTestGroupPanel } from './services/map/debug/TestGroupPanel';
 import { createNewSession, dailySpawnPoint, type GameSession } from './core/Session';
 import { MapPrewarm } from './core/MapPrewarm';
+import {CharacterFxManager} from './services/fx/CharacterFxManager';
 import { clearWorldStates } from './core/WorldStateCache';
 import { Minimap } from './services/ui/Minimap';
 import { minimapWarmupState } from './services/ui/MinimapWarmup';
@@ -88,6 +89,9 @@ const SHIP_BG = 0x14171b;
  *   地图 = 主种子决定、整局固定 → 预创建在「进游戏」时就启动，不必等出击。
  */
 let mapPrewarm: MapPrewarm | null = null;
+let worldPreload:Promise<void>|null=null;
+let worldReady=false;
+let enteringWorld=false;
 
 /**
  * ★ 每帧刷新背景清屏色 + 雾色（按当前模式区分）：
@@ -613,43 +617,6 @@ async function boot() {
   enemyAsset = await loadAssetCached('/characters/enemies/普瑞赛斯.scene.zip', { baseFormat: 'u8' });
   registerDynamicIcon('priestess', enemyAsset); // ★ 6★ 普瑞赛斯图标（卡池/遗物面板）
 
-  // ---- ★ 敌军名册（唯一真源 src/config/enemyRoster.ts）：地图大量随机生成用 ----
-  //   ★ 顺序 = ENEMY_ROSTER 顺序 = mobIndex（代理池/图集/掉落按此回查）。
-  //   ★ 单个素材缺失只跳过该兵种（warn），不阻断启动；缺谁在控制台可见。
-  const loadedMobs = await Promise.all(
-    ENEMY_ROSTER.map(async (spec): Promise<EnemyAssetEntry | null> => {
-      try {
-        return { id: spec.id, asset: await loadFtxCached(enemyAssetUrl(spec), { baseFormat: 'u8' }) };
-      } catch (err) {
-        console.warn(`[boot] 敌军素材缺失：${enemyAssetUrl(spec)}（${spec.name} / ${spec.id} 本次不生成）`, err);
-        return null;
-      }
-    }),
-  );
-  mobAssets = loadedMobs.filter((m): m is EnemyAssetEntry => m !== null);
-  console.log(
-    `[boot] 敌军注册 ${mobAssets.length}/${ENEMY_ROSTER.length}：`
-    + mobAssets.map((m) => m.id).join(', '),
-  );
-
-  // ---- ★ 采集物纹理图集（每 key 一包 4 帧；替代程序化模型，直接贴图）----
-  for (const [key, file] of [
-    ['herb_grass', '草'], ['flower_bloom', '花'],
-    ['berry_bush', '浆果丛'], ['young_tree', '树'],
-  ] as const) {
-    try {
-      plantAssets[key] = await loadFtxCached(`/textures/${file}.ftx3.gz`, { baseFormat: 'u8' });
-    } catch {
-      console.warn(`[boot] 采集物纹理缺失：/textures/${file}.ftx3.gz（${key} 将不生成）`);
-    }
-  }
-
-  try {
-    hitEffectAsset = await loadAssetCached('/fx/bullets/主角子弹击中特效.scene.zip', { baseFormat: 'u8' });
-  } catch {
-    hitEffectAsset = null;
-  }
-
   // ---- ★ 可露希尔的无人机（特效包优先；回退纯纹理包） ----
   try {
     droneAsset = await loadAssetCached('/fx/可露希尔的无人机.scene.zip', { baseFormat: 'u8' });
@@ -688,31 +655,6 @@ async function boot() {
     registerDynamicIcon('yusheng_mengmengxiang', yushengAsset);
   } catch {
     console.warn('[boot] 鱼生萌萌香素材缺失，图标回退色块');
-  }
-
-  // ---- ★ 月亮贴图：加载大猫哥月亮素材包（特效播放器解码），替换天空程序化月相 ----
-  try {
-    const moonAsset = await loadAssetCached('/characters/大猫哥的月亮.scene.zip', { baseFormat: 'u8' });
-    const pair = moonAsset.getFramePair(0);
-    const ftx = moonAsset.getFtxFrame(0);
-    if (pair && ftx && moonAsset.frameCount > 0) {
-      // 检查素材包是否有 regionEntities（VAT 数据），有就接入统一运行时（src/fx）完整管线
-      const f0 = moonAsset.frames[0];
-      if (f0 && f0.regionEntities && f0.regionEntities.length > 0) {
-        // ★ 唯一播放器 src/fx：数据由 MoonSourceFromAsset 适配，播放/RT 归运行时
-        const binding = createMoonSource(moonAsset);
-        renderManager.attachMoon(binding.source, binding.backend);
-      } else {
-        // 只有静态纹理 → 用旧模式直接采样
-        renderManager.setMoonTexture(pair.base, pair.residual);
-      }
-    } else {
-      renderManager.setMoonEffect(null);
-      console.warn('[boot] 大猫哥月亮素材包缺帧数据，回退程序化月相');
-    }
-  } catch (e) {
-    renderManager.setMoonEffect(null);
-    console.warn('[boot] 大猫哥月亮素材包加载失败，回退程序化月相:', e);
   }
 
   // ---- 3. 读取或创建存档（?wipe=1 → 先删档再开新档） ----
@@ -765,21 +707,6 @@ async function boot() {
     SaveSystem.save(currentSession);
   }
 
-  // ---- ★ 地图预创建层启动（2026-11-14 用户定调）----
-  //   一局一个种子 → 地图整局固定 → 预创建不必等出击：
-  //     · terrain program 预热：此刻 scene 是**野外灯光状态**（基地还没进）→
-  //       program 缓存键与落地渲染一致 → 落地零等待（★ 基地里预热会失效：
-  //       基地往同一 scene 加了 4 盏灯）。
-  //     · 当天出生点周围粗块：几何建好但**不显示**（基地渲染的就是室外 scene，
-  //       可见会穿帮）→ 出击瞬间点亮 + 载入 GPU。
-  //     · 地形数据层（RasterMap）：整局一份，出击时复用（不再每次重建）。
-  mapPrewarm = new MapPrewarm(currentSession.meta.seed, sceneLocal, rendererLocal, camera);
-  mapPrewarm.warmPrograms();
-  {
-    const sp0 = dailySpawnPoint(currentSession.meta.seed, currentSession.meta.day);
-    mapPrewarm.warmSpawn(sp0.x, sp0.z, false, false);
-  }
-
   // ---- 4. 启动主循环 ----
   const clock = new THREE.Clock();
 
@@ -788,6 +715,7 @@ async function boot() {
   //    __PP_COORD_HUD=false 只关坐标块，__PP_FPS_HUD=false 只关帧率块）
   //   「复制位置」按钮一键复制帧率 + 坐标
   const hudWrap = document.createElement('div');
+  hudWrap.id = 'performance-hud';
   // ★ 调试 HUD 可见性：默认隐藏，由右上角「性能」按钮切换（控制台 setHudVisible(true) 亦可）
   //   hidden 时整段统计代码跳过 → 零累加、零 DOM 写入，不存在后台白烧
   let hudVisible = (globalThis as { __PP_HUD?: boolean }).__PP_HUD !== false;   // ★ 默认开启（用户定 2026-09-30；?__PP_HUD=false 可关）
@@ -815,6 +743,21 @@ async function boot() {
       navigator.clipboard.writeText(txt).then(done).catch(() => { fallbackCopy(txt); done(); });
     } else { fallbackCopy(txt); done(); }
   });
+  // Panel-owned close button: same visibility gate as Settings (including sampling).
+  const hudClose = document.createElement('button');
+  hudClose.type = 'button';
+  hudClose.textContent = '关闭 ×';
+  hudClose.title = '关闭性能面板';
+  hudClose.setAttribute('aria-label','关闭性能面板');
+  hudClose.style.cssText =
+    'pointer-events:auto;color:#fff;background:rgba(26,30,38,.88);border:1px solid rgba(255,255,255,.45);border-radius:4px;'
+    + 'padding:5px 12px;font:600 13px "Microsoft YaHei",sans-serif;cursor:pointer';
+  hudClose.addEventListener('pointerdown',e=>e.stopPropagation());
+  hudClose.addEventListener('mousedown',e=>e.stopPropagation());
+  hudClose.addEventListener('click',e=>{
+    e.preventDefault();e.stopPropagation();applyHudVisible(false);
+  });
+  hudWrap.appendChild(hudClose);
   hudWrap.appendChild(hudEl);
   hudWrap.appendChild(hudBtn);
   document.body.appendChild(hudWrap);
@@ -876,7 +819,7 @@ async function boot() {
   const wantGc = new URLSearchParams(location.search).has('memgc');
   const gcFn = (globalThis as { gc?: () => void }).gc;
   let lastGcAt = 0;
-  hudWrap.prepend(fpsEl);
+  hudWrap.insertBefore(fpsEl,hudEl);
 
   /** 帧率统计窗口（0.25s 聚合一次；_FPS_HUD=false 可隐藏文本） */
   let fpsFrames = 0;
@@ -1155,6 +1098,94 @@ async function boot() {
   enterBaseMode(scene, camera, renderer);
 
   animate();
+  const beginWorldPreload=()=>{if(!worldPreload){worldPreload=prepareWorldAssets(sceneLocal,rendererLocal,camera);void worldPreload.catch(err=>console.error('[world preload]',err));}};
+  // A base frame is presented before starting nonessential battle resources.
+  requestAnimationFrame(()=>setTimeout(beginWorldPreload,0));
+}
+
+async function prepareWorldAssets(sceneLocal:THREE.Scene,rendererLocal:THREE.WebGLRenderer,camera:THREE.PerspectiveCamera){
+  renderManager.fxRuntime?.startPreload();
+  const mapJob=Promise.resolve().then(()=>{
+    if(!currentSession)return;
+    mapPrewarm=new MapPrewarm(currentSession.meta.seed,sceneLocal,rendererLocal,camera);
+    const sp=dailySpawnPoint(currentSession.meta.seed,currentSession.meta.day);
+    mapPrewarm.warmSpawn(sp.x,sp.z,false,false);
+    // Terrain program keys depend on world lighting; WorldMode warms them on entry.
+  });
+  const assetJob=(async()=>{
+  // ---- ★ 敌军名册（唯一真源 src/config/enemyRoster.ts）：地图大量随机生成用 ----
+  //   ★ 顺序 = ENEMY_ROSTER 顺序 = mobIndex（代理池/图集/掉落按此回查）。
+  //   ★ 单个素材缺失只跳过该兵种（warn），不阻断启动；缺谁在控制台可见。
+  const loadedMobs = await Promise.all(
+    ENEMY_ROSTER.map(async (spec): Promise<EnemyAssetEntry | null> => {
+      try {
+        return { id: spec.id, asset: await loadFtxCached(enemyAssetUrl(spec), { baseFormat: 'u8' }) };
+      } catch (err) {
+        console.warn(`[boot] 敌军素材缺失：${enemyAssetUrl(spec)}（${spec.name} / ${spec.id} 本次不生成）`, err);
+        return null;
+      }
+    }),
+  );
+  mobAssets = loadedMobs.filter((m): m is EnemyAssetEntry => m !== null);
+  console.log(
+    `[boot] 敌军注册 ${mobAssets.length}/${ENEMY_ROSTER.length}：`
+    + mobAssets.map((m) => m.id).join(', '),
+  );
+
+  // ---- ★ 采集物纹理图集（每 key 一包 4 帧；替代程序化模型，直接贴图）----
+  for (const [key, file] of [
+    ['herb_grass', '草'], ['flower_bloom', '花'],
+    ['berry_bush', '浆果丛'], ['young_tree', '树'],
+  ] as const) {
+    try {
+      plantAssets[key] = await loadFtxCached(`/textures/${file}.ftx3.gz`, { baseFormat: 'u8' });
+    } catch {
+      console.warn(`[boot] 采集物纹理缺失：/textures/${file}.ftx3.gz（${key} 将不生成）`);
+    }
+  }
+
+  try {
+    hitEffectAsset = await loadAssetCached('/fx/bullets/主角子弹击中特效.scene.zip', { baseFormat: 'u8' });
+    renderManager.fxRuntime?.preloadHitEffects({shapes:hitEffectAsset.hitEffects??[]});
+  } catch {
+    hitEffectAsset = null;
+  }
+
+
+  if(currentSession)CharacterFxManager.bakeClipsForDay(mobAssets.map(e=>e.asset),currentSession.meta.day);
+  })();
+  const moonJob=(async()=>{
+  // ---- ★ 月亮贴图：加载大猫哥月亮素材包（特效播放器解码），替换天空程序化月相 ----
+  try {
+    const moonAsset = await loadAssetCached('/characters/大猫哥的月亮.scene.zip', { baseFormat: 'u8' });
+    const pair = moonAsset.getFramePair(0);
+    const ftx = moonAsset.getFtxFrame(0);
+    if (pair && ftx && moonAsset.frameCount > 0) {
+      // 检查素材包是否有 regionEntities（VAT 数据），有就接入统一运行时（src/fx）完整管线
+      const f0 = moonAsset.frames[0];
+      if (f0 && f0.regionEntities && f0.regionEntities.length > 0) {
+        // ★ 唯一播放器 src/fx：数据由 MoonSourceFromAsset 适配，播放/RT 归运行时
+        const binding = createMoonSource(moonAsset);
+        renderManager.attachMoon(binding.source, binding.backend);
+      } else {
+        // 只有静态纹理 → 用旧模式直接采样
+        renderManager.setMoonTexture(pair.base, pair.residual);
+      }
+    } else {
+      renderManager.setMoonEffect(null);
+      console.warn('[boot] 大猫哥月亮素材包缺帧数据，回退程序化月相');
+    }
+  } catch (e) {
+    renderManager.setMoonEffect(null);
+    console.warn('[boot] 大猫哥月亮素材包加载失败，回退程序化月相:', e);
+  }
+
+
+  })();
+  await Promise.all([mapJob,assetJob,moonJob]);
+  const fx=renderManager.fxRuntime;
+  if(fx&&!(await fx.finishPreload(true)))console.warn('[world preload] some GPU programs were not prewarmed');
+  worldReady=true;
 }
 
 // ============================================================
@@ -1189,20 +1220,6 @@ function enterBaseMode(
       enemyAssets: mobAssets,              // ★ 死亡特效图集按天在基地预烘
       bossAsset: enemyAsset,              // ★ 普瑞赛斯：基地星空彩蛋用
       onDepart: (day: number) => {
-        // ★ 出击瞬间：点亮预创建粗块（几何已在基地阶段分帧建好）。
-        //   全部走异步：warmSpawn 内部每帧最多 4ms 推进，GPU 上传也延到 job 完成后
-        //   → 进场期间主线程不再被预加载堵住（2026-11-14 黑屏修复）。
-        if (currentSession) {
-          const p = dailySpawnPoint(currentSession.meta.seed, day);
-          mapPrewarm?.warmSpawn(p.x, p.z, true, false);
-          // ★★ 出击瞬间就停掉后台预创建（2026-11-15「已有细块、粗块没清除」）：
-          //   ChunkManager 构造时只认领**此刻已存在**的预创建粗块（collectPrewarmed）。
-          //   之后分帧继续建出来的块不会被认领（仍带 COARSE_CHUNK_FLAG），也没人回收
-          //   ⇒ 永久留在共享 scene 里，盖在随后装配好的精细块上 = 双层地形/闪面。
-          //   首帧脚下的地形已由 warmSpawn 内部的同步 150ms（±2 格）+ bootstrap 直建保证，
-          //   其余交给 ChunkManager 自己的 syncCoarse（±4 环）。
-          mapPrewarm?.cancelSpawnJob();
-        }
         enterWorldMode(scene, camera, renderer, day);
       },
     });
@@ -1220,12 +1237,22 @@ function enterBaseMode(
 }
 
 /** 出击到世界模式 */
-function enterWorldMode(
+async function enterWorldMode(
   scene: THREE.Scene,
   camera: THREE.PerspectiveCamera,
   renderer: THREE.WebGLRenderer,
   day: number,
-): void {
+): Promise<void> {
+  if(enteringWorld)return;
+  enteringWorld=true;
+  if(!worldReady){
+    const wait=document.createElement('div');wait.id='world-preload-wait';wait.textContent='正在准备战场资源…';wait.style.cssText='position:fixed;inset:0;z-index:1200;display:grid;place-items:center;background:#080c14c0;color:#fff;font:600 18px sans-serif;pointer-events:auto';document.body.append(wait);
+    try{worldPreload??=prepareWorldAssets(scene,renderer,camera);await worldPreload;}
+    catch(err){showRuntimeError('[world preload]',err);worldPreload=null;if(currentSession){currentSession.dayProgress.hasDepartedToday=false;SaveSystem.save(currentSession);}enterBaseMode(scene,camera,renderer);return;}
+    finally{wait.remove();enteringWorld=false;}
+  }
+  enteringWorld=false;
+  if(currentSession){const p=dailySpawnPoint(currentSession.meta.seed,day);mapPrewarm?.warmSpawn(p.x,p.z,true,false);mapPrewarm?.cancelSpawnJob();}
   // 1. 清理旧模式
   currentMode?.exit();
   currentMode = null;
@@ -1292,6 +1319,7 @@ function enterWorldMode(
 (globalThis as unknown as { __game?: unknown }).__game = {
   enterWorld: (day = 1): void => { void (async () => { await ensureRapierReady(); enterWorldMode(scene, cameraRef!, renderer, day); })(); },
   enterBase: (): void => enterBaseMode(scene, cameraRef!, renderer),
+  preloadState:()=>({worldReady,worldStarted:!!worldPreload,fx:renderManager.fxRuntime?.preloadStats}),
 };
 
 // ============================================================

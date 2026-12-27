@@ -8,6 +8,7 @@
 // ============================================================
 
 import * as THREE from 'three';
+import {type DeployItemArc,sampleDeployArc} from './DeployItemArc';
 
 function makeFlatDisc(radius: number, color: number, opacity: number): THREE.Mesh {
   const geo = new THREE.CircleGeometry(radius, 40);
@@ -40,6 +41,8 @@ export class DeployPreview {
   private readonly ring: THREE.Mesh;
   private readonly rectPlane: THREE.Mesh;
   private readonly rectEdge: THREE.LineSegments;
+  private readonly arcLine:THREE.Line<THREE.BufferGeometry,THREE.LineBasicMaterial>;
+  private readonly arcPoint=new THREE.Vector3();
 
   constructor(scene: THREE.Scene) {
     // 祖宗：蓝圈
@@ -56,7 +59,11 @@ export class DeployPreview {
     );
     this.rectEdge.renderOrder = 20;
     this.rectGroup.add(this.rectPlane, this.rectEdge);
-    scene.add(this.circleGroup, this.rectGroup);
+    const route=new THREE.BufferGeometry();
+    route.setAttribute('position',new THREE.BufferAttribute(new Float32Array(25*3),3).setUsage(THREE.DynamicDrawUsage));
+    this.arcLine=new THREE.Line(route,new THREE.LineBasicMaterial({color:0xffdfb0,transparent:true,opacity:.53,depthWrite:false,depthTest:true}));
+    this.arcLine.frustumCulled=false;this.arcLine.name='DeployItemArcPreview';
+    scene.add(this.circleGroup,this.rectGroup,this.arcLine);
     this.hide();
   }
 
@@ -81,12 +88,20 @@ export class DeployPreview {
     (this.rectEdge.material as THREE.LineBasicMaterial).color.setHex(color);
   }
 
+  showArc(arc:DeployItemArc,color=0xffdfb0){
+    const a=this.arcLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+    for(let i=0;i<25;i++){sampleDeployArc(arc,i/24,this.arcPoint);a.setXYZ(i,this.arcPoint.x,this.arcPoint.y,this.arcPoint.z);}
+    a.needsUpdate=true;this.arcLine.material.color.setHex(color);this.arcLine.visible=true;
+  }
+  hideArc(){this.arcLine.visible=false;}
   hide(): void {
+    this.hideArc();
     this.circleGroup.visible = false;
     this.rectGroup.visible = false;
   }
 
   dispose(): void {
+    this.arcLine.removeFromParent();this.arcLine.geometry.dispose();this.arcLine.material.dispose();
     for (const g of [this.circleGroup, this.rectGroup]) {
       g.traverse((o) => {
         const mesh = o as THREE.Mesh;

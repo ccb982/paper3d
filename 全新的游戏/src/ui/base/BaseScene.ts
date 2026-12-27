@@ -31,7 +31,7 @@ import {
   decorateShell, decorateStorage, decorateWorkshop, updateRoomTime,
   type AddFn, type DecorMats, type RegisterAnim, type RegisterClick, type RegisterKinetic,
 } from './RoomDecor';
-import { BaseRelicProps, RELIC_PROP_SIZE, type RelicHand } from './BaseRelicProps';
+import { BaseRelicProps, RELIC_PROP_SIZE, type RelicHand, type RelicHandPrompt } from './BaseRelicProps';
 import { decorateEngineering, decorateHydroponics } from './BaseFacilities';
 import { chamferRectProfile, extrudeProfile, wedgeProfile } from '../../services/render/RoomDecoGeo';
 import { createSpaceBackdrop, spinDome, type SpaceBackdrop } from '../../services/render/SpaceBackdrop';
@@ -1267,41 +1267,45 @@ export class BaseScene {
         }
       }
       this.quad.setPosition(this.charPos.x, this.groundY + this.charY, this.charPos.z);
-      // ★ 加工站区域判定（在加工站房间内 → 显示"F · 打开加工台"提示）；
-      //   抽卡/加工台/背包等 UI 打开时（uiBlocking）不绘制提示
-      // ★ 交互站判定（大厅坐标；最近的命中站点生效）→ 显示"F · 标签"
-      const lx = this.charPos.x;
-      const lz = this.charPos.z;
-      let best: BaseStation | null = null;
-      let bestD = Infinity;
-      for (const st of this.stations) {
-        if (Math.abs(lx - st.x) > st.rx || Math.abs(lz - st.z) > st.rz) continue;
-        const d = Math.hypot(lx - st.x, lz - st.z);
-        if (d < bestD) { bestD = d; best = st; }
-      }
-      this.activeStation = best;
-      const leftLabel=this.relicProps?.hasHand('left')?'放下遗物':
-        this.relicProps?.canGrab('left',lx,this.feetY,lz)?'抓取遗物':'';
-      const rightLabel=this.relicProps?.hasHand('right')?'放下遗物':
-        this.relicProps?.canGrab('right',lx,this.feetY,lz)?'抓取遗物':'';
-      const showPrompt = (!!best || !!leftLabel || !!rightLabel) && !(this.uiBlocking?.() ?? false);
-      if (showPrompt !== this.promptShown) {
-        this.promptShown = showPrompt;
-        this.promptEl.style.display = showPrompt ? 'inline-flex' : 'none';
-      }
-      if (showPrompt) {
-        const label=(best?.label??'')+'|'+leftLabel+'|'+rightLabel;
-        if (this.promptEl.dataset.label !== label) {
-          this.promptEl.dataset.label = label;
-          this.promptEl.innerHTML = (best?promptHTML(this.promptKey,best.label):'')
-            +(leftLabel?promptHTML('左键',leftLabel):'')
-            +(rightLabel?promptHTML('右键',rightLabel):'');
-        }
-      }
     } else {
       this.wantJump = false;
     }
+    // ★ 加工站区域判定（在加工站房间内 → 显示"F · 打开加工台"提示）；
+    //   抽卡/加工台/背包等 UI 打开时（uiBlocking）不绘制提示
+    // ★ 交互站判定（大厅坐标；最近的命中站点生效）→ 显示"F · 标签"
+    const lx = this.charPos.x;
+    const lz = this.charPos.z;
+    let best: BaseStation | null = null;
+    let bestD = Infinity;
+    for (const st of this.stations) {
+      if (Math.abs(lx - st.x) > st.rx || Math.abs(lz - st.z) > st.rz) continue;
+      const d = Math.hypot(lx - st.x, lz - st.z);
+      if (d < bestD) { bestD = d; best = st; }
+    }
+    this.activeStation = best;
+    const prompts=this.relicProps?.handPrompts(lx,this.feetY,lz);
+    const leftLabel=prompts?.left?prompts.left.action+' '+prompts.left.name:'',rightLabel=prompts?.right?prompts.right.action+' '+prompts.right.name:'';
+    const showPrompt = (!!best || !!leftLabel || !!rightLabel) && !(this.uiBlocking?.() ?? false);
+    if (showPrompt !== this.promptShown) {
+      this.promptShown = showPrompt;
+      this.promptEl.style.display = showPrompt ? 'inline-flex' : 'none';
+    }
+    if (showPrompt) {
+      const label=(best?.label??'')+'|'+leftLabel+'|'+rightLabel;
+      if (this.promptEl.dataset.label !== label) {
+        this.promptEl.dataset.label = label;
+        this.promptEl.innerHTML = (best?promptHTML(this.promptKey,best.label):'')
+          +(prompts?.left?relicPromptHTML('左键',prompts.left):'')
+          +(prompts?.right?relicPromptHTML('右键',prompts.right):'');
+      }
+    }
+
   }
+}
+
+function relicPromptHTML(key:string,p:RelicHandPrompt):string{
+  const name=p.name.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  return promptHTML(key,p.action+' <span class="ak-relic-name">'+name+'</span>');
 }
 
 const RELIC_HANDS: readonly RelicHand[]=['left','right'];

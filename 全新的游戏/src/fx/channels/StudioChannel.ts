@@ -3,11 +3,12 @@
 import * as THREE from 'three';
 import type { FxChannel } from '../runtime/FxChannel';
 import type { FxStudioSpec,FxStudioHandle,FxBeamSpec,FxBeamHandle,FxExplosionSpec,FxHandle } from '../core/types';
-import { builtinStudioCatalog,readStudioCatalog,readStudioZip,studioFrameCost,packageSmokeLook,builtinSmokeLook,spellFireVariant,type StudioGroup } from './studio/catalog';
+import { builtinStudioCatalog,readStudioCatalog,readStudioZip,studioFrameCost,packageSmokeLook,builtinSmokeLook,spellFireVariant,type StudioGroup,prepareBuiltinStudio,type PreparedStudio } from './studio/catalog';
 import { StudioBatch,type CloudUniforms } from './studio/StudioBatch';
 import { type Plan } from '../studio-v1/budget';
 import {wantsFull} from './studio/visibility';
 import {FxFrame,persistentFxDistance,persistentFxFade,persistentFxFull} from '../runtime/FxFrame';
+import type {FxWarmupPass} from '../runtime/FxWarmupPass';
 import {StudioMergedBatches} from './studio/StudioMergedBatches';
 import {BallisticTrails} from './studio/BallisticTrails';
 import {StudioBeamLayout,validBeamVisual} from './studio/StudioBeamLayout';
@@ -25,12 +26,12 @@ type Slot={id:number;active:boolean;explosion?:boolean;trajectory?:FxStudioSpec[
   batches:StudioBatch[];plan:Plan|null;definition:StudioGroup|null;randomSeed:number;mobileOnly:boolean;duration:number;rate:number;sustain:boolean;strength:number;beam?:StudioBeamLayout;space:'billboard'|'ground'|'upright';angle:number;};
 const cameraPos=new THREE.Vector3(),yAxis=new THREE.Vector3(0,1,0),zAxis=new THREE.Vector3(0,0,1),xAxis=new THREE.Vector3(1,0,0),rotation=new THREE.Quaternion();
 export class StudioChannel implements FxChannel {
-  private catalog=builtinStudioCatalog();
-  private readonly fallbackBeam=this.catalog.get('drone-beam');
-  private readonly builtinBlast=this.catalog.get('bomber-explosion');
-  private readonly builtinEmbers=this.catalog.get('bomber-embers');
-  private spellFire=spellFireVariant(this.catalog.get('volume-fire-demo')!);
-  smokeLook=builtinSmokeLook();
+  private catalog:PreparedStudio['groups'];
+  private readonly fallbackBeam:StudioGroup|undefined;
+  private readonly builtinBlast:StudioGroup|undefined;
+  private readonly builtinEmbers:StudioGroup|undefined;
+  private spellFire:StudioGroup;
+  smokeLook:PreparedStudio['smoke'];
   private slots:Slot[]=[];
   private nextId=1;
   private lastView:FxFrame|null=null;
@@ -38,8 +39,45 @@ export class StudioChannel implements FxChannel {
   private readonly merged:StudioMergedBatches;
   private readonly fires:SharedFirePool;
   private arcs?:BallisticTrails;
-  constructor(private scene:THREE.Scene,private cloudFrame?:()=>StudioCloudFrame,private viewportHeight:()=>number=()=>720,renderer?:THREE.WebGLRenderer){this.merged=new StudioMergedBatches(scene,this.cloud); this.fires=new SharedFirePool(scene,this.cloud,renderer);}
+  constructor(private scene:THREE.Scene,private cloudFrame?:()=>StudioCloudFrame,private viewportHeight:()=>number=()=>720,renderer?:THREE.WebGLRenderer,prepared?:PreparedStudio){const data=prepared??prepareBuiltinStudio();this.catalog=data.groups;this.fallbackBeam=this.catalog.get('drone-beam');this.builtinBlast=this.catalog.get('bomber-explosion');this.builtinEmbers=this.catalog.get('bomber-embers');this.spellFire=data.spell;this.smokeLook=data.smoke;this.merged=new StudioMergedBatches(scene,this.cloud); this.fires=new SharedFirePool(scene,this.cloud,renderer);}
   get groups(){return Array.from(this.catalog.values(),g=>({id:g.id,name:g.name}));}
+  get idle(){return !this.slots.some(s=>s.active)&&this.fires.stats.placements===0;}
+  /** Automatically visit the installed catalog and both quality plans. The
+   * actual retained slots, merged batches and shared fire resources are warmed. */
+  prewarm(pass:FxWarmupPass):boolean{
+    if(!this.idle)return false;for(const _ of this.prewarmSteps(pass)){}return true;
+  }
+  /** Each step returns all temporary staging objects to idle before yielding. */
+  *prewarmSteps(pass:FxWarmupPass):Generator<void>{
+    if(!this.idle)return;
+    const c=this.cloudFrame?.();
+    this.cloud.uCur.value=c?.current??null;this.cloud.uPrev.value=c?.previous??c?.current??null;
+    this.cloud.uBlend.value=c?.blend??1;this.cloud.uCloud.value=!!c?.current;
+    this.fires.prewarm(pass,this.catalog.get('volume-fire-demo'),this.spellFire);
+    yield;
+    const slots=[this.slots[0]??this.newSlot(),this.slots[1]??this.newSlot()];
+    try{
+      for(const def of this.catalog.values())for(const plan of [def.full,def.mobile]){
+        if(!plan.batches.length)continue;
+        for(let i=0;i<slots.length;i++){
+          const s=slots[i];s.definition=def;s.sustain=true;s.strength=1;s.randomSeed=i+31;s.clock.value=.35;s.seed.value=.3+i*.2;
+          s.group.position.set(i*.3,0,0);s.group.scale.setScalar(1);s.group.visible=true;
+          this.configure(s,plan,1);
+        }
+        pass.draw(slots.map(s=>s.group));
+        this.merged.update(slots.flatMap(s=>plan.batches.map((_,i)=>({batch:s.batches[i],group:s.group,clock:s.clock.value,seed:s.seed.value}))));
+        pass.draw(this.merged.visibleMeshes);this.merged.clear();
+        for(const s of slots)this.retire(s);
+        yield;
+      }
+      const arcs=this.arcs??=new BallisticTrails(this.scene,EXPLOSION_RESERVE,MAX_RELEASES);
+      arcs.scatter(new FxFrame(pass.camera,64),true,{x:0,y:0,z:0},.2,1,.2);arcs.flush();
+      pass.draw([arcs.warmMesh]);arcs.clear();
+    }finally{
+      for(const s of slots)this.retire(s);
+      this.merged.clear();
+    }
+  }
   installZip(bytes:ArrayBuffer|Uint8Array){this.install(readStudioZip(bytes));}
   /** Validate the complete replacement before changing the active catalog. Playing slots retain their old data. */
   install(pack:unknown){const next=readStudioCatalog(pack);const smoke=packageSmokeLook(pack)??builtinSmokeLook();const base=next.get('volume-fire-demo');const spell=base?spellFireVariant(base):this.spellFire;this.catalog=next;this.smokeLook=smoke;this.spellFire=spell;}

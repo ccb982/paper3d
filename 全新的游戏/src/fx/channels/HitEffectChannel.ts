@@ -17,57 +17,14 @@
 
 import * as THREE from 'three';
 import {FxFrame} from '../runtime/FxFrame';
+import type {FxWarmupPass} from '../runtime/FxWarmupPass';
 import type { HitEffectShapeExport } from '../../vendor/player/core/types';
-import {
-  generateVariant,
-  randomSeed,
-  shapeSeed,
-  tickVariant,
-  variantDuration,
-} from '../../vendor/player/hitEffect/variantGenerator';
-import type { EffectShapeDef, EffectShapeVariant } from '../../vendor/player/hitEffect/types';
 import type { FxChannel } from '../runtime/FxChannel';
-import { compositeHslResidualToRgba, ftxHsl2rgb } from '../tex/ftxComposite';
+import {HitAtlasBaker,canvasFromHitAtlas,ATLAS_VARIANTS,ATLAS_FRAMES,DEFAULT_BAKE_SIZE,type PreparedHitAtlas} from './HitAtlasBaker';
 
 /** 同时最多几个命中特效（超出 → 抢播得最久的复用，不新建） */
 const MAX_INSTANCES = 8;
-/** 图集行数 = 预烘焙的随机变体数 */
-const ATLAS_VARIANTS = 4;
-/** 图集列数 = 每个变体的动画帧数（总时长 / 12 ≈ 30fps 动画） */
-const ATLAS_FRAMES = 12;
 const DEFAULT_WORLD_SIZE = 1.5;
-const DEFAULT_BAKE_SIZE = 128;
-
-function base64ToBytes(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-/** FTX 嵌入（baseHsl + 量化残差）→ RGB 画布（通道级共享一次）
- *  ★ 像素合成转调唯一真源；alpha 口径 = binary/0.5（形状外必须全透明） */
-function buildFtxImage(ftx: NonNullable<HitEffectShapeExport['ftx']>): HTMLCanvasElement {
-  const hsl = new Float32Array(base64ToBytes(ftx.baseHslBase64).buffer);
-  const res = base64ToBytes(ftx.residualBase64);
-  const w = ftx.width, h = ftx.height;
-  const data = compositeHslResidualToRgba(hsl, res, w, h, { alpha: 'binary', alphaThreshold: 0.5 });
-  const c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  c.getContext('2d')!.putImageData(new ImageData(data, w, h), 0, 0);
-  return c;
-}
-
-/** 外置残差层 base64 → 画布（通道级共享） */
-function buildResidualImage(res: NonNullable<HitEffectShapeExport['residualLayer']>): HTMLCanvasElement {
-  const c = document.createElement('canvas');
-  c.width = res.width; c.height = res.height;
-  c.getContext('2d')!.putImageData(
-    new ImageData(new Uint8ClampedArray(base64ToBytes(res.dataBase64)), res.width, res.height),
-    0, 0,
-  );
-  return c;
-}
 
 interface HitInstance {
   id: number;
@@ -98,15 +55,14 @@ export interface FxHitHandle {
 }
 
 export class HitEffectChannel implements FxChannel {
-  /** 形状定义（shapes → defs 只转一次） */
-  private readonly defs: EffectShapeDef[];
-  private readonly ftxImages = new Map<string, HTMLCanvasElement>();
-  private readonly residualImages = new Map<string, HTMLCanvasElement>();
-  /** 统一烘焙缩放（按最大轮廓跨度 × 最大外扩 × 旋转余量预算） */
-  private readonly fitScale: number;
-  private readonly bakeSize: number;
-  /** 一轮动画的总时长（= 各 shape 外扩时长最大值） */
-  private readonly totalDuration: number;
+  private readonly bakeSize:number;
+  private readonly totalDuration:number;
+  private readonly shapes:HitEffectShapeExport[];
+  private readonly prepareAtlas?:(shapes:HitEffectShapeExport[],size:number)=>Promise<PreparedHitAtlas>;
+  private readonly uploadAtlas?:(texture:THREE.Texture)=>void;
+  private readyRebake:PreparedHitAtlas|null=null;
+  private baking=false;
+  private disposed=false;
   /** 预烘焙图集（所有实例共享同一张纹理与材质） */
   private readonly atlas: THREE.CanvasTexture;
   private readonly material: THREE.MeshBasicMaterial;
@@ -115,40 +71,11 @@ export class HitEffectChannel implements FxChannel {
   /** 待重烘焙（换日请求）：等所有实例播完再执行，避免正在播的特效突然变形状 */
   private pendingRebake = false;
 
-  constructor(scene: THREE.Scene, shapes: HitEffectShapeExport[], options?: { bakeSize?: number }) {
-    this.bakeSize = options?.bakeSize ?? DEFAULT_BAKE_SIZE;
-
-    // 导出形状 → 生成器可消费的 def（只做一次，所有实例共享）
-    this.defs = shapes.map((sh, i) => ({
-      id: i,
-      name: sh.name,
-      outline: sh.outline,
-      fill: sh.solid ?? { h: 0.55, s: 0.8, l: 0.6, a: 1 },
-      params: sh.params,
-    }));
-    for (const sh of shapes) {
-      if (sh.fillMode === 'ftx' && sh.ftx) this.ftxImages.set(sh.name, buildFtxImage(sh.ftx));
-      if (sh.residualLayer) this.residualImages.set(sh.name, buildResidualImage(sh.residualLayer));
-    }
-
-    // ★ 统一缩放基准：最大「轮廓跨度 × 最大外扩」，再加旋转余量（√2 + 10%）
-    let maxSpan = 1e-6;
-    for (const sh of shapes) {
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const p of sh.outline) {
-        if (p.x < minX) minX = p.x; if (p.y < minY) minY = p.y;
-        if (p.x > maxX) maxX = p.x; if (p.y > maxY) maxY = p.y;
-      }
-      const span = Math.max(maxX - minX, maxY - minY);
-      const maxExpand = Math.max(sh.params.expand.xMax, sh.params.expand.yMax);
-      maxSpan = Math.max(maxSpan, span * maxExpand);
-    }
-    const pad = 16;
-    this.fitScale = ((this.bakeSize - pad * 2) / (maxSpan * 1.42 * 1.1));
-    this.totalDuration = Math.max(...this.defs.map((d) => variantDuration(d)), 0.05);
-
-    // ---- 预烘焙图集：一次上传，播放期只换 UV ----
-    const atlasCanvas = this.bakeAtlas();
+  constructor(scene:THREE.Scene,shapes:HitEffectShapeExport[],options?:{bakeSize?:number;prepared?:PreparedHitAtlas;prepareAtlas?:(shapes:HitEffectShapeExport[],size:number)=>Promise<PreparedHitAtlas>;uploadAtlas?:(texture:THREE.Texture)=>void}){
+    this.bakeSize=options?.bakeSize??DEFAULT_BAKE_SIZE;this.shapes=shapes;this.prepareAtlas=options?.prepareAtlas;this.uploadAtlas=options?.uploadAtlas;
+    const baker=options?.prepared?null:new HitAtlasBaker(shapes,this.bakeSize,()=>document.createElement('canvas'));
+    this.totalDuration=options?.prepared?.duration??baker!.totalDuration;
+    const atlasCanvas=options?.prepared?canvasFromHitAtlas(options.prepared):baker!.bakeAtlas();
     this.atlas = new THREE.CanvasTexture(atlasCanvas);
     this.atlas.minFilter = THREE.LinearFilter;
     this.atlas.magFilter = THREE.LinearFilter;
@@ -182,6 +109,12 @@ export class HitEffectChannel implements FxChannel {
     }
   }
 
+  prewarm(pass:FxWarmupPass){
+    if(this.instances.some(i=>i.active))return;
+    for(const i of this.instances)i.mesh.visible=true;
+    try{pass.draw(this.instances.map(i=>i.group));}
+    finally{for(const i of this.instances)i.mesh.visible=false;}
+  }
   /** 借一个实例并播放；返回的句柄可直接当 EntityEffect 用 */
   spawn(x: number, y: number, z: number, worldSize = DEFAULT_WORLD_SIZE): FxHitHandle {
     let inst = this.instances.find((i) => !i.active);
@@ -245,6 +178,10 @@ export class HitEffectChannel implements FxChannel {
    *  ★ 为什么要等：图集是所有实例共享的，播到一半换图 → 正播的特效会突然变形状。 */
   requestRebake(): void {
     this.pendingRebake = true;
+    if(this.prepareAtlas&&!this.baking){
+      this.baking=true;this.readyRebake=null;
+      this.prepareAtlas(this.shapes,this.bakeSize).then(data=>{if(!this.disposed)this.readyRebake=data;}).catch(err=>{console.warn('[fx] atlas worker rebake failed',err);this.pendingRebake=false;}).finally(()=>this.baking=false);
+    }
   }
 
   update(dt:number,camera?:THREE.Camera,frame=new FxFrame(camera)):void {
@@ -263,8 +200,10 @@ export class HitEffectChannel implements FxChannel {
       if(index!==inst.lastFrame)this.applyUv(inst,index);
     }
     if(!this.pendingRebake||this.instances.some(i=>i.active))return;
+    if(this.prepareAtlas&&!this.readyRebake)return;
     this.pendingRebake=false;
-    const canvas=this.bakeAtlas();this.atlas.image=canvas;this.atlas.needsUpdate=true;
+    const canvas=this.readyRebake?canvasFromHitAtlas(this.readyRebake):new HitAtlasBaker(this.shapes,this.bakeSize,()=>document.createElement('canvas')).bakeAtlas();
+    this.readyRebake=null;this.atlas.image=canvas;this.atlas.needsUpdate=true;this.uploadAtlas?.(this.atlas);
   }
 
   dispose(): void {
@@ -275,8 +214,7 @@ export class HitEffectChannel implements FxChannel {
     this.instances.length = 0;
     this.material.dispose();
     this.atlas.dispose();
-    this.ftxImages.clear();
-    this.residualImages.clear();
+    this.disposed=true;this.readyRebake=null;
   }
 
   private makeHandle(id: number): FxHitHandle {
@@ -326,80 +264,4 @@ export class HitEffectChannel implements FxChannel {
     inst.lastFrame = frame;
   }
 
-  /** 一次性烘焙：ATLAS_VARIANTS 个随机变体 × ATLAS_FRAMES 帧 */
-  private bakeAtlas(): HTMLCanvasElement {
-    const S = this.bakeSize;
-    const canvas = document.createElement('canvas');
-    canvas.width = S * ATLAS_FRAMES;
-    canvas.height = S * ATLAS_VARIANTS;
-    const c2d = canvas.getContext('2d')!;
-    for (let v = 0; v < ATLAS_VARIANTS; v++) {
-      const seed = randomSeed();
-      const variants = this.defs.map((d, i) => generateVariant(d, shapeSeed(seed, i)));
-      for (let f = 0; f < ATLAS_FRAMES; f++) {
-        const t = (f / (ATLAS_FRAMES - 1)) * this.totalDuration;
-        this.drawInto(c2d, t, variants, f * S, v * S);
-      }
-    }
-    return canvas;
-  }
-
-  /** 在指定格子（左上角 ox,oy）烘焙一帧：所有形状叠加绘制 */
-  private drawInto(
-    c2d: CanvasRenderingContext2D,
-    t: number,
-    variants: EffectShapeVariant[],
-    ox: number,
-    oy: number,
-  ): void {
-    const S = this.bakeSize;
-    const s = this.fitScale;
-    for (let i = 0; i < this.defs.length; i++) {
-      const sh = this.defs[i];
-      const v = variants[i];
-      const pose = tickVariant(v, t, sh);
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const p of v.vertices) {
-        if (p.x < minX) minX = p.x; if (p.y < minY) minY = p.y;
-        if (p.x > maxX) maxX = p.x; if (p.y > maxY) maxY = p.y;
-      }
-      const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
-      c2d.save();
-      c2d.translate(ox + S / 2, oy + S / 2);
-      c2d.rotate(pose.angle);
-      c2d.scale(pose.scaleX, pose.scaleY);
-      c2d.translate(-cx * s, -cy * s);
-      c2d.beginPath();
-      v.vertices.forEach((p, j) => {
-        const px = p.x * s, py = p.y * s;
-        if (j === 0) c2d.moveTo(px, py); else c2d.lineTo(px, py);
-      });
-      c2d.closePath();
-      const ftxImg = this.ftxImages.get(sh.name);
-      const solid = this.defs[i].fill;
-      if (ftxImg) {
-        c2d.save();
-        c2d.clip();
-        c2d.imageSmoothingEnabled = false;
-        c2d.drawImage(ftxImg, 0, 0, S, S);
-        c2d.restore();
-      } else {
-        const [fr, fg, fb] = ftxHsl2rgb(solid.h, solid.s, solid.l);
-        c2d.fillStyle = `rgba(${Math.round(fr * 255)},${Math.round(fg * 255)},${Math.round(fb * 255)},${solid.a ?? 1})`;
-        c2d.fill();
-      }
-      const resImg = this.residualImages.get(sh.name);
-      if (resImg) {
-        c2d.save();
-        c2d.clip();
-        c2d.imageSmoothingEnabled = false;
-        c2d.drawImage(resImg, 0, 0, S, S);
-        c2d.restore();
-      }
-      c2d.strokeStyle = 'rgba(255,255,255,0.35)';
-      c2d.lineWidth = 1;
-      c2d.stroke();
-      c2d.restore();
-    }
-  }
 }
