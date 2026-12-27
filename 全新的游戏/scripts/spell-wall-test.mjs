@@ -74,6 +74,16 @@ assert.equal(w.count,0);assert.equal(w.visualCount,0);assert.equal(fx.frameCost.
 assert.equal(w.spawn(0,0,Math.PI/2,height),true);
 assert.equal(w.contains(1.5,0,0),true);assert.equal(w.contains(0,0,1.5),false);
 w.clear();assert.equal(w.count,0);assert.equal(w.speedScale(1.5,0,0),1);
+assert.equal(w.cast({x:-5,y:1,z:0},{x:0,y:0,z:0},0,height),true);
+assert.equal(w.flightCount,1);assert.equal(w.contains(0,0,1.5),false);
+w.advance(.4,regular);assert.equal(w.contains(0,0,1.5),false);
+w.advance(.46,regular);assert.equal(w.flightCount,0);assert.equal(w.contains(0,0,1.5),true);
+w.advance(29.98,regular);assert.equal(regular.burningCount,0);
+w.advance(.02,regular);assert.equal(regular.burningCount,12);
+w.clear();regular.clear();
+assert.equal(w.cast({x:-5,y:1,z:0},{x:0,y:0,z:0},0,height),true);
+w.clear();assert.equal(w.flightCount,0);assert.equal(w.contains(0,0,1.5),false);
+
 fx.dispose();console.log('Spell wall: item, card pool, two strips, rotated placement, enemy-only ticks, proxy, slow, non-extinguishable, visual leases, culling, expiry and reuse passed');
 `;
 const result=await build({stdin:{contents:code,loader:'ts',resolveDir:process.cwd()},loader:{'.wasm':'empty'},define:{'import.meta.env.DEV':'false'},bundle:true,platform:'node',format:'esm',write:false,logLevel:'error'});

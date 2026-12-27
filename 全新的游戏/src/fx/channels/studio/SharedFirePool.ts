@@ -11,7 +11,7 @@ const RADIUS=Math.hypot(WIDTH/2,HEIGHT/2);
 const SEEDS=[.137,.391,.782,.284,.913];
 // Stable seed-to-template hash; variation never flickers with camera or LOD.
 function hash(n:number){n=Math.imul((n>>>0)^0x9e3779b9,0x85ebca6b);n^=n>>>13;return n>>>0;}
-type Placement={id:number;active:boolean;visible:boolean;x:number;y:number;z:number;size:number;strength:number;variant:number;mirror:number};
+type Placement={id:number;active:boolean;visible:boolean;x:number;y:number;z:number;size:number;strength:number;variant:number;mirror:number;billboard:boolean;angle:number};
 const vert=`attribute float aStrength;
 varying vec2 vUv;varying float vStrength;
 void main(){vUv=uv;vStrength=aStrength;gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);}`;
@@ -46,8 +46,15 @@ class Template{
     const angle=frame.view?Math.atan2(frame.view.camX-p.x,frame.view.camZ-p.z):0;
     const heat=Math.max(0,Math.min(1,p.strength));
     const h=HEIGHT*p.size*(.2+.8*heat);
-    pos.set(p.x,p.y+BOTTOM*p.size+h/2,p.z);
-    rot.setFromAxisAngle(Y,angle);
+    if(p.billboard){
+      if(frame.view)rot.copy(frame.view.cameraQuaternion);else rot.identity();
+      rot.multiply(spin.setFromAxisAngle(Z,p.angle));
+      shift.set(0,BOTTOM*p.size+h/2,0).applyQuaternion(rot);
+      pos.set(p.x,p.y,p.z).add(shift);
+    }else{
+      pos.set(p.x,p.y+BOTTOM*p.size+h/2,p.z);
+      rot.setFromAxisAngle(Y,angle);
+    }
     size.set(WIDTH*p.size*p.mirror*(.55+.45*heat),h,1);
     matrix.compose(pos,rot,size);this.mesh.setMatrixAt(this.count,matrix);this.alpha.setX(this.count,heat*heat);
     this.count++;this.coverage+=frame.area(frame.pixels(p.x,p.y+CENTER*p.size,p.z,RADIUS*p.size));
@@ -96,7 +103,7 @@ class Template{
   }
   dispose(){for(const b of this.batches)b.dispose();this.target.dispose();this.mesh.removeFromParent();this.mesh.geometry.dispose();this.mesh.material.dispose();}
 }
-const Y=new THREE.Vector3(0,1,0),matrix=new THREE.Matrix4(),pos=new THREE.Vector3(),rot=new THREE.Quaternion(),size=new THREE.Vector3();
+const Y=new THREE.Vector3(0,1,0),Z=new THREE.Vector3(0,0,1),spin=new THREE.Quaternion(),shift=new THREE.Vector3(),matrix=new THREE.Matrix4(),pos=new THREE.Vector3(),rot=new THREE.Quaternion(),size=new THREE.Vector3();
 export class SharedFirePool{
   private readonly placements=new Set<Placement>();
   private readonly free:Placement[]=[];
@@ -109,19 +116,20 @@ export class SharedFirePool{
     const id=++this.sequence,h=hash(spec.seed??id),special=spec.groupId==='ifrit-spell-flame';
     const p=this.free.pop()??{} as Placement;
     Object.assign(p,{id,active:true,visible:false,x:spec.x,y:spec.y,z:spec.z,size:spec.scale??1,strength:1,
-      variant:special?3+h%2:h%3,mirror:(h&8)?-1:1});
+      variant:special?3+h%2:h%3,mirror:(h&8)?-1:1,billboard:spec.space==='billboard',angle:(spec.angle??0)*Math.PI/180});
     this.placements.add(p);
     const valid=()=>p.active&&p.id===id;
     return {kind:'studio',get active(){return valid();},get visible(){return valid()&&p.visible;},
       setPosition(x,y,z){if(valid()&&[x,y,z].every(Number.isFinite)){p.x=x;p.y=y;p.z=z;}},
       setStrength(v){if(valid()&&Number.isFinite(v))p.strength=Math.max(0,Math.min(1,v));},
+      setAngle(v){if(valid()&&Number.isFinite(v))p.angle=v*Math.PI/180;},
       dispose:()=>{if(valid())this.release(p);}};
   }
   update(dt:number,frame:FxFrame,regular:StudioGroup|undefined,special:StudioGroup){
     this.time+=Math.max(0,Number.isFinite(dt)?dt:0);
     for(const t of this.templates)t?.begin();
     for(const p of this.placements){
-      p.visible=p.strength>0&&frame.visible(p.x,p.y+CENTER*p.size,p.z,RADIUS*p.size);
+      p.visible=p.strength>0&&frame.visible(p.x,p.y+(p.billboard?0:CENTER*p.size),p.z,(RADIUS+(p.billboard?Math.abs(CENTER):0))*p.size);
       if(!p.visible)continue;
       const t=this.templates[p.variant]??(this.templates[p.variant]=new Template(this.scene,p.variant,this.cloud));t.add(p,frame);
     }

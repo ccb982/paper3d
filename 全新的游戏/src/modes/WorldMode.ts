@@ -632,6 +632,7 @@ export class WorldMode implements IGameMode {
     this.session = ctx.session;
     // Landing and environmental fires belong exclusively to this sortie/day.
     this.landingFire.beginDay(ctx.day);this.fireHazards.reset();this.spellWalls.clear();this.crystalFall.reset();
+    this.spellWalls.preloadPresentation(renderManager.fxRuntime,this.scene);
     this.bomberBursts.clear();
     this.onReturn = ctx.onReturn ?? null;
 
@@ -2601,7 +2602,7 @@ export class WorldMode implements IGameMode {
       && this.itemManager?.hasItem('player', this.selectedQuickItem, 1)) {
       if (this.selectedQuickItem === SPELL_WALL.itemId) {
         const aim=this.deployAimPoint(),p=this.player.position;
-        if(this.spellWalls.spawn(aim.x,aim.z,Math.atan2(aim.x-p.x,aim.z-p.z),(x,z)=>this.deploySurfaceAt(x,z,aim.y+1)))
+        if(this.spellWalls.cast({x:p.x,y:p.y+1.25,z:p.z},aim,Math.atan2(aim.x-p.x,aim.z-p.z),(x,z)=>this.deploySurfaceAt(x,z,aim.y+1)))
           this.itemManager.removeItem('player',SPELL_WALL.itemId,1);
         return;
       }

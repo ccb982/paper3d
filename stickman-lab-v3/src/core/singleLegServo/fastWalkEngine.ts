@@ -24,6 +24,7 @@ import {
   initTurnGeometry, planTurnFootstep, resolveTurnOptions, resolveTurnYawAuthority, rotYaw, turnLegHeading, turnStepCount, turnYawAtStep, turnYawDoubleLead, turnYawHold, turnYawSwing, turnYawSwingRange,
   type TurnGeometry, type WalkTurnOptions,
 } from '../walkServo/turnPlanner';
+import { allocatePlantedYaw, PLANTED_YAW_HIP_MAX } from '../walkServo/turnYaw';
 import { propose, PRI } from '../proposalBus';
 
 const envNum = (k: string, d: number): number => {
@@ -1039,27 +1040,43 @@ export class FastWalkEngine {
     let inPlaceDoublePos = this.ikPos;
     let inPlaceDoubleQ = this.ikQ;
     let inPlaceDoubleHeading = turnPlanHeading;
-    let doubleHipRollAdd = 0, doubleHipYawAdd = 0;
+    let doubleHipRollAdd = 0, doubleHipYawAdd = 0, doubleAnkleYawAdd = 0;
     let inPlaceHipDrive = false;
     if (inPlaceDouble && !standDelegateDouble && envNum('SQC_FAST_TURN_DOUBLE_HIP_DRIVE', 0) !== 0) {
-      // 站立平衡基元验证过的命令方式：双脚锚点由实测骨盆 IK 保持不动，
-      // 命令层对双侧髋 roll/yaw 的 qRef 做限幅 PD 偏置：
-      // 髋 roll 移 COM 到新支撑脚支撑内缘；髋 yaw 把躯干转到计划 heading。
+      // 站立基元验证过的命令方式（PD 仍唯一执行器）：
+      //   · 骨盆平移：IK 目标跟随 turnRef.pos（双支撑换重轨迹），限幅 leadP
+      //   · 髋/踝 yaw：命令层 allocatePlantedYaw 给出同向助力目标，直接做髋/踝 yaw qRef 偏置
+      //   · COM 横向：按实际躯干 yaw 的局部左向闭环绕重（髋 roll qRef 偏置，带速度阻尼）
       inPlaceHipDrive = true;
-      inPlaceDoublePos = hip;
+      const leadP = Math.max(0.005, envNum('SQC_FAST_TURN_DOUBLE_LEAD', 0.06));
+      inPlaceDoublePos = [
+        hip[0] + clamp(this.ikPos[0] - hip[0], -leadP, leadP),
+        hip[1],
+        hip[2] + clamp(this.ikPos[2] - hip[2], -leadP, leadP),
+      ];
       inPlaceDoubleQ = pq;
       inPlaceDoubleHeading = turnActualHeading;
-      const psi = turnRef ? turnRef.psi : turnPlanHeading;
-      const lx = Math.sin(psi), lz = Math.cos(psi);
+      const yawNow = pelvisAngles[1];
+      const lx = Math.sin(yawNow), lz = Math.cos(yawNow);
       const target = turnRef ? turnRef.pos : { x: st.comX, z: st.comZ };
       const errLeft = (target.x - st.comX) * lx + (target.z - st.comZ) * lz;
+      const comLeftVel = st.comVX * lx + st.comVZ * lz;
       const kShift = Math.max(0, envNum('SQC_FAST_TURN_HIP_SHIFT_K', 2.0));
+      const kdShift = Math.max(0, envNum('SQC_FAST_TURN_HIP_SHIFT_KD', 0.18));
       const maxShift = Math.max(0.01, envNum('SQC_FAST_TURN_HIP_SHIFT_MAX', 0.10));
-      doubleHipRollAdd = clamp(kShift * errLeft, -maxShift, maxShift);
-      const yawErr = turnRef ? Math.atan2(Math.sin(pelvisAngles[1] - turnRef.qYaw), Math.cos(pelvisAngles[1] - turnRef.qYaw)) : 0;
-      const kYaw = Math.max(0, envNum('SQC_FAST_TURN_HIP_YAW_K', 1.5));
-      const maxYaw = Math.max(0.02, envNum('SQC_FAST_TURN_HIP_YAW_MAX', 0.25));
-      doubleHipYawAdd = clamp(kYaw * yawErr, -maxYaw, maxYaw);
+      doubleHipRollAdd = clamp(kShift * errLeft - kdShift * comLeftVel, -maxShift, maxShift);
+      const yawDelta = turnRef
+        ? Math.atan2(Math.sin(turnRef.qYaw - yawNow), Math.cos(turnRef.qYaw - yawNow))
+        : 0;
+      const authority = this.turnGeom?.authority;
+      const alloc = allocatePlantedYaw({
+        desiredTorsoYawDelta: yawDelta,
+        ankleShare: authority?.ankleShare ?? 0.2,
+        ankleMax: authority?.ankleMax ?? 0.14,
+        hipMax: Math.min(PLANTED_YAW_HIP_MAX, Math.max(0.02, envNum('SQC_FAST_TURN_HIP_YAW_MAX', 0.63))),
+      });
+      doubleHipYawAdd = alloc.hipDelta;
+      doubleAnkleYawAdd = alloc.ankleDelta;
     } else if (inPlaceHoldMode) {
       inPlaceDoublePos = hip;
       inPlaceDoubleQ = pq;
@@ -1509,7 +1526,8 @@ export class FastWalkEngine {
           reachError: stanceSolution.reachError,
           angles: [
             [a[0]![0]! + doubleHipRollAdd, a[0]![1]! + doubleHipYawAdd, a[0]![2]!],
-            a[1]!, a[2]!,
+            a[1]!,
+            [a[2]![0]!, a[2]![1]! + doubleAnkleYawAdd, a[2]![2]!],
           ],
         };
       }
@@ -1718,6 +1736,19 @@ export class FastWalkEngine {
     const finalAlloc = stage2 ? allocAtTurn(pX, pZ) : baseAlloc;
     const wrenches = finalAlloc.wrenches;
     const totalCop = finalAlloc.total;
+    if (this.turnMode) {
+      (globalThis as { __SQC_FAST_TURN_COP?: unknown }).__SQC_FAST_TURN_COP = {
+        t: +this.t.toFixed(3), mode: this.mode, completed: this.completedSteps,
+        pDes: [+pX.toFixed(3), +pZ.toFixed(3)], cop: [+totalCop.x.toFixed(3), +totalCop.z.toFixed(3)],
+        w: wrenches.map((q) => ({
+          s: q.side, sh: +q.share.toFixed(3), cop: [+q.cop.x.toFixed(3), +q.cop.z.toFixed(3)],
+        })),
+        feet: st.feet.map((f) => ({
+          c: f.contact ? 1 : 0, fz: +f.fz.toFixed(0), x: +f.footX.toFixed(3), z: +f.footZ.toFixed(3),
+          cop: [+f.copX.toFixed(3), +f.copZ.toFixed(3)],
+        })),
+      };
+    }
     if (stage2) {
       const approvedX = finalAlloc.total.x - baseAlloc.total.x;
       const approvedZ = finalAlloc.total.z - baseAlloc.total.z;
@@ -1845,7 +1876,8 @@ export class FastWalkEngine {
             reachError: solBase.reachError,
             angles: [
               [solBase.angles[0]![0]! + doubleHipRollAdd, solBase.angles[0]![1]! + doubleHipYawAdd, solBase.angles[0]![2]!],
-              solBase.angles[1]!, solBase.angles[2]!,
+              solBase.angles[1]!,
+              [solBase.angles[2]![0]!, solBase.angles[2]![1]! + doubleAnkleYawAdd, solBase.angles[2]![2]!],
             ] as [V3, V3, V3],
           }
         : solBase;

@@ -12,10 +12,14 @@ export interface TrailVisualSource {
   readonly isActive:boolean;
   readonly position:{x:number;y:number;z:number};
   readonly velocity:{x:number;y:number;z:number};
+  /** Optional visual-only variation; ordinary smoke trails keep their existing look. */
+  readonly smokeScale?:number;
+  readonly smokeOpacity?:number;
+  readonly smokeDensity?:number;
 }
 type Sources=()=>Iterable<TrailVisualSource>;
 const CAP=256,INTERVAL=.055;
-type Puff={x:number;y:number;z:number;vx:number;vy:number;vz:number;born:number;life:number;scale:number;seed:number;angle:number};
+type Puff={x:number;y:number;z:number;vx:number;vy:number;vz:number;born:number;life:number;scale:number;seed:number;angle:number;opacity:number;density:number};
 const attrs=['aPose','aColor','aStyle','aTime','aPowerWarp','aRig','aRig2'] as const;
 export class StudioSmokeTrail {
   private readonly sources=new Set<Sources>();
@@ -73,7 +77,7 @@ export class StudioSmokeTrail {
       this.puffs.push({x:p.x-v.x/speed*.45+(Math.random()-.5)*.18,y:p.y-v.y/speed*.45+(Math.random()-.5)*.18,
         z:p.z-v.z/speed*.45+(Math.random()-.5)*.18,vx:-v.x*.07+(Math.random()-.5)*.5,
         vy:.18+Math.random()*.30,vz:-v.z*.07+(Math.random()-.5)*.5,born:this.time,life:.9+Math.random()*.5,
-        scale:.7+Math.random()*.5,seed:Math.random(),angle:(Math.random()-.5)*1.1});
+        scale:(.7+Math.random()*.5)*(s.smokeScale??1),seed:Math.random(),angle:(Math.random()-.5)*1.1,opacity:s.smokeOpacity??1,density:s.smokeDensity??1});
     }
     this.visible.length=0;
     const damp=Math.pow(.5,dt/.4);
@@ -123,12 +127,12 @@ export class StudioSmokeTrail {
       attr('aWorldRight').setXYZ(i,right.x,right.y,right.z);attr('aWorldUp').setXYZ(i,up.x,up.y,up.z);attr('aReleaseSeed').setX(i,p.seed);
       attr('aPose').setXYZW(i,0,0,p.scale*Math.cos(p.angle),p.scale*Math.sin(p.angle));
       // Color/density overrides are instance data, not a new smoke unit.
-      attr('aColor').setXYZW(i,.54,.56,.59,l.opacity*.58);
+      attr('aColor').setXYZW(i,.54,.56,.59,Math.min(1,l.opacity*.58*p.opacity));
       attr('aStyle').setXYZW(i,l.shape,l.width,l.warp,l.cloud);
       attr('aTime').setXYZW(i,p.born,p.born+p.life,l.tint,p.seed);
       attr('aPowerWarp').setXYZW(i,l.power,WARP_MODES[l.warpMode??DEFAULT_WARP].id,0,l.residualGain??1);
       attr('aRig').setXYZW(i,0,0,0,0);
-      attr('aRig2').setXYZW(i,0,0,0,(l.smokeDensity??1)*.65);
+      attr('aRig2').setXYZW(i,0,0,0,(l.smokeDensity??1)*.65*p.density);
     }
     for(const name of [...attrs,'aWorldOrigin','aWorldRight','aWorldUp','aReleaseSeed']){
       const a=attr(name);a.clearUpdateRanges();a.addUpdateRange(0,accepted.length*a.itemSize);a.needsUpdate=true;

@@ -77,6 +77,8 @@ export interface FxStudioHandle extends FxHandle {
   setPosition(x:number,y:number,z:number):void;
   /** Instance-only intensity (0..1); no shader recompilation. */
   setStrength(strength:number):void;
+  /** Optional orientation for shared procedural billboards (degrees). */
+  setAngle?(angle:number):void;
 }
 export type FxSpawnSpec = FxExplosionSpec | FxPickupGlowSpec | FxBeamSpec | FxHitSpec | FxStudioSpec;
 

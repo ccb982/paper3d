@@ -157,6 +157,7 @@ while (w.clock - startedAt < limit + 30) {
       })(),
       stand: (globalThis as { __SQC_STAND_V2?: unknown }).__SQC_STAND_V2 ?? null,
       standStartDbg: (globalThis as { __SQC_FAST_TURN_STAND_START?: unknown }).__SQC_FAST_TURN_STAND_START ?? null,
+      turnCop: (globalThis as { __SQC_FAST_TURN_COP?: unknown }).__SQC_FAST_TURN_COP ?? null,
     });
     if (t.length > 500) t.shift();
   }
