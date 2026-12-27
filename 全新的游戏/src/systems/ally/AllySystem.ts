@@ -99,7 +99,17 @@ export class AllySystem {
     return n;
   }
 
-  /** 全部退役（登船 = despawned；退出模式 = mode_cleanup） */
+  /** 起飞只收起随行友军；常驻地图对象原位休眠，继续纳入存档。 */
+  suspendForTravel():void {
+    const retained:AllyBase[]=[];
+    for(const a of [...this.list]){
+      if(a instanceof GroundStationaryAlly&&a.slotIndex<0&&!a.dead&&a.hp>0){a.sleep();retained.push(a);}
+      else a.retire('despawned');
+    }
+    this.list=retained;
+  }
+
+  /** 全部退役（退出模式 = mode_cleanup） */
   disposeAll(reason: RetireReason = 'despawned'): void {
     for (const a of this.list) a.retire(reason);
     this.list = [];

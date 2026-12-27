@@ -1,0 +1,13 @@
+<!doctype html><html><meta charset="utf-8"><title>World space placement preview QA</title><style>body{margin:0;background:#151a23;color:white;font:14px sans-serif}nav{padding:8px}</style><nav id="status">Testing</nav><script type="module">
+import * as THREE from 'three';import {DeployPreview} from './src/services/fx/DeployPreview';import {FxRuntime} from './src/fx';
+const scene=new THREE.Scene();scene.background=new THREE.Color('#252c34');const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});renderer.setSize(820,480);document.body.append(renderer.domElement);
+let links=0,errors=0;const gl=renderer.getContext(),real=gl.linkProgram;gl.linkProgram=function(p){links++;return real.call(this,p)};renderer.debug.onShaderError=()=>errors++;
+const camera=new THREE.PerspectiveCamera(48,820/480,.1,100);camera.position.set(-6,5,9);camera.lookAt(3,1.6,0);camera.updateMatrixWorld(true);
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(48,48),new THREE.MeshBasicMaterial({color:'#41464a'}));ground.rotation.x=-Math.PI/2;scene.add(ground);
+const character=new THREE.Mesh(new THREE.CapsuleGeometry(.38,.9,4,8),new THREE.MeshBasicMaterial({color:'#647795'}));character.position.set(-4,.8,0);scene.add(character);renderer.render(scene,camera);
+const fx=new FxRuntime({scene,renderer});const p=new DeployPreview(scene,fx);const base=links;
+const arc={from:{x:-3.5,y:1.25,z:0},to:{x:8,y:.18,z:0},duration:1.2,lift:2.8};p.showArc(arc,0x8fdcff);const points=scene.getObjectByName('DeployItemArcPreview');renderer.render(scene,camera);
+const pos=points.geometry.getAttribute('position'),before=Array.from(pos.array),dotLinks=links-base;camera.position.set(0,8,18);camera.lookAt(2,2,0);camera.updateMatrixWorld(true);renderer.render(scene,camera);
+const stable=before.every((v,i)=>v===pos.array[i]),anchored=Math.abs(pos.getX(0)-arc.from.x)<1e-6&&Math.abs(pos.getY(0)-arc.from.y)<1e-6&&Math.abs(pos.getZ(24)-arc.to.z)<1e-6&&Math.abs(pos.getX(24)-arc.to.x)<1e-6;
+const results={points:points.isPoints,world:points.parent===scene,stable,anchored,dotLinks,depth:points.material.depthTest&&!points.material.depthWrite,visible:points.visible,errors,ready:true};Object.assign(document.body.dataset,results);document.querySelector('#status').textContent=JSON.stringify(results);
+</script></html>

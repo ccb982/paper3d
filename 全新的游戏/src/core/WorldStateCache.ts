@@ -13,7 +13,8 @@
 //     · walls       玩家城墙 / 墙
 //     · enemyWalls  敌人施工的掩体/墙（**独立记录**：不占玩家墙上限、不吃玩家墙光环；
 //                   实体类型 EnemyCoverEntity）
-//     · allies      召唤友军（仅祖宗：留存回位+休眠，接触唤醒；无人机跟随玩家不入缓存；出击槽友军由配装重建）
+//     · allies      召唤友军（祖宗：留存回位+休眠，接触唤醒；跟随无人机由配装重建）
+//     · turrets     地图常驻的莱伊、提丰及合体形态（同种子、原位留存）
 //
 // 写入时机：WorldMode exit / beforeunload / 周期自动保存（15s）
 // 清理：LRU 保留最近 MAX_ENTRIES 份；删档 clearWorldStates()
@@ -43,6 +44,14 @@ export interface AllyRec {
   stationaryBaseY?: number;
 }
 
+/** 地图常驻放置物：保留原形态、原位和当前耐久，旧档缺省为空。 */
+export interface TurretRec {
+  kind: 'dryer' | 'washer' | 'merged';
+  x: number; y: number; z: number;
+  hp: number; maxHp: number;
+  stationaryBaseY: number;
+}
+
 /** 地图标记记录 */
 export interface MarkerRec {
   x: number; z: number;
@@ -60,6 +69,7 @@ export interface WorldStateData {
   /** ★ 敌人施工的掩体/墙（独立记录；与玩家墙分开存档） */
   enemyWalls: WallRec[];
   allies: AllyRec[];
+  turrets: TurretRec[];
   /** ★ 小地图已探索记忆（持久；每天只换出生点） */
   explored?: ExploredMaskState | null;
   /** ★ 玩家地图标记（跨模式/跨天保留） */
@@ -76,6 +86,7 @@ interface WorldStateRec {
   /** ★ 敌人墙（旧档无此字段 → 空数组；旧的混存记录在恢复时按 owner 分流） */
   enemyWalls?: WallRec[];
   allies: AllyRec[];
+  turrets?: TurretRec[];
   markers: MarkerRec[];
   explored?: {
     x0: number; z0: number; w: number; h: number;
@@ -211,6 +222,7 @@ export function saveWorldState(data: WorldStateData): void {
       walls: data.walls,
       enemyWalls: data.enemyWalls,
       allies: data.allies,
+      turrets: data.turrets,
       markers: data.markers,
       explored: ex ? {
         x0: ex.x0, z0: ex.z0, w: ex.w, h: ex.h,
@@ -268,6 +280,7 @@ export function loadWorldState(seed: number): WorldStateData | null {
       walls: rec.walls ?? [],
       enemyWalls: rec.enemyWalls ?? [],
       allies: rec.allies ?? [],
+      turrets: Array.isArray(rec.turrets) ? rec.turrets.filter(t=>t&&['dryer','washer','merged'].includes(t.kind)&&[t.x,t.y,t.z,t.hp,t.maxHp,t.stationaryBaseY].every(Number.isFinite)&&t.hp>0&&t.maxHp>0) : [],
       markers: rec.markers ?? [],
       explored: ex ? {
         x0: ex.x0, z0: ex.z0, w: ex.w, h: ex.h,

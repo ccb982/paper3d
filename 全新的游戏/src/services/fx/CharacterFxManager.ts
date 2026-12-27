@@ -220,9 +220,11 @@ export class CharacterFxManager {
   static beginPrewarm(assets: readonly unknown[], frameIndex = 0): number {
     const inst = CharacterFxManager.instance;
     if (!inst?.scene || !inst.renderer) return 0;
-    inst.prewarmQueue.length = 0;
-    inst.prewarmFrameIndex = frameIndex;
-    inst.prewarmStats = { created: 0, bytes: 0, rawPx: 0 };
+    // 同日补注册资产可能发生在已有预热任务期间，不能清掉已排队的实例。
+    if (inst.prewarmQueue.length === 0) {
+      inst.prewarmFrameIndex = frameIndex;
+      inst.prewarmStats = { created: 0, bytes: 0, rawPx: 0 };
+    }
     for (const asset of assets) {
       const a = asset as {
         createDeathFluidEffect?: unknown;
@@ -281,7 +283,7 @@ export class CharacterFxManager {
 
   /**
    * ★★ 基地按天烘焙（用户 2026-12-07）：清旧图集 + 入队（每资产 3 档）。
-   *  同一天重复调用 = 空操作。真正推进由 `bakeClipStep()` 每帧做 1~2 帧。
+   *  同一天重复资产去重；Worker 后续加载的新资产仍可追加。`bakeClipStep()` 每帧做 1~2 帧。
    *  ★ BaseMode 调用：进入基地时调本函数，update 里调 `bakeClipStep()`。
    * @returns 待烘图集数
    */
@@ -289,19 +291,18 @@ export class CharacterFxManager {
     if (!BAKE_DEATH) return 0;
     const inst = CharacterFxManager.instance;
     if (!inst?.renderer) return 0;
-    if (day === inst.clipsDay) return inst.bakeQueue.length + (inst.bakeJob ? 1 : 0);
-    inst.resetClipsOwned();
-    inst.clipsDay = day;
-    for (const asset of assets) {
-      const a = asset as { createDeathFluidEffect?: unknown; getFluidFrame?: unknown };
-      if (typeof a.createDeathFluidEffect !== 'function') continue;
-      if (typeof a.getFluidFrame !== 'function') continue;
-      inst.clips.set(asset, new Array(DEATH_VARIANTS.length).fill(null));
-      for (let vi = 0; vi < DEATH_VARIANTS.length; vi++) {
-        inst.bakeQueue.push({ asset, variantIndex: vi, variant: DEATH_VARIANTS[vi]! });
-      }
+    // 基地先显示、敌军素材后台加载：空名册不可锁定当日烘焙。
+    const valid=assets.filter(asset=>{const a=asset as {createDeathFluidEffect?:unknown;getFluidFrame?:unknown}|null;return typeof a?.createDeathFluidEffect==='function'&&typeof a.getFluidFrame==='function';});
+    if(!valid.length)return inst.bakeQueue.length+(inst.bakeJob?1:0);
+    if(day!==inst.clipsDay){inst.resetClipsOwned();inst.clipsDay=day;}
+    for(const asset of valid){
+      if(inst.clips.has(asset))continue; // 同一素材同一天仅入队一次
+      inst.clips.set(asset,new Array(DEATH_VARIANTS.length).fill(null));
+      for(let vi=0;vi<DEATH_VARIANTS.length;vi++)inst.bakeQueue.push({asset,variantIndex:vi,variant:DEATH_VARIANTS[vi]!});
     }
-    return inst.bakeQueue.length;
+    // 先确保不同兵种各有一份黑烟，再补其它变体，减少过早出击时的空白。
+    inst.bakeQueue.sort((a,b)=>a.variantIndex-b.variantIndex);
+    return inst.bakeQueue.length+(inst.bakeJob?1:0);
   }
 
   /** ★★ 基地每帧推进烘焙：只烘 1~2 帧（<1ms），几乎无额外开销。返回剩余份数 */

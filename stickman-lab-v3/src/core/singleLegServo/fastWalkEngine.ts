@@ -202,6 +202,7 @@ export class FastWalkEngine {
   private readonly turnInput: WalkTurnOptions | null;
   private turnGeom: TurnGeometry | null = null;
   private turnDoubleStart: P2 | null = null;
+  private turnReanchorStep = -1;
   private turnStand: StandServoCommand | null = null;
   private turnStandPrimed = false;
   private footHalfX = 0.143;
@@ -320,6 +321,7 @@ export class FastWalkEngine {
       this.footLocalW = clamp((-st * this.footHalfX + ct * this.footHalfZ) / c2, 0.02, 0.15);
     }
     this.turnDoubleStart = null;
+    this.turnReanchorStep = -1;
     this.turnStandPrimed = false;
     this.turnStand?.stopTurn();
     this.turnStand?.reset();
@@ -545,9 +547,10 @@ export class FastWalkEngine {
             const fx = fm && fm.contact ? fm.footX : newF.x;
             const fz = fm && fm.contact ? fm.footZ : newF.z;
             const kdC = Math.max(0, envNum('SQC_FAST_TURN_COM_CENTER_KD', 0.12));
+            const capC = Math.max(0.01, envNum('SQC_FAST_TURN_COM_CENTER_CLAMP', 0.10));
             P = {
-              x: P.x + clamp(kCenter * (fx - com.x) - kdC * (com.vx ?? 0), -0.06, 0.06),
-              z: P.z + clamp(kCenter * (fz - com.z) - kdC * (com.vz ?? 0), -0.06, 0.06),
+              x: P.x + clamp(kCenter * (fx - com.x) - kdC * (com.vx ?? 0), -capC, capC),
+              z: P.z + clamp(kCenter * (fz - com.z) - kdC * (com.vz ?? 0), -capC, capC),
             };
           }
         }
@@ -767,8 +770,24 @@ export class FastWalkEngine {
     const frameSwing = this.swing;
     const sf = st.feet[frameStance === 'l' ? 0 : 1]!;
     const wf = st.feet[frameSwing === 'l' ? 0 : 1]!;
-    const anchorStance = this.anchors[frameStance]!;
+    let anchorStance = this.anchors[frameStance]!;
     const anchorSwing = this.anchors[frameSwing]!;
+    // 转向双支撑重锚：触地瞬间确认的锚点可能落在尚在滑动/倾斜的脚上（实测可漂 2~9cm），
+    // 等新支撑脚真正承重(>=25%)且放平(≤12°)后，用当前实测脚位/朝向重记锚点；
+    // 否则双支撑的内缘目标/局部脚掌门控全程与真实脚位错位（大 yaw 时 COM 被拉到脚掌外）。
+    if (this.turnMode && this.mode === 'double' && envNum('SQC_FAST_TURN_REANCHOR', 0) !== 0
+      && this.turnReanchorStep !== this.completedSteps
+      && sf.contact && sf.fz >= envNum('SQC_FAST_TURN_REANCHOR_FZ', 0.25) * weight
+      && sf.footTilt <= envNum('SQC_FAST_TURN_REANCHOR_TILT', 12) * DEG) {
+      const fb = part('foot_' + frameStance);
+      this.anchors[frameStance] = this.footAnchor(frameStance, sf, fb.rotation(), this.t);
+      anchorStance = this.anchors[frameStance]!;
+      this.turnReanchorStep = this.completedSteps;
+      (globalThis as { __SQC_FAST_TURN_REANCHOR?: unknown }).__SQC_FAST_TURN_REANCHOR = {
+        t: +this.t.toFixed(3), step: this.completedSteps, side: frameStance,
+        x: +sf.footX.toFixed(3), z: +sf.footZ.toFixed(3), tilt: +(sf.footTilt / DEG).toFixed(1),
+      };
+    }
     const stanceLegJoints = anchorStance.joints;
     const swingLegJoints = anchorSwing.joints;
     // 启动/第一步专用档：强动量 + 更高速度/DCM 跟踪增益 + 更宽的触地捕获余量。
@@ -1073,6 +1092,7 @@ export class FastWalkEngine {
     let inPlaceDoubleQ = this.ikQ;
     let inPlaceDoubleHeading = turnPlanHeading;
     let doubleHipRollAdd = 0, doubleHipYawAdd = 0, doubleAnkleYawAdd = 0;
+    let doubleYawHipAdd = 0, doubleYawAnkleAdd = 0;
     let inPlaceHipDrive = false;
     if (inPlaceDouble && !standDelegateDouble && envNum('SQC_FAST_TURN_DOUBLE_HIP_DRIVE', 0) !== 0) {
       // 站立基元验证过的命令方式（PD 仍唯一执行器）：
@@ -1140,6 +1160,21 @@ export class FastWalkEngine {
       const dyc = clamp(dy, -leadY, leadY);
       inPlaceDoubleQ = qMul(qFromRotVec(0, dyc, 0), pq);
       inPlaceDoubleHeading = turnActualHeading + dyc;
+      // 命令层 yaw 闭环补正：IK/踝在双支撑被脚底摩擦卡住时（如 CW 过转超 lead），
+      // 用 allocatePlantedYaw 把剩余 yaw 误差分给髋/踝 yaw qRef（PD 出力）。
+      const assistYaw = Math.max(0, envNum('SQC_FAST_TURN_DOUBLE_YAW_ASSIST', 0));
+      if (assistYaw > 0 && turnRef) {
+        const desired = Math.atan2(Math.sin(turnRef.qYaw - pelvisAngles[1]), Math.cos(turnRef.qYaw - pelvisAngles[1]));
+        const auth = this.turnGeom?.authority;
+        const allocYaw = allocatePlantedYaw({
+          desiredTorsoYawDelta: desired * assistYaw,
+          ankleShare: auth?.ankleShare ?? 0.2,
+          ankleMax: auth?.ankleMax ?? 0.14,
+          hipMax: Math.min(PLANTED_YAW_HIP_MAX, 0.45),
+        });
+        doubleYawHipAdd = allocYaw.hipDelta;
+        doubleYawAnkleAdd = allocYaw.ankleDelta;
+      }
     }
     const comX = st.comX, comY = st.comY, comZ = st.comZ;
     const comVX = st.comVX, comVY = st.comVY, comVZ = st.comVZ;
@@ -1562,6 +1597,16 @@ export class FastWalkEngine {
             [a[2]![0]!, a[2]![1]! + doubleAnkleYawAdd, a[2]![2]!],
           ],
         };
+      } else if (doubleYawHipAdd !== 0 || doubleYawAnkleAdd !== 0) {
+        const a = stanceSolution.angles;
+        stanceSolution = {
+          reachError: stanceSolution.reachError,
+          angles: [
+            [a[0]![0]!, a[0]![1]! + doubleYawHipAdd, a[0]![2]!],
+            a[1]!,
+            [a[2]![0]!, a[2]![1]! + doubleYawAnkleAdd, a[2]![2]!],
+          ],
+        };
       }
       swingSolution = null;
     }
@@ -1926,7 +1971,16 @@ export class FastWalkEngine {
               [solBase.angles[2]![0]!, solBase.angles[2]![1]! + doubleAnkleYawAdd, solBase.angles[2]![2]!],
             ] as [V3, V3, V3],
           }
-        : solBase;
+        : (doubleYawHipAdd !== 0 || doubleYawAnkleAdd !== 0)
+          ? {
+              reachError: solBase.reachError,
+              angles: [
+                [solBase.angles[0]![0]!, solBase.angles[0]![1]! + doubleYawHipAdd, solBase.angles[0]![2]!],
+                solBase.angles[1]!,
+                [solBase.angles[2]![0]!, solBase.angles[2]![1]! + doubleYawAnkleAdd, solBase.angles[2]![2]!],
+              ] as [V3, V3, V3],
+            }
+          : solBase;
       const heldAngles = (this.mode === 'double' || this.mode === 'hold') && stage2
         ? (() => {
             const g2 = envNum('SQC_FAST_STAGE2_POSTURE_GAIN', 0.2);
@@ -1994,17 +2048,26 @@ export class FastWalkEngine {
       // 就宣告 standing，随后蹲下预对齐阶段直接后倒（“行走后蹲起爆”）。急停(slipStop)才保留放宽。
       const stopGate = this.stopRequested || this.slipStop;
       // 交接给 StandCommand 前把 COM 收回双支撑中心且速度基本归零；否则站立首秒的残余速度会变成 5~8cm 漂移。
-      const centerLimit = this.slipStop ? 0.08 : this.stopRequested ? envNum('SQC_FAST_STOP_READY_CENTER', 0.035) : envNum('SQC_FAST_STAND_READY_CENTER', 0.015);
-      const speedLimit = this.slipStop ? 0.45 : this.stopRequested ? envNum('SQC_FAST_STOP_READY_SPEED', 0.04) : envNum('SQC_FAST_STAND_READY_SPEED', 0.06);
+      const centerLimit = this.slipStop ? 0.08
+        : this.turnMode ? envNum('SQC_FAST_TURN_READY_CENTER', 0.012)
+          : this.stopRequested ? envNum('SQC_FAST_STOP_READY_CENTER', 0.035) : envNum('SQC_FAST_STAND_READY_CENTER', 0.015);
+      const speedLimit = this.slipStop ? 0.45
+        : this.turnMode ? envNum('SQC_FAST_TURN_READY_SPEED', 0.02)
+          : this.stopRequested ? envNum('SQC_FAST_STOP_READY_SPEED', 0.04) : envNum('SQC_FAST_STAND_READY_SPEED', 0.06);
       const centerOk = centerErr <= centerLimit;
+      const turnReadyOk = !this.turnMode
+        || (Math.abs(omega.y) <= envNum('SQC_FAST_TURN_READY_YAW_RATE', 0.15)
+          && sf.footTilt < envNum('SQC_FAST_TURN_READY_FOOT_TILT', 8) * DEG
+          && wf.footTilt < envNum('SQC_FAST_TURN_READY_FOOT_TILT', 8) * DEG);
       const standUpOk = sf.contact && wf.contact
         && Math.abs(st.comY - this.comY0) <= (stopGate ? 0.30 : envNum('SQC_FAST_STAND_READY_COM_TOL', 0.03))
         && Math.hypot(st.comVX, st.comVZ) <= speedLimit
         && Math.abs(st.comVY) <= (stopGate ? 0.45 : 0.12)
         && Math.abs(pelvisLocalAngles[0]) < (stopGate ? 0.30 : 0.20) && Math.abs(pelvisLocalAngles[2]) < (stopGate ? 0.30 : 0.20)
-        && centerOk;
+        && centerOk && turnReadyOk;
       this.holdRiseStableT = standUpOk ? this.holdRiseStableT + dt : 0;
-      if (this.holdRiseStableT >= envNum('SQC_FAST_STAND_READY_T', 0.15)) {
+      const readyT = this.turnMode ? envNum('SQC_FAST_TURN_READY_T', 0.35) : envNum('SQC_FAST_STAND_READY_T', 0.15);
+      if (this.holdRiseStableT >= readyT) {
         if (!this.standHandoffReady) this.releaseArms();
         this.standHandoffReady = true;
       }

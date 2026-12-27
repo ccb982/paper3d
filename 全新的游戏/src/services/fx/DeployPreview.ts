@@ -9,6 +9,19 @@
 
 import * as THREE from 'three';
 import {type DeployItemArc,sampleDeployArc} from './DeployItemArc';
+import type {FxRuntime} from '../../fx';
+import {prepareWorldTransparentMaterial} from '../render/WorldWaterClip';
+
+// Soft round glyph, shared for every preview point. No camera-space overlay.
+function makeArcDotTexture():THREE.DataTexture{
+  const size=32,data=new Uint8Array(size*size*4);
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    const r=Math.hypot((x+.5-size*.5)/(size*.5),(y+.5-size*.5)/(size*.5));
+    const t=Math.max(0,Math.min(1,(1-r)/.36)),i=(y*size+x)*4;
+    data[i]=data[i+1]=data[i+2]=255;data[i+3]=Math.round(255*t*t*(3-2*t));
+  }
+  const texture=new THREE.DataTexture(data,size,size);texture.minFilter=texture.magFilter=THREE.LinearFilter;texture.needsUpdate=true;return texture;
+}
 
 function makeFlatDisc(radius: number, color: number, opacity: number): THREE.Mesh {
   const geo = new THREE.CircleGeometry(radius, 40);
@@ -41,10 +54,10 @@ export class DeployPreview {
   private readonly ring: THREE.Mesh;
   private readonly rectPlane: THREE.Mesh;
   private readonly rectEdge: THREE.LineSegments;
-  private readonly arcLine:THREE.Line<THREE.BufferGeometry,THREE.LineBasicMaterial>;
+  private readonly arcLine:THREE.Points<THREE.BufferGeometry,THREE.PointsMaterial>;
   private readonly arcPoint=new THREE.Vector3();
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene,fx?:FxRuntime|null) {
     // 祖宗：蓝圈
     this.disc = makeFlatDisc(1.6, 0x66ccff, 0.18);
     this.ring = makeRing(1.6, 0.12, 0x8fdcff);
@@ -61,10 +74,16 @@ export class DeployPreview {
     this.rectGroup.add(this.rectPlane, this.rectEdge);
     const route=new THREE.BufferGeometry();
     route.setAttribute('position',new THREE.BufferAttribute(new Float32Array(25*3),3).setUsage(THREE.DynamicDrawUsage));
-    this.arcLine=new THREE.Line(route,new THREE.LineBasicMaterial({color:0xffdfb0,transparent:true,opacity:.53,depthWrite:false,depthTest:true}));
+    const colors=new Float32Array(25*4);
+    for(let i=0;i<25;i++){colors[i*4]=colors[i*4+1]=colors[i*4+2]=1;colors[i*4+3]=Math.min(1,i/4,(25-i)/3);}
+    route.setAttribute('color',new THREE.BufferAttribute(colors,4));
+    const dotMaterial=new THREE.PointsMaterial({color:0xffdfb0,map:makeArcDotTexture(),size:.32,sizeAttenuation:true,vertexColors:true,transparent:true,opacity:.76,depthWrite:false,depthTest:true,toneMapped:false});
+    prepareWorldTransparentMaterial(dotMaterial);
+    this.arcLine=new THREE.Points(route,dotMaterial);
     this.arcLine.frustumCulled=false;this.arcLine.name='DeployItemArcPreview';
     scene.add(this.circleGroup,this.rectGroup,this.arcLine);
     this.hide();
+    fx?.preparePresentation(pass=>pass.draw([this.arcLine]));
   }
 
   /** 祖宗落点：圆形（半径 r） */
@@ -101,7 +120,7 @@ export class DeployPreview {
   }
 
   dispose(): void {
-    this.arcLine.removeFromParent();this.arcLine.geometry.dispose();this.arcLine.material.dispose();
+    this.arcLine.removeFromParent();this.arcLine.geometry.dispose();this.arcLine.material.map?.dispose();this.arcLine.material.dispose();
     for (const g of [this.circleGroup, this.rectGroup]) {
       g.traverse((o) => {
         const mesh = o as THREE.Mesh;

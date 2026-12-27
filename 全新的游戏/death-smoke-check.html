@@ -1,0 +1,14 @@
+<!doctype html><html><meta charset="utf-8"><title>Late death smoke preparation QA</title><style>body{margin:0;background:#888;color:white;font:14px sans-serif}nav{padding:8px}</style><nav id="status">Testing</nav><script type="module">
+import * as THREE from 'three';import {CharacterFxManager as Fx} from './src/services/fx/CharacterFxManager';import {prewarmDeathFxForDay} from './src/modes/world/DeathFxWarmup';import {FtxAsset} from './src/vendor/player/FtxAsset';
+const scene=new THREE.Scene();scene.background=new THREE.Color('#a3a9ae');const renderer=new THREE.WebGLRenderer({antialias:false,preserveDrawingBuffer:true});renderer.setSize(640,360);document.body.append(renderer.domElement);const camera=new THREE.PerspectiveCamera(48,640/360,.1,100);camera.position.set(0,1,7);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);let errors=0;renderer.debug.onShaderError=()=>errors++;
+Fx.init(scene,renderer);const empty=Fx.bakeClipsForDay([],37);const a=await FtxAsset.load('/characters/enemies/原石虫，杂兵.ftx3.gz',{baseFormat:'u8'});const b=await FtxAsset.load('/characters/enemies/整合运动人员，杂兵.ftx3.gz',{baseFormat:'u8'});
+const first=Fx.bakeClipsForDay([a],37),repeat=Fx.bakeClipsForDay([a],37),late=Fx.bakeClipsForDay([a,b],37);prewarmDeathFxForDay([a,b],37);prewarmDeathFxForDay([a,b],37);let n=0;
+while(n++<100&&!(Fx.dbg().pools[0]?.n>0&&Fx.dbg().pools[1]?.n>0)){Fx.bakeClipStep();if(n%10===0)await new Promise(r=>setTimeout(r,0));}
+const stats=Fx.dbg(),readyFirst=stats.pools[0]?.n===1&&stats.pools[1]?.n===1;
+Fx.spawnDeathAnim(a,0,-1,0,0,{worldSize:2});Fx.spawnDeathAnim(b,0,1,0,0,{worldSize:2});Fx.update(.25,camera);renderer.render(scene,camera);
+let clipped=0,nonempty=0;scene.traverse(o=>{if(o.visible&&o.material?.uniforms?.uUseClip?.value===1){clipped++;const d=o.material.uniforms.uClipTex.value?.image?.data;if(d?.some(v=>v>0))nonempty++;}});
+const pixels=new Uint8Array(640*360*4);renderer.getContext().readPixels(0,0,640,360,renderer.getContext().RGBA,renderer.getContext().UNSIGNED_BYTE,pixels);let dark=0;for(let i=0;i<pixels.length;i+=4)if(pixels[i]<110&&pixels[i+1]<110&&pixels[i+2]<110)dark++;
+const detail=Array.from(Fx.instance.clips.entries(),([asset,clips])=>({name:asset.frames[0].name,bbox:asset.frames[0].bbox,baseAlpha:Array.from(asset.getFramePair(0).base.image.data).filter((v,i)=>i%4===3&&v>0).length,frames:clips[0]?.frameCount,nonemptyPacks:clips[0]?.textures.map(t=>t.image.data.some(v=>v>0))}));window.detail=detail;
+Fx.update(.40,camera);renderer.render(scene,camera);
+const results={empty,first,repeat,late,readyFirst,steps:n,active:Fx.dbg().active,clipped,nonempty,dark,errors,ready:true};Object.assign(document.body.dataset,results);document.querySelector('#status').textContent=JSON.stringify(results);
+</script></html>

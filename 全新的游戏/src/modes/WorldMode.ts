@@ -24,7 +24,7 @@ import { CoverEntity, COVER_DEPLOY_BUILD_TIME, coverTopAt, updateWallAuras, snap
 import { restoreWalls } from './world/RestoreWalls';
 import {
   loadWorldState, saveWorldState, pruneWorldStates,
-  type WorldStateData, type AllyRec,
+  type WorldStateData, type AllyRec, type TurretRec,
 } from '../core/WorldStateCache';
 import { coverBrickTexture, COVER_W, COVER_T } from '../services/render/CoverRenderer';
 import { DeployPreview } from '../services/fx/DeployPreview';
@@ -569,6 +569,7 @@ export class WorldMode implements IGameMode {
   private deployPreview: DeployPreview | null = null;
   /** ★ 世界状态缓存（同种子不重建）：进入时读到的待恢复数据（地形在 chunk 生成前灌入） */
   private pendingWorldState: WorldStateData | null = null;
+  private pendingTurrets:TurretRec[]=[];
   /** ★ beforeunload 存档回调（刷新页面也保住世界状态） */
   private worldStateUnload: (() => void) | null = null;
   /** ★ 周期自动保存计时（15s；防崩溃/关页丢进度） */
@@ -835,7 +836,7 @@ export class WorldMode implements IGameMode {
       },
     });
     // ★ 投送落点预览（祖宗/城墙/墙）
-    if (this.scene) this.deployPreview = new DeployPreview(this.scene);
+    if (this.scene) this.deployPreview = new DeployPreview(this.scene,renderManager.fxRuntime);
 
     // ---- ★ 初始化业务逻辑层（共享模块） —— 必须先于战斗属性应用（装备属性汇总依赖 itemManager）----
     this.itemManager = new ItemManager(ctx.session);
@@ -2925,14 +2926,15 @@ export class WorldMode implements IGameMode {
 
   /** ★ 世界状态落盘（exit / beforeunload）：实现在 world/WorldPersistence.ts */
   private saveWorldStateNow(): void {
-    saveWorldStateNow(this.session, this.raster, this.worldUIManager ?? null);
+    saveWorldStateNow(this.session, this.raster, this.worldUIManager ?? null,this.pendingTurrets);
   }
 
   /** ★ 世界状态恢复：实现在 world/WorldPersistence.ts */
   private restoreWorldState(data: WorldStateData): void {
-    restoreWorldState(
+    this.pendingTurrets=restoreWorldState(
       this.scene, this.entities, this.playerCovers, this.worldUIManager ?? null, data,
       (x, z, dormant) => this.spawnSentinelAt(x, z, dormant),
+      (kind,x,z)=>this.spawnTurret(kind,x,z),
     );
   }
 
@@ -4447,7 +4449,8 @@ export class WorldMode implements IGameMode {
     const s = this.ship.position;
     const dx = p.x - s.x, dz = p.z - s.z;
     if (dx * dx + dz * dz > WorldMode.REBOARD_RADIUS ** 2) return false;
-    allySystem.disposeAll();
+    allySystem.suspendForTravel();
+    this.saveWorldStateNow(); // 原地常驻物在回航时也落盘
     this.spawner.recallAllEnemies();   // ★ 起飞统一回收：全部存活敌人撤离（不算击杀）
     this.takeoff = true;
     this.ship.beginTakeoff();

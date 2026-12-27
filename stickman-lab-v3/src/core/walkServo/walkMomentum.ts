@@ -184,8 +184,11 @@ export class WalkMomentumController {
     // 与普通行走共用同一个输出通道 groundYawMoment，上限由接触摩擦预算给出。
     let groundYawMoment: number;
     if (inp.turnYaw) {
-      const kpYaw = 80, kdYaw = 11, inertiaYaw = 0.4;
       const envYaw = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+      const envNumYaw = (k: string, d: number): number => { const v = Number(envYaw[k]); return Number.isFinite(v) ? v : d; };
+      const kpYaw = Math.max(0, envNumYaw('SQC_FAST_TURN_YAW_KP', 80));
+      const kdYaw = Math.max(0, envNumYaw('SQC_FAST_TURN_YAW_KD', 11));
+      const inertiaYaw = Math.max(0, envNumYaw('SQC_FAST_TURN_YAW_INERTIA', 0.4));
       const yawMomentSign = Number(envYaw.SQC_FAST_TURN_YAW_MOMENT_SIGN ?? 1) < 0 ? -1 : 1;
       const tau = yawMomentSign * (kpYaw * yawErr + kdYaw * omegaErr) - inertiaYaw * (inp.pelvisAlphaRef ?? 0);
       const cap = Math.max(0, inp.yawMomentCap ?? (boosted ? 24 : 20));

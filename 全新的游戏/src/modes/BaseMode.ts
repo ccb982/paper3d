@@ -103,7 +103,7 @@ export class BaseMode implements IGameMode {
     // ★★ 死亡特效图集：**在基地按天预烘**（用户 2026-12-07）。
     //   每帧只推进 1~2 帧（<1ms），几乎无额外开销；出击时 WorldMode 只拿图集建实例。
     CharacterFxManager.init(ctx.scene, ctx.renderer);
-    if (ctx.enemyAssets) {
+    if (ctx.enemyAssets?.length) {
       CharacterFxManager.bakeClipsForDay(
         ctx.enemyAssets.map((e) => e.asset),
         ctx.session.meta.day,
