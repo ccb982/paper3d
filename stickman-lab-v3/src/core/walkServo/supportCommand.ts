@@ -70,23 +70,43 @@ export interface TwoFootCopResult {
  * 先投影目标到两脚多边形、按投影参数求 share，再（可选）在固定 share 下迭代修正两脚 CoP。
  */
 export function allocateTwoFootCop(inp: TwoFootCopInput): TwoFootCopResult {
-  const a = projectToPolygonXZ(inp.target, inp.poly1);
-  const b = projectToPolygonXZ(inp.target, inp.poly2);
+  const a0 = projectToPolygonXZ(inp.target, inp.poly1);
+  const b0 = projectToPolygonXZ(inp.target, inp.poly2);
+  const lo = clamp(Math.min(inp.share2Min, inp.share2Max), 0, 1);
+  const hi = clamp(Math.max(inp.share2Min, inp.share2Max), 0, 1);
   let share2 = 0.5;
-  const vx = b.x - a.x, vz = b.z - a.z;
-  const vv = vx * vx + vz * vz;
-  if (vv > 1e-10) share2 = clamp(((inp.target.x - a.x) * vx + (inp.target.z - a.z) * vz) / vv, 0, 1);
-  share2 = clamp(share2, inp.share2Min, inp.share2Max);
-  let aP: P2 = a, bP: P2 = b;
-  if (inp.iterate && share2 > 1e-4 && share2 < 1 - 1e-4) {
+  const vx0 = b0.x - a0.x, vz0 = b0.z - a0.z;
+  const vv0 = vx0 * vx0 + vz0 * vz0;
+  if (vv0 > 1e-10) share2 = clamp(((inp.target.x - a0.x) * vx0 + (inp.target.z - a0.z) * vz0) / vv0, 0, 1);
+  share2 = clamp(share2, lo, hi);
+  if (!inp.iterate) return { cop1: a0, cop2: b0, share1: 1 - share2, share2 };
+  // 可达总 CoP 集合 = 两脚支撑多边形的凸包。期望 CoP 落在凸包外时，上面的
+  // “各自投影 + 线段 share” 会停在凸包内部（用不满最远那只脚）⇒ 交替最小化
+  // (share, cop1, cop2) 让加权总 CoP 收敛到真正的凸包最近点。
+  // 固定 share 时对 c1/c2 的更新是精确投影；固定 c1/c2 时 share 是闭式最小二乘。
+  let aP: P2 = a0, bP: P2 = b0;
+  for (let it = 0; it < 24; it++) {
     const w1 = 1 - share2, w2 = share2;
-    for (let it = 0; it < 6; it++) {
-      const ex = inp.target.x - (w1 * aP.x + w2 * bP.x);
-      const ez = inp.target.z - (w1 * aP.z + w2 * bP.z);
-      if (ex * ex + ez * ez < 1e-10) break;
-      aP = projectToPolygonXZ({ x: aP.x + (ex / w1) * 0.5, z: aP.z + (ez / w1) * 0.5 }, inp.poly1);
-      bP = projectToPolygonXZ({ x: bP.x + (ex / w2) * 0.5, z: bP.z + (ez / w2) * 0.5 }, inp.poly2);
+    if (w2 > 1e-6) {
+      bP = projectToPolygonXZ({
+        x: (inp.target.x - w1 * aP.x) / w2, z: (inp.target.z - w1 * aP.z) / w2,
+      }, inp.poly2);
     }
+    if (w1 > 1e-6) {
+      aP = projectToPolygonXZ({
+        x: (inp.target.x - w2 * bP.x) / w1, z: (inp.target.z - w2 * bP.z) / w1,
+      }, inp.poly1);
+    }
+    const vx = bP.x - aP.x, vz = bP.z - aP.z;
+    const vv = vx * vx + vz * vz;
+    let next = share2;
+    if (vv > 1e-12) {
+      next = clamp(((inp.target.x - aP.x) * vx + (inp.target.z - aP.z) * vz) / vv, lo, hi);
+    }
+    const ex = inp.target.x - ((1 - next) * aP.x + next * bP.x);
+    const ez = inp.target.z - ((1 - next) * aP.z + next * bP.z);
+    share2 = next;
+    if (ex * ex + ez * ez < 1e-12) break;
   }
   return { cop1: aP, cop2: bP, share1: 1 - share2, share2 };
 }

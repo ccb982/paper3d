@@ -16,6 +16,7 @@ import { incrementalCacheStats } from './services/map/IncrementalGeometry';
 import { workerMemTotals } from './services/map/WorkerMem';
 import { memProbes, memCounters, registerMemProbe, registerMemCounter, deepBytes, deepAuditRoots, tallyTypedArrays } from './services/map/MemProbe';
 import { WebAdapter } from './platform/WebAdapter';
+import { installTouchMode, isTouchDevice } from './platform/input/TouchBinding';
 import { setPlatformAdapter } from './platform';
 import { ensureRapierReady } from './services/physics/PhysicsWorld';
 import { FtxAsset } from './vendor/player/FtxAsset';
@@ -398,6 +399,7 @@ registerMemCounter(
 
 async function boot() {
   // ---- 1. 平台初始化 ----
+  installTouchMode();
   const adapter = new WebAdapter();
   setPlatformAdapter(adapter); // ★ 供业务层取平台能力（音频/存储）；勿在业务层直接 new Audio
   const canvas = adapter.createCanvas();
@@ -417,7 +419,7 @@ async function boot() {
   rendererLocal.setSize(window.innerWidth, window.innerHeight);
   // ★ 像素比上限：高 DPI 屏（dpr=2）全渲染 = 4 倍像素，是低帧率最大单点开销；
   //   压到 1.25（原 1.5）→ 像素数再降约 30%，画布由 CSS 拉伸，观感几乎无差
-  rendererLocal.setPixelRatio(Math.min(adapter.info.dpr, 1.25));
+  rendererLocal.setPixelRatio(Math.min(adapter.info.dpr, isTouchDevice() ? 1 : 1.25));
   rendererLocal.setClearColor(0xcccccc, 1);
   // ★ 实时光照包：电影级色调滚降（所有颜色统一进 ACES 管线）
   rendererLocal.toneMapping = THREE.ACESFilmicToneMapping;

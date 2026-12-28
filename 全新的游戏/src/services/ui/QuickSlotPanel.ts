@@ -55,6 +55,7 @@ export class QuickSlotPanel {
   constructor(itemManager: ItemManager) {
     this.iconRegistry = new ItemIconRegistry(itemManager);
     this.root = document.createElement('div');
+    this.root.className='combat-ammo-panel';
     this.root.style.cssText = [
       'position:fixed', 'left:8px', 'bottom:12px', 'z-index:56', 'max-width:calc(100vw - 16px)',
       'display:flex', 'flex-direction:column', `gap:${px(4)}`,
@@ -62,7 +63,7 @@ export class QuickSlotPanel {
     ].join(';');
 
     // 标题单独保留；快捷键说明统一放在鼠标图标右侧。
-    const head = document.createElement('div');
+    const head = document.createElement('div');head.className='combat-ammo-title';
     head.style.cssText = [
       'display:flex', 'align-items:center', `gap:${px(5)}`,
       `padding:0 0 0 ${px(3)}`, `font-family:${FONT}`,
@@ -91,7 +92,7 @@ export class QuickSlotPanel {
     this.root.appendChild(head);
 
     // ★ 操作提示：SVG 鼠标（左键 / 滚轮 / 右键 = 棕黄色）+ 对应说明
-    const useRow = document.createElement('div');
+    const useRow = document.createElement('div');useRow.className='combat-ammo-guide';
     useRow.style.cssText = [
       'display:flex', 'align-items:center', 'flex-wrap:wrap', `gap:${px(6)}`,
       `padding:${px(2)} 0 0 ${px(3)}`, `font-family:${FONT}`,
@@ -118,7 +119,7 @@ export class QuickSlotPanel {
     this.root.appendChild(useRow);
 
     // 6 格：列优先两列 × 三行
-    const grid = document.createElement('div');
+    const grid = document.createElement('div');grid.className='combat-ammo-grid';
     grid.style.cssText = [
       'display:grid', 'grid-auto-flow:column', `grid-auto-columns:${px(178)}`,
       'grid-template-rows:repeat(3,auto)', `gap:${px(4)} ${px(6)}`,
@@ -167,6 +168,7 @@ export class QuickSlotPanel {
       }
       const empty = v.id === '';
       // 选中态：金色左边框 + 深色高亮底 + 外发光；空槽压暗
+      r.el.dataset.selected=String(v.selected);
       r.el.style.background = v.selected ? 'rgba(60,44,16,0.92)' : 'rgba(9,13,19,0.82)';
       r.el.style.borderLeftColor = v.selected ? '#ffd87a' : 'rgba(240,207,116,0.45)';
       r.el.style.boxShadow = v.selected ? `0 0 ${px(8)} rgba(240,207,116,0.45)` : 'none';
@@ -222,7 +224,7 @@ export class QuickSlotPanel {
   }
 
   private buildRow(index: number): RowView {
-    const el = document.createElement('div');
+    const el = document.createElement('div');el.className='combat-ammo-cell';el.dataset.slot=String(index+1);
     el.style.cssText = [
       'display:flex', 'align-items:center', `gap:${px(5)}`,
       `padding:${px(3)} ${px(8)} ${px(3)} ${px(4)}`,
@@ -232,7 +234,7 @@ export class QuickSlotPanel {
     ].join(';');
 
     // 图标
-    const iconBox = document.createElement('div');
+    const iconBox = document.createElement('div');iconBox.className='combat-ammo-icon';
     iconBox.style.cssText = [
       'position:relative', `width:${px(26)}`, `height:${px(26)}`, 'flex:none',
       'display:flex', 'align-items:center', 'justify-content:center',
@@ -245,7 +247,7 @@ export class QuickSlotPanel {
     el.appendChild(this.buildKeycap(String(index + 1)));
 
     // 名称 + "装填中"标签
-    const nameWrap = document.createElement('div');
+    const nameWrap = document.createElement('div');nameWrap.className='combat-ammo-name';
     nameWrap.style.cssText =
       'flex:1 1 auto;min-width:0;display:flex;flex-direction:column;align-items:flex-start;';
     const nameEl = document.createElement('span');
@@ -262,11 +264,11 @@ export class QuickSlotPanel {
     el.appendChild(nameWrap);
 
     // ★ 数量列：上方小字「数量」，下方 `×N`
-    const countWrap = document.createElement('div');
+    const countWrap = document.createElement('div');countWrap.className='combat-ammo-count';
     countWrap.style.cssText =
       'flex:none;display:flex;flex-direction:column;align-items:flex-end;'
       + `min-width:${px(30)};`;
-    const countLabel = document.createElement('span');
+    const countLabel = document.createElement('span');countLabel.className='combat-ammo-count-label';
     countLabel.textContent = '数量';
     countLabel.style.cssText =
       `font-size:${px(8)};line-height:${px(9)};color:rgba(255,255,255,.8);letter-spacing:1px;`

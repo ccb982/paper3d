@@ -35,6 +35,28 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   check(near(q.z, 0.05, 1e-9), '多边形外投影到边界');
 }
 
+// 1b) 两脚 CoP 分配：目标在双脚凸包外时，迭代结果应落在凸包最近点（用满可达支撑）
+{
+  const poly1 = [{ x: -0.1, z: -0.05 }, { x: 0.1, z: -0.05 }, { x: 0.1, z: 0.05 }, { x: -0.1, z: 0.05 }];
+  const poly2 = [{ x: 0.3, z: 0.15 }, { x: 0.5, z: 0.15 }, { x: 0.5, z: 0.3 }, { x: 0.3, z: 0.3 }];
+  const hull = convexHullXZ([...poly1, ...poly2]);
+  for (const target of [
+    { x: 0.2, z: -0.4 }, { x: 0.4, z: 0.6 }, { x: -0.5, z: 0.2 }, { x: 0.7, z: 0.05 },
+    { x: 0.2, z: 0.1 }, { x: 0.0, z: 0.3 },
+  ]) {
+    const r = allocateTwoFootCop({ target, poly1, poly2, share2Min: 0, share2Max: 1, iterate: true });
+    const tx = r.share1 * r.cop1.x + r.share2 * r.cop2.x;
+    const tz = r.share1 * r.cop1.z + r.share2 * r.cop2.z;
+    const want = projectToPolygonXZ(target, hull);
+    check(near(tx, want.x, 1e-4) && near(tz, want.z, 1e-4), `凸包外目标 CoP 达凸包最近点 (${target.x},${target.z})`);
+    check(r.cop1.x >= -0.1 - 1e-9 && r.cop1.x <= 0.1 + 1e-9 && r.cop1.z >= -0.05 - 1e-9 && r.cop1.z <= 0.05 + 1e-9, 'cop1 在脚1多边形内');
+    check(r.cop2.x >= 0.3 - 1e-9 && r.cop2.x <= 0.5 + 1e-9 && r.cop2.z >= 0.15 - 1e-9 && r.cop2.z <= 0.3 + 1e-9, 'cop2 在脚2多边形内');
+  }
+  // 极限份额仍须保持在最近点：全压在单脚时 share 到边界
+  const far = allocateTwoFootCop({ target: { x: 0.4, z: 0.7 }, poly1, poly2, share2Min: 0, share2Max: 1, iterate: true });
+  check(near(far.share2, 1, 1e-6) && near(far.cop2.x, 0.4, 1e-3) && near(far.cop2.z, 0.3, 1e-3), '全在脚2支撑时 share2=1 且 CoP 落最近点');
+}
+
 // 2) COM 回中：位置/速度阻尼与限幅；积分项生效
 {
   const r = comCenterTarget({

@@ -4,8 +4,7 @@
 // 监听键盘/鼠标事件 → 填充 InputActions（抽象语义）。
 // 绑定只做"设备 → 语义"翻译，不含任何游戏逻辑。
 
-import type { InputActions } from './InputActions';
-import { createInputActions } from './InputActions';
+import { InputBinding } from './InputBinding';
 
 const KEY_MAP: Record<string, { x?: number; y?: number }> = {
   KeyW: { y: -1 },
@@ -18,8 +17,7 @@ const KEY_MAP: Record<string, { x?: number; y?: number }> = {
   ArrowRight: { x: 1 },
 };
 
-export class DesktopBinding {
-  private state: InputActions;
+export class DesktopBinding extends InputBinding {
   private keyState = new Map<string, boolean>();
   /** ★ 左键按住状态（长按攻击用；mouseup 释放） */
   private leftDown = false;
@@ -34,7 +32,7 @@ export class DesktopBinding {
   private lockSuspended = false;
 
   constructor(target?: HTMLElement | Window, lockEl?: HTMLElement) {
-    this.state = createInputActions();
+    super();
     const el = target ?? window;
     this.lockEl = lockEl ?? null;
 
@@ -247,91 +245,6 @@ export class DesktopBinding {
       interact: !!this.keyState.get('KeyF'),
     };
     // lookAxis：读出的增量即本帧值（消费式，用完归零）
-  }
-
-  /** 消费视角增量（返回并清零 lookAxis） */
-  consumeLook(): { x: number; y: number } {
-    const v = { ...this.state.lookAxis };
-    this.state.lookAxis = { x: 0, y: 0 };
-    return v;
-  }
-
-  /** 消费缩放增量（返回并清零 zoomAxis；仅 Alt+滚轮产生） */
-  consumeZoom(): number {
-    const v = this.state.zoomAxis;
-    this.state.zoomAxis = 0;
-    return v;
-  }
-
-  /** ★ 消费切换武器/快捷弹药增量（裸滚轮；正=下一件，负=上一件） */
-  consumeSwitchAxis(): number {
-    const v = this.state.switchAxis;
-    this.state.switchAxis = 0;
-    return v;
-  }
-
-  /** 消费攻击键（返回是否按下并清除） */
-  consumeAttack(): boolean {
-    const v = this.state.pressed.attack;
-    this.state.pressed.attack = false;
-    return v;
-  }
-
-  /** 消费跳跃键（返回是否按下并清除） */
-  consumeJump(): boolean {
-    const v = this.state.pressed.jump;
-    this.state.pressed.jump = false;
-    return v;
-  }
-
-  /** 消费背包键（返回是否按下并清除） */
-  consumeInventory(): boolean {
-    const v = this.state.pressed.inventory;
-    this.state.pressed.inventory = false;
-    return v;
-  }
-
-  /** ★ 消费使用键（F；航行期 = 停靠） */
-  consumeUseItem(): boolean {
-    const v = this.state.pressed.useItem;
-    this.state.pressed.useItem = false;
-    return v;
-  }
-
-  /** ★ 消费弹药槽直选（数字键 1-5；0 = 没按）——用户定 2026-12-14 */
-  consumeQuickSlot(): number {
-    const v = this.state.quickSlot;
-    this.state.quickSlot = 0;
-    return v;
-  }
-
-  /** ★ 消费取消键（右键）：取消弹药槽选中，回基础子弹（MC 式） */
-  consumeCancelUse(): boolean {
-    const v = this.state.pressed.cancelUse;
-    this.state.pressed.cancelUse = false;
-    return v;
-  }
-
-  /** ★ 消费交互键（F；探索期 = 进舰/交谈）——沿触发；转场需清残留（见 WorldMode） */
-  consumeInteract(): boolean {
-    const v = this.state.pressed.interact;
-    this.state.pressed.interact = false;
-    return v;
-  }
-
-  /** ★ 消费世界地图键（Q；用户定 2026-09-30：M→Q） */
-  consumeMap(): boolean {
-    const v = this.state.pressed.map;
-    this.state.pressed.map = false;
-    return v;
-  }
-
-  consumeAllyRoster(): boolean {
-    const v = this.state.pressed.allyRoster; this.state.pressed.allyRoster = false; return v;
-  }
-
-  get input(): InputActions {
-    return this.state;
   }
 
   /** 强制解锁（模式退出/销毁时调用，确保回到舰船鼠标可见） */

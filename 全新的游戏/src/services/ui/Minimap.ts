@@ -154,6 +154,7 @@ export class Minimap {
       'image-rendering:pixelated;pointer-events:none;';
     // ★ 底图层（黑底 + 边框；仅跨格滚动时更新 → 每帧不再上传 25600 像素）
     this.baseCanvas = document.createElement('canvas');
+    this.baseCanvas.className='combat-minimap-base';
     this.baseCanvas.width = displaySize;
     this.baseCanvas.height = displaySize;
     this.baseCanvas.style.cssText = posCss +
@@ -162,12 +163,14 @@ export class Minimap {
     document.body.appendChild(this.baseCanvas);
     // ★ 标记层（透明；每帧实体点/箭头 → clearRect 小画布，无 GPU 回读/合成停顿）
     this.canvas = document.createElement('canvas');
+    this.canvas.className='combat-minimap-markers';
     this.canvas.width = displaySize;
     this.canvas.height = displaySize;
     this.canvas.style.cssText = posCss + 'z-index:55;';
     this.ctx = this.canvas.getContext('2d')!;
     document.body.appendChild(this.canvas);
     this.mapHint = createControlHint(CONTROL_LABELS.map);
+    this.mapHint.classList.add('combat-minimap-key');
     this.mapHint.style.cssText = `position:fixed;top:${displaySize + 12}px;left:8px;z-index:56;pointer-events:none`;
     document.body.appendChild(this.mapHint);
 

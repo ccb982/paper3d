@@ -10,6 +10,7 @@
 // 生命周期：BaseMode.enter 创建、exit dispose（几何/材质/贴图/监听全清）。
 
 import * as THREE from 'three';
+import { TouchBinding, isTouchDevice } from '../../platform/input/TouchBinding';
 import { FTXQuad } from '../../services/render/FTXQuad';
 import { DroneCompositeRender } from '../../services/render/DroneCompositeRender';
 import { FrameAnimatorBase } from '../../services/fx/FrameAnimatorBase';
@@ -188,6 +189,7 @@ export class BaseScene {
   private readonly windDrift = new THREE.Vector3();
   private wasMoving = false;
   private keys = new Set<string>();
+  private touchBinding: TouchBinding | null = null;
   /** 跳跃（空格）：相对地面的高度 / 竖直速度 / 是否着地 */
   private charY = 0;
   private vy = 0;
@@ -345,6 +347,7 @@ export class BaseScene {
     this.promptEl.className = 'ui-interact-prompt';
     this.promptEl.innerHTML = promptHTML(this.promptKey, '');
     document.body.appendChild(this.promptEl);
+    if (isTouchDevice()) this.touchBinding = new TouchBinding({mode:'base',onHand:hand=>{if(!this.isUiBlocked())this.toggleRelicHand(hand);}});
 
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
@@ -681,6 +684,7 @@ export class BaseScene {
     window.removeEventListener('dblclick', this.onDblClick);
     window.removeEventListener('click', this.onClick);
     window.removeEventListener('contextmenu', this.onRelicContextMenu);
+    this.touchBinding?.dispose(); this.touchBinding=null;
     this.promptEl.remove();
     this.quad?.dispose();
     this.anim?.dispose();
@@ -1116,13 +1120,15 @@ export class BaseScene {
     //   世界侧 E 是"进舱/登船"，同一次按键在舱内再触发一次就是重复响应。
     //   UI 遮挡期不响应，避免叠层里再开。
     if (k === this.promptKey && !e.repeat && this.activeStation && !(this.uiBlocking?.() ?? false)) {
-      this.activeStation.cb();
-      if (this.uiBlocking?.()) {
-        this.promptShown = false;
-        this.promptEl.style.display = 'none';
-      }
+      this.activateStation();
     }
   };
+
+  private activateStation():void {
+    if(!this.activeStation || this.isUiBlocked()) return;
+    this.activeStation.cb();
+    if(this.isUiBlocked()){this.promptShown=false;this.promptEl.style.display='none';}
+  }
 
   private onKeyUp = (e: KeyboardEvent): void => {
     this.keys.delete(e.key.toLowerCase());
@@ -1297,7 +1303,9 @@ export class BaseScene {
   private updateInput(dt: number): void {
     // ★ UI 遮挡（面板/对话打开）：角色站定 + **交互提示必须立即隐藏**
     //   （此前直接 return，提示隐藏逻辑在后方 → 提示会盖在加工台/抽卡页之上）
-    if (this.uiBlocking?.() ?? false) {
+    const blocked = this.isUiBlocked();
+    this.touchBinding?.setLockSuspended(blocked);
+    if (blocked) {
       this.moving = false;
       this.windDrift.set(0,0,0);
       this.wantJump = false;
@@ -1314,6 +1322,13 @@ export class BaseScene {
     if (k.has('d') || k.has('arrowright')) mx += 1;
     if (k.has('w') || k.has('arrowup')) mz -= 1;
     if (k.has('s') || k.has('arrowdown')) mz += 1;
+    if(this.touchBinding){
+      const t=this.touchBinding; t.update();
+      mx += t.input.moveAxis.x; mz += t.input.moveAxis.y;
+      if(t.consumeJump())this.wantJump=true;
+      if(t.consumeInteract()){this.activateStation();t.consumeUseItem();if(this.isUiBlocked()){t.setLockSuspended(true);this.moving=false;return;}}
+      const zoom=t.consumeZoom();if(zoom)this.camDistTarget=Math.max(8,Math.min(45,this.camDistTarget*(1+zoom*.0012)));
+    }
     const len = Math.hypot(mx, mz);
     this.moving = len > 0;
     if (this.quad) {

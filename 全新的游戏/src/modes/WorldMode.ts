@@ -90,6 +90,8 @@ import { CameraController } from '../services/camera/CameraController';
 import { renderManager } from '../services/render/RenderManager';
 import { PhysicsWorld } from '../services/physics/PhysicsWorld';
 import { DesktopBinding } from '../platform/input/DesktopBinding';
+import type { InputBinding } from '../platform/input/InputBinding';
+import { TouchBinding, isTouchDevice } from '../platform/input/TouchBinding';
 import { playBgm, stopBgm } from '../services/audio/Bgm';
 import { playSfx, playLoopSfx, stopLoopSfx } from '../services/audio/Sfx';
 import { RasterMap, chunkKeyOf } from '../services/map/RasterMap';
@@ -416,7 +418,7 @@ export class WorldMode implements IGameMode {
 
   // ★ 私有物理世界和输入绑定（外界不可见，exit 时完整清理）
   private physics: PhysicsWorld | null = null;
-  private binding: DesktopBinding | null = null;
+  private binding: InputBinding | null = null;
 
   // 共享资源引用
   private scene: THREE.Scene | null = null;
@@ -653,7 +655,8 @@ export class WorldMode implements IGameMode {
     this.physics = new PhysicsWorld();
 
     // ---- ★ 创建私有输入绑定 ----
-    this.binding = new DesktopBinding(window, document.querySelector('canvas')!);
+    const inputCanvas = document.querySelector('canvas')!;
+    this.binding = isTouchDevice() ? new TouchBinding({mode:'world',canvas:inputCanvas}) : new DesktopBinding(window,inputCanvas);
 
     // ---- ★ 统一空间层（初始 3×3 chunk，玩家驱动扩张） ----
     // ★ 当天地图种子 = 主种子 × 天数（同局同天恒同图；换天/换局换图）
@@ -1673,6 +1676,7 @@ export class WorldMode implements IGameMode {
     //     三个条件全不成立就漏了；舰内因 interior 恰好躲过，所以只有舰船外复现。
     const uiOpen = this.worldUIManager.hasModalOpen || talking
       || isMiniGameRunning() || this.phase === 'interior';
+    this.binding.setPhase(this.phase);
     this.binding.setLockSuspended(uiOpen);
     this.binding.setPointerLock(!uiOpen);
 
