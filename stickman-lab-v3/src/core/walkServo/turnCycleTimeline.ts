@@ -197,10 +197,12 @@ export function planTurnCycleTimeline(inp: TurnCycleTimelineInput): TurnCycleTim
   const dLen = Math.hypot(dVec.x, dVec.z);
   const ux = dLen > 1e-9 ? dVec.x / dLen : 0;
   const uz = dLen > 1e-9 ? dVec.z / dLen : 0;
-  // load 起点 XCoM 速度（用实测 COM 速度近似 xcomDot = v + a/ω ≈ v）；限幅避免起点 CoP 越界。
-  const v0g = Math.max(0, inp.loadInitialXcomVelGain ?? 0.4);
+  // load 起点 XCoM 速度（用实测 COM 速度近似 xcomDot = v + a/ω ≈ v）。
+  // 默认 =1：参考以实测初速起步（起点 CoP=COM，落在旧支撑上，天然可行），
+  // 避免终点减速段参考为 0 速而实际仍有高速 → 冲过新脚脚心、Stand 交接倒退。
+  const v0g = Math.max(0, inp.loadInitialXcomVelGain ?? 1.0);
   const v0d = inp.loadFromMeasuredXcom && dLen > 1e-9
-    ? clamp(((inp.com.vx ?? 0) * ux + (inp.com.vz ?? 0) * uz) * v0g, -0.08, 0.08)
+    ? clamp(((inp.com.vx ?? 0) * ux + (inp.com.vz ?? 0) * uz) * v0g, -0.5, 0.5)
     : 0;
   // 五次 Hermite：p(0)=0, p'(0)=m0, p''(0)=0, p(1)=dLen, p'(1)=0, p''(1)=0。
   // m0=0 退化为标准 smoothstep；非零 m0 让参考以实测初速起步、平滑收敛到新支撑脚脚心。

@@ -1045,9 +1045,11 @@ export class FastWalkEngine {
     let turnCycleSample: ReturnType<TurnCycleTimeline['sample']> | null = null;
     if (inPlaceCycleMode) {
       if (this.mode === 'swing' && this.turnSwingCycle) {
-        turnCycleSample = this.turnSwingCycle.timeline.sample(
-          clamp(this.modeT, 0, this.turnSwingCycle.timeline.totalDuration),
-        );
+        // 相位锁定：swing 参考只允许在 swing 段内采样。触地延迟（modeT > swingTime）时绝不能
+        // 滑进本周期计划里的 load 段——那会在单支撑阶段就把 XCoM 参考拉向新脚，直接摔。
+        // 相位切换必须由事件驱动（触地确认→double load / handoff），不是时间驱动。
+        const swingEnd = this.turnSwingCycle.timeline.phases[1].t1;
+        turnCycleSample = this.turnSwingCycle.timeline.sample(clamp(this.modeT, 0, swingEnd));
       } else if (this.mode === 'double' && this.turnLoadCycle) {
         turnCycleSample = this.turnLoadCycle.timeline.sample(
           clamp(this.modeT, 0, this.turnLoadCycle.loadTime),
