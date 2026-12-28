@@ -15,6 +15,7 @@
 // ============================================================
 
 import * as THREE from 'three';
+import { TERRAIN_RAW_POSITIONS } from '../../../platform/RuntimeBudget';
 import { BLOCKS_PER_SIDE, CHUNK_SIZE } from '../ChunkGenerator';
 import { vnoise } from '../TerrainNoise';
 import { toU8, toU16, POS_XZ_OFF, POS_XZ_SPAN, POS_Y_OFF, POS_Y_SPAN } from '../FaceBuild';
@@ -187,7 +188,7 @@ export function buildCaveCaps(
     meshPos[i + 2] = vertices[i + 2] + HALF;
   }
   const geo = new THREE.BufferGeometry();
-  if (terrainMaterial) {
+  if (terrainMaterial&&!TERRAIN_RAW_POSITIONS) {
     // ★ 借用地形材质 → 位置必须与地形同款 16 位归一（着色器 decPos 统一解码）。
     //   本网格坐标是 chunk 角坐标 0..60，正好落在量化窗口 [-30,90] 内 → 无需平移。
     const pos16 = new Uint16Array(vCount * 3);
@@ -219,7 +220,7 @@ export function buildCaveCaps(
   // 原始浮点坐标已经是 decor 层的 chunk 角坐标；量化/解码是各轴单调映射，
   // 只需对 min/max 同样执行一次编码和解码，覆盖实际 GPU 顶点（含 clamp）。
   const bounds = new THREE.Box3().setFromArray(meshPos);
-  if (terrainMaterial) {
+  if (terrainMaterial&&!TERRAIN_RAW_POSITIONS) {
     const roundTrip = (v: number, off: number, span: number): number =>
       off + toU16((v - off) / span) * span / 65535;
     for (const p of [bounds.min, bounds.max]) {

@@ -30,6 +30,8 @@ import { lightColors, rarityLight, type GachaResultKind } from './GachaLight';
 import { registerBaseAsset } from '../../services/fx/baseAssetScope';
 import { loadAssetCached, loadFtxCached } from '../../services/fx/AssetCache';
 import type { PhysicsConfig } from '../../vendor/player/core/types';
+import { compositeFrameToCanvas } from '../shared/ftxFrameToCanvas';
+import './gachaResponsive.css';
 
 // ============================================================
 // 基础 HSL 合成 Shader（FTX 纹理渲染用，含 UV 偏移支持）
@@ -131,6 +133,13 @@ export class GachaOverlay {
   private scene: THREE.Scene;
   private camera: THREE.OrthographicCamera;
   private ready = false;
+  /** Artwork is prepared once, even during portrait startup. Keep the same
+   * coordinate space when fullscreen/rotation changes the physical viewport. */
+  private readonly touchLayout = document.documentElement.classList.contains('touch-mode');
+  private readonly layoutAspect = (() => {
+    const a = window.innerWidth / Math.max(1, window.innerHeight);
+    return this.touchLayout ? Math.max(a, 1 / Math.max(.001, a)) : a;
+  })();
   private onDepart: (() => void) | null = null;
 
   // 点击区域（世界坐标 0..1）
@@ -336,15 +345,9 @@ export class GachaOverlay {
   private handlePointerMove(e: PointerEvent): void {
     if (!this.ready || this.pendingDraw) return;
     const rect = this.canvas.getBoundingClientRect();
-    const aspect = window.innerWidth / window.innerHeight;
-    let wx: number, wy: number;
-    if (aspect > 1) {
-      wx = ((e.clientX - rect.left) / rect.width) * aspect;
-      wy = (e.clientY - rect.top) / rect.height;
-    } else {
-      wx = (e.clientX - rect.left) / rect.width;
-      wy = ((e.clientY - rect.top) / rect.height) * (1 / aspect);
-    }
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const wx = ((e.clientX - rect.left) / rect.width) * (this.camera.right - this.camera.left);
+    const wy = ((e.clientY - rect.top) / rect.height) * (this.camera.top - this.camera.bottom);
     this.updateButtonHover(wx, wy);
     // 拖拽时持续注入流体
     if (this.isPointerDown && this.bgFluidEffect) {
@@ -382,6 +385,7 @@ export class GachaOverlay {
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, alpha: true });
     // ★ 默认关掉着色器错误回读：否则首次打开抽卡页会同步阻塞主线程
     applyShaderDebug(this.renderer);
+    // FTX menu art must not inherit the 3D world pixel budget.
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setClearColor(0x0a0a1a, 1);
 
@@ -390,6 +394,7 @@ export class GachaOverlay {
 
     // 结果弹窗
     this.resultOverlay = document.createElement('div');
+    this.resultOverlay.className = 'gacha-result-mask';
     this.resultOverlay.style.cssText = [
       'position:fixed', 'inset:0', 'background:rgba(0,0,0,0.75)',
       'display:none', 'align-items:center', 'justify-content:center',
@@ -419,6 +424,13 @@ export class GachaOverlay {
     this.canvas.addEventListener('pointerdown', (e) => this.handleCanvasClick(e));
     this.canvas.addEventListener('pointermove', (e) => this.handlePointerMove(e));
     this.canvas.addEventListener('pointerup', () => { this.isPointerDown = false; });
+    this.canvas.addEventListener('pointercancel', () => { this.isPointerDown = false; this.clearHover(); });
+    if (this.touchLayout) {
+      const prob = document.createElement('button');
+      prob.type = 'button'; prob.className = 'gacha-mobile-probability'; prob.textContent = '概率说明';
+      prob.addEventListener('click', () => this.showProbabilityPage());
+      this.root.appendChild(prob);
+    }
     this.canvas.addEventListener('pointerleave', () => {
       this.isPointerDown = false;
       this.clearHover();
@@ -456,13 +468,11 @@ export class GachaOverlay {
     if (charAsset) this.renderCharacter(charAsset);
 
     // 抽卡按钮（frame 0）→ 区域1：1.1倍，顶部位置不变
-    const aspect = window.innerWidth / window.innerHeight;
-    const btnArea = {
-      x: 0.57749 * aspect,
-      y: 0.0537,       // 顶部不变
-      w: 0.31702 * aspect,
-      h: 0.16093,
-    };
+    const aspect = this.layoutAspect;
+    const btnArea = this.touchLayout ? {
+      // Maintain the authored visual centre, with a larger touch target.
+      x: .555 * aspect, y: .035, w: .362 * aspect, h: .18,
+    } : { x: .57749 * aspect, y: .0537, w: .31702 * aspect, h: .16093 };
     const f0 = ui.frames[0];
     const fw0 = f0?.bbox.w || 512;
     const fh0 = f0?.bbox.h || 512;
@@ -620,7 +630,7 @@ export class GachaOverlay {
       depthTest: false,
     });
 
-    const aspect = window.innerWidth / window.innerHeight;
+    const aspect = this.layoutAspect;
     if (aspect > 1) {
       this.addQuad(mat, aspect, 1, aspect / 2, 0.5, 0);
     } else {
@@ -631,7 +641,7 @@ export class GachaOverlay {
   /** 无流体回退渲染 */
   private renderBackgroundFallback(pair: { base: THREE.DataTexture; residual: THREE.DataTexture }): void {
     const mat = this.makeHSLMat(pair.base, pair.residual);
-    const aspect = window.innerWidth / window.innerHeight;
+    const aspect = this.layoutAspect;
     if (aspect > 1) {
       this.addQuad(mat, aspect, 1, aspect / 2, 0.5, 0);
     } else {
@@ -668,7 +678,7 @@ export class GachaOverlay {
     if (!pair) return;
 
     // ★ 标注区域（1.3倍）
-    const aspect = window.innerWidth / window.innerHeight;
+    const aspect = this.layoutAspect;
     const areaX = 0.591 * aspect;
     const areaY = -0.0002;
     const areaW = 0.312 * aspect;
@@ -926,11 +936,11 @@ export class GachaOverlay {
     const f = asset.frames[0];
     const texAspect = (f?.bbox.w || 252) / (f?.bbox.h || 88);
 
-    const H = 0.075;          // 高度（相机单位，≈81px @1080p）
+    const H = this.touchLayout ? .115 : .075; // 手机短边390px时约45px触摸区域
     const W = H * texAspect;  // 宽度按纹理比例（右侧不再留白）
     const MARGIN = 0.03;      // 左上角留白（相机单位，≈32px @1080p）
 
-    const aspect = window.innerWidth / window.innerHeight;
+    const aspect = this.layoutAspect;
     const camTop = aspect > 1 ? 1 : 1 / aspect;
 
     const cx = MARGIN + W / 2;
@@ -991,7 +1001,7 @@ export class GachaOverlay {
     const fh = f?.bbox.h || 512;
 
     // 纹理绘制在右上区域（区域2：1.02倍，紧贴右上角）
-    const aspect = window.innerWidth / window.innerHeight;
+    const aspect = this.layoutAspect;
     const resX = 0.5956922368 * aspect;
     const resY = 0.89013376;
     const resW = 0.4043077632 * aspect;
@@ -1016,7 +1026,7 @@ export class GachaOverlay {
   // ============================================================
 
   private renderThirdLayer(starsAsset: FtxAsset, questionMark: FtxAsset): void {
-    const aspect = window.innerWidth / window.innerHeight;
+    const aspect = this.layoutAspect;
 
     // 1. 累积抽卡数字（JSON 区域：x:0.464~0.475, y:0.138~0.157）
     const numCx = 0.4693 * aspect + 0.002;
@@ -1126,45 +1136,14 @@ export class GachaOverlay {
   private showProbabilityPage(): void {
     if (!this._probAsset) return;
 
-    const pair = this._probAsset.getFramePair(0);
-    if (!pair) return;
-
-    const f = this._probAsset.frames[0];
-    const fw = f?.bbox.w || 512;
-    const fh = f?.bbox.h || 512;
-
-    const canvas = document.createElement('canvas');
-    canvas.width = fw;
-    canvas.height = fh;
-
-    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true });
-    applyShaderDebug(renderer);
-    renderer.setSize(fw, fh, false);
-    renderer.setClearColor(0x000000, 0);
-
-    const mat = FtxAsset.createCompositeMaterial();
-    mat.uniforms.uBase.value = pair.base;
-    mat.uniforms.uResidual.value = pair.residual;
-    mat.uniforms.uResidualRangeH.value = 0.5;
-    mat.uniforms.uResidualRangeSL.value = 0.5;
-    mat.transparent = true;
-    mat.depthWrite = false;
-    mat.depthTest = false;
-    mat.side = THREE.DoubleSide;
-
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
-    mesh.position.set(0.5, 0.5, 0);
-
-    const scene = new THREE.Scene();
-    scene.add(mesh);
-
-    const camera = new THREE.OrthographicCamera(0, 1, 1, 0, -1, 1);
-    renderer.render(scene, camera);
-    renderer.dispose();
-    mat.dispose();
+    if (!this.ready || document.querySelector('.gacha-probability-mask')) return;
+    // A static texture must not create another WebGL context on a phone.
+    const canvas = compositeFrameToCanvas(this._probAsset, 0, { alpha: 'continuous' });
+    const fw = canvas.width, fh = canvas.height;
 
     // DOM 遮罩层
     const overlay = document.createElement('div');
+    overlay.className = 'gacha-probability-mask';
     overlay.style.cssText = [
       'position:fixed', 'inset:0', 'z-index:300',
       'display:flex', 'align-items:flex-start', 'justify-content:center',
@@ -1182,6 +1161,7 @@ export class GachaOverlay {
     const pity = this.session.gacha?.bossPity ?? 0;
     const owned = !!this.session.outOfRun?.owned?.priestess;
     const info = document.createElement('div');
+    info.className = 'gacha-probability-info';
     info.style.cssText = [
       'position:absolute', 'left:50%', 'transform:translateX(-50%)', 'bottom:48px',
       'color:#ffe9b0', 'font:13px/1.9 "Microsoft YaHei",sans-serif', 'text-align:center',
@@ -1215,18 +1195,12 @@ export class GachaOverlay {
   private handleCanvasClick(e: PointerEvent): void {
     if (!this.ready || this.pendingDraw || this.resultOverlay.style.display !== 'none') return;
 
+    if (!e.isPrimary || e.button !== 0) return;
+    // Exact same design-space transform as rendering, even after rotation.
     const rect = this.canvas.getBoundingClientRect();
-    const aspect = window.innerWidth / window.innerHeight;
-
-    // 将鼠标坐标映射到相机世界坐标
-    let wx: number, wy: number;
-    if (aspect > 1) {
-      wx = ((e.clientX - rect.left) / rect.width) * aspect;
-      wy = (e.clientY - rect.top) / rect.height;
-    } else {
-      wx = (e.clientX - rect.left) / rect.width;
-      wy = ((e.clientY - rect.top) / rect.height) * (1 / aspect);
-    }
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const wx = ((e.clientX - rect.left) / rect.width) * (this.camera.right - this.camera.left);
+    const wy = ((e.clientY - rect.top) / rect.height) * (this.camera.top - this.camera.bottom);
 
     // ★ 返回按钮（左上角）：关闭抽卡页，回到基地主页面（不触发出击）
     const bk = this._backHit;
@@ -1623,8 +1597,8 @@ export class GachaOverlay {
     this.renderer.setSize(w, h, false);
     this.renderer.setScissorTest(false);
 
-    // 相机匹配窗口宽高比，保证 0-1 归一化坐标映射到正确屏幕位置
-    const aspect = w / h;
+    // 相机与一次构建的艺术面板共用坐标，实际画布按新窗口重铺；命中读取相机范围
+    const aspect = this.layoutAspect;
     if (aspect > 1) {
       this.camera.left = 0;
       this.camera.right = aspect;
@@ -1700,9 +1674,18 @@ export class GachaOverlay {
 
   private tick(): void {
     if (this.root.style.display === 'none') return;
+    if (document.documentElement.classList.contains('portrait-blocked')) {
+      this.lastTickTime = 0;
+      this.frame = requestAnimationFrame(() => this.tick());
+      return;
+    }
     // ★ 今日已抽但行动按钮还没就绪（素材异步加载中）→ 每帧重试，加载完立刻切过去
     if (this._pendingDepart && !this._departMode) this.switchToDepartButton();
     const now = performance.now() / 1000;
+    // Keep the independent high-DPI menu at the mobile 30 FPS budget.
+    if(this.touchLayout&&this.lastTickTime>0&&now-this.lastTickTime<1/30-.001){
+      this.frame=requestAnimationFrame(()=>this.tick());return;
+    }
     const dt = this.lastTickTime > 0 ? now - this.lastTickTime : 0;
     this.lastTickTime = now;
 

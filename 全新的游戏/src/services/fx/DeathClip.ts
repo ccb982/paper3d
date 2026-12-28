@@ -74,6 +74,8 @@ export function packAlphaChannel(
 export class DeathClipJob {
   private frame = 0;
   private finished = false;
+  private pendingRead = false;
+  private cancelled = false;
   private readonly fps: number;
   private readonly frameCap: number;
   private readonly tw: number;
@@ -132,7 +134,7 @@ export class DeathClipJob {
   }
 
   get done(): boolean {
-    return this.finished || this.frame >= this.frameCap;
+    return !this.pendingRead && (this.finished || this.frame >= this.frameCap);
   }
   get frameCount(): number {
     return this.frame;
@@ -158,6 +160,25 @@ export class DeathClipJob {
       if (this.frame >= this.frameCap) break;
     }
     return this.done;
+  }
+
+  /** Mobile background path: submit just one simulation frame, then yield until
+   * the GPU fence signals. Pack in exactly the same order and resolution as step(). */
+  stepDeferred(): boolean {
+    if(this.done||this.pendingRead)return this.done;
+    if(this.inst.update(1/this.fps,this.camera)){this.finished=true;return true;}
+    this.pendingRead=true;
+    void this.inst.captureCompositeAsync(this.buf).then(ok=>{
+      if(this.cancelled)return;
+      if(!ok){this.finished=true;return;}
+      const pack=this.packs[this.frame>>2]!;
+      packAlphaChannel(this.buf,this.sw,this.sh,this.tw,this.th,pack,this.frame&(CLIP_PACK-1));
+      this.frame++;
+    },()=>{this.finished=true;}).finally(()=>{
+      this.pendingRead=false;
+      if(this.cancelled)this.inst.dispose();
+    });
+    return false;
   }
 
   /** 收尾：生成纹理并释放临时实例。frame=0 → null */
@@ -195,7 +216,8 @@ export class DeathClipJob {
   }
 
   cancel(): void {
-    this.inst.dispose();
+    this.cancelled=true;
+    if(!this.pendingRead)this.inst.dispose();
     this.frame = this.frameCap;
     this.finished = true;
   }

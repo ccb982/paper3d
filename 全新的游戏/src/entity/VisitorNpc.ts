@@ -278,6 +278,11 @@ export class VisitorNpcBase extends CharacterBase {
   }
 
   protected override onUpdate(dt: number): void {
+    if(this.cold?.frozen){
+      this.stopMove();
+      this.followTerrain(dt);
+      return;
+    }
     this.updateMotion(dt);
     // ★ 程序化身体：关节步态每帧驱动（视锥外省算，回到视野下一帧恢复）
     if (this.bodyRenderer && this.inFrustum) this.bodyRenderer.update(dt);

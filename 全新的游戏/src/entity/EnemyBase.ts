@@ -489,7 +489,7 @@ export class EnemyBase extends CharacterBase implements SwarmCarrier {
     this.controller.moveDir.x = 0;
     this.controller.moveDir.y = 0;
     // ★ 眩晕中：禁止移动/攻击/状态机推进（祖宗激光命中效果）
-    if (this.isStunned) return;
+    if (this.isStunned || this.cold?.frozen) return;
     // ★ 距离分级：超出 AI 激活半径 → 休眠（chunk 波次可能在 100m+ 外生成，
     //   全图 AI 全速跑没意义——进入半径自动唤醒，状态机保留）
     //   ★ E4a：编队控制中不休眠（移动/Brain 由 swarm 负责；本地只跑战斗决策）

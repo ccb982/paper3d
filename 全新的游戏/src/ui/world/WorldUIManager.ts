@@ -34,6 +34,7 @@ import { ItemIconRegistry } from '../../services/item/ItemIconRegistry';
 import type { FinalStats } from '../../services/combat/FinalStats';
 import { loadFtxCached } from '../../services/fx/AssetCache';
 import { compositeFrameToCanvas } from '../shared/ftxFrameToCanvas';
+import './sailGaugeResponsive.css';
 
 export type FloatingTextType = 'normal' | 'crit' | 'hurt' | 'heal' | 'miss' | 'block' | 'pickup';
 
@@ -391,6 +392,7 @@ export class WorldUIManager extends BaseInteractionUI {
     if (!this.sailFuelEl) {
       // ---- 一次性建表盘（刻度 / 红区 / 指针 / LCD / 低油灯 / 铆钉）----
       const wrap = document.createElement('div');
+      wrap.className = 'sail-gauge sail-gauge--fuel'; wrap.dataset.label = '燃油';
       wrap.style.cssText = [
         'position:fixed', 'left:16px', 'bottom:16px',
         'z-index:60', 'pointer-events:none',
@@ -452,6 +454,7 @@ export class WorldUIManager extends BaseInteractionUI {
       wrap.appendChild(svg);
       // ★ 仪表标注（用户定 2026-11-28）：表盘上方的中文铭牌
       const plate = document.createElement('div');
+      plate.className = 'sail-gauge-plate';
       plate.textContent = '燃油';
       plate.style.cssText = [
         'position:absolute', 'top:-18px', 'left:50%', 'transform:translateX(-50%)',
@@ -476,6 +479,8 @@ export class WorldUIManager extends BaseInteractionUI {
     this.sailFuelNeedle?.setAttribute('stroke', low ? '#ff6b6b' : '#eaf6ff');
     if (this.sailFuelVal) {
       this.sailFuelVal.textContent = `${Math.ceil(fuel)}s`;
+      if (this.sailFuelEl.dataset.value !== this.sailFuelVal.textContent) this.sailFuelEl.dataset.value = this.sailFuelVal.textContent;
+      this.sailFuelEl.dataset.warning = low ? 'true' : 'false';
       this.sailFuelVal.setAttribute('fill', low ? '#ff8a8a' : '#7fe0a0');
     }
     if (this.sailFuelLamp) {
@@ -498,6 +503,7 @@ export class WorldUIManager extends BaseInteractionUI {
     if (!this.sailAltEl) {
       // ---- 一次性建表盘（刻度 / 高空黄区 / 指针 / LCD / 气压基准 / 铆钉）----
       const wrap = document.createElement('div');
+      wrap.className = 'sail-gauge sail-gauge--alt'; wrap.dataset.label = '高度';
       wrap.style.cssText = [
         'position:fixed', 'left:200px', 'bottom:16px',
         'z-index:60', 'pointer-events:none',
@@ -555,6 +561,7 @@ export class WorldUIManager extends BaseInteractionUI {
       wrap.appendChild(svg);
       // ★ 仪表标注（用户定 2026-11-28）：表盘上方的中文铭牌
       const plate = document.createElement('div');
+      plate.className = 'sail-gauge-plate';
       plate.textContent = '高度';
       plate.style.cssText = [
         'position:absolute', 'top:-18px', 'left:50%', 'transform:translateX(-50%)',
@@ -574,7 +581,11 @@ export class WorldUIManager extends BaseInteractionUI {
     // 指针：-120°（0m）→ +120°（10000m）
     this.sailAltNeedle?.setAttribute('transform', `rotate(${(-120 + (240 * clamped) / ALT_MAX).toFixed(1)} 64 64)`);
     this.sailAltNeedle?.setAttribute('stroke', agl > 8000 ? '#ffd24a' : '#eaf6ff');
-    if (this.sailAltVal) this.sailAltVal.textContent = `${Math.round(agl)}m`;
+    if (this.sailAltVal) {
+      this.sailAltVal.textContent = `${Math.round(agl)}m`;
+      if (this.sailAltEl.dataset.value !== this.sailAltVal.textContent) this.sailAltEl.dataset.value = this.sailAltVal.textContent;
+      this.sailAltEl.dataset.warning = agl > 8000 ? 'true' : 'false';
+    }
   }
 
 

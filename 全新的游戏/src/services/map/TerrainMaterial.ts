@@ -35,6 +35,8 @@
 // ============================================================
 
 import * as THREE from 'three';
+import { winter } from '../render/BlizzardWeather';
+import { TERRAIN_RAW_POSITIONS, MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
 import { PATCH_DECOR_GLSL } from './PatchDecor';
 import { LOD_RANGES } from '../visibility';
 import { POS_XZ_OFF, POS_XZ_SPAN, POS_Y_OFF, POS_Y_SPAN } from './FaceBuild';
@@ -47,7 +49,7 @@ import { SHARED_BEVEL_R } from './FineTopProfile';
  *   ★ 地形与洞顶共用同一份材质 → 解码式必须只有这一处。
  */
 const POS_DECODE_GLSL = /* glsl */ `
-  vec3 decPos(vec3 p) {
+  highp vec3 decPos(highp vec3 p) {
     return vec3(
       p.x * ${POS_XZ_SPAN.toFixed(1)} + ${POS_XZ_OFF.toFixed(1)},
       p.y * ${POS_Y_SPAN.toFixed(1)} + ${POS_Y_OFF.toFixed(1)},
@@ -57,8 +59,8 @@ const POS_DECODE_GLSL = /* glsl */ `
 /** Shared pristine grid: instanceMatrix carries profile data, not affine transform.
  *  Requantize exactly to the original terrain window so shared/unique seams coincide. */
 const SHARED_FINE_GLSL = /* glsl */ `
-  vec3 sharedQuantize(vec3 p) {
-    vec3 q=(p-vec3(${POS_XZ_OFF.toFixed(1)},${POS_Y_OFF.toFixed(1)},${POS_XZ_OFF.toFixed(1)}))
+  highp vec3 sharedQuantize(highp vec3 p) {
+    highp vec3 q=(p-vec3(${POS_XZ_OFF.toFixed(1)},${POS_Y_OFF.toFixed(1)},${POS_XZ_OFF.toFixed(1)}))
       /vec3(${POS_XZ_SPAN.toFixed(1)},${POS_Y_SPAN.toFixed(1)},${POS_XZ_SPAN.toFixed(1)});
     return decPos(floor(clamp(q,0.0,1.0)*65535.0+0.5)/65535.0);
   }
@@ -168,6 +170,11 @@ const MATERIAL_HI_DISPATCH = Object.entries(MAT_FN_INDEX)
 const MATERIAL_FULL_DISPATCH = Object.entries(MAT_FN_INDEX)
   .map(([fnId, idx]) => `    if (fn == ${idx}) return mat_${fnId}(f, w, id);`)
   .join('\n');
+/** Mobile walls retain original low-frequency material formulas. */
+const MATERIAL_LOW_DISPATCH = Object.entries(MAT_FN_INDEX)
+  .filter(([fn])=>fn!=='water'&&fn!=='pebble')
+  .map(([fn,idx])=>`    if (fn == ${idx}) return mat_${fn}_lo(f,w,id) + materialShadeHi(f.z,w,id);`)
+  .join('\n');
 
 /**
  * 每 chunk 材质渲染配置（ChunkManager 从块数据构建；基色/参数全部打包成数组）
@@ -191,16 +198,86 @@ export interface TileRenderConfig {
   fn: Int32Array;
 }
 
+/** Phones often expose only 224–256 fragment uniform vectors. Scalar arrays
+ * are not guaranteed to pack into vector lanes; the old 512-float parameter
+ * array plus seven other tables can exceed the actual driver limit.
+ * Keep desktop's fast uniform path on capable GPUs, use exact float texels
+ * on mobile / constrained GPUs. Same material functions, geometry and colors. */
+let useMaterialTableTexture = false;
+export function configureTerrainMaterialStorage(maxFragmentUniforms:number, mobile:boolean):void {
+  useMaterialTableTexture = mobile || maxFragmentUniforms < 768;
+}
+const TABLE_COLUMNS=9;
+export function packTerrainMaterialTable(cfg?:TileRenderConfig):Float32Array {
+  const packed=new Float32Array(MATERIAL_SLOTS*TABLE_COLUMNS*4);
+  for(let id=0;id<MATERIAL_SLOTS;id++){
+    const base=id*TABLE_COLUMNS*4, v=id*4, p=id*16;
+    if(cfg){
+      packed.set(cfg.base.subarray(v,v+4),base);
+      packed.set(cfg.jitter.subarray(v,v+4),base+4);
+      packed.set(cfg.surface.subarray(v,v+4),base+8);
+      packed.set(cfg.emissive.subarray(v,v+4),base+12);
+      packed.set(cfg.params.subarray(p,p+16),base+16);
+    }
+    packed[base+32]=cfg?.fn[id]??-1;
+    packed[base+33]=cfg?.lodEmissive[id]??0;
+  }
+  return packed;
+}
+interface TableEntry{texture:THREE.DataTexture;refs:number}
+const tablePool=new WeakMap<object,TableEntry>();
+const defaultTableKey={};
+function materialBindings(cfg?:TileRenderConfig):{uniforms:Record<string,THREE.IUniform>;release?:()=>void;texture:boolean}{
+  if(!useMaterialTableTexture)return {texture:false,uniforms:{
+    uMatBaseLCH:{value:cfg?.base??new Float32Array(MATERIAL_SLOTS*4)},
+    uMatJitter:{value:cfg?.jitter??new Float32Array(MATERIAL_SLOTS*4)},
+    uMatSurface:{value:cfg?.surface??new Float32Array(MATERIAL_SLOTS*4)},
+    uMatEmissive:{value:cfg?.emissive??new Float32Array(MATERIAL_SLOTS*4)},
+    uMatFn:{value:cfg?.fn??new Int32Array(MATERIAL_SLOTS).fill(-1)},
+    uMatParams:{value:cfg?.params??new Float32Array(MATERIAL_SLOTS*16)},
+    uMatLODEmissive:{value:cfg?.lodEmissive??new Float32Array(MATERIAL_SLOTS)},
+  }};
+  const key=cfg??defaultTableKey;
+  let entry=tablePool.get(key);
+  if(!entry){
+    const texture=new THREE.DataTexture(packTerrainMaterialTable(cfg),TABLE_COLUMNS,MATERIAL_SLOTS,THREE.RGBAFormat,THREE.FloatType);
+    texture.name='terrain-material-table';texture.minFilter=texture.magFilter=THREE.NearestFilter;
+    texture.generateMipmaps=false;texture.flipY=false;texture.needsUpdate=true;
+    entry={texture,refs:0};tablePool.set(key,entry);
+  }
+  const current=entry;current.refs++;
+  return {texture:true,uniforms:{uMatTable:{value:current.texture}},release:()=>{if(--current.refs===0){current.texture.dispose();tablePool.delete(key);}}};
+}
+
 export const MATERIAL_GLSL = /* glsl */ `
   // ==================== 材质输入（★ 必须先声明后使用；放函数库最前） ====================
   uniform sampler2D uTileIds;
-  uniform vec4 uMatBaseLCH[${MATERIAL_SLOTS}];
-  uniform vec4 uMatJitter[${MATERIAL_SLOTS}];
-  uniform vec4 uMatSurface[${MATERIAL_SLOTS}];
-  uniform vec4 uMatEmissive[${MATERIAL_SLOTS}];
-  uniform int uMatFn[${MATERIAL_SLOTS}];
-  uniform float uMatParams[${MATERIAL_SLOTS * 16}];
-  uniform float uMatLODEmissive[${MATERIAL_SLOTS}];
+  #ifdef TERRAIN_TABLE_TEXTURE
+    uniform highp sampler2D uMatTable;
+    vec4 tileTable(int id,int col){return texelFetch(uMatTable,ivec2(col,id),0);}
+    vec4 matBase(int id){return tileTable(id,0);}
+    vec4 matJitter(int id){return tileTable(id,1);}
+    vec4 matSurface(int id){return tileTable(id,2);}
+    vec4 matEmissive(int id){return tileTable(id,3);}
+    int matFn(int id){return int(tileTable(id,8).x);}
+    float matLodEmissive(int id){return tileTable(id,8).y;}
+    float matP(int id,int i){vec4 v=tileTable(id,4+i/4);return v[i-(i/4)*4];}
+  #else
+    uniform vec4 uMatBaseLCH[${MATERIAL_SLOTS}];
+    uniform vec4 uMatJitter[${MATERIAL_SLOTS}];
+    uniform vec4 uMatSurface[${MATERIAL_SLOTS}];
+    uniform vec4 uMatEmissive[${MATERIAL_SLOTS}];
+    uniform int uMatFn[${MATERIAL_SLOTS}];
+    uniform float uMatParams[${MATERIAL_SLOTS * 16}];
+    uniform float uMatLODEmissive[${MATERIAL_SLOTS}];
+    vec4 matBase(int id){return uMatBaseLCH[id];}
+    vec4 matJitter(int id){return uMatJitter[id];}
+    vec4 matSurface(int id){return uMatSurface[id];}
+    vec4 matEmissive(int id){return uMatEmissive[id];}
+    int matFn(int id){return uMatFn[id];}
+    float matLodEmissive(int id){return uMatLODEmissive[id];}
+    float matP(int id,int i){return uMatParams[id*16+i];}
+  #endif
   uniform float uTime;   // 动画材质时钟（秒；updateTerrainLighting 每帧喂，静态材质不用）
 
   // ==================== 噪声基座（纯视觉，无需与 JS hash2 对齐） ====================
@@ -219,8 +296,13 @@ export const MATERIAL_GLSL = /* glsl */ `
     return vnoise2(p) * 0.6 + vnoise2(p * 2.3) * 0.3 + vnoise2(p * 5.1) * 0.1;
   }
 
-  // ★ ES 1.00 不允许结构体数组成员——直接用函数读参数
-  float matP(int id, int i) { return uMatParams[id * 16 + i]; }
+  // Mobile detail is band-limited in world units, independent of framebuffer DPR.
+  float mobileGrain(vec2 w) {
+    vec2 p=w-floor(w/2048.0)*2048.0;
+    float footprint=max(fwidth(w.x),fwidth(w.y));
+    return (vnoise2(p*0.85)-0.5)*(1.0-smoothstep(0.35,1.1,footprint));
+  }
+  // Material parameters are accessed by matP above (one shared API).
 
   // ==================== 解析线条抗锯齿 / 距离细节淡出（fwidth） ====================
   // aaStep/aaBand：线条/条纹的阈值带按像素足迹自动加宽——近处保持原锐度
@@ -273,7 +355,11 @@ export const MATERIAL_GLSL = /* glsl */ `
     return vec3(
       (fbm2(w * 0.04) - 0.5) * 2.0,
       (fbm2(w * 0.18) - 0.5) * 2.0,
+      #ifdef MOBILE_MATERIAL_FILTERED
+       mobileGrain(w));
+      #else
        h21(floor(w * 30.0)) - 0.5);
+      #endif
   }
 
   // ==================== 材质函数（返回 vec4(dL, dC, dH, reflect)） ====================
@@ -781,15 +867,30 @@ export const MATERIAL_GLSL = /* glsl */ `
   // 返回 vec4(dL, dC, dH, dReflect)；dReflect = 反光层乘数 - 1；无材质 → 全零。
   // 顶面（低频已烘 uMatLow）→ materialShadeHi：只跑高频层。
   vec4 materialShadeHi(float fz, vec2 w, int id) {
-    int fn = uMatFn[id];
+    int fn = matFn(id);
+    #ifdef MOBILE_MATERIAL_FILTERED
+      float vis=detailVis(w,0.30,0.95);
+      // Preserve semantic patterns while omitting centimetre-scale hash grains.
+      if(fn==${MAT_FN_INDEX.brick})return mat_brick_hi(fz,w*0.45,id)*0.45*vis;
+      if(fn==${MAT_FN_INDEX.wood}){float g=(vnoise2(vec2(w.x*0.6,w.y*1.8))-0.5)*0.06;return vec4(g,0.0,0.0,g*0.06)*vis;}
+      if(fn==${MAT_FN_INDEX.water}){float wave=vnoise2(w*0.65+vec2(uTime*0.2,uTime*0.1))-0.5;return vec4(wave*0.10,0.0,0.0,wave*0.12)*vis;}
+      if(fn==${MAT_FN_INDEX.pebble}){float silt=(vnoise2(w*0.1)-0.5)*0.10+(vnoise2(w*0.28+5.0)-0.5)*0.05;return vec4(silt+fz*0.03,0.0,0.0,0.0);}
+      if(fn>=0)return vec4(fz*0.035,0.0,0.0,fz*0.035);
+    #else
 ${MATERIAL_HI_DISPATCH}
+    #endif
     return vec4(0.0);
   }
   // 侧壁（vTex 坐标空间，低频未烘焙）→ materialShadeFull：低频 + 高频。
   vec4 materialShadeFull(vec3 f, vec2 w, int id) {
-    int fn = uMatFn[id];
+    int fn = matFn(id);
+    #ifdef MOBILE_MATERIAL_FILTERED
+${MATERIAL_LOW_DISPATCH}
+    return materialShadeHi(f.z,w,id);
+    #else
 ${MATERIAL_FULL_DISPATCH}
     return vec4(0.0);
+    #endif
   }
 
   // ==================== 收口（侧壁全量路径）：基色 + 偏移 + 反光层 → 线性 RGB ====================
@@ -799,8 +900,8 @@ ${MATERIAL_FULL_DISPATCH}
     // ★ 逐地块轻微 HSL 色偏：粒度 = 4×4m 地块（每地块整体一个 hash 色偏，
     //   地块内部连续纯色）。原 1m 粒度（floor(w)）会碎成小方块——2026-09-02
     //   用户反馈"纹理上有方块"后归零；现按地块粒度恢复"每地块轻微变化"。
-    vec3 LCH = uMatBaseLCH[id].xyz + sh.xyz
-             + uMatJitter[id].xyz * ((h21(floor(w / 4.0)) - 0.5) * 2.0);
+    vec3 LCH = matBase(id).xyz + sh.xyz
+             + matJitter(id).xyz * ((h21(floor(w / 4.0)) - 0.5) * 2.0);
     LCH.x = clamp(LCH.x, 0.0, 1.0);                        // L clamp（勿 mod）
     LCH.y = clamp(LCH.y, 0.0, 0.4);                        // C clamp（感知上限）
     LCH.z = fract(LCH.z);                                  // H 唯一可环绕
@@ -856,6 +957,7 @@ const FRAGMENT_MAIN = /* glsl */ `
         uniform vec3 uSunDir;
         uniform vec2 uSunSide;
         uniform float uSunDay;
+        uniform vec3 uWinter;
         uniform vec3 uAmbientColor;
         uniform vec3 uSunColor;
         varying vec2 vUv;
@@ -877,7 +979,11 @@ const FRAGMENT_MAIN = /* glsl */ `
           //   此处只跑高频层（线条/裂纹/颗粒/装饰），在 OKLab(LCH) 空间叠加收口。
           vec3 lowLin = texture2D(uMatLow, vUv).rgb;    // sRGB 解码后的线性低频色
           vec2 wf = vWorld - floor(vWorld / 2048.0) * 2048.0;
+          #ifdef MOBILE_MATERIAL_FILTERED
+          float fz=mobileGrain(vWorld);
+          #else
           float fz = h21(floor(wf * 30.0)) - 0.5;       // grain 场（rock bump 等高频项用）
+          #endif
           vec4 sh = materialShadeHi(fz, vWorld, id);    // (dL, dC, dH, dReflect)
           vec3 baseLch = oklabToLch(linear2oklab(max(lowLin, vec3(0.0))));
           sh += stripeDeco(baseLch, vWorld, id);        // ★ 条带装饰（slot15 门控）
@@ -892,7 +998,7 @@ const FRAGMENT_MAIN = /* glsl */ `
           //   （2026-08-29 二调：band 0.035 = 每块边缘 14cm（相邻合拢 ~28cm 细缝），
           //     强度 0.85 ≈ 全黑；用户要求"更细更黑"）
           //   ★ 2026-12-01：AA + 远景淡出统一进 tileEdgeMask（远处不再退化成闪点）
-          base = mix(base, vec3(0.02), tileEdgeMask(vUv * 15.0) * uMatSurface[id].w);
+          base = mix(base, vec3(0.02), tileEdgeMask(vUv * 15.0) * matSurface(id).w);
 
           // 伪 AO：大尺度斑块暗谷（低频 patch 场已烘进 lightmap B；0.4~1.0）
           float ao = lm.b * 0.6 + 0.4;
@@ -932,23 +1038,31 @@ const FRAGMENT_MAIN = /* glsl */ `
           vec3 lit = base * alb * (uAmbientColor * lm.g * ao + uSunColor * d);
 
           // ---- 表面属性（伪 PBR：法线扰动 + 粗糙度调制） ----
+          #ifdef MOBILE_MATERIAL_FILTERED
+          vec3 N=Nw; // no hash-based micro-normal sparkle on mobile
+          #else
           vec3 N = pseudoNormal(vWorld);                   // 微阴影/微高光
+          #endif
           if (vPw > 0.001) N = normalize(N + decorTilt);   // 补丁伪法线扰动
-          float rough = uMatBaseLCH[id].w + fz * 0.15;  // 材质基础 + grain 调制
+          float rough = matBase(id).w + fz * 0.15;  // 材质基础 + grain 调制
           vec3 V = normalize(cameraPosition - vec3(vWorld.x, 0.0, vWorld.y));
-          float spec = uMatSurface[id].x;
+          float spec = matSurface(id).x;
           if (spec > 0.001) {
             vec3 H = normalize(L + V);
             float power = mix(48.0, 8.0, rough);          // 粗糙→模糊高光，光滑→锐利
             lit += uSunColor * spec * pow(max(dot(N, H), 0.0), power);
           }
-          float fres = uMatSurface[id].y;
+          float fres = matSurface(id).y;
           if (fres > 0.001) {
             lit += fres * pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.30;
           }
-          float emis = uMatSurface[id].z;
+          float emis = matSurface(id).z;
           if (emis > 0.001) {
-            lit += uMatEmissive[id].rgb * emis * (0.92 + 0.08 * h21(vUv * 512.0));
+            #ifdef MOBILE_MATERIAL_FILTERED
+            lit += matEmissive(id).rgb * emis * (0.95 + 0.03 * vnoise2(vWorld*0.4));
+            #else
+            lit += matEmissive(id).rgb * emis * (0.92 + 0.08 * h21(vUv * 512.0));
+            #endif
           }
           // ---- LOD 高台发光（实时渲染层，增强版）----
           //   目标：相机调整（俯瞰/平移/转身）时能明显看到各地块的发光层次变化。
@@ -956,7 +1070,7 @@ const FRAGMENT_MAIN = /* glsl */ `
           //     distBand 距离带状呼吸（多个距离环带 → 俯瞰时区块明显分层）
           //     glance   镜头掠射角（侧面掠射更亮）
           //     sunLayer 太阳方位分层（转向太阳侧明显亮起 → 相机转动可见差异）
-          float lodE = uMatLODEmissive[id];
+          float lodE = matLodEmissive(id);
           if (lodE > 0.001) {
             float dist  = length(cameraPosition - vec3(vWorld.x, 0.0, vWorld.y));
             vec2 toCam  = cameraPosition.xz - vWorld;
@@ -984,6 +1098,14 @@ const FRAGMENT_MAIN = /* glsl */ `
             lit += base * lodE * 18.0 * distBand * glance * sunLayer * idJit;
           }
 
+          if (uWinter.y > .001) {
+            float drift = .68*vnoise2(vWorld*vec2(.16,.37)) + .32*vnoise2(vWorld*vec2(.55,1.7));
+            float cover = smoothstep(.05,.73, uWinter.y + .76*(drift-.5));
+            cover *= smoothstep(.0,.36,uWinter.y)*smoothstep(.1,.82,Nw.y);
+            float ambientSnow = (.19+.81*uSunDay)*(.45+.25*lm.g+.17*lm.r+.21*drift);
+            vec3 snow = mix(vec3(.40,.57,.78),vec3(.90,.96,1.),drift)*ambientSnow;
+            lit = mix(lit,snow,cover*.89);
+          }
           gl_FragColor = vec4(lit, 1.0);
           #include <tonemapping_fragment>   // ★ 与全局 ACES 管线对齐（缺了会偏色）
           #include <colorspace_fragment>
@@ -992,6 +1114,7 @@ const FRAGMENT_MAIN = /* glsl */ `
       `;
 
 export class TerrainMaterial extends THREE.ShaderMaterial {
+  private releaseTable?:()=>void;
   constructor(albedo: THREE.Texture, lightmap: THREE.Texture, matLow: THREE.Texture, cfg?: TileRenderConfig, useVertexColor = false) {
     // ★ 顶点色 + 补丁权重打包在同一个 RGBA8 里（§14.10 + 2026-12-12 显存优化）：
     //   useVertexColor=true 时必须由 geometry 提供 'color' 属性（itemSize=4, normalized）：
@@ -1002,19 +1125,16 @@ export class TerrainMaterial extends THREE.ShaderMaterial {
     const vcAttr = useVertexColor
       ? 'attribute vec4 color;  // ★ RGBA8：RGB=补丁色乘数，A=补丁权重'
       : '';
+    const table=materialBindings(cfg);
     super({
+      defines:{...(table.texture?{TERRAIN_TABLE_TEXTURE:1}:{}),...(TERRAIN_RAW_POSITIONS?{TERRAIN_RAW_POSITION:1}:{}),...(MOBILE_RUNTIME?{MOBILE_MATERIAL_FILTERED:1}:{})},
       uniforms: Object.assign(THREE.UniformsUtils.clone(THREE.UniformsLib.fog), {
+        uWinter:winter,
         uAlbedo: { value: albedo },
         uLightmap: { value: lightmap },
         uMatLow: { value: matLow },
         uTileIds: { value: cfg?.tileIds ?? new THREE.DataTexture(new Uint8Array(225), 15, 15) },
-        uMatBaseLCH: { value: cfg?.base ?? new Float32Array(MATERIAL_SLOTS * 4) },
-        uMatJitter: { value: cfg?.jitter ?? new Float32Array(MATERIAL_SLOTS * 4) },
-        uMatSurface: { value: cfg?.surface ?? new Float32Array(MATERIAL_SLOTS * 4) },
-        uMatEmissive: { value: cfg?.emissive ?? new Float32Array(MATERIAL_SLOTS * 4) },
-        uMatFn: { value: cfg?.fn ?? new Int32Array(MATERIAL_SLOTS).fill(-1) },
-        uMatParams: { value: cfg?.params ?? new Float32Array(MATERIAL_SLOTS * 16) },
-        uMatLODEmissive: { value: cfg?.lodEmissive ?? new Float32Array(MATERIAL_SLOTS) },
+        ...table.uniforms,
         uSunDir: { value: new THREE.Vector3(-0.342, 1.0, 0.940).normalize() },
         uSunSide: { value: new THREE.Vector2(-0.342, 0.940).normalize() },
         uSunDay: { value: 1 },
@@ -1048,7 +1168,11 @@ export class TerrainMaterial extends THREE.ShaderMaterial {
             vUv=floor(((raw.xz+30.0)/60.0)*65535.0+0.5)/65535.0;
             vec3 lp=sharedQuantize(raw);
           #else
-            vec3 lp = decPos(position);   // ★ 16 位归一位置 → chunk 局部坐标
+            #ifdef TERRAIN_RAW_POSITION
+              highp vec3 lp = position; // Mobile compatibility: authoritative local meters.
+            #else
+              highp vec3 lp = decPos(position);
+            #endif
           #endif
           vec4 wp = modelMatrix * vec4(lp, 1.0);
           vWorld = wp.xz;
@@ -1064,11 +1188,13 @@ export class TerrainMaterial extends THREE.ShaderMaterial {
     // ★ 必须 false：vertexColors=true 时 three 会注入 `attribute vec3 color`（USE_COLOR），
     //   与本着色器自己声明的 `attribute vec4 color` 冲突（重复声明 → 编译失败）
     this.vertexColors = false;
+    this.releaseTable=table.release;
     registry.add(this);
   }
 
   override dispose(): void {
     registry.delete(this);
+    this.releaseTable?.();this.releaseTable=undefined;
     super.dispose();
   }
 }
@@ -1123,7 +1249,11 @@ const WALL_VERT = (useVertexColor: boolean) => /* glsl */ `
       vUv=shape.zw;
       vec3 lp=sharedQuantize(vec3(xz.x,y,xz.y));
     #else
-      vec3 lp = decPos(position);        // ★ 16 位归一位置 → chunk 局部坐标
+      #ifdef TERRAIN_RAW_POSITION
+        highp vec3 lp = position;
+      #else
+        highp vec3 lp = decPos(position);
+      #endif
     #endif
     vUvC = lp.xz / 60.0 + 0.5;         // 局部坐标（中心原点）→ chunk 0..1
     vec4 wp = modelMatrix * vec4(lp, 1.0);
@@ -1141,6 +1271,7 @@ const WALL_FRAG = /* glsl */ `
   uniform sampler2D uAlbedo;
   uniform sampler2D uLightmap;
   uniform vec3 uAmbientColor;
+  uniform vec3 uWinter;
   uniform vec3 uSunColor;
   uniform float uSunDay;       // 0..1 白昼度（夜晚直射保底开关）
   uniform float uWallEmissive; // 侧壁自发光保底（夜晚 >0；× 材质本色）
@@ -1186,7 +1317,7 @@ const WALL_FRAG = /* glsl */ `
 
     // ★ 4×4 地块边界描边（与顶面同款：分界线在墙面上延展）
     //   ★ 2026-12-01：同上走 tileEdgeMask（AA + 远景淡出，远处不闪点）
-    base = mix(base, vec3(0.02), tileEdgeMask((isWaterWall ? vUvC : vUv) * 15.0) * uMatSurface[id].w);
+    base = mix(base, vec3(0.02), tileEdgeMask((isWaterWall ? vUvC : vUv) * 15.0) * matSurface(id).w);
 
     // 伪 AO：大尺度斑块暗谷（patch 负值 = 谷地 = 变暗；0.4~1.0）
     float ao = smoothstep(-0.3, 0.3, field.x) * 0.6 + 0.4;
@@ -1225,6 +1356,10 @@ const WALL_FRAG = /* glsl */ `
     //   （水体侧壁不参与——见 isWaterWall 独立路径）
     if (!isWaterWall) lit += base * alb * uWallEmissive;
 
+    if(uWinter.y>.001){
+      float rim = .42+.10*sin(vWpos.x*1.7+vWpos.z*2.9+vWpos.y*.24);
+      lit = mix(lit,vec3(.33,.53,.75)*(.17+.83*uSunDay),rim*uWinter.y);
+    }
     gl_FragColor = vec4(lit, 1.0);
     #include <tonemapping_fragment>   // ★ 与全局 ACES 管线对齐（顶面同款）
     #include <colorspace_fragment>
@@ -1233,24 +1368,21 @@ const WALL_FRAG = /* glsl */ `
 `;
 
 export class WallMaterial extends THREE.ShaderMaterial {
+  private releaseTable?:()=>void;
   constructor(
     albedo: THREE.Texture,
     lightmap: THREE.Texture,
     cfg?: TileRenderConfig,
     useVertexColor = false, // ★ 补丁色通道（§14.10）：乘性焦土染色
   ) {
+    const table=materialBindings(cfg);
     const u = Object.assign(THREE.UniformsUtils.clone(THREE.UniformsLib.fog), {
+    uWinter:winter,
       uAlbedo: { value: albedo },
       uLightmap: { value: lightmap },
       // 以下全部来自 / 与 TerrainMaterial 同源（cfg 与顶面每 chunk 同一份）
       uTileIds: { value: cfg?.tileIds ?? new THREE.DataTexture(new Uint8Array(225), 15, 15) },
-      uMatBaseLCH: { value: cfg?.base ?? new Float32Array(MATERIAL_SLOTS * 4) },
-      uMatJitter: { value: cfg?.jitter ?? new Float32Array(MATERIAL_SLOTS * 4) },
-      uMatSurface: { value: cfg?.surface ?? new Float32Array(MATERIAL_SLOTS * 4) },
-      uMatEmissive: { value: cfg?.emissive ?? new Float32Array(MATERIAL_SLOTS * 4) },
-      uMatFn: { value: cfg?.fn ?? new Int32Array(MATERIAL_SLOTS).fill(-1) },
-      uMatParams: { value: cfg?.params ?? new Float32Array(MATERIAL_SLOTS * 16) },
-      uMatLODEmissive: { value: cfg?.lodEmissive ?? new Float32Array(MATERIAL_SLOTS) },
+      ...table.uniforms,
       uAmbientColor: { value: new THREE.Color(0x9aa8c4).multiplyScalar(TERRAIN_LIGHT_TUNING.ambientDayIntensity) },
       uSunColor: { value: new THREE.Color(0xfff3e0).multiplyScalar(TERRAIN_LIGHT_TUNING.sunIntensity) },
       uSunDay: { value: 1 },
@@ -1259,11 +1391,13 @@ export class WallMaterial extends THREE.ShaderMaterial {
       uTime: { value: 0 },
     });
     super({
+      defines:{...(table.texture?{TERRAIN_TABLE_TEXTURE:1}:{}),...(TERRAIN_RAW_POSITIONS?{TERRAIN_RAW_POSITION:1}:{}),...(MOBILE_RUNTIME?{MOBILE_MATERIAL_FILTERED:1}:{})},
       uniforms: u,
       vertexShader: WALL_VERT(useVertexColor),
       fragmentShader: MATERIAL_GLSL + PATCH_DECOR_GLSL + WALL_FRAG,
       fog: true,
     });
+    this.releaseTable=table.release;
     wallRegistry.add(this);
     // ★ 必须 false：vertexColors=true 时 three 注入 `attribute vec3 color`（USE_COLOR），
     //   与本着色器声明的 `attribute vec4 color` 冲突（重复声明 → 编译失败）
@@ -1272,6 +1406,7 @@ export class WallMaterial extends THREE.ShaderMaterial {
 
   override dispose(): void {
     wallRegistry.delete(this);
+    this.releaseTable?.();this.releaseTable=undefined;
     super.dispose();
   }
 }

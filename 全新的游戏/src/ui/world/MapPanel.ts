@@ -112,6 +112,8 @@ export class MapPanel {
   private warnTimer: number | undefined;
   private redrawAccum = 0;
   private dirty = true;
+  private touchPoints=new Map<number,{x:number;y:number}>();
+  private touchPinched=false;
 
   constructor(
     private readonly raster: RasterMap,
@@ -167,7 +169,7 @@ export class MapPanel {
       this.markers.clear();
       this.dirty = true;
     });
-    const close = mkBtn('关闭 (Q)', () => this.onClose?.());
+    const close = mkBtn(document.documentElement.classList.contains('touch-mode')?'关闭':'关闭 (Q)', () => this.onClose?.());
     // ★ 标记色板（选中的颜色 = 之后放置的标记色；每个标记记住自己的颜色）
     this.locationEl.style.cssText = 'font-size:12px;color:#b3cede;white-space:nowrap';
     head.append(title, this.locationEl, this.buildPalette(), spacer, recenter, clearMarks, close);
@@ -245,6 +247,25 @@ export class MapPanel {
     this._onMove = onMove;
     this._onUp = onUp;
 
+    // Touch uses the same center, scale and mark handlers; no parallel map model.
+    const span=()=>{const [a,b]=this.touchPoints.values();return a&&b?Math.hypot(a.x-b.x,a.y-b.y):0;};
+    this.canvas.addEventListener('pointerdown',e=>{
+      if(e.pointerType==='mouse'||!this.open_)return;e.preventDefault();
+      this.canvas.setPointerCapture(e.pointerId);
+      this.touchPoints.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      if(this.touchPoints.size===1){this.touchPinched=false;this.dragging=true;this.dragMoved=false;this.dragDown=this.dragLast={x:e.clientX,y:e.clientY};}
+      else {this.touchPinched=true;this.dragMoved=true;this.follow=false;}
+    });
+    this.canvas.addEventListener('pointermove',e=>{
+      if(!this.touchPoints.has(e.pointerId))return;e.preventDefault();const previous=span();this.touchPoints.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      if(this.touchPoints.size>=2){const now=span();if(previous>1&&now>1){this.scale=Math.max(MIN_SCALE,Math.min(MAX_SCALE,this.scale*now/previous));this.dirty=true;}}
+      else if(!this.touchPinched)onMove(e);
+    });
+    const touchEnd=(e:PointerEvent)=>{
+      if(!this.touchPoints.has(e.pointerId))return;e.preventDefault();this.touchPoints.delete(e.pointerId);
+      if(!this.touchPoints.size){if(e.type==='pointerup'&&!this.touchPinched)onUp(e);else{this.dragging=false;this.dragMoved=false;this.canvas.style.cursor='grab';}this.touchPinched=false;}
+    };
+    for(const ev of ['pointerup','pointercancel','lostpointercapture'] as const)this.canvas.addEventListener(ev,touchEnd);
     parent.appendChild(this.root);
   }
 
@@ -271,6 +292,7 @@ export class MapPanel {
     this.onClose = null;
     this.dragging = false;
     this.dragMoved = false;
+    this.touchPoints.clear();this.touchPinched=false;
     this.root.style.display = 'none';
     this.root.classList.remove('world-map-open');
     window.removeEventListener('keydown', this.onKeyDown, true);
@@ -611,7 +633,7 @@ export class MapPanel {
       `已探索 ${this.memory.exploredCount} 格　·　视野中心 (${fmt(this.centerX)}, ${fmt(this.centerZ)})`
       + `${this.follow ? '（跟随玩家）' : '（拖拽定位）'}　·　缩放 ${this.scale.toFixed(1)} 像素/米`
       + `　·　标记 ${this.markers.count} 个`
-      + '　·　左键增删标记　·　橙菱形=待维修　绿菱形=已接入　·　白=玩家 青=舰船 黄=NPC 红=敌人';
+      + (document.documentElement.classList.contains('touch-mode')?'　·　单点标记 / 双指缩放':'　·　左键增删标记') + '　·　橙菱形=待维修　绿菱形=已接入　·　白=玩家 青=舰船 黄=NPC 红=敌人';
   }
 
   /** 地图上的小标签（深色描边保证压在任何地表色上都能读） */

@@ -1,6 +1,7 @@
 // Shared shaders for the small indoor garden. The particle solver is unchanged;
 // both wetness and the depression/occlusion signals come from its live surfaces.
 import * as THREE from 'three';
+import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
 let soil:THREE.MeshStandardMaterial|null=null;
 let water:THREE.MeshPhysicalMaterial|null=null;
 let drops:THREE.MeshStandardMaterial|null=null;
@@ -25,23 +26,23 @@ function tile(data:Uint8Array,size:number,srgb:boolean):THREE.DataTexture{
   t.colorSpace=srgb?THREE.SRGBColorSpace:THREE.NoColorSpace;
   t.wrapS=t.wrapT=THREE.RepeatWrapping;
   t.magFilter=THREE.LinearFilter;t.minFilter=THREE.LinearMipmapLinearFilter;
-  t.generateMipmaps=true;t.anisotropy=4;t.needsUpdate=true;t.userData.keep=true;
+  t.generateMipmaps=true;t.anisotropy=MOBILE_RUNTIME?1:4;t.needsUpdate=true;t.userData.keep=true;
   return t;
 }
 function createSoilMaps(){
-  const n=256,height=new Float32Array(n*n),rgba=new Uint8Array(n*n*4),normal=new Uint8Array(n*n*4);
+  const n=MOBILE_RUNTIME?128:256,height=new Float32Array(n*n),rgba=new Uint8Array(n*n*4),normal=new Uint8Array(n*n*4);
   for(let y=0;y<n;y++)for(let x=0;x<n;x++){
     const u=x/n,v=y/n,k=y*n+x;
     // Unstructured, domain-warped aggregates, not Worley cell borders (which
     // make mud look like dried cracked clay or a cobblestone floor).
     const broad=valueNoise(u,v,4,37),warpX=valueNoise(u,v,9,91),warpZ=valueNoise(u,v,11,205);
     const uu=u+.07*(warpX-.5),vv=v+.065*(warpZ-.5);
-    const medium=valueNoise(uu,vv,17,123),fine=valueNoise(uu,vv,43,117),micro=valueNoise(u,v,109,191);
+    const medium=valueNoise(uu,vv,MOBILE_RUNTIME?9:17,123),fine=valueNoise(uu,vv,MOBILE_RUNTIME?16:43,117),micro=MOBILE_RUNTIME?valueNoise(u,v,20,191):valueNoise(u,v,109,191);
     const clump=smooth(clamp((medium*.65+fine*.35-.22)*1.65));
     const grain=smooth(clamp((fine*.6+micro*.4-.45)*1.9));
     height[k]=.36*clump+.18*medium+.19*grain+.12*micro+.15*broad;
     const tint=clamp(.16+.27*clump+.18*broad+.16*medium+.10*fine+.13*micro);
-    const mineral=rand(x,y,455)>.992?8:0;
+    const mineral=!MOBILE_RUNTIME&&rand(x,y,455)>.992?8:0;
     // Dark neutral loam with subtle organic material and mineral flecks.
     rgba[k*4]=Math.round(43+86*tint+mineral);
     rgba[k*4+1]=Math.round(34+69*tint+mineral*.78);
@@ -60,7 +61,7 @@ function createSoilMaps(){
 export function gardenSoilMaterial():THREE.MeshStandardMaterial{
   if(soil)return soil;
   const maps=createSoilMaps();
-  soil=new THREE.MeshPhysicalMaterial({...maps,normalScale:new THREE.Vector2(.82,.82),roughness:.91,metalness:0,clearcoat:.68,clearcoatRoughness:.19,vertexColors:false});
+  soil=new THREE.MeshPhysicalMaterial({...maps,normalScale:new THREE.Vector2(MOBILE_RUNTIME?.4:.82,MOBILE_RUNTIME?.4:.82),roughness:.91,metalness:0,clearcoat:.68,clearcoatRoughness:.19,vertexColors:false});
   soil.userData.shared=true;soil.name='GardenGranularSoil';
   soil.onBeforeCompile=shader=>{
     shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute vec3 aSoilInfo; varying vec3 vSoilInfo;')

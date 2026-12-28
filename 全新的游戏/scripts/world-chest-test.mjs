@@ -101,9 +101,9 @@ trade.story.flags.zc_summon_pending=1;assert.equal(new ZcSummonOrder(trade,inven
 inventory.addItem('player','washing_machine',1);inventory.addItem('ship','wood',1000);
 trade.production.weapon=20;
 const print=new PrintingOrder(trade,inventory,g=>granted.push(g));
-assert.equal(print.choose('washing_machine'),false); // 持有样品仍需先解锁战地器材舱
+assert.equal(print.choose('washing_machine'),false); // 持有样品仍需先解锁复合器材研发
 assert.ok(connectRelay(trade,'0,0',()=>true));
-trade.ship.techTree.push('drone_workshop','field_workshop');
+trade.ship.techTree.push('drone_workshop','field_workshop','equipment_mid');
 for(let i=1;i<=6;i++){
  assert.ok(print.choose('washing_machine'));print.quantity=1;print.prices=[{itemId:'wood',unit:1}];
  if(i===3){

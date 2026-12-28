@@ -19,6 +19,7 @@
 // ============================================================
 
 import { buildSnapshotFromChunks, type ChunkDataLite } from './bakeCompute';
+import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
 import type { PlannedDecal } from './decor/TileDecalBase';
 
 /** 烘焙结果（RGBA 像素；来自 Worker 的视图，零拷贝） */
@@ -92,7 +93,7 @@ class TerrainBakerService {
       this.pending.set(id, resolve);
       // mHeights/blockIds 缓冲转移所有权（零拷贝；snap 对象此后不可复用）
       w.postMessage(
-        { type: 'bake', id, snap },
+        { type: 'bake', id, snap, mobileMaterial:MOBILE_RUNTIME },
         [snap.mHeights.buffer, snap.blockIds.buffer],
       );
     });

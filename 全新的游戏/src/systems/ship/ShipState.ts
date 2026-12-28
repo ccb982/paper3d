@@ -3,7 +3,7 @@
 // ============================================================
 // 舰船数值住在 session.ship（持久）；世界内 ShipEntity 受击、油尽惩罚
 // 一律经 applyShipDamage 结算：护盾吸收 → 装甲减伤 → 扣 HP。
-// 伤害来源（当前）：敌人攻击（ShipEntity.onTakeDamage）、油尽惩罚（WorldMode）。
+// 陨石命中例外，直接扣舰体最大耐久的 50%，与普通伤害共用受击和摧毁通知。
 // ship.hp <= 0 = 真结局（结算/复活由 WorldMode 弹层接管）。
 
 import type { GameSession } from '../../core/Session';
@@ -28,6 +28,19 @@ export function applyShipDamage(session: GameSession, amount: number): number {
  *  所有伤害来源（敌人近战/代理近战/油尽惩罚…）都走这里，UI 报警只订阅事件。 */
 export function damageShip(session: GameSession, amount: number): number {
   const actual = applyShipDamage(session, amount);
+  return reportShipDamage(session,actual);
+}
+
+/** 陨石直接扣除最大舰体耐久的一半。护盾不消耗，装甲不抵扣。 */
+export function meteorHitShip(session: GameSession): number {
+  const s = session.ship;
+  if (!s || s.hp <= 0) return 0;
+  const actual = Math.min(s.hp, s.maxHp * .5);
+  s.hp -= actual;
+  return reportShipDamage(session,actual);
+}
+
+function reportShipDamage(session: GameSession, actual: number): number {
   if (actual > 0) {
     eventBus.emit('ship_damaged', {
       damage: actual,

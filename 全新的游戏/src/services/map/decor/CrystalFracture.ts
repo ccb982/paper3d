@@ -1,6 +1,7 @@
 // Crystal cleavage is precomputed per authored variant. Rendering never rescales
 // intact crystal surfaces; each stage is a clipped solid with a real fracture cap.
 import * as THREE from 'three';
+import { MOBILE_RUNTIME } from '../../../platform/RuntimeBudget';
 export interface CrystalSolid { pos:number[]; cut:boolean[] }
 export function crystalSolid(pos:number[]):CrystalSolid{return {pos,cut:Array(pos.length/9).fill(false)};}
 const epsilon=1e-7;
@@ -99,7 +100,7 @@ let texture:THREE.DataTexture|null=null;
  * marbling, sparse ochre veins, fine cloudy variation and a restrained specular look. */
 export function crystalTexture():THREE.DataTexture {
   if(texture)return texture;
-  const N=256,data=new Uint8Array(N*N*4);
+  const N=MOBILE_RUNTIME?128:256,data=new Uint8Array(N*N*4);
   const hash=(x:number,y:number)=>{let h=Math.imul(x+37,374761393)^Math.imul(y+91,668265263);h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295;};
   const mod=(x:number,n:number)=>((x%n)+n)%n;
   const noise=(u:number,v:number,k:number)=>{
@@ -108,7 +109,7 @@ export function crystalTexture():THREE.DataTexture {
     return (a+(b-a)*s)*(1-t)+(c+(d-c)*s)*t;
   };
   for(let y=0;y<N;y++)for(let x=0;x<N;x++){
-    const u=x/N,v=y/N,cloud=.57*noise(u,v,4)+.27*noise(u,v,12)+.12*noise(u,v,32)+.04*noise(u,v,96);
+    const u=x/N,v=y/N,cloud=MOBILE_RUNTIME?(.70*noise(u,v,4)+.30*noise(u,v,12)):(.57*noise(u,v,4)+.27*noise(u,v,12)+.12*noise(u,v,32)+.04*noise(u,v,96));
     const k=7,px=u*k,py=v*k,ix=Math.floor(px),iy=Math.floor(py);
     let a=99,b=99;
     for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
@@ -122,7 +123,7 @@ export function crystalTexture():THREE.DataTexture {
     const vein=Math.max(0,1-edge*15)*Math.max(0,(noise(u,v,8)-.32)*1.7);
     const band=Math.pow(.5+.5*Math.sin(2*Math.PI*(u*3+v*5+noise(u,v,4)*.7)),9);
     const ridge=Math.pow(.5+.5*Math.sin(2*Math.PI*(u*5+v*8+noise(u,v,6)*.56)),15)*Math.max(0,(noise(u,v,7)-.35)*1.5);
-    const grain=(noise(u,v,96)-.5)*15,base=43+55*cloud+grain+12*band-11*seam;
+    const grain=MOBILE_RUNTIME?0:(noise(u,v,96)-.5)*15,base=43+55*cloud+grain+12*band-11*seam;
     const accent=vein*.8+ridge*.55;
     const o=(y*N+x)*4;data[o]=Math.min(255,Math.max(0,base+110*accent+3));data[o+1]=Math.min(255,Math.max(0,base+65*accent));data[o+2]=Math.min(255,Math.max(0,base+11*accent+2));data[o+3]=255;
   }

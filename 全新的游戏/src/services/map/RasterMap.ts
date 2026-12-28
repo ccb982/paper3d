@@ -82,6 +82,19 @@ export class RasterMap {
   /** ★ 挖坑层数持久层（2026-09-12）：chunk 数据按距离卸载后，被运行时挖过的
    *  层数在此保留（3.6KB/chunk，仅脏块入表）；回程再加载时原样恢复（坑不愈合）。 */
   private levelsStore = new Map<number, Uint8Array>();
+  private readonly meteorBreaches = new Map<number,Set<number>>();
+
+  /** Meteor holes in the upper surface survive streaming, just like ground craters. */
+  breachRoof(cx:number,cz:number,index:number):boolean {
+    const key=chunkKeyOf(cx,cz);
+    const cap=this.chunks.get(key)?.caveCap;
+    if(!cap || !Number.isFinite(cap[index]))return false;
+    cap[index]=NaN;
+    let holes=this.meteorBreaches.get(key);
+    if(!holes){holes=new Set();this.meteorBreaches.set(key,holes);}
+    holes.add(index);
+    return true;
+  }
   /** ★ 地形记录表（小地图/大地图用）：已生成 chunk 的 blockTypes 快照（225B/块）。
    *  chunk 视觉/物理/烘焙照常卸载，此表不卸载 → 地图可回放；
    *  颜色由 tileById 派生（与地形同源）→ 地图永远和生成数据一致。 */
@@ -167,6 +180,7 @@ export class RasterMap {
     const cd = generateChunk(this.seed, cx, cz, this.terrainVersion);
     const lv = this.levelsStore.get(key);
     if (lv) cd.levels = lv; // ★ 回程恢复挖坑层数（坑不愈合）
+    if(cd.caveCap)for(const i of this.meteorBreaches.get(key)??[])cd.caveCap[i]=NaN;
     this.chunks.set(key, cd);
   }
 
@@ -287,6 +301,7 @@ export class RasterMap {
     this.surfaceCornerCache.clear(); // ★ 角点缓存随世界重建清空（与块数据同生命周期）
     this.levelsStore.clear();      // ★ 挖坑层数随世界重建清空（与旧语义一致）
     this.dirtyLevelKeys.clear();
+    this.meteorBreaches.clear();
     this.mapRecords.clear();       // ★ 地形记录随世界重建清空
     this.harvestedStore.clear();   // ★ 采集物已采状态随世界重建清空
     this.propHarvestCounts.clear();// ★ 采集次数随世界重建清空（与已采标识同生命周期）
@@ -302,6 +317,7 @@ export class RasterMap {
    *  ★ 2026-09-19 重构：地形记录也存（大地图回放/已探索区域底图，不依赖 chunk 重载）。 */
   exportPersistState(): {
     levels: [number, Uint8Array][];
+    meteorBreaches: [number,number[]][];
     mapRecords: [number, Uint8Array][];
   } {
     const levels = new Map<number, Uint8Array>();
@@ -314,17 +330,24 @@ export class RasterMap {
     const records = new Map<number, Uint8Array>();
     for (const [k, bt] of this.mapRecords) records.set(k, bt);
     for (const [k, cd] of this.chunks) records.set(k, cd.blockTypes);
-    return { levels: [...levels], mapRecords: [...records] };
+    return { levels: [...levels], mapRecords: [...records],
+      meteorBreaches:Array.from(this.meteorBreaches,([key,holes])=>[key,[...holes]]) };
   }
 
   /** ★ 导入持久化状态（进入世界、chunk 生成前调用）：挖过的坑不愈合 + 地形记录回放；
    *  ★ 植被/晶体不导入（每天重建 → 资源可恢复，2026-09-19 / 2026-11-28 用户定调） */
   importPersistState(st: {
     levels: [number, Uint8Array][];
+    meteorBreaches?: [number,number[]][];
     mapRecords?: [number, Uint8Array][];
     harvested?: [number, number[]][];
     harvestCounts?: [number, [number, number][]][];
   }): void {
+    for(const [key,indices] of st.meteorBreaches??[]){
+      this.meteorBreaches.set(key,new Set(indices));
+      const cap=this.chunks.get(key)?.caveCap;
+      if(cap)for(const i of indices)cap[i]=NaN;
+    }
     for (const [k, lv] of st.levels) {
       const copy = new Uint8Array(lv);
       this.levelsStore.set(k, copy);
@@ -553,9 +576,14 @@ export class RasterMap {
    *  否则返回地表（洞底）。角色/敌人贴地与危险探针用本函数——
    *  在山上走不会掉进洞里；走到入口下坡（y 低于板顶 0.6 以上）后自然切回洞底。 */
   surfaceHeightAtFor(x: number, z: number, y: number): number {
-    const base = this.surfaceHeightAt(x, z);
+    let base = this.surfaceHeightAt(x, z);
     const cx = Math.floor(x / CHUNK_SIZE);
     const cz = Math.floor(z / CHUNK_SIZE);
+    if(this.iceLevel && this.tileDefAt(x,z).genRole==='liquid'){
+      // Dry cells in a drained lake have no water mesh and cannot support ice.
+      const plane=this.iceLevel(Math.floor(x/BLOCK_SIZE),Math.floor(z/BLOCK_SIZE));
+      if(plane!==undefined)base=Math.max(base,plane);
+    }
     const caps = this.chunks.get(chunkKeyOf(cx, cz))?.caveCap;
     if (!caps) return base;
     const bx = Math.max(0, Math.min(BLOCKS_PER_SIDE - 1, Math.floor((x - cx * CHUNK_SIZE) / BLOCK_SIZE)));
@@ -671,6 +699,21 @@ export class RasterMap {
     const levels = this.chunks.get(key)?.levels ?? this.levelsStore.get(key);
     if (!levels) return 0;
     return envelopeLevelAt(levels, CHUNK_SIZE, ccx, ccz, x, z, undefined, this.levelAtWorld) * PATCH_DEPTH;
+  }
+
+  hasExcavation(key:number):boolean {
+    return this.dirtyLevelKeys.has(key)||this.levelsStore.has(key);
+  }
+
+  /** Temporary ice follows the per-block water level. The bed and the save data stay unchanged. */
+  iceLevel?: (bx:number,bz:number)=>number|undefined;
+
+  underRoof(x:number,y:number,z:number):boolean {
+    const cx=Math.floor(x/CHUNK_SIZE),cz=Math.floor(z/CHUNK_SIZE);
+    const cap=this.getChunkData(cx,cz)?.caveCap;
+    if(!cap)return false;
+    const index=Math.floor((z-cz*CHUNK_SIZE)/BLOCK_SIZE)*BLOCKS_PER_SIDE+Math.floor((x-cx*CHUNK_SIZE)/BLOCK_SIZE);
+    return Number.isFinite(cap[index])&&cap[index]>y+.6;
   }
 
   /** 世界坐标所在 1m cell 是否已有补丁层（>0） */

@@ -49,7 +49,11 @@ export function createControlHint(control: { key: string; label: string }): HTML
 export function createControlGuide(): HTMLDivElement {
   const guide = document.createElement('div');
   guide.className = 'ak-control-guide';
-  for (const group of CONTROL_GROUPS) {
+  const touch = document.documentElement.classList.contains('touch-mode');
+  const groups = touch ? [
+    {title:'触屏操作',rows:[['左下摇杆','移动 / 操船'],['右侧滑动','转动视角'],['画面双指捏合','缩放镜头'],['发射','长按连续发射'],['跳跃','点击或按住跳跃'],['交互 / 停靠','附近设施、登船、对话、停靠'],['地图','单指拖动、双指缩放、点按标记']]},
+    {title:'物资与基地',rows:[['底部六格','触摸选中物资，再点取消'],['背包','点击操作，长按拖动整理、配置出击槽'],['左手 / 右手','拿起或放下附近遗物'],['＋ / －','镜头缩放'],['友军','打开友军详情与关注位']]}] : CONTROL_GROUPS;
+  for (const group of groups) {
     const section = document.createElement('section');
     const heading = document.createElement('h3');
     heading.textContent = group.title;

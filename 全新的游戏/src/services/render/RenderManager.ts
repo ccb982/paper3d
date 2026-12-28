@@ -18,6 +18,7 @@ import * as THREE from 'three';
 import { SunCycle, type SunSample, type MoonSample, type SkyGradient } from './SunCycle';
 import { gameLights, LIGHT_TUNING } from './GameLights';
 import { SkyDome } from './SkyDome';
+import { ImpactHaze } from './ImpactHaze';
 import { CloudSolver } from './CloudSolver';
 import { setCloudNoiseTexture } from '../fx/cloudNoise';
 import { updateTerrainLighting, updateWallMaterialsLighting as updateWallLighting } from '../map/TerrainMaterial';
@@ -47,6 +48,12 @@ const CLOUD_DECK_WAKE_R = 0.06;
 class RenderManager {
   private sunCycle = new SunCycle();
   private skyDome = new SkyDome();
+  private readonly haze = new ImpactHaze();
+
+  setImpactHaze(strength=0,seconds=0,noise?:THREE.Texture):void {
+    this.haze.strength=THREE.MathUtils.clamp(strength,0,1);
+    this.skyDome.setImpactHaze(this.haze.strength,seconds,noise);
+  }
   /** ★ renderer 引用（离屏细节法线图每帧渲染用） */
   private renderer: THREE.WebGLRenderer | null = null;
   private waterDepth: WaterDepthCompositor | null = null;
@@ -252,7 +259,8 @@ class RenderManager {
         moonProbe.winH = el.height;
       }
     }
-    gameLights.follow(target, this.sunCycle.current, this.sunCycle.moon);
+    const light=this.querySun();
+    gameLights.follow(target, light, this.sunCycle.moon);
     // ★ 月亮：几何帧冻结（animate=false），但**每帧仍要驱动重绘**：
     //   1) 通道要至少产出一次 RT 内容，否则 RT 是 WebGL 全 0 → 月亮本体透明不可见；
     //   2) 实测（?fxProbe=1 夜间 RT 采样）VAT 时间推进时某些相位会画不出几何
@@ -266,7 +274,7 @@ class RenderManager {
     // ★ 离屏细节法线图（GPU Gems：render target；主 pass 只采样一次）
     if (this.renderer) sharedWaterMaterial.renderDetailRT(this.renderer, performance.now() * 0.001);
     // ★ 天空穹顶 + 太阳/月亮圆盘：锚定跟随点，按 SunCycle 刷新颜色和位置
-    this.skyDome.update(target, this.sunCycle.current, this.sunCycle.moon, this.sunCycle.sky);
+    this.skyDome.update(target, this.sunCycle.current, this.sunCycle.moon, this.querySky());
     // ★ 云朵双缓冲纹理（每层独立流体场各喂各的；穹顶"天花板云"用最低层）
     for (let i = 0; i < this.cloudSolvers.length; i++) {
       const s = this.cloudSolvers[i];
@@ -275,16 +283,16 @@ class RenderManager {
     const s0 = this.cloudSolvers[0];
     if (s0) this.skyDome.setCloudTextures(s0.getPrevTexture(), s0.getCurrentTexture(), s0.getBlend());
     // ★ 地形烘焙光照的昼夜调制（双纹理方案：地形不吃实时灯，只吃这两个 uniform）
-    updateTerrainLighting(this.sunCycle.current);
+    updateTerrainLighting(light);
     // ★ 断崖侧壁同步昼夜色调
-    updateWallLighting(this.sunCycle.current);
+    updateWallLighting(light);
     // ★ 墙裙同步昼夜色调（自定义 ShaderMaterial，与地形同源）
-    updateApronLighting(this.sunCycle.current);
+    updateApronLighting(light);
   }
 
   /** ★ 渲染查询接口：太阳状态（方向/色温/白昼因子）——影子投影等消费者用 */
   querySun(): SunSample {
-    return this.sunCycle.current;
+    return this.haze.sun(this.sunCycle.current);
   }
 
   /** ★ 渲染查询接口：月亮状态（方向/可见度/月相/月光强度） */
@@ -294,7 +302,7 @@ class RenderManager {
 
   /** ★ 渲染查询接口：天空三色渐变 + 雾色（main.ts 刷新背景/雾） */
   querySky(): SkyGradient {
-    return this.sunCycle.sky;
+    return this.haze.sky(this.sunCycle.sky,this.sunCycle.current.daylight);
   }
 
   /** 环境背景开关：world=露天（天空穹顶+太阳/月亮可见）；ship=舰船内部（无天空）

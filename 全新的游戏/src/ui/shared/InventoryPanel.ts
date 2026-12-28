@@ -9,6 +9,8 @@
 // 动态生成（源层取自其它层，地图模式仅暴露 ship/player）。
 // ============================================================
 
+import { wireTouchInventoryDrag } from './TouchInventoryDrag';
+import { isTouchDevice } from '../../platform/input/TouchBinding';
 import type { GameSession, InventoryGrid } from '../../core/Session';
 import type { ItemManager, UseItemResult } from '../../systems/inventory/ItemManager';
 import { SLOT_COUNT, SLOT_COLS } from '../../systems/inventory/ItemManager';
@@ -204,7 +206,7 @@ export class InventoryPanel {
       const config = id ? this.opts.itemManager.getItemConfig(id) : null;
       inspectName.textContent = config?.name ?? '选择物资';
       inspectCount.textContent = id ? `数量 / ${count}` : 'STORAGE RECORD';
-      inspectDesc.textContent = config?.description ?? '悬停查看物资说明，点击打开操作面板。';
+      inspectDesc.textContent = config?.description ?? (isTouchDevice()?'点击查看物资操作，长按拖动整理。':'悬停查看物资说明，点击打开操作面板。');
       // 只复制现有静态图标或当前画布帧，不再注册动态图标播放器。
       const icon = source?.querySelector<HTMLImageElement | HTMLCanvasElement>('.ui-slot-icon');
       if (icon instanceof HTMLImageElement) {
@@ -526,6 +528,7 @@ export class InventoryPanel {
     storage.append(gridHeader, gridView);
     workspace.append(storage, inspection);
     container.append(loadout, workspace);
+    if(isTouchDevice()){const wrap=document.createElement('div');wrap.className='touch-inventory-zone';wrap.append(loadout,workspace);container.append(wrap);wireTouchInventoryDrag(wrap);}
   }
 
   /** 转移目标：优先用 transferTargets 定制，否则 = 除自己外的所有层 */

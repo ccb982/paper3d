@@ -220,6 +220,9 @@ export class FluidEffect {
   captureComposite(out: Uint8Array): boolean {
     return this.solver.captureComposite(out);
   }
+  captureCompositeAsync(out: Uint8Array): Promise<boolean> {
+    return this.solver.captureCompositeAsync(out);
+  }
 
   dispose(): void {
     this.solver.dispose();

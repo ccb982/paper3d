@@ -114,16 +114,33 @@ export interface ChunkPixels {
   low: Uint8ClampedArray;
 }
 
+/** Area-average 2x2 pixels in linear light before decimation. */
+export function downsampleMaterial2x(src:Uint8ClampedArray):Uint8ClampedArray {
+  const n=Math.sqrt(src.length/4);
+  if(!Number.isInteger(n)||n%2!==0)throw new Error('Invalid square material map');
+  const m=n/2,out=new Uint8ClampedArray(m*m*4);
+  const linear=Float32Array.from({length:256},(_,i)=>{const v=i/255;return v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4);});
+  for(let y=0;y<m;y++)for(let x=0;x<m;x++){
+    const a=(2*y*n+2*x)*4,b=a+4,c=a+n*4,d=c+4,o=(y*m+x)*4;
+    for(let k=0;k<3;k++){const v=(linear[src[a+k]]+linear[src[b+k]]+linear[src[c+k]]+linear[src[d+k]])*.25;out[o+k]=255*(v<=.0031308?12.92*v:1.055*Math.pow(v,1/2.4)-.055);}
+    out[o+3]=(src[a+3]+src[b+3]+src[c+3]+src[d+3])*.25;
+  }
+  return out;
+}
+
 export function computeChunkMapsRGBA(
   q: BakeQuery,
   cx: number,
   cz: number,
   extras?: { propVolumes?: Float32Array; decals?: PlannedDecal[] },
+  mobileMaterial = false,
 ): ChunkPixels {
+  const albedo=computeAlbedoRGBA(q,cx,cz,extras?.decals);
+  const low=computeMaterialLowRGBA(q,cx,cz);
   return {
-    albedo: computeAlbedoRGBA(q, cx, cz, extras?.decals),
+    albedo: mobileMaterial?downsampleMaterial2x(albedo):albedo,
     light: computeLightRGBA(q, cx, cz, extras?.propVolumes),
-    low: computeMaterialLowRGBA(q, cx, cz),
+    low: mobileMaterial?downsampleMaterial2x(low):low,
   };
 }
 

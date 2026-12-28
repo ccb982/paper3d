@@ -352,6 +352,8 @@ export abstract class EntityBase {
   /** ★ 活跃效果列表（EffectSystem 队列；当前仅玩家使用。
    *  tick 由 WorldMode 每帧显式调用——队友/敌人不参与，无每帧开销） */
   effects: ActiveEffect[] | null = null;
+  /** Owned by the active blizzard. Never serialized with the entity or its combat stats. */
+  cold?: import('../systems/world/Blizzard').ColdState;
   /** ★ 效果基础属性（聚合公式的底；首次挂效果/模式层注入时捕获） */
   statBase: Partial<Record<EffectStatKey, number>> | null = null;
   /** ★ 治疗转伤害 proc 配置（EffectSystem 聚合；null = 无。触发逻辑由模式层消费） */
@@ -589,7 +591,7 @@ export abstract class EntityBase {
     const _t = entityPerf.enabled;
     const _p0 = _t ? performance.now() : 0;
     if (this.inFrustum) {
-      this.anim?.update(dt);                // ④ 动画推进
+      if(this.dead || !this.cold?.frozen)this.anim?.update(dt);
     }
     const _p1 = _t ? performance.now() : 0;
     if (this.inFrustum) {

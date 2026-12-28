@@ -82,10 +82,12 @@ export class CameraController {
   private pendingLookY = 0;
 
   /** ★ 输入侧直接投递鼠标增量（WorldMode 消费后立刻调用，不等 update） */
-  addLook(dx: number, dy: number): void {
-    // 攒批上限 600px（防 pointer-lock 尖峰累积；正常一帧远小于此）
-    this.pendingLookX = Math.max(-600, Math.min(600, this.pendingLookX + dx));
-    this.pendingLookY = Math.max(-600, Math.min(600, this.pendingLookY + dy));
+  addLook(dx: number, dy: number, continuous = false): void {
+    if(!Number.isFinite(dx)||!Number.isFinite(dy))return;
+    // Absolute touch-position differences are genuine accumulated travel, not pointer-lock spikes.
+    // A slow GPU frame must not swallow a long swipe. Desktop retains the existing spike guard.
+    this.pendingLookX = continuous?this.pendingLookX+dx:Math.max(-600, Math.min(600, this.pendingLookX + dx));
+    this.pendingLookY = continuous?this.pendingLookY+dy:Math.max(-600, Math.min(600, this.pendingLookY + dy));
   }
   /** 相机到目标距离（滚轮缩放，clamp；最小 = 贴脸第一人称） */
   distance = 4.2;
@@ -268,6 +270,7 @@ export class CameraController {
 
   /** 重置视角（模式切换/新场景时调用） */
   reset(yaw = 0, pitch = 0.12): void {
+    this.pendingLookX=0;this.pendingLookY=0;
     this.targetYaw = yaw;
     this.targetPitch = pitch;
     this.yaw = yaw;

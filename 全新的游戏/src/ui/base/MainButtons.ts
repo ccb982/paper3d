@@ -18,6 +18,8 @@ import * as THREE from 'three';
 import { registerBaseAsset } from '../../services/fx/baseAssetScope';
 import { loadFtxCached } from '../../services/fx/AssetCache';
 import {PriestessCareDisplay} from './PriestessCareDisplay';
+import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
+import { MobileButtonCanvas } from './MobileButtonCanvas';
 
 // ============================================================
 // 主页面按钮标注（屏幕坐标 0-1，Y=0 底部，Y=1 顶部）
@@ -60,6 +62,8 @@ const BUTTON_ANNOTATIONS: ButtonAnno[] = [
 export class MainButtons {
   private renderer: THREE.WebGLRenderer | null = null;
   private careDisplay:PriestessCareDisplay|null=null;
+  private mobileCanvas:MobileButtonCanvas|null=null;
+  hide():void{this.mobileCanvas?.hide();}
   private careMessages:readonly string[]=[];
   setCareMessages(messages:readonly string[]){this.careMessages=messages;this.careDisplay?.setMessages(messages);}
   updateCare(dt:number,active:boolean){this.careDisplay?.update(dt,active);}
@@ -105,6 +109,7 @@ export class MainButtons {
    */
   render(renderer: THREE.WebGLRenderer): void {
     if (!this._btnScene || !this._btnCamera) return;
+    if (this.mobileCanvas?.render(renderer.domElement,this._btnMeshes,this._btnCamera)) return;
     const prevAutoClear = renderer.autoClear;
     renderer.autoClear = false;
     renderer.render(this._btnScene, this._btnCamera);
@@ -127,6 +132,7 @@ export class MainButtons {
     //   之后再绑定新引用——顺序不能反，否则下面 domElement 绑定拿到 null。
     this.dispose();
     this.renderer = renderer;
+    if(MOBILE_RUNTIME)this.mobileCanvas=new MobileButtonCanvas();
 
     const btnAsset = await loadFtxCached('/ui/主界面三个按钮.ftx3.gz');
     registerBaseAsset(btnAsset);
@@ -217,9 +223,9 @@ export class MainButtons {
               case 4: r = xc; b = c; break;
               default: r = c; b = xc; break;
             }
-            imgData.data[idx] = srgbToLinear(r + m) * 255;
-            imgData.data[idx + 1] = srgbToLinear(g + m) * 255;
-            imgData.data[idx + 2] = srgbToLinear(b + m) * 255;
+            imgData.data[idx] = (MOBILE_RUNTIME ? r+m : srgbToLinear(r + m)) * 255;
+            imgData.data[idx + 1] = (MOBILE_RUNTIME ? g+m : srgbToLinear(g + m)) * 255;
+            imgData.data[idx + 2] = (MOBILE_RUNTIME ? b+m : srgbToLinear(b + m)) * 255;
             imgData.data[idx + 3] = aVal * 255;
           }
         }
@@ -229,7 +235,7 @@ export class MainButtons {
         tex.flipY = anno.corners.tl.y < anno.corners.bl.y;
         // Canvas 数据为 sRGB，但渲染器输出为 LinearSRGBColorSpace，
         // 设 LinearColorSpace 避免渲染器额外 sRGB 编码导致颜色翻倍
-        tex.colorSpace = THREE.LinearSRGBColorSpace;
+        tex.colorSpace = MOBILE_RUNTIME ? THREE.SRGBColorSpace : THREE.LinearSRGBColorSpace;
         return new THREE.MeshBasicMaterial({
           map: tex,
           transparent: true,
@@ -441,17 +447,17 @@ export class MainButtons {
   isButtonAt(clientX: number, clientY: number): boolean {
     if (!this.renderer || !this._btnCamera) return false;
     const rect=this.renderer.domElement.getBoundingClientRect();
-    const px=(clientX/rect.width)*(window.innerWidth/window.innerHeight);
-    const py=1-clientY/rect.height;
+    const px=((clientX-rect.left)/rect.width)*this._btnCamera.right;
+    const py=1-(clientY-rect.top)/rect.height;
     return this._btnHitAreas.some(hit=>px>=hit.x && px<=hit.x+hit.w && py>=hit.y && py<=hit.y+hit.h);
   }
 
   private handleButtonClick(e: PointerEvent): void {
     if (e.button!==0 || !this.renderer || !this._btnCamera) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
-    const aspect = window.innerWidth / window.innerHeight;
-    const px = (e.clientX / rect.width) * aspect;
-    const py = 1 - (e.clientY / rect.height);
+    const aspect = this._btnCamera.right;
+    const px = ((e.clientX-rect.left) / rect.width) * aspect;
+    const py = 1 - ((e.clientY-rect.top) / rect.height);
 
     for (const hit of this._btnHitAreas) {
       if (px >= hit.x && px <= hit.x + hit.w && py >= hit.y && py <= hit.y + hit.h) {
@@ -469,9 +475,9 @@ export class MainButtons {
   private handleButtonHover(e: PointerEvent): void {
     if (!this.renderer || !this._btnCamera) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
-    const aspect = window.innerWidth / window.innerHeight;
-    const px = (e.clientX / rect.width) * aspect;
-    const py = 1 - (e.clientY / rect.height);
+    const aspect = this._btnCamera.right;
+    const px = ((e.clientX-rect.left) / rect.width) * aspect;
+    const py = 1 - ((e.clientY-rect.top) / rect.height);
 
     let found: string | null = null;
     for (const hit of this._btnHitAreas) {
@@ -542,6 +548,7 @@ export class MainButtons {
   }
 
   dispose(): void {
+    this.mobileCanvas?.dispose();this.mobileCanvas=null;
     this.careDisplay?.dispose();this.careDisplay=null;
     if (this._btnBoundClick && this.renderer) {
       this.renderer.domElement.removeEventListener('pointerdown', this._btnBoundClick);

@@ -107,6 +107,8 @@ export interface StationPadSpec {
 export interface BaseSceneOptions {
   /** 房间定义（缺省 = 基地三间；舰内 = [shipRoom]） */
   rooms?: RoomDef[];
+  /** 舰内触屏背包入口；复用世界UI，不创建第二套背包。 */
+  onTouchInventory?:()=>void;
   gardenDay?: number;
   /** Actual owned relic counts, read-only input for decorative replicas. */
   relicOwned?: Readonly<Record<string, number>>;
@@ -347,7 +349,7 @@ export class BaseScene {
     this.promptEl.className = 'ui-interact-prompt';
     this.promptEl.innerHTML = promptHTML(this.promptKey, '');
     document.body.appendChild(this.promptEl);
-    if (isTouchDevice()) this.touchBinding = new TouchBinding({mode:'base',onHand:hand=>{if(!this.isUiBlocked())this.toggleRelicHand(hand);}});
+    if (isTouchDevice()) this.touchBinding = new TouchBinding({mode:'base',canvas:this.renderer3d?.domElement,allowCanvasGesture:(x,y)=>!this.isUiBlocked()&&!this.uiPointerBlocking?.(x,y),onInventory:opts.onTouchInventory,onHand:this.relicProps?hand=>{if(!this.isUiBlocked())this.toggleRelicHand(hand);}:undefined});
 
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);

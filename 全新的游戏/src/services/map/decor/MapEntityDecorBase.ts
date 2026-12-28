@@ -15,6 +15,7 @@
 // ============================================================
 
 import * as THREE from 'three';
+import { frostSurface, winter, winterRange, winterSky } from '../../render/BlizzardWeather';
 import { crystalSolid, fractureColumn, crystalSurfaceGeometry, crystalTexture, disposeCrystalTexture, type CrystalColumn, type CrystalSolid } from './CrystalFracture';
 import { hash2 } from '../TerrainNoise';
 import { tileById, type TileDef } from '../Tiles';
@@ -1413,6 +1414,7 @@ function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: numb
       uFrames: { value: frames },
       uVat: { value: vat },
       uTime: PLANT_TIME,
+      uWinter:winter,uWinterRange:winterRange,uWinterSky:winterSky,
       uVatPeriod: { value: 2.6 },   // VAT 循环周期（秒）
       uSway: { value: 0.10 },       // 扭动幅度（米；按实例尺寸同比放大）
       uGustAmp: { value: PROP_GUST_AMP }, // ★ 子弹扫掠顶部扭曲幅度（比 uSway 大一个量级）
@@ -1428,6 +1430,7 @@ function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: numb
       uniform sampler2D uVat;
       uniform float uTime;
       uniform float uVatPeriod;
+      uniform vec3 uWinter;
       uniform float uSway;
       uniform float uGustAmp;
       uniform float uMorphNear;
@@ -1480,6 +1483,7 @@ function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: numb
         if (aQuad > 0.5) lp.x *= (1.0 - k);
         vec4 wp = modelMatrix * (instanceMatrix * vec4(lp, 1.0));
         // ★ 上部扭动：世界 XZ 位移（根部 uv.y=0 → VAT 权重 0 → 底边两点固定）
+        sway *= 1.-.94*uWinter.y;
         wp.x += sway.x;
         wp.z += sway.y;
         gl_Position = projectionMatrix * viewMatrix * wp;
@@ -1487,6 +1491,8 @@ function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: numb
     `,
     fragmentShader: /* glsl */ `
       uniform sampler2DArray uMap;
+      uniform vec3 uWinter,uWinterSky;
+      uniform vec2 uWinterRange;
       uniform float uFrames;
       uniform float uHideNear;
       uniform float uHideFar;
@@ -1503,6 +1509,15 @@ function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: numb
         float a = 1.0 - smoothstep(uHideNear, uHideFar, vCamDist);
         float dith = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
         if (a <= dith) discard;
+        if(uWinter.y>.001){
+          float bright=dot(c.rgb,vec3(.24,.64,.12));
+          float cap=smoothstep(.22,.88,bright*.8+vUv.y*.64);
+          c.rgb=mix(c.rgb,vec3(.81,.92,1.)*(.48+.52*bright),uWinter.y*(.19+.77*cap));
+        }
+        if(uWinter.x>.001){
+          float fog=smoothstep(uWinterRange.x,uWinterRange.y,vCamDist);
+          c.rgb=mix(c.rgb,uWinterSky,fog*min(1.,uWinter.x*2.));
+        }
         gl_FragColor = vec4(c.rgb, 1.0);
       }
     `,
@@ -1683,6 +1698,7 @@ function getSharedRockMat(key: string, params: Record<string, number>): THREE.Me
     });
     mat.userData.decorShared = true;
     SHARED_MAT.set(key, mat);
+    frostSurface(mat);
   }
   return mat;
 }

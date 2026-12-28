@@ -1,3 +1,4 @@
+import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
 // ============================================================
 // WorldSpawner —— 刷怪 / 波次 / LOD 升降格 / 舰船威胁告警
 // ============================================================
@@ -158,7 +159,7 @@ export interface SpawnDeps {
 }
 
 export class WorldSpawner implements SwarmTierPort {
-  static readonly MAX_ALIVE = 200;
+  static readonly MAX_ALIVE = MOBILE_RUNTIME ? 100 : 200;
   /** ★ 波次纵深带上限（米；lo = LOD_MAX_DIST+4 ~ 此值，且 ≤ 回收环预留带） */
   static readonly SPAWN_BAND_HI = 170;
   /** ★ 远距实体降格节拍（0.25s 一拍；超出 DEMOTE_RADIUS → 回代理池） */
@@ -900,6 +901,7 @@ export class WorldSpawner implements SwarmTierPort {
       stashed.position.x = snap.x; stashed.position.y = snap.y; stashed.position.z = snap.z;
       stashed.hp = Math.min(snap.hp, snap.maxHp);
       stashed.hydrate(snap);
+      stashed.cold=this.deps.swarm.coldByUid?.get(uid0);
       stashed.tierRestore();   // 显示 + 重新注册（模拟/渲染恢复）
       this.byUid.set(uid0, stashed);
       return true;
@@ -913,6 +915,7 @@ export class WorldSpawner implements SwarmTierPort {
     enemy.hp = Math.min(snap.hp, snap.maxHp);
     // ★ v2：编队/uid/移动目标等随快照回灌（缺省字段不动，行为不变）
     enemy.hydrate(snap);
+    enemy.cold=this.deps.swarm.coldByUid?.get(uid0);
     // ★ 步骤 5：注册 uid → 实体（队长标记镜像用）
     if (enemy.swarmUid > 0) this.byUid.set(enemy.swarmUid, enemy);
     return true;

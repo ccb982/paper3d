@@ -70,6 +70,11 @@ export const PATCH_DECOR_GLSL = /* glsl */ `
   vec3 patchDecorGravel(vec2 w, float u) {
     float k = u * smoothstep(0.02, 0.22, u);
     if (k < 0.004) return vec3(1.0, 0.0, 0.0);
+    #ifdef MOBILE_MATERIAL_FILTERED
+    // Keep excavation tint and smooth depression, discard centimetre-scale gravel sparkle.
+    float dep=vnoise2(w*0.85)-0.60;
+    return vec3(1.0+(dep*0.45+mobileGrain(w)*0.05)*k,0.0,0.0);
+    #else
     float grain = (h21(floor(w * 52.0)) - 0.5) * 0.30;
     float dep = fbm2(w * 9.0) - 0.60;              // 负偏置：主凹陷
     float rim = smoothstep(-0.16, -0.02, dep) * (1.0 - smoothstep(-0.02, 0.10, dep));
@@ -78,6 +83,7 @@ export const PATCH_DECOR_GLSL = /* glsl */ `
     float dx = vnoise2((w + vec2(e, 0.0)) * 9.0) - vnoise2((w - vec2(e, 0.0)) * 9.0);
     float dz = vnoise2((w + vec2(0.0, e)) * 9.0) - vnoise2((w - vec2(0.0, e)) * 9.0);
     return vec3(lum, -dx * 1.6 * k, -dz * 1.6 * k);
+    #endif
   }
   // 图案分发（v1 单图案直调；注册表扩展时在此加分发行，模式同 MATERIAL_DISPATCH）
   vec3 patchDecor(vec2 w, float u) { return patchDecorGravel(w, u); }

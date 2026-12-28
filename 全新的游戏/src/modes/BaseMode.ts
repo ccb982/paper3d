@@ -320,8 +320,8 @@ export class BaseMode implements IGameMode {
   }
 
   render(): void {
-    if(this.departure && this.renderer){this.departure.render(this.renderer);return;}
-    if (this.techOverlay?.isOpen && this.renderer) { this.techOverlay.render(this.renderer); return; }
+    if(this.departure && this.renderer){this.mainButtons?.hide();this.departure.render(this.renderer);return;}
+    if (this.techOverlay?.isOpen && this.renderer) { this.mainButtons?.hide();this.techOverlay.render(this.renderer); return; }
     if (this.scene && this.camera && this.renderer) {
       // ★ 场景照旧直渲（材质色彩空间 / 立绘深度关系零改动），随后叠暗角
       this.renderer.render(this.scene, this.camera);

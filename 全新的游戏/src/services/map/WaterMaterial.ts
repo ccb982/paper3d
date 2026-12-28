@@ -21,10 +21,13 @@
 // ============================================================
 
 import * as THREE from "three";
+import { winter } from "../render/BlizzardWeather";
+import { MOBILE_RUNTIME } from "../../platform/RuntimeBudget";
 import { registerWallLightTarget, unregisterWallLightTarget } from "./TerrainMaterial";
 import { WATER_MAX_DEEP } from "./WaterSurface";
 import type { WaterSurfaceRaw } from "./WaterSurface";
 import { NormalDetailRT } from './water/normalRT';
+import { WATER_MOTION_GLSL } from './water/motionGlsl';
 import { makeWaveSet, updateWaveSet, packWaves, type GerstnerWave, type WaveGenOpts } from './water/gerstner';
 import { rtBytes, vramAdd, vramRemove } from '../debug/VramMeter';
 
@@ -101,6 +104,7 @@ const WATER_VERT = /* glsl */ `
   attribute float border;
   attribute vec2 spin;
   uniform float uTime;
+  uniform vec3 uWinter;
   uniform vec2 uScrollDir;
   uniform vec3 uLayerScale;   // 每层世界尺度（m）
   // ★★ 解析 Gerstner 波（GPU Gems 1 Ch.1）：**零纹理采样** ⇒ 无接缝/无白线
@@ -122,25 +126,7 @@ const WATER_VERT = /* glsl */ `
   varying float vBorder;   // ★ 岸带权重（1 = 贴岸顶点 ⇒ 该处走自主计算）
   #include <fog_pars_vertex>
 
-  // ★★ 水体随时间**自然变化**（2026-11-09 用户要求）：
-  //   ① 大尺度**相位偏移**（空间上平滑变化 ⇒ 不同区域的水波不同步 ⇒ 不再像整体同步的贴图在滑）
-  //   ② **风阵**：振幅随时间缓慢起伏（一阵一阵的感觉）
-  //   ★ 两处（水面几何 / 离屏细节法线图）必须用**同一份公式**。
-  float waterPhaseJitter(vec2 p, float t) {
-    return 0.95 * sin(p.x * 0.043 + t * 0.050)
-         + 0.72 * sin(p.y * 0.037 - t * 0.041)
-         + 0.55 * sin((p.x + p.y) * 0.021 + t * 0.030);
-  }
-  float waterGust(vec2 p, float t) {
-    // ★ 幅度随时间**随机**起伏（2026-11-09 用户：「随着时间幅度随机」）
-    //   多频正弦叠加 ⇒ 伪随机（单一正弦是规则起伏，一眼看得出来）
-    float g = 0.55 * sin(t * 0.37 + p.x * 0.0110 + 1.3)
-            + 0.34 * sin(t * 0.23 - p.y * 0.0170 + 2.7)
-            + 0.26 * sin(t * 0.61 + (p.x + p.y) * 0.0070 + 0.4)
-            + 0.19 * sin(t * 1.13 - p.x * 0.0050 + 4.1)
-            + 0.13 * sin(t * 1.91 + p.y * 0.0095 + 2.2);
-    return clamp(1.0 + g * 0.62, 0.18, 2.1);   // 幅度在 ~0.2x ~ 2.1x 之间随机起伏
-  }
+  ${WATER_MOTION_GLSL}
   // 波浪三角交叠权重（0→1→0，循环无色缝）
   float triW(float t, float period) {
     return 1.0 - abs(2.0 * fract(t / period * 0.5) - 1.0);
@@ -235,6 +221,7 @@ const WATER_VERT = /* glsl */ `
     wp.y += shake; // ★ 抖动统一叠加（不依赖 uHasOcean / border）
     // deep=-3 屋顶：无位移（保持稳定）
     if (isBoss > 0.5) wp.y += 0.5 * sin(uTime * 0.9 + spin.y * 3.0); // 4D 漂浮微动
+    wp.xyz = mix(wp.xyz, vWorld, smoothstep(.12,.82,uWinter.z));
     vec4 mvPosition = viewMatrix * wp;
     #include <fog_vertex>
     gl_Position = projectionMatrix * mvPosition;
@@ -248,6 +235,7 @@ const WATER_FRAG = /* glsl */ `
   uniform vec3 uAmbientColor;
   uniform vec3 uSunColor;
   uniform float uSunDay;
+  uniform vec3 uWinter;
   uniform vec3 uSunDir;
   uniform float uTime;
   uniform float uMaxDeep;
@@ -507,6 +495,17 @@ const WATER_FRAG = /* glsl */ `
       N = normalize(vNormal);
     }
 
+    if(uWinter.z>.001){
+      vec2 sheet = vWorld.xz;
+      float frost = vnoise(sheet*.61)*.55 + vnoise(sheet*2.5)*.17 + .28*(1.-smoothstep(.0,.50,vDeep));
+      vec2 shard = sheet*.62 + vnoise(sheet*.37)*1.75;
+      vec3 seams = abs(fract(vec3(shard,shard.x-.66*shard.y))-.5);
+      float vein = 1.-smoothstep(.002,.018,min(seams.z,min(seams.x,seams.y)));
+      vec3 ice = mix(vec3(.11,.32,.53),vec3(.80,.93,1.),frost+.34*vein);
+      float w = smoothstep(.04,.82,uWinter.z);
+      col = mix(col,ice*(.21+.79*uSunDay),w);
+      alpha = mix(alpha,.97,w);
+    }
     gl_FragColor = vec4(col, alpha);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -534,6 +533,7 @@ export class WaterMaterial extends THREE.ShaderMaterial {
     const blank = new THREE.DataTexture(new Uint8Array([0, 0, 0, 1]), 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
     super({
       uniforms: Object.assign(THREE.UniformsUtils.clone(THREE.UniformsLib.fog), {
+        uWinter:winter,
         uAmbientColor: { value: new THREE.Color(0x9aa8c4).multiplyScalar(0.65) },
         uSunColor: { value: new THREE.Color(0xfff3e0).multiplyScalar(1.1) },
         uSunDay: { value: 1 },
@@ -558,8 +558,8 @@ export class WaterMaterial extends THREE.ShaderMaterial {
         uGerstnerB: { value: Array.from({ length: GERSTNER_COUNT }, () => new THREE.Vector4(0, 1, 1, 0)) },
         // ★ 离屏细节法线图（GPU Gems：render target；主 pass 一次采样）
         uDetailNormal: { value: blank },
-        uDetailPeriod: { value: 4.0 },      // ★ 细节波尺度（m）
-        uDetailStrength: { value: 0.95 },   // ★ 细节法线强度（纹理的起伏）
+        uDetailPeriod: { value: MOBILE_RUNTIME?9.0:4.0 },      // ★ 细节波尺度（m）
+        uDetailStrength: { value: MOBILE_RUNTIME?0.38:0.95 },   // ★ 细节法线强度（纹理的起伏）
         // ★ 6 个 tile 的 uv 矩形（层*2+相位）：offsetX, offsetY, scaleX, scaleY
         uAmpScale: { value: 1.0 },
         uChopScale: { value: 1.0 },

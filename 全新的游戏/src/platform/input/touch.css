@@ -49,3 +49,24 @@
 .touch-mode .ally-roster-page{max-height:94dvh;height:94dvh;width:96vw;}.touch-mode .ally-roster-header{padding:5px 7px;}.touch-mode .ally-roster-header h2{font-size:15px;}.touch-mode .ally-roster-body{grid-template-columns:minmax(120px,1fr) minmax(120px,1fr) minmax(102px,.8fr);padding:5px;gap:4px;}.touch-mode .ally-roster-row{min-height:40px;}.touch-mode .ally-roster-slot{min-height:33px;}
 .touch-mode .world-map-open{max-height:90dvh;overflow:auto;width:min(95vw,calc(150dvh - 75px))!important;padding:5px!important;gap:4px!important;}
 @media(orientation:portrait){.touch-mode .combat-day-clock{left:calc(var(--safe-l) + 101px)!important;}.touch-mode .touch-menu{top:calc(var(--safe-t) + 170px);max-width:160px}.touch-mode .combat-enemy-kill-hud{top:calc(var(--safe-t) + 134px)!important;}.touch-mode .combat-ammo-panel{bottom:calc(var(--safe-b) + 125px)!important;max-width:94vw!important;}.touch-mode .combat-ammo-cell{width:46px;}.touch-mode .combat-alert-stack{top:235px!important;width:75vw;}.touch-mode .ui-interact-prompt{bottom:calc(var(--safe-b) + 190px);max-width:92vw;}.touch-mode .ak-inventory-stats{flex-basis:115px!important;}.touch-mode .ally-roster-body{grid-template-columns:1fr;overflow:auto;}.touch-mode .ally-roster-left,.touch-mode .ally-roster-detail,.touch-mode .ally-roster-right{min-height:160px;}}
+
+.touch-mode .touch-inventory-zone{touch-action:pan-y;}.touch-mode .touch-drag-source{opacity:.48!important;}.touch-mode .touch-drag-ghost{box-shadow:0 3px 12px #000a;}.touch-mode .ak-inv-pool-title::after{content:"长按拖动";font-size:10px;color:#797d82;margin-left:auto;}.touch-mode .combat-enemy-kill-hud{height:calc(min(245px,43vw)*.1056)!important;}.touch-mode .combat-enemy-kill-hud span{font-size:11px!important;letter-spacing:0!important;}
+
+/* The modal frame itself never scrolls; only its inventory columns do. */
+.touch-mode .ak-dossier-frame:has(.ak-inventory-page){box-sizing:border-box;width:min(96vw,1080px)!important;min-width:0!important;height:calc(100dvh - 14px);max-height:calc(100dvh - 14px)!important;display:flex;flex-direction:column;overflow:hidden!important;padding:4px 6px!important;}
+.touch-mode .ak-dossier-frame>.ak-dossier-header{flex:none;min-height:28px;padding:2px 5px 4px!important;margin-bottom:3px!important;}
+.touch-mode .ak-dossier-frame>.ak-inventory-page{width:100%!important;min-width:0!important;min-height:0;max-height:none!important;flex:1;padding:4px!important;box-sizing:border-box;}
+.touch-mode .ak-inventory-grid>div{grid-template-columns:repeat(auto-fill,52px)!important;gap:5px!important;}
+.touch-mode .ak-inventory-page>.ui-tab-bar,.touch-mode .ak-inventory-page .ui-tab-bar{padding:4px!important;min-height:34px!important;}
+.touch-mode .ui-dock-btn{display:none!important;}
+
+/* Keep the game in a real landscape viewport; do not rotate CSS coordinates. */
+.mobile-landscape-gate{position:fixed;inset:0;z-index:20000;background:radial-gradient(ellipse at 50% 23%,#303840,#12171c 60%);color:#f8f8f8;display:grid;place-items:center;touch-action:none;user-select:none;padding:22px;box-sizing:border-box;font-family:"Microsoft YaHei",sans-serif;}
+.mobile-landscape-gate[hidden],.mobile-fullscreen-toggle[hidden]{display:none!important;}
+.mobile-landscape-card{width:min(300px,90vw);text-align:center;border:1px solid #ffffff35;border-radius:12px;padding:30px 16px;background:linear-gradient(145deg,#20272d,#171c21);box-shadow:0 16px 45px #0008;box-sizing:border-box;}
+.mobile-landscape-card .ml-kicker{font:600 10px/1.2 "Bahnschrift",sans-serif;letter-spacing:2px;color:#9ea9b1;}
+.mobile-landscape-card svg{width:120px;height:94px;color:#efefef;margin:20px 0 3px;}
+.mobile-landscape-card h1{font-size:25px;letter-spacing:4px;margin:5px 0 12px;}.mobile-landscape-card p{font-size:13px;color:#bfc7cc;margin:0 0 24px;}
+.mobile-landscape-card .ml-start{width:100%;min-height:48px;border:0;border-radius:5px;background:#f7f7f7;color:#151515;font:bold 15px "Microsoft YaHei",sans-serif;touch-action:manipulation;}
+.mobile-landscape-card small{display:block;color:#c3cbd0;font-size:11px;line-height:1.5;margin-top:13px;min-height:30px;}
+.mobile-fullscreen-toggle{position:fixed;left:50%;top:var(--safe-t,6px);transform:translateX(-50%);z-index:1000;padding:4px 9px;min-width:40px;min-height:28px;border:1px solid #fff8;border-radius:5px;color:white;background:#161c23a6;font:600 11px "Microsoft YaHei",sans-serif;touch-action:manipulation;}

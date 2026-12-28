@@ -484,11 +484,15 @@ export class FastWalkEngine {
   /** 转向腿 IK heading：把髋/踝 yaw 分工交给命令层 authority（非转向模式 = 0）。 */
   private turnSolveHeading(side: SingleLegSide, footYaw: number, pelvisYaw: number): number {
     if (!this.turnMode || !this.turnGeom) return 0;
-    return turnLegHeading({
+    const h = turnLegHeading({
       footYaw, footYawRef: this.footYawRef[side],
       pelvisYaw, pelvisYaw0: this.pelvisYaw0,
       authority: this.turnGeom.authority,
     }).heading;
+    // IK 股骨参考系的“默认外八”只在默认站姿（脚 yaw = -sideSign·25°）时成立；
+    // 把参考系平移回世界绝对朝向，使股骨相对于目标脚朝向固定内收 13°（与默认站姿一致），
+    // 避免转身后再起转时（脚 yaw 非默认外八）IK 把相对 yaw 全压给超限的踝 yaw。
+    return h + this.footYawRef[side] + sideSign(side) * (25 * DEG);
   }
 
   private copMarginFor(mode: 'prep' | 'swing' | 'transfer' | 'double' | 'hold', stopRequested: boolean): number {

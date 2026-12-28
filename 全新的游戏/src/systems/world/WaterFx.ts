@@ -20,10 +20,11 @@ interface WaterRec {
   x: number;
   z: number;
   rippleMs: number;
+  elapsed:number;
 }
 
 export class WaterFx {
-  private prev = new Map<CharacterBase, WaterRec>();
+  private prev = new WeakMap<CharacterBase, WaterRec>();
   private wadeLoopOn = false;
   private wadeRate = 1;
   private wadeVol = 0.5;
@@ -36,14 +37,17 @@ export class WaterFx {
    *   在水中持续移动 → 脚下周期性泛波。只触发波动表现，不改角色位置。
    * @param isPlayer 只有玩家入水播 `waterEnter` 音（实体→音效的原有口径）
    */
-  entry(e: CharacterBase, dt: number, isPlayer: boolean): void {
+  entry(e: CharacterBase, dt: number, isPlayer: boolean,interval=0): void {
+    if(this.raster.iceLevel){this.prev.delete(e);return;}
+    // Remote ripples are presentation only; retain elapsed time for the actual crossing.
+    let rec=this.prev.get(e);
+    if(rec){rec.elapsed+=dt;if(interval>0&&rec.elapsed<interval)return;dt=rec.elapsed;rec.elapsed=0;}
     const p = e.position;
     const liquid = this.raster.tileDefAt(p.x, p.z).genRole === 'liquid';
     const datum=liquid?(this.raster.getChunkData(Math.floor(p.x/CHUNK_SIZE),Math.floor(p.z/CHUNK_SIZE))?.waterDatum??0):0;
     // ★ 复用记录对象（每帧 set 新对象会制造 GC 压力——60+ 实体每帧一个）
-    let rec = this.prev.get(e);
     if (!rec) {
-      rec = { liquid, y: p.y, x: p.x, z: p.z, rippleMs: 0 };
+      rec = { liquid, y: p.y, x: p.x, z: p.z, rippleMs: 0,elapsed:0 };
       this.prev.set(e, rec);
       return;
     }
@@ -97,6 +101,11 @@ export class WaterFx {
    * @param exploreActive 探索期（航行/舰内不裁决，防残留）
    */
   wade(dt: number, exploreActive: boolean, player: CharacterBase): void {
+    if(this.raster.iceLevel){
+      if(this.wadeLoopOn)this.stopWade();
+      this.wadePrev.valid=false;
+      return;
+    }
     const on = exploreActive && !player.dead;
     const p = player.position;
     const liquid = on && this.raster.tileDefAt(p.x, p.z).genRole === 'liquid' &&
@@ -135,6 +144,7 @@ export class WaterFx {
   /** ★ 命中点附近水面剧烈波动（子弹落水；原 WorldMode.agitateWaterNear）
    *  @param fromPlayer 玩家侧产生（玩家/友军子弹、祖宗挖矿）⇒ 涟漪不设上限 */
   agitateNear(x: number, z: number, r = 0.6, fromPlayer = true): void {
+    if(this.raster.iceLevel)return;
     const hit = this.waterPointWithin(x, z, r);
     if (!hit) return;
     sharedWaterMaterial.addImpact(hit.x, hit.z, 1.4, fromPlayer);
@@ -156,7 +166,7 @@ export class WaterFx {
 
   /** ★ 跨局清理（退模式）：入水记录 + 涉水轨状态 */
   reset(): void {
-    this.prev.clear();
+    this.prev=new WeakMap<CharacterBase, WaterRec>();
     this.wadePrev.valid = false;
   }
 }

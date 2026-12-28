@@ -1,3 +1,4 @@
+import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
 // ============================================================
 // SwarmConfig —— 蜂群参数（《RTS架构.md》§8：参数集中可调）
 // ============================================================
@@ -17,7 +18,7 @@ export const SWARM = {
    *  ★ 2026-12-08 收到 **70**：与 `visibility.TIER_PROMOTE_DIST` 同源——
    *    L3 只留给"眼前近的 + 刚被打的"，其余停在 L2 代理档。 */
   L3_RADIUS: 70,
-  L3_CAP: 128,
+  L3_CAP: MOBILE_RUNTIME ? 36 : 128,
   /** 掩体懒建半径（米）——★ 与 L3_RADIUS **解耦**：
    *  掩体按"看得见的范围"建，不跟实体档位半径绑在一起（否则改 L3 会连累掩体）。 */
   COVER_LAZY_RADIUS: 110,
@@ -31,7 +32,7 @@ export const SWARM = {
   DEMOTE_RADIUS: 85,
   /** 升格预算（每帧最多几只；防一圈同时升级的尖刺）
    *  ★ 2026-12-08：6 → 4（换载体=小队重算+寻路，代价高；也符合"大多数停在 L2"） */
-  PROMOTE_PER_FRAME: 4,
+  PROMOTE_PER_FRAME: MOBILE_RUNTIME ? 2 : 4,
   /** 决策频率（Hz）：索引 = tier（1/2）
    *  ★ L1 用 0.5Hz 粗行军（不渲染/不锁定/不可命中），别真冻死——波次从 144~170m 刷出。 */
   THINK_HZ: [0, 0.5, 5],
@@ -97,8 +98,8 @@ export const AUTONOMY = {
   /** 倾盆而出全图警戒半径（米） */
   COUNTER_ALERT_R: 220,
   /** 倾盆而出动态算力：L3 上限 / 每帧升格 加成 */
-  L3_CAP_BOOST: 15,
-  PROMOTE_BOOST: 4,
+  L3_CAP_BOOST: MOBILE_RUNTIME ? 6 : 15,
+  PROMOTE_BOOST: MOBILE_RUNTIME ? 2 : 4,
 } as const;
 
 /** ★ 卡死回收（用户定调 2026-09-21）：代理/队长长时间停在"很小范围"→ 自动回收（归还编制）。

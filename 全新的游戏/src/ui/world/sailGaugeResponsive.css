@@ -1,0 +1,8 @@
+/* Keep the real instrument drawing/data, reducing display area on mobile only. */
+.touch-mode .sail-gauge{--sail-gauge-width:clamp(72px,23dvh,96px);width:var(--sail-gauge-width);bottom:var(--safe-b,8px)!important;filter:drop-shadow(0 2px 5px #0009)!important;}
+.touch-mode .sail-gauge--fuel{left:calc(50% - var(--sail-gauge-width) - 5px)!important;}
+.touch-mode .sail-gauge--alt{left:calc(50% + 5px)!important;}
+.touch-mode .sail-gauge>svg{display:block;width:100%;height:auto;}
+.touch-mode .sail-gauge-plate{display:none!important;}
+.touch-mode .sail-gauge::before{content:attr(data-label) " · " attr(data-value);position:absolute;top:-16px;left:50%;transform:translateX(-50%);padding:2px 5px;border:1px solid #6387aa95;border-radius:4px;color:#e6f3ff;background:#071524df;font:600 10px/1.2 "Microsoft YaHei",sans-serif;white-space:nowrap;}
+.touch-mode .sail-gauge[data-warning=true]::before{color:#ffce79;border-color:#c59055;}

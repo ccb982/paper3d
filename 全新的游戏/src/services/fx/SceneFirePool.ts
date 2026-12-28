@@ -48,6 +48,20 @@ export class SceneFirePool{
   }
   private extinguish(f:Fire){if(f.fade>=0)return;f.fade=0;f.from=f.strength;this.burning--;}
   /** Gameplay query only: feet/actor position inside a flame volume. No camera or GPU data. */
+  /** Close to a flame without requiring direct contact with the damage volume. */
+  warms(x:number,y:number,z:number):boolean{
+    if(!this.burning)return false;
+    for(let cx=Math.floor((x-6)/CELL);cx<=Math.floor((x+6)/CELL);cx++){
+      for(let cz=Math.floor((z-6)/CELL);cz<=Math.floor((z+6)/CELL);cz++){
+        const bucket=this.grid.get(cx+','+cz);
+        if(!bucket)continue;
+        for(const f of bucket){
+          if(f.fade<0&&Math.abs(y-f.y)<4&&(x-f.x)**2+(z-f.z)**2<36)return true;
+        }
+      }
+    }
+    return false;
+  }
   touchActor(x:number,y:number,z:number,extinguish=false):number{
     if(!this.burning||!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(z))return 0;
     const margin=.78*MAX_SCALE+.35;let count=0;

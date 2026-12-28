@@ -1,3 +1,5 @@
+import { MOBILE_RUNTIME } from '../platform/RuntimeBudget';
+import { winter, winterRange } from './render/BlizzardWeather';
 // ============================================================
 // visibility —— 可见性判据单一事实源（2026-11-07 架构重构）
 // ============================================================
@@ -30,7 +32,7 @@
 import * as THREE from 'three';
 
 /** LOD 距离档位（沿用 services/lod.ts 的表；本模块是唯一消费方） */
-export const LOD_RANGES = [45, 90, 140] as const;
+export const LOD_RANGES = [MOBILE_RUNTIME ? 35 : 45, MOBILE_RUNTIME ? 70 : 90, 140] as const;
 
 /** 实体渲染最远距离（= lod3 边界；代理也在此距离内绘制） */
 export const LOD_MAX_DIST = LOD_RANGES[LOD_RANGES.length - 1];
@@ -50,6 +52,16 @@ export function levelForDistance(d: number): number {
  *   渐隐起点 = lod1 末（90m）→ 完全消失 = lod3 末（140m）。
  */
 export function fadeForDistance(d: number): number {
+  if(winter.value.x>0 && winterRange.value.y<LOD_RANGES[2]){
+    const end=winterRange.value.y;
+    const start=LOD_RANGES[1]*(end/LOD_RANGES[2])**1.5;
+    if(d>=end)return 0;
+    if(d>start){
+      const t=(d-start)/(end-start);
+      return 1-t*t*(3-2*t);
+    }
+    return 1;
+  }
   if (d <= LOD_RANGES[1]) return 1;
   if (d >= LOD_RANGES[2]) return 0;
   const t = (d - LOD_RANGES[1]) / (LOD_RANGES[2] - LOD_RANGES[1]);

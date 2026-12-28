@@ -1,3 +1,4 @@
+import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
 // ============================================================
 // TerrainPatch —— 地块破坏（R+P）几何异步服务（多 Worker 后台 + 主线程同步回退）
 // ============================================================
@@ -79,7 +80,7 @@ function makeLevelAt(chunks: PatchChunkData[]): LevelAtWorld {
 
 class TerrainPatchService {
   /** 破坏几何 Worker 数（平行 chunk 重建）；微信端可降为 1 */
-  private static readonly WORKER_COUNT = 3;
+  private static readonly WORKER_COUNT = MOBILE_RUNTIME ? 2 : 3;
 
   private workers: (Worker | null)[] = [];
   private brokenStates: boolean[] = [];

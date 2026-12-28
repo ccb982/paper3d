@@ -196,8 +196,9 @@ export class DeathAnimEffect {
 
     // ★ 世界宽高比：按死亡帧 bbox 比例（与角色贴片 setScaleKeepAspect 一致，
     //   竖长/横长纹理不被压扁）。worldSize 作为贴片高度，宽 = 高 × 宽高比
-    const ftxFrame = asset.getFtxFrame(frameIndex);
-    const aspect = ftxFrame ? ftxFrame.bbox.w / Math.max(1, ftxFrame.bbox.h) : 1;
+    const ftxFrame = this.clip ? undefined : asset.getFtxFrame(frameIndex);
+    const aspect = this.clip ? this.clip.width / Math.max(1,this.clip.height)
+      : ftxFrame ? ftxFrame.bbox.w / Math.max(1, ftxFrame.bbox.h) : 1;
     this.scaleY = this.worldSize;
     this.scaleX = this.worldSize * aspect;
 
@@ -360,6 +361,9 @@ export class DeathAnimEffect {
   captureComposite(out: Uint8Array): boolean {
     return this.fluid?.captureComposite(out) ?? false;
   }
+  captureCompositeAsync(out: Uint8Array): Promise<boolean> {
+    return this.fluid?.captureCompositeAsync(out) ?? Promise.resolve(false);
+  }
   /** ★ 烘焙模式（有 clip = 纯采样播放，无流体解算） */
   get isBaked(): boolean {
     return this.clip !== null;
@@ -383,7 +387,7 @@ export class DeathAnimEffect {
   /** ★ 池化复用重播（用户定 2026-09-30）：换帧（流体 resetFrame）+ 换散度档参数 + 重新播。
    *  返回 false = 该实例不可安全复用（无流体/资产无原始帧）→ 调用方走新建兜底。 */
   replay(frameIndex: number, x: number, y: number, z: number, opts?: DeathAnimOptions): boolean {
-    const frame = this.asset.getFluidFrame?.(frameIndex) ?? null;
+    const frame = this.clip ? null : (this.asset.getFluidFrame?.(frameIndex) ?? null);
     if (this.clip) {
       // ★ 烘焙模式：图集固定，不换流体；下面统一复位计时/透明
     } else if (this.fluid && frame) {
@@ -413,7 +417,7 @@ export class DeathAnimEffect {
     this.fadeStart = this.pushDuration + 0.15;
     // ★ 尺寸随新死亡帧比例重算（贴片一致：竖长/横长不压扁）
     // ★ 烘焙模式用图集自身的宽高比（图集是从烘焙帧烘的，不随本次 frameIndex 变）
-    const ftxFrame = this.asset.getFtxFrame(frameIndex);
+    const ftxFrame = this.clip ? undefined : this.asset.getFtxFrame(frameIndex);
     const aspect = this.clip
       ? this.clip.width / Math.max(1, this.clip.height)
       : (ftxFrame ? ftxFrame.bbox.w / Math.max(1, ftxFrame.bbox.h) : 1);

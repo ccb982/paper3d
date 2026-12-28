@@ -1,3 +1,4 @@
+import { MOBILE_RUNTIME } from '../platform/RuntimeBudget';
 // ============================================================
 // MapPrewarm —— 统一的地图预创建层（2026-11-14）
 // ============================================================
@@ -37,7 +38,7 @@ import { prewarmTerrainPrograms } from '../services/map/TerrainProgramPrewarm';
  *   但这 289 块由分帧任务在基地阶段（玩家通常停留数十秒）建完，
  *   不再同步阻塞进场 —— 进场只同步补出生点 ±2 保底，其余随后到位。
  */
-export const PREWARM_SPAWN_RADIUS = 8;
+export const PREWARM_SPAWN_RADIUS = MOBILE_RUNTIME ? 6 : 8;
 
 export class MapPrewarm {
   /** 本局主种子 */
@@ -116,14 +117,14 @@ export class MapPrewarm {
     // ★ 进场先同步跑一小段（~150ms，按距离升序 ≈ 覆盖出生点 ±2 格），
     //   保证首帧脚下不是虚空；其余 ±8 由后台分帧继续铺，航行中由粗块管线补。
     this.spawnJob = job;
-    job.step(visible?150:4);
+    job.step(visible ? 150 : (MOBILE_RUNTIME ? 2 : 4));
     // ★ 2026-11-14：后台分帧 8ms → 4ms，且**出击可取消**。
     //   旧行为：船飞走后仍在铺出生点那 289 块（每帧 8ms，且跑在主循环外、
     //   不计入 worldPerf）→ 这是「飞行帧率低 + 粗块建不出来 + 预加载没见效」
     //   的共同根因：预创建的块在旧位置，飞行时毫无用处，还抢走了铺块的时间。
     const tick = (): void => {
       if (this.spawnJob !== job) return;   // 已取消 / 被新任务替换
-      if (job.step(4)) {
+      if (job.step(MOBILE_RUNTIME ? 2 : 4)) {
         this.spawnJob = null;
         this.spawnTimer = null;
         finish();

@@ -1,3 +1,4 @@
+import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
 // ============================================================
 // CoarsePatch —— 粗块几何异步服务（地图构建两级：【粗加载】）
 // ============================================================
@@ -41,7 +42,7 @@ export function coarseTerrainSnapshot(d:ChunkDataLite&{caveCap?:Float32Array}):C
 class CoarsePatchService {
   /** 粗块 Worker 数（纯几何、无烘焙 → 可并行多枚；2026-11-14：2 → 3，
    *  铺块速度要赶得上 48m/s 的飞行速度） */
-  private static readonly WORKER_COUNT = 3;
+  private static readonly WORKER_COUNT = MOBILE_RUNTIME ? 1 : 3;
 
   private workers: (Worker | null)[] = [];
   private brokenStates: boolean[] = [];

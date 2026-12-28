@@ -1594,6 +1594,24 @@ export class FluidSolver {
     return true;
   }
 
+  /** Non-blocking GPU transfer for background baking. One caller-owned buffer
+   * remains live until the fence completes. No synchronous readback fallback. */
+  captureCompositeAsync(out: Uint8Array): Promise<boolean> {
+    const rt=this.compositeTarget;
+    if(!rt||out.length<rt.width*rt.height*4)return Promise.resolve(false);
+    const prev=this.renderer.getRenderTarget();
+    this.renderer.setRenderTarget(null);
+    try {
+      const pending=this.renderer.readRenderTargetPixelsAsync(rt,0,0,rt.width,rt.height,out);
+      // Three reads into a PBO and restores the framebuffer before awaiting the fence.
+      // Unbind now so other render passes and synchronous reads remain independent.
+      const gl=this.renderer.getContext();
+      if('PIXEL_PACK_BUFFER' in gl)gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
+      return pending.then(result=>result!==undefined,()=>false);
+    } catch { return Promise.resolve(false); }
+    finally {this.renderer.setRenderTarget(prev);}
+  }
+
   // ==================== 重置 ====================
 
   reset(): void {

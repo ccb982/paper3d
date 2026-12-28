@@ -24,6 +24,7 @@ import {
   type AgentSnapshot,
 } from './AgentPool';
 import { CrowdGrid } from './CrowdGrid';
+import { MOBILE_RUNTIME,MOBILE_CPU_BUDGET } from '../../platform/RuntimeBudget';
 import { agentTierAt } from './tiers/policy';   // ★ L2 档行为（用户定 2026-09-27：分层，不与 L1/L3 混写）
 import { unbuyGroundY } from '../../entity/base/CharacterCore';
 import { SwarmBatch } from './SwarmBatch';
@@ -112,6 +113,8 @@ export class SwarmSystem {
   /** ★ 非击杀离场订阅（recycled/despawned：账本存活 −1） */
   private readonly removedUnsub: () => void;
   readonly pool = new AgentPool();
+  /** Keyed by persistent enemy id, including while the unit changes carrier. */
+  coldByUid?:ReadonlyMap<number,import('../world/Blizzard').ColdState>;
   /** ★ 步骤 5：小队注册表 + 队长（同质就近编队；《RTS架构.md》§5.5） */
   readonly squads = new SquadTable();
   /** ★ 稳定 uid 分配器（spawn/demote 缺省分配；升降格往返不变） */
@@ -357,6 +360,9 @@ export class SwarmSystem {
     let promotes = 0;
     /** ★ 本帧远距回收计数（循环结束统一回调，避免每只都跨层调用） */
     const nearR2 = SWARM.L3_RADIUS * SWARM.L3_RADIUS;
+    // One immutable focus list per update, not three allocated objects per agent.
+    const refs=[{x:hooks.shipX,z:hooks.shipZ},{x:hooks.playerX,z:hooks.playerZ},{x:hooks.camX??hooks.playerX,z:hooks.camZ??hooks.playerZ}];
+    const cpuNear2=MOBILE_CPU_BUDGET.nearDistance**2;
 
     for (let i = this.pool.count - 1; i >= 0; i--) {
       const p = this.pool;
@@ -409,8 +415,10 @@ export class SwarmSystem {
       }
 
       // ---- 升格（可见性/近焦点 + 实体空位 + 帧预算）----
-      const visible = (dFocus2 < nearR2 && this.raidTargets.has(p.swarmUid[i])) ||
-        (hooks.inView ? hooks.inView(p.x[i], p.y[i] + 1.0, p.z[i]) : dFocus2 < nearR2);
+      // If no promotion budget is left, skip the expensive visibility probe entirely.
+      const canPromote=hooks.entityCount + promotes < l3Cap-HIT_PROMOTE_RESERVE && promotes<promoteBudget;
+      const visible = canPromote && ((dFocus2 < nearR2 && this.raidTargets.has(p.swarmUid[i])) ||
+        (hooks.inView ? hooks.inView(p.x[i], p.y[i] + 1.0, p.z[i]) : dFocus2 < nearR2));
       // ★ 给"击中升格"预留名额：距离升格不能把实体名额占满，
       //   否则"被击中的 L2"排不上队（只白闪、不升格）——命中反馈优先级更高。
       if (visible && hooks.entityCount + promotes < l3Cap - HIT_PROMOTE_RESERVE && promotes < promoteBudget) {
@@ -427,31 +435,33 @@ export class SwarmSystem {
       else p.flash[i] = 0;
       // ★ 分层口径（用户定 2026-09-27）：**同时检查 舰心/玩家/相机，取半径内等级最大者**
       //   （任一 ≤ L2_RADIUS → L2；全超出 → L1）；生成与逐帧共用 `tiers/policy`（单源）。
-      const tier = agentTierAt(p.x[i], p.z[i], [
-        { x: hooks.shipX, z: hooks.shipZ },
-        { x: hooks.playerX, z: hooks.playerZ },
-        { x: hooks.camX ?? hooks.playerX, z: hooks.camZ ?? hooks.playerZ },
-      ]);
+      const tier=agentTierAt(p.x[i],p.z[i],refs);
       p.tier[i] = tier;
+      // Keep promotions, death and bookkeeping active. Do not bank time for a burst upon thaw.
+      const cold=this.coldByUid?.get(p.swarmUid[i]);
+      if(cold?.frozen)continue;
       // ★★ L1（距离 >140 的远群）：**只冻结渲染与命中/锁定**，逻辑照常低频跑
       //   （0.5Hz think / 1Hz move，见 SWARM.THINK_HZ / MOVE_HZ）——
       //   行军、小队策略、远程开火不受影响，只是你看不见、打不到它。
       //   ★ 出视锥但**近**的单位仍是 L2（档位只看距离），只是不渲染、不锁定。
       //   ★ 不要在这里 `continue`：那会把整支远群钉死（波次从 144~170m 刷出）。
       // ---- 脑 tick（降频 + 个体相位抖动） ----
+      // Distant L2 only: protect proximity to player, ship and camera, and current combat.
+      const cpuFar=MOBILE_RUNTIME&&tier===2&&p.attackHold[i]<=0&&p.forcePromote[i]!==1&&
+        refs.every(r=>(p.x[i]-r.x)**2+(p.z[i]-r.z)**2>cpuNear2);
       p.thinkAcc[i] += dt;
-      const thinkGap = 1 / SWARM.THINK_HZ[tier];
+      const thinkGap = 1 / (cpuFar?MOBILE_CPU_BUDGET.distantThinkHz:SWARM.THINK_HZ[tier]);
       if (p.thinkAcc[i] >= thinkGap * (0.75 + p.phase[i] * 0.5)) {
-        p.thinkAcc[i] = 0;
-        this.think(i, hooks, now);
+        const elapsed=p.thinkAcc[i];p.thinkAcc[i]=0;
+        this.think(i,hooks,now,MOBILE_RUNTIME?elapsed:undefined);
       }
       // ---- 移动 tick ----
       p.moveAcc[i] += dt;
-      const moveGap = 1 / SWARM.MOVE_HZ[tier];
+      const moveGap = 1 / (cpuFar?MOBILE_CPU_BUDGET.distantMoveHz:SWARM.MOVE_HZ[tier]);
       if (p.moveAcc[i] >= moveGap) {
         const step = p.moveAcc[i];
         p.moveAcc[i] = 0;
-        driveAgent(this.driveHost, i, step, now);
+        driveAgent(this.driveHost, i, step*(cold?.speed??1), now);
         // 队长核每次重接路线用实际落脚点。普通成员仍在帧末 4Hz 汇总。
         if (p.isLeader[i]) this.squads.syncMember(p.swarmUid[i], p.hp[i], p.maxHp[i], p.x[i], p.z[i], p.lastSeenAt[i]);
       }
@@ -517,7 +527,7 @@ export class SwarmSystem {
   // ============================================================
   // 代理行为（P2：流场导航 + 攻击槽 + 攻击令牌 + 警戒场）
   // ============================================================
-  private think(i: number, hooks: SwarmHooks, now: number): void {
+  private think(i: number, hooks: SwarmHooks, now: number,elapsed?:number): void {
     const p = this.pool;
     const px = p.x[i], pz = p.z[i];
     const dpx = hooks.playerX - px, dpz = hooks.playerZ - pz;
@@ -541,7 +551,7 @@ export class SwarmSystem {
     p.targetKind[i] = tk;
     const tx = gx - px, tz = gz - pz;
     const d = Math.hypot(tx, tz);
-    const tick = 1 / SWARM.THINK_HZ[p.tier[i]];
+    const tick=elapsed??1/SWARM.THINK_HZ[p.tier[i]];
 
     // ---- ★ 执行层（§5.13）：指令活跃 → 原子掷（移动五选一 + 开火二元，正交） ----
     const dk = directiveFromCode(p.directiveKind[i]);

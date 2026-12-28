@@ -56,6 +56,8 @@
 //   · 不做烘焙影（体积趋零）。
 // ============================================================
 
+import { MOBILE_RUNTIME } from '../../../platform/RuntimeBudget';
+import {filterStaticMaterialCanvas} from '../../render/StaticMaterialTexture';
 import * as THREE from 'three';
 import { TERRAIN_LIGHT_TUNING, SUN_DIR_MOD_MIN, SUN_DIR_MOD_MAX } from '../TerrainMaterial';
 import { tileById } from '../Tiles';
@@ -100,7 +102,7 @@ function makeApronTexture(): THREE.CanvasTexture {
   g.fillStyle = '#50504c';
   g.fillRect(0, 0, S, S);
   const rnd = texRng(0x5a1d09);
-  for (let i = 0; i < 5200; i++) {
+  for (let i = 0; i < (MOBILE_RUNTIME?0:5200); i++) {
     const v = Math.floor((rnd() - 0.5) * 16);
     g.fillStyle = `rgb(${baseR + v},${baseG + v},${baseB + v})`;
     g.fillRect(Math.floor(rnd() * S), Math.floor(rnd() * S), 1, 1);
@@ -132,7 +134,7 @@ function makeApronTexture(): THREE.CanvasTexture {
     }
     g.stroke();
   }
-  const tex = new THREE.CanvasTexture(cv);
+  const tex = new THREE.CanvasTexture(filterStaticMaterialCanvas(cv));
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;

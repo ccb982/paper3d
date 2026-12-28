@@ -9,6 +9,7 @@
 // 与实体完全解耦：实体销毁/掉落/结算不阻塞。
 
 import * as THREE from 'three';
+import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
 import { DeathAnimEffect, type DeathAnimOptions } from './DeathAnimEffect';
 import { DeathClipJob, type DeathClip } from './DeathClip';
 import type { FrameAssetSource } from './AssetSource';
@@ -92,6 +93,9 @@ export class CharacterFxManager {
    *  ★ 所有权在这里：实例只引用，不 dispose（见 DeathAnimEffect.dispose）。 */
   private clips = new Map<unknown, (DeathClip | null)[]>();
   private clipsDay = -1;
+  // Mobile: one canonical black-smoke atlas for all actor types, kept across days.
+  // The map has ONE owning entry; the pool only borrows its textures.
+  private sharedSmokeSource: unknown = null;
   /** ★ 累计新建次数（探针：验证"每类 3 个、之后全复用不再新建"） */
   private createdCount = 0;
   /** ★ 累计因全局并发闸门丢弃的死亡请求数（探针：验证 MAX_DEATH 生效） */
@@ -128,8 +132,15 @@ export class CharacterFxManager {
     const opts: DeathAnimOptions = { ...variant, ...options };
     const poolable = typeof (asset as { getFluidFrame?: unknown }).getFluidFrame === 'function';
 
-    let pool = inst.pools.get(asset);
-    if (poolable && !pool) { pool = []; inst.pools.set(asset, pool); }
+    const shared=MOBILE_RUNTIME&&BAKE_DEATH;
+    const poolKey=shared?inst.sharedSmokeSource:asset;
+    if(shared){
+      if(!poolKey){inst.droppedCount++;return;}
+      // All actors reuse the single canonical clip and its frame-0 silhouette.
+      frameIndex=0;
+    }
+    let pool = inst.pools.get(poolKey);
+    if (poolable && !pool && !shared) { pool = []; inst.pools.set(poolKey, pool); }
 
     // ★★ 全局并发闸门（2026-12-07）：在播死亡实例已达 MAX_DEATH 时，
     //   **只允许"抢同类已在播实例"**（replay 不增加在播数），新建/唤醒空闲一律拦下。
@@ -225,6 +236,14 @@ export class CharacterFxManager {
       inst.prewarmFrameIndex = frameIndex;
       inst.prewarmStats = { created: 0, bytes: 0, rawPx: 0 };
     }
+    if(MOBILE_RUNTIME&&BAKE_DEATH){
+      const source=inst.sharedSmokeSource;
+      if(!source)return inst.prewarmQueue.length;
+      if(!inst.pools.has(source))inst.pools.set(source,[]);
+      const clip=inst.clips.get(source)?.[0];
+      if(clip)CharacterFxManager.queueSharedSmokePool(inst,source,clip);
+      return inst.prewarmQueue.length;
+    }
     for (const asset of assets) {
       const a = asset as {
         createDeathFluidEffect?: unknown;
@@ -254,6 +273,12 @@ export class CharacterFxManager {
     return inst.prewarmQueue.length;
   }
 
+  private static queueSharedSmokePool(inst:CharacterFxManager,source:unknown,clip:DeathClip):void{
+    const pool=inst.pools.get(source);if(!pool)return;
+    const queued=inst.prewarmQueue.reduce((n,p)=>n+(p.asset===source?1:0),0);
+    for(let i=pool.length+queued;i<MAX_DEATH;i++)inst.prewarmQueue.push({asset:source,variant:DEATH_VARIANTS[1]!,clip});
+  }
+
   /** ★ 建 1 个待建实例（每帧调一次）；返回剩余数量（0 = 建完，已打印统计） */
   static prewarmStep(): number {
     const inst = CharacterFxManager.instance;
@@ -264,7 +289,7 @@ export class CharacterFxManager {
       return 0;
     }
     const pool = inst.pools.get(item.asset);
-    if (pool && pool.length < DEATH_POOL_SIZE) {
+    if (pool && pool.length < (MOBILE_RUNTIME&&BAKE_DEATH?MAX_DEATH:DEATH_POOL_SIZE)) {
       const d = new DeathAnimEffect(
         inst.scene, item.asset as never, inst.prewarmFrameIndex, inst.renderer, item.variant,
         item.clip ?? undefined,
@@ -274,7 +299,7 @@ export class CharacterFxManager {
       inst.createdCount++;
       inst.prewarmStats.created++;
       inst.prewarmStats.bytes += item.clip
-        ? item.clip.width * item.clip.height * item.clip.frameCount
+        ? (MOBILE_RUNTIME&&BAKE_DEATH&&pool.length>1?0:item.clip.width * item.clip.height * item.clip.frameCount)
         : d.fluidBytes;
     }
     if (inst.prewarmQueue.length === 0) CharacterFxManager.reportPrewarm();
@@ -294,6 +319,15 @@ export class CharacterFxManager {
     // 基地先显示、敌军素材后台加载：空名册不可锁定当日烘焙。
     const valid=assets.filter(asset=>{const a=asset as {createDeathFluidEffect?:unknown;getFluidFrame?:unknown}|null;return typeof a?.createDeathFluidEffect==='function'&&typeof a.getFluidFrame==='function';});
     if(!valid.length)return inst.bakeQueue.length+(inst.bakeJob?1:0);
+    if(MOBILE_RUNTIME){
+      if(inst.sharedSmokeSource)return inst.bakeQueue.length+(inst.bakeJob?1:0);
+      // One moderate canonical variant, once per page lifetime; do not rebake at dawn.
+      const asset=valid[0]!;
+      inst.sharedSmokeSource=asset;inst.clipsDay=day;
+      inst.clips.set(asset,[null]);
+      inst.bakeQueue.push({asset,variantIndex:0,variant:DEATH_VARIANTS[1]!});
+      return 1;
+    }
     if(day!==inst.clipsDay){inst.resetClipsOwned();inst.clipsDay=day;}
     for(const asset of valid){
       if(inst.clips.has(asset))continue; // 同一素材同一天仅入队一次
@@ -322,12 +356,18 @@ export class CharacterFxManager {
         inst.renderer, item.asset as never, 0, item.variant,
         { fps: BAKE_FPS, frames: BAKE_FRAMES, maxSize: BAKE_MAX_SIZE },
       );
-      if (!job) continue;
+      if (!job) {
+        if(MOBILE_RUNTIME){inst.clips.delete(item.asset);inst.sharedSmokeSource=null;}
+        continue;
+      }
       inst.bakeJob = job;
       inst.bakeJobMeta = { asset: item.asset, variantIndex: item.variantIndex };
     }
 
-    inst.bakeJob.step(BAKE_FRAMES_PER_TICK);
+    // Mobile never blocks the main thread waiting for a GPU readback. Desktop
+    // retains its established synchronous bake cadence.
+    if(MOBILE_RUNTIME)inst.bakeJob.stepDeferred();
+    else inst.bakeJob.step(BAKE_FRAMES_PER_TICK);
 
     if (inst.bakeJob.done) {
       const clip = inst.bakeJob.finish();
@@ -343,7 +383,9 @@ export class CharacterFxManager {
         // ★★ 战场上继续烘（基地没烘完就出击）：烘好一份立刻补进池。
         //   基地里 pools 为空（无 World）⇒ 不会在这里建实例。
         const pool = inst.pools.get(meta.asset);
-        if (pool && pool.length < DEATH_POOL_SIZE && inst.scene) {
+        if(MOBILE_RUNTIME){
+          CharacterFxManager.queueSharedSmokePool(inst,meta.asset,clip);
+        } else if (pool && pool.length < DEATH_POOL_SIZE && inst.scene) {
           const d = new DeathAnimEffect(
             inst.scene, meta.asset as never, 0, inst.renderer as THREE.WebGLRenderer,
             DEATH_VARIANTS[meta.variantIndex], clip,

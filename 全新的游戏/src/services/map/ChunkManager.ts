@@ -1,3 +1,4 @@
+import { MOBILE_RUNTIME, TERRAIN_RAW_POSITIONS, MOBILE_CPU_BUDGET } from '../../platform/RuntimeBudget';
 // ============================================================
 // ChunkManager —— 地图流式构建管理器
 // ============================================================
@@ -21,13 +22,13 @@ import { RasterMap, chunkKeyOf } from './RasterMap';
 import type { TerrainDigArea } from './TerrainDigArea';
 
 /** ★ 水面细网格档的判定半径（m）：body 中心距玩家在此范围内 ⇒ 1m 网格；否则粗（每块一张 quad） */
-const WATER_FINE_DIST = 120;
+const WATER_FINE_DIST = MOBILE_RUNTIME ? 75 : 120;
 /** ★ 细档 body 的块数上限（2026-11-15）：大水体按 1m 网格整体重建可达 100ms+，
  *  是「视野卡住」的主要尖峰源。超过此块数一律走粗档（每块一张 quad），
  *  细节交给水面的逐像素法线——视觉几乎无差。 */
-const WATER_FINE_MAX_BLOCKS = 24;
+const WATER_FINE_MAX_BLOCKS = MOBILE_RUNTIME ? 12 : 24;
 /** ★ 超大水体上限（超过则永远粗档）：静止补精细也要控制单次成本 */
-const WATER_FINE_HUGE_BLOCKS = 72;
+const WATER_FINE_HUGE_BLOCKS = MOBILE_RUNTIME ? 36 : 72;
 /** ★ 静止多久才允许给「大水体」补精细档（秒） */
 const WATER_FINE_IDLE_SEC = 1.5;
 import {
@@ -49,10 +50,11 @@ import { tileById } from './Tiles';
 import { groupByKey, applyGroupTintHsl, type GroupPalette } from './TileGroups';
 import { resolveTileLook } from './TileMaterials';
 import { srgbHslToOklch, srgbHslJitterAmp } from './colorLab';
-import { circleCells, PATCH_LEVEL_WIDTH, POS_Y_OFF, POS_Y_SPAN, COARSE_CELL, type FaceGeometry, type SharedFineGeometry } from './FaceBuild';
+import { circleCells, PATCH_LEVEL_WIDTH, POS_Y_OFF, POS_Y_SPAN, COARSE_CELL, quantizePositions, type FaceGeometry, type SharedFineGeometry } from './FaceBuild';
 import { computeTableGeometry, type PatchGeomResult, type PatchGroundCell, type GeomBounds } from './PatchCompute';
 import type { WaterSurfaceRaw } from './WaterSurface';
 import { worldBlockKey, PLANE_Y_EPS } from './WaterSurface';
+import { stageCrater, syncCoarseDepth } from './TerrainCrater';
 import { createWaterMesh, sharedWaterMaterial } from './WaterMaterial';
 import { WaterStore } from './water/WaterStore';
 import { buildBodyWater } from './water/bodyWater';
@@ -88,6 +90,7 @@ import { buildCementPlinths, disposeCementPlinthShared, type CementPlinthPhysics
  *     4m 的近距轮廓太方；2m 顶点数 ×4（单块 4.5k → 18k），仅航行期付出。
  */
 const COARSE_CELL_LAND = COARSE_CELL;   // 4m
+// Keep flight surface sampling identical across devices; mobile limits coverage and scheduling, not height fidelity.
 const COARSE_CELL_FLIGHT = 2;           // 2m
 
 /** 命中解析：装饰实体探测半径（m）——耗尽原石晶体碰撞半径 ~1.15×scale */
@@ -337,14 +340,14 @@ export class ChunkManager {
   private queue: { cx: number; cz: number; rebuild: boolean }[] = [];
   private queuedKeys = new Set<number>();
   /** 每帧构建时间预算（毫秒）；单帧最多消耗这么多，剩余下帧继续 */
-  private static readonly BUILD_BUDGET_MS = 4;
+  private static readonly BUILD_BUDGET_MS = MOBILE_RUNTIME ? 3 : 4;
   /** ★ 降落冲刺期每帧构建预算（摊开 3×3；用户定 2026-09-30；单项快照超支已 ~20ms，不再叠加） */
-  private static readonly RUSH_BUDGET_MS = 8;
+  private static readonly RUSH_BUDGET_MS = MOBILE_RUNTIME ? 5 : 8;
   /** ★ 档位（2026-09-10）：可见构建半径（±2 chunk = 5×5）/ 数据+预烘焙半径
    *  ★ 2026-11-14：预烘 4 → **3**（与 PARK_RADIUS 对齐）：装配闸门会丢弃
    *    距离 > PARK_RADIUS 的结果 ⇒ 烘 ±4 的纹理/几何到不了装配，纯浪费 worker。 */
   private static readonly BUILD_RADIUS = 2;
-  private static readonly PREFETCH_RADIUS = 3;
+  private static readonly PREFETCH_RADIUS = MOBILE_RUNTIME ? 2 : 3;
   /**
    * ★★ Worker 侧基座几何缓存的窗口半径（chunk 数，2026-12-13 用户定 B："按挖坑窗口裁剪"）。
    *   背景：基座几何**每台 Worker 各持一份**（实测 ≈0.9MB/条，一条 = 一个 chunk 的 f8+f4 两档），
@@ -360,14 +363,14 @@ export class ChunkManager {
   /** ★ 降落冲刺（WorldMode 进近）：窗口内放开**首建节流 + 在途闸门**（让细化立刻
    *  开工）；装配预算不放开（3/帧无冷却会造成帧时间尖刺 → 镜头抖动，用户反馈）。 */
   private static readonly RUSH_SECONDS = 30;
-  private static readonly BUILD_INFLIGHT_MAX_RUSH = 4;
+  private static readonly BUILD_INFLIGHT_MAX_RUSH = MOBILE_RUNTIME ? 2 : 4;
   private rushUntil = 0;
   /** ★ 降落进近的"当前方向"（舰船机头；优先块计算用） */
   private rushDirX = 0;
   private rushDirZ = 0;
   /** ★ 预烘焙投递间隔（ms）：空闲时每拍投"前方条带"chunk（★ 2026-09-11：每拍 1 个，
    *  x/y 轴交替，减少同时计算量） */
-  private static readonly PREFETCH_INTERVAL_MS = 220;
+  private static readonly PREFETCH_INTERVAL_MS = MOBILE_RUNTIME ? MOBILE_CPU_BUDGET.backgroundPrefetchMs : 220;
   /** 每拍预烘焙个数（★ 2026-09-11：2 → 1，轴间交替） */
   private static readonly PREFETCH_PER_TICK = 1;
   /** 预烘焙轴交替开关（每拍翻转，保证 x/y 前方都被覆盖） */
@@ -475,7 +478,7 @@ export class ChunkManager {
    *  ★ 2026-09：1 个/帧 + 耗时冷却（见 update）——单块装配超预算时，下一块推迟交付 */
   private static readonly ASSEMBLE_PER_FRAME = 1;
   /** 单块装配耗时预算（ms）：本次超过多少，下一块就等同等时间再装（把尖峰摊到后续帧） */
-  private static readonly ASSEMBLE_BUDGET_MS = 3;
+  private static readonly ASSEMBLE_BUDGET_MS = MOBILE_RUNTIME ? 2 : 3;
   /** 装配冷却截止时刻（performance.now；update 内消费） */
   private assembleCooldownUntil = 0;
   /** ★ 本帧装配耗时（ms；0 = 本帧未装配。WorldMode 读入 HUD，定位交付尖峰） */
@@ -501,7 +504,7 @@ export class ChunkManager {
    *  为什么需要它：各段原本**各自**有 3~8ms 预算，叠加起来单帧 15ms+（HUD「区块 14.1」）。
    *  软预算只约束「可推迟」那半边，且按**本帧已耗时**（含前段水域巡检）判断，不重复计账。
    */
-  private static readonly FRAME_SOFT_BUDGET_MS = 6;
+  private static readonly FRAME_SOFT_BUDGET_MS = MOBILE_RUNTIME ? MOBILE_CPU_BUDGET.backgroundChunkMs : 6;
   /** `syncChunks` 被软预算连续压住的帧数（保底用：最多连压 2 帧 ⇒ 第 3 帧强制放行） */
   private syncSkipStreak = 0;
   /** 装饰补挂冷却截止时刻（同上） */
@@ -521,24 +524,24 @@ export class ChunkManager {
   private lastBuildStamp = 0;
   /** 预烘积压上限：待装配队列达到此长度暂停预烘（保住提前量的同时防内存/worker 过载）
    *  ★ 2026-09-11：12 → 6（配合 700ms 节拍，减少"算好堆着"的数量） */
-  private static readonly PREFETCH_BACKLOG_MAX = 6;
+  private static readonly PREFETCH_BACKLOG_MAX = MOBILE_RUNTIME ? 3 : 6;
   /** ★ 远处 chunk 封存半径（切比雪夫，chunk 数）：> 此距离停止渲染 + 物理停用，
    *  但保留网格/碰撞体/装饰实体（回程瞬间恢复，零重建）；< 此距离自动解封。
    *  ★ 2026-11-14：4 → **3**。场景雾 Fog(80, 200) 在 200m 全遮蔽（60m/格 = 3.3 格），
    *    第 4 环（210~270m）整环落在雾外 —— 不可见却仍在渲染（81 块 → 49 块，省 32 块）。 */
-  private static readonly PARK_RADIUS = 3;
+  private static readonly PARK_RADIUS = MOBILE_RUNTIME ? 2 : 3;
   /**
    * ★ 舰船保留半径（chunk 数，2026-12-12 用户定"只封存舰船所在周围的 chunk"）：
    *   离舰船 ≤ 该半径的 chunk 封存保留（回程看得见岛）；离玩家远、离舰船也远的
    *   ⇒ 直接销毁（不留封存缓冲）⇒ 内存不随行走距离增长。
    *   ★ 销毁判定仍锚**玩家**（玩家脚下 DESTROY_RADIUS 内永不销毁）—— 玩家脚下不能空。
    */
-  private static readonly SHIP_PARK_RADIUS = 3;
+  private static readonly SHIP_PARK_RADIUS = MOBILE_RUNTIME ? 2 : 3;
   /** ★ 弧面双档（2026-09-14 用户定）：**≤60m 0.125m 细弧；≥70m 0.25m 粗弧；
    *  60~70m 为 10m 滞回带（保持现状，防边界抖动反复重建）**。
    *  ★ 物理恒用粗档（见 PatchCompute）：档位切换只需换视觉，物理分区不动。 */
-  private static readonly DETAIL_NEAR_DIST = 60;
-  private static readonly DETAIL_FAR_DIST = 70;
+  private static readonly DETAIL_NEAR_DIST = MOBILE_RUNTIME ? 48 : 60;
+  private static readonly DETAIL_FAR_DIST = MOBILE_RUNTIME ? 60 : 70;
   /** ★★ chunk 缓存（缓存窗口 + 基座预热）总开关 —— **2026-11-15 停用**。
    *
    *  用户口径：「我做了个 chunk 的缓存之后就有 bug 了」。
@@ -554,7 +557,7 @@ export class ChunkManager {
    *  ★ 2026-11-14：6 → **5**（配合 PARK 4→3）：封存区 = 4~5 环
    *    （11×11 − 7×7 = 72 块，只保留网格/碰撞体、不渲染）——比原 4/6 的 88 块更省，
    *    回程缓冲仍是 2 格（与旧配置一致）。 */
-  private static readonly DESTROY_RADIUS = 5;
+  private static readonly DESTROY_RADIUS = MOBILE_RUNTIME ? 4 : 5;
   /** 已封存 chunk key（网格已从场景摘除、刚体已停用） */
   private parkedKeys = new Set<number>();
   /** ★ 各 chunk 当前几何档位（8=0.125m / 4=0.25m；几何落地时写入） */
@@ -723,6 +726,7 @@ export class ChunkManager {
     if (!this.testChunk && !this.boss4D) {
       for (const [key, group] of collectPrewarmed(scene)) {
         if (this.coarseMeshes.has(key)) continue;
+        syncCoarseDepth(group,this.raster,key);
         this.coarseMeshes.set(key, group);
         // ★ 摘掉「预创建」标记（2026-11-14 跨天显存炸弹修复）：
         //   认领之后这块归本 ChunkManager 管（dropCoarse 时释放）；
@@ -821,7 +825,7 @@ export class ChunkManager {
   private coarseCellNow = COARSE_CELL_LAND;
   /** 粗块半径（±8 = 约 480m 视距；2026-11-14 用户定调「放宽粗块创建阈值」）
    *  ★ 同时是**预创建**范围（prewarmCoarse 铺 ±8 方环 = 出生点周围一大片）。 */
-  private static readonly COARSE_RADIUS = 8;
+  private static readonly COARSE_RADIUS = MOBILE_RUNTIME ? 6 : 8;
   /**
    * ★ 粗块**可见**环（格）—— 与 COARSE_RADIUS（保留/构建环）解耦：
    *   场景雾是 THREE.Fog(0xcccccc, 80, 200)（main.ts）⇒ **200m 外完全遮蔽**，
@@ -830,7 +834,7 @@ export class ChunkManager {
    *   实测把入场帧率压到十几帧。环外只 **visible=false**（几何仍驻留，飞近即恢复），
    *   观感零损失（雾里本来就看不见）。
    */
-  private static readonly COARSE_VISIBLE_RADIUS = 4;
+  private static readonly COARSE_VISIBLE_RADIUS = MOBILE_RUNTIME ? 3 : 4;
   /**
    * ★ 航行期粗块可见半径（格）＝ 6（360m）。
    *   2026-11-14 教训：把航行期也收到 4 格后，前向锥（6~10 格）建的块**全部出生即隐藏**
@@ -838,11 +842,11 @@ export class ChunkManager {
    *   航行期需要看到前方，但不能放到前向锥全长（10 格 = 600m，雾外纯浪费，
    *   实测 draw call 139→211、帧 26→19）。6 格 = 144 块 ≈ 288 draw，是折中点。
    */
-  private static readonly COARSE_VISIBLE_RADIUS_FLIGHT = 6;
+  private static readonly COARSE_VISIBLE_RADIUS_FLIGHT = MOBILE_RUNTIME ? 5 : 6;
   /** ★ 航行前向延伸（2026-11-14 修正）：原 6→12、动态上限 20（=1200m），
    *  但场景雾只有 80~200m，超出部分全在雾里 → 白建白渲染，是「航行卡」主因。
    *  现基准 6 / 上限 10（600m），仍比雾远 3 倍，视觉无差别。 */
-  private static readonly COARSE_FWD_RADIUS = 6;
+  private static readonly COARSE_FWD_RADIUS = MOBILE_RUNTIME ? 5 : 6;
   /** 当前前向延伸半径（0 = 关闭；仅航行期；航行中按速度动态调整） */
   private coarseFwd = 0;
   /** ★ 本帧剩余的数据生成额度（航行期 3 块/帧）。
@@ -852,7 +856,7 @@ export class ChunkManager {
   /** ★ 动态前向阈值：速度 × 前置时间（秒）→ 需提前铺好的前向距离 */
   private static readonly COARSE_FWD_LEAD_SEC = 4;
   /** ★ 动态前向阈值上限（格）：防数据环过大拖慢数据加载 */
-  private static readonly COARSE_FWD_MAX = 10;
+  private static readonly COARSE_FWD_MAX = MOBILE_RUNTIME ? 7 : 10;
   /** 前向锥方向（单位向量；来自移动方向） */
   private coarseDirX = 0;
   private coarseDirZ = 0;
@@ -864,24 +868,24 @@ export class ChunkManager {
    *   航行才需要 ±8 大范围远铺；落地后雾 200m（≈3.3 格）外看不见，
    *   只需 ±4（≈81 块）给精细环外补远景，其余在 parkFarChunks 里回收。
    */
-  private static readonly COARSE_RADIUS_EXPLORE = 4;
+  private static readonly COARSE_RADIUS_EXPLORE = MOBILE_RUNTIME ? 3 : 4;
 
-  private static readonly COARSE_PER_FRAME = 6;
+  private static readonly COARSE_PER_FRAME = MOBILE_RUNTIME ? 3 : 6;
   /**
    * ★ 粗块装配耗时预算（ms）：至少建 1 块，之后超预算即停。
    *   2026-11-14 实测：buildCoarseMesh 单块 ≈ 2.4ms，6 块/帧 ≈ **14.6ms/帧**
    *   —— 与 HUD「区块 14.1」逐位吻合，是航行/粗块模式**持续**卡顿的直接原因。
    */
-  private static readonly COARSE_BUILD_BUDGET_MS = 4;
+  private static readonly COARSE_BUILD_BUDGET_MS = MOBILE_RUNTIME ? 3 : 4;
   /** ★ 每帧粗块请求预算（ms）：含 requestCoarse 内的同步 ensureData 数据生成 */
-  private static readonly COARSE_REQ_BUDGET_MS = 3;
+  private static readonly COARSE_REQ_BUDGET_MS = MOBILE_RUNTIME ? 2 : 3;
   /** ★ 粗块几何在途上限（2026-11-14）：worker 只有 3 枚，若一次性把 200+ 块全投进去，
    *  队列尾部全是过时位置 → 正前方反而建不出来。限流后按请求顺序依次投递。 */
-  private static readonly COARSE_INFLIGHT_MAX = 16;
+  private static readonly COARSE_INFLIGHT_MAX = MOBILE_RUNTIME ? 6 : 16;
   /** ★★ 探索期粗块在途上限（2026-11-15 用户定调「探索期间不能同时创建和载入很多粗块」）。
    *  探索期粗块只是**远景补位**（近处全由细化块覆盖），没理由同时挂十几个 worker 任务；
    *  航行期才需要按前向锥快速铺（保持 COARSE_INFLIGHT_MAX=16）。 */
-  private static readonly COARSE_INFLIGHT_MAX_EXPLORE = 4;
+  private static readonly COARSE_INFLIGHT_MAX_EXPLORE = MOBILE_RUNTIME ? 2 : 4;
   /** ★★ 探索期每帧发起上限（块）：1 = 严格串行。
    *  原实现只靠 `COARSE_REQ_BUDGET_MS` 兜底，可 requestCoarse 本身只是投递 worker
    *  （<0.1ms），而数据已存在时不消耗 genBudget ⇒ 一帧能把 16 个在途名额一次填满
@@ -902,11 +906,11 @@ export class ChunkManager {
    */
   private static readonly COARSE_TAKEOFF_RUSH_MS = 3000;
   /** 冲刺期装配上限（块/帧）与时间预算（ms） */
-  private static readonly COARSE_PER_FRAME_RUSH = 12;
-  private static readonly COARSE_BUILD_BUDGET_MS_RUSH = 8;
+  private static readonly COARSE_PER_FRAME_RUSH = MOBILE_RUNTIME ? 6 : 12;
+  private static readonly COARSE_BUILD_BUDGET_MS_RUSH = MOBILE_RUNTIME ? 5 : 8;
   /** 冲刺期数据生成额度（块/帧）与在途上限 */
-  private static readonly COARSE_GEN_BUDGET_RUSH = 8;
-  private static readonly COARSE_INFLIGHT_MAX_RUSH = 24;
+  private static readonly COARSE_GEN_BUDGET_RUSH = MOBILE_RUNTIME ? 4 : 8;
+  private static readonly COARSE_INFLIGHT_MAX_RUSH = MOBILE_RUNTIME ? 8 : 24;
   /** ★ 冲刺窗口截止时刻（performance.now；0 = 无冲刺） */
   private coarseRushUntil = 0;
   /**
@@ -931,7 +935,7 @@ export class ChunkManager {
   private readonly coarseQueue = new CoarseDelivery();
   private readonly coverage = new TerrainCoverage();
   /** ★ 烘焙缓存 LRU 上限（块数；在用块不淘汰）与节拍 */
-  private static readonly BAKE_CACHE_CAP = 32;
+  private static readonly BAKE_CACHE_CAP = MOBILE_RUNTIME ? 24 : 32;
   private bakeTrimAccum = 0;
   private _coarseMat: THREE.MeshBasicMaterial | null = null;
 
@@ -981,10 +985,10 @@ export class ChunkManager {
    *  ⚠️ 改 far 必须同时看 `COARSE_VISIBLE_RADIUS_FLIGHT`：far 超过可见环 = 看到断崖。
    *  ⚠️ 不改 `LIGHT_VISIBLE_DIST`（170m）：那是地形材质的昼夜 uniform 更新距离，
    *     航行期地形走粗块（MeshBasic 顶点色）不吃它；探索期雾没变，因此无需联动。 */
-  private static readonly FOG_EXPLORE_NEAR = 80;
-  private static readonly FOG_EXPLORE_FAR = 200;
-  private static readonly FOG_FLIGHT_NEAR = 120;
-  private static readonly FOG_FLIGHT_FAR = 360;
+  private static readonly FOG_EXPLORE_NEAR = MOBILE_RUNTIME ? 60 : 80;
+  private static readonly FOG_EXPLORE_FAR = MOBILE_RUNTIME ? 150 : 200;
+  private static readonly FOG_FLIGHT_NEAR = MOBILE_RUNTIME ? 100 : 120;
+  private static readonly FOG_FLIGHT_FAR = MOBILE_RUNTIME ? 280 : 360;
 
   // ---- ★ 雾过渡状态（起降两向都渐变，不硬切）----
   private fogFromNear = ChunkManager.FOG_EXPLORE_NEAR;
@@ -1845,7 +1849,7 @@ export class ChunkManager {
    *  环边界一圈会有十几块同时跨档，原来全部并发 compute → 回调在同一帧
    *  批量 applyTerrainPatchInPlace（每块 5ms 级排列/上传）⇒ 单帧尖峰。
    *  限流后环边界是"逐块换装"，观感为渐变而非顿一下。 */
-  private static readonly DETAIL_MAX_INFLIGHT = 2;
+  private static readonly DETAIL_MAX_INFLIGHT = MOBILE_RUNTIME ? 1 : 2;
   /** 当前在途的档位重建数 */
   private detailInflight = 0;
   /** ★ 封存/解封巡检节拍（每 3 帧一拍：每帧都遍历 120 个 key 会白烧 CPU） */
@@ -2524,14 +2528,14 @@ export class ChunkManager {
     // ★ 数据生成（`ensureData` 是**同步** generateChunk，1~3ms/块）斜飞只小幅放开：
     //   常态 5 → 最多 6、冲刺 8 → 最多 9。再高就是 20ms+ 的同步预算，航行期帧率
     //   本来只有 26~30，不能这么吃 —— 缺口主要靠装配侧 + 起飞冲刺补。
-    const genBase = rushing ? ChunkManager.COARSE_GEN_BUDGET_RUSH : 5;
-    const genCap = rushing ? 9 : 6;
+    const genBase = rushing ? ChunkManager.COARSE_GEN_BUDGET_RUSH : (MOBILE_RUNTIME ? 3 : 5);
+    const genCap = rushing ? (MOBILE_RUNTIME ? 5 : 9) : (MOBILE_RUNTIME ? 4 : 6);
     this.coarseGenBudget = explore
       ? 1
       : Math.min(genCap, Math.round(genBase * diag));
     const inflightMax = explore
       ? ChunkManager.COARSE_INFLIGHT_MAX_EXPLORE
-      : Math.round((rushing ? ChunkManager.COARSE_INFLIGHT_MAX_RUSH : ChunkManager.COARSE_INFLIGHT_MAX) * diag);
+      : Math.round((rushing ? ChunkManager.COARSE_INFLIGHT_MAX_RUSH : ChunkManager.COARSE_INFLIGHT_MAX) * (MOBILE_RUNTIME ? 1 : diag));
     let sent = 0;
     let _first = true;
     for (const oi of this.coarseRequestOrder()) {
@@ -2690,6 +2694,7 @@ export class ChunkManager {
       : ChunkManager.COARSE_VISIBLE_RADIUS;
     group.visible = Math.max(Math.abs(rdx), Math.abs(rdz)) <= bornVr;
     if (replace) this.dropCoarse(key);
+    syncCoarseDepth(group,this.raster,key);
     this.scene.add(group);
     this.coarseMeshes.set(key, group);
   }
@@ -3194,6 +3199,7 @@ const key2 = chunkKeyOf(cx, cz);
 
   /** 保持原有增量协议：共享成员不变才允许按压缩后区间上传；异动只重传普通剩余网格。 */
   private regularFineGeometry(g:FaceGeometry,prev?:SharedFineMesh):FaceGeometry {
+    if(TERRAIN_RAW_POSITIONS)return g;
     const data=g.sharedFine, regular=data?.regular??g;
     if(!data&&!prev)return regular;
     if(data&&prev&&prev.userData.fineS===data.fineS&&equalFineMembership(prev.userData.sharedFineIds,data.ids))return regular;
@@ -3201,6 +3207,7 @@ const key2 = chunkKeyOf(cx, cz);
   }
   private reconcileSharedFine(group:THREE.Group,prev:SharedFineMesh|undefined,data:SharedFineGeometry|undefined,
     material:THREE.Material,b?:GeomBounds):SharedFineMesh|undefined {
+    if(TERRAIN_RAW_POSITIONS)data=undefined;
     if(!data){
       if(prev){group.remove(prev);prev.dispose();}
       return;
@@ -3228,13 +3235,13 @@ const key2 = chunkKeyOf(cx, cz);
     const col = geo.getAttribute("color") as THREE.BufferAttribute | undefined;
     const idx = geo.getIndex();
     // ★ 上传用的位置缓冲（量化优先，与 toGeo 同一口径）
-    const vtx = g.vertices16 ?? g.vertices;
+    const vtx = TERRAIN_RAW_POSITIONS ? g.vertices : (g.vertices16 ?? quantizePositions(g));
     // Tier A 前提：顶点/索引布局一致（其余属性长度随顶点数）
     //   ★ 位置属性类型也必须一致（量化 Uint16 normalized vs 旧 Float32）——
     //     只比长度会漏：两者都是 verts*3，误判后 set 会把 0..1 写进浮点缓冲
     const stable = !!pos && !!idx &&
       pos.array.length === vtx.length &&
-      pos.normalized === !!g.vertices16 &&
+      pos.normalized === !TERRAIN_RAW_POSITIONS &&
       idx.array.length === g.indices.length &&
       (!g.colors || (!!col && col.array.length === g.colors.length));
     // ★ 局部区间上传（增量未漂移时）：只动受影响顶点/索引段
@@ -3272,8 +3279,7 @@ const key2 = chunkKeyOf(cx, cz);
     }
     // Tier B：整体换 geometry（Mesh/材质/物理保留；原地路径存活 → 下次仍走增量）
     const ng = new THREE.BufferGeometry();
-    if (g.vertices16) ng.setAttribute("position", new THREE.BufferAttribute(g.vertices16, 3, true));
-    else ng.setAttribute("position", new THREE.BufferAttribute(g.vertices, 3));
+    ng.setAttribute("position",new THREE.BufferAttribute(vtx,3,!TERRAIN_RAW_POSITIONS));
     if (g.uvs) ng.setAttribute("uv", new THREE.BufferAttribute(g.uvs, 2, true));
     // ★ 顶点色 = RGBA8（normalized）：RGB 补丁色 + A 补丁权重
     if (g.colors) ng.setAttribute("color", new THREE.BufferAttribute(g.colors, 4, true));
@@ -3384,9 +3390,9 @@ const key2 = chunkKeyOf(cx, cz);
   /** ★★ 水面重建单帧**时间**预算（ms，2026-11-15 用户定调「不能一帧干太多」）：
    *  单 body 重建 = 迭代剔除 ≤8 轮 × 成员块 × 池底采样，实测最贵可达 ~3ms/body
    *  ⇒ 只按"8 个"计数量会叠成 20ms+。改为**保底 1 个**、之后超预算即停（队列不丢）。 */
-  private static readonly WATER_REBUILD_BUDGET_MS = 2;
+  private static readonly WATER_REBUILD_BUDGET_MS = MOBILE_RUNTIME ? 1.5 : 2;
   /** 分桶遍历（`bodyNearPlayer` = 遍历该 body 全部成员 chunk）的单帧上限（ms） */
-  private static readonly WATER_BUCKET_BUDGET_MS = 1;
+  private static readonly WATER_BUCKET_BUDGET_MS = MOBILE_RUNTIME ? 0.75 : 1;
 
   /** ★ 请求重建某 body 的水面几何（入队 ⇒ 分帧执行） */
   private requestWaterRebuild(bodyId: number): void {
@@ -3984,8 +3990,8 @@ const key2 = chunkKeyOf(cx, cz);
     const toGeo = (g: FaceGeometry, b?: GeomBounds): THREE.BufferGeometry => {
       const geo = new THREE.BufferGeometry();
       // ★ 位置优先走 16 位量化（normalized；着色器 decPos 还原 chunk 局部坐标）
-      if (g.vertices16) geo.setAttribute("position", new THREE.BufferAttribute(g.vertices16, 3, true));
-      else geo.setAttribute("position", new THREE.BufferAttribute(g.vertices, 3));
+      const positions=TERRAIN_RAW_POSITIONS?g.vertices:(g.vertices16??quantizePositions(g));
+      geo.setAttribute("position",new THREE.BufferAttribute(positions,3,!TERRAIN_RAW_POSITIONS));
       if (g.uvs) geo.setAttribute("uv", new THREE.BufferAttribute(g.uvs, 2, true));
       // ★ 顶点色 = RGBA8（normalized 读取）：RGB 补丁色 + A 补丁权重（原 color+apw 两属性已合并）
       if (g.colors) geo.setAttribute("color", new THREE.BufferAttribute(g.colors, 4, true));
@@ -4000,16 +4006,16 @@ const key2 = chunkKeyOf(cx, cz);
     const mat = new TerrainMaterial(maps.albedo, maps.lightmap, maps.matLow, matCfg, true);
     (mat as unknown as { userData: { lightMap?: THREE.Texture; tileIds?: THREE.Texture; cached?: boolean } }).userData =
       { lightMap: maps.lightmap, tileIds: matCfg?.tileIds, cached: true };
-    const topMesh = new THREE.Mesh(toGeo(topG.sharedFine?.regular??topG, bounds?.top), mat);
+    const topMesh = new THREE.Mesh(toGeo(TERRAIN_RAW_POSITIONS?topG:(topG.sharedFine?.regular??topG), bounds?.top), mat);
     const meshes: THREE.Object3D[] = [topMesh];
-    const sharedTop=topG.sharedFine?makeSharedFineMesh(topG.sharedFine,mat,bounds?.top):undefined;
+    const sharedTop=!TERRAIN_RAW_POSITIONS&&topG.sharedFine?makeSharedFineMesh(topG.sharedFine,mat,bounds?.top):undefined;
     if(sharedTop)meshes.push(sharedTop);
     let sharedWall:SharedFineMesh|undefined;
     let wallMesh: THREE.Mesh | null = null;
     if (wallG.indices.length > 0) {
-      wallMesh = new THREE.Mesh(toGeo(wallG.sharedFine?.regular??wallG, bounds?.wall), new WallMaterial(maps.albedo, maps.lightmap, matCfg, true));
+      wallMesh = new THREE.Mesh(toGeo(TERRAIN_RAW_POSITIONS?wallG:(wallG.sharedFine?.regular??wallG), bounds?.wall), new WallMaterial(maps.albedo, maps.lightmap, matCfg, true));
       meshes.push(wallMesh);
-      if(wallG.sharedFine){sharedWall=makeSharedFineMesh(wallG.sharedFine,wallMesh.material as THREE.Material,bounds?.wall);meshes.push(sharedWall);}
+      if(!TERRAIN_RAW_POSITIONS&&wallG.sharedFine){sharedWall=makeSharedFineMesh(wallG.sharedFine,wallMesh.material as THREE.Material,bounds?.wall);meshes.push(sharedWall);}
     }
     // ★ 2026-10-27：水面网格**不再**由这里建、也不再挂 chunk group ——
     //   改由 WaterStore 独立持有（见 assembleTableChunk / rebuildTerrainOnly 的 water.set）。
@@ -4411,26 +4417,29 @@ const key2 = chunkKeyOf(cx, cz);
   /** Fictional ship touchdown scar: one graded circular batch through the existing
    * terrain data/mesh/physics and persistence pipeline, not a gameplay damage event. */
   digLandingCrater(x:number,z:number,emergency:boolean): boolean {
+    return this.digCrater(x,z,emergency?23:16,emergency?8:4,false);
+  }
+
+  /** One edit per strike, including off-camera strikes. The coarse renderer never owns terrain state. */
+  digMeteorCrater(x:number,z:number,radius:number): boolean {
+    if(!Number.isFinite(x+z+radius)||radius<1||radius>24)return false;
+    return this.digCrater(x,z,radius,Math.round(radius*1.6),true);
+  }
+
+  private digCrater(x:number,z:number,radius:number,maxLayers:number,meteor:boolean): boolean {
     if(this.boss4D)return false;
-    const radius=emergency?23:16;
-    const maxLayers=emergency?8:4;
-    const byChunk=new Map<number,{cx:number;cz:number;cells:{lx:number;lz:number;layers:number}[];dirty:Set<number>}>();
-    for(const cell of circleCells(x,z,radius,CHUNK_SIZE)){
-      const wx=cell.cx*CHUNK_SIZE+cell.lx+.5,wz=cell.cz*CHUNK_SIZE+cell.lz+.5;
-      const rho=Math.hypot(wx-x,wz-z)/radius;
-      if(rho>=1 || this.raster.tileDefAt(wx,wz).genRole==='liquid')continue;
-      // Shallow, flattened central floor, progressively softer edge.
-      const layers=Math.ceil(maxLayers*(1-THREE.MathUtils.smoothstep(rho,.38,1)));
-      if(layers<=0)continue;
-      const key=chunkKeyOf(cell.cx,cell.cz);
-      let rec=byChunk.get(key);
-      if(!rec){rec={cx:cell.cx,cz:cell.cz,cells:[],dirty:new Set()};byChunk.set(key,rec);}
-      rec.cells.push({lx:cell.lx,lz:cell.lz,layers});
-      rec.dirty.add(worldBlockKey(cell.cx*BLOCKS_PER_SIDE+(cell.lx>>2),cell.cz*BLOCKS_PER_SIDE+(cell.lz>>2)));
-    }
+    const {byChunk,breached}=stageCrater(this.raster,x,z,radius,maxLayers,meteor);
     if(!byChunk.size)return false;
-    this.dugFocusKey=chunkKeyOf(Math.floor(x/CHUNK_SIZE),Math.floor(z/CHUNK_SIZE));
+    if(!meteor)this.dugFocusKey=chunkKeyOf(Math.floor(x/CHUNK_SIZE),Math.floor(z/CHUNK_SIZE));
     this.applyDigGroups(byChunk);
+    for(const key of byChunk.keys()){
+      const coarse=this.coarseMeshes.get(key);
+      if(coarse)syncCoarseDepth(coarse,this.raster,key);
+    }
+    for(const key of breached){
+      const group=this.meshes.get(key),rec=byChunk.get(key)!;
+      if(group)this.attachCaveRoof(rec.cx,rec.cz,group);
+    }
     return true;
   }
 

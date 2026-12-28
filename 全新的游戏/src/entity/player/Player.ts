@@ -126,7 +126,7 @@ export class Player extends CharacterBase {
   /** ★ 死亡等待期 / 航行操船期：锁操作（输入清零；位置/物理骨架照常），恢复后接管 */
   private static _deadInput: InputActions | null = null;
   protected override onUpdate(dt: number, input?: InputActions, cameraFrame?: CameraFrame): void {
-    if (this.dead || this.controlLocked) {
+    if (this.dead || this.controlLocked || this.cold?.frozen) {
       if (!Player._deadInput) Player._deadInput = createInputActions();
       super.onUpdate(dt, Player._deadInput, cameraFrame);
     } else {

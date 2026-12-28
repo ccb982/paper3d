@@ -125,6 +125,7 @@ export class EngineBridge {
   private lastSlow = -1e9;
   /** 池代理 uid 集合（判官名册：live.enemies() 含代理 → 用 agents() 剔除） */
   private readonly poolAgentUids = new Set<number>();
+  private readonly timerPositions=new Map<number,{uid:number;x:number;z:number}>();
 
   /** ★★ 唯一兜底：每队一条"行军↔巡逻交替"计划（用户定稿第 8 条） */
   private readonly plan = new Map<number, { mode: 'move' | 'patrol'; x: number; z: number; until: number }>();
@@ -174,16 +175,13 @@ export class EngineBridge {
     this.timers = new TimerManager({
       // 判官在册：只判 L3 实体（live.enemies() 含代理 → 用 agents() 剔除）
       roster: () => {
-        const out: number[] = [];
-        for (const e of this.live.enemies?.() ?? []) if (e.uid > 0 && !this.poolAgentUids.has(e.uid)) out.push(e.uid);
+        const out: number[] = [];this.timerPositions.clear();
+        // The entire timer tick uses one live-position snapshot. Previously every uid
+        // allocated/scanned the complete enemy roster again (quadratic work).
+        for (const e of this.live.enemies?.() ?? []) if (e.uid > 0 && !this.poolAgentUids.has(e.uid)) {out.push(e.uid);this.timerPositions.set(e.uid,e);}
         return out;
       },
-      posOf: (uid) => {
-        const e = (this.live.enemies?.() ?? []).find((x) => x.uid === uid);
-        if (e) return { x: e.x, z: e.z };
-        const a = (this.live.agents?.() ?? []).find((x) => x.uid === uid);
-        return a ? { x: a.x, z: a.z } : null;
-      },
+      posOf: (uid) => this.timerPositions.get(uid)??null,
       exemptOf: (uid) => this.live.exemptOf?.(uid) ?? null,
       bboxR: (uid) => this.live.stuckR?.(uid),
       onExpire: (uid, why) => {
@@ -301,7 +299,8 @@ export class EngineBridge {
       const sh = this.pos.ship();
       if (sh) this.queues.setOwner('ship', sh.x, sh.z);
       const attack = this.live.attackables?.() ?? this.live.enemies?.() ?? [];
-      this.queues.update(attack, (uid) => this.canFire(uid, attack), this.timers);
+      const attackByUid=new Map(attack.map(e=>[e.uid,e]));
+      this.queues.update(attack, (uid) => this.canFire(uid, attackByUid), this.timers);
       this.timers.tick(now);
     }
   }
@@ -429,9 +428,8 @@ export class EngineBridge {
   }
 
   /** 开火检验（射程；单位自身射程优先） */
-  private canFire(uid: number, ents: readonly { uid: number; x: number; z: number; range?: number }[]): boolean {
-    let e: { uid: number; x: number; z: number; range?: number } | null = null;
-    for (const x of ents) if (x.uid === uid) { e = x; break; }
+  private canFire(uid: number, ents: ReadonlyMap<number,{uid:number;x:number;z:number;range?:number}>): boolean {
+    const e=ents.get(uid);
     if (!e) return false;
     const p = this.pos.player();
     const s = this.pos.ship();

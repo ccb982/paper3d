@@ -8,6 +8,9 @@
 // ============================================================
 
 import * as THREE from 'three';
+import { frostSurface } from './BlizzardWeather';
+import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
+import {filterStaticMaterialCanvas} from './StaticMaterialTexture';
 import { FxRendererBase } from './FxRendererBase';
 import { loadFtxCached } from '../fx/AssetCache';
 import { compositeFrameToCanvas } from '../item/BasicMaterialsIcons';
@@ -64,7 +67,7 @@ export function coverBrickTexture(): THREE.CanvasTexture {  if (_brickTex) retur
         ctx.fillRect(bx, by, bw, bhh);
         // 砖面噪点（旧化）
         ctx.fillStyle = 'rgba(60,62,66,0.16)';
-        for (let k = 0; k < 10; k++) {
+        for (let k = 0; k < (MOBILE_RUNTIME?0:10); k++) {
           ctx.fillRect(bx + Math.random() * bw, by + Math.random() * bhh, 2, 2);
         }
       }
@@ -79,7 +82,7 @@ export function coverBrickTexture(): THREE.CanvasTexture {  if (_brickTex) retur
       ctx.stroke();
     }
   }
-  const tex = new THREE.CanvasTexture(c);
+  const tex = new THREE.CanvasTexture(filterStaticMaterialCanvas(c));
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(2, 1);
@@ -163,6 +166,7 @@ function coverBrickMaterial(): THREE.MeshStandardMaterial {
     roughness: 0.92,
     metalness: 0.04,
   });
+  frostSurface(_brickMat);
   return _brickMat;
 }
 

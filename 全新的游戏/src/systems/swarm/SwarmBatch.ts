@@ -10,6 +10,7 @@
 // ============================================================
 
 import * as THREE from 'three';
+import {MOBILE_RUNTIME} from '../../platform/RuntimeBudget';
 import type { FrameAssetSource } from '../../services/fx/AssetSource';
 import type { AgentPool } from './AgentPool';
 import { AGENT_CAPACITY, AIR_BOB_AMP, AIR_BOB_RATE, AIR_ALTITUDE_DEFAULT, AIR_TERRAIN_CLEAR } from './AgentPool';
@@ -24,6 +25,7 @@ interface MobBatch {
   flash: THREE.InstancedBufferAttribute;
   /** ★ 距离渐隐（0~1；与实体同一口径 fadeForDistance；逐实例） */
   fade: THREE.InstancedBufferAttribute;
+  textureBias:THREE.InstancedBufferAttribute;
   /** 贴图高宽比（h/w；实例缩放用） */
   aspect: number;
   /** ★ 接地补偿（世界单位；配置值；0 = 用自动余量） */
@@ -69,6 +71,8 @@ const VERT = /* glsl */ `
   attribute float aTile;
   attribute float aFlash;
   attribute float aFade;
+  attribute float aTextureBias;
+  varying float vTextureBias;
   uniform vec4 uTiles[2];
   varying vec2 vUv;
   varying float vFlash;
@@ -79,6 +83,7 @@ const VERT = /* glsl */ `
     vUv = t.xy + uv * t.zw;
     vFlash = aFlash;
     vFade = aFade;
+    vTextureBias=aTextureBias;
     vec3 transformed = position;
     #ifdef USE_INSTANCING
       gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(transformed, 1.0);
@@ -90,11 +95,12 @@ const VERT = /* glsl */ `
 
 const FRAG = /* glsl */ `
   uniform sampler2D uAtlas;
+  varying float vTextureBias;
   varying vec2 vUv;
   varying float vFlash;
   varying float vFade;
   void main() {
-    vec4 c = texture2D(uAtlas, vUv);
+    vec4 c = texture2D(uAtlas, vUv, vTextureBias);
     if (c.a < 0.5) discard;
     // ★ 受击白闪（P3）：朝白混色，0 无效果
     c.rgb = mix(c.rgb, vec3(1.0, 0.92, 0.85), clamp(vFlash, 0.0, 1.0) * 0.85);
@@ -147,6 +153,12 @@ export class SwarmBatch {
   /** ★ 血条距离渐隐（逐实例；与贴片同口径） */
   private barFade: THREE.InstancedBufferAttribute | null = null;
   private barCount = 0;
+  // Mobile distant stationary proxies reuse ground samples briefly. Slot uid detects swap-remove.
+  private readonly groundUid=new Uint32Array(AGENT_CAPACITY);
+  private readonly groundX=new Float32Array(AGENT_CAPACITY);
+  private readonly groundZ=new Float32Array(AGENT_CAPACITY);
+  private readonly groundY=new Float32Array(AGENT_CAPACITY);
+  private readonly groundAtTime=new Float64Array(AGENT_CAPACITY).fill(-Infinity);
 
   constructor(scene: THREE.Scene, assets: FrameAssetSource[], sinks: number[] = []) {
     for (let ai = 0; ai < assets.length; ai++) {
@@ -231,6 +243,8 @@ export class SwarmBatch {
       const fade = new THREE.InstancedBufferAttribute(new Float32Array(AGENT_CAPACITY), 1);
       fade.setUsage(THREE.DynamicDrawUsage);
       geo.setAttribute('aFade', fade);
+      const textureBias=new THREE.InstancedBufferAttribute(new Float32Array(AGENT_CAPACITY),1);
+      textureBias.setUsage(THREE.DynamicDrawUsage);geo.setAttribute('aTextureBias',textureBias);
 
       const mesh = new THREE.InstancedMesh(geo, material, AGENT_CAPACITY);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -239,7 +253,7 @@ export class SwarmBatch {
       scene.add(mesh);
       // ★ 自动接地：配置缺省时按前帧底部透明余量下沉（治“穿着浮空”）
       const sinkFrac = autoGroundSinkFrac(fFront);   // 每个兵种只算一次（资产级缓存）
-      this.mobs.push({ mesh, tiles, flash, fade, aspect: h1 / Math.max(1, w1), sink: sinks[ai] ?? 0, sinkFrac });
+      this.mobs.push({ mesh, tiles, flash, fade, textureBias, aspect: h1 / Math.max(1, w1), sink: sinks[ai] ?? 0, sinkFrac });
     }
 
     // ---- ★ 远层代理血条：单个 InstancedMesh（所有兵种共用 → 1 draw call） ----
@@ -322,15 +336,20 @@ export class SwarmBatch {
       const h = w * batch.aspect;
       // ★★ 2026-12-08 收敛：**先距离/视锥，后采样地面/飞行高度**。
       //   高度提示用上一帧的 pool.y（地面/悬停高度都已写回）；被裁掉的代理不再白跑 groundAt。
+      const dist=vis?vis.distance(pool.x[i],pool.z[i]):Math.hypot(pool.x[i]-focusX,pool.z[i]-focusZ);
       if (vis) {
-        if (vis.distance(pool.x[i], pool.z[i]) > maxDist) continue;
+        if (dist > maxDist) continue;
         if (!vis.isVisible(pool.x[i], pool.y[i] + h * 0.5, pool.z[i])) continue;
       } else {
         const dxp = pool.x[i] - focusX;
         const dzp = pool.z[i] - focusZ;
         if (dxp * dxp + dzp * dzp > maxDist2) continue;
       }
-      const gy = groundAt(pool.x[i], pool.z[i], pool.y[i]); // ★ y 提示选层（浮空洞顶）
+      const px=pool.x[i],pz=pool.z[i],py=pool.y[i],uid=pool.swarmUid[i];
+      const reuse=MOBILE_RUNTIME&&dist>50&&pool.isAir[i]!==1&&this.groundUid[i]===uid&&
+        this.groundX[i]===px&&this.groundZ[i]===pz&&this.groundY[i]===py&&time-this.groundAtTime[i]<.12;
+      const gy=reuse?this.groundY[i]:groundAt(px,pz,py);
+      if(MOBILE_RUNTIME&&!reuse&&pool.isAir[i]!==1){this.groundUid[i]=uid;this.groundX[i]=px;this.groundZ[i]=pz;this.groundY[i]=Math.fround(gy);this.groundAtTime[i]=time;}
       // ★ 空中层（2026-09-18）：飞行兵**不贴地** —— 以地表高 + 悬停高度（+ 个体相位错开的
       //   上下浮动）定位；地面兵照旧贴地回写（渲染与逻辑同源）。
       //   ★ 浮动相位用 pool.phase（0~1 个体随机），同一批飞兵不会整齐上下摆。
@@ -356,8 +375,9 @@ export class SwarmBatch {
       batch.tiles.setX(idx, pool.facingBack[i]);
       batch.flash.setX(idx, pool.flash[i]);
       // ★ 距离渐隐（与实体同一口径：fadeForDistance）
-      const fade = vis ? fadeForDistance(vis.distance(pool.x[i], pool.z[i])) : 1;
+      const fade = vis ? fadeForDistance(dist) : 1;
       batch.fade.setX(idx, fade);
+      batch.textureBias.setX(idx,MOBILE_RUNTIME?Math.min(2,Math.max(0,(dist-35)/35)):0);
 
       // ---- 血条实例（世界实体 HealthBar 同款：宽 0.8×体型、高 0.1、
       //      中心 = 贴片顶端 + 0.4；billboard = 相机朝向） ----
@@ -388,6 +408,7 @@ export class SwarmBatch {
       b.tiles.needsUpdate = true;
       b.flash.needsUpdate = true;
       b.fade.needsUpdate = true;
+      b.textureBias.needsUpdate=true;
     }
     if (barMesh) {
       barMesh.count = this.barCount;

@@ -31,6 +31,7 @@
 import * as THREE from 'three';
 import { TerrainMaterial, WallMaterial } from './TerrainMaterial';
 import { sharedFineTemplate } from './SharedFineMesh';
+import { MOBILE_RUNTIME, TERRAIN_RAW_POSITIONS } from '../../platform/RuntimeBudget';
 
 /** ★ 预热件长期持有（dispose 会连带释放 program → 预热白费）。 */
 const held: THREE.Material[] = [];
@@ -90,8 +91,10 @@ export function prewarmTerrainPrograms(
   warmScene.add(new THREE.Mesh(geo, top));
   warmScene.add(new THREE.Mesh(geo, wall));
   // Same fragment/material, independent instancing vertex variant: warm before first arc chunk.
-  warmScene.add(new THREE.InstancedMesh(sharedFineTemplate("top",8),top,1));
-  warmScene.add(new THREE.InstancedMesh(sharedFineTemplate("wall",8),wall,1));
+  if(!TERRAIN_RAW_POSITIONS){
+    warmScene.add(new THREE.InstancedMesh(sharedFineTemplate("top",8),top,1));
+    warmScene.add(new THREE.InstancedMesh(sharedFineTemplate("wall",8),wall,1));
+  }
 
   // ★ 2026-11-14 回退：曾把 sharedWaterMaterial 也挂进来预热，结果它的 uniforms
   //   依赖 FFT 渲染目标（预热场景里为空）→ 链接失败 → three 缓存无效 program
@@ -99,12 +102,17 @@ export function prewarmTerrainPrograms(
   //   表现为「按 F 后画面卡死几秒、且 PerformanceObserver 没有 longtask」。
   //   水面 program 必须在它自己的 RT 就绪后再预热（见 WaterMaterial.follow）。
 
-  void renderer
-    .compileAsync(warmScene, camera, scene)
-    .then(() => { resolveReady?.(); })
-    .catch((e) => {
-      console.warn('[地形预热] 失败（落地仍可能卡）', e);
-      // 失败也要放行闸门：宁可落地卡一次，也不能让精细地块永远不加载。
-      resolveReady?.();
+  // Some mobile drivers advertise parallel compilation but never signal completion.
+  // A bounded warm-up gate prevents a permanent coarse-only world. It does not
+  // bypass geometry generation, visibility, or shader validation.
+  const fallback=(MOBILE_RUNTIME||renderer.capabilities.maxFragmentUniforms<768)?window.setTimeout(()=>{
+    console.warn('[地形预热] 12s 未返回，开放精细地块闸门并让实际渲染继续完成编译');
+    resolveReady?.();
+  },12000):undefined;
+  const finish=()=>{if(fallback!==undefined)window.clearTimeout(fallback);resolveReady?.();};
+  try{
+    void renderer.compileAsync(warmScene,camera,scene).then(finish).catch(e=>{
+      console.warn('[地形预热] 失败（落地仍可能卡）',e);finish();
     });
+  }catch(e){console.warn('[地形预热] 同步失败',e);finish();}
 }

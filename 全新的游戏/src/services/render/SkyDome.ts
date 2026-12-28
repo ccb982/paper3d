@@ -13,6 +13,7 @@
 // ============================================================
 
 import * as THREE from 'three';
+import { winter } from './BlizzardWeather';
 import { MOON_PROBE, moonProbe, probeMoonFlush } from '../debug/RuntimeProbe';
 import type { MoonSample, SkyGradient, SunSample } from './SunCycle';
 import type { MoonView } from '../../fx';
@@ -45,6 +46,8 @@ const SKY_FRAG = /* glsl */ `
   varying vec3 vWorldDir;
   uniform vec3 uHorizonColor;
   uniform vec3 uZenithColor;
+  uniform sampler2D uAshNoise;
+  uniform vec2 uAsh; // opacity, elapsed seconds
   uniform sampler2D uCloudPrevTex;
   uniform sampler2D uCloudCurTex;
   uniform float uCloudBlend;     // 0..1 过渡进度：prev → cur 插值权重
@@ -92,6 +95,18 @@ const SKY_FRAG = /* glsl */ `
     cloudCol = mix(vec3(1.0), cloudCol, clamp(cloudSample.g * 3.0, 0.0, 1.0));
     cloudCol *= 0.75 + 0.5 * hz;
     col = mix(col, cloudCol, clamp(cloudDensity, 0.0, 1.0));
+    // 上层烟幕随高空风推移。先出现碎片状积灰，最后遮住天顶，地平线仍与场景雾色连续。
+    if (uAsh.x > .001 && v > 0.0) {
+      vec2 p = dir.xz / (max(dir.y,0.0)+.34) * .38;
+      vec2 wind = vec2(-.0031,.0013)*uAsh.y;
+      vec3 billow = texture2D(uAshNoise,p+wind).rgb;
+      vec3 grain = texture2D(uAshNoise,p*2.36+wind*1.8+billow.gb*.092).rgb;
+      float n = dot(billow,vec3(.40,.21,.10)) + dot(grain,vec3(.16,.09,.04));
+      float veil = smoothstep(.69,.96,n+uAsh.x*.77+hz*.09);
+      vec3 ash = mix(vec3(.072,.044,.035),vec3(.008,.008,.012),smoothstep(.22,.71,n+hz*.08));
+      ash *= .24+.76*uCloudDay;
+      col = mix(col,ash,veil*smoothstep(.0,.24,v)*min(1.0,2.2*uAsh.x));
+    }
 
     // 地平线下方（v<0）保持地平线色，避免穹顶底缘与地面之间出现空洞感
     gl_FragColor = vec4(col, 1.0);
@@ -274,6 +289,8 @@ export class SkyDome {
       uniforms: {
         uHorizonColor: { value: new THREE.Color(0x87ceeb) },
         uZenithColor: { value: new THREE.Color(0x4a90d9) },
+        uAsh: {value:new THREE.Vector2()},
+        uAshNoise: {value:this.emptyCloudTex},
         uCloudPrevTex: { value: this.emptyCloudTex },
         uCloudCurTex: { value: this.emptyCloudTex },
         uCloudBlend: { value: 1 },
@@ -410,8 +427,12 @@ export class SkyDome {
     );
   }
 
-  /** ★ 穹顶云开关（2026-11-28）：飞行期关闭（云改由世界空间云层表现，避免"头顶天花板"），
-   *  落地/探索期恢复。 */
+  setImpactHaze(strength:number,seconds:number,noise?:THREE.Texture):void {
+    this.skyMat.uniforms.uAsh.value.set(strength,seconds);
+    this.skyMat.uniforms.uAshNoise.value=noise??this.emptyCloudTex;
+  }
+
+  /** 飞行期关闭穹顶云，改由世界空间云层表现。 */
   setDomeCloud(on: boolean): void {
     (this.skyMat.uniforms.uCloudOn.value as number) = on ? 1 : 0;
   }
@@ -565,7 +586,8 @@ export class SkyDome {
     // 让圆盘正对相机（锚点近似相机位置）
     this.sunMesh.lookAt(0, 0, 0);
     // 可见度：白天可见（daylight 高；低仰角保持可见但有微弱呼吸）
-    const sunVisible = sun.daylight;
+    const transmission=(1-.99*this.skyMat.uniforms.uAsh.value.x)*(1-.99*winter.value.x);
+    const sunVisible = sun.daylight*transmission;
     this.sunMat.uniforms.uVisible.value = sunVisible;
     this.sunMat.uniforms.uColor.value.setHex(sun.color);
     this.sunMat.uniforms.uGlow.value = 0.4 + 0.6 * sunVisible;
@@ -576,7 +598,7 @@ export class SkyDome {
     const mz = moon.dir.z * DISC_DISTANCE;
     if (this.moonTexReady) {
       // 可见度 = 夜对应（1 - daylight）× 月亮可见度
-      const moonVisible = (1 - sun.daylight) * moon.visibility;
+      const moonVisible = (1 - sun.daylight) * moon.visibility*transmission;
       // ★ 地平线淡出：月亮落到地平线下方彻底隐藏。
       //   depthTest=false（用户定调：月亮不参与深度）→ 落山时不靠地形遮挡，
       //   靠这里的淡出收尾，也避免盖住同一位置升起的太阳（日出/月落相邻）。

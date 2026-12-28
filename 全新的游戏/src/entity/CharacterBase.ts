@@ -165,7 +165,7 @@ export abstract class CharacterBase extends EntityBase {
     const _c0 = _ct ? performance.now() : 0;
     // ★ 攀爬中：位置由攀爬插值接管（不接受输入移动）
     if (this.climbT >= 0) {
-      this.stepClimb(dt);
+      if(!this.cold?.frozen)this.stepClimb(dt);
       return;
     }
     if (input && cameraFrame) {
@@ -174,7 +174,7 @@ export abstract class CharacterBase extends EntityBase {
     // ★ 位置推进（kinematic：直接移动实体位置 → syncPhysics 驱动刚体；
     //   y 由角色二态（落地/空中）在下方统一结算）
     const dir = this.controller.moveDir;
-    const speed = this.controller.moveSpeed;
+    const speed = this.controller.moveSpeed * (this.cold?.speed ?? 1);
     const prevX = this.entity.position.x;
     const prevZ = this.entity.position.z;
     const vol = shapeExtents(this.collisionVolume.shape);
@@ -190,7 +190,7 @@ export abstract class CharacterBase extends EntityBase {
         climbAnyTerrain: this.climbAnyTerrain,
         flying: this.airborne === true,   // ★ 飞行：自由路径
         hx: vol.hx, hz: vol.hz,
-        suspended: false,
+        suspended: !!this.cold?.frozen,
       },
       this.probe,
       performance.now() / 1000,
@@ -233,7 +233,7 @@ export abstract class CharacterBase extends EntityBase {
     // ★ 角色间推挤（kinematic 无物理响应 → 实体层处理互相阻挡）
     const _pX = p.x, _pZ = p.z;   // ★ H2：推挤前位置（层守卫基准）
     const _c1 = _ct ? performance.now() : 0;
-    if (!climbing) this.separateFromOthers();   // 爬坡态跳过分离（防坡面扎堆互推卡死）
+    if (!climbing && !this.cold?.frozen) this.separateFromOthers();   // 爬坡态跳过分离（防坡面扎堆互推卡死）
     const _c2 = _ct ? performance.now() : 0;
     // ★ H2 层守卫：**角色间推挤**不得跨层/越台阶（不合格 → 回退推挤；跳跃/攀爬/免限单位除外）
     if (!climbing && !this.controller.isAirborne() && !this.airborne && !this.climbAnyTerrain && !this.wallJumpAssistOn) {
@@ -249,7 +249,7 @@ export abstract class CharacterBase extends EntityBase {
     //   ★ 按键读 `held.jump`（持续态、不被消费；控制器起跳也用它）。
     const isPlayer = this.entity.kind === 'player';
     const climbKey = !!input?.held?.jump;
-    if (this.climbCand && performance.now() >= this.climbCdUntil) {
+    if (!this.cold?.frozen && this.climbCand && performance.now() >= this.climbCdUntil) {
       if (isPlayer) {
         if (climbKey) this.beginClimb(this.climbCand);   // 玩家：按跳跃键才翻
       } else if (!this.controller.isAirborne() && !this.airborne) {

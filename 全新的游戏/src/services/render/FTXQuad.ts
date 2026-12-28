@@ -12,6 +12,8 @@ import * as THREE from 'three';
 import { FxRendererBase } from './FxRendererBase';
 import type { FrameAssetSource } from '../fx/AssetSource';
 import { FTX_COMPOSITE_GLSL } from '../../vendor/player/core/ftxGlsl';
+import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
+import {filteredFtxFrame} from './MobileFtxLod';
 
 /** 姿态临时对象（避免每帧分配） */
 const _rollQ = new THREE.Quaternion();
@@ -41,6 +43,8 @@ const VERTEX_SHADER = /* glsl */ `
 const FRAGMENT_SHADER = /* glsl */ `
   uniform sampler2D uBaseTexture;
   uniform sampler2D uResidual;
+  uniform sampler2D uFilteredColor;
+  uniform float uFilteredLevel;
   uniform sampler2D uFluidTex;
   uniform float uUseFluid;
   uniform float uFluidClip;
@@ -142,6 +146,13 @@ const FRAGMENT_SHADER = /* glsl */ `
       gl_FragColor = vec4(fluid.rgb, fa);
       return;
     }
+    // Filter the already-composited RGB/alpha, never hue/residual channels separately.
+    if(uFilteredLevel>0.5){
+      vec4 col=texture2D(uFilteredColor,texUV,uFilteredLevel-1.0);
+      if(col.a<0.5)discard;
+      gl_FragColor=vec4(col.rgb,col.a*uFadeAlpha);
+      return;
+    }
     vec4 base = texture2D(uBaseTexture, texUV);
     if (base.a < 0.5) discard;
     vec4 res = texture2D(uResidual, texUV);
@@ -232,6 +243,8 @@ export class FTXQuad extends FxRendererBase {
       uniforms: {
         uBaseTexture: { value: null as unknown as THREE.Texture },
         uResidual: { value: null as unknown as THREE.Texture },
+        uFilteredColor: {value:null as unknown as THREE.Texture},
+        uFilteredLevel:{value:0},
         uFluidTex: { value: null as unknown as THREE.Texture },
         uUseFluid: { value: 0 },
         /** ★ 魂体模式：流体 alpha 裁到基础色轮廓（祖宗等；默认 0） */
@@ -288,6 +301,9 @@ export class FTXQuad extends FxRendererBase {
     const u = this.material.uniforms;
     u.uBaseTexture.value = pair.base;
     u.uResidual.value = pair.residual;
+    const low=MOBILE_RUNTIME&&this.lodLevel>0&&!fluidTexture?filteredFtxFrame(pair.base,pair.residual):null;
+    u.uFilteredColor.value=low;
+    u.uFilteredLevel.value=low?this.lodLevel:0;
     u.uTime.value = performance.now() / 1000;
     if (fluidTexture) {
       u.uFluidTex.value = fluidTexture;
@@ -360,6 +376,8 @@ export class FTXQuad extends FxRendererBase {
   /** ★ LOD 响应（基类节流；渐隐改由 setFade 连续驱动，此处不再硬切 alpha） */
   override setLodLevel(level: number): void {
     super.setLodLevel(level);
+    // Restore the original pair immediately when returning to the near tier.
+    if(this.lodLevel===0){this.material.uniforms.uFilteredLevel.value=0;this.material.uniforms.uFilteredColor.value=null;}
   }
 
   /** ★ 双面渲染（缺省单面）：炮台这类"绕竖直轴转的实体"需要背面也有像素，

@@ -44,3 +44,17 @@ export function hullSegmentAt(
   }
   return null;
 }
+
+/** Test the blast sphere against the union of hull segments, with a single damage result. */
+export function blastTouchesShip(impact:{x:number;y:number;z:number;radius:number},
+  ship:{x:number;y:number;z:number},heading:number):boolean {
+  const fx=Math.sin(heading),fz=Math.cos(heading);
+  const x=impact.x-ship.x,z=impact.z-ship.z;
+  const lx=x*fz-z*fx,lz=x*fx+z*fz;
+  return SHIP_HULL_SEGMENTS.some(s=>{
+    const dx=Math.max(0,Math.abs(lx)-s.hw);
+    const dy=Math.max(0,Math.abs(impact.y-ship.y-s.cy)-s.hy);
+    const dz=Math.max(0,Math.abs(lz-s.cz)-s.hz);
+    return dx*dx+dy*dy+dz*dz<=impact.radius*impact.radius;
+  });
+}

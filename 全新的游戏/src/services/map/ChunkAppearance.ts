@@ -37,6 +37,7 @@
 //   配套顶点 UV = (lx/60, lz/60)，texture.flipY = false
 // ============================================================
 
+import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
 import * as THREE from 'three';
 import { CHUNK_SIZE, hash2 } from './ChunkGenerator';
 import { inGeometryCacheWindow } from './IncrementalGeometry';
@@ -359,12 +360,14 @@ export interface ChunkMaps {
 export function assembleChunkMaps(albedoBuf: Uint8ClampedArray, lightBuf: Uint8ClampedArray, lowBuf: Uint8ClampedArray): ChunkMaps {
   // ---- albedo：sRGB + mipmap + 各向异性（地面掠射角画质）----
   const aCvs = document.createElement('canvas');
-  aCvs.width = aCvs.height = APPEARANCE_RES;
-  aCvs.getContext('2d')!.putImageData(new ImageData(albedoBuf, APPEARANCE_RES, APPEARANCE_RES), 0, 0);
+  const aRes=Math.sqrt(albedoBuf.length/4);
+  aCvs.width = aCvs.height = aRes;
+  aCvs.getContext('2d')!.putImageData(new ImageData(albedoBuf, aRes, aRes), 0, 0);
   const albedo = new THREE.CanvasTexture(aCvs);
   albedo.flipY = false;                        // ★ 与显式 UV 约定配套（见文件头）
   albedo.colorSpace = THREE.SRGBColorSpace;    // 真实显示色（区别于线性数据）
-  albedo.anisotropy = 4;
+  albedo.anisotropy = MOBILE_RUNTIME?1:4;
+  albedo.generateMipmaps=true;albedo.minFilter=THREE.LinearMipmapLinearFilter;albedo.magFilter=THREE.LinearFilter;
   albedo.wrapS = albedo.wrapT = THREE.ClampToEdgeWrapping;
 
   // ---- lightmap：线性数据乘数，不做 sRGB 解码 ----
@@ -389,7 +392,8 @@ export function assembleChunkMaps(albedoBuf: Uint8ClampedArray, lightBuf: Uint8C
   const matLow = new THREE.CanvasTexture(lowCvs);
   matLow.flipY = false;                       // 与 albedo/lightmap 同 UV 约定
   matLow.colorSpace = THREE.SRGBColorSpace;   // 低频色（three 解码回线性）
-  matLow.anisotropy = 4;
+  matLow.anisotropy = MOBILE_RUNTIME?1:4;
+  matLow.generateMipmaps=true;matLow.minFilter=THREE.LinearMipmapLinearFilter;matLow.magFilter=THREE.LinearFilter;
   matLow.wrapS = matLow.wrapT = THREE.ClampToEdgeWrapping;
 
   return { albedo, lightmap, matLow };
@@ -411,7 +415,7 @@ export function bakeChunkMaps(
     tileDefAt: (x, z) => terrain.tileDefAt(x, z),
     palette,
   };
-  const out = computeChunkMapsRGBA(q, cx, cz, extras);
+  const out = computeChunkMapsRGBA(q, cx, cz, extras,MOBILE_RUNTIME);
   return assembleChunkMaps(out.albedo, out.light, out.low);
 }
 

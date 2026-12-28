@@ -10,6 +10,7 @@
 
 import * as THREE from 'three';
 import { formatVramLine } from './services/debug/VramHud';
+import { GpuFrameTimer } from './services/debug/GpuFrameTimer';
 import { walkGeometryBytes, walkGeometryStats, walkTextureStats, type GeoStats, type TexStats } from './services/debug/VramMeter';
 // ★ 内存审计（HUD 第三行）：主线程地形基座缓存字节
 import { incrementalCacheStats } from './services/map/IncrementalGeometry';
@@ -17,6 +18,8 @@ import { workerMemTotals } from './services/map/WorkerMem';
 import { memProbes, memCounters, registerMemProbe, registerMemCounter, deepBytes, deepAuditRoots, tallyTypedArrays } from './services/map/MemProbe';
 import { WebAdapter } from './platform/WebAdapter';
 import { installTouchMode, isTouchDevice } from './platform/input/TouchBinding';
+import { installMobileLandscape } from './platform/input/MobileLandscape';
+import { configureTerrainMaterialStorage } from './services/map/TerrainMaterial';
 import { setPlatformAdapter } from './platform';
 import { ensureRapierReady } from './services/physics/PhysicsWorld';
 import { FtxAsset } from './vendor/player/FtxAsset';
@@ -400,6 +403,7 @@ registerMemCounter(
 async function boot() {
   // ---- 1. 平台初始化 ----
   installTouchMode();
+  const mobileLandscape = installMobileLandscape(isTouchDevice());
   const adapter = new WebAdapter();
   setPlatformAdapter(adapter); // ★ 供业务层取平台能力（音频/存储）；勿在业务层直接 new Audio
   const canvas = adapter.createCanvas();
@@ -409,6 +413,7 @@ async function boot() {
   document.body.appendChild(canvas);
 
   const rendererLocal = new THREE.WebGLRenderer({ canvas, antialias: true });
+  configureTerrainMaterialStorage(rendererLocal.capabilities.maxFragmentUniforms,isTouchDevice());
   // ★ 着色器错误校验默认关闭：three 默认 true 会让每个 program 链接后同步回读
   //   驱动日志（getProgramInfoLog，强制 GPU 同步），实测 CPU 占比 ~66%，
   //   是"进入世界/停靠"长任务主因。排查 GLSL 错误用 ?shadercheck=1。
@@ -419,7 +424,10 @@ async function boot() {
   rendererLocal.setSize(window.innerWidth, window.innerHeight);
   // ★ 像素比上限：高 DPI 屏（dpr=2）全渲染 = 4 倍像素，是低帧率最大单点开销；
   //   压到 1.25（原 1.5）→ 像素数再降约 30%，画布由 CSS 拉伸，观感几乎无差
-  rendererLocal.setPixelRatio(Math.min(adapter.info.dpr, isTouchDevice() ? 1 : 1.25));
+  // Near FTX characters need real framebuffer pixels, not only full source textures.
+  // Keep one shared depth buffer (water/characters/terrain), limit mobile pixel count independently of material LOD.
+  const scenePixelRatio=()=>isTouchDevice()?Math.max(1,Math.min(window.devicePixelRatio||1,2,Math.sqrt(1600000/Math.max(1,window.innerWidth*window.innerHeight)))):Math.min(adapter.info.dpr,1.25);
+  rendererLocal.setPixelRatio(scenePixelRatio());
   rendererLocal.setClearColor(0xcccccc, 1);
   // ★ 实时光照包：电影级色调滚降（所有颜色统一进 ACES 管线）
   rendererLocal.toneMapping = THREE.ACESFilmicToneMapping;
@@ -436,6 +444,7 @@ async function boot() {
   const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 500);
   cameraRef = camera;
   window.addEventListener('resize', () => {
+    const dpr=scenePixelRatio();if(rendererLocal.getPixelRatio()!==dpr)rendererLocal.setPixelRatio(dpr);
     rendererLocal.setSize(window.innerWidth, window.innerHeight);
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
@@ -712,6 +721,8 @@ async function boot() {
 
   // ---- 4. 启动主循环 ----
   const clock = new THREE.Clock();
+  const gpuFrameTimer=new GpuFrameTimer(rendererLocal.getContext() as WebGL2RenderingContext);
+  let cpuFrameSum=0,cpuFramePeak=0;
 
   // ★ 调试 HUD（坐标 + 帧率技术统计）：默认隐藏，右上角「性能」按钮开关
   //   （控制台 setHudVisible(true/false)；__PP_HUD=true 可让启动即显示；
@@ -766,7 +777,9 @@ async function boot() {
   document.body.appendChild(hudWrap);
 
   function applyHudVisible(v: boolean): void {
+    if(v!==hudVisible)resetFramePerfWindow();
     hudVisible = v;
+    gpuFrameTimer.setEnabled(v);
     // ★ P1：HUD 关闭且无 ?perf=1 → entityPerf 计时关采样（热路径零 performance.now）
     entityPerf.enabled = v || perfHook;
     hudWrap.style.display = v ? 'flex' : 'none';
@@ -811,6 +824,9 @@ async function boot() {
    *  不是"谁最大"，而是"谁在涨"。每 ≥15s 存一版探针读数，下次报正的差额。 */
   let probeSnap = new Map<string, number>();
   let probeSnapAt = 0;
+  // The default mobile performance HUD must not become the bottleneck itself.
+  // Detailed object-graph memory analysis is explicitly opt-in on mobile.
+  const fullMemDiagnostics=!isTouchDevice()||urlParams.get('memdetail')==='1';
   /**
    * ★★ `?memgc` 强制 GC（2026-12-12）：回答"JS 堆 1.5GB 到底是活对象还是垃圾"。
    *   需要 Chrome 带 `--js-flags=--expose-gc` 启动（否则 globalThis.gc 不存在，本开关静默无效）。
@@ -859,6 +875,31 @@ async function boot() {
   let epMoveSum = 0, epSepOtherSum = 0, epSepStaticSum = 0, epDyeSum = 0;
   /** ★ 蜂群分项（P0 度量） */
   let epSwarmSum = 0, epSwarmSepSum = 0, epSwarmRenderSum = 0;
+  function resetFramePerfWindow():void {
+    fpsFrames = 0;
+    cpuFrameSum=cpuFramePeak=0;
+    fpsAcc = 0;
+    fpsWorstMs = 0;
+    updMsSum = 0;
+    rendMsSum = 0;
+    updMaxMs = 0;
+    rendMaxMs = 0;
+    callsSum = 0;
+    trisSum = 0;
+    wpChunksSum = 0; wpUiSum = 0; wpCombatSum = 0; wpAiSum = 0;
+    wpEntSum = 0; wpPostSum = 0; wpPhysSum = 0;
+    wpDronesSum = 0; wpEntSubSum = 0; wpWaterSum = 0; wpClampSum = 0;
+    wpSwarmSum = 0; wpEngineSum = 0;
+    wpAsmMax = 0;
+    wpPreSum = 0; wpWorldSum = 0;
+    cuSum.head = 0; cuSum.waterTier = 0; cuSum.waterRebuild = 0; cuSum.patch = 0;
+    cuSum.sync = 0; cuSum.prefetch = 0; cuSum.drain = 0; cuSum.ground = 0;
+    cuSum.decor = 0; cuSum.coarse = 0; cuSum.lod = 0; cuSum.sweep = 0; cuSum.total = 0;
+    epBehSum = 0; epPhysSum = 0; epAnimSum = 0;
+    epRenderSum = 0; epMovedSum = 0; epShadowSum = 0;
+    epMoveSum = 0; epSepOtherSum = 0; epSepStaticSum = 0; epDyeSum = 0;
+    epSwarmSum = 0; epSwarmSepSum = 0; epSwarmRenderSum = 0;
+  }
   const cameraPos = camera.position;
 
   // ★ 显存扫描（约每秒一次）：几何体 VBO/IBO 只能按对象树现扫
@@ -872,12 +913,20 @@ async function boot() {
   let vramTexStats: TexStats | null = null;
 
   let lastFrameWall = 0;
+  const mobileFrameInterval = isTouchDevice() ? 1000 / 30 : 0;
+  let nextMobileFrame = 0;
   function animate() {
     requestAnimationFrame(animate);
     // ★ 长帧自检（用户 2026-12-01：来袭后偶发周期性卡死，仅遇到两次，无法复现）：
     //   相邻两帧的墙钟间隔 > 800ms 就记一条现场（阶段/实体数/代理数/模拟时钟），
     //   存到 window.__ppStutter 并在控制台告警 —— 下次卡住后把这条发出来即可定位。
     const wall = performance.now();
+    // Throttle the whole frame. Clock delta on accepted frames preserves wall-time cadence.
+    if (mobileFrameInterval) {
+      if (wall + 0.6 < nextMobileFrame) return;
+      if (!nextMobileFrame || wall - nextMobileFrame >= mobileFrameInterval) nextMobileFrame = wall;
+      nextMobileFrame += mobileFrameInterval;
+    }
     const gap = lastFrameWall > 0 ? wall - lastFrameWall : 0;
     lastFrameWall = wall;
     if (gap > 800) {
@@ -900,6 +949,9 @@ async function boot() {
       }
     }
     const dt = Math.min(clock.getDelta(), 0.1);
+    // Do not advance game time or GPU rendering while a mobile device is held vertically.
+    if(mobileLandscape.blocked)return;
+    gpuFrameTimer.begin();
 
     // 角色世界坐标 HUD（世界米，与 chunk 原点 0,0 同系）
     if (hudVisible && (globalThis as { __PP_COORD_HUD?: boolean }).__PP_COORD_HUD !== false) {
@@ -941,19 +993,23 @@ async function boot() {
         currentMode.render();
         const r1 = performance.now();
         const du = u1 - u0, dr = r1 - u1;
-        updMsSum += du;
-        rendMsSum += dr;
-        if (du > updMaxMs) updMaxMs = du;
-        if (dr > rendMaxMs) rendMaxMs = dr;
+        if(hudVisible){
+          updMsSum += du;rendMsSum += dr;
+          if (du > updMaxMs) updMaxMs = du;
+          if (dr > rendMaxMs) rendMaxMs = dr;
+        }
       } catch (err) {
         showRuntimeError('[frame]', err);
       }
     } else {
       const r0 = performance.now();
       renderer.render(scene, camera);
-      rendMsSum += performance.now() - r0;
+      if(hudVisible)rendMsSum += performance.now() - r0;
     }
 
+    gpuFrameTimer.end();
+    // CPU wall time includes command submission and any driver waits; do not call it GPU time.
+    if(hudVisible){const cpu=performance.now()-wall;cpuFrameSum+=cpu;cpuFramePeak=Math.max(cpuFramePeak,cpu);}
     // ★ 性能 HUD 关闭时整段跳过：零累加、零 DOM 写入（默认关闭，右上角「性能」按钮开启）
     if (hudVisible) {
       // ★ 帧率技术统计：主渲染器本帧绘制调用 / 三角数（读在 render 紧后，不受离屏烘焙污染）
@@ -1000,8 +1056,10 @@ async function boot() {
         epSwarmRenderSum += entityPerf.swarmRender;
       }
       fpsFrames++;
-      fpsAcc += dt;
-      if (dt > fpsWorstMs) fpsWorstMs = dt;
+      // Actual display cadence is wall time; sim dt is capped at 100ms and hides long stalls.
+      const realDt=gap>0?gap/1000:dt;
+      fpsAcc += realDt;
+      if (realDt > fpsWorstMs) fpsWorstMs = realDt;
       if (fpsAcc >= 0.25) {
         // ★ 重建速率（次/秒）
         const _tR = performance.now();
@@ -1010,7 +1068,7 @@ async function boot() {
         const dtRate = (worldPerf.detailRebuilds - rebuildRate.detail) / _dtR;
         rebuildRate.rb = worldPerf.rebuilds; rebuildRate.detail = worldPerf.detailRebuilds; rebuildRate.t = _tR;
         // ★ 显存：几何体按树现扫（1Hz）；水体单列（水面几何 vs 场景其余几何）
-        if (_tR - vramScanAt > 900) {
+        if (fullMemDiagnostics && _tR - vramScanAt > 900) {
           vramScanAt = _tR;
           const waterRoot = currentMode instanceof WorldMode ? currentMode.waterRoot : null;
           vramScanWaterGeo = walkGeometryBytes(waterRoot);
@@ -1022,9 +1080,9 @@ async function boot() {
         if (wantGc && gcFn && _tR - lastGcAt > 2000) { lastGcAt = _tR; gcFn(); }
         // ★★ 增长榜：只报**净增**（≥15s 窗口、单项 ≥256KB）。
         //   常驻大项（资产/烘焙缓存）一直就在，涨不涨才是泄漏判据。
-        const probesNow = memProbes();
+        const probesNow = fullMemDiagnostics ? memProbes() : undefined;
         const growth: { name: string; bytes: number }[] = [];
-        if (probeSnapAt > 0 && _tR - probeSnapAt >= 15000) {
+        if (probesNow && probeSnapAt > 0 && _tR - probeSnapAt >= 15000) {
           for (const p of probesNow) {
             const d = p.bytes - (probeSnap.get(p.name) ?? p.bytes);
             if (d > 262144) growth.push({ name: p.name, bytes: d });
@@ -1036,17 +1094,18 @@ async function boot() {
         if ((globalThis as { __PP_FPS_HUD?: boolean }).__PP_FPS_HUD !== false) {
           fpsEl.textContent =
             `${(fpsFrames / fpsAcc).toFixed(1)} FPS   ${((fpsAcc / fpsFrames) * 1000).toFixed(1)} ms (峰值 ${(fpsWorstMs * 1000).toFixed(0)})\n`
+            + `CPU 主线程 ${(cpuFrameSum/fpsFrames).toFixed(1)}ms(峰 ${cpuFramePeak.toFixed(0)}) | ${gpuFrameTimer.label()}\n`
             + `绘制 ${Math.round(callsSum / fpsFrames)} 调用   三角 ${Math.round(trisSum / fpsFrames)}\n`
             + formatVramLine(rendererLocal, {
-              sceneGeo: vramScanSceneGeo, waterGeo: vramScanWaterGeo, geo: vramGeoStats ?? undefined,
+              sceneGeo: fullMemDiagnostics?vramScanSceneGeo:undefined, waterGeo: fullMemDiagnostics?vramScanWaterGeo:undefined, geo: vramGeoStats ?? undefined,
               tex: vramTexStats ?? undefined,
               ...(() => { const s = incrementalCacheStats(); return { geoCacheBytes: s.bytes, geoCacheCount: s.count }; })(),
               workerMem: workerMemTotals(),
               cpuProbes: probesNow,
-              cpuGrowth: growth,
-              cpuCounters: memCounters(),
+              cpuGrowth: fullMemDiagnostics?growth:undefined,
+              cpuCounters: fullMemDiagnostics?memCounters():undefined,
             }) + '\n'
-            + `更新 ${(updMsSum / fpsFrames).toFixed(2)} ms(峰 ${updMaxMs.toFixed(0)})   渲染 ${(rendMsSum / fpsFrames).toFixed(2)} ms(峰 ${rendMaxMs.toFixed(0)})\n`
+            + `CPU 更新 ${(updMsSum / fpsFrames).toFixed(2)} ms(峰 ${updMaxMs.toFixed(0)})   渲染提交 ${(rendMsSum / fpsFrames).toFixed(2)} ms(峰 ${rendMaxMs.toFixed(0)})\n`
             + `区块 ${(wpChunksSum / fpsFrames).toFixed(1)}  装配峰 ${wpAsmMax.toFixed(1)}  界面 ${(wpUiSum / fpsFrames).toFixed(1)}  贴片 ${(wpCombatSum / fpsFrames).toFixed(1)}  AI ${(wpAiSum / fpsFrames).toFixed(1)}\n`
             + `实体 ${(wpEntSum / fpsFrames).toFixed(1)}  后段 ${(wpPostSum / fpsFrames).toFixed(1)}  物理 ${(wpPhysSum / fpsFrames).toFixed(1)}\n`
             + `子项 无人机 ${(wpDronesSum / fpsFrames).toFixed(1)}  实体更新 ${(wpEntSubSum / fpsFrames).toFixed(1)}  入水 ${(wpWaterSum / fpsFrames).toFixed(1)}  贴地 ${(wpClampSum / fpsFrames).toFixed(1)}\n`
@@ -1071,28 +1130,7 @@ async function boot() {
               : `（舰船模式：世界统计暂停）`)
             + `\n水体 ${worldPerf.waterDiag} | ${worldPerf.waterMeshStat}`;
         }
-        fpsFrames = 0;
-        fpsAcc = 0;
-        fpsWorstMs = 0;
-        updMsSum = 0;
-        rendMsSum = 0;
-        updMaxMs = 0;
-        rendMaxMs = 0;
-        callsSum = 0;
-        trisSum = 0;
-        wpChunksSum = 0; wpUiSum = 0; wpCombatSum = 0; wpAiSum = 0;
-        wpEntSum = 0; wpPostSum = 0; wpPhysSum = 0;
-        wpDronesSum = 0; wpEntSubSum = 0; wpWaterSum = 0; wpClampSum = 0;
-        wpSwarmSum = 0; wpEngineSum = 0;
-        wpAsmMax = 0;
-        wpPreSum = 0; wpWorldSum = 0;
-        cuSum.head = 0; cuSum.waterTier = 0; cuSum.waterRebuild = 0; cuSum.patch = 0;
-        cuSum.sync = 0; cuSum.prefetch = 0; cuSum.drain = 0; cuSum.ground = 0;
-        cuSum.decor = 0; cuSum.coarse = 0; cuSum.lod = 0; cuSum.sweep = 0; cuSum.total = 0;
-        epBehSum = 0; epPhysSum = 0; epAnimSum = 0;
-        epRenderSum = 0; epMovedSum = 0; epShadowSum = 0;
-        epMoveSum = 0; epSepOtherSum = 0; epSepStaticSum = 0; epDyeSum = 0;
-        epSwarmSum = 0; epSwarmSepSum = 0; epSwarmRenderSum = 0;
+        resetFramePerfWindow();
       }
     }
   }

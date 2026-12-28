@@ -80,7 +80,7 @@ export class AllySystem {
       d.playerFocus=ctx.playerFocus;
       d.gameActorInView=ctx.gameActorInView;
       // （友军伤害在攻击瞬间 queryFinalStats(d.owner) 实时查询，无需逐帧注入）
-      d.updateAI(dt, camera);
+      if(!d.cold?.frozen)d.updateAI(dt*(d.cold?.speed??1), camera);
     }
   }
 

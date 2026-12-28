@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FxRendererBase } from '../../services/render/FxRendererBase';
+import { frostModel } from '../../services/render/BlizzardWeather';
 import { buildProceduralShip, disposeObject, SHIP_LENGTH, type ProceduralShip } from './proceduralShip';
 import travelConfig from '../../config/travel.json';
 import { buildShipRefits } from './ShipRefits';
@@ -45,6 +46,7 @@ export class ShipRenderer extends FxRendererBase {
 
     // ① 程序化兜底（立即可见）
     this.procedural = buildProceduralShip();
+    frostModel(this.procedural.group);
     g.add(this.procedural.group);
     this.setRefits(installed);
 
@@ -59,6 +61,7 @@ export class ShipRenderer extends FxRendererBase {
       disposeObject(this.refits);
     }
     this.refits = buildShipRefits(installed, preview);
+    frostModel(this.refits);
     this.group.add(this.refits);
   }
 
@@ -110,6 +113,7 @@ export class ShipRenderer extends FxRendererBase {
         const c = box.getCenter(new THREE.Vector3());
         holder.position.set(-c.x, -c.y, -c.z);
 
+        frostModel(holder);
         this.group.add(holder);
         if (this.procedural) {
           this.group.remove(this.procedural.group);
