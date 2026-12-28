@@ -47,7 +47,8 @@ export function evaluateTurnCycleHandoff(inp: TurnCycleHandoffInput): TurnCycleH
   const reasons: string[] = [];
   const bothContact = fl.contact && fr.contact;
   if (!bothContact) reasons.push('contact');
-  if (fl.state !== 'loaded' || fr.state !== 'loaded') reasons.push('not-loaded');
+  const nsFoot = inp.swing === 'l' ? fl : fr;
+  if (nsFoot.state !== 'loaded') reasons.push('not-loaded');
   if (fl.gripLevel === 'lost' || fr.gripLevel === 'lost') reasons.push('grip-lost');
 
   const azr = buildAllowableZmpRegion(inp.feet, 0);

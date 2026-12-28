@@ -127,6 +127,8 @@ export class PlantFlexBatch {
     this.geometries.push(geo);
   }
 
+  rootLocations(): readonly {x:number;z:number}[] { return this.leaves; }
+
   /** Reuse the existing room geometry batching helper and shared material cache. */
   build(base: THREE.Material, merge: (parts: THREE.BufferGeometry[]) => THREE.BufferGeometry): { geometry: THREE.BufferGeometry; material: THREE.Material } {
     this.source.dispose();

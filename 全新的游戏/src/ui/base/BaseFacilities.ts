@@ -128,7 +128,7 @@ export function decorateHydroponics(add: AddFn, mats: DecorMats, anim: RegisterA
       fixed(add(new THREE.BoxGeometry(.08,.24,b.depth),mats.struct,b.x+e*(b.width*.5+.04),b.baseY+.10,b.z));
     }
   }
-  const garden = new GardenRoom(day,(geo,mat)=>detail(add(geo,mat,0,0,0)),snapshot);
+  const garden = new GardenRoom(day,(geo,mat)=>detail(add(geo,mat,0,0,0)),snapshot,plants.rootLocations());
   const sampleSoil=(x:number,z:number)=>garden.height(x,z);
   const vegetation = plants.build(mats.plant,batch);
   plants.attach(detail(add(vegetation.geometry,vegetation.material,0,0,0)));

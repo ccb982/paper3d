@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {createServer} from 'vite';
 import puppeteer from 'puppeteer-core';
-import {existsSync} from 'node:fs';
+import {existsSync,writeFileSync} from 'node:fs';
 import path from 'node:path';
 const chrome=[process.env.CHROME_PATH,path.join(process.env.LOCALAPPDATA??'','Google/Chrome/Application/chrome.exe'),'C:/Program Files/Google/Chrome/Application/chrome.exe'].find(p=>p&&existsSync(p));
 assert.ok(chrome,'Set CHROME_PATH');
@@ -12,6 +12,7 @@ try{
  await server.listen();
  browser=await puppeteer.launch({executablePath:chrome,headless:true,args:['--use-angle=swiftshader','--disable-gpu-sandbox','--window-size=1280,800']});
  const page=await browser.newPage(), errors=[];
+ if(process.env.GARDEN_SCREENSHOT)await page.setViewport({width:1280,height:800});
  page.on('pageerror',e=>errors.push(e.message));
  page.on('console',m=>{if(m.type()==='error'&&/WebGLProgram|Shader Error|VALIDATE_STATUS/i.test(m.text()))errors.push(m.text());});
  await page.goto('http://127.0.0.1:5400/?perf=1',{waitUntil:'domcontentloaded',timeout:90000});
@@ -21,7 +22,7 @@ try{
    mode.session.outOfRun.owned.black_crown=2;scene.syncRelicProps(mode.session.outOfRun.owned);await scene.relicProps.ready;
    scene.charPos.set(x,0,1);scene.camera.position.set(x,8,25);scene.camera.lookAt(x,1,0);scene.camera.updateMatrixWorld(true);
  });
- await page.waitForFunction(()=>window.__ppMode().baseScene.roomPhys.airborne.size>=2&&window.__ppMode().baseScene.renderer3d.info.programs?.some(p=>p.cacheKey.includes('garden-shallow-water-v1')),{timeout:45000});
+ await page.waitForFunction(()=>window.__ppMode().baseScene.roomPhys.airborne.size>=2&&window.__ppMode().baseScene.renderer3d.info.programs?.some(p=>p.cacheKey.includes('garden-shallow-water-v3'))&&window.__ppMode().baseScene.renderer3d.info.programs?.some(p=>p.cacheKey.includes('garden-granular-soil-v3')),{timeout:45000});
  const result=await page.evaluate(()=>{
    const mode=window.__ppMode(),scene=mode.baseScene,garden=scene.garden,x=scene.roomCenters.get('hydroponics');
    const b=garden.beds.find(b=>b.spec.id==='front'), rear=garden.beds[0], phys=scene.roomPhys,world=phys.world;
@@ -77,7 +78,26 @@ try{
  assert.ok(result.moved>.1 && result.waterParticles>0 && result.maxDepth>.005,'water parcels must move and reconstruct a surface');
  assert.ok(result.finite && result.maxDepth<1,'bounded finite solution');
  assert.equal(result.saveDay,result.day);
- if(process.env.GARDEN_SCREENSHOT)await page.screenshot({path:process.env.GARDEN_SCREENSHOT});
+ const materials=await page.evaluate(()=>{
+   const scene=window.__ppMode().baseScene, soil=scene.root.getObjectByName('garden-soil-front'), water=scene.root.getObjectByName('garden-water-front');
+   const a=soil.geometry.getAttribute('aSoilInfo');
+   let ao=0,compaction=0,wet=0;
+   for(let k=0;k<a.count;k++){ao=Math.max(ao,a.getZ(k));compaction=Math.max(compaction,a.getY(k));wet=Math.max(wet,a.getX(k));}
+   return {normalMap:!!soil.material.normalMap,soilDepthTest:soil.material.depthTest,soilDepthWrite:soil.material.depthWrite,
+     ao,compaction,wet,waterDepthTest:water.material.depthTest,waterDepthWrite:water.material.depthWrite,waterOrder:water.renderOrder};
+ });
+ console.log('Materials',JSON.stringify(materials));
+ assert.ok(materials.normalMap&&materials.soilDepthTest&&materials.soilDepthWrite&&materials.ao>.25&&materials.compaction>.2);
+ assert.ok(materials.waterDepthTest&&!materials.waterDepthWrite&&materials.waterOrder>=10);
+ if(process.env.GARDEN_SCREENSHOT){
+   const data=await page.evaluate(()=>{
+     const scene=window.__ppMode().baseScene,x=scene.roomCenters.get('hydroponics'),cam=scene.camera.clone();
+     cam.position.set(x-5.8,5.8,12.5);cam.lookAt(x-5.8,.9,5.3);cam.updateMatrixWorld(true);
+     scene.renderer3d.render(scene.sceneRef,cam);
+     return scene.renderer3d.domElement.toDataURL('image/png').split(',')[1];
+   });
+   writeFileSync(process.env.GARDEN_SCREENSHOT,Buffer.from(data,'base64'));
+ }
  await page.evaluate(()=>window.__game.enterBase());
  await page.waitForFunction(()=>!!window.__ppMode().baseScene?.garden);
  const restored=await page.evaluate(saved=>{
