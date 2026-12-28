@@ -10,6 +10,7 @@
 // ============================================================
 
 import type { BattlePosture } from './Posture';
+import { SUNRISE, SUNSET } from '../../core/DayLength';
 
 /** 单日节律锚点 [dayProgress, schedule]（分段线性） */
 const SCHEDULE_ANCHORS: ReadonlyArray<readonly [number, number]> = [
@@ -34,13 +35,13 @@ const RELEASE_ANCHORS: ReadonlyArray<readonly [number, number]> = [
 ];
 
 /** ★ 白昼窗口（与 SunCycle 的 SUNRISE/SUNSET 对齐）：白天 6:00~18:00 */
-export const DAWN_HOUR = 6;
-export const DUSK_HOUR = 18;
+export const DAWN_HOUR = SUNRISE;
+export const DUSK_HOUR = SUNSET;
 
 /** 太阳小时 → 当日进度 0~1（6:00=0，18:00=1；夜晚钳到端点）——本体 WorldMode 消费 */
 export function dayT01FromHour(hour: number): number {
   const h = (hour - DAWN_HOUR) / (DUSK_HOUR - DAWN_HOUR);
-  return h < 0 ? 0 : h > 1 ? 1 : h;
+  return h < 0 || h > 1 ? 1 : h;
 }
 
 /** 锚点分段线性采样 */

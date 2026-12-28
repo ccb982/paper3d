@@ -1,4 +1,5 @@
 {
+  "nonManufacturable": ["cover"],
   "recipes": [
     {
       "id": "ifrit_residual_flame",
@@ -42,6 +43,7 @@
     },
     {
       "id": "shu_jie_xx",
+      "utilityPerItem": 2,
       "name": "黍姐的XX",
       "inputs": [
         {
@@ -61,6 +63,7 @@
     },
     {
       "id": "yusheng_mengmengxiang",
+      "utilityPerItem": 2,
       "name": "鱼生萌萌香",
       "inputs": [
         {
@@ -97,19 +100,6 @@
         "count": 1
       },
       "station": "ship"
-    },
-    {
-      "id": "cover",
-      "name": "城墙",
-      "utilityPerItem": 1,
-      "inputs": [
-        { "itemId": "raw_rock", "count": 6 },
-        { "itemId": "wood", "count": 4 },
-        { "itemId": "iron_grain", "count": 2 }
-      ],
-      "output": { "itemId": "cover", "count": 1 },
-      "station": "ship",
-      "sort": 262
     },
     {
       "id": "sugar",

@@ -589,8 +589,18 @@ export function incrementalGeometry(
   }
   const fineE = topFineCellsFor(table, src, patch);
   // 掩码可主线程预算后传入（跳过 Worker 侧重复扫描）；缺省就地算
-  const mask = masks ? masks.top : affectedTopMask(patch);
-  const sideMask = masks ? masks.side : affectedSideMask(mask);
+  const mask = masks ? masks.top.slice() : affectedTopMask(patch);
+  // Edge conformity can promote additional cells inside the same 4m tile.
+  // Their geometry must be regenerated rather than copied from the coarse
+  // base, otherwise the top offsets (and physics partition) diverge.
+  let expanded = false;
+  for (let c = 0; c < NC; c++) {
+    if (fineE[c] && !base.baseFine[c] && !mask[c]) {
+      mask[c] = 1;
+      expanded = true;
+    }
+  }
+  const sideMask = masks && !expanded ? masks.side : affectedSideMask(mask);
   // ★ 与上一次输出布局对齐（cache miss 首枪 prev=undefined → 整块上传；随后局部）
   const t = buildTopIncremental(base, table, src, patch, fineE, mask, base.outTop);
   const w = buildWallIncremental(base, table, src, patch, fineE, sideMask, base.outWall);

@@ -612,11 +612,17 @@ registerPreset({
       }
     }
     // 上台坡道（南侧 x=4，3 级 0.8m；只走台面下缘 rows 10~12，不切数字带 5~9）
-    const rampH = [0.9, 1.7, PLAT];
-    for (let k = 0; k < 3; k++) {
-      const i = (12 - k) * SIDE + 4;
-      roles[i] = ROLE_PATH;
-      heights[i] = Math.round(rampH[k] * 4) / 4;
+    if (ctx.terrainVersion===2) {
+      // 从外围沿数字底边折返，首尾不占区块端口，五级半米坡接入平台。
+      for (const [x,z,h] of [[1,13,.5],[2,13,1],[3,13,1.5],[4,13,2],[4,12,PLAT]])
+        heights[z*SIDE+x]=h;
+    } else {
+      const rampH = [0.9, 1.7, PLAT];
+      for (let k = 0; k < 3; k++) {
+        const i = (12 - k) * SIDE + 4;
+        roles[i] = ROLE_PATH;
+        heights[i] = Math.round(rampH[k] * 4) / 4;
+      }
     }
     // 端口凿通先做——数字最后覆盖绘制（防止凿通/坡道切掉笔画）
     openPorts(roles, ctx.ports);
@@ -629,7 +635,7 @@ registerPreset({
           if ((g[r] >> (2 - c)) & 1) {
             const i = (oz + r) * SIDE + (ox + c);
             roles[i] = ROLE_WALL;
-            heights[i] = PLAT + 0.6;
+            heights[i] = PLAT + (ctx.terrainVersion===2 ? .5 : .6);
           }
         }
       }

@@ -214,6 +214,7 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
     creation: () => swarm.data.combatCreationPort(),
     posture: () => swarm.data.postureP,
     assault: () => swarm.data.battlePosture === 'assault',
+    ascentTarget: id => swarm.data.ascentTarget(id),
     underAttack: (id: number) => {
       const t = swarm.recentHits.get(id);
       return t !== undefined && nowS - t <= AUTONOMY.SQUAD_ALERT_S;
@@ -222,6 +223,7 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
     sectorLock: (id, x, z) => swarm.data.sectorLockTarget(id, x, z),
     flyerSpot: (id, x, z) => swarm.data.flyerSupportPoint(id, x, z),
     blockedAt: (x, z) => raster.tileDefAt(x, z).genRole === 'pit',
+    groundHeight: (x,z) => swarm.data.deploymentHeight(x,z),
     scoreAt: (id, x, z) => swarm.data.scoreForSquad(id, x, z),
     openAt: (x,z) => {
       // 大体型优先选周围留有一格余量的落脚点，硬通行仍由队长导航验证。

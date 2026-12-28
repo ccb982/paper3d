@@ -3,10 +3,11 @@
   "perRelay": 1,
   "costPerItem": {
     "ifrit_residual_flame": 1,
-    "kaltsit_drone": 1,
-    "hair_dryer": 1,
-    "washing_machine": 1,
-    "zuzong": 1
+    "hair_dryer": 2,
+    "washing_machine": 2,
+    "zuzong": 3,
+    "gummy_honey_candy": 1,
+    "frostnova_spicy_candy": 1
   },
   "relay": {
     "detection": 155,

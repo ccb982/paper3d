@@ -24,7 +24,17 @@ const spawnTurret=(kind,x,z)=>{const a=stub(em2,TurretAlly.prototype,kind,x,100)
 registerWorldPlacementFactories(em2,scene,[],spawnSentinel,spawnTurret);
 // Pure persistence fixture uses no WebGL/physics; the wall adapter has the same public restoration contract.
 em2.mapPlacements.registerFactory('wall',r=>{const w=stub(em2,CoverEntity.prototype,'wall',r.x,100);Object.assign(w,{owner:'player',variant:r.data.variant,heading:r.data.heading,baseMaxHp:r.data.baseMaxHp});return w});
-assert.deepEqual(restoreWorldState(scene,em2,null,state),[]);assert.deepEqual(spawned.map(t=>t.kind),forms);assert.deepEqual(spawned.map(t=>t.hp),[33,34,35]);assert.deepEqual(spawned.map(t=>t.maxHp),[100,101,102]);assert.ok(spawned.every(t=>t.dormant&&t.position.y===3&&t.position.z===7&&t.stationaryBaseY===2.5));
+let dormant=restoreWorldState(scene,em2,null,state);assert.equal(dormant.length,4);assert.equal(spawned.length,0);assert.equal(allySystem.count,0);assert.deepEqual(em2.mapPlacements.snapshot().map(r=>r.type),['wall']);
+// Far-away player/ship, and flying above a saved object, do not instantiate any ally.
+assert.equal(em2.mapPlacements.restoreNearby(dormant,[{x:1000,y:3,z:7},{x:0,y:80,z:7}],10),dormant);
+saveWorldStateNow(session,raster,null,em2,dormant);assert.equal(loadWorldState(731).placedObjects.length,5);
+// Player only visits dryer; ship stationed near washer can activate it independently.
+dormant=em2.mapPlacements.restoreNearby(dormant,[{x:0,y:3,z:7},{x:1000,y:3,z:7}],4);assert.equal(dormant.length,3);assert.deepEqual(spawned.map(t=>t.kind),['dryer']);
+dormant=em2.mapPlacements.restoreNearby(dormant,[{x:1000,y:3,z:7},{x:9,y:3,z:7}],4);assert.equal(dormant.length,2);assert.deepEqual(spawned.map(t=>t.kind),['dryer','washer']);
+dormant=em2.mapPlacements.restoreNearby(dormant,[{x:18,y:3,z:7}],4);assert.equal(dormant.length,1);
+assert.deepEqual(spawned.map(t=>t.kind),forms);assert.deepEqual(spawned.map(t=>t.hp),[33,34,35]);assert.deepEqual(spawned.map(t=>t.maxHp),[100,101,102]);assert.ok(spawned.every(t=>!t.dormant&&t.position.y===3&&t.position.z===7&&t.stationaryBaseY===2.5));
+dormant=em2.mapPlacements.restoreNearby(dormant,[{x:99,y:3,z:7}],4);assert.equal(dormant.length,0);assert.equal(allySystem.count,4);
+assert.equal(em2.mapPlacements.restoreNearby(dormant,[{x:0,y:3,z:7}],10).length,0);assert.equal(allySystem.count,4);
 const w2=em2.mapPlacements.snapshot().find(r=>r.type==='wall');assert.equal(w2.hp,66);assert.equal(w2.maxHp,120);assert.equal(w2.data.heading,.7);
 // Recalled object removed from registry and not resurrected.
 spawned[1].retire();saveWorldStateNow(session,raster,null,em2);assert.equal(loadWorldState(731).placedObjects.length,4);
@@ -40,6 +50,13 @@ saved.set('arknights_rogue_world_731',JSON.stringify({...legacy,v:3,placedObject
 class NewDecoration extends EntityBase{get mapPlacementType(){return 'new-decoration';}createRenderer(){return null;}mapPlacementDetails(){return {texture:'flower'};}}
 const em4=new EntityManager(null,raster);const decoration=new NewDecoration(em4,{kind:'decoration',x:1,y:2,z:3});decoration.hp=8;decoration.maxHp=10;
 assert.equal(em4.mapPlacements.snapshot()[0].type,'new-decoration');decoration.tierStash();assert.equal(em4.mapPlacements.snapshot().length,1);decoration.tierRestore();assert.equal(em4.mapPlacements.snapshot().length,1);decoration.retire('despawned');assert.equal(em4.mapPlacements.snapshot().length,0);
+// Relocation returns every non-wall object to records; do not allocate a
+// new copy or lose HP until a player/ship reaches the original location.
+const em5=new EntityManager(null,raster);const active=stub(em5,TurretAlly.prototype,'merged',55,17,120);allySystem.add(active);
+em5.mapPlacements.registerFactory('turret',r=>{const t=stub(em5,TurretAlly.prototype,r.data.variant,r.x,100);allySystem.add(t);return t});
+const suspended=em5.mapPlacements.suspendNonWalls(e=>allySystem.remove(e));assert.equal(suspended.length,1);assert.equal(suspended[0].hp,17);assert.equal(em5.mapPlacements.snapshot().length,0);
+assert.equal(em5.mapPlacements.restoreNearby(suspended,[{x:0,y:3,z:7}],10),suspended);assert.equal(em5.mapPlacements.snapshot().length,0);
+assert.equal(em5.mapPlacements.restoreNearby(suspended,[{x:55,y:3,z:7}],10).length,0);assert.equal(em5.mapPlacements.snapshot()[0].hp,17);
 allySystem.clear();console.log('Unified placement registry: automatic registration, wall/three forms/sentinel, travel and LOD, new type, pending restore, retirement, legacy migration and no duplicate records passed');
 `;
 const {outputFiles}=await build({stdin:{contents:code,resolveDir:process.cwd(),sourcefile:'world-turret-persistence-test.ts'},loader:{'.wasm':'empty'},define:{'import.meta.env.DEV':'false'},bundle:true,platform:'node',format:'esm',write:false});try{await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));}catch(err){console.error(err.name+': '+err.message);process.exitCode=1;}

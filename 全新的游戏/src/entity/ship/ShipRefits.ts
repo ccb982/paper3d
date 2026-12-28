@@ -43,6 +43,21 @@ export function buildShipRefits(installed: readonly string[], preview?: string):
   }
 
   for (const s of [-1, 1]) {
+    if (enabled('support_link')) {
+      add(pod(.22,.36,.37),steel,s*.56,.64,-.72);
+      add(new THREE.TorusGeometry(.13,.021,6,16),ice,s*.56,.83,-.72,Math.PI/2);
+      add(box(.025,.35,.025),pearl,s*.56,.94,-.72);
+    }
+    if (enabled('field_workshop')) {
+      add(pod(.46,.32,.68),navy,s*1.2,.56,-.5);
+      add(pod(.4,.15,.61),steel,s*1.2,.76,-.5);
+      for (let i=0;i<3;i++) add(box(.085,.025,.46),amber,s*1.2+(i-1)*.11,.84,-.5);
+    }
+    if (enabled('advanced_sync')) {
+      add(pod(.28,.37,.7),pearl,s*.72,.72,-1.36);
+      add(new THREE.TorusGeometry(.174,.027,6,18),ice,s*.72,.95,-1.36,Math.PI/2);
+      add(new THREE.TorusGeometry(.122,.02,6,16),amber,s*.72,1.05,-1.36,Math.PI/2);
+    }
     if (enabled('keel')) {
       // 双纵梁与横向锁扣，沿舰脊下倾。
       add(pod(.24, .22, 2.82), navy, s * .255, .49, -.12, .061);
@@ -104,6 +119,20 @@ export function buildShipRefits(installed: readonly string[], preview?: string):
         add(new THREE.CylinderGeometry(.25, .25, .052, 10), safety, s * 1.78, .39, z, Math.PI / 2);
       }
     }
+  }
+  // Abstract exterior detail accents for research tiers. They share the
+  // same two material batches and never introduce separate scene objects.
+  const accents:readonly [string,number,number,number,number][]=[
+    ['keel2',.28,.66,-.72,steel],['keel3',.28,.68,.45,pearl],
+    ['shield2',2.25,.44,-.73,ice],['cargo2',1.82,.28,-2.06,steel],['cargo3',1.82,.36,-2.06,amber],
+    ['tanks2',1.78,.66,-.4,pearl],['tanks3',1.78,.73,-.98,amber],
+    ['precision_foundry',1.03,.54,.25,ice],['support_array',.57,1.02,-.72,ice],
+    ['support_network',.57,1.16,-.72,amber],['drone_workshop',.74,.8,-1.05,steel],
+    ['training_lab',.9,.42,-1.2,pearl],['stimulant_lab',.9,.5,-1.2,ice],['medical_workshop',.9,.58,-1.2,amber]
+  ];
+  for(const [id,x,y,z,color] of accents)if(enabled(id))for(const sign of [-1,1]){
+    add(pod(.19,.12,.28),steel,sign*x,y,z);
+    add(box(.08,.021,.16),color,sign*x,y+.073,z);
   }
   for (const batch of [metal, lamps]) {
     if (!batch.length) continue;

@@ -166,7 +166,8 @@ export class FeasibilityPath {
         const nk = (nz - b.oz) * side + (nx - b.ox);
         let c = (dx !== 0 && dz !== 0) ? Math.SQRT2 : 1;
         const drop = t.dropAt(wx, wz, dx, dz);
-        if (drop > 0) c += drop * 0.6;   // 上坡加价（爬坡偏好缓线）；★ 水=正常地块（无涉水加价）
+        if (drop > 0) c += drop * LOCAL.K_UP;
+        if (t.climbAt(wx,wz,dx,dz)) c += LOCAL.K_CLIMB;
         const nd = cc + c;
         if (gen[nk] !== stamp || nd < dist[nk]) {
           gen[nk] = stamp;

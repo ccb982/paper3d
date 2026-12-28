@@ -25,5 +25,6 @@ export function restoreWorldState(scene:THREE.Scene|null,entities:EntityManager,
   if(!scene)return [...data.placedObjects];
   if(data.markers.length)worldUI?.loadMapMarkersState(data.markers);
   restoreEnemyWalls(entities,scene,data.enemyWalls);
-  return entities.mapPlacements.restore(data.placedObjects);
+  // Walls remain static resident geometry; every other type stays data-only.
+  return entities.mapPlacements.restore(data.placedObjects,r=>r.type==='wall');
 }

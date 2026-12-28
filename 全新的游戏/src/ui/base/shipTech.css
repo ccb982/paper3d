@@ -1,159 +1,204 @@
-/* 透明的船模观察窗后方仍是主画布。临时避让性能面板，关闭后恢复玩家原设置。 */
+/* Rhodes Island inspired engineering console: neutral materials, compact
+ * hierarchy, high contrast. The model aperture stays transparent over the
+ * original WebGL canvas; no new renderer or textured UI layer. */
 body:has(> .ship-tech, > #crafting-overlay[data-open]) #performance-hud {visibility:hidden}
 .ship-tech {
-  --ice:#89e0ec; --gold:#ffc35d; --mint:#79eed5; --edge:#446071; --muted:#93aebe;
-  position:fixed; inset:0; z-index:700; isolation:isolate; color:#eff8ff;
-  display:grid; grid-template-rows:clamp(54px,8.7vh,90px) minmax(0,1fr);
-  font:14px/1.5 "Microsoft YaHei", sans-serif; font-variant-numeric:tabular-nums;
-  background:radial-gradient(ellipse at 32% 28%,#29546732 0,#040b1200 45%,#0208108c 100%);
-  user-select:none; overflow:hidden;
+  --ink:#17191b; --paper:#f4f4f1; --white:#fdfdfb; --edge:#b9bdba;
+  --muted:#777b79; --gold:#f5c84b; --red:#ae4439; --dark:#25282a;
+  position:fixed;inset:0;z-index:700;isolation:isolate;color:var(--ink);
+  display:grid;grid-template-rows:clamp(56px,8.5vh,84px) minmax(0,1fr);
+  font:14px/1.45 "Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  font-variant-numeric:tabular-nums;background:#11141620;user-select:none;overflow:hidden;
 }
-.ship-tech *, .ship-tech *::before, .ship-tech *::after { box-sizing:border-box }
-.ship-tech button { font:inherit; color:inherit; cursor:pointer; padding:0; background:none; border:none }
+.ship-tech *, .ship-tech *::before, .ship-tech *::after {box-sizing:border-box}
+.ship-tech button {font:inherit;color:inherit;cursor:pointer;padding:0;border:0;background:none}
 .ship-tech button:disabled {cursor:default}
-.ship-tech button:focus-visible {outline:2px solid #ef9835!important;outline-offset:3px!important}
-.ship-tech header, .ship-tech .st-counts, .ship-tech .st-ship, .ship-tech .st-compare, .ship-tech .st-line,
-.ship-tech .st-heading, .ship-tech .st-benefit, .ship-tech .st-cost {display:flex; align-items:center}
-.ship-tech header {
-  gap:clamp(16px,2vw,40px); border-bottom:1px solid #405565; padding:0 3vw 0 1.6vw;
-  background:linear-gradient(95deg,#162938 0%,#101d29 55%,#0a121b);
-}
-.ship-tech header h1 { margin:0; letter-spacing:3px; font:bold clamp(20px,1.9vw,36px) "Microsoft YaHei",sans-serif }
-.ship-tech .st-en { font:600 11px/1.4 Consolas,monospace; color:var(--muted); letter-spacing:.18em; text-transform:uppercase }
-.ship-tech .st-counts { margin-left:auto; gap:14px; color:#b8c9d4; font-size:clamp(12px,1vw,18px) }
-.ship-tech .st-counts b { font: bold clamp(16px,1.6vw,30px) Consolas,monospace; color:#fff; margin-right:10px }
-.ship-tech .st-counts em { height:18px; border-left:1px solid var(--edge); margin:0 10px }
-.ship-tech .st-counts i {
-  height:12px; width:clamp(6px, .8vw, 15px); background:var(--edge);
-  transform:skew(-18deg); display:inline-block; margin-right:3px;
-}
-.ship-tech .st-counts i.on { background:var(--mint) }
-.ship-tech main {
-  display:grid; grid-template-columns:minmax(0,1fr) clamp(340px,31.8vw,680px);
-  min-height:0; padding-right:2.3vw; gap:.7vw;
-}
-.ship-tech .st-left {
-  display:grid; min-height:0; grid-template-rows:minmax(0,1fr) clamp(52px,8.3vh,94px) minmax(190px,35vh);
-  padding:0 1.6vw 3vh 2.6vw;
-}
-.ship-tech .st-model { position:relative; min-height:0; background-image:
-  linear-gradient(90deg,#79adb50d 1px,transparent 1px),linear-gradient(#79adb50d 1px,transparent 1px);
-  background-size:44px 44px; background-position:50% 50% }
+.ship-tech button:focus-visible {outline:2px solid #d69d20!important;outline-offset:2px!important}
+.ship-tech .st-en {font:700 10px/1.35 "Bahnschrift","Segoe UI",monospace;letter-spacing:1.4px;color:var(--muted);white-space:nowrap}
+.ship-tech header {position:relative;display:flex;align-items:center;gap:clamp(12px,1.8vw,32px);padding:0 clamp(14px,1.5vw,28px);color:#f8f8f5;background:#1c1e20;border-bottom:3px solid #090b0c}
+.ship-tech header::after {content:"";position:absolute;left:0;bottom:-3px;width:26%;height:3px;background:var(--gold)}
+.ship-tech .st-heading-title {min-width:0;flex:none;display:flex;flex-direction:column;gap:4px}
+.ship-tech header h1 {margin:0;font-size:clamp(21px,1.8vw,32px);font-weight:800;line-height:1.1;letter-spacing:2px}
+.ship-tech header .st-en {color:#d0d0cb;font-size:9px}
+.ship-tech .st-header-tag {display:flex;gap:9px;align-items:center;border-left:1px solid #5c605e;padding-left:clamp(10px,1.2vw,24px);color:#c9ccca;font-size:11px;line-height:1.45}
+.ship-tech .st-header-tag i {width:14px;height:27px;background:repeating-linear-gradient(135deg,#b0b3b0 0 2px,transparent 2px 5px)}
+.ship-tech .st-header-tag small {font:700 9px "Bahnschrift",sans-serif;letter-spacing:1px;color:#a3a6a3}
+.ship-tech .st-counts {display:flex;align-items:stretch;gap:7px;margin-left:auto;min-width:0}
+.ship-tech .st-ledger {position:relative;display:flex;flex-direction:column;justify-content:center;min-width:clamp(92px,10vw,190px);padding:5px 12px 5px 14px;background:linear-gradient(#353839,#2b2d2e);border:1px solid #505353;border-bottom:2px solid #101111;border-radius:3px}
+.ship-tech .st-ledger::before {content:"";position:absolute;left:0;top:0;height:100%;width:3px;background:#d0d1cc}
+.ship-tech .st-ledger:first-child::before {background:var(--gold)}
+.ship-tech .st-ledger span {color:#d1d3d0;white-space:nowrap;font:600 10px/1.2 "Microsoft YaHei","Bahnschrift",sans-serif}
+.ship-tech .st-ledger b {font:700 clamp(20px,1.8vw,30px)/1.12 "Bahnschrift","Segoe UI",sans-serif;color:#fff}
+.ship-tech .st-ledger b small {font:600 14px "Bahnschrift",sans-serif;color:#aaadaa}
+.ship-tech .st-ledger.st-progress {min-width:clamp(100px,9vw,160px)}
+.ship-tech main {display:grid;grid-template-columns:clamp(166px,15vw,260px) minmax(0,1fr) clamp(306px,28.4vw,520px);min-height:0;min-width:0}
+.ship-tech .st-sidebar {background:#e8e9e6;border-right:4px solid #1c1e20;min-height:0;min-width:0;padding:clamp(12px,1.35vw,24px);display:flex;flex-direction:column;gap:10px;box-shadow:inset 0 0 0 1px #fff;overflow:auto}
+.ship-tech .st-sidebar-head {display:flex;flex-direction:column;gap:3px;position:relative;padding-bottom:14px;border-bottom:1px solid #a3a8a5}
+.ship-tech .st-sidebar-head h2 {font-size:clamp(20px,1.55vw,30px);line-height:1.2;font-weight:800;margin:1px 0}
+.ship-tech .st-sidebar-index {font:700 11px "Bahnschrift",monospace;color:#747975;letter-spacing:1.2px}
+.ship-tech .st-tree-tabs {display:grid;grid-template-rows:repeat(8,minmax(43px,1fr));gap:6px;min-height:0;flex:1;max-height:650px}
+.ship-tech .st-tree-tabs button {position:relative;min-width:0;display:flex;align-items:center;gap:7px;padding:7px 7px 7px 10px;text-align:left;background:#f8f8f5;border:1px solid #bcc0bc;border-left:3px solid #a8ada9;border-radius:3px;box-shadow:0 2px 0 #c5c9c4;transition:background-color .12s,border-color .12s}
+.ship-tech .st-tree-tabs button:hover {border-color:#3f4441;background:#fff}
+.ship-tech .st-tree-tabs [aria-selected=true] {background:#252829;border-color:#101212;color:#f8f8f4;box-shadow:0 2px 0 #121313;border-left:4px solid var(--gold)}
+.ship-tech .st-tree-tabs button[aria-selected=true]:hover {background:#252829;color:#f8f8f4;border-color:#101212;border-left-color:var(--gold)}
+.ship-tech .st-tab-number {font:700 11px "Bahnschrift",monospace;color:#949894;letter-spacing:.4px}
+.ship-tech .st-tree-tabs .st-icon {width:clamp(21px,1.75vw,32px);color:#626965}
+.ship-tech .st-tree-tabs [aria-selected=true] .st-icon {color:var(--gold)}
+.ship-tech .st-tree-tabs [aria-selected=true] .st-tab-number {color:#b6b9b4}
+.ship-tech .st-tab-text {flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.ship-tech .st-tab-text b {font-size:clamp(12px,1vw,16px);font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ship-tech .st-tab-progress {flex:none;font:700 12px "Bahnschrift",monospace;color:#767d78}
+.ship-tech .st-tree-tabs [aria-selected=true] .st-tab-progress {color:#eee}
+.ship-tech .st-tab-pips {display:flex;gap:3px}
+.ship-tech .st-tab-pips i {width:13px;height:3px;background:#c8cbc6;transform:skewX(-15deg)}
+.ship-tech .st-tab-pips i.on {background:#5e6663}
+.ship-tech .st-tree-tabs [aria-selected=true] .st-tab-pips i {background:#5b605d}
+.ship-tech .st-tree-tabs [aria-selected=true] .st-tab-pips i.on {background:var(--gold)}
+.ship-tech .st-sidebar-foot {margin-top:auto;padding:11px 0 2px;border-top:1px solid #acb0ac;display:flex;flex-direction:column;gap:7px;color:#787d78;font-size:11px}
+.ship-tech .st-overall {display:grid;grid-template-columns:1fr auto;gap:4px;align-items:center;color:#393c39;font-weight:700}
+.ship-tech .st-overall b {font:700 14px "Bahnschrift",monospace}
+.ship-tech .st-overall i {height:5px;background:#c6c9c4;grid-column:1 / -1;display:block;overflow:hidden}
+.ship-tech .st-overall em {display:block;height:100%;background:#262a28}
+.ship-tech .st-left {display:grid;min-height:0;min-width:0;grid-template-rows:minmax(0,1fr) clamp(59px,8.8vh,88px) clamp(156px,25vh,248px);padding:0;isolation:isolate}
+.ship-tech .st-model {position:relative;min-height:0;min-width:0;border:8px solid #26292a;border-bottom:1px solid #171a1b;color:#f0f0eb;overflow:hidden}
+.ship-tech .st-model::before {content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,transparent 0 39px,#c9cac508 39px 40px),repeating-linear-gradient(90deg,transparent 0 39px,#c9cac508 39px 40px);z-index:1}
 .ship-tech .st-stage {position:absolute;inset:0;touch-action:none;cursor:grab}
 .ship-tech .st-stage:active {cursor:grabbing}
-.ship-tech .st-ship { position:absolute; top:6%; left:0; gap:10px; pointer-events:none }
-.ship-tech .st-ship b { font:bold clamp(18px,1.75vw,32px)/1.2 Consolas,monospace; letter-spacing:1px }
-.ship-tech .st-ship span { color:var(--ice); font:600 clamp(12px,1vw,16px) Consolas,monospace;
-  border:1px solid #537780; padding:3px 7px; background:#132c38 }
-.ship-tech .st-compare { position:absolute;right:0;top:6%;border:1px solid var(--edge);background:#0b1722c7 }
-.ship-tech .st-compare button { padding:.4em 1em;color:var(--muted);font-size:clamp(12px,.94vw,18px) }
-.ship-tech .st-compare [aria-pressed=true] { background:#cde3ec; color:#0b1f2c; font-weight:bold }
+.ship-tech .st-ship {position:absolute;z-index:2;left:20px;top:16px;display:flex;flex-direction:column;align-items:flex-start;gap:5px;pointer-events:none;text-shadow:0 1px 3px #000}
+.ship-tech .st-ship small {font:700 11px "Bahnschrift",monospace;color:#d6d8d4;letter-spacing:2px}
+.ship-tech .st-ship b {font-size:clamp(19px,1.65vw,29px);font-weight:800;letter-spacing:1px;line-height:1.1}
+.ship-tech .st-ship span {border:1px solid #92958f;padding:2px 7px;color:#f2f1ed;background:#292c2bb8;font:600 11px "Microsoft YaHei","Bahnschrift",sans-serif}
+.ship-tech .st-compare {display:flex;position:absolute;z-index:2;right:20px;top:16px;padding:3px;border:1px solid #777c78;background:#171919d9;gap:3px;border-radius:3px}
+.ship-tech .st-compare button {padding:5px 10px;font-weight:600;font-size:clamp(11px,.9vw,14px);color:#c9ccca;white-space:nowrap}
+.ship-tech .st-compare [aria-pressed=true] {background:#eeeeeb;color:#1c2020}
 .ship-tech .st-compare [aria-pressed=true]:last-child {background:var(--gold)}
-.ship-tech .st-compare button:disabled[aria-pressed=false] { opacity:.45 }
-.ship-tech .st-hint {position:absolute;bottom:4%;right:0;font-size:12px;color:var(--muted);pointer-events:none}
-.ship-tech .st-stats { display:grid; grid-template-columns:repeat(5,1fr); align-items:center; border-block:1px solid #395363;
-  background:linear-gradient(90deg,#28465366,#1b304255); color:var(--muted) }
-.ship-tech .st-stats div { text-align:center; border-right:1px solid #3c516080; font-size:clamp(11px,.95vw,18px) }
-.ship-tech .st-stats div:last-child { border:none }
-.ship-tech .st-stats b { display:block;color:white;font:bold clamp(17px,1.5vw,30px)/1.12 Consolas,monospace }
-.ship-tech .st-stats strong { color:var(--gold);font-size:.82em;margin-left:.35em }
-.ship-tech .st-route { display:flex; flex-direction:column; min-height:0; padding-top:2vh }
-.ship-tech .st-line { justify-content:space-between; gap:8px; font-weight:bold; letter-spacing:.08em }
-.ship-tech .st-line small { font-weight:normal; color:var(--muted);letter-spacing:normal }
-.ship-tech nav {position:relative;flex:1;margin-top:1.1vh}
-.ship-tech nav > svg {position:absolute;inset:0;width:100%;height:100%}
-.ship-tech nav path.link { fill:none; stroke:#496173;vector-effect:non-scaling-stroke;stroke-width:1.5 }
-.ship-tech nav path.link.on {stroke:var(--mint)}
-.ship-tech nav .st-node {
-  position:absolute; display:flex; align-items:center; gap:clamp(8px,1.1vw,22px); padding:0 1.1vw;
-  transform:translate(-50%,-50%); border:1px solid var(--edge); text-align:left;
-  background:linear-gradient(115deg,#233b4b,#142636); color:#f3f8fd;
-  transition:background-color .13s, border-color .13s;
+.ship-tech .st-hint {position:absolute;z-index:2;right:22px;bottom:14px;color:#d3d5d1;font-size:11px;text-shadow:0 1px 2px #000;pointer-events:none}
+.ship-tech .st-hint span {font:600 10px "Bahnschrift",monospace;letter-spacing:1px;color:#a2a6a1}
+.ship-tech .st-stage-corner {position:absolute;inset:8px;border:1px solid #8c908c40;pointer-events:none;z-index:1;clip-path:polygon(0 0,38px 0,38px 1px,1px 1px,1px 38px,0 38px,0 100%,38px 100%,38px calc(100% - 1px),1px calc(100% - 1px),1px calc(100% - 38px),0 calc(100% - 38px),0 100%,100% 100%,100% calc(100% - 38px),calc(100% - 1px) calc(100% - 38px),calc(100% - 1px) calc(100% - 1px),calc(100% - 38px) calc(100% - 1px),calc(100% - 38px) 100%,100% 100%,100% 0,calc(100% - 38px) 0,calc(100% - 38px) 1px,calc(100% - 1px) 1px,calc(100% - 1px) 38px,100% 38px,100% 0)}
+.ship-tech .st-stats {display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) 1.3fr;align-items:stretch;border-block:1px solid #424643;background:#eeefeb;padding:7px 10px;min-width:0}
+.ship-tech .st-stats>div {display:flex;flex-direction:column;justify-content:center;text-align:center;min-width:0;color:#6e746f;font-size:clamp(10px,.85vw,14px);border-right:1px solid #c4c8c2}
+.ship-tech .st-stats>div:last-child {border:0}
+.ship-tech .st-stats b {color:#202522;font:700 clamp(17px,1.6vw,30px)/1.2 "Bahnschrift","Segoe UI",sans-serif;white-space:nowrap}
+.ship-tech .st-support-stat b {font-size:clamp(11px,.95vw,18px)}
+.ship-tech .st-stats strong {color:#755815;font-size:.76em;margin-left:4px}
+.ship-tech .st-route {background:#242729;color:#efefea;min-height:0;min-width:0;display:flex;flex-direction:column;padding:11px 18px 16px;border-top:3px solid #101212}
+.ship-tech .st-route>.st-line {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 0 7px;border-bottom:1px solid #595d5b}
+.ship-tech .st-tree-title {font-weight:800;font-size:clamp(15px,1.2vw,20px);letter-spacing:.5px}
+.ship-tech .st-route-count {font:700 10px "Bahnschrift",monospace;color:#b1b5b1;letter-spacing:.9px;white-space:nowrap}
+.ship-tech nav {position:relative;flex:1;min-height:0;margin-top:8px}
+.ship-tech nav>svg {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.ship-tech nav path.link {fill:none;stroke:#888d88;stroke-dasharray:4 3;vector-effect:non-scaling-stroke;stroke-width:1.5}
+.ship-tech nav path.link.on {stroke:var(--gold);stroke-dasharray:none;stroke-width:2}
+.ship-tech nav .st-node {position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;justify-content:space-between;align-items:stretch;gap:5px;text-align:left;min-width:0;padding:9px 10px 7px;border:1px solid #b7bbb3;border-bottom:3px solid #a6aaa2;background:#e9ebe5;color:#202522;border-radius:4px;box-shadow:0 3px 0 #121515;transition:border-color .12s,background-color .12s;overflow:hidden}
+.ship-tech .st-node-head {display:flex;justify-content:space-between;align-items:center;white-space:nowrap;gap:3px;font:700 11px "Bahnschrift",monospace;color:#606660;padding-bottom:5px;border-bottom:1px solid #b9bdb6}
+.ship-tech .st-node-state {font-size:10px;letter-spacing:.3px}
+.ship-tech .st-node-core {display:flex;min-width:0;align-items:center;gap:9px;flex:1}
+.ship-tech .st-node-core .st-icon {width:clamp(25px,2.65vw,44px);color:#464d48}
+.ship-tech .st-node-core b {font-weight:800;font-size:clamp(12px,1.05vw,18px);line-height:1.25;word-break:break-all;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.ship-tech .st-node small {display:block;font-size:11px;font-weight:700;color:#727871;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ship-tech .st-node.done {background:#fafaf5;border-left:4px solid #909991}
+.ship-tech .st-node.done .st-node-state {color:#2d5946;font-weight:800;font-size:15px}
+.ship-tech .st-node.locked {color:#c0c4bd;border-color:#626763;background:#393d3c;border-bottom-color:#292d2b}
+.ship-tech .st-node.locked :is(.st-icon,small,.st-node-head) {color:#a9ada7}
+.ship-tech .st-node.locked .st-node-head {border-color:#656a65}
+.ship-tech .st-node[aria-pressed=true] {background:#f8f8ee;color:#171a18;border-color:#f3ce63;border-left:4px solid var(--gold);border-bottom:3px solid #a48636}
+.ship-tech .st-node[aria-pressed=true] :is(.st-icon,small,.st-node-head) {color:#5c502d}
+.ship-tech .st-node[aria-pressed=true] .st-node-head {border-color:#b7b095}
+.ship-tech .st-node:hover {border-color:#f6d569}
+.ship-tech .st-icon {flex:none;width:28px;aspect-ratio:1;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.ship-tech article {background:#f4f4f0;color:#1e211f;min-width:0;min-height:0;display:flex;flex-direction:column;border-left:5px solid #181b1c;box-shadow:inset 0 0 0 2px #fff}
+.ship-tech .st-info {flex:1;min-height:0;min-width:0;overflow:auto;scrollbar-width:thin;scrollbar-color:#b3b8b2 transparent;padding:clamp(12px,1.6vw,28px) clamp(14px,1.7vw,28px) 6px}
+.ship-tech .st-doc-header {display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;background:#202321;color:#f3f4ef;border-left:4px solid var(--gold);margin-bottom:17px}
+.ship-tech .st-doc-header>div {display:flex;flex-direction:column;gap:3px}
+.ship-tech .st-doc-header .st-en {color:#bfc2bd;font-size:9px}
+.ship-tech .st-doc-header b {font-size:14px;font-weight:750}
+.ship-tech .st-doc-state {border:1px solid #9da39a;padding:3px 6px;color:#e5e6e0;font-size:11px;white-space:nowrap}
+.ship-tech .st-doc-state[data-state=ready] {color:var(--gold);border-color:var(--gold)}
+.ship-tech .st-doc-state[data-state=done] {background:#f0f2ec;color:#292c29}
+.ship-tech .st-doc-path {white-space:normal!important;color:#69706a;font:600 11px/1.4 "Microsoft YaHei",sans-serif!important;letter-spacing:.3px!important}
+.ship-tech .st-heading {display:flex;align-items:center;gap:12px;margin:10px 0}
+.ship-tech .st-heading .st-icon {width:clamp(37px,3.45vw,60px);padding:6px;background:#242826;border:1px solid #202321;border-radius:4px;color:#f0f0e9}
+.ship-tech .st-heading h2 {font-size:clamp(22px,1.85vw,34px);line-height:1.22;font-weight:800;margin:0;letter-spacing:.5px}
+.ship-tech article p {margin:10px 0 13px;font-size:clamp(13px,1.03vw,17px);line-height:1.65;color:#515650}
+.ship-tech article .st-line {display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:2px solid #353a35;padding-top:7px;margin:14px 0 7px;font-size:14px;font-weight:800;letter-spacing:.4px}
+.ship-tech article .st-line small {color:#70776e;font-size:11px;font-weight:500}
+.ship-tech .st-benefit {display:flex;align-items:center;gap:8px;padding:9px 10px;margin:3px 0;background:#e6e8e2;border-left:3px solid #737b72;font-size:13px;font-weight:600;min-width:0}
+.ship-tech .st-benefit strong {margin-left:auto;white-space:nowrap;color:#343b32;font:700 17px "Bahnschrift","Microsoft YaHei",sans-serif}
+.ship-tech .st-benefit small {display:block;color:#676e64;margin-top:4px;font-size:11px;font-weight:500}
+.ship-tech .st-recipes .st-benefit {background:#fff;border:1px solid #c9ccc4;border-left:3px solid #c4a444}
+.ship-tech .st-costs {display:flex;flex-direction:column;gap:5px}
+.ship-tech .st-cost {display:flex;align-items:center;gap:8px;padding:5px 7px;min-height:42px;min-width:0;background:#fdfdf9;border:1px solid #cbcec7;border-radius:3px;font-size:13px;font-weight:600}
+.ship-tech .st-cost b {margin-left:auto;font:700 clamp(15px,1.1vw,21px) "Bahnschrift","Segoe UI",monospace;white-space:nowrap}
+.ship-tech .st-cost b.missing {color:var(--red)}
+.ship-tech .st-cost span {color:#737870;font:600 12px "Bahnschrift",monospace;white-space:nowrap}
+.ship-tech article :is(img,canvas) {width:34px;height:34px;object-fit:contain;flex:none}
+.ship-tech .st-action {flex:none;margin-top:auto;padding:12px clamp(14px,1.7vw,28px) 20px;border-top:1px solid #b6bab2;background:linear-gradient(#eceee7,#f7f8f4)}
+.ship-tech .st-status {font-size:12px;color:#61675d;text-align:left;line-height:1.45;min-height:18px;margin-bottom:9px}
+.ship-tech .st-status.error {color:var(--red);font-weight:600}
+.ship-tech button.st-install {position:relative;display:block;width:100%;min-height:45px;padding:10px 35px 10px 15px;color:#fff;font-size:clamp(16px,1.3vw,23px);font-weight:800;text-align:left;letter-spacing:1px;background:#242725;border:1px solid #111;border-bottom:3px solid #141614;border-radius:3px;box-shadow:0 3px 0 #b0b4ab;overflow:hidden}
+.ship-tech button.st-install::after {content:"›";display:grid;place-items:center;position:absolute;right:0;top:0;bottom:0;width:32px;background:var(--gold);color:#252720;font:800 25px/1 "Bahnschrift",sans-serif}
+.ship-tech button.st-install:hover:not(:disabled) {background:#3d433a}
+.ship-tech button.st-install:disabled {background:#d4d7cf;border-color:#b0b5ac;box-shadow:none;color:#757d70}
+.ship-tech button.st-install:disabled::after {background:#b8beb2;color:#747c70}
+.ship-tech button.st-install.done {background:#e1e5dc;color:#404b40}
+.ship-tech button.st-install.done::after {content:"✓";background:#a2b5a4}
+.ship-tech button.st-install.jump {background:#393e39;color:#f6f6ef}
+@media(max-height:700px) and (min-width:901px){
+ .ship-tech .st-sidebar {padding:9px 10px;gap:6px}
+ .ship-tech .st-sidebar-head {padding-bottom:7px;gap:2px}
+ .ship-tech .st-tree-tabs {gap:4px;grid-template-rows:repeat(8,minmax(36px,1fr))}
+ .ship-tech .st-tree-tabs button {padding:4px 6px;gap:5px}
+ .ship-tech .st-sidebar-foot {padding-top:6px}
+ .ship-tech .st-left {grid-template-rows:minmax(0,1fr) 55px 145px}
+ .ship-tech .st-route {padding:8px 12px 10px}
+ .ship-tech nav .st-node {padding:5px 7px;gap:2px}
+ .ship-tech .st-node-head {padding-bottom:2px;font-size:10px}
+ .ship-tech .st-node-core .st-icon {width:23px}
+ .ship-tech .st-node small {font-size:10px}
+ .ship-tech .st-model {border-width:5px}
+ .ship-tech .st-info {padding-top:9px}
+ .ship-tech .st-doc-header {margin-bottom:9px}
+ .ship-tech article .st-line {margin-top:11px;padding-top:6px}
+ .ship-tech .st-action {padding-top:8px;padding-bottom:12px}
+ .ship-tech .st-cost {min-height:33px;padding:3px 5px}
 }
-.ship-tech .st-node:hover { border-color:#afdae6; filter:brightness(1.15) }
-.ship-tech .st-node:focus-visible {outline-offset:1px!important}
-.ship-tech .st-node .st-icon { color:var(--ice) }
-.ship-tech .st-node small { color:var(--muted); font-size:clamp(10px,.84vw,16px); display:block; white-space:nowrap }
-.ship-tech .st-node b { font-size:clamp(13px,1.13vw,22px); white-space:nowrap; line-height:1.35 }
-.ship-tech .st-node.done {border-color:#41776f; background:linear-gradient(120deg,#143d3d,#142c35)}
-.ship-tech .st-node.done :is(.st-icon,small) {color:var(--mint)}
-.ship-tech .st-node.locked { background:#101e2a; border-color:#33495a; color:#9fb2c2 }
-.ship-tech .st-node.locked .st-icon {color:#6e8799}
-.ship-tech .st-node[aria-pressed=true] {border-color:var(--gold);background:linear-gradient(110deg,#57422a,#292c2c);color:#fff}
-.ship-tech .st-node[aria-pressed=true] :is(.st-icon,small) {color:var(--gold)}
-.ship-tech .st-node[aria-pressed=true]::before {
-  content:'';position:absolute;inset:0 auto 0 0;background:var(--gold);width:4px;
+@media(max-width:1100px){
+ .ship-tech header .st-header-tag {display:none}
+ .ship-tech .st-tree-tabs button {gap:5px}
+ .ship-tech .st-tab-number {display:none}
+ .ship-tech .st-node-core {gap:5px}
+ .ship-tech nav .st-node {padding:6px}
+ .ship-tech .st-ship {left:13px;top:12px}
+ .ship-tech .st-compare {right:12px;top:12px}
 }
-.ship-tech .st-icon { flex:none;width:clamp(26px,2.65vw,58px); aspect-ratio:1; fill:none; stroke:currentColor;
-  stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round }
-.ship-tech article {
-  --muted:#617683; color:#122937; align-self:stretch; display:flex; flex-direction:column;
-  min-height:0; margin:3vh 0; background:linear-gradient(135deg,#f5f8fa,#dce6eb);
-  box-shadow:0 14px 60px #0003; border-top:4px solid var(--gold);
+@media(max-width:900px){
+ .ship-tech {grid-template-rows:56px minmax(0,1fr)}
+ .ship-tech main {display:grid;grid-template-columns:minmax(0,1fr);overflow-y:auto;align-content:start}
+ .ship-tech .st-sidebar {border-right:0;border-bottom:4px solid #1c1e20;padding:10px;gap:7px;overflow:visible}
+ .ship-tech .st-sidebar-head {flex-direction:row;align-items:center;gap:10px;padding-bottom:5px}
+ .ship-tech .st-sidebar-index {margin-left:auto}
+ .ship-tech .st-tree-tabs {grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(2,minmax(40px,auto));max-height:none}
+ .ship-tech .st-sidebar-foot {display:none}
+ .ship-tech .st-left {grid-template-rows:clamp(200px,44vh,420px) 62px 166px}
+ .ship-tech article {border-left:0;border-top:4px solid #181b1c;min-height:450px}
+ .ship-tech .st-info {overflow:visible}
+ .ship-tech .st-action {position:sticky;bottom:0;z-index:3}
+ .ship-tech .st-ship small,.ship-tech .st-hint span {display:none}
 }
-.ship-tech .st-info { flex:1; min-height:0; overflow:auto; padding:clamp(16px,2vw,36px) clamp(18px,2vw,40px) 0; scrollbar-width:thin }
-.ship-tech .st-heading {gap:1vw; margin:1.5vh 0 1vh}
-.ship-tech .st-heading .st-icon {width:clamp(40px,3.8vw,80px);color:#2b5264}
-.ship-tech h2 {font:bold clamp(23px,2.1vw,42px) "Microsoft YaHei",sans-serif;letter-spacing:1px;margin:0}
-.ship-tech article p {margin:1.4vh 0 2vh; font-size:clamp(13px,1.05vw,22px); line-height:1.8; color:#435864}
-.ship-tech article .st-line {font-size:clamp(13px,1.05vw,20px); margin:2.4vh 0 1vh; border-top:1px solid #b7c7d0; padding-top:1.7vh}
-.ship-tech .st-benefit {background:#d2e5e9; padding:1.45vh .85vw; gap:10px; font-size:clamp(13px,1.06vw,20px)}
-.ship-tech .st-benefit strong {margin-left:auto; font-weight:bold; color:#146473; white-space:nowrap}
-.ship-tech .st-benefit small {display:block; color:#456470; margin-top:2px}
-.ship-tech .st-cost { gap:.9vw; height:clamp(36px,6.2vh,68px); font-size:clamp(13px,1.05vw,22px) }
-.ship-tech .st-cost b {margin-left:auto;font:600 clamp(15px,1.3vw,26px) Consolas,monospace}
-.ship-tech .st-cost b.missing {color:#bd452c}
-.ship-tech .st-cost span {color:var(--muted);font-family:Consolas,monospace}
-.ship-tech article :is(img,canvas) {width:clamp(30px,3.2vw,56px); height:clamp(30px,3.2vw,56px); object-fit:contain }
-.ship-tech .st-action { padding:1.5vh clamp(18px,2vw,40px) 2.9vh; margin-top:auto }
-.ship-tech .st-status {color:#405964; margin-bottom:1.3vh;font-size:clamp(12px,.94vw,18px);text-align:center}
-.ship-tech .st-status.error {color:#b04023}
-.ship-tech button.st-install {
-  width:100%;height:clamp(43px,7.1vh,80px);font-weight:bold;font-size:clamp(16px,1.3vw,25px);
-  background:var(--gold);color:#182630;letter-spacing:2px;box-shadow:0 4px 0 #b78035;
-}
-.ship-tech button.st-install:hover:not(:disabled) {filter:brightness(1.06)}
-.ship-tech button.st-install:disabled {box-shadow:none;background:#c5d1d9;color:#596d79}
-.ship-tech button.st-install.done {background:#c0e5dd;color:#126958}
-.ship-tech button.st-install.jump {background:#244454;color:#e3f3fa;box-shadow:none}
-@media(max-height:660px) and (min-width:801px){
-  .ship-tech .st-left {grid-template-rows:minmax(0,1fr) 46px 31vh;padding-bottom:1.4vh}
-  .ship-tech .st-route {padding-top:1vh}
-  .ship-tech .st-route .st-line,.ship-tech .st-hint {display:none}
-  .ship-tech .st-cost {height:34px}
-  .ship-tech .st-info {padding-top:12px}
-  .ship-tech .st-action {padding-block:9px 13px}
-  .ship-tech article .st-line {margin-top:1vh;padding-top:1vh}
-  .ship-tech article p {line-height:1.5}
-}
-@media(max-width:1000px){
-  .ship-tech nav .st-node {gap:6px;padding:0 7px}
-  .ship-tech .st-node .st-icon {width:23px}
-  .ship-tech .st-counts {gap:8px}
-  .ship-tech header .st-en, .ship-tech .st-counts div {display:none}
-}
-@media(max-width:800px){
-  .ship-tech {grid-template-rows:52px minmax(0,1fr)}
-  .ship-tech header {gap:10px}
-  .ship-tech header h1 {font-size:16px;letter-spacing:0}
-  .ship-tech main {display:flex;flex-direction:column;padding:0 3vw;overflow-y:auto}
-  .ship-tech .st-left {grid-template-rows:clamp(176px,31vh,340px) 48px 184px;flex:none;padding:0}
-  .ship-tech article {flex:none;margin:14px 0}
-  .ship-tech .st-heading {gap:14px}
-  .ship-tech .st-cost {gap:10px}
-  .ship-tech .st-benefit {padding:10px}
-  .ship-tech .st-ship b {font-size:15px}
-  .ship-tech .st-compare button {padding:3px 8px}
-  .ship-tech .st-hint {font-size:10px}
-  .ship-tech .st-route {padding-top:10px}
-}
-@media(max-width:570px){
-  .ship-tech .st-node .st-icon,.ship-tech .st-counts em,.ship-tech .st-counts .st-progress { display:none }
-  .ship-tech nav .st-node {justify-content:center;text-align:center}
-  .ship-tech .st-stats b {font-size:15px}
-  .ship-tech .st-ship {gap:4px}
-  .ship-tech .st-counts b {margin:0}
-  .ship-tech .st-counts b:last-of-type {border-left:1px solid var(--edge);padding-left:10px}
-  .ship-tech .st-node b {font-size:12px}
-  .ship-tech .st-compare button {font-size:11px}
+@media(max-width:580px){
+ .ship-tech header {gap:7px;padding:0 7px}
+ .ship-tech header h1 {font-size:17px;letter-spacing:0}
+ .ship-tech header .st-en,.ship-tech .st-ledger.st-progress {display:none}
+ .ship-tech .st-ledger {min-width:56px;padding:4px 6px 4px 8px}
+ .ship-tech .st-ledger span {font-size:8px;max-width:52px;overflow:hidden}
+ .ship-tech .st-ledger b {font-size:17px}
+ .ship-tech .st-tree-tabs .st-icon {width:16px}
+ .ship-tech .st-tree-tabs button {padding:5px;gap:3px}
+ .ship-tech .st-tab-progress {font-size:10px}
+ .ship-tech .st-tab-text b {font-size:11px}
+ .ship-tech .st-tab-pips i {width:8px}
+ .ship-tech .st-stats b {font-size:14px}
+ .ship-tech .st-support-stat b {font-size:10px}
+ .ship-tech .st-node-core .st-icon {display:none}
+ .ship-tech .st-node-core b {font-size:13px}
 }

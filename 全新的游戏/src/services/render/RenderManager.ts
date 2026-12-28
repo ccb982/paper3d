@@ -216,10 +216,12 @@ class RenderManager {
     return this._rawDt * this._timeScale;
   }
 
-  /** ★ 游戏内时钟（HUD 读）：hour 0~24（900 现实秒 = 24h）+ 累计天数 */
-  get clock(): { hour: number; day: number } {
-    return { hour: this.sunCycle.current.hour, day: this.sunCycle.dayCount };
+  get clock() {
+    return { hour: this.sunCycle.current.hour, day: this.sunCycle.dayCount,
+      secondsToChange: this.sunCycle.secondsToChange };
   }
+
+  get expeditionProgress(): number { return this.sunCycle.expeditionProgress; }
 
   /** ★ 顿帧（CombatDirector 调用）：全局时间缩放到 scale 并自动恢复。
    *  并发请求取"损失时间"更大者（连续命中不会叠成幻灯片）。 */
@@ -232,9 +234,9 @@ class RenderManager {
     }
   }
 
-  /** 进入战场：重置到初始时刻（白天，默认 START_HOUR=10） */
-  resetDay(hour?: number): void {
-    this.sunCycle.reset(hour);
+  /** 进入战场时设定抽数、日序，单独调时保留两者。 */
+  resetDay(hour?: number, totalPulls?: number, day?: number): void {
+    this.sunCycle.reset(hour,totalPulls,day);
   }
 
   /** 渲染前锚定光照到跟随目标（WorldMode.render 调用；位置已是本帧最终值） */

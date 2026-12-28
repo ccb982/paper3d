@@ -23,6 +23,7 @@ export interface ItemInstance {
 export type InventoryGrid = (ItemInstance | null)[][];
 
 /** ★ 出击槽池规格：12 格通用混用池（2 行 × 6 列展示；友军/装备任意混放，一格一个物品） */
+export const SHIP_TECH_VERSION = 2;
 export const SLOT_COUNT = 12;
 export const SLOT_ROWS = 2;
 export const SLOT_COLS = 6;
@@ -97,6 +98,7 @@ export interface GameSession {
     /** ★ 舰船本图位置（停靠后 = 出生点；断线/返程持久化） */
     position: { x: number; z: number };
     techTree: string[];
+    techTreeVersion?:number;
     turrets: TurretState[];
   };
 
@@ -447,7 +449,7 @@ export function createNewSession(seedOverride?: number): GameSession {
       hp: 1000, maxHp: 1000, shield: 200, armor: 5,
       fuel: 60, fuelMax: 60,
       position: { x: 50.6, z: 101.6 },
-      techTree: [], turrets: [],
+      techTree: [], techTreeVersion: SHIP_TECH_VERSION, turrets: [],
     },
     production: initialProduction(1),
     gacha: { pityCounter: 0, totalPulls: 0, bossPity: 0, tenPulls: 0 },

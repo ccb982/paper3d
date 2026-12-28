@@ -24,6 +24,8 @@ export interface Recipe {
 }
 
 const recipes = craftingRecipes.recipes as Recipe[];
+const prohibitedManufacture = new Set<string>(craftingRecipes.nonManufacturable);
+export function canManufactureItem(id:string):boolean {return !prohibitedManufacture.has(id);}
 
 export class CraftingManager {
   private readonly recipes = recipes;
@@ -66,8 +68,9 @@ export class CraftingManager {
     const label = weapon ? '武器配额' : '功能配额';
     const balance = this.session.production[key];
     const unit = weapon || recipe?.utilityPerItem || 0;
-    const limit = locked ? 0 : unit ? Math.floor(balance / unit) : Number.MAX_SAFE_INTEGER;
-    return { tech, locked, unit, limit, key, label, balance };
+    const prohibited = !canManufactureItem(id);
+    const limit = locked || prohibited ? 0 : unit ? Math.floor(balance / unit) : Number.MAX_SAFE_INTEGER;
+    return { tech, locked, prohibited, unit, limit, key, label, balance };
   }
 
   /** 列表、数量窗和提交都使用同一份检查。 */

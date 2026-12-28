@@ -20,6 +20,8 @@ export const LOCAL = {
   ARRIVE: 1.5,
   /** 上坡加价（每米净升） */
   K_UP: 0.6,
+  // 程序化攀爬需要对准坡脚、登上再重新起步。高差相近时优先走连续缓坡。
+  K_CLIMB: 2,
   /** 水加价（每格） */
   K_WATER: 0.35,
   /** 评分偏好权重（"不要求很安全"：只做偏好）；评分归一尺度（±SCORE_N → ±1） */
@@ -224,6 +226,7 @@ export function localStep(
       if (!can) c += 50;   // ★ 强制穿硬边：重罚（有正常路就走正常路）
       const drop = g.dropAt(wx, wz, dx, dz);
       if (drop > 0) c += drop * LOCAL.K_UP;
+      if (g.climbAt(wx,wz,dx,dz)) c += LOCAL.K_CLIMB;
       if (g.waterAt(wx2, wz2)) c += LOCAL.K_WATER;
       // ★ 贪心消费统一评分（用户定 2026-09-26）：分数越高越便宜（地形+掩体+事态×舰距）
       c -= preference(wx2, wz2) * LOCAL.K_SCORE;

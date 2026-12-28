@@ -6,7 +6,7 @@
 
 import type { GameSession, InventoryGrid } from './Session';
 import { initialProduction } from './Production';
-import { AMMO_SLOT_COUNT } from './Session';
+import { AMMO_SLOT_COUNT, SHIP_TECH_VERSION } from './Session';
 import { RELIC_ITEM_CONFIG } from '../config/relics';
 
 const STORAGE_KEY = 'arknights_rogue_save';
@@ -81,6 +81,19 @@ export const SaveSystem = {
     if (session.ship) {
       const ids = session.ship.techTree;
       session.ship.techTree = Array.isArray(ids) ? [...new Set(ids.filter(id => typeof id === 'string'))] : [];
+      // The previous draft bundled equipment unlocks and support bonuses.
+      // Split already purchased effects once, without charging or replaying
+      // any persistent ship HP/fuel/cargo/production effects.
+      if((session.ship.techTreeVersion??0)<SHIP_TECH_VERSION){
+        const t=new Set(session.ship.techTree);
+        if(t.has('support_link')||t.has('field_workshop')||t.has('advanced_sync'))t.add('drone_workshop');
+        if(t.has('field_workshop')||t.has('advanced_sync')){t.add('support_link');t.add('support_array');}
+        if(t.has('advanced_sync'))t.add('support_network');
+        if(t.has('assembly')){t.add('training_lab');t.add('stimulant_lab');}
+        session.ship.techTree=[...t];
+        session.ship.techTreeVersion=SHIP_TECH_VERSION;
+      }
+
     }
     session.production = initialProduction(session.meta.day, session.production);
     delete (session as GameSession & {baseGarden?:unknown}).baseGarden;

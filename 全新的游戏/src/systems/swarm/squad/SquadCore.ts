@@ -247,7 +247,7 @@ export class SquadCore {
     }
     const dest = st.order.target!;
     // 节点维修是定点袭击，不能再把维修坐标投影到舰船防区。
-    if (port.movementGoal && o.source !== 'player' && o.mission !== 'relay') {
+    if (port.movementGoal && o.source !== 'player' && o.mission !== 'relay' && o.mission !== 'ascent') {
       // 施工与强爬有精确件位，不能自动换到别处后对着原件计时。
       if (o.mission !== 'build') st.order.target = port.movementGoal(this.id, dest.x, dest.z, o.mission === 'force');
     }

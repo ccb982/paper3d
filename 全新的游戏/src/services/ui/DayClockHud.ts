@@ -1,12 +1,15 @@
 // 局内十二小时制时钟：时间来自 SunCycle，敌情来自已有战场状态。
 // 原事态进度仍由战场模拟驱动；显示层不再画百分比进度条。
 // WorldMode 每 0.25 秒更新一次，不建立独立计时器或渲染循环。
+import { SUNRISE, SUNSET } from '../../core/DayLength';
+
 export interface DayClockState {
   p: number;
   posture: string;
   elapsedS: number;
   hour: number;
   day: number;
+  secondsToChange: number;
   contactS: number;
   assaultS: number;
   boss: boolean;
@@ -53,6 +56,7 @@ export class DayClockHud {
   private readonly dayText = document.createElement('span');
   private readonly status = document.createElement('div');
   private readonly postureText = document.createElement('strong');
+  private readonly countdown = document.createElement('span');
   private readonly tierText = document.createElement('span');
   private readonly timeMain = document.createElement('div');
   private readonly timeEvents = document.createElement('div');
@@ -105,6 +109,8 @@ export class DayClockHud {
     const caption = document.createElement('div');
     caption.className = 'combat-clock-caption';
     caption.textContent = '当前战况';
+    this.countdown.className='combat-clock-countdown';
+    caption.appendChild(this.countdown);
     const statusRow = document.createElement('div');
     statusRow.className = 'combat-clock-status-row';
     const dot = document.createElement('i');
@@ -153,6 +159,9 @@ export class DayClockHud {
 
   update(s: DayClockState): void {
     const now = clock12(s.hour);
+    const next = s.hour>=SUNRISE && s.hour<SUNSET ? '距天黑' : '距天亮';
+    const countdown = next+' '+elapsed(Math.ceil(s.secondsToChange));
+    if (this.countdown.textContent!==countdown) this.countdown.textContent=countdown;
     if (now.minuteOfDay !== this.lastMinute) {
       this.lastMinute = now.minuteOfDay;
       this.meridiem.textContent = now.meridiem;

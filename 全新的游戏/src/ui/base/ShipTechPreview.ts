@@ -15,12 +15,12 @@ export class ShipTechPreview {
   private ring: THREE.LineSegments;
 
   constructor(private stage: HTMLElement) {
-    this.scene.background = new THREE.Color(0x0b1721);
-    const key = new THREE.DirectionalLight(0xfff5df, 3.1);
-    const rim = new THREE.DirectionalLight(0x88d9ff, 3.9);
+    this.scene.background = new THREE.Color(0x222628);
+    const key = new THREE.DirectionalLight(0xfffaf2, 3.4);
+    const rim = new THREE.DirectionalLight(0xf7f1e4, 2.8);
     key.position.set(6, 11, 4);
     rim.position.set(-3, 5, -6);
-    this.scene.add(key, rim, new THREE.HemisphereLight(0xe1f4ff, 0x7186a5, 1.55));
+    this.scene.add(key, rim, new THREE.HemisphereLight(0xf1f2f2, 0x777b7d, 1.8));
     this.ship.setThrottle(0);
     // 两圈刻度位于船底下方，随观察角度变化。
     const points: number[] = [];
@@ -33,7 +33,7 @@ export class ShipTechPreview {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
-    this.ring = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0x36515e }));
+    this.ring = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0x616765 }));
     this.scene.add(this.ring);
     stage.onpointerdown = e => {
       if (e.button !== 0 || !e.isPrimary) return;
@@ -72,7 +72,7 @@ export class ShipTechPreview {
     cam.position.setFromSphericalCoords(15, Math.PI / 2 - this.elevation, this.yaw);
     cam.lookAt(0, 0, 0);
     // 窄屏预留顶部切换按钮，避免舰尾压到控件。
-    const offset = rect.width < 660 ? .40 : .13;
+    const offset = rect.width < 660 ? .24 : .12;
     cam.top += offset; cam.bottom += offset;
     cam.updateProjectionMatrix();
     try { renderer.render(this.scene, cam); }

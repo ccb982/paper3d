@@ -4,6 +4,7 @@ import { dailyWeaponLimit } from '../../core/Production';
 import { eventBus } from '../../core/EventBus';
 import type { ItemManager } from '../inventory/ItemManager';
 import config from '../../config/shipTech.json';
+import {shipAllySupport} from '../ally/AllyProgression';
 import recipes from '../../config/craftRecipes.json';
 
 export interface TechNode {
@@ -12,6 +13,7 @@ export interface TechNode {
   branch: string;
   requires: string | null;
   description: string;
+  minRelays?: number;
   cost: { itemId: string; count: number }[];
   effect: {
     maxHp?: number;
@@ -20,17 +22,24 @@ export interface TechNode {
     cargoRows?: number;
     fuelMax?: number;
     utility?: boolean;
+    allySupportRadius?: number;
+    allySupportBonus?: number;
+    allyScaling?: boolean;
   };
   recipes: string[];
 }
 
 export const SHIP_TECH: readonly TechNode[] = config.nodes;
+/** Each route owns its own prerequisite DAG and level; no cross-tree lock. */
+export const SHIP_TECH_BRANCHES:readonly string[]=[...new Set(SHIP_TECH.map(n=>n.branch))];
+export function shipTechBranch(branch:string):readonly TechNode[]{return SHIP_TECH.filter(n=>n.branch===branch);}
+
 const byId = new Map(SHIP_TECH.map(node => [node.id, node]));
 const byRecipe = new Map<string, TechNode>();
 const tiers = new Map<string, number>();
 for (const node of SHIP_TECH) {
   // 配置按父节点在前排列，循环、悬空前置和重复配方不能静默放行。
-  if (tiers.has(node.id) || (node.requires && !tiers.has(node.requires))) {
+  if (tiers.has(node.id) || (node.requires && (!tiers.has(node.requires)||byId.get(node.requires)?.branch!==node.branch))) {
     throw new Error('舰船科技前置配置错误 ' + node.id);
   }
   tiers.set(node.id, node.requires ? tiers.get(node.requires)! + 1 : 1);
@@ -61,6 +70,10 @@ export class ShipTech {
   get installed(): readonly string[] { return this.session.ship.techTree; }
   get balance(): number { return this.session.production.utility; }
   get daily(): number { return config.utilityPerDay; }
+  get weapon(): number { return this.session.production.weapon; }
+  get relays(): number { return this.session.production.relays.length; }
+  get dailyWeapon(): number { return dailyWeaponLimit(this.session.production); }
+  get support() { return shipAllySupport(this.installed); }
   get stats() {
     const { ship, inventories } = this.session;
     return {
@@ -74,21 +87,28 @@ export class ShipTech {
     return 1 + Math.max(0, ...this.installed.map(id => tiers.get(id) ?? 0));
   }
 
+  branchLevel(branch:string):number{
+    return Math.max(0,...shipTechBranch(branch).filter(n=>this.installed.includes(n.id)).map(n=>tiers.get(n.id)??0));
+  }
+
   inspect(node: TechNode) {
     const installed = this.installed.includes(node.id);
     const parent = node.requires ? byId.get(node.requires) : undefined;
     const tier = tiers.get(node.id)!;
-    const locked = this.level < tier || (node.requires !== null && !this.installed.includes(node.requires));
+    const prereqLocked = node.requires !== null && !this.installed.includes(node.requires);
+    const relayLocked = this.relays < (node.minRelays ?? 0);
+    const locked = prereqLocked || relayLocked;
     const cost = node.cost.map(c => ({
       ...c, name: this.items.getArchetype(c.itemId)?.name ?? c.itemId,
       have: this.items.accessibleCount(c.itemId),
     }));
     const missing = cost.some(c => c.have < c.count);
     const reason = installed ? '已安装' : !this.items.baseAvailable ? '请返回基地'
-      : locked ? '需先安装' + (parent?.name ?? '前置科技') : missing ? '材料不足' : '';
+      : prereqLocked ? '需先安装' + (parent?.name ?? '前置科技')
+      : relayLocked ? '需维修配额节点 ' + this.relays + '/' + node.minRelays : missing ? '材料不足' : '';
     const unlocks = recipes.recipes.filter(r => node.recipes.includes(r.id));
     const cargoSlots = (node.effect.cargoRows ?? 0) * this.session.inventories.ship[0].length;
-    return { installed, parent, tier, locked, cost, missing, reason, unlocks, cargoSlots };
+    return { installed, parent, tier, locked, prereqLocked, relayLocked, cost, missing, reason, unlocks, cargoSlots };
   }
 
   /** 支付、改装和存盘为一次提交。先保存候选舰体，成功后原位更新现有引用。 */

@@ -2993,7 +2993,7 @@ const key2 = chunkKeyOf(cx, cz);
         // Worker 故障批 → 主线程同步同函数（字节一致；见 PatchCompute）
         this.geoInflight.delete(key);
         try {
-          const g = computeTableGeometry(readChunk, this.raster.worldSeed, cx, cz, new Uint8Array(levels), null, null, undefined, false, undefined, fineS);
+          const g = computeTableGeometry(readChunk, this.raster.worldSeed, cx, cz, new Uint8Array(levels), null, null, this.raster.levelAtWorld, false, undefined, fineS);
           this.chunkFineS.set(key, fineS);
           this.detailPending.delete(key);
           this.detailWant.delete(key);
@@ -4520,6 +4520,17 @@ const key2 = chunkKeyOf(cx, cz);
         if (lv <= 0) continue; // 邻块该边界线无补丁 → 不受本块影响
         if (dist > lv * PATCH_LEVEL_WIDTH) continue;
         this.enqueuePatch(ncx, ncz, side, dist, ortho, lv,interactive);
+      }
+      // A shared corner has four owners. The diagonal incident cell now
+      // participates in the common corner depth; refresh only its opposite
+      // corner chunk when an actual corner cell was modified.
+      if ((c.lx === 0 || c.lx === N - 1) && (c.lz === 0 || c.lz === N - 1)) {
+        const sx = c.lx === 0 ? -1 : 1, sz = c.lz === 0 ? -1 : 1;
+        const ncx = rec.cx + sx, ncz = rec.cz + sz;
+        const d = this.raster.getChunkData(ncx, ncz);
+        const lx = sx < 0 ? N - 1 : 0, lz = sz < 0 ? N - 1 : 0;
+        const lv = d?.levels?.[lz * N + lx] ?? 0;
+        if (lv > 0) this.enqueuePatch(ncx, ncz, sx < 0 ? 1 : 0, 0, lz, lv, interactive);
       }
     }
   }

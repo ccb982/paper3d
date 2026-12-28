@@ -1,0 +1,10 @@
+{
+  "default": { "damage": 8 },
+  "profiles": {
+    "kaltsit_drone": { "damage": 12 },
+    "zuzong": { "damage": 15 },
+    "turret_dryer": { "damage": 6 },
+    "turret_washer": { "damage": 8 },
+    "turret_merged": { "damage": 14, "scaling": { "requires": "advanced_sync", "ratio": 0.65 } }
+  }
+}

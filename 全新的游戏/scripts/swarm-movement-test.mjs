@@ -7,6 +7,9 @@ const code=String.raw`
 import assert from 'node:assert/strict';
 import {KIND} from './src/systems/swarm/TerrainSemantics';
 import {RasterMap} from './src/services/map/RasterMap';
+import {landformForChunk} from './src/services/map/WorldLandforms';
+import {SunCycle} from './src/services/render/SunCycle';
+import {daylightSeconds} from './src/core/DayLength';
 import {PassTable} from './src/systems/swarm/nav/PassTable';
 import {ENEMY_ROSTER as roster} from './src/config/enemyRoster';
 import {DEFAULT_DIFFICULTY} from './src/systems/difficulty/profile';
@@ -27,6 +30,9 @@ import {AgentPool} from './src/systems/swarm/AgentPool';
 
 const seed=+(process.argv[2]||4242), seconds=+(process.argv[3]||600);
 const assault=process.argv.includes('--assault'), stress=process.argv.includes('--stress');
+const draws=process.argv.find(a=>a.startsWith('--pulls='))?.split('=')[1];
+const solar=draws===undefined?null:new SunCycle();
+solar?.reset(6,Number(draws),1);
 assert.ok(Number.isInteger(seed) && Number.isInteger(seconds) && seconds>0);
 let rng=65020;
 Math.random=()=>((rng=Math.imul(rng,1664525)+1013904223)>>>0)/4294967296;
@@ -34,7 +40,14 @@ let now=0;
 Object.defineProperty(performance,'now',{value:()=>now*1000});
 const ship={x:300,y:1,z:300}, player={x:304,y:0,z:302};
 const raster=new RasterMap(seed);
-while(raster.updateChunks(300,300,6).length){}
+const summit=process.argv.includes('--summit') && landformForChunk(seed,4,4,15);
+if(summit){
+  assert.equal(summit.kind,'massif');
+  ship.x=summit.centerX*4+2; ship.z=summit.centerZ*4+2;
+  ship.y=summit.sample(summit.centerX,summit.centerZ).height+2;
+  Object.assign(player,{x:ship.x+4,z:ship.z+2,y:ship.y-2});
+}
+while(raster.updateChunks(ship.x,ship.z,6).length){}
 const surfaceAt=(x,z)=>raster.surfaceHeightAt(x,z);
 const swarm=new SwarmSystem();
 const scene={}, camera={}, entities={}, enemies=[];
@@ -79,12 +92,14 @@ const hooks={playerX:player.x,playerZ:player.z,shipX:ship.x,shipZ:ship.z,camForw
 const radius=(x,z)=>Math.hypot(x-ship.x,z-ship.z);
 const times=[], decisionTimes=[], longSearch=[];
 const reached10=new Set();
+const climbs=new Map();
 const traceId=+(process.argv.find(x=>x.startsWith('--trace='))?.split('=')[1]??0);
 const marks={ground:new Set(),peakOrders:new Set(),onPeak:new Set(),onPlateau:new Set(),behindWall:new Set()};
 let peakTime=0, peakAt=0, peakUnits=0;
 const dt=.05;
 for(let i=1; i<=seconds/dt; i++){
   now=i*dt;
+  if(solar && !assault){solar.update(dt);hooks.dayT01=solar.expeditionProgress;}
   setSimNow(now);
   const calls=swarm.feasDbg.calls, a=process.hrtime.bigint();
   swarm.update(dt,hooks);
@@ -124,7 +139,18 @@ for(let i=1; i<=seconds/dt; i++){
         }
       }
       if(!p.isAir[j] && !table.canStand(p.x[j],p.z[j]))outside++;
-      if(assaultAt>0 && radius(p.x[j],p.z[j])<=10)reached10.add(p.swarmUid[j]);
+    if(summit && !p.isAir[j] && sq && !sq.builders){
+      const uid=p.swarmUid[j], x=p.x[j], z=p.z[j], y=table.heightAt(x,z);
+      let r=climbs.get(uid);
+      if(!r)climbs.set(uid,r={uid,at:now,start:y,x,z,y,loss:0,length:0});
+      if(!r.finish){
+        r.loss+=Math.max(0,r.y-y-1);
+        r.length+=Math.hypot(x-r.x,z-r.z);
+        r.x=x; r.z=z; r.y=y;
+        if(radius(x,z)<=10&&y>=ship.y-3)r.finish=now;
+      }
+    }
+    if(assaultAt>0 && radius(p.x[j],p.z[j])<=10 && (!summit||p.isAir[j]||p.y[j]>=ship.y-3))reached10.add(p.swarmUid[j]);
     }
     maxOutside=Math.max(maxOutside,outside);
   }
@@ -190,6 +216,23 @@ console.log(JSON.stringify({seed,seconds,slices,assaultAt,ground,lanes:lanes.siz
   pits,bombs,maxOutside,ms:stats(times),decisionMs:stats(decisionTimes),peakAt,longPerTick:stats(longSearch),
   astar:swarm.feasDbg,nav:swarm.navDbg,orders:wire.bridge.writer.dbg.issued}));
 assert.equal(maxOutside,0);
+if(summit){
+  const entrants=[...climbs.values()], finished=entrants.filter(c=>c.finish);
+  if(assault && seconds>=1000){
+    assert.ok(ground.total>0);
+    assert.equal(ground.ever10,ground.total);
+    assert.ok(finished.length>0 && finished.every(c=>c.length>800 && c.start<=.5));
+  }
+  if(solar && !assault && seconds>=daylightSeconds(Number(draws))){
+    const light=daylightSeconds(Number(draws));
+    assert.ok(assaultAt>light*.6 && assaultAt<light*.9);
+    assert.ok(finished.some(c=>c.finish<light),'no assault unit climbed before night');
+  }
+  console.log(JSON.stringify({pattern:summit.ascent,finished:finished.length,total:entrants.length,
+    first:Math.min(...finished.map(c=>c.finish)),last:Math.max(...finished.map(c=>c.finish)),
+    shortest:Math.min(...finished.map(c=>c.length)),maxStart:Math.max(...entrants.map(c=>c.start)),
+    loss:Math.max(...entrants.map(c=>c.loss)),sample:entrants.filter(c=>!c.finish).slice(0,2)}));
+}
 assert.equal(pits,0);
 assert.equal(swarm.ledger.recalled,0);
 assert.ok(stats(longSearch).max<=NAV.LEADER_BUDGET+NAV.MEMBER_BUDGET);
@@ -240,7 +283,7 @@ if(seed===4245){
 }
 // 即使从同一侧赶来，也应分配不同的接敌方向；复检保持已有位置。
 const sides={assaultSpot:new Map(),assaultNoSpot:new Map(),live:{},reachAny:(id,pts)=>pts.map(()=>true)};
-const frontOfShip=(id,t)=>wire.bridge.shipSidePoint.call(sides,id,300,300,t,{x:400,z:300},false);
+const frontOfShip=(id,t)=>wire.bridge.shipSidePoint.call(sides,id,ship.x,ship.z,t,{x:ship.x+100,z:ship.z},false);
 const fronts=Array.from({length:8},(_,i)=>frontOfShip(i,10));
 assert.equal(new Set(fronts.map(c=>lane(c.x,c.z))).size,8);
 assert.deepEqual(frontOfShip(2,13),fronts[2]);

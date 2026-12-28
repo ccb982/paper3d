@@ -25,7 +25,8 @@
 import { TILE_FLAT_SAND, tileById, tileByKey, type TileDef } from './Tiles';
 import { pickChunkGroup, drawTileForRole, drawGroundDecorTile, type GroupDef } from './TileGroups';
 import { hash2, vnoise } from './TerrainNoise';
-import { landformForChunk, RIVER_DATUM } from './WorldLandforms';
+import { landformForChunk, REGION_CHUNKS, RIVER_DATUM } from './WorldLandforms';
+import { routePlan } from './LandformRoutes';
 import { is325Chunk } from './TerrainPresets';
 import { landformTile, landformGroup } from './LandformMaterials';
 
@@ -102,6 +103,8 @@ export interface ChunkData {
   presetKey: string;
   /** 跨区块地形自带通路。坡道与断崖由高度差决定，不再随机焊接。 */
   landform?: boolean;
+  /** 仅生成时为孤立高地选定的坡道，逐块 E/W/S/N 四位。 */
+  rampDirs?: Uint8Array;
   /** Local natural water datum; absent means sea level. */
   waterDatum?:number;
   /** ★ §14.11 补丁层数覆盖（1m cell，0=无；N = 累深 N×PATCH_DEPTH）。
@@ -481,13 +484,19 @@ export function generateChunk(seed: number, chunkX: number, chunkZ: number, vers
   const region = version === 2 && !special && !getTestPreset() && !is325Chunk(seed,chunkX,chunkZ,2)
     ? landformForChunk(seed, chunkX, chunkZ, BLOCKS_PER_SIDE) : null;
   if (region) {
+    const span = REGION_CHUNKS * BLOCKS_PER_SIDE;
+    const rx=Math.floor(chunkX/REGION_CHUNKS), rz=Math.floor(chunkZ/REGION_CHUNKS);
+    const plan=routePlan(seed,rx,rz,span,region);
+    let ramps: Uint8Array | undefined;
     const ids = new Uint8Array(BLOCKS_PER_SIDE ** 2);
     const heights = new Float32Array(ids.length);
     let caps:Float32Array|undefined,ceils:Float32Array|undefined,sites:Uint8Array|undefined;
     for (let i = 0; i < ids.length; i++) {
       const x = chunkX * BLOCKS_PER_SIDE + i % BLOCKS_PER_SIDE;
       const z = chunkZ * BLOCKS_PER_SIDE + Math.floor(i / BLOCKS_PER_SIDE);
-      const cell = region.sample(x, z);
+      const index=(z-rz*span)*span+x-rx*span;
+      const cell = plan.cells[index];
+      if (plan.links[index]) (ramps ??= new Uint8Array(ids.length))[i]=plan.links[index];
       ids[i] = landformTile(cell.surface, seed, x, z).id;
       heights[i] = cell.height;
       if(cell.cap!==undefined){
@@ -499,6 +508,7 @@ export function generateChunk(seed: number, chunkX: number, chunkZ: number, vers
     }
     const data = toChunkData(ids, heights, chunkX, chunkZ, landformGroup(region.kind), region.kind,caps);
     data.landform = true;
+    if (ramps) data.rampDirs=ramps;
     if(region.hasRiver)data.waterDatum=RIVER_DATUM;
     if(ceils)data.caveCeil=ceils;
     if(sites)data.chestSites=sites;
@@ -548,6 +558,10 @@ export function generateChunk(seed: number, chunkX: number, chunkZ: number, vers
 
   // ---- L5 输出 ----
   const data = toChunkData(blockIds, tileHeights, chunkX, chunkZ, panel.key, presetKey, caveCaps);
+  if (version===2 && presetKey==='field325' && !getTestPreset() && !special) {
+    data.landform = true;
+    return data;
+  }
   // ---- L6 预置伤痕（装饰弹坑/裂隙；levels 预写，确定性） ----
   presetLevelScars(seed, chunkX, chunkZ, data);
   return data;

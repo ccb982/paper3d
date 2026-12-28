@@ -91,6 +91,16 @@ for (let rz=-4;rz<=24;rz++) for(let rx=-5;rx<=22;rx++) {
       const x=xAt(i),z=zAt(i);
       const ruling=finalRuling(raster.chunkSource(Math.floor(x/60),Math.floor(z/60)),Math.floor(x/4),Math.floor(z/4),dir);
       if(gap>.6){
+        const source=raster.chunkSource(Math.floor(x/60),Math.floor(z/60));
+        const ramp=source.blockAt(Math.floor(x/4),Math.floor(z/4))?.rampDirs & (1<<dir);
+        if(ramp){
+          assert.equal(ruling,'weld',tag);
+          assert.ok(table.canStep(x,z,dir===0?1:0,dir===2?1:0),tag);
+          if(table.dropAt(x,z,dir===0?1:0,dir===2?1:0)>.6)
+            assert.ok(table.climbAt(x,z,dir===0?1:0,dir===2?1:0),tag);
+          ramps++;
+          continue;
+        }
         assert.equal(ruling,'cliff',tag);
         if(gap>2) {
           assert.equal(table.canStep(x,z,dir===0?1:0,dir===2?1:0),false,tag);

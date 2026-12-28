@@ -152,10 +152,10 @@ export class RasterMap {
   }
 
   /** 新地貌的生成期连通性约束。运行时寻路仍用实际通行表。 */
-  canApproach(x: number, z: number): boolean {
+  canApproach(x: number, z: number, walkOnly=false): boolean {
     const data = this.getChunkData(Math.floor(x / CHUNK_SIZE), Math.floor(z / CHUNK_SIZE));
     return !data?.landform || connectedLandform(this.seed,
-      Math.floor(x / BLOCK_SIZE), Math.floor(z / BLOCK_SIZE), BLOCKS_PER_SIDE);
+      Math.floor(x / BLOCK_SIZE), Math.floor(z / BLOCK_SIZE), BLOCKS_PER_SIDE, walkOnly);
   }
 
   // ============ chunk 加载（玩家驱动扩张） ============
@@ -649,14 +649,17 @@ export class RasterMap {
   }
 
   /** ★ 跨 chunk 层数查询（世界 1m cell 下标；未加载 = 0）——包络场/深度场跨 seam 连续 */
-  private levelAtWorld = (wx: number, wz: number): number => {
+  readonly levelAtWorld = (wx: number, wz: number): number => {
     const ccx = Math.floor(wx / CHUNK_SIZE);
     const ccz = Math.floor(wz / CHUNK_SIZE);
-    const chunk = this.chunks.get(chunkKeyOf(ccx, ccz));
-    if (!chunk) return 0;
+    const key = chunkKeyOf(ccx, ccz);
+    // The persisted field is authoritative even before the neighbour's
+    // render chunk has been rebuilt. Never mistake a saved pit for layer 0.
+    const levels = this.chunks.get(key)?.levels ?? this.levelsStore.get(key);
+    if (!levels) return 0;
     const lx = wx - ccx * CHUNK_SIZE;
     const lz = wz - ccz * CHUNK_SIZE;
-    return chunk.levels[lz * CHUNK_SIZE + lx] ?? 0;
+    return levels[lz * CHUNK_SIZE + lx] ?? 0;
   };
 
   /** 世界点补丁深度（m）：包络场 u × PATCH_DEPTH（坑内=N×D，坑缘 0.5m/层过渡；
@@ -664,9 +667,10 @@ export class RasterMap {
   levelDepthAt(x: number, z: number): number {
     const ccx = Math.floor(x / CHUNK_SIZE);
     const ccz = Math.floor(z / CHUNK_SIZE);
-    const chunk = this.chunks.get(chunkKeyOf(ccx, ccz));
-    if (!chunk) return 0;
-    return envelopeLevelAt(chunk.levels, CHUNK_SIZE, ccx, ccz, x, z, undefined, this.levelAtWorld) * PATCH_DEPTH;
+    const key = chunkKeyOf(ccx, ccz);
+    const levels = this.chunks.get(key)?.levels ?? this.levelsStore.get(key);
+    if (!levels) return 0;
+    return envelopeLevelAt(levels, CHUNK_SIZE, ccx, ccz, x, z, undefined, this.levelAtWorld) * PATCH_DEPTH;
   }
 
   /** 世界坐标所在 1m cell 是否已有补丁层（>0） */

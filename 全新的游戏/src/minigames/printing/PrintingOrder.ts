@@ -2,12 +2,12 @@
 import type { GameSession } from '../../core/Session';
 import { SaveSystem } from '../../core/SaveSystem';
 import type { ItemManager } from '../../systems/inventory/ItemManager';
-import { CraftingManager } from '../../systems/inventory/CraftingManager';
+import { CraftingManager, canManufactureItem } from '../../systems/inventory/CraftingManager';
 import type { DialogueGrant } from '../../systems/dialogue/DialogueSystem';
 import items from '../../config/items.json';
 import { RELIC_ITEM_CONFIG } from '../../config/relics';
 
-const PRINT_ITEMS = items.items.filter(x => x.type !== 'material' && !RELIC_ITEM_CONFIG[x.id]);
+const PRINT_ITEMS = items.items.filter(x => x.type !== 'material' && !RELIC_ITEM_CONFIG[x.id] && canManufactureItem(x.id));
 export const PAYMENT_MATERIALS = items.items.filter(x => x.type === 'material').map(x => x.id);
 export const PRINT_RELIC = 'ama10_hair';
 export type PrintingOutcome = 'paid'|'broken'|'leave'|'cancel'|'full';
@@ -34,8 +34,8 @@ export class PrintingOrder {
   }
   get availableItems() { return PRINT_ITEMS.filter(i=>this.ownedCount(i.id)>0); }
   printLimit(itemId: string) {
-    const { tech, locked, limit, unit, balance, label: quota } = this.crafting.printPermit(itemId);
-    const label = locked ? '需安装' + tech!.name : unit ? quota + ' ' + balance + ' · 每件 ' + unit : '';
+    const { tech, locked, prohibited, limit, unit, balance, label: quota } = this.crafting.printPermit(itemId);
+    const label = prohibited ? '不可制造' : locked ? '需安装' + tech!.name : unit ? quota + ' ' + balance + ' · 每件 ' + unit : '';
     return { maximum: Math.min(limit, 6), label };
   }
   canPrint(itemId: string): boolean {

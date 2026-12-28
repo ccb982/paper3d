@@ -4,7 +4,7 @@ import { ItemIconRegistry } from '../../services/item/ItemIconRegistry';
 import type { ItemManager } from '../../systems/inventory/ItemManager';
 import { createBackButton } from '../components/BackButton';
 
-const kindLabel = (a: AllyHudEntry) => a.dormant ? '休眠 · 放置物' : a.kind === 'placed' ? '放置物' : '随行装备';
+const kindLabel = (a: AllyHudEntry) => a.dormant ? '休眠 · 接近后激活' : a.kind === 'placed' ? '放置物' : '随行装备';
 const number = (v?: number) => typeof v==='number' && Number.isFinite(v) ? Number(v.toFixed(1)).toString() : '—';
 const percent = (v?: number) => typeof v==='number' && Number.isFinite(v) ? number(v*100)+'%' : '—';
 const text = (el: HTMLElement, value: string) => { if(el.textContent!==value)el.textContent=value; };
@@ -172,7 +172,7 @@ export class AllyRosterPanel {
       const id=this.hud.watchSlots[i];const a=id?this.hud.getEntry(id):undefined;
       const other=!!a&&this.filter!=='all'&&a.kind!==this.filter;
       const title=other?'其他分类已占用':a?this.hud.nameOf(a):'空位';text(btn,String(i+1).padStart(2,'0')+'  '+title);
-      btn.dataset.filled=String(!!a);btn.dataset.selected=String(!!id&&id===this.selected);btn.disabled=!selected;
+      btn.dataset.filled=String(!!a);btn.dataset.selected=String(!!id&&id===this.selected);btn.disabled=!selected||!!selected.dormant;
     });
     this.remove.disabled=!selected||!this.hud.watchSlots.includes(selected.id);
   }

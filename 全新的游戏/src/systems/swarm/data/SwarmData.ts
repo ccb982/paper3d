@@ -11,6 +11,7 @@
 
 import { ROSTER_TARGET } from '../RosterController';
 import { RasterMap } from '../../../services/map/RasterMap';
+import { highlandDeployment } from './HighlandDeployment';
 import { ShipHighland } from '../tactics/SectorBuilder';
 import type { SwarmSystem } from '../SwarmSystem';
 import { analyzeLandingTerrain, analyzeScanBody, scanBegin, scanStep, scanTake, type DefensePlan, type ScanBuild } from '../LandingTerrain';
@@ -97,11 +98,11 @@ export class SwarmData {
   private viewPZ = 0;
   postureSchedule = 0;
   postureProvocation = 0;
-  /** 内部日程时钟（无太阳钟输入时的兜底：落地起算，7.5 分钟 = 一个白天） */
+  /** 没有世界太阳钟输入的独立演练使用原有 600 秒测试日程。 */
   private rhythmT = 0;
   /** 太阳钟口径：落地时的当日进度（节奏从落地起算 → t01 在黄昏到达 1；<0 = 待定） */
   private t01Base = -1;
-  private static readonly DAY_RHYTHM_S = 600;   // ★ 本体口径：一天 10 分钟（450→600）
+  private static readonly DAY_RHYTHM_S = 600;
   /** 挑衅采样：最近命中戳（防重复计）+ 击杀差分 */
   private readonly hitSeen = new Map<number, number>();
   private lastKills = 0;
@@ -217,7 +218,7 @@ export class SwarmData {
     const plan = analyzeLandingTerrain(raster, cx, cz, radius, shipX, shipZ);
     this.planPerf.analyze = performance.now() - _tA;
     const _tP = performance.now();
-    this.passTable.build(raster, shipX !== undefined ? shipX : cx, shipZ !== undefined ? shipZ : cz, radius);
+    this.passTable.build(raster, shipX ?? cx, shipZ ?? cz, radius, shipX!==undefined && shipZ!==undefined);
     this.planPerf.pass = performance.now() - _tP;
     return this.applyPlan(plan, cx, cz, radius, now, shipX, shipZ);
   }
@@ -243,15 +244,15 @@ export class SwarmData {
     this.planPrep = {
       scan: scanBegin(raster, cx, cz, radius),
       facts, highland,
-      flood: highland.buildSteps(shipX, shipZ, raster.surfaceHeightAt(shipX, shipZ),
+      flood: highland.buildSteps(shipX, shipZ, raster.surfaceHeightAtFor(shipX, shipZ, Infinity),
         (x, z) => this.deploymentHeight(x, z)),
       build: facts.buildSteps({
-        heightAt: (x, z) => sampler.heightAt(raster, x, z),
+        heightAt: (x, z) => this.deploymentHeight(x,z),
         roleAt: (x, z) => sampler.roleAt(raster, x, z),
       }, shipX, shipZ, factR, cx, cz),
       cx, cz, radius, shipX, shipZ,
     };
-    this.passTable.beginBuild(raster, shipX, shipZ, radius);
+    this.passTable.beginBuild(raster, shipX, shipZ, radius, true);
   }
 
   /** ★ 分片：推进（ms 预算）；返回是否全部就绪 */
@@ -307,6 +308,7 @@ export class SwarmData {
     this.approach.clear();
     this.refreshMask = true;
     this.planning.tick(0, 0, shipX ?? cx, shipZ ?? cz);
+    this.approachSpawn=highlandDeployment(RasterMap.current,this.passTable,shipX??cx,shipZ??cz);
     this.scoreStamp++;          // ★ 评分表触发戳（换落点重算）
     this.tacticCtx = null;
     this.swarm.attachPassTable(this.passTable);     // ★ N1：表 → 命令门/小队寻路（可行性寻路启用）
@@ -426,12 +428,11 @@ export class SwarmData {
     if (plan) {
       const raster = RasterMap.current;
       if (raster) {
-        const smp0 = samplerFor(raster);
         // ★ 战术上下文（D3：事实 + 事态 → 兵种管理器策略合成；本层不再有评分表）
         const hasShip0 = Number.isFinite(shipX + shipZ);
         this.tacticCtx = {
           facts: this.semantics,
-          heightAt: (x: number, z: number) => smp0.heightAt(raster, x, z),
+          heightAt: (x: number, z: number) => this.deploymentHeight(x,z),
           bonus: this.covers.bonusCached(),
           waterAt: (x, z) => this.isWaterAt(x, z), isDugAt: (x, z) => this.holeMask.isDug(x, z),
           // 路线只认玩家方向的实墙遮挡。地形遮挡与战壕另有独立特征。
@@ -455,7 +456,7 @@ export class SwarmData {
         if (!this.semantics.isReady || a.x !== cxs || a.z !== czs || ao.x !== plan.cx || ao.z !== plan.cz) {
           const smp = samplerFor(raster);
           this.semantics.build({
-            heightAt: (x, z) => smp.heightAt(raster, x, z),
+            heightAt: (x, z) => this.deploymentHeight(x,z),
             roleAt: (x, z) => smp.roleAt(raster, x, z),
           }, cxs, czs, radius, plan.cx, plan.cz);
           this.refreshMask = true;
@@ -496,7 +497,7 @@ export class SwarmData {
     const raster = RasterMap.current;
     if (!raster) return false;
     if (!this.planning.defensePlan) return false;
-    const shipY = raster.surfaceHeightAt(this.lastShipX, this.lastShipZ);
+    const shipY = this.deploymentHeight(this.lastShipX, this.lastShipZ);
     return this.shipHighland.contains(this.lastShipX, this.lastShipZ, shipY, x, z,
       (px, pz) => this.deploymentHeight(px, pz));   // ★ 连通高原整片排除（用户定 2026-09-27②）
   }
@@ -590,6 +591,14 @@ export class SwarmData {
   }
 
   private readonly approach = new Map<number, boolean>();
+  private approachSpawn: ReturnType<typeof highlandDeployment>;
+
+  /** 长盘山路按小队错峰前推，先到上部弯道待命，总攻仍由原事态函数决定。 */
+  ascentTarget(id: number): {x:number; z:number} | undefined {
+    const wave=id%3;
+    if (this.lastT01 < .08 + .12*wave) return;
+    return this.approachSpawn?.rally[wave];
+  }
 
   /** 从部署格能否向舰旁推进。舰船本格可能是孤立高台，不能用反向可达替代。 */
   canAdvanceFrom(x: number, z: number): boolean {
@@ -619,8 +628,10 @@ export class SwarmData {
   /** 编队散布后逐员验点；总攻保留 50m 投放锚，不能把援兵夹到舰心。 */
   deploymentPoint(x: number, z: number, air: boolean): { x: number; z: number } | null {
     if (!this.defensePlan) return { x, z };
-    const q = this.battlePosture === 'assault' ? { x, z } : this.clampToRing(x, z);
-    return air || this.canAdvanceFrom(q.x, q.z) ? q : null;
+    const p = this.battlePosture === 'assault' ? { x, z } : this.clampToRing(x, z);
+    if (air) return p;
+    const q=this.approachSpawn?.place(p) ?? p;
+    return this.canAdvanceFrom(q.x,q.z) ? q : null;
   }
 
   /** ★ 表高（SteerTable 桥；出水爬岸判定用） */
@@ -815,6 +826,7 @@ export class SwarmData {
     this.tacticCtx = null;
     this.abortPlan();
     this.passTable.clear();
+    this.approachSpawn=undefined;
     this.semantics.clear();
     this.shipHighland.clear();
     this.approach.clear();

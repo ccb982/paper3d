@@ -19,7 +19,7 @@ export function landHeight(map: ExplorationGround, x: number, z: number): number
   if (!map.getChunkData(Math.floor(x / CHUNK_SIZE), Math.floor(z / CHUNK_SIZE))) return undefined;
   const tile = map.tileDefAt(x,z);
   if (tile.genRole !== 'ground' || tile.physics?.lethal || !map.isWalkable(x,z) ||
-      map.canApproach?.(x,z) === false) return null;
+      map.canApproach?.(x,z,true) === false) return null;
   const height = map.surfaceHeightAt(x,z);
   return Number.isFinite(height) && height >= -1.2 ? height : null;
 }

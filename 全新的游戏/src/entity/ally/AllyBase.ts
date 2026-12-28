@@ -23,7 +23,7 @@ import type { FxRendererBase } from '../../services/render/FxRendererBase';
 import { renderManager } from '../../services/render/RenderManager';
 import type { FxBeamHandle,FxBeamSpec } from '../../fx';
 import { executeAttack } from '../../services/combat/Attack';
-import { queryFinalStats } from '../../services/combat/FinalStats';
+import { allyDamageProfile } from '../../systems/ally/AllyProgression';
 import type { ShadowFrameSource } from '../../services/render/SilhouetteShadow';
 import { playSfx } from '../../services/audio/Sfx';
 import { HealthBar, FRIENDLY_HEALTH_COLOR } from '../../services/fx/HealthBar';
@@ -62,6 +62,7 @@ export interface AllyWorldPort {
   playerSelection?:()=>Readonly<import('../../services/combat/TargetLock').TargetLock>|null;
   /** 远程攻击（实体目标；from = 发起友军，模式层据此算伤害/命中点） */
   rangedAttack(from: AllyBase, target: EntityBase): void;
+  attackDamage?(from: AllyBase): number;
   /** 代理层索敌（返回池下标；-1 = 无） */
   findAgentTarget(x: number, z: number, radius: number): number;
   /** 代理坐标（无效/已死 = null） */
@@ -192,11 +193,13 @@ export abstract class AllyBase extends EntityBase {
     return best;
   }
 
-  /** ★ 近战挥击（贴脸小范围；执行器内自动排除同阵营）+ 发射射线。
-   *  伤害 = max(下限, 主人攻击力 × 系数)：攻击瞬间实时查询（遗物/装备/限时效果全实时） */
-  protected swing(t: EntityBase, range: number, minDamage: number, ratio = 1): void {
-    const atk = this.owner ? queryFinalStats(this.owner).attackPower : 0;
-    const dmg = Math.max(minDamage, Math.round(atk * ratio));
+  /** One game balance profile for both attack resolution and the roster. */
+  get damageProfileId():string {return this.itemId;}
+  attackDamage():number {return this.worldPort?.attackDamage?.(this)??allyDamageProfile(this.damageProfileId).damage;}
+
+  /** 近战表现与伤害结算复用同一友军固定档位/舰船支援入口。 */
+  protected swing(t: EntityBase, range: number): void {
+    const dmg = this.attackDamage();
     // Capture the game entity and rendered hit anchor before damage can retire/recycle it.
     const point={x:t.position.x,y:t.hitAnchorY(),z:t.position.z};
     const uid=(t as EntityBase&{swarmUid?:number}).swarmUid??0;

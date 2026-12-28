@@ -23,7 +23,7 @@ export abstract class GroundStationaryAlly extends AllyBase {
 
   // ============ ★ 休眠 / 启用（站桩友军留存通用 API，2026-09-19） ============
   // 语义：留存回位的站桩友军先 sleep() 入场——不索敌/不攻击/不挖矿、不入队友列表；
-  //       玩家回到原地接触 → AllySystem.wakeStationaryNear → wake() 恢复全部行为。
+  //       地图常驻物接近激活 → activateMapPlacement → wake() 恢复全部行为。
   private dormantFlag = false;
 
   /** 是否休眠中（HUD/存档筛选直读） */
@@ -35,6 +35,8 @@ export abstract class GroundStationaryAlly extends AllyBase {
     this.target = null;      // 清索敌残留：唤醒后重新锁定
     this.agentIdx = -1;      // 清代理下标（代理池 swap-remove，跨帧缓存必错）
   }
+
+  override activateMapPlacement():void { this.wake(); }
 
   /** 启用（玩家接触唤醒；子类可覆写追加表现，须 super.wake()） */
   wake(): void {

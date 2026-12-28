@@ -14,6 +14,7 @@ import {ChestEncounter} from './src/modes/world/ChestEncounter';
 import {locateRelay} from './src/systems/world/RelayField';
 import {RasterMap} from './src/services/map/RasterMap';
 import {settleShipDay} from './src/systems/ship/ShipTech';
+import {connectRelay} from './src/core/Production';
 let record=null;
 globalThis.localStorage={getItem:()=>record,setItem:(k,v)=>{record=v;}};
 const seed=777, ground={getChunkData:()=>({presetKey:'ruins',landform:true,chestSites:new Uint8Array(225).fill(1)}),tileDefAt:()=>({genRole:'ground'}),surfaceHeightAt:()=>0,isWalkable:()=>true};
@@ -100,6 +101,9 @@ trade.story.flags.zc_summon_pending=1;assert.equal(new ZcSummonOrder(trade,inven
 inventory.addItem('player','washing_machine',1);inventory.addItem('ship','wood',1000);
 trade.production.weapon=20;
 const print=new PrintingOrder(trade,inventory,g=>granted.push(g));
+assert.equal(print.choose('washing_machine'),false); // 持有样品仍需先解锁战地器材舱
+assert.ok(connectRelay(trade,'0,0',()=>true));
+trade.ship.techTree.push('drone_workshop','field_workshop');
 for(let i=1;i<=6;i++){
  assert.ok(print.choose('washing_machine'));print.quantity=1;print.prices=[{itemId:'wood',unit:1}];
  if(i===3){

@@ -381,6 +381,8 @@ export abstract class EntityBase {
     const data=this.mapPlacementDetails();if(!data)return null;const p=this.position;
     return {type,x:p.x,y:p.y,z:p.z,hp:this.hp,maxHp:this.maxHp,data};
   }
+  /** Called only when a deferred map placement is restored by proximity. */
+  activateMapPlacement():void{}
   restoreMapPlacement(record:MapPlacementRecord):void{
     const p=this.position;p.x=record.x;p.y=record.y;p.z=record.z;
     if(record.maxHp!==undefined)this.maxHp=record.maxHp;

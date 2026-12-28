@@ -28,10 +28,14 @@ const item = new ItemManager(session,{baseAvailable:true});
 const craft = new CraftingManager(session,item,next=>SaveSystem.save(next));
 const printer = new PrintingOrder(session,item);
 for(const id of ['iron_grain','raw_rock','device','wood']) item.addItem('ship',id,500);
-assert.equal(craft.inspect('washing_machine').max,quota.dailyBase);
+assert.equal(craft.inspect('washing_machine').locked,true);
+// Isolate quota transactions from the new tech/relay gates under an already researched fixture.
+session.ship.techTree.push('foundry','drone_workshop','field_workshop');
+ledger.weapon+=2; // carried balance from a previous day
+assert.equal(craft.inspect('washing_machine').max,2);
 assert.equal(craft.craft('washing_machine','player','player',quota.dailyBase+1),false);
 assert.equal(craft.craft('washing_machine','player','player'),true);
-assert.equal(ledger.weapon,quota.dailyBase-1);
+assert.equal(ledger.weapon,quota.dailyBase);
 const failCraft = new CraftingManager(session,item,()=>false);
 const backup = structuredClone(session);
 assert.equal(failCraft.craft('hair_dryer','player','player'),false);
@@ -41,11 +45,11 @@ printer.prices=[{itemId:'wood',unit:1}]; printer.quantity=1;
 assert.equal(printer.pay(),'ok');
 assert.equal(ledger.weapon,0);
 assert.equal(craft.inspect('hair_dryer').max,0);
-assert.equal(craft.inspect('kaltsit_drone').label,'武器配额');
+assert.equal(craft.inspect('kaltsit_drone').perBatch,0);
 assert.ok(craft.inspect('ifrit_residual_flame').reasons.includes('武器配额不足'));
 assert.equal(printer.canPrint('washing_machine'),false);
 assert.equal(craft.printPermit('zuzong').limit,0);
-assert.equal(craft.inspect('cover').label,'功能配额');
+assert.equal(craft.printPermit('cover').limit,0);
 settleShipDay(session);assert.equal(ledger.weapon,0);
 assert.equal(SaveSystem.load().production.weapon,0);
 

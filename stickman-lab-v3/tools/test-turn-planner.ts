@@ -666,6 +666,11 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
     com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4,
   });
   check(unloadedOld.ready, '旧脚已卸重(touchdown) 不阻塞交接：新支撑脚 loaded 且 COM/XCoM 在其 CWC 即可');
+  const oldAirborne = evaluateTurnCycleHandoff({
+    feet: [foot('l', 0, 0.16, { fz: 700 }), foot('r', 0, -0.16, { fz: 0, contact: false, state: 'airborne' })] as never,
+    com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4,
+  });
+  check(oldAirborne.ready, '旧脚卸重到 contact=false 也不阻塞交接');
   const newNotLoaded = evaluateTurnCycleHandoff({
     feet: [foot('l', 0, 0.16, { fz: 60, state: 'touchdown' }), foot('r', 0, -0.16)] as never,
     com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4,
@@ -704,6 +709,39 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   const cwEnd = cw.timeline.sample(cw.timeline.totalDuration), ccwEnd = ccw.timeline.sample(ccw.timeline.totalDuration);
   check(near(cwEnd.xcomRef.x, ccwEnd.xcomRef.x, 1e-9) && near(cwEnd.xcomRef.z, -ccwEnd.xcomRef.z, 1e-9), 'loadToMeasuredSwing 左右转 load 终点镜像');
   check(near(cwEnd.copRef.x, ccwEnd.copRef.x, 1e-9) && near(cwEnd.copRef.z, -ccwEnd.copRef.z, 1e-9), 'loadToMeasuredSwing 左右转 load CoP 镜像');
+}
+
+// 25) 周期落点只依赖支撑脚+新朝向；load 从实测 XCoM 起步；交接载荷份额门控
+{
+  const foot = (side: 'l' | 'r', x: number, z: number, extra: Record<string, unknown> = {}) => ({
+    side, contact: true, state: 'loaded', footX: x, footZ: z, fz: 350,
+    supportMinX: x - 0.1, supportMaxX: x + 0.1, supportMinZ: z - 0.06, supportMaxZ: z + 0.06,
+    cwc: { copMinX: x - 0.08, copMaxX: x + 0.08, copMinZ: z - 0.05, copMaxZ: z + 0.05 },
+    gripLevel: 'ok', ...extra,
+  }) as never;
+  const planA = planTurnCycle({
+    mode: 'in-place', direction: -1, stepYaw: 0.4, bodyYaw: 0, swingSide: 'l',
+    stanceFoot: { x: 0, z: -0.16 }, swingFoot: { x: 0, z: 0.16 }, com: { x: 0, z: -0.16 }, swingTargetYaw: -0.4,
+  });
+  const planB = planTurnCycle({
+    mode: 'in-place', direction: -1, stepYaw: 0.4, bodyYaw: 0, swingSide: 'l',
+    stanceFoot: { x: 5, z: 7 }, swingFoot: { x: 5.192, z: 7.256 }, com: { x: 5, z: 7 }, swingTargetYaw: -0.4,
+  });
+  check(near(planB.swingTarget.x - 5, planA.swingTarget.x, 1e-9) && near(planB.swingTarget.z - 7, planA.swingTarget.z + 0.16, 1e-9), '周期落点由支撑脚+新朝向+步宽决定（不吃摆动脚旧位置误差）');
+  const feet = [foot('l', 0.04, 0.18), foot('r', 0, -0.16)] as never;
+  const ld = planTurnCycleTimeline({
+    direction: 1, bodyYaw: 0.2, stepYaw: 0.4, stance: 'r', swing: 'l', feet,
+    com: { x: 0, z: -0.16, vx: 0, vz: 0 }, comY: 0.93,
+    transferTime: 0, swingTime: 0, loadTime: 1.2, loadToMeasuredSwing: true, loadFromMeasuredXcom: true, loadInitialXcomVelGain: 0,
+  });
+  const sStart = ld.sample(0), sEnd = ld.sample(ld.totalDuration);
+  check(near(sStart.xcomRef.x, 0, 1e-9) && near(sStart.xcomRef.z, -0.16, 1e-9), 'loadFromMeasuredXcom 起点=实测 XCoM');
+  check(near(sEnd.xcomRef.x, 0.04, 1e-9) && near(sEnd.xcomRef.z, 0.18, 1e-9), 'load 终点=实测新脚脚心');
+  const lowShare = evaluateTurnCycleHandoff({
+    feet: [foot('l', 0, 0.16, { fz: 80 }), foot('r', 0, -0.16, { fz: 620, state: 'touchdown' })] as never,
+    com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4,
+  });
+  check(!lowShare.ready && lowShare.reasons.includes('load-share'), '新脚承重不足 52% 不得交接');
 }
 
 console.log(JSON.stringify({ pass: true, checks }));

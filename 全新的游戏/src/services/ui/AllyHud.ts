@@ -103,16 +103,16 @@ export class AllyHud {
   /** Only a newly registered ally fills a vacancy. Replaced/unpinned existing allies stay in the full roster. */
   update(allies: AllyHudEntry[]): void {
     if (allies !== this.roster) {
-      const previous = new Set(this.byId.keys());
+      const previous = new Set([...this.byId.values()].filter(a=>!a.dormant).map(a=>a.id));
       this.roster = allies;
       this.byId.clear();
       for (const a of allies) this.byId.set(a.id,a);
       for (let i=0;i<ALLY_WATCH_COUNT;i++) {
         const id=this.watched[i];
-        if (id && !this.byId.has(id)) this.watched[i]=null;
+        if (id && (!this.byId.has(id)||this.byId.get(id)?.dormant)) this.watched[i]=null;
       }
       for (const a of allies) {
-        if (previous.has(a.id)) continue;
+        if (a.dormant||previous.has(a.id)) continue;
         const i=this.watched.indexOf(null);
         if(i<0) break;
         this.watched[i]=a.id;
@@ -128,7 +128,7 @@ export class AllyHud {
   }
 
   assign(slot: number, id: string): void {
-    if (slot<0 || slot>=ALLY_WATCH_COUNT || !this.byId.has(id)) return;
+    if (slot<0 || slot>=ALLY_WATCH_COUNT || !this.byId.has(id)||this.byId.get(id)?.dormant) return;
     const previous=this.watched.indexOf(id);
     if(previous===slot) return;
     if(previous>=0) this.watched[previous]=this.watched[slot];
@@ -213,8 +213,8 @@ export class AllyHud {
     el.className = 'combat-ally-card';
     el.dataset.allyId = a.id;
     el.style.cssText = [
-      'width:172px', 'display:flex', 'align-items:center', 'gap:8px',
-      'padding:5px 16px 5px 7px', 'box-sizing:border-box',
+      'display:flex', 'align-items:center',
+      'box-sizing:border-box',
       'background:linear-gradient(90deg, rgba(9,13,19,0.90) 0%, rgba(9,13,19,0.68) 72%, rgba(9,13,19,0.10) 100%)',
       'border-left:3px solid #f0cf74',
       'box-shadow:0 1px 4px rgba(0,0,0,.45)',
@@ -226,7 +226,7 @@ export class AllyHud {
     const iconBox = document.createElement('div');
     iconBox.className = 'combat-ally-icon';
     iconBox.style.cssText = [
-      'position:relative', 'flex:0 0 auto', 'width:38px', 'height:38px',
+      'position:relative', 'flex:0 0 auto', 'box-sizing:border-box',
       'display:flex', 'align-items:center', 'justify-content:center',
       'background:#0c1117', 'border:1px solid rgba(240,207,116,.78)',
       'box-shadow:inset 0 0 7px rgba(0,0,0,.85)',
@@ -245,10 +245,10 @@ export class AllyHud {
     iconBox.appendChild(iconRow);
     // ★ 槽号角标：建行即算一次（进入地图/换行时生效；后续仅出击槽变动时重算）
     const badge = document.createElement('div');
+    badge.className = 'combat-ally-badge';
     badge.style.cssText = [
       'position:absolute', 'right:-4px', 'bottom:-4px',
-      'min-width:14px', 'padding:0 2px', 'box-sizing:border-box',
-      'font-size:10px', 'line-height:14px', 'text-align:center',
+      'padding:0 2px', 'box-sizing:border-box', 'text-align:center',
       'color:#0b0e13', 'background:#f0cf74', 'border-radius:2px',
       'font-weight:bold',
     ].join(';');
@@ -259,20 +259,22 @@ export class AllyHud {
 
     // ---- 右侧：名称 + 血条 + 数值 ----
     const col = document.createElement('div');
-    col.style.cssText = 'flex:1 1 auto;display:flex;flex-direction:column;gap:3px;min-width:0;';
+    col.className = 'combat-ally-copy';
+    col.style.cssText = 'flex:1 1 auto;display:flex;flex-direction:column;min-width:0;';
     const nameEl = document.createElement('div');
     nameEl.className = 'combat-ally-name';
     nameEl.textContent = name;
     nameEl.style.cssText = [
-      'font-size:11px', 'line-height:1', 'letter-spacing:.5px',
+      'line-height:1.1', 'letter-spacing:.35px',
       'color:#d6dee8', 'text-shadow:0 1px 2px rgba(0,0,0,.7)',
       'white-space:nowrap', 'overflow:hidden', 'text-overflow:ellipsis',
     ].join(';');
     const barWrap = document.createElement('div');
-    barWrap.style.cssText = 'display:flex;align-items:center;gap:5px;';
+    barWrap.style.cssText = 'display:flex;align-items:center;gap:6px;min-width:0;';
     const bar = document.createElement('div');
+    bar.className = 'combat-ally-bar';
     bar.style.cssText = [
-      'flex:1 1 auto', 'height:7px', 'position:relative', 'overflow:hidden',
+      'flex:1 1 auto', 'min-width:0', 'position:relative', 'overflow:hidden',
       'background:rgba(0,0,0,.66)', 'border:1px solid rgba(255,255,255,.22)',
       'box-sizing:border-box',
     ].join(';');
@@ -286,7 +288,7 @@ export class AllyHud {
     bar.appendChild(fill);
     const hpText = document.createElement('div');
     hpText.className = 'combat-ally-hp';
-    hpText.style.cssText = 'flex:0 0 auto;min-width:52px;font-size:10px;line-height:1;text-align:right;';
+    hpText.style.cssText = 'flex:0 0 auto;line-height:1.1;text-align:right;font-variant-numeric:tabular-nums;';
     barWrap.appendChild(bar);
     barWrap.appendChild(hpText);
     col.appendChild(nameEl);

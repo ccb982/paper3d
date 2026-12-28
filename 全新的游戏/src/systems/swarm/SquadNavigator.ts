@@ -140,9 +140,10 @@ export class SquadNavigator {
     const step = canSegment(t,x,z,tx,tz);
     if (!step.ok) return false;
     // 同一连通区也可能只能绕山返回。稳守时不允许邻居把射手推下坡。
-    if (settling && !next) {
+    // 挤开队友时没有寻路目标。即使上下层由远处的盘山路连通，也不能被横向挤下断崖。
+    if (!next) {
       const back = canSegment(t,tx,tz,x,z);
-      if (!back.ok || step.climb || back.climb) return false;
+      if (!back.ok || (settling && (step.climb || back.climb))) return false;
     }
     if (t.regionAt(x,z) === t.regionAt(tx,tz)) return true;
     return !!next && t.reachable(tx,tz,next.x,next.z);

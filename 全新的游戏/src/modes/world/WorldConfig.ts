@@ -57,9 +57,6 @@ export const TURRET_MUZZLE_Y = 1.2;
 /** ★ 祖宗弹命中伤害 = max(下限, 主角攻击力 × 系数)，结算后立即落地生成祖宗 */
 export const SENTINEL_IMPACT_MIN_DAMAGE = 8;
 export const SENTINEL_IMPACT_ATK_RATIO = 0.8;
-/** ★ 祖宗弹伤害 = max(下限, 主角攻击力 × 系数)（与无人机同口径：友军随主角强度） */
-export const SENTINEL_MIN_DAMAGE = 8;
-export const SENTINEL_ATK_RATIO = 1.0;
 /** ★ 祖宗自动挖矿：索矿半径（米；无敌人时随机打铁/水/地面） */
 export const SENTINEL_MINE_RANGE = 22;
 /** ★ 留存祖宗唤醒：玩家接近半径（米；休眠祖宗进入 10m → 启用 + 入队友列表） */

@@ -5,9 +5,11 @@ import { Buffer } from 'node:buffer';
 const source = String.raw`
 import assert from 'node:assert/strict';
 import { createNewSession } from './src/core/Session';
+import {connectRelay,weaponCost,dailyWeaponLimit} from './src/core/Production';
+import {shipAllySupport,resolveAllyDamage,allySupportMultiplier} from './src/systems/ally/AllyProgression';
 import { SaveSystem } from './src/core/SaveSystem';
 import { eventBus } from './src/core/EventBus';
-import { ShipTech, SHIP_TECH, settleShipDay } from './src/systems/ship/ShipTech';
+import { ShipTech, SHIP_TECH, SHIP_TECH_BRANCHES, shipTechBranch, settleShipDay } from './src/systems/ship/ShipTech';
 import { applyShipDamage, reviveShip } from './src/systems/ship/ShipState';
 import { CraftingManager } from './src/systems/inventory/CraftingManager';
 import { ItemManager } from './src/systems/inventory/ItemManager';
@@ -36,6 +38,24 @@ function fixture(s = createNewSession(37), baseAvailable = true) {
 function fund({items}) {
   for (const id of new Set(SHIP_TECH.flatMap(n => n.cost.map(c => c.itemId)))) items.addItem('ship', id, 500);
 }
+// Fresh run: the four basic recipes have no technology prerequisite.
+const basics=fixture();const b=basics.s;
+for(const id of ['raw_rock','wood','flower','sugar','berry','herb','iron_grain','device'])basics.items.addItem('ship',id,100);
+b.production.weapon=0;b.production.utility=0;
+for(const id of ['tumu_laojie','sugar','gummy_honey_candy','frostnova_spicy_candy'])assert.equal(basics.craft.inspect(id).locked,false,id);
+for(const id of ['tumu_laojie','sugar'])assert.equal(basics.craft.craft(id,'player','player'),true,id);
+assert.equal(b.production.weapon,0);assert.equal(b.production.utility,0);
+assert.equal(basics.craft.craft('gummy_honey_candy','player','player'),false);
+assert.equal(basics.craft.craft('frostnova_spicy_candy','player','player'),false);
+assert.equal(basics.craft.inspect('kaltsit_drone').locked,true);
+b.ship.techTree.push('drone_workshop');
+assert.equal(basics.craft.craft('kaltsit_drone','player','player'),true);
+assert.equal(b.production.weapon,0);assert.equal(b.production.utility,0);
+b.production.weapon=2;
+assert.equal(basics.craft.craft('gummy_honey_candy','player','player'),true);
+assert.equal(basics.craft.craft('frostnova_spicy_candy','player','player'),true);
+assert.equal(b.production.weapon,0);
+writes=0;
 const events = [];
 eventBus.on('tech_unlock', ({nodeId}) => {
   assert.ok(JSON.parse(saved).ship.techTree.includes(nodeId));
@@ -48,6 +68,8 @@ assert.equal(tech.install('unknown').ok, false);
 assert.equal(tech.install('assembly').ok, false);
 assert.equal(fixture(s, false).tech.install('keel').ok, false);
 assert.equal(writes, 0);
+assert.equal(tech.install('keel').ok,false);
+for(const c of SHIP_TECH[0].cost){const missing=c.count-items.countTotal(c.itemId);if(missing>0)items.addItem('ship',c.itemId,missing);}
 assert.equal(tech.install('keel').ok, true);
 assert.equal(s.ship.hp, 1200);
 assert.equal(items.countTotal('iron_grain'), 0);
@@ -60,8 +82,9 @@ assert.equal(writes, 1);
 fund(fresh);
 items.addItem('player', 'cover', 1);
 assert.equal(print.choose('cover'), false);
-assert.ok(craft.getAvailableRecipes('ship').some(r => r.id === 'cover'));
-assert.equal(craft.inspect('cover').locked, true);
+assert.ok(!craft.getAvailableRecipes('ship').some(r => r.id === 'cover'));
+assert.equal(craft.printPermit('cover').limit,0);
+assert.equal(craft.print([], 'cover', 1),false);
 assert.equal(craft.craft('cover','player','player'), false);
 assert.equal(craft.canCraft('yuandeng','player'), false);
 assert.equal(tech.install('foundry').ok, true);
@@ -69,20 +92,63 @@ assert.equal(items.countTotal('cover'), 1);
 assert.equal(tech.balance, 2);
 assert.equal(tech.install('assembly').ok, true);
 assert.equal(items.countTotal('yuandeng'), 0);
-assert.equal(tech.level, 4);
+assert.equal(tech.level, 3);
 assert.equal(tech.install('shield').ok, false); // 等级高也不能跳过装甲
-assert.equal(tech.install('tanks').ok, false);
+assert.equal(tech.inspect(SHIP_TECH.find(n=>n.id==='tanks')).locked,false); // fuel tree does not require cargo
 assert.equal(tech.install('plating').ok, true);
 assert.equal(tech.install('shield').ok, true);
 assert.equal(tech.install('cargo').ok, true);
 assert.equal(tech.install('tanks').ok, true);
+assert.equal(craft.inspect('kaltsit_drone').locked,true);
+assert.equal(craft.inspect('hair_dryer').locked,true);
+assert.equal(tech.install('support_link').ok,true);
+assert.equal(craft.inspect('kaltsit_drone').locked,true); // ship support never unlocks equipment
+assert.equal(tech.install('drone_workshop').ok,true);
+assert.equal(craft.inspect('kaltsit_drone').locked,false);
+assert.equal(tech.install('field_workshop').ok,false);
+assert.equal(tech.install('support_array').ok,false);
+assert.equal(tech.inspect(SHIP_TECH.find(n=>n.id==='field_workshop')).relayLocked,true);
+const issued=s.production.issued;
+assert.equal(connectRelay(s,'0,0',()=>true),true);
+assert.equal(tech.install('field_workshop').ok,true);
+assert.equal(tech.install('support_array').ok,true);
+assert.equal(craft.inspect('hair_dryer').locked,false);
+assert.equal(craft.inspect('washing_machine').perBatch,2);
+assert.equal(craft.inspect('gummy_honey_candy').locked,false);
+assert.equal(craft.inspect('frostnova_spicy_candy').locked,false);
+assert.equal(craft.inspect('kaltsit_drone').perBatch,0);
+assert.equal(tech.install('training_lab').ok,true);
+assert.equal(tech.install('stimulant_lab').ok,true);
+assert.equal(craft.inspect('gummy_honey_candy').perBatch,1);
+assert.equal(craft.inspect('frostnova_spicy_candy').perBatch,1);
+assert.equal(tech.install('advanced_sync').ok,false);
+for(const key of ['0,1','1,0','1,1'])assert.equal(connectRelay(s,key,()=>true),true);
+assert.equal(dailyWeaponLimit(s.production),6);
+assert.equal(s.production.issued,issued);
+assert.equal(tech.install('advanced_sync').ok,true);
+for(const c of SHIP_TECH.find(n=>n.id==='support_network').cost){const missing=c.count-items.countTotal(c.itemId);if(missing>0)items.addItem('ship',c.itemId,missing);}
+assert.equal(tech.install('support_network').ok,true,tech.inspect(SHIP_TECH.find(n=>n.id==='support_network')).reason);
+const at={x:0,z:0},far={x:100,z:0},ids=s.ship.techTree;
+assert.deepEqual(shipAllySupport(ids),{radius:70,bonus:2.75,coreFraction:.7});
+for(const id of ['kaltsit_drone','zuzong','turret_washer','turret_dryer']){
+ assert.equal(resolveAllyDamage(id,10,ids,far,at),resolveAllyDamage(id,10000,ids,far,at));
+ assert.ok(resolveAllyDamage(id,10,ids,at,at)>resolveAllyDamage(id,10,ids,far,at));
+ assert.equal(resolveAllyDamage(id,10,ids,at,null),resolveAllyDamage(id,10,ids,far,at));
+}
+assert.equal(resolveAllyDamage('turret_merged',10000,[],far,at),14);
+assert.equal(resolveAllyDamage('turret_merged',100,ids,far,at),65);
+assert.equal(resolveAllyDamage('turret_merged',100,ids,at,at),244);
+assert.equal(allySupportMultiplier(shipAllySupport(ids),{x:70,z:0},at),1);
+assert.ok(allySupportMultiplier(shipAllySupport(ids),{x:60,z:0},at)>1&&allySupportMultiplier(shipAllySupport(ids),{x:60,z:0},at)<3.75);
+
 assert.equal(s.inventories.ship.length, 10);
 assert.equal(s.inventories.ship[9].length, 10);
 assert.notEqual(s.inventories.ship[8], s.inventories.ship[9]);
 assert.deepEqual(tech.stats,{maxHp:1200, armor:8, shield:350, fuelMax:90, cargo:100});
 assert.deepEqual(s.player, playerBefore);
-assert.equal(writes, SHIP_TECH.length);
-assert.deepEqual(events, SHIP_TECH.map(n=>n.id));
+const installedCount=s.ship.techTree.length;
+assert.equal(writes,installedCount);
+assert.deepEqual(events,s.ship.techTree);
 assert.equal(applyShipDamage(s,400),42);
 assert.equal(s.ship.hp,1158);
 settleShipDay(s);
@@ -94,10 +160,11 @@ assert.equal(s.ship.fuel,90);
 assert.equal(s.ship.hp,1200);
 
 // 整批支付、材料不足、满包、制造后存档错误，以及多产出按件扣款。
+for(const id of ['iron_grain','raw_rock','wood','device'])items.addItem('ship',id,100);
 const before = JSON.stringify(s);
-for(const n of [0,-1,1.1,NaN,Infinity,3]) assert.equal(craft.craft('cover','player','player',n),false);
+for(const n of [0,-1,1.1,NaN,Infinity,3]) assert.equal(craft.craft('yuandeng','player','player',n),false);
 assert.equal(JSON.stringify(s),before);
-assert.equal(craft.inspect('cover').max,2);
+assert.equal(craft.craft('cover','player','player'),false);
 assert.equal(craft.inspect('yuandeng').max,1);
 const full = fixture(structuredClone(s));
 for(const row of full.s.inventories.player) row.fill({itemId:'wood',stackSize:1});
@@ -109,16 +176,18 @@ const oldError=console.error;
 try {
   console.error=()=>{};
   blocked = true;
-  assert.equal(craft.craft('cover','player','player'),false);
+  assert.equal(craft.craft('yuandeng','player','player'),false);
   assert.equal(JSON.stringify(s),before);
   const third = fixture(structuredClone(s));
   third.print.paid = 2;
-  assert.equal(third.print.choose('cover'),true);
+  third.items.addItem('player','yuandeng',1);
+  const printBefore=structuredClone(third.s);
+  assert.equal(third.print.choose('yuandeng'),true);
   third.print.prices = [{itemId:'wood',unit:1}];
   third.print.quantity = 1;
   assert.equal(third.print.pay(),'full');
   assert.equal(third.print.paid,2);
-  assert.deepEqual(third.s,s);
+  assert.deepEqual(third.s,printBefore);
   const denied = fixture();
   denied.s.ship.techTree.push('keel');
   fund(denied);
@@ -127,18 +196,21 @@ try {
     assert.equal(denied.tech.install(id).ok,false);
     assert.deepEqual(denied.s,initial);
   }
-  assert.equal(events.length,SHIP_TECH.length);
+  assert.equal(events.length,installedCount);
 } finally { blocked = false; console.error=oldError; }
-const output = recipes.recipes.find(r=>r.id==='cover').output;
+const output = recipes.recipes.find(r=>r.id==='yuandeng').output;
+s.production.utility=4;
 output.count=2;
-assert.equal(craft.inspect('cover').max,1);
-assert.equal(craft.craft('cover','player','player',2),false);
-assert.equal(craft.craft('cover','player','player'),true);
+assert.equal(craft.inspect('yuandeng').max,1);
+assert.equal(craft.craft('yuandeng','player','player',2),false);
+assert.equal(craft.craft('yuandeng','player','player'),true);
 output.count=1;
-assert.equal(items.countTotal('cover'),3);
+assert.equal(items.countTotal('yuandeng'),2);
+assert.equal(items.countTotal('cover'),1);
 assert.equal(tech.balance,0);
-assert.ok(craft.inspect('cover').reasons.includes('功能配额不足'));
+assert.ok(craft.inspect('yuandeng').reasons.includes('功能配额不足'));
 assert.equal(print.choose('cover'),false);
+assert.equal(craft.craft('cover','player','player'),false);
 assert.equal(craft.craft('yuandeng','player','player'),false);
 assert.equal(craft.craft('tumu_laojie','player','player'),true);
 assert.equal(tech.balance,0);
@@ -149,8 +221,9 @@ day2.s.meta.day++;
 settleShipDay(day2.s);settleShipDay(day2.s);
 assert.equal(day2.s.ship.shield,350);
 assert.equal(day2.tech.balance,config.utilityPerDay);
+for(const id of ['iron_grain','device'])day2.items.addItem('ship',id,100);
 assert.equal(day2.craft.craft('yuandeng','player','player'),true);
-assert.equal(day2.items.countTotal('yuandeng'),1);
+assert.equal(day2.items.countTotal('yuandeng'),3);
 assert.equal(day2.tech.balance,0);
 const back=fixture(SaveSystem.load());
 settleShipDay(back.s);
@@ -160,7 +233,7 @@ assert.equal(back.s.inventories.ship.length,10);
 assert.equal(back.s.ship.maxHp,1200);
 assert.equal(back.s.ship.armor,8);
 assert.equal(back.s.ship.fuelMax,90);
-assert.equal(back.items.countTotal('yuandeng'),1);
+assert.equal(back.items.countTotal('yuandeng'),3);
 for (let i=0;i<2;i++) {
   back.s.meta.day++;
   settleShipDay(back.s);
@@ -169,20 +242,21 @@ assert.equal(back.tech.balance,4);
 
 // 有偿印刷与转盘损坏只在产出成功后扣相同配额。
 const order = back.print;
-assert.equal(order.choose('cover'),true);
+assert.equal(order.choose('cover'),false);
+assert.equal(order.choose('yuandeng'),true);
 order.quantity=5;order.prices=[{itemId:'wood',unit:1}];
 assert.equal(order.pay(),'invalid');
 assert.equal(order.breakWheel(),'leave');
-order.quantity=2;
+order.quantity=1;
 assert.equal(order.pay(),'ok');
 assert.equal(back.tech.balance,2);
-assert.equal(back.items.countTotal('cover'),5);
+assert.equal(back.items.countTotal('cover'),1);
 assert.equal(order.choose('yuandeng'),true);
 order.quantity=1;order.prices=[{itemId:'berry',unit:1}];
 assert.equal(order.breakWheel(),'broken');
 assert.equal(order.breakWheel(),'broken');
 assert.equal(back.tech.balance,0);
-assert.equal(back.items.countTotal('yuandeng'),2);
+assert.equal(back.items.countTotal('yuandeng'),5);
 
 const normal=fixture();
 normal.items.addItem('player','tumu_laojie',1);
@@ -220,11 +294,38 @@ for (const n of SHIP_TECH) {
   total+=vertices(g);
   disposeObject(g);
 }
-const all=meshes(s.ship.techTree);
+const all=meshes(SHIP_TECH.map(n=>n.id));
 assert.equal(vertices(all),total);
 assert.equal(all.children.length,2);
 disposeObject(all);
-console.log('PASS ship-tech: 7 upgrades, save/rollback, crafting/printing, day transitions, legacy saves, 3D modules');
+// Every branch starts independently and has three meaningful upgrades.
+assert.equal(SHIP_TECH_BRANCHES.length,8);
+assert.equal(SHIP_TECH.length,24);
+for(const branch of SHIP_TECH_BRANCHES){
+ const branchNodes=shipTechBranch(branch);
+ assert.equal(branchNodes.length,3,branch);
+ const b=fixture(),p0=structuredClone(b.s.player);
+ for(const key of ['0,0','0,1','1,0','1,1'])connectRelay(b.s,key,()=>true);
+ for(const n of branchNodes){
+  for(const c of n.cost)b.items.addItem('ship',c.itemId,c.count);
+  assert.equal(b.tech.install(n.id).ok,true,branch+' '+n.id);
+ }
+ assert.equal(b.tech.branchLevel(branch),3);
+ assert.equal(b.s.ship.techTree.length,3);
+ assert.ok(b.s.ship.techTree.every(id=>branchNodes.some(n=>n.id===id)));
+ assert.deepEqual(b.s.player,p0);
+ for(const n of SHIP_TECH.filter(n=>n.branch!==branch&&n.requires===null))assert.equal(b.tech.inspect(n).locked,false);
+}
+const migration=createNewSession(91);
+delete migration.ship.techTreeVersion;migration.ship.techTree=['support_link','field_workshop','advanced_sync','assembly'];
+const pre={...migration.ship,techTree:undefined,techTreeVersion:undefined};const ledger=structuredClone(migration.production);
+SaveSystem.sanitize(migration);SaveSystem.sanitize(migration);
+assert.ok(['drone_workshop','support_array','support_network','training_lab','stimulant_lab'].every(id=>migration.ship.techTree.includes(id)));
+assert.equal(new Set(migration.ship.techTree).size,migration.ship.techTree.length);
+assert.deepEqual({...migration.ship,techTree:undefined,techTreeVersion:undefined},pre);
+assert.deepEqual(migration.production,ledger);
+console.log('PASS independent eight trees / 24 nodes, purchase isolation and one-time migration');
+console.log('PASS ship-tech: progression upgrades, localized support, fixed damage, relay gates, late scaling, save/rollback, crafting/printing, day transitions, legacy saves, 3D modules');
 `;
 const {outputFiles}=await build({stdin:{contents:source,resolveDir:process.cwd(),sourcefile:'ship-tech-test.ts'},bundle:true,platform:'node',format:'esm',write:false});
 try {

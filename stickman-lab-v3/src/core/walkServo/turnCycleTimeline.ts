@@ -41,6 +41,13 @@ export interface TurnCycleTimelineInput {
   swingTargetYaw?: number;
   /** load 目标/支撑范围取实测摆动脚（落地后从实测边界重规划 load 相位）。 */
   loadToMeasuredSwing?: boolean;
+  /** load 起点取实测 XCoM（落地瞬间的 COM+vel/ω），而不是旧支撑脚脚心：
+   *  避免 swing 期 COM 已有偏移时，load 参考突然回拉到旧脚心、骨盆 IK 反向拉拽。 */
+  loadFromMeasuredXcom?: boolean;
+  /** load 起点带实测 XCoM 初速度的权重（0=标准 smoothstep；0.4~0.6 减少起步跟踪误差）。 */
+  loadInitialXcomVelGain?: number;
+  /** 周期目标步宽（m，缺省用实测脚间距；引擎给固定值避免落地误差导致步宽逐周期塌缩）。 */
+  targetWidth?: number;
 }
 
 export interface TimelinePhase {
@@ -141,7 +148,9 @@ export function planTurnCycleTimeline(inp: TurnCycleTimelineInput): TurnCycleTim
     com: inp.com,
     stanceSupport: stanceBounds,
     swingTargetYaw,
-    width: Math.hypot(stanceFoot.footX - swingFoot.footX, stanceFoot.footZ - swingFoot.footZ),
+    width: inp.targetWidth && inp.targetWidth > 0.05
+      ? inp.targetWidth
+      : Math.hypot(stanceFoot.footX - swingFoot.footX, stanceFoot.footZ - swingFoot.footZ),
   });
 
   // 落地时 XCoM：在 transfer+swing 期间支撑脚 CoP 近似在支撑脚脚心。
@@ -166,27 +175,55 @@ export function planTurnCycleTimeline(inp: TurnCycleTimelineInput): TurnCycleTim
   };
   const newCenter = { x: tx, z: tz };
 
-  // 双脚公共 AZR（两脚 CWC 的凸包）；load 反推 CoP 必须留在内缩后的 AZR 里。
-  const azrPoly = convexHullXZ([...cornerPts(stanceBounds), ...cornerPts(nextSupportBounds)]);
-  const halfOf = (b: Bounds2D): number => 0.5 * Math.min(b.maxX - b.minX, b.maxZ - b.minZ);
-  const effMargin = Math.min(margin, 0.4 * Math.min(halfOf(stanceBounds), halfOf(nextSupportBounds)));
-  const stanceInset = insetBounds(stanceBounds, effMargin);
-  const stancePoly = cornerPts(stanceInset);
-  const azrInset = convexHullXZ([...cornerPts(insetBounds(stanceBounds, effMargin)), ...cornerPts(insetBounds(nextSupportBounds, effMargin))]);
+  // 实际接触多边形（优先 Stage0 supportPolygon；缺省退回 CWC 矩形）：
+  // 转向时脚是旋转的，只用世界轴 AABB 会把对角虚大/边角高估，load CoP 可行性必须按真实凸包算。
+  const polyOfFoot = (f: Stage0FootState): Array<{ x: number; z: number }> => {
+    if (Array.isArray(f.supportPolygon) && f.supportPolygon.length >= 3) {
+      return f.supportPolygon.map((q) => ({ x: q.x, z: q.z }));
+    }
+    return cornerPts(footBounds(f));
+  };
+  const stancePoly = polyOfFoot(stanceFoot);
+  const targetPoly = polyOfFoot(swingFoot).map((p) => ({ x: p.x + (tx - swingFoot.footX), z: p.z + (tz - swingFoot.footZ) }));
+  // 双脚公共 AZR（两脚实际接触多边形凸包）；load 反推 CoP 必须留在内缩 margin 后的 AZR 里。
+  const azrPoly = convexHullXZ([...stancePoly, ...targetPoly]);
+  const azrInset = azrPoly;
+  const effMargin = margin;
 
   const omega = lipmOmega(inp.comY);
-  const dVec = { x: newCenter.x - stanceCenter.x, z: newCenter.z - stanceCenter.z };
+  const xcom0 = xcomPoint(inp.com, inp.comY);
+  const loadStart = inp.loadFromMeasuredXcom ? xcom0 : stanceCenter;
+  const dVec = { x: newCenter.x - loadStart.x, z: newCenter.z - loadStart.z };
   const dLen = Math.hypot(dVec.x, dVec.z);
+  const ux = dLen > 1e-9 ? dVec.x / dLen : 0;
+  const uz = dLen > 1e-9 ? dVec.z / dLen : 0;
+  // load 起点 XCoM 速度（用实测 COM 速度近似 xcomDot = v + a/ω ≈ v）；限幅避免起点 CoP 越界。
+  const v0g = Math.max(0, inp.loadInitialXcomVelGain ?? 0.4);
+  const v0d = inp.loadFromMeasuredXcom && dLen > 1e-9
+    ? clamp(((inp.com.vx ?? 0) * ux + (inp.com.vz ?? 0) * uz) * v0g, -0.08, 0.08)
+    : 0;
+  // 五次 Hermite：p(0)=0, p'(0)=m0, p''(0)=0, p(1)=dLen, p'(1)=0, p''(1)=0。
+  // m0=0 退化为标准 smoothstep；非零 m0 让参考以实测初速起步、平滑收敛到新支撑脚脚心。
+  const hermite = (u: number, d: number, m0: number): { p: number; dp: number } => {
+    const c3 = 10 * d - 6 * m0, c4 = 8 * m0 - 15 * d, c5 = 6 * d - 3 * m0;
+    const u2 = u * u;
+    return {
+      p: m0 * u + c3 * u2 * u + c4 * u2 * u2 + c5 * u2 * u2 * u,
+      dp: m0 + 3 * c3 * u2 + 4 * c4 * u2 * u + 5 * c5 * u2 * u2,
+    };
+  };
   const loadCopAt = (T: number, u: number): { x: number; z: number } => {
-    const s = smooth(u);
-    const a = s - dsmooth(u) / (Math.max(0.05, T) * omega);
-    return { x: stanceCenter.x + dVec.x * a, z: stanceCenter.z + dVec.z * a };
+    const t = Math.max(0.05, T);
+    const h = hermite(u, dLen, v0d * t);
+    const a = h.p - h.dp / (omega * t);
+    return { x: loadStart.x + ux * a, z: loadStart.z + uz * a };
   };
   const loadFeasibleAt = (T: number): boolean => {
     if (dLen < 1e-4) return true;
-    const n = 64;
+    if (azrPoly.length < 3) return false;
+    const n = 72;
     for (let i = 0; i <= n; i++) {
-      if (azrMargin(loadCopAt(T, i / n), azrInset) < -1e-6) return false;
+      if (azrMargin(loadCopAt(T, i / n), azrPoly) < effMargin - 1e-6) return false;
     }
     return true;
   };
@@ -204,7 +241,6 @@ export function planTurnCycleTimeline(inp: TurnCycleTimelineInput): TurnCycleTim
     { phase: 'swing', t0: tTransfer, t1: tTransfer + tSwing, supportSide: inp.stance, xcomGoal: stanceCenter },
     { phase: 'load', t0: tTransfer + tSwing, t1: total, supportSide: inp.swing, xcomGoal: newCenter },
   ];
-  const xcom0 = xcomPoint(inp.com, inp.comY);
   const yaw0 = inp.bodyYaw;
   const yaw1 = inp.bodyYaw + dirSign * Math.abs(inp.stepYaw);
 
@@ -224,10 +260,10 @@ export function planTurnCycleTimeline(inp: TurnCycleTimelineInput): TurnCycleTim
     } else if (ph.phase === 'swing') {
       xi = { x: stanceCenter.x, z: stanceCenter.z };
     } else {
-      const s = smooth(phaseU);
-      const ds = dur > 1e-9 ? dsmooth(phaseU) / dur : 0;
-      xi = { x: mix(stanceCenter.x, newCenter.x, s), z: mix(stanceCenter.z, newCenter.z, s) };
-      dxi = { x: dVec.x * ds, z: dVec.z * ds };
+      const durL = Math.max(0.05, dur);
+      const h = hermite(phaseU, dLen, v0d * durL);
+      xi = { x: loadStart.x + ux * h.p, z: loadStart.z + uz * h.p };
+      dxi = { x: ux * h.dp / durL, z: uz * h.dp / durL };
     }
     const rawCop = { x: xi.x - dxi.x / omega, z: xi.z - dxi.z / omega };
     const copRef = ph.phase === 'load'

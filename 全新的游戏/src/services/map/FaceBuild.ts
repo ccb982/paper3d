@@ -204,9 +204,6 @@ export const PATCH_COLOR: [number, number, number] = [0.62, 0.52, 0.42]; // 乘�
  *  小数层平滑过渡（坑越深越焦，坑口→坑心渐变）；封顶防无限修补全黑。 */
 export const PATCH_COLOR_MAX_LAYERS = 5;
 const PATCH_SLOPE_CELLS = 1;   // 坡面宽度（m，一个 coarse cell；坑缘平滑坡降距离）
-const WALL_FLUSH_EPS = 0.002;  // 壁两侧表面视为等高的容差（m）。★ 只收浮点噪声级：
-                               // 真实地形哪怕 3~5mm 的高台棱也是可见侧壁，剔除会使其消失
-                               // （2026-09-05 用户：微小高差地面补丁后侧壁不应消失）。
 
 /** ★ 跨 chunk 层数查询：世界 1m cell 下标 → 层数（未加载/无数据 = 0）。
  *  包络场/深度场/补丁判定经此读邻 chunk，替代"出界=虚拟 0"的 seam 语义。 */
@@ -275,8 +272,20 @@ export function envelopeLevelAt(
   }
   if (own === 0) return 0;
   const fx = px - lx, fz = pz - lz;
+  const ox = cx * chunkSize, oz = cz * chunkSize;
+  // At an integer corner all four incident cells own the same vertex.
+  // The four original rays miss the diagonally opposite cell. Cap by that
+  // cell as well: otherwise a three-quadrant pit lowers the pristine fourth
+  // chunk's corner by up to N*PATCH_DEPTH, leaving a genuine opening.
   let best = own;
-  const ox = cx * chunkSize, oz = cz * chunkSize; // 本 chunk 世界 cell 原点
+  if (fx === 0 && fz === 0) {
+    const dx = lx - 1, dz = lz - 1;
+    const diagonal = dx >= 0 && dz >= 0 && dx < chunkSize && dz < chunkSize
+      ? levels[dz * chunkSize + dx]
+      : (levelAt?.(ox + dx, oz + dz) ?? 0);
+    best = Math.min(best, diagonal);
+    if (best === 0) return 0;
+  }
   const gx0 = ox + lx, gz0 = oz + lz;             // p 所在世界 cell 下标
   const edge = { px: chunkSize - px, nx: px, pz: chunkSize - pz, nz: pz };
   const maxK = chunkSize * 4; // 安全上限（W 剪枝后实际远小于此）
@@ -534,9 +543,9 @@ export function topFineCells(table: FaceTable, src: BlockSource): Uint8Array {
   //   直线 > SLIT_EPS → 该 coarse cell 并入 fine（角脊弯曲贴近共享边端点的
   //   漏判区正是细缝源）。迭代至稳定；块边界/chunk 边界的边由墙封，跳过。
   //   并入 cell 的新边可能又弯曲 → 下一轮再查；弯曲集群有限，轮数小。
-  const wFine = weldOut(table, src, weldFine);
-  const out = new Uint8Array(N * N);
-  for (let i = 0; i < out.length; i++) out[i] = wFine[i] | bevelOut[i];
+  const combined = new Uint8Array(N * N);
+  for (let i = 0; i < combined.length; i++) combined[i] = weldFine[i] | bevelOut[i];
+  const out = weldOut(table, src, combined);
   fineCache.set(table, out);
   return out;
 }
@@ -550,45 +559,50 @@ export function topFineCells(table: FaceTable, src: BlockSource): Uint8Array {
  * 不符 → 交界开口。把「补丁 cell + 外扩 1 圈」全部并入 fine 后，坑内坡面与坑口交界
  * 全细分、粗细分界只落在深度/表面恒直的边上 → 弦与曲线重合，无缝隙。
  */
+const patchedFineCache = new WeakMap<PatchOverlay, {table: FaceTable; fine: Uint8Array}>();
 export function topFineCellsFor(table: FaceTable, src: BlockSource, patch?: PatchOverlay): Uint8Array {
   const base = topFineCells(table, src);
   if (!patch) return base;
+  const cached = patchedFineCache.get(patch);
+  if (cached?.table === table) return cached.fine;
   const out = new Uint8Array(base);
+  const newlyFine: number[] = [];
   for (let lz = 0; lz < N; lz++) {
     for (let lx = 0; lx < N; lx++) {
       if (!patch.isPatched(lx, lz)) continue;
       for (let dz = -1; dz <= 1; dz++) {
         for (let dx = -1; dx <= 1; dx++) {
           const nx2 = lx + dx, nz2 = lz + dz;
-          if (nx2 >= 0 && nz2 >= 0 && nx2 < N && nz2 < N) out[nz2 * N + nx2] = 1;
+          if (nx2 >= 0 && nz2 >= 0 && nx2 < N && nz2 < N) {
+            const idx = nz2 * N + nx2;
+            if (!out[idx]) { out[idx] = 1; newlyFine.push(idx); }
+          }
         }
       }
     }
   }
-  return out;
+  // New fine cells also expose the original bevel/ramp profile. Reuse the
+  // same edge-conformity propagation as the pristine mesh, not just a fixed
+  // one-cell halo. Cached for this immutable build snapshot (top/wall/physics).
+  const fine = newlyFine.length ? weldOut(table, src, out, newlyFine) : base;
+  patchedFineCache.set(patch, {table, fine});
+  return fine;
 }
 
-/** 混合边偏离直线阈值（m）：低于此的折线/弦差不可见 */
-const SLIT_EPS = 0.004;
+/** Mixed edges in the same 4m block must be geometrically identical. */
+const SLIT_EPS = 1e-7;
 
 /** weld fine 集 → 逐边扩张至无弯曲混合边 */
 function weldOut(
   table: FaceTable,
   src: BlockSource,
   seed: Uint8Array,
+  newlyFine?: number[],
 ): Uint8Array {
   const f = seed.slice();
   const N2 = N;
   const at = (lx: number, lz: number) =>
     lx >= 0 && lz >= 0 && lx < N2 && lz < N2 && f[lz * N2 + lx] === 1;
-  // 视角块 = 共享边两侧 cell 的公共块（仅块内边才有公共块）
-  const sameViewEdgeFine = (lx: number, lz: number, dir: number): boolean => {
-    // dir 0/1 = 东/西邻（竖边），2/3 = 南/北邻（横边）
-    if (dir === 0) return (lx + 1) % 4 !== 0 && at(lx + 1, lz);
-    if (dir === 1) return lx % 4 !== 0 && at(lx - 1, lz);
-    if (dir === 2) return (lz + 1) % 4 !== 0 && at(lx, lz + 1);
-    return lz % 4 !== 0 && at(lx, lz - 1);
-  };
   const edgeDeviation = (lx: number, lz: number, dir: number): number => {
     // 本 cell(coarse) 视角；共享边两 cell 同块 → 同视角
     const vbx = table.cx * BPS + Math.floor(lx / 4);
@@ -602,7 +616,9 @@ function weldOut(
     const yA = topYView(table, src, vbx, vbz, ax, az);
     const yB = topYView(table, src, vbx, vbz, bx2, bz2);
     let worst = 0;
-    const FS = getFineS();
+    // Use the finest supported grid even when building the far/physics LOD;
+    // the same mask must describe both resolutions.
+    const FS = FINE_S_NEAR;
     for (let k = 1; k < FS; k++) {
       const t = k / FS;
       const yE = topYView(table, src, vbx, vbz,
@@ -611,22 +627,23 @@ function weldOut(
     }
     return worst;
   };
-  for (let iter = 0; iter < 16; iter++) {
-    let changed = false;
-    for (let lz = 0; lz < N2; lz++) {
-      for (let lx = 0; lx < N2; lx++) {
-        if (at(lx, lz)) continue;
-        for (let dir = 0; dir < 4; dir++) {
-          if (!sameViewEdgeFine(lx, lz, dir)) continue;
-          if (edgeDeviation(lx, lz, dir) > SLIT_EPS) {
-            f[lz * N2 + lx] = 1;
-            changed = true;
-            break;
-          }
-        }
-      }
+  // Only follow the boundary of actually promoted fine cells. A base
+  // mask is already closed, so damage starts from its new fine halo instead
+  // of repeatedly re-scanning all pristine terrain.
+  const queue = newlyFine ? newlyFine.slice() : [];
+  if (!newlyFine) for (let c = 0; c < f.length; c++) if (f[c]) queue.push(c);
+  for (let i = 0; i < queue.length; i++) {
+    const c = queue[i], x = c % N2, z = Math.floor(c / N2);
+    for (let dir = 0; dir < 4; dir++) {
+      const nx = x + DIRS[dir].dx, nz = z + DIRS[dir].dz;
+      if (nx < 0 || nz < 0 || nx >= N2 || nz >= N2 || at(nx, nz)) continue;
+      // Different 4m blocks have their own structural skirts.
+      if ((nx >> 2) !== (x >> 2) || (nz >> 2) !== (z >> 2)) continue;
+      if (edgeDeviation(nx, nz, dir ^ 1) <= SLIT_EPS) continue;
+      const next = nz * N2 + nx;
+      f[next] = 1;
+      queue.push(next);
     }
-    if (!changed) break;
   }
   return f;
 }
@@ -909,14 +926,14 @@ export function emitWallSide(
     //   坑内保留的台阶壁两侧同减 → 台阶差保持，轮廓完整不空洞）
     const top = topYView(table, src, bx, bz, gx, gz)
       - (P ? P.depthOf(gx, gz) : 0);
-    // 邻视角（节点 + 下一节点 max，供本段底沿用）
+    // 邻视角（节点 + 下一节点 min，供本段底沿用）
     const nx2 = i < m - 1 ? nodes[i + 1] : s;
     const ngx2 = ax + (bx2 - ax) * (nx2 / 4), ngz2 = az + (bz2 - az) * (nx2 / 4);
     // ★ 底沿参照 = 深度场修正后的最终面：邻侧若是补丁坑内，原面已被压低 depth，
     //   若仍用原面定底，"埋入地下防破面"的预防性保底长度（WALL_EPS+WALL_MIN_DEPTH）
     //   会相对新坑底被吃掉 → 坑底接缝可能露线/渗光（2026-09-05 用户：补丁侧壁
     //   也要留预防性侧壁长度）。两节点同减 depthOf（世界函数；坑外=0 不变）。
-    const nbTop = Math.max(
+    const nbTop = Math.min(
       surfaceHeightCore(src, nbx, nbz, gx, gz) - (P ? P.depthOf(gx, gz) : 0),
       surfaceHeightCore(src, nbx, nbz, ngx2, ngz2) - (P ? P.depthOf(ngx2, ngz2) : 0),
     );
@@ -926,29 +943,18 @@ export function emitWallSide(
     lzV[i] = gz - oz - HALF;
     wallU[i] = P ? Math.min(P.depthOf(gx, gz) / PATCH_DEPTH, PATCH_COLOR_MAX_LAYERS) : 0;
   }
-  // ★ 坑内隔断壁剔除：两侧都补丁 **且两侧表面在壁线处几乎等高（flush，埋在土里
-  //   看不见的平隔断）** 才剔除 → 连贯凹陷；若两侧存在台阶（可见崖壁/墙），壁段
-  //   必须保留并补丁化（顶沿随深度场下移），否则抽掉崖壁 = 打出空洞（void）。
+  // Do not drop a wall span just because its analytical endpoints are
+  // flush. Near/far LOD edges (or a neighbouring chunk being rebuilt)
+  // can have different piecewise-linear profiles between these points.
+  // The existing buried skirt closes that opening and keeps the physical
+  // partition's stable per-side quad layout intact. No extra mesh/pass.
   let vi = base;
   for (let i = 0; i < m - 1; i++) {
-    // 段起点/终点的世界坐标（flush 判定用）
-    const sa = nodes[i], sb = nodes[i + 1];
-    const gxa = ax + (bx2 - ax) * (sa / 4), gza = az + (bz2 - az) * (sa / 4);
-    const gxb = ax + (bx2 - ax) * (sb / 4), gzb = az + (bz2 - az) * (sb / 4);
-    if (P && patchedOwn(sa) && patchedNb(sa)) {
-      const fa = Math.abs(
-        topYView(table, src, bx, bz, gxa, gza) - topYView(table, src, nbx, nbz, gxa, gza),
-      );
-      const fb = Math.abs(
-        topYView(table, src, bx, bz, gxb, gzb) - topYView(table, src, nbx, nbz, gxb, gzb),
-      );
-      if (fa < WALL_FLUSH_EPS && fb < WALL_FLUSH_EPS) continue; // flush 平隔断 → 剔除
-      // 否则保留（台阶壁；顶沿已随深度场下移，轮廓完整）
-    }
+    const sa = nodes[i];
     // ★ 底 = 低侧基底 − EPS − 保底（埋入地下防破面）；
     //   weld 边全高：顶在坡顶棱 crest，底到低侧基底 → 坡面侧壁完整贴坡
-    const botA = Math.min(topV[i], lowV[i] - WALL_EPS - WALL_MIN_DEPTH);
-    const botB = Math.min(topV[i + 1], lowV[i + 1] - WALL_EPS - WALL_MIN_DEPTH);
+    const botA = Math.min(topV[i], lowV[i]) - WALL_EPS - WALL_MIN_DEPTH;
+    const botB = Math.min(topV[i + 1], lowV[i + 1]) - WALL_EPS - WALL_MIN_DEPTH;
     a.pos.push(lxV[i], topV[i], lzV[i], lxV[i + 1], topV[i + 1], lzV[i + 1],
       lxV[i + 1], botB, lzV[i + 1], lxV[i], botA, lzV[i]);
     const ownP2 = patchedOwn(sa);

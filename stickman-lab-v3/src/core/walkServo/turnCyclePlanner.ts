@@ -53,16 +53,14 @@ export function planTurnCycle(inp: TurnCycleInput): TurnCyclePlan {
   const width = clamp(inp.width && inp.width > 0.05 ? inp.width : measuredWidth, 0.12, 0.36);
   const nextBodyYaw = inp.bodyYaw + inp.direction * inp.stepYaw;
   const fx = Math.cos(nextBodyYaw), fz = -Math.sin(nextBodyYaw);
-  // 绕支撑脚旋转摆动向量：target = stance + R(±stepYaw)·(swing − stance)。
-  // 每周期脚间距（width）保持不变；交替换脚后脚位构成规则多边形轨道，
-  // 跑满 2π/stepYaw 个周期后严格回到起点（不依赖 center0/槽位/累计步号）。
-  // 不能用“绕双脚中点旋转”：那样每步宽度按 cos(stepYaw/2) 收缩、中点持续漂移。
-  const vx = inp.swingFoot.x - inp.stanceFoot.x, vz = inp.swingFoot.z - inp.stanceFoot.z;
-  const angle = inp.direction * inp.stepYaw;
-  const c = Math.cos(angle), sn = Math.sin(angle);
-  const rx = c * vx + sn * vz, rz = -sn * vx + c * vz;
-  let baseX = inp.stanceFoot.x + rx;
-  let baseZ = inp.stanceFoot.z + rz;
+  // 目标落点由“实测支撑脚 + 目标步宽 × 新朝向的侧向轴”给出（不是旋转摆动脚旧位置）：
+  //   left 脚 = 支撑脚 + width·leftAxis(newHeading)；right 脚 = 支撑脚 − width·leftAxis。
+  // 这样几何只依赖实际支撑脚与计划朝向，上一周期摆动脚的落地误差不会进入下一周期
+  //（否则误差随每步旋转累积，几周期后两脚会从并排歪成前后错位/宽度塌缩，load 变前倾）。
+  const sideLateral = inp.swingSide === 'l' ? 1 : -1;
+  const latX = Math.sin(nextBodyYaw), latZ = Math.cos(nextBodyYaw);
+  let baseX = inp.stanceFoot.x + sideLateral * width * latX;
+  let baseZ = inp.stanceFoot.z + sideLateral * width * latZ;
   const xcom = predictCom({ com: inp.com, comY: 0.93, headingYaw: nextBodyYaw }).xcom;
   if (inp.mode === 'arc' && (inp.forwardSpeed ?? 0) > 0) {
     // 行走转圈：脚落在当前 heading 切线的捕获点附近，并限制在可达前向 lead。

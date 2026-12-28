@@ -41,6 +41,7 @@ const CLIMB_LAND = 1.5;   // ★ 用户定：上坡点在坡面前 **2m**（再�
 /** ★ 爬坡位判定阈值（米，净升）：坡面（weld）净升超过此值 → 标"必须程序化爬坡" */
 const CLIMB_MARK_RISE = EDGE_CLIFF_BAND;
 import { BLOCK_SIZE, BLOCKS_PER_SIDE } from '../../../services/map/ChunkGenerator';
+import { REGION_CHUNKS } from '../../../services/map/WorldLandforms';
 
 const CELL = 4;
 /** 格↔块换算（CELL = BLOCK_SIZE = 4 → 1:1 对齐） */
@@ -94,15 +95,18 @@ export class PassTable {
   private bIz = 0;
   private bT0 = 0;
   private bRaster: RasterMap | null = null;
+  // 舰船在洞山上方着陆时，仅该区域的主战场取岩顶。洞内事件仍用独立的洞底表。
+  private roofZone?: { x:number; z:number; span:number };
+  private roofs = new Uint8Array(0);
 
   /** 建表（同步一次跑完；切工事/挖掘不重建） */
-  build(raster: RasterMap, cx: number, cz: number, r: number): void {
-    this.beginBuild(raster, cx, cz, r);
+  build(raster: RasterMap, cx: number, cz: number, r: number, docked = false): void {
+    this.beginBuild(raster, cx, cz, r, docked);
     while (!this.stepBuild(1e9)) { /* 同步跑完 */ }
   }
 
   /** ★ 分片：开始（分配/复位；随后 stepBuild 逐行推进） */
-  beginBuild(raster: RasterMap, cx: number, cz: number, r: number): void {
+  beginBuild(raster: RasterMap, cx: number, cz: number, r: number, docked = false): void {
     this.bT0 = performance.now();
     this.gen++;
     this.exits.clear(); this.drops.length = 0; this.reached.clear(); this.reachStart = -1;
@@ -111,6 +115,12 @@ export class PassTable {
     this.oz = Math.floor((cz - r) / CELL) * CELL;
     this.side = Math.floor((r * 2) / CELL) + 1;
     const n = this.side * this.side;
+    const size=BLOCK_SIZE*BLOCKS_PER_SIDE, span=size*REGION_CHUNKS;
+    const dock = docked && raster.getChunkData(Math.floor(cx/size),Math.floor(cz/size));
+    this.roofZone = dock && dock.landform && dock.presetKey==='cave'
+      && raster.surfaceHeightAtFor(cx,cz,Infinity)>0
+      ? {x: Math.floor(cx/span)*span,z: Math.floor(cz/span)*span,span} : undefined;
+    this.roofs = new Uint8Array(this.roofZone ? n : 0);
     if (this.can.length !== n * 4) {
       this.can = new Uint8Array(n * 4);
       this.drop = new Float32Array(n * 4);
@@ -149,7 +159,12 @@ export class PassTable {
           const i = iz * this.side + ix;
           const wx = this.ox + ix * CELL + CELL / 2;
           const wz = this.oz + iz * CELL + CELL / 2;
-          const hh = sampler.heightAt(raster, wx, wz);
+          let hh = sampler.heightAt(raster, wx, wz);
+          const roof=this.roofZone;
+          if (roof && wx>=roof.x && wz>=roof.z && wx<roof.x+roof.span && wz<roof.z+roof.span) {
+            const top=raster.surfaceHeightAtFor(wx,wz,Infinity);
+            if (top>hh) { this.roofs[i]=1; hh=top; }
+          }
           this.h[i] = hh;
           this.region[i] = i;
           const role = sampler.roleAt(raster, wx, wz);
@@ -224,6 +239,11 @@ export class PassTable {
   ): [boolean, boolean, number, number, boolean, boolean, boolean] {
     const net = hB - hA;
     if (this.lethal[i] || this.lethal[j]) return [false, false, net, 1, false, false, false];
+    // 顶板与山脊齐平，可从外坡走上去。忽略下层洞道的焊边，禁止从洞口穿顶。
+    if (this.roofs[i] || this.roofs[j]) {
+      if (Math.abs(net)<=EDGE_CLIFF_BAND) return [true,true,net,0,false,false,false];
+      return [false,false,net,1,false,false,false];
+    }
     // ★ 地形表裁决（与渲染同源）：4m 格 = 4m 块，直接问该块边
     const bx = Math.floor(this.ox / BLOCK_SIZE) + ix * BLOCKS_PER_CELL;
     const bz = Math.floor(this.oz / BLOCK_SIZE) + iz * BLOCKS_PER_CELL;
@@ -457,6 +477,8 @@ export class PassTable {
   }
 
   clear(): void {
+    this.roofZone=undefined;
+    this.roofs=new Uint8Array(0);
     this.ready = false;
     this.side = 0;
     this.region = new Int32Array(0); this.lethal = new Uint8Array(0);

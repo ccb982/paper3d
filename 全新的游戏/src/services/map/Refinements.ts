@@ -61,6 +61,7 @@ export const WELD_RAMP_CELLS = BLOCK_SIZE / 3;
 /** 块信息：tileId（裁决用）+ 逻辑高度（L4 逐块恒定平面） */
 export interface BlockInfo {
   landform?: boolean;
+  rampDirs?: number;
   waterDatum?:number;
   id: number;
   h: number;
@@ -116,6 +117,7 @@ export const MISSING_BLOCK: BlockInfo = { id: 0, h: 0 };
  */
 export interface ChunkDataLite {
   landform?: boolean;
+  rampDirs?: Uint8Array;
   waterDatum?:number;
   /** 每米高度（60×60；每块 4×4 米内绝对平整，取块角格值 = 块高） */
   heights: Float32Array;
@@ -154,6 +156,7 @@ export function makeChunkSource(
       return {
         id: d.blockTypes[ibz * BLOCKS_PER_SIDE + ibx] ?? 0,
         landform: d.landform,
+        rampDirs: d.rampDirs?.[ibz * BLOCKS_PER_SIDE + ibx],
         waterDatum:d.waterDatum,
         h: d.heights[gi] ?? 0,
       };
@@ -207,8 +210,12 @@ export function edgeRuling(
   if (ra === "liquid" || ra === "pit" || rb === "liquid" || rb === "pit")
     return "weld";
   if (pa === "hard" || pb === "hard") return "cliff";
+  if (dir !== undefined && ((a.rampDirs ?? 0) & (1 << dir)) &&
+      ((b.rampDirs ?? 0) & (1 << (dir ^ 1)))) return "weld";
   // 连续地貌：半米级台阶是设计好的通路。大落差不允许随机连通。
-  if (a.landform && b.landform && a.h !== b.h && Math.abs(a.h - b.h) <= .5) return "weld";
+  // 水泥格的实体台座比基面高 0.7 米，等高墙顶也须允许沿台座侧坡上行。
+  if (a.landform && b.landform && Math.abs(a.h - b.h) <= .5 &&
+      (a.h !== b.h || ta.key === 'cement_platform' || tb.key === 'cement_platform')) return "weld";
   if (pa === "smooth" || pb === "smooth") return "weld";
   if (dir !== undefined) {
     const opp = dir ^ 1; // 0↔1、2↔3：同一条共享边的对侧方向
@@ -328,7 +335,7 @@ export function interpEdge(
   const nb = src.blockAt(bx + dx, bz + dz) ?? MISSING_BLOCK;
 
   // a. 类型对可插值（同类型对永不插值）
-  if (!canInterpolateByType(tileById(B.id).genRole, tileById(nb.id).genRole))
+  if (!(B.landform && nb.landform) && !canInterpolateByType(tileById(B.id).genRole, tileById(nb.id).genRole))
     return undefined;
   // b. 裁决必须 weld（cliff 一律拒绝）
   if (finalRuling(src, bx, bz, dir) !== "weld") return undefined;

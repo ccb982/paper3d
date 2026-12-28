@@ -33,7 +33,7 @@ const recipes=fresh().craft.getAvailableRecipes('ship');for(const recipe of reci
  const before=im.countItem('ship',recipe.output.itemId);assert.equal(craft.craft(recipe.id,'player','player'),true,recipe.id);assert.equal(im.countItem('ship',recipe.output.itemId),before+recipe.output.count,recipe.id);
 }
 {
- const {im,craft}=fresh(true);im.addItem('base','sugar',1);im.addItem('base','berry',2);
+ const {session,im,craft}=fresh(true);assert.equal(session.ship.techTree.length,0);im.addItem('base','sugar',1);im.addItem('base','berry',2);
  assert.equal(craft.craft('gummy_honey_candy','player','player'),true);assert.equal(im.countItem('player','gummy_honey_candy'),1);
 }
 console.log('All material grants and recipes: ship -> player -> base only on base; full warehouses reject without loss; consumables unchanged');

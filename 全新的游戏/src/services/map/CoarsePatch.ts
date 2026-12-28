@@ -23,6 +23,7 @@ interface CoarseChunkData {
   heights: Float32Array;
   blockTypes: Uint8Array;
   landform?: boolean;
+  rampDirs?: Uint8Array;
 }
 
 /** 航行远景只展示从天空可见的上层岩顶。绝不修改真实洞底数据。 */
@@ -34,7 +35,7 @@ export function coarseTerrainSnapshot(d:ChunkDataLite&{caveCap?:Float32Array}):C
     const x=(i%BLOCKS_PER_SIDE)*BLOCK_SIZE,z=Math.floor(i/BLOCKS_PER_SIDE)*BLOCK_SIZE;
     for(let j=0;j<BLOCK_SIZE;j++)heights.fill(h,(z+j)*CHUNK_SIZE+x,(z+j)*CHUNK_SIZE+x+BLOCK_SIZE);
   }
-  return {heights,blockTypes,landform:d.landform};
+  return {heights,blockTypes,landform:d.landform,rampDirs:d.rampDirs};
 }
 
 class CoarsePatchService {

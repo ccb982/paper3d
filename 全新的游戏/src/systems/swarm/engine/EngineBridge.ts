@@ -70,6 +70,7 @@ export interface LiveView {
   assault?(): boolean;
   /** 硬通行（总攻目标吸附用） */
   blockedAt?(x: number, z: number): boolean;
+  groundHeight?(x: number, z: number): number;
   scoreAt?(id: number, x: number, z: number): number | null;
   openAt?(x: number,z: number): number;
   /** ★ 附近已建掩体（账本；常驻驻守门用——有"更靠舰"的掩体才驻守，否则先随前进循环走） */
@@ -101,6 +102,7 @@ export interface LiveView {
   retire?(uid: number, why: string): boolean;
   /** 归一当日进度 0~1 */
   t01?(): number;
+  ascentTarget?(id: number): Pt | undefined;
   /** 兵力计划总数（账本） */
   ledgerTotal?(): number;
   /** 写兵力放行上限（账本闸门真源仍在账本） */
@@ -323,6 +325,7 @@ export class EngineBridge {
     if (noAt !== undefined && now - noAt < 2) return null;
     // 仍取最近可达圈。新到近战分占较空的方向，同样空闲时优先本队来向。既有落点不随友队挪动。
     const offset = Math.round(Math.atan2(sp.z - sz, sp.x - sx) * 4 / Math.PI);
+    const floor = air ? undefined : this.live.groundHeight?.(sx,sz);
     const cands: { x: number; z: number }[] = [];
     for (let r = 2; r <= 40; r += 2) {
       cands.length = 0;
@@ -342,6 +345,11 @@ export class EngineBridge {
         for (let j = i; j < cands.length && (wide || min > 0); j++) {
           if (!ok[j]) continue;
           let count = 0;
+          // 崖边停船时，优先走到舰船所在层，不能把正下方相隔数十米的谷底当作已接敌。
+          if (floor !== undefined) {
+            const dh = Math.abs((this.live.groundHeight?.(cands[j].x,cands[j].z) ?? floor)-floor);
+            if (dh>1) count += 10+dh;
+          }
           for (const [id,p] of this.assaultSpot) {
             if (id === squadId || p.air) continue;
             if ((p.x-cands[j].x)**2 + (p.z-cands[j].z)**2 < 1) count++;
@@ -515,6 +523,15 @@ export class EngineBridge {
 
       const unit = live.get(rec.id);
       if (!unit) continue;
+      // 盘山路的行军距离远大于直线距离。按原有兵力放行，近战分批上行至末段。
+      const ascent = !assault && unit.role==='melee' && !tactical.has(rec.id)
+        ? this.live.ascentTarget?.(rec.id) : undefined;
+      if (ascent && (this.live.canReach?.(rec.id,ascent.x,ascent.z) ?? true)) {
+        this.formation.release(rec.id);
+        this.plan.delete(rec.id);
+        if (this.send(rec.id,'march',ascent,now,{kind:'march',mission:'ascent',force:true,noLock:true})) issued++;
+        continue;
+      }
       if (unit.role !== 'engineer' && !tactical.has(rec.id)) {
         const leg = this.formation.next({
           from:unit, now, ship, player:this.pos.player() ?? ship, assault,

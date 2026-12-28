@@ -35,10 +35,6 @@ export interface TurretConfig {
   range: number;
   /** 开火间隔（秒） */
   interval: number;
-  /** 单发最低伤害 */
-  minDamage: number;
-  /** 主角最终攻击力系数（伤害 = max(下限, 主角攻击力 × 系数)） */
-  atkRatio: number;
   /** 收回背包时返还的道具 id（合体炮台返还两个） */
   returnItems: string[];
 }
@@ -49,16 +45,12 @@ export const TURRET_CONFIG: Record<TurretKind, TurretConfig> = {
     name: '吹风机',
     range: 26,
     interval: 0.55,
-    minDamage: 6,
-    atkRatio: 0.4,
     returnItems: ['hair_dryer'],
   },
   washer: {
     name: '洗衣机',
     range: 28,
     interval: 0.7,
-    minDamage: 8,
-    atkRatio: 0.5,
     returnItems: ['washing_machine'],
   },
   merged: {
@@ -66,8 +58,6 @@ export const TURRET_CONFIG: Record<TurretKind, TurretConfig> = {
     // ★ 2026-12-14 用户定调：合体炮台射程超大 —— 半径 100 米
     range: 100,
     interval: 0.28,
-    minDamage: 10,
-    atkRatio: 0.65,
     returnItems: ['hair_dryer', 'washing_machine'],
   },
 };
@@ -104,6 +94,7 @@ export class TurretAlly extends GroundStationaryAlly {
   override get mapPlacementType():string{return 'turret';}
   protected override mapPlacementDetails():Record<string,unknown>|null{const data=super.mapPlacementDetails();return data?{...data,variant:this.kind}:null;}
   readonly kind: TurretKind;
+  override get damageProfileId():string{return 'turret_'+this.kind;}
   readonly cfg: TurretConfig;
   /** 开火回调（WorldMode 注入：生成紫色子弹；炮台自己不碰子弹池） */
   onFire: ((from: TurretAlly, tx: number, ty: number, tz: number) => void) | null = null;

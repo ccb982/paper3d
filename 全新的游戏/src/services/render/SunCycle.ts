@@ -1,7 +1,7 @@
 // ============================================================
 // SunCycle —— 昼夜时间模型（纯计算，无副作用）
 // ============================================================
-// 时间模型：局内连续推进（update(dt) 每帧驱动；DAY_SECONDS 现实秒 = 游戏 24h）。
+// 局内连续推进。每轮昼夜 45 分钟，按出击时的实际累计抽数分配日照和夜晚。
 // ★ 归 RenderManager 持有协调，实体不直接访问本类——查询走 renderManager.querySun()。
 // 消费者：
 //   - GameLights.follow      → 太阳/月亮位置/颜色/强度
@@ -15,6 +15,8 @@
 //   - 月亮：夜间升起，与太阳大致对侧，独立仰角弧线
 //   - 天空渐变色：天顶/地平线/地面三色，随时间插值
 // ============================================================
+
+import { CYCLE_SECONDS, SUNRISE, SUNSET, daylightSeconds, secondsFromDawn, hourFromDawn } from '../../core/DayLength';
 
 export interface SunSample {
   /** 太阳方向（单位向量，指向太阳） */
@@ -54,10 +56,7 @@ export interface SkyGradient {
 }
 
 // ---- 时间常量 ----
-const DAY_SECONDS = 900;   // 现实 15 分钟 = 游戏 24 小时（可调）
-const START_HOUR = 6;      // 初始时间 = 白天（上午，太阳仰角充足、光照明亮）
-const SUNRISE = 6;
-const SUNSET = 18;
+const START_HOUR = SUNRISE;
 const MIN_ELEV_DEG = 20;   // ★ 用户决策：仰角不用太低
 const MAX_ELEV_DEG = 66;
 
@@ -110,6 +109,9 @@ const NIGHT_SUN   = 0x8fa3cc;    // 夜晚冷蓝（夜晚太阳不可见时的�
 
 export class SunCycle {
   private hour = START_HOUR;
+  private daylight = daylightSeconds(0);
+  private elapsed = 0;
+  private carry = 0;
   private _dayCount = 0;   // 累计天数（用于月相）
   private sample: SunSample = {
     dir: { x: 0, y: 1, z: 0 }, daylight: 1, color: NOON_COLOR,
@@ -123,21 +125,39 @@ export class SunCycle {
     zenith: DAY_ZENITH, horizon: DAY_HORIZON, ground: DAY_GROUND,
   };
   /** 重置到指定时刻（每次出击进入世界时调用） */
-  reset(hour = START_HOUR): void {
-    this.hour = hour;
+  reset(hour: number = START_HOUR, totalPulls?: number, day?: number): void {
+    // 仅调时（调试面板）保留本次出击的抽数与日序。
+    if (totalPulls !== undefined) this.daylight = daylightSeconds(totalPulls);
+    if (day !== undefined) this._dayCount = Math.max(0,day-1);
+    this.elapsed = secondsFromDawn(hour,this.daylight);
+    this.carry = 0;
+    this.hour = hourFromDawn(this.elapsed,this.daylight);
     this.recompute();
   }
 
   /** 每帧连续推进 */
   update(dt: number): void {
-    const prevHour = this.hour;
-    this.hour = (this.hour + (dt * 24) / DAY_SECONDS) % 24;
-    // 跨日检测（用于月相）
-    if (this.hour < prevHour) this._dayCount++;
+    if (!(dt > 0) || !Number.isFinite(dt)) return;
+    // 使用秒累计，跨越日落的帧只把剩余时间计入夜间，快进多轮也保留余量。
+    const midnight = (CYCLE_SECONDS + this.daylight) / 2;
+    // 补偿分帧累加误差，避免 60 Hz 到达日落时仍显示前一阶段的最后一秒。
+    const delta = dt - this.carry;
+    const next = this.elapsed + delta;
+    this.carry = (next - this.elapsed) - delta;
+    this._dayCount += Math.floor((next-midnight)/CYCLE_SECONDS)
+      - Math.floor((this.elapsed-midnight)/CYCLE_SECONDS);
+    this.elapsed = next;
+    this.hour = hourFromDawn(next % CYCLE_SECONDS,this.daylight);
     this.recompute();
   }
 
   get current(): SunSample { return this.sample; }
+  /** 一次出击的日程到夜间封顶，跨午夜不会重新发放同一天的波次。 */
+  get expeditionProgress(): number { return Math.min(1, this.elapsed / this.daylight); }
+  get secondsToChange(): number {
+    const t=this.elapsed % CYCLE_SECONDS;
+    return (t<this.daylight ? this.daylight : CYCLE_SECONDS)-t;
+  }
 
   /** ★ 累计天数（HUD/月相共用） */
   get dayCount(): number { return this._dayCount; }
@@ -167,7 +187,7 @@ export class SunCycle {
 
     const dl =
       smoothstep(SUNRISE - 1.2, SUNRISE + 1.2, t) *
-      (1 - smoothstep(SUNSET - 1.2, SUNSET + 1.2, t));
+      (1 - smoothstep(SUNSET - 1.2, SUNSET, t));
     this.sample.daylight = dl;
 
     const dayColor = mixHex(DUSK_SUN, NOON_COLOR, clamp(elevGeoDeg / MAX_ELEV_DEG, 0, 1));
@@ -245,7 +265,7 @@ export class SunCycle {
 
     // 晨昏过渡在日出/日落附近额外增强（±1.5h 窗口）
     const dawnDusk = smoothstep(SUNRISE - 0.5, SUNRISE + 1.5, t) *
-                     (1 - smoothstep(SUNSET - 1.5, SUNSET + 0.5, t));
+                     (1 - smoothstep(SUNSET - 1.5, SUNSET, t));
     const duskBand = Math.abs(dawnDusk - dl);  // 晨昏过渡带强度
 
     // ---- 天顶色 ----

@@ -17,9 +17,6 @@ const ATTACK_RANGE = 20;    // Fictional game balance: 20 world units.
 const RETURN_DIST = 30;     // 与玩家距离非常远 → 强制返回（米）
 const RETURN_OK_DIST = 2.5; // 返回至多近算归队（米）
 const ATTACK_CD = 1.2;      // 挥击冷却（秒）
-/** ★ 无人机伤害 = max(下限, 主人攻击力 × 系数)（攻击瞬间 queryFinalStats(owner) 实时查询） */
-const DRONE_MIN_DAMAGE = 12;
-const DRONE_ATK_RATIO = 1.0;
 /** ★ 攻击瞄准高度：敌人身体（脚部 + 0.9m 躯干）由 AllyBase 统一 */
 
 export class DroneAlly extends AirAlly {
@@ -66,7 +63,7 @@ export class DroneAlly extends AirAlly {
     }
     this.target=next;this.aiState='attack';this.relockTimer=0;
     this.attackCd=ATTACK_CD;
-    this.swing(next,ATTACK_RANGE,DRONE_MIN_DAMAGE,DRONE_ATK_RATIO);
+    this.swing(next,ATTACK_RANGE);
   }
 
   /** Shadow shape unchanged. */

@@ -38,7 +38,7 @@ import {
   resolveTurnGaitReference, resolveTurnYawTarget, resolveWalkGaitReference, copTargetFromGaitReference,
   type GaitReference, type GaitTrackingGains,
 } from '../walkServo/gaitReference';
-import { allocateTwoFootCop, azrMargin, buildAllowableZmpRegion, estimateFootLocalHalfExtents } from '../walkServo/supportCommand';
+import { allocateTwoFootCop, azrMargin, buildAllowableZmpRegion, estimateFootLocalHalfExtents, swingComCompensation } from '../walkServo/supportCommand';
 import { solveWalkStage1 } from '../walkServo/walkStage1';
 import { propose, PRI } from '../proposalBus';
 
@@ -229,6 +229,8 @@ export class FastWalkEngine {
   private turnSwingCycle: { timeline: TurnCycleTimeline; target: { x: number; z: number; yaw: number } } | null = null;
   /** 原地转向周期：落地后按实测双脚重规划的 load 相位时间线。 */
   private turnLoadCycle: { timeline: TurnCycleTimeline; loadTime: number } | null = null;
+  /** load 双支撑髋姿态前馈积分（消除重心收拢的稳态残差）。 */
+  private turnComIntegral = { x: 0, z: 0 };
   private footHalfX = 0.143;
   private footHalfZ = 0.095;
   /** 脚掌名义局部半长/半宽（沿脚朝向 / 侧向；由初始 AABB 与 home toe-out 反解）。 */
@@ -329,6 +331,7 @@ export class FastWalkEngine {
     this.turnTouchSettleT = 0;
     this.turnSwingCycle = null;
     this.turnLoadCycle = null;
+    this.turnComIntegral = { x: 0, z: 0 };
     const groundY = (stanceFoot.y + swingFoot.y) * 0.5;
     // Use one source of truth for the nominal step width so the corridor and
     // swing-foot relative target cannot disagree or be capped below it.
@@ -413,6 +416,7 @@ export class FastWalkEngine {
     this.turnBoundary = null;
     this.turnSwingCycle = null;
     this.turnLoadCycle = null;
+    this.turnComIntegral = { x: 0, z: 0 };
     this.releaseArms();
     (globalThis as { __SQC_WALK_FINAL_HANDOFF?: unknown }).__SQC_WALK_FINAL_HANDOFF = 0;
     return true;
@@ -529,7 +533,11 @@ export class FastWalkEngine {
     const direction = this.turnCycleDirection();
     const stepYaw = this.turnCycleStepYaw();
     const bodyYaw = this.pelvisYaw0 + turnYawAtStep(geom, this.completedSteps);
-    const swingTargetYaw = geom.footYawRef[this.swing] + turnYawAtStep(geom, this.completedSteps + 1);
+    // 周期落脚的脚朝向 = 计划身体朝向 + 小 toe-out（不再沿用初始站姿 ±25° 外八）：
+    // 外八与转向方向相反时会把支撑脚窄轴转到身体前向，矢状 CoP 余量被脚宽卡死（总往前倒）。
+    const toeOutMag = clamp(envNum('SQC_FAST_TURN_TOE_OUT', 0.05), 0, 0.25);
+    const toeSign = this.swing === 'l' ? -1 : 1;
+    const swingTargetYaw = bodyYaw + direction * stepYaw + toeSign * toeOutMag;
     const loadTime = Math.max(0.3, envNum('SQC_FAST_TURN_LOAD_T', 0.9));
     const feet: readonly [Stage0FootState, Stage0FootState] = [st.feet[0]!, st.feet[1]!];
     const com = { x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ };
@@ -540,12 +548,19 @@ export class FastWalkEngine {
       transferTime: 0, swingTime: this.S, loadTime,
       captureMargin: Math.max(0, envNum('SQC_FAST_TURN_CAPTURE_MARGIN', 0.012)),
       swingTargetYaw,
+      // 步宽下限：允许误差收缩但不能塌缩（塌缩到 9cm 后站在交回 Stand 失稳）；
+      // 不低于实测宽度 → 前半程与实测保持一致，触底后锁定最小值。
+      targetWidth: Math.max(
+        clamp(envNum('SQC_FAST_TURN_CYCLE_MIN_WIDTH', 0.20), 0.14, 0.34),
+        Math.min(0.36, Math.hypot(st.feet[0]!.footX - st.feet[1]!.footX, st.feet[0]!.footZ - st.feet[1]!.footZ)),
+      ),
     });
     this.turnSwingCycle = {
       timeline: plan.timeline,
       target: { x: plan.timeline.swingTarget.x, z: plan.timeline.swingTarget.z, yaw: swingTargetYaw },
     };
     this.turnLoadCycle = null;
+    this.turnComIntegral = { x: 0, z: 0 };
   }
 
   /** load 周期规划：落地后从实测双脚重新生成 load 参考（终点=实际新支撑脚脚心）。 */
@@ -568,15 +583,20 @@ export class FastWalkEngine {
       captureMargin,
       swingTargetYaw: geom.footYawRef[this.stance] + turnYawAtStep(geom, this.completedSteps),
       loadToMeasuredSwing: true,
+      loadFromMeasuredXcom: true,
     });
     const baseLoadTime = Math.max(0.3, envNum('SQC_FAST_TURN_LOAD_T', 0.9));
-    let loadTime = baseLoadTime;
-    let plan = planOnce(loadTime);
-    if (plan.timeline.minLoadTime > loadTime + 1e-6) {
-      loadTime = Math.min(3.0, plan.timeline.minLoadTime);
+    const probe = planOnce(baseLoadTime);
+    // 最短可行 load 时长按真实接触凸包 AZR 反推；再留安全系数吸收 load 起点的 XCoM 偏差与反馈饱和。
+    const planScale = Math.max(1, envNum('SQC_FAST_TURN_LOAD_PLAN_SCALE', 1.25));
+    let loadTime = Math.max(baseLoadTime, Math.min(3.0, probe.timeline.minLoadTime * planScale));
+    let plan = Math.abs(loadTime - baseLoadTime) < 1e-6 ? probe : planOnce(loadTime);
+    if (!plan.timeline.loadFeasible) {
+      loadTime = Math.min(4.0, Math.max(loadTime, probe.timeline.minLoadTime) + 0.5);
       plan = planOnce(loadTime);
     }
     this.turnLoadCycle = { timeline: plan.timeline, loadTime };
+    this.turnComIntegral = { x: 0, z: 0 };
     this.turnSwingCycle = null;
   }
 
@@ -914,13 +934,14 @@ export class FastWalkEngine {
             swing: this.stance,
             direction: this.turnCycleDirection(),
             nextStepYaw: this.turnCycleStepYaw(),
-            margin: Math.max(0, envNum('SQC_FAST_TURN_HANDOFF_MARGIN', 0.008)),
+            margin: Math.max(0, envNum('SQC_FAST_TURN_HANDOFF_MARGIN', 0)),
           });
-          const cycleSafe = sf.contact && wf.contact && lostOk && tiltOk && feetOk;
-          handoffReady = hand.ready && cycleSafe && stanceOk;
-          const settleT = Math.max(0, envNum('SQC_FAST_TURN_LOAD_SETTLE_T', 0.04));
-          loadDone = this.modeT >= this.turnLoadCycle.loadTime - settleT;
-          stable = loadDone && handoffReady;
+          const cycleSafe = sf.contact && lostOk && tiltOk && feetOk;
+          loadDone = this.modeT >= this.turnLoadCycle.loadTime - Math.max(0, envNum('SQC_FAST_TURN_LOAD_SETTLE_T', 0.04));
+          // 周期边界 = 行走式双支撑换重（新脚承重 >52%、COM/XCoM 在双脚 AZR 且进入新脚支撑区），
+          // 不要求双支撑里把 COM 100% 收进新脚 CWC；剩余收拢由下一周期 swing 的单支撑参考完成。
+          handoffReady = hand.ready && cycleSafe;
+          stable = handoffReady;
         } else if (this.turnMode && this.turnGeom?.opt.mode === 'in-place') {
           handoffReady = this.turnCycleCtl.handoff.ready && stanceOk && lostOk && tiltOk && feetOk;
           if (handoffReady) stable = true;
@@ -1019,6 +1040,24 @@ export class FastWalkEngine {
         );
       }
       if (turnRef && turnCycleSample) {
+        const cycleYaw = Math.abs(turnRef.psi);
+        // 摆动腿质量前馈：摆动脚伸向哪一侧，整机 COM 就被带向哪一侧；
+        // 把 swing 期 XCoM 参考反向预偏置（朝支撑脚外侧），让 COM 留在支撑脚窄支撑面内。
+        // 低 yaw 首步（初始站姿外八 25°）不启用，避免把 COM 推到初始支撑脚窄边外。
+        if (this.mode === 'swing' && cycleYaw >= Math.max(0, envNum('SQC_FAST_TURN_SWING_COM_COMP_MIN_YAW', 0.8))) {
+          const sfNow = st.feet[frameStance === 'l' ? 0 : 1];
+          const wfNow = st.feet[frameSwing === 'l' ? 0 : 1];
+          if (sfNow && wfNow) {
+            const comp = swingComCompensation({
+              stanceFoot: { x: sfNow.footX, z: sfNow.footZ },
+              swingFoot: { x: wfNow.footX, z: wfNow.footZ },
+              gain: Math.max(0, envNum('SQC_FAST_TURN_SWING_COM_COMP', 0)),
+              clamp: Math.max(0, envNum('SQC_FAST_TURN_SWING_COM_COMP_CLAMP', 0.04)),
+            });
+            turnCycleSample.xcomRef.x += comp.x;
+            turnCycleSample.xcomRef.z += comp.z;
+          }
+        }
         turnRef = {
           ...turnRef,
           pos: { x: turnCycleSample.xcomRef.x, z: turnCycleSample.xcomRef.z },
@@ -1059,11 +1098,13 @@ export class FastWalkEngine {
       )
       : 0;
     const inPlaceDouble = this.turnMode && this.turnGeom?.opt.mode === 'in-place' && this.mode === 'double';
-    let inPlaceDoublePos = this.ikPos;
-    let inPlaceDoubleQ = this.ikQ;
+    // 原地周期双支撑 load：腿 IK 跟实测骨盆/旋转（两只脚钉在锚点，避免把轻载新脚拖离地/拖走），
+    // 重心转移由时间线 XCoM 误差 → 双腿髋 roll/pitch 姿态前馈 + CoP 力共同完成。
+    let inPlaceDoublePos = inPlaceCycleMode ? hip : this.ikPos;
+    let inPlaceDoubleQ = inPlaceCycleMode ? pq : this.ikQ;
     let inPlaceDoubleHeading = turnPlanHeading;
     let doubleYawHipAdd = 0, doubleYawAnkleAdd = 0;
-    if (inPlaceDouble) {
+    if (inPlaceDouble && !inPlaceCycleMode) {
       const leadP = Math.max(0.005, envNum('SQC_FAST_TURN_DOUBLE_LEAD', 0.06));
       const leadY = Math.max(0.01, envNum('SQC_FAST_TURN_DOUBLE_YAW_LEAD', 0.12));
       const kdStop = Math.max(0, envNum('SQC_FAST_TURN_DOUBLE_VEL_GAIN', 0));
@@ -1142,8 +1183,10 @@ export class FastWalkEngine {
     // eases toward the planned trajectory, so the double->single handoff never
     // jumps the stance knee target.
     {
+      // 原地转向周期 load（double）：骨盆参考跟时间线 XCoM 走（IK 把重心平稳带向新脚），
+      // 同时脚锚点固定；配合 CoP 力反馈完成换重（纯 CoP 在双腿位置控制下无法决定 fz 分配）。
       const planned = this.mode === 'prep' || this.mode === 'swing' || this.mode === 'hold'
-        || (this.turnMode && (this.mode === 'double' || this.mode === 'transfer'));
+        || (this.turnMode && (this.mode === 'double' || this.mode === 'transfer') && !(inPlaceCycleMode && this.mode === 'double'));
       let shiftX = 0, shiftZ = 0;
       if (this.mode === 'double' && this.stage2Enabled && this.stage2Last) {
         const r = this.stage2Last;
@@ -1272,6 +1315,37 @@ export class FastWalkEngine {
         const errFwd = (fx - st.comX) * fwdX + (fz - st.comZ) * fwdZ;
         const maxPitch = Math.max(0.01, envNum('SQC_FAST_TURN_SINGLE_HIP_PITCH_MAX', 0.09));
         singleHipPitchAdd = clamp(kPitch * errFwd, -maxPitch, maxPitch);
+      }
+    }
+    // 原地周期双支撑 load：按时间线 XCoM 参考与实测 XCoM 的局部误差，给双腿髋 roll/pitch
+    // 姿态前馈（与单支撑 singleHip*Add 同口径），把重心稳定带向新支撑脚。
+    let doubleHipRollAdd = 0;
+    let doubleHipPitchAdd = 0;
+    if (this.turnMode && this.mode === 'double' && turnCycleSample) {
+      const kpD = Math.max(0, envNum('SQC_FAST_TURN_CYCLE_HIP_K', 2.0));
+      const kdD = Math.max(0, envNum('SQC_FAST_TURN_CYCLE_HIP_KD', 0.25));
+      const kiD = Math.max(0, envNum('SQC_FAST_TURN_CYCLE_HIP_KI', 0));
+      if (kpD > 0 || kdD > 0 || kiD > 0) {
+        const xiM = xcomPoint({ x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ }, st.comY);
+        const exD0 = turnCycleSample.xcomRef.x - xiM.x;
+        const ezD0 = turnCycleSample.xcomRef.z - xiM.z;
+        if (kiD > 0) {
+          const capI = Math.max(0.01, envNum('SQC_FAST_TURN_CYCLE_HIP_I_MAX', 0.045));
+          this.turnComIntegral.x = clamp(this.turnComIntegral.x + exD0 * dt * kiD, -capI, capI);
+          this.turnComIntegral.z = clamp(this.turnComIntegral.z + ezD0 * dt * kiD, -capI, capI);
+        }
+        const exD = exD0 + this.turnComIntegral.x;
+        const ezD = ezD0 + this.turnComIntegral.z;
+        const yawD = pelvisAngles[1];
+        const fwdX = Math.cos(yawD), fwdZ = -Math.sin(yawD);
+        const leftX = Math.sin(yawD), leftZ = Math.cos(yawD);
+        const errF = exD * fwdX + ezD * fwdZ;
+        const errL = exD * leftX + ezD * leftZ;
+        const velF = st.comVX * fwdX + st.comVZ * fwdZ;
+        const velL = st.comVX * leftX + st.comVZ * leftZ;
+        const maxD = Math.max(0.01, envNum('SQC_FAST_TURN_CYCLE_HIP_MAX', 0.09));
+        doubleHipPitchAdd = clamp(kpD * errF - kdD * velF, -maxD, maxD);
+        doubleHipRollAdd = clamp(kpD * errL - kdD * velL, -maxD, maxD);
       }
     }
 
@@ -1542,12 +1616,19 @@ export class FastWalkEngine {
       let turnTouchSettled = true;
       if (this.turnMode && this.currentPlanKind === 'turn') {
         this.turnTouchSettleT = touchBase ? this.turnTouchSettleT + dt : 0;
-        turnTouchSettled = this.turnTouchSettleT >= Math.max(0, envNum('SQC_FAST_TURN_TOUCH_SETTLE_T', 0));
+        // 落地稳定窗口：接触后连续 80ms 留在容差内才确认（避免触地一瞬/弹跳就换重）。
+        const settleWindow = this.turnGeom?.opt.mode === 'in-place'
+          ? Math.max(0, envNum('SQC_FAST_TURN_TOUCH_SETTLE_T', 0.08))
+          : Math.max(0, envNum('SQC_FAST_TURN_TOUCH_SETTLE_T', 0));
+        turnTouchSettled = this.turnTouchSettleT >= settleWindow;
       }
       if (touchBase && turnTouchSettled) {
         // Register the physical touchdown only; load acceptance and role swap
         // are committed after the frame's commands are written.
         pendingAnchor = this.footAnchor(frameSwing, wf, footRot, this.t);
+        // 解算用的脚高取地面站高：触地瞬间实测 footY 可能因脚尖/脚跟先触地高出地面 1cm，
+        // 直接用它当锚点会让双支撑 IK 把脚“悬”在地面上方（fz=0 → 交接永远卡住）。
+        pendingAnchor.foot.y = this.groundY;
         beginTransfer = true;
         this.turnTouchSettleT = 0;
       }
@@ -1573,6 +1654,17 @@ export class FastWalkEngine {
             [a[0]![0]!, a[0]![1]! + doubleYawHipAdd, a[0]![2]!],
             a[1]!,
             [a[2]![0]!, a[2]![1]! + doubleYawAnkleAdd, a[2]![2]!],
+          ],
+        };
+      }
+      if (doubleHipRollAdd !== 0 || doubleHipPitchAdd !== 0) {
+        const a = stanceSolution.angles;
+        stanceSolution = {
+          reachError: stanceSolution.reachError,
+          angles: [
+            [a[0]![0]! + doubleHipRollAdd, a[0]![1]!, a[0]![2]! + doubleHipPitchAdd],
+            a[1]!,
+            a[2]!,
           ],
         };
       }
@@ -1692,14 +1784,63 @@ export class FastWalkEngine {
     // Allocate total CoP over actual contacts through their real support polygon.
     const envPoly = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
     const polyOn = this.turnMode || String(envPoly.SQC_FAST_POLY ?? '0') === '1';
+    // 原地转向周期：CoP 可行域 = 实际接触多边形 ∩ Stage0 公共 CWC（含随 tilt/grip 收缩的安全边距），
+    // 与时间线可行性规划同口径；不再对旋转后的脚 AABB 再叠 double 3.5cm 内缩
+    //（那会把窄轴方向的 CoP 权限压到 2cm 左右，load 推不动重心）。
+    const turnCycleCwc = this.turnMode && this.turnGeom?.opt.mode === 'in-place'
+      && (this.mode === 'swing' || this.mode === 'double')
+      && envNum('SQC_FAST_TURN_CYCLE_CWC_POLY', 1) !== 0;
+    const cwcPolyOf = (f: Stage0FootState): P2[] | null => {
+      const c = f.cwc;
+      if (!c || !Number.isFinite(c.copMinX) || !Number.isFinite(c.copMaxX) || !Number.isFinite(c.copMinZ) || !Number.isFinite(c.copMaxZ)) return null;
+      if (!(c.copMaxX! > c.copMinX! && c.copMaxZ! > c.copMinZ!)) return null;
+      return [
+        { x: c.copMinX!, z: c.copMinZ! }, { x: c.copMaxX!, z: c.copMinZ! },
+        { x: c.copMaxX!, z: c.copMaxZ! }, { x: c.copMinX!, z: c.copMaxZ! },
+      ];
+    };
+    const clipHalfPlane = (pts: P2[], axis: 'x' | 'z', bound: number, keepGreater: boolean): P2[] => {
+      const res: P2[] = [];
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i]!, b = pts[(i + 1) % pts.length]!;
+        const va = (axis === 'x' ? a.x : a.z) - bound;
+        const vb = (axis === 'x' ? b.x : b.z) - bound;
+        const ina = keepGreater ? va >= 0 : va <= 0;
+        const inb = keepGreater ? vb >= 0 : vb <= 0;
+        if (ina) res.push(a);
+        if (ina !== inb) {
+          const t = va / (va - vb);
+          res.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+        }
+      }
+      return res;
+    };
+    const turnCoPPolyOf = (f: Stage0FootState): P2[] | null => {
+      const c = f.cwc;
+      if (!c || !Number.isFinite(c.copMinX) || !Number.isFinite(c.copMaxX) || !Number.isFinite(c.copMinZ) || !Number.isFinite(c.copMaxZ)) return null;
+      if (!(c.copMaxX! > c.copMinX! && c.copMaxZ! > c.copMinZ!)) return null;
+      const hull = Array.isArray(f.supportPolygon) && f.supportPolygon.length >= 3
+        ? f.supportPolygon.map((q) => ({ x: q.x, z: q.z }))
+        : null;
+      if (!hull) return null;
+      let poly = hull;
+      poly = clipHalfPlane(poly, 'x', c.copMinX!, true);
+      poly = clipHalfPlane(poly, 'x', c.copMaxX!, false);
+      poly = clipHalfPlane(poly, 'z', c.copMinZ!, true);
+      poly = clipHalfPlane(poly, 'z', c.copMaxZ!, false);
+      return poly.length >= 3 ? poly : null;
+    };
     const contacts: Array<{ side: SingleLegSide; f: Stage0FootState; joints: LegIndices; poly: P2[] }> = [];
     const forceBothDouble = this.turnMode && this.turnGeom?.opt.mode === 'in-place' && this.mode === 'double';
     for (const s of [frameStance, frameSwing] as const) {
       if (this.turnMode && this.mode === 'swing' && s === frameSwing) continue;
       const f = st.feet[s === 'l' ? 0 : 1]!;
-      if (!f.contact && !forceBothDouble) continue;
+      if (!f.contact && (!forceBothDouble || turnCycleCwc)) continue;
       let poly: P2[] = [];
-      if (polyOn && Array.isArray(f.supportPolygon) && f.supportPolygon.length > 0) {
+      const cwcTurn = turnCycleCwc ? (turnCoPPolyOf(f) ?? cwcPolyOf(f)) : null;
+      if (cwcTurn) {
+        poly = cwcTurn;
+      } else if (polyOn && Array.isArray(f.supportPolygon) && f.supportPolygon.length > 0) {
         poly = f.supportPolygon.map((q) => ({ x: q.x, z: q.z }));
       } else {
         const cm = copMarginNow;
@@ -1719,8 +1860,8 @@ export class FastWalkEngine {
     // First isolate the real polygon to true single support only.  In double
     // support the old rectangle lets the shared CoP span the gap between feet;
     // replacing both feet independently needs the joint continuous allocator.
-    const usePoly = polyOn && contacts.length === 1 && this.mode !== 'prep';
-    if (!usePoly) {
+    const usePoly = polyOn && contacts.length === 1 && this.mode !== 'prep' && !turnCycleCwc;
+    if (!usePoly && !turnCycleCwc) {
       for (const c of contacts) {
         const f = c.f;
         const cm = copMarginNow;
@@ -1972,7 +2113,7 @@ export class FastWalkEngine {
             ] as [V3, V3, V3],
           }
         : solBase;
-      const heldAngles = (this.mode === 'double' || this.mode === 'hold') && stage2
+      const heldAngles0 = (this.mode === 'double' || this.mode === 'hold') && stage2
         ? (() => {
             const g2 = envNum('SQC_FAST_STAGE2_POSTURE_GAIN', 0.2);
             const a = sol.angles;
@@ -1983,6 +2124,12 @@ export class FastWalkEngine {
             ] as [V3, V3, V3];
           })()
         : sol.angles;
+      const heldAngles = (doubleHipRollAdd !== 0 || doubleHipPitchAdd !== 0)
+        ? [
+            [heldAngles0[0]![0]! + doubleHipRollAdd, heldAngles0[0]![1]!, heldAngles0[0]![2]! + doubleHipPitchAdd] as V3,
+            heldAngles0[1]!, heldAngles0[2]!,
+          ] as [V3, V3, V3]
+        : heldAngles0;
       this.setLeg(s2, swingLegJoints, heldAngles, 'stance');
     } else if (this.mode === 'prep') {
       const sol = anchorSwing.path.solve(
@@ -2181,6 +2328,7 @@ export class FastWalkEngine {
       }
       const footRot = b.bodies[b.indexByKey.get('foot_' + candidate)!]!.rotation();
       this.anchors[candidate] = this.footAnchor(candidate, wf, footRot, this.t);
+      if (this.turnMode) this.anchors[candidate]!.foot.y = this.groundY;
       if (this.turnMode) { this.turnDoubleStart = { x: st.comX, z: st.comZ }; this.turnTouchSettleT = 0; }
       this.slipDriftIgnore[candidate] = false;
       this.slipAcc[candidate] = 0;

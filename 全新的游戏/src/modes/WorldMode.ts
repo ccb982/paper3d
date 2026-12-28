@@ -41,8 +41,9 @@ import { resolveShipDockSpawn } from '../services/ship/DockResolver';
 import { applyShipDamage, damageShip, isShipDestroyed, reviveShip } from '../systems/ship/ShipState';
 import travelConfig from '../config/travel.json';
 import { EnemyBase } from '../entity/EnemyBase';
-import type { AllyBase, AllyWorldPort } from '../entity/ally/AllyBase';
+import { AllyBase, type AllyWorldPort } from '../entity/ally/AllyBase';
 import { buildAllyRoster } from './world/AllyRosterSnapshot';
+import {resolveAllyDamage} from '../systems/ally/AllyProgression';
 import { DroneAlly } from '../entity/ally/DroneAlly';
 import { SentinelAlly } from '../entity/ally/SentinelAlly';
 import { TurretAlly, TURRET_CONFIG, TURRET_MERGED_HP_SCALE, type TurretKind } from '../entity/turret/TurretAlly';
@@ -63,7 +64,7 @@ import {
   PLAYER_BULLET_MIN_DAMAGE, PLAYER_BULLET_ATK_RATIO, PLAYER_ATTACK_INTERVAL,
   PLAYER_BULLET_SPEED, PLAYER_BULLET_LIFETIME,
   CROSSHAIR_CONVERGE_DIST, FIREABLE_AMMO,
-  SENTINEL_IMPACT_MIN_DAMAGE, SENTINEL_IMPACT_ATK_RATIO, SENTINEL_MIN_DAMAGE, SENTINEL_ATK_RATIO,
+  SENTINEL_IMPACT_MIN_DAMAGE, SENTINEL_IMPACT_ATK_RATIO,
   SENTINEL_MINE_RANGE, SENTINEL_WAKE_R, SENTINEL_MINE_SAMPLES, HEAL_PROC_MIN_HEAL,
   TURRET_MERGE_R, TURRET_RECALL_R, TURRET_BULLET_WIDTH, TURRET_BULLET_SPEED, TURRET_BULLET_LIFETIME,
   TURRET_MUZZLE_Y,
@@ -114,7 +115,6 @@ import { EDGE_CLIFF_BAND } from '../services/map/Refinements';
 import { canShift } from '../entity/base/CharacterCore';
 import { CoverLazy } from './world/CoverLazy';
 import { buildEnemyCover } from './world/EnemyCoverBuild';
-import { dayT01FromHour } from '../systems/swarm/PostureFn';
 import { Director, type DirectorHooks } from '../systems/swarm/Director';
 import { type DifficultyProfile } from '../systems/difficulty';
 // ★ 击杀统计 + 每日敌人总数（2026-09-20 重做）：**蜂群引擎直管**（SwarmSystem.ledger）
@@ -584,6 +584,7 @@ export class WorldMode implements IGameMode {
   /** ★ 世界状态缓存（同种子不重建）：进入时读到的待恢复数据（地形在 chunk 生成前灌入） */
   private pendingWorldState: WorldStateData | null = null;
   private pendingPlacedObjects:MapPlacementRecord[]=[];
+  private placementWakeAccum=0;
   /** ★ beforeunload 存档回调（刷新页面也保住世界状态） */
   private worldStateUnload: (() => void) | null = null;
   /** ★ 周期自动保存计时（15s；防崩溃/关页丢进度） */
@@ -764,8 +765,8 @@ export class WorldMode implements IGameMode {
     this.envKind = 'world';
     renderManager.setEnvironment('world');
 
-    // ★ 昼夜循环重置：每次出击从晚上出发（后续可按 Session.day 变化出发时刻）
-    renderManager.resetDay();
+    // 每次出击从清晨出发，整次出击沿用离开基地时的实际累计抽数。
+    renderManager.resetDay(undefined, ctx.session.gacha?.totalPulls ?? 0, ctx.day);
     sharedWaterMaterial.resetImpacts(); // ★ 清空落水扰动槽（防跨局残留）
 
     // ★ 出生点每天随机（2026-09-19）：由（主种子, 天数）确定性派生 → 同天重进同点
@@ -1024,13 +1025,14 @@ export class WorldMode implements IGameMode {
     allySystem.setWorldPort({
       playerSelection:()=>this.playerAim.locked,
       rangedAttack: (from, target) => this.fireSentinelShot(from, target),
+      attackDamage: from=>this.allyAttackDamage(from),
       findAgentTarget: (x, z, r) => this.swarm.nearestAgentIndex(x, z, r),
       agentPosOf: (i) => (
         this.swarm.agentAlive(i)
           ? { x: this.swarm.agentX(i), y: this.swarm.agentY(i), z: this.swarm.agentZ(i) }
           : null
       ),
-      rangedAgentAttack: (_from, i) => this.fireSentinelShotAtAgent(i),
+      rangedAgentAttack: (from, i) => this.fireSentinelShotAtAgent(from,i),
       mineAttack: (from) => this.sentinelMine(from),
     });
     // ★ P0 压测：?enemies=N → 开局在玩家周围 40~120m 铺 N 只代理（基线度量用）
@@ -1516,6 +1518,8 @@ export class WorldMode implements IGameMode {
       this.refreshPlayerStats();
     });
     // ★ 世界状态缓存：恢复墙 / 召唤友军（出击槽友军由 syncSlotAllies 自然重建）
+    if(this.scene)registerWorldPlacementFactories(this.entities,this.scene,this.playerCovers,
+      (x,z,dormant)=>this.spawnSentinelAt(x,z,dormant),(kind,x,z)=>this.spawnTurret(kind,x,z));
     if (this.pendingWorldState) {
       this.restoreWorldState(this.pendingWorldState);
       this.pendingWorldState = null;
@@ -1753,11 +1757,17 @@ export class WorldMode implements IGameMode {
       this._uiAmmo = this.buildQuickSlots();
     }
     uic.quickSlots = this._uiAmmo;
+    // Only grounded exploration can wake historical objects. The ship and
+    // player are independent anchors; camera or map visibility never wakes one.
+    if(this.phase==='explore'&&this.pendingPlacedObjects.length){
+      this.placementWakeAccum+=dt;
+      if(this.placementWakeAccum>=.15){this.placementWakeAccum=0;this.activateNearbyMapPlacements();}
+    }
     // ★ 友军列表：filter/map/sort 会分配 → 10Hz 重建，其余帧复用
     this._uiAllyAccum += dt;
     if (this._uiAllyAccum >= 0.1) {
       this._uiAllyAccum = 0;
-      this._uiAllies=buildAllyRoster(this.drones,this.entities.mapPlacements);
+      this._uiAllies=buildAllyRoster(this.drones,this.entities.mapPlacements,this.pendingPlacedObjects);
     }
     uic.allies = this._uiAllies;
     this.worldUIManager.update(dt, uic);
@@ -1812,12 +1822,10 @@ export class WorldMode implements IGameMode {
       hooks.shipX = this.ship.position.x; hooks.shipZ = this.ship.position.z;
       hooks.camForwardX = camF.x; hooks.camForwardZ = camF.z;
       hooks.entityCount = this.enemies.length;
-      // ★ M2：当日进度（太阳钟：6:00=0 / 18:00=1）→ 蜂群态势函数日程
-      // ★ 本体口径（2026-09-30）：蜂群节奏 = **落地起算**（不继承太阳钟——本体白天仅 7.5 分钟，
-      //   航行到傍晚落地会"一进图就总攻"）；太阳钟仍驱动昼夜/UI，不驱蜂群事态。
+      // 普通战斗按落地至日落的剩余白昼推进。飞行和 HUD 共用同一个太阳钟。
       // ★ Boss 局（用户定 2026-09-30）：**去掉事态函数**——dayT01=1 → p=1 总攻锁定、
       //   环收为一点、满额放行：落地即无脑冲家（普通局才走落地曲线）。
-      hooks.dayT01 = this.bossRun ? 1 : -1;
+      hooks.dayT01 = this.bossRun ? 1 : renderManager.expeditionProgress;
       this.simT += dt; setSimNow(this.simT);   // ★ 模拟时钟单源（蜂群全部玩法计时读它）
       const _tSw = performance.now();
       this.swarm.update(dt, hooks);
@@ -1855,6 +1863,7 @@ export class WorldMode implements IGameMode {
           elapsedS: this.dockSimS >= 0 ? this.simT - this.dockSimS : 0,
           hour: clk.hour,
           day: clk.day,
+          secondsToChange: clk.secondsToChange,
           contactS: this.contactSimS,
           assaultS: this.assaultSimS,
           boss: this.bossRun,
@@ -1911,11 +1920,11 @@ export class WorldMode implements IGameMode {
         playerZ: dp.z,
       });
       // ★ 留存站桩友军唤醒：玩家进入 10m → 启用（重新索敌/攻击/挖矿）并加入队友列表
-      allySystem.wakeStationaryNear(dp.x, dp.z, SENTINEL_WAKE_R);
+      // Persisted placements are now woken by activateNearbyMapPlacements, before AI.
       // ★ 友军回血（黍姐的XX）/ 友军减伤（鱼生萌萌香）：装备汇总 → 所有友军（无人机/祖宗）
       //   每帧直接覆盖减伤值（卸下装备即回落），回血按 dt 结算
       for (const d of allySystem.allies) {
-        if (d.hp <= 0) continue;
+        if (d.hp <= 0 || (d instanceof GroundStationaryAlly && d.dormant)) continue;
         d.damageReduction = this.allyDamageReduction;
         if (this.allyRegen > 0) applyHeal(d, this.allyRegen * dt);
       }
@@ -2797,7 +2806,7 @@ export class WorldMode implements IGameMode {
     this.showFloatingAt(mx, m.position.y + 2.6, mz, '炮台组装完成', 'heal');
   }
 
-  /** 炮台开火：紫色子弹（伤害 = max(下限, 主角攻击力 × 系数)） */
+  /** 炮台开火：伤害来源为统一友军数值档。 */
   private fireTurretBullet(from: TurretAlly, tx: number, ty: number, tz: number): void {
     if (!this.turretBullets || !this.player) return;
     const p = from.position;
@@ -2806,8 +2815,7 @@ export class WorldMode implements IGameMode {
     const len = Math.hypot(dx, dy, dz);
     if (len < 0.4) return;
     dx /= len; dy /= len; dz /= len;
-    const atk = queryFinalStats(this.player).attackPower;
-    const dmg = Math.max(from.cfg.minDamage, Math.round(atk * from.cfg.atkRatio));
+    const dmg = from.attackDamage();
     // ★ 寿命随射程自适应：合体炮台射程 100m，固定 2.2s 会在半路消失
     const life = Math.max(TURRET_BULLET_LIFETIME, len / TURRET_BULLET_SPEED + 0.35);
     this.turretBullets.spawn({
@@ -2873,11 +2881,20 @@ export class WorldMode implements IGameMode {
 
   /** ★ 世界状态恢复：实现在 world/WorldPersistence.ts */
   private restoreWorldState(data: WorldStateData): void {
-    if(this.scene)registerWorldPlacementFactories(this.entities,this.scene,this.playerCovers,
-      (x,z,dormant)=>this.spawnSentinelAt(x,z,dormant),(kind,x,z)=>this.spawnTurret(kind,x,z));
     this.pendingPlacedObjects=restoreWorldState(this.scene,this.entities,this.worldUIManager??null,data);
   }
 
+
+  /** One world-side activation path, shared by every non-wall placement. */
+  private activateNearbyMapPlacements():void{
+    if(this.phase!=='explore'||!this.pendingPlacedObjects.length)return;
+    const anchors:{x:number;y:number;z:number}[]=[];
+    if(this.player&&!this.player.dead)anchors.push(this.player.position);
+    if(this.ship&&!this.shipDestroyed)anchors.push(this.ship.position);
+    const before=this.pendingPlacedObjects;
+    this.pendingPlacedObjects=this.entities.mapPlacements.restoreNearby(before,anchors,SENTINEL_WAKE_R);
+    if(this.pendingPlacedObjects!==before)this._uiAllyAccum=.1;
+  }
 
   /** ★ 放置面高度：地形 / 墙顶 取最高（墙上加墙用）
    *  ★ 2026-12-01 用户：**飞船不参与放置判定** —— 在飞船下方/附近放置时，
@@ -3656,6 +3673,7 @@ export class WorldMode implements IGameMode {
     this.worldUIManager.setDockButtonVisible(false);
     this.worldUIManager.setCombatHudVisible(true); // ★ 停靠后：正式绘制战斗 HUD
     this.syncSlotAllies();                         // ★ 停靠后：友军出队（与出击槽全量同步）
+    this.activateNearbyMapPlacements();           // 停靠位置或下机点靠近：才恢复历史放置物
     this.showFloatingAt(exit.x, exit.y + 1.6, exit.z, emergency ? '紧急停靠' : '已停靠', 'heal');
     // 兜底：若镜头调度意外缺失（无相机/被取消），直接就位并交还控制
     if (!this.camBlend) {
@@ -4344,6 +4362,9 @@ export class WorldMode implements IGameMode {
     const s = this.ship.position;
     const dx = p.x - s.x, dz = p.z - s.z;
     if (dx * dx + dz * dz > WorldMode.REBOARD_RADIUS ** 2) return false;
+    this.pendingPlacedObjects.push(...this.entities.mapPlacements.suspendNonWalls(entity=>{
+      if(entity instanceof AllyBase)allySystem.remove(entity);
+    }));
     allySystem.suspendForTravel();
     this.saveWorldStateNow(); // 原地常驻物在回航时也落盘
     this.spawner.recallAllEnemies();   // ★ 起飞统一回收：全部存活敌人撤离（不算击杀）
@@ -4403,8 +4424,15 @@ export class WorldMode implements IGameMode {
 
   /** ★ 祖宗远程射击：友军弹道（复用子弹管线；数值集中此处便于调平衡） */
   /** ★ 祖宗激光命中结算（红色激光是瞬时 hitscan；光束特效由祖宗实体播放） */
+  /** Defence support belongs to the landed, operational ship and each
+   * ally's own world position; never changes the player's attack stat. */
+  private allyAttackDamage(from:AllyBase):number{
+    const ship=this.phase==='explore'&&this.ship&&!this.shipDestroyed&&this.session&&!isShipDestroyed(this.session)?this.ship.position:null;
+    const attack=from.owner?queryFinalStats(from.owner).attackPower:0;
+    return resolveAllyDamage(from.damageProfileId,attack,this.session?.ship.techTree??[],from.position,ship);
+  }
   private fireSentinelShot(from: AllyBase, target: EntityBase): void {
-    const dmg = Math.max(SENTINEL_MIN_DAMAGE, Math.round(queryFinalStats(this.player).attackPower * SENTINEL_ATK_RATIO));
+    const dmg = from.attackDamage();
     applyDamage(dmg, from, target, { hitPoint: from.position }); // 事件统一在 applyDamage
     // ★ 眩晕（2026-09-14 用户定调）：激光命中 → 眩晕 1s；眩晕结束后 2s 免疫（防锁死）
     if (target instanceof EnemyBase && target.hp > 0 && target.applyStun()) {
@@ -4418,9 +4446,9 @@ export class WorldMode implements IGameMode {
    *   但结算走 swarm.damageAgent（防御减法 + 取整，与实体伤害管线同口径）。
    *   ★ 不施加眩晕：代理层没有 stun 状态，避免"打远处反而更强/更弱"的口径分裂。
    */
-  private fireSentinelShotAtAgent(idx: number): void {
+  private fireSentinelShotAtAgent(from:AllyBase, idx: number): void {
     if (!this.swarm.agentAlive(idx)) return;
-    const dmg = Math.max(SENTINEL_MIN_DAMAGE, Math.round(queryFinalStats(this.player).attackPower * SENTINEL_ATK_RATIO));
+    const dmg = from.attackDamage();
     this.swarm.damageAgent(idx, dmg);
   }
 

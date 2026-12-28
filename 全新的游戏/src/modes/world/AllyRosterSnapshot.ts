@@ -6,9 +6,12 @@ import { CoverEntity } from '../../entity/CoverEntity';
 import type { MapPlacementRegistry } from '../../entity/MapPlacementRegistry';
 import { queryFinalStats } from '../../services/combat/FinalStats';
 import type { WorldUIState } from '../../core/WorldUIState';
+import type { MapPlacementRecord } from '../../core/MapPlacementRecord';
+const dormantIds=new WeakMap<MapPlacementRecord,string>();
+let dormantSerial=0;
 
 /** One read-only 10Hz projection of following equipment and owned world placements. */
-export function buildAllyRoster(allies: readonly AllyBase[], placements: MapPlacementRegistry): WorldUIState['allies'] {
+export function buildAllyRoster(allies: readonly AllyBase[], placements: MapPlacementRegistry, pending: readonly MapPlacementRecord[]=[]): WorldUIState['allies'] {
   const list: WorldUIState['allies'] = [];
   const added = new Set<number>();
   const append = (d: EntityBase, itemId: string, kind: 'following' | 'placed', slot = -1, name?: string, iconIds?: string[], dormant = false) => {
@@ -17,7 +20,7 @@ export function buildAllyRoster(allies: readonly AllyBase[], placements: MapPlac
     const p = d.position, st = queryFinalStats(d);
     list.push({ id: 'a'+d.entity.id, itemId, hp: st.hp, maxHp: st.maxHp, slot, name, iconIds, kind, dormant,
       x:p.x, y:p.y, z:p.z,
-      stats: {attackPower:st.attackPower,defense:st.defense,attackSpeed:st.attackSpeed,damageReduction:st.damageReduction,
+      stats: {attackPower:d instanceof AllyBase?d.attackDamage():st.attackPower,defense:st.defense,attackSpeed:st.attackSpeed,damageReduction:st.damageReduction,
         hpRegen:st.hpRegen,critRate:st.critRate,critMult:st.critMult,dodgeRate:st.dodgeRate,blockRate:st.blockRate,blockMult:st.blockMult} });
   };
   const appendAlly=(d:AllyBase)=>{
@@ -33,6 +36,16 @@ export function buildAllyRoster(allies: readonly AllyBase[], placements: MapPlac
     if(d instanceof AllyBase) appendAlly(d);
     else if(d instanceof CoverEntity&&d.owner==='player') append(d,d.variant==='wall'?'tumu_laojie':'cover','placed');
   });
+  for(const r of pending){
+    if(r.type!=='sentinel'&&r.type!=='turret')continue;
+    const variant=r.data.variant;
+    const turret=r.type==='turret'&&(variant==='dryer'||variant==='washer'||variant==='merged')?variant:null;
+    if(r.type==='turret'&&!turret)continue;
+    let id=dormantIds.get(r);if(!id){id='sleep'+(++dormantSerial);dormantIds.set(r,id);}
+    const itemId=turret?(turret==='dryer'?'hair_dryer':'washing_machine'):(typeof r.data.itemId==='string'?r.data.itemId:'zuzong');
+    list.push({id,itemId,kind:'placed',dormant:true,hp:r.hp,maxHp:r.maxHp??r.hp,slot:-1,x:r.x,y:r.y,z:r.z,
+      name:turret?TURRET_CONFIG[turret].name:undefined,iconIds:turret==='merged'?['washing_machine','hair_dryer']:undefined});
+  }
   list.sort((a,b)=>(a.slot!<0?Infinity:a.slot!)-(b.slot!<0?Infinity:b.slot!)||0);
   return list;
 }
