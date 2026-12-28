@@ -18,7 +18,13 @@ import {
   finalRuling,
   type EdgeRuling,
 } from "./Refinements";
-import { tileById, type TileGenRole } from "./Tiles";
+import {
+  tileById, type TileGenRole,
+  TILE_ROCK_PLATFORM, TILE_ICE_PLATFORM, TILE_MOSSY_PLATFORM,
+  TILE_PLATFORM_SAND, TILE_GRASS, TILE_MUD, TILE_ASH_FIELD,
+  TILE_CEMENT_PLATFORM, TILE_BRICK, TILE_WOOD,
+} from "./Tiles";
+import { vnoise } from "./TerrainNoise";
 
 const BPS = BLOCKS_PER_SIDE; // 15
 export const DIR4 = [
@@ -45,6 +51,24 @@ export const WALL_MIN_DEPTH = 0.6;
 export const WALL_EPS = 0.05;
 /** 弧边判据容差 */
 export const BEVEL_EPS = 0.05;
+
+// 4m 地貌块的自然高侧可参与局部圆角，人工水泥、砖铺路、木地板保留轮廓。
+const NATURAL_BEVEL_TILES = new Set([
+  TILE_ROCK_PLATFORM.id, TILE_ICE_PLATFORM.id, TILE_MOSSY_PLATFORM.id,
+  TILE_PLATFORM_SAND.id, TILE_GRASS.id, TILE_MUD.id, TILE_ASH_FIELD.id,
+]);
+const BUILT_TILES = new Set([TILE_CEMENT_PLATFORM.id, TILE_BRICK.id, TILE_WOOD.id]);
+/** 足够高的悬崖允许内收圆角；不影响 .6m 通行阈值及山道焊边。 */
+export const LANDFORM_BEVEL_MIN_DROP = 1.5;
+
+function naturalCliffEdge(bx: number, bz: number, dir: number): boolean {
+  // 连续噪声让相邻岩缘成片风化而非逐格随机跳变。世界边中点，chunk 加载顺序无关。
+  const x = bx + DIR4[dir].dx * .5;
+  const z = bz + DIR4[dir].dz * .5;
+  return .72 * vnoise(x / 5, z / 5, 31719)
+       + .28 * vnoise(x / 2, z / 2, 31720) >= .43;
+}
+
 
 // ------------------------------------------------------------
 // 类型
@@ -140,16 +164,21 @@ export function kindOfSide(
   if (ruling === "weld") return "weld";
   const nb = src.blockAt(bx + DIR4[dir].dx, bz + DIR4[dir].dz);
   if (!nb) return "hard";
+  const adj = edgeEndAdjacentDirs(dir);
+  // 新地貌不再把材料角色当绝对结构分类：平台→平台也可形成自然悬崖。
+  // 不改变 finalRuling、山道焊边、主要落差或人工结构；只给高侧几何标记。
+  const v2 = !!info.landform && !!nb.landform;
+  const candidate = v2
+    ? NATURAL_BEVEL_TILES.has(info.id) && !BUILT_TILES.has(nb.id)
+      && h - nb.h >= LANDFORM_BEVEL_MIN_DROP
+      && naturalCliffEdge(bx, bz, dir)
+    : role === "platform" && tileById(nb.id).genRole === "ground" && nb.h < h - BEVEL_EPS;
   if (
-    role === "platform" &&
-    tileById(nb.id).genRole === "ground" &&
-    nb.h < h - BEVEL_EPS &&
+    candidate &&
     ruling === "cliff" &&
-    finalRuling(src, bx, bz, edgeEndAdjacentDirs(dir)[0] as 0 | 1 | 2 | 3) !== "weld" &&
-    finalRuling(src, bx, bz, edgeEndAdjacentDirs(dir)[1] as 0 | 1 | 2 | 3) !== "weld"
-  ) {
-    return "bevel";
-  }
+    finalRuling(src, bx, bz, adj[0] as 0 | 1 | 2 | 3) !== "weld" &&
+    finalRuling(src, bx, bz, adj[1] as 0 | 1 | 2 | 3) !== "weld"
+  ) return "bevel";
   return "hard";
 }
 

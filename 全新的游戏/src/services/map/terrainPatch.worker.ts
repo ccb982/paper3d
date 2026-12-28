@@ -56,6 +56,11 @@ function transferOf(r: PatchGeomResult): ArrayBuffer[] {
   push(r.top.colors); push(r.top.indices);
   push(r.wall.vertices); push(r.wall.vertices16); push(r.wall.uvs);
   push(r.wall.colors); push(r.wall.indices);
+  for(const a of [r.top.sharedFine,r.wall.sharedFine])if(a){
+    push(a.ids);push(a.params);
+    push(a.regular.vertices);push(a.regular.vertices16);push(a.regular.uvs);
+    push(a.regular.colors);push(a.regular.indices);
+  }
   // ★ waterMode:'none' → water 为 null（本次不产水面），无水面缓冲可转移
   if (r.water) {
     push(r.water.vertices); push(r.water.normals); push(r.water.uvs);

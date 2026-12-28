@@ -38,6 +38,7 @@ import * as THREE from 'three';
 import { PATCH_DECOR_GLSL } from './PatchDecor';
 import { LOD_RANGES } from '../visibility';
 import { POS_XZ_OFF, POS_XZ_SPAN, POS_Y_OFF, POS_Y_SPAN } from './FaceBuild';
+import { SHARED_BEVEL_R } from './FineTopProfile';
 
 /**
  * ★ 顶点位置 16 位量化解码（与 FaceBuild.quantizePositions 的窗口逐字对应）。
@@ -53,6 +54,19 @@ const POS_DECODE_GLSL = /* glsl */ `
       p.z * ${POS_XZ_SPAN.toFixed(1)} + ${POS_XZ_OFF.toFixed(1)});
   }
 `;
+/** Shared pristine grid: instanceMatrix carries profile data, not affine transform.
+ *  Requantize exactly to the original terrain window so shared/unique seams coincide. */
+const SHARED_FINE_GLSL = /* glsl */ `
+  vec3 sharedQuantize(vec3 p) {
+    vec3 q=(p-vec3(${POS_XZ_OFF.toFixed(1)},${POS_Y_OFF.toFixed(1)},${POS_XZ_OFF.toFixed(1)}))
+      /vec3(${POS_XZ_SPAN.toFixed(1)},${POS_Y_SPAN.toFixed(1)},${POS_XZ_SPAN.toFixed(1)});
+    return decPos(floor(clamp(q,0.0,1.0)*65535.0+0.5)/65535.0);
+  }
+  float sharedArcDrop(float d) {
+    return d>=${SHARED_BEVEL_R.toFixed(4)}?0.0:${SHARED_BEVEL_R.toFixed(4)}-sqrt(max(0.0,${(2*SHARED_BEVEL_R).toFixed(4)}*d-d*d));
+  }
+`;
+
 
 /** 地形光照调参入口。
  *  ★ 光照哲学（定稿）：默认整个地面是暗的，光是把亮度"加上去"的——
@@ -1018,10 +1032,24 @@ export class TerrainMaterial extends THREE.ShaderMaterial {
         #include <common>
         #include <fog_pars_vertex>
         ${POS_DECODE_GLSL}
+        ${SHARED_FINE_GLSL}
         void main() {
           vUv = uv;
           ${vcVar}
-          vec3 lp = decPos(position);   // ★ 16 位归一位置 → chunk 局部坐标
+          #ifdef USE_INSTANCING
+            vec3 o=instanceMatrix[3].xyz;
+            vec2 t=mod(o.xz+30.0,4.0)+position.xz;
+            vec4 d=vec4(4.0-t.x,t.x,4.0-t.y,t.y);
+            vec4 ramps=instanceMatrix[0]*max(vec4(0.0),vec4(1.0)-d*instanceMatrix[1]);
+            float h=o.y+max(max(ramps.x,ramps.y),max(ramps.z,ramps.w));
+            vec4 edge=mix(vec4(100.0),d,instanceMatrix[2]);
+            h-=sharedArcDrop(min(min(edge.x,edge.y),min(edge.z,edge.w)));
+            vec3 raw=vec3(o.x+position.x,h,o.z+position.z);
+            vUv=floor(((raw.xz+30.0)/60.0)*65535.0+0.5)/65535.0;
+            vec3 lp=sharedQuantize(raw);
+          #else
+            vec3 lp = decPos(position);   // ★ 16 位归一位置 → chunk 局部坐标
+          #endif
           vec4 wp = modelMatrix * vec4(lp, 1.0);
           vWorld = wp.xz;
           vWp = wp.xyz;
@@ -1080,11 +1108,23 @@ const WALL_VERT = (useVertexColor: boolean) => /* glsl */ `
   #include <common>
   #include <fog_pars_vertex>
   ${POS_DECODE_GLSL}
+  ${SHARED_FINE_GLSL}
   void main() {
     vUv = uv;
     vColor = ${useVertexColor ? 'color.rgb' : 'vec3(1.0)'};
     vPw = ${useVertexColor ? 'color.a' : '0.0'};
-    vec3 lp = decPos(position);        // ★ 16 位归一位置 → chunk 局部坐标
+    #ifdef USE_INSTANCING
+      float t=position.x;
+      vec4 path=instanceMatrix[0],heights=instanceMatrix[1],shape=instanceMatrix[2];
+      vec2 xz=path.xy+path.zw*t;
+      float d=min(shape.x>0.5?t:100.0,shape.y>0.5?1.0-t:100.0);
+      float top=mix(heights.x,heights.y,t)-sharedArcDrop(d);
+      float y=mix(top,mix(heights.z,heights.w,t),position.y);
+      vUv=shape.zw;
+      vec3 lp=sharedQuantize(vec3(xz.x,y,xz.y));
+    #else
+      vec3 lp = decPos(position);        // ★ 16 位归一位置 → chunk 局部坐标
+    #endif
     vUvC = lp.xz / 60.0 + 0.5;         // 局部坐标（中心原点）→ chunk 0..1
     vec4 wp = modelMatrix * vec4(lp, 1.0);
     vWpos = wp.xyz;

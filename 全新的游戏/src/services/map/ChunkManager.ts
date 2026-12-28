@@ -42,13 +42,14 @@ import { waterSolve } from './WaterSolve'; // ★ 水体异步慢算（破坏/�
 import { coarsePatch } from './CoarsePatch';
 import { CoarseDelivery } from './CoarseDelivery';
 import { TerrainCoverage } from './TerrainCoverage';
+import { makeSharedFineMesh,updateSharedFineMesh,equalFineMembership,type SharedFineMesh } from './SharedFineMesh';
 import { collectPrewarmed, COARSE_CHUNK_FLAG } from './CoarsePrewarm';
 import { TerrainMaterial, MATERIAL_SLOTS, materialFnIndex, clearWallMaterialRegistry, type TileRenderConfig } from './TerrainMaterial';
 import { tileById } from './Tiles';
 import { groupByKey, applyGroupTintHsl, type GroupPalette } from './TileGroups';
 import { resolveTileLook } from './TileMaterials';
 import { srgbHslToOklch, srgbHslJitterAmp } from './colorLab';
-import { circleCells, PATCH_LEVEL_WIDTH, POS_Y_OFF, POS_Y_SPAN, COARSE_CELL, type FaceGeometry } from './FaceBuild';
+import { circleCells, PATCH_LEVEL_WIDTH, POS_Y_OFF, POS_Y_SPAN, COARSE_CELL, type FaceGeometry, type SharedFineGeometry } from './FaceBuild';
 import { computeTableGeometry, type PatchGeomResult, type PatchGroundCell, type GeomBounds } from './PatchCompute';
 import type { WaterSurfaceRaw } from './WaterSurface';
 import { worldBlockKey, PLANE_Y_EPS } from './WaterSurface';
@@ -682,7 +683,7 @@ export class ChunkManager {
   // 物理 = 维持每 chunk 一个合并 trimesh（分块方案实测失败，见 §17.8）；
   // 装饰保持既有语义（销毁 → pendingDecorJobs 预算化重贴地）。
   /** 原地更新地形视觉登记（key → top/wall/water mesh 引用） */
-  private terrainVisuals = new Map<number, { top: THREE.Mesh; wall: THREE.Mesh | null; fineS: number }>();
+  private terrainVisuals = new Map<number, { top: THREE.Mesh; wall: THREE.Mesh | null; fineS: number; sharedTop?:SharedFineMesh; sharedWall?:SharedFineMesh }>();
 
   // ---- ★ 地形补丁（§14.11 层数覆盖层） ----
   // ★ 单一真源 = RasterMap chunk 数据的 levels 表（生成不写、clearAll 随 chunk 回收）；
@@ -3159,12 +3160,14 @@ const key2 = chunkKeyOf(cx, cz);
     if (hasPhys && bodyId === undefined) return false;
 
     // ① 视觉（先视觉后物理：失败即回退，物理不动）
-    if (!this.applyGeoInPlace(entry.top, topG, bounds?.top)) return false;
+    if (!this.applyGeoInPlace(entry.top,this.regularFineGeometry(topG,entry.sharedTop), bounds?.top)) return false;
     if (wallG.indices.length > 0) {
-      if (!entry.wall || !this.applyGeoInPlace(entry.wall, wallG, bounds?.wall)) return false;
+      if (!entry.wall || !this.applyGeoInPlace(entry.wall,this.regularFineGeometry(wallG,entry.sharedWall), bounds?.wall)) return false;
     } else if (entry.wall) {
       return false; // 防御：墙消失（现管线不发生）→ 回退全量
     }
+    entry.sharedTop=this.reconcileSharedFine(group,entry.sharedTop,topG.sharedFine,entry.top.material as THREE.Material,bounds?.top);
+    if(entry.wall)entry.sharedWall=this.reconcileSharedFine(group,entry.sharedWall,wallG.sharedFine,entry.wall.material as THREE.Material,bounds?.wall);
     // ④ 装饰：按脏区模式处理（none=保留 / props=只拆道具层 / full=拆整层）
     //   ★★ full 传 detachVisual=false（2026-11-15）：只清刚体/索引，**视觉层留在 group 里**
     //   —— 补挂（drainDecorJobs full 段）本身就是"先建新层 → 再拆旧层"的无缝替换；
@@ -3187,6 +3190,28 @@ const key2 = chunkKeyOf(cx, cz);
     // ★ 留存更新后的分区几何（挖坑改了分区 ⇒ 封存/解封要用最新的一份）
     this.physTier.remember(key, cells);
     return true;
+  }
+
+  /** 保持原有增量协议：共享成员不变才允许按压缩后区间上传；异动只重传普通剩余网格。 */
+  private regularFineGeometry(g:FaceGeometry,prev?:SharedFineMesh):FaceGeometry {
+    const data=g.sharedFine, regular=data?.regular??g;
+    if(!data&&!prev)return regular;
+    if(data&&prev&&prev.userData.fineS===data.fineS&&equalFineMembership(prev.userData.sharedFineIds,data.ids))return regular;
+    return {...regular,updateRanges:undefined};
+  }
+  private reconcileSharedFine(group:THREE.Group,prev:SharedFineMesh|undefined,data:SharedFineGeometry|undefined,
+    material:THREE.Material,b?:GeomBounds):SharedFineMesh|undefined {
+    if(!data){
+      if(prev){group.remove(prev);prev.dispose();}
+      return;
+    }
+    if(prev&&prev.userData.fineS===data.fineS&&prev.instanceMatrix.count>=data.ids.length){
+      updateSharedFineMesh(prev,data,b);return prev;
+    }
+    const mesh=makeSharedFineMesh(data,material,b);
+    group.add(mesh);
+    if(prev){group.remove(prev);prev.dispose();}
+    return mesh;
   }
 
   /** ② 视觉原地写（两档）：
@@ -3981,17 +4006,21 @@ const key2 = chunkKeyOf(cx, cz);
     const mat = new TerrainMaterial(maps.albedo, maps.lightmap, maps.matLow, matCfg, true);
     (mat as unknown as { userData: { lightMap?: THREE.Texture; tileIds?: THREE.Texture; cached?: boolean } }).userData =
       { lightMap: maps.lightmap, tileIds: matCfg?.tileIds, cached: true };
-    const topMesh = new THREE.Mesh(toGeo(topG, bounds?.top), mat);
+    const topMesh = new THREE.Mesh(toGeo(topG.sharedFine?.regular??topG, bounds?.top), mat);
     const meshes: THREE.Object3D[] = [topMesh];
+    const sharedTop=topG.sharedFine?makeSharedFineMesh(topG.sharedFine,mat,bounds?.top):undefined;
+    if(sharedTop)meshes.push(sharedTop);
+    let sharedWall:SharedFineMesh|undefined;
     let wallMesh: THREE.Mesh | null = null;
     if (wallG.indices.length > 0) {
-      wallMesh = new THREE.Mesh(toGeo(wallG, bounds?.wall), new WallMaterial(maps.albedo, maps.lightmap, matCfg, true));
+      wallMesh = new THREE.Mesh(toGeo(wallG.sharedFine?.regular??wallG, bounds?.wall), new WallMaterial(maps.albedo, maps.lightmap, matCfg, true));
       meshes.push(wallMesh);
+      if(wallG.sharedFine){sharedWall=makeSharedFineMesh(wallG.sharedFine,wallMesh.material as THREE.Material,bounds?.wall);meshes.push(sharedWall);}
     }
     // ★ 2026-10-27：水面网格**不再**由这里建、也不再挂 chunk group ——
     //   改由 WaterStore 独立持有（见 assembleTableChunk / rebuildTerrainOnly 的 water.set）。
     // ★ 原地更新登记（key → mesh 引用；破坏重建走 attr 原地写，不重建 Mesh/材质）
-    this.terrainVisuals.set(chunkKeyOf(cx, cz), { top: topMesh, wall: wallMesh, fineS: this.chunkFineS.get(chunkKeyOf(cx, cz)) ?? FINE_S_NEAR });
+    this.terrainVisuals.set(chunkKeyOf(cx, cz), { top: topMesh, wall: wallMesh, sharedTop,sharedWall, fineS: this.chunkFineS.get(chunkKeyOf(cx, cz)) ?? FINE_S_NEAR });
 
     const nVT = topG.vertices.length / 3;
     const pv = new Float32Array(topG.vertices.length + wallG.vertices.length);
@@ -5400,6 +5429,7 @@ const key2 = chunkKeyOf(cx, cz);
       const matShared = (mm?.userData as { decorShared?: boolean } | undefined)?.decorShared === true;
       // ★ 借用材质（如洞顶借地形顶面材质）：只释放自己的几何，材质归原主
       const borrowed = (o.userData as { borrowedMaterial?: boolean } | undefined)?.borrowedMaterial === true;
+      if(m.userData.sharedFine===true && m instanceof THREE.InstancedMesh)m.dispose();
       if (!geoShared) m.geometry.dispose();
       if (!mm) return;
       // ★ 借用/共享材质：材质与其纹理都不归本网格所有 → 直接返回（几何已在上面处理）。

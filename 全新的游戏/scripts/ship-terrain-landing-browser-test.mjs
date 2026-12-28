@@ -28,8 +28,8 @@ try{
    candidates.sort((a,b)=>Math.hypot(a.centerX*4-ship.position.x,a.centerZ*4-ship.position.z)-Math.hypot(b.centerX*4-ship.position.x,b.centerZ*4-ship.position.z));
    const a=candidates[0]; const x=a.centerX*4+2,z=a.centerZ*4+2;
    const g=shipGroundSupport(r,x,z,ship.headingValue);
-   Object.assign(ship.position,{x,y:g.y+6,z});
-   ship.pitch=.7;ship.roll=.25;ship.speed=8;
+   Object.assign(ship.position,{x,y:g.y+1.6,z});
+   ship.pitch=-.3;ship.roll=.25;ship.speed=8;
    m.camBlend=null;m.takeoff=false;m.landing=null;
    return {x,z,ground:g.center,initial:g.y,version:r.terrainVersion};
  });
@@ -40,13 +40,26 @@ try{
    const m=window.__ppMode(),s=m.ship;
    let steps=0;
    if(m.landing?.phase==='approach'){
-     while(!s.landingStep(.05,0,0,0)&&++steps<1500){}
+     const oldHeading=s.heading,oldPitch=s.pitch;
+     let done=s.landingStep(.05,8,4,1);
+     if(s.heading>=oldHeading||s.pitch>=oldPitch)throw Error('Landing input ignored');
+     while(!done&&++steps<1500){done=s.landingStep(.05,0,0,0);}
      if(steps===1500)return {failed:true};
+     const touch={...s.position};
      m.beginSettle();
+     if(m.landing.toX!==touch.x||m.landing.toZ!==touch.z)throw Error('Touchdown relocated');
+     // 观察镜头单独步进，不允许写舰船世界坐标。
+     m.updateCamBlend(.15);
+     if(s.position.x!==touch.x||s.position.z!==touch.z)throw Error('Camera moved ship');
+
    }
    const target={x:m.landing.toX,z:m.landing.toZ};
    const yBefore=s.position.y;
-   m.updateSettle(10);
+   for(let i=0;i<8&&m.landing;i++){
+     m.updateSettle(.2);m.updateCamBlend(.2);
+     if(Math.hypot(s.position.x-target.x,s.position.z-target.z)>1e-8)throw Error('Settle relocated ship');
+   }
+   if(m.landing)m.updateSettle(10);
    s.onUpdate(1/60);
    const p={...s.position},rb=s.em.physics.getPosition(s.entity.rigidBody.handle);
    return {phase:m.phase,steps,target,p,rb,ground:m.raster.surfaceHeightAt(p.x,p.z),support:s.groundSupportAt(p.x,p.z),yBefore,exit:{...m.player.position}};

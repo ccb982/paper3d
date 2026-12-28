@@ -263,12 +263,12 @@ export class WorldMode implements IGameMode {
    */
   private envKind: 'ship' | 'world' = 'world';
   /** ★ 降落进近（按 F 后，2026-09-12 用户定调）：保留前进速度 + 低操控（25%）+
-   *  高空自动下降，低空锁定安全停靠点并收平姿态；期间地形已切细化实时加载。
+   *  只自动固定高度（不动角度/方向）；期间地形已切细化实时加载。
    *  approach → 触地 → settle（镜头仍跟随舰船，完整看到接地停稳）→ finishDock。 */
   private landing: {
     phase: 'approach' | 'settle';
     t: number;
-    fromX: number; fromZ: number; fromY: number;
+    fromY: number;
     toX: number; toZ: number;
     /** 玩家下机点（舰船侧旁，beginSettle 时解析） */
     exitX: number; exitY: number; exitZ: number;
@@ -1705,13 +1705,7 @@ export class WorldMode implements IGameMode {
     //   降落进近期：低操控权限（25%）+ 自动收油/下降（landingStep 驱动）
     if (this.phase === 'sail') {
       if (this.landing?.phase === 'approach') {
-        const wasTarget = this.ship.landingTarget;
         this.landingTouchdown = this.ship.landingStep(dt, look.x, look.y, input.moveAxis.x);
-        const target = this.ship.landingTarget;
-        if (!wasTarget && target) {
-          const pos = this.ship.position;
-          this.chunks.rushTerrain(target.x,target.z,target.x-pos.x,target.z-pos.z);
-        }
       } else if (!this.landing && !this.takeoff) {
         this.ship.steer(look.x, look.y, input.moveAxis.x, input.moveAxis.y, dt);
       }
@@ -3467,7 +3461,7 @@ export class WorldMode implements IGameMode {
     if (this.phase !== 'sail' || !this.session || !this.ship || this.landing
       || this.takeoff || this.camBlend) return;
     this.landing = {
-      phase: 'approach', t: 0, fromX: 0, fromZ: 0, fromY: 0, toX: 0, toZ: 0,
+      phase: 'approach', t: 0, fromY: 0, toX: 0, toZ: 0,
       exitX: 0, exitY: 0, exitZ: 0, emergency,
     };
     this.landingTouchdown = false;
@@ -3486,11 +3480,9 @@ export class WorldMode implements IGameMode {
     const L = this.landing;
     if (!L || !this.ship) return;
     const cur = this.ship.position;
-    const sp = this.ship.landingTarget ?? resolveShipDockSpawn(this.raster,cur.x,cur.z,this.ship.headingValue);
+    const sp = resolveShipDockSpawn(this.raster,cur.x,cur.z,this.ship.headingValue);
     L.phase = 'settle';
     L.t = 0;
-    L.fromX = cur.x;
-    L.fromZ = cur.z;
     L.fromY = cur.y;
     L.toX = sp.x;
     L.toZ = sp.z;
@@ -3533,7 +3525,7 @@ export class WorldMode implements IGameMode {
     };
   }
 
-  /** ★ 落稳段步进：只固定位置（贴地 + 平滑滑向安全点），姿态角度不动 */
+  /** ★ 落稳段步进：世界 XZ 锁在实际触地点，仅按原有动画调整高度。相机独立运行。 */
   private updateSettle(dt: number): void {
     const L = this.landing;
     if (!L || !this.ship) return;
@@ -3541,8 +3533,8 @@ export class WorldMode implements IGameMode {
     const dur=L.emergency?EMERGENCY_SETTLE_SECONDS:WorldMode.LAND_SETTLE_SECONDS;
     const k = Math.min(1,L.t/dur);
     const e = k * k * (3 - 2 * k);
-    const x = L.fromX + (L.toX - L.fromX) * e;
-    const z = L.fromZ + (L.toZ - L.fromZ) * e;
+    const x = L.toX;
+    const z = L.toZ;
     const gy = this.ship.groundSupportAt(x,z);
     if(L.emergency){
       const impact=emergencyLandingPose(L.t);

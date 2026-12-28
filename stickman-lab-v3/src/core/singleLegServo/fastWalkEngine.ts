@@ -294,13 +294,8 @@ export class FastWalkEngine {
       l: this.stance === 'l' ? stanceFoot.yaw : swingFoot.yaw,
       r: this.stance === 'r' ? stanceFoot.yaw : swingFoot.yaw,
     };
-    // 转向周期：若双脚仍在标准站姿附近用 home yaw（保持全新站姿基线稳定）；
-    // 上一轮旋转后脚已远离 home yaw，则从当前实测脚朝向起步（可续接任意站姿周期）。
-    const yawOff = homeYaw
-      ? Math.max(Math.abs(Math.atan2(Math.sin(measuredYaw.l - homeYaw.l), Math.cos(measuredYaw.l - homeYaw.l))),
-        Math.abs(Math.atan2(Math.sin(measuredYaw.r - homeYaw.r), Math.cos(measuredYaw.r - homeYaw.r))))
-      : Infinity;
-    this.footYawRef = (this.turnMode && (!homeYaw || yawOff > 0.35))
+    // 转向周期必须从当前实测脚朝向起步（直行仍用 home yaw 保持标准站姿）。
+    this.footYawRef = this.turnMode
       ? measuredYaw
       : (homeYaw ? { l: homeYaw.l, r: homeYaw.r } : measuredYaw);
     if (this.turnMode && this.turnInput) {

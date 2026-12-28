@@ -81,30 +81,8 @@ export function shipGroundSupport(raster: RasterMap, x: number, z: number, headi
   return { y, center, relief: max - min, stable };
 }
 
-/** 船与角色的落点不是一回事：保持原有角色点判定，舰船另查整段船底。
- *  优先原处及近旁可达平台，不改变生成地貌；若附近全是崖面，扩大搜索至邻区。
- *  高处平台与低地等价，不按绝对海拔拒绝。 */
+/** 舰船实际触地即确定世界坐标。此处只解析船底支撑高度，绝不吸附到别处。
+ *  角色下机点另行选择；可达性不应反向改写已经触地的舰船。 */
 export function resolveShipDockSpawn(raster: RasterMap, x: number, z: number, heading: number): DockSpawn {
-  let best: DockSpawn | undefined, bestScore = Infinity;
-  const inspect = (px: number, pz: number): DockSpawn | undefined => {
-    raster.ensureData(Math.floor(px / CHUNK_SIZE), Math.floor(pz / CHUNK_SIZE));
-    if (raster.tileDefAt(px,pz).genRole === 'pit' || !raster.canApproach(px,pz)) return;
-    const g = shipGroundSupport(raster,px,pz,heading);
-    const point = { x:px, z:pz, y:g.y, nudged:px!==x || pz!==z };
-    const score = Math.max(0,g.y-g.center-2)*12 + g.relief*2 + Math.hypot(px-x,pz-z);
-    if(score<bestScore){bestScore=score;best=point;}
-    if(g.stable) return point;
-  };
-  const here = inspect(x,z);
-  if(here) return here;
-  for(const r of [...travelConfig.dockSearchRings,32,40,48,60,72,90,120,150,180,240]){
-    for(let i=0;i<travelConfig.dockSearchDirs;i++){
-      const a=2*Math.PI*i/travelConfig.dockSearchDirs;
-      const p=inspect(x+Math.cos(a)*r,z+Math.sin(a)*r);
-      if(p)return p;
-    }
-  }
-  if(best)return best;
-  const p=resolveDockSpawn(raster,x,z);
-  return {...p,y:shipGroundSupport(raster,p.x,p.z,heading).y};
+  return {x,z,y:shipGroundSupport(raster,x,z,heading).y,nudged:false};
 }

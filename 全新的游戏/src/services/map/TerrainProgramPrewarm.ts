@@ -30,6 +30,7 @@
 
 import * as THREE from 'three';
 import { TerrainMaterial, WallMaterial } from './TerrainMaterial';
+import { sharedFineTemplate } from './SharedFineMesh';
 
 /** ★ 预热件长期持有（dispose 会连带释放 program → 预热白费）。 */
 const held: THREE.Material[] = [];
@@ -88,6 +89,9 @@ export function prewarmTerrainPrograms(
   geo.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(12), 4, true));
   warmScene.add(new THREE.Mesh(geo, top));
   warmScene.add(new THREE.Mesh(geo, wall));
+  // Same fragment/material, independent instancing vertex variant: warm before first arc chunk.
+  warmScene.add(new THREE.InstancedMesh(sharedFineTemplate("top",8),top,1));
+  warmScene.add(new THREE.InstancedMesh(sharedFineTemplate("wall",8),wall,1));
 
   // ★ 2026-11-14 回退：曾把 sharedWaterMaterial 也挂进来预热，结果它的 uniforms
   //   依赖 FFT 渲染目标（预热场景里为空）→ 链接失败 → three 缓存无效 program

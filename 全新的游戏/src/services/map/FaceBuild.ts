@@ -15,13 +15,14 @@
 import { BLOCKS_PER_SIDE, CHUNK_SIZE } from "./ChunkGenerator";
 import { type FaceTable, WALL_EPS, WALL_MIN_DEPTH } from "./FaceTable";
 import { type BlockSource, surfaceHeightCore, rampWidthOf } from "./Refinements";
+import { fineTopProfile, sampleFineTop, SHARED_BEVEL_R } from "./FineTopProfile";
 import { DEFAULT_PATCH_DECOR, type PatchDecorSpec } from "./PatchDecor";
 
 const N = CHUNK_SIZE; // 60
 const BPS = BLOCKS_PER_SIDE; // 15
 const HALF = N / 2;
 /** 弧带半径（与旧体系一致；精修层形态常量，后续收敛到 RefinementConstants） */
-export const BEVEL_R = 0.3;
+export const BEVEL_R = SHARED_BEVEL_R;
 
 const DIRS = [
   { dx: 1, dz: 0 },
@@ -61,6 +62,16 @@ export interface FaceGeometry {
   topTriCount: number;
   /** ★ 增量局部更新区间（缺省 = 整块上传；布局漂移时缺省） */
   updateRanges?: GeoUpdateRanges;
+  /** Visual-only partition: original arrays remain the physics/patch true source. */
+  sharedFine?: SharedFineGeometry;
+}
+export interface SharedFineGeometry {
+  kind: 'top' | 'wall';
+  fineS: number;
+  /** IDs keep membership stable across updates; each 16-float record is one instance. */
+  ids: Uint32Array;
+  params: Float32Array;
+  regular: FaceGeometry;
 }
 
 // ------------------------------------------------------------
@@ -703,12 +714,13 @@ export function emitTopCellFine(
   // fine：0.25m 网格，顶点 y = topYView − depthOf（法线由片元导数重建，不再逐顶点算）
   const FS = getFineS();
   const G = FS + 1;
+  const profile = fineTopProfile(table,src,lx,lz);
   for (let gy = 0; gy < G; gy++) {
     for (let gx = 0; gx < G; gx++) {
       const wx = wx0 + gx / FS;
       const wz = wz0 + gy / FS;
       const dV = patch ? patch.depthOf(wx, wz) : 0;
-      const y = topYView(table, src, vbx, vbz, wx, wz) - dV;
+      const y = sampleFineTop(profile,gx / FS,gy / FS) - dV;
       const lxx = wx - ox - HALF;
       const lzz = wz - oz - HALF;
       a.pos.push(lxx, y, lzz);

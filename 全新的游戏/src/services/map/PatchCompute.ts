@@ -8,6 +8,7 @@
 // 本文件不 import three —— Worker 依赖最小（与 terrainBake.worker 同哲学）。
 // ============================================================
 
+import { splitSharedFineTop,splitSharedFineWall } from "./SharedFineGeometry";
 import { buildFaceTable, type FaceTable } from "./FaceTable";
 import { setFineS, FINE_S_NEAR, FINE_S_FAR } from "./FaceBuild";
 import { tileById } from "./Tiles";
@@ -66,6 +67,7 @@ export interface PatchGeomRaw {
     topTriCount: number;
     /** ★ 增量局部更新区间（缺省 = 整块上传；主线程只拷/传这些区间） */
     updateRanges?: GeoUpdateRanges;
+    sharedFine?: FaceGeometry["sharedFine"];
   };
   wall: {
     vertices: Float32Array;
@@ -76,6 +78,7 @@ export interface PatchGeomRaw {
     topTriCount: number;
     /** ★ 增量局部更新区间（缺省 = 整块上传） */
     updateRanges?: GeoUpdateRanges;
+    sharedFine?: FaceGeometry["sharedFine"];
   };
   /** ★ 水体静止基面（水位 0 平面 + 坑水帘；无起伏/动画，见 《地形与渲染管线架构.md》）
    *   ★ null = 本次【不产水面】（waterMode:'none'）——调用方保持旧水面，
@@ -299,6 +302,9 @@ export function computeTableGeometry(
   //   必须在 partitionGroundCells / yBoundsOf **之后**（它们都读浮点顶点）
   top.vertices16 = quantizePositions(top);
   wall.vertices16 = quantizePositions(wall);
+  // Compute visual partition only after full geometry served the physics pipeline.
+  top.sharedFine=splitSharedFineTop(top,table,src,fineE,fineS);
+  wall.sharedFine=splitSharedFineWall(wall,table,fineS);
   return {
     top: {
       vertices: top.vertices,
@@ -307,7 +313,7 @@ export function computeTableGeometry(
       colors: top.colors as Uint8Array,
       indices: top.indices,
       topTriCount: top.topTriCount,
-      updateRanges: top.updateRanges,
+      updateRanges: top.updateRanges, sharedFine:top.sharedFine,
     },
     wall: {
       vertices: wall.vertices,
@@ -316,7 +322,7 @@ export function computeTableGeometry(
       colors: wall.colors as Uint8Array,
       indices: wall.indices,
       topTriCount: wall.topTriCount,
-      updateRanges: wall.updateRanges,
+      updateRanges: wall.updateRanges, sharedFine:wall.sharedFine,
     },
     water,
     cells,
