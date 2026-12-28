@@ -22,6 +22,8 @@ export interface TurnCycleHandoffInput {
   /** 下一周期转向方向与目标 yaw 增量（仅作诊断/交接确认）。 */
   direction: 1 | -1;
   nextStepYaw: number;
+  /** 新支撑脚 CWC/支撑范围内的安全内缩（m，缺省 0）。 */
+  margin?: number;
 }
 
 export interface TurnCycleHandoffResult {
@@ -61,8 +63,9 @@ export function evaluateTurnCycleHandoff(inp: TurnCycleHandoffInput): TurnCycleH
   const bounds = c && fin(c.copMinX) && fin(c.copMaxX) && fin(c.copMinZ) && fin(c.copMaxZ) && c.copMaxX! > c.copMinX! && c.copMaxZ! > c.copMinZ!
     ? { minX: c.copMinX!, maxX: c.copMaxX!, minZ: c.copMinZ!, maxZ: c.copMaxZ! }
     : { minX: ns.supportMinX, maxX: ns.supportMaxX, minZ: ns.supportMinZ, maxZ: ns.supportMaxZ };
+  const m = Math.max(0, inp.margin ?? 0);
   const inNew = (p: { x: number; z: number }): boolean =>
-    p.x >= bounds.minX && p.x <= bounds.maxX && p.z >= bounds.minZ && p.z <= bounds.maxZ;
+    p.x >= bounds.minX + m && p.x <= bounds.maxX - m && p.z >= bounds.minZ + m && p.z <= bounds.maxZ - m;
   if (!inNew({ x: inp.com.x, z: inp.com.z })) reasons.push('com-outside-next-stance');
   if (!inNew(xcom)) reasons.push('xcom-outside-next-stance');
 

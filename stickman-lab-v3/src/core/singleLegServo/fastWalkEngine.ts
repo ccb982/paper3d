@@ -27,7 +27,8 @@ import {
   resolveTurnDoubleYawAssist, PLANTED_YAW_HIP_MAX,
 } from '../walkServo/turnYaw';
 import { evaluateDoubleSupportGate, evaluateTouchdownGate } from '../walkServo/stepGate';
-import { evaluateTurnCycleHandoff } from '../walkServo/turnCycleHandoff';
+import { TurnCycleCoordinator } from '../walkServo/turnCycleCommand';
+import { closeTurnCycle, type TurnCycleBoundary } from '../walkServo/turnCycleBoundary';
 import { predictCom, xcomPoint } from '../walkServo/predictCom';
 import { resolveTurnSwingFoothold } from '../walkServo/turnFootstepCommand';
 import {
@@ -188,6 +189,9 @@ export class FastWalkEngine {
   private currentPlanKind: StepKind = 'cruise';
   private lastFoothold: FootholdDebug | null = null;
   private readonly momentumCtl = new WalkMomentumController();
+  private readonly turnCycleCtl = new TurnCycleCoordinator();
+  private stage1Feedback: { copX: number; copZ: number; fz: number } | null = null;
+  private turnBoundary: TurnCycleBoundary | null = null;
   private lastMomentum: WalkMomentumOutput | null = null;
   private readonly armOverrides = new Set<number>();
   /** 横向 COM 参考的唯一相位源（prep 用 Hermite；行走用该相位钳在 π 的半周期正弦）。 */
@@ -393,6 +397,9 @@ export class FastWalkEngine {
     this.currentPlanKind = 'cruise';
     this.alignLandingStep = false;
     this.momentumCtl.reset();
+    this.turnCycleCtl.reset();
+    this.stage1Feedback = null;
+    this.turnBoundary = null;
     this.releaseArms();
     (globalThis as { __SQC_WALK_FINAL_HANDOFF?: unknown }).__SQC_WALK_FINAL_HANDOFF = 0;
     return true;
@@ -810,16 +817,7 @@ export class FastWalkEngine {
         let stable = gateStable;
         let handoffReady = false;
         if (this.turnMode && this.turnGeom?.opt.mode === 'in-place') {
-          const hand = evaluateTurnCycleHandoff({
-            feet: st.feet,
-            com: { x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ },
-            comY: st.comY,
-            stance: this.stance,
-            swing: this.swing,
-            direction: (Math.sign(this.turnGeom.opt.headingDelta) || 1) as 1 | -1,
-            nextStepYaw: Math.abs(this.turnGeom.opt.maxStepYaw),
-          });
-          handoffReady = hand.ready && stanceOk && lostOk && tiltOk && feetOk;
+          handoffReady = this.turnCycleCtl.handoff.ready && stanceOk && lostOk && tiltOk && feetOk;
           if (handoffReady) stable = true;
         }
         this.gateDebug = { stanceOk, rearUnloaded, lostOk, tiltOk, feetOk, xcomOk, comOverOk, yawGateOk, yawGateErr: +(yawGateErr * 57.2958).toFixed(1), azrMargin: +azrMargin.toFixed(3), speedOk, comSpeed: +comSpeed.toFixed(3), xcX: +xcX.toFixed(3), xcZ: +xcZ.toFixed(3), stable, handoffReady, fzS: +(sf.fz / weight).toFixed(2), fzW: +(wf.fz / weight).toFixed(2), tiltS: +(sf.footTilt * 57.2958).toFixed(1), tiltW: +(wf.footTilt * 57.2958).toFixed(1), doubleGoodT: +this.doubleGoodT.toFixed(3), modeT: +this.modeT.toFixed(3) };
@@ -898,6 +896,29 @@ export class FastWalkEngine {
       turnRef = reference.ref;
       this.turnComI = { x: reference.comI.x, z: reference.comI.z };
       this.turnComIStep = reference.comI.step;
+    }
+    if (this.turnMode && this.turnGeom) {
+      const cyc = this.turnCycleCtl.update({
+        dt,
+        engineMode: this.mode,
+        feet: st.feet,
+        com: { x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ },
+        comY: st.comY,
+        // 周期闭合角色：stance=旧支撑脚（待抬），swing=刚落地的新支撑脚（COM/XCoM 需进入其 CWC）；
+        // 闭合后 nextStance=新支撑脚，与引擎已 swap 的 this.stance/this.swing 对齐。
+        stance: this.swing,
+        swing: this.stance,
+        direction: (Math.sign(this.turnGeom.opt.headingDelta) || 1) as 1 | -1,
+        nextStepYaw: Math.abs(this.turnGeom.opt.maxStepYaw),
+        stopRequested: this.stopRequested,
+        stage1Residual: this.stage1Feedback ?? undefined,
+      });
+      (globalThis as { __SQC_TURN_CYCLE?: unknown }).__SQC_TURN_CYCLE = {
+        t: +this.t.toFixed(3), mode: this.mode, phase: cyc.state.phase, stance: cyc.state.stance,
+        swing: cyc.state.swing, cycles: cyc.state.cyclesCompleted, action: cyc.action,
+        handoffReady: cyc.handoff.ready, reasons: cyc.handoff.reasons,
+        feedback: cyc.feedback,
+      };
     }
     const turnPath = this.turnMode && turnRef !== null && this.mode !== 'prep' && this.mode !== 'hold' && envNum('SQC_FAST_TURN_PATH', 1) !== 0;
     const turnPlanHeading = turnRef ? turnRef.psi : 0;
@@ -1501,6 +1522,10 @@ export class FastWalkEngine {
       pX += momentum.copAngularX;
       pZ += momentum.copAngularZ;
     }
+    if (this.turnMode && this.turnCycleCtl.feedback.saturated) {
+      pX += this.turnCycleCtl.feedback.copBiasX;
+      pZ += this.turnCycleCtl.feedback.copBiasZ;
+    }
     const basePX = pX, basePZ = pZ;
     // Allocate total CoP over actual contacts through their real support polygon.
     const envPoly = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
@@ -1674,6 +1699,7 @@ export class FastWalkEngine {
         this.ff[q.joints[0][0]] = this.ff[q.joints[0][0]]! + q.share * hipRollFF;
         this.ff[q.joints[0][2]] = this.ff[q.joints[0][2]]! + q.share * hipPitchFF;
       }
+      this.stage1Feedback = { copX: s1.residual.copX, copZ: s1.residual.copZ, fz: s1.residual.fz };
       (globalThis as { __SQC_WALK_STAGE1?: unknown }).__SQC_WALK_STAGE1 = {
         t: +this.t.toFixed(3), mode: this.mode, completed: this.completedSteps,
         feasible: s1.feasible, reason: s1.reason, margins: s1.margins, perFoot: s1.perFoot, yawFrame: s1.yawFrame,
@@ -1957,6 +1983,27 @@ export class FastWalkEngine {
     if (confirmTransfer) {
       const candidate = frameSwing;
       const old = frameStance;
+      if (this.turnMode && this.turnGeom?.opt.mode === 'in-place') {
+        const closure = closeTurnCycle({
+          feet: st.feet,
+          com: { x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ },
+          comY: st.comY,
+          bodyYaw: pelvisAngles[1],
+          stance: old,
+          swing: candidate,
+          direction: (Math.sign(this.turnGeom.opt.headingDelta) || 1) as 1 | -1,
+          nextStepYaw: Math.abs(this.turnGeom.opt.maxStepYaw),
+        });
+        this.turnBoundary = closure.boundary;
+        (globalThis as { __SQC_TURN_BOUNDARY?: unknown }).__SQC_TURN_BOUNDARY = {
+          t: +this.t.toFixed(3), step: this.completedSteps, closed: closure.closed,
+          reasons: closure.handoff.reasons,
+          nextStance: closure.boundary?.stance ?? null,
+          nextSwing: closure.boundary?.swing ?? null,
+          center: closure.boundary?.center ?? null,
+          width: closure.boundary?.width ?? null,
+        };
+      }
       const footRot = b.bodies[b.indexByKey.get('foot_' + candidate)!]!.rotation();
       this.anchors[candidate] = this.footAnchor(candidate, wf, footRot, this.t);
       if (this.turnMode) { this.turnDoubleStart = { x: st.comX, z: st.comZ }; this.turnTouchSettleT = 0; }

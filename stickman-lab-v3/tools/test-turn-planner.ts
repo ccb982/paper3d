@@ -19,6 +19,9 @@ import { planTurnCycle } from '../src/core/walkServo/turnCyclePlanner';
 import { evaluateTurnCycleHandoff } from '../src/core/walkServo/turnCycleHandoff';
 import { predictCom, xcomPoint } from '../src/core/walkServo/predictCom';
 import { initTurnCycleState, stepTurnCycle } from '../src/core/walkServo/turnCycleState';
+import { feedbackFromStage1Residual, TurnCycleCoordinator } from '../src/core/walkServo/turnCycleCommand';
+import { planTurnCycleTimeline, timelineCaptureMargin } from '../src/core/walkServo/turnCycleTimeline';
+import { closeTurnCycle, makeTurnCycleBoundary } from '../src/core/walkServo/turnCycleBoundary';
 
 let checks = 0;
 function check(ok: boolean, name: string): void {
@@ -404,6 +407,137 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   }
   const repeat = stepTurnCycle(s2, { prepReady: false, transferReady: false, swingArrived: false, touchdown: false, settled: false, handoffReady: true, stopRequested: false });
   check(repeat.state.phase === 'prep' && repeat.state.stance === 'r' && repeat.state.swing === 'l' && repeat.state.cyclesCompleted === 1, 'handoff 后角色互换并重入下一周期');
+}
+
+// 15) 命令层协调器：周期状态 + Stage1 residual 反馈闭环
+{
+  const f0 = feedbackFromStage1Residual();
+  check(f0.copBiasX === 0 && f0.throttle === 1 && !f0.saturated, '无 Stage1 residual 时反馈为零且全油门');
+  const f1 = feedbackFromStage1Residual({ copX: 0.2, copZ: -0.1, fz: 0 });
+  check(near(f1.copBiasX, -0.04, 1e-9) && near(f1.copBiasZ, 0.04, 1e-9), 'Stage1 residual 反向扣回并限幅');
+  check(f1.saturated && f1.throttle < 1 && f1.throttle >= 0.5, 'Stage1 residual 饱和时命令层收油门');
+  const foot = (side: 'l' | 'r', x: number, z: number, extra: Record<string, unknown> = {}) => ({
+    side, contact: true, state: 'loaded', footX: x, footZ: z,
+    supportMinX: x - 0.1, supportMaxX: x + 0.1, supportMinZ: z - 0.06, supportMaxZ: z + 0.06,
+    cwc: { copMinX: x - 0.08, copMaxX: x + 0.08, copMinZ: z - 0.05, copMaxZ: z + 0.05 },
+    gripLevel: 'ok', ...extra,
+  }) as never;
+  const ctl = new TurnCycleCoordinator('r');
+  const out = ctl.update({
+    dt: 0.01, engineMode: 'double', feet: [foot('l', 0, 0.16), foot('r', 0, -0.16)] as never,
+    com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, stance: 'r', swing: 'l',
+    direction: 1, nextStepYaw: 0.4, stopRequested: false,
+    stage1Residual: { copX: 0.01, copZ: 0, fz: 0 },
+  });
+  check(out.handoff.ready && out.feedback.saturated && out.feedback.copBiasX < 0, '协调器同时输出 handoff 与 Stage1 修正');
+  check(out.state.stance === 'r' && out.state.swing === 'l', '协调器状态角色与实测支撑脚对齐');
+}
+
+// 16) 周期时间线：transfer→swing→load 规划，落点由落地 XCoM 捕获决定
+{
+  const foot = (side: 'l' | 'r', x: number, z: number) => ({
+    side, contact: true, state: 'loaded', footX: x, footZ: z,
+    supportMinX: x - 0.1, supportMaxX: x + 0.1, supportMinZ: z - 0.06, supportMaxZ: z + 0.06,
+    cwc: { copMinX: x - 0.08, copMaxX: x + 0.08, copMinZ: z - 0.05, copMaxZ: z + 0.05 },
+    gripLevel: 'ok',
+  }) as never;
+  const feet = [foot('l', 0, 0.16), foot('r', 0, -0.16)] as never;
+  const tl = planTurnCycleTimeline({
+    direction: 1, bodyYaw: 0, stepYaw: 0.4, stance: 'r', swing: 'l',
+    feet, com: { x: 0, z: -0.1, vx: 0, vz: 0 }, comY: 0.93,
+    transferTime: 0.22, swingTime: 0.7, loadTime: 0.2,
+  });
+  check(near(tl.totalDuration, 1.12, 1e-9), '时间线总时长=transfer+swing+load');
+  check(tl.phases[0].phase === 'transfer' && tl.phases[1].phase === 'swing' && tl.phases[2].phase === 'load', '时间线相位顺序固定');
+  check(tl.phases[0].supportSide === 'r' && tl.phases[1].supportSide === 'r' && tl.phases[2].supportSide === 'l', 'load 相位把支撑交给新脚');
+  check(tl.captureShift.x !== 0 || tl.captureShift.z !== 0 || tl.feasible, '落点按落地 XCoM 捕获调整');
+  check(tl.feasible && timelineCaptureMargin(tl) >= -1e-9, '捕获调整后落地 XCoM 在新支撑脚 CWC 内');
+  const s0 = tl.sample(0), sm = tl.sample(0.22 + 0.35), s1 = tl.sample(tl.totalDuration);
+  check(near(s0.xcomRef.x, 0, 1e-9) && near(s0.xcomRef.z, -0.1, 1e-9), 'transfer 起点 XCoM 为实测 COM+XCoM');
+  check(near(sm.xcomRef.x, tl.phases[1].xcomGoal.x, 1e-9) && near(sm.xcomRef.z, tl.phases[1].xcomGoal.z, 1e-9), 'swing 期间 XCoM 固定在支撑脚');
+  check(near(s1.xcomRef.x, tl.phases[2].xcomGoal.x, 1e-9) && near(s1.xcomRef.z, tl.phases[2].xcomGoal.z, 1e-9), 'load 结束 XCoM 交给新支撑脚');
+  check(near(s1.yawRef, 0.4, 1e-9), '时间线 yaw 到达本周期目标');
+  const ccw = planTurnCycleTimeline({
+    direction: -1, bodyYaw: 0, stepYaw: 0.4, stance: 'l', swing: 'r',
+    feet: [foot('l', 0, 0.16), foot('r', 0, -0.16)] as never,
+    com: { x: 0, z: 0.1, vx: 0, vz: 0 }, comY: 0.93,
+    transferTime: 0.22, swingTime: 0.7, loadTime: 0.2,
+  });
+  check(near(tl.swingTarget.x, ccw.swingTarget.x, 1e-9) && near(tl.swingTarget.z, -ccw.swingTarget.z, 1e-9), '左右转周期时间线落点镜像');
+}
+
+// 17) 周期闭合边界：每周期从实测事实重建，不继承旧周期状态
+{
+  const foot = (side: 'l' | 'r', x: number, z: number, extra: Record<string, unknown> = {}) => ({
+    side, contact: true, state: 'loaded', footX: x, footZ: z,
+    supportMinX: x - 0.1, supportMaxX: x + 0.1, supportMinZ: z - 0.06, supportMaxZ: z + 0.06,
+    cwc: { copMinX: x - 0.08, copMaxX: x + 0.08, copMinZ: z - 0.05, copMaxZ: z + 0.05 },
+    gripLevel: 'ok', ...extra,
+  }) as never;
+  const feet = [foot('l', 0, 0.16), foot('r', 0, -0.16)] as never;
+  const b0 = makeTurnCycleBoundary({
+    feet, com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93,
+    bodyYaw: 0, stance: 'r', swing: 'l',
+  });
+  check(near(b0.center.x, 0, 1e-9) && near(b0.center.z, 0, 1e-9) && near(b0.width, 0.32, 1e-9), '边界中心/宽度只从实测双脚重建');
+  check(near(b0.xcom.x, 0, 1e-9) && near(b0.xcom.z, 0.16, 1e-9), '边界携带预测 XCoM');
+  const closed = closeTurnCycle({
+    feet, com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, bodyYaw: 0,
+    stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4,
+  });
+  check(closed.closed && closed.boundary !== null, 'Stage0 支撑/捕获满足时周期闭合');
+  check(closed.boundary!.stance === 'l' && closed.boundary!.swing === 'r', '闭合边界角色互换');
+  check(near(closed.boundary!.center.x, b0.center.x, 1e-9) && near(closed.boundary!.width, b0.width, 1e-9), '闭合边界中心/宽度来自当前实测而非旧周期');
+  const notClosed = closeTurnCycle({
+    feet: [foot('l', 0, 0.16, { state: 'airborne', contact: false }), foot('r', 0, -0.16)] as never,
+    com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, bodyYaw: 0,
+    stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4,
+  });
+  check(!notClosed.closed && notClosed.boundary === null, '未闭合时不产生下一周期边界');
+  // 用闭合边界直接重开下一周期：脚位/朝向/宽度与实测一致，不依赖上一周期 center0
+  const cw1 = closeTurnCycle({
+    feet, com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, bodyYaw: 0,
+    stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4,
+  }).boundary!;
+  const feet2 = [foot('l', 0.08, 0.12), foot('r', 0, -0.16)] as never;
+  const cw2 = closeTurnCycle({
+    feet: feet2, com: { x: 0, z: -0.16, vx: 0, vz: 0 }, comY: 0.93, bodyYaw: cw1.bodyYaw,
+    stance: cw1.stance, swing: cw1.swing, direction: 1, nextStepYaw: 0.4,
+  }).boundary!;
+  check(cw2.stance === 'r' && cw2.swing === 'l', '第二周期从第一周期闭合边界的角色重开');
+  check(near(cw2.center.x, 0.04, 1e-9) && near(cw2.center.z, -0.02, 1e-9), '第二周期中心取第二组实测双脚');
+}
+
+// 18) 周期闭合语义：中间周期要求速度/yawRate 收敛；最终停止周期在双脚 AZR 闭合
+{
+  const foot = (side: 'l' | 'r', x: number, z: number, extra: Record<string, unknown> = {}) => ({
+    side, contact: true, state: 'loaded', footX: x, footZ: z,
+    supportMinX: x - 0.1, supportMaxX: x + 0.1, supportMinZ: z - 0.06, supportMaxZ: z + 0.06,
+    cwc: { copMinX: x - 0.08, copMaxX: x + 0.08, copMinZ: z - 0.05, copMaxZ: z + 0.05 },
+    gripLevel: 'ok', ...extra,
+  }) as never;
+  const feet = [foot('l', 0, 0.16), foot('r', 0, -0.16)] as never;
+  const slow = closeTurnCycle({
+    feet, com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, bodyYaw: 0,
+    stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4, yawRate: 0,
+  });
+  check(slow.closed, '中间周期：COM/XCoM 进新脚 CWC 且静止时闭合');
+  const fast = closeTurnCycle({
+    feet, com: { x: 0, z: 0.16, vx: 0.5, vz: 0 }, comY: 0.93, bodyYaw: 0,
+    stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4, yawRate: 0,
+  });
+  check(!fast.closed, '中间周期：COM 速度未收敛不闭合');
+  const spinning = closeTurnCycle({
+    feet, com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, bodyYaw: 0,
+    stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4, yawRate: 0.8,
+  });
+  check(!spinning.closed, '中间周期：yawRate 未收敛不闭合');
+  const finalFeet = [foot('l', 0, 0.16), foot('r', 0, -0.16, { state: 'loaded' })] as never;
+  const finalClose = closeTurnCycle({
+    feet: finalFeet, com: { x: 0, z: 0, vx: 0, vz: 0 }, comY: 0.93, bodyYaw: 0,
+    stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4, finalStop: true,
+  });
+  check(finalClose.closed, '最终停止周期：双脚 loaded 且 COM/XCoM 在 AZR 即可闭合（不要求单脚 CWC）');
 }
 
 console.log(JSON.stringify({ pass: true, checks }));
