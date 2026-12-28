@@ -8,6 +8,7 @@
 
 import type { RasterMap } from '../map/RasterMap';
 import { BLOCK_SIZE, CHUNK_SIZE } from '../map/ChunkGenerator';
+import { SHIP_HULL_SEGMENTS } from '../../entity/ship/hullShape';
 import travelConfig from '../../config/travel.json';
 
 export interface DockSpawn {
@@ -20,8 +21,10 @@ export interface DockSpawn {
 
 /** 落在孤台或坑内时就近吸附，保留有登顶路线的高地。 */
 export function resolveDockSpawn(raster: RasterMap, x: number, z: number): DockSpawn {
-  const allowed = (px: number, pz: number) =>
-    raster.tileDefAt(px, pz).genRole !== 'pit' && raster.canApproach(px,pz);
+  const allowed = (px: number, pz: number) => {
+    raster.ensureData(Math.floor(px / CHUNK_SIZE), Math.floor(pz / CHUNK_SIZE));
+    return raster.tileDefAt(px, pz).genRole !== 'pit' && raster.canApproach(px,pz);
+  };
   if (allowed(x, z)) return { x, z, y: raster.surfaceHeightAt(x, z), nudged: false };
   const rings = travelConfig.dockSearchRings;
   const dirs = travelConfig.dockSearchDirs;
@@ -48,4 +51,60 @@ export function resolveDockSpawn(raster: RasterMap, x: number, z: number): DockS
     if (best) return { ...best, y: raster.surfaceHeightAt(best.x, best.z), nudged: true };
   }
   return { x, z, y: raster.surfaceHeightAt(x, z), nudged: false };
+}
+
+
+/** 船体净空以水平船底实际分段为准，而非单点高度。所有落稳、停靠及进近共用。
+ *  每段按至多 2m 取样，含轮廓边缘和中线；地形为 1m 网格、4m 地块。 */
+export function shipGroundSupport(raster: RasterMap, x: number, z: number, heading: number) {
+  const c = Math.cos(heading), s = Math.sin(heading);
+  const center = raster.surfaceHeightAt(x, z);
+  let min = center, max = center, y = center + 2;
+  for (const seg of SHIP_HULL_SEGMENTS) {
+    const nx = Math.max(2, Math.ceil(seg.hw * 2 / 2));
+    const nz = Math.max(2, Math.ceil(seg.hz * 2 / 2));
+    for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
+      const lx = -seg.hw + 2 * seg.hw * i / nx;
+      const lz = seg.cz - seg.hz + 2 * seg.hz * j / nz;
+      const h = raster.surfaceHeightAt(x + lx * c + lz * s, z - lx * s + lz * c);
+      min = Math.min(min,h); max = Math.max(max,h);
+      y = Math.max(y, h + seg.hy - seg.cy + .05);
+    }
+  }
+  // 舰体重心附近的承托区必须平稳；舰首/舰尾允许合理悬挑（山顶比舰身短并不等于不能停靠）。
+  let coreMin=center,coreMax=center;
+  for(let lz=-4;lz<=4;lz+=2)for(let lx=-3;lx<=3;lx+=1.5){
+    const h=raster.surfaceHeightAt(x+lx*c+lz*s,z-lx*s+lz*c);
+    coreMin=Math.min(coreMin,h);coreMax=Math.max(coreMax,h);
+  }
+  const stable=coreMax-coreMin<=2.5 && y-center<=3.25;
+  return { y, center, relief: max - min, stable };
+}
+
+/** 船与角色的落点不是一回事：保持原有角色点判定，舰船另查整段船底。
+ *  优先原处及近旁可达平台，不改变生成地貌；若附近全是崖面，扩大搜索至邻区。
+ *  高处平台与低地等价，不按绝对海拔拒绝。 */
+export function resolveShipDockSpawn(raster: RasterMap, x: number, z: number, heading: number): DockSpawn {
+  let best: DockSpawn | undefined, bestScore = Infinity;
+  const inspect = (px: number, pz: number): DockSpawn | undefined => {
+    raster.ensureData(Math.floor(px / CHUNK_SIZE), Math.floor(pz / CHUNK_SIZE));
+    if (raster.tileDefAt(px,pz).genRole === 'pit' || !raster.canApproach(px,pz)) return;
+    const g = shipGroundSupport(raster,px,pz,heading);
+    const point = { x:px, z:pz, y:g.y, nudged:px!==x || pz!==z };
+    const score = Math.max(0,g.y-g.center-2)*12 + g.relief*2 + Math.hypot(px-x,pz-z);
+    if(score<bestScore){bestScore=score;best=point;}
+    if(g.stable) return point;
+  };
+  const here = inspect(x,z);
+  if(here) return here;
+  for(const r of [...travelConfig.dockSearchRings,32,40,48,60,72,90,120,150,180,240]){
+    for(let i=0;i<travelConfig.dockSearchDirs;i++){
+      const a=2*Math.PI*i/travelConfig.dockSearchDirs;
+      const p=inspect(x+Math.cos(a)*r,z+Math.sin(a)*r);
+      if(p)return p;
+    }
+  }
+  if(best)return best;
+  const p=resolveDockSpawn(raster,x,z);
+  return {...p,y:shipGroundSupport(raster,p.x,p.z,heading).y};
 }

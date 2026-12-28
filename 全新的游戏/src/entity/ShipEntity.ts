@@ -27,6 +27,7 @@ import { ShipRenderer } from './ship/ShipRenderer';
 import type { InputActions } from '../platform/input/InputActions';
 import type { CameraFrame } from '../services/camera/CameraController';
 import travelConfig from '../config/travel.json';
+import { resolveShipDockSpawn, shipGroundSupport, type DockSpawn } from '../services/ship/DockResolver';
 
 /** 停靠后舰体中心离地高度（贴地摆放视觉用；= 船底局部 -0.99 × MODEL_SCALE 的一半量级）
  *  ★ 4× 模型：船底局部 ≈ -1.98 → 中心 2.0 时船底贴地 */
@@ -65,6 +66,14 @@ export class ShipEntity extends EntityBase {
   /** 转向角速度平滑（滚转视觉用） */
   private yawVelSmoothed = 0;
   private readonly session: GameSession;
+  private dockTarget: DockSpawn | null = null;
+  get landingTarget(): DockSpawn | null { return this.dockTarget; }
+  get headingValue(): number { return this.heading; }
+  groundSupportAt(x: number, z: number): number {
+    const raster = RasterMap.current;
+    return raster ? shipGroundSupport(raster,x,z,this.heading).y : LANDED_HEIGHT;
+  }
+  beginLanding(): void { this.dockTarget = null; this.groundSmY = NaN; }
 
   constructor(em: EntityManager, scene: THREE.Scene, session: GameSession, x: number, z: number) {
     super(em, {
@@ -164,7 +173,7 @@ export class ShipEntity extends EntityBase {
     this.pitch = 0;
     this.roll = 0;
     const p = this.entity.position;
-    p.y = (RasterMap.current?.surfaceHeightAt(p.x, p.z) ?? 0) + LANDED_HEIGHT;
+    p.y = this.groundSupportAt(p.x,p.z);
     this.renderer?.setPosition(p.x, p.y, p.z); // 停靠当帧就位（下一帧起骨架接管同步）
     this.syncBody();
     this.registerHullBlock();
@@ -213,36 +222,44 @@ export class ShipEntity extends EntityBase {
 
   /** ★ 降落进近步进（WorldMode 降落状态机驱动）：
    *  · 保留前进速度（自动收油到 `flightLandingSpeed`），继续向前飞；
-   *  · 操控权限低（25%），但**角度/方向只由玩家输入决定**——不做自动回正/限幅；
-   *  · **只自动固定高度**（`flightLandingSink` 指数贴向落点高度，不适用最低净空）；
+   *  · 高空仍保留 25% 操控权限；接近地形后锁定安全停靠点，末段回正和自动下降。
    *  返回 true = 已触地（WorldMode 进入落稳段）。 */
   landingStep(dt: number, lookX: number, lookY: number, moveX: number): boolean {
-    const k = 0.25; // 低操控权限
-    this.pitch = clamp(
-      this.pitch - lookY * k * travelConfig.flightMouseSens,
-      -travelConfig.flightPitchMax,
-      travelConfig.flightPitchMax,
-    );
-    this.heading -= lookX * k * travelConfig.flightMouseSens;
-    this.heading -= moveX * k * travelConfig.flightRudderRate * dt;
-    // 自动收油到进近速度（保留前进动量）
-    this.speed = Math.max(travelConfig.flightLandingSpeed, this.speed - 16 * dt);
     const p = this.entity.position;
-    const f = this.forward;
-    p.x += f.x * this.speed * dt;
-    p.z += f.z * this.speed * dt;
-    p.y += f.y * this.speed * dt;
-    // 只固定高度：高时快、近地慢（alt×rate，夹在 [Sink, SinkMax]）——软着地
-    // ★ 落体目标同样低通地形高度，末端不随逐块高差抖
-    const rawGy = RasterMap.current?.surfaceHeightAt(p.x, p.z) ?? 0;
-    const gy = this.smoothGround(rawGy, dt, 12, 6);
-    const target = gy + LANDED_HEIGHT;
-    if (p.y > target) {
-      const alt = p.y - target;
-      p.y = Math.max(target, p.y - landingSinkRate(alt) * dt);
-    } else if (target - p.y > 1e-3) {
-      // ★ 地形抬升：限速爬升（原先 p.y=target 会瞬间弹起 → 玩家体感"卡一下就落地"）
-      p.y = Math.min(target, p.y + travelConfig.flightLandingSinkMax * dt);
+    const raster = RasterMap.current;
+    const k = 0.25;
+    if (!this.dockTarget) {
+      this.pitch = clamp(this.pitch - lookY*k*travelConfig.flightMouseSens,
+        -travelConfig.flightPitchMax,travelConfig.flightPitchMax);
+      this.heading -= lookX*k*travelConfig.flightMouseSens + moveX*k*travelConfig.flightRudderRate*dt;
+      this.speed = Math.max(travelConfig.flightLandingSpeed,this.speed-16*dt);
+      const f = this.forward;
+      p.x += f.x*this.speed*dt; p.z += f.z*this.speed*dt;
+    }
+    const support = this.groundSupportAt(p.x,p.z);
+    // 降落高度由自动下降控制。飞行俯仰不能抵消下降速度；低通只服务高空表现。
+    if (!this.dockTarget && p.y-support <= 43 && raster) {
+      this.dockTarget = resolveShipDockSpawn(raster,p.x,p.z,this.heading);
+    }
+    if (this.dockTarget) {
+      // 最后进近：锁定实际可停靠地点，收平姿态，水平减速与垂直降落分离。
+      const target = this.dockTarget;
+      const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz);
+      const step=Math.min(dist,Math.max(4,Math.min(18,dist*1.3))*dt);
+      if(dist>0){p.x+=dx*step/dist;p.z+=dz*step/dist;}
+      this.pitch *= Math.max(0,1-dt*3); this.roll *= Math.max(0,1-dt*3);
+      const floor = this.groundSupportAt(p.x,p.z);
+      // 在横移途中保持净空，避免从山脊中穿过，再垂直落向实际支撑面。
+      const goal = dist>step+.05 ? Math.max(target.y+8,floor+8) : floor;
+      const alt=p.y-goal;
+      p.y=alt>0?Math.max(goal,p.y-landingSinkRate(alt)*dt):Math.min(goal,p.y+travelConfig.flightLandingSinkMax*dt);
+      p.y=Math.max(p.y,floor);
+      this.speed=dist>step+.05?step/Math.max(dt,1e-6):0;
+    } else {
+      const gy=this.smoothGround(support,dt,12,6);
+      const alt=p.y-gy;
+      p.y=alt>0?Math.max(gy,p.y-landingSinkRate(alt)*dt):Math.max(p.y,support);
+      p.y=Math.max(p.y,support);
     }
     this.renderer?.setPosition(p.x, p.y, p.z);
     this.syncBody(); // ★ 航行期刚体跟随（否则碰撞体留在起飞点 → "碰撞体不在船上"）
@@ -250,12 +267,14 @@ export class ShipEntity extends EntityBase {
     sr?.setAttitude?.(this.heading, this.pitch, this.roll);
     sr?.setThrottle?.(0.35);
     // ★ 到位收敛才判触地（消除"瞬移接地"的跳变）
-    return Math.abs(p.y - target) <= 0.15;
+    return this.dockTarget !== null && Math.hypot(p.x-this.dockTarget.x,p.z-this.dockTarget.z)<=.05
+      && Math.abs(p.y-this.groundSupportAt(p.x,p.z))<=.15;
   }
 
   /** ★ 起飞前设定（登船后调用）：恢复可操控、水平姿态、进近速度起步 */
   beginTakeoff(): void {
     this.sailable = true;
+    this.dockTarget = null;
     this.pitch = 0;
     this.roll = 0;
     this.speed = travelConfig.flightLandingSpeed;
@@ -285,8 +304,9 @@ export class ShipEntity extends EntityBase {
     p.x += f.x * this.speed * dt;
     p.z += f.z * this.speed * dt;
     p.y += travelConfig.flightTakeoffClimb * dt;
-    const gy = RasterMap.current?.surfaceHeightAt(p.x, p.z) ?? 0;
+    const gy = this.groundSupportAt(p.x,p.z) - LANDED_HEIGHT;
     const minY = gy + travelConfig.flightMinClearance;
+    p.y = Math.max(p.y, gy + LANDED_HEIGHT);
     const arrived = p.y >= minY;
     if (arrived) p.y = minY;
     this.renderer?.setPosition(p.x, p.y, p.z);
@@ -297,7 +317,7 @@ export class ShipEntity extends EntityBase {
     return arrived;
   }
 
-  /** ★ 落稳段步进：只固定位置（贴地 + 水平滑向安全点），**姿态角度保持玩家操作结果**；
+  /** ★ 落稳段步进：固定已选安全点与支撑面；
    *  同步刚体（落稳结束时刚体正好在最终落点） */
   settleStep(x: number, y: number, z: number, pitchOffset=0, rollOffset=0, visualThrottle=.15): void {
     const p = this.entity.position;
@@ -320,9 +340,9 @@ export class ShipEntity extends EntityBase {
     p.y += f.y * this.speed * dt;
     // 地形净空（不撞地：最低离地；上限防飞出天外）
     // ★ 下限用低通后的地形高度：贴下限巡航时不再随逐块高差"台阶式"抖动
-    const rawGy = RasterMap.current?.surfaceHeightAt(p.x, p.z) ?? 0;
+    const rawGy = this.groundSupportAt(p.x,p.z) - LANDED_HEIGHT;
     const gy = this.smoothGround(rawGy, dt);
-    p.y = clamp(p.y, gy + travelConfig.flightMinClearance, rawGy + travelConfig.flightMaxClearance);
+    p.y = clamp(p.y, Math.max(gy + travelConfig.flightMinClearance,rawGy+LANDED_HEIGHT), rawGy + travelConfig.flightMaxClearance);
     this.renderer?.setPosition(p.x, p.y, p.z);
     this.syncBody(); // ★ 航行每帧同步刚体（碰撞体始终贴在船上）
     const sr = this.renderer as ShipRenderer | null;
@@ -336,7 +356,8 @@ export class ShipEntity extends EntityBase {
   protected override onUpdate(_dt: number, _input?: InputActions, _cameraFrame?: CameraFrame): void {
     const p = this.entity.position;
     if (this.sailable) return;
-    p.y = (RasterMap.current?.surfaceHeightAt(p.x, p.z) ?? 0) + LANDED_HEIGHT;
+    const y = this.groundSupportAt(p.x,p.z);
+    if(Math.abs(p.y-y)>.001){p.y=y;this.syncBody();this.registerHullBlock();}
     const sr = this.renderer as ShipRenderer | null;
     sr?.setAttitude?.(this.heading, 0, 0);
     sr?.setThrottle?.(0); // 停靠：喷口熄灭

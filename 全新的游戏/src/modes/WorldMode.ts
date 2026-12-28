@@ -36,8 +36,8 @@ import { EntityManager } from '../entity/EntityManager';
 import type { EntityBase } from '../entity/EntityBase';
 import { Player } from '../entity/player/Player';
 import { PlayerPipeline } from '../systems/player/PlayerPipeline';
-import { ShipEntity, SHIP_LANDED_HEIGHT } from '../entity/ShipEntity';
-import { resolveDockSpawn } from '../services/ship/DockResolver';
+import { ShipEntity } from '../entity/ShipEntity';
+import { resolveShipDockSpawn } from '../services/ship/DockResolver';
 import { applyShipDamage, damageShip, isShipDestroyed, reviveShip } from '../systems/ship/ShipState';
 import travelConfig from '../config/travel.json';
 import { EnemyBase } from '../entity/EnemyBase';
@@ -263,7 +263,7 @@ export class WorldMode implements IGameMode {
    */
   private envKind: 'ship' | 'world' = 'world';
   /** ★ 降落进近（按 F 后，2026-09-12 用户定调）：保留前进速度 + 低操控（25%）+
-   *  只自动固定高度（不动角度/方向）；期间地形已切细化实时加载。
+   *  高空自动下降，低空锁定安全停靠点并收平姿态；期间地形已切细化实时加载。
    *  approach → 触地 → settle（镜头仍跟随舰船，完整看到接地停稳）→ finishDock。 */
   private landing: {
     phase: 'approach' | 'settle';
@@ -1705,7 +1705,13 @@ export class WorldMode implements IGameMode {
     //   降落进近期：低操控权限（25%）+ 自动收油/下降（landingStep 驱动）
     if (this.phase === 'sail') {
       if (this.landing?.phase === 'approach') {
+        const wasTarget = this.ship.landingTarget;
         this.landingTouchdown = this.ship.landingStep(dt, look.x, look.y, input.moveAxis.x);
+        const target = this.ship.landingTarget;
+        if (!wasTarget && target) {
+          const pos = this.ship.position;
+          this.chunks.rushTerrain(target.x,target.z,target.x-pos.x,target.z-pos.z);
+        }
       } else if (!this.landing && !this.takeoff) {
         this.ship.steer(look.x, look.y, input.moveAxis.x, input.moveAxis.y, dt);
       }
@@ -3465,6 +3471,7 @@ export class WorldMode implements IGameMode {
       exitX: 0, exitY: 0, exitZ: 0, emergency,
     };
     this.landingTouchdown = false;
+    this.ship.beginLanding();
     landingCamera.shot = null; // 高空段追尾；降到起调高度再切观察机位
     // ★ 降落冲刺：立刻转细化 + 落点 3×3 强制构建 + 放开闸门；
     //   优先级（进近窗口内）= 当前块 > 机头方向下一块 > 十字臂 > 其余
@@ -3479,7 +3486,7 @@ export class WorldMode implements IGameMode {
     const L = this.landing;
     if (!L || !this.ship) return;
     const cur = this.ship.position;
-    const sp = resolveDockSpawn(this.raster, cur.x, cur.z);
+    const sp = this.ship.landingTarget ?? resolveShipDockSpawn(this.raster,cur.x,cur.z,this.ship.headingValue);
     L.phase = 'settle';
     L.t = 0;
     L.fromX = cur.x;
@@ -3536,12 +3543,12 @@ export class WorldMode implements IGameMode {
     const e = k * k * (3 - 2 * k);
     const x = L.fromX + (L.toX - L.fromX) * e;
     const z = L.fromZ + (L.toZ - L.fromZ) * e;
-    const gy = RasterMap.current?.surfaceHeightAt(x,z) ?? 0;
+    const gy = this.ship.groundSupportAt(x,z);
     if(L.emergency){
       const impact=emergencyLandingPose(L.t);
-      this.ship.settleStep(x,THREE.MathUtils.lerp(L.fromY,gy+SHIP_LANDED_HEIGHT,impact.sink)+impact.bounce,
+      this.ship.settleStep(x,THREE.MathUtils.lerp(L.fromY,gy,impact.sink)+impact.bounce,
         z,impact.pitch,impact.roll,.0);
-    }else this.ship.settleStep(x,THREE.MathUtils.lerp(L.fromY,gy+SHIP_LANDED_HEIGHT,e),z);
+    }else this.ship.settleStep(x,THREE.MathUtils.lerp(L.fromY,gy,e),z);
     if (k >= 1) this.finishDock();
   }
 
@@ -3603,7 +3610,7 @@ export class WorldMode implements IGameMode {
     this.landing = null;
     this.landingTouchdown = false;
     const cur = this.ship.position;
-    const sp = resolveDockSpawn(this.raster, cur.x, cur.z);
+    const sp = L ? {x:L.toX,z:L.toZ} : resolveShipDockSpawn(this.raster,cur.x,cur.z,this.ship.headingValue);
     this.setPhase('explore');     // ★ 落地停稳 = 人下机到地面（露天环境 + 恢复昼夜）
     // ★ S0 勘察 + 战术布置：每次落地重做（舰船换登陆点）；展开轴=扫描走廊（掩体朝舰船，战壕脚底下）
     // ★ 完整移植（rts 同口径）：**敌方登陆点**在距舰 ~160m 的可行方向 → planDefense(落点)；

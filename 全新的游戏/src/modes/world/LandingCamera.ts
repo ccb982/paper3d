@@ -8,11 +8,10 @@
 // ============================================================
 
 import * as THREE from 'three';
-import { landingSinkRate, type ShipEntity } from '../../entity/ShipEntity';
+import { type ShipEntity } from '../../entity/ShipEntity';
 import type { RasterMap } from '../../services/map/RasterMap';
 import { RasterMap as RasterMapValue } from '../../services/map/RasterMap';
 import { resolveDockSpawn } from '../../services/ship/DockResolver';
-import travelConfig from '../../config/travel.json';
 import { interpCamPose, _camMat, _camEye, _camUp } from './WorldConfig';
 
 /** ★ 观察机位（触发瞬间算好，之后只插值过去） */
@@ -55,20 +54,11 @@ export function playerExitPoint(
 export function tryStartLandingShot(camera: THREE.Camera | null, ship: ShipEntity | null): void {
   if (!camera || !ship || landingCamera.shot) return;
   const raster = RasterMapValue.current;
-  const gy0 = raster?.surfaceHeightAt(ship.position.x, ship.position.z) ?? 0;
+  const gy0 = ship.groundSupportAt(ship.position.x,ship.position.z);
   const alt0 = ship.position.y - gy0;
-  if (alt0 > LANDING_CAM.START_ALT) return;
-  // ★ 落点预测 = 与 landingStep 同模型的离散推进（收油 16 m/s²、sink 见 landingSinkRate）
-  const f = ship.forward;
-  let px = ship.position.x, pz = ship.position.z;
-  let alt = alt0, v = ship.speedValue;
-  for (let t = 0; t < 60 && alt > 0; t += 0.25) {
-    px += f.x * v * 0.25;
-    pz += f.z * v * 0.25;
-    alt -= landingSinkRate(alt) * 0.25;
-    v = Math.max(travelConfig.flightLandingSpeed, v - 16 * 0.25);
-  }
-  const lgy = raster?.surfaceHeightAt(px, pz) ?? 0;
+  if (alt0 > LANDING_CAM.START_ALT || !ship.landingTarget) return;
+  // 最终进近已锁定真正的安全停靠点，镜头直接使用同一坐标。
+  const {x:px,z:pz,y:lgy}=ship.landingTarget;
   const ax = ship.position.x, ay = ship.position.y, az = ship.position.z;
   const dx = px - ax, dz = pz - az;
   const hspan = Math.hypot(dx, dz);
