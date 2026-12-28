@@ -20,6 +20,7 @@ interface CoarseChunkData {
   ccz: number;
   heights: Float32Array;
   blockTypes: Uint8Array;
+  landform?: boolean;
 }
 
 class CoarsePatchService {
@@ -105,6 +106,7 @@ class CoarsePatchService {
           ccx: cx + dx, ccz: cz + dz,
           heights: new Float32Array(d.heights),
           blockTypes: new Uint8Array(d.blockTypes),
+          landform: d.landform,
         });
       }
     }

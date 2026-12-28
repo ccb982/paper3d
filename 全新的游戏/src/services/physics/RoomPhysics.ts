@@ -374,6 +374,17 @@ export class RoomPhysics {
     out.length=n;
   }
 
+  /** Existing kinematic movers and held props stay collidable for flexible fibers. */
+  collectFlexibleContacts(t:number,out:SolidBox[]):void {
+    let i=0;
+    const put=(x:number,y:number,z:number,hx:number,hy:number,hz:number)=>{
+      const b=out[i]??{minX:0,maxX:0,minY:0,maxY:0,minZ:0,maxZ:0};
+      b.minX=x-hx;b.maxX=x+hx;b.minY=y-hy;b.maxY=y+hy;b.minZ=z-hz;b.maxZ=z+hz;out[i++]=b;
+    };
+    for(const c of this.heldStandalone){const p=c.group.position,h=c.half;put(p.x,p.y,p.z,h.x,h.y,h.z);}
+    for(const k of this.kinetic){const p=k.mover.at(t);put(p.x,p.y,p.z,k.mover.hx,k.mover.hy,k.mover.hz);}
+    out.length=i;
+  }
   setLooseSurface(sample:(x:number,z:number)=>number|undefined):void {this.looseSurface=sample;}
 
   /** Compliant particle-surface contact on loose props; Rapier's solid planter

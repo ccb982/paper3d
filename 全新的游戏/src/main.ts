@@ -1108,7 +1108,7 @@ async function prepareWorldAssets(sceneLocal:THREE.Scene,rendererLocal:THREE.Web
   renderManager.fxRuntime?.startPreload();
   const mapJob=Promise.resolve().then(()=>{
     if(!currentSession)return;
-    mapPrewarm=new MapPrewarm(currentSession.meta.seed,sceneLocal,rendererLocal,camera);
+    mapPrewarm=new MapPrewarm(currentSession.meta.seed,sceneLocal,rendererLocal,camera,currentSession.meta.terrainVersion ?? 1);
     const sp=dailySpawnPoint(currentSession.meta.seed,currentSession.meta.day);
     mapPrewarm.warmSpawn(sp.x,sp.z,false,false);
     // Terrain program keys depend on world lighting; WorldMode warms them on entry.

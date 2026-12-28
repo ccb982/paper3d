@@ -137,6 +137,22 @@ export class HallFlood {
     if(j+1<this.nz){const f=j*this.nx+i;this.zFaces[f]=blend(this.zFaces[f],vz);}
     this.injectedVolume+=volume;this.active=true;this.changed=true;this.revision.value++;
   }
+  /** Surface flow velocity and real airborne water parcels for lightweight flexible objects. */
+  sampleFluid(x:number,y:number,z:number,out:THREE.Vector3):number{
+    out.set(0,0,0);
+    if(!this.active||x<this.minX||x>this.maxX||z<this.minZ||z>this.maxZ)return 0;
+    const i=clamp(Math.floor((x-this.minX)/this.dx),0,this.nx-1),j=clamp(Math.floor((z-this.minZ)/this.dz),0,this.nz-1),k=j*this.nx+i;
+    const h=this.sampleDepth(x,z),floor=this.floorHeight[k];
+    if(h>.001&&y>=floor-.03&&y<=floor+h+.018){
+      out.set(this.velocityX[k],0,this.velocityZ[k]);return clamp((floor+h+.02-y)/.045,.18,1);
+    }
+    for(let p=0;p<this.spray.length;p+=HALL_SPRAY_STRIDE){
+      const a=this.spray;if(a[p+6]<=0)continue;
+      if(Math.abs(a[p]-x)>.15||Math.abs(a[p+2]-z)>.15||Math.abs(a[p+1]-y)>.15)continue;
+      if((a[p]-x)**2+(a[p+1]-y)**2+(a[p+2]-z)**2<.0225){out.set(a[p+3],a[p+4],a[p+5]);return .85;}
+    }
+    return 0;
+  }
   sampleDepth(x:number,z:number):number{
     if(!Number.isFinite(x)||!Number.isFinite(z)||x<this.minX||x>this.maxX||z<this.minZ||z>this.maxZ)return 0;
     const u=clamp((x-this.minX)/this.dx-.5,0,this.nx-1),v=clamp((z-this.minZ)/this.dz-.5,0,this.nz-1);

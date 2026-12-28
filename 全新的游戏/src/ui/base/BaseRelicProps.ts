@@ -1,9 +1,12 @@
-// 仓库遗物：纯装饰的 FTX 纹理实体。与实际遗物所有权、数值、掉落、出击完全隔离。
-// 只存在于 BaseScene 生命周期；一个共享纹理图集、按实际持有数量生成独立刚体。
+// 仓库遗物：装饰副本。普通遗物共享 FTX 刚体；AMA-10 为柔性单发丝。与实际遗物所有权、数值、掉落、出击完全隔离。
+// 只存在于 BaseScene 生命周期；按实际持有数量生成，双手操作和销毁逻辑共用。
 import * as THREE from 'three';
 import { RELIC_ITEM_CONFIG } from '../../config/relics';
 import { loadStaticFtxIconCanvas } from '../../services/item/ItemIconRegistry';
 import type { RoomPhysics } from '../../services/physics/RoomPhysics';
+import { HairStrand, type HairEnvironment } from '../../services/physics/HairStrand';
+import { HairStrandView } from '../../services/render/HairStrandView';
+const HAIR_ID='ama10_hair';
 const CELL = 256;
 const PAD = 8;
 export const RELIC_PROP_SIZE = 1.85;
@@ -44,11 +47,15 @@ export class BaseRelicProps {
   private readonly spriteGeos=new Map<string,THREE.PlaneGeometry>();
   private readonly instances=new Map<string,THREE.Mesh[]>();
   private readonly wanted=new Map<string,number>();
+  private readonly hair=new Map<THREE.Mesh,HairStrandView>();
+  get hasHair(){return this.hair.size>0;}
+  stepHair(dt:number,env:HairEnvironment){for(const h of this.hair.values()){h.strand.step(dt,env);h.refresh();}}
   private readonly ids=Object.values(RELIC_ITEM_CONFIG).filter(d=>d.kind!=='boss' && !!d.texture).map(d=>d.id);
   constructor(private readonly root: THREE.Group, private readonly physics: RoomPhysics, private readonly storageX: number) {
+    this.instances.set(HAIR_ID,[]);
     this.ready=this.build().catch(err=>console.warn('[BaseRelicProps] 装饰载入失败',err));
   }
-  /** One common prop implementation: ID selects only texture and count. */
+  /** Shared ownership reconciliation and hand interaction, with a flexible strand for the hair. */
   sync(owned: Readonly<Record<string,number>> | undefined): void {
     if(!this.alive)return;
     for(const id of this.ids){
@@ -67,7 +74,9 @@ export class BaseRelicProps {
     const origin=checkReach?this.queryOrigin.set(x,feetY+1.08,z):null;
     for(const list of this.instances.values())for(const body of list){
       if(body===this.held.left||body===this.held.right)continue;
-      const p=body.getWorldPosition(this.queryPos);
+      const hair=this.hair.get(body);
+      if(hair)hair.strand.nearest(this.queryOrigin.set(x,feetY+1.08,z),this.queryPos);
+      const p=hair?this.queryPos:body.getWorldPosition(this.queryPos);
       const dy=p.y-(feetY+1.08);
       const d=(p.x-x)**2+(p.z-z)**2+dy*dy*.45;
       if(Math.abs(dy)>2.0||d>=bestD)continue;
@@ -90,17 +99,21 @@ export class BaseRelicProps {
   grab(hand:RelicHand,x:number,feetY:number,z:number): boolean {
     if(this.held[hand])return false;
     const body=this.nearest(x,feetY,z,true);
-    if(!body || !this.physics.beginStandaloneCarry(body))return false;
+    if(!body)return false;
+    const hair=this.hair.get(body);
+    if(hair?!hair.strand.grasp(this.queryOrigin.set(x,feetY+1.08,z)):!this.physics.beginStandaloneCarry(body))return false;
     this.held[hand]=body;
     return true;
   }
   follow(hand:RelicHand,x:number,y:number,z:number): void {
     const body=this.held[hand];
-    if(body)this.physics.moveStandaloneCarry(body,x,y,z);
+    if(body){const hair=this.hair.get(body);if(hair)hair.strand.follow(x,y,z);else this.physics.moveStandaloneCarry(body,x,y,z);}
   }
   release(hand:RelicHand,x:number,y:number,z:number): boolean {
     const body=this.held[hand];
-    if(!body || !this.physics.endStandaloneCarry(body,x,y,z))return false;
+    if(!body)return false;
+    const hair=this.hair.get(body);
+    if(hair?!hair.strand.release():!this.physics.endStandaloneCarry(body,x,y,z))return false;
     this.held[hand]=null;
     return true;
   }
@@ -108,7 +121,7 @@ export class BaseRelicProps {
   private async build(): Promise<void> {
     await new Promise<void>(resolve=>setTimeout(resolve,450));
     if(!this.alive)return;
-    const icons=await Promise.all(this.ids.map(async id=>{
+    const icons=await Promise.all(this.ids.filter(id=>id!==HAIR_ID).map(async id=>{
       try{
         const cv=await loadStaticFtxIconCanvas(id);
         return cv ? trim(id,cv) : null;
@@ -147,6 +160,13 @@ export class BaseRelicProps {
   }
 
   private spawn(id: string, list: THREE.Mesh[]): void {
+    if(id===HAIR_ID){
+      // Each owned hair starts independently at a random unobstructed warehouse area.
+      const index=list.length, slot=SLOTS[index%SLOTS.length];
+      const p=new THREE.Vector3(this.storageX+slot[0]+(Math.random()-.5)*.8,.38+Math.floor(index/SLOTS.length)*.12,slot[1]-.55+(Math.random()-.5)*.5);
+      const view=new HairStrandView(new HairStrand(p),this.root);
+      this.hair.set(view.mesh,view);list.push(view.mesh);return;
+    }
     const geo=this.spriteGeos.get(id);
     if(!geo||!this.material||!this.invisible||!this.bodyGeo)return;
     const body=new THREE.Mesh(this.bodyGeo,this.invisible);
@@ -178,13 +198,16 @@ export class BaseRelicProps {
   }
 
   private reconcile(): void {
-    if(!this.alive||!this.bodyGeo)return;
+    if(!this.alive)return;
     let budget=8;
     for(const [id,list] of this.instances){
+      if(id!==HAIR_ID&&!this.bodyGeo)continue;
       const n=this.wanted.get(id)??0;
       while(list.length>n){
         const body=list[list.length-1];
-        if(!this.physics.removeStandaloneFurniture(body))break;
+        const hair=this.hair.get(body);
+        if(hair){hair.dispose();this.hair.delete(body);}
+        else if(!this.physics.removeStandaloneFurniture(body))break;
         if(body===this.held.left)this.held.left=null;
         if(body===this.held.right)this.held.right=null;
         list.pop();
@@ -194,7 +217,8 @@ export class BaseRelicProps {
   }
   dispose(): void {
     this.alive=false;
-    for(const list of this.instances.values())for(const body of list)this.physics.removeStandaloneFurniture(body);
+    for(const list of this.instances.values())for(const body of list){const hair=this.hair.get(body);if(hair)hair.dispose();else this.physics.removeStandaloneFurniture(body);}
+    this.hair.clear();
     this.instances.clear();
     this.held.left=this.held.right=null;
     for(const geo of this.spriteGeos.values())geo.dispose();

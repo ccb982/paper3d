@@ -51,6 +51,7 @@ interface PatchChunkData {
   ccz: number;
   heights: Float32Array;
   blockTypes: Uint8Array;
+  landform?: boolean;
   /** ★ 补丁层数表（跨 chunk 包络场查询用；随 payload 拷贝进 Worker） */
   levels?: Uint8Array;
 }
@@ -242,6 +243,7 @@ class TerrainPatchService {
           ccx, ccz,
           heights: new Float32Array(d.heights),
           blockTypes: new Uint8Array(d.blockTypes),
+          landform: d.landform,
           levels: d.levels ? new Uint8Array(d.levels) : undefined,
         });
       }

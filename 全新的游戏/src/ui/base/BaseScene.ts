@@ -157,6 +157,8 @@ export class BaseScene {
   private floodView:HallFloodView|null=null;
   private mudFootprints:MudFootprints|null=null;
   private readonly floodContacts:RoomLooseContact[]=[];
+  private readonly hairExtraContacts:import('../../services/physics/RoomPhysics').SolidBox[]=[];
+  private readonly hairContacts:import('../../services/physics/RoomPhysics').SolidBox[]=[];
   private readonly floodInteractor=new THREE.Vector3();
   private readonly floodAir=(x:number,y:number,z:number,out:THREE.Vector3)=>this.roomPhys?.sampleAirflow(x,y,z,out)??0;
   /** ★ 运动学道具（AGV 小车 / 行车吊箱）：动画位置 → 物理刚体 */
@@ -543,6 +545,7 @@ export class BaseScene {
     this.updateInput(dt);
     this.followCarriedRelic();
     this.updateFloodAndMud(dt);
+    this.updateHairStrands(dt);
     if (this.anim && this.quad) {
       if (this.moving !== this.wasMoving) {
         this.anim.playFrames(['前0', '前1'], { fps: this.moving ? 6 : 2, loop: true });
@@ -1254,6 +1257,26 @@ export class BaseScene {
     }
   }
 
+  private updateHairStrands(dt:number):void{
+    if(!this.relicProps?.hasHair)return;
+    const gx=this.roomCenters.get('hydroponics');
+    this.roomPhys?.collectFlexibleContacts(this.t,this.hairExtraContacts);
+    this.hairContacts.length=0;
+    for(const b of this.solids)this.hairContacts.push(b);
+    for(const b of this.hairExtraContacts)this.hairContacts.push(b);
+    this.floodInteractor.set(this.charPos.x,this.feetY,this.charPos.z);
+    this.relicProps.stepHair(dt,{
+      halfWidth:this.hallW/2,halfDepth:ROOM_D/2,ceiling:ROOM_H,
+      boxes:this.hairContacts,player:this.floodInteractor,air:this.floodAir,
+      soil:(x,z)=>gx===undefined?undefined:this.garden?.height(x-gx,z),
+      fluid:(x,y,z,out)=>{
+        const local=gx===undefined?0:(this.garden?.sampleFluid(x-gx,y,z,out)??0);
+        if(local>0)return local;
+        if(this.flood)return this.flood.sampleFluid(x,y,z,out);
+        out.set(0,0,0);return 0;
+      },
+    });
+  }
   private updateFloodAndMud(dt:number):void{
     const x=this.charPos.x,z=this.charPos.z;
     if(this.flood && this.flood.totalVolume>.0001){

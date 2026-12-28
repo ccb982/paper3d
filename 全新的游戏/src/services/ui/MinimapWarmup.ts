@@ -282,7 +282,7 @@ export function warmupMinimap(session: GameSession): void {
     if (gen !== generation || !b) return;
     if (ci > cxB) { stepDisk(); return; }
     for (let cz = czA; cz <= czB; cz++) {
-      recs.set(chunkKeyOf(ci, cz), generateChunk(seed, ci, cz).blockTypes);
+      recs.set(chunkKeyOf(ci, cz), generateChunk(seed, ci, cz, session.meta.terrainVersion ?? 1).blockTypes);
     }
     schedule(() => stepChunks(ci + 1));
   };

@@ -132,6 +132,7 @@ export const RELIC_ITEM_CONFIG: Record<string, RelicItemConfig> = {
     id: 'ama10_hair',
     exclusiveSource: 'printing',
     name: 'AMA-10的毛',
+    texture: '/ui/ama10_hair.svg',
     rarity: 5,
     description: '普瑞印刷送给老客户的一根毛。用于开启凯尔希遗留物资箱；每成功开启一箱消耗一根。连续完成三笔印刷交易可再次获得。',
     effects: [],

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="hair" x1="18" y1="17" x2="102" y2="113" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fdfdff"/>
+      <stop offset=".55" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#d9dce3"/>
+    </linearGradient>
+  </defs>
+  <path d="M24 10 C12 37 33 54 62 63 C90 72 106 89 96 117 C113 90 93 67 64 58 C38 50 17 36 24 10 Z" fill="url(#hair)" stroke="#868c97" stroke-opacity=".75" stroke-width="1.05" stroke-linejoin="round"/>
+</svg>

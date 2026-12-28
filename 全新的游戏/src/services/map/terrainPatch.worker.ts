@@ -34,6 +34,7 @@ interface PatchChunkMsg {
     ccz: number;
     heights: Float32Array;
     blockTypes: Uint8Array;
+    landform?: boolean;
     /** ★ 补丁层数表（跨 chunk 包络场查询用） */
     levels?: Uint8Array;
   }[];

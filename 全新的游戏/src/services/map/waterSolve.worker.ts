@@ -44,6 +44,7 @@ interface WaterSolveMsg {
     ccz: number;
     heights: Float32Array;
     blockTypes: Uint8Array;
+    landform?: boolean;
     levels?: Uint8Array;
   }[];
 }

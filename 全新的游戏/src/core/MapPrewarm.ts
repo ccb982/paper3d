@@ -58,13 +58,14 @@ export class MapPrewarm {
     scene: THREE.Scene,
     renderer: THREE.WebGLRenderer,
     camera: THREE.Camera,
+    terrainVersion: 1 | 2 = 2,
   ) {
     this.seed = seed;
     this.scene = scene;
     this.renderer = renderer;
     this.camera = camera;
     // ★ 本局的地图数据层：整局唯一（进游戏时就建好，不等出击）
-    this.raster = new RasterMap(seed);
+    this.raster = new RasterMap(seed, terrainVersion);
   }
 
   /**

@@ -119,6 +119,10 @@ export class GardenRoom {
     this.beds=GARDEN_BEDS.map(spec=>new GardenParticleBed(spec));
     this.views=this.beds.map(b=>new GardenBedView(b,add,roots));
   }
+  sampleFluid(x:number,y:number,z:number,out:THREE.Vector3):number{
+    for(const b of this.beds)if(b.contains(x,z,.18)){const w=b.sampleFluid(x,y,z,out);if(w>0)return w;}
+    out.set(0,0,0);return 0;
+  }
   height(x:number,z:number):number|undefined{
     for(const b of this.beds)if(b.contains(x,z))return b.sampleHeight(x,z);
     return undefined;

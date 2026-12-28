@@ -1103,6 +1103,7 @@ export class FastWalkEngine {
     // 单支撑高 yaw：按“支撑脚实测心 → COM”的局部左向误差给支撑腿髋 roll qRef 偏置，
     // 把 COM 拉回支撑脚心（命令层姿态/移重，PD 出力）；避免 COM 骑脚宽边缘进入单支撑即倒。
     let singleHipRollAdd = 0;
+    let singleHipPitchAdd = 0;
     if (this.turnMode && this.mode === 'swing') {
       const kRoll = Math.max(0, envNum('SQC_FAST_TURN_SINGLE_HIP_ROLL_K', 0));
       const psiNow = turnRef?.psi ?? 0;
@@ -1114,6 +1115,19 @@ export class FastWalkEngine {
         const errLeft = (fx - st.comX) * lx + (fz - st.comZ) * lz;
         const maxRoll = Math.max(0.01, envNum('SQC_FAST_TURN_SINGLE_HIP_ROLL_MAX', 0.09));
         singleHipRollAdd = clamp(kRoll * errLeft, -maxRoll, maxRoll);
+      }
+      // 矢状面单支撑控制：与 lateral hip roll 对称，按“支撑脚实测心 - COM”在当前朝向 forward 上的误差
+      // 给支撑腿髋 pitch qRef 偏置，避免旋转时只控左右不控前后。
+      const kPitchDefault = this.turnGeom && this.turnGeom.stepCount <= 2 ? 2.0 : 1.5;
+      const kPitch = envNum('SQC_FAST_TURN_SINGLE_HIP_PITCH_K', kPitchDefault);
+      if (kPitch !== 0) {
+        const fm = st.feet[frameStance === 'l' ? 0 : 1];
+        const fx = fm && fm.contact ? fm.footX : anchorStance.foot.x;
+        const fz = fm && fm.contact ? fm.footZ : anchorStance.foot.z;
+        const fwdX = Math.cos(pelvisAngles[1]), fwdZ = -Math.sin(pelvisAngles[1]);
+        const errFwd = (fx - st.comX) * fwdX + (fz - st.comZ) * fwdZ;
+        const maxPitch = Math.max(0.01, envNum('SQC_FAST_TURN_SINGLE_HIP_PITCH_MAX', 0.09));
+        singleHipPitchAdd = clamp(kPitch * errFwd, -maxPitch, maxPitch);
       }
     }
 
@@ -1348,12 +1362,12 @@ export class FastWalkEngine {
         this.ikPos, this.ikQ, anchorStance.foot.y, stanceFixX, stanceFixZ,
         this.turnSolveHeading(frameStance, anchorStance.foot.yaw, worldAngles(this.ikQ)[1]),
       );
-      if (singleHipRollAdd !== 0) {
+      if (singleHipRollAdd !== 0 || singleHipPitchAdd !== 0) {
         const a = stanceSolution.angles;
         stanceSolution = {
           reachError: stanceSolution.reachError,
           angles: [
-            [a[0]![0]! + singleHipRollAdd, a[0]![1]!, a[0]![2]!],
+            [a[0]![0]! + singleHipRollAdd, a[0]![1]!, a[0]![2]! + singleHipPitchAdd],
             a[1]!, a[2]!,
           ],
         };

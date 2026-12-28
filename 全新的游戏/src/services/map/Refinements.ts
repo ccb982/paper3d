@@ -60,6 +60,7 @@ export const WELD_RAMP_CELLS = BLOCK_SIZE / 3;
 
 /** 块信息：tileId（裁决用）+ 逻辑高度（L4 逐块恒定平面） */
 export interface BlockInfo {
+  landform?: boolean;
   id: number;
   h: number;
   /**
@@ -113,6 +114,7 @@ export const MISSING_BLOCK: BlockInfo = { id: 0, h: 0 };
  * 删除，全部经由 makeChunkSource 闭包建源——块→chunk→局部索引换算只存一处。
  */
 export interface ChunkDataLite {
+  landform?: boolean;
   /** 每米高度（60×60；每块 4×4 米内绝对平整，取块角格值 = 块高） */
   heights: Float32Array;
   /** 块类型（15×15；存最终 TileDef.id） */
@@ -149,6 +151,7 @@ export function makeChunkSource(
       const gi = ibz * BLOCK_SIZE * CHUNK_SIZE + ibx * BLOCK_SIZE;
       return {
         id: d.blockTypes[ibz * BLOCKS_PER_SIDE + ibx] ?? 0,
+        landform: d.landform,
         h: d.heights[gi] ?? 0,
       };
     },
@@ -201,6 +204,8 @@ export function edgeRuling(
   if (ra === "liquid" || ra === "pit" || rb === "liquid" || rb === "pit")
     return "weld";
   if (pa === "hard" || pb === "hard") return "cliff";
+  // 连续地貌：半米级台阶是设计好的通路。大落差不允许随机连通。
+  if (a.landform && b.landform && a.h !== b.h && Math.abs(a.h - b.h) <= .5) return "weld";
   if (pa === "smooth" || pb === "smooth") return "weld";
   if (dir !== undefined) {
     const opp = dir ^ 1; // 0↔1、2↔3：同一条共享边的对侧方向
@@ -624,6 +629,7 @@ export function planRefinements(
         // 高差门槛
         const gap = Math.abs(a.h - nb.h);
         if (gap <= 0.5) continue;
+        if (a.landform || nb.landform) continue;
         // ★ 石围裙保护：围裙相关块（锚点/潜在被并块）的边保持 cliff
         if (
           apronGuarded(src, bx, bz, seed) ||

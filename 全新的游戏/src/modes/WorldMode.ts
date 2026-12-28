@@ -659,7 +659,7 @@ export class WorldMode implements IGameMode {
     // ★ 持久世界（2026-09-19）：地图 = 主种子（不随天换）；出生点每天随机（dailySpawnPoint）
     // ★ 地形数据层一局一份（2026-11-14）：由 MapPrewarm 持有并注入 —— 地图整局固定，
     //   出击时复用同一实例（generateChunk 是纯函数，重建 = 白算一遍）。
-    this.raster = ctx.raster ?? new RasterMap(ctx.session.meta.seed);
+    this.raster = ctx.raster ?? new RasterMap(ctx.session.meta.seed, ctx.session.meta.terrainVersion ?? 1);
     // ★ 世界状态缓存（同种子不重建）：把地形破坏/植被已采灌进 RasterMap（chunk 生成前）
     {
       const wst = loadWorldState(ctx.session.meta.seed);
@@ -3584,7 +3584,7 @@ export class WorldMode implements IGameMode {
       const a = (k / 16) * Math.PI * 2;
       const x = ship.x + Math.cos(a) * 160;
       const z = ship.z + Math.sin(a) * 160;
-      if (this.raster.tileDefAt(x, z).genRole === 'pit') continue;
+      if (this.raster.tileDefAt(x, z).genRole === 'pit' || !this.raster.canApproach(x,z)) continue;
       if (this.raster.surfaceHeightAtFor(x, z, 0) < -1.0) continue;
       const sc = this.landingReachScore(x, z);
       if (sc >= 0.5) return { x, z };   // ★ 够好 → 早退（多数情况只跑 1~3 个方向）
@@ -3693,7 +3693,7 @@ export class WorldMode implements IGameMode {
     const p = this.player?.position;
     if (p && (x - p.x) ** 2 + (z - p.z) ** 2 < 14 * 14) return;
     const role = this.raster.tileDefAt(x, z).genRole;
-    if (role === 'pit' || role === 'liquid') return;
+    if (role === 'pit' || role === 'liquid' || !this.raster.canApproach(x,z)) return;
     const y = this.raster.surfaceHeightAt(x, z);
     if (y < -1.2) return;
     void loadFtxCached(assetUrl)

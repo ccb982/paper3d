@@ -122,7 +122,7 @@ export class EnemyKillHud {
       'transform:translateX(-50%)',
       `width:${initW}px`,
       `height:${HUD_TARGET_HEIGHT_PX}px`,
-      'z-index:995', 'pointer-events:none',
+      'z-index:90', 'pointer-events:none', // 高于战斗 HUD，低于地图和物品栏面板
       'background-repeat:no-repeat',
       'background-position:center center',
       // ★ 容器尺寸已严格等于素材比例 → 用 100% 100% 不会变形

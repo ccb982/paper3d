@@ -19,6 +19,7 @@ interface CoarseChunkMsg {
     ccz: number;
     heights: Float32Array;
     blockTypes: Uint8Array;
+    landform?: boolean;
   }[];
   /** 组调色板（粗块底色与细化 uMatBase 同源） */
   palette?: GroupPalette;

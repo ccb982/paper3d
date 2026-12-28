@@ -147,7 +147,7 @@ class WaterSolveService {
 
   private runOne(job: WaterJob): Promise<WaterSurfaceRaw | null> {
     // 3×3 邻域拷贝（不转移活数组所有权）
-    const chunks: { ccx: number; ccz: number; heights: Float32Array; blockTypes: Uint8Array; levels?: Uint8Array }[] = [];
+    const chunks: (ChunkDataLite & { ccx: number; ccz: number })[] = [];
     for (const dz of NEI) {
       for (const dx of NEI) {
         const ccx = job.cx + dx, ccz = job.cz + dz;
@@ -157,6 +157,7 @@ class WaterSolveService {
           ccx, ccz,
           heights: new Float32Array(d.heights),
           blockTypes: new Uint8Array(d.blockTypes),
+          landform: d.landform,
           levels: d.levels ? new Uint8Array(d.levels) : undefined,
         });
       }

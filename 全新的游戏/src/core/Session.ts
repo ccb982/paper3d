@@ -46,10 +46,11 @@ export interface GameSession {
   // ----- ① 元信息 -----
   meta: {
     version: string;
-    day: number;                // ★ 当前天数（进度标识；地图种子 = 主种子 × 天数 混合）
-    /** ★ 主要种子（新局随机生成、随存档持久）：当天地图 = dailyMapSeed(seed, day)，
-     *  同主种子同天恒同图；不同天/不同局不同图 */
+    day: number;
+    /** 同一局永久固定地图，天数只影响降落位置。 */
     seed: number;
+    /** 无此字段的老存档沿用分块生成，避免挖坑、常驻物和探索记录错位。 */
+    terrainVersion?: 1 | 2;
     totalDaysSurvived: number;
     deaths: number;             // ★ 累计死亡次数（遗物 "每次死亡×1.05 全属性" 的驱动）
     createdAt: string;
@@ -421,6 +422,7 @@ export function createNewSession(seedOverride?: number): GameSession {
   return {
     meta: {
       version: '0.2.0',
+      terrainVersion: 2,
       day: 1,
       seed: (seedOverride !== undefined && Number.isFinite(seedOverride) && seedOverride > 0)
         ? (seedOverride >>> 0)

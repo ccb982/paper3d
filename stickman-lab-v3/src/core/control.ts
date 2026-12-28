@@ -267,7 +267,16 @@ export class ControlModule {
     this.standCommand.stopTurn();
     this.walkHandoffStand = false;
     const effOpts = opts?.turn ? { ...opts, app: true, stage2: opts.stage2 ?? true } : opts;
-    if (!this.walkCommand.start(stanceSide, cycle, this.singleLegOn, effOpts)) return false;
+    if (!this.walkCommand.start(stanceSide, cycle, this.singleLegOn, effOpts)) {
+      // 上一轮 hold/complete 留下的 singleLeg 保持器不是可续走状态：显式回退到站立后从站姿重新起一轮，
+      // 否则 CW/CCW 连续切换会在这里被拒（startWalk=false）并让 startTurn 提前 abort 动作导致跌。
+      if (!this.singleLegOn) return false;
+      this.singleLegOn = false;
+      this.singleLegCommand.reset();
+      this.lowerCommand = this.standCommand;
+      this.standCommand.reset();
+      if (!this.walkCommand.start(stanceSide, cycle, false, effOpts)) return false;
+    }
     this.actions.abort();
     this.manual.clear();
     this.actions.idleEnabled = false;

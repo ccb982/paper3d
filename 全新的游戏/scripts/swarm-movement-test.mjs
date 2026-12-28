@@ -7,6 +7,7 @@ const code=String.raw`
 import assert from 'node:assert/strict';
 import {KIND} from './src/systems/swarm/TerrainSemantics';
 import {RasterMap} from './src/services/map/RasterMap';
+import {PassTable} from './src/systems/swarm/nav/PassTable';
 import {ENEMY_ROSTER as roster} from './src/config/enemyRoster';
 import {DEFAULT_DIFFICULTY} from './src/systems/difficulty/profile';
 import {SwarmSystem} from './src/systems/swarm/SwarmSystem';
@@ -228,9 +229,14 @@ if(seconds===600 && [4242,4244,4245].includes(seed) && !assault && !stress){
 
 // 不使用连通片缓存，按四向有向边独立泛洪，比对候选、完整路线和每段格边。
 if(seed===4245){
+  // 这条硬边是旧地图固定坐标夹具。主模拟与后续独立洪泛仍走新世界。
+  const previous=RasterMap.current, legacy=new RasterMap(seed,1), edge=new PassTable();
+  while(legacy.updateChunks(448,394,2).length){}
+  edge.build(legacy,448,394,24);
+  RasterMap.current=previous;
   // 两侧格心差 0.35m，硬边中点实际差 0.65m。不能把它当成双向小台阶。
-  assert.equal(table.canStep(450,394,-1,0),false);
-  assert.equal(table.canStep(446,394,1,0),true);
+  assert.equal(edge.canStep(450,394,-1,0),false);
+  assert.equal(edge.canStep(446,394,1,0),true);
 }
 // 即使从同一侧赶来，也应分配不同的接敌方向；复检保持已有位置。
 const sides={assaultSpot:new Map(),assaultNoSpot:new Map(),live:{},reachAny:(id,pts)=>pts.map(()=>true)};

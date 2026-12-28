@@ -4,6 +4,7 @@
 // Cohesion, angle-of-repose/friction and shallow free-surface pressure are cheap
 // approximations for an interactive planter (not a full 3-D MPM/SPH simulation).
 import type { RoomLooseContact } from './RoomPhysics';
+import type { Vector3 } from 'three';
 export interface GardenBedSpec { id: string; x: number; z: number; width: number; depth: number; baseY: number }
 export interface GardenBedSnapshot { id: string; soil: string; water: string; moisture: string }
 export type GardenSpill=(x:number,z:number,volume:number,vx:number,vz:number)=>void;
@@ -33,6 +34,8 @@ export class GardenParticleBed {
   readonly soilDepth:Float32Array; readonly waterDepth:Float32Array; readonly moisture:Float32Array;
   private readonly soilRaw:Float32Array; private readonly waterRaw:Float32Array;
   private readonly surface:Float32Array;
+  private readonly waterMomentumX:Float32Array; private readonly waterMomentumZ:Float32Array;
+  private readonly sprayHead:Int32Array; private readonly sprayNext:Int32Array;
   private readonly loads:Load[]=[];
   private previousX=Infinity; private previousZ=Infinity; private footX=0; private footZ=0;
   private walkX=0;private walkZ=1;private stride=0;private side=1; private emission=0;
@@ -50,6 +53,8 @@ export class GardenParticleBed {
     this.soil=new Float32Array(n*SOIL);this.water=new Float32Array(Math.ceil(n*.95)*WATER);
     this.soilDepth=new Float32Array(n);this.waterDepth=new Float32Array(n);this.moisture=new Float32Array(n);
     this.soilRaw=new Float32Array(n);this.waterRaw=new Float32Array(n);this.surface=new Float32Array(n);
+    this.waterMomentumX=new Float32Array(n);this.waterMomentumZ=new Float32Array(n);
+    this.sprayHead=new Int32Array(n);this.sprayNext=new Int32Array(this.water.length/WATER);
     let w=0;
     for(let j=0;j<this.nz;j++)for(let i=0;i<this.nx;i++){
       const k=j*this.nx+i,o=k*SOIL,x=this.minX+i*this.dx,z=this.minZ+j*this.dz;
@@ -91,9 +96,36 @@ export class GardenParticleBed {
       this.soilDepth[k]=Math.max(.015,this.soilRaw[k]*.64+.09*(this.soilRaw[l]+this.soilRaw[r]+this.soilRaw[b]+this.soilRaw[t]));
     }
   }
+  /** Sample the real reconstructed local water column or a nearby ballistic irrigation particle. */
+  sampleFluid(x:number,y:number,z:number,out:Vector3):number{
+    out.set(0,0,0);if(!this.contains(x,z,.18))return 0;
+    const h=this.sampleHeight(x,z),depth=this.sample(this.waterDepth,x,z);
+    if(depth>.001&&y>=h-.04&&y<=h+depth+.018){
+      const mass=this.sample(this.waterRaw,x,z);
+      if(mass>.00001)out.set(this.sample(this.waterMomentumX,x,z)/mass,0,this.sample(this.waterMomentumZ,x,z)/mass);
+      return clamp((h+depth+.02-y)/.045,.18,1);
+    }
+    const i=clamp(Math.round((x-this.minX)/this.dx),0,this.nx-1),j=clamp(Math.round((z-this.minZ)/this.dz),0,this.nz-1);
+    for(let v=Math.max(0,j-1);v<=Math.min(this.nz-1,j+1);v++)for(let u=Math.max(0,i-1);u<=Math.min(this.nx-1,i+1);u++){
+      for(let k=this.sprayHead[v*this.nx+u];k>=0;k=this.sprayNext[k]){
+        const p=k*WATER,w=this.water,r=.05+.025*Math.min(3,Math.sqrt(w[p+6]));
+        if((x-w[p])**2+(y-w[p+2])**2+(z-w[p+1])**2<r*r){out.set(w[p+3],w[p+5],w[p+4]);return .8;}
+      }
+    }
+    return 0;
+  }
   private rebuildWater():void{
-    this.waterRaw.fill(0);
-    for(let p=0;p<this.water.length;p+=WATER)if(this.water[p+6]>.015&&this.water[p+2]<=0)this.scatter(this.waterRaw,this.water[p],this.water[p+1],.075*this.water[p+6]);
+    this.waterRaw.fill(0);this.waterMomentumX.fill(0);this.waterMomentumZ.fill(0);this.sprayHead.fill(-1);
+    for(let p=0;p<this.water.length;p+=WATER){
+      const w=this.water;if(w[p+6]<=.015)continue;
+      if(w[p+2]<=0){
+        const m=.075*w[p+6];this.scatter(this.waterRaw,w[p],w[p+1],m);
+        this.scatter(this.waterMomentumX,w[p],w[p+1],m*w[p+3]);this.scatter(this.waterMomentumZ,w[p],w[p+1],m*w[p+4]);
+      }else{
+        const i=clamp(Math.round((w[p]-this.minX)/this.dx),0,this.nx-1),j=clamp(Math.round((w[p+1]-this.minZ)/this.dz),0,this.nz-1),k=p/WATER,cell=j*this.nx+i;
+        this.sprayNext[k]=this.sprayHead[cell];this.sprayHead[cell]=k;
+      }
+    }
     for(let j=0;j<this.nz;j++)for(let i=0;i<this.nx;i++){
       const k=j*this.nx+i,l=i>0?k-1:k,r=i+1<this.nx?k+1:k,b=j>0?k-this.nx:k,t=j+1<this.nz?k+this.nx:k;
       this.waterDepth[k]=this.waterRaw[k]*.64+.09*(this.waterRaw[l]+this.waterRaw[r]+this.waterRaw[b]+this.waterRaw[t]);

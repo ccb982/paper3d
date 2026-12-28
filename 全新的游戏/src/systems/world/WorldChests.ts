@@ -1,12 +1,10 @@
 import type { GameSession } from '../../core/Session';
 import { SIX_BROTHERS } from '../../config/sixBrothers';
-import { CHUNK_SIZE, hash2 } from '../../services/map/ChunkGenerator';
+import { hash2 } from '../../services/map/TerrainNoise';
 import type { ItemManager } from '../inventory/ItemManager';
 import cfg from '../../config/worldChests.json';
-import relayCfg from '../../config/weaponQuota.json';
-import { locateExplorationSite, onLand, type ExplorationGround, type SitePosition } from './ExplorationSite';
+import { locateExplorationSite, landHeight, SITE_REGION as REGION, type ExplorationGround, type SitePosition } from './ExplorationSite';
 
-const REGION = CHUNK_SIZE * cfg.regionChunks;
 const SALT = 17641;
 export const CHEST_KEY = 'ama10_hair';
 export type ChestKind = 'ordinary' | 'kaltsit';
@@ -17,9 +15,9 @@ export const canUnlockChest = (s: GameSession, c: WorldChest) =>
   c.kind === 'ordinary' || (s.outOfRun.owned[CHEST_KEY] ?? 0) > 0;
 
 export function locateChest(map: ExplorationGround, seed: number, rx: number, rz: number): WorldChest | null {
-  const p = locateExplorationSite(map, seed + SALT, rx, rz, cfg.regionChunks, point=>{
-    const size=CHUNK_SIZE*relayCfg.relay.regionChunks;
-    const relay=locateExplorationSite(map,seed,Math.floor(point.x/size),Math.floor(point.z/size),relayCfg.relay.regionChunks);
+  const relay = locateExplorationSite(map, seed, rx, rz);
+  if (relay === undefined) return null;
+  const p = locateExplorationSite(map, seed + SALT, rx, rz, point=>{
     return !!relay && (point.x-relay.x)**2+(point.z-relay.z)**2<6**2;
   });
   if (!p) return null;
@@ -87,9 +85,11 @@ export class ChestField {
     for(let x=Math.floor((p.x-r)/REGION);x<=Math.floor((p.x+r)/REGION);x++){
       for(let z=Math.floor((p.z-r)/REGION);z<=Math.floor((p.z+r)/REGION);z++){
         const n=old.get('world_chest:'+x+','+z)??locateChest(this.map,this.session.meta.seed,x,z);
-        if(!n || (n.x-p.x)**2+(n.z-p.z)**2>r*r || !onLand(this.map,n.x,n.z))continue;
+        if(!n || (n.x-p.x)**2+(n.z-p.z)**2>r*r)continue;
+        const height=landHeight(this.map,n.x,n.z);
+        if(height==null)continue;
         n.opened=chestOpened(this.session,n.id);
-        n.y=this.map.surfaceHeightAt(n.x,n.z);
+        n.y=height;
         nodes.push(n);
       }
     }

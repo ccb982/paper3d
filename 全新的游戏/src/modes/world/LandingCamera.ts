@@ -4,7 +4,7 @@
 // 从 WorldMode 拆出（2026-09-21）。只持有"观察机位"这一份状态：
 //   tryStartLandingShot：到起调高度 → 一次算好机位/朝向/注视点（装下"飞机→预测落点"）
 //   updateLandingShot ：缓入缓出 + 绕注视点球面弧过去，之后钉死不动
-//   playerExitPoint   ：玩家下机点（舰船右舷侧旁，只避坑）
+//   playerExitPoint   ：玩家下机点（舰船右舷侧旁，避开坑和孤台）
 // ============================================================
 
 import * as THREE from 'three';
@@ -36,7 +36,7 @@ export const LANDING_CAM = {
   EXIT_OFFSET: 13,
 };
 
-/** ★ 玩家下机点：舰船右舷侧旁偏移（右向量 = (f.z, -f.x)），只避坑 */
+/** ★ 玩家下机点：舰船右舷侧旁偏移（右向量 = (f.z, -f.x)），沿用安全落点判定 */
 export function playerExitPoint(
   ship: ShipEntity | null, raster: RasterMap | null, shipX: number, shipZ: number,
 ): { x: number; y: number; z: number } {

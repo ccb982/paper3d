@@ -17,6 +17,7 @@ import type { EntityBase } from "../../entity/EntityBase";
 import * as THREE from "three";
 import { tileById, type TileDef } from "./Tiles";
 import { generateChunk, type ChunkData, CHUNK_SIZE, BLOCK_SIZE, BLOCKS_PER_SIDE } from "./ChunkGenerator";
+import { connectedLandform } from "./LandformAccess";
 // ★ CPU 内存探针（HUD「CPU」行）：地形数据 + 各类缓存的自计字节
 import { deepBytes, registerMemProbe } from "./MemProbe";
 import {
@@ -85,6 +86,8 @@ export class RasterMap {
    *  chunk 视觉/物理/烘焙照常卸载，此表不卸载 → 地图可回放；
    *  颜色由 tileById 派生（与地形同源）→ 地图永远和生成数据一致。 */
   private mapRecords = new Map<number, Uint8Array>();
+  /** 每块缓存一次地形晕渲，卸载后自动释放。探索遮罩仍由地图 UI 控制。 */
+  private readonly reliefColors = new WeakMap<ChunkData, Uint32Array>();
   /** 被运行时挖过的 chunk（evict 时把 levels 移入 levelsStore） */
   private dirtyLevelKeys = new Set<number>();
   /** ★ 采集物已采状态（2026-09-14）：chunkKey → 已采装饰序号集合。
@@ -138,7 +141,7 @@ export class RasterMap {
   private initialized = false;
 
   static current: RasterMap | null = null;
-  constructor(private seed = 12345) {
+  constructor(private seed = 12345, readonly terrainVersion: 1 | 2 = 2) {
     RasterMap.current = this;
     // 初始不预生成：首次 updateChunks（syncChunks）统一生成 3×3（加载半径 2）
   }
@@ -148,13 +151,20 @@ export class RasterMap {
     return this.seed;
   }
 
+  /** 新地貌的生成期连通性约束。运行时寻路仍用实际通行表。 */
+  canApproach(x: number, z: number): boolean {
+    const data = this.getChunkData(Math.floor(x / CHUNK_SIZE), Math.floor(z / CHUNK_SIZE));
+    return !data?.landform || connectedLandform(this.seed,
+      Math.floor(x / BLOCK_SIZE), Math.floor(z / BLOCK_SIZE), BLOCKS_PER_SIDE);
+  }
+
   // ============ chunk 加载（玩家驱动扩张） ============
 
   /** 确保单个 chunk 存在（块状地形生成，确定性；挖过的层数从持久层恢复） */
   private ensureChunk(cx: number, cz: number): void {
     const key = chunkKeyOf(cx, cz);
     if (this.chunks.has(key)) return;
-    const cd = generateChunk(this.seed, cx, cz);
+    const cd = generateChunk(this.seed, cx, cz, this.terrainVersion);
     const lv = this.levelsStore.get(key);
     if (lv) cd.levels = lv; // ★ 回程恢复挖坑层数（坑不愈合）
     this.chunks.set(key, cd);
@@ -804,7 +814,27 @@ export class RasterMap {
    *  2026-09-15：走 TileDef.packedRgb（地块级惰性缓存）——原实现每像素都要重跑
    *  resolveTileLook + hsl2rgb（含分配），是小地图/大地图整幅重绘的主要成本。 */
   mapColorAt(x: number, z: number): number {
-    return this.mapTileAt(x, z).packedRgb;
+    const cx = Math.floor(x / CHUNK_SIZE), cz = Math.floor(z / CHUNK_SIZE);
+    const chunk = this.getChunkData(cx, cz);
+    if (!chunk?.landform) return this.mapTileAt(x, z).packedRgb;
+    let colors = this.reliefColors.get(chunk);
+    if (!colors) {
+      colors = new Uint32Array(chunk.blockTypes.length);
+      for (let i = 0; i < colors.length; i++) {
+        const wx = cx * CHUNK_SIZE + i % BLOCKS_PER_SIDE * BLOCK_SIZE;
+        const wz = cz * CHUNK_SIZE + Math.floor(i / BLOCKS_PER_SIDE) * BLOCK_SIZE;
+        const h = this.heightAt(wx, wz);
+        const slope = this.heightAt(wx + BLOCK_SIZE, wz) - this.heightAt(wx - BLOCK_SIZE, wz)
+          + this.heightAt(wx, wz + BLOCK_SIZE) - this.heightAt(wx, wz - BLOCK_SIZE);
+        const k = .88 + Math.min(.31, h * .012) + .32 * Math.tanh(slope / 4);
+        const rgb = tileById(chunk.blockTypes[i]).packedRgb;
+        const shade = (n: number) => Math.min(255, Math.round((n & 255) * k));
+        colors[i] = (shade(rgb >> 16) << 16) | (shade(rgb >> 8) << 8) | shade(rgb);
+      }
+      this.reliefColors.set(chunk, colors);
+    }
+    return colors[Math.floor((z - cz * CHUNK_SIZE) / BLOCK_SIZE) * BLOCKS_PER_SIDE
+      + Math.floor((x - cx * CHUNK_SIZE) / BLOCK_SIZE)];
   }
 
   // ============ 实体索引（全局 cell，无限） ============

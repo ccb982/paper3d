@@ -45,6 +45,40 @@ export function registerDynamicIcon(itemId: string, asset: Asset | FtxAsset, fra
  *    → **当场把全部遗物图标干成空白**：relics.ts 是 `import type` 才看起来"零依赖"，
  *    但打包后 ItemIconRegistry 会被拖进 core 层初始化链，运行时报错/环。
  *    **结论：这里保持显式声明，不要自动派生。** */
+// Ordinary static image icons are not FTX animation assets. Keep the URL explicit
+// here (the registry must not import the relic configuration at runtime).
+const STATIC_IMAGE_ICON_SOURCES: Record<string, string> = {
+  ama10_hair: '/ui/ama10_hair.svg',
+};
+
+const staticImageCanvases = new Map<string, { canvas: HTMLCanvasElement; ready: Promise<HTMLCanvasElement> }>();
+
+function getStaticImageIcon(itemId: string): { canvas: HTMLCanvasElement; ready: Promise<HTMLCanvasElement> } | undefined {
+  const url = STATIC_IMAGE_ICON_SOURCES[itemId];
+  if (!url) return undefined;
+  const existing = staticImageCanvases.get(url);
+  if (existing) return existing;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const ready = new Promise<HTMLCanvasElement>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => {
+      canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);
+      resolve(canvas);
+    };
+    image.onerror = () => {
+      staticImageCanvases.delete(url);
+      reject(new Error('Static icon failed: ' + url));
+    };
+    image.src = url;
+  });
+  // Synchronous getIcon callers retain the same canvas; the async load fills it.
+  // An isolated image error should not cause an unhandled rejection.
+  void ready.catch(() => {});
+  const entry = { canvas, ready };
+  staticImageCanvases.set(url, entry);
+  return entry;
+}
 const FTX_ICON_SOURCES: Record<string, string> = {
   ifrit_residual_flame: '/fx/小火龙的残焰.ftx3.gz',
   shu_jie_xx: '/fx/黍姐的XX.ftx3.gz',
@@ -116,6 +150,12 @@ export async function loadStaticFtxIconCanvas(itemId: string, frameIndex = 0): P
   return compositeFrameToCanvas(await loadFtxCached(url), FTX_ICON_DEFAULT_FRAME[itemId] ?? frameIndex);
 }
 
+/** Canonical static icon canvas for callers that need decoded pixels, including SVG. */
+export async function loadStaticItemIconCanvas(itemId: string, frameIndex = 0): Promise<HTMLCanvasElement | null> {
+  const staticImage = getStaticImageIcon(itemId);
+  return staticImage ? staticImage.ready : loadStaticFtxIconCanvas(itemId, frameIndex);
+}
+
 export class ItemIconRegistry {
   /** ★ 探针（__iconDbg）：图标动画器的烘焙次数/耗时/活跃画布（用户定 2026-09-30） */
   static iconDbg(): { fluid: unknown; dynamic: unknown } {
@@ -171,6 +211,8 @@ export class ItemIconRegistry {
 
   /** 获取物品图标画布（六区兄弟来自 FTX 纹理，其余为色块兜底）。frameIndex 用于多帧纹理（如砾小姐的爱按拥有数换帧）。 */
   getIcon(itemId: string, frameIndex = 0): HTMLCanvasElement {
+    const staticImage = getStaticImageIcon(itemId);
+    if (staticImage) return staticImage.canvas;
     if (itemId === 'kaltsit_drone') {
       // ★ 动态图标：播放器路径驱动翅膀抖动；每次调用注册独立画布
       this.droneAnimator ??= getDroneIconAnimator();
@@ -222,6 +264,15 @@ export class ItemIconRegistry {
    *  静态（六兄弟/色块兜底）→ 独立 <img>(dataURL)，与背包一致；
    *  动态（无人机）→ 活动画布（register 每次建新画布，翅膀动画播放）。 */
   createIconElement(itemId: string, frameIndex = 0): HTMLCanvasElement | HTMLImageElement {
+    const imageUrl = STATIC_IMAGE_ICON_SOURCES[itemId];
+    if (imageUrl) {
+      const image = document.createElement('img');
+      image.src = imageUrl;
+      image.style.objectFit = 'contain';
+      // Warm the shared canvas path for other widgets without delaying this img.
+      getStaticImageIcon(itemId);
+      return image;
+    }
     if (itemId === 'kaltsit_drone') return this.getIcon(itemId, frameIndex);
     // ★ 资产流体图标（如祖宗）：活体画布直接返回（保持流体求解动画）
     const assetSrc = assetIconSources.get(itemId);

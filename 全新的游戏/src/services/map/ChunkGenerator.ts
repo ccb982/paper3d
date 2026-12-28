@@ -25,6 +25,8 @@
 import { TILE_FLAT_SAND, tileById, tileByKey, type TileDef } from './Tiles';
 import { pickChunkGroup, drawTileForRole, drawGroundDecorTile, type GroupDef } from './TileGroups';
 import { hash2, vnoise } from './TerrainNoise';
+import { landformForChunk } from './WorldLandforms';
+import { landformTile, landformGroup } from './LandformMaterials';
 
 // 确定性 hash 噪声：权威实现已迁 TerrainNoise。保持原导出兼容既有消费方。
 export { hash2 } from './TerrainNoise';
@@ -97,6 +99,8 @@ export interface ChunkData {
   groupKey: string;
   /** ★ 本 chunk 生效的地形结构预设（TerrainPresets；调试/装饰可用，渲染链不依赖） */
   presetKey: string;
+  /** 跨区块地形自带通路。坡道与断崖由高度差决定，不再随机焊接。 */
+  landform?: boolean;
   /** ★ §14.11 补丁层数覆盖（1m cell，0=无；N = 累深 N×PATCH_DEPTH）。
    *   生成器恒产出全 0 —— 仅运行时 playBulletImpact 写；clearAll 随 chunk 回收。 */
   levels: Uint8Array;
@@ -454,7 +458,7 @@ function presetLevelScars(seed: number, chunkX: number, chunkZ: number, data: Ch
 // ============ 主入口（六层管线编排） ============
 
 /** ★ 生成 60×60 区域地形（确定性） */
-export function generateChunk(seed: number, chunkX: number, chunkZ: number): ChunkData {
+export function generateChunk(seed: number, chunkX: number, chunkZ: number, version: 1 | 2 = 2): ChunkData {
   // ---- L0 端口派生 ----
   let ports = generatePorts(seed, chunkX, chunkZ);
 
@@ -464,6 +468,25 @@ export function generateChunk(seed: number, chunkX: number, chunkZ: number): Chu
 
   // ---- L2 选组（本 chunk 生效组；生成偏置与贴图/装饰规划同源消费 groupKey） ----
   const panel = pickChunkGroup(seed, chunkX, chunkZ);
+
+  // 连续地貌使用世界坐标生成整张高度场，不在每个区块边缘重开迷宫端口。
+  // 特殊布局、调试预设与旧存档保留原路径。山道和城门不预埋随机弹坑。
+  const region = version === 2 && !special && !getTestPreset()
+    ? landformForChunk(seed, chunkX, chunkZ, BLOCKS_PER_SIDE) : null;
+  if (region) {
+    const ids = new Uint8Array(BLOCKS_PER_SIDE ** 2);
+    const heights = new Float32Array(ids.length);
+    for (let i = 0; i < ids.length; i++) {
+      const x = chunkX * BLOCKS_PER_SIDE + i % BLOCKS_PER_SIDE;
+      const z = chunkZ * BLOCKS_PER_SIDE + Math.floor(i / BLOCKS_PER_SIDE);
+      const cell = region.sample(x, z);
+      ids[i] = landformTile(cell.surface, seed, x, z).id;
+      heights[i] = cell.height;
+    }
+    const data = toChunkData(ids, heights, chunkX, chunkZ, landformGroup(region.kind), region.kind);
+    data.landform = true;
+    return data;
+  }
 
   // ---- L1 结构层（★ 预设驱动）----
   //   区域种子抽预设（4×4 chunk 一区 + 边缘过渡）；块级 salt 让同预设形态各异；
@@ -482,7 +505,8 @@ export function generateChunk(seed: number, chunkX: number, chunkZ: number): Chu
     const preset = getTestPreset() ? (presetByKey(getTestPreset()!) ?? pickPreset(seed, chunkX, chunkZ)) : pickPreset(seed, chunkX, chunkZ);
     presetKey = preset.key;
     const salt = ((hash2(chunkX, chunkZ, seed + 9202) * 1000000000) | 0) ^ (seed * 2654435761);
-    const built = preset.build({ seed, cx: chunkX, cz: chunkZ, ports, salt, gen: panel.gen });
+    const built = preset.build({ seed, cx: chunkX, cz: chunkZ, ports, salt, gen: panel.gen,
+      terrainVersion: getTestPreset() ? 1 : version });
     if (built instanceof Uint8Array) {
       roles = built;
     } else {

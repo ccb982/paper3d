@@ -40,13 +40,15 @@ import { terrainPatch } from './TerrainPatch';
 import { ChunkPhysicsTier } from './ChunkPhysicsTier';
 import { waterSolve } from './WaterSolve'; // ★ 水体异步慢算（破坏/水体解耦）
 import { coarsePatch } from './CoarsePatch';
+import { CoarseDelivery } from './CoarseDelivery';
+import { TerrainCoverage } from './TerrainCoverage';
 import { collectPrewarmed, COARSE_CHUNK_FLAG } from './CoarsePrewarm';
 import { TerrainMaterial, MATERIAL_SLOTS, materialFnIndex, clearWallMaterialRegistry, type TileRenderConfig } from './TerrainMaterial';
 import { tileById } from './Tiles';
 import { groupByKey, applyGroupTintHsl, type GroupPalette } from './TileGroups';
 import { resolveTileLook } from './TileMaterials';
 import { srgbHslToOklch, srgbHslJitterAmp } from './colorLab';
-import { circleCells, PATCH_LEVEL_WIDTH, POS_Y_SPAN, COARSE_CELL, type FaceGeometry } from './FaceBuild';
+import { circleCells, PATCH_LEVEL_WIDTH, POS_Y_OFF, POS_Y_SPAN, COARSE_CELL, type FaceGeometry } from './FaceBuild';
 import { computeTableGeometry, type PatchGeomResult, type PatchGroundCell, type GeomBounds } from './PatchCompute';
 import type { WaterSurfaceRaw } from './WaterSurface';
 import { worldBlockKey, PLANE_Y_EPS } from './WaterSurface';
@@ -765,6 +767,7 @@ export class ChunkManager {
     // ★ 认领自预创建层的粗块此刻仍全部可见（setPrewarmedVisible(true) 点亮的）
     //   → 立即按雾距收紧，首帧不等 0.5s sweep（否则进场头几帧 draw call 爆表）
     this.applyCoarseVisibility(Math.floor(px / CHUNK_SIZE), Math.floor(pz / CHUNK_SIZE));
+    this.syncCoverage();
     const scx = Math.floor(px / CHUNK_SIZE);
     const scz = Math.floor(pz / CHUNK_SIZE);
     if (this.testChunk) {
@@ -924,14 +927,8 @@ export class ChunkManager {
   private coarseOrderDirZ = 0;
   /** 已装配粗块（key → group） */
   private coarseMeshes = new Map<number, THREE.Group>();
-  /** 粗块几何在途（防重复请求） */
-  private coarseInflight = new Set<number>();
-  /** 粗块装配队列（几何到达 → 预算化建网格） */
-  private coarseQueue: (() => void)[] = [];
-  /** 粗块数据代（切风格/dispose 递增 → 丢弃迟到结果） */
-  private coarseEpoch = 0;
-  /** ★ 正在按「新档位」重算的粗块 key（旧网格仍可见，算好后同帧替换） */
-  private coarseTierInflight = new Set<number>();
+  private readonly coarseQueue = new CoarseDelivery();
+  private readonly coverage = new TerrainCoverage();
   /** ★ 烘焙缓存 LRU 上限（块数；在用块不淘汰）与节拍 */
   private static readonly BAKE_CACHE_CAP = 32;
   private bakeTrimAccum = 0;
@@ -948,7 +945,7 @@ export class ChunkManager {
     const wantCell = v ? COARSE_CELL_FLIGHT : COARSE_CELL_LAND;
     if (wantCell !== this.coarseCellNow) {
       this.coarseCellNow = wantCell;
-      this.coarseEpoch++;      // 在途结果作废（旧档几何不再装配）
+      this.coarseQueue.clear(); // 取消旧档工作，不移除仍在显示的网格
       // ★ 不做整批清空（2026-12-12 用户定调）：F 之后近处由细化管线升成细块、
       //   远处粗块按每拍迁移 pass 渐进降档、更远处交给范围剔除回收 ——
       //   一次性清空会让远景先"空一拍"再重铺，观感是整片地形闪一下。
@@ -1303,6 +1300,7 @@ export class ChunkManager {
         this.flushCoarseQueue();
         this.parkFarChunks(px, pz);
       }
+      this.syncCoverage();
       chunkUpPerf.total = performance.now() - _tAll;
       this.logSlowFrame();
       return;
@@ -1440,6 +1438,7 @@ export class ChunkManager {
     _uD = performance.now() - _uT;
     digPerf.upLod += _uD; chunkUpPerf.lod = _uD; _uT = performance.now();
     this.sweepChunks(px, pz, dt);
+    this.syncCoverage();
     _uD = performance.now() - _uT;
     digPerf.upSweep += _uD; chunkUpPerf.sweep = _uD;
     chunkUpPerf.total = performance.now() - _tAll;
@@ -1616,7 +1615,6 @@ export class ChunkManager {
     sharedWaterMaterial.uniforms.uChopScale.value = boss4D ? 0.6 : 1.0;
     // ★ 作废在途标准烘焙；未建成的 key 重新按当前风格构建
     this.bakeGen++;
-    this.coarseEpoch++;            // ★ 粗块数据换代（丢弃迟到结果）
     this.clearCoarse();
     coarsePatch.clearCaches();   // ★ 粗池静态源缓存同换代
     terrainPatch.clearCaches(); // ★ 增量基座缓存随 chunk 数据换代作废
@@ -1649,8 +1647,8 @@ export class ChunkManager {
     this.queue.length = 0;        // ★ 清空构建队列
     this.queuedKeys.clear();
     this.bakeGen++;
-    this.coarseEpoch++;           // ★ 粗块数据换代（丢弃迟到结果）
     this.clearCoarse();
+    this.coverage.dispose();
     this._coarseMat?.dispose();
     this._coarseMat = null;
 
@@ -2315,7 +2313,7 @@ export class ChunkManager {
         // 预创建块没打档位标 → 视为落地最粗档（它就是在落地态预建的）
         const cell = (g.userData.coarseCell as number | undefined) ?? COARSE_CELL_LAND;
         if (cell === want) continue;
-        if (this.coarseTierInflight.has(key)) continue;   // 已在换档途中
+        if (this.coarseQueue.has(key)) continue;
         const cz = (key % 8192) - 4096;
         const cx = Math.floor(key / 8192) - 4096;
         stale.push({ key, cx, cz, d: Math.max(Math.abs(cx - pcx), Math.abs(cz - pcz)), from: cell });
@@ -2323,28 +2321,17 @@ export class ChunkManager {
       if (stale.length > 0) {
         const up = want < stale[0].from;
         stale.sort((a, b) => (up ? a.d - b.d : b.d - a.d));
-        const n = Math.min(ChunkManager.COARSE_TIER_PER_SWEEP, stale.length);
+        const n = this.landingWarmup ? 0 : Math.min(
+          ChunkManager.COARSE_TIER_PER_SWEEP - this.coarseQueue.tierCount, stale.length);
         for (let i = 0; i < n; i++) {
           const s = stale[i];
-          this.coarseTierInflight.add(s.key);
-          coarsePatch
-            .compute(
+          this.coarseQueue.submit(s.key, true, () => coarsePatch.compute(
               {
                 seed: this.raster.worldSeed, cx: s.cx, cz: s.cz,
                 palette: this.chunkPalette(s.cx, s.cz), coarseCell: want,
               },
               (a, b) => this.raster.getChunkData(a, b),
-            )
-            .then((geom) => {
-              this.coarseTierInflight.delete(s.key);
-              if (!geom) return;
-              // 旧网格此刻仍在场景里 → 入队到装配帧里「丢旧的 + 建新的」同帧完成
-              this.coarseQueue.push(() => {
-                if (!this.coarseMeshes.has(s.key)) return;
-                this.dropCoarse(s.key);
-                this.buildCoarseMesh(s.cx, s.cz, geom);
-              });
-            });
+            ), geom => this.buildCoarseMesh(s.cx, s.cz, geom, true));
         }
       }
     }
@@ -2480,6 +2467,9 @@ export class ChunkManager {
    */
   private coarseRequestScore(o: { dx: number; dz: number }, dir: { x: number; z: number }): number {
     if (o.dx === 0 && o.dz === 0) return -1e6; // ★ 舰船所在块第一
+    const ring = Math.max(Math.abs(o.dx), Math.abs(o.dz));
+    if (ring <= ChunkManager.BUILD_RADIUS) return -1e5 + ring;
+    if (this.coarseFwd <= 0) return ring;
     const proj = o.dx * dir.x + o.dz * dir.z; // 沿飞行方向的投影（格）
     const lat = Math.abs(-o.dx * dir.z + o.dz * dir.x); // 侧向偏离（格）
     // 投影为主序（正前方最急），侧向偏离为次序（同一投影层先铺中间的）
@@ -2504,14 +2494,11 @@ export class ChunkManager {
   /** 粗块请求/补齐：环内数据块（近处交给细化）→ coarsePatch worker；
    *  ★ 移动方向优先（用户定调）：正前方最优先，铺满速度要赶得上飞行速度 */
   private syncCoarse(px: number, pz: number): void {
-    if (this.boss4D) return; // 四维空间不铺粗块（同步构建）
-    // ★ 2026-11-14 用户定调：**探索期粗块优先级极低** —— 先把周围细块装配完，
-    //   粗块等精细队列清空后再慢慢补。落地后 ±3（PARK_RADIUS）内全由精细块覆盖，
-    //   粗块只需要补 3~4 环那一圈，不需要抢帧。
-    if (!this.coarseOnly && (this.assembleQueue.length > 0 || this.geoInflight.size > 0)) return;
+    if (this.boss4D || this.testChunk) return;
+    // 只有确实缺少可见网格时，才允许粗块在精细队列未清空前补位。
+    if (!this.coarseOnly && !this.coverage.size && (this.assembleQueue.length || this.geoInflight.size)) return;
     const pcx = Math.floor(px / CHUNK_SIZE);
     const pcz = Math.floor(pz / CHUNK_SIZE);
-    const epoch = this.coarseEpoch;
     // ★ 请求预算（2026-11-14 持续卡顿取证）：每帧最多 COARSE_REQ_BUDGET_MS 用于
     //   「发起粗块请求」，其中含 requestCoarse 里的同步 ensureData（生成 60×60 数据，
     //   单块 2~3ms）。原先只按在途数量限流 16 → 单帧最多 16 次 ensureData ≈ 15ms，
@@ -2551,7 +2538,7 @@ export class ChunkManager {
       // ★ 在途限流（2026-11-14）：worker 只有 2 枚，若一次性把 200+ 块全投进去，
       //   队列尾部全是「位置已过时」的块 → 算力浪费、正前方反而没建出来。
       //   只保持少量在途，且按粗块请求顺序（正前方优先）依次投递。
-      if (this.coarseInflight.size >= inflightMax) break;
+      if (this.coarseQueue.fillCount >= inflightMax) break;
       if (explore) {
         // ★ 探索期：计数上限（不受时间预算影响 —— 预算拦不住"只投递不计算"的请求）
         if (sent >= ChunkManager.COARSE_REQ_PER_FRAME_EXPLORE) break;
@@ -2560,21 +2547,18 @@ export class ChunkManager {
       _first = false;
       const o = this.coarseDynamic[oi];
       if (!o) continue;
-      if (this.requestCoarse(pcx + o.dx, pcz + o.dz, pcx, pcz, epoch)) sent++;
+      if (this.requestCoarse(pcx + o.dx, pcz + o.dz)) sent++;
     }
   }
 
   /** ★ 请求单块粗块几何（动态补齐；出生点那片由 MapPrewarm 预创建并被认领）
    *  @returns true = 本次**真的投递了**一块（调用方按它计数，见探索期每帧发起上限） */
-  private requestCoarse(cx: number, cz: number, pcx: number, pcz: number, epoch: number): boolean {
+  private requestCoarse(cx: number, cz: number): boolean {
     const key = chunkKeyOf(cx, cz);
     // ★ 细→粗降级：已封存的细化块（视觉已摘除）允许粗块接管，避免"走过就空"
     if (this.voidKeys.has(key)) return false;
     if (this.meshes.has(key) && !this.parkedKeys.has(key)) return false;
-    if (this.coarseMeshes.has(key) || this.coarseInflight.has(key)) return false;
-    // 探索期：近处（细化环内）留给细化，不铺粗块
-    if (!this.coarseOnly
-      && Math.max(Math.abs(cx - pcx), Math.abs(cz - pcz)) <= ChunkManager.BUILD_RADIUS) return false;
+    if (this.coarseMeshes.has(key) || this.coarseQueue.has(key)) return false;
     // ★ 同步确保数据（纯函数生成、幂等）：数据环异步加载跟不上粗块请求时兜底。
     //   但单块 generateChunk 是 1~3ms，一帧为十几块补齐会叠成 30ms+，
     //   故按 syncCoarse 给的帧内额度限流，超出的等下一帧（不是缓存问题）。
@@ -2583,22 +2567,11 @@ export class ChunkManager {
       this.coarseGenBudget--;
       this.raster.ensureData(cx, cz);
     }
-    this.coarseInflight.add(key);
-    coarsePatch
-      .compute(
+    this.coarseQueue.submit(key, false, () => coarsePatch.compute(
         { seed: this.raster.worldSeed, cx, cz, palette: this.chunkPalette(cx, cz), coarseCell: this.coarseCellNow },
         (a, b) => this.raster.getChunkData(a, b),
-      )
-      .then((geom) => {
-        this.coarseInflight.delete(key);
-        if (!geom || epoch !== this.coarseEpoch) return;
-        // ★ 位置已过时（飞机飞远了）→ 丢弃，避免建出无用的旧块占产能。
-        const maxR = this.coarseOnly
-          ? ChunkManager.COARSE_RADIUS + 1
-          : ChunkManager.COARSE_RADIUS_EXPLORE + 1;
-        if (Math.max(Math.abs(cx - pcx), Math.abs(cz - pcz)) > maxR
-          && !this.inCoarseRing(cx - pcx, cz - pcz)) return;
-        this.coarseQueue.push(() => this.buildCoarseMesh(cx, cz, geom));
+      ), geom => {
+        if (this.inCoarseRing(cx - this.hotPcx, cz - this.hotPcz)) this.buildCoarseMesh(cx, cz, geom);
       });
     return true;
   }
@@ -2619,7 +2592,7 @@ export class ChunkManager {
       : 1;
     let n = cap;
     const t0 = performance.now();
-    while (n-- > 0 && this.coarseQueue.length > 0) {
+    while (n-- > 0 && this.coarseQueue.size > 0) {
       // 保底建 1 块（否则大几何永远推进不了），之后超预算即停。
       // ★ 预算只在**探索期**生效：航行期要保持 6 块/帧的铺设速度（用户定调：飞行时铺多是应该的）。
       //   ★ 起飞冲刺期例外：放开到 12 块，但要吃 8ms 时间预算（防单帧 29ms）。
@@ -2628,7 +2601,7 @@ export class ChunkManager {
           && performance.now() - t0 > ChunkManager.COARSE_BUILD_BUDGET_MS_RUSH) break;
       } else if (n < cap - 1
         && performance.now() - t0 > ChunkManager.COARSE_BUILD_BUDGET_MS) break;
-      this.coarseQueue.shift()!();
+      if (!this.coarseQueue.flushOne()) break;
     }
   }
 
@@ -2657,9 +2630,19 @@ export class ChunkManager {
   }
 
   /** ★ 由粗几何建粗网格：纯色顶点色 + MeshBasic + 静态水面（无烘焙/装饰/物理） */
-  private buildCoarseMesh(cx: number, cz: number, g: PatchGeomResult): void {
+  private syncCoverage(): void {
+    if (this.boss4D || this.testChunk) return;
+    const radius = this.coarseOnly || this.landingWarmup
+      ? ChunkManager.COARSE_VISIBLE_RADIUS_FLIGHT : ChunkManager.COARSE_VISIBLE_RADIUS;
+    this.coverage.sync(this.scene, this.raster, this.hotPcx, this.hotPcz, radius,
+      this.meshes, this.coarseMeshes, this.voidKeys);
+  }
+
+  private buildCoarseMesh(cx: number, cz: number, g: PatchGeomResult, replace = false): void {
     const key = chunkKeyOf(cx, cz);
-    if (this.coarseMeshes.has(key) || this.meshes.has(key) || this.voidKeys.has(key)) return;
+    // 封存记录仍在 meshes 内，但网格已经离开场景，允许粗块接管。
+    if (this.coarseMeshes.has(key) !== replace || this.voidKeys.has(key) ||
+      (this.meshes.has(key) && !this.parkedKeys.has(key)) || !g.top.indices.length) return;
     const mat = this.coarseMat();
     const group = new THREE.Group();
     // ★ 记录本块几何的 cell 档位（迁移 pass 据此判定要不要按新档重建）
@@ -2702,10 +2685,11 @@ export class ChunkManager {
     // ★ 出生即按可见半径设可见性（雾外建了也不绘制，省 draw call）；
     //   航行期用更大的 6 格（360m）：前向锥的块至少要能看见，否则飞行时"粗块没了"。
     const rdx = cx - this.hotPcx, rdz = cz - this.hotPcz;
-    const bornVr = this.coarseOnly
+    const bornVr = this.coarseOnly || this.landingWarmup
       ? ChunkManager.COARSE_VISIBLE_RADIUS_FLIGHT
       : ChunkManager.COARSE_VISIBLE_RADIUS;
     group.visible = Math.max(Math.abs(rdx), Math.abs(rdz)) <= bornVr;
+    if (replace) this.dropCoarse(key);
     this.scene.add(group);
     this.coarseMeshes.set(key, group);
   }
@@ -2741,8 +2725,8 @@ export class ChunkManager {
 
   private clearCoarse(): void {
     for (const key of [...this.coarseMeshes.keys()]) this.dropCoarse(key);
-    this.coarseQueue.length = 0;
-    this.coarseInflight.clear();
+    this.coarseQueue.clear();
+    this.coverage.clear();
   }
 
   /**
@@ -4022,10 +4006,10 @@ const key2 = chunkKeyOf(cx, cz);
 
   /** ★ 包围球解析构造：center=(0, yMid, 0)、r=√((S/2)²×2+dy²)+6m 挖深余量
    *  （mesh 原点=chunk 中心，全部顶点 |x|,|z| ≤ S/2、y∈[minY,maxY] → 精确覆盖）；
-   *  bounds 缺失（旧数据兜底）→ 主线程 computeBoundingSphere +6m */
+   *  bounds 缺失时用完整解码窗口，不能用归一化顶点直接计算包围球。 */
   private setPaddedSphere(geo: THREE.BufferGeometry, b?: GeomBounds): void {
     const half = CHUNK_SIZE / 2;
-    if (b) {
+    if (b && Number.isFinite(b.minY) && Number.isFinite(b.maxY) && b.minY <= b.maxY) {
       const mid = (b.minY + b.maxY) * 0.5;
       const dy = (b.maxY - b.minY) * 0.5;
       geo.boundingSphere = new THREE.Sphere(
@@ -4037,7 +4021,7 @@ const key2 = chunkKeyOf(cx, cz);
       //   16 位量化数据（0..1 域）→ 算出来的球只有 ~1m，会整块被视锥裁掉。
       //   这里取保守球（水平 ±30 + 垂直量化窗口半幅 + 6m 余量）。
       geo.boundingSphere = new THREE.Sphere(
-        new THREE.Vector3(0, 0, 0),
+        new THREE.Vector3(0, POS_Y_OFF + POS_Y_SPAN * .5, 0),
         Math.sqrt(half * half * 2 + POS_Y_SPAN * POS_Y_SPAN * 0.25) + 6,
       );
     }

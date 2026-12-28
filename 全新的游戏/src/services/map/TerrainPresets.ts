@@ -54,6 +54,7 @@ export function generatePorts(seed: number, cx: number, cz: number): Ports {
 // ============ 预设接口 ============
 
 export interface PresetCtx {
+  terrainVersion?: 1 | 2;
   seed: number;
   cx: number;
   cz: number;
@@ -123,7 +124,7 @@ function weightedPickPreset(r: number): TerrainPreset {
   return pool[pool.length - 1];
 }
 
-const presetCache = new Map<number, TerrainPreset>();
+const presetCache = new Map<string, TerrainPreset>();
 
 // ---- ★「325」稀疏投放（≈2% 且不成片；投放区与形态区域解耦） ----
 // 以 4×4 chunk 为投放区：每区至多 1 块，候选格限定区域内部 2×2 →
@@ -148,13 +149,18 @@ export function seedHas325(seed: number): boolean {
   return v;
 }
 
+/** 预留完整投放区，连续山体不能被单块彩蛋截断。 */
+export function reserved325Region(seed: number, rx: number, rz: number): boolean {
+  return seedHas325(seed) || hash2(rx, rz, seed + 9606) < P325_CHANCE;
+}
+
 /** 该 chunk 是否是「325」（独立于区域预设抽样） */
 function is325Chunk(seed: number, cx: number, cz: number): boolean {
   // ★ 种子含 "325" ⇒ 全图都是 325（用户定：每个 chunk 全是 325）
   if (seedHas325(seed)) return true;
   const rx = Math.floor(cx / P325_REGION_SIZE);
   const rz = Math.floor(cz / P325_REGION_SIZE);
-  if (hash2(rx, rz, seed + 9606) >= P325_CHANCE) return false;
+  if (!reserved325Region(seed, rx, rz)) return false;
   // 候选格：区域内部 2×2（(1,1)~(2,2)），远离边界 → 不会与邻区 325 贴脸
   const pick = Math.floor(hash2(rx, rz, seed + 9616) * 4);
   const lx = 1 + (pick % 2);
@@ -196,7 +202,7 @@ function regionPick(seed: number, rx: number, rz: number): TerrainPreset {
 
 /** 该 chunk 的预设（区域一致；小区域不做边缘过渡——跨块连通由端口保证） */
 export function pickPreset(seed: number, cx: number, cz: number): TerrainPreset {
-  const key = ((cx + 32768) * 65536 + (cz + 32768)) ^ seed;
+  const key = seed + '/' + cx + '/' + cz;
   const cached = presetCache.get(key);
   if (cached) return cached;
   const rx = Math.floor(cx / REGION);
@@ -500,6 +506,19 @@ registerPreset({
   build(ctx) {
     const roles = new Uint8Array(N);
     const heights = new Float32Array(N).fill(NaN);
+    // 旧高原的 6 米缘台会封死连续地貌的谷口。新世界在保留区改用低丘，
+    // 外沿回到零标高，等高线间最多半米，四面均可进出。
+    if (ctx.terrainVersion === 2) {
+      for (let i = 0; i < N; i++) {
+        const x = i % SIDE, z = Math.floor(i / SIDE);
+        const wx = ctx.cx * SIDE + x, wz = ctx.cz * SIDE + z;
+        const edge = Math.min(x, z, SIDE - 1 - x, SIDE - 1 - z);
+        const hill = vnoise(wx / 8, wz / 8, ctx.seed + 31473) * 2.5 + .5;
+        heights[i] = Math.min(edge, Math.round(hill * 2)) / 2;
+        roles[i] = heights[i] >= 2 ? ROLE_WALL : ROLE_PATH;
+      }
+      return { roles, heights, overridePorts: true };
+    }
     const SHELF = 6.0;                                   // 缘台常高（跨块可直连）
     const H = 9 + hash2(ctx.cx, ctx.cz, ctx.salt + 71) * 2; // 顶面 9~11m
     for (let z = 0; z < SIDE; z++) {

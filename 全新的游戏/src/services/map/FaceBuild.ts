@@ -72,13 +72,13 @@ export interface FaceGeometry {
 //   · x/z 窗口 = [-30, 90]（跨度 120m，1.83mm 步长）：既覆盖地形自身的
 //     [-30,30]（chunk 中心坐标系），也覆盖洞顶岩板沿用 decor 层的 [0,60]
 //     角坐标 —— 两套几何共用同一个地形材质，窗口必须都能装下。
-//   · y 窗口 = [-32, 32]（跨度 64m，0.98mm 步长）：地形高度实测在 ±8m 内
-//     （Tiles.ts 最高 3.4 + 抖动），留 4 倍余量；超窗被 clamp 并告警一次。
+//   · y 窗口 = [-32, 96]（跨度 128m，1.95mm 步长）：容纳 64m 山顶、岩板
+//     与负标高坑底。粗块用浮点数，细块与增量基座必须能还原同一标高。
 //   ★ 着色器里的解码式必须与这里逐字一致（见 TerrainMaterial 的 decPos）。
 export const POS_XZ_OFF = -30;
 export const POS_XZ_SPAN = 120;
 export const POS_Y_OFF = -32;
-export const POS_Y_SPAN = 64;
+export const POS_Y_SPAN = 128;
 
 /** 0..1 浮点 → Uint16（四舍五入 + clamp） */
 export function toU16(v: number): number {

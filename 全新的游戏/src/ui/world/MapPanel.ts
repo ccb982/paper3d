@@ -1,5 +1,5 @@
 // ============================================================
-// MapPanel.ts —— 世界地图面板（M 键；读持久小地图表）
+// MapPanel.ts —— 世界地图面板（Q 键；读持久小地图表）
 // ============================================================
 // 定位：左上角 Minimap 的"全屏版"——数据源同一张 minimapTable
 //   （世界格 → 探索时采样的地表色），因此 chunk 被卸载后依旧可回放。
@@ -10,7 +10,7 @@
 // 交互：
 //   · 滚轮缩放（px/米）、拖拽平移（拖动后停止跟随玩家）
 //   · ★ 左键单击 = 放置标记点 / 点已有标记 = 删除它（拖动平移仍走拖拽，靠位移阈值区分）
-//   · 「回到玩家」重新跟随、「清除标记」清空全部标记；M / Esc 关闭
+//   · 「回到玩家」重新跟随、「清除标记」清空全部标记；Q / Esc 关闭
 // 标记：白=玩家 青=舰船（菱形+光环） 黄=NPC 红=敌人
 //   ★ 玩家标记：颜色自选（顶部色板 = MARKER_PALETTE，避开蓝/灰白），
 //     每个标记记住自己的颜色 → 小地图、场景提示 NavHints 同色显示。
@@ -27,6 +27,7 @@
 import type { EntityBase } from '../../entity/EntityBase';
 import type { RasterMap } from '../../services/map/RasterMap';
 import { CHUNK_SIZE } from '../../services/map/ChunkGenerator';
+import { LANDFORM_NAMES, type Landform } from '../../services/map/WorldLandforms';
 import { LOD_MAX_DIST } from '../../services/visibility';
 import { MINIMAP_SHIP_VIEW_RADIUS } from '../../services/ui/MinimapWarmup';
 import { MapMarkers } from '../../services/ui/MapMarkers';
@@ -84,6 +85,7 @@ export class MapPanel {
   private offCtx: CanvasRenderingContext2D;
   private img: ImageData | null = null;
   private infoEl: HTMLDivElement;
+  private readonly locationEl = document.createElement('span');
 
   private open_ = false;
   private onClose: (() => void) | null = null;
@@ -120,7 +122,7 @@ export class MapPanel {
   ) {
     this.root = document.createElement('div');
     this.root.style.cssText = [
-      'width:min(1040px,92vw)', 'box-sizing:border-box', 'padding:12px 14px',
+      'width:min(1040px,92vw,max(640px,calc(161.29dvh - 190px)))', 'box-sizing:border-box', 'padding:12px 14px',
       'display:none', 'flex-direction:column', 'gap:8px',
       'background:rgba(8,13,22,0.97)', 'border:1px solid rgba(110,170,235,0.45)',
       'border-radius:12px', 'box-shadow:0 10px 40px rgba(0,0,0,0.6)',
@@ -129,7 +131,7 @@ export class MapPanel {
 
     // 标题栏
     const head = document.createElement('div');
-    head.style.cssText = 'display:flex;align-items:center;gap:10px;';
+    head.style.cssText = 'display:flex;align-items:center;gap:10px;flex-wrap:wrap;';
     const title = document.createElement('div');
     title.textContent = '世界地图';
     title.style.cssText = 'font-size:16px;font-weight:bold;color:#8ac8ff;letter-spacing:2px;';
@@ -165,9 +167,10 @@ export class MapPanel {
       this.markers.clear();
       this.dirty = true;
     });
-    const close = mkBtn('关闭 (M)', () => this.onClose?.());
+    const close = mkBtn('关闭 (Q)', () => this.onClose?.());
     // ★ 标记色板（选中的颜色 = 之后放置的标记色；每个标记记住自己的颜色）
-    head.append(title, this.buildPalette(), spacer, recenter, clearMarks, close);
+    this.locationEl.style.cssText = 'font-size:12px;color:#b3cede;white-space:nowrap';
+    head.append(title, this.locationEl, this.buildPalette(), spacer, recenter, clearMarks, close);
 
     // 画布
     const box = document.createElement('div');
@@ -545,6 +548,21 @@ export class MapPanel {
         );
       }
     }
+    // 拉远时两个探索物可能只差几个像素。图标保持真实坐标，文字优先上下错开。
+    const occupied: { x: number; y: number; half: number }[] = [];
+    const siteLabel = (text: string, x: number, y: number, color: string) => {
+      ctx.font = 'bold 12px "Microsoft YaHei",sans-serif';
+      const half = ctx.measureText(text).width / 2 + 4;
+      const tx = Math.max(half, Math.min(CANVAS_W - half, x));
+      for (const offset of [-18, 18, -36, 36]) {
+        const ty = y + offset;
+        if (ty < 9 || ty > CANVAS_H - 9 ||
+          occupied.some(a => Math.abs(a.y - ty) < 17 && Math.abs(a.x - tx) < a.half + half)) continue;
+        occupied.push({ x: tx, y: ty, half });
+        this.drawLabel(ctx, text, tx, ty, color);
+        return;
+      }
+    };
     if (this.chests) for (const c of this.chests) {
       const x=toX(c.x),y=toY(c.z);
       if (c.opened || x<0 || y<0 || x>CANVAS_W || y>CANVAS_H) continue;
@@ -552,7 +570,7 @@ export class MapPanel {
       ctx.fillStyle=color;ctx.fillRect(x-6,y-4,12,8);
       ctx.strokeStyle='#18262c';ctx.strokeRect(x-6,y-4,12,8);
       ctx.fillStyle='#18262c';ctx.fillRect(x-1,y-2,2,4);
-      this.drawLabel(ctx,(c.kind==='kaltsit'?'凯尔希物资':'宝箱')+' · '+Math.round(Math.hypot(c.x-px,c.z-pz))+'m',x,y-14,color);
+      siteLabel((c.kind==='kaltsit'?'凯尔希物资':'宝箱')+' · '+Math.round(Math.hypot(c.x-px,c.z-pz))+'m',x,y,color);
     }
     if (this.relays) for (const n of this.relays) {
       const x = toX(n.x), y = toY(n.z);
@@ -560,7 +578,7 @@ export class MapPanel {
       const color = n.online ? '#66f5d5' : '#ffb340';
       drawMarkerIcon(ctx,x,y,6,color,pulse);
       const dist = Math.round(Math.hypot(n.x-px,n.z-pz));
-      this.drawLabel(ctx,(n.online ? '已接入' : '中继节点') + ' · ' + dist + 'm',x,y-18,color);
+      siteLabel((n.online ? '已接入' : '中继节点') + ' · ' + dist + 'm',x,y,color);
     }
     for (let i = 0; i < this.markers.count; i++) {
       const m = this.markers.items[i];
@@ -577,6 +595,10 @@ export class MapPanel {
     // 玩家箭头（屏幕朝向 = 相机偏航；与 Minimap 同款旋转 → mapIcons 同款形状）
     drawPlayerArrow(ctx, toX(px), toY(pz), 9, Math.PI - yaw);
 
+    const here = this.raster.getChunkData(Math.floor(px / CHUNK_SIZE), Math.floor(pz / CHUNK_SIZE));
+    this.locationEl.textContent = here?.landform
+      ? LANDFORM_NAMES[here.presetKey as Landform] + ' · ' + this.raster.surfaceHeightAt(px, pz).toFixed(1) + ' m'
+      : '';
     // 信息行（临时提示优先：变红盖住一整行）
     if (this.warnText) {
       this.infoEl.textContent = `⚠ ${this.warnText}`;
