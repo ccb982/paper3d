@@ -1,9 +1,11 @@
-// Player status: one retained HUD tree, actual HP only; no new render loop.
+// Player status: one retained HUD tree; no new render loop.
+import type {ActiveEffect} from '../combat/EffectSystem';
 export class PlayerHud {
   private readonly root = document.createElement('div');
   private readonly value = document.createElement('span');
   private readonly change = document.createElement('span');
   private readonly fill = document.createElement('div');
+  private readonly buff = document.createElement('div');
   private readonly trail = document.createElement('div');
   private readonly vignette = document.createElement('div');
   private prevHp = -1;
@@ -34,7 +36,8 @@ export class PlayerHud {
     this.trail.className = 'combat-player-trail';
     this.fill.className = 'combat-player-fill';
     bar.append(this.trail, this.fill);
-    this.root.append(header, bar);
+    this.buff.className='combat-player-buff';this.buff.hidden=true;
+    this.root.append(header, bar, this.buff);
     document.body.append(this.vignette, this.root);
   }
 
@@ -119,6 +122,13 @@ export class PlayerHud {
       this.edgeTimer = Math.max(0, this.edgeTimer - dt);
       this.vignette.style.opacity = String(this.edge * this.edgeTimer / .42);
     }
+  }
+  updateEffects(effects?:readonly ActiveEffect[]|null):void{
+    const fx=effects?.find(e=>e.source==='consumable'&&e.label&&e.remaining>0);
+    if(!fx){this.buff.hidden=true;return;}
+    const next=fx.label+' ×'+fx.stacks+' · '+Math.ceil(fx.remaining)+'s';
+    if(this.buff.textContent!==next)this.buff.textContent=next;
+    this.buff.hidden=false;
   }
   dispose(): void {
     this.root.remove();

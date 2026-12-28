@@ -997,6 +997,7 @@
 .combat-player-fill,.combat-player-trail {
   position:absolute;inset:0;transform-origin:left center;transform:scaleX(0);
 }
+ .combat-player-buff {margin-top:4px;color:#b6ed7c;font-weight:700;font-size:12px;white-space:nowrap;}
 .combat-player-trail {background:#ff656a;}
 .combat-player-fill {background:#fff;}
 .combat-player-hud[data-state="low"] .combat-player-fill {background:#ffcf75;}

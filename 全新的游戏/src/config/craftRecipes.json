@@ -2,6 +2,35 @@
   "nonManufacturable": ["cover"],
   "recipes": [
     {
+      "id": "monster_cat",
+      "name": "魔爪小猫",
+      "inputs": [
+        {
+          "itemId": "sugar",
+          "count": 3
+        },
+        {
+          "itemId": "berry",
+          "count": 4
+        },
+        {
+          "itemId": "herb",
+          "count": 2
+        },
+        {
+          "itemId": "iron_grain",
+          "count": 1
+        }
+      ],
+      "output": {
+        "itemId": "monster_cat",
+        "count": 1
+      },
+      "station": "ship",
+      "sort": 202,
+      "minRelays": 30
+    },
+    {
       "id": "ifrit_residual_flame",
       "name": "小火龙的残焰",
       "inputs": [

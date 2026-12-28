@@ -284,6 +284,7 @@ export class WorldUIManager extends BaseInteractionUI {
     // ★ 航行操船期：战斗 HUD（血条/快捷栏/友军列表）不绘制也不更新
     if (this.combatHudVisible) {
       this.hud.update(ctx.playerStats.hp, ctx.playerStats.maxHp, dt);
+      this.hud.updateEffects(ctx.playerEffects);
       this.ammoPanel.update(ctx.quickSlots);
       this.allyHud.update(ctx.allies);
       if (this.isAllyRosterOpen) this.allyRoster?.update(ctx.playerPosition.x,ctx.playerPosition.z);

@@ -185,9 +185,9 @@
     },
     {
       "id": "medical_mid", "name": "培养增容", "branch": "生物培养", "requires": "stimulant_lab",
-      "description": "每日增加1点功能配额。",
+      "description": "每日增加1点功能配额，并解锁魔爪小猫。",
       "cost": [{"itemId": "iron_grain", "count": 35}, {"itemId": "ketone", "count": 15}, {"itemId": "device", "count": 5}],
-      "effect": {"utility": 1}, "recipes": []
+      "effect": {"utility": 1}, "recipes": ["monster_cat"]
     },
     {
       "id": "medical_workshop", "name": "综合培养线", "branch": "生物培养", "requires": "medical_mid",

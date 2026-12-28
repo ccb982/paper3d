@@ -19,6 +19,8 @@ export interface Recipe {
   station: 'ship' | 'portable';
   /** 每件成品的功能配额消耗。非武器，非永久强化。 */
   utilityPerItem?: number;
+  /** 新道具独立累计探索门槛，旧档已解锁研发也不能绕过。 */
+  minRelays?: number;
   /** ★ 展示排序权重覆盖（可选；缺省按产出类型分档：原料 100 / 消耗品 200 / 装备 300 / 其它 900） */
   sort?: number;
 }
@@ -62,7 +64,10 @@ export class CraftingManager {
   /** 加工与印刷共享成品资格。配额按件扣除，包含多产出和整批加工。 */
   private permit(recipe?: Recipe, id = recipe?.output.itemId ?? '') {
     const tech = recipe && recipeTech(recipe.id);
-    const locked = !!tech && !this.session.ship.techTree.includes(tech.id);
+    const researchLocked = !!tech && !this.session.ship.techTree.includes(tech.id);
+    const requiredRelays=recipe?.minRelays??0;
+    const relayLocked=this.session.production.relays.length<requiredRelays;
+    const locked = researchLocked || relayLocked;
     const weapon = weaponCost(id);
     const key = weapon ? 'weapon' as const : 'utility' as const;
     const label = weapon ? '武器配额' : '功能配额';
@@ -70,19 +75,20 @@ export class CraftingManager {
     const unit = weapon || recipe?.utilityPerItem || 0;
     const prohibited = !canManufactureItem(id);
     const limit = locked || prohibited ? 0 : unit ? Math.floor(balance / unit) : Number.MAX_SAFE_INTEGER;
-    return { tech, locked, prohibited, unit, limit, key, label, balance };
+    return { tech, locked, researchLocked, relayLocked, requiredRelays, prohibited, unit, limit, key, label, balance };
   }
 
   /** 列表、数量窗和提交都使用同一份检查。 */
   inspect(recipeId: string, layer: InventoryLayer = 'player') {
     const recipe = this.recipes.find(r => r.id === recipeId);
     if (!recipe) throw new Error('未知配方 ' + recipeId);
-    const { tech, locked, unit, limit, label, balance } = this.permit(recipe);
+    const { tech, locked, researchLocked, relayLocked, requiredRelays, unit, limit, label, balance } = this.permit(recipe);
     const perBatch = unit * recipe.output.count;
     const materials = Math.min(...recipe.inputs.map(c => Math.floor(this.itemManager.countTotal(c.itemId) / c.count)));
     const space = this.getOutputDestination(recipeId, layer) !== null;
     const reasons: string[] = [];
-    if (locked) reasons.push('需安装' + tech!.name);
+    if (researchLocked) reasons.push('需安装' + tech!.name);
+    if (relayLocked) reasons.push('需修复节点 ' + this.session.production.relays.length + '/' + requiredRelays);
     if (!materials) reasons.push('材料不足');
     if (balance < perBatch) reasons.push(label + '不足');
     if (!space) reasons.push('背包空间不足');

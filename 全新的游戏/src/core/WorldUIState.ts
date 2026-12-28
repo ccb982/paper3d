@@ -27,6 +27,7 @@ export interface WorldUIState {
   } | null;
   /** 玩家血量状态 */
   playerStats: { hp: number; maxHp: number };
+  playerEffects?: readonly import('../services/combat/EffectSystem').ActiveEffect[] | null;
   /** ★ 舰船世界坐标（场景方位提示 NavHints：方向 + 距离；null = 无舰船）。
    *  直接传 ShipEntity.position（稳定对象）→ 零每帧分配。 */
   shipPosition?: { x: number; z: number } | null;

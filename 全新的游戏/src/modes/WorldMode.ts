@@ -1748,6 +1748,7 @@ export class WorldMode implements IGameMode {
     uic.chests = this.chests?.nodes;
     uic.playerStats.hp = this.player.hp;
     uic.playerStats.maxHp = queryFinalStats(this.player).maxHp;
+    uic.playerEffects = this.player.effects;
     // ★ 舰船世界坐标（场景方位提示：角色离舰船很远时显示方向 + 距离）
     uic.shipPosition = this.ship?.position ?? null;
     // ★ 弹药条目：背包扫描 + 归并排序较贵 → 10Hz 重建，其余帧复用

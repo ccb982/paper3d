@@ -1,6 +1,47 @@
 {
   "items": [
     {
+      "id": "monster_cat",
+      "name": "魔爪小猫",
+      "type": "consumable",
+      "description": "60秒内攻击力+25%、攻速+30、每秒回复4生命。效果期间续饮延长剩余时间30秒，攻速和回血以50%递减叠加（趋近+60攻速、每秒8生命），攻击加成不重复叠加。须在作战中使用。",
+      "maxStack": 10,
+      "color": {
+        "h": 0.25,
+        "s": 0.83,
+        "l": 0.53
+      },
+      "world": {
+        "shape": {
+          "type": "cuboid",
+          "hx": 0.14,
+          "hy": 0.21,
+          "hz": 0.11
+        },
+        "scale": 0.42,
+        "pickupRadius": 1.5
+      },
+      "effects": [
+        {
+          "type": "buff",
+          "id": "monster_cat",
+          "label": "魔爪小猫",
+          "duration": 60,
+          "repeatDuration": 30,
+          "stackMode": "diminishing",
+          "stackDecay": 0.5,
+          "maxStacks": 32,
+          "stats": {
+            "attackSpeed": 30,
+            "hpRegen": 4
+          },
+          "pct": {
+            "attackPower": 0.25
+          }
+        }
+      ]
+    },
+    {
       "id": "ifrit_residual_flame",
       "name": "小火龙的残焰",
       "type": "ammo",

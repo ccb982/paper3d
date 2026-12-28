@@ -75,6 +75,7 @@ effectRegistry.set('buff_attack', (params, ctx) => {
 effectRegistry.set('buff', (params, ctx) => {
   // ★ 通用限时增益（items.json 配置驱动）：stats/pct 键 = EntityBase 战斗属性名
   if (!ctx.user) return { success: false, message: '需在作战中使用' };
+  if (ctx.user.dead) return { success:false,message:'等待复活中' };
   const duration = params.duration ?? 30;
   effectSystem.addEffect(ctx.user, {
     id: params.id ?? 'buff',
@@ -83,6 +84,9 @@ effectRegistry.set('buff', (params, ctx) => {
     stacks: params.stacks ?? 1,
     maxStacks: params.maxStacks ?? 1,
     stackMode: params.stackMode ?? 'refresh',
+    repeatDuration: params.repeatDuration,
+    stackDecay: params.stackDecay,
+    label: params.label,
     flat: params.stats,
     pct: params.pct,
   });

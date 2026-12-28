@@ -59,7 +59,11 @@ export interface EffectDef {
   /** 层数上限（默认 1） */
   maxStacks?: number;
   /** 同 id 重复添加：refresh=刷新时长（默认）/ stack=叠层 / extend=累加时长 */
-  stackMode?: 'refresh' | 'stack' | 'extend';
+  stackMode?: 'refresh' | 'stack' | 'extend' | 'diminishing';
+  /** 续用独立延时；diminishing 的 flat 以几何级数叠加，pct/mul 保持一次。 */
+  repeatDuration?: number;
+  stackDecay?: number;
+  label?: string;
   /** 加算修正 */
   flat?: Partial<Record<EffectStatKey, number>>;
   /** 加法乘区（多个效果求和：base × mul × (1 + Σpct) + Σflat） */
@@ -80,7 +84,9 @@ export interface ActiveEffect {
   duration: number;
   stacks: number;
   maxStacks: number;
-  stackMode: 'refresh' | 'stack' | 'extend';
+  stackMode: 'refresh' | 'stack' | 'extend' | 'diminishing';
+  stackDecay: number;
+  label?: string;
   flat: Partial<Record<EffectStatKey, number>>;
   pct: Partial<Record<EffectStatKey, number>>;
   mul?: Partial<Record<EffectStatKey, number>>;
@@ -103,15 +109,19 @@ class EffectSystem {
     const existing = e.effects.find((f) => f.id === def.id);
     if (existing) {
       const mode = def.stackMode ?? 'refresh';
-      if (mode === 'stack') {
+      if (mode === 'stack' || mode === 'diminishing') {
         existing.stacks = Math.min(existing.maxStacks, existing.stacks + (def.stacks ?? 1));
       }
-      if (mode === 'extend' && existing.remaining !== Infinity && dur !== Infinity) {
-        existing.remaining += dur;
+      if ((mode === 'extend' || mode === 'diminishing') && existing.remaining !== Infinity && dur !== Infinity) {
+        existing.remaining += def.repeatDuration ?? dur;
+        existing.duration = existing.remaining;
       } else {
         existing.remaining = dur;
         existing.duration = dur;
       }
+      existing.stackMode=mode;
+      existing.stackDecay=Math.max(0,Math.min(.99,def.stackDecay??.5));
+      existing.label=def.label;
       existing.flat = def.flat ? { ...def.flat } : {};
       existing.pct = def.pct ? { ...def.pct } : {};
       existing.mul = def.mul ? { ...def.mul } : undefined;
@@ -127,6 +137,8 @@ class EffectSystem {
       stacks: def.stacks ?? 1,
       maxStacks: def.maxStacks ?? 1,
       stackMode: def.stackMode ?? 'refresh',
+      stackDecay: Math.max(0,Math.min(.99,def.stackDecay??.5)),
+      label: def.label,
       flat: def.flat ? { ...def.flat } : {},
       pct: def.pct ? { ...def.pct } : {},
       mul: def.mul ? { ...def.mul } : undefined,
@@ -152,22 +164,26 @@ class EffectSystem {
 
   /** ★ 每帧推进（WorldMode 对玩家调用；无效果实体不参与） */
   tickEntity(e: EntityBase, dt: number): void {
-    const list = e.effects;
-    if (!list) return;
-    let expired = false;
-    for (let i = list.length - 1; i >= 0; i--) {
-      const fx = list[i];
-      if (fx.remaining === Infinity) continue;
-      fx.remaining -= dt;
-      if (fx.remaining <= 0) {
-        list.splice(i, 1);
-        expired = true;
+    if (!(dt>0) || !Number.isFinite(dt)) return;
+    // Integrate precisely to each expiry; a long frame must not lose or
+    // extend regeneration at the end of a temporary effect.
+    let left=dt;
+    while(left>0&&e.effects?.length){
+      const list=e.effects;
+      let span=left;
+      for(const fx of list)if(Number.isFinite(fx.remaining))span=Math.min(span,Math.max(0,fx.remaining));
+      if(e.hpRegen>0&&span>0)applyHeal(e,e.hpRegen*span);
+      let expired=false;
+      for(let i=list.length-1;i>=0;i--){
+        const fx=list[i];if(fx.remaining===Infinity)continue;
+        fx.remaining-=span;
+        if(fx.remaining<=0){list.splice(i,1);expired=true;}
       }
+      left-=span;
+      if(!list.length)e.effects=null;
+      if(expired)this.applyAggregated(e);
+      if(!expired||span===0&&!list.length)break;
     }
-    if (list.length === 0) e.effects = null;
-    if (expired) this.applyAggregated(e);
-    // ★ 生命回复（聚合后的 hpRegen）→ 统一治疗入口（截断/死亡跳过/healBuffer 累积）
-    if (e.hpRegen > 0) applyHeal(e, e.hpRegen * dt);
   }
 
   /** 基础属性捕获：首次挂效果时把被修正的键现值记为底（避免叠加漂移） */
@@ -198,18 +214,21 @@ class EffectSystem {
     if (list) {
       for (const fx of list) {
         const n = fx.stacks;
+        const diminishing=fx.stackMode==='diminishing';
+        const flatWeight=diminishing?(1-Math.pow(fx.stackDecay,n))/(1-fx.stackDecay):n;
+        const otherWeight=diminishing?1:n;
         for (const k of Object.keys(fx.flat) as EffectStatKey[]) {
-          const v = (fx.flat[k] ?? 0) * n;
+          const v = (fx.flat[k] ?? 0) * flatWeight;
           if (k === 'damageReduction') drMax = Math.max(drMax, v);
           else flat[k] = (flat[k] ?? 0) + v;
         }
         for (const k of Object.keys(fx.pct) as EffectStatKey[]) {
-          pct[k] = (pct[k] ?? 0) + (fx.pct[k] ?? 0) * n;
+          pct[k] = (pct[k] ?? 0) + (fx.pct[k] ?? 0) * otherWeight;
         }
         // ★ 乘法乘区：逐效果相乘（层数 = 幂）
         if (fx.mul) {
           for (const k of Object.keys(fx.mul) as EffectStatKey[]) {
-            mul[k] = (mul[k] ?? 1) * Math.pow(fx.mul[k] ?? 1, n);
+            mul[k] = (mul[k] ?? 1) * Math.pow(fx.mul[k] ?? 1, otherWeight);
           }
         }
       }
