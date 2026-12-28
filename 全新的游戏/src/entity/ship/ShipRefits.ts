@@ -123,6 +123,7 @@ export function buildShipRefits(installed: readonly string[], preview?: string):
   // Abstract exterior detail accents for research tiers. They share the
   // same two material batches and never introduce separate scene objects.
   const accents:readonly [string,number,number,number,number][]=[
+    ['keel_mid',.28,.68,-.10,safety],['shield_mid',2.25,.44,-1.06,pearl],['cargo_mid',1.82,.34,-1.63,steel],['tanks_mid',1.78,.69,.1,steel],['foundry_mid',1.03,.54,-.10,amber],['support_mid',.57,1.09,-.72,pearl],['equipment_mid',1.2,.85,-.7,ice],['medical_mid',.9,.54,-1.45,pearl],
     ['keel2',.28,.66,-.72,steel],['keel3',.28,.68,.45,pearl],
     ['shield2',2.25,.44,-.73,ice],['cargo2',1.82,.28,-2.06,steel],['cargo3',1.82,.36,-2.06,amber],
     ['tanks2',1.78,.66,-.4,pearl],['tanks3',1.78,.73,-.98,amber],

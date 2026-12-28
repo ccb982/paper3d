@@ -13,7 +13,6 @@ export interface TechNode {
   branch: string;
   requires: string | null;
   description: string;
-  minRelays?: number;
   cost: { itemId: string; count: number }[];
   effect: {
     maxHp?: number;
@@ -21,7 +20,7 @@ export interface TechNode {
     shield?: number;
     cargoRows?: number;
     fuelMax?: number;
-    utility?: boolean;
+    utility?: boolean | number;
     allySupportRadius?: number;
     allySupportBonus?: number;
     allyScaling?: boolean;
@@ -42,13 +41,16 @@ for (const node of SHIP_TECH) {
   if (tiers.has(node.id) || (node.requires && (!tiers.has(node.requires)||byId.get(node.requires)?.branch!==node.branch))) {
     throw new Error('舰船科技前置配置错误 ' + node.id);
   }
-  tiers.set(node.id, node.requires ? tiers.get(node.requires)! + 1 : 1);
+  const tier = node.requires ? tiers.get(node.requires)! + 1 : 1;
+  if (!Number.isInteger(config.relayThresholdsByTier[tier-1]) || config.relayThresholdsByTier[tier-1] < 0) throw new Error('舰船科技缺少维修节点档位 ' + node.id);
+  tiers.set(node.id, tier);
   for (const id of node.recipes) {
     if (byRecipe.has(id) || !recipes.recipes.some(r => r.id === id)) throw new Error('舰船配方配置错误 ' + id);
     byRecipe.set(id, node);
   }
 }
 export function recipeTech(id: string): TechNode | undefined { return byRecipe.get(id); }
+const utilityGain=(node:TechNode):number=>node.effect.utility===true?config.utilityPerDay:Number(node.effect.utility??0);
 
 /** 仅在基地安全点结算。旧档当天不补发，跨落点和同日重读不会重新充能。 */
 export function settleShipDay(session: GameSession): void {
@@ -58,7 +60,7 @@ export function settleShipDay(session: GameSession): void {
   production.weapon += production.issued;
   for (const node of SHIP_TECH) {
     if (!ship.techTree.includes(node.id)) continue;
-    if (node.effect.utility) production.utility += config.utilityPerDay;
+    production.utility += utilityGain(node);
     if (node.effect.shield) ship.shield = Math.max(ship.shield, node.effect.shield);
   }
   production.settledDay = meta.day;
@@ -95,8 +97,9 @@ export class ShipTech {
     const installed = this.installed.includes(node.id);
     const parent = node.requires ? byId.get(node.requires) : undefined;
     const tier = tiers.get(node.id)!;
-    const prereqLocked = node.requires !== null && !this.installed.includes(node.requires);
-    const relayLocked = this.relays < (node.minRelays ?? 0);
+    const prereqLocked = !installed && node.requires !== null && !this.installed.includes(node.requires);
+    const requiredRelays = config.relayThresholdsByTier[tier - 1];
+    const relayLocked = !installed && this.relays < requiredRelays;
     const locked = prereqLocked || relayLocked;
     const cost = node.cost.map(c => ({
       ...c, name: this.items.getArchetype(c.itemId)?.name ?? c.itemId,
@@ -105,10 +108,10 @@ export class ShipTech {
     const missing = cost.some(c => c.have < c.count);
     const reason = installed ? '已安装' : !this.items.baseAvailable ? '请返回基地'
       : prereqLocked ? '需先安装' + (parent?.name ?? '前置科技')
-      : relayLocked ? '需维修配额节点 ' + this.relays + '/' + node.minRelays : missing ? '材料不足' : '';
+      : relayLocked ? '需维修配额节点 ' + this.relays + '/' + requiredRelays : missing ? '材料不足' : '';
     const unlocks = recipes.recipes.filter(r => node.recipes.includes(r.id));
     const cargoSlots = (node.effect.cargoRows ?? 0) * this.session.inventories.ship[0].length;
-    return { installed, parent, tier, locked, prereqLocked, relayLocked, cost, missing, reason, unlocks, cargoSlots };
+    return { installed, parent, tier, locked, prereqLocked, relayLocked, requiredRelays, cost, missing, reason, unlocks, cargoSlots, utilityGain:utilityGain(node) };
   }
 
   /** 支付、改装和存盘为一次提交。先保存候选舰体，成功后原位更新现有引用。 */
@@ -128,7 +131,7 @@ export class ShipTech {
       if (e.fuelMax) { next.fuelMax += e.fuelMax; next.fuel += e.fuelMax; }
       if (e.shield) next.shield = Math.max(next.shield, e.shield);
       if (e.cargoRows) inventories.ship.push(...createEmptyGrid(e.cargoRows, inventories.ship[0].length));
-      if (e.utility) ledger.utility += config.utilityPerDay;
+      ledger.utility += utilityGain(node);
       if (!SaveSystem.save({ ...this.session, ship: next, production: ledger })) return null;
       Object.assign(ship, next);
       Object.assign(production, ledger);

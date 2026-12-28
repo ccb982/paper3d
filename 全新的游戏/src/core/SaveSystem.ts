@@ -84,16 +84,22 @@ export const SaveSystem = {
       // The previous draft bundled equipment unlocks and support bonuses.
       // Split already purchased effects once, without charging or replaying
       // any persistent ship HP/fuel/cargo/production effects.
-      if((session.ship.techTreeVersion??0)<SHIP_TECH_VERSION){
+      if((session.ship.techTreeVersion??0)<2){
         const t=new Set(session.ship.techTree);
         if(t.has('support_link')||t.has('field_workshop')||t.has('advanced_sync'))t.add('drone_workshop');
         if(t.has('field_workshop')||t.has('advanced_sync')){t.add('support_link');t.add('support_array');}
         if(t.has('advanced_sync'))t.add('support_network');
         if(t.has('assembly')){t.add('training_lab');t.add('stimulant_lab');}
         session.ship.techTree=[...t];
-        session.ship.techTreeVersion=SHIP_TECH_VERSION;
+        session.ship.techTreeVersion=2;
       }
-
+      if((session.ship.techTreeVersion??0)<SHIP_TECH_VERSION){
+        // Previous final-tier purchases already paid for the split effect.
+        const t=new Set(session.ship.techTree);
+        const split:Record<string,string>={keel3:"keel_mid",shield2:"shield_mid",cargo3:"cargo_mid",tanks3:"tanks_mid",precision_foundry:"foundry_mid",support_network:"support_mid",advanced_sync:"equipment_mid",medical_workshop:"medical_mid",field_workshop:"equipment_mid"};
+        for(const [old,mid] of Object.entries(split))if(t.has(old))t.add(mid);
+        session.ship.techTree=[...t];session.ship.techTreeVersion=SHIP_TECH_VERSION;
+      }
     }
     session.production = initialProduction(session.meta.day, session.production);
     delete (session as GameSession & {baseGarden?:unknown}).baseGarden;

@@ -21,7 +21,7 @@ try{
   const r=document.querySelector('.ship-tech'),rect=e=>{const b=e.getBoundingClientRect();return{x:b.x,y:b.y,w:b.width,h:b.height,b:b.bottom,r:b.right}};
   return {tabs:r.querySelectorAll('.st-tree-tabs button').length,nodes:r.querySelectorAll('.st-node').length,sidebar:rect(r.querySelector('.st-sidebar')),model:rect(r.querySelector('.st-stage')),details:rect(r.querySelector('article')),route:rect(r.querySelector('nav')),action:rect(r.querySelector('.st-install')),title:r.querySelector('.st-heading h2').textContent,theme:getComputedStyle(r.querySelector('article')).backgroundColor};
  });
- assert.equal(stats.tabs,8);assert.equal(stats.nodes,3);assert.ok(stats.model.w>360&&stats.model.h>180);
+ assert.equal(stats.tabs,5);assert.equal(stats.nodes,4);assert.ok(stats.model.w>360&&stats.model.h>180);
  assert.ok(stats.sidebar.r<=stats.model.x&&stats.model.r<=stats.details.x&&stats.action.b<=720);
  console.log('1280x720 layout',stats);
  await new Promise(r=>setTimeout(r,1000));
@@ -33,7 +33,14 @@ try{
   console.log(width,height,dimensions);
  }
  await page.setViewport({width:1280,height:720});
- await page.click('[data-tree="燃油"]');await page.click('[data-tech="tanks2"]');
+ await page.click('[data-tree="航行补给"]');await page.click('[data-tech="tanks2"]');
+ assert.equal(await page.$$eval('.st-node',n=>n.length),8);
+ for(const [width,height] of [[1280,720],[1920,1080],[1024,600]]){
+   await page.setViewport({width,height});
+   const layout=await page.$$eval('.st-node',ns=>ns.map(e=>{const b=e.getBoundingClientRect();return {h:b.height,w:b.width,scroll:e.scrollHeight,client:e.clientHeight,name:e.querySelector('b').textContent}}));
+   assert.ok(layout.every(n=>n.h>=55&&n.w>=65&&n.scroll<=n.client+2),JSON.stringify(layout));
+ }
+ await page.setViewport({width:1280,height:720});
  const locked=await page.$eval('.st-install',e=>({text:e.textContent,disabled:e.disabled}));
  assert.match(locked.text,/查看/);
  await page.click('.st-install');

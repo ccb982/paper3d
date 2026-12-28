@@ -18,8 +18,13 @@ const glyphs: Record<string, string> = {
   advanced_sync: 'M16 2 28 16 16 30 4 16Z M16 7 24 16 16 25 8 16Z M16 11V21 M11 16H21',
   tanks: 'M4 28H21 M6 28V6Q6 4 8 4H17Q19 4 19 6V28 M9 8H16V14H9Z M19 17H22V23C22 27 28 27 28 23V11L24 7 M24 8V13H28 M9 22H15',
 };
-const branchGlyph:Record<string,string>={'舰体':'keel','防护':'plating','仓储':'cargo','燃油':'tanks','制造':'foundry','舰船增伤':'support_link','装备研发':'field_workshop','生物培养':'assembly'};
-const icon = (id: string) => `<svg class="st-icon" aria-hidden="true" viewBox="0 0 32 32"><path d="${glyphs[id] ?? glyphs[branchGlyph[SHIP_TECH.find(n=>n.id===id)?.branch??"舰体"]] ?? glyphs.keel}"/></svg>`;
+const rootGlyph:Record<string,string>={drone_workshop:'field_workshop',training_lab:'assembly'};
+const nodeGlyph = (id:string):string => {
+  if (glyphs[id]) return glyphs[id];
+  const n=SHIP_TECH.find(n=>n.id===id);
+  return n?.requires ? nodeGlyph(n.requires) : glyphs[rootGlyph[id]]??glyphs.keel;
+};
+const icon = (id: string) => `<svg class="st-icon" aria-hidden="true" viewBox="0 0 32 32"><path d="${nodeGlyph(id)}"/></svg>`;
 const settings = (v: boolean) => (globalThis as {setSettingsSuppressed?: (v:boolean)=>void}).setSettingsSuppressed?.(v);
 
 export class ShipTechOverlay {
@@ -50,7 +55,7 @@ export class ShipTechOverlay {
       </header>
       <main>
         <aside class="st-sidebar">
-          <div class="st-sidebar-head"><span class="st-en">TECHNOLOGY SECTORS</span><h2>研究分区</h2><span class="st-sidebar-index">01 — 08</span></div>
+          <div class="st-sidebar-head"><span class="st-en">TECHNOLOGY SECTORS</span><h2>研究分区</h2><span class="st-sidebar-index">01 — ${String(SHIP_TECH_BRANCHES.length).padStart(2,"0")}</span></div>
           <div class="st-tree-tabs" role="tablist" aria-label="科技分类"></div>
           <div class="st-sidebar-foot"><div class="st-overall"></div><span>独立前置 · 按需改装</span></div>
         </aside>
@@ -123,6 +128,7 @@ export class ShipTechOverlay {
     const columns: TechNode[][] = [];
     for (const node of shipTechBranch(this.branch)) (columns[this.tech.inspect(node).tier - 1] ??= []).push(node);
     const rows = Math.max(...columns.map(c => c.length));
+    this.root.dataset.lanes=String(rows);
     const centers = new Map<string, { x: number; y: number }>();
     const links: string[] = [];
     columns.forEach((col, i) => col.forEach((node, j) => {
@@ -155,15 +161,15 @@ export class ShipTechOverlay {
     this.updateTreeTabs();
     this.root.querySelector('.st-counts')!.innerHTML = `<div class="st-ledger"><span>武器配额 / WEAPON</span><b>${this.tech.weapon}</b></div>
       <div class="st-ledger"><span>功能配额 / UTILITY</span><b>${this.tech.balance}</b></div>
-      <div class="st-ledger st-progress"><span>本树进度 / RESEARCH</span><b>${count}<small> / ${nodes.length}</small></b></div>`;
-    this.root.querySelector('.st-ship span')!.textContent = this.branch+' LV.' + this.tech.branchLevel(this.branch);
+      <div class="st-ledger st-progress"><span>维修节点 / RELAY</span><b>${this.tech.relays}</b></div>`;
+    this.root.querySelector('.st-ship span')!.textContent = this.branch+' · '+count+'/'+nodes.length;
     for (const n of nodes) {
       const button = this.buttons.get(n.id)!;
       const info = this.tech.inspect(n);
       button.classList.toggle('done', info.installed);
       button.classList.toggle('locked', info.locked);
       button.setAttribute('aria-pressed', String(n === node));
-      const label = info.installed ? '已安装' : info.relayLocked&&!info.prereqLocked ? '缺维修节点' : info.locked ? '未解锁' : info.missing ? '缺材料' : '可改装';
+      const label = info.installed ? '已安装' : info.relayLocked&&!info.prereqLocked ? '节点 '+this.tech.relays+'/'+info.requiredRelays : info.locked ? '未解锁' : info.missing ? '缺材料' : '可改装';
       button.querySelector('small')!.textContent = label;
       button.querySelector('.st-node-state')!.textContent = info.installed?'✓':info.locked?'LOCK':'READY';
     }
@@ -209,11 +215,11 @@ export class ShipTechOverlay {
     if(e.shield)benefits.push(['返航护盾充能','充至 '+e.shield]);
     if(e.fuelMax)benefits.push(['燃油容量','+'+e.fuelMax]);
     if(e.cargoRows)benefits.push(['飞船仓库','+'+state.cargoSlots+' 格']);
-    if(e.utility)benefits.push(['每日功能配额','+'+this.tech.daily]);
+    if(state.utilityGain)benefits.push(['每日功能配额','+'+state.utilityGain]);
     if(e.allySupportRadius)benefits.push(['友军支援半径','+'+e.allySupportRadius+'m']);
     if(e.allySupportBonus)benefits.push(['近舰最大攻击增幅','+'+Math.round(e.allySupportBonus*100)+'%']);
     if(e.allyScaling)benefits.push(['提丰·莱伊终末共鸣','比例伤害解锁']);
-    if(node.minRelays)benefits.push(['永久维修节点',''+this.tech.relays+' / '+node.minRelays]);
+    if(state.requiredRelays)benefits.push(['永久维修节点',installed?'已满足 / 已安装':this.tech.relays+' / '+state.requiredRelays]);
     article.innerHTML = `<div class="st-info">
       <div class="st-doc-header"><div><span class="st-en">REFIT ORDER / RD-07</span><b>技术改装档案</b></div><span class="st-doc-state" data-state="${installed?'done':locked?'locked':'ready'}">${installed?'已安装':locked?'未解锁':'待确认'}</span></div>
       <div class="st-en st-doc-path">${node.branch}　/　研究阶段 ${tier}${parent ? '　·　前置 ' + parent.name : ''}</div>
