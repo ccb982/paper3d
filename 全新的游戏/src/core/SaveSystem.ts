@@ -79,6 +79,7 @@ export const SaveSystem = {
       session.ship.techTree = Array.isArray(ids) ? [...new Set(ids.filter(id => typeof id === 'string'))] : [];
     }
     session.production = initialProduction(session.meta.day, session.production);
+    if(session.baseGarden && (session.baseGarden.day!==session.meta.day || session.baseGarden.version!==1))delete session.baseGarden;
     // ★ 弹药栏补格（2026-12-14）：旧存档没有 player.ammoSlots → 补成 AMMO_SLOT_COUNT 个空槽
     if (session.player) {
       const p = session.player;

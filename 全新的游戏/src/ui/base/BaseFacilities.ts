@@ -6,6 +6,8 @@ import { chamferRectProfile, extrudeProfile } from '../../services/render/RoomDe
 import type { AddFn, DecorMats, RegisterAnim } from './RoomDecor';
 import { PlantFlexBatch } from '../../services/render/PlantFlex';
 import type { RoomLooseContact } from '../../services/physics/RoomPhysics';
+import { GardenRoom, GARDEN_BEDS } from '../../services/render/GardenRoom';
+import type { GardenSnapshot } from '../../services/physics/GardenParticles';
 
 function fixed(mesh: THREE.Mesh): THREE.Mesh {
   mesh.userData.fixedFacility = true;
@@ -86,16 +88,14 @@ export function decorateEngineering(add: AddFn, mats: DecorMats, anim: RegisterA
   });
 }
 
-export function decorateHydroponics(add: AddFn, mats: DecorMats, anim: RegisterAnim, readInteractor?: (out: THREE.Vector3, contacts: RoomLooseContact[]) => number): void {
+export function decorateHydroponics(add: AddFn, mats: DecorMats, anim: RegisterAnim, readInteractor?: (out: THREE.Vector3, contacts: RoomLooseContact[]) => number, day=1, snapshot?: GardenSnapshot): GardenRoom {
   // Two planting beds behind the corridor, leaving the z=0 door passage free.
   const beds = [-6.6,-3.35];
   const plants = new PlantFlexBatch();
   const interactor = new THREE.Vector3(1e6, 0, 1e6);
   const looseContacts: RoomLooseContact[]=[];
   for (const z of beds) {
-    fixed(add(panel(15.4,.88,2.45), mats.furn, 0,.44,z));
-    detail(add(panel(15.0,.12,2.18), mats.struct, 0,.91,z));
-    detail(add(new THREE.BoxGeometry(14.6,.06,.08), mats.flow, 0,.72,z+1.24));
+    detail(add(new THREE.BoxGeometry(19.4,.06,.08), mats.flow, 0,.62,z+1.54));
     for (let i=0;i<11;i++) for (const dz of [-.55,.55]) {
       const x = (i-5)*1.29;
       const phase = i*2.399 + dz;
@@ -105,42 +105,48 @@ export function decorateHydroponics(add: AddFn, mats: DecorMats, anim: RegisterA
         plants.addLeaf(x+.06*Math.cos(a),.97,z+dz+.06*Math.sin(a),.23,len,.095,.43,a);
       }
     }
-    detail(add(new THREE.PlaneGeometry(16.0,3.0), mats.shadow, 0,.012,z,-Math.PI/2));
+    detail(add(new THREE.PlaneGeometry(20.7,3.5), mats.shadow, 0,.012,z,-Math.PI/2));
   }
   // Sampling bed in the front-left; a furnished space rather than one wall of props.
-  fixed(add(panel(7.4,.88,2.4),mats.furn,-5.8,.44,5.15));
-  detail(add(panel(7.0,.12,2.12),mats.struct,-5.8,.91,5.15));
-  detail(add(new THREE.BoxGeometry(7.0,.06,.08),mats.flow,-5.8,.71,6.37));
+  detail(add(new THREE.BoxGeometry(10.5,.06,.08),mats.flow,-5.8,.62,7.62));
   for(let i=0;i<6;i++) for(const dz of [-.5,.5]) for(let j=0;j<4;j++) {
     const a=i*2.399+j*Math.PI*.5+dz;
     plants.addLeaf(-5.8+(i-2.5)*1.08+.06*Math.cos(a),.97,5.15+dz+.06*Math.sin(a),.21,.44,.10,.53,a);
   }
-  detail(add(new THREE.PlaneGeometry(8.1,3.1),mats.shadow,-5.8,.012,5.15,-Math.PI/2));
+  detail(add(new THREE.PlaneGeometry(11.7,4.5),mats.shadow,-5.8,.012,5.7,-Math.PI/2));
   fixed(add(panel(4.8,1.25,2.0),mats.furn,6.1,.625,5.1));
   detail(add(panel(5.0,.14,2.13),mats.struct,6.1,1.30,5.1));
   detail(add(new THREE.PlaneGeometry(2.1,1.17),mats.screenAlt,6.4,1.91,5.1,-.32));
   detail(add(new THREE.BoxGeometry(4.4,.075,.11),mats.strip,6.1,1.26,6.17));
   detail(add(new THREE.PlaneGeometry(5.6,3.0),mats.shadow,6.1,.012,5.1,-Math.PI/2));
+  // The expanded planters have a real solid substrate and stepped lip; the
+  // particle-reconstructed surface above them is the walkable/soft-contact soil.
+  for(const b of GARDEN_BEDS){
+    fixed(add(panel(b.width+.16,b.baseY,b.depth+.16),mats.furn,b.x,b.baseY*.5,b.z));
+    for(const e of [-1,1]){
+      fixed(add(new THREE.BoxGeometry(b.width+.16,.24,.08),mats.struct,b.x,b.baseY+.10,b.z+e*(b.depth*.5+.04)));
+      fixed(add(new THREE.BoxGeometry(.08,.24,b.depth),mats.struct,b.x+e*(b.width*.5+.04),b.baseY+.10,b.z));
+    }
+  }
+  const garden = new GardenRoom(day,(geo,mat)=>detail(add(geo,mat,0,0,0)),snapshot);
+  const sampleSoil=(x:number,z:number)=>garden.height(x,z);
   const vegetation = plants.build(mats.plant,batch);
   plants.attach(detail(add(vegetation.geometry,vegetation.material,0,0,0)));
   // Overhead lighting and rails, separate from the movable inspection/irrigation trolley.
   for (const z of [-7.75,-2.12]) {
-    detail(add(new THREE.BoxGeometry(17,.19,.22), mats.struct,0,3.45,z));
-    detail(add(new THREE.BoxGeometry(16.6,.06,.10), mats.strip,0,3.29,z));
-    for (const x of [-8.3,8.3]) fixed(add(panel(.26,3.4,.30), mats.struct,x,1.70,z));
+    detail(add(new THREE.BoxGeometry(20.6,.19,.22), mats.struct,0,3.45,z));
+    detail(add(new THREE.BoxGeometry(20.2,.06,.10), mats.strip,0,3.29,z));
+    for (const x of [-10.25,10.25]) fixed(add(panel(.26,3.4,.30), mats.struct,x,1.70,z));
   }
   const carriage = detail(add(panel(1.0,.40,5.85), mats.furn, -7.2,3.16,-4.94));
   const light = detail(add(new THREE.BoxGeometry(.13,.08,5.25), mats.strip, -7.2,2.91,-4.94));
   const nozzleGeos: THREE.BufferGeometry[] = [];
-  const drops: THREE.BufferGeometry[] = [];
   for (const z of beds) for (const dz of [-.55,.55]) {
     nozzleGeos.push(new THREE.CylinderGeometry(.105,.075,.35,8).translate(0,-.19,z+dz+4.94));
-    for(let j=0;j<3;j++) drops.push(new THREE.BoxGeometry(.035,.25,.035)
-      .translate((j-1)*.13,-.2-j*.30,z+dz+4.94+(j-1)*.12));
+
   }
   const nozzles = detail(add(batch(nozzleGeos), mats.struct, -7.2,2.94,-4.94));
-  const water = detail(add(batch(drops), mats.flow, -7.2,2.49,-4.94));
-  for (const x of [-10.6,10.6]) {
+  for (const x of [-11.35,11.35]) {
     fixed(add(new THREE.CylinderGeometry(.85,.85,2.8,16), mats.furn,x,1.4,-6.1));
     detail(add(new THREE.CylinderGeometry(.88,.88,.16,16), mats.strip,x,2.65,-6.1));
     detail(add(new THREE.PlaneGeometry(1.25,.70), mats.screenAlt,x,1.75,-5.23));
@@ -148,9 +154,10 @@ export function decorateHydroponics(add: AddFn, mats: DecorMats, anim: RegisterA
   // Motion follows absolute room time, so returning into view never needs catch-up.
   anim((t, dt) => {
     const footVy=readInteractor?.(interactor,looseContacts)??0;
-    plants.update(t,dt,interactor,looseContacts,footVy);
-    const x = 7.2*Math.sin(t*.26);
-    carriage.position.x = light.position.x = nozzles.position.x = water.position.x = x;
-    water.position.y = 2.49 - (t*.64%0.28);
+    const x = 9.25*Math.sin(t*.26);
+    carriage.position.x = light.position.x = nozzles.position.x = x;
+    garden.update(dt,interactor,footVy,looseContacts,x);
+    plants.update(t,dt,interactor,looseContacts,footVy,sampleSoil);
   });
+  return garden;
 }

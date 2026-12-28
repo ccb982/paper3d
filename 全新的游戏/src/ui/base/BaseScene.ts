@@ -33,6 +33,8 @@ import {
 } from './RoomDecor';
 import { BaseRelicProps, RELIC_PROP_SIZE, type RelicHand, type RelicHandPrompt } from './BaseRelicProps';
 import { decorateEngineering, decorateHydroponics, ENGINEERING_FANS } from './BaseFacilities';
+import type { GardenRoom } from '../../services/render/GardenRoom';
+import type { GardenSnapshot } from '../../services/physics/GardenParticles';
 import { chamferRectProfile, extrudeProfile, wedgeProfile } from '../../services/render/RoomDecoGeo';
 import { createSpaceBackdrop, spinDome, type SpaceBackdrop } from '../../services/render/SpaceBackdrop';
 import { promptHTML } from '../shared/UIConstants';
@@ -100,6 +102,8 @@ export interface StationPadSpec {
 export interface BaseSceneOptions {
   /** 房间定义（缺省 = 基地三间；舰内 = [shipRoom]） */
   rooms?: RoomDef[];
+  gardenDay?: number;
+  gardenSnapshot?: GardenSnapshot;
   /** Actual owned relic counts, read-only input for decorative replicas. */
   relicOwned?: Readonly<Record<string, number>>;
   /** 主角立绘（维维美） */
@@ -144,6 +148,7 @@ export class BaseScene {
   /** ★ 可推家具物理（rapier；家具被推走后 solids 每帧跟着刷新） */
   private roomPhys: RoomPhysics | null = null;
   private relicProps: BaseRelicProps | null = null;
+  private garden: GardenRoom | null = null;
   /** ★ 运动学道具（AGV 小车 / 行车吊箱）：动画位置 → 物理刚体 */
   private kineticMovers: KineticMover[] = [];
   /** ★ 可点击目标（房间彩蛋：双击命中 → 回调） */
@@ -294,7 +299,7 @@ export class BaseScene {
     for (let i = 0; i < defs.length; i++) {
       this.bays.push((i - (defs.length - 1) / 2) * (ROOM_W + ROOM_GAP));
     }
-    this.buildHall(defs);
+    this.buildHall(defs,opts.gardenDay??1,opts.gardenSnapshot);
     this.syncRelicProps(opts.relicOwned);
 
     // 角色（无素材时跳过，仅保留空间）
@@ -487,6 +492,8 @@ export class BaseScene {
   /** Cinematic borrows existing backdrop geometry and materials for the departure shot. */
   getDepartureBackdrop(): SpaceBackdrop | null { return this.backdrop; }
 
+  snapshotGarden(): GardenSnapshot | undefined { return this.garden?.snapshot(); }
+
   /** Only read counts; this display cannot grant or consume items. */
   syncRelicProps(owned: Readonly<Record<string, number>> | undefined): void {
     this.relicProps?.sync(owned);
@@ -671,6 +678,7 @@ export class BaseScene {
     this.relicProps = null;
     this.roomPhys?.dispose();
     this.roomPhys = null;
+    this.garden = null;
     this.kineticMovers.length = 0;
     this.priestess?.dispose();
     this.priestess = null;
@@ -703,7 +711,7 @@ export class BaseScene {
   //   壳体与全部实体装饰改由 RoomDeco 负责：几何走 extrudeProfile 手搓顶点，
   //   材质走 RoomSurfaceMaterial 的程序化 shader。这里只负责"装哪几面、挂哪个 add"。
 
-  private buildHall(defs: RoomDef[]): void {
+  private buildHall(defs: RoomDef[], gardenDay: number, gardenSnapshot?:GardenSnapshot): void {
     const W = this.hallW;
     const isShip = defs.length === 1 && defs[0].id === 'cockpit';
     const mats: DecorMats = createDecorMats(isShip);
@@ -800,11 +808,11 @@ export class BaseScene {
         });
       };
       if (defs[i].id === 'engineering') decorateEngineering(addIn, mats, facilityAnim);
-      else if (defs[i].id === 'hydroponics') decorateHydroponics(addIn, mats, facilityAnim, (out, contacts) => {
+      else if (defs[i].id === 'hydroponics') this.garden=decorateHydroponics(addIn, mats, facilityAnim, (out, contacts) => {
         out.set(this.charPos.x-bay.position.x,this.feetY,this.charPos.z);
         this.roomPhys?.collectLooseContacts(bay.position.x, ROOM_W/2, contacts);
         return this.vy;
-      });
+      },gardenDay,gardenSnapshot);
       else if (defs[i].id === 'control') decorateControl(addIn, mats, anim, click);
       else if (defs[i].id === 'storage') decorateStorage(addIn, mats, anim, kinetic);
       else if (defs[i].id === 'cockpit') decorateCockpit(addIn, mats, anim);
@@ -839,6 +847,10 @@ export class BaseScene {
     phys.addFurniture(meshes, this.root, shadows);
     phys.addStaticBoxes(statics);
     phys.addRoomBounds(this.hallW / 2, ROOM_D / 2, ROOM_H);
+    if(this.garden){
+      const gardenX=this.roomCenters.get('hydroponics')!;
+      phys.setLooseSurface((x,z)=>this.garden?.height(x-gardenX,z));
+    }
     const engineeringX = this.roomCenters.get('engineering');
     if (engineeringX !== undefined) {
       for (const fan of ENGINEERING_FANS) phys.addAirJet({ ...fan, x: engineeringX + fan.x });
@@ -949,6 +961,9 @@ export class BaseScene {
       const top = s.maxY;
       if (top <= feetY + STEP_MAX && top > g) g = top;
     }
+    const gx=this.roomCenters.get('hydroponics');
+    const soil=gx===undefined?undefined:this.garden?.height(x-gx,z);
+    if(soil!==undefined && soil<=feetY+STEP_MAX && soil>g)g=soil;
     return g;
   }
 

@@ -29,7 +29,7 @@ try {
   });
   await page.waitForFunction(()=>{
     const scene=window.__ppMode().baseScene;
-    return scene.renderer3d.info.programs?.some(p=>p.cacheKey.includes('room-vegetation-flex-v2'));
+    return scene.renderer3d.info.programs?.some(p=>p.cacheKey.includes('room-vegetation-flex-v3'));
   },{timeout:45000});
   await page.evaluate(async()=>{
     const mode=window.__ppMode(), scene=mode.baseScene;
@@ -80,11 +80,11 @@ try {
       scene.charY=0;scene.vy=0;scene.grounded=true;scene.wantJump=false;scene.windDrift.set(0,0,0);
     };
     // Jump on the front bed via the actual character motor, then stand on the foliage.
-    resetPlayer(x-8.5,0,3.25);
+    resetPlayer(x-8.5,0,2.8);
     scene.keys.add('s');scene.wantJump=true;
     let stepPeak=0,stepFeet=0;
     for(let i=0;i<100;i++){
-      if(i===12)scene.keys.clear();
+      if(i===15)scene.keys.clear();
       phys.step(1/60,t+3+i/60,scene.solids);
       scene.updateInput(1/60);anim(t+3+i/60,1/60);
       stepPeak=Math.max(stepPeak,maxPressure(176,224));stepFeet=Math.max(stepFeet,scene.feetY);

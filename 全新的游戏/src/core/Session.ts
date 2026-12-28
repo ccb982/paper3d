@@ -101,6 +101,8 @@ export interface GameSession {
 
   /** 本局制造配额和生态舱接入记录，与敌军兵力分开。 */
   production: Production;
+  /** Same-day decorative garden particles. Reset when meta.day changes. */
+  baseGarden?: import('../services/physics/GardenParticles').GardenSnapshot;
 
   // ----- ⑦ 抽卡保底 -----
   gacha: {

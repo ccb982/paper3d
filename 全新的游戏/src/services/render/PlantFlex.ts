@@ -41,7 +41,9 @@ uniform float uPlantInvCount;
 #include <beginnormal_vertex>
 vec3 plantAxis = aPlantFlex.xyz;
 float plantU = aPlantFlex.w;
-vec4 plantState = texture2D(uPlantState, vec2((aPlantLeaf.x + 0.5) * uPlantInvCount, 0.5));
+float plantCoord=(aPlantLeaf.x+0.5)*uPlantInvCount;
+vec4 plantState = texture2D(uPlantState, vec2(plantCoord, 0.25));
+float plantRootShift=texture2D(uPlantState,vec2(plantCoord,0.75)).x;
 float crush = clamp(plantState.w,0.0,1.0);
 vec3 plantBend = plantState.xyz;
 // Project onto the plane normal to the segment, rather than stretching it along its axis.
@@ -70,9 +72,10 @@ objectNormal = normalize(objectNormal - plantAxis * (dot(objectNormal, plantBend
 `).replace('#include <begin_vertex>', `
 #include <begin_vertex>
 transformed += plantOffset;
+transformed.y+=plantRootShift;
 `);
   };
-  material.customProgramCacheKey = () => 'room-vegetation-flex-v2';
+  material.customProgramCacheKey = () => 'room-vegetation-flex-v3';
   binding = { material, state, invCount };
   materials.set(base, binding);
   return binding;
@@ -129,9 +132,9 @@ export class PlantFlexBatch {
     this.source.dispose();
     const geometry = merge(this.geometries);
     this.geometries.length = 0;
-    this.data = new Float32Array(this.leaves.length*4);
+    this.data = new Float32Array(this.leaves.length*8); // row 0: deformation; row 1: moving soil anchor
     this.velocity = new Float32Array(this.leaves.length*3);
-    const texture = new THREE.DataTexture(this.data, this.leaves.length, 1, THREE.RGBAFormat, THREE.FloatType);
+    const texture = new THREE.DataTexture(this.data, this.leaves.length, 2, THREE.RGBAFormat, THREE.FloatType);
     texture.minFilter = texture.magFilter = THREE.NearestFilter;
     texture.generateMipmaps = false;
     texture.needsUpdate = true;
@@ -161,7 +164,7 @@ export class PlantFlexBatch {
   /** Actual elastic response dq/dt=v, dv/dt=omega²(target-q)-damping*v.
    *  Coherent indoor circulation + local passing-character contact, both feed force.
    *  Semi-implicit integration at 60Hz, with bounded catch-up and displacement. */
-  update(t: number, dt: number, player: THREE.Vector3, contacts: readonly RoomLooseContact[] = [], footVy = 0): void {
+  update(t: number, dt: number, player: THREE.Vector3, contacts: readonly RoomLooseContact[] = [], footVy = 0, sampleGround?: (x:number,z:number)=>number|undefined): void {
     if(!this.texture || dt<=0) return;
     this.acc = Math.min(this.acc + dt, this.fixedDt*4);
     let changed = false;
@@ -170,6 +173,9 @@ export class PlantFlexBatch {
       this.acc -= this.fixedDt;
       for(let i=0;i<this.leaves.length;i++){
         const l=this.leaves[i], k=l.omega*l.omega, p=i*4, v=i*3;
+        const soil=sampleGround?.(l.x,l.z);
+        const rootY=soil===undefined?l.y:THREE.MathUtils.clamp(soil,l.y-.24,l.y+.60);
+        this.data[this.leaves.length*4+p]=rootY-l.y;
         // A coherent vent gust traverses the beds; smaller eddies vary across leaves.
         const wave=now*1.65-l.x*.37-l.z*.43;
         const gust=.035+.075*(.5+.5*Math.sin(wave));
@@ -177,7 +183,7 @@ export class PlantFlexBatch {
         let fy=l.length*.025*Math.sin(now*2.9+l.phase);
         let fz=l.length*(.035*Math.sin(wave+.8)+.04*Math.sin(now*3.1+l.phase));
         const dx=l.x-player.x, dz=l.z-player.z, distance=Math.hypot(dx,dz);
-        if(distance<1.45 && player.y<l.y+l.length && player.y+1.9>l.y){
+        if(distance<1.45 && player.y<rootY+l.length && player.y+1.9>rootY){
           // Leaf contact pushes away from the character then springs back when released.
           const brush=.48*l.length*(1-distance/1.45)**2;
           const dir=1/Math.max(distance,.12);
@@ -188,8 +194,8 @@ export class PlantFlexBatch {
         // Foot pressure is distinct from brushing beside the planter. Only the
         // feet above the bed and inside the leaf canopy can actually flatten it.
         let pressure=0, pressX=0, pressZ=0;
-        if(distance<.95 && player.y>=l.y-.45 && player.y<l.y+l.length){
-          const penetration=THREE.MathUtils.clamp((l.y+l.length*.85-player.y)/(l.length*.65)+Math.max(0,-footVy)*.035,0,1);
+        if(distance<.95 && player.y>=rootY-.45 && player.y<rootY+l.length){
+          const penetration=THREE.MathUtils.clamp((rootY+l.length*.85-player.y)/(l.length*.65)+Math.max(0,-footVy)*.035,0,1);
           const footprint=1-THREE.MathUtils.clamp((distance-.45)/.5,0,1);
           pressure=penetration*footprint;
           pressX=dx;pressZ=dz;
@@ -197,12 +203,12 @@ export class PlantFlexBatch {
         // Broadphase uses the actual loose Rapier body's collider AABB, not its
         // sprite or a proximity heuristic. Falling speed adds an impact load.
         for(const b of contacts){
-          if(b.maxY<l.y-.08 || b.minY>l.y+l.length)continue;
+          if(b.maxY<rootY-.08 || b.minY>rootY+l.length)continue;
           const sx=l.x-Math.max(b.minX,Math.min(b.maxX,l.x));
           const sz=l.z-Math.max(b.minZ,Math.min(b.maxZ,l.z));
           const edge=Math.hypot(sx,sz), margin=.3+l.length*.18;
           if(edge>=margin)continue;
-          const penetration=THREE.MathUtils.clamp((l.y+l.length-b.minY)/l.length+Math.max(0,-b.vy)*.045,0,1);
+          const penetration=THREE.MathUtils.clamp((rootY+l.length-b.minY)/l.length+Math.max(0,-b.vy)*.045,0,1);
           const load=penetration*(1-edge/margin);
           if(load>pressure){
             pressure=load;

@@ -93,6 +93,7 @@ export class RoomPhysics {
   // Only explicitly marked loose props participate. Never wake all the furniture or walls.
   private readonly airborne = new Set<Cluster>();
   private readonly airJets: RoomAirJet[] = [];
+  private looseSurface?: (x:number,z:number)=>number|undefined;
   private airTime = 0;
   private readonly airSample = new THREE.Vector3();
   /** ★ 静态实体盒（建筑构件：地台 / 挂板 / 舱门柱…）：不能推，但要挡人 */
@@ -373,6 +374,24 @@ export class RoomPhysics {
     out.length=n;
   }
 
+  setLooseSurface(sample:(x:number,z:number)=>number|undefined):void {this.looseSurface=sample;}
+
+  /** Compliant particle-surface contact on loose props; Rapier's solid planter
+   *  remains the fail-safe support. Pressure from the actual collider compacts soil. */
+  private applyLooseSurface(dt:number):void{
+    if(!this.looseSurface)return;
+    for(const c of this.airborne){
+      if(this.heldStandalone.has(c))continue;
+      const p=this.world.getPosition(c.id),h=this.looseSurface(p.x,p.z);
+      if(h===undefined)continue;
+      const box=c.worldBoxes[0],half=box&&box.maxY>box.minY?Math.max(.1,c.center.y-box.minY):c.half.y;
+      const depth=h-(p.y-half);if(depth<=0||depth>.65)continue;
+      const v=this.world.getLinearVelocity(c.id),m=this.world.getMass(c.id);
+      const a=THREE.MathUtils.clamp(depth*205-v.y*13,0,65);
+      this.world.applyImpulseAtCenter(c.id,-v.x*m*dt*3,a*m*dt,-v.z*m*dt*3);
+    }
+  }
+
   addAirJet(jet: RoomAirJet): void {
     this.airJets.push({ ...jet });
   }
@@ -481,6 +500,7 @@ export class RoomPhysics {
     this.acc = Math.min(this.acc + dt, this.stepDt * 3);
     while (this.acc >= this.stepDt) {
       this.applyAirflow(this.stepDt);
+      this.applyLooseSurface(this.stepDt);
       this.world.step();
       this.acc -= this.stepDt;
     }
@@ -537,6 +557,7 @@ export class RoomPhysics {
     this.heldStandalone.clear();
     this.airborne.clear();
     this.airJets.length = 0;
+    this.looseSurface=undefined;
     for (const k of this.kinetic) this.world.removeBody(k.id);
     this.kinetic.length = 0;
     this._box.makeEmpty();

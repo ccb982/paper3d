@@ -50,6 +50,9 @@ export interface TurnCycleClosureInput {
   yawRate?: number;
   /** 新支撑脚 CWC/支撑范围安全内缩（m，缺省 0.015）。 */
   captureMargin?: number;
+  /** 中间周期闭合时 yaw 目标误差上限（rad）；由命令层给计划 yaw。 */
+  yawErr?: number;
+  yawErrTol?: number;
 }
 
 export interface TurnCycleClosureResult {
@@ -96,7 +99,7 @@ export function closeTurnCycle(inp: TurnCycleClosureInput): TurnCycleClosureResu
     swing: inp.swing,
     direction: inp.direction,
     nextStepYaw: inp.nextStepYaw,
-    margin: Math.max(0, inp.captureMargin ?? 0.012),
+    margin: Math.max(0, inp.captureMargin ?? 0.015),
   });
   const speed = Math.hypot(inp.com.vx ?? 0, inp.com.vz ?? 0);
   const speedTol = Math.max(0, inp.speedTol ?? 0.18);
@@ -114,6 +117,8 @@ export function closeTurnCycle(inp: TurnCycleClosureInput): TurnCycleClosureResu
     if (!handoff.ready) return { closed: false, handoff, boundary: null };
     if (speed > speedTol) return { closed: false, handoff, boundary: null };
     if (Math.abs(inp.yawRate ?? 0) > yawRateTol) return { closed: false, handoff, boundary: null };
+    const yawErrTol = Math.max(0, inp.yawErrTol ?? 0.15);
+    if (Math.abs(inp.yawErr ?? 0) > yawErrTol) return { closed: false, handoff, boundary: null };
   }
   if (!fin(handoff.nextCenter.x) || !fin(handoff.nextCenter.z) || !fin(handoff.nextWidth) || handoff.nextWidth <= 0) {
     return { closed: false, handoff, boundary: null };
@@ -127,4 +132,75 @@ export function closeTurnCycle(inp: TurnCycleClosureInput): TurnCycleClosureResu
     swing: handoff.nextSwing,
   });
   return { closed: true, handoff, boundary };
+}
+
+export interface TurnDoubleClosurePlan {
+  /** double 阶段 COM 目标（新支撑脚 CWC 内缩中心；最终停止周期为双脚中点）。 */
+  comTarget: { x: number; z: number };
+  /** 新支撑脚 CWC（内缩后）范围；诊断用。 */
+  targetBounds: { minX: number; maxX: number; minZ: number; maxZ: number } | null;
+  closure: TurnCycleClosureResult;
+}
+
+/**
+ * double/load-settle 阶段闭合轨迹目标：把 COM/XCoM 送到新支撑脚 CWC 内缩中心（或最终停止时双脚中点），
+ * 再用闭合边界验证；命令层把 comTarget 作为 COM 参考，而不是固定锚点/中心。
+ */
+export function planTurnDoubleClosure(inp: {
+  feet: readonly [Stage0FootState, Stage0FootState];
+  com: { x: number; z: number; vx?: number; vz?: number };
+  comY: number;
+  bodyYaw: number;
+  /** 引擎当前支撑脚（刚落地的新脚）。 */
+  stance: SingleLegSide;
+  /** 引擎当前摆动脚（旧支撑脚）。 */
+  swing: SingleLegSide;
+  direction: 1 | -1;
+  nextStepYaw: number;
+  finalStop: boolean;
+  captureMargin?: number;
+  speedTol?: number;
+  yawRateTol?: number;
+  yawRate?: number;
+  yawErr?: number;
+  yawErrTol?: number;
+}): TurnDoubleClosurePlan {
+  const nf = inp.feet[inp.stance === 'l' ? 0 : 1];
+  const c = nf.cwc;
+  const cwcW = c && fin(c.copMinX) && fin(c.copMaxX) ? c.copMaxX! - c.copMinX! : 0;
+  const cwcH = c && fin(c.copMinZ) && fin(c.copMaxZ) ? c.copMaxZ! - c.copMinZ! : 0;
+  const relMax = cwcW > 0 && cwcH > 0 ? 0.25 * Math.min(cwcW, cwcH) : 0.012;
+  const margin = Math.max(0, Math.min(inp.captureMargin ?? 0.012, relMax));
+  let targetBounds: TurnDoubleClosurePlan['targetBounds'] = null;
+  let comTarget = { x: 0.5 * (inp.feet[0].footX + inp.feet[1].footX), z: 0.5 * (inp.feet[0].footZ + inp.feet[1].footZ) };
+  if (!inp.finalStop && c && fin(c.copMinX) && fin(c.copMaxX) && fin(c.copMinZ) && fin(c.copMaxZ)
+    && c.copMaxX! - c.copMinX! > 2 * margin && c.copMaxZ! - c.copMinZ! > 2 * margin) {
+    targetBounds = {
+      minX: c.copMinX! + margin, maxX: c.copMaxX! - margin,
+      minZ: c.copMinZ! + margin, maxZ: c.copMaxZ! - margin,
+    };
+    comTarget = { x: 0.5 * (targetBounds.minX + targetBounds.maxX), z: 0.5 * (targetBounds.minZ + targetBounds.maxZ) };
+  } else if (!inp.finalStop && nf) {
+    // 无 CWC 时退回实测脚心。
+    comTarget = { x: nf.footX, z: nf.footZ };
+  }
+  const closure = closeTurnCycle({
+    feet: inp.feet,
+    com: inp.com,
+    comY: inp.comY,
+    bodyYaw: inp.bodyYaw,
+    // 闭合契约输入为“旧支撑脚/新落地脚”。
+    stance: inp.swing,
+    swing: inp.stance,
+    direction: inp.direction,
+    nextStepYaw: inp.nextStepYaw,
+    finalStop: inp.finalStop,
+    captureMargin: margin,
+    speedTol: inp.speedTol,
+    yawRateTol: inp.yawRateTol,
+    yawRate: inp.yawRate,
+    yawErr: inp.yawErr,
+    yawErrTol: inp.yawErrTol,
+  });
+  return { comTarget, targetBounds, closure };
 }

@@ -81,6 +81,11 @@ export class BaseMode implements IGameMode {
 
   // ★ 基地内部 3D 剖切空间（固定侧视；返回后的界面）与主按钮
   private baseScene: BaseScene | null = null;
+  private gardenSaveClock=0;
+  private flushGarden=():void=>{
+    const state=this.baseScene?.snapshotGarden();
+    if(state&&this.session&&state.day===this.session.meta.day){this.session.baseGarden=state;SaveSystem.write(this.session);}
+  };
   private mainButtons: MainButtons | null = null;
   private careIds:readonly string[]|undefined;
   /** ★ 房间屏幕叠加（暗角；在场景直渲之后叠加） */
@@ -142,7 +147,10 @@ export class BaseMode implements IGameMode {
     // ③ 基地内部 3D 剖切空间（三间打通 + 维维美行走 + 镜头跟随/缩放）
     //    角色身上绘制装备贴片（黍姐的XX/鱼生萌萌香…），出击槽里的无人机三帧合成跟随
     //    （祖宗是弹药消耗品，不在基地绘制）
+    if(ctx.session.baseGarden?.day!==ctx.session.meta.day)delete ctx.session.baseGarden;
+    this.gardenSaveClock=0;
     this.baseScene = new BaseScene(ctx.scene!, {
+      gardenDay:ctx.session.meta.day,gardenSnapshot:ctx.session.baseGarden,
       protagonistAsset: ctx.protagonistAsset,
       droneAsset: ctx.droneAsset,
       itemManager: this.itemManager,
@@ -152,6 +160,7 @@ export class BaseMode implements IGameMode {
       bossAsset: ctx.bossAsset,   // ★ 彩蛋：地球转满 100 圈 → 普瑞赛斯出现
     });
     this.baseScene.setupCamera(ctx.camera!);
+    window.addEventListener('pagehide',this.flushGarden);
     // ★ 房间屏幕叠加（暗角；在场景渲染之后叠一层，不改色彩管线/深度关系）
     this.roomFx = new RoomPostFx();
     // ★ 加工台入口（2026-09-12 用户定调）：走到"加工站"房间按 F（原编队面板入口已移除）
@@ -223,6 +232,8 @@ export class BaseMode implements IGameMode {
   }
 
   exit(): void {
+    window.removeEventListener('pagehide',this.flushGarden);
+    this.flushGarden();
     this.departure?.dispose();
     this.departure=null;
     this.departing=false;
@@ -281,6 +292,8 @@ export class BaseMode implements IGameMode {
     // 基地：角色行走 + 帧动画 + 镜头跟随/缩放（UI 仍为事件驱动）
     this.baseScene?.syncRelicProps(this.session?.outOfRun?.owned);
     this.baseScene?.update(dt);
+    this.gardenSaveClock+=dt;
+    if(this.gardenSaveClock>=4){this.gardenSaveClock=0;this.flushGarden();}
     const ids=this.session?.gacha?.priestessCareIds;
     if(ids!==this.careIds){
       this.careIds=ids;
