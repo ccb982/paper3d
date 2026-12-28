@@ -48,6 +48,8 @@ export interface TurnCycleClosureInput {
   /** 中间周期闭合时 yaw 角速度上限（rad/s，缺省 0.35）。 */
   yawRateTol?: number;
   yawRate?: number;
+  /** 新支撑脚 CWC/支撑范围安全内缩（m，缺省 0.015）。 */
+  captureMargin?: number;
 }
 
 export interface TurnCycleClosureResult {
@@ -94,6 +96,7 @@ export function closeTurnCycle(inp: TurnCycleClosureInput): TurnCycleClosureResu
     swing: inp.swing,
     direction: inp.direction,
     nextStepYaw: inp.nextStepYaw,
+    margin: Math.max(0, inp.captureMargin ?? 0.012),
   });
   const speed = Math.hypot(inp.com.vx ?? 0, inp.com.vz ?? 0);
   const speedTol = Math.max(0, inp.speedTol ?? 0.18);
@@ -101,7 +104,10 @@ export function closeTurnCycle(inp: TurnCycleClosureInput): TurnCycleClosureResu
   if (inp.finalStop) {
     // 最终停止周期：闭合在“双支撑静态可保持”边界（公共 AZR），不要求进入单脚 CWC。
     const baseReasons = handoff.reasons.filter((r) => !r.includes('next-stance'));
-    const closedFinal = baseReasons.length === 0 && handoff.azrMargin >= 0 && handoff.xcomAzrMargin >= 0
+    const bothLoaded = inp.feet[0].contact && inp.feet[1].contact
+      && inp.feet[0].state === 'loaded' && inp.feet[1].state === 'loaded'
+      && inp.feet[0].gripLevel !== 'lost' && inp.feet[1].gripLevel !== 'lost';
+    const closedFinal = bothLoaded && baseReasons.length === 0 && handoff.azrMargin >= 0 && handoff.xcomAzrMargin >= 0
       && speed <= Math.max(speedTol, 0.28) && Math.abs(inp.yawRate ?? 0) <= Math.max(yawRateTol, 0.6);
     if (!closedFinal) return { closed: false, handoff, boundary: null };
   } else {

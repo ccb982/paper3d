@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { chamferRectProfile, extrudeProfile } from '../../services/render/RoomDecoGeo';
 import type { AddFn, DecorMats, RegisterAnim } from './RoomDecor';
+import { PlantFlexBatch } from '../../services/render/PlantFlex';
+import type { RoomLooseContact } from '../../services/physics/RoomPhysics';
 
 function fixed(mesh: THREE.Mesh): THREE.Mesh {
   mesh.userData.fixedFacility = true;
@@ -25,22 +27,28 @@ function batch(geometries: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return merged;
 }
 
+// Visual rotors and physical air emitters share their coordinates and spin direction.
+export const ENGINEERING_FANS = [
+  { x: -3.1, y: 3, z: -5.58, radius: 1.85, range: 14.5, speed: 19, swirl: 1 },
+  { x: 3.1, y: 3, z: -5.58, radius: 1.85, range: 14.5, speed: 19, swirl: -1 },
+] as const;
+
 export function decorateEngineering(add: AddFn, mats: DecorMats, anim: RegisterAnim): void {
   // Central enclosed energy exchanger: a fixed foundation and two visible circulating rotors.
   fixed(add(panel(10.5, 1.25, 3.0), mats.furn, 0, 0.625, -6.5));
   fixed(add(panel(10.0, 3.9, 1.3), mats.struct, 0, 3.0, -7.15));
   const rotors: THREE.Mesh[] = [];
-  for (const x of [-3.1, 3.1]) {
-    detail(add(new THREE.CylinderGeometry(1.75, 1.75, .44, 24), mats.furn, x, 3.0, -6.37, Math.PI / 2));
-    detail(add(new THREE.TorusGeometry(1.51, .12, 8, 36), mats.stripWarm, x, 3.0, -6.10));
-    detail(add(new THREE.CylinderGeometry(1.38, 1.38, .10, 24), mats.struct, x, 3.0, -6.09, Math.PI / 2));
+  for (const { x, y, z } of ENGINEERING_FANS) {
+    detail(add(new THREE.CylinderGeometry(1.75, 1.75, .44, 24), mats.furn, x, y, z - .79, Math.PI / 2));
+    detail(add(new THREE.TorusGeometry(1.51, .12, 8, 36), mats.stripWarm, x, y, z - .52));
+    detail(add(new THREE.CylinderGeometry(1.38, 1.38, .10, 24), mats.struct, x, y, z - .51, Math.PI / 2));
     const blades: THREE.BufferGeometry[] = [];
     for (let k = 0; k < 7; k++) {
       const a = k * Math.PI * 2 / 7;
       blades.push(new THREE.BoxGeometry(.30, 1.22, .23).rotateZ(-.34).translate(0,.72,0).rotateZ(a));
     }
-    rotors.push(detail(add(batch(blades), mats.crate, x, 3.0, -5.94)));
-    detail(add(new THREE.CylinderGeometry(.4, .4, .35, 12), mats.furn, x, 3.0, -5.76, Math.PI / 2));
+    rotors.push(detail(add(batch(blades), mats.crate, x, y, z - .36)));
+    detail(add(new THREE.CylinderGeometry(.4, .4, .35, 12), mats.furn, x, y, z - .18, Math.PI / 2));
   }
   // Left/right utility cabinets: real volume with moving visual readouts and flow conduits.
   for (const x of [-10, 10]) {
@@ -73,17 +81,17 @@ export function decorateEngineering(add: AddFn, mats: DecorMats, anim: RegisterA
   // Low contact shadows are shared and never cast expensive runtime shadow maps.
   detail(add(new THREE.PlaneGeometry(12,5), mats.shadow, 0,.012,-6.5,-Math.PI/2));
   anim(t => {
-    rotors[0].rotation.z = t * 1.65;
-    rotors[1].rotation.z = -t * 1.35;
+    for (let i=0; i<rotors.length; i++) rotors[i].rotation.z = t * 10 * ENGINEERING_FANS[i].swirl;
     for (let i=0;i<pistons.length;i++) pistons[i].position.y = 3.08 + .41*Math.sin(t*1.3+i*Math.PI);
   });
 }
 
-export function decorateHydroponics(add: AddFn, mats: DecorMats, anim: RegisterAnim): void {
+export function decorateHydroponics(add: AddFn, mats: DecorMats, anim: RegisterAnim, readInteractor?: (out: THREE.Vector3, contacts: RoomLooseContact[]) => number): void {
   // Two planting beds behind the corridor, leaving the z=0 door passage free.
   const beds = [-6.6,-3.35];
-  const leafSource = new THREE.SphereGeometry(1, 7, 5);
-  const leaves: THREE.BufferGeometry[] = [];
+  const plants = new PlantFlexBatch();
+  const interactor = new THREE.Vector3(1e6, 0, 1e6);
+  const looseContacts: RoomLooseContact[]=[];
   for (const z of beds) {
     fixed(add(panel(15.4,.88,2.45), mats.furn, 0,.44,z));
     detail(add(panel(15.0,.12,2.18), mats.struct, 0,.91,z));
@@ -94,9 +102,7 @@ export function decorateHydroponics(add: AddFn, mats: DecorMats, anim: RegisterA
       for (let j=0;j<4;j++) {
         const a = phase+j*Math.PI*.5;
         const len=.43+.18*(.5+.5*Math.sin(phase+j));
-        leaves.push(leafSource.clone().scale(.23,len,.095)
-          .rotateZ(.43).rotateY(a)
-          .translate(x+.16*Math.cos(a),1.13+len*.32,z+dz+.16*Math.sin(a)));
+        plants.addLeaf(x+.06*Math.cos(a),.97,z+dz+.06*Math.sin(a),.23,len,.095,.43,a);
       }
     }
     detail(add(new THREE.PlaneGeometry(16.0,3.0), mats.shadow, 0,.012,z,-Math.PI/2));
@@ -107,8 +113,7 @@ export function decorateHydroponics(add: AddFn, mats: DecorMats, anim: RegisterA
   detail(add(new THREE.BoxGeometry(7.0,.06,.08),mats.flow,-5.8,.71,6.37));
   for(let i=0;i<6;i++) for(const dz of [-.5,.5]) for(let j=0;j<4;j++) {
     const a=i*2.399+j*Math.PI*.5+dz;
-    leaves.push(leafSource.clone().scale(.21,.44,.10).rotateZ(.53).rotateY(a)
-      .translate(-5.8+(i-2.5)*1.08+.15*Math.cos(a),1.28,5.15+dz+.15*Math.sin(a)));
+    plants.addLeaf(-5.8+(i-2.5)*1.08+.06*Math.cos(a),.97,5.15+dz+.06*Math.sin(a),.21,.44,.10,.53,a);
   }
   detail(add(new THREE.PlaneGeometry(8.1,3.1),mats.shadow,-5.8,.012,5.15,-Math.PI/2));
   fixed(add(panel(4.8,1.25,2.0),mats.furn,6.1,.625,5.1));
@@ -116,8 +121,8 @@ export function decorateHydroponics(add: AddFn, mats: DecorMats, anim: RegisterA
   detail(add(new THREE.PlaneGeometry(2.1,1.17),mats.screenAlt,6.4,1.91,5.1,-.32));
   detail(add(new THREE.BoxGeometry(4.4,.075,.11),mats.strip,6.1,1.26,6.17));
   detail(add(new THREE.PlaneGeometry(5.6,3.0),mats.shadow,6.1,.012,5.1,-Math.PI/2));
-  leafSource.dispose();
-  detail(add(batch(leaves), mats.plant, 0,0,0));
+  const vegetation = plants.build(mats.plant,batch);
+  plants.attach(detail(add(vegetation.geometry,vegetation.material,0,0,0)));
   // Overhead lighting and rails, separate from the movable inspection/irrigation trolley.
   for (const z of [-7.75,-2.12]) {
     detail(add(new THREE.BoxGeometry(17,.19,.22), mats.struct,0,3.45,z));
@@ -141,7 +146,9 @@ export function decorateHydroponics(add: AddFn, mats: DecorMats, anim: RegisterA
     detail(add(new THREE.PlaneGeometry(1.25,.70), mats.screenAlt,x,1.75,-5.23));
   }
   // Motion follows absolute room time, so returning into view never needs catch-up.
-  anim(t => {
+  anim((t, dt) => {
+    const footVy=readInteractor?.(interactor,looseContacts)??0;
+    plants.update(t,dt,interactor,looseContacts,footVy);
     const x = 7.2*Math.sin(t*.26);
     carriage.position.x = light.position.x = nozzles.position.x = water.position.x = x;
     water.position.y = 2.49 - (t*.64%0.28);

@@ -155,6 +155,7 @@ export class BaseRelicProps {
     body.add(visual);
     body.name='base-relic-prop:'+id;
     body.userData.baseRelicProp=true;
+    body.userData.roomAirborne=true; // opt into environmental air forces, same real rigid body
     body.userData.relicId=id; // Same visual identifier; no separate gameplay attributes.
     // Prefer vacant original floor slots, then stack vertically if the display becomes crowded.
     // Find current world bounds rather than rely on an ever-increasing spawn serial.

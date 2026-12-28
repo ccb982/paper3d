@@ -32,7 +32,7 @@ import {
   type AddFn, type DecorMats, type RegisterAnim, type RegisterClick, type RegisterKinetic,
 } from './RoomDecor';
 import { BaseRelicProps, RELIC_PROP_SIZE, type RelicHand, type RelicHandPrompt } from './BaseRelicProps';
-import { decorateEngineering, decorateHydroponics } from './BaseFacilities';
+import { decorateEngineering, decorateHydroponics, ENGINEERING_FANS } from './BaseFacilities';
 import { chamferRectProfile, extrudeProfile, wedgeProfile } from '../../services/render/RoomDecoGeo';
 import { createSpaceBackdrop, spinDome, type SpaceBackdrop } from '../../services/render/SpaceBackdrop';
 import { promptHTML } from '../shared/UIConstants';
@@ -167,6 +167,8 @@ export class BaseScene {
   private charPos = new THREE.Vector3(0, 0, 4.0);
   private facingRight = true;
   private moving = false;
+  private readonly windSample = new THREE.Vector3();
+  private readonly windDrift = new THREE.Vector3();
   private wasMoving = false;
   private keys = new Set<string>();
   /** 跳跃（空格）：相对地面的高度 / 竖直速度 / 是否着地 */
@@ -798,7 +800,11 @@ export class BaseScene {
         });
       };
       if (defs[i].id === 'engineering') decorateEngineering(addIn, mats, facilityAnim);
-      else if (defs[i].id === 'hydroponics') decorateHydroponics(addIn, mats, facilityAnim);
+      else if (defs[i].id === 'hydroponics') decorateHydroponics(addIn, mats, facilityAnim, (out, contacts) => {
+        out.set(this.charPos.x-bay.position.x,this.feetY,this.charPos.z);
+        this.roomPhys?.collectLooseContacts(bay.position.x, ROOM_W/2, contacts);
+        return this.vy;
+      });
       else if (defs[i].id === 'control') decorateControl(addIn, mats, anim, click);
       else if (defs[i].id === 'storage') decorateStorage(addIn, mats, anim, kinetic);
       else if (defs[i].id === 'cockpit') decorateCockpit(addIn, mats, anim);
@@ -832,7 +838,11 @@ export class BaseScene {
     const phys = new RoomPhysics();
     phys.addFurniture(meshes, this.root, shadows);
     phys.addStaticBoxes(statics);
-    phys.addRoomBounds(this.hallW / 2, ROOM_D / 2);
+    phys.addRoomBounds(this.hallW / 2, ROOM_D / 2, ROOM_H);
+    const engineeringX = this.roomCenters.get('engineering');
+    if (engineeringX !== undefined) {
+      for (const fan of ENGINEERING_FANS) phys.addAirJet({ ...fan, x: engineeringX + fan.x });
+    }
     for (const m of this.kineticMovers) phys.addKinetic(m);
     this.kineticMovers.length = 0;
     this.roomPhys = phys;
@@ -854,7 +864,7 @@ export class BaseScene {
       if (!geo.boundingBox) return;
       o.updateWorldMatrix(true, false);
       box.copy(geo.boundingBox).applyMatrix4(o.matrixWorld);
-      if (box.max.y < 0.30 || box.min.y > 1.6) return;     // 与角色身高无关的薄板/顶板
+      if (o.userData.fixedFacility !== true && (box.max.y < 0.30 || box.min.y > 1.6)) return; // 高处固定设备也挡住飞起的遗物
       out.push({
         minX: box.min.x, maxX: box.max.x,
         minY: box.min.y, maxY: box.max.y,
@@ -1184,6 +1194,7 @@ export class BaseScene {
     //   （此前直接 return，提示隐藏逻辑在后方 → 提示会盖在加工台/抽卡页之上）
     if (this.uiBlocking?.() ?? false) {
       this.moving = false;
+      this.windDrift.set(0,0,0);
       this.wantJump = false;
       if (this.promptShown) {
         this.promptShown = false;
@@ -1201,13 +1212,24 @@ export class BaseScene {
     const len = Math.hypot(mx, mz);
     this.moving = len > 0;
     if (this.quad) {
-      if (this.moving) {
+      // The existing character motor consumes the SAME field as the relic rigid bodies.
+      // Even without WASD, wind contributes to the collision-resolved horizontal velocity.
+      const strength = this.roomPhys?.sampleAirflow(this.charPos.x, this.feetY + .95, this.charPos.z, this.windSample) ?? 0;
+      const windScale = .46 * Math.min(strength, 1);
+      const wx = this.windSample.x * windScale, wz = this.windSample.z * windScale;
+      const speed = Math.hypot(wx, wz), limit = speed > 6 ? 6 / speed : 1;
+      const blend = 1 - Math.exp(-6 * dt);
+      this.windDrift.x += (wx * limit - this.windDrift.x) * blend;
+      this.windDrift.z += (wz * limit - this.windDrift.z) * blend;
+      if (this.moving || this.windDrift.lengthSq() > .0001) {
         const spd = MOVE_SPEED * (this.vehicleRide?.moveSpeedMul ?? 1); // ★ 载具移速提升
         // ★ 逐轴推进 + 碰撞拒绝（撞到实体就取消该轴位移）：
         //   不用"先走再推出"——推出方向可能正对房间外墙，会被边界夹回来，每帧互顶 → 卡死。
         //   拒绝式的好处：撞墙自然沿墙滑行，且永远不会把角色塞进墙里。
-        const stepX = (mx / len) * spd * dt;
-        const stepZ = (mz / len) * spd * dt;
+        const dx = len > 0 ? mx / len : 0;
+        const dz = len > 0 ? mz / len : 0;
+        const stepX = (dx * spd + this.windDrift.x) * dt;
+        const stepZ = (dz * spd + this.windDrift.z) * dt;
         if (!this.blockedCircle(this.charPos.x + stepX, this.charPos.z, CHAR_R)) {
           this.charPos.x += stepX;
         }
@@ -1215,9 +1237,7 @@ export class BaseScene {
           this.charPos.z += stepZ;
         }
         // ★ 推挤：与角色相交的家具簇被施加冲量（无扭矩 → 平移不翻倒）
-        const dx = mx / len;
-        const dz = mz / len;
-        this.roomPhys?.pushAt(this.charPos.x, this.charPos.z, CHAR_R + 0.12, dx, dz);
+        if (this.moving) this.roomPhys?.pushAt(this.charPos.x, this.charPos.z, CHAR_R + 0.12, dx, dz);
       }
       // 边界
       const halfW = this.hallW / 2 - 0.9;
@@ -1244,7 +1264,9 @@ export class BaseScene {
       }
       this.wantJump = false;
       if (!this.grounded) {
-        this.vy -= GRAVITY * dt;
+        // A heavier character is not constantly levitated, but a jump feels the updraft.
+        const lift = THREE.MathUtils.clamp(this.windSample.y * strength * .45, -6, 8);
+        this.vy -= (GRAVITY - lift) * dt;
         this.charY += this.vy * dt;
         if (this.vy <= 0 && this.groundY + this.charY <= g) {
           this.groundY = g;

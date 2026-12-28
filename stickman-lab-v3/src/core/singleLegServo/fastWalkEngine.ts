@@ -701,6 +701,7 @@ export class FastWalkEngine {
     // First and last steps are explicit boundaries. The final marker is armed
     // only while step N is in progress, so stop is requested on its confirmation.
     const stepMark = this.stepMarkers.mark(this.completedSteps);
+    const inPlaceTurn = this.turnMode && this.turnGeom?.opt.mode === 'in-place';
 
     if (this.mode === 'prep' && stepMark.first) {
       const wpNow = Math.sqrt(G / Math.max(0.55, st.comY));
@@ -825,7 +826,21 @@ export class FastWalkEngine {
         const stableT = this.turnMode && this.turnGeom?.opt.mode === 'in-place'
           ? envNum('SQC_FAST_TURN_DOUBLE_STABLE_T', 0.025)
           : envNum('SQC_FAST_DOUBLE_STABLE_T', 0.025);
-        if (this.modeT >= minDouble && this.doubleGoodT >= stableT) {
+        const closureInPlace = inPlaceTurn ? closeTurnCycle({
+          feet: st.feet,
+          com: { x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ },
+          comY: st.comY,
+          bodyYaw: pelvisAngles[1],
+          stance: this.swing,
+          swing: this.stance,
+          direction: (Math.sign(this.turnGeom!.opt.headingDelta) || 1) as 1 | -1,
+          nextStepYaw: Math.abs(this.turnGeom!.opt.maxStepYaw),
+          finalStop: false,
+          speedTol: 1,
+          yawRateTol: 2,
+        }) : null;
+        const closureOk = closureInPlace?.closed === true && this.modeT >= this.T * 0.75;
+        if (inPlaceTurn ? closureOk : (this.modeT >= minDouble && this.doubleGoodT >= stableT)) {
           if (!wf.contact) this.unloadContactLost++;
           this.swingStartT = this.t;
           this.swingStart = [wf.footX, wf.footY, wf.footZ];
@@ -896,6 +911,14 @@ export class FastWalkEngine {
       turnRef = reference.ref;
       this.turnComI = { x: reference.comI.x, z: reference.comI.z };
       this.turnComIStep = reference.comI.step;
+      if (inPlaceTurn && this.mode === 'double') {
+        const nf = st.feet[this.stance === 'l' ? 0 : 1];
+        const c = nf?.cwc;
+        if (nf && c && Number.isFinite(c.copMinX) && Number.isFinite(c.copMaxX) && Number.isFinite(c.copMinZ) && Number.isFinite(c.copMaxZ)
+          && c.copMaxX! > c.copMinX! && c.copMaxZ! > c.copMinZ!) {
+          turnRef = { ...turnRef, pos: { x: 0.5 * (c.copMinX! + c.copMaxX!), z: 0.5 * (c.copMinZ! + c.copMaxZ!) }, vel: { x: 0, z: 0 } };
+        }
+      }
     }
     if (this.turnMode && this.turnGeom) {
       const cyc = this.turnCycleCtl.update({
@@ -2060,7 +2083,19 @@ export class FastWalkEngine {
       const hx0 = Math.min(fL.supportMinX, fR.supportMinX), hx1 = Math.max(fL.supportMaxX, fR.supportMaxX);
       const hz0 = Math.min(fL.supportMinZ, fR.supportMinZ), hz1 = Math.max(fL.supportMaxZ, fR.supportMaxZ);
       const capturedH = xcXH >= hx0 + 0.004 && xcXH <= hx1 - 0.004 && xcZH >= hz0 + 0.004 && xcZH <= hz1 - 0.004;
-      if (this.stopRequested && this.mode === 'double' && fL.contact && fR.contact
+      const finalClosure = inPlaceTurn ? closeTurnCycle({
+        feet: st.feet,
+        com: { x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ },
+        comY: st.comY,
+        bodyYaw: pelvisAngles[1],
+        stance: this.swing,
+        swing: this.stance,
+        direction: (Math.sign(this.turnGeom!.opt.headingDelta) || 1) as 1 | -1,
+        nextStepYaw: Math.abs(this.turnGeom!.opt.maxStepYaw),
+        finalStop: true,
+      }) : null;
+      const closureReadyForHold = !inPlaceTurn || finalClosure?.closed === true;
+      if (this.stopRequested && this.mode === 'double' && fL.contact && fR.contact && closureReadyForHold
         && Math.hypot(st.comVX, st.comVZ) <= envNum('SQC_FAST_STOP_SPEED', 0.28)
         && Math.abs(st.comVY) <= 0.12
         && Math.abs(pelvisAngles[0]) < 0.22 && Math.abs(pelvisAngles[2]) < 0.22

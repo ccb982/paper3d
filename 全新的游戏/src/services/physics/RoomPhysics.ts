@@ -46,6 +46,14 @@ export interface KineticMover {
   hz: number;
 }
 
+/** Local environment airflow shared by loose bodies and the character motor. */
+export interface RoomAirJet {
+  /** Fan outlet in hall coordinates, blowing along +Z. */
+  x: number; y: number; z: number;
+  radius: number; range: number; speed: number;
+  swirl: 1 | -1;
+}
+
 /** 暴露给 BaseScene 的实心盒（xz AABB + 高度；家具推动后会刷新）。
  *  ★ 带 maxY 是为了"台阶/高台"：顶面在 STEP_MAX 以内的可以迈上去（变成脚下地面），
  *    高过 STEP_MAX 的才算挡墙；minY 用来判断能不能从下面钻过去。 */
@@ -56,6 +64,11 @@ export interface SolidBox {
   maxZ: number;
   minY: number;
   maxY: number;
+}
+
+/** World collider footprint, translated into the requesting room's local coordinates. */
+export interface RoomLooseContact extends SolidBox {
+  vy: number;
 }
 
 const _offVec = new THREE.Vector3();
@@ -77,6 +90,11 @@ export class RoomPhysics {
   private world = new PhysicsWorld({ x: 0, y: -22, z: 0 });
   private clusters: Cluster[] = [];
   private readonly heldStandalone = new Set<Cluster>();
+  // Only explicitly marked loose props participate. Never wake all the furniture or walls.
+  private readonly airborne = new Set<Cluster>();
+  private readonly airJets: RoomAirJet[] = [];
+  private airTime = 0;
+  private readonly airSample = new THREE.Vector3();
   /** ★ 静态实体盒（建筑构件：地台 / 挂板 / 舱门柱…）：不能推，但要挡人 */
   private statics: SolidBox[] = [];
   private kinetic: { id: number; mover: KineticMover }[] = [];
@@ -162,6 +180,7 @@ export class RoomPhysics {
       }
       // 刚体：主碰撞体取并集盒，其余部件作为附加碰撞体（避免大空盒互相打架）
       const first = parts[0];
+      const airborne = idxs.length === 1 && items[idxs[0]].mesh.userData.roomAirborne === true;
       // 主碰撞体 = 部件 0（带偏移），其余部件作为附加碰撞体 —— 全部相对簇中心。
       // 这样"一簇家具"是真正的复合刚体：推动时整体平移/旋转，部件之间不会互相挤开。
       const id = this.world.addDynamic(
@@ -174,11 +193,13 @@ export class RoomPhysics {
             offset: { x: p.cx, y: p.cy, z: p.cz },
           })),
           density: FURNITURE_DENSITY,
-          linearDamping: FURNITURE_DAMPING,
+          linearDamping: airborne ? 0.55 : FURNITURE_DAMPING,
+          angularDamping: airborne ? 1.5 : 0,
+          ccd: airborne,
           canSleep: true,
         },
       );
-      this.clusters.push({
+      const cluster: Cluster = {
         id,
         group,
         parts,
@@ -188,7 +209,9 @@ export class RoomPhysics {
         half,
         center: center.clone(),
         box: unionBox.clone(),
-      });
+      };
+      this.clusters.push(cluster);
+      if (airborne) this.airborne.add(cluster);
 
       // ---- ★ 视觉跟随件：初始位置落在本簇并集盒内的（接触阴影等）→ 挂进 Group ----
       for (let k = followers.length - 1; k >= 0; k--) {
@@ -216,6 +239,7 @@ export class RoomPhysics {
     if (i < 0) return false;
     const c = this.clusters[i];
     this.heldStandalone.delete(c);
+    this.airborne.delete(c);
     this.world.removeBody(c.id);
     c.group.parent?.remove(c.group);
     this.clusters.splice(i, 1);
@@ -319,14 +343,95 @@ export class RoomPhysics {
   }
 
   /** ★ 静态围栏：地面 + 四面墙（家具不会被推出房间） */
-  addRoomBounds(halfW: number, halfD: number): void {
+  addRoomBounds(halfW: number, halfD: number, height = 6): void {
     this.world.addFixed({ x: 0, y: -0.5, z: 0 }, { type: 'cuboid', hx: halfW + 6, hy: 0.5, hz: halfD + 6 });
     const t = 0.6;
-    const h = 6;
+    const h = height;
+    this.world.addFixed({ x: 0, y: h + t / 2, z: 0 }, { type: 'cuboid', hx: halfW + 6, hy: t / 2, hz: halfD + 6 });
     this.world.addFixed({ x: 0, y: h / 2, z: -halfD - t / 2 }, { type: 'cuboid', hx: halfW + 6, hy: h / 2, hz: t / 2 });
     this.world.addFixed({ x: 0, y: h / 2, z: halfD + t / 2 }, { type: 'cuboid', hx: halfW + 6, hy: h / 2, hz: t / 2 });
     this.world.addFixed({ x: -halfW - t / 2, y: h / 2, z: 0 }, { type: 'cuboid', hx: t / 2, hy: h / 2, hz: halfD + 6 });
     this.world.addFixed({ x: halfW + t / 2, y: h / 2, z: 0 }, { type: 'cuboid', hx: t / 2, hy: h / 2, hz: halfD + 6 });
+  }
+
+  /** Reuse the loose-body registry and synchronized collider bounds; no extra sensors.
+   *  Held bodies are intentionally excluded until released. Only nearby bodies are sampled. */
+  collectLooseContacts(roomX: number, halfWidth: number, out: RoomLooseContact[]): void {
+    let n=0;
+    for(const c of this.airborne){
+      if(this.heldStandalone.has(c))continue;
+      const b=c.worldBoxes[0];
+      if(!b || b.maxX<roomX-halfWidth || b.minX>roomX+halfWidth)continue;
+      if(b.minY>5 || b.maxY<.6)continue;
+      const v=this.world.getLinearVelocity(c.id);
+      const sample=out[n] ?? {minX:0,maxX:0,minY:0,maxY:0,minZ:0,maxZ:0,vy:0};
+      sample.minX=b.minX-roomX;sample.maxX=b.maxX-roomX;
+      sample.minY=b.minY;sample.maxY=b.maxY;sample.minZ=b.minZ;sample.maxZ=b.maxZ;
+      sample.vy=v.y;
+      out[n++]=sample;
+    }
+    out.length=n;
+  }
+
+  addAirJet(jet: RoomAirJet): void {
+    this.airJets.push({ ...jet });
+  }
+
+  /** Sample the same local wind for loose rigid bodies and the character motor.
+   *  The result is mean air velocity; the returned strength controls drag.
+   *  Analytic entraining jet approximation, not a full CFD grid. */
+  sampleAirflow(x: number, y: number, z: number, out: THREE.Vector3): number {
+    let wx = 0, wy = 0, wz = 0, weight = 0;
+    for (const jet of this.airJets) {
+      const d = z - jet.z;
+      if (d < 0 || d >= jet.range) continue;
+      const dx = x - jet.x, dy = y - jet.y;
+      // Broadening jet plus near-floor recirculation covers upright and fallen props.
+      const radius = jet.radius + d * .35;
+      const radial = (dx * dx + dy * dy * .20) / (radius * radius);
+      if (radial >= 1) continue;
+      const w = (1 - radial) ** 2 * (1 - d / jet.range);
+      const phase = this.airTime * 4.1 - d * .8 + dx * 1.3 + jet.swirl;
+      const pulse = .88 + .12 * Math.sin(phase);
+      const lift = THREE.MathUtils.clamp((3.9 - y) / 2.8, -.4, 1);
+      wx += w * (jet.swirl * -dy * .7 + 3.8 * Math.sin(phase));
+      wy += w * (jet.speed * .78 * lift + 2.7 * Math.sin(phase * 1.3));
+      wz += w * jet.speed * pulse;
+      weight += w;
+    }
+    if (weight < .015) { out.set(0, 0, 0); return 0; }
+    out.set(wx / weight, wy / weight, wz / weight);
+    return weight;
+  }
+
+  /** Relative air speed drives impulses at the pressure centre of loose bodies.
+   *  Gravity and contacts remain exclusively in Rapier. No camera dependency. */
+  private applyAirflow(dt: number): void {
+    this.airTime += dt;
+    if (this.airJets.length === 0 || this.airborne.size === 0) return;
+    const time = this.airTime;
+    for (const c of this.airborne) {
+      if (this.heldStandalone.has(c)) continue;
+      const p = this.world.getPosition(c.id);
+      const air = this.airSample;
+      const weight = this.sampleAirflow(p.x, p.y, p.z, air);
+      if (!weight) continue;
+      const v = this.world.getLinearVelocity(c.id);
+      const mass = this.world.getMass(c.id);
+      if (mass <= 0) continue;
+      const response = 8 * Math.min(weight, 1.25) * Math.min(1.6, 44 / mass);
+      const ax = (air.x - v.x) * response;
+      const ay = (air.y - v.y) * response;
+      const az = (air.z - v.z) * response;
+      const accel = Math.hypot(ax, ay, az);
+      const scale = accel > 72 ? 72 / accel : 1;
+      const impulse = mass * dt * scale;
+      const phase = time * 5 + c.id * 2.399 + p.z;
+      // Fluctuating pressure centre on the surface creates actual tumbling torque.
+      this.world.applyImpulseAtPoint(c.id, ax * impulse, ay * impulse, az * impulse,
+        p.x + c.half.x * .28 * Math.sin(phase),
+        p.y + c.half.y * .28 * Math.cos(phase * .79), p.z);
+    }
   }
 
   /** ★ 运动学道具（小车 / 行车吊箱）：位置由动画给，rapier 负责推挤沿路家具 */
@@ -375,6 +480,7 @@ export class RoomPhysics {
     // 固定步长累加（最多补 3 步，防卡顿后爆炸）
     this.acc = Math.min(this.acc + dt, this.stepDt * 3);
     while (this.acc >= this.stepDt) {
+      this.applyAirflow(this.stepDt);
       this.world.step();
       this.acc -= this.stepDt;
     }
@@ -429,6 +535,8 @@ export class RoomPhysics {
     }
     this.clusters.length = 0;
     this.heldStandalone.clear();
+    this.airborne.clear();
+    this.airJets.length = 0;
     for (const k of this.kinetic) this.world.removeBody(k.id);
     this.kinetic.length = 0;
     this._box.makeEmpty();

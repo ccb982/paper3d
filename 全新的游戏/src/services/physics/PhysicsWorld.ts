@@ -82,6 +82,7 @@ export interface BodyOptions {
   shape: ColliderShape;
   /** 线性阻尼（越大越"黏"，玩家用高阻尼防滑） */
   linearDamping?: number;
+  angularDamping?: number;
   /** 是否允许睡眠（默认 true；玩家设 false 保持活跃） */
   canSleep?: boolean;
   /** 是否为传感器（无碰撞响应，仅触发事件） */
@@ -221,6 +222,7 @@ export class PhysicsWorld {
     const desc = RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(position.x, position.y, position.z)
       .setLinearDamping(opts.linearDamping ?? 0)
+      .setAngularDamping(opts.angularDamping ?? 0)
       .setCanSleep(opts.canSleep ?? true)
       .setGravityScale(opts.gravityScale ?? 1);
     if (opts.ccd) {
@@ -379,6 +381,11 @@ export class PhysicsWorld {
     const body = this.getBody(id);
     if (!body) return;
     body.applyImpulse({ x, y, z }, true);
+  }
+
+  /** World-space off-centre impulse: produces both translation and torque. */
+  applyImpulseAtPoint(id: number, x: number, y: number, z: number, px: number, py: number, pz: number): void {
+    this.getBody(id)?.applyImpulseAtPoint({ x, y, z }, { x: px, y: py, z: pz }, true);
   }
 
   /** 唤醒刚体（被推动时必须醒着，否则冲量被 sleep 吃掉） */
