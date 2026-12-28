@@ -62,14 +62,12 @@ try{
    const waterMass=garden.beds.reduce((sum,b)=>sum+Array.from(b.water).filter((_,i)=>i%7===6).reduce((a,v)=>a+v,0),0);
    const t0=performance.now();for(let i=0;i<30;i++)garden.update(1/30,{x:0,y:0,z:0},0,[],0);
    const simMs=(performance.now()-t0)/30;
-   mode.flushGarden();
-   const snapshot=JSON.parse(localStorage.getItem('arknights_rogue_save')).baseGarden;
    const day=mode.session.meta.day;
-   const soilSaved=Array.from(b.soilDepth);
+   const hasGarden='baseGarden' in JSON.parse(localStorage.getItem('arknights_rogue_save'));
    return {area,landed,rimOrSoilY,foot,footPosition,retained,crater,relic,comp,moved,finite,maxDepth,soilMassCount,waterParticles,waterMass,simMs,
-     snapshotBytes:JSON.stringify(snapshot).length,saveDay:snapshot.day,day,soilSaved};
+     hasGarden,day};
  });
- const soilSaved=result.soilSaved;delete result.soilSaved;console.log(JSON.stringify(result,null,2));
+ console.log(JSON.stringify(result,null,2));
  assert.ok(result.area>150);
  assert.ok(result.landed.y>.7,'character must land in the expanded planter');
  assert.ok(result.foot.depression>.045 && result.foot.ridge>.015,'foot must create a depression and displaced edge');
@@ -77,7 +75,7 @@ try{
  assert.ok(result.crater.depression>.05 && result.comp>.5,'real relic must compact and displace soil');
  assert.ok(result.moved>.1 && result.waterParticles>0 && result.maxDepth>.005,'water parcels must move and reconstruct a surface');
  assert.ok(result.finite && result.maxDepth<1,'bounded finite solution');
- assert.equal(result.saveDay,result.day);
+ assert.equal(result.hasGarden,false);
  const materials=await page.evaluate(()=>{
    const scene=window.__ppMode().baseScene, soil=scene.root.getObjectByName('garden-soil-front'), water=scene.root.getObjectByName('garden-water-front');
    const a=soil.geometry.getAttribute('aSoilInfo');
@@ -98,22 +96,15 @@ try{
    });
    writeFileSync(process.env.GARDEN_SCREENSHOT,Buffer.from(data,'base64'));
  }
- await page.evaluate(()=>window.__game.enterBase());
- await page.waitForFunction(()=>!!window.__ppMode().baseScene?.garden);
- const restored=await page.evaluate(saved=>{
-   const b=window.__ppMode().baseScene.garden.beds.find(b=>b.spec.id==='front');
-   return Math.max(...Array.from(b.soilDepth,(v,i)=>Math.abs(v-saved[i])));
- },soilSaved);
- console.log('Same-day restore max delta',restored);
- assert.ok(restored<.04,'same-day mark state must survive recreation');
+ // Daily base recreation deliberately starts with a fresh decorative garden.
  await page.evaluate(()=>{window.__ppMode().session.meta.day++;window.__game.enterBase();});
  await page.waitForFunction(()=>!!window.__ppMode().baseScene?.garden);
  const reset=await page.evaluate(()=>{
    const mode=window.__ppMode(),garden=mode.baseScene.garden,b=garden.beds.find(b=>b.spec.id==='front');
-   return {day:garden.day,oldSaved:mode.session.baseGarden?.day??null,minimum:Math.min(...b.soilDepth),maximum:Math.max(...b.soilDepth)};
+   return {day:garden.day,hasGarden:'baseGarden' in JSON.parse(localStorage.getItem('arknights_rogue_save')),minimum:Math.min(...b.soilDepth),maximum:Math.max(...b.soilDepth)};
  });
  console.log('Next day',JSON.stringify(reset));
- assert.equal(reset.day,result.day+1);assert.ok(reset.minimum>.19&&reset.maximum<.205,'next day must restore untouched soil');
+ assert.equal(reset.day,result.day+1);assert.ok(reset.minimum>.19&&reset.maximum<.205,'next day must restore untouched soil');assert.equal(reset.hasGarden,false);
  assert.deepEqual(errors,[]);
- console.log('Garden particles: real rendering, foot/collider deformation, water advection, same-day persistence and next-day reset passed');
+ console.log('Garden particles: real rendering, foot/collider deformation, water advection, no sandbox save and next-day reset passed');
 }finally{if(browser)await browser.close();await server.close();}

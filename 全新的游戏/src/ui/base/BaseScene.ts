@@ -34,7 +34,11 @@ import {
 import { BaseRelicProps, RELIC_PROP_SIZE, type RelicHand, type RelicHandPrompt } from './BaseRelicProps';
 import { decorateEngineering, decorateHydroponics, ENGINEERING_FANS } from './BaseFacilities';
 import type { GardenRoom } from '../../services/render/GardenRoom';
-import type { GardenSnapshot } from '../../services/physics/GardenParticles';
+import { HallFlood } from '../../services/physics/HallFlood';
+import { HallFloodView } from '../../services/render/HallFloodView';
+import { gardenWaterTime } from '../../services/render/GardenMaterial';
+import { MudFootprints } from '../../services/render/MudFootprints';
+import type { RoomLooseContact } from '../../services/physics/RoomPhysics';
 import { chamferRectProfile, extrudeProfile, wedgeProfile } from '../../services/render/RoomDecoGeo';
 import { createSpaceBackdrop, spinDome, type SpaceBackdrop } from '../../services/render/SpaceBackdrop';
 import { promptHTML } from '../shared/UIConstants';
@@ -103,7 +107,6 @@ export interface BaseSceneOptions {
   /** 房间定义（缺省 = 基地三间；舰内 = [shipRoom]） */
   rooms?: RoomDef[];
   gardenDay?: number;
-  gardenSnapshot?: GardenSnapshot;
   /** Actual owned relic counts, read-only input for decorative replicas. */
   relicOwned?: Readonly<Record<string, number>>;
   /** 主角立绘（维维美） */
@@ -137,7 +140,7 @@ export class BaseScene {
   /** ★ 房间可动元素（传送带/机械臂/行车/全息…）：装饰期注册，每帧统一驱动 */
   private roomAnims: ((t: number, dt: number) => void)[] = [];
   /** New anchored facility animations are analytic in time and can sleep offscreen. */
-  private facilityAnims: { bounds: THREE.Box3; fn: (t: number, dt: number) => void }[] = [];
+  private facilityAnims: { roomId:string; bounds: THREE.Box3; fn: (t: number, dt: number, visible?:boolean) => void }[] = [];
   private facilityFrustum = new THREE.Frustum();
   private facilityViewProjection = new THREE.Matrix4();
   /** ★ 实体碰撞体（2026-09-16 用户定调：基地/舰内**所有实体都要有物理体积**）
@@ -149,6 +152,13 @@ export class BaseScene {
   private roomPhys: RoomPhysics | null = null;
   private relicProps: BaseRelicProps | null = null;
   private garden: GardenRoom | null = null;
+  private irrigationButton:THREE.Mesh|null=null;
+  private flood:HallFlood|null=null;
+  private floodView:HallFloodView|null=null;
+  private mudFootprints:MudFootprints|null=null;
+  private readonly floodContacts:RoomLooseContact[]=[];
+  private readonly floodInteractor=new THREE.Vector3();
+  private readonly floodAir=(x:number,y:number,z:number,out:THREE.Vector3)=>this.roomPhys?.sampleAirflow(x,y,z,out)??0;
   /** ★ 运动学道具（AGV 小车 / 行车吊箱）：动画位置 → 物理刚体 */
   private kineticMovers: KineticMover[] = [];
   /** ★ 可点击目标（房间彩蛋：双击命中 → 回调） */
@@ -299,7 +309,7 @@ export class BaseScene {
     for (let i = 0; i < defs.length; i++) {
       this.bays.push((i - (defs.length - 1) / 2) * (ROOM_W + ROOM_GAP));
     }
-    this.buildHall(defs,opts.gardenDay??1,opts.gardenSnapshot);
+    this.buildHall(defs,opts.gardenDay??1);
     this.syncRelicProps(opts.relicOwned);
 
     // 角色（无素材时跳过，仅保留空间）
@@ -492,7 +502,17 @@ export class BaseScene {
   /** Cinematic borrows existing backdrop geometry and materials for the departure shot. */
   getDepartureBackdrop(): SpaceBackdrop | null { return this.backdrop; }
 
-  snapshotGarden(): GardenSnapshot | undefined { return this.garden?.snapshot(); }
+  get irrigating():boolean{return this.garden?.irrigating??false;}
+  setIrrigation(on:boolean):void{
+    if(!this.garden||this.garden.irrigating===on)return;
+    this.garden.setIrrigating(on);
+    const st=this.roomStations.get('irrigation-console');
+    if(st)st.label=on?'停止浇水':'开始浇水';
+  }
+  private nearIrrigationConsole():boolean{
+    const st=this.roomStations.get('irrigation-console');
+    return !!st&&Math.abs(this.charPos.x-st.x)<=st.rx&&Math.abs(this.charPos.z-st.z)<=st.rz;
+  }
 
   /** Only read counts; this display cannot grant or consume items. */
   syncRelicProps(owned: Readonly<Record<string, number>> | undefined): void {
@@ -502,6 +522,7 @@ export class BaseScene {
   /** 每帧：角色行走 → 帧动画 → 相机跟随/缩放（BaseMode.update 调用） */
   update(dt: number): void {
     this.t += dt;
+    gardenWaterTime.value=this.t; // shared water clock even after irrigation stops and the planter is off-screen
     updateRoomTime(this.t); // ★ 驱动全部房间 shader（灯带呼吸 / 屏幕数据块 / 光圈脉冲）
     // ★ 驱动房间里的可动元素（几十个小变换，开销可忽略）
     for (let i = 0; i < this.roomAnims.length; i++) this.roomAnims[i](this.t, dt);
@@ -512,12 +533,16 @@ export class BaseScene {
       ));
     }
     for (const entry of this.facilityAnims) {
-      if (!this.camera || this.facilityFrustum.intersectsBox(entry.bounds)) entry.fn(this.t, dt);
+      const visible=!this.camera || this.facilityFrustum.intersectsBox(entry.bounds);
+      // Water keeps flowing when the player leaves the ecology room. Only the
+      // geometry/leaf presentation sleeps off-screen, not active irrigation.
+      if(visible||(entry.roomId==='hydroponics'&&this.garden?.needsBackgroundStep))entry.fn(this.t,dt,visible);
     }
     // ★ 家具物理步进（同步 mesh + 把新位置刷进 solids：挡路判定永远跟着家具走）
     this.roomPhys?.step(dt, this.t, this.solids);
     this.updateInput(dt);
     this.followCarriedRelic();
+    this.updateFloodAndMud(dt);
     if (this.anim && this.quad) {
       if (this.moving !== this.wasMoving) {
         this.anim.playFrames(['前0', '前1'], { fps: this.moving ? 6 : 2, loop: true });
@@ -678,7 +703,10 @@ export class BaseScene {
     this.relicProps = null;
     this.roomPhys?.dispose();
     this.roomPhys = null;
-    this.garden = null;
+    this.garden = null;this.irrigationButton=null;
+    this.floodView?.dispose();this.floodView=null;this.flood=null;
+    this.mudFootprints?.dispose();this.mudFootprints=null;
+    this.floodContacts.length=0;
     this.kineticMovers.length = 0;
     this.priestess?.dispose();
     this.priestess = null;
@@ -711,7 +739,7 @@ export class BaseScene {
   //   壳体与全部实体装饰改由 RoomDeco 负责：几何走 extrudeProfile 手搓顶点，
   //   材质走 RoomSurfaceMaterial 的程序化 shader。这里只负责"装哪几面、挂哪个 add"。
 
-  private buildHall(defs: RoomDef[], gardenDay: number, gardenSnapshot?:GardenSnapshot): void {
+  private buildHall(defs: RoomDef[], gardenDay: number): void {
     const W = this.hallW;
     const isShip = defs.length === 1 && defs[0].id === 'cockpit';
     const mats: DecorMats = createDecorMats(isShip);
@@ -802,6 +830,7 @@ export class BaseScene {
       const facilityAnim: RegisterAnim = fn => {
         const x = this.bays[i];
         this.facilityAnims.push({
+          roomId:defs[i].id,
           bounds: new THREE.Box3(new THREE.Vector3(x - ROOM_W / 2, 0, -ROOM_D / 2),
             new THREE.Vector3(x + ROOM_W / 2, ROOM_H, ROOM_D / 2)),
           fn,
@@ -812,7 +841,7 @@ export class BaseScene {
         out.set(this.charPos.x-bay.position.x,this.feetY,this.charPos.z);
         this.roomPhys?.collectLooseContacts(bay.position.x, ROOM_W/2, contacts);
         return this.vy;
-      },gardenDay,gardenSnapshot);
+      },gardenDay,button=>{this.irrigationButton=button;});
       else if (defs[i].id === 'control') decorateControl(addIn, mats, anim, click);
       else if (defs[i].id === 'storage') decorateStorage(addIn, mats, anim, kinetic);
       else if (defs[i].id === 'cockpit') decorateCockpit(addIn, mats, anim);
@@ -824,6 +853,17 @@ export class BaseScene {
 
     // ---- ★ 可推家具物理（rapier）：家具成簇建 dynamic 刚体，能被角色/小车推开 ----
     this.buildRoomPhysics();
+    if(this.garden){
+      this.flood=new HallFlood({halfWidth:this.hallW/2,halfDepth:ROOM_D/2,
+        dividers:this.bays.slice(0,-1).map(x=>x+(ROOM_W+ROOM_GAP)/2),doorHalf:DOOR_HALF,obstacles:this.collectStaticBoxes()});
+      this.floodView=new HallFloodView(this.flood,this.root);
+      this.mudFootprints=new MudFootprints(this.root);
+      const gardenX=this.roomCenters.get('hydroponics')!;
+      this.roomStations.set('irrigation-console',{x:gardenX+6.85,z:5.85,rx:3.0,rz:2.4,
+        label:this.garden.irrigating?'停止浇水':'开始浇水',cb:()=>this.setIrrigation(!this.irrigating)});
+      this.rebuildStations();
+      this.garden.setSpillSink((x,z,volume,vx,vz)=>this.flood?.inject(gardenX+x,z,volume,vx,vz));
+    }
     // Decorative replicas, no Session/ItemManager/state write and no WorldMode registration.
     const storage = defs.findIndex(d => d.id === 'storage');
     if (storage >= 0 && this.roomPhys) {
@@ -1072,7 +1112,7 @@ export class BaseScene {
     // ★ 交互站：只认配置的按键（默认 F）。房间内**禁用 E**——
     //   世界侧 E 是"进舱/登船"，同一次按键在舱内再触发一次就是重复响应。
     //   UI 遮挡期不响应，避免叠层里再开。
-    if (k === this.promptKey && this.activeStation && !(this.uiBlocking?.() ?? false)) {
+    if (k === this.promptKey && !e.repeat && this.activeStation && !(this.uiBlocking?.() ?? false)) {
       this.activeStation.cb();
       if (this.uiBlocking?.()) {
         this.promptShown = false;
@@ -1144,6 +1184,16 @@ export class BaseScene {
     const canvas = this.renderer3d?.domElement;
     if (!canvas || (e.target !== canvas && e.target !== document.body)) return;
     if (this.isUiBlocked() || this.uiPointerBlocking?.(e.clientX,e.clientY)) return;
+    // A direct click on the console push button takes priority over picking up
+    // nearby props. Reach is the same local station used by F, never remote.
+    if(e.button===0&&this.irrigationButton&&this.camera&&this.nearIrrigationConsole()){
+      const rect=canvas.getBoundingClientRect();
+      this.ndc.set((e.clientX-rect.left)/rect.width*2-1,-(e.clientY-rect.top)/rect.height*2+1);
+      this.raycaster.setFromCamera(this.ndc,this.camera);
+      if(this.raycaster.intersectObject(this.irrigationButton,false).length){
+        this.setIrrigation(!this.irrigating);e.preventDefault();return;
+      }
+    }
     if(e.button===0 && this.toggleRelicHand('left')){e.preventDefault();return;}
     if (!this.camera || !this.backdrop) return;
     this.ndc.set(
@@ -1201,6 +1251,23 @@ export class BaseScene {
       const x=this.charPos.x+dx,z=this.charPos.z+dz;
       if(Math.abs(x)>this.hallW/2-RELIC_PROP_SIZE*.5-.02 || Math.abs(z)>ROOM_D/2-.35)continue;
       if(props.release(hand,x,y,z))return;
+    }
+  }
+
+  private updateFloodAndMud(dt:number):void{
+    const x=this.charPos.x,z=this.charPos.z;
+    if(this.flood && this.flood.totalVolume>.0001){
+      this.roomPhys?.collectLooseContacts(0,this.hallW/2,this.floodContacts);
+      this.floodInteractor.set(x,this.feetY,z);
+      this.flood.update(dt,this.floodAir,this.floodInteractor,this.floodContacts);
+      this.floodView?.update();
+    }
+    if(this.mudFootprints){
+      const gx=this.roomCenters.get('hydroponics');
+      const h=gx===undefined?undefined:this.garden?.height(x-gx,z);
+      const inMud=h!==undefined&&Math.abs(this.feetY-h)<.25;
+      // Elevated furniture is not a fixed hard floor; do not leave floating prints.
+      this.mudFootprints.update(dt,x,this.feetY,z,this.grounded&&(inMud||this.feetY<.09),inMud,this.flood?.sampleDepth(x,z)??0);
     }
   }
 
@@ -1314,6 +1381,8 @@ export class BaseScene {
       const d = Math.hypot(lx - st.x, lz - st.z);
       if (d < bestD) { bestD = d; best = st; }
     }
+    // A localized physical console takes priority over the room-wide quota menu.
+    if(this.nearIrrigationConsole())best=this.roomStations.get('irrigation-console')??best;
     this.activeStation = best;
     const prompts=this.relicProps?.handPrompts(lx,this.feetY,lz);
     const leftLabel=prompts?.left?prompts.left.action+' '+prompts.left.name:'',rightLabel=prompts?.right?prompts.right.action+' '+prompts.right.name:'';

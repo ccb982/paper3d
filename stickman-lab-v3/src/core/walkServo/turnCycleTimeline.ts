@@ -10,7 +10,7 @@
  */
 import type { Stage0FootState } from '../servo/pipelineTypes';
 import type { SingleLegSide } from '../singleLegServo/singleLegPosture';
-import { predictCom, xcomPoint, type PlanarState } from './predictCom';
+import { lipmOmega, predictCom, xcomPoint, type PlanarState } from './predictCom';
 import { planTurnCycle } from './turnCyclePlanner';
 
 export interface Bounds2D { minX: number; maxX: number; minZ: number; maxZ: number }
@@ -62,6 +62,7 @@ export interface TurnCycleTimeline {
     phaseT: number;
     phaseU: number;
     xcomRef: { x: number; z: number };
+    xcomVelRef: { x: number; z: number };
     copRef: { x: number; z: number };
     yawRef: number;
     supportSide: SingleLegSide;
@@ -163,23 +164,30 @@ export function planTurnCycleTimeline(inp: TurnCycleTimelineInput): TurnCycleTim
     const phaseT = tt - ph.t0;
     const phaseU = clamp(phaseT / Math.max(1e-6, ph.t1 - ph.t0), 0, 1);
     let xi: { x: number; z: number };
+    let dxi: { x: number; z: number } = { x: 0, z: 0 };
     if (ph.phase === 'transfer') {
       const s = smooth(phaseU);
+      const ds = phaseU < 1 ? 30 * phaseU * phaseU * (1 - phaseU) * (1 - phaseU) / Math.max(1e-6, tTransfer) : 0;
       xi = { x: mix(xcom0.x, stanceCenter.x, s), z: mix(xcom0.z, stanceCenter.z, s) };
+      dxi = { x: (stanceCenter.x - xcom0.x) * ds, z: (stanceCenter.z - xcom0.z) * ds };
     } else if (ph.phase === 'swing') {
       xi = { x: stanceCenter.x, z: stanceCenter.z };
     } else {
       const s = smooth(phaseU);
+      const ds = phaseU < 1 ? 30 * phaseU * phaseU * (1 - phaseU) * (1 - phaseU) / Math.max(1e-6, tLoad) : 0;
       xi = { x: mix(stanceCenter.x, newCenter.x, s), z: mix(stanceCenter.z, newCenter.z, s) };
+      dxi = { x: (newCenter.x - stanceCenter.x) * ds, z: (newCenter.z - stanceCenter.z) * ds };
     }
+    const omega = lipmOmega(inp.comY);
     const yawU = smooth(tt / total);
     return {
       phase: ph.phase,
       phaseT,
       phaseU,
       xcomRef: xi,
-      // 简化 CoP 参考：与 XCoM 目标一致（支撑侧内），命令层再用 DCM 跟踪律生成实际 pDes。
-      copRef: { ...xi },
+      // DCM 关系 ξdot = ω(ξ - p) → p = ξ_ref - ξdot_ref/ω；CoP 必须落后于 XCoM 参考才会把 XCoM 推过去。
+      copRef: { x: xi.x - dxi.x / omega, z: xi.z - dxi.z / omega },
+      xcomVelRef: dxi,
       yawRef: mix(yaw0, yaw1, yawU),
       supportSide: ph.supportSide,
     };

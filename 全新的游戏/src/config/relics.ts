@@ -127,12 +127,13 @@ export const RELIC_ITEM_CONFIG: Record<string, RelicItemConfig> = {
     ],
   },
 
-  // 普瑞印刷连续三笔真实成交的赠礼。效果和正式纹理待设计，不加入抽卡池。
+  // 普瑞印刷每连续三笔真实成交的赠礼。一次性身份校验钥匙，不加入抽卡池。
   ama10_hair: {
     id: 'ama10_hair',
+    exclusiveSource: 'printing',
     name: 'AMA-10的毛',
     rarity: 5,
-    description: '普瑞印刷送给老客户的一根毛。效果待定。',
+    description: '普瑞印刷送给老客户的一根毛。用于开启凯尔希遗留物资箱；每成功开启一箱消耗一根。连续完成三笔印刷交易可再次获得。',
     effects: [],
   },
 

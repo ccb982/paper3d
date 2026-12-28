@@ -39,7 +39,7 @@ import {
 } from '../../services/render/RoomSurfaceMaterial';
 
 /** 每帧动画回调（t = 房间时钟秒，dt = 帧间隔秒） */
-export type RoomAnimFn = (t: number, dt: number) => void;
+export type RoomAnimFn = (t: number, dt: number, visible?: boolean) => void;
 /** 动画注册器（BaseScene 注入；进入房间时收集，update 每帧统一驱动） */
 export type RegisterAnim = (fn: RoomAnimFn) => void;
 /** 点击注册器（BaseScene 注入；双击命中该 mesh 时回调 —— 彩蛋 / 小交互用） */

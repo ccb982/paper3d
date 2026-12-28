@@ -9,7 +9,7 @@ import type { DialogueGrant } from '../../systems/dialogue/DialogueSystem';
 export const ZC_PRICE_STEP = 325;
 export const ZC_DAILY_CHANCES = [1, .75, .5, .25, 0] as const;
 export const ZC_MATERIALS = items.items.filter(x=>x.type==='material');
-export const ZC_RELICS = Object.values(RELIC_ITEM_CONFIG).filter(x=>x.kind!=='boss');
+export const ZC_RELICS = Object.values(RELIC_ITEM_CONFIG).filter(x=>x.kind!=='boss' && !x.exclusiveSource);
 export const ZC_ASSET='/characters/protagonist/zc.ftx3.gz';
 type MaterialCost={itemId:string;count:number};
 export type ZcAttempt='success'|'failed'|'tired'|'unfunded'|'pending'|'wrong-location';

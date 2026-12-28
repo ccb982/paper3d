@@ -232,6 +232,7 @@ export class Minimap {
     /** ★ 舰船世界坐标（独立开雾圆心 + 敌情雷达；null = 无舰船） */
     shipPosition?: { x: number; z: number } | null,
     relays?: import('../../core/WorldUIState').WorldUIState['relays'],
+    chests?: import('../../core/WorldUIState').WorldUIState['chests'],
   ): void {
     if (!this.visible) return; // ★ 隐藏期间零开销（舰内房间）
     const ctx = this.ctx;
@@ -352,6 +353,14 @@ export class Minimap {
         if (!n.online && x*x+z*z < nearest) { nearest=x*x+z*z; nx=x; nz=z; }
       }
       if (nearest < Infinity) drawOffscreenIndicator(ctx,cxm,cym,nx,nz,halfIn,halfIn,'#ffb340',pulse,Math.sqrt(nearest));
+    }
+    if (chests) for (const c of chests) {
+      const x=c.x-px,z=c.z-pz;
+      if (Math.abs(x)>halfIn || Math.abs(z)>halfIn || c.opened) continue;
+      ctx.fillStyle=c.kind==='kaltsit'?'#6fe9ce':'#ffd47c';
+      ctx.fillRect(cxm+x-3,cym+z-2,6,4);
+      ctx.strokeStyle='#18262c';ctx.strokeRect(cxm+x-3,cym+z-2,6,4);
+      ctx.fillStyle='#18262c';ctx.fillRect(cxm+x-1,cym+z-1,2,2);
     }
     if (markers) {
       const items = markers.items;

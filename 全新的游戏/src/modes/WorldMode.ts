@@ -14,6 +14,7 @@ import type { IGameMode, IGameModeContext } from '../core/IGameMode';
 import type { GameSession } from '../core/Session';
 import { SaveSystem } from '../core/SaveSystem';
 import { RelayEncounter } from './world/RelayEncounter';
+import { ChestEncounter } from './world/ChestEncounter';
 import { FtxAsset } from '../vendor/player/FtxAsset';
 import { CombatItemController } from '../systems/itemPlayback/CombatItemController';
 import { allyPlaybackRegistry } from '../systems/itemPlayback/AllyPlayback';
@@ -253,6 +254,7 @@ export class WorldMode implements IGameMode {
   /** ★ 刷怪 / 波次 / LOD 升降格 / 威胁告警（2026-09-18 迁出 → systems/spawn/WorldSpawner） */
   private spawner!: WorldSpawner;
   private relay?: RelayEncounter;
+  private chests?: ChestEncounter;
   private phase: 'sail' | 'explore' | 'interior' = 'sail';
   /**
    * ★ 当前环境（天空/云开关）：与 phase 绑定，由 `setPhase` 唯一维护。
@@ -1054,6 +1056,8 @@ export class WorldMode implements IGameMode {
     );
     if (!this.bossRun) this.relay = new RelayEncounter(ctx.scene, ctx.session, this.raster, this.spawner,
       this.player, text => this.worldUIManager.showNotice(text, 5));
+    if (!this.bossRun) this.chests = new ChestEncounter(ctx.scene, ctx.session, this.raster, this.itemManager,
+      this.player, text => this.worldUIManager.showNotice(text, 9));
     // ★ 地图标记增删 → 世界状态立即落盘（永久化存储：不放 15s 窗口里赌）
     this.worldUIManager.onMapChanged = () => this.saveWorldStateNow();
     // ★ 属性面板实时数据源（含限时 buff/遗物变化的最终属性）
@@ -1565,6 +1569,7 @@ export class WorldMode implements IGameMode {
     const uiLocked = inInterior || talking || miniGameRunning || repairing;
     if (this.phase === 'explore' && !this.shipDestroyed) {
       this.relay?.scan(dt, this.ship.position, !uiLocked && !this.worldUIManager.hasModalOpen);
+      this.chests?.scan(dt, !uiLocked && !this.worldUIManager.hasModalOpen);
     }
 
     // ★ Tab 打开/关闭背包（舰内同样可用）；Q 打开/关闭世界地图（读持久小地图表）——用户定 2026-09-30
@@ -1623,7 +1628,7 @@ export class WorldMode implements IGameMode {
     // ★ 按 F：就近 NPC / 途中访客对话 / 进舰内（仅降落后；飞行中不进）
     //   沿触发（**不能 held**：舱内 F 出舱后，若仍 held 会当帧再次进舱 → "按 F 又进舰船里"）
     if (this.binding.consumeInteract() && this.phase === 'explore' && !this.player.dead &&
-        !talking && !miniGameRunning && !this.worldUIManager.hasModalOpen && !this.relay?.interact()) {
+        !this.shipDestroyed && !talking && !miniGameRunning && !this.worldUIManager.hasModalOpen && !this.relay?.interact() && !this.chests?.interact()) {
       // ★ 炮台收回优先（2026-12-14）：站在炮台旁按 F = 收回背包（不误触进舰）
       const p1 = this.player.position;
       const nearTurret = this.nearestTurret(p1.x, p1.z, TURRET_RECALL_R);
@@ -1644,6 +1649,7 @@ export class WorldMode implements IGameMode {
         ? this.nearestTurret(p0.x, p0.z, TURRET_RECALL_R) : null;
       if (talking || miniGameRunning || this.relay?.busy || this.worldUIManager.hasModalOpen) this.worldUIManager.setBoardPrompt(false);
       else if (this.relay?.prompt) this.worldUIManager.setBoardPrompt(true, this.relay.prompt);
+      else if (this.chests?.prompt) this.worldUIManager.setBoardPrompt(true, this.chests.prompt);
       else if (recallable) this.worldUIManager.setBoardPrompt(true, `收回${TURRET_CONFIG[recallable.kind].name}`);
       else if (this.nearbyNpc) this.worldUIManager.setBoardPrompt(true, `与${this.nearbyNpc.displayName}交谈`);
       else if (this.nearbyVisitor) this.worldUIManager.setBoardPrompt(true, `与${this.nearbyVisitor.displayName}交谈`);
@@ -1735,6 +1741,7 @@ export class WorldMode implements IGameMode {
     // ★ 远层代理（35m 外敌人）：小地图/大地图与实体同口径播报（≤90m）
     uic.swarm = this.swarm.pool;
     uic.relays = this.relay?.nodes;
+    uic.chests = this.chests?.nodes;
     uic.playerStats.hp = this.player.hp;
     uic.playerStats.maxHp = queryFinalStats(this.player).maxHp;
     // ★ 舰船世界坐标（场景方位提示：角色离舰船很远时显示方向 + 距离）
@@ -2324,6 +2331,8 @@ export class WorldMode implements IGameMode {
   exit(): void {
     this.relay?.dispose();
     this.relay = undefined;
+    this.chests?.dispose();
+    this.chests = undefined;
     this.returnSequence?.dispose();
     this.returnSequence=null;
     this.returning=false;
@@ -4027,7 +4036,7 @@ export class WorldMode implements IGameMode {
    *   ★ 与 `shipDestroyed` 的冻结互不冲突：那条不是 phase 变化，单独维护。
    */
   private setPhase(next: 'sail' | 'explore' | 'interior'): void {
-    if (next !== 'explore') this.relay?.leave();
+    if (next !== 'explore') { this.relay?.leave(); this.chests?.leave(); }
     this.crystalFall.reset();
     this.phase = next;
     if (next !== 'explore') this.deployPreview?.hide();

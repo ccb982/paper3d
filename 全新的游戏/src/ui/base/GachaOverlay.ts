@@ -1345,6 +1345,7 @@ export class GachaOverlay {
     }
     for (const o of (gachaPool.outOfRunItems ?? [])) {
       const cfg = RELIC_ITEM_CONFIG[o.id];
+      if (cfg?.exclusiveSource) continue;
       pool.push({
         kind: 'outRun',
         id: o.id,

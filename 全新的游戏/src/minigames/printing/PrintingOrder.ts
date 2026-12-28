@@ -15,6 +15,8 @@ export type Price = {itemId: string; unit: number};
 
 export class PrintingOrder {
   paid = 0;
+  get rewardProgress(): number { return this.paid % 3; }
+  get rewardsEarned(): number { return Math.floor(this.paid / 3); }
   itemId: string|null = null;
   quantity = 0;
   prices: Price[] = [];
@@ -53,8 +55,8 @@ export class PrintingOrder {
   pay(): 'ok'|'reward'|'short'|'full'|'invalid' {
     if (this.settled || this.delivered || !this.itemId || !this.canPrint(this.itemId) || !this.quantity || !this.prices.length) return 'invalid';
     if (!this.canPay) return 'short';
-    // 第三单奖励与成品、配额同档提交。失败不改变成交次数，也不发放遗物。
-    const reward = this.paid === 2;
+    // 每连续三笔真实成交发一根毛；赠礼与成品、配额同档提交。失败不改变成交次数。
+    const reward = this.rewardProgress === 2;
     const owned = this.session.outOfRun.owned;
     const before = owned[PRINT_RELIC];
     if (reward) owned[PRINT_RELIC] = (before ?? 0) + 1;

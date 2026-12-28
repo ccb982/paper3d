@@ -33,7 +33,11 @@ export const SaveSystem = {
   /** ★ 纯写入：不修改 session 任何字段（时间戳由调用方自行 touch） */
   write(session: GameSession): boolean {
     try {
-      const json = JSON.stringify(session);
+      // Legacy ecology sandbox snapshots were accidentally persistent. The
+      // current design explicitly keeps water, mud and footprints out of saves.
+      const legacy=session as GameSession & {baseGarden?:unknown};
+      const {baseGarden: _discard, ...persisted}=legacy;
+      const json = JSON.stringify(persisted);
       localStorage.setItem(STORAGE_KEY, json);
       return true;
     } catch (e) {
@@ -79,7 +83,7 @@ export const SaveSystem = {
       session.ship.techTree = Array.isArray(ids) ? [...new Set(ids.filter(id => typeof id === 'string'))] : [];
     }
     session.production = initialProduction(session.meta.day, session.production);
-    if(session.baseGarden && (session.baseGarden.day!==session.meta.day || session.baseGarden.version!==1))delete session.baseGarden;
+    delete (session as GameSession & {baseGarden?:unknown}).baseGarden;
     // ★ 弹药栏补格（2026-12-14）：旧存档没有 player.ammoSlots → 补成 AMMO_SLOT_COUNT 个空槽
     if (session.player) {
       const p = session.player;

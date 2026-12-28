@@ -244,7 +244,7 @@ export class WorldUIManager extends BaseInteractionUI {
   update(dt: number, ctx: WorldUIState): void {
     this.minimap.update(
       dt, ctx.playerPosition.x, ctx.playerPosition.z, ctx.cameraYaw,
-      ctx.entities, ctx.swarm, this.mapMarkers, ctx.shipPosition ?? null, ctx.relays,
+      ctx.entities, ctx.swarm, this.mapMarkers, ctx.shipPosition ?? null, ctx.relays, ctx.chests,
     );
     // ★ 场景方位提示（右下角）：舰船 + 标记点的方向/距离；与地图同源、零分配
     this.navHints.update(
@@ -279,7 +279,7 @@ export class WorldUIManager extends BaseInteractionUI {
     }
     // ★ 世界地图面板（打开时才重绘）
     if (this.mapPanel?.isOpen) {
-      this.mapPanel.update(dt, ctx.playerPosition.x, ctx.playerPosition.z, ctx.cameraYaw, ctx.entities, ctx.swarm, ctx.relays);
+      this.mapPanel.update(dt, ctx.playerPosition.x, ctx.playerPosition.z, ctx.cameraYaw, ctx.entities, ctx.swarm, ctx.relays, ctx.chests);
     }
     // ★ 航行操船期：战斗 HUD（血条/快捷栏/友军列表）不绘制也不更新
     if (this.combatHudVisible) {

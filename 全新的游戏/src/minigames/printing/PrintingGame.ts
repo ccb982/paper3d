@@ -69,7 +69,7 @@ export class PrintingGame implements MiniGame {
     this.pay=this.el('button','printing-pay','支付材料');
     this.pay.type='button';this.pay.onclick=()=>this.purchase();
     this.leave=this.el('button','printing-leave','不印了');
-    this.leave.type='button';this.leave.onclick=()=>this.finish(this.insufficient?'leave':this.stage==='choose'&&this.order.paid>=3?'paid':'cancel');
+    this.leave.type='button';this.leave.onclick=()=>this.finish(this.insufficient?'leave':this.stage==='choose'&&this.order.rewardsEarned>0?'paid':'cancel');
     actions.append(this.leave,this.pay);
     this.root.append(this.progress,this.status,this.choices,this.box,actions);
     parent.append(this.root);
@@ -82,7 +82,7 @@ export class PrintingGame implements MiniGame {
   private showChoose():void {
     this.stage='choose';
     this.insufficient=false;
-    this.progress.textContent='连续成交  '+Math.min(3,this.order.paid)+' / 3'+(this.order.paid>=3?' · AMA-10的毛 已领取':'');
+    this.progress.textContent='下一根 AMA-10的毛  '+this.order.rewardProgress+' / 3 · 本次已获得 '+this.order.rewardsEarned+' 根';
     this.status.textContent=this.order.paid?'印刷完毕。下一组想印什么？':'选择一种要印刷的道具。';
     this.box.hidden=true;this.pay.hidden=true;this.choices.hidden=false;
     this.leave.textContent='不印了';

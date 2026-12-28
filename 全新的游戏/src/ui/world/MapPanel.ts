@@ -75,6 +75,7 @@ const EDGE_PAD = 16;
 
 export class MapPanel {
   private relays?: import('../../core/WorldUIState').WorldUIState['relays'];
+  private chests?: import('../../core/WorldUIState').WorldUIState['chests'];
   readonly root: HTMLDivElement;
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -290,9 +291,11 @@ export class MapPanel {
     entities: EntityBase[],
     swarm?: { readonly x: Float32Array; readonly z: Float32Array; readonly count: number } | null,
     relays?: import('../../core/WorldUIState').WorldUIState['relays'],
+    chests?: import('../../core/WorldUIState').WorldUIState['chests'],
   ): void {
     if (!this.open_) return;
     this.relays = relays;
+    this.chests = chests;
     if (this.follow) {
       // ★ 跟随：只更新中心，**不再每帧置 dirty** —— 原先这里每帧 dirty=true，
       //   把下面的 0.12s 节流完全废掉，整幅重绘以 60Hz 空转（大地图掉到十几帧的主因）。
@@ -541,6 +544,15 @@ export class MapPanel {
           Math.hypot(shipX - px, shipZ - pz),
         );
       }
+    }
+    if (this.chests) for (const c of this.chests) {
+      const x=toX(c.x),y=toY(c.z);
+      if (c.opened || x<0 || y<0 || x>CANVAS_W || y>CANVAS_H) continue;
+      const color=c.kind==='kaltsit'?'#6fe9ce':'#ffd47c';
+      ctx.fillStyle=color;ctx.fillRect(x-6,y-4,12,8);
+      ctx.strokeStyle='#18262c';ctx.strokeRect(x-6,y-4,12,8);
+      ctx.fillStyle='#18262c';ctx.fillRect(x-1,y-2,2,4);
+      this.drawLabel(ctx,(c.kind==='kaltsit'?'凯尔希物资':'宝箱')+' · '+Math.round(Math.hypot(c.x-px,c.z-pz))+'m',x,y-14,color);
     }
     if (this.relays) for (const n of this.relays) {
       const x = toX(n.x), y = toY(n.z);

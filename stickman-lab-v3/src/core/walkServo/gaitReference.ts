@@ -26,6 +26,8 @@ export interface GaitReference {
   vel: GaitReference2D;
   acc: GaitReference2D;
   qYaw: number;
+  /** 可选的直接 CoP 目标（时间线轨迹采样给出；有则跳过 DCM 跟踪律）。 */
+  copOverride?: GaitReference2D;
 }
 
 export interface ComIntegralState { step: number; x: number; z: number }
@@ -300,6 +302,7 @@ export function copTargetFromGaitReference(
   wp: number,
   gains: GaitTrackingGains,
 ): { x: number; z: number } {
+  if (ref.copOverride) return { x: ref.copOverride.x, z: ref.copOverride.z };
   const ax = ref.acc.x + gains.kpX * (ref.pos.x - com.x) + gains.kvX * (ref.vel.x - com.vx);
   const az = ref.acc.z + gains.kpZ * (ref.pos.z - com.z) + gains.kvZ * (ref.vel.z - com.vz);
   const mx = gains.accClampX;

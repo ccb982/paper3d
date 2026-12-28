@@ -101,8 +101,6 @@ export interface GameSession {
 
   /** 本局制造配额和生态舱接入记录，与敌军兵力分开。 */
   production: Production;
-  /** Same-day decorative garden particles. Reset when meta.day changes. */
-  baseGarden?: import('../services/physics/GardenParticles').GardenSnapshot;
 
   // ----- ⑦ 抽卡保底 -----
   gacha: {
@@ -318,6 +316,8 @@ export interface RelicItemConfig {
    *   她是 6★ Boss，但只要有 iconFrame/texture 就得有个能查名字/图标的地方）。
    */
   kind?: 'relic' | 'boss';
+  /** 专属奖励渠道：不可从通用抽卡池或自选遗物奖励获得。 */
+  exclusiveSource?: 'printing';
   /** FTX 纹理路径（仅展示用） */
   texture?: string;
   /** ★ 多帧图标：根据拥有数量挑选 FTX 帧（count=拥有数；省略恒为第 0 帧） */

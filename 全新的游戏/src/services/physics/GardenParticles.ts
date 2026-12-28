@@ -6,7 +6,7 @@
 import type { RoomLooseContact } from './RoomPhysics';
 export interface GardenBedSpec { id: string; x: number; z: number; width: number; depth: number; baseY: number }
 export interface GardenBedSnapshot { id: string; soil: string; water: string; moisture: string }
-export interface GardenSnapshot { day: number; version: number; beds: GardenBedSnapshot[] }
+export type GardenSpill=(x:number,z:number,volume:number,vx:number,vz:number)=>void;
 export interface GardenInteractor { x:number; y:number; z:number }
 interface Load { x:number; z:number; hx:number; hz:number; power:number; dx:number; dz:number; ellipse:boolean }
 const SOIL=5, WATER=7, DEPTH=.20;
@@ -39,6 +39,8 @@ export class GardenParticleBed {
   private emitCursor=0;private serial=0;
   private forceX=0;private forceZ=0;private pressure=0;
   dirty=false;
+  spilling=false;
+  private readonly spillBins=new Float64Array(20);
   constructor(readonly spec:GardenBedSpec, snapshot?:GardenBedSnapshot){
     this.nx=Math.ceil(spec.width/.24)+1;this.nz=Math.ceil(spec.depth/.24)+1;
     this.dx=spec.width/(this.nx-1);this.dz=spec.depth/(this.nz-1);
@@ -55,7 +57,7 @@ export class GardenParticleBed {
       this.moisture[k]=.16;
       // Initial irregular shallow puddles. The pressure solver moves them afterwards.
       if(Math.sin(x*.64+z*.33)*Math.cos(z*1.17+x*.16)>.36 && w<this.water.length){
-        this.water[w]=x;this.water[w+1]=z;this.water[w+6]=1;w+=WATER;
+        this.water[w]=x;this.water[w+1]=z;this.water[w+6]=.60;w+=WATER;
       }
     }
     if(snapshot?.id===spec.id){
@@ -63,7 +65,7 @@ export class GardenParticleBed {
       if(s&&v&&m){
         this.soil.set(s);this.water.set(v);this.moisture.set(m);
         for(let i=0;i<this.soil.length;i+=SOIL){this.soil[i]=clamp(this.soil[i],this.minX,this.maxX);this.soil[i+1]=clamp(this.soil[i+1],this.minZ,this.maxZ);this.soil[i+4]=clamp(this.soil[i+4],0,1);}
-        for(let i=0;i<this.water.length;i+=WATER){this.water[i]=clamp(this.water[i],this.minX,this.maxX);this.water[i+1]=clamp(this.water[i+1],this.minZ,this.maxZ);this.water[i+6]=clamp(this.water[i+6],0,1);}
+        for(let i=0;i<this.water.length;i+=WATER){this.water[i]=clamp(this.water[i],this.minX,this.maxX);this.water[i+1]=clamp(this.water[i+1],this.minZ,this.maxZ);this.water[i+6]=clamp(this.water[i+6],0,256);}
       }
     }
     this.rebuildSoil();this.rebuildWater();
@@ -134,7 +136,7 @@ export class GardenParticleBed {
       this.forceX+=amount*dx/d;this.forceZ+=amount*dz/d;this.pressure=Math.max(this.pressure,amount);
     }
   }
-  private emit(x:number,z:number):void{
+  private emit(x:number,z:number,mass:number):void{
     if(!this.contains(x,z,.01))return;
     const n=this.water.length/WATER;
     for(let j=0;j<n;j++){
@@ -144,10 +146,46 @@ export class GardenParticleBed {
       this.water[p]=clamp(x+.09*Math.sin(phase),this.minX,this.maxX);
       this.water[p+1]=clamp(z+.07*Math.cos(phase),this.minZ,this.maxZ);
       this.water[p+2]=2.55;this.water[p+3]=.1*Math.sin(phase);this.water[p+4]=.1*Math.cos(phase);
-      this.water[p+5]=-1.2;this.water[p+6]=.7;this.emitCursor=(i+1)%n;return;
+      this.water[p+5]=-1.2;this.water[p+6]=mass;this.emitCursor=(i+1)%n;return;
     }
+    // Saturated particle pool: coalesce water into a nearby parcel. No source
+    // volume is lost just because every render/simulation slot is occupied.
+    let best=0,dist=Infinity;
+    for(let p=0;p<this.water.length;p+=WATER){
+      const d=(this.water[p]-x)**2+(this.water[p+1]-z)**2+(this.water[p+2]>0?4:0);
+      if(d<dist){dist=d;best=p;}
+    }
+    this.water[best+6]+=mass;
   }
-  step(dt:number,player:GardenInteractor,footVy:number,contacts:readonly RoomLooseContact[],irrigationX:number,nozzles:readonly number[]):void{
+  /** A shallow tray pressurizes up to the actual .22m planter lip. Excess
+   * surface volume flows over its aisle-facing edge into the hall. Every
+   * emitted m³ is removed from the same water parcels; the pool itself is bounded. */
+  private spillOverflow(dt:number,spill?:GardenSpill):void{
+    this.spilling=false;
+    if(!spill)return;
+    let capacity=0,total=0;
+    for(let k=0;k<this.soilDepth.length;k++)capacity+=Math.max(0,.22-this.soilDepth[k])/.075;
+    for(let p=0;p<this.water.length;p+=WATER)if(this.water[p+2]<=0&&this.water[p+6]>.015)total+=this.water[p+6];
+    const excess=Math.max(0,total-capacity);
+    if(excess<.025||total<=0)return;
+    const amount=excess*(1-Math.exp(-12*dt)),fraction=amount/total,units=.075*this.dx*this.dz;
+    this.spillBins.fill(0);
+    for(let p=0;p<this.water.length;p+=WATER){
+      if(this.water[p+2]>0||this.water[p+6]<=.015)continue;
+      let take=this.water[p+6]*fraction;
+      if(this.water[p+6]-take<=.015)take=this.water[p+6];
+      this.water[p+6]-=take;
+      const bin=clamp(Math.floor((this.water[p]-this.minX)/this.spec.width*this.spillBins.length),0,this.spillBins.length-1);
+      this.spillBins[bin]+=take*units;
+    }
+    const sign=this.spec.id==='front'?-1:1,z=sign>0?this.maxZ+.2:this.minZ-.2;
+    const speed=Math.min(3.4,.65+Math.sqrt(excess*units/Math.max(this.spec.width*this.spec.depth,.1)*19.62));
+    for(let i=0;i<this.spillBins.length;i++)if(this.spillBins[i]>0){
+      spill(this.minX+(i+.5)*this.spec.width/this.spillBins.length,z,this.spillBins[i],0,sign*speed);
+    }
+    this.spilling=true;this.dirty=true;this.rebuildWater();
+  }
+  step(dt:number,player:GardenInteractor,footVy:number,contacts:readonly RoomLooseContact[],irrigationX:number,nozzles:readonly number[],irrigationRate=8,spill?:GardenSpill):void{
     this.collectLoads(player,footVy,contacts);
     const s=this.soil, h=this.soilDepth, dX=this.dx,dZ=this.dz;
     for(let p=0;p<s.length;p+=SOIL){
@@ -193,8 +231,12 @@ export class GardenParticleBed {
     }
     this.rebuildWater();
     for(let k=0;k<this.moisture.length;k++)this.moisture[k]=clamp(this.moisture[k]+(Math.min(1,this.waterDepth[k]*11)*.6-this.moisture[k]*.006)*dt,0,1);
-    this.emission+=dt*8;
-    while(this.emission>=1){this.emission-=1;if(nozzles.length)this.emit(irrigationX,nozzles[this.serial%nozzles.length]);}
+    this.spillOverflow(dt,spill);
+    if(irrigationRate>0&&nozzles.length){
+      this.emission+=dt*irrigationRate;
+      while(this.emission>=1){this.emission-=1;this.emit(irrigationX,nozzles[this.serial%nozzles.length],irrigationRate>20?16:.7);}
+      this.dirty=true;
+    }else this.emission=0;
   }
   snapshot():GardenBedSnapshot{return{id:this.spec.id,soil:encode(this.soil),water:encode(this.water),moisture:encode(this.moisture)};}
   get waterCount():number{let n=0;for(let i=6;i<this.water.length;i+=WATER)if(this.water[i]>.015)n++;return n;}

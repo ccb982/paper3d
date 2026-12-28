@@ -1,36 +1,14 @@
 import { CHUNK_SIZE, hash2 } from '../../services/map/ChunkGenerator';
-import type { RasterMap } from '../../services/map/RasterMap';
 import type { GameSession } from '../../core/Session';
 import { RELAY, type RelayNode } from './RelayRepair';
 
-type Ground = Pick<RasterMap, 'getChunkData'|'tileDefAt'|'surfaceHeightAt'|'isWalkable'>;
-type Point = { x: number; y: number; z: number };
+import { locateExplorationSite, onLand, type ExplorationGround as Ground, type SitePosition as Point } from './ExplorationSite';
+
 type Spawn = (id: string, x: number, z: number, target: Point) => boolean;
 const REGION = CHUNK_SIZE * RELAY.regionChunks;
-
-function onLand(map: Ground, x: number, z: number): boolean {
-  return !!map.getChunkData(Math.floor(x / CHUNK_SIZE), Math.floor(z / CHUNK_SIZE)) &&
-    map.tileDefAt(x, z).genRole === 'ground' && map.isWalkable(x, z) && map.surfaceHeightAt(x, z) >= -1.2;
-}
-
-/** 每个区域只选一个主块。在同一块内部按固定顺序找地面，不触发远处区块生成。 */
 export function locateRelay(map: Ground, seed: number, rx: number, rz: number): RelayNode | null {
-  const cx = rx * RELAY.regionChunks + Math.floor(hash2(rx, rz, seed + 107) * RELAY.regionChunks);
-  const cz = rz * RELAY.regionChunks + Math.floor(hash2(rx, rz, seed + 331) * RELAY.regionChunks);
-  if (!map.getChunkData(cx, cz)) return null;
-  // 取地块中心，四周留出交互空间。
-  const start = Math.floor(hash2(rx, rz, seed + 401) * 121);
-  for (let i = 0; i < 121; i++) {
-    const n = (start + i * 37) % 121;
-    const x = cx * CHUNK_SIZE + 10 + n % 11 * 4;
-    const z = cz * CHUNK_SIZE + 10 + Math.floor(n / 11) * 4;
-    if (!onLand(map, x, z)) continue;
-    const y = map.surfaceHeightAt(x, z);
-    if ([[1,0],[-1,0],[0,1],[0,-1]].some(([a,b]) =>
-      !onLand(map,x+a,z+b) || Math.abs(map.surfaceHeightAt(x+a,z+b) - y) > .75)) continue;
-    return { id: rx + ',' + rz, x, y, z, online: false };
-  }
-  return null;
+  const p = locateExplorationSite(map, seed, rx, rz, RELAY.regionChunks);
+  return p ? { ...p, id: rx + ',' + rz, online: false } : null;
 }
 
 export class RelayField {

@@ -1,9 +1,9 @@
 // Garden particle surface reconstruction. No one-mesh-per-particle allocation:
  // each bed has a continuous soil mesh, a continuous wet-surface mesh and a pooled drop mesh.
 import * as THREE from 'three';
-import { GardenParticleBed, type GardenBedSpec, type GardenSnapshot, type GardenInteractor } from '../physics/GardenParticles';
+import { GardenParticleBed, type GardenBedSpec, type GardenInteractor, type GardenSpill } from '../physics/GardenParticles';
 import type { RoomLooseContact } from '../physics/RoomPhysics';
-import { gardenSoilMaterial, gardenWaterMaterial, gardenDropsMaterial, gardenWaterTime } from './GardenMaterial';
+import { gardenSoilMaterial, gardenWaterMaterial, gardenDropsMaterial } from './GardenMaterial';
 
 export const GARDEN_BEDS: readonly GardenBedSpec[]=[
   {id:'rear-a',x:0,z:-6.6,width:20,depth:3.0,baseY:.78},
@@ -96,7 +96,7 @@ class GardenBedView {
     let count=0;const w=b.water;
     for(let p=0;p<w.length&&count<DROP_MAX;p+=7){
       if(w[p+6]<=.015||w[p+2]<=0)continue;
-      const x=w[p],y=w[p+2],z=w[p+1],r=.035+.018*w[p+6],i=count*6;
+      const x=w[p],y=w[p+2],z=w[p+1],r=.035+.018*Math.min(2,Math.sqrt(w[p+6])),i=count*6;
       this.dropPos.setXYZ(i,x,y+r*1.7,z);this.dropPos.setXYZ(i+1,x,y-r*1.7,z);
       this.dropPos.setXYZ(i+2,x+r,y,z);this.dropPos.setXYZ(i+3,x-r,y,z);this.dropPos.setXYZ(i+4,x,y,z+r);this.dropPos.setXYZ(i+5,x,y,z-r);count++;
     }
@@ -108,27 +108,29 @@ export class GardenRoom {
   readonly beds:GardenParticleBed[];
   private readonly views:GardenBedView[];
   private acc=0;
-  constructor(readonly day:number,add:AddMesh,snapshot?:GardenSnapshot,roots:readonly {x:number;z:number}[]=[]){
-    this.beds=GARDEN_BEDS.map(spec=>new GardenParticleBed(spec,snapshot?.day===day&&snapshot.version===1&&Array.isArray(snapshot.beds)?snapshot.beds.find(b=>b.id===spec.id):undefined));
+  private renderDirty=true;
+  private spillSink?:GardenSpill;
+  irrigating=false;
+  private residualTime=0;
+  get needsBackgroundStep():boolean{return this.irrigating||this.residualTime>0||this.beds.some(b=>b.spilling);}
+  setIrrigating(on:boolean):void{if(this.irrigating!==on){this.irrigating=on;this.residualTime=8;}}
+  setSpillSink(sink:GardenSpill):void{this.spillSink=sink;}
+  constructor(readonly day:number,add:AddMesh,roots:readonly {x:number;z:number}[]=[]){
+    this.beds=GARDEN_BEDS.map(spec=>new GardenParticleBed(spec));
     this.views=this.beds.map(b=>new GardenBedView(b,add,roots));
   }
   height(x:number,z:number):number|undefined{
     for(const b of this.beds)if(b.contains(x,z))return b.sampleHeight(x,z);
     return undefined;
   }
-  update(dt:number,player:GardenInteractor,footVy:number,contacts:readonly RoomLooseContact[],irrigationX:number):void{
-    gardenWaterTime.value+=dt;
+  update(dt:number,player:GardenInteractor,footVy:number,contacts:readonly RoomLooseContact[],irrigationX:number,visible=true):void{
+    this.residualTime=this.irrigating?8:Math.max(0,this.residualTime-dt);
     this.acc=Math.min(this.acc+dt,.10);let changed=false;
     while(this.acc>=1/30){
       this.acc-=1/30;changed=true;
-      for(const b of this.beds)b.step(1/30,player,footVy,contacts,irrigationX,b.spec.id==='front'?[]:[b.spec.z-.55,b.spec.z+.55]);
+      for(const b of this.beds)b.step(1/30,player,footVy,contacts,irrigationX,b.spec.id==='front'?[]:[b.spec.z-.55,b.spec.z+.55],this.irrigating?100:0,this.spillSink);
     }
-    if(changed)for(const v of this.views)v.refresh(contacts,player);
-  }
-  snapshot():GardenSnapshot|undefined{
-    if(!this.beds.some(b=>b.dirty))return undefined;
-    const result:GardenSnapshot={day:this.day,version:1,beds:this.beds.map(b=>b.snapshot())};
-    for(const b of this.beds)b.dirty=false;
-    return result;
+    if(changed)this.renderDirty=true;
+    if(visible&&this.renderDirty){for(const v of this.views)v.refresh(contacts,player);this.renderDirty=false;}
   }
 }
