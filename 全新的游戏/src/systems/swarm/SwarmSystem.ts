@@ -143,6 +143,11 @@ export class SwarmSystem {
   private readonly nav = new SquadNavigator();
   /** ★ 飞行直航（用户定 2026-09-27）：L3 队长是否空中（ensurePath 不建地面走廊） */
   private readonly unitAir = new Map<number, boolean>();
+  // 节点袭击走相同的代理、升降格和队长管线，但不占每日攻舰计划或击杀奖励。
+  private readonly raidTargets = new Map<number, { x: number; z: number }>();
+  raidTarget(uid: number) { return this.raidTargets.get(uid); }
+  raidMembers() { return this.raidTargets.keys(); }
+  setRaidTable(table?: PassTable) { this.nav.setRelayTable(table); }
   /** 编队锚点量算复用对象（零分配） */
   /** ★ 执行层：原子执行器（二级掷；步骤 9c） */
   private readonly atoms = new AtomExecutor();
@@ -169,15 +174,17 @@ export class SwarmSystem {
     //   代理/队长（池内）由 update 循环直记；两条路都只报数量，不需要兵种。
     //   uid ≤ 0（计划外直建实体，如 Boss）不属于蜂群账本 → 不计。
     this.casualtyUnsub = eventBus.on('enemy_killed', (p) => {
-      if (p.uid > 0) this.ledger.reportCasualty(1);
+      if (p.uid > 0 && !this.raidTargets.delete(p.uid)) this.ledger.reportCasualty(1);
       // ★ 阵亡（含自爆）→ **立即从 SquadTable 注销**（用户定 2026-09-26：列表不得保留已死者）
       if (p.uid > 0) this.onEntityKilled(p.uid);
     });
     // ★ 非击杀离场：存活 −1；recycled 视为回收（归还编制、计 recalled）
     this.removedUnsub = eventBus.on('enemy_removed', (p) => {
       if (p.uid <= 0) return;
-      if (p.reason === 'recycled' || p.reason === 'stuck') this.ledger.noteRecall(1, p.reason);
-      else this.ledger.noteRemoved(1);
+      if (!this.raidTargets.delete(p.uid)) {
+        if (p.reason === 'recycled' || p.reason === 'stuck') this.ledger.noteRecall(1, p.reason);
+        else this.ledger.noteRemoved(1);
+      }
       // ★ 收回/退役 → **立即注销**（同一口径：队长空缺→本队接任）
       this.unregisterMember(p.uid, false, false, p.reason);
     });
@@ -194,17 +201,18 @@ export class SwarmSystem {
   }
 
   /** 生成代理（唯一生成口；账本 spawned 在此 +1）@param force 调试绕过配额闸门 */
-  spawn(data: AgentSpawnData, force = false): number {
-    if (!force && !this.ledger.canSpawn()) return -1;
+  spawn(data: AgentSpawnData, force = false, raid?: { x: number; z: number }): number {
+    if (!raid && !force && !this.ledger.canSpawn()) return -1;
     if (!data.uid || data.uid <= 0) data.uid = this.nextUid++;
     const i = this.pool.push(data);
     if (i < 0) return i;
-    this.ledger.noteSpawn(1);
+    if (raid) this.raidTargets.set(data.uid, raid);
+    else this.ledger.noteSpawn(1);
     this.unitAir.set(data.uid, data.isAir === true);
     // ★ 步骤 5：同质就近编队 + 首员即队长
     const squad = this.squads.assign(
       data.uid, roleFromCode(this.pool.role[i]), data.x, data.z,
-      this.pool.mobIndex[i], this.pool.suicide[i] === 1, this.pool.singleton[i] === 1,
+        this.pool.mobIndex[i], this.pool.suicide[i] === 1, !!raid || this.pool.singleton[i] === 1,
       this.pool.canBuild[i] === 1,
     );
     this.pool.squadId[i] = squad.id;
@@ -355,9 +363,7 @@ export class SwarmSystem {
       if (p.hp[i] <= 0) {
         const mobIndex = p.mobIndex[i];
         const kx = p.x[i], ky = p.y[i], kz = p.z[i];
-        this.removeAgent(i, true, true);   // ★ 阵亡：单人只下调评分（全灭才上报）
-        this.ledger.reportCasualty(1);     // ★ 伤亡通道（代理）：账本击杀 +1
-        hooks.onAgentKilled?.(mobIndex, kx, ky, kz);   // 掉落/遗物/狂暴（与账本无关）
+        if (this.killAgent(i)) hooks.onAgentKilled?.(mobIndex, kx, ky, kz);
         continue;
       }
       // 引信中被击杀优先走上面的击杀通道。引信按帧计时，不随低频 AI 或升格重置。
@@ -365,8 +371,7 @@ export class SwarmSystem {
         p.attackHold[i] -= dt;
         if (p.attackHold[i] <= 0) {
           const x=p.x[i], y=p.y[i], z=p.z[i], attack=p.attackPower[i];
-          this.removeAgent(i, true, true);
-          this.ledger.reportCasualty(1);
+          this.killAgent(i);
           hooks.onAgentDetonated?.(x,y,z,attack);
         }
         continue;
@@ -380,9 +385,7 @@ export class SwarmSystem {
         ) {
           const mobIndex = p.mobIndex[i];
           const kx = p.x[i], ky = p.y[i], kz = p.z[i];
-          this.removeAgent(i, true, true);   // ★ 掉坑 = 阵亡口径
-          this.ledger.reportCasualty(1);     // ★ 伤亡通道（代理）：账本击杀 +1
-          hooks.onAgentKilled?.(mobIndex, kx, ky, kz);
+          if (this.killAgent(i)) hooks.onAgentKilled?.(mobIndex, kx, ky, kz);
           continue;
         }
       }
@@ -406,7 +409,8 @@ export class SwarmSystem {
       }
 
       // ---- 升格（可见性/近焦点 + 实体空位 + 帧预算）----
-      const visible = hooks.inView ? hooks.inView(p.x[i], p.y[i] + 1.0, p.z[i]) : dFocus2 < nearR2;
+      const visible = (dFocus2 < nearR2 && this.raidTargets.has(p.swarmUid[i])) ||
+        (hooks.inView ? hooks.inView(p.x[i], p.y[i] + 1.0, p.z[i]) : dFocus2 < nearR2);
       // ★ 给"击中升格"预留名额：距离升格不能把实体名额占满，
       //   否则"被击中的 L2"排不上队（只白闪、不升格）——命中反馈优先级更高。
       if (visible && hooks.entityCount + promotes < l3Cap - HIT_PROMOTE_RESERVE && promotes < promoteBudget) {
@@ -657,7 +661,7 @@ export class SwarmSystem {
     for (let i = p.count - 1; i >= 0; i--) {
       if (p.swarmUid[i] !== uid) continue;
       this.removeAgent(i, true, false, reason);   // 非击杀离场（unregister=true, killed=false）
-      this.ledger.noteRecall(1, reason);  // 归还编制（按原因分桶）
+      if (!this.raidTargets.delete(uid)) this.ledger.noteRecall(1, reason);
       return true;
     }
     return false;
@@ -712,6 +716,13 @@ export class SwarmSystem {
       x, z, squadId: sq?.id ?? -1, leaderUid, leaderX, leaderZ, distLead,
       route, orderX, orderZ, dirKind, dirX, dirZ, tier,
     });
+  }
+
+  private killAgent(i: number): boolean {
+    const raid = this.raidTargets.delete(this.pool.swarmUid[i]);
+    this.removeAgent(i, true, true);
+    if (!raid) this.ledger.reportCasualty(1);
+    return !raid;
   }
 
   private unregisterMember(uid: number, killed: boolean, fromPool = false, reason?: string): void {
@@ -972,13 +983,13 @@ export class SwarmSystem {
   }
 
   leaderTarget(state: SquadOrderState, x: number, z: number) {
-    return this.nav.routeCursor(state, x, z) ?? state.order.target ?? null;
+    return this.nav.forOrder(state).routeCursor(state, x, z) ?? state.order.target ?? null;
   }
 
   ensurePathFor(state: SquadOrderState, squad: Squad, now: number): void {
     // ★ 寻路只认 2D 格（用户定 2026-09-27：删同层机制）——只需知"队长是否空中"（空中不建走廊）
     const leaderAir = this.isAirUnit(squad.leaderUid);
-    this.nav.ensurePath(this.squads, squad, state, now, leaderAir);
+    this.nav.forOrder(state).ensurePath(this.squads, squad, state, now, leaderAir);
   }
 
   /** ★ 队长核端口：成员指令**唯一落地口**（池列写口 / L3 onDirective） */
@@ -1035,7 +1046,8 @@ export class SwarmSystem {
    *  账本按 **LOD 清除**口径记 recalled（存活 −1，不算击杀，**归还编制**）。
    *  实体侧由模式层 retire('recycled') → enemy_removed(reason='recycled')（同一口径）。 */
   recallAll(): void {
-    const n = this.pool.count;
+    let n = this.pool.count;
+    for (let i = 0; i < this.pool.count; i++) if (this.raidTargets.has(this.pool.swarmUid[i])) n--;
     if (n > 0) this.ledger.noteRecall(n);
     this.resetRuntime();
   }
@@ -1056,6 +1068,8 @@ export class SwarmSystem {
     this.lastPlayerZ = 0;
     this.steerAccum = 0;
     this.unitAir.clear();
+    this.raidTargets.clear();
+    this.nav.setRelayTable();
     this.nav.clear();
     this.flow.clear();
     this.atoms.clear();

@@ -22,7 +22,7 @@ export default defineConfig({
   build: {
     target: 'es2020',
     chunkSizeWarningLimit: 1000,
-    // three / rapier 常规打包进产物（2026-08-23 曾试过 CDN 运行时加载，
-    // 本机 preview 存在未定位的 404，暂回退打包方案；微信端本就必须打包）
+    // 单独打包本地 Three.js，避免主包的顶层 await 转换在类赋值前访问 Vector2.prototype。
+    rollupOptions: { output: { manualChunks: { three: ['three'] } } },
   },
 });

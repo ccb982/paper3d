@@ -119,6 +119,9 @@ export class CraftModule {
   /** 本模块自管的数量确认窗 */
   private qtyPanel: HTMLDivElement | null = null;
   private qtyValue = 1;
+  private badge = document.createElement('span');
+  private status = document.createElement('div');
+  private confirm: HTMLDivElement | null = null;
 
   constructor(
     private recipe: Recipe,
@@ -210,6 +213,9 @@ export class CraftModule {
       this.materialEls.push({ input, haveEl, need: input.count });
     }
 
+    this.badge.style.cssText = 'position:absolute;top:0;right:0;padding:2px 8px;background:#101c2ceb;' +
+      'font:600 clamp(10px,.83vw,15px) "Microsoft YaHei",sans-serif;pointer-events:none;';
+    btn.append(this.badge);
     btn.onclick = () => this.deps.onRequestOpen(this);
     this.refresh();
   }
@@ -223,6 +229,14 @@ export class CraftModule {
 
   /** 重查各材料拥有量（跨所有背包层）并标色 */
   refresh(): void {
+    const info = this.deps.craftingManager.inspect(this.id);
+    this.badge.textContent = info.locked ? info.reasons[0] : info.perBatch ? info.label + ' ×' + info.perBatch : '';
+    this.badge.hidden = !this.badge.textContent;
+    this.badge.style.color = info.locked ? '#ffce87' : info.perBatch > info.balance ? '#ff9886' : '#9af1df';
+    if (this.btn) {
+      this.btn.title = [this.recipe.name, ...info.reasons].join(' · ');
+      this.btn.style.filter = info.locked ? 'saturate(.5)' : '';
+    }
     for (const m of this.materialEls) {
       const have = this.deps.itemManager.countTotal(m.input.itemId);
       m.haveEl.textContent = `${have}/${m.need}`;
@@ -256,17 +270,12 @@ export class CraftModule {
   }
 
   private maxCraftable(): number {
-    let max = Infinity;
-    for (const input of this.recipe.inputs) {
-      const have = this.deps.itemManager.countTotal(input.itemId);
-      max = Math.min(max, Math.floor(have / input.count));
-    }
-    return Math.max(0, max);
+    return this.deps.craftingManager.inspect(this.id).max;
   }
 
   private stepQuantity(delta: number): void {
     const max = this.maxCraftable();
-    this.qtyValue = Math.max(1, Math.min(max, this.qtyValue + delta));
+    this.qtyValue = max ? Math.max(1, Math.min(max, this.qtyValue + delta)) : 0;
     this.renderQuantityPanel();
   }
 
@@ -354,7 +363,7 @@ export class CraftModule {
     //   图标在左、文字块在右，**整组在内容区水平居中** ⇒ 左右留白自然等距。
     //   文字块只保留宽度上限（简介过长时换行，不至于把图标挤到边上）。
     //   ★ 简介/材料超长时**文字块内部可滚动**（鼠标悬停其中滚轮下拉）。
-    textCol.style.cssText = 'flex:0 1 auto;max-width:52%;min-width:0;display:flex;flex-direction:column;'
+    textCol.style.cssText = 'flex:0 1 auto;max-width:62%;min-width:0;display:flex;flex-direction:column;'
       + 'gap:4px;align-items:center;max-height:100%;overflow-y:auto;overflow-x:hidden;pointer-events:auto;';
 
     const title = document.createElement('div');
@@ -379,14 +388,17 @@ export class CraftModule {
     textCol.append(title, ...(descText ? [descEl] : []), materials);
     content.append(outIcon, textCol);
 
+    this.status.style.cssText = 'position:absolute;left:2%;bottom:14%;width:96%;text-align:center;' +
+      'font:bold clamp(11px,1vw,15px) "Microsoft YaHei",sans-serif;text-shadow:0 1px 3px #000;';
+    this.status.setAttribute('role', 'status');
+    this.confirm = hit(QTY_UI.confirm, () => this.confirmCraft());
     panel.append(
       hit(QTY_UI.minBtn, () => this.setQuantityExtreme('min')),
       hit(QTY_UI.minus, () => this.stepQuantity(-1)),
       hit(QTY_UI.plus, () => this.stepQuantity(1)),
       hit(QTY_UI.maxBtn, () => this.setQuantityExtreme('max')),
       hit(QTY_UI.cancel, () => this.closeQuantity()),
-      hit(QTY_UI.confirm, () => this.confirmCraft()),
-      qtyLabel, stockEl, content,
+      this.confirm, this.status, qtyLabel, stockEl, content,
     );
     overlay.appendChild(panel);
     this.deps.host.appendChild(overlay);
@@ -401,6 +413,16 @@ export class CraftModule {
 
   private renderQuantityPanel(): void {
     if (!this.qtyPanel) return;
+    const info = this.deps.craftingManager.inspect(this.id);
+    const notes = [...info.reasons];
+    if (info.perBatch) notes.push(info.label + '  ' + info.balance + ' / ' + info.perBatch * Math.max(1, this.qtyValue));
+    this.status.textContent = notes.join('  ·  ');
+    this.status.style.color = info.max ? '#aff9ec' : '#ffc88b';
+    if (this.confirm) {
+      this.confirm.style.cursor = info.max ? 'pointer' : 'not-allowed';
+      this.confirm.style.boxShadow = info.max ? '' : 'inset 0 0 0 100px #11203888';
+      this.confirm.setAttribute('aria-disabled', String(!info.max));
+    }
     const overlay = this.qtyPanel as HTMLDivElement & {
       _materials: HTMLDivElement; _qtyLabel: HTMLDivElement; _stock: HTMLDivElement;
     };
@@ -413,7 +435,7 @@ export class CraftModule {
       //   红/白仍按「够不够做当前这个数量」判定（needTotal = 单份 × 当前数量）。
       const needPer = input.count;
       const needTotal = needPer * this.qtyValue;
-      const ok = this.qtyValue > 0 && have >= needTotal;
+      const ok = have >= Math.max(needPer, needTotal);
       const chip = document.createElement('div');
       chip.style.cssText = 'display:flex;align-items:center;gap:5px;flex:0 0 auto;';
       // ★ 先 append 图标再用 appendChild 加文字（原实现用 innerHTML += 会把图标整个清掉）
@@ -432,26 +454,9 @@ export class CraftModule {
 
   private confirmCraft(): void {
     if (this.qtyValue <= 0) return;
-    const planned = this.qtyValue;
-    const failureReason = () => !this.deps.craftingManager.canCraft(this.recipe.id, 'player') ? '材料不足'
-      : this.deps.craftingManager.getOutputDestination(this.recipe.id, 'player') === null ? '可用背包空间不足' : '加工失败';
-    let done = 0;
-    for (let i = 0; i < planned; i++) {
-      if (this.deps.craftingManager.craft(this.recipe.id, 'player', 'player')) done++;
-      else break;
-    }
-    if (done > 0) {
-      this.renderQuantityPanel();
-      this.refresh();
-      // ★ 通知宿主：其它加工模块的材料数量同步刷新（2026-09-14 修复）；
-      //   注意用 planned 判定部分成功（通知后数量窗会把 qtyValue 钳到剩余上限）
-      this.deps.onCrafted?.(this);
-      if (done < planned) {
-        window.alert(`${failureReason()}，已加工 ${done} 个`);
-      }
-    } else {
-      window.alert(failureReason());
-    }
+    const made = this.deps.craftingManager.craft(this.id, 'player', 'player', this.qtyValue);
+    this.deps.onCrafted?.(this);
+    if (!made && this.maxCraftable()) this.status.textContent = '加工未完成，材料和配额未扣除';
   }
 
   // ============================================================

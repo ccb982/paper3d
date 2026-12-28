@@ -8,6 +8,7 @@ import type { EntityBase } from '../entity/EntityBase';
 import type { QuickSlotView } from '../services/ui/QuickSlotPanel';
 
 export interface WorldUIState {
+  relays?: readonly { x: number; z: number; online: boolean }[];
   /** 玩家世界坐标（小地图用） */
   playerPosition: { x: number; z: number };
   /** 相机偏航角（小地图用） */

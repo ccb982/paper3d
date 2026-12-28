@@ -74,6 +74,7 @@ const MARKER_HIT_PX = 16;
 const EDGE_PAD = 16;
 
 export class MapPanel {
+  private relays?: import('../../core/WorldUIState').WorldUIState['relays'];
   readonly root: HTMLDivElement;
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
@@ -256,6 +257,7 @@ export class MapPanel {
     this.follow = true;
     this.dirty = true;
     this.root.style.display = 'flex';
+    this.root.classList.add('world-map-open');
     window.addEventListener('keydown', this.onKeyDown, true);
   }
 
@@ -266,6 +268,7 @@ export class MapPanel {
     this.dragging = false;
     this.dragMoved = false;
     this.root.style.display = 'none';
+    this.root.classList.remove('world-map-open');
     window.removeEventListener('keydown', this.onKeyDown, true);
   }
 
@@ -286,8 +289,10 @@ export class MapPanel {
     yaw: number,
     entities: EntityBase[],
     swarm?: { readonly x: Float32Array; readonly z: Float32Array; readonly count: number } | null,
+    relays?: import('../../core/WorldUIState').WorldUIState['relays'],
   ): void {
     if (!this.open_) return;
+    this.relays = relays;
     if (this.follow) {
       // ★ 跟随：只更新中心，**不再每帧置 dirty** —— 原先这里每帧 dirty=true，
       //   把下面的 0.12s 节流完全废掉，整幅重绘以 60Hz 空转（大地图掉到十几帧的主因）。
@@ -537,6 +542,14 @@ export class MapPanel {
         );
       }
     }
+    if (this.relays) for (const n of this.relays) {
+      const x = toX(n.x), y = toY(n.z);
+      if (x < 0 || y < 0 || x > CANVAS_W || y > CANVAS_H) continue;
+      const color = n.online ? '#66f5d5' : '#ffb340';
+      drawMarkerIcon(ctx,x,y,6,color,pulse);
+      const dist = Math.round(Math.hypot(n.x-px,n.z-pz));
+      this.drawLabel(ctx,(n.online ? '已接入' : '中继节点') + ' · ' + dist + 'm',x,y-18,color);
+    }
     for (let i = 0; i < this.markers.count; i++) {
       const m = this.markers.items[i];
       const dPx = (m.x - this.centerX) * this.scale;
@@ -564,7 +577,7 @@ export class MapPanel {
       `已探索 ${this.memory.exploredCount} 格　·　视野中心 (${fmt(this.centerX)}, ${fmt(this.centerZ)})`
       + `${this.follow ? '（跟随玩家）' : '（拖拽定位）'}　·　缩放 ${this.scale.toFixed(1)} 像素/米`
       + `　·　标记 ${this.markers.count} 个`
-      + '　·　左键点击=放置/删除标记（颜色取上方色块）　·　白=玩家 青=舰船 黄=NPC 红=敌人';
+      + '　·　左键增删标记　·　橙菱形=待维修　绿菱形=已接入　·　白=玩家 青=舰船 黄=NPC 红=敌人';
   }
 
   /** 地图上的小标签（深色描边保证压在任何地表色上都能读） */

@@ -136,6 +136,17 @@ export class ItemIconRegistry {
   /** ★ FTX 素材未加载完成时创建的占位 img（加载完成后自动替换 src，避免"开面板早=永远色块"） */
   private pendingFtxImgs = new Map<string, { img: HTMLImageElement; frameIndex: number }[]>();
 
+  /** 进入基地后立即打开科技树时，材料图标也可能还在异步解包。 */
+  private refreshPending(loaded: ReadonlyMap<string, unknown>): void {
+    for (const id of loaded.keys()) {
+      this.cache.delete(id);
+      for (const p of this.pendingFtxImgs.get(id) ?? []) {
+        try { p.img.src = this.getIcon(id, p.frameIndex).toDataURL(); } catch { /* 保持占位 */ }
+      }
+      this.pendingFtxImgs.delete(id);
+    }
+  }
+
   constructor(private itemManager: ItemManager) {
     // ★ 2026-11-14 进场黑屏优化（用户定调：先出主角，其余资源随后异步）：
     //   六区兄弟 / 采集物 / FTX 直绘图标三者都是「FTX 解码 + 逐像素合成 + toDataURL」，
@@ -143,24 +154,16 @@ export class ItemIconRegistry {
     //   统一推迟 400ms：首帧先出地形与主角，图标先显示色块兜底、加载完自动升级。
     setTimeout(() => {
       loadSixBrotherIcons()
-        .then((map) => { this.sixBrothers = map; })
+        .then((map) => { this.sixBrothers = map; this.refreshPending(map); })
         .catch((err) => console.warn('[ItemIconRegistry] 六区兄弟图标载入失败，回退色块:', err));
       loadGatherIcons()
-        .then((map) => { this.gatherIcons = map; this.cache.delete('herb'); this.cache.delete('flower'); this.cache.delete('wood'); this.cache.delete('berry'); })
+        .then((map) => { this.gatherIcons = map; this.refreshPending(map); })
         .catch((err) => console.warn('[ItemIconRegistry] 采集物图标载入失败，回退色块:', err));
       // ★ 18 份直绘 FTX 图标：模块级共享解包（多实例复用同一批 FtxAsset）
       loadSharedFtxIcons()
         .then((map) => {
           this.ftxAssets = map;
-          for (const id of map.keys()) this.cache.delete(id);
-          // ★ 升级早先创建的占位图标（背包面板可能在素材加载完成前就已渲染）
-          for (const [id, pending] of this.pendingFtxImgs) {
-            if (!map.has(id)) continue;
-            for (const p of pending) {
-              try { p.img.src = this.getIcon(id, p.frameIndex).toDataURL(); } catch { /* 保持占位 */ }
-            }
-          }
-          this.pendingFtxImgs.clear();
+          this.refreshPending(map);
         })
         .catch((err) => console.warn('[ItemIconRegistry] FTX 图标载入失败，回退色块:', err));
     }, 400);
@@ -233,7 +236,9 @@ export class ItemIconRegistry {
       if (live) return live;
     }
     // ★ FTX 图标素材未加载完成：先给色块占位，加载完成后自动替换 src
-    if (FTX_ICON_SOURCES[itemId] && !this.ftxAssets.has(itemId)) {
+    const waitingForMaterial = (!this.sixBrothers || !this.gatherIcons) && this.itemManager.getArchetype(itemId)?.type === 'material'
+      && !this.sixBrothers?.has(itemId) && !this.gatherIcons?.has(itemId);
+    if (waitingForMaterial || (FTX_ICON_SOURCES[itemId] && !this.ftxAssets.has(itemId))) {
       const img = document.createElement('img');
       img.src = this.makeFallbackCanvas(itemId).toDataURL();
       img.style.objectFit = 'contain';

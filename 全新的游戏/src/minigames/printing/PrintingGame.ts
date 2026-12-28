@@ -97,11 +97,14 @@ export class PrintingGame implements MiniGame {
       b.type='button';b.dataset.item=item.id;
       if(this.icons){const icon=this.icons.createIconElement(item.id);icon.classList.add('printing-item-icon');b.append(icon);}
       b.append(this.el('span','printing-item-name',item.name+' ×'+this.order.ownedCount(item.id)));
+      const { maximum, label } = this.order.printLimit(item.id);
+      if (label) b.append(this.el('small','',label));
+      b.disabled = maximum < 1;
       b.onclick=()=>{
         if(!this.order.choose(item.id))return;
         this.choices.hidden=true;this.box.hidden=false;this.materials=[];this.priceIndex=0;
         this.wheel=new PrintingWheel();
-        this.setWheel('quantity',[1,2,3,4,5,6].map(n=>({label:String(n),value:n})), '第一步 · 印刷数量');
+        this.setWheel('quantity',Array.from({length: 6},(_,i)=>i%maximum+1).map(n=>({label:String(n),value:n})), '第一步 · 印刷数量');
       };
       this.choices.append(b);
     }
@@ -161,6 +164,8 @@ export class PrintingGame implements MiniGame {
     const title=this.el('div','printing-order-title',this.order.itemId?this.name(this.order.itemId):'');
     this.info.append(this.el('div','printing-label','本次印刷'),title,
       this.el('div','printing-quantity',this.order.quantity?'× '+this.order.quantity:'数量待转'));
+    const label=this.order.itemId && this.order.printLimit(this.order.itemId).label;
+    if(label)this.info.append(this.el('small','',label));
     for(const id of this.materials){
       const price=this.order.prices.find(p=>p.itemId===id);
       const have=this.order.items.accessibleCount(id);
@@ -187,7 +192,7 @@ export class PrintingGame implements MiniGame {
     }
     else if(result==='short'||result==='invalid')this.showQuote();
     else if(result==='full'){
-      this.status.textContent='背包已满，未扣除任何材料。';
+      this.status.textContent='印刷入库失败。请检查背包空间和存档，材料与配额未扣除。';
       this.leave.textContent='告辞';this.leave.onclick=()=>this.finish('full');
       this.pay.disabled=true;
     }

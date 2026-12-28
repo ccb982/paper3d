@@ -72,6 +72,8 @@ export class CraftingOverlay {
   private modules: CraftModule[] = [];
   /** 当前打开数量窗的模块（保证单开） */
   private activeModule: CraftModule | null = null;
+  private techBar = document.createElement('div');
+  private balance = document.createElement('span');
 
   private onResize = (): void => {
     if (this.root.style.display === 'none') return;
@@ -83,6 +85,7 @@ export class CraftingOverlay {
     private craftingManager: CraftingManager,
     private itemManager: ItemManager,
     private iconRegistry: ItemIconRegistry,
+    openTech?: () => void,
   ) {
     this.root = document.createElement('div');
     this.root.id = 'crafting-overlay';
@@ -152,6 +155,20 @@ export class CraftingOverlay {
       style: 'position:absolute;top:14px;left:14px;z-index:300;',
     }));
 
+    this.techBar.style.cssText = 'position:absolute;top:14px;right:3%;display:flex;align-items:center;' +
+      'gap:16px;padding-left:15px;background:#101b28ee;color:#d6eff8;font:600 14px "Microsoft YaHei",sans-serif;';
+    this.techBar.append(this.balance);
+    if (openTech) {
+      const button = document.createElement('button');
+      button.style.cssText = 'border:0;background:#f5c46d;padding:9px 20px;cursor:pointer;font:inherit;color:#172434';
+      button.textContent = '舰船科技  ›';
+      button.onclick = openTech;
+      this.techBar.append(button);
+    } else {
+      this.techBar.style.padding = '9px 15px';
+      this.techBar.append('基地指挥室可改装');
+    }
+    this.root.append(this.techBar);
     window.addEventListener('resize', this.onResize);
   }
 
@@ -209,6 +226,8 @@ export class CraftingOverlay {
   // ============================================================
 
   private renderModuleList(): void {
+    this.closeAllQuantity();
+    this.balance.textContent = this.craftingManager.balances;
     const recipes = this.craftingManager.getAvailableRecipes(this.station);
     for (const m of this.modules) m.dispose();
     this.modules = [];
@@ -262,6 +281,7 @@ export class CraftingOverlay {
 
   /** ★ 任一模块加工完成：刷新全部模块材料数量（含当前打开的数量窗） */
   private refreshAllModules(): void {
+    this.balance.textContent = this.craftingManager.balances;
     for (const m of this.modules) m.refresh();
     this.activeModule?.refreshQuantity();
   }
@@ -334,6 +354,7 @@ export class CraftingOverlay {
     (globalThis as { setSettingsSuppressed?: (v: boolean) => void }).setSettingsSuppressed?.(true);
     // ★ 先显示 + 同步尺寸（背景/槽位按真实屏幕比例定位），再渲染配方模块
     this.root.style.display = 'block';
+    this.root.dataset.open = 'true';
     this.syncSize();
     this.renderModuleList();
     this.scrollEl.scrollTop = 0; // ★ 打开时回到顶部（方舟同款）
@@ -342,6 +363,7 @@ export class CraftingOverlay {
 
   hide(): void {
     this.root.style.display = 'none';
+    delete this.root.dataset.open;
     this.closeAllQuantity();
     this.stopTick();
     (globalThis as { setSettingsSuppressed?: (v: boolean) => void }).setSettingsSuppressed?.(false);

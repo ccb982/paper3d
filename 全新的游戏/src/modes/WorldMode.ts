@@ -13,6 +13,7 @@ import * as THREE from 'three';
 import type { IGameMode, IGameModeContext } from '../core/IGameMode';
 import type { GameSession } from '../core/Session';
 import { SaveSystem } from '../core/SaveSystem';
+import { RelayEncounter } from './world/RelayEncounter';
 import { FtxAsset } from '../vendor/player/FtxAsset';
 import { CombatItemController } from '../systems/itemPlayback/CombatItemController';
 import { allyPlaybackRegistry } from '../systems/itemPlayback/AllyPlayback';
@@ -251,6 +252,7 @@ export class WorldMode implements IGameMode {
    *    阶段每次赋值都必须跟一次 syncSceneBgm()（漏一处就有一段时间声音不对）。 */
   /** ★ 刷怪 / 波次 / LOD 升降格 / 威胁告警（2026-09-18 迁出 → systems/spawn/WorldSpawner） */
   private spawner!: WorldSpawner;
+  private relay?: RelayEncounter;
   private phase: 'sail' | 'explore' | 'interior' = 'sail';
   /**
    * ★ 当前环境（天空/云开关）：与 phase 绑定，由 `setPhase` 唯一维护。
@@ -854,7 +856,7 @@ export class WorldMode implements IGameMode {
     this.itemManager.setEffectUser(this.player);
     // ★ 弹药栏绑定到存档（基地背包页与战场共用同一份；旧存档由 SaveSystem.sanitize 补格）
     this.quickSlots = this.itemManager.getAmmoSlots();
-    this.craftingManager = new CraftingManager(ctx.session, this.itemManager);
+    this.craftingManager = new CraftingManager(ctx.session, this.itemManager, s => SaveSystem.save(s));
     this.interactionManager = new InteractionManager({
       session: ctx.session,
       itemManager: this.itemManager,
@@ -1050,6 +1052,8 @@ export class WorldMode implements IGameMode {
       ctx.session, this.itemManager, this.interactionManager, this.raster, spawn,
       this.pendingWorldState?.explored ?? null,
     );
+    if (!this.bossRun) this.relay = new RelayEncounter(ctx.scene, ctx.session, this.raster, this.spawner,
+      this.player, text => this.worldUIManager.showNotice(text, 5));
     // ★ 地图标记增删 → 世界状态立即落盘（永久化存储：不放 15s 窗口里赌）
     this.worldUIManager.onMapChanged = () => this.saveWorldStateNow();
     // ★ 属性面板实时数据源（含限时 buff/遗物变化的最终属性）
@@ -1444,12 +1448,14 @@ export class WorldMode implements IGameMode {
         this.bossEntity = null;
         this.spawner.onBossDefeated();
       }
-      this.rollEnemyDrops(enemy);
+      const raider = this.swarm.raidTarget(enemy.swarmUid);
+      if (!raider) this.rollEnemyDrops(enemy);
       const idx = this.enemies.indexOf(enemy);
       if (idx !== -1) this.enemies.splice(idx, 1);
       // ★ 步骤 9：实体阵亡 → uid 注销 + 小队注销（全灭才上报；单人只下调评分）
       this.spawner.forgetEntity(enemy);
       this.swarm.onEntityKilled(enemy.swarmUid);
+      if (raider) return;
       // ★ 遗物击杀时机管线（脏标记：击杀类属性遗物统一在本帧重算）
       if (this.session) {
         dispatchRelicEvent(this.session, RELIC_ITEM_CONFIG, 'onKill', {});
@@ -1555,13 +1561,17 @@ export class WorldMode implements IGameMode {
     const talking = this.dialogue?.isActive ?? false;
     // ★ 小游戏（校队检测 alignment_trial 等）运行中：鼠标归小游戏、世界输入不消费
     const miniGameRunning = isMiniGameRunning();
-    const uiLocked = inInterior || talking || miniGameRunning;
+    const repairing = this.relay?.busy;
+    const uiLocked = inInterior || talking || miniGameRunning || repairing;
+    if (this.phase === 'explore' && !this.shipDestroyed) {
+      this.relay?.scan(dt, this.ship.position, !uiLocked && !this.worldUIManager.hasModalOpen);
+    }
 
     // ★ Tab 打开/关闭背包（舰内同样可用）；Q 打开/关闭世界地图（读持久小地图表）——用户定 2026-09-30
-    if (!talking && !miniGameRunning && this.binding.consumeInventory()) {
+    if (this.binding.consumeInventory() && !repairing && !talking && !miniGameRunning) {
       this.worldUIManager.toggleInventory();
     }
-    if (!uiLocked && this.binding.consumeMap()) {
+    if (this.binding.consumeMap() && !uiLocked) {
       this.worldUIManager.toggleMapPanel();
     }
     const rosterPressed = this.binding.consumeAllyRoster();
@@ -1577,7 +1587,7 @@ export class WorldMode implements IGameMode {
     if (!uiLocked && !this.worldUIManager.isAllyRosterOpen && cancelUse) this.selectQuickSlot(0);
     // ★ 点按 Q 仍顺序切换（保留）
     // ★ F：航行期 = 停靠；探索期的消耗品请在背包（Tab）内点击使用
-    if (!uiLocked && this.binding.consumeUseItem() && this.phase === 'sail') {
+    if (this.binding.consumeUseItem() && !uiLocked && this.phase === 'sail') {
       this.requestDock(false);
     }
 
@@ -1612,7 +1622,8 @@ export class WorldMode implements IGameMode {
     }
     // ★ 按 F：就近 NPC / 途中访客对话 / 进舰内（仅降落后；飞行中不进）
     //   沿触发（**不能 held**：舱内 F 出舱后，若仍 held 会当帧再次进舱 → "按 F 又进舰船里"）
-    if (!uiLocked && this.binding.consumeInteract() && this.phase === 'explore' && !this.player.dead) {
+    if (this.binding.consumeInteract() && this.phase === 'explore' && !this.player.dead &&
+        !talking && !miniGameRunning && !this.worldUIManager.hasModalOpen && !this.relay?.interact()) {
       // ★ 炮台收回优先（2026-12-14）：站在炮台旁按 F = 收回背包（不误触进舰）
       const p1 = this.player.position;
       const nearTurret = this.nearestTurret(p1.x, p1.z, TURRET_RECALL_R);
@@ -1631,7 +1642,8 @@ export class WorldMode implements IGameMode {
       // ★ 炮台收回提示（仅探索期；每帧查找代价极小 —— 炮台数量个位数）
       const recallable = this.phase === 'explore' && !this.player.dead
         ? this.nearestTurret(p0.x, p0.z, TURRET_RECALL_R) : null;
-      if (talking || miniGameRunning) this.worldUIManager.setBoardPrompt(false);
+      if (talking || miniGameRunning || this.relay?.busy || this.worldUIManager.hasModalOpen) this.worldUIManager.setBoardPrompt(false);
+      else if (this.relay?.prompt) this.worldUIManager.setBoardPrompt(true, this.relay.prompt);
       else if (recallable) this.worldUIManager.setBoardPrompt(true, `收回${TURRET_CONFIG[recallable.kind].name}`);
       else if (this.nearbyNpc) this.worldUIManager.setBoardPrompt(true, `与${this.nearbyNpc.displayName}交谈`);
       else if (this.nearbyVisitor) this.worldUIManager.setBoardPrompt(true, `与${this.nearbyVisitor.displayName}交谈`);
@@ -1722,6 +1734,7 @@ export class WorldMode implements IGameMode {
       : this.cameraCtrl.worldYaw;
     // ★ 远层代理（35m 外敌人）：小地图/大地图与实体同口径播报（≤90m）
     uic.swarm = this.swarm.pool;
+    uic.relays = this.relay?.nodes;
     uic.playerStats.hp = this.player.hp;
     uic.playerStats.maxHp = queryFinalStats(this.player).maxHp;
     // ★ 舰船世界坐标（场景方位提示：角色离舰船很远时显示方向 + 距离）
@@ -1867,7 +1880,8 @@ export class WorldMode implements IGameMode {
     //   先于实体管线，保证本帧 syncRender 使用新位置。
     const _e0 = performance.now();
     // One input-frame snapshot for both companion focus and the later player action.
-    this.playerAim.beginFrame(this.camera,this.vis,this.phase==='explore'&&!this.player.dead&&!uiLocked&&!this.worldUIManager.isMapPanelOpen);
+    const handsFree = !repairing && !this.relay?.busy;
+    this.playerAim.beginFrame(this.camera,this.vis,this.phase==='explore'&&!this.player.dead&&!uiLocked&&handsFree&&!this.worldUIManager.isMapPanelOpen);
     if (this.drones.length > 0) {
       // ★ 祖宗共享流体：每帧只步进一次（有存活祖宗时），且 30Hz 节流省 GPU
       //   与图标动画器共用同一实例 → stepFluidShared 去重，全局每帧仅一次求解
@@ -1902,7 +1916,7 @@ export class WorldMode implements IGameMode {
 
     // ---- 实体管线驱动 ----
     const _e1 = performance.now();
-    if (this.phase === 'explore' && attackPressed && !this.player.dead) this.player.attack();
+    if (this.phase === 'explore' && handsFree && attackPressed && !this.player.dead) this.player.attack();
     if (this.phase === 'sail') {
       // ★ 航行期：实体管线全免（AI/物理/动画/渲染同步都不跑）——只推进舰船
       //   降落进近：位置/姿态由 landingStep 驱动（stepFlight 跳过）
@@ -1948,7 +1962,7 @@ export class WorldMode implements IGameMode {
       //   它必须读到**本帧**的可见性判据，否则会用到上一帧的裁剪结果（差一帧）。
       //   见下方「★★ 可见性裁决」段（cull → present）。
       if(this.phase==='explore')this.crystalFall.beginFrame(this.player);
-      this.entities.simulate(dt, input, this.cameraCtrl.getFrame());
+      this.entities.simulate(dt, handsFree ? input : this.relay!.idle, this.cameraCtrl.getFrame());
     }
     // ★ 玩家专属每帧管线：效果队列 → 属性脏刷新（基础+遗物+装备一次聚合）→ 复活倒计时
     this.playerPipeline.update(dt);
@@ -2098,7 +2112,7 @@ export class WorldMode implements IGameMode {
     // ---- 玩家发射（★ 默认攻击走原路径：不消耗弹药；弹药出池留待后续弹药武器接入） ----
     //    ★ 基础间隔 0.9s（2026-09-10 用户定调）× 攻速修正（装备/遗物 attackSpeed 点数）
     this.bulletCooldown -= dt;
-    if (this.phase === 'explore' && !this.player.dead && !talking
+    if (this.phase === 'explore' && handsFree && !this.player.dead && !talking
       && !this.worldUIManager.isMapPanelOpen && !this.worldUIManager.isAllyRosterOpen // ★ 地图上拖拽/点击不触发开火
       && this.bulletCooldown <= 0 && (input.held.attack || attackPressed)) {
       this.bulletCooldown = PLAYER_ATTACK_INTERVAL * 100 / (100 + queryFinalStats(this.player).attackSpeed);
@@ -2156,7 +2170,8 @@ export class WorldMode implements IGameMode {
       // ★ 祖宗弹推进（落地/寿命到 → 生成站桩祖宗）
       this.updateSentinelShots(dt);
       // ★ 治疗转伤害 proc（鱼生萌萌香/遥·幽隙栖萤）
-      this.updateHealProc();
+      if (handsFree) this.updateHealProc();
+      else this.player.healBuffer = 0;
       // ★ 死亡实例预热完成（队列空）→ 补一次全场景 program 预热：
       //   死亡材质是 die 前才第一次渲染的，晚于航行期那次 compileAsync ⇒ 不补就会在第一次死亡时现场编译。
       //   compileAsync 遍历 scene（含隐藏对象）、灯光取真实 scene ⇒ 键与实战一致。
@@ -2238,6 +2253,8 @@ export class WorldMode implements IGameMode {
     }
     // 所有物理步及游戏地形接触均完成后统一提交；同帧所有来源共用一个地形批次。
     this.chunks.flushBulletImpactBatch();
+    this.relay?.finishFrame(dt, this.phase === 'explore' && !this.shipDestroyed && !this.returning
+      && !talking && !miniGameRunning && !this.worldUIManager.hasModalOpen && (this.session?.ship.hp ?? 0) > 0);
 
     // ★ 性能细分落账（每帧覆写；main.ts HUD 读取）
     const _t7 = performance.now();
@@ -2305,6 +2322,8 @@ export class WorldMode implements IGameMode {
 
   /** 退出模式：完整清理所有私有资源 */
   exit(): void {
+    this.relay?.dispose();
+    this.relay = undefined;
     this.returnSequence?.dispose();
     this.returnSequence=null;
     this.returning=false;
@@ -2509,6 +2528,7 @@ export class WorldMode implements IGameMode {
   private cameraRay(){return gameCameraRay(this.camera!);}
 
   private firePlayerBullet(): void {
+    if (this.relay?.busy) return;
     // ★ 弹药槽里的消耗品：攻击键 = 使用（回血/增益等；用户定 2026-12-14）
     if (this.selectedQuickItem !== 'default' && this.itemManager) {
       const arch = this.itemManager.getArchetype(this.selectedQuickItem);
@@ -2909,7 +2929,7 @@ export class WorldMode implements IGameMode {
     const q = this.selectedQuickItem;
     const isTurret = q === 'hair_dryer' || q === 'washing_machine';
     const isDeploy = q === 'zuzong' || q === 'cover' || q === 'tumu_laojie' || isTurret || q===SPELL_WALL.itemId;
-    if (this.phase !== 'explore' || !isDeploy || this.player.dead || this.player.controlLocked
+    if (this.phase !== 'explore' || this.relay?.busy || !isDeploy || this.player.dead || this.player.controlLocked
       || !this.itemManager?.hasItem('player', q, 1)) {
       dp.hide();
       return;
@@ -3203,6 +3223,7 @@ export class WorldMode implements IGameMode {
   /** ★ 选格（点击 / 数字键 1-6；0 = 基础子弹）。
    *  点当前已选中的槽 = 取消选中（回基础子弹），因为基础子弹不占栏。 */
   private selectQuickSlot(index: number): void {
+    if (this.relay?.busy) return;
     if (index <= 0 || index > this.quickSlots.length) {
       this.selectedSlot = 0;
       this.selectedQuickItem = 'default';
@@ -4006,6 +4027,7 @@ export class WorldMode implements IGameMode {
    *   ★ 与 `shipDestroyed` 的冻结互不冲突：那条不是 phase 变化，单独维护。
    */
   private setPhase(next: 'sail' | 'explore' | 'interior'): void {
+    if (next !== 'explore') this.relay?.leave();
     this.crystalFall.reset();
     this.phase = next;
     if (next !== 'explore') this.deployPreview?.hide();
@@ -4221,7 +4243,7 @@ export class WorldMode implements IGameMode {
     this.returning=true;
     this.bomberBursts.clear();
     this.landingFire.clear();this.spellWalls.clear();
-    try{this.returnSequence=new DepartureSequence(null,'return');}
+    try{this.returnSequence=new DepartureSequence(null,'return',this.session?.ship?.techTree);}
     catch(err){console.warn('[WorldMode] 返航镜头不可用',err);this.finishReturnSequence();}
   }
   private finishReturnSequence(): void {

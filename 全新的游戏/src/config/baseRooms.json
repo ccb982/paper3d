@@ -32,10 +32,10 @@
   },
   "rooms": [
     { "id": "engineering", "name": "动力舱", "kind": "engineering", "label": "能源与环境循环" },
-    { "id": "control", "name": "指挥室", "kind": "placeholder", "label": "航行调度中枢" },
+    { "id": "control", "name": "指挥室", "kind": "placeholder", "label": "舰船科技与航行调度" },
     { "id": "storage", "name": "仓库", "kind": "placeholder", "label": "物资仓储区" },
     { "id": "workshop", "name": "加工站", "kind": "placeholder", "label": "合成与加工" },
-    { "id": "hydroponics", "name": "生态舱", "kind": "hydroponics", "label": "水培与生命维持" }
+    { "id": "hydroponics", "name": "生态舱", "kind": "hydroponics", "label": "武器配额与野外节点" }
   ],
   "shipRoom": {
     "id": "cockpit",

@@ -34,6 +34,7 @@ import { resolveDockSpawn } from '../../services/ship/DockResolver';
 import { damageShip, isShipDestroyed } from '../../systems/ship/ShipState';
 import { applyDamage } from '../../services/combat/DamagePipeline';
 import { RasterMap } from '../../services/map/RasterMap';
+import { PassTable } from '../swarm/nav/PassTable';
 import { ChunkManager } from '../../services/map/ChunkManager';
 import { LOD_MAX_DIST, VIS_BODY_H, type Visibility } from '../../services/visibility';
 import { BOSS_AI, type AIConfig } from '../../systems/ai/aiconfig';
@@ -727,6 +728,30 @@ export class WorldSpawner implements SwarmTierPort {
     return any;
   }
 
+  /** 仅事件生成。保留地形、兵种和在场总数检查；目标交给引擎发令。 */
+  private raidTable?: PassTable;
+  spawnRaider(id: string, x: number, z: number, target: { x: number; z: number }): boolean {
+    if (!this.raidTable) {
+      this.raidTable = new PassTable();
+      this.raidTable.build(this.deps.raster, target.x, target.z, 28);
+      this.deps.swarm.setRaidTable(this.raidTable);
+    }
+    if (!this.raidTable.reachable(x, z, target.x, target.z)) return false;
+    const def = this.deps.mobDefs.find(d => d.id === id && !d.elite && !d.isAir && !d.canBuild);
+    return !!def && this.spawnSingle(def, x, 0, z, -1, false, 0, target);
+  }
+
+  clearRaid(): void {
+    const swarm = this.deps.swarm;
+    for (const uid of [...swarm.raidMembers()]) {
+      const entity = this.entityByUid(uid);
+      if (entity) entity.retire('despawned');
+      else swarm.recycleByUid(uid);
+    }
+    this.raidTable = undefined;
+    swarm.setRaidTable();
+  }
+
   /** ★ 生成**单只**（精确编成/起飞回收名单重放用；不含窝散布） */
   spawnSingle(
     def: MobDef,
@@ -735,6 +760,7 @@ export class WorldSpawner implements SwarmTierPort {
     force = false,
     /** ★ 原始血量覆盖（用户定 2026-09-27：特殊兵种卡死重放要**原血量**）；≤0 = 用名册推算 */
     hpOverride = 0,
+    raid?: { x: number; z: number },
   ): boolean {
     if (!this.deps.scene || !this.deps.camera || this.deps.mobDefs.length === 0) return false;
     const mobIndex = this.deps.mobDefs.indexOf(def);
@@ -784,7 +810,7 @@ export class WorldSpawner implements SwarmTierPort {
       shotSpeed: stats.shotSpeed,
       shotLife: stats.shotLife,
       singleton: def.squadMode === 'singleton',
-    }, force);
+    }, force, raid);
     this.lastAgentIdx = idx;
     return idx >= 0;   // ★ 账本由引擎 spawn() 自增（唯一生成口）
   }

@@ -25,13 +25,14 @@ export function driveAgent(host: DriveHost, i: number, dt: number, now: number):
   const uid = p.swarmUid[i], air = p.isAir[i] === 1;
   const squad = host.squads.squadOf(uid);
   const state = squad && host.squadStateOf(squad.id);
+  const nav = host.nav.forOrder(state);
   // 驻守末段保留径向分离。此时队员正朝同一站位靠拢，持续向右让路会绕着队长旋转。
   const station = state?.execState === 'hold' && state.order.mission === 'garrison' && state.order.target;
   const near = station && (p.x[i]-station.x)**2+(p.z[i]-station.z)**2 <= 9;
   const t0 = entityPerf.enabled ? performance.now() : 0;
   host.grid.separation(p, i, _sep, !near);
   entityPerf.swarmSep += (entityPerf.enabled ? performance.now() : 0) - t0;
-  const plan = squad && state ? host.nav.movement(uid, air, p.x[i], p.z[i], squad, state, now) : null;
+  const plan = squad && state ? nav.movement(uid, air, p.x[i], p.z[i], squad, state, now) : null;
   const speed = l2ExecuteDirective(p, i, plan ?? null, now);
   if (plan || p.core[i].climbing) {
     const scale = host.areaMovementScale?.(p.x[i], p.y[i], p.z[i]) ?? 1;
@@ -47,22 +48,22 @@ export function driveAgent(host: DriveHost, i: number, dt: number, now: number):
       const step = p.stepAgent(i, dx / (d || 1), dz / (d || 1),
         p.core[i].climbing ? v : Math.min(v, d / subDt), subDt, now, plan?.goal.climb, plan?.goal.climbPt);
       const tx = Math.fround(x + step.dx), tz = Math.fround(z + step.dz);
-      if (!air && !host.nav.validLanding(x, z, tx, tz, plan?.goal)) {
+      if (!air && !nav.validLanding(x, z, tx, tz, plan?.goal)) {
         p.y[i] = y;
         break;
       }
       p.x[i] = tx; p.z[i] = tz;
       if (step.dx || step.dz) p.yaw[i] = Math.atan2(step.dx, step.dz);
       if (step.landed) {
-        host.nav.dropMemberRoute(uid);
-        if (squad?.leaderUid === uid) host.nav.forceRepath(squad.id);
+        nav.dropMemberRoute(uid);
+        if (squad?.leaderUid === uid) nav.forceRepath(squad.id);
         break;
       }
       if (!step.dx && !step.dz && !step.climbing) break;
     }
   }
   // 攀爬承诺期间由坡道控制法向推进与横向回中，邻兵分离不能把单位挤出已认领的坡带。
-  if (!p.core[i].climbing && (_sep.x || _sep.z) && (air || host.nav.validLanding(p.x[i], p.z[i],
+  if (!p.core[i].climbing && (_sep.x || _sep.z) && (air || nav.validLanding(p.x[i], p.z[i],
     Math.fround(p.x[i] + _sep.x), Math.fround(p.z[i] + _sep.z), undefined, !!near))) {
     p.shiftAgent(i, _sep.x, _sep.z);
   }

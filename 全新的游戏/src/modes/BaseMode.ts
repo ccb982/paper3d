@@ -20,6 +20,9 @@ import { SaveSystem } from '../core/SaveSystem';
 import { eventBus } from '../core/EventBus';
 import { ItemManager } from '../systems/inventory/ItemManager';
 import { CraftingManager } from '../systems/inventory/CraftingManager';
+import { ShipTech } from '../systems/ship/ShipTech';
+import { ShipTechOverlay } from '../ui/base/ShipTechOverlay';
+import { EcologyPanel } from '../ui/base/EcologyPanel';
 import { ItemIconRegistry } from '../services/item/ItemIconRegistry';
 import { InteractionManager } from '../systems/interaction/InteractionManager';
 import { ShipUIManager } from '../ui/base/ShipUIManager';
@@ -73,6 +76,8 @@ export class BaseMode implements IGameMode {
 
   // ★ 加工台覆盖层（基地入口：编队面板 → 合成台）
   private craftingOverlay: CraftingOverlay | null = null;
+  private techOverlay: ShipTechOverlay | null = null;
+  private ecology: EcologyPanel | null = null;
 
   // ★ 基地内部 3D 剖切空间（固定侧视；返回后的界面）与主按钮
   private baseScene: BaseScene | null = null;
@@ -114,7 +119,7 @@ export class BaseMode implements IGameMode {
 
     // ① 初始化业务逻辑层（共享模块）
     this.itemManager = new ItemManager(ctx.session, { baseAvailable: true });
-    this.craftingManager = new CraftingManager(ctx.session, this.itemManager);
+    this.craftingManager = new CraftingManager(ctx.session, this.itemManager, s => SaveSystem.save(s));
     this.iconRegistry = new ItemIconRegistry(this.itemManager);
     this.interactionManager = new InteractionManager({
       session: ctx.session,
@@ -151,6 +156,10 @@ export class BaseMode implements IGameMode {
     this.roomFx = new RoomPostFx();
     // ★ 加工台入口（2026-09-12 用户定调）：走到"加工站"房间按 F（原编队面板入口已移除）
     this.baseScene.onCraftStation(() => this.uiManager.openCrafting('ship'));
+    this.techOverlay = new ShipTechOverlay(new ShipTech(ctx.session, this.itemManager), this.iconRegistry);
+    this.baseScene.onRoomStation('control', '舰船科技', () => this.techOverlay?.show());
+    this.ecology = new EcologyPanel(ctx.session, () => this.uiManager.openCrafting('ship'));
+    this.baseScene.onRoomStation('hydroponics', '生态舱 · 武器配额', () => this.ecology?.show());
     // ★ UI 遮挡：抽卡页/加工台/背包等任何覆盖层打开时，不绘制加工站提示且 F 不响应
     this.baseScene.setUiBlocking(() => this.isUiBlocking());
     this.baseScene.setUiPointerBlocking((x,y)=>this.mainButtons?.isButtonAt(x,y)??false);
@@ -200,6 +209,10 @@ export class BaseMode implements IGameMode {
       this.craftingManager,
       this.itemManager,
       this.iconRegistry,
+      () => {
+        this.craftingOverlay?.hide();
+        this.techOverlay?.show(() => this.craftingOverlay?.show());
+      },
     );
     this.craftingOverlay.load().then(() => {
       this.uiManager.setCraftingOverlay(this.craftingOverlay!);
@@ -228,6 +241,10 @@ export class BaseMode implements IGameMode {
     this.gachaOverlay?.dispose();
 
     // ③ 销毁加工台覆盖层
+    this.techOverlay?.dispose();
+    this.ecology?.hide();
+    this.ecology = null;
+    this.techOverlay = null;
     this.craftingOverlay?.dispose();
     this.craftingOverlay = null;
 
@@ -279,6 +296,7 @@ export class BaseMode implements IGameMode {
   /** 是否有 UI 遮挡（模态面板 / 抽卡 / 加工台 / 全屏背包页 / 对话） */
   private isUiBlocking(): boolean {
     if(this.departing)return true;
+    if (this.techOverlay?.isOpen || this.ecology?.isOpen) return true;
     if (this.uiManager?.hasModalOpen) return true;
     if (this.uiManager?.craftingOpen) return true;   // ★ 改查 ShipUIManager 的加工台实例
     if (this.craftingOverlay?.isOpen()) return true; // 兜底：本地另建的那份
@@ -301,6 +319,7 @@ export class BaseMode implements IGameMode {
 
   render(): void {
     if(this.departure && this.renderer){this.departure.render(this.renderer);return;}
+    if (this.techOverlay?.isOpen && this.renderer) { this.techOverlay.render(this.renderer); return; }
     if (this.scene && this.camera && this.renderer) {
       // ★ 场景照旧直渲（材质色彩空间 / 立绘深度关系零改动），随后叠暗角
       this.renderer.render(this.scene, this.camera);
@@ -324,7 +343,7 @@ export class BaseMode implements IGameMode {
     const backdrop=this.baseScene?.getDepartureBackdrop();
     if(backdrop && this.renderer){
       try{
-        this.departure=new DepartureSequence(backdrop);
+        this.departure=new DepartureSequence(backdrop, 'outbound', this.session.ship?.techTree);
         (globalThis as { setSettingsSuppressed?: (v:boolean)=>void }).setSettingsSuppressed?.(true);
         return;
       }catch(err){console.warn('[BaseMode] 出击镜头不可用，直接进入战场',err);}

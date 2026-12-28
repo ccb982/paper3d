@@ -168,6 +168,7 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
         const cv = cores.viewOf(sq.id);
         out.push({
           id: sq.id, leaderUid: sq.leaderUid, role, x: lx, z: lz,
+            raid: swarm.raidTarget(sq.leaderUid),
           doctrine: def?.tactics?.engine, suicide: sq.suicide, singleton: sq.singleton, elite: def?.elite,
           speed: def && statsOf(def).speed, range: def && statsOf(def).range,
           alive: sq.members.size, full: sq.members.size + sq.casualties,

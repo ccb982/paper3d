@@ -1,10 +1,11 @@
 // ============================================================
 // SaveSystem.ts —— 存档系统
-// 触发时机：① 返回舰船 ② 抽卡后
+// 触发时机：返回舰船、抽卡、科技改装与加工等安全点
 // 存储介质：localStorage（Web）/ 后续可替换为 Adapter
 // ============================================================
 
 import type { GameSession, InventoryGrid } from './Session';
+import { initialProduction } from './Production';
 import { AMMO_SLOT_COUNT } from './Session';
 import { RELIC_ITEM_CONFIG } from '../config/relics';
 
@@ -16,9 +17,12 @@ export const SaveSystem = {
    *   ★ 2026-09-11 拆分职责：唯一副作用 = 刷新 `meta.lastSavedAt`（存档时间元数据）。
    *   需要"零副作用纯写入"的调用方请改用 `write()`（自行决定时间戳）。
    */
-  save(session: GameSession): void {
+  save(session: GameSession): boolean {
+    const before = session.meta.lastSavedAt;
     this.touch(session);
-    this.write(session);
+    if (this.write(session)) return true;
+    session.meta.lastSavedAt = before;
+    return false;
   },
 
   /** ★ 刷新存档时间戳（独立职责，不写存储；如需显式控制保存时间可单独调用） */
@@ -27,12 +31,14 @@ export const SaveSystem = {
   },
 
   /** ★ 纯写入：不修改 session 任何字段（时间戳由调用方自行 touch） */
-  write(session: GameSession): void {
+  write(session: GameSession): boolean {
     try {
       const json = JSON.stringify(session);
       localStorage.setItem(STORAGE_KEY, json);
+      return true;
     } catch (e) {
       console.error('[存档] 保存失败:', e);
+      return false;
     }
   },
 
@@ -67,6 +73,12 @@ export const SaveSystem = {
    *   幂等：修正后存档里不再有遗物格，下次读取无操作。
    */
   sanitize(session: GameSession): void {
+    // 旧档只补结构。已存舰体数值、仓库行数和当日余额不重放升级。
+    if (session.ship) {
+      const ids = session.ship.techTree;
+      session.ship.techTree = Array.isArray(ids) ? [...new Set(ids.filter(id => typeof id === 'string'))] : [];
+    }
+    session.production = initialProduction(session.meta.day, session.production);
     // ★ 弹药栏补格（2026-12-14）：旧存档没有 player.ammoSlots → 补成 AMMO_SLOT_COUNT 个空槽
     if (session.player) {
       const p = session.player;

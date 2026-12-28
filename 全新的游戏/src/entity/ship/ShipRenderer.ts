@@ -15,6 +15,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FxRendererBase } from '../../services/render/FxRendererBase';
 import { buildProceduralShip, disposeObject, SHIP_LENGTH, type ProceduralShip } from './proceduralShip';
 import travelConfig from '../../config/travel.json';
+import { buildShipRefits } from './ShipRefits';
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 
@@ -31,7 +32,9 @@ export class ShipRenderer extends FxRendererBase {
   private readonly nozzleBase = new THREE.Color(0x8fdcff);
   private disposed = false;
 
-  constructor(scene: THREE.Scene, modelScale = MODEL_SCALE) {
+  private refits: THREE.Group | null = null;
+
+  constructor(scene: THREE.Scene, modelScale = MODEL_SCALE, installed: readonly string[] = []) {
     super();
     const g = new THREE.Group();
     g.rotation.order = 'YXZ';
@@ -43,9 +46,20 @@ export class ShipRenderer extends FxRendererBase {
     // ① 程序化兜底（立即可见）
     this.procedural = buildProceduralShip();
     g.add(this.procedural.group);
+    this.setRefits(installed);
 
     // ② 尝试美术模型（drop-in 替换）
     this.loadGltf();
+  }
+
+  /** 切换预览只替换外挂，不重新生成舰体贴图或请求模型。 */
+  setRefits(installed: readonly string[], preview?: string): void {
+    if (this.refits) {
+      this.group.remove(this.refits);
+      disposeObject(this.refits);
+    }
+    this.refits = buildShipRefits(installed, preview);
+    this.group.add(this.refits);
   }
 
   /** ★ 飞行姿态（YXZ：先航向、再俯仰、后滚转） */
@@ -114,6 +128,7 @@ export class ShipRenderer extends FxRendererBase {
   override dispose(): void {
     this.disposed = true;
     disposeObject(this.group);
+    this.refits = null;
     this.group.parent?.remove(this.group);
     this.procedural = null;
     this.mesh = null;

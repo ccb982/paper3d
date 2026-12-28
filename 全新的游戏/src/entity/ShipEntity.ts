@@ -122,7 +122,7 @@ export class ShipEntity extends EntityBase {
   }
 
   protected override createRenderer(scene: THREE.Scene): FxRendererBase {
-    return new ShipRenderer(scene);
+    return new ShipRenderer(scene, undefined, this.session.ship.techTree);
   }
 
   override get minimapInfo(): { kind: string; moving: boolean } {

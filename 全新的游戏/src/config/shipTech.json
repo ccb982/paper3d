@@ -1,0 +1,47 @@
+{
+  "utilityPerDay": 2,
+  "nodes": [
+    {
+      "id": "keel", "name": "龙骨加固", "branch": "舰体", "requires": null,
+      "description": "在舰脊两侧增加承重梁，支撑后续舱段与外挂设备。",
+      "cost": [{ "itemId": "raw_rock", "count": 1 }, { "itemId": "iron_grain", "count": 1 }],
+      "effect": { "maxHp": 200 }, "recipes": []
+    },
+    {
+      "id": "foundry", "name": "工程预制舱", "branch": "制造", "requires": "keel",
+      "description": "加装双侧预制舱，可在加工台制造带射击孔的城墙。安装时获得首批功能配额。",
+      "cost": [{ "itemId": "wood", "count": 6 }, { "itemId": "raw_rock", "count": 8 }],
+      "effect": { "utility": true }, "recipes": ["cover"]
+    },
+    {
+      "id": "assembly", "name": "精密装配线", "branch": "制造", "requires": "foundry",
+      "description": "在舰岛上方架设精密校准台，可在加工台制造高速载具。",
+      "cost": [{ "itemId": "iron_grain", "count": 12 }, { "itemId": "device", "count": 3 }, { "itemId": "ketone", "count": 2 }],
+      "effect": {}, "recipes": ["yuandeng"]
+    },
+    {
+      "id": "plating", "name": "复合装甲", "branch": "防护", "requires": "keel",
+      "description": "舰艏两侧覆盖分段式装甲。护盾耗尽后，每次命中对舰体造成的伤害进一步降低。",
+      "cost": [{ "itemId": "raw_rock", "count": 12 }, { "itemId": "iron_grain", "count": 6 }],
+      "effect": { "armor": 3 }, "recipes": []
+    },
+    {
+      "id": "shield", "name": "护盾阵列", "branch": "防护", "requires": "plating",
+      "description": "两端翼尖安装护盾发生器。安装后立即充能，此后每次返航进入新的一天时自动充满。",
+      "cost": [{ "itemId": "device", "count": 4 }, { "itemId": "ketone", "count": 5 }, { "itemId": "iron_grain", "count": 18 }],
+      "effect": { "shield": 350 }, "recipes": []
+    },
+    {
+      "id": "cargo", "name": "扩展货舱", "branch": "远航", "requires": "keel",
+      "description": "在两侧引擎外加挂密封货箱，扩充飞船仓库。原有物资保留在原位。",
+      "cost": [{ "itemId": "wood", "count": 10 }, { "itemId": "polyester", "count": 3 }],
+      "effect": { "cargoRows": 2 }, "recipes": []
+    },
+    {
+      "id": "tanks", "name": "远航油箱", "branch": "远航", "requires": "cargo",
+      "description": "在主翼加挂两具副油箱，延长可用航时。每日出击时按新容量加满燃油。",
+      "cost": [{ "itemId": "iron_grain", "count": 15 }, { "itemId": "polyester", "count": 6 }, { "itemId": "device", "count": 3 }],
+      "effect": { "fuelMax": 30 }, "recipes": []
+    }
+  ]
+}

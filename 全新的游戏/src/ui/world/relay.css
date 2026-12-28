@@ -1,0 +1,8 @@
+body:has(> .relay-repair, .world-map-open) #performance-hud {visibility:hidden}
+.relay-repair {
+  position:fixed; z-index:66; left:50%; transform:translateX(-50%); bottom:8%;
+  background:#081722ed; color:white; font:14px/1.6 "Microsoft YaHei",sans-serif; padding:10px 16px;
+  border-left:3px solid #ffb756; pointer-events:none; width:min(330px,70vw); text-align:center;
+}
+@media(max-width:1200px) {.relay-repair {left:65%;bottom:13%;width:min(315px,46vw)}}
+@media(max-width:670px) {.relay-repair {left:50%;bottom:10px;width:80vw;font-size:12px}}

@@ -1,0 +1,121 @@
+import { createEmptyGrid, type GameSession } from '../../core/Session';
+import { SaveSystem } from '../../core/SaveSystem';
+import { dailyWeaponLimit } from '../../core/Production';
+import { eventBus } from '../../core/EventBus';
+import type { ItemManager } from '../inventory/ItemManager';
+import config from '../../config/shipTech.json';
+import recipes from '../../config/craftRecipes.json';
+
+export interface TechNode {
+  id: string;
+  name: string;
+  branch: string;
+  requires: string | null;
+  description: string;
+  cost: { itemId: string; count: number }[];
+  effect: {
+    maxHp?: number;
+    armor?: number;
+    shield?: number;
+    cargoRows?: number;
+    fuelMax?: number;
+    utility?: boolean;
+  };
+  recipes: string[];
+}
+
+export const SHIP_TECH: readonly TechNode[] = config.nodes;
+const byId = new Map(SHIP_TECH.map(node => [node.id, node]));
+const byRecipe = new Map<string, TechNode>();
+const tiers = new Map<string, number>();
+for (const node of SHIP_TECH) {
+  // 配置按父节点在前排列，循环、悬空前置和重复配方不能静默放行。
+  if (tiers.has(node.id) || (node.requires && !tiers.has(node.requires))) {
+    throw new Error('舰船科技前置配置错误 ' + node.id);
+  }
+  tiers.set(node.id, node.requires ? tiers.get(node.requires)! + 1 : 1);
+  for (const id of node.recipes) {
+    if (byRecipe.has(id) || !recipes.recipes.some(r => r.id === id)) throw new Error('舰船配方配置错误 ' + id);
+    byRecipe.set(id, node);
+  }
+}
+export function recipeTech(id: string): TechNode | undefined { return byRecipe.get(id); }
+
+/** 仅在基地安全点结算。旧档当天不补发，跨落点和同日重读不会重新充能。 */
+export function settleShipDay(session: GameSession): void {
+  const { ship, production, meta } = session;
+  if (meta.day <= production.settledDay) return;
+  production.issued = dailyWeaponLimit(production);
+  production.weapon += production.issued;
+  for (const node of SHIP_TECH) {
+    if (!ship.techTree.includes(node.id)) continue;
+    if (node.effect.utility) production.utility += config.utilityPerDay;
+    if (node.effect.shield) ship.shield = Math.max(ship.shield, node.effect.shield);
+  }
+  production.settledDay = meta.day;
+}
+
+export class ShipTech {
+  constructor(private session: GameSession, private items: ItemManager) {}
+
+  get installed(): readonly string[] { return this.session.ship.techTree; }
+  get balance(): number { return this.session.production.utility; }
+  get daily(): number { return config.utilityPerDay; }
+  get stats() {
+    const { ship, inventories } = this.session;
+    return {
+      maxHp: ship.maxHp, armor: ship.armor, shield: ship.shield, fuelMax: ship.fuelMax,
+      cargo: inventories.ship.reduce((n, row) => n + row.length, 0),
+    };
+  }
+
+  /** 等级按最深一阶计算，具体配方和改装仍逐项检查本支线前置。 */
+  get level(): number {
+    return 1 + Math.max(0, ...this.installed.map(id => tiers.get(id) ?? 0));
+  }
+
+  inspect(node: TechNode) {
+    const installed = this.installed.includes(node.id);
+    const parent = node.requires ? byId.get(node.requires) : undefined;
+    const tier = tiers.get(node.id)!;
+    const locked = this.level < tier || (node.requires !== null && !this.installed.includes(node.requires));
+    const cost = node.cost.map(c => ({
+      ...c, name: this.items.getArchetype(c.itemId)?.name ?? c.itemId,
+      have: this.items.accessibleCount(c.itemId),
+    }));
+    const missing = cost.some(c => c.have < c.count);
+    const reason = installed ? '已安装' : !this.items.baseAvailable ? '请返回基地'
+      : locked ? '需先安装' + (parent?.name ?? '前置科技') : missing ? '材料不足' : '';
+    const unlocks = recipes.recipes.filter(r => node.recipes.includes(r.id));
+    const cargoSlots = (node.effect.cargoRows ?? 0) * this.session.inventories.ship[0].length;
+    return { installed, parent, tier, locked, cost, missing, reason, unlocks, cargoSlots };
+  }
+
+  /** 支付、改装和存盘为一次提交。先保存候选舰体，成功后原位更新现有引用。 */
+  install(id: string): { ok: boolean; message: string } {
+    const node = byId.get(id);
+    if (!node) return { ok: false, message: '未知科技' };
+    const { reason } = this.inspect(node);
+    if (reason) return { ok: false, message: reason };
+
+    const { ship, production, inventories } = this.session;
+    const result = this.items.withMaterialPayment(node.cost, () => {
+      const next = { ...ship, techTree: [...ship.techTree, id] };
+      const ledger = { ...production };
+      const e = node.effect;
+      if (e.maxHp) { next.maxHp += e.maxHp; next.hp += e.maxHp; }
+      if (e.armor) next.armor += e.armor;
+      if (e.fuelMax) { next.fuelMax += e.fuelMax; next.fuel += e.fuelMax; }
+      if (e.shield) next.shield = Math.max(next.shield, e.shield);
+      if (e.cargoRows) inventories.ship.push(...createEmptyGrid(e.cargoRows, inventories.ship[0].length));
+      if (e.utility) ledger.utility += config.utilityPerDay;
+      if (!SaveSystem.save({ ...this.session, ship: next, production: ledger })) return null;
+      Object.assign(ship, next);
+      Object.assign(production, ledger);
+      return true;
+    });
+    if (!result) return { ok: false, message: '改装未保存，材料已退回' };
+    eventBus.emit('tech_unlock', { nodeId: id });
+    return { ok: true, message: node.name + '已安装' };
+  }
+}

@@ -81,6 +81,7 @@
     {
       "id": "yuandeng",
       "name": "逻各斯的圆凳",
+      "utilityPerItem": 2,
       "inputs": [
         {
           "itemId": "iron_grain",
@@ -96,6 +97,19 @@
         "count": 1
       },
       "station": "ship"
+    },
+    {
+      "id": "cover",
+      "name": "城墙",
+      "utilityPerItem": 1,
+      "inputs": [
+        { "itemId": "raw_rock", "count": 6 },
+        { "itemId": "wood", "count": 4 },
+        { "itemId": "iron_grain", "count": 2 }
+      ],
+      "output": { "itemId": "cover", "count": 1 },
+      "station": "ship",
+      "sort": 262
     },
     {
       "id": "sugar",

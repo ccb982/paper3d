@@ -244,21 +244,32 @@ export class ItemManager {
     return this.withMaterialPayment(cost, () => true) === true;
   }
 
-  private withMaterialPayment<T>(cost: readonly {itemId: string; count: number}[], commit: () => T|null): T|null {
+  get baseAvailable(): boolean { return !!this.storageAccess.baseAvailable; }
+
+  /** 同步事务。回调返回 null 时恢复扣款和入库，包括回调追加的仓库行。
+   * 加工保留原有三层统计和基地优先扣料顺序，改装与交易只访问当前可用库存。 */
+  withMaterialPayment<T>(
+    cost: readonly {itemId: string; count: number}[], commit: () => T|null,
+    policy: 'accessible' | 'craft' | 'print' = 'accessible',
+  ): T|null {
     const totals = new Map<string, number>();
     for (const c of cost) {
       if (!this.isMaterial(c.itemId) || !Number.isSafeInteger(c.count) || c.count <= 0) return null;
       totals.set(c.itemId, (totals.get(c.itemId) ?? 0) + c.count);
     }
-    if ([...totals].some(([id, n]) => !Number.isSafeInteger(n) || this.accessibleCount(id) < n)) return null;
-    const layers = this.paymentLayers();
-    const snapshots = layers.map(layer => ({
+    const layers: readonly InventoryLayer[] = policy === 'craft' ? ['base', 'ship', 'player'] : this.paymentLayers();
+    if ([...totals].some(([id, n]) => !Number.isSafeInteger(n) ||
+        layers.reduce((sum, layer) => sum + this.countItem(layer, id), 0) < n)) return null;
+    // 印刷仍按 NPC 路径入库，回滚范围包含可接收成品但不能参与支付的仓库。
+    const affected: readonly InventoryLayer[] = policy === 'print' ? ['ship', 'player', 'base'] : layers;
+    const snapshots = affected.map(layer => ({
       grid: this.session.inventories[layer],
       rows: this.session.inventories[layer].map(row => row.map(cell => cell ? {...cell} : null)),
     }));
     const rollback = () => {
-      for (const {grid, rows} of snapshots) for (let r = 0; r < rows.length; r++) {
-        grid[r].splice(0, grid[r].length, ...rows[r]);
+      for (const {grid, rows} of snapshots) {
+        grid.length = rows.length;
+        for (let r = 0; r < rows.length; r++) grid[r].splice(0, grid[r].length, ...rows[r]);
       }
       return null;
     };

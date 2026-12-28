@@ -44,6 +44,7 @@ import { setGameRenderer, applyShaderDebug } from './services/render/GameRendere
 import { getDroneIconAnimator } from './services/item/DroneIcon';
 import { ItemIconRegistry, registerAssetIconSource, registerDynamicIcon } from './services/item/ItemIconRegistry';
 import { ItemManager } from './systems/inventory/ItemManager';
+import { settleShipDay } from './systems/ship/ShipTech';
 import { relicGrantsFor, dispatchRelicEvent } from './core/RelicEffects';
 import { RELIC_ITEM_CONFIG } from './config/relics';
 // ★ 敌军名册（唯一真源）：加载与 mobDefs 派生都从它遍历
@@ -1204,8 +1205,8 @@ function enterBaseMode(
   settingsAllowed = true;       // ★ 仅基地模式提供设置入口（左上角齿轮）
   applySettingsVisible();
 
-  // 2. 保存存档
   if (currentSession) {
+    settleShipDay(currentSession);
     SaveSystem.save(currentSession);
   }
 

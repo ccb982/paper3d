@@ -179,10 +179,8 @@ export class BaseScene {
   private feetY = 0;
 
   // ---- 交互站（F 触发；基地 = 加工站 + 事件角色，舰内 = 事件角色 + 按钮条） ----
-  /** 加工站房间的本地 x（onCraftStation 默认站点用） */
-  private craftBayX: number | null = null;
-  /** 加工站回调（与事件站点合并进交互站列表） */
-  private craftCb: (() => void) | null = null;
+  private roomCenters = new Map<string, number>();
+  private roomStations = new Map<string, BaseStation>();
   /** ★ 事件站点（对话/事件模块注入：BaseMode/WorldMode 装配） */
   private eventStations: BaseStation[] = [];
   private stations: BaseStation[] = [];
@@ -343,10 +341,16 @@ export class BaseScene {
     this.activeStation = null;
   }
 
-  /** 加工站交互回调（BaseMode 注入：打开加工台覆盖层） */
-  onCraftStation(cb: () => void): void {
-    this.craftCb = cb;
+  /** 基地整间房交互，使用房间实际布局，访客刷新后仍然有效。 */
+  onRoomStation(room: string, label: string, cb: () => void): void {
+    const x = this.roomCenters.get(room);
+    if (x === undefined) return;
+    this.roomStations.set(room, { x, z: 0, rx: ROOM_W / 2 - .5, rz: 1e9, label, cb });
     this.rebuildStations();
+  }
+
+  onCraftStation(cb: () => void): void {
+    this.onRoomStation('workshop', '打开加工台', cb);
   }
 
   /** ★ 事件站点（对话/事件模块注入；与加工站合并） */
@@ -406,20 +410,9 @@ export class BaseScene {
     }
   }
 
-  /** 合并加工站 + 事件站点 → 生效交互站列表 */
+  /** 事件站点在前，保留靠近访客时的对话入口。 */
   private rebuildStations(): void {
-    const list: BaseStation[] = [...this.eventStations];
-    if (this.craftCb) {
-      // ★ 触发区 = 加工站【整间房】（进房间就一直显示提示/可按 F；用户定调）
-      //   房间按 x 分间 → rx 限房间半宽、z 不限；UI 打开时提示由 updateInput 隐藏
-      list.push({
-        x: this.craftBayX ?? 0, z: 0,
-        rx: ROOM_W / 2 - 0.5, rz: 1e9,
-        label: '打开加工台',
-        cb: this.craftCb,
-      });
-    }
-    this.setStations(list);
+    this.setStations([...this.eventStations, ...this.roomStations.values()]);
   }
 
   /** ★ 交互提示/触发按键名（**默认 F，基地与舰内一律 F**）。
@@ -787,6 +780,7 @@ export class BaseScene {
     for (let i = 0; i < defs.length; i++) {
       const bay = new THREE.Group();
       bay.position.x = this.bays[i];
+      this.roomCenters.set(defs[i].id, bay.position.x);
       this.root.add(bay);
       const addIn: AddFn = (geo, mat, px, py, pz, rx = 0, ry = 0, rz = 0): THREE.Mesh => {
         const m = new THREE.Mesh(geo, mat);
@@ -807,10 +801,7 @@ export class BaseScene {
       else if (defs[i].id === 'hydroponics') decorateHydroponics(addIn, mats, facilityAnim);
       else if (defs[i].id === 'control') decorateControl(addIn, mats, anim, click);
       else if (defs[i].id === 'storage') decorateStorage(addIn, mats, anim, kinetic);
-      else if (defs[i].id === 'workshop') {
-        decorateWorkshop(addIn, mats, anim);
-        this.craftBayX = this.bays[i]; // ★ 加工站房间（进房间就显示"打开加工台"提示）
-      } else if (defs[i].id === 'cockpit') decorateCockpit(addIn, mats, anim);
+      else if (defs[i].id === 'cockpit') decorateCockpit(addIn, mats, anim);
       else decorateWorkshop(addIn, mats, anim);
       const plate = this.makeNameplate(defs[i].name, defs[i].label, isShip ? undefined : i);
       addIn(new THREE.PlaneGeometry(isShip ? 5.4 : 6.8, 1.5), plate, 0, isShip ? ROOM_H * 0.58 : 6.35, -ROOM_D / 2 + 0.14);
@@ -1058,6 +1049,10 @@ export class BaseScene {
     //   UI 遮挡期不响应，避免叠层里再开。
     if (k === this.promptKey && this.activeStation && !(this.uiBlocking?.() ?? false)) {
       this.activeStation.cb();
+      if (this.uiBlocking?.()) {
+        this.promptShown = false;
+        this.promptEl.style.display = 'none';
+      }
     }
   };
 

@@ -6,6 +6,7 @@
 
 // 六区兄弟 = 六种基础合成材料（开荒种子用）
 import { SIX_BROTHER_MATERIAL_IDS } from '../config/sixBrothers';
+import { initialProduction, type Production } from './Production';
 import { relicEffectRegistry, eachOwnedRelic, type RelicEffectConfig, type RelicStatAccumulator } from './RelicEffects';
 
 // ============================================================
@@ -77,7 +78,7 @@ export interface GameSession {
   // ----- ③ ★ 三层背包（L4 队友背包已移除 2026-09-09） -----
   inventories: {
     base: InventoryGrid;        // L1: 舰船基地仓库（30×30）
-    ship: InventoryGrid;        // L2: 探索飞船仓库（8×10）
+    ship: InventoryGrid;        // L2: 探索飞船仓库（初始 8×10，扩展货舱追加行）
     player: InventoryGrid;      // L3: 玩家自身背包（4×6）
   };
 
@@ -97,6 +98,9 @@ export interface GameSession {
     techTree: string[];
     turrets: TurretState[];
   };
+
+  /** 本局制造配额和生态舱接入记录，与敌军兵力分开。 */
+  production: Production;
 
   // ----- ⑦ 抽卡保底 -----
   gacha: {
@@ -441,6 +445,7 @@ export function createNewSession(seedOverride?: number): GameSession {
       position: { x: 50.6, z: 101.6 },
       techTree: [], turrets: [],
     },
+    production: initialProduction(1),
     gacha: { pityCounter: 0, totalPulls: 0, bossPity: 0, tenPulls: 0 },
     dayProgress: { hasDepartedToday: false },
     // ★ 开局自带遗物：魔王的黑冠 + 祖宗发射器（维什戴尔的信物）；其余靠卡池抽取

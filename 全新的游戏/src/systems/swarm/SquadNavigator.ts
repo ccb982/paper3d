@@ -61,6 +61,15 @@ export class SquadNavigator {
   readonly feas = new FeasibilityPath();
   /** ★ S1：短寻路网格（生产 = PassTable） */
   private table: PassTable | null = null;
+  /** 远离舰船的独立战斗使用所在地点的小范围通行表，走同一套队长和格边寻路。 */
+  private relay?: SquadNavigator;
+  setRelayTable(table?: PassTable): void {
+    this.relay = table ? new SquadNavigator() : undefined;
+    if (table) this.relay!.setPathTable(table);
+  }
+  forOrder(state?: SquadOrderState | null): SquadNavigator {
+    return state?.order.mission === 'relay' && this.relay ? this.relay : this;
+  }
   /** ★ S1：统一评分注入（上层给 data.scoreAt/scoreForSquad；null = 无偏好）——贪心近寻路消费
    *  squadId 可选：有则按**该队兵种**打分（D7；无 → mixed 中性） */
   scoreFn: ((x: number, z: number, squadId?: number) => number | null) | null = null;
@@ -473,7 +482,7 @@ export class SquadNavigator {
       }
       for (const u of members) {
         const pos = u.position;
-        const step = this.movement(u.swarmUid, u.isAir, pos.x, pos.z, squad, state, now);
+        const step = this.forOrder(state).movement(u.swarmUid, u.isAir, pos.x, pos.z, squad, state, now);
         let rank = 0;
         for (const uid of squad.members.keys()) if (uid < u.swarmUid) rank++;
         u.formSlot = rank;

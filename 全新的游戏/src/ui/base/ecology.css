@@ -1,0 +1,18 @@
+.ecology { width:min(620px,91vw); max-height:90vh; padding:0; border:1px solid #47747f; color:#deebf0; background:#122532; font:15px/1.6 "Microsoft YaHei",sans-serif; box-shadow:0 16px 80px #0008 }
+.ecology::backdrop { background:#06121ad4; backdrop-filter:blur(4px) }
+.ecology header,.ecology footer,.ecology h3,.ecology .eco-output {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.ecology header {padding:12px 5%;font-size:23px;font-weight:bold;border-bottom:1px solid #395568}
+.ecology header small,.ecology footer span {font-size:12px;color:#9cb7c5}
+.ecology button {cursor:pointer;color:inherit;border:0;background:transparent;font:inherit}
+.ecology header button {padding:0 9px}
+.ecology .eco-output {background:radial-gradient(ellipse,#164449,#0a1b27 72%);padding:24px 6%;text-align:center;white-space:nowrap}
+.ecology .eco-output strong {display:block;font:bold 40px/1.45 Consolas,monospace}
+.ecology .eco-output span,.ecology strong small,.ecology h3 span {font-size:13px;color:#7ce7ce;font-weight:500}
+.ecology svg {width:39%;color:#75efcb}
+.ecology section {padding:6px 6% 16px}
+.ecology h3 {font-size:18px;margin:16px 0 12px}
+.ecology p {color:#c0d2da;font-size:14px;margin:8px 0}
+.ecology b {color:#ffc475}
+.ecology footer {padding:14px 6%;border-top:1px solid #395568}
+.ecology footer button {background:#77e6cc;color:#122532;padding:8px 20px;font-weight:bold}
+@media(max-width:500px){.ecology svg{display:none}.ecology footer span{max-width:40%}}

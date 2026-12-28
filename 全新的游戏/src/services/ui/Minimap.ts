@@ -231,6 +231,7 @@ export class Minimap {
     markers?: MapMarkers | null,
     /** ★ 舰船世界坐标（独立开雾圆心 + 敌情雷达；null = 无舰船） */
     shipPosition?: { x: number; z: number } | null,
+    relays?: import('../../core/WorldUIState').WorldUIState['relays'],
   ): void {
     if (!this.visible) return; // ★ 隐藏期间零开销（舰内房间）
     const ctx = this.ctx;
@@ -340,6 +341,17 @@ export class Minimap {
       } else {
         drawOffscreenIndicator(ctx, cxm, cym, dx, dz, halfIn, halfIn, SHIP_COLOR, pulse, d);
       }
+    }
+    if (relays?.length) {
+      let nearest = Infinity, nx = 0, nz = 0;
+      for (const n of relays) {
+        const x = n.x - px, z = n.z - pz;
+        if (Math.abs(x) <= halfIn && Math.abs(z) <= halfIn) {
+          drawMarkerIcon(ctx,cxm+x,cym+z,4,n.online ? '#66f5d5' : '#ffb340',pulse);
+        }
+        if (!n.online && x*x+z*z < nearest) { nearest=x*x+z*z; nx=x; nz=z; }
+      }
+      if (nearest < Infinity) drawOffscreenIndicator(ctx,cxm,cym,nx,nz,halfIn,halfIn,'#ffb340',pulse,Math.sqrt(nearest));
     }
     if (markers) {
       const items = markers.items;

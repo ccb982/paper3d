@@ -1,0 +1,22 @@
+{
+  "dailyBase": 2,
+  "perRelay": 1,
+  "costPerItem": {
+    "ifrit_residual_flame": 1,
+    "kaltsit_drone": 1,
+    "hair_dryer": 1,
+    "washing_machine": 1,
+    "zuzong": 1
+  },
+  "relay": {
+    "regionChunks": 2,
+    "detection": 155,
+    "interaction": 3.5,
+    "seconds": 24,
+    "waves": [
+      { "at": 0, "count": 2, "enemy": "rock_bug" },
+      { "at": 8, "count": 2, "enemy": "rock_bug" },
+      { "at": 15, "count": 2, "enemy": "rock_bug" }
+    ]
+  }
+}

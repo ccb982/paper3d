@@ -74,7 +74,7 @@ export class DepartureSequence {
   private t=0;
   private disposed=false;
 
-  constructor(backdrop:SpaceBackdrop|null,private readonly direction:FlightDirection='outbound') {
+  constructor(backdrop:SpaceBackdrop|null,private readonly direction:FlightDirection='outbound',installed:readonly string[]=[]) {
     this.duration=direction==='return'?RETURN_DURATION:DEPARTURE_DURATION;
     this.ownedBackdrop=backdrop?null:createSpaceBackdrop(new THREE.Scene());
     const source=backdrop??this.ownedBackdrop!;
@@ -89,7 +89,7 @@ export class DepartureSequence {
     this.scene.add(new THREE.HemisphereLight(0xb8d6f1,0x243047,1.1));
     this.sun=new THREE.DirectionalLight(0xffe7cc,2.4);this.sun.position.set(-30,40,20);this.scene.add(this.sun);
     const rim=new THREE.DirectionalLight(0x6abfff,.85);rim.position.set(18,10,-38);this.scene.add(rim);
-    this.ship=new ShipRenderer(this.scene,1.4);
+    this.ship=new ShipRenderer(this.scene,1.4,installed);
 
     this.overlay=document.createElement('div');this.overlay.className='departure-sequence';
     Object.assign(this.overlay.style,{position:'fixed',inset:'0',zIndex:'12000',pointerEvents:'auto',overflow:'hidden'});

@@ -25,6 +25,7 @@ import { TimerManager } from './TimerManager';
 import { EngineCore } from './EngineCore';
 
 export interface LiveSquad {
+  raid?: { x: number; z: number };
   id: number;
   leaderUid?: number;
   role: MobRole;
@@ -491,6 +492,15 @@ export class EngineBridge {
       const sp = this.pos.squad(rec.id);
       if (!sp) continue;
       const cur = this.writer.store.get(rec.id);
+
+      const raid = live.get(rec.id)?.raid;
+      if (raid) {
+        // 维修坐标不受攻舰防区约束。移动仍由队长寻路，开火与掩体仇恨照常裁决。
+        this.formation.release(rec.id);
+        if (this.send(rec.id, 'assault', raid, now,
+          { kind: 'march', mission: 'relay', force: true, noLock: true })) issued++;
+        continue;
+      }
 
       // ① 玩家令：原样执行到被新命令覆盖；**march 短时效**（到达→引擎换标 hold）。总攻阶段无例外（被②覆盖）。
       if (!assault && cur && cur.order.source === 'player') {

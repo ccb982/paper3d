@@ -5,7 +5,10 @@
 // ============================================================
 
 import type { GameSession } from '../../core/Session';
-import { ItemManager } from './ItemManager';
+import { weaponCost } from '../../core/Production';
+import type { ItemManager, InventoryLayer } from './ItemManager';
+import { recipeTech } from '../ship/ShipTech';
+import { RELIC_ITEM_CONFIG } from '../../config/relics';
 import craftingRecipes from '../../config/craftRecipes.json';
 
 export interface Recipe {
@@ -14,19 +17,21 @@ export interface Recipe {
   inputs: { itemId: string; count: number }[];
   output: { itemId: string; count: number };
   station: 'ship' | 'portable';
+  /** 每件成品的功能配额消耗。非武器，非永久强化。 */
+  utilityPerItem?: number;
   /** ★ 展示排序权重覆盖（可选；缺省按产出类型分档：原料 100 / 消耗品 200 / 装备 300 / 其它 900） */
   sort?: number;
 }
 
+const recipes = craftingRecipes.recipes as Recipe[];
+
 export class CraftingManager {
-  private recipes: Recipe[] = (craftingRecipes as any).recipes.map((r: any) => ({
-    ...r,
-    station: r.station as 'ship' | 'portable',
-  }));
+  private readonly recipes = recipes;
 
   constructor(
-    _session: GameSession,
+    private session: GameSession,
     private itemManager: ItemManager,
+    private save?: (session: GameSession) => boolean,
   ) {}
 
   /** ★ 配方展示排序基准（2026-09-14 用户定）：原料 → 消耗品 → 穿戴装备 → 其它（垫底）；
@@ -48,14 +53,42 @@ export class CraftingManager {
       .map((x) => x.r);
   }
 
-  /** 检查是否拥有足够材料（★ 统计所有背包层：基地+飞船+玩家 的总数） */
-  canCraft(recipeId: string, _srcLayer: keyof GameSession['inventories']): boolean {
+  get utility(): number { return this.session.production.utility; }
+  get weapon(): number { return this.session.production.weapon; }
+  get balances(): string { return '武器配额  ' + this.weapon + '　·　功能配额  ' + this.utility; }
+
+  /** 加工与印刷共享成品资格。配额按件扣除，包含多产出和整批加工。 */
+  private permit(recipe?: Recipe, id = recipe?.output.itemId ?? '') {
+    const tech = recipe && recipeTech(recipe.id);
+    const locked = !!tech && !this.session.ship.techTree.includes(tech.id);
+    const weapon = weaponCost(id);
+    const key = weapon ? 'weapon' as const : 'utility' as const;
+    const label = weapon ? '武器配额' : '功能配额';
+    const balance = this.session.production[key];
+    const unit = weapon || recipe?.utilityPerItem || 0;
+    const limit = locked ? 0 : unit ? Math.floor(balance / unit) : Number.MAX_SAFE_INTEGER;
+    return { tech, locked, unit, limit, key, label, balance };
+  }
+
+  /** 列表、数量窗和提交都使用同一份检查。 */
+  inspect(recipeId: string, layer: InventoryLayer = 'player') {
     const recipe = this.recipes.find(r => r.id === recipeId);
-    if (!recipe) return false;
-    for (const input of recipe.inputs) {
-      if (this.itemManager.countTotal(input.itemId) < input.count) return false;
-    }
-    return true;
+    if (!recipe) throw new Error('未知配方 ' + recipeId);
+    const { tech, locked, unit, limit, label, balance } = this.permit(recipe);
+    const perBatch = unit * recipe.output.count;
+    const materials = Math.min(...recipe.inputs.map(c => Math.floor(this.itemManager.countTotal(c.itemId) / c.count)));
+    const space = this.getOutputDestination(recipeId, layer) !== null;
+    const reasons: string[] = [];
+    if (locked) reasons.push('需安装' + tech!.name);
+    if (!materials) reasons.push('材料不足');
+    if (balance < perBatch) reasons.push(label + '不足');
+    if (!space) reasons.push('背包空间不足');
+    const max = space ? Math.min(materials, Math.floor(limit / recipe.output.count)) : 0;
+    return { tech, locked, perBatch, balance, label, max, reasons };
+  }
+
+  canCraft(recipeId: string, _srcLayer: keyof GameSession['inventories']): boolean {
+    return this.recipes.some(r => r.id === recipeId) && this.inspect(recipeId).max > 0;
   }
 
   /** 材料复用 ItemManager 的公共入库路径；其它产出保留调用者目的层。 */
@@ -68,33 +101,47 @@ export class CraftingManager {
       : this.itemManager.hasSpace(dstLayer, itemId, count) ? dstLayer : null;
   }
 
-  /** 执行合成（★ 扣料跨层保持原规则，产出先通过统一落层预检） */
+  /** 原有单份调用与批量制作共用一次事务。 */
   craft(
     recipeId: string,
-    srcLayer: keyof GameSession['inventories'],
-    dstLayer: keyof GameSession['inventories'],
+    _srcLayer: InventoryLayer,
+    dstLayer: InventoryLayer,
+    batches = 1,
   ): boolean {
     const recipe = this.recipes.find(r => r.id === recipeId);
-    if (!recipe || !this.canCraft(recipeId, srcLayer)) return false;
-
+    if (!recipe || !Number.isSafeInteger(batches) || batches < 1 || batches > this.inspect(recipeId, dstLayer).max) return false;
     const destination = this.getOutputDestination(recipeId, dstLayer);
-    // 产出目标：全部可用仓库都放不下时，不扣材料。
     if (destination === null) return false;
+    const cost = recipe.inputs.map(c => ({ itemId: c.itemId, count: c.count * batches }));
+    return this.produce(recipe, cost, recipe.output.itemId, recipe.output.count * batches, destination);
+  }
 
-    // 扣材料（基地优先 → 飞船 → 玩家；canCraft 已保证总量足够）
-    const deductOrder: (keyof GameSession['inventories'])[] = ['base', 'ship', 'player'];
-    for (const input of recipe.inputs) {
-      let need = input.count;
-      for (const layer of deductOrder) {
-        if (need <= 0) break;
-        const have = this.itemManager.countItem(layer, input.itemId);
-        const take = Math.min(have, need);
-        if (take > 0) this.itemManager.removeItem(layer, input.itemId, take);
-        need -= take;
-      }
-    }
+  printPermit(itemId: string) {
+    return this.permit(this.recipes.find(r => r.output.itemId === itemId), itemId);
+  }
 
-    this.itemManager.addItem(destination, recipe.output.itemId, recipe.output.count);
-    return true;
+  print(cost: Recipe['inputs'], itemId: string, count: number): boolean {
+    if (this.itemManager.isMaterial(itemId) ||
+        !(this.itemManager.accessibleCount(itemId) || this.itemManager.getSlots().includes(itemId))) return false;
+    const recipe = this.recipes.find(r => r.output.itemId === itemId);
+    return this.produce(recipe, cost, itemId, count, null);
+  }
+
+  /** 印刷沿用原来的 NPC 入库与报价，损坏赠送只免材料。加工沿用三层扣料。 */
+  private produce(recipe: Recipe | undefined, cost: Recipe['inputs'], id: string, count: number,
+    destination: InventoryLayer | null): boolean {
+    const { unit, limit, key } = this.permit(recipe, id);
+    if (!this.itemManager.getArchetype(id) || RELIC_ITEM_CONFIG[id] ||
+        !Number.isSafeInteger(count) || count < 1 || count > limit) return false;
+    const ledger = this.session.production;
+    return this.itemManager.withMaterialPayment(cost, () => {
+      const added = destination ? this.itemManager.addItem(destination, id, count)
+        : this.itemManager.grantItem(id, count, 'npc').ok;
+      if (!added) return null;
+      const next = { ...ledger, [key]: ledger[key] - unit * count };
+      if (this.save && !this.save({ ...this.session, production: next })) return null;
+      ledger[key] = next[key];
+      return true;
+    }, destination ? 'craft' : 'print') === true;
   }
 }
