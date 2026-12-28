@@ -45,10 +45,15 @@ const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinit
 export function evaluateTurnCycleHandoff(inp: TurnCycleHandoffInput): TurnCycleHandoffResult {
   const [fl, fr] = inp.feet;
   const reasons: string[] = [];
+  const oldFoot = inp.stance === 'l' ? fl : fr;
+  const newFoot = inp.swing === 'l' ? fl : fr;
   const bothContact = fl.contact && fr.contact;
   if (!bothContact) reasons.push('contact');
-  if (fl.state !== 'loaded' || fr.state !== 'loaded') reasons.push('not-loaded');
-  if (fl.gripLevel === 'lost' || fr.gripLevel === 'lost') reasons.push('grip-lost');
+  // 交接是要抬起旧脚、由刚落地的新脚独立支撑下一周期：
+  // 只要求“新支撑脚”已经 loaded/抓地正常；旧脚正在卸重（fz 可低于 15% 阈值），不能要求它 loaded，
+  // 否则换重完成后 handoff 永远不过、引擎卡在 double 直到前倒。
+  if (newFoot.state !== 'loaded') reasons.push('not-loaded');
+  if (newFoot.gripLevel === 'lost' || newFoot.gripState === 'lost' || newFoot.gripState === 'slipping') reasons.push('grip-lost');
 
   const azr = buildAllowableZmpRegion(inp.feet, 0);
   const xcom = predictCom({ com: inp.com, comY: inp.comY }).xcom;
@@ -58,7 +63,7 @@ export function evaluateTurnCycleHandoff(inp: TurnCycleHandoffInput): TurnCycleH
   if (xcomM < 0) reasons.push('xcom-outside-azr');
   // 下一步要抬旧脚：COM/XCoM 必须已进入“新支撑脚（当前摆动脚）”的公共 CWC/支撑范围，
   // 仅在双脚并集 AZR 里不够（那是双支撑静态区，不是单支撑可维持区）。
-  const ns = inp.feet[inp.swing === 'l' ? 0 : 1]!;
+  const ns = newFoot;
   const c = ns.cwc;
   const bounds = c && fin(c.copMinX) && fin(c.copMaxX) && fin(c.copMinZ) && fin(c.copMaxZ) && c.copMaxX! > c.copMinX! && c.copMaxZ! > c.copMinZ!
     ? { minX: c.copMinX!, maxX: c.copMaxX!, minZ: c.copMinZ!, maxZ: c.copMaxZ! }
@@ -68,7 +73,7 @@ export function evaluateTurnCycleHandoff(inp: TurnCycleHandoffInput): TurnCycleH
     p.x >= bounds.minX + m && p.x <= bounds.maxX - m && p.z >= bounds.minZ + m && p.z <= bounds.maxZ - m;
   if (!inNew({ x: inp.com.x, z: inp.com.z })) reasons.push('com-outside-next-stance');
   if (!inNew(xcom)) reasons.push('xcom-outside-next-stance');
-
+  void oldFoot;
   const center = { x: 0.5 * (fl.footX + fr.footX), z: 0.5 * (fl.footZ + fr.footZ) };
   const width = Math.hypot(fl.footX - fr.footX, fl.footZ - fr.footZ);
   // 下一周期角色互换：当前摆动脚落地成为新支撑脚

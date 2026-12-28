@@ -20,6 +20,8 @@ export interface RightTurnCycleInput {
   swingTime: number;
   loadTime: number;
   captureMargin?: number;
+  swingTargetYaw?: number;
+  loadToMeasuredSwing?: boolean;
 }
 
 export interface RightTurnCyclePlan {
@@ -45,6 +47,8 @@ export function planMirroredTurnCycle(inp: RightTurnCycleInput): RightTurnCycleP
     swingTime: inp.swingTime,
     loadTime: inp.loadTime,
     captureMargin: inp.captureMargin,
+    swingTargetYaw: inp.swingTargetYaw,
+    loadToMeasuredSwing: inp.loadToMeasuredSwing,
   };
   if (inp.direction > 0) {
     // 右转 = 左转镜像执行：先镜像输入 -> 左转基准时间线 -> 输出镜像回右转世界。

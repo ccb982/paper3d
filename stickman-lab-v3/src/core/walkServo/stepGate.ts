@@ -256,7 +256,8 @@ export function resolveTouchSpec(kind: StepKind, isTurnPlan: boolean, alignMode:
       slipMax: envNum('SQC_FAST_TOUCH_SLIP_MAX', 0.08),
       yawMax: envNum('SQC_FAST_TURN_TOUCH_YAW', 0.22),
       requireYaw: true,
-      allowNoContact: true,
+      // 周期转向必须真实触地才确认换重（旧 allowNoContact 会在脚还在空中时确认、把落点误差带进下一周期）。
+      allowNoContact: envNum('SQC_FAST_TURN_TOUCH_ALLOW_AIR', 0) !== 0,
     };
   }
   if (alignLandingStep) {

@@ -53,16 +53,16 @@ export function planTurnCycle(inp: TurnCycleInput): TurnCyclePlan {
   const width = clamp(inp.width && inp.width > 0.05 ? inp.width : measuredWidth, 0.12, 0.36);
   const nextBodyYaw = inp.bodyYaw + inp.direction * inp.stepYaw;
   const fx = Math.cos(nextBodyYaw), fz = -Math.sin(nextBodyYaw);
-  // 绕“实测双脚中点”旋转摆动脚半向量：target = mid + R(±stepYaw)·(swing-mid)。
-  // 这样支撑脚固定不动时与原地槽位几何一致，并且下一周期可用实测双脚重新初始化。
+  // 绕支撑脚旋转摆动向量：target = stance + R(±stepYaw)·(swing − stance)。
+  // 每周期脚间距（width）保持不变；交替换脚后脚位构成规则多边形轨道，
+  // 跑满 2π/stepYaw 个周期后严格回到起点（不依赖 center0/槽位/累计步号）。
+  // 不能用“绕双脚中点旋转”：那样每步宽度按 cos(stepYaw/2) 收缩、中点持续漂移。
   const vx = inp.swingFoot.x - inp.stanceFoot.x, vz = inp.swingFoot.z - inp.stanceFoot.z;
   const angle = inp.direction * inp.stepYaw;
   const c = Math.cos(angle), sn = Math.sin(angle);
-  const hx = 0.5 * vx, hz = 0.5 * vz;
-  const rx = c * hx + sn * hz, rz = -sn * hx + c * hz;
-  const midX = inp.stanceFoot.x + hx, midZ = inp.stanceFoot.z + hz;
-  let baseX = midX + rx;
-  let baseZ = midZ + rz;
+  const rx = c * vx + sn * vz, rz = -sn * vx + c * vz;
+  let baseX = inp.stanceFoot.x + rx;
+  let baseZ = inp.stanceFoot.z + rz;
   const xcom = predictCom({ com: inp.com, comY: 0.93, headingYaw: nextBodyYaw }).xcom;
   if (inp.mode === 'arc' && (inp.forwardSpeed ?? 0) > 0) {
     // 行走转圈：脚落在当前 heading 切线的捕获点附近，并限制在可达前向 lead。

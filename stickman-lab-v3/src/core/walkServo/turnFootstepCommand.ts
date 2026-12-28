@@ -31,6 +31,8 @@ export interface TurnSwingFootholdInput {
   velocityGain: number;
   copMinX: number;
   copMaxX: number;
+  /** 原地周期规划的显式落点（世界系）；提供时替代旧固定槽位 planTurnFootstep。 */
+  cycleTarget?: { x: number; z: number; yaw: number };
 }
 
 export interface TurnSwingFootholdResult {
@@ -58,7 +60,22 @@ export function resolveTurnSwingFoothold(inp: TurnSwingFootholdInput): TurnSwing
     : 0;
   const plan = inp.geom.opt.mode === 'arc'
     ? planArcPathFootstep(inp.geom, inp.side, k, psiFoot, width)
-    : planTurnFootstep(inp.geom, inp.side, k, inp.stanceFoot);
+    : inp.cycleTarget
+      ? {
+          side: inp.side,
+          kind: 'turn' as const,
+          forward: 0,
+          lateral: 0,
+          yaw: Math.atan2(
+            Math.sin(inp.cycleTarget.yaw - inp.stanceFoot.yaw),
+            Math.cos(inp.cycleTarget.yaw - inp.stanceFoot.yaw),
+          ),
+          targetX: inp.cycleTarget.x,
+          targetZ: inp.cycleTarget.z,
+          targetYaw: inp.cycleTarget.yaw,
+          maxFeedback: 0,
+        }
+      : planTurnFootstep(inp.geom, inp.side, k, inp.stanceFoot);
   const yaw0 = inp.stanceFoot.yaw;
   const fx = Math.cos(yaw0), fz = -Math.sin(yaw0), lx = -fz, lz = fx;
   let targetX = Number.isFinite(plan.targetX)

@@ -448,25 +448,35 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   const tl = planTurnCycleTimeline({
     direction: 1, bodyYaw: 0, stepYaw: 0.4, stance: 'r', swing: 'l',
     feet, com: { x: 0, z: -0.1, vx: 0, vz: 0 }, comY: 0.93,
-    transferTime: 0.22, swingTime: 0.7, loadTime: 0.2,
+    transferTime: 0.22, swingTime: 0.7, loadTime: 1.5,
   });
-  check(near(tl.totalDuration, 1.12, 1e-9), '时间线总时长=transfer+swing+load');
+  check(near(tl.totalDuration, 2.42, 1e-9), '时间线总时长=transfer+swing+load');
   check(tl.phases[0].phase === 'transfer' && tl.phases[1].phase === 'swing' && tl.phases[2].phase === 'load', '时间线相位顺序固定');
   check(tl.phases[0].supportSide === 'r' && tl.phases[1].supportSide === 'r' && tl.phases[2].supportSide === 'l', 'load 相位把支撑交给新脚');
   check(tl.captureShift.x === 0 && tl.captureShift.z === 0, '落点保持几何旋转，不再把摆动脚平移回支撑脚');
-  check(tl.feasible, '周期时间线产出可行落点');
+  check(tl.feasible && tl.loadFeasible && tl.minLoadTime > 0.2 && tl.minLoadTime <= 1.5, '可行 load 时长下时间线可行并给出最短 load 时长');
+  const short = planTurnCycleTimeline({
+    direction: 1, bodyYaw: 0, stepYaw: 0.4, stance: 'r', swing: 'l',
+    feet, com: { x: 0, z: -0.1, vx: 0, vz: 0 }, comY: 0.93,
+    transferTime: 0.22, swingTime: 0.7, loadTime: 0.2,
+  });
+  check(!short.feasible && !short.loadFeasible && short.minLoadTime > 0.2, 'load 时长不足时标记不可行（AZR 外需要 CoP）');
   const s0 = tl.sample(0), sm = tl.sample(0.22 + 0.35), s1 = tl.sample(tl.totalDuration);
   check(near(s0.xcomRef.x, 0, 1e-9) && near(s0.xcomRef.z, -0.1, 1e-9), 'transfer 起点 XCoM 为实测 COM+XCoM');
-  check(near(sm.xcomRef.x, tl.phases[1].xcomGoal.x, 1e-9) && near(sm.xcomRef.z, tl.phases[1].xcomGoal.z, 1e-9), 'swing 期间 XCoM 固定在支撑脚');
-  check(near(s1.xcomRef.x, tl.phases[2].xcomGoal.x, 1e-9) && near(s1.xcomRef.z, tl.phases[2].xcomGoal.z, 1e-9), 'load 结束 XCoM 交给新支撑脚');
+  check(near(sm.xcomRef.x, 0, 1e-9) && near(sm.xcomRef.z, -0.16, 1e-9), 'swing 期间 XCoM 固定在支撑脚脚心');
+  check(near(s1.xcomRef.x, tl.swingTarget.x, 1e-9) && near(s1.xcomRef.z, tl.swingTarget.z, 1e-9), 'load 结束 XCoM 交给新支撑脚脚心');
   check(near(s1.yawRef, 0.4, 1e-9), '时间线 yaw 到达本周期目标');
+  check(near(tl.swingTarget.x, Math.sin(0.4) * 0.32, 1e-9) && near(tl.swingTarget.z, -0.16 + Math.cos(0.4) * 0.32, 1e-9), '周期落点=绕支撑脚旋转摆动向量（步宽不变）');
   const ccw = planTurnCycleTimeline({
     direction: -1, bodyYaw: 0, stepYaw: 0.4, stance: 'l', swing: 'r',
     feet: [foot('l', 0, 0.16), foot('r', 0, -0.16)] as never,
     com: { x: 0, z: 0.1, vx: 0, vz: 0 }, comY: 0.93,
-    transferTime: 0.22, swingTime: 0.7, loadTime: 0.2,
+    transferTime: 0.22, swingTime: 0.7, loadTime: 1.5,
   });
   check(near(tl.swingTarget.x, ccw.swingTarget.x, 1e-9) && near(tl.swingTarget.z, -ccw.swingTarget.z, 1e-9), '左右转周期时间线落点镜像');
+  const cwSample = tl.sample(0.22 + 0.35 + 0.75), ccwSample = ccw.sample(0.22 + 0.35 + 0.75);
+  check(near(cwSample.xcomRef.x, ccwSample.xcomRef.x, 1e-9) && near(cwSample.xcomRef.z, -ccwSample.xcomRef.z, 1e-9), 'load 中段 XCoM 镜像');
+  check(near(cwSample.copRef.x, ccwSample.copRef.x, 1e-9) && near(cwSample.copRef.z, -ccwSample.copRef.z, 1e-9), 'load 中段 CoP 镜像');
 }
 
 // 17) 周期闭合边界：每周期从实测事实重建，不继承旧周期状态
@@ -611,6 +621,89 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   check(near(cwS.yawRef, -ccwS.yawRef, 1e-6), 'CW yaw 参考为 CCW 反号');
   check(cw.timeline.sample(0.6).yawRef > 0, 'CW yaw 参考必须为正（右转世界）');
   check(ccw.timeline.sample(0.6).yawRef < 0, 'CCW yaw 参考必须为负（左转世界）');
+}
+
+// 22) 周期几何闭合：绕支撑脚旋转，步宽恒定，2π/stepYaw 步后严格回到起点（左右镜像）
+{
+  for (const direction of [1, -1] as const) {
+    const stance0 = direction > 0 ? 'l' as const : 'r' as const;
+    let stance: 'l' | 'r' = stance0;
+    let swing: 'l' | 'r' = stance0 === 'l' ? 'r' : 'l';
+    let S = { x: 0, z: direction > 0 ? 0.16 : -0.16 };
+    let W = { x: 0, z: direction > 0 ? -0.16 : 0.16 };
+    const startS = { ...S }, startW = { ...W };
+    let yaw = 0;
+    let maxWidthErr = 0, maxFootDistErr = 0;
+    for (let k = 0; k < 8; k++) {
+      const plan = planTurnCycle({
+        mode: 'in-place', direction, stepYaw: Math.PI / 4, bodyYaw: yaw,
+        swingSide: swing, stanceFoot: S, swingFoot: W,
+        com: { x: S.x, z: S.z }, swingTargetYaw: yaw,
+      });
+      const leg = Math.hypot(plan.swingTarget.x - S.x, plan.swingTarget.z - S.z);
+      maxWidthErr = Math.max(maxWidthErr, Math.abs(leg - 0.32));
+      const nextStance = swing, nextSwing = stance;
+      W = { x: S.x, z: S.z };
+      S = { x: plan.swingTarget.x, z: plan.swingTarget.z };
+      stance = nextStance; swing = nextSwing; yaw += direction * Math.PI / 4;
+      maxFootDistErr = Math.max(maxFootDistErr, Math.abs(Math.hypot(S.x - W.x, S.z - W.z) - 0.32));
+    }
+    check(maxWidthErr < 1e-9 && maxFootDistErr < 1e-9, `周期落点步宽恒定 (dir=${direction})`);
+    check(near(S.x, startS.x, 1e-9) && near(S.z, startS.z, 1e-9) && near(W.x, startW.x, 1e-9) && near(W.z, startW.z, 1e-9), `8×45° 周期重复后回到起点闭合 (dir=${direction})`);
+  }
+}
+
+// 23) 周期交接语义：旧脚卸重 (touchdown) 不再阻塞；只要求新支撑脚 loaded
+{
+  const foot = (side: 'l' | 'r', x: number, z: number, extra: Record<string, unknown> = {}) => ({
+    side, contact: true, state: 'loaded', footX: x, footZ: z, fz: 350,
+    supportMinX: x - 0.1, supportMaxX: x + 0.1, supportMinZ: z - 0.06, supportMaxZ: z + 0.06,
+    cwc: { copMinX: x - 0.08, copMaxX: x + 0.08, copMinZ: z - 0.05, copMaxZ: z + 0.05 },
+    gripLevel: 'ok', ...extra,
+  }) as never;
+  const unloadedOld = evaluateTurnCycleHandoff({
+    feet: [foot('l', 0, 0.16, { fz: 620 }), foot('r', 0, -0.16, { fz: 40, state: 'touchdown' })] as never,
+    com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4,
+  });
+  check(unloadedOld.ready, '旧脚已卸重(touchdown) 不阻塞交接：新支撑脚 loaded 且 COM/XCoM 在其 CWC 即可');
+  const newNotLoaded = evaluateTurnCycleHandoff({
+    feet: [foot('l', 0, 0.16, { fz: 60, state: 'touchdown' }), foot('r', 0, -0.16)] as never,
+    com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4,
+  });
+  check(!newNotLoaded.ready && newNotLoaded.reasons.includes('not-loaded'), '新支撑脚未 loaded 不得交接');
+}
+
+// 24) 落地后从实测边界重规划 load：终点=实际新脚脚心，左右转镜像
+{
+  const foot = (side: 'l' | 'r', x: number, z: number, extra: Record<string, unknown> = {}) => ({
+    side, contact: true, state: 'loaded', footX: x, footZ: z,
+    supportMinX: x - 0.1, supportMaxX: x + 0.1, supportMinZ: z - 0.06, supportMaxZ: z + 0.06,
+    cwc: { copMinX: x - 0.08, copMaxX: x + 0.08, copMinZ: z - 0.05, copMaxZ: z + 0.05 },
+    gripLevel: 'ok', ...extra,
+  }) as never;
+  const feet = [foot('l', 0.04, 0.18), foot('r', 0, -0.16)] as never;
+  const load = planTurnCycleTimeline({
+    direction: 1, bodyYaw: 0.3, stepYaw: 0.4, stance: 'r', swing: 'l',
+    feet, com: { x: 0, z: -0.16, vx: 0, vz: 0 }, comY: 0.93,
+    transferTime: 0, swingTime: 0, loadTime: 1.5, loadToMeasuredSwing: true,
+  });
+  check(near(load.phases[2].xcomGoal.x, 0.04, 1e-9) && near(load.phases[2].xcomGoal.z, 0.18, 1e-9), 'loadToMeasuredSwing 以实测新脚脚心为 load 终点');
+  const end = load.sample(load.totalDuration);
+  check(near(end.xcomRef.x, 0.04, 1e-9) && near(end.xcomRef.z, 0.18, 1e-9), 'load 终点 XCoM=实测新脚脚心');
+  const cw = planMirroredTurnCycle({
+    direction: 1, bodyYaw: 0.1, stepYaw: 0.4, feet, stance: 'r',
+    com: { x: 0, z: -0.16, vx: 0, vz: 0 }, comY: 0.93,
+    transferTime: 0, swingTime: 0, loadTime: 1.5, loadToMeasuredSwing: true,
+  });
+  const ccw = planMirroredTurnCycle({
+    direction: -1, bodyYaw: -0.1, stepYaw: 0.4, stance: 'l',
+    feet: [foot('l', 0, 0.16), foot('r', 0.04, -0.18)] as never,
+    com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93,
+    transferTime: 0, swingTime: 0, loadTime: 1.5, loadToMeasuredSwing: true,
+  });
+  const cwEnd = cw.timeline.sample(cw.timeline.totalDuration), ccwEnd = ccw.timeline.sample(ccw.timeline.totalDuration);
+  check(near(cwEnd.xcomRef.x, ccwEnd.xcomRef.x, 1e-9) && near(cwEnd.xcomRef.z, -ccwEnd.xcomRef.z, 1e-9), 'loadToMeasuredSwing 左右转 load 终点镜像');
+  check(near(cwEnd.copRef.x, ccwEnd.copRef.x, 1e-9) && near(cwEnd.copRef.z, -ccwEnd.copRef.z, 1e-9), 'loadToMeasuredSwing 左右转 load CoP 镜像');
 }
 
 console.log(JSON.stringify({ pass: true, checks }));

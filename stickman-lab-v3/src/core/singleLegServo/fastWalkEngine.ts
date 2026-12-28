@@ -29,6 +29,9 @@ import {
 import { evaluateDoubleSupportGate, evaluateTouchdownGate } from '../walkServo/stepGate';
 import { TurnCycleCoordinator } from '../walkServo/turnCycleCommand';
 import { closeTurnCycle, type TurnCycleBoundary } from '../walkServo/turnCycleBoundary';
+import { evaluateTurnCycleHandoff } from '../walkServo/turnCycleHandoff';
+import type { TurnCycleTimeline } from '../walkServo/turnCycleTimeline';
+import { planMirroredTurnCycle } from '../walkServo/turnRightTurnExecutor';
 import { predictCom, xcomPoint } from '../walkServo/predictCom';
 import { resolveTurnSwingFoothold } from '../walkServo/turnFootstepCommand';
 import {
@@ -222,6 +225,10 @@ export class FastWalkEngine {
   private turnReanchorStep = -1;
   private turnComI = { x: 0, z: 0 };
   private turnComIStep = -1;
+  /** 原地转向周期：摆动相位计划（从实测边界生成落点 + 支撑脚 XCoM 参考）。 */
+  private turnSwingCycle: { timeline: TurnCycleTimeline; target: { x: number; z: number; yaw: number } } | null = null;
+  /** 原地转向周期：落地后按实测双脚重规划的 load 相位时间线。 */
+  private turnLoadCycle: { timeline: TurnCycleTimeline; loadTime: number } | null = null;
   private footHalfX = 0.143;
   private footHalfZ = 0.095;
   /** 脚掌名义局部半长/半宽（沿脚朝向 / 侧向；由初始 AABB 与 home toe-out 反解）。 */
@@ -320,6 +327,8 @@ export class FastWalkEngine {
     this.turnDoubleStart = null;
     this.turnReanchorStep = -1;
     this.turnTouchSettleT = 0;
+    this.turnSwingCycle = null;
+    this.turnLoadCycle = null;
     const groundY = (stanceFoot.y + swingFoot.y) * 0.5;
     // Use one source of truth for the nominal step width so the corridor and
     // swing-foot relative target cannot disagree or be capped below it.
@@ -402,6 +411,8 @@ export class FastWalkEngine {
     this.turnCycleCtl.reset();
     this.stage1Feedback = null;
     this.turnBoundary = null;
+    this.turnSwingCycle = null;
+    this.turnLoadCycle = null;
     this.releaseArms();
     (globalThis as { __SQC_WALK_FINAL_HANDOFF?: unknown }).__SQC_WALK_FINAL_HANDOFF = 0;
     return true;
@@ -495,6 +506,78 @@ export class FastWalkEngine {
     if (!this.turnGeom) return 0;
     const k = (this.mode === 'swing' || this.mode === 'transfer') ? this.completedSteps + 1 : this.completedSteps;
     return turnYawAtStep(this.turnGeom, k);
+  }
+
+  /** 原地转向周期方向（+1=CW/右转，-1=CCW/左转）；左右转只差这个符号。 */
+  private turnCycleDirection(): 1 | -1 {
+    const hd = this.turnGeom?.opt.headingDelta ?? this.turnInput?.headingDelta ?? 1;
+    return hd >= 0 ? 1 : -1;
+  }
+
+  /** 本周期步 yaw 增量（rad，正数；与 turnYawAtStep 一致，末步也精确收尾）。 */
+  private turnCycleStepYaw(): number {
+    const geom = this.turnGeom;
+    if (!geom) return 0;
+    const k = this.completedSteps;
+    return Math.abs(turnYawAtStep(geom, k + 1) - turnYawAtStep(geom, k));
+  }
+
+  /** 摆动周期规划：从当前实测双脚/COM 重新生成落点与 swing 参考（每周期独立、不继承旧槽位）。 */
+  private beginTurnSwingCycle(st: NonNullable<LowerBodyContext['stage0']>): void {
+    const geom = this.turnGeom;
+    if (!geom || geom.opt.mode !== 'in-place') return;
+    const direction = this.turnCycleDirection();
+    const stepYaw = this.turnCycleStepYaw();
+    const bodyYaw = this.pelvisYaw0 + turnYawAtStep(geom, this.completedSteps);
+    const swingTargetYaw = geom.footYawRef[this.swing] + turnYawAtStep(geom, this.completedSteps + 1);
+    const loadTime = Math.max(0.3, envNum('SQC_FAST_TURN_LOAD_T', 0.9));
+    const feet: readonly [Stage0FootState, Stage0FootState] = [st.feet[0]!, st.feet[1]!];
+    const com = { x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ };
+    const plan = planMirroredTurnCycle({
+      direction, bodyYaw, stepYaw, feet,
+      stance: this.stance,
+      com, comY: st.comY,
+      transferTime: 0, swingTime: this.S, loadTime,
+      captureMargin: Math.max(0, envNum('SQC_FAST_TURN_CAPTURE_MARGIN', 0.012)),
+      swingTargetYaw,
+    });
+    this.turnSwingCycle = {
+      timeline: plan.timeline,
+      target: { x: plan.timeline.swingTarget.x, z: plan.timeline.swingTarget.z, yaw: swingTargetYaw },
+    };
+    this.turnLoadCycle = null;
+  }
+
+  /** load 周期规划：落地后从实测双脚重新生成 load 参考（终点=实际新支撑脚脚心）。 */
+  private beginTurnLoadCycle(st: NonNullable<LowerBodyContext['stage0']>): void {
+    const geom = this.turnGeom;
+    if (!geom || geom.opt.mode !== 'in-place') return;
+    const direction = this.turnCycleDirection();
+    const stepYaw = this.turnCycleStepYaw();
+    const bodyYaw = this.pelvisYaw0 + turnYawAtStep(geom, this.completedSteps);
+    const feet: readonly [Stage0FootState, Stage0FootState] = [st.feet[0]!, st.feet[1]!];
+    const com = { x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ };
+    const captureMargin = Math.max(0, envNum('SQC_FAST_TURN_CAPTURE_MARGIN', 0.012));
+    // 引擎此刻已换脚：this.stance=刚落地的新脚，this.swing=旧支撑脚；
+    // 时间线语义为 stance=COM 当前所在旧支撑脚、swing=新支撑脚（load 目标）。
+    const planOnce = (loadTime: number) => planMirroredTurnCycle({
+      direction, bodyYaw, stepYaw, feet,
+      stance: this.swing,
+      com, comY: st.comY,
+      transferTime: 0, swingTime: 0, loadTime,
+      captureMargin,
+      swingTargetYaw: geom.footYawRef[this.stance] + turnYawAtStep(geom, this.completedSteps),
+      loadToMeasuredSwing: true,
+    });
+    const baseLoadTime = Math.max(0.3, envNum('SQC_FAST_TURN_LOAD_T', 0.9));
+    let loadTime = baseLoadTime;
+    let plan = planOnce(loadTime);
+    if (plan.timeline.minLoadTime > loadTime + 1e-6) {
+      loadTime = Math.min(3.0, plan.timeline.minLoadTime);
+      plan = planOnce(loadTime);
+    }
+    this.turnLoadCycle = { timeline: plan.timeline, loadTime };
+    this.turnSwingCycle = null;
   }
 
   private enterHold(): void {
@@ -753,6 +836,7 @@ export class FastWalkEngine {
       } else if (this.modeT >= minPrep && readyNow && this.prepReadyT >= prepHold) {
         this.prepActive = false;
         this.walkStartT = this.t;
+        if (this.turnMode && this.turnGeom?.opt.mode === 'in-place') this.beginTurnSwingCycle(st);
         this.mode = 'swing';
         this.modeT = 0;
         this.swingStartT = this.t;
@@ -818,17 +902,38 @@ export class FastWalkEngine {
         } = gate;
         let stable = gateStable;
         let handoffReady = false;
-        if (this.turnMode && this.turnGeom?.opt.mode === 'in-place') {
+        let loadDone = false;
+        if (this.turnMode && this.turnGeom?.opt.mode === 'in-place' && this.turnLoadCycle) {
+          // 周期边界 = load 时间线完成 + Stage0 实测交接（新支撑脚 loaded、COM/XCoM 进入其 CWC）。
+          // 不再用固定 yaw lead / 旧脚 loaded / 脚轴局部容差门控；旧脚正在卸重。
+          const hand = evaluateTurnCycleHandoff({
+            feet: st.feet,
+            com: { x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ },
+            comY: st.comY,
+            stance: this.swing,
+            swing: this.stance,
+            direction: this.turnCycleDirection(),
+            nextStepYaw: this.turnCycleStepYaw(),
+            margin: Math.max(0, envNum('SQC_FAST_TURN_HANDOFF_MARGIN', 0.008)),
+          });
+          const cycleSafe = sf.contact && wf.contact && lostOk && tiltOk && feetOk;
+          handoffReady = hand.ready && cycleSafe && stanceOk;
+          const settleT = Math.max(0, envNum('SQC_FAST_TURN_LOAD_SETTLE_T', 0.04));
+          loadDone = this.modeT >= this.turnLoadCycle.loadTime - settleT;
+          stable = loadDone && handoffReady;
+        } else if (this.turnMode && this.turnGeom?.opt.mode === 'in-place') {
           handoffReady = this.turnCycleCtl.handoff.ready && stanceOk && lostOk && tiltOk && feetOk;
           if (handoffReady) stable = true;
         }
-        this.gateDebug = { stanceOk, rearUnloaded, lostOk, tiltOk, feetOk, xcomOk, comOverOk, yawGateOk, yawGateErr: +(yawGateErr * 57.2958).toFixed(1), azrMargin: +azrMargin.toFixed(3), speedOk, comSpeed: +comSpeed.toFixed(3), xcX: +xcX.toFixed(3), xcZ: +xcZ.toFixed(3), stable, handoffReady, fzS: +(sf.fz / weight).toFixed(2), fzW: +(wf.fz / weight).toFixed(2), tiltS: +(sf.footTilt * 57.2958).toFixed(1), tiltW: +(wf.footTilt * 57.2958).toFixed(1), doubleGoodT: +this.doubleGoodT.toFixed(3), modeT: +this.modeT.toFixed(3) };
+        this.gateDebug = { stanceOk, rearUnloaded, lostOk, tiltOk, feetOk, xcomOk, comOverOk, yawGateOk, yawGateErr: +(yawGateErr * 57.2958).toFixed(1), azrMargin: +azrMargin.toFixed(3), speedOk, comSpeed: +comSpeed.toFixed(3), xcX: +xcX.toFixed(3), xcZ: +xcZ.toFixed(3), stable, handoffReady, loadDone, fzS: +(sf.fz / weight).toFixed(2), fzW: +(wf.fz / weight).toFixed(2), tiltS: +(sf.footTilt * 57.2958).toFixed(1), tiltW: +(wf.footTilt * 57.2958).toFixed(1), doubleGoodT: +this.doubleGoodT.toFixed(3), modeT: +this.modeT.toFixed(3) };
         this.doubleGoodT = stable ? this.doubleGoodT + dt : 0;
         const stableT = this.turnMode && this.turnGeom?.opt.mode === 'in-place'
           ? envNum('SQC_FAST_TURN_DOUBLE_STABLE_T', 0.025)
           : envNum('SQC_FAST_DOUBLE_STABLE_T', 0.025);
         if (this.modeT >= minDouble && this.doubleGoodT >= stableT) {
           if (!wf.contact) this.unloadContactLost++;
+          // 周期闭合完成：从本拍实测双脚重规划下一周期摆动落点/支撑脚 XCoM 参考。
+          if (this.turnMode && this.turnGeom?.opt.mode === 'in-place') this.beginTurnSwingCycle(st);
           this.swingStartT = this.t;
           this.swingStart = [wf.footX, wf.footY, wf.footZ];
           this.swingTarget = null;
@@ -898,6 +1003,29 @@ export class FastWalkEngine {
       turnRef = reference.ref;
       this.turnComI = { x: reference.comI.x, z: reference.comI.z };
       this.turnComIStep = reference.comI.step;
+    }
+    // 原地转向周期：位置/XCoM/CoP 参考改由周期时间线驱动（左右共用镜像规划）。
+    // 旧 resolveTurnGaitReference 只保留 yaw 波形（psi/qYaw），其 double COM 目标不再使用。
+    const inPlaceCycleMode = this.turnMode && this.turnGeom?.opt.mode === 'in-place';
+    let turnCycleSample: ReturnType<TurnCycleTimeline['sample']> | null = null;
+    if (inPlaceCycleMode) {
+      if (this.mode === 'swing' && this.turnSwingCycle) {
+        turnCycleSample = this.turnSwingCycle.timeline.sample(
+          clamp(this.modeT, 0, this.turnSwingCycle.timeline.totalDuration),
+        );
+      } else if (this.mode === 'double' && this.turnLoadCycle) {
+        turnCycleSample = this.turnLoadCycle.timeline.sample(
+          clamp(this.modeT, 0, this.turnLoadCycle.loadTime),
+        );
+      }
+      if (turnRef && turnCycleSample) {
+        turnRef = {
+          ...turnRef,
+          pos: { x: turnCycleSample.xcomRef.x, z: turnCycleSample.xcomRef.z },
+          vel: { x: turnCycleSample.xcomVelRef.x, z: turnCycleSample.xcomVelRef.z },
+          acc: { x: 0, z: 0 },
+        };
+      }
     }
     if (this.turnMode && this.turnGeom) {
       const cyc = this.turnCycleCtl.update({
@@ -1055,12 +1183,26 @@ export class FastWalkEngine {
       }
     }
     const kDcm = envNum('SQC_FAST_DCM_K', 1.4) * (startStep ? envNum('SQC_FAST_START_DCM_GAIN', 1.2) : 1);
+    // 周期时间线的 DCM 跟踪律：cop = xi - (xi_ref_dot + kDCM·ω·(xi_ref − xi))/ω，参考为 XCoM/capture 空间。
+    let turnCycleCop: { x: number; z: number } | null = null;
+    if (turnCycleSample) {
+      const xiMeas = xcomPoint({ x: comX, z: comZ, vx: comVX, vz: comVZ }, comY);
+      const kdcC = Math.max(0, envNum('SQC_FAST_TURN_CYCLE_DCM_K', kDcm));
+      const ex = turnCycleSample.xcomRef.x - xiMeas.x;
+      const ez = turnCycleSample.xcomRef.z - xiMeas.z;
+      const xidX = turnCycleSample.xcomVelRef.x + kdcC * wp * ex;
+      const xidZ = turnCycleSample.xcomVelRef.z + kdcC * wp * ez;
+      turnCycleCop = { x: xiMeas.x - xidX / wp, z: xiMeas.z - xidZ / wp };
+    }
     // 统一 CoP 跟踪：直行/对齐/保持/转向都先得到同一 GaitReference，再走同一 copTargetFromGaitReference。
     // 转向不另写 DCM 方程；差异只在参考来源（turnRef vs walkRef）与跟踪增益（DCM/直行/保持）。
     const comTrack = { x: comX, vx: comVX, z: comZ, vz: comVZ };
     let gaitRef: GaitReference;
     let trackingGains: GaitTrackingGains;
-    if (turnPath && turnRef && this.mode !== 'prep' && this.mode !== 'hold') {
+    if (turnCycleCop && turnRef) {
+      gaitRef = { ...turnRef, copOverride: turnCycleCop };
+      trackingGains = { kpX: kDcm * wp, kvX: wp + kDcm, kpZ: kDcm * wp, kvZ: wp + kDcm };
+    } else if (turnPath && turnRef && this.mode !== 'prep' && this.mode !== 'hold') {
       gaitRef = turnRef;
       trackingGains = { kpX: kDcm * wp, kvX: wp + kDcm, kpZ: kDcm * wp, kvZ: wp + kDcm };
     } else if (this.mode === 'hold') {
@@ -1188,6 +1330,9 @@ export class FastWalkEngine {
           vRefStart: vp.v, aRef: aPlan, velocityGain: velGainX,
           copMinX: Math.min(sfX0, sfX1), copMaxX: Math.max(sfX0, sfX1),
           S: this.S, T: this.T,
+          cycleTarget: this.turnGeom.opt.mode === 'in-place' && this.turnSwingCycle
+            ? this.turnSwingCycle.target
+            : undefined,
         });
         planNow = res.plan;
         targetXPlan = res.targetX;
@@ -1435,12 +1580,13 @@ export class FastWalkEngine {
     }
 
     // 停止/急停阶段：摆动期与双支撑期都允许用 CoP 制动（落点已由捕获点规划）。
-    if (stopIntent && this.mode === 'swing') {
+    // 原地转向周期由时间线参考闭环（包括最后一步的 swing/load），不再被制动式覆盖。
+    if (stopIntent && this.mode === 'swing' && !turnCycleCop) {
       const bk = envNum('SQC_FAST_FINAL_BRAKE_K', 2.4);
       pX = comX + (h / G) * clamp(bk * comVX, -1.4, 1.4);
       pZ = comZ + (h / G) * clamp(bk * comVZ, -1.4, 1.4);
     }
-    if (this.stopRequested && (this.mode === 'double' || this.mode === 'transfer')) {
+    if (this.stopRequested && (this.mode === 'double' || this.mode === 'transfer') && !turnCycleCop) {
       const stopBrake = envNum('SQC_FAST_STOP_BRAKE_K', 2.4);
       pX = comX + (h / G) * clamp(stopBrake * comVX, -1.4, 1.4);
       pZ = comZ + (h / G) * clamp(stopBrake * comVZ, -1.4, 1.4);
@@ -1715,7 +1861,20 @@ export class FastWalkEngine {
         this.ff[q.joints[0][0]] = this.ff[q.joints[0][0]]! + q.share * hipRollFF;
         this.ff[q.joints[0][2]] = this.ff[q.joints[0][2]]! + q.share * hipPitchFF;
       }
-      this.stage1Feedback = { copX: s1.residual.copX, copZ: s1.residual.copZ, fz: s1.residual.fz };
+      // 命令层饱和闭环：残差 = 期望总 CoP(pX,pZ) − 支撑层实际可达总 CoP（按 fz 加权的裁剪 CoP）。
+      // Stage1 内部 residual 只比较“已分配给单脚后的目标”，看不到分配器把 pDes 投影掉的损失。
+      {
+        let fzSum = 0, aX = 0, aZ = 0;
+        for (const pf of s1.perFoot) {
+          if (pf.fz <= 1e-6) continue;
+          fzSum += pf.fz;
+          aX += pf.fz * pf.copClippedX;
+          aZ += pf.fz * pf.copClippedZ;
+        }
+        this.stage1Feedback = fzSum > 1e-6
+          ? { copX: pX - aX / fzSum, copZ: pZ - aZ / fzSum, fz: s1.residual.fz }
+          : { copX: s1.residual.copX, copZ: s1.residual.copZ, fz: s1.residual.fz };
+      }
       (globalThis as { __SQC_WALK_STAGE1?: unknown }).__SQC_WALK_STAGE1 = {
         t: +this.t.toFixed(3), mode: this.mode, completed: this.completedSteps,
         feasible: s1.feasible, reason: s1.reason, margins: s1.margins, perFoot: s1.perFoot, yawFrame: s1.yawFrame,
@@ -2033,6 +2192,8 @@ export class FastWalkEngine {
       if (confirmed.stopNow) { this.debugStopCause = 'stepMarkerStopNow'; this.stopRequested = true; }
       this.stance = candidate;
       this.swing = old;
+      // 原地转向：落地后立即从实测双脚/COM 重规划 load 相位（终点=实际新支撑脚脚心）。
+      if (this.turnMode && this.turnGeom?.opt.mode === 'in-place') this.beginTurnLoadCycle(st);
       this.mode = 'double';
       this.doublePhase = 'correct';
       this.modeT = 0;
@@ -2076,7 +2237,11 @@ export class FastWalkEngine {
       const hx0 = Math.min(fL.supportMinX, fR.supportMinX), hx1 = Math.max(fL.supportMaxX, fR.supportMaxX);
       const hz0 = Math.min(fL.supportMinZ, fR.supportMinZ), hz1 = Math.max(fL.supportMaxZ, fR.supportMaxZ);
       const capturedH = xcXH >= hx0 + 0.004 && xcXH <= hx1 - 0.004 && xcZH >= hz0 + 0.004 && xcZH <= hz1 - 0.004;
-      if (this.stopRequested && this.mode === 'double' && fL.contact && fR.contact
+      // 原地转向最后一步：先让 load 周期把重心完整交到新支撑脚，再进 hold（否则中途改 hold 目标会破坏周期闭合）。
+      const turnLoadDone = !(this.turnMode && this.turnGeom?.opt.mode === 'in-place')
+        || !this.turnLoadCycle
+        || this.modeT >= this.turnLoadCycle.loadTime - Math.max(0.02, envNum('SQC_FAST_TURN_LOAD_SETTLE_T', 0.04));
+      if (this.stopRequested && this.mode === 'double' && fL.contact && fR.contact && turnLoadDone
         && Math.hypot(st.comVX, st.comVZ) <= envNum('SQC_FAST_STOP_SPEED', 0.28)
         && Math.abs(st.comVY) <= 0.12
         && Math.abs(pelvisAngles[0]) < 0.22 && Math.abs(pelvisAngles[2]) < 0.22

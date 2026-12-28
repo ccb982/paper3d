@@ -158,6 +158,7 @@ class WaterSolveService {
           heights: new Float32Array(d.heights),
           blockTypes: new Uint8Array(d.blockTypes),
           landform: d.landform,
+          waterDatum:d.waterDatum,
           levels: d.levels ? new Uint8Array(d.levels) : undefined,
         });
       }

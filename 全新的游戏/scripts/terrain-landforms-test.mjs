@@ -6,7 +6,7 @@ import { createNewSession } from './src/core/Session';
 import { SaveSystem } from './src/core/SaveSystem';
 import { generateChunk, registerSpecialLayout, BLOCKS_PER_SIDE, BLOCK_SIZE } from './src/services/map/ChunkGenerator';
 import { setTestPreset, field325Corner } from './src/services/map/TerrainPresets';
-import { landformForChunk, REGION_CHUNKS } from './src/services/map/WorldLandforms';
+import { landformForChunk, REGION_CHUNKS, RIVER_DATUM } from './src/services/map/WorldLandforms';
 import { RasterMap } from './src/services/map/RasterMap';
 import { finalRuling } from './src/services/map/Refinements';
 import { resolveDockSpawn } from './src/services/ship/DockResolver';
@@ -69,7 +69,7 @@ for (let rz=-4;rz<=24;rz++) for(let rx=-5;rx<=22;rx++) {
   for(let i=0;i<span*span;i++){
     const x=xAt(i),z=zAt(i),h=raster.heightAt(x,z);
     const cell=region.sample(Math.floor(x/4),Math.floor(z/4));
-    assert.ok(Number.isFinite(h)&&h===cell.height && h>=(kind==='abyss'?-52:kind==='cave'?-6:-2) && h<=64,tag);
+    assert.ok(Number.isFinite(h)&&h===cell.height && h>=(kind==='abyss'?-52:kind==='cave'?-6:kind==='gorge'?-14:kind==='river'?RIVER_DATUM-2:-2) && h<=64,tag);
     heights.push(h);materials.push(cell.surface);
   }
   const top=Math.max(...heights), foot=0;
@@ -133,12 +133,12 @@ for (let rz=-4;rz<=24;rz++) for(let rx=-5;rx<=22;rx++) {
     for(let i=0;i<materials.length;i++) if(materials[i]==='trail') assert.ok(reaches(i),'ledge '+tag);
     // 只沿谷底，在不借助外围平地的前提下抵达四个出口。
     const base=center;
-    assert.equal(heights[base],region.hasRiver?-.5:0,'reserved valley center '+tag);
+    assert.ok(heights[base]<=(region.hasRiver?RIVER_DATUM-.5:-12),'reserved valley center '+tag);
     assert.ok(base>=0 && reaches(base),tag);
     const seen=new Set([base]), exits=new Set();
     for(const i of seen) for(const [dx,dz] of dirs){
       const x=i%span+dx,z=Math.floor(i/span)+dz,j=z*span+x;
-      if(x<4||z<4||x>=span-4||z>=span-4||seen.has(j)||heights[j]>0||heights[j]<-.5)continue;
+      if(x<4||z<4||x>=span-4||z>=span-4||seen.has(j)||heights[j]>0||Math.abs(heights[j]-heights[i])>.5)continue;
       if(x===4||x===span-5)exits.add('x'+x);
       if(z===4||z===span-5)exits.add('z'+z);
       seen.add(j);

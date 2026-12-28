@@ -76,7 +76,7 @@ import {
 } from './decor/MapEntityDecorBase';
 // ★ 采集物植被（side-effect 注册：草丛/花丛/浆果丛/小树）
 import { isCollectibleKey } from './decor/CollectibleProps';
-import { caveUndersideY, buildCaveCaps, disposeCaveCapShared, type CaveCapPhysics } from './decor/CaveCap';
+import { caveUndersideY, buildCaveCaps, disposeCaveCapShared } from './decor/CaveCap';
 import { disposeTileLabelCache } from './debug/TileLabels';
 import { buildPlatformAprons, type ApronPhysics } from './decor/PlatformApron';
 import { buildCementPlinths, disposeCementPlinthShared, type CementPlinthPhysics } from './decor/CementPlinth';
@@ -1399,9 +1399,8 @@ export class ChunkManager {
       //   放到 build 之后会把新注册的条目一起清掉 → 植被不再响应子弹扫掠）。
       unregisterPlantGustChunk(j.cx, j.cz);
       // ★ 旧视觉层此刻仍在 group 里（挖坑 full 不再提前拆，见 teardownDecorOnly）：
-      //   引用先作废 → buildDecorLayer 重设新的 → removeDecorLayers 再拆旧的（同帧无缝）。
+      //   道具引用先作废；洞顶结构不属于装饰，保持原样。
       this.propLayers.delete(first);
-      this.caveMeshes.delete(first);
       const decorLayer = this.buildDecorLayer(j.cx, j.cz, decor);
       if (decorLayer) group.add(decorLayer.layer);
       this.removeDecorLayers(group, decorLayer?.layer ?? null);
@@ -1409,7 +1408,7 @@ export class ChunkManager {
       // ★ 与 assembleTableChunk 同构：碰撞体与围裙/台座刚体独立于装饰层有无
       this.createDecorColliders(j.cx, j.cz, decor);
       const _t4 = performance.now();
-      this.createStructuralGround(j.cx, j.cz, decorLayer?.apronPhysics ?? null, decorLayer?.plinthPhysics ?? null, decorLayer?.cavePhysics ?? null);
+      this.createStructuralGround(j.cx, j.cz, decorLayer?.apronPhysics ?? null, decorLayer?.plinthPhysics ?? null);
       const _t5 = performance.now();
       digPerf.decorPlan += _t2 - _t1;
       digPerf.decorBuild += _t3 - _t2;
@@ -3029,7 +3028,7 @@ const key2 = chunkKeyOf(cx, cz);
     waterG?: WaterSurfaceRaw | null,
     cells?: PatchGroundCell[],
     bounds?: { top: GeomBounds; wall: GeomBounds },
-    /** ★ 跳过装饰/结构（拆到后续帧用预算化装饰队列建）：首建一律走这条路 */
+    /** ★ 跳过普通装饰（预算化补挂）；洞顶始终随地形同步装配。 */
     skipDecor = false,
   ): void {
     const key = chunkKeyOf(cx, cz);
@@ -3057,7 +3056,7 @@ const key2 = chunkKeyOf(cx, cz);
     this.rebuildBodiesForChunk(cx, cz);
     if (!skipDecor) {
       this.createDecorColliders(cx, cz, decor);
-      this.createStructuralGround(cx, cz, decorLayer?.apronPhysics ?? null, decorLayer?.plinthPhysics ?? null, decorLayer?.cavePhysics ?? null);
+      this.createStructuralGround(cx, cz, decorLayer?.apronPhysics ?? null, decorLayer?.plinthPhysics ?? null);
     }
   }
 /**
@@ -3119,6 +3118,7 @@ const key2 = chunkKeyOf(cx, cz);
       this.meshes.set(key, group);
       this.dropCoarse(key); // ★ 细化就位 → 粗块退场
       this.createChunkGround(key, cx, cz, cfg.pv, cfg.pi, cells);
+      this.attachCaveRoof(cx,cz,group);
       // ★ 水面：**只取唇**（per-chunk 解保留作唇候选来源），几何按 **body** 存
       //   ⇒ 同一 body 内所有水面高度一致（body.L = min(各成员唇)）。
       this.registerWaterOwnership(cx, cz);
@@ -3750,7 +3750,6 @@ const key2 = chunkKeyOf(cx, cz);
       }
       // 视觉已拆 → 引用同步作废（补挂时 buildDecorLayer 会重设）
       this.propLayers.delete(key);
-      this.caveMeshes.delete(key);
     }
     unregisterPlantGustChunk(ccx, ccz); // ★ 子弹扫掠扭曲条目随道具层拆除（防残留引用）
     const oldProps = this.propBodies.get(key);
@@ -3769,12 +3768,7 @@ const key2 = chunkKeyOf(cx, cz);
       this.host.destroyGround(oldPlinth);
       this.plinthBodies.delete(key);
     }
-    const oldCave = this.caveBodies.get(key);
-    if (oldCave !== undefined) {
-      this.host.destroyGround(oldCave);
-      this.caveBodies.delete(key);
-    }
-    // ★ caveMeshes / propLayers 的引用已随 detachVisual 分支处理（视觉还在时不得清）
+    // 洞顶属于地形结构，装饰重挂不能清除其网格或物理体。
   }
 
   /**
@@ -4904,11 +4898,10 @@ const key2 = chunkKeyOf(cx, cz);
    */
   private buildDecorLayer(
     cx: number, cz: number, decor: DecorPlan,
-  ): { layer: THREE.Object3D; apronPhysics: ApronPhysics | null; plinthPhysics: CementPlinthPhysics | null; cavePhysics: CaveCapPhysics | null } | null {
+  ): { layer: THREE.Object3D; apronPhysics: ApronPhysics | null; plinthPhysics: CementPlinthPhysics | null } | null {
     const parts: THREE.Object3D[] = [];
     let apronPhysics: ApronPhysics | null = null;
     let plinthPhysics: CementPlinthPhysics | null = null;
-    let cavePhysics: CaveCapPhysics | null = null;
     let propLayer: THREE.Object3D | null = null;
     // ★ 已采采集物 / 已采空晶体不渲染（序号过滤；无记录时零开销零分配）
     const needFilter = this.raster.hasHarvestedAt(cx, cz) || this.raster.hasCrystalCollectedAt(cx, cz);
@@ -4964,22 +4957,7 @@ const key2 = chunkKeyOf(cx, cz);
       parts.push(apron.mesh);
       apronPhysics = apron.physics;   // 调用方在 replaceChunk 后经 createApronGround 建体
     }
-    // ★ 浮空洞顶岩板（洞穴预设）：caveCap 数据 → 暗色岩盒网格 + 固定 trimesh；
-    //   顶面第二层站立由 RasterMap.surfaceHeightAtFor 负责（网格只管看得见/挡子弹）
-    // ★ 洞顶材质复用本 chunk 地形顶面材质（albedo/lightmap/材质图案 + 昼夜光照同源）
-    const topM = this.terrainVisuals.get(chunkKeyOf(cx, cz))?.top.material;
-    const topMat = Array.isArray(topM) ? (topM[0] ?? null) : (topM ?? null);
-    const cave = buildCaveCaps(
-      cx, cz, this.raster.worldSeed,
-      this.raster.getChunkData(cx, cz)?.caveCap,
-      topMat,this.raster.getChunkData(cx,cz)?.caveCeil,
-    );
-    if (cave) {
-      parts.push(cave.mesh);
-      cavePhysics = cave.physics;
-      this.caveMeshes.set(chunkKeyOf(cx, cz), cave.mesh as THREE.Mesh);
-    }
-    if (parts.length === 0 && !apronPhysics && !plinthPhysics && !cavePhysics) return null;
+    if (parts.length === 0 && !apronPhysics && !plinthPhysics) return null;
     const layer = new THREE.Group();
     (layer.userData as { decorKind?: string }).decorKind = 'decor'; // ★ 拆除识别（不依赖 children 次序）
     for (const p of parts) layer.add(p);
@@ -4990,7 +4968,7 @@ const key2 = chunkKeyOf(cx, cz);
     this.inflateDecorCull(layer); // ★ 预防性放大剔除范围（屏幕下缘不再整组提前消失）
     // ★ 道具层引用：脏区局部重贴地只拆它（围裙/台座不动 —— §17.11）
     if (propLayer) this.propLayers.set(chunkKeyOf(cx, cz), propLayer);
-    return { layer, apronPhysics, plinthPhysics, cavePhysics };
+    return { layer, apronPhysics, plinthPhysics };
   }
 
   /**
@@ -5094,35 +5072,32 @@ const key2 = chunkKeyOf(cx, cz);
     if (!Number.isFinite(cd.caveCap[bi])) return false;
     cd.caveCap[bi] = NaN;
     const key = chunkKeyOf(cx, cz);
-    // 拆旧：网格 + 固定刚体
-    // ★ parent 必须在 remove 之前取（remove 会把 child.parent 置 null →
-    //   之前取成 null，导致新洞顶当帧挂不回去、整块洞顶消失一两帧 = "闪一下"）
-    const oldMesh = this.caveMeshes.get(key);
-    const parent = oldMesh?.parent ?? null;
-    if (oldMesh) {
-      parent?.remove(oldMesh);
-      this.disposeVisual(oldMesh);
-      this.caveMeshes.delete(key);
-    }
-    const oldBody = this.caveBodies.get(key);
-    if (oldBody !== undefined) {
-      this.host.destroyGround(oldBody);
-      this.caveBodies.delete(key);
-    }
-    // 重建（无剩余封顶块 → 什么都不建）；材质同样借用本 chunk 地形顶面材质
-    const topM2 = this.terrainVisuals.get(key)?.top.material;
-    const topMat = Array.isArray(topM2) ? (topM2[0] ?? null) : (topM2 ?? null);
-    const cap = buildCaveCaps(cx, cz, this.raster.worldSeed, cd.caveCap, topMat,cd.caveCeil);
-    if (cap) {
-      // 与初次装配共用同一装饰包围球余量；不能在破坏重建时退回错误/不一致的裁剪。
-      this.inflateDecorCull(cap.mesh);
-      if (parent) parent.add(cap.mesh);
-      else this.pendingDecorJobs.set(key, { cx, cz, maps: null as unknown as ChunkMaps, mode: 'full' });
-      this.caveMeshes.set(key, cap.mesh as THREE.Mesh);
-      const id = this.host.createGround(cx, cz, cap.physics.vertices, cap.physics.indices);
-      this.caveBodies.set(key, id);
-    }
+    const group=this.meshes.get(key);
+    if(group)this.attachCaveRoof(cx,cz,group);
     return true;
+  }
+
+  /** 洞顶是必需的地形上层，不是延迟加载的装饰。
+   * 与细块同帧装配，替换/挖洞顶时共用同一入口；装饰队列完全不拥有它。 */
+  private attachCaveRoof(cx:number,cz:number,group:THREE.Object3D):void {
+    const key=chunkKeyOf(cx,cz),cd=this.raster.getChunkData(cx,cz);
+    const old=this.caveMeshes.get(key);
+    if(old){old.parent?.remove(old);this.disposeVisual(old);this.caveMeshes.delete(key);}
+    const body=this.caveBodies.get(key);
+    if(body!==undefined){this.host.destroyGround(body);this.caveBodies.delete(key);}
+    if(!cd?.caveCap)return;
+    const mat=this.terrainVisuals.get(key)?.top.material;
+    const roof=buildCaveCaps(cx,cz,this.raster.worldSeed,cd.caveCap,Array.isArray(mat)?mat[0]:mat,cd.caveCeil);
+    if(!roof)return;
+    // 岩顶顶点为 chunk 角坐标，直接挂在 chunk 根下时保持原来的 -30m 对齐。
+    roof.mesh.position.set(-CHUNK_SIZE/2,0,-CHUNK_SIZE/2);
+    roof.mesh.userData.decorKind='terrainStructure';
+    this.inflateDecorCull(roof.mesh);
+    group.add(roof.mesh);
+    this.caveMeshes.set(key,roof.mesh as THREE.Mesh);
+    const id=this.host.createGround(cx,cz,roof.physics.vertices,roof.physics.indices);
+    this.caveBodies.set(key,id);
+    if(this.parkedKeys.has(key))this.host.setBodyEnabled?.(id,false);
   }
 
   /** ★ 采集落地：标记已采 + 只刷新该 chunk 道具层（围裙/台座/地形不动）。
@@ -5296,7 +5271,7 @@ const key2 = chunkKeyOf(cx, cz);
    *   之后调用（旧体销毁 → 新体创建，同装饰物碰撞时序）。
    *   apronPhysics/plinthPhysics 由 buildDecorLayer 随视觉层产出。
    */
-  private createStructuralGround(cx: number, cz: number, apronPhysics: ApronPhysics | null, plinthPhysics: CementPlinthPhysics | null, cavePhysics: CaveCapPhysics | null = null): void {
+  private createStructuralGround(cx: number, cz: number, apronPhysics: ApronPhysics | null, plinthPhysics: CementPlinthPhysics | null): void {
     if (apronPhysics) {
       const key = chunkKeyOf(cx, cz);
       const id = this.host.createGround(cx, cz, apronPhysics.vertices, apronPhysics.indices);
@@ -5309,11 +5284,6 @@ const key2 = chunkKeyOf(cx, cz);
       //   围裙/洞顶仍是 'ground'（石围裙可挖、洞顶走 capHit 专门路径）。
       const id = this.host.createGround(cx, cz, plinthPhysics.vertices, plinthPhysics.indices, 'structure');
       this.plinthBodies.set(key, id);
-    }
-    if (cavePhysics) {
-      const key = chunkKeyOf(cx, cz);
-      const id = this.host.createGround(cx, cz, cavePhysics.vertices, cavePhysics.indices);
-      this.caveBodies.set(key, id);
     }
   }
 
@@ -5339,7 +5309,7 @@ const key2 = chunkKeyOf(cx, cz);
     this.replaceChunk(key, b.group, cx, cz, b.trimeshVertices, b.trimeshIndices);
     // ★ 装饰物碰撞体独立阶段（地形后补，不依赖视觉层）——同上解耦逻辑
     this.createDecorColliders(cx, cz, decor);
-    this.createStructuralGround(cx, cz, decorLayer?.apronPhysics ?? null, decorLayer?.plinthPhysics ?? null, decorLayer?.cavePhysics ?? null);
+    this.createStructuralGround(cx, cz, decorLayer?.apronPhysics ?? null, decorLayer?.plinthPhysics ?? null);
   }
 
   /** 拆旧视觉+旧物理 → 装新视觉 → 建配套新物理体（风格切换/流式构建共用） */
@@ -5402,6 +5372,7 @@ const key2 = chunkKeyOf(cx, cz);
     }
     // ★ 地面刚体：分块优先（tiles 就绪且宿主支持）；分块失败 → 合并兜底
     this.createChunkGround(key, cx, cz, trimeshVertices, trimeshIndices, cells);
+    if(visual)this.attachCaveRoof(cx,cz,visual);
 
     // ★ 激活回调（每个 chunk 只触发一次；特殊事件/监听预留接口位）
     if (!this.activated.has(key)) {

@@ -38,6 +38,8 @@ try{
      if(c)break;
    }
    if(!c)throw Error('No actual cave secure chest');
+   // Simulate loading pressure: cave ceilings must not depend on the ornamental queue.
+   m.chunks.decorCooldownUntil=Infinity;
    m.chunks.bootstrap(c.x,c.z);
    const upper=r.surfaceHeightAtFor(c.x,c.z,Infinity);
    Object.assign(ship.position,{x:c.x,y:shipGroundSupport(r,c.x,c.z,ship.headingValue).y,z:c.z});
@@ -62,9 +64,17 @@ try{
  const roof=await page.evaluate(()=>{
    const m=window.__ppMode(),c=window.__caveChest.c,key=(Math.floor(c.x/60)+4096)*8192+Math.floor(c.z/60)+4096;
    const mesh=m.chunks.caveMeshes.get(key);
-   return {vertices:mesh.geometry.attributes.position.count,visible:mesh.visible,bounds:[mesh.geometry.boundingBox.min.y,mesh.geometry.boundingBox.max.y],playerY:m.player.position.y};
+   const chunks=m.chunks,group=chunks.meshes.get(key),body=chunks.caveBodies.get(key);
+   const firstFrame=mesh.parent===group&&body!==undefined&&chunks.decorCooldownUntil===Infinity;
+   // Force both decoration removal paths: neither owns the structural roof now.
+   chunks.teardownDecorOnly(key,group,true);chunks.removeDecorLayers(group);
+   const preserved=chunks.caveMeshes.get(key)===mesh&&mesh.parent===group&&chunks.caveBodies.get(key)===body;
+   mesh.onBeforeRender=()=>{window.__caveRoofDraws=(window.__caveRoofDraws??0)+1;};
+   chunks.decorCooldownUntil=0;
+   return {vertices:mesh.geometry.attributes.position.count,visible:mesh.visible,bounds:[mesh.geometry.boundingBox.min.y,mesh.geometry.boundingBox.max.y],playerY:m.player.position.y,firstFrame,preserved};
  });
- console.log('Real cave render',roof);assert.ok(roof.visible&&roof.vertices>100&&roof.bounds[1]-roof.bounds[0]>7&&roof.playerY<-4);
+ console.log('Real cave render',roof);assert.ok(roof.visible&&roof.vertices>100&&roof.bounds[1]-roof.bounds[0]>7&&roof.playerY<-4&&roof.firstFrame&&roof.preserved);
+ await page.waitForFunction(()=>window.__caveRoofDraws>0,{timeout:45000});
  await page.keyboard.press('f');
  await page.waitForFunction(()=>window.__ppMode().worldUIManager.noticeEl?.textContent?.includes('权限不足'),{timeout:45000});
  await page.evaluate(()=>{window.__ppMode().session.outOfRun.owned.ama10_hair=1;});

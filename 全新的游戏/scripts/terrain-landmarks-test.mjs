@@ -44,10 +44,28 @@ for(let rx=-200;rx<200;rx++)for(let rz=-200;rz<200;rz++){
 const sum=Object.values(dry).reduce((a,b)=>a+b,0);
 for(const [k,v] of Object.entries(LAND_WEIGHTS))assert.ok(Math.abs(dry[k]/sum*100-v)<.65,k);
 const targets={cave:0,abyss:0,gorge:0,ruins:0,dunes:0,river:0},boxes={cave:0,abyss:0,gorge:0,ruins:0},special=0;
-let secure=0,total=0,caveRegions=0,realMeshes=0;
+let secure=0,total=0,caveRegions=0,realMeshes=0,gorgeRegions=0;
 for(let seed=417;seed<1230;seed+=101)for(let rx=-7;rx<=7;rx++)for(let rz=-7;rz<=7;rz++){
  const region=landformForChunk(seed,rx*4,rz*4,15);if(!region)continue;
  const k=region.kind;
+ if(k==='gorge'&&!region.hasRiver){
+   gorgeRegions++;
+   const n=60,x0=rx*n,z0=rz*n;
+   const cells=Array.from({length:n*n},(_,i)=>region.sample(x0+i%n,z0+Math.floor(i/n)));
+   const center=(region.centerZ-z0)*n+region.centerX-x0;
+   assert.ok(cells[center].height<=-12,'gorge no negative floor');
+   const reachable=new Set([center]);
+   for(const i of reachable)for(const j of [i%n>0?i-1:-1,i%n<n-1?i+1:-1,i>=n?i-n:-1,i<(n-1)*n?i+n:-1]){
+     if(j<0||reachable.has(j)||Math.abs(cells[i].height-cells[j].height)>.5)continue;
+     reachable.add(j);
+   }
+   const exits=new Set();
+   for(const i of reachable){
+     if(i%n===0)exits.add('W');if(i%n===n-1)exits.add('E');
+     if(Math.floor(i/n)===0)exits.add('N');if(Math.floor(i/n)===n-1)exits.add('S');
+   }
+   assert.ok(exits.size>=2,'dry gorge routes blocked '+[seed,rx,rz,exits.size]);
+ }
  if(k==='cave'){
    caveRegions++;
    const n=60,x0=rx*n,z0=rz*n;
@@ -85,6 +103,7 @@ for(let seed=417;seed<1230;seed+=101)for(let rx=-7;rx<=7;rx++)for(let rz=-7;rz<=
    assert.deepEqual(locateChest(raster,seed,c.rx,c.rz),c);
    if(k==='cave'){assert.ok(c.y<=-4);assert.ok(raster.surfaceHeightAtFor(c.x,c.z,Infinity)-c.y>10);}
    if(k==='abyss')assert.ok(c.y<-34);
+   if(k==='gorge')assert.ok(c.y<=-6);
    found.push(c);boxes[k]++;total++;if(c.kind==='kaltsit')secure++;
  }
  if(k in boxes)assert.ok(found.length>0,k+' lacks chest area '+[seed,rx,rz]);
@@ -107,7 +126,7 @@ for(let seed=417;seed<1230;seed+=101)for(let rx=-7;rx<=7;rx++)for(let rz=-7;rz<=
 }
 assert.ok(caveRegions>100&&realMeshes===3&&secure>0&&secure<total);
 console.log('PASS 325 exact quota and distributions',{quotaSamples,actual,percent:actual/1600*100,distribution});
-console.log('PASS cave structures and landmark chest placements',{caveRegions,realMeshes,targets,boxes,secure,total});
+console.log('PASS cave structures and landmark chest placements',{caveRegions,gorgeRegions,realMeshes,targets,boxes,secure,total});
 `;
 const result=await build({stdin:{contents:code,resolveDir:process.cwd(),loader:'ts'},loader:{'.wasm':'empty'},define:{'import.meta.env.DEV':'false'},bundle:true,platform:'node',format:'esm',write:false});
 try{await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].contents).toString('base64'));}catch(e){console.error((e.stack??String(e)).replace(/data:text\/javascript;base64,[A-Za-z0-9+/=]+/g,'landmark').slice(0,1600));process.exitCode=1;}

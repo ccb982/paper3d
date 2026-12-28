@@ -64,6 +64,9 @@ export function mirrorTimelineInput(inp: TurnCycleTimelineInput): TurnCycleTimel
     direction: (inp.direction * -1) as TurnDirection,
     bodyYaw: mirrorYaw(inp.bodyYaw),
     stepYaw: inp.stepYaw,
+    swingTargetYaw: typeof inp.swingTargetYaw === 'number' && Number.isFinite(inp.swingTargetYaw)
+      ? mirrorYaw(inp.swingTargetYaw)
+      : undefined,
     stance: mirrorSide(inp.stance),
     swing: mirrorSide(inp.swing),
     feet: mirrorFeet(inp.feet),

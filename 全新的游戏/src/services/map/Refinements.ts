@@ -61,6 +61,7 @@ export const WELD_RAMP_CELLS = BLOCK_SIZE / 3;
 /** 块信息：tileId（裁决用）+ 逻辑高度（L4 逐块恒定平面） */
 export interface BlockInfo {
   landform?: boolean;
+  waterDatum?:number;
   id: number;
   h: number;
   /**
@@ -115,6 +116,7 @@ export const MISSING_BLOCK: BlockInfo = { id: 0, h: 0 };
  */
 export interface ChunkDataLite {
   landform?: boolean;
+  waterDatum?:number;
   /** 每米高度（60×60；每块 4×4 米内绝对平整，取块角格值 = 块高） */
   heights: Float32Array;
   /** 块类型（15×15；存最终 TileDef.id） */
@@ -152,6 +154,7 @@ export function makeChunkSource(
       return {
         id: d.blockTypes[ibz * BLOCKS_PER_SIDE + ibx] ?? 0,
         landform: d.landform,
+        waterDatum:d.waterDatum,
         h: d.heights[gi] ?? 0,
       };
     },
@@ -705,7 +708,7 @@ export function refine(src: BlockSource, ref: Refinements): BlockSource {
       const b = base(bx, bz);
       if (!p || !b) return b;
       return {
-        id: b.id,
+        ...b,
         h: p.h,
         ...(p.hBase !== undefined ? { hBase: p.hBase } : { hBase: b.hBase }),
       };

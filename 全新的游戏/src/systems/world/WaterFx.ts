@@ -8,6 +8,7 @@
 // ============================================================
 
 import type { CharacterBase } from '../../entity/CharacterBase';
+import {CHUNK_SIZE} from '../../services/map/ChunkGenerator';
 import type { RasterMap } from '../../services/map/RasterMap';
 import { sharedWaterMaterial } from '../../services/map/WaterMaterial';
 import { playSfx, playLoopSfx, stopLoopSfx } from '../../services/audio/Sfx';
@@ -38,6 +39,7 @@ export class WaterFx {
   entry(e: CharacterBase, dt: number, isPlayer: boolean): void {
     const p = e.position;
     const liquid = this.raster.tileDefAt(p.x, p.z).genRole === 'liquid';
+    const datum=liquid?(this.raster.getChunkData(Math.floor(p.x/CHUNK_SIZE),Math.floor(p.z/CHUNK_SIZE))?.waterDatum??0):0;
     // ★ 复用记录对象（每帧 set 新对象会制造 GC 压力——60+ 实体每帧一个）
     let rec = this.prev.get(e);
     if (!rec) {
@@ -54,14 +56,14 @@ export class WaterFx {
     rec.x = p.x;
     rec.z = p.z;
     // 走进水面（方块由非水 → 水，且脚底在水面以下 0.5m 内才算真正入水）
-    if (liquid && !prevLiquid && p.y < 0.5) {
+    if (liquid && !prevLiquid && p.y < datum+0.5) {
       rec.rippleMs = performance.now();
       sharedWaterMaterial.addImpact(p.x, p.z, 0.8, isPlayer);
       if (isPlayer) playSfx('waterEnter', 400);
       return;
     }
     // 高处坠落 / 跳入：本帧穿过 y=0 水面 → 波幅随坠落速度增大
-    if (liquid && prevY > 0.08 && p.y <= 0.08) {
+    if (liquid && prevY > datum+0.08 && p.y <= datum+0.08) {
       rec.rippleMs = performance.now();
       const vy = Math.max(0, (prevY - p.y) / Math.max(dt, 1e-3));
       sharedWaterMaterial.addImpact(p.x, p.z, Math.min(1.6, 0.7 + vy * 0.15), isPlayer);
@@ -73,7 +75,7 @@ export class WaterFx {
     //   敌人入水/子弹落水的强涟漪被挤掉，看起来"完全没反应"）。
     //   敌人只在**入水瞬间**给一次波纹（见上），后续涉水不再冒泡。
     const movedSpeed = dt > 1e-3 ? Math.hypot(p.x - prevX, p.z - prevZ) / dt : 0;
-    if (isPlayer && liquid && movedSpeed > 0.3) {
+    if (isPlayer && liquid && p.y<datum+.5 && movedSpeed > 0.3) {
       const now = performance.now();
       const gap = 340 - Math.min(movedSpeed, 10) * 28; // 慢走 0.3s 一泛，快跑 ~0.2s
       if (now - rec.rippleMs >= gap) {
@@ -97,7 +99,8 @@ export class WaterFx {
   wade(dt: number, exploreActive: boolean, player: CharacterBase): void {
     const on = exploreActive && !player.dead;
     const p = player.position;
-    const liquid = on && this.raster.tileDefAt(p.x, p.z).genRole === 'liquid';
+    const liquid = on && this.raster.tileDefAt(p.x, p.z).genRole === 'liquid' &&
+      p.y<(this.raster.getChunkData(Math.floor(p.x/CHUNK_SIZE),Math.floor(p.z/CHUNK_SIZE))?.waterDatum??0)+.5;
     let speed = 0;
     if (this.wadePrev.valid && dt > 1e-3) {
       speed = Math.hypot(p.x - this.wadePrev.x, p.z - this.wadePrev.z) / dt;

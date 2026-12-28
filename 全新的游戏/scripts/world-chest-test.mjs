@@ -56,6 +56,29 @@ assert.equal(openChest(loaded,new ItemManager(loaded),{...b,opened:false},b,save
 loaded.outOfRun.owned[CHEST_KEY]=2;
 assert.equal(openChest(loaded,new ItemManager(loaded),a,a,save),'opened');assert.equal(loaded.outOfRun.owned[CHEST_KEY],2);
 assert.equal(openChest(loaded,new ItemManager(loaded),otherSecure,otherSecure,save),'opened');assert.equal(loaded.outOfRun.owned[CHEST_KEY],1);assert.equal(SaveSystem.load().outOfRun.owned[CHEST_KEY],1);
+// Chest items must go to the player, materials use ship-first routing.
+const routing=createNewSession(seed), ri=new ItemManager(routing);
+const ordinaryRewards=chestRewards(seed,a);
+const changes=ordinaryRewards.map(r=>({r,player:ri.countItem('player',r.itemId),ship:ri.countItem('ship',r.itemId)}));
+assert.equal(openChest(routing,ri,{...a,opened:false},a,save),'opened');
+const savedRouting=new ItemManager(SaveSystem.load());
+for(const {r,player,ship} of changes){
+ assert.equal(ri.countItem('player',r.itemId),player+(r.kind==='item'?r.count:0));
+ assert.equal(ri.countItem('ship',r.itemId),ship+(r.kind==='material'?r.count:0));
+ assert.equal(savedRouting.countItem('player',r.itemId),ri.countItem('player',r.itemId));
+ assert.equal(savedRouting.countItem('ship',r.itemId),ri.countItem('ship',r.itemId));
+}
+const playerFull=createNewSession(seed), pi=new ItemManager(playerFull);
+for(const row of playerFull.inventories.player)row.fill({itemId:'wood',stackSize:1});
+const shipBefore=JSON.stringify(playerFull.inventories.ship);
+assert.equal(openChest(playerFull,pi,{...a,opened:false},a,save),'full');
+assert.equal(playerFull.story.events[a.id],undefined);
+assert.equal(JSON.stringify(playerFull.inventories.ship),shipBefore);
+const shipFull=createNewSession(seed), si=new ItemManager(shipFull);
+for(const row of shipFull.inventories.ship)row.fill({itemId:'unrelated_test_item',stackSize:1});
+const fallback=ordinaryRewards.map(r=>({r,player:si.countItem('player',r.itemId)}));
+assert.equal(openChest(shipFull,si,{...a,opened:false},a,save),'opened');
+for(const {r,player} of fallback)assert.equal(si.countItem('player',r.itemId),player+r.count);
 const full=createNewSession(seed);for(const layer of ['ship','player'])for(const row of full.inventories[layer])row.fill({itemId:'wood',stackSize:1});
 assert.equal(openChest(full,new ItemManager(full),{...a,opened:false},a,save),'full');assert.equal(full.story.events[a.id],undefined);
 full.outOfRun.owned[CHEST_KEY]=1;assert.equal(openChest(full,new ItemManager(full),{...b,opened:false},b,save),'full');assert.equal(full.outOfRun.owned[CHEST_KEY],1);assert.equal(full.story.events[b.id],undefined);assert.equal(full.outOfRun.owned[mainB[0].itemId],undefined);

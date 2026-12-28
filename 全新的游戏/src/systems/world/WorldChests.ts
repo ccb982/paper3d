@@ -69,7 +69,7 @@ export function openChest(session: GameSession, items: ItemManager, c: WorldChes
   let failure: ChestResult = 'full';
   const result = items.withMaterialPayment([],()=>{
     for (const reward of rewards) {
-      if (reward.kind!=='relic'&&!items.grantItem(reward.itemId,reward.count,'gather').ok) return null;
+      if (reward.kind!=='relic'&&!items.grantItem(reward.itemId,reward.count,'chest').ok) return null;
     }
     const event = {count:1,lastDay:session.meta.day};
     const story = {...session.story, events:{...session.story.events,[c.id]:event}};

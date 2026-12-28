@@ -252,12 +252,13 @@ function ensureBlocks(s: ChunkWater, table: FaceTable, src: BlockSource): void {
     for (let lbx = 0; lbx < BPS; lbx++) {
       const cell = table.cells[lbz * BPS + lbx];
       if (cell.topTileId !== TILE_WATER.id) continue;
-      const depth = 0 - cell.h;
+      const datum=src.blockAt(cx*BPS+lbx,cz*BPS+lbz)?.waterDatum??0;
+      const depth = datum - cell.h;
       if (depth < -PLANE_Y_EPS) continue;
       const bx = cx * BPS + lbx, bz = cz * BPS + lbz;
       const bk = worldBlockKey(bx, bz);
       if (!s.blocks.has(bk)) {
-        s.blocks.set(bk, { level: 0, deep: Math.min(Math.max(depth, 0), WATER_MAX_DEEP) });
+        s.blocks.set(bk, { level: datum, deep: Math.min(Math.max(depth, 0), WATER_MAX_DEEP) });
         buildEdges(s, bx, bz, src);
       }
     }
@@ -392,9 +393,10 @@ function settleComp(
 ): void {
   for (;;) {
     let L = 0;
+    for(const k of comp.blocks)L=Math.min(L,src.blockAt(blockX(k),blockZ(k))?.waterDatum??0);
     if (forcedLevel !== undefined) {
       // ★ body 统一水位：直接采用（不再逐分量算唇）
-      L = Math.min(0, forcedLevel);
+      L = Math.min(L, forcedLevel);
     } else {
       for (const k of comp.blocks) {
         for (let dir = 0; dir < 4; dir++) {
@@ -787,12 +789,13 @@ export function buildWaterSurface(
     // ============ 0) no-patch 基线池（全块水平面 0 = 0−h；不建状态） ============
     // ★ forcedLevel：body 级统一水位时也要生效（否则**没被挖过的 chunk 不会跟着下降**
     //   ⇒ body 内出现两层水面/台阶）。基线路径不建探针状态，但水位/deep 仍统一。
-    const lvl = opts?.forcedLevel !== undefined ? Math.min(0, opts.forcedLevel) : 0;
     const occ = new Map<number, { level: number; deep: number }>();
     for (let lbz = 0; lbz < BPS; lbz++) {
       for (let lbx = 0; lbx < BPS; lbx++) {
         const cell = table.cells[lbz * BPS + lbx];
         if (cell.topTileId !== TILE_WATER.id) continue;
+        const datum=src.blockAt(cx*BPS+lbx,cz*BPS+lbz)?.waterDatum??0;
+        const lvl=Math.min(datum,opts?.forcedLevel??datum);
         const depth = lvl - cell.h;
         if (depth < -PLANE_Y_EPS) continue; // 干地防穿面
         const key = worldBlockKey(cx * BPS + lbx, cz * BPS + lbz);

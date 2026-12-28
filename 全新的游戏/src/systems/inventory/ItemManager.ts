@@ -37,6 +37,7 @@ export type ItemSource =
   | 'relic_tick'    // 遗物周期补给（如祖宗发射器）
   | 'recall'        // 战场收回（炮台等可收放道具原位返还）
   | 'gacha'         // 抽卡产出
+  | 'chest'         // 探索宝箱：道具直接入玩家背包，材料仍执行公共规则
   | 'craft';        // 合成产出
 
 /** ★ 标准落层表（唯一真源）：获得方式 → 尝试顺序
@@ -52,6 +53,7 @@ export const GRANT_POLICY: Record<ItemSource, 'auto' | readonly InventoryLayer[]
   relic_tick: ['player'],
   recall: ['player'],
   gacha: 'auto',
+  chest: ['player'],
   craft: ['player'],
 };
 

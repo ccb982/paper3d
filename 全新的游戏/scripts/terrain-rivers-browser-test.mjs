@@ -5,7 +5,7 @@ import {existsSync} from 'node:fs';
 import path from 'node:path';
 const chrome=[process.env.CHROME_PATH,path.join(process.env.LOCALAPPDATA??'','Google/Chrome/Application/chrome.exe'),'C:/Program Files/Google/Chrome/Application/chrome.exe'].find(p=>p&&existsSync(p));
 assert.ok(chrome);
-const server=await createServer({cacheDir:'node_modules/.vite-river-test',server:{host:'127.0.0.1',port:5413,strictPort:true,open:false}});
+const server=await createServer({cacheDir:'node_modules/.vite-river-test',server:{host:'127.0.0.1',port:5413,strictPort:true,open:false,hmr:false,watch:null}});
 let browser;
 try{
  await server.listen();
@@ -60,10 +60,11 @@ try{
    const raw=found&&w.farRaws.get(found[0]);
    const mesh=found&&(w.bodyMeshes.get(found[0])??(raw?w.farMesh:null));
    return {chunks:found?.[1].size??0,visible:w.group.visible&&mesh?.visible,bodyCrosses:!!found,
-     vertices:raw ? raw.vertices.length/3 : mesh?.geometry.attributes.position?.count??0,merged:!!raw,calls:m.renderer.info.render.calls};
+     level:found?w.bodyLevel(found[0]):null,playerY:m.player.position.y,vertices:raw ? raw.vertices.length/3 : mesh?.geometry.attributes.position?.count??0,merged:!!raw,calls:m.renderer.info.render.calls};
  });
  console.log('Real game water',info);
  assert.ok(info.chunks>=2&&info.vertices>0&&info.bodyCrosses&&info.visible);
+ assert.equal(info.level,-8);
  assert.deepEqual(errors,[]);
 }finally{await browser?.close();await server.close();}
 

@@ -182,7 +182,7 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   const alignOk = evaluateTouchdownGate(t({ alignLandingStep: true, alignMode: false, footX: 0.03, footZ: 0.05 }));
   check(alignOk.touchBase && alignOk.passed, '对齐步分轴容差生效');
   const turnAir = evaluateTouchdownGate(t({ kind: 'turn', isTurnPlan: true, contact: false }));
-  check(turnAir.touchBase, '转向沿用允许触地前确认的既有行为');
+  check(!turnAir.touchBase, '转向也必须真实触地才确认（不再空中换重）');
   const cruiseAir = evaluateTouchdownGate(t({ contact: false }));
   check(!cruiseAir.touchBase, '直行仍要求真实接触');
 }

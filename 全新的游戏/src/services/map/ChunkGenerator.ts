@@ -25,7 +25,7 @@
 import { TILE_FLAT_SAND, tileById, tileByKey, type TileDef } from './Tiles';
 import { pickChunkGroup, drawTileForRole, drawGroundDecorTile, type GroupDef } from './TileGroups';
 import { hash2, vnoise } from './TerrainNoise';
-import { landformForChunk } from './WorldLandforms';
+import { landformForChunk, RIVER_DATUM } from './WorldLandforms';
 import { is325Chunk } from './TerrainPresets';
 import { landformTile, landformGroup } from './LandformMaterials';
 
@@ -102,6 +102,8 @@ export interface ChunkData {
   presetKey: string;
   /** 跨区块地形自带通路。坡道与断崖由高度差决定，不再随机焊接。 */
   landform?: boolean;
+  /** Local natural water datum; absent means sea level. */
+  waterDatum?:number;
   /** ★ §14.11 补丁层数覆盖（1m cell，0=无；N = 累深 N×PATCH_DEPTH）。
    *   生成器恒产出全 0 —— 仅运行时 playBulletImpact 写；clearAll 随 chunk 回收。 */
   levels: Uint8Array;
@@ -497,6 +499,7 @@ export function generateChunk(seed: number, chunkX: number, chunkZ: number, vers
     }
     const data = toChunkData(ids, heights, chunkX, chunkZ, landformGroup(region.kind), region.kind,caps);
     data.landform = true;
+    if(region.hasRiver)data.waterDatum=RIVER_DATUM;
     if(ceils)data.caveCeil=ceils;
     if(sites)data.chestSites=sites;
     return data;
