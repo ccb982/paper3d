@@ -70,6 +70,11 @@ export class EntityManager {
     return this.physicsWorld;
   }
 
+  /** 掉落保护读取本实体所属世界的真实地表（允许海拔为负）。 */
+  groundHeightAt(x:number,z:number,y:number):number {
+    return this.raster.surfaceHeightAtFor(x,z,y);
+  }
+
   /** 创建实体（带物理则自动注册刚体；★ userData = entity.id 注入碰撞体） */
   create(opts: EntityCreateOptions): Entity {
     const id = this.nextId++;

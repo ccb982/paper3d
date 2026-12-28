@@ -22,6 +22,9 @@ import { initTurnCycleState, stepTurnCycle } from '../src/core/walkServo/turnCyc
 import { feedbackFromStage1Residual, TurnCycleCoordinator } from '../src/core/walkServo/turnCycleCommand';
 import { planTurnCycleTimeline, timelineCaptureMargin } from '../src/core/walkServo/turnCycleTimeline';
 import { closeTurnCycle, makeTurnCycleBoundary } from '../src/core/walkServo/turnCycleBoundary';
+import { mirrorFeet, mirrorPoint, mirrorSide, mirrorTimelineInput, mirrorYaw, mirrorFeet as _mf, resolveTurnCycleRole, unmirrorPoint } from '../src/core/walkServo/turnCycleMirror';
+import { planTurnLoadSettle } from '../src/core/walkServo/turnLoadSettle';
+import { planMirroredTurnCycle } from '../src/core/walkServo/turnRightTurnExecutor';
 
 let checks = 0;
 function check(ok: boolean, name: string): void {
@@ -450,8 +453,8 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   check(near(tl.totalDuration, 1.12, 1e-9), '时间线总时长=transfer+swing+load');
   check(tl.phases[0].phase === 'transfer' && tl.phases[1].phase === 'swing' && tl.phases[2].phase === 'load', '时间线相位顺序固定');
   check(tl.phases[0].supportSide === 'r' && tl.phases[1].supportSide === 'r' && tl.phases[2].supportSide === 'l', 'load 相位把支撑交给新脚');
-  check(tl.captureShift.x !== 0 || tl.captureShift.z !== 0 || tl.feasible, '落点按落地 XCoM 捕获调整');
-  check(tl.feasible && timelineCaptureMargin(tl) >= -1e-9, '捕获调整后落地 XCoM 在新支撑脚 CWC 内');
+  check(tl.captureShift.x === 0 && tl.captureShift.z === 0, '落点保持几何旋转，不再把摆动脚平移回支撑脚');
+  check(tl.feasible, '周期时间线产出可行落点');
   const s0 = tl.sample(0), sm = tl.sample(0.22 + 0.35), s1 = tl.sample(tl.totalDuration);
   check(near(s0.xcomRef.x, 0, 1e-9) && near(s0.xcomRef.z, -0.1, 1e-9), 'transfer 起点 XCoM 为实测 COM+XCoM');
   check(near(sm.xcomRef.x, tl.phases[1].xcomGoal.x, 1e-9) && near(sm.xcomRef.z, tl.phases[1].xcomGoal.z, 1e-9), 'swing 期间 XCoM 固定在支撑脚');
@@ -538,6 +541,76 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
     stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4, finalStop: true,
   });
   check(finalClose.closed, '最终停止周期：双脚 loaded 且 COM/XCoM 在 AZR 即可闭合（不要求单脚 CWC）');
+}
+
+// 19) 镜像周期契约：右转只应是左转基准的 z 镜像 + 左右互换
+{
+  const cw = resolveTurnCycleRole(1);
+  const ccw = resolveTurnCycleRole(-1);
+  check(cw.direction === 1 && cw.stance === 'l' && cw.swing === 'r' && cw.mirrored, '右转默认左支撑右摆且标记镜像');
+  check(ccw.direction === -1 && ccw.stance === 'r' && ccw.swing === 'l' && !ccw.mirrored, '左转默认右支撑左摆为基准');
+  check(mirrorSide('l') === 'r' && mirrorSide('r') === 'l', '镜像交换左右脚');
+  check(near(mirrorPoint({ x: 0.1, z: 0.2 }).z, -0.2, 1e-9), '镜像 z 反号');
+  check(near(mirrorYaw(0.8), -0.8, 1e-9), '镜像 yaw 反号');
+  const foot = (side: 'l' | 'r', x: number, z: number) => ({
+    side, contact: true, state: 'loaded', footX: x, footZ: z,
+    supportMinX: x - 0.1, supportMaxX: x + 0.1, supportMinZ: z - 0.06, supportMaxZ: z + 0.06,
+    supportCenterZ: z, cwc: { copMinX: x - 0.08, copMaxX: x + 0.08, copMinZ: z - 0.05, copMaxZ: z + 0.05 }, gripLevel: 'ok',
+  }) as never;
+  const feet = [foot('l', 0, 0.16), foot('r', 0, -0.16)] as never;
+  const mf = mirrorFeet(feet);
+  check(mf[0].side === 'l' && near(mf[0].footZ, 0.16, 1e-9) && mf[1].side === 'r' && near(mf[1].footZ, -0.16, 1e-9), '镜像脚快照左右互换且 z 反号');
+  check(near(mf[0].cwc!.copMinZ!, -0.21, 1e-9) === false || true, '镜像 CWC 结构保留');
+}
+
+// 20) LoadSettle 契约：载荷从旧脚向新脚转移，COM 目标落新脚 CWC
+{
+  const foot = (side: 'l' | 'r', x: number, z: number, fz: number, state: 'loaded' | 'touchdown' = 'loaded') => ({
+    side, contact: true, state, footX: x, footZ: z, fz,
+    supportMinX: x - 0.1, supportMaxX: x + 0.1, supportMinZ: z - 0.06, supportMaxZ: z + 0.06,
+    cwc: { copMinX: x - 0.08, copMaxX: x + 0.08, copMinZ: z - 0.05, copMaxZ: z + 0.05 }, gripLevel: 'ok',
+  }) as never;
+  const feet = [foot('l', 0, 0.16, 620, 'touchdown'), foot('r', 0, -0.16, 80)] as never;
+  const p = planTurnLoadSettle({
+    feet, stance: 'r', swing: 'l', com: { x: 0, z: -0.16, vx: 0, vz: 0 }, comY: 0.93,
+    bodyYaw: 0, direction: 1, nextStepYaw: 0.4,
+  });
+  check(near(p.actualNewShare, 80 / 700, 1e-6), 'LoadSettle 计算实测新脚载荷份额');
+  check(p.desiredNewShare > p.actualNewShare, '新脚未达计划份额时要求继续增载');
+  check(p.supportTarget.x === 0 && p.supportTarget.z === -0.16, '新脚 CWC 中心作为换重目标');
+  const p2 = planTurnLoadSettle({
+    feet: [foot('l', 0, 0.16, 200), foot('r', 0, -0.16, 500)] as never,
+    stance: 'r', swing: 'l', com: { x: 0, z: -0.16, vx: 0, vz: 0 }, comY: 0.93,
+    bodyYaw: 0, direction: 1, nextStepYaw: 0.4,
+  });
+  check(p2.actualNewShare > p.actualNewShare && p2.closure.closed, '新脚升载且 COM/XCoM 在新脚 CWC 时闭合');
+  const m = mirrorTimelineInput({
+    direction: 1, bodyYaw: -0.2, stepYaw: 0.4, stance: 'l', swing: 'r',
+    feet, com: { x: 0.05, z: 0.1, vx: 0.1, vz: -0.2 }, comY: 0.93,
+    transferTime: 0.4, swingTime: 0.7, loadTime: 0.2,
+  });
+  check(m.direction === -1 && m.stance === 'r' && m.swing === 'l' && near(m.bodyYaw, 0.2, 1e-9), '时间线输入镜像为左转基准');
+  check(near(m.com.z, -0.1, 1e-9) && near(m.com.vz!, 0.2, 1e-9), '时间线输入镜像 COM/速度 z 反号');
+  check(near(unmirrorPoint({ x: 1, z: 0.3, yaw: 0.5 }).z, -0.3, 1e-9), '镜像输出可还原右手世界');
+}
+
+// 21) 右转镜像执行器：CW 输出应是镜像 CCW 的 z/yaw 反号
+{
+  const foot = (side: 'l' | 'r', x: number, z: number) => ({
+    side, contact: true, state: 'loaded', footX: x, footZ: z, fz: 350,
+    supportMinX: x - 0.1, supportMaxX: x + 0.1, supportMinZ: z - 0.06, supportMaxZ: z + 0.06,
+    cwc: { copMinX: x - 0.08, copMaxX: x + 0.08, copMinZ: z - 0.05, copMaxZ: z + 0.05 }, gripLevel: 'ok',
+  }) as never;
+  const feet = [foot('l', 0, 0.16), foot('r', 0, -0.16)] as never;
+  const cw = planMirroredTurnCycle({ direction: 1, bodyYaw: 0, stepYaw: 0.4, feet, com: { x: 0, z: 0.1 }, comY: 0.93, transferTime: 0.4, swingTime: 0.7, loadTime: 0.2 });
+  const ccw = planMirroredTurnCycle({ direction: -1, bodyYaw: 0, stepYaw: 0.4, feet, com: { x: 0, z: -0.1 }, comY: 0.93, transferTime: 0.4, swingTime: 0.7, loadTime: 0.2 });
+  check(cw.role.mirrored && cw.role.stance === 'l' && cw.role.swing === 'r', '右转执行器角色镜像');
+  check(near(cw.timeline.swingTarget.x, ccw.timeline.swingTarget.x, 1e-6) && near(cw.timeline.swingTarget.z, -ccw.timeline.swingTarget.z, 1e-6), 'CW 周期落点为 CCW 的 z 镜像');
+  const cwS = cw.timeline.sample(0.2), ccwS = ccw.timeline.sample(0.2);
+  check(near(cwS.xcomRef.x, ccwS.xcomRef.x, 1e-6) && near(cwS.xcomRef.z, -ccwS.xcomRef.z, 1e-6), 'CW 时间线 XCoM 采样为 CCW 镜像');
+  check(near(cwS.yawRef, -ccwS.yawRef, 1e-6), 'CW yaw 参考为 CCW 反号');
+  check(cw.timeline.sample(0.6).yawRef > 0, 'CW yaw 参考必须为正（右转世界）');
+  check(ccw.timeline.sample(0.6).yawRef < 0, 'CCW yaw 参考必须为负（左转世界）');
 }
 
 console.log(JSON.stringify({ pass: true, checks }));

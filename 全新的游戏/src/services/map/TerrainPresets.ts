@@ -130,7 +130,9 @@ const presetCache = new Map<string, TerrainPreset>();
 // 以 4×4 chunk 为投放区：每区至多 1 块，候选格限定区域内部 2×2 →
 // 相邻投放区的 325 至少隔 2 块（120m）
 const P325_REGION_SIZE = 4;
-const P325_CHANCE = 0.32;
+const P325_CHANCE = 0.32; // 旧版 terrainVersion=1
+// 正式地貌：每 10×10 个 4×4 投放区，精确投放 52 个孤立的 325 chunk。
+// 52/(100×16)=3.25%；同种子、坐标、加载顺序无关。
 
 /**
  * ★★ 种子彩蛋（2026-07-21 用户定）：**种子里含任意连续的 "325"** ⇒
@@ -154,12 +156,31 @@ export function reserved325Region(seed: number, rx: number, rz: number): boolean
   return seedHas325(seed) || hash2(rx, rz, seed + 9606) < P325_CHANCE;
 }
 
+const p325Bags = new Map<string,Uint8Array>();
+export function field325Corner(seed:number,rx:number,rz:number):{cx:number;cz:number}|null {
+  const ax=Math.floor(rx/10),az=Math.floor(rz/10),key=[seed,ax,az].join('/');
+  let bag=p325Bags.get(key);
+  if(!bag){
+    const ids=Array.from({length:100},(_,i)=>i);
+    for(let i=99;i>0;i--){const j=Math.floor(hash2(ax,az,seed+9700+i)*(i+1));[ids[i],ids[j]]=[ids[j],ids[i]];}
+    bag=new Uint8Array(100);
+    for(let i=0;i<52;i++)bag[ids[i]]=1;
+    if(p325Bags.size>=128)p325Bags.delete(p325Bags.keys().next().value!);
+    p325Bags.set(key,bag);
+  }
+  if(!bag[(rx-ax*10)+(rz-az*10)*10])return null;
+  // 地貌外围角落放置；固定种子角落，彼此至少隔三块，中心山道、河流和洞厅不被替换。
+  const corner=Math.floor(hash2(325,0,seed+9617)*4);
+  return {cx:rx*4+(corner&1?3:0),cz:rz*4+(corner&2?3:0)};
+}
+
 /** 该 chunk 是否是「325」（独立于区域预设抽样） */
-function is325Chunk(seed: number, cx: number, cz: number): boolean {
+export function is325Chunk(seed: number, cx: number, cz: number, version:1|2=1): boolean {
   // ★ 种子含 "325" ⇒ 全图都是 325（用户定：每个 chunk 全是 325）
   if (seedHas325(seed)) return true;
   const rx = Math.floor(cx / P325_REGION_SIZE);
   const rz = Math.floor(cz / P325_REGION_SIZE);
+  if(version===2){const p=field325Corner(seed,rx,rz);return p?.cx===cx&&p?.cz===cz;}
   if (!reserved325Region(seed, rx, rz)) return false;
   // 候选格：区域内部 2×2（(1,1)~(2,2)），远离边界 → 不会与邻区 325 贴脸
   const pick = Math.floor(hash2(rx, rz, seed + 9616) * 4);
@@ -201,14 +222,14 @@ function regionPick(seed: number, rx: number, rz: number): TerrainPreset {
 }
 
 /** 该 chunk 的预设（区域一致；小区域不做边缘过渡——跨块连通由端口保证） */
-export function pickPreset(seed: number, cx: number, cz: number): TerrainPreset {
-  const key = seed + '/' + cx + '/' + cz;
+export function pickPreset(seed: number, cx: number, cz: number, version:1|2=1): TerrainPreset {
+  const key = version + '/' + seed + '/' + cx + '/' + cz;
   const cached = presetCache.get(key);
   if (cached) return cached;
   const rx = Math.floor(cx / REGION);
   const rz = Math.floor(cz / REGION);
   const p = regionPick(seed, rx, rz);
-  const out = is325Chunk(seed, cx, cz) ? (REGISTRY.get('field325') ?? p) : p;
+  const out = is325Chunk(seed, cx, cz, version) ? (REGISTRY.get('field325') ?? p) : p;
   if (presetCache.size > 4096) presetCache.clear();
   presetCache.set(key, out);
   return out;

@@ -9,6 +9,8 @@
 import { computeTableGeometry, dropPatchSourceCache, type PatchGeomResult } from "./PatchCompute";
 import type { ChunkDataLite } from "./Refinements";
 import type { GroupPalette } from "./TileGroups";
+import {CHUNK_SIZE,BLOCK_SIZE,BLOCKS_PER_SIDE} from "./ChunkGenerator";
+import {TILE_CAVE_PLATFORM} from "./Tiles";
 
 const NEI = [-1, 0, 1];
 
@@ -21,6 +23,18 @@ interface CoarseChunkData {
   heights: Float32Array;
   blockTypes: Uint8Array;
   landform?: boolean;
+}
+
+/** 航行远景只展示从天空可见的上层岩顶。绝不修改真实洞底数据。 */
+export function coarseTerrainSnapshot(d:ChunkDataLite&{caveCap?:Float32Array}):ChunkDataLite {
+  const heights=new Float32Array(d.heights),blockTypes=new Uint8Array(d.blockTypes);
+  if(d.caveCap)for(let i=0;i<d.caveCap.length;i++){
+    const h=d.caveCap[i];if(!Number.isFinite(h))continue;
+    blockTypes[i]=TILE_CAVE_PLATFORM.id;
+    const x=(i%BLOCKS_PER_SIDE)*BLOCK_SIZE,z=Math.floor(i/BLOCKS_PER_SIDE)*BLOCK_SIZE;
+    for(let j=0;j<BLOCK_SIZE;j++)heights.fill(h,(z+j)*CHUNK_SIZE+x,(z+j)*CHUNK_SIZE+x+BLOCK_SIZE);
+  }
+  return {heights,blockTypes,landform:d.landform};
 }
 
 class CoarsePatchService {
@@ -94,7 +108,7 @@ class CoarsePatchService {
    *  palette = 本 chunk 的组调色板（粗块顶点色与细化 uMatBase 同源） */
   compute(
     req: { seed: number; cx: number; cz: number; palette?: GroupPalette; coarseCell?: number },
-    readChunk: (ccx: number, ccz: number) => ChunkDataLite | undefined,
+    readChunk: (ccx: number, ccz: number) => (ChunkDataLite&{caveCap?:Float32Array}) | undefined,
   ): Promise<PatchGeomResult | null> {
     const { seed, cx, cz, palette, coarseCell } = req;
     const chunks: CoarseChunkData[] = [];
@@ -104,9 +118,7 @@ class CoarsePatchService {
         if (!d) continue;
         chunks.push({
           ccx: cx + dx, ccz: cz + dz,
-          heights: new Float32Array(d.heights),
-          blockTypes: new Uint8Array(d.blockTypes),
-          landform: d.landform,
+          ...coarseTerrainSnapshot(d),
         });
       }
     }
@@ -116,7 +128,7 @@ class CoarsePatchService {
     if (!w) {
       // 主线程回退：同一纯函数（粗模式）
       return Promise.resolve(
-        computeTableGeometry(readChunk, seed, cx, cz, undefined, null, null, undefined, true, palette, undefined, 'full', coarseCell),
+        computeTableGeometry((x,z)=>chunks.find(c=>c.ccx===x&&c.ccz===z), seed, cx, cz, undefined, null, null, undefined, true, palette, undefined, 'full', coarseCell),
       );
     }
     const id = this.nextIds[i] = (this.nextIds[i] ?? 0) + 1;

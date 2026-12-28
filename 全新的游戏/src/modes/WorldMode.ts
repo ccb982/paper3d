@@ -1057,7 +1057,7 @@ export class WorldMode implements IGameMode {
     if (!this.bossRun) this.relay = new RelayEncounter(ctx.scene, ctx.session, this.raster, this.spawner,
       this.player, text => this.worldUIManager.showNotice(text, 5));
     if (!this.bossRun) this.chests = new ChestEncounter(ctx.scene, ctx.session, this.raster, this.itemManager,
-      this.player, text => this.worldUIManager.showNotice(text, 9));
+      this.player, text => this.worldUIManager.showNotice(text, 9),g=>this.onDialogueGrant(g));
     // ★ 地图标记增删 → 世界状态立即落盘（永久化存储：不放 15s 窗口里赌）
     this.worldUIManager.onMapChanged = () => this.saveWorldStateNow();
     // ★ 属性面板实时数据源（含限时 buff/遗物变化的最终属性）

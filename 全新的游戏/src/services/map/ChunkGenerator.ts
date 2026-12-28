@@ -26,6 +26,7 @@ import { TILE_FLAT_SAND, tileById, tileByKey, type TileDef } from './Tiles';
 import { pickChunkGroup, drawTileForRole, drawGroundDecorTile, type GroupDef } from './TileGroups';
 import { hash2, vnoise } from './TerrainNoise';
 import { landformForChunk } from './WorldLandforms';
+import { is325Chunk } from './TerrainPresets';
 import { landformTile, landformGroup } from './LandformMaterials';
 
 // 确定性 hash 噪声：权威实现已迁 TerrainNoise。保持原导出兼容既有消费方。
@@ -107,6 +108,10 @@ export interface ChunkData {
   /** ★ 浮空洞顶（2026-09-14）：逐 4m 块顶面高度（NaN = 无）。
    *  地表 heights 仍是洞底；顶面供"第二层站立"（RasterMap.surfaceHeightAtFor）。 */
   caveCap?: Float32Array;
+  /** 岩顶下表面；旧版缺省为薄岩板。 */
+  caveCeil?:Float32Array;
+  /** 生成期地标宝箱候选（逐4m格）；非候选格不刷箱。 */
+  chestSites?:Uint8Array;
 }
 
 // ============ L4a 连通性修复（角色级；对特殊布局同样兜底） ============
@@ -471,20 +476,29 @@ export function generateChunk(seed: number, chunkX: number, chunkZ: number, vers
 
   // 连续地貌使用世界坐标生成整张高度场，不在每个区块边缘重开迷宫端口。
   // 特殊布局、调试预设与旧存档保留原路径。山道和城门不预埋随机弹坑。
-  const region = version === 2 && !special && !getTestPreset()
+  const region = version === 2 && !special && !getTestPreset() && !is325Chunk(seed,chunkX,chunkZ,2)
     ? landformForChunk(seed, chunkX, chunkZ, BLOCKS_PER_SIDE) : null;
   if (region) {
     const ids = new Uint8Array(BLOCKS_PER_SIDE ** 2);
     const heights = new Float32Array(ids.length);
+    let caps:Float32Array|undefined,ceils:Float32Array|undefined,sites:Uint8Array|undefined;
     for (let i = 0; i < ids.length; i++) {
       const x = chunkX * BLOCKS_PER_SIDE + i % BLOCKS_PER_SIDE;
       const z = chunkZ * BLOCKS_PER_SIDE + Math.floor(i / BLOCKS_PER_SIDE);
       const cell = region.sample(x, z);
       ids[i] = landformTile(cell.surface, seed, x, z).id;
       heights[i] = cell.height;
+      if(cell.cap!==undefined){
+        caps??=new Float32Array(ids.length).fill(NaN);
+        ceils??=new Float32Array(ids.length).fill(NaN);
+        caps[i]=cell.cap;ceils[i]=cell.ceiling!;
+      }
+      if(cell.chest){sites??=new Uint8Array(ids.length);sites[i]=1;}
     }
-    const data = toChunkData(ids, heights, chunkX, chunkZ, landformGroup(region.kind), region.kind);
+    const data = toChunkData(ids, heights, chunkX, chunkZ, landformGroup(region.kind), region.kind,caps);
     data.landform = true;
+    if(ceils)data.caveCeil=ceils;
+    if(sites)data.chestSites=sites;
     return data;
   }
 
@@ -502,7 +516,7 @@ export function generateChunk(seed: number, chunkX: number, chunkZ: number, vers
     roles = special.roles.slice();
     presetKey = 'special';
   } else {
-    const preset = getTestPreset() ? (presetByKey(getTestPreset()!) ?? pickPreset(seed, chunkX, chunkZ)) : pickPreset(seed, chunkX, chunkZ);
+    const preset = getTestPreset() ? (presetByKey(getTestPreset()!) ?? pickPreset(seed, chunkX, chunkZ)) : pickPreset(seed, chunkX, chunkZ, version);
     presetKey = preset.key;
     const salt = ((hash2(chunkX, chunkZ, seed + 9202) * 1000000000) | 0) ^ (seed * 2654435761);
     const built = preset.build({ seed, cx: chunkX, cz: chunkZ, ports, salt, gen: panel.gen,

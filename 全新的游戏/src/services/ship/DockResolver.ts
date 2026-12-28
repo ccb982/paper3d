@@ -58,7 +58,7 @@ export function resolveDockSpawn(raster: RasterMap, x: number, z: number): DockS
  *  每段按至多 2m 取样，含轮廓边缘和中线；地形为 1m 网格、4m 地块。 */
 export function shipGroundSupport(raster: RasterMap, x: number, z: number, heading: number) {
   const c = Math.cos(heading), s = Math.sin(heading);
-  const center = raster.surfaceHeightAt(x, z);
+  const center = raster.surfaceHeightAtFor(x,z,Infinity);
   let min = center, max = center, y = center + 2;
   for (const seg of SHIP_HULL_SEGMENTS) {
     const nx = Math.max(2, Math.ceil(seg.hw * 2 / 2));
@@ -66,7 +66,7 @@ export function shipGroundSupport(raster: RasterMap, x: number, z: number, headi
     for (let j = 0; j <= nz; j++) for (let i = 0; i <= nx; i++) {
       const lx = -seg.hw + 2 * seg.hw * i / nx;
       const lz = seg.cz - seg.hz + 2 * seg.hz * j / nz;
-      const h = raster.surfaceHeightAt(x + lx * c + lz * s, z - lx * s + lz * c);
+      const h = raster.surfaceHeightAtFor(x + lx * c + lz * s, z - lx * s + lz * c,Infinity);
       min = Math.min(min,h); max = Math.max(max,h);
       y = Math.max(y, h + seg.hy - seg.cy + .05);
     }
@@ -74,7 +74,7 @@ export function shipGroundSupport(raster: RasterMap, x: number, z: number, headi
   // 舰体重心附近的承托区必须平稳；舰首/舰尾允许合理悬挑（山顶比舰身短并不等于不能停靠）。
   let coreMin=center,coreMax=center;
   for(let lz=-4;lz<=4;lz+=2)for(let lx=-3;lx<=3;lx+=1.5){
-    const h=raster.surfaceHeightAt(x+lx*c+lz*s,z-lx*s+lz*c);
+    const h=raster.surfaceHeightAtFor(x+lx*c+lz*s,z-lx*s+lz*c,Infinity);
     coreMin=Math.min(coreMin,h);coreMax=Math.max(coreMax,h);
   }
   const stable=coreMax-coreMin<=2.5 && y-center<=3.25;

@@ -7,7 +7,7 @@ import { shipGroundSupport, resolveShipDockSpawn } from './src/services/ship/Doc
 import { ShipEntity } from './src/entity/ShipEntity';
 import { SHIP_HULL_SEGMENTS } from './src/entity/ship/hullShape';
 const kinds=new Set(),cases=[];
-for(let cx=-12;cx<=12;cx+=4)for(let cz=-12;cz<=12;cz+=4){
+for(let cx=-28;cx<=28;cx+=4)for(let cz=-28;cz<=28;cz+=4){
  const region=landformForChunk(417,cx,cz,15);
  if(!region||kinds.has(region.kind))continue;
  kinds.add(region.kind);
@@ -37,7 +37,7 @@ for(let cx=-12;cx<=12;cx+=4)for(let cz=-12;cz<=12;cz+=4){
    cases.push({kind:region.kind,start:g.center,landing:pg.center,relief:pg.relief,shift:Math.hypot(p.x-x,p.z-z),seconds:frames*.05});
  }
 }
-assert.equal(kinds.size,4);
+assert.equal(kinds.size,11);
 console.log('PASS new landforms',JSON.stringify(cases));
 `;
 const result=await build({stdin:{contents:source,resolveDir:process.cwd(),loader:'ts'},loader:{'.wasm':'empty'},define:{'import.meta.env.DEV':'false'},bundle:true,platform:'node',format:'esm',write:false});

@@ -2,6 +2,7 @@ import { build } from 'esbuild';
 const source = String.raw`
 import assert from 'node:assert/strict';
 import { RasterMap } from './src/services/map/RasterMap';
+import { field325Corner } from './src/services/map/TerrainPresets';
 import { landformForChunk } from './src/services/map/WorldLandforms';
 import { BLOCKS_PER_SIDE } from './src/services/map/ChunkGenerator';
 import { kindOfSide, DIR4, edgeEndAdjacentDirs, pass1Build, buildFaceTable, LANDFORM_BEVEL_MIN_DROP } from './src/services/map/FaceTable';
@@ -9,10 +10,10 @@ import { finalRuling } from './src/services/map/Refinements';
 import { tileById, TILE_ROCK_PLATFORM, TILE_FLAT, TILE_CEMENT_PLATFORM, TILE_BRICK, TILE_WOOD } from './src/services/map/Tiles';
 const n=BLOCKS_PER_SIDE, deny=new Set([TILE_CEMENT_PLATFORM.id,TILE_BRICK.id,TILE_WOOD.id]);
 const samples={massif:0,gorge:0,mesa:0,ruins:0}, stats={massif:{arc:0,hard:0,plat:0,weld:0},gorge:{arc:0,hard:0,plat:0,weld:0},mesa:{arc:0,hard:0,plat:0,weld:0},ruins:{arc:0,hard:0,plat:0,weld:0}};
-for(let rz=-4;rz<=6;rz++)for(let rx=-5;rx<=6;rx++){
+for(let rz=-4;rz<=24;rz++)for(let rx=-5;rx<=22;rx++){
  const seed=417+(rz+4)*101,cx=rx*4,cz=rz*4;
  const lr=landformForChunk(seed,cx,cz,n);
- if(!lr||samples[lr.kind]>=2)continue;
+ if(!lr||field325Corner(seed,rx,rz)||!(lr.kind in samples)||samples[lr.kind]>=2)continue;
  samples[lr.kind]++;
  const raster=new RasterMap(seed), stat=stats[lr.kind];
  for(let dz=0;dz<4;dz++)for(let dx=0;dx<4;dx++)raster.ensureData(cx+dx,cz+dz);

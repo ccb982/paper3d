@@ -1,16 +1,19 @@
 import { hash2, vnoise } from './TerrainNoise';
-import { reserved325Region } from './TerrainPresets';
+import { field325Corner, seedHas325 } from './TerrainPresets';
+import { pickLandform, riverColumn } from './LandformDistribution';
+import { caveCell } from './LandformCave';
+import { EXTRA_LANDFORM_NAMES, extraLandformCell, isExtraLandform } from './ExtraLandforms';
 
 /** 一格为一个 4m 地块。区块只负责切片，噪声、山脊和通路都用世界格坐标。 */
 export const REGION_CHUNKS = 4;
 export const LANDFORM_NAMES = {
-  gorge: '裂谷长廊', massif: '雪线群峰', mesa: '双隘台地', ruins: '断垣旧城',
+  gorge: '裂谷长廊', massif: '雪线群峰', mesa: '双隘台地', ruins: '断垣旧城', river: '蜿蜒河谷',
+  ...EXTRA_LANDFORM_NAMES, cave: '深岩洞窟',
 } as const;
 export type Landform = keyof typeof LANDFORM_NAMES;
-const kinds = Object.keys(LANDFORM_NAMES) as Landform[];
 export type Surface = 'lowland' | 'gravel' | 'sand' | 'shale' | 'strata' | 'rock' | 'ice' |
-  'trail' | 'frost' | 'moss' | 'wall' | 'paving' | 'timber' | 'turf';
-export interface Cell { height: number; surface: Surface }
+  'trail' | 'frost' | 'moss' | 'wall' | 'paving' | 'timber' | 'turf' | 'water' | 'mudbank' | 'caveFloor' | 'caveRock';
+export interface Cell { height: number; surface: Surface; cap?:number; ceiling?:number; chest?:number }
 
 const clamp = (t: number) => Math.max(0, Math.min(1, t));
 function smooth(t: number): number {
@@ -22,16 +25,41 @@ const stone = (height: number, surface: Surface): Cell => ({ height: step(height
 const signed = (x: number, z: number, scale: number, seed: number) =>
   2 * vnoise(x / scale, z / scale, seed) - 1;
 
-/** 区域四格袋内洗牌，兼顾多样性与局部不重复。325 投放区保留旧湖盆、洞穴等预设。 */
-function kindAt(seed: number, rx: number, rz: number): Landform | null {
-  if (reserved325Region(seed, rx, rz)) return null;
-  const ax = Math.floor(rx / 2), az = Math.floor(rz / 2);
-  const order = kinds.slice();
-  for (let i = order.length - 1; i > 0; i--) {
-    const j = Math.floor(hash2(ax, az, seed + 31010 + i) * (i + 1));
-    [order[i], order[j]] = [order[j], order[i]];
-  }
-  return order[(rx & 1) + (rz & 1) * 2];
+/** 每条纵向水系走廊由世界区域列决定，不随 chunk/RZ 重抽。
+ * 相邻同带区域共享世界坐标河道；325 特殊区优先，水系在其外自然收束。 */
+function riverAxis(seed: number, rx: number, span: number, z: number): number {
+  return rx * span + (span - 1) * .5
+    + 8 * signed(z, rx, 26, seed + 31602) + 2 * signed(z, rx, 12, seed + 31603);
+}
+interface RiverProfile { d: number; width: number; bankWidth: number; ford: boolean }
+function riverProfile(seed: number, rx: number, span: number, x: number, z: number,
+  v: number, edgeDistance: number, secondFord: number): RiverProfile {
+  const d = x - riverAxis(seed, rx, span, z);
+  // 连续变宽的河床；中心每相邻行移动 < 2 格，最窄处仍保持水格相邻。
+  const width = 2.9 + .85 * signed(z, rx, 18, seed + 31604);
+  const open = smooth((edgeDistance - 1) / 5);
+  return { d, width: width * open, bankWidth: width + 3.5,
+    ford: Math.abs(v) <= 2 || Math.abs(v - secondFord) <= 1 };
+}
+function riverBed(r: RiverProfile, shallow: boolean): Cell | undefined {
+  const d = Math.abs(r.d);
+  if (r.width < .75 || d > r.width) return undefined;
+  // 浅滩仍是真水域，水面不被道路截断；河岸 0.5m，深槽约 2m。
+  const depth = shallow ? .5 : .5 + 1.5 * smooth((r.width - d) / Math.max(.5, r.width - .65));
+  return stone(-Math.max(.5, step(depth)), 'water');
+}
+function floodplain(r: RiverProfile, warp: number, erosion: number, detail: number): Cell {
+  const d = Math.abs(r.d);
+  if (r.ford) return stone(0, 'gravel');
+  if (d <= r.bankWidth) return stone(0, d <= r.width + 1.4 ? 'sand' : detail > .1 ? 'turf' : 'mudbank');
+  // 河漫滩向外过渡为低台地、草坡和局部冲积岩丘。
+  const t = smooth((d - r.bankWidth) / 7);
+  const h = step(t * Math.max(0, 1.2 + warp * 2.2 + erosion * 1.9 + detail * .8));
+  return stone(h, h >= 2 ? (erosion < -.2 ? 'rock' : 'moss') : detail > -.1 ? 'turf' : 'mudbank');
+}
+
+function kindAt(seed:number,rx:number,rz:number):Landform|null{
+  return seedHas325(seed)?null:pickLandform(seed,rx,rz);
 }
 
 /** 盘山步道先在区域坐标中连成四邻接的折线。每前进一格最多升半米，
@@ -82,10 +110,7 @@ function summitTrail(salt: number, peak: number): Trail {
 
 function mountain(u: number, v: number, peak: number, snow: number, trail: Trail,
   warp: number, erosion: number, detail: number): Cell {
-  if (u < -25 && Math.abs(v + 11) <= 1) return stone(0, 'trail');
   const key = trailKey(u, v);
-  const level = trail.path.get(key);
-  if (level !== undefined) return stone(level, level >= snow ? 'frost' : 'trail');
   // 主脊、背坡副峰和冰蚀刃脊。以峰顶为锚，越往山脚扭曲越强。
   const radius = Math.hypot(u, v);
   const x = u + warp * Math.min(4, radius * .28);
@@ -102,28 +127,66 @@ function mountain(u: number, v: number, peak: number, snow: number, trail: Trail
   return stone(h, h > snow + 3 * detail ? 'ice' : h > 3 ? 'rock' : 'lowland');
 }
 
-function canyon(u: number, v: number, salt: number, warp: number, erosion: number, detail: number): Cell {
+// 先构造贯通骨架，再以其距离生成峡壁。各行中心的横移 < 1 格，
+// 所以即使取离散格，宽至少 3.6 格的主谷也在相邻行共享格列。
+// 支谷为连通的横向曲线（相邻列偏移 < 2 格、宽 3.2 格），在 (0,0) 与主谷相交。
+function gorgeBend(v: number, salt: number): number {
   const phase = (salt & 255) / 40;
-  const bend = Math.sin(v * .138 + phase) * 4.6 + signed(v, 0, 10, salt) * 3;
-  const d = u - bend;
-  const width = 1.8 + (1 + Math.cos(v * .25 + phase)) * .85;
-  // 主谷贯通，两侧交错的支谷分别穿过不同岩壁，最窄处仍可并排通行。
-  const throat = Math.abs(d) - width;
-  const cut = Math.abs(v - (d > 0 ? 10 : -11) + 3 * Math.sin(d * .2 + phase)) - 1.6;
-  if (throat <= 0 || cut <= 0) return stone(0, Math.abs(d) < 1.1 ? 'gravel' : 'sand');
+  return Math.sin(v * .138 + phase) * 4.6 + signed(v, 0, 10, salt) * 3;
+}
+function gorgeProfile(u: number, v: number, salt: number, origin: number, stream: RiverProfile | null) {
+  const phase = (salt & 255) / 40;
+  const bend = .62 * (gorgeBend(v, salt) - origin);
+  const d = stream?.d ?? u - bend;
+  const width = stream?.bankWidth ?? 1.8 + (1 + Math.cos(v * .25 + phase)) * .85;
+  const branch = 10 * Math.tanh(u / 7) + 1.2 * (Math.sin(u * .2 + phase) - Math.sin(phase));
+  return { d, throat: Math.abs(d) - width, cut: Math.abs(v - branch) - 1.6 };
+}
+type GorgeProfile = ReturnType<typeof gorgeProfile>;
+
+/** 地貌骨架是生成输入而非事后修补：命中即返回真实地面/坡道高度，
+ * 不经过后续随机高差、城墙、边缘衰减或弧边细分的高度覆盖。
+ * 山峰一条盘山路、台地两个隘口、旧城两条入城路、峡谷两条相交谷道。
+ * 不指定 NPC 的移动路线；现有地形边裁决与寻路照常消费生成结果。 */
+function reservedRoute(kind: Landform, u: number, v: number, snow: number,
+  trail: Trail | null, gorge: GorgeProfile | null): Cell | undefined {
+  if (kind === 'massif') {
+    if (u < -25 && Math.abs(v + 11) <= 1) return stone(0, 'trail');
+    const h = trail!.path.get(trailKey(u, v));
+    if (h !== undefined) return stone(h, h >= snow ? 'frost' : 'trail');
+  } else if (kind === 'gorge') {
+    if (gorge!.throat <= 0 || gorge!.cut <= 0)
+      return stone(0, Math.abs(gorge!.d) < 1.1 ? 'gravel' : 'sand');
+  } else if (kind === 'mesa') {
+    const b = Math.abs(v), gate = v > 0 ? -3 : 4;
+    // 12m 主门、4m 后门；从区域外沿纵坡一直连到台内。
+    if (b >= 6 && Math.abs(u - gate) <= (v > 0 ? 1 : 0))
+      return stone(Math.max(0, 7.5 - Math.max(0, b - 8) * .5), 'paving');
+  } else if (kind === 'ruins') {
+    // 北门大路和西侧入城路贯通到中央广场；门外也不会长出阻路随机丘。
+    if ((v >= 0 && Math.abs(u) <= 1) || (u <= 0 && Math.abs(v) <= 1))
+      return stone(0, 'paving');
+  }
+  return undefined;
+}
+
+function canyon(u: number, v: number, salt: number, warp: number, erosion: number, detail: number,
+  profile: GorgeProfile, wet: boolean): Cell {
+  const phase = (salt & 255) / 40;
+  const {d, throat, cut} = profile;
   // 两岸栈道从相反的谷口起步，绕到支谷前的瞭望台。相邻行至少重叠一格。
   const along = u > 0 ? v : -v;
   const ledge = Math.abs(Math.abs(u) - 15 - Math.round(2 * Math.sin(along * .18 + phase)));
   const widthAtEnd = along >= 1 ? 2 : 1;
   const rise = Math.min(14, Math.max(0, (along + 25) * .5));
-  if (along <= 4 && ledge <= widthAtEnd) return stone(rise, 'trail');
+  if (!wet && along <= 4 && ledge <= widthAtEnd) return stone(rise, 'trail');
   const bank = Math.abs(d) - 2 * warp;
   const rim = smooth((24 - bank + erosion * 4) / 10);
   const shelf = Math.min(throat, cut);
   const wall = shelf < 1 ? .18 : shelf < 2 ? .52 : shelf < 4 ? .82 : 1;
   const relief = (d > 0 ? 25 : 19) + ((salt >>> 9) % 9) + warp * 5 + erosion * 4 + detail * 2;
   const raw = Math.round(Math.max(0, relief * rim * wall) / 2) * 2;
-  const h = along <= 4 && ledge === widthAtEnd + 1 ? (raw + rise) * .5 : raw;
+  const h = !wet && along <= 4 && ledge === widthAtEnd + 1 ? (raw + rise) * .5 : raw;
   return stone(h, h < 1 ? 'sand' : (h + 3 * erosion) % 10 < 4 ? 'shale' : 'strata');
 }
 
@@ -131,9 +194,6 @@ function mesa(u: number, v: number, salt: number, warp: number, detail: number):
   const a = Math.abs(u), b = Math.abs(v);
   const gate = v > 0 ? -3 : 4;
   const deck = 7.5;
-  // 12m 正门、4m 后门，两个隘口不在同一直线上。台外保留完整绕行带。
-  if (b >= 7 && Math.abs(u - gate) <= (v > 0 ? 1 : 0))
-    return stone(Math.max(0, deck - Math.max(0, b - 8) * .5), 'paving');
   const radius = (salt & 128) ? Math.hypot(u * .84, v) : Math.max(a * .88, b, (a + b) * .64);
   const r = radius + warp * 1.45 + .65 * detail;
   if (r > 12.5) {
@@ -192,28 +252,51 @@ function city(u: number, v: number, salt: number, detail: number): Cell {
 /** 不依赖加载顺序、渲染器或角色。无地标区返回 null，交回原预设管线。 */
 export function landformForChunk(seed: number, cx: number, cz: number, side: number) {
   const rx = Math.floor(cx / REGION_CHUNKS), rz = Math.floor(cz / REGION_CHUNKS);
-  const kind = kindAt(seed, rx, rz);
-  if (!kind) return null;
+  const chosenKind = kindAt(seed, rx, rz);
+  if (!chosenKind) return null;
+  const kind: Landform = chosenKind;
   const salt = Math.floor(hash2(rx, rz, seed + 31101) * 0x100000000);
   const span = side * REGION_CHUNKS;
   const ox = rx * span, oz = rz * span;
-  const centerX = ox + span / 2 - 2 + ((salt >>> 1) & 3);
+  const hasRiver = riverColumn(seed, rx);
   const centerZ = oz + span / 2 - 2 + ((salt >>> 4) & 3);
+  const centerX = hasRiver ? Math.round(riverAxis(seed, rx, span, centerZ))
+    : ox + span / 2 - 2 + ((salt >>> 1) & 3);
+  const special325=field325Corner(seed,rx,rz);
+  const secondFord = salt & 256 ? 16 : -16;
   const peak = 48 + ((salt >>> 8) % 17);
   const snow = peak * (.53 + .14 * hash2(rx, rz, seed + 31102));
   const path = kind === 'massif' ? summitTrail(salt, peak) : null;
-  function sample(x: number, z: number): Cell {
+  const gorgeOrigin = kind === 'gorge' ? gorgeBend(0, salt) : 0;
+  function sampleTerrain(x: number, z: number): Cell {
     const dx = (x - centerX) * (salt & 1 ? 1 : -1);
     const dz = (z - centerZ) * (salt & 8 ? 1 : -1);
-    const u = salt & 64 ? dz : dx, v = salt & 64 ? dx : dz;
+    // 同一水系跨区域必须保持同一世界方向；其余地貌仍按原 salt 旋转。
+    const u = hasRiver ? x - centerX : salt & 64 ? dz : dx;
+    const v = hasRiver ? z - centerZ : salt & 64 ? dx : dz;
     const edge = Math.min(x - ox, z - oz, ox + span - x - 1, oz + span - z - 1);
+    const stream = hasRiver ? riverProfile(seed, rx, span, x, z, v,
+      Infinity, secondFord) : null;
+    // 两条谷道先构造，湿峡谷沿同一条真实河流，横向支谷交汇处必留浅滩。
+    const gorge = kind === 'gorge' ? gorgeProfile(u, v, salt, gorgeOrigin, stream) : null;
+    if (stream) {
+      const water = riverBed(stream, stream.ford || (gorge !== null && gorge.cut <= 0));
+      if (water) return water;
+      if (kind === 'river' && (stream.ford || Math.abs(stream.d) <= stream.bankWidth))
+        return floodplain(stream, 0, 0, signed(x, z, 3.5, seed + 31203));
+    }
+    const reserved = reservedRoute(kind, u, v, snow, path, gorge);
+    if (reserved) return reserved;
     // 连续的域扭曲与多尺度侵蚀，频率分别约 76、36、14 米。
     const warp = signed(x, z, 19, seed + 31201);
     const erosion = signed(x + 3 * warp, z - 2 * warp, 9, seed + 31202);
     const detail = signed(x + erosion, z, 3.5, seed + 31203);
-    const c = kind === 'gorge' ? canyon(u,v,salt,warp,erosion,detail)
+    if(kind==='cave')return caveCell(u,v,salt,edge,warp,erosion,detail);
+    if (isExtraLandform(kind)) return extraLandformCell(kind, u, v, salt, edge, warp, erosion, detail);
+    const c = kind === 'gorge' ? canyon(u,v,salt,warp,erosion,detail,gorge!,hasRiver)
       : kind === 'massif' ? mountain(u,v,peak,snow,path!,warp,erosion,detail)
-      : kind === 'mesa' ? mesa(u,v,salt,warp,detail) : city(u,v,salt,detail);
+      : kind === 'mesa' ? mesa(u,v,salt,warp,detail)
+      : kind === 'river' ? floodplain(stream!,warp,erosion,detail) : city(u,v,salt,detail);
     // 边缘回落，区界可绕行。低地叠加缓丘和风化露岩，避开人工路与主谷。
     if (c.surface === 'lowland') {
       const relief = smooth((Math.hypot(u,v) - 16) / 7) * Math.max(0, 1.5 + 3 * warp + 1.4 * erosion + .5 * detail);
@@ -226,5 +309,24 @@ export function landformForChunk(seed: number, cx: number, cz: number, side: num
       c.surface = kind === 'gorge' ? 'sand' : 'lowland';
     return c;
   }
-  return { kind, sample, centerX, centerZ };
+  function sample(x:number,z:number):Cell{
+    // 325只占外围角块，地貌骨架和河道仍按整区域连续生成；边沿自然过渡到平地。
+    if(special325){
+      const x0=special325.cx*side,z0=special325.cz*side;
+      const d=Math.max(x0-x,x-(x0+side-1),z0-z,z-(z0+side-1),0);
+      if(d<=1)return stone(0,'lowland');
+      if(d<=3){
+        const c=sampleTerrain(x,z);
+        if(c.surface!=='water'&&c.cap===undefined)return stone(c.height*smooth((d-1)/3),c.surface);
+      }
+    }
+    const c=sampleTerrain(x,z);
+    const a=Math.abs(x-centerX),b=Math.abs(z-centerZ);
+    // 宝箱候选是生成期地标语义，不由运行时随机把平地当遗迹。
+    if(kind==='ruins'&&a<=12&&b<=12&&['paving','turf','timber'].includes(c.surface))c.chest=1;
+    if(kind==='gorge'&&c.height===0&&a<=18&&b<=20&&['gravel','sand'].includes(c.surface))c.chest=1;
+    if(kind==='abyss'&&c.height<=-35&&a<=12&&b<=12)c.chest=1;
+    return c;
+  }
+  return { kind, sample, centerX, centerZ, hasRiver };
 }

@@ -109,7 +109,8 @@ export class ItemBase extends EntityBase {
 
   /** ★ 坠落保护 */
   protected override onUpdate(_dt: number): void {
-    if (this.entity.position.y < -20) this.dispose();
+    const {x,y,z}=this.entity.position;
+    if (y < -20 && y < Math.min(-20,this.em.groundHeightAt(x,z,y)-20)) this.dispose();
   }
 
   protected createRenderer(scene: THREE.Scene): FTXQuad {

@@ -42,9 +42,9 @@ export function disposeCaveCapShared(): void {
 }
 
 /** 洞顶底面高度（1m 网格插值：同一世界坐标恒同值 → 跨块连续） */
-function undersideY(capY: number, wx: number, wz: number, seed: number): number {
+export function caveUndersideY(capY: number, wx: number, wz: number, seed: number, ceiling?:number): number {
   const n = (vnoise(wx * 0.32, wz * 0.32, seed + 777) - 0.5) * 2 * CAP_UND_AMP;
-  return capY - Math.max(CAP_MIN_THICK, CAVE_CAP_THICK + n);
+  return ceiling!==undefined&&Number.isFinite(ceiling) ? Math.min(capY-CAP_MIN_THICK,ceiling-n) : capY - Math.max(CAP_MIN_THICK, CAVE_CAP_THICK + n);
 }
 
 /**
@@ -58,6 +58,7 @@ export function buildCaveCaps(
   seed: number,
   caveCap: Float32Array | undefined,
   terrainMaterial?: THREE.Material | null,
+  caveCeil?:Float32Array,
 ): { mesh: THREE.Object3D; physics: CaveCapPhysics } | null {
   if (!caveCap) return null;
   const HALF = CHUNK_SIZE / 2;
@@ -115,6 +116,7 @@ export function buildCaveCaps(
     for (let lx = 0; lx < CHUNK_SIZE; lx++) {
       const bx = lx >> 2, bz = lz >> 2;
       const capY = caveCap[bz * BLOCKS_PER_SIDE + bx];
+      const ceil=caveCeil?.[bz*BLOCKS_PER_SIDE+bx];
       if (!Number.isFinite(capY)) continue;
       any = true;
       // ★ uv 重映射：本块 → 最近的未封顶块（采样其地形贴图/光照，洞顶 = 周围地块材质）
@@ -124,10 +126,10 @@ export function buildCaveCaps(
       const u1 = (ref.bx * 4 + (lx & 3) + 1) / CHUNK_SIZE;
       const v1 = (ref.bz * 4 + (lz & 3) + 1) / CHUNK_SIZE;
       const yT = capY;
-      const u00 = undersideY(capY, cx * CHUNK_SIZE + lx, cz * CHUNK_SIZE + lz, seed);
-      const u10 = undersideY(capY, cx * CHUNK_SIZE + lx + 1, cz * CHUNK_SIZE + lz, seed);
-      const u11 = undersideY(capY, cx * CHUNK_SIZE + lx + 1, cz * CHUNK_SIZE + lz + 1, seed);
-      const u01 = undersideY(capY, cx * CHUNK_SIZE + lx, cz * CHUNK_SIZE + lz + 1, seed);
+      const u00 = caveUndersideY(capY, cx * CHUNK_SIZE + lx, cz * CHUNK_SIZE + lz, seed,ceil);
+      const u10 = caveUndersideY(capY, cx * CHUNK_SIZE + lx + 1, cz * CHUNK_SIZE + lz, seed,ceil);
+      const u11 = caveUndersideY(capY, cx * CHUNK_SIZE + lx + 1, cz * CHUNK_SIZE + lz + 1, seed,ceil);
+      const u01 = caveUndersideY(capY, cx * CHUNK_SIZE + lx, cz * CHUNK_SIZE + lz + 1, seed,ceil);
       const T00: [number, number, number] = [lx, yT, lz];
       const T10: [number, number, number] = [lx + 1, yT, lz];
       const T11: [number, number, number] = [lx + 1, yT, lz + 1];
@@ -140,7 +142,18 @@ export function buildCaveCaps(
       quad(B00, B10, B11, B01, BOT_C, BOT_C, BOT_C, BOT_C, [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]);
       // 边界裙边：邻格未封顶 → 补竖直面（双绕向：共用 FrontSide 的地形材质两面都可见）
       const skirt = (nx: number, nz: number, aT: [number, number, number], bT: [number, number, number], aB: [number, number, number], bB: [number, number, number]): void => {
-        if (nx >= 0 && nx < CHUNK_SIZE && nz >= 0 && nz < CHUNK_SIZE && Number.isFinite(caveCap[(nz >> 2) * BLOCKS_PER_SIDE + (nx >> 2)])) return;
+        if (nx >= 0 && nx < CHUNK_SIZE && nz >= 0 && nz < CHUNK_SIZE) {
+          const ni=(nz>>2)*BLOCKS_PER_SIDE+(nx>>2),nt=caveCap[ni],nc=caveCeil?.[ni];
+          if(Number.isFinite(nt)){
+            if(!caveCeil)return;
+            // 相邻厚岩层净高不同，补真正的断面而不是留下天花板裂缝。
+            const na=caveUndersideY(nt,cx*CHUNK_SIZE+aB[0],cz*CHUNK_SIZE+aB[2],seed,nc);
+            const nb=caveUndersideY(nt,cx*CHUNK_SIZE+bB[0],cz*CHUNK_SIZE+bB[2],seed,nc);
+            if(na>aB[1]+.001||nb>bB[1]+.001){
+              aT=[aB[0],Math.max(na,aB[1]),aB[2]];bT=[bB[0],Math.max(nb,bB[1]),bB[2]];
+            }else return;
+          }
+        }
         const uvs: [number, number][] = [
           [aT[0] / 8, aT[1] / 8], [bT[0] / 8, bT[1] / 8], [bB[0] / 8, bB[1] / 8], [aB[0] / 8, aB[1] / 8],
         ];

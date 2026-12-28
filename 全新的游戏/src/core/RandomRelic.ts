@@ -25,7 +25,7 @@ function randomRelicPool(): RandomRelicEntry[] {
   for (const e of (gachaPool.outOfRunItems ?? [])) {
     if (!e || typeof e.id !== 'string') continue;
     // ★ 剔除 relics.ts 里没登记的 id：宁可少发，也不要发一个没有名字/效果的幽灵遗物
-    if (RELIC_ITEM_CONFIG[e.id] == null) continue;
+    if (RELIC_ITEM_CONFIG[e.id] == null || RELIC_ITEM_CONFIG[e.id].kind==='boss' || RELIC_ITEM_CONFIG[e.id].exclusiveSource) continue;
     out.push({ id: e.id, rarity: e.rarity, weight: e.weight });
   }
   return out;

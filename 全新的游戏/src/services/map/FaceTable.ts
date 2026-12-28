@@ -22,7 +22,7 @@ import {
   tileById, type TileGenRole,
   TILE_ROCK_PLATFORM, TILE_ICE_PLATFORM, TILE_MOSSY_PLATFORM,
   TILE_PLATFORM_SAND, TILE_GRASS, TILE_MUD, TILE_ASH_FIELD,
-  TILE_CEMENT_PLATFORM, TILE_BRICK, TILE_WOOD,
+  TILE_CEMENT_PLATFORM, TILE_BRICK, TILE_WOOD, TILE_CAVE_PLATFORM,
 } from "./Tiles";
 import { vnoise } from "./TerrainNoise";
 
@@ -55,7 +55,7 @@ export const BEVEL_EPS = 0.05;
 // 4m 地貌块的自然高侧可参与局部圆角，人工水泥、砖铺路、木地板保留轮廓。
 const NATURAL_BEVEL_TILES = new Set([
   TILE_ROCK_PLATFORM.id, TILE_ICE_PLATFORM.id, TILE_MOSSY_PLATFORM.id,
-  TILE_PLATFORM_SAND.id, TILE_GRASS.id, TILE_MUD.id, TILE_ASH_FIELD.id,
+  TILE_PLATFORM_SAND.id, TILE_GRASS.id, TILE_MUD.id, TILE_ASH_FIELD.id, TILE_CAVE_PLATFORM.id,
 ]);
 const BUILT_TILES = new Set([TILE_CEMENT_PLATFORM.id, TILE_BRICK.id, TILE_WOOD.id]);
 /** 足够高的悬崖允许内收圆角；不影响 .6m 通行阈值及山道焊边。 */

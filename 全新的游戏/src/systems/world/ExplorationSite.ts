@@ -9,7 +9,7 @@ export type SitePosition = { x: number; y: number; z: number };
 
 /** 首选区与旧版顺序一致。仅在已确认没有落点时换区，未加载须等待，不能让节点随加载次序移动。 */
 export function locateExplorationSite(map: ExplorationGround, seed: number, rx: number, rz: number,
-  reject?: (p: SitePosition)=>boolean): SitePosition | null | undefined {
+  reject?: (p: SitePosition)=>boolean, heightAt=landHeight): SitePosition | null | undefined {
   const first = Math.floor(hash2(rx, rz, seed + 107) * 2) + 2 * Math.floor(hash2(rx, rz, seed + 331) * 2);
   const start = Math.floor(hash2(rx, rz, seed + 401) * 121);
   for (let offset = 0; offset < 4; offset++) {
@@ -19,10 +19,10 @@ export function locateExplorationSite(map: ExplorationGround, seed: number, rx: 
     for (let i = 0; i < 121; i++) {
       const n = (start + i * 37) % 121;
       const x = x0 + 10 + n % 11 * 4, z = z0 + 10 + Math.floor(n / 11) * 4;
-      const y = landHeight(map, x, z);
+      const y = heightAt(map, x, z);
       if (y === undefined) return undefined;
       if (y === null) continue;
-      const neighbors = [landHeight(map,x+1,z), landHeight(map,x-1,z), landHeight(map,x,z+1), landHeight(map,x,z-1)];
+      const neighbors = [heightAt(map,x+1,z), heightAt(map,x-1,z), heightAt(map,x,z+1), heightAt(map,x,z-1)];
       if (neighbors.includes(undefined)) return undefined;
       if (neighbors.some(h => h == null || Math.abs(h - y) > .75)) continue;
       const p = { x, y, z };

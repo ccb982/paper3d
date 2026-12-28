@@ -16,7 +16,7 @@ import {RasterMap} from './src/services/map/RasterMap';
 import {settleShipDay} from './src/systems/ship/ShipTech';
 let record=null;
 globalThis.localStorage={getItem:()=>record,setItem:(k,v)=>{record=v;}};
-const seed=777, ground={getChunkData:()=>({}),tileDefAt:()=>({genRole:'ground'}),surfaceHeightAt:()=>0,isWalkable:()=>true};
+const seed=777, ground={getChunkData:()=>({presetKey:'ruins',landform:true,chestSites:new Uint8Array(225).fill(1)}),tileDefAt:()=>({genRole:'ground'}),surfaceHeightAt:()=>0,isWalkable:()=>true};
 let a,b,otherSecure;
 for(let i=-10;i<10;i++)for(let j=-10;j<10;j++){
  const c=locateChest(ground,seed,i,j), r=locateRelay(ground,seed,i,j);
@@ -25,9 +25,15 @@ for(let i=-10;i<10;i++)for(let j=-10;j<10;j++){
 }
 assert.ok(a&&b&&otherSecure);
 assert.equal(locateChest({...ground,getChunkData:()=>null},seed,0,0),null);
+assert.equal(locateChest({...ground,getChunkData:()=>({presetKey:'dunes',landform:true})},seed,0,0),null);
 assert.equal(locateChest({...ground,tileDefAt:()=>({genRole:'liquid'})},seed,0,0),null);
 const s=createNewSession(seed),items=new ItemManager(s),save=x=>SaveSystem.save(x);
-const totals=()=>Object.fromEntries(chestRewards(seed,b).map(r=>[r.itemId,items.countTotal(r.itemId)]));
+const totals=()=>Object.fromEntries(chestRewards(seed,b).map(r=>[r.itemId,r.kind==='relic'?(s.outOfRun.owned[r.itemId]??0):items.countTotal(r.itemId)]));
+const mainA=chestRewards(seed,a).filter(r=>r.kind!=='material'),mainB=chestRewards(seed,b).filter(r=>r.kind!=='material');
+assert.equal(mainA.length,1);assert.equal(mainA[0].kind,'item');assert.ok(gachaPool.items.some(e=>e.id===mainA[0].itemId));
+assert.equal(mainB.length,1);assert.equal(mainB[0].kind,'relic');assert.ok(gachaPool.outOfRunItems.some(e=>e.id===mainB[0].itemId));
+assert.ok(chestRewards(seed,a).some(r=>r.kind==='material')&&chestRewards(seed,b).some(r=>r.kind==='material'));
+assert.ok(!chestRewards(seed,b).some(r=>r.itemId===CHEST_KEY||r.itemId==='priestess'));
 const before=totals();
 assert.equal(openChest(s,items,b,{...b,x:b.x+9},save),'out_of_range');
 assert.equal(openChest(s,items,b,b,save),'locked');
@@ -37,7 +43,8 @@ s.outOfRun.owned[CHEST_KEY]=1;
 assert.equal(openChest(s,items,b,b,()=>false),'save_failed');assert.deepEqual(totals(),before);
 assert.equal(s.story.events[b.id],undefined);assert.equal(b.opened,false);assert.equal(s.outOfRun.owned[CHEST_KEY],1);
 assert.equal(openChest(s,items,b,b,save),'opened');assert.equal(b.opened,true);
-for(const r of chestRewards(seed,b))assert.equal(items.countTotal(r.itemId),before[r.itemId]+r.count);
+for(const r of chestRewards(seed,b))assert.equal(totals()[r.itemId],before[r.itemId]+r.count);
+assert.equal(SaveSystem.load().outOfRun.owned[mainB[0].itemId],1);
 assert.equal(s.outOfRun.owned[CHEST_KEY],undefined);assert.equal(SaveSystem.load().outOfRun.owned[CHEST_KEY],undefined);assert.equal(openChest(s,items,b,b,save),'already_open');
 assert.equal(openChest(s,items,otherSecure,otherSecure,save),'locked');
 const loaded=SaveSystem.load();loaded.meta.day+=8;settleShipDay(loaded);
@@ -51,14 +58,14 @@ assert.equal(openChest(loaded,new ItemManager(loaded),a,a,save),'opened');assert
 assert.equal(openChest(loaded,new ItemManager(loaded),otherSecure,otherSecure,save),'opened');assert.equal(loaded.outOfRun.owned[CHEST_KEY],1);assert.equal(SaveSystem.load().outOfRun.owned[CHEST_KEY],1);
 const full=createNewSession(seed);for(const layer of ['ship','player'])for(const row of full.inventories[layer])row.fill({itemId:'wood',stackSize:1});
 assert.equal(openChest(full,new ItemManager(full),{...a,opened:false},a,save),'full');assert.equal(full.story.events[a.id],undefined);
-full.outOfRun.owned[CHEST_KEY]=1;assert.equal(openChest(full,new ItemManager(full),{...b,opened:false},b,save),'full');assert.equal(full.outOfRun.owned[CHEST_KEY],1);assert.equal(full.story.events[b.id],undefined);
+full.outOfRun.owned[CHEST_KEY]=1;assert.equal(openChest(full,new ItemManager(full),{...b,opened:false},b,save),'full');assert.equal(full.outOfRun.owned[CHEST_KEY],1);assert.equal(full.story.events[b.id],undefined);assert.equal(full.outOfRun.owned[mainB[0].itemId],undefined);
 // Actual encounter object, actual rendering groups, interaction prompt, authorization, dialogue and lid.
-const game=createNewSession(seed),player={position:b,dead:false,controlLocked:false},scene=new THREE.Scene(),msgs=[];
-const encounter=new ChestEncounter(scene,game,ground,new ItemManager(game),player,m=>msgs.push(m));
+const game=createNewSession(seed),player={position:b,dead:false,controlLocked:false},scene=new THREE.Scene(),msgs=[],grants=[];
+const encounter=new ChestEncounter(scene,game,ground,new ItemManager(game),player,m=>msgs.push(m),g=>grants.push(g));
 encounter.scan(1,true);assert.match(encounter.prompt,/凯尔希遗留物资箱/);assert.equal(encounter.interact(),true);
 assert.match(msgs.at(-1),/权限不足.*维维美：老女人/);assert.equal(game.story.events[b.id],undefined);
 game.outOfRun.owned[CHEST_KEY]=1;assert.equal(encounter.interact(),true);
-assert.match(msgs.at(-1),/已消耗 AMA-10的毛 ×1.*凯尔希曾在大地上行走多年/);assert.equal(game.outOfRun.owned[CHEST_KEY],undefined);encounter.scan(1,true);
+assert.match(msgs.at(-1),/已消耗 AMA-10的毛 ×1.*凯尔希曾在大地上行走多年/);assert.equal(game.outOfRun.owned[CHEST_KEY],undefined);assert.ok(grants.some(g=>g.kind==='relic'&&g.id===mainB[0].itemId));encounter.scan(1,true);
 const group=scene.children.find(g=>g.name==='world-chest:'+b.id);assert.ok(group.children[1].rotation.x<-1.5);
 assert.equal(group.children[3].visible,false);assert.match(encounter.prompt,/已领取/);
 encounter.leave();assert.equal(scene.children.length,0);encounter.scan(1,true);assert.match(encounter.prompt,/已领取/);
@@ -88,8 +95,8 @@ assert.equal(granted.filter(g=>g.id===CHEST_KEY).length,2);
 assert.equal(openChest(trade,inventory,b,b,save),'opened');assert.equal(trade.outOfRun.owned[CHEST_KEY],1);
 assert.equal(openChest(trade,inventory,otherSecure,otherSecure,save),'opened');assert.equal(trade.outOfRun.owned[CHEST_KEY],undefined);
 // Verify real procedural raster coordinates, no distant generation.
-const raster=new RasterMap(seed);for(let x=-4;x<5;x++)for(let z=-4;z<5;z++)raster.ensureData(x,z);
-let count=0;for(let x=-2;x<2;x++)for(let z=-2;z<2;z++){const n=locateChest(raster,seed,x,z);if(n){count++;assert.equal(raster.tileDefAt(n.x,n.z).genRole,'ground');assert.ok(raster.isWalkable(n.x,n.z));}}
+const raster=new RasterMap(seed);for(let x=-8;x<9;x++)for(let z=-8;z<9;z++)raster.ensureData(x,z);
+let count=0;for(let x=-4;x<4;x++)for(let z=-4;z<4;z++){const n=locateChest(raster,seed,x,z);if(n){count++;assert.ok(['ground','platform'].includes(raster.tileDefAt(n.x,n.z).genRole));assert.ok(raster.isWalkable(n.x,n.z));}}
 assert.ok(count>0);
 console.log('World chests: deterministic world regions, both types, interaction, exactly one key consumption, repeatable paid printing, atomic full/save failure, next day/re-entry, real terrain, lid and dialogue passed.');
 `;

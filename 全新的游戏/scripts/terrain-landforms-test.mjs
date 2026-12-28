@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createNewSession } from './src/core/Session';
 import { SaveSystem } from './src/core/SaveSystem';
 import { generateChunk, registerSpecialLayout, BLOCKS_PER_SIDE, BLOCK_SIZE } from './src/services/map/ChunkGenerator';
-import { setTestPreset } from './src/services/map/TerrainPresets';
+import { setTestPreset, field325Corner } from './src/services/map/TerrainPresets';
 import { landformForChunk, REGION_CHUNKS } from './src/services/map/WorldLandforms';
 import { RasterMap } from './src/services/map/RasterMap';
 import { finalRuling } from './src/services/map/Refinements';
@@ -32,10 +32,10 @@ setTestPreset(null);
 const stable = generateChunk(417,-8,-12);
 generateChunk(123,-9,-12); generateChunk(418,-7,-12);
 assert.deepEqual(generateChunk(417,-8,-12),stable);
-assert.equal(stable.presetKey,'massif');
+assert.ok(stable.landform||stable.presetKey==='field325');
 
 // 改区块大小和材质的替身。首选区不可用时才换区，区块未就绪时不能抢先换点。
-const ground = { siteHeightAt: () => 0 };
+const ground = { siteHeightAt: () => 0,chestSiteHeightAt:()=>0 };
 const a = locateRelay(ground,417,-1,3);
 const first = (x,z)=>Math.floor(x/60)===Math.floor(a.x/60) && Math.floor(z/60)===Math.floor(a.z/60);
 assert.equal(locateRelay({siteHeightAt:(x,z)=>first(x,z)?undefined:0},417,-1,3),null);
@@ -43,17 +43,17 @@ const b = locateRelay({siteHeightAt:(x,z)=>first(x,z)?null:8},417,-1,3);
 assert.equal(b.id,a.id);
 assert.equal(b.y,8);
 assert.ok(!first(b.x,b.z));
-assert.equal(locateChest(ground,417,-1,3).id,locateChest({siteHeightAt:()=>13},417,-1,3).id);
+assert.equal(locateChest(ground,417,-1,3).id,locateChest({siteHeightAt:()=>13,chestSiteHeightAt:()=>13},417,-1,3).id);
 
 const span = REGION_CHUNKS * BLOCKS_PER_SIDE;
 const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
-const counts = {massif:0,gorge:0,mesa:0,ruins:0};
+const counts = {massif:0,gorge:0,mesa:0,ruins:0,river:0,karst:0,impact:0,dunes:0,lakeIsles:0,abyss:0,cave:0};
 let minPeak=Infinity,maxPeak=0,cliffs=0,ramps=0,sites=0,raids=0,docks=0;
 const sampleCount=Number(process.argv[2] || 5);
-for (let rz=-4;rz<=6;rz++) for(let rx=-5;rx<=6;rx++) {
+for (let rz=-4;rz<=24;rz++) for(let rx=-5;rx<=22;rx++) {
   const seed=417+(rz+4)*101, cx=rx*4, cz=rz*4;
   const region=landformForChunk(seed,cx,cz,BLOCKS_PER_SIDE);
-  if(!region || counts[region.kind]>=sampleCount) continue;
+  if(!region || field325Corner(seed,rx,rz)||counts[region.kind]>=sampleCount) continue;
   const kind=region.kind, tag=[kind,seed,rx,rz].join('/');
   const raster=new RasterMap(seed);
   const x0=rx*span*BLOCK_SIZE, z0=rz*span*BLOCK_SIZE;
@@ -69,7 +69,7 @@ for (let rz=-4;rz<=6;rz++) for(let rx=-5;rx<=6;rx++) {
   for(let i=0;i<span*span;i++){
     const x=xAt(i),z=zAt(i),h=raster.heightAt(x,z);
     const cell=region.sample(Math.floor(x/4),Math.floor(z/4));
-    assert.ok(Number.isFinite(h)&&h===cell.height && h>=0 && h<=64,tag);
+    assert.ok(Number.isFinite(h)&&h===cell.height && h>=(kind==='abyss'?-52:kind==='cave'?-6:-2) && h<=64,tag);
     heights.push(h);materials.push(cell.surface);
   }
   const top=Math.max(...heights), foot=0;
@@ -87,7 +87,7 @@ for (let rz=-4;rz<=6;rz++) for(let rx=-5;rx<=6;rx++) {
     for(const [dir,delta] of [[0,1],[2,span]]){
       if((dir===0 && i%span===span-1) || i+delta>=heights.length)continue;
       const gap=heights[i+delta]-heights[i];
-      if(gap<=0)continue;
+      if(gap<=0||materials[i]==='water'||materials[i+delta]==='water')continue;
       const x=xAt(i),z=zAt(i);
       const ruling=finalRuling(raster.chunkSource(Math.floor(x/60),Math.floor(z/60)),Math.floor(x/4),Math.floor(z/4),dir);
       if(gap>.6){
@@ -132,24 +132,27 @@ for (let rz=-4;rz<=6;rz++) for(let rx=-5;rx<=6;rx++) {
     assert.ok(top>=18,tag);
     for(let i=0;i<materials.length;i++) if(materials[i]==='trail') assert.ok(reaches(i),'ledge '+tag);
     // 只沿谷底，在不借助外围平地的前提下抵达四个出口。
-    const base=heights.findIndex((h,i)=>materials[i]==='gravel'&&h===0&&Math.abs(i-center)<5*span);
+    const base=center;
+    assert.equal(heights[base],region.hasRiver?-.5:0,'reserved valley center '+tag);
     assert.ok(base>=0 && reaches(base),tag);
     const seen=new Set([base]), exits=new Set();
     for(const i of seen) for(const [dx,dz] of dirs){
       const x=i%span+dx,z=Math.floor(i/span)+dz,j=z*span+x;
-      if(x<4||z<4||x>=span-4||z>=span-4||seen.has(j)||heights[j]!==0)continue;
+      if(x<4||z<4||x>=span-4||z>=span-4||seen.has(j)||heights[j]>0||heights[j]<-.5)continue;
       if(x===4||x===span-5)exits.add('x'+x);
       if(z===4||z===span-5)exits.add('z'+z);
       seen.add(j);
     }
     assert.equal(exits.size,4,'valley '+tag);
   }
+  if(kind==='river'){assert.ok(region.hasRiver&&reaches(center),'river ford '+tag);assert.ok(materials.includes('water')&&materials.includes('turf'),tag);}
   const field = new RelayField(createNewSession(seed),raster);
   for(let dx=0;dx<2;dx++)for(let dz=0;dz<2;dz++){
     const n=locateRelay(raster,seed,rx*2+dx,rz*2+dz);
     const c=locateChest(raster,seed,rx*2+dx,rz*2+dz);
-    assert.ok(n && c && Math.hypot(c.x-n.x,c.z-n.z)>=6,'site '+tag);
-    for(const p of [n,c]){
+    assert.ok(n && (!c||Math.hypot(c.x-n.x,c.z-n.z)>=6),'site '+tag);
+    if(!['ruins','gorge','abyss','cave'].includes(kind))assert.equal(c,null,'unexpected chest '+tag);
+    for(const p of [n,c].filter(Boolean)){
       assert.ok(table.reachable(xAt(foot),zAt(foot),p.x,p.z),'isolated site '+tag+' '+JSON.stringify(p));
       sites++;
     }

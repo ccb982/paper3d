@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { SharedFineGeometry } from './FaceBuild';
+import { POS_Y_OFF, POS_Y_SPAN, type SharedFineGeometry } from './FaceBuild';
 import { CHUNK_SIZE } from './ChunkGenerator';
 import type { GeomBounds } from './PatchCompute';
 
@@ -57,7 +57,7 @@ export function updateSharedFineMesh(mesh:SharedFineMesh,data:SharedFineGeometry
   mesh.count=data.ids.length;
   mesh.userData.sharedFineIds=data.ids;
   mesh.userData.fineS=data.fineS;
-  const lo=b?.minY??-32,hi=b?.maxY??96,half=CHUNK_SIZE/2;
+  const lo=b?.minY??POS_Y_OFF,hi=b?.maxY??(POS_Y_OFF+POS_Y_SPAN),half=CHUNK_SIZE/2;
   mesh.boundingSphere=new THREE.Sphere(new THREE.Vector3(0,(lo+hi)/2,0),Math.hypot(half,half,(hi-lo)/2)+6);
   mesh.boundingBox=new THREE.Box3(new THREE.Vector3(-half,lo-6,-half),new THREE.Vector3(half,hi+6,half));
 }

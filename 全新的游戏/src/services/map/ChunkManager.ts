@@ -76,7 +76,7 @@ import {
 } from './decor/MapEntityDecorBase';
 // ★ 采集物植被（side-effect 注册：草丛/花丛/浆果丛/小树）
 import { isCollectibleKey } from './decor/CollectibleProps';
-import { buildCaveCaps, disposeCaveCapShared, CAVE_CAP_THICK, type CaveCapPhysics } from './decor/CaveCap';
+import { caveUndersideY, buildCaveCaps, disposeCaveCapShared, type CaveCapPhysics } from './decor/CaveCap';
 import { disposeTileLabelCache } from './debug/TileLabels';
 import { buildPlatformAprons, type ApronPhysics } from './decor/PlatformApron';
 import { buildCementPlinths, disposeCementPlinthShared, type CementPlinthPhysics } from './decor/CementPlinth';
@@ -4245,7 +4245,8 @@ const key2 = chunkKeyOf(cx, cz);
       const lbx = bx - cx * BLOCKS_PER_SIDE;
       const lbz = bz - cz * BLOCKS_PER_SIDE;
       const cap = cd.caveCap[lbz * BLOCKS_PER_SIDE + lbx];
-      if (Number.isFinite(cap) && y >= cap - CAVE_CAP_THICK - 0.6 && y <= cap + 0.6) capHit = true;
+      const ceiling=cd.caveCeil?.[lbz*BLOCKS_PER_SIDE+lbx];
+      if (Number.isFinite(cap) && y >= caveUndersideY(cap,x,z,this.raster.worldSeed,ceiling)-.6 && y <= cap + .6) capHit = true;
     }
     let water: ImpactReport['water'] = capHit ? 'none' : role === 'liquid' ? 'hit' : 'none';
     if (water === 'none') {
@@ -4971,7 +4972,7 @@ const key2 = chunkKeyOf(cx, cz);
     const cave = buildCaveCaps(
       cx, cz, this.raster.worldSeed,
       this.raster.getChunkData(cx, cz)?.caveCap,
-      topMat,
+      topMat,this.raster.getChunkData(cx,cz)?.caveCeil,
     );
     if (cave) {
       parts.push(cave.mesh);
@@ -5111,7 +5112,7 @@ const key2 = chunkKeyOf(cx, cz);
     // 重建（无剩余封顶块 → 什么都不建）；材质同样借用本 chunk 地形顶面材质
     const topM2 = this.terrainVisuals.get(key)?.top.material;
     const topMat = Array.isArray(topM2) ? (topM2[0] ?? null) : (topM2 ?? null);
-    const cap = buildCaveCaps(cx, cz, this.raster.worldSeed, cd.caveCap, topMat);
+    const cap = buildCaveCaps(cx, cz, this.raster.worldSeed, cd.caveCap, topMat,cd.caveCeil);
     if (cap) {
       // 与初次装配共用同一装饰包围球余量；不能在破坏重建时退回错误/不一致的裁剪。
       this.inflateDecorCull(cap.mesh);

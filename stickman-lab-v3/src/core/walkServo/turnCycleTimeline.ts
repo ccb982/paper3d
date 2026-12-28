@@ -133,19 +133,13 @@ export function planTurnCycleTimeline(inp: TurnCycleTimelineInput): TurnCycleTim
   const offZ0 = swingBounds.minZ - swingFoot.footZ, offZ1 = swingBounds.maxZ - swingFoot.footZ;
   const targetOf = (x: number, z: number): Bounds2D => ({ minX: x + offX0, maxX: x + offX1, minZ: z + offZ0, maxZ: z + offZ1 });
 
-  // 若落地 XCoM 不在新脚 CWC 内，把落点朝落地 XCoM 平移，使其落入新支撑脚 CWC。
-  let tx = base.swingTarget.x, tz = base.swingTarget.z;
-  let bounds = targetOf(tx, tz);
-  let shiftX = 0, shiftZ = 0;
-  if (!inBounds(touchdownXcom, bounds, margin)) {
-    const targetCenter = { x: 0.5 * (bounds.minX + bounds.maxX), z: 0.5 * (bounds.minZ + bounds.maxZ) };
-    // 需要的平移：让 touchdownXcom 落到新 bounds 中心附近（保留 margin 内的范围）。
-    shiftX = clamp(touchdownXcom.x - targetCenter.x, -Math.abs(base.width), Math.abs(base.width));
-    shiftZ = clamp(touchdownXcom.z - targetCenter.z, -Math.abs(base.width), Math.abs(base.width));
-    tx += shiftX; tz += shiftZ;
-    bounds = targetOf(tx, tz);
-  }
-  const feasible = inBounds(touchdownXcom, bounds, margin);
+  // 周期落地时 XCoM 仍在当前支撑脚（swing 保持支撑脚），load 阶段才交给新支撑脚；
+  // 因此不能为了“落地捕获”把摆动脚平移回支撑脚（那会把两脚交叉/目标方向反转），
+  // 落点只由实测几何旋转给出；captureShift 保留诊断=0。
+  const tx = base.swingTarget.x, tz = base.swingTarget.z;
+  const shiftX = 0, shiftZ = 0;
+  const bounds = targetOf(tx, tz);
+  const feasible = inBounds(touchdownXcom, bounds, -1);
   const nextSupportBounds = bounds;
   const newCenter = centerOf(bounds);
 
@@ -180,13 +174,21 @@ export function planTurnCycleTimeline(inp: TurnCycleTimelineInput): TurnCycleTim
     }
     const omega = lipmOmega(inp.comY);
     const yawU = smooth(tt / total);
+    const activeB = ph.phase === 'load' ? nextSupportBounds : stanceBounds;
+    const mi = Math.max(0, inp.captureMargin ?? 0.015);
+    const loX = activeB.minX + mi, hiX = activeB.maxX - mi, loZ = activeB.minZ + mi, hiZ = activeB.maxZ - mi;
+    const rawCop = { x: xi.x - dxi.x / omega, z: xi.z - dxi.z / omega };
+    const copRef = {
+      x: clamp(rawCop.x, Math.min(loX, hiX), Math.max(loX, hiX)),
+      z: clamp(rawCop.z, Math.min(loZ, hiZ), Math.max(loZ, hiZ)),
+    };
     return {
       phase: ph.phase,
       phaseT,
       phaseU,
       xcomRef: xi,
-      // DCM 关系 ξdot = ω(ξ - p) → p = ξ_ref - ξdot_ref/ω；CoP 必须落后于 XCoM 参考才会把 XCoM 推过去。
-      copRef: { x: xi.x - dxi.x / omega, z: xi.z - dxi.z / omega },
+      // DCM CoP 参考先限制在该相位真实支撑范围内；否则需求超出脚掌会被 Stage1 裁到反向。
+      copRef,
       xcomVelRef: dxi,
       yawRef: mix(yaw0, yaw1, yawU),
       supportSide: ph.supportSide,

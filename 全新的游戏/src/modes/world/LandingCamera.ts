@@ -45,9 +45,10 @@ export function playerExitPoint(
   const heading=ship?.headingValue??0;
   const rx=Math.cos(heading),rz=-Math.sin(heading);
   const safe=resolveDockSpawn(raster,shipX+rx*LANDING_CAM.EXIT_OFFSET,shipZ+rz*LANDING_CAM.EXIT_OFFSET);
+  safe.y=raster.surfaceHeightAtFor(safe.x,safe.z,Infinity);
   // 原先连通性搜索可将玩家/镜头吸附到几十米外，或直接送到山脚。下机只取舰船邻域。
   const deckGround=ship ? ship.groundSupportAt(shipX,shipZ)-2 : NaN;
-  const reference=Number.isFinite(deckGround)?deckGround:raster.surfaceHeightAt(shipX,shipZ);
+  const reference=Number.isFinite(deckGround)?deckGround:raster.surfaceHeightAtFor(shipX,shipZ,Infinity);
   const local=(x:number,z:number)=>Math.hypot(x-shipX,z-shipZ)<=17
     && !hullSegmentAt(x,z,shipX,shipZ,heading) && raster.isWalkable(x,z);
   if(local(safe.x,safe.z)&&Math.abs(safe.y-reference)<=1.2)return safe;
@@ -60,11 +61,11 @@ export function playerExitPoint(
   consider(safe.x,safe.z,safe.y);
   for(const r of [13,10,8,6,5,4.5,16])for(const sign of [1,-1]){
     const x=shipX+rx*r*sign,z=shipZ+rz*r*sign;
-    consider(x,z,raster.surfaceHeightAt(x,z));
+    consider(x,z,raster.surfaceHeightAtFor(x,z,Infinity));
   }
   if(best)return best;
   const x=shipX+rx*LANDING_CAM.EXIT_OFFSET,z=shipZ+rz*LANDING_CAM.EXIT_OFFSET;
-  return {x,y:raster.surfaceHeightAt(x,z),z};
+  return {x,y:raster.surfaceHeightAtFor(x,z,Infinity),z};
 }
 
 /** ★ 起调判定（降到起调高度）→ 一次性取景（固定镜头不抖） */

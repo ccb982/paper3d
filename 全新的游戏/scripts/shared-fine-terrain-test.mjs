@@ -22,14 +22,14 @@ function inspect(g){
  assert.equal(mesh.geometry,mesh2.geometry,'actual shared reference');
  assert.equal(mesh.geometry,template);
  assert.equal(mesh.count,d.ids.length);
- assert.ok(mesh.boundingSphere.radius>40);
+ assert.ok(mesh.boundingSphere.radius>40,'bounds '+mesh.boundingSphere.radius);
  mesh.dispose();assert.equal(mesh2.geometry,template);mesh2.dispose();
  return {before:gpuBytes(g),after:gpuBytes(d.regular)+d.params.byteLength,count:d.ids.length};
 }
 const kinds=new Set();
-for(let cx=-8;cx<=8;cx+=4)for(let cz=-8;cz<=8;cz+=4){
+for(let cx=-20;cx<=20;cx+=4)for(let cz=-20;cz<=20;cz+=4){
  const a=landformForChunk(417,cx,cz,15);
- if(!a||kinds.has(a.kind))continue;
+ if(!a||!['massif','gorge','mesa','ruins'].includes(a.kind)||kinds.has(a.kind))continue;
  kinds.add(a.kind);
  const x=Math.floor(a.centerX/15),z=Math.floor(a.centerZ/15);
  const raster=new RasterMap(417);
@@ -49,15 +49,20 @@ for(let cx=-8;cx<=8;cx+=4)for(let cz=-8;cz<=8;cz+=4){
   }
   const orig=computeTableGeometry(read,417,x,z,levels,null,null,undefined,false,undefined,fs,'none');
   const t=inspect(orig.top),w=inspect(orig.wall);
-  assert.ok(t.count>0,a.kind+' no fine instances');
+  assert.ok(t.count>0,a.kind+' no fine instances '+x+' '+z);
   const ids=orig.top.sharedFine.ids;
   const target=ids[Math.floor(ids.length/2)];
   const patched=levels.slice();patched[target]=4;
-  const g=computeTableGeometry(read,417,x,z,patched,null,computeIncrementalMasks(patched,x,z),undefined,false,undefined,fs,'none');
+  const masks=computeIncrementalMasks(patched,x,z);
+  const g=computeTableGeometry(read,417,x,z,patched,null,masks,undefined,false,undefined,fs,'none');
   assert.ok(!g.top.sharedFine?.ids.includes(target),'dug cell still instanced');
   assert.ok(g.top.sharedFine?.ids.includes(ids[0])||Math.abs(ids[0]-target)<62,'unrelated cell lost');
   const pt=inspect(g.top),pw=inspect(g.wall);
-  assert.ok(pt.count>0&&pt.count<t.count);
+  // A patch can turn previously coarse neighbours into neutral fine halo cells.
+  // Total instances may rise. The invariant is that the modified cell leaves and unaffected originals stay.
+  const remained=new Set(g.top.sharedFine?.ids??[]);
+  for(const id of ids)if(!masks.top[id])assert.ok(remained.has(id),'unaffected fine cell lost '+a.kind+' '+id);
+  assert.ok(pt.count>0,'all shared cells lost '+a.kind);
   reports.push({kind:a.kind,fs,top:t,wall:w,dug:target,afterDig:pt.count});
  }
 }
@@ -65,4 +70,4 @@ assert.equal(kinds.size,4);
 console.log(JSON.stringify(reports,null,2));
 `;
 const result=await build({stdin:{contents:source,resolveDir:process.cwd(),loader:'ts'},loader:{'.wasm':'empty'},define:{'import.meta.env.DEV':'false'},bundle:true,platform:'node',format:'esm',write:false});
-try{await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].contents).toString('base64'));}catch(e){console.error(String(e));process.exitCode=1;}
+try{await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].contents).toString('base64'));}catch(e){console.error((e.stack??String(e)).replace(/data:text\/javascript;base64,[A-Za-z0-9+/=]+/g,'shared').slice(0,1400));process.exitCode=1;}
