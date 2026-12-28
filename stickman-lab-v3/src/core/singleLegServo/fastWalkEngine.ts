@@ -290,12 +290,14 @@ export class FastWalkEngine {
     const stanceFoot = captureFoot(sf, part('foot_' + this.stance).rotation());
     const swingFoot = captureFoot(wf, part('foot_' + this.swing).rotation());
     const homeYaw = getStandHomeFootYaw(w);
-    this.footYawRef = homeYaw
-      ? { l: homeYaw.l, r: homeYaw.r }
-      : {
-          l: this.stance === 'l' ? stanceFoot.yaw : swingFoot.yaw,
-          r: this.stance === 'r' ? stanceFoot.yaw : swingFoot.yaw,
-        };
+    const measuredYaw = {
+      l: this.stance === 'l' ? stanceFoot.yaw : swingFoot.yaw,
+      r: this.stance === 'r' ? stanceFoot.yaw : swingFoot.yaw,
+    };
+    // 转向周期必须从当前实测脚朝向起步（上一轮转完后脚已不在 home yaw）；直行仍用 home yaw 保持标准站姿。
+    this.footYawRef = this.turnMode
+      ? measuredYaw
+      : (homeYaw ? { l: homeYaw.l, r: homeYaw.r } : measuredYaw);
     if (this.turnMode && this.turnInput) {
       const fL = this.stance === 'l' ? stanceFoot : swingFoot;
       const fR = this.stance === 'r' ? stanceFoot : swingFoot;
