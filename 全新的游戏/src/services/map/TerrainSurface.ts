@@ -68,12 +68,17 @@ export const TERRAIN_SURFACE_GLSL = /* glsl */ `
     vec2 slope;
     float wet;
     float heat;
+    float wear;
   };
   vec4 readSurface(vec2 p, float layer, vec2 dx, vec2 dy) {
     return (textureGrad(uSurfaces, vec3(p,layer),dx,dy)*255.0-128.0)/127.0;
   }
+  // 缝宽按世界米计。对两个方向分别计算一个像素内的实际覆盖率，直角处只扣一次。
+  vec2 jointCoverage(vec2 edge, vec2 pixel, float halfWidth) {
+    return clamp((halfWidth-edge)/pixel+.5,0.,1.)-clamp((-halfWidth-edge)/pixel+.5,0.,1.);
+  }
   SurfaceSample terrainSurface(vec2 w, int id, float distCam) {
-    SurfaceSample s = SurfaceSample(vec3(0.), vec2(0.), 0., 0.);
+    SurfaceSample s = SurfaceSample(vec3(0.), vec2(0.), 0., 0., 0.);
     // 在材质分支、取模和缩放之前求屏幕导数，地块交界不会选到错误的 mip。
     vec2 dx=dFdx(w), dy=dFdy(w);
     float foot=max(length(dx),length(dy));
@@ -88,7 +93,32 @@ export const TERRAIN_SURFACE_GLSL = /* glsl */ `
     // 草丛、苔斑和积水的轮廓很容易暴露重复周期。用同一对缓慢偏移打散它们，
     // 岩层与沙脊则维持走向。J 同步变换纹理足迹和坡度，避免压缩区域闪点。
     mat2 J=mat2(1.);
-    if(fn!=${materialFnIndex('brick')} && fn!=${materialFnIndex('wood')} && fn!=${materialFnIndex('cement')} && fn!=${materialFnIndex('pit')}){
+    bool brick=fn==${materialFnIndex('brick')};
+    bool stone=brick || fn==${materialFnIndex('cement')};
+    bool wood=fn==${materialFnIndex('wood')};
+    vec2 edge=vec2(1.), toward=vec2(0.);
+    vec2 pixel=max(abs(dx)+abs(dy),vec2(.0001));
+    if(stone){
+      // 先按砌法定位整板，再从图层内抽选一块并镜像。板缝不会被扰动或穿过负坐标错位。
+      vec2 size=vec2(4.,brick?2.:4.);
+      vec2 cell=w/size;
+      if(brick) cell.x+=.5*mod(floor(cell.y),2.);
+      vec2 local=(fract(cell)-.5)*size;
+      edge=.5*size-abs(local);
+      toward=sign(local);
+      float h=h21(floor(cell)+13.);
+      vec2 face=floor(fract(h*vec2(1.,13.))*(8./size));
+      vec2 flip=2.*step(.5,fract(h*vec2(7.,41.)))-1.;
+      p=(face+.5)*size+flip*local;
+      if(brick)p.x-=2.*mod(face.y,2.);
+      J=mat2(flip.x,0.,0.,flip.y);
+      dx*=flip;dy*=flip;
+    }else if(wood){
+      float width=1./(16.*style.x);
+      float local=(fract(w.y/width)-.5)*width;
+      edge.y=width*.5-abs(local);
+      toward.y=sign(local);
+    }else if(fn!=${materialFnIndex('pit')}){
       bool organic=fn==${materialFnIndex('grass')} || fn==${materialFnIndex('mud')} || fn==${materialFnIndex('moss')};
       float amp=organic?.52:.18;
       const mat2 bend=mat2(.16,.37,.42,-.19);
@@ -101,18 +131,35 @@ export const TERRAIN_SURFACE_GLSL = /* glsl */ `
     vec4 a=readSurface(p*style.x,float(fn),dx*style.x,dy*style.x);
     float relief=(1.-smoothstep(${range(SURFACE_LOD.relief)},distCam))*(1.-smoothstep(.064,.27,foot));
     float closeUp=(1.-smoothstep(${range(SURFACE_LOD.close)},distCam))*(1.-smoothstep(.018,.080,foot));
+    if(stone || wood){
+      float halfWidth=wood?.0055:(brick?.013:.010);
+      vec2 core=jointCoverage(edge,pixel,halfWidth);
+      // 有剥落的地方，外侧断口沿烘焙的缺损宽度内缩。底部灰缝仍保持原来的宽度。
+      float loss=stone?max(0.,-a.g-.27)*.126*relief:0.;
+      vec2 cut=jointCoverage(edge,pixel,halfWidth+loss);
+      vec2 lip=jointCoverage(edge,pixel,halfWidth+loss+(wood?.008:.017))-cut;
+      float depth=wood?.48:.79;
+      float gap=core.x+core.y-core.x*core.y;
+      float chip=cut.x+cut.y-cut.x*cut.y-gap;
+      a.r+=((lip.x+lip.y)*.205-depth*gap-.32*chip)*relief;
+      // 坡度先转回贴图轴，最后随 BA 一起投回几何切面。
+      a.ba+=J*(toward*lip)*(wood?.62:1.16);
+    }
     if(fn==${materialFnIndex('mud')}){
       s.wet=smoothstep(.12,.78,a.g)*structure;
       closeUp*=1.-.92*s.wet;
     }
     if(fn==${materialFnIndex('ice')}) s.wet=(1.-smoothstep(.1,.72,a.g))*structure;
     if(fn==${materialFnIndex('pit')}) s.heat=smoothstep(.23,.82,a.g)*structure;
+    // 板面被踩磨后会出现宽而弱的反光。G 负值标出积灰的缝和端纹，保留哑光。
+    if(stone || wood) s.wear=clamp(.52+a.g*1.35+.35*a.r,0.,1.)*relief;
     if(closeUp>.001) {
-      // 近景只保留微弱材质质地；区域主色和本身结构不被颗粒覆盖。
+      // 高频主要影响掠光，不能盖过原有的明度结构。板缝和水洼内压低颗粒。
       const float fine=.745;
       vec4 micro=readSurface(p*fine,style.y,dx*fine,dy*fine);
-      a.r+=micro.r*.18*closeUp;
-      a.ba+=micro.ba*.22*closeUp;
+      if(stone || wood) closeUp*=smoothstep(-.72,-.08,a.r);
+      a.r+=micro.r*(wood?1.08:.69)*closeUp;
+      a.ba+=micro.ba*1.46*closeUp;
     }
     s.slope=(a.ba*J)*style.w*relief*.84;
     // 中远景保留图案，降低材质内部的对比度，避免和角色、道路、警示标记争抢视线。

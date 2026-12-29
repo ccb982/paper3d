@@ -40,6 +40,7 @@ import {
   type GroupPalette,
 } from "./TileGroups";
 import { applyDecalStamps, type PlannedDecal } from "./decor/TileDecalBase";
+import { SHADOW_STRIDE } from "./decor/PropShadows";
 import {
   type BlockSource,
   type ChunkDataLite,
@@ -106,7 +107,7 @@ const LIGHT_BLUR_PASSES = 1;
 
 /** 双纹理烘焙像素产物（RGBA，可直接 ImageData） */
 export interface ChunkPixels {
-  /** 材质色图（纯颜色，无明暗；sRGB） */
+  /** 材质色图（RGB 为 sRGB 乘色，A 为裂纹距离数据，默认 255） */
   albedo: Uint8ClampedArray;
   /** 光照图（R=直射项 N·L×阴影可见度 / G=AO / B=伪 AO(材质低频) ；线性空间数据） */
   light: Uint8ClampedArray;
@@ -268,6 +269,7 @@ function computeAlbedoRGBA(
       cz * CHUNK_SIZE,
       decals,
       q.worldSeed,
+      true,
     );
   }
   return out;
@@ -275,8 +277,7 @@ function computeAlbedoRGBA(
 
 /** Pass B —— 光照图（128²）：R=N·L wrap × 阴影可见度，G=AO。
  *  ★ 全部查询走视觉面 surfaceHeightAt（采样统一，见文件头）
- *  ★ 装饰物阴影：propVolumes 在双边模糊前印入——装饰物高度参与
- *    预渲染结构（放置顺序：装饰物全部放置完 → 触发预渲染 → 本函数消费） */
+ *  ★ 装饰物放置后传入 propVolumes。圆形软影在双边模糊前印入，固定设备在模糊后印入。 */
 function computeLightRGBA(
   q: BakeQuery,
   cx: number,
@@ -393,6 +394,9 @@ function computeLightRGBA(
     }
   }
 
+  // 固定设备的底边只有两三个像素宽。模糊后再按像素覆盖率压入接触阴影。
+  if(propVolumes?.length) stampMountShadows(directF, aoF, surf, S, step, originX, originZ, propVolumes);
+
   // ---- Pass B3：写 RGBA ----
   for (let i = 0; i < S * S; i++) {
     out[i * 4] = Math.round(Math.min(1, directF[i]) * 255);
@@ -445,13 +449,37 @@ function blurAxis(
 }
 
 // ============================================================
-// 装饰物阴影印章（Pass B1.5）
+// 装饰物阴影印章
 // ============================================================
-// 每个装饰物 = 一个简单遮挡体积（r 底半径 × h 高），沿 BAKE_SUN 方向
-// 投影一段软影到地面：影子长度 ≈ h/tan（太阳仰角），随距离收窄变虚。
-// 不是光线步进（不参与地形相互遮挡）——静态小物件的合理近似。
-// 印入时机在双边模糊之前：模糊天然把印章柔化成半影。
 
+// 固定设备按底座在世界坐标中的矩形投影计算。环境遮蔽只贴底座，直射光另算背光侧投影。
+function stampMountShadows(
+  direct: Float32Array, ao: Float32Array, surface: Float32Array,
+  S: number, step: number, ox: number, oz: number, volumes: Float32Array,
+): void {
+  const coverage = (x:number, z:number, w:number, d:number) =>
+    Math.max(0,Math.min(1,.5+(w-Math.abs(x))/step)) *
+    Math.max(0,Math.min(1,.5+(d-Math.abs(z))/step));
+  for(let i=0;i<volumes.length;i+=SHADOW_STRIDE){
+    const d=volumes[i+5];
+    if(!d) continue;
+    const x=volumes[i]-ox, z=volumes[i+1]-oz, base=volumes[i+2], w=volumes[i+3], h=volumes[i+4];
+    const reach=h/BAKE_SUN.tan, pad=reach+step;
+    const left=Math.max(0,Math.floor((x-w-pad)/step)),right=Math.min(S,Math.ceil((x+w+pad)/step));
+    const top=Math.max(0,Math.floor((z-d-pad)/step)),bottom=Math.min(S,Math.ceil((z+d+pad)/step));
+    for(let j=top;j<bottom;j++)for(let k=left;k<right;k++){
+      const off=j*S+k;
+      if(Math.abs(surface[off]-base)>.24)continue; // 不投到断崖另一侧。
+      const dx=(k+.5)*step-x,dz=(j+.5)*step-z;
+      const foot=coverage(dx,dz,w,d);
+      const cast=coverage(dx+BAKE_SUN.hx*reach,dz+BAKE_SUN.hz*reach,w,d);
+      direct[off]*=1-.68*Math.max(foot,cast);
+      ao[off]*=1-.41*coverage(dx,dz,w+.09,d+.09);
+    }
+  }
+}
+
+// 圆形投影按底半径和高度近似，沿背光方向逐渐变虚，再经双边模糊形成半影。
 function stampPropShadows(
   directF: Float32Array,
   aoF: Float32Array,
@@ -462,12 +490,12 @@ function stampPropShadows(
   originZ: number,
   propVolumes: Float32Array,
 ): void {
-  const P = propVolumes.length / 5;
-  for (let i = 0; i < P; i++) {
-    const x = propVolumes[i * 5];
-    const z = propVolumes[i * 5 + 1];
-    const r = propVolumes[i * 5 + 3];
-    const h = propVolumes[i * 5 + 4];
+  for (let i = 0; i < propVolumes.length; i+=SHADOW_STRIDE) {
+    if (propVolumes[i+5]>0) continue;
+    const x = propVolumes[i];
+    const z = propVolumes[i+1];
+    const r = propVolumes[i+3];
+    const h = propVolumes[i+4];
     if (h <= 0.01) continue;
 
     // 影子沿太阳水平方向延伸：长度 = 高度/仰角 + 底半径余量×1.5（更明显的拖影）
@@ -538,7 +566,7 @@ export interface BakeSnapshot {
   bw: number;
   bh: number;
   blockIds: Uint8Array;
-  /** 装饰物遮挡体积（世界坐标；每 5 个 [x,z,y,r,h]；shadow='disc' 才有） */
+  /** 装饰物遮挡体积（世界坐标，布局见 packPropVolumes） */
   propVolumes: Float32Array;
   /** 贴图放置计划（预渲染时印进 albedo） */
   decals: PlannedDecal[];

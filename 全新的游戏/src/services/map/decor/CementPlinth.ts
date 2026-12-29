@@ -113,6 +113,16 @@ function getSharedGeo(): THREE.BufferGeometry {
     baseHalf: BASE_HALF, topHalf: TOP_HALF, height: PLINTH_H,
     slotDepth: SLOT_DEPTH, slotHalf: SLOT_HALF, color: 0x6f6f6a,
   });
+  // 保留结构与碰撞网格。四圈顶点从下往上区分积灰的底脚、浅色压边和背光槽底。
+  const pos=sharedGeo.getAttribute('position'),colors=new Float32Array(pos.count*3);
+  const foot=new THREE.Color(0x555957),lip=new THREE.Color(0x909591);
+  const inside=new THREE.Color(0x797e7e),recess=new THREE.Color(0x606667);
+  for(let i=0;i<pos.count;i++){
+    const radius=Math.max(Math.abs(pos.getX(i)),Math.abs(pos.getZ(i)));
+    const c=radius>TOP_HALF?foot:radius>SLOT_HALF+.01?lip:pos.getY(i)>PLINTH_H-.01?inside:recess;
+    c.toArray(colors,i*3);
+  }
+  sharedGeo.setAttribute('color',new THREE.BufferAttribute(colors,3));
   sharedGeo.userData.decorShared = true;
   return sharedGeo;
 }
@@ -120,7 +130,7 @@ function getSharedGeo(): THREE.BufferGeometry {
 function getSharedMat(): THREE.MeshStandardMaterial {
   if (sharedMat) return sharedMat;
   sharedMat = new THREE.MeshStandardMaterial({
-    color: 0x6f6f6a, roughness: 0.92, metalness: 0, flatShading: true,
+    vertexColors: true, roughness: 0.92, metalness: 0, flatShading: true,
   });
   sharedMat.userData.decorShared = true;
   return sharedMat;

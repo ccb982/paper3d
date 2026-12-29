@@ -135,10 +135,10 @@ registerTileMaterial({
   },
 });
 
-/** 砖石路面：真实错缝砌法（0.72×0.30m 砖 + 半砖偏移）+ 灰缝 + 每砖抖动 + 破损变体 */
+/** 铺路石：4×2 m 错缝石板，板边剥蚀与灰缝共用断面。 */
 registerTileMaterial({
   fnId: 'brick', label: '砖石路面',
-  base: { h: 0.069, s: 0.133, l: 0.546 }, // 浅陶灰
+  base: { h: 0.084, s: 0.074, l: 0.494 }, // 风化灰石
   detail: {
     params: {
       groutWidth: 0.06,     // 灰缝线宽（砖宽的占比）
@@ -146,15 +146,15 @@ registerTileMaterial({
       brickVariant: 0.5,    // 砖色变体（同色系深浅）
       broken: 0.08,         // 破损块比例
     },
-    surface: { roughness: 0.72 },
-    lodEmissive: 0.03,
+    surface: { roughness: 0.84, specular: 0.027 },
+    lodEmissive: 0.008,
   },
 });
 
 /** 草地路面：低饱和绿底 + 成片斑驳 + 枯草斑（色相偏黄）+ 草簇 */
 registerTileMaterial({
   fnId: 'grass', label: '草地路面',
-  base: { h: 0.223, s: 0.181, l: 0.51 }, // 鼠尾草绿
+  base: { h: 0.222, s: 0.139, l: 0.468 }, // 鼠尾草绿
   detail: {
     params: {
       patch: 0.28,          // 大尺度明暗斑块
@@ -170,7 +170,7 @@ registerTileMaterial({
 /** 木板路面：横板条 + 板缝 + 端缝错位 + 方向性木纹 + 钉点 */
 registerTileMaterial({
   fnId: 'wood', label: '木板路面',
-  base: { h: 0.086, s: 0.216, l: 0.539 }, // 浅榉木
+  base: { h: 0.080, s: 0.182, l: 0.464 }, // 旧栈道
   detail: {
     params: {
       plankWidth: 0.55,     // 板宽（米）
@@ -179,15 +179,15 @@ registerTileMaterial({
       grain: 0.10,          // 木纹强度（沿板方向拉伸）
       nails: 0.15,          // 钉点密度
     },
-    surface: { roughness: 0.55, specular: 0.05 },
-    lodEmissive: 0.035,
+    surface: { roughness: 0.75, specular: 0.039 },
+    lodEmissive: 0.009,
   },
 });
 
 /** 岩石平台底座：水平分层岩理 + 拉丝 + ridged 线状裂纹 */
 registerTileMaterial({
   fnId: 'rock', label: '岩石材质',
-  base: { h: 0.087, s: 0.13, l: 0.586 }, // 暖灰岩
+  base: { h: 0.086, s: 0.102, l: 0.553 }, // 暖灰岩
   detail: {
     params: {
       strata: 0.18,         // 分层岩理（带状）
@@ -196,7 +196,7 @@ registerTileMaterial({
       bump: 0.08,           // 微凹凸
     },
     surface: { roughness: 0.8 },
-    lodEmissive: 0.04,
+    lodEmissive: 0.012,
   },
 });
 
@@ -332,9 +332,7 @@ registerTileMaterial({
   },
 });
 
-/** 水泥（装饰性高台）：平滑哑光灰面 + 少噪点（细颗粒残留，无图案无斑驳）。
- * 2026-09-06 与水泥台座实体同款观感：去掉 LOD 发光层（反光感来源），
- * surface roughness 0.92 + 无 specular → 离线 PBR 般哑光暗沉。 */
+/** 水泥高台：浇筑板、拉杆孔与少量磨光，保持冷灰哑光。 */
 registerTileMaterial({
   fnId: 'cement', label: '水泥',
   base: { h: 0.584, s: 0.044, l: 0.481 }, // 冷灰混凝土
@@ -345,7 +343,7 @@ registerTileMaterial({
       macro: 0.04,    // 大波大范围明暗（很弱）
       chroma: 0.35,   // 色彩呼吸幅度（水泥灰，走色极少）
     },
-    surface: { roughness: 0.92 },
+    surface: { roughness: 0.92, specular: 0.018 },
     lodEmissive: 0,   // ★ 0：去掉距离呼吸发光，像梯台实体（哑光暗沉）
   },
 });

@@ -14,6 +14,7 @@
 
 import { hash2 } from '../TerrainNoise';
 import { tileById } from '../Tiles';
+import { FRACTURE } from '../TerrainSurfaceCatalog';
 
 /** 贴图可生长的地块角色（装饰贴图只贴可走表面） */
 export type DecalHostRole = 'ground' | 'platform';
@@ -65,10 +66,10 @@ export class TileDecalBase {
   stampInto(
     out: Uint8ClampedArray, S: number,
     originX: number, originZ: number,
-    decal: PlannedDecal, seed: number,
+    decal: PlannedDecal, seed: number, encodeCracks=false,
   ): void {
     const fn = PATTERNS.get(this.pattern.fnId);
-    fn?.(out, S, originX, originZ, decal, seed, this.pattern.params);
+    fn?.(out, S, originX, originZ, decal, seed, this.pattern.params, encodeCracks);
   }
 }
 
@@ -81,6 +82,7 @@ export type DecalStampFn = (
   out: Uint8ClampedArray, S: number,
   originX: number, originZ: number,
   decal: PlannedDecal, seed: number, params: Record<string, number>,
+  encodeCracks: boolean,
 ) => void;
 
 const PATTERNS = new Map<string, DecalStampFn>();
@@ -196,46 +198,74 @@ const lineDistance=(x:number,y:number,ax:number,ay:number,bx:number,by:number)=>
   const dx=bx-ax,dy=by-ay,q=Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy)));
   return Math.hypot(x-ax-q*dx,y-ay-q*dy);
 };
-// Analytic coverage, pixel-size aware: thin paint doesn't become high-frequency grain at low LOD.
-registerDecalPattern('scene_mark', (out,S,_ox,_oz,d,_seed,params)=>{
+// 从实际板边起裂。沿长轴推进，截面始终只有一条中心线，缩图不会混入反向的距离。
+function edgeFracture(rand:(index:number)=>number, size:number) {
+  const offsets:number[]=[];
+  const drift=(rand(0)-.5)*1.36, span=(1.56+rand(1)*1.32)*size;
+  offsets.push((rand(2)<.5?-1:1)*(.52+.69*rand(14))-drift*.36);
+  const n=Math.max(3,Math.round(span/.36));
+  for(let k=1;k<=n;k++)
+    offsets.push(Math.max(-1.72,Math.min(1.72,offsets[k-1]+drift/n+(rand(k+3)-.5)*.48)));
+  return {offsets,n,span};
+}
+
+// 像素覆盖率控制细线，低分辨率时不会变成高反差点。
+registerDecalPattern('scene_mark', (out,S,ox,oz,d,seed,params,encodeCracks)=>{
   const step=60/S,cx=(d.cellX+d.ox)*DECAL_CELL,cz=(d.cellY+d.oy)*DECAL_CELL;
-  const size=d.scale,aa=step*.76,range=size+aa;
+  const size=d.scale,aa=step*.68,range=2;
+  const gx=Math.floor((ox+cx)/4),gz=Math.floor((oz+cz)/4);
+  const random=(i:number)=>hash2(gx,gz,seed+653+i);
+  const fracture=params.style===2?edgeFracture(random,size):null;
   const a=Math.floor(d.variant/2)*Math.PI/2,c=Math.cos(a),sn=Math.sin(a);
   for(let j=Math.max(0,Math.floor((cz-range)/step));j<=Math.min(S-1,Math.ceil((cz+range)/step));j++)
   for(let i=Math.max(0,Math.floor((cx-range)/step));i<=Math.min(S-1,Math.ceil((cx+range)/step));i++){
     const dx=(i+.5)*step-cx,dz=(j+.5)*step-cz;
-    const x=(dx*c+dz*sn)/size,y=(-dx*sn+dz*c)/size;
+    if(Math.max(Math.abs(dx),Math.abs(dz))>2)continue;
+    const x=dx*c+dz*sn,y=-dx*sn+dz*c;
+    const o=(j*S+i)*4;
+    if(fracture){
+      const {offsets,n,span}=fracture, t=(x+2)/span;
+      if(t<0||t>=1)continue;
+      const k=Math.floor(t*n);
+      const sd=y-offsets[k]-(offsets[k+1]-offsets[k])*(t*n-k);
+      const dist=Math.abs(sd), taper=(1-.56*t)*(1-smooth((t-.73)/.27));
+      if(dist>=.39)continue;
+      // 双纹理路径的底图为纯白。RGB 存浅色积尘，A 存同权重的有符号距离。
+      // 缩图或双线性过滤后仍能还原中心线。旧的单纹理路径继续只印颜色。
+      if(encodeCracks&&out[o]===255&&out[o+1]===255&&out[o+2]===255){
+        const weight=taper*(1-smooth((dist-.12)/.27));
+        const shade=255-Math.round(FRACTURE.srgbDrop*weight);
+        out[o]=out[o+1]=out[o+2]=shade;
+        const mask=(1-Math.pow((shade/255+.055)/1.055,2.4))/FRACTURE.linearDrop;
+        out[o+3]=255*(1-mask*(FRACTURE.bias+FRACTURE.perMeter*sd));
+      }else{
+        const width=.081*taper;
+        const cover=(1-smooth((dist-width+aa)/(2*aa)))*Math.min(1,width*2/step);
+        const gain=1-.24*cover;
+        out[o]*=gain;out[o+1]*=gain;out[o+2]*=gain;
+      }
+      continue;
+    }
     const px=Math.abs(x),py=Math.abs(y);
     let dist=Infinity;
     if(params.style===0){
-      // Four paint corners surrounding an inspection hatch; empty quiet interior.
-      dist=Math.min(lineDistance(px,py,.52,.88,.88,.88),lineDistance(px,py,.88,.52,.88,.88));
-    }else if(params.style===1){
-      // Two lane-edge strips and one shorter dash, local to a single industrial tile.
-      dist=Math.min(lineDistance(x,y,-.73,-.43,-.10,-.43),lineDistance(x,y,.13,-.43,.73,-.43),
-                    lineDistance(x,y,-.65,.37,.65,.37));
+      dist=Math.min(lineDistance(px/size,py/size,.52,.88,.88,.88),lineDistance(px/size,py/size,.88,.52,.88,.88))*size;
     }else{
-      // One branching fracture, not a cellular network covering the surface.
-      dist=Math.min(lineDistance(x,y,-.79,-.40,-.25,-.15),lineDistance(x,y,-.25,-.15,.04,.10),
-                    lineDistance(x,y,.04,.10,.69,.43),lineDistance(x,y,.04,.10,.35,-.35));
+      // 两段沿板边的褪色标线，留空通行中心。
+      dist=Math.min(lineDistance(x,y,-1.72,1.64,-.07,1.64),lineDistance(x,y,.27,1.64,1.61,1.64));
     }
-    const width=(params.style===2?.052:.10)*size;
-    // A subpixel feature fades rather than gaining contrast when downsizing.
-    const cover=(1-smooth((dist*size-width+aa)/(2*aa)))*Math.min(1,width*2/step);
+    const width=.088*size;
+    const cover=(1-smooth((dist-width+aa)/(2*aa)))*Math.min(1,width*2/step);
     if(cover<.001)continue;
-    const o=(j*S+i)*4;
-    if(params.style===2){
-      const gain=1-.25*cover;out[o]*=gain;out[o+1]*=gain;out[o+2]*=gain;
-    }else{
-      const paint=params.style===0?[177,158,111]:[190,192,185],alpha=.54*cover;
-      for(let k=0;k<3;k++)out[o+k]=out[o+k]*(1-alpha)+paint[k]*alpha;
-    }
+    const paint=params.style===0?[177,158,111]:[190,192,185];
+    const alpha=(.28+.35*hash2(i,j,seed+gz*13+gx))*cover;
+    for(let k=0;k<3;k++)out[o+k]=out[o+k]*(1-alpha)+paint[k]*alpha;
   }
 });
 for(const [key,label,tiles,density,style,scale] of [
   ['scene_inspection','检修区域角标',['brick','cement_platform'],.018,0,[.85,1.15]],
   ['scene_guide','磨损导向标线',['brick','cement_platform'],.009,1,[.88,1.12]],
-  ['scene_fracture','稀疏结构裂痕',['rock_platform','platform_sand','cement_platform','brick'],.009,2,[.82,1.12]],
+  ['scene_fracture','稀疏结构裂痕',['rock_platform','platform_sand','cement_platform','brick'],.022,2,[.82,1.12]],
 ] as const){
   registerDecal(new TileDecalBase({key,label,groups:[],placement:{tiles:[...tiles],
     hostRole:['ground','platform'],density,scaleRange:[...scale]},pattern:{fnId:'scene_mark',params:{style}}}));
@@ -296,9 +326,19 @@ export function planChunkDecals(ctx: DecalPlanContext): PlannedDecal[] {
     for(const d of eligible){r-=d.placement.density*16/9;if(r<0){pick=d;break;}}
     if(!pick)continue;
     const lx=x*4+2,lz=z*4+2,cellX=Math.floor(lx/DECAL_CELL),cellY=Math.floor(lz/DECAL_CELL);
+    // 同一段路面留出完整的板材，避免相邻两格同时出现平行裂痕。
+    if(pick.key==='scene_fracture'&&out.some(d=>d.decalKey===pick.key&&
+      Math.abs(lx-(d.cellX+d.ox)*DECAL_CELL)+Math.abs(lz-(d.cellY+d.oy)*DECAL_CELL)<4.01))continue;
     const [lo,hi]=pick.placement.scaleRange;
+    let variant=Math.floor(hash2(gx,gz,ctx.seed+9507)*8);
+    // 错缝铺石每隔一排会跨过地块左右边界。沿上下通缝起裂，避开半块砖的中线。
+    let scale=lo+(hi-lo)*hash2(gx,gz,ctx.seed+9506);
+    if(tile.key==='brick'&&pick.key==='scene_fracture'){
+      variant|=2;
+      scale*=.60; // 最长 1.94 米，在下一排灰缝前收住。
+    }
     out.push({decalKey:pick.key,cellX,cellY,ox:lx/DECAL_CELL-cellX,oy:lz/DECAL_CELL-cellY,
-      scale:lo+(hi-lo)*hash2(gx,gz,ctx.seed+9506),variant:Math.floor(hash2(gx,gz,ctx.seed+9507)*8)});
+      scale,variant});
   }
   return out;
 }
@@ -314,11 +354,12 @@ export function applyDecalStamps(
   originX: number, originZ: number,
   decals: PlannedDecal[],
   seed: number,
+  encodeCracks=false,
 ): void {
   if (decals.length === 0) return;
   for (const d of decals) {
     const decal = decalByKey(d.decalKey);
     if (!decal) continue;
-    decal.stampInto(out, S, originX, originZ, d, seed);
+    decal.stampInto(out, S, originX, originZ, d, seed, encodeCracks);
   }
 }

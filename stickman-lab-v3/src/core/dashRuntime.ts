@@ -265,7 +265,9 @@ export class DashRuntime {
 
   private translateAll(dx: number, dy: number): void {
     if (dx === 0 && dy === 0) return;
-    for (const rb of this.world.body.bodies) {
+    const body = this.world.body as unknown as { allBodies?: Array<{ translation(): { x: number; y: number; z: number }; setTranslation(v: { x: number; y: number; z: number }, w: boolean): void }> };
+    const all = body.allBodies ?? this.world.body.bodies;
+    for (const rb of all) {
       const p = rb.translation();
       rb.setTranslation({ x: p.x + dx, y: p.y + dy, z: p.z }, true);
     }

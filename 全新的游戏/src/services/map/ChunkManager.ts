@@ -70,6 +70,7 @@ import {
   buildBoss4DChunk, buildBoss4DChunkPhysics, isBoss4DVoidChunk,
 } from './Boss4DArena';
 import { planChunkDecals, type PlannedDecal } from './decor/TileDecalBase';
+import { packPropVolumes } from './decor/PropShadows';
 import {
   planChunkProps, buildPropLayer, computePropVolumes, mapDecorByKey,
   CRYSTAL_YIELD_MIN, CRYSTAL_YIELD_MAX,
@@ -226,7 +227,7 @@ export interface DecorPlan {
   decals: PlannedDecal[];
   props: PlannedProp[];
   slabProps?:PlannedProp[];
-  /** 装饰物阴影体积（世界坐标，5×N Float32Array，随快照进 Worker） */
+  /** 装饰物阴影体积（世界坐标，按 PropShadows 的 SHADOW_STRIDE 打包，随快照进 Worker） */
   propVolumes: Float32Array;
 }
 
@@ -285,19 +286,6 @@ export interface ImpactReport {
   prop: ImpactProp | null;
   /** ★ 命中浮空洞顶岩板（2026-09-14）：是 → 挖岩板（digCaveCap），不挖地形/不掉落 */
   capHit?: boolean;
-}
-
-/** 体积列表 → 平面 Float32Array（每 5 个 [x,z,y,r,h]） */
-function packVolumes(v: { x: number; z: number; y: number; r: number; h: number }[]): Float32Array {
-  const out = new Float32Array(v.length * 5);
-  for (let i = 0; i < v.length; i++) {
-    out[i * 5] = v[i].x;
-    out[i * 5 + 1] = v[i].z;
-    out[i * 5 + 2] = v[i].y;
-    out[i * 5 + 3] = v[i].r;
-    out[i * 5 + 4] = v[i].h;
-  }
-  return out;
 }
 
 export class ChunkManager {
@@ -2887,7 +2875,7 @@ export class ChunkManager {
       surfaceHeightAt: (x, z) => this.raster.surfaceHeightAt(x, z),
     });
     const vols = computePropVolumes(props, cx, cz);
-    const plan: DecorPlan = { decals, props, propVolumes: packVolumes(vols) };
+    const plan: DecorPlan = { decals, props, propVolumes: packPropVolumes(vols) };
     this.decorCache.set(key, plan);
     return plan;
   }

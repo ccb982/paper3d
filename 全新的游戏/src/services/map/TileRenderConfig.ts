@@ -49,9 +49,9 @@ export function buildTileRenderConfig(
     surface[id * 4] = s?.specular ?? 0;
     surface[id * 4 + 1] = s?.fresnel ?? 0;
     surface[id * 4 + 2] = s?.emissive ? s.emissive.strength : 0;
-    // 保留布防用的 4 米分界，但只压低本色的亮度，避免铺满黑色网格。
-    const built = mat?.fnId === 'brick' || mat?.fnId === 'wood' || mat?.fnId === 'cement';
-    surface[id * 4 + 3] = td.visual.borderLine === false ? 0 : built ? .22 : .07;
+    // 浇筑缝本身沿 4 m 边界。错缝石板与木板有独立走向，弱化横穿板面的布防线。
+    const line = mat?.fnId === 'cement' ? .12 : mat?.fnId === 'brick' || mat?.fnId === 'wood' ? .045 : .07;
+    surface[id * 4 + 3] = td.visual.borderLine === false ? 0 : line;
     emissive[id * 4] = s?.emissive?.r ?? 0;
     emissive[id * 4 + 1] = s?.emissive?.g ?? 0;
     emissive[id * 4 + 2] = s?.emissive?.b ?? 0;

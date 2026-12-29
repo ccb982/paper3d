@@ -56,6 +56,22 @@ for(const [i,{width:n,height,data}] of texture.mipmaps.entries()){
     minSD=Math.min(minSD,sd);maxSD=Math.max(maxSD,sd);maxResidual=Math.max(maxResidual,noise);
   }
 }
+// The runtime bevels must coincide with the mortar and plank edges baked in the base layer.
+for(const [name,rows] of [['brick',4],['cement',2],['wood',16]]){
+  const n=SURFACE_SIZE, h=n/rows, off=SURFACE_LAYERS.indexOf(name)*n*n*4;
+  const red=(x,y)=>raw[off+4*(x+y*n)];
+  for(let row=0;row<rows;row++){
+    const y=row*h;
+    let seam=0;
+    for(let x=0;x<n;x++)seam+=red(x,y+h/2)-red(x,y);
+    assert.ok(seam/n>6,name+' horizontal joint '+row);
+    if(name==='wood')continue;
+    const joint=(name==='brick' && row%2)?n/4:0;
+    let end=0;
+    for(let dy=0;dy<h;dy++)end+=red(joint+n/4,y+dy)-red(joint,y+dy);
+    assert.ok(end/h>12,name+' end joint '+row);
+  }
+}
 // Near layers are also subdued. Preserve intentional wet and glowing masks independently of albedo.
 for(let k=count;k<SURFACE_LAYERS.length;k++)assert.ok(measure(texture.mipmaps[0].data,k,SURFACE_SIZE).sd<6);
 const maskStats=(name)=>{
@@ -87,7 +103,7 @@ for(const tile of tiles){
 // Hazard/guide artwork does not enable a 4m ground-tile outline.
 assert.equal(TILE_FLAT_SAND.visual.borderLine,false);
 assert.equal(cfg.surface[TILE_FLAT_SAND.id*4+3],0);
-assert.ok(cfg.surface[16*4+3]>0); // existing paved-joint appearance unaffected
+assert.ok(cfg.surface[16*4+3]>0); // retain faint tile boundaries on paving
 assert.deepEqual(cfg.params.slice(TILE_FLAT_SAND.id*16+14,TILE_FLAT_SAND.id*16+16),Float32Array.of(.85,.55));
 for(const key of ['overgrown','crystal'])assert.ok(Math.abs(groupByKey(key).palette.hueShift)<.035,key);
 

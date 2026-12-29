@@ -22,6 +22,11 @@ import { SquatRuntime } from './core/squatRuntime';
 import { DashRuntime } from './core/dashRuntime';
 import { createDashWall, type DashWall } from './core/dashWall';
 import { createDashBullet, type DashBullet } from './core/dashBullet';
+import { ReassembleRuntime } from './core/reassembleRuntime';
+import type { LimbEntity } from './core/combat/limbEntities';
+import { restVisualQuatOf, invQuatOf } from './core/skeleton';
+import { SummonRuntime, type SummonKind } from './core/summonRuntime';
+import { applyHandPose } from './core/combat/handPoses';
 import { resetJumpHome } from './core/squatStance';
 import { supportCleanReset } from './core/servo/supportClean';
 import { resetRescueState } from './core/servo/rescue';
@@ -176,6 +181,7 @@ async function boot(): Promise<void> {
     return control.startWalk(stance, true, { targetSpeed, stage2: true, app: true, turn });
   };
   (globalThis as { __SQC_START_TURN?: unknown }).__SQC_START_TURN = startTurn;
+  (globalThis as { __SQC_START_REASSEMBLE?: unknown }).__SQC_START_REASSEMBLE = (): boolean => { if (!reassembleButton) return false; void act('reassemble', reassembleButton); return true; };
   (globalThis as { __SQC_MAIN_READY?: unknown }).__SQC_MAIN_READY = { t: performance.now(), reset: true };
   let court: CourtState | null = null;
   let squatRt: SquatRuntime | null = null;
@@ -187,6 +193,21 @@ async function boot(): Promise<void> {
   let dashBulletAt = -1;
   let dashEnded = false;
   let dashCleanup: (() => void) | null = null;
+  let armorRt: ReassembleRuntime | null = null;
+  type ArmorFragment = {
+    entity: LimbEntity;
+    mesh: THREE.Mesh;
+    snapPos: THREE.Vector3;
+    snapQuat: THREE.Quaternion;
+    scatterPos: THREE.Vector3;
+    scatterQuat: THREE.Quaternion;
+  };
+  let armorFragments: ArmorFragment[] = [];
+  let armorRevealed = false;
+  let fallDownT = 0;
+  let summonRt: SummonRuntime | null = null;
+  type HeldProp = { kind: SummonKind; hand: 'l' | 'r'; group: THREE.Group };
+  let heldProp: HeldProp | null = null;
   type SquatReqName = 'squat' | 'squatdown' | 'jump';
   let pendingSquat: SquatReqName | null = null;
   let pendingSquatBtn: HTMLButtonElement | null = null;
@@ -592,6 +613,214 @@ async function boot(): Promise<void> {
     clearDashWall();
   };
 
+  const armorFixQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
+  const armorTexLoader = new THREE.TextureLoader();
+  const entityVisualPose = (e: LimbEntity, outPos: THREE.Vector3, outQuat: THREE.Quaternion): void => {
+    const def = sim.sk.bodies[e.primaryBodyDefIndex];
+    const rb = e.primaryBody;
+    const t = rb.translation();
+    const q = rb.rotation();
+    if (e.key === 'torso' && e.bodies.length > 1) {
+      let ax = 0, ay = 0, az = 0;
+      for (const b of e.bodies) { const p = b.translation(); ax += p.x; ay += p.y; az += p.z; }
+      outPos.set(ax / e.bodies.length, ay / e.bodies.length, az / e.bodies.length);
+    } else {
+      outPos.set(t.x, t.y, t.z);
+    }
+    const qBody = new THREE.Quaternion(q.x, q.y, q.z, q.w);
+    const [rx, ry, rz, rw] = invQuatOf(restVisualQuatOf(def.restTiltRad));
+    const qRestInv = new THREE.Quaternion(rx, ry, rz, rw);
+    const qRel = qBody.clone().multiply(qRestInv);
+    outQuat.copy(qRel).multiply(armorFixQ);
+    const shift = def.plateUv ? def.part.bh * sim.sk.px2m * (def.plateUv.y + def.plateUv.height / 2 - 0.5) : 0;
+    const off = new THREE.Vector3(def.plateOffset[0], def.plateOffset[1] + shift, def.plateOffset[2]).applyQuaternion(qBody);
+    outPos.add(off);
+  };
+  const clearArmorFragments = (): void => {
+    for (const f of armorFragments) {
+      viewer.scene.remove(f.mesh);
+      f.mesh.geometry.dispose();
+      const mat = f.mesh.material as THREE.MeshBasicMaterial;
+      mat.map?.dispose();
+      mat.dispose();
+    }
+    armorFragments = [];
+    armorRevealed = false;
+  };
+  const buildArmorFragments = (targetX: number, targetZ: number): void => {
+    clearArmorFragments();
+    const n = Math.max(1, sim.limbs.entities.length);
+    const tmpPos = new THREE.Vector3();
+    const tmpQ = new THREE.Quaternion();
+    sim.limbs.entities.forEach((e, idx) => {
+      const def = sim.sk.bodies[e.primaryBodyDefIndex];
+      const part = def.part;
+      const tex = armorTexLoader.load(part.file);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      let texUse = tex;
+      const uv = def.plateUv;
+      if (uv) {
+        texUse = tex.clone();
+        texUse.needsUpdate = true;
+        texUse.repeat.set(uv.width, uv.height);
+        texUse.offset.set(uv.x, uv.y);
+      }
+      const w = part.bw * sim.sk.px2m;
+      const h = part.bh * sim.sk.px2m * (uv ? uv.height : 1);
+      const mat = new THREE.MeshBasicMaterial({ map: texUse, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+      mesh.renderOrder = 500 + idx;
+      entityVisualPose(e, tmpPos, tmpQ);
+      const snapPos = tmpPos.clone();
+      const snapQuat = tmpQ.clone();
+      mesh.position.copy(snapPos);
+      mesh.quaternion.copy(snapQuat);
+      viewer.scene.add(mesh);
+      const ang = (idx / n) * Math.PI * 2 + 0.4;
+      const rad = 0.85 + 0.3 * (((idx * 7) % 5) / 4);
+      const hgt = 1.05 + 0.45 * (((idx * 3) % 7) / 6);
+      const scatterPos = new THREE.Vector3(targetX + Math.cos(ang) * rad, hgt, targetZ + Math.sin(ang) * rad);
+      const scatterQuat = snapQuat.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(
+        0.7 * (((idx * 5) % 3) - 1), 0.9 * (((idx * 3) % 4) - 1.5), 0.5 * (((idx * 7) % 3) - 1),
+      )));
+      armorFragments.push({ entity: e, mesh, snapPos, snapQuat, scatterPos, scatterQuat });
+    });
+  };
+  const updateArmorFragments = (): void => {
+    if (!armorRt || armorFragments.length === 0) return;
+    const phase = armorRt.phase;
+    const t = armorRt.phaseT;
+    if (phase === 'scatter' || phase === 'converge') {
+      viewer.showTextures = false;
+      for (const f of armorFragments) {
+        const mesh = f.mesh;
+        if (phase === 'scatter') {
+          const u = Math.max(0, Math.min(1, t / armorRt.scatterDur));
+          const s = u * u * (3 - 2 * u);
+          mesh.position.lerpVectors(f.snapPos, f.scatterPos, s);
+          mesh.position.y += Math.sin(Math.PI * s) * 0.18;
+          mesh.quaternion.copy(f.snapQuat).slerp(f.scatterQuat, s);
+        } else {
+          const u = Math.max(0, Math.min(1, t / armorRt.convergeDur));
+          const s = u * u * (3 - 2 * u);
+          entityVisualPose(f.entity, tmpArmorPos, tmpArmorQuat);
+          mesh.position.lerpVectors(f.scatterPos, tmpArmorPos, s);
+          mesh.position.y += Math.sin(Math.PI * s) * 0.08;
+          mesh.quaternion.copy(f.scatterQuat).slerp(tmpArmorQuat, s);
+        }
+        f.entity.setFlightPose(mesh.position, mesh.quaternion);
+        mesh.visible = true;
+      }
+    } else if (!armorRevealed) {
+      armorRevealed = true;
+      viewer.showTextures = true;
+      for (const f of armorFragments) { f.mesh.visible = false; f.entity.reattach(); }
+    }
+  };
+  const tmpArmorPos = new THREE.Vector3();
+  const tmpArmorQuat = new THREE.Quaternion();
+
+  const tmpPropPos = new THREE.Vector3();
+  const tmpPropHandL = new THREE.Vector3();
+  const tmpPropHandR = new THREE.Vector3();
+  const tmpPropTorsoQ = new THREE.Quaternion();
+  const handWorldPos = (side: 'l' | 'r', out: THREE.Vector3): THREE.Vector3 => {
+    const i = sim.body.indexByKey.get(`hand_${side}`);
+    if (i === undefined) return out.set(0, 0, 0);
+    const t = sim.body.bodies[i]!.translation();
+    return out.set(t.x, t.y, t.z);
+  };
+  const propAnchorPos = (out: THREE.Vector3): THREE.Vector3 => {
+    const p = heldProp;
+    if (!p) return out.set(0, 0, 0);
+    handWorldPos('l', tmpPropHandL);
+    handWorldPos('r', tmpPropHandR);
+    if (p.kind === 'knife') out.addVectors(tmpPropHandL, tmpPropHandR).multiplyScalar(0.5);
+    else out.copy(p.hand === 'l' ? tmpPropHandL : tmpPropHandR);
+    const ti = sim.body.indexByKey.get('torso');
+    if (ti !== undefined) {
+      const q = sim.body.bodies[ti]!.rotation();
+      tmpPropTorsoQ.set(q.x, q.y, q.z, q.w);
+      const off = new THREE.Vector3(p.kind === 'knife' ? 0.02 : 0.05, p.kind === 'knife' ? -0.01 : -0.03, 0).applyQuaternion(tmpPropTorsoQ);
+      out.add(off);
+    }
+    return out;
+  };
+  const makePropMesh = (kind: SummonKind): THREE.Group => {
+    const g = new THREE.Group();
+    const add = (geo: THREE.BufferGeometry, color: number, pos: [number, number, number], rot?: [number, number, number]): THREE.Mesh => {
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color }));
+      m.position.set(pos[0], pos[1], pos[2]);
+      if (rot) m.rotation.set(rot[0], rot[1], rot[2]);
+      g.add(m);
+      return m;
+    };
+    if (kind === 'knife') {
+      add(new THREE.CylinderGeometry(0.022, 0.024, 0.16, 10), 0x3b2b22, [0, 0, 0]);
+      add(new THREE.BoxGeometry(0.03, 0.02, 0.15), 0xc9a24a, [0, 0.085, 0]);
+      add(new THREE.BoxGeometry(0.012, 0.30, 0.05), 0xdce7f0, [0, 0.245, 0]);
+      add(new THREE.ConeGeometry(0.035, 0.10, 4), 0xdce7f0, [0, 0.445, 0], [0, Math.PI / 4, 0]);
+      add(new THREE.SphereGeometry(0.027, 8, 6), 0xc9a24a, [0, -0.085, 0]);
+    } else {
+      const bodyMat = new THREE.MeshBasicMaterial({ color: 0x22262c });
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.115, 18, 14), bodyMat);
+      g.add(ball);
+      const hiMat = new THREE.MeshBasicMaterial({ color: 0x3a4048 });
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.038, 0.045, 10), hiMat);
+      cap.position.set(0, 0.13, 0); g.add(cap);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.116, 0.010, 6, 20), new THREE.MeshBasicMaterial({ color: 0x8a7448 }));
+      ring.rotation.x = Math.PI / 2; g.add(ring);
+      const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.085, 6), new THREE.MeshBasicMaterial({ color: 0xbfa36a }));
+      fuse.position.set(0.012, 0.195, 0.012); fuse.rotation.z = -0.35; g.add(fuse);
+      const spark = new THREE.Mesh(new THREE.SphereGeometry(0.022, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffb347 }));
+      spark.position.set(0.028, 0.242, 0.012); g.add(spark);
+    }
+    return g;
+  };
+  const clearHeldProp = (): void => {
+    sim.heldLoad = null;
+    if (!heldProp) return;
+    viewer.scene.remove(heldProp.group);
+    heldProp.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose();
+      const mat = m.material;
+      if (Array.isArray(mat)) for (const x of mat) x.dispose();
+      else mat?.dispose();
+    });
+    heldProp = null;
+  };
+  const updateSummonProp = (): void => {
+    if (!heldProp || !summonRt) return;
+    const g = heldProp.group;
+    if (summonRt.phase === 'crouch') { g.visible = false; return; }
+    propAnchorPos(tmpPropPos);
+    if (summonRt.phase === 'conjure') {
+      const u = Math.max(0, Math.min(1, summonRt.phaseT / summonRt.conjureT));
+      const s = u * u * (3 - 2 * u);
+      g.visible = true;
+      g.position.set(tmpPropPos.x, -0.45 + (tmpPropPos.y + 0.45) * s, tmpPropPos.z);
+      g.rotation.set(0, 0, 0);
+      return;
+    }
+    g.visible = true;
+    g.position.copy(tmpPropPos);
+    g.rotation.set(0, 0, 0);
+  };
+  const maintainHeldProp = (): void => {
+    if (!heldProp) return;
+    const p = heldProp;
+    for (const sd of ['l', 'r'] as const) {
+      applyHandPose(control.manual, p.kind, p.hand, sd, p.kind === 'knife' || sd === p.hand ? 'hold' : 'guard');
+    }
+    propAnchorPos(tmpPropPos);
+    p.group.visible = true;
+    p.group.position.copy(tmpPropPos);
+    p.group.rotation.set(0, 0, 0);
+    const massEnv = Number(p.kind === 'knife' ? (__ENV.SQC_KNIFE_MASS ?? 1.2) : (__ENV.SQC_BOMB_MASS ?? 6.0));
+    sim.heldLoad = { mass: Number.isFinite(massEnv) ? Math.max(0, massEnv) : 0, x: tmpPropPos.x, y: tmpPropPos.y, z: tmpPropPos.z };
+  };
+
   // ── 动作按钮 → 动作层（独立系统）──
   const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('#actions button'));
   const walkComBtn = document.getElementById('walkcom') as HTMLButtonElement | null;
@@ -609,6 +838,9 @@ async function boot(): Promise<void> {
   const squatButton = buttons.find((b) => b.dataset.act === 'squat') ?? null;
   const jumpButton = buttons.find((b) => b.dataset.act === 'jump') ?? null;
   const dashButton = buttons.find((b) => b.dataset.act === 'dash') ?? null;
+  const reassembleButton = buttons.find((b) => b.dataset.act === 'reassemble') ?? null;
+  const knifeButton = buttons.find((b) => b.dataset.act === 'knife') ?? null;
+  const bombButton = buttons.find((b) => b.dataset.act === 'bomb') ?? null;
   const pairBtn = buttons.find((b) => b.dataset.act === 'pairpause');
   if (pairBtn) pairBtn.textContent = `驱动层：${__ENV.SQC_PASSIVE_MODE === '1' ? '被动刚度' : 'pairPD'}`;
   const setActive = (btn?: HTMLButtonElement | null): void => {
@@ -754,10 +986,106 @@ async function boot(): Promise<void> {
     console.log('[DASH] bullet fired');
   };
 
+  const finishSummonRequest = (): void => {
+    if (!summonRt) return;
+    summonRt.dispose();
+    summonRt = null;
+    setActive(null);
+  };
+  const startSummonRequest = (kind: SummonKind, btn: HTMLButtonElement): void => {
+    if (summonRt || armorRt || dashRt || squatRt) { console.log('[SUMMON] busy'); return; }
+    const c0 = new Float64Array(3);
+    sim.body.com(c0);
+    if (sim.controller !== control || c0[1]! < 0.82) { console.log('[SUMMON] need standing'); return; }
+    clearHeldProp();
+    pendingJumpAfterCurrent = false;
+    queuedJumpAt = -1;
+    jumpAwaitStand = false;
+    pendingSquat = null;
+    pendingSquatBtn = null;
+    pendingSquatReadyT = -1;
+    activeSquatName = null;
+    dashEnded = false;
+    appDisturbance.stop();
+    clearDashBullet();
+    clearDashWall();
+    delete (globalThis as { __SQC_DASH_STATE?: unknown }).__SQC_DASH_STATE;
+    const ho = __ENV.SQC_SUMMON_HAND === 'l' || __ENV.SQC_SUMMON_HAND === 'r'
+      ? __ENV.SQC_SUMMON_HAND as 'l' | 'r' : undefined;
+    const rt = new SummonRuntime(sim, control, { kind, ...(kind === 'bomb' && ho ? { hand: ho } : {}) });
+    const group = makePropMesh(kind);
+    group.visible = false;
+    viewer.scene.add(group);
+    heldProp = { kind, hand: rt.hand, group };
+    summonRt = rt;
+    setActive(btn);
+    console.log(`[SUMMON] start ${kind} hand=${rt.hand}`);
+    rt.start();
+  };
+
+  const finishReassembleRequest = (): void => {
+    if (!armorRt) return;
+    armorRt.dispose();
+    armorRt = null;
+    clearArmorFragments();
+    viewer.showTextures = true;
+    setActive(null);
+    if (dashButton) dashButton.textContent = '冲刺（蹲姿保持→蹲姿虚空飞行→撞墙/子弹/倒地结束）';
+  };
+  const startReassembleRequest = (btn: HTMLButtonElement | null, auto = false): void => {
+    if (armorRt || dashRt || squatRt || summonRt) { console.log('[REASSEMBLE] busy'); return; }
+    clearHeldProp();
+    const c0 = new Float64Array(3);
+    sim.body.com(c0);
+    console.log(`[REASSEMBLE] ${auto ? 'auto' : 'manual'} trigger comY=${c0[1]!.toFixed(2)}`);
+    dashEnded = false;
+    pendingJumpAfterCurrent = false;
+    queuedJumpAt = -1;
+    jumpAwaitStand = false;
+    pendingSquat = null;
+    pendingSquatBtn = null;
+    pendingSquatReadyT = -1;
+    activeSquatName = null;
+    appDisturbance.stop();
+    clearDashBullet();
+    clearDashWall();
+    delete (globalThis as { __SQC_DASH_STATE?: unknown }).__SQC_DASH_STATE;
+    const targetX = c0[0]!;
+    const targetZ = c0[2]!;
+    buildArmorFragments(targetX, targetZ);
+    viewer.showTextures = false;
+    armorRevealed = false;
+    armorRt = new ReassembleRuntime(sim, control, { targetX, targetZ });
+    armorRt.start();
+    setActive(btn);
+  };
+  const checkAutoReassemble = (dt: number): void => {
+    if (String(__ENV.SQC_AUTO_REASSEMBLE ?? '1') === '0') { fallDownT = 0; return; }
+    if (armorRt || dashRt || squatRt || summonRt) { fallDownT = 0; return; }
+    const c = new Float64Array(3);
+    sim.body.com(c);
+    const tv = sim.body.torso().linvel();
+    const speed = Math.hypot(tv.x, tv.y, tv.z);
+    // 先确认已经倒地，再等一会儿（默认 1.8s）才自动裂解重组。
+    const fallen = (sim.controller === null && c[1]! < 0.46 && speed < 2.2)
+      || (c[1]! < 0.38 && speed < 1.5);
+    if (fallen) fallDownT += dt; else fallDownT = 0;
+    const delay = Math.max(0.1, Number(__ENV.SQC_AUTO_REASSEMBLE_DELAY ?? 1.8) || 1.8);
+    if (fallDownT >= delay) {
+      fallDownT = 0;
+      startReassembleRequest(reassembleButton, true);
+    }
+  };
+
   async function act(name: string, btn: HTMLButtonElement): Promise<void> {
+    if (name === 'knife' || name === 'bomb') { startSummonRequest(name, btn); return; }
     if (name === 'bullet') { fireDashBullet(); return; }
+    if (summonRt && name !== 'reset') { console.log('[SUMMON] busy'); return; }
+    if (armorRt && name !== 'reset') { console.log('[REASSEMBLE] busy'); return; }
+    if (name === 'reassemble') { startReassembleRequest(btn, false); return; }
     if (dashRt && name !== 'dash') { console.log('[DASH] busy'); return; }
     if (dashEnded && name !== 'reset') { if (name === 'dash') console.log('[DASH] ended - press reset'); return; }
+    if (heldProp) { clearHeldProp(); control.manual.clear(); }
     if (name !== 'jump' && name !== 'dash') resetJumpHome(sim);
     if (name === 'jump' && (squatRt || jumpAwaitStand)) {
       if (squatRt) {
@@ -1012,6 +1340,12 @@ async function boot(): Promise<void> {
         break;
       }
       case 'reset':
+        if (summonRt) { summonRt.dispose(); summonRt = null; }
+        clearHeldProp();
+        delete (globalThis as { __SQC_SUMMON_STATE?: unknown }).__SQC_SUMMON_STATE;
+        if (armorRt) { armorRt.dispose(); armorRt = null; }
+        clearArmorFragments();
+        viewer.showTextures = true;
         dashCleanup?.();
         if (dashButton) dashButton.textContent = '冲刺（蹲姿保持→蹲姿虚空飞行→撞墙/子弹/倒地结束）';
         control.stopStandTurn();
@@ -1331,7 +1665,7 @@ ${jointDump().join('\n')}`;
     gFrame.__SQC_LAST_FRAME_AT = now;
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (!squatRt && !dashRt) {
+    if (!squatRt && !dashRt && !armorRt && !summonRt) {
       const pdCmd = (globalThis as { __SQC_CMD_PD?: { cmd?: string } }).__SQC_CMD_PD?.cmd;
       const riseStale = !!(globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD
         || !!(globalThis as { __SQC_JUMP_STATE?: unknown }).__SQC_JUMP_STATE;
@@ -1346,7 +1680,7 @@ ${jointDump().join('\n')}`;
         }
       }
     }
-    if (pendingSquat && !squatRt && !dashRt) {
+    if (pendingSquat && !squatRt && !dashRt && !armorRt && !summonRt) {
       const busy = control.walkActive || control.singleLegActive;
       if (!busy && baseState() === 'stand') {
         if (pendingSquatReadyT < 0) pendingSquatReadyT = sim.clock;
@@ -1369,7 +1703,13 @@ ${jointDump().join('\n')}`;
       for (let i = 0; i < k; i++) {
         if (posePreview) { const rb = sim.body.root(); rb.setLinvel({ x: 0, y: 0, z: 0 }, true); rb.setAngvel({ x: 0, y: 0, z: 0 }, true); }
         if (DRIVE_OFF) sim.driveEnabled = false;
-        if (dashRt) {
+        if (summonRt) {
+          summonRt.step();
+          if (summonRt.finished) finishSummonRequest();
+        } else if (armorRt) {
+          armorRt.step();
+          if (armorRt.finished) finishReassembleRequest();
+        } else if (dashRt) {
           dashRt.step();
           if (dashRt.finished) finishDashRequest();
         } else if (squatRt) {
@@ -1394,7 +1734,13 @@ ${jointDump().join('\n')}`;
       while (acc >= DT && n < MAX_STEPS) {
         acc -= DT; n++;
         if (DRIVE_OFF) sim.driveEnabled = false;
-        if (dashRt) {
+        if (summonRt) {
+          summonRt.step();
+          if (summonRt.finished) finishSummonRequest();
+        } else if (armorRt) {
+          armorRt.step();
+          if (armorRt.finished) finishReassembleRequest();
+        } else if (dashRt) {
           dashRt.step();
           if (dashRt.finished) finishDashRequest();
         } else if (squatRt) {
@@ -1413,8 +1759,19 @@ ${jointDump().join('\n')}`;
         probeStep();
       }
     }
+    checkAutoReassemble(Math.min(0.1, dt));
+    if (summonRt) updateSummonProp();
+    else maintainHeldProp();
+    (globalThis as { __SQC_HELD_PROP?: unknown }).__SQC_HELD_PROP = heldProp
+      ? { kind: heldProp.kind, hand: heldProp.hand, visible: heldProp.group.visible, pos: [+heldProp.group.position.x.toFixed(3), +heldProp.group.position.y.toFixed(3), +heldProp.group.position.z.toFixed(3)], load: sim.heldLoad ? +sim.heldLoad.mass.toFixed(2) : 0 }
+      : null;
     drawIkOverlay();
     drawMagnetOverlay();
+    updateArmorFragments();
+    (globalThis as { __SQC_ENTITIES?: unknown }).__SQC_ENTITIES = {
+      count: sim.limbs.entities.length,
+      parts: sim.limbs.debugState(),
+    };
     if (dashBullet && dashBulletMesh) {
       const bp = dashBullet.body.translation();
       dashBulletMesh.position.set(bp.x, bp.y, bp.z);

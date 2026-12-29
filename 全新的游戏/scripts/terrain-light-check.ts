@@ -11,6 +11,8 @@ import { buildSnapshotFromChunks, makeSnapshotSource, computeChunkMapsRGBA } fro
 import { assembleChunkMaps } from '../src/services/map/ChunkAppearance';
 import { buildTileRenderConfig } from '../src/services/map/TileRenderConfig';
 import {planChunkProps,buildPropLayer,computePropVolumes} from '../src/services/map/decor/MapEntityDecorBase';
+import {packPropVolumes} from '../src/services/map/decor/PropShadows';
+import {buildCementPlinthsFromTiles} from '../src/services/map/decor/CementPlinth';
 import '../src/services/map/decor/CollectibleProps';
 import {planChunkDecals} from '../src/services/map/decor/TileDecalBase';
 import { prepareTerrainSurfaces } from '../src/services/map/TerrainSurface';
@@ -19,6 +21,9 @@ import { TerrainMaterial, WallMaterial, updateTerrainLighting, updateWallMateria
 const el=(id:string)=>document.getElementById(id)!;
 const fail=(e:unknown)=>{el('error').textContent+=String(e)+'\n';};
 const select=el('place') as HTMLSelectElement;
+const params=new URLSearchParams(location.search);
+const place=params.get('place');
+if(place&&[...select.options].some(o=>o.value===place))select.value=place;
 const buttons=[...document.querySelectorAll<HTMLButtonElement>('button[data-hour]')];
 const seed=417, raster=new RasterMap(seed), sun=new SunCycle();
 const scene=new THREE.Scene(), camera=new THREE.PerspectiveCamera(44,16/9,.1,220);
@@ -29,7 +34,12 @@ renderer.debug.onShaderError=(gl,p,v,f)=>fail([gl.getProgramInfoLog(p),gl.getSha
 configureTerrainMaterialStorage(renderer.capabilities.maxFragmentUniforms,MOBILE_RUNTIME);
 document.querySelector('article')!.append(renderer.domElement);
 el('samples').setAttribute('href','./terrain-material-check.html'+location.search);
-el('mode').setAttribute('href','?touch='+(MOBILE_RUNTIME?'0':'1'));
+function updateModeLink(){
+  const next=new URLSearchParams(params);
+  next.set('place',select.value);
+  next.set('touch',MOBILE_RUNTIME?'0':'1');
+  el('mode').setAttribute('href','?'+next);
+}
 el('mode').textContent=MOBILE_RUNTIME?'切到桌面':'切到手机';
 const target=new THREE.Vector3(),release:(()=>void)[]=[];
 const hemi=new THREE.HemisphereLight(LIGHT_TUNING.outdoorSky,LIGHT_TUNING.outdoorGround,LIGHT_TUNING.outdoorIntensity);
@@ -80,6 +90,7 @@ function findSite(kind:string){
 }
 async function build(){
   ready=false;select.disabled=true;
+  updateModeLink();
   el('status').textContent='正在烘焙地表与阴影…';
   scene.clear();release.splice(0).forEach(dispose=>dispose());scene.add(hemi,direct,direct.target);decorations=[];
   const region=findSite(select.value);
@@ -98,13 +109,19 @@ async function build(){
     const plan={seed,cx:x,cz:z,groupKey:block.groupKey,blockTypes:block.blockTypes};
     const props=planChunkProps({...plan,surfaceHeightAt:(wx,wz)=>raster.surfaceHeightAt(wx,wz)}).filter(p=>p.propKey.startsWith('scenery_'));
     const decals=planChunkDecals(plan);
+    const plinth=buildCementPlinthsFromTiles(raster.cementPlinthTilesOf(x,z));
+    if(plinth){
+      plinth.mesh.position.set(x*60,0,z*60);
+      scene.add(plinth.mesh);
+      release.push(()=>plinth.mesh.dispose());
+    }
     const layer=buildPropLayer(props);
     if(layer){
       layer.position.set(x*60,0,z*60);scene.add(layer);
       layer.traverse(o=>{if(o instanceof THREE.InstancedMesh)release.push(()=>o.dispose());});
       for(const p of props)decorations.push({key:p.propKey,x:x*60+p.x,y:p.y,z:z*60+p.z});
     }
-    const propVolumes=Float32Array.from(computePropVolumes(props,x,z).flatMap(p=>[p.x,p.z,p.y,p.r,p.h]));
+    const propVolumes=packPropVolumes(computePropVolumes(props,x,z));
     const b=computeChunkMapsRGBA(q,x,z,{decals,propVolumes},MOBILE_RUNTIME);
     const maps=assembleChunkMaps(b.albedo,b.light,b.low);
     const cfg=buildTileRenderConfig(read(x,z)!,q.palette);
@@ -112,7 +129,7 @@ async function build(){
     addFaces(g.wall,new WallMaterial(maps.albedo,maps.lightmap,cfg,true),x,z);
     release.push(()=>{cfg.tileIds.dispose();maps.albedo.dispose();maps.matLow.dispose();maps.lightmap.dispose();});
   }
-  if(new URLSearchParams(location.search).has('scenery')&&decorations.length){
+  if(params.has('scenery')&&decorations.length){
     const closest=decorations.filter(p=>p.key!=='scenery_slab').sort((a,b)=>Math.hypot(a.x-target.x,a.z-target.z)-Math.hypot(b.x-target.x,b.z-target.z))[0]??decorations[0];
     target.set(closest.x,closest.y,closest.z);distance=16;
   }

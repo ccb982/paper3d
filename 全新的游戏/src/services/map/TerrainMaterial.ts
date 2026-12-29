@@ -29,7 +29,7 @@ import * as THREE from 'three';
 import { winter } from '../render/BlizzardWeather';
 import { TERRAIN_RAW_POSITIONS } from '../../platform/RuntimeBudget';
 import { terrainSurfaceUniform, TERRAIN_SURFACE_GLSL } from './TerrainSurface';
-import { SURFACE_LAYERS, materialFnIndex, TERRAIN_QUIET } from './TerrainSurfaceCatalog';
+import { SURFACE_LAYERS, materialFnIndex, TERRAIN_QUIET, FRACTURE } from './TerrainSurfaceCatalog';
 export { materialFnIndex };
 import { PATCH_DECOR_GLSL } from './PatchDecor';
 import { LOD_RANGES } from '../visibility';
@@ -454,12 +454,11 @@ export const MATERIAL_GLSL = /* glsl */ `
 
   // ==================== 警示贴画（《装饰性纹理，警示贴画》2026-09-06 定稿） ====================
   // 语义（用户定调）：内部一个方形（背景色面板），外部一圈黑黄交替的最经典 45°
-  // 警示线框。铺在沙土地块顶面；与条带装饰同款随机散布（~20% 地块出现）。
-  //   · 模板 = 用户手绘 JSON：居中方形 + 外圈警示环（环厚 ~0.5m）。手绘线只是示意、
-  //     密度不足——完整条纹在此程序化生成：每条边 ~13 条黑黄对（周期 P=0.32m，
+  // 警示线框。铺在沙土地块顶面，约 10% 地块出现。
+  //   · 模板 = 用户手绘 JSON：居中方形 + 外圈警示环（环厚 0.3m）。手绘线只是示意、
+  //     密度不足——完整条纹在此程序化生成：每条外边约 10 对黑黄条纹（周期 P=0.32m，
   //     单条垂直宽 ~0.11m），无需逐根手画。
-  //   · 中间色 = 背景色(原始) RGB(255,164,92) 调暗成「不敢再碰的做旧灰橙」
-  //     OKLCH(≈0.62,0.085,0.16)——既有层次又不会被 ACES 推成品红，与亮黄警示条拉开。
+  //   · 底板保留原手绘黄漆，混合局部积尘，亮黄集中在警示带。
   //   · 做旧：无额外黑色描边；警示环边缘噪声啃蚀（0~2cm，
   //     只蚀不胀）；黄条内部轻斑驳（0.92~1.0）；黑条微明暗（±0.02 不呆板）；
   //     极淡斜向刮痕（约一半地块有）。
@@ -474,6 +473,9 @@ export const MATERIAL_GLSL = /* glsl */ `
     vec2 m=clamp((b-a)/footprint,0.,1.);
     return m.x*m.y;
   }
+  float stripeIntegral(float t) {
+    return .5*floor(t)+min(fract(t),.5);
+  }
   vec4 hazardDeco(vec3 baseLCH, vec2 w, int id) {
     vec2 pixelDx=dFdx(w),pixelDy=dFdy(w);
     vec2 footprint=max(abs(pixelDx)+abs(pixelDy),vec2(.01));
@@ -482,20 +484,18 @@ export const MATERIAL_GLSL = /* glsl */ `
     vec2 wt = w - floor(w / 4096.0) * 4096.0;
     vec2 tc = floor(wt / 4.0);                            // 地块坐标（哈希盐）
     vec2 lp = wt - tc * 4.0;                              // 地块内坐标 0..4m
-    // ★ 远处丢弃：像素足迹超过条纹尺度（半周期 0.16m）后整体淡出——
-    //   有 fwidth AA 兜底（亚像素时自动趋于均值），窗口放晚到接近彻底亚像素；
-    //   提前于哈希门控/噪声前收敛（远景零后续 ALU）
-    //   （foot 取 wt：连续坐标，避免 fract 边界处导数尖峰误杀）
     float foot = max(footprint.x, footprint.y);
     // ★ 2026-12-01 用户：远处「黑黄交错的边」不淡没，换成平均色（灰橄榄）
     float far = smoothstep(0.18, 0.55, foot);
-    if (amt <= 0.001) return vec4(0.0, 0.0, 0.0, 0.0);
     float tileH = h21(tc + 7.31);                         // ★ 独立盐：~10% 出现
     if (tileH > 0.10) return vec4(0.0, 0.0, 0.0, 0.0);
     float k = floor(h21(tc + 3.17) * 2.0);                // 条纹方向变体（0=↘ / 1=↗）
     vec2 d = lp - vec2(2.0);                              // 以地块中心为原点
     const float OS = 1.55;                                // 外框半宽（贴画 3.1m）
     const float IS = 1.25;                                // 内部方形半宽（背景面板 2.5m）
+    // 同一张旧漆的近远景共用底板色。避免整片黄漆与可交互物件争亮度。
+    vec3 plate=mix(vec3(baseLCH.x-.056,baseLCH.y*.52,baseLCH.z),
+                   vec3(.6626,.1348,.2500),.24+tileH*1.75);
     // ★ 远景快捷：只算形状 + 黑黄平均色（跳过噪声/条纹 ALU，保远景帧率）
     if (far >= 0.999) {
       float mOutF = hazardPanelCoverage(d,footprint,OS);
@@ -504,7 +504,7 @@ export const MATERIAL_GLSL = /* glsl */ `
       float mStripeF = max(0.0,mOutF-mInF);
       vec3 avg = mix(vec3(0.015, 0.0, 0.0), vec3(0.85, 0.175, 0.24), 0.5);
       vec3 ddF = (avg - baseLCH) * mStripeF * amt
-               + (vec3(0.6626, 0.1348, 0.2500) - baseLCH) * mInF * amt;
+               + (plate - baseLCH) * mInF * amt;
       return vec4(ddF, 0.0);
     }
     // 做旧① 边缘啃蚀：0~2cm（只蚀不胀，外缘向内缩）；fwidth AA
@@ -514,13 +514,13 @@ export const MATERIAL_GLSL = /* glsl */ `
     // 黑黄条纹直接延伸到贴画边界，不套额外黑框。
     float mIn = hazardPanelCoverage(d,footprint,IS);
     float mStripe = max(0.0,mOut-mIn);
-    // 45° 条纹：对角坐标 u，周期 P = 一对黑黄；每条边 ~2·IS/P ≈ 13 对
+    // 45° 条纹，沿对角坐标 u 每个周期 P 画一对黑黄条纹。
     float u = k < 0.5 ? d.x + d.y : d.x - d.y;
     const float P = 0.32;
-    float fr = fract(u / P);
-    // ★ fwidth 取 u/P（连续量）：避免 fract 边界导数尖峰；远处自动变软
-    float fw = max(fwidth(u) / P, 0.06);
-    float yellowF = 1.0 - smoothstep(0.50 - fw, 0.50 + fw, fr);  // 半周期黄 → 黑
+    // 同时过滤黄色段首和段尾。使用分支前的导数，避免斜视移动时黑黄交界跳动。
+    vec2 axis=vec2(1.,k<.5?1.:-1.);
+    float fw=max((abs(dot(pixelDx,axis))+abs(dot(pixelDy,axis)))/P,.055);
+    float yellowF=clamp((stripeIntegral(u/P+.5*fw)-stripeIntegral(u/P-.5*fw))/fw,0.,1.);
     // 做旧② 黄条轻斑驳 / 黑条微明暗 / 内部面板斑驳
     float mottle = 0.92 + vnoise2(lp * 9.0 + k * 29.0) * 0.08;
     float blackJit = (vnoise2(lp * 7.0 + k * 41.0) - 0.5) * 0.04;   // 黑条微明暗 ±0.02
@@ -529,14 +529,18 @@ export const MATERIAL_GLSL = /* glsl */ `
     float scPresence = step(h21(tc + 19.7), 0.5);
     float scU = d.x * 1.4 + d.y * 1.4 + (vnoise2(lp * 2.0 + k * 7.0) - 0.5) * 0.8;
     // ★ fwidth 取 scU（连续量）避免 fract 边界导数尖峰；远处自动变软
-    float scFw = max(fwidth(scU), 0.004);
+    float scFw = max(1.4*(footprint.x+footprint.y), 0.004);
     float scWeight = smoothstep(0.984 - scFw, 0.984 + scFw, fract(scU)) * scPresence * 0.30;
     // 目标色组装（OKLab delta）：环条纹 + 内部背景面板 + 描边 + 刮痕
     vec3 base = baseLCH;
     vec3 yellow = vec3(0.85, 0.175, 0.24);                 // 警示黄
     vec3 black = vec3(0.015, 0.0, 0.0);                   // 黑
-    // 内部黄色面板（手绘模板"纹理内部颜色"= rgb(179,142,3) → OKLCH(0.6626,0.1348,0.2500)）
-    vec3 interior = vec3(0.6626, 0.1348, 0.2500) * inWear;
+    // 两个窄的折边和四角凹入式固定点。五金细节随像素足迹消失。
+    float close=1.-smoothstep(.032,.13,foot);
+    float lip=hazardPanelCoverage(d,footprint,IS-.029)-hazardPanelCoverage(d,footprint,IS-.057);
+    float stud=1.-smoothstep(.032,.044+foot,length(abs(d)-vec2(1.10)));
+    vec3 interior=plate*inWear;
+    interior.x+=(.086*lip-.15*stud)*close;
     float worn = 1.0 + ((mottle - 1.0) * yellowF + blackJit) * (1.0 - far);
     // ★ 2026-12-01：远景把黑/黄交替收敛到平均色（mip 等价），贴画形状保留
     vec3 target = mix(mix(black, yellow, yellowF), mix(black, yellow, 0.5), far) * worn;
@@ -620,12 +624,34 @@ const FRAGMENT_MAIN = /* glsl */ `
           // ★ 补丁 = 乘性焦土染色（2026-09-05 定案）：顶点色 = 乘数（白=原样、非中性色=
           //   烧焦调）。albedo × vColor 保留纹理明暗/颗粒 → "地面被烧过"而非换纸；
           //   乘数亮度由 PATCH_COLOR 保证（0.16 级深乘会全黑；整块替换会丢纹理）。
-          vec3 alb = texture2D(uAlbedo, vUv).rgb * vColor;
+          vec4 decal = texture2D(uAlbedo, vUv);
+          vec3 alb = decal.rgb * vColor;
           vec3 lm = texture2D(uLightmap, vUv).rgb;      // r=直射 / g=AO / b=伪AO
           int id = int(texture2D(uTileIds, vUv).r * 255.0 + 0.5);
 
           vec3 lowLin = texture2D(uMatLow, vUv).rgb;
           float distCam = length(cameraPosition - vWp);
+          // TileDecalBase 将有符号距离和积尘强度一起预滤。仅在裂纹附近重建细缝与断面的亮边。
+          float pixel = max(length(dFdx(vWorld)),length(dFdy(vWorld)));
+          if(decal.a<.998 && distCam<32.){
+            float mask=max(.06,(1.-decal.r)/${FRACTURE.linearDrop});
+            float sd=((1.-decal.a)/mask-${FRACTURE.bias})/${FRACTURE.perMeter};
+            sd+=(vnoise2(vWorld*14.)-.5)*.043;
+            float width=.005+.014*mask;
+            float aa=max(.007,pixel*.62);
+            float core=1.-smoothstep(width-aa,width+aa,abs(sd));
+            float edge=1.-smoothstep(.006,.015+aa,abs(sd-width-.013));
+            float fade=(1.-smoothstep(13.,32.,distCam))*(1.-smoothstep(.025,.15,pixel));
+            // 区块图的像素中心与 4 m 板边不一定对齐。只在接缝附近核对本格，防止线头漏到邻板。
+            vec2 cell=fract(vUv*15.);
+            vec2 texels=vec2(textureSize(uAlbedo,0));
+            if(any(lessThan(min(cell,1.-cell)*texels,vec2(15.)))){
+              vec2 guard=vec2(15.)/texels;
+              vec2 tap=(floor(vUv*15.)+clamp(cell,guard,1.-guard))/15.;
+              if(texelFetch(uAlbedo,ivec2(tap*texels),0).a>.998)fade=0.;
+            }
+            alb*=1.+(.21*edge-.55*core)*min(mask,1.)*fade;
+          }
           SurfaceSample detail = terrainSurface(vWorld, id, distCam);
           vec3 baseLch = oklabToLch(linear2oklab(max(lowLin, vec3(0.0))));
           vec4 low = vec4(baseLch, 0.0);
@@ -662,7 +688,7 @@ const FRAGMENT_MAIN = /* glsl */ `
           if (vPw > .001) alb *= patchDecor(vWorld, vPw, detail.lch.x);
           vec3 lit = base * alb * (uAmbientColor * skyVisibility(lm.g * ao, uSunDay) + uSunColor * d);
 
-          float rough = mix(matBase(id).w, .14, detail.wet);
+          float rough = mix(matBase(id).w-.24*detail.wear, .14, detail.wet);
           vec3 V = normalize(cameraPosition - vWp);
           float spec = matSurface(id).x;
           // 湿泥与冰面的反光随水洼与霜边遮罩变化。
@@ -671,11 +697,13 @@ const FRAGMENT_MAIN = /* glsl */ `
           if (spec > 0.001) {
             vec3 H = normalize(L + V);
             float power = mix(48.0, 8.0, rough);          // 粗糙→模糊高光，光滑→锐利
-            lit += uSunColor * spec * pow(max(dot(N, H), 0.0), power);
+            // 直射高光也受遮挡。积尘处保留漫反射，避免阴影里泛出一层白光。
+            float incident = smoothstep(.08,.74,lm.r)*max(dot(N,L),0.);
+            lit += uSunColor * incident * spec * (.75+.65*detail.wear) * pow(max(dot(N, H), 0.0), power);
           }
           float fres = matSurface(id).y;
           if (fres > 0.001) {
-            lit += fres * pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.30;
+            lit += uAmbientColor * lm.g * fres * pow(1.0 - max(dot(N, V), 0.0), 3.0) * .72;
           }
           float emis = matSurface(id).z;
           if (emis > 0.001) {

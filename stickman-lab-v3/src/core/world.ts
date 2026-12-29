@@ -24,6 +24,14 @@ import type { Executor } from './executor';
 import { Perception } from './perception';
 import { LateralSense } from './lateralSense';
 import { captureStandHome, resetStandRighting } from './standServo/standRighting';
+import { LimbEntitySystem } from './combat/limbEntities';
+
+export interface HeldLoad {
+  mass: number;
+  x: number;
+  y: number;
+  z: number;
+}
 
 export interface WorldOptions {
   physicsHz: number;
@@ -47,11 +55,15 @@ export class World {
   readonly perception: Perception;
   readonly lateral: LateralSense;
   readonly drive: Drive;
+  /** 战斗实体：每个海猫肢体/护甲部件一个实体 */
+  readonly limbs: LimbEntitySystem;
   readonly dt: number;
   steps = 0;
   clock = 0;
   /** 关掉驱动（T1 静息测试） */
   driveEnabled = true;
+  /** 手持物的虚拟负载（重量给站姿伺服做补偿；点在手上/物件处） */
+  heldLoad: HeldLoad | null = null;
   /** ★ 各自由度原始限位快照（状态化限位的恢复基准） */
   private readonly dofLimits0 = new Map<number, { min: number; max: number; tauMax: number; velMax: number }>();
   /**
@@ -87,6 +99,7 @@ export class World {
     this.world = w;
     this.body = new Body(w, this.sk, this.opt.body);
     this.drive = new Drive(this.sk, this.body, this.executor, this.opt.drive);
+    this.limbs = new LimbEntitySystem(this);
     this.perception = new Perception(this);
     this.lateral = new LateralSense(this);
     this.body.reset();
@@ -134,6 +147,7 @@ export class World {
   }
 
   reset(): void {
+    this.heldLoad = null;
     resetStandRighting(this);
     this.body.reset();
     this.executor.pairBank.clear();
@@ -141,7 +155,8 @@ export class World {
     this.lateral.reset();
     applySpineCurve(this.body);   // ★ 脊柱自然 S 形（用户 2026-10-16）
     captureStandHome(this);
-    this.drive.captureRest();     // ★ 被动刚度基准=当前姿态（否则被动弹簧把脊柱拉直="一直往后拉"）
+    this.drive.captureRest();
+    this.limbs.reset();     // ★ 被动刚度基准=当前姿态（否则被动弹簧把脊柱拉直="一直往后拉"）
   }
 
   setGravityZero(): void {

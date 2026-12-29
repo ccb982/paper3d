@@ -713,8 +713,8 @@ export const JOINT_LIMITS_XY_DEG: Readonly<Record<string, readonly [number, numb
   neck:       [30, 70],
   shoulder_l: [75, 65],
   shoulder_r: [75, 65],
-  elbow_l:    [14, 16],
-  elbow_r:    [14, 16],
+  elbow_l:    [90, 175],
+  elbow_r:    [90, 175],
   hip_l:      [45, 40],
   hip_r:      [45, 40],
   knee_l:     [ 6,  8],
@@ -1900,6 +1900,77 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
       leg: !!spec.leg,
     });
   }
+  // ══════════════════════════════════════════════════════════════
+  // ★ 手臂全自由度：手部（hand_* 前臂+手贴图）在腕处拆成前臂 + 手两个刚体，
+  //   之间加 3 轴腕关节 wrist_l/r；肘解除 revolute 锁定，恢复 3 轴。
+  // ══════════════════════════════════════════════════════════════
+  const wristSplits: Array<{ side: 'l' | 'r'; parentKey: string; childKey: string; wx: number; wy: number; wz: number }> = [];
+  {
+    const WRIST_FRAC = 0.70; // 从近端(肘)到腕的骨轴比例
+    for (const side of ['l', 'r'] as const) {
+      const key = `hand_${side}`;
+      const pb = bodies.find((b) => b.key === key);
+      if (!pb) continue;
+      const p0 = { cx: pb.cx, cy: pb.cy, cz: pb.cz };
+      const L = pb.length;
+      const tilt = pb.restTiltRad, yaw = pb.restYawRad;
+      const q = restQuatOf(tilt, yaw);
+      const f = WRIST_FRAC;
+      const yF = (0.5 - f * 0.5) * L;
+      const yH = (-f * 0.5) * L;
+      const yW = (0.5 - f) * L;
+      const lenF = f * L, lenH = (1 - f) * L;
+      const dF = rotVecByQuat(q, [0, yF, 0]);
+      const dH = rotVecByQuat(q, [0, yH, 0]);
+      const dW = rotVecByQuat(q, [0, yW, 0]);
+      const totalM = pb.mass;
+      const massF = totalM * 0.65, massH = totalM * 0.35;
+      const rad = pb.radius;
+      const mkCap = (mass: number, len: number): ColliderDef => {
+        const ir = 0.32 * len;
+        return {
+          shape: 'capsule', halfHeight: Math.max(1e-3, len * 0.5 - rad), radius: rad,
+          hx: 0, hy: 0, hz: 0, offsetY: 0, offsetZ: 0,
+          mass, comY: 0, inertiaZ: mass * ir * ir, inertiaXY: mass * ir * ir * 0.5,
+        };
+      };
+      const origOffset = pb.plateOffset;
+      const part = pb.part;
+      // 前臂：保留原 key hand_*（肘关节 child 不变）
+      pb.cx = p0.cx + dF[0]; pb.cy = p0.cy + dF[1]; pb.cz = p0.cz + dF[2];
+      pb.length = lenF;
+      pb.halfHeight = Math.max(1e-3, lenF * 0.5 - rad);
+      pb.mass = massF;
+      pb.colliders = [mkCap(massF, lenF)];
+      pb.plateOffset = [origOffset[0], origOffset[1] - yF, origOffset[2]];
+      pb.plateUv = { x: 0, y: 1 - f, width: 1, height: f };
+      // 手：新刚体 palm_*，贴图取前臂图的下段
+      const handKey = side === 'l' ? 'palm_l' : 'palm_r';
+      const handBody: BodyDef = {
+        ...pb,
+        key: handKey,
+        label: side === 'l' ? '左手' : '右手',
+        cx: p0.cx + dH[0], cy: p0.cy + dH[1], cz: p0.cz + dH[2],
+        restTiltRad: tilt,
+        restYawRad: yaw,
+        length: lenH,
+        halfHeight: Math.max(1e-3, lenH * 0.5 - rad),
+        mass: massH,
+        colliders: [mkCap(massH, lenH)],
+        plateOffset: [origOffset[0], origOffset[1] - yH, origOffset[2]],
+        plateUv: { x: 0, y: 0, width: 1, height: 1 - f },
+        leg: false,
+      };
+      delete (handBody as { texSlice?: unknown }).texSlice;
+      handBody.part = part;
+      bodies.push(handBody);
+      wristSplits.push({
+        side, parentKey: pb.key, childKey: handKey,
+        wx: p0.cx + dW[0], wy: p0.cy + dW[1], wz: p0.cz + dW[2],
+      });
+    }
+  }
+
   const byKey = new Map(bodies.map((b) => [b.key, b]));
   byKeyRef = byKey;
 
@@ -1992,7 +2063,7 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
     //   所有可达方向都在 180° 旋转内，无死区）。
     const isShoulderJ = /^shoulder/.test(name);
     // ★ 2026-10-17 修双重转换：145*DEG 外面又 *DEG → 145° 变 2.5°（肘 max=3° 的真身）
-    const flexMin = (isAnkle ? cfg.ankleLimitDeg[0] : isElbowJ ? 0 : isShoulderJ ? -175 : jm.limitDeg[0]) * DEG;
+    const flexMin = (isAnkle ? cfg.ankleLimitDeg[0] : isElbowJ ? -145 : isShoulderJ ? -175 : jm.limitDeg[0]) * DEG;
     const flexMax = (isAnkle ? cfg.ankleLimitDeg[1] : isElbowJ ? 145 : isShoulderJ ? 175 : jm.limitDeg[1]) * DEG;
     // ★ 踝力矩上限：`cfg.ankleTorque`（A 方案核心参数，默认 45 太小，见 SkeletonConfig 注释）
     const tau = /^(foot|ankle)_/.test(name) ? cfg.ankleTorque : (JOINT_MAX_TORQUE[name] ?? 100);
@@ -2037,7 +2108,7 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
       //   力矩 → 手臂乱甩）。改成 revolute（只放开屈伸 Z）：
       //     ① 读数 = 有符号角（连续，永不翻转）；② 引擎限位 [0°, 145°]；
       //     ③ 侧向/扭转两轴锁死（人体肘本来就是铰链）。
-      revoluteAxis: (isAnkle || isKnee || isElbowJ) ? ([0, 0, 1] as const) : undefined,
+      revoluteAxis: (isAnkle || isKnee) ? ([0, 0, 1] as const) : undefined,
       // ★★ 髋**外展轴**用独立倍率（不动全局 `TORQUE_AXIS_FACTOR`，否则
       //   颈/肩/肘的外展轴会跟着变粗 —— 那三个的次要轴是**刻意压小**的，
       //   见 `JOINT_LIMITS_XY_DEG` 的注释）。
@@ -2061,6 +2132,30 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
       ],
     });
   });
+
+  // ---- ★ 腕关节 wrist_l / wrist_r：3 轴全自由度（前臂 hand_* → 手 palm_*） ----
+  for (const ws of wristSplits) {
+    const parent = byKey.get(ws.parentKey);
+    const child = byKey.get(ws.childKey);
+    if (!parent || !child) continue;
+    const qP = restQuatOf(parent.restTiltRad, parent.restYawRad);
+    const qC = restQuatOf(child.restTiltRad, child.restYawRad);
+    const dP = rotVecByQuat(invQuatOf(qP), [ws.wx - parent.cx, ws.wy - parent.cy, ws.wz - parent.cz]);
+    const dC = rotVecByQuat(invQuatOf(qC), [ws.wx - child.cx, ws.wy - child.cy, ws.wz - child.cz]);
+    joints.push({
+      name: `wrist_${ws.side}`,
+      index: joints.length,
+      parentKey: parent.key,
+      childKey: child.key,
+      wx: ws.wx, wy: ws.wy, wz: ws.wz,
+      parentLocal: dP,
+      childLocal: dC,
+      restRad: quatToRotVec(quatRel(qP, qC)),
+      minRad: [-90 * DEG, -175 * DEG, -90 * DEG],
+      maxRad: [90 * DEG, 175 * DEG, 90 * DEG],
+      maxTorque: [22, 22, 22],
+    });
+  }
 
   // ══════════════════════════════════════════════════════════════
   // ★ 柔性足 F2 第二段：**弓关节** `arch_l` / `arch_r`

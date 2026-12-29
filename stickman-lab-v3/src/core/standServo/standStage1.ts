@@ -108,7 +108,14 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
   const n = w.body.dofs.length;
   const tau = new Float64Array(n);
   const body = w.body;
-  const mg = Math.max(1, w.sk.massTotal * 9.81);
+  const hl = w.heldLoad;
+  const payloadM = hl ? Math.max(0, hl.mass) : 0;
+  const bodyM = w.sk.massTotal;
+  const totalM = bodyM + payloadM;
+  const mg = Math.max(1, totalM * 9.81);
+  const pShare = totalM > 0 ? payloadM / totalM : 0;
+  const effComX = st.comX * (1 - pShare) + (hl ? hl.x : st.comX) * pShare;
+  const effComZ = st.comZ * (1 - pShare) + (hl ? hl.z : st.comZ) * pShare;
   const feet = st.feet;
   const activeL = !!feet[0]?.contact && feet[0].state !== 'airborne';
   const activeR = !!feet[1]?.contact && feet[1].state !== 'airborne';
@@ -126,8 +133,8 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
       fzL: 0,
       fzR: 0,
       fzTotal: 0,
-      copX: st.comX,
-      copZ: st.comZ,
+      copX: effComX,
+      copZ: effComZ,
       footCopX: [feet[0]?.footX ?? 0, feet[1]?.footX ?? 0],
       footCopZ: [feet[0]?.footZ ?? 0, feet[1]?.footZ ?? 0],
       feasible: false,
@@ -136,8 +143,8 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
   }
 
   const omega = Math.sqrt(9.81 / Math.max(0.3, st.comY));
-  const dcmX = st.comX + (Number(st.comVX) || 0) / omega;
-  const dcmZ = st.comZ + (Number(st.comVZ) || 0) / omega;
+  const dcmX = effComX + (Number(st.comVX) || 0) / omega;
+  const dcmZ = effComZ + (Number(st.comVZ) || 0) / omega;
 
   const rL = footRange(feet[0]);
   const rR = footRange(feet[1]);
@@ -166,8 +173,8 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
   const refX = activeL && activeR ? 0.5 * (feet[0].footX + feet[1].footX) : activeL ? feet[0].footX : feet[1].footX;
   const refZ = activeL && activeR ? 0.5 * (feet[0].footZ + feet[1].footZ) : activeL ? feet[0].footZ : feet[1].footZ;
   const kPos = Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAND_V2_COM_KP ?? 0.5));
-  let copX = clamp(dcmX + kPos * (st.comX - refX), minX + mX, maxX - mX);
-  let copZ = clamp(dcmZ + kPos * (st.comZ - refZ), minZ + mZ, maxZ - mZ);
+  let copX = clamp(dcmX + kPos * (effComX - refX), minX + mX, maxX - mX);
+  let copZ = clamp(dcmZ + kPos * (effComZ - refZ), minZ + mZ, maxZ - mZ);
   // 双支撑载荷分配：按实测左右垂直力差，把 CoP 向轻侧脚中心偏置，避免长期 65/35 偏载交给单支撑。
   let loadErrDbg = 0, loadKickDbg = 0;
   if (activeL && activeR) {

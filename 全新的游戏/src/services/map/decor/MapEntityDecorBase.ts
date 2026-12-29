@@ -16,6 +16,8 @@
 
 import * as THREE from 'three';
 import { buildSceneryGeometry, SLAB_VARIANTS, disposeScenerySlabPieces } from './SceneryGeometry';
+import type { PropShadowVolume } from './PropShadows';
+export type { PropShadowVolume } from './PropShadows';
 import { frostSurface, winter, winterRange, winterSky } from '../../render/BlizzardWeather';
 import { crystalSolid, fractureColumn, crystalSurfaceGeometry, crystalTexture, disposeCrystalTexture, type CrystalColumn, type CrystalSolid } from './CrystalFracture';
 import { hash2 } from '../TerrainNoise';
@@ -113,20 +115,24 @@ export class MapEntityDecorBase {
     return this.physics !== undefined;
   }
 
+  private instanceBounds(p:PlannedProp){
+    const type=this.geometry?.type,vc=Math.max(1,this.variantCount??INST_VARIANT_COUNT);
+    const variant=p.variant%vc,params=this.geometry?.params??{};
+    const {geo}=getSharedRock(this.key+'|'+type,type,params,variant);
+    const box=geo.boundingBox??(geo.computeBoundingBox(),geo.boundingBox!);
+    const scale=new THREE.Vector3(p.scale,p.scale*(.85+.15*variant/vc),p.scale);
+    const center=box.getCenter(new THREE.Vector3()).multiply(scale).applyAxisAngle(new THREE.Vector3(0,1,0),p.rotY);
+    return {center,size:box.getSize(new THREE.Vector3()).multiply(scale)};
+  }
+
   /** Fixed set dressing uses the same shared geometry bounds and instance transform as rendering.
    * Loose slabs are owned exclusively by SceneryPhysics, never get a second fixed body. */
   createCollider(host:ChunkGroundHost,p:PlannedProp,cx:number,cz:number):number|null|undefined {
     if(!this.physics||this.physics.type==='slabFragments')return null;
     if(this.physics.type==='bounds'){
-      const type=this.geometry?.type,vc=Math.max(1,this.variantCount??INST_VARIANT_COUNT);
-      const variant=p.variant%vc,params=this.geometry?.params??{};
-      const {geo}=getSharedRock(this.key+'|'+type,type,params,variant);
-      const box=geo.boundingBox??(geo.computeBoundingBox(),geo.boundingBox!);
-      const center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3());
-      const sy=p.scale*(.85+.15*variant/vc);
-      center.multiply(new THREE.Vector3(p.scale,sy,p.scale)).applyAxisAngle(new THREE.Vector3(0,1,0),p.rotY);
+      const {center,size}=this.instanceBounds(p);
       return host.createPropBody?.(cx*60+p.x+center.x,p.y+center.y,cz*60+p.z+center.z,
-        size.x*p.scale/2,size.y*sy,{hz:size.z*p.scale/2,yaw:p.rotY});
+        size.x/2,size.y,{hz:size.z/2,yaw:p.rotY});
     }
     const r=this.physics.radius*p.scale,h=this.physics.height*p.scale;
     return host.createPropBody?.(cx*60+p.x,p.y+h/2,cz*60+p.z,r,h);
@@ -141,8 +147,15 @@ export class MapEntityDecorBase {
    * 数据源 = physics（碰撞与阴影同一体积——声明一处，两处行为一致）。
    */
   toShadowVolumes(plans: PlannedProp[], cx: number, cz: number): PropShadowVolume[] {
-    // Collision-bearing props keep their authoritative physics bounds. Low set
-    // dressing gets a short soft contact shadow without inventing a collision.
+    if(this.physics?.type==='bounds'&&this.shadow!=='none'){
+      return plans.map(p=>{
+        const {center,size}=this.instanceBounds(p);
+        // appendScenery 只将固定设备旋转 90° 的整数倍。
+        const swap=Math.abs(Math.sin(p.rotY))>.5;
+        return {x:cx*60+p.x+center.x,z:cz*60+p.z+center.z,y:p.y,
+          r:(swap?size.z:size.x)*.5,halfDepth:(swap?size.x:size.z)*.5,h:size.y};
+      });
+    }
     const ph = this.physics?.type==='cuboid'?this.physics:(this.placement.scenery&&this.shadow==='disc'
       ? {radius:this.geometry?.params.shadowRadius??.25,height:this.geometry?.params.shadowHeight??.15}:undefined);
     if (!ph) return [];
@@ -154,13 +167,6 @@ export class MapEntityDecorBase {
       h: ph.height * p.scale,
     }));
   }
-}
-
-/** 烘焙阴影体积（球/柱近似；r 底半径 × h 高度） */
-export interface PropShadowVolume {
-  x: number; z: number; y: number;
-  r: number;
-  h: number;
 }
 
 // ============================================================
@@ -237,7 +243,7 @@ for(const [key,label,tiles,prob,scale] of [
     scaleRange:[...scale],scenery:true,sinkIntoGround:.025},
   render:'instanced',shadow:'disc',variantCount:key==='scenery_slab'?SLAB_VARIANTS:1,
   physics:{type:key==='scenery_slab'?'slabFragments':'bounds'},
-  geometry:{type:key,params:{color:0xffffff,vertexColors:1,roughness:.84,metalness:key==='scenery_slab'?0:.16,shadowRadius:.26,shadowHeight:key==='scenery_service'?.32:.13}},
+  geometry:{type:key,params:{color:0xffffff,vertexColors:1,roughness:key==='scenery_slab'?.88:.68,metalness:key==='scenery_slab'?0:.24}},
  }));
 }
 

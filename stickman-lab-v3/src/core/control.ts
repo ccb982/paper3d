@@ -198,6 +198,14 @@ export class ControlModule {
     this.standCommand.beginHandoff(snap, true);
   }
 
+  /** 外部一次性重组/复位用：清空动作/手动接管并回到干净的站立状态。 */
+  resetToDefaultStand(): void {
+    this.actions.abort();
+    this.manual.clear();
+    this.restoreDefaultStand();
+    this.warner.setComTarget(0, 0);
+  }
+
   /** Return exactly to the page-load default standing state (new Stand pipeline). */
   private restoreDefaultStand(): void {
     const keepHandoffSupport = Number((globalThis as { __SQC_STAND_HANDOFF_MODE?: unknown }).__SQC_STAND_HANDOFF_MODE ?? 0) === 1;
@@ -492,6 +500,14 @@ export class ControlModule {
     applyWobblingMass(this.world);
     sampleAccObserver(this.world);
     sampleJointEkf(this.world);
+    // 手持重物：把重量按实际作用点施加到躯干，站姿伺服在 Stage1 里按合质心/合重量补偿。
+    {
+      const hl = this.world.heldLoad;
+      if (hl && hl.mass > 0) {
+        const torsoRb = this.world.body.torso();
+        torsoRb.applyImpulseAtPoint({ x: 0, y: -hl.mass * 9.81 * dt, z: 0 }, { x: hl.x, y: hl.y, z: hl.z }, true);
+      }
+    }
     // 统一基本层：本 tick 的 Stage0 快照在动作/弹跳/稳定/所有命令之前只构建一次。
     const stage0ThisTick = updateStage0(this.world, this);
     let bounceEvent: 'none' | 'enter' | 'handoff' | 'release' = this.bounce.update(this.world, this.sensors, dt);

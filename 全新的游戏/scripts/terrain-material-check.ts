@@ -75,7 +75,7 @@ function makeSample([id,name,desc]:typeof targets[number]){
   cap.textContent=name;
   const note=document.createElement('small');note.textContent=desc;cap.append(note);
   fig.append(canvas,cap);document.querySelector('section')!.append(fig);
-  return {scene,mesh,wall,canvas,ctx:canvas.getContext('2d')!,name};
+  return {scene,mesh,wall,canvas,ctx:canvas.getContext('2d')!,name,id};
 }
 let view=0,lowRes=false,crop=false,peak=false,frame=0;
 const samples=targets.map(makeSample);
@@ -89,10 +89,12 @@ function draw(time=0){
   cam.updateProjectionMatrix();
   const height=peak?180:0;
   if(renderer.domElement.width!==w||renderer.domElement.height!==h)renderer.setSize(w,h,false);
-  for(const {canvas,ctx,mesh,wall,scene} of samples){
+  for(const {canvas,ctx,mesh,wall,scene,id} of samples){
     mesh.position.set(30,height,30);
     mesh.material.uniforms.uTime.value=time*.001;
-    const target=new THREE.Vector3(30+(moving?Math.sin(time*.00061)*5:0),height,30);
+    // 水泥特写带上相邻板的浇筑缝和拉杆孔。
+    const focus=id===21?28.7:30;
+    const target=new THREE.Vector3(focus+(moving?Math.sin(time*.00061)*5:0),height,focus);
     const normal=wall?new THREE.Vector3(0,0,1):new THREE.Vector3(0,1,0);
     cam.up.set(0,wall?1:0,wall?0:-1);
     let angle=moving?.315:1;
