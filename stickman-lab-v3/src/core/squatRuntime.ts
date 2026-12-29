@@ -14,7 +14,7 @@ import { resetFootLateral } from './servo/supportReg';
 import { resetFzBudget } from './servo/fzBudget';
 import { qConj, qInvRotateVec, qMul, qOf, qRotateVec } from './quat';
 import { requestStandRighting, isStandRightingSettled, getStandArmHomeTargets, getStandHomeFeet, getStandHomeFootYaw } from './standServo/standRighting';
-import { readSquatStanceFrame } from './squatStance';
+import { ensureJumpHome, getJumpHome, readSquatStanceFrame } from './squatStance';
 import type { StepPlan } from './walkServo/walkStepPlan';
 
 
@@ -98,8 +98,9 @@ export class SquatRuntime {
   private armStartPose: ArmSnap[] = [];
   private preSteps: Array<{ support: 'l' | 'r'; swing: 'l' | 'r'; plan: StepPlan }> = [];
   private preIndex = 0;
-  private prePhase: 'idle' | 'wait-start' | 'walking' | 'settle' = 'idle';
+  private prePhase: 'idle' | 'center' | 'wait-start' | 'walking' | 'settle' = 'idle';
   private preTimer = 0;
+  private preCenterDur = 1.2;
   private readonly ctx: { sensors: ControlModule['sensors']; bal: ControlModule['warner']; body: World['body']; world: World };
 
   constructor(
@@ -112,6 +113,9 @@ export class SquatRuntime {
 
   start(): void {
     const { world: w, control: ctl } = this;
+    if (String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_JUMP_MODE ?? '') === '1') {
+      ensureJumpHome(w);
+    }
     this.court = null;
     this.finished = false;
     this.handoffT = -1;
@@ -173,6 +177,37 @@ export class SquatRuntime {
     // 蹲下前先做站姿归一：脚距/脚位偏离标准站姿时，用低净空微抬步把脚挪回。
     this.awaitRighting = false;
     const skipPreAlign = !!this.opts.skipPreAlign;
+    const envNow = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+    const jumpPreHome = String(envNow.SQC_PRE_SQUAT_HOME ?? '0') === '1';
+    // 跳前先横向回中到固定 home：正常站立伺服会保留一点 COM 横偏，直接蹲下会被放大。
+    if (!skipPreAlign && jumpPreHome) {
+      const home = getJumpHome(w);
+      const comNow = new Float64Array(3);
+      w.body.com(comNow);
+      if (home) {
+        const dz = home.midZ - comNow[2]!;
+        if (Math.abs(dz) > 0.004) {
+          const dur = Math.max(0.3, Math.min(2.0, Number(envNow.SQC_PRE_CENTER_DUR ?? 1.2) || 1.2));
+          const cGain = Math.max(0.2, Math.min(1.5, Number(envNow.SQC_PRE_CENTER_GAIN ?? 0.56) || 0.56));
+          const started = ctl.startStandTurn({
+            hipYaw: 0, duration: dur, ankleYawShare: 0, ankleRollComp: 0,
+            comShiftZ: Math.max(-0.05, Math.min(0.05, dz * cGain)),
+          });
+          if (started) {
+            this.preCenterDur = dur;
+            this.prePhase = 'center';
+            this.preSteps = [];
+            this.preIndex = 0;
+            this.preTimer = 0;
+            this.pending = false;
+            (globalThis as { __SQC_PRE_SQUAT_ALIGN?: unknown }).__SQC_PRE_SQUAT_ALIGN = {
+              active: true, total: 0, phase: 'center', t: +w.clock.toFixed(2), timer: 0, dz: +dz.toFixed(4),
+            };
+            return;
+          }
+        }
+      }
+    }
     this.preSteps = skipPreAlign ? [] : this.computePreSquatAlign();
     this.preIndex = 0;
     this.preTimer = 0;
@@ -209,8 +244,10 @@ export class SquatRuntime {
     // 不能用 ctl.sensors.com（否则会得到 0，把脚目标算到世界原点）。
     const comBuf = new Float64Array(3);
     w.body.com(comBuf);
-    const cx = comBuf[0]!;
-    const cz = comBuf[2]!;
+    let cx = comBuf[0]!;
+    let cz = comBuf[2]!;
+    const homeForTarget = String(env.SQC_PRE_SQUAT_HOME ?? '0') === '1' ? getJumpHome(w) : null;
+    if (homeForTarget) { cx = homeForTarget.midX; cz = homeForTarget.midZ; }
     const st = getStage0(w, ctl);
     const fL = st.feet[0]!;
     const fR = st.feet[1]!;
@@ -239,7 +276,8 @@ export class SquatRuntime {
     const fzL = fL.fz;
     const fzR = fR.fz;
     const frame = readSquatStanceFrame(w);
-    const fx = frame.fwdX, fz = frame.fwdZ;
+    const fx = homeForTarget ? homeForTarget.fwdX : frame.fwdX;
+    const fz = homeForTarget ? homeForTarget.fwdZ : frame.fwdZ;
     const lx = -fz, lz = fx;
     // 蹲起支撑脚距：30cm 左右（可调）；不再沿用行走/站立的 0.31~0.32m 实测值硬夹，
     // 也不拉到过宽。SQC_PRE_SQUAT_WIDTH 可覆盖，允许范围 [0.26, 0.40]。
@@ -323,6 +361,41 @@ export class SquatRuntime {
       } : null,
     };
     g.__SQC_PRE_SQUAT_ALIGN = dbg;
+    if (this.prePhase === 'center') {
+      w.advance(1);
+      this.preTimer += w.dt;
+      const home = getJumpHome(w);
+      const comNow = new Float64Array(3);
+      w.body.com(comNow);
+      const err = home ? Math.abs(comNow[2]! - home.midZ) : 0;
+      const done = this.preTimer >= this.preCenterDur || (this.preTimer >= 0.35 && err <= 0.004);
+      if (!done) {
+        (globalThis as { __SQC_PRE_SQUAT_ALIGN?: unknown }).__SQC_PRE_SQUAT_ALIGN = {
+          active: true, total: 0, phase: 'center', t: +w.clock.toFixed(2), timer: +this.preTimer.toFixed(2),
+          dz: +(home ? home.midZ - comNow[2]! : 0).toFixed(4),
+        };
+        return { court: null, handoff: false, handoffT: this.handoffT };
+      }
+      ctl.stopStandTurn();
+      this.prePhase = 'idle';
+      this.preSteps = this.computePreSquatAlign();
+      this.preIndex = 0;
+      this.preTimer = 0;
+      if (this.preSteps.length > 0) {
+        this.prePhase = 'wait-start';
+        (globalThis as { __SQC_PRE_SQUAT_ALIGN?: unknown }).__SQC_PRE_SQUAT_ALIGN = {
+          active: true, total: this.preSteps.length, index: 1,
+          phase: 'wait-start', t: +w.clock.toFixed(2), timer: 0,
+          step: {
+            support: this.preSteps[0]!.support, swing: this.preSteps[0]!.swing,
+            targetX: this.preSteps[0]!.plan.targetX, targetZ: this.preSteps[0]!.plan.targetZ,
+            clearance: this.preSteps[0]!.plan.clearance,
+          },
+        };
+        return { court: null, handoff: false, handoffT: this.handoffT };
+      }
+      return this.finishPreAlign();
+    }
     if (!step) return this.finishPreAlign();
     if (this.prePhase === 'wait-start') {
       w.advance(1);

@@ -1,8 +1,8 @@
 // Visibility and LOD are evaluated for each release, against the actual camera.
 // Bounds conservatively cover the shader-generated motion; CPU lifecycle is independent.
 import * as THREE from 'three';
-import type {Resolved} from '../../studio-v5/presets';
-import {beamLength,isBeamKind,spansBeam} from '../../studio-v5/runtime/beam';
+import type {Resolved} from '../../studio-v6/presets';
+import {beamLength,isBeamKind,spansBeam} from '../../studio-v6/runtime/beam';
 /** Conservative local enclosing sphere; positions/rotations are already in group space. */
 export function groupRadius(rows:readonly Resolved[]):number{
   let radius=.01;

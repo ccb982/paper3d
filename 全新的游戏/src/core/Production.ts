@@ -1,4 +1,4 @@
-import cfg from '../config/weaponQuota.json';
+import cfg from '../config/manufactureQuota.json';
 import type { GameSession } from './Session';
 
 export interface RelayPosition { x:number;y:number;z:number }
@@ -6,10 +6,10 @@ export interface RelayPosition { x:number;y:number;z:number }
 export interface RelayReward { day:number; quota:number }
 
 export interface Production {
-  utility: number;
-  weapon: number;
+  /** 唯一制造配额余额（旧档两种余额仅在读取时合并）。 */
+  quota: number;
   settledDay: number;
-  /** 当天生态舱实际发放量。修复只影响下一次结算。 */
+  /** 当天自动发放量。修复只影响下一次结算。 */
   issued: number;
   /** 存档本身隔离主种子。键是全局区域坐标，不受日期和出生点影响。 */
   relays: string[];
@@ -19,25 +19,25 @@ export interface Production {
   relayRewards?: Record<string,RelayReward>;
 }
 
-const weaponCosts: Readonly<Record<string, number>> = cfg.costPerItem;
-export function weaponCost(id: string): number {
-  return Object.prototype.hasOwnProperty.call(weaponCosts, id) ? weaponCosts[id] : 0;
+const quotaCosts: Readonly<Record<string, number>> = cfg.costPerItem;
+export function quotaCost(id: string): number {
+  return Object.prototype.hasOwnProperty.call(quotaCosts, id) ? quotaCosts[id] : 0;
 }
 export function relayRepairsOnDay(p: Production, day:number): number {
   let count=0;
   for(const reward of Object.values(p.relayRewards??{})) if(reward.day===day) count++;
   return count;
 }
-export function relayWeaponBonus(p:Production,id:string):number {
+export function relayQuotaBonus(p:Production,id:string):number {
   return p.relayRewards?.[id]?.quota??cfg.perRelay;
 }
-export function nextRelayWeaponBonus(p:Production,day:number):number {
+export function nextRelayQuotaBonus(p:Production,day:number):number {
   return Math.min(cfg.maxPerRelay,cfg.perRelay+relayRepairsOnDay(p,day));
 }
-export function dailyWeaponLimit(p: Production): number {
-  return cfg.dailyBase + p.relays.reduce((sum,id)=>sum+relayWeaponBonus(p,id),0);
+export function dailyRelayQuota(p: Production): number {
+  return cfg.dailyBase + p.relays.reduce((sum,id)=>sum+relayQuotaBonus(p,id),0);
 }
-export function initialProduction(day: number, old?: Partial<Production>): Production {
+export function initialProduction(day: number, old?: Partial<Production> & {weapon?: unknown; utility?: unknown}): Production {
   const valid = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) >= 0;
   const relays = Array.isArray(old?.relays)
     ? [...new Set(old.relays.filter(id => typeof id === 'string' && /^-?\d+,-?\d+$/.test(id)))] : [];
@@ -50,25 +50,27 @@ export function initialProduction(day: number, old?: Partial<Production>): Produ
     if(r&&valid(r.day)&&r.day>=1&&r.day<=day&&valid(r.quota)&&r.quota>=cfg.perRelay&&r.quota<=cfg.maxPerRelay)
       relayRewards[key]={day:r.day,quota:r.quota};
   }
-  // 新局和首次迁移均从当天开始。余额为零也代表已经领过，读档不能补回。
+  // 新局与早期仅有功能配额的旧档从当天开始。新余额优先，重复读档不重复合并。
+  const hasBalance = valid(old?.quota) || valid(old?.weapon);
+  const quota = valid(old?.quota) ? old.quota : Math.min(Number.MAX_SAFE_INTEGER,
+    (valid(old?.weapon) ? old.weapon : cfg.dailyBase) + (valid(old?.utility) ? old.utility : 0));
   return {
-    utility: valid(old?.utility) ? old.utility : 0,
-    weapon: valid(old?.weapon) ? old.weapon : cfg.dailyBase,
+    quota,
     issued: valid(old?.issued) ? old.issued : cfg.dailyBase,
-    settledDay: valid(old?.weapon) && valid(old?.settledDay) ? old.settledDay : day,
+    settledDay: hasBalance && valid(old?.settledDay) ? old.settledDay : day,
     relays, ...(Object.keys(relayPositions).length?{relayPositions}:{}),
     ...(Object.keys(relayRewards).length?{relayRewards}:{}),
   };
 }
 
-/** 持久化成功后才使节点亮起。维修不直接发武器、不改变今日已领数量。 */
+/** 持久化成功后才使节点亮起。维修不直接发放配额、不改变今日已领数量。 */
 export function connectRelay(session: GameSession, key: string, save: (next: GameSession) => boolean, position?:RelayPosition): boolean {
   const { production } = session;
   if (!/^-?\d+,-?\d+$/.test(key) || production.relays.includes(key)) return false;
   const relays = [...production.relays, key];
   const relayPositions={...production.relayPositions};
   const day=session.meta.day;
-  const relayRewards={...production.relayRewards,[key]:{day,quota:nextRelayWeaponBonus(production,day)}};
+  const relayRewards={...production.relayRewards,[key]:{day,quota:nextRelayQuotaBonus(production,day)}};
   if(position){
     if(!Number.isFinite(position.x)||!Number.isFinite(position.y)||!Number.isFinite(position.z))return false;
     relayPositions[key]={x:position.x,y:position.y,z:position.z};

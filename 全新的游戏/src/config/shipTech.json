@@ -1,6 +1,6 @@
 {
-  "utilityPerDay": 2,
-  "relayThresholdsByTier": [0, 10, 30, 50, 50],
+  "quotaPerDay": 2,
+  "relayThresholdsByTier": [0, 5, 15, 30, 30],
   "allySupportBase": {"radius": 35, "bonus": 0.1, "coreFraction": 0.7, "health": 0.1, "defense": 0.25, "tempo": 0.25, "recovery": 0.25, "critical": 0.25, "avoidance": 0.25},
   "researchBranch": "制造研发",
   "legacyResearchTier": {"foundry": 1, "drone_workshop": 1, "assembly": 2, "field_workshop": 2, "equipment_mid": 3, "training_lab": 3, "stimulant_lab": 3, "medical_mid": 3, "foundry_mid": 3, "precision_foundry": 4, "advanced_sync": 5},
@@ -115,7 +115,7 @@
       "id": "research_l1", "name": "基础道具研发", "branch": "制造研发", "requires": null,
       "description": "解锁可露希尔的无人机与黍姐的XX。",
       "cost": [{"itemId": "wood", "count": 40}, {"itemId": "raw_rock", "count": 50}],
-      "effect": {"utility": true}, "recipes": ["kaltsit_drone", "shu_jie_xx"]
+      "effect": {"quota": true}, "recipes": ["kaltsit_drone", "shu_jie_xx"]
     },
     {
       "id": "research_l2", "name": "战地道具研发", "branch": "制造研发", "requires": "research_l1",
@@ -133,19 +133,19 @@
       "id": "research_l4", "name": "高级道具研发", "branch": "制造研发", "requires": "research_l3",
       "description": "L4配方尚未开放，预留后续高级道具。",
       "cost": [{"itemId": "raw_rock", "count": 260}, {"itemId": "iron_grain", "count": 120}, {"itemId": "ketone", "count": 60}, {"itemId": "device", "count": 30}],
-      "effect": {"utility": 1}, "recipes": []
+      "effect": {"quota": 1}, "recipes": []
     },
     {
       "id": "research_l5", "name": "终极道具研发", "branch": "制造研发", "requires": "research_l4",
       "description": "L5配方尚未开放，预留后续终极道具。",
       "cost": [{"itemId": "raw_rock", "count": 380}, {"itemId": "iron_grain", "count": 160}, {"itemId": "ketone", "count": 90}, {"itemId": "polyester", "count": 35}, {"itemId": "device", "count": 40}],
-      "effect": {"utility": 1, "allyScaling": true}, "recipes": []
+      "effect": {"quota": 1, "allyScaling": true}, "recipes": []
     },
     {
       "id": "foundry", "name": "工程预制舱", "branch": "制造研发", "requires": null,
-      "description": "加装双侧预制舱，解锁小火龙的残焰。安装时获得首批功能配额。",
+      "description": "加装双侧预制舱，解锁小火龙的残焰。安装时获得首批制造配额。",
       "cost": [{"itemId": "wood", "count": 6}, {"itemId": "raw_rock", "count": 8}],
-      "effect": {"utility": true}, "recipes": [], "retired": true
+      "effect": {"quota": true}, "recipes": [], "retired": true
     },
     {
       "id": "assembly", "name": "精密装配线", "branch": "制造研发", "requires": "foundry",
@@ -155,15 +155,15 @@
     },
     {
       "id": "foundry_mid", "name": "校准预制线", "branch": "制造研发", "requires": "assembly",
-      "description": "每日增加1点功能配额。",
+      "description": "每日增加1点制造配额。",
       "cost": [{"itemId": "iron_grain", "count": 40}, {"itemId": "device", "count": 9}, {"itemId": "ketone", "count": 10}],
-      "effect": {"utility": 1}, "recipes": [], "retired": true
+      "effect": {"quota": 1}, "recipes": [], "retired": true
     },
     {
       "id": "precision_foundry", "name": "联合预制线", "branch": "制造研发", "requires": "foundry_mid",
-      "description": "每日再增加1点功能配额，不增加武器配额。",
+      "description": "每日再增加1点制造配额。",
       "cost": [{"itemId": "iron_grain", "count": 40}, {"itemId": "device", "count": 9}, {"itemId": "ketone", "count": 10}],
-      "effect": {"utility": 1}, "recipes": [], "retired": true
+      "effect": {"quota": 1}, "recipes": [], "retired": true
     },
     {
       "id": "support_link", "name": "协同支援网", "branch": "舰船增伤", "requires": null,
@@ -227,15 +227,15 @@
     },
     {
       "id": "medical_mid", "name": "培养增容", "branch": "生物培养", "requires": "stimulant_lab",
-      "description": "每日功能配额增加1点，并提高友军恢复支援。",
+      "description": "每日制造配额增加1点，并提高友军恢复支援。",
       "cost": [{"itemId": "iron_grain", "count": 35}, {"itemId": "ketone", "count": 15}, {"itemId": "device", "count": 5}],
-      "effect": {"utility": 1}, "recipes": [], "retired": true
+      "effect": {"quota": 1}, "recipes": [], "retired": true
     },
     {
       "id": "medical_workshop", "name": "综合培养线", "branch": "生物培养", "requires": "medical_mid",
-      "description": "完善培养线，每日再增加1点功能配额。",
+      "description": "完善培养线，每日再增加1点制造配额。",
       "cost": [{"itemId": "iron_grain", "count": 35}, {"itemId": "ketone", "count": 15}, {"itemId": "device", "count": 5}],
-      "effect": {"utility": 1}, "recipes": [], "retired": true
+      "effect": {"quota": 1}, "recipes": [], "retired": true
     }
   ]
 }

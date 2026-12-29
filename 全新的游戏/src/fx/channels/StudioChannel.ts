@@ -5,7 +5,7 @@ import type { FxChannel } from '../runtime/FxChannel';
 import type { FxStudioSpec,FxStudioHandle,FxBeamSpec,FxBeamHandle,FxExplosionSpec,FxHandle } from '../core/types';
 import { builtinStudioCatalog,readStudioCatalog,readStudioZip,studioFrameCost,packageSmokeLook,builtinSmokeLook,spellFireVariant,type StudioGroup,prepareBuiltinStudio,type PreparedStudio } from './studio/catalog';
 import { StudioBatch,type CloudUniforms } from './studio/StudioBatch';
-import { type Plan } from '../studio-v5/budget';
+import { type Plan } from '../studio-v6/budget';
 import {wantsFull} from './studio/visibility';
 import {FxFrame,persistentFxDistance,persistentFxFade,persistentFxFull} from '../runtime/FxFrame';
 import type {FxWarmupPass} from '../runtime/FxWarmupPass';
@@ -13,7 +13,7 @@ import {StudioMergedBatches} from './studio/StudioMergedBatches';
 import {BallisticTrails} from './studio/BallisticTrails';
 import {StudioBeamLayout,validBeamVisual} from './studio/StudioBeamLayout';
 import {SharedFirePool} from './studio/SharedFirePool';
-import {isBeamKind,BEAM_PARTS} from '../studio-v5/runtime/beam';
+import {isBeamKind,BEAM_PARTS} from '../studio-v6/runtime/beam';
 
 export interface StudioCloudFrame {current:THREE.Texture|null;previous:THREE.Texture|null;blend:number}
 const MAX_RELEASES=24; // Generic logical leases, independent of the visible GPU budget.
@@ -150,8 +150,8 @@ export class StudioChannel implements FxChannel {
     if(spec.sustain&&(spec.groupId==='volume-fire-demo'||spec.groupId==='ifrit-spell-flame'))return this.fires.spawn(spec);
     const def=spec.groupId==='ifrit-spell-flame'?this.spellFire:this.catalog.get(spec.groupId)??(spec.groupId==='bomber-embers'?this.builtinEmbers:spec.groupId==='support-zone'?this.builtinSupport:undefined);
     const no=():FxStudioHandle=>({kind:'studio',active:false,setPosition(){},setStrength(){},dispose(){}});
-    if(!def||def.duration<=0||(spec.sustain&&!def.rows.every(r=>r.kind==='volume-flame'||r.kind==='smoke'||r.kind==='spark'||(r.kind==='ring'&&r.look.ringMotion==='field')))||![spec.x,spec.y,spec.z,spec.scale??1,spec.angle??0].every(Number.isFinite)||(spec.scale??1)<=0)return no();
-    if(spec.groundSurface&&(spec.space!=='ground'||def.rows.length!==1||def.rows[0].kind!=='ring'||def.rows[0].look.ringMotion!=='field'))return no();
+    if(!def||def.duration<=0||(spec.sustain&&!def.rows.every(r=>r.kind==='volume-flame'||r.kind==='smoke'||r.kind==='spark'||(r.kind==='ring'&&(r.look.ringMotion==='field'||r.look.ringMotion==='field-volume'))))||![spec.x,spec.y,spec.z,spec.scale??1,spec.angle??0].every(Number.isFinite)||(spec.scale??1)<=0)return no();
+    if(spec.groundSurface&&(spec.space!=='ground'||def.rows.length!==1||def.rows[0].kind!=='ring'||!(def.rows[0].look.ringMotion==='field'||def.rows[0].look.ringMotion==='field-volume')))return no();
     const worldSpec=spec.groundSurface?{...spec,scale:(spec.scale??1)/def.rows[0].scale}:spec;
     const lease=this.lease(worldSpec,def);if(!lease)return no();
     const {slot,id}=lease;

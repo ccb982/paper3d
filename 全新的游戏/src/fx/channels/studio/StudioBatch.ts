@@ -1,17 +1,17 @@
 // Native game-Three adaptation of the frozen editor shader and batch buffer ABI.
 import * as THREE from 'three';
-import { BatchBuffers } from '../../studio-v5/preview/BatchBuffers';
+import { BatchBuffers } from '../../studio-v6/preview/BatchBuffers';
 import { runtimeVertexShader } from './studioRuntimeShader';
 import {prepareWorldTransparentMaterial} from '../../../services/render/WorldWaterClip';
-import { fragmentShader } from '../../studio-v5/preview/studioShader';
-import { particleCount,segments,activeAt } from '../../studio-v5/budget';
-import { isEnergyKind,ENERGY_DEFAULTS,type PresetId,type Resolved } from '../../studio-v5/presets';
-import { beamFrame,isBeamKind,BEAM_ID } from '../../studio-v5/runtime/beam';
-import { isMagicKind,MAGIC_ID } from '../../studio-v5/runtime/magic';
-import { particleVariant } from '../../studio-v5/runtime/particleRandom';
-import { FORM_ID,isParticle } from '../../studio-v5/runtime/forms';
-import { FRACTAL_SCALE } from '../../studio-v5/runtime/fractal';
-import { WARP_MODES,DEFAULT_WARP } from '../../studio-v5/runtime/warpModes';
+import { fragmentShader } from '../../studio-v6/preview/studioShader';
+import { particleCount,segments,ringRadialSegments,activeAt } from '../../studio-v6/budget';
+import { isEnergyKind,ENERGY_DEFAULTS,type PresetId,type Resolved } from '../../studio-v6/presets';
+import { beamFrame,isBeamKind,BEAM_ID } from '../../studio-v6/runtime/beam';
+import { isMagicKind,MAGIC_ID } from '../../studio-v6/runtime/magic';
+import { particleVariant } from '../../studio-v6/runtime/particleRandom';
+import { FORM_ID,isParticle } from '../../studio-v6/runtime/forms';
+import { FRACTAL_SCALE } from '../../studio-v6/runtime/fractal';
+import { WARP_MODES,DEFAULT_WARP } from '../../studio-v6/runtime/warpModes';
 import type {StudioBeamLayout} from './StudioBeamLayout';
 
 const KIND:Record<PresetId,number>={...FORM_ID,ribbon:0,ring:1,spark:2,smoke:3,decal:4,sheet:5,outline:6,flame:7,
@@ -44,7 +44,7 @@ export class StudioBatch {
     this.sustain=sustain;this.strength=strength;
     this.rows=rows;
     const first=rows[0],q=first.look,n=particleCount(first,lite),div=segments(first.kind,lite);
-    const radial=first.kind==='ring'&&q.ringMotion==='field'?3:1;
+    const radial=ringRadialSegments(first);
     if(this.divisions!==div||this.radialDivisions!==radial||this.projected){
       const plane=new THREE.PlaneGeometry(1,1,div,radial);
       this.buffers.setTopology(plane.getAttribute('position').array,plane.index!.array,plane.getAttribute('uv').array);
@@ -63,7 +63,7 @@ export class StudioBatch {
       b.getAttribute('aTime').setXYZW(k,r.start,r.start+r.life,l.fractal??0,random.seed);
       b.getAttribute('aRig').setXYZW(k,0,0,0,0);b.getAttribute('aRig2').setXYZW(k,0,0,0,0);
       if(isParticle(first.kind))b.setParticleVariant(k,random.count,random.seed);
-      if(r.kind==='ring')b.getAttribute('aRig2').setW(k,l.ringMotion==='field'?1:0);
+      if(r.kind==='ring')b.getAttribute('aRig2').setXYZW(k,l.fieldHeight??.24,0,0,l.ringMotion==='field-volume'?2:l.ringMotion==='field'?1:0);
       else if(r.kind==='spark')b.getAttribute('aRig2').setXYZW(k,0,0,l.blend==='add'?1:0,l.particleMotion==='ember'?1:0);
       else if(r.kind==='smoke')b.getAttribute('aRig2').setXYZW(k,l.smokeRise??0,l.smokeRise!==undefined?1:0,0,l.smokeDensity??1);
       else if(isEnergyKind(r.kind))b.getAttribute('aRig').setXYZW(k,l.glow??ENERGY_DEFAULTS.glow,l.shards??ENERGY_DEFAULTS.shards,l.blend==='add'?1:0,isMagicKind(r.kind)?MAGIC_ID[r.kind]:0);
@@ -117,16 +117,21 @@ export class StudioBatch {
   /** Sample only the authored annulus vertices, not the whole disc. Update at
    * slow cadence while visible. Unique terrain heights prevent merging this batch. */
   projectGround(group:THREE.Group,surface:(x:number,z:number)=>number){
-    const row=this.rows[0];if(this.rows.length!==1||row.kind!=='ring'||row.look.ringMotion!=='field')return;
+    const row=this.rows[0];if(this.rows.length!==1||row.kind!=='ring'||!(row.look.ringMotion==='field'||row.look.ringMotion==='field-volume'))return;
     const geometry=this.mesh.geometry,uv=geometry.getAttribute('uv'),positions=geometry.getAttribute('position') as THREE.BufferAttribute;
     const n=(this.divisions+1)*(this.radialDivisions+1),inner=1-(.12+.12*row.look.width);
     const a=row.angle*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
     const p=new THREE.Vector3();
+    const volume=row.look.ringMotion==='field-volume';
+    // The raised vertices share the outer ground sample; no extra height queries.
+    const outer=new Map<number,number>();
     for(let i=0;i<n;i++){
-      const angle=uv.getX(i)*Math.PI*2,r=inner+(1-inner)*uv.getY(i);
+      const col=i%(this.divisions+1),v=uv.getY(i),radial=volume?Math.min(1,2*v):v;
+      const angle=uv.getX(i)*Math.PI*2,r=inner+(1-inner)*radial;
       const x=Math.cos(angle)*r*row.scale,y=Math.sin(angle)*r*row.scale*(.18+.82*row.look.shape);
       p.set(c*x-s*y+row.x,s*x+c*y+row.y,0).multiply(group.scale).applyQuaternion(group.quaternion).add(group.position);
-      const h=surface(p.x,p.z);
+      const h=volume&&radial===1&&outer.has(col)?outer.get(col)!:surface(p.x,p.z);
+      if(volume&&radial===1)outer.set(col,h);
       positions.setZ(i,Number.isFinite(h)?(h+.16-p.y)/group.scale.z:0);
     }
     positions.clearUpdateRanges();positions.addUpdateRange(0,n*3);positions.needsUpdate=true;

@@ -159,7 +159,7 @@ export class BaseMode implements IGameMode {
     this.techOverlay = new ShipTechOverlay(new ShipTech(ctx.session, this.itemManager), this.iconRegistry);
     this.baseScene.onRoomStation('control', '舰船科技', () => this.techOverlay?.show());
     this.ecology = new EcologyPanel(ctx.session, () => this.uiManager.openCrafting('ship'));
-    this.baseScene.onRoomStation('hydroponics', '生态舱 · 武器配额', () => this.ecology?.show());
+    this.baseScene.onRoomStation('hydroponics', '生态舱 · 制造配额', () => this.ecology?.show());
     // ★ UI 遮挡：抽卡页/加工台/背包等任何覆盖层打开时，不绘制加工站提示且 F 不响应
     this.baseScene.setUiBlocking(() => this.isUiBlocking());
     this.baseScene.setUiPointerBlocking((x,y)=>this.mainButtons?.isButtonAt(x,y)??false);

@@ -3,7 +3,7 @@ import { SHIP_TECH, SHIP_TECH_BRANCHES, shipTechBranch, type ShipTech, type Tech
 import type { ItemIconRegistry } from '../../services/item/ItemIconRegistry';
 import { createBackButton } from '../components/BackButton';
 import { ShipTechPreview } from './ShipTechPreview';
-import {weaponCost} from '../../core/Production';
+import {quotaCost} from '../../core/Production';
 import {shipAllySupport} from '../../systems/ally/AllyProgression';
 import './shipTech.css';
 
@@ -195,8 +195,7 @@ export class ShipTechOverlay {
     const state = this.tech.inspect(node);
     const nodes=SHIP_TECH;
     this.updateTreeTabs();
-    this.root.querySelector('.st-counts')!.innerHTML = `<div class="st-ledger"><span>武器配额</span><b>${this.tech.weapon}</b></div>
-      <div class="st-ledger"><span>功能配额</span><b>${this.tech.balance}</b></div>
+    this.root.querySelector('.st-counts')!.innerHTML = `<div class="st-ledger"><span>制造配额</span><b>${this.tech.balance}</b></div>
       <div class="st-ledger st-progress"><span>维修节点</span><b>${this.tech.relays}</b></div>`;
     this.root.querySelector('.st-ship span')!.textContent = 'L0 默认解锁';
     this.root.querySelector<HTMLElement>('.st-ship')!.title='L0：墙、古米的蜂蜜糖、霜星的辣味糖、普通糖合成';
@@ -267,7 +266,7 @@ export class ShipTechOverlay {
     if(e.shield)benefits.push(['护盾容量','充至 '+e.shield]);
     if(e.fuelMax)benefits.push(['燃油容量','+'+e.fuelMax]);
     if(e.cargoRows)benefits.push(['仓储格数','+'+state.cargoSlots+' 格']);
-    if(state.utilityGain)benefits.push(['每日功能配额','+'+state.utilityGain]);
+    if(state.quotaGain)benefits.push(['每日制造配额','+'+state.quotaGain]);
     const prevSupport=shipAllySupport(this.tech.installed.filter(id=>id!==node.id));
     const nextSupport=shipAllySupport([...new Set([...this.tech.installed,node.id])]);
     const supportNames={radius:'支援半径',bonus:'继承攻击',health:'继承生命',defense:'继承防御等',tempo:'继承攻速',recovery:'继承回血',critical:'继承暴击',avoidance:'继承闪避'} as const;
@@ -289,8 +288,8 @@ export class ShipTechOverlay {
     for (const r of unlocks) {
       const el = document.createElement('div');
       el.className = 'st-benefit';
-      const weapon=weaponCost(r.output.itemId),unit=weapon||r.utilityPerItem||0;
-      el.innerHTML = `<div><b>${r.name}</b>${unit?'<small>'+unit+' '+(weapon?'武器配额':'功能配额')+'</small>':''}</div>`;
+      const unit=quotaCost(r.output.itemId);
+      el.innerHTML = `<div><b>${r.name}</b>${unit?'<small>'+unit+' 制造配额</small>':''}</div>`;
       el.prepend(this.icons.createIconElement(r.output.itemId));
       article.querySelector('.st-recipes')!.append(el);
     }

@@ -12,6 +12,7 @@ import type { Visibility } from '../../services/visibility';
 import { simNow } from '../../services/SimClock';
 import { entityPerf } from '../../entity/EntityPerf';
 import { eventBus } from '../../core/EventBus';
+import { finalizeDamage } from '../../services/combat/DamagePipeline';
 import { SwarmLedger } from './SwarmLedger';
 import { goneLog } from './data/GoneLog';
 import {
@@ -794,7 +795,7 @@ export class SwarmSystem {
   damageAgent(i: number, base: number, environmental = false): number {
     if(!this.agentAlive(i))return 0;
     const raw = environmental ? base : base - this.pool.defense[i];
-    const final = raw > 0 ? Math.max(1, Math.round(raw)) : 0;
+    const final = finalizeDamage(raw, base > 0);
     if (final > 0) {
       this.pool.hp[i] -= final;
       this.pool.flash[i] = 1; // ★ P3：受击白闪

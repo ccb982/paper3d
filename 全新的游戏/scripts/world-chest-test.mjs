@@ -14,7 +14,6 @@ import {ChestEncounter} from './src/modes/world/ChestEncounter';
 import {locateRelay} from './src/systems/world/RelayField';
 import {RasterMap} from './src/services/map/RasterMap';
 import {settleShipDay} from './src/systems/ship/ShipTech';
-import {connectRelay} from './src/core/Production';
 let record=null;
 globalThis.localStorage={getItem:()=>record,setItem:(k,v)=>{record=v;}};
 const seed=777, ground={getChunkData:()=>({presetKey:'ruins',landform:true,chestSites:new Uint8Array(225).fill(1)}),tileDefAt:()=>({genRole:'ground'}),surfaceHeightAt:()=>0,isWalkable:()=>true};
@@ -99,11 +98,9 @@ const trade=createNewSession(seed), inventory=new ItemManager(trade), granted=[]
 assert.ok(!ZC_RELICS.some(r=>r.id===CHEST_KEY));assert.ok(!gachaPool.outOfRunItems.some(r=>r.id===CHEST_KEY));
 trade.story.flags.zc_summon_pending=1;assert.equal(new ZcSummonOrder(trade,inventory,()=>true).claim(CHEST_KEY),false);delete trade.story.flags.zc_summon_pending;
 inventory.addItem('player','washing_machine',1);inventory.addItem('ship','wood',1000);
-trade.production.weapon=20;
+trade.production.quota=0;
 const print=new PrintingOrder(trade,inventory,g=>granted.push(g));
-assert.equal(print.choose('washing_machine'),false); // 持有样品仍需先解锁复合器材研发
-assert.ok(connectRelay(trade,'0,0',()=>true));
-trade.ship.techTree.push('research_l1','research_l2','research_l3');
+assert.equal(print.canPrint('washing_machine'),true); // 已持有L3样品，无需配额、科技或节点
 for(let i=1;i<=6;i++){
  assert.ok(print.choose('washing_machine'));print.quantity=1;print.prices=[{itemId:'wood',unit:1}];
  if(i===3){
@@ -119,6 +116,7 @@ for(let i=1;i<=6;i++){
  assert.equal(SaveSystem.load().outOfRun.owned[CHEST_KEY]??0,Math.floor(i/3));
 }
 assert.equal(granted.filter(g=>g.id===CHEST_KEY).length,2);
+assert.equal(trade.production.quota,0);
 assert.equal(openChest(trade,inventory,b,b,save),'opened');assert.equal(trade.outOfRun.owned[CHEST_KEY],1);
 assert.equal(openChest(trade,inventory,otherSecure,otherSecure,save),'opened');assert.equal(trade.outOfRun.owned[CHEST_KEY],undefined);
 // Verify real procedural raster coordinates, no distant generation.

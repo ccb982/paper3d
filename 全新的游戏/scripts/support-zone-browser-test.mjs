@@ -40,17 +40,31 @@ try{
    const draws=renderer.info.render.calls;
    const rings=()=>scene.children.filter(g=>g.isGroup&&g.visible&&g.children.some(m=>m.visible&&m.material?.uniforms?.uKind?.value===1));
    const initial=rings().map(g=>({radius:g.scale.x,projected:g.children.some(m=>m.visible&&Array.from(m.geometry.getAttribute('position').array).some((v,i)=>i%3===2&&Math.abs(v)>.001))}));
+   camera.position.set(12,27,95);camera.lookAt(6,3,0);camera.updateMatrixWorld();
+   fx.update(.3,camera);const volume=get();
    const image=renderer.domElement.toDataURL('image/png');
+   const heights=[];
+   for(const group of rings())for(const mesh of group.children)if(mesh.visible&&mesh.material.uniforms.uKind.value===1){
+     const rig=mesh.geometry.getAttribute('aRig2');
+     heights.push({mode:rig.getW(0),height:rig.getX(0)*group.scale.x,triangles:mesh.geometry.drawRange.count/3});
+     rig.setX(0,0);rig.needsUpdate=true;
+   }
+   const flat=get();let verticalPixels=0;
+   for(let i=0;i<volume.length;i+=4)if(volume[i]-flat[i]>4)verticalPixels++;
+   for(const group of rings())for(const mesh of group.children)if(mesh.visible&&mesh.material.uniforms.uKind.value===1){
+     const rig=mesh.geometry.getAttribute('aRig2');rig.setX(0,.26);rig.needsUpdate=true;
+   }
+   camera.position.set(10,84,87);camera.lookAt(6,0,0);camera.updateMatrixWorld();
    fx.update(7,camera);get();const sustained=rings().length;
    tech=['cargo'];fx.update(.3,camera);fx.update(.3,camera);get();const expanded=rings().map(g=>g.scale.x);
    centers=centers.slice(1);fx.update(.3,camera);fx.update(.3,camera);get();const removed=rings().length;
    active=false;fx.update(.3,camera);fx.update(.3,camera);get();const hidden=rings().length;
    zones.dispose();fx.dispose();renderer.dispose();plane.dispose();ground.material.dispose();cloud.dispose();
-   return {bad,changed,draws,initial,sustained,expanded,removed,hidden,queries,image};
+   return {bad,changed,draws,initial,sustained,expanded,removed,hidden,queries,heights,verticalPixels,image};
  });
  assert.equal(field.bad,0);assert.equal(field.initial.length,2);assert.ok(field.initial.every(r=>r.radius===35&&r.projected));
- assert.ok(field.changed>1500,JSON.stringify({...field,image:undefined}));assert.equal(field.draws,3);
+ assert.ok(field.changed>1500,JSON.stringify({...field,image:undefined}));assert.equal(field.draws,3);assert.ok(field.verticalPixels>300,JSON.stringify({...field,image:undefined}));assert.ok(field.heights.every(h=>h.mode===2&&h.height>8&&h.triangles<=896));
  assert.equal(field.sustained,2);assert.deepEqual(field.expanded,[39,39]);assert.equal(field.removed,1);assert.equal(field.hidden,0);
- const shot=path.join(os.tmpdir(),'support-zone-ground.png');writeFileSync(shot,Buffer.from(field.image.split(',')[1],'base64'));
+ const shot=path.join(os.tmpdir(),'support-zone-volume.png');writeFileSync(shot,Buffer.from(field.image.split(',')[1],'base64'));
  delete field.image;console.log('PASS',field,'SCREENSHOT',shot);assert.deepEqual(errors,[]);
 }finally{await browser?.close();await server.close();}

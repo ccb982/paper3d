@@ -1,7 +1,7 @@
 // Runtime-only world-space ABI adapter. The released shape and shading code stay frozen.
 import {runtimeVertexShader} from './studioRuntimeShader';
-import {fragmentShader} from '../../studio-v5/preview/studioShader';
-const pose='gl_Position=projectionMatrix*modelViewMatrix*vec4(q,position.z,1.);';
+import {fragmentShader} from '../../studio-v6/preview/studioShader';
+const pose='gl_Position=projectionMatrix*modelViewMatrix*vec4(q,position.z+fieldLift*length(aPose.zw),1.);';
 if(!runtimeVertexShader.includes(pose)||!fragmentShader.includes('uniform float uMaterialSeed;'))
   throw new Error('[fx] incompatible Studio world-instance shader ABI');
 export const worldVertexShader=runtimeVertexShader
@@ -12,7 +12,7 @@ attribute vec3 aWorldUp;
 attribute float aReleaseSeed;
 varying float vReleaseSeed;`)
   .replace('void main() {','void main() { vReleaseSeed=aReleaseSeed;')
-  .replace(pose,`vec4 studioView=viewMatrix*vec4(aWorldOrigin+aWorldRight*q.x+aWorldUp*q.y,1.);
+  .replace(pose,`vec4 studioView=viewMatrix*vec4(aWorldOrigin+aWorldRight*q.x+aWorldUp*q.y+normalize(cross(aWorldRight,aWorldUp))*length(aWorldRight)*fieldLift*length(aPose.zw),1.);
     // Endpoint illumination is a visual layer on the selected character sprite.
     // Bias its render depth slightly, without moving its actual world anchor.
     // Depth testing stays enabled: scenery can still occlude it.

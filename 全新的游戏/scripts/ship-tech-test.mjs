@@ -5,7 +5,7 @@ import { Buffer } from 'node:buffer';
 const source = String.raw`
 import assert from 'node:assert/strict';
 import { createNewSession } from './src/core/Session';
-import {connectRelay,weaponCost,dailyWeaponLimit} from './src/core/Production';
+import {connectRelay,quotaCost,dailyRelayQuota} from './src/core/Production';
 import {shipAllySupport,resolveAllyDamage,allySupportMultiplier,allySupportStrength,resolveAllyAura} from './src/systems/ally/AllyProgression';
 import { SaveSystem } from './src/core/SaveSystem';
 import { eventBus } from './src/core/EventBus';
@@ -41,20 +41,20 @@ function fund({items}) {
 // Fresh run: the four basic recipes have no technology prerequisite.
 const basics=fixture();const b=basics.s;
 for(const id of ['raw_rock','wood','flower','sugar','berry','herb','iron_grain','device'])basics.items.addItem('ship',id,100);
-b.production.weapon=0;b.production.utility=0;
+b.production.quota=0;
 for(const id of ['tumu_laojie','sugar','gummy_honey_candy','frostnova_spicy_candy'])assert.equal(basics.craft.inspect(id).locked,false,id);
 for(const id of ['tumu_laojie','sugar'])assert.equal(basics.craft.craft(id,'player','player'),true,id);
-assert.equal(b.production.weapon,0);assert.equal(b.production.utility,0);
+assert.equal(b.production.quota,0);
 assert.equal(basics.craft.craft('gummy_honey_candy','player','player'),false);
 assert.equal(basics.craft.craft('frostnova_spicy_candy','player','player'),false);
 assert.equal(basics.craft.inspect('kaltsit_drone').locked,true);
 b.ship.techTree.push('research_l1');
 assert.equal(basics.craft.craft('kaltsit_drone','player','player'),true);
-assert.equal(b.production.weapon,0);assert.equal(b.production.utility,0);
-b.production.weapon=2;
+assert.equal(b.production.quota,0);
+b.production.quota=2;
 assert.equal(basics.craft.craft('gummy_honey_candy','player','player'),true);
 assert.equal(basics.craft.craft('frostnova_spicy_candy','player','player'),true);
-assert.equal(b.production.weapon,0);
+assert.equal(b.production.quota,0);
 writes=0;
 const events = [];
 eventBus.on('tech_unlock', ({nodeId}) => {
@@ -89,7 +89,7 @@ assert.equal(craft.craft('cover','player','player'), false);
 assert.equal(craft.canCraft('yuandeng','player'), false);
 assert.equal(tech.install('research_l1').ok, true);
 assert.equal(items.countTotal('cover'), 1);
-assert.equal(tech.balance, 2);
+assert.equal(tech.balance, 4);
 assert.equal(tech.install('research_l2').ok, false);
 assert.equal(tech.inspect(SHIP_TECH.find(n=>n.id==='research_l2')).relayLocked,true);
 assert.equal(items.countTotal('yuandeng'), 0);
@@ -125,7 +125,7 @@ assert.equal(craft.inspect('gummy_honey_candy').perBatch,1);
 assert.equal(craft.inspect('frostnova_spicy_candy').perBatch,1);
 assert.equal(tech.install('research_l5').ok,false);
 for(let j=10;j<50;j++)assert.equal(connectRelay(s,'0,'+j,()=>true),true);
-assert.equal(dailyWeaponLimit(s.production),149);
+assert.equal(dailyRelayQuota(s.production),149);
 assert.equal(s.production.issued,issued);
 assert.equal(tech.install('research_l3').ok,true);
 assert.equal(craft.inspect('washing_machine').perBatch,2);
@@ -178,7 +178,7 @@ assert.equal(applyShipDamage(s,400),42);
 assert.equal(s.ship.hp,1158);
 settleShipDay(s);
 assert.equal(s.ship.shield,0);
-assert.equal(tech.balance,2);
+assert.equal(tech.balance,4);
 s.ship.fuel = 1;
 reviveShip(s);
 assert.equal(s.ship.fuel,90);
@@ -186,6 +186,7 @@ assert.equal(s.ship.hp,1200);
 
 // 整批支付、材料不足、满包、制造后存档错误，以及多产出按件扣款。
 for(const id of ['iron_grain','raw_rock','wood','device'])items.addItem('ship',id,100);
+s.production.quota=2;
 const before = JSON.stringify(s);
 for(const n of [0,-1,1.1,NaN,Infinity,3]) assert.equal(craft.craft('yuandeng','player','player',n),false);
 assert.equal(JSON.stringify(s),before);
@@ -224,7 +225,7 @@ try {
   assert.equal(events.length,installedCount);
 } finally { blocked = false; console.error=oldError; }
 const output = recipes.recipes.find(r=>r.id==='yuandeng').output;
-s.production.utility=4;
+s.production.quota=4;
 output.count=2;
 assert.equal(craft.inspect('yuandeng').max,1);
 assert.equal(craft.craft('yuandeng','player','player',2),false);
@@ -233,7 +234,7 @@ output.count=1;
 assert.equal(items.countTotal('yuandeng'),2);
 assert.equal(items.countTotal('cover'),1);
 assert.equal(tech.balance,0);
-assert.ok(craft.inspect('yuandeng').reasons.includes('功能配额不足'));
+assert.ok(craft.inspect('yuandeng').reasons.includes('制造配额不足'));
 assert.equal(print.choose('cover'),false);
 assert.equal(craft.craft('cover','player','player'),false);
 assert.equal(craft.craft('yuandeng','player','player'),false);
@@ -245,14 +246,15 @@ const day2=fixture(SaveSystem.load());
 day2.s.meta.day++;
 settleShipDay(day2.s);settleShipDay(day2.s);
 assert.equal(day2.s.ship.shield,350);
-assert.equal(day2.tech.balance,config.utilityPerDay);
+assert.equal(day2.tech.balance, dailyRelayQuota(day2.s.production)+config.quotaPerDay);
+assert.equal(day2.s.production.issued,151);
 for(const id of ['iron_grain','device'])day2.items.addItem('ship',id,100);
 assert.equal(day2.craft.craft('yuandeng','player','player'),true);
 assert.equal(day2.items.countTotal('yuandeng'),3);
-assert.equal(day2.tech.balance,0);
+assert.equal(day2.tech.balance,149);
 const back=fixture(SaveSystem.load());
 settleShipDay(back.s);
-assert.equal(back.tech.balance,0);
+assert.equal(back.tech.balance,149);
 assert.equal(back.tech.install('cargo').ok,false);
 assert.equal(back.s.inventories.ship.length,10);
 assert.equal(back.s.ship.maxHp,1200);
@@ -263,7 +265,7 @@ for (let i=0;i<2;i++) {
   back.s.meta.day++;
   settleShipDay(back.s);
 }
-assert.equal(back.tech.balance,4);
+assert.equal(back.tech.balance,451);
 
 // 有偿印刷只扣材料，转盘损坏赠礼不扣配额，零配额仍可印刷。
 const order = back.print;
@@ -274,15 +276,15 @@ assert.equal(order.pay(),'invalid');
 assert.equal(order.breakWheel(),'leave');
 order.quantity=1;
 assert.equal(order.pay(),'ok');
-assert.equal(back.tech.balance,4);
+assert.equal(back.tech.balance,451);
 assert.equal(back.items.countTotal('cover'),1);
-back.s.production.utility=0;back.s.production.weapon=0;
+back.s.production.quota=0;
 assert.equal(order.choose('yuandeng'),true);
 order.quantity=1;order.prices=[{itemId:'berry',unit:1}];
 assert.equal(order.breakWheel(),'broken');
 assert.equal(order.breakWheel(),'broken');
 assert.equal(back.tech.balance,0);
-assert.equal(back.s.production.weapon,0);
+assert.equal(back.s.production.quota,0);
 assert.equal(back.items.countTotal('yuandeng'),5);
 
 const normal=fixture();
@@ -307,7 +309,29 @@ settleShipDay(restored);
 assert.equal(restored.ship.hp,144);
 assert.equal(restored.ship.shield,67);
 assert.deepEqual(restored.ship.techTree,[]);
-assert.deepEqual(restored.production,{utility:0,settledDay:23,weapon:2,issued:2,relays:[]});
+assert.deepEqual(restored.production,{quota:2,settledDay:23,issued:2,relays:[]});
+// Two legacy balances merge exactly once, preserving zero, relay history and settlement day.
+const migratedQuota=createNewSession(14);
+migratedQuota.meta.day=6;
+migratedQuota.production={weapon:7,utility:3,settledDay:6,issued:5,relays:['1,2'],relayRewards:{'1,2':{day:5,quota:3}}};
+SaveSystem.sanitize(migratedQuota);
+assert.deepEqual(migratedQuota.production,{quota:10,settledDay:6,issued:5,relays:['1,2'],relayRewards:{'1,2':{day:5,quota:3}}});
+settleShipDay(migratedQuota);SaveSystem.sanitize(migratedQuota);
+assert.equal(migratedQuota.production.quota,10);
+migratedQuota.production.quota=0;
+SaveSystem.sanitize(migratedQuota);settleShipDay(migratedQuota);
+assert.equal(migratedQuota.production.quota,0);
+migratedQuota.meta.day=7;settleShipDay(migratedQuota);settleShipDay(migratedQuota);
+assert.equal(migratedQuota.production.quota,5);
+// Costs formerly paid by either wallet now compete for the same remaining points.
+const pooled=fixture();pooled.s.ship.techTree.push('research_l1','research_l2','research_l3');
+fund(pooled);pooled.items.addItem('ship','sugar',10);pooled.s.production.quota=3;
+assert.equal(pooled.craft.craft('yuandeng','player','player'),true);
+assert.equal(pooled.s.production.quota,1);
+assert.equal(pooled.craft.craft('ifrit_residual_flame','player','player'),true);
+assert.equal(pooled.s.production.quota,0);
+assert.equal(pooled.craft.craft('yuandeng','player','player'),false);
+assert.equal(pooled.craft.craft('ifrit_residual_flame','player','player'),false);
 assert.equal(fixture().s.inventories.ship.length,8);
 assert.deepEqual(fixture().tech.installed,[]);
 
@@ -344,7 +368,7 @@ for(const n of SHIP_TECH){
 for(const node of SHIP_TECH){
  const f=fixture(),i=f.tech.inspect(node);
  fund(f);if(node.requires)f.s.ship.techTree.push(node.requires);
- const required=[0,10,30,50,50][i.tier-1];
+ const required=[0,5,15,30,30][i.tier-1];
  assert.equal(i.requiredRelays,required,node.id);
  if(required){
   for(let j=0;j<required-1;j++)connectRelay(f.s,'0,'+j,()=>true);
@@ -353,10 +377,10 @@ for(const node of SHIP_TECH){
   assert.deepEqual(f.s,before);
   connectRelay(f.s,'0,'+(required-1),()=>true);
  }
- const nodes=f.s.production.relays.slice(),quota=f.s.production.weapon;
+ const nodes=f.s.production.relays.slice(),quota=f.s.production.quota,gain=f.tech.inspect(node).quotaGain;
  assert.equal(f.tech.install(node.id).ok,true,node.id);
  assert.deepEqual(f.s.production.relays,nodes);
- assert.equal(f.s.production.weapon,quota);
+ assert.equal(f.s.production.quota,quota+gain);
  const old=fixture();old.s.ship.techTree.push(node.id);
  const state=old.tech.inspect(node);
  assert.equal(state.installed,true);
@@ -367,7 +391,7 @@ for(const branch of SHIP_TECH_BRANCHES){
  const branchNodes=shipTechBranch(branch);
  assert.equal(branchNodes.length,branch==='制造研发'?5:4,branch);
  const b=fixture(),p0=structuredClone(b.s.player);
- for(let j=0;j<50;j++)connectRelay(b.s,'0,'+j,()=>true);
+ for(let j=0;j<30;j++)connectRelay(b.s,'0,'+j,()=>true);
  for(const n of branchNodes){
   for(const c of n.cost)b.items.addItem('ship',c.itemId,c.count);
   assert.equal(b.tech.install(n.id).ok,true,branch+' '+n.id);
@@ -393,7 +417,7 @@ assert.equal(route.length,5);
 for(let level=0;level<=5;level++){
  if(level){
    for(const c of route[level-1].cost)research.items.addItem('ship',c.itemId,500);
-   for(let j=research.s.production.relays.length;j<[0,10,30,50,50][level-1];j++)connectRelay(research.s,'0,'+j,()=>true);
+   for(let j=research.s.production.relays.length;j<[0,5,15,30,30][level-1];j++)connectRelay(research.s,'0,'+j,()=>true);
    assert.equal(research.tech.install(route[level-1].id).ok,true);
  }
  for(let grade=0;grade<=5;grade++)for(const recipe of expected[grade]){
@@ -404,7 +428,7 @@ for(let level=0;level<=5;level++){
  }
 }
 assert.deepEqual(route[3].recipes,[]);assert.deepEqual(route[4].recipes,[]);
-research.s.production.utility=0;research.s.production.weapon=0;
+research.s.production.quota=0;
 research.items.addItem('ship','wood',10);
 for(const id of ['washing_machine','yusheng_mengmengxiang','monster_cat']){
  assert.equal(research.items.addItem('player',id,1),true);
@@ -417,7 +441,7 @@ for(const id of ['washing_machine','yusheng_mengmengxiang','monster_cat']){
  assert.equal(research.print.pay(),id==='monster_cat'?'reward':'ok');
  assert.equal(research.items.accessibleCount(id),qty+1);
  assert.equal(research.items.accessibleCount('wood'),wood-1);
- assert.equal(research.s.production.weapon,0);assert.equal(research.s.production.utility,0);
+ assert.equal(research.s.production.quota,0);
 }
 // L4/L5 are currently empty, but the same production gate uses the actual configured grade.
 assert.equal(research.craft.printPermit('zuzong').prohibited,true);
@@ -427,7 +451,7 @@ assert.equal(research.craft.printPermit('cover').limit,0);
 // New run, no research, no repaired relays, no quota: copied reward items
 // are independent of the actual manufacturing progression.
 const earlyPrint=fixture();
-earlyPrint.s.production.utility=0;earlyPrint.s.production.weapon=0;
+earlyPrint.s.production.quota=0;
 earlyPrint.items.addItem('player','wood',12);
 for(const id of ['washing_machine','yusheng_mengmengxiang','monster_cat']){
  assert.equal(earlyPrint.craft.inspect(id).locked,true);
@@ -441,12 +465,12 @@ for(const id of ['washing_machine','yusheng_mengmengxiang','monster_cat']){
 }
 assert.equal(earlyPrint.s.ship.techTree.length,0);
 assert.equal(earlyPrint.s.production.relays.length,0);
-assert.equal(earlyPrint.s.production.weapon,0);assert.equal(earlyPrint.s.production.utility,0);
+assert.equal(earlyPrint.s.production.quota,0);
 assert.equal(earlyPrint.print.choose('monster_cat'),true);
 earlyPrint.print.quantity=1;earlyPrint.print.prices=[{itemId:'berry',unit:1}];
 assert.equal(earlyPrint.print.breakWheel(),'broken');
 assert.equal(earlyPrint.items.accessibleCount('monster_cat'),3);
-assert.equal(earlyPrint.s.production.weapon,0);
+assert.equal(earlyPrint.s.production.quota,0);
 console.log('PASS L0 defaults / five serial research nodes / L4 and L5 reserved / print parity / legacy migration');
 console.log('PASS ship-tech: progression upgrades, localized support, fixed damage, relay gates, late scaling, save/rollback, crafting/printing, day transitions, legacy saves, 3D modules');
 `;

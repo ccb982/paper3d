@@ -145,3 +145,31 @@ export function getSquatStanceIntent(w: World): SquatStanceIntent | null {
 export function resetSquatStanceIntent(w: World): void {
   byWorld.delete(w);
 }
+
+
+export interface JumpHome {
+  midX: number;
+  midZ: number;
+  fwdX: number;
+  fwdZ: number;
+}
+
+const _jumpHome = new WeakMap<World, JumpHome>();
+
+export function ensureJumpHome(w: World): JumpHome {
+  let h = _jumpHome.get(w);
+  if (!h) {
+    const f = readSquatStanceFrame(w);
+    h = { midX: f.midX, midZ: f.midZ, fwdX: f.fwdX, fwdZ: f.fwdZ };
+    _jumpHome.set(w, h);
+  }
+  return h;
+}
+
+export function getJumpHome(w: World): JumpHome | null {
+  return _jumpHome.get(w) ?? null;
+}
+
+export function resetJumpHome(w: World): void {
+  _jumpHome.delete(w);
+}

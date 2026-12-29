@@ -8,6 +8,7 @@
 .ecology .eco-output {background:radial-gradient(ellipse,#164449,#0a1b27 72%);padding:24px 6%;text-align:center;white-space:nowrap}
 .ecology .eco-output strong {display:block;font:bold 40px/1.45 Consolas,monospace}
 .ecology .eco-output span,.ecology strong small,.ecology h3 span {font-size:13px;color:#7ce7ce;font-weight:500}
+.ecology .eco-output span {display:block;white-space:normal}
 .ecology svg {width:39%;color:#75efcb}
 .ecology section {padding:6px 6% 16px}
 .ecology h3 {font-size:18px;margin:16px 0 12px}

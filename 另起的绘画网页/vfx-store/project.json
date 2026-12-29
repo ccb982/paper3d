@@ -2977,7 +2977,7 @@
     },
     {
       "id": "support-zone",
-      "name": "据点支援 · 流金光雾",
+      "name": "据点支援 · 流金领域",
       "tracks": [
         {
           "id": "support-zone-mist",
@@ -2990,7 +2990,8 @@
           "angle": 0,
           "muted": false,
           "overrides": {
-            "ringMotion": "field",
+            "ringMotion": "field-volume",
+            "fieldHeight": 0.26,
             "color": "#ffe3a3",
             "shape": 1,
             "width": 0.88,

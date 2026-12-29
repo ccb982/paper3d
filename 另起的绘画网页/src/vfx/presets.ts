@@ -59,7 +59,9 @@ export interface Look {
   /** 粒子发射模式：默认迸射，ember 为持续上升的余烬。 */
   particleMotion?: 'burst' | 'ember'
   /** 同一环形单体：冲击扩散或固定半径的云雾能量场。 */
-  ringMotion?: 'burst' | 'field'
+  ringMotion?: 'burst' | 'field' | 'field-volume'
+  /** 立体领域沿平面法向的高度，单位为领域半径。 */
+  fieldHeight?: number
   /** 烟雾光学密度倍率，旧单体默认 1。 */
   smokeDensity?: number
   /** 可选烟羽升程（单体局部坐标），省略为原有烟团运动。 */
@@ -448,7 +450,8 @@ export function parseProject(raw: string): Project {
     if (full) check(Object.keys(defaults).every(k => Object.prototype.hasOwnProperty.call(look,k)))
     for (const [key,v] of Object.entries(look)) {
       if(key==='liveFtx'){ check(typeof v==='boolean'); continue }
-      if(key==='ringMotion'){check(kind==='ring' && (v==='burst'||v==='field'));continue}
+      if(key==='ringMotion'){check(kind==='ring' && (v==='burst'||v==='field'||v==='field-volume'));continue}
+      if(key==='fieldHeight'){check(kind==='ring' && finite(v,0,.6));continue}
       if(key==='particleMotion'){check(kind==='spark' && (v==='burst'||v==='ember'));continue}
       if(key==='smokeDensity'||key==='smokeRise'){check(kind==='smoke' && finite(v,0,3));continue}
       if(key==='glow'||key==='shards'){ check(isEnergyKind(kind) && finite(v,0,1)); continue }

@@ -40,10 +40,15 @@ export function particleCount(r:Resolved, lite:boolean) {
 export function segments(kind: Resolved['kind'],lite:boolean) {
   return kind==='ribbon' ? (lite?36:72) : kind==='ring' ? (lite?64:112) : 1
 }
+/** Same connected annulus + vertical curtain topology on all renderers. */
+export function ringRadialSegments(row:Resolved):number {
+  return row.kind==='ring'?(row.look.ringMotion==='field-volume'?4:row.look.ringMotion==='field'?3:1):1
+}
 function compatible(a:Entry,b:Entry) {
   return a.row.kind!=='outline' && b.row.kind!=='outline'
     && !a.row.look.stencil && !b.row.look.stencil
     && (a.row.kind===b.row.kind || (isBeamKind(a.row.kind) && isBeamKind(b.row.kind)) || (isMagicKind(a.row.kind) && isMagicKind(b.row.kind)))
+    && ringRadialSegments(a.row)===ringRadialSegments(b.row)
     && a.imageKey===b.imageKey && a.row.look.blend===b.row.look.blend && a.instances===b.instances
 }
 /** 反选只改变模板测试值，模板写入的轮廓由图层和变换决定。 */
@@ -101,7 +106,8 @@ function envelope(r:Resolved, count:number) {
       return sx*sy
     }
     case 'decal': return 4*(.24+.76*s)
-    case 'ring': return Math.PI*(r.look.ringMotion==='field'?1-(1-(.12+.12*w))**2:1.12**2-.53**2)*(.18+.82*s)
+    case 'ring': return Math.PI*(r.look.ringMotion==='field'||r.look.ringMotion==='field-volume'?1-(1-(.12+.12*w))**2:1.12**2-.53**2)*(.18+.82*s)
+      +(r.look.ringMotion==='field-volume'?2*Math.PI*(r.look.fieldHeight??.24):0)
     case 'ribbon': {
       const angle = 1.2+2.45*s, half = .14+.29*w
       // 窄带两个三角形的底边不超过 2h，中心线弧长加两侧法线转动余量。
@@ -239,7 +245,7 @@ export function planBudget(rows:Resolved[],lite:boolean,resources:Resources):Pla
       imageKey:l.texture?textureKey(l):'',
       paletteKey:l.texture&&l.liveFtx?paletteKey(l):undefined,
       area:envelope(row,instances)*scale,maskArea:2*(stencil?.area??0)*scale,
-      triangles:row.kind==='outline'?Math.max(1,(row.outline?.outline.length??3)-2):2*instances*segments(row.kind,lite)*(row.kind==='ring'&&row.look.ringMotion==='field'?3:1),
+      triangles:row.kind==='outline'?Math.max(1,(row.outline?.outline.length??3)-2):2*instances*segments(row.kind,lite)*ringRadialSegments(row),
       maskTriangles:2*(stencil?.triangles??0),
       reads:(l.texture?(l.liveFtx?2:1):0)+((l.cloud>0||(!l.texture&&(l.fractal??0)>0))?(lite?1:2)*(row.kind==='smoke'&&!l.texture&&l.cloud>0?2:1):0),
       volume:row.kind==='volume-flame'?(lite?FIRE_STEPS.lite:FIRE_STEPS.full):0,

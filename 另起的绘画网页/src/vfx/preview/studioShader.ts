@@ -101,6 +101,7 @@ void main() {
   float seed=aTime.w;
   vec2 p=uv*2.-1.;
   vec2 q=p;
+  float fieldLift=0.;
   vUv=uv;
   vBase=vec2(0.);
   vOutline=vec2(0.);
@@ -130,8 +131,13 @@ void main() {
     if(!uFtx&&aRig2.w>.5){
       // Fixed outer radius 1: this is a soft area of energy, not a drawn line.
       float inner=1.-(.12+.12*w);
-      q=vec2(cos(a),sin(a)*(.18+.82*shape))*mix(inner,1.,uv.y);
-      vOutline.x=1.;
+      bool volume=aRig2.w>1.5;
+      float ringV=volume?min(1.,uv.y*2.):uv.y;
+      q=vec2(cos(a),sin(a)*(.18+.82*shape))*mix(inner,1.,ringV);
+      // Joined geometry: first half is the annulus, second half rises along
+      // the local surface normal at the same outer radius. No extra pass.
+      if(volume)fieldLift=max(0.,uv.y*2.-1.)*aRig2.x*(.86+.14*sin(a*5.+seed*TAU));
+      vOutline.x=volume?2.:1.;
       vOutline.y=float(aPowerWarp.z>=1.);
     }else q=vec2(cos(a),sin(a)*(.18+.82*shape))*(.53+.59*uv.y)*radius;
   } else if(uKind==2 || uKind==3) {
@@ -312,6 +318,7 @@ void main() {
     q=formVertex(p,t,shape,w,seed,uFtx?float(gl_InstanceID % uParticles):aRig.w);
   }
   q=mat2(aPose.z,aPose.w,-aPose.w,aPose.z)*q+aPose.xy;
+  q.y+=fieldLift*length(aPose.zw); // in the editor project the normal into the preview plane
   if(uClock<aTime.x || uClock>=aTime.y) q=aPose.xy;
   gl_Position=projectionMatrix*modelViewMatrix*vec4(q,0.,1.);
 }
@@ -395,7 +402,17 @@ void main(){
   vec2 p=uv0*2.-1.;
   // Coordinate transforms reuse one shared texture: stretch along each effect's local motion.
   vec2 cuv=uv0*vec2(.82,.43)+vec2(-t*.28,.035*t);
-  if(uKind==1 && vStyle.w>0.) cuv=vec2(cos(uv0.x*TAU),sin(uv0.x*TAU))*(.34+.16*uv0.y)+t*.13;
+  if(uKind==1 && vStyle.w>0.) {
+    float bandY=vOutline.x>1.5?min(1.,uv0.y*2.):uv0.y;
+    vec2 around=vec2(cos(uv0.x*TAU),sin(uv0.x*TAU));
+    cuv=around*(.34+.16*bandY)+t*.13;
+    if(vOutline.x>1.5&&uv0.y>.5){
+      // The shared live cloud becomes long rising filaments. Mirror-period
+      // sampling below makes a full two-unit scroll seamless at loop wrap.
+      float h=uv0.y*2.-1.;
+      cuv=around*.68+vec2(.18*sin(TAU*t),h*.56-2.*t);
+    }
+  }
   if(uKind==2) cuv=uv0*vec2(.34,.20)+vec2(-t*.22,.05*t);
   if(uKind==4) cuv=turn(.26*t)*(uv0-.5)*.74+.5;
   if(uKind==5) cuv=uv0*.73+vec2(-.09*t,.035*t);
@@ -474,12 +491,21 @@ void main(){
   if(uKind==1 && vOutline.x>.5){
     // Soft flowing cloud band, no line, glyph, or extra noise generator. The
     // transparent outer edge is precisely the authored unit radius.
-    float radial=uv0.y;
+    bool curtain=vOutline.x>1.5&&uv0.y>.5;
+    float radial=vOutline.x>1.5?min(1.,uv0.y*2.):uv0.y;
     float edge=smoothstep(0.,.40,radial)*(1.-smoothstep(.78,1.,radial));
     float pattern=mix(.72,.40+1.05*smoothstep(.18,.82,n),materialStrength);
     float swell=.82+.18*sin(TAU*(uv0.x*5.-t)+ghostPhase);
     float visibility=vOutline.y>.5?1.:smoothstep(0.,.07,t)*(1.-smoothstep(.92,1.,t));
     float alphaField=edge*pattern*swell*visibility*vColor.a;
+    if(curtain){
+      float h=uv0.y*2.-1.;
+      float plume=smoothstep(.17,.88,n);
+      float fade=smoothstep(0.,.15,h)*(1.-smoothstep(.15,1.,h));
+      // Soft, irregular mist rather than a solid glowing fence.
+      float filaments=mix(.24,.14+.86*plume,materialStrength);
+      alphaField=fade*filaments*swell*visibility*vColor.a*.78;
+    }
     vec3 tint=mix(ink,vec3(1.),.14+.25*material);
     gl_FragColor=vec4(tint*vPower,clamp(alphaField,0.,1.));
     return;

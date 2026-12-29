@@ -31,7 +31,7 @@ export interface DamageOptions {
 
 /** 伤害结算结果 */
 export interface DamageResult {
-  /** 最终伤害（0 = 被闪避/格挡免疫/未破防） */
+  /** 最终伤害（有效命中保底 1；0 = 闪避/完全格挡/无伤害） */
   final: number;
   /** 是否暴击 */
   crit: boolean;
@@ -110,9 +110,9 @@ const PIPELINE: DamageModifier[] = [
   modifierCrit,
 ];
 
-/** ★ 归一化：负数/零 → 0；正数 → 至少 1 的整数 */
-function normalize(raw: number): number {
-  return raw > 0 ? Math.max(1, Math.round(raw)) : 0;
+/** ★ 统一伤害下限（实体与蜂群代理共用）：有效伤害即使未破防也至少 1。 */
+export function finalizeDamage(raw: number, validHit: boolean): number {
+  return validHit && Number.isFinite(raw) ? Math.max(1, Math.round(raw)) : 0;
 }
 
 /** ★ 结算：base → modifiers 链 → 结果（不修改实体状态，纯计算；final 恒 ≥ 0） */
@@ -138,7 +138,9 @@ export function resolveDamage(
     m(ctx);
     if (ctx.dodged || ctx.damage <= 0) break; // 闪避/归零 → 中断后续
   }
-  return { final: normalize(ctx.damage), crit: ctx.crit, dodged: ctx.dodged, blocked: ctx.blocked };
+  // 闪避和完全格挡是真正的免伤，不受保底规则影响。
+  const validHit = base > 0 && !ctx.dodged && !(ctx.blocked && target.blockMult <= 0);
+  return { final: finalizeDamage(ctx.damage, validHit), crit: ctx.crit, dodged: ctx.dodged, blocked: ctx.blocked };
 }
 
 /** ★ 命中入口：结算 → 应用（未闪避且伤害>0 才扣血）→ 统一发 damage 事件 */

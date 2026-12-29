@@ -3,7 +3,7 @@ import { build } from 'esbuild';
 const code = String.raw`
 import assert from 'node:assert/strict';
 import { createNewSession } from './src/core/Session';
-import { dailyWeaponLimit, connectRelay, relayRepairsOnDay, relayWeaponBonus, nextRelayWeaponBonus } from './src/core/Production';
+import { dailyRelayQuota, connectRelay, relayRepairsOnDay, relayQuotaBonus, nextRelayQuotaBonus } from './src/core/Production';
 import { SaveSystem } from './src/core/SaveSystem';
 import { settleShipDay } from './src/systems/ship/ShipTech';
 import { RelayRepair, RELAY, relayRaidPlan } from './src/systems/world/RelayRepair';
@@ -17,7 +17,7 @@ import { RasterMap } from './src/services/map/RasterMap';
 import { PassTable } from './src/systems/swarm/nav/PassTable';
 import { WorldSpawner } from './src/systems/spawn/WorldSpawner';
 import { ENEMY_ROSTER } from './src/config/enemyRoster';
-import quota from './src/config/weaponQuota.json';
+import quota from './src/config/manufactureQuota.json';
 import { enemyStats, computeDifficulty, relayRosterWeight, DEFAULT_DIFFICULTY } from './src/systems/difficulty';
 import { SwarmLedger } from './src/systems/swarm/SwarmLedger';
 import { pickDef } from './src/systems/spawn/MobPick';
@@ -26,7 +26,7 @@ let record;
 globalThis.localStorage = { getItem:()=>record, setItem:(k,v)=>{record=v;} };
 const session = createNewSession(777);
 const ledger = session.production;
-assert.equal(ledger.weapon,quota.dailyBase);
+assert.equal(ledger.quota,quota.dailyBase);
 const item = new ItemManager(session,{baseAvailable:true});
 const craft = new CraftingManager(session,item,next=>SaveSystem.save(next));
 const printer = new PrintingOrder(session,item);
@@ -34,11 +34,11 @@ for(const id of ['iron_grain','raw_rock','device','wood']) item.addItem('ship',i
 assert.equal(craft.inspect('washing_machine').locked,true);
 // Isolate quota transactions from the new tech/relay gates under an already researched fixture.
 session.ship.techTree.push('research_l1','research_l2','research_l3');
-ledger.weapon+=2; // carried balance from a previous day
+ledger.quota+=2; // carried balance from a previous day
 assert.equal(craft.inspect('washing_machine').max,2);
 assert.equal(craft.craft('washing_machine','player','player',quota.dailyBase+1),false);
 assert.equal(craft.craft('washing_machine','player','player'),true);
-assert.equal(ledger.weapon,quota.dailyBase);
+assert.equal(ledger.quota,quota.dailyBase);
 const failCraft = new CraftingManager(session,item,()=>false);
 const backup = structuredClone(session);
 assert.equal(failCraft.craft('hair_dryer','player','player'),false);
@@ -46,19 +46,19 @@ assert.deepEqual(session,backup);
 assert.equal(printer.choose('washing_machine'),true); // L3允许
 printer.prices=[{itemId:'wood',unit:1}]; printer.quantity=1;
 assert.equal(printer.pay(),'ok');
-assert.equal(ledger.weapon,quota.dailyBase);
-ledger.weapon=0;
+assert.equal(ledger.quota,quota.dailyBase);
+ledger.quota=0;
 assert.equal(craft.inspect('hair_dryer').max,0);
 assert.equal(craft.inspect('kaltsit_drone').perBatch,0);
-assert.ok(craft.inspect('ifrit_residual_flame').reasons.includes('武器配额不足'));
+assert.ok(craft.inspect('ifrit_residual_flame').reasons.includes('制造配额不足'));
 assert.equal(printer.canPrint('washing_machine'),true);
 assert.equal(printer.choose('washing_machine'),true);
 printer.quantity=1;printer.prices=[{itemId:'wood',unit:1}];
-assert.equal(printer.pay(),'ok');assert.equal(ledger.weapon,0);
+assert.equal(printer.pay(),'ok');assert.equal(ledger.quota,0);
 assert.equal(craft.printPermit('zuzong').limit,0); // 无已定义等级
 assert.equal(craft.printPermit('cover').limit,0);
-settleShipDay(session);assert.equal(ledger.weapon,0);
-assert.equal(SaveSystem.load().production.weapon,0);
+settleShipDay(session);assert.equal(ledger.quota,0);
+assert.equal(SaveSystem.load().production.quota,0);
 
 const ground = {getChunkData:()=>({}),tileDefAt:()=>({genRole:'ground'}),surfaceHeightAt:()=>0,isWalkable:()=>true};
 const node = locateRelay(ground,777,-8,12);
@@ -89,7 +89,7 @@ for (const why of ['cancel','death','distance','exit']) {
   assert.equal(job.elapsed,0);
   assert.deepEqual(ledger.relays,[]);
   assert.equal(node.online,false);
-  assert.equal(dailyWeaponLimit(ledger),quota.dailyBase);
+  assert.equal(dailyRelayQuota(ledger),quota.dailyBase);
   assert.deepEqual(waves,[0,1,2]);waves=[];
 }
 assert.equal(cleared,4);
@@ -106,42 +106,42 @@ assert.equal(new RelayRepair(mid,{}).elapsed,0);
 advance(job,RELAY.seconds/2);
 assert.equal(node.online,true);assert.equal(job.busy,false);
 assert.equal(job.start({...node,online:false},pos),false);
-assert.equal(ledger.weapon,0);
+assert.equal(ledger.quota,0);
 const fresh = SaveSystem.load();
 assert.deepEqual(fresh.production.relays,[node.id]);
 assert.equal(connectRelay(fresh,node.id,()=>true),false);
-settleShipDay(fresh);assert.equal(fresh.production.weapon,0);
+settleShipDay(fresh);assert.equal(fresh.production.quota,0);
 fresh.meta.day++;settleShipDay(fresh);settleShipDay(fresh);
-assert.equal(fresh.production.weapon,quota.dailyBase+quota.perRelay);
-assert.equal(fresh.production.issued,quota.dailyBase+quota.perRelay);
+assert.equal(fresh.production.quota,quota.dailyBase+quota.perRelay+2);
+assert.equal(fresh.production.issued,quota.dailyBase+quota.perRelay+2);
 assert.equal(connectRelay(fresh,'4,-9',()=>true),true);
 fresh.meta.day++;settleShipDay(fresh);
-assert.equal(fresh.production.weapon,2*quota.dailyBase+3*quota.perRelay);
+assert.equal(fresh.production.quota,2*quota.dailyBase+3*quota.perRelay+4);
 const map=new RelayField(fresh,ground);map.scan(1,pos,{x:0,z:0});
 assert.equal(map.nodes.find(n=>n.id===node.id)?.online,true);
 const legacy = createNewSession(765);
 legacy.production={utility:4,settledDay:1};legacy.meta.day=90;
 SaveSystem.sanitize(legacy);settleShipDay(legacy);SaveSystem.sanitize(legacy);
-assert.equal(legacy.production.weapon,quota.dailyBase);
-assert.equal(legacy.production.utility,4);
+assert.equal(legacy.production.quota,quota.dailyBase+4);
+assert.ok(!("weapon" in legacy.production)&&!("utility" in legacy.production));
 assert.equal(legacy.production.settledDay,90);
 
 // 同一天阶梯增产，并永久按每节点记录；失败与同日读档不能绕开。
 const stepped=createNewSession(999);
-const beforeIssue=stepped.production.weapon;
+const beforeIssue=stepped.production.quota;
 for(const [i,value] of [1,2,3,3,3].entries()){
   const key='8,'+i;
-  assert.equal(nextRelayWeaponBonus(stepped.production,stepped.meta.day),value);
+  assert.equal(nextRelayQuotaBonus(stepped.production,stepped.meta.day),value);
   assert.equal(connectRelay(stepped,key,()=>false),false);
   assert.equal(relayRepairsOnDay(stepped.production,stepped.meta.day),i);
   assert.equal(connectRelay(stepped,key,()=>true),true);
-  assert.equal(relayWeaponBonus(stepped.production,key),value);
+  assert.equal(relayQuotaBonus(stepped.production,key),value);
 }
-assert.equal(stepped.production.weapon,beforeIssue);
-assert.equal(dailyWeaponLimit(stepped.production),quota.dailyBase+12);
+assert.equal(stepped.production.quota,beforeIssue);
+assert.equal(dailyRelayQuota(stepped.production),quota.dailyBase+12);
 const sameDay=structuredClone(stepped);SaveSystem.sanitize(sameDay);
 assert.equal(relayRepairsOnDay(sameDay.production,sameDay.meta.day),5);
-assert.equal(nextRelayWeaponBonus(sameDay.production,sameDay.meta.day),3);
+assert.equal(nextRelayQuotaBonus(sameDay.production,sameDay.meta.day),3);
 const baseStats=enemyStats(null);
 const harder=enemyStats(null,0,3);
 assert.ok(Math.abs(harder.hpMul/baseStats.hpMul-1.6)<1e-8);
@@ -150,12 +150,12 @@ assert.ok(harder.hpFloor>baseStats.hpFloor&&harder.atkFloor>baseStats.atkFloor);
 sameDay.meta.day++;settleShipDay(sameDay);
 assert.equal(sameDay.production.issued,quota.dailyBase+12);
 assert.equal(relayRepairsOnDay(sameDay.production,sameDay.meta.day),0);
-assert.equal(nextRelayWeaponBonus(sameDay.production,sameDay.meta.day),1);
+assert.equal(nextRelayQuotaBonus(sameDay.production,sameDay.meta.day),1);
 assert.equal(connectRelay(sameDay,'9,1',()=>true),true);
-assert.equal(dailyWeaponLimit(sameDay.production),quota.dailyBase+13);
+assert.equal(dailyRelayQuota(sameDay.production),quota.dailyBase+13);
 assert.equal(sameDay.production.issued,quota.dailyBase+12);
 const migrated=createNewSession(1000);migrated.production.relays=['1,2','2,3'];SaveSystem.sanitize(migrated);
-assert.equal(dailyWeaponLimit(migrated.production),quota.dailyBase+2);
+assert.equal(dailyRelayQuota(migrated.production),quota.dailyBase+2);
 assert.equal(relayRepairsOnDay(migrated.production,migrated.meta.day),0);
 
 // 抽卡风险与当日维修量共同决定事件编成；下一天恢复基础风险，不继承额外压力。

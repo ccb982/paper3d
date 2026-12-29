@@ -1,6 +1,6 @@
 import { createEmptyGrid, type GameSession } from '../../core/Session';
 import { SaveSystem } from '../../core/SaveSystem';
-import { dailyWeaponLimit } from '../../core/Production';
+import { dailyRelayQuota } from '../../core/Production';
 import { eventBus } from '../../core/EventBus';
 import type { ItemManager } from '../inventory/ItemManager';
 import config from '../../config/shipTech.json';
@@ -20,7 +20,7 @@ export interface TechNode {
     shield?: number;
     cargoRows?: number;
     fuelMax?: number;
-    utility?: boolean | number;
+    quota?: boolean | number;
     allySupportRadius?: number;
     allySupportBonus?: number;
     allyScaling?: boolean;
@@ -58,28 +58,34 @@ for(const recipe of recipes.recipes){
 }
 export function recipeTech(id: string): TechNode | undefined { return byRecipe.get(id); }
 export function recipeResearchLevel(id:string):number {const n=recipeTech(id);return n?tiers.get(n.id)??0:0;}
-const utilityGain=(node:TechNode):number=>node.effect.utility===true?config.utilityPerDay:Number(node.effect.utility??0);
+const quotaGain=(node:TechNode):number=>node.effect.quota===true?config.quotaPerDay:Number(node.effect.quota??0);
 /** Old research payments remain valid, but the migrated route and old route never issue duplicate quota. */
 function researchDaily(ids:readonly string[]):number{
   let active=0, legacy=0;
   for(const n of config.nodes)if(n.branch===config.researchBranch&&ids.includes(n.id)){
-    if('retired' in n&&n.retired)legacy+=utilityGain(n);
-    else active+=utilityGain(n);
+    if('retired' in n&&n.retired)legacy+=quotaGain(n);
+    else active+=quotaGain(n);
   }
   return Math.max(active,legacy);
+}
+
+/** 研发日产量与中继共同汇入唯一制造配额池。保留历史已购买的收益但不重复发放。 */
+export function dailyResearchQuota(ids:readonly string[]):number {
+  return researchDaily(ids)+config.nodes.reduce((sum,node)=>sum+
+    (node.branch!==config.researchBranch&&ids.includes(node.id)?quotaGain(node):0),0);
+}
+export function dailyManufactureQuota(session:GameSession):number {
+  return dailyRelayQuota(session.production)+dailyResearchQuota(session.ship.techTree);
 }
 
 /** 仅在基地安全点结算。旧档当天不补发，跨落点和同日重读不会重新充能。 */
 export function settleShipDay(session: GameSession): void {
   const { ship, production, meta } = session;
   if (meta.day <= production.settledDay) return;
-  production.issued = dailyWeaponLimit(production);
-  production.weapon += production.issued;
-  production.utility += researchDaily(ship.techTree);
+  production.issued = dailyManufactureQuota(session);
+  production.quota += production.issued;
   for (const node of config.nodes) {
     if (!ship.techTree.includes(node.id)) continue;
-    // Retired purchases still grant their paid daily benefits, without new purchases.
-    if(node.branch!==config.researchBranch)production.utility += utilityGain(node);
     if (node.effect.shield) ship.shield = Math.max(ship.shield, node.effect.shield);
   }
   production.settledDay = meta.day;
@@ -89,11 +95,8 @@ export class ShipTech {
   constructor(private session: GameSession, private items: ItemManager) {}
 
   get installed(): readonly string[] { return this.session.ship.techTree; }
-  get balance(): number { return this.session.production.utility; }
-  get daily(): number { return config.utilityPerDay; }
-  get weapon(): number { return this.session.production.weapon; }
+  get balance(): number { return this.session.production.quota; }
   get relays(): number { return this.session.production.relays.length; }
-  get dailyWeapon(): number { return dailyWeaponLimit(this.session.production); }
   get support() { return shipAllySupport(this.installed); }
   get stats() {
     const { ship, inventories } = this.session;
@@ -130,7 +133,7 @@ export class ShipTech {
       : relayLocked ? '需维修配额节点 ' + this.relays + '/' + requiredRelays : missing ? '材料不足' : '';
     const unlocks = recipes.recipes.filter(r => node.recipes.includes(r.id));
     const cargoSlots = (node.effect.cargoRows ?? 0) * this.session.inventories.ship[0].length;
-    return { installed, parent, tier, locked, prereqLocked, relayLocked, requiredRelays, cost, missing, reason, unlocks, cargoSlots, utilityGain:node.branch===config.researchBranch?Math.max(0,researchDaily([...this.installed,node.id])-researchDaily(this.installed))|| (installed?utilityGain(node):0):utilityGain(node) };
+    return { installed, parent, tier, locked, prereqLocked, relayLocked, requiredRelays, cost, missing, reason, unlocks, cargoSlots, quotaGain:node.branch===config.researchBranch?Math.max(0,researchDaily([...this.installed,node.id])-researchDaily(this.installed))|| (installed?quotaGain(node):0):quotaGain(node) };
   }
 
   /** 支付、改装和存盘为一次提交。先保存候选舰体，成功后原位更新现有引用。 */
@@ -150,7 +153,7 @@ export class ShipTech {
       if (e.fuelMax) { next.fuelMax += e.fuelMax; next.fuel += e.fuelMax; }
       if (e.shield) next.shield = Math.max(next.shield, e.shield);
       if (e.cargoRows) inventories.ship.push(...createEmptyGrid(e.cargoRows, inventories.ship[0].length));
-      ledger.utility += node.branch===config.researchBranch?researchDaily(next.techTree)-researchDaily(ship.techTree):utilityGain(node);
+      ledger.quota += node.branch===config.researchBranch?researchDaily(next.techTree)-researchDaily(ship.techTree):quotaGain(node);
       if (!SaveSystem.save({ ...this.session, ship: next, production: ledger })) return null;
       Object.assign(ship, next);
       Object.assign(production, ledger);

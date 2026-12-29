@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import {CombatSystem} from './src/systems/combat/CombatSystem';
 import {BulletEntity} from './src/services/combat/BulletEntity';
 import {SwarmSystem} from './src/systems/swarm/SwarmSystem';
+import {applyDamage} from './src/services/combat/DamagePipeline';
 
 const em={
   create:({kind,x,y,z})=>({kind,position:{x,y,z},rigidBody:null}),
@@ -84,7 +85,32 @@ for(const change of [{camp:'ally'},{camp:'enemy'},{allyOnHit:'zuzong'}]){
   f.collide(hit);
   assert.deepEqual(neighbor.hits,[]);assert.ok(!f.effects.some(e=>e.burst));
 }
-console.log('Dawn: 100 + 120 direct, 120 splash, 5 m radius, 3 m height, defense, fatal hit, sweep, faction, bounce and reuse passed');
+// Valid hit floor is identical for materialized enemies and LOD proxies.
+{
+  const hit=actor(1,0,{defense:1000}),f=fixture([hit]),i=f.agent(1,2,{defense:1000});
+  f.collide(hit);
+  assert.deepEqual(hit.hits,[1,1]);
+  assert.equal(f.hp(i),999);
+  assert.deepEqual(f.numbers,[1]);
+  const attacker=actor(0,0,{camp:'player'});
+  const dodge=actor(1,0,{dodgeRate:1,defense:1000});
+  const block=actor(1,0,{blockRate:1,blockMult:0,defense:1000});
+  const partial=actor(1,0,{blockRate:1,blockMult:.5,defense:1000});
+  assert.equal(applyDamage(10,attacker,dodge).final,0);
+  assert.equal(applyDamage(10,attacker,block).final,0);
+  assert.equal(applyDamage(10,attacker,partial).final,1);
+  assert.equal(applyDamage(0,attacker,hit).final,0);
+  assert.deepEqual(dodge.hits,[]);assert.deepEqual(block.hits,[]);
+  const swarm=new SwarmSystem();
+  const j=swarm.spawn({mobIndex:0,x:0,y:0,z:0,scale:1,hp:100,maxHp:100,defense:1000,
+    attackPower:1,meleeDamage:1,meleeRange:1,tier:2,speed:2,aggro:10,wanderSpeed:1,
+    role:'ground',attackType:'melee'},true);
+  assert.equal(swarm.damageAgent(j,0),0);
+  assert.equal(swarm.damageAgent(j,5),1);
+  assert.equal(swarm.damageAgent(j,5,true),5);
+  assert.equal(swarm.pool.hp[j],94);
+}
+console.log('Dawn: direct, splash, radius, defense, floor, dodge, block, proxy, fatal hit, sweep, faction, bounce and reuse passed');
 `;
 const out=await build({stdin:{contents:code,loader:'ts',resolveDir:process.cwd()},loader:{'.wasm':'empty'},
   define:{'import.meta.env.DEV':'false'},bundle:true,platform:'node',format:'esm',write:false,logLevel:'error'});

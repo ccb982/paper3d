@@ -18,10 +18,10 @@ try {
   if(!icon)throw Error('No registered FTX icon');
   for(const id of ['sugar','berry','herb','iron_grain','ketone','device','wood','raw_rock','polyester'])m.itemManager.addItem('ship',id,100);
   m.itemManager.addItem('ship','raw_rock',100);
-  for(let i=0;i<29;i++)connectRelay(m.session,'0,'+i,s=>SaveSystem.save(s));
+  for(let i=0;i<14;i++)connectRelay(m.session,'0,'+i,s=>SaveSystem.save(s));
   m.session.ship.techTree.push('research_l1','research_l2');
   const locked=m.craftingManager.inspect('monster_cat').locked;
-  connectRelay(m.session,'0,29',s=>SaveSystem.save(s));
+  connectRelay(m.session,'0,14',s=>SaveSystem.save(s));
   m.techOverlay.show();
   return {locked,icon:[icon.width,icon.height]};
  });
@@ -30,7 +30,7 @@ try {
  assert.match(await page.$eval('article',e=>e.innerText),/魔爪小猫/);
  await page.click('.st-install');
  assert.match(await page.$eval('article',e=>e.innerText),/已安装/);
- const made=await page.evaluate(()=>{const m=window.__ppMode();m.session.production.weapon=5;return m.craftingManager.craft('monster_cat','ship','player',3);});
+ const made=await page.evaluate(()=>{const m=window.__ppMode();m.session.production.quota=5;return m.craftingManager.craft('monster_cat','ship','player',3);});
  assert.equal(made,true);
  await page.evaluate(()=>{window.__ppMode().techOverlay.dispose();window.__ppEnterWorld();});
  await page.waitForFunction(()=>!!window.__ppMode?.()?.ship,{timeout:120000});

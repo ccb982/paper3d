@@ -19,6 +19,7 @@ import { resetFootSensor } from './core/servo/footContact';   // ★ 回正力�
 import { measureJointLoads } from './core/servo/fullInverseDynamics';
 import { Viewer } from './render/viewer';
 import { SquatRuntime } from './core/squatRuntime';
+import { resetJumpHome } from './core/squatStance';
 import { supportCleanReset } from './core/servo/supportClean';
 import { resetRescueState } from './core/servo/rescue';
 import { WalkDisturbanceDirector } from './core/walkServo/walkDisturbance';
@@ -570,6 +571,8 @@ async function boot(): Promise<void> {
   };
   const originalSqdT = __ENV.SQD_T;
   const originalPreSquatTol = __ENV.SQC_PRE_SQUAT_TOL;
+  const originalPreSquatWidth = __ENV.SQC_PRE_SQUAT_WIDTH;
+  const originalPreSquatHome = __ENV.SQC_PRE_SQUAT_HOME;
   let sqdTOverriddenForJump = false;
   const restoreSqdT = (): void => {
     if (!sqdTOverriddenForJump) return;
@@ -578,6 +581,10 @@ async function boot(): Promise<void> {
     else __ENV.SQD_T = originalSqdT;
     if (originalPreSquatTol === undefined) delete __ENV.SQC_PRE_SQUAT_TOL;
     else __ENV.SQC_PRE_SQUAT_TOL = originalPreSquatTol;
+    if (originalPreSquatWidth === undefined) delete __ENV.SQC_PRE_SQUAT_WIDTH;
+    else __ENV.SQC_PRE_SQUAT_WIDTH = originalPreSquatWidth;
+    if (originalPreSquatHome === undefined) delete __ENV.SQC_PRE_SQUAT_HOME;
+    else __ENV.SQC_PRE_SQUAT_HOME = originalPreSquatHome;
   };
 
   const startSquatRequest = (name: SquatReqName, btn: HTMLButtonElement): void => {
@@ -592,7 +599,8 @@ async function boot(): Promise<void> {
     if (name === 'jump') {
       sqdTOverriddenForJump = true;
       __ENV.SQD_T = __ENV.SQC_JUMP_DESCENT_T ?? '1.0';
-      __ENV.SQC_PRE_SQUAT_TOL = __ENV.SQC_JUMP_PRE_TOL ?? '0.05';
+      __ENV.SQC_PRE_SQUAT_TOL = __ENV.SQC_JUMP_PRE_TOL ?? '0.02';
+      __ENV.SQC_PRE_SQUAT_WIDTH = __ENV.SQC_JUMP_PRE_WIDTH ?? '0.36';
     } else restoreSqdT();
     squatRt = new SquatRuntime(sim, control);
     squatRt.start();
@@ -613,6 +621,7 @@ async function boot(): Promise<void> {
   };
 
   async function act(name: string, btn: HTMLButtonElement): Promise<void> {
+    if (name !== 'jump') resetJumpHome(sim);
     if (name === 'jump' && (squatRt || jumpAwaitStand)) {
       if (squatRt) {
         pendingJumpAfterCurrent = true;

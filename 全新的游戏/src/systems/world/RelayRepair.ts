@@ -1,6 +1,7 @@
 import type { GameSession } from '../../core/Session';
-import { connectRelay, dailyWeaponLimit, nextRelayWeaponBonus, relayWeaponBonus, relayRepairsOnDay } from '../../core/Production';
-import config from '../../config/weaponQuota.json';
+import { connectRelay, nextRelayQuotaBonus, relayQuotaBonus, relayRepairsOnDay } from '../../core/Production';
+import config from '../../config/manufactureQuota.json';
+import { dailyManufactureQuota } from '../ship/ShipTech';
 import { relayPressure, riskEquivalentPulls, RELAY_PRESSURE } from '../difficulty';
 
 export const RELAY = config.relay;
@@ -46,7 +47,7 @@ export class RelayRepair {
   get current() { return this.attempt?.node; }
   get elapsed() { return this.attempt?.elapsed ?? 0; }
   get waves() { return this.attempt?.waves ?? 0; }
-  get nextYield() { return nextRelayWeaponBonus(this.session.production,this.session.meta.day); }
+  get nextYield() { return nextRelayQuotaBonus(this.session.production,this.session.meta.day); }
   get nextEnemyCount() { return RELAY.waves.reduce((sum,w)=>sum+w.count,0)+RELAY.waves.length*relayExtraPerWave(this.session); }
 
   static inRange(node: RelayNode, p: Position): boolean {
@@ -90,8 +91,8 @@ export class RelayRepair {
     this.finish();
     this.ports.repaired?.();
     const prod=this.session.production, pressure=relayPressure(relayRepairsOnDay(prod,this.session.meta.day));
-    this.ports.notify('节点已接入 · 友军支援立即启用　明日起武器配额 +' + relayWeaponBonus(prod,a.node.id) +
-      ' / 日　每日上限 ' + dailyWeaponLimit(prod) +
+    this.ports.notify('节点已接入 · 友军支援立即启用　明日起制造配额 +' + relayQuotaBonus(prod,a.node.id) +
+      ' / 日　每日上限 ' + dailyManufactureQuota(this.session) +
       ' · 今日后续敌军生命 +' + Math.round((pressure.hp-1)*100) + '%，攻击 +' + Math.round((pressure.attack-1)*100) + '%，总兵力 +' + Math.round((pressure.count-1)*100) + '%');
   }
 

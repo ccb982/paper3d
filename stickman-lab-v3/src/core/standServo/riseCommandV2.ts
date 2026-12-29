@@ -3,7 +3,7 @@ import type { Stage0State } from '../servo/pipelineTypes';
 import { baseAng } from '../servo/baseTable';
 import { solveStandStage1 } from './standStage1';
 import { buildStandStage2 } from './standStage2';
-import { getSquatStanceIntent, readSquatStanceFrame } from '../squatStance';
+import { getSquatStanceIntent, readSquatStanceFrame, getJumpHome } from '../squatStance';
 import { samplePPath } from '../command/squatCommon';
 import { computeSquatSupport } from '../command/squatSupport';
 import { ankleLocalTarget } from '../servo/ankleLocal';
@@ -109,7 +109,7 @@ export class RiseCommandV2 implements LowerBodyCommand {
     }
     const jumpMode = num('SQC_JUMP_MODE', 0) > 0;
     let riseT = this.riseAdaptiveT;
-    if (jumpMode && !this.jumpFootTgt) {
+    if (jumpMode && !this.jumpFootTgt && num('SQC_JUMP_PLACE_LEGACY', 0) <= 0) {
       const si = stanceIntent;
       const fixed = (k: string): number => {
         const ev = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
@@ -120,6 +120,17 @@ export class RiseCommandV2 implements LowerBodyCommand {
       const fRX = fixed('SQC_JUMP_FIX_RX'), fRZ = fixed('SQC_JUMP_FIX_RZ');
       if (Number.isFinite(fLX) && Number.isFinite(fLZ) && Number.isFinite(fRX) && Number.isFinite(fRZ)) {
         this.jumpFootTgt = { l: { x: fLX, z: fLZ }, r: { x: fRX, z: fRZ } };
+      } else {
+        const home = num('SQC_JUMP_HOME_TARGETS', 0) > 0 ? getJumpHome(ctx.world) : null;
+        if (home) {
+          const lx = num('SQC_JUMP_TGT_LX', 0.028), lz = num('SQC_JUMP_TGT_LZ', 0.140);
+          const rx = num('SQC_JUMP_TGT_RX', 0.006), rz = num('SQC_JUMP_TGT_RZ', -0.201);
+          const latX = -home.fwdZ, latZ = home.fwdX;
+          this.jumpFootTgt = {
+            l: { x: home.midX + home.fwdX * lx + latX * lz, z: home.midZ + home.fwdZ * lx + latZ * lz },
+            r: { x: home.midX + home.fwdX * rx + latX * rz, z: home.midZ + home.fwdZ * rx + latZ * rz },
+          };
+        }
       }
       const halfDef = num('SQC_JUMP_PLACE_HALF', 0.15);
       const halfL = Math.max(0.08, num('SQC_JUMP_PLACE_HALF_L', 0.159)) + Math.max(0, num('SQC_JUMP_PLACE_WIDEN', 0));

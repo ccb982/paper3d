@@ -5,7 +5,7 @@
 // ============================================================
 
 import type { GameSession } from '../../core/Session';
-import { weaponCost } from '../../core/Production';
+import { quotaCost } from '../../core/Production';
 import type { ItemManager, InventoryLayer } from './ItemManager';
 import { recipeTech, recipeResearchLevel } from '../ship/ShipTech';
 import { RELIC_ITEM_CONFIG } from '../../config/relics';
@@ -17,8 +17,6 @@ export interface Recipe {
   inputs: { itemId: string; count: number }[];
   output: { itemId: string; count: number };
   station: 'ship' | 'portable';
-  /** 每件成品的功能配额消耗。非武器，非永久强化。 */
-  utilityPerItem?: number;
   /** 新道具独立累计探索门槛，旧档已解锁研发也不能绕过。 */
   minRelays?: number;
   /** ★ 展示排序权重覆盖（可选；缺省按产出类型分档：原料 100 / 消耗品 200 / 装备 300 / 其它 900） */
@@ -65,9 +63,8 @@ export class CraftingManager {
 
   researchLevel(recipeId:string):number {return recipeResearchLevel(recipeId);}
 
-  get utility(): number { return this.session.production.utility; }
-  get weapon(): number { return this.session.production.weapon; }
-  get balances(): string { return '武器配额  ' + this.weapon + '　·　功能配额  ' + this.utility; }
+  get quota(): number { return this.session.production.quota; }
+  get balances(): string { return '制造配额  ' + this.quota; }
 
   /** 加工受研发、节点、配额约束；NPC印刷只检查道具档位与交易资格。 */
   private permit(recipe?: Recipe, id = recipe?.output.itemId ?? '', mode:'craft'|'print'='craft') {
@@ -77,14 +74,12 @@ export class CraftingManager {
     const requiredRelays=isCraft?(recipe?.minRelays??0):0;
     const relayLocked=this.session.production.relays.length<requiredRelays;
     const locked = researchLocked || relayLocked;
-    const weapon = weaponCost(id);
-    const key = weapon ? 'weapon' as const : 'utility' as const;
-    const label = weapon ? '武器配额' : '功能配额';
-    const balance = this.session.production[key];
-    const unit = isCraft ? (weapon || recipe?.utilityPerItem || 0) : 0;
+    const label = '制造配额';
+    const balance = this.quota;
+    const unit = isCraft ? quotaCost(id) : 0;
     const prohibited = isCraft ? !canManufactureItem(id) : !canPrintManufactureItem(id);
     const limit = locked || prohibited ? 0 : unit ? Math.floor(balance / unit) : Number.MAX_SAFE_INTEGER;
-    return { tech, locked, researchLocked, relayLocked, requiredRelays, prohibited, unit, limit, key, label, balance };
+    return { tech, locked, researchLocked, relayLocked, requiredRelays, prohibited, unit, limit, label, balance };
   }
 
   /** 列表、数量窗和提交都使用同一份检查。 */
@@ -148,7 +143,7 @@ export class CraftingManager {
   /** 印刷只支付报价材料，损坏赠送免费；加工沿用三层扣料与配额。 */
   private produce(recipe: Recipe | undefined, cost: Recipe['inputs'], id: string, count: number,
     destination: InventoryLayer | null): boolean {
-    const { unit, limit, key } = this.permit(recipe, id, destination===null?'print':'craft');
+    const { unit, limit } = this.permit(recipe, id, destination===null?'print':'craft');
     if (!this.itemManager.getArchetype(id) || RELIC_ITEM_CONFIG[id] ||
         !Number.isSafeInteger(count) || count < 1 || count > limit) return false;
     const ledger = this.session.production;
@@ -157,9 +152,9 @@ export class CraftingManager {
         : this.itemManager.grantItem(id, count, 'npc').ok;
       if (!added) return null;
       if(destination===null)return !this.save||this.save(this.session)?true:null;
-      const next = { ...ledger, [key]: ledger[key] - unit * count };
+      const next = { ...ledger, quota: ledger.quota - unit * count };
       if (this.save && !this.save({ ...this.session, production: next })) return null;
-      ledger[key] = next[key];
+      ledger.quota = next.quota;
       return true;
     }, destination ? 'craft' : 'print') === true;
   }

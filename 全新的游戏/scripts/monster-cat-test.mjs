@@ -20,17 +20,17 @@ assert.equal(items.getArchetype(id).name,'魔爪小猫');
 s.ship.techTree.push('research_l1','research_l2');
 for(const mat of ['sugar','berry','herb','iron_grain','ketone','device','polyester'])items.addItem('ship',mat,100);
 items.addItem('ship','raw_rock',200);
-for(let i=0;i<29;i++)connectRelay(s,'0,'+i,()=>true);
+for(let i=0;i<14;i++)connectRelay(s,'0,'+i,()=>true);
 assert.equal(tech.inspect(SHIP_TECH.find(n=>n.id==='research_l3')).relayLocked,true);
 assert.ok(craft.inspect(id).locked);
 s.ship.techTree.push('research_l3'); // old save or reward must not bypass standalone threshold
 assert.ok(craft.inspect(id).locked);assert.ok(craft.printPermit(id).limit>0);assert.equal(craft.print([],id,1),false); // 尚无原件
 s.ship.techTree.pop();
-connectRelay(s,'0,29',()=>true);
+connectRelay(s,'0,14',()=>true);
 assert.equal(tech.install('research_l3').ok,true);
-s.production.weapon=4;
+s.production.quota=4;
 assert.equal(craft.inspect(id).locked,false);assert.ok(craft.printPermit(id).limit>0);
-assert.equal(craft.craft(id,'ship','player',4),true);assert.equal(s.production.weapon,0);
+assert.equal(craft.craft(id,'ship','player',4),true);assert.equal(s.production.quota,0);
 const slot=items.getItems('player').find(i=>i.itemId===id);
 const drink=()=>items.useItem('player',slot.row,slot.col);
 assert.equal(drink().success,false);assert.equal(items.countItem('player',id),4);

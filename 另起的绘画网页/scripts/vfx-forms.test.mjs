@@ -41,7 +41,7 @@ test('旧版 46 个变体折回原单体，所有轨道的实际外观、时序�
 })
 
 test('共享工程与发布包的单体和轨道一致，内置组合仅引用基础定义',()=>{
-  const current=json('../全新的游戏/src/fx/studio-v5/catalog').project
+  const current=json('../全新的游戏/src/fx/studio-v6/catalog').project
   const builtin=new Set(factory().units.map(u=>u.id))
   assert.deepEqual(current.groups,active.groups)
   assert.deepEqual(current.units,active.units.map(({group,...u})=>u))
@@ -60,7 +60,7 @@ test('共享工程与发布包的单体和轨道一致，内置组合仅引用�
   const oldDawn=before.groups.find(g=>g.id==='dawn-burst-demo')
   assert.deepEqual(current.groups.find(g=>g.id===oldDawn.id),oldDawn)
   assert.deepEqual(current.units.find(u=>u.id==='dawn-burst'),before.units.find(u=>u.id==='dawn-burst'))
-  assert.equal(read('../全新的游戏/src/fx/studio-v5/runtime/dawnBurst.ts').replaceAll('\r',''),read('../全新的游戏/src/fx/studio-v2/runtime/dawnBurst.ts').replaceAll('\r',''))
+  assert.equal(read('../全新的游戏/src/fx/studio-v6/runtime/dawnBurst.ts').replaceAll('\r',''),read('../全新的游戏/src/fx/studio-v2/runtime/dawnBurst.ts').replaceAll('\r',''))
 })
 
 test('分形杂色可局部关闭，继承不改原单体，非法强度拒绝导入，两档不增加绘制和纹理读取',()=>{
@@ -103,12 +103,14 @@ test('据点光雾使用原环形单体的轨道覆盖，双档预算通过，�
   assert.equal(group.tracks.length,1);
   assert.equal(group.tracks[0].unit,'ring');
   const r=resolve(active,group.tracks[0]);
-  assert.equal(r.look.ringMotion,'field');
+  assert.equal(r.look.ringMotion,'field-volume');
+  assert.equal(r.look.fieldHeight,.26);
   assert.equal(active.units.find(u=>u.id==='ring').look.ringMotion,undefined);
   for(const lite of [true,false]){
     const plan=planBudget([r],lite,resources);
     assert.equal(plan.skipped.length,0);
     assert.equal(plan.peak.calls,1);
+    assert.equal(plan.peak.triangles,lite?512:896);
   }
   const invalid=structuredClone(active);
   invalid.units.find(u=>u.id==='smoke').look.ringMotion='field';

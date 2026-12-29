@@ -7,7 +7,7 @@ import { StudioCloud } from '../cloud/StudioCloud'
 import { disposeStudioTextures, getStudioTextures, getStencilGeometry, retainStudioResources, writePalette } from '../studioTextures'
 import { baseTexture } from '../texturePool'
 import { PALETTE_BYTES, PALETTE_SIZE, paletteKey } from '../ftxStyle'
-import { activeAt, particleCount, pixelRatio, sameStencil, segments, SPAN, type Plan } from '../budget'
+import { activeAt, particleCount, pixelRatio, sameStencil, segments, ringRadialSegments, SPAN, type Plan } from '../budget'
 import { fragmentShader, vertexShader } from './studioShader'
 import { BatchBuffers } from './BatchBuffers'
 import { measureDraws } from './ftxTiming'
@@ -91,7 +91,7 @@ export class PreviewRenderer {
   private effectProgramWarmed=false
   private palettes?:THREE.DataTexture
   private stencilPasses: StencilPass[]=[]
-  private planes=new Map<number,THREE.PlaneGeometry>()
+  private planes=new Map<string,THREE.PlaneGeometry>()
   private width=1
   private height=1
   private lite=false
@@ -274,8 +274,8 @@ export class PreviewRenderer {
       const first=items[0], l=first.look
       const n=particleCount(first,lite)
       const isOutline=first.kind==='outline'
-      const divisions=segments(first.kind,lite)
-      const geoKey=isOutline ? JSON.stringify([first.outline?.outline,first.outline?.params,first.id]) : 'plane|'+divisions
+      const divisions=segments(first.kind,lite),radial=ringRadialSegments(first)
+      const geoKey=isOutline ? JSON.stringify([first.outline?.outline,first.outline?.params,first.id]) : 'plane|'+divisions+'|'+radial
       const buffers=b.buffers
       b.rows=items
       if(b.geoKey!==geoKey){
@@ -284,8 +284,8 @@ export class PreviewRenderer {
           buffers.setTopology(base.positions,base.indices)
           b.outline=base
         }else{
-          let plane=this.planes.get(divisions)
-          if(!plane) { plane=new THREE.PlaneGeometry(1,1,divisions,1); this.planes.set(divisions,plane) }
+          let plane=this.planes.get(geoKey)
+          if(!plane) { plane=new THREE.PlaneGeometry(1,1,divisions,radial); this.planes.set(geoKey,plane) }
           buffers.setTopology(plane.getAttribute('position').array,plane.index!.array,plane.getAttribute('uv').array)
           b.outline=undefined
         }
@@ -310,7 +310,7 @@ export class PreviewRenderer {
             base.variant.spin,base.variant.scaleX)
           buffers.getAttribute('aRig2').setXYZW(k,base.variant.scaleY,base.extent,0,0)
         }else if(r.kind==='ring'){
-          buffers.getAttribute('aRig2').setXYZW(k,0,0,0,q.ringMotion==='field'?1:0)
+          buffers.getAttribute('aRig2').setXYZW(k,q.fieldHeight??.24,0,0,q.ringMotion==='field-volume'?2:q.ringMotion==='field'?1:0)
         }else if(r.kind==='spark'){
           // 程序粒子未来共用发射、运动、拖尾和材质；aRig2.w 选择发射模式，z 保存混合类型。
           buffers.getAttribute('aRig2').setXYZW(k,0,0,q.blend==='add'?1:0,q.particleMotion==='ember'?1:0)

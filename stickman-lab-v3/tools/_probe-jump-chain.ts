@@ -61,17 +61,25 @@ for (let round = 1; round <= rounds; round++) {
     if (st.length >= 2) {
       const midZ = 0.5 * (st[0]!.footZ + st[1]!.footZ);
       const midX = 0.5 * (st[0]!.footX + st[1]!.footX);
-      const dz = Math.max(-0.05, Math.min(0.05, midZ - c[2]!));
-      if (Math.abs(dz) > 0.004) {
-        const ctl2 = ctl as unknown as { startStandTurn: (o: Record<string, number>) => boolean };
-        const pcT = Math.max(0.2, Number(process.env.SQC_PRE_CENTER_T) || 0.6);
-        const ok = ctl2.startStandTurn({ hipYaw: 0, duration: pcT, ankleYawShare: 0, ankleRollComp: 0, comShiftZ: dz });
-        const t0pc = w.clock;
+      const ctl2 = ctl as unknown as { startStandTurn: (o: Record<string, number>) => boolean };
+      const pcT = Math.max(0.2, Number(process.env.SQC_PRE_CENTER_T) || 0.8);
+      let dz = midZ - c[2]!;
+      let cycles = 0, totalT = 0;
+      for (; cycles < 3; cycles++) {
+        const cc = new Float64Array(3); w.body.com(cc);
+        const ff = g.__SQC_STAGE0?.feet ?? [];
+        if (ff.length < 2) break;
+        const mz = 0.5 * (ff[0]!.footZ + ff[1]!.footZ);
+        dz = mz - cc[2]!;
+        if (Math.abs(dz) < 0.002) break;
+        ctl2.startStandTurn({ hipYaw: 0, duration: pcT, ankleYawShare: 0, ankleRollComp: 0, comShiftZ: Math.max(-0.05, Math.min(0.05, dz)) });
         for (let i = 0; i < Math.round(pcT / w.dt); i++) w.advance(1);
-        const c2 = new Float64Array(3); w.body.com(c2);
-        const dzAfter = midZ - c2[2]!;
-        preCenter = { ok: ok ? 1 : 0, dz: +dz.toFixed(4), t: +(w.clock - t0pc).toFixed(2), dzAfter: +dzAfter.toFixed(4), midX: +midX.toFixed(3), comX: +c2[0]!.toFixed(3) };
+        totalT += pcT;
       }
+      const c2 = new Float64Array(3); w.body.com(c2);
+      const ff2 = g.__SQC_STAGE0?.feet ?? [];
+      const mz2 = ff2.length >= 2 ? 0.5 * (ff2[0]!.footZ + ff2[1]!.footZ) : midZ;
+      preCenter = { cycles, t: +totalT.toFixed(2), dzAfter: +(mz2 - c2[2]!).toFixed(4), comX: +c2[0]!.toFixed(4), midX: +((ff2.length >= 2 ? 0.5 * (ff2[0]!.footX + ff2[1]!.footX) : midX)).toFixed(4), comZ: +c2[2]!.toFixed(4), midZ: +mz2.toFixed(4) };
     }
   }
   const rt = new SquatRuntime(w, ctl, { skipPreAlign: process.env.SQC_JUMP_SKIP_PREALIGN === '1' });
@@ -79,7 +87,7 @@ for (let round = 1; round <= rounds; round++) {
   resetRescueState();
   process.env.SQD_T = String(descentT);
   process.env.SQC_AUTO_RISE_ENABLE = '1';
-  process.env.SQC_JUMP_MODE = '1';
+  process.env.SQC_JUMP_MODE = process.env.SQC_JUMP_OFF === '1' ? '0' : '1';
   rt.start();
   const preAlign = g.__SQC_PRE_SQUAT_ALIGN ? { active: !!g.__SQC_PRE_SQUAT_ALIGN.active, reason: g.__SQC_PRE_SQUAT_ALIGN.reason ?? null, total: g.__SQC_PRE_SQUAT_ALIGN.total ?? 0 } : null;
   const rStart = w.clock;
@@ -125,7 +133,7 @@ for (let round = 1; round <= rounds; round++) {
     prevAny = anyC;
     if (rt.finished) { finished = true; finT = t; events.push(`finished@${t.toFixed(2)}`); break; }
     if (r.court?.fall != null && r.court.fall >= 0) { events.push(`courtfall@${t.toFixed(2)}:${r.court.reason}`); break; }
-    if (com[1]! < 0.3) { events.push(`low@${t.toFixed(2)} com=[${com[0]!.toFixed(3)},${com[1]!.toFixed(3)},${com[2]!.toFixed(3)}] pre=${rt.court ? 'court' : 'nocourt'} prePhase=${(globalThis as { __SQC_PRE_SQUAT_ALIGN?: { active?: boolean; phase?: string } }).__SQC_PRE_SQUAT_ALIGN?.phase ?? '-'} cmd=${g.__SQC_CMD_PD?.cmd ?? null}`); break; }
+    if (com[1]! > 1e-6 && com[1]! < 0.3) { events.push(`low@${t.toFixed(2)} com=[${com[0]!.toFixed(3)},${com[1]!.toFixed(3)},${com[2]!.toFixed(3)}] pre=${rt.court ? 'court' : 'nocourt'} prePhase=${(globalThis as { __SQC_PRE_SQUAT_ALIGN?: { active?: boolean; phase?: string } }).__SQC_PRE_SQUAT_ALIGN?.phase ?? '-'} cmd=${g.__SQC_CMD_PD?.cmd ?? null}`); break; }
   }
   const finishFeet = (g.__SQC_STAGE0?.feet ?? []).map((f) => [+f.footX.toFixed(3), +f.footZ.toFixed(3), Math.round(f.fz), f.contact ? 1 : 0]);
   { const fc = new Float64Array(3); w.body.com(fc); var finishCom = [+fc[0]!.toFixed(3), +fc[1]!.toFixed(3), +fc[2]!.toFixed(3)]; }
