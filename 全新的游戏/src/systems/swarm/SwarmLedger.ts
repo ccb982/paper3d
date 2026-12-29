@@ -10,7 +10,7 @@
 // 计数规则（唯一口径）：
 //   alive    = 当前存活；引擎创建兵 +1；被击杀 −1；被 LOD 清除 −1；其他离场 −1
 //   kills    = 击杀计数；只有"被击杀"才 +1（LOD 清除 / 回收**不算**）
-//   total    = 当日兵力计划（beginDay 按威胁预计算一次后冻结，只作生成闸门）
+//   total    = 当日兵力计划（beginDay 按威胁预计算，成功维修后只增加，只作生成闸门）
 //   spawned  = 累计生成（只增）
 //   recalled = 回收/清除累计（存活 −1，不算击杀）
 //   ★ 生成闸门 = (spawned − recalled − removed) < total：
@@ -31,7 +31,7 @@ export interface SwarmLedgerSnapshot {
 }
 
 export class SwarmLedger {
-  /** 当日敌人总数（计划值；冻结，只作生成闸门） */
+  /** 当日敌人总数（计划值；成功维修可追加，只作生成闸门） */
   total = 0;
   /** 累计生成（只增） */
   spawned = 0;
@@ -100,7 +100,12 @@ export class SwarmLedger {
     this.recallBy = { stuck: 0, recycled: 0, other: 0 };
   }
 
-  /** 同日再出击：从存档镜像回灌（进度累计，总数不重算） */
+  /** 节点奖励触发增援：只扩大总编制，不重置伤亡、不立即开放预留兵力。 */
+  raiseTotal(total: number): void {
+    if (Number.isFinite(total) && total > this.total) this.total=Math.floor(total);
+  }
+
+  /** 同日再出击：从存档镜像回灌（进度累计，节点增援由难度画像对齐） */
   seed(s: SwarmLedgerSnapshot): void {
     this.total = s.total;
     this.eliteDeployed = s.eliteDeployed ?? false;

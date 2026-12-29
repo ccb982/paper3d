@@ -71,7 +71,10 @@ export interface FxStudioSpec {
   readonly seed?:number;
   /** 由游戏每帧推进的弹道，拖尾从当前速度和向下的重力加速度回溯。 */
   readonly trajectory?: Readonly<{age:number;vx:number;vy:number;vz:number;gravity:number}>;
-  /** Game-owned persistent fire: continuous playback until dispose. */
+  /** World-only height binding; only for a single authored ground field ring.
+   * The editor's material and shape remain unchanged. */
+  readonly groundSurface?:(x:number,z:number)=>number;
+  /** Game-owned persistent effect: continuous playback until dispose. */
   readonly sustain?:boolean;
 }
 export interface FxStudioHandle extends FxHandle {

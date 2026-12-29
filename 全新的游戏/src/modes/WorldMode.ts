@@ -17,6 +17,7 @@ import { RelayEncounter } from './world/RelayEncounter';
 import { ChestEncounter } from './world/ChestEncounter';
 import { DisasterEncounter } from './world/DisasterEncounter';
 import { FieldEffects } from '../services/fx/FieldEffects';
+import {SupportZoneEffects,type SupportZone} from '../services/fx/SupportZoneEffects';
 import { FtxAsset } from '../vendor/player/FtxAsset';
 import { CombatItemController } from '../systems/itemPlayback/CombatItemController';
 import { allyPlaybackRegistry } from '../systems/itemPlayback/AllyPlayback';
@@ -55,6 +56,7 @@ import { landingCamera, tryStartLandingShot, updateLandingShot, playerExitPoint 
 import { setSimNow, simNow } from '../services/SimClock';
 import { wireCommanderPorts } from './world/CommanderWiring';
 import { installEngineWiring } from './world/EngineWiring';
+import { ExplorationGuardSites } from '../systems/world/ExplorationGuardSites';
 import { ensureHitFxForDay } from './world/HitFxWarmup';
 import { prewarmTerrainPrograms, terrainProgramsReady } from '../services/map/TerrainProgramPrewarm';
 import { prewarmDeathFxForDay, stepDeathFxWarmup } from './world/DeathFxWarmup';
@@ -263,6 +265,7 @@ export class WorldMode implements IGameMode {
   private chests?: ChestEncounter;
   private disasters?: DisasterEncounter;
   private fieldFx?:FieldEffects;
+  private supportZoneFx?:SupportZoneEffects;
   private phase: 'sail' | 'explore' | 'interior' = 'sail';
   /**
    * ★ 当前环境（天空/云开关）：与 phase 绑定，由 `setPhase` 唯一维护。
@@ -868,7 +871,14 @@ export class WorldMode implements IGameMode {
     this.itemManager.setEffectUser(this.player);
     if(renderManager.fxRuntime){
       this.fieldFx=new FieldEffects(renderManager.fxRuntime,this.scene,()=>this.phase==='explore');
-      this.itemManager.onFeedback=(event,id)=>this.fieldFx?.item(event,id,this.player.position);
+      this.supportZoneFx=new SupportZoneEffects(renderManager.fxRuntime,()=>{
+        if(this.phase!=='explore'||!this.session||this.bossRun)return null;
+        const centers:SupportZone[]=[];
+        if(this.ship&&!this.shipDestroyed&&!isShipDestroyed(this.session))centers.push({id:'ship',position:this.ship.position});
+        for(const n of this.relay?.nodes??[])if(n.online)centers.push({id:n.id,position:n});
+        return {radius:shipAllySupport(this.session.ship.techTree).radius,centers};
+      },(x,z,y)=>this.raster.surfaceHeightAtFor(x,z,y));
+      this.itemManager.onFeedback=(event,id,source,point)=>this.fieldFx?.feedback(event,id,this.player.position,source,point);
     }
     // ★ 弹药栏绑定到存档（基地背包页与战场共用同一份；旧存档由 SaveSystem.sanitize 补格）
     this.quickSlots = this.itemManager.getAmmoSlots();
@@ -949,6 +959,7 @@ export class WorldMode implements IGameMode {
     // ★ 命令器端口（造掩体/挖壕/地形脏/生成口）——新接线
     wireCommanderPorts({ data: this.swarm.data, spawner: this.spawner, raster: this.raster, mobDefs: this.mobDefs, entities: this.entities, scene: this.scene!, chunks: this.chunks, surfaceAt: (x, z) => this.deploySurfaceAt(x, z, 0), playerPos: () => ({ x: this.ship.position.x, z: this.ship.position.z }), canSpawn: () => this.swarm.ledger.canSpawn() });
     // ★ 新引擎装配：LiveView → EngineBridge → 队长核 + 战术侧
+    const guardSites=new ExplorationGuardSites(ctx.session,this.raster);
     this.engineWire = installEngineWiring({
       swarm: this.swarm, spawner: this.spawner, raster: this.raster, scene: this.scene!,
       entities: this.entities, chunks: this.chunks,
@@ -956,6 +967,7 @@ export class WorldMode implements IGameMode {
       player: () => ({ x: this.player.position.x, z: this.player.position.z }),
       ship: () => ({ x: this.ship.position.x, z: this.ship.position.z }),
       surfaceAt: (x, z) => this.deploySurfaceAt(x, z, 0),
+      explorationSites: now=>this.bossRun?[]:guardSites.scan(now,this.ship.position),
     });
     // ★ 工事懒物化（rts 同口径）：buildCover 走 CoverLazy（近物化/远记数据）
     this.coverLazy = new CoverLazy((x, z, v, face) => {
@@ -1129,6 +1141,7 @@ export class WorldMode implements IGameMode {
       });
       // 旧存档迁移 / 威胁晚到：总数缺失 → 引擎补算（幂等）
       if (this.swarm.ledger.total <= 0 && this.difficulty) this.swarm.ledger.beginDay(this.difficulty);
+      else if (this.difficulty) this.swarm.ledger.raiseTotal(this.difficulty.dailyTotal);
     }
     // ★ 遗物局内周期补给（祖宗发射器等）：每间隔补 1，多件缩短间隔
     this.timedRelics = relicTimedFor(ctx.session, RELIC_ITEM_CONFIG)
@@ -2482,6 +2495,7 @@ export class WorldMode implements IGameMode {
     this.unregisterWorldFx?.();this.unregisterWorldFx=null;
     if(this.itemManager)this.itemManager.onFeedback=undefined;
     this.fieldFx?.dispose();this.fieldFx=undefined;
+    this.supportZoneFx?.dispose();this.supportZoneFx=undefined;
     this.turretImpacts?.dispose();
     this.turretImpacts = null;
     CharacterFxManager.dispose();
@@ -2657,18 +2671,18 @@ export class WorldMode implements IGameMode {
   private rollEnemyDrops(enemy: EnemyBase): void {
     const def = this.enemyDefs.get(enemy);
     if (!def) return;
-    this.rollDropsFromDef(def);
+    this.rollDropsFromDef(def,{x:enemy.position.x,y:enemy.position.y+.65,z:enemy.position.z});
   }
 
   /** ★ 掉落结算（实体/代理共用；掉落直接入袋 + UI 提示） */
-  private rollDropsFromDef(def: MobDef): void {
+  private rollDropsFromDef(def: MobDef,point:{x:number;y:number;z:number}): void {
     if (!this.itemManager || !this.worldUIManager) return;
     for (const d of def.drops) {
       if (Math.random() >= d.chance) continue;
       const count = d.min + Math.floor(Math.random() * (d.max - d.min + 1));
       // ★ 敌人掉落（用户定 2026-12-01）：材料等不可用物资优先飞船仓库，
       //   可用道具（弹药/消耗品/装备）优先玩家背包；放不下才回落
-      const g = this.itemManager.grantItem(d.itemId, count, 'enemy_drop');
+      const g = this.itemManager.grantItem(d.itemId, count, 'enemy_drop',point);
       this.announceGrant(g.ok, g.itemId, g.count);
     }
   }
@@ -2677,7 +2691,7 @@ export class WorldMode implements IGameMode {
   private onAgentKilled(mobIndex: number, x: number, y: number, z: number): void {
     const def = this.mobDefs[mobIndex];
     if (def?.suicide) this.bomberBursts.enqueue('destroyed',x,y,z,def.attackPower);
-    if (def) this.rollDropsFromDef(def);
+    if (def) this.rollDropsFromDef(def,{x,y:y+.65,z});
     if (this.session) {
       dispatchRelicEvent(this.session, RELIC_ITEM_CONFIG, 'onKill', {});
       this.statsDirty = true;
@@ -2709,7 +2723,8 @@ export class WorldMode implements IGameMode {
     if (crystalIron > 0) drops.push({ itemId: 'iron_grain', count: crystalIron });
     for (const drop of drops) {
       // ★ 采集物默认进飞船仓库（用户定 2026-12-01）；飞船满了再回落到玩家背包
-      const g = this.itemManager.grantItem(drop.itemId, drop.count, 'gather');
+      const point=drop.itemId==='iron_grain'?(miningPresentationPoint(r)??r):r;
+      const g = this.itemManager.grantItem(drop.itemId, drop.count, 'gather',point);
       this.announceGrant(g.ok, g.itemId, g.count);
     }
   }
@@ -3180,7 +3195,7 @@ export class WorldMode implements IGameMode {
     drones: [] as AllyBase[],
     ship: null as ShipEntity | null,
     player: null as Player | null,
-    explore: false,
+    explore: false, preferShip:false,
   };
 
   /** ★ 敌人索敌候选（优先级从高到低，2026-12-01 用户定调）：
@@ -3195,6 +3210,8 @@ export class WorldMode implements IGameMode {
     h.ship = this.ship;
     h.player = this.player;
     h.explore = this.phase === 'explore';
+    const squad=this.swarm.squads.squadOf(enemy.swarmUid);
+    h.preferShip=!!squad&&this.swarm.missionOf(squad.id)==='harass';
     return buildEnemyTargetCandidates(this.candOut, this.candSlots, enemy, h);
   }
 
@@ -3901,8 +3918,8 @@ export class WorldMode implements IGameMode {
 
   /** ★ 采集物入仓（用户定 2026-12-01）：默认进飞船仓库；飞船满了再回落到玩家背包。
    *  采集 / 采矿 / 砍伐等"从世界获取资源"的落点统一走这里（击杀掉落不在此列）。 */
-  private storeGatherDrop(itemId: string, count: number): boolean {
-    return this.itemManager?.grantItem(itemId, count, 'gather').ok === true;
+  private storeGatherDrop(itemId: string, count: number,point:{x:number;y:number;z:number}): boolean {
+    return this.itemManager?.grantItem(itemId, count, 'gather',point).ok === true;
   }
 
   /** ★ 采收（E 自动接触 / 子弹命中共享）：掉落入包 + 株采集次数 +1。
@@ -3918,12 +3935,11 @@ export class WorldMode implements IGameMode {
     //   都只让"每次经过"消费 1 次 → 株的 cap 不被一次贴脸/一发弹幕抽干。
     if (!plantDropTryClaim(c.cx, c.cz, c.index, (drop.cooldown ?? 0.35) * 1000)) return;
     const count = drop.min + Math.floor(Math.random() * (drop.max - drop.min + 1));
-    const ok = this.storeGatherDrop(drop.itemId, count);
+    const ok = this.storeGatherDrop(drop.itemId, count,{x:c.x,y:c.y+.35,z:c.z});
     if (ok) {
       // ★ 采集次数 +1；到 cap → 株消失（重贴，从渲染与查询索引中移除）
       this.chunks.advanceCollectible(c.cx, c.cz, c.index, cap);
-      // ★ 采集粒子特效（金色飞散；替代原植株头顶飘字——获取提示走右上角播报）
-      renderManager.fxRuntime?.spawn({ kind: 'pickupGlow', x: c.x, y: c.y + 0.35, z: c.z });
+      // 旧金色采集光芒已移除；编辑器采集特效通过真实入库来源在植株位置播放。
       this.announceGrant(true, drop.itemId, count);
     } else if (!auto || this.autoPickToastCd <= 0) {
       this.announceGrant(false, drop.itemId, count);

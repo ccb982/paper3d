@@ -423,7 +423,8 @@ export class SwarmData {
     }
     // ★ 地块评分表重建（换落点/态势变化才全量重算；掩体/挖掘走局部重算）
     if (this.lastShipX !== shipX || this.lastShipZ !== shipZ) this.approach.clear();
-    this.planning.tick(dt, this.postureP, shipX, shipZ);
+    // 白昼巡逻部署保持在外部探索地带；总攻时才收束兵力环。
+    this.planning.tick(dt, this.battlePosture==='assault'?this.postureP:Math.min(st.schedule,.38), shipX, shipZ);
     const plan = this.planning.defensePlan;
     if (plan) {
       const raster = RasterMap.current;

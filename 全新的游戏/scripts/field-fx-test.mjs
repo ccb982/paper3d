@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import {FxRuntime} from './src/fx';
 import {FieldEffects,materialFx,equipFx,consumableFx,deployFx,dawnBurstScale} from './src/services/fx/FieldEffects';
 import {FxFrame} from './src/fx/runtime/FxFrame';
-import current from './src/fx/studio-v4/catalog.json';
+import current from './src/fx/studio-v5/catalog.json';
 import {ItemManager} from './src/systems/inventory/ItemManager';
 import legacy from './src/fx/studio-v1/catalog.json';
 import {createNewSession} from './src/core/Session';
@@ -35,10 +35,10 @@ camera.position.z=8;
 camera.updateMatrixWorld();
 let exploring=true;
 const field=new FieldEffects(runtime,scene,()=>exploring), at=new THREE.Vector3();
-const seen=[], spawn=runtime.spawn.bind(runtime);
+const seen=[], origins=[], spawn=runtime.spawn.bind(runtime);
 runtime.spawn=spec=>{
   const h=spawn(spec);
-  if(spec.kind==='studio'&&h.active)seen.push(spec.groupId);
+  if(spec.kind==='studio'&&h.active){seen.push(spec.groupId);origins.push({x:spec.x,y:spec.y,z:spec.z,handle:h});}
   return h;
 };
 const expect=(id,action)=>{
@@ -68,8 +68,22 @@ exploring=false;
 expect(null,()=>field.item('use','monster_cat',at));
 exploring=true;
 const session=createNewSession(56), manager=new ItemManager(session);
-manager.onFeedback=(event,id)=>field.item(event,id,at);
-expect('wood',()=>assert.ok(manager.grantItem('wood',3,'gather').ok));
+manager.onFeedback=(event,id,source,point)=>field.feedback(event,id,at,source,point);
+// A camera viewing the distant target, not the player. The old pickup glow
+// is not emitted by this path. Position is a fixed world snapshot.
+const wide=new THREE.OrthographicCamera(-100,100,100,-100,.1,400);
+wide.position.set(0,0,120);wide.updateMatrixWorld();runtime.update(.03,wide);
+at.set(-30,0,0);
+const target={x:40,y:1,z:0},other={x:50,y:2,z:0};
+expect('wood',()=>assert.ok(manager.grantItem('wood',3,'gather',target).ok));
+assert.deepEqual({x:origins.at(-1).x,y:origins.at(-1).y,z:origins.at(-1).z},{x:40,y:1.25,z:0});
+expect(null,()=>assert.ok(manager.grantItem('wood',1,'gather',target).ok));
+expect('wood',()=>assert.ok(manager.grantItem('wood',1,'gather',other).ok));
+expect('polyester',()=>assert.ok(manager.grantItem('polyester',1,'enemy_drop',{x:45,y:1,z:0}).ok));
+expect(null,()=>assert.ok(manager.grantItem('wood',1,'gather').ok));
+at.set(-55,0,0);target.x=10;runtime.update(.03,wide);
+assert.ok(scene.children.some(g=>g.isGroup&&g.position.x===40&&g.position.y===1.25),'world effect must not follow the player or mutable target');
+runtime.update(2,wide);at.set(0,0,0);tick();
 expect(null,()=>assert.ok(manager.grantItem('wood',0,'gather').ok));
 const use=id=>{
   manager.grantItem(id,1,'craft');

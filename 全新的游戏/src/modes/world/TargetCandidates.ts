@@ -26,6 +26,7 @@ export interface TargetCandidateHost {
   player: Player | null;
   /** 仅探索阶段舰船参与（结算后不再嘲讽） */
   explore: boolean;
+  preferShip?:boolean;
 }
 
 export function buildEnemyTargetCandidates(
@@ -108,6 +109,16 @@ export function buildEnemyTargetCandidates(
     out[j + 1] = c;
   }
 
+  // 骚扰队优先舰船；城墙/祖宗嘲讽仍最高，普通队保持就近自主索敌。
+  if(host.preferShip){
+    const shipAt=out.indexOf(slots[4],midStart);
+    const playerAt=out.indexOf(slots[3],midStart);
+    if(shipAt>=0&&playerAt>=0&&playerAt<shipAt){
+      const c=out[playerAt];
+      for(let i=playerAt;i<shipAt;i++)out[i]=out[i+1];
+      out[shipAt]=c;
+    }
+  }
   // ---- ④ 无人机（最低；最近的跟随友军）----
   if (ally) {
     const s = slots[5];

@@ -163,7 +163,7 @@ export class PostureFn {
     } else {
       // ★ 上升快、回落慢：升级立即生效；降级要过最短停留（防抖）
       let target: BattlePosture = 'fortify';
-      if (p >= P_ASSAULT) target = 'assault';
+      if (p >= P_ASSAULT && dayT01>=ASSAULT_RESERVE_EARLIEST) target = 'assault';
       else if (p >= P_MASS) target = 'mass';
       else if (p >= P_ADVANCE) target = 'advance';
       else if (p >= P_FORTIFY) target = 'patrol';

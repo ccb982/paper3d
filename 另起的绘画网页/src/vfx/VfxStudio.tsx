@@ -209,7 +209,7 @@ const fields:Record<keyof Look,string>={
   color:'主色',power:'亮度',opacity:'透明度',warp:'扭曲强度',warpMode:'扭曲样式',cloud:'云调制',shape:'形态',width:'宽度',
   count:'数量',texture:'FTX',stencil:'模板',invert:'反选',tint:'着色比例',blend:'混合',
   palette:'色区替换',liveFtx:'实时合成',residualGain:'残差强度',glow:'辉光',shards:'碎片密度',
-  beamLength:'束长',particleMotion:'发射模式',smokeDensity:'烟雾浓度',smokeRise:'烟羽升程',
+  beamLength:'束长',ringMotion:'环形模式',particleMotion:'发射模式',smokeDensity:'烟雾浓度',smokeRise:'烟羽升程',
   fractal:'共享云纹细节',fractalScale:'云纹尺度',
 }
 type TimingDraft={id:string;timing:Timing;axis:number}
@@ -1681,6 +1681,10 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
                   <Slider label={fields.glow} value={look.glow??ENERGY_DEFAULTS.glow} on={glow=>style({glow})}/>
                   <Slider label={fields.shards} value={look.shards??ENERGY_DEFAULTS.shards} on={shards=>style({shards})}/>
                 </>}
+                {unit.kind==='ring'&&!look.texture&&<label className="vs-line">环形模式
+                  <select aria-label="环形模式" value={look.ringMotion??'burst'} onChange={e=>style({ringMotion:e.target.value as 'burst'|'field'})}>
+                    <option value="burst">冲击扩散</option><option value="field">持续范围光雾</option>
+                  </select></label>}
                 {unit.kind==='spark'&&!look.texture&&<label className="vs-line">发射模式
                   <select aria-label="粒子发射模式" value={look.particleMotion??'burst'} onChange={e=>style({particleMotion:e.target.value as 'burst'|'ember'})}>
                     <option value="burst">碎星迸射</option><option value="ember">上升火星</option>

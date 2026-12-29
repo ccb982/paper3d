@@ -5,7 +5,7 @@ import type { FxChannel } from '../runtime/FxChannel';
 import type { FxStudioSpec,FxStudioHandle,FxBeamSpec,FxBeamHandle,FxExplosionSpec,FxHandle } from '../core/types';
 import { builtinStudioCatalog,readStudioCatalog,readStudioZip,studioFrameCost,packageSmokeLook,builtinSmokeLook,spellFireVariant,type StudioGroup,prepareBuiltinStudio,type PreparedStudio } from './studio/catalog';
 import { StudioBatch,type CloudUniforms } from './studio/StudioBatch';
-import { type Plan } from '../studio-v4/budget';
+import { type Plan } from '../studio-v5/budget';
 import {wantsFull} from './studio/visibility';
 import {FxFrame,persistentFxDistance,persistentFxFade,persistentFxFull} from '../runtime/FxFrame';
 import type {FxWarmupPass} from '../runtime/FxWarmupPass';
@@ -13,7 +13,7 @@ import {StudioMergedBatches} from './studio/StudioMergedBatches';
 import {BallisticTrails} from './studio/BallisticTrails';
 import {StudioBeamLayout,validBeamVisual} from './studio/StudioBeamLayout';
 import {SharedFirePool} from './studio/SharedFirePool';
-import {isBeamKind,BEAM_PARTS} from '../studio-v4/runtime/beam';
+import {isBeamKind,BEAM_PARTS} from '../studio-v5/runtime/beam';
 
 export interface StudioCloudFrame {current:THREE.Texture|null;previous:THREE.Texture|null;blend:number}
 const MAX_RELEASES=24; // Generic logical leases, independent of the visible GPU budget.
@@ -23,7 +23,7 @@ const EXPLOSION_RESERVE=12;
 // 空爆组的亮焰只占局部画布约六成，让它接近判定半径，不改变伤害计算。
 const BLAST_VISUAL_SCALE=1.6;
 type Slot={id:number;active:boolean;explosion?:boolean;trajectory?:FxStudioSpec['trajectory'];group:THREE.Group;clock:{value:number};seed:{value:number};
-  batches:StudioBatch[];plan:Plan|null;definition:StudioGroup|null;randomSeed:number;mobileOnly:boolean;duration:number;rate:number;sustain:boolean;strength:number;beam?:StudioBeamLayout;space:'billboard'|'ground'|'upright';angle:number;};
+  batches:StudioBatch[];plan:Plan|null;definition:StudioGroup|null;randomSeed:number;mobileOnly:boolean;duration:number;rate:number;sustain:boolean;strength:number;surface?:FxStudioSpec['groundSurface'];nextSurface:number;beam?:StudioBeamLayout;space:'billboard'|'ground'|'upright';angle:number;};
 const cameraPos=new THREE.Vector3(),yAxis=new THREE.Vector3(0,1,0),zAxis=new THREE.Vector3(0,0,1),xAxis=new THREE.Vector3(1,0,0),rotation=new THREE.Quaternion();
 export class StudioChannel implements FxChannel {
   private catalog:PreparedStudio['groups'];
@@ -31,6 +31,7 @@ export class StudioChannel implements FxChannel {
   private readonly fallbackSentinel:StudioGroup|undefined;
   private readonly builtinBlast:StudioGroup|undefined;
   private readonly builtinEmbers:StudioGroup|undefined;
+  private readonly builtinSupport:StudioGroup|undefined;
   private spellFire:StudioGroup;
   smokeLook:PreparedStudio['smoke'];
   private slots:Slot[]=[];
@@ -40,7 +41,7 @@ export class StudioChannel implements FxChannel {
   private readonly merged:StudioMergedBatches;
   private readonly fires:SharedFirePool;
   private arcs?:BallisticTrails;
-  constructor(private scene:THREE.Scene,private cloudFrame?:()=>StudioCloudFrame,private viewportHeight:()=>number=()=>720,renderer?:THREE.WebGLRenderer,prepared?:PreparedStudio){const data=prepared??prepareBuiltinStudio();this.catalog=data.groups;this.fallbackBeam=this.catalog.get('drone-beam');this.fallbackSentinel=this.catalog.get('sentinel-beam');this.builtinBlast=this.catalog.get('bomber-explosion');this.builtinEmbers=this.catalog.get('bomber-embers');this.spellFire=data.spell;this.smokeLook=data.smoke;this.merged=new StudioMergedBatches(scene,this.cloud); this.fires=new SharedFirePool(scene,this.cloud,renderer);}
+  constructor(private scene:THREE.Scene,private cloudFrame?:()=>StudioCloudFrame,private viewportHeight:()=>number=()=>720,renderer?:THREE.WebGLRenderer,prepared?:PreparedStudio){const data=prepared??prepareBuiltinStudio();this.catalog=data.groups;this.fallbackBeam=this.catalog.get('drone-beam');this.fallbackSentinel=this.catalog.get('sentinel-beam');this.builtinBlast=this.catalog.get('bomber-explosion');this.builtinEmbers=this.catalog.get('bomber-embers');this.builtinSupport=this.catalog.get('support-zone');this.spellFire=data.spell;this.smokeLook=data.smoke;this.merged=new StudioMergedBatches(scene,this.cloud); this.fires=new SharedFirePool(scene,this.cloud,renderer);}
   get groups(){return Array.from(this.catalog.values(),g=>({
     id:g.id,name:g.name,duration:g.duration,
     // A fixed 320 ms probe misses short muzzle flashes. Sample inside an actual track.
@@ -101,7 +102,7 @@ export class StudioChannel implements FxChannel {
   }
   private newSlot():Slot{
     const group=new THREE.Group();group.visible=false;this.scene.add(group);
-    const s:Slot={id:0,active:false,group,clock:{value:0},seed:{value:0},batches:[],plan:null,definition:null,randomSeed:0,mobileOnly:false,duration:0,rate:1,sustain:false,strength:1,space:'billboard',angle:0};
+    const s:Slot={id:0,active:false,group,clock:{value:0},seed:{value:0},batches:[],plan:null,definition:null,randomSeed:0,mobileOnly:false,duration:0,rate:1,sustain:false,strength:1,nextSurface:0,space:'billboard',angle:0};
     this.slots.push(s);return s;
   }
   private lease(spec:FxStudioSpec,def:StudioGroup,beam?:StudioBeamLayout,lifetime?:number,explosion=false){
@@ -132,7 +133,7 @@ export class StudioChannel implements FxChannel {
     }
     const id=this.nextId++,seed=(spec.seed??Math.floor(Math.random()*0x100000000))>>>0;
     s.id=id;s.active=true;s.definition=def;s.randomSeed=seed;s.mobileOnly=spec.quality==='mobile';s.duration=def.duration;
-    s.sustain=sustain;s.strength=1;s.rate=lifetime===undefined?1:def.duration/lifetime;s.beam=beam;s.clock.value=0;s.seed.value=(seed>>>8)/16777216;
+    s.sustain=sustain;s.strength=1;s.surface=spec.groundSurface;s.nextSurface=0;s.rate=lifetime===undefined?1:def.duration/lifetime;s.beam=beam;s.clock.value=0;s.seed.value=(seed>>>8)/16777216;
     s.explosion=explosion;s.trajectory=spec.trajectory;s.space=spec.space??'billboard';s.angle=(spec.angle??0)*Math.PI/180;
     s.group.position.set(spec.x,spec.y,spec.z);s.group.scale.setScalar(spec.scale??1);
     s.plan=null;s.group.visible=false;
@@ -147,13 +148,15 @@ export class StudioChannel implements FxChannel {
   }
   spawn(spec:FxStudioSpec):FxStudioHandle{
     if(spec.sustain&&(spec.groupId==='volume-fire-demo'||spec.groupId==='ifrit-spell-flame'))return this.fires.spawn(spec);
-    const def=spec.groupId==='ifrit-spell-flame'?this.spellFire:this.catalog.get(spec.groupId)??(spec.groupId==='bomber-embers'?this.builtinEmbers:undefined);
+    const def=spec.groupId==='ifrit-spell-flame'?this.spellFire:this.catalog.get(spec.groupId)??(spec.groupId==='bomber-embers'?this.builtinEmbers:spec.groupId==='support-zone'?this.builtinSupport:undefined);
     const no=():FxStudioHandle=>({kind:'studio',active:false,setPosition(){},setStrength(){},dispose(){}});
-    if(!def||def.duration<=0||(spec.sustain&&!def.rows.every(r=>r.kind==='volume-flame'||r.kind==='smoke'||r.kind==='spark'))||![spec.x,spec.y,spec.z,spec.scale??1,spec.angle??0].every(Number.isFinite)||(spec.scale??1)<=0)return no();
-    const lease=this.lease(spec,def);if(!lease)return no();
+    if(!def||def.duration<=0||(spec.sustain&&!def.rows.every(r=>r.kind==='volume-flame'||r.kind==='smoke'||r.kind==='spark'||(r.kind==='ring'&&r.look.ringMotion==='field')))||![spec.x,spec.y,spec.z,spec.scale??1,spec.angle??0].every(Number.isFinite)||(spec.scale??1)<=0)return no();
+    if(spec.groundSurface&&(spec.space!=='ground'||def.rows.length!==1||def.rows[0].kind!=='ring'||def.rows[0].look.ringMotion!=='field'))return no();
+    const worldSpec=spec.groundSurface?{...spec,scale:(spec.scale??1)/def.rows[0].scale}:spec;
+    const lease=this.lease(worldSpec,def);if(!lease)return no();
     const {slot,id}=lease;
     return{kind:'studio',get active(){return slot.active&&slot.id===id;},
-      setPosition(x,y,z){if(slot.active&&slot.id===id&&Number.isFinite(x)&&Number.isFinite(y)&&Number.isFinite(z))slot.group.position.set(x,y,z);},
+      setPosition(x,y,z){if(slot.active&&slot.id===id&&Number.isFinite(x)&&Number.isFinite(y)&&Number.isFinite(z)){if(slot.group.position.x!==x||slot.group.position.y!==y||slot.group.position.z!==z)slot.nextSurface=0;slot.group.position.set(x,y,z);}},
       setStrength(strength){if(slot.active&&slot.id===id&&Number.isFinite(strength))slot.strength=Math.max(0,Math.min(1,strength));},
       dispose:()=>{if(slot.id===id)this.retire(slot);}};
   }
@@ -205,20 +208,20 @@ export class StudioChannel implements FxChannel {
     this.cloud.uBlend.value=c?.blend??1;this.cloud.uCloud.value=!!c?.current;
     this.fires.update(dt,frame,this.catalog.get('volume-fire-demo'),this.spellFire);
     if(!this.slots.some(s=>s.active)){this.merged.clear();afterBeams?.();return;}
-    const visible:{s:Slot;pixels:number;near:boolean;strength:number}[]=[];
+    const visible:{s:Slot;id:number;pixels:number;near:boolean;strength:number}[]=[];
     for(const s of this.slots){
       if(!s.active)continue;
       s.clock.value+=Math.max(0,Number.isFinite(dt)?dt:0)*s.rate;
       if(!s.sustain&&s.clock.value>=s.duration){this.retire(s);continue;}
       const p=s.group.position,r=s.definition!.radius*s.group.scale.x;
       s.group.visible=false;
-      if(s.beam){if(s.beam.prepare(frame))visible.push({s,pixels:s.beam.pixels,near:s.beam.near,strength:1});}
+      if(s.beam){if(s.beam.prepare(frame))visible.push({s,id:s.id,pixels:s.beam.pixels,near:s.beam.near,strength:1});}
       else if(frame.visible(p.x,p.y,p.z,r)){
-        const distance=s.sustain?persistentFxDistance(frame.view,p.x,p.y,p.z):0;
+        const distance=s.sustain?Math.max(0,persistentFxDistance(frame.view,p.x,p.y,p.z)-(s.surface?r:0)):0;
         const strength=s.sustain?s.strength*persistentFxFade(distance):s.strength;
         if(s.sustain&&strength<=0)continue;
         const near=s.sustain?persistentFxFull(distance,s.plan?.lite===false):frame.near(p.x,p.y,p.z,r);
-        visible.push({s,pixels:frame.pixels(p.x,p.y,p.z,r),near,strength});
+        visible.push({s,id:s.id,pixels:frame.pixels(p.x,p.y,p.z,r),near,strength});
       }
     }
     // Nearby effects take precedence; logical clocks continue even if rendering is deferred.
@@ -228,9 +231,10 @@ export class StudioChannel implements FxChannel {
     // -> legacy ancillary effects -> other Studio groups -> trails. One frame clock
     // and one shared budget; never update the channel twice.
     let legacyPending=afterBeams;
-    for(const {s,pixels,near,strength} of visible){
+    for(const {s,id,pixels,near,strength} of visible){
       if(!s.beam&&legacyPending){legacyPending();legacyPending=undefined;}
-      const def=s.definition!;
+      if(!s.active||s.id!==id||!s.definition)continue;
+      const def=s.definition;
       let plan=!s.mobileOnly&&(near||(!s.sustain&&wantsFull(pixels,s.plan?.lite===false)))?def.full:def.mobile;
       if(!this.claim(s,plan,frame,near)){
         if(near)continue; // No active rows; never degrade a visible near release.
@@ -264,9 +268,13 @@ export class StudioChannel implements FxChannel {
           }
         }else continue;
       }
-      if(s.plan!==plan)this.configure(s,plan,strength);
+      if(s.plan!==plan){this.configure(s,plan,strength);s.nextSurface=0;}
       else for(let j=0;j<plan.batches.length;j++)s.batches[j].update(s.clock.value,s.beam,strength);
       s.group.visible=true;this.pose(s,frame);
+      if(s.surface&&s.clock.value>=s.nextSurface){
+        for(let j=0;j<plan.batches.length;j++)s.batches[j].projectGround(s.group,s.surface);
+        s.nextSurface=s.clock.value+.65;
+      }
       if(s.explosion||s.trajectory){
         const arcs=this.arcs??=new BallisticTrails(this.scene,EXPLOSION_RESERVE,MAX_RELEASES);
         const {position,scale}=s.group;
@@ -282,7 +290,7 @@ export class StudioChannel implements FxChannel {
   private retire(s:Slot){
     if(s.active)this.merged.clear();
     if(s.explosion||s.trajectory)this.arcs?.clear();
-    s.active=false;s.plan=null;s.definition=null;s.beam=undefined;s.trajectory=undefined;s.explosion=false;
+    s.active=false;s.plan=null;s.definition=null;s.beam=undefined;s.trajectory=undefined;s.explosion=false;s.surface=undefined;
     s.group.visible=false;for(const b of s.batches)b.clear();
   }
   clearBeams(){for(const s of this.slots)if(s.active&&s.beam)this.retire(s);}

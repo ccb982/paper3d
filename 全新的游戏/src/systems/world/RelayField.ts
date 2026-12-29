@@ -1,6 +1,6 @@
 import { hash2 } from '../../services/map/TerrainNoise';
 import type { GameSession } from '../../core/Session';
-import { RELAY, type RelayNode } from './RelayRepair';
+import { RELAY, relayRaidPlan, type RelayWave, type RelayNode } from './RelayRepair';
 
 import { locateExplorationSite, landHeight, SITE_REGION as REGION, type ExplorationGround as Ground, type SitePosition as Point } from './ExplorationSite';
 
@@ -93,18 +93,18 @@ export class RelayField {
   }
 
   /** 来袭方向按波次旋转。找不到陆地时缩圈再试，禁止直接刷在玩家脚下。 */
-  raid(p: Point, waveIndex: number, spawn: Spawn): boolean {
-    const wave = RELAY.waves[waveIndex];
+  raid(p: Point, waveIndex: number, spawn: Spawn, wave:RelayWave=relayRaidPlan(this.session)[waveIndex]): boolean {
+    if(!wave)return false;
     let count = 0;
     const angle = hash2(Math.floor(p.x), Math.floor(p.z), this.session.meta.seed) * 6.283185 + waveIndex * 2.1;
-    for (let i = 0; i < wave.count; i++) {
+    for (let i = 0; i < wave.enemies.length; i++) {
       for (let j = 0; j < 36; j++) {
-        const a = angle + (i * 2 * Math.PI / wave.count) + j * 2.4;
+        const a = angle + (i * 2 * Math.PI / wave.enemies.length) + j * 2.4;
         const r = j < 12 ? 12 : j < 24 ? 9 : 6;
         const x = p.x + r * Math.cos(a), z = p.z + r * Math.sin(a);
         const height = landHeight(this.map, x, z);
         if (height == null || Math.abs(height - p.y) > 2.5) continue;
-        if (spawn(wave.enemy,x,z,p)) { count++; break; }
+        if (spawn(wave.enemies[i],x,z,p)) { count++; break; }
       }
     }
     return count > 0;

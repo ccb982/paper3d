@@ -23,6 +23,7 @@ import type { GarrisonSite } from './RangedManager';
 import { AttackQueues } from './AttackQueues';
 import { TimerManager } from './TimerManager';
 import { EngineCore } from './EngineCore';
+import { ExplorationPressure, explorationReleaseCap, type ExplorationSite } from './ExplorationPressure';
 
 export interface LiveSquad {
   raid?: { x: number; z: number };
@@ -103,6 +104,7 @@ export interface LiveView {
   /** 归一当日进度 0~1 */
   t01?(): number;
   ascentTarget?(id: number): Pt | undefined;
+  explorationSites?(now:number): readonly ExplorationSite[];
   /** 兵力计划总数（账本） */
   ledgerTotal?(): number;
   /** 写兵力放行上限（账本闸门真源仍在账本） */
@@ -169,6 +171,7 @@ export class EngineBridge {
 
   private readonly core: EngineCore;
   private readonly formation: FormationMovement;
+  private readonly exploration=new ExplorationPressure();
 
   constructor(private readonly live: LiveView) {
     this.formation = new FormationMovement(live);
@@ -315,6 +318,18 @@ export class EngineBridge {
   /** 负缓存（找不到可达点的时刻；2s 内不重扫——扫描含 BFS，防每拍重算） */
   private readonly assaultNoSpot = new Map<number, number>();
 
+  /** 白天骚扰选能开火的舰旁站位；远程无需走到船脚下。 */
+  private harassPoint(u:LiveSquad,ship:Pt,now:number):Pt|null {
+    const range=u.range??2;
+    const radius=Math.max(.85,range*.72),base=Math.atan2(u.z-ship.z,u.x-ship.x);
+    const pts:Pt[]=[];
+    for(const r of [radius,radius*.75])for(const turn of [0,.45,-.45,.9,-.9,1.7,-1.7,Math.PI])
+      pts.push({x:ship.x+Math.cos(base+turn)*r,z:ship.z+Math.sin(base+turn)*r});
+    const ok=this.reachAny(u.id,pts);
+    const y=this.live.groundHeight?.(ship.x,ship.z);
+    const q=pts.find((p,i)=>ok[i]&&(u.role==='flyer'||y===undefined||Math.abs((this.live.groundHeight?.(p.x,p.z)??y)-y)<3));
+    return q??this.shipSidePoint(u.id,ship.x,ship.z,now,u,u.role==='flyer',u.singleton);
+  }
   private shipSidePoint(squadId: number, sx: number, sz: number, now: number, sp: { x: number; z: number }, air: boolean, wide = false): { x: number; z: number } | null {
     const cached = this.assaultSpot.get(squadId);
     if (cached && now - cached.at < 2 && (this.live.canReach?.(squadId, cached.x, cached.z) ?? true)) {
@@ -443,7 +458,7 @@ export class EngineBridge {
     if (!p) return;
     this.protect.refresh(this.pos.squadOf, p.x, p.z);
     const t01 = this.live.t01?.() ?? 0;
-    if (t01 < this.lastT01 - 0.2) { this.wave1Sent = false; this.finalSent = false; }
+    if (t01 < this.lastT01 - 0.2) { this.wave1Sent = false; this.finalSent = false; this.exploration.reset(); }
     this.lastT01 = t01;
     const total = this.live.ledgerTotal?.() ?? 0;
     const p01 = Math.max(0, Math.min(1, this.live.posture?.() ?? 0));
@@ -453,7 +468,8 @@ export class EngineBridge {
     if (!this.finalSent && this.live.assault?.() && t01 >= ASSAULT_RESERVE_EARLIEST) {
       this.finalSent = true; this.dbg.last = 'final';
     }
-    const committedCap = committedLimitAt(total, t01, this.finalSent);
+    const upper = committedLimitAt(total, t01, this.finalSent);
+    const committedCap = this.finalSent ? upper : explorationReleaseCap(total,t01,upper);
     this.live.setReleaseCap?.(Math.min(committedCap, Math.ceil(total * releaseAt(p01))), committedCap);
   }
 
@@ -475,6 +491,12 @@ export class EngineBridge {
   private write(now: number): void {
     if (this.directMode) return;
     const live = new Map(this.live.squads().map(s => [s.id,s]));
+    // decide may create a squad after perceive. Register only these new leader
+    // snapshots so the reserved harassing force can receive its order immediately.
+    for(const u of live.values())if(!this.squads.get(u.id)){
+      this.squads.register(u.id,u.role,u.alive,now);
+      this.pos.setSquad(u.id,u.x,u.z);
+    }
     for (const cache of [this.plan, this.rangedSpots, this.rangedRetry, this.assaultSpot, this.assaultNoSpot]) {
       for (const id of cache.keys()) if (!live.has(id)) cache.delete(id);
     }
@@ -490,7 +512,15 @@ export class EngineBridge {
     // 阵地扫描单独分摊。没有合适位置时短暂负缓存，避免整张防区反复扫。
     let scans = 3;
     this.formation.sync(live,assault);
-    const tactical = this.tacticalPlan(now,live);
+    // Pre-assault movement is exploration pressure, never formation chase toward player.
+    const tactical = assault ? this.tacticalPlan(now,live) : new Map();
+    const patrols = assault ? new Map() : this.exploration.update(now,
+      [...live.values()].filter(u=>u.role!=='engineer'&&!u.raid&&this.writer.store.get(u.id)?.order.source!=='player'),
+      ship,this.live.explorationSites?.(now)??[],
+      (id,pts)=>this.reachAny(id,pts),
+      u=>this.harassPoint(u,ship,now),
+      q=>Math.min(4,this.live.coversNear?.(q.x,q.z,7)?.length??0));
+    if(assault)this.exploration.reset();
     for (const id of tactical.keys()) {
       this.formation.release(id);
       this.plan.delete(id);
@@ -526,6 +556,13 @@ export class EngineBridge {
 
       const unit = live.get(rec.id);
       if (!unit) continue;
+      const exploration=patrols.get(rec.id);
+      if(exploration){
+        this.formation.release(rec.id);this.plan.delete(rec.id);this.rangedSpots.delete(rec.id);
+        if(this.send(rec.id,exploration.hold?'hold':'march',exploration,now,
+          {kind:exploration.hold?'defend':'march',mission:exploration.mission,force:true,noLock:true}))issued++;
+        continue;
+      }
       // 盘山路的行军距离远大于直线距离。按原有兵力放行，近战分批上行至末段。
       const ascent = !assault && unit.role==='melee' && !tactical.has(rec.id)
         ? this.live.ascentTarget?.(rec.id) : undefined;
@@ -910,7 +947,7 @@ export class EngineBridge {
       source: 'engine',
       target: { x: target.x, z: target.z },
       state,
-      threat: { x: this.pos.player()?.x ?? target.x, z: this.pos.player()?.z ?? target.z },
+      threat: opt?.mission==='harass' ? this.pos.ship()??target : opt?.mission?.startsWith('explore-') ? undefined : { x: this.pos.player()?.x ?? target.x, z: this.pos.player()?.z ?? target.z },
       seq: 0,
       ttl: 0,
       mission: opt?.mission,

@@ -42,7 +42,7 @@ import { LOD_MAX_DIST, VIS_BODY_H, type Visibility } from '../../services/visibi
 import { BOSS_AI, type AIConfig } from '../../systems/ai/aiconfig';
 import { SwarmSystem, SWARM } from '../../systems/swarm/SwarmSystem';
 import {
-  computeDifficulty, enemyStats,
+  computeDifficulty, enemyStats, relayRosterWeight,
   type DifficultyProfile,
 } from '../../systems/difficulty';
 import {
@@ -277,6 +277,12 @@ export class WorldSpawner implements SwarmTierPort {
    *  ★ 参考属性口径（用户定 2026-10-27）：**装备不影响敌人强度**；
    *    参考属性 = 玩家基础属性 + 遗物（不含装备贴片）。
    *  ★ 生成/升格共用同一份画像（含硬下限：血量 ≥ 参考攻击/2、攻击 ≥ 参考血量/10）。 */
+  get repairsToday(): number {
+    const s=this.deps.session;
+    return s?relayRepairsOnDay(s.production,s.meta.day):0;
+  }
+  rosterWeight(id:string):number { return relayRosterWeight(id,this.repairsToday); }
+
   refreshDifficulty(): void {
     if (!this.deps.session || !this.deps.player || !this.deps.worldUIManager) return;
     const base = this.deps.session.player;
@@ -285,6 +291,7 @@ export class WorldSpawner implements SwarmTierPort {
       day: this.deps.session.meta.day ?? 1,
       totalPulls: this.deps.session.gacha?.totalPulls ?? 0,
       totalTenPulls: this.deps.session.gacha?.tenPulls ?? 0,
+      repairsToday: this.repairsToday,
       refHp: base.maxHp * mods.mulHp + mods.bonusHp,
       refAtk: base.attackPower * mods.mulAtk + mods.bonusAtk,
       refDef: base.defense * mods.mulDef + mods.bonusDef,
@@ -297,7 +304,7 @@ export class WorldSpawner implements SwarmTierPort {
       this.plannedDay = profile.day;
       const aliveNow = this.deps.enemies.length + this.deps.swarm.count;
       this.deps.swarm.ledger.beginDay(profile, aliveNow);
-    }
+    } else this.deps.swarm.ledger.raiseTotal(profile.dailyTotal);
     // ★ HUD 只给档位（低/较低/中/较高/极高），不给精确数值
     this.deps.worldUIManager.setThreatLabel(`敌军攻势：${profile.tier.label}`, profile.tier.color);
   }

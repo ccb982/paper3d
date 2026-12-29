@@ -74,7 +74,7 @@ export class ItemManager {
   /** ★ 效果执行用户（世界模式注入玩家实体；buff 类消耗品作用于实体效果队列） */
   private effectUser: EntityBase | null = null;
   /** Presentation follows successful mutations, including uses from the inventory UI. */
-  onFeedback?: (event:'use'|'grant',itemId:string)=>void;
+  onFeedback?: (event:'use'|'grant',itemId:string,source?:ItemSource,point?:Readonly<{x:number;y:number;z:number}>)=>void;
 
   constructor(private session: GameSession, private readonly storageAccess: {baseAvailable?: boolean} = {}) {
     this.loadArchetypes();
@@ -346,11 +346,11 @@ export class ItemManager {
   }
 
   /** 获得物品统一入口；返回实际落账层，全部不可用时拒绝。 */
-  grantItem(itemId: string, count: number, source: ItemSource): GrantResult {
+  grantItem(itemId: string, count: number, source: ItemSource, point?:Readonly<{x:number;y:number;z:number}>): GrantResult {
     if (count <= 0) return { ok: true, layer: null, itemId, count };
     for (const layer of this.grantLayers(itemId, source)) {
       if (this.hasSpace(layer, itemId, count) && this.addItem(layer, itemId, count)) {
-        this.onFeedback?.('grant',itemId);
+        this.onFeedback?.('grant',itemId,source,point);
         return { ok: true, layer, itemId, count };
       }
     }

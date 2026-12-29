@@ -9,6 +9,7 @@ import {DEFAULT_DIFFICULTY} from './src/systems/difficulty/profile';
 import {SwarmSystem} from './src/systems/swarm/SwarmSystem';
 import {SwarmLedger} from './src/systems/swarm/SwarmLedger';
 import {committedLimitAt} from './src/systems/swarm/PostureFn';
+import {explorationReleaseCap} from './src/systems/swarm/engine/ExplorationPressure';
 import {WorldSpawner} from './src/systems/spawn/WorldSpawner';
 import {wireCommanderPorts} from './src/modes/world/CommanderWiring';
 import {installEngineWiring} from './src/modes/world/EngineWiring';
@@ -19,6 +20,8 @@ for(let n=1;n<=1000;n++){
  assert.ok(committedLimitAt(n,.45,false)<=Math.floor(n/4));
  assert.ok(n-committedLimitAt(n,.999,false)>=Math.ceil(n/3));
  assert.equal(committedLimitAt(n,.8,true),n);
+ assert.ok(explorationReleaseCap(n,0,committedLimitAt(n,0,false))<=Math.floor(n/4));
+ assert.equal(explorationReleaseCap(n,.45,committedLimitAt(n,.45,false)),Math.floor(n/4));
 }
 const testLedger=new SwarmLedger();
 testLedger.beginDay({dailyTotal:101});
@@ -49,10 +52,13 @@ swarm.data.planDefense(ship.x+160,ship.z,220,0,ship.x,ship.z);
 const hooks={playerX:player.x,playerZ:player.z,shipX:ship.x,shipZ:ship.z,camForwardX:1,camForwardZ:0,dayT01:-1,
  entityCount:0,inView:()=>false,activeUnits:()=>[],onAgentKilled:()=>{},melee:()=>{},onAgentRanged:()=>{},onAgentDetonated:()=>{}};
 const observed=new Set(),sectors=new Set(),cells=new Set(),ledger=swarm.ledger,pool=swarm.pool;
-let earlyPeak=0,preFinalPeak=0,finalAt=0,finalStart=0,peakAlive=0;
+let earlyPeak=0,earlyInitial=0,preFinalPeak=0,finalAt=0,finalStart=0,peakAlive=0;
+const raids=new Set();
 for(let i=1;i<=13500;i++){
  now=i*.05;setSimNow(now);swarm.update(.05,hooks);wire.tick(.05);
  const t=swarm.data.lastT01;
+ if(t<.08)earlyInitial=Math.max(earlyInitial,ledger.committed);
+ if(!finalAt)for(const sq of swarm.squads.all())if(wire.bridge.writer.store.get(sq.id)?.order.mission==='harass')raids.add(sq.id);
  if(t<=.45){
   earlyPeak=Math.max(earlyPeak,ledger.committed);assert.ok(ledger.committed<=Math.floor(total/4));
   for(let j=0;j<pool.count;j++)if(!observed.has(pool.swarmUid[j])){
@@ -71,13 +77,15 @@ for(let i=1;i<=13500;i++){
  if(i%20===0)for(let j=0;j<pool.count;j++)swarm.damageAgent(j,1e9);
  if(finalAt&&ledger.kills===total)break;
 }
-assert.equal(earlyPeak,Math.floor(total/4));
+assert.ok(earlyPeak<=Math.floor(total/4)&&earlyPeak>earlyInitial,'hold future raiding capacity even under instant kills');
+console.log('instant-kill raids',raids.size,'initial',earlyInitial,'early peak',earlyPeak);
+assert.ok(raids.size>=2,'prioritize scheduled harassment when fresh squads appear');
 console.log('distribution', {sectors:[...sectors],cells:cells.size,observed:observed.size,earlyPeak,preFinalPeak,finalAt,finalStart,committed:ledger.committed,kills:ledger.kills});
 assert.ok(sectors.size>=2&&cells.size>=6,'scouts need multiple viable sectors and spatially distributed anchors');
 assert.ok(finalAt>0&&total-finalStart>=Math.ceil(total/3));
 assert.equal(ledger.kills,total);
 assert.equal(ledger.alive,0);
-console.log('PASS staged cumulative release',JSON.stringify({total,earlyPeak,earlySectors:sectors.size,earlyCells:cells.size,preFinalPeak,finalAt,finalStart,reserve:total-finalStart,kills:ledger.kills,peakAlive}));
+console.log('PASS staged cumulative release',JSON.stringify({total,earlyInitial,earlyPeak,raids:raids.size,earlySectors:sectors.size,earlyCells:cells.size,preFinalPeak,finalAt,finalStart,reserve:total-finalStart,kills:ledger.kills,peakAlive}));
 wire.dispose();swarm.dispose();
 `;
 const out=await build({stdin:{contents:code,resolveDir:process.cwd(),loader:'ts'},loader:{'.wasm':'empty'},define:{'import.meta.env.DEV':'false'},bundle:true,platform:'node',format:'esm',write:false,logLevel:'error'});

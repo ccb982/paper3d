@@ -309,6 +309,8 @@ export class PreviewRenderer {
           buffers.getAttribute('aRig').setXYZW(k,base.params.expand.duration,base.params.expand.easing==='easeOut'?1:0,
             base.variant.spin,base.variant.scaleX)
           buffers.getAttribute('aRig2').setXYZW(k,base.variant.scaleY,base.extent,0,0)
+        }else if(r.kind==='ring'){
+          buffers.getAttribute('aRig2').setXYZW(k,0,0,0,q.ringMotion==='field'?1:0)
         }else if(r.kind==='spark'){
           // 程序粒子未来共用发射、运动、拖尾和材质；aRig2.w 选择发射模式，z 保存混合类型。
           buffers.getAttribute('aRig2').setXYZW(k,0,0,q.blend==='add'?1:0,q.particleMotion==='ember'?1:0)

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { FxPoint, FxRuntime, FxStudioHandle } from '../../fx';
 import type { FxFrame } from '../../fx/runtime/FxFrame';
 import { BallisticTrails } from '../../fx/channels/studio/BallisticTrails';
+import type {ItemSource} from '../../systems/inventory/ItemManager';
 
 const guns={
   player:   {color:new THREE.Color(0xffb535),radius:.075,length:2.2,flash:.67,hit:.83},
@@ -50,6 +51,7 @@ export class FieldEffects {
   private readonly nextPickup=new Map<string,number>();
   private readonly unregister:()=>void;
   private clock=0;
+  private nextPickupCleanup=0;
   private frame?:FxFrame;
   constructor(private fx:FxRuntime,scene:THREE.Scene,private exploring:()=>boolean){
     this.trails=new BallisticTrails(scene,0,68); // shared across the four projectile pools
@@ -75,6 +77,22 @@ export class FieldEffects {
       this.nextPickup.set(id,this.clock+.23);
       this.attach(id,p,1.18,.83);
     }
+  }
+  feedback(event:'use'|'grant',id:string,actor:FxPoint,source?:ItemSource,point?:FxPoint){
+    if(event==='grant'&&(source==='gather'||source==='enemy_drop')){
+      if(point)this.worldGrant(id,point);
+      return; // Never substitute the player's position for a remote resource.
+    }
+    this.item(event,id,actor);
+  }
+  /** World resource rewards are independent of who mined them. A completed
+   * hit stays in its original world position, even when the player moves. */
+  worldGrant(id:string,p:FxPoint){
+    if(!materialFx.includes(id)||![p.x,p.y,p.z].every(Number.isFinite))return;
+    const key=id+':'+Math.floor(p.x/2)+','+Math.floor(p.y/2)+','+Math.floor(p.z/2);
+    if(this.clock<(this.nextPickup.get(key)??0))return;
+    const h=this.play('field-'+id,p,.25,.83);
+    if(h?.active)this.nextPickup.set(key,this.clock+.23);
   }
   equipped(id:string,p:FxPoint){
     if(equipFx.includes(id))this.attach(id,p,id==='yuandeng'?.18:.92,1.02);
@@ -129,6 +147,10 @@ export class FieldEffects {
   }
   private update(dt:number,frame:FxFrame){
     this.clock+=dt;
+    if(this.clock>=this.nextPickupCleanup){
+      this.nextPickupCleanup=this.clock+1;
+      for(const [key,until] of this.nextPickup)if(until<=this.clock)this.nextPickup.delete(key);
+    }
     this.frame=frame;
     this.trails.clear();
     for(let i=this.following.length-1;i>=0;i--){

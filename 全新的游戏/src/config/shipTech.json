@@ -1,7 +1,7 @@
 {
   "utilityPerDay": 2,
   "relayThresholdsByTier": [0, 10, 30, 50, 50],
-  "allySupportBase": {"radius": 35, "bonus": 0.75, "coreFraction": 0.7, "health": 0.25, "defense": 0.25, "tempo": 0.25, "recovery": 0.25, "critical": 0.25, "avoidance": 0.25},
+  "allySupportBase": {"radius": 35, "bonus": 0.1, "coreFraction": 0.7, "health": 0.1, "defense": 0.25, "tempo": 0.25, "recovery": 0.25, "critical": 0.25, "avoidance": 0.25},
   "researchBranch": "制造研发",
   "legacyResearchTier": {"foundry": 1, "drone_workshop": 1, "assembly": 2, "field_workshop": 2, "equipment_mid": 3, "training_lab": 3, "stimulant_lab": 3, "medical_mid": 3, "foundry_mid": 3, "precision_foundry": 4, "advanced_sync": 5},
   "defaultRecipes": ["sugar", "tumu_laojie", "gummy_honey_candy", "frostnova_spicy_candy"],

@@ -23,6 +23,7 @@ export function pickDef<T extends PickableDef>(
   role: string,
   elite: boolean,
   acc: { [k: string]: number },
+  weightMul: (m:T)=>number = ()=>1,
 ): T | undefined {
   if (elite) {
     const pool = defs.filter(m => m.elite === true && m.role === role && m.squadMode !== 'singleton');
@@ -34,11 +35,12 @@ export function pickDef<T extends PickableDef>(
   const pool = defs.filter((m) => m.role === role && m.elite !== true && m.squadMode !== 'singleton');
   if (pool.length === 0) return undefined;
   let total = 0;
-  for (const m of pool) total += Math.max(0.01, m.weight ?? 1);
+  const weight=(m:T)=>Math.max(0.01,(m.weight??1)*weightMul(m));
+  for (const m of pool) total += weight(m);
   acc[role] = ((acc[role] ?? GOLDEN) + GOLDEN) % 1;
   let t = acc[role]! * total;
   for (const m of pool) {
-    t -= Math.max(0.01, m.weight ?? 1);
+    t -= weight(m);
     if (t <= 0) return m;
   }
   return pool[pool.length - 1];

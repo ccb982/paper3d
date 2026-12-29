@@ -16,6 +16,8 @@ import {DEFAULT_DIFFICULTY} from './src/systems/difficulty/profile';
 import {SwarmSystem} from './src/systems/swarm/SwarmSystem';
 import {WorldSpawner} from './src/systems/spawn/WorldSpawner';
 import {wireCommanderPorts} from './src/modes/world/CommanderWiring';
+import {createNewSession} from './src/core/Session';
+import {ExplorationGuardSites} from './src/systems/world/ExplorationGuardSites';
 import {installEngineWiring} from './src/modes/world/EngineWiring';
 import {setSimNow} from './src/services/SimClock';
 import {NAV, SquadNavigator} from './src/systems/swarm/SquadNavigator';
@@ -72,8 +74,9 @@ if(useCovers){
   const ht=swarm.data.holeTable, begin=ht.rebuildBegin.bind(ht);
   ht.rebuildBegin=(mask,sem,x,z)=>begin(mask,sem,x,z,walls);
 }
+const guardSites=new ExplorationGuardSites(createNewSession(seed),raster);
 const wire=installEngineWiring({swarm,spawner,raster,scene,entities,chunks:null,enemies:()=>enemies,
-  mobDefs:()=>roster,player:()=>player,ship:()=>ship,surfaceAt});
+  mobDefs:()=>roster,player:()=>player,ship:()=>ship,surfaceAt,explorationSites:at=>guardSites.scan(at,ship)});
 let slices=0;
 if(process.argv.includes('--sliced')){
   swarm.data.preparePlan(ship.x+160,ship.z,220,ship.x,ship.z);
@@ -85,10 +88,11 @@ if(process.argv.includes('--sliced')){
 }else swarm.data.planDefense(ship.x+160,ship.z,220,0,ship.x,ship.z);
 const p=swarm.pool, table=swarm.data.passTable, cores=globalThis.__wire.cores;
 let pits=0, bombs=0, firstMelee=-1, assaultAt=-1, maxOutside=0;
+const harassment={teams:new Set(),guards:new Set(),patrols:new Set(),commands:0,closest:Infinity,firstAttack:-1,shipHits:0,ranged:0};
 const hooks={playerX:player.x,playerZ:player.z,shipX:ship.x,shipZ:ship.z,camForwardX:1,camForwardZ:0,
   dayT01:assault?1:-1,entityCount:0,inView:()=>false,activeUnits:()=>[],
   onAgentKilled:(_mi,x,y,z)=>{if(raster.tileDefAt(x,z).genRole==='pit')pits++},
-  melee:()=>{if(firstMelee<0)firstMelee=now},onAgentRanged:()=>{},onAgentDetonated:()=>{bombs++}};
+  melee:(tk)=>{if(firstMelee<0)firstMelee=now;if(assaultAt<0&&tk===1){harassment.shipHits++;if(harassment.firstAttack<0)harassment.firstAttack=now;}},onAgentRanged:(tk)=>{if(assaultAt<0&&tk===1){harassment.ranged++;if(harassment.firstAttack<0)harassment.firstAttack=now;}},onAgentDetonated:()=>{bombs++}};
 const radius=(x,z)=>Math.hypot(x-ship.x,z-ship.z);
 const times=[], decisionTimes=[], longSearch=[];
 const reached10=new Set();
@@ -121,6 +125,20 @@ for(let i=1; i<=seconds/dt; i++){
     }
   }
   if(i%20===0){
+    if(assaultAt<0){
+      const active=[...swarm.squads.all()].filter(sq=>wire.bridge.writer.store.get(sq.id)?.order.mission==='harass');
+      assert.ok(active.length<=1);
+      for(const sq of swarm.squads.all()){
+        const m=wire.bridge.writer.store.get(sq.id)?.order.mission;
+        if(m==='explore-guard')harassment.guards.add(sq.id);
+        if(m==='explore-patrol')harassment.patrols.add(sq.id);
+      }
+      for(const sq of active){
+        harassment.teams.add(sq.id);harassment.commands++;
+        const m=sq.members.get(sq.leaderUid);
+        if(m)harassment.closest=Math.min(harassment.closest,radius(m.x,m.z));
+      }
+    }
     let outside=0;
     for(let j=0;j<p.count;j++){
       assert.ok(Number.isFinite(p.x[j]+p.y[j]+p.z[j]));
@@ -212,10 +230,14 @@ for(let i=0;i<p.count;i++){
       Math.round(p.x[i]),Math.round(p.z[i]),st?.followIdx,st?.corridor?.length]);
   }
 }
-console.log(JSON.stringify({seed,seconds,slices,assaultAt,ground,lanes:lanes.size,actualLanes:actualLanes.size,air,shooters,walls:walls.length,observed:Object.fromEntries(Object.entries(marks).map(([k,v])=>[k,v.size])),failures,posts,firstMelee,peakUnits,count:p.count,recalls:swarm.ledger.recalled,near,far140,assaultFar,distant,unreached,
+console.log(JSON.stringify({seed,seconds,slices,assaultAt,harassment:{...harassment,teams:[...harassment.teams],guards:[...harassment.guards],patrols:[...harassment.patrols]},ground,lanes:lanes.size,actualLanes:actualLanes.size,air,shooters,walls:walls.length,observed:Object.fromEntries(Object.entries(marks).map(([k,v])=>[k,v.size])),failures,posts,firstMelee,peakUnits,count:p.count,recalls:swarm.ledger.recalled,near,far140,assaultFar,distant,unreached,
   pits,bombs,maxOutside,ms:stats(times),decisionMs:stats(decisionTimes),peakAt,longPerTick:stats(longSearch),
   astar:swarm.feasDbg,nav:swarm.navDbg,orders:wire.bridge.writer.dbg.issued}));
 assert.equal(maxOutside,0);
+if(seed===4242&&seconds>=600&&!assault&&!stress&&draws===undefined&&!summit){
+  assert.ok(harassment.teams.size>=2&&harassment.firstAttack>0&&harassment.firstAttack<assaultAt);
+  assert.ok(harassment.guards.size>0&&harassment.patrols.size>0);
+}
 if(summit){
   const entrants=[...climbs.values()], finished=entrants.filter(c=>c.finish);
   if(assault && seconds>=1000){

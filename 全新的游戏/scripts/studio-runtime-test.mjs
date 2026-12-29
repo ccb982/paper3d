@@ -6,14 +6,20 @@ import fs from 'node:fs';
 import * as THREE from 'three';
 import {FxRuntime} from './src/fx';
 import {DRONE_BEAM_VISUAL} from './src/config/droneVisual';
-import data from './src/fx/studio-v4/catalog.json';
+import data from './src/fx/studio-v5/catalog.json';
 import priorGrain from './src/fx/studio-v3/catalog.json';
+import priorField from './src/fx/studio-v4/catalog.json';
 import dawn from './src/fx/studio-v2/catalog.json';
 import previous from './src/fx/studio-v1/catalog.json';
 const legacy=new FxRuntime({scene:new THREE.Scene()});
 assert.throws(()=>legacy.installStudioPackage({...data,manifest:{...data.manifest,
   requiredFeatures:data.manifest.requiredFeatures.filter(f=>f!=='shared-cloud-grain'),
 }}),/undeclared shared-cloud-grain/);
+legacy.installStudioPackage(priorField);
+assert.deepEqual(legacy.studioGroups.map(g=>g.id),priorField.manifest.groupIds);
+const fallbackField=legacy.spawn({kind:'studio',groupId:'support-zone',x:0,y:0,z:0,sustain:true,space:'ground',groundSurface:()=>0});
+assert.ok(fallbackField.active);fallbackField.dispose();
+assert.throws(()=>legacy.installStudioPackage({...data,manifest:{...data.manifest,requiredFeatures:data.manifest.requiredFeatures.filter(f=>f!=='field-ring')}}),/undeclared field-ring/);
 legacy.installStudioPackage(priorGrain);
 assert.deepEqual(legacy.studioGroups.map(g=>g.id),priorGrain.manifest.groupIds);
 legacy.installStudioPackage(dawn);
@@ -57,7 +63,7 @@ assert.throws(()=>runtime.installStudioPackage({...data,manifest:{...data.manife
 assert.throws(()=>runtime.installStudioPackage({...data,manifest:{...data.manifest,requiredFeatures:['unavailable-feature']}}));
 assert.equal(runtime.studioGroups.length,groups.length);
 runtime.installStudioPackage(data);assert.equal(next.active,true,'package install must not interrupt active releases');
-const zip=fs.readFileSync('../另起的绘画网页/vfx-store/releases/studio-v4-'+data.manifest.revision.slice(0,12)+'.vfx.zip');
+const zip=fs.readFileSync('../另起的绘画网页/vfx-store/releases/studio-v5-'+data.manifest.revision.slice(0,12)+'.vfx.zip');
 runtime.installStudioZip(zip);assert.equal(runtime.studioGroups.length,groups.length);
 assert.throws(()=>runtime.installStudioZip(new Uint8Array(24)));
 assert.throws(()=>runtime.installStudioPackage({...data,project:{...data.project,version:99}}));

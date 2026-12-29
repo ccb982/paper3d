@@ -26,6 +26,7 @@ import { setLiveOrderSource } from '../../systems/swarm/squad/Anchor';
 import { SectorBuilder } from '../../systems/swarm/tactics/SectorBuilder';
 import { BattalionManager } from '../../systems/swarm/tactics/BattalionManager';
 import { EARLY_DEPLOYMENT_END } from '../../systems/swarm/PostureFn';
+import type { ExplorationSite } from '../../systems/swarm/engine/ExplorationPressure';
 
 export interface EngineWiringHost {
   swarm: SwarmSystem;
@@ -41,6 +42,7 @@ export interface EngineWiringHost {
   surfaceAt(x: number, z: number): number;
   /** 主攻随机种子（可复现） */
   seed?: number;
+  explorationSites?(now:number):readonly ExplorationSite[];
 }
 
 export interface EngineWiring {
@@ -216,6 +218,7 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
     posture: () => swarm.data.postureP,
     assault: () => swarm.data.battlePosture === 'assault',
     ascentTarget: id => swarm.data.ascentTarget(id),
+    explorationSites: now => host.explorationSites?.(now)??[],
     underAttack: (id: number) => {
       const t = swarm.recentHits.get(id);
       return t !== undefined && nowS - t <= AUTONOMY.SQUAD_ALERT_S;
@@ -277,6 +280,9 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
       if (swarm.orderKindOf(sq.id) === 'garrison') return 'garrison';
       {
         const ost = bridge?.writer.store.get(sq.id)?.order;
+        if (ost?.mission === 'explore-guard' && ost.state==='hold') return 'garrison';
+        if (ost?.mission === 'harass' && ost.state==='hold') return 'combat';
+        if (ost?.mission === 'explore-patrol' && ost.state==='hold') return 'patrol';
         if (ost?.mission === 'patrol') {
           const m = sq.members.get(uid);
           if (m && patrolMoved(uid, m.x, m.z, nowS)) return 'patrol';

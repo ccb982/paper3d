@@ -1,0 +1,1 @@
+Generated immutable SDK snapshot, ABI 5. Source of truth: editor src/vfx; update by reviewing a new runtime ABI, not editing this directory.

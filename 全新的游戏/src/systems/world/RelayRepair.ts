@@ -1,14 +1,33 @@
 import type { GameSession } from '../../core/Session';
 import { connectRelay, dailyWeaponLimit, nextRelayWeaponBonus, relayWeaponBonus, relayRepairsOnDay } from '../../core/Production';
 import config from '../../config/weaponQuota.json';
-import { relayPressure } from '../difficulty';
+import { relayPressure, riskEquivalentPulls, RELAY_PRESSURE } from '../difficulty';
 
 export const RELAY = config.relay;
 export type RelayNode = { id: string; x: number; y: number; z: number; online: boolean };
 type Position = { x: number; y: number; z: number };
+export type RelayWave = { at:number; enemies:readonly string[] };
+
+function relayExtraPerWave(session:GameSession):number {
+  const repaired=relayRepairsOnDay(session.production,session.meta.day);
+  const pulls=riskEquivalentPulls(session.gacha?.totalPulls??0,session.gacha?.tenPulls??0);
+  const tier=repaired+Math.floor(pulls/RELAY_PRESSURE.pullsPerTier);
+  return Math.min(RELAY_PRESSURE.maxExtraPerWave,Math.max(0,tier));
+}
+/** 同一尝试锁定编成：抽卡风险复用难度画像的等效抽数，今日成功维修数另外叠加。 */
+export function relayRaidPlan(session:GameSession):readonly RelayWave[] {
+  const extra=relayExtraPerWave(session);
+  const mix=['crossbow','sea_monster','shield_guard','amp_caster','sarkaz_swordsman'];
+  return RELAY.waves.map((w,i)=>{
+    const enemies:string[]=Array(w.count).fill(w.enemy);
+    for(let n=0;n<extra;n++)enemies.push(mix[(i+n)%Math.min(mix.length,extra+1)]);
+    return {at:w.at,enemies};
+  });
+}
 
 export interface RepairPorts {
-  wave(center: Position, index: number): boolean;
+  wave(center: Position, index: number, plan:RelayWave): boolean;
+  repaired?():void;
   clearEnemies(): void;
   save(next: GameSession): boolean;
   notify(message: string): void;
@@ -16,13 +35,14 @@ export interface RepairPorts {
 
 /** 一次连续作业。只有完成的节点进入存档，失败、离开、死亡一律销毁整次作业。 */
 export class RelayRepair {
-  private attempt?: { node: RelayNode; origin: Position; elapsed: number; waves: number; deaths: number };
+  private attempt?: { node: RelayNode; origin: Position; elapsed: number; waves: number; deaths: number; plan:readonly RelayWave[] };
   constructor(private session: GameSession, private ports: RepairPorts) {}
   get busy() { return !!this.attempt; }
   get current() { return this.attempt?.node; }
   get elapsed() { return this.attempt?.elapsed ?? 0; }
   get waves() { return this.attempt?.waves ?? 0; }
   get nextYield() { return nextRelayWeaponBonus(this.session.production,this.session.meta.day); }
+  get nextEnemyCount() { return RELAY.waves.reduce((sum,w)=>sum+w.count,0)+RELAY.waves.length*relayExtraPerWave(this.session); }
 
   static inRange(node: RelayNode, p: Position): boolean {
     return (p.x - node.x) ** 2 + (p.z - node.z) ** 2 <= RELAY.interaction ** 2 &&
@@ -33,7 +53,7 @@ export class RelayRepair {
     if (this.busy || node.online || this.session.production.relays.includes(node.id) ||
         !RelayRepair.inRange(node, p)) return false;
     this.attempt = {
-      node, origin: { x: p.x, y: p.y, z: p.z }, elapsed: 0, waves: 0, deaths: this.session.meta.deaths,
+      node, origin: { x: p.x, y: p.y, z: p.z }, elapsed: 0, waves: 0, deaths: this.session.meta.deaths, plan:relayRaidPlan(this.session),
     };
     this.advance(0, p, true);
     return this.busy;
@@ -48,9 +68,9 @@ export class RelayRepair {
       return;
     }
     a.elapsed += Math.min(.25, Math.max(0, dt));
-    const waves = RELAY.waves;
+    const waves = a.plan;
     while (a.waves < waves.length && a.elapsed >= waves[a.waves].at) {
-      if (!this.ports.wave(a.origin, a.waves)) {
+      if (!this.ports.wave(a.origin, a.waves, waves[a.waves])) {
         this.abort('节点周围无法部署袭击，维修已中止');
         return;
       }
@@ -63,10 +83,11 @@ export class RelayRepair {
     }
     a.node.online = true;
     this.finish();
+    this.ports.repaired?.();
     const prod=this.session.production, pressure=relayPressure(relayRepairsOnDay(prod,this.session.meta.day));
     this.ports.notify('节点已接入 · 友军支援立即启用　明日起武器配额 +' + relayWeaponBonus(prod,a.node.id) +
       ' / 日　每日上限 ' + dailyWeaponLimit(prod) +
-      ' · 今日后续敌军生命 +' + Math.round((pressure.hp-1)*100) + '%，攻击 +' + Math.round((pressure.attack-1)*100) + '%');
+      ' · 今日后续敌军生命 +' + Math.round((pressure.hp-1)*100) + '%，攻击 +' + Math.round((pressure.attack-1)*100) + '%，总兵力 +' + Math.round((pressure.count-1)*100) + '%');
   }
 
   abort(message = '维修中断，进度已清零'): void {

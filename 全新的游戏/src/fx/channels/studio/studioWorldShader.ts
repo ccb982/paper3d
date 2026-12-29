@@ -1,7 +1,7 @@
 // Runtime-only world-space ABI adapter. The released shape and shading code stay frozen.
 import {runtimeVertexShader} from './studioRuntimeShader';
-import {fragmentShader} from '../../studio-v4/preview/studioShader';
-const pose='gl_Position=projectionMatrix*modelViewMatrix*vec4(q,0.,1.);';
+import {fragmentShader} from '../../studio-v5/preview/studioShader';
+const pose='gl_Position=projectionMatrix*modelViewMatrix*vec4(q,position.z,1.);';
 if(!runtimeVertexShader.includes(pose)||!fragmentShader.includes('uniform float uMaterialSeed;'))
   throw new Error('[fx] incompatible Studio world-instance shader ABI');
 export const worldVertexShader=runtimeVertexShader

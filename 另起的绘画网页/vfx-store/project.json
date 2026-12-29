@@ -2974,6 +2974,34 @@
           "overrides": {}
         }
       ]
+    },
+    {
+      "id": "support-zone",
+      "name": "据点支援 · 流金光雾",
+      "tracks": [
+        {
+          "id": "support-zone-mist",
+          "unit": "ring",
+          "start": 0,
+          "life": 6,
+          "x": 0,
+          "y": 0,
+          "scale": 1,
+          "angle": 0,
+          "muted": false,
+          "overrides": {
+            "ringMotion": "field",
+            "color": "#ffe3a3",
+            "shape": 1,
+            "width": 0.88,
+            "power": 0.84,
+            "opacity": 0.36,
+            "cloud": 0.94,
+            "warp": 0,
+            "blend": "add"
+          }
+        }
+      ]
     }
   ]
 }

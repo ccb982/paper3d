@@ -544,7 +544,10 @@ export class SwarmSystem {
       gz = taunt.z;
     } else {
       // ★ 就近（扑玩家/扑舰由距离决定；攻击意图通道已删——运动语义只看命令+巡逻/驻守）
-      tk = dP2 <= dS2 ? AGENT_TARGET_PLAYER : AGENT_TARGET_SHIP;
+      const squad=this.squads.squadOf(p.swarmUid[i]);
+      const range=Math.max(p.aggro[i],p.meleeRange[i]+2.5);
+      const harass=!!squad&&this.missionOf(squad.id)==='harass'&&dS2<=range*range;
+      tk = harass || dS2<dP2 ? AGENT_TARGET_SHIP : AGENT_TARGET_PLAYER;
       gx = tk === AGENT_TARGET_PLAYER ? hooks.playerX : hooks.shipX;
       gz = tk === AGENT_TARGET_PLAYER ? hooks.playerZ : hooks.shipZ;
     }
@@ -1036,6 +1039,8 @@ export class SwarmSystem {
   orderKindOf(id: number): string | null {
     return this.squadStateOf?.(id)?.order.kind ?? null;
   }
+
+  missionOf(id:number):string|null {return this.squadStateOf?.(id)?.order.mission??null;}
 
   /** ★ main 接线：队注销（清队长核 + 引擎 store） */
   setSquadGone(fn: ((id: number) => void) | null): void {

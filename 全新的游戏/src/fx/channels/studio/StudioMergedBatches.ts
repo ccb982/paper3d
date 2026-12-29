@@ -5,7 +5,7 @@ import {worldVertexShader,worldFragmentShader} from './studioWorldShader';
 import {prepareWorldTransparentMaterial} from '../../../services/render/WorldWaterClip';
 import type {CloudUniforms,StudioBatch} from './StudioBatch';
 import type {StudioBeamLayout} from './StudioBeamLayout';
-import {BEAM_ID} from '../../studio-v4/runtime/beam';
+import {BEAM_ID} from '../../studio-v5/runtime/beam';
 const CAP=256;
 const attrs=['aPose','aColor','aStyle','aTime','aPowerWarp','aRig','aRig2'] as const;
 type Source={batch:StudioBatch;group:THREE.Group;clock:number;seed:number;beam?:StudioBeamLayout};
@@ -79,6 +79,7 @@ export class StudioMergedBatches {
     for(const s of sources){
       const m=s.batch.mesh;
       if(!m.visible||!m.geometry.instanceCount)continue;
+      if(s.batch.groundProjected)continue;
       if(m.material.blending!==THREE.AdditiveBlending){normalOrders.add(m.renderOrder);continue;}
       const u=m.material.uniforms;
       const key=[u.uKind.value,u.uParticles.value,u.uLite.value,m.renderOrder,m.geometry.drawRange.count].join(':');

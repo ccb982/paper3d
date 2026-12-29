@@ -163,7 +163,7 @@ export class SquadCore {
         this.patrolLeg = -this.patrolLeg;
       }
       st.order.target = { x: pg.x, z: pg.z };
-    } else if (label === 'hold' && this.role !== 'flyer') {
+    } else if (label === 'hold' && this.role !== 'flyer' && !o.mission?.startsWith('explore-') && o.mission !== 'harass') {
       // ★★ 驻守 = 队长状态（用户定 2026-09-29）：**不钉死一点**——自主掩体循环：
       //   藏（更靠舰掩体背舰侧）→ 毁（掩体没了）→ 撤（更安全的掩体/背舰脱离）→ 过段时间再进。
       //   引擎给坐标（> 搜索半径 → 先到坐标；≤ → 就地起循环）；只给驻守（目标≈自身）→ 立起循环。
@@ -247,7 +247,7 @@ export class SquadCore {
     }
     const dest = st.order.target!;
     // 节点维修是定点袭击，不能再把维修坐标投影到舰船防区。
-    if (port.movementGoal && o.source !== 'player' && o.mission !== 'relay' && o.mission !== 'ascent') {
+    if (port.movementGoal && o.source !== 'player' && o.mission !== 'relay' && o.mission !== 'ascent' && o.mission !== 'harass' && !o.mission?.startsWith('explore-')) {
       // 施工与强爬有精确件位，不能自动换到别处后对着原件计时。
       if (o.mission !== 'build') st.order.target = port.movementGoal(this.id, dest.x, dest.z, o.mission === 'force');
     }

@@ -10,7 +10,7 @@ import {packZip,fnv1a32} from '../src/assetBundle/zipStore.ts'
 // assets before writing anything, so editor upgrades cannot silently change the game.
 const studio=path.resolve(import.meta.dirname,'..')
 const game=path.resolve(studio,'../全新的游戏')
-const runtimeAbi=4
+const runtimeAbi=5
 const out=path.join(game,'src/fx/studio-v'+runtimeAbi)
 const preview=process.argv.includes('--preview')
 const files=['presets.ts','budget.ts','ftxStyle.ts','preview/BatchBuffers.ts','preview/studioShader.ts','preview/studioWarp.ts',
@@ -43,7 +43,7 @@ const groups=project.groups.map(g=>{
 const payload={version:1,units:project.units.map(({group,...unit})=>unit),groups}
 parseProject(JSON.stringify(payload))
 const revision=sha(JSON.stringify(payload))
-const manifest={type:'studio-vfx',formatVersion:1,runtimeAbi,coreHash,revision,projectChecksum:fnv1a32(new TextEncoder().encode(JSON.stringify(payload))),requiredFeatures:['procedural-groups','shared-cloud','instanced-particles','volume-fire','dawn-burst','field-forms','shared-cloud-grain'],groupIds:groups.map(g=>g.id)}
+const manifest={type:'studio-vfx',formatVersion:1,runtimeAbi,coreHash,revision,projectChecksum:fnv1a32(new TextEncoder().encode(JSON.stringify(payload))),requiredFeatures:['procedural-groups','shared-cloud','instanced-particles','volume-fire','dawn-burst','field-forms','shared-cloud-grain','field-ring'],groupIds:groups.map(g=>g.id)}
 const packageData={manifest,project:payload}
 const packageText=JSON.stringify(packageData,null,2)+'\n'
 const zip=packZip([{path:'manifest.json',data:new TextEncoder().encode(JSON.stringify(manifest,null,2))},

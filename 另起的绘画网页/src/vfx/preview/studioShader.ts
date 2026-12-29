@@ -127,7 +127,13 @@ void main() {
     // ring：冲击环仅绘制环带，不覆盖无效中心；shape 控透视、width 控环宽。
     float a=uv.x*TAU;
     float radius=.12+.88*(1.-pow(1.-t,3.));
-    q=vec2(cos(a),sin(a)*(.18+.82*shape))*(.53+.59*uv.y)*radius;
+    if(!uFtx&&aRig2.w>.5){
+      // Fixed outer radius 1: this is a soft area of energy, not a drawn line.
+      float inner=1.-(.12+.12*w);
+      q=vec2(cos(a),sin(a)*(.18+.82*shape))*mix(inner,1.,uv.y);
+      vOutline.x=1.;
+      vOutline.y=float(aPowerWarp.z>=1.);
+    }else q=vec2(cos(a),sin(a)*(.18+.82*shape))*(.53+.59*uv.y)*radius;
   } else if(uKind==2 || uKind==3) {
     // spark / smoke：同一实例模板按种子展开成多个粒子；count 决定实例数量，
     // shape/width 分别改变散角/上升与拖尾/蓬松，颜色与透明度由 aColor 决定。
@@ -464,6 +470,19 @@ void main(){
       mask=pixel.a;
     }
     ink=mix(ftx,ink*(.25+1.1*dot(ftx,vec3(.299,.587,.114))),vPhase.w);
+  }
+  if(uKind==1 && vOutline.x>.5){
+    // Soft flowing cloud band, no line, glyph, or extra noise generator. The
+    // transparent outer edge is precisely the authored unit radius.
+    float radial=uv0.y;
+    float edge=smoothstep(0.,.40,radial)*(1.-smoothstep(.78,1.,radial));
+    float pattern=mix(.72,.40+1.05*smoothstep(.18,.82,n),materialStrength);
+    float swell=.82+.18*sin(TAU*(uv0.x*5.-t)+ghostPhase);
+    float visibility=vOutline.y>.5?1.:smoothstep(0.,.07,t)*(1.-smoothstep(.92,1.,t));
+    float alphaField=edge*pattern*swell*visibility*vColor.a;
+    vec3 tint=mix(ink,vec3(1.),.14+.25*material);
+    gl_FragColor=vec4(tint*vPower,clamp(alphaField,0.,1.));
+    return;
   }
   if(uKind>=12){
     vec2 local=p;

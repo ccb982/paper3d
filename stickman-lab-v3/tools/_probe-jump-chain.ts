@@ -54,6 +54,25 @@ const body = w.body;
 const out: Array<Record<string, unknown>> = [];
 
 for (let round = 1; round <= rounds; round++) {
+  let preCenter: Record<string, number> | null = null;
+  if (process.env.SQC_JUMP_PRECENTER === '1') {
+    const c = new Float64Array(3); w.body.com(c);
+    const st = g.__SQC_STAGE0?.feet ?? [];
+    if (st.length >= 2) {
+      const midZ = 0.5 * (st[0]!.footZ + st[1]!.footZ);
+      const midX = 0.5 * (st[0]!.footX + st[1]!.footX);
+      const dz = Math.max(-0.05, Math.min(0.05, midZ - c[2]!));
+      if (Math.abs(dz) > 0.004) {
+        const ctl2 = ctl as unknown as { startStandTurn: (o: Record<string, number>) => boolean };
+        const ok = ctl2.startStandTurn({ hipYaw: 0, duration: 0.6, ankleYawShare: 0, ankleRollComp: 0, comShiftZ: dz });
+        const t0pc = w.clock;
+        for (let i = 0; i < Math.round(0.6 / w.dt); i++) w.advance(1);
+        const c2 = new Float64Array(3); w.body.com(c2);
+        const dzAfter = midZ - c2[2]!;
+        preCenter = { ok: ok ? 1 : 0, dz: +dz.toFixed(4), t: +(w.clock - t0pc).toFixed(2), dzAfter: +dzAfter.toFixed(4), midX: +midX.toFixed(3), comX: +c2[0]!.toFixed(3) };
+      }
+    }
+  }
   const rt = new SquatRuntime(w, ctl, { skipPreAlign: process.env.SQC_JUMP_SKIP_PREALIGN === '1' });
   supportCleanReset();
   resetRescueState();
@@ -113,7 +132,7 @@ for (let round = 1; round <= rounds; round++) {
   standFeet = (g.__SQC_STAGE0?.feet ?? []).map((f) => [+f.footX.toFixed(3), +f.footZ.toFixed(3), Math.round(f.fz), f.contact ? 1 : 0]);
   standFz = (g.__SQC_STAGE0?.feet ?? []).map((f) => Math.round(f.fz));
   out.push({
-    round, preAlign, launchT: launchT != null ? +launchT.toFixed(2) : null, airT: airT != null ? +airT.toFixed(2) : null,
+    round, preAlign, preCenter, launchT: launchT != null ? +launchT.toFixed(2) : null, airT: airT != null ? +airT.toFixed(2) : null,
     landT: landT != null ? +landT.toFixed(2) : null, liftT: liftT != null ? +liftT.toFixed(2) : null, tdT: tdT != null ? +tdT.toFixed(2) : null,
     finT: finT != null ? +finT.toFixed(2) : null, finished, minY: +minY.toFixed(3), maxY: +maxY.toFixed(3),
     maxX: +maxX.toFixed(3), maxZ: +maxZ.toFixed(3), finishCom, finishFeet, events,

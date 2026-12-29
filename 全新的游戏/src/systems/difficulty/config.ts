@@ -100,5 +100,9 @@ export const SECOND_ASSAULT_ATK = 1.15;
 export const MAX_REF_STAT = 1e6;
 export const MAX_ENEMY_STAT = 1e6;
 
-/** 同一天成功维修的节点越多，后续敌人越强；按日清零，不改变日总兵力。 */
-export const RELAY_PRESSURE = { hpPerRepair: .20, attackPerRepair: .10 } as const;
+/** 当日节点维修压力。数量按基础日总数线性追加，仍由原账本分阶段释放。 */
+export const RELAY_PRESSURE = {
+  hpPerRepair: .20, attackPerRepair: .10, countPerRepair: .10,
+  /** 维修事件：每个已修节点、每十等效抽，各为每波追加一只；单波最多额外六只。 */
+  pullsPerTier: 10, maxExtraPerWave: 6,
+} as const;

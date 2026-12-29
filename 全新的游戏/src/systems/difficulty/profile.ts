@@ -41,6 +41,8 @@ export interface DifficultyInputs {
   refAtk: number;
   /** ③ 强度轴：玩家参考防御（基础 + 遗物；**不含装备**） */
   refDef: number;
+  /** 当日成功维修数；换日归零。 */
+  repairsToday?: number;
 }
 
 /** 难度画像（**唯一真源**：数量 / 强度 / 攻势三块都从这里出） */
@@ -49,7 +51,7 @@ export interface DifficultyProfile {
   day: number;
   /** 风险轴等效抽数（十连已折算进额外惩罚） */
   riskPulls: number;
-  /** 数量乘数（时间轴 × 风险轴） */
+  /** 数量乘数（时间轴 × 风险轴 × 当日维修压力） */
   countMul: number;
   /** ★ 当日敌人总数（**配额唯一口径** → ledger.total） */
   dailyTotal: number;
@@ -162,7 +164,7 @@ export function computeDifficulty(inp: DifficultyInputs): DifficultyProfile {
   const over = strengthMul - 1;
 
   // ---- 数量：时间轴复利 × 风险轴 ----
-  const countMul = Math.pow(1 + DAY_AXIS.countGrowth, day - 1) * riskCountMul(riskPulls);
+  const countMul = Math.pow(1 + DAY_AXIS.countGrowth, day - 1) * riskCountMul(riskPulls) * relayPressure(inp.repairsToday ?? 0).count;
   const dailyTotal = Math.max(8, Math.round(DAY_AXIS.countBase * countMul));
 
   // ---- 压力指数（攻势形态 + HUD 档位的唯一自变量）----
@@ -194,9 +196,18 @@ export function computeDifficulty(inp: DifficultyInputs): DifficultyProfile {
 }
 
 /** 单只敌人的最终数值（画像 + 同日第 N 波加压） */
-export function relayPressure(repairsToday:number):{hp:number;attack:number} {
+export function relayPressure(repairsToday:number):{hp:number;attack:number;count:number} {
   const count=Number.isFinite(repairsToday)?Math.max(0,Math.floor(repairsToday)):0;
-  return {hp:1+count*RELAY_PRESSURE.hpPerRepair,attack:1+count*RELAY_PRESSURE.attackPerRepair};
+  return {hp:1+count*RELAY_PRESSURE.hpPerRepair,attack:1+count*RELAY_PRESSURE.attackPerRepair,
+    count:1+count*RELAY_PRESSURE.countPerRepair};
+}
+
+/** 普通日军仍走原有兵种职责与权重轮询，只调整同角色中较强单位的比重。 */
+export function relayRosterWeight(id:string,repairsToday:number):number {
+  const n=Math.max(0,Math.min(6,Math.floor(repairsToday)||0));
+  if(id==='rock_bug'||id==='crossbow')return 1/(1+n*.25);
+  if(id==='sea_monster'||id==='amp_caster'||id==='war_caster')return 1+n*.35;
+  return 1;
 }
 /** 今日修复压力在新一批生成时应用，已在场单位不突变血量；升降格沿用出生快照。 */
 export function enemyStats(profile: DifficultyProfile | null, assaultIndex = -1, repairsToday=0): EnemyStats {

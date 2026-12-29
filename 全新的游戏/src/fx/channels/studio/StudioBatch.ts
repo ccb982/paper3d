@@ -1,17 +1,17 @@
 // Native game-Three adaptation of the frozen editor shader and batch buffer ABI.
 import * as THREE from 'three';
-import { BatchBuffers } from '../../studio-v4/preview/BatchBuffers';
+import { BatchBuffers } from '../../studio-v5/preview/BatchBuffers';
 import { runtimeVertexShader } from './studioRuntimeShader';
 import {prepareWorldTransparentMaterial} from '../../../services/render/WorldWaterClip';
-import { fragmentShader } from '../../studio-v4/preview/studioShader';
-import { particleCount,segments,activeAt } from '../../studio-v4/budget';
-import { isEnergyKind,ENERGY_DEFAULTS,type PresetId,type Resolved } from '../../studio-v4/presets';
-import { beamFrame,isBeamKind,BEAM_ID } from '../../studio-v4/runtime/beam';
-import { isMagicKind,MAGIC_ID } from '../../studio-v4/runtime/magic';
-import { particleVariant } from '../../studio-v4/runtime/particleRandom';
-import { FORM_ID,isParticle } from '../../studio-v4/runtime/forms';
-import { FRACTAL_SCALE } from '../../studio-v4/runtime/fractal';
-import { WARP_MODES,DEFAULT_WARP } from '../../studio-v4/runtime/warpModes';
+import { fragmentShader } from '../../studio-v5/preview/studioShader';
+import { particleCount,segments,activeAt } from '../../studio-v5/budget';
+import { isEnergyKind,ENERGY_DEFAULTS,type PresetId,type Resolved } from '../../studio-v5/presets';
+import { beamFrame,isBeamKind,BEAM_ID } from '../../studio-v5/runtime/beam';
+import { isMagicKind,MAGIC_ID } from '../../studio-v5/runtime/magic';
+import { particleVariant } from '../../studio-v5/runtime/particleRandom';
+import { FORM_ID,isParticle } from '../../studio-v5/runtime/forms';
+import { FRACTAL_SCALE } from '../../studio-v5/runtime/fractal';
+import { WARP_MODES,DEFAULT_WARP } from '../../studio-v5/runtime/warpModes';
 import type {StudioBeamLayout} from './StudioBeamLayout';
 
 const KIND:Record<PresetId,number>={...FORM_ID,ribbon:0,ring:1,spark:2,smoke:3,decal:4,sheet:5,outline:6,flame:7,
@@ -23,6 +23,9 @@ export class StudioBatch {
   private rows:Resolved[]=[];
   get endpointDecoration(){return this.rows.length>0&&!isBeamKind(this.rows[0].kind);}
   private divisions=0;
+  private radialDivisions=0;
+  private projected=false;
+  get groundProjected(){return this.projected;}
   private sustain=false;
   private strength=1;
   constructor(group:THREE.Group,clock:{value:number},seed:{value:number},cloud:CloudUniforms,world=true){
@@ -41,10 +44,11 @@ export class StudioBatch {
     this.sustain=sustain;this.strength=strength;
     this.rows=rows;
     const first=rows[0],q=first.look,n=particleCount(first,lite),div=segments(first.kind,lite);
-    if(this.divisions!==div){
-      const plane=new THREE.PlaneGeometry(1,1,div,1);
+    const radial=first.kind==='ring'&&q.ringMotion==='field'?3:1;
+    if(this.divisions!==div||this.radialDivisions!==radial||this.projected){
+      const plane=new THREE.PlaneGeometry(1,1,div,radial);
       this.buffers.setTopology(plane.getAttribute('position').array,plane.index!.array,plane.getAttribute('uv').array);
-      plane.dispose();this.divisions=div;
+      plane.dispose();this.divisions=div;this.radialDivisions=radial;this.projected=false;
     }
     this.buffers.begin(n,isParticle(first.kind));
     for(let k=0;k<rows.length;k++){
@@ -59,7 +63,8 @@ export class StudioBatch {
       b.getAttribute('aTime').setXYZW(k,r.start,r.start+r.life,l.fractal??0,random.seed);
       b.getAttribute('aRig').setXYZW(k,0,0,0,0);b.getAttribute('aRig2').setXYZW(k,0,0,0,0);
       if(isParticle(first.kind))b.setParticleVariant(k,random.count,random.seed);
-      if(r.kind==='spark')b.getAttribute('aRig2').setXYZW(k,0,0,l.blend==='add'?1:0,l.particleMotion==='ember'?1:0);
+      if(r.kind==='ring')b.getAttribute('aRig2').setW(k,l.ringMotion==='field'?1:0);
+      else if(r.kind==='spark')b.getAttribute('aRig2').setXYZW(k,0,0,l.blend==='add'?1:0,l.particleMotion==='ember'?1:0);
       else if(r.kind==='smoke')b.getAttribute('aRig2').setXYZW(k,l.smokeRise??0,l.smokeRise!==undefined?1:0,0,l.smokeDensity??1);
       else if(isEnergyKind(r.kind))b.getAttribute('aRig').setXYZW(k,l.glow??ENERGY_DEFAULTS.glow,l.shards??ENERGY_DEFAULTS.shards,l.blend==='add'?1:0,isMagicKind(r.kind)?MAGIC_ID[r.kind]:0);
       if(isBeamKind(r.kind)){
@@ -108,6 +113,24 @@ export class StudioBatch {
     }
     if(changedPose){pose.clearUpdateRanges();pose.addUpdateRange(0,n*4);pose.needsUpdate=true;}
     if(changedRig){rig.clearUpdateRanges();rig.addUpdateRange(0,n*4);rig.needsUpdate=true;}
+  }
+  /** Sample only the authored annulus vertices, not the whole disc. Update at
+   * slow cadence while visible. Unique terrain heights prevent merging this batch. */
+  projectGround(group:THREE.Group,surface:(x:number,z:number)=>number){
+    const row=this.rows[0];if(this.rows.length!==1||row.kind!=='ring'||row.look.ringMotion!=='field')return;
+    const geometry=this.mesh.geometry,uv=geometry.getAttribute('uv'),positions=geometry.getAttribute('position') as THREE.BufferAttribute;
+    const n=(this.divisions+1)*(this.radialDivisions+1),inner=1-(.12+.12*row.look.width);
+    const a=row.angle*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+    const p=new THREE.Vector3();
+    for(let i=0;i<n;i++){
+      const angle=uv.getX(i)*Math.PI*2,r=inner+(1-inner)*uv.getY(i);
+      const x=Math.cos(angle)*r*row.scale,y=Math.sin(angle)*r*row.scale*(.18+.82*row.look.shape);
+      p.set(c*x-s*y+row.x,s*x+c*y+row.y,0).multiply(group.scale).applyQuaternion(group.quaternion).add(group.position);
+      const h=surface(p.x,p.z);
+      positions.setZ(i,Number.isFinite(h)?(h+.16-p.y)/group.scale.z:0);
+    }
+    positions.clearUpdateRanges();positions.addUpdateRange(0,n*3);positions.needsUpdate=true;
+    this.projected=true;
   }
   clear(){this.mesh.visible=false;this.buffers.submit(0);this.rows=[];}
   dispose(){this.clear();this.mesh.removeFromParent();this.buffers.geometry.dispose();this.mesh.material.dispose();}

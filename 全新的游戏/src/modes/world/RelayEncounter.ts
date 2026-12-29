@@ -25,7 +25,8 @@ export class RelayEncounter {
     this.beacons = new RelayBeacons(scene);
     this.field = new RelayField(session,map);
     this.job = new RelayRepair(session, {
-      wave: (p,i) => this.field.raid(p,i,(id,x,z,target) => spawner.spawnRaider(id,x,z,target)),
+      wave: (p,i,plan) => this.field.raid(p,i,(id,x,z,target) => spawner.spawnRaider(id,x,z,target),plan),
+      repaired:()=>spawner.refreshDifficulty(),
       clearEnemies: () => spawner.clearRaid(),
       save: next => SaveSystem.save(next),
       notify,
@@ -35,7 +36,7 @@ export class RelayEncounter {
   supportCenters(from:{x:number;z:number},radius:number){return this.field.supportCenters(from,radius);}
   get nodes() { return this.enabled ? this.field.nodes : undefined; }
   get prompt() {
-    return this.nearby && !this.busy ? '维修中继节点 · 明日起 +' + this.job.nextYield + ' 配额/日 · ' + RELAY.seconds + ' 秒停火' : '';
+    return this.nearby && !this.busy ? '维修中继节点 · 明日起 +' + this.job.nextYield + ' 配额/日 · ' + RELAY.seconds + ' 秒停火 · 预计 ' + this.job.nextEnemyCount + ' 敌军' : '';
   }
   scan(dt: number, ship: {x: number; z: number}, interactive: boolean) {
     this.enabled = true;
