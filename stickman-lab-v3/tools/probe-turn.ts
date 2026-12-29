@@ -7,7 +7,7 @@ import './_env-web';
 import { ControlModule } from '../src/core/control';
 import { World } from '../src/core/world';
 import { worldAngles } from '../src/core/singleLegServo/singleLegFootPath';
-import { turnStepCount } from '../src/core/walkServo/turnPlanner';
+import { turnPlanSteps } from '../src/core/walkServo/turnPlanner';
 
 const g = globalThis as typeof globalThis & {
   __PROBE_ARGS?: string[];
@@ -57,7 +57,7 @@ const turn = {
   forwardSpeed: speedArg ? Number(speedArg) : undefined,
   maxStepYaw: maxYawArg ? Number(maxYawArg) : undefined,
 };
-const stepCount = turnStepCount(turn);
+const stepCount = turnPlanSteps(turn);
 const stanceArg = process.env.SQC_PROBE_STANCE;
 const stance = stanceArg === 'l' || stanceArg === 'r'
   ? stanceArg

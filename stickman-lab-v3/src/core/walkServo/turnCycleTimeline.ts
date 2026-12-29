@@ -48,6 +48,8 @@ export interface TurnCycleTimelineInput {
   loadInitialXcomVelGain?: number;
   /** 周期目标步宽（m，缺省用实测脚间距；引擎给固定值避免落地误差导致步宽逐周期塌缩）。 */
   targetWidth?: number;
+  /** load 终点覆盖（世界 x,z）；缺省=新支撑脚脚心。末步用它把 load 终点设为双脚中点，直接交 hold。 */
+  loadEnd?: { x: number; z: number };
 }
 
 export interface TimelinePhase {
@@ -174,6 +176,9 @@ export function planTurnCycleTimeline(inp: TurnCycleTimelineInput): TurnCycleTim
     maxZ: swingBounds.maxZ + (tz - swingFoot.footZ),
   };
   const newCenter = { x: tx, z: tz };
+  const loadEnd = inp.loadEnd && Number.isFinite(inp.loadEnd.x) && Number.isFinite(inp.loadEnd.z)
+    ? { x: inp.loadEnd.x, z: inp.loadEnd.z }
+    : newCenter;
 
   // 实际接触多边形（优先 Stage0 supportPolygon；缺省退回 CWC 矩形）：
   // 转向时脚是旋转的，只用世界轴 AABB 会把对角虚大/边角高估，load CoP 可行性必须按真实凸包算。
@@ -193,7 +198,7 @@ export function planTurnCycleTimeline(inp: TurnCycleTimelineInput): TurnCycleTim
   const omega = lipmOmega(inp.comY);
   const xcom0 = xcomPoint(inp.com, inp.comY);
   const loadStart = inp.loadFromMeasuredXcom ? xcom0 : stanceCenter;
-  const dVec = { x: newCenter.x - loadStart.x, z: newCenter.z - loadStart.z };
+  const dVec = { x: loadEnd.x - loadStart.x, z: loadEnd.z - loadStart.z };
   const dLen = Math.hypot(dVec.x, dVec.z);
   const ux = dLen > 1e-9 ? dVec.x / dLen : 0;
   const uz = dLen > 1e-9 ? dVec.z / dLen : 0;
@@ -241,7 +246,7 @@ export function planTurnCycleTimeline(inp: TurnCycleTimelineInput): TurnCycleTim
   const phases: [TimelinePhase, TimelinePhase, TimelinePhase] = [
     { phase: 'transfer', t0: 0, t1: tTransfer, supportSide: inp.stance, xcomGoal: stanceCenter },
     { phase: 'swing', t0: tTransfer, t1: tTransfer + tSwing, supportSide: inp.stance, xcomGoal: stanceCenter },
-    { phase: 'load', t0: tTransfer + tSwing, t1: total, supportSide: inp.swing, xcomGoal: newCenter },
+    { phase: 'load', t0: tTransfer + tSwing, t1: total, supportSide: inp.swing, xcomGoal: loadEnd },
   ];
   const yaw0 = inp.bodyYaw;
   const yaw1 = inp.bodyYaw + dirSign * Math.abs(inp.stepYaw);

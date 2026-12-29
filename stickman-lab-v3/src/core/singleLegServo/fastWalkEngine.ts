@@ -20,7 +20,7 @@ import { planCruiseStep } from '../walkServo/stepPlanner';
 import { planCruiseFoothold, planStopFoothold, predictCruiseTouchdown, type FootholdPlanResult, type StopFootholdResult } from '../walkServo/footholdPlanner';
 import { WalkMomentumController, type MomentumLevel, type WalkMomentumOutput } from '../walkServo/walkMomentum';
 import {
-  initTurnGeometryForWalk, resolveTurnOptions, turnLegHeading, turnStepCount, turnYawAtStep,
+  initTurnGeometryForWalk, resolveTurnOptions, turnLegHeading, turnPlanSteps, turnStepCount, turnYawAtStep,
   type TurnGeometry, type WalkTurnOptions,
 } from '../walkServo/turnPlanner';
 import {
@@ -251,6 +251,9 @@ export class FastWalkEngine {
   private prevAnkleQ: Float64Array | null = null;
   private holdRiseStableT = 0;
   private standHandoffReady = false;
+  /** 上一拍摆动腿 IK 触达超限（m）与自适应骨盆下压量（m）：正常落点不改变，仅在接近伸直时轻压骨盆帮助触地。 */
+  private lastSwingReachError = 0;
+  private swingDrop = 0;
 
   constructor(w: World, stance: SingleLegSide, private readonly targetSpeed: number, stage2 = false, maxSteps = 0, alignPlan: StepPlan | null = null, turnOpts: WalkTurnOptions | null = null) {
     this.w = w;
@@ -258,7 +261,7 @@ export class FastWalkEngine {
     this.turnInput = turnOpts && alignPlan === null ? turnOpts : null;
     this.turnMode = this.turnInput !== null;
     this.stage2Enabled = !!stage2;
-    this.maxSteps = this.alignMode ? 1 : this.turnMode ? turnStepCount(this.turnInput!) : Number.isFinite(maxSteps) && maxSteps > 0 ? Math.floor(maxSteps) : 0;
+    this.maxSteps = this.alignMode ? 1 : this.turnMode ? turnPlanSteps(this.turnInput!) : Number.isFinite(maxSteps) && maxSteps > 0 ? Math.floor(maxSteps) : 0;
     this.stepMarkers.begin(this.maxSteps);
     if (alignPlan) this.explicitPlan = alignPlan;
     this.stance = stance;
@@ -437,6 +440,8 @@ export class FastWalkEngine {
     this.turnComIntegral = { x: 0, z: 0 };
     this.turnCycleYaw = { active: false, base: 0, end: 0 };
     this.turnSwingFreeze = null;
+    this.lastSwingReachError = 0;
+    this.swingDrop = 0;
     this.turnWidthCmd = clamp(envNum('SQC_FAST_TURN_CYCLE_WIDTH', 0.26), 0.16, 0.34);
     this.releaseArms();
     (globalThis as { __SQC_WALK_FINAL_HANDOFF?: unknown }).__SQC_WALK_FINAL_HANDOFF = 0;
@@ -561,9 +566,20 @@ export class FastWalkEngine {
     const bodyYaw = this.pelvisYaw0 + turnYawAtStep(geom, this.completedSteps);
     // 周期落脚的脚朝向 = 计划身体朝向 + 小 toe-out（不再沿用初始站姿 ±25° 外八）：
     // 外八与转向方向相反时会把支撑脚窄轴转到身体前向，矢状 CoP 余量被脚宽卡死（总往前倒）。
-    const toeOutMag = clamp(envNum('SQC_FAST_TURN_TOE_OUT', 0.05), 0, 0.25);
     const toeSign = this.swing === 'l' ? -1 : 1;
-    const swingTargetYaw = bodyYaw + direction * stepYaw + toeSign * toeOutMag;
+    // 收尾步把脚朝向落回默认外八（±25° 相对最终身体朝向），让下一轮转向一开始就与默认站姿同构。
+    const endToe = clamp(envNum('SQC_FAST_TURN_END_TOE_OUT', 25 * DEG), 0, 0.5);
+    const endSteps = Math.max(1, Math.floor(envNum('SQC_FAST_TURN_END_TOE_STEPS', 2)));
+    const endPhase = endToe > 1e-6 && this.completedSteps >= geom.stepCount - endSteps;
+    const toeOutMag = clamp(envNum('SQC_FAST_TURN_TOE_OUT', 0.05), 0, 0.25);
+    const finalYaw = this.pelvisYaw0 + turnYawAtStep(geom, geom.stepCount);
+    const stepsToEnd = geom.stepCount - 1 - this.completedSteps;
+    const endFrac = stepsToEnd > 0
+      ? clamp(envNum('SQC_FAST_TURN_END_TOE_PENULT_FRAC', 1), 0, 1)
+      : 1;
+    const swingTargetYaw = endPhase
+      ? finalYaw + toeSign * endToe * endFrac
+      : bodyYaw + direction * stepYaw + toeSign * toeOutMag;
     const desiredW = clamp(envNum('SQC_FAST_TURN_CYCLE_WIDTH', 0.26), 0.16, 0.34);
     const measW = Math.hypot(st.feet[0]!.footX - st.feet[1]!.footX, st.feet[0]!.footZ - st.feet[1]!.footZ);
     if (this.completedSteps > 0) {
@@ -579,7 +595,7 @@ export class FastWalkEngine {
       stance: this.stance,
       com, comY: st.comY,
       transferTime: 0, swingTime: this.S, loadTime,
-      captureMargin: Math.max(0, envNum('SQC_FAST_TURN_CAPTURE_MARGIN', 0.012)),
+      captureMargin: Math.max(0, envNum('SQC_FAST_TURN_CAPTURE_MARGIN', 0.022)),
       swingTargetYaw,
       targetWidth: this.turnWidthCmd,
     });
@@ -600,9 +616,14 @@ export class FastWalkEngine {
     const bodyYaw = this.pelvisYaw0 + turnYawAtStep(geom, this.completedSteps);
     const feet: readonly [Stage0FootState, Stage0FootState] = [st.feet[0]!, st.feet[1]!];
     const com = { x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ };
-    const captureMargin = Math.max(0, envNum('SQC_FAST_TURN_CAPTURE_MARGIN', 0.012));
+    const captureMargin = Math.max(0, envNum('SQC_FAST_TURN_CAPTURE_MARGIN', 0.022));
     // 引擎此刻已换脚：this.stance=刚落地的新脚，this.swing=旧支撑脚；
     // 时间线语义为 stance=COM 当前所在旧支撑脚、swing=新支撑脚（load 目标）。
+    // 末步 load：没有下一步摆动，终点直接取双脚中点（=hold 目标），省去 hold 内再横移半个站距。
+    const lastLoad = this.completedSteps >= geom.stepCount;
+    const loadEnd = lastLoad
+      ? { x: 0.5 * (feet[0].footX + feet[1].footX), z: 0.5 * (feet[0].footZ + feet[1].footZ) }
+      : undefined;
     const planOnce = (loadTime: number) => planMirroredTurnCycle({
       direction, bodyYaw, stepYaw, feet,
       stance: this.swing,
@@ -612,6 +633,7 @@ export class FastWalkEngine {
       swingTargetYaw: geom.footYawRef[this.stance] + turnYawAtStep(geom, this.completedSteps),
       loadToMeasuredSwing: true,
       loadFromMeasuredXcom: true,
+      loadEnd,
     });
     const baseLoadTime = Math.max(0.3, envNum('SQC_FAST_TURN_LOAD_T', 0.9));
     const probe = planOnce(baseLoadTime);
@@ -699,7 +721,7 @@ export class FastWalkEngine {
         if (this.turnMode && j === 2 && ax !== 1) {
           // 转向踝平贴优先：提高踝 roll/pitch 跟踪与阻尼，避免支撑期被 yaw 反力矩掀翻。
           const fg = Math.max(1, envNum(kind === 'swing' ? 'SQC_FAST_TURN_SWING_FLAT_GAIN' : 'SQC_FAST_TURN_STANCE_FLAT_GAIN',
-            kind === 'swing' ? 1.5 : 2.0));
+            kind === 'swing' ? 1.5 : 1.2));
           kpG *= fg; kdG *= Math.sqrt(fg);
         }
         s2.kp[di] = kpG; s2.kd[di] = kdG;
@@ -1194,7 +1216,17 @@ export class FastWalkEngine {
           : clamp(xRef, hip[0] - lagCap, hip[0] + leadCap);
     const zDes = this.mode === 'hold' ? feetMidZ : turnPath ? turnRef!.pos.z : latRef.z;
     const crouch = envNum('SQC_FAST_CROUCH', 0.04) * smooth(clamp(this.t / Math.max(0.3, this.prepEnd * 0.9), 0, 1));
-    const yDes = this.prepActive ? this.pelvis0[1] - crouch : this.mode === 'hold' ? this.pelvis0[1] : hip[1];
+    // 转向时摆动腿 IK 触达超限才轻压骨盆（自适应、限幅），给触地留余量；普通行走/步态不改变骨盆高度。
+    {
+      const maxDrop = Math.max(0, envNum('SQC_FAST_SWING_LAND_DROP', 0.025));
+      const targetDrop = this.turnMode && this.mode === 'swing' && this.lastSwingReachError > 0.0005
+        ? clamp(this.lastSwingReachError + 0.002, 0, maxDrop)
+        : 0;
+      const aDrop = 1 - Math.exp(-dt / 0.05);
+      this.swingDrop += (targetDrop - this.swingDrop) * aDrop;
+      if (!this.turnMode || this.mode !== 'swing') this.swingDrop = 0;
+    }
+    const yDes = this.prepActive ? this.pelvis0[1] - crouch : this.mode === 'hold' ? this.pelvis0[1] : hip[1] - this.swingDrop;
     const pelvisDes: V3 = [xDes, yDes, zDes];
     const qDes = this.turnMode && turnRef
       ? qMul(qFromRotVec(0, turnRef.psi * Math.max(0.5, envNum('SQC_FAST_TURN_QGAIN', 1)), 0), this.pelvisQ0)
@@ -1323,9 +1355,9 @@ export class FastWalkEngine {
     let singleHipRollAdd = 0;
     let singleHipPitchAdd = 0;
     if (this.turnMode && this.mode === 'swing') {
-      const kRoll = Math.max(0, envNum('SQC_FAST_TURN_SINGLE_HIP_ROLL_K', 0));
+      const kRoll = Math.max(0, envNum('SQC_FAST_TURN_SINGLE_HIP_ROLL_K', 1.5));
       const psiNow = turnRef?.psi ?? 0;
-      if (kRoll > 0 && Math.abs(psiNow) >= Math.max(0, envNum('SQC_FAST_TURN_SINGLE_HIP_ROLL_MIN_YAW', 1.4))) {
+      if (kRoll > 0 && Math.abs(psiNow) >= Math.max(0, envNum('SQC_FAST_TURN_SINGLE_HIP_ROLL_MIN_YAW', 0.35))) {
         const fm = st.feet[frameStance === 'l' ? 0 : 1];
         const fx = fm && fm.contact ? fm.footX : anchorStance.foot.x;
         const fz = fm && fm.contact ? fm.footZ : anchorStance.foot.z;
@@ -1610,6 +1642,7 @@ export class FastWalkEngine {
       // Swing foot must hit its world target from the measured pelvis pose,
       // otherwise a small pelvis tracking offset leaves the foot hovering.
       swingSolution = path.solve(hip, pq, swingTargetY, sx - x0, sz - z0);
+      this.lastSwingReachError = swingSolution.reachError;
       // Stance foot stays on its measured anchor during single support.
       stanceSolution = anchorStance.path.solve(
         this.ikPos, this.ikQ, anchorStance.foot.y, stanceFixX, stanceFixZ,
@@ -2267,6 +2300,15 @@ export class FastWalkEngine {
         && Math.abs(pelvisLocalAngles[0]) < (stopGate ? 0.30 : 0.20) && Math.abs(pelvisLocalAngles[2]) < (stopGate ? 0.30 : 0.20)
         && centerOk && turnReadyOk;
       this.holdRiseStableT = standUpOk ? this.holdRiseStableT + dt : 0;
+      if (this.turnMode) {
+        (globalThis as { __SQC_FAST_TURN_HOLD?: unknown }).__SQC_FAST_TURN_HOLD = {
+          t: +this.t.toFixed(3), centerErr: +centerErr.toFixed(3), azrComM: +azrComM.toFixed(3), azrXcomM: +azrXcomM.toFixed(3),
+          omegaY: +omega.y.toFixed(3), roll: +pelvisLocalAngles[0]!.toFixed(3), pitch: +pelvisLocalAngles[2]!.toFixed(3),
+          comYd: +(st.comY - this.comY0).toFixed(3), speed: +Math.hypot(st.comVX, st.comVZ).toFixed(3),
+          contacts: `${sf.contact ? 1 : 0}${wf.contact ? 1 : 0}`, gripL: sf.gripState, gripR: wf.gripState,
+          centerOk, turnReadyOk, standUpOk, holdT: +this.holdRiseStableT.toFixed(3),
+        };
+      }
       const readyT = this.turnMode ? envNum('SQC_FAST_TURN_READY_T', 0.35) : envNum('SQC_FAST_STAND_READY_T', 0.15);
       if (this.holdRiseStableT >= readyT) {
         if (!this.standHandoffReady) this.releaseArms();

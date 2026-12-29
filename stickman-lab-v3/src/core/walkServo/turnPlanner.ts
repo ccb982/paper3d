@@ -92,9 +92,29 @@ export function turnStepCount(turn: WalkTurnOptions): number {
   return Math.max(1, Math.ceil(Math.abs(o.headingDelta) / o.maxStepYaw - 1e-9));
 }
 
+const envNumTurn = (k: string, d: number): number => {
+  const v = Number((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[k]);
+  return Number.isFinite(v) ? v : d;
+};
+
+/** 原地转身收尾落位步数（yaw 已到位后，把双脚落回默认外八站姿；0=关闭）。 */
+export function turnSettleSteps(turn: WalkTurnOptions): number {
+  if (turn.mode !== 'in-place') return 0;
+  const toe = envNumTurn('SQC_FAST_TURN_END_TOE_OUT', 25 * Math.PI / 180);
+  if (Math.abs(toe) < 1e-6) return 0;
+  return Math.max(0, Math.min(6, Math.floor(envNumTurn('SQC_FAST_TURN_END_TOE_STEPS', 2))));
+}
+
+/** 协议总步数 = 转身 yaw 步数 + 收尾落位步数。 */
+export function turnPlanSteps(turn: WalkTurnOptions): number {
+  return turnStepCount(turn) + turnSettleSteps(turn);
+}
+
 export interface TurnGeometry {
   opt: ResolvedTurnOptions;
   stepCount: number;
+  /** 真正分配 yaw 增量的步数（<= stepCount；余下收尾步 yaw 保持不变，用于落回默认外八站姿）。 */
+  yawStepCount: number;
   /** 初始双脚中心（转身/圆弧的参考中心基准）。 */
   center0: PlanarPoint2;
   /** path 圆心：in-place 与 center0 重合；arc 为 center0 向圆心平移 R。 */
@@ -147,6 +167,7 @@ export function initTurnGeometry(input: {
   return {
     opt,
     stepCount,
+    yawStepCount: stepCount,
     center0,
     circle,
     slots,
@@ -227,7 +248,7 @@ export function turnLegHeading(input: {
 
 /** 第 k 步落地时的累计 yaw 增量（k=1..stepCount，最后一步精确到 headingDelta）。 */
 export function turnYawAtStep(geom: TurnGeometry, k: number): number {
-  const n = Math.max(1, geom.stepCount);
+  const n = Math.max(1, Number.isFinite(geom.yawStepCount) && geom.yawStepCount > 0 ? geom.yawStepCount : geom.stepCount);
   return geom.opt.headingDelta * clamp(k / n, 0, 1);
 }
 
@@ -362,11 +383,16 @@ export function initTurnGeometryForWalk(input: {
         widenSteps: ti.widenSteps ?? Math.max(0, Math.floor(envNumWalk('SQC_FAST_TURN_WIDEN_STEPS', 2))),
       }
     : { ...ti, yawAuthority };
-  return initTurnGeometry({
+  const geom = initTurnGeometry({
     turn: turnCfg,
     footL: input.footL,
     footR: input.footR,
     footYawRef: input.footYawRef,
     pelvisYaw0: input.pelvisYaw0,
   });
+  if (turnCfg.mode === 'in-place') {
+    geom.yawStepCount = geom.stepCount;
+    geom.stepCount = turnPlanSteps(turnCfg);
+  }
+  return geom;
 }

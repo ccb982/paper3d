@@ -25,6 +25,7 @@ export interface RightTurnCycleInput {
   loadFromMeasuredXcom?: boolean;
   loadInitialXcomVelGain?: number;
   targetWidth?: number;
+  loadEnd?: { x: number; z: number };
 }
 
 export interface RightTurnCyclePlan {
@@ -55,6 +56,7 @@ export function planMirroredTurnCycle(inp: RightTurnCycleInput): RightTurnCycleP
     loadFromMeasuredXcom: inp.loadFromMeasuredXcom,
     loadInitialXcomVelGain: inp.loadInitialXcomVelGain,
     targetWidth: inp.targetWidth,
+    loadEnd: inp.loadEnd,
   };
   if (inp.direction > 0) {
     // 右转 = 左转镜像执行：先镜像输入 -> 左转基准时间线 -> 输出镜像回右转世界。

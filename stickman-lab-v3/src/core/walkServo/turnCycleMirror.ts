@@ -71,6 +71,7 @@ export function mirrorTimelineInput(inp: TurnCycleTimelineInput): TurnCycleTimel
     swing: mirrorSide(inp.swing),
     feet: mirrorFeet(inp.feet),
     com: { x: inp.com.x, z: -inp.com.z, vx: inp.com.vx ?? 0, vz: -(inp.com.vz ?? 0) },
+    loadEnd: inp.loadEnd ? { x: inp.loadEnd.x, z: -inp.loadEnd.z } : undefined,
   };
 }
 

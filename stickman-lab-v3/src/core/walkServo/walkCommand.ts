@@ -5,7 +5,7 @@ import type { Stage0FootState } from '../servo/pipelineTypes';
 import { WalkStandHandoff } from './walkStandHandoff';
 import type { StepPlan } from './walkStepPlan';
 import { planStopAlignment, planTurnStep, type FootPlace, type StopAlignInput } from './stepPlanner';
-import { turnStepCount, type WalkTurnOptions } from './turnPlanner';
+import { turnPlanSteps, type WalkTurnOptions } from './turnPlanner';
 
 export interface WalkState extends SingleLegState {
   stepCount: number;
@@ -82,7 +82,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     this.stage2 = !!opts?.stage2;
     this.app = !!opts?.app || this.turn !== null;
     this.alignMode = !!opts?.align;
-    const maxSteps = this.turn ? turnStepCount(this.turn) : Number(opts?.maxSteps ?? 0);
+    const maxSteps = this.turn ? turnPlanSteps(this.turn) : Number(opts?.maxSteps ?? 0);
     this.handoff.beginWalk({ maxSteps });
     this.steps.setWalkOptions?.({ targetSpeed: this.targetSpeed, stage2: this.stage2, app: this.app, maxSteps, align: !!opts?.align, plan: opts?.plan ?? null, turn: this.turn });
     return true;
