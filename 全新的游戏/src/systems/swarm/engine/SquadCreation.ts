@@ -15,6 +15,8 @@ export interface CreationPort {
   /** ★ §0.3 创建优先级次序（用户定 2026-09-30）：**主攻防区在前，其余防区在后**；
    *  未接 = 仅 mainSectors（旧行为）。 */
   sectorOrder?(): readonly number[];
+  /** Scouting: one request per sector per beat, no concentrated fill or overflow. */
+  dispersed?(): boolean;
   /** ★ §0.3 溢出锚点（用户定 2026-09-30）：防区满足后 → 到处放小队、无约束（放置点随机）；
    *  null/未接 = 不放溢出。 */
   overflowAnchor?(role: MobRole): { x: number; z: number } | null;
@@ -57,6 +59,7 @@ export class SquadCreation {
   tick(now: number, port: CreationPort, every: number): number {
     // ★ 总攻：提速补兵（用户定）——间隔 1s、每波最多 6 只，直到补满缺口
     const assault = port.assault?.() ?? false;
+    const dispersed = !assault && (port.dispersed?.() ?? false);
     const everySec = assault ? Math.min(every, 1) : every;
     // ★ §0.3：主攻防区在前 → 其余防区在后（优先满足防区；全满后再谈溢出）
     const order = port.sectorOrder ? port.sectorOrder() : port.mainSectors();
@@ -69,11 +72,11 @@ export class SquadCreation {
       if ((this.grace.get(sec) ?? 0) > now) continue;          // 节拍/在途 → 幂等
       // ★ 总攻（用户定 2026-09-26）：**新兵一律在 50m 环（主攻方向各防区中角）部署**，
       //   不并入现役队（不贴舰刷兵）。
-      const fill = assault ? null : (port.fillTarget?.(this.role, sec) ?? null);
+      const fill = assault || dispersed ? null : (port.fillTarget?.(this.role, sec) ?? null);
       const a = fill ? { x: fill.x, z: fill.z }
         : (assault ? (port.assaultAnchor?.(sec) ?? port.anchorOf(sec)) : port.anchorOf(sec));
       if (!a) continue;                                        // 无锚点（非对应防区）→ 拒建
-      const need = Math.min((assault ? 6 : BURST), target - alive, fill ? fill.gap : Number.POSITIVE_INFINITY);
+      const need = Math.min((assault ? 6 : dispersed ? 1 : BURST), target - alive, fill ? fill.gap : Number.POSITIVE_INFINITY);
       let n = 0;
       for (let k = 0; k < need; k++) {
         if (!port.spawn(this.role, a.x + (k - 1) * 1.5, a.z)) break;
@@ -84,7 +87,7 @@ export class SquadCreation {
       this.spawned += n;
     }
     // ★ §0.3 溢出（用户定 2026-09-30）：**防区全满 → 到处放小队、无约束**（放置点随机；工兵除外）
-    if (allFull && this.role !== 'engineer' && port.overflowAnchor) {
+    if (!dispersed && allFull && this.role !== 'engineer' && port.overflowAnchor) {
       const key = -1;
       if ((this.grace.get(key) ?? 0) <= now) {
         const a = port.overflowAnchor(this.role);

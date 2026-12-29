@@ -579,11 +579,11 @@ export const TILE_CAVE_FLOOR = new TileDef(
   "ground",
   {
     // 岩灰岩底（2026-09-14 调亮：0.16 → 0.30——洞内太暗看不清材质）
-    baseHsl: { h: 0.09, s: 0.08, l: 0.30 },
-    jitter: { h: 0.006, s: 0.02, l: 0.03 },
+    baseHsl: { h: 0.10, s: 0.13, l: 0.34 },
+    jitter: { h: 0.004, s: 0.01, l: 0.016 },
     depression: false,
-    borderLine: true,
-    material: { fnId: "rock", params: { strata: 0.05, streak: 0.04, cracks: 0.10 } },
+    borderLine: false,
+    material: { fnId: "rock", params: { strata: 0.22, streak: 0.36, cracks: 0.45 } },
   },
   TILE_FLAT.physics,
   [],
@@ -597,12 +597,11 @@ export const TILE_CAVE_PLATFORM = new TileDef(
   "platform",
   {
     // ★ 2026-09-14 调亮：0.24 → 0.38（洞内墙面别发黑）
-    baseHsl: { h: 0.09, s: 0.09, l: 0.38 },
-    jitter: { h: 0.006, s: 0.02, l: 0.04 },
+    baseHsl: { h: 0.10, s: 0.13, l: 0.39 },
+    jitter: { h: 0.004, s: 0.01, l: 0.016 },
     depression: false,
-    borderLine: true,
-    streaks: true,
-    material: { fnId: "rock", params: { strata: 0.06, streak: 0.05, cracks: 0.08 } },
+    borderLine: false, // natural stone has no checkerboard joints or metal streaks
+    material: { fnId: "rock", params: { strata: 0.22, streak: 0.36, cracks: 0.45 } },
   },
   TILE_PLATFORM.physics,
   [],

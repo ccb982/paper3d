@@ -35,7 +35,7 @@ export class RelayEncounter {
   supportCenters(from:{x:number;z:number},radius:number){return this.field.supportCenters(from,radius);}
   get nodes() { return this.enabled ? this.field.nodes : undefined; }
   get prompt() {
-    return this.nearby && !this.busy ? '维修中继节点 · ' + RELAY.seconds + ' 秒停火，中断归零' : '';
+    return this.nearby && !this.busy ? '维修中继节点 · 明日起 +' + this.job.nextYield + ' 配额/日 · ' + RELAY.seconds + ' 秒停火' : '';
   }
   scan(dt: number, ship: {x: number; z: number}, interactive: boolean) {
     this.enabled = true;

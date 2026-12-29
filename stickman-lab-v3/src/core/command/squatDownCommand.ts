@@ -36,7 +36,7 @@ export class SquatDownCommand implements LowerBodyCommand {
   private latRef: { kneeL: number; kneeR: number } | null = null;
   private hipInRandom: number | null = null;
 
-  constructor(n: number) {
+  constructor(n: number, private readonly opts: { descentEnv?: string; entryEnv?: string } = {}) {
     this.qRef = new Float64Array(n);
     this.tauGravity = new Float64Array(n);
     this.ff = new Float64Array(n);
@@ -70,7 +70,7 @@ export class SquatDownCommand implements LowerBodyCommand {
     const fzR = st0f.feet[1]!.sensor.fz;
     const both = fzL > 5 && fzR > 5;
     if (both) this.t += ctx.dt;
-    const descentT = Math.max(0.1, num('SQD_T', 5.0));
+    const descentT = Math.max(0.1, num(this.opts.descentEnv ?? 'SQD_T', 5.0));
     const p = smooth(Math.min(1, this.t / descentT));
     const k = samplePPath(p);
     const n = body.dofs.length;
@@ -228,7 +228,7 @@ export class SquatDownCommand implements LowerBodyCommand {
 
     const supScale = num('V3_SQ_SUPPORT_SCALE', 1);
     if (supScale !== 1) for (let i = 0; i < n; i++) if (/^(hip|knee|foot|ankle)_/.test(body.dofs[i]!.name)) this.tauGravity[i] = this.tauGravity[i]! * supScale;
-    const entryT = Math.max(0.01, num('SQD_ENTRY', 0.35));
+    const entryT = Math.max(0.01, num(this.opts.entryEnv ?? 'SQD_ENTRY', 0.35));
     const blend = smooth(Math.min(1, this.t / entryT));
     for (let i = 0; i < n; i++) {
       const d = body.dofs[i]!;
@@ -363,7 +363,8 @@ export class SquatDownCommand implements LowerBodyCommand {
       const i = body.dofByName(`foot_${sd}`, 0);
       if (i >= 0) noPd.add(i);
     }
-    applyStage0FootPosture(ctx.world, this.qRef, 0.5, ctx.stage0 ?? (globalThis as { __SQC_STAGE0?: Stage0State }).__SQC_STAGE0);
+    const jumpFp = env().SQC_JUMP_MODE === '1' ? Math.max(0, num('SQC_JUMP_FOOT_POSTURE', 1)) : 1;
+    applyStage0FootPosture(ctx.world, this.qRef, 0.5 * jumpFp, ctx.stage0 ?? (globalThis as { __SQC_STAGE0?: Stage0State }).__SQC_STAGE0);
     (globalThis as { __SQC_SQUAT_DOWN_LAST?: unknown }).__SQC_SQUAT_DOWN_LAST = {
       t: +ctx.world.clock.toFixed(4),
       qRef: new Float64Array(this.qRef), kp: new Float64Array(this.kp), kd: new Float64Array(this.kd),

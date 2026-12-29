@@ -47,9 +47,16 @@ export class SwarmLedger {
   eliteDeployed = false;
   /** ★ M2：日节律放行上限（指挥器每拍按 releaseAt(t01) 写入；早间只放少量，波峰放宽） */
   releaseCap = 0;
+  /** Cumulative daily allocation opened by the elapsed-day/assault gate.
+   * Kills don't refund it; recycling does, exactly like committed. */
+  committedCap = 0;
 
-  /** 已用配额 = 累计生成 − **回收退款**（回收/清场归还编制）。**击杀不消耗配额**（用户定 2026-09-29：
-   *  按**在场兵力**卡上限——打死几个就补几个，非总攻也能补满到 cap）。 */
+  setReleaseLimits(alive: number, committed: number): void {
+    this.releaseCap = Math.max(0, Math.min(this.total, Math.floor(alive)));
+    this.committedCap = Math.max(0, Math.min(this.total, Math.floor(committed)));
+  }
+
+  /** 已用配额 = 累计生成 − 回收退款；击杀不退款。 */
   get deployed(): number {
     return Math.max(0, this.spawned - this.recalled - this.removed);
   }
@@ -62,7 +69,7 @@ export class SwarmLedger {
   /** 还能生成多少（两个变量取小：配额剩余 ∧ 并发上限剩余） */
   get remaining(): number {
     if (this.total <= 0) return Number.MAX_SAFE_INTEGER;
-    return Math.max(0, Math.min(this.total - this.committed, this.releaseCap - this.alive));
+    return Math.max(0, Math.min(this.total - this.committed, this.committedCap - this.committed, this.releaseCap - this.alive));
   }
 
   /** ★ 生成闸门（唯一判据；**两个独立变量**，用户定 2026-09-30）：
@@ -70,10 +77,10 @@ export class SwarmLedger {
    *    击杀**不返还**；回收/清场 recalled/removed **归还编制**）；
    *  · **上限 releaseCap**（并发在场上限；**不展示**；随事态函数 p 增大 → 由指挥器写入
    *    `ceil(total × releaseAt(p))`；在场上限只卡 alive，不消耗配额）。
-   *  生成 = 两者同时满足：committed < total ∧ alive < releaseCap。 */
+   *  累计部署还受阶段 committedCap 控制：击杀后仍不能消费尚未开放的总攻预备队。 */
   canSpawn(): boolean {
     if (this.total <= 0) return true;
-    return this.committed < this.total && this.alive < this.releaseCap;
+    return this.remaining > 0;
   }
 
   /** 换日 / 首次出击：按难度画像取当日总数并清零（放行上限 = 0：落地后由指挥器按节律放开）。
@@ -89,7 +96,7 @@ export class SwarmLedger {
     this.kills = 0;
     this.recalled = 0;
     this.removed = 0;
-    this.releaseCap = 0;
+    this.setReleaseLimits(0, 0);
     this.recallBy = { stuck: 0, recycled: 0, other: 0 };
   }
 
@@ -108,8 +115,8 @@ export class SwarmLedger {
     this.removed = typeof s.removed === 'number' && s.removed >= 0
       ? s.removed
       : Math.max(0, this.spawned - this.alive - this.kills - this.recalled);
-    // ★ M2：同日再出击 → 放行上限先给满（指挥器首拍会按当日节律重新收放）
-    this.releaseCap = this.total;
+    // 同日再出击先关闭闸门；由指挥首拍按节律重新授权，不能通过读档抢先放行。
+    this.setReleaseLimits(0, 0);
   }
 
   /** 镜像导出（写档用；复用 out 零分配） */
@@ -166,6 +173,6 @@ export class SwarmLedger {
     this.kills = 0;
     this.recalled = 0;
     this.removed = 0;
-    this.releaseCap = 0;
+    this.setReleaseLimits(0, 0);
   }
 }

@@ -18,6 +18,7 @@ import * as THREE from "three";
 import { tileById, type TileDef } from "./Tiles";
 import { generateChunk, type ChunkData, CHUNK_SIZE, BLOCK_SIZE, BLOCKS_PER_SIDE } from "./ChunkGenerator";
 import { connectedLandform } from "./LandformAccess";
+import { caveRoofHitBudget } from "./CaveDurability";
 // ★ CPU 内存探针（HUD「CPU」行）：地形数据 + 各类缓存的自计字节
 import { deepBytes, registerMemProbe } from "./MemProbe";
 import {
@@ -82,7 +83,22 @@ export class RasterMap {
   /** ★ 挖坑层数持久层（2026-09-12）：chunk 数据按距离卸载后，被运行时挖过的
    *  层数在此保留（3.6KB/chunk，仅脏块入表）；回程再加载时原样恢复（坑不愈合）。 */
   private levelsStore = new Map<number, Uint8Array>();
+  /** Kept under the old persisted key for compatibility; all complete roof breaches share it. */
   private readonly meteorBreaches = new Map<number,Set<number>>();
+  private readonly roofDamage = new Map<number,Map<number,number>>();
+
+  /** Bullet impact advances progress without changing geometry/physics until penetration. */
+  damageRoof(cx:number,cz:number,index:number):boolean {
+    const key=chunkKeyOf(cx,cz),chunk=this.chunks.get(key);
+    const cap=chunk?.caveCap?.[index];
+    if(cap===undefined||!Number.isFinite(cap))return false;
+    let damage=this.roofDamage.get(key);
+    if(!damage){damage=new Map();this.roofDamage.set(key,damage);}
+    const hits=(damage.get(index)??0)+1;
+    if(hits>=caveRoofHitBudget(cap,chunk?.caveCeil?.[index]))return this.breachRoof(cx,cz,index);
+    damage.set(index,hits);
+    return false;
+  }
 
   /** Meteor holes in the upper surface survive streaming, just like ground craters. */
   breachRoof(cx:number,cz:number,index:number):boolean {
@@ -93,6 +109,9 @@ export class RasterMap {
     let holes=this.meteorBreaches.get(key);
     if(!holes){holes=new Set();this.meteorBreaches.set(key,holes);}
     holes.add(index);
+    const damage=this.roofDamage.get(key);
+    damage?.delete(index);
+    if(!damage?.size)this.roofDamage.delete(key);
     return true;
   }
   /** ★ 地形记录表（小地图/大地图用）：已生成 chunk 的 blockTypes 快照（225B/块）。
@@ -126,7 +145,8 @@ export class RasterMap {
       + deepBytes(this.levelsStore) + deepBytes(this.mapRecords)
       + deepBytes(this.apronEdgeCache) + deepBytes(this.plinthTileCache)
       + deepBytes(this.surfaceCornerCache) + deepBytes(this.harvestedStore)
-      + deepBytes(this.propHarvestCounts) + deepBytes(this.crystalCollected);
+      + deepBytes(this.propHarvestCounts) + deepBytes(this.crystalCollected)
+      + deepBytes(this.meteorBreaches) + deepBytes(this.roofDamage);
   }
 
   /** 注册探针（类定义期执行一次；闭包内取当前实例，构造函数/换代都不影响） */
@@ -302,6 +322,7 @@ export class RasterMap {
     this.levelsStore.clear();      // ★ 挖坑层数随世界重建清空（与旧语义一致）
     this.dirtyLevelKeys.clear();
     this.meteorBreaches.clear();
+    this.roofDamage.clear();
     this.mapRecords.clear();       // ★ 地形记录随世界重建清空
     this.harvestedStore.clear();   // ★ 采集物已采状态随世界重建清空
     this.propHarvestCounts.clear();// ★ 采集次数随世界重建清空（与已采标识同生命周期）
@@ -318,6 +339,7 @@ export class RasterMap {
   exportPersistState(): {
     levels: [number, Uint8Array][];
     meteorBreaches: [number,number[]][];
+    roofDamage: [number,[number,number][]][];
     mapRecords: [number, Uint8Array][];
   } {
     const levels = new Map<number, Uint8Array>();
@@ -331,7 +353,8 @@ export class RasterMap {
     for (const [k, bt] of this.mapRecords) records.set(k, bt);
     for (const [k, cd] of this.chunks) records.set(k, cd.blockTypes);
     return { levels: [...levels], mapRecords: [...records],
-      meteorBreaches:Array.from(this.meteorBreaches,([key,holes])=>[key,[...holes]]) };
+      meteorBreaches:Array.from(this.meteorBreaches,([key,holes])=>[key,[...holes]]),
+      roofDamage:Array.from(this.roofDamage,([key,hits])=>[key,[...hits]]) };
   }
 
   /** ★ 导入持久化状态（进入世界、chunk 生成前调用）：挖过的坑不愈合 + 地形记录回放；
@@ -339,6 +362,7 @@ export class RasterMap {
   importPersistState(st: {
     levels: [number, Uint8Array][];
     meteorBreaches?: [number,number[]][];
+    roofDamage?: [number,[number,number][]][];
     mapRecords?: [number, Uint8Array][];
     harvested?: [number, number[]][];
     harvestCounts?: [number, [number, number][]][];
@@ -347,6 +371,11 @@ export class RasterMap {
       this.meteorBreaches.set(key,new Set(indices));
       const cap=this.chunks.get(key)?.caveCap;
       if(cap)for(const i of indices)cap[i]=NaN;
+    }
+    for(const [key,hits] of st.roofDamage??[]){
+      const holes=this.meteorBreaches.get(key),valid=new Map<number,number>();
+      for(const [i,n] of hits)if(Number.isInteger(i)&&i>=0&&i<BLOCKS_PER_SIDE*BLOCKS_PER_SIDE&&Number.isSafeInteger(n)&&n>0&&!holes?.has(i))valid.set(i,n);
+      if(valid.size)this.roofDamage.set(key,valid);
     }
     for (const [k, lv] of st.levels) {
       const copy = new Uint8Array(lv);

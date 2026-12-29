@@ -1113,6 +1113,45 @@ const FRAGMENT_MAIN = /* glsl */ `
         }
       `;
 
+/** Roof is rock, not the nearest floor tile. This uses the same full rock function and
+ * per-chunk material table as vertical terrain walls, projecting to the physical face plane. */
+const CAVE_ROOF_FRAG = /* glsl */ `
+  uniform vec3 uSunDir;
+  uniform float uSunDay;
+  uniform vec3 uWinter;
+  uniform vec3 uAmbientColor;
+  uniform vec3 uSunColor;
+  varying vec3 vWp;
+  varying vec3 vColor;
+  #include <common>
+  #include <fog_pars_fragment>
+  void main() {
+    vec3 Nw=normalize(cross(dFdx(vWp),dFdy(vWp)));
+    vec2 hor=normalize(Nw.xz+vec2(1e-4));
+    vec2 along=vec2(-hor.y,hor.x);
+    // Normal-based projection: true vertical cross section uses world height,
+    // horizontal roof and ceiling use world xz. No clamped/out-of-range floor UVs.
+    vec2 p=abs(Nw.y)>.65?vWp.xz:vec2(dot(vWp.xz,along),vWp.y);
+    vec3 field=shadeField(p);
+    vec3 base=oklchShade(p,23,field); // TILE_CAVE_PLATFORM; same rock as cave cliffs
+    float ao=.66+.34*smoothstep(-.30,.30,field.x);
+    float top=smoothstep(.25,.85,Nw.y), bottom=smoothstep(.25,.85,-Nw.y);
+    float dir=clamp(dot(Nw,normalize(uSunDir)),0.,1.);
+    // Roof tops receive sky, sheer rock/cut walls get lateral light,
+    // ceilings get dim indirect daylight; no sunlight through the ceiling.
+    float direct=mix(.32+.22*dir,.72+.18*dir,top)*(1.-.88*bottom);
+    vec3 lit=base*vColor*(uAmbientColor*ao+uSunColor*direct);
+    if(uWinter.y>.001){
+      float cover=top*.65*uWinter.y;
+      lit=mix(lit,vec3(.33,.53,.75)*(.17+.83*uSunDay),cover);
+    }
+    gl_FragColor=vec4(lit,1.);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+    #include <fog_fragment>
+  }
+`;
+
 export class TerrainMaterial extends THREE.ShaderMaterial {
   private releaseTable?:()=>void;
   constructor(albedo: THREE.Texture, lightmap: THREE.Texture, matLow: THREE.Texture, cfg?: TileRenderConfig, useVertexColor = false) {
@@ -1190,6 +1229,18 @@ export class TerrainMaterial extends THREE.ShaderMaterial {
     this.vertexColors = false;
     this.releaseTable=table.release;
     registry.add(this);
+  }
+
+  /** The roof borrows the source uniforms, including daylight and texture-table references;
+   * it owns only its shader material. The chunk remains the owner of all baked textures. */
+  makeCaveRoofMaterial(): THREE.ShaderMaterial {
+    const m=new THREE.ShaderMaterial({
+      defines:{...this.defines},uniforms:this.uniforms,vertexShader:this.vertexShader,
+      fragmentShader:MATERIAL_GLSL+CAVE_ROOF_FRAG,fog:true,
+    });
+    m.name='cave-rock-surface';
+    m.userData.cached=true;
+    return m;
   }
 
   override dispose(): void {

@@ -113,6 +113,7 @@ for (let i = 0; i < Math.round(limit / w.dt); i++) {
       t: +t.toFixed(2), comY: +com[1]!.toFixed(3), vy: +comV[1]!.toFixed(2), comX: +com[0]!.toFixed(2), comZ: +com[2]!.toFixed(2),
       fz: feet.map((f) => Math.round(f.fz)), ftY: feet.map((f) => +f.footY.toFixed(3)), ftX: feet.map((f) => +f.footX.toFixed(3)), ftZ: feet.map((f) => +f.footZ.toFixed(3)), c: feet.map((f) => f.contact ? 1 : 0),
       ftTilt: feet.map((f) => +(f.footTilt ?? 0).toFixed(3)),
+      ftOrient: feet.map((f) => [+(f.footWorldRoll ?? 0).toFixed(3), +(f.footWorldPitch ?? 0).toFixed(3), +(f.footRelRoll ?? 0).toFixed(3), +(f.footRelPitch ?? 0).toFixed(3)]),
       hip: [+ang('hip_l', 2).toFixed(2), +ang('hip_r', 2).toFixed(2)], knee: [+ang('knee_l', 2).toFixed(2), +ang('knee_r', 2).toFixed(2)],
       ankle: [+ang('foot_l', 2).toFixed(2), +ang('foot_r', 2).toFixed(2)],
       act: ctl.actions.status.id, ph: ctl.actions.status.phase, handoff: r.handoff, court: rt.court ? (rt.court.released ? 'rel' : 'hold') : null,

@@ -15,7 +15,7 @@ import { RangedManager } from './RangedManager';
 import { FlyerManager } from './FlyerManager';
 import { EngineerManager, type EngineerPort, type EngineerPost } from './EngineerManager';
 import { OrderWriter, SquadOrderStore } from './OrderWriter';
-import { releaseAt } from '../PostureFn';
+import { releaseAt, committedLimitAt, ASSAULT_RESERVE_EARLIEST } from '../PostureFn';
 import type { Pt } from '../CoverGeom';
 import { Protect } from './Protect';
 import { rangedStep, type RangedSpot } from './RangedDeploy';
@@ -106,7 +106,7 @@ export interface LiveView {
   /** 兵力计划总数（账本） */
   ledgerTotal?(): number;
   /** 写兵力放行上限（账本闸门真源仍在账本） */
-  setReleaseCap?(cap: number): void;
+  setReleaseCap?(cap: number, committedCap: number): void;
 }
 
 export class EngineBridge {
@@ -447,9 +447,14 @@ export class EngineBridge {
     this.lastT01 = t01;
     const total = this.live.ledgerTotal?.() ?? 0;
     const p01 = Math.max(0, Math.min(1, this.live.posture?.() ?? 0));
-    this.live.setReleaseCap?.(Math.ceil(total * releaseAt(p01)));
     if (!this.wave1Sent && p01 >= 0.45) { this.wave1Sent = true; this.dbg.last = 'wave1'; }
-    if (!this.finalSent && p01 >= 0.80) { this.finalSent = true; this.dbg.last = 'final'; }
+    // Release the remaining third only during final assault and after early daylight.
+    // Once legitimately released, withdrawal doesn't put that reserve back into storage.
+    if (!this.finalSent && this.live.assault?.() && t01 >= ASSAULT_RESERVE_EARLIEST) {
+      this.finalSent = true; this.dbg.last = 'final';
+    }
+    const committedCap = committedLimitAt(total, t01, this.finalSent);
+    this.live.setReleaseCap?.(Math.min(committedCap, Math.ceil(total * releaseAt(p01))), committedCap);
   }
 
   /** 管理器只编成/补兵（架构第 9 条；ctx = 只读输入） */

@@ -25,6 +25,7 @@ import { SquadRegistry } from '../../systems/swarm/squad/SquadRegistry';
 import { setLiveOrderSource } from '../../systems/swarm/squad/Anchor';
 import { SectorBuilder } from '../../systems/swarm/tactics/SectorBuilder';
 import { BattalionManager } from '../../systems/swarm/tactics/BattalionManager';
+import { EARLY_DEPLOYMENT_END } from '../../systems/swarm/PostureFn';
 
 export interface EngineWiringHost {
   swarm: SwarmSystem;
@@ -269,7 +270,7 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
     },
     t01: () => swarm.data.lastT01,
     ledgerTotal: () => swarm.ledger.total,
-    setReleaseCap: (cap: number) => { swarm.ledger.releaseCap = cap; },
+    setReleaseCap: (cap: number, committedCap: number) => swarm.ledger.setReleaseLimits(cap, committedCap),
     exemptOf: (uid: number) => {
       const sq = swarm.squads.squadOf(uid);
       if (!sq) return null;
@@ -384,8 +385,26 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
       const stamp = swarm.data.pathStamp;
       const hit = anchorCache.get(sec);
       if (hit && hit.stamp === stamp) return hit.a;
+      const dispersed = swd.battlePosture !== 'assault' && swd.lastT01 <= EARLY_DEPLOYMENT_END;
+      // Give the first sector scan time to finish so the very first reserve allocation
+      // is not spent in the only sector scanned before the other seven.
+      if (dispersed && !sectors.sectors.every(s => s.scanned)) return null;
       const pts = sectors.sectors[sec]?.points;
       if (!pts || pts.length === 0) { anchorCache.set(sec, { stamp, a: null }); return null; }
+      if (dispersed) {
+        // Sample legal anchors across the entire available sector, instead of
+        // spawning every scout along its nearest-to-ship edge. The cache serves
+        // the same tactical beat; the next beat may select another anchor.
+        const start = Math.floor(Math.random() * pts.length);
+        const ring = swd.ring;
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[(start+i)%pts.length];
+          if (p.d < ring.minD || (ring.maxD >= 0 && p.d > ring.maxD) || !swd.canAdvanceFrom(p.x,p.z)) continue;
+          const a = { x: p.x, z: p.z };
+          anchorCache.set(sec, { stamp, a });
+          return a;
+        }
+      }
       let a: { x: number; z: number } | null = null;
       let bestReachD = Infinity;
       for (const p of pts) {

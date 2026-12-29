@@ -54,7 +54,7 @@ const body = w.body;
 const out: Array<Record<string, unknown>> = [];
 
 for (let round = 1; round <= rounds; round++) {
-  const rt = new SquatRuntime(w, ctl);
+  const rt = new SquatRuntime(w, ctl, { skipPreAlign: process.env.SQC_JUMP_SKIP_PREALIGN === '1' });
   supportCleanReset();
   resetRescueState();
   process.env.SQD_T = String(descentT);
@@ -67,6 +67,8 @@ for (let round = 1; round <= rounds; round++) {
   let liftT: number | null = null, tdT: number | null = null;
   let prevAny = true, minY = 9, maxY = 0, maxX = 0, maxZ = 0;
   const events: string[] = [];
+  const phaseLog: Array<Record<string, unknown>> = [];
+  let lastPh: string | null = null;
   let finished = false;
   for (let i = 0; i < Math.round(15 / w.dt); i++) {
     freezeUpperStep(body as never, ctl.warner.manual as never);
@@ -76,6 +78,10 @@ for (let round = 1; round <= rounds; round++) {
     minY = Math.min(minY, com[1]!); maxY = Math.max(maxY, com[1]!);
     maxX = Math.max(maxX, Math.abs(com[0]!)); maxZ = Math.max(maxZ, Math.abs(com[2]!));
     const js = g.__SQC_JUMP_STATE;
+    if (js?.phase && js.phase !== lastPh) {
+      lastPh = js.phase;
+      phaseLog.push({ ph: js.phase, t: +t.toFixed(2), com: [+com[0]!.toFixed(3), +com[1]!.toFixed(3), +com[2]!.toFixed(3)], feet: (g.__SQC_STAGE0?.feet ?? []).map((f) => [+f.footX.toFixed(3), +f.footZ.toFixed(3), Math.round(f.fz)]) });
+    }
     if (js?.phase === 'launch' && launchT === null) launchT = t;
     if (js?.phase === 'air' && airT === null) { airT = t; events.push(`air@${t.toFixed(2)}`); }
     if (js?.phase === 'land' && landT === null) { landT = t; events.push(`land@${t.toFixed(2)}`); }
@@ -111,7 +117,7 @@ for (let round = 1; round <= rounds; round++) {
     landT: landT != null ? +landT.toFixed(2) : null, liftT: liftT != null ? +liftT.toFixed(2) : null, tdT: tdT != null ? +tdT.toFixed(2) : null,
     finT: finT != null ? +finT.toFixed(2) : null, finished, minY: +minY.toFixed(3), maxY: +maxY.toFixed(3),
     maxX: +maxX.toFixed(3), maxZ: +maxZ.toFixed(3), finishCom, finishFeet, events,
-    waitS, standOk, standCom, standFeet, standFz, postMinY: +postMinY.toFixed(3), postMaxX: +postMaxX.toFixed(3), postMaxZ: +postMaxZ.toFixed(3),
+    waitS, standOk, standCom, standFeet, standFz, postMinY: +postMinY.toFixed(3), postMaxX: +postMaxX.toFixed(3), postMaxZ: +postMaxZ.toFixed(3), phaseLog,
   });
 }
 report(JSON.stringify({ descentT, rounds, seed, waitAfterFinish, clock: +w.clock.toFixed(2), out }, null, 1));

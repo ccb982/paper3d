@@ -5080,7 +5080,7 @@ const key2 = chunkKeyOf(cx, cz);
     }
   }
 
-  /** ★ 挖浮空洞顶（2026-09-14）：命中岩板的 4m 块 → 数据置空 + 重建该 chunk 岩板
+  /** ★ 挖浮空洞顶（2026-09-14）：命中岩板的 4m 块 → 按岩层厚度累计穿透，击穿才重建该 chunk 岩板
    *  （mesh + 固定 trimesh）；洞口/天窗即由"少一块" + 自动裙边生成，地形不动。 */
   digCaveCap(cx: number, cz: number, bx: number, bz: number): boolean {
     const cd = this.raster.getChunkData(cx, cz);
@@ -5089,8 +5089,7 @@ const key2 = chunkKeyOf(cx, cz);
     const lbz = bz - cz * BLOCKS_PER_SIDE;
     if (lbx < 0 || lbx >= BLOCKS_PER_SIDE || lbz < 0 || lbz >= BLOCKS_PER_SIDE) return false;
     const bi = lbz * BLOCKS_PER_SIDE + lbx;
-    if (!Number.isFinite(cd.caveCap[bi])) return false;
-    cd.caveCap[bi] = NaN;
+    if (!this.raster.damageRoof(cx,cz,bi)) return false;
     const key = chunkKeyOf(cx, cz);
     const group=this.meshes.get(key);
     if(group)this.attachCaveRoof(cx,cz,group);

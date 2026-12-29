@@ -13,6 +13,7 @@ import type { ChunkManager } from '../../services/map/ChunkManager';
 import type { MobDef, WorldSpawner } from '../../systems/spawn/WorldSpawner';
 import type { SwarmData } from '../../systems/swarm/data/SwarmData';
 import { pickDef } from '../../systems/spawn/MobPick';
+import { EARLY_DEPLOYMENT_END } from '../../systems/swarm/PostureFn';
 import { buildEnemyCover } from './EnemyCoverBuild';
 
 export interface CommanderWiringDeps {
@@ -59,6 +60,12 @@ export function wireCommanderPorts(d: CommanderWiringDeps): void {
   const deploy = (def: MobDef, x: number, z: number): boolean => {
     if (d.canSpawn && !d.canSpawn()) return false;
     const place = (px: number, pz: number) => d.data.deploymentPoint(px, pz, !!def.isAir);
+    // Early scouts are still real entries in the same ledger. Suppress pack expansion
+    // only here, before passing through the standard terrain and spawn validation.
+    if (d.data.battlePosture !== 'assault' && d.data.lastT01 <= EARLY_DEPLOYMENT_END && !def.canBuild) {
+      const q = place(x,z);
+      return !!q && d.spawner.spawnSingle(def,q.x,d.raster.surfaceHeightAt(q.x,q.z),q.z);
+    }
     return d.spawner.spawnOne(def, x, d.raster.surfaceHeightAt(x, z), z, -1, false, place);
   };
   // 施工兵也可带盾。普通近战补员不能绕过工程队的分区、在途和编制上限。
@@ -88,10 +95,12 @@ export function wireCommanderPorts(d: CommanderWiringDeps): void {
       }
     }
     if (!def) return false;
-    // ★ 可站性微调：环位可能落在水里（此前直接失败 → 施工队只剩 1 只，永远开不了工）
+    // Scatter scouts in a wider neighborhood, then fall back to the known anchor.
+    // deploymentPoint still verifies the resulting ring/terrain route.
+    const dispersed = d.data.battlePosture !== 'assault' && d.data.lastT01 <= EARLY_DEPLOYMENT_END;
     for (let i = 0; i < 6; i++) {
       const a = Math.random() * Math.PI * 2;
-      const r = i === 0 ? 0 : 2 + Math.random() * 6;
+      const r = dispersed ? (i === 5 ? 0 : 8 + Math.random() * 10) : (i === 0 ? 0 : 2 + Math.random() * 6);
       const qx = sx + Math.cos(a) * r;
       const qz = sz + Math.sin(a) * r;
       if (deploy(def, qx, qz)) return true;

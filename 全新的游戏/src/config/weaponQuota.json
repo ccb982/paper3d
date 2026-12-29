@@ -1,6 +1,7 @@
 {
   "dailyBase": 2,
   "perRelay": 1,
+  "maxPerRelay": 3,
   "costPerItem": {
     "ifrit_residual_flame": 1,
     "hair_dryer": 2,

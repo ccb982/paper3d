@@ -105,6 +105,7 @@ export class SquatRuntime {
   constructor(
     readonly world: World,
     readonly control: ControlModule,
+    private readonly opts: { skipPreAlign?: boolean } = {},
   ) {
     this.ctx = { sensors: control.sensors, bal: control.warner, body: world.body, world };
   }
@@ -171,7 +172,8 @@ export class SquatRuntime {
     // （它会把行走后不在世界原点的 COM 往旧 home 拉，造成侧移/冲击后再交给蹲下）。
     // 蹲下前先做站姿归一：脚距/脚位偏离标准站姿时，用低净空微抬步把脚挪回。
     this.awaitRighting = false;
-    this.preSteps = this.computePreSquatAlign();
+    const skipPreAlign = !!this.opts.skipPreAlign;
+    this.preSteps = skipPreAlign ? [] : this.computePreSquatAlign();
     this.preIndex = 0;
     this.preTimer = 0;
     if (this.preSteps.length > 0) {
@@ -189,7 +191,7 @@ export class SquatRuntime {
     } else {
       this.prePhase = 'idle';
       (globalThis as { __SQC_PRE_SQUAT_ALIGN?: unknown }).__SQC_PRE_SQUAT_ALIGN = {
-        active: false, done: true, total: 0, reason: 'already-aligned', t: +w.clock.toFixed(2),
+        active: false, done: true, total: 0, reason: skipPreAlign ? 'skip-jump' : 'already-aligned', t: +w.clock.toFixed(2),
       };
       ctl.actions.play('squatDown');
     }

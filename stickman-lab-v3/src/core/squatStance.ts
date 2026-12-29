@@ -28,6 +28,8 @@ export interface SquatStanceIntent {
   yaw: number;
   hipL: { x: number; y: number; z: number };
   hipR: { x: number; y: number; z: number };
+  footL: { x: number; z: number };
+  footR: { x: number; z: number };
 }
 
 const byWorld = new WeakMap<World, SquatStanceIntent>();
@@ -130,6 +132,7 @@ export function captureSquatStanceIntent(w: World, qStand: Float64Array): SquatS
     asymmetric,
     midX: f.midX, midZ: f.midZ, fwdX: f.fwdX, fwdZ: f.fwdZ, yaw: f.yaw,
     hipL: hipAt('l'), hipR: hipAt('r'),
+    footL: { x: f.footL.x, z: f.footL.z }, footR: { x: f.footR.x, z: f.footR.z },
   };
   byWorld.set(w, intent);
   return intent;

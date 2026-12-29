@@ -590,7 +590,7 @@ async function boot(): Promise<void> {
       sqdTOverriddenForJump = true;
       __ENV.SQD_T = __ENV.SQC_JUMP_DESCENT_T ?? '1.0';
     } else restoreSqdT();
-    squatRt = new SquatRuntime(sim, control);
+    squatRt = new SquatRuntime(sim, control, { skipPreAlign: name === 'jump' });
     squatRt.start();
     setActive(btn);
   };

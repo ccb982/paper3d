@@ -3,7 +3,7 @@ import { build } from 'esbuild';
 const code = String.raw`
 import assert from 'node:assert/strict';
 import { createNewSession } from './src/core/Session';
-import { dailyWeaponLimit, connectRelay } from './src/core/Production';
+import { dailyWeaponLimit, connectRelay, relayRepairsOnDay, relayWeaponBonus, nextRelayWeaponBonus } from './src/core/Production';
 import { SaveSystem } from './src/core/SaveSystem';
 import { settleShipDay } from './src/systems/ship/ShipTech';
 import { RelayRepair, RELAY } from './src/systems/world/RelayRepair';
@@ -18,6 +18,7 @@ import { PassTable } from './src/systems/swarm/nav/PassTable';
 import { WorldSpawner } from './src/systems/spawn/WorldSpawner';
 import { ENEMY_ROSTER } from './src/config/enemyRoster';
 import quota from './src/config/weaponQuota.json';
+import { enemyStats } from './src/systems/difficulty';
 
 let record;
 globalThis.localStorage = { getItem:()=>record, setItem:(k,v)=>{record=v;} };
@@ -119,6 +120,38 @@ assert.equal(legacy.production.weapon,quota.dailyBase);
 assert.equal(legacy.production.utility,4);
 assert.equal(legacy.production.settledDay,90);
 
+// 同一天阶梯增产，并永久按每节点记录；失败与同日读档不能绕开。
+const stepped=createNewSession(999);
+const beforeIssue=stepped.production.weapon;
+for(const [i,value] of [1,2,3,3,3].entries()){
+  const key='8,'+i;
+  assert.equal(nextRelayWeaponBonus(stepped.production,stepped.meta.day),value);
+  assert.equal(connectRelay(stepped,key,()=>false),false);
+  assert.equal(relayRepairsOnDay(stepped.production,stepped.meta.day),i);
+  assert.equal(connectRelay(stepped,key,()=>true),true);
+  assert.equal(relayWeaponBonus(stepped.production,key),value);
+}
+assert.equal(stepped.production.weapon,beforeIssue);
+assert.equal(dailyWeaponLimit(stepped.production),quota.dailyBase+12);
+const sameDay=structuredClone(stepped);SaveSystem.sanitize(sameDay);
+assert.equal(relayRepairsOnDay(sameDay.production,sameDay.meta.day),5);
+assert.equal(nextRelayWeaponBonus(sameDay.production,sameDay.meta.day),3);
+const baseStats=enemyStats(null);
+const harder=enemyStats(null,0,3);
+assert.ok(Math.abs(harder.hpMul/baseStats.hpMul-1.6)<1e-8);
+assert.ok(Math.abs(harder.atkMul/baseStats.atkMul-1.3)<1e-8);
+assert.ok(harder.hpFloor>baseStats.hpFloor&&harder.atkFloor>baseStats.atkFloor);
+sameDay.meta.day++;settleShipDay(sameDay);
+assert.equal(sameDay.production.issued,quota.dailyBase+12);
+assert.equal(relayRepairsOnDay(sameDay.production,sameDay.meta.day),0);
+assert.equal(nextRelayWeaponBonus(sameDay.production,sameDay.meta.day),1);
+assert.equal(connectRelay(sameDay,'9,1',()=>true),true);
+assert.equal(dailyWeaponLimit(sameDay.production),quota.dailyBase+13);
+assert.equal(sameDay.production.issued,quota.dailyBase+12);
+const migrated=createNewSession(1000);migrated.production.relays=['1,2','2,3'];SaveSystem.sanitize(migrated);
+assert.equal(dailyWeaponLimit(migrated.production),quota.dailyBase+2);
+assert.equal(relayRepairsOnDay(migrated.production,migrated.meta.day),0);
+
 // 远离基地仍有本地通行表，袭击兵只能在可达地面生成。常规攻舰额度耗尽不影响维修。
 const raster = new RasterMap(777);
 for(let x=-19;x<=-13;x++)for(let z=22;z<=27;z++)raster.ensureData(x,z);
@@ -128,7 +161,7 @@ const swarm=new SwarmSystem();
 swarm.ledger.total=1;swarm.ledger.kills=1;swarm.ledger.spawned=1;
 const baseline=swarm.ledger.snapshot();
 const spawner=new WorldSpawner({scene:{},camera:{},raster,swarm,player:{position:n},ship:{position:{x:0,z:0}},
-  mobDefs:ENEMY_ROSTER.filter(d=>d.id==='rock_bug'),enemies:[],difficulty:null});
+  mobDefs:ENEMY_ROSTER.filter(d=>d.id==='rock_bug'),enemies:[],difficulty:null,session:stepped});
 const field = new RelayField(session,raster);
 const table=new PassTable();table.build(raster,n.x,n.z,28);
 for (let i=0;i<RELAY.waves.length;i++){
@@ -137,6 +170,10 @@ for (let i=0;i<RELAY.waves.length;i++){
 for(let i=0;i<swarm.pool.count;i++){
   const p=swarm.pool,uid=p.swarmUid[i];
   assert.ok(table.reachable(p.x[i],p.z[i],n.x,n.z));
+  const scale=enemyStats(null,-1,5);
+  assert.equal(p.maxHp[i],Math.max(Math.round(ENEMY_ROSTER[0].hp*scale.hpMul),Math.round(scale.hpFloor)));
+  const base=spawner.mobAgentStats(ENEMY_ROSTER[0]);
+  assert.ok(Math.abs(p.meleeDamage[i]-Math.max((base.damage+ENEMY_ROSTER[0].attackPower)*scale.atkMul,scale.atkFloor))<.01);
   assert.equal(swarm.raidTarget(uid),n);
   assert.equal(swarm.squads.squadOf(uid).members.size,1);
 }

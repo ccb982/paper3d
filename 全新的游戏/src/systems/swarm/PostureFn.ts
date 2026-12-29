@@ -68,6 +68,19 @@ export function releaseAt(dayT01: number): number {
   return sampleAnchors(RELEASE_ANCHORS, dayT01);
 }
 
+/** Normal army allocation is controlled by elapsed daylight, not by kills/provocation.
+ * Early scouting never spends more than 1/4; reserve at least 1/3 for the final assault.
+ * A provoked early assault does not prematurely open the last reinforcement reserve. */
+export const ASSAULT_RESERVE_EARLIEST = 0.65;
+export const EARLY_DEPLOYMENT_END = 0.45;
+export function committedLimitAt(total: number, elapsedDay: number, finalReleased: boolean): number {
+  if (total <= 0) return 0;
+  if (finalReleased) return Math.floor(total);
+  const progress = clamp01((elapsedDay - EARLY_DEPLOYMENT_END) / (0.75 - EARLY_DEPLOYMENT_END));
+  const limit = 0.25 + (2 / 3 - 0.25) * progress;
+  return Math.floor(total * limit + 1e-9);
+}
+
 /** 姿态阈值（由 p 映射；assault 后锁定） */
 const P_FORTIFY = 0.22;
 const P_ADVANCE = 0.30;

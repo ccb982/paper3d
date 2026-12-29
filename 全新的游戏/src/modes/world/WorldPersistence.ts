@@ -13,7 +13,7 @@ export function saveWorldStateNow(session:GameSession|null,raster:RasterMap|null
   if(!session||!raster)return;
   try{
     const rs=raster.exportPersistState();
-    saveWorldState({seed:session.meta.seed,levels:rs.levels,meteorBreaches:rs.meteorBreaches,mapRecords:rs.mapRecords,enemyWalls:snapshotCovers('enemy'),
+    saveWorldState({seed:session.meta.seed,levels:rs.levels,meteorBreaches:rs.meteorBreaches,roofDamage:rs.roofDamage,mapRecords:rs.mapRecords,enemyWalls:snapshotCovers('enemy'),
       placedObjects:[...entities.mapPlacements.snapshot(),...pending],
       explored:worldUI?.getMinimapExploredState()??null,markers:worldUI?.getMapMarkersState()??[]});
     pruneWorldStates();

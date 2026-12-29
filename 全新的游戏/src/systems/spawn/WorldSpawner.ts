@@ -19,6 +19,7 @@ import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
 import * as THREE from 'three';
 import type { GameSession } from '../../core/Session';
 import { computeRelicModifiers } from '../../core/Session';
+import { relayRepairsOnDay } from '../../core/Production';
 import { RELIC_ITEM_CONFIG } from '../../config/relics';
 import { FtxAsset } from '../../vendor/player/FtxAsset';
 import type { Asset } from '../../vendor/player';
@@ -771,7 +772,9 @@ export class WorldSpawner implements SwarmTierPort {
     const stats = this.mobAgentStats(def);
     // ★ 敌人数值增强（难度画像：基础随角色增强 + 天数/抽卡；硬下限防一下秒）
     //   同日第 2 波袭击（assaultIndex > 0）→ 攻击 ×1.15
-    const sc = enemyStats(this.deps.difficulty, assaultIndex);
+    const session=this.deps.session;
+    const repairsToday=session?relayRepairsOnDay(session.production,session.meta.day):0;
+    const sc = enemyStats(this.deps.difficulty, assaultIndex, repairsToday);
     const hp = hpOverride > 0
       ? Math.round(hpOverride)
       : Math.max(Math.round(def.hp * sc.hpMul), Math.round(sc.hpFloor));

@@ -1,4 +1,4 @@
-import { dailyWeaponLimit } from '../../core/Production';
+import { dailyWeaponLimit, relayRepairsOnDay, nextRelayWeaponBonus } from '../../core/Production';
 import type { GameSession } from '../../core/Session';
 import cfg from '../../config/weaponQuota.json';
 import './ecology.css';
@@ -35,7 +35,8 @@ export class EcologyPanel {
       <section><h3>野外中继节点 <span>已接入 ${p.relays.length} 座</span></h3>
         <p>出舰后按 <b>Q</b> 查找橙色菱形。提前部署友军、炮台和墙体，再靠近节点按 <b>F</b> 开始维修。</p>
         <p>连续维修 <b>${cfg.relay.seconds} 秒</b>，期间无法移动、开火或部署。友军需抵挡 ${cfg.relay.waves.length} 波袭击。中断会清空全部进度。</p>
-        <p>每座节点永久提高本局每日上限 <b>${cfg.perRelay} 点</b>。从下个游戏日起自动入账，未用余额保留。</p>
+        <p>当天依次维修的节点永久增产 <b>+1 / +2 / +3 点</b>，此后每座 +3；次日重新从 +1 开始。已维修 ${relayRepairsOnDay(p,meta.day)} 座，下一座 +${nextRelayWeaponBonus(p,meta.day)} 点/日。从下个游戏日起自动入账。</p>
+        <p>同一天修复越多，后续袭击和总攻新敌人越强；次日恢复基础难度。</p>
       </section><footer><span>武器制作与印刷共用配额</span><button>前往加工台　›</button></footer>`;
     el.querySelector('header button')!.addEventListener('click', () => this.hide());
     el.querySelector('footer button')!.addEventListener('click', () => { this.hide(); this.openCraft(); });

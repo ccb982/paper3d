@@ -1,6 +1,7 @@
 import type { GameSession } from '../../core/Session';
-import { connectRelay, dailyWeaponLimit } from '../../core/Production';
+import { connectRelay, dailyWeaponLimit, nextRelayWeaponBonus, relayWeaponBonus, relayRepairsOnDay } from '../../core/Production';
 import config from '../../config/weaponQuota.json';
+import { relayPressure } from '../difficulty';
 
 export const RELAY = config.relay;
 export type RelayNode = { id: string; x: number; y: number; z: number; online: boolean };
@@ -21,6 +22,7 @@ export class RelayRepair {
   get current() { return this.attempt?.node; }
   get elapsed() { return this.attempt?.elapsed ?? 0; }
   get waves() { return this.attempt?.waves ?? 0; }
+  get nextYield() { return nextRelayWeaponBonus(this.session.production,this.session.meta.day); }
 
   static inRange(node: RelayNode, p: Position): boolean {
     return (p.x - node.x) ** 2 + (p.z - node.z) ** 2 <= RELAY.interaction ** 2 &&
@@ -61,8 +63,10 @@ export class RelayRepair {
     }
     a.node.online = true;
     this.finish();
-    this.ports.notify('节点已接入 · 友军支援立即启用　明日起武器配额 +' + config.perRelay +
-      ' / 日　每日上限 ' + dailyWeaponLimit(this.session.production));
+    const prod=this.session.production, pressure=relayPressure(relayRepairsOnDay(prod,this.session.meta.day));
+    this.ports.notify('节点已接入 · 友军支援立即启用　明日起武器配额 +' + relayWeaponBonus(prod,a.node.id) +
+      ' / 日　每日上限 ' + dailyWeaponLimit(prod) +
+      ' · 今日后续敌军生命 +' + Math.round((pressure.hp-1)*100) + '%，攻击 +' + Math.round((pressure.attack-1)*100) + '%');
   }
 
   abort(message = '维修中断，进度已清零'): void {

@@ -63,6 +63,7 @@ export interface WorldStateData {
   /** 挖坑层数（chunkKey → 层数数组） */
   levels: [number, Uint8Array][];
   meteorBreaches?: [number,number[]][];
+  roofDamage?: [number,[number,number][]][];
   /** ★ 地形记录（chunkKey → blockTypes；大地图回放） */
   mapRecords: [number, Uint8Array][];
   placedObjects: MapPlacementRecord[];
@@ -80,6 +81,7 @@ interface WorldStateRec {
   savedAt: number;
   levels: [number, string][];
   meteorBreaches?: [number,number[]][];
+  roofDamage?: [number,[number,number][]][];
   mapRecords: [number, string][];
   placedObjects?:MapPlacementRecord[];
   /** v1/v2 旧数据仅用于迁移；v3 不重复写入。 */
@@ -219,6 +221,7 @@ export function saveWorldState(data: WorldStateData): void {
       savedAt: Date.now(),
       levels: data.levels.map(([k, lv]) => [k, encodeLevelsMask(lv)]),
       meteorBreaches: data.meteorBreaches,
+      roofDamage: data.roofDamage,
       mapRecords: withRecords ? data.mapRecords.map(([k, bt]) => [k, bytesToB64(bt)]) : [],
       placedObjects:data.placedObjects,
       enemyWalls: data.enemyWalls,
@@ -295,6 +298,7 @@ export function loadWorldState(seed: number): WorldStateData | null {
       seed: rec.seed,
       levels: (rec.levels ?? []).map(([k, b]) => [k, decodeLevelsMask(b, CHUNK_SIZE * CHUNK_SIZE)] as [number, Uint8Array]),
       meteorBreaches: rec.meteorBreaches ?? [],
+      roofDamage: rec.roofDamage ?? [],
       mapRecords: (rec.mapRecords ?? []).map(([k, b]) => [k, b64ToBytes(b)] as [number, Uint8Array]),
       placedObjects:readPlacedObjects(rec),
       enemyWalls: readEnemyWalls(rec),

@@ -20,7 +20,7 @@
 
 import {
   ATK_CAP, ATK_FLOOR_OF_HP, DAY_AXIS, DEF_CAP, DEF_PER_UNIT, HP_FLOOR_OF_ATK,
-  MAX_ENEMY_STAT, MAX_REF_STAT, POWER_AXIS, RISK_AXIS, SECOND_ASSAULT_ATK, STRUCTURE,
+  MAX_ENEMY_STAT, MAX_REF_STAT, POWER_AXIS, RISK_AXIS, SECOND_ASSAULT_ATK, STRUCTURE, RELAY_PRESSURE,
 } from './config';
 
 // ============================================================
@@ -194,14 +194,20 @@ export function computeDifficulty(inp: DifficultyInputs): DifficultyProfile {
 }
 
 /** 单只敌人的最终数值（画像 + 同日第 N 波加压） */
-export function enemyStats(profile: DifficultyProfile | null, assaultIndex = -1): EnemyStats {
+export function relayPressure(repairsToday:number):{hp:number;attack:number} {
+  const count=Number.isFinite(repairsToday)?Math.max(0,Math.floor(repairsToday)):0;
+  return {hp:1+count*RELAY_PRESSURE.hpPerRepair,attack:1+count*RELAY_PRESSURE.attackPerRepair};
+}
+/** 今日修复压力在新一批生成时应用，已在场单位不突变血量；升降格沿用出生快照。 */
+export function enemyStats(profile: DifficultyProfile | null, assaultIndex = -1, repairsToday=0): EnemyStats {
   const p = profile ?? DEFAULT_DIFFICULTY;
+  const relay=relayPressure(repairsToday);
   return {
-    hpMul: p.strengthMul,
-    atkMul: p.atkMul * (assaultIndex > 0 ? SECOND_ASSAULT_ATK : 1),
+    hpMul: p.strengthMul*relay.hp,
+    atkMul: p.atkMul * (assaultIndex > 0 ? SECOND_ASSAULT_ATK : 1)*relay.attack,
     defBonus: p.defBonus,
-    hpFloor: p.hpFloor,
-    atkFloor: p.atkFloor,
+    hpFloor: Math.min(MAX_ENEMY_STAT,p.hpFloor*relay.hp),
+    atkFloor: Math.min(MAX_ENEMY_STAT,p.atkFloor*relay.attack),
   };
 }
 

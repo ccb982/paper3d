@@ -8,6 +8,7 @@
 import { engineerTerrain } from './EngineerTerrain';
 import type { Pt } from '../CoverGeom';
 import { secOfPoint, sectorMid, SECTOR_COUNT } from '../Sectors';
+import { EARLY_DEPLOYMENT_END } from '../PostureFn';
 import { NEED_DONE } from '../FortifyPlanner';
 import type { FortifyPlanner } from '../FortifyPlanner';
 import type { TerrainSemantics } from '../TerrainSemantics';
@@ -61,10 +62,20 @@ export function makeCombatCreationPort(h: PortHost): CreationPort {
     shipX: () => h.ship().x,
     shipZ: () => h.ship().z,
   };
+  const dispersed = () => h.battlePosture !== 'assault' && h.system.data.lastT01 <= EARLY_DEPLOYMENT_END;
+  // Fill the sparsest physical sectors first; tie-break evenly around the ring.
+  const spreadOrder = [0,4,2,6,1,5,3,7];
   return {
+    dispersed,
     mainSectors: () => h.mainSectors,
     /** ★ §0.3：创建优先级次序（主攻在前，其余防区在后） */
     sectorOrder: () => {
+      if (dispersed()) {
+        const physical = {...deps, sectorOf: () => -1};
+        const count = (sec: number) => (['melee','ranged','flyer','engineer'] as const)
+          .reduce((n,role) => n + aliveRoleInSectorFn(physical, role, sec), 0);
+        return spreadOrder.map(sec => ({sec,n:count(sec)})).sort((a,b) => a.n-b.n).map(v => v.sec);
+      }
       const m = h.mainSectors, rest: number[] = [];
       for (let i = 0; i < SECTOR_COUNT; i++) if (!m.includes(i)) rest.push(i);
       return [...m, ...rest];
@@ -81,7 +92,7 @@ export function makeCombatCreationPort(h: PortHost): CreationPort {
       return { x: s.x + Math.cos(a) * r, z: s.z + Math.sin(a) * r };
     },
     aliveInSector: (role, sec) => aliveRoleInSectorFn(deps, role, sec),
-    unitTarget: (role) => combatUnitTargetFn(h.roster.dbg.gap, role, h.battlePosture === 'assault'),
+    unitTarget: (role) => dispersed() ? Math.min(2, combatUnitTargetFn(h.roster.dbg.gap, role, false)) : combatUnitTargetFn(h.roster.dbg.gap, role, h.battlePosture === 'assault'),
     fillTarget: (role, sec) => fillTargetOfFn(deps, role, sec),
     posture: () => h.postureP,
     assault: () => h.battlePosture === 'assault',

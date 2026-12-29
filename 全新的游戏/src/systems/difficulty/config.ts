@@ -99,3 +99,6 @@ export const SECOND_ASSAULT_ATK = 1.15;
  *  遗物复利在超高天数会指数爆炸，若不封顶 → 代理血量溢出成 Infinity → 永远打不死） */
 export const MAX_REF_STAT = 1e6;
 export const MAX_ENEMY_STAT = 1e6;
+
+/** 同一天成功维修的节点越多，后续敌人越强；按日清零，不改变日总兵力。 */
+export const RELAY_PRESSURE = { hpPerRepair: .20, attackPerRepair: .10 } as const;

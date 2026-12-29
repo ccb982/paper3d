@@ -125,7 +125,7 @@ assert.equal(craft.inspect('gummy_honey_candy').perBatch,1);
 assert.equal(craft.inspect('frostnova_spicy_candy').perBatch,1);
 assert.equal(tech.install('research_l5').ok,false);
 for(let j=10;j<50;j++)assert.equal(connectRelay(s,'0,'+j,()=>true),true);
-assert.equal(dailyWeaponLimit(s.production),52);
+assert.equal(dailyWeaponLimit(s.production),149);
 assert.equal(s.production.issued,issued);
 assert.equal(tech.install('research_l3').ok,true);
 assert.equal(craft.inspect('washing_machine').perBatch,2);

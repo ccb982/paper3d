@@ -677,7 +677,7 @@ export class WorldMode implements IGameMode {
       if (wst) {
         // ★ 恢复坑洞 + 地形记录（植被/晶体不入缓存：每天重建，资源可恢复）
         this.raster.importPersistState({
-          levels: wst.levels, meteorBreaches: wst.meteorBreaches, mapRecords: wst.mapRecords,
+          levels: wst.levels, meteorBreaches: wst.meteorBreaches, roofDamage: wst.roofDamage, mapRecords: wst.mapRecords,
         });
         this.pendingWorldState = wst;
       }
