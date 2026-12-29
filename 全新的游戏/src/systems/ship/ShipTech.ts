@@ -28,7 +28,9 @@ export interface TechNode {
   recipes: string[];
 }
 
-export const SHIP_TECH: readonly TechNode[] = config.nodes;
+// Retired support purchases remain in old saves for visuals and legacy contribution,
+ // but cannot be purchased again. Ordinary research advances support automatically.
+export const SHIP_TECH: readonly TechNode[] = config.nodes.filter(n=>n.branch!=='舰船增伤');
 /** Each route owns its own prerequisite DAG and level; no cross-tree lock. */
 export const SHIP_TECH_BRANCHES:readonly string[]=[...new Set(SHIP_TECH.map(n=>n.branch))];
 export function shipTechBranch(branch:string):readonly TechNode[]{return SHIP_TECH.filter(n=>n.branch===branch);}

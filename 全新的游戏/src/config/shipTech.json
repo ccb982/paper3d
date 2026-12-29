@@ -1,7 +1,14 @@
 {
   "utilityPerDay": 2,
   "relayThresholdsByTier": [0, 10, 30, 50],
-  "allySupportBase": {"radius": 35, "bonus": 0.75, "coreFraction": 0.7},
+  "allySupportBase": {"radius": 35, "bonus": 0.75, "coreFraction": 0.7, "health": 0.25, "defense": 0.25, "tempo": 0.25, "recovery": 0.25, "critical": 0.25, "avoidance": 0.25},
+  "allySupportGrowth": {
+    "舰体防护": {"health": 0.05, "defense": 0.05},
+    "航行补给": {"radius": 4, "tempo": 0.05, "avoidance": 0.05},
+    "制造研发": {"bonus": 0.10, "critical": 0.05},
+    "生物培养": {"health": 0.04, "recovery": 0.12},
+    "舰船增伤": {"bonus": 0.10, "radius": 2}
+  },
   "nodes": [
     {
       "id": "keel", "name": "龙骨加固", "branch": "舰体防护", "requires": null,
@@ -125,25 +132,25 @@
     },
     {
       "id": "support_link", "name": "协同支援网", "branch": "舰船增伤", "requires": null,
-      "description": "扩展舰船附近的友军攻击支援范围及最大增幅，不解锁装备也不增强玩家。",
+      "description": "舰船及已修复中继节点共享友军攻击支援范围与最大增幅，不叠加，不增强玩家。",
       "cost": [{"itemId": "iron_grain", "count": 24}, {"itemId": "device", "count": 3}, {"itemId": "polyester", "count": 4}],
       "effect": {"allySupportRadius": 10, "allySupportBonus": 0.5}, "recipes": []
     },
     {
       "id": "support_array", "name": "支援阵列", "branch": "舰船增伤", "requires": "support_link",
-      "description": "增强舰船周边友军固定伤害，离开范围后恢复原值。",
+      "description": "增强舰船及已修复节点周边友军伤害，离开所有支援范围后恢复原值。",
       "cost": [{"itemId": "raw_rock", "count": 80}, {"itemId": "iron_grain", "count": 50}, {"itemId": "device", "count": 10}],
       "effect": {"allySupportRadius": 15, "allySupportBonus": 0.75}, "recipes": []
     },
     {
       "id": "support_mid", "name": "协同中继", "branch": "舰船增伤", "requires": "support_array",
-      "description": "增加近舰支援半径和最大增幅。",
+      "description": "增加舰船与已修复中继节点的共同支援半径和最大增幅。",
       "cost": [{"itemId": "iron_grain", "count": 70}, {"itemId": "device", "count": 12}, {"itemId": "ketone", "count": 15}, {"itemId": "polyester", "count": 12}],
       "effect": {"allySupportRadius": 5, "allySupportBonus": 0.35}, "recipes": []
     },
     {
       "id": "support_network", "name": "广域协同", "branch": "舰船增伤", "requires": "support_mid",
-      "description": "进一步扩大舰船支援圈并提高最大局部增幅。",
+      "description": "扩大舰船与已修复节点的支援圈并提高最大局部增幅，重叠时取最高值。",
       "cost": [{"itemId": "iron_grain", "count": 70}, {"itemId": "device", "count": 13}, {"itemId": "ketone", "count": 15}, {"itemId": "polyester", "count": 13}],
       "effect": {"allySupportRadius": 5, "allySupportBonus": 0.4}, "recipes": []
     },

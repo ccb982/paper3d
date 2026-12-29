@@ -29,6 +29,7 @@ import { RasterMap } from '../../services/map/RasterMap';
 import { renderDialogBubble } from '../components/DialogBubble';
 import { createButton } from '../components/Button';
 import { createBackButton } from '../components/BackButton';
+import { createCameraSensitivityControls } from '../components/CameraSensitivityControls';
 import { CSS, promptHTML } from '../shared/UIConstants';
 import { createInteractionPrompt } from '../shared/InteractionPrompt';
 import { ItemIconRegistry } from '../../services/item/ItemIconRegistry';
@@ -742,6 +743,13 @@ export class WorldUIManager extends BaseInteractionUI {
   }
 
   get isAllyRosterOpen(): boolean { return this.panels.isOpen('ally-roster'); }
+
+  openCameraSettings():void{
+    if(this.hasModalOpen)return;
+    const {root}=createCameraSensitivityControls();
+    root.style.width='min(320px,75vw)';root.style.maxHeight='55dvh';root.style.overflowY='auto';
+    this.openPanel({id:'camera-settings',title:'镜头灵敏度',render:()=>root});
+  }
 
   toggleAllyRoster(): void {
     if(this.isAllyRosterOpen){this.closePanel('ally-roster');return;}

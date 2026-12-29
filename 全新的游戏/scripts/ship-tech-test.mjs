@@ -102,7 +102,7 @@ assert.equal(tech.install('cargo').ok, true);
 assert.equal(tech.install('tanks').ok, true);
 assert.equal(craft.inspect('kaltsit_drone').locked,true);
 assert.equal(craft.inspect('hair_dryer').locked,true);
-assert.equal(tech.install('support_link').ok,true);
+assert.equal(tech.install('support_link').ok,false); // dedicated route retired
 assert.equal(craft.inspect('kaltsit_drone').locked,true); // ship support never unlocks equipment
 assert.equal(tech.install('drone_workshop').ok,true);
 assert.equal(craft.inspect('kaltsit_drone').locked,false);
@@ -115,7 +115,7 @@ assert.equal(tech.install('assembly').ok,true);
 assert.equal(tech.install('shield').ok,true);
 assert.equal(tech.level,3);
 assert.equal(tech.install('field_workshop').ok,true);
-assert.equal(tech.install('support_array').ok,true);
+assert.equal(tech.install('support_array').ok,false);
 assert.equal(craft.inspect('hair_dryer').locked,false);
 assert.equal(craft.inspect('washing_machine').locked,true);
 assert.equal(craft.inspect('gummy_honey_candy').locked,false);
@@ -133,12 +133,14 @@ assert.equal(tech.install('equipment_mid').ok,true);
 assert.equal(craft.inspect('washing_machine').perBatch,2);
 assert.equal(craft.inspect('washing_machine').locked,false);
 assert.equal(tech.install('advanced_sync').ok,true);
-for(const c of SHIP_TECH.find(n=>n.id==='support_mid').cost){const missing=c.count-items.countTotal(c.itemId);if(missing>0)items.addItem('ship',c.itemId,missing);}
-assert.equal(tech.install('support_mid').ok,true);
-for(const c of SHIP_TECH.find(n=>n.id==='support_network').cost){const missing=c.count-items.countTotal(c.itemId);if(missing>0)items.addItem('ship',c.itemId,missing);}
-assert.equal(tech.install('support_network').ok,true,tech.inspect(SHIP_TECH.find(n=>n.id==='support_network')).reason);
 const at={x:0,z:0},far={x:100,z:0},ids=s.ship.techTree;
-assert.deepEqual(shipAllySupport(ids),{radius:70,bonus:2.75,coreFraction:.7});
+const support=shipAllySupport(ids);
+assert.ok(support.radius>35&&support.bonus>.75&&support.health>.25&&support.recovery>.25);
+assert.equal(shipAllySupport(['cargo']).radius,39);
+assert.ok(shipAllySupport(['keel']).defense>.25);
+assert.ok(shipAllySupport(['foundry']).bonus>.75);
+assert.ok(shipAllySupport(['training_lab']).recovery>.25);
+assert.ok(shipAllySupport(['support_link']).bonus>.75); // paid legacy credit preserved
 for(const id of ['kaltsit_drone','zuzong','turret_washer','turret_dryer']){
  assert.equal(resolveAllyDamage(id,10,ids,far,at),resolveAllyDamage(id,10000,ids,far,at));
  assert.ok(resolveAllyDamage(id,10,ids,at,at)>resolveAllyDamage(id,10,ids,far,at));
@@ -146,9 +148,11 @@ for(const id of ['kaltsit_drone','zuzong','turret_washer','turret_dryer']){
 }
 assert.equal(resolveAllyDamage('turret_merged',10000,[],far,at),14);
 assert.equal(resolveAllyDamage('turret_merged',100,ids,far,at),65);
-assert.equal(resolveAllyDamage('turret_merged',100,ids,at,at),244);
-assert.equal(allySupportMultiplier(shipAllySupport(ids),{x:70,z:0},at),1);
-assert.ok(allySupportMultiplier(shipAllySupport(ids),{x:60,z:0},at)>1&&allySupportMultiplier(shipAllySupport(ids),{x:60,z:0},at)<3.75);
+assert.equal(resolveAllyDamage('turret_merged',100,ids,at,at),Math.round(65+100*support.bonus));
+assert.equal(allySupportMultiplier(support,{x:support.radius,z:0},at),1);
+assert.ok(allySupportMultiplier(support,{x:support.radius*.85,z:0},at)>1&&allySupportMultiplier(support,{x:support.radius*.85,z:0},at)<1+support.bonus);
+assert.equal(resolveAllyDamage('kaltsit_drone',100,ids,at,null,support,[at]),resolveAllyDamage('kaltsit_drone',100,ids,at,at,support,[at]));
+assert.ok(resolveAllyDamage('kaltsit_drone',100,ids,at,at)>resolveAllyDamage('kaltsit_drone',10,ids,at,at));
 
 assert.equal(s.inventories.ship.length, 10);
 assert.equal(s.inventories.ship[9].length, 10);
@@ -308,8 +312,8 @@ assert.equal(vertices(all),total);
 assert.equal(all.children.length,2);
 disposeObject(all);
 // Five grouped trees: preserve each original independent three-stage lane.
-assert.deepEqual(SHIP_TECH_BRANCHES,['舰体防护','航行补给','制造研发','舰船增伤','生物培养']);
-assert.equal(SHIP_TECH.length,32);
+assert.deepEqual(SHIP_TECH_BRANCHES,['舰体防护','航行补给','制造研发','生物培养']);
+assert.equal(SHIP_TECH.length,28);
 // A fresh save (even with sufficient materials) must meet the common tier gate.
 // Existing installations are grandfathered; repair counts are never spent.
 for(const node of SHIP_TECH){
@@ -357,7 +361,7 @@ assert.ok(['drone_workshop','support_array','support_network','training_lab','st
 assert.equal(new Set(migration.ship.techTree).size,migration.ship.techTree.length);
 assert.deepEqual({...migration.ship,techTree:undefined,techTreeVersion:undefined},pre);
 assert.deepEqual(migration.production,ledger);
-console.log('PASS five trees / 32 nodes, purchase isolation and one-time migration');
+console.log('PASS four active trees / 28 nodes, passive support growth, purchase isolation and legacy migration');
 console.log('PASS ship-tech: progression upgrades, localized support, fixed damage, relay gates, late scaling, save/rollback, crafting/printing, day transitions, legacy saves, 3D modules');
 `;
 const {outputFiles}=await build({stdin:{contents:source,resolveDir:process.cwd(),sourcefile:'ship-tech-test.ts'},bundle:true,platform:'node',format:'esm',write:false});

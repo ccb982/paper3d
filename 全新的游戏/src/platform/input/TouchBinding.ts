@@ -12,7 +12,7 @@ export function installTouchMode(): void {
 }
 
 type Mode = 'world' | 'base';
-type Options = { mode: Mode; canvas?: HTMLCanvasElement; allowCanvasGesture?:(x:number,y:number)=>boolean; onHand?: (hand: 'left'|'right') => void; onInventory?:()=>void };
+type Options = { mode: Mode; canvas?: HTMLCanvasElement; allowCanvasGesture?:(x:number,y:number)=>boolean; onHand?: (hand: 'left'|'right') => void; onInventory?:()=>void; onCameraSettings?:()=>void };
 
 /** Device only: no physics, no inventory logic, no synthetic keyboard or mouse events. */
 export class TouchBinding extends InputBinding {
@@ -74,6 +74,7 @@ export class TouchBinding extends InputBinding {
       add(top,'allies','友军',()=>{this.state.pressed.allyRoster=true;});
       add(top,'zoom-in','＋',()=>{this.state.zoomAxis-=120;});
       add(top,'zoom-out','－',()=>{this.state.zoomAxis+=120;});
+      if(opts.onCameraSettings)add(top,'camera-settings','镜头',()=>opts.onCameraSettings?.());
     }else{
       if(opts.onHand){
         const hands=document.createElement('div');hands.className='touch-relic-hands';

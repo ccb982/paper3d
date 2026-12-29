@@ -15,6 +15,7 @@
 
 import { createButton } from './Button';
 import { createBackButton } from './BackButton';
+import { createCameraSensitivityControls } from './CameraSensitivityControls';
 import { createControlGuide } from '../shared/KeyHints';
 import { SaveSystem } from '../../core/SaveSystem';
 import { clearWorldStates } from '../../core/WorldStateCache';
@@ -143,6 +144,9 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
     onClick: () => setGuide(true),
   }));
 
+  const sensitivityControls=createCameraSensitivityControls();
+  body.appendChild(sensitivityControls.root);
+
   // ---- 行 1：性能面板 ----
   const perfSlot = mkRow('性能面板', '显示 FPS / 绘制调用 / 各阶段耗时。关闭时不累加、不写 DOM，零开销。');
   const perfBtn = createButton({
@@ -245,7 +249,7 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
     gear.style.background = v ? 'rgba(20,20,20,0.85)' : 'rgba(0,0,0,0.45)';
     gear.style.transform = 'none';
     gear.title = v ? '关闭设置' : '设置';
-    if (v) { setGuide(false); syncPerf(); syncSeed(); resetArm(); }
+    if (v) { setGuide(false); sensitivityControls.refresh(); syncPerf(); syncSeed(); resetArm(); }
     else if (guideOpen) setGuide(false);
   }
 

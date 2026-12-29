@@ -103,6 +103,8 @@ export class CameraController {
   characterHeight = 1.5;
   /** 灵敏度（弧度/像素） */
   sensitivity = 0.003;
+  /** Device preference; applied after raw input spike clamping. */
+  lookSensitivityMultiplier = 1;
 
   constructor(private camera: THREE.PerspectiveCamera) {}
 
@@ -125,11 +127,12 @@ export class CameraController {
     this.pendingLookY = 0;
     // ★ 水平：鼠标右移 → yaw 减小 → 相机绕玩家左转 → 画面右转（标准 TPS/FPS）
     const _prevYaw = this.targetYaw;
-    this.targetYaw -= lx * this.sensitivity;
+    const sensitivity = this.sensitivity * this.lookSensitivityMultiplier;
+    this.targetYaw -= lx * sensitivity;
     const pitchMin = -1.55;
     const pitchMax = 1.55;
     // ★ 垂直：鼠标上移（look.y<0）→ pitch 减小 → 抬头（标准 FPS；此前 -= 导致上下反）
-    this.targetPitch = Math.max(pitchMin, Math.min(pitchMax, this.targetPitch + ly * this.sensitivity));
+    this.targetPitch = Math.max(pitchMin, Math.min(pitchMax, this.targetPitch + ly * sensitivity));
 
     // ---- 视角**直接跟手**（2026-11-15 用户定调「鼠标无论什么时候都要灵敏」）----
     //   鼠标增量本身是硬件离散采样，不需要二次平滑；原 damp 插值在 30FPS 下
@@ -149,7 +152,7 @@ export class CameraController {
         pxPerSec: Math.round(this._lkPx / this._lkT),
         degPerSec: Math.round(this._lkDeg / this._lkT),
         fps: Math.round(this._lkFrames / this._lkT),
-        sensitivity: this.sensitivity,
+        sensitivity,
       });
       this._lkPx = 0; this._lkDeg = 0; this._lkFrames = 0; this._lkT = 0;
     }

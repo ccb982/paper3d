@@ -39,7 +39,7 @@ export class DroneAlly extends AirAlly {
     const distPlayer=Math.hypot(p.x-this.playerPos.x,p.z-this.playerPos.z);
     // The fictional companion retains its player's formation position in every state.
     this.moveTo(dt,this.followTarget.x,this.followTarget.y,this.followTarget.z,6);
-    this.attackCd=Math.max(0,this.attackCd-dt);
+    this.attackCd=Math.max(0,this.attackCd-this.attackCooldownElapsed(dt));
     this.relockTimer=Math.max(0,this.relockTimer-dt);
     if(distPlayer>RETURN_DIST){this.aiState='return';this.target=null;return;}
     if(this.aiState==='return'){

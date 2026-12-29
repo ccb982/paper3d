@@ -23,7 +23,8 @@ import type { FxRendererBase } from '../../services/render/FxRendererBase';
 import { renderManager } from '../../services/render/RenderManager';
 import type { FxBeamHandle,FxBeamSpec } from '../../fx';
 import { executeAttack } from '../../services/combat/Attack';
-import { allyDamageProfile } from '../../systems/ally/AllyProgression';
+import { allyDamageProfile, type AllyAuraFlat } from '../../systems/ally/AllyProgression';
+import {effectSystem} from '../../services/combat/EffectSystem';
 import type { ShadowFrameSource } from '../../services/render/SilhouetteShadow';
 import { playSfx } from '../../services/audio/Sfx';
 import { HealthBar, FRIENDLY_HEALTH_COLOR } from '../../services/fx/HealthBar';
@@ -63,6 +64,7 @@ export interface AllyWorldPort {
   /** 远程攻击（实体目标；from = 发起友军，模式层据此算伤害/命中点） */
   rangedAttack(from: AllyBase, target: EntityBase): void;
   attackDamage?(from: AllyBase): number;
+  supportAura?(from:AllyBase):AllyAuraFlat|null;
   /** 代理层索敌（返回池下标；-1 = 无） */
   findAgentTarget(x: number, z: number, radius: number): number;
   /** 代理坐标（无效/已死 = null） */
@@ -98,6 +100,38 @@ export abstract class AllyBase extends EntityBase {
   protected target: EntityBase | null = null;
   /** 挥击/射击冷却计时 */
   protected attackCd = 0;
+  private supportRefresh=0;
+  private supportFlat:AllyAuraFlat|null=null;
+  /** Existing cooldown uses attack-speed points, not movement speed. */
+  protected attackCooldownElapsed(dt:number):number{return dt*Math.max(.1,1+this.attackSpeed/100);}
+  updateSupportAura(dt:number,active=true):void{
+    if(this.dead||this.hp<=0)return;
+    this.supportRefresh-=dt;
+    if(!active||this.supportRefresh<=0){
+      this.supportRefresh=.20;
+      const next=active?this.worldPort?.supportAura?.(this)??null:null;
+      const prev=this.supportFlat;
+      const changed=!!next!==!!prev||!!next&&!!prev&&Object.keys(next).some(key=>next[key as keyof AllyAuraFlat]!==prev[key as keyof AllyAuraFlat]);
+      if(changed){
+        const ratio=this.maxHp>0?Math.max(0,Math.min(1,this.hp/this.maxHp)):1;
+        const oldMax=this.maxHp;
+        effectSystem.setSourceEffects(this,'aura',next?[{id:'allied_support',flat:next}]:[]);
+        this.supportFlat=next;
+        // Preserve health fraction, preventing gain from crossing a support boundary.
+        if(this.maxHp!==oldMax)this.hp=this.maxHp*ratio;
+      }
+    }
+    if(active&&this.supportFlat)effectSystem.tickEntity(this,dt);
+  }
+  override snapshotMapPlacement(){
+    const record=super.snapshotMapPlacement();
+    // A temporary maximum is never written into the permanent placement record.
+    const base=this.statBase?.maxHp;
+    if(record&&this.supportFlat&&base&&base>0&&this.maxHp>0){
+      record.hp=Math.min(base,this.hp/this.maxHp*base);record.maxHp=base;
+    }
+    return record;
+  }
   /** 索敌扫描节流 */
   protected relockTimer = 0;
   /** 常驻相位（悬浮摆动/环绕用） */

@@ -47,7 +47,7 @@ export class SentinelAlly extends GroundStationaryAlly {
       if (d > SENTINEL_RANGE * 1.25) {
         this.target = null; // 超出射程：重新索敌
       } else {
-        this.attackCd -= dt;
+        this.attackCd -= this.attackCooldownElapsed(dt);
         if (this.attackCd <= 0) {
           this.attackCd = SENTINEL_ATTACK_CD;
           // ★ 红色激光：光束特效从这里射向目标；瞬时伤害由模式层结算（rangedAttack）
@@ -72,7 +72,7 @@ export class SentinelAlly extends GroundStationaryAlly {
       if (!ap) {
         this.agentIdx = -1;                       // 代理已死 / 被回收
       } else {
-        this.attackCd -= dt;
+        this.attackCd -= this.attackCooldownElapsed(dt);
         if (this.attackCd <= 0) {
           this.attackCd = SENTINEL_ATTACK_CD;
           this.playBeam();

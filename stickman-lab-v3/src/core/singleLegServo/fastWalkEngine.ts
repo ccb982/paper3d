@@ -632,7 +632,10 @@ export class FastWalkEngine {
         arcFootTarget = { x: arcGeomTarget.x + cx, z: arcGeomTarget.z + cz };
       }
       targetWidth = arcW;
-      swingTargetYaw = bodyYaw + direction * stepYaw + toeSign * toeOutMag;
+      // 弧线脚朝向：可用更大的外八（默认沿用 0.05rad 小 toe-out；调大可在收尾保持默认站姿朝向，
+      // 便于同页下一轮转向从近默认外八站姿起步）。
+      const toeArc = clamp(envNum('SQC_FAST_TURN_ARC_TOE_OUT', 25 * DEG), 0, 0.5);
+      swingTargetYaw = bodyYaw + direction * stepYaw + toeSign * toeArc;
     } else {
       // 收尾步把脚朝向落回默认外八（±25° 相对最终身体朝向），让下一轮转向一开始就与默认站姿同构。
       const endToe = clamp(envNum('SQC_FAST_TURN_END_TOE_OUT', 25 * DEG), 0, 0.5);
@@ -954,18 +957,26 @@ export class FastWalkEngine {
       // 只拒绝 Stage0 真正 slipping/lost，避免网页静止站立被 gripOk 全量条件永久卡在 prepare。
       const turnGripHealthy = sf.gripState !== 'slipping' && sf.gripState !== 'lost' && sf.gripLevel !== 'lost';
       const gripReady = !firstStep || (this.turnMode ? turnGripHealthy : sf.gripOk !== false);
-      const velReady = !firstStep || Math.hypot(st.comVX, st.comVZ) <= envNum('SQC_FAST_PREP_SPEED_MAX', 0.30);
+      // 弧线首步准备收敛：COM 收到支撑脚心附近、低速保持片刻再起摆（有超时兜底），
+      // 让同页第二轮转向从近定常站姿起步，不受点击时站立微摆相位影响。
+      const arcPrep = this.turnMode && this.turnInput?.mode === 'arc' && firstStep;
+      const arcPrepFallback = arcPrep && this.modeT >= Math.max(1.0, envNum('SQC_FAST_TURN_ARC_PREP_MAX_T', 3.0));
+      const arcPrepSpeed = Math.max(0.01, envNum('SQC_FAST_TURN_ARC_PREP_SPEED_MAX', 0.05));
+      const velReady = !firstStep || Math.hypot(st.comVX, st.comVZ)
+        <= (arcPrep && !arcPrepFallback ? arcPrepSpeed : envNum('SQC_FAST_PREP_SPEED_MAX', 0.30));
       const dcmCap = envNum('SQC_FAST_PREP_DCM_MARGIN', firstStep ? 0.018 : margin);
       const xiZCap = st.comZ + st.comVZ / wpNow;
       const dcmCapReady = !firstStep || (xiZCap >= zLo + dcmCap && xiZCap <= zHi - dcmCap);
-      const prepHold = 0;
+      const arcPrepOk = !arcPrep || arcPrepFallback
+        || Math.hypot(st.comX - sf.footX, st.comZ - sf.footZ) <= Math.max(0.005, envNum('SQC_FAST_TURN_ARC_PREP_COM_R', 0.02));
+      const prepHold = arcPrep && !arcPrepFallback ? Math.max(0, envNum('SQC_FAST_TURN_ARC_PREP_HOLD', 0.10)) : 0;
       // 微抬挪脚：只要求 COM/DCM 已进入支撑脚、支撑脚已真正承重且速度收敛；
       // 不沿用完整行走首步的 gripOk/DCM 余量门控（宽站距压脚时足底会短时 degraded）。
       const alignLoadReady = sf.contact && sf.fz >= 0.50 * weight;
       const alignVelReady = Math.hypot(st.comVX, st.comVZ) <= 0.40;
       const readyNow = this.alignMode
         ? dcmReady && comInside && alignLoadReady && alignVelReady
-        : dcmReady && dcmCapReady && comInside && loadReady && gripReady && velReady;
+        : dcmReady && dcmCapReady && comInside && loadReady && gripReady && velReady && arcPrepOk;
       this.prepReadyT = readyNow ? this.prepReadyT + dt : 0;
       (globalThis as { __SQC_FAST_PREP?: unknown }).__SQC_FAST_PREP = {
         t: +this.t.toFixed(2), align: this.alignMode ? 1 : 0,

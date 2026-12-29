@@ -4,6 +4,7 @@ import type { ItemIconRegistry } from '../../services/item/ItemIconRegistry';
 import { createBackButton } from '../components/BackButton';
 import { ShipTechPreview } from './ShipTechPreview';
 import {weaponCost} from '../../core/Production';
+import {shipAllySupport} from '../../systems/ally/AllyProgression';
 import './shipTech.css';
 
 const glyphs: Record<string, string> = {
@@ -43,6 +44,7 @@ export class ShipTechOverlay {
     if (this.isOpen) return;
     this.onBack = onBack;
     this.root.className = 'ship-tech';
+    this.root.style.setProperty('--st-tree-count',String(SHIP_TECH_BRANCHES.length));
     this.root.setAttribute('role', 'dialog');
     this.root.setAttribute('aria-modal', 'true');
     this.root.setAttribute('aria-label', '舰船科技');
@@ -200,7 +202,7 @@ export class ShipTechOverlay {
       cell('护盾', stats.shield, Math.max(0, (e.shield ?? 0) - stats.shield)),
       cell('仓储格数', stats.cargo, state.cargoSlots),
       cell('燃油容量', stats.fuelMax, e.fuelMax),
-      `<div class="st-support-stat">友军支援<b>${this.tech.support.radius}m · +${Math.round(this.tech.support.bonus*100)}%</b></div>`,
+      `<div class="st-support-stat">据点支援<b>${this.tech.support.radius}m · 攻${Math.round(this.tech.support.bonus*100)}%</b></div>`,
 
     ].join('');
   }
@@ -216,8 +218,13 @@ export class ShipTechOverlay {
     if(e.fuelMax)benefits.push(['燃油容量','+'+e.fuelMax]);
     if(e.cargoRows)benefits.push(['飞船仓库','+'+state.cargoSlots+' 格']);
     if(state.utilityGain)benefits.push(['每日功能配额','+'+state.utilityGain]);
-    if(e.allySupportRadius)benefits.push(['友军支援半径','+'+e.allySupportRadius+'m']);
-    if(e.allySupportBonus)benefits.push(['近舰最大攻击增幅','+'+Math.round(e.allySupportBonus*100)+'%']);
+    const prevSupport=shipAllySupport(this.tech.installed.filter(id=>id!==node.id));
+    const nextSupport=shipAllySupport([...new Set([...this.tech.installed,node.id])]);
+    const supportNames={radius:'支援半径',bonus:'继承玩家攻击',health:'继承玩家生命',defense:'继承玩家防御/庇护/格挡',tempo:'继承玩家攻速',recovery:'继承玩家回血',critical:'继承玩家暴击',avoidance:'继承玩家闪避'} as const;
+    for(const key of Object.keys(supportNames) as (keyof typeof supportNames)[]){
+      const delta=nextSupport[key]-prevSupport[key];
+      if(delta>1e-6)benefits.push([supportNames[key],'+'+(key==='radius'?delta+'m':Math.round(delta*100)+'%')]);
+    }
     if(e.allyScaling)benefits.push(['提丰·莱伊终末共鸣','比例伤害解锁']);
     if(state.requiredRelays)benefits.push(['永久维修节点',installed?'已满足 / 已安装':this.tech.relays+' / '+state.requiredRelays]);
     article.innerHTML = `<div class="st-info">

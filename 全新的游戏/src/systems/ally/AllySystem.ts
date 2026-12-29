@@ -79,7 +79,8 @@ export class AllySystem {
       d.playerPos.z = playerZ;
       d.playerFocus=ctx.playerFocus;
       d.gameActorInView=ctx.gameActorInView;
-      // （友军伤害在攻击瞬间 queryFinalStats(d.owner) 实时查询，无需逐帧注入）
+      d.updateSupportAura(dt,!(d instanceof GroundStationaryAlly&&d.dormant));
+      // 攻击伤害仍即时查询，其他属性光环低频刷新。
       if(!d.cold?.frozen)d.updateAI(dt*(d.cold?.speed??1), camera);
     }
   }
@@ -103,7 +104,7 @@ export class AllySystem {
   suspendForTravel():void {
     const retained:AllyBase[]=[];
     for(const a of [...this.list]){
-      if(a.snapshotMapPlacement()){if(a instanceof GroundStationaryAlly)a.sleep();retained.push(a);}
+      if(a.snapshotMapPlacement()){a.updateSupportAura(0,false);if(a instanceof GroundStationaryAlly)a.sleep();retained.push(a);}
       else a.retire('despawned');
     }
     this.list=retained;

@@ -133,7 +133,7 @@ export class TurretAlly extends GroundStationaryAlly {
    *    吹风机由渲染器自己绕轴自转（见 TurretRenderer）。 */
   protected think(dt: number): void {
     const p = this.entity.position;
-    this.attackCd -= dt;
+    this.attackCd -= this.attackCooldownElapsed(dt);
     this.relockTimer -= dt;
 
     // ---- ① 周期性重扫（不缓存长期锁定：每一拍按优先级重新挑）----

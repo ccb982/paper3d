@@ -45,7 +45,7 @@ import travelConfig from '../config/travel.json';
 import { EnemyBase } from '../entity/EnemyBase';
 import { AllyBase, type AllyWorldPort } from '../entity/ally/AllyBase';
 import { buildAllyRoster } from './world/AllyRosterSnapshot';
-import {resolveAllyDamage} from '../systems/ally/AllyProgression';
+import {resolveAllyDamage,shipAllySupport,resolveAllyAura,allySupportStrength} from '../systems/ally/AllyProgression';
 import { DroneAlly } from '../entity/ally/DroneAlly';
 import { SentinelAlly } from '../entity/ally/SentinelAlly';
 import { TurretAlly, TURRET_CONFIG, TURRET_MERGED_HP_SCALE, type TurretKind } from '../entity/turret/TurretAlly';
@@ -94,6 +94,7 @@ import { PhysicsWorld } from '../services/physics/PhysicsWorld';
 import { DesktopBinding } from '../platform/input/DesktopBinding';
 import type { InputBinding } from '../platform/input/InputBinding';
 import { TouchBinding, isTouchDevice } from '../platform/input/TouchBinding';
+import { getLookSensitivityMultiplier } from '../platform/input/CameraPreferences';
 import {MOBILE_RUNTIME,MOBILE_CPU_BUDGET} from '../platform/RuntimeBudget';
 import { playBgm, stopBgm } from '../services/audio/Bgm';
 import { playSfx, playLoopSfx, stopLoopSfx } from '../services/audio/Sfx';
@@ -661,7 +662,7 @@ export class WorldMode implements IGameMode {
 
     // ---- ★ 创建私有输入绑定 ----
     const inputCanvas = ctx.renderer.domElement;
-    this.binding = isTouchDevice() ? new TouchBinding({mode:'world',canvas:inputCanvas}) : new DesktopBinding(window,inputCanvas);
+    this.binding = isTouchDevice() ? new TouchBinding({mode:'world',canvas:inputCanvas,onCameraSettings:()=>{if(!this.worldUIManager||this.worldUIManager.hasModalOpen||this.player.dead||this.relay?.busy)return;this.worldUIManager.openCameraSettings();this.binding?.setLockSuspended(true);}}) : new DesktopBinding(window,inputCanvas);
 
     // ---- ★ 统一空间层（初始 3×3 chunk，玩家驱动扩张） ----
     // ★ 当天地图种子 = 主种子 × 天数（同局同天恒同图；换天/换局换图）
@@ -1038,6 +1039,7 @@ export class WorldMode implements IGameMode {
       playerSelection:()=>this.playerAim.locked,
       rangedAttack: (from, target) => this.fireSentinelShot(from, target),
       attackDamage: from=>this.allyAttackDamage(from),
+      supportAura: from=>this.allySupportAura(from),
       findAgentTarget: (x, z, r) => this.swarm.nearestAgentIndex(x, z, r),
       agentPosOf: (i) => (
         this.swarm.agentAlive(i)
@@ -1579,7 +1581,11 @@ export class WorldMode implements IGameMode {
     // ★★ 鼠标增量**先投递给相机**（2026-11-15「视野转的只有几帧」）：
     //   本帧相机更新可能被跳过（镜头过渡/超长帧/分支），原实现此时 look 已被
     //   consume 清零 ⇒ 这段输入永久丢失 ⇒ 视野卡一下跳一下。攒批后下次 update 全量应用。
-    if (this.phase === 'explore') this.cameraCtrl.addLook(look.x, look.y,this.binding instanceof TouchBinding);
+    if (this.phase === 'explore') {
+      const touch=this.binding instanceof TouchBinding;
+      this.cameraCtrl.lookSensitivityMultiplier=getLookSensitivityMultiplier(touch?'touch':'mouse');
+      this.cameraCtrl.addLook(look.x, look.y,touch);
+    }
     // ★ 舰内房间：世界输入全部不消费（房间自己的键盘监听驱动行走）
     const inInterior = this.phase === 'interior';
     // ★ 对话中：世界输入全部不消费（指针解锁、角色站定；按键由对话视图处理）
@@ -1941,13 +1947,7 @@ export class WorldMode implements IGameMode {
       });
       // ★ 留存站桩友军唤醒：玩家进入 10m → 启用（重新索敌/攻击/挖矿）并加入队友列表
       // Persisted placements are now woken by activateNearbyMapPlacements, before AI.
-      // ★ 友军回血（黍姐的XX）/ 友军减伤（鱼生萌萌香）：装备汇总 → 所有友军（无人机/祖宗）
-      //   每帧直接覆盖减伤值（卸下装备即回落），回血按 dt 结算
-      for (const d of allySystem.allies) {
-        if (d.hp <= 0 || (d instanceof GroundStationaryAlly && d.dormant)) continue;
-        d.damageReduction = this.allyDamageReduction;
-        if (this.allyRegen > 0) applyHeal(d, this.allyRegen * dt);
-      }
+      // 装备的全局友军回复/庇护已并入统一 aura，不再每帧覆盖局部支援属性。
     }
 
     // ---- 实体管线驱动 ----
@@ -4467,12 +4467,24 @@ export class WorldMode implements IGameMode {
 
   /** ★ 祖宗远程射击：友军弹道（复用子弹管线；数值集中此处便于调平衡） */
   /** ★ 祖宗激光命中结算（红色激光是瞬时 hitscan；光束特效由祖宗实体播放） */
-  /** Defence support belongs to the landed, operational ship and each
-   * ally's own world position; never changes the player's attack stat. */
+  /** The landed ship and permanently connected relays share one defence support
+   * profile at the ally's own position. No player attack change and no stacking. */
   private allyAttackDamage(from:AllyBase):number{
     const ship=this.phase==='explore'&&this.ship&&!this.shipDestroyed&&this.session&&!isShipDestroyed(this.session)?this.ship.position:null;
-    const attack=from.owner?queryFinalStats(from.owner).attackPower:0;
-    return resolveAllyDamage(from.damageProfileId,attack,this.session?.ship.techTree??[],from.position,ship);
+    const attack=this.player?queryFinalStats(this.player).attackPower:0;
+    const installed=this.session?.ship.techTree??[];
+    const support=shipAllySupport(installed);
+    const relays=this.phase==='explore'?this.relay?.supportCenters(from.position,support.radius):undefined;
+    return resolveAllyDamage(from.damageProfileId,attack,installed,from.position,ship,support,relays);
+  }
+  private allySupportAura(from:AllyBase){
+    if(!this.player)return null;
+    const installed=this.session?.ship.techTree??[];
+    const support=shipAllySupport(installed);
+    const ship=this.phase==='explore'&&this.ship&&!this.shipDestroyed&&this.session&&!isShipDestroyed(this.session)?this.ship.position:null;
+    const relays=this.phase==='explore'?this.relay?.supportCenters(from.position,support.radius):undefined;
+    const strength=allySupportStrength(support,from.position,ship,relays);
+    return resolveAllyAura(support,strength,queryFinalStats(this.player),this.allyRegen,this.allyDamageReduction);
   }
   private fireSentinelShot(from: AllyBase, target: EntityBase): void {
     const dmg = from.attackDamage();

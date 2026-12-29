@@ -55,13 +55,13 @@ export class RelayRepair {
       a.waves++;
     }
     if (a.elapsed + 1e-6 < RELAY.seconds || a.waves < waves.length) return;
-    if (!connectRelay(this.session, a.node.id, this.ports.save)) {
+    if (!connectRelay(this.session, a.node.id, this.ports.save, a.node)) {
       this.abort('维修结果未保存，请检查存储空间后重新维修');
       return;
     }
     a.node.online = true;
     this.finish();
-    this.ports.notify('节点已接入生态舱　明日起武器配额 +' + config.perRelay +
+    this.ports.notify('节点已接入 · 友军支援立即启用　明日起武器配额 +' + config.perRelay +
       ' / 日　每日上限 ' + dailyWeaponLimit(this.session.production));
   }
 

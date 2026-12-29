@@ -32,6 +32,7 @@ export class RelayEncounter {
     });
   }
   get busy() { return this.job.busy; }
+  supportCenters(from:{x:number;z:number},radius:number){return this.field.supportCenters(from,radius);}
   get nodes() { return this.enabled ? this.field.nodes : undefined; }
   get prompt() {
     return this.nearby && !this.busy ? '维修中继节点 · ' + RELAY.seconds + ' 秒停火，中断归零' : '';
