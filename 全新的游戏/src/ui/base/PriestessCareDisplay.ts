@@ -13,7 +13,8 @@ type Page={font:number;rows:Row[]};
 export class PriestessCareDisplay {
   private readonly ctx:CanvasRenderingContext2D;
   private readonly w=768;
-  private readonly h:number;
+  private h:number;
+  private aspect:number;
   private readonly polygon:Point[];
   private readonly bounds:{left:number;right:number;top:number;bottom:number};
   private readonly original:ImageData;
@@ -31,7 +32,8 @@ export class PriestessCareDisplay {
     this.ctx=canvas.getContext('2d')!;
     const buttonWidth=corners.tr.x-corners.tl.x;
     const meanHeight=((corners.bl.y-corners.tl.y)+(corners.br.y-corners.tr.y))*.5;
-    this.h=this.w*meanHeight/(buttonWidth*aspect);
+    this.aspect=Math.max(.1,aspect);
+    this.h=this.w*meanHeight/(buttonWidth*this.aspect);
     // Exact inverse of the two triangles and UVs already used by the button.
     this.polygon=REGION.map(p=>{
       const u=(p.x-corners.tl.x)/buttonWidth;
@@ -48,6 +50,20 @@ export class PriestessCareDisplay {
     const x=Math.max(0,Math.floor(this.bounds.left*sx)-2),y=Math.max(0,Math.floor(this.bounds.top*sy)-2);
     const r=Math.min(canvas.width,Math.ceil(this.bounds.right*sx)+2),b=Math.min(canvas.height,Math.ceil(this.bounds.bottom*sy)+2);
     this.patch={x,y};this.original=this.ctx.getImageData(x,y,r-x,b-y);
+  }
+  /** The original texture patch is UV-invariant. Reflow only when the actual
+   * screen aspect changes (e.g. portrait boot → landscape fullscreen). */
+  setViewportAspect(aspect:number):void{
+    if(this.disposed||!Number.isFinite(aspect)||aspect<=0||Math.abs(aspect/this.aspect-1)<.001)return;
+    const scale=this.aspect/aspect;
+    this.aspect=aspect;this.h*=scale;
+    for(const p of this.polygon)p.y*=scale;
+    this.bounds.top*=scale;this.bounds.bottom*=scale;
+    if(this.current){
+      const elapsed=this.elapsed;
+      this.pages=this.layout(this.current);this.pageIndex=0;
+      this.paint();this.elapsed=Math.min(elapsed,this.hold);
+    }
   }
   setMessages(messages:readonly string[]){
     if(this.disposed)return;

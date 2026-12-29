@@ -211,3 +211,66 @@ body:has(> .ship-tech, > #crafting-overlay[data-open]) #performance-hud {visibil
  .ship-tech .st-node-core .st-icon {display:none}
  .ship-tech .st-node-core b {font-size:13px}
 }
+
+/* Short-side mobile landscape: one engineering view, not the portrait stack.
+   The preview and prerequisite graph remain visible while details scroll independently. */
+@media(orientation:landscape){
+ .touch-mode .ship-tech{grid-template-rows:42px minmax(0,1fr);font-size:12px;}
+ .touch-mode .ship-tech header{padding:0 8px;gap:8px;min-width:0;}
+ .touch-mode .ship-tech header h1{font-size:17px;letter-spacing:1px;}
+ .touch-mode .ship-tech header .st-en,.touch-mode .ship-tech .st-header-tag{display:none;}
+ .touch-mode .ship-tech .st-counts{gap:4px;min-width:0;}
+ .touch-mode .ship-tech .st-ledger,.touch-mode .ship-tech .st-ledger.st-progress{display:flex;min-width:64px;padding:3px 7px 3px 9px;}
+ .touch-mode .ship-tech .st-ledger span{font-size:9px;max-width:none;}
+ .touch-mode .ship-tech .st-ledger b{font-size:17px;}
+ .touch-mode .ship-tech main{grid-template-columns:minmax(0,1.5fr) minmax(210px,1fr);grid-template-rows:42px minmax(0,1fr);overflow:hidden;align-content:stretch;}
+ .touch-mode .ship-tech .st-sidebar{grid-column:1/-1;grid-row:1;min-height:0;padding:3px 6px;overflow:hidden;border-right:0;border-bottom:2px solid #1c1e20;gap:0;}
+ .touch-mode .ship-tech .st-sidebar-head,.touch-mode .ship-tech .st-sidebar-foot{display:none;}
+ .touch-mode .ship-tech .st-tree-tabs{grid-template-columns:repeat(5,minmax(0,1fr));grid-template-rows:minmax(0,1fr);max-height:none;gap:4px;min-height:0;}
+ .touch-mode .ship-tech .st-tree-tabs button{padding:3px 5px;gap:4px;min-height:0;}
+ .touch-mode .ship-tech .st-tab-number,.touch-mode .ship-tech .st-tab-pips{display:none;}
+ .touch-mode .ship-tech .st-tree-tabs .st-icon{width:18px;}
+ .touch-mode .ship-tech .st-tab-text b,.touch-mode .ship-tech .st-tab-progress{font-size:10px;letter-spacing:0;}
+ .touch-mode .ship-tech .st-left{grid-column:1;grid-row:2;grid-template-rows:minmax(0,1fr) 38px 100px;min-height:0;}
+ .touch-mode .ship-tech[data-lanes="2"] .st-left{grid-template-rows:minmax(0,1fr) 38px 144px;}
+ .touch-mode .ship-tech .st-model{border-width:3px;}
+ .touch-mode .ship-tech .st-ship{left:7px;top:6px;gap:3px;}
+ .touch-mode .ship-tech .st-ship small,.touch-mode .ship-tech .st-ship b,.touch-mode .ship-tech .st-hint,.touch-mode .ship-tech .st-stage-corner{display:none;}
+ .touch-mode .ship-tech .st-ship span{font-size:10px;padding:1px 3px;}
+ .touch-mode .ship-tech .st-compare{right:5px;top:5px;padding:2px;}
+ .touch-mode .ship-tech .st-compare button{padding:4px 5px;font-size:10px;}
+ .touch-mode .ship-tech .st-stats{padding:2px 3px;grid-template-columns:repeat(5,minmax(0,1fr)) 1.3fr;}
+ .touch-mode .ship-tech .st-stats>div{font-size:9px;}
+ .touch-mode .ship-tech .st-stats b{font-size:13px;line-height:1.1;}
+ .touch-mode .ship-tech .st-support-stat b{font-size:10px;}
+ .touch-mode .ship-tech .st-route{padding:4px 6px 5px;border-top-width:2px;}
+ .touch-mode .ship-tech .st-route>.st-line{padding-bottom:2px;}
+ .touch-mode .ship-tech .st-tree-title{font-size:12px;}
+ .touch-mode .ship-tech .st-route-count{font-size:8px;}
+ .touch-mode .ship-tech nav{margin-top:2px;}
+ .touch-mode .ship-tech nav .st-node{padding:3px 4px;gap:1px;min-height:0;border-bottom-width:2px;border-radius:3px;}
+ .touch-mode .ship-tech .st-node-head{font-size:9px;padding-bottom:1px;}
+ .touch-mode .ship-tech .st-node-state{font-size:8px;}
+ .touch-mode .ship-tech .st-node-core{gap:3px;min-height:0;}
+ .touch-mode .ship-tech .st-node-core .st-icon{display:none;}
+ .touch-mode .ship-tech .st-node-core b{font-size:11px;line-height:1.05;}
+ .touch-mode .ship-tech .st-node small{font-size:9px;line-height:1.05;}
+ .touch-mode .ship-tech article{grid-column:2;grid-row:2;border-top:0;border-left:3px solid #181b1c;min-height:0;min-width:0;overflow:hidden;}
+ .touch-mode .ship-tech .st-info{padding:6px 8px;overflow-y:auto;overflow-x:hidden;touch-action:pan-y;}
+ .touch-mode .ship-tech .st-doc-header{padding:4px 6px;margin-bottom:5px;}
+ .touch-mode .ship-tech .st-doc-header .st-en{display:none;}
+ .touch-mode .ship-tech .st-doc-header b{font-size:12px;}
+ .touch-mode .ship-tech .st-heading{margin:5px 0;gap:6px;}
+ .touch-mode .ship-tech .st-heading .st-icon{width:28px;padding:3px;}
+ .touch-mode .ship-tech .st-heading h2{font-size:17px;letter-spacing:0;}
+ .touch-mode .ship-tech article p{font-size:11px;line-height:1.5;margin:4px 0 6px;}
+ .touch-mode .ship-tech article .st-line{margin:6px 0 4px;padding-top:3px;font-size:12px;}
+ .touch-mode .ship-tech .st-benefit{font-size:11px;padding:4px 5px;gap:4px;}
+ .touch-mode .ship-tech .st-benefit strong{font-size:12px;}
+ .touch-mode .ship-tech .st-cost{min-height:29px;padding:2px 4px;gap:4px;font-size:11px;}
+ .touch-mode .ship-tech article :is(img,canvas){width:25px;height:25px;}
+ .touch-mode .ship-tech .st-action{position:static;padding:5px 7px 6px;}
+ .touch-mode .ship-tech .st-status{font-size:10px;min-height:0;line-height:1.25;margin-bottom:4px;}
+ .touch-mode .ship-tech button.st-install{min-height:34px;line-height:1.1;font-size:14px;padding:5px 28px 5px 7px;}
+ .touch-mode .ship-tech button.st-install::after{width:24px;}
+}

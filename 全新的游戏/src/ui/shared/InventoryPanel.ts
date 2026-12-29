@@ -246,7 +246,7 @@ export class InventoryPanel {
       const quickIds = new Set<string>();
       for (const id of this.opts.quickSlots?.list() ?? []) if (id) quickIds.add(id);
       // ★ 固定格子尺寸（用户 2026-12-01）：所有仓库层与背包同规格，放不下就往下延，不缩小
-      const cellSize = SLOT_CELL_SIZE;
+      const cellSize = isTouchDevice() ? 64 : SLOT_CELL_SIZE; // actual mobile layout size, not a CSS-only squeeze
       this.gridRenderer.render(gridView, grid, layer, (e) => {
         // ★ 点击图标 = 打开物品操作窗（复用加工模块 UI：图标/数量/取消·确定 + 动作选择）
         this.actionOverlay.openItem(

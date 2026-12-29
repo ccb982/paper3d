@@ -936,7 +936,7 @@ export class GachaOverlay {
     const f = asset.frames[0];
     const texAspect = (f?.bbox.w || 252) / (f?.bbox.h || 88);
 
-    const H = this.touchLayout ? .115 : .075; // 手机短边390px时约45px触摸区域
+    const H = this.touchLayout ? .070 : .075; // 手机短边390px时约27px，保留原FTX比例
     const W = H * texAspect;  // 宽度按纹理比例（右侧不再留白）
     const MARGIN = 0.03;      // 左上角留白（相机单位，≈32px @1080p）
 

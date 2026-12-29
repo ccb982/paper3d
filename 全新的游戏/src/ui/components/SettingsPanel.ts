@@ -58,6 +58,7 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
   // ---- 左上角白齿轮按钮 ----
   const gear = document.createElement('button');
   gear.type = 'button';
+  gear.className = 'settings-gear';
   gear.title = '设置';
   gear.setAttribute('aria-label', '设置');
   gear.innerHTML = GEAR_SVG;

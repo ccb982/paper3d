@@ -1,19 +1,24 @@
 import { RELAY, type RelayRepair } from '../../systems/world/RelayRepair';
 import './relay.css';
+import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
 
 export class RelayProgress {
   private root = document.createElement('div');
   private label = document.createElement('b');
   private fill = document.createElement('div');
-  constructor() {
+  constructor(onCancel?:()=>void) {
     this.root.className = 'relay-repair';
     const bar = document.createElement('div');
     bar.style.cssText = 'margin:6px 0;height:5px;background:#425163';
     this.fill.style.cssText = 'height:100%;background:#ffbf66;transform-origin:left';
     bar.append(this.fill);
-    const note = document.createElement('span');
+    const note = document.createElement(MOBILE_RUNTIME && onCancel ? 'button' : 'span');
     note.style.color = '#ffd68e';
-    note.textContent = '停火维修中　·　按 F 中断将清空进度';
+    if(note instanceof HTMLButtonElement){
+      note.type='button';note.className='relay-cancel';
+      note.textContent='停火维修中 · 点击中断并清空进度';
+      note.onclick=()=>onCancel?.();
+    }else note.textContent = '停火维修中　·　按 F 中断将清空进度';
     this.root.append(this.label,bar,note);
   }
   update(job: RelayRepair): void {

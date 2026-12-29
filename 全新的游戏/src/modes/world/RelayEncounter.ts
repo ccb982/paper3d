@@ -15,7 +15,7 @@ export class RelayEncounter {
   private field: RelayField;
   private job: RelayRepair;
   private beacons: RelayBeacons;
-  private progress = new RelayProgress();
+  private progress = new RelayProgress(()=>{if(this.busy)this.interact();});
   readonly idle = createInputActions();
   private nearby?: RelayNode;
   private enabled = false;

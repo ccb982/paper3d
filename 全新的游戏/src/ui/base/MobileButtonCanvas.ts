@@ -12,11 +12,13 @@ export class MobileButtonCanvas {
     document.body.appendChild(this.canvas);
   }
   hide(): void { this.canvas.style.display = 'none'; }
-  render(host:HTMLCanvasElement, meshes:readonly THREE.Mesh[], camera:THREE.OrthographicCamera): boolean {
+  render(host:HTMLCanvasElement, meshes:readonly THREE.Mesh[], camera:THREE.OrthographicCamera,onAspect?:(aspect:number)=>void): boolean {
     const ctx=this.ctx;
     if(!ctx || !meshes.length)return false;
     const rect=host.getBoundingClientRect();
     if(rect.width<=0||rect.height<=0)return false;
+    // Reflow dynamic text before reading texture versions for the 2D composite.
+    onAspect?.(rect.width/rect.height);
     // The source meshes share the same orthographic screen coordinates as the hit test.
     const aspect=camera.right-camera.left;
     const px=(x:number)=>x/aspect*rect.width;

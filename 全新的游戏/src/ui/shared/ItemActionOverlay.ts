@@ -230,6 +230,7 @@ export class ItemActionOverlay {
     this.qtyValue = 1;
 
     const overlay = document.createElement('div');
+    overlay.className = 'item-action-overlay';
     overlay.style.cssText = [
       'position:fixed', 'inset:0', 'z-index:450',
       'display:flex', 'align-items:center', 'justify-content:center',
@@ -242,6 +243,7 @@ export class ItemActionOverlay {
 
     const aspect = bgCache?.aspect ?? 955 / 512;
     const panel = document.createElement('div');
+    panel.className = 'item-action-panel';
     panel.style.cssText = [
       'position:relative',
       'width:min(693px, 92vw)',
@@ -252,6 +254,8 @@ export class ItemActionOverlay {
       'padding:0', 'box-shadow:0 12px 48px rgba(0,0,0,0.55)',
       'color:#eee',
     ].join(';');
+
+    panel.style.setProperty('--item-action-aspect',String(aspect));
 
     // ---- 透明热区（与加工模块数量窗同一套坐标）----
     const hit = (rect: { x: number; b: number; w: number; h: number }, onClick: () => void): HTMLDivElement => {
@@ -264,19 +268,23 @@ export class ItemActionOverlay {
     };
 
     this.qtyLabel = document.createElement('div');
+    this.qtyLabel.className = 'item-action-quantity';
     this.qtyLabel.style.cssText = `${qtyCss(QTY_UI.value)};display:flex;align-items:center;justify-content:center;`
       + 'font-size:clamp(14px,1.87vw,21px);font-weight:bold;color:#222;pointer-events:none;';
 
     this.stockEl = document.createElement('div');
+    this.stockEl.className = 'item-action-stock';
     this.stockEl.style.cssText = `${qtyCss(QTY_UI.stock)};display:flex;align-items:center;justify-content:center;`
       + 'font-size:clamp(15px,1.45vw,19px);font-weight:bold;color:#333;pointer-events:none;';
 
     // ---- 中部内容区：物品图标 + 名称/简介 + 动作选择按钮 ----
     const content = document.createElement('div');
+    content.className = 'item-action-content';
     content.style.cssText = `${qtyCss(QTY_UI.content)};display:flex;flex-direction:row;`
       + 'align-items:center;justify-content:center;gap:14px;overflow:hidden;pointer-events:none;';
 
     const iconWrap = document.createElement('div');
+    iconWrap.className = 'item-action-icon';
     iconWrap.style.cssText = 'flex:0 0 auto;display:flex;align-items:center;justify-content:center;';
     const icon = this.deps.createIconElement(state.itemId);
     icon.style.cssText = 'width:128px;height:128px;object-fit:contain;';
@@ -288,6 +296,7 @@ export class ItemActionOverlay {
       + 'display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:auto;';
 
     const title = document.createElement('div');
+    title.className = 'item-action-title';
     title.textContent = state.title;
     title.style.cssText = 'font-size:clamp(17px,1.87vw,23px);font-weight:bold;color:#fff;'
       + 'text-shadow:0 1px 3px rgba(0,0,0,0.9);white-space:nowrap;overflow:hidden;'
@@ -296,6 +305,7 @@ export class ItemActionOverlay {
     textCol.appendChild(title);
     if (state.description) {
       const desc = document.createElement('div');
+      desc.className = 'item-action-desc';
       desc.textContent = state.description;
       desc.title = state.description;
       desc.style.cssText = 'display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;'
@@ -305,9 +315,11 @@ export class ItemActionOverlay {
     }
 
     const buttonsCol = document.createElement('div');
+    buttonsCol.className = 'item-action-buttons';
     buttonsCol.style.cssText = 'flex:0 0 auto;display:flex;flex-direction:column;gap:8px;pointer-events:auto;';
     this.actionButtons = state.actions.map((action, index) => {
       const btn = document.createElement('button');
+      btn.className = 'item-action-button';
       btn.textContent = action.label;
       btn.style.cssText = `${BTN_BASE};${BTN_IDLE}`;
       btn.addEventListener('click', () => {
@@ -342,6 +354,7 @@ export class ItemActionOverlay {
       this.panel.style.backgroundSize = '100% 100%';
       this.panel.style.backgroundRepeat = 'no-repeat';
       this.panel.style.aspectRatio = String(bgCache.aspect);
+      this.panel.style.setProperty('--item-action-aspect',String(bgCache.aspect));
     });
 
     this.renderState();

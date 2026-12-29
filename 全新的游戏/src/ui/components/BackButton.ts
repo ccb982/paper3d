@@ -15,6 +15,7 @@
 
 import { loadFtxCached } from '../../services/fx/AssetCache';
 import { compositeFrameToCanvas } from '../shared/ftxFrameToCanvas';
+import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
 
 const BACK_ASSET_URL = '/ui/返回按钮.ftx3.gz';
 /** 兜底宽高比（实测 252×88）；纹理就绪后以真实尺寸为准 */
@@ -62,7 +63,8 @@ export interface BackButtonOptions {
  *   不会造成布局跳动 —— 宽高在创建时已按兜底比例定死）。
  */
 export function createBackButton(opts: BackButtonOptions): HTMLButtonElement {
-  const height = opts.height ?? 35;
+  const requestedHeight = opts.height ?? 35;
+  const height = MOBILE_RUNTIME ? Math.min(25, Math.round(requestedHeight*.72)) : requestedHeight;
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.title = '返回';

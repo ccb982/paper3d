@@ -289,6 +289,7 @@ export class CraftModule {
 
   private buildQuantityPanel(): HTMLDivElement {
     const overlay = document.createElement('div');
+    overlay.className='item-action-overlay craft-qty-overlay';
     overlay.style.cssText = [
       'position:fixed', 'inset:0', 'z-index:300',
       'display:none', 'align-items:center', 'justify-content:center',
@@ -300,6 +301,7 @@ export class CraftModule {
     //   ⇒ DOM 只在对应位置铺**透明热区**和文字，不再另画按钮（否则两层叠在一起）。
     const aspect = (this.deps.qtyBgAspect ?? 0) > 0 ? this.deps.qtyBgAspect! : 955 / 512;
     const panel = document.createElement('div');
+    panel.className='item-action-panel craft-qty-panel';
     panel.style.cssText = [
       'position:relative',
       // ★ 2026-11-15 用户「这个 ui 不需要这么大，缩小到 1/3」：上限 1160px → 390px
@@ -313,6 +315,8 @@ export class CraftModule {
       'color:#eee', 'font-family:inherit',
     ].join(';');
 
+    panel.style.setProperty('--item-action-aspect',String(aspect));
+
     // ---- 透明热区（落在素材按钮图形上；hover 轻微提亮做反馈）----
     const hit = (rect: QtyRect, onClick: () => void): HTMLDivElement => {
       const el = document.createElement('div');
@@ -325,11 +329,13 @@ export class CraftModule {
 
     // ---- 数量数字（素材的白色数值框内，深色字）----
     const qtyLabel = document.createElement('div');
+    qtyLabel.className='item-action-quantity';
     qtyLabel.style.cssText = `${qtyCss(QTY_UI.value)};display:flex;align-items:center;justify-content:center;`
       + 'font-size:clamp(14px,1.87vw,21px);font-weight:bold;color:#222;pointer-events:none;';
 
     // ---- 右上「库存」= 该成品当前已有数量 ----
     const stockEl = document.createElement('div');
+    stockEl.className='item-action-stock';
     stockEl.style.cssText = `${qtyCss(QTY_UI.stock)};display:flex;align-items:center;justify-content:center;`
       + 'font-size:clamp(15px,1.45vw,19px);font-weight:bold;color:#333;pointer-events:none;';
 
@@ -349,16 +355,18 @@ export class CraftModule {
 
     const content = document.createElement('div');
     content.id = 'craft-qty-content';
+    content.className='item-action-content';
     content.style.cssText = `${qtyCss(QTY_UI.content)};display:flex;flex-direction:row;`
       + 'align-items:center;justify-content:center;gap:12px;overflow:hidden;pointer-events:none;'
       + 'transform:translateX(-14px);';
 
     const outIcon = document.createElement('div');
+    outIcon.className='item-action-icon';
     outIcon.style.cssText = 'flex:0 0 auto;display:flex;align-items:center;justify-content:center;';
     outIcon.appendChild(this.makeIconEl(this.recipe.output.itemId, 'width:128px;height:128px;'));
 
     const textCol = document.createElement('div');
-    textCol.className = 'craft-qty-scroll';
+    textCol.className = 'craft-qty-scroll item-action-scroll';
     // ★ 常规布局（用户 2026-11-15 定调：「图标和文字都尽可能居中，就是常规布局」）：
     //   图标在左、文字块在右，**整组在内容区水平居中** ⇒ 左右留白自然等距。
     //   文字块只保留宽度上限（简介过长时换行，不至于把图标挤到边上）。
@@ -367,6 +375,7 @@ export class CraftModule {
       + 'gap:4px;align-items:center;max-height:100%;overflow-y:auto;overflow-x:hidden;pointer-events:auto;';
 
     const title = document.createElement('div');
+    title.className='item-action-title';
     title.style.cssText = 'font-size:clamp(17px,1.87vw,23px);font-weight:bold;color:#fff;'
       + 'text-shadow:0 1px 3px rgba(0,0,0,0.9);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'
       + 'max-width:100%;text-align:center;';
@@ -375,6 +384,7 @@ export class CraftModule {
 
     const descText = this.deps.itemManager.getArchetype(this.recipe.output.itemId)?.description ?? '';
     const descEl = document.createElement('div');
+    descEl.className='item-action-desc';
     descEl.textContent = descText;
     descEl.title = descText;
     descEl.style.cssText = 'display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;'
@@ -382,12 +392,14 @@ export class CraftModule {
       + 'text-align:center;white-space:pre-wrap;max-width:100%;';
 
     const materials = document.createElement('div');
+    materials.className='craft-qty-materials';
     materials.style.cssText = 'display:flex;flex-wrap:wrap;gap:5px 14px;'
       + 'justify-content:center;align-items:center;margin-top:1px;max-width:100%;';
 
     textCol.append(title, ...(descText ? [descEl] : []), materials);
     content.append(outIcon, textCol);
 
+    this.status.className='craft-qty-status';
     this.status.style.cssText = 'position:absolute;left:2%;bottom:14%;width:96%;text-align:center;' +
       'font:bold clamp(11px,1vw,15px) "Microsoft YaHei",sans-serif;text-shadow:0 1px 3px #000;';
     this.status.setAttribute('role', 'status');

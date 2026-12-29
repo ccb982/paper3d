@@ -43,6 +43,7 @@ import type { RoomLooseContact } from '../../services/physics/RoomPhysics';
 import { chamferRectProfile, extrudeProfile, wedgeProfile } from '../../services/render/RoomDecoGeo';
 import { createSpaceBackdrop, spinDome, type SpaceBackdrop } from '../../services/render/SpaceBackdrop';
 import { promptHTML } from '../shared/UIConstants';
+import { createInteractionPrompt } from '../shared/InteractionPrompt';
 import { RoomPhysics, type KineticMover } from '../../services/physics/RoomPhysics';
 
 export interface RoomDef {
@@ -224,7 +225,7 @@ export class BaseScene {
   }[] = [];
   /** ★ NPC 立绘异步装载令牌（防过期加载回写） */
   private npcLoadToken = 0;
-  private promptEl: HTMLDivElement;
+  private promptEl: HTMLDivElement|HTMLButtonElement;
   /** 提示是否已显示（与 inCraftZone 分开：UI 打开时要临时隐藏） */
   private promptShown = false;
   /** ★ 交互按键名（小写，与 KeyboardEvent.key.toLowerCase() 对齐；显示时转大写） */
@@ -345,8 +346,10 @@ export class BaseScene {
     }
 
     // 交互站提示条（靠近站点时显示；方舟风：白底 + 黑键帽 + 直角切角）
-    this.promptEl = document.createElement('div');
-    this.promptEl.className = 'ui-interact-prompt';
+    this.promptEl = createInteractionPrompt(()=>{
+      if(this.promptShown&&!this.isUiBlocked())this.touchBinding?.requestInteract();
+    });
+    this.promptEl.className = 'ui-interact-prompt base-interact-prompt';
     this.promptEl.innerHTML = promptHTML(this.promptKey, '');
     document.body.appendChild(this.promptEl);
     if (isTouchDevice()) this.touchBinding = new TouchBinding({mode:'base',canvas:this.renderer3d?.domElement,allowCanvasGesture:(x,y)=>!this.isUiBlocked()&&!this.uiPointerBlocking?.(x,y),onInventory:opts.onTouchInventory,onHand:this.relicProps?hand=>{if(!this.isUiBlocked())this.toggleRelicHand(hand);}:undefined});
@@ -1425,7 +1428,12 @@ export class BaseScene {
     if(this.nearIrrigationConsole())best=this.roomStations.get('irrigation-console')??best;
     this.activeStation = best;
     const prompts=this.relicProps?.handPrompts(lx,this.feetY,lz);
-    const leftLabel=prompts?.left?prompts.left.action+' '+prompts.left.name:'',rightLabel=prompts?.right?prompts.right.action+' '+prompts.right.name:'';
+    // Touch users read the action and item name on the corresponding hand's button.
+    // Only desktop retains the joined mouse-key instructions in the center prompt.
+    this.touchBinding?.setHandPrompt('left',prompts?.left??null);
+    this.touchBinding?.setHandPrompt('right',prompts?.right??null);
+    const mousePrompts=this.touchBinding?undefined:prompts;
+    const leftLabel=mousePrompts?.left?mousePrompts.left.action+' '+mousePrompts.left.name:'',rightLabel=mousePrompts?.right?mousePrompts.right.action+' '+mousePrompts.right.name:'';
     const showPrompt = (!!best || !!leftLabel || !!rightLabel) && !(this.uiBlocking?.() ?? false);
     if (showPrompt !== this.promptShown) {
       this.promptShown = showPrompt;
@@ -1436,8 +1444,8 @@ export class BaseScene {
       if (this.promptEl.dataset.label !== label) {
         this.promptEl.dataset.label = label;
         this.promptEl.innerHTML = (best?promptHTML(this.promptKey,best.label):'')
-          +(prompts?.left?relicPromptHTML('左键',prompts.left):'')
-          +(prompts?.right?relicPromptHTML('右键',prompts.right):'');
+          +(mousePrompts?.left?relicPromptHTML('左键',mousePrompts.left):'')
+          +(mousePrompts?.right?relicPromptHTML('右键',mousePrompts.right):'');
       }
     }
 

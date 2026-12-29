@@ -30,6 +30,7 @@ import { renderDialogBubble } from '../components/DialogBubble';
 import { createButton } from '../components/Button';
 import { createBackButton } from '../components/BackButton';
 import { CSS, promptHTML } from '../shared/UIConstants';
+import { createInteractionPrompt } from '../shared/InteractionPrompt';
 import { ItemIconRegistry } from '../../services/item/ItemIconRegistry';
 import type { FinalStats } from '../../services/combat/FinalStats';
 import { loadFtxCached } from '../../services/fx/AssetCache';
@@ -99,7 +100,9 @@ export class WorldUIManager extends BaseInteractionUI {
   /** ★ 左侧友军编队列表（方舟风：图标 + 血条） */
   private allyHud: AllyHud;
   private allyRoster: AllyRosterPanel | null = null;
-  private interactPrompt: HTMLDivElement;
+  private interactPrompt: HTMLDivElement|HTMLButtonElement;
+  private onContextInteract:(()=>void)|null=null;
+  setContextInteraction(action:()=>void):void{this.onContextInteract=action;}
   private readonly floatingPool: HTMLDivElement[] = [];
   private static readonly FLOAT_LIMIT = 64;
   private floatingTexts: {
@@ -180,7 +183,7 @@ export class WorldUIManager extends BaseInteractionUI {
   private enemyGroupWarnEl: HTMLDivElement | null = null;
   private lastEnemyGroupWarnText = '';
   /** ★ 进舰提示（靠近舰船按 E） */
-  private boardPromptEl: HTMLDivElement | null = null;
+  private boardPromptEl: (HTMLDivElement|HTMLButtonElement)|null = null;
   /** ★ 战斗 HUD 显隐（航行操船期隐藏：血条/准星/快捷栏/友军列表） */
   private combatHudVisible = true;
 
@@ -235,7 +238,7 @@ export class WorldUIManager extends BaseInteractionUI {
     this.allyHud = new AllyHud(itemManager, () => this.toggleAllyRoster());
 
     // 交互提示
-    this.interactPrompt = document.createElement('div');
+    this.interactPrompt = createInteractionPrompt(()=>{if(!this.hasModalOpen)this.onContextInteract?.();});
     this.interactPrompt.className = CSS.interactPrompt;
     this.interactPrompt.innerHTML = promptHTML('F', '拾取');
     document.body.appendChild(this.interactPrompt);
@@ -805,7 +808,7 @@ export class WorldUIManager extends BaseInteractionUI {
       return;
     }
     if (!this.boardPromptEl) {
-      const el = document.createElement('div');
+      const el = createInteractionPrompt(()=>{if(!this.hasModalOpen)this.onContextInteract?.();});
       el.className = 'ui-interact-prompt';
       // 略低于交互提示的层级（面板打开时会被遮住）
       el.style.zIndex = '65';

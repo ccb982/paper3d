@@ -596,14 +596,27 @@ export class FastWalkEngine {
       });
       // 步间距（前向 step lead）控制：把新脚相对支撑脚的前向分量按比例收放（默认 1=按半径 R），
       // 防止弧线每步前向步距超出矢状 COM/CoP 换重能力。
-      const leadScale = clamp(envNum('SQC_FAST_TURN_ARC_LEAD_SCALE', 1), 0, 1.2);
+      const leadScale = clamp(envNum('SQC_FAST_TURN_ARC_LEAD_SCALE', 0.6), 0, 1.2);
+      const leadSagK = envNum('SQC_FAST_TURN_ARC_LEAD_SAG_K', 1.0);
+      const leadMin = Math.max(0, envNum('SQC_FAST_TURN_ARC_LEAD_MIN', 0.03));
+      const leadMax = Math.max(leadMin, envNum('SQC_FAST_TURN_ARC_LEAD_MAX', 0.14));
       const arcGeomTarget = (() => {
-        if (Math.abs(leadScale - 1) < 1e-9) return arcNominal;
         const head = this.pelvisYaw0 + turnYawAtStep(geom, this.completedSteps + 1);
         const fx = Math.cos(head), fz = -Math.sin(head);
         const dx = arcNominal.x - sx, dz = arcNominal.z - sz;
-        const fwd = dx * fx + dz * fz;
-        return { x: arcNominal.x + (leadScale - 1) * fwd * fx, z: arcNominal.z + (leadScale - 1) * fwd * fz };
+        const fwdNom = dx * fx + dz * fz;
+        let fwd = fwdNom * leadScale;
+        if (leadSagK !== 0) {
+          // 矢状 COM 闭环步距：新脚前向落点 = 标称步距 + k·(实测矢状 XCoM 相对支撑脚偏移)，
+          // 即把前向落点放到“XCoM 前方固定余量”处（capture 式步间距控制），并限幅。
+          const omegaS = Math.sqrt(G / Math.max(0.55, st.comY));
+          const xiX = st.comX + st.comVX / omegaS;
+          const xiZ = st.comZ + st.comVZ / omegaS;
+          const xiF = (xiX - sx) * fx + (xiZ - sz) * fz;
+          fwd = clamp(fwd + leadSagK * xiF, leadMin, leadMax);
+        }
+        if (Math.abs(fwd - fwdNom) < 1e-9) return arcNominal;
+        return { x: arcNominal.x + (fwd - fwdNom) * fx, z: arcNominal.z + (fwd - fwdNom) * fz };
       })();
       // 弧线捕获修正：把摆动落点向当前实测 XCoM（相对支撑脚）方向平移（限幅）。
       // 单支撑期 COM 若已偏向摆动侧，固定弧几何落点会接不住；落点朝 XCoM 偏移若干，

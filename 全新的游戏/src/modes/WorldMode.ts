@@ -1068,6 +1068,7 @@ export class WorldMode implements IGameMode {
       ctx.session, this.itemManager, this.interactionManager, this.raster, spawn,
       this.pendingWorldState?.explored ?? null,
     );
+    this.worldUIManager.setContextInteraction(()=>{if(this.binding instanceof TouchBinding)this.binding.requestInteract();});
     if (!this.bossRun) this.relay = new RelayEncounter(ctx.scene, ctx.session, this.raster, this.spawner,
       this.player, text => this.worldUIManager.showNotice(text, 5));
     if (!this.bossRun) this.chests = new ChestEncounter(ctx.scene, ctx.session, this.raster, this.itemManager,

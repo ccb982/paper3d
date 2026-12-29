@@ -1,10 +1,12 @@
 /* Mobile only; desktop layout and keyboard/mouse remain untouched. */
-.touch-mode { --safe-l:max(9px,env(safe-area-inset-left));--safe-r:max(9px,env(safe-area-inset-right));--safe-b:max(8px,env(safe-area-inset-bottom));--safe-t:max(6px,env(safe-area-inset-top)); }
+.touch-mode { --safe-l:max(9px,env(safe-area-inset-left));--safe-r:max(9px,env(safe-area-inset-right));--safe-b:max(8px,env(safe-area-inset-bottom));--safe-t:max(6px,env(safe-area-inset-top));--mobile-map-size:68px;--mobile-map-dock:calc(var(--mobile-map-size) + 8px);--mobile-clock-size:106px; }
 .touch-mode body {overscroll-behavior:none;}
 .touch-mode body>canvas {touch-action:none;}
+.touch-mode .settings-gear{top:var(--safe-t)!important;left:var(--safe-l)!important;width:42px!important;height:42px!important;padding:8px!important;border-radius:11px!important;touch-action:manipulation;}
 .touch-controls{position:fixed;inset:0;z-index:75;pointer-events:none;user-select:none;-webkit-user-select:none;font:600 12px/1.15 "Microsoft YaHei",sans-serif;}
 .touch-controls[hidden]{display:none!important;}
-.touch-stick{pointer-events:auto;touch-action:none;position:absolute;left:var(--safe-l);bottom:var(--safe-b);width:112px;height:112px;border:1px solid #ffffff88;border-radius:50%;background:radial-gradient(circle,#151b225c 0 32%,#ffffff24 34% 35%,#151b2266 36% 100%);box-shadow:0 2px 7px #0008,inset 0 0 12px #fff1;display:grid;place-items:center;}
+.touch-stick[hidden]{display:none!important;}
+.touch-stick{pointer-events:none;touch-action:none;position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:112px;height:112px;border:1px solid #ffffff88;border-radius:50%;background:radial-gradient(circle,#151b225c 0 32%,#ffffff24 34% 35%,#151b2266 36% 100%);box-shadow:0 2px 7px #0008,inset 0 0 12px #fff1;display:grid;place-items:center;}
 .touch-stick-knob{width:43px;height:43px;border-radius:50%;border:1px solid #fff9;background:linear-gradient(135deg,#f4f7f5b0,#9ba8b599);box-shadow:0 2px 7px #0008;pointer-events:none;}
 .touch-btn{pointer-events:auto;touch-action:none;min-width:45px;min-height:44px;padding:5px 7px;box-sizing:border-box;border:1px solid #ffffff94;border-radius:7px;background:linear-gradient(145deg,#242b33d9,#0b1017b8);color:white;font:700 12px/1.1 "Microsoft YaHei",sans-serif;box-shadow:0 2px 5px #0008;text-shadow:0 1px 2px #000;white-space:nowrap;}
 .touch-btn:active{background:#e9edf4d9;color:#17202b;text-shadow:none;}
@@ -17,14 +19,24 @@
 .touch-controls--base .touch-actions{grid-template-columns:repeat(3,minmax(44px,auto));}
 .touch-controls--base .touch-interact{grid-column:auto;}
 .touch-controls[data-phase=sail] .touch-attack,.touch-controls[data-phase=sail] .touch-cancel,.touch-controls[data-phase=sail] .touch-jump,.touch-controls[data-phase=sail] .touch-allies{display:none;}
-.touch-mode .combat-minimap-base,.touch-mode .combat-minimap-markers{left:var(--safe-l)!important;top:var(--safe-t)!important;width:92px!important;height:92px!important;}
-.touch-mode .combat-minimap-base{width:94px!important;height:94px!important;}
+.touch-mode .combat-minimap-base,.touch-mode .combat-minimap-markers{width:var(--mobile-map-size)!important;height:var(--mobile-map-size)!important;}
+.touch-mode .combat-minimap-base{left:var(--safe-l)!important;top:var(--safe-t)!important;box-sizing:content-box;}
+/* The 1px border belongs to the base only. Markers use the exact same content rectangle. */
+.touch-mode .combat-minimap-markers{left:calc(var(--safe-l) + 1px)!important;top:calc(var(--safe-t) + 1px)!important;}
 .touch-mode .combat-minimap-key{display:none!important;}
-.touch-mode .combat-day-clock{top:var(--safe-t)!important;left:calc(var(--safe-l) + 101px)!important;width:124px!important;padding:5px 7px;gap:3px;font-size:10px;}
-.touch-mode .combat-clock-main-time{font-size:22px;}.touch-mode .combat-clock-dial{width:31px;height:31px;}.touch-mode .combat-clock-meta,.touch-mode .combat-clock-caption,.touch-mode .combat-clock-countdown{font-size:9px;letter-spacing:0;}.touch-mode .combat-clock-status strong{font-size:11px;}.touch-mode .combat-clock-tier{font-size:10px;}.touch-mode .combat-clock-history{display:none;}
-.touch-mode .combat-enemy-kill-hud{left:auto!important;right:var(--safe-r)!important;top:var(--safe-t)!important;width:min(245px,43vw)!important;max-width:43vw!important;height:32px!important;transform:none!important;}
-.touch-mode .combat-player-hud{top:calc(var(--safe-t) + 99px)!important;left:var(--safe-l)!important;width:94px!important;font-size:10px;}.touch-mode .combat-player-value{font-size:11px;}.touch-mode .combat-player-header{gap:3px;margin-bottom:3px;}.touch-mode .combat-player-label{font-size:10px;}.touch-mode .combat-player-buff{font-size:10px;white-space:normal;}
-.touch-mode .combat-ally-watch{top:calc(var(--safe-t) + 108px)!important;left:calc(var(--safe-l) + 103px)!important;gap:0;width:auto;}.touch-mode .combat-ally-grid,.touch-mode .combat-ally-open{display:none!important;}.touch-mode .combat-ally-count{font-size:10px;}
+.touch-mode .combat-day-clock{top:var(--safe-t)!important;left:calc(var(--safe-l) + var(--mobile-map-dock))!important;width:var(--mobile-clock-size)!important;padding:4px 5px;gap:2px;font-size:9px;}
+.touch-mode .combat-clock-header{gap:3px;}.touch-mode .combat-clock-copy{gap:2px;}.touch-mode .combat-clock-main-time{font-size:18px;}.touch-mode .combat-clock-dial{width:24px;height:24px;}.touch-mode .combat-clock-meta,.touch-mode .combat-clock-caption,.touch-mode .combat-clock-countdown{font-size:8.5px;letter-spacing:0;}.touch-mode .combat-clock-meta{gap:3px;}.touch-mode .combat-clock-status{gap:2px;padding-top:3px;}.touch-mode .combat-clock-status-row{gap:4px;}.touch-mode .combat-clock-status-dot{width:4px;height:4px;}.touch-mode .combat-clock-status strong{font-size:10px;}.touch-mode .combat-clock-tier{font-size:9px;padding-left:8px;}.touch-mode .combat-clock-history{display:none;}
+/* Center the FTX status strip on the viewport, not in the remaining side space. */
+.touch-mode .combat-enemy-kill-hud{--mobile-status-width:min(245px,43vw,max(172px,calc(100vw - 2 * (var(--safe-l) + var(--mobile-map-dock) + var(--mobile-clock-size) + 8px))));left:50%!important;right:auto!important;top:var(--safe-t)!important;width:var(--mobile-status-width)!important;max-width:43vw!important;height:calc(var(--mobile-status-width)*.1056)!important;transform:translateX(-50%)!important;}
+/* Keep the repair progress centered above the bottom ammo/gesture controls. */
+.touch-mode .relay-repair{left:50%;right:auto;transform:translateX(-50%);bottom:calc(var(--safe-b) + 65px);box-sizing:border-box;width:min(315px,calc(100vw - 260px));max-width:90vw;padding:7px 12px;font-size:12px;}
+/* The fullscreen shortcut previously occupied the centered HUD's space. */
+.touch-mode body:has(> .combat-enemy-kill-hud) > .mobile-fullscreen-toggle{left:auto;right:var(--safe-r);transform:none;}
+@media(orientation:portrait){
+  .touch-mode .relay-repair{width:min(315px,80vw);bottom:calc(var(--safe-b) + 185px);}
+}
+.touch-mode .combat-player-hud{top:calc(var(--safe-t) + var(--mobile-map-size) + 7px)!important;left:var(--safe-l)!important;width:72px!important;font-size:10px;}.touch-mode .combat-player-value{font-size:11px;}.touch-mode .combat-player-header{gap:3px;margin-bottom:3px;}.touch-mode .combat-player-label{font-size:10px;}.touch-mode .combat-player-buff{font-size:10px;white-space:normal;}
+.touch-mode .combat-ally-watch{top:calc(var(--safe-t) + 88px)!important;left:calc(var(--safe-l) + var(--mobile-map-dock))!important;gap:0;width:auto;}.touch-mode .combat-ally-grid,.touch-mode .combat-ally-open{display:none!important;}.touch-mode .combat-ally-count{font-size:10px;}
 .touch-mode .combat-alert-stack{top:calc(var(--safe-t) + 44px)!important;left:50%!important;width:min(190px,28vw);}.touch-mode .combat-alert{font-size:11px;padding:3px 6px;}
 .touch-mode .combat-ammo-panel{left:50%!important;bottom:var(--safe-b)!important;transform:translateX(-50%);max-width:calc(100vw - 270px)!important;gap:0!important;}
 .touch-mode .combat-ammo-title,.touch-mode .combat-ammo-guide{display:none!important;}
@@ -37,6 +49,14 @@
 .touch-mode .combat-ammo-name>span{font-size:8px!important;line-height:10px!important;}.touch-mode .combat-ammo-name>span:nth-child(2){display:none!important;}
 .touch-mode .combat-ammo-count{position:absolute;right:2px;top:1px;min-width:0!important;}.touch-mode .combat-ammo-count>span{font-size:9px!important;line-height:10px!important;}.touch-mode .combat-ammo-count-label{display:none!important;}
 .touch-mode .ui-interact-prompt{bottom:77px;max-width:calc(100vw - 250px);padding:3px 8px;font-size:11px;letter-spacing:0;white-space:normal;gap:4px;}.touch-mode .ui-interact-prompt .ak-key{display:none;}
+/* Same original white prompt / black keycap, now two independently clickable halves. */
+.touch-relic-hands{position:absolute;bottom:calc(var(--safe-b) + 69px);left:50%;transform:translateX(-50%);display:flex;align-items:center;justify-content:center;gap:6px;width:max-content;max-width:calc(100vw - var(--safe-l) - var(--safe-r));pointer-events:none;}
+.touch-mode .touch-relic-hands .touch-relic-hand{position:static;transform:none;display:inline-flex;max-width:min(44vw,280px);box-sizing:border-box;min-height:36px;padding:3px 12px 3px 6px;gap:6px;white-space:normal;text-align:left;pointer-events:auto;touch-action:manipulation;cursor:pointer;}
+.touch-mode .touch-relic-hands .touch-relic-hand[hidden]{display:none!important;}
+.touch-mode .touch-relic-hands .ak-key{display:inline-block;}
+.touch-mode .touch-relic-hands .ak-label{overflow-wrap:anywhere;}
+.touch-mode .touch-relic-hands .touch-relic-hand:active{background:#e4e4e4;}
+.touch-mode body:has(.touch-relic-hand:not([hidden]))>.base-interact-prompt{bottom:calc(var(--safe-b) + 119px);}
 .touch-mode .ui-dock-btn{bottom:75px;min-height:44px;}
 .touch-mode .ak-inventory-page{max-height:calc(100dvh - 70px)!important;}
 .touch-mode .ak-inventory-columns{padding:5px!important;gap:6px!important;}
@@ -45,18 +65,22 @@
 .touch-mode .ak-inventory-workspace{display:block!important;}.touch-mode .ak-inventory-loadout{display:flex!important;gap:6px!important;}
 .touch-mode .ak-inventory-loadout .ak-inv-pool{grid-template-columns:repeat(auto-fit,minmax(44px,1fr))!important;gap:4px!important;padding:6px!important;}
 .touch-mode .ak-inv-pool-cell{min-width:0!important;width:100%!important;height:42px!important;}
-.touch-mode .ak-inventory-grid{overflow:auto;}.touch-mode .ak-inventory-grid .ui-slot{width:52px!important;height:52px!important;}
+
 .touch-mode .ally-roster-page{max-height:94dvh;height:94dvh;width:96vw;}.touch-mode .ally-roster-header{padding:5px 7px;}.touch-mode .ally-roster-header h2{font-size:15px;}.touch-mode .ally-roster-body{grid-template-columns:minmax(120px,1fr) minmax(120px,1fr) minmax(102px,.8fr);padding:5px;gap:4px;}.touch-mode .ally-roster-row{min-height:40px;}.touch-mode .ally-roster-slot{min-height:33px;}
 .touch-mode .world-map-open{max-height:90dvh;overflow:auto;width:min(95vw,calc(150dvh - 75px))!important;padding:5px!important;gap:4px!important;}
-@media(orientation:portrait){.touch-mode .combat-day-clock{left:calc(var(--safe-l) + 101px)!important;}.touch-mode .touch-menu{top:calc(var(--safe-t) + 170px);max-width:160px}.touch-mode .combat-enemy-kill-hud{top:calc(var(--safe-t) + 134px)!important;}.touch-mode .combat-ammo-panel{bottom:calc(var(--safe-b) + 125px)!important;max-width:94vw!important;}.touch-mode .combat-ammo-cell{width:46px;}.touch-mode .combat-alert-stack{top:235px!important;width:75vw;}.touch-mode .ui-interact-prompt{bottom:calc(var(--safe-b) + 190px);max-width:92vw;}.touch-mode .ak-inventory-stats{flex-basis:115px!important;}.touch-mode .ally-roster-body{grid-template-columns:1fr;overflow:auto;}.touch-mode .ally-roster-left,.touch-mode .ally-roster-detail,.touch-mode .ally-roster-right{min-height:160px;}}
+@media(orientation:landscape) and (max-width:540px){
+  .touch-mode .combat-day-clock{top:calc(var(--safe-t) + 32px)!important;}
+  .touch-mode .combat-ally-watch{top:calc(var(--safe-t) + 120px)!important;}
+}
+@media(orientation:portrait){.touch-mode .combat-day-clock{left:calc(var(--safe-l) + var(--mobile-map-dock))!important;}.touch-mode .touch-menu{top:calc(var(--safe-t) + 170px);max-width:160px}.touch-mode .combat-enemy-kill-hud{top:calc(var(--safe-t) + 134px)!important;}.touch-mode .combat-ammo-panel{bottom:calc(var(--safe-b) + 125px)!important;max-width:94vw!important;}.touch-mode .combat-ammo-cell{width:46px;}.touch-mode .combat-alert-stack{top:235px!important;width:75vw;}.touch-mode .ui-interact-prompt{bottom:calc(var(--safe-b) + 190px);max-width:92vw;}.touch-mode .ak-inventory-stats{flex-basis:115px!important;}.touch-mode .ally-roster-body{grid-template-columns:1fr;overflow:auto;}.touch-mode .ally-roster-left,.touch-mode .ally-roster-detail,.touch-mode .ally-roster-right{min-height:160px;}}
 
-.touch-mode .touch-inventory-zone{touch-action:pan-y;}.touch-mode .touch-drag-source{opacity:.48!important;}.touch-mode .touch-drag-ghost{box-shadow:0 3px 12px #000a;}.touch-mode .ak-inv-pool-title::after{content:"长按拖动";font-size:10px;color:#797d82;margin-left:auto;}.touch-mode .combat-enemy-kill-hud{height:calc(min(245px,43vw)*.1056)!important;}.touch-mode .combat-enemy-kill-hud span{font-size:11px!important;letter-spacing:0!important;}
+.touch-mode .touch-inventory-zone{touch-action:pan-y;}.touch-mode .touch-drag-source{opacity:.48!important;}.touch-mode .touch-drag-ghost{box-shadow:0 3px 12px #000a;}.touch-mode .ak-inv-pool-title::after{content:"长按拖动";font-size:10px;color:#797d82;margin-left:auto;}.touch-mode .combat-enemy-kill-hud span{font-size:11px!important;letter-spacing:0!important;}
 
 /* The modal frame itself never scrolls; only its inventory columns do. */
 .touch-mode .ak-dossier-frame:has(.ak-inventory-page){box-sizing:border-box;width:min(96vw,1080px)!important;min-width:0!important;height:calc(100dvh - 14px);max-height:calc(100dvh - 14px)!important;display:flex;flex-direction:column;overflow:hidden!important;padding:4px 6px!important;}
 .touch-mode .ak-dossier-frame>.ak-dossier-header{flex:none;min-height:28px;padding:2px 5px 4px!important;margin-bottom:3px!important;}
 .touch-mode .ak-dossier-frame>.ak-inventory-page{width:100%!important;min-width:0!important;min-height:0;max-height:none!important;flex:1;padding:4px!important;box-sizing:border-box;}
-.touch-mode .ak-inventory-grid>div{grid-template-columns:repeat(auto-fill,52px)!important;gap:5px!important;}
+
 .touch-mode .ak-inventory-page>.ui-tab-bar,.touch-mode .ak-inventory-page .ui-tab-bar{padding:4px!important;min-height:34px!important;}
 .touch-mode .ui-dock-btn{display:none!important;}
 
@@ -70,3 +94,100 @@
 .mobile-landscape-card .ml-start{width:100%;min-height:48px;border:0;border-radius:5px;background:#f7f7f7;color:#151515;font:bold 15px "Microsoft YaHei",sans-serif;touch-action:manipulation;}
 .mobile-landscape-card small{display:block;color:#c3cbd0;font-size:11px;line-height:1.5;margin-top:13px;min-height:30px;}
 .mobile-fullscreen-toggle{position:fixed;left:50%;top:var(--safe-t,6px);transform:translateX(-50%);z-index:1000;padding:4px 9px;min-width:40px;min-height:28px;border:1px solid #fff8;border-radius:5px;color:white;background:#161c23a6;font:600 11px "Microsoft YaHei",sans-serif;touch-action:manipulation;}
+
+/* Landscape inventory: three useful columns, not a long vertical page.
+   Actual grid size is set by InventoryGridRenderer so FTX artwork and labels agree. */
+@media(orientation:landscape){
+  .touch-mode .ak-inventory-page{width:min(98vw,1080px);min-width:0!important;max-width:98vw;box-sizing:border-box;max-height:calc(100dvh - 12px)!important;}
+  .touch-mode .ui-overlay>.ak-inventory-page{height:calc(100dvh - 12px);padding:4px;border-radius:8px;}
+  .touch-mode .ak-inventory-page .ak-dossier-header--embedded{min-height:28px;padding:3px 7px!important;}
+  .touch-mode .ak-inventory-page .ui-tab-bar{gap:6px;padding:4px 6px!important;min-height:30px!important;margin:0;}
+  .touch-mode .ak-inventory-page .ui-tab-mark{width:23px;height:23px;font-size:15px;}
+  .touch-mode .ak-inventory-page .ui-tab-label{font-size:12px;letter-spacing:0;}
+  .touch-mode .ak-inventory-page .ui-tab-label small{display:none;}
+  .touch-mode .ak-inventory-page .ui-tab-list{flex-wrap:nowrap;gap:4px;}
+  .touch-mode .ak-inventory-page .ui-tab-btn{font-size:12px;padding:6px 10px;letter-spacing:0;white-space:nowrap;}
+  .touch-mode .ak-inventory-columns{padding:4px!important;gap:5px!important;flex:1;min-height:0;}
+  .touch-mode .ak-inventory-stats{flex-basis:clamp(142px,21vw,180px)!important;padding:0 6px 6px!important;gap:4px;}
+  .touch-mode .ak-inventory-stats-title{margin:0 -6px 2px;padding:6px 7px;}
+  .touch-mode .ak-inventory-stats-title small{display:none;}
+  .touch-mode .ak-inventory-stats-title strong{font-size:15px;letter-spacing:1px;}
+  .touch-mode .ak-inventory-stats .ak-stat-row{font-size:11px;min-height:18px;gap:3px;}
+  .touch-mode .ak-inventory-stats .ak-stat-row>div{font-size:11px;}
+  .touch-mode .ak-inventory-stats .ak-inventory-hp>div{font-size:17px;}
+  .touch-mode .ak-inventory-stats .ak-relic-card{padding:5px!important;gap:4px!important;font-size:11px;}
+  .touch-mode .ak-inventory-stats .ak-relic-icon-well{width:27px!important;height:27px!important;}
+  .touch-mode .ak-inventory-content{overflow:hidden!important;display:flex;flex-direction:column;min-width:0;min-height:0;}
+  .touch-mode .touch-inventory-zone{display:grid;grid-template-columns:minmax(0,1fr) clamp(136px,25vw,206px);gap:6px;flex:1;min-height:0;min-width:0;}
+  .touch-mode .ak-inventory-workspace{grid-column:1;grid-row:1;display:flex!important;min-width:0;min-height:0;overflow:hidden;align-items:stretch;}
+  .touch-mode .ak-inventory-storage{display:flex;flex-direction:column;min-width:0;min-height:0;width:100%;}
+  .touch-mode .ak-inventory-section{flex:none;min-height:25px;font-size:12px;padding:0 7px;letter-spacing:0;}
+  .touch-mode .ak-inventory-grid{flex:1;min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;padding:5px 0;touch-action:pan-y;}
+  .touch-mode .ak-inventory-grid>div{grid-template-columns:repeat(auto-fill,64px)!important;gap:4px!important;}
+  .touch-mode .ak-inventory-grid .ui-slot-name{font-size:9px!important;}
+  .touch-mode .ak-inventory-grid .ui-slot-count{font-size:10px!important;bottom:calc(1.5% + 5px);}
+  .touch-mode .ak-inventory-loadout{grid-column:2;grid-row:1;display:flex!important;flex-direction:column;min-height:0;min-width:0;gap:5px!important;overflow-y:auto;overflow-x:hidden;margin:0;touch-action:pan-y;}
+  .touch-mode .ak-inventory-loadout .ak-inv-pool{flex:none;min-width:0;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:4px!important;padding:5px!important;align-content:start;}
+  .touch-mode .ak-inv-pool-title{font-size:12px!important;letter-spacing:0!important;padding-bottom:4px!important;}
+  .touch-mode .ak-inv-pool-title small,.touch-mode .ak-inv-pool-title::after{display:none;}
+  .touch-mode .ak-inv-pool-cell{height:auto!important;aspect-ratio:1;max-height:53px;box-sizing:border-box;}
+  .touch-mode .ak-item-inspection{display:none!important;}
+}
+
+/* The original item-use FTX plate remains proportional, with a compact touch-sized
+   overlay and scaled content. Long descriptions scroll without hiding actions. */
+.touch-mode .item-action-panel{width:min(510px,90vw,calc(74dvh * var(--item-action-aspect,1.865)))!important;box-sizing:border-box;max-height:74dvh;}
+.touch-mode .item-action-content{gap:6px!important;padding:0 2px;box-sizing:border-box;}
+.touch-mode .item-action-icon>:is(img,canvas,div,svg){width:clamp(44px,17dvh,78px)!important;height:clamp(44px,17dvh,78px)!important;object-fit:contain;}
+.touch-mode .item-action-scroll{min-height:0;max-height:100%;gap:3px!important;align-items:stretch!important;align-self:stretch;justify-content:flex-start;touch-action:pan-y;overscroll-behavior:contain;}
+.touch-mode .item-action-scroll>*{flex-shrink:0;}
+.touch-mode .item-action-title{font-size:14px!important;line-height:1.2!important;white-space:normal!important;overflow-wrap:anywhere;}
+.touch-mode .item-action-desc{font-size:11px!important;line-height:1.35!important;display:block!important;-webkit-line-clamp:unset!important;overflow:visible!important;overflow-wrap:anywhere;}
+.touch-mode .item-action-buttons{gap:3px!important;max-height:100%;overflow-y:auto;touch-action:pan-y;}
+.touch-mode .item-action-button{min-width:76px!important;min-height:clamp(23px,7dvh,29px);padding:3px 6px!important;font-size:11px!important;line-height:1.2!important;letter-spacing:.2px!important;white-space:nowrap;}
+.touch-mode .item-action-quantity,.touch-mode .item-action-stock{font-size:13px!important;}
+/* Operator dossier keeps the animated original FTX portrait visible while the
+   right-hand profile is independently scrollable; no desktop style changes. */
+@media(orientation:landscape){
+  .touch-mode .ak-dossier-frame:has(>.ak-op-page){box-sizing:border-box;width:min(96vw,1120px)!important;min-width:0!important;height:calc(100dvh - 14px);max-height:calc(100dvh - 14px)!important;display:flex;flex-direction:column;overflow:hidden!important;padding:4px 6px!important;}
+  .touch-mode .ak-dossier-frame:has(>.ak-op-page)>.ak-dossier-header{flex:none;min-height:28px;padding:2px 5px 4px!important;margin-bottom:3px!important;}
+  .touch-mode .ak-op-page{width:100%!important;min-width:0;min-height:0;flex:1;display:flex;flex-direction:column;overflow:hidden;padding:3px;}
+  .touch-mode .ak-op-page .ui-tab-bar{flex:none;gap:6px;padding:4px 7px;min-height:30px;margin:0;}
+  .touch-mode .ak-op-page .ui-tab-mark{width:23px;height:23px;font-size:15px;}
+  .touch-mode .ak-op-page .ui-tab-label{font-size:12px;letter-spacing:0;}
+  .touch-mode .ak-op-page .ui-tab-label small{display:none;}
+  .touch-mode .ak-op-page .ui-tab-btn{font-size:12px;padding:6px 10px;letter-spacing:0;}
+  .touch-mode .ak-op-body{flex:1;min-height:0;overflow:hidden;padding:4px;}
+  .touch-mode .ak-op-profile{box-sizing:border-box;height:100%;min-height:0;grid-template-columns:minmax(0,1fr) minmax(0,1.18fr);}
+  .touch-mode .ak-op-stage{min-height:0;min-width:0;}
+  .touch-mode .ak-op-portrait{inset:6% 5% 5%;}
+  .touch-mode .ak-op-backdrop span,.touch-mode .ak-op-backdrop small{font-size:8px;letter-spacing:.7px;left:7px;}
+  .touch-mode .ak-op-backdrop span{top:6px;}.touch-mode .ak-op-backdrop small{bottom:6px;}
+  .touch-mode .ak-op-info{box-sizing:border-box;min-height:0;overflow-y:auto;overflow-x:hidden;justify-content:flex-start;padding:10px 12px;touch-action:pan-y;overscroll-behavior:contain;}
+  .touch-mode .ak-op-info>*{flex-shrink:0;}
+  .touch-mode .ak-op-kicker{font-size:9px;letter-spacing:1px;margin-bottom:4px;}
+  .touch-mode .ak-op-name{font-size:clamp(23px,3.5vw,29px);letter-spacing:2px;gap:6px;align-items:center;}
+  .touch-mode .ak-op-badge{padding:3px 7px;font-size:10px;letter-spacing:1px;margin:0;}
+  .touch-mode .ak-op-sub{font-size:11px;letter-spacing:1px;margin-top:5px;}
+  .touch-mode .ak-op-rule{height:2px;margin:8px 0;}
+  .touch-mode .ak-op-section{font-size:11px;letter-spacing:1px;margin-bottom:4px;}
+  .touch-mode .ak-op-desc{font-size:12px;line-height:1.6;max-width:none;}
+  .touch-mode .ak-op-card{margin-top:8px;}
+  .touch-mode .ak-op-card-head{padding:4px 7px;font-size:10px;letter-spacing:1px;}
+  .touch-mode .ak-op-card-body{padding:6px 8px;font-size:11px;line-height:1.45;overflow-wrap:anywhere;}
+}
+
+/* Context interaction prompts become the actual touch target, using their
+   original white plate. Desktop prompts remain passive keyboard hints. */
+.touch-mode .ui-interact-prompt[data-touch-prompt="true"]{pointer-events:auto;cursor:pointer;touch-action:manipulation;min-height:34px;box-sizing:border-box;padding:5px 12px;line-height:1.3;text-align:center;}
+.touch-mode .ui-interact-prompt[data-touch-prompt="true"]:active{background:#dedede;}
+.touch-mode .ui-interact-prompt[data-touch-prompt="true"]:focus-visible{outline:2px solid #ad8c4f;}
+.touch-mode .relay-cancel{pointer-events:auto;touch-action:manipulation;cursor:pointer;background:transparent;border:0;padding:5px;font:inherit;line-height:1.3;text-decoration:underline;}
+/* Crafting and inventory now share the same proportional FTX quantity panel. */
+.touch-mode .craft-qty-panel .item-action-content{transform:none!important;gap:8px!important;}
+.touch-mode .craft-qty-panel .item-action-scroll{flex:1 1 auto!important;max-width:none!important;}
+.touch-mode .craft-qty-materials{gap:3px 7px!important;justify-content:center!important;}
+.touch-mode .craft-qty-materials>div{gap:3px!important;}
+.touch-mode .craft-qty-materials :is(canvas,img){width:18px!important;height:18px!important;}
+.touch-mode .craft-qty-materials span{font-size:10px!important;line-height:1.2;}
+.touch-mode .craft-qty-status{font-size:10px!important;line-height:1.25!important;max-height:12%;overflow-y:auto;touch-action:pan-y;}

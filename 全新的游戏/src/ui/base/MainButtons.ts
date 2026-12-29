@@ -63,6 +63,7 @@ export class MainButtons {
   private renderer: THREE.WebGLRenderer | null = null;
   private careDisplay:PriestessCareDisplay|null=null;
   private mobileCanvas:MobileButtonCanvas|null=null;
+  private readonly syncCareAspect=(aspect:number)=>this.careDisplay?.setViewportAspect(aspect);
   hide():void{this.mobileCanvas?.hide();}
   private careMessages:readonly string[]=[];
   setCareMessages(messages:readonly string[]){this.careMessages=messages;this.careDisplay?.setMessages(messages);}
@@ -109,7 +110,7 @@ export class MainButtons {
    */
   render(renderer: THREE.WebGLRenderer): void {
     if (!this._btnScene || !this._btnCamera) return;
-    if (this.mobileCanvas?.render(renderer.domElement,this._btnMeshes,this._btnCamera)) return;
+    if (this.mobileCanvas?.render(renderer.domElement,this._btnMeshes,this._btnCamera,this.syncCareAspect)) return;
     const prevAutoClear = renderer.autoClear;
     renderer.autoClear = false;
     renderer.render(this._btnScene, this._btnCamera);
