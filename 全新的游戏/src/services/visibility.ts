@@ -34,6 +34,9 @@ import * as THREE from 'three';
 /** LOD 距离档位（沿用 services/lod.ts 的表；本模块是唯一消费方） */
 export const LOD_RANGES = [MOBILE_RUNTIME ? 35 : 45, MOBILE_RUNTIME ? 70 : 90, 140] as const;
 
+/** 探索时的空气透视渐入距离。远端仍须遮住已加载地形的边缘。 */
+export const EXPLORE_FOG = MOBILE_RUNTIME ? {near:28, far:150} : {near:36, far:200};
+
 /** 实体渲染最远距离（= lod3 边界；代理也在此距离内绘制） */
 export const LOD_MAX_DIST = LOD_RANGES[LOD_RANGES.length - 1];
 

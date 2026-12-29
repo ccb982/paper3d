@@ -377,6 +377,7 @@ export class RiseCommandV2 implements LowerBodyCommand {
         const latMax = Math.max(0.05, num('SQC_JUMP_AIR_LAT_MAX', 0.4));
         const hipMax = Math.max(0.1, num('SQC_JUMP_AIR_HIP_MAX', 1.0));
         const hipK = num('SQC_JUMP_AIR_HIP_K', 8);
+        const spread = num('SQC_JUMP_AIR_SPREAD', 0.04);
         const symAir = num('SQC_JUMP_AIR_SYM', 0) > 0;
         const fxL = st0?.feet?.[0]?.footX, fxR = st0?.feet?.[1]?.footX;
         const fzL = st0?.feet?.[0]?.footZ, fzR = st0?.feet?.[1]?.footZ;
@@ -435,7 +436,7 @@ export class RiseCommandV2 implements LowerBodyCommand {
               }
               if (ax === 0 && nm.startsWith('hip_')) {
                 const base = symAir ? ((sd === 'l' ? hip0L : hip0R) ?? this.jumpAirQ[i]!) : this.jumpAirQ[i]!;
-                this.qRef[i] = base + abAdd;
+                this.qRef[i] = base + abAdd + spread;
               }
               if (Number.isFinite(this.kp[i]!) && this.kp[i]! > 0) this.kd[i] = this.kd[i]! * kdMul;
             }

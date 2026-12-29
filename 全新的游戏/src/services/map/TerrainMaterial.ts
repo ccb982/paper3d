@@ -69,22 +69,16 @@ export const TERRAIN_LIGHT_TUNING = {
   sunIntensity: .94,
   ambientDay: 0xc6d7e7,
   ambientDayIntensity: .55,
-  ambientNight: 0x35425f,
-  ambientNightIntensity: .13,
+  ambientNight: 0x8196b7,
+  ambientNightIntensity: .26,
 };
 
 /** 水体侧壁亮度基准（仅水墙路径用：× 0.32 = 深暗水面增益；非水墙增益恒 1.0，
  *  光照采样已与顶面同源——见 WALL_FRAG 2026-09-02 修正）。 */
 export const WALL_BRIGHTNESS = 2.9;
 
-/** 侧壁自发光保底强度（夜晚值；× 材质本色直接发光）。
- *  墙面法线水平，上方来光几乎不受直射（N·L≈0）→ 光照公式的直射项对竖直
- *  面天然失效。夜晚用材质本色直接发光保底可见，白天 0（光照充足不需要）。
- *  ★ 0.16 实测仍极黑，拉夸张档（2026-09-01 用户反馈；水体侧壁另有 id 削弱）。 */
-export const WALL_EMISSIVE = 0.15;
-// ★ 侧壁夜晚直射保底（2026-09-07 用户：夜间地块侧壁非常亮）——原 0.85
-//   月光全开级 + 自发光 0.55 双保险把壁面顶到"接近白天"。降为月光级 0.30，
-//   壁面夜晚呈月下暗灰（防纯黑初衷保留，配合自发光 0.15 兜底）。
+/** 夜间柱面和地面使用同一份天空光，侧墙只补少量反弹光，避免山壁在夜里泛白。 */
+export const WALL_EMISSIVE = 0.055;
 export const WALL_NIGHT_DIRECT_FLOOR = 0.30;
 
 /** ★ LOD 内实时太阳方向调制（2026-09-05 用户架构决策）：
@@ -133,7 +127,7 @@ export const MATERIAL_SLOTS = 32;
 // 墙面不能复用顶面的低频色图，保留与 materialLow 对应的慢变化部分。
 const MATERIAL_LOW_DISPATCH = SURFACE_LAYERS.slice(0, SURFACE_LAYERS.indexOf('chips'))
   .map((name, i) => name === 'water' || name === 'pebble' ? '' :
-    `    if (fn == ${i}) return mat_${name}_lo(f,w,id);`)
+    `    if (fn == ${i}) low=mat_${name}_lo(f,w,id);`)
   .join('\n');
 
 /**
@@ -274,7 +268,7 @@ export const MATERIAL_GLSL = /* glsl */ `
     return 1.0 - smoothstep(halfW - w, halfW + w, abs(x - edge));
   }
   /** ★ 4×4 地块交界描边（顶面 / 墙面共用）：
-   *   · fwidth AA：线宽随像素足迹变软（近处保持细黑线）；
+   *   · fwidth AA：线宽随像素足迹变软，近处保留细分界。
    *   · 远景淡出：足迹超过线宽后一条线的平均覆盖率趋近 0 ——
    *     必须淡出，否则远处退化成"不停闪的点"（用户 2026-12-01 实测）。
    *   ★ 导数取**连续量** tuv（fract 之前）：fract 边界处 fwidth 会尖峰。 */
@@ -546,8 +540,9 @@ export const MATERIAL_GLSL = /* glsl */ `
 
   vec4 wallLow(vec2 f, vec2 w, int id) {
     int fn = matFn(id);
+    vec4 low=vec4(0.);
 ${MATERIAL_LOW_DISPATCH}
-    return vec4(0.);
+    return low;
   }
   vec4 oklchShade(vec2 w, int id, vec2 field) {
     vec4 sh = wallLow(field, w, id);
@@ -583,7 +578,7 @@ ${MATERIAL_LOW_DISPATCH}
 
   float skyVisibility(float occlusion, float day) {
     // 深阴影仍受天空及邻近地面补光，接触处保留遮蔽层次。
-    return mix(occlusion,1.,day*.34);
+    return mix(occlusion,1.,mix(.22,.34,day));
   }
 
   vec3 surfaceColor(vec4 low, SurfaceSample s) {
@@ -628,10 +623,7 @@ const FRAGMENT_MAIN = /* glsl */ `
           low += hazardDeco(baseLch, vWorld, id);
           vec3 base = surfaceColor(low, detail);
 
-          // ★ 4×4 地块边界描边（黑色分界线）：块内 UV 距边 → 向近黑混合
-          //   （2026-08-29 二调：band 0.035 = 每块边缘 14cm（相邻合拢 ~28cm 细缝），
-          //     强度 0.85 ≈ 全黑；用户要求"更细更黑"）
-          //   ★ 2026-12-01：AA + 远景淡出统一进 tileEdgeMask（远处不再退化成闪点）
+          // 4 米网格由地表本色压暗，远处按屏幕像素宽度淡出。
           base *= 1.0 - (tileEdgeMask(vUv * 15.0) * matSurface(id).w);
 
           // 伪 AO：大尺度斑块暗谷（低频 patch 场已烘进 lightmap B；0.4~1.0）
@@ -979,16 +971,7 @@ const WALL_FRAG = /* glsl */ `
     // 伪 AO：大尺度斑块暗谷（patch 负值 = 谷地 = 变暗；0.4~1.0）
     float ao = smoothstep(-0.3, 0.3, field.x) * 0.6 + 0.4;
 
-    // ★ 直射保底：墙面是竖直面，法线水平不受直射（N·L≈0）——若所属地块
-    //   在烘焙阴影区（lm.r≈0），整面墙只剩 ambient×ao ≈ 纯黑。直射项按
-    //   昼夜各钳下限：夜晚 ≥${WALL_NIGHT_DIRECT_FLOOR.toFixed(2)}（月光级；
-    //   原 0.85 月光全开级别把夜晚壁面顶得比顶面亮太多——2026-09-07 用户：
-    //   夜间侧壁非常亮 → 降档），白天 ≥${WALL_DIRECT_DAY_FLOOR.toFixed(2)}
-    //   （坡脚/影区墙保亮，见 WALL_DIRECT_DAY_FLOOR 追注释；2026-09-05 修坡面
-    //   侧壁偏暗）。
-    //   ★ 水体墙同样受保底（2026-09-05 补）：台缘坡壁低侧若为 water 块，裸
-    //   lm.r≈0.09 乘 0.32 增益 → 近似纯黑（用户实测 seed12345 chunk(-1,1)）；
-    //   保底后经 ×0.32 仍读作深暗水面，不再死黑。
+    // 天光和侧向散射在岩壁、坡脚和水体侧壁保留少量明暗层次。
     float d = mix(max(lm.r, ${WALL_NIGHT_DIRECT_FLOOR.toFixed(2)}), max(lm.r, ${WALL_DIRECT_DAY_FLOOR.toFixed(2)}), uSunDay);
 
     // ★ LOD 内实时太阳方向重映射（与顶面同款，2026-09-05）：墙面法线水平 →
@@ -1002,8 +985,7 @@ const WALL_FRAG = /* glsl */ `
       d *= mix(1.0, dirMod, isWaterWall ? 0.0 : lodW) * clamp(1.+.67*dot(N-Nw,Lw),.74,1.25);
     }
 
-    // ★ 增益：非水墙 1.0（光照已与顶面同源，不再需要补偿墙脚塌缩）；
-    //   水体侧壁压到 32%（无增亮，纯烘焙明暗；专调深暗水面）
+    // 水墙与河床使用独立增益。
     float wallGain = isWaterWall ? ${WALL_BRIGHTNESS.toFixed(2)} * 0.32 : 1.0;
     vec3 lit = base * alb * (uAmbientColor * skyVisibility(lm.g * ao, uSunDay) + uSunColor * d) * wallGain;
 
@@ -1090,16 +1072,14 @@ export function updateTerrainLighting(sun: {
   daylight: number;
 }): void {
   const T = TERRAIN_LIGHT_TUNING;
-  const ambHex = nightLerpHex(T.ambientNight, T.ambientDay, sun.daylight);
-  const ambI = T.ambientNightIntensity +
-    (T.ambientDayIntensity - T.ambientNightIntensity) * sun.daylight;
+  const ambient = terrainAmbient(sun.daylight);
   // ★ 水平太阳方向（实时层：每帧算一次，喂给 LOD 方位分层；避免 per-pixel 重复计算）
   const hxz = Math.hypot(sun.dir.x, sun.dir.z) || 1;
   const sunSide = new THREE.Vector2(sun.dir.x / hxz, sun.dir.z / hxz);
   for (const m of registry) {
     // ★ 视野锥外（ChunkManager.markLightVisibility 标记）→ 跳过；进视野下一帧恢复
     if (m.userData.lightVisible === false) continue;
-    m.uniforms.uAmbientColor.value.setHex(ambHex).multiplyScalar(ambI);
+    m.uniforms.uAmbientColor.value.copy(ambient);
     m.uniforms.uSunColor.value.setHex(sun.color).multiplyScalar(T.sunIntensity * sun.intensityScale);
     m.uniforms.uSunDir.value.set(sun.dir.x, sun.dir.y, sun.dir.z);
     m.uniforms.uSunSide.value.copy(sunSide);
@@ -1122,13 +1102,11 @@ export function updateWallMaterialsLighting(sun: {
   dir: { x: number; y: number; z: number };
 }): void {
   const T = TERRAIN_LIGHT_TUNING;
-  const ambHex = nightLerpHex(T.ambientNight, T.ambientDay, sun.daylight);
-  const ambI = T.ambientNightIntensity +
-    (T.ambientDayIntensity - T.ambientNightIntensity) * sun.daylight;
+  const ambient = terrainAmbient(sun.daylight);
   for (const m of wallRegistry) {
     // ★ 视野锥外（ChunkManager.markLightVisibility 标记）→ 跳过；进视野下一帧恢复
     if (m.userData.lightVisible === false) continue;
-    m.uniforms.uAmbientColor.value.setHex(ambHex).multiplyScalar(ambI);
+    m.uniforms.uAmbientColor.value.copy(ambient);
     m.uniforms.uSunColor.value.setHex(sun.color).multiplyScalar(T.sunIntensity * sun.intensityScale);
     // ★ 夜晚直射保底开关（WALL_FRAG 用；Boss4D 墙材质无此 uniform，跳过）
     if (m.uniforms.uSunDay) m.uniforms.uSunDay.value = sun.daylight;
@@ -1144,11 +1122,11 @@ export function updateWallMaterialsLighting(sun: {
   }
 }
 
-/** hex 颜色线性插值 */
-function nightLerpHex(a: number, b: number, t: number): number {
-  const ar = (a >> 16) & 255, ag = (a >> 8) & 255, ab = a & 255;
-  const br = (b >> 16) & 255, bg = (b >> 8) & 255, bb = b & 255;
-  return (Math.round(ar + (br - ar) * t) << 16) |
-         (Math.round(ag + (bg - ag) * t) << 8) |
-          Math.round(ab + (bb - ab) * t);
+// 先在各自的线性颜色上乘光强，再插值。天色与强度分开相乘会在清晨重复压暗。
+const dayFill = new THREE.Color();
+const nightFill = new THREE.Color();
+export function terrainAmbient(daylight: number): THREE.Color {
+  const T = TERRAIN_LIGHT_TUNING;
+  dayFill.setHex(T.ambientDay).multiplyScalar(T.ambientDayIntensity);
+  return nightFill.setHex(T.ambientNight).multiplyScalar(T.ambientNightIntensity).lerp(dayFill, daylight);
 }

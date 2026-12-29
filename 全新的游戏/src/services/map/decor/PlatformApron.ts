@@ -59,7 +59,7 @@
 import { MOBILE_RUNTIME } from '../../../platform/RuntimeBudget';
 import {filterStaticMaterialCanvas} from '../../render/StaticMaterialTexture';
 import * as THREE from 'three';
-import { TERRAIN_LIGHT_TUNING, SUN_DIR_MOD_MIN, SUN_DIR_MOD_MAX } from '../TerrainMaterial';
+import { TERRAIN_LIGHT_TUNING, SUN_DIR_MOD_MIN, SUN_DIR_MOD_MAX, terrainAmbient } from '../TerrainMaterial';
 import { tileById } from '../Tiles';
 import { CHUNK_SIZE } from '../ChunkGenerator';
 import { APRON_ANCHOR_P, apronAnchorRoll } from './ApronAnchor';
@@ -235,12 +235,7 @@ export function updateApronLighting(sun: {
   daylight: number;
 }): void {
   const T = TERRAIN_LIGHT_TUNING;
-  const ambDay  = new THREE.Color(T.ambientDay);
-  const ambNight = new THREE.Color(T.ambientNight);
-  const t = sun.daylight;
-  const amb = ambNight.clone().lerp(ambDay, t);
-  const ambI = T.ambientNightIntensity + (T.ambientDayIntensity - T.ambientNightIntensity) * t;
-  amb.multiplyScalar(ambI);
+  const amb = terrainAmbient(sun.daylight);
   const sunC = new THREE.Color(sun.color).multiplyScalar(T.sunIntensity * sun.intensityScale);
   for (const m of apronRegistry) {
     m.uniforms.uSunDir.value.set(sun.dir.x, sun.dir.y, sun.dir.z);

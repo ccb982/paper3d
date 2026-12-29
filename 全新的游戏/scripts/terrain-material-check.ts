@@ -6,6 +6,8 @@ import { TerrainMaterial, WallMaterial, configureTerrainMaterialStorage } from '
 import { computeMaterialLowRGBA, MAT_LOW_RES } from '../src/services/map/materialLow';
 import { tileById, type TileDef } from '../src/services/map/Tiles';
 import { groupByKey } from '../src/services/map/TileGroups';
+import { LIGHT_TUNING } from '../src/services/render/GameLights';
+import { downsampleMaterial2x } from '../src/services/map/bakeCompute';
 import { POS_XZ_OFF, POS_XZ_SPAN, POS_Y_OFF, POS_Y_SPAN } from '../src/services/map/FaceBuild';
 
 const el=(key:string)=>document.getElementById(key)!;
@@ -15,6 +17,8 @@ const views=[...document.querySelectorAll<HTMLButtonElement>('button[data-view]'
 const renderer=new THREE.WebGLRenderer({antialias:false,alpha:false});
 const gl=renderer.getContext();
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure=LIGHT_TUNING.exposure;
+el('field').setAttribute('href','./terrain-light-check.html'+location.search);
 renderer.debug.onShaderError=(g,p,v,f)=>error([g.getProgramInfoLog(p),g.getShaderInfoLog(v),g.getShaderInfoLog(f)].join('\n'));
 configureTerrainMaterialStorage(renderer.capabilities.maxFragmentUniforms, MOBILE_RUNTIME);
 el('mode').textContent=(MOBILE_RUNTIME?'MOBILE':'DESKTOP')+'    /    WEBGL 2';
@@ -55,7 +59,9 @@ function makeSample([id,name,desc]:typeof targets[number]){
   const palette=groupByKey(region)?.palette;
   const cfg=buildTileRenderConfig({blockTypes},palette,lookup);
   const bytes=computeMaterialLowRGBA({worldSeed:1,surfaceHeightAt:()=>0,tileDefAt:()=>lookup(id),palette},0,0);
-  const low=new THREE.DataTexture(new Uint8Array(bytes.buffer),MAT_LOW_RES,MAT_LOW_RES);
+  const buf=MOBILE_RUNTIME?downsampleMaterial2x(bytes):bytes;
+  const size=MOBILE_RUNTIME?MAT_LOW_RES/2:MAT_LOW_RES;
+  const low=new THREE.DataTexture(new Uint8Array(buf.buffer),size,size);
   low.colorSpace=THREE.SRGBColorSpace;
   low.minFilter=THREE.LinearMipmapLinearFilter;low.magFilter=THREE.LinearFilter;
   low.generateMipmaps=true;low.needsUpdate=true;
@@ -82,7 +88,7 @@ function draw(time=0){
   cam.left=-span/2;cam.right=span/2;cam.top=span*9/32;cam.bottom=-cam.top;
   cam.updateProjectionMatrix();
   const height=peak?180:0;
-  renderer.setSize(w,h,false);
+  if(renderer.domElement.width!==w||renderer.domElement.height!==h)renderer.setSize(w,h,false);
   for(const {canvas,ctx,mesh,wall,scene} of samples){
     mesh.position.set(30,height,30);
     mesh.material.uniforms.uTime.value=time*.001;

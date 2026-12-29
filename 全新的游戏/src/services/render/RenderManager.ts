@@ -308,6 +308,7 @@ class RenderManager {
   /** 环境背景开关：world=露天（天空穹顶+太阳/月亮可见）；ship=舰船内部（无天空）
    *  进入 world 时重建云场，ship 时暂停推进（穹顶隐藏即不采样） */
   setEnvironment(kind: 'ship' | 'world'): void {
+    gameLights.setOutdoor(kind === 'world');
     this.skyDome.setVisible(kind === 'world');
     if (kind === 'world') for (const s of this.cloudSolvers) s.reset();
   }

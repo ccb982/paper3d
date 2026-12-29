@@ -123,17 +123,19 @@ const art = {
   // 草皮。起伏草垫上有暗根、叶脉、成束亮叶和少量枯草。
   grass(){
     plate((x,y,u,v,a,b)=>{
-      const dry=smooth(.12,.72,a+.26*b);
-      return [a*.2+b*.17-.15*dry,dry*.82-.27+.17*b,.38*a+.17*b];
+      const sweep=wash(u,v,11,5,64), dry=smooth(.12,.72,a+.26*b);
+      return [a*.27+b*.11+.18*sweep+.06*dry,dry*.82-.27+.17*b,.38*a+.17*b];
     });
-    for(let i=0;i<690;i++){
-      const x=random(i,10)*N,y=random(i,11)*N, angle=-1.05+.67*sin(tau*x/N)+signed(i,19)*.7;
-      const dry=random(i,17)>.86, tone=.4*signed(i,12);
-      for(let j=0;j<7;j++){
-        const k=i*7+j,a=angle+signed(k,18)*.91,l=4+random(k,23)*12;
+    // 同一簇的叶片共用明暗和风向。缩小后仍有连贯的草丛轮廓。
+    for(let i=0;i<320;i++){
+      const x=random(i,10)*N,y=random(i,11)*N, angle=-1.05+.67*sin(tau*x/N)+signed(i,19)*.45;
+      const dye=random(i,17)>.86?.91:-.19,tone=.32*signed(i,12),size=11+random(i,13)*13;
+      stroke(x,y,x+cos(angle)*size,y+sin(angle)*size,8,tone-.16,dye,.16,.72,1.6,.46);
+      for(let j=0;j<6;j++){
+        const k=i*6+j,a=angle+(j-2.5)*.27+signed(k,18)*.14,l=size*(.48+.64*random(k,23));
         const px=x+cos(a)*l,py=y+sin(a)*l;
-        stroke(x,y,px,py,2.23,-.76,-.23,.09,.76,1);
-        stroke(x,y-.9,px,py-.9,1.64,tone+(j>3?.48:.01),dry?.93:-.25,.22,.93,1.33);
+        stroke(x,y,px,py,2.8,tone-.39,dye,.06,.64,1);
+        stroke(x,y-1.1,px,py-1.1,2.06,tone+.21+.21*signed(k,42),dye,.21,.91,1.33);
       }
     }
   },
@@ -397,7 +399,8 @@ function mipChain(base, name){
     if(structural && n>=8){
       const strength=smooth(4,24,n);
       const contrast=strength*min(.52,.19*Math.log2(N/n));
-      const edgeGain=['ice','brick','cement','wood','rock','pit'].includes(name)?.57:.32;
+      const edgeGain=['ice','brick','cement','wood','rock','pit'].includes(name)?.57:
+        ['grass','pebble'].includes(name)?.10:.32;
       const at=(x,y)=>avg[4*(wrap(y,n)*n+wrap(x,n))];
       for(let y=0;y<n;y++)for(let x=0;x<n;x++){
         const center=at(x,y), neighbors=(at(x-1,y)+at(x+1,y)+at(x,y-1)+at(x,y+1))*.25;

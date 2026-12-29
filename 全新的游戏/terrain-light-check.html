@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>地形光照 · 实景预览</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#f2f3ef;color:#283b38;font:14px system-ui,sans-serif}
+  main{max-width:1400px;margin:auto;padding:22px}
+  header,nav,footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  header,footer{justify-content:space-between}
+  h1{margin:0 0 4px;font:600 23px system-ui}
+  p,footer{color:#51645c;font-size:13px;margin:4px 0}
+  button,a,select{padding:7px 12px;border:1px solid #c5d0ca;background:#fafbf8;border-radius:6px;color:inherit;text-decoration:none;cursor:pointer;font:inherit}
+  button[aria-pressed=true],button:hover,a:hover{color:white;background:#376855;border-color:#376855}
+  article{margin:15px 0;border-radius:8px;overflow:hidden;background:#e0e6e1}
+  canvas{display:block;width:100%;aspect-ratio:16/9;touch-action:pan-y;cursor:grab}
+  canvas:active{cursor:grabbing}
+  #error{white-space:pre-line;color:#9d2d21}
+  @media(max-width:770px){main{padding:12px}nav{gap:5px}button,select,a{padding:6px 8px;font-size:13px}}
+</style>
+<main>
+<header>
+  <div><h1>地形光照</h1><p id="status">正在生成地形…</p></div>
+  <nav>
+    <select id="place" aria-label="地貌"><option value="gorge">裂谷长廊</option><option value="massif">雪线群峰</option><option value="ruins">断垣旧城</option><option value="mesa">双隘台地</option></select>
+    <button data-hour="6">清晨</button><button data-hour="12">正午</button><button data-hour="17.35">黄昏</button><button data-hour="22">夜间</button>
+    <button id="res" aria-pressed="false">半分辨率</button>
+    <a id="mode"></a><a id="samples">材质对照</a>
+  </nav>
+</header>
+<div id="error"></div><article></article>
+<footer><nav><button id="closer">拉近</button><button id="farther">拉远</button><span>左右拖动旋转 · 滚轮缩放</span></nav><span>仅展示地表与立面，使用地图原生几何和烘焙光照</span></footer>
+</main>
+<script type="module" src="./scripts/terrain-light-check.ts"></script>
+</html>

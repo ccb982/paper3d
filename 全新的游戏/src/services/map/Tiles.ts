@@ -265,7 +265,7 @@ export const TILE_WATER = new TileDef(
     depression: true,
     patches: false, // 河床无色阶斑块（自有鹅卵石纹理）
     borderLine: false, // 水底无内描边
-    material: { fnId: "pebble" }, // ★ 水底鹅卵石河床（2026-09-07：水体模块未开工，临时静态占位；开工后换回真实水面）
+    material: { fnId: "pebble" }, // 河床材质，水面由水体系统独立渲染
   },
   {
     // ★ 水底高程（2026-09-14 加深：-0.5 → -1.5）——水面恒 y=0，
@@ -284,7 +284,7 @@ export const TILE_SLOPE = new TileDef(
   "坡道（预留）",
   "ground",
   {
-      material: TILE_FLAT.visual.material,
+    material: TILE_FLAT.visual.material,
     jitter: TILE_FLAT.visual.jitter,
     depression: false,
   },
@@ -517,7 +517,7 @@ export const TILE_FLAT_SAND = new TileDef(
     // 底色继承浅砂
     jitter: { h: 0.003, s: 0.012, l: 0.022 }, // ★ 逐地块轻微 HSL 色偏（4m 地块粒度）
     depression: false,
-    borderLine: true, // ★ 地块交界黑线（0.85 强度；强化逐地块色差层次）
+    borderLine: true,
     material: {
       fnId: "sand",
       // ★ 条带装饰 = 沙土地块专属（斑马线式琥珀虚线段，20% 地块出现；shader slot15 门控）
@@ -539,7 +539,7 @@ export const TILE_PLATFORM_SAND = new TileDef(
     baseHsl: { h: 0.092, s: 0.177, l: 0.661 },
     jitter: { h: 0.003, s: 0.012, l: 0.022 }, // ★ 逐地块轻微 HSL 色偏（4m 地块粒度）
     depression: false,
-    borderLine: true, // ★ 地块交界黑线（0.85 强度；强化逐地块色差层次）
+    borderLine: true,
     // 地形生成器用该块表示峡谷沉积层。复用岩层结构，保留沙土色和细沙表面。
     material: { fnId: "rock", params: { strata: .24, streak: .10, cracks: .07, bump: .06, sandy: 1 } },
   },
@@ -557,7 +557,7 @@ export const TILE_CEMENT_PLATFORM = new TileDef(
     // 继承水泥材质的灰底，避免旧的深灰覆盖在废土调色后压黑浇筑缝。
     jitter: { h: 0.003, s: 0.012, l: 0.022 }, // ★ 逐地块轻微 HSL 色偏（4m 地块粒度）
     depression: false,
-    borderLine: true, // ★ 地块交界黑线（0.85 强度；强化逐地块色差层次）
+    borderLine: true,
     material: { fnId: "cement" }, // ★ 水泥材质（平滑灰面 + 少噪点）
   },
   TILE_PLATFORM.physics,

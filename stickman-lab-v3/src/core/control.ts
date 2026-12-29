@@ -176,6 +176,28 @@ export class ControlModule {
     (globalThis as { __SQC_FORCE_STAND?: unknown }).__SQC_FORCE_STAND = 1;
   }
 
+  /** Jump → stand handover through StandServo's built-in CoP/DCM capture. */
+  private handoverJumpToStand(): void {
+    const st0 = (globalThis as {
+      __SQC_STAGE0?: { feet?: Array<{ footX?: number; footZ?: number; fz?: number }> };
+    }).__SQC_STAGE0;
+    let snap: { copX: number; copZ: number; shareL?: number; shareR?: number } | null = null;
+    if (st0?.feet && st0.feet.length >= 2) {
+      const f0 = st0.feet[0]!, f1 = st0.feet[1]!;
+      const fzL = Math.max(0, Number(f0.fz ?? 0) || 0);
+      const fzR = Math.max(0, Number(f1.fz ?? 0) || 0);
+      const sum = fzL + fzR;
+      snap = {
+        copX: 0.5 * (Number(f0.footX ?? 0) + Number(f1.footX ?? 0)),
+        copZ: 0.5 * (Number(f0.footZ ?? 0) + Number(f1.footZ ?? 0)),
+        ...(sum > 1 ? { shareL: fzL / sum, shareR: fzR / sum } : {}),
+      };
+    }
+    this.restoreDefaultStand();
+    (globalThis as { __SQC_STAND_HANDOFF_MODE?: unknown }).__SQC_STAND_HANDOFF_MODE = 1;
+    this.standCommand.beginHandoff(snap, true);
+  }
+
   /** Return exactly to the page-load default standing state (new Stand pipeline). */
   private restoreDefaultStand(): void {
     const keepHandoffSupport = Number((globalThis as { __SQC_STAND_HANDOFF_MODE?: unknown }).__SQC_STAND_HANDOFF_MODE ?? 0) === 1;
@@ -445,7 +467,10 @@ export class ControlModule {
 
   step(dt: number): void {
     if ((globalThis as { __SQC_RISE_V2_DONE?: unknown }).__SQC_RISE_V2_DONE === 1) {
-      this.restoreDefaultStand();
+      const jumpDone = !!(globalThis as { __SQC_JUMP_STATE?: unknown }).__SQC_JUMP_STATE
+        || (globalThis as { __SQC_JUMP_ACTIVE?: unknown }).__SQC_JUMP_ACTIVE === 1;
+      if (jumpDone) this.handoverJumpToStand();
+      else this.restoreDefaultStand();
     }
     // C handover: consume the pending stand request at the start of the *next*
     // control step, after the last rise physical step receipt is complete, and

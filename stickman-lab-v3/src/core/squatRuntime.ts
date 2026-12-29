@@ -260,6 +260,38 @@ export class SquatRuntime {
     };
     const pL = footBody('l');
     const pR = footBody('r');
+    if (String(env.SQC_PRE_SQUAT_SPACING_ONLY ?? '0') === '1') {
+      const spW = Math.max(0.20, Math.min(0.44, num('SQC_PRE_SQUAT_WIDTH', 0.32)));
+      const spTol = Math.max(0.008, num('SQC_PRE_SQUAT_TOL', 0.02));
+      const stF = readSquatStanceFrame(w);
+      const latX = -stF.fwdZ, latZ = stF.fwdX;
+      const curL = (pL.x - comBuf[0]!) * latX + (pL.z - comBuf[2]!) * latZ;
+      const curR = (pR.x - comBuf[0]!) * latX + (pR.z - comBuf[2]!) * latZ;
+      const dL = spW * 0.5 - curL;
+      const dR = -spW * 0.5 - curR;
+      const absL = Math.abs(dL), absR = Math.abs(dR);
+      if (absL <= spTol && absR <= spTol) return [];
+      const need: Array<'l' | 'r'> = [];
+      if (absL > spTol) need.push('l');
+      if (absR > spTol) need.push('r');
+      if (need.length === 2) need.sort(() => (fL.fz <= fR.fz ? -1 : 1));
+      const steps: Array<{ support: 'l' | 'r'; swing: 'l' | 'r'; plan: StepPlan }> = [];
+      for (const swing of need) {
+        const delta = swing === 'l' ? dL : dR;
+        const base = swing === 'l' ? pL : pR;
+        const support: 'l' | 'r' = swing === 'l' ? 'r' : 'l';
+        const clearance = Math.max(0.010, Math.min(0.028, 0.010 + 0.25 * Math.abs(delta)));
+        steps.push({
+          support, swing,
+          plan: {
+            side: swing, kind: 'align', forward: 0, lateral: 0, yaw: 0,
+            targetX: base.x + latX * delta, targetZ: base.z + latZ * delta,
+            clearance, maxFeedback: 0.02,
+          },
+        });
+      }
+      return steps;
+    }
     const footYaw = (side: 'l' | 'r'): number => {
       const bi = w.body.indexByKey.get(`foot_${side}`);
       if (bi === undefined) return 0;

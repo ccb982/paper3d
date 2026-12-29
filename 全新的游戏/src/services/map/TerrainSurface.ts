@@ -85,9 +85,18 @@ export const TERRAIN_SURFACE_GLSL = /* glsl */ `
     bool water=fn==${materialFnIndex('water')};
     vec2 p=w;
     if(water) p+=vec2(.28,.17)*uTime;
-    // 自然地表只做缓慢的世界空间偏移，避免整个山坡重复规则的石缝网格。
+    // 草丛、苔斑和积水的轮廓很容易暴露重复周期。用同一对缓慢偏移打散它们，
+    // 岩层与沙脊则维持走向。J 同步变换纹理足迹和坡度，避免压缩区域闪点。
+    mat2 J=mat2(1.);
     if(fn!=${materialFnIndex('brick')} && fn!=${materialFnIndex('wood')} && fn!=${materialFnIndex('cement')} && fn!=${materialFnIndex('pit')}){
-      p+=.31*sin(vec2(.42*w.y+.16*w.x,.37*w.x-.19*w.y));
+      bool organic=fn==${materialFnIndex('grass')} || fn==${materialFnIndex('mud')} || fn==${materialFnIndex('moss')};
+      float amp=organic?1.03:.31;
+      const mat2 bend=mat2(.16,.37,.42,-.19);
+      vec2 phase=bend*w, rate=amp*cos(phase);
+      p+=amp*sin(phase);
+      J+=mat2(rate.x,0.,0.,rate.y)*bend;
+      dx=J*dx;
+      dy=J*dy;
     }
     vec4 a=readSurface(p*style.x,float(fn),dx*style.x,dy*style.x);
     float relief=(1.-smoothstep(${range(SURFACE_LOD.relief)},distCam))*(1.-smoothstep(.064,.27,foot));
@@ -105,7 +114,7 @@ export const TERRAIN_SURFACE_GLSL = /* glsl */ `
       a.r+=micro.r*.49*closeUp;
       a.ba+=micro.ba*.42*closeUp;
     }
-    s.slope=a.ba*style.w*relief*.84;
+    s.slope=(a.ba*J)*style.w*relief*.84;
     // 中远景保留图案，降低材质内部的对比度，避免和角色、道路、警示标记争抢视线。
     float strength=mix(.61,.79,relief);
     s.lch=vec3(a.r*style.z*strength, a.g*matDye(id)*.72)*structure;

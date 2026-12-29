@@ -9,6 +9,7 @@
 // ============================================================
 
 import * as THREE from 'three';
+import { EXPLORE_FOG } from './services/visibility';
 import { formatVramLine } from './services/debug/VramHud';
 import { GpuFrameTimer } from './services/debug/GpuFrameTimer';
 import { walkGeometryBytes, walkGeometryStats, walkTextureStats, type GeoStats, type TexStats } from './services/debug/VramMeter';
@@ -436,7 +437,7 @@ async function boot() {
   const sceneLocal = new THREE.Scene();
   scene = sceneLocal;
   // ★ 雾：远处融进背景色，遮 chunk 加载边缘 + 大气氛围（舰船内部距离小，不受影响）
-  sceneLocal.fog = new THREE.Fog(0xcccccc, 80, 200);
+  sceneLocal.fog = new THREE.Fog(0xcccccc, EXPLORE_FOG.near, EXPLORE_FOG.far);
   // ★ 光照词汇表：半球光(天/地双色) + 太阳平行光（实体影子走 SilhouetteShadow 解析剪影，不用 shadow map）
   // （实时阴影管线已移除：全项目无 castShadow 者，shadow map 是纯空转开销——2026-08-26 清理）
   renderManager.setup(sceneLocal, rendererLocal);

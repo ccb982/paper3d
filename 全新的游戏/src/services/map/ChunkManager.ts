@@ -47,6 +47,7 @@ import { makeSharedFineMesh,updateSharedFineMesh,equalFineMembership,type Shared
 import { collectPrewarmed, COARSE_CHUNK_FLAG } from './CoarsePrewarm';
 import { TerrainMaterial, clearWallMaterialRegistry } from './TerrainMaterial';
 import { buildTileRenderConfig } from './TileRenderConfig';
+import { EXPLORE_FOG } from '../visibility';
 import { tileById } from './Tiles';
 import { groupByKey, type GroupPalette } from './TileGroups';
 import { circleCells, PATCH_LEVEL_WIDTH, POS_Y_OFF, POS_Y_SPAN, COARSE_CELL, quantizePositions, type FaceGeometry, type SharedFineGeometry } from './FaceBuild';
@@ -978,14 +979,14 @@ export class ChunkManager {
   }
 
   /** ★ 雾距两档 —— 只动 near/far，颜色归昼夜系统（main.ts 的 horizon 插值）。
-   *  · 探索/落地 = 80/200：与 main.ts 的基准一致，覆盖 ±4 环粗块（240m 可见环）；
+   *  · 探索/落地与 main.ts 共用 EXPLORE_FOG，覆盖 ±4 环粗块（240m 可见环）；
    *  · 航行     = 120/360：粗块**可见**环是 ±6 格（最远 chunk 边缘 ≈402m），
    *    far 取 360 让"收边"落在雾里 —— 既看得远，又不会露出地形边界（空洞感）。
    *  ⚠️ 改 far 必须同时看 `COARSE_VISIBLE_RADIUS_FLIGHT`：far 超过可见环 = 看到断崖。
    *  ⚠️ 不改 `LIGHT_VISIBLE_DIST`（170m）：那是地形材质的昼夜 uniform 更新距离，
    *     航行期地形走粗块（MeshBasic 顶点色）不吃它；探索期雾没变，因此无需联动。 */
-  private static readonly FOG_EXPLORE_NEAR = MOBILE_RUNTIME ? 28 : 36;
-  private static readonly FOG_EXPLORE_FAR = MOBILE_RUNTIME ? 150 : 200;
+  private static readonly FOG_EXPLORE_NEAR = EXPLORE_FOG.near;
+  private static readonly FOG_EXPLORE_FAR = EXPLORE_FOG.far;
   private static readonly FOG_FLIGHT_NEAR = MOBILE_RUNTIME ? 100 : 120;
   private static readonly FOG_FLIGHT_FAR = MOBILE_RUNTIME ? 280 : 360;
 

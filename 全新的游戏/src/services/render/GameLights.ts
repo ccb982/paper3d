@@ -15,9 +15,12 @@
 import * as THREE from 'three';
 
 export const LIGHT_TUNING = {
-  hemiSky: 0xc6d7e7,        // 与露天地面的冷色天光协调
-  hemiGround: 0xb9ac94,     // 浅砂与岩地的反照色
-  hemiIntensity: 0.92,
+  hemiSky: 0x9db8e8,
+  hemiGround: 0x8a7455,
+  hemiIntensity: 0.85,
+  outdoorSky: 0xc6d7e7,
+  outdoorGround: 0xb9ac94,
+  outdoorIntensity: 0.92,
   sunColor: 0xfff2dd,       // 基准阳光色（实际每帧被 SunCycle 色温调制）
   sunIntensity: 1.6,
   /** 太阳距离（follow 时 = 目标 + SunCycle.dir × 此值）→ 决定剪影影子方向与长度 */
@@ -29,6 +32,12 @@ export const LIGHT_TUNING = {
 };
 
 class GameLights {
+  private outdoor = false;
+  setOutdoor(value: boolean): void {
+    this.outdoor = value;
+    this.hemisphere?.color.setHex(value ? LIGHT_TUNING.outdoorSky : LIGHT_TUNING.hemiSky);
+    this.hemisphere?.groundColor.setHex(value ? LIGHT_TUNING.outdoorGround : LIGHT_TUNING.hemiGround);
+  }
   private hemisphere: THREE.HemisphereLight | null = null;
   private sun: THREE.DirectionalLight | null = null;
   private moon: THREE.DirectionalLight | null = null;
@@ -45,6 +54,7 @@ class GameLights {
       LIGHT_TUNING.hemiSky, LIGHT_TUNING.hemiGround, LIGHT_TUNING.hemiIntensity,
     );
     scene.add(this.hemisphere);
+    this.setOutdoor(this.outdoor);
 
     this.sun = new THREE.DirectionalLight(LIGHT_TUNING.sunColor, LIGHT_TUNING.sunIntensity);
     // 初始占位方向（follow 每帧由 RenderManager 用 SunCycle 状态覆盖）
@@ -78,7 +88,8 @@ class GameLights {
     this.sun.color.setHex(sun.color);
     this.sun.intensity = LIGHT_TUNING.sunIntensity * sun.intensityScale;
     if (this.hemisphere) {
-      this.hemisphere.intensity = LIGHT_TUNING.hemiIntensity * (0.55 + 0.45 * sun.daylight);
+      const intensity = this.outdoor ? LIGHT_TUNING.outdoorIntensity : LIGHT_TUNING.hemiIntensity;
+      this.hemisphere.intensity = intensity * (0.55 + 0.45 * sun.daylight);
     }
 
     // ---- 月光（独立于太阳；有月亮数据才更新） ----

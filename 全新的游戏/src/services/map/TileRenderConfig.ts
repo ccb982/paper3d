@@ -22,24 +22,20 @@ export function buildTileRenderConfig(
   const fn = new Int32Array(MATERIAL_SLOTS).fill(-1);
   const lodEmissive = new Float32Array(MATERIAL_SLOTS);
 
-   for (let id = 0; id < MATERIAL_SLOTS; id++) {
-     const td = lookup(id);
-     const look = resolveTileLook(td); // ★ 两级解析：一级底色（基底）+ 二级细节材质
-     const mat = look.mat;
-      // ★ 无材质地块：基色由 albedo 纹理承载，uMatBaseLCH 必须置白（OKLab 白 = L1,C0,H0），
-      //   否则 base=LCH 解码 × alb(已含完整基色) 会把颜色平方 → 坑/水/冰发黑
-      // ★ 有材质地块：uMatBaseLCH = 组调色板(融合原 RegionTheme)调制后的材质一级底色，
-      //   着色器 oklchShade = LCH + 二级细节逐像素偏移 + 每地块抖动
-      //   （2026-08-31：旧实现直接喂 sRGB 值到 linear 管线 = srgb/linear bug；现整链路 OKLab）
-      const tintHsl = mat
-        ? applyGroupTintHsl(look.baseHsl, palette, td.isDepression ? SEMANTIC_THEME_MIX : 1)
-        : look.baseHsl;
-      const lch = mat
-        ? srgbHslToOklch(tintHsl.h, tintHsl.s, tintHsl.l)
-        : { L: 1, C: 0, H: 0 };   // OKLab 白
-     base[id * 4] = lch.L;
-     base[id * 4 + 1] = lch.C;
-     base[id * 4 + 2] = lch.H;
+  for (let id = 0; id < MATERIAL_SLOTS; id++) {
+    const td = lookup(id);
+    const look = resolveTileLook(td);
+    const mat = look.mat;
+    // 无材质时由 albedo 提供完整颜色，基色必须为白，避免重复相乘。
+    const tintHsl = mat
+      ? applyGroupTintHsl(look.baseHsl, palette, td.isDepression ? SEMANTIC_THEME_MIX : 1)
+      : look.baseHsl;
+    const lch = mat
+      ? srgbHslToOklch(tintHsl.h, tintHsl.s, tintHsl.l)
+      : { L: 1, C: 0, H: 0 };
+    base[id * 4] = lch.L;
+    base[id * 4 + 1] = lch.C;
+    base[id * 4 + 2] = lch.H;
     base[id * 4 + 3] = mat?.detail.surface.roughness ?? 0.9;
     // ★ 逐地块抖动幅度：GPU 化（原 albedo 侧 CPU 抖动移除）→ uMatJitter[id].xyz
     const j = td.visual.jitter ?? { h: 0, s: 0, l: 0 };
@@ -64,11 +60,12 @@ export function buildTileRenderConfig(
       const merged = look.params;
       fn[id] = materialFnIndex(mat.fnId);
       lodEmissive[id] = mat.detail.lodEmissive ?? 0;
-      writeSurfaceStyle(params, id * 16, mat.fnId, merged);
       let i = 0;
       for (const k of Object.keys(mat.detail.params)) {
+        if (i === 8) throw Error('材质模板参数超过预留的 8 个槽位 ' + mat.fnId);
         params[id * 16 + i++] = merged[k] ?? mat.detail.params[k];
       }
+      writeSurfaceStyle(params, id * 16, mat.fnId, merged);
       // ★ 通用装饰槽（slot 15）：条带装饰强度——全材质统一索引（模板无需声明），
       //   地块 material.params 加 { stripes: 0.6 } 即启用，0/缺省 = 关
       params[id * 16 + 15] = merged.stripes ?? 0;
