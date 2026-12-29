@@ -19,9 +19,10 @@ const glyphs: Record<string, string> = {
   advanced_sync: 'M16 2 28 16 16 30 4 16Z M16 7 24 16 16 25 8 16Z M16 11V21 M11 16H21',
   tanks: 'M4 28H21 M6 28V6Q6 4 8 4H17Q19 4 19 6V28 M9 8H16V14H9Z M19 17H22V23C22 27 28 27 28 23V11L24 7 M24 8V13H28 M9 22H15',
 };
-const rootGlyph:Record<string,string>={drone_workshop:'field_workshop',training_lab:'assembly'};
+const rootGlyph:Record<string,string>={research_l1:'foundry',research_l2:'assembly',research_l3:'field_workshop',research_l4:'foundry',research_l5:'advanced_sync',drone_workshop:'field_workshop',training_lab:'assembly'};
 const nodeGlyph = (id:string):string => {
   if (glyphs[id]) return glyphs[id];
+  if(rootGlyph[id])return glyphs[rootGlyph[id]];
   const n=SHIP_TECH.find(n=>n.id===id);
   return n?.requires ? nodeGlyph(n.requires) : glyphs[rootGlyph[id]]??glyphs.keel;
 };
@@ -147,7 +148,7 @@ export class ShipTechOverlay {
       button.dataset.tech = node.id;
       button.title=node.name;
       button.style.cssText = `left:${x}%;top:${y}%;width:${84 / columns.length}%;height:${84 / rows}%`;
-      button.innerHTML = `<div class="st-node-head"><span>LV.${String(i+1).padStart(2,"0")}</span><span class="st-node-state"></span></div><div class="st-node-core">${icon(node.id)}<b>${node.name}</b></div><small></small>`;
+      button.innerHTML = `<div class="st-node-head"><span>${this.branch==='制造研发'?'L'+(i+1):'LV.'+String(i+1).padStart(2,"0")}</span><span class="st-node-state"></span></div><div class="st-node-core">${icon(node.id)}<b>${node.name}</b></div><small></small>`;
       button.onclick = () => this.select(node);
       this.buttons.set(node.id, button);
       nav.append(button);
@@ -164,7 +165,7 @@ export class ShipTechOverlay {
     this.root.querySelector('.st-counts')!.innerHTML = `<div class="st-ledger"><span>武器配额 / WEAPON</span><b>${this.tech.weapon}</b></div>
       <div class="st-ledger"><span>功能配额 / UTILITY</span><b>${this.tech.balance}</b></div>
       <div class="st-ledger st-progress"><span>维修节点 / RELAY</span><b>${this.tech.relays}</b></div>`;
-    this.root.querySelector('.st-ship span')!.textContent = this.branch+' · '+count+'/'+nodes.length;
+    this.root.querySelector('.st-ship span')!.textContent = this.branch+' · '+count+'/'+nodes.length+(this.branch==='制造研发'?'　·　L0 默认解锁':'');
     for (const n of nodes) {
       const button = this.buttons.get(n.id)!;
       const info = this.tech.inspect(n);
@@ -234,7 +235,7 @@ export class ShipTechOverlay {
       <p>${node.description}</p>
       <div class="st-line">改装效果</div>
       ${benefits.map(v=>`<div class="st-benefit">${v[0]}<strong>${v[1]}</strong></div>`).join('')}
-      <div class="st-recipes"></div>
+      <div class="st-recipes"></div>${node.branch==='制造研发'&&!unlocks.length?'<div class="st-line">本级道具待设计</div>':''}
       <div class="st-line">${installed ? '已投入材料' : '改装材料'}<small>${installed ? '已结算' : '持有 / 需要'}</small></div>
       <div class="st-costs"></div>
     </div><div class="st-action"><div class="st-status" role="status"></div><button class="st-install"></button></div>`;

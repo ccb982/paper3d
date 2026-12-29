@@ -17,16 +17,16 @@ const id='monster_cat',s=createNewSession(123);
 globalThis.localStorage={getItem:()=>null,setItem:()=>{}};
 const items=new ItemManager(s,{baseAvailable:true}),tech=new ShipTech(s,items),craft=new CraftingManager(s,items,()=>true);
 assert.equal(items.getArchetype(id).name,'魔爪小猫');
-s.ship.techTree.push('training_lab','stimulant_lab');
-for(const mat of ['sugar','berry','herb','iron_grain','ketone','device'])items.addItem('ship',mat,100);
+s.ship.techTree.push('research_l1','research_l2');
+for(const mat of ['sugar','berry','herb','iron_grain','ketone','device','polyester'])items.addItem('ship',mat,100);
 for(let i=0;i<29;i++)connectRelay(s,'0,'+i,()=>true);
-assert.equal(tech.inspect(SHIP_TECH.find(n=>n.id==='medical_mid')).relayLocked,true);
+assert.equal(tech.inspect(SHIP_TECH.find(n=>n.id==='research_l3')).relayLocked,true);
 assert.ok(craft.inspect(id).locked);
-s.ship.techTree.push('medical_mid'); // old save or reward must not bypass standalone threshold
+s.ship.techTree.push('research_l3'); // old save or reward must not bypass standalone threshold
 assert.ok(craft.inspect(id).locked);assert.equal(craft.printPermit(id).limit,0);
 s.ship.techTree.pop();
 connectRelay(s,'0,29',()=>true);
-assert.equal(tech.install('medical_mid').ok,true);
+assert.equal(tech.install('research_l3').ok,true);
 s.production.weapon=4;
 assert.equal(craft.inspect(id).locked,false);
 assert.equal(craft.craft(id,'ship','player',4),true);assert.equal(s.production.weapon,0);

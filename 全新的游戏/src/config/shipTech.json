@@ -1,13 +1,16 @@
 {
   "utilityPerDay": 2,
-  "relayThresholdsByTier": [0, 10, 30, 50],
+  "relayThresholdsByTier": [0, 10, 30, 50, 50],
   "allySupportBase": {"radius": 35, "bonus": 0.75, "coreFraction": 0.7, "health": 0.25, "defense": 0.25, "tempo": 0.25, "recovery": 0.25, "critical": 0.25, "avoidance": 0.25},
+  "researchBranch": "制造研发",
+  "legacyResearchTier": {"foundry": 1, "drone_workshop": 1, "assembly": 2, "field_workshop": 2, "equipment_mid": 3, "training_lab": 3, "stimulant_lab": 3, "medical_mid": 3, "foundry_mid": 3, "precision_foundry": 4, "advanced_sync": 5},
+  "defaultRecipes": ["sugar", "tumu_laojie", "gummy_honey_candy", "frostnova_spicy_candy"],
   "allySupportGrowth": {
     "舰体防护": {"health": 0.05, "defense": 0.05},
     "航行补给": {"radius": 4, "tempo": 0.05, "avoidance": 0.05},
-    "制造研发": {"bonus": 0.10, "critical": 0.05},
+    "制造研发": {"bonus": 0.1, "critical": 0.05},
     "生物培养": {"health": 0.04, "recovery": 0.12},
-    "舰船增伤": {"bonus": 0.10, "radius": 2}
+    "舰船增伤": {"bonus": 0.1, "radius": 2}
   },
   "nodes": [
     {
@@ -107,28 +110,58 @@
       "effect": {"fuelMax": 30}, "recipes": []
     },
     {
+      "id": "research_l1", "name": "基础道具研发", "branch": "制造研发", "requires": null,
+      "description": "解锁可露希尔的无人机和小火龙的残焰。",
+      "cost": [{"itemId": "wood", "count": 6}, {"itemId": "raw_rock", "count": 8}],
+      "effect": {"utility": true}, "recipes": ["kaltsit_drone", "ifrit_residual_flame"]
+    },
+    {
+      "id": "research_l2", "name": "战地道具研发", "branch": "制造研发", "requires": "research_l1",
+      "description": "解锁吹风机和逻各斯的圆凳。",
+      "cost": [{"itemId": "iron_grain", "count": 12}, {"itemId": "device", "count": 3}, {"itemId": "ketone", "count": 2}],
+      "effect": {}, "recipes": ["hair_dryer", "yuandeng"]
+    },
+    {
+      "id": "research_l3", "name": "进阶道具研发", "branch": "制造研发", "requires": "research_l2",
+      "description": "解锁洗衣机、黍姐的XX、鱼生萌萌香与魔爪小猫。",
+      "cost": [{"itemId": "iron_grain", "count": 80}, {"itemId": "device", "count": 15}, {"itemId": "ketone", "count": 25}, {"itemId": "polyester", "count": 15}],
+      "effect": {}, "recipes": ["washing_machine", "shu_jie_xx", "yusheng_mengmengxiang", "monster_cat"]
+    },
+    {
+      "id": "research_l4", "name": "高级道具研发", "branch": "制造研发", "requires": "research_l3",
+      "description": "L4配方尚未开放，预留后续高级道具。",
+      "cost": [{"itemId": "iron_grain", "count": 40}, {"itemId": "device", "count": 9}, {"itemId": "ketone", "count": 10}],
+      "effect": {"utility": 1}, "recipes": []
+    },
+    {
+      "id": "research_l5", "name": "终极道具研发", "branch": "制造研发", "requires": "research_l4",
+      "description": "L5配方尚未开放，预留后续终极道具。",
+      "cost": [{"itemId": "iron_grain", "count": 80}, {"itemId": "device", "count": 15}, {"itemId": "ketone", "count": 25}, {"itemId": "polyester", "count": 15}],
+      "effect": {"utility": 1, "allyScaling": true}, "recipes": []
+    },
+    {
       "id": "foundry", "name": "工程预制舱", "branch": "制造研发", "requires": null,
       "description": "加装双侧预制舱，解锁小火龙的残焰。安装时获得首批功能配额。",
       "cost": [{"itemId": "wood", "count": 6}, {"itemId": "raw_rock", "count": 8}],
-      "effect": {"utility": true}, "recipes": ["ifrit_residual_flame"]
+      "effect": {"utility": true}, "recipes": [], "retired": true
     },
     {
       "id": "assembly", "name": "精密装配线", "branch": "制造研发", "requires": "foundry",
       "description": "在舰岛上方架设精密校准台，可在加工台制造高速载具。",
       "cost": [{"itemId": "iron_grain", "count": 12}, {"itemId": "device", "count": 3}, {"itemId": "ketone", "count": 2}],
-      "effect": {}, "recipes": ["yuandeng"]
+      "effect": {}, "recipes": [], "retired": true
     },
     {
       "id": "foundry_mid", "name": "校准预制线", "branch": "制造研发", "requires": "assembly",
       "description": "每日增加1点功能配额。",
       "cost": [{"itemId": "iron_grain", "count": 40}, {"itemId": "device", "count": 9}, {"itemId": "ketone", "count": 10}],
-      "effect": {"utility": 1}, "recipes": []
+      "effect": {"utility": 1}, "recipes": [], "retired": true
     },
     {
       "id": "precision_foundry", "name": "联合预制线", "branch": "制造研发", "requires": "foundry_mid",
       "description": "每日再增加1点功能配额，不增加武器配额。",
       "cost": [{"itemId": "iron_grain", "count": 40}, {"itemId": "device", "count": 9}, {"itemId": "ketone", "count": 10}],
-      "effect": {"utility": 1}, "recipes": []
+      "effect": {"utility": 1}, "recipes": [], "retired": true
     },
     {
       "id": "support_link", "name": "协同支援网", "branch": "舰船增伤", "requires": null,
@@ -158,43 +191,43 @@
       "id": "drone_workshop", "name": "随行器材研发", "branch": "制造研发", "requires": null,
       "description": "解锁可露希尔的无人机。普通友军始终使用固定攻击档。",
       "cost": [{"itemId": "iron_grain", "count": 20}, {"itemId": "device", "count": 2}, {"itemId": "polyester", "count": 3}],
-      "effect": {}, "recipes": ["kaltsit_drone"]
+      "effect": {}, "recipes": [], "retired": true
     },
     {
       "id": "field_workshop", "name": "战地器材舱", "branch": "制造研发", "requires": "drone_workshop",
       "description": "解锁吹风机；普通形态使用固定伤害。",
       "cost": [{"itemId": "raw_rock", "count": 80}, {"itemId": "iron_grain", "count": 50}, {"itemId": "device", "count": 10}],
-      "effect": {}, "recipes": ["hair_dryer"]
+      "effect": {}, "recipes": [], "retired": true
     },
     {
       "id": "equipment_mid", "name": "复合器材研发", "branch": "制造研发", "requires": "field_workshop",
       "description": "解锁洗衣机；合体比例伤害仍须终阶。",
       "cost": [{"itemId": "iron_grain", "count": 80}, {"itemId": "device", "count": 15}, {"itemId": "ketone", "count": 25}, {"itemId": "polyester", "count": 15}],
-      "effect": {}, "recipes": ["washing_machine"]
+      "effect": {}, "recipes": [], "retired": true
     },
     {
       "id": "advanced_sync", "name": "终末共鸣", "branch": "制造研发", "requires": "equipment_mid",
       "description": "仅合体提丰·莱伊开放后期玩家攻击力比例伤害，与舰船增伤路线独立。",
       "cost": [{"itemId": "iron_grain", "count": 80}, {"itemId": "device", "count": 15}, {"itemId": "ketone", "count": 25}, {"itemId": "polyester", "count": 15}],
-      "effect": {"allyScaling": true}, "recipes": []
+      "effect": {"allyScaling": true}, "recipes": [], "retired": true
     },
     {
       "id": "training_lab", "name": "生物培养舱", "branch": "生物培养", "requires": null,
-      "description": "解锁友军治疗装备黍姐的XX；基础糖果无需本科技。",
+      "description": "改善舰船生物培养条件，提高友军生命和持续恢复的属性继承。",
       "cost": [{"itemId": "wood", "count": 18}, {"itemId": "raw_rock", "count": 20}, {"itemId": "device", "count": 2}],
-      "effect": {}, "recipes": ["shu_jie_xx"]
+      "effect": {}, "recipes": []
     },
     {
       "id": "stimulant_lab", "name": "活性培养", "branch": "生物培养", "requires": "training_lab",
-      "description": "解锁友军减伤装备鱼生萌萌香；基础糖果无需本科技。",
+      "description": "优化生物培养控制，提高友军生命和持续恢复的属性继承。",
       "cost": [{"itemId": "iron_grain", "count": 30}, {"itemId": "ketone", "count": 12}, {"itemId": "polyester", "count": 6}],
-      "effect": {}, "recipes": ["yusheng_mengmengxiang"]
+      "effect": {}, "recipes": []
     },
     {
       "id": "medical_mid", "name": "培养增容", "branch": "生物培养", "requires": "stimulant_lab",
-      "description": "每日增加1点功能配额，并解锁魔爪小猫。",
+      "description": "每日功能配额增加1点，并提高友军恢复支援。",
       "cost": [{"itemId": "iron_grain", "count": 35}, {"itemId": "ketone", "count": 15}, {"itemId": "device", "count": 5}],
-      "effect": {"utility": 1}, "recipes": ["monster_cat"]
+      "effect": {"utility": 1}, "recipes": []
     },
     {
       "id": "medical_workshop", "name": "综合培养线", "branch": "生物培养", "requires": "medical_mid",

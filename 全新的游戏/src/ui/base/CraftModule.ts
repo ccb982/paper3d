@@ -161,7 +161,7 @@ export class CraftModule {
 
     const name = document.createElement('div');
     name.textContent = this.recipe.name;
-    name.title = this.recipe.name;
+    name.title = 'L'+this.deps.craftingManager.researchLevel(this.id)+' · '+this.recipe.name;
     // ★ 名字区与输出图标同宽（原模板只有 6.5% 宽，「可露希尔的无人机」会被截断）
     name.style.cssText = [
       'position:absolute',
@@ -230,11 +230,11 @@ export class CraftModule {
   /** 重查各材料拥有量（跨所有背包层）并标色 */
   refresh(): void {
     const info = this.deps.craftingManager.inspect(this.id);
-    this.badge.textContent = info.locked ? info.reasons[0] : info.perBatch ? info.label + ' ×' + info.perBatch : '';
+    this.badge.textContent = 'L'+info.researchLevel+(info.locked?' · 未解锁':info.perBatch?' · '+info.label+' ×'+info.perBatch:'');
     this.badge.hidden = !this.badge.textContent;
     this.badge.style.color = info.locked ? '#ffce87' : info.perBatch > info.balance ? '#ff9886' : '#9af1df';
     if (this.btn) {
-      this.btn.title = [this.recipe.name, ...info.reasons].join(' · ');
+      this.btn.title = ['L'+info.researchLevel, this.recipe.name, ...info.reasons].join(' · ');
       this.btn.style.filter = info.locked ? 'saturate(.5)' : '';
     }
     for (const m of this.materialEls) {

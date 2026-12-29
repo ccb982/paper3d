@@ -23,7 +23,7 @@ export interface ItemInstance {
 export type InventoryGrid = (ItemInstance | null)[][];
 
 /** ★ 出击槽池规格：12 格通用混用池（2 行 × 6 列展示；友军/装备任意混放，一格一个物品） */
-export const SHIP_TECH_VERSION = 3;
+export const SHIP_TECH_VERSION = 4;
 export const SLOT_COUNT = 12;
 export const SLOT_ROWS = 2;
 export const SLOT_COLS = 6;

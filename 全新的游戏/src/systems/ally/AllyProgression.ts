@@ -11,17 +11,23 @@ export interface AllySupport {radius:number;bonus:number;coreFraction:number;hea
 export type AllyAuraFlat=Partial<Record<EffectStatKey,number>>;
 type Point={x:number;z:number};
 const damageProfiles:Readonly<Record<string,AllyDamageProfile>>=config.profiles;
-const nodes=new Map(shipConfig.nodes.map(n=>[n.id,n.branch]));
+const nodes=new Map(shipConfig.nodes.map(n=>[n.id,n]));
 const growth:Readonly<Record<string,Partial<AllySupport>>>=shipConfig.allySupportGrowth;
 export function allyDamageProfile(id:string):AllyDamageProfile {
   return Object.prototype.hasOwnProperty.call(damageProfiles,id)?damageProfiles[id]:config.default;
 }
 export function shipAllySupport(installed:readonly string[]):AllySupport {
   const result={...shipConfig.allySupportBase};
+  const apply=(branch:string,count=1)=>{
+    const step=growth[branch]; if(step)for(const key of Object.keys(step) as (keyof AllySupport)[])result[key]+=(step[key]??0)*count;
+  };
+  let legacy=0,active=0;
   for(const id of new Set(installed)){
-    const step=growth[nodes.get(id)??''];
-    if(step)for(const key of Object.keys(step) as (keyof AllySupport)[])result[key]+=step[key]??0;
+    const node=nodes.get(id);if(!node)continue;
+    if(node.branch===shipConfig.researchBranch){if('retired' in node&&node.retired)legacy++;else active++;continue;}
+    apply(node.branch);
   }
+  apply(shipConfig.researchBranch,Math.max(legacy,active));
   return result;
 }
 /** Support tests the ALLY position, not the target/player/camera. All sources
@@ -64,7 +70,7 @@ export function resolveAllyAura(s:AllySupport,strength:number,player:FinalStats,
 export function resolveAllyDamage(id:string, ownerAttack:number, installed:readonly string[],
   from:Point, ship:Point|null, support=shipAllySupport(installed),relays:readonly Point[]=[]):number {
   const p=allyDamageProfile(id);
-  const base=p.scaling&&installed.includes(p.scaling.requires)
+  const base=p.scaling&&(installed.includes(p.scaling.requires)||(p.scaling.requires==='advanced_sync'&&installed.includes('research_l5')))
     ? Math.max(p.damage, Math.max(0,Number.isFinite(ownerAttack)?ownerAttack:0)*p.scaling.ratio)
     : p.damage;
   return Math.max(1,Math.round(base+nonnegative(ownerAttack)*support.bonus*allySupportStrength(support,from,ship,relays)));

@@ -8,6 +8,7 @@ import type { GameSession, InventoryGrid } from './Session';
 import { initialProduction } from './Production';
 import { AMMO_SLOT_COUNT, SHIP_TECH_VERSION } from './Session';
 import { RELIC_ITEM_CONFIG } from '../config/relics';
+import shipTechConfig from '../config/shipTech.json';
 
 const STORAGE_KEY = 'arknights_rogue_save';
 
@@ -93,11 +94,19 @@ export const SaveSystem = {
         session.ship.techTree=[...t];
         session.ship.techTreeVersion=2;
       }
-      if((session.ship.techTreeVersion??0)<SHIP_TECH_VERSION){
+      if((session.ship.techTreeVersion??0)<3){
         // Previous final-tier purchases already paid for the split effect.
         const t=new Set(session.ship.techTree);
         const split:Record<string,string>={keel3:"keel_mid",shield2:"shield_mid",cargo3:"cargo_mid",tanks3:"tanks_mid",precision_foundry:"foundry_mid",support_network:"support_mid",advanced_sync:"equipment_mid",medical_workshop:"medical_mid",field_workshop:"equipment_mid"};
         for(const [old,mid] of Object.entries(split))if(t.has(old))t.add(mid);
+        session.ship.techTree=[...t];session.ship.techTreeVersion=3;
+      }
+      if((session.ship.techTreeVersion??0)<SHIP_TECH_VERSION){
+        // Preserve paid crafting permissions, without replaying material payments or daily issuance.
+        const t=new Set(session.ship.techTree);
+        let tier=0;
+        for(const [id,level] of Object.entries(shipTechConfig.legacyResearchTier))if(t.has(id))tier=Math.max(tier,level);
+        for(let k=1;k<=tier;k++)t.add('research_l'+k);
         session.ship.techTree=[...t];session.ship.techTreeVersion=SHIP_TECH_VERSION;
       }
     }

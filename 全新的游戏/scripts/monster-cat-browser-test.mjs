@@ -18,14 +18,14 @@ try {
   if(!icon)throw Error('No registered FTX icon');
   for(const id of ['sugar','berry','herb','iron_grain','ketone','device','wood','raw_rock','polyester'])m.itemManager.addItem('ship',id,100);
   for(let i=0;i<29;i++)connectRelay(m.session,'0,'+i,s=>SaveSystem.save(s));
-  m.session.ship.techTree.push('training_lab','stimulant_lab');
+  m.session.ship.techTree.push('research_l1','research_l2');
   const locked=m.craftingManager.inspect('monster_cat').locked;
   connectRelay(m.session,'0,29',s=>SaveSystem.save(s));
   m.techOverlay.show();
   return {locked,icon:[icon.width,icon.height]};
  });
  assert.deepEqual(result,{locked:true,icon:[178,256]});
- await page.click('[data-tree="生物培养"]');await page.click('[data-tech="medical_mid"]');
+ await page.click('[data-tree="制造研发"]');await page.click('[data-tech="research_l3"]');
  assert.match(await page.$eval('article',e=>e.innerText),/魔爪小猫/);
  await page.click('.st-install');
  assert.match(await page.$eval('article',e=>e.innerText),/已安装/);

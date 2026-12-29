@@ -103,7 +103,7 @@ trade.production.weapon=20;
 const print=new PrintingOrder(trade,inventory,g=>granted.push(g));
 assert.equal(print.choose('washing_machine'),false); // 持有样品仍需先解锁复合器材研发
 assert.ok(connectRelay(trade,'0,0',()=>true));
-trade.ship.techTree.push('drone_workshop','field_workshop','equipment_mid');
+trade.ship.techTree.push('research_l1','research_l2','research_l3');
 for(let i=1;i<=6;i++){
  assert.ok(print.choose('washing_machine'));print.quantity=1;print.prices=[{itemId:'wood',unit:1}];
  if(i===3){

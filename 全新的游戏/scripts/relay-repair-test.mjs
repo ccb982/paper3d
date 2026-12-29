@@ -30,7 +30,7 @@ const printer = new PrintingOrder(session,item);
 for(const id of ['iron_grain','raw_rock','device','wood']) item.addItem('ship',id,500);
 assert.equal(craft.inspect('washing_machine').locked,true);
 // Isolate quota transactions from the new tech/relay gates under an already researched fixture.
-session.ship.techTree.push('foundry','drone_workshop','field_workshop','equipment_mid');
+session.ship.techTree.push('research_l1','research_l2','research_l3');
 ledger.weapon+=2; // carried balance from a previous day
 assert.equal(craft.inspect('washing_machine').max,2);
 assert.equal(craft.craft('washing_machine','player','player',quota.dailyBase+1),false);

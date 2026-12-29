@@ -7,7 +7,7 @@
 import type { GameSession } from '../../core/Session';
 import { weaponCost } from '../../core/Production';
 import type { ItemManager, InventoryLayer } from './ItemManager';
-import { recipeTech } from '../ship/ShipTech';
+import { recipeTech, recipeResearchLevel } from '../ship/ShipTech';
 import { RELIC_ITEM_CONFIG } from '../../config/relics';
 import craftingRecipes from '../../config/craftRecipes.json';
 
@@ -57,6 +57,8 @@ export class CraftingManager {
       .map((x) => x.r);
   }
 
+  researchLevel(recipeId:string):number {return recipeResearchLevel(recipeId);}
+
   get utility(): number { return this.session.production.utility; }
   get weapon(): number { return this.session.production.weapon; }
   get balances(): string { return '武器配额  ' + this.weapon + '　·　功能配额  ' + this.utility; }
@@ -87,13 +89,13 @@ export class CraftingManager {
     const materials = Math.min(...recipe.inputs.map(c => Math.floor(this.itemManager.countTotal(c.itemId) / c.count)));
     const space = this.getOutputDestination(recipeId, layer) !== null;
     const reasons: string[] = [];
-    if (researchLocked) reasons.push('需安装' + tech!.name);
+    if (researchLocked) reasons.push('需解锁 L' + recipeResearchLevel(recipeId) + ' · ' + tech!.name);
     if (relayLocked) reasons.push('需修复节点 ' + this.session.production.relays.length + '/' + requiredRelays);
     if (!materials) reasons.push('材料不足');
     if (balance < perBatch) reasons.push(label + '不足');
     if (!space) reasons.push('背包空间不足');
     const max = space ? Math.min(materials, Math.floor(limit / recipe.output.count)) : 0;
-    return { tech, locked, perBatch, balance, label, max, reasons };
+    return { tech, researchLevel:recipeResearchLevel(recipeId), locked, perBatch, balance, label, max, reasons };
   }
 
   canCraft(recipeId: string, _srcLayer: keyof GameSession['inventories']): boolean {

@@ -26,11 +26,12 @@ export interface TechNode {
     allyScaling?: boolean;
   };
   recipes: string[];
+  retired?: boolean;
 }
 
 // Retired support purchases remain in old saves for visuals and legacy contribution,
  // but cannot be purchased again. Ordinary research advances support automatically.
-export const SHIP_TECH: readonly TechNode[] = config.nodes.filter(n=>n.branch!=='舰船增伤');
+export const SHIP_TECH: readonly TechNode[] = config.nodes.filter(n=>n.branch!=='舰船增伤'&&!n.retired);
 /** Each route owns its own prerequisite DAG and level; no cross-tree lock. */
 export const SHIP_TECH_BRANCHES:readonly string[]=[...new Set(SHIP_TECH.map(n=>n.branch))];
 export function shipTechBranch(branch:string):readonly TechNode[]{return SHIP_TECH.filter(n=>n.branch===branch);}
@@ -51,8 +52,22 @@ for (const node of SHIP_TECH) {
     byRecipe.set(id, node);
   }
 }
+const defaultRecipes=new Set(config.defaultRecipes);
+for(const recipe of recipes.recipes){
+  if(defaultRecipes.has(recipe.id)===byRecipe.has(recipe.id))throw new Error('配方必须且只能属于一个研发等级 '+recipe.id);
+}
 export function recipeTech(id: string): TechNode | undefined { return byRecipe.get(id); }
+export function recipeResearchLevel(id:string):number {const n=recipeTech(id);return n?tiers.get(n.id)??0:0;}
 const utilityGain=(node:TechNode):number=>node.effect.utility===true?config.utilityPerDay:Number(node.effect.utility??0);
+/** Old research payments remain valid, but the migrated route and old route never issue duplicate quota. */
+function researchDaily(ids:readonly string[]):number{
+  let active=0, legacy=0;
+  for(const n of config.nodes)if(n.branch===config.researchBranch&&ids.includes(n.id)){
+    if('retired' in n&&n.retired)legacy+=utilityGain(n);
+    else active+=utilityGain(n);
+  }
+  return Math.max(active,legacy);
+}
 
 /** 仅在基地安全点结算。旧档当天不补发，跨落点和同日重读不会重新充能。 */
 export function settleShipDay(session: GameSession): void {
@@ -60,9 +75,10 @@ export function settleShipDay(session: GameSession): void {
   if (meta.day <= production.settledDay) return;
   production.issued = dailyWeaponLimit(production);
   production.weapon += production.issued;
+  production.utility += researchDaily(ship.techTree);
   for (const node of SHIP_TECH) {
     if (!ship.techTree.includes(node.id)) continue;
-    production.utility += utilityGain(node);
+    if(node.branch!==config.researchBranch)production.utility += utilityGain(node);
     if (node.effect.shield) ship.shield = Math.max(ship.shield, node.effect.shield);
   }
   production.settledDay = meta.day;
@@ -113,7 +129,7 @@ export class ShipTech {
       : relayLocked ? '需维修配额节点 ' + this.relays + '/' + requiredRelays : missing ? '材料不足' : '';
     const unlocks = recipes.recipes.filter(r => node.recipes.includes(r.id));
     const cargoSlots = (node.effect.cargoRows ?? 0) * this.session.inventories.ship[0].length;
-    return { installed, parent, tier, locked, prereqLocked, relayLocked, requiredRelays, cost, missing, reason, unlocks, cargoSlots, utilityGain:utilityGain(node) };
+    return { installed, parent, tier, locked, prereqLocked, relayLocked, requiredRelays, cost, missing, reason, unlocks, cargoSlots, utilityGain:node.branch===config.researchBranch?Math.max(0,researchDaily([...this.installed,node.id])-researchDaily(this.installed))|| (installed?utilityGain(node):0):utilityGain(node) };
   }
 
   /** 支付、改装和存盘为一次提交。先保存候选舰体，成功后原位更新现有引用。 */
@@ -133,7 +149,7 @@ export class ShipTech {
       if (e.fuelMax) { next.fuelMax += e.fuelMax; next.fuel += e.fuelMax; }
       if (e.shield) next.shield = Math.max(next.shield, e.shield);
       if (e.cargoRows) inventories.ship.push(...createEmptyGrid(e.cargoRows, inventories.ship[0].length));
-      ledger.utility += utilityGain(node);
+      ledger.utility += node.branch===config.researchBranch?researchDaily(next.techTree)-researchDaily(ship.techTree):utilityGain(node);
       if (!SaveSystem.save({ ...this.session, ship: next, production: ledger })) return null;
       Object.assign(ship, next);
       Object.assign(production, ledger);

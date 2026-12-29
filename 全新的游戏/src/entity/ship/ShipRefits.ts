@@ -11,9 +11,11 @@ export function buildShipRefits(installed: readonly string[], preview?: string):
   root.name = 'ship-refits';
   const metal: THREE.BufferGeometry[] = [], lamps: THREE.BufferGeometry[] = [];
   let highlight = false;
+  const researchRefits:Record<string,string>={foundry:'research_l1',assembly:'research_l2',equipment_mid:'research_l3',precision_foundry:'research_l4',advanced_sync:'research_l5'};
   function enabled(id: string): boolean {
-    highlight = id === preview;
-    return highlight || installed.includes(id);
+    const alias=researchRefits[id];
+    highlight = id === preview || (!!alias&&alias===preview);
+    return highlight || installed.includes(id) || (!!alias&&installed.includes(alias));
   }
   function add(source: THREE.BufferGeometry, color: number, x: number, y: number, z: number,
     rx = 0, ry = 0, rz = 0): void {
