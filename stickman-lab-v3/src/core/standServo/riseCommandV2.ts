@@ -111,19 +111,29 @@ export class RiseCommandV2 implements LowerBodyCommand {
     let riseT = this.riseAdaptiveT;
     if (jumpMode && !this.jumpFootTgt) {
       const si = stanceIntent;
+      const fixed = (k: string): number => {
+        const ev = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+        const v = Number(ev[k]);
+        return Number.isFinite(v) && ev[k] !== undefined && ev[k] !== '' ? v : Number.NaN;
+      };
+      const fLX = fixed('SQC_JUMP_FIX_LX'), fLZ = fixed('SQC_JUMP_FIX_LZ');
+      const fRX = fixed('SQC_JUMP_FIX_RX'), fRZ = fixed('SQC_JUMP_FIX_RZ');
+      if (Number.isFinite(fLX) && Number.isFinite(fLZ) && Number.isFinite(fRX) && Number.isFinite(fRZ)) {
+        this.jumpFootTgt = { l: { x: fLX, z: fLZ }, r: { x: fRX, z: fRZ } };
+      }
       const halfDef = num('SQC_JUMP_PLACE_HALF', 0.15);
       const halfL = Math.max(0.08, num('SQC_JUMP_PLACE_HALF_L', halfDef)) + Math.max(0, num('SQC_JUMP_PLACE_WIDEN', 0));
       const halfR = Math.max(0.08, num('SQC_JUMP_PLACE_HALF_R', halfDef)) + Math.max(0, num('SQC_JUMP_PLACE_WIDEN', 0));
       const xOff = num('SQC_JUMP_PLACE_X_OFF', 0);
       const zOff = num('SQC_JUMP_PLACE_Z_OFF', 0);
-      if (si?.footL && si?.footR) {
+      if (!this.jumpFootTgt && si?.footL && si?.footR) {
         const latX = -si.fwdZ, latZ = si.fwdX;
         const fwdX = si.fwdX, fwdZ = si.fwdZ;
         this.jumpFootTgt = {
           l: { x: si.midX + fwdX * xOff + latX * (halfL + zOff), z: si.midZ + fwdZ * xOff + latZ * (halfL + zOff) },
           r: { x: si.midX + fwdX * xOff - latX * (halfR - zOff), z: si.midZ + fwdZ * xOff - latZ * (halfR - zOff) },
         };
-      } else if (st0?.feet && st0.feet.length >= 2) {
+      } else if (!this.jumpFootTgt && st0?.feet && st0.feet.length >= 2) {
         const midX = 0.5 * (st0.feet[0]!.footX + st0.feet[1]!.footX);
         const midZ = 0.5 * (st0.feet[0]!.footZ + st0.feet[1]!.footZ);
         const latX = -(si?.fwdZ ?? 0), latZ = si?.fwdX ?? 1;

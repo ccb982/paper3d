@@ -64,9 +64,10 @@ for (let round = 1; round <= rounds; round++) {
       const dz = Math.max(-0.05, Math.min(0.05, midZ - c[2]!));
       if (Math.abs(dz) > 0.004) {
         const ctl2 = ctl as unknown as { startStandTurn: (o: Record<string, number>) => boolean };
-        const ok = ctl2.startStandTurn({ hipYaw: 0, duration: 0.6, ankleYawShare: 0, ankleRollComp: 0, comShiftZ: dz });
+        const pcT = Math.max(0.2, Number(process.env.SQC_PRE_CENTER_T) || 0.6);
+        const ok = ctl2.startStandTurn({ hipYaw: 0, duration: pcT, ankleYawShare: 0, ankleRollComp: 0, comShiftZ: dz });
         const t0pc = w.clock;
-        for (let i = 0; i < Math.round(0.6 / w.dt); i++) w.advance(1);
+        for (let i = 0; i < Math.round(pcT / w.dt); i++) w.advance(1);
         const c2 = new Float64Array(3); w.body.com(c2);
         const dzAfter = midZ - c2[2]!;
         preCenter = { ok: ok ? 1 : 0, dz: +dz.toFixed(4), t: +(w.clock - t0pc).toFixed(2), dzAfter: +dzAfter.toFixed(4), midX: +midX.toFixed(3), comX: +c2[0]!.toFixed(3) };

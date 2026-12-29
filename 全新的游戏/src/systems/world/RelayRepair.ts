@@ -8,21 +8,26 @@ export type RelayNode = { id: string; x: number; y: number; z: number; online: b
 type Position = { x: number; y: number; z: number };
 export type RelayWave = { at:number; enemies:readonly string[] };
 
-function relayExtraPerWave(session:GameSession):number {
+function relayRiskTier(session:GameSession):number {
   const repaired=relayRepairsOnDay(session.production,session.meta.day);
   const pulls=riskEquivalentPulls(session.gacha?.totalPulls??0,session.gacha?.tenPulls??0);
-  const tier=repaired+Math.floor(pulls/RELAY_PRESSURE.pullsPerTier);
-  return Math.min(RELAY_PRESSURE.maxExtraPerWave,Math.max(0,tier));
+  return repaired+Math.floor(pulls/RELAY_PRESSURE.pullsPerTier);
 }
-/** 同一尝试锁定编成：抽卡风险复用难度画像的等效抽数，今日成功维修数另外叠加。 */
+function relayExtraPerWave(session:GameSession):number {
+  return Math.min(RELAY_PRESSURE.maxExtraPerWave,Math.max(0,Math.floor(relayRiskTier(session)/RELAY_PRESSURE.tiersPerExtra)));
+}
+/** 先用原石虫练习停火防守。高危单位仅替换后两波少量额外名额，不再每档全队换强兵。 */
 export function relayRaidPlan(session:GameSession):readonly RelayWave[] {
-  const extra=relayExtraPerWave(session);
-  const mix=['crossbow','sea_monster','shield_guard','amp_caster','sarkaz_swordsman'];
-  return RELAY.waves.map((w,i)=>{
-    const enemies:string[]=Array(w.count).fill(w.enemy);
-    for(let n=0;n<extra;n++)enemies.push(mix[(i+n)%Math.min(mix.length,extra+1)]);
-    return {at:w.at,enemies};
-  });
+  const tier=relayRiskTier(session),extra=relayExtraPerWave(session);
+  const mix=['sea_monster','crossbow','shield_guard','amp_caster','sarkaz_swordsman'];
+  const waves=RELAY.waves.map(w=>({at:w.at,enemies:Array<string>(w.count+extra).fill(w.enemy)}));
+  const mixed=Math.min(mix.length,extra*(waves.length-1),Math.max(0,tier-RELAY_PRESSURE.mixedFromTier+1));
+  for(let n=0;n<mixed;n++){
+    // Start the new type in the last wave; alternate with wave two as difficulty grows.
+    const wave=waves[waves.length-1-n%(waves.length-1)];
+    wave.enemies[wave.enemies.length-1-Math.floor(n/(waves.length-1))]=mix[n];
+  }
+  return waves;
 }
 
 export interface RepairPorts {

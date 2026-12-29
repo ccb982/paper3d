@@ -103,6 +103,8 @@ export const MAX_ENEMY_STAT = 1e6;
 /** 当日节点维修压力。数量按基础日总数线性追加，仍由原账本分阶段释放。 */
 export const RELAY_PRESSURE = {
   hpPerRepair: .20, attackPerRepair: .10, countPerRepair: .10,
-  /** 维修事件：每个已修节点、每十等效抽，各为每波追加一只；单波最多额外六只。 */
-  pullsPerTier: 10, maxExtraPerWave: 6,
+  /** 维修事件独立缓升：每20等效抽或每修1座提升一档，每两档增加1虫/波。 */
+  pullsPerTier: 20, tiersPerExtra: 2, maxExtraPerWave: 4,
+  /** 第4档才从末波逐步替换少量高级兵；每次开场仍为原石虫。 */
+  mixedFromTier: 4,
 } as const;

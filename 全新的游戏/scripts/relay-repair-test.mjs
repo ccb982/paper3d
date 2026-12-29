@@ -161,14 +161,27 @@ const planTypes=s=>new Set(relayRaidPlan(s).flatMap(w=>w.enemies));
 assert.equal(planCount(raidSession),6);
 assert.equal(planTypes(raidSession).size,1);
 raidSession.gacha.totalPulls=10;
+assert.equal(planCount(raidSession),6);
+assert.deepEqual([...planTypes(raidSession)],['rock_bug']);
+raidSession.gacha.totalPulls=40;
 assert.equal(planCount(raidSession),9);
-assert.ok(planTypes(raidSession).has('crossbow'));
-assert.ok(planTypes(raidSession).has('sea_monster'));
+assert.deepEqual([...planTypes(raidSession)],['rock_bug']);
+raidSession.gacha.totalPulls=10;
 for(let i=0;i<3;i++)assert.ok(connectRelay(raidSession,'5,'+i,()=>true));
+assert.equal(planCount(raidSession),9);
+assert.deepEqual([...planTypes(raidSession)],['rock_bug']);
+const prior=structuredClone(raidSession);prior.meta.day++;
+assert.equal(planCount(prior),6);
+// Later repairs use escalating mixed waves, but never replace the opening bugs.
+raidSession.gacha.totalPulls=100;
 assert.equal(planCount(raidSession),18);
 assert.equal(planTypes(raidSession).size,6);
-const prior=structuredClone(raidSession);prior.meta.day++;
-assert.equal(planCount(prior),9);
+assert.ok(relayRaidPlan(raidSession)[0].enemies.every(id=>id==='rock_bug'));
+for(let pulls=0;pulls<=250;pulls+=10){
+ const early=createNewSession(223);early.gacha.totalPulls=pulls;
+ assert.ok(relayRaidPlan(early)[0].enemies.every(id=>id==='rock_bug'));
+ assert.ok(planCount(early)<=18);
+}
 const riskInput={day:1,totalPulls:10,totalTenPulls:0,refHp:100,refAtk:10,refDef:2};
 const baseProfile=computeDifficulty(riskInput);
 const boosted=computeDifficulty({...riskInput,repairsToday:3});
@@ -183,7 +196,7 @@ assert.equal(l.total,boosted.dailyTotal);assert.equal(l.committed,10);
 const defs=ENEMY_ROSTER.filter(d=>d.role==='assault'&&!d.elite);
 const pickCount=n=>{const acc={};let strong=0;for(let i=0;i<1000;i++)if(pickDef(defs,'assault',false,acc,m=>relayRosterWeight(m.id,n)).id==='sea_monster')strong++;return strong;};
 assert.ok(pickCount(3)>pickCount(0));
-console.log('node scaling', {base:6,pulls10:9,threeRepairs:18,types:[...planTypes(raidSession)],regularBase:baseProfile.dailyTotal,regularBoosted:boosted.dailyTotal});
+console.log('node scaling', {base:6,pulls10:6,pulls40:9,threeRepairsAt10:9,lateMax:18,types:[...planTypes(raidSession)],regularBase:baseProfile.dailyTotal,regularBoosted:boosted.dailyTotal});
 
 // 远离基地仍有本地通行表，袭击兵只能在可达地面生成。常规攻舰额度耗尽不影响维修。
 const raster = new RasterMap(777);
