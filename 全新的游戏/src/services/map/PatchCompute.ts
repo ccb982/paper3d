@@ -15,6 +15,7 @@ import { tileById } from "./Tiles";
 import { CHUNK_SIZE, BLOCKS_PER_SIDE, hash2 } from "./ChunkGenerator";
 import { applyGroupTintHsl, SEMANTIC_THEME_MIX, type GroupPalette } from "./TileGroups";
 import { resolveTileLook, DEFAULT_BASE_HSL } from "./TileMaterials";
+import { TERRAIN_QUIET } from './TerrainSurfaceCatalog';
 import { shadeFieldPatchMid, terrainMacroLight } from "./materialLow";
 import {
   buildTopGeometry,
@@ -175,9 +176,9 @@ function colorizeCoarse(
       );
       // 逐 4m 抖动（与 bake/外观同 hash 盐；粗块一次即可，无需逐像素）
       const j = td?.visual.jitter;
-      const h = j ? th.h + (hash2(bx, bz, seed + 101) - 0.5) * 2 * j.h : th.h;
-      const s = j ? Math.min(1, th.s * (1 + (hash2(bx, bz, seed + 202) - 0.5) * 2 * j.s)) : th.s;
-      let l = j ? Math.min(1, th.l * (1 + (hash2(bx, bz, seed + 303) - 0.5) * 2 * j.l)) : th.l;
+      const h = j ? th.h + (hash2(bx, bz, seed + 101) - 0.5) * 2 * j.h * TERRAIN_QUIET.jitter : th.h;
+      const s = j ? Math.min(1, th.s * (1 + (hash2(bx, bz, seed + 202) - 0.5) * 2 * j.s * TERRAIN_QUIET.jitter)) : th.s;
+      let l = j ? Math.min(1, th.l * (1 + (hash2(bx, bz, seed + 303) - 0.5) * 2 * j.l * TERRAIN_QUIET.jitter)) : th.l;
       if (td?.visual.material) {
         l = Math.min(1, Math.max(0, l + terrainMacroLight(shadeFieldPatchMid((bx+.5)*B, (bz+.5)*B))));
       }

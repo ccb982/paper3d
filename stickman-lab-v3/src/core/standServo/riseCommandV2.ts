@@ -343,6 +343,8 @@ export class RiseCommandV2 implements LowerBodyCommand {
         const shiftPerQ = -(cx * latX2 + cz * latZ2);
         if (Math.abs(shiftPerQ) > 0.05) hipLatDelta[sd] = clamp(shiftDesired / shiftPerQ, -0.30, 0.30);
       }
+      const landSpread = jumpMode && this.jumpPhase !== 'launch' && this.jumpPhase !== 'air'
+        ? num('SQC_JUMP_LAND_SPREAD', 0) : 0;
       for (const sd of ['l', 'r'] as const) {
         const hi = jIdx(`hip_${sd}`), ki = jIdx(`knee_${sd}`), fi = jIdx(`foot_${sd}`);
         const dHip = hi >= 0 ? clamp(q0[hi]! - meanHip0, -0.12, 0.12) : 0;
@@ -354,7 +356,7 @@ export class RiseCommandV2 implements LowerBodyCommand {
         for (const [nm, ax] of [[`hip_${sd}`, 0], [`hip_${sd}`, 1], [`knee_${sd}`, 0], [`knee_${sd}`, 1], [`foot_${sd}`, 0], [`foot_${sd}`, 1]] as const) {
           const i = body.dofByName(nm, ax);
           if (i < 0) continue;
-          const vTgt = q0[i]! + (nm === `hip_${sd}` && ax === 0 ? hipLatDelta[sd] : 0);
+          const vTgt = q0[i]! + (nm === `hip_${sd}` && ax === 0 ? hipLatDelta[sd] + landSpread : 0);
           const isHip0 = nm === `hip_${sd}` && ax === 0;
           setAng(nm, ax, vTgt, isHip0 ? 600 : nm.startsWith('knee') ? 220 : nm.startsWith('hip') ? 300 : 200, (isHip0 ? 0.08 : 0.02) * Math.max(10, body.dofs[i]!.tauMax));
         }
@@ -373,7 +375,7 @@ export class RiseCommandV2 implements LowerBodyCommand {
         const kdMul = Math.max(0.1, num('SQC_JUMP_AIR_KD', 2));
         const comNowX = ctx.sensors?.com?.[0] ?? 0;
         const comNowZ = ctx.sensors?.com?.[2] ?? 0;
-        const latK = num('SQC_JUMP_AIR_LAT_K', 4);
+        const latK = num('SQC_JUMP_AIR_LAT_K', 0);
         const latMax = Math.max(0.05, num('SQC_JUMP_AIR_LAT_MAX', 0.4));
         const hipMax = Math.max(0.1, num('SQC_JUMP_AIR_HIP_MAX', 1.0));
         const hipK = num('SQC_JUMP_AIR_HIP_K', 8);

@@ -5008,7 +5008,7 @@ const key2 = chunkKeyOf(cx, cz);
       const p = props[i];
       if (this.isPropGone(cx, cz, i)) continue; // ★ 已采 / 晶体已采空：不登记（不可再采/不可命中）
       const def = mapDecorByKey(p.propKey);
-      if (!def) continue;
+      if (!def || def.placement.scenery) continue; // visual-only set dressing has no interaction/physics cost
       if (def.physics && this.host.createPropBody) {
         const r = def.physics.radius * p.scale;
         const h = def.physics.height * p.scale;

@@ -19,7 +19,7 @@ try{
    const THREE=await import('/node_modules/three/build/three.module.js');
    const {FxRuntime}=await import('/src/fx/index.ts');
    const {SupportZoneEffects}=await import('/src/services/fx/SupportZoneEffects.ts');
-   const {shipAllySupport}=await import('/src/systems/ally/AllyProgression.ts');
+   const {shipAllySupport,RELAY_SUPPORT_RADIUS}=await import('/src/systems/ally/AllyProgression.ts');
    const scene=new THREE.Scene();scene.background=new THREE.Color('#252d31');
    const renderer=new THREE.WebGLRenderer({antialias:false,preserveDrawingBuffer:true});
    renderer.setSize(1000,640);document.body.append(renderer.domElement);
@@ -33,7 +33,7 @@ try{
    const cloud=new THREE.DataTexture(cloudData,64,64);cloud.needsUpdate=true;cloud.minFilter=THREE.LinearFilter;cloud.magFilter=THREE.LinearFilter;
    const fx=new FxRuntime({scene,renderer,studioViewportHeight:()=>640,studioCloud:()=>({current:cloud,previous:cloud,blend:1})});
    let tech=[],active=true,centers=[{id:'ship',position:{x:-25,y:height(-25,0),z:0}},{id:'relay',position:{x:44,y:height(44,-8),z:-8}}],queries=0;
-   const zones=new SupportZoneEffects(fx,()=>active?{radius:shipAllySupport(tech).radius,centers}:null,(x,z)=>{queries++;return height(x,z)});
+   const zones=new SupportZoneEffects(fx,()=>active?centers.map(c=>({...c,radius:c.id==="ship"?shipAllySupport(tech).radius:RELAY_SUPPORT_RADIUS})):null,(x,z)=>{queries++;return height(x,z)});
    const gl=renderer.getContext();const get=()=>{renderer.render(scene,camera);const p=new Uint8Array(1000*640*4);gl.readPixels(0,0,1000,640,gl.RGBA,gl.UNSIGNED_BYTE,p);return p};
    const base=get();fx.update(.3,camera);fx.update(.3,camera);const pixels=get();
    let changed=0;for(let i=0;i<pixels.length;i+=4)if(pixels[i]-base[i]>7)changed++;
@@ -62,9 +62,10 @@ try{
    zones.dispose();fx.dispose();renderer.dispose();plane.dispose();ground.material.dispose();cloud.dispose();
    return {bad,changed,draws,initial,sustained,expanded,removed,hidden,queries,heights,verticalPixels,image};
  });
- assert.equal(field.bad,0);assert.equal(field.initial.length,2);assert.ok(field.initial.every(r=>r.radius===35&&r.projected));
- assert.ok(field.changed>1500,JSON.stringify({...field,image:undefined}));assert.equal(field.draws,3);assert.ok(field.verticalPixels>300,JSON.stringify({...field,image:undefined}));assert.ok(field.heights.every(h=>h.mode===2&&h.height>8&&h.triangles<=896));
- assert.equal(field.sustained,2);assert.deepEqual(field.expanded,[39,39]);assert.equal(field.removed,1);assert.equal(field.hidden,0);
+ assert.equal(field.bad,0);assert.equal(field.initial.length,2);assert.deepEqual(field.initial.map(r=>r.radius).sort((a,b)=>a-b),[10,35]);assert.ok(field.initial.every(r=>r.projected));
+ assert.ok(field.changed>1500,JSON.stringify({...field,image:undefined}));assert.equal(field.draws,3);assert.ok(field.verticalPixels>300,JSON.stringify({...field,image:undefined}));assert.ok(field.heights.every(h=>h.mode===2&&h.height>2&&h.triangles<=896));
+ assert.ok(field.heights.some(h=>h.height>8)&&field.heights.some(h=>h.height>2&&h.height<3));
+ assert.equal(field.sustained,2);assert.deepEqual(field.expanded.sort((a,b)=>a-b),[10,39]);assert.equal(field.removed,1);assert.equal(field.hidden,0);
  const shot=path.join(os.tmpdir(),'support-zone-volume.png');writeFileSync(shot,Buffer.from(field.image.split(',')[1],'base64'));
  delete field.image;console.log('PASS',field,'SCREENSHOT',shot);assert.deepEqual(errors,[]);
 }finally{await browser?.close();await server.close();}

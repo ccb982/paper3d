@@ -10,6 +10,9 @@ import { computeTableGeometry } from '../src/services/map/PatchCompute';
 import { buildSnapshotFromChunks, makeSnapshotSource, computeChunkMapsRGBA } from '../src/services/map/bakeCompute';
 import { assembleChunkMaps } from '../src/services/map/ChunkAppearance';
 import { buildTileRenderConfig } from '../src/services/map/TileRenderConfig';
+import {planChunkProps,buildPropLayer,computePropVolumes} from '../src/services/map/decor/MapEntityDecorBase';
+import '../src/services/map/decor/CollectibleProps';
+import {planChunkDecals} from '../src/services/map/decor/TileDecalBase';
 import { prepareTerrainSurfaces } from '../src/services/map/TerrainSurface';
 import { TerrainMaterial, WallMaterial, updateTerrainLighting, updateWallMaterialsLighting, configureTerrainMaterialStorage } from '../src/services/map/TerrainMaterial';
 
@@ -29,6 +32,9 @@ el('samples').setAttribute('href','./terrain-material-check.html'+location.searc
 el('mode').setAttribute('href','?touch='+(MOBILE_RUNTIME?'0':'1'));
 el('mode').textContent=MOBILE_RUNTIME?'切到桌面':'切到手机';
 const target=new THREE.Vector3(),release:(()=>void)[]=[];
+const hemi=new THREE.HemisphereLight(LIGHT_TUNING.outdoorSky,LIGHT_TUNING.outdoorGround,LIGHT_TUNING.outdoorIntensity);
+const direct=new THREE.DirectionalLight(LIGHT_TUNING.sunColor,LIGHT_TUNING.sunIntensity);
+let decorations:{key:string;x:number;y:number;z:number}[]=[];
 let hour=12,distance=38,yaw=.61,half=false,ready=false;
 const read=(x:number,z:number)=>raster.getChunkData(x,z);
 function addFaces(g:FaceGeometry, mat:THREE.ShaderMaterial,x:number,z:number){
@@ -47,6 +53,9 @@ function render(){
   sun.reset(hour);
   updateTerrainLighting(sun.current);
   updateWallMaterialsLighting(sun.current);
+  direct.color.setHex(sun.current.color);direct.intensity=LIGHT_TUNING.sunIntensity*sun.current.intensityScale;
+  direct.position.copy(target).addScaledVector(new THREE.Vector3(sun.current.dir.x,sun.current.dir.y,sun.current.dir.z),90);
+  direct.target.position.copy(target);hemi.intensity=LIGHT_TUNING.outdoorIntensity*(.55+.45*sun.current.daylight);
   scene.background=new THREE.Color(sun.sky.horizon);
   scene.fog=new THREE.Fog(sun.sky.horizon,EXPLORE_FOG.near,EXPLORE_FOG.far);
   const pitch=select.value==='gorge'?1.06:select.value==='massif'?1.16:.91;
@@ -72,7 +81,7 @@ function findSite(kind:string){
 async function build(){
   ready=false;select.disabled=true;
   el('status').textContent='正在烘焙地表与阴影…';
-  scene.clear();release.splice(0).forEach(dispose=>dispose());
+  scene.clear();release.splice(0).forEach(dispose=>dispose());scene.add(hemi,direct,direct.target);decorations=[];
   const region=findSite(select.value);
   const cx=Math.round(region.centerX/15),cz=Math.round(region.centerZ/15);
   // 山顶与谷底相差数十米。俯视时视线会越过山脊，需多画一圈真实地表。
@@ -85,13 +94,29 @@ async function build(){
     await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
     const g=computeTableGeometry(read,seed,x,z,raster.levelsOf(x,z),null,null,undefined,false,undefined,4,'none');
     const q=makeSnapshotSource(buildSnapshotFromChunks(seed,x,z,read));
-    const b=computeChunkMapsRGBA(q,x,z,undefined,MOBILE_RUNTIME);
+    const block=read(x,z)!;
+    const plan={seed,cx:x,cz:z,groupKey:block.groupKey,blockTypes:block.blockTypes};
+    const props=planChunkProps({...plan,surfaceHeightAt:(wx,wz)=>raster.surfaceHeightAt(wx,wz)}).filter(p=>p.propKey.startsWith('scenery_'));
+    const decals=planChunkDecals(plan);
+    const layer=buildPropLayer(props);
+    if(layer){
+      layer.position.set(x*60,0,z*60);scene.add(layer);
+      layer.traverse(o=>{if(o instanceof THREE.InstancedMesh)release.push(()=>o.dispose());});
+      for(const p of props)decorations.push({key:p.propKey,x:x*60+p.x,y:p.y,z:z*60+p.z});
+    }
+    const propVolumes=Float32Array.from(computePropVolumes(props,x,z).flatMap(p=>[p.x,p.z,p.y,p.r,p.h]));
+    const b=computeChunkMapsRGBA(q,x,z,{decals,propVolumes},MOBILE_RUNTIME);
     const maps=assembleChunkMaps(b.albedo,b.light,b.low);
     const cfg=buildTileRenderConfig(read(x,z)!,q.palette);
     addFaces(g.top,new TerrainMaterial(maps.albedo,maps.lightmap,maps.matLow,cfg,true),x,z);
     addFaces(g.wall,new WallMaterial(maps.albedo,maps.lightmap,cfg,true),x,z);
     release.push(()=>{cfg.tileIds.dispose();maps.albedo.dispose();maps.matLow.dispose();maps.lightmap.dispose();});
   }
+  if(new URLSearchParams(location.search).has('scenery')&&decorations.length){
+    const closest=decorations.filter(p=>p.key!=='scenery_slab').sort((a,b)=>Math.hypot(a.x-target.x,a.z-target.z)-Math.hypot(b.x-target.x,b.z-target.z))[0]??decorations[0];
+    target.set(closest.x,closest.y,closest.z);distance=16;
+  }
+  document.body.dataset.scenery=JSON.stringify(decorations.map(p=>p.key));
   select.disabled=false;ready=true;render();
 }
 buttons.forEach(b=>b.onclick=()=>{hour=Number(b.dataset.hour);render();});

@@ -92,270 +92,149 @@ function fracture(x,y,angle,len,width,seed,light,branch=true){
   }
 }
 
+// 明日方舟式环境视觉层级：大量留白，结构集中在接缝、少数破损和局部自然形态。
+// 不把“粗糙”做成遍布全图的随机明暗，细节在几何光照下才读得出来。
 const art = {
-  // 夯土。大块压实区间杂被水流冲刷出的浅槽，砾石集中于槽边。
   dirt(){
-    plate((x,y,u,v,a,b)=>{
-      const s=wash(u,v,4,12,11), cr=wash(u,v,14,32,112);
-      const z=y+4*sin(tau*u)+a*4+b*.55, wear=smooth(-.6,.64,s);
-      const rut=band(dist(z,64)-9,4)*wear, cut=band(dist(z,64)-9,1.2)*wear;
-      const bank=smooth(.05,.4,a+b*.27+s*.4);
-      return [a*.2+b*.123+s*.18+cr*.082+bank*.21-rut*.32-cut*.27,bank*.72-.4-b*.17,bank*.28-rut*.52+b*.15];
-    });
-    scatter(58,6,4.1,1,.47,.36,2);
-    for(let k=0;k<22;k++)fracture(random(k,4)*N,random(k,5)*N,signed(k,6)*2,13+20*random(k,7),.59,k+4,false,false);
+    plate((x,y,u,v,a,b)=>[a*.19+b*.018, a*.08, a*.16]);
+    scatter(6,3,5.5,.9,.30,.44,2);
+    fracture(46,185,.32,32,.72,74,false,false);
   },
-  // 砖面。错缝铺装，挤出的砂灰，倒角，边缘不规则剥落。
   brick(){
+    // 大块错缝石板，不再铺小砖马赛克。中心安静，边缘有砂浆凹槽和倒角。
     plate((x,y,u,v,a,b)=>{
-      const row=floor(y/16), px=x+(row%2)*16, k=wrap(floor(px/32),8)+row*8;
-      const ex=dist(px,32),ey=dist(y,16), notch=smooth(.14,.94,wash(u,v,64,64,53));
-      const m=min(ex,ey,(ex+ey-1.1)*.73)-notch*(.55+1.9*random(k,6));
-      const joint=smooth(.3,1.25,m),lip=band(m-1.62,1.13);
-      const body=.32*signed(k,2)+.12*a+.095*b+.055*wash(u,v,35,24,3);
-      return [mix(-.73+.17*b,body,joint)+.16*lip,joint*(signed(k,3)*.45+.27)-.31*(1-joint),joint*.7+.13*lip+body*.22];
+      const row=floor(y/64),px=x+(row%2)*64,k=wrap(floor(px/128),2)+row*2;
+      const e=min(dist(px,128),dist(y,64));
+      const joint=smooth(.35,1.55,e),lip=band(e-2.1,1.45);
+      const body=.095*signed(k,2)+.035*a;
+      return [mix(-.74,body,joint)+.20*lip, .09*signed(k,3), joint*.64+.10*lip];
     });
-    for(let i=0;i<12;i++){
-      const row=floor(random(i,34)*16),x=floor(random(i,38)*8)*32-(row%2)*16;
-      fracture(x,row*16+6,signed(i,21)*.5,13+18*random(i,36),.78,i+14,false);
-    }
+    fracture(86,130,.96,48,.92,14,false);
   },
-  // 草皮。起伏草垫上有暗根、叶脉、成束亮叶和少量枯草。
   grass(){
-    plate((x,y,u,v,a,b)=>{
-      const sweep=wash(u,v,11,5,64), dry=smooth(.12,.72,a+.26*b);
-      return [a*.27+b*.11+.18*sweep+.06*dry,dry*.82-.27+.17*b,.38*a+.17*b];
-    });
-    // 同一簇的叶片共用明暗和风向。缩小后仍有连贯的草丛轮廓。
-    for(let i=0;i<320;i++){
-      const x=random(i,10)*N,y=random(i,11)*N, angle=-1.05+.67*sin(tau*x/N)+signed(i,19)*.45;
-      const dye=random(i,17)>.86?.91:-.19,tone=.32*signed(i,12),size=11+random(i,13)*13;
-      stroke(x,y,x+cos(angle)*size,y+sin(angle)*size,8,tone-.16,dye,.16,.72,1.6,.46);
-      for(let j=0;j<6;j++){
-        const k=i*6+j,a=angle+(j-2.5)*.27+signed(k,18)*.14,l=size*(.48+.64*random(k,23));
-        const px=x+cos(a)*l,py=y+sin(a)*l;
-        stroke(x,y,px,py,2.8,tone-.39,dye,.06,.64,1);
-        stroke(x,y-1.1,px,py-1.1,2.06,tone+.21+.21*signed(k,42),dye,.21,.91,1.33);
+    // 自然草色为底，仅局部几簇叶轮廓；实际地面植被由现有实体系统显示。
+    plate((x,y,u,v,a,b)=>{const dry=smooth(.10,.74,a);return [.21*a+.03*b,.32*dry-.12,.19*a];});
+    for(let i=0;i<9;i++){
+      const x=random(i,10)*N,y=random(i,11)*N,angle=-1.05+signed(i,19)*.38;
+      const size=8+random(i,13)*9;
+      for(let j=0;j<3;j++){
+        const k=i*3+j,d=angle+(j-1)*.34,l=size*(.55+.45*random(k,23));
+        stroke(x,y,x+cos(d)*l,y+sin(d)*l,2.6,.24+.13*signed(k,42),-.1,.15,.55,1.1);
       }
     }
   },
   wood(){
+    // 木板保留拼缝、少量端部钉帽与自然长向色泽，去除满幅密集纹路。
     plate((x,y,u,v,a,b)=>{
-      const row=floor(y/32), xx=x+random(row,7)*128, key=2*row+wrap(floor(xx/128),2);
-      const ex=dist(xx,128),ey=dist(y,32), knot=128*(.25+.5*random(key,9));
-      const dx=wrap(xx,128)-knot, dy=wrap(y,32)-10-11*random(key,8);
-      const r=hypot(dx*.55,dy), bulge=exp(-r*r*.018)*(random(key,25)>.47?1:.03);
-      const p=wrap(y,32)+dy*bulge*.97+sin(tau*u*2+row)*.76+a*1.5+b*.23;
-      const vein=sin(p*2.8+.94*sin(p*1.4+key)),ring=band(r-4.6,.84)+.76*band(r-2.95,.54);
-      const seam=smooth(.29,1.43,min(ex,ey)+b*.35),bolt=hypot(ex-4,ey-5);
-      const l=.26*signed(key,0)+.13*a+.078*b+.14*vein-.17*band(vein+.86,.17)-bulge*(.68*band(r,3.6)+.57*ring-.11);
-      const nail=1-smooth(.69,1.25,bolt);
-      return [mix(-.92,l,seam)+.16*band(ey-1.72,.8)-.44*nail+.19*band(bolt-1.39,.5),.44*signed(key,1)+bulge*.49,seam*.71-.22*bulge+.058*vein-.46*nail];
+      const row=floor(y/64),xx=x+(row%2)*128,k=wrap(floor(xx/128),2)+row*2;
+      const ex=dist(xx,128),ey=dist(y,64),e=min(ex,ey);
+      const seam=smooth(.33,1.65,e),bolt=hypot(ex-6,ey-6),nail=1-smooth(.9,1.65,bolt);
+      const grain=wash(u,v,2,9,19)*.085;
+      const tone=.12*signed(k,0)+.04*a+grain;
+      return [mix(-.74,tone,seam)+.18*band(e-2.1,1.2)-.36*nail,.13*signed(k,1),seam*.60-.25*nail];
     });
-    for(let i=0;i<64;i++){
-      const x=random(i,21)*N,y=random(i,22)*N;
-      stroke(x,y,x+random(i,23)*28+6,y+.5,.48,-.52,.36,-.06,.56,.44);
-    }
+    for(let i=0;i<5;i++)stroke(random(i,21)*N,random(i,22)*N,random(i,21)*N+30,random(i,22)*N+.8,.8,-.24,.17,-.09,.55,.6);
   },
   rock(){
-    // 板岩。按纵深断续出露的层面，沿着两组不平行的节理崩断。
+    // 大岩面仅保留极少的断续节理。断面靠法线与真实地貌明暗，而非条纹。
     plate((x,y,u,v,a,b)=>{
-      const split=wash(u,v,8,4,67), chip=wash(u,v,34,27,106);
-      const slip=smooth(-.09,.065,split+.051*b);
-      const z=y+2.6*sin(tau*u)+7*a+1.66*b+.86*chip+slip*5;
-      const tooth=wash(u,v,6,26,64);
-      const p=z/32;
-      const face=sin(floor(p)*tau*3/8+1.17);
-      const lip=wrap(z,32);
-      const cap=band(lip-3.7,4)*(.88+.4*b);
-      const seam=band(dist(z,32),1.85+.77*a), chipEdge=band(lip-7.7,1.65)*smooth(-.12,.56,tooth);
-      const shade=(1-smooth(0,1,lip/32))*.39-.15;
-      const fault=band(split+.057*b,.082)*smooth(-.65,.5,b+.51*a);
-      const mineral=band(dist(z*2+3*tooth,32)-7,1.32)*smooth(-.1,.78,a-b);
-      const l=shade+.17*a+.19*tooth+.16*b+.12*chip+.12*face;
-      return [l+.28*cap-.78*seam-.65*fault+.47*mineral-.29*chipEdge,
-        .43*a+.7*mineral-.22*face+.2*b,l*.8+.14*cap-.72*seam-.56*fault-.28*chipEdge];
+      const c=cells(x+3*a,y+2*b,2,2,67), seam=band(c.edge,1.35)*smooth(-.5,.45,a);
+      return [.16*a+.075*signed(c.id,6)-.38*seam, .12*a, .19*a-.24*seam];
     });
-    for(let i=0;i<19;i++){
-      const x=random(i,49)*N,y=random(i,47)*N;
-      fracture(x,y,1.15+signed(i,8)*.46,19+random(i,9)*57,1.32,i*32,false);
-      for(let j=0;j<4;j++){
-        const k=i*4+j,rx=x+signed(k,71)*6,ry=y+signed(k,74)*10;
-        stroke(rx,ry,rx+5+random(k,72)*19,ry+signed(k,73)*3,1.52,.51,.61,.21,.65,.21);
-      }
-    }
-    scatter(21,6,4.5,.69,.41,.05,52);
+    fracture(42,35,1.15,57,1.25,32,false,true);
+    fracture(193,156,.52,40,.75,33,false,false);
+    scatter(3,3,5.8,.75,.32,.13,52);
   },
   moss(){
+    // 苔藓在岩面上形成低对比大色块，不用数千个小斑。
     plate((x,y,u,v,a,b)=>{
-      const drip=wash(u,v,22,4,7),cushion=wash(u,v,25,24,5),lichen=wash(u,v,11,13,61);
-      const c=cells(x+a*8+b*1.56,y+a*8+b*3,4,5,35);
-      const green=smooth(-.36,.24,a+b*.56+drip*.28+cushion*.27+lichen*.46);
-      const stone=.14*signed(c.id,6)+b*.13-.34*band(c.edge,1.6);
-      return [mix(stone-.18,.16+cushion*.24+b*.12+.18*lichen,green)+.21*band(green-.68,.24),
-        .88-1.06*green+.11*drip+.24*lichen,.58*green+stone*.66+cushion*.19];
+      const green=smooth(-.3,.4,a+.15*b);
+      return [.12*a+.14*green-.10,.37-.54*green,.18*green];
     });
-    for(let i=0;i<320;i++){
-      const x=random(i,49)*N,y=random(i,61)*N;
-      for(let j=0;j<9;j++){
-        const k=i*9+j,px=x+signed(k,9)*6,py=y+signed(k,18)*6;
-        if(G[floor(wrap(px,N)*AA)+S*floor(wrap(py,N)*AA)]>.45)continue;
-        shard(px,py,1.33+random(k,3)*1.74,1.31,signed(k,17)*2,.32+.46*signed(k,48),-.27,.31);
-      }
-    }
+    scatter(5,3,4.5,.9,.25,.7,12);
   },
-  // 仅供材质表里的浅水材质。实际河道使用 pebble 河床，上方的 FFT 水面独立。
   water(){
-    plate((x,y,u,v,a,b)=>{
-      const p=tau*(8*v+u)+a*2.4+.62*b+.7*sin(tau*u*4);
-      const l=cos(p)+.35*cos(2*p), glint=band(l-1.24,.24)*smooth(-.42,.53,a+b);
-      return [.21*l+.55*glint+.11*a,.34*a+glint,.63*l+.34*a];
-    });
+    // 浅水的局部材质，实际水体 FFT 保持独立。
+    plate((x,y,u,v,a,b)=>{const l=cos(tau*(3*v+u)+a*1.1);return [.15*l+.04*a,.14*a,.34*l];});
   },
   ice(){
     plate((x,y,u,v,a,b)=>{
-      const c=cells(x+1.14*b,y+1.3*a,4,4,67);
-      const halo=band(c.edge,8), seam=band(c.edge,1.32);
-      const frost=smooth(.04,.67,a+b*.37+.12*wash(u,v,31,32,101));
-      return [.24*signed(c.id,16)+.29*frost+.12*b-.51*halo+.94*seam,
-        .75*frost+.63*seam-.46*halo-.11,.11*a+.18*seam+.17*frost];
+      const frost=smooth(.10,.75,a);
+      return [.13*a+.09*frost,.18+.55*frost,.10*a];
     });
-    for(let i=0;i<14;i++)fracture(random(i,51)*N,random(i,50)*N,signed(i,20)*3,48+random(i,8)*92,2.13,51+i*9,true);
-    for(let i=0;i<17;i++){
-      const x=random(i,31)*N,y=random(i,2)*N;
-      for(let j=0;j<6;j++){
-        const k=i*6+j,r=.58+random(k,17)**2*1.7;
-        shard(x+signed(k,35)*11,y+signed(k,42)*5,r,r*.86,0,.74,.9,-.04,1);
-      }
-    }
+    fracture(48,22,1.22,118,1.40,51,true);
+    fracture(214,192,-.36,62,.92,68,true,false);
   },
   ash(){
-    plate((x,y,u,v,a,b)=>{
-      const plume=wash(u,v,4,22,36), drift=smooth(-.32,.41,a+plume*.4+.22*b);
-      return [.12*a+.17*plume+.12*b+drift*.31-.23,.26-drift*.77,.31*drift+.12*b];
-    });
-    scatter(39,6,4.9,.86,.51,.24,65);
-    for(let i=0;i<60;i++){
-      const x=random(i,8)*N,y=random(i,19)*N;
-      stroke(x,y,x+39,y-5,3.1,-.37,-.27,.17,.47,.8);
-      shard(x,y,2+random(i,21)*4,1+random(i,2)*2,-.27,-.56,-.3,.26,.17);
-      if(i%3===0)stroke(x-3,y,x+2,y-1,.91,.71,.99,.08,1,0,.45);
-    }
+    plate((x,y,u,v,a,b)=>[.18*a+.05*wash(u,v,3,7,36),.11*a,.17*a]);
+    scatter(7,3,6.0,.7,.34,.24,65);
   },
   mud(){
+    // 水泥/泥地差别由粗糙度和少数宽积水面决定；不生成密集龟裂网。
     plate((x,y,u,v,a,b)=>{
-      const w=wash(u,v,7,9,34), fleck=wash(u,v,34,31,18);
-      const c=cells(x+6*a+2*b+fleck*.76,y+4*a+2.6*b+fleck*.73,8,11,8);
-      const contour=.48*a+.69*w+b*.21+.046*fleck;
-      const clayMask=smooth(-.162,-.081,contour),rim=band(contour+.056,.098);
-      const dry=smooth(-.29,.55,contour+.46*b);
-      const split=band(c.edge,1.77)*dry;
-      const clay=.14*signed(c.id,44)+.14*b-.88*split+.16*band(c.edge-1.97,1.42)*dry+.096*fleck;
-      return [mix(-.31+.096*w+.18*band(contour+.235,.035),clay+.083,clayMask)+.41*rim,
-        .93-1.22*clayMask+.09*a,mix(-.21,.23+.72*clay,clayMask)+.25*rim];
+      const w=wash(u,v,4,4,34), contour=.48*a+.70*w;
+      const clay=smooth(-.14,.01,contour),rim=band(contour+.05,.08);
+      return [mix(-.24+.025*w,.085+.08*a,clay)+.11*rim,.89-1.07*clay,.28*clay+.12*rim];
     });
-    scatter(14,5,3.27,.81,.28,.6,6);
+    fracture(197,190,.68,20,.64,31,false,false);
   },
   pit(){
+    // 危险深坑仍有明确的热裂隙，但只在少量断裂处发亮。
     plate((x,y,u,v,a,b)=>{
-      const dx=x-128,dy=y-128,d=hypot(dx,dy)+9*a+3*b;
-      const c=cells(x+5*a+b,y+6*a+b,7,8,133);
-      const lip=smooth(68,107,d),crack=band(c.edge,1.4),hot=band(d-85,43)*crack;
-      const stone=.25*signed(c.id,29)+.15*b;
-      return [stone+.41*lip-.31-.49*crack+.97*hot+.26*band(d-99,5),
-        hot*1.4-.14+.17*lip,lip*.8+stone*.42-.38*crack];
+      const d=hypot(x-128,y-128)+5*a,lip=smooth(68,110,d), c=cells(x+3*a,y+2*b,3,3,133);
+      const hot=band(c.edge,1.4)*band(d-86,39)*smooth(-.4,.45,a+.25);
+      return [.25*lip-.16+.06*a+.66*hot,hot*1.18-.14,.44*lip-.24*hot];
     });
-    for(let i=0;i<17;i++){
-      const ang=tau*i/17,rad=49+random(i,11)*35;
-      fracture(128+rad*cos(ang),128+rad*sin(ang),ang,41+random(i,22)*27,1.6,43+i*4,false);
+    for(let i=0;i<3;i++){
+      const ang=tau*i/3+.27,rad=66;
+      fracture(128+rad*cos(ang),128+rad*sin(ang),ang,47,1.3,43+i*4,false,false);
     }
   },
   sand(){
+    // 沙土主色温和。只在一小片迎风面出现断续的低矮风脊。
     plate((x,y,u,v,a,b)=>{
-      // 迎风面缓坡，背风面急落。局部脊线分叉并消失在较平的沙床。
-      const w=wash(u,v,4,7,43),flat=smooth(-.65,.31,a+.4*w);
-      const p=tau*(12*v+2*u)+1.7*sin(tau*u*2+sin(v*tau))+.97*w+.42*b;
-      const ripple=sin(p)-.39*sin(2*p)+.145*sin(3*p)+.19*sin(p*2+4*w);
-      const crest=band(ripple-.74,.22);
-      return [(.28*ripple+.17*crest)*flat+.19*a+.137*w+.067*b,.47*a+.27*ripple*flat,.61*ripple*flat+a*.38];
+      const bank=smooth(.16,.68,a);
+      const p=tau*(4*v+u)+.68*sin(tau*u)+.6*a;
+      const ripple=sin(p)-.24*sin(2*p);
+      return [.16*a+.085*ripple*bank,.14*a,.23*ripple*bank+.11*a];
     });
-    scatter(12,4,2.25,.8,.19,.61,17);
+    scatter(3,2,4.1,.85,.17,.63,17);
   },
   cement(){
+    // 大块哑光浇筑板，缝、倒角和少量拉杆孔提供工业感。
+    // 纹理8米周期，每个大板4m，接缝跟随原4m地块边界。
     plate((x,y,u,v,a,b)=>{
-      const ex=dist(x,128),ey=dist(y,64),k=floor(x/128)+floor(y/64)*2;
-      const chip=smooth(.3,.82,wash(u,v,40,46,48));
-      const stain=wash(u,v,23,4,23), e=min(ex,ey)-chip*1.85;
-      const groove=1-smooth(.24,1.48,e),pinhole=hypot(ex-8,ey-8);
-      const hole=1-smooth(1.04,1.83,pinhole);
-      const slab=.168*signed(k,9)+a*.19+b*.124+.13*stain;
-      const ridge=band(ey-3.8,.86)*.19+band(ex-3.8,.91)*.17;
-      return [slab-.74*groove+.24*band(e-1.85,1.4)-hole*.65+.21*band(pinhole-2.1,.62)-ridge,
-        .48*stain+.21*a+chip*.21,.2*slab-.53*groove-.67*hole];
+      const ex=dist(x,128),ey=dist(y,128),k=floor(x/128)+floor(y/128)*2;
+      const e=min(ex,ey),groove=1-smooth(.4,1.3,e),holeD=hypot(ex-7,ey-7);
+      const hole=1-smooth(.8,1.6,holeD);
+      const slab=.072*signed(k,9)+a*.032;
+      return [slab-.61*groove+.15*band(e-1.9,1.1)-.46*hole,.035*a,.12*slab-.48*groove-.36*hole];
     });
-    for(let i=0;i<5;i++)fracture((i%2)*128,i*64+.6,i*1.25+.4,46,1.01,17+i*11,false);
+    fracture(153,146,.63,50,1.03,17,false);
   },
   pebble(){
-    // 河磨卵石按尺寸由大到小填充，留出被水冲开的砂砾间隙。
-    plate((x,y,u,v,a,b)=>[-.47+.23*a+.18*b,-.45+.16*a,.11*b]);
-    scatter(260,5,2.6,.92,.25,.87,86);
-    const stones=[];
-    for(let i=0;i<2600;i++){
-      const x=random(i,32)*N,y=random(i,21)*N;
-      const r=(i<175?10.8:i<530?6.2:3.39)*(.61+.66*random(i,37));
-      if(stones.some(([px,py,pr])=>hypot(dist(px-x,N),dist(py-y,N))<(pr+r)*.92))continue;
-      stones.push([x,y,r]);
-      const tone=.39*signed(i,51),dye=.86*signed(i,4),vein=random(i,56)>.74;
-      const a=signed(i,8)*1.4;
-      stamp(x,y,r*1.26,r*(.74+.32*random(i,16)),a,(k,t,q)=>{
-        const d=hypot(t+.14*q*q,q-.12*t*q)*1.12;
-        const face=1-smooth(.84,1.03,d);
-        const line=vein?band(q+.46*t+.28-.13*t*t,.11):0;
-        const l=.38+tone-.56*d*d+.18*t+.31*line+.075*band(d-.69,.18);
-        L[k]=mix(L[k]-.21*band(d-1,.22),l,face);
-        G[k]=mix(G[k],dye,face);
-        H[k]=mix(H[k],.33+r*.105*(1-d*d),face);
-      });
-    }
+    // 安静河床，明暗集中在零散水磨石群，而非密铺碎石。
+    plate((x,y,u,v,a,b)=>[.15*a+.018*b,.09*a,.12*a]);
+    scatter(16,4,10.1,.95,.38,.89,86);
   },
-  // 特写用的独立细节。无主图案与固定方向阴影，远离相机即可整体退出。
+  // 特写层只供表面识别：微弱擦痕和少许粒质，不与底色竞争。
   chips(){
-    plate((x,y,u,v,a,b)=>{
-      const c=wash(u,v,35,33,99),pore=smooth(.47,.9,c+.23*b);
-      return [b*.168+c*.21-pore*.39,.21*a,b*.14+c*.09-pore*.35];
-    });
-    scatter(77,5,3.2,.76,.32,.15,11);
-    for(let i=0;i<28;i++)fracture(random(i,19)*N,random(i,8)*N,signed(i,14)*3,19,1.15,18+i,false,false);
+    plate((x,y,u,v,a,b)=>[.10*a+.025*b,0,.06*a]);
+    scatter(7,2,3.2,.76,.12,.22,11);
   },
   fibre(){
-    plate((x,y,u,v,a,b)=>{
-      const trace=wash(u,v,7,58,92);
-      return [.12*b+.21*trace,.18*a,.13*trace];
-    });
-    for(let i=0;i<440;i++){
-      const x=random(i,17)*N,y=random(i,92)*N;
-      stroke(x,y,x+9+random(i,31)*41,y+signed(i,72)*2,1.18,.72*signed(i,28),.2,.18,.75,signed(i,47)*1.4);
-    }
+    plate((x,y,u,v,a,b)=>{const trace=wash(u,v,3,12,92);return [.08*trace,0,.06*trace];});
+    for(let i=0;i<7;i++)stroke(random(i,17)*N,random(i,92)*N,random(i,17)*N+22,random(i,92)*N+1,1.18,.13*signed(i,28),0,.09,.55);
   },
   silt(){
-    plate((x,y,u,v,a,b)=>{
-      const s=wash(u,v,42,39,84);
-      return [.14*b+.26*s,.14*a,.11*b+.19*s];
-    });
-    scatter(181,5,1.96,.98,.27,.77,5);
+    plate((x,y,u,v,a,b)=>[.06*a+.06*b,0,.035*a]);
+    scatter(5,2,2.45,.98,.09,.77,5);
   },
   frost(){
-    plate((x,y,u,v,a,b)=>{
-      const c=wash(u,v,15,25,134);
-      return [.135*c+.11*b,.19*a,.08*c];
-    });
-    for(let i=0;i<25;i++){
+    plate((x,y,u,v,a,b)=>[.07*a+.03*b,0,.03*a]);
+    for(let i=0;i<4;i++){
       const x=random(i,8)*N,y=random(i,13)*N,a=signed(i,11)*3;
-      for(let j=0;j<14;j++){
-        const k=i*14+j,t=j*2,dir=a+(j%2?1:-1)*.73,l=3+random(k,4)*15;
-        const px=x+t*cos(a),py=y+t*sin(a);
-        stroke(px,py,px+l*cos(dir),py+l*sin(dir),1.24,.78,.97,.12,.74);
-      }
+      stroke(x,y,x+cos(a)*14,y+sin(a)*14,1.24,.32,.1,.08,.52);
     }
   },
 };
@@ -383,10 +262,9 @@ function layer(name){
   for(let i=0;i<pixels.length;i++)pixels[i]=min(252,4*Math.round(pixels[i]/4));
   return pixels;
 }
-// 每档从未增强的面积平均值出发，只补偿主图案在缩小时损失的对比度。
-// 细节、湿度、色相和法线不锐化。最小几档回归均值，防止斜视时的闪烁。
-function mipChain(base, name){
-  const levels=[base], structural=SURFACE_LAYERS.indexOf(name)<SURFACE_LAYERS.indexOf('chips');
+// 真实面积平均，不在低分辨率把消失的图案锐化回来。颜色、遮罩与法线共同收敛。
+function mipChain(base){
+  const levels=[base];
   let prev=base;
   for(let n=N/2;n>=1;n/=2){
     const avg=Buffer.alloc(n*n*4);
@@ -394,25 +272,12 @@ function mipChain(base, name){
       const i=(y*n+x)*4,j=(2*y*2*n+2*x)*4,k=j+8*n;
       for(let c=0;c<4;c++)avg[i+c]=Math.round((prev[j+c]+prev[j+4+c]+prev[k+c]+prev[k+4+c])*.25);
     }
+    levels.push(avg);
     prev=avg;
-    const out=Buffer.from(avg);
-    if(structural && n>=8){
-      const strength=smooth(4,24,n);
-      const contrast=strength*min(.52,.19*Math.log2(N/n));
-      const edgeGain=['ice','brick','cement','wood','rock','pit'].includes(name)?.57:
-        ['grass','pebble'].includes(name)?.10:.32;
-      const at=(x,y)=>avg[4*(wrap(y,n)*n+wrap(x,n))];
-      for(let y=0;y<n;y++)for(let x=0;x<n;x++){
-        const center=at(x,y), neighbors=(at(x-1,y)+at(x+1,y)+at(x,y-1)+at(x,y+1))*.25;
-        const boost=(center-128)*contrast+(center-neighbors)*edgeGain*strength;
-        out[4*(y*n+x)]=Math.round(max(0,min(255,center+max(-34,min(34,boost)))));
-      }
-    }
-    levels.push(out);
   }
   return levels;
 }
-const chains=SURFACE_LAYERS.map(name=>mipChain(layer(name),name));
+const chains=SURFACE_LAYERS.map(name=>mipChain(layer(name)));
 const raw=Buffer.concat(chains[0].flatMap((_,i)=>chains.map(chain=>chain[i])));
 const packed=deflateSync(raw,{level:9});
 if(process.argv.includes('--check')){

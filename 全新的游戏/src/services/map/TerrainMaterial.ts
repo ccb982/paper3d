@@ -29,7 +29,7 @@ import * as THREE from 'three';
 import { winter } from '../render/BlizzardWeather';
 import { TERRAIN_RAW_POSITIONS } from '../../platform/RuntimeBudget';
 import { terrainSurfaceUniform, TERRAIN_SURFACE_GLSL } from './TerrainSurface';
-import { SURFACE_LAYERS, materialFnIndex } from './TerrainSurfaceCatalog';
+import { SURFACE_LAYERS, materialFnIndex, TERRAIN_QUIET } from './TerrainSurfaceCatalog';
 export { materialFnIndex };
 import { PATCH_DECOR_GLSL } from './PatchDecor';
 import { LOD_RANGES } from '../visibility';
@@ -267,17 +267,26 @@ export const MATERIAL_GLSL = /* glsl */ `
     float w = max(fwidth(x), minW);
     return 1.0 - smoothstep(halfW - w, halfW + w, abs(x - edge));
   }
-  /** ★ 4×4 地块交界描边（顶面 / 墙面共用）：
-   *   · fwidth AA：线宽随像素足迹变软，近处保留细分界。
-   *   · 远景淡出：足迹超过线宽后一条线的平均覆盖率趋近 0 ——
-   *     必须淡出，否则远处退化成"不停闪的点"（用户 2026-12-01 实测）。
-   *   ★ 导数取**连续量** tuv（fract 之前）：fract 边界处 fwidth 会尖峰。 */
-  float tileEdgeMask(vec2 tuv) {
-    vec2 buv = fract(tuv);
-    float dEdge = min(min(buv.x, 1.0 - buv.x), min(buv.y, 1.0 - buv.y));
-    float fw = max(fwidth(tuv.x), fwidth(tuv.y));
-    float edge = 1.0 - smoothstep(0.0, max(0.010, fw), dEdge);
-    return edge * (1.0 - smoothstep(0.012, 0.060, fw));
+  // 4m 地块的物理分界线，独立于材质纹理与警示贴画。
+  // 一条线的物理宽度不能随像素变大而被 fwidth 放粗；按照连续 UV 的
+  // 像素覆盖区间积分，分开处理两条轴，避免掠地观察时交点变成闪烁的点。
+  float tileLineIntegral(float t, float width) {
+    float u = t + width * 0.5;
+    return floor(u) * width + min(fract(u), width);
+  }
+  float tileLineCoverage(float t, float foot) {
+    const float width = 0.014; // 全宽 5.6 cm，固定世界尺度。
+    float f = max(foot, 0.001);
+    float cover = clamp((tileLineIntegral(t+f*0.5,width)-tileLineIntegral(t-f*0.5,width))/f,0.0,1.0);
+    return cover * (1.0-smoothstep(0.018,0.055,f));
+  }
+  float tileEdgeMask(vec2 tuv, float distCam) {
+    vec2 fw = abs(dFdx(tuv)) + abs(dFdy(tuv));
+    float fade = 1.0-smoothstep(19.0,38.0,distCam);
+    if(fade <= 0.001) return 0.0;
+    float x = tileLineCoverage(tuv.x, fw.x);
+    float y = tileLineCoverage(tuv.y, fw.y);
+    return (x+y-x*y)*fade;
   }
 
   // ==================== OKLab 伪造渲染库（感知均匀空间，见 colorLab.ts） ====================
@@ -451,14 +460,23 @@ export const MATERIAL_GLSL = /* glsl */ `
   //     单条垂直宽 ~0.11m），无需逐根手画。
   //   · 中间色 = 背景色(原始) RGB(255,164,92) 调暗成「不敢再碰的做旧灰橙」
   //     OKLCH(≈0.62,0.085,0.16)——既有层次又不会被 ACES 推成品红，与亮黄警示条拉开。
-  //   · 做旧（用户定：磨损做旧）：外圈细黑描边 ~2.5cm；警示环边缘噪声啃蚀（0~2cm，
+  //   · 做旧：无额外黑色描边；警示环边缘噪声啃蚀（0~2cm，
   //     只蚀不胀）；黄条内部轻斑驳（0.92~1.0）；黑条微明暗（±0.02 不呆板）；
   //     极淡斜向刮痕（约一半地块有）。
   //   · 颜色 = 警示黄 OKLCH(0.85, 0.175, 0.24) ≈ sRGB(约 255,197,0)；黑 OKLCH(0.015,0,0)。
   // ★ reflect 贡献恒 0：oklchShade 的 sh = materialShade + stripeDeco + hazardDeco 的
   //   sh.w 是加性累积，材料已约 1.0；若叠加会让贴画区亮度×2+ 过曝，被 ACES 拉偏品红。
   // 门控：uMatParams slot14（hazard）=0 关（早退零成本）；仅顶面调用（topSurf>0.5）。
+  // 面板边界用连续世界坐标像素面积估计；不对分支内的 q/fract 求导。
+  float hazardPanelCoverage(vec2 p, vec2 footprint, float halfSize) {
+    vec2 a=max(p-footprint*.5,vec2(-halfSize));
+    vec2 b=min(p+footprint*.5,vec2(halfSize));
+    vec2 m=clamp((b-a)/footprint,0.,1.);
+    return m.x*m.y;
+  }
   vec4 hazardDeco(vec3 baseLCH, vec2 w, int id) {
+    vec2 pixelDx=dFdx(w),pixelDy=dFdy(w);
+    vec2 footprint=max(abs(pixelDx)+abs(pixelDy),vec2(.01));
     float amt = matP(id, 14);
     if (amt <= 0.001) return vec4(0.0, 0.0, 0.0, 0.0);
     vec2 wt = w - floor(w / 4096.0) * 4096.0;
@@ -468,7 +486,7 @@ export const MATERIAL_GLSL = /* glsl */ `
     //   有 fwidth AA 兜底（亚像素时自动趋于均值），窗口放晚到接近彻底亚像素；
     //   提前于哈希门控/噪声前收敛（远景零后续 ALU）
     //   （foot 取 wt：连续坐标，避免 fract 边界处导数尖峰误杀）
-    float foot = max(fwidth(wt.x), fwidth(wt.y));
+    float foot = max(footprint.x, footprint.y);
     // ★ 2026-12-01 用户：远处「黑黄交错的边」不淡没，换成平均色（灰橄榄）
     float far = smoothstep(0.18, 0.55, foot);
     if (amt <= 0.001) return vec4(0.0, 0.0, 0.0, 0.0);
@@ -476,33 +494,26 @@ export const MATERIAL_GLSL = /* glsl */ `
     if (tileH > 0.10) return vec4(0.0, 0.0, 0.0, 0.0);
     float k = floor(h21(tc + 3.17) * 2.0);                // 条纹方向变体（0=↘ / 1=↗）
     vec2 d = lp - vec2(2.0);                              // 以地块中心为原点
-    float q = max(abs(d.x), abs(d.y));                    // 旋转方距（正方形）
     const float OS = 1.55;                                // 外框半宽（贴画 3.1m）
     const float IS = 1.25;                                // 内部方形半宽（背景面板 2.5m）
     // ★ 远景快捷：只算形状 + 黑黄平均色（跳过噪声/条纹 ALU，保远景帧率）
     if (far >= 0.999) {
-      float mOutF = 1.0 - aaStep(q, OS, 0.005);
+      float mOutF = hazardPanelCoverage(d,footprint,OS);
       if (mOutF <= 0.001) return vec4(0.0, 0.0, 0.0, 0.0);
-      float mOutlineF = mOutF * aaStep(q, OS - 0.020, 0.012);
-      float mStripeF = mOutF * aaStep(q, IS, 0.02) * (1.0 - aaStep(q, OS - 0.022, 0.012));
-      float mInF = mOutF * (1.0 - aaStep(q, IS, 0.02));
+      float mInF = hazardPanelCoverage(d,footprint,IS);
+      float mStripeF = max(0.0,mOutF-mInF);
       vec3 avg = mix(vec3(0.015, 0.0, 0.0), vec3(0.85, 0.175, 0.24), 0.5);
       vec3 ddF = (avg - baseLCH) * mStripeF * amt
-               + (vec3(0.6626, 0.1348, 0.2500) - baseLCH) * mInF * amt
-               + (vec3(0.015, 0.0, 0.0) * 0.85 - baseLCH) * mOutlineF * amt;
+               + (vec3(0.6626, 0.1348, 0.2500) - baseLCH) * mInF * amt;
       return vec4(ddF, 0.0);
     }
     // 做旧① 边缘啃蚀：0~2cm（只蚀不胀，外缘向内缩）；fwidth AA
     float wear = abs(vnoise2(lp * 5.0 + k * 17.0) - 0.5) * 0.04 * (1.0 - far);
-    float mOut = 1.0 - aaStep(q, OS - wear, 0.005);
+    float mOut = hazardPanelCoverage(d,footprint,OS-wear);
     if (mOut <= 0.001) return vec4(0.0, 0.0, 0.0, 0.0);
-    // 外圈细黑描边：贴画最外 ~2.5cm 压近黑（q 靠近 OS 处为 1，画内部为 0）
-    float mOutline = mOut * aaStep(q, OS - 0.020, 0.012);
-    // 警示环本体（内缘 2cm 软过渡，外缘让出描边带，避免黑黄条纹叠在描边上发黄）
-    float mStripe = mOut * aaStep(q, IS, 0.02)
-                  * (1.0 - aaStep(q, OS - 0.022, 0.012));
-    // 内部背景面板
-    float mIn = mOut * (1.0 - aaStep(q, IS, 0.02));
+    // 黑黄条纹直接延伸到贴画边界，不套额外黑框。
+    float mIn = hazardPanelCoverage(d,footprint,IS);
+    float mStripe = max(0.0,mOut-mIn);
     // 45° 条纹：对角坐标 u，周期 P = 一对黑黄；每条边 ~2·IS/P ≈ 13 对
     float u = k < 0.5 ? d.x + d.y : d.x - d.y;
     const float P = 0.32;
@@ -531,8 +542,7 @@ export const MATERIAL_GLSL = /* glsl */ `
     vec3 target = mix(mix(black, yellow, yellowF), mix(black, yellow, 0.5), far) * worn;
     vec3 dd = (target - base) * mStripe * amt;            // 警示环：黑黄交替（不含描边带）
     dd += (interior - base) * mIn * amt;                  // 中间方形：黄色面板
-    dd += (black * 0.85 - base) * mOutline * amt;         // 外圈描边压近黑
-    dd += (base * 0.9 - base) * scWeight * (1.0 - far) * amt; // 刮痕把 base 压暗 10%
+    dd += (base * 0.9 - base) * scWeight * mIn * (1.0 - far) * amt; // 刮痕把 base 压暗 10%
     // ★ reflect 贡献恒 0：oklchShade 里 sh = materialShade + stripeDeco + hazardDeco 的
     //   sh.w 是加性的，materialsShade 已约 1.0；这里若再加会导致贴画区 base×~2 过曝偏品。
     return vec4(dd, 0.0);                                  // 颜色只走 sh.xyz，不碰亮度
@@ -545,8 +555,8 @@ ${MATERIAL_LOW_DISPATCH}
     return low;
   }
   vec4 oklchShade(vec2 w, int id, vec2 field) {
-    vec4 sh = wallLow(field, w, id);
-    if (matFn(id) >= 0) sh.x += dot(field, vec2(.047,.018));
+    vec4 sh = wallLow(field, w, id)*${TERRAIN_QUIET.lowOffset};
+    if (matFn(id) >= 0) sh.x += dot(field, vec2(${TERRAIN_QUIET.macroL},${TERRAIN_QUIET.midL}));
     sh.xyz += matBase(id).xyz + matJitter(id).xyz * (h21(floor(w/4.))*2.-1.);
     return sh;
   }
@@ -624,10 +634,10 @@ const FRAGMENT_MAIN = /* glsl */ `
           vec3 base = surfaceColor(low, detail);
 
           // 4 米网格由地表本色压暗，远处按屏幕像素宽度淡出。
-          base *= 1.0 - (tileEdgeMask(vUv * 15.0) * matSurface(id).w);
+          base *= 1.0 - (tileEdgeMask(vUv * 15.0, distCam) * matSurface(id).w);
 
-          // 伪 AO：大尺度斑块暗谷（低频 patch 场已烘进 lightmap B；0.4~1.0）
-          float ao = lm.b * 0.6 + 0.4;
+          // 伪 AO 仅作温和的大色块；真实接触遮蔽仍来自光照图 G。
+          float ao = mix(1.0,lm.b,${TERRAIN_QUIET.pseudoAo});
 
           // ★ 顶面直射保底（2026-09-05）：深影列 lm.r≈0.09 一整片塌黑（坡面尤其）。
           //   白天钳到 ≥${TERRAIN_DIRECT_DAY_FLOOR.toFixed(2)}（见常量注释，影仍暗不死黑）；
@@ -740,7 +750,7 @@ const CAVE_ROOF_FRAG = /* glsl */ `
     SurfaceSample detail=terrainSurface(p,23,length(cameraPosition-vWp));
     vec3 base=surfaceColor(oklchShade(p,23,field), detail);
     vec3 N=surfaceNormal(Nw,detail.slope,abs(Nw.y)>.65);
-    float ao=.66+.34*smoothstep(-.30,.30,field.x);
+    float ao=mix(1.0,smoothstep(-.30,.30,field.x),${TERRAIN_QUIET.pseudoAo});
     float top=smoothstep(.25,.85,Nw.y), bottom=smoothstep(.25,.85,-Nw.y);
     float dir=clamp(dot(N,normalize(uSunDir)),0.,1.);
     // Roof tops receive sky, sheer rock/cut walls get lateral light,
@@ -966,10 +976,10 @@ const WALL_FRAG = /* glsl */ `
 
     // ★ 4×4 地块边界描边（与顶面同款：分界线在墙面上延展）
     //   ★ 2026-12-01：同上走 tileEdgeMask（AA + 远景淡出，远处不闪点）
-    base *= 1.0 - (tileEdgeMask((isWaterWall ? vUvC : vUv) * 15.0) * matSurface(id).w);
+    base *= 1.0 - (tileEdgeMask((isWaterWall ? vUvC : vUv) * 15.0, distCam) * matSurface(id).w);
 
-    // 伪 AO：大尺度斑块暗谷（patch 负值 = 谷地 = 变暗；0.4~1.0）
-    float ao = smoothstep(-0.3, 0.3, field.x) * 0.6 + 0.4;
+    // 伪 AO 仅作温和的大色块；真实接触遮蔽仍来自光照图 G。
+    float ao = mix(1.0,smoothstep(-0.3, 0.3, field.x),${TERRAIN_QUIET.pseudoAo});
 
     // 天光和侧向散射在岩壁、坡脚和水体侧壁保留少量明暗层次。
     float d = mix(max(lm.r, ${WALL_NIGHT_DIRECT_FLOOR.toFixed(2)}), max(lm.r, ${WALL_DIRECT_DAY_FLOOR.toFixed(2)}), uSunDay);

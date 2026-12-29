@@ -1,6 +1,7 @@
 {
   "quotaPerDay": 2,
   "relayThresholdsByTier": [0, 5, 15, 30, 30],
+  "relaySupportRadius": 10,
   "allySupportBase": {"radius": 35, "bonus": 0.1, "coreFraction": 0.7, "health": 0.1, "defense": 0.25, "tempo": 0.25, "recovery": 0.25, "critical": 0.25, "avoidance": 0.25},
   "researchBranch": "制造研发",
   "legacyResearchTier": {"foundry": 1, "drone_workshop": 1, "assembly": 2, "field_workshop": 2, "equipment_mid": 3, "training_lab": 3, "stimulant_lab": 3, "medical_mid": 3, "foundry_mid": 3, "precision_foundry": 4, "advanced_sync": 5},
@@ -167,7 +168,7 @@
     },
     {
       "id": "support_link", "name": "协同支援网", "branch": "舰船增伤", "requires": null,
-      "description": "舰船及已修复中继节点共享友军攻击支援范围与最大增幅，不叠加，不增强玩家。",
+      "description": "舰船与已修复中继节点共享友军攻击增幅；节点半径固定，不叠加，不增强玩家。",
       "cost": [{"itemId": "iron_grain", "count": 24}, {"itemId": "device", "count": 3}, {"itemId": "polyester", "count": 4}],
       "effect": {"allySupportRadius": 10, "allySupportBonus": 0.5}, "recipes": []
     },
@@ -179,13 +180,13 @@
     },
     {
       "id": "support_mid", "name": "协同中继", "branch": "舰船增伤", "requires": "support_array",
-      "description": "增加舰船与已修复中继节点的共同支援半径和最大增幅。",
+      "description": "扩大舰船支援半径并提高舰船与已修复节点的最大增幅。",
       "cost": [{"itemId": "iron_grain", "count": 70}, {"itemId": "device", "count": 12}, {"itemId": "ketone", "count": 15}, {"itemId": "polyester", "count": 12}],
       "effect": {"allySupportRadius": 5, "allySupportBonus": 0.35}, "recipes": []
     },
     {
       "id": "support_network", "name": "广域协同", "branch": "舰船增伤", "requires": "support_mid",
-      "description": "扩大舰船与已修复节点的支援圈并提高最大局部增幅，重叠时取最高值。",
+      "description": "扩大舰船支援圈并提高最大局部增幅；节点半径固定，重叠时取最高值。",
       "cost": [{"itemId": "iron_grain", "count": 70}, {"itemId": "device", "count": 13}, {"itemId": "ketone", "count": 15}, {"itemId": "polyester", "count": 13}],
       "effect": {"allySupportRadius": 5, "allySupportBonus": 0.4}, "recipes": []
     },

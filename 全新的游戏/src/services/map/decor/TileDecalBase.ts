@@ -13,7 +13,7 @@
 // ============================================================
 
 import { hash2 } from '../TerrainNoise';
-import { tileById, type TileDef } from '../Tiles';
+import { tileById } from '../Tiles';
 
 /** 贴图可生长的地块角色（装饰贴图只贴可走表面） */
 export type DecalHostRole = 'ground' | 'platform';
@@ -23,7 +23,7 @@ export interface DecalPlacement {
   tiles?: string[];
   /** 可生长角色 */
   hostRole: DecalHostRole[];
-  /** 期望密度（每 chunk 出现的 cell 比例，0~1；实际受 20×20 cell 数约束） */
+  /** 期望密度（3m 单位格出现比例；规划时换算为真实4m地块概率） */
   density: number;
   /** 尺度范围（米） */
   scaleRange: [number, number];
@@ -183,11 +183,63 @@ registerDecalPattern('blotch', (out, S, _ox, _oz, d, seed, _params) => {
 // 后续装饰 = 在此注册实例即可）
 // ============================================================
 
+// Keep the old stamp readable for already-planned legacy data, but retire its
+// ubiquitous density. New marks communicate construction instead of adding noise.
 registerDecal(new TileDecalBase({
-  key: 'foundation_speckle', label: '占位·碎屑斑点', groups: [FOUNDATION_DECAL_GROUP],
-  placement: { hostRole: ['ground', 'platform'], density: 0.12, scaleRange: [1.2, 2.6] },
-  pattern: { fnId: 'speckle', params: { depth: 0.14 } },
+  key:'foundation_speckle',label:'旧版碎屑斑点（停用）',groups:[FOUNDATION_DECAL_GROUP],
+  placement:{hostRole:['ground','platform'],density:0,scaleRange:[1.2,2.6]},
+  pattern:{fnId:'speckle',params:{depth:.14}},
 }));
+
+const smooth=(x:number)=>{const t=Math.max(0,Math.min(1,x));return t*t*(3-2*t);};
+const lineDistance=(x:number,y:number,ax:number,ay:number,bx:number,by:number)=>{
+  const dx=bx-ax,dy=by-ay,q=Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy)));
+  return Math.hypot(x-ax-q*dx,y-ay-q*dy);
+};
+// Analytic coverage, pixel-size aware: thin paint doesn't become high-frequency grain at low LOD.
+registerDecalPattern('scene_mark', (out,S,_ox,_oz,d,_seed,params)=>{
+  const step=60/S,cx=(d.cellX+d.ox)*DECAL_CELL,cz=(d.cellY+d.oy)*DECAL_CELL;
+  const size=d.scale,aa=step*.76,range=size+aa;
+  const a=Math.floor(d.variant/2)*Math.PI/2,c=Math.cos(a),sn=Math.sin(a);
+  for(let j=Math.max(0,Math.floor((cz-range)/step));j<=Math.min(S-1,Math.ceil((cz+range)/step));j++)
+  for(let i=Math.max(0,Math.floor((cx-range)/step));i<=Math.min(S-1,Math.ceil((cx+range)/step));i++){
+    const dx=(i+.5)*step-cx,dz=(j+.5)*step-cz;
+    const x=(dx*c+dz*sn)/size,y=(-dx*sn+dz*c)/size;
+    const px=Math.abs(x),py=Math.abs(y);
+    let dist=Infinity;
+    if(params.style===0){
+      // Four paint corners surrounding an inspection hatch; empty quiet interior.
+      dist=Math.min(lineDistance(px,py,.52,.88,.88,.88),lineDistance(px,py,.88,.52,.88,.88));
+    }else if(params.style===1){
+      // Two lane-edge strips and one shorter dash, local to a single industrial tile.
+      dist=Math.min(lineDistance(x,y,-.73,-.43,-.10,-.43),lineDistance(x,y,.13,-.43,.73,-.43),
+                    lineDistance(x,y,-.65,.37,.65,.37));
+    }else{
+      // One branching fracture, not a cellular network covering the surface.
+      dist=Math.min(lineDistance(x,y,-.79,-.40,-.25,-.15),lineDistance(x,y,-.25,-.15,.04,.10),
+                    lineDistance(x,y,.04,.10,.69,.43),lineDistance(x,y,.04,.10,.35,-.35));
+    }
+    const width=(params.style===2?.052:.10)*size;
+    // A subpixel feature fades rather than gaining contrast when downsizing.
+    const cover=(1-smooth((dist*size-width+aa)/(2*aa)))*Math.min(1,width*2/step);
+    if(cover<.001)continue;
+    const o=(j*S+i)*4;
+    if(params.style===2){
+      const gain=1-.25*cover;out[o]*=gain;out[o+1]*=gain;out[o+2]*=gain;
+    }else{
+      const paint=params.style===0?[177,158,111]:[190,192,185],alpha=.54*cover;
+      for(let k=0;k<3;k++)out[o+k]=out[o+k]*(1-alpha)+paint[k]*alpha;
+    }
+  }
+});
+for(const [key,label,tiles,density,style,scale] of [
+  ['scene_inspection','检修区域角标',['brick','cement_platform'],.018,0,[.85,1.15]],
+  ['scene_guide','磨损导向标线',['brick','cement_platform'],.009,1,[.88,1.12]],
+  ['scene_fracture','稀疏结构裂痕',['rock_platform','platform_sand','cement_platform','brick'],.009,2,[.82,1.12]],
+] as const){
+  registerDecal(new TileDecalBase({key,label,groups:[],placement:{tiles:[...tiles],
+    hostRole:['ground','platform'],density,scaleRange:[...scale]},pattern:{fnId:'scene_mark',params:{style}}}));
+}
 
 // ============================================================
 // 规划（地形生成完成后、预渲染前调用；纯函数零 three）
@@ -226,77 +278,27 @@ export interface DecalPlanContext {
   blockTypes: Uint8Array;
 }
 
-/** cell 中心落在哪个地块（4m 块坐标 → id） */
-function tileAtCell(ctx: DecalPlanContext, cellX: number, cellY: number): TileDef {
-  const wx = ctx.cx * 60 + cellX * DECAL_CELL + DECAL_CELL / 2;
-  const wz = ctx.cz * 60 + cellY * DECAL_CELL + DECAL_CELL / 2;
-  const bx = Math.floor((wx - ctx.cx * 60) / 4);
-  const bz = Math.floor((wz - ctx.cz * 60) / 4);
-  return tileById(ctx.blockTypes[Math.max(0, Math.min(14, bz)) * 15 + Math.max(0, Math.min(14, bx))]);
-}
-
 /**
  * ★ 地形生成后散布贴图：逐 cell 判定 → 组/地块/角色过滤 → 加权抽贴图。
  * 确定性：所有随机来自 hash2(cell, salt)，同 seed 同 chunk 必复现。
  */
 export function planChunkDecals(ctx: DecalPlanContext): PlannedDecal[] {
   const out: PlannedDecal[] = [];
-  const defs = decalsForGroup(ctx.groupKey);
-  if (defs.length === 0) return out;
-
-  // 加权池（主打加成：出现率只看 density 总和，主打只影响"抽谁"）
-  const FEATURED_BOOST = 3;
-  const featuredKey = defs[Math.floor(hash2(ctx.cx, ctx.cz, ctx.seed + 9501) * defs.length)].key;
-  let presenceProb = 0;
-  const weights = new Map<string, number>();
-  for (const d of defs) {
-    presenceProb += d.placement.density;
-    weights.set(d.key, d.placement.density * (d.key === featuredKey ? FEATURED_BOOST : 1));
-  }
-  presenceProb = Math.min(1, presenceProb);
-  let total = 0;
-  for (const w of weights.values()) total += w;
-
-  for (let cy = 0; cy < DECAL_GRID && out.length < DECAL_BUDGET; cy++) {
-    for (let cx = 0; cx < DECAL_GRID && out.length < DECAL_BUDGET; cx++) {
-      // ★ 世界格坐标（2026-09-07 与装饰实体同步修复）：此前全用 chunk 局部格
-      //   坐标 (cx,cy) 做 hash2 参数 → 每个 chunk 内同格序判定处处相同 → 地面
-      //   贴图全图同一排列无限重复。掺入 chunk 世界坐标后每 chunk 布局独立
-      //   （同 seed 同 chunk 仍确定性复现）。
-      const gxc = ctx.cx * DECAL_GRID + cx;
-      const gyc = ctx.cz * DECAL_GRID + cy;
-      // 每 cell 一票：presence 判定（出现率只由 density 总和决定）
-      const r = hash2(gxc * 3 + 1, gyc * 3 + 2, ctx.seed + 9502);
-      if (r >= presenceProb) continue;
-
-       // 地块/角色过滤（cell 中心地块；liquid/pit 不在 hostRole 中 → 天然跳过）
-       const tile = tileAtCell(ctx, cx, cy);
-       const eligible = defs.filter((d) => {
-         if (d.placement.tiles && d.placement.tiles.length > 0 && !d.placement.tiles.includes(tile.key)) return false;
-         if (!d.placement.hostRole.includes(tile.genRole as DecalHostRole)) return false;
-         return true;
-       });
-       if (eligible.length === 0) continue;
-
-       // ★ 加权抽贴图（只在角色/地块命中的候选中抽，避免抽到本格不支持的贴图）
-       let etotal = 0;
-       for (const d of eligible) etotal += weights.get(d.key)!;
-       let rr = hash2(gxc, gyc, ctx.seed + 9503) * etotal;
-       let pick = eligible[0];
-       for (const d of eligible) {
-         rr -= weights.get(d.key)!;
-         if (rr <= 0) { pick = d; break; }
-       }
-      const [sMin, sMax] = pick.placement.scaleRange;
-      out.push({
-        decalKey: pick.key,
-        cellX: cx, cellY: cy,
-        ox: hash2(gxc * 5 + 3, gyc * 5 + 4, ctx.seed + 9504),
-        oy: hash2(gxc * 5 + 4, gyc * 5 + 3, ctx.seed + 9505),
-        scale: sMin + hash2(gxc, gyc, ctx.seed + 9506) * (sMax - sMin),
-        variant: Math.floor(hash2(gxc, gyc, ctx.seed + 9507) * 8),
-      });
-    }
+  const defs=decalsForGroup(ctx.groupKey).filter(d=>d.placement.density>0);
+  if(!defs.length)return out;
+  // Use real tile coordinates. No decals straddling unrelated materials or tile edges.
+  for(let z=0;z<15&&out.length<DECAL_BUDGET;z++)for(let x=0;x<15&&out.length<DECAL_BUDGET;x++){
+    const tile=tileById(ctx.blockTypes[z*15+x]);
+    const eligible=defs.filter(d=>(!d.placement.tiles?.length||d.placement.tiles.includes(tile.key))&&d.placement.hostRole.includes(tile.genRole as DecalHostRole));
+    const gx=ctx.cx*15+x,gz=ctx.cz*15+z;
+    let r=hash2(gx,gz,ctx.seed+9502);
+    let pick:TileDecalBase|undefined;
+    for(const d of eligible){r-=d.placement.density*16/9;if(r<0){pick=d;break;}}
+    if(!pick)continue;
+    const lx=x*4+2,lz=z*4+2,cellX=Math.floor(lx/DECAL_CELL),cellY=Math.floor(lz/DECAL_CELL);
+    const [lo,hi]=pick.placement.scaleRange;
+    out.push({decalKey:pick.key,cellX,cellY,ox:lx/DECAL_CELL-cellX,oy:lz/DECAL_CELL-cellY,
+      scale:lo+(hi-lo)*hash2(gx,gz,ctx.seed+9506),variant:Math.floor(hash2(gx,gz,ctx.seed+9507)*8)});
   }
   return out;
 }

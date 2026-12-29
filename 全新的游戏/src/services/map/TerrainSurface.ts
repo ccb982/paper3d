@@ -90,7 +90,7 @@ export const TERRAIN_SURFACE_GLSL = /* glsl */ `
     mat2 J=mat2(1.);
     if(fn!=${materialFnIndex('brick')} && fn!=${materialFnIndex('wood')} && fn!=${materialFnIndex('cement')} && fn!=${materialFnIndex('pit')}){
       bool organic=fn==${materialFnIndex('grass')} || fn==${materialFnIndex('mud')} || fn==${materialFnIndex('moss')};
-      float amp=organic?1.03:.31;
+      float amp=organic?.52:.18;
       const mat2 bend=mat2(.16,.37,.42,-.19);
       vec2 phase=bend*w, rate=amp*cos(phase);
       p+=amp*sin(phase);
@@ -108,16 +108,16 @@ export const TERRAIN_SURFACE_GLSL = /* glsl */ `
     if(fn==${materialFnIndex('ice')}) s.wet=(1.-smoothstep(.1,.72,a.g))*structure;
     if(fn==${materialFnIndex('pit')}) s.heat=smoothstep(.23,.82,a.g)*structure;
     if(closeUp>.001) {
-      // 1.34m 的独立微观层。滤掉亚像素砂砾，主层的砖缝和轮廓仍在。
+      // 近景只保留微弱材质质地；区域主色和本身结构不被颗粒覆盖。
       const float fine=.745;
       vec4 micro=readSurface(p*fine,style.y,dx*fine,dy*fine);
-      a.r+=micro.r*.49*closeUp;
-      a.ba+=micro.ba*.42*closeUp;
+      a.r+=micro.r*.18*closeUp;
+      a.ba+=micro.ba*.22*closeUp;
     }
     s.slope=(a.ba*J)*style.w*relief*.84;
     // 中远景保留图案，降低材质内部的对比度，避免和角色、道路、警示标记争抢视线。
-    float strength=mix(.61,.79,relief);
-    s.lch=vec3(a.r*style.z*strength, a.g*matDye(id)*.72)*structure;
+    float strength=mix(.68,1.,relief);
+    s.lch=vec3(a.r*style.z*strength, a.g*matDye(id)*.58)*structure;
     return s;
   }
   // 正交投影的梯度投回几何切面。斜坡保留几何法线，不随视角旋转纹理。

@@ -1,5 +1,10 @@
 // 运行时与离线烘焙共用层序。前 14 层的索引也供原材质表使用，末四层只在近景采样。
 export const SURFACE_SIZE = 256;
+// Visual hierarchy: coherent region base + geometry/light + localized structural detail.
+// Shared by baked ground, cliff shader and coarse terrain. Do not amplify color noise in LODs.
+export const TERRAIN_QUIET = {
+  macroL: .020, midL: .005, lowOffset: .32, jitter: .45, pseudoAo: .20,
+} as const;
 export const SURFACE_LAYERS = [
   'dirt', 'brick', 'grass', 'wood', 'rock', 'moss', 'water',
   'ice', 'ash', 'mud', 'pit', 'sand', 'cement', 'pebble',
@@ -18,21 +23,21 @@ export function writeSurfaceStyle(table: Float32Array, offset: number, name: str
   const silt = SURFACE_LAYERS.indexOf('silt'), frost = SURFACE_LAYERS.indexOf('frost');
   let style: number[];
   switch (name) {
-    case 'dirt':   style = [1/5.6, silt, .115 + p.ruts*.16 + p.pebbles*.08, .37, -.024, -.031]; break;
-    case 'brick':  style = [1/4, chips, .112 + p.brickJitter*.65, .46, .026, -.037]; break;
-    case 'grass':  style = [1/4.8, fibre, .136 + p.tuft*.16, .29, -.014, -.077]; break;
-    case 'wood':   style = [1/(8*p.plankWidth), fibre, .117 + p.plankJitter*.42, .38, .024, -.027]; break;
-    case 'rock':   style = [1/(7.85 - p.streak*5), p.sandy ? silt : chips,
-                            .12 + p.cracks*.083 + p.strata*.07, .45 + p.bump, -.025, -.042]; break;
-    case 'moss':   style = [1/5.5, fibre, .148, .49, -.091*p.stone, -.069]; break;
-    case 'water':  style = [p.waveFreq/6, frost, .08 + .06*p.wave, .31, -.028, -.048]; break;
-    case 'ice':    style = [1/6.8, frost, .105 + p.crack*.077, .18, -.044, -.042]; break;
-    case 'ash':    style = [1/5.5, silt, .12 + p.clumps*.12, .32, .033, .046]; break;
-    case 'mud':    style = [1/5.2, silt, .127 + p.crack*.09, .36, -.019, -.027]; break;
-    case 'pit':    style = [1/4, chips, .136 + p.crack*.055, .51, .065, .061]; break;
-    case 'sand':   style = [1/6.3, silt, .09 + p.meso*.21, .29, -.022*p.chroma, .027]; break;
-    case 'cement': style = [1/8, chips, .098 + p.meso*.25, .37, .016, -.057]; break;
-    case 'pebble': style = [1/(37*p.radius), chips, .11 + p.tone*.45, .54, .029, -.094]; break;
+    case 'dirt':   style = [1/8, silt, .048 + p.ruts*.06 + p.pebbles*.04, .26, -.009, -.014]; break;
+    case 'brick':  style = [1/8, chips, .101 + p.brickJitter*.20, .39, .010, -.014]; break;
+    case 'grass':  style = [1/9.6, fibre, .043 + p.tuft*.05, .25, -.011, -.019]; break;
+    case 'wood':   style = [1/(16*p.plankWidth), fibre, .094 + p.plankJitter*.14, .36, .012, -.013]; break;
+    case 'rock':   style = [1/(10 - p.streak*3), p.sandy ? silt : chips,
+                            .063 + p.cracks*.037 + p.strata*.028, .38 + p.bump*.25, -.009, -.016]; break;
+    case 'moss':   style = [1/9, fibre, .052, .27, -.039*p.stone, -.027]; break;
+    case 'water':  style = [p.waveFreq/6, frost, .063 + .03*p.wave, .23, -.012, -.022]; break;
+    case 'ice':    style = [1/9, frost, .075 + p.crack*.033, .18, -.021, -.019]; break;
+    case 'ash':    style = [1/8, silt, .049 + p.clumps*.05, .22, .012, .018]; break;
+    case 'mud':    style = [1/8, silt, .065 + p.crack*.037, .26, -.010, -.013]; break;
+    case 'pit':    style = [1/4, chips, .09 + p.crack*.03, .36, .043, .043]; break;
+    case 'sand':   style = [1/10, silt, .046 + p.meso*.08, .20, -.010*p.chroma, .011]; break;
+    case 'cement': style = [1/8, chips, .093 + p.meso*.08, .34, .006, -.018]; break;
+    case 'pebble': style = [1/(52*p.radius), chips, .060 + p.tone*.14, .35, .014, -.024]; break;
     default: return;
   }
   table.set(style, offset + 8);

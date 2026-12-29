@@ -517,7 +517,7 @@ export const TILE_FLAT_SAND = new TileDef(
     // 底色继承浅砂
     jitter: { h: 0.003, s: 0.012, l: 0.022 }, // ★ 逐地块轻微 HSL 色偏（4m 地块粒度）
     depression: false,
-    borderLine: true,
+    borderLine: false, // 沙土保持连续地表；警示贴画是独立装饰，不给地块描边。
     material: {
       fnId: "sand",
       // ★ 条带装饰 = 沙土地块专属（斑马线式琥珀虚线段，20% 地块出现；shader slot15 门控）

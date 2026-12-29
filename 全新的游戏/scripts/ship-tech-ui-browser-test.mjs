@@ -26,7 +26,7 @@ try{
   for(let i=0;i<s.nodes.length;i++)for(let j=i+1;j<s.nodes.length;j++){const a=s.nodes[i],b=s.nodes[j];assert.ok(a.r<=b.x+1||b.r<=a.x+1||a.b<=b.y+1||b.b<=a.y+1,'Overlapping nodes '+a.name+' / '+b.name);}
  }
  await page.click('[data-tree="制造研发"]');
- assert.ok(await page.$('.st-route-head .st-support-stat'));await page.click('.st-support-stat summary');assert.equal(await page.$$eval('.st-support-values strong',e=>e.length),8);assert.match(await page.$eval('.st-support-stat summary',e=>e.innerText),/35m/);await page.keyboard.press('Escape');
+ assert.ok(await page.$('.st-route-head .st-support-stat'));await page.click('.st-support-stat summary');assert.equal(await page.$$eval('.st-support-values strong',e=>e.length),9);assert.match(await page.$eval('.st-support-stat summary',e=>e.innerText),/35m.*10m/);await page.keyboard.press('Escape');
  for(const [w,h] of [[1280,720],[1920,1080],[1024,600],[844,390],[667,375]]){
   await page.setViewport({width:w,height:h});await new Promise(r=>setTimeout(r,150));
   const state=await read();check(state,w,h,21);assert.equal(state.links.length,16);

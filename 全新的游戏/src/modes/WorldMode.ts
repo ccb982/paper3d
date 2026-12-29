@@ -46,7 +46,7 @@ import travelConfig from '../config/travel.json';
 import { EnemyBase } from '../entity/EnemyBase';
 import { AllyBase, type AllyWorldPort } from '../entity/ally/AllyBase';
 import { buildAllyRoster } from './world/AllyRosterSnapshot';
-import {resolveAllyDamage,shipAllySupport,resolveAllyAura,allySupportStrength} from '../systems/ally/AllyProgression';
+import {resolveAllyDamage,shipAllySupport,resolveAllyAura,allySupportStrength,RELAY_SUPPORT_RADIUS} from '../systems/ally/AllyProgression';
 import { DroneAlly } from '../entity/ally/DroneAlly';
 import { SentinelAlly } from '../entity/ally/SentinelAlly';
 import { TurretAlly, TURRET_CONFIG, TURRET_MERGED_HP_SCALE, type TurretKind } from '../entity/turret/TurretAlly';
@@ -872,9 +872,9 @@ export class WorldMode implements IGameMode {
       this.supportZoneFx=new SupportZoneEffects(renderManager.fxRuntime,()=>{
         if(this.phase!=='explore'||!this.session||this.bossRun)return null;
         const centers:SupportZone[]=[];
-        if(this.ship&&!this.shipDestroyed&&!isShipDestroyed(this.session))centers.push({id:'ship',position:this.ship.position});
-        for(const n of this.relay?.nodes??[])if(n.online)centers.push({id:n.id,position:n});
-        return {radius:shipAllySupport(this.session.ship.techTree).radius,centers};
+        if(this.ship&&!this.shipDestroyed&&!isShipDestroyed(this.session))centers.push({id:'ship',position:this.ship.position,radius:shipAllySupport(this.session.ship.techTree).radius});
+        for(const n of this.relay?.nodes??[])if(n.online)centers.push({id:n.id,position:n,radius:RELAY_SUPPORT_RADIUS});
+        return centers;
       },(x,z,y)=>this.raster.surfaceHeightAtFor(x,z,y));
       this.itemManager.onFeedback=(event,id,source,point)=>this.fieldFx?.feedback(event,id,this.player.position,source,point);
     }
@@ -4486,7 +4486,7 @@ export class WorldMode implements IGameMode {
     const attack=this.player?queryFinalStats(this.player).attackPower:0;
     const installed=this.session?.ship.techTree??[];
     const support=shipAllySupport(installed);
-    const relays=this.phase==='explore'?this.relay?.supportCenters(from.position,support.radius):undefined;
+    const relays=this.phase==='explore'?this.relay?.supportCenters(from.position,RELAY_SUPPORT_RADIUS):undefined;
     return resolveAllyDamage(from.damageProfileId,attack,installed,from.position,ship,support,relays);
   }
   private allySupportAura(from:AllyBase){
@@ -4494,7 +4494,7 @@ export class WorldMode implements IGameMode {
     const installed=this.session?.ship.techTree??[];
     const support=shipAllySupport(installed);
     const ship=this.phase==='explore'&&this.ship&&!this.shipDestroyed&&this.session&&!isShipDestroyed(this.session)?this.ship.position:null;
-    const relays=this.phase==='explore'?this.relay?.supportCenters(from.position,support.radius):undefined;
+    const relays=this.phase==='explore'?this.relay?.supportCenters(from.position,RELAY_SUPPORT_RADIUS):undefined;
     const strength=allySupportStrength(support,from.position,ship,relays);
     return resolveAllyAura(support,strength,queryFinalStats(this.player),this.allyRegen,this.allyDamageReduction);
   }

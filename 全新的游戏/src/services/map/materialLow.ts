@@ -26,6 +26,7 @@ import {
   type Oklch,
 } from "./colorLab";
 import { resolveTileLook } from "./TileMaterials";
+import { TERRAIN_QUIET } from "./TerrainSurfaceCatalog";
 import type { TileDef } from "./Tiles";
 import type { BakeQuery } from "./bakeCompute";
 
@@ -91,7 +92,7 @@ export function shadeFieldPatchMid(wx: number, wz: number): { px: number; py: nu
 
 // 世界坐标大色块。精细块写入低频图，切换到只有顶点色的粗块时仍保留同一明暗走向。
 export function terrainMacroLight(f: { px: number; py: number }): number {
-  return f.px * 0.047 + f.py * 0.018;
+  return f.px * TERRAIN_QUIET.macroL + f.py * TERRAIN_QUIET.midL;
 }
 
 /** 伪 AO（顶面 shader 原 field.x 路径 → 烘进 lightmap B）：0~1 */
@@ -299,15 +300,16 @@ export function computeMaterialLowRGBA(q: BakeQuery, cx: number, cz: number): Ui
       const info = tileInfo(td);
       const f = shadeFieldPatchMid(wx, wz);
       const lo = lowOffsets(info.fnId, info.P, f, wx, wz);
+      const quiet = TERRAIN_QUIET.lowOffset;
 
       // 逐地块 jitter（GLSL：uMatJitter[id].xyz * ((h21(floor(w/4))-0.5)*2)）
       const jt = (h21(Math.floor(wx / 4), Math.floor(wz / 4)) - 0.5) * 2;
-      const L = Math.min(1, Math.max(0, info.baseLch.L + terrainMacroLight(f) + lo.dL + info.jitter.L * jt));
-      const C = Math.min(0.4, Math.max(0, info.baseLch.C + lo.dC + info.jitter.C * jt));
-      const H = fract(info.baseLch.H + lo.dH + info.jitter.H * jt);
+      const L = Math.min(1, Math.max(0, info.baseLch.L + terrainMacroLight(f) + lo.dL * quiet + info.jitter.L * jt * TERRAIN_QUIET.jitter));
+      const C = Math.min(0.4, Math.max(0, info.baseLch.C + lo.dC * quiet + info.jitter.C * jt * TERRAIN_QUIET.jitter));
+      const H = fract(info.baseLch.H + lo.dH * quiet + info.jitter.H * jt * TERRAIN_QUIET.jitter);
 
       const [r, g, b] = oklab2linear(L, C * Math.cos(H * Math.PI * 2), C * Math.sin(H * Math.PI * 2));
-      const ref = 1 + lo.dRef;
+      const ref = 1 + lo.dRef * quiet;
       out[i] = linearToSrgb8(r * ref);
       out[i + 1] = linearToSrgb8(g * ref);
       out[i + 2] = linearToSrgb8(b * ref);

@@ -4,7 +4,7 @@ import { applyGroupTintHsl, SEMANTIC_THEME_MIX, type GroupPalette } from './Tile
 import { resolveTileLook } from './TileMaterials';
 import { srgbHslToOklch, srgbHslJitterAmp } from './colorLab';
 import { MATERIAL_SLOTS, type TileRenderConfig } from './TerrainMaterial';
-import { materialFnIndex, writeSurfaceStyle } from './TerrainSurfaceCatalog';
+import { materialFnIndex, writeSurfaceStyle, TERRAIN_QUIET } from './TerrainSurfaceCatalog';
 
 /**
  * 构建每 chunk 的材质渲染配置：
@@ -42,16 +42,16 @@ export function buildTileRenderConfig(
     const jlch = td.visual.material
       ? srgbHslJitterAmp(tintHsl.h, tintHsl.s, tintHsl.l, j.h, j.s, j.l)
       : { L: 0, C: 0, H: 0 };
-    jitter[id * 4] = jlch.L;
-    jitter[id * 4 + 1] = jlch.C;
-    jitter[id * 4 + 2] = jlch.H;
+    jitter[id * 4] = jlch.L * TERRAIN_QUIET.jitter;
+    jitter[id * 4 + 1] = jlch.C * TERRAIN_QUIET.jitter;
+    jitter[id * 4 + 2] = jlch.H * TERRAIN_QUIET.jitter;
     const s = mat?.detail.surface;
     surface[id * 4] = s?.specular ?? 0;
     surface[id * 4 + 1] = s?.fresnel ?? 0;
     surface[id * 4 + 2] = s?.emissive ? s.emissive.strength : 0;
     // 保留布防用的 4 米分界，但只压低本色的亮度，避免铺满黑色网格。
     const built = mat?.fnId === 'brick' || mat?.fnId === 'wood' || mat?.fnId === 'cement';
-    surface[id * 4 + 3] = td.visual.borderLine === false ? 0 : built ? .32 : .19;
+    surface[id * 4 + 3] = td.visual.borderLine === false ? 0 : built ? .22 : .07;
     emissive[id * 4] = s?.emissive?.r ?? 0;
     emissive[id * 4 + 1] = s?.emissive?.g ?? 0;
     emissive[id * 4 + 2] = s?.emissive?.b ?? 0;

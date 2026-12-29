@@ -15,6 +15,7 @@
 // ============================================================
 
 import * as THREE from 'three';
+import { buildSceneryGeometry } from './SceneryGeometry';
 import { frostSurface, winter, winterRange, winterSky } from '../../render/BlizzardWeather';
 import { crystalSolid, fractureColumn, crystalSurfaceGeometry, crystalTexture, disposeCrystalTexture, type CrystalColumn, type CrystalSolid } from './CrystalFracture';
 import { hash2 } from '../TerrainNoise';
@@ -46,6 +47,8 @@ export interface PropPlacement {
   scaleRange: [number, number];
   /** 下沉量（米，防悬浮；0=贴面） */
   sinkIntoGround?: number;
+  /** Visual-only set dressing; append to the existing plan without gameplay indices. */
+  scenery?: boolean;
   /** 下沉量随机范围（米；存在则覆盖 sinkIntoGround，每实例独立抽取） */
   sinkRange?: [number, number];
   /** 出生保护区（世界坐标 + 半径；规划期排除） */
@@ -60,7 +63,7 @@ export interface MapEntityDecorConfig {
   placement: PropPlacement;
   /** 渲染方式：instanced=程序化几何；plant=纹理卡（交叉面片 + 风摆 UV 扭曲）；billboard 预留 */
   render: 'instanced' | 'billboard' | 'plant';
-  /** 阴影方式：'disc'=烘焙软影印入光照图 / 'none'=无（阴影体积数据源 = physics） */
+  /** 阴影方式：collidable 共享 physics 体积；低矮纯装饰可声明轻量烘焙阴影。 */
   shadow: 'disc' | 'none';
   /** 物理碰撞体（存在 = 可碰撞；碰撞与阴影共用同一体积） */
   physics?: DecorCollider;
@@ -139,7 +142,10 @@ export class MapEntityDecorBase {
    * 数据源 = physics（碰撞与阴影同一体积——声明一处，两处行为一致）。
    */
   toShadowVolumes(plans: PlannedProp[], cx: number, cz: number): PropShadowVolume[] {
-    const ph = this.physics;
+    // Collision-bearing props keep their authoritative physics bounds. Low set
+    // dressing gets a short soft contact shadow without inventing a collision.
+    const ph = this.physics ?? (this.placement.scenery&&this.shadow==='disc'
+      ? {radius:this.geometry?.params.shadowRadius??.25,height:this.geometry?.params.shadowHeight??.15}:undefined);
     if (!ph) return [];
     return plans.map((p) => ({
       x: p.x + cx * 60,
@@ -219,6 +225,22 @@ registerMapDecor(new MapEntityDecorBase({
   geometry: { type: 'crystal', params: { color: 0x6f6f6a, noise: 0.12 } },
 }));
 
+// Low, grouped, sparse set dressing with individual construction details.
+const SCENERY_TILES=['brick','cement_platform'];
+for(const [key,label,tiles,prob,scale] of [
+  ['scenery_vent','检修格栅',SCENERY_TILES,.12,[.95,1.20]],
+  ['scenery_conduit','废弃管路',SCENERY_TILES,.09,[.95,1.20]],
+  ['scenery_service','设备检修盖',SCENERY_TILES,.08,[.95,1.15]],
+  ['scenery_slab','破损石板组',['rock_platform','platform_sand','cave_platform','ash_field'],.035,[.70,1.25]],
+] as const){
+ registerMapDecor(new MapEntityDecorBase({
+  key,label,groups:[],placement:{tiles:[...tiles],hostRole:['ground','platform'],perCellProb:prob,
+    scaleRange:[...scale],scenery:true,sinkIntoGround:.025},
+  render:'instanced',shadow:'disc',variantCount:1,
+  geometry:{type:key,params:{color:0xffffff,vertexColors:1,roughness:.84,metalness:key==='scenery_slab'?0:.16,shadowRadius:.26,shadowHeight:key==='scenery_service'?.32:.13}},
+ }));
+}
+
 /** ★ 单颗晶体可采出的异铁总量范围（用户 2026-11-28：保证 60~100 个） */
 export const CRYSTAL_YIELD_MIN = 60;
 export const CRYSTAL_YIELD_MAX = 100;
@@ -294,7 +316,8 @@ function slopeOf(ctx: PropPlanContext, x: number, z: number): number {
  */
 export function planChunkProps(ctx: PropPlanContext): PlannedProp[] {
   const out: PlannedProp[] = [];
-  const defs = propsForGroup(ctx.groupKey);
+  const allDefs = propsForGroup(ctx.groupKey);
+  const defs = allDefs.filter(d=>!d.placement.scenery);
   if (defs.length === 0) return out;
 
   // 加权池（主打加成：出现率只看可用池 perCellProb 之和，主打只影响"抽谁"）
@@ -373,7 +396,43 @@ const sink = pick.placement.sinkRange
        });
     }
   }
+  // Append cosmetic props after the original plan; existing resource indices
+  // and RNG remain stable. No new physics/collision/placement pipeline.
+  appendScenery(ctx,allDefs.filter(d=>d.placement.scenery),out);
   return out;
+}
+
+function appendScenery(ctx:PropPlanContext,defs:MapEntityDecorBase[],out:PlannedProp[]):void{
+  const candidates:{score:number;prop:PlannedProp}[]=[];
+  for(let z=0;z<15;z++)for(let x=0;x<15;x++){
+    const tile=tileById(ctx.blockTypes[z*15+x]);
+    const eligible=defs.filter(d=>d.placement.tiles?.includes(tile.key)&&d.placement.hostRole.includes(tile.genRole as PropHostRole));
+    if(!eligible.length)continue;
+    const gx=ctx.cx*15+x,gz=ctx.cz*15+z;
+    let chance=hash2(gx,gz,ctx.seed+9811);
+    let pick:MapEntityDecorBase|undefined;
+    for(const d of eligible){chance-=d.placement.perCellProb;if(chance<0){pick=d;break;}}
+    if(!pick)continue;
+    const sx=x*4+2+(hash2(gx,gz,ctx.seed+9812)<.5?-.78:.78);
+    const sz=z*4+2+(hash2(gx,gz,ctx.seed+9813)<.5?-.78:.78);
+    const wx=ctx.cx*60+sx,wz=ctx.cz*60+sz;
+    if(slopeOf(ctx,wx,wz)>.24)continue;
+    const [lo,hi]=pick.placement.scaleRange;
+    const scale=lo+(hi-lo)*hash2(gx,gz,ctx.seed+9814);
+    const sink=pick.placement.sinkIntoGround??0;
+    candidates.push({score:hash2(gx,gz,ctx.seed+9816),prop:{
+      propKey:pick.key,x:sx,z:sz,y:ctx.surfaceHeightAt(wx,wz)-sink,sink,scale,
+      rotY:pick.key==='scenery_slab'?hash2(gx,gz,ctx.seed+9815)*Math.PI*2:Math.floor(hash2(gx,gz,ctx.seed+9815)*4)*Math.PI/2,
+      variant:0
+    }});
+  }
+  candidates.sort((a,b)=>a.score-b.score);
+  let count=0;
+  for(const {prop} of candidates){
+    if(count>=7||out.length>=PROP_BUDGET)break;
+    if(out.some(p=>Math.hypot(p.x-prop.x,p.z-prop.z)<(p.propKey.startsWith('scenery_')?4.2:1.9)))continue;
+    out.push(prop);count++;
+  }
 }
 
 /**
@@ -1634,6 +1693,7 @@ registerPropRenderer('plant', {
  */
 function buildSharedGeometry(type: string | undefined, params: Record<string, number>, variant: number): THREE.BufferGeometry {
   const noise = params.noise ?? 0.35;
+  if(type?.startsWith('scenery_'))return buildSceneryGeometry(type);
   if (type === 'trapezoid') {
     return buildTrapezoidPlinth(params);
   }
@@ -1691,7 +1751,7 @@ function getSharedRockMat(key: string, params: Record<string, number>): THREE.Me
     mat = new THREE.MeshStandardMaterial({
       color: new THREE.Color(crystal?0xffffff:(params.color ?? 0x8a7f74)),
       map:crystal?crystalTexture():null,
-      roughness: crystal ? .66 : .95, metalness: crystal ? .13 : 0, flatShading: true,
+      roughness: crystal ? .66 : (params.roughness??.95), metalness: crystal ? .13 : (params.metalness??0), flatShading: true,
       // ★ 植被等程序化几何用逐顶点色；薄叶双面可见（params 显式开启）
       vertexColors: crystal||params.vertexColors === 1,
       side: params.doubleSide === 1 ? THREE.DoubleSide : THREE.FrontSide,

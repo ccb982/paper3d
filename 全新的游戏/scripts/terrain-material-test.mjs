@@ -16,16 +16,17 @@ import {configureTerrainMaterialStorage,packTerrainMaterialTable,TerrainMaterial
 function measure(data, layer, n) {
   const offset=layer*n*n*4;
   const r=(x,y)=>data[offset+4*((y & (n-1))*n+(x & (n-1)))]-128;
-  let sum=0, squared=0, residual=0;
+  let sum=0, squared=0, residual=0, quiet=0;
   for(let y=0;y<n;y++) for(let x=0;x<n;x++){
     const c=r(x,y), neighbors=(r(x-1,y)+r(x+1,y)+r(x,y-1)+r(x,y+1))/4;
     sum+=c;
+    if(Math.abs(c)<=24)quiet++;
     squared+=c*c;
     residual+=(c-neighbors)**2;
   }
   const mean=sum/(n*n);
   const sd=Math.sqrt(squared/(n*n)-mean**2);
-  return {mean,sd,noise:Math.sqrt(residual/(n*n))/sd};
+  return {mean,sd,quiet:quiet/(n*n),noise:Math.sqrt(residual/(n*n))/sd};
 }
 
 const raw=inflateSync(readFileSync('src/services/map/terrain-surfaces.bin'));
@@ -36,22 +37,36 @@ assert.equal(texture.generateMipmaps,false);
 assert.equal(texture.minFilter,THREE.LinearMipmapLinearFilter);
 assert.equal(texture.image.depth,SURFACE_LAYERS.length);
 const count=SURFACE_LAYERS.indexOf('chips');
-let maxResidual=0,minSD=Infinity,maxSD=0;
+let maxResidual=0,minSD=Infinity,maxSD=0,minQuiet=1;
 for(const [i,{width:n,height,data}] of texture.mipmaps.entries()){
   assert.equal(n,SURFACE_SIZE>>i);
   assert.equal(n,height);
   assert.equal(data.length,4*n*n*SURFACE_LAYERS.length);
   if(n<32) continue;
-  // 检查有结构的主图案。R 是相对明度。纯色没有方差，独立白噪声的残差比约为 1.118。
+  // 平静底色必须占绝大多数，局部结构不能被抹平。R 是相对明度。
   for(let k=0;k<count;k++){
-    const {mean,sd,noise}=measure(data,k,n);
+    const {mean,sd,noise,quiet}=measure(data,k,n);
     const name=SURFACE_LAYERS[k]+' '+n;
     assert.ok(Math.abs(mean)<3,name+' luminance drift '+mean);
-    assert.ok(sd>13 && sd<75,name+' contrast '+sd);
-    assert.ok(noise<1,name+' high frequency residual '+noise);
+    assert.ok(sd>3 && sd<24,name+' contrast '+sd);
+    assert.ok(quiet>.74,name+' quiet coverage '+quiet);
+    if(i>0)assert.ok(sd<=measure(texture.mipmaps[i-1].data,k,n*2).sd+.12,name+' mip contrast must not be boosted');
+    minQuiet=Math.min(minQuiet,quiet);
+    assert.ok(noise<.65,name+' high frequency residual '+noise);
     minSD=Math.min(minSD,sd);maxSD=Math.max(maxSD,sd);maxResidual=Math.max(maxResidual,noise);
   }
 }
+// Near layers are also subdued. Preserve intentional wet and glowing masks independently of albedo.
+for(let k=count;k<SURFACE_LAYERS.length;k++)assert.ok(measure(texture.mipmaps[0].data,k,SURFACE_SIZE).sd<6);
+const maskStats=(name)=>{
+  const k=SURFACE_LAYERS.indexOf(name),n=SURFACE_SIZE,off=k*n*n*4;
+  const values=raw.subarray(off,off+n*n*4).filter((v,i)=>i%4===1);
+  return {low:values.reduce((a,b)=>Math.min(a,b),255),high:values.reduce((a,b)=>Math.max(a,b),0)};
+};
+assert.ok(maskStats('mud').high>210&&maskStats('mud').low<130);
+assert.ok(maskStats('ice').high>180&&maskStats('ice').low<160);
+assert.ok(maskStats('pit').high>165);
+assert.ok(readFileSync('src/services/map/terrain-surfaces.bin').length<600_000);
 assert.deepEqual(SURFACE_LOD.close,[8,14]);
 assert.ok(SURFACE_LOD.close[1]<SURFACE_LOD.relief[0] && SURFACE_LOD.relief[1]<SURFACE_LOD.structure[0]);
 const tiles=allTiles();
@@ -69,6 +84,10 @@ for(const tile of tiles){
   assert.deepEqual(packed.slice(t+16,t+32),slots);
   assert.ok(slots[8]>0 && slots[9]>=count && slots[9]<SURFACE_LAYERS.length && slots[10]>0,tile.key);
 }
+// Hazard/guide artwork does not enable a 4m ground-tile outline.
+assert.equal(TILE_FLAT_SAND.visual.borderLine,false);
+assert.equal(cfg.surface[TILE_FLAT_SAND.id*4+3],0);
+assert.ok(cfg.surface[16*4+3]>0); // existing paved-joint appearance unaffected
 assert.deepEqual(cfg.params.slice(TILE_FLAT_SAND.id*16+14,TILE_FLAT_SAND.id*16+16),Float32Array.of(.85,.55));
 for(const key of ['overgrown','crystal'])assert.ok(Math.abs(groupByKey(key).palette.hueShift)<.035,key);
 
@@ -92,7 +111,7 @@ for(const [mobile,budget,table] of [[true,1024,true],[false,224,true],[false,102
 }
 map.dispose();cfg.tileIds.dispose();texture.dispose();
 console.log('PASS',tiles.length,'tiles',SURFACE_LAYERS.length,'layers',texture.mipmaps.length,'mips',
-            {minSD,maxSD,maxResidual},'mobile + desktop + constrained GPU, daylight');
+            {minSD,maxSD,maxResidual,minQuiet},'mobile + desktop + constrained GPU, daylight');
 `;
 const result=await build({stdin:{contents:code,resolveDir:process.cwd(),loader:'ts'},loader:{'.wasm':'empty'},define:{'import.meta.env.DEV':'false'},bundle:true,platform:'node',format:'esm',write:false});
 try{await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].contents).toString('base64'));}catch(e){console.error((e.stack??String(e)).replace(/data:text\/javascript;base64,[A-Za-z0-9+/=]+/g,'terrain-material').slice(0,1800));process.exitCode=1;}

@@ -59,6 +59,6 @@ export const PATCH_DECOR_GLSL = /* glsl */ `
   float patchDecor(vec2 w, float u, float surfaceL) {
     float k = u * smoothstep(.02,.22,u);
     float depression = vnoise2(w*.85)-.60;
-    return 1. + (.46*depression + .85*surfaceL)*k;
+    return 1. + (.24*depression + .50*surfaceL)*k;
   }
 `;

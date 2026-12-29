@@ -95,11 +95,13 @@ export class SquatRuntime {
   private riseReadySince = -1;
   private awaitRighting = false;
   private rightingT = 0;
+  private rightingMaxT = 2.5;
   private armStartPose: ArmSnap[] = [];
   private preSteps: Array<{ support: 'l' | 'r'; swing: 'l' | 'r'; plan: StepPlan }> = [];
   private preIndex = 0;
   private prePhase: 'idle' | 'center' | 'wait-start' | 'walking' | 'settle' = 'idle';
   private preTimer = 0;
+  private preRounds = 0;
   private preCenterDur = 1.2;
   private readonly ctx: { sensors: ControlModule['sensors']; bal: ControlModule['warner']; body: World['body']; world: World };
 
@@ -172,6 +174,25 @@ export class SquatRuntime {
     (globalThis as { __SQC_RISE_WORLD?: unknown }).__SQC_RISE_WORLD = w;
     w.switchPoseState('stand');
     ctl.resetCourt();
+    {
+      const envR = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
+      if (!this.opts.skipPreAlign && String(envR.SQC_PRE_SQUAT_RIGHTING ?? '0') === '1') {
+        this.awaitRighting = true;
+        this.rightingT = 0;
+        this.rightingMaxT = Math.max(0.5, Number(envR.SQC_PRE_SQUAT_RIGHTING_T ?? 2.5) || 2.5);
+        this.preSteps = [];
+        this.preIndex = 0;
+        this.preTimer = 0;
+        this.preRounds = 0;
+        this.prePhase = 'idle';
+        this.pending = false;
+        requestStandRighting(w, false, true);
+        (globalThis as { __SQC_PRE_SQUAT_ALIGN?: unknown }).__SQC_PRE_SQUAT_ALIGN = {
+          active: true, total: 0, phase: 'righting', t: +w.clock.toFixed(2), timer: 0,
+        };
+        return;
+      }
+    }
     // 行走末步已对齐并已由 StandCommand 稳定站立：不再用 world-home StandRighting 预对齐
     // （它会把行走后不在世界原点的 COM 往旧 home 拉，造成侧移/冲击后再交给蹲下）。
     // 蹲下前先做站姿归一：脚距/脚位偏离标准站姿时，用低净空微抬步把脚挪回。
@@ -261,36 +282,55 @@ export class SquatRuntime {
     const pL = footBody('l');
     const pR = footBody('r');
     if (String(env.SQC_PRE_SQUAT_SPACING_ONLY ?? '0') === '1') {
+      // 相对局部的标准站姿：以当前朝向/COM 为参考，双脚并排对称于 COM 两侧，
+      // 目标间距=标准站距、脚朝向与身体前向一致。每次只规划下一步，步后重新测量。
       const spW = Math.max(0.20, Math.min(0.44, num('SQC_PRE_SQUAT_WIDTH', 0.32)));
-      const spTol = Math.max(0.008, num('SQC_PRE_SQUAT_TOL', 0.02));
+      const spTol = Math.max(0.006, num('SQC_PRE_SQUAT_TOL', 0.012));
+      const yawTol = Math.max(0.02, num('SQC_PRE_SQUAT_YAW_TOL', 0.08));
+      const maxStep = Math.max(0.02, num('SQC_PRE_SQUAT_MAX_STEP', 0.075));
       const stF = readSquatStanceFrame(w);
-      const latX = -stF.fwdZ, latZ = stF.fwdX;
-      const curL = (pL.x - comBuf[0]!) * latX + (pL.z - comBuf[2]!) * latZ;
-      const curR = (pR.x - comBuf[0]!) * latX + (pR.z - comBuf[2]!) * latZ;
-      const dL = spW * 0.5 - curL;
-      const dR = -spW * 0.5 - curR;
-      const absL = Math.abs(dL), absR = Math.abs(dR);
-      if (absL <= spTol && absR <= spTol) return [];
-      const need: Array<'l' | 'r'> = [];
-      if (absL > spTol) need.push('l');
-      if (absR > spTol) need.push('r');
-      if (need.length === 2) need.sort(() => (fL.fz <= fR.fz ? -1 : 1));
-      const steps: Array<{ support: 'l' | 'r'; swing: 'l' | 'r'; plan: StepPlan }> = [];
-      for (const swing of need) {
-        const delta = swing === 'l' ? dL : dR;
-        const base = swing === 'l' ? pL : pR;
-        const support: 'l' | 'r' = swing === 'l' ? 'r' : 'l';
-        const clearance = Math.max(0.010, Math.min(0.028, 0.010 + 0.25 * Math.abs(delta)));
-        steps.push({
-          support, swing,
-          plan: {
-            side: swing, kind: 'align', forward: 0, lateral: 0, yaw: 0,
-            targetX: base.x + latX * delta, targetZ: base.z + latZ * delta,
-            clearance, maxFeedback: 0.02,
-          },
-        });
-      }
-      return steps;
+      const fwdX = stF.fwdX, fwdZ = stF.fwdZ;
+      const latX = -fwdZ, latZ = fwdX;
+      const yawNow = (side: 'l' | 'r'): number => {
+        const bi = w.body.indexByKey.get(`foot_${side}`);
+        if (bi === undefined) return 0;
+        const q = w.body.bodies[bi]!.rotation();
+        const n = Math.hypot(q.x, q.y, q.z, q.w) || 1;
+        const x = q.x / n, y = q.y / n, z = q.z / n, ww = q.w / n;
+        const fx = 1 - 2 * (y * y + z * z);
+        const fz = 2 * (x * z - y * ww);
+        return Math.atan2(-fz, fx);
+      };
+      const wrapA = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+      const tLx = comBuf[0]! + latX * spW * 0.5, tLz = comBuf[2]! + latZ * spW * 0.5;
+      const tRx = comBuf[0]! - latX * spW * 0.5, tRz = comBuf[2]! - latZ * spW * 0.5;
+      const eLx = tLx - pL.x, eLz = tLz - pL.z;
+      const eRx = tRx - pR.x, eRz = tRz - pR.z;
+      const eL = Math.hypot(eLx, eLz), eR = Math.hypot(eRx, eRz);
+      const dYawL = wrapA(stF.yaw - yawNow('l'));
+      const dYawR = wrapA(stF.yaw - yawNow('r'));
+      const needL = eL > spTol || Math.abs(dYawL) > yawTol;
+      const needR = eR > spTol || Math.abs(dYawR) > yawTol;
+      if (!needL && !needR) return [];
+      let swing: 'l' | 'r';
+      if (needL && needR) swing = fL.fz <= fR.fz ? 'l' : 'r';
+      else swing = needL ? 'l' : 'r';
+      const support: 'l' | 'r' = swing === 'l' ? 'r' : 'l';
+      const ex = swing === 'l' ? eLx : eRx;
+      const ez = swing === 'l' ? eLz : eRz;
+      const len = Math.hypot(ex, ez);
+      const scale = len > maxStep ? maxStep / len : 1;
+      const base = swing === 'l' ? pL : pR;
+      const dyaw = Math.max(-0.35, Math.min(0.35, swing === 'l' ? dYawL : dYawR));
+      const clearance = Math.max(0.012, Math.min(0.028, 0.012 + 0.18 * Math.min(len, maxStep)));
+      return [{
+        support, swing,
+        plan: {
+          side: swing, kind: 'align', forward: 0, lateral: 0, yaw: dyaw,
+          targetX: base.x + ex * scale, targetZ: base.z + ez * scale,
+          clearance, maxFeedback: 0.02,
+        },
+      }];
     }
     const footYaw = (side: 'l' | 'r'): number => {
       const bi = w.body.indexByKey.get(`foot_${side}`);
@@ -354,6 +394,7 @@ export class SquatRuntime {
     this.prePhase = 'idle';
     this.preSteps = [];
     this.preIndex = 0;
+    this.preRounds = 0;
     (globalThis as { __SQC_PRE_SQUAT_ALIGN?: unknown }).__SQC_PRE_SQUAT_ALIGN = {
       active: false, done: true, t: +w.clock.toFixed(2),
     };
@@ -446,7 +487,7 @@ export class SquatRuntime {
       }
       if (this.preTimer > 8) {
         dbg.timeout = 'start';
-        return this.advancePreAlign();
+        return this.replanPreAlign();
       }
       g.__SQC_PRE_SQUAT_ALIGN = dbg;
       return { court: null, handoff: false, handoffT: this.handoffT };
@@ -474,8 +515,36 @@ export class SquatRuntime {
     this.preTimer += w.dt;
     const st = getStage0(w, ctl);
     const calm = st.feet.every((f) => f.contact) && Math.hypot(st.comVX, st.comVZ) < 0.25;
-    if ((this.preTimer >= 0.55 && calm) || this.preTimer >= 6) return this.advancePreAlign();
+    if ((this.preTimer >= 0.55 && calm) || this.preTimer >= 6) return this.replanPreAlign();
     g.__SQC_PRE_SQUAT_ALIGN = dbg;
+    return { court: null, handoff: false, handoffT: this.handoffT };
+  }
+
+  private replanPreAlign(): SquatStepResult {
+    const { world: w } = this;
+    const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+    const maxRounds = Math.max(1, Number(env.SQC_PRE_SQUAT_ROUNDS ?? 8) || 8);
+    this.preRounds++;
+    if (this.preRounds >= maxRounds) {
+      (globalThis as { __SQC_PRE_SQUAT_ALIGN?: unknown }).__SQC_PRE_SQUAT_ALIGN = {
+        active: false, done: true, maxRounds: this.preRounds, t: +w.clock.toFixed(2),
+      };
+      return this.finishPreAlign();
+    }
+    this.preSteps = this.computePreSquatAlign();
+    this.preIndex = 0;
+    this.preTimer = 0;
+    if (this.preSteps.length === 0) return this.finishPreAlign();
+    this.prePhase = 'wait-start';
+    const step = this.preSteps[0]!;
+    (globalThis as { __SQC_PRE_SQUAT_ALIGN?: unknown }).__SQC_PRE_SQUAT_ALIGN = {
+      active: true, total: this.preSteps.length, index: 1, round: this.preRounds + 1,
+      phase: 'wait-start', t: +w.clock.toFixed(2), timer: 0,
+      step: {
+        support: step.support, swing: step.swing,
+        targetX: step.plan.targetX, targetZ: step.plan.targetZ, clearance: step.plan.clearance,
+      },
+    };
     return { court: null, handoff: false, handoffT: this.handoffT };
   }
 
@@ -525,11 +594,17 @@ export class SquatRuntime {
       }
       w.advance(1);
       this.rightingT += w.dt;
-      const settled = isStandRightingSettled(w);
+      const settled = isStandRightingSettled(w) || this.rightingT >= this.rightingMaxT;
       (globalThis as { __SQC_SQUAT_ALIGN_WAIT?: unknown }).__SQC_SQUAT_ALIGN_WAIT = {
         t: +w.clock.toFixed(2), t_wait: +this.rightingT.toFixed(2), settled: settled ? 1 : 0,
+        timeout: this.rightingT >= this.rightingMaxT ? 1 : 0,
+      };
+      (globalThis as { __SQC_PRE_SQUAT_ALIGN?: unknown }).__SQC_PRE_SQUAT_ALIGN = {
+        active: true, total: 0, phase: 'righting', t: +w.clock.toFixed(2), timer: +this.rightingT.toFixed(2),
+        settled: settled ? 1 : 0,
       };
       if (settled) {
+        const pre = this.computePreSquatAlign();
         this.awaitRighting = false;
         for (const rb of w.body.allBodies) { rb.setLinvel({ x: 0, y: 0, z: 0 }, true); rb.setAngvel({ x: 0, y: 0, z: 0 }, true); }
         w.body.setFootMassScale(1);
@@ -538,7 +613,25 @@ export class SquatRuntime {
         w.lateral.reset();
         w.switchPoseState('stand');
         ctl.resetCourt();
-        ctl.actions.play('squatDown');
+        this.preSteps = pre;
+        this.preIndex = 0;
+        this.preTimer = 0;
+        this.preRounds = 0;
+        if (this.preSteps.length > 0) {
+          this.prePhase = 'wait-start';
+          this.pending = false;
+          (globalThis as { __SQC_PRE_SQUAT_ALIGN?: unknown }).__SQC_PRE_SQUAT_ALIGN = {
+            active: true, total: this.preSteps.length, index: 1,
+            phase: 'wait-start', t: +w.clock.toFixed(2), timer: 0,
+            step: {
+              support: this.preSteps[0]!.support, swing: this.preSteps[0]!.swing,
+              targetX: this.preSteps[0]!.plan.targetX, targetZ: this.preSteps[0]!.plan.targetZ,
+              clearance: this.preSteps[0]!.plan.clearance,
+            },
+          };
+        } else {
+          return this.finishPreAlign();
+        }
       }
       this.court = null;
       return { court: null, handoff: false, handoffT: this.handoffT };

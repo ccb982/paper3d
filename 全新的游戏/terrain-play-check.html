@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>地表实玩 · 临时存档</title>
+<link rel="stylesheet" href="/src/ui/shared/ui-styles.css">
+<style>
+  body{margin:0;background:#111;overflow:hidden}canvas{display:block}
+  #temporary{position:fixed;bottom:3px;left:4px;z-index:9999;color:#fff;background:#13201cc9;
+    padding:2px 7px;border-radius:3px;font:11px system-ui;pointer-events:none}
+</style>
+<body>
+<div id="temporary">地表实玩 · 临时存档，刷新重开</div>
+<script type="module">
+  // 只在本测试页内存中创建新局，复测出击、降落、跟随镜头和战斗时不读写正式存档。
+  const items=new Map();
+  Object.defineProperty(window,'localStorage',{value:{
+    get length(){return items.size},
+    key:i=>[...items.keys()][i]??null,
+    getItem:key=>items.get(String(key))??null,
+    setItem:(key,value)=>{items.set(String(key),String(value))},
+    removeItem:key=>{items.delete(String(key))},
+    clear:()=>items.clear()
+  }});
+  window.__PP_HUD=false;
+  await import('./src/main.ts');
+</script>
+</body></html>

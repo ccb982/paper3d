@@ -6,7 +6,7 @@ const source = String.raw`
 import assert from 'node:assert/strict';
 import { createNewSession } from './src/core/Session';
 import {connectRelay,quotaCost,dailyRelayQuota} from './src/core/Production';
-import {shipAllySupport,resolveAllyDamage,allySupportMultiplier,allySupportStrength,resolveAllyAura} from './src/systems/ally/AllyProgression';
+import {shipAllySupport,resolveAllyDamage,allySupportMultiplier,allySupportStrength,resolveAllyAura,RELAY_SUPPORT_RADIUS} from './src/systems/ally/AllyProgression';
 import { SaveSystem } from './src/core/SaveSystem';
 import { eventBus } from './src/core/EventBus';
 import { ShipTech, SHIP_TECH, SHIP_TECH_BRANCHES, shipTechBranch, settleShipDay } from './src/systems/ship/ShipTech';
@@ -147,6 +147,17 @@ assert.equal(resolveAllyAura(initialSupport,allySupportStrength(initialSupport,f
 assert.equal(shipAllySupport(['research_l1']).bonus,.2);
 assert.ok(Math.abs(shipAllySupport(['keel']).health-.15)<1e-9);
 assert.equal(shipAllySupport(['cargo']).radius,39);
+assert.equal(RELAY_SUPPORT_RADIUS,10);
+for(const profile of [initialSupport,support,shipAllySupport(['cargo'])]){
+ assert.equal(allySupportStrength(profile,{x:7,z:0},null,[at]),1);
+ assert.ok(Math.abs(allySupportStrength(profile,{x:8.5,z:0},null,[at])-.5)<1e-9);
+ assert.equal(allySupportStrength(profile,{x:10,z:0},null,[at]),0);
+ assert.equal(allySupportStrength(profile,{x:11,z:0},null,[at]),0);
+ assert.equal(allySupportStrength(profile,{x:11,z:0},at,[at]),1);
+ // The further ship can provide stronger coverage than the nearer relay.
+ assert.equal(allySupportStrength(profile,at,{x:20,z:0},[{x:8.5,z:0}]),1);
+ assert.equal(allySupportStrength(profile,at,at,[at]),1);
+}
 assert.ok(shipAllySupport(['keel']).defense>.25);
 assert.ok(shipAllySupport(['foundry']).bonus>.1);
 assert.ok(shipAllySupport(['training_lab']).recovery>.25); // retired paid credit

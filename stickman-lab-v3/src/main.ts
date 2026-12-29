@@ -577,6 +577,10 @@ async function boot(): Promise<void> {
   const originalPreSquatYawTol = __ENV.SQC_PRE_SQUAT_YAW_TOL;
   const originalJumpHomeTargets = __ENV.SQC_JUMP_HOME_TARGETS;
   const originalPreSpacingOnly = __ENV.SQC_PRE_SQUAT_SPACING_ONLY;
+  const originalAlignConfirmShare = __ENV.SQC_FAST_ALIGN_CONFIRM_SHARE;
+  const originalAlignConfirmT = __ENV.SQC_FAST_ALIGN_CONFIRM_T;
+  const originalJumpAirLatK = __ENV.SQC_JUMP_AIR_LAT_K;
+  const originalPreRighting = __ENV.SQC_PRE_SQUAT_RIGHTING;
   let sqdTOverriddenForJump = false;
   const restoreSqdT = (): void => {
     if (!sqdTOverriddenForJump) return;
@@ -595,6 +599,14 @@ async function boot(): Promise<void> {
     else __ENV.SQC_JUMP_HOME_TARGETS = originalJumpHomeTargets;
     if (originalPreSpacingOnly === undefined) delete __ENV.SQC_PRE_SQUAT_SPACING_ONLY;
     else __ENV.SQC_PRE_SQUAT_SPACING_ONLY = originalPreSpacingOnly;
+    if (originalAlignConfirmShare === undefined) delete __ENV.SQC_FAST_ALIGN_CONFIRM_SHARE;
+    else __ENV.SQC_FAST_ALIGN_CONFIRM_SHARE = originalAlignConfirmShare;
+    if (originalAlignConfirmT === undefined) delete __ENV.SQC_FAST_ALIGN_CONFIRM_T;
+    else __ENV.SQC_FAST_ALIGN_CONFIRM_T = originalAlignConfirmT;
+    if (originalJumpAirLatK === undefined) delete __ENV.SQC_JUMP_AIR_LAT_K;
+    else __ENV.SQC_JUMP_AIR_LAT_K = originalJumpAirLatK;
+    if (originalPreRighting === undefined) delete __ENV.SQC_PRE_SQUAT_RIGHTING;
+    else __ENV.SQC_PRE_SQUAT_RIGHTING = originalPreRighting;
   };
 
   const startSquatRequest = (name: SquatReqName, btn: HTMLButtonElement): void => {
@@ -609,9 +621,13 @@ async function boot(): Promise<void> {
     if (name === 'jump') {
       sqdTOverriddenForJump = true;
       __ENV.SQD_T = __ENV.SQC_JUMP_DESCENT_T ?? '1.0';
-      __ENV.SQC_PRE_SQUAT_TOL = __ENV.SQC_JUMP_PRE_TOL ?? '0.02';
+      __ENV.SQC_PRE_SQUAT_TOL = __ENV.SQC_JUMP_PRE_TOL ?? '0.004';
       __ENV.SQC_PRE_SQUAT_WIDTH = __ENV.SQC_JUMP_PRE_WIDTH ?? '0.32';
       __ENV.SQC_PRE_SQUAT_SPACING_ONLY = '1';
+      __ENV.SQC_FAST_ALIGN_CONFIRM_SHARE = '0.05';
+      __ENV.SQC_FAST_ALIGN_CONFIRM_T = '0.05';
+      __ENV.SQC_JUMP_AIR_LAT_K = '0';
+      __ENV.SQC_PRE_SQUAT_RIGHTING = '1';
     } else restoreSqdT();
     squatRt = new SquatRuntime(sim, control);
     squatRt.start();

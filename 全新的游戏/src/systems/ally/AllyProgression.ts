@@ -10,6 +10,7 @@ export interface AllyDamageProfile { damage:number; scaling?:{requires:string;ra
 export interface AllySupport {radius:number;bonus:number;coreFraction:number;health:number;defense:number;tempo:number;recovery:number;critical:number;avoidance:number}
 export type AllyAuraFlat=Partial<Record<EffectStatKey,number>>;
 type Point={x:number;z:number};
+export const RELAY_SUPPORT_RADIUS=shipConfig.relaySupportRadius;
 const damageProfiles:Readonly<Record<string,AllyDamageProfile>>=config.profiles;
 const nodes=new Map(shipConfig.nodes.map(n=>[n.id,n]));
 const growth:Readonly<Record<string,Partial<AllySupport>>>=shipConfig.allySupportGrowth;
@@ -35,16 +36,15 @@ export function shipAllySupport(installed:readonly string[]):AllySupport {
   return result;
 }
 /** Support tests the ALLY position, not the target/player/camera. All sources
- * share one profile; nearest center wins, never additive or multiplicative stacking.
- * Ship availability is independent of connected relays. */
+ * share one attribute profile, but have independent radii. Strongest normalized
+ * coverage wins, never additive or multiplicative stacking. */
 export function allySupportStrength(support:AllySupport,from:Point,ship:Point|null,relays:readonly Point[]=[]):number {
-  if(!(support.radius>0))return 0;
-  let d2=ship?(from.x-ship.x)**2+(from.z-ship.z)**2:Infinity;
-  for(const p of relays)d2=Math.min(d2,(from.x-p.x)**2+(from.z-p.z)**2);
-  if(d2>=support.radius**2)return 0;
-  const core=support.radius*support.coreFraction;
+  let d2=ship&&support.radius>0?((from.x-ship.x)**2+(from.z-ship.z)**2)/support.radius**2:Infinity;
+  for(const p of relays)d2=Math.min(d2,((from.x-p.x)**2+(from.z-p.z)**2)/RELAY_SUPPORT_RADIUS**2);
+  if(d2>=1)return 0;
+  const core=support.coreFraction;
   if(d2<=core**2)return 1;
-  const t=(support.radius-Math.sqrt(d2))/(support.radius-core);
+  const t=(1-Math.sqrt(d2))/(1-core);
   return t*t*(3-2*t);
 }
 /** Legacy inspection helper, now expresses inherited player-attack coefficient. */
