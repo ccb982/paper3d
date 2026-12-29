@@ -15,9 +15,12 @@ import { pixelsPerUnit } from '../transformMath'
 import { DEFAULT_WARP, WARP_MODES } from '../runtime/warpModes'
 import { beamFrame, BEAM_ID, isBeamKind } from '../runtime/beam'
 import { MAGIC_ID, isMagicKind } from '../runtime/magic'
+import { FORM_ID, isParticle } from '../runtime/forms'
+import { FRACTAL_SCALE } from '../runtime/fractal'
 import { nextPlaybackSeed, particleVariant, type PlaybackChannel } from '../runtime/particleRandom'
 
 const kindId: Record<PresetId,number> = {
+  ...FORM_ID,
   ribbon:0, ring:1, spark:2, smoke:3, decal:4, sheet:5, outline:6,
   'dawn-burst':11,
   flame:7, 'beam-emitter':8, 'beam-core':8, 'beam-flow':8, 'beam-impact':8, 'magic-core':9, 'magic-trail':9, 'volume-flame':10,
@@ -230,7 +233,7 @@ export class PreviewRenderer {
   }
 
   private setParticleVariant(b:Batch,k:number,row:Row){
-    if((row.kind!=='smoke'&&row.kind!=='spark')||row.look.texture)return
+    if(!isParticle(row.kind)||row.look.texture)return
     const variant=particleVariant(row.id,this.playbackSeeds[this.playbackChannel],particleCount(row,this.lite),row.kind==='spark'?.72:.80)
     b.buffers.setParticleVariant(k,variant.count,variant.seed)
   }
@@ -288,7 +291,7 @@ export class PreviewRenderer {
         }
         b.geoKey=geoKey
       }
-      buffers.begin(n,(first.kind==='smoke'||first.kind==='spark')&&!l.texture)
+      buffers.begin(n,isParticle(first.kind)&&!l.texture)
       items.forEach((r,k)=>{
         const {look:q}=r
         const rgb=parseInt(q.color.slice(1),16)
@@ -296,9 +299,10 @@ export class PreviewRenderer {
         buffers.getAttribute('aPose').setXYZW(k,r.x,r.y,Math.cos(angle)*r.scale,Math.sin(angle)*r.scale)
         buffers.getAttribute('aColor').setXYZW(k,(rgb>>16)/255,((rgb>>8)&255)/255,(rgb&255)/255,q.opacity)
         const slot=q.texture && q.liveFtx ? paletteRows.get(paletteKey(q))! : 0
-        buffers.getAttribute('aPowerWarp').setXYZW(k,q.power,WARP_MODES[q.warpMode??DEFAULT_WARP].id,slot,q.residualGain??1)
+        // Procedural materials reuse the two FTX-only channels. Keep texture tint and residuals untouched.
+        buffers.getAttribute('aPowerWarp').setXYZW(k,q.power,WARP_MODES[q.warpMode??DEFAULT_WARP].id,slot,q.texture?(q.residualGain??1):(q.fractalScale??FRACTAL_SCALE))
         buffers.getAttribute('aStyle').setXYZW(k,q.shape,q.width,q.warp,q.cloud)
-        buffers.getAttribute('aTime').setXYZW(k,r.start,r.start+r.life,q.tint,seed(r.id))
+        buffers.getAttribute('aTime').setXYZW(k,r.start,r.start+r.life,q.texture?q.tint:(q.fractal??0),seed(r.id))
         this.setParticleVariant(b,k,r)
         if(r.kind==='outline'){
           const base=b.outline!
@@ -367,7 +371,7 @@ export class PreviewRenderer {
         if(!activeAt(r,time))continue
         visible++
         mask|=1<<k
-        if(r.look.cloud>0)needsCloud=true
+        if(r.look.cloud>0 || (!r.look.texture && (r.look.fractal??0)>0))needsCloud=true
       }
       b.buffers.submit(mask)
       b.mesh.visible=mask!==0

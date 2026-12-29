@@ -55,25 +55,59 @@
       "kind": "volume-flame"
     },
     {
-      "id": "field-folder-gun",
-      "name": "作战 · 弹道与命中"
-    },
-    {
-      "id": "field-folder-supply",
-      "name": "作战 · 补给与装备"
-    },
-    {
-      "id": "field-folder-build",
-      "name": "作战 · 召唤与工事"
-    },
-    {
-      "id": "field-folder-gather",
-      "name": "采集 · 矿物与植物"
-    },
-    {
       "id": "unitgroup-dawn-burst",
       "name": "爆裂黎明",
       "kind": "dawn-burst"
+    },
+    {
+      "id": "unitgroup-arc",
+      "name": "枝状闪电",
+      "kind": "arc"
+    },
+    {
+      "id": "unitgroup-shock-jet",
+      "name": "激波喷流",
+      "kind": "shock-jet"
+    },
+    {
+      "id": "unitgroup-frost",
+      "name": "霜花结晶",
+      "kind": "frost"
+    },
+    {
+      "id": "unitgroup-splash",
+      "name": "水冠飞溅",
+      "kind": "splash"
+    },
+    {
+      "id": "unitgroup-helix",
+      "name": "螺旋风道",
+      "kind": "helix"
+    },
+    {
+      "id": "unitgroup-hex-shell",
+      "name": "蜂巢壁垒",
+      "kind": "hex-shell"
+    },
+    {
+      "id": "unitgroup-fault",
+      "name": "地脉断裂",
+      "kind": "fault"
+    },
+    {
+      "id": "unitgroup-chips",
+      "name": "棱面崩片",
+      "kind": "chips"
+    },
+    {
+      "id": "unitgroup-petals",
+      "name": "落英回旋",
+      "kind": "petals"
+    },
+    {
+      "id": "unitgroup-bubbles",
+      "name": "浮光液珠",
+      "kind": "bubbles"
     }
   ],
   "unitIds": [
@@ -92,53 +126,17 @@
     "beam-flow",
     "beam-impact",
     "volume-flame",
-    "field-brass",
-    "field-flash",
-    "field-soot",
-    "field-chip",
-    "field-bow",
-    "field-bowflex",
-    "field-splint",
-    "field-dust",
-    "field-torch",
-    "field-coal",
-    "field-crown",
-    "field-violet",
-    "field-rose",
-    "field-coil",
-    "field-claw",
-    "field-soda",
-    "field-nectar",
-    "field-honey",
-    "field-ice",
-    "field-spice",
-    "field-harvest",
-    "field-rice",
-    "field-wake",
-    "field-guard",
-    "field-pearl",
-    "field-rotor",
-    "field-jet",
-    "field-amber",
-    "field-shock",
-    "field-fan",
-    "field-spray",
-    "field-wash",
-    "field-brick",
-    "field-mortar",
-    "field-rivet",
-    "field-cinder",
-    "field-drop-raw_rock",
-    "field-drop-polyester",
-    "field-drop-sugar",
-    "field-drop-iron_grain",
-    "field-drop-ketone",
-    "field-drop-device",
-    "field-drop-herb",
-    "field-drop-flower",
-    "field-drop-berry",
-    "field-drop-wood",
-    "dawn-burst"
+    "dawn-burst",
+    "arc",
+    "shock-jet",
+    "frost",
+    "splash",
+    "helix",
+    "hex-shell",
+    "fault",
+    "chips",
+    "petals",
+    "bubbles"
   ],
   "groups": [
     {
@@ -991,39 +989,61 @@
       "tracks": [
         {
           "id": "field-track-fire-player-0",
-          "unit": "field-flash",
+          "unit": "shock-jet",
           "start": 0,
-          "life": 0.125,
-          "scale": 0.42,
+          "life": 0.195,
+          "scale": 1.06,
           "angle": 0,
           "x": 0,
-          "y": -0.05,
+          "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "power": 1.47,
+            "color": "#ff9020",
+            "width": 0.81
+          }
         },
         {
           "id": "field-track-fire-player-1",
-          "unit": "field-brass",
+          "unit": "spark",
           "start": 0,
-          "life": 0.18,
-          "scale": 0.76,
+          "life": 0.235,
+          "scale": 0.79,
           "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ffb02e",
+            "power": 1.52,
+            "opacity": 0.94,
+            "shape": 0.165,
+            "width": 0.7,
+            "count": 9,
+            "fractal": 0.22
+          }
         },
         {
           "id": "field-track-fire-player-2",
-          "unit": "field-soot",
-          "start": 0.045,
-          "life": 0.32,
-          "scale": 0.31,
+          "unit": "smoke",
+          "start": 0.052,
+          "life": 0.24,
+          "scale": 0.32,
           "angle": 0,
           "x": 0,
-          "y": 0,
+          "y": 0.12,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#9daab7",
+            "power": 0.91,
+            "opacity": 0.3,
+            "shape": 0.41,
+            "width": 0.31,
+            "count": 4,
+            "smokeDensity": 1.42,
+            "smokeRise": 0.36,
+            "fractal": 0.82
+          }
         }
       ]
     },
@@ -1033,27 +1053,62 @@
       "tracks": [
         {
           "id": "field-track-hit-player-0",
-          "unit": "field-chip",
+          "unit": "chips",
           "start": 0,
-          "life": 0.25,
-          "scale": 0.94,
+          "life": 0.38,
+          "scale": 0.78,
           "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "count": 9,
+            "color": "#d99e61",
+            "shape": 0.98,
+            "width": 0.57
+          }
         },
         {
           "id": "field-track-hit-player-1",
-          "unit": "field-dust",
-          "start": 0.028,
-          "life": 0.32,
-          "scale": 0.36,
+          "unit": "spark",
+          "start": 0,
+          "life": 0.29,
+          "scale": 1.02,
           "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#fff2a3",
+            "power": 1.95,
+            "opacity": 0.94,
+            "shape": 0.83,
+            "width": 0.74,
+            "count": 16,
+            "fractal": 0.22
+          }
+        },
+        {
+          "id": "field-track-hit-player-2",
+          "unit": "smoke",
+          "start": 0.028,
+          "life": 0.32,
+          "scale": 0.35,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#bda385",
+            "power": 0.91,
+            "opacity": 0.59,
+            "shape": 0.41,
+            "width": 0.42,
+            "count": 5,
+            "smokeDensity": 1.42,
+            "smokeRise": 0.22,
+            "fractal": 0.82
+          }
         }
       ]
     },
@@ -1063,27 +1118,61 @@
       "tracks": [
         {
           "id": "field-track-fire-arrow-0",
-          "unit": "field-bowflex",
+          "unit": "ribbon",
           "start": 0,
-          "life": 0.165,
-          "scale": 0.43,
+          "life": 0.17,
+          "scale": 0.51,
           "angle": 92,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#addc98",
+            "power": 0.98,
+            "opacity": 0.74,
+            "warp": 0.055,
+            "cloud": 0.48,
+            "shape": 0.32,
+            "width": 0.18,
+            "fractal": 0.46
+          }
         },
         {
           "id": "field-track-fire-arrow-1",
-          "unit": "field-bow",
+          "unit": "helix",
+          "start": 0,
+          "life": 0.29,
+          "scale": 0.61,
+          "angle": 0,
+          "x": 0,
+          "y": 0.27,
+          "muted": false,
+          "overrides": {
+            "color": "#c2f9a5",
+            "shape": 0.24,
+            "width": 0.19,
+            "opacity": 0.91
+          }
+        },
+        {
+          "id": "field-track-fire-arrow-2",
+          "unit": "spark",
           "start": 0,
           "life": 0.25,
-          "scale": 0.73,
+          "scale": 0.84,
           "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#cffda0",
+            "power": 1.25,
+            "opacity": 0.84,
+            "shape": 0.075,
+            "width": 0.85,
+            "count": 7,
+            "fractal": 0.22
+          }
         }
       ]
     },
@@ -1093,27 +1182,62 @@
       "tracks": [
         {
           "id": "field-track-hit-arrow-0",
-          "unit": "field-splint",
-          "start": 0,
-          "life": 0.32,
-          "scale": 0.79,
-          "angle": -18,
-          "x": 0,
-          "y": 0,
-          "muted": false,
-          "overrides": {}
-        },
-        {
-          "id": "field-track-hit-arrow-1",
-          "unit": "field-dust",
+          "unit": "smoke",
           "start": 0.025,
           "life": 0.43,
-          "scale": 0.5,
+          "scale": 0.45,
           "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#bda385",
+            "power": 0.91,
+            "opacity": 0.59,
+            "shape": 0.41,
+            "width": 0.42,
+            "count": 5,
+            "smokeDensity": 1.42,
+            "smokeRise": 0.22,
+            "fractal": 0.82
+          }
+        },
+        {
+          "id": "field-track-hit-arrow-1",
+          "unit": "chips",
+          "start": 0,
+          "life": 0.45,
+          "scale": 1.04,
+          "angle": -10,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "count": 9,
+            "color": "#cd854a",
+            "width": 0.61,
+            "shape": 0.93
+          }
+        },
+        {
+          "id": "field-track-hit-arrow-2",
+          "unit": "spark",
+          "start": 0,
+          "life": 0.335,
+          "scale": 0.72,
+          "angle": -18,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#e5a363",
+            "power": 1.51,
+            "opacity": 0.98,
+            "shape": 0.345,
+            "width": 0.61,
+            "count": 9,
+            "fractal": 0.22
+          }
         }
       ]
     },
@@ -1123,27 +1247,57 @@
       "tracks": [
         {
           "id": "field-track-fire-fireball-0",
-          "unit": "field-torch",
+          "unit": "shock-jet",
           "start": 0,
-          "life": 0.29,
-          "scale": 0.56,
+          "life": 0.25,
+          "scale": 0.7,
           "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ff5016",
+            "shape": 0.56,
+            "width": 0.97,
+            "power": 1.26
+          }
         },
         {
           "id": "field-track-fire-fireball-1",
-          "unit": "field-crown",
+          "unit": "volume-flame",
           "start": 0,
-          "life": 0.28,
-          "scale": 0.58,
+          "life": 0.35,
+          "scale": 0.49,
+          "angle": 0,
+          "x": 0,
+          "y": 0.08,
+          "muted": false,
+          "overrides": {
+            "color": "#ff6018",
+            "width": 0.79,
+            "shape": 0.48,
+            "fractal": 0.43
+          }
+        },
+        {
+          "id": "field-track-fire-fireball-2",
+          "unit": "spark",
+          "start": 0,
+          "life": 0.32,
+          "scale": 0.64,
           "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ffde75",
+            "power": 1.72,
+            "opacity": 0.94,
+            "shape": 0.71,
+            "width": 0.87,
+            "count": 10,
+            "fractal": 0.22
+          }
         }
       ]
     },
@@ -1153,51 +1307,79 @@
       "tracks": [
         {
           "id": "field-track-hit-fireball-0",
-          "unit": "field-torch",
+          "unit": "volume-flame",
           "start": 0,
-          "life": 0.36,
-          "scale": 0.86,
-          "angle": -21,
+          "life": 0.54,
+          "scale": 0.82,
+          "angle": -5,
           "x": 0,
-          "y": 0,
+          "y": 0.22,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ff6314",
+            "width": 1,
+            "shape": 0.68,
+            "power": 1.4,
+            "fractal": 0.43
+          }
         },
         {
           "id": "field-track-hit-fireball-1",
-          "unit": "field-torch",
-          "start": 0.014,
-          "life": 0.29,
-          "scale": 0.62,
-          "angle": 41,
+          "unit": "chips",
+          "start": 0.025,
+          "life": 0.52,
+          "scale": 1.03,
+          "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ff6016",
+            "width": 0.41,
+            "count": 11,
+            "power": 1.23
+          }
         },
         {
           "id": "field-track-hit-fireball-2",
-          "unit": "field-crown",
+          "unit": "spark",
           "start": 0,
-          "life": 0.31,
-          "scale": 1.18,
+          "life": 0.43,
+          "scale": 1.2,
           "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ffde75",
+            "power": 1.72,
+            "opacity": 0.94,
+            "shape": 0.88,
+            "width": 0.95,
+            "count": 18,
+            "fractal": 0.22
+          }
         },
         {
           "id": "field-track-hit-fireball-3",
-          "unit": "field-coal",
-          "start": 0.035,
-          "life": 0.57,
-          "scale": 0.92,
+          "unit": "spark",
+          "start": 0.068,
+          "life": 0.49,
+          "scale": 1.08,
           "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ff932a",
+            "power": 1.43,
+            "opacity": 0.99,
+            "shape": 0.93,
+            "width": 0.71,
+            "count": 14,
+            "particleMotion": "ember",
+            "fractal": 0.22
+          }
         }
       ]
     },
@@ -1207,27 +1389,55 @@
       "tracks": [
         {
           "id": "field-track-fire-turret-0",
-          "unit": "field-violet",
+          "unit": "arc",
           "start": 0,
-          "life": 0.18,
-          "scale": 0.82,
+          "life": 0.24,
+          "scale": 0.99,
           "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#a061ff",
+            "shape": 0.83,
+            "width": 0.77
+          }
         },
         {
           "id": "field-track-fire-turret-1",
-          "unit": "field-coil",
-          "start": 0,
-          "life": 0.13,
-          "scale": 0.31,
-          "angle": 64,
+          "unit": "arc",
+          "start": 0.035,
+          "life": 0.17,
+          "scale": 0.76,
+          "angle": -14,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ff88ee",
+            "shape": 0.93,
+            "width": 0.24
+          }
+        },
+        {
+          "id": "field-track-fire-turret-2",
+          "unit": "spark",
+          "start": 0,
+          "life": 0.2,
+          "scale": 0.78,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#c693ff",
+            "power": 1.52,
+            "opacity": 0.94,
+            "shape": 0.12,
+            "width": 0.8,
+            "count": 7,
+            "fractal": 0.22
+          }
         }
       ]
     },
@@ -1237,39 +1447,67 @@
       "tracks": [
         {
           "id": "field-track-hit-turret-0",
-          "unit": "field-rose",
+          "unit": "arc",
           "start": 0,
-          "life": 0.24,
-          "scale": 0.78,
+          "life": 0.32,
+          "scale": 0.92,
+          "angle": 19,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#9746ff"
+          }
+        },
+        {
+          "id": "field-track-hit-turret-1",
+          "unit": "arc",
+          "start": 0.028,
+          "life": 0.28,
+          "scale": 0.82,
+          "angle": 137,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ec52ff",
+            "shape": 0.96
+          }
+        },
+        {
+          "id": "field-track-hit-turret-2",
+          "unit": "arc",
+          "start": 0.058,
+          "life": 0.25,
+          "scale": 0.73,
+          "angle": 258,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#74e7ff",
+            "width": 0.36
+          }
+        },
+        {
+          "id": "field-track-hit-turret-3",
+          "unit": "spark",
+          "start": 0,
+          "life": 0.32,
+          "scale": 0.93,
           "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
-        },
-        {
-          "id": "field-track-hit-turret-1",
-          "unit": "field-coil",
-          "start": 0.018,
-          "life": 0.21,
-          "scale": 0.38,
-          "angle": 20,
-          "x": 0,
-          "y": 0,
-          "muted": false,
-          "overrides": {}
-        },
-        {
-          "id": "field-track-hit-turret-2",
-          "unit": "field-coil",
-          "start": 0.037,
-          "life": 0.19,
-          "scale": 0.3,
-          "angle": 190,
-          "x": 0,
-          "y": 0,
-          "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ff67bd",
+            "power": 1.51,
+            "opacity": 0.94,
+            "shape": 0.92,
+            "width": 0.62,
+            "count": 11,
+            "fractal": 0.22
+          }
         }
       ]
     },
@@ -1279,51 +1517,83 @@
       "tracks": [
         {
           "id": "field-track-monster_cat-0",
-          "unit": "field-claw",
+          "unit": "bubbles",
+          "start": 0.024,
+          "life": 0.83,
+          "scale": 1.03,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#abff47",
+            "shape": 0.94,
+            "width": 0.44,
+            "count": 11
+          }
+        },
+        {
+          "id": "field-track-monster_cat-1",
+          "unit": "ribbon",
           "start": 0,
           "life": 0.38,
-          "scale": 0.71,
+          "scale": 0.7,
           "angle": 37,
           "x": -0.19,
           "y": 0.105,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#71ffba",
+            "power": 1.29,
+            "opacity": 0.93,
+            "warp": 0.055,
+            "cloud": 0.48,
+            "shape": 0.32,
+            "width": 0.54,
+            "fractal": 0.46
+          }
         },
         {
-          "id": "field-track-monster_cat-1",
-          "unit": "field-claw",
+          "id": "field-track-monster_cat-2",
+          "unit": "ribbon",
           "start": 0.05,
           "life": 0.38,
-          "scale": 0.71,
+          "scale": 0.8,
           "angle": 37,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#71ffba",
+            "power": 1.29,
+            "opacity": 0.93,
+            "warp": 0.055,
+            "cloud": 0.48,
+            "shape": 0.32,
+            "width": 0.54,
+            "fractal": 0.46
+          }
         },
         {
-          "id": "field-track-monster_cat-2",
-          "unit": "field-claw",
+          "id": "field-track-monster_cat-3",
+          "unit": "ribbon",
           "start": 0.1,
           "life": 0.38,
-          "scale": 0.71,
+          "scale": 0.69,
           "angle": 37,
           "x": 0.19,
           "y": -0.105,
           "muted": false,
-          "overrides": {}
-        },
-        {
-          "id": "field-track-monster_cat-3",
-          "unit": "field-soda",
-          "start": 0.06,
-          "life": 0.77,
-          "scale": 1.15,
-          "angle": 0,
-          "x": 0,
-          "y": -0.32,
-          "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#71ffba",
+            "power": 1.29,
+            "opacity": 0.93,
+            "warp": 0.055,
+            "cloud": 0.48,
+            "shape": 0.32,
+            "width": 0.54,
+            "fractal": 0.46
+          }
         }
       ]
     },
@@ -1333,39 +1603,56 @@
       "tracks": [
         {
           "id": "field-track-gummy_honey_candy-0",
-          "unit": "field-nectar",
+          "unit": "bubbles",
           "start": 0,
-          "life": 0.9,
-          "scale": 1.32,
+          "life": 0.94,
+          "scale": 1.16,
           "angle": 0,
           "x": 0,
-          "y": -0.58,
+          "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ffb329",
+            "shape": 0.58,
+            "width": 0.79
+          }
         },
         {
           "id": "field-track-gummy_honey_candy-1",
-          "unit": "field-honey",
-          "start": 0.015,
-          "life": 0.49,
-          "scale": 0.74,
-          "angle": 8,
+          "unit": "helix",
+          "start": 0.06,
+          "life": 0.74,
+          "scale": 0.89,
+          "angle": 0,
           "x": 0,
-          "y": -0.3,
+          "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ffae32",
+            "shape": 0.32,
+            "width": 0.78,
+            "opacity": 0.87
+          }
         },
         {
           "id": "field-track-gummy_honey_candy-2",
-          "unit": "field-honey",
-          "start": 0.17,
-          "life": 0.5,
-          "scale": 0.55,
-          "angle": 193,
+          "unit": "spark",
+          "start": 0.12,
+          "life": 0.65,
+          "scale": 0.85,
+          "angle": 0,
           "x": 0,
-          "y": 0.23,
+          "y": -0.4,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ffd447",
+            "power": 1.37,
+            "opacity": 0.94,
+            "shape": 0.252,
+            "width": 0.2,
+            "count": 6,
+            "fractal": 0.22
+          }
         }
       ]
     },
@@ -1375,39 +1662,53 @@
       "tracks": [
         {
           "id": "field-track-frostnova_spicy_candy-0",
-          "unit": "field-ice",
+          "unit": "frost",
           "start": 0,
-          "life": 0.34,
-          "scale": 0.94,
+          "life": 0.71,
+          "scale": 1.04,
           "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#54cfff",
+            "width": 0.71
+          }
         },
         {
           "id": "field-track-frostnova_spicy_candy-1",
-          "unit": "field-spice",
-          "start": 0.12,
-          "life": 0.56,
-          "scale": 0.71,
-          "angle": -15,
-          "x": 0,
-          "y": -0.3,
+          "unit": "volume-flame",
+          "start": 0.294,
+          "life": 0.54,
+          "scale": 0.72,
+          "angle": -12,
+          "x": 0.07,
+          "y": -0.15,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ff3615",
+            "shape": 0.63,
+            "width": 0.67,
+            "power": 0.88,
+            "fractal": 0.43
+          }
         },
         {
           "id": "field-track-frostnova_spicy_candy-2",
-          "unit": "field-spice",
-          "start": 0.19,
-          "life": 0.39,
-          "scale": 0.46,
-          "angle": 24,
-          "x": 0.12,
-          "y": -0.2,
+          "unit": "chips",
+          "start": 0.31,
+          "life": 0.53,
+          "scale": 0.96,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#a5ecff",
+            "shape": 1,
+            "width": 0.44,
+            "count": 12
+          }
         }
       ]
     },
@@ -1417,39 +1718,82 @@
       "tracks": [
         {
           "id": "field-track-shu_jie_xx-0",
-          "unit": "field-harvest",
+          "unit": "ribbon",
           "start": 0,
-          "life": 0.54,
+          "life": 0.58,
           "scale": 0.93,
           "angle": -57,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ffe587",
+            "power": 1.16,
+            "opacity": 0.9,
+            "warp": 0.055,
+            "cloud": 0.48,
+            "shape": 0.85,
+            "width": 0.32,
+            "fractal": 0.46
+          }
         },
         {
           "id": "field-track-shu_jie_xx-1",
-          "unit": "field-harvest",
+          "unit": "ribbon",
           "start": 0.05,
-          "life": 0.55,
+          "life": 0.59,
           "scale": 0.93,
           "angle": 119,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ffe587",
+            "power": 1.16,
+            "opacity": 0.9,
+            "warp": 0.055,
+            "cloud": 0.48,
+            "shape": 0.85,
+            "width": 0.32,
+            "fractal": 0.46
+          }
         },
         {
           "id": "field-track-shu_jie_xx-2",
-          "unit": "field-rice",
-          "start": 0.07,
-          "life": 0.8,
-          "scale": 1.24,
+          "unit": "petals",
+          "start": 0.03,
+          "life": 1.1,
+          "scale": 1.13,
           "angle": 0,
           "x": 0,
-          "y": -0.56,
+          "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ffcf58",
+            "count": 15,
+            "width": 0.56,
+            "shape": 0.83
+          }
+        },
+        {
+          "id": "field-track-shu_jie_xx-3",
+          "unit": "spark",
+          "start": 0.084,
+          "life": 0.85,
+          "scale": 1.14,
+          "angle": 0,
+          "x": 0,
+          "y": -0.6,
+          "muted": false,
+          "overrides": {
+            "color": "#d1fd89",
+            "power": 1.15,
+            "opacity": 0.94,
+            "shape": 0.36,
+            "width": 0.22,
+            "count": 8,
+            "fractal": 0.22
+          }
         }
       ]
     },
@@ -1459,39 +1803,81 @@
       "tracks": [
         {
           "id": "field-track-yuandeng-0",
-          "unit": "field-wake",
+          "unit": "helix",
           "start": 0,
-          "life": 0.46,
-          "scale": 0.86,
-          "angle": 0,
+          "life": 0.48,
+          "scale": 0.71,
+          "angle": 90,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#52cbff",
+            "shape": 0.85,
+            "width": 0.45
+          }
         },
         {
           "id": "field-track-yuandeng-1",
-          "unit": "field-wake",
-          "start": 0.07,
-          "life": 0.41,
-          "scale": 0.79,
-          "angle": 180,
+          "unit": "ribbon",
+          "start": 0.045,
+          "life": 0.45,
+          "scale": 0.86,
+          "angle": 0,
           "x": 0,
-          "y": 0,
+          "y": 0.03,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#66ccff",
+            "power": 1.15,
+            "opacity": 0.78,
+            "warp": 0.055,
+            "cloud": 0.48,
+            "shape": 0.6,
+            "width": 0.38,
+            "fractal": 0.46
+          }
         },
         {
           "id": "field-track-yuandeng-2",
-          "unit": "field-bow",
+          "unit": "ribbon",
+          "start": 0.098,
+          "life": 0.43,
+          "scale": 0.73,
+          "angle": 180,
+          "x": 0,
+          "y": -0.05,
+          "muted": false,
+          "overrides": {
+            "color": "#66ccff",
+            "power": 1.15,
+            "opacity": 0.78,
+            "warp": 0.055,
+            "cloud": 0.48,
+            "shape": 0.6,
+            "width": 0.38,
+            "fractal": 0.46
+          }
+        },
+        {
+          "id": "field-track-yuandeng-3",
+          "unit": "spark",
           "start": 0,
-          "life": 0.32,
-          "scale": 0.85,
+          "life": 0.39,
+          "scale": 0.92,
           "angle": 105,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#b6edff",
+            "power": 1.25,
+            "opacity": 0.84,
+            "shape": 0.075,
+            "width": 0.85,
+            "count": 7,
+            "fractal": 0.22
+          }
         }
       ]
     },
@@ -1501,27 +1887,55 @@
       "tracks": [
         {
           "id": "field-track-yusheng_mengmengxiang-0",
-          "unit": "field-guard",
+          "unit": "hex-shell",
           "start": 0,
-          "life": 0.55,
-          "scale": 0.91,
+          "life": 1.06,
+          "scale": 1.12,
           "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#35e9cc",
+            "shape": 0.31,
+            "width": 0.58
+          }
         },
         {
           "id": "field-track-yusheng_mengmengxiang-1",
-          "unit": "field-pearl",
-          "start": 0.054,
-          "life": 0.69,
-          "scale": 1.06,
+          "unit": "bubbles",
+          "start": 0.087,
+          "life": 0.93,
+          "scale": 1.16,
           "angle": 0,
           "x": 0,
-          "y": -0.46,
+          "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#8cddff",
+            "shape": 0.89,
+            "width": 0.38,
+            "count": 9
+          }
+        },
+        {
+          "id": "field-track-yusheng_mengmengxiang-2",
+          "unit": "ring",
+          "start": 0.16,
+          "life": 0.63,
+          "scale": 0.84,
+          "angle": 0,
+          "x": 0,
+          "y": -0.54,
+          "muted": false,
+          "overrides": {
+            "color": "#71fff8",
+            "power": 1.18,
+            "opacity": 0.63,
+            "shape": 0.23,
+            "width": 0.21,
+            "fractal": 0.28
+          }
         }
       ]
     },
@@ -1531,39 +1945,97 @@
       "tracks": [
         {
           "id": "field-track-kaltsit_drone-0",
-          "unit": "field-rotor",
+          "unit": "shock-jet",
           "start": 0,
-          "life": 0.43,
-          "scale": 0.71,
-          "angle": -22,
-          "x": -0.34,
-          "y": 0,
+          "life": 0.44,
+          "scale": 0.61,
+          "angle": 177,
+          "x": -0.28,
+          "y": 0.35,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#4de2ff",
+            "shape": 0.61,
+            "width": 0.32
+          }
         },
         {
           "id": "field-track-kaltsit_drone-1",
-          "unit": "field-rotor",
-          "start": 0,
-          "life": 0.43,
-          "scale": 0.71,
-          "angle": 164,
-          "x": 0.34,
-          "y": 0,
+          "unit": "shock-jet",
+          "start": 0.02,
+          "life": 0.44,
+          "scale": 0.61,
+          "angle": 183,
+          "x": 0.28,
+          "y": 0.35,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#4de2ff",
+            "shape": 0.61,
+            "width": 0.32
+          }
         },
         {
           "id": "field-track-kaltsit_drone-2",
-          "unit": "field-jet",
+          "unit": "ribbon",
+          "start": 0.02,
+          "life": 0.44,
+          "scale": 0.64,
+          "angle": -22,
+          "x": -0.34,
+          "y": 0.25,
+          "muted": false,
+          "overrides": {
+            "color": "#44eee7",
+            "power": 1.29,
+            "opacity": 0.89,
+            "warp": 0.055,
+            "cloud": 0.48,
+            "shape": 0.42,
+            "width": 0.42,
+            "fractal": 0.46
+          }
+        },
+        {
+          "id": "field-track-kaltsit_drone-3",
+          "unit": "ribbon",
+          "start": 0.02,
+          "life": 0.44,
+          "scale": 0.64,
+          "angle": 164,
+          "x": 0.34,
+          "y": 0.25,
+          "muted": false,
+          "overrides": {
+            "color": "#44eee7",
+            "power": 1.29,
+            "opacity": 0.89,
+            "warp": 0.055,
+            "cloud": 0.48,
+            "shape": 0.42,
+            "width": 0.42,
+            "fractal": 0.46
+          }
+        },
+        {
+          "id": "field-track-kaltsit_drone-4",
+          "unit": "spark",
           "start": 0.04,
-          "life": 0.42,
-          "scale": 0.82,
+          "life": 0.45,
+          "scale": 0.71,
           "angle": 180,
           "x": 0,
-          "y": 0,
+          "y": 0.32,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#acfdff",
+            "power": 1.48,
+            "opacity": 0.94,
+            "shape": 0.13,
+            "width": 0.71,
+            "count": 7,
+            "fractal": 0.22
+          }
         }
       ]
     },
@@ -1573,19 +2045,23 @@
       "tracks": [
         {
           "id": "field-track-zuzong-0",
-          "unit": "field-amber",
+          "unit": "fault",
           "start": 0,
-          "life": 0.43,
-          "scale": 1.3,
+          "life": 0.89,
+          "scale": 1.15,
           "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ff9241",
+            "shape": 0.14,
+            "width": 0.71
+          }
         },
         {
           "id": "field-track-zuzong-1",
-          "unit": "field-shock",
+          "unit": "smoke",
           "start": 0.04,
           "life": 0.63,
           "scale": 0.48,
@@ -1593,11 +2069,21 @@
           "x": -0.38,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#c69c80",
+            "power": 0.91,
+            "opacity": 0.71,
+            "shape": 0.41,
+            "width": 0.69,
+            "count": 7,
+            "smokeDensity": 1.42,
+            "smokeRise": 0.15,
+            "fractal": 0.82
+          }
         },
         {
           "id": "field-track-zuzong-2",
-          "unit": "field-shock",
+          "unit": "smoke",
           "start": 0.04,
           "life": 0.63,
           "scale": 0.48,
@@ -1605,7 +2091,52 @@
           "x": 0.38,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#c69c80",
+            "power": 0.91,
+            "opacity": 0.71,
+            "shape": 0.41,
+            "width": 0.69,
+            "count": 7,
+            "smokeDensity": 1.42,
+            "smokeRise": 0.15,
+            "fractal": 0.82
+          }
+        },
+        {
+          "id": "field-track-zuzong-3",
+          "unit": "spark",
+          "start": 0,
+          "life": 0.58,
+          "scale": 1.3,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#ffbb54",
+            "power": 1.82,
+            "opacity": 0.94,
+            "width": 0.96,
+            "count": 25,
+            "fractal": 0.22
+          }
+        },
+        {
+          "id": "field-track-zuzong-4",
+          "unit": "chips",
+          "start": 0.023,
+          "life": 0.65,
+          "scale": 0.97,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#96593f",
+            "width": 0.6,
+            "count": 12
+          }
         }
       ]
     },
@@ -1615,51 +2146,39 @@
       "tracks": [
         {
           "id": "field-track-hair_dryer-0",
-          "unit": "field-fan",
+          "unit": "helix",
           "start": 0,
-          "life": 0.4,
-          "scale": 0.73,
-          "angle": 0,
+          "life": 0.69,
+          "scale": 1.1,
+          "angle": -21,
           "x": 0,
-          "y": 0,
+          "y": 0.15,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#79caff",
+            "shape": 0.81,
+            "width": 0.67
+          }
         },
         {
           "id": "field-track-hair_dryer-1",
-          "unit": "field-fan",
+          "unit": "spark",
           "start": 0,
-          "life": 0.4,
-          "scale": 0.73,
-          "angle": 120,
+          "life": 0.51,
+          "scale": 1.03,
+          "angle": -21,
           "x": 0,
-          "y": 0,
+          "y": -0.41,
           "muted": false,
-          "overrides": {}
-        },
-        {
-          "id": "field-track-hair_dryer-2",
-          "unit": "field-fan",
-          "start": 0,
-          "life": 0.4,
-          "scale": 0.73,
-          "angle": 240,
-          "x": 0,
-          "y": 0,
-          "muted": false,
-          "overrides": {}
-        },
-        {
-          "id": "field-track-hair_dryer-3",
-          "unit": "field-violet",
-          "start": 0,
-          "life": 0.28,
-          "scale": 0.8,
-          "angle": 0,
-          "x": 0,
-          "y": 0,
-          "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#c693ff",
+            "power": 1.52,
+            "opacity": 0.94,
+            "shape": 0.18,
+            "width": 0.72,
+            "count": 10,
+            "fractal": 0.22
+          }
         }
       ]
     },
@@ -1669,27 +2188,55 @@
       "tracks": [
         {
           "id": "field-track-washing_machine-0",
-          "unit": "field-wash",
-          "start": 0,
-          "life": 0.49,
-          "scale": 0.79,
+          "unit": "ring",
+          "start": 0.08,
+          "life": 0.64,
+          "scale": 0.94,
           "angle": 0,
           "x": 0,
-          "y": 0,
+          "y": -0.05,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#b5ebff",
+            "power": 1.22,
+            "opacity": 0.74,
+            "shape": 0.21,
+            "width": 0.35,
+            "fractal": 0.28
+          }
         },
         {
           "id": "field-track-washing_machine-1",
-          "unit": "field-spray",
+          "unit": "splash",
           "start": 0,
-          "life": 0.63,
-          "scale": 0.96,
+          "life": 0.76,
+          "scale": 1.08,
           "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#2dbdff",
+            "shape": 0.77,
+            "width": 0.9
+          }
+        },
+        {
+          "id": "field-track-washing_machine-2",
+          "unit": "bubbles",
+          "start": 0.078,
+          "life": 0.84,
+          "scale": 0.93,
+          "angle": 0,
+          "x": 0,
+          "y": 0.24,
+          "muted": false,
+          "overrides": {
+            "color": "#95ecff",
+            "count": 8,
+            "shape": 0.98,
+            "width": 0.51
+          }
         }
       ]
     },
@@ -1699,51 +2246,89 @@
       "tracks": [
         {
           "id": "field-track-merge-0",
-          "unit": "field-coil",
+          "unit": "hex-shell",
           "start": 0,
-          "life": 0.5,
-          "scale": 0.93,
-          "angle": -60,
+          "life": 0.66,
+          "scale": 0.82,
+          "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#b567ff",
+            "shape": 0.24,
+            "width": 0.61
+          }
         },
         {
           "id": "field-track-merge-1",
-          "unit": "field-coil",
-          "start": 0,
-          "life": 0.5,
-          "scale": 0.93,
-          "angle": 108,
-          "x": 0,
-          "y": 0,
+          "unit": "arc",
+          "start": 0.07,
+          "life": 0.43,
+          "scale": 0.88,
+          "angle": -65,
+          "x": -0.69,
+          "y": -0.23,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#8ddcff",
+            "shape": 0.85
+          }
         },
         {
           "id": "field-track-merge-2",
-          "unit": "field-rose",
-          "start": 0.12,
-          "life": 0.47,
-          "scale": 1.32,
-          "angle": 0,
-          "x": 0,
-          "y": 0,
+          "unit": "arc",
+          "start": 0.07,
+          "life": 0.43,
+          "scale": 0.88,
+          "angle": 108,
+          "x": 0.74,
+          "y": 0.24,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ff67cb",
+            "shape": 0.95
+          }
         },
         {
           "id": "field-track-merge-3",
-          "unit": "field-spray",
-          "start": 0.07,
-          "life": 0.42,
-          "scale": 0.91,
+          "unit": "spark",
+          "start": 0.18,
+          "life": 0.43,
+          "scale": 1.13,
           "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ff67bd",
+            "power": 1.51,
+            "opacity": 0.94,
+            "shape": 0.92,
+            "width": 0.62,
+            "count": 12,
+            "fractal": 0.22
+          }
+        },
+        {
+          "id": "field-track-merge-4",
+          "unit": "spark",
+          "start": 0.18,
+          "life": 0.43,
+          "scale": 1,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#69d6ff",
+            "power": 1.46,
+            "opacity": 0.94,
+            "shape": 0.64,
+            "width": 0.45,
+            "count": 12,
+            "fractal": 0.22
+          }
         }
       ]
     },
@@ -1753,7 +2338,23 @@
       "tracks": [
         {
           "id": "field-track-cover-0",
-          "unit": "field-mortar",
+          "unit": "fault",
+          "start": 0,
+          "life": 0.78,
+          "scale": 1.43,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#c38155",
+            "shape": 0.09,
+            "width": 0.68
+          }
+        },
+        {
+          "id": "field-track-cover-1",
+          "unit": "smoke",
           "start": 0.05,
           "life": 0.54,
           "scale": 0.37,
@@ -1761,11 +2362,21 @@
           "x": -1.1,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#cfb9a4",
+            "power": 0.91,
+            "opacity": 0.64,
+            "shape": 0.41,
+            "width": 0.55,
+            "count": 6,
+            "smokeDensity": 1.42,
+            "smokeRise": 0.2,
+            "fractal": 0.82
+          }
         },
         {
-          "id": "field-track-cover-4",
-          "unit": "field-mortar",
+          "id": "field-track-cover-2",
+          "unit": "smoke",
           "start": 0.05,
           "life": 0.54,
           "scale": 0.37,
@@ -1773,43 +2384,68 @@
           "x": 1.1,
           "y": 0,
           "muted": false,
-          "overrides": {}
-        },
-        {
-          "id": "field-track-cover-1",
-          "unit": "field-brick",
-          "start": 0.05,
-          "life": 0.43,
-          "scale": 0.69,
-          "angle": 31,
-          "x": -1.1,
-          "y": 0,
-          "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#cfb9a4",
+            "power": 0.91,
+            "opacity": 0.64,
+            "shape": 0.41,
+            "width": 0.55,
+            "count": 6,
+            "smokeDensity": 1.42,
+            "smokeRise": 0.2,
+            "fractal": 0.82
+          }
         },
         {
           "id": "field-track-cover-3",
-          "unit": "field-brick",
+          "unit": "chips",
+          "start": 0.05,
+          "life": 0.57,
+          "scale": 0.72,
+          "angle": 21.42,
+          "x": -1.02,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#b67d57",
+            "count": 9,
+            "width": 0.66,
+            "shape": 0.6
+          }
+        },
+        {
+          "id": "field-track-cover-4",
+          "unit": "chips",
           "start": 0,
-          "life": 0.43,
-          "scale": 0.69,
+          "life": 0.57,
+          "scale": 0.72,
           "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#b67d57",
+            "count": 9,
+            "width": 0.66,
+            "shape": 0.6
+          }
         },
         {
           "id": "field-track-cover-5",
-          "unit": "field-brick",
+          "unit": "chips",
           "start": 0.05,
-          "life": 0.43,
-          "scale": 0.69,
-          "angle": -31,
-          "x": 1.1,
+          "life": 0.57,
+          "scale": 0.72,
+          "angle": -21.42,
+          "x": 1.02,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#b67d57",
+            "count": 9,
+            "width": 0.66,
+            "shape": 0.6
+          }
         }
       ]
     },
@@ -1819,7 +2455,7 @@
       "tracks": [
         {
           "id": "field-track-tumu_laojie-0",
-          "unit": "field-mortar",
+          "unit": "smoke",
           "start": 0,
           "life": 0.48,
           "scale": 0.48,
@@ -1827,11 +2463,38 @@
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#cfb9a4",
+            "power": 0.91,
+            "opacity": 0.64,
+            "shape": 0.41,
+            "width": 0.55,
+            "count": 6,
+            "smokeDensity": 1.42,
+            "smokeRise": 0.2,
+            "fractal": 0.82
+          }
         },
         {
           "id": "field-track-tumu_laojie-1",
-          "unit": "field-rivet",
+          "unit": "hex-shell",
+          "start": 0.015,
+          "life": 0.54,
+          "scale": 0.49,
+          "angle": 30,
+          "x": 0,
+          "y": 0.18,
+          "muted": false,
+          "overrides": {
+            "color": "#ffbe69",
+            "shape": 0.04,
+            "width": 0.65,
+            "opacity": 0.8
+          }
+        },
+        {
+          "id": "field-track-tumu_laojie-2",
+          "unit": "spark",
           "start": 0.04,
           "life": 0.45,
           "scale": 0.91,
@@ -1839,11 +2502,19 @@
           "x": -0.86,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ffd1a6",
+            "power": 1.38,
+            "opacity": 0.94,
+            "shape": 0.19,
+            "width": 0.62,
+            "count": 10,
+            "fractal": 0.22
+          }
         },
         {
-          "id": "field-track-tumu_laojie-2",
-          "unit": "field-rivet",
+          "id": "field-track-tumu_laojie-3",
+          "unit": "spark",
           "start": 0.04,
           "life": 0.45,
           "scale": 0.91,
@@ -1851,7 +2522,15 @@
           "x": 0.86,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ffd1a6",
+            "power": 1.38,
+            "opacity": 0.94,
+            "shape": 0.19,
+            "width": 0.62,
+            "count": 10,
+            "fractal": 0.22
+          }
         }
       ]
     },
@@ -1861,39 +2540,57 @@
       "tracks": [
         {
           "id": "field-track-ifrit_residual_flame-0",
-          "unit": "field-torch",
+          "unit": "volume-flame",
           "start": 0,
-          "life": 0.37,
-          "scale": 0.74,
+          "life": 0.74,
+          "scale": 0.8,
           "angle": 0,
           "x": 0,
-          "y": 0,
+          "y": 0.13,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ed3514",
+            "shape": 0.77,
+            "width": 0.95,
+            "fractal": 0.43
+          }
         },
         {
           "id": "field-track-ifrit_residual_flame-1",
-          "unit": "field-cinder",
+          "unit": "fault",
           "start": 0,
-          "life": 0.59,
-          "scale": 1.22,
-          "angle": -14,
+          "life": 0.71,
+          "scale": 0.9,
+          "angle": 0,
           "x": 0,
-          "y": 0,
+          "y": -0.45,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ff4320",
+            "width": 0.69,
+            "shape": 0.13
+          }
         },
         {
           "id": "field-track-ifrit_residual_flame-2",
-          "unit": "field-cinder",
-          "start": 0.046,
-          "life": 0.54,
-          "scale": 1.09,
-          "angle": 20,
+          "unit": "spark",
+          "start": 0.032,
+          "life": 0.72,
+          "scale": 0.71,
+          "angle": 0,
           "x": 0,
-          "y": 0,
+          "y": -0.31,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ffa637",
+            "power": 1.59,
+            "opacity": 0.94,
+            "shape": 0.27,
+            "width": 0.72,
+            "count": 18,
+            "particleMotion": "ember",
+            "fractal": 0.22
+          }
         }
       ]
     },
@@ -1903,15 +2600,42 @@
       "tracks": [
         {
           "id": "field-track-raw_rock-0",
-          "unit": "field-drop-raw_rock",
+          "unit": "chips",
           "start": 0,
-          "life": 0.51,
-          "scale": 0.66,
-          "angle": 23,
+          "life": 0.61,
+          "scale": 0.83,
+          "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ad794d",
+            "width": 0.81,
+            "count": 8,
+            "shape": 0.93
+          }
+        },
+        {
+          "id": "field-track-raw_rock-1",
+          "unit": "smoke",
+          "start": 0.03,
+          "life": 0.45,
+          "scale": 0.29,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#bda385",
+            "power": 0.91,
+            "opacity": 0.36,
+            "shape": 0.41,
+            "width": 0.42,
+            "count": 5,
+            "smokeDensity": 1.42,
+            "smokeRise": 0.22,
+            "fractal": 0.82
+          }
         }
       ]
     },
@@ -1921,27 +2645,19 @@
       "tracks": [
         {
           "id": "field-track-polyester-0",
-          "unit": "field-drop-polyester",
+          "unit": "helix",
           "start": 0,
-          "life": 0.499,
-          "scale": 0.66,
+          "life": 0.55,
+          "scale": 0.58,
           "angle": -29,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
-        },
-        {
-          "id": "field-track-polyester-1",
-          "unit": "field-drop-polyester",
-          "start": 0.06,
-          "life": 0.39,
-          "scale": 0.49,
-          "angle": 29,
-          "x": 0.03,
-          "y": 0,
-          "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#97cfff",
+            "shape": 1,
+            "width": 0.22
+          }
         }
       ]
     },
@@ -1951,15 +2667,40 @@
       "tracks": [
         {
           "id": "field-track-sugar-0",
-          "unit": "field-drop-sugar",
+          "unit": "chips",
           "start": 0,
-          "life": 0.565,
-          "scale": 0.66,
+          "life": 0.54,
+          "scale": 0.75,
           "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ffead1",
+            "width": 0.59,
+            "count": 12,
+            "shape": 0.76
+          }
+        },
+        {
+          "id": "field-track-sugar-1",
+          "unit": "spark",
+          "start": 0.03,
+          "life": 0.41,
+          "scale": 0.56,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#fff3df",
+            "power": 1.37,
+            "opacity": 0.99,
+            "shape": 0.72,
+            "width": 0.19,
+            "count": 6,
+            "fractal": 0.22
+          }
         }
       ]
     },
@@ -1969,15 +2710,40 @@
       "tracks": [
         {
           "id": "field-track-iron_grain-0",
-          "unit": "field-drop-iron_grain",
+          "unit": "chips",
           "start": 0,
-          "life": 0.554,
-          "scale": 0.66,
+          "life": 0.55,
+          "scale": 0.75,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#72879f",
+            "width": 0.72,
+            "count": 7,
+            "shape": 0.72
+          }
+        },
+        {
+          "id": "field-track-iron_grain-1",
+          "unit": "spark",
+          "start": 0,
+          "life": 0.45,
+          "scale": 0.73,
           "angle": -18,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ffae53",
+            "power": 1.37,
+            "opacity": 0.99,
+            "shape": 0.28,
+            "width": 0.84,
+            "count": 9,
+            "fractal": 0.22
+          }
         }
       ]
     },
@@ -1987,15 +2753,20 @@
       "tracks": [
         {
           "id": "field-track-ketone-0",
-          "unit": "field-drop-ketone",
+          "unit": "bubbles",
           "start": 0,
-          "life": 0.499,
-          "scale": 0.66,
-          "angle": 28,
+          "life": 0.69,
+          "scale": 0.76,
+          "angle": 14,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#c687ff",
+            "width": 0.85,
+            "shape": 0.49,
+            "count": 8
+          }
         }
       ]
     },
@@ -2005,27 +2776,55 @@
       "tracks": [
         {
           "id": "field-track-device-0",
-          "unit": "field-drop-device",
+          "unit": "arc",
           "start": 0,
-          "life": 0.499,
-          "scale": 0.66,
-          "angle": 42,
-          "x": 0,
-          "y": 0,
+          "life": 0.44,
+          "scale": 0.71,
+          "angle": 39,
+          "x": 0.16,
+          "y": -0.26,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#40caff",
+            "width": 0.41,
+            "shape": 0.74
+          }
         },
         {
           "id": "field-track-device-1",
-          "unit": "field-drop-device",
-          "start": 0.06,
-          "life": 0.39,
-          "scale": 0.49,
-          "angle": -42,
-          "x": 0.03,
+          "unit": "arc",
+          "start": 0.056,
+          "life": 0.38,
+          "scale": 0.62,
+          "angle": -47,
+          "x": -0.16,
+          "y": -0.27,
+          "muted": false,
+          "overrides": {
+            "color": "#aaeaff",
+            "width": 0.34,
+            "shape": 0.57
+          }
+        },
+        {
+          "id": "field-track-device-2",
+          "unit": "spark",
+          "start": 0,
+          "life": 0.47,
+          "scale": 0.54,
+          "angle": 12,
+          "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#56d5ff",
+            "power": 1.37,
+            "opacity": 0.99,
+            "shape": 0.085,
+            "width": 0.96,
+            "count": 5,
+            "fractal": 0.22
+          }
         }
       ]
     },
@@ -2035,27 +2834,20 @@
       "tracks": [
         {
           "id": "field-track-herb-0",
-          "unit": "field-drop-herb",
+          "unit": "petals",
           "start": 0,
-          "life": 0.532,
-          "scale": 0.66,
-          "angle": -19,
+          "life": 0.78,
+          "scale": 0.93,
+          "angle": -11,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
-        },
-        {
-          "id": "field-track-herb-1",
-          "unit": "field-drop-herb",
-          "start": 0.06,
-          "life": 0.39,
-          "scale": 0.49,
-          "angle": 19,
-          "x": 0.03,
-          "y": 0,
-          "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#8be440",
+            "count": 11,
+            "width": 0.83,
+            "shape": 0.57
+          }
         }
       ]
     },
@@ -2065,15 +2857,20 @@
       "tracks": [
         {
           "id": "field-track-flower-0",
-          "unit": "field-drop-flower",
+          "unit": "petals",
           "start": 0,
-          "life": 0.5760000000000001,
-          "scale": 0.66,
+          "life": 0.86,
+          "scale": 0.94,
           "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ff79b0",
+            "count": 13,
+            "width": 0.72,
+            "shape": 0.87
+          }
         }
       ]
     },
@@ -2083,15 +2880,37 @@
       "tracks": [
         {
           "id": "field-track-berry-0",
-          "unit": "field-drop-berry",
+          "unit": "bubbles",
           "start": 0,
-          "life": 0.543,
-          "scale": 0.66,
-          "angle": 13,
+          "life": 0.58,
+          "scale": 0.82,
+          "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#ff455d",
+            "count": 7,
+            "width": 0.92,
+            "shape": 0.79
+          }
+        },
+        {
+          "id": "field-track-berry-1",
+          "unit": "petals",
+          "start": 0,
+          "life": 0.7,
+          "scale": 0.63,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#88d63e",
+            "count": 3,
+            "width": 0.7,
+            "shape": 0.51
+          }
         }
       ]
     },
@@ -2101,15 +2920,40 @@
       "tracks": [
         {
           "id": "field-track-wood-0",
-          "unit": "field-drop-wood",
+          "unit": "chips",
           "start": 0,
-          "life": 0.521,
-          "scale": 0.66,
-          "angle": -34,
+          "life": 0.56,
+          "scale": 0.76,
+          "angle": 0,
           "x": 0,
           "y": 0,
           "muted": false,
-          "overrides": {}
+          "overrides": {
+            "color": "#c68952",
+            "count": 9,
+            "width": 0.71,
+            "shape": 0.69
+          }
+        },
+        {
+          "id": "field-track-wood-1",
+          "unit": "spark",
+          "start": 0.015,
+          "life": 0.35,
+          "scale": 0.59,
+          "angle": -16,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#e6ab61",
+            "power": 1.37,
+            "opacity": 0.99,
+            "shape": 0.35,
+            "width": 0.49,
+            "count": 6,
+            "fractal": 0.22
+          }
         }
       ]
     },

@@ -5,7 +5,7 @@ import type { FxChannel } from '../runtime/FxChannel';
 import type { FxStudioSpec,FxStudioHandle,FxBeamSpec,FxBeamHandle,FxExplosionSpec,FxHandle } from '../core/types';
 import { builtinStudioCatalog,readStudioCatalog,readStudioZip,studioFrameCost,packageSmokeLook,builtinSmokeLook,spellFireVariant,type StudioGroup,prepareBuiltinStudio,type PreparedStudio } from './studio/catalog';
 import { StudioBatch,type CloudUniforms } from './studio/StudioBatch';
-import { type Plan } from '../studio-v2/budget';
+import { type Plan } from '../studio-v4/budget';
 import {wantsFull} from './studio/visibility';
 import {FxFrame,persistentFxDistance,persistentFxFade,persistentFxFull} from '../runtime/FxFrame';
 import type {FxWarmupPass} from '../runtime/FxWarmupPass';
@@ -13,7 +13,7 @@ import {StudioMergedBatches} from './studio/StudioMergedBatches';
 import {BallisticTrails} from './studio/BallisticTrails';
 import {StudioBeamLayout,validBeamVisual} from './studio/StudioBeamLayout';
 import {SharedFirePool} from './studio/SharedFirePool';
-import {isBeamKind,BEAM_PARTS} from '../studio-v2/runtime/beam';
+import {isBeamKind,BEAM_PARTS} from '../studio-v4/runtime/beam';
 
 export interface StudioCloudFrame {current:THREE.Texture|null;previous:THREE.Texture|null;blend:number}
 const MAX_RELEASES=24; // Generic logical leases, independent of the visible GPU budget.

@@ -1,0 +1,24 @@
+{
+  "id": "petals",
+  "name": "落英回旋",
+  "kind": "petals",
+  "look": {
+    "color": "#ff759e",
+    "power": 1,
+    "opacity": 1,
+    "warp": 0,
+    "cloud": 0.18,
+    "shape": 0.72,
+    "width": 0.63,
+    "count": 14,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "normal",
+    "liveFtx": true,
+    "fractal": 0.52,
+    "fractalScale": 0.8
+  },
+  "group": "unitgroup-petals"
+}

@@ -1,0 +1,24 @@
+{
+  "id": "hex-shell",
+  "name": "蜂巢壁垒",
+  "kind": "hex-shell",
+  "look": {
+    "color": "#2eeac6",
+    "power": 1,
+    "opacity": 1,
+    "warp": 0,
+    "cloud": 0.14,
+    "shape": 0.47,
+    "width": 0.54,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "normal",
+    "liveFtx": true,
+    "fractal": 0.44,
+    "fractalScale": 0.36
+  },
+  "group": "unitgroup-hex-shell"
+}

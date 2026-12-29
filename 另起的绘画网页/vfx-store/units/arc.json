@@ -1,0 +1,24 @@
+{
+  "id": "arc",
+  "name": "枝状闪电",
+  "kind": "arc",
+  "look": {
+    "color": "#996aff",
+    "power": 1,
+    "opacity": 1,
+    "warp": 0,
+    "cloud": 0.2,
+    "shape": 0.73,
+    "width": 0.53,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true,
+    "fractal": 0.41,
+    "fractalScale": 0.46
+  },
+  "group": "unitgroup-arc"
+}

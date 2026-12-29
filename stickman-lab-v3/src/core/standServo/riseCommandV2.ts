@@ -34,6 +34,12 @@ export class RiseCommandV2 implements LowerBodyCommand {
   private pStart = 1;
   private riseAdaptiveT = 1.4;
   private settleT = 0;
+  private jumpPhase: 'launch' | 'air' | 'land' | 'hold' | 'rise2' = 'launch';
+  private jumpT = 0;
+  private jumpAirT = 0;
+  private jumpAirStartP = 0;
+  private jumpLandStartP = 0;
+  private jumpAirQ: Float64Array | null = null;
 
   constructor(private readonly n: number) {
     this.tauGravity = new Float64Array(n);
@@ -56,6 +62,12 @@ export class RiseCommandV2 implements LowerBodyCommand {
     this.pStart = 1;
     this.riseAdaptiveT = Math.max(0.2, Math.abs(num('SQC_RISE_V2_T', 1.4)));
     this.settleT = 0;
+    this.jumpPhase = 'launch';
+    this.jumpT = 0;
+    this.jumpAirT = 0;
+    this.jumpAirStartP = 0;
+    this.jumpLandStartP = 0;
+    this.jumpAirQ = null;
   }
 
   step(ctx: LowerBodyContext): LowerBodyOutput {
@@ -93,9 +105,103 @@ export class RiseCommandV2 implements LowerBodyCommand {
         this.riseAdaptiveT = riseBase * (0.55 + 0.45 * this.pStart);
       }
     }
-    const riseT = this.riseAdaptiveT;
-    let p = this.pStart * (1 - smooth(Math.min(1, this.elapsed / riseT)));
-    if (this.elapsed >= riseT) p = 0;
+    let riseT = this.riseAdaptiveT;
+    const jumpMode = num('SQC_JUMP_MODE', 0) > 0;
+    const jumpMg = Math.max(1, ctx.world.sk.massTotal * 9.81);
+    const fzJ0 = st0?.feet?.[0]?.sensor?.fz ?? 0;
+    const fzJ1 = st0?.feet?.[1]?.sensor?.fz ?? 0;
+    const touchingJ = fzJ0 > 0.06 * jumpMg || fzJ1 > 0.06 * jumpMg;
+    const jumpFastP = clamp(num('SQC_JUMP_FAST_P', 0.60), 0.05, 0.9);
+    const jumpFastT = Math.max(0.05, num('SQC_JUMP_FAST_T', 0.24));
+    const jumpAirP = clamp(num('SQC_JUMP_AIR_P', 0.12), 0, 0.4);
+    const jumpAbsP = clamp(num('SQC_JUMP_ABSORB_P', 0.60), 0.2, 1);
+    const jumpAbsT = Math.max(0.05, num('SQC_JUMP_ABSORB_T', 0.35));
+    const jumpHoldT = Math.max(0, num('SQC_JUMP_HOLD_T', 0.12));
+    const jumpRise2T = Math.max(0.2, num('SQC_JUMP_RISE2_T', 1.2)) * (0.55 + 0.45 * jumpAbsP);
+    const fastP = Math.max(0, Math.min(0.95, num('SQC_RISE_FAST_P', 0)));
+    let jumpTSlow = 0;
+    let p: number;
+    if (jumpMode) {
+      (globalThis as { __SQC_JUMP_ACTIVE?: unknown }).__SQC_JUMP_ACTIVE = 1;
+      this.jumpT += dt;
+      if (this.jumpPhase === 'launch') {
+        if (this.pStart > jumpFastP + 0.02) {
+          const r = Math.max(0, 1 - jumpFastP / this.pStart);
+          let lo = 0, hi = 1;
+          for (let k = 0; k < 24; k++) { const mid = 0.5 * (lo + hi); if (smooth(mid) < r) lo = mid; else hi = mid; }
+          jumpTSlow = hi * riseT;
+          if (this.elapsed < jumpTSlow) p = this.pStart * (1 - smooth(this.elapsed / riseT));
+          else {
+            const u = Math.min(1, (this.elapsed - jumpTSlow) / jumpFastT);
+            p = jumpFastP * (1 - smooth(u));
+            if (u >= 1) p = 0;
+          }
+        } else {
+          jumpTSlow = 0;
+          p = this.pStart * (1 - smooth(Math.min(1, this.elapsed / riseT)));
+          if (this.elapsed >= riseT) p = 0;
+        }
+        this.jumpAirT = touchingJ ? 0 : this.jumpAirT + dt;
+        if (this.jumpAirT >= Math.max(0.003, num('SQC_JUMP_AIR_DETECT_T', 0.005))) {
+          this.jumpPhase = 'air';
+          this.jumpT = 0;
+          this.jumpAirStartP = p;
+          this.jumpAirQ = new Float64Array(body.dofs.length);
+          for (let i = 0; i < body.dofs.length; i++) this.jumpAirQ[i] = body.dofs[i]!.angle;
+        } else if (this.elapsed > jumpTSlow + jumpFastT + 0.30) {
+          this.jumpPhase = 'land';
+          this.jumpT = 0;
+          this.jumpLandStartP = jumpAirP;
+        }
+      } else if (this.jumpPhase === 'air') {
+        p = jumpAirP;
+        if (this.jumpT >= Math.max(0.02, num('SQC_JUMP_AIR_MIN_T', 0.02)) && touchingJ) {
+          this.jumpPhase = 'land';
+          this.jumpT = 0;
+          this.jumpLandStartP = jumpAirP;
+        }
+      } else if (this.jumpPhase === 'land') {
+        const u = Math.min(1, this.jumpT / jumpAbsT);
+        const prof = num('SQC_JUMP_LAND_EASE', 0) > 0 ? 1 - (1 - u) * (1 - u) : smooth(u);
+        p = this.jumpLandStartP + (jumpAbsP - this.jumpLandStartP) * prof;
+        if (u >= 1) {
+          this.jumpPhase = 'hold';
+          this.jumpT = 0;
+        }
+      } else if (this.jumpPhase === 'hold') {
+        p = jumpAbsP;
+        if (this.jumpT >= jumpHoldT) {
+          this.jumpPhase = 'rise2';
+          this.jumpT = 0;
+          this.settleT = 0;
+        }
+      } else {
+        riseT = jumpRise2T;
+        p = jumpAbsP * (1 - smooth(Math.min(1, this.jumpT / riseT)));
+        if (this.jumpT >= riseT) p = 0;
+      }
+      (globalThis as { __SQC_JUMP_STATE?: unknown }).__SQC_JUMP_STATE = {
+        t: +ctx.world.clock.toFixed(3), phase: this.jumpPhase, p: +p.toFixed(3),
+        jumpT: +this.jumpT.toFixed(3), elapsed: +this.elapsed.toFixed(3),
+        pStart: +this.pStart.toFixed(3), fz: [+fzJ0.toFixed(0), +fzJ1.toFixed(0)],
+      };
+    } else if (fastP > 0 && this.pStart > fastP + 0.02) {
+      // 起跳模式：先按正常速度升到 fastP（躯干已近竖直），再在 fastT 内快速蹬伸到 0。
+      const r = Math.max(0, 1 - fastP / this.pStart);
+      let lo = 0, hi = 1;
+      for (let k = 0; k < 24; k++) { const mid = 0.5 * (lo + hi); if (smooth(mid) < r) lo = mid; else hi = mid; }
+      const tSlow = hi * riseT;
+      const fastT = Math.max(0.05, num('SQC_RISE_FAST_T', 0.18));
+      if (this.elapsed < tSlow) p = this.pStart * (1 - smooth(this.elapsed / riseT));
+      else {
+        const u = Math.min(1, (this.elapsed - tSlow) / fastT);
+        p = fastP * (1 - smooth(u));
+        if (u >= 1) p = 0;
+      }
+    } else {
+      p = this.pStart * (1 - smooth(Math.min(1, this.elapsed / riseT)));
+      if (this.elapsed >= riseT) p = 0;
+    }
     if (stanceIntent && stanceIntent.qStand.length === this.n) {
       const q0 = stanceIntent.qStand;
       const bodyN = this.n;
@@ -123,7 +229,10 @@ export class RiseCommandV2 implements LowerBodyCommand {
       const latErr = -(comLat + velLat / omegaC);
       const sagLean = clamp(-sagErr / 0.55, -0.25, 0.25);
       const latLean = clamp(latErr / 0.50, -0.25, 0.25);
-      const ankleTgt = ankleLocalTarget({ p, comX: comFwd, comVX: velFwd, comY, targetX: k.comX });
+      const jumpAirPhase = jumpMode && this.jumpPhase === 'air';
+      const ankleTgt = jumpAirPhase
+        ? k.ankle
+        : ankleLocalTarget({ p, comX: comFwd, comVX: velFwd, comY, targetX: k.comX });
       const spW = [0.45, 0.25, 0.30] as const;
 
       this.qRef.set(this.entryQ!);
@@ -149,7 +258,8 @@ export class RiseCommandV2 implements LowerBodyCommand {
       const omLat = Math.sqrt(9.81 / Math.max(0.3, comNow[1] ?? 0.8));
       const latOff = (comNow[0]! - cX0) * latX2 + (comNow[2]! - cZ0) * latZ2;
       const latVel = velNow[0]! * latX2 + velNow[2]! * latZ2;
-      const shiftDesired = clamp(-2.5 * (latOff + latVel / omLat), -0.15, 0.15);
+      const shiftDesiredRaw = clamp(-2.5 * (latOff + latVel / omLat), -0.15, 0.15);
+      const shiftDesired = jumpMode ? shiftDesiredRaw * num('SQC_JUMP_LAT_SCALE', 1) : shiftDesiredRaw;
       const hipLatDelta: Record<'l' | 'r', number> = { l: 0, r: 0 };
       for (const sd of ['l', 'r'] as const) {
         const i0 = body.dofByName(`hip_${sd}`, 0);
@@ -182,10 +292,41 @@ export class RiseCommandV2 implements LowerBodyCommand {
       }
       // 躯干任务：专用 TorsoCommand 生成脊柱 PD 目标；起立初段允许躯干保持适度前倾，再回竖直。
       const uPitch = clamp(this.elapsed / Math.max(0.05, riseT), 0, 1);
-      const wantPitch = 0.20 * Math.max(0, 1 - uPitch / 0.65) * Math.max(0, Math.min(1, uPitch / 0.12));
+      const wantPitch = jumpMode ? 0
+        : Math.abs(num('SQC_RISE_PITCH_MAX', 0.20)) * Math.max(0, 1 - uPitch / 0.65) * Math.max(0, Math.min(1, uPitch / 0.12));
       const torso = this.torso.step(ctx.world, { pitch: wantPitch, fwdX: stFrame.fwdX, fwdZ: stFrame.fwdZ });
       for (const [i, target] of torso.targets) {
         this.qRef[i] = target; this.kp[i] = torso.kp; this.kd[i] = torso.kd;
+      }
+      if (jumpAirPhase && this.jumpAirQ) {
+        const kdMul = Math.max(0.1, num('SQC_JUMP_AIR_KD', 2));
+        const comNowX = ctx.sensors?.com?.[0] ?? 0;
+        const footOff = num('SQC_JUMP_AIR_FOOT_OFFSET', 0);
+        const hipMax = Math.max(0.1, num('SQC_JUMP_AIR_HIP_MAX', 1.0));
+        const hipK = num('SQC_JUMP_AIR_HIP_K', 8);
+        for (const sd of ['l', 'r'] as const) {
+          const sideIdx = sd === 'l' ? 0 : 1;
+          const fx = st0?.feet?.[sideIdx]?.footX;
+          const footErr = Number.isFinite(fx) ? comNowX - footOff - fx! : 0;
+          const hipAdd = clamp(hipK * footErr, -hipMax, hipMax);
+          for (const nm of [`hip_${sd}`, `knee_${sd}`, `foot_${sd}`]) {
+            for (const ax of [0, 1, 2] as const) {
+              const i = body.dofByName(nm, ax);
+              if (i < 0 || !Number.isFinite(this.jumpAirQ[i]!)) continue;
+              this.qRef[i] = this.jumpAirQ[i]!;
+              if (ax === 2 && nm.startsWith('hip_')) this.qRef[i] = this.jumpAirQ[i]! + hipAdd;
+              if (Number.isFinite(this.kp[i]!) && this.kp[i]! > 0) this.kd[i] = this.kd[i]! * kdMul;
+            }
+          }
+        }
+        for (const nm of ['spine1', 'spine2', 'spine3', 'neck']) {
+          for (const ax of [0, 1, 2] as const) {
+            const i = body.dofByName(nm, ax);
+            if (i < 0 || !Number.isFinite(this.jumpAirQ[i]!)) continue;
+            this.qRef[i] = this.jumpAirQ[i]!;
+            if (Number.isFinite(this.kp[i]!) && this.kp[i]! > 0) this.kd[i] = this.kd[i]! * kdMul;
+          }
+        }
       }
       void spW; void sagLean; void latLean;
       const ni = body.dofByName('neck', 2);
@@ -218,6 +359,7 @@ export class RiseCommandV2 implements LowerBodyCommand {
         }
       }
       applyStage0FootPosture(ctx.world, this.qRef, 0.5, st0);
+      if (jumpAirPhase) this.tauGravity.fill(0);
       // 下降 → 起立交接：前 0.22s 从 SquatDown 最后一帧的输出平滑过渡到 RiseV2，
       // 避免目标/支撑前馈切换造成的脚部冲击与瞬时卸载。
       const lastSq = (globalThis as { __SQC_SQUAT_DOWN_LAST?: { t: number; qRef: Float64Array; kp: Float64Array; kd: Float64Array; tauGravity: Float64Array; ff: Float64Array } }).__SQC_SQUAT_DOWN_LAST;
@@ -274,11 +416,15 @@ export class RiseCommandV2 implements LowerBodyCommand {
       const poseOk = avgAbs('hip') <= 0.10 && avgAbs('knee') <= 0.10;
       // 主门控：COM 收回双脚中点附近（<=5cm）+ 速度收敛；另加“已到顶且完全静止”的兜底，
       // 避免残差停在 3~5cm（脚位/站宽略偏）时 done 永不置位，court 不释放、下一轮蹲下被卡死。
-      const settledStrict = this.elapsed >= riseT + 0.10 && bothContact && poseOk && comErrE <= 0.05 && spdE <= 0.08;
-      const settledTop = this.elapsed >= riseT + 0.70 && bothContact && poseOk && comErrE <= 0.08 && spdE <= 0.05;
+      const gateTime = jumpMode ? this.jumpT : this.elapsed;
+      const gateRiseT = riseT;
+      const jumpGateOk = !jumpMode || (this.jumpPhase === 'rise2' && p <= 0.01);
+      const settledStrict = jumpGateOk && gateTime >= gateRiseT + 0.10 && bothContact && poseOk && comErrE <= 0.05 && spdE <= 0.08;
+      const settledTop = jumpGateOk && gateTime >= gateRiseT + 0.70 && bothContact && poseOk && comErrE <= 0.08 && spdE <= 0.05;
       const settled = settledStrict || settledTop;
       this.settleT = settled ? this.settleT + dt : 0;
-      const done = settled && this.settleT >= 0.20;
+      const earlyDone = !jumpMode && num('SQC_RISE_EARLY_DONE', 0) > 0 && p <= 0.01 && bothContact && this.elapsed >= riseT;
+      const done = earlyDone || (settled && this.settleT >= 0.20);
       if (done) (globalThis as { __SQC_RISE_V2_DONE?: unknown }).__SQC_RISE_V2_DONE = 1;
       (globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD = {
         p: +p.toFixed(3), done: done ? 1 : 0, exit: done ? 'success' : 'run',

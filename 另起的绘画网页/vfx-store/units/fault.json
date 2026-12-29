@@ -1,0 +1,24 @@
+{
+  "id": "fault",
+  "name": "地脉断裂",
+  "kind": "fault",
+  "look": {
+    "color": "#ff8e33",
+    "power": 1,
+    "opacity": 1,
+    "warp": 0,
+    "cloud": 0.38,
+    "shape": 0.42,
+    "width": 0.56,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "normal",
+    "liveFtx": true,
+    "fractal": 0.96,
+    "fractalScale": 0.47
+  },
+  "group": "unitgroup-fault"
+}

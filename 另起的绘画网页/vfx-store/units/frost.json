@@ -1,0 +1,24 @@
+{
+  "id": "frost",
+  "name": "霜花结晶",
+  "kind": "frost",
+  "look": {
+    "color": "#53ccff",
+    "power": 1,
+    "opacity": 1,
+    "warp": 0,
+    "cloud": 0.16,
+    "shape": 0.85,
+    "width": 0.57,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true,
+    "fractal": 0.46,
+    "fractalScale": 0.3
+  },
+  "group": "unitgroup-frost"
+}

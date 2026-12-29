@@ -1,6 +1,8 @@
 import { isWarpMode, type WarpMode } from './runtime/warpModes.ts'
 import { aimBeam, BEAM_PARTS, beamLength, isBeamKind, spansBeam, type BeamPart } from './runtime/beam.ts'
 import { MAGIC_PARTS, isMagicKind } from './runtime/magic.ts'
+import { forms, isForm } from './runtime/forms.ts'
+import { grainDefaults } from './runtime/fractal.ts'
 
 /** 单体定义只保存一次，组内轨道只持有引用、时序及局部覆盖。 */
 export const KINDS = {
@@ -22,6 +24,16 @@ export const KINDS = {
   'magic-core': ['魔法弹芯', '射程', '晶核大小', '独立飞行的菱形晶核，可单独用于能量球、弹体与原地聚能'],
   'magic-trail': ['魔法尾迹', '射程', '尾长', '独立的云纹尾羽与逸散碎光，和弹芯同步移动，也可单独使用'],
   'dawn-burst': ['爆裂黎明', '扩散范围', '气浪厚度', '白红闪爆撕出黑棘，冷色气浪推开，逆向红弧与余烬消散'],
+  arc: ['枝状闪电', '偏折', '电流', '先导电弧劈向前方，侧枝分流后主干回闪'],
+  'shock-jet': ['激波喷流', '射程', '扩口', '喷口沿轴向推开，菱形激波节逐个亮起、截断'],
+  frost: ['霜花结晶', '分枝', '晶棱', '六向主晶脊长出羽枝，亮缘从根部向尖端解体'],
+  splash: ['水冠飞溅', '溅高', '张幅', '液膜翻起形成冠沿，甩出水滴后回落'],
+  helix: ['螺旋风道', '缠绕', '风带', '前后两股流线绕轴推进，带头追逐、尾端收束'],
+  'hex-shell': ['蜂巢壁垒', '网格密度', '棱边', '六边形依次铺满弧面，折射高光扫过后逐格熄灭'],
+  fault: ['地脉断裂', '纵深', '裂宽', '地表从落点向外崩开，暗缝、错位断面与亮边依次冷却'],
+  chips: ['棱面崩片', '抛散', '块径', '有明暗切面的碎块沿抛物线翻滚，落地后二次弹起'],
+  petals: ['落英回旋', '风幅', '瓣长', '带叶脉的弯曲花瓣随气流旋升、侧翻和飘落'],
+  bubbles: ['浮光液珠', '漂移', '珠径', '不同尺度的透光液珠摆动上浮，拉伸后破裂'],
 } as const
 export type PresetId = keyof typeof KINDS
 export const isEnergyKind = (kind: PresetId) => kind==='flame' || kind==='volume-flame' || kind==='dawn-burst' || isBeamKind(kind) || isMagicKind(kind)
@@ -35,6 +47,9 @@ export interface Look {
   /** 旧工程省略此字段时使用双波。 */
   warpMode?: WarpMode
   cloud: number
+  /** 共享动态云场的材质细节强度。沿用原字段以保持工程数据兼容，缺省为 0。 */
+  fractal?: number
+  fractalScale?: number
   shape: number
   width: number
   glow?: number
@@ -161,11 +176,22 @@ export function newUnit(kind: PresetId, id: string = uid()): Unit {
     'magic-core': { color: '#a259ff', shape: .84, width: .8, cloud: .42 },
     'magic-trail': { color: '#a259ff', shape: .84, width: .8, cloud: .72, opacity:.83 },
     'dawn-burst': { color:'#ed1425', shape:.92, width:.56, glow:.82, shards:.84, cloud:.38, blend:'normal' },
+    arc: { color:'#996aff', shape:.73, width:.53, cloud:.2 },
+    'shock-jet': { color:'#ff922d', shape:.9, width:.62, cloud:.42 },
+    frost: { color:'#53ccff', shape:.85, width:.57, cloud:.16 },
+    splash: { color:'#29baff', shape:.83, width:.86, cloud:.28, blend:'normal' },
+    helix: { color:'#57ebff', shape:.63, width:.54, cloud:.28 },
+    'hex-shell': { color:'#2eeac6', shape:.47, width:.54, cloud:.14, blend:'normal' },
+    fault: { color:'#ff8e33', shape:.42, width:.56, cloud:.38, blend:'normal' },
+    chips: { color:'#ffb66a', shape:.84, width:.64, count:15, cloud:.26, blend:'normal' },
+    petals: { color:'#ff759e', shape:.72, width:.63, count:14, cloud:.18, blend:'normal' },
+    bubbles: { color:'#6af2ed', shape:.64, width:.61, count:12, cloud:.09, blend:'normal' },
   }
   const look: Look = {
     color: '#ffffff', power: 1, opacity: 1, warp: 0, cloud: .48, shape: .5, width: .5, count: 12,
     texture: '', stencil: '', invert: false, tint: .5, blend: 'add', liveFtx:true, ...partial[kind],
   }
+  if(isForm(kind)) [look.fractal,look.fractalScale]=grainDefaults[kind]
   if (kind === 'outline') return { id, name: KINDS[kind][0], kind, look,
     outline: { sourceLayerId: '', outline: starOutline(), params: defaultOutlineParams() } }
   return { id, name: KINDS[kind][0], kind, look }
@@ -255,7 +281,7 @@ function extendLibrary(p:Project):Project {
   if(!['ribbon','ring','spark','smoke','decal','sheet'].every(id=>builtins.has(id)))return p
   const folders=p.unitGroups??[]
   const ids=new Set([...p.units,...folders,...p.groups,...p.groups.flatMap(g=>g.tracks)].map(item=>item.id))
-  const added:PresetId[]=['flame','volume-flame',...BEAM_PARTS,...MAGIC_PARTS,'dawn-burst']
+  const added:PresetId[]=['flame','volume-flame',...BEAM_PARTS,...MAGIC_PARTS,'dawn-burst',...forms]
   const exists=folders.some(g=>g.id===BEAM_FOLDER.id)
   const magicExists=folders.some(g=>g.id===MAGIC_FOLDER.id)
   const missing=added.filter(kind=>!p.units.some(u=>u.kind===kind) && !ids.has(kind)
@@ -425,6 +451,7 @@ export function parseProject(raw: string): Project {
       if(key==='glow'||key==='shards'){ check(isEnergyKind(kind) && finite(v,0,1)); continue }
       if(key==='beamLength'){check(spansBeam(kind) && typeof v==='number' && Math.fround(v)>0 && Number.isFinite(Math.fround(v)));continue}
       if(key==='residualGain'){ check(finite(v,0,2)); continue }
+      if(key==='fractal'||key==='fractalScale'){check(kind!=='dawn-burst' && finite(v,0,1));continue}
       if(key==='palette'){
         const map=look.palette
         check(map && typeof map==='object' && !Array.isArray(map) && Object.keys(map).length===2

@@ -1,0 +1,24 @@
+{
+  "id": "shock-jet",
+  "name": "激波喷流",
+  "kind": "shock-jet",
+  "look": {
+    "color": "#ff922d",
+    "power": 1,
+    "opacity": 1,
+    "warp": 0,
+    "cloud": 0.42,
+    "shape": 0.9,
+    "width": 0.62,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true,
+    "fractal": 0.54,
+    "fractalScale": 0.49
+  },
+  "group": "unitgroup-shock-jet"
+}

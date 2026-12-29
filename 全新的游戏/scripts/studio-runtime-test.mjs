@@ -6,9 +6,25 @@ import fs from 'node:fs';
 import * as THREE from 'three';
 import {FxRuntime} from './src/fx';
 import {DRONE_BEAM_VISUAL} from './src/config/droneVisual';
-import data from './src/fx/studio-v2/catalog.json';
+import data from './src/fx/studio-v4/catalog.json';
+import priorGrain from './src/fx/studio-v3/catalog.json';
+import dawn from './src/fx/studio-v2/catalog.json';
 import previous from './src/fx/studio-v1/catalog.json';
 const legacy=new FxRuntime({scene:new THREE.Scene()});
+assert.throws(()=>legacy.installStudioPackage({...data,manifest:{...data.manifest,
+  requiredFeatures:data.manifest.requiredFeatures.filter(f=>f!=='shared-cloud-grain'),
+}}),/undeclared shared-cloud-grain/);
+legacy.installStudioPackage(priorGrain);
+assert.deepEqual(legacy.studioGroups.map(g=>g.id),priorGrain.manifest.groupIds);
+legacy.installStudioPackage(dawn);
+assert.deepEqual(legacy.studioGroups.map(g=>g.id),dawn.manifest.groupIds);
+for(const key of ['groups','units']){
+  const id=key==='groups'?'dawn-burst-demo':'dawn-burst';
+  assert.deepEqual(data.project[key].find(x=>x.id===id),dawn.project[key].find(x=>x.id===id));
+}
+assert.throws(()=>legacy.installStudioPackage({...data,manifest:{...data.manifest,
+  runtimeAbi:dawn.manifest.runtimeAbi,coreHash:dawn.manifest.coreHash,requiredFeatures:dawn.manifest.requiredFeatures,
+}}),/undeclared field-forms/);
 legacy.installStudioPackage(previous);
 assert.deepEqual(legacy.studioGroups.map(g=>g.id),previous.manifest.groupIds);
 assert.throws(()=>legacy.installStudioPackage({...data,manifest:{...data.manifest,
@@ -37,11 +53,11 @@ assert.equal(h.active,false);
 const next=runtime.spawn({kind:'studio',groupId:'volume-fire-demo',x:1,y:0,z:0,seed:17});
 assert.equal(next.active,true);assert.equal(scene.children[0],first);
 h.dispose();assert.equal(next.active,true,'old handle must not kill reused slot');
-assert.throws(()=>runtime.installStudioPackage({...data,manifest:{...data.manifest,runtimeAbi:3}}));
+assert.throws(()=>runtime.installStudioPackage({...data,manifest:{...data.manifest,runtimeAbi:data.manifest.runtimeAbi+1}}));
 assert.throws(()=>runtime.installStudioPackage({...data,manifest:{...data.manifest,requiredFeatures:['unavailable-feature']}}));
 assert.equal(runtime.studioGroups.length,groups.length);
 runtime.installStudioPackage(data);assert.equal(next.active,true,'package install must not interrupt active releases');
-const zip=fs.readFileSync('../另起的绘画网页/vfx-store/releases/studio-v2-'+data.manifest.revision.slice(0,12)+'.vfx.zip');
+const zip=fs.readFileSync('../另起的绘画网页/vfx-store/releases/studio-v4-'+data.manifest.revision.slice(0,12)+'.vfx.zip');
 runtime.installStudioZip(zip);assert.equal(runtime.studioGroups.length,groups.length);
 assert.throws(()=>runtime.installStudioZip(new Uint8Array(24)));
 assert.throws(()=>runtime.installStudioPackage({...data,project:{...data.project,version:99}}));

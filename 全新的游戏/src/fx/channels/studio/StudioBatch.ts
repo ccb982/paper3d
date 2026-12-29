@@ -1,18 +1,20 @@
 // Native game-Three adaptation of the frozen editor shader and batch buffer ABI.
 import * as THREE from 'three';
-import { BatchBuffers } from '../../studio-v2/preview/BatchBuffers';
+import { BatchBuffers } from '../../studio-v4/preview/BatchBuffers';
 import { runtimeVertexShader } from './studioRuntimeShader';
 import {prepareWorldTransparentMaterial} from '../../../services/render/WorldWaterClip';
-import { fragmentShader } from '../../studio-v2/preview/studioShader';
-import { particleCount,segments,activeAt } from '../../studio-v2/budget';
-import { isEnergyKind,ENERGY_DEFAULTS,type PresetId,type Resolved } from '../../studio-v2/presets';
-import { beamFrame,isBeamKind,BEAM_ID } from '../../studio-v2/runtime/beam';
-import { isMagicKind,MAGIC_ID } from '../../studio-v2/runtime/magic';
-import { particleVariant } from '../../studio-v2/runtime/particleRandom';
-import { WARP_MODES,DEFAULT_WARP } from '../../studio-v2/runtime/warpModes';
+import { fragmentShader } from '../../studio-v4/preview/studioShader';
+import { particleCount,segments,activeAt } from '../../studio-v4/budget';
+import { isEnergyKind,ENERGY_DEFAULTS,type PresetId,type Resolved } from '../../studio-v4/presets';
+import { beamFrame,isBeamKind,BEAM_ID } from '../../studio-v4/runtime/beam';
+import { isMagicKind,MAGIC_ID } from '../../studio-v4/runtime/magic';
+import { particleVariant } from '../../studio-v4/runtime/particleRandom';
+import { FORM_ID,isParticle } from '../../studio-v4/runtime/forms';
+import { FRACTAL_SCALE } from '../../studio-v4/runtime/fractal';
+import { WARP_MODES,DEFAULT_WARP } from '../../studio-v4/runtime/warpModes';
 import type {StudioBeamLayout} from './StudioBeamLayout';
 
-const KIND:Record<PresetId,number>={ribbon:0,ring:1,spark:2,smoke:3,decal:4,sheet:5,outline:6,flame:7,
+const KIND:Record<PresetId,number>={...FORM_ID,ribbon:0,ring:1,spark:2,smoke:3,decal:4,sheet:5,outline:6,flame:7,
   'beam-emitter':8,'beam-core':8,'beam-flow':8,'beam-impact':8,'magic-core':9,'magic-trail':9,'volume-flame':10,'dawn-burst':11};
 export type CloudUniforms={uCur:{value:THREE.Texture|null};uPrev:{value:THREE.Texture|null};uBlend:{value:number};uCloud:{value:boolean}};
 export class StudioBatch {
@@ -44,7 +46,7 @@ export class StudioBatch {
       this.buffers.setTopology(plane.getAttribute('position').array,plane.index!.array,plane.getAttribute('uv').array);
       plane.dispose();this.divisions=div;
     }
-    this.buffers.begin(n,first.kind==='spark'||first.kind==='smoke');
+    this.buffers.begin(n,isParticle(first.kind));
     for(let k=0;k<rows.length;k++){
       const r=rows[k],l=r.look,rgb=parseInt(l.color.slice(1),16),angle=r.angle*Math.PI/180;
       const b=this.buffers;
@@ -53,10 +55,10 @@ export class StudioBatch {
       b.getAttribute('aPose').setXYZW(k,decoration?0:r.x,decoration?0:r.y,Math.cos(angle)*scale,Math.sin(angle)*scale);
       b.getAttribute('aColor').setXYZW(k,(rgb>>16)/255,((rgb>>8)&255)/255,(rgb&255)/255,l.opacity);
       b.getAttribute('aStyle').setXYZW(k,l.shape,l.width,l.warp,l.cloud);
-      b.getAttribute('aPowerWarp').setXYZW(k,l.power,WARP_MODES[l.warpMode??DEFAULT_WARP].id,sustain?1+strength:0,l.residualGain??1);
-      b.getAttribute('aTime').setXYZW(k,r.start,r.start+r.life,l.tint,random.seed);
+      b.getAttribute('aPowerWarp').setXYZW(k,l.power,WARP_MODES[l.warpMode??DEFAULT_WARP].id,sustain?1+strength:0,l.fractalScale??FRACTAL_SCALE);
+      b.getAttribute('aTime').setXYZW(k,r.start,r.start+r.life,l.fractal??0,random.seed);
       b.getAttribute('aRig').setXYZW(k,0,0,0,0);b.getAttribute('aRig2').setXYZW(k,0,0,0,0);
-      if(first.kind==='spark'||first.kind==='smoke')b.setParticleVariant(k,random.count,random.seed);
+      if(isParticle(first.kind))b.setParticleVariant(k,random.count,random.seed);
       if(r.kind==='spark')b.getAttribute('aRig2').setXYZW(k,0,0,l.blend==='add'?1:0,l.particleMotion==='ember'?1:0);
       else if(r.kind==='smoke')b.getAttribute('aRig2').setXYZW(k,l.smokeRise??0,l.smokeRise!==undefined?1:0,0,l.smokeDensity??1);
       else if(isEnergyKind(r.kind))b.getAttribute('aRig').setXYZW(k,l.glow??ENERGY_DEFAULTS.glow,l.shards??ENERGY_DEFAULTS.shards,l.blend==='add'?1:0,isMagicKind(r.kind)?MAGIC_ID[r.kind]:0);

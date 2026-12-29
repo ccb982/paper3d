@@ -1,5 +1,5 @@
 // Runtime adapter only; keep the editor package ABI and checksum unchanged.
-import {vertexShader} from '../../studio-v2/preview/studioShader';
+import {vertexShader} from '../../studio-v4/preview/studioShader';
 // aPowerWarp.z is unused by procedural groups (FTX palette slot otherwise).
 // 0 = authored one-shot, 1..2 = continuous fire with independently fading intensity.
 export const runtimeVertexShader=vertexShader

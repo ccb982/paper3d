@@ -1,0 +1,24 @@
+{
+  "id": "bubbles",
+  "name": "浮光液珠",
+  "kind": "bubbles",
+  "look": {
+    "color": "#6af2ed",
+    "power": 1,
+    "opacity": 1,
+    "warp": 0,
+    "cloud": 0.09,
+    "shape": 0.64,
+    "width": 0.61,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "normal",
+    "liveFtx": true,
+    "fractal": 0.39,
+    "fractalScale": 0.74
+  },
+  "group": "unitgroup-bubbles"
+}

@@ -7,6 +7,8 @@ import { CLOUD_MATERIAL_GLSL } from '../runtime/cloudMaterialGlsl'
 import { SPARK_VERTEX_GLSL, SPARK_FRAGMENT_GLSL } from '../runtime/sparkGlsl'
 import { VOLUME_FIRE_GLSL } from '../runtime/volumeFire'
 import { DAWN_BURST_GLSL } from '../runtime/dawnBurst'
+import { FORM_VERTEX_GLSL, FORM_FRAGMENT_GLSL } from '../runtime/formsGlsl'
+import { CLOUD_GRAIN_COORDS_GLSL } from '../runtime/fractal'
 
 /* ============================================================
  * 特效单体 Shader 契约（所有单体共用这一份源码，只编译一次）
@@ -46,6 +48,7 @@ import { DAWN_BURST_GLSL } from '../runtime/dawnBurst'
  *    uKind=9 magic：按 aRig.w 选择独立弹芯或尾迹，同一射程和时间曲线，width 分别控制晶核大小/尾长。
  *    uKind=10 volume-flame：实时三维密度积分、温度分层和云纹扰动；烟/余烬独立复用。
  *    uKind=11 dawn-burst：闪爆、黑棘、气浪、双弧与余烬在同一次绘制内合成。
+ *    uKind=12..18：电弧、喷流、冰晶、水冠、风道、蜂巢和地裂。19..21 复用粒子池，分别生成崩片、花瓣和液珠。
  *    所有分支必须：颜色可替换、alpha 随起止时间淡入淡出、除手绘贴片外无外部贴图也能成立、
  *    多实例通过 gl_InstanceID + 种子错开，且不读其他单体专属的常量。
  *
@@ -76,7 +79,7 @@ float square(float x){return x*x;}
 mat2 turn(float a) {float c=cos(a),s=sin(a);return mat2(c,s,-s,c);}
 `
 
-export const vertexShader = common + SPARK_VERTEX_GLSL + /* glsl */ `
+export const vertexShader = common + SPARK_VERTEX_GLSL + FORM_VERTEX_GLSL + /* glsl */ `
 uniform bool uFtx;
 attribute vec4 aPose;
 attribute vec4 aColor;
@@ -299,6 +302,8 @@ void main() {
   }else if(uKind==11){
     // The outer envelope is static. The front and debris move inside it.
     q=p*(.6+.65*shape);
+  }else if(uKind>=12){
+    q=formVertex(p,t,shape,w,seed,uFtx?float(gl_InstanceID % uParticles):aRig.w);
   }
   q=mat2(aPose.z,aPose.w,-aPose.w,aPose.z)*q+aPose.xy;
   if(uClock<aTime.x || uClock>=aTime.y) q=aPose.xy;
@@ -362,6 +367,8 @@ ${CLOUD_MATERIAL_GLSL}
 ${SPARK_FRAGMENT_GLSL}
 ${VOLUME_FIRE_GLSL}
 ${DAWN_BURST_GLSL}
+${FORM_FRAGMENT_GLSL}
+${CLOUD_GRAIN_COORDS_GLSL}
 float density(vec2 p){
   if(!uCloud) return .5;
   vec2 pos=fract(p);
@@ -404,14 +411,30 @@ void main(){
     cuv=z*vec2(.30,.40)+.5+vec2(.055*a,-.092*a);
   }
   if(uKind==7 || uKind==10) cuv=uv0*vec2(.32,.54)-vec2(0.,.8*t);
+  // Grain is another view of the existing dynamic cloud, not a second noise field.
+  // Reuse the original sample for both deformation and pigment. Scale changes
+  // coordinates only; every instance still binds the same two cloud buffers.
+  bool cloudGrainEnabled=!uFtx && uKind!=11 && vPhase.w>0.;
+  if(cloudGrainEnabled){
+    vec2 pos=grainCoordinates(uv0,p,t,a);
+    cuv=pos*(.42*exp2(1.7-2.4*vPalette.y))+.5;
+  }
   cuv+=vec2(seed,seed*.47);
   // Stable per-release material variation; smoke already carries its independent instance seed.
   float ghostPhase=TAU*fract(uMaterialSeed+seed*.618034);
   if(uKind!=3)cuv+=vec2(fract(uMaterialSeed*1.618034),fract(uMaterialSeed*2.414214));
   // 云场两端不连续，长距离平移的采样坐标在边缘镜像折回。
   cuv=.999-abs(fract(.5*cuv)*2.-1.)*.998;
-  float n=vStyle.w>0. ? density(cuv) : .5;
+  float n=(vStyle.w>0. || cloudGrainEnabled) ? density(cuv) : .5;
   float noise=(n-.5)*vStyle.w;
+  // Signed pigment and ridge come from the very same density sample.
+  // No cloud available = neutral material, never a procedural-noise fallback.
+  vec2 grain=vec2(0.);
+  if(cloudGrainEnabled && uCloud){
+    float signedDensity=2.*n-1.;
+    grain=vec2(signedDensity,.56-abs(signedDensity))*vPhase.w;
+    noise+=grain.x*.58;
+  }
   // One shared density sample, continuous material response. No extra texture read or pass.
   float material=cloudGrain(n);
   float materialVein=cloudVein(n);
@@ -419,6 +442,11 @@ void main(){
   float ghostDensity=cloudFill(material,materialStrength)*(.84+.24*sin(ghostPhase));
   float alpha=smoothstep(0.,.08,t)*(1.-smoothstep(.49,1.,t));
   vec3 ink=vColor.rgb;
+  if(cloudGrainEnabled && uCloud){
+    ink=mix(ink*ink,ink,sat(1.+grain.x*1.16));
+    ink=mix(ink,vec3(1.),sat(.51*grain.x+.17*grain.y));
+    ink*=max(.35,1.+.61*grain.x);
+  }
   float mask=1.;
   if(uFtx){
     vec2 tc=(vec2(uv0.x,1.-uv0.y)-uBox.xy)/uBox.zw;
@@ -436,6 +464,14 @@ void main(){
       mask=pixel.a;
     }
     ink=mix(ftx,ink*(.25+1.1*dot(ftx,vec3(.299,.587,.114))),vPhase.w);
+  }
+  if(uKind>=12){
+    vec2 local=p;
+    if(uKind==12 || uKind==13 || uKind==15 || uKind==16) local+=grain*vec2(.056,.045);
+    gl_FragColor=formPixel(local,t,a,shape,w,fract(seed+uMaterialSeed),ink,noise);
+    gl_FragColor.rgb*=max(.33,1.+grain.x*.50+grain.y*.24);
+    gl_FragColor.a*=mask*sat(1.+grain.x*.61+grain.y*.25);
+    return;
   }
   if(uKind==11){
     gl_FragColor=dawnBurst(uv0*2.-1.,t,w,fract(seed+uMaterialSeed),ink,mask*vColor.a,noise);

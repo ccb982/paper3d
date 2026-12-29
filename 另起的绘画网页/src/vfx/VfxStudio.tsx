@@ -4,6 +4,7 @@ import { ENERGY_DEFAULTS, KINDS, STORAGE, clamp, duration, factory, findUnit, is
   mergeOutlineOverrides, resolveOutline, starOutline,
   type Group, type Look, type OutlineOverrides, type OutlineParams, type OutlineSpec, type PresetId, type Project, type Track, type Unit, type UnitGroup } from './presets'
 import { parseImportUnits } from './unitImport'
+import { foldFieldVariants } from './legacyField'
 import { openSharedProject, type SharedWriter } from './sharedStore'
 import { PreviewRenderer } from './preview/PreviewRenderer'
 import { STUDIO_CLOUD_BASELINE } from './cloud/StudioCloud'
@@ -17,9 +18,21 @@ import { listTextureSlots } from './texturePool'
 import { shiftTiming, type Timing, type TimingMode } from './timeline'
 import { StageTransform, type PoseDraft } from './StageTransform'
 import { DEFAULT_WARP, WARP_MODES, type WarpMode } from './runtime/warpModes'
+import { isParticle } from './runtime/forms'
+import { FRACTAL_SCALE } from './runtime/fractal'
 import './studio.css'
 
 const icons: Record<PresetId, string> = {
+  arc:'M30 2L15 16L23 16L8 36L28 18L22 18Z M18 20L8 19L4 12 M15 27L26 26L34 31',
+  'shock-jet':'M20 2L25 10L20 16L15 10Z M20 16L27 24L20 34L13 24Z M6 33Q14 25 11 15 M34 33Q26 25 29 15',
+  frost:'M20 2V36 M5 10L35 28 M5 28L35 10 M14 5L20 11L26 5 M14 33L20 27L26 33 M5 17L12 14L11 7 M29 31L28 24L35 21 M5 21L12 24L11 31 M29 7L28 14L35 17',
+  splash:'M3 12Q11 25 13 7Q18 32 26 8Q28 22 37 12L30 29Q20 35 10 29Z M11 26Q20 30 29 26 M4 6L6 8 M21 4V8 M36 5L34 8',
+  helix:'M7 32C38 30 38 21 19 19S2 6 31 4 M29 34C1 33 3 24 17 22S37 8 14 4 M10 29L7 32L11 35',
+  'hex-shell':'M20 2L35 10L35 28L20 36L5 28L5 10Z M20 11L27 15V23L20 27L13 23V15Z M20 2V11 M20 27V36 M5 10L13 15 M35 10L27 15 M5 28L13 23 M35 28L27 23',
+  fault:'M2 25L14 18L8 14L19 16L25 4L24 15L38 10L28 19L36 25L22 21L19 34L16 23Z M3 31L12 26 M28 29L33 34',
+  chips:'M4 21L14 14L24 22L20 34L7 30Z M4 21L16 24L20 34 M16 24L14 14 M21 7L32 3L36 14L26 17Z M21 7L30 10L36 14 M30 10L32 3 M30 26L35 22L38 29Z',
+  petals:'M4 33Q16 30 21 20 M10 30Q3 17 19 13L28 13Q31 29 10 30Z M24 7Q32 2 37 8Q29 13 24 7Z M28 31Q31 24 36 25Q36 31 28 31Z',
+  bubbles:'M23 22A10 10 0 1 1 3 22A10 10 0 1 1 23 22 M7 21Q8 16 13 16 M34 10A6 6 0 1 1 22 10A6 6 0 1 1 34 10 M36 28A3 3 0 1 1 30 28A3 3 0 1 1 36 28',
   'dawn-burst':'M2 19L14 16L7 7L17 13L21 2L23 15L35 9L27 17L39 20L25 23L31 34L21 27L16 37L15 25L5 29L12 22Z M4 13L9 15M30 25L36 28M27 10L30 4',
   ribbon:'M3 28Q8 5 37 7Q16 10 3 28ZM6 30Q22 29 36 13Q30 26 6 30Z M4 21Q9 7 23 5',
   ring:'M2 24C0 16 28 5 37 13S9 34 2 24Z M6 22C5 18 30 8 33 15S9 29 6 22Z M20 6L20 31',
@@ -186,7 +199,7 @@ function loadLayout():LayoutState{
 function initial(){
   try {
     const data=localStorage.getItem(STORAGE)
-    if(data) return {p:upgradeDemo(parseProject(data)),error:''}
+    if(data) return {p:upgradeDemo(foldFieldVariants(parseProject(data))),error:''}
   } catch { return {p:factory(),error:'原工程无法读取，已保留本地副本。可导入工程恢复。'} }
   return {p:factory(),error:''}
 }
@@ -197,6 +210,7 @@ const fields:Record<keyof Look,string>={
   count:'数量',texture:'FTX',stencil:'模板',invert:'反选',tint:'着色比例',blend:'混合',
   palette:'色区替换',liveFtx:'实时合成',residualGain:'残差强度',glow:'辉光',shards:'碎片密度',
   beamLength:'束长',particleMotion:'发射模式',smokeDensity:'烟雾浓度',smokeRise:'烟羽升程',
+  fractal:'共享云纹细节',fractalScale:'云纹尺度',
 }
 type TimingDraft={id:string;timing:Timing;axis:number}
 type TimingDrag={
@@ -1169,7 +1183,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
   }
   async function load(file: File){
     try{
-      const project=parseProject(await file.text())
+      const project=foldFieldVariants(parseProject(await file.text()))
       if(p!==current.current.p)return tell('读取期间工程已修改，保留当前修改，请重新导入')
       edit(project);choose(project.groups[0]);tell('工程已导入，可撤销')
     }
@@ -1237,6 +1251,7 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
       <div className="vs-brand"><b>✧</b> FTX <span>特效工作台</span></div>
       <span className="vs-spacer"/>
       <span className="vs-saved">{saved?(shared?'✓ 已同步至共享特效文件':'✓ 已保存至本机'):'未保存'}</span>
+      {shared&&import.meta.env.DEV&&<button title="逐组查看共享工程中的特效" onClick={()=>window.open('/vfx-forms-check.html','_blank','noopener')}>特效对照</button>}
       <button onClick={()=>undo()} disabled={!history.past.length} title="撤销">↶</button>
       <button onClick={()=>undo(true)} disabled={!history.future.length} title="重做">↷</button>
       <button title="重置预览或恢复默认工程" onClick={()=>resetDialog.current?.showModal()}>重置</button>
@@ -1674,8 +1689,12 @@ export function VfxStudio({onClose}:{onClose:()=>void}){
                   <Slider label="烟雾浓度" min={0} max={3} value={look.smokeDensity??1} on={smokeDensity=>style({smokeDensity})}/>
                   <Slider label="烟羽升程" min={0} max={3} value={look.smokeRise??(.28+.71*look.shape)} on={smokeRise=>style({smokeRise})}/>
                 </>}
-                {(unit.kind==='spark'||unit.kind==='smoke')&&<Slider label="数量" min={1} max={96} step={1} value={look.count} on={count=>style({count})}/>}
+                {isParticle(unit.kind)&&<Slider label="数量" min={1} max={96} step={1} value={look.count} on={count=>style({count})}/>}
                 <Slider label="云调制" value={look.cloud} on={cloud=>style({cloud})}/>
+                {!look.texture&&unit.kind!=='dawn-burst'&&unit.kind!=='sheet'&&<>
+                  <Slider label="共享云纹细节" value={look.fractal??0} on={fractal=>style({fractal})}/>
+                  <Slider label="云纹尺度" value={look.fractalScale??FRACTAL_SCALE} on={fractalScale=>style({fractalScale})}/>
+                </>}
                 {source&&<WarpControls look={look} onMode={chooseWarp} onAmount={warp=>style({warp})}/>}
               </>}
             </div>

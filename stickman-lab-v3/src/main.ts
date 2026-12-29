@@ -175,9 +175,14 @@ async function boot(): Promise<void> {
   (globalThis as { __SQC_MAIN_READY?: unknown }).__SQC_MAIN_READY = { t: performance.now(), reset: true };
   let court: CourtState | null = null;
   let squatRt: SquatRuntime | null = null;
-  let pendingSquat: 'squat' | 'squatdown' | null = null;
+  type SquatReqName = 'squat' | 'squatdown' | 'jump';
+  let pendingSquat: SquatReqName | null = null;
   let pendingSquatBtn: HTMLButtonElement | null = null;
   let pendingSquatReadyT = -1;
+  let pendingJumpAfterCurrent = false;
+  let queuedJumpAt = -1;
+  let activeSquatName: SquatReqName | null = null;
+  let jumpAwaitStand = false;
   const probeOn = __ENV.SQC_BROWSER_PROBE === '1';
   const probeFrames: Array<Record<string, number | string>> = [];
   if (probeOn) {
@@ -557,23 +562,72 @@ async function boot(): Promise<void> {
     });
   }
   const squatButton = buttons.find((b) => b.dataset.act === 'squat') ?? null;
+  const jumpButton = buttons.find((b) => b.dataset.act === 'jump') ?? null;
   const pairBtn = buttons.find((b) => b.dataset.act === 'pairpause');
   if (pairBtn) pairBtn.textContent = `驱动层：${__ENV.SQC_PASSIVE_MODE === '1' ? '被动刚度' : 'pairPD'}`;
   const setActive = (btn?: HTMLButtonElement | null): void => {
     for (const b of buttons) b.classList.toggle('active', b === btn);
   };
+  const originalSqdT = __ENV.SQD_T;
+  let sqdTOverriddenForJump = false;
+  const restoreSqdT = (): void => {
+    if (!sqdTOverriddenForJump) return;
+    sqdTOverriddenForJump = false;
+    if (originalSqdT === undefined) delete __ENV.SQD_T;
+    else __ENV.SQD_T = originalSqdT;
+  };
 
-  const startSquatRequest = (name: 'squat' | 'squatdown', btn: HTMLButtonElement): void => {
+  const startSquatRequest = (name: SquatReqName, btn: HTMLButtonElement): void => {
+    pendingJumpAfterCurrent = false;
+    queuedJumpAt = -1;
+    activeSquatName = name;
+    jumpAwaitStand = false;
     supportCleanReset();
     resetRescueState();
-    __ENV.SQC_AUTO_RISE_ENABLE = name === 'squat' ? '1' : '0';
+    __ENV.SQC_AUTO_RISE_ENABLE = name === 'squat' || name === 'jump' ? '1' : '0';
+    __ENV.SQC_JUMP_MODE = name === 'jump' ? '1' : '0';
+    if (name === 'jump') {
+      sqdTOverriddenForJump = true;
+      __ENV.SQD_T = __ENV.SQC_JUMP_DESCENT_T ?? '1.0';
+    } else restoreSqdT();
     squatRt = new SquatRuntime(sim, control);
     squatRt.start();
     setActive(btn);
   };
+  const finishSquatRequest = (): void => {
+    const wasJump = activeSquatName === 'jump';
+    activeSquatName = null;
+    squatRt = null;
+    restoreSqdT();
+    __ENV.SQC_JUMP_MODE = '0';
+    if (squatButton?.classList.contains('active') || jumpButton?.classList.contains('active')) setActive(null);
+    jumpAwaitStand = wasJump;
+    if (pendingJumpAfterCurrent) {
+      pendingJumpAfterCurrent = false;
+      queuedJumpAt = sim.clock + 0.35;
+    }
+  };
 
   async function act(name: string, btn: HTMLButtonElement): Promise<void> {
-    const isSquatReq = name === 'squat' || name === 'squatdown';
+    if (name === 'jump' && (squatRt || jumpAwaitStand)) {
+      if (squatRt) {
+        pendingJumpAfterCurrent = true;
+        console.log('[JUMP] queued after current action');
+      } else {
+        if (queuedJumpAt < 0) queuedJumpAt = sim.clock + 0.35;
+        console.log('[JUMP] queued after stand handoff');
+      }
+      return;
+    }
+    if (jumpAwaitStand && (name === 'squat' || name === 'squatdown') && !squatRt) {
+      pendingSquat = name;
+      pendingSquatBtn = btn;
+      pendingSquatReadyT = -1;
+      setActive(btn);
+      return;
+    }
+    const isSquatReq = name === 'squat' || name === 'squatdown' || name === 'jump';
+    if (name !== 'jump') { pendingJumpAfterCurrent = false; queuedJumpAt = -1; }
     if (!isSquatReq) { pendingSquat = null; pendingSquatBtn = null; pendingSquatReadyT = -1; }
     if (name !== 'squatdown') squatRt = null;
     if (name !== 'court' && name !== 'writerdbg') court = null;
@@ -581,7 +635,7 @@ async function boot(): Promise<void> {
     if (name !== 'walkapp') appDisturbance.stop();
     if (isSquatReq && (control.walkActive || control.singleLegActive)) {
       if (control.walkActive) control.stopWalk();
-      pendingSquat = name as 'squat' | 'squatdown';
+      pendingSquat = name as SquatReqName;
       pendingSquatBtn = btn;
       pendingSquatReadyT = -1;
       setActive(btn);
@@ -669,6 +723,11 @@ async function boot(): Promise<void> {
       case 'squat': {
         pendingSquat = null; pendingSquatBtn = null; pendingSquatReadyT = -1;
         startSquatRequest('squat', btn);
+        break;
+      }
+      case 'jump': {
+        pendingSquat = null; pendingSquatBtn = null; pendingSquatReadyT = -1;
+        startSquatRequest('jump', btn);
         break;
       }
       case 'g:对折': case 'g:举手': case 'g:叉腰': case 'g:抱胸': case 'g:摸头': case 'g:摸脸':
@@ -1115,6 +1174,21 @@ ${jointDump().join('\n')}`;
     gFrame.__SQC_LAST_FRAME_AT = now;
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
+    if (!squatRt) {
+      const pdCmd = (globalThis as { __SQC_CMD_PD?: { cmd?: string } }).__SQC_CMD_PD?.cmd;
+      const riseStale = !!(globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD
+        || !!(globalThis as { __SQC_JUMP_STATE?: unknown }).__SQC_JUMP_STATE;
+      const normalStand = baseState() === 'stand' && pdCmd === 'stand' && !riseStale;
+      if (jumpAwaitStand && normalStand) jumpAwaitStand = false;
+      if (queuedJumpAt >= 0 && sim.clock >= queuedJumpAt && normalStand) {
+        const busy = control.walkActive || control.singleLegActive;
+        const feetDown = sim.body.footNormalForce('l', sim.dt) > 5 && sim.body.footNormalForce('r', sim.dt) > 5;
+        if (!busy && feetDown && (jumpButton ?? squatButton)) {
+          queuedJumpAt = -1;
+          startSquatRequest('jump', (jumpButton ?? squatButton)!);
+        }
+      }
+    }
     if (pendingSquat && !squatRt) {
       const busy = control.walkActive || control.singleLegActive;
       if (!busy && baseState() === 'stand') {
@@ -1141,10 +1215,7 @@ ${jointDump().join('\n')}`;
         if (squatRt) {
           squatRt.step();
           court = squatRt.court;
-          if (squatRt.finished) {
-            squatRt = null;
-            if (squatButton?.classList.contains('active')) setActive(null);
-          }
+          if (squatRt.finished) finishSquatRequest();
         } else {
           if ((globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE !== 1) {
             supportClean(stepCtx, 'r'); supportClean(stepCtx, 'l');
@@ -1166,10 +1237,7 @@ ${jointDump().join('\n')}`;
         if (squatRt) {
           squatRt.step();
           court = squatRt.court;
-          if (squatRt.finished) {
-            squatRt = null;
-            if (squatButton?.classList.contains('active')) setActive(null);
-          }
+          if (squatRt.finished) finishSquatRequest();
         } else {
           if ((globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE !== 1) {
             supportClean(stepCtx, 'r'); supportClean(stepCtx, 'l');

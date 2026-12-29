@@ -1,0 +1,117 @@
+import './_env-web';
+import './_boot';
+import { World } from '../src/core/world';
+import { ControlModule } from '../src/core/control';
+import { SquatRuntime } from '../src/core/squatRuntime';
+import { resetBaseTable } from '../src/core/servo/baseTable';
+import { resetRescueState } from '../src/core/servo/rescue';
+import { supportCleanReset } from '../src/core/servo/supportClean';
+import { DEFAULT_STAGE2_BASELINE, setStage2Baseline } from '../src/core/servo/stage2Baseline';
+import {
+  DEFAULT_STAGE2_PHASE_VECTOR, stage2PhaseFromVector, setStage2PhaseTable,
+} from '../src/core/servo/stage2PhaseTable';
+import { freezeUpperStep } from '../src/core/servo/rescue';
+
+const g = globalThis as typeof globalThis & {
+  __PROBE_ARGS?: string[];
+  __SQC_WEB_SEED?: number;
+  __PRED_OFF_RT?: boolean;
+  __SQC_STAGE0?: { feet: Array<{ footX: number; footY: number; footZ: number; contact: boolean; fz: number }> };
+  __SQC_BOUNCE_ACTIVE?: unknown;
+  __SQC_BOUNCE_OUT?: unknown;
+  __SQC_RISE_CMD?: { p?: number; done?: number };
+  __SQC_JUMP_STATE?: { phase?: string; p?: number; jumpT?: number };
+  __SQC_JUMP_ACTIVE?: unknown;
+  __SQC_PRE_SQUAT_ALIGN?: { active?: boolean; reason?: string; total?: number };
+  __SQC_CMD_PD?: { cmd?: string };
+};
+const [descArg = '1.0', roundsArg = '3', seedArg = '3009', waitArg = '0.4'] = g.__PROBE_ARGS ?? [];
+const descentT = Number(descArg) || 1.0;
+const rounds = Math.max(1, Number(roundsArg) || 3);
+const seed = Number(seedArg) || 3009;
+const waitAfterFinish = Math.max(0, Number(waitArg) || 0.4);
+g.__SQC_WEB_SEED = seed;
+g.__PRED_OFF_RT = true;
+process.env.V3_AR_MODE ??= 'assist';
+let rng = (seed * 100 + 1) >>> 0;
+Math.random = () => {
+  rng = (rng + 0x6d2b79f5) >>> 0;
+  let t = Math.imul(rng ^ (rng >>> 15), 1 | rng);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+const report = console.log;
+console.log = () => {};
+setStage2Baseline(DEFAULT_STAGE2_BASELINE);
+setStage2PhaseTable(stage2PhaseFromVector(DEFAULT_STAGE2_PHASE_VECTOR));
+resetBaseTable();
+const w = new World();
+const ctl = new ControlModule(w, { postureTone: 8 });
+supportCleanReset();
+resetRescueState();
+ctl.actions.idleEnabled = false;
+const body = w.body;
+const out: Array<Record<string, unknown>> = [];
+
+for (let round = 1; round <= rounds; round++) {
+  const rt = new SquatRuntime(w, ctl);
+  supportCleanReset();
+  resetRescueState();
+  process.env.SQD_T = String(descentT);
+  process.env.SQC_AUTO_RISE_ENABLE = '1';
+  process.env.SQC_JUMP_MODE = '1';
+  rt.start();
+  const preAlign = g.__SQC_PRE_SQUAT_ALIGN ? { active: !!g.__SQC_PRE_SQUAT_ALIGN.active, reason: g.__SQC_PRE_SQUAT_ALIGN.reason ?? null, total: g.__SQC_PRE_SQUAT_ALIGN.total ?? 0 } : null;
+  const rStart = w.clock;
+  let launchT: number | null = null, airT: number | null = null, landT: number | null = null, finT: number | null = null;
+  let liftT: number | null = null, tdT: number | null = null;
+  let prevAny = true, minY = 9, maxY = 0, maxX = 0, maxZ = 0;
+  const events: string[] = [];
+  let finished = false;
+  for (let i = 0; i < Math.round(15 / w.dt); i++) {
+    freezeUpperStep(body as never, ctl.warner.manual as never);
+    const r = rt.step();
+    const t = w.clock - rStart;
+    const com = ctl.sensors.com;
+    minY = Math.min(minY, com[1]!); maxY = Math.max(maxY, com[1]!);
+    maxX = Math.max(maxX, Math.abs(com[0]!)); maxZ = Math.max(maxZ, Math.abs(com[2]!));
+    const js = g.__SQC_JUMP_STATE;
+    if (js?.phase === 'launch' && launchT === null) launchT = t;
+    if (js?.phase === 'air' && airT === null) { airT = t; events.push(`air@${t.toFixed(2)}`); }
+    if (js?.phase === 'land' && landT === null) { landT = t; events.push(`land@${t.toFixed(2)}`); }
+    const feet = g.__SQC_STAGE0?.feet ?? [];
+    const anyC = feet.some((f) => f.contact);
+    if (prevAny && !anyC) { liftT = t; events.push(`liftoff@${t.toFixed(2)}`); }
+    if (!prevAny && anyC) { tdT = t; events.push(`touchdown@${t.toFixed(2)}`); }
+    prevAny = anyC;
+    if (rt.finished) { finished = true; finT = t; events.push(`finished@${t.toFixed(2)}`); break; }
+    if (r.court?.fall != null && r.court.fall >= 0) { events.push(`courtfall@${t.toFixed(2)}:${r.court.reason}`); break; }
+    if (com[1]! < 0.3) { events.push(`low@${t.toFixed(2)}`); break; }
+  }
+  const finishFeet = (g.__SQC_STAGE0?.feet ?? []).map((f) => [+f.footX.toFixed(3), +f.footZ.toFixed(3), Math.round(f.fz), f.contact ? 1 : 0]);
+  const finishCom = [+ctl.sensors.com[0]!.toFixed(3), +ctl.sensors.com[1]!.toFixed(3), +ctl.sensors.com[2]!.toFixed(3)];
+  // let normal standing servo take over and observe
+  const waitS = round < rounds ? waitAfterFinish : Math.max(waitAfterFinish, 5);
+  let standOk = false, postMinY = 9, postMaxX = 0, postMaxZ = 0;
+  let standCom: number[] | null = null, standFeet: unknown = null, standFz: number[] | null = null;
+  for (let i = 0; i < Math.round(waitS / w.dt); i++) {
+    w.advance(1);
+    const c = ctl.sensors.com;
+    postMinY = Math.min(postMinY, c[1]!);
+    postMaxX = Math.max(postMaxX, Math.abs(c[0]!));
+    postMaxZ = Math.max(postMaxZ, Math.abs(c[2]!));
+  }
+  const pdCmd = g.__SQC_CMD_PD?.cmd ?? null;
+  standOk = pdCmd === 'stand' && ctl.sensors.com[1]! > 0.9 && !!(g.__SQC_STAGE0?.feet ?? []).every((f) => f.contact);
+  standCom = [+ctl.sensors.com[0]!.toFixed(3), +ctl.sensors.com[1]!.toFixed(3), +ctl.sensors.com[2]!.toFixed(3)];
+  standFeet = (g.__SQC_STAGE0?.feet ?? []).map((f) => [+f.footX.toFixed(3), +f.footZ.toFixed(3), Math.round(f.fz), f.contact ? 1 : 0]);
+  standFz = (g.__SQC_STAGE0?.feet ?? []).map((f) => Math.round(f.fz));
+  out.push({
+    round, preAlign, launchT: launchT != null ? +launchT.toFixed(2) : null, airT: airT != null ? +airT.toFixed(2) : null,
+    landT: landT != null ? +landT.toFixed(2) : null, liftT: liftT != null ? +liftT.toFixed(2) : null, tdT: tdT != null ? +tdT.toFixed(2) : null,
+    finT: finT != null ? +finT.toFixed(2) : null, finished, minY: +minY.toFixed(3), maxY: +maxY.toFixed(3),
+    maxX: +maxX.toFixed(3), maxZ: +maxZ.toFixed(3), finishCom, finishFeet, events,
+    waitS, standOk, standCom, standFeet, standFz, postMinY: +postMinY.toFixed(3), postMaxX: +postMaxX.toFixed(3), postMaxZ: +postMaxZ.toFixed(3),
+  });
+}
+report(JSON.stringify({ descentT, rounds, seed, waitAfterFinish, clock: +w.clock.toFixed(2), out }, null, 1));

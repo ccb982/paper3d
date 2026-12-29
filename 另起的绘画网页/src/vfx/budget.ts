@@ -1,4 +1,5 @@
 import type { Resolved } from './presets'
+import { formArea, isForm, isParticle } from './runtime/forms.ts'
 import { beamEnvelope, isBeamKind } from './runtime/beam.ts'
 import { magicEnvelope, isMagicKind } from './runtime/magic.ts'
 import { FIRE_STEPS, fireEnvelope } from './runtime/volumeFire.ts'
@@ -33,7 +34,7 @@ export function pixelRatio(width:number, height:number, zoom:number, deviceRatio
     side / (Math.min(width,height) * zoom))
 }
 export function particleCount(r:Resolved, lite:boolean) {
-  if (r.kind !== 'smoke' && r.kind !== 'spark') return 1
+  if (!isParticle(r.kind)) return 1
   return lite ? Math.ceil(r.look.count * (r.kind === 'smoke' ? .4 : .55)) : r.look.count
 }
 export function segments(kind: Resolved['kind'],lite:boolean) {
@@ -84,6 +85,7 @@ const zero = ():Cost => ({rows:0,active:0,calls:0,instances:0,triangles:0,covera
 // 调整顶点公式时必须同步此处。它不代表 GPU 计时或硬件实际执行的片元数。
 function envelope(r:Resolved, count:number) {
   const {shape:s,width:w} = r.look
+  if (isForm(r.kind)) return formArea(r.kind,s,w,count)
   switch(r.kind) {
     case 'sheet': return 4*(.72+.5*s)**2
     case 'flame': return 4*(.39+.47*w)*(.67+.48*s)
@@ -239,7 +241,7 @@ export function planBudget(rows:Resolved[],lite:boolean,resources:Resources):Pla
       area:envelope(row,instances)*scale,maskArea:2*(stencil?.area??0)*scale,
       triangles:row.kind==='outline'?Math.max(1,(row.outline?.outline.length??3)-2):2*instances*segments(row.kind,lite),
       maskTriangles:2*(stencil?.triangles??0),
-      reads:(l.texture?(l.liveFtx?2:1):0)+(l.cloud>0?(lite?1:2)*(row.kind==='smoke'&&!l.texture?2:1):0),
+      reads:(l.texture?(l.liveFtx?2:1):0)+((l.cloud>0||(!l.texture&&(l.fractal??0)>0))?(lite?1:2)*(row.kind==='smoke'&&!l.texture&&l.cloud>0?2:1):0),
       volume:row.kind==='volume-flame'?(lite?FIRE_STEPS.lite:FIRE_STEPS.full):0,
     }
     const last=batches[batches.length-1]

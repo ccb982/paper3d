@@ -2,9 +2,10 @@
 // vertex motion, fragment density, shared cloud textures; no second smoke shader.
 import * as THREE from 'three';
 import {worldVertexShader,worldFragmentShader} from './studioWorldShader';
-import {WARP_MODES,DEFAULT_WARP} from '../../studio-v2/runtime/warpModes';
+import {WARP_MODES,DEFAULT_WARP} from '../../studio-v4/runtime/warpModes';
+import {FRACTAL_SCALE} from '../../studio-v4/runtime/fractal';
 import {builtinSmokeLook} from './catalog';
-import type {Look} from '../../studio-v2/presets';
+import type {Look} from '../../studio-v4/presets';
 import type {StudioCloudFrame} from '../StudioChannel';
 import type {FxFrame} from '../../runtime/FxFrame';
 
@@ -129,8 +130,8 @@ export class StudioSmokeTrail {
       // Color/density overrides are instance data, not a new smoke unit.
       attr('aColor').setXYZW(i,.54,.56,.59,Math.min(1,l.opacity*.58*p.opacity));
       attr('aStyle').setXYZW(i,l.shape,l.width,l.warp,l.cloud);
-      attr('aTime').setXYZW(i,p.born,p.born+p.life,l.tint,p.seed);
-      attr('aPowerWarp').setXYZW(i,l.power,WARP_MODES[l.warpMode??DEFAULT_WARP].id,0,l.residualGain??1);
+      attr('aTime').setXYZW(i,p.born,p.born+p.life,l.fractal??0,p.seed);
+      attr('aPowerWarp').setXYZW(i,l.power,WARP_MODES[l.warpMode??DEFAULT_WARP].id,0,l.fractalScale??FRACTAL_SCALE);
       attr('aRig').setXYZW(i,0,0,0,0);
       attr('aRig2').setXYZW(i,0,0,0,(l.smokeDensity??1)*.65*p.density);
     }

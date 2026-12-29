@@ -1,0 +1,24 @@
+{
+  "id": "splash",
+  "name": "水冠飞溅",
+  "kind": "splash",
+  "look": {
+    "color": "#29baff",
+    "power": 1,
+    "opacity": 1,
+    "warp": 0,
+    "cloud": 0.28,
+    "shape": 0.83,
+    "width": 0.86,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "normal",
+    "liveFtx": true,
+    "fractal": 0.64,
+    "fractalScale": 0.55
+  },
+  "group": "unitgroup-splash"
+}

@@ -1,0 +1,24 @@
+{
+  "id": "helix",
+  "name": "螺旋风道",
+  "kind": "helix",
+  "look": {
+    "color": "#57ebff",
+    "power": 1,
+    "opacity": 1,
+    "warp": 0,
+    "cloud": 0.28,
+    "shape": 0.63,
+    "width": 0.54,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true,
+    "fractal": 0.56,
+    "fractalScale": 0.56
+  },
+  "group": "unitgroup-helix"
+}

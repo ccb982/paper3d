@@ -1,15 +1,18 @@
 // Versioned data catalog. Never accepts a newer renderer ABI or silently drops tracks.
-import catalog from '../../studio-v2/catalog.json';
-import lock from '../../studio-v2/abi-lock.json';
+import catalog from '../../studio-v4/catalog.json';
+import lock from '../../studio-v4/abi-lock.json';
+import grainLegacyLock from '../../studio-v3/abi-lock.json';
+import dawnLock from '../../studio-v2/abi-lock.json';
 import legacyLock from '../../studio-v1/abi-lock.json';
-import { parseProject, resolve, type Resolved } from '../../studio-v2/presets';
-import { planBudget, activeAt, type Plan, type Cost } from '../../studio-v2/budget';
+import {forms,isForm} from '../../studio-v4/runtime/forms';
+import { parseProject, resolve, type Resolved } from '../../studio-v4/presets';
+import { planBudget, activeAt, type Plan, type Cost } from '../../studio-v4/budget';
 import { readZip,fnv1a32 } from '../../../vendor/player/core/bundle';
 import {groupRadius} from './visibility';
 
 export type StudioGroup = { id:string; name:string; rows:Resolved[]; duration:number; radius:number; mobile:Plan; full:Plan };
-export const STUDIO_FEATURES = ['procedural-groups','shared-cloud','instanced-particles','volume-fire','dawn-burst'] as const;
-const supportedKinds = new Set(['ribbon','ring','spark','smoke','decal','flame','volume-flame','beam-emitter','beam-core','beam-flow','beam-impact','magic-core','magic-trail','dawn-burst']);
+export const STUDIO_FEATURES = ['procedural-groups','shared-cloud','instanced-particles','volume-fire','dawn-burst','field-forms','material-fbm','shared-cloud-grain'] as const;
+const supportedKinds = new Set(['ribbon','ring','spark','smoke','decal','flame','volume-flame','beam-emitter','beam-core','beam-flow','beam-impact','magic-core','magic-trail','dawn-burst',...forms]);
 const resources={textureBytes:()=>null,stencilCost:()=>null};
 type ScheduledPlan=Plan&{fxSchedule?:{at:number;cost:Cost}[]};
 function compileSchedule(plan:Plan,rows:Resolved[]){
@@ -30,17 +33,28 @@ export function studioFrameCost(plan:Plan,time:number){
 }
 export function readStudioCatalog(input:unknown):Map<string,StudioGroup> {
   const p=input as typeof catalog;
-  const abi=p?.manifest?.runtimeAbi===legacyLock.runtimeAbi?legacyLock:lock;
+  const abi=[legacyLock,dawnLock,grainLegacyLock,lock].find(a=>a.runtimeAbi===p?.manifest?.runtimeAbi);
   if(!p?.manifest || p.manifest.type!=='studio-vfx' || p.manifest.formatVersion!==1
-      || p.manifest.runtimeAbi!==abi.runtimeAbi || p.manifest.coreHash!==abi.coreHash
+      || !abi || p.manifest.coreHash!==abi.coreHash
       || !Array.isArray(p.manifest.requiredFeatures)
       || (abi===legacyLock&&p.manifest.requiredFeatures.includes('dawn-burst'))
+      || (abi.runtimeAbi<3&&p.manifest.requiredFeatures.some(f=>f==='field-forms'||f==='material-fbm'||f==='shared-cloud-grain'))
+      || (abi!==lock&&p.manifest.requiredFeatures.includes('shared-cloud-grain'))
+      || (abi===lock&&p.manifest.requiredFeatures.includes('material-fbm'))
       || p.manifest.requiredFeatures.some(f=>!(STUDIO_FEATURES as readonly string[]).includes(f)))
     throw new Error('[fx] incompatible studio package');
   if(!/^[a-f0-9]{64}$/.test(p.manifest.revision))throw new Error('[fx] invalid package revision');
   const project=parseProject(JSON.stringify(p.project));
   if(!p.manifest.requiredFeatures.includes('dawn-burst')&&project.units.some(u=>u.kind==='dawn-burst'))
     throw new Error('[fx] undeclared dawn-burst feature');
+  if(!p.manifest.requiredFeatures.includes('field-forms')&&project.units.some(u=>isForm(u.kind)))
+    throw new Error('[fx] undeclared field-forms feature');
+  const grainFeature=abi===lock?'shared-cloud-grain':'material-fbm';
+  if(!p.manifest.requiredFeatures.includes(grainFeature)){
+    const hasGrain=(look:{fractal?:number;fractalScale?:number})=>look.fractal!==undefined||look.fractalScale!==undefined;
+    if(project.units.some(u=>hasGrain(u.look))||project.groups.some(g=>g.tracks.some(t=>hasGrain(t.overrides))))
+      throw new Error('[fx] undeclared '+grainFeature+' feature');
+  }
   if(fnv1a32(new TextEncoder().encode(JSON.stringify(p.project)))!==p.manifest.projectChecksum)
     throw new Error('[fx] studio package checksum mismatch');
   if(JSON.stringify(project.groups.map(g=>g.id))!==JSON.stringify(p.manifest.groupIds))

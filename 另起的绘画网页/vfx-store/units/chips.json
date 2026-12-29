@@ -1,0 +1,24 @@
+{
+  "id": "chips",
+  "name": "棱面崩片",
+  "kind": "chips",
+  "look": {
+    "color": "#ffb66a",
+    "power": 1,
+    "opacity": 1,
+    "warp": 0,
+    "cloud": 0.26,
+    "shape": 0.84,
+    "width": 0.64,
+    "count": 15,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "normal",
+    "liveFtx": true,
+    "fractal": 0.87,
+    "fractalScale": 0.74
+  },
+  "group": "unitgroup-chips"
+}

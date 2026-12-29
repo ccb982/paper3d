@@ -49,6 +49,25 @@ function setup(t){
 }
 const row=(kind,overrides={},placement={})=>resolve(p,track(kind,0,1,{scale:.2,...placement,overrides}))
 
+test('分形杂色沿用实例槽位，轨道间独立，颗粒编号在批内从零重新开始',t=>{
+  const {engine,configure}=setup(t)
+  const a=row('petals',{fractal:0,fractalScale:.25,count:7})
+  const b=row('petals',{fractal:.75,fractalScale:.625,count:7})
+  configure([a,b],false)
+  assert.equal(engine.render(.33,0).calls,1)
+  const {geometry,material}=engine.meshes[0].mesh
+  assert.equal(material.uniforms.uKind.value,20)
+  const {aTime,aPowerWarp,aRig}=geometry.attributes
+  let next=0
+  for(let i=0;i<geometry.instanceCount;i++){
+    if(aTime.getZ(i)===.75&&next===0)next=i
+    assert.equal(aPowerWarp.getW(i),next ? .625 : .25)
+    assert.equal(aRig.getW(i),i-next)
+  }
+  assert.ok(next>0)
+  assert.equal(engine.gl.warmups,1)
+})
+
 test('纯 Shader 换主色只更新 aColor，不创建 FTX、几何或第二次预热',t=>{
   const {engine,configure}=setup(t)
   const a=row('ribbon'),b=row('ribbon',{color:'#4488ff'})

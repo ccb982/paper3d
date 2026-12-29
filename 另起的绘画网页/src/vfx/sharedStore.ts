@@ -1,5 +1,6 @@
 // 共享特效存储的前端访问层：由 Vite 中间件读写项目内 vfx-store/，跨页面网址共用同一份文件。
 import { parseProject, upgradeDemo, type Project } from './presets.ts'
+import { foldFieldVariants } from './legacyField.ts'
 
 export interface SharedFtxFile { name: string; data: Uint8Array }
 
@@ -57,7 +58,7 @@ export async function openSharedProject(): Promise<Session> {
     if (typeof data.revision !== 'string' || !data.revision) return { error: '缺少共享工程版本' }
     if (data.content === null) return { write: writer(data.revision) }
     if (typeof data.content !== 'string') throw new Error('缺少工程内容')
-    const project = upgradeDemo(parseProject(data.content))
+    const project = upgradeDemo(foldFieldVariants(parseProject(data.content)))
     return { project, write: writer(data.revision, JSON.stringify(project)) }
   } catch (err) {
     return { error: '共享工程读取或校验失败 · ' + String(err) }
