@@ -399,7 +399,7 @@ for(let level=0;level<=5;level++){
  for(let grade=0;grade<=5;grade++)for(const recipe of expected[grade]){
    assert.equal(research.craft.inspect(recipe).researchLevel,grade,recipe);
    assert.equal(research.craft.inspect(recipe).locked,grade>level,recipe);
-   assert.equal(research.craft.printPermit(recipe).locked,grade>level,recipe);
+   assert.equal(research.craft.printPermit(recipe).locked,false,recipe);
    assert.equal(research.craft.printPermit(recipe).prohibited,grade>=4,recipe);
  }
 }
@@ -424,6 +424,29 @@ assert.equal(research.craft.printPermit('zuzong').prohibited,true);
 assert.ok(research.craft.printPermit('hair_dryer').limit>0);
 assert.equal(research.craft.printPermit('zuzong').limit,0);
 assert.equal(research.craft.printPermit('cover').limit,0);
+// New run, no research, no repaired relays, no quota: copied reward items
+// are independent of the actual manufacturing progression.
+const earlyPrint=fixture();
+earlyPrint.s.production.utility=0;earlyPrint.s.production.weapon=0;
+earlyPrint.items.addItem('player','wood',12);
+for(const id of ['washing_machine','yusheng_mengmengxiang','monster_cat']){
+ assert.equal(earlyPrint.craft.inspect(id).locked,true);
+ assert.equal(earlyPrint.print.canPrint(id),false); // no template
+ assert.equal(earlyPrint.items.addItem('player',id,1),true);
+ assert.equal(earlyPrint.print.choose(id),true);
+ earlyPrint.print.quantity=1;earlyPrint.print.prices=[{itemId:'wood',unit:1}];
+ assert.equal(earlyPrint.print.pay(),id==='monster_cat'?'reward':'ok');
+ assert.equal(earlyPrint.items.accessibleCount(id),2);
+ assert.equal(earlyPrint.craft.inspect(id).locked,true);
+}
+assert.equal(earlyPrint.s.ship.techTree.length,0);
+assert.equal(earlyPrint.s.production.relays.length,0);
+assert.equal(earlyPrint.s.production.weapon,0);assert.equal(earlyPrint.s.production.utility,0);
+assert.equal(earlyPrint.print.choose('monster_cat'),true);
+earlyPrint.print.quantity=1;earlyPrint.print.prices=[{itemId:'berry',unit:1}];
+assert.equal(earlyPrint.print.breakWheel(),'broken');
+assert.equal(earlyPrint.items.accessibleCount('monster_cat'),3);
+assert.equal(earlyPrint.s.production.weapon,0);
 console.log('PASS L0 defaults / five serial research nodes / L4 and L5 reserved / print parity / legacy migration');
 console.log('PASS ship-tech: progression upgrades, localized support, fixed damage, relay gates, late scaling, save/rollback, crafting/printing, day transitions, legacy saves, 3D modules');
 `;

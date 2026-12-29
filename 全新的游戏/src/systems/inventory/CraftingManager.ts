@@ -69,19 +69,20 @@ export class CraftingManager {
   get weapon(): number { return this.session.production.weapon; }
   get balances(): string { return '武器配额  ' + this.weapon + '　·　功能配额  ' + this.utility; }
 
-  /** 加工与印刷共享成品资格；仅加工按件消耗配额。 */
-  private permit(recipe?: Recipe, id = recipe?.output.itemId ?? '', chargeQuota = true) {
+  /** 加工受研发、节点、配额约束；NPC印刷只检查道具档位与交易资格。 */
+  private permit(recipe?: Recipe, id = recipe?.output.itemId ?? '', mode:'craft'|'print'='craft') {
+    const isCraft=mode==='craft';
     const tech = recipe && recipeTech(recipe.id);
-    const researchLocked = !!tech && !this.session.ship.techTree.includes(tech.id);
-    const requiredRelays=recipe?.minRelays??0;
+    const researchLocked = isCraft && !!tech && !this.session.ship.techTree.includes(tech.id);
+    const requiredRelays=isCraft?(recipe?.minRelays??0):0;
     const relayLocked=this.session.production.relays.length<requiredRelays;
     const locked = researchLocked || relayLocked;
     const weapon = weaponCost(id);
     const key = weapon ? 'weapon' as const : 'utility' as const;
     const label = weapon ? '武器配额' : '功能配额';
     const balance = this.session.production[key];
-    const unit = chargeQuota ? (weapon || recipe?.utilityPerItem || 0) : 0;
-    const prohibited = chargeQuota ? !canManufactureItem(id) : !canPrintManufactureItem(id);
+    const unit = isCraft ? (weapon || recipe?.utilityPerItem || 0) : 0;
+    const prohibited = isCraft ? !canManufactureItem(id) : !canPrintManufactureItem(id);
     const limit = locked || prohibited ? 0 : unit ? Math.floor(balance / unit) : Number.MAX_SAFE_INTEGER;
     return { tech, locked, researchLocked, relayLocked, requiredRelays, prohibited, unit, limit, key, label, balance };
   }
@@ -134,7 +135,7 @@ export class CraftingManager {
   }
 
   printPermit(itemId: string) {
-    return this.permit(this.recipes.find(r => r.output.itemId === itemId), itemId, false);
+    return this.permit(this.recipes.find(r => r.output.itemId === itemId), itemId, 'print');
   }
 
   print(cost: Recipe['inputs'], itemId: string, count: number): boolean {
@@ -147,7 +148,7 @@ export class CraftingManager {
   /** 印刷只支付报价材料，损坏赠送免费；加工沿用三层扣料与配额。 */
   private produce(recipe: Recipe | undefined, cost: Recipe['inputs'], id: string, count: number,
     destination: InventoryLayer | null): boolean {
-    const { unit, limit, key } = this.permit(recipe, id, destination !== null);
+    const { unit, limit, key } = this.permit(recipe, id, destination===null?'print':'craft');
     if (!this.itemManager.getArchetype(id) || RELIC_ITEM_CONFIG[id] ||
         !Number.isSafeInteger(count) || count < 1 || count > limit) return false;
     const ledger = this.session.production;

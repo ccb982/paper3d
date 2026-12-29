@@ -34,8 +34,8 @@ export class PrintingOrder {
   }
   get availableItems() { return PRINT_ITEMS.filter(i=>this.ownedCount(i.id)>0); }
   printLimit(itemId: string) {
-    const { tech, researchLocked, relayLocked, requiredRelays, prohibited, limit } = this.crafting.printPermit(itemId);
-    const label = prohibited ? '仅印刷L0–L3道具' : researchLocked ? '需安装' + tech!.name : relayLocked ? '需修复 ' + requiredRelays + ' 座节点' : '';
+    const { prohibited, limit } = this.crafting.printPermit(itemId);
+    const label = prohibited ? '仅印刷L0–L3道具' : '';
     return { maximum: Math.min(limit, 6), label };
   }
   canPrint(itemId: string): boolean {

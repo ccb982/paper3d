@@ -24,7 +24,7 @@ for(let i=0;i<29;i++)connectRelay(s,'0,'+i,()=>true);
 assert.equal(tech.inspect(SHIP_TECH.find(n=>n.id==='research_l3')).relayLocked,true);
 assert.ok(craft.inspect(id).locked);
 s.ship.techTree.push('research_l3'); // old save or reward must not bypass standalone threshold
-assert.ok(craft.inspect(id).locked);assert.equal(craft.printPermit(id).limit,0);
+assert.ok(craft.inspect(id).locked);assert.ok(craft.printPermit(id).limit>0);assert.equal(craft.print([],id,1),false); // 尚无原件
 s.ship.techTree.pop();
 connectRelay(s,'0,29',()=>true);
 assert.equal(tech.install('research_l3').ok,true);
