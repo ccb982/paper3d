@@ -16,3 +16,31 @@
 .ecology footer {padding:14px 6%;border-top:1px solid #395568}
 .ecology footer button {background:#77e6cc;color:#122532;padding:8px 20px;font-weight:bold}
 @media(max-width:500px){.ecology svg{display:none}.ecology footer span{max-width:40%}}
+/* A small local control panel on phones, not a near-fullscreen desktop dialog.
+ * The instructions are the only scrollable region; close and craft remain visible. */
+@media (orientation:landscape) and (max-height:540px), (orientation:portrait) and (max-width:600px) {
+  .ecology[open] {
+    width:min(470px,76vw);max-height:76vh;max-height:min(300px,76dvh);
+    box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;
+    margin:auto;font-size:12px;line-height:1.4;box-shadow:0 8px 32px #0007
+  }
+  .ecology header,.ecology footer,.ecology .eco-output {flex:none;gap:7px}
+  .ecology header {padding:3px 4%;font-size:15px;min-height:30px}
+  .ecology header small,.ecology footer span {font-size:10px}
+  .ecology header button {width:28px;height:28px;padding:0;font-size:20px;line-height:1}
+  .ecology .eco-output {padding:7px 5%;font-size:11px;gap:5px}
+  .ecology .eco-output>div {flex:1;min-width:0}
+  .ecology .eco-output strong {font-size:25px;line-height:1.13;margin:3px 0}
+  .ecology .eco-output span,.ecology strong small,.ecology h3 span {font-size:10px}
+  .ecology svg {display:block;width:23%;max-width:85px;max-height:65px;flex:none}
+  .ecology section {flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;padding:6px 5% 8px;scrollbar-width:thin;scrollbar-color:#527682 transparent}
+  .ecology h3 {font-size:12px;margin:0 0 5px}
+  .ecology p {font-size:11px;margin:4px 0;line-height:1.4}
+  .ecology footer {padding:5px 5%;min-height:35px}
+  .ecology footer span {max-width:none}
+  .ecology footer button {font-size:11px;padding:5px 11px;min-height:27px;white-space:nowrap}
+}
+@media (orientation:portrait) and (max-width:600px) {
+  .ecology[open] {width:min(350px,86vw);max-height:min(360px,72dvh)}
+  .ecology svg {display:none}
+}

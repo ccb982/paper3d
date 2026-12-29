@@ -25,7 +25,7 @@ export function shipAllySupport(installed:readonly string[]):AllySupport {
   for(const id of new Set(installed)){
     const node=nodes.get(id);if(!node)continue;
     if(node.branch===shipConfig.researchBranch){if('retired' in node&&node.retired)legacy++;else active++;continue;}
-    if(node.branch==='舰体防护')hull++;
+    if(node.branch==='舰体防护'||node.branch==='舰体结构')hull++;
     if(node.branch==='生物培养')legacyBio++;
     apply(node.branch);
   }

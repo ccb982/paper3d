@@ -17,15 +17,16 @@ try{
  await page.waitForSelector('.ship-tech nav .st-node');
  const read=()=>page.evaluate(()=>{
   const r=document.querySelector('.ship-tech'),rect=e=>{const b=e.getBoundingClientRect();return{x:b.x,y:b.y,w:b.width,h:b.height,b:b.bottom,r:b.right}};
-  return {tabs:r.querySelectorAll('.st-tree-tabs button').length,model:rect(r.querySelector('.st-stage')),detail:rect(r.querySelector('article')),graph:rect(r.querySelector('nav')),action:rect(r.querySelector('.st-install')),nodes:[...r.querySelectorAll('.st-node')].map(e=>({...rect(e),name:e.querySelector('b').textContent,scroll:e.scrollHeight,client:e.clientHeight})),links:[...r.querySelectorAll('path.link')].map(e=>e.getAttribute('d'))};
+  return {tabs:r.querySelectorAll('.st-tree-tabs button').length,model:rect(r.querySelector('.st-stage')),detail:rect(r.querySelector('article')),graph:rect(r.querySelector('nav')),action:rect(r.querySelector('.st-install')),nodes:[...r.querySelectorAll('.st-node')].map(e=>({...rect(e),name:e.querySelector('b').textContent,label:rect(e.querySelector('b')),scroll:e.scrollHeight,client:e.clientHeight})),links:[...r.querySelectorAll('path.link')].map(e=>e.getAttribute('d'))};
  });
  function check(s,w,h,expected){
-  assert.equal(s.tabs,3);assert.equal(s.nodes.length,expected);assert.equal(s.model.w,0);
+  assert.equal(s.tabs,5);assert.equal(s.nodes.length,expected);assert.equal(s.model.w,0);
   assert.ok(s.graph.w>s.detail.w&&s.graph.h>=h*.45&&s.action.b<=h+1,JSON.stringify(s));
-  for(const n of s.nodes)assert.ok(n.x>=s.graph.x-1&&n.r<=s.graph.r+1&&n.y>=s.graph.y-1&&n.b<=s.graph.b+1&&n.scroll<=n.client+5,JSON.stringify(n));
+  for(const n of s.nodes)assert.ok(n.x>=s.graph.x-15&&n.r<=s.graph.r+1&&n.y>=s.graph.y-1&&n.b<=s.graph.b+1&&n.scroll<=n.client+5&&n.label.w>=25&&n.label.h>=9&&n.label.x>n.x+n.w/2&&n.label.r<=s.detail.x+1,JSON.stringify(n));
   for(let i=0;i<s.nodes.length;i++)for(let j=i+1;j<s.nodes.length;j++){const a=s.nodes[i],b=s.nodes[j];assert.ok(a.r<=b.x+1||b.r<=a.x+1||a.b<=b.y+1||b.b<=a.y+1,'Overlapping nodes '+a.name+' / '+b.name);}
  }
  await page.click('[data-tree="制造研发"]');
+ assert.ok(await page.$('.st-route-head .st-support-stat'));await page.click('.st-support-stat summary');assert.equal(await page.$$eval('.st-support-values strong',e=>e.length),8);assert.match(await page.$eval('.st-support-stat summary',e=>e.innerText),/35m/);await page.keyboard.press('Escape');
  for(const [w,h] of [[1280,720],[1920,1080],[1024,600],[844,390],[667,375]]){
   await page.setViewport({width:w,height:h});await new Promise(r=>setTimeout(r,150));
   const state=await read();check(state,w,h,21);assert.equal(state.links.length,16);

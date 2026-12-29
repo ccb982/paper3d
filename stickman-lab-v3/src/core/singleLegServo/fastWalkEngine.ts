@@ -968,7 +968,7 @@ export class FastWalkEngine {
       const xiZCap = st.comZ + st.comVZ / wpNow;
       const dcmCapReady = !firstStep || (xiZCap >= zLo + dcmCap && xiZCap <= zHi - dcmCap);
       const arcPrepOk = !arcPrep || arcPrepFallback
-        || Math.hypot(st.comX - sf.footX, st.comZ - sf.footZ) <= Math.max(0.005, envNum('SQC_FAST_TURN_ARC_PREP_COM_R', 0.02));
+        || Math.hypot(st.comX - sf.footX, st.comZ - sf.footZ) <= Math.max(0.005, envNum('SQC_FAST_TURN_ARC_PREP_COM_R', 0.03));
       const prepHold = arcPrep && !arcPrepFallback ? Math.max(0, envNum('SQC_FAST_TURN_ARC_PREP_HOLD', 0.10)) : 0;
       // 微抬挪脚：只要求 COM/DCM 已进入支撑脚、支撑脚已真正承重且速度收敛；
       // 不沿用完整行走首步的 gripOk/DCM 余量门控（宽站距压脚时足底会短时 degraded）。
@@ -1079,7 +1079,12 @@ export class FastWalkEngine {
           // 不要求双支撑里把 COM 100% 收进新脚 CWC；剩余收拢由下一周期 swing 的单支撑参考完成。
           // 弧线换重额外要求 load 时间线跑完且残余速度小：弧线下一摆脚更远，带偏/带速进单支撑会
           // 把 COM 甩出支撑脚（in-place 的步宽短，可容忍早交接）。
-          handoffReady = hand.ready && cycleSafe;
+          // 弧线换重交接增加残余速度门控：COM 速度过大时多留一拍双支撑收速，
+          // 避免高速冲进下一摆单支撑（原地步宽短不需要）。
+          const isArcCycle = this.turnGeom?.opt.mode === 'arc';
+          const arcHandoffSpeed = Math.max(0, envNum('SQC_FAST_TURN_ARC_HANDOFF_SPEED', 0.10));
+          const arcSpeedOk = !isArcCycle || Math.hypot(st.comVX, st.comVZ) <= arcHandoffSpeed;
+          handoffReady = hand.ready && cycleSafe && arcSpeedOk;
           stable = handoffReady;
         } else if (this.turnMode && this.turnGeom?.opt.mode === 'in-place') {
           handoffReady = this.turnCycleCtl.handoff.ready && stanceOk && lostOk && tiltOk && feetOk;

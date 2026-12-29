@@ -312,7 +312,7 @@ assert.equal(vertices(all),total);
 assert.equal(all.children.length,2);
 disposeObject(all);
 // Five grouped trees: preserve each original independent three-stage lane.
-assert.deepEqual(SHIP_TECH_BRANCHES,['舰体防护','航行补给','制造研发']);
+assert.deepEqual(SHIP_TECH_BRANCHES,['舰体结构','舰体防护','仓储扩容','航行补给','制造研发']);
 assert.equal(SHIP_TECH.length,21);
 // A fresh save (even with sufficient materials) must meet the common tier gate.
 // Existing installations are grandfathered; repair counts are never spent.
@@ -340,7 +340,7 @@ for(const node of SHIP_TECH){
 
 for(const branch of SHIP_TECH_BRANCHES){
  const branchNodes=shipTechBranch(branch);
- assert.equal(branchNodes.length,branch==='制造研发'?5:8,branch);
+ assert.equal(branchNodes.length,branch==='制造研发'?5:4,branch);
  const b=fixture(),p0=structuredClone(b.s.player);
  for(let j=0;j<50;j++)connectRelay(b.s,'0,'+j,()=>true);
  for(const n of branchNodes){

@@ -75,6 +75,10 @@ export class ShipTechOverlay {
           <section class="st-route">
             <div class="st-route-head">
               <div class="st-route-heading"><h2 class="st-tree-title"></h2><span class="st-route-count"></span><span class="st-ship"><span></span></span></div>
+              <details class="st-support-stat">
+                <summary aria-label="据点增幅详情"></summary>
+                <div class="st-support-breakdown"></div>
+              </details>
               <button class="st-preview-toggle" type="button">舰体预览 <span aria-hidden="true">↗</span></button>
             </div>
             <div class="st-graph">
@@ -83,7 +87,6 @@ export class ShipTechOverlay {
             </div>
             <div class="st-route-foot">
               <div class="st-legend"><span><i class="done"></i>已研发</span><span><i class="ready"></i>可研发</span><span><i class="locked"></i>未解锁</span></div>
-              <div class="st-support-stat"></div>
             </div>
           </section>
           <div class="st-model" hidden>
@@ -151,7 +154,7 @@ export class ShipTechOverlay {
     const laneCount=SHIP_TECH.filter(n=>n.requires===null).length;
     const maxTier=Math.max(...SHIP_TECH.map(n=>this.tech.inspect(n).tier));
     this.root.style.setProperty('--st-lanes',String(laneCount));
-    const gap=.48,units=laneCount+gap*(SHIP_TECH_BRANCHES.length-1);
+    const gap=.14,units=laneCount+gap*(SHIP_TECH_BRANCHES.length-1);
     const tracks:string[]=[];
     for(const [i,branch] of SHIP_TECH_BRANCHES.entries()){
       if(i)tracks.push(gap+'fr');
@@ -172,14 +175,13 @@ export class ShipTechOverlay {
         const parent=node.requires?centers.get(node.requires):undefined;
         const col=parent?.lane??centers.get(node.id)!.lane;
         const tier=this.tech.inspect(node).tier;
-        const x=(col+gap*sector+.5)*100/units,y=(tier-.5)*100/maxTier;
+        const x=(col+gap*sector+.30)*100/units,y=(tier-.5)*100/maxTier;
         centers.set(node.id,{x,y,lane:col});
         if(parent)links.push(`<path class="link" data-parent="${node.requires}" d="M ${parent.x} ${parent.y} V ${y}"/>`);
         const button=document.createElement('button');button.type='button';
         button.className='st-node';button.dataset.tech=node.id;button.dataset.branch=branch;button.title=node.name;
         button.style.cssText=`left:${x}%;top:${y}%;width:${84/units}%`;
-        const shortName=branch==='制造研发'?node.name.replace('道具研发',''):node.name;
-        button.innerHTML=`<span class="st-node-head">${branch==='制造研发'?'L'+tier:'LV.'+tier}</span><span class="st-node-core">${icon(node.id)}<b class="st-node-name">${shortName}</b></span><span class="st-node-state" aria-hidden="true"></span><small></small>`;
+        button.innerHTML=`<span class="st-node-head">${branch==='制造研发'?'L'+tier:'LV.'+tier}</span><span class="st-node-core">${icon(node.id)}</span><b class="st-node-name">${node.name}</b><span class="st-node-state" aria-hidden="true"></span><small></small>`;
         button.onclick=()=>this.select(node);this.buttons.set(node.id,button);
         nav.append(button);
       }
@@ -198,7 +200,7 @@ export class ShipTechOverlay {
       <div class="st-ledger st-progress"><span>维修节点</span><b>${this.tech.relays}</b></div>`;
     this.root.querySelector('.st-ship span')!.textContent = 'L0 默认解锁';
     this.root.querySelector<HTMLElement>('.st-ship')!.title='L0：墙、古米的蜂蜜糖、霜星的辣味糖、普通糖合成';
-    this.root.querySelector('.st-support-stat')!.textContent = '据点支援 '+this.tech.support.radius+'m · 攻'+Math.round(this.tech.support.bonus*100)+'%';
+    this.updateSupportDisplay();
     for (const n of nodes) {
       const button = this.buttons.get(n.id)!;
       const info = this.tech.inspect(n);
@@ -218,6 +220,17 @@ export class ShipTechOverlay {
     this.currentOnly = state.installed;
     if(this.preview)this.showModel();
     this.showDetails(node, state, result);
+  }
+
+  private updateSupportDisplay():void {
+    const support=this.tech.support, pct=(n:number)=>Math.round(n*100)+'%';
+    const root=this.root.querySelector('.st-support-stat')!;
+    root.querySelector('summary')!.innerHTML=`<span class="st-support-label">${icon('support_link')}据点增幅</span><b>${support.radius}m</b><i></i><b>攻 ${pct(support.bonus)}</b><span class="st-support-arrow">▾</span>`;
+    const values:[string,string][]=[
+      ['支援半径',support.radius+'m'],['攻击继承',pct(support.bonus)],['生命继承',pct(support.health)],['防御 / 减伤 / 格挡继承',pct(support.defense)],
+      ['攻速继承',pct(support.tempo)],['回血继承',pct(support.recovery)],['暴击继承',pct(support.critical)],['闪避继承',pct(support.avoidance)]
+    ];
+    root.querySelector('.st-support-breakdown')!.innerHTML=`<div class="st-support-breakdown-head">舰船 / 修复节点</div><div class="st-support-values">${values.map(([name,value])=>`<div><span>${name}</span><strong>${value}</strong></div>`).join('')}</div><p>继承玩家当前属性，重叠范围不重复叠加。</p>`;
   }
 
   private showModel(): void {
@@ -309,9 +322,9 @@ export class ShipTechOverlay {
   render(renderer: THREE.WebGLRenderer): void { this.preview?.render(renderer); }
   private key = (e: KeyboardEvent) => {
     e.stopPropagation();
-    if (e.key === 'Escape') { e.preventDefault(); if(this.preview)this.togglePreview(false);else this.hide(); }
+    if (e.key === 'Escape') { e.preventDefault(); const support=this.root.querySelector<HTMLDetailsElement>('.st-support-stat'); if(support?.open){support.open=false;return;} if(this.preview)this.togglePreview(false);else this.hide(); }
     if (e.key === 'Tab') {
-      const enabled = [...this.root.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')].filter(b=>b.getClientRects().length);
+      const enabled = [...this.root.querySelectorAll<HTMLElement>('button:not(:disabled),summary')].filter(b=>b.getClientRects().length);
       const first = enabled[0], last = enabled[enabled.length - 1];
       if (document.activeElement === (e.shiftKey ? first : last)) {
         e.preventDefault();

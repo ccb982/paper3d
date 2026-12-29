@@ -15,7 +15,7 @@ body:has(> .ship-tech, > #crafting-overlay[data-open]) #performance-hud {visibil
 .ship-tech button {font:inherit;color:inherit;cursor:pointer;padding:0;border:0;background:none}
 .ship-tech button:disabled {cursor:default}
 .ship-tech button:focus-visible {outline:2px solid var(--gold);outline-offset:3px}
-.ship-tech header {display:flex;align-items:center;gap:clamp(11px,2vw,32px);padding:0 clamp(14px,2vw,36px);background:#111619;color:#fff;border-bottom:1px solid #333c40}
+.ship-tech header {position:relative;z-index:3;display:flex;align-items:center;gap:clamp(11px,2vw,32px);padding:0 clamp(14px,2vw,36px);background:#111619;color:#fff;border-bottom:1px solid #333c40}
 .ship-tech header h1 {font-size:clamp(20px,1.8vw,30px);font-weight:750;letter-spacing:1.5px;white-space:nowrap;margin:0}
 .ship-tech .st-counts {display:flex;align-items:center;gap:clamp(15px,2.4vw,40px);margin-left:auto;min-width:0}
 .ship-tech .st-ledger {display:flex;align-items:baseline;gap:10px;white-space:nowrap}
@@ -25,7 +25,7 @@ body:has(> .ship-tech, > #crafting-overlay[data-open]) #performance-hud {visibil
 .ship-tech main {display:grid;grid-template-columns:minmax(0,1fr) clamp(300px,26vw,450px);grid-template-rows:minmax(0,1fr);min-height:0;min-width:0}
 .ship-tech .st-left {grid-column:1;grid-row:1;position:relative;min-width:0;min-height:0}
 .ship-tech .st-route {position:absolute;inset:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;padding:clamp(17px,2.5vw,42px);overflow:hidden;background:radial-gradient(ellipse at 48% 38%,#29343b 0,#1a2328 43%,#11171b 78%);min-width:0;min-height:0}
-.ship-tech .st-route-head {display:flex;justify-content:space-between;align-items:center;gap:12px}
+.ship-tech .st-route-head {position:relative;z-index:2;display:flex;justify-content:space-between;align-items:center;gap:12px}
 .ship-tech .st-route-heading {display:flex;align-items:baseline;gap:12px;min-width:0}
 .ship-tech .st-tree-title {font-size:clamp(23px,2vw,35px);font-weight:750;letter-spacing:1.7px;line-height:1.2;margin:0;white-space:nowrap}
 .ship-tech .st-route-count {font:600 14px "Bahnschrift",sans-serif;color:#aab5b7;white-space:nowrap}
@@ -38,10 +38,12 @@ body:has(> .ship-tech, > #crafting-overlay[data-open]) #performance-hud {visibil
 .ship-tech .st-tree-tabs button {--sector:#aebdc7;position:relative;display:flex;justify-content:center;align-items:center;gap:7px;min-width:0;padding:0 4px;white-space:nowrap;color:#d9e2e4}
 .ship-tech .st-tree-tabs button::after {content:"";position:absolute;left:12%;right:12%;bottom:5px;height:1px;background:linear-gradient(90deg,transparent,var(--sector),transparent);opacity:.58}
 .ship-tech .st-tree-tabs button b {font-size:clamp(13px,1.25vw,20px);font-weight:700;letter-spacing:1px}
-.ship-tech .st-tree-tabs button .st-icon {width:19px;color:var(--sector)}
+.ship-tech .st-tree-tabs button .st-icon {width:17px;color:var(--sector)}
 .ship-tech .st-tab-progress {font:600 12px "Bahnschrift",sans-serif;color:#8f9da2}
 .ship-tech .st-tree-tabs button[aria-pressed=true] {color:#fff}
 .ship-tech .st-tree-tabs button[aria-pressed=true]::after {opacity:1;height:2px}
+.ship-tech .st-tree-tabs [data-tree="舰体结构"],.ship-tech nav .st-node[data-branch="舰体结构"] {--sector:#b7ccd5}
+.ship-tech .st-tree-tabs [data-tree="仓储扩容"],.ship-tech nav .st-node[data-branch="仓储扩容"] {--sector:#a2b8a9}
 .ship-tech .st-tree-tabs [data-tree="舰体防护"],.ship-tech nav .st-node[data-branch="舰体防护"] {--sector:#adc1d4}
 .ship-tech .st-tree-tabs [data-tree="航行补给"],.ship-tech nav .st-node[data-branch="航行补给"] {--sector:#8dbdb9}
 .ship-tech .st-tree-tabs [data-tree="制造研发"],.ship-tech nav .st-node[data-branch="制造研发"] {--sector:#d4b982}
@@ -52,9 +54,13 @@ body:has(> .ship-tech, > #crafting-overlay[data-open]) #performance-hud {visibil
 .ship-tech nav path.link.on {stroke:#d0d7d7;stroke-width:2.3}
 .ship-tech .st-level-axis {position:absolute;top:0;bottom:0;left:clamp(-47px,-3.3vw,-24px);width:22px;pointer-events:none;color:#74858c}
 .ship-tech .st-level-axis span {position:absolute;transform:translateY(-50%);font:600 13px "Bahnschrift",monospace;letter-spacing:1px}
-.ship-tech nav .st-node {--sector:#aebdc7;position:absolute;transform:translate(-50%,-50%);display:grid;grid-template: minmax(0,1fr) / minmax(0,1fr);place-items:center;min-width:0;max-width:104px;height:clamp(62px,10.9vh,110px);color:#7f929a}
+.ship-tech nav .st-node {--sector:#aebdc7;position:absolute;transform:translate(-50%,-50%);display:grid;grid-template: minmax(0,1fr) / minmax(0,1fr);place-items:center;min-width:0;max-width:104px;--node-height:clamp(62px,10.9vh,110px);height:var(--node-height);color:#7f929a}
 .ship-tech .st-node-head,.ship-tech .st-node small {display:none}
-.ship-tech .st-node-name {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* Secondary name label, anchored to the right of the icon rather than the line. */
+.ship-tech .st-node-name {position:absolute;left:calc(50% + var(--node-height) * .41 + 5px);top:50%;transform:translateY(-50%);width:clamp(53px,6.25vw,100px);font-size:clamp(11px,1vw,15px);font-weight:650;line-height:1.25;text-align:left;color:#9eafb5;overflow-wrap:anywhere}
+.ship-tech .st-node.ready .st-node-name {color:#d8e4e7}
+.ship-tech .st-node.done .st-node-name {color:#eef5f3}
+.ship-tech .st-node[aria-pressed=true] .st-node-name {color:var(--gold)}
 .ship-tech .st-node-core {position:relative;display:grid;place-items:center;height:86%;max-width:94%;aspect-ratio:1/1.06;color:inherit;filter:drop-shadow(0 2px 2px #0005)}
 .ship-tech .st-node-core::before,.ship-tech .st-node-core::after {content:"";position:absolute;clip-path:var(--hex);pointer-events:none}
 .ship-tech .st-node-core::before {inset:0;background:#617078}
@@ -83,7 +89,23 @@ body:has(> .ship-tech, > #crafting-overlay[data-open]) #performance-hud {visibil
 .ship-tech .st-legend i {width:12px;height:13px;clip-path:var(--hex);background:#52636b}
 .ship-tech .st-legend i.done {background:#cedbdb}
 .ship-tech .st-legend i.ready {background:var(--gold)}
-.ship-tech .st-support-stat {font-weight:650;color:#a8b4b7}
+.ship-tech .st-support-stat {position:relative;margin-left:auto;margin-right:0;min-width:0;color:#f2d58c;flex:none}
+.ship-tech .st-support-stat summary {display:flex;align-items:center;gap:10px;list-style:none;cursor:pointer;padding:6px 12px;background:linear-gradient(105deg,#322f25,#1c292c);border:1px solid #9b8249;border-radius:3px;white-space:nowrap}
+.ship-tech .st-support-stat summary::-webkit-details-marker {display:none}
+.ship-tech .st-support-label {display:flex;align-items:center;gap:5px;font-size:12px;font-weight:750;color:#e7c977}
+.ship-tech .st-support-label .st-icon {width:19px}
+.ship-tech .st-support-stat summary b {font:700 clamp(16px,1.45vw,23px)/1 "Bahnschrift","Microsoft YaHei",sans-serif;color:#fff5d8}
+.ship-tech .st-support-stat summary i {height:15px;width:1px;background:#82734b}
+.ship-tech .st-support-arrow {font-size:12px;color:#d8bb6c}
+.ship-tech .st-support-stat[open] summary {border-color:#eed07b}
+.ship-tech .st-support-breakdown {position:absolute;top:calc(100% + 7px);right:0;width:clamp(276px,29vw,420px);padding:14px 17px;background:#181f23;border:1px solid #9b8249;box-shadow:0 6px 16px #0009;z-index:5}
+.ship-tech .st-support-breakdown-head {font-size:15px;font-weight:750;color:#f0d58a;border-bottom:1px solid #505244;padding-bottom:7px;margin-bottom:8px}
+.ship-tech .st-support-values {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 13px}
+.ship-tech .st-support-values div {display:flex;flex-direction:column;gap:2px}
+.ship-tech .st-support-values span {font-size:12px;color:#abb9bd}
+.ship-tech .st-support-values strong {font:700 20px "Bahnschrift",sans-serif;color:#f6efdb}
+.ship-tech .st-support-breakdown p {margin:10px 0 0;color:#a6b4b9;font-size:11px}
+
 /* 3D preview uses the existing renderer, only when requested. */
 .ship-tech .st-model {position:absolute;inset:0;border:4px solid #151b1f;color:#f5f7f7;overflow:hidden}
 .ship-tech .st-stage {position:absolute;inset:0 0 60px;touch-action:none;cursor:grab}
@@ -146,14 +168,26 @@ body:has(> .ship-tech, > #crafting-overlay[data-open]) #performance-hud {visibil
  .ship-tech .st-heading {margin:8px 0 14px}
  .ship-tech .st-route-foot {gap:8px;font-size:10px}
  .ship-tech .st-legend {gap:8px}
- .ship-tech .st-tree-tabs button {gap:4px}
+ .ship-tech .st-tree-tabs button {gap:3px;flex-direction:column}
+ .ship-tech .st-tree-tabs button .st-icon {display:none}
  .ship-tech .st-tree-tabs button b {font-size:13px}
 }
 @media(max-height:520px) and (orientation:landscape){
  .ship-tech {grid-template-rows:39px minmax(0,1fr);font-size:12px}
  .ship-tech header {gap:8px;padding:0 8px}
  .ship-tech header h1 {font-size:17px;letter-spacing:0}
- .ship-tech .st-counts {gap:12px}
+ .ship-tech .st-counts {gap:8px}
+ .ship-tech .st-support-stat summary {gap:5px;padding:4px 6px}
+ .ship-tech .st-support-label {font-size:10px;gap:3px}
+ .ship-tech .st-support-label .st-icon {width:13px}
+ .ship-tech .st-support-stat summary b {font-size:14px}
+ .ship-tech .st-support-stat summary i {height:11px}
+ .ship-tech .st-support-arrow {font-size:10px}
+ .ship-tech .st-support-breakdown {padding:9px 11px;width:270px}
+ .ship-tech .st-support-values {gap:5px 9px}
+ .ship-tech .st-support-values span {font-size:10px}
+ .ship-tech .st-support-values strong {font-size:16px}
+
  .ship-tech .st-ledger {gap:4px}
  .ship-tech .st-ledger span {font-size:10px}
  .ship-tech .st-ledger b {font-size:17px}
@@ -167,13 +201,14 @@ body:has(> .ship-tech, > #crafting-overlay[data-open]) #performance-hud {visibil
  .ship-tech .st-preview-toggle span {font-size:12px}
  .ship-tech .st-graph {grid-template-rows:32px minmax(0,1fr);margin:4px 0}
  .ship-tech .st-tree-tabs, .ship-tech nav {margin:0 5px 0 23px}
- .ship-tech .st-tree-tabs button {gap:3px;padding:0 2px}
- .ship-tech .st-tree-tabs button b {font-size:11px;letter-spacing:0}
- .ship-tech .st-tree-tabs .st-icon {width:13px}
- .ship-tech .st-tab-progress {font-size:9px}
+ .ship-tech .st-tree-tabs button {gap:1px;padding:0 2px;flex-direction:column}
+ .ship-tech .st-tree-tabs button b {font-size:11px;letter-spacing:0;line-height:1.1}
+ .ship-tech .st-tree-tabs .st-icon {display:none}
+ .ship-tech .st-tab-progress {font-size:9px;line-height:1}
  .ship-tech .st-level-axis {left:-21px}
  .ship-tech .st-level-axis span {font-size:10px}
- .ship-tech nav .st-node {height:clamp(34px,10.9vh,45px);max-width:59px}
+ .ship-tech nav .st-node {--node-height:clamp(34px,10.9vh,45px);height:var(--node-height);max-width:59px}
+ .ship-tech .st-node-name {left:calc(50% + var(--node-height) * .41 + 3px);width:clamp(33px,5.6vw,55px);font-size:10px;line-height:1.16}
  .ship-tech .st-node-state {width:12px;height:12px;font-size:9px}
  .ship-tech .st-node-core::after {inset:1.5px}
  .ship-tech .st-node[aria-pressed=true] .st-node-core::after {inset:2px}
@@ -218,6 +253,10 @@ body:has(> .ship-tech, > #crafting-overlay[data-open]) #performance-hud {visibil
  .ship-tech main {grid-template-columns:1fr;grid-template-rows:345px auto;overflow-y:auto}
  .ship-tech article {grid-column:1;grid-row:2;border-left:0;border-top:1px solid #3b484e;min-height:260px}
  .ship-tech header {padding:0 6px;gap:6px}
+ .ship-tech .st-support-stat summary {padding:3px 6px;gap:5px}
+ .ship-tech .st-support-stat summary b {font-size:13px}
+ .ship-tech .st-support-label {font-size:10px}
+ .ship-tech .st-support-label .st-icon {display:none}
  .ship-tech header h1 {font-size:15px}
  .ship-tech .st-counts {gap:5px}
  .ship-tech .st-ledger {flex-direction:column;gap:1px}
@@ -227,14 +266,33 @@ body:has(> .ship-tech, > #crafting-overlay[data-open]) #performance-hud {visibil
  .ship-tech .st-tree-title {font-size:18px}
  .ship-tech .st-graph {grid-template-rows:32px minmax(0,1fr);margin:4px 0}
  .ship-tech .st-tree-tabs,.ship-tech nav {margin:0 3px 0 20px}
- .ship-tech .st-tree-tabs button {gap:3px;padding:0 2px}
+ .ship-tech .st-tree-tabs button {gap:1px;padding:0 2px;flex-direction:column}
  .ship-tech .st-tree-tabs button b {font-size:10px;letter-spacing:0}
  .ship-tech .st-tree-tabs .st-icon {display:none}
- .ship-tech .st-tab-progress {font-size:9px}
+ .ship-tech .st-tab-progress {font-size:9px;line-height:1}
  .ship-tech .st-level-axis {left:-18px}
  .ship-tech .st-level-axis span {font-size:9px}
- .ship-tech nav .st-node {height:39px;max-width:60px}
+ .ship-tech nav .st-node {--node-height:39px;height:var(--node-height);max-width:60px}
+ .ship-tech .st-node-name {left:calc(50% + var(--node-height) * .41 + 2px);width:29px;font-size:9px;line-height:1.12}
  .ship-tech .st-node-state {width:12px;height:12px;font-size:9px}
  .ship-tech .st-route-foot {font-size:9px}
  .ship-tech .st-info {overflow:visible}
+}
+@media(max-width:740px){
+ .ship-tech .st-route-head {gap:6px}
+ .ship-tech .st-route-heading {gap:5px}
+ .ship-tech .st-ship {display:none}
+ .ship-tech .st-support-stat summary {gap:4px;padding:4px 5px}
+ .ship-tech .st-support-label .st-icon {display:none}
+ .ship-tech .st-support-stat summary b {font-size:13px}
+ .ship-tech .st-preview-toggle {gap:3px}
+}
+@media(max-width:700px) and (orientation:portrait){
+ .ship-tech .st-route-head {flex-wrap:wrap}
+ .ship-tech .st-route-heading {flex:1}
+ .ship-tech .st-preview-toggle {font-size:10px!important}
+ .ship-tech .st-support-breakdown {right:0;width:min(280px,78vw)}
+}
+@media(max-width:740px) and (orientation:landscape){
+ .ship-tech .st-node-name {font-size:9px;width:clamp(29px,5.3vw,39px)}
 }

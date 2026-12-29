@@ -27,7 +27,7 @@ try{
  await install('tanks');await choose('tanks2');
  assert.match((await read()).text,/0\s*\/\s*10/);assert.ok((await read()).disabled);
  await page.click('[data-tree="制造研发"]');
- let v=await read();assert.match(v.header,/武器配额/);assert.equal(v.nodes,21);assert.equal(v.trees,3);
+ let v=await read();assert.match(v.header,/武器配额/);assert.equal(v.nodes,21);assert.equal(v.trees,5);
  assert.match(await page.$eval('.st-ship',e=>e.innerText),/L0 默认解锁/);
  await install('research_l1');
  await choose('research_l2');v=await read();assert.ok(v.disabled);assert.match(v.text,/维修配额节点/);
