@@ -29,7 +29,7 @@ s.ship.techTree.pop();
 connectRelay(s,'0,29',()=>true);
 assert.equal(tech.install('research_l3').ok,true);
 s.production.weapon=4;
-assert.equal(craft.inspect(id).locked,false);
+assert.equal(craft.inspect(id).locked,false);assert.ok(craft.printPermit(id).limit>0);
 assert.equal(craft.craft(id,'ship','player',4),true);assert.equal(s.production.weapon,0);
 const slot=items.getItems('player').find(i=>i.itemId===id);
 const drink=()=>items.useItem('player',slot.row,slot.col);

@@ -351,11 +351,13 @@ export class SquatRuntime {
       this.preTimer += w.dt;
       if (!ctl.walkActive && this.preTimer > 0.08) {
         dbg.result = g.__SQC_WALK_RESULT ?? null;
+        if (ctl.singleLegActive) ctl.cancelSingleLeg();
         this.prePhase = 'settle';
         this.preTimer = 0;
       } else if (this.preTimer > 25) {
         dbg.timeout = 'walk';
         ctl.stopWalk();
+        if (ctl.singleLegActive) ctl.cancelSingleLeg();
         this.prePhase = 'settle';
         this.preTimer = 0;
       }

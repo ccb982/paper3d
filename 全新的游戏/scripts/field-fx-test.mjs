@@ -103,15 +103,15 @@ const lanes=['player','arrow','fireball','turret'].map((id,i)=>({
 }));
 const dir={dirX:1,dirY:0,dirZ:0};
 for(const {id,b,gun} of lanes){
-  expect('fire-'+id,()=>gun.fired(b,dir));
+  expect(id==='player'?null:'fire-'+id,()=>gun.fired(b,dir));
   b.position.x=.6;
 }
 tick();
 const trail=scene.children.find(o=>o.name==='BallisticTrails'&&o.visible);
 assert.ok(trail);
-assert.equal(trail.geometry.instanceCount,4);
+assert.equal(trail.geometry.instanceCount,3);
 const tint=trail.geometry.getAttribute('aTint');
-assert.equal(new Set(lanes.map((_,i)=>Array.from(tint.array.slice(i*3,i*3+3)).join())).size,4);
+assert.equal(new Set(lanes.slice(1).map((_,i)=>Array.from(tint.array.slice(i*3,i*3+3)).join())).size,3);
 for(const {id,b,gun} of lanes){
   expect('hit-'+id,()=>assert.ok(gun.hit(b,b.position,id!=='player')));
   expect(null,()=>assert.ok(gun.hit(b,b.position)));
@@ -119,15 +119,15 @@ for(const {id,b,gun} of lanes){
 }
 tick();
 const vel=trail.geometry.getAttribute('aVelocity');
-for(let i=0;i<4;i++)assert.ok(Math.abs(vel.getX(i)+.22)<1e-5,'tail crosses a bounce');
+for(let i=0;i<3;i++)assert.ok(Math.abs(vel.getX(i)+.22)<1e-5,'tail crosses a bounce');
 for(const {gun,b} of lanes)gun.recycle(b);
 tick();
 assert.equal(trail.geometry.instanceCount,0);
 assert.equal(trail.visible,false);
 const {gun,b}=lanes[0];
-b.position.x=-2;gun.fired(b,dir);
-tick();
-assert.equal(trail.geometry.instanceCount,0,'stale previous tail');
+b.position.x=-2;expect(null,()=>gun.fired(b,dir));
+b.position.x=1;tick();
+assert.equal(trail.geometry.instanceCount,0,'player bullet is texture only even after flight');
 expect('hit-player',()=>assert.ok(gun.hit(b,b.position)));
 // A ground contact cannot consume the first direct-hit burst, including in the same tick.
 const firstImpact=()=>{

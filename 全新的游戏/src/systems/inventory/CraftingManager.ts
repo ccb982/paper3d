@@ -28,6 +28,12 @@ export interface Recipe {
 const recipes = craftingRecipes.recipes as Recipe[];
 const prohibitedManufacture = new Set<string>(craftingRecipes.nonManufacturable);
 export function canManufactureItem(id:string):boolean {return !prohibitedManufacture.has(id);}
+export const PRINT_MAX_LEVEL=3;
+/** 必须有明确的研发档位，未分级的奖励物不能自动当作L0复制。 */
+export function canPrintManufactureItem(id:string):boolean {
+  const recipe=recipes.find(r=>r.output.itemId===id);
+  return !!recipe&&canManufactureItem(id)&&recipeResearchLevel(recipe.id)<=PRINT_MAX_LEVEL;
+}
 
 export class CraftingManager {
   private readonly recipes = recipes;
@@ -63,8 +69,8 @@ export class CraftingManager {
   get weapon(): number { return this.session.production.weapon; }
   get balances(): string { return '武器配额  ' + this.weapon + '　·　功能配额  ' + this.utility; }
 
-  /** 加工与印刷共享成品资格。配额按件扣除，包含多产出和整批加工。 */
-  private permit(recipe?: Recipe, id = recipe?.output.itemId ?? '') {
+  /** 加工与印刷共享成品资格；仅加工按件消耗配额。 */
+  private permit(recipe?: Recipe, id = recipe?.output.itemId ?? '', chargeQuota = true) {
     const tech = recipe && recipeTech(recipe.id);
     const researchLocked = !!tech && !this.session.ship.techTree.includes(tech.id);
     const requiredRelays=recipe?.minRelays??0;
@@ -74,8 +80,8 @@ export class CraftingManager {
     const key = weapon ? 'weapon' as const : 'utility' as const;
     const label = weapon ? '武器配额' : '功能配额';
     const balance = this.session.production[key];
-    const unit = weapon || recipe?.utilityPerItem || 0;
-    const prohibited = !canManufactureItem(id);
+    const unit = chargeQuota ? (weapon || recipe?.utilityPerItem || 0) : 0;
+    const prohibited = chargeQuota ? !canManufactureItem(id) : !canPrintManufactureItem(id);
     const limit = locked || prohibited ? 0 : unit ? Math.floor(balance / unit) : Number.MAX_SAFE_INTEGER;
     return { tech, locked, researchLocked, relayLocked, requiredRelays, prohibited, unit, limit, key, label, balance };
   }
@@ -128,7 +134,7 @@ export class CraftingManager {
   }
 
   printPermit(itemId: string) {
-    return this.permit(this.recipes.find(r => r.output.itemId === itemId), itemId);
+    return this.permit(this.recipes.find(r => r.output.itemId === itemId), itemId, false);
   }
 
   print(cost: Recipe['inputs'], itemId: string, count: number): boolean {
@@ -138,10 +144,10 @@ export class CraftingManager {
     return this.produce(recipe, cost, itemId, count, null);
   }
 
-  /** 印刷沿用原来的 NPC 入库与报价，损坏赠送只免材料。加工沿用三层扣料。 */
+  /** 印刷只支付报价材料，损坏赠送免费；加工沿用三层扣料与配额。 */
   private produce(recipe: Recipe | undefined, cost: Recipe['inputs'], id: string, count: number,
     destination: InventoryLayer | null): boolean {
-    const { unit, limit, key } = this.permit(recipe, id);
+    const { unit, limit, key } = this.permit(recipe, id, destination !== null);
     if (!this.itemManager.getArchetype(id) || RELIC_ITEM_CONFIG[id] ||
         !Number.isSafeInteger(count) || count < 1 || count > limit) return false;
     const ledger = this.session.production;
@@ -149,6 +155,7 @@ export class CraftingManager {
       const added = destination ? this.itemManager.addItem(destination, id, count)
         : this.itemManager.grantItem(id, count, 'npc').ok;
       if (!added) return null;
+      if(destination===null)return !this.save||this.save(this.session)?true:null;
       const next = { ...ledger, [key]: ledger[key] - unit * count };
       if (this.save && !this.save({ ...this.session, production: next })) return null;
       ledger[key] = next[key];

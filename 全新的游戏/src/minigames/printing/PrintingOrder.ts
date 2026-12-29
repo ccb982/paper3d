@@ -2,12 +2,12 @@
 import type { GameSession } from '../../core/Session';
 import { SaveSystem } from '../../core/SaveSystem';
 import type { ItemManager } from '../../systems/inventory/ItemManager';
-import { CraftingManager, canManufactureItem } from '../../systems/inventory/CraftingManager';
+import { CraftingManager, canPrintManufactureItem } from '../../systems/inventory/CraftingManager';
 import type { DialogueGrant } from '../../systems/dialogue/DialogueSystem';
 import items from '../../config/items.json';
 import { RELIC_ITEM_CONFIG } from '../../config/relics';
 
-const PRINT_ITEMS = items.items.filter(x => x.type !== 'material' && !RELIC_ITEM_CONFIG[x.id] && canManufactureItem(x.id));
+const PRINT_ITEMS = items.items.filter(x => x.type !== 'material' && !RELIC_ITEM_CONFIG[x.id] && canPrintManufactureItem(x.id));
 export const PAYMENT_MATERIALS = items.items.filter(x => x.type === 'material').map(x => x.id);
 export const PRINT_RELIC = 'ama10_hair';
 export type PrintingOutcome = 'paid'|'broken'|'leave'|'cancel'|'full';
@@ -34,8 +34,8 @@ export class PrintingOrder {
   }
   get availableItems() { return PRINT_ITEMS.filter(i=>this.ownedCount(i.id)>0); }
   printLimit(itemId: string) {
-    const { tech, locked, prohibited, limit, unit, balance, label: quota } = this.crafting.printPermit(itemId);
-    const label = prohibited ? '不可制造' : locked ? '需安装' + tech!.name : unit ? quota + ' ' + balance + ' · 每件 ' + unit : '';
+    const { tech, researchLocked, relayLocked, requiredRelays, prohibited, limit } = this.crafting.printPermit(itemId);
+    const label = prohibited ? '仅印刷L0–L3道具' : researchLocked ? '需安装' + tech!.name : relayLocked ? '需修复 ' + requiredRelays + ' 座节点' : '';
     return { maximum: Math.min(limit, 6), label };
   }
   canPrint(itemId: string): boolean {
@@ -55,7 +55,7 @@ export class PrintingOrder {
   pay(): 'ok'|'reward'|'short'|'full'|'invalid' {
     if (this.settled || this.delivered || !this.itemId || !this.canPrint(this.itemId) || !this.quantity || !this.prices.length) return 'invalid';
     if (!this.canPay) return 'short';
-    // 每连续三笔真实成交发一根毛；赠礼与成品、配额同档提交。失败不改变成交次数。
+    // 每连续三笔真实成交发一根毛；赠礼与成品同档提交。失败不改变成交次数。
     const reward = this.rewardProgress === 2;
     const owned = this.session.outOfRun.owned;
     const before = owned[PRINT_RELIC];

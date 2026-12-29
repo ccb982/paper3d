@@ -43,15 +43,19 @@ const failCraft = new CraftingManager(session,item,()=>false);
 const backup = structuredClone(session);
 assert.equal(failCraft.craft('hair_dryer','player','player'),false);
 assert.deepEqual(session,backup);
-assert.equal(printer.choose('washing_machine'),true);
+assert.equal(printer.choose('washing_machine'),true); // L3允许
 printer.prices=[{itemId:'wood',unit:1}]; printer.quantity=1;
 assert.equal(printer.pay(),'ok');
-assert.equal(ledger.weapon,0);
+assert.equal(ledger.weapon,quota.dailyBase);
+ledger.weapon=0;
 assert.equal(craft.inspect('hair_dryer').max,0);
 assert.equal(craft.inspect('kaltsit_drone').perBatch,0);
 assert.ok(craft.inspect('ifrit_residual_flame').reasons.includes('武器配额不足'));
-assert.equal(printer.canPrint('washing_machine'),false);
-assert.equal(craft.printPermit('zuzong').limit,0);
+assert.equal(printer.canPrint('washing_machine'),true);
+assert.equal(printer.choose('washing_machine'),true);
+printer.quantity=1;printer.prices=[{itemId:'wood',unit:1}];
+assert.equal(printer.pay(),'ok');assert.equal(ledger.weapon,0);
+assert.equal(craft.printPermit('zuzong').limit,0); // 无已定义等级
 assert.equal(craft.printPermit('cover').limit,0);
 settleShipDay(session);assert.equal(ledger.weapon,0);
 assert.equal(SaveSystem.load().production.weapon,0);

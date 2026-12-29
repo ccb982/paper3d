@@ -89,6 +89,7 @@ for (let round = 1; round <= rounds; round++) {
   const events: string[] = [];
   const phaseLog: Array<Record<string, unknown>> = [];
   let lastPh: string | null = null;
+  let lastPA = '';
   let finished = false;
   for (let i = 0; i < Math.round(15 / w.dt); i++) {
     freezeUpperStep(body as never, ctl.warner.manual as never);
@@ -102,6 +103,18 @@ for (let round = 1; round <= rounds; round++) {
       lastPh = js.phase;
       phaseLog.push({ ph: js.phase, t: +t.toFixed(2), com: [+com[0]!.toFixed(3), +com[1]!.toFixed(3), +com[2]!.toFixed(3)], feet: (g.__SQC_STAGE0?.feet ?? []).map((f) => [+f.footX.toFixed(3), +f.footZ.toFixed(3), Math.round(f.fz)]) });
     }
+    const pa = (globalThis as { __SQC_PRE_SQUAT_ALIGN?: Record<string, unknown> }).__SQC_PRE_SQUAT_ALIGN;
+    if (pa?.active) {
+      const key = `${pa.phase}|${pa.index}/${pa.total}|${pa.started ? 'S' : ''}|${pa.timeout ? 'T:' + pa.timeout : ''}|${pa.result ? 'R:' + JSON.stringify(pa.result) : ''}`;
+      const paSettleTick = pa.phase === 'settle' && (Math.round(t * 20) % 4 === 0);
+      const paLast = (globalThis as { __paLastTick?: number }).__paLastTick ?? -1;
+      if (key !== lastPA || (paSettleTick && paLast !== Math.round(t * 5))) {
+        if (key !== lastPA) lastPA = key;
+        if (paSettleTick) (globalThis as { __paLastTick?: number }).__paLastTick = Math.round(t * 5);
+        const ff = g.__SQC_STAGE0?.feet ?? [];
+        events.push(`PA ${key}@${t.toFixed(2)} com=[${com[0]!.toFixed(3)},${com[1]!.toFixed(3)},${com[2]!.toFixed(3)}] feet=${JSON.stringify(ff.map((x) => [+x.footX.toFixed(3), +x.footZ.toFixed(3), Math.round(x.fz)]))} cmd=${g.__SQC_CMD_PD?.cmd ?? null}`);
+      }
+    } else lastPA = '';
     if (js?.phase === 'launch' && launchT === null) launchT = t;
     if (js?.phase === 'air' && airT === null) { airT = t; events.push(`air@${t.toFixed(2)}`); }
     if (js?.phase === 'land' && landT === null) { landT = t; events.push(`land@${t.toFixed(2)}`); }
@@ -112,24 +125,23 @@ for (let round = 1; round <= rounds; round++) {
     prevAny = anyC;
     if (rt.finished) { finished = true; finT = t; events.push(`finished@${t.toFixed(2)}`); break; }
     if (r.court?.fall != null && r.court.fall >= 0) { events.push(`courtfall@${t.toFixed(2)}:${r.court.reason}`); break; }
-    if (com[1]! < 0.3) { events.push(`low@${t.toFixed(2)}`); break; }
+    if (com[1]! < 0.3) { events.push(`low@${t.toFixed(2)} com=[${com[0]!.toFixed(3)},${com[1]!.toFixed(3)},${com[2]!.toFixed(3)}] pre=${rt.court ? 'court' : 'nocourt'} prePhase=${(globalThis as { __SQC_PRE_SQUAT_ALIGN?: { active?: boolean; phase?: string } }).__SQC_PRE_SQUAT_ALIGN?.phase ?? '-'} cmd=${g.__SQC_CMD_PD?.cmd ?? null}`); break; }
   }
   const finishFeet = (g.__SQC_STAGE0?.feet ?? []).map((f) => [+f.footX.toFixed(3), +f.footZ.toFixed(3), Math.round(f.fz), f.contact ? 1 : 0]);
-  const finishCom = [+ctl.sensors.com[0]!.toFixed(3), +ctl.sensors.com[1]!.toFixed(3), +ctl.sensors.com[2]!.toFixed(3)];
+  { const fc = new Float64Array(3); w.body.com(fc); var finishCom = [+fc[0]!.toFixed(3), +fc[1]!.toFixed(3), +fc[2]!.toFixed(3)]; }
   // let normal standing servo take over and observe
   const waitS = round < rounds ? waitAfterFinish : Math.max(waitAfterFinish, 5);
   let standOk = false, postMinY = 9, postMaxX = 0, postMaxZ = 0;
   let standCom: number[] | null = null, standFeet: unknown = null, standFz: number[] | null = null;
   for (let i = 0; i < Math.round(waitS / w.dt); i++) {
     w.advance(1);
-    const c = ctl.sensors.com;
-    postMinY = Math.min(postMinY, c[1]!);
-    postMaxX = Math.max(postMaxX, Math.abs(c[0]!));
-    postMaxZ = Math.max(postMaxZ, Math.abs(c[2]!));
+    const cb = new Float64Array(3); ctl.world.body.com(cb);
+    postMinY = Math.min(postMinY, cb[1]!);
+    postMaxX = Math.max(postMaxX, Math.abs(cb[0]!));
+    postMaxZ = Math.max(postMaxZ, Math.abs(cb[2]!));
   }
   const pdCmd = g.__SQC_CMD_PD?.cmd ?? null;
-  standOk = pdCmd === 'stand' && ctl.sensors.com[1]! > 0.9 && !!(g.__SQC_STAGE0?.feet ?? []).every((f) => f.contact);
-  standCom = [+ctl.sensors.com[0]!.toFixed(3), +ctl.sensors.com[1]!.toFixed(3), +ctl.sensors.com[2]!.toFixed(3)];
+  { const sc = new Float64Array(3); w.body.com(sc); standOk = pdCmd === 'stand' && sc[1]! > 0.9 && !!(g.__SQC_STAGE0?.feet ?? []).every((f) => f.contact); standCom = [+sc[0]!.toFixed(3), +sc[1]!.toFixed(3), +sc[2]!.toFixed(3)]; }
   standFeet = (g.__SQC_STAGE0?.feet ?? []).map((f) => [+f.footX.toFixed(3), +f.footZ.toFixed(3), Math.round(f.fz), f.contact ? 1 : 0]);
   standFz = (g.__SQC_STAGE0?.feet ?? []).map((f) => Math.round(f.fz));
   out.push({

@@ -54,7 +54,7 @@ export class FieldEffects {
   private nextPickupCleanup=0;
   private frame?:FxFrame;
   constructor(private fx:FxRuntime,scene:THREE.Scene,private exploring:()=>boolean){
-    this.trails=new BallisticTrails(scene,0,68); // shared across the four projectile pools
+    this.trails=new BallisticTrails(scene,0,68); // shared across non-player projectile pools
     this.unregister=fx.registerWorldPresentation((dt,_cam,frame)=>this.update(dt,frame));
   }
   private play(groupId:string,p:FxPoint,lift:number,scale:number,angle=0,follow=false){
@@ -121,7 +121,8 @@ export class FieldEffects {
         const shot=this.pool.pop()??{bullet,gun,tail:new THREE.Vector3(),lastHit:0};
         shot.bullet=bullet;shot.gun=gun;shot.tail.copy(p);shot.lastHit=-Infinity;
         this.shots.set(bullet,shot);
-        this.play('field-fire-'+gun,p,0,settings.flash,this.direction(d.dirX,d.dirY,d.dirZ));
+        // Player projectiles use the authored FTX body only; their real impacts remain separate.
+        if(gun!=='player')this.play('field-fire-'+gun,p,0,settings.flash,this.direction(d.dirX,d.dirY,d.dirZ));
       },
       hit:(bullet,p,dawnBurst=false)=>{
         const shot=this.shots.get(bullet);
@@ -166,7 +167,7 @@ export class FieldEffects {
       const x=p.x-tail.x,y=p.y-tail.y,z=p.z-tail.z;
       const k=Math.min(1,look.length/Math.max(.001,Math.hypot(x,y,z)));
       tail.set(p.x-x*k,p.y-y*k,p.z-z*k);
-      this.trails.tracer(frame,p,x*k,y*k,z*k,look.radius,look.color);
+      if(gun!=='player')this.trails.tracer(frame,p,x*k,y*k,z*k,look.radius,look.color);
     }
     this.trails.flush();
   }

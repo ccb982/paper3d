@@ -37,7 +37,7 @@ export class EcologyPanel {
         <p>连续维修 <b>${cfg.relay.seconds} 秒</b>，期间无法移动、开火或部署。友军需抵挡 ${cfg.relay.waves.length} 波袭击。中断会清空全部进度。</p>
         <p>当天依次维修的节点永久增产 <b>+1 / +2 / +3 点</b>，此后每座 +3；次日重新从 +1 开始。已维修 ${relayRepairsOnDay(p,meta.day)} 座，下一座 +${nextRelayWeaponBonus(p,meta.day)} 点/日。从下个游戏日起自动入账。</p>
         <p>同一天修复越多，后续袭击和总攻新敌人越强；次日恢复基础难度。</p>
-      </section><footer><span>武器制作与印刷共用配额</span><button>前往加工台　›</button></footer>`;
+      </section><footer><span>配额仅用于加工制作，印刷不消耗配额</span><button>前往加工台　›</button></footer>`;
     el.querySelector('header button')!.addEventListener('click', () => this.hide());
     el.querySelector('footer button')!.addEventListener('click', () => { this.hide(); this.openCraft(); });
     el.oncancel = e => { e.preventDefault(); this.hide(); };

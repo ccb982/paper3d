@@ -569,12 +569,15 @@ async function boot(): Promise<void> {
     for (const b of buttons) b.classList.toggle('active', b === btn);
   };
   const originalSqdT = __ENV.SQD_T;
+  const originalPreSquatTol = __ENV.SQC_PRE_SQUAT_TOL;
   let sqdTOverriddenForJump = false;
   const restoreSqdT = (): void => {
     if (!sqdTOverriddenForJump) return;
     sqdTOverriddenForJump = false;
     if (originalSqdT === undefined) delete __ENV.SQD_T;
     else __ENV.SQD_T = originalSqdT;
+    if (originalPreSquatTol === undefined) delete __ENV.SQC_PRE_SQUAT_TOL;
+    else __ENV.SQC_PRE_SQUAT_TOL = originalPreSquatTol;
   };
 
   const startSquatRequest = (name: SquatReqName, btn: HTMLButtonElement): void => {
@@ -589,8 +592,9 @@ async function boot(): Promise<void> {
     if (name === 'jump') {
       sqdTOverriddenForJump = true;
       __ENV.SQD_T = __ENV.SQC_JUMP_DESCENT_T ?? '1.0';
+      __ENV.SQC_PRE_SQUAT_TOL = __ENV.SQC_JUMP_PRE_TOL ?? '0.05';
     } else restoreSqdT();
-    squatRt = new SquatRuntime(sim, control, { skipPreAlign: name === 'jump' });
+    squatRt = new SquatRuntime(sim, control);
     squatRt.start();
     setActive(btn);
   };

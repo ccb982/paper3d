@@ -265,22 +265,24 @@ for (let i=0;i<2;i++) {
 }
 assert.equal(back.tech.balance,4);
 
-// 有偿印刷与转盘损坏只在产出成功后扣相同配额。
+// 有偿印刷只扣材料，转盘损坏赠礼不扣配额，零配额仍可印刷。
 const order = back.print;
 assert.equal(order.choose('cover'),false);
 assert.equal(order.choose('yuandeng'),true);
-order.quantity=5;order.prices=[{itemId:'wood',unit:1}];
+order.quantity=7;order.prices=[{itemId:'wood',unit:1}];
 assert.equal(order.pay(),'invalid');
 assert.equal(order.breakWheel(),'leave');
 order.quantity=1;
 assert.equal(order.pay(),'ok');
-assert.equal(back.tech.balance,2);
+assert.equal(back.tech.balance,4);
 assert.equal(back.items.countTotal('cover'),1);
+back.s.production.utility=0;back.s.production.weapon=0;
 assert.equal(order.choose('yuandeng'),true);
 order.quantity=1;order.prices=[{itemId:'berry',unit:1}];
 assert.equal(order.breakWheel(),'broken');
 assert.equal(order.breakWheel(),'broken');
 assert.equal(back.tech.balance,0);
+assert.equal(back.s.production.weapon,0);
 assert.equal(back.items.countTotal('yuandeng'),5);
 
 const normal=fixture();
@@ -398,9 +400,30 @@ for(let level=0;level<=5;level++){
    assert.equal(research.craft.inspect(recipe).researchLevel,grade,recipe);
    assert.equal(research.craft.inspect(recipe).locked,grade>level,recipe);
    assert.equal(research.craft.printPermit(recipe).locked,grade>level,recipe);
+   assert.equal(research.craft.printPermit(recipe).prohibited,grade>=4,recipe);
  }
 }
 assert.deepEqual(route[3].recipes,[]);assert.deepEqual(route[4].recipes,[]);
+research.s.production.utility=0;research.s.production.weapon=0;
+research.items.addItem('ship','wood',10);
+for(const id of ['washing_machine','yusheng_mengmengxiang','monster_cat']){
+ assert.equal(research.items.addItem('player',id,1),true);
+ assert.equal(research.print.availableItems.some(i=>i.id===id),true);
+ assert.ok(research.craft.printPermit(id).limit>0);
+ assert.equal(research.print.choose(id),true);
+ research.print.quantity=1;research.print.prices=[{itemId:'wood',unit:1}];
+ const qty=research.items.accessibleCount(id);
+ const wood=research.items.accessibleCount('wood');
+ assert.equal(research.print.pay(),id==='monster_cat'?'reward':'ok');
+ assert.equal(research.items.accessibleCount(id),qty+1);
+ assert.equal(research.items.accessibleCount('wood'),wood-1);
+ assert.equal(research.s.production.weapon,0);assert.equal(research.s.production.utility,0);
+}
+// L4/L5 are currently empty, but the same production gate uses the actual configured grade.
+assert.equal(research.craft.printPermit('zuzong').prohibited,true);
+assert.ok(research.craft.printPermit('hair_dryer').limit>0);
+assert.equal(research.craft.printPermit('zuzong').limit,0);
+assert.equal(research.craft.printPermit('cover').limit,0);
 console.log('PASS L0 defaults / five serial research nodes / L4 and L5 reserved / print parity / legacy migration');
 console.log('PASS ship-tech: progression upgrades, localized support, fixed damage, relay gates, late scaling, save/rollback, crafting/printing, day transitions, legacy saves, 3D modules');
 `;

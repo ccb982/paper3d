@@ -83,14 +83,14 @@ export class PrintingGame implements MiniGame {
     this.stage='choose';
     this.insufficient=false;
     this.progress.textContent='下一根 AMA-10的毛  '+this.order.rewardProgress+' / 3 · 本次已获得 '+this.order.rewardsEarned+' 根';
-    this.status.textContent=this.order.paid?'印刷完毕。下一组想印什么？':'选择一种要印刷的道具。';
+    this.status.textContent=this.order.paid?'印刷完毕。下一组想印什么？':'选择一种已持有的 L0–L3 道具。';
     this.box.hidden=true;this.pay.hidden=true;this.choices.hidden=false;
     this.leave.textContent='不印了';
     this.choices.replaceChildren();
     const available=this.order.availableItems;
     if(!available.length){
-      this.status.textContent='普瑞印刷：没带原件？那我可没法凭空印出来。';
-      this.choices.append(this.el('div','printing-empty','没有可印刷的道具。请携带至少一件原件。'));
+      this.status.textContent='普瑞印刷：只能印刷L0–L3道具，需要有原件。';
+      this.choices.append(this.el('div','printing-empty','没有可印刷的L0–L3道具。请携带至少一件原件。'));
     }
     for(const item of available){
       const b=this.el('button','printing-item');
@@ -192,7 +192,7 @@ export class PrintingGame implements MiniGame {
     }
     else if(result==='short'||result==='invalid')this.showQuote();
     else if(result==='full'){
-      this.status.textContent='印刷入库失败。请检查背包空间和存档，材料与配额未扣除。';
+      this.status.textContent='印刷入库失败。请检查背包空间和存档，材料未扣除。';
       this.leave.textContent='告辞';this.leave.onclick=()=>this.finish('full');
       this.pay.disabled=true;
     }
