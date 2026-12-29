@@ -8,7 +8,8 @@
 // 查询：半径圆 → 邻近 8m 网格桶收集（去重），开销 = 邻近桶内障碍数。
 // ============================================================
 
-import { COVER_H } from '../render/CoverRenderer';   // ★ 攀爬上限单源 = 掩体高
+import {COVER_H} from '../../config/coverGeometry';
+import {EDGE_CLIFF_BAND} from '../map/Refinements';   // ★ 攀爬上限单源 = 掩体高
 
 export interface StaticObstacle {
   id: number;
@@ -28,6 +29,9 @@ export interface StaticObstacle {
   /** Low fixed decoration is a real step surface, not a wall to climb. */
   stepSurface?: boolean;
   enabled?:boolean;
+  /** Dynamic settled support is queried for standing only, never a blocking wall. */
+  supportOnly?:boolean;
+  heightAt?:(x:number,z:number)=>number|null;
   /** ★ 墙标记（城墙/墙）：近战线段被其截断（墙挡近战，2026-09-19） */
   wall?: boolean;
   /** 桶半径（内部：圆=r；矩形=外接半径） */
@@ -63,6 +67,7 @@ export function addStaticObstacleRect(
 
 function insert(o: StaticObstacle): void {
   const r = o.br;
+  if(live.has(o.id))removeStaticObstacle(o.id);
   live.set(o.id, o);
   const x0 = Math.floor((o.x - r) / CELL), x1 = Math.floor((o.x + r) / CELL);
   const z0 = Math.floor((o.z - r) / CELL), z1 = Math.floor((o.z + r) / CELL);
@@ -89,6 +94,7 @@ export function removeStaticObstacle(id: number): void {
       if (!arr) continue;
       const i = arr.indexOf(o);
       if (i !== -1) { arr[i] = arr[arr.length - 1]; arr.pop(); }
+      if(!arr.length)buckets.delete(bucketKey(ix,iz));
     }
   }
 }
@@ -107,7 +113,7 @@ export function queryStaticObstaclesInto(
       const arr = buckets.get(bucketKey(ix, iz));
       if (!arr) continue;
       for (const o of arr) {
-        if(o.enabled===false||o.q===seq)continue;
+        if(o.enabled===false||o.supportOnly||o.q===seq)continue;
         o.q = seq;
         out.push(o);
       }
@@ -120,18 +126,29 @@ export function setStaticObstacleEnabled(id:number,enabled:boolean):void{
   const o=live.get(id);if(o)o.enabled=enabled;
 }
 
-/** Exact point-in-rotated-collider support query. One bucket; no Rapier query or allocations.
- * Only low step surfaces opt in; existing covers and ship decks keep their own semantics. */
-export function stepSurfaceTopAt(x:number,z:number,footY:number,maxRise=.6):number|null{
+/** Same spatial index, exact body cast for sleeping convex pieces. */
+export function addSettledSurface(id:number,x:number,y:number,z:number,r:number,heightAt:(x:number,z:number)=>number|null):void{
+  insert({id,x,y,z,r,hy:r,q:0,br:r,stepSurface:true,walkableTop:true,supportOnly:true,heightAt});
+}
+
+/** Physical support surfaces, independent of the terrain heightfield.
+ * Fixed boxes/compound envelopes use their indexed footprint; settled dynamic
+ * hulls use their own collision shape. A platform is never selected through a tall wall. */
+export function physicalSurfaceTopAt(x:number,z:number,footY:number,stepRise=EDGE_CLIFF_BAND,platformRise=1.6,excludeEntityId?:number):number|null{
   const bucket=buckets.get(bucketKey(Math.floor(x/CELL),Math.floor(z/CELL)));
   if(!bucket)return null;
   let highest=-Infinity;
   for(const o of bucket){
-    if(!o.stepSurface||o.enabled===false||o.hw===undefined||o.hl===undefined)continue;
-    const top=o.y+o.hy;
-    if(top<=highest||top>footY+maxRise+1e-6)continue;
-    const dx=x-o.x,dz=z-o.z,c=Math.cos(o.yaw??0),s=Math.sin(o.yaw??0);
-    if(Math.abs(dx*c-dz*s)<=o.hw&&Math.abs(dx*s+dz*c)<=o.hl)highest=top;
+    if(!o.walkableTop||o.enabled===false||o.id===excludeEntityId)continue;
+    let top:number|null=null;
+    const dx=x-o.x,dz=z-o.z;
+    if(o.heightAt){
+      if(dx*dx+dz*dz<=o.br*o.br)top=o.heightAt(x,z);
+    }else if(o.hw!==undefined&&o.hl!==undefined){
+      const c=Math.cos(o.yaw??0),s=Math.sin(o.yaw??0);
+      if(Math.abs(dx*c-dz*s)<=o.hw&&Math.abs(dx*s+dz*c)<=o.hl)top=o.y+o.hy;
+    }
+    if(top!==null&&top>highest&&top<=footY+(o.stepSurface?stepRise:platformRise)+1e-6)highest=top;
   }
   return Number.isFinite(highest)?highest:null;
 }
@@ -157,7 +174,7 @@ export function obstacleBlocksCharacter(o: StaticObstacle, footY: number, halfH:
   const topY = o.y + o.hy;
   const baseY = o.y - o.hy;
   const centerY = footY + halfH;
-  if(o.stepSurface&&footY>=topY-.6-1e-6)return false; // ordinary low step, no horizontal push
+  if(o.stepSurface&&footY>=topY-EDGE_CLIFF_BAND-1e-6)return false; // ordinary low step, no horizontal push
   if (o.walkableTop) {
     if (footY >= topY - 0.1) return false;    // 站在/跳在顶面 → 不推
     // ★ 墙：按**身体高度区间**判重叠（2026-11-28 打坑实测）——

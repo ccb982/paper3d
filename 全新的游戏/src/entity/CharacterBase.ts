@@ -23,7 +23,7 @@ import { entityPerf } from "./EntityPerf";
 import { SHORE_CLIMB_MAX } from "./TerrainAssist";
 import { CharacterCore, canShift, unbuyGroundY, type TerrainProbe  } from "./base/CharacterCore";
 import { createRasterProbe } from "./base/RasterProbe";
-import { queryStaticObstaclesInto, obstacleBlocksCharacter, stepSurfaceTopAt, type StaticObstacle, COVER_CLIMB_MAX, COVER_CLIMB_PIT_MAX } from "../services/physics/StaticObstacleRegistry";
+import { queryStaticObstaclesInto, obstacleBlocksCharacter, physicalSurfaceTopAt, type StaticObstacle, COVER_CLIMB_MAX, COVER_CLIMB_PIT_MAX } from "../services/physics/StaticObstacleRegistry";
 
 /** ★ 静态障碍查询复用缓冲（零分配；单帧内各角色顺序使用） */
 const _obstacleBuf: StaticObstacle[] = [];
@@ -215,7 +215,7 @@ export abstract class CharacterBase extends EntityBase {
       //   因此跳跃无法朝壁方向推进（不穿模、不会横向切入壁腹被 clamp 抬升）。
       p.y = this.airborneStandY + this.controller.getHeightOffset();
       if(this.controller.isDescending()){
-        const raised=stepSurfaceTopAt(p.x,p.z,prevY,.015);
+        const raised=physicalSurfaceTopAt(p.x,p.z,prevY,.015,.015);
         if(raised!==null&&prevY>=raised-.015&&p.y<=raised){
           p.y=raised;this.airborneStandY=raised;this.controller.landOnSupport();
         }
@@ -224,8 +224,7 @@ export abstract class CharacterBase extends EntityBase {
       // ★ 落地态：刷新站立基准；cliff（大落差）水平阻挡仅落地态适用——
       //   位移后目标贴地高比当前脚高高出 EDGE_CLIFF_BAND(0.6) 以上 → 回退，
       //   0.6 以下小台阶由 clampCharacter 上行限速自动踏过（stepHeight ≡ EDGE_CLIFF_BAND）。
-      const stepTop=stepSurfaceTopAt(p.x,p.z,p.y,stepLimit);
-      this.airborneStandY=stepTop===null?gy:Math.max(gy,stepTop);
+      this.airborneStandY=RasterMap.current?.standingHeightAt(p.x,p.z,p.y,stepLimit)??gy;
       if (!climbing && !this.climbAnyTerrain && !this.airborne && !this.wallJumpAssistOn && gy - p.y > stepLimit) {   // ★ wallJumpAssist=主角放行（老手感）
         p.x = prevX;
         p.z = prevZ;
@@ -235,9 +234,7 @@ export abstract class CharacterBase extends EntityBase {
     //   地表高（±0.05）才算"在地面上"。悬崖回退后重新采样，避免用位移前采样。
     //   悬空/虚空（地表低于脚底）→ 不贴地 → 长按跳跃不生效。
     if (this.controller.requireRealLanding && !this.climbAnyTerrain) {
-      const terrainY=RasterMap.current?.surfaceHeightAt(p.x,p.z)??0;
-      const stepTop=stepSurfaceTopAt(p.x,p.z,p.y);
-      const floorY=stepTop===null?terrainY:Math.max(terrainY,stepTop);
+      const floorY=RasterMap.current?.standingHeightAt(p.x,p.z,p.y)??0;
       this.controller.onFloor =
         !this.controller.isAirborne() && Math.abs(p.y - floorY) <= 0.05;
     }

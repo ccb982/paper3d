@@ -28,7 +28,7 @@ try{
  },{timeout:180000});
  const result=await page.evaluate(async()=>{
    const m=window.__ppMode(),r=m.raster,p=m.player,{chunkKeyOf}=await import('/src/services/map/RasterMap.ts'),
-      {queryStaticObstaclesInto,stepSurfaceTopAt}=await import('/src/services/physics/StaticObstacleRegistry.ts'),
+      {queryStaticObstaclesInto,physicalSurfaceTopAt}=await import('/src/services/physics/StaticObstacleRegistry.ts'),
       {createInputActions}=await import('/src/platform/input/InputActions.ts');
    const k=chunkKeyOf(-12,-13),plan=m.chunks.decorCache.get(k),results=[];
    const input=createInputActions(),frame={right:{x:1,z:0},forward:{x:0,z:1}};
@@ -53,7 +53,7 @@ try{
      const limit=ob.hl+.5;
      let f=0;while(Math.hypot(p.position.x-ob.x,p.position.z-ob.z)<limit&&f++<100)tick();
      input.moveAxis={x:0,y:0};for(let i=0;i<40;i++)tick();
-     const walkedOff=stepSurfaceTopAt(p.position.x,p.position.z,p.position.y)===null;
+     const walkedOff=physicalSurfaceTopAt(p.position.x,p.position.z,p.position.y)===null;
      results.push({type,top,standing,peak,landed,distance,walkedOff,offY:p.position.y,offGround:r.surfaceHeightAt(p.position.x,p.position.z)});
    }
    return results;

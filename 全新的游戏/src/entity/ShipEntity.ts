@@ -21,7 +21,7 @@ import type { GameSession } from '../core/Session';
 import { damageShip } from '../systems/ship/ShipState';
 import { RasterMap } from '../services/map/RasterMap';
 import { addStaticObstacleRect, removeStaticObstacle } from '../services/physics/StaticObstacleRegistry';
-import { SHIP_HULL_SEGMENTS, hullSegmentAt } from './ship/hullShape';
+import { SHIP_HULL_SEGMENTS } from './ship/hullShape';
 import { FxRendererBase } from '../services/render/FxRendererBase';
 import { ShipRenderer } from './ship/ShipRenderer';
 import type { InputActions } from '../platform/input/InputActions';
@@ -112,20 +112,6 @@ export class ShipEntity extends EntityBase {
   get forward(): { x: number; y: number; z: number } {
     const cp = Math.cos(this.pitch);
     return { x: Math.sin(this.heading) * cp, y: Math.sin(this.pitch), z: Math.cos(this.heading) * cp };
-  }
-
-  /**
-   * ★ 甲板顶面高度（世界 Y）；不在舰体俯视投影内 → null。
-   *   供角色贴地（CharacterClamp）判断"站在甲板上"。
-   *   仅停靠期有效；用航向做水平投影（俯仰/滚转的倾斜忽略，碰撞体近似）。
-   *   仅当角色脚底接近甲板面（caller 自行判断）时才应采纳，避免船下角色被抬穿船体。
-   */
-  deckTopAt(x: number, z: number): number | null {
-    if (this.sailable) return null;
-    const p = this.entity.position;
-    const seg = hullSegmentAt(x, z, p.x, p.z, this.heading);
-    if (!seg) return null;
-    return p.y + seg.cy + seg.hy;
   }
 
   protected override createRenderer(scene: THREE.Scene): FxRendererBase {

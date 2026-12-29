@@ -166,7 +166,6 @@ import { QUICK_SLOT_TOTAL } from '../services/ui/QuickSlotPanel';
 import type { WorldUIState } from '../core/WorldUIState';
 import { RELIC_ITEM_CONFIG } from '../config/relics';
 import { relicGrantsFor, dispatchRelicEvent, relicTimedFor } from '../core/RelicEffects';
-import { addStaticObstacle, addStaticObstacleRect, removeStaticObstacle, setStaticObstacleEnabled } from '../services/physics/StaticObstacleRegistry';
 import { DialogueView } from '../ui/shared/DialogueView';
 import { DialogueSystem, type DialogueGrant } from '../systems/dialogue/DialogueSystem';
 import { EventSystem } from '../systems/events/EventSystem';
@@ -701,8 +700,6 @@ export class WorldMode implements IGameMode {
         },
       }).id,
       destroyGround: (id) => {
-        // ★ 装饰物 JS 空间索引同步注销（地面 trimesh 不在索引中 → no-op）
-        removeStaticObstacle(id);
         this.entities.destroy(id);
       },
       // ★ 分区地面：首 cell 随实体创建（tileSlot 登记），其余分区挂同刚体（全同步）
@@ -733,7 +730,7 @@ export class WorldMode implements IGameMode {
         if (rb) this.physics?.setTileCollider(rb.handle, slot, vertices, indices);
       },
       // ★ 远处 chunk 封存：停用/恢复刚体（保留对象，回程零重建）
-      setBodyEnabled: (id, enabled) => {const rb=this.entities.get(id)?.rigidBody;if(rb)this.physics?.setBodyEnabled(rb.handle,enabled);setStaticObstacleEnabled(id,enabled);},
+      setBodyEnabled: (id, enabled) => {const rb=this.entities.get(id)?.rigidBody;if(rb)this.physics?.setBodyEnabled(rb.handle,enabled);},
       // ★ 封存时把地形分区 collider 从物理世界摘掉（2026-12-12 内存取证）：
       //   分区 trimesh 在 Rapier 里约 0.5MB/个 × 9 分区 ≈ 5MB/chunk，
       //   而"玩家靠近才补建"的分区补建后从不回收 ⇒ 物理世界只增不减。
@@ -757,11 +754,10 @@ export class WorldMode implements IGameMode {
             options: {
               shape: { type: 'cuboid', hx: r, hy: h / 2, hz: rect?.hz??r },
               rotation:rect?{x:0,y:Math.sin(rect.yaw/2),z:0,w:Math.cos(rect.yaw/2)}:undefined,
+              characterSurface:rect?'step':'block',
             },
           },
         }).id;
-        if(rect)addStaticObstacleRect(id,x,y,z,r,rect.hz,h/2,rect.yaw,true,false,true);
-        else addStaticObstacle(id, x, y, z, r, h / 2);
         return id;
       },
     };
@@ -858,14 +854,6 @@ export class WorldMode implements IGameMode {
       raster: this.raster,
       player: this.player,
       clampVehicle: (d) => this.clampVehicle(d),
-      // ★ 平台顶（舰船甲板 + 掩体顶）：站上平台（含攀爬落顶）时以顶面为地面
-      platformTopAt: (x, z) => {
-        const deck = this.ship?.deckTopAt(x, z) ?? null;
-        const cover = coverTopAt(x, z);
-        if (deck === null) return cover;
-        if (cover === null) return deck;
-        return Math.max(deck, cover);
-      },
     });
     // ★ 投送落点预览（祖宗/城墙/墙）
     if (this.scene) this.deployPreview = new DeployPreview(this.scene,renderManager.fxRuntime);

@@ -7,6 +7,10 @@
 
 import RAPIER, { ActiveEvents } from '@dimforge/rapier3d';
 import { initRapierWasm } from './rapierWasm';
+import {addStaticObstacle,addStaticObstacleRect,addSettledSurface,removeStaticObstacle} from './StaticObstacleRegistry';
+export type CharacterSurfaceMode='block'|'step'|'settled';
+type SurfaceBinding={entityId:number;mode:CharacterSurfaceMode;shape:ColliderShape;rotation?:Quat;offset?:{x:number;y:number;z:number};registered:boolean};
+
 
 /**
  * ★ rapier wasm 初始化（进程内一次性；进入战斗前必须调用）。
@@ -83,6 +87,8 @@ export interface ExtraCollider {
 
 export interface BodyOptions {
   shape: ColliderShape;
+  /** Derive foot support/blocking from the real body. No extra manual height entry. */
+  characterSurface?:CharacterSurfaceMode;
   /** 线性阻尼（越大越"黏"，玩家用高阻尼防滑） */
   linearDamping?: number;
   angularDamping?: number;
@@ -145,6 +151,8 @@ export class PhysicsWorld {
   /** ★ 自管刚体映射（绕过 rapier 坏 handle：id → RigidBody，id 不复用） */
   private bodyById = new Map<number, RAPIER.RigidBody>();
   private nextBodyId = 1;
+  private characterSurfaces=new Map<number,SurfaceBinding>();
+  private settledBodies=new Set<number>();
   /** ★ 主碰撞体记账（bodyId → Collider；碰撞分组运行时切换用） */
   private readonly colliders = new Map<number, RAPIER.Collider>();
   /** ★ 分区地面 collider 记账（key = bodyId*1024+slot → Collider；grid 分区 cell） */
@@ -188,7 +196,7 @@ export class PhysicsWorld {
     position: { x: number; y: number; z: number }, shape: ColliderShape, userData = 0,
     tileSlot?: number, rotation?: Quat,
     extraColliders?: ExtraCollider[], shapeOffset?: { x: number; y: number; z: number },
-    collisionGroups?: number,
+    collisionGroups?: number, characterSurface?:CharacterSurfaceMode,
   ): number {
     const desc = RAPIER.RigidBodyDesc.fixed().setTranslation(position.x, position.y, position.z);
     desc.userData = userData; // ★ 实体身份（碰撞事件携带，见 CollisionEvent）
@@ -203,6 +211,8 @@ export class PhysicsWorld {
     const id = this.registerBody(body);
     this.colliders.set(id, col);
     if (tileSlot !== undefined) this.tileColliders.set(id * 1024 + tileSlot, col);
+    if(characterSurface&&userData>0&&shape.type==='cuboid')
+      this.bindCharacterSurface(id,{entityId:userData,mode:characterSurface,shape,rotation,offset:shapeOffset,registered:false});
     return id;
   }
 
@@ -248,7 +258,47 @@ export class PhysicsWorld {
     }
     const id = this.registerBody(body);
     this.colliders.set(id, col);
+    if(opts.characterSurface==='settled'&&(opts.userData??0)>0&&opts.shape.type==='convexHull')
+      this.bindCharacterSurface(id,{entityId:opts.userData!,mode:'settled',shape:opts.shape,registered:false});
     return id;
+  }
+
+  private bindCharacterSurface(id:number,binding:SurfaceBinding):void{
+    this.characterSurfaces.set(id,binding);
+    if(binding.mode==='settled')this.settledBodies.add(id);
+    this.refreshCharacterSurface(id,true);
+  }
+  private refreshCharacterSurface(id:number,dirty=false):void{
+    const b=this.characterSurfaces.get(id);if(!b)return;
+    const body=this.getBody(id),col=this.colliders.get(id);
+    const active=!!body&&!!col&&body.isEnabled()&&(b.mode!=='settled'||body.isSleeping());
+    if(!active){if(b.registered)removeStaticObstacle(b.entityId);b.registered=false;return;}
+    if(b.registered&&!dirty)return;
+    const p=body!.translation(),q=body!.rotation();
+    if(b.mode==='settled'&&b.shape.type==='convexHull'){
+      const radius=Math.hypot(b.shape.hx,b.shape.hy,b.shape.hz)+.015;
+      addSettledSurface(b.entityId,p.x,p.y,p.z,radius,(x,z)=>{
+        if(!body!.isEnabled()||!body!.isSleeping())return null;
+        const ray=new RAPIER.Ray({x,y:p.y+radius,z},{x:0,y:-1,z:0});
+        const toi=col!.castRay(ray,2*radius,false);
+        return toi<0?null:p.y+radius-toi;
+      });
+    }else if(b.shape.type==='cuboid'){
+      // Upright fixed prop, one actual box: body and local collider yaw share the same descriptor.
+      const yawOf=(v:Quat)=>Math.atan2(2*(v.w*v.y+v.x*v.z),1-2*(v.y*v.y+v.z*v.z));
+      const yaw=yawOf(q),localYaw=b.rotation?yawOf(b.rotation):0,off=b.offset;
+      const x=p.x+(off?off.x*Math.cos(yaw)+off.z*Math.sin(yaw):0);
+      const y=p.y+(off?.y??0),z=p.z+(off?-off.x*Math.sin(yaw)+off.z*Math.cos(yaw):0);
+      const half=col!.halfExtents();
+      if(b.mode==='step')addStaticObstacleRect(b.entityId,x,y,z,half.x,half.z,half.y,yaw+localYaw,true,false,true);
+      else addStaticObstacle(b.entityId,x,y,z,Math.max(half.x,half.z),half.y);
+    }
+    b.registered=true;
+  }
+  private unbindCharacterSurface(id:number):void{
+    const b=this.characterSurfaces.get(id);
+    if(b?.registered)removeStaticObstacle(b.entityId);
+    this.characterSurfaces.delete(id);this.settledBodies.delete(id);
   }
 
   private attachCollider(
@@ -315,6 +365,7 @@ export class PhysicsWorld {
     const body = this.getBody(id);
     if (!body) { return; }
     body.setTranslation({ x, y, z }, true);
+    this.refreshCharacterSurface(id,true);
   }
 
   /** ★ 设置刚体主碰撞体的碰撞分组（membership<<16 | filter；子弹"无视墙"用） */
@@ -327,6 +378,7 @@ export class PhysicsWorld {
     const body = this.getBody(id);
     if (!body) { return; }
     body.setRotation(rotation, true);
+    this.refreshCharacterSurface(id,true);
   }
 
   /** ★ 停用/恢复刚体（远处 chunk 封存：停用 = 不参与模拟，保留对象/句柄 → 回程瞬间恢复） */
@@ -334,6 +386,7 @@ export class PhysicsWorld {
     const body = this.getBody(id);
     if (!body) { return; }
     body.setEnabled(enabled);
+    this.refreshCharacterSurface(id,true);
   }
 
   /** ★ 运行时改碰撞球半径（子弹"安全出膛"：出生小体积 → 飞行一段距离恢复判定体积；
@@ -352,6 +405,7 @@ export class PhysicsWorld {
     for (const key of [...this.tileColliders.keys()]) {
       if (Math.floor(key / 1024) === id) this.tileColliders.delete(key);
     }
+    this.unbindCharacterSurface(id);
     this.world.removeRigidBody(body);
     this.bodyById.delete(id);
     this.colliders.delete(id);
@@ -396,7 +450,7 @@ export class PhysicsWorld {
   }
 
   /** Put settled cosmetic bodies to rest immediately; physical contact wakes them. */
-  sleep(id:number):void{this.getBody(id)?.sleep();}
+  sleep(id:number):void{this.getBody(id)?.sleep();this.refreshCharacterSurface(id,true);}
   isSleeping(id:number):boolean{return this.getBody(id)?.isSleeping()??true;}
 
   /** 唤醒刚体（被推动时必须醒着，否则冲量被 sleep 吃掉） */
@@ -435,6 +489,7 @@ export class PhysicsWorld {
    *     （wasm 内存损坏 → 后续创建刚体返回垃圾 handle） */
   step(): void {
     this.world.step(this.eventQueue);
+    for(const id of this.settledBodies)this.refreshCharacterSurface(id);
 
     // 收集（回调中禁止修改物理世界；★ 事件携带 userData（实体 id）而非 handle——
     //  handle 会被 rapier 复用，延迟派发时按 handle 查会误伤新实体）
@@ -501,37 +556,6 @@ export class PhysicsWorld {
       if (!c) break;
       const parent = c.parent();
       if (parent) hits.push(parent.userData as number); // ★ 实体 id（userData）
-      exclude = c;
-    }
-    return hits;
-  }
-
-  /**
-   * ★ 静态障碍查询（运动学角色手动推挤用，架构 4.9）：
-   * 只返回 cuboid 障碍（装饰物等 fixed 碰撞体）的 id/位置/半径/半高——
-   *   trimesh（halfExtents=0）与 capsule/ball（角色/物品，走角色间推挤）自动排除。
-   * 半径/高度直接读 rapier 实际碰撞体（含 scale），不依赖任何外部注册表。
-   */
-  queryStaticObstacles(
-    center: { x: number; y: number; z: number }, radius: number,
-  ): { id: number; x: number; z: number; y: number; r: number; hy: number }[] {
-    const hits: { id: number; x: number; z: number; y: number; r: number; hy: number }[] = [];
-    const shape = new RAPIER.Ball(radius);
-    const rot = new RAPIER.Quaternion(0, 0, 0, 1);
-    let exclude: RAPIER.Collider | undefined = undefined;
-    for (let i = 0; i < 64; i++) {
-      const c = this.world.intersectionWithShape(center, rot, shape, undefined, undefined, exclude, undefined);
-      if (!c) break;
-      const parent = c.parent();
-      if (parent) {
-        const ext = c.halfExtents();
-        // ★ 防御：halfExtents 仅 cuboid 有效（capsule/ball/trimesh 返回 null 或 0）
-        if (ext && ext.x > 0 && ext.y > 0) {
-          const t = parent.translation();
-          if (!t) { exclude = c; continue; } // 刚体已被移除的残留碰撞体
-          hits.push({ id: parent.userData as number, x: t.x, z: t.z, y: t.y, r: Math.max(ext.x, ext.z), hy: ext.y });
-        }
-      }
       exclude = c;
     }
     return hits;

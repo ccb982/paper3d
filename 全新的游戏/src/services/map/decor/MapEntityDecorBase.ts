@@ -27,14 +27,12 @@ import type { FtxAsset } from '../../../vendor/player/FtxAsset';
 /** 装饰物可生长的地块角色 */
 export type PropHostRole = 'ground' | 'platform';
 
-/** 物理碰撞体配置（fixed cuboid；存在 = 可碰撞，可挡人/挡弹） */
-export interface DecorCollider {
-  type: 'cuboid';
-  /** 底面半径（米，基础值；×scale 得实际） */
-  radius: number;
-  /** 高度（米，基础值；×scale 得实际） */
-  height: number;
-}
+/** One physical policy per decoration: explicit resource box, geometry-derived
+ * fixed step, or nearby real fragments. Missing policy means no collider. */
+export type DecorCollider=
+  | {type:'cuboid';radius:number;height:number}
+  | {type:'bounds'}
+  | {type:'slabFragments'};
 
 export interface PropPlacement {
   /** 可生长的地块 key（空 = 不限，但受 hostRole 约束） */
@@ -112,29 +110,14 @@ export class MapEntityDecorBase {
   // ============================================================
 
   get isCollidable(): boolean {
-    return this.physics !== undefined || this.placement.scenery === true;
-  }
-
-  /**
-   * ★ 生成碰撞体：fixed cuboid（半径/高度 × scale；y 为体积中心）。
-   * 宿主由模式层注入（ChunkGroundHost → EntityManager → rapier）。
-   */
-  createColliders(
-    host: ChunkGroundHost, plans: PlannedProp[], cx: number, cz: number,
-  ): number[] {
-    const ids: number[] = [];
-    for (const p of plans) {
-      const id=this.createCollider(host,p,cx,cz);
-      if(id!==null&&id!==undefined)ids.push(id);
-    }
-    return ids;
+    return this.physics !== undefined;
   }
 
   /** Fixed set dressing uses the same shared geometry bounds and instance transform as rendering.
    * Loose slabs are owned exclusively by SceneryPhysics, never get a second fixed body. */
   createCollider(host:ChunkGroundHost,p:PlannedProp,cx:number,cz:number):number|null|undefined {
-    if(this.placement.scenery){
-      if(this.key==='scenery_slab')return null;
+    if(!this.physics||this.physics.type==='slabFragments')return null;
+    if(this.physics.type==='bounds'){
       const type=this.geometry?.type,vc=Math.max(1,this.variantCount??INST_VARIANT_COUNT);
       const variant=p.variant%vc,params=this.geometry?.params??{};
       const {geo}=getSharedRock(this.key+'|'+type,type,params,variant);
@@ -145,7 +128,6 @@ export class MapEntityDecorBase {
       return host.createPropBody?.(cx*60+p.x+center.x,p.y+center.y,cz*60+p.z+center.z,
         size.x*p.scale/2,size.y*sy,{hz:size.z*p.scale/2,yaw:p.rotY});
     }
-    if(!this.physics)return null;
     const r=this.physics.radius*p.scale,h=this.physics.height*p.scale;
     return host.createPropBody?.(cx*60+p.x,p.y+h/2,cz*60+p.z,r,h);
   }
@@ -161,7 +143,7 @@ export class MapEntityDecorBase {
   toShadowVolumes(plans: PlannedProp[], cx: number, cz: number): PropShadowVolume[] {
     // Collision-bearing props keep their authoritative physics bounds. Low set
     // dressing gets a short soft contact shadow without inventing a collision.
-    const ph = this.physics ?? (this.placement.scenery&&this.shadow==='disc'
+    const ph = this.physics?.type==='cuboid'?this.physics:(this.placement.scenery&&this.shadow==='disc'
       ? {radius:this.geometry?.params.shadowRadius??.25,height:this.geometry?.params.shadowHeight??.15}:undefined);
     if (!ph) return [];
     return plans.map((p) => ({
@@ -254,6 +236,7 @@ for(const [key,label,tiles,prob,scale] of [
   key,label,groups:[],placement:{tiles:[...tiles],hostRole:['ground','platform'],perCellProb:prob,
     scaleRange:[...scale],scenery:true,sinkIntoGround:.025},
   render:'instanced',shadow:'disc',variantCount:key==='scenery_slab'?SLAB_VARIANTS:1,
+  physics:{type:key==='scenery_slab'?'slabFragments':'bounds'},
   geometry:{type:key,params:{color:0xffffff,vertexColors:1,roughness:.84,metalness:key==='scenery_slab'?0:.16,shadowRadius:.26,shadowHeight:key==='scenery_service'?.32:.13}},
  }));
 }
@@ -439,8 +422,8 @@ function appendScenery(ctx:PropPlanContext,defs:MapEntityDecorBase[],out:Planned
     const sink=pick.placement.sinkIntoGround??0;
     candidates.push({score:hash2(gx,gz,ctx.seed+9816),prop:{
       propKey:pick.key,x:sx,z:sz,y:ctx.surfaceHeightAt(wx,wz)-sink,sink,scale,
-      rotY:pick.key==='scenery_slab'?hash2(gx,gz,ctx.seed+9815)*Math.PI*2:Math.floor(hash2(gx,gz,ctx.seed+9815)*4)*Math.PI/2,
-      variant:pick.key==='scenery_slab'?Math.floor(hash2(gx,gz,ctx.seed+9817)*SLAB_VARIANTS):0
+      rotY:pick.physics?.type==='slabFragments'?hash2(gx,gz,ctx.seed+9815)*Math.PI*2:Math.floor(hash2(gx,gz,ctx.seed+9815)*4)*Math.PI/2,
+      variant:Math.floor(hash2(gx,gz,ctx.seed+9817)*(pick.variantCount??1))
     }});
   }
   candidates.sort((a,b)=>a.score-b.score);
@@ -1830,13 +1813,13 @@ registerPropRenderer('instanced', {
     }
     const fill = (mesh: THREE.InstancedMesh, variant: number): void => {
       let idx = 0;
-      const slabSlots=type==='scenery_slab'?new Map<string,{slot:number;matrix:THREE.Matrix4;hidden:boolean}>():null;
+      const slabSlots=def.physics?.type==='slabFragments'?new Map<string,{slot:number;matrix:THREE.Matrix4;hidden:boolean}>():null;
       for (const p of instances) {
         if (p.variant % VC !== variant) continue;
         e.set(0, p.rotY, 0);
         q.setFromEuler(e);
         vp.set(p.x, p.y, p.z);
-        const yScale = type==='scenery_slab'?1:0.85 + 0.15 * ((p.variant % VC) / VC);
+        const yScale = def.physics?.type==='slabFragments'?1:0.85 + 0.15 * ((p.variant % VC) / VC);
         s.set(p.scale, p.scale * yScale, p.scale);
         m.compose(vp, q, s);
         if(slabSlots)slabSlots.set(slabLocalKey(p),{slot:idx,matrix:m.clone(),hidden:false});

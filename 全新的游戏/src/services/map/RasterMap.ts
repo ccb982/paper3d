@@ -22,13 +22,14 @@ import { caveRoofHitBudget } from "./CaveDurability";
 // ★ CPU 内存探针（HUD「CPU」行）：地形数据 + 各类缓存的自计字节
 import { deepBytes, registerMemProbe } from "./MemProbe";
 import {
-  makeChunkSource,
+  EDGE_CLIFF_BAND, makeChunkSource,
   refineChunkSource,
   cornerCell,
   interpolateCorners,
   type BlockSource,
 } from "./Refinements";
 import { envelopeLevelAt, PATCH_DEPTH } from "./FaceBuild";
+import {physicalSurfaceTopAt} from "../physics/StaticObstacleRegistry";
 import { planPlatformAprons, apronBandHeightAt, type ApronEdge } from "./decor/PlatformApron";
 import { planCementPlinths, cementPlinthHeightAt, type CementPlinthTile } from "./decor/CementPlinth";
 
@@ -598,6 +599,13 @@ export class RasterMap {
     if (apron !== null) return apron;
     const plinth = this.plinthHeightAt(x, z);
     return plinth===null?base:Math.max(base,plinth);
+  }
+
+  /** Foot support combines authoritative terrain and physically registered surfaces.
+   * Terrain generation/meshing/excavation deliberately continue to use terrain-only height. */
+  standingHeightAt(x:number,z:number,footY:number,stepRise=EDGE_CLIFF_BAND,excludeEntityId?:number):number{
+    const terrain=this.surfaceHeightAtFor(x,z,footY),physical=physicalSurfaceTopAt(x,z,footY,stepRise,1.6,excludeEntityId);
+    return physical===null?terrain:Math.max(terrain,physical);
   }
 
   /** ★ 带"第二层"的贴地采样（2026-09-14 浮空洞顶 / "坑洞 + 顶板封顶"）：

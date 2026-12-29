@@ -34,7 +34,7 @@ export class SceneryPhysics{
     let required=-Infinity;
     for(let i=0;i<pts.length;i+=3){
       tmp.set(pts[i],pts[i+1],pts[i+2]).applyQuaternion(q);
-      const h=this.em.groundHeightAt(p.x+tmp.x,p.z+tmp.z,p.y+.3);
+      const h=this.em.supportHeightAt(p.x+tmp.x,p.z+tmp.z,p.y+.3,f.entityId);
       if(Number.isFinite(h))required=Math.max(required,h-tmp.y);
     }
     return required;
@@ -49,7 +49,7 @@ export class SceneryPhysics{
     const p=f.mesh.position;
     const e=this.em.create({kind:'structure',x:p.x,y:p.y,z:p.z,physics:{type:'dynamic',options:{
       shape:{type:'convexHull',points:f.hull,hx:f.half.x,hy:f.half.y,hz:f.half.z},
-      density:.065,restitution:.06,friction:.28,linearDamping:.72,angularDamping:1.15,canSleep:true,ccd:true
+      characterSurface:'settled',density:.065,restitution:.06,friction:.28,linearDamping:.72,angularDamping:1.15,canSleep:true,ccd:true
     }}});
     if(!e.rigidBody){this.em.destroy(e.id);return;}
     f.entityId=e.id;f.body=e.rigidBody.handle;this.em.physics.setRotation(f.body,f.mesh.quaternion);
@@ -102,9 +102,9 @@ export class SceneryPhysics{
     }
     return {plan:p,pieces,near:true};
   }
-  private release(id:string,c:Cluster,restore=true):void{
+  private release(id:string,c:Cluster):void{
     for(const f of c.pieces){this.park(f);this.scene.remove(f.mesh);this.meshPool.push(f.mesh);}
-    if(restore)this.chunks.setSlabVisualHidden(c.plan.key,c.plan.local,false);
+    this.chunks.setSlabVisualHidden(c.plan.key,c.plan.local,false);
     this.clusters.delete(id);
   }
   /** Before actual fixed physics steps: consider the current and next short projectile path. */

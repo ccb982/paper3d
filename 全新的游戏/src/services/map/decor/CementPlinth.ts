@@ -132,20 +132,6 @@ export interface CementPlinthPhysics {
   indices: Uint32Array;
 }
 
-/** 台座构建：几何复用 buildTrapezoidPlinth；mesh 正置（rotation=0）、
- * 块中心放置 + 贴地；trimesh 给 host.createGround（可站可挡）。 */
-export function buildCementPlinths(
-  cx: number, cz: number, seed: number,
-  blockTypes: Uint8Array | undefined,
-  surfaceHeightAt: (x: number, z: number) => number,
-  originalSurfaceHeightAt?: (x:number,z:number)=>number,
-): { mesh: THREE.InstancedMesh; physics: CementPlinthPhysics } | null {
-  const tiles = planCementPlinths(cx, cz, seed, blockTypes,
-    (lx, lz) => surfaceHeightAt(cx * CHUNK_SIZE + lx, cz * CHUNK_SIZE + lz),
-    originalSurfaceHeightAt ? (lx,lz)=>originalSurfaceHeightAt(cx*CHUNK_SIZE+lx,cz*CHUNK_SIZE+lz):undefined);
-  return buildCementPlinthsFromTiles(tiles);
-}
-
 /** Runtime consumes RasterMap's authoritative cached plan, shared by height lookup, rendering and physics. */
 export function buildCementPlinthsFromTiles(tiles:readonly CementPlinthTile[]|null):{mesh:THREE.InstancedMesh;physics:CementPlinthPhysics}|null {
   if(!tiles?.length)return null;

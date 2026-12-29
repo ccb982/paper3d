@@ -1,6 +1,6 @@
 import type { LowerBodyCommand, LowerBodyContext, LowerBodyOutput } from '../command/lowerBody';
 import type { Stage0State } from '../servo/pipelineTypes';
-import { baseAng } from '../servo/baseTable';
+import { baseAng, baseAngFor } from '../servo/baseTable';
 import { solveStandStage1 } from './standStage1';
 import { buildStandStage2 } from './standStage2';
 import { getSquatStanceIntent, readSquatStanceFrame, getJumpHome, captureSquatStanceIntent } from '../squatStance';
@@ -162,7 +162,7 @@ export class RiseCommandV2 implements LowerBodyCommand {
     const jumpFastP = clamp(num('SQC_JUMP_FAST_P', 0.60), 0.05, 0.9);
     const jumpFastT = Math.max(0.05, num('SQC_JUMP_FAST_T', 0.24));
     const jumpAirP = clamp(num('SQC_JUMP_AIR_P', 0.12), 0, 0.4);
-    const jumpAbsP = clamp(num('SQC_JUMP_ABSORB_P', 0.60), 0.2, 1);
+    const jumpAbsP = clamp(num('SQC_JUMP_ABSORB_P', 0.30), 0.2, 1);
     const jumpAbsT = Math.max(0.05, num('SQC_JUMP_ABSORB_T', 0.35));
     const jumpHoldT = Math.max(0, num('SQC_JUMP_HOLD_T', 0.12));
     const jumpRise2T = Math.max(0.2, num('SQC_JUMP_RISE2_T', 1.2)) * (0.55 + 0.45 * jumpAbsP);
@@ -345,6 +345,7 @@ export class RiseCommandV2 implements LowerBodyCommand {
       }
       const landSpread = jumpMode && this.jumpPhase !== 'launch' && this.jumpPhase !== 'air'
         ? num('SQC_JUMP_LAND_SPREAD', 0) : 0;
+      const canonAxial = jumpMode && this.jumpPhase !== 'launch' && this.jumpPhase !== 'air';
       for (const sd of ['l', 'r'] as const) {
         const hi = jIdx(`hip_${sd}`), ki = jIdx(`knee_${sd}`), fi = jIdx(`foot_${sd}`);
         const dHip = hi >= 0 ? clamp(q0[hi]! - meanHip0, -0.12, 0.12) : 0;
@@ -356,7 +357,8 @@ export class RiseCommandV2 implements LowerBodyCommand {
         for (const [nm, ax] of [[`hip_${sd}`, 0], [`hip_${sd}`, 1], [`knee_${sd}`, 0], [`knee_${sd}`, 1], [`foot_${sd}`, 0], [`foot_${sd}`, 1]] as const) {
           const i = body.dofByName(nm, ax);
           if (i < 0) continue;
-          const vTgt = q0[i]! + (nm === `hip_${sd}` && ax === 0 ? hipLatDelta[sd] + landSpread : 0);
+          const cBase = canonAxial ? (baseAngFor('stand', nm, ax) ?? 0) : q0[i]!;
+          const vTgt = cBase + (nm === `hip_${sd}` && ax === 0 ? hipLatDelta[sd] + landSpread : 0);
           const isHip0 = nm === `hip_${sd}` && ax === 0;
           setAng(nm, ax, vTgt, isHip0 ? 600 : nm.startsWith('knee') ? 220 : nm.startsWith('hip') ? 300 : 200, (isHip0 ? 0.08 : 0.02) * Math.max(10, body.dofs[i]!.tauMax));
         }

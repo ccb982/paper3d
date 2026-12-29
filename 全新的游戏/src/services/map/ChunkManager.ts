@@ -607,7 +607,7 @@ export class ChunkManager {
     for(let cz=Math.floor((z-r)/60);cz<=Math.floor((z+r)/60);cz++){
       const key=chunkKeyOf(cx,cz);if(!this.hasSceneryLayer(key))continue;
       const plan=this.decorCache.get(key);if(!plan)continue;
-      for(const p of (plan.slabProps??=plan.props.filter(p=>p.propKey==='scenery_slab'))){
+      for(const p of (plan.slabProps??=plan.props.filter(p=>mapDecorByKey(p.propKey)?.physics?.type==='slabFragments'))){
         const wx=cx*60+p.x,wz=cz*60+p.z;
         if((wx-x)**2+(wz-z)**2>r*r)continue;
         result.push({key,local:slabLocalKey(p),x:wx,z:wz,y:this.raster.surfaceHeightAt(wx,wz)-(p.sink??0),
@@ -5044,8 +5044,8 @@ const key2 = chunkKeyOf(cx, cz);
       // Set dressing has real collision but is not a collectible, damageable resource or saved prop.
       if(def.placement.scenery)continue;
       // ★ 全量登记（无碰撞用名义半径/高度；查询只看水平距离）
-      const r = def.physics ? def.physics.radius * p.scale : 0.6;
-      const h = def.physics ? def.physics.height * p.scale : 1.0;
+      const r = def.physics?.type==='cuboid' ? def.physics.radius * p.scale : 0.6;
+      const h = def.physics?.type==='cuboid' ? def.physics.height * p.scale : 1.0;
       instances.push({
         key: p.propKey, cx, cz,
         x: cx * CHUNK_SIZE + p.x,

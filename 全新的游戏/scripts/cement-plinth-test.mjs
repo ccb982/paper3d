@@ -2,7 +2,7 @@ import {build} from 'esbuild';
 const source=String.raw`
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {planCementPlinths,buildCementPlinths,buildCementPlinthsFromTiles,cementPlinthHeightAt,disposeCementPlinthShared} from './src/services/map/decor/CementPlinth';
+import {planCementPlinths,buildCementPlinthsFromTiles,cementPlinthHeightAt,disposeCementPlinthShared} from './src/services/map/decor/CementPlinth';
 import {RasterMap} from './src/services/map/RasterMap';
 import {tileByKey} from './src/services/map/Tiles';
 const cx=-12,cz=-13,seed=417,blocks=new Uint8Array(225).fill(tileByKey('cement_platform').id);
@@ -19,7 +19,7 @@ assert.equal(afterClear.length,pristine.length);
 const loweredTile=afterClear.find(q=>q.bx===t.bx&&q.bz===t.bz);
 assert.equal(loweredTile.base,3);
 assert.equal(cementPlinthHeightAt(afterClear,x,z),3.7);
-const mesh=buildCementPlinths(cx,cz,seed,blocks,(a,b)=>lowered(a-cx*60,b-cz*60),original);
+const mesh=buildCementPlinthsFromTiles(afterClear);
 assert.equal(mesh.mesh.count,pristine.length);const matrix=new THREE.Matrix4();
 mesh.mesh.getMatrixAt(0,matrix);assert.equal(matrix.elements[13],3);
 const n=mesh.mesh.geometry.getAttribute('position').count;

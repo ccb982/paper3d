@@ -75,6 +75,11 @@ export class EntityManager {
     return this.raster.surfaceHeightAtFor(x,z,y);
   }
 
+  /** Real support excludes the querying body; terrain generation remains independent. */
+  supportHeightAt(x:number,z:number,y:number,excludeEntityId?:number):number{
+    return this.raster.standingHeightAt(x,z,y,undefined,excludeEntityId);
+  }
+
   /** 创建实体（带物理则自动注册刚体；★ userData = entity.id 注入碰撞体） */
   create(opts: EntityCreateOptions): Entity {
     const id = this.nextId++;
@@ -89,7 +94,7 @@ export class EntityManager {
             { x: opts.x, y: opts.y, z: opts.z }, opts.physics.options.shape, id,
             opts.physics.options.tileSlot, opts.physics.options.rotation,
             opts.physics.options.extraColliders, opts.physics.options.shapeOffset,
-            opts.physics.options.collisionGroups,
+            opts.physics.options.collisionGroups,opts.physics.options.characterSurface,
           )
         : opts.physics.type === 'kinematic'
           ? this.physicsWorld.addKinematic({ x: opts.x, y: opts.y, z: opts.z }, opts.physics.options.shape, id)
@@ -270,7 +275,7 @@ export class EntityManager {
     for (const base of this.bases.values()) base.retire('mode_cleanup');
     this.mapPlacements.clear();
     this.bases.clear();
-    this.entities.clear();
+    for(const id of this.entities.keys())this.destroy(id);
     this.raster.clear();
   }
 }
