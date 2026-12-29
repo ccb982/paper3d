@@ -76,8 +76,9 @@ export function settleShipDay(session: GameSession): void {
   production.issued = dailyWeaponLimit(production);
   production.weapon += production.issued;
   production.utility += researchDaily(ship.techTree);
-  for (const node of SHIP_TECH) {
+  for (const node of config.nodes) {
     if (!ship.techTree.includes(node.id)) continue;
+    // Retired purchases still grant their paid daily benefits, without new purchases.
     if(node.branch!==config.researchBranch)production.utility += utilityGain(node);
     if (node.effect.shield) ship.shield = Math.max(ship.shield, node.effect.shield);
   }

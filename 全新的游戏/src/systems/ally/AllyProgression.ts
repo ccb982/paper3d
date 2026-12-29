@@ -21,13 +21,17 @@ export function shipAllySupport(installed:readonly string[]):AllySupport {
   const apply=(branch:string,count=1)=>{
     const step=growth[branch]; if(step)for(const key of Object.keys(step) as (keyof AllySupport)[])result[key]+=(step[key]??0)*count;
   };
-  let legacy=0,active=0;
+  let legacy=0,active=0,hull=0,legacyBio=0;
   for(const id of new Set(installed)){
     const node=nodes.get(id);if(!node)continue;
     if(node.branch===shipConfig.researchBranch){if('retired' in node&&node.retired)legacy++;else active++;continue;}
+    if(node.branch==='舰体防护')hull++;
+    if(node.branch==='生物培养')legacyBio++;
     apply(node.branch);
   }
   apply(shipConfig.researchBranch,Math.max(legacy,active));
+  // Recovery progression moves to hull. Grandfather old paid recovery, but do not double it.
+  result.recovery-=Math.min(hull*(growth['舰体防护']?.recovery??0),legacyBio*(growth['生物培养']?.recovery??0));
   return result;
 }
 /** Support tests the ALLY position, not the target/player/camera. All sources

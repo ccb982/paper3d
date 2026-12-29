@@ -26,24 +26,24 @@ try{
  await page.click('[data-tree="航行补给"]');
  await install('tanks');await choose('tanks2');
  assert.match((await read()).text,/0\s*\/\s*10/);assert.ok((await read()).disabled);
- await page.click('[data-tree="舰船增伤"]');
- await install('support_link');
- let v=await read();assert.match(v.header,/武器配额/);assert.equal(v.nodes,4);assert.equal(v.trees,5);assert.match(v.text,/协同支援网/);
- await page.click('[data-tree="制造研发"]');await install('drone_workshop');
- await choose('field_workshop');v=await read();assert.ok(v.disabled);assert.match(v.text,/维修配额节点/);
+ await page.click('[data-tree="制造研发"]');
+ let v=await read();assert.match(v.header,/武器配额/);assert.equal(v.nodes,21);assert.equal(v.trees,3);
+ assert.match(await page.$eval('.st-ship',e=>e.innerText),/L0 默认解锁/);
+ await install('research_l1');
+ await choose('research_l2');v=await read();assert.ok(v.disabled);assert.match(v.text,/维修配额节点/);
  await page.evaluate(async()=>{const m=window.__ppMode(),{connectRelay}=await import('/src/core/Production.ts'),{SaveSystem}=await import('/src/core/SaveSystem.ts');for(let j=0;j<10;j++)connectRelay(m.session,'0,'+j,s=>SaveSystem.save(s));});
- await install('field_workshop');
+ await install('research_l2');
  await page.click('[data-tree="航行补给"]');await install('tanks2');await choose('tanks_mid');assert.ok((await read()).disabled);assert.match((await read()).text,/10\s*\/\s*30/);
  await page.click('[data-tree="制造研发"]');
- await choose('equipment_mid');v=await read();assert.ok(v.disabled);assert.match(v.text,/10\/30/);
+ await choose('research_l3');v=await read();assert.ok(v.disabled);assert.match(v.text,/10\/30/);
  await page.evaluate(async()=>{const m=window.__ppMode(),{connectRelay}=await import('/src/core/Production.ts'),{SaveSystem}=await import('/src/core/SaveSystem.ts');for(let j=10;j<30;j++)connectRelay(m.session,'0,'+j,s=>SaveSystem.save(s));});
- await install('equipment_mid');await choose('advanced_sync');assert.ok((await read()).disabled);assert.match((await read()).text,/30\s*\/\s*50/);
+ await install('research_l3');await choose('research_l4');assert.ok((await read()).disabled);assert.match((await read()).text,/30\s*\/\s*50/);
+ assert.match((await read()).text,/本级道具待设计/);
  await page.evaluate(async()=>{const m=window.__ppMode(),{connectRelay}=await import('/src/core/Production.ts'),{SaveSystem}=await import('/src/core/SaveSystem.ts');for(let j=30;j<50;j++)connectRelay(m.session,'0,'+j,s=>SaveSystem.save(s));});
- await install('advanced_sync');
+ await install('research_l4');await install('research_l5');assert.match((await read()).text,/本级道具待设计/);
  await page.click('[data-tree="航行补给"]');await install('tanks_mid');await install('tanks3');
- await page.click('[data-tree="舰船增伤"]');await install('support_array');await install('support_mid');await install('support_network');
  const research=await page.evaluate(()=>{const m=window.__ppMode(),s=m.session;return {tree:s.ship.techTree,relays:s.production.relays.length,quota:s.production.weapon,issued:s.production.issued,attack:s.player.attackPower,ui:document.querySelector('.st-support-stat').innerText};});
- assert.ok(research.tree.includes('advanced_sync')&&research.relays===50&&research.quota===research.issued&&research.attack===10);assert.match(research.ui,/70m/);
+ assert.ok(research.tree.includes('research_l5')&&research.relays===50&&research.quota===research.issued&&research.attack===10);assert.match(research.ui,/51m/);
  console.log('Actual technology UI',research);
  await page.evaluate(()=>{window.__ppMode().techOverlay.dispose();window.__ppEnterWorld();});
  await page.waitForFunction(()=>!!window.__ppMode?.()?.ship,{timeout:120000});
@@ -68,7 +68,7 @@ try{
   return {near,far,scaled,disabled,roster:roster.map(a=>[a.itemId,a.stats?.attackPower])};
  });
  console.log('Real game allies',game);
- assert.deepEqual(game.near,[45,23,244]);assert.deepEqual(game.far,[12,6,65]);assert.deepEqual(game.scaled,[12,6,650]);assert.equal(game.disabled,12);
- assert.ok(game.roster.some(([id,d])=>id==='kaltsit_drone'&&d===45));assert.deepEqual(errors,[]);
+ assert.deepEqual(game.near,[137,131,190]);assert.deepEqual(game.far,[12,6,65]);assert.deepEqual(game.scaled,[12,6,650]);assert.equal(game.disabled,12);
+ assert.ok(game.roster.some(([id,d])=>id==='kaltsit_drone'&&d===137));assert.deepEqual(errors,[]);
 }finally{await browser?.close();await server.close();}
 

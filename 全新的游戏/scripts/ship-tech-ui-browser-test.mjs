@@ -14,38 +14,38 @@ try{
  await page.goto('http://127.0.0.1:5423/?perf=1&seed=777',{waitUntil:'domcontentloaded',timeout:90000});
  await page.waitForFunction(()=>!!window.__ppMode?.()?.baseScene&&!!window.__ppMode().techOverlay,{timeout:120000});
  await page.evaluate(()=>window.__ppMode().techOverlay.show());
- await page.waitForSelector('.ship-tech .st-stage');
- await page.click('[data-tree="舰船增伤"]');
- await page.waitForFunction(()=>document.querySelector('.st-tree-title')?.textContent.includes('舰船增伤'));
- const stats=await page.evaluate(()=>{
+ await page.waitForSelector('.ship-tech nav .st-node');
+ const read=()=>page.evaluate(()=>{
   const r=document.querySelector('.ship-tech'),rect=e=>{const b=e.getBoundingClientRect();return{x:b.x,y:b.y,w:b.width,h:b.height,b:b.bottom,r:b.right}};
-  return {tabs:r.querySelectorAll('.st-tree-tabs button').length,nodes:r.querySelectorAll('.st-node').length,sidebar:rect(r.querySelector('.st-sidebar')),model:rect(r.querySelector('.st-stage')),details:rect(r.querySelector('article')),route:rect(r.querySelector('nav')),action:rect(r.querySelector('.st-install')),title:r.querySelector('.st-heading h2').textContent,theme:getComputedStyle(r.querySelector('article')).backgroundColor};
+  return {tabs:r.querySelectorAll('.st-tree-tabs button').length,model:rect(r.querySelector('.st-stage')),detail:rect(r.querySelector('article')),graph:rect(r.querySelector('nav')),action:rect(r.querySelector('.st-install')),nodes:[...r.querySelectorAll('.st-node')].map(e=>({...rect(e),name:e.querySelector('b').textContent,scroll:e.scrollHeight,client:e.clientHeight})),links:[...r.querySelectorAll('path.link')].map(e=>e.getAttribute('d'))};
  });
- assert.equal(stats.tabs,5);assert.equal(stats.nodes,4);assert.ok(stats.model.w>360&&stats.model.h>180);
- assert.ok(stats.sidebar.r<=stats.model.x&&stats.model.r<=stats.details.x&&stats.action.b<=720);
- console.log('1280x720 layout',stats);
- await new Promise(r=>setTimeout(r,1000));
- const shot=path.join(os.tmpdir(),'ship-tech-industrial-1280.png');await page.screenshot({path:shot});console.log('SCREENSHOT',shot);
- for(const [width,height] of [[1920,1080],[1024,600]]){
-  await page.setViewport({width,height});await new Promise(r=>setTimeout(r,650));
-  const dimensions=await page.evaluate(()=>{const q=s=>document.querySelector(s).getBoundingClientRect(),r=q('.ship-tech'),a=q('.st-install'),m=q('.st-stage'),n=q('.ship-tech nav');return {root:[r.width,r.height],buttonBottom:a.bottom,model:[m.width,m.height],nodeArea:n.height,nodes:[...document.querySelectorAll('.st-node')].map(e=>[e.getBoundingClientRect().width,e.getBoundingClientRect().height])}});
-  assert.ok(dimensions.buttonBottom<=height+1&&dimensions.model[0]>280&&dimensions.model[1]>150&&dimensions.nodes.every(n=>n[0]>65&&n[1]>55));
-  console.log(width,height,dimensions);
+ function check(s,w,h,expected){
+  assert.equal(s.tabs,3);assert.equal(s.nodes.length,expected);assert.equal(s.model.w,0);
+  assert.ok(s.graph.w>s.detail.w&&s.graph.h>=h*.45&&s.action.b<=h+1,JSON.stringify(s));
+  for(const n of s.nodes)assert.ok(n.x>=s.graph.x-1&&n.r<=s.graph.r+1&&n.y>=s.graph.y-1&&n.b<=s.graph.b+1&&n.scroll<=n.client+5,JSON.stringify(n));
+  for(let i=0;i<s.nodes.length;i++)for(let j=i+1;j<s.nodes.length;j++){const a=s.nodes[i],b=s.nodes[j];assert.ok(a.r<=b.x+1||b.r<=a.x+1||a.b<=b.y+1||b.b<=a.y+1,'Overlapping nodes '+a.name+' / '+b.name);}
+ }
+ await page.click('[data-tree="制造研发"]');
+ for(const [w,h] of [[1280,720],[1920,1080],[1024,600],[844,390],[667,375]]){
+  await page.setViewport({width:w,height:h});await new Promise(r=>setTimeout(r,150));
+  const state=await read();check(state,w,h,21);assert.equal(state.links.length,16);
+  assert.ok(state.links.every(d=>{const t=d.split(' ');return t.length===5&&t[0]==='M'&&t[3]==='V'&&[1,2,4].every(i=>Number.isFinite(Number(t[i])));}));
+  console.log('All vertical trees',w,h,Math.round(state.graph.w),Math.round(state.graph.h));
+  if(w===1280||w===844){const shot=path.join(os.tmpdir(),'ship-tech-vertical-'+w+'.png');await page.screenshot({path:shot});console.log('SCREENSHOT',shot);}
+  await page.click('[data-tree="舰体防护"]');assert.equal((await read()).nodes.length,21);
+  await page.click('[data-tree="制造研发"]');assert.equal((await read()).nodes.length,21);
  }
  await page.setViewport({width:1280,height:720});
  await page.click('[data-tree="航行补给"]');await page.click('[data-tech="tanks2"]');
- assert.equal(await page.$$eval('.st-node',n=>n.length),8);
- for(const [width,height] of [[1280,720],[1920,1080],[1024,600]]){
-   await page.setViewport({width,height});
-   const layout=await page.$$eval('.st-node',ns=>ns.map(e=>{const b=e.getBoundingClientRect();return {h:b.height,w:b.width,scroll:e.scrollHeight,client:e.clientHeight,name:e.querySelector('b').textContent}}));
-   assert.ok(layout.every(n=>n.h>=55&&n.w>=65&&n.scroll<=n.client+2),JSON.stringify(layout));
- }
- await page.setViewport({width:1280,height:720});
  const locked=await page.$eval('.st-install',e=>({text:e.textContent,disabled:e.disabled}));
  assert.match(locked.text,/查看/);
- await page.click('.st-install');
- assert.equal(await page.$eval('.st-heading h2',e=>e.textContent),'远航油箱');
+ await page.click('.st-install');assert.equal(await page.$eval('.st-heading h2',e=>e.textContent),'远航油箱');
+ await page.click('.st-preview-toggle');await page.waitForSelector('.st-stage',{visible:true});assert.ok((await read()).model.w>500);
+ await page.click('.st-compare button:last-child');
+ await new Promise(r=>setTimeout(r,500));
+ const preview=path.join(os.tmpdir(),'ship-tech-preview-1280.png');await page.screenshot({path:preview});console.log('SCREENSHOT',preview);
+ await page.keyboard.press('Escape');await page.waitForSelector('.st-route',{visible:true});assert.equal((await read()).model.w,0);
  await page.keyboard.press('Escape');assert.equal(await page.$('.ship-tech'),null);assert.deepEqual(errors,[]);
- console.log('Navigation and close verified');
+ console.log('PASS graph priority, all lanes, five viewport sizes, preview, prerequisites, navigation and close');
 }finally{await browser?.close();await server.close();}
 

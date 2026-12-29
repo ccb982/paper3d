@@ -6,7 +6,7 @@
   "legacyResearchTier": {"foundry": 1, "drone_workshop": 1, "assembly": 2, "field_workshop": 2, "equipment_mid": 3, "training_lab": 3, "stimulant_lab": 3, "medical_mid": 3, "foundry_mid": 3, "precision_foundry": 4, "advanced_sync": 5},
   "defaultRecipes": ["sugar", "tumu_laojie", "gummy_honey_candy", "frostnova_spicy_candy"],
   "allySupportGrowth": {
-    "舰体防护": {"health": 0.05, "defense": 0.05},
+    "舰体防护": {"health": 0.05, "defense": 0.05, "recovery": 0.06},
     "航行补给": {"radius": 4, "tempo": 0.05, "avoidance": 0.05},
     "制造研发": {"bonus": 0.1, "critical": 0.05},
     "生物培养": {"health": 0.04, "recovery": 0.12},
@@ -215,25 +215,25 @@
       "id": "training_lab", "name": "生物培养舱", "branch": "生物培养", "requires": null,
       "description": "改善舰船生物培养条件，提高友军生命和持续恢复的属性继承。",
       "cost": [{"itemId": "wood", "count": 18}, {"itemId": "raw_rock", "count": 20}, {"itemId": "device", "count": 2}],
-      "effect": {}, "recipes": []
+      "effect": {}, "recipes": [], "retired": true
     },
     {
       "id": "stimulant_lab", "name": "活性培养", "branch": "生物培养", "requires": "training_lab",
       "description": "优化生物培养控制，提高友军生命和持续恢复的属性继承。",
       "cost": [{"itemId": "iron_grain", "count": 30}, {"itemId": "ketone", "count": 12}, {"itemId": "polyester", "count": 6}],
-      "effect": {}, "recipes": []
+      "effect": {}, "recipes": [], "retired": true
     },
     {
       "id": "medical_mid", "name": "培养增容", "branch": "生物培养", "requires": "stimulant_lab",
       "description": "每日功能配额增加1点，并提高友军恢复支援。",
       "cost": [{"itemId": "iron_grain", "count": 35}, {"itemId": "ketone", "count": 15}, {"itemId": "device", "count": 5}],
-      "effect": {"utility": 1}, "recipes": []
+      "effect": {"utility": 1}, "recipes": [], "retired": true
     },
     {
       "id": "medical_workshop", "name": "综合培养线", "branch": "生物培养", "requires": "medical_mid",
       "description": "完善培养线，每日再增加1点功能配额。",
       "cost": [{"itemId": "iron_grain", "count": 35}, {"itemId": "ketone", "count": 15}, {"itemId": "device", "count": 5}],
-      "effect": {"utility": 1}, "recipes": []
+      "effect": {"utility": 1}, "recipes": [], "retired": true
     }
   ]
 }

@@ -119,8 +119,8 @@ assert.equal(craft.inspect('washing_machine').locked,true);
 assert.equal(craft.inspect('gummy_honey_candy').locked,false);
 assert.equal(craft.inspect('frostnova_spicy_candy').locked,false);
 assert.equal(craft.inspect('kaltsit_drone').perBatch,0);
-assert.equal(tech.install('training_lab').ok,true);
-assert.equal(tech.install('stimulant_lab').ok,true);
+assert.equal(tech.install('training_lab').ok,false);
+assert.equal(tech.install('stimulant_lab').ok,false);
 assert.equal(craft.inspect('gummy_honey_candy').perBatch,1);
 assert.equal(craft.inspect('frostnova_spicy_candy').perBatch,1);
 assert.equal(tech.install('research_l5').ok,false);
@@ -137,7 +137,9 @@ assert.ok(support.radius>35&&support.bonus>.75&&support.health>.25&&support.reco
 assert.equal(shipAllySupport(['cargo']).radius,39);
 assert.ok(shipAllySupport(['keel']).defense>.25);
 assert.ok(shipAllySupport(['foundry']).bonus>.75);
-assert.ok(shipAllySupport(['training_lab']).recovery>.25);
+assert.ok(shipAllySupport(['training_lab']).recovery>.25); // retired paid credit
+assert.ok(shipAllySupport(['keel']).recovery>.25);
+assert.equal(shipAllySupport(['keel','training_lab']).recovery,shipAllySupport(['training_lab']).recovery);
 assert.ok(shipAllySupport(['support_link']).bonus>.75); // paid legacy credit preserved
 for(const id of ['kaltsit_drone','zuzong','turret_washer','turret_dryer']){
  assert.equal(resolveAllyDamage(id,10,ids,far,at),resolveAllyDamage(id,10000,ids,far,at));
@@ -310,8 +312,8 @@ assert.equal(vertices(all),total);
 assert.equal(all.children.length,2);
 disposeObject(all);
 // Five grouped trees: preserve each original independent three-stage lane.
-assert.deepEqual(SHIP_TECH_BRANCHES,['舰体防护','航行补给','制造研发','生物培养']);
-assert.equal(SHIP_TECH.length,25);
+assert.deepEqual(SHIP_TECH_BRANCHES,['舰体防护','航行补给','制造研发']);
+assert.equal(SHIP_TECH.length,21);
 // A fresh save (even with sufficient materials) must meet the common tier gate.
 // Existing installations are grandfathered; repair counts are never spent.
 for(const node of SHIP_TECH){
@@ -338,7 +340,7 @@ for(const node of SHIP_TECH){
 
 for(const branch of SHIP_TECH_BRANCHES){
  const branchNodes=shipTechBranch(branch);
- assert.equal(branchNodes.length,branch==='制造研发'?5:branch==='生物培养'?4:8,branch);
+ assert.equal(branchNodes.length,branch==='制造研发'?5:8,branch);
  const b=fixture(),p0=structuredClone(b.s.player);
  for(let j=0;j<50;j++)connectRelay(b.s,'0,'+j,()=>true);
  for(const n of branchNodes){
