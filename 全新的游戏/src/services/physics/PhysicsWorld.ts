@@ -38,6 +38,7 @@ export const GROUP_COVER_SOLID = 0x0008;
 export type ColliderShape =
   | { type: 'ball'; radius: number }
   | { type: 'cuboid'; hx: number; hy: number; hz: number }
+  | { type: 'convexHull'; points: Float32Array; hx:number; hy:number; hz:number }
   /** 胶囊（角色用：贴片宽/高更真实）；halfHeight=半高（不含帽），radius=半径，轴=Y */
   | { type: 'capsule'; halfHeight: number; radius: number }
   /** ★ 圆柱（舰船等抽象碰撞体）；halfHeight=半高，radius=半径，轴=Y（横放需配 BodyOptions.rotation） */
@@ -61,6 +62,8 @@ function makeColliderDesc(shape: ColliderShape): RAPIER.ColliderDesc {
       return RAPIER.ColliderDesc.ball(shape.radius);
     case 'cuboid':
       return RAPIER.ColliderDesc.cuboid(shape.hx, shape.hy, shape.hz);
+    case 'convexHull':
+      return RAPIER.ColliderDesc.convexHull(shape.points)??RAPIER.ColliderDesc.cuboid(shape.hx,shape.hy,shape.hz);
     case 'capsule':
       return RAPIER.ColliderDesc.capsule(shape.halfHeight, shape.radius);
     case 'cylinder':
@@ -114,6 +117,8 @@ export interface BodyOptions {
   shapeOffset?: { x: number; y: number; z: number };
   /** ★ 恢复系数（反弹：子弹打地面/墙弹起；默认 0 不弹） */
   restitution?: number;
+  /** Optional dynamic contact friction; default stays Rapier default. */
+  friction?:number;
   /** ★ 分块地面分区槽位（grid 分区 cell 序）：创建首块时登记进记账，
    *   后续 setTileCollider 可原位替换（挖坑只重建受影响分区） */
   tileSlot?: number;
@@ -235,7 +240,7 @@ export class PhysicsWorld {
     }
     desc.userData = opts.userData ?? 0; // ★ 实体身份（碰撞事件携带，见 CollisionEvent）
     const body = this.world.createRigidBody(desc);
-    const col = this.attachCollider(body, opts.shape, opts.sensor ?? false, opts.density, opts.restitution, opts.rotation, opts.shapeOffset, opts.collisionGroups);
+    const col = this.attachCollider(body, opts.shape, opts.sensor ?? false, opts.density, opts.restitution, opts.rotation, opts.shapeOffset, opts.collisionGroups, opts.friction);
     if (opts.extraColliders) {
       for (const c of opts.extraColliders) {
         this.attachCollider(body, c.shape, opts.sensor ?? false, opts.density, opts.restitution, undefined, c.offset, opts.collisionGroups);
@@ -250,7 +255,7 @@ export class PhysicsWorld {
     body: RAPIER.RigidBody, shape: ColliderShape, sensor = false,
     density?: number, restitution?: number, rotation?: Quat,
     offset?: { x: number; y: number; z: number },
-    collisionGroups?: number,
+    collisionGroups?: number, friction?:number,
   ): RAPIER.Collider {
     const desc = makeColliderDesc(shape);
     if (rotation) desc.setRotation(rotation); // ★ 碰撞体局部旋转（圆柱横放等）
@@ -259,6 +264,7 @@ export class PhysicsWorld {
     if (sensor) desc.setSensor(true);
     if (density !== undefined) desc.setDensity(density);
     if (restitution !== undefined) desc.setRestitution(restitution);
+    if (friction !== undefined) desc.setFriction(friction);
     // ★ 碰撞事件（默认 NONE → 事件从不产生；子弹命中/拾取/碰撞分发全部依赖）
     desc.setActiveEvents(ActiveEvents.COLLISION_EVENTS);
     return this.world.createCollider(desc, body);
@@ -348,6 +354,7 @@ export class PhysicsWorld {
     }
     this.world.removeRigidBody(body);
     this.bodyById.delete(id);
+    this.colliders.delete(id);
   }
 
   /** 读取刚体位置（同步到实体时用） */
@@ -387,6 +394,10 @@ export class PhysicsWorld {
   applyImpulseAtPoint(id: number, x: number, y: number, z: number, px: number, py: number, pz: number): void {
     this.getBody(id)?.applyImpulseAtPoint({ x, y, z }, { x: px, y: py, z: pz }, true);
   }
+
+  /** Put settled cosmetic bodies to rest immediately; physical contact wakes them. */
+  sleep(id:number):void{this.getBody(id)?.sleep();}
+  isSleeping(id:number):boolean{return this.getBody(id)?.isSleeping()??true;}
 
   /** 唤醒刚体（被推动时必须醒着，否则冲量被 sleep 吃掉） */
   wake(id: number): void {

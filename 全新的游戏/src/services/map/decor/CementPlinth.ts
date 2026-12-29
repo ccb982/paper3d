@@ -52,13 +52,18 @@ export interface CementPlinthTile {
   base: number; // 台座基面高度（世界；块中心采样，台座铺满整格）
 }
 
-/** 该 4×4 块内任一 1m 格被挖（levels>0）—— 被挖掉的块不再立台座 */
-function blockDug(levels: Uint8Array, bx: number, bz: number): boolean {
-  for (let dz = 0; dz < 4; dz++) {
-    const row = (bz * 4 + dz) * CHUNK_SIZE + bx * 4;
-    for (let dx = 0; dx < 4; dx++) if (levels[row + dx] > 0) return true;
-  }
-  return false;
+/** The platform bridges local pits. It settles only when the supporting ground
+ * beneath the footprint has actually dropped, rather than disappearing at level 1.
+ * A flat rigid base never rises above its original installation height. */
+function supportedBase(H:(lx:number,lz:number)=>number,originalH:((lx:number,lz:number)=>number)|undefined,
+  bx:number,bz:number):number {
+  const x=bx*4+2,z=bz*4+2,center=H(x,z);
+  const original=originalH?.(x,z);
+  if(original!==undefined&&center>=original-1e-5)return Math.min(center,original);
+  let support=center;
+  for(let dz=0;dz<4;dz++)for(let dx=0;dx<4;dx++)
+    support=Math.max(support,H(bx*4+dx+.5,bz*4+dz+.5));
+  return original===undefined?support:Math.min(original,support);
 }
 
 /** 本 chunk 台座计划：遍历 15×15 块，水泥高台 + 哈希 < 0.35 → 台座 */
@@ -66,7 +71,7 @@ export function planCementPlinths(
   cx: number, cz: number, seed: number,
   blockTypes: Uint8Array | undefined,
   H: (lx: number, lz: number) => number,
-  levels?: Uint8Array,
+  originalH?: (lx:number,lz:number)=>number,
 ): CementPlinthTile[] | null {
   if (!blockTypes) return null;
   const out: CementPlinthTile[] = [];
@@ -74,11 +79,8 @@ export function planCementPlinths(
     for (let bx = 0; bx < 15; bx++) {
       if (tileById(blockTypes[bz * 15 + bx]).key !== 'cement_platform') continue;
       if (hash2(cx * 15 + bx, cz * 15 + bz, seed + 0x51E7) >= PLINTH_P) continue;
-      // ★ 已被挖掉的地块不立台座（2026-11-14）：台座整格铺满，与坑洞共面
-      //   ⇒ 同一块上「台座 + 坑洞」重叠会整块闪；有坑就不摆。
-      if (levels && blockDug(levels, bx, bz)) continue;
-      // 块中心基面高度（★ 用基面采样，防自反馈；台座铺满整格，块内统一）
-      out.push({ bx, bz, base: H(bx * 4 + 2, bz * 4 + 2) });
+      // Deterministic existence is independent of damage levels (including old saves).
+      out.push({bx,bz,base:supportedBase(H,originalH,bx,bz)});
     }
   }
   return out.length > 0 ? out : null;
@@ -136,15 +138,22 @@ export function buildCementPlinths(
   cx: number, cz: number, seed: number,
   blockTypes: Uint8Array | undefined,
   surfaceHeightAt: (x: number, z: number) => number,
-  levels?: Uint8Array,
+  originalSurfaceHeightAt?: (x:number,z:number)=>number,
 ): { mesh: THREE.InstancedMesh; physics: CementPlinthPhysics } | null {
   const tiles = planCementPlinths(cx, cz, seed, blockTypes,
-    (lx, lz) => surfaceHeightAt(cx * CHUNK_SIZE + lx, cz * CHUNK_SIZE + lz), levels);
-  if (!tiles) return null;
+    (lx, lz) => surfaceHeightAt(cx * CHUNK_SIZE + lx, cz * CHUNK_SIZE + lz),
+    originalSurfaceHeightAt ? (lx,lz)=>originalSurfaceHeightAt(cx*CHUNK_SIZE+lx,cz*CHUNK_SIZE+lz):undefined);
+  return buildCementPlinthsFromTiles(tiles);
+}
+
+/** Runtime consumes RasterMap's authoritative cached plan, shared by height lookup, rendering and physics. */
+export function buildCementPlinthsFromTiles(tiles:readonly CementPlinthTile[]|null):{mesh:THREE.InstancedMesh;physics:CementPlinthPhysics}|null {
+  if(!tiles?.length)return null;
 
   const geo = getSharedGeo();
   const mat = getSharedMat();
   const mesh = new THREE.InstancedMesh(geo, mat, tiles.length);
+  mesh.name='cement-plinth';
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const v = new THREE.Vector3();

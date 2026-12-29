@@ -13,7 +13,7 @@ import { resetAnklePosture } from './servo/anklePosture';
 import { resetFootLateral } from './servo/supportReg';
 import { resetFzBudget } from './servo/fzBudget';
 import { qConj, qInvRotateVec, qMul, qOf, qRotateVec } from './quat';
-import { requestStandRighting, isStandRightingSettled, getStandArmHomeTargets, getStandHomeFeet, getStandHomeFootYaw } from './standServo/standRighting';
+import { requestStandRighting, isStandRightingSettled, getStandArmHomeTargets, getStandHomeFeet, getStandHomeFootYaw, getStandHomeFootYawOffset } from './standServo/standRighting';
 import { ensureJumpHome, getJumpHome, readSquatStanceFrame } from './squatStance';
 import type { StepPlan } from './walkServo/walkStepPlan';
 
@@ -102,6 +102,7 @@ export class SquatRuntime {
   private prePhase: 'idle' | 'center' | 'wait-start' | 'walking' | 'settle' = 'idle';
   private preTimer = 0;
   private preRounds = 0;
+  private preAnchor: { cx: number; cz: number; fwdX: number; fwdZ: number; baseYaw: number; yawL: number; yawR: number } | null = null;
   private preCenterDur = 1.2;
   private readonly ctx: { sensors: ControlModule['sensors']; bal: ControlModule['warner']; body: World['body']; world: World };
 
@@ -184,6 +185,7 @@ export class SquatRuntime {
         this.preIndex = 0;
         this.preTimer = 0;
         this.preRounds = 0;
+        this.preAnchor = null;
         this.prePhase = 'idle';
         this.pending = false;
         requestStandRighting(w, false, true);
@@ -197,6 +199,7 @@ export class SquatRuntime {
     // （它会把行走后不在世界原点的 COM 往旧 home 拉，造成侧移/冲击后再交给蹲下）。
     // 蹲下前先做站姿归一：脚距/脚位偏离标准站姿时，用低净空微抬步把脚挪回。
     this.awaitRighting = false;
+    this.preAnchor = null;
     const skipPreAlign = !!this.opts.skipPreAlign;
     const envNow = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
     const jumpPreHome = String(envNow.SQC_PRE_SQUAT_HOME ?? '0') === '1';
@@ -253,6 +256,28 @@ export class SquatRuntime {
     }
   }
 
+  private capturePreAlignAnchor(): void {
+    const { world: w } = this;
+    const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+    const numE = (k: string, d: number): number => {
+      const v = Number(env[k]);
+      return Number.isFinite(v) ? v : d;
+    };
+    const com = new Float64Array(3);
+    w.body.com(com);
+    const stF = readSquatStanceFrame(w);
+    const fwdX = stF.footFwdX, fwdZ = stF.footFwdZ;
+    const baseYaw = Math.atan2(-fwdZ, fwdX);
+    const off = getStandHomeFootYawOffset(w);
+    const homeYawOff = off ?? { l: 0, r: 0 };
+    // 允许无 reset 时按当前朝向建立局部标准轴；不依赖世界原点。
+    void numE;
+    this.preAnchor = {
+      cx: com[0]!, cz: com[2]!, fwdX, fwdZ, baseYaw,
+      yawL: baseYaw + homeYawOff.l, yawR: baseYaw + homeYawOff.r,
+    };
+  }
+
   /** 蹲下前站姿归一：目标为当前 COM 正下方、朝向对齐、默认 30cm 站距；3cm 容差内不挪脚。 */
   private computePreSquatAlign(): Array<{ support: 'l' | 'r'; swing: 'l' | 'r'; plan: StepPlan }> {
     const { world: w, control: ctl } = this;
@@ -261,6 +286,7 @@ export class SquatRuntime {
       const v = Number(env[k]);
       return Number.isFinite(v) ? v : d;
     };
+    if (String(env.SQC_PRE_SQUAT_SPACING_ONLY ?? '0') === '1' && !this.preAnchor) this.capturePreAlignAnchor();
     // 注意：start() 刚调用 resetCourt() 清过 sensors；这里必须从 body 读实时 COM，
     // 不能用 ctl.sensors.com（否则会得到 0，把脚目标算到世界原点）。
     const comBuf = new Float64Array(3);
@@ -281,15 +307,59 @@ export class SquatRuntime {
     };
     const pL = footBody('l');
     const pR = footBody('r');
-    if (String(env.SQC_PRE_SQUAT_SPACING_ONLY ?? '0') === '1') {
-      // 相对局部的标准站姿：以当前朝向/COM 为参考，双脚并排对称于 COM 两侧，
-      // 目标间距=标准站距、脚朝向与身体前向一致。每次只规划下一步，步后重新测量。
+    if (String(env.SQC_JUMP_MODE ?? '0') === '1') {
+      // 跳跃只检查两件简单事：双脚间距在可用范围、COM 在双脚中点附近。
+      // 都合适就直接蹲（不再为了几毫米/yaw 微调去走碎步）；只有明显不合格才挪一只脚。
+      const anchor = this.preAnchor!;
+      const stF = readSquatStanceFrame(w);
+      const fwdX = stF.footFwdX, fwdZ = stF.footFwdZ;
+      const latX = -fwdZ, latZ = fwdX;
+      const midX = 0.5 * (pL.x + pR.x), midZ = 0.5 * (pL.z + pR.z);
+      const span = Math.abs((pL.x - pR.x) * latX + (pL.z - pR.z) * latZ);
+      const comOff = Math.hypot(comBuf[0]! - midX, comBuf[2]! - midZ);
+      const widthOk = span >= Math.max(0.20, num('SQC_PRE_SQUAT_WIDTH_MIN', 0.285))
+        && span <= Math.min(0.44, num('SQC_PRE_SQUAT_WIDTH_MAX', 0.38));
+      const centerOk = comOff <= Math.max(0.02, num('SQC_PRE_SQUAT_CENTER_TOL', 0.045));
+      if (widthOk && centerOk) return [];
       const spW = Math.max(0.20, Math.min(0.44, num('SQC_PRE_SQUAT_WIDTH', 0.32)));
-      const spTol = Math.max(0.006, num('SQC_PRE_SQUAT_TOL', 0.012));
+      const spTol = Math.max(0.008, num('SQC_PRE_SQUAT_TOL', 0.015));
+      const maxStep = Math.max(0.02, num('SQC_PRE_SQUAT_MAX_STEP', 0.075));
+      const tLx = anchor.cx + latX * spW * 0.5, tLz = anchor.cz + latZ * spW * 0.5;
+      const tRx = anchor.cx - latX * spW * 0.5, tRz = anchor.cz - latZ * spW * 0.5;
+      const eLx = tLx - pL.x, eLz = tLz - pL.z;
+      const eRx = tRx - pR.x, eRz = tRz - pR.z;
+      const eL = Math.hypot(eLx, eLz), eR = Math.hypot(eRx, eRz);
+      const needL = eL > spTol, needR = eR > spTol;
+      if (!needL && !needR) return [];
+      let swing: 'l' | 'r';
+      if (needL && needR) swing = eL >= eR ? 'l' : 'r';
+      else swing = needL ? 'l' : 'r';
+      const support: 'l' | 'r' = swing === 'l' ? 'r' : 'l';
+      const ex = swing === 'l' ? eLx : eRx;
+      const ez = swing === 'l' ? eLz : eRz;
+      const len = Math.hypot(ex, ez);
+      const scale = len > maxStep ? maxStep / len : 1;
+      const base = swing === 'l' ? pL : pR;
+      const clearance = Math.max(0.012, Math.min(0.028, 0.012 + 0.18 * Math.min(len, maxStep)));
+      return [{
+        support, swing,
+        plan: {
+          side: swing, kind: 'align', forward: 0, lateral: 0, yaw: 0,
+          targetX: base.x + ex * scale, targetZ: base.z + ez * scale,
+          clearance, maxFeedback: 0.02,
+        },
+      }];
+    }
+    if (String(env.SQC_PRE_SQUAT_SPACING_ONLY ?? '0') === '1') {
+      // 相对局部标准站姿：起始时冻结标准轴/中心（当前 COM + 双脚平均朝向），
+      // 目标双脚并排对称于该中心，脚朝向恢复标准外展角。每步后对照同一目标重规划，
+      // 不再把目标绑在实时 COM 上（否则脚动导致 COM 动、目标跟着跑，越挪越偏）。
+      const anchor = this.preAnchor!;
+      const spW = Math.max(0.20, Math.min(0.44, num('SQC_PRE_SQUAT_WIDTH', 0.32)));
+      const spTol = Math.max(0.006, num('SQC_PRE_SQUAT_TOL', 0.015));
       const yawTol = Math.max(0.02, num('SQC_PRE_SQUAT_YAW_TOL', 0.08));
       const maxStep = Math.max(0.02, num('SQC_PRE_SQUAT_MAX_STEP', 0.075));
-      const stF = readSquatStanceFrame(w);
-      const fwdX = stF.fwdX, fwdZ = stF.fwdZ;
+      const fwdX = anchor.fwdX, fwdZ = anchor.fwdZ;
       const latX = -fwdZ, latZ = fwdX;
       const yawNow = (side: 'l' | 'r'): number => {
         const bi = w.body.indexByKey.get(`foot_${side}`);
@@ -302,13 +372,13 @@ export class SquatRuntime {
         return Math.atan2(-fz, fx);
       };
       const wrapA = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
-      const tLx = comBuf[0]! + latX * spW * 0.5, tLz = comBuf[2]! + latZ * spW * 0.5;
-      const tRx = comBuf[0]! - latX * spW * 0.5, tRz = comBuf[2]! - latZ * spW * 0.5;
+      const tLx = anchor.cx + latX * spW * 0.5, tLz = anchor.cz + latZ * spW * 0.5;
+      const tRx = anchor.cx - latX * spW * 0.5, tRz = anchor.cz - latZ * spW * 0.5;
       const eLx = tLx - pL.x, eLz = tLz - pL.z;
       const eRx = tRx - pR.x, eRz = tRz - pR.z;
       const eL = Math.hypot(eLx, eLz), eR = Math.hypot(eRx, eRz);
-      const dYawL = wrapA(stF.yaw - yawNow('l'));
-      const dYawR = wrapA(stF.yaw - yawNow('r'));
+      const dYawL = wrapA(anchor.yawL - yawNow('l'));
+      const dYawR = wrapA(anchor.yawR - yawNow('r'));
       const needL = eL > spTol || Math.abs(dYawL) > yawTol;
       const needR = eR > spTol || Math.abs(dYawR) > yawTol;
       if (!needL && !needR) return [];
@@ -395,6 +465,7 @@ export class SquatRuntime {
     this.preSteps = [];
     this.preIndex = 0;
     this.preRounds = 0;
+    this.preAnchor = null;
     (globalThis as { __SQC_PRE_SQUAT_ALIGN?: unknown }).__SQC_PRE_SQUAT_ALIGN = {
       active: false, done: true, t: +w.clock.toFixed(2),
     };
@@ -451,6 +522,7 @@ export class SquatRuntime {
       }
       ctl.stopStandTurn();
       this.prePhase = 'idle';
+      this.preAnchor = null;
       this.preSteps = this.computePreSquatAlign();
       this.preIndex = 0;
       this.preTimer = 0;

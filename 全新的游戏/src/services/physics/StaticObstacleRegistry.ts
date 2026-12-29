@@ -25,6 +25,9 @@ export interface StaticObstacle {
   yaw?: number;
   /** ★ 顶面可站（船体）：脚底 ≥ 顶面-0.1 时不再推挤（站/跳在顶上不推） */
   walkableTop?: boolean;
+  /** Low fixed decoration is a real step surface, not a wall to climb. */
+  stepSurface?: boolean;
+  enabled?:boolean;
   /** ★ 墙标记（城墙/墙）：近战线段被其截断（墙挡近战，2026-09-19） */
   wall?: boolean;
   /** 桶半径（内部：圆=r；矩形=外接半径） */
@@ -52,10 +55,10 @@ export function addStaticObstacle(id: number, x: number, y: number, z: number, r
 export function addStaticObstacleRect(
   id: number, x: number, y: number, z: number,
   hw: number, hl: number, hy: number, yaw: number,
-  walkableTop = true, wall = false,
+  walkableTop = true, wall = false, stepSurface=false,
 ): void {
   const br = Math.hypot(hw, hl);
-  insert({ id, x, y, z, r: Math.max(hw, hl), hy, q: 0, hw, hl, yaw, walkableTop, wall, br });
+  insert({ id, x, y, z, r: Math.max(hw, hl), hy, q: 0, hw, hl, yaw, walkableTop, wall, stepSurface, br });
 }
 
 function insert(o: StaticObstacle): void {
@@ -104,12 +107,33 @@ export function queryStaticObstaclesInto(
       const arr = buckets.get(bucketKey(ix, iz));
       if (!arr) continue;
       for (const o of arr) {
-        if (o.q === seq) continue;
+        if(o.enabled===false||o.q===seq)continue;
         o.q = seq;
         out.push(o);
       }
     }
   }
+}
+
+/** Park/unpark shares the body lifecycle; no invisible support remains in the spatial index. */
+export function setStaticObstacleEnabled(id:number,enabled:boolean):void{
+  const o=live.get(id);if(o)o.enabled=enabled;
+}
+
+/** Exact point-in-rotated-collider support query. One bucket; no Rapier query or allocations.
+ * Only low step surfaces opt in; existing covers and ship decks keep their own semantics. */
+export function stepSurfaceTopAt(x:number,z:number,footY:number,maxRise=.6):number|null{
+  const bucket=buckets.get(bucketKey(Math.floor(x/CELL),Math.floor(z/CELL)));
+  if(!bucket)return null;
+  let highest=-Infinity;
+  for(const o of bucket){
+    if(!o.stepSurface||o.enabled===false||o.hw===undefined||o.hl===undefined)continue;
+    const top=o.y+o.hy;
+    if(top<=highest||top>footY+maxRise+1e-6)continue;
+    const dx=x-o.x,dz=z-o.z,c=Math.cos(o.yaw??0),s=Math.sin(o.yaw??0);
+    if(Math.abs(dx*c-dz*s)<=o.hw&&Math.abs(dx*s+dz*c)<=o.hl)highest=top;
+  }
+  return Number.isFinite(highest)?highest:null;
 }
 
 // ============================================================
@@ -133,6 +157,7 @@ export function obstacleBlocksCharacter(o: StaticObstacle, footY: number, halfH:
   const topY = o.y + o.hy;
   const baseY = o.y - o.hy;
   const centerY = footY + halfH;
+  if(o.stepSurface&&footY>=topY-.6-1e-6)return false; // ordinary low step, no horizontal push
   if (o.walkableTop) {
     if (footY >= topY - 0.1) return false;    // 站在/跳在顶面 → 不推
     // ★ 墙：按**身体高度区间**判重叠（2026-11-28 打坑实测）——

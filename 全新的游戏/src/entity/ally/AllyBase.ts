@@ -58,11 +58,13 @@ const LASER_SFX_RANGE = 40;
  * ★ 友军世界端口 —— AllyBase 与外部世界（模式层 / 蜂群 / 掉落）的唯一交互面。
  *   由 WorldMode 实现一次、经 AllySystem 注入所有友军（不再逐个体回调）。
  */
+/** One confirmed game hit owns its presentation, including after proxy promotion. */
+export type AllyBeamShot={point:{x:number;y:number;z:number}}|{entity:EntityBase;uid:number;point:{x:number;y:number;z:number}};
 export interface AllyWorldPort {
   /** Current explicitly selected fictional actor, including stable proxy uid; never weak assist. */
   playerSelection?:()=>Readonly<import('../../services/combat/TargetLock').TargetLock>|null;
   /** 远程攻击（实体目标；from = 发起友军，模式层据此算伤害/命中点） */
-  rangedAttack(from: AllyBase, target: EntityBase): void;
+  rangedAttack(from: AllyBase, target: EntityBase): AllyBeamShot|null;
   attackDamage?(from: AllyBase): number;
   supportAura?(from:AllyBase):AllyAuraFlat|null;
   /** 代理层索敌（返回池下标；-1 = 无） */
@@ -70,7 +72,7 @@ export interface AllyWorldPort {
   /** 代理坐标（无效/已死 = null） */
   agentPosOf(idx: number): { x: number; y: number; z: number } | null;
   /** 对代理结算伤害 */
-  rangedAgentAttack(from: AllyBase, idx: number): void;
+  rangedAgentAttack(from: AllyBase, idx: number): AllyBeamShot|null;
   /** 自动挖矿（无敌人时；模式层选点/结算，实体只播光束） */
   mineAttack(from: AllyBase): void;
 }
@@ -211,7 +213,7 @@ export abstract class AllyBase extends EntityBase {
 
   /** 目标是否仍存活（敌人 hp>0；非敌人/已销毁 = 无效） */
   protected targetAlive(t: EntityBase | null): boolean {
-    return !!t && t.camp === 'enemy' && (t as { hp?: number }).hp != null && (t as { hp?: number }).hp! > 0;
+    return !!t&&t.camp==='enemy'&&t.hp>0&&!t.dead&&!t.tierStashed&&t.lifeState==='active';
   }
 
   /** ★ 半径内最近的存活敌人（默认绕玩家；站桩模式传自身坐标） */
@@ -262,7 +264,7 @@ export abstract class AllyBase extends EntityBase {
   /** 资源表现只绑定已确认的地图位置，不跟随其它对象或上一次残留坐标。 */
   playResourceEffect(point:{x:number;y:number;z:number}):void{this.playBeam({point});}
 
-  playBeam(shot?:{entity:EntityBase;uid:number;point:{x:number;y:number;z:number}}|{point:{x:number;y:number;z:number}}): void {
+  playBeam(shot?:AllyBeamShot): void {
     // ★ 上一束未播完先撤销（与旧实现同语义）；实例由统一播放器池化复用
     this.beamHandle?.dispose();
     this.beamHandle = null;

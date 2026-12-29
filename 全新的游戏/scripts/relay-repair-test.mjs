@@ -12,6 +12,9 @@ import { CraftingManager } from './src/systems/inventory/CraftingManager';
 import { ItemManager } from './src/systems/inventory/ItemManager';
 import { PrintingOrder } from './src/minigames/printing/PrintingOrder';
 import { SwarmSystem } from './src/systems/swarm/SwarmSystem';
+import { CombatSystem } from './src/systems/combat/CombatSystem';
+import { SentinelAlly } from './src/entity/ally/SentinelAlly';
+
 import { eventBus } from './src/core/EventBus';
 import { RasterMap } from './src/services/map/RasterMap';
 import { PassTable } from './src/systems/swarm/nav/PassTable';
@@ -231,6 +234,46 @@ for(let i=0;i<swarm.pool.count;i++){
   assert.equal(swarm.squads.squadOf(uid).members.size,1);
 }
 assert.deepEqual(actualTypes,planTypes(raidSession));
+// A newly spawned repair raider is still a proxy. First sentinel hit must debit HP,
+// emit one damage number, and carry that exact current HP through carrier promotion.
+const first=swarm.nearestAgentIndex(n.x,n.z,42),firstUid=swarm.agentUid(first);
+const beforeHp=swarm.pool.hp[first],expected=Math.max(1,Math.round(30-swarm.pool.defense[first]));
+const floating=[],beams=[];
+const combat=new CombatSystem({swarm,showAgentDamage:(x,y,z,d)=>floating.push({x,y,z,d})});
+const stale={camp:'enemy',hp:999,dead:false,tierStashed:true,lifeState:'active',position:{...n}};
+const port={
+ findAgentTarget:(x,z,r)=>swarm.nearestAgentIndex(x,z,r),
+ agentPosOf:i=>swarm.agentAlive(i)?{x:swarm.agentX(i),y:swarm.agentY(i),z:swarm.agentZ(i)}:null,
+ rangedAttack(){throw Error('Stale entity incorrectly accepted');},
+ rangedAgentAttack:(from,i)=>{
+   const point={x:swarm.agentX(i),y:swarm.agentAimY(i),z:swarm.agentZ(i)};
+   const result=combat.damageAgent(i,30);return result>0?{point}:null;
+ },
+ mineAttack(){throw Error('Raider must take priority over mining');}
+};
+const sentinel=Object.create(SentinelAlly.prototype);
+Object.assign(sentinel,{entity:{position:{...n}},target:stale,relockTimer:0,attackCd:0,mineCd:0,
+ agentIdx:-1,em:{querySphere:()=>[stale]},worldPort:port,
+ holdStationY(){},attackCooldownElapsed:dt=>dt,playBeam:shot=>beams.push(shot)});
+sentinel.think(.016);
+assert.equal(swarm.pool.hp[first],beforeHp-expected);
+assert.equal(floating.length,1);assert.equal(floating[0].d,expected);
+assert.equal(beams.length,1);assert.equal(beams[0].point.x,swarm.agentX(first));
+assert.equal(swarm.pool.forcePromote[first],1);
+const shot=swarm.pool.snapshot(first);
+assert.equal(shot.uid,firstUid);assert.equal(shot.hp,swarm.pool.hp[first]);
+assert.equal(shot.maxHp,beforeHp);
+// The new carrier receives that same snapshot, with damaged HP, not a healed copy.
+if(shot.hp>0){
+ const enemy={hp:shot.maxHp,maxHp:shot.maxHp,hydrate(s){this.swarmUid=s.uid;}};
+ spawner.createEnemyEntity=()=>enemy;
+ assert.equal(spawner.promoteAgent(shot),true);
+ assert.equal(enemy.hp,shot.hp);assert.equal(enemy.maxHp,shot.maxHp);
+ assert.equal(enemy.swarmUid,firstUid);
+ spawner.forgetEntity(enemy);
+}
+console.log('Sentinel first raider hit',{beforeHp,damage:expected,afterHp:shot.hp,feedback:floating.length});
+
 swarm.killAgent(0);
 const uid=swarm.pool.swarmUid[0];
 swarm.removeAgent(0,false);

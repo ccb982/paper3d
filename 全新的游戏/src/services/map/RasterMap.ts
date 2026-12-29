@@ -67,7 +67,7 @@ export class RasterMap {
    *   高度影响坡面拒绝判定 → digCells 时对本 chunk+4 邻失效重算） */
   private apronEdgeCache = new Map<number, ApronEdge[] | null>();
   /** ★ 水泥台座块计划缓存（chunkKey → CementPlinthTile[]/null；纯块类型+哈希
-   *   决定，不依赖基面高度 → 挖掘无需失效，仅 clearAll 清空） */
+   *   决定存在性；承托高度随地形挖掘失效重算） */
   private plinthTileCache = new Map<number, CementPlinthTile[] | null>();
   /** ★ 视觉面角点缓存（chunkKey → 块级 5×5 角点网格）：贴地采样的热点加速。
    *   ★ 为什么可缓存：角点值 = cornerCell(块数据 + 该块所属 chunk 的精修意图)，
@@ -597,7 +597,7 @@ export class RasterMap {
     const apron = this.apronHeightAt(x, z);
     if (apron !== null) return apron;
     const plinth = this.plinthHeightAt(x, z);
-    return plinth ?? base;
+    return plinth===null?base:Math.max(base,plinth);
   }
 
   /** ★ 带"第二层"的贴地采样（2026-09-14 浮空洞顶 / "坑洞 + 顶板封顶"）：
@@ -639,13 +639,18 @@ export class RasterMap {
   private plinthHeightAt(x: number, z: number): number | null {
     const ccx = Math.floor(x / CHUNK_SIZE);
     const ccz = Math.floor(z / CHUNK_SIZE);
-    const tiles = this.plinthTilesOf(ccx, ccz);
+    const tiles = this.cementPlinthTilesOf(ccx, ccz);
     if (!tiles) return null;
     return cementPlinthHeightAt(tiles, x - ccx * CHUNK_SIZE, z - ccz * CHUNK_SIZE);
   }
 
+  /** Invalidate only the support-height plan after local or seam terrain edits. */
+  invalidateCementPlinthSupport(cx:number,cz:number):void{
+    this.plinthTileCache.delete(chunkKeyOf(cx,cz));
+  }
+
   /** 本 chunk 台座块计划（惰性规划 + 缓存；无台座缓存 null 负缓存） */
-  private plinthTilesOf(cx: number, cz: number): CementPlinthTile[] | null {
+  cementPlinthTilesOf(cx: number, cz: number): CementPlinthTile[] | null {
     const key = chunkKeyOf(cx, cz);
     const hit = this.plinthTileCache.get(key);
     if (hit !== undefined) return hit;
@@ -653,7 +658,7 @@ export class RasterMap {
     const tiles = data
       ? planCementPlinths(cx, cz, this.seed, data.blockTypes,
           (lx, lz) => this.baseSurfaceHeightAt(cx * CHUNK_SIZE + lx, cz * CHUNK_SIZE + lz),
-          data.levels)
+          (lx,lz)=>this.undugSurfaceHeightAt(cx*CHUNK_SIZE+lx,cz*CHUNK_SIZE+lz))
       : null;
     this.plinthTileCache.set(key, tiles);
     return tiles;
@@ -793,8 +798,9 @@ export class RasterMap {
     // ★ 围裙计划**不失效**（2026-11-28）：planPlatformAprons 只吃原始基面
     //   （undugSurfaceHeightAt）+ blockTypes —— 挖坑不再改变墙裙的存在/布局，
     //   所以无需随每次挖动清 5 份缓存。
-    // ★ 台座计划也依赖 layers（有坑的块不立台座）→ 本块失效重算
-    this.plinthTileCache.delete(chunkKeyOf(cx, cz));
+    // 台座存在性不依赖损伤。仅高度随承托面重算；局部包络场跨区块，
+    // 邻块的队列重建亦会通知失效，避免视觉/碰撞/查询分别读不同计划。
+    this.invalidateCementPlinthSupport(cx,cz);
     return changed;
   }
 

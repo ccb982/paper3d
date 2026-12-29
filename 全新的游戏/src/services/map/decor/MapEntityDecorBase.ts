@@ -15,7 +15,7 @@
 // ============================================================
 
 import * as THREE from 'three';
-import { buildSceneryGeometry } from './SceneryGeometry';
+import { buildSceneryGeometry, SLAB_VARIANTS, disposeScenerySlabPieces } from './SceneryGeometry';
 import { frostSurface, winter, winterRange, winterSky } from '../../render/BlizzardWeather';
 import { crystalSolid, fractureColumn, crystalSurfaceGeometry, crystalTexture, disposeCrystalTexture, type CrystalColumn, type CrystalSolid } from './CrystalFracture';
 import { hash2 } from '../TerrainNoise';
@@ -47,7 +47,7 @@ export interface PropPlacement {
   scaleRange: [number, number];
   /** 下沉量（米，防悬浮；0=贴面） */
   sinkIntoGround?: number;
-  /** Visual-only set dressing; append to the existing plan without gameplay indices. */
+  /** Set dressing; append without collectible/gameplay indices. Fixed physics by default, slabs use local dynamics. */
   scenery?: boolean;
   /** 下沉量随机范围（米；存在则覆盖 sinkIntoGround，每实例独立抽取） */
   sinkRange?: [number, number];
@@ -112,7 +112,7 @@ export class MapEntityDecorBase {
   // ============================================================
 
   get isCollidable(): boolean {
-    return this.physics !== undefined;
+    return this.physics !== undefined || this.placement.scenery === true;
   }
 
   /**
@@ -122,15 +122,32 @@ export class MapEntityDecorBase {
   createColliders(
     host: ChunkGroundHost, plans: PlannedProp[], cx: number, cz: number,
   ): number[] {
-    if (!this.physics) return [];
     const ids: number[] = [];
     for (const p of plans) {
-      const r = this.physics.radius * p.scale;
-      const h = this.physics.height * p.scale;
-      const id = host.createPropBody?.(cx * 60 + p.x, p.y + h / 2, cz * 60 + p.z, r, h);
-      if (id !== null && id !== undefined) ids.push(id);
+      const id=this.createCollider(host,p,cx,cz);
+      if(id!==null&&id!==undefined)ids.push(id);
     }
     return ids;
+  }
+
+  /** Fixed set dressing uses the same shared geometry bounds and instance transform as rendering.
+   * Loose slabs are owned exclusively by SceneryPhysics, never get a second fixed body. */
+  createCollider(host:ChunkGroundHost,p:PlannedProp,cx:number,cz:number):number|null|undefined {
+    if(this.placement.scenery){
+      if(this.key==='scenery_slab')return null;
+      const type=this.geometry?.type,vc=Math.max(1,this.variantCount??INST_VARIANT_COUNT);
+      const variant=p.variant%vc,params=this.geometry?.params??{};
+      const {geo}=getSharedRock(this.key+'|'+type,type,params,variant);
+      const box=geo.boundingBox??(geo.computeBoundingBox(),geo.boundingBox!);
+      const center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3());
+      const sy=p.scale*(.85+.15*variant/vc);
+      center.multiply(new THREE.Vector3(p.scale,sy,p.scale)).applyAxisAngle(new THREE.Vector3(0,1,0),p.rotY);
+      return host.createPropBody?.(cx*60+p.x+center.x,p.y+center.y,cz*60+p.z+center.z,
+        size.x*p.scale/2,size.y*sy,{hz:size.z*p.scale/2,yaw:p.rotY});
+    }
+    if(!this.physics)return null;
+    const r=this.physics.radius*p.scale,h=this.physics.height*p.scale;
+    return host.createPropBody?.(cx*60+p.x,p.y+h/2,cz*60+p.z,r,h);
   }
 
   // ============================================================
@@ -236,7 +253,7 @@ for(const [key,label,tiles,prob,scale] of [
  registerMapDecor(new MapEntityDecorBase({
   key,label,groups:[],placement:{tiles:[...tiles],hostRole:['ground','platform'],perCellProb:prob,
     scaleRange:[...scale],scenery:true,sinkIntoGround:.025},
-  render:'instanced',shadow:'disc',variantCount:1,
+  render:'instanced',shadow:'disc',variantCount:key==='scenery_slab'?SLAB_VARIANTS:1,
   geometry:{type:key,params:{color:0xffffff,vertexColors:1,roughness:.84,metalness:key==='scenery_slab'?0:.16,shadowRadius:.26,shadowHeight:key==='scenery_service'?.32:.13}},
  }));
 }
@@ -423,7 +440,7 @@ function appendScenery(ctx:PropPlanContext,defs:MapEntityDecorBase[],out:Planned
     candidates.push({score:hash2(gx,gz,ctx.seed+9816),prop:{
       propKey:pick.key,x:sx,z:sz,y:ctx.surfaceHeightAt(wx,wz)-sink,sink,scale,
       rotY:pick.key==='scenery_slab'?hash2(gx,gz,ctx.seed+9815)*Math.PI*2:Math.floor(hash2(gx,gz,ctx.seed+9815)*4)*Math.PI/2,
-      variant:0
+      variant:pick.key==='scenery_slab'?Math.floor(hash2(gx,gz,ctx.seed+9817)*SLAB_VARIANTS):0
     }});
   }
   candidates.sort((a,b)=>a.score-b.score);
@@ -1693,7 +1710,7 @@ registerPropRenderer('plant', {
  */
 function buildSharedGeometry(type: string | undefined, params: Record<string, number>, variant: number): THREE.BufferGeometry {
   const noise = params.noise ?? 0.35;
-  if(type?.startsWith('scenery_'))return buildSceneryGeometry(type);
+  if(type?.startsWith('scenery_'))return buildSceneryGeometry(type,variant);
   if (type === 'trapezoid') {
     return buildTrapezoidPlinth(params);
   }
@@ -1744,6 +1761,10 @@ function getSharedRock(key: string, type: string | undefined, params: Record<str
 }
 
 /** 装饰材质（按 prop key 共享；与几何解耦，晶体碎片等只要材质时可单独取） */
+export const slabLocalKey=(p:{x:number;z:number})=>p.x.toFixed(3)+','+p.z.toFixed(3);
+export function scenerySlabMaterial():THREE.MeshStandardMaterial{
+  return getSharedRockMat('scenery_slab|scenery_slab',mapDecorByKey('scenery_slab')?.geometry?.params??{color:0xffffff,vertexColors:1});
+}
 function getSharedRockMat(key: string, params: Record<string, number>): THREE.MeshStandardMaterial {
   let mat = SHARED_MAT.get(key);
   if (!mat) {
@@ -1809,16 +1830,19 @@ registerPropRenderer('instanced', {
     }
     const fill = (mesh: THREE.InstancedMesh, variant: number): void => {
       let idx = 0;
+      const slabSlots=type==='scenery_slab'?new Map<string,{slot:number;matrix:THREE.Matrix4;hidden:boolean}>():null;
       for (const p of instances) {
         if (p.variant % VC !== variant) continue;
         e.set(0, p.rotY, 0);
         q.setFromEuler(e);
         vp.set(p.x, p.y, p.z);
-        const yScale = 0.85 + 0.15 * ((p.variant % VC) / VC);
+        const yScale = type==='scenery_slab'?1:0.85 + 0.15 * ((p.variant % VC) / VC);
         s.set(p.scale, p.scale * yScale, p.scale);
         m.compose(vp, q, s);
+        if(slabSlots)slabSlots.set(slabLocalKey(p),{slot:idx,matrix:m.clone(),hidden:false});
         mesh.setMatrixAt(idx++, m);
       }
+      if(slabSlots)mesh.userData.slabSlots=slabSlots;
       mesh.instanceMatrix.needsUpdate = true;
       // ★ 实例化包围球：默认只按基几何算 → 实例远离原点会被错误视锥剔除（花草/晶体边缘消失）
       mesh.computeBoundingSphere();
@@ -1834,6 +1858,7 @@ registerPropRenderer('instanced', {
   },
   dispose(): void {
     // ★ 仅此处（模式退出）释放共享几何/材质；chunk 重建不得释放
+    disposeScenerySlabPieces();
     for (const geo of SHARED_GEO.values()) geo.dispose();
     for (const mat of SHARED_MAT.values()) mat.dispose();
     SHARED_GEO.clear();
@@ -1866,7 +1891,7 @@ export interface ChunkGroundHost {
   createGround(cx: number, cz: number, vertices: Float32Array, indices: Uint32Array, bodyKind?: 'ground' | 'structure'): number;
   destroyGround(id: number): void;
   /** 为装饰实体创建 fixed cuboid 碰撞体（世界坐标；返回可销毁的 id，null=不支持） */
-  createPropBody?(x: number, y: number, z: number, r: number, h: number): number | null;
+  createPropBody?(x: number, y: number, z: number, r: number, h: number, rect?: {hz:number;yaw:number}): number | null;
   /** ★ 分区地面：每 chunk 一个刚体 + grid×grid 个 trimesh 分区 collider（全部同步建） */
   createGroundCells?(cx: number, cz: number, cells: GroundCellGeom[]): number | null;
   /** ★ 挖坑增量：只原位换受影响分区的 collider（O(受影响分区)，不重建整 chunk） */

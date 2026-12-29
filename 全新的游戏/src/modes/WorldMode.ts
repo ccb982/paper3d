@@ -44,7 +44,7 @@ import { resolveShipDockSpawn } from '../services/ship/DockResolver';
 import { applyShipDamage, damageShip, isShipDestroyed, reviveShip } from '../systems/ship/ShipState';
 import travelConfig from '../config/travel.json';
 import { EnemyBase } from '../entity/EnemyBase';
-import { AllyBase, type AllyWorldPort } from '../entity/ally/AllyBase';
+import { AllyBase, type AllyWorldPort, type AllyBeamShot } from '../entity/ally/AllyBase';
 import { buildAllyRoster } from './world/AllyRosterSnapshot';
 import {resolveAllyDamage,shipAllySupport,resolveAllyAura,allySupportStrength,RELAY_SUPPORT_RADIUS} from '../systems/ally/AllyProgression';
 import { DroneAlly } from '../entity/ally/DroneAlly';
@@ -145,6 +145,7 @@ import { SceneFireHazards } from '../services/combat/SceneFireHazards';
 import { SpellWallPool, SPELL_WALL } from '../services/fx/SpellWallPool';
 import { BomberBursts } from '../services/combat/BomberBursts';
 import { CrystalFallContact } from '../services/combat/CrystalFallContact';
+import { SceneryPhysics } from '../services/map/decor/SceneryPhysics';
 import { ShipLandingPresentation, emergencyLandingPose, EMERGENCY_SETTLE_SECONDS } from '../services/ship/ShipLandingPresentation';
 import { DepartureSequence } from '../ui/base/DepartureSequence';
 import { healthBarBatch } from '../services/fx/HealthBarBatch';
@@ -165,7 +166,7 @@ import { QUICK_SLOT_TOTAL } from '../services/ui/QuickSlotPanel';
 import type { WorldUIState } from '../core/WorldUIState';
 import { RELIC_ITEM_CONFIG } from '../config/relics';
 import { relicGrantsFor, dispatchRelicEvent, relicTimedFor } from '../core/RelicEffects';
-import { addStaticObstacle, removeStaticObstacle } from '../services/physics/StaticObstacleRegistry';
+import { addStaticObstacle, addStaticObstacleRect, removeStaticObstacle, setStaticObstacleEnabled } from '../services/physics/StaticObstacleRegistry';
 import { DialogueView } from '../ui/shared/DialogueView';
 import { DialogueSystem, type DialogueGrant } from '../systems/dialogue/DialogueSystem';
 import { EventSystem } from '../systems/events/EventSystem';
@@ -329,6 +330,7 @@ export class WorldMode implements IGameMode {
   private readonly bomberBursts=new BomberBursts();
   private readonly fireSurface=(x:number,z:number,y:number)=>this.deploySurfaceAt(x,z,y);
   private readonly crystalFall=new CrystalFallContact();
+  private sceneryPhysics?:SceneryPhysics;
   private returnSequence: DepartureSequence|null=null;
   private returning=false;
   /** ★ 地图上所有杂兵（按 chunk 波次生成，逐个独立 AI） */
@@ -731,12 +733,12 @@ export class WorldMode implements IGameMode {
         if (rb) this.physics?.setTileCollider(rb.handle, slot, vertices, indices);
       },
       // ★ 远处 chunk 封存：停用/恢复刚体（保留对象，回程零重建）
-      setBodyEnabled: (id, enabled) => this.physics?.setBodyEnabled(id, enabled),
+      setBodyEnabled: (id, enabled) => {const rb=this.entities.get(id)?.rigidBody;if(rb)this.physics?.setBodyEnabled(rb.handle,enabled);setStaticObstacleEnabled(id,enabled);},
       // ★ 封存时把地形分区 collider 从物理世界摘掉（2026-12-12 内存取证）：
       //   分区 trimesh 在 Rapier 里约 0.5MB/个 × 9 分区 ≈ 5MB/chunk，
       //   而"玩家靠近才补建"的分区补建后从不回收 ⇒ 物理世界只增不减。
       //   刚体保留（句柄不丢），回程由 ChunkManager 逐分区重建。
-      removeTileColliders: (id) => { this.physics?.removeTileColliders(id); },
+      removeTileColliders: (id) => {const rb=this.entities.get(id)?.rigidBody;if(rb)this.physics?.removeTileColliders(rb.handle);},
       // ★ 封存锚点 = 舰船所在 chunk（2026-12-12 内存取证，用户定"只封存舰船周围"）：
       //   玩家走过、且不在舰船保留区的地方直接销毁 ⇒ 内存不随行走距离增长。
       parkAnchorChunk: () => {
@@ -746,16 +748,20 @@ export class WorldMode implements IGameMode {
       },
       // ★ 装饰物碰撞体：fixed cuboid（挡住玩家/子弹；y 为体积中心）
       //   ★ 同步登记 JS 空间索引（角色静态推挤不再走 rapier 查询）
-      createPropBody: (x, y, z, r, h) => {
+      createPropBody: (x, y, z, r, h, rect) => {
         const id = this.entities.create({
-          kind: 'decoration',
+          kind: rect?'structure':'decoration',
           x, y, z,
           physics: {
             type: 'fixed',
-            options: { shape: { type: 'cuboid', hx: r, hy: h / 2, hz: r } },
+            options: {
+              shape: { type: 'cuboid', hx: r, hy: h / 2, hz: rect?.hz??r },
+              rotation:rect?{x:0,y:Math.sin(rect.yaw/2),z:0,w:Math.cos(rect.yaw/2)}:undefined,
+            },
           },
         }).id;
-        addStaticObstacle(id, x, y, z, r, h / 2);
+        if(rect)addStaticObstacleRect(id,x,y,z,r,rect.hz,h/2,rect.yaw,true,false,true);
+        else addStaticObstacle(id, x, y, z, r, h / 2);
         return id;
       },
     };
@@ -763,6 +769,7 @@ export class WorldMode implements IGameMode {
       testChunk: ctx.debug?.testChunk ?? false,
       onChunkActivated: (cx, cz) => this.onChunkActivated(cx, cz),
     });
+    this.sceneryPhysics=new SceneryPhysics(this.scene,this.entities,this.chunks);
     this.testChunk = ctx.debug?.testChunk ?? false;
 
     // ★ 航行期：地图两级构建的【粗加载】——大半径铺粗块（硬边/纯色/无物理/无水面/无装饰）
@@ -2186,8 +2193,8 @@ export class WorldMode implements IGameMode {
       //   三层云 95/155/215m → 约 2375/3875/5375m，符合真实云底/云顶），不吃原始游戏数值。
       if (this.phase === 'sail') {
         const sp = this.ship.position;
-        const ground = Math.max(0, this.raster.surfaceHeightAt(sp.x, sp.z));
-        this.worldUIManager.setSailAlt((sp.y - ground) * 25);
+        const ground = this.raster.surfaceHeightAt(sp.x, sp.z); // true AGL also over negative terrain
+        this.worldUIManager.setSailAlt((sp.y - ground) * travelConfig.flightAltimeterMetersPerWorldUnit);
       } else {
         this.worldUIManager.setSailAlt(null);
       }
@@ -2291,6 +2298,8 @@ export class WorldMode implements IGameMode {
       const FIXED = 1 / 60;
       const maxSteps=MOBILE_RUNTIME?MOBILE_CPU_BUDGET.physicsCatchupSteps:5;
       let steps = 0;
+      if(this.phase==='explore'&&this.acc>=FIXED)this.sceneryPhysics?.prepare(this.player.position,
+        [this.bullets,this.enemyBullets,this.enemyBolts,this.turretBullets],Math.min(this.acc,FIXED*maxSteps)+FIXED);
       while (this.acc >= FIXED && steps < maxSteps) {
         this.physics.step();
         this.acc -= FIXED;
@@ -2304,7 +2313,7 @@ export class WorldMode implements IGameMode {
       //   轨迹段变成整帧位移，扫掠照样能抓穿越；掉帧追 5 步时省 4 次全池遍历与
       //   prevPhysPos 的逐弹分配（精度略降，仅在追帧帧生效）。物理层已报的静态命中
       //   （hitStaticByPhysics）仍在此让位，不会重复挖。
-      if (steps > 0) this.combatSystem.updateGroundHits();
+      if (steps > 0) {this.sceneryPhysics?.syncAfterPhysics();this.combatSystem.updateGroundHits();}
       if (steps >= maxSteps) this.acc = 0;
     }
     // 所有物理步及游戏地形接触均完成后统一提交；同帧所有来源共用一个地形批次。
@@ -2471,6 +2480,7 @@ export class WorldMode implements IGameMode {
     }
 
     // ---- 地图流式管理器（chunk 刚体移出物理世界 + 视觉销毁 + 烘焙缓存释放） ----
+    this.sceneryPhysics?.clear();this.sceneryPhysics=undefined;
     this.chunks?.dispose();
 
     // ---- ★ 对象仓残留（收纳实体已 em.unregister，entities.clear() 遍历不到）----
@@ -4106,6 +4116,7 @@ export class WorldMode implements IGameMode {
    *   ★ 与 `shipDestroyed` 的冻结互不冲突：那条不是 phase 变化，单独维护。
    */
   private setPhase(next: 'sail' | 'explore' | 'interior'): void {
+    if(next!=='explore')this.sceneryPhysics?.clear();
     if (next !== 'explore') this.disasters?.shelter();
     if (next !== 'explore') { this.relay?.leave(); this.chests?.leave(); }
     this.crystalFall.reset();
@@ -4498,25 +4509,29 @@ export class WorldMode implements IGameMode {
     const strength=allySupportStrength(support,from.position,ship,relays);
     return resolveAllyAura(support,strength,queryFinalStats(this.player),this.allyRegen,this.allyDamageReduction);
   }
-  private fireSentinelShot(from: AllyBase, target: EntityBase): void {
-    const dmg = from.attackDamage();
-    applyDamage(dmg, from, target, { hitPoint: from.position }); // 事件统一在 applyDamage
-    // ★ 眩晕（2026-09-14 用户定调）：激光命中 → 眩晕 1s；眩晕结束后 2s 免疫（防锁死）
-    if (target instanceof EnemyBase && target.hp > 0 && target.applyStun()) {
-      this.showFloatingAt(target.position.x, target.position.y + 2.2, target.position.z, '眩晕', 'normal');
-    }
+  private fireSentinelShot(from:AllyBase,target:EntityBase):AllyBeamShot|null {
+    if(target.camp!=='enemy'||target.dead||target.tierStashed||target.lifeState!=='active'||target.hp<=0)return null;
+    const dmg=from.attackDamage();
+    if(!(dmg>0&&Number.isFinite(dmg)))return null;
+    const point={x:target.position.x,y:target.hitAnchorY(),z:target.position.z};
+    const uid=(target as EntityBase&{swarmUid?:number}).swarmUid??0;
+    const result=applyDamage(dmg,from,target,{hitPoint:point});
+    // Only a real hit can stun, not a dodge or full block.
+    if(result.final>0&&target instanceof EnemyBase&&target.hp>0&&target.applyStun())
+      this.showFloatingAt(point.x,target.position.y+2.2,point.z,'眩晕','normal');
+    return {entity:target,uid,point};
   }
 
-  /**
-   * ★ 祖宗激光打**代理层**（远处敌人没有实体，只有代理 —— 见 updateStationaryAI ②）。
-   *   伤害口径与 fireSentinelShot 完全一致（同攻击力系数、同下限），
-   *   但结算走 swarm.damageAgent（防御减法 + 取整，与实体伤害管线同口径）。
-   *   ★ 不施加眩晕：代理层没有 stun 状态，避免"打远处反而更强/更弱"的口径分裂。
-   */
-  private fireSentinelShotAtAgent(from:AllyBase, idx: number): void {
-    if (!this.swarm.agentAlive(idx)) return;
-    const dmg = from.attackDamage();
-    this.swarm.damageAgent(idx, dmg);
+  /** New relay raiders begin in the proxy pool. The first hit must use the same
+   * proxy damage/number path as the rest of combat, and hold the confirmed point
+   * rather than the ephemeral index that can be swapped by promotion. */
+  private fireSentinelShotAtAgent(from:AllyBase,idx:number):AllyBeamShot|null {
+    if(!this.swarm.agentAlive(idx))return null;
+    const point={x:this.swarm.agentX(idx),y:this.swarm.agentAimY(idx),z:this.swarm.agentZ(idx)};
+    const dmg=from.attackDamage();
+    if(!(dmg>0&&Number.isFinite(dmg)))return null;
+    const final=this.combatSystem.damageAgent(idx,dmg);
+    return final>0?{point}:null;
   }
 
   /** ★ 祖宗自动挖矿（无敌人时）：随机在 铁（耗尽原石晶体）/ 水 / 地面 三类中找点，

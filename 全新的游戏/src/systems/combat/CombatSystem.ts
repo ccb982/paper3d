@@ -78,10 +78,15 @@ export interface CombatSystemDeps {
 export class CombatSystem {
   constructor(private readonly deps: CombatSystemDeps) {}
 
-  private damageAgent(i: number, damage: number, lift = 1.4): void {
-    const { swarm } = this.deps;
-    const final = swarm.damageAgent(i, damage);
-    if (final > 0) this.deps.showAgentDamage(swarm.agentX(i), swarm.agentY(i) + lift, swarm.agentZ(i), final);
+  /** Shared proxy-hit settlement + HUD feedback. Capture point before a hit can
+   * trigger a carrier change; never read a recycled pool slot after settlement. */
+  damageAgent(i:number,damage:number,lift=1.4):number {
+    const {swarm}=this.deps;
+    if(!swarm.agentAlive(i))return 0;
+    const x=swarm.agentX(i),y=swarm.agentY(i),z=swarm.agentZ(i);
+    const final=swarm.damageAgent(i,damage);
+    if(final>0)this.deps.showAgentDamage(x,y+lift,z,final);
+    return final;
   }
 
   /** 物理接触、实体扫掠、代理扫掠共用一次首击判定。直接伤害致死也会引爆。 */

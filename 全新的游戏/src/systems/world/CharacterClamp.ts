@@ -11,6 +11,7 @@
 import type { CharacterBase } from '../../entity/CharacterBase';
 import type { RasterMap } from '../../services/map/RasterMap';
 import { eventBus } from '../../core/EventBus';
+import {stepSurfaceTopAt} from '../../services/physics/StaticObstacleRegistry';
 import { AIR_BOB_AMP, AIR_BOB_RATE } from '../swarm/AgentPool';
 
 export interface CharacterClampDeps {
@@ -57,6 +58,8 @@ export class CharacterClamp {
     const raster = this.deps.raster;
     // ★ 第二层高度（浮空洞顶）：在山上走站洞顶、进洞后站洞底（surfaceHeightAtFor）
     let targetY = raster.surfaceHeightAtFor(p.x, p.z, p.y);
+    const stepTop=stepSurfaceTopAt(p.x,p.z,p.y);
+    if(stepTop!==null)targetY=Math.max(targetY,stepTop);
     // ★ 平台顶（舰船甲板 / 掩体顶）：脚底已接近顶面（≥ 顶 - 1.6m）→ 以顶面为地面；
     //   否则保持地形（防止平台下/远处角色被抬穿实体）
     const deck = this.deps.platformTopAt?.(p.x, p.z) ?? null;

@@ -17,6 +17,7 @@ export function shapeExtents(shape: ColliderShape): { hx: number; hy: number; hz
     case 'capsule':
       // 胶囊总半长 = 半高 + 半径（含半球帽）
       return { hx: shape.radius, hy: shape.halfHeight + shape.radius, hz: shape.radius };
+    case 'convexHull':
     case 'cuboid':
       return { hx: shape.hx, hy: shape.hy, hz: shape.hz };
     case 'cylinder':

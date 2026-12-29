@@ -25,6 +25,7 @@ interface StandHomePose {
   head: HomeBody | null;
   com: [number, number, number];
   arms: ArmHomeTarget[];
+  frameYaw: number;
 }
 
 interface RightingErrors {
@@ -128,6 +129,7 @@ export function captureStandHome(w: World): void {
     pelvis, chest, head,
     com: [com[0]!, com[1]!, com[2]!],
     arms,
+    frameYaw: pelvis.yaw,
   });
 }
 
@@ -150,6 +152,14 @@ export function getStandHomeFootYaw(w: World): { l: number; r: number } | null {
   const home = homeByWorld.get(w);
   if (!home) return null;
   return { l: home.feet.l.yaw, r: home.feet.r.yaw };
+}
+
+/** 标准站姿中左右脚相对骨盆前向的朝向偏置（rad）；用于局部标准态脚朝向归一。 */
+export function getStandHomeFootYawOffset(w: World): { l: number; r: number } | null {
+  const home = homeByWorld.get(w);
+  if (!home) return null;
+  const wrap = (v: number): number => Math.atan2(Math.sin(v), Math.cos(v));
+  return { l: wrap(home.feet.l.yaw - home.frameYaw), r: wrap(home.feet.r.yaw - home.frameYaw) };
 }
 
 export function resetStandRighting(w: World): void {

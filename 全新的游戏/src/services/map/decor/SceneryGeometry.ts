@@ -2,7 +2,51 @@
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
-export function buildSceneryGeometry(type:string):THREE.BufferGeometry {
+export const SLAB_VARIANTS=6;
+export interface SlabPiece{geo:THREE.BufferGeometry;center:THREE.Vector3;yaw:number;half:THREE.Vector3;hull:Float32Array}
+const slabCache=new Map<number,readonly SlabPiece[]>();
+/** Shared pieces drive both the merged distant geometry and real local fragments. */
+export function scenerySlabPieces(variant:number):readonly SlabPiece[]{
+  const v=((variant%SLAB_VARIANTS)+SLAB_VARIANTS)%SLAB_VARIANTS;
+  const cached=slabCache.get(v);if(cached)return cached;
+  let seed=(v+1)*917513;
+  const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+  const count=2+v%5,pieces:SlabPiece[]=[],phase=rand()*Math.PI*2;
+  const colors=[0x928c7e,0xa09b8f,0x77796f,0x999284,0x8c8c81];
+  for(let i=0;i<count;i++){
+    const sides=4+Math.floor(rand()*3),w=(.43+rand()*.44)*(i===0?1.32:1),d=.35+rand()*.35,h=.065+rand()*.11;
+    const poly=new THREE.Shape();
+    for(let k=0;k<sides;k++){
+      const a=(k+(rand()-.5)*.25)*2*Math.PI/sides,r=.76+rand()*.24;
+      const x=Math.cos(a)*w*.5*r,z=Math.sin(a)*d*.5*r;
+      if(k===0)poly.moveTo(x,z);else poly.lineTo(x,z);
+    }
+    poly.closePath();const b=Math.min(.018,h*.16);
+    const mesh=new THREE.ExtrudeGeometry(poly,{depth:h-2*b,bevelEnabled:true,bevelThickness:b,bevelSize:b,bevelSegments:1,steps:1,curveSegments:1});
+    mesh.rotateX(-Math.PI/2);mesh.computeBoundingBox();
+    const box=mesh.boundingBox!,size=box.getSize(new THREE.Vector3()),center=box.getCenter(new THREE.Vector3());
+    mesh.translate(-center.x,-center.y,-center.z);
+    // Bound the oriented cuboid circumscribed radius using the number of pieces.
+    // Even the two closest angular samples are separated before physics activation.
+    const maxRadius=count>=5?.24:count===4?.32:.45;
+    const shrink=Math.min(1,maxRadius/(Math.hypot(size.x,size.z)*.5));
+    mesh.scale(shrink,1,shrink);size.x*=shrink;size.z*=shrink;
+    const c=new THREE.Color(colors[(v+i)%colors.length]),n=mesh.getAttribute('position').count,arr=new Float32Array(n*3);
+    for(let k=0;k<n;k++)c.toArray(arr,k*3);
+    mesh.setAttribute('color',new THREE.BufferAttribute(arr,3));mesh.computeBoundingBox();mesh.computeBoundingSphere();mesh.userData.decorShared=true;
+    // Cache only unique vertices of the bevelled solid, not the triangle soup.
+    const pos=mesh.getAttribute('position'),unique=new Set<string>(),hull:number[]=[];
+    for(let k=0;k<pos.count;k++){
+      const x=pos.getX(k),y=pos.getY(k),z=pos.getZ(k),id=[x,y,z].map(n=>n.toFixed(5)).join(',');
+      if(!unique.has(id)){unique.add(id);hull.push(x,y,z);}
+    }
+    const a=phase+(i+(rand()-.5)*.16)*Math.PI*2/count,rad=.70+rand()*.08;
+    pieces.push({geo:mesh,center:new THREE.Vector3(Math.cos(a)*rad,size.y*.5,Math.sin(a)*rad),yaw:rand()*Math.PI*2,half:size.multiplyScalar(.5),hull:new Float32Array(hull)});
+  }
+  slabCache.set(v,pieces);return pieces;
+}
+export function disposeScenerySlabPieces():void{for(const arr of slabCache.values())for(const p of arr)p.geo.dispose();slabCache.clear();}
+export function buildSceneryGeometry(type:string,variant=0):THREE.BufferGeometry {
   const parts:THREE.BufferGeometry[]=[];
   const steel=0x8c989a, graphite=0x414b4d, rim=0x646e70, dark=0x30393b, brass=0xa18a52;
   const add=(g:THREE.BufferGeometry,color:number,x:number,y:number,z:number,ry=0)=>{
@@ -49,11 +93,7 @@ export function buildSceneryGeometry(type:string):THREE.BufferGeometry {
     box(.18,.02,.08,brass,.18,.46,-.25);
     for(let z=-.23;z<=.24;z+=.115)box(.08,.008,.04,0x9ca5a3,-.13,.466,z);
   }else{
-    // Isolated collapsed stone plates: a few large facets, not dozens of pebbles.
-    bevel(1.31,.18,.75,0x928c7e,-.16,0,.02,.17);
-    bevel(.87,.14,.65,0xa09b8f,.30,.13,-.12,-.26);
-    bevel(.56,.12,.44,0x77796f,.51,0,.35,.48);
-    bevel(.43,.085,.32,0x999284,-.60,0,-.36,-.33);
+    for(const piece of scenerySlabPieces(variant))parts.push(piece.geo.clone().rotateY(piece.yaw).translate(piece.center.x,piece.center.y,piece.center.z));
   }
   const g=mergeGeometries(parts,false)!;
   for(const part of parts)part.dispose();

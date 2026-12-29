@@ -73,7 +73,7 @@ import { planChunkDecals, type PlannedDecal } from './decor/TileDecalBase';
 import {
   planChunkProps, buildPropLayer, computePropVolumes, mapDecorByKey,
   CRYSTAL_YIELD_MIN, CRYSTAL_YIELD_MAX,
-  crystalBreakPiece, crystalMaterial, crystalGeometryFor, crystalRemovedCount, forEachCrystalWorldTip,
+  crystalBreakPiece, crystalMaterial, crystalGeometryFor, crystalRemovedCount, forEachCrystalWorldTip, slabLocalKey,
   type ChunkGroundHost, type PlannedProp,
 } from './decor/MapEntityDecorBase';
 // ★ 采集物植被（side-effect 注册：草丛/花丛/浆果丛/小树）
@@ -81,7 +81,7 @@ import { isCollectibleKey } from './decor/CollectibleProps';
 import { caveUndersideY, buildCaveCaps, disposeCaveCapShared } from './decor/CaveCap';
 import { disposeTileLabelCache } from './debug/TileLabels';
 import { buildPlatformAprons, type ApronPhysics } from './decor/PlatformApron';
-import { buildCementPlinths, disposeCementPlinthShared, type CementPlinthPhysics } from './decor/CementPlinth';
+import { buildCementPlinthsFromTiles, disposeCementPlinthShared, type CementPlinthPhysics } from './decor/CementPlinth';
 
 /**
  * ★ 粗块两档（2026-12-12 用户定调「航行期粗块高一档，落地后最低档」）：
@@ -225,6 +225,7 @@ export const chunkUpPerf = {
 export interface DecorPlan {
   decals: PlannedDecal[];
   props: PlannedProp[];
+  slabProps?:PlannedProp[];
   /** 装饰物阴影体积（世界坐标，5×N Float32Array，随快照进 Worker） */
   propVolumes: Float32Array;
 }
@@ -599,6 +600,37 @@ export class ChunkManager {
   private decorDirty = new Map<number, { cells: Set<number>; full: boolean; props: boolean }>();
   /** 已挂进 chunk group 的道具层引用（局部重贴地时只拆它，围裙/台座不动） */
   private propLayers = new Map<number, THREE.Object3D>();
+  /** Existing chunk plan is the sole source for nearby visual slabs. No global entity scan. */
+  queryScenerySlabs(x:number,z:number,r:number){
+    const result:{key:number;local:string;x:number;y:number;z:number;scale:number;rotY:number;variant:number}[]=[];
+    for(let cx=Math.floor((x-r)/60);cx<=Math.floor((x+r)/60);cx++)
+    for(let cz=Math.floor((z-r)/60);cz<=Math.floor((z+r)/60);cz++){
+      const key=chunkKeyOf(cx,cz);if(!this.hasSceneryLayer(key))continue;
+      const plan=this.decorCache.get(key);if(!plan)continue;
+      for(const p of (plan.slabProps??=plan.props.filter(p=>p.propKey==='scenery_slab'))){
+        const wx=cx*60+p.x,wz=cz*60+p.z;
+        if((wx-x)**2+(wz-z)**2>r*r)continue;
+        result.push({key,local:slabLocalKey(p),x:wx,z:wz,y:this.raster.surfaceHeightAt(wx,wz)-(p.sink??0),
+          scale:p.scale,rotY:p.rotY,variant:p.variant});
+      }
+    }
+    return result;
+  }
+  hasSceneryLayer(key:number):boolean{return this.propLayers.has(key)&&!this.parkedKeys.has(key);}
+  setSlabVisualHidden(key:number,local:string,hidden:boolean):boolean{
+    const layer=this.propLayers.get(key);if(!layer)return false;
+    let found=false;
+    layer.traverse(o=>{
+      const mesh=o as THREE.InstancedMesh;
+      const slot=mesh.userData.slabSlots?.get(local) as {slot:number;matrix:THREE.Matrix4;hidden:boolean}|undefined;
+      if(!slot)return;found=true;
+      if(slot.hidden===hidden)return;
+      slot.hidden=hidden;
+      mesh.setMatrixAt(slot.slot,hidden?new THREE.Matrix4().makeScale(0,0,0):slot.matrix);
+      mesh.instanceMatrix.needsUpdate=true;
+    });
+    return found;
+  }
 
   // ---- ★ 物理分区 collider 帧预算化（2026-09-10） ----
   /** 原位换队列：key = bodyId*1024+slot（同分区最新覆盖旧值）；典型一次挖 1 分区
@@ -3769,10 +3801,11 @@ const key2 = chunkKeyOf(cx, cz);
       this.host.destroyGround(oldApron);
       this.apronBodies.delete(key);
     }
-    const oldPlinth = this.plinthBodies.get(key);
-    if (oldPlinth !== undefined) {
-      this.host.destroyGround(oldPlinth);
-      this.plinthBodies.delete(key);
+    // Keep the solid plinth colliding for as long as its unchanged visual is present.
+    // Deferred rebuild replaces both in one synchronous step.
+    if(detachVisual){
+      const oldPlinth=this.plinthBodies.get(key);
+      if(oldPlinth!==undefined){this.host.destroyGround(oldPlinth);this.plinthBodies.delete(key);}
     }
     // 洞顶属于地形结构，装饰重挂不能清除其网格或物理体。
   }
@@ -3910,6 +3943,7 @@ const key2 = chunkKeyOf(cx, cz);
     }
     this.createDecorColliders(cx, cz, { ...cached, props });
     cached.props = props;
+    cached.slabProps=undefined;
   }
 
   /** ★ 装饰计划入缓存（**完整**：props 供重贴地/重挂，decals/propVolumes 供接缝重建
@@ -4578,6 +4612,7 @@ const key2 = chunkKeyOf(cx, cz);
   ): void {
     const key = chunkKeyOf(cx, cz);
     if (!this.meshes.has(key) && !this.voidKeys.has(key)) return;
+    this.raster.invalidateCementPlinthSupport(cx,cz);
     let p = this.pendingPatches.get(key);
     if (!p) {
       p = { cx, cz, dirty: new Set() };
@@ -4945,12 +4980,7 @@ const key2 = chunkKeyOf(cx, cz);
     // ★ 水泥台座（cement_platform 专属结构件，35% 高台块）：4×4 整格正置、
     //   顶面进 surfaceHeightAt 叠加层（站得上去）；采样用 base 防自反馈。
     const cd = this.raster.getChunkData(cx, cz);
-    const plinth = buildCementPlinths(
-      cx, cz, this.raster.worldSeed,
-      cd?.blockTypes,
-      (x, z) => this.raster.baseSurfaceHeightAt(x, z),
-      cd?.levels,
-    );
+    const plinth=buildCementPlinthsFromTiles(this.raster.cementPlinthTilesOf(cx,cz));
     if (plinth) {
       parts.push(plinth.mesh);
       plinthPhysics = plinth.physics;    // 调用方在 replaceChunk 后经 createPlinthGround 建体
@@ -5008,13 +5038,11 @@ const key2 = chunkKeyOf(cx, cz);
       const p = props[i];
       if (this.isPropGone(cx, cz, i)) continue; // ★ 已采 / 晶体已采空：不登记（不可再采/不可命中）
       const def = mapDecorByKey(p.propKey);
-      if (!def || def.placement.scenery) continue; // visual-only set dressing has no interaction/physics cost
-      if (def.physics && this.host.createPropBody) {
-        const r = def.physics.radius * p.scale;
-        const h = def.physics.height * p.scale;
-        const id = this.host.createPropBody(cx * CHUNK_SIZE + p.x, p.y + h / 2, cz * CHUNK_SIZE + p.z, r, h);
-        if (id !== null && id !== undefined) ids.push(id);
-      }
+      if (!def) continue;
+      const id=def.createCollider(this.host,p,cx,cz);
+      if(id!==null&&id!==undefined)ids.push(id);
+      // Set dressing has real collision but is not a collectible, damageable resource or saved prop.
+      if(def.placement.scenery)continue;
       // ★ 全量登记（无碰撞用名义半径/高度；查询只看水平距离）
       const r = def.physics ? def.physics.radius * p.scale : 0.6;
       const h = def.physics ? def.physics.height * p.scale : 1.0;
@@ -5296,14 +5324,14 @@ const key2 = chunkKeyOf(cx, cz);
       const id = this.host.createGround(cx, cz, apronPhysics.vertices, apronPhysics.indices);
       this.apronBodies.set(key, id);
     }
+    const key=chunkKeyOf(cx,cz),oldPlinth=this.plinthBodies.get(key);
     if (plinthPhysics) {
-      const key = chunkKeyOf(cx, cz);
-      // ★ 2026-11-07：台座 = **结构件**（'structure'）—— 子弹命中反弹，**不挖地形**
-      //   （水泥台座被挖出坑不合理；用户定 2026-11-07）。
-      //   围裙/洞顶仍是 'ground'（石围裙可挖、洞顶走 capHit 专门路径）。
-      const id = this.host.createGround(cx, cz, plinthPhysics.vertices, plinthPhysics.indices, 'structure');
-      this.plinthBodies.set(key, id);
-    }
+      // Structural surface is indestructible; terrain beneath can sink independently.
+      const id=this.host.createGround(cx,cz,plinthPhysics.vertices,plinthPhysics.indices,'structure');
+      this.plinthBodies.set(key,id);
+    }else this.plinthBodies.delete(key);
+    // Old physical shape stays until the replacement exists (no invulnerable/empty frame).
+    if(oldPlinth!==undefined)this.host.destroyGround(oldPlinth);
   }
 
   /**

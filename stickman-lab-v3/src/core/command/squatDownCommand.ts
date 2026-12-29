@@ -120,6 +120,7 @@ export class SquatDownCommand implements LowerBodyCommand {
       comErr = k.comX - comFwd;
       ankleTgt = ankleLocalTarget({ p, comX: comFwd, comVX: velFwd, comY: ctx.sensors.com[1]!, targetX: k.comX });
     } else {
+      // 跳跃蹲下：COM 对准双脚中点正上方，左右腿同路径对称屈伸，不带入口姿态/不对称修正。
       targetX = footMidX(body) + k.comX;
       targetZ = footMidZ(body);
       comErr = targetX - ctx.sensors.com[0]!;

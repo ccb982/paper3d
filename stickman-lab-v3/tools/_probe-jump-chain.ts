@@ -53,6 +53,23 @@ ctl.actions.idleEnabled = false;
 const body = w.body;
 const out: Array<Record<string, unknown>> = [];
 
+const footYawNow = (side: 'l' | 'r'): number => {
+  const bi = w.body.indexByKey.get(`foot_${side}`);
+  if (bi === undefined) return 0;
+  const q = w.body.bodies[bi]!.rotation();
+  const n = Math.hypot(q.x, q.y, q.z, q.w) || 1;
+  const x = q.x / n, y = q.y / n, z = q.z / n, ww = q.w / n;
+  return Math.atan2(-2 * (x * z - y * ww), 1 - 2 * (y * y + z * z));
+};
+const legQ = (): Record<string, number> => {
+  const o: Record<string, number> = {};
+  for (const nm of ['hip_l','hip_r','knee_l','knee_r','foot_l','foot_r']) for (const ax of [0,1,2]) {
+    const i = w.body.dofByName(nm, ax); if (i >= 0) o[`${nm}${ax}`] = +w.body.dofs[i]!.angle.toFixed(3);
+  }
+  return o;
+};
+
+
 const trimK = Number(process.env.SQC_PROBE_TRIM_K) || 0;
 const trimStart = Number(process.env.SQC_PROBE_TRIM_Z0 ?? -0.024);
 const trimWK = Number(process.env.SQC_PROBE_TRIM_WK) || 0;
@@ -136,7 +153,7 @@ for (let round = 1; round <= rounds; round++) {
     const js = g.__SQC_JUMP_STATE;
     if (js?.phase && js.phase !== lastPh) {
       lastPh = js.phase;
-      phaseLog.push({ ph: js.phase, t: +t.toFixed(2), com: [+com[0]!.toFixed(3), +com[1]!.toFixed(3), +com[2]!.toFixed(3)], feet: (g.__SQC_STAGE0?.feet ?? []).map((f) => [+f.footX.toFixed(3), +f.footZ.toFixed(3), Math.round(f.fz)]) });
+      phaseLog.push({ ph: js.phase, t: +t.toFixed(2), com: [+com[0]!.toFixed(3), +com[1]!.toFixed(3), +com[2]!.toFixed(3)], feet: (g.__SQC_STAGE0?.feet ?? []).map((f) => [+f.footX.toFixed(3), +f.footZ.toFixed(3), Math.round(f.fz)]), yaw: [+footYawNow('l').toFixed(3), +footYawNow('r').toFixed(3)] });
     }
     const pa = (globalThis as { __SQC_PRE_SQUAT_ALIGN?: Record<string, unknown> }).__SQC_PRE_SQUAT_ALIGN;
     if (pa?.active) {
@@ -163,6 +180,8 @@ for (let round = 1; round <= rounds; round++) {
     if (com[1]! > 1e-6 && com[1]! < 0.3) { events.push(`low@${t.toFixed(2)} com=[${com[0]!.toFixed(3)},${com[1]!.toFixed(3)},${com[2]!.toFixed(3)}] pre=${rt.court ? 'court' : 'nocourt'} prePhase=${(globalThis as { __SQC_PRE_SQUAT_ALIGN?: { active?: boolean; phase?: string } }).__SQC_PRE_SQUAT_ALIGN?.phase ?? '-'} cmd=${g.__SQC_CMD_PD?.cmd ?? null}`); break; }
   }
   const finishFeet = (g.__SQC_STAGE0?.feet ?? []).map((f) => [+f.footX.toFixed(3), +f.footZ.toFixed(3), Math.round(f.fz), f.contact ? 1 : 0]);
+  const finishYaw = { l: +footYawNow('l').toFixed(3), r: +footYawNow('r').toFixed(3) };
+  const finishLegQ = legQ();
   { const fc = new Float64Array(3); w.body.com(fc); var finishCom = [+fc[0]!.toFixed(3), +fc[1]!.toFixed(3), +fc[2]!.toFixed(3)]; }
   // let normal standing servo take over and observe
   const waitS = round < rounds ? waitAfterFinish : Math.max(waitAfterFinish, 5);
@@ -179,12 +198,14 @@ for (let round = 1; round <= rounds; round++) {
   { const sc = new Float64Array(3); w.body.com(sc); standOk = pdCmd === 'stand' && sc[1]! > 0.9 && !!(g.__SQC_STAGE0?.feet ?? []).every((f) => f.contact); standCom = [+sc[0]!.toFixed(3), +sc[1]!.toFixed(3), +sc[2]!.toFixed(3)]; }
   standFeet = (g.__SQC_STAGE0?.feet ?? []).map((f) => [+f.footX.toFixed(3), +f.footZ.toFixed(3), Math.round(f.fz), f.contact ? 1 : 0]);
   standFz = (g.__SQC_STAGE0?.feet ?? []).map((f) => Math.round(f.fz));
+  const standYaw = { l: +footYawNow('l').toFixed(3), r: +footYawNow('r').toFixed(3) };
+  const standLegQ = legQ();
   out.push({
     round, preAlign, preCenter, launchT: launchT != null ? +launchT.toFixed(2) : null, airT: airT != null ? +airT.toFixed(2) : null,
     landT: landT != null ? +landT.toFixed(2) : null, liftT: liftT != null ? +liftT.toFixed(2) : null, tdT: tdT != null ? +tdT.toFixed(2) : null,
     finT: finT != null ? +finT.toFixed(2) : null, finished, minY: +minY.toFixed(3), maxY: +maxY.toFixed(3),
     maxX: +maxX.toFixed(3), maxZ: +maxZ.toFixed(3), finishCom, finishFeet, events,
-    waitS, standOk, standCom, standFeet, standFz, postMinY: +postMinY.toFixed(3), postMaxX: +postMaxX.toFixed(3), postMaxZ: +postMaxZ.toFixed(3), phaseLog, trimZ, trimW,
+    waitS, standOk, standCom, standFeet, standFz, finishYaw, finishLegQ, standYaw, standLegQ, postMinY: +postMinY.toFixed(3), postMaxX: +postMaxX.toFixed(3), postMaxZ: +postMaxZ.toFixed(3), phaseLog, trimZ, trimW,
   });
 }
 report(JSON.stringify({ descentT, rounds, seed, waitAfterFinish, clock: +w.clock.toFixed(2), out }, null, 1));

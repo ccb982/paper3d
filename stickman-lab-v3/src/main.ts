@@ -580,7 +580,6 @@ async function boot(): Promise<void> {
   const originalAlignConfirmShare = __ENV.SQC_FAST_ALIGN_CONFIRM_SHARE;
   const originalAlignConfirmT = __ENV.SQC_FAST_ALIGN_CONFIRM_T;
   const originalJumpAirLatK = __ENV.SQC_JUMP_AIR_LAT_K;
-  const originalPreRighting = __ENV.SQC_PRE_SQUAT_RIGHTING;
   let sqdTOverriddenForJump = false;
   const restoreSqdT = (): void => {
     if (!sqdTOverriddenForJump) return;
@@ -605,8 +604,6 @@ async function boot(): Promise<void> {
     else __ENV.SQC_FAST_ALIGN_CONFIRM_T = originalAlignConfirmT;
     if (originalJumpAirLatK === undefined) delete __ENV.SQC_JUMP_AIR_LAT_K;
     else __ENV.SQC_JUMP_AIR_LAT_K = originalJumpAirLatK;
-    if (originalPreRighting === undefined) delete __ENV.SQC_PRE_SQUAT_RIGHTING;
-    else __ENV.SQC_PRE_SQUAT_RIGHTING = originalPreRighting;
   };
 
   const startSquatRequest = (name: SquatReqName, btn: HTMLButtonElement): void => {
@@ -627,7 +624,6 @@ async function boot(): Promise<void> {
       __ENV.SQC_FAST_ALIGN_CONFIRM_SHARE = '0.05';
       __ENV.SQC_FAST_ALIGN_CONFIRM_T = '0.05';
       __ENV.SQC_JUMP_AIR_LAT_K = '0';
-      __ENV.SQC_PRE_SQUAT_RIGHTING = '1';
     } else restoreSqdT();
     squatRt = new SquatRuntime(sim, control);
     squatRt.start();

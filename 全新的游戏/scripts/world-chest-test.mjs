@@ -9,6 +9,8 @@ import {ItemManager} from './src/systems/inventory/ItemManager';
 import {PrintingOrder} from './src/minigames/printing/PrintingOrder';
 import {ZC_RELICS,ZcSummonOrder} from './src/minigames/zc/ZcSummonOrder';
 import gachaPool from './src/config/gachaPool.json';
+import chestConfig from './src/config/worldChests.json';
+assert.equal(chestConfig.kaltsitChance,.10);
 import {ChestField,locateChest,chestRewards,openChest,CHEST_KEY} from './src/systems/world/WorldChests';
 import {ChestEncounter} from './src/modes/world/ChestEncounter';
 import {locateRelay} from './src/systems/world/RelayField';
@@ -17,13 +19,15 @@ import {settleShipDay} from './src/systems/ship/ShipTech';
 let record=null;
 globalThis.localStorage={getItem:()=>record,setItem:(k,v)=>{record=v;}};
 const seed=777, ground={getChunkData:()=>({presetKey:'ruins',landform:true,chestSites:new Uint8Array(225).fill(1)}),tileDefAt:()=>({genRole:'ground'}),surfaceHeightAt:()=>0,isWalkable:()=>true};
-let a,b,otherSecure;
+let a,b,otherSecure,secureCount=0;
 for(let i=-10;i<10;i++)for(let j=-10;j<10;j++){
  const c=locateChest(ground,seed,i,j), r=locateRelay(ground,seed,i,j);
  assert.deepEqual(c,locateChest(ground,seed,i,j));assert.ok(Math.hypot(c.x-r.x,c.z-r.z)>=6);
- if(c.kind==='ordinary')a=c;else {otherSecure=b;b=c;}
+ if(c.kind==='ordinary')a=c;else {secureCount++;otherSecure=b;b=c;}
 }
 assert.ok(a&&b&&otherSecure);
+assert.ok(secureCount>20&&secureCount<65,'unexpected secure chest distribution: '+secureCount);
+console.log('Chest generation sample',{secure:secureCount,total:400});
 assert.equal(locateChest({...ground,getChunkData:()=>null},seed,0,0),null);
 assert.equal(locateChest({...ground,getChunkData:()=>({presetKey:'dunes',landform:true})},seed,0,0),null);
 assert.equal(locateChest({...ground,tileDefAt:()=>({genRole:'liquid'})},seed,0,0),null);

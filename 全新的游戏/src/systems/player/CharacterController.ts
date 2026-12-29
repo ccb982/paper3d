@@ -69,6 +69,10 @@ export class CharacterController {
   isAirborne(): boolean {
     return !this.onGround;
   }
+  /** The movement layer can end a descending jump on a real raised support. */
+  isDescending():boolean{return !this.onGround&&this.jumpVel<=0;}
+  landOnSupport():void{this.jumpVel=0;this.jumpOffset=0;this.onGround=true;this.onFloor=true;}
+
 
   /**
    * 每帧驱动：输入 + 相机坐标系 → 相机相对移动 / 朝向判定 / 动画状态。
