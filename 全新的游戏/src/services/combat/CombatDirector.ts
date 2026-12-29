@@ -37,6 +37,7 @@ interface DamagePayload {
   /** ★ 伤害来源（玩家方子弹 camp='player' / 友军 'ally' / 敌人 'enemy'；可为 null） */
   source: EntityBase | null;
   damage: number;
+  type?: string;
   crit: boolean;
   dodged: boolean;
   blocked: boolean;
@@ -51,6 +52,8 @@ export class CombatDirector {
   }
 
   private onDamage(p: DamagePayload): void {
+    // 首次碰撞已反馈。爆炸波及多名敌人时不能按人数叠加顿帧和镜头震动。
+    if (p.type === 'dawn_burst') return;
     if (p.dodged) return; // 闪避 = 完全落空，无打击反馈（浮动文字已有 Miss）
     if (p.target.entity.kind === 'ship') return; // ★ 舰船受击不走打击手感（防持续 hitstop）
     // 玩家受击：任何来源都保留（且强度不变）

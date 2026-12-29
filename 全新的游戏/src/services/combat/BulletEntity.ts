@@ -143,8 +143,15 @@ export class BulletEntity extends EntityBase {
   clearWeakAim(){this.weakAimUid=0;this.weakAimTime=0;}
   /** ★ 回收回调（BulletManager 注册：超时 → 回池） */
   recycle: (() => void) | null = null;
-  /** 实体、代理扫掠和静态世界共用落点。代理没有实体挂点，显式标明命中敌军。 */
-  hitFx: ((other: EntityBase | null, point?: {x:number;y:number;z:number}, enemyHit?:boolean) => void) | null = null;
+  /** 每发玩家基础弹仅能引爆一次。反弹、相机裁剪和特效池状态均不重置。 */
+  private dawnReady = false;
+  takeDawnBurst(): boolean {
+    if (!this.dawnReady || !this.active) return false;
+    this.dawnReady = false;
+    return true;
+  }
+  /** 命中表现只接收战斗系统的引爆结果。 */
+  hitFx: ((other: EntityBase | null, point?: {x:number;y:number;z:number}, dawnBurst?:boolean) => void) | null = null;
   /** ★ 命中解析层回调（BulletManager 注册）：每次碰撞开始把所有命中——
    *   敌人实体 / 装饰物 / 地块 —— 一律交给解析层（WorldMode.resolveBulletHit）分类结算 */
   onHit: ((payload: BulletHitPayload) => void) | null = null;
@@ -208,6 +215,7 @@ export class BulletEntity extends EntityBase {
     this.attackFormula = opts.attackFormula ?? null;
     this.owner = opts.owner ?? null;
     this.allyOnHit = opts.allyOnHit ?? null;
+    this.dawnReady = opts.camp === 'player' && !this.allyOnHit;
     this.lockUid = opts.lockUid ?? 0;
     this.weakAimUid=this.lockUid?0:opts.weakAimUid??0;
     this.weakAimTime=this.weakAimUid?opts.weakAimTime??0:0;
@@ -345,8 +353,8 @@ export class BulletEntity extends EntityBase {
     const rb=this.entity.rigidBody;
     const p=contact??(rb&&this.em.physics?this.em.physics.getPosition(rb.handle):this.entity.position);
     const point={x:p.x,y:p.y,z:p.z};
-    this.hitFx?.(other,point,other?.camp==='enemy');
-    this.onHit?.({
+    if (!this.onHit) { this.hitFx?.(other,point); return; }
+    this.onHit({
       self: this,
       other,
       staticKind,

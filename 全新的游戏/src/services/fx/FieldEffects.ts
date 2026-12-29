@@ -10,13 +10,29 @@ const guns={
   turret:   {color:new THREE.Color(0xc676ff),radius:.065,length:1.8,flash:.53,hit:.77},
 };
 export type GunKind=keyof typeof guns;
+// The outer forks in the reference span about one viewport height. The
+// authored quad is wider because the corners and tapered tips are transparent.
+export const DAWN_GROUP='dawn-burst-demo';
+const DAWN_MAX_SCALE=7.35;
+const DAWN_HALF_SPAN=1.08*(.6+.65*.92);
+export function dawnBurstScale(frame:FxFrame|undefined,p:FxPoint){
+  const view=frame?.view;
+  if(!view)return DAWN_MAX_SCALE;
+  // A billboard lies at a single depth. Using a sphere's near face here
+  // would shrink exactly the large close impacts we want to preserve.
+  const m=view.viewMatrix.elements;
+  const depth=view.perspective?-(m[2]*p.x+m[6]*p.y+m[10]*p.z+m[14]):1;
+  const projectionX=Math.abs(frame?.camera?.projectionMatrix.elements[0]??view.projectionY);
+  const span=1.18*Math.max(.05,depth)/Math.max(projectionX,view.projectionY);
+  return Math.min(DAWN_MAX_SCALE,span/DAWN_HALF_SPAN);
+}
 type ShotSource={readonly position:FxPoint;readonly isActive:boolean};
-type Shot={bullet:ShotSource;gun:GunKind;tail:THREE.Vector3;lastHit:number;burst:boolean};
+type Shot={bullet:ShotSource;gun:GunKind;tail:THREE.Vector3;lastHit:number};
 type Anchor={handle:FxStudioHandle;at:FxPoint;lift:number};
 type Direction={dirX:number;dirY:number;dirZ:number};
 export interface ShotEffects {
   fired(b:ShotSource,direction:Direction):void;
-  hit(b:ShotSource,p:FxPoint,enemyHit?:boolean):boolean;
+  hit(b:ShotSource,p:FxPoint,dawnBurst?:boolean):boolean;
   recycle(b:ShotSource):void;
 }
 
@@ -84,13 +100,12 @@ export class FieldEffects {
       fired:(bullet,d)=>{
         const p=bullet.position;
         recycle(bullet);
-        const shot=this.pool.pop()??{bullet,gun,tail:new THREE.Vector3(),lastHit:0,burst:false};
-        shot.burst=false;
+        const shot=this.pool.pop()??{bullet,gun,tail:new THREE.Vector3(),lastHit:0};
         shot.bullet=bullet;shot.gun=gun;shot.tail.copy(p);shot.lastHit=-Infinity;
         this.shots.set(bullet,shot);
         this.play('field-fire-'+gun,p,0,settings.flash,this.direction(d.dirX,d.dirY,d.dirZ));
       },
-      hit:(bullet,p,enemyHit=false)=>{
+      hit:(bullet,p,dawnBurst=false)=>{
         const shot=this.shots.get(bullet);
         if(!shot)return false;
         const a=shot.tail,angle=this.direction(a.x-p.x,a.y-p.y,a.z-p.z);
@@ -98,12 +113,11 @@ export class FieldEffects {
         a.copy(p);
         // The first enemy contact can follow a ground bounce in the same step.
         // Keep the authored thorns upright. Later contacts only play ricochets.
-        const burst=gun==='player'&&enemyHit&&!shot.burst;
+        const burst=gun==='player'&&dawnBurst;
         if(!burst&&this.clock-shot.lastHit<.045)return true;
         shot.lastHit=this.clock;
         if(burst){
-          shot.burst=true;
-          const handle=this.play('dawn-burst-demo',p,0,1.46);
+          const handle=this.play(DAWN_GROUP,p,0,dawnBurstScale(this.frame,p));
           if(!handle||handle.active)return true;
           // An older installed package can still provide the regular hit.
         }

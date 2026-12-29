@@ -8,7 +8,7 @@
 // 掉落 / 友军生成 / 水面波动由模式层回调注入（物品 / UI / 水系统各自归口）。
 // ============================================================
 
-import type { BulletHitPayload } from '../../services/combat/BulletEntity';
+import type { BulletEntity, BulletHitPayload } from '../../services/combat/BulletEntity';
 import type { BulletManager } from '../../services/combat/BulletManager';
 import { applyDamage } from '../../services/combat/DamagePipeline';
 import type { PhysicsWorld } from '../../services/physics/PhysicsWorld';
@@ -25,10 +25,24 @@ import { sweepTerrainCrossing, terrainNormalAt } from '../../services/combat/Ter
  */
 const BULLET_GROUND_LIFT = 0.02;
 
+/** 爆裂黎明按命中瞬间的面板伤害独立结算，半径不受镜头和渲染缩放影响。 */
+export const DAWN_BURST = { radius: 5, maxHeightDelta: 3, damageRatio: 1.2 } as const;
+type ImpactPoint = BulletHitPayload['point'];
+
+function liveEnemy(e: EntityBase): boolean {
+  return e.camp === 'enemy' && e.entity.kind === 'enemy' && !e.dead && e.hp > 0
+    && !e.tierStashed && e.lifeState === 'active';
+}
+
+function inBurst(p: ImpactPoint, x: number, y: number, z: number): boolean {
+  const dx = x - p.x, dz = z - p.z;
+  return dx*dx + dz*dz <= DAWN_BURST.radius ** 2 && Math.abs(y-p.y) <= DAWN_BURST.maxHeightDelta;
+}
+
 export interface CombatSystemDeps {
   physics: PhysicsWorld | null;
   swarm: SwarmSystem;
-  /** ★ LOD 兜底：可见实体列表（只在"可见但刚体未启用"的脱钩状态用） */
+  /** 在场敌人。扫掠兜底检查可见性，爆炸按世界坐标判定。 */
   enemies?: () => readonly EntityBase[];
   /** ★ 统一可见性判据（锁定/命中/批量渲染唯一口径）；返回 null = 本帧未构建 */
   vis?: () => Visibility | null;
@@ -64,6 +78,39 @@ export interface CombatSystemDeps {
 export class CombatSystem {
   constructor(private readonly deps: CombatSystemDeps) {}
 
+  private damageAgent(i: number, damage: number, lift = 1.4): void {
+    const { swarm } = this.deps;
+    const final = swarm.damageAgent(i, damage);
+    if (final > 0) this.deps.showAgentDamage(swarm.agentX(i), swarm.agentY(i) + lift, swarm.agentZ(i), final);
+  }
+
+  /** 物理接触、实体扫掠、代理扫掠共用一次首击判定。直接伤害致死也会引爆。 */
+  private hitActor(b: BulletEntity, target: EntityBase | number, point: ImpactPoint, base: number): void {
+    const burst = (typeof target === 'number' || liveEnemy(target)) && b.takeDawnBurst();
+    b.hitFx?.(typeof target === 'number' ? null : target, point, burst);
+    if (typeof target === 'number') this.damageAgent(target, base);
+    else applyDamage(base, b, target, { hitPoint: point });
+    if (!burst) return;
+
+    // 直接命中者也吃一次爆炸。大型敌人的接触点可能离脚底超过 3 米。
+    const damage = Math.round(base * DAWN_BURST.damageRatio);
+    if (typeof target !== 'number' && liveEnemy(target)) {
+      applyDamage(damage, b, target, { type: 'dawn_burst', hitPoint: point });
+    }
+    for (const e of this.deps.enemies?.() ?? []) {
+      if (e === target || !liveEnemy(e)) continue;
+      const p = e.position;
+      if (!inBurst(point, p.x, p.y, p.z)) continue;
+      applyDamage(damage, b, e, { type: 'dawn_burst', hitPoint: { x: point.x, y: e.hitAnchorY(), z: point.z } });
+    }
+    const { swarm } = this.deps;
+    for (let i = 0; i < swarm.count; i++) {
+      if (!swarm.agentAlive(i)) continue;
+      if (i !== target && !inBurst(point, swarm.agentX(i), swarm.agentY(i), swarm.agentZ(i))) continue;
+      this.damageAgent(i, damage, i === target ? 1.95 : 1.4);
+    }
+  }
+
   /** ★★ 命中解析层（唯一入口）：一次子弹碰撞 → 全分类结算。
    *   敌人实体 → 伤害管线 + 'damage' 事件（combat 归口）；
    *   静态世界（地块 / 装饰物）→ resolveImpact 一次权威判定 →
@@ -76,6 +123,7 @@ export class CombatSystem {
    */
   resolveBulletHit({ self, other, staticKind, point, damage }: BulletHitPayload): void {
     if(self.camp==='player')this.deps.onSceneContact?.(point,point);
+    if (!other || self.allyOnHit) self.hitFx?.(other, point, false);
     // ★ 祖宗弹：命中/落地 → 在落点生成站桩友军，子弹就地回收（不结算伤害、不改地形）
     if (self.allyOnHit) {
       self.deactivate();
@@ -86,7 +134,7 @@ export class CombatSystem {
     if (other) {
       // 伤害/事件统一在 applyDamage 内结算（base 已含攻击力 → 不再叠加）
       // ★ 命中点 = bullet 接触点（payload 自带）→ 受击染料落在中弹处
-      applyDamage(damage, self, other, { hitPoint: point });
+      this.hitActor(self, other, point, damage);
       return;
     }
     // ★ 结构件（水泥台座等）：子弹反弹 —— 不挖地形、不掉落（物理层已按 restitution 反弹）
@@ -153,9 +201,7 @@ export class CombatSystem {
     const vis = this.deps.vis?.() ?? null;
     // ★ 只允许"L2 档内"的代理参战（距离 ≤140）：L1 远群命中无反馈 ⇒ 不参战；
     //   L2（近，出视锥也算）被击中 ⇒ 立刻升格给反馈。
-    const filter = vis
-      ? (i: number) => this.deps.swarm.agentHittable(i, vis)
-      : undefined;
+    const filter = (i: number) => this.deps.swarm.agentAlive(i) && this.deps.swarm.agentHittable(i, vis);
     const idx = this.deps.swarm.count > 0
       ? this.deps.swarm.hitTestSegment(x0, z0, x1, z1, b.hitRadius, filter)
       : -1;
@@ -214,11 +260,8 @@ export class CombatSystem {
         const qx = x0 + dx * bestT;
         const qz = z0 + dz * bestT;
         const by = y0 + (y1 - y0) * bestT;
-        applyDamage(b.damageAtHit(), b, best, {
-          hitPoint: { x: qx, y: by, z: qz },
-        });
+        this.hitActor(b, best, { x: qx, y: by, z: qz }, b.damageAtHit());
         b.clearWeakAim();
-        b.hitFx?.(null,{x:qx,y:by,z:qz},true);
         // ★ 反弹（不清除子弹）：本路径只在"物理没打中"时触发（速度还是入射的），
         //   所以这里手动反射即可；物理已命中的情况由 Rapier 的接触响应负责。
         this.bounceBullet(b, best.position.x, best.position.z);
@@ -227,19 +270,12 @@ export class CombatSystem {
     }
 
     if (idx < 0) return false;
-    const final = this.deps.swarm.damageAgent(idx, b.damageAtHit());
-    if (final > 0) {
-      this.deps.showAgentDamage(
-        this.deps.swarm.agentX(idx), this.deps.swarm.agentY(idx) + 1.4, this.deps.swarm.agentZ(idx),
-        final,
-      );
-    }
-    b.clearWeakAim();
     // 代理没有刚体接触点。按本步扫掠线段投影，避免低帧率下火花出现在目标身后。
     const ax=this.deps.swarm.agentX(idx),az=this.deps.swarm.agentZ(idx);
     const dx=x1-x0,dz=z1-z0,len2=dx*dx+dz*dz;
     const t=len2>1e-8?Math.max(0,Math.min(1,((ax-x0)*dx+(az-z0)*dz)/len2)):0;
-    b.hitFx?.(null,{x:x0+dx*t,y:y0+(y1-y0)*t,z:z0+dz*t},true);
+    this.hitActor(b, idx, {x:x0+dx*t,y:y0+(y1-y0)*t,z:z0+dz*t}, b.damageAtHit());
+    b.clearWeakAim();
     // ★ 反弹（用户定 2026-12-08）：**不清除子弹**——代理没有刚体，物理层不会弹，
     //   这里按"弹着点 → 代理中心"的法线手动反射速度，子弹继续飞。
     this.bounceBullet(b,ax,az);
@@ -342,7 +378,6 @@ export class CombatSystem {
         // ★ 位置被改写到落点 ⇒ 上一步终点高度提示作废（下一步起点高度需重采）
         b.prevGroundH = null;
         b.clearWeakAim();
-        b.hitFx?.(null,hit);
         this.resolveBulletHit({
           self: b,
           other: null,

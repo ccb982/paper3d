@@ -4,16 +4,33 @@ const code=String.raw`
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {FxRuntime} from './src/fx';
-import {FieldEffects,materialFx,equipFx,consumableFx,deployFx} from './src/services/fx/FieldEffects';
+import {FieldEffects,materialFx,equipFx,consumableFx,deployFx,dawnBurstScale} from './src/services/fx/FieldEffects';
+import {FxFrame} from './src/fx/runtime/FxFrame';
+import current from './src/fx/studio-v2/catalog.json';
 import {ItemManager} from './src/systems/inventory/ItemManager';
-import {CombatSystem} from './src/systems/combat/CombatSystem';
-import {BulletEntity} from './src/services/combat/BulletEntity';
 import legacy from './src/fx/studio-v1/catalog.json';
 import {createNewSession} from './src/core/Session';
 import items from './src/config/items.json';
 
 const scene=new THREE.Scene(), runtime=new FxRuntime({scene});
 const camera=new THREE.PerspectiveCamera(55,1,.1,200);
+// Protect the projected size using the actual published look and single track.
+const dawn=current.project.groups.find(g=>g.id==='dawn-burst-demo');
+const look=current.project.units.find(u=>u.id===dawn.tracks[0].unit).look;
+const span=dawn.tracks[0].scale*(.6+.65*look.shape);
+assert.equal(dawn.tracks.length,1);
+assert.equal(look.blend,'normal');
+for(const aspect of [16/9,9/16]){
+  const cam=new THREE.PerspectiveCamera(50,aspect,.1,500);
+  const frame=new FxFrame(cam);
+  for(const distance of [3,8,14,28,60]){
+    const scale=dawnBurstScale(frame,{x:0,y:0,z:-distance});
+    const fraction=span*scale*cam.projectionMatrix.elements[5]/(distance*Math.min(1,aspect));
+    assert.ok(fraction<=1.181,'close-range impact cropped');
+    if(distance<15)assert.ok(fraction>1.17,'burst no longer fills the screen');
+    if(distance>=60)assert.ok(scale>1.46*5,'long-range burst reverted to a small hit');
+  }
+}
 camera.position.z=8;
 camera.updateMatrixWorld();
 let exploring=true;
@@ -105,9 +122,9 @@ const firstImpact=()=>{
   assert.deepEqual(seen.slice(before),['dawn-burst-demo']);
 };
 firstImpact();
-expect(null,()=>assert.ok(gun.hit(b,b.position,true)));
+expect(null,()=>assert.ok(gun.hit(b,b.position,false)));
 tick();
-expect('hit-player',()=>assert.ok(gun.hit(b,b.position,true)));
+expect('hit-player',()=>assert.ok(gun.hit(b,b.position,false)));
 gun.recycle(b);
 gun.fired(b,dir);
 firstImpact();
@@ -115,30 +132,14 @@ tick();
 expect(null,()=>assert.ok(gun.hit(b,{x:500,y:0,z:0})));
 gun.recycle(b);
 finish();
-// Check both ways of reaching an enemy. The swarm point is projected onto
-// the swept path so that it doesn't drift to the end of a long frame.
-const impacts=[];
-const probe={
-  active:true,camp:'player',entity:{rigidBody:null},clearWeakAim(){},damageAtHit:()=>1,
-  hitFx:(_other,p,enemyHit)=>impacts.push({p,enemyHit}),
-};
-const combat=new CombatSystem({swarm:{
-  count:1,hitTestSegment:()=>0,damageAgent:()=>0,agentX:()=>1,agentZ:()=>0
-}});
-assert.ok(combat.hitAgentOnSegment(probe,0,0,4,0,0,2));
-BulletEntity.prototype.onCollision.call(probe,{camp:'enemy'},true,undefined,{x:1,y:.5,z:0});
-BulletEntity.prototype.onCollision.call(probe,null,true,'ground',{x:1,y:0,z:0});
-assert.deepEqual(impacts,[
-  {p:{x:1,y:.5,z:0},enemyHit:true},{p:{x:1,y:.5,z:0},enemyHit:true},
-  {p:{x:1,y:0,z:0},enemyHit:false},
-]);
+// The gameplay test exercises first-contact selection, including swept hits.
 runtime.installStudioPackage(legacy);
 gun.fired(b,dir);
 expect('hit-player',()=>assert.ok(gun.hit(b,b.position,true)));
 gun.recycle(b);
 field.dispose();runtime.dispose();
 assert.equal(scene.children.length,0);
-console.log('Field FX passed:',all.length,'items, 4 shot types, direct and swept Dawn hits, ricochets, pool reuse, legacy fallback and cleanup');
+console.log('Field FX passed:',all.length,'items, 4 shot types, Dawn hits, ricochets, pool reuse, legacy fallback and cleanup');
 `;
 const out=await build({stdin:{contents:code,resolveDir:process.cwd(),loader:'ts'},loader:{'.wasm':'empty'},define:{'import.meta.env.DEV':'false'},bundle:true,platform:'node',format:'esm',write:false,logLevel:'error'});
 try{await import('data:text/javascript;base64,'+Buffer.from(out.outputFiles[0].contents).toString('base64'))}

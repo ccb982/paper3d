@@ -280,7 +280,7 @@ export class FastWalkEngine {
       this.T = this.S + this.D;
     } else if (this.turnMode && this.turnInput?.mode === 'arc') {
       // 弧线周期同样按“每步重规划 + 换重 load”执行，摆动相位给足脚程（外脚一步 ~0.35m）。
-      this.S = Math.max(this.S, Math.max(0.3, envNum('SQC_FAST_TURN_ARC_SWING_T', 0.95)));
+      this.S = Math.max(this.S, Math.max(0.3, envNum('SQC_FAST_TURN_ARC_SWING_T', 0.8)));
       this.T = this.S + this.D;
     }
     this.ff = new Float64Array(w.body.dofs.length);
@@ -967,16 +967,19 @@ export class FastWalkEngine {
       const dcmCap = envNum('SQC_FAST_PREP_DCM_MARGIN', firstStep ? 0.018 : margin);
       const xiZCap = st.comZ + st.comVZ / wpNow;
       const dcmCapReady = !firstStep || (xiZCap >= zLo + dcmCap && xiZCap <= zHi - dcmCap);
+      // prep 只横向把 COM 移向支撑脚（x 为站姿前后偏置，不由 prep 控制），所以这里只判横向 z 偏差。
       const arcPrepOk = !arcPrep || arcPrepFallback
-        || Math.hypot(st.comX - sf.footX, st.comZ - sf.footZ) <= Math.max(0.005, envNum('SQC_FAST_TURN_ARC_PREP_COM_R', 0.03));
+        || Math.abs(st.comZ - sf.footZ) <= Math.max(0.005, envNum('SQC_FAST_TURN_ARC_PREP_COM_R', 0.035));
       const prepHold = arcPrep && !arcPrepFallback ? Math.max(0, envNum('SQC_FAST_TURN_ARC_PREP_HOLD', 0.10)) : 0;
       // 微抬挪脚：只要求 COM/DCM 已进入支撑脚、支撑脚已真正承重且速度收敛；
       // 不沿用完整行走首步的 gripOk/DCM 余量门控（宽站距压脚时足底会短时 degraded）。
       const alignLoadReady = sf.contact && sf.fz >= 0.50 * weight;
       const alignVelReady = Math.hypot(st.comVX, st.comVZ) <= 0.40;
+      // 弧线句首 prep 超时兜底：只要支撑脚有载荷/抓地就放行，避免窄支撑面下 dcmCap 差几毫米永久卡死。
+      const arcFallbackReady = arcPrep && arcPrepFallback && loadReady && gripReady;
       const readyNow = this.alignMode
         ? dcmReady && comInside && alignLoadReady && alignVelReady
-        : dcmReady && dcmCapReady && comInside && loadReady && gripReady && velReady && arcPrepOk;
+        : arcFallbackReady || (dcmReady && dcmCapReady && comInside && loadReady && gripReady && velReady && arcPrepOk);
       this.prepReadyT = readyNow ? this.prepReadyT + dt : 0;
       (globalThis as { __SQC_FAST_PREP?: unknown }).__SQC_FAST_PREP = {
         t: +this.t.toFixed(2), align: this.alignMode ? 1 : 0,
@@ -1082,7 +1085,7 @@ export class FastWalkEngine {
           // 弧线换重交接增加残余速度门控：COM 速度过大时多留一拍双支撑收速，
           // 避免高速冲进下一摆单支撑（原地步宽短不需要）。
           const isArcCycle = this.turnGeom?.opt.mode === 'arc';
-          const arcHandoffSpeed = Math.max(0, envNum('SQC_FAST_TURN_ARC_HANDOFF_SPEED', 0.10));
+          const arcHandoffSpeed = Math.max(0, envNum('SQC_FAST_TURN_ARC_HANDOFF_SPEED', 0.18));
           const arcSpeedOk = !isArcCycle || Math.hypot(st.comVX, st.comVZ) <= arcHandoffSpeed;
           handoffReady = hand.ready && cycleSafe && arcSpeedOk;
           stable = handoffReady;

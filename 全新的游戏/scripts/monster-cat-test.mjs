@@ -19,6 +19,7 @@ const items=new ItemManager(s,{baseAvailable:true}),tech=new ShipTech(s,items),c
 assert.equal(items.getArchetype(id).name,'魔爪小猫');
 s.ship.techTree.push('research_l1','research_l2');
 for(const mat of ['sugar','berry','herb','iron_grain','ketone','device','polyester'])items.addItem('ship',mat,100);
+items.addItem('ship','raw_rock',200);
 for(let i=0;i<29;i++)connectRelay(s,'0,'+i,()=>true);
 assert.equal(tech.inspect(SHIP_TECH.find(n=>n.id==='research_l3')).relayLocked,true);
 assert.ok(craft.inspect(id).locked);

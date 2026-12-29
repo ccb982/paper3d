@@ -180,9 +180,8 @@ export class BulletManager {
         if (wasActive) this.activeCount = Math.max(0, this.activeCount - 1);
       };
       // 物理接触和扫掠共用命中点。无弹种特效时沿用实体挂点或固定点贴图。
-      b.hitFx = (other,point,enemyHit) => {
-        const directHit=enemyHit&&b.camp==='player'&&!b.allyOnHit;
-        if(!this.shots?.hit(b,point??b.position,directHit))this.spawnHitEffect(b,other,point);
+      b.hitFx = (other,point,dawnBurst) => {
+        if(!this.shots?.hit(b,point??b.position,dawnBurst))this.spawnHitEffect(b,other,point);
       };
       // ★ 命中解析层回调：每次碰撞开始把命中（敌人/装饰物/地块）交给解析层分类结算
       //   ★ 插桩：包一层计时，定位「命中同步链路」是否吃掉单帧预算

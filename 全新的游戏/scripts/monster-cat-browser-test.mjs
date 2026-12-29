@@ -17,6 +17,7 @@ try {
   const icon=await loadStaticFtxIconCanvas('monster_cat');
   if(!icon)throw Error('No registered FTX icon');
   for(const id of ['sugar','berry','herb','iron_grain','ketone','device','wood','raw_rock','polyester'])m.itemManager.addItem('ship',id,100);
+  m.itemManager.addItem('ship','raw_rock',100);
   for(let i=0;i<29;i++)connectRelay(m.session,'0,'+i,s=>SaveSystem.save(s));
   m.session.ship.techTree.push('research_l1','research_l2');
   const locked=m.craftingManager.inspect('monster_cat').locked;

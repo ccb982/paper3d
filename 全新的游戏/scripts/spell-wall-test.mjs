@@ -19,7 +19,7 @@ const recipe=craft.getAvailableRecipes('ship').find(r=>r.id===SPELL_WALL.itemId)
 assert.ok(recipe);assert.equal(recipe.output.itemId,SPELL_WALL.itemId);assert.equal(recipe.output.count,1);
 assert.equal(craft.inspect(recipe.id).locked,true);
 assert.equal(craft.craft(recipe.id,'player','player'),false,'requires the foundry');
-session.ship.techTree.push('research_l1');
+session.ship.techTree.push('research_l1','research_l2');
 assert.equal(craft.inspect(recipe.id).locked,false);
 assert.equal(craft.craft(recipe.id,'player','player'),false,'insufficient game inventory');
 im.addItem('base','raw_rock',4);im.addItem('ship','iron_grain',1);

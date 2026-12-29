@@ -18,127 +18,127 @@
     {
       "id": "keel", "name": "龙骨加固", "branch": "舰体结构", "requires": null,
       "description": "在舰脊两侧增加承重梁，支撑后续舱段与外挂设备。",
-      "cost": [{"itemId": "raw_rock", "count": 12}, {"itemId": "iron_grain", "count": 6}],
+      "cost": [{"itemId": "raw_rock", "count": 60}, {"itemId": "iron_grain", "count": 25}],
       "effect": {"maxHp": 200}, "recipes": []
     },
     {
       "id": "keel2", "name": "纵向骨架", "branch": "舰体结构", "requires": "keel",
       "description": "强化主承重框架，增加舰体耐久上限。",
-      "cost": [{"itemId": "raw_rock", "count": 55}, {"itemId": "iron_grain", "count": 30}],
+      "cost": [{"itemId": "raw_rock", "count": 120}, {"itemId": "iron_grain", "count": 45}],
       "effect": {"maxHp": 350}, "recipes": []
     },
     {
       "id": "keel_mid", "name": "复合承力梁", "branch": "舰体结构", "requires": "keel2",
       "description": "中期加强承力结构，提升舰体耐久。",
-      "cost": [{"itemId": "raw_rock", "count": 75}, {"itemId": "iron_grain", "count": 45}, {"itemId": "device", "count": 6}],
+      "cost": [{"itemId": "raw_rock", "count": 200}, {"itemId": "iron_grain", "count": 70}, {"itemId": "device", "count": 15}],
       "effect": {"maxHp": 250}, "recipes": []
     },
     {
       "id": "keel3", "name": "模块化舱段", "branch": "舰体结构", "requires": "keel_mid",
       "description": "增设大型承力结构与隔舱，增加舰体耐久上限。",
-      "cost": [{"itemId": "raw_rock", "count": 75}, {"itemId": "iron_grain", "count": 45}, {"itemId": "device", "count": 6}],
+      "cost": [{"itemId": "raw_rock", "count": 320}, {"itemId": "iron_grain", "count": 100}, {"itemId": "device", "count": 25}],
       "effect": {"maxHp": 300}, "recipes": []
     },
     {
       "id": "plating", "name": "复合装甲", "branch": "舰体防护", "requires": null,
       "description": "舰艏两侧覆盖分段式装甲。护盾耗尽后，每次命中对舰体造成的伤害进一步降低。",
-      "cost": [{"itemId": "raw_rock", "count": 12}, {"itemId": "iron_grain", "count": 6}],
+      "cost": [{"itemId": "raw_rock", "count": 55}, {"itemId": "iron_grain", "count": 30}],
       "effect": {"armor": 3}, "recipes": []
     },
     {
       "id": "shield", "name": "护盾阵列", "branch": "舰体防护", "requires": "plating",
       "description": "两端翼尖安装护盾发生器。安装后立即充能，此后每次返航进入新的一天时自动充满。",
-      "cost": [{"itemId": "device", "count": 4}, {"itemId": "ketone", "count": 5}, {"itemId": "iron_grain", "count": 18}],
+      "cost": [{"itemId": "raw_rock", "count": 90}, {"itemId": "iron_grain", "count": 50}, {"itemId": "ketone", "count": 25}, {"itemId": "device", "count": 12}],
       "effect": {"shield": 350}, "recipes": []
     },
     {
       "id": "shield_mid", "name": "稳压护盾", "branch": "舰体防护", "requires": "shield",
       "description": "将护盾容量提升到525。",
-      "cost": [{"itemId": "device", "count": 12}, {"itemId": "ketone", "count": 17}, {"itemId": "iron_grain", "count": 45}],
+      "cost": [{"itemId": "raw_rock", "count": 160}, {"itemId": "iron_grain", "count": 80}, {"itemId": "ketone", "count": 45}, {"itemId": "device", "count": 20}],
       "effect": {"shield": 525}, "recipes": []
     },
     {
       "id": "shield2", "name": "多相护盾", "branch": "舰体防护", "requires": "shield_mid",
       "description": "扩容舰体护盾，返航后的护盾充能上限提升到700。",
-      "cost": [{"itemId": "device", "count": 12}, {"itemId": "ketone", "count": 18}, {"itemId": "iron_grain", "count": 45}],
+      "cost": [{"itemId": "raw_rock", "count": 260}, {"itemId": "iron_grain", "count": 115}, {"itemId": "ketone", "count": 70}, {"itemId": "device", "count": 30}],
       "effect": {"shield": 700}, "recipes": []
     },
     {
       "id": "cargo", "name": "扩展货舱", "branch": "仓储扩容", "requires": null,
       "description": "在两侧引擎外加挂密封货箱，扩充飞船仓库。原有物资保留在原位。",
-      "cost": [{"itemId": "wood", "count": 10}, {"itemId": "polyester", "count": 3}],
+      "cost": [{"itemId": "wood", "count": 50}, {"itemId": "polyester", "count": 12}],
       "effect": {"cargoRows": 2}, "recipes": []
     },
     {
       "id": "cargo2", "name": "模块货柜", "branch": "仓储扩容", "requires": "cargo",
       "description": "增加两排舰船物资格。",
-      "cost": [{"itemId": "wood", "count": 45}, {"itemId": "polyester", "count": 12}, {"itemId": "iron_grain", "count": 30}],
+      "cost": [{"itemId": "wood", "count": 100}, {"itemId": "iron_grain", "count": 35}, {"itemId": "polyester", "count": 20}],
       "effect": {"cargoRows": 2}, "recipes": []
     },
     {
       "id": "cargo_mid", "name": "中型储物舱", "branch": "仓储扩容", "requires": "cargo2",
       "description": "增加一排舰载物资格。",
-      "cost": [{"itemId": "wood", "count": 50}, {"itemId": "polyester", "count": 20}, {"itemId": "device", "count": 7}],
+      "cost": [{"itemId": "wood", "count": 180}, {"itemId": "polyester", "count": 25}, {"itemId": "device", "count": 15}],
       "effect": {"cargoRows": 1}, "recipes": []
     },
     {
       "id": "cargo3", "name": "高密度仓储", "branch": "仓储扩容", "requires": "cargo_mid",
       "description": "再增加一排舰载物资格，既有物资不变。",
-      "cost": [{"itemId": "wood", "count": 50}, {"itemId": "polyester", "count": 20}, {"itemId": "device", "count": 8}],
+      "cost": [{"itemId": "wood", "count": 280}, {"itemId": "polyester", "count": 35}, {"itemId": "device", "count": 25}],
       "effect": {"cargoRows": 1}, "recipes": []
     },
     {
       "id": "tanks", "name": "远航油箱", "branch": "航行补给", "requires": null,
       "description": "在主翼加挂两具副油箱，延长可用航时。每日出击时按新容量加满燃油。",
-      "cost": [{"itemId": "iron_grain", "count": 15}, {"itemId": "polyester", "count": 6}, {"itemId": "device", "count": 3}],
+      "cost": [{"itemId": "iron_grain", "count": 40}, {"itemId": "polyester", "count": 12}, {"itemId": "device", "count": 12}],
       "effect": {"fuelMax": 30}, "recipes": []
     },
     {
       "id": "tanks2", "name": "储能油箱", "branch": "航行补给", "requires": "tanks",
       "description": "扩充航行能源容量，支持更远的着陆点探索。",
-      "cost": [{"itemId": "iron_grain", "count": 65}, {"itemId": "polyester", "count": 24}, {"itemId": "device", "count": 10}],
+      "cost": [{"itemId": "raw_rock", "count": 80}, {"itemId": "iron_grain", "count": 70}, {"itemId": "polyester", "count": 20}, {"itemId": "device", "count": 16}],
       "effect": {"fuelMax": 45}, "recipes": []
     },
     {
       "id": "tanks_mid", "name": "远征燃料舱", "branch": "航行补给", "requires": "tanks2",
       "description": "增加30点燃油容量。",
-      "cost": [{"itemId": "iron_grain", "count": 75}, {"itemId": "polyester", "count": 32}, {"itemId": "device", "count": 12}, {"itemId": "ketone", "count": 15}],
+      "cost": [{"itemId": "raw_rock", "count": 160}, {"itemId": "iron_grain", "count": 100}, {"itemId": "ketone", "count": 40}, {"itemId": "polyester", "count": 30}, {"itemId": "device", "count": 24}],
       "effect": {"fuelMax": 30}, "recipes": []
     },
     {
       "id": "tanks3", "name": "长航程能源舱", "branch": "航行补给", "requires": "tanks_mid",
       "description": "增加长距离航行容量，原有油量与上限同时增加。",
-      "cost": [{"itemId": "iron_grain", "count": 75}, {"itemId": "polyester", "count": 33}, {"itemId": "device", "count": 13}, {"itemId": "ketone", "count": 15}],
+      "cost": [{"itemId": "raw_rock", "count": 240}, {"itemId": "iron_grain", "count": 135}, {"itemId": "ketone", "count": 65}, {"itemId": "polyester", "count": 40}, {"itemId": "device", "count": 32}],
       "effect": {"fuelMax": 30}, "recipes": []
     },
     {
       "id": "research_l1", "name": "基础道具研发", "branch": "制造研发", "requires": null,
-      "description": "解锁可露希尔的无人机和小火龙的残焰。",
-      "cost": [{"itemId": "wood", "count": 6}, {"itemId": "raw_rock", "count": 8}],
-      "effect": {"utility": true}, "recipes": ["kaltsit_drone", "ifrit_residual_flame"]
+      "description": "解锁可露希尔的无人机与黍姐的XX。",
+      "cost": [{"itemId": "wood", "count": 40}, {"itemId": "raw_rock", "count": 50}],
+      "effect": {"utility": true}, "recipes": ["kaltsit_drone", "shu_jie_xx"]
     },
     {
       "id": "research_l2", "name": "战地道具研发", "branch": "制造研发", "requires": "research_l1",
-      "description": "解锁吹风机和逻各斯的圆凳。",
-      "cost": [{"itemId": "iron_grain", "count": 12}, {"itemId": "device", "count": 3}, {"itemId": "ketone", "count": 2}],
-      "effect": {}, "recipes": ["hair_dryer", "yuandeng"]
+      "description": "解锁吹风机、逻各斯的圆凳与小火龙的残焰。",
+      "cost": [{"itemId": "raw_rock", "count": 90}, {"itemId": "iron_grain", "count": 45}, {"itemId": "ketone", "count": 20}, {"itemId": "device", "count": 15}],
+      "effect": {}, "recipes": ["hair_dryer", "yuandeng", "ifrit_residual_flame"]
     },
     {
       "id": "research_l3", "name": "进阶道具研发", "branch": "制造研发", "requires": "research_l2",
-      "description": "解锁洗衣机、黍姐的XX、鱼生萌萌香与魔爪小猫。",
-      "cost": [{"itemId": "iron_grain", "count": 80}, {"itemId": "device", "count": 15}, {"itemId": "ketone", "count": 25}, {"itemId": "polyester", "count": 15}],
-      "effect": {}, "recipes": ["washing_machine", "shu_jie_xx", "yusheng_mengmengxiang", "monster_cat"]
+      "description": "解锁洗衣机、鱼生萌萌香与魔爪小猫。",
+      "cost": [{"itemId": "raw_rock", "count": 160}, {"itemId": "iron_grain", "count": 80}, {"itemId": "ketone", "count": 40}, {"itemId": "polyester", "count": 20}, {"itemId": "device", "count": 22}],
+      "effect": {}, "recipes": ["washing_machine", "yusheng_mengmengxiang", "monster_cat"]
     },
     {
       "id": "research_l4", "name": "高级道具研发", "branch": "制造研发", "requires": "research_l3",
       "description": "L4配方尚未开放，预留后续高级道具。",
-      "cost": [{"itemId": "iron_grain", "count": 40}, {"itemId": "device", "count": 9}, {"itemId": "ketone", "count": 10}],
+      "cost": [{"itemId": "raw_rock", "count": 260}, {"itemId": "iron_grain", "count": 120}, {"itemId": "ketone", "count": 60}, {"itemId": "device", "count": 30}],
       "effect": {"utility": 1}, "recipes": []
     },
     {
       "id": "research_l5", "name": "终极道具研发", "branch": "制造研发", "requires": "research_l4",
       "description": "L5配方尚未开放，预留后续终极道具。",
-      "cost": [{"itemId": "iron_grain", "count": 80}, {"itemId": "device", "count": 15}, {"itemId": "ketone", "count": 25}, {"itemId": "polyester", "count": 15}],
+      "cost": [{"itemId": "raw_rock", "count": 380}, {"itemId": "iron_grain", "count": 160}, {"itemId": "ketone", "count": 90}, {"itemId": "polyester", "count": 35}, {"itemId": "device", "count": 40}],
       "effect": {"utility": 1, "allyScaling": true}, "recipes": []
     },
     {

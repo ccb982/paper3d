@@ -314,6 +314,17 @@ disposeObject(all);
 // Five grouped trees: preserve each original independent three-stage lane.
 assert.deepEqual(SHIP_TECH_BRANCHES,['舰体结构','舰体防护','仓储扩容','航行补给','制造研发']);
 assert.equal(SHIP_TECH.length,21);
+const easy=new Set(['raw_rock','wood','iron_grain','ketone']);
+const rare=new Set(['device','polyester']);
+for(const n of SHIP_TECH){
+ assert.ok(n.cost.some(c=>easy.has(c.itemId)&&c.count>=30),n.id);
+ for(const c of n.cost){
+  assert.ok(Number.isSafeInteger(c.count)&&c.count>0,n.id);
+  if(rare.has(c.itemId))assert.ok(c.count>=12&&c.count<=40,n.id+' '+c.itemId);
+  else assert.ok(easy.has(c.itemId)&&c.count>=20&&c.count<=400,n.id+' '+c.itemId);
+ }
+}
+
 // A fresh save (even with sufficient materials) must meet the common tier gate.
 // Existing installations are grandfathered; repair counts are never spent.
 for(const node of SHIP_TECH){
@@ -362,7 +373,7 @@ assert.equal(new Set(migration.ship.techTree).size,migration.ship.techTree.lengt
 assert.deepEqual({...migration.ship,techTree:undefined,techTreeVersion:undefined},pre);
 assert.deepEqual(migration.production,ledger);
 assert.ok(['research_l1','research_l2','research_l3','research_l4','research_l5'].every(id=>migration.ship.techTree.includes(id)));
-const research=fixture(), expected=[['sugar','tumu_laojie','gummy_honey_candy','frostnova_spicy_candy'],['kaltsit_drone','ifrit_residual_flame'],['hair_dryer','yuandeng'],['washing_machine','shu_jie_xx','yusheng_mengmengxiang','monster_cat'],[],[]];
+const research=fixture(), expected=[['sugar','tumu_laojie','gummy_honey_candy','frostnova_spicy_candy'],['kaltsit_drone','shu_jie_xx'],['hair_dryer','yuandeng','ifrit_residual_flame'],['washing_machine','yusheng_mengmengxiang','monster_cat'],[],[]];
 const route=shipTechBranch('制造研发');
 assert.equal(route.length,5);
 for(let level=0;level<=5;level++){

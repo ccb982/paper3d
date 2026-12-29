@@ -15,6 +15,7 @@ button{background:#ffc17d;color:#221a16;font-weight:bold;border-color:transparen
 button:hover{background:#ffd9b1}
 select:hover{border-color:#ffc17d}
 #status{color:#9fc2cb;margin-left:auto;font-size:13px}
+header a{color:#bcdcea;text-underline-offset:3px}
 #timeline{accent-color:#ffc17d;vertical-align:middle;cursor:pointer}
 #clock{display:inline-block;min-width:4.6em;font-variant-numeric:tabular-nums}
 @media (max-width:720px){header{gap:6px}strong,#status{font-size:12px}#group{width:100%;order:1}#play,#speed{order:2}}
@@ -27,7 +28,9 @@ select:hover{border-color:#ffc17d}
   </select>
   <button id="play">重播</button>
   <label id="timing" hidden><input id="timeline" type="range" min="0" step="1" value="0" aria-label="特效时间（毫秒）"> <output id="clock" for="timeline"></output></label>
-  <span id="status">验证中</span>
+  <label hidden><input id="deck" type="checkbox" checked>战场地板</label>
+  <span id="status">加载中…</span>
+  <a href="?verify=1">全量验收</a>
 </header>
 <script type="module" src="/src/fx/studio-check.ts"></script>
 </html>

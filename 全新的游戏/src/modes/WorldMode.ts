@@ -1428,7 +1428,7 @@ export class WorldMode implements IGameMode {
       const vec = new THREE.Vector3(pos.x, pos.y + 1.0, pos.z);
       vec.project(this.camera!);
       const x = (vec.x * 0.5 + 0.5) * window.innerWidth;
-      const y = (-vec.y * 0.5 + 0.5) * window.innerHeight;
+      const y = (-vec.y * 0.5 + 0.5) * window.innerHeight - (payload.type === 'dawn_burst' ? 26 : 0);
       // 只显示实际造成的伤害（大于0），并且没有被闪避/格挡免疫
       if (payload.damage > 0) {
         const friendly = target === this.player || target.camp === 'ally' || target.camp === 'player';
