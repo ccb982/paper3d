@@ -71,6 +71,16 @@ export class SquatDownCommand implements LowerBodyCommand {
     const both = fzL > 5 && fzR > 5;
     if (both) this.t += ctx.dt;
     const descentT = Math.max(0.1, num(this.opts.descentEnv ?? 'SQD_T', 5.0));
+    {
+      const hpRaw = env().SQC_SQD_HOLD_P;
+      const hp = hpRaw !== undefined && hpRaw !== '' ? Number(hpRaw) : Number.NaN;
+      if (Number.isFinite(hp) && hp >= 0 && hp < 0.999) {
+        let lo = 0, hi = 1;
+        for (let k = 0; k < 24; k++) { const mid = 0.5 * (lo + hi); if (smooth(mid) < hp) lo = mid; else hi = mid; }
+        const tCap = hi * descentT;
+        if (this.t > tCap) this.t = tCap;
+      }
+    }
     const p = smooth(Math.min(1, this.t / descentT));
     const k = samplePPath(p);
     const n = body.dofs.length;
@@ -229,6 +239,7 @@ export class SquatDownCommand implements LowerBodyCommand {
 
     const supScale = num('V3_SQ_SUPPORT_SCALE', 1);
     if (supScale !== 1) for (let i = 0; i < n; i++) if (/^(hip|knee|foot|ankle)_/.test(body.dofs[i]!.name)) this.tauGravity[i] = this.tauGravity[i]! * supScale;
+    if (num('SQC_SQD_NO_SUPPORT', 0) !== 0) this.tauGravity.fill(0);
     const entryT = Math.max(0.01, num(this.opts.entryEnv ?? 'SQD_ENTRY', 0.35));
     const blend = smooth(Math.min(1, this.t / entryT));
     for (let i = 0; i < n; i++) {

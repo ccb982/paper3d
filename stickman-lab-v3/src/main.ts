@@ -19,6 +19,9 @@ import { resetFootSensor } from './core/servo/footContact';   // ★ 回正力�
 import { measureJointLoads } from './core/servo/fullInverseDynamics';
 import { Viewer } from './render/viewer';
 import { SquatRuntime } from './core/squatRuntime';
+import { DashRuntime } from './core/dashRuntime';
+import { createDashWall, type DashWall } from './core/dashWall';
+import { createDashBullet, type DashBullet } from './core/dashBullet';
 import { resetJumpHome } from './core/squatStance';
 import { supportCleanReset } from './core/servo/supportClean';
 import { resetRescueState } from './core/servo/rescue';
@@ -176,6 +179,14 @@ async function boot(): Promise<void> {
   (globalThis as { __SQC_MAIN_READY?: unknown }).__SQC_MAIN_READY = { t: performance.now(), reset: true };
   let court: CourtState | null = null;
   let squatRt: SquatRuntime | null = null;
+  let dashRt: DashRuntime | null = null;
+  let dashWall: DashWall | null = null;
+  let dashWallMesh: THREE.Group | null = null;
+  let dashBullet: DashBullet | null = null;
+  let dashBulletMesh: THREE.Mesh | null = null;
+  let dashBulletAt = -1;
+  let dashEnded = false;
+  let dashCleanup: (() => void) | null = null;
   type SquatReqName = 'squat' | 'squatdown' | 'jump';
   let pendingSquat: SquatReqName | null = null;
   let pendingSquatBtn: HTMLButtonElement | null = null;
@@ -548,6 +559,38 @@ async function boot(): Promise<void> {
   setStatus('建渲染层…');
   const viewer = new Viewer(canvas, sim.sk, 1, { assetBase: '' });
   viewer.followShowcase = true;
+  const clearDashWall = (): void => {
+    if (dashWall) { dashWall.remove(); dashWall = null; }
+    if (dashWallMesh) {
+      viewer.scene.remove(dashWallMesh);
+      dashWallMesh.traverse((obj) => {
+        const m = obj as THREE.Mesh | THREE.LineSegments;
+        m.geometry?.dispose();
+        const mat = m.material;
+        if (Array.isArray(mat)) for (const x of mat) x.dispose();
+        else mat?.dispose();
+      });
+      dashWallMesh = null;
+    }
+  };
+  const clearDashBullet = (): void => {
+    dashRt?.setBullet(null);
+    if (dashBullet) { dashBullet.remove(); dashBullet = null; }
+    if (dashBulletMesh) {
+      viewer.scene.remove(dashBulletMesh);
+      dashBulletMesh.geometry.dispose();
+      (dashBulletMesh.material as THREE.Material).dispose();
+      dashBulletMesh = null;
+    }
+    dashBulletAt = -1;
+  };
+  dashCleanup = (): void => {
+    if (dashRt) { dashRt.dispose(); dashRt = null; }
+    clearDashBullet();
+    dashEnded = false;
+    delete (globalThis as { __SQC_DASH_STATE?: unknown }).__SQC_DASH_STATE;
+    clearDashWall();
+  };
 
   // ── 动作按钮 → 动作层（独立系统）──
   const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('#actions button'));
@@ -565,6 +608,7 @@ async function boot(): Promise<void> {
   }
   const squatButton = buttons.find((b) => b.dataset.act === 'squat') ?? null;
   const jumpButton = buttons.find((b) => b.dataset.act === 'jump') ?? null;
+  const dashButton = buttons.find((b) => b.dataset.act === 'dash') ?? null;
   const pairBtn = buttons.find((b) => b.dataset.act === 'pairpause');
   if (pairBtn) pairBtn.textContent = `驱动层：${__ENV.SQC_PASSIVE_MODE === '1' ? '被动刚度' : 'pairPD'}`;
   const setActive = (btn?: HTMLButtonElement | null): void => {
@@ -643,8 +687,78 @@ async function boot(): Promise<void> {
     }
   };
 
+  const startDashRequest = (btn: HTMLButtonElement): void => {
+    if (dashRt || dashEnded) return;
+    control.actions.abort();
+    control.actions.idleEnabled = false;
+    if (control.walkActive) control.cancelWalk();
+    if (control.singleLegActive) control.cancelSingleLeg();
+    control.manual.clear();
+    resetJumpHome(sim);
+    clearDashBullet();
+    clearDashWall();
+    if (dashButton) dashButton.textContent = '冲刺（蹲姿保持→蹲姿虚空飞行→撞墙/子弹/倒地结束）';
+    const c0 = new Float64Array(3);
+    sim.body.com(c0);
+    const dist = Math.max(0.4, Number(__ENV.SQC_DASH_WALL_DIST ?? 20.0) || 20.0);
+    const faceX = c0[0]! + dist;
+    const wall = createDashWall(sim, faceX);
+    dashWall = wall;
+    const geo = new THREE.BoxGeometry(0.24, 2.0, 2.6);
+    const group = new THREE.Group();
+    const panel = new THREE.Mesh(
+      geo,
+      new THREE.MeshBasicMaterial({ color: 0xc0392b, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }),
+    );
+    const edges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(geo),
+      new THREE.LineBasicMaterial({ color: 0xe74c3c }),
+    );
+    group.add(panel, edges);
+    group.position.set(wall.centerX, 1.0, 0);
+    viewer.scene.add(group);
+    dashWallMesh = group;
+    dashRt = new DashRuntime(sim, control, { wall });
+    dashRt.start();
+    setActive(btn);
+  };
+  const finishDashRequest = (): void => {
+    if (!dashRt) return;
+    dashRt.dispose();
+    dashRt = null;
+    clearDashBullet();
+    dashEnded = true;
+    setActive(null);
+    if (dashButton) dashButton.textContent = '冲刺（已结束，点复位重来）';
+  };
+  const fireDashBullet = (): void => {
+    if (!dashRt) { console.log('[DASH] bullet only during dash'); return; }
+    clearDashBullet();
+    const bi = sim.body.indexByKey.get('spine3') ?? sim.body.indexByKey.get('torso');
+    if (bi === undefined) return;
+    const tp = sim.body.bodies[bi]!.translation();
+    const c = new Float64Array(3); sim.body.com(c);
+    const from = { x: tp.x + 0.9, y: tp.y + 0.15, z: 0.85 };
+    const to = { x: tp.x + 0.12, y: tp.y, z: 0 };
+    const bullet = createDashBullet(sim, from, to, 26, 0.07);
+    dashBullet = bullet;
+    dashBulletAt = sim.clock;
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(0.07, 12, 8),
+      new THREE.MeshBasicMaterial({ color: 0xffdd55 }),
+    );
+    mesh.position.set(from.x, from.y, from.z);
+    viewer.scene.add(mesh);
+    dashBulletMesh = mesh;
+    dashRt.setBullet(bullet.collider, bullet.dir);
+    console.log('[DASH] bullet fired');
+  };
+
   async function act(name: string, btn: HTMLButtonElement): Promise<void> {
-    if (name !== 'jump') resetJumpHome(sim);
+    if (name === 'bullet') { fireDashBullet(); return; }
+    if (dashRt && name !== 'dash') { console.log('[DASH] busy'); return; }
+    if (dashEnded && name !== 'reset') { if (name === 'dash') console.log('[DASH] ended - press reset'); return; }
+    if (name !== 'jump' && name !== 'dash') resetJumpHome(sim);
     if (name === 'jump' && (squatRt || jumpAwaitStand)) {
       if (squatRt) {
         pendingJumpAfterCurrent = true;
@@ -764,6 +878,11 @@ async function boot(): Promise<void> {
       case 'jump': {
         pendingSquat = null; pendingSquatBtn = null; pendingSquatReadyT = -1;
         startSquatRequest('jump', btn);
+        break;
+      }
+      case 'dash': {
+        pendingSquat = null; pendingSquatBtn = null; pendingSquatReadyT = -1;
+        startDashRequest(btn);
         break;
       }
       case 'g:对折': case 'g:举手': case 'g:叉腰': case 'g:抱胸': case 'g:摸头': case 'g:摸脸':
@@ -893,6 +1012,8 @@ async function boot(): Promise<void> {
         break;
       }
       case 'reset':
+        dashCleanup?.();
+        if (dashButton) dashButton.textContent = '冲刺（蹲姿保持→蹲姿虚空飞行→撞墙/子弹/倒地结束）';
         control.stopStandTurn();
         control.actions.abort();
         control.manual.clear();
@@ -1210,7 +1331,7 @@ ${jointDump().join('\n')}`;
     gFrame.__SQC_LAST_FRAME_AT = now;
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (!squatRt) {
+    if (!squatRt && !dashRt) {
       const pdCmd = (globalThis as { __SQC_CMD_PD?: { cmd?: string } }).__SQC_CMD_PD?.cmd;
       const riseStale = !!(globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD
         || !!(globalThis as { __SQC_JUMP_STATE?: unknown }).__SQC_JUMP_STATE;
@@ -1225,7 +1346,7 @@ ${jointDump().join('\n')}`;
         }
       }
     }
-    if (pendingSquat && !squatRt) {
+    if (pendingSquat && !squatRt && !dashRt) {
       const busy = control.walkActive || control.singleLegActive;
       if (!busy && baseState() === 'stand') {
         if (pendingSquatReadyT < 0) pendingSquatReadyT = sim.clock;
@@ -1248,12 +1369,15 @@ ${jointDump().join('\n')}`;
       for (let i = 0; i < k; i++) {
         if (posePreview) { const rb = sim.body.root(); rb.setLinvel({ x: 0, y: 0, z: 0 }, true); rb.setAngvel({ x: 0, y: 0, z: 0 }, true); }
         if (DRIVE_OFF) sim.driveEnabled = false;
-        if (squatRt) {
+        if (dashRt) {
+          dashRt.step();
+          if (dashRt.finished) finishDashRequest();
+        } else if (squatRt) {
           squatRt.step();
           court = squatRt.court;
           if (squatRt.finished) finishSquatRequest();
         } else {
-          if ((globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE !== 1) {
+          if (sim.controller && (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE !== 1) {
             supportClean(stepCtx, 'r'); supportClean(stepCtx, 'l');
           }
           sim.advance(1); physFrames++;
@@ -1270,12 +1394,15 @@ ${jointDump().join('\n')}`;
       while (acc >= DT && n < MAX_STEPS) {
         acc -= DT; n++;
         if (DRIVE_OFF) sim.driveEnabled = false;
-        if (squatRt) {
+        if (dashRt) {
+          dashRt.step();
+          if (dashRt.finished) finishDashRequest();
+        } else if (squatRt) {
           squatRt.step();
           court = squatRt.court;
           if (squatRt.finished) finishSquatRequest();
         } else {
-          if ((globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE !== 1) {
+          if (sim.controller && (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE !== 1) {
             supportClean(stepCtx, 'r'); supportClean(stepCtx, 'l');
           }
           if (posePreview) { const rb = sim.body.root(); rb.setLinvel({ x: 0, y: 0, z: 0 }, true); rb.setAngvel({ x: 0, y: 0, z: 0 }, true); }
@@ -1288,6 +1415,11 @@ ${jointDump().join('\n')}`;
     }
     drawIkOverlay();
     drawMagnetOverlay();
+    if (dashBullet && dashBulletMesh) {
+      const bp = dashBullet.body.translation();
+      dashBulletMesh.position.set(bp.x, bp.y, bp.z);
+      if (dashBulletAt >= 0 && sim.clock - dashBulletAt > 1.2 && !dashEnded) clearDashBullet();
+    }
     viewer.syncShowcase(sim, dt);
     viewer.render();
     updateHud(now);

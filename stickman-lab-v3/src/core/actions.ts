@@ -243,6 +243,15 @@ export function squatPhases(depth = -0.9, descentT = 1.2, holdT = 0.6, riseT = 1
 export function squatDownPhases(descentT = Number(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).SQD_T ?? 5.0)): Phase[] {
   let t = 0;
   let settleT = 0;
+  const envHoldP = (): number => {
+    const v = Number(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).SQC_SQD_HOLD_P);
+    return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1;
+  };
+  const invSmooth = (u: number): number => {
+    let lo = 0, hi = 1;
+    for (let k = 0; k < 24; k++) { const mid = 0.5 * (lo + hi); if (smooth(mid) < u) lo = mid; else hi = mid; }
+    return hi;
+  };
   return [
     {
       name: '站立清理',
@@ -253,7 +262,7 @@ export function squatDownPhases(descentT = Number(((globalThis as { process?: { 
     },
     {
       name: '手下蹲',
-      timeout: descentT + 10,
+      timeout: descentT + 60,
       enter: (ctx) => {
         t = 0; settleT = 0;
         (globalThis as { __SQC_SQUAT_DOWN?: boolean }).__SQC_SQUAT_DOWN = true;
@@ -266,11 +275,13 @@ export function squatDownPhases(descentT = Number(((globalThis as { process?: { 
         const fzL = st0.feet[0]!.sensor.fz;
         const fzR = st0.feet[1]!.sensor.fz;
         const both = fzL > 5 && fzR > 5;
-        if (both) t += dt;
+        const hp = envHoldP();
+        const tCap = hp < 0.999 ? invSmooth(hp) * descentT : Infinity;
+        if (both && t < tCap) t = Math.min(tCap, t + dt);
         const p = smooth(Math.min(1, t / descentT));
         settleT = p >= 1 && both ? settleT + dt : 0;
       },
-      done: () => t >= descentT && settleT >= 0.15,
+      done: () => envHoldP() >= 0.999 && t >= descentT && settleT >= 0.15,
     },
     {
       name: '交接',
