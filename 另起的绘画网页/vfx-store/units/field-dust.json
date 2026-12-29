@@ -1,0 +1,24 @@
+{
+  "id": "field-dust",
+  "name": "着弹 · 碎土扬尘",
+  "kind": "smoke",
+  "look": {
+    "color": "#bda385",
+    "power": 0.91,
+    "opacity": 0.59,
+    "warp": 0,
+    "cloud": 0.85,
+    "shape": 0.41,
+    "width": 0.42,
+    "count": 5,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "normal",
+    "liveFtx": true,
+    "smokeDensity": 1.42,
+    "smokeRise": 0.22
+  },
+  "group": "field-folder-gun"
+}

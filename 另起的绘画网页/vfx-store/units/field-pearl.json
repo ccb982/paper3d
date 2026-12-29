@@ -1,0 +1,22 @@
+{
+  "id": "field-pearl",
+  "name": "鱼生 · 水珠回流",
+  "kind": "spark",
+  "look": {
+    "color": "#8dd4ff",
+    "power": 1.17,
+    "opacity": 0.94,
+    "warp": 0,
+    "cloud": 0.35,
+    "shape": 0.44,
+    "width": 0.21,
+    "count": 17,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "field-folder-supply"
+}

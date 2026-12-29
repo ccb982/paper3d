@@ -3,9 +3,9 @@
 import * as THREE from 'three';
 import type {FxBeamSpec,FxPoint} from '../../core/types';
 import type {FxFrame,FxCost} from '../../runtime/FxFrame';
-import type {Resolved} from '../../studio-v1/presets';
-import {beamFrame,isBeamKind,spansBeam,type BeamPart} from '../../studio-v1/runtime/beam';
-import {activeAt,particleCount,type Plan} from '../../studio-v1/budget';
+import type {Resolved} from '../../studio-v2/presets';
+import {beamFrame,isBeamKind,spansBeam,type BeamPart} from '../../studio-v2/runtime/beam';
+import {activeAt,particleCount,type Plan} from '../../studio-v2/budget';
 
 type Part={kind:BeamPart|'decoration';scale:number;halfHeight:number;radius:number};
 const finitePoint=(p:FxPoint)=>Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z);

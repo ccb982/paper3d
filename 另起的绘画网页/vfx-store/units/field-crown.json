@@ -1,0 +1,22 @@
+{
+  "id": "field-crown",
+  "name": "术弹 · 流火散射",
+  "kind": "spark",
+  "look": {
+    "color": "#ffde75",
+    "power": 1.72,
+    "opacity": 0.94,
+    "warp": 0,
+    "cloud": 0.35,
+    "shape": 0.88,
+    "width": 0.87,
+    "count": 13,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "field-folder-gun"
+}

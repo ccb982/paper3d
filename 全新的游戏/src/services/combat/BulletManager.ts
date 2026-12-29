@@ -18,6 +18,7 @@ import type { EntityManager } from '../../entity/EntityManager';
 import type { EntityBase } from '../../entity/EntityBase';
 import type { FrameAssetSource } from '../fx/AssetSource';
 import { attachHitEffect } from '../fx/attachHitEffect';
+import type { ShotEffects } from '../fx/FieldEffects';
 import { renderManager } from '../render/RenderManager';
 import type { HitEffectShapeExport } from '../../vendor/player';
 import {
@@ -75,6 +76,7 @@ export class BulletManager {
   private renderer: BulletRenderer;
   /** ★ 共享流体烟雾尾迹（本池全部子弹共用一份流体；null = 无尾迹） */
   private unregisterSmoke:(()=>void)|null=null;
+  private readonly shots?:ShotEffects;
   /** ★ 地形命中特效（固定点播放列表：fx + 命中坐标；播完自回收） */
   /** 击中特效形状定义（素材包 hit_effects.json；空 = 无矢量动画） */
   private hitEffectShapes: HitEffectShapeExport[];
@@ -98,9 +100,11 @@ export class BulletManager {
       flameDeform?: boolean;
       /** ★ 共享流体烟雾尾迹（本池全部子弹共用一份流体） */
       smokeTrail?: boolean;
+        shots?:ShotEffects;
     },
   ) {
     this.hitEffectShapes = hitEffectShapes;
+    this.shots=opts?.shots;
     this.probeLabel = `bullet#${bulletProbe.pools.length + 1}`;
     // ---- ① 离屏视觉（流体 + 蒙版/VAT → 纹理）----
     this.visual = glRenderer ? new BulletVisual(glRenderer, asset) : null;
@@ -171,13 +175,15 @@ export class BulletManager {
           if (alreadyPooled) bulletProbe.recycleDup++;
         }
         this.activeBullets.delete(b);
+        this.shots?.recycle(b);
         if (!alreadyPooled) this.pool.push(b);
         if (wasActive) this.activeCount = Math.max(0, this.activeCount - 1);
       };
-      // ★ 命中特效（每次碰撞只触发一次）：
-      //   命中实体 → attachEffect 挂实体槽（实体骨架驱动坐标 → 自动跟随 + 播完自动回收）
-      //   命中地形 → 固定点播放列表（每帧重传同一命中坐标）
-      b.hitFx = (other,point) => this.spawnHitEffect(b, other,point);
+      // 物理接触和扫掠共用命中点。无弹种特效时沿用实体挂点或固定点贴图。
+      b.hitFx = (other,point,enemyHit) => {
+        const directHit=enemyHit&&b.camp==='player'&&!b.allyOnHit;
+        if(!this.shots?.hit(b,point??b.position,directHit))this.spawnHitEffect(b,other,point);
+      };
       // ★ 命中解析层回调：每次碰撞开始把命中（敌人/装饰物/地块）交给解析层分类结算
       //   ★ 插桩：包一层计时，定位「命中同步链路」是否吃掉单帧预算
       b.onHit = onHit
@@ -231,6 +237,7 @@ export class BulletManager {
     this.activeCount++;
     this.activeBullets.add(b);
     b.activate(full);
+    this.shots?.fired(b,full);
     return b;
   }
 

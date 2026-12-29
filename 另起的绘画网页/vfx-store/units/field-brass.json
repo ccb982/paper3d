@@ -1,0 +1,22 @@
+{
+  "id": "field-brass",
+  "name": "膛口 · 黄铜曳光",
+  "kind": "spark",
+  "look": {
+    "color": "#ffb02e",
+    "power": 1.52,
+    "opacity": 0.94,
+    "warp": 0,
+    "cloud": 0.35,
+    "shape": 0.165,
+    "width": 0.93,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "field-folder-gun"
+}

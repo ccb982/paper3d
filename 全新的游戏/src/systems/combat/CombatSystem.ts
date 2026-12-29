@@ -218,7 +218,7 @@ export class CombatSystem {
           hitPoint: { x: qx, y: by, z: qz },
         });
         b.clearWeakAim();
-        b.hitFx?.(null,{x:qx,y:by,z:qz});
+        b.hitFx?.(null,{x:qx,y:by,z:qz},true);
         // ★ 反弹（不清除子弹）：本路径只在"物理没打中"时触发（速度还是入射的），
         //   所以这里手动反射即可；物理已命中的情况由 Rapier 的接触响应负责。
         this.bounceBullet(b, best.position.x, best.position.z);
@@ -235,10 +235,14 @@ export class CombatSystem {
       );
     }
     b.clearWeakAim();
-    b.hitFx?.(null);
+    // 代理没有刚体接触点。按本步扫掠线段投影，避免低帧率下火花出现在目标身后。
+    const ax=this.deps.swarm.agentX(idx),az=this.deps.swarm.agentZ(idx);
+    const dx=x1-x0,dz=z1-z0,len2=dx*dx+dz*dz;
+    const t=len2>1e-8?Math.max(0,Math.min(1,((ax-x0)*dx+(az-z0)*dz)/len2)):0;
+    b.hitFx?.(null,{x:x0+dx*t,y:y0+(y1-y0)*t,z:z0+dz*t},true);
     // ★ 反弹（用户定 2026-12-08）：**不清除子弹**——代理没有刚体，物理层不会弹，
     //   这里按"弹着点 → 代理中心"的法线手动反射速度，子弹继续飞。
-    this.bounceBullet(b, this.deps.swarm.agentX(idx), this.deps.swarm.agentZ(idx));
+    this.bounceBullet(b,ax,az);
     return true;
   }
 

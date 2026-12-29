@@ -1,0 +1,22 @@
+{
+  "id": "field-brick",
+  "name": "城墙 · 砂砾崩起",
+  "kind": "spark",
+  "look": {
+    "color": "#ffc784",
+    "power": 1.12,
+    "opacity": 0.94,
+    "warp": 0,
+    "cloud": 0.35,
+    "shape": 0.55,
+    "width": 0.33,
+    "count": 18,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "field-folder-build"
+}

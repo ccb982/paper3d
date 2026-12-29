@@ -8,7 +8,7 @@ import type { SingleLegSide } from '../singleLegServo/singleLegPosture';
 import type { StepPlan } from './walkStepPlan';
 import { planTurnFootstep, turnYawAtStep, type TurnGeometry } from './turnPlanner';
 import { predictCruiseTouchdown } from './footholdPlanner';
-import { arcPhaseAt, planArcPathFootstep } from './walkTurnPlanner';
+import { arcPhaseAt, planArcFootstepFromStance, planArcPathFootstep } from './walkTurnPlanner';
 
 const envNum = (k: string, d: number): number => {
   const v = Number((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[k]);
@@ -55,26 +55,31 @@ export interface TurnSwingFootholdResult {
 export function resolveTurnSwingFoothold(inp: TurnSwingFootholdInput): TurnSwingFootholdResult {
   const width = Math.max(0.14, Math.min(0.36, envNum('SQC_FAST_TURN_ARC_WIDTH', 0.25)));
   const k = inp.completedSteps + 1;
+  // 弧线以实测支撑脚为锚逐周期重建落点（避免固定圆心槽位累计漂移/步宽扩散）；
+  // 原地仍走原槽位（或周期显式落点）。
   const psiFoot = inp.geom.opt.mode === 'arc'
     ? (inp.S && inp.T ? arcPhaseAt(inp.geom, 'swing', inp.completedSteps, inp.S, inp.S, inp.T).psi : turnYawAtStep(inp.geom, k))
     : 0;
-  const plan = inp.geom.opt.mode === 'arc'
-    ? planArcPathFootstep(inp.geom, inp.side, k, psiFoot, width)
-    : inp.cycleTarget
-      ? {
-          side: inp.side,
-          kind: 'turn' as const,
-          forward: 0,
-          lateral: 0,
-          yaw: Math.atan2(
-            Math.sin(inp.cycleTarget.yaw - inp.stanceFoot.yaw),
-            Math.cos(inp.cycleTarget.yaw - inp.stanceFoot.yaw),
-          ),
-          targetX: inp.cycleTarget.x,
-          targetZ: inp.cycleTarget.z,
-          targetYaw: inp.cycleTarget.yaw,
-          maxFeedback: 0,
-        }
+  const plan = inp.cycleTarget
+    ? {
+        side: inp.side,
+        kind: 'turn' as const,
+        forward: 0,
+        lateral: 0,
+        yaw: Math.atan2(
+          Math.sin(inp.cycleTarget.yaw - inp.stanceFoot.yaw),
+          Math.cos(inp.cycleTarget.yaw - inp.stanceFoot.yaw),
+        ),
+        targetX: inp.cycleTarget.x,
+        targetZ: inp.cycleTarget.z,
+        targetYaw: inp.cycleTarget.yaw,
+        maxFeedback: 0,
+      }
+    : inp.geom.opt.mode === 'arc'
+      ? planArcFootstepFromStance({
+          geom: inp.geom, side: inp.side, completedSteps: inp.completedSteps,
+          stanceFoot: inp.stanceFoot, width,
+        })
       : planTurnFootstep(inp.geom, inp.side, k, inp.stanceFoot);
   const yaw0 = inp.stanceFoot.yaw;
   const fx = Math.cos(yaw0), fz = -Math.sin(yaw0), lx = -fz, lz = fx;
@@ -105,8 +110,10 @@ export function resolveTurnSwingFoothold(inp: TurnSwingFootholdInput): TurnSwing
   const captureX = predicted.x + predicted.vx / omegaP;
   const captureZ = predicted.z + predicted.vz / omegaP;
   let corrX = 0, corrZ = 0;
-  if (isArc) {
-    const cap = Math.max(0, envNum('SQC_FAST_TURN_CAPTURE_CORR', 0.035));
+  if (isArc && !inp.cycleTarget) {
+    // 弧线触地预测仍在世界 x 轴（vRefEnd=forwardSpeed），朝向旋转后方向失真；
+    // 默认不以它挪动已由实测支撑脚几何给出的落点（可用 env 显式打开做实验）。
+    const cap = Math.max(0, envNum('SQC_FAST_TURN_ARC_CAPTURE_CORR', 0));
     corrX = clamp(captureX - targetX, -cap, cap);
     corrZ = clamp(captureZ - targetZ, -cap, cap);
     targetX += corrX;

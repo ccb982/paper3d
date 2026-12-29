@@ -53,6 +53,27 @@
       "id": "unitgroup-volume-flame",
       "name": "体积火焰",
       "kind": "volume-flame"
+    },
+    {
+      "id": "field-folder-gun",
+      "name": "作战 · 弹道与命中"
+    },
+    {
+      "id": "field-folder-supply",
+      "name": "作战 · 补给与装备"
+    },
+    {
+      "id": "field-folder-build",
+      "name": "作战 · 召唤与工事"
+    },
+    {
+      "id": "field-folder-gather",
+      "name": "采集 · 矿物与植物"
+    },
+    {
+      "id": "unitgroup-dawn-burst",
+      "name": "爆裂黎明",
+      "kind": "dawn-burst"
     }
   ],
   "unitIds": [
@@ -70,7 +91,54 @@
     "beam-core",
     "beam-flow",
     "beam-impact",
-    "volume-flame"
+    "volume-flame",
+    "field-brass",
+    "field-flash",
+    "field-soot",
+    "field-chip",
+    "field-bow",
+    "field-bowflex",
+    "field-splint",
+    "field-dust",
+    "field-torch",
+    "field-coal",
+    "field-crown",
+    "field-violet",
+    "field-rose",
+    "field-coil",
+    "field-claw",
+    "field-soda",
+    "field-nectar",
+    "field-honey",
+    "field-ice",
+    "field-spice",
+    "field-harvest",
+    "field-rice",
+    "field-wake",
+    "field-guard",
+    "field-pearl",
+    "field-rotor",
+    "field-jet",
+    "field-amber",
+    "field-shock",
+    "field-fan",
+    "field-spray",
+    "field-wash",
+    "field-brick",
+    "field-mortar",
+    "field-rivet",
+    "field-cinder",
+    "field-drop-raw_rock",
+    "field-drop-polyester",
+    "field-drop-sugar",
+    "field-drop-iron_grain",
+    "field-drop-ketone",
+    "field-drop-device",
+    "field-drop-herb",
+    "field-drop-flower",
+    "field-drop-berry",
+    "field-drop-wood",
+    "dawn-burst"
   ],
   "groups": [
     {
@@ -914,6 +982,1152 @@
             "power": 1.88,
             "shape": 0.92
           }
+        }
+      ]
+    },
+    {
+      "id": "field-fire-player",
+      "name": "基础弹 · 出膛",
+      "tracks": [
+        {
+          "id": "field-track-fire-player-0",
+          "unit": "field-flash",
+          "start": 0,
+          "life": 0.125,
+          "scale": 0.42,
+          "angle": 0,
+          "x": 0,
+          "y": -0.05,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-fire-player-1",
+          "unit": "field-brass",
+          "start": 0,
+          "life": 0.18,
+          "scale": 0.76,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-fire-player-2",
+          "unit": "field-soot",
+          "start": 0.045,
+          "life": 0.32,
+          "scale": 0.31,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-hit-player",
+      "name": "基础弹 · 跳弹",
+      "tracks": [
+        {
+          "id": "field-track-hit-player-0",
+          "unit": "field-chip",
+          "start": 0,
+          "life": 0.25,
+          "scale": 0.94,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-hit-player-1",
+          "unit": "field-dust",
+          "start": 0.028,
+          "life": 0.32,
+          "scale": 0.36,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-fire-arrow",
+      "name": "箭矢 · 离弦",
+      "tracks": [
+        {
+          "id": "field-track-fire-arrow-0",
+          "unit": "field-bowflex",
+          "start": 0,
+          "life": 0.165,
+          "scale": 0.43,
+          "angle": 92,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-fire-arrow-1",
+          "unit": "field-bow",
+          "start": 0,
+          "life": 0.25,
+          "scale": 0.73,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-hit-arrow",
+      "name": "箭矢 · 碎裂",
+      "tracks": [
+        {
+          "id": "field-track-hit-arrow-0",
+          "unit": "field-splint",
+          "start": 0,
+          "life": 0.32,
+          "scale": 0.79,
+          "angle": -18,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-hit-arrow-1",
+          "unit": "field-dust",
+          "start": 0.025,
+          "life": 0.43,
+          "scale": 0.5,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-fire-fireball",
+      "name": "火球 · 引燃",
+      "tracks": [
+        {
+          "id": "field-track-fire-fireball-0",
+          "unit": "field-torch",
+          "start": 0,
+          "life": 0.29,
+          "scale": 0.56,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-fire-fireball-1",
+          "unit": "field-crown",
+          "start": 0,
+          "life": 0.28,
+          "scale": 0.58,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-hit-fireball",
+      "name": "火球 · 迸燃",
+      "tracks": [
+        {
+          "id": "field-track-hit-fireball-0",
+          "unit": "field-torch",
+          "start": 0,
+          "life": 0.36,
+          "scale": 0.86,
+          "angle": -21,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-hit-fireball-1",
+          "unit": "field-torch",
+          "start": 0.014,
+          "life": 0.29,
+          "scale": 0.62,
+          "angle": 41,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-hit-fireball-2",
+          "unit": "field-crown",
+          "start": 0,
+          "life": 0.31,
+          "scale": 1.18,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-hit-fireball-3",
+          "unit": "field-coal",
+          "start": 0.035,
+          "life": 0.57,
+          "scale": 0.92,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-fire-turret",
+      "name": "炮台 · 放电",
+      "tracks": [
+        {
+          "id": "field-track-fire-turret-0",
+          "unit": "field-violet",
+          "start": 0,
+          "life": 0.18,
+          "scale": 0.82,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-fire-turret-1",
+          "unit": "field-coil",
+          "start": 0,
+          "life": 0.13,
+          "scale": 0.31,
+          "angle": 64,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-hit-turret",
+      "name": "炮台 · 裂电",
+      "tracks": [
+        {
+          "id": "field-track-hit-turret-0",
+          "unit": "field-rose",
+          "start": 0,
+          "life": 0.24,
+          "scale": 0.78,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-hit-turret-1",
+          "unit": "field-coil",
+          "start": 0.018,
+          "life": 0.21,
+          "scale": 0.38,
+          "angle": 20,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-hit-turret-2",
+          "unit": "field-coil",
+          "start": 0.037,
+          "life": 0.19,
+          "scale": 0.3,
+          "angle": 190,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-monster_cat",
+      "name": "魔爪小猫 · 迅捷",
+      "tracks": [
+        {
+          "id": "field-track-monster_cat-0",
+          "unit": "field-claw",
+          "start": 0,
+          "life": 0.38,
+          "scale": 0.71,
+          "angle": 37,
+          "x": -0.19,
+          "y": 0.105,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-monster_cat-1",
+          "unit": "field-claw",
+          "start": 0.05,
+          "life": 0.38,
+          "scale": 0.71,
+          "angle": 37,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-monster_cat-2",
+          "unit": "field-claw",
+          "start": 0.1,
+          "life": 0.38,
+          "scale": 0.71,
+          "angle": 37,
+          "x": 0.19,
+          "y": -0.105,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-monster_cat-3",
+          "unit": "field-soda",
+          "start": 0.06,
+          "life": 0.77,
+          "scale": 1.15,
+          "angle": 0,
+          "x": 0,
+          "y": -0.32,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-gummy_honey_candy",
+      "name": "蜂蜜糖 · 回甘",
+      "tracks": [
+        {
+          "id": "field-track-gummy_honey_candy-0",
+          "unit": "field-nectar",
+          "start": 0,
+          "life": 0.9,
+          "scale": 1.32,
+          "angle": 0,
+          "x": 0,
+          "y": -0.58,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-gummy_honey_candy-1",
+          "unit": "field-honey",
+          "start": 0.015,
+          "life": 0.49,
+          "scale": 0.74,
+          "angle": 8,
+          "x": 0,
+          "y": -0.3,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-gummy_honey_candy-2",
+          "unit": "field-honey",
+          "start": 0.17,
+          "life": 0.5,
+          "scale": 0.55,
+          "angle": 193,
+          "x": 0,
+          "y": 0.23,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-frostnova_spicy_candy",
+      "name": "辣味糖 · 冰火",
+      "tracks": [
+        {
+          "id": "field-track-frostnova_spicy_candy-0",
+          "unit": "field-ice",
+          "start": 0,
+          "life": 0.34,
+          "scale": 0.94,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-frostnova_spicy_candy-1",
+          "unit": "field-spice",
+          "start": 0.12,
+          "life": 0.56,
+          "scale": 0.71,
+          "angle": -15,
+          "x": 0,
+          "y": -0.3,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-frostnova_spicy_candy-2",
+          "unit": "field-spice",
+          "start": 0.19,
+          "life": 0.39,
+          "scale": 0.46,
+          "angle": 24,
+          "x": 0.12,
+          "y": -0.2,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-shu_jie_xx",
+      "name": "黍姐的XX · 庇护",
+      "tracks": [
+        {
+          "id": "field-track-shu_jie_xx-0",
+          "unit": "field-harvest",
+          "start": 0,
+          "life": 0.54,
+          "scale": 0.93,
+          "angle": -57,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-shu_jie_xx-1",
+          "unit": "field-harvest",
+          "start": 0.05,
+          "life": 0.55,
+          "scale": 0.93,
+          "angle": 119,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-shu_jie_xx-2",
+          "unit": "field-rice",
+          "start": 0.07,
+          "life": 0.8,
+          "scale": 1.24,
+          "angle": 0,
+          "x": 0,
+          "y": -0.56,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-yuandeng",
+      "name": "圆凳 · 启动",
+      "tracks": [
+        {
+          "id": "field-track-yuandeng-0",
+          "unit": "field-wake",
+          "start": 0,
+          "life": 0.46,
+          "scale": 0.86,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-yuandeng-1",
+          "unit": "field-wake",
+          "start": 0.07,
+          "life": 0.41,
+          "scale": 0.79,
+          "angle": 180,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-yuandeng-2",
+          "unit": "field-bow",
+          "start": 0,
+          "life": 0.32,
+          "scale": 0.85,
+          "angle": 105,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-yusheng_mengmengxiang",
+      "name": "鱼生萌萌香 · 水幕",
+      "tracks": [
+        {
+          "id": "field-track-yusheng_mengmengxiang-0",
+          "unit": "field-guard",
+          "start": 0,
+          "life": 0.55,
+          "scale": 0.91,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-yusheng_mengmengxiang-1",
+          "unit": "field-pearl",
+          "start": 0.054,
+          "life": 0.69,
+          "scale": 1.06,
+          "angle": 0,
+          "x": 0,
+          "y": -0.46,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-kaltsit_drone",
+      "name": "无人机 · 起飞",
+      "tracks": [
+        {
+          "id": "field-track-kaltsit_drone-0",
+          "unit": "field-rotor",
+          "start": 0,
+          "life": 0.43,
+          "scale": 0.71,
+          "angle": -22,
+          "x": -0.34,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-kaltsit_drone-1",
+          "unit": "field-rotor",
+          "start": 0,
+          "life": 0.43,
+          "scale": 0.71,
+          "angle": 164,
+          "x": 0.34,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-kaltsit_drone-2",
+          "unit": "field-jet",
+          "start": 0.04,
+          "life": 0.42,
+          "scale": 0.82,
+          "angle": 180,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-zuzong",
+      "name": "祖宗 · 砸落",
+      "tracks": [
+        {
+          "id": "field-track-zuzong-0",
+          "unit": "field-amber",
+          "start": 0,
+          "life": 0.43,
+          "scale": 1.3,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-zuzong-1",
+          "unit": "field-shock",
+          "start": 0.04,
+          "life": 0.63,
+          "scale": 0.48,
+          "angle": -74,
+          "x": -0.38,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-zuzong-2",
+          "unit": "field-shock",
+          "start": 0.04,
+          "life": 0.63,
+          "scale": 0.48,
+          "angle": 74,
+          "x": 0.38,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-hair_dryer",
+      "name": "吹风机 · 送风",
+      "tracks": [
+        {
+          "id": "field-track-hair_dryer-0",
+          "unit": "field-fan",
+          "start": 0,
+          "life": 0.4,
+          "scale": 0.73,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-hair_dryer-1",
+          "unit": "field-fan",
+          "start": 0,
+          "life": 0.4,
+          "scale": 0.73,
+          "angle": 120,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-hair_dryer-2",
+          "unit": "field-fan",
+          "start": 0,
+          "life": 0.4,
+          "scale": 0.73,
+          "angle": 240,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-hair_dryer-3",
+          "unit": "field-violet",
+          "start": 0,
+          "life": 0.28,
+          "scale": 0.8,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-washing_machine",
+      "name": "洗衣机 · 涡流",
+      "tracks": [
+        {
+          "id": "field-track-washing_machine-0",
+          "unit": "field-wash",
+          "start": 0,
+          "life": 0.49,
+          "scale": 0.79,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-washing_machine-1",
+          "unit": "field-spray",
+          "start": 0,
+          "life": 0.63,
+          "scale": 0.96,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-merge",
+      "name": "炮台 · 合体",
+      "tracks": [
+        {
+          "id": "field-track-merge-0",
+          "unit": "field-coil",
+          "start": 0,
+          "life": 0.5,
+          "scale": 0.93,
+          "angle": -60,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-merge-1",
+          "unit": "field-coil",
+          "start": 0,
+          "life": 0.5,
+          "scale": 0.93,
+          "angle": 108,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-merge-2",
+          "unit": "field-rose",
+          "start": 0.12,
+          "life": 0.47,
+          "scale": 1.32,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-merge-3",
+          "unit": "field-spray",
+          "start": 0.07,
+          "life": 0.42,
+          "scale": 0.91,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-cover",
+      "name": "城墙 · 立基",
+      "tracks": [
+        {
+          "id": "field-track-cover-0",
+          "unit": "field-mortar",
+          "start": 0.05,
+          "life": 0.54,
+          "scale": 0.37,
+          "angle": 27,
+          "x": -1.1,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-cover-4",
+          "unit": "field-mortar",
+          "start": 0.05,
+          "life": 0.54,
+          "scale": 0.37,
+          "angle": -27,
+          "x": 1.1,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-cover-1",
+          "unit": "field-brick",
+          "start": 0.05,
+          "life": 0.43,
+          "scale": 0.69,
+          "angle": 31,
+          "x": -1.1,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-cover-3",
+          "unit": "field-brick",
+          "start": 0,
+          "life": 0.43,
+          "scale": 0.69,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-cover-5",
+          "unit": "field-brick",
+          "start": 0.05,
+          "life": 0.43,
+          "scale": 0.69,
+          "angle": -31,
+          "x": 1.1,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-tumu_laojie",
+      "name": "墙 · 固定",
+      "tracks": [
+        {
+          "id": "field-track-tumu_laojie-0",
+          "unit": "field-mortar",
+          "start": 0,
+          "life": 0.48,
+          "scale": 0.48,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-tumu_laojie-1",
+          "unit": "field-rivet",
+          "start": 0.04,
+          "life": 0.45,
+          "scale": 0.91,
+          "angle": 25,
+          "x": -0.86,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-tumu_laojie-2",
+          "unit": "field-rivet",
+          "start": 0.04,
+          "life": 0.45,
+          "scale": 0.91,
+          "angle": -25,
+          "x": 0.86,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-ifrit_residual_flame",
+      "name": "残焰 · 点火",
+      "tracks": [
+        {
+          "id": "field-track-ifrit_residual_flame-0",
+          "unit": "field-torch",
+          "start": 0,
+          "life": 0.37,
+          "scale": 0.74,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-ifrit_residual_flame-1",
+          "unit": "field-cinder",
+          "start": 0,
+          "life": 0.59,
+          "scale": 1.22,
+          "angle": -14,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-ifrit_residual_flame-2",
+          "unit": "field-cinder",
+          "start": 0.046,
+          "life": 0.54,
+          "scale": 1.09,
+          "angle": 20,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-raw_rock",
+      "name": "固原岩 · 收集",
+      "tracks": [
+        {
+          "id": "field-track-raw_rock-0",
+          "unit": "field-drop-raw_rock",
+          "start": 0,
+          "life": 0.51,
+          "scale": 0.66,
+          "angle": 23,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-polyester",
+      "name": "聚酸酯 · 收集",
+      "tracks": [
+        {
+          "id": "field-track-polyester-0",
+          "unit": "field-drop-polyester",
+          "start": 0,
+          "life": 0.499,
+          "scale": 0.66,
+          "angle": -29,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-polyester-1",
+          "unit": "field-drop-polyester",
+          "start": 0.06,
+          "life": 0.39,
+          "scale": 0.49,
+          "angle": 29,
+          "x": 0.03,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-sugar",
+      "name": "糖 · 收集",
+      "tracks": [
+        {
+          "id": "field-track-sugar-0",
+          "unit": "field-drop-sugar",
+          "start": 0,
+          "life": 0.565,
+          "scale": 0.66,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-iron_grain",
+      "name": "异铁 · 收集",
+      "tracks": [
+        {
+          "id": "field-track-iron_grain-0",
+          "unit": "field-drop-iron_grain",
+          "start": 0,
+          "life": 0.554,
+          "scale": 0.66,
+          "angle": -18,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-ketone",
+      "name": "酮凝集 · 收集",
+      "tracks": [
+        {
+          "id": "field-track-ketone-0",
+          "unit": "field-drop-ketone",
+          "start": 0,
+          "life": 0.499,
+          "scale": 0.66,
+          "angle": 28,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-device",
+      "name": "装置 · 收集",
+      "tracks": [
+        {
+          "id": "field-track-device-0",
+          "unit": "field-drop-device",
+          "start": 0,
+          "life": 0.499,
+          "scale": 0.66,
+          "angle": 42,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-device-1",
+          "unit": "field-drop-device",
+          "start": 0.06,
+          "life": 0.39,
+          "scale": 0.49,
+          "angle": -42,
+          "x": 0.03,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-herb",
+      "name": "草药 · 收集",
+      "tracks": [
+        {
+          "id": "field-track-herb-0",
+          "unit": "field-drop-herb",
+          "start": 0,
+          "life": 0.532,
+          "scale": 0.66,
+          "angle": -19,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        },
+        {
+          "id": "field-track-herb-1",
+          "unit": "field-drop-herb",
+          "start": 0.06,
+          "life": 0.39,
+          "scale": 0.49,
+          "angle": 19,
+          "x": 0.03,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-flower",
+      "name": "花 · 收集",
+      "tracks": [
+        {
+          "id": "field-track-flower-0",
+          "unit": "field-drop-flower",
+          "start": 0,
+          "life": 0.5760000000000001,
+          "scale": 0.66,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-berry",
+      "name": "浆果 · 收集",
+      "tracks": [
+        {
+          "id": "field-track-berry-0",
+          "unit": "field-drop-berry",
+          "start": 0,
+          "life": 0.543,
+          "scale": 0.66,
+          "angle": 13,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "field-wood",
+      "name": "木料 · 收集",
+      "tracks": [
+        {
+          "id": "field-track-wood-0",
+          "unit": "field-drop-wood",
+          "start": 0,
+          "life": 0.521,
+          "scale": 0.66,
+          "angle": -34,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "dawn-burst-demo",
+      "name": "爆裂黎明 · 扩散",
+      "tracks": [
+        {
+          "id": "dawn-burst-main",
+          "unit": "dawn-burst",
+          "start": 0,
+          "life": 0.72,
+          "scale": 1.08,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {}
         }
       ]
     }

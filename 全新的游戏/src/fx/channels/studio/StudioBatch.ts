@@ -1,19 +1,19 @@
 // Native game-Three adaptation of the frozen editor shader and batch buffer ABI.
 import * as THREE from 'three';
-import { BatchBuffers } from '../../studio-v1/preview/BatchBuffers';
+import { BatchBuffers } from '../../studio-v2/preview/BatchBuffers';
 import { runtimeVertexShader } from './studioRuntimeShader';
 import {prepareWorldTransparentMaterial} from '../../../services/render/WorldWaterClip';
-import { fragmentShader } from '../../studio-v1/preview/studioShader';
-import { particleCount,segments,activeAt } from '../../studio-v1/budget';
-import { isEnergyKind,ENERGY_DEFAULTS,type PresetId,type Resolved } from '../../studio-v1/presets';
-import { beamFrame,isBeamKind,BEAM_ID } from '../../studio-v1/runtime/beam';
-import { isMagicKind,MAGIC_ID } from '../../studio-v1/runtime/magic';
-import { particleVariant } from '../../studio-v1/runtime/particleRandom';
-import { WARP_MODES,DEFAULT_WARP } from '../../studio-v1/runtime/warpModes';
+import { fragmentShader } from '../../studio-v2/preview/studioShader';
+import { particleCount,segments,activeAt } from '../../studio-v2/budget';
+import { isEnergyKind,ENERGY_DEFAULTS,type PresetId,type Resolved } from '../../studio-v2/presets';
+import { beamFrame,isBeamKind,BEAM_ID } from '../../studio-v2/runtime/beam';
+import { isMagicKind,MAGIC_ID } from '../../studio-v2/runtime/magic';
+import { particleVariant } from '../../studio-v2/runtime/particleRandom';
+import { WARP_MODES,DEFAULT_WARP } from '../../studio-v2/runtime/warpModes';
 import type {StudioBeamLayout} from './StudioBeamLayout';
 
 const KIND:Record<PresetId,number>={ribbon:0,ring:1,spark:2,smoke:3,decal:4,sheet:5,outline:6,flame:7,
-  'beam-emitter':8,'beam-core':8,'beam-flow':8,'beam-impact':8,'magic-core':9,'magic-trail':9,'volume-flame':10};
+  'beam-emitter':8,'beam-core':8,'beam-flow':8,'beam-impact':8,'magic-core':9,'magic-trail':9,'volume-flame':10,'dawn-burst':11};
 export type CloudUniforms={uCur:{value:THREE.Texture|null};uPrev:{value:THREE.Texture|null};uBlend:{value:number};uCloud:{value:boolean}};
 export class StudioBatch {
   readonly buffers=new BatchBuffers();

@@ -6,6 +6,7 @@ import { SMOKE_GLSL } from '../runtime/smokeGlsl'
 import { CLOUD_MATERIAL_GLSL } from '../runtime/cloudMaterialGlsl'
 import { SPARK_VERTEX_GLSL, SPARK_FRAGMENT_GLSL } from '../runtime/sparkGlsl'
 import { VOLUME_FIRE_GLSL } from '../runtime/volumeFire'
+import { DAWN_BURST_GLSL } from '../runtime/dawnBurst'
 
 /* ============================================================
  * 特效单体 Shader 契约（所有单体共用这一份源码，只编译一次）
@@ -44,6 +45,7 @@ import { VOLUME_FIRE_GLSL } from '../runtime/volumeFire'
  *    uKind=8：每个实例只画喷口、束芯、流线、命中四者之一，射程与宽度独立；
  *    uKind=9 magic：按 aRig.w 选择独立弹芯或尾迹，同一射程和时间曲线，width 分别控制晶核大小/尾长。
  *    uKind=10 volume-flame：实时三维密度积分、温度分层和云纹扰动；烟/余烬独立复用。
+ *    uKind=11 dawn-burst：闪爆、黑棘、气浪、双弧与余烬在同一次绘制内合成。
  *    所有分支必须：颜色可替换、alpha 随起止时间淡入淡出、除手绘贴片外无外部贴图也能成立、
  *    多实例通过 gl_InstanceID + 种子错开，且不读其他单体专属的常量。
  *
@@ -294,6 +296,9 @@ void main() {
     // Ground-anchored local view of a real-time 3-D fire volume; shape and width independent.
     q=vec2(p.x*(.46+.36*w),(p.y+1.)*(.49+.45*shape)-.78);
     vPhase.y=max(0.,uClock-aTime.x);
+  }else if(uKind==11){
+    // The outer envelope is static. The front and debris move inside it.
+    q=p*(.6+.65*shape);
   }
   q=mat2(aPose.z,aPose.w,-aPose.w,aPose.z)*q+aPose.xy;
   if(uClock<aTime.x || uClock>=aTime.y) q=aPose.xy;
@@ -356,6 +361,7 @@ ${SMOKE_GLSL}
 ${CLOUD_MATERIAL_GLSL}
 ${SPARK_FRAGMENT_GLSL}
 ${VOLUME_FIRE_GLSL}
+${DAWN_BURST_GLSL}
 float density(vec2 p){
   if(!uCloud) return .5;
   vec2 pos=fract(p);
@@ -430,6 +436,10 @@ void main(){
       mask=pixel.a;
     }
     ink=mix(ftx,ink*(.25+1.1*dot(ftx,vec3(.299,.587,.114))),vPhase.w);
+  }
+  if(uKind==11){
+    gl_FragColor=dawnBurst(uv0*2.-1.,t,w,fract(seed+uMaterialSeed),ink,mask*vColor.a,noise);
+    return;
   }
   if(uKind==10){
     // Live emission/absorption integration through turbulent 3-D combustion gas.

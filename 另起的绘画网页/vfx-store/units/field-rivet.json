@@ -1,0 +1,22 @@
+{
+  "id": "field-rivet",
+  "name": "墙 · 铆钉火星",
+  "kind": "spark",
+  "look": {
+    "color": "#ffd1a6",
+    "power": 1.38,
+    "opacity": 0.94,
+    "warp": 0,
+    "cloud": 0.35,
+    "shape": 0.19,
+    "width": 0.62,
+    "count": 10,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "field-folder-build"
+}

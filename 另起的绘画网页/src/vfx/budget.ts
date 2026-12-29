@@ -88,6 +88,7 @@ function envelope(r:Resolved, count:number) {
     case 'sheet': return 4*(.72+.5*s)**2
     case 'flame': return 4*(.39+.47*w)*(.67+.48*s)
     case 'volume-flame': return fireEnvelope(s,w)
+    case 'dawn-burst': return 4*(.6+.65*s)**2
     case 'beam-core': case 'beam-flow': case 'beam-emitter': case 'beam-impact':
       return beamEnvelope(r.kind,r.look,r.scale,SPAN)
     // Two independent quads with the same flight trajectory. Only simultaneous coverage is charged.

@@ -2,9 +2,9 @@
 // vertex motion, fragment density, shared cloud textures; no second smoke shader.
 import * as THREE from 'three';
 import {worldVertexShader,worldFragmentShader} from './studioWorldShader';
-import {WARP_MODES,DEFAULT_WARP} from '../../studio-v1/runtime/warpModes';
+import {WARP_MODES,DEFAULT_WARP} from '../../studio-v2/runtime/warpModes';
 import {builtinSmokeLook} from './catalog';
-import type {Look} from '../../studio-v1/presets';
+import type {Look} from '../../studio-v2/presets';
 import type {StudioCloudFrame} from '../StudioChannel';
 import type {FxFrame} from '../../runtime/FxFrame';
 

@@ -1,0 +1,22 @@
+{
+  "id": "field-jet",
+  "name": "无人机 · 点火离地",
+  "kind": "spark",
+  "look": {
+    "color": "#acfdff",
+    "power": 1.48,
+    "opacity": 0.94,
+    "warp": 0,
+    "cloud": 0.35,
+    "shape": 0.13,
+    "width": 0.71,
+    "count": 11,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "field-folder-build"
+}

@@ -16,6 +16,7 @@ import { SaveSystem } from '../core/SaveSystem';
 import { RelayEncounter } from './world/RelayEncounter';
 import { ChestEncounter } from './world/ChestEncounter';
 import { DisasterEncounter } from './world/DisasterEncounter';
+import { FieldEffects } from '../services/fx/FieldEffects';
 import { FtxAsset } from '../vendor/player/FtxAsset';
 import { CombatItemController } from '../systems/itemPlayback/CombatItemController';
 import { allyPlaybackRegistry } from '../systems/itemPlayback/AllyPlayback';
@@ -260,6 +261,7 @@ export class WorldMode implements IGameMode {
   private relay?: RelayEncounter;
   private chests?: ChestEncounter;
   private disasters?: DisasterEncounter;
+  private fieldFx?:FieldEffects;
   private phase: 'sail' | 'explore' | 'interior' = 'sail';
   /**
    * ★ 当前环境（天空/云开关）：与 phase 绑定，由 `setPhase` 唯一维护。
@@ -863,6 +865,10 @@ export class WorldMode implements IGameMode {
     this.itemManager = new ItemManager(ctx.session);
     // ★ 注入效果执行用户：消耗品 buff 作用于玩家实体的效果队列
     this.itemManager.setEffectUser(this.player);
+    if(renderManager.fxRuntime){
+      this.fieldFx=new FieldEffects(renderManager.fxRuntime,this.scene,()=>this.phase==='explore');
+      this.itemManager.onFeedback=(event,id)=>this.fieldFx?.item(event,id,this.player.position);
+    }
     // ★ 弹药栏绑定到存档（基地背包页与战场共用同一份；旧存档由 SaveSystem.sanitize 补格）
     this.quickSlots = this.itemManager.getAmmoSlots();
     this.craftingManager = new CraftingManager(ctx.session, this.itemManager, s => SaveSystem.save(s));
@@ -1234,6 +1240,7 @@ export class WorldMode implements IGameMode {
       ctx.hitEffectAsset?.hitEffects ?? [],
       // ★ 命中解析层入口：每次碰撞开始，所有命中（敌人 / 装饰物 / 地块）都进这里分类结算
       (payload) => this.combatSystem.resolveBulletHit(payload),
+      { shots:this.fieldFx?.gun('player') },
     );
     // ★ 敌方弹道池（程序化箭矢；细长弹体 → baseWidth 给小数，否则 4 倍长的方片）
     this.enemyBullets = new BulletManager(
@@ -1242,7 +1249,7 @@ export class WorldMode implements IGameMode {
       this.renderer,
       ctx.hitEffectAsset?.hitEffects ?? [],
       (payload) => this.combatSystem.resolveBulletHit(payload),
-      { baseWidth: ARROW_BASE_WIDTH },
+      { baseWidth: ARROW_BASE_WIDTH, shots:this.fieldFx?.gun('arrow') },
     );
     // ★ 敌方法球池（术士；正方形纹理 → 世界尺寸 = baseWidth 见方）
     //   ★ 2026-11-30 重做战争术士弹道：平面纹理三角拆分（顶点尾焰摆动）
@@ -1254,23 +1261,19 @@ export class WorldMode implements IGameMode {
       this.renderer,
       ctx.hitEffectAsset?.hitEffects ?? [],
       (payload) => this.combatSystem.resolveBulletHit(payload),
-      { baseWidth: FIREBALL_BASE_WIDTH, flameDeform: true, smokeTrail: true },
+      { baseWidth: FIREBALL_BASE_WIDTH, flameDeform: true, smokeTrail: true, shots:this.fieldFx?.gun('fireball') },
     );
     // ★ 炮台子弹池（2026-12-14 用户定调：紫色子弹 + 粉色命中特效）
     //   · 弹体 = 程序化紫色光点（正方形纹理 → 世界尺寸 = baseWidth 见方）
-    //   · 不走全局命中图集（那是橙白爆炸）；命中粉色特效由 turretImpacts 自己播
+    //   · 命中走统一的炮台裂电单体，实体、代理和地形共用同一入口。
     //   · camp = ally：与玩家/友军同队互免（BulletEntity.onCollision 唯一真源）
     this.turretBullets = new BulletManager(
       this.entities, this.scene,
       createSolidBulletAsset(64, 0.78, 0.9, 0.62), 24,
       this.renderer,
       [],
-      (payload) => {
-        // 命中点粉色光斑（地形 / 敌人 / 代理统一）
-        this.turretImpacts?.spawn(payload.point.x, payload.point.y, payload.point.z);
-        this.combatSystem.resolveBulletHit(payload);
-      },
-      { baseWidth: TURRET_BULLET_WIDTH },
+      (payload) => this.combatSystem.resolveBulletHit(payload),
+      { baseWidth: TURRET_BULLET_WIDTH, shots:this.fieldFx?.gun('turret') },
     );
     this.turretImpacts = new TurretImpactFx(this.scene);
     this.unregisterWorldFx=renderManager.fxRuntime?.registerWorldPresentation((dt,camera,frame)=>{
@@ -1510,7 +1513,8 @@ export class WorldMode implements IGameMode {
       this.launchCoverProjectile(payload.variant === 'wall' ? 'wall' : 'cover');
     });
     // ★ 出击槽池变动（装备/友军增删换）：2026-09-14 修复"舰内换装不刷新"
-    this.deploymentUnsub = eventBus.on('deployment_changed', () => {
+    this.deploymentUnsub = eventBus.on('deployment_changed', ({itemId}) => {
+      if(itemId)this.fieldFx?.equipped(itemId,this.player.position);
       // ① 装备属性重算（穿脱/互换立即生效）
       this.refreshPlayerStats();
       // ② 舰内空间（E 进舱）用独立 BaseScene：换装立刻作用于舱内角色
@@ -2475,6 +2479,8 @@ export class WorldMode implements IGameMode {
     this.turretBullets?.dispose();
     this.turretBullets = null;
     this.unregisterWorldFx?.();this.unregisterWorldFx=null;
+    if(this.itemManager)this.itemManager.onFeedback=undefined;
+    this.fieldFx?.dispose();this.fieldFx=undefined;
     this.turretImpacts?.dispose();
     this.turretImpacts = null;
     CharacterFxManager.dispose();
@@ -2590,8 +2596,10 @@ export class WorldMode implements IGameMode {
         this.spellWalls.preloadPresentation(renderManager.fxRuntime,this.scene);
         if(!this.spellWalls.castReady)return; // Don't consume the item before its visible icon is loaded.
         const {aim,arc}=this.throwItemPlan(),p=this.player.position;
-        if(this.spellWalls.cast(arc.from,aim,Math.atan2(aim.x-p.x,aim.z-p.z),(x,z)=>this.deploySurfaceAt(x,z,aim.y+1)))
+        if(this.spellWalls.cast(arc.from,aim,Math.atan2(aim.x-p.x,aim.z-p.z),(x,z)=>this.deploySurfaceAt(x,z,aim.y+1))){
           this.itemManager.removeItem('player',SPELL_WALL.itemId,1);
+          this.fieldFx?.deploy(SPELL_WALL.itemId,arc.from);
+        }
         return;
       }
       this.itemManager.removeItem('player', this.selectedQuickItem, 1);
@@ -2722,6 +2730,7 @@ export class WorldMode implements IGameMode {
     drone.maxHp = droneHp;
     drone.hp = droneHp;
     allySystem.add(drone);
+    this.fieldFx?.deploy('kaltsit_drone',drone.position);
     // ★ 注入主渲染器：翅膀 VAT 离屏 RT 需与主渲染器共享 WebGL 上下文（同 MoonEffect）
     if (this.renderer) drone.setRenderer(this.renderer);
   }
@@ -2757,6 +2766,7 @@ export class WorldMode implements IGameMode {
       };
       this.sentinelFluid ??= fxSrc.getFluidEffect?.(0, this.renderer) ?? null;
     }
+    if(!dormant)this.fieldFx?.deploy('zuzong',s.position);
     return s;
   }
 
@@ -2779,12 +2789,11 @@ export class WorldMode implements IGameMode {
     const aim = this.deployAimPoint();
     const t = this.spawnTurret(kind, aim.x, aim.z);
     if (!t) return;
-    // ★ 放置反馈：粉色光斑 + 飘字
-    this.turretImpacts?.spawn(aim.x, aim.y + 1.0, aim.z, 2.2);
     // ★ 自动合体：附近另一种单炮台
     const otherKind: Exclude<TurretKind, 'merged'> = kind === 'dryer' ? 'washer' : 'dryer';
     const other = this.findSingleTurret(otherKind, aim.x, aim.z, TURRET_MERGE_R);
     if (other) this.mergeTurrets(t, other);
+    else this.fieldFx?.deploy(kind==='dryer'?'hair_dryer':'washing_machine',t.position);
   }
 
   /** 生成炮台实体（返回 null = 场景/素材缺失） */
@@ -2829,7 +2838,7 @@ export class WorldMode implements IGameMode {
     b.retire('despawned');
     const m = this.spawnTurret('merged', mx, mz);
     if (!m) return;
-    this.turretImpacts?.spawn(mx, m.position.y + 1.2, mz, 3.2);
+    this.fieldFx?.deploy('merge',m.position);
     this.showFloatingAt(mx, m.position.y + 2.6, mz, '炮台组装完成', 'heal');
   }
 
@@ -3048,6 +3057,7 @@ export class WorldMode implements IGameMode {
       hp: deployableHp(variant === 'wall' ? 'wall' : 'cover', playerMaxHp),
     });
     this.playerCovers.push(cover);   // ★ 不设上限（用户定 2026-09-29）：永不挤掉旧墙
+    this.fieldFx?.deploy(variant==='wall'?'tumu_laojie':'cover',{x,y,z});
   }
 
   /** 祖宗弹纹理（懒建缓存：祖宗素材第 0 帧合成） */
@@ -3097,7 +3107,7 @@ export class WorldMode implements IGameMode {
         this.sentinelShots.splice(i, 1);
         const p = shot.sprite.position;
         shot.dispose();
-        if (rec.spawnOnLand) this.spawnSentinelAt(p.x, p.z);
+        if (rec.spawnOnLand) this.spawnSentinelAt(p.x,p.z);
       }
     }
   }
@@ -3428,7 +3438,10 @@ export class WorldMode implements IGameMode {
    *  - 只处理入驻槽位的友军（slotIndex ≥ 0；道具召唤的无人机不动）
    *  - 槽位已空/换型 → 销毁对应世界实体；槽位有友军无实体 → 生成
    *  - 调用点：停靠（航行→探索）、出舱（舰内→探索）、探索期换装变化 */
-  private syncSlotAllies(): void {
+  private syncSlotAllies(onEntry=false): void {
+    if(onEntry)for(const id of this.session?.player.slots??[]){
+      if(id)this.fieldFx?.equipped(id,this.player.position);
+    }
     if (!this.droneAsset) return;
     const slots = this.itemManager?.getSlots?.() ?? [];
     const wanted = new Map<number, string>();
@@ -3699,7 +3712,7 @@ export class WorldMode implements IGameMode {
     p.position.y = exit.y;
     this.worldUIManager.setDockButtonVisible(false);
     this.worldUIManager.setCombatHudVisible(true); // ★ 停靠后：正式绘制战斗 HUD
-    this.syncSlotAllies();                         // ★ 停靠后：友军出队（与出击槽全量同步）
+    this.syncSlotAllies(true);                     // ★ 停靠后：友军出队（与出击槽全量同步）
     this.activateNearbyMapPlacements();           // 停靠位置或下机点靠近：才恢复历史放置物
     this.showFloatingAt(exit.x, exit.y + 1.6, exit.z, emergency ? '紧急停靠' : '已停靠', 'heal');
     // 兜底：若镜头调度意外缺失（无相机/被取消），直接就位并交还控制
@@ -4369,7 +4382,7 @@ export class WorldMode implements IGameMode {
     // 回地面：露天环境 / 静音 / 昼夜解冻 / 水面恢复 / 细化 LOD —— 全在 setPhase 里
     this.setPhase('explore');
     // ★ 舰内换装落地：出舱时与世界侧对齐（友军增删换 + 角色贴片立即重挂）
-    this.syncSlotAllies();
+    this.syncSlotAllies(true);
     this.combatItems?.syncLoadout();
     this.player.controlLocked = false;
     this.player.visible = true;

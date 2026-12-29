@@ -1,0 +1,22 @@
+{
+  "id": "field-wash",
+  "name": "洗衣机 · 水涡",
+  "kind": "ring",
+  "look": {
+    "color": "#b5ebff",
+    "power": 1.22,
+    "opacity": 0.74,
+    "warp": 0,
+    "cloud": 0.58,
+    "shape": 0.21,
+    "width": 0.35,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "field-folder-build"
+}

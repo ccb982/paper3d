@@ -19,6 +19,7 @@ import { nextPlaybackSeed, particleVariant, type PlaybackChannel } from '../runt
 
 const kindId: Record<PresetId,number> = {
   ribbon:0, ring:1, spark:2, smoke:3, decal:4, sheet:5, outline:6,
+  'dawn-burst':11,
   flame:7, 'beam-emitter':8, 'beam-core':8, 'beam-flow':8, 'beam-impact':8, 'magic-core':9, 'magic-trail':9, 'volume-flame':10,
 }
 type Row = Resolved

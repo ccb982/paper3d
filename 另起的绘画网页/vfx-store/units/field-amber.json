@@ -1,0 +1,22 @@
+{
+  "id": "field-amber",
+  "name": "祖宗 · 落地金爆",
+  "kind": "spark",
+  "look": {
+    "color": "#ffbb54",
+    "power": 1.82,
+    "opacity": 0.94,
+    "warp": 0,
+    "cloud": 0.35,
+    "shape": 0.95,
+    "width": 0.96,
+    "count": 29,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "field-folder-build"
+}

@@ -143,9 +143,8 @@ export class BulletEntity extends EntityBase {
   clearWeakAim(){this.weakAimUid=0;this.weakAimTime=0;}
   /** ★ 回收回调（BulletManager 注册：超时 → 回池） */
   recycle: (() => void) | null = null;
-  /** ★ 命中特效回调（BulletManager 注册：每次碰撞开始只调用一次；
-   *   other=null 表示静态世界；由组合层决定挂实体槽/固定点播放） */
-  hitFx: ((other: EntityBase | null, point?: {x:number;y:number;z:number}) => void) | null = null;
+  /** 实体、代理扫掠和静态世界共用落点。代理没有实体挂点，显式标明命中敌军。 */
+  hitFx: ((other: EntityBase | null, point?: {x:number;y:number;z:number}, enemyHit?:boolean) => void) | null = null;
   /** ★ 命中解析层回调（BulletManager 注册）：每次碰撞开始把所有命中——
    *   敌人实体 / 装饰物 / 地块 —— 一律交给解析层（WorldMode.resolveBulletHit）分类结算 */
   onHit: ((payload: BulletHitPayload) => void) | null = null;
@@ -346,7 +345,7 @@ export class BulletEntity extends EntityBase {
     const rb=this.entity.rigidBody;
     const p=contact??(rb&&this.em.physics?this.em.physics.getPosition(rb.handle):this.entity.position);
     const point={x:p.x,y:p.y,z:p.z};
-    this.hitFx?.(other,point);
+    this.hitFx?.(other,point,other?.camp==='enemy');
     this.onHit?.({
       self: this,
       other,

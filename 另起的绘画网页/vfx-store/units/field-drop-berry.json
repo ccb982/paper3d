@@ -1,0 +1,22 @@
+{
+  "id": "field-drop-berry",
+  "name": "采集 · 红露",
+  "kind": "spark",
+  "look": {
+    "color": "#ff595e",
+    "power": 1.37,
+    "opacity": 0.99,
+    "warp": 0,
+    "cloud": 0.35,
+    "shape": 0.39,
+    "width": 0.3,
+    "count": 13,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "field-folder-gather"
+}

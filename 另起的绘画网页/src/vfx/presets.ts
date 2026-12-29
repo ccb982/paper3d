@@ -21,9 +21,10 @@ export const KINDS = {
   'beam-impact': ['命中碎光', '闪光', '半径', '倾斜闪光、冲击刻环和沿射击方向溅射的切片'],
   'magic-core': ['魔法弹芯', '射程', '晶核大小', '独立飞行的菱形晶核，可单独用于能量球、弹体与原地聚能'],
   'magic-trail': ['魔法尾迹', '射程', '尾长', '独立的云纹尾羽与逸散碎光，和弹芯同步移动，也可单独使用'],
+  'dawn-burst': ['爆裂黎明', '扩散范围', '气浪厚度', '白红闪爆撕出黑棘，冷色气浪推开，逆向红弧与余烬消散'],
 } as const
 export type PresetId = keyof typeof KINDS
-export const isEnergyKind = (kind: PresetId) => kind==='flame' || kind==='volume-flame' || isBeamKind(kind) || isMagicKind(kind)
+export const isEnergyKind = (kind: PresetId) => kind==='flame' || kind==='volume-flame' || kind==='dawn-burst' || isBeamKind(kind) || isMagicKind(kind)
 /** 只在显示和渲染时回退，避免旧工程写入多余字段或阻断轨道继承。 */
 export const ENERGY_DEFAULTS = { glow: .65, shards: .72 } as const
 export interface Look {
@@ -159,6 +160,7 @@ export function newUnit(kind: PresetId, id: string = uid()): Unit {
     'beam-emitter': {...beam,cloud:.45}, 'beam-core': {...beam,cloud:.28}, 'beam-flow': {...beam,cloud:.68}, 'beam-impact': {...beam,cloud:.50},
     'magic-core': { color: '#a259ff', shape: .84, width: .8, cloud: .42 },
     'magic-trail': { color: '#a259ff', shape: .84, width: .8, cloud: .72, opacity:.83 },
+    'dawn-burst': { color:'#ed1425', shape:.92, width:.56, glow:.82, shards:.84, cloud:.38, blend:'normal' },
   }
   const look: Look = {
     color: '#ffffff', power: 1, opacity: 1, warp: 0, cloud: .48, shape: .5, width: .5, count: 12,
@@ -241,6 +243,9 @@ export function factory(): Project {
     magicBulletDemo(),
     droneBeamDemo(),
     volumeFireDemo(),
+    { id:'dawn-burst-demo', name:'爆裂黎明 · 扩散', tracks:[
+      track('dawn-burst',0,.72,{id:'dawn-burst-main',scale:1.08}),
+    ] },
   ] }
 }
 
@@ -250,7 +255,7 @@ function extendLibrary(p:Project):Project {
   if(!['ribbon','ring','spark','smoke','decal','sheet'].every(id=>builtins.has(id)))return p
   const folders=p.unitGroups??[]
   const ids=new Set([...p.units,...folders,...p.groups,...p.groups.flatMap(g=>g.tracks)].map(item=>item.id))
-  const added:PresetId[]=['flame','volume-flame',...BEAM_PARTS,...MAGIC_PARTS]
+  const added:PresetId[]=['flame','volume-flame',...BEAM_PARTS,...MAGIC_PARTS,'dawn-burst']
   const exists=folders.some(g=>g.id===BEAM_FOLDER.id)
   const magicExists=folders.some(g=>g.id===MAGIC_FOLDER.id)
   const missing=added.filter(kind=>!p.units.some(u=>u.kind===kind) && !ids.has(kind)

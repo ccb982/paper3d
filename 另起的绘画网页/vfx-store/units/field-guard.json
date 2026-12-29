@@ -1,0 +1,22 @@
+{
+  "id": "field-guard",
+  "name": "鱼生 · 贝壳护盾",
+  "kind": "ring",
+  "look": {
+    "color": "#71fff8",
+    "power": 1.18,
+    "opacity": 0.82,
+    "warp": 0,
+    "cloud": 0.58,
+    "shape": 0.81,
+    "width": 0.41,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "field-folder-supply"
+}

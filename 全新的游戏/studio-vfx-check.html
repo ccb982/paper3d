@@ -15,6 +15,8 @@ button{background:#ffc17d;color:#221a16;font-weight:bold;border-color:transparen
 button:hover{background:#ffd9b1}
 select:hover{border-color:#ffc17d}
 #status{color:#9fc2cb;margin-left:auto;font-size:13px}
+#timeline{accent-color:#ffc17d;vertical-align:middle;cursor:pointer}
+#clock{display:inline-block;min-width:4.6em;font-variant-numeric:tabular-nums}
 @media (max-width:720px){header{gap:6px}strong,#status{font-size:12px}#group{width:100%;order:1}#play,#speed{order:2}}
 </style>
 <header>
@@ -24,6 +26,7 @@ select:hover{border-color:#ffc17d}
     <option value="1">正常速度</option><option value=".5">0.5 倍速</option><option value=".25">0.25 倍速</option><option value="0">暂停</option>
   </select>
   <button id="play">重播</button>
+  <label id="timing" hidden><input id="timeline" type="range" min="0" step="1" value="0" aria-label="特效时间（毫秒）"> <output id="clock" for="timeline"></output></label>
   <span id="status">验证中</span>
 </header>
 <script type="module" src="/src/fx/studio-check.ts"></script>

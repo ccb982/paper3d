@@ -1,0 +1,22 @@
+{
+  "id": "field-chip",
+  "name": "跳弹 · 白金飞屑",
+  "kind": "spark",
+  "look": {
+    "color": "#fff2a3",
+    "power": 1.7,
+    "opacity": 0.94,
+    "warp": 0,
+    "cloud": 0.35,
+    "shape": 0.83,
+    "width": 0.74,
+    "count": 16,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "field-folder-gun"
+}

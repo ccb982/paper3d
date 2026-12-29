@@ -7,6 +7,8 @@ const vertexShader=`
   attribute vec4 aHead;
   attribute vec4 aVelocity;
   attribute vec3 aLook;
+  attribute vec3 aTint;
+  varying vec3 tint;
   varying vec2 along;
   varying float power;
   void main(){
@@ -26,8 +28,10 @@ const vertexShader=`
     gl_Position=projectionMatrix*eye;
     along=vec2(u,side);
     power=aLook.y;
+    tint=aTint;
   }`;
 const fragmentShader=`
+  varying vec3 tint;
   varying vec2 along;
   varying float power;
   void main(){
@@ -37,7 +41,8 @@ const fragmentShader=`
     float core=exp2(-58.*y*y)*trail;
     float halo=exp2(-6.*y*y)*trail;
     float heat=clamp(head+core*(.88-.64*x),0.,1.);
-    vec3 color=mix(vec3(1.,.095,.006),vec3(1.,.72,.24),heat);
+    vec3 color=mix(tint,mix(tint,vec3(1.),.74),heat);
+    if(tint.r<0.)color=mix(vec3(1.,.095,.006),vec3(1.,.72,.24),heat);
     gl_FragColor=vec4(color,power*min(1.,head+.86*core+.34*halo));
     #include <colorspace_fragment>
   }`;
@@ -53,6 +58,7 @@ export class BallisticTrails {
   private readonly head:THREE.InstancedBufferAttribute;
   private readonly velocity:THREE.InstancedBufferAttribute;
   private readonly look:THREE.InstancedBufferAttribute;
+  private readonly tint:THREE.InstancedBufferAttribute;
 
   constructor(scene:THREE.Scene,blastSlots:number,groupSlots:number){
     const strip=new THREE.PlaneGeometry(1,1,16,1);
@@ -70,6 +76,7 @@ export class BallisticTrails {
     this.head=attribute('aHead',4);
     this.velocity=attribute('aVelocity',4);
     this.look=attribute('aLook',3);
+    this.tint=attribute('aTint',3);
     this.material.forceSinglePass=true;
     this.mesh.frustumCulled=false;
     this.mesh.name='BallisticTrails';
@@ -91,6 +98,19 @@ export class BallisticTrails {
     this.geometry.instanceCount+=n;
     return start;
   }
+  /** One strip per live projectile. The caller clips its length at spawns and ricochets. */
+  tracer(frame:FxFrame,p:FxPoint,dx:number,dy:number,dz:number,radius:number,color:THREE.Color){
+    const len=Math.hypot(dx,dy,dz);
+    if(len<.02||!frame.visible(p.x,p.y,p.z,len+radius))return;
+    const pixels=frame.pixels(p.x,p.y,p.z,len*.5+radius);
+    if(pixels<2)return;
+    const i=this.claim(frame,frame.near(p.x,p.y,p.z),1,pixels);
+    if(i<0)return;
+    this.head.setXYZW(i,p.x,p.y,p.z,1);
+    this.velocity.setXYZW(i,dx,dy,dz,0);
+    this.look.setXYZ(i,radius,.83,1);
+    this.tint.setXYZ(i,color.r,color.g,color.b);
+  }
   cinder(frame:FxFrame,near:boolean,p:FxPoint,t:NonNullable<FxStudioSpec['trajectory']>,scale:number){
     if(t.age<=0)return;
     const span=.41;
@@ -100,6 +120,7 @@ export class BallisticTrails {
     this.head.setXYZW(i,p.x,p.y,p.z,t.age);
     this.velocity.setXYZW(i,t.vx,t.vy,t.vz,t.gravity);
     this.look.setXYZ(i,.16*scale,1,span);
+    this.tint.setXYZ(i,-1,0,0);
   }
   /** 短命的细火星两种爆炸都有。它们在空中熄灭，只有游戏的火种能引燃地面。 */
   scatter(frame:FxFrame,near:boolean,p:FxPoint,time:number,scale:number,seed:number){
@@ -118,11 +139,12 @@ export class BallisticTrails {
       this.head.setXYZW(first+i,p.x+vx*time,p.y+.5*(up+vy)*time,p.z+vz*time,time);
       this.velocity.setXYZW(first+i,vx,vy,vz,gravity);
       this.look.setXYZ(first+i,scale*.021,fade,.32);
+      this.tint.setXYZ(first+i,-1,0,0);
     }
   }
   flush(){
     if(!this.geometry.instanceCount)return;
-    this.head.needsUpdate=this.velocity.needsUpdate=this.look.needsUpdate=true;
+    this.head.needsUpdate=this.velocity.needsUpdate=this.look.needsUpdate=this.tint.needsUpdate=true;
     this.mesh.visible=true;
   }
   dispose(){

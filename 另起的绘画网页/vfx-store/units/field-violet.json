@@ -1,0 +1,22 @@
+{
+  "id": "field-violet",
+  "name": "炮台 · 紫电走丝",
+  "kind": "spark",
+  "look": {
+    "color": "#c693ff",
+    "power": 1.52,
+    "opacity": 0.94,
+    "warp": 0,
+    "cloud": 0.35,
+    "shape": 0.12,
+    "width": 0.8,
+    "count": 11,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "field-folder-gun"
+}

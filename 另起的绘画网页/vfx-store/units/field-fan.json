@@ -1,0 +1,22 @@
+{
+  "id": "field-fan",
+  "name": "吹风机 · 螺旋气流",
+  "kind": "ribbon",
+  "look": {
+    "color": "#bda2ff",
+    "power": 1.29,
+    "opacity": 0.8,
+    "warp": 0.055,
+    "cloud": 0.48,
+    "shape": 0.71,
+    "width": 0.26,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "field-folder-build"
+}

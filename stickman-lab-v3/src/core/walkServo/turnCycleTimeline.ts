@@ -50,6 +50,8 @@ export interface TurnCycleTimelineInput {
   targetWidth?: number;
   /** load 终点覆盖（世界 x,z）；缺省=新支撑脚脚心。末步用它把 load 终点设为双脚中点，直接交 hold。 */
   loadEnd?: { x: number; z: number };
+  /** 摆动脚落点覆盖（世界 x,z）；弧线周期从实测支撑脚几何直接给出落点，替代原地槽位。 */
+  swingTarget?: { x: number; z: number };
 }
 
 export interface TimelinePhase {
@@ -167,8 +169,8 @@ export function planTurnCycleTimeline(inp: TurnCycleTimelineInput): TurnCycleTim
 
   // 落点：默认由实测几何旋转给出；落地后重规划 load 时直接用实测摆动脚脚心/CWC。
   const measuredSwing = !!inp.loadToMeasuredSwing;
-  const tx = measuredSwing ? swingFoot.footX : base.swingTarget.x;
-  const tz = measuredSwing ? swingFoot.footZ : base.swingTarget.z;
+  const tx = measuredSwing ? swingFoot.footX : inp.swingTarget ? inp.swingTarget.x : base.swingTarget.x;
+  const tz = measuredSwing ? swingFoot.footZ : inp.swingTarget ? inp.swingTarget.z : base.swingTarget.z;
   const nextSupportBounds: Bounds2D = measuredSwing ? swingBounds : {
     minX: swingBounds.minX + (tx - swingFoot.footX),
     maxX: swingBounds.maxX + (tx - swingFoot.footX),

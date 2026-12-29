@@ -1,0 +1,22 @@
+{
+  "id": "field-drop-device",
+  "name": "采集 · 蓝电",
+  "kind": "spark",
+  "look": {
+    "color": "#56d5ff",
+    "power": 1.37,
+    "opacity": 0.99,
+    "warp": 0,
+    "cloud": 0.35,
+    "shape": 0.085,
+    "width": 0.96,
+    "count": 9,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "field-folder-gather"
+}

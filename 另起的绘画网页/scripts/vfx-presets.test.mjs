@@ -7,6 +7,25 @@ import { BEAM_PARTS, isBeamKind } from '../src/vfx/runtime/beam.ts'
 
 const roundTrip = project => parseProject(JSON.stringify(project))
 
+test('爆裂黎明可独立编排，旧工程补齐一次并保留轨道参数',()=>{
+  const p=factory()
+  const demo=p.groups.find(g=>g.id==='dawn-burst-demo')
+  assert.equal(demo.tracks.length,1)
+  const t=demo.tracks[0]
+  assert.equal(t.life,.72)
+  assert.equal(resolve(p,t).look.blend,'normal')
+  t.overrides={color:'#be133f',shape:.72,width:.37,glow:.81,shards:.93}
+  const q=roundTrip(p)
+  const row=resolve(q,q.groups.find(g=>g.id===demo.id).tracks[0])
+  for(const [key,value] of Object.entries(t.overrides))assert.equal(row.look[key],value)
+  q.groups=q.groups.filter(g=>g.id!==demo.id)
+  q.units=q.units.filter(u=>u.kind!=='dawn-burst')
+  q.unitGroups=q.unitGroups.filter(g=>g.kind!=='dawn-burst')
+  const upgraded=upgradeDemo(upgradeDemo(q))
+  assert.equal(upgraded.units.filter(u=>u.kind==='dawn-burst').length,1)
+  assert.equal(upgraded.unitGroups.filter(g=>g.kind==='dawn-burst').length,1)
+})
+
 test('仅当前轮廓引用逐字段覆盖，未覆盖字段继承共享值，工程往返后可以恢复',()=>{
   const p=factory(),a=track('outline'),b=track('outline')
   p.groups[0].tracks=[a,b]

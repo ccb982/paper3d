@@ -1,0 +1,22 @@
+{
+  "id": "field-harvest",
+  "name": "丰穰 · 稻穗护身",
+  "kind": "ribbon",
+  "look": {
+    "color": "#ffe587",
+    "power": 1.16,
+    "opacity": 0.9,
+    "warp": 0.055,
+    "cloud": 0.48,
+    "shape": 0.85,
+    "width": 0.32,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "field-folder-supply"
+}

@@ -1,0 +1,24 @@
+{
+  "id": "dawn-burst",
+  "name": "爆裂黎明",
+  "kind": "dawn-burst",
+  "look": {
+    "color": "#ed1425",
+    "power": 1,
+    "opacity": 1,
+    "warp": 0,
+    "cloud": 0.38,
+    "shape": 0.92,
+    "width": 0.56,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "normal",
+    "liveFtx": true,
+    "glow": 0.82,
+    "shards": 0.84
+  },
+  "group": "unitgroup-dawn-burst"
+}

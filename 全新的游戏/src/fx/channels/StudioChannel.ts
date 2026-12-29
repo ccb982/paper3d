@@ -5,7 +5,7 @@ import type { FxChannel } from '../runtime/FxChannel';
 import type { FxStudioSpec,FxStudioHandle,FxBeamSpec,FxBeamHandle,FxExplosionSpec,FxHandle } from '../core/types';
 import { builtinStudioCatalog,readStudioCatalog,readStudioZip,studioFrameCost,packageSmokeLook,builtinSmokeLook,spellFireVariant,type StudioGroup,prepareBuiltinStudio,type PreparedStudio } from './studio/catalog';
 import { StudioBatch,type CloudUniforms } from './studio/StudioBatch';
-import { type Plan } from '../studio-v1/budget';
+import { type Plan } from '../studio-v2/budget';
 import {wantsFull} from './studio/visibility';
 import {FxFrame,persistentFxDistance,persistentFxFade,persistentFxFull} from '../runtime/FxFrame';
 import type {FxWarmupPass} from '../runtime/FxWarmupPass';
@@ -13,7 +13,7 @@ import {StudioMergedBatches} from './studio/StudioMergedBatches';
 import {BallisticTrails} from './studio/BallisticTrails';
 import {StudioBeamLayout,validBeamVisual} from './studio/StudioBeamLayout';
 import {SharedFirePool} from './studio/SharedFirePool';
-import {isBeamKind,BEAM_PARTS} from '../studio-v1/runtime/beam';
+import {isBeamKind,BEAM_PARTS} from '../studio-v2/runtime/beam';
 
 export interface StudioCloudFrame {current:THREE.Texture|null;previous:THREE.Texture|null;blend:number}
 const MAX_RELEASES=24; // Generic logical leases, independent of the visible GPU budget.
@@ -41,7 +41,11 @@ export class StudioChannel implements FxChannel {
   private readonly fires:SharedFirePool;
   private arcs?:BallisticTrails;
   constructor(private scene:THREE.Scene,private cloudFrame?:()=>StudioCloudFrame,private viewportHeight:()=>number=()=>720,renderer?:THREE.WebGLRenderer,prepared?:PreparedStudio){const data=prepared??prepareBuiltinStudio();this.catalog=data.groups;this.fallbackBeam=this.catalog.get('drone-beam');this.fallbackSentinel=this.catalog.get('sentinel-beam');this.builtinBlast=this.catalog.get('bomber-explosion');this.builtinEmbers=this.catalog.get('bomber-embers');this.spellFire=data.spell;this.smokeLook=data.smoke;this.merged=new StudioMergedBatches(scene,this.cloud); this.fires=new SharedFirePool(scene,this.cloud,renderer);}
-  get groups(){return Array.from(this.catalog.values(),g=>({id:g.id,name:g.name}));}
+  get groups(){return Array.from(this.catalog.values(),g=>({
+    id:g.id,name:g.name,duration:g.duration,
+    // A fixed 320 ms probe misses short muzzle flashes. Sample inside an actual track.
+    previewAt:Math.min(...g.rows.map(r=>r.start+r.life*.4)),
+  }));}
   get idle(){return !this.slots.some(s=>s.active)&&this.fires.stats.placements===0;}
   /** Automatically visit the installed catalog and both quality plans. The
    * actual retained slots, merged batches and shared fire resources are warmed. */
@@ -59,6 +63,9 @@ export class StudioChannel implements FxChannel {
     const slots=[this.slots[0]??this.newSlot(),this.slots[1]??this.newSlot()];
     try{
       for(const def of this.catalog.values())for(const plan of [def.full,def.mobile]){
+        // Field releases reuse the core spark, smoke, ring, flame and ribbon programs.
+        // Their per-instance parameters need no extra warm-up draws or idle frames.
+        if(def.id.startsWith('field-'))continue;
         if(!plan.batches.length)continue;
         for(let i=0;i<slots.length;i++){
           const s=slots[i];s.definition=def;s.sustain=true;s.strength=1;s.randomSeed=i+31;s.clock.value=.35;s.seed.value=.3+i*.2;

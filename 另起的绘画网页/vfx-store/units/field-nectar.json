@@ -1,0 +1,22 @@
+{
+  "id": "field-nectar",
+  "name": "蜂蜜 · 金露上浮",
+  "kind": "spark",
+  "look": {
+    "color": "#ffd447",
+    "power": 1.37,
+    "opacity": 0.94,
+    "warp": 0,
+    "cloud": 0.35,
+    "shape": 0.252,
+    "width": 0.32,
+    "count": 24,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "field-folder-supply"
+}

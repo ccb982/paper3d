@@ -73,6 +73,8 @@ export class ItemManager {
   private archetypes = new Map<string, ItemArchetype>();
   /** ★ 效果执行用户（世界模式注入玩家实体；buff 类消耗品作用于实体效果队列） */
   private effectUser: EntityBase | null = null;
+  /** Presentation follows successful mutations, including uses from the inventory UI. */
+  onFeedback?: (event:'use'|'grant',itemId:string)=>void;
 
   constructor(private session: GameSession, private readonly storageAccess: {baseAvailable?: boolean} = {}) {
     this.loadArchetypes();
@@ -158,6 +160,7 @@ export class ItemManager {
     const result = arch.use(ctx);
     if (result.success) {
       this.removeItem(layer, slot.itemId, 1);
+      this.onFeedback?.('use',slot.itemId);
     }
     return result;
   }
@@ -347,6 +350,7 @@ export class ItemManager {
     if (count <= 0) return { ok: true, layer: null, itemId, count };
     for (const layer of this.grantLayers(itemId, source)) {
       if (this.hasSpace(layer, itemId, count) && this.addItem(layer, itemId, count)) {
+        this.onFeedback?.('grant',itemId);
         return { ok: true, layer, itemId, count };
       }
     }

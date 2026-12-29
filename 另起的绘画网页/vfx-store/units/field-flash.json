@@ -1,0 +1,24 @@
+{
+  "id": "field-flash",
+  "name": "膛口 · 白热焰瓣",
+  "kind": "flame",
+  "look": {
+    "color": "#ffe6a9",
+    "power": 1.52,
+    "opacity": 0.96,
+    "warp": 0,
+    "cloud": 0.78,
+    "shape": 0.38,
+    "width": 0.72,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true,
+    "glow": 0.62,
+    "shards": 0.15
+  },
+  "group": "field-folder-gun"
+}

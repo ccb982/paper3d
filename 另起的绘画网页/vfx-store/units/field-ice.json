@@ -1,0 +1,22 @@
+{
+  "id": "field-ice",
+  "name": "辣味糖 · 冰晶绽开",
+  "kind": "spark",
+  "look": {
+    "color": "#9efaff",
+    "power": 1.86,
+    "opacity": 0.94,
+    "warp": 0,
+    "cloud": 0.35,
+    "shape": 0.99,
+    "width": 0.86,
+    "count": 21,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true
+  },
+  "group": "field-folder-supply"
+}
