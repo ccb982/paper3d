@@ -111,21 +111,22 @@ registerGroup({
 registerGroup({
   key: 'crystal', label: '霜蓝结晶', weight: 1,
   members: { ice: 3, ice_platform: 3, water: 1, pit: 1 },
-  palette: { hueShift: 0.47, satMul: 0.85, lightMul: 1.02 },
+  // hueShift 是相对偏移。冰自身已是蓝色，大幅旋转会让它变橙。
+  palette: { hueShift: 0.012, satMul: 0.9, lightMul: 1.02 },
   gen: { densityBias: 0.10, waterMul: 1.7, pitMul: 0.6 },
 });
 
 registerGroup({
   key: 'ashen', label: '灰烬废土', weight: 1,
   members: { ash_field: 3, mud: 1, rock_platform: 3, pit: 2, water: 0.5, brick: 2 },
-  palette: { hueShift: 0.00, satMul: 0.45, lightMul: 0.82 },
+  palette: { hueShift: 0.00, satMul: 0.76, lightMul: 0.94 },
   gen: { densityBias: -0.06, waterMul: 0.6, pitMul: 1.2 },
 });
 
 registerGroup({
   key: 'overgrown', label: '沃绿蔓生', weight: 1,
   members: { mud: 2, mossy_platform: 3, water: 2, pit: 0.5, grass: 2, wood: 2 },
-  palette: { hueShift: 0.33, satMul: 1.05, lightMul: 0.98 },
+  palette: { hueShift: 0.014, satMul: 1.02, lightMul: 0.98 },
   gen: { densityBias: 0.00, waterMul: 1.4, pitMul: 0.7 },
 });
 

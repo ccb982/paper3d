@@ -88,14 +88,14 @@ function mixHex(a: number, b: number, t: number): number {
 
 // ---- 天空色板 ----
 // 白天
-const DAY_ZENITH  = 0x4a90d9;   // 明亮天蓝
-const DAY_HORIZON = 0x87ceeb;   // 浅天蓝
-const DAY_GROUND  = 0x8a7455;   // 暖棕（地面反光）
+const DAY_ZENITH  = 0x79adda;
+const DAY_HORIZON = 0xc9dfeb;   // 地平线与远山共用低饱和度的浅蓝
+const DAY_GROUND  = 0xb9ac94;
 
 // 黄昏/黎明（晨昏过渡）
-const DUSK_ZENITH  = 0x3a2060;   // 深紫
-const DUSK_HORIZON = 0xe8854a;   // 暖橙红
-const DUSK_GROUND  = 0x4a3028;   // 暗棕
+const DUSK_ZENITH  = 0x756790;
+const DUSK_HORIZON = 0xf3b991;
+const DUSK_GROUND  = 0x71574d;
 
 // 夜晚
 const NIGHT_ZENITH  = 0x0a0e28;   // 极深靛蓝
@@ -103,8 +103,8 @@ const NIGHT_HORIZON = 0x1a2444;   // 深蓝灰
 const NIGHT_GROUND  = 0x181820;   // 近黑
 
 // ---- 太阳色板 ----
-const NOON_COLOR  = 0xfff3e0;    // 正午暖白
-const DUSK_SUN    = 0xffc48a;    // 晨昏暖橙
+const NOON_COLOR  = 0xfff7ec;    // 正午暖白
+const DUSK_SUN    = 0xffd3aa;    // 晨昏暖橙
 const NIGHT_SUN   = 0x8fa3cc;    // 夜晚冷蓝（夜晚太阳不可见时的残余色）
 
 export class SunCycle {

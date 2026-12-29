@@ -54,37 +54,11 @@ registerPatchDecor({
 });
 
 // ============================================================
-// GLSL 图案函数库（拼入 MATERIAL_GLSL 之后；依赖其 h21/vnoise2/fbm2）
-// ============================================================
-// 输入：w = 纹理空间坐标（顶面世界 xz / 墙面 (沿墙距, 高)），u = 补丁权重 0..1
-// 输出：vec3(亮度乘数, 伪法线扰动 x, 伪法线扰动 z)——乘 alb + 偏转伪法线
+// 坑底用原有地表明度与大尺度凹陷调制补丁。侧壁仍由 WALL_DECOR_GAIN 单独减弱。
 export const PATCH_DECOR_GLSL = /* glsl */ `
-  // ==================== 补丁装饰性纹理（PatchDecor） ====================
-  // gravel：碎屑坑洼——三层合成：
-  //   ① 碎粒：高频 hash 亮度抖动（土渣颗粒）
-  //   ② 塌陷斑：双八度 value noise 负偏置（凹多凸少 = "坑坑洼洼"主体）
-  //   ③ 碎屑堆缘微亮环（塌陷斑边缘一圈反光 → 凹凸立体感）
-  // 另输出塌陷场梯度作伪法线扰动（微阴影/微高光碎化——"看着不平"的关键在光照）。
-  // 强度剖面：入坑带（u 0~0.22）渐入 → 之后满强度直达坑底（u=1 → k=1，
-  // 2026-09-05 用户：坑洞底部最需要凹凸噪点；侧壁顶点权重恒 1 同样满强度）。
-  vec3 patchDecorGravel(vec2 w, float u) {
-    float k = u * smoothstep(0.02, 0.22, u);
-    if (k < 0.004) return vec3(1.0, 0.0, 0.0);
-    #ifdef MOBILE_MATERIAL_FILTERED
-    // Keep excavation tint and smooth depression, discard centimetre-scale gravel sparkle.
-    float dep=vnoise2(w*0.85)-0.60;
-    return vec3(1.0+(dep*0.45+mobileGrain(w)*0.05)*k,0.0,0.0);
-    #else
-    float grain = (h21(floor(w * 52.0)) - 0.5) * 0.30;
-    float dep = fbm2(w * 9.0) - 0.60;              // 负偏置：主凹陷
-    float rim = smoothstep(-0.16, -0.02, dep) * (1.0 - smoothstep(-0.02, 0.10, dep));
-    float lum = 1.0 + (grain + dep * 0.85 + rim * 0.20) * k;
-    float e = 0.09;                                 // 塌陷场中心差分 → 梯度
-    float dx = vnoise2((w + vec2(e, 0.0)) * 9.0) - vnoise2((w - vec2(e, 0.0)) * 9.0);
-    float dz = vnoise2((w + vec2(0.0, e)) * 9.0) - vnoise2((w - vec2(0.0, e)) * 9.0);
-    return vec3(lum, -dx * 1.6 * k, -dz * 1.6 * k);
-    #endif
+  float patchDecor(vec2 w, float u, float surfaceL) {
+    float k = u * smoothstep(.02,.22,u);
+    float depression = vnoise2(w*.85)-.60;
+    return 1. + (.46*depression + .85*surfaceL)*k;
   }
-  // 图案分发（v1 单图案直调；注册表扩展时在此加分发行，模式同 MATERIAL_DISPATCH）
-  vec3 patchDecor(vec2 w, float u) { return patchDecorGravel(w, u); }
 `;

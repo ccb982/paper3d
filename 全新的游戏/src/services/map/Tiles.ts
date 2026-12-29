@@ -187,7 +187,7 @@ export const TILE_FLAT = new TileDef(
   "平地/路",
   "ground",
   {
-    // 底色继承 dirt 材质（rgb(137,104,67)）
+    // 底色继承风干黄土
     jitter: { h: 0.008, s: 0.03, l: 0.05 },
     depression: false,
     borderLine: false, // ★ 1-7 写实风：无 4×4 黑框（去方块拼贴感）
@@ -213,7 +213,7 @@ export const TILE_PLATFORM = new TileDef(
   "高台",
   "platform",
   {
-    // 底色继承 rock 材质（rgb(179,134,95)）
+    // 底色继承暖灰岩
     jitter: { h: 0.008, s: 0.03, l: 0.05 },
     depression: false,
     borderLine: false, // ★ 1-7 写实风：无 4×4 黑框（去方块拼贴感）
@@ -284,8 +284,7 @@ export const TILE_SLOPE = new TileDef(
   "坡道（预留）",
   "ground",
   {
-    // ★ 预留位无材质 → 必须显式底色（否则走兜底灰）；数值 = dirt 材质底色
-    baseHsl: { h: 0.0881, s: 0.343, l: 0.4 },
+      material: TILE_FLAT.visual.material,
     jitter: TILE_FLAT.visual.jitter,
     depression: false,
   },
@@ -330,8 +329,8 @@ export const TILE_ASH_FIELD = new TileDef(
     jitter: { h: 0.008, s: 0.03, l: 0.05 },
     depression: false,
     borderLine: true,
-    // ★ 2026-12-01 用户：灰烬地的高频噪点（灰粒/余烬/风积纹）不要了 —— 换成安静的水泥灰底
-    material: { fnId: "cement" }, // 原 ash（风积纹 + 余烬闪烁）
+    // 保留哑光水泥灰底，单独绘制成片的积灰与炭屑，不叠加闪烁粒子。
+    material: { fnId: "ash" },
   },
   {
     height: 0,
@@ -373,7 +372,7 @@ export const TILE_ROCK_PLATFORM = new TileDef(
   "岩台",
   "platform",
   {
-    baseHsl: { h: 0.08, s: 0.12, l: 0.42 },
+    baseHsl: { h: 0.083, s: 0.074, l: 0.538 },
     jitter: { h: 0.008, s: 0.03, l: 0.05 },
     depression: false,
     borderLine: true,
@@ -515,7 +514,7 @@ export const TILE_FLAT_SAND = new TileDef(
   "沙土地面",
   "ground",
   {
-    // 底色继承 sand 材质（rgb(137,104,67)）
+    // 底色继承浅砂
     jitter: { h: 0.003, s: 0.012, l: 0.022 }, // ★ 逐地块轻微 HSL 色偏（4m 地块粒度）
     depression: false,
     borderLine: true, // ★ 地块交界黑线（0.85 强度；强化逐地块色差层次）
@@ -537,11 +536,12 @@ export const TILE_PLATFORM_SAND = new TileDef(
   "沙土高台",
   "platform",
   {
-    baseHsl: { h: 0.0774, s: 0.356, l: 0.537 }, // rgb(179,134,95)
+    baseHsl: { h: 0.092, s: 0.177, l: 0.661 },
     jitter: { h: 0.003, s: 0.012, l: 0.022 }, // ★ 逐地块轻微 HSL 色偏（4m 地块粒度）
     depression: false,
     borderLine: true, // ★ 地块交界黑线（0.85 强度；强化逐地块色差层次）
-    material: { fnId: "sand" }, // 沙土材质（与地面同质感）
+    // 地形生成器用该块表示峡谷沉积层。复用岩层结构，保留沙土色和细沙表面。
+    material: { fnId: "rock", params: { strata: .24, streak: .10, cracks: .07, bump: .06, sandy: 1 } },
   },
   TILE_PLATFORM.physics,
   ["foundation"],
@@ -554,10 +554,7 @@ export const TILE_CEMENT_PLATFORM = new TileDef(
   "水泥高台",
   "platform",
   {
-    // 背景色（2026-09-06）：水泥灰，当前再增亮 13%（用户定版）
-    // 原 0x6f6f6a → sRGB(111,111,106) → HSL(h≈0.1667, s≈0.023, l≈0.4255)
-    // 减半 → l 0.21 → 增亮 13% → l ≈ 0.237
-    baseHsl: { h: 0.1667, s: 0.023, l: 0.237 },
+    // 继承水泥材质的灰底，避免旧的深灰覆盖在废土调色后压黑浇筑缝。
     jitter: { h: 0.003, s: 0.012, l: 0.022 }, // ★ 逐地块轻微 HSL 色偏（4m 地块粒度）
     depression: false,
     borderLine: true, // ★ 地块交界黑线（0.85 强度；强化逐地块色差层次）
@@ -579,7 +576,7 @@ export const TILE_CAVE_FLOOR = new TileDef(
   "ground",
   {
     // 岩灰岩底（2026-09-14 调亮：0.16 → 0.30——洞内太暗看不清材质）
-    baseHsl: { h: 0.10, s: 0.13, l: 0.34 },
+    baseHsl: { h: 0.094, s: 0.079, l: 0.402 },
     jitter: { h: 0.004, s: 0.01, l: 0.016 },
     depression: false,
     borderLine: false,
@@ -597,7 +594,7 @@ export const TILE_CAVE_PLATFORM = new TileDef(
   "platform",
   {
     // ★ 2026-09-14 调亮：0.24 → 0.38（洞内墙面别发黑）
-    baseHsl: { h: 0.10, s: 0.13, l: 0.39 },
+    baseHsl: { h: 0.094, s: 0.081, l: 0.447 },
     jitter: { h: 0.004, s: 0.01, l: 0.016 },
     depression: false,
     borderLine: false, // natural stone has no checkerboard joints or metal streaks

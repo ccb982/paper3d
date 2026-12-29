@@ -184,6 +184,7 @@ async function boot(): Promise<void> {
   let queuedJumpAt = -1;
   let activeSquatName: SquatReqName | null = null;
   let jumpAwaitStand = false;
+  let jumpStandReadyAt = -1;
   const probeOn = __ENV.SQC_BROWSER_PROBE === '1';
   const probeFrames: Array<Record<string, number | string>> = [];
   if (probeOn) {
@@ -573,6 +574,8 @@ async function boot(): Promise<void> {
   const originalPreSquatTol = __ENV.SQC_PRE_SQUAT_TOL;
   const originalPreSquatWidth = __ENV.SQC_PRE_SQUAT_WIDTH;
   const originalPreSquatHome = __ENV.SQC_PRE_SQUAT_HOME;
+  const originalPreSquatYawTol = __ENV.SQC_PRE_SQUAT_YAW_TOL;
+  const originalJumpHomeTargets = __ENV.SQC_JUMP_HOME_TARGETS;
   let sqdTOverriddenForJump = false;
   const restoreSqdT = (): void => {
     if (!sqdTOverriddenForJump) return;
@@ -585,6 +588,10 @@ async function boot(): Promise<void> {
     else __ENV.SQC_PRE_SQUAT_WIDTH = originalPreSquatWidth;
     if (originalPreSquatHome === undefined) delete __ENV.SQC_PRE_SQUAT_HOME;
     else __ENV.SQC_PRE_SQUAT_HOME = originalPreSquatHome;
+    if (originalPreSquatYawTol === undefined) delete __ENV.SQC_PRE_SQUAT_YAW_TOL;
+    else __ENV.SQC_PRE_SQUAT_YAW_TOL = originalPreSquatYawTol;
+    if (originalJumpHomeTargets === undefined) delete __ENV.SQC_JUMP_HOME_TARGETS;
+    else __ENV.SQC_JUMP_HOME_TARGETS = originalJumpHomeTargets;
   };
 
   const startSquatRequest = (name: SquatReqName, btn: HTMLButtonElement): void => {
@@ -592,6 +599,7 @@ async function boot(): Promise<void> {
     queuedJumpAt = -1;
     activeSquatName = name;
     jumpAwaitStand = false;
+    jumpStandReadyAt = -1;
     supportCleanReset();
     resetRescueState();
     __ENV.SQC_AUTO_RISE_ENABLE = name === 'squat' || name === 'jump' ? '1' : '0';
@@ -599,8 +607,7 @@ async function boot(): Promise<void> {
     if (name === 'jump') {
       sqdTOverriddenForJump = true;
       __ENV.SQD_T = __ENV.SQC_JUMP_DESCENT_T ?? '1.0';
-      __ENV.SQC_PRE_SQUAT_TOL = __ENV.SQC_JUMP_PRE_TOL ?? '0.02';
-      __ENV.SQC_PRE_SQUAT_WIDTH = __ENV.SQC_JUMP_PRE_WIDTH ?? '0.36';
+      __ENV.SQC_PRE_SQUAT_TOL = __ENV.SQC_JUMP_PRE_TOL ?? '0.05';
     } else restoreSqdT();
     squatRt = new SquatRuntime(sim, control);
     squatRt.start();
@@ -614,9 +621,10 @@ async function boot(): Promise<void> {
     __ENV.SQC_JUMP_MODE = '0';
     if (squatButton?.classList.contains('active') || jumpButton?.classList.contains('active')) setActive(null);
     jumpAwaitStand = wasJump;
+    if (wasJump) jumpStandReadyAt = sim.clock + 1.0;
     if (pendingJumpAfterCurrent) {
       pendingJumpAfterCurrent = false;
-      queuedJumpAt = sim.clock + 0.35;
+      queuedJumpAt = wasJump ? jumpStandReadyAt : sim.clock + 0.5;
     }
   };
 
@@ -627,7 +635,8 @@ async function boot(): Promise<void> {
         pendingJumpAfterCurrent = true;
         console.log('[JUMP] queued after current action');
       } else {
-        if (queuedJumpAt < 0) queuedJumpAt = sim.clock + 0.35;
+        const ready = Math.max(sim.clock + 0.05, jumpStandReadyAt);
+        if (queuedJumpAt < ready) queuedJumpAt = ready;
         console.log('[JUMP] queued after stand handoff');
       }
       return;
@@ -1192,8 +1201,9 @@ ${jointDump().join('\n')}`;
       const riseStale = !!(globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD
         || !!(globalThis as { __SQC_JUMP_STATE?: unknown }).__SQC_JUMP_STATE;
       const normalStand = baseState() === 'stand' && pdCmd === 'stand' && !riseStale;
-      if (jumpAwaitStand && normalStand) jumpAwaitStand = false;
-      if (queuedJumpAt >= 0 && sim.clock >= queuedJumpAt && normalStand) {
+      if (jumpAwaitStand && normalStand && (jumpStandReadyAt < 0 || sim.clock >= jumpStandReadyAt)) jumpAwaitStand = false;
+      const readyAt = Math.max(queuedJumpAt, jumpStandReadyAt);
+      if (queuedJumpAt >= 0 && sim.clock >= readyAt && normalStand) {
         const busy = control.walkActive || control.singleLegActive;
         const feetDown = sim.body.footNormalForce('l', sim.dt) > 5 && sim.body.footNormalForce('r', sim.dt) > 5;
         if (!busy && feetDown && (jumpButton ?? squatButton)) {

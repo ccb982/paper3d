@@ -53,7 +53,34 @@ ctl.actions.idleEnabled = false;
 const body = w.body;
 const out: Array<Record<string, unknown>> = [];
 
+const trimK = Number(process.env.SQC_PROBE_TRIM_K) || 0;
+const trimStart = Number(process.env.SQC_PROBE_TRIM_Z0 ?? -0.024);
+const trimWK = Number(process.env.SQC_PROBE_TRIM_WK) || 0;
+let trimZ = trimStart, trimW = 0;
+const homeC0 = new Float64Array(3); w.body.com(homeC0);
+const homeFeet0 = g.__SQC_STAGE0?.feet ?? [];
+const homeZ = homeC0[2]!;
+let homeW = homeFeet0.length >= 2 ? Math.abs(homeFeet0[0]!.footZ - homeFeet0[1]!.footZ) : 0.326;
+if (!(homeW > 0.05)) homeW = 0.326;
+let homeX = homeC0[0]!;
 for (let round = 1; round <= rounds; round++) {
+  if (round > 1 && (trimK > 0 || trimWK > 0)) {
+    const cc = new Float64Array(3); w.body.com(cc);
+    if (trimK > 0) {
+      const ez = cc[2]! - homeZ;
+      trimZ += -trimK * ez;
+      trimZ = Math.max(-0.09, Math.min(0.09, trimZ));
+      process.env.SQC_JUMP_PLACE_Z_OFF = String(trimZ);
+    }
+    if (trimWK > 0) {
+      const ff = g.__SQC_STAGE0?.feet ?? [];
+      const cw = ff.length >= 2 ? Math.abs(ff[0]!.footZ - ff[1]!.footZ) : homeW;
+      trimW += trimWK * (homeW - cw);
+      trimW = Math.max(-0.02, Math.min(0.04, trimW));
+      process.env.SQC_JUMP_PLACE_HALF_L = String(0.159 + trimW);
+      process.env.SQC_JUMP_PLACE_HALF_R = '0.173';
+    }
+  }
   let preCenter: Record<string, number> | null = null;
   if (process.env.SQC_JUMP_PRECENTER === '1') {
     const c = new Float64Array(3); w.body.com(c);
@@ -99,7 +126,7 @@ for (let round = 1; round <= rounds; round++) {
   let lastPh: string | null = null;
   let lastPA = '';
   let finished = false;
-  for (let i = 0; i < Math.round(15 / w.dt); i++) {
+  for (let i = 0; i < Math.round(35 / w.dt); i++) {
     freezeUpperStep(body as never, ctl.warner.manual as never);
     const r = rt.step();
     const t = w.clock - rStart;
@@ -157,7 +184,7 @@ for (let round = 1; round <= rounds; round++) {
     landT: landT != null ? +landT.toFixed(2) : null, liftT: liftT != null ? +liftT.toFixed(2) : null, tdT: tdT != null ? +tdT.toFixed(2) : null,
     finT: finT != null ? +finT.toFixed(2) : null, finished, minY: +minY.toFixed(3), maxY: +maxY.toFixed(3),
     maxX: +maxX.toFixed(3), maxZ: +maxZ.toFixed(3), finishCom, finishFeet, events,
-    waitS, standOk, standCom, standFeet, standFz, postMinY: +postMinY.toFixed(3), postMaxX: +postMaxX.toFixed(3), postMaxZ: +postMaxZ.toFixed(3), phaseLog,
+    waitS, standOk, standCom, standFeet, standFz, postMinY: +postMinY.toFixed(3), postMaxX: +postMaxX.toFixed(3), postMaxZ: +postMaxZ.toFixed(3), phaseLog, trimZ, trimW,
   });
 }
 report(JSON.stringify({ descentT, rounds, seed, waitAfterFinish, clock: +w.clock.toFixed(2), out }, null, 1));

@@ -16,17 +16,8 @@
 //   uMatEmissive[id]  = vec4(emissive rgb)
 //   uMatParams[id*16] = 材质图案参数（16 个 float，顺序 = 注册模板声明顺序）
 //
-// 伪造渲染（2026-08-31 素材填充，OKLab 定稿；2026-09-12 两级模型）：
-//   每个材质声明一个 sRGB-HSL 一级底色（地块可覆盖；resolveTileLook 解析），
-//   二级细节渐变全由 GPU 逐像素在底色之上产生：
-//   base = oklchShade(...) —— 在感知均匀的 OKLab(L,C,H) 里做空间非均匀偏移
-//     （shadeField 三尺度 patch/mid/grain + 每地块独立 jitter），收口 OKLab→线性 RGB，
-//     喂给 linear 光照管线（ACES 全程 linear，three 末尾 linearToOutputTexel 转 sRGB）。
-//   相较旧 HSL 抖动：OKLab 的 L 感知均匀——明暗渐变不再有黄/蓝亮度不均。
-//
-// 分发：数据驱动——uMatFn[id] 存材质 fnId 的注册索引（见 MAT_FN_INDEX），
-//   materialBase 据索引自动路由到对应 mat_<fnId>；加材质 = 注册 GLSL 函数
-//   + 在 MAT_FN_INDEX 登记一行，无需手写 id 分支（同地块像素分支一致，GPU 相干）。
+// 低频色来自区域烘焙，立面用投影坐标计算。中频材质和特写层来自同一张
+// 二维纹理数组，层序见 TerrainSurfaceCatalog。移动和桌面共用一套过滤与表面光照。
 //
 // 职责边界：
 //   - 材质不知道 SunCycle/RenderManager——被动接收 updateTerrainLighting
@@ -36,7 +27,10 @@
 
 import * as THREE from 'three';
 import { winter } from '../render/BlizzardWeather';
-import { TERRAIN_RAW_POSITIONS, MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
+import { TERRAIN_RAW_POSITIONS } from '../../platform/RuntimeBudget';
+import { terrainSurfaceUniform, TERRAIN_SURFACE_GLSL } from './TerrainSurface';
+import { SURFACE_LAYERS, materialFnIndex } from './TerrainSurfaceCatalog';
+export { materialFnIndex };
 import { PATCH_DECOR_GLSL } from './PatchDecor';
 import { LOD_RANGES } from '../visibility';
 import { POS_XZ_OFF, POS_XZ_SPAN, POS_Y_OFF, POS_Y_SPAN } from './FaceBuild';
@@ -70,20 +64,13 @@ const SHARED_FINE_GLSL = /* glsl */ `
 `;
 
 
-/** 地形光照调参入口。
- *  ★ 光照哲学（定稿）：默认整个地面是暗的，光是把亮度"加上去"的——
- *    环境项只是保底可见度（暗基准），太阳直射项承担主要照明。
- *    这样影子读作「光的缺席」而非「涂上去的黑块」。
- *    锚点：正午平地合成亮度 ≈1.3 进 ACES。 */
+/** 直射保留地形走向，日间天空散射为背光面提供冷色补光。夜间仍按太阳和天气衰减。 */
 export const TERRAIN_LIGHT_TUNING = {
-  /** 直射强度基准（乘 SunCycle.intensityScale）——主要照明来源 */
-  sunIntensity: 1.15,
-  /** 白昼环境色（冷灰蓝）与强度：暗基准，不是照明主力 */
-  ambientDay: 0x9aa8c4,
-  ambientDayIntensity: 0.32,
-  /** 夜晚环境色（深蓝）与强度 */
-  ambientNight: 0x2a3552,
-  ambientNightIntensity: 0.10,
+  sunIntensity: .94,
+  ambientDay: 0xc6d7e7,
+  ambientDayIntensity: .55,
+  ambientNight: 0x35425f,
+  ambientNightIntensity: .13,
 };
 
 /** 水体侧壁亮度基准（仅水墙路径用：× 0.32 = 深暗水面增益；非水墙增益恒 1.0，
@@ -114,9 +101,9 @@ export const SUN_DIR_MOD_MAX = 1.2;
 
 /** ★ 材质 LOD 发光带（与 LOD_RANGES 对齐：主带/次带/近距微带；放宽时同步外扩）。
  *  推导式复现旧值（[20,40,60] → 60/12、40/28、22/14，逐值一致）。 */
-const LOD_GLOW_MAIN = `${LOD_RANGES[2].toFixed(1)}, ${(LOD_RANGES[0] * 0.6).toFixed(1)}`;
-const LOD_GLOW_SUB = `${LOD_RANGES[1].toFixed(1)}, ${(LOD_RANGES[1] * 0.7).toFixed(1)}`;
-const LOD_GLOW_NEAR = `${(LOD_RANGES[0] * 1.1).toFixed(1)}, ${(LOD_RANGES[0] * 0.7).toFixed(1)}`;
+const LOD_GLOW_MAIN = `${(LOD_RANGES[0] * 0.6).toFixed(1)}, ${LOD_RANGES[2].toFixed(1)}`;
+const LOD_GLOW_SUB = `${(LOD_RANGES[1] * 0.7).toFixed(1)}, ${LOD_RANGES[1].toFixed(1)}`;
+const LOD_GLOW_NEAR = `${(LOD_RANGES[0] * 0.7).toFixed(1)}, ${(LOD_RANGES[0] * 1.1).toFixed(1)}`;
 
 /** 侧壁白天直射保底（2026-09-05）：墙光 = 所属列烘焙顶光，坡脚/坑谷列在
  *  台影+AO 带内 lm.r≈0.12~0.3，坡面侧壁系统性比断崖墙黑一块（断崖归高处
@@ -143,37 +130,10 @@ const registry = new Set<TerrainMaterial>();
  *    当前留 32 余量；如需更多，同步放大本常数与下方 GLSL 数组尺寸。 */
 export const MATERIAL_SLOTS = 32;
 
-/**
- * ★ 材质 fnId → GLSL 函数索引（数据驱动分发，替代原 tile id 硬编码分支）。
- * 加材质 = TileMaterials 注册 + 在此登记一行（GLSL 函数本体另写于 MATERIAL_GLSL）。
- * 索引数值无业务含义，稳定即可。
- */
-const MAT_FN_INDEX: Record<string, number> = {
-  dirt: 0, brick: 1, grass: 2, wood: 3, rock: 4, moss: 5,
-  water: 6, ice: 7, ash: 8, mud: 9, pit: 10, sand: 11, cement: 12, pebble: 13,
-};
-
-/** TileDef.visual.material.fnId → 材质函数索引（-1 = 无材质） */
-export function materialFnIndex(fnId: string | undefined): number {
-  return fnId ? (MAT_FN_INDEX[fnId] ?? -1) : -1;
-}
-
-/** 顶面（低频已烘 uMatLow）→ 只跑高频层；water/pebble 无低频拆分（全量函数） */
-const MATERIAL_HI_DISPATCH = Object.entries(MAT_FN_INDEX)
-  .map(([fnId, idx]) =>
-    idx === MAT_FN_INDEX.water || idx === MAT_FN_INDEX.pebble
-      ? `    if (fn == ${idx}) return mat_${fnId}(vec3(0.0), w, id);`
-      : `    if (fn == ${idx}) return mat_${fnId}_hi(fz, w, id);`)
-  .join('\n');
-
-/** 侧壁（vTex 坐标空间，低频未烘焙）→ 全量（低频 + 高频） */
-const MATERIAL_FULL_DISPATCH = Object.entries(MAT_FN_INDEX)
-  .map(([fnId, idx]) => `    if (fn == ${idx}) return mat_${fnId}(f, w, id);`)
-  .join('\n');
-/** Mobile walls retain original low-frequency material formulas. */
-const MATERIAL_LOW_DISPATCH = Object.entries(MAT_FN_INDEX)
-  .filter(([fn])=>fn!=='water'&&fn!=='pebble')
-  .map(([fn,idx])=>`    if (fn == ${idx}) return mat_${fn}_lo(f,w,id) + materialShadeHi(f.z,w,id);`)
+// 墙面不能复用顶面的低频色图，保留与 materialLow 对应的慢变化部分。
+const MATERIAL_LOW_DISPATCH = SURFACE_LAYERS.slice(0, SURFACE_LAYERS.indexOf('chips'))
+  .map((name, i) => name === 'water' || name === 'pebble' ? '' :
+    `    if (fn == ${i}) return mat_${name}_lo(f,w,id);`)
   .join('\n');
 
 /**
@@ -262,6 +222,8 @@ export const MATERIAL_GLSL = /* glsl */ `
     int matFn(int id){return int(tileTable(id,8).x);}
     float matLodEmissive(int id){return tileTable(id,8).y;}
     float matP(int id,int i){vec4 v=tileTable(id,4+i/4);return v[i-(i/4)*4];}
+    vec4 matStyle(int id){return tileTable(id,6);}
+    vec2 matDye(int id){return tileTable(id,7).xy;}
   #else
     uniform vec4 uMatBaseLCH[${MATERIAL_SLOTS}];
     uniform vec4 uMatJitter[${MATERIAL_SLOTS}];
@@ -277,6 +239,8 @@ export const MATERIAL_GLSL = /* glsl */ `
     int matFn(int id){return uMatFn[id];}
     float matLodEmissive(int id){return uMatLODEmissive[id];}
     float matP(int id,int i){return uMatParams[id*16+i];}
+    vec4 matStyle(int id){return vec4(matP(id,8),matP(id,9),matP(id,10),matP(id,11));}
+    vec2 matDye(int id){return vec2(matP(id,12),matP(id,13));}
   #endif
   uniform float uTime;   // 动画材质时钟（秒；updateTerrainLighting 每帧喂，静态材质不用）
 
@@ -296,19 +260,11 @@ export const MATERIAL_GLSL = /* glsl */ `
     return vnoise2(p) * 0.6 + vnoise2(p * 2.3) * 0.3 + vnoise2(p * 5.1) * 0.1;
   }
 
-  // Mobile detail is band-limited in world units, independent of framebuffer DPR.
-  float mobileGrain(vec2 w) {
-    vec2 p=w-floor(w/2048.0)*2048.0;
-    float footprint=max(fwidth(w.x),fwidth(w.y));
-    return (vnoise2(p*0.85)-0.5)*(1.0-smoothstep(0.35,1.1,footprint));
-  }
-  // Material parameters are accessed by matP above (one shared API).
+  ${TERRAIN_SURFACE_GLSL}
 
   // ==================== 解析线条抗锯齿 / 距离细节淡出（fwidth） ====================
   // aaStep/aaBand：线条/条纹的阈值带按像素足迹自动加宽——近处保持原锐度
   //   （minW 兜底）、远处随 fwidth 变软（minification 不再阶梯/闪噪）。
-  // detailVis：按像素足迹返回 1→0 的细节可见度；重噪声材质在远景早退
-  //   （"远处细节直接抛弃"，同时省掉后段 fbm/hash ALU）。
   float aaStep(float x, float edge, float minW) {
     float w = max(fwidth(x), minW);
     return smoothstep(edge - w, edge + w, x);
@@ -316,10 +272,6 @@ export const MATERIAL_GLSL = /* glsl */ `
   float aaBand(float x, float edge, float halfW, float minW) {
     float w = max(fwidth(x), minW);
     return 1.0 - smoothstep(halfW - w, halfW + w, abs(x - edge));
-  }
-  float detailVis(vec2 w, float near, float far) {
-    float foot = max(fwidth(w.x), fwidth(w.y));
-    return 1.0 - smoothstep(near, far, foot);
   }
   /** ★ 4×4 地块交界描边（顶面 / 墙面共用）：
    *   · fwidth AA：线宽随像素足迹变软（近处保持细黑线）；
@@ -347,82 +299,19 @@ export const MATERIAL_GLSL = /* glsl */ `
       -0.0041960865 * l - 0.7034186145 * m + 1.7076147009 * s);
   }
 
-  // 多尺度空间场：大尺度斑块(patch) / 中频渐变(mid) / 高频颗粒(grain)。
-  // ★ 大世界坐标先折回原点防 mediump/highp 精度损失。
-  const float SHADE_FIELD = 2048.0;
-  vec3 shadeField(vec2 w) {
-    w = w - floor(w / SHADE_FIELD) * SHADE_FIELD;
-    return vec3(
-      (fbm2(w * 0.04) - 0.5) * 2.0,
-      (fbm2(w * 0.18) - 0.5) * 2.0,
-      #ifdef MOBILE_MATERIAL_FILTERED
-       mobileGrain(w));
-      #else
-       h21(floor(w * 30.0)) - 0.5);
-      #endif
+  // 低频场与 CPU 烘焙保持同尺度，细节由可过滤的表面纹理独立提供。
+  vec2 shadeField(vec2 w) {
+    w = mod(w, 2048.);
+    return vec2(fbm2(w * .04), fbm2(w * .18)) * 2. - 1.;
   }
-
-  // ==================== 材质函数（返回 vec4(dL, dC, dH, reflect)） ====================
-  // f = (patch, mid, grain)；w = 世界坐标；id = tile id。
-  // xyz 匹配 LCH：(L=明暗, C=饱和度, H=色相)。
-  // w = 反光层乘数（1.0=无变化；0.85~1.15 范围，多尺度亮度层次）。
-
-  // 纯泥土地面：大尺度斑驳【低频·烘焙】+ 路辙扫痕/石子/颗粒【高频】
-  vec4 mat_dirt_lo(vec3 f, vec2 w, int id) {
+  vec4 mat_dirt_lo(vec2 f, vec2 w, int id) {
     float patchv = f.x * matP(id, 3) * 0.5;
     return vec4(patchv, f.y * 0.004, 0.0, patchv * 0.40);
   }
-  vec4 mat_dirt_hi(float fz, vec2 w, int id) {
-    // ★ 远景早退：路辙/石子细于像素后整体丢弃（省噪声 ALU，防闪噪）
-    float vis = detailVis(w, 0.10, 0.35);
-    if (vis <= 0.002) return vec4(0.0);
-    float grain = (h21(floor(w * 80.0)) - 0.5) * matP(id, 0) * 1.5;
-    // 路辙扫痕：沿 x 拉伸的条状明暗（各向异性噪声，车辙走向感）
-    float ruts = (vnoise2(vec2(w.x * 0.8, w.y * 14.0)) - 0.5) * matP(id, 2) * 0.9;
-    // 石子：0.5m 格内稀疏圆点——暗核 + 外圈微亮（立体感），不再是整格变暗
-    vec2 pc = floor(w * 2.0);
-    vec2 pf = fract(w * 2.0);
-    float pseed = h21(pc + vec2(17.7, 3.3));
-    vec2 ppos = vec2(0.25 + h21(pc + 1.1) * 0.5, 0.25 + h21(pc + 2.2) * 0.5);
-    float pd = length(pf - ppos);
-    float hasPeb = step(pseed, matP(id, 1));
-    float peb = hasPeb * smoothstep(0.18, 0.06, pd) * -0.08;
-    float pebRim = hasPeb * smoothstep(0.10, 0.20, pd) * smoothstep(0.32, 0.20, pd) * 0.03;
-    float dL = ruts + grain + peb + pebRim;
-    float reflect = ruts * 0.20 + grain * 0.10 + peb * 0.6;
-    return vec4(dL, 0.0, 0.0, reflect) * vis;
-  }
-  vec4 mat_dirt(vec3 f, vec2 w, int id) { return mat_dirt_lo(f, w, id) + mat_dirt_hi(f.z, w, id); }
-
-  // 砖石路面：错缝砌法/灰缝/抖动/破损【高频】+ 大尺度呼吸【低频·烘焙】
-  vec4 mat_brick_lo(vec3 f, vec2 w, int id) {
+  vec4 mat_brick_lo(vec2 f, vec2 w, int id) {
     return vec4(f.y * 0.015, f.y * 0.002, 0.0, f.y * 0.08);
   }
-  vec4 mat_brick_hi(float fz, vec2 w, int id) {
-    float bw = 0.72, bh = 0.30;
-    float row = floor(w.y / bh);
-    float roff = h21(vec2(row, 1.7)) * 0.5 + mod(row, 2.0) * 0.5;
-    float bx = w.x / bw + roff;
-    float col = floor(bx);
-    float lx = fract(bx), ly = fract(w.y / bh);
-    vec2 bc = vec2(col, row);
-    float jit = (h21(bc + vec2(13.1, 0.0)) - 0.5) * matP(id, 1) * 0.40;    // ±0.02
-    float variant = (h21(bc + vec2(29.3, 0.0)) - 0.5) * matP(id, 2) * 0.10; // ±0.05 连续（非硬切）
-    float broken = h21(bc + vec2(41.7, 0.0)) < matP(id, 3) ? -0.05 : 0.0;
-    float gw = matP(id, 0);
-    // ★ fwidth AA：灰缝宽度随像素足迹自适应（近处保持原锐度）
-    float groutX = aaStep(lx, 1.0 - gw * 0.8, gw * 0.2);
-    float groutY = aaStep(ly, 1.0 - gw * 0.8, gw * 0.2);
-    float grout = max(groutX, groutY) * -0.12;
-    float dL = jit + variant + broken + grout;
-    float dH = variant * 0.20;                 // 原 0.4 → 温和色相偏
-    float reflect = jit * 0.15 + grout * 0.12;
-    return vec4(dL, 0.0, dH, reflect);
-  }
-  vec4 mat_brick(vec3 f, vec2 w, int id) { return mat_brick_lo(f, w, id) + mat_brick_hi(f.z, w, id); }
-
-  // 草地：大斑/草丛/枯草【低频·烘焙】+ 草叶细颗【高频】
-  vec4 mat_grass_lo(vec3 f, vec2 w, int id) {
+  vec4 mat_grass_lo(vec2 f, vec2 w, int id) {
     float patchv = (vnoise2(w * 0.20) - 0.5) * 2.0 * matP(id, 0) * 0.28;      // 大斑软明暗
     float tuft  = (vnoise2(w * 0.55 + 13.0) - 0.5) * 2.0 * matP(id, 1) * 0.12; // 草丛起伏
     float dry   = vnoise2(w * 0.10 + 71.0);
@@ -432,167 +321,25 @@ export const MATERIAL_GLSL = /* glsl */ `
       patchv * 0.006 + dry * 0.008,             // 大斑/枯草微偏黄（温和）
       patchv * 0.12);
   }
-  vec4 mat_grass_hi(float fz, vec2 w, int id) {
-    float grain = (vnoise2(w * 2.2 + 29.0) - 0.5) * 2.0 * matP(id, 3) * 0.045;// 草叶细颗（极少）
-    return vec4(grain, 0.0, 0.0, grain * 0.05);
-  }
-  vec4 mat_grass(vec3 f, vec2 w, int id) { return mat_grass_lo(f, w, id) + mat_grass_hi(f.z, w, id); }
-
-  // 木板路面：板条/板缝/端缝/木纹/钉点【高频】+ 大尺度色呼吸【低频·烘焙】
-  vec4 mat_wood_lo(vec3 f, vec2 w, int id) {
+  vec4 mat_wood_lo(vec2 f, vec2 w, int id) {
     return vec4(0.0, f.y * 0.002, 0.0, 0.0);
   }
-  vec4 mat_wood_hi(float fz, vec2 w, int id) {
-    float pw = max(matP(id, 0), 0.15);
-    float row = floor(w.y / pw);
-    float jit = (h21(vec2(row, 7.7)) - 0.5) * matP(id, 2) * 0.5;           // ±0.03
-    float seamOff = h21(vec2(row, 3.3)) * matP(id, 1) * 8.0;
-    float ry = fract(w.y / pw);
-    float band = max(ry, 1.0 - ry);                        // 板两端 = 缝区
-    // ★ fwidth AA：板缝/端缝随像素足迹自适应
-    float seam = (1.0 - aaStep(band, 0.030, 0.010)) * -0.12;
-    float seamX = abs(fract(w.x * 0.5 + seamOff) - 0.5);
-    float endSeam = (1.0 - aaStep(seamX, 0.013, 0.007)) * -0.10;
-    float grain = (vnoise2(vec2(w.x * 1.8, w.y * 50.0)) - 0.5) * matP(id, 3) * 0.32;
-    float nail = 0.0;
-    vec2 c = floor(w / 1.2);
-    if (h21(c + vec2(88.3, 4.4)) < matP(id, 4)) {
-      vec2 l = fract(w / 1.2) - 0.5;
-      nail = (1.0 - aaStep(length(l), 0.0632, 0.006)) * -0.12; // ★ fwidth AA 钉点
-    }
-    float dL = seam + endSeam + jit + grain + nail;
-    float dH = (h21(vec2(row, 7.7)) - 0.5) * 0.012;
-    float reflect = grain * 0.10 + seam * 0.06 + endSeam * 0.06;
-    return vec4(dL, 0.0, dH, reflect);
-  }
-  vec4 mat_wood(vec3 f, vec2 w, int id) { return mat_wood_lo(f, w, id) + mat_wood_hi(f.z, w, id); }
-
-  // 岩石：大理石实底【低频·烘焙】+ 曲纹/裂纹/微凹凸【高频】
-  vec4 mat_rock_lo(vec3 f, vec2 w, int id) {
+  vec4 mat_rock_lo(vec2 f, vec2 w, int id) {
     // 大理石实底：低频暖色斑（石头基色起伏）
     float base = (fbm2(w * 0.35 + 3.0) - 0.5) * 0.16;
     return vec4(base, 0.0, 0.0, 0.0);
   }
-  vec4 mat_rock_hi(float fz, vec2 w, int id) {
-    // ★ 远景早退：曲纹/裂纹细于像素后整体丢弃（省 4×fbm2 大额 ALU，防闪噪）
-    float vis = detailVis(w, 0.30, 0.80);
-    if (vis <= 0.002) return vec4(0.0);
-    // 曲纹场：两层异频 FBM 叠加出弯曲线路
-    float v = fbm2(w * 1.4 + 7.0) + fbm2(w * 2.8 + 13.0) * 0.6 + fbm2(w * 5.6 + 21.0) * 0.35;
-    // 脊线（1 - |2v-1| → 越接近整数0/1 越亮），再收成细白纹；fwidth AA
-    float ridge = 1.0 - abs(v * 2.0 - 1.0);
-    // strata 控密度（脊线阈值），streak 控弯度（噪声扰动幅度）
-    float bend = (vnoise2(w * 1.1 + 41.0) - 0.5) * matP(id, 1) * 0.5;
-    float vein = aaStep(ridge + bend, 1.0 - matP(id, 0) * 0.25, max(0.01, matP(id, 0) * 0.25)) * 0.16;
-    // 轻裂纹（ridged 线状暗纹）；fwidth AA
-    float rn = fbm2(w * 1.3 + 27.0);
-    float crackLine = 1.0 - abs(rn * 2.0 - 1.0);
-    float crack = aaStep(crackLine, 1.0 - matP(id, 2) * 0.2, max(0.01, matP(id, 2) * 0.2)) * -0.06;
-    // 微凹凸
-    float bump = max(fz, 0.0) * matP(id, 3) * 0.5;
-    float dL = vein + crack + bump;
-    // 大理纹微偏冷（亮度纹路给一点冷白，底偏暖形成层次）
-    float dC = vein * 0.015;
-    float reflect = vein * 0.10 + bump * 0.08;
-    return vec4(dL, dC, 0.0, reflect) * vis;
-  }
-  vec4 mat_rock(vec3 f, vec2 w, int id) { return mat_rock_lo(f, w, id) + mat_rock_hi(f.z, w, id); }
-
-  // 苔藓：覆盖/绒毛/滴水/石底 —— 全项属低频/微小（整体烘进 matLow）
-  vec4 mat_moss_lo(vec3 f, vec2 w, int id) {
+  vec4 mat_moss_lo(vec2 f, vec2 w, int id) {
     float covIn = f.x * 0.5 + 0.5 + f.y * 0.10;
     float cover = smoothstep(matP(id, 0), matP(id, 0) + max(matP(id, 1), 0.02) + 0.15, covIn);
-    float fuzz = f.z * 0.03 * cover;
     float drip = (vnoise2(vec2(w.x * 1.5, w.y * 0.20)) - 0.5) * matP(id, 2) * 0.16;
-    float stone = (1.0 - cover) * f.z * matP(id, 3) * 0.05;
-    float dL = -cover * 0.06 + fuzz + drip + stone;
+    float dL = -cover * 0.06 + drip;
     float dC = cover * 0.025;
     float dH = cover * 0.010;                       // 苔区微偏绿（温和）
-    float reflect = cover * 0.12 + fuzz * 0.06 + drip * 0.08;
+    float reflect = cover * 0.12 + drip * 0.08;
     return vec4(dL, dC, dH, reflect);
   }
-  vec4 mat_moss_hi(float fz, vec2 w, int id) { return vec4(0.0); }
-  vec4 mat_moss(vec3 f, vec2 w, int id) { return mat_moss_lo(f, w, id); }
-
-  // 水面：双层流动波纹（uTime 驱动干涉）+ ridged 波峰亮线 + 浅水斑 + 闪粼
-  vec4 mat_water(vec3 f, vec2 w, int id) {
-    float t = uTime * 0.35;
-    float freq = 1.2 + matP(id, 1) * 2.0;
-    float n1 = vnoise2(w * freq + vec2(t * 0.7, t * 0.4));
-    float n2 = vnoise2(w * freq * 2.3 - vec2(t * 0.5, -t * 0.6));
-    float wave = (n1 * 0.65 + n2 * 0.35 - 0.5) * 2.0;             // -1..1
-    float dL = wave * matP(id, 0) * 0.10;
-    // 波峰细线（ridged 阈值 → 亮边）
-    float crest = smoothstep(0.82, 1.0, 1.0 - abs(wave) * 0.9);
-    // 浅水斑（大尺度静态，透底感）
-    float shallow = smoothstep(0.55, 0.90, fbm2(w * 0.25 + 5.0)) * matP(id, 3);
-    // 阳光闪粼：高频点随时间轮换
-    float glint = step(0.985, h21(floor(w * 6.0) + floor(t * 3.0))) * matP(id, 2);
-    float dC = shallow * -0.02 + crest * 0.01;
-    float reflect = wave * 0.18 + crest * 0.50 + shallow * 0.25 + glint * 0.8;
-    return vec4(dL + shallow * 0.05 + glint * 0.06, dC, 0.0, reflect);
-  }
-
-  // 水底鹅卵石河床（2026-09-07 v4）：贴合真实河床——
-  // 小而密、磨圆的扁椭圆卵石相互紧贴（叠瓦状），随机朝向打破格感；
-  // 石色 = 暖灰棕多矿复合（黑/白/土黄/黄褐/红棕，无蓝无青）；
-  // 石缝细砂、被水浸润的湿润光泽。无动画、静态、reflect 归一 → 舒适。
-  vec4 mat_pebble(vec3 f, vec2 w, int id) {
-    // ★ 远景早退：卵石细于像素后整体丢弃（省 3×3 邻格椭圆搜索的大额 ALU）
-    float vis = detailVis(w, 0.10, 0.35);
-    if (vis <= 0.002) return vec4(0.0);
-    // ★ 2026-12-01 重写（只改本函数，不新增材质索引）：
-    //   原来 8cm 满铺卵石 → 现在"大片淤泥 + 零星大石"的大河床。
-    //   淤泥两级低频（10m / 3.5m）垫底，远景不再是一片碎点。
-    float silt = (vnoise2(w * 0.10) - 0.5) * 0.10 + (vnoise2(w * 0.28 + 5.0) - 0.5) * 0.05;
-    float cs = 1.0 / max(matP(id, 0) * 9.0, 0.8);         // 卵石格尺度（米）（默认 ~1.2m，稀疏）
-    vec2 g = w / cs;
-    vec2 gid = floor(g);
-    vec2 lf = fract(g);
-    // 逐像素搜 3×3 邻格：找覆盖本像素的椭圆（旋转+缩放 → 单位圆判定）
-    float best = 1e9;
-    float seedh = 0.0;
-    vec2 bestGi = gid;
-    for (int i = -1; i <= 1; i++) {
-      for (int j = -1; j <= 1; j++) {
-        vec2 gi = gid + vec2(float(i), float(j));
-        vec2 c = gi + (vec2(h21(gi + vec2(13.1, 7.7)), h21(gi + vec2(29.3, 17.1))) - 0.5) * matP(id, 1);
-        float r1 = h21(gi + vec2(7.1, 3.3));
-        float a = 0.20 + r1 * 0.08;                              // 长半轴（格单位；稀疏大石）
-        float b = a * (0.58 + h21(gi + vec2(41.7, 7.7)) * 0.20); // 短半轴（扁圆 1.5~1.7:1）
-        float th = h21(gi + vec2(91.3, 5.5)) * 6.28318530718;    // 随机朝向
-        vec2 d = lf - (c - gid);
-        float cth = cos(th), sth = sin(th);
-        vec2 q = vec2(d.x * cth - d.y * sth, d.x * sth + d.y * cth);
-        float rr = (q.x / a) * (q.x / a) + (q.y / b) * (q.y / b);
-        if (rr < best) { best = rr; seedh = h21(gi + vec2(63.1, 13.7)); bestGi = gi; }
-      }
-    }
-    // ★ 只有 ~38% 的格放石头，其余留淤泥：满铺 → 零星
-    float hasStone = step(0.62, h21(bestGi + vec2(77.3, 21.1)));
-    float stone = (1.0 - smoothstep(0.82, 1.04, best)) * hasStone;   // 椭圆面掩码（软边）
-    float dome = max(0.0, 1.0 - sqrt(best) * 0.95);     // 石面微凸（湿润圆润感）
-    float sh = seedh;
-    float hueOff;
-    float toneMul;
-    if      (sh < 0.14) { hueOff = 0.00; toneMul = -0.9; }  // 深灰黑
-    else if (sh < 0.36) { hueOff = 0.02; toneMul =  0.2; }  // 土黄
-    else if (sh < 0.58) { hueOff = 0.05; toneMul =  0.5; }  // 黄褐
-    else if (sh < 0.76) { hueOff = 0.00; toneMul =  0.0; }  // 灰
-    else if (sh < 0.90) { hueOff = 0.03; toneMul =  0.9; }  // 红棕
-    else                { hueOff = 0.00; toneMul =  1.5; }  // 浅白石
-    float perTone = (seedh - 0.5) * matP(id, 2) * 2.0 + toneMul * matP(id, 2) * 0.5;
-    float chroma = (sh < 0.14 || sh >= 0.90) ? 0.006 : 0.020 + seedh * 0.032;
-    float grain = (h21(floor(w * 120.0)) - 0.5) * matP(id, 3) * 0.5;
-    float dL = stone * (dome * 0.09 + perTone) + (1.0 - stone) * (silt - 0.02) + grain;
-    float dC = stone * chroma;
-    float dH = hueOff;
-    float reflect = stone * (dome * 0.22 + perTone * 0.06);  // 湿润中心光泽（delta）
-    return vec4(dL, dC, dH, reflect) * vis;
-  }
-
-  // 冰面：冰层厚薄/霜斑/闪晶【低频·烘焙】+ 结晶裂纹【高频】
-  vec4 mat_ice_lo(vec3 f, vec2 w, int id) {
+  vec4 mat_ice_lo(vec2 f, vec2 w, int id) {
     float depthv = (vnoise2(w * 0.30) - 0.5) * matP(id, 3) * 0.20;
     float frost = smoothstep(0.65, 0.88, vnoise2(w * 0.35 + 37.0)) * matP(id, 2) * 0.06;
     float shimmer = smoothstep(0.72, 0.95, vnoise2(w * 0.9)) * matP(id, 1) * 0.05;
@@ -602,78 +349,24 @@ export const MATERIAL_GLSL = /* glsl */ `
       0.0,
       frost * 0.22 + depthv * 0.10 + shimmer * 0.14);
   }
-  vec4 mat_ice_hi(float fz, vec2 w, int id) {
-    // ★ 远景早退：裂纹细于像素后整体丢弃（省 fbm ALU，防闪噪）
-    float vis = detailVis(w, 0.25, 0.70);
-    if (vis <= 0.002) return vec4(0.0);
-    float rn = fbm2(w * 1.6);
-    float crackL = 1.0 - abs(rn * 2.0 - 1.0);
-    float crack = aaStep(crackL, 1.0 - matP(id, 0) * 0.125, max(0.008, matP(id, 0) * 0.125)) * -0.05;
-    return vec4(crack, 0.0, 0.0, crack * 0.30) * vis;
-  }
-  vec4 mat_ice(vec3 f, vec2 w, int id) { return mat_ice_lo(f, w, id) + mat_ice_hi(f.z, w, id); }
-
-  // 灰烬地：风积条纹/聚堆【低频·烘焙】+ 灰粒/余烬呼吸【高频】
-  vec4 mat_ash_lo(vec3 f, vec2 w, int id) {
+  vec4 mat_ash_lo(vec2 f, vec2 w, int id) {
     float drift = (vnoise2(vec2(w.x * 0.22, w.y * 0.9)) - 0.5) * matP(id, 3) * 0.35;
     float clump = (vnoise2(w * 0.50 + 17.0) - 0.5) * matP(id, 1) * 0.30;
     return vec4(drift + clump, 0.0, 0.0, clump * 0.12 + drift * 0.06);
   }
-  vec4 mat_ash_hi(float fz, vec2 w, int id) {
-    float grain = (h21(floor(w * 60.0)) - 0.5) * matP(id, 0) * 0.60;
-    float t = uTime * 0.6;
-    vec2 ec = floor(w * 2.0);
-    float ember = 0.0;
-    if (h21(ec + vec2(71.3, 13.7)) < matP(id, 2)) {
-      float pulse = 0.55 + 0.45 * sin(t * (2.0 + h21(ec) * 3.0) + h21(ec + 7.7) * 6.28318530718);
-      ember = pulse * 0.10;
-    }
-    float dL = grain + ember;
-    return vec4(dL, ember * 0.20, ember * 0.012, ember * 0.30 + grain * 0.04);
-  }
-  vec4 mat_ash(vec3 f, vec2 w, int id) { return mat_ash_lo(f, w, id) + mat_ash_hi(f.z, w, id); }
-
-  // 泥沼地：水洼/湿度【低频·烘焙】+ 干裂纹/泥粒【高频】
-  vec4 mat_mud_lo(vec3 f, vec2 w, int id) {
+  vec4 mat_mud_lo(vec2 f, vec2 w, int id) {
     float pn = vnoise2(w * 0.45 + 11.0);
     float puddle = smoothstep(1.0 - matP(id, 0), 1.05 - matP(id, 0) * 0.5, pn + 0.5);
     float wet = (vnoise2(w * 0.28) - 0.5) * matP(id, 2) * 0.10;
     return vec4(-puddle * 0.05 + wet, puddle * 0.010, 0.0, puddle * 0.25 + wet * 0.10);
   }
-  vec4 mat_mud_hi(float fz, vec2 w, int id) {
-    // ★ 远景早退：干裂纹/泥粒细于像素后整体丢弃（省 fbm ALU，防闪噪）
-    float vis = detailVis(w, 0.20, 0.55);
-    if (vis <= 0.002) return vec4(0.0);
-    float rn = fbm2(w * 1.1 + 53.0);
-    float crackBase = 1.0 - abs(rn * 2.0 - 1.0);
-    float crackL = aaStep(crackBase, 0.93, 0.05) * matP(id, 1) * -0.06; // fwidth AA
-    float grain = (h21(floor(w * 60.0)) - 0.5) * matP(id, 3) * 0.60;
-    return vec4(crackL + grain, 0.0, 0.0, grain * 0.04) * vis;
-  }
-  vec4 mat_mud(vec3 f, vec2 w, int id) { return mat_mud_lo(f, w, id) + mat_mud_hi(f.z, w, id); }
-
-  // 坑洞：径向渐深【低频·烘焙】+ 裂纹/警示红光/暗粒【高频】
-  vec4 mat_pit_lo(vec3 f, vec2 w, int id) {
+  vec4 mat_pit_lo(vec2 f, vec2 w, int id) {
     vec2 c = fract(w * 0.25) - 0.5;                   // 每 4m 一格的中心渐深
     float r = length(c) * 2.0;
     float depthv = (1.0 - smoothstep(0.0, 1.4, r)) * matP(id, 2) * -0.12;
     return vec4(depthv, 0.0, 0.0, depthv * 0.5);
   }
-  vec4 mat_pit_hi(float fz, vec2 w, int id) {
-    // ★ 远景早退：裂纹/红光/暗粒细于像素后整体丢弃（省 fbm ALU，防闪噪）
-    float vis = detailVis(w, 0.20, 0.55);
-    if (vis <= 0.002) return vec4(0.0);
-    float rn = fbm2(w * 0.9 + 91.0);
-    float crackBase = 1.0 - abs(rn * 2.0 - 1.0);
-    float crack = aaStep(crackBase, 0.915, 0.055) * matP(id, 0) * -0.10; // fwidth AA
-    float glow = crack * matP(id, 1) * 0.5;           // 裂纹微光（偏红）
-    float grain = (h21(floor(w * 80.0)) - 0.5) * matP(id, 3) * 1.2;
-    return vec4(crack + grain, glow * 0.05, glow * 0.02, glow * 0.8 + grain * 0.1) * vis;
-  }
-  vec4 mat_pit(vec3 f, vec2 w, int id) { return mat_pit_lo(f, w, id) + mat_pit_hi(f.z, w, id); }
-
-  // 沙土：三尺度低频（大波/中波/色呼吸/色相漂移）【低频·烘焙】+ 细粒【高频】
-  vec4 mat_sand_lo(vec3 f, vec2 w, int id) {
+  vec4 mat_sand_lo(vec2 f, vec2 w, int id) {
     float macro = (vnoise2(w * 0.18) - 0.5) * 2.0 * matP(id, 2) * 0.50;  // 大波（大范围明暗）
     float meso  = (vnoise2(w * 0.75) - 0.5) * 2.0 * matP(id, 1) * 0.46;  // 中波（团块起伏）
     // 色彩呼吸：shade = 明暗场（不含细粒，保持大团块色彩整体感）
@@ -685,14 +378,7 @@ export const MATERIAL_GLSL = /* glsl */ `
       shade * 0.016 * matP(id, 3) + hueDrift,           // 暗→偏冷灰 亮→偏黄暖 + 斑驳漂移
       (macro + meso) * 0.18);
   }
-  vec4 mat_sand_hi(float fz, vec2 w, int id) {
-    float grain = (h21(floor(w * 110.0)) - 0.5) * matP(id, 0) * 1.6;     // 细粒（像素磨砂）
-    return vec4(grain, 0.0, 0.0, grain * 0.18);
-  }
-  vec4 mat_sand(vec3 f, vec2 w, int id) { return mat_sand_lo(f, w, id) + mat_sand_hi(f.z, w, id); }
-
-  // 水泥：三尺度低频（大波/中波/色呼吸/色相漂移）【低频·烘焙】+ 细颗粒【高频】
-  vec4 mat_cement_lo(vec3 f, vec2 w, int id) {
+  vec4 mat_cement_lo(vec2 f, vec2 w, int id) {
     float macro = (vnoise2(w * 0.18) - 0.5) * 2.0 * matP(id, 2) * 0.25;  // 大波极弱
     float meso  = (vnoise2(w * 0.75) - 0.5) * 2.0 * matP(id, 1) * 0.35;  // 中波微起伏
     float shade = macro * 0.6 + meso * 0.4;
@@ -703,11 +389,6 @@ export const MATERIAL_GLSL = /* glsl */ `
       shade * 0.010 * matP(id, 3) + hueDrift,
       0.0);                                  // ★ 哑光：reflect 恒 1.0（delta 0）
   }
-  vec4 mat_cement_hi(float fz, vec2 w, int id) {
-    float grain = (h21(floor(w * 110.0)) - 0.5) * matP(id, 0) * 1.2;     // 细颗粒（少）
-    return vec4(grain, 0.0, 0.0, 0.0);
-  }
-  vec4 mat_cement(vec3 f, vec2 w, int id) { return mat_cement_lo(f, w, id) + mat_cement_hi(f.z, w, id); }
 
   // ==================== 条带装饰（《我画的第一个装饰性纹理》2026-09-05 定稿） ====================
   // 语义（用户定调）：规规矩矩的斑马线式标线——横平竖直 + 轻磨损。
@@ -863,52 +544,16 @@ export const MATERIAL_GLSL = /* glsl */ `
     return vec4(dd, 0.0);                                  // 颜色只走 sh.xyz，不碰亮度
   }
 
-  // ==================== 分发（数据驱动：tile→材质.fnId→GLSL 函数） ====================
-  // 返回 vec4(dL, dC, dH, dReflect)；dReflect = 反光层乘数 - 1；无材质 → 全零。
-  // 顶面（低频已烘 uMatLow）→ materialShadeHi：只跑高频层。
-  vec4 materialShadeHi(float fz, vec2 w, int id) {
+  vec4 wallLow(vec2 f, vec2 w, int id) {
     int fn = matFn(id);
-    #ifdef MOBILE_MATERIAL_FILTERED
-      float vis=detailVis(w,0.30,0.95);
-      // Preserve semantic patterns while omitting centimetre-scale hash grains.
-      if(fn==${MAT_FN_INDEX.brick})return mat_brick_hi(fz,w*0.45,id)*0.45*vis;
-      if(fn==${MAT_FN_INDEX.wood}){float g=(vnoise2(vec2(w.x*0.6,w.y*1.8))-0.5)*0.06;return vec4(g,0.0,0.0,g*0.06)*vis;}
-      if(fn==${MAT_FN_INDEX.water}){float wave=vnoise2(w*0.65+vec2(uTime*0.2,uTime*0.1))-0.5;return vec4(wave*0.10,0.0,0.0,wave*0.12)*vis;}
-      if(fn==${MAT_FN_INDEX.pebble}){float silt=(vnoise2(w*0.1)-0.5)*0.10+(vnoise2(w*0.28+5.0)-0.5)*0.05;return vec4(silt+fz*0.03,0.0,0.0,0.0);}
-      if(fn>=0)return vec4(fz*0.035,0.0,0.0,fz*0.035);
-    #else
-${MATERIAL_HI_DISPATCH}
-    #endif
-    return vec4(0.0);
-  }
-  // 侧壁（vTex 坐标空间，低频未烘焙）→ materialShadeFull：低频 + 高频。
-  vec4 materialShadeFull(vec3 f, vec2 w, int id) {
-    int fn = matFn(id);
-    #ifdef MOBILE_MATERIAL_FILTERED
 ${MATERIAL_LOW_DISPATCH}
-    return materialShadeHi(f.z,w,id);
-    #else
-${MATERIAL_FULL_DISPATCH}
-    return vec4(0.0);
-    #endif
+    return vec4(0.);
   }
-
-  // ==================== 收口（侧壁全量路径）：基色 + 偏移 + 反光层 → 线性 RGB ====================
-  // 每个像素拿到自己独立的 OKLab 偏移（非整体统一调色）+ 反光层乘数。
-  vec3 oklchShade(vec2 w, int id, vec3 field) {
-    vec4 sh = materialShadeFull(field, w, id);            // (dL, dC, dH, dReflect)
-    // ★ 逐地块轻微 HSL 色偏：粒度 = 4×4m 地块（每地块整体一个 hash 色偏，
-    //   地块内部连续纯色）。原 1m 粒度（floor(w)）会碎成小方块——2026-09-02
-    //   用户反馈"纹理上有方块"后归零；现按地块粒度恢复"每地块轻微变化"。
-    vec3 LCH = matBase(id).xyz + sh.xyz
-             + matJitter(id).xyz * ((h21(floor(w / 4.0)) - 0.5) * 2.0);
-    LCH.x = clamp(LCH.x, 0.0, 1.0);                        // L clamp（勿 mod）
-    LCH.y = clamp(LCH.y, 0.0, 0.4);                        // C clamp（感知上限）
-    LCH.z = fract(LCH.z);                                  // H 唯一可环绕
-    vec3 lab = vec3(LCH.x, LCH.y * cos(LCH.z * 6.28318530718),
-                           LCH.y * sin(LCH.z * 6.28318530718));
-    vec3 base = oklab2linear(lab);                         // → linear 光照管线
-    return base * (1.0 + sh.w);                           // × 反光层乘数（多尺度亮度层次）
+  vec4 oklchShade(vec2 w, int id, vec2 field) {
+    vec4 sh = wallLow(field, w, id);
+    if (matFn(id) >= 0) sh.x += dot(field, vec2(.047,.018));
+    sh.xyz += matBase(id).xyz + matJitter(id).xyz * (h21(floor(w/4.))*2.-1.);
+    return sh;
   }
 
   // ==================== OKLab ↔ LCH / 线性 ↔ OKLab（顶面低频+高频合成用） ====================
@@ -936,16 +581,15 @@ ${MATERIAL_FULL_DISPATCH}
       lch.y * sin(lch.z * 6.28318530718));
   }
 
-  // ==================== 伪 PBR：零额外噪声采样（从 shadeField 衍生） ====================
-  // 伪法线：grain 有限差分 → 微阴影/微高光（2次 h21，极轻量）
-  vec3 pseudoNormal(vec2 w) {
-    float eps = 0.066;  // ~2格（grain 频率30，格宽 0.033m）
-    float gC = h21(floor(w * 30.0));
-    float gR = h21(floor((w + vec2(eps, 0.0)) * 30.0));
-    float gU = h21(floor((w + vec2(0.0, eps)) * 30.0));
-    float dhdx = (gR - gC) / eps;
-    float dhdz = (gU - gC) / eps;
-    return normalize(vec3(-dhdx * 0.4, 1.0, -dhdz * 0.4));
+  float skyVisibility(float occlusion, float day) {
+    // 深阴影仍受天空及邻近地面补光，接触处保留遮蔽层次。
+    return mix(occlusion,1.,day*.34);
+  }
+
+  vec3 surfaceColor(vec4 low, SurfaceSample s) {
+    vec3 lch = low.xyz+s.lch;
+    lch.xy = clamp(lch.xy, vec2(0.), vec2(1.,.4));
+    return max(vec3(0.),oklab2linear(lchToOklab(lch))) * (1.+low.w);
   }
 `;
 
@@ -975,30 +619,20 @@ const FRAGMENT_MAIN = /* glsl */ `
           vec3 lm = texture2D(uLightmap, vUv).rgb;      // r=直射 / g=AO / b=伪AO
           int id = int(texture2D(uTileIds, vUv).r * 255.0 + 0.5);
 
-          // ★ 性能 Step 1：低频（材质色/斑块/逐地块 jitter）已由 CPU 烘进 uMatLow；
-          //   此处只跑高频层（线条/裂纹/颗粒/装饰），在 OKLab(LCH) 空间叠加收口。
-          vec3 lowLin = texture2D(uMatLow, vUv).rgb;    // sRGB 解码后的线性低频色
-          vec2 wf = vWorld - floor(vWorld / 2048.0) * 2048.0;
-          #ifdef MOBILE_MATERIAL_FILTERED
-          float fz=mobileGrain(vWorld);
-          #else
-          float fz = h21(floor(wf * 30.0)) - 0.5;       // grain 场（rock bump 等高频项用）
-          #endif
-          vec4 sh = materialShadeHi(fz, vWorld, id);    // (dL, dC, dH, dReflect)
+          vec3 lowLin = texture2D(uMatLow, vUv).rgb;
+          float distCam = length(cameraPosition - vWp);
+          SurfaceSample detail = terrainSurface(vWorld, id, distCam);
           vec3 baseLch = oklabToLch(linear2oklab(max(lowLin, vec3(0.0))));
-          sh += stripeDeco(baseLch, vWorld, id);        // ★ 条带装饰（slot15 门控）
-          sh += hazardDeco(baseLch, vWorld, id);        // ★ 警示贴画（slot14 门控）
-          vec3 LCH = baseLch + sh.xyz;
-          LCH.x = clamp(LCH.x, 0.0, 1.0);
-          LCH.y = clamp(LCH.y, 0.0, 0.4);
-          LCH.z = fract(LCH.z);
-          vec3 base = oklab2linear(lchToOklab(LCH)) * (1.0 + sh.w);
+          vec4 low = vec4(baseLch, 0.0);
+          low += stripeDeco(baseLch, vWorld, id);
+          low += hazardDeco(baseLch, vWorld, id);
+          vec3 base = surfaceColor(low, detail);
 
           // ★ 4×4 地块边界描边（黑色分界线）：块内 UV 距边 → 向近黑混合
           //   （2026-08-29 二调：band 0.035 = 每块边缘 14cm（相邻合拢 ~28cm 细缝），
           //     强度 0.85 ≈ 全黑；用户要求"更细更黑"）
           //   ★ 2026-12-01：AA + 远景淡出统一进 tileEdgeMask（远处不再退化成闪点）
-          base = mix(base, vec3(0.02), tileEdgeMask(vUv * 15.0) * matSurface(id).w);
+          base *= 1.0 - (tileEdgeMask(vUv * 15.0) * matSurface(id).w);
 
           // 伪 AO：大尺度斑块暗谷（低频 patch 场已烘进 lightmap B；0.4~1.0）
           float ao = lm.b * 0.6 + 0.4;
@@ -1020,33 +654,18 @@ const FRAGMENT_MAIN = /* glsl */ `
           vec3 Nw = normalize(cross(dFdx(vWp), dFdy(vWp)));
           float dirMod = clamp(max(dot(Nw, L), 0.12) / max(L.y, 0.12),
             ${SUN_DIR_MOD_MIN.toFixed(2)}, ${SUN_DIR_MOD_MAX.toFixed(2)});
-          float distCam = length(cameraPosition - vec3(vWorld.x, 0.0, vWorld.y));
-          float lodW = smoothstep(${SUN_DIR_LOD_FAR.toFixed(1)}, ${SUN_DIR_LOD_NEAR.toFixed(1)}, distCam);
-          d *= mix(1.0, dirMod, lodW);
+          float lodW = 1.0-smoothstep(${SUN_DIR_LOD_NEAR.toFixed(1)}, ${SUN_DIR_LOD_FAR.toFixed(1)}, distCam);
+          vec3 N = surfaceNormal(Nw, detail.slope, true);
+          d *= mix(1.0, dirMod, lodW) * clamp(1.0+.72*dot(N-Nw,L),.71,1.26);
+          if (vPw > .001) alb *= patchDecor(vWorld, vPw, detail.lch.x);
+          vec3 lit = base * alb * (uAmbientColor * skyVisibility(lm.g * ao, uSunDay) + uSunColor * d);
 
-          // ★ 补丁装饰性纹理（PatchDecor §补丁属性）：坑洞/裂痕内部"坑坑洼洼"
-          //   —— 碎粒/塌陷斑随补丁权重渐变。★ 必须在 lit 乘积之前乘 alb
-          //   （2026-09-05 修：原先放在 lit 之后，亮度乘数被吞 → 顶面坑底噪点
-          //   不可见，只有乘序正确的侧壁路径生效）；法线扰动存 tilt 待 N 初始化。
-          vec3 decorTilt = vec3(0.0);
-          if (vPw > 0.001) {
-            vec3 dec = patchDecor(vWorld, vPw);
-            alb *= dec.x;
-            decorTilt = vec3(dec.y, 0.0, dec.z);
-          }
-
-          vec3 lit = base * alb * (uAmbientColor * lm.g * ao + uSunColor * d);
-
-          // ---- 表面属性（伪 PBR：法线扰动 + 粗糙度调制） ----
-          #ifdef MOBILE_MATERIAL_FILTERED
-          vec3 N=Nw; // no hash-based micro-normal sparkle on mobile
-          #else
-          vec3 N = pseudoNormal(vWorld);                   // 微阴影/微高光
-          #endif
-          if (vPw > 0.001) N = normalize(N + decorTilt);   // 补丁伪法线扰动
-          float rough = matBase(id).w + fz * 0.15;  // 材质基础 + grain 调制
-          vec3 V = normalize(cameraPosition - vec3(vWorld.x, 0.0, vWorld.y));
+          float rough = mix(matBase(id).w, .14, detail.wet);
+          vec3 V = normalize(cameraPosition - vWp);
           float spec = matSurface(id).x;
+          // 湿泥与冰面的反光随水洼与霜边遮罩变化。
+          if (matFn(id)==${materialFnIndex('mud')} || matFn(id)==${materialFnIndex('ice')})
+            spec *= mix(.24,1.,detail.wet);
           if (spec > 0.001) {
             vec3 H = normalize(L + V);
             float power = mix(48.0, 8.0, rough);          // 粗糙→模糊高光，光滑→锐利
@@ -1058,11 +677,7 @@ const FRAGMENT_MAIN = /* glsl */ `
           }
           float emis = matSurface(id).z;
           if (emis > 0.001) {
-            #ifdef MOBILE_MATERIAL_FILTERED
-            lit += matEmissive(id).rgb * emis * (0.95 + 0.03 * vnoise2(vWorld*0.4));
-            #else
-            lit += matEmissive(id).rgb * emis * (0.92 + 0.08 * h21(vUv * 512.0));
-            #endif
+            lit += matEmissive(id).rgb * emis * (.33 + 2.1*detail.heat);
           }
           // ---- LOD 高台发光（实时渲染层，增强版）----
           //   目标：相机调整（俯瞰/平移/转身）时能明显看到各地块的发光层次变化。
@@ -1072,30 +687,30 @@ const FRAGMENT_MAIN = /* glsl */ `
           //     sunLayer 太阳方位分层（转向太阳侧明显亮起 → 相机转动可见差异）
           float lodE = matLodEmissive(id);
           if (lodE > 0.001) {
-            float dist  = length(cameraPosition - vec3(vWorld.x, 0.0, vWorld.y));
+            float dist = distCam;
             vec2 toCam  = cameraPosition.xz - vWorld;
             float toCamL = max(length(toCam), 1e-4);
 
             // ① 距离带状呼吸：多环带锯齿 → 俯瞰时邻近区域出现明暗环带，移动明显
             //   （与 LOD_RANGES 对齐：主带 = lod2 外沿 → 0.6×lod0，放宽时同步外扩）
-            float ring1 = smoothstep(${LOD_GLOW_MAIN}, dist);       // 主发光带（远→近亮起）
-            float ring2 = smoothstep(${LOD_GLOW_SUB}, dist) * 0.6;  // 次带叠加
-            float ring3 = smoothstep(${LOD_GLOW_NEAR}, dist) * 0.4; // 近距微带
+            float ring1 = (1.0-smoothstep(${LOD_GLOW_MAIN}, dist));       // 主发光带（远→近亮起）
+            float ring2 = (1.0-smoothstep(${LOD_GLOW_SUB}, dist)) * 0.6;  // 次带叠加
+            float ring3 = (1.0-smoothstep(${LOD_GLOW_NEAR}, dist)) * 0.4; // 近距微带
             float distBand = clamp(ring1 + ring2 + ring3, 0.0, 1.6);
 
             // ② 掠射增强：降得越多（越俯视）掠射角越大越亮，侧看/俯瞰平台明显
             float zoneX = length(toCam);
-            float glance = 0.45 + 0.55 * clamp(zoneX / max(dist, 0.001), 0.0, 1.0);
+            float glance = 0.72 + 0.28 * clamp(zoneX / max(dist, 0.001), 0.0, 1.0);
 
             // ③ 太阳方位分层（增强）：朝向太阳侧 + 随昼夜加强；转动相机亮面扫过
-            float sunLayer = 0.5 + 0.9 * dot(toCam / toCamL, uSunSide) * uSunDay;
+            float sunLayer = 0.62 + 0.28 * dot(toCam / toCamL, uSunSide) * uSunDay;
             sunLayer = clamp(sunLayer, 0.0, 1.0);
 
             // ④ 静态空间抖动（地块 id 级）：让相邻平台发光强度不一致，差异可见
-            float idJit = 0.75 + 0.5 * h21(floor(vWorld * 0.25));
+            float idJit = 0.94 + 0.12 * h21(floor(vWorld * 0.25));
 
             // 亮度增强主要反射层：基色 × 强乘数（原 max≈0.025 → 现可达 ~1.0+）
-            lit += base * lodE * 18.0 * distBand * glance * sunLayer * idJit;
+            lit += base * lodE * mix(8.0,4.2,uSunDay) * distBand * glance * sunLayer * idJit;
           }
 
           if (uWinter.y > .001) {
@@ -1127,20 +742,19 @@ const CAVE_ROOF_FRAG = /* glsl */ `
   #include <fog_pars_fragment>
   void main() {
     vec3 Nw=normalize(cross(dFdx(vWp),dFdy(vWp)));
-    vec2 hor=normalize(Nw.xz+vec2(1e-4));
-    vec2 along=vec2(-hor.y,hor.x);
-    // Normal-based projection: true vertical cross section uses world height,
-    // horizontal roof and ceiling use world xz. No clamped/out-of-range floor UVs.
-    vec2 p=abs(Nw.y)>.65?vWp.xz:vec2(dot(vWp.xz,along),vWp.y);
-    vec3 field=shadeField(p);
-    vec3 base=oklchShade(p,23,field); // TILE_CAVE_PLATFORM; same rock as cave cliffs
+    // 竖直截面按法线主轴选取 zy 或 xy，避免斜面法线变化导致整块纹理跳动。
+    vec2 p=abs(Nw.y)>.65?vWp.xz:vec2(abs(Nw.x)>abs(Nw.z)?vWp.z:vWp.x,vWp.y);
+    vec2 field=shadeField(p);
+    SurfaceSample detail=terrainSurface(p,23,length(cameraPosition-vWp));
+    vec3 base=surfaceColor(oklchShade(p,23,field), detail);
+    vec3 N=surfaceNormal(Nw,detail.slope,abs(Nw.y)>.65);
     float ao=.66+.34*smoothstep(-.30,.30,field.x);
     float top=smoothstep(.25,.85,Nw.y), bottom=smoothstep(.25,.85,-Nw.y);
-    float dir=clamp(dot(Nw,normalize(uSunDir)),0.,1.);
+    float dir=clamp(dot(N,normalize(uSunDir)),0.,1.);
     // Roof tops receive sky, sheer rock/cut walls get lateral light,
     // ceilings get dim indirect daylight; no sunlight through the ceiling.
     float direct=mix(.32+.22*dir,.72+.18*dir,top)*(1.-.88*bottom);
-    vec3 lit=base*vColor*(uAmbientColor*ao+uSunColor*direct);
+    vec3 lit=base*vColor*(uAmbientColor*skyVisibility(ao,uSunDay)+uSunColor*direct);
     if(uWinter.y>.001){
       float cover=top*.65*uWinter.y;
       lit=mix(lit,vec3(.33,.53,.75)*(.17+.83*uSunDay),cover);
@@ -1166,9 +780,10 @@ export class TerrainMaterial extends THREE.ShaderMaterial {
       : '';
     const table=materialBindings(cfg);
     super({
-      defines:{...(table.texture?{TERRAIN_TABLE_TEXTURE:1}:{}),...(TERRAIN_RAW_POSITIONS?{TERRAIN_RAW_POSITION:1}:{}),...(MOBILE_RUNTIME?{MOBILE_MATERIAL_FILTERED:1}:{})},
+      defines:{...(table.texture?{TERRAIN_TABLE_TEXTURE:1}:{}),...(TERRAIN_RAW_POSITIONS?{TERRAIN_RAW_POSITION:1}:{})},
       uniforms: Object.assign(THREE.UniformsUtils.clone(THREE.UniformsLib.fog), {
         uWinter:winter,
+        uSurfaces: terrainSurfaceUniform(),
         uAlbedo: { value: albedo },
         uLightmap: { value: lightmap },
         uMatLow: { value: matLow },
@@ -1178,8 +793,8 @@ export class TerrainMaterial extends THREE.ShaderMaterial {
         uSunSide: { value: new THREE.Vector2(-0.342, 0.940).normalize() },
         uSunDay: { value: 1 },
         uTime: { value: 0 },
-        uAmbientColor: { value: new THREE.Color(0x9aa8c4).multiplyScalar(TERRAIN_LIGHT_TUNING.ambientDayIntensity) },
-        uSunColor: { value: new THREE.Color(0xfff3e0).multiplyScalar(TERRAIN_LIGHT_TUNING.sunIntensity) },
+        uAmbientColor: { value: new THREE.Color(TERRAIN_LIGHT_TUNING.ambientDay).multiplyScalar(TERRAIN_LIGHT_TUNING.ambientDayIntensity) },
+        uSunColor: { value: new THREE.Color(0xfff7ec).multiplyScalar(TERRAIN_LIGHT_TUNING.sunIntensity) },
       }),
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -1338,13 +953,8 @@ const WALL_FRAG = /* glsl */ `
     int id = int(texture2D(uTileIds, vUv).r * 255.0 + 0.5);
     bool isWaterWall = (id == 4);   // ★ 水体侧壁（id 4 = water）独立路径
 
-    // ★ 法线由屏幕空间导数重建（几何无 normal 属性）；墙面坐标 (沿墙距, 高度) 由此现算：
-    //   不能直接用世界 xz 当纹理坐标——竖直面上 xz 内积恒定 → 纹理压成竖条纹
-    //   （2026-09-01 用户反馈）。导数法线是每面恒定的世界方向，与旧顶点版一致。
     vec3 Nw = normalize(cross(dFdx(vWpos), dFdy(vWpos)));
-    vec2 hor = normalize(vec2(Nw.x, Nw.z) + 1e-4);
-    vec2 along = vec2(-hor.y, hor.x);   // 沿墙水平方向（与法线水平投影正交）
-    vec2 vTex = vec2(dot(vWpos.xz, along), vWpos.y);
+    vec2 vTex = vec2(abs(Nw.x)>abs(Nw.z)?vWpos.z:vWpos.x,vWpos.y);
 
     // ★ 光照/装饰采样点（2026-09-02 修正"侧壁与顶部颜色不一致"）：
     //   墙面是竖直面，vUvC（xz 投影）塌缩到墙脚线一个点——烘焙光图里墙脚是
@@ -1355,20 +965,16 @@ const WALL_FRAG = /* glsl */ `
     // ★ 补丁 = 乘性焦土染色（与顶面同款：albedo × vColor，保留墙面纹理细节）
     vec3 alb = texture2D(uAlbedo, isWaterWall ? vUvC : vUv).rgb * vColor;
     vec3 lm = texture2D(uLightmap, isWaterWall ? vUvC : vUv).rgb;
-    vec3 field = shadeField(vTex);
-    vec3 base = oklchShade(vTex, id, field);            // ★ 侧壁：低频未烘焙，走全量路径
-
-    // ★ 补丁装饰性纹理（PatchDecor）：坑壁碎屑坑洼（亮度乘数；墙面无镜面/
-    //   菲涅尔项，伪法线扰动无落点——且 dirMod 用宏观法线保持朝阳/背阳方向
-    //   感，不做微扰）。w = vTex（墙面 (沿墙距, 高)，见 PatchDecor 注释）。
-    //   墙增益 WALL_DECOR_GAIN=0.5（2026-09-05 用户：侧壁削弱，坑底满强度）。
-    if (vPw > 0.001) {
-      alb *= mix(1.0, patchDecor(vTex, vPw).x, ${WALL_DECOR_GAIN});
-    }
+    vec2 field = shadeField(vTex);
+    float distCam = length(cameraPosition - vWpos);
+    SurfaceSample detail = terrainSurface(vTex, id, distCam);
+    vec3 base = surfaceColor(oklchShade(vTex, id, field), detail);
+    vec3 N = surfaceNormal(Nw,detail.slope,false);
+    if (vPw > .001) alb *= mix(1.,patchDecor(vTex,vPw,detail.lch.x),${WALL_DECOR_GAIN});
 
     // ★ 4×4 地块边界描边（与顶面同款：分界线在墙面上延展）
     //   ★ 2026-12-01：同上走 tileEdgeMask（AA + 远景淡出，远处不闪点）
-    base = mix(base, vec3(0.02), tileEdgeMask((isWaterWall ? vUvC : vUv) * 15.0) * matSurface(id).w);
+    base *= 1.0 - (tileEdgeMask((isWaterWall ? vUvC : vUv) * 15.0) * matSurface(id).w);
 
     // 伪 AO：大尺度斑块暗谷（patch 负值 = 谷地 = 变暗；0.4~1.0）
     float ao = smoothstep(-0.3, 0.3, field.x) * 0.6 + 0.4;
@@ -1392,15 +998,14 @@ const WALL_FRAG = /* glsl */ `
       vec3 Lw = normalize(uSunDir);
       float dirMod = clamp(max(dot(Nw, Lw), 0.12) / max(Lw.y, 0.12),
         ${SUN_DIR_MOD_MIN.toFixed(2)}, ${SUN_DIR_MOD_MAX.toFixed(2)});
-      float lodW = smoothstep(${SUN_DIR_LOD_FAR.toFixed(1)}, ${SUN_DIR_LOD_NEAR.toFixed(1)},
-        length(cameraPosition - vWpos));
-      d *= mix(1.0, dirMod, isWaterWall ? 0.0 : lodW);
+      float lodW = 1.0-smoothstep(${SUN_DIR_LOD_NEAR.toFixed(1)}, ${SUN_DIR_LOD_FAR.toFixed(1)},distCam);
+      d *= mix(1.0, dirMod, isWaterWall ? 0.0 : lodW) * clamp(1.+.67*dot(N-Nw,Lw),.74,1.25);
     }
 
     // ★ 增益：非水墙 1.0（光照已与顶面同源，不再需要补偿墙脚塌缩）；
     //   水体侧壁压到 32%（无增亮，纯烘焙明暗；专调深暗水面）
     float wallGain = isWaterWall ? ${WALL_BRIGHTNESS.toFixed(2)} * 0.32 : 1.0;
-    vec3 lit = base * alb * (uAmbientColor * lm.g * ao + uSunColor * d) * wallGain;
+    vec3 lit = base * alb * (uAmbientColor * skyVisibility(lm.g * ao, uSunDay) + uSunColor * d) * wallGain;
 
     // ★ 侧壁自发光保底（LOD 发光思路）：竖直面法线不受上方光照（N·L≈0），
     //   光照公式对墙天然偏暗 → 材质本色直接发光，不受 AO/直射遮挡影响
@@ -1428,21 +1033,22 @@ export class WallMaterial extends THREE.ShaderMaterial {
   ) {
     const table=materialBindings(cfg);
     const u = Object.assign(THREE.UniformsUtils.clone(THREE.UniformsLib.fog), {
-    uWinter:winter,
+      uWinter:winter,
+      uSurfaces: terrainSurfaceUniform(),
       uAlbedo: { value: albedo },
       uLightmap: { value: lightmap },
       // 以下全部来自 / 与 TerrainMaterial 同源（cfg 与顶面每 chunk 同一份）
       uTileIds: { value: cfg?.tileIds ?? new THREE.DataTexture(new Uint8Array(225), 15, 15) },
       ...table.uniforms,
-      uAmbientColor: { value: new THREE.Color(0x9aa8c4).multiplyScalar(TERRAIN_LIGHT_TUNING.ambientDayIntensity) },
-      uSunColor: { value: new THREE.Color(0xfff3e0).multiplyScalar(TERRAIN_LIGHT_TUNING.sunIntensity) },
+      uAmbientColor: { value: new THREE.Color(TERRAIN_LIGHT_TUNING.ambientDay).multiplyScalar(TERRAIN_LIGHT_TUNING.ambientDayIntensity) },
+      uSunColor: { value: new THREE.Color(0xfff7ec).multiplyScalar(TERRAIN_LIGHT_TUNING.sunIntensity) },
       uSunDay: { value: 1 },
       uWallEmissive: { value: 0 },
       uSunDir: { value: new THREE.Vector3(-0.342, 1.0, 0.940).normalize() },
       uTime: { value: 0 },
     });
     super({
-      defines:{...(table.texture?{TERRAIN_TABLE_TEXTURE:1}:{}),...(TERRAIN_RAW_POSITIONS?{TERRAIN_RAW_POSITION:1}:{}),...(MOBILE_RUNTIME?{MOBILE_MATERIAL_FILTERED:1}:{})},
+      defines:{...(table.texture?{TERRAIN_TABLE_TEXTURE:1}:{}),...(TERRAIN_RAW_POSITIONS?{TERRAIN_RAW_POSITION:1}:{})},
       uniforms: u,
       vertexShader: WALL_VERT(useVertexColor),
       fragmentShader: MATERIAL_GLSL + PATCH_DECOR_GLSL + WALL_FRAG,

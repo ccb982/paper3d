@@ -6,7 +6,7 @@
 //     · 一级 base（底色）——材质的"素色"：
 //         粗块直接把底色当纹理用（顶点色，可叠组调色 + 逐 4m 抖动）；
 //         细化块也以它作基底。
-//     · 二级 detail（细节）——fnId 图案函数 + 参数 + 表面属性：
+//     · 二级 detail（细节）——fnId 纹理层 + 参数 + 表面属性：
 //         仅细化块绘制，在底色之上"接着画"（砖缝/木纹/草簇/裂纹…）。
 //   TileDef.visual.material = { fnId, params }   ← 地块自挂材质（选一级 + 二级）
 //   TileDef.visual.baseHsl ?= 地块级底色覆盖      ← 变体皮用（缺省继承材质一级底色）
@@ -21,8 +21,7 @@
 //   装饰纹理（decor/TileDecalBase）= 这块地上"长了什么"（裂隙/石子/污渍）
 //   装饰层独立叠加在材质之上，不参与材质定义。
 //
-// 本文件 = 材质注册表 + 参数模板（声明式）。GLSL 函数本体在阶段二
-// （TerrainMaterial 分发改造）实现；同 fnId 不同 params = 变体。
+// 参数合并后由 TerrainSurfaceCatalog 映射到同一组纹理层和明度、色相、坡度强度。
 // ============================================================
 
 import type { Hsl } from "./TerrainPalette";
@@ -123,7 +122,7 @@ export function resolveTileLook(td: TileLookSource): ResolvedTileLook {
 /** 纯泥土地面：细颗粒 + 圆形石子（暗核亮边）+ 路辙扫痕；高粗糙无高光 */
 registerTileMaterial({
   fnId: 'dirt', label: '纯泥土地面',
-  base: { h: 0.0881, s: 0.343, l: 0.400 }, // 明日方舟 1-7 地面 rgb(137,104,67)
+  base: { h: 0.09, s: 0.177, l: 0.531 }, // 风干黄土
   detail: {
     params: {
       grain: 0.035,         // 高频颗粒幅度
@@ -139,7 +138,7 @@ registerTileMaterial({
 /** 砖石路面：真实错缝砌法（0.72×0.30m 砖 + 半砖偏移）+ 灰缝 + 每砖抖动 + 破损变体 */
 registerTileMaterial({
   fnId: 'brick', label: '砖石路面',
-  base: { h: 0.08, s: 0.18, l: 0.42 },
+  base: { h: 0.069, s: 0.133, l: 0.546 }, // 浅陶灰
   detail: {
     params: {
       groutWidth: 0.06,     // 灰缝线宽（砖宽的占比）
@@ -155,7 +154,7 @@ registerTileMaterial({
 /** 草地路面：低饱和绿底 + 成片斑驳 + 枯草斑（色相偏黄）+ 草簇 */
 registerTileMaterial({
   fnId: 'grass', label: '草地路面',
-  base: { h: 0.3, s: 0.32, l: 0.38 },
+  base: { h: 0.223, s: 0.181, l: 0.51 }, // 鼠尾草绿
   detail: {
     params: {
       patch: 0.28,          // 大尺度明暗斑块
@@ -171,7 +170,7 @@ registerTileMaterial({
 /** 木板路面：横板条 + 板缝 + 端缝错位 + 方向性木纹 + 钉点 */
 registerTileMaterial({
   fnId: 'wood', label: '木板路面',
-  base: { h: 0.07, s: 0.35, l: 0.38 },
+  base: { h: 0.086, s: 0.216, l: 0.539 }, // 浅榉木
   detail: {
     params: {
       plankWidth: 0.55,     // 板宽（米）
@@ -188,7 +187,7 @@ registerTileMaterial({
 /** 岩石平台底座：水平分层岩理 + 拉丝 + ridged 线状裂纹 */
 registerTileMaterial({
   fnId: 'rock', label: '岩石材质',
-  base: { h: 0.0774, s: 0.356, l: 0.537 }, // 明日方舟 1-7 高台 rgb(179,134,95)
+  base: { h: 0.087, s: 0.13, l: 0.586 }, // 暖灰岩
   detail: {
     params: {
       strata: 0.18,         // 分层岩理（带状）
@@ -204,7 +203,7 @@ registerTileMaterial({
 /** 苔藓平台：多尺度苔斑覆盖 + 绒毛边缘 + 滴水痕 + 石底颗粒 */
 registerTileMaterial({
   fnId: 'moss', label: '苔藓材质',
-  base: { h: 0.3, s: 0.35, l: 0.4 },
+  base: { h: 0.211, s: 0.163, l: 0.462 }, // 灰橄榄绿
   detail: {
     params: {
       mossCover: 0.6,       // 苔藓覆盖率
@@ -213,14 +212,14 @@ registerTileMaterial({
       stone: 0.6,           // 石底露出比例
     },
     surface: { roughness: 0.75 },
-    lodEmissive: 0.05,
+    lodEmissive: 0.009,
   },
 });
 
 /** 水面：双层流动波纹（动画）+ 波峰亮线 + 浅水斑 + 阳光闪粼 */
 registerTileMaterial({
   fnId: 'water', label: '水面',
-  base: { h: 0.55, s: 0.40, l: 0.45 }, // 水体模块启用后生效（当前水地块用 pebble 河床）
+  base: { h: 0.527, s: 0.263, l: 0.556 }, // 浅水样片
   detail: {
     params: {
       wave: 0.50,           // 波纹明暗幅度
@@ -237,7 +236,7 @@ registerTileMaterial({
  *  随机朝向；暖灰棕多矿石色（无蓝无青）；湿润光泽。无动画静态。 */
 registerTileMaterial({
   fnId: 'pebble', label: '鹅卵石河床',
-  base: { h: 0.12, s: 0.06, l: 0.42 }, // 河床基调（中性灰褐沙砾；多彩卵石色由细节函数逐石调制）
+  base: { h: 0.108, s: 0.065, l: 0.50 }, // 河床砂砾
   detail: {
     params: {
       radius: 0.09,         // 卵石尺度（*140 → 格米数；越大石头越大；默认 ~8cm）
@@ -253,7 +252,7 @@ registerTileMaterial({
 /** 冰面：ridged 结晶裂纹 + 冰层厚薄 + 霜白斑 + 高频闪晶；低粗糙高镜面菲涅尔 */
 registerTileMaterial({
   fnId: 'ice', label: '冰面',
-  base: { h: 0.55, s: 0.3, l: 0.72 },
+  base: { h: 0.552, s: 0.226, l: 0.668 }, // 雾蓝冰
   detail: {
     params: {
       crack: 0.45,          // 结晶裂纹密度
@@ -261,7 +260,7 @@ registerTileMaterial({
       frost: 0.35,          // 霜白斑
       depth: 0.30,          // 冰层厚薄渐变
     },
-    surface: { roughness: 0.18, specular: 0.45, fresnel: 0.55 },
+    surface: { roughness: 0.24, specular: 0.31, fresnel: 0.43 },
     lodEmissive: 0.02,
   },
 });
@@ -269,7 +268,7 @@ registerTileMaterial({
 /** 灰烬地：风积条纹 + 聚堆斑块 + 高频灰粒 + 余烬点（动画呼吸闪烁 + 整面余温辉光） */
 registerTileMaterial({
   fnId: 'ash', label: '灰烬地',
-  base: { h: 0.05, s: 0.06, l: 0.40 },
+  base: { h: 0.075, s: 0.055, l: 0.469 }, // 积灰
   detail: {
     params: {
       grain: 0.05,          // 高频灰粒
@@ -277,18 +276,15 @@ registerTileMaterial({
       embers: 0.06,         // 余烬点密度
       drift: 0.12,          // 风积条纹
     },
-    surface: {
-      roughness: 0.92,
-      emissive: { r: 1.0, g: 0.42, b: 0.12, strength: 0.10 },  // 余温整面微光
-    },
-    lodEmissive: 0.03,
+    surface: { roughness: 0.92 },
+    lodEmissive: 0,
   },
 });
 
 /** 泥沼地：低频水洼（暗+强反光）+ 干裂纹 + 湿度渐变；湿面微高光 */
 registerTileMaterial({
   fnId: 'mud', label: '泥沼地',
-  base: { h: 0.08, s: 0.15, l: 0.36 },
+  base: { h: 0.082, s: 0.108, l: 0.45 }, // 湿黏土
   detail: {
     params: {
       puddle: 0.35,         // 水洼阈值（越大越多）
@@ -304,7 +300,7 @@ registerTileMaterial({
 /** 坑洞：径向渐深 + ridged 裂纹（透警示红光）+ 整面危险微光 */
 registerTileMaterial({
   fnId: 'pit', label: '坑洞',
-  base: { h: 0.98, s: 0.30, l: 0.34 }, // 暗红警示（坑洞玩法可读性）
+  base: { h: 0.995, s: 0.249, l: 0.405 }, // 保留坑洞的警示红
   detail: {
     params: {
       crack: 0.40,          // 裂纹密度
@@ -323,7 +319,7 @@ registerTileMaterial({
 /** 沙土（1-7 写实风主打）：纯色基调 + 三尺度连续明暗（无图案无格块）+ 色彩呼吸 */
 registerTileMaterial({
   fnId: 'sand', label: '沙土',
-  base: { h: 0.0881, s: 0.343, l: 0.400 }, // 沙土地面 rgb(137,104,67)（高台变体在地块侧覆盖）
+  base: { h: 0.102, s: 0.232, l: 0.604 }, // 浅砂
   detail: {
     params: {
       grain: 0.045,   // 细沙粒（像素级磨砂）
@@ -341,7 +337,7 @@ registerTileMaterial({
  * surface roughness 0.92 + 无 specular → 离线 PBR 般哑光暗沉。 */
 registerTileMaterial({
   fnId: 'cement', label: '水泥',
-  base: { h: 0.1667, s: 0.023, l: 0.237 }, // 水泥灰（2026-09-06 定版亮 13%）
+  base: { h: 0.584, s: 0.044, l: 0.481 }, // 冷灰混凝土
   detail: {
     params: {
       grain: 0.018,   // 细颗粒（噪点有但不要多）

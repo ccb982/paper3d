@@ -2,9 +2,8 @@
 // TerrainProgramPrewarm —— 精细地形/侧壁 shader program 的异步预热
 // ============================================================
 // ★ 背景（2026-11-14 修「舰船落地卡顿」）：
-//   顶面(TerrainMaterial)与侧壁(WallMaterial)的片元着色器各 46KB / 43KB
-//   —— MATERIAL_GLSL 内联了 14 种材质的「全量 + 高频」两套函数。AMD 驱动
-//   首次编译链接各需 5~6 秒。
+//   旧版顶面与侧壁曾内联 14 组高频函数，AMD 驱动首次编译链接各需 5~6 秒。
+//   现改为共享纹理数组，预热材质构造时也会异步准备所有地块共用的数据。
 //   航行期只渲染粗块(MeshBasicMaterial)，这两个 program 直到落地切细化才
 //   **第一次**被渲染 → three 在 new WebGLUniforms() 里同步查 ACTIVE_UNIFORMS
 //   → 主线程死等驱动链接完成（实测单帧 longtask 15727ms）→ 落地必卡。

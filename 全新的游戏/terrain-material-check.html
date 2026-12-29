@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>地块材质 · 实时对照</title>
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;background:#12171b;color:#e7eee9;font:14px system-ui,sans-serif}
+    main{max-width:1330px;padding:22px 28px;margin:auto}
+    header,nav,footer{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+    header{justify-content:space-between;margin-bottom:18px}
+    h1{font-weight:550;font-size:22px;margin:0}h1 span{color:#85bead;font:12px ui-monospace,monospace;letter-spacing:.12em;display:block;margin-bottom:5px}
+    button,a{border:1px solid #3a464a;background:#20292d;padding:7px 12px;border-radius:5px;color:inherit;cursor:pointer;text-decoration:none;font-size:13px}
+    button[aria-pressed=true],button:hover,a:hover{color:#14211d;background:#9ad7bd}
+    section{display:grid;gap:16px 12px;grid-template-columns:repeat(4,minmax(0,1fr))}
+    figure{margin:0}canvas{display:block;width:100%;aspect-ratio:1.78;border-radius:4px;background:#212a2e}
+    figcaption{margin-top:6px;display:flex;justify-content:space-between;align-items:center;gap:5px}
+    small,footer{color:#9cabb0;font-variant-numeric:tabular-nums}
+    footer{margin-top:20px;border-top:1px solid #384349;padding-top:12px;justify-content:space-between}
+    #error{white-space:pre-wrap;color:#ffb28b;overflow-wrap:anywhere}
+    @media(max-width:850px){section{grid-template-columns:repeat(2,minmax(0,1fr))}main{padding:14px}small{font-size:10px}}
+  </style>
+</head>
+<body><main>
+  <header><h1><span id="mode">TERRAIN</span>地块材质对照</h1>
+    <nav aria-label="镜头">
+      <button data-view="0">特写 · 5 m</button><button data-view="1">中景 · 18 m</button>
+      <button data-view="2">远景 · 44 m</button><button data-view="3">掠地移动</button>
+      <button id="low" aria-pressed="false">半分辨率</button><button id="crop" aria-pressed="false">固定 4 m 取景</button>
+      <button id="peak" aria-pressed="false">海拔 +180 m</button>
+      <a id="switch"></a>
+    </nav>
+  </header>
+  <div id="error"></div><section></section>
+  <footer><span id="stats">正在准备地表数据…</span><span>同一太阳方向 · 未叠加天气 · 水纹样片独立于河道水面</span></footer>
+</main><script type="module" src="./scripts/terrain-material-check.ts"></script></body>
+</html>

@@ -19,7 +19,7 @@
 // ============================================================
 
 import { CHUNK_SIZE } from "./ChunkGenerator";
-import { applyGroupTintHsl } from "./TileGroups";
+import { applyGroupTintHsl, SEMANTIC_THEME_MIX } from "./TileGroups";
 import {
   srgbHslToOklch,
   srgbHslJitterAmp,
@@ -87,6 +87,11 @@ export function shadeFieldPatchMid(wx: number, wz: number): { px: number; py: nu
     px: (fbm2(x * 0.04, z * 0.04) - 0.5) * 2.0,
     py: (fbm2(x * 0.18, z * 0.18) - 0.5) * 2.0,
   };
+}
+
+// 世界坐标大色块。精细块写入低频图，切换到只有顶点色的粗块时仍保留同一明暗走向。
+export function terrainMacroLight(f: { px: number; py: number }): number {
+  return f.px * 0.047 + f.py * 0.018;
 }
 
 /** 伪 AO（顶面 shader 原 field.x 路径 → 烘进 lightmap B）：0~1 */
@@ -165,17 +170,14 @@ function lowOffsets(fnId: string, P: (i: number) => number, f: { px: number; py:
     }
     case "moss": {
       // 全量低频：cover/fuzz/drip/stone 全为低频/微小项（fuzz/stone 用 f.z，烘焙即定稿）
-      const fz = h21(Math.floor(wx * 30), Math.floor(wz * 30)) - 0.5;
       const covIn = f.px * 0.5 + 0.5 + f.py * 0.1;
       const cover = smoothstep(P(0), P(0) + Math.max(P(1), 0.02) + 0.15, covIn);
-      const fuzz = fz * 0.03 * cover;
       const drip = (vnoise2(wx * 1.5, wz * 0.2) - 0.5) * P(2) * 0.16;
-      const stone = (1 - cover) * fz * P(3) * 0.05;
       return {
-        dL: -cover * 0.06 + fuzz + drip + stone,
+        dL: -cover * 0.06 + drip,
         dC: cover * 0.025,
         dH: cover * 0.01,
-        dRef: cover * 0.12 + fuzz * 0.06 + drip * 0.08,
+        dRef: cover * 0.12 + drip * 0.08,
       };
     }
     case "ice": {
@@ -263,7 +265,7 @@ export function computeMaterialLowRGBA(q: BakeQuery, cx: number, cz: number): Ui
     const look = resolveTileLook(td); // ★ 两级解析：一级底色 + 二级细节
     const mat = look.mat;
     const tintHsl = mat
-      ? applyGroupTintHsl(look.baseHsl, q.palette)
+      ? applyGroupTintHsl(look.baseHsl, q.palette, td.isDepression ? SEMANTIC_THEME_MIX : 1)
       : look.baseHsl;
     const j = td.visual.jitter ?? { h: 0, s: 0, l: 0 };
     const info: TileLowInfo = mat
@@ -300,7 +302,7 @@ export function computeMaterialLowRGBA(q: BakeQuery, cx: number, cz: number): Ui
 
       // 逐地块 jitter（GLSL：uMatJitter[id].xyz * ((h21(floor(w/4))-0.5)*2)）
       const jt = (h21(Math.floor(wx / 4), Math.floor(wz / 4)) - 0.5) * 2;
-      const L = Math.min(1, Math.max(0, info.baseLch.L + lo.dL + info.jitter.L * jt));
+      const L = Math.min(1, Math.max(0, info.baseLch.L + terrainMacroLight(f) + lo.dL + info.jitter.L * jt));
       const C = Math.min(0.4, Math.max(0, info.baseLch.C + lo.dC + info.jitter.C * jt));
       const H = fract(info.baseLch.H + lo.dH + info.jitter.H * jt);
 

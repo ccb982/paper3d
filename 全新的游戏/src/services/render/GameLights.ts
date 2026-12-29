@@ -15,9 +15,9 @@
 import * as THREE from 'three';
 
 export const LIGHT_TUNING = {
-  hemiSky: 0x9db8e8,        // 天空色（冷蓝，太空/泰拉基调）
-  hemiGround: 0x8a7455,     // 地面反照色（暖棕）
-  hemiIntensity: 0.85,
+  hemiSky: 0xc6d7e7,        // 与露天地面的冷色天光协调
+  hemiGround: 0xb9ac94,     // 浅砂与岩地的反照色
+  hemiIntensity: 0.92,
   sunColor: 0xfff2dd,       // 基准阳光色（实际每帧被 SunCycle 色温调制）
   sunIntensity: 1.6,
   /** 太阳距离（follow 时 = 目标 + SunCycle.dir × 此值）→ 决定剪影影子方向与长度 */

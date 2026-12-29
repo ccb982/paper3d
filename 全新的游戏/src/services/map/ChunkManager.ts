@@ -45,11 +45,10 @@ import { CoarseDelivery } from './CoarseDelivery';
 import { TerrainCoverage } from './TerrainCoverage';
 import { makeSharedFineMesh,updateSharedFineMesh,equalFineMembership,type SharedFineMesh } from './SharedFineMesh';
 import { collectPrewarmed, COARSE_CHUNK_FLAG } from './CoarsePrewarm';
-import { TerrainMaterial, MATERIAL_SLOTS, materialFnIndex, clearWallMaterialRegistry, type TileRenderConfig } from './TerrainMaterial';
+import { TerrainMaterial, clearWallMaterialRegistry } from './TerrainMaterial';
+import { buildTileRenderConfig } from './TileRenderConfig';
 import { tileById } from './Tiles';
-import { groupByKey, applyGroupTintHsl, type GroupPalette } from './TileGroups';
-import { resolveTileLook } from './TileMaterials';
-import { srgbHslToOklch, srgbHslJitterAmp } from './colorLab';
+import { groupByKey, type GroupPalette } from './TileGroups';
 import { circleCells, PATCH_LEVEL_WIDTH, POS_Y_OFF, POS_Y_SPAN, COARSE_CELL, quantizePositions, type FaceGeometry, type SharedFineGeometry } from './FaceBuild';
 import { computeTableGeometry, type PatchGeomResult, type PatchGroundCell, type GeomBounds } from './PatchCompute';
 import type { WaterSurfaceRaw } from './WaterSurface';
@@ -985,7 +984,7 @@ export class ChunkManager {
    *  ⚠️ 改 far 必须同时看 `COARSE_VISIBLE_RADIUS_FLIGHT`：far 超过可见环 = 看到断崖。
    *  ⚠️ 不改 `LIGHT_VISIBLE_DIST`（170m）：那是地形材质的昼夜 uniform 更新距离，
    *     航行期地形走粗块（MeshBasic 顶点色）不吃它；探索期雾没变，因此无需联动。 */
-  private static readonly FOG_EXPLORE_NEAR = MOBILE_RUNTIME ? 60 : 80;
+  private static readonly FOG_EXPLORE_NEAR = MOBILE_RUNTIME ? 28 : 36;
   private static readonly FOG_EXPLORE_FAR = MOBILE_RUNTIME ? 150 : 200;
   private static readonly FOG_FLIGHT_NEAR = MOBILE_RUNTIME ? 100 : 120;
   private static readonly FOG_FLIGHT_FAR = MOBILE_RUNTIME ? 280 : 360;
@@ -5445,95 +5444,4 @@ const key2 = chunkKeyOf(cx, cz);
       mm.dispose();
     });
   }
-}
-
-// ============================================================
-// 材质渲染配置（模块级；阶段二：块 id 微纹理 + 参数数组打包）
-// ============================================================
-
-/**
- * 构建每 chunk 的材质渲染配置：
- * 块 id 微纹理（15×15 R8，Nearest）+ 材质参数数组（按 tileId 索引打包）。
- * 有材质的地块 → 基色/表面/图案参数；无材质 → 默认值（叠加层提供颜色）。
- */
-function buildTileRenderConfig(chunkData: { blockTypes: Uint8Array }, palette?: GroupPalette): TileRenderConfig {
-  const base = new Float32Array(MATERIAL_SLOTS * 4);
-  const jitter = new Float32Array(MATERIAL_SLOTS * 4);
-  const surface = new Float32Array(MATERIAL_SLOTS * 4);
-  const emissive = new Float32Array(MATERIAL_SLOTS * 4);
-  const params = new Float32Array(MATERIAL_SLOTS * 16);
-  const lodEmissive = new Float32Array(MATERIAL_SLOTS);
-
-   for (let id = 0; id < MATERIAL_SLOTS; id++) {
-     const td = tileById(id);
-     const look = resolveTileLook(td); // ★ 两级解析：一级底色（基底）+ 二级细节材质
-     const mat = look.mat;
-      // ★ 无材质地块：基色由 albedo 纹理承载，uMatBaseLCH 必须置白（OKLab 白 = L1,C0,H0），
-      //   否则 base=LCH 解码 × alb(已含完整基色) 会把颜色平方 → 坑/水/冰发黑
-      // ★ 有材质地块：uMatBaseLCH = 组调色板(融合原 RegionTheme)调制后的材质一级底色，
-      //   着色器 oklchShade = LCH + 二级细节逐像素偏移 + 每地块抖动
-      //   （2026-08-31：旧实现直接喂 sRGB 值到 linear 管线 = srgb/linear bug；现整链路 OKLab）
-      const tintHsl = mat
-        ? applyGroupTintHsl(look.baseHsl, palette)
-        : look.baseHsl;
-      const lch = mat
-        ? srgbHslToOklch(tintHsl.h, tintHsl.s, tintHsl.l)
-        : { L: 1, C: 0, H: 0 };   // OKLab 白
-     base[id * 4] = lch.L;
-     base[id * 4 + 1] = lch.C;
-     base[id * 4 + 2] = lch.H;
-    base[id * 4 + 3] = mat?.detail.surface.roughness ?? 0.9;
-    // ★ 逐地块抖动幅度：GPU 化（原 albedo 侧 CPU 抖动移除）→ uMatJitter[id].xyz
-    const j = td.visual.jitter ?? { h: 0, s: 0, l: 0 };
-    const jlch = td.visual.material
-      ? srgbHslJitterAmp(tintHsl.h, tintHsl.s, tintHsl.l, j.h, j.s, j.l)
-      : { L: 0, C: 0, H: 0 };
-    jitter[id * 4] = jlch.L;
-    jitter[id * 4 + 1] = jlch.C;
-    jitter[id * 4 + 2] = jlch.H;
-    const s = mat?.detail.surface;
-    surface[id * 4] = s?.specular ?? 0;
-    surface[id * 4 + 1] = s?.fresnel ?? 0;
-    surface[id * 4 + 2] = s?.emissive ? s.emissive.strength : 0;
-    // ★ 地块边界黑色描边强度（borderLine=false 的水面无描边）；
-    //   0.85 ≈ 全黑细线（2026-08-29 二调：0.16→0.6→0.85，配 band 0.035）
-    surface[id * 4 + 3] = td.visual.borderLine === false ? 0 : 0.85;
-    emissive[id * 4] = s?.emissive?.r ?? 0;
-    emissive[id * 4 + 1] = s?.emissive?.g ?? 0;
-    emissive[id * 4 + 2] = s?.emissive?.b ?? 0;
-    // 材质图案参数：模板声明顺序打包（GLSL 端按同序索引读取）
-    if (mat) {
-      const merged = { ...mat.detail.params, ...(td.visual.material?.params ?? {}) };
-      let i = 0;
-      for (const k of Object.keys(mat.detail.params)) {
-        params[id * 16 + i++] = merged[k] ?? mat.detail.params[k];
-      }
-      // ★ 通用装饰槽（slot 15）：条带装饰强度——全材质统一索引（模板无需声明），
-      //   地块 material.params 加 { stripes: 0.6 } 即启用，0/缺省 = 关
-      params[id * 16 + 15] = merged.stripes ?? 0;
-      // ★ 通用装饰槽（slot 14）：警示贴画强度——沙土地块专属（黑黄警示方框），
-      //   地块 material.params 加 { hazard: 0.85 } 即启用，0/缺省 = 关
-      params[id * 16 + 14] = merged.hazard ?? 0;
-    }
-  }
-
-  const tileIds = new THREE.DataTexture(
-    Uint8Array.from(chunkData.blockTypes), 15, 15,
-    THREE.RedFormat, THREE.UnsignedByteType,
-  );
-  tileIds.magFilter = THREE.NearestFilter;
-  tileIds.minFilter = THREE.NearestFilter;
-  tileIds.flipY = false;
-  tileIds.needsUpdate = true;
-
-  // ★ 每 tile id 的材质函数索引（数据驱动分发，见 TerrainMaterial.MAT_FN_INDEX）
-  const fn = new Int32Array(MATERIAL_SLOTS);
-  for (let id = 0; id < MATERIAL_SLOTS; id++) {
-    const td = tileById(id);
-    fn[id] = td.visual.material ? materialFnIndex(td.visual.material.fnId) : -1;
-    // ★ LOD 高台发光强度（材质二级声明；无材质机构地块 = 0）
-    lodEmissive[id] = resolveTileLook(td).mat?.detail.lodEmissive ?? 0;
-  }
-
-  return { tileIds, base, jitter, surface, emissive, params, lodEmissive, fn };
 }

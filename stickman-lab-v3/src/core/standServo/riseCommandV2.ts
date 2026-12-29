@@ -3,7 +3,7 @@ import type { Stage0State } from '../servo/pipelineTypes';
 import { baseAng } from '../servo/baseTable';
 import { solveStandStage1 } from './standStage1';
 import { buildStandStage2 } from './standStage2';
-import { getSquatStanceIntent, readSquatStanceFrame, getJumpHome } from '../squatStance';
+import { getSquatStanceIntent, readSquatStanceFrame, getJumpHome, captureSquatStanceIntent } from '../squatStance';
 import { samplePPath } from '../command/squatCommon';
 import { computeSquatSupport } from '../command/squatSupport';
 import { ankleLocalTarget } from '../servo/ankleLocal';
@@ -200,6 +200,11 @@ export class RiseCommandV2 implements LowerBodyCommand {
           this.jumpPhase = 'land';
           this.jumpT = 0;
           this.jumpLandStartP = jumpAirP;
+          if (num('SQC_JUMP_RECAPTURE', 0) > 0) {
+            const qNow = new Float64Array(body.dofs.length);
+            for (let i = 0; i < qNow.length; i++) qNow[i] = body.dofs[i]?.angle ?? 0;
+            captureSquatStanceIntent(ctx.world, qNow);
+          }
         }
       } else if (this.jumpPhase === 'air') {
         p = jumpAirP;
@@ -207,6 +212,11 @@ export class RiseCommandV2 implements LowerBodyCommand {
           this.jumpPhase = 'land';
           this.jumpT = 0;
           this.jumpLandStartP = jumpAirP;
+          if (num('SQC_JUMP_RECAPTURE', 0) > 0) {
+            const qNow = new Float64Array(body.dofs.length);
+            for (let i = 0; i < qNow.length; i++) qNow[i] = body.dofs[i]?.angle ?? 0;
+            captureSquatStanceIntent(ctx.world, qNow);
+          }
         }
       } else if (this.jumpPhase === 'land') {
         const u = Math.min(1, this.jumpT / jumpAbsT);
@@ -222,6 +232,12 @@ export class RiseCommandV2 implements LowerBodyCommand {
           this.jumpPhase = 'rise2';
           this.jumpT = 0;
           this.settleT = 0;
+          if (num('SQC_JUMP_RECAPTURE', 0) > 0) {
+            const qNow = new Float64Array(body.dofs.length);
+            for (let i = 0; i < qNow.length; i++) qNow[i] = body.dofs[i]?.angle ?? 0;
+            captureSquatStanceIntent(ctx.world, qNow);
+            this.riseDeltaY = 0;
+          }
         }
       } else {
         riseT = jumpRise2T;
@@ -307,7 +323,12 @@ export class RiseCommandV2 implements LowerBodyCommand {
       const latOff = (comNow[0]! - cX0) * latX2 + (comNow[2]! - cZ0) * latZ2;
       const latVel = velNow[0]! * latX2 + velNow[2]! * latZ2;
       const shiftDesiredRaw = clamp(-2.5 * (latOff + latVel / omLat), -0.15, 0.15);
-      const shiftDesired = jumpMode ? shiftDesiredRaw * num('SQC_JUMP_LAT_SCALE', 0.5) : shiftDesiredRaw;
+      const latScale = jumpMode
+        ? (this.jumpPhase === 'rise2'
+          ? num('SQC_JUMP_LAT_SCALE_RISE2', num('SQC_JUMP_LAT_SCALE', 0.5))
+          : num('SQC_JUMP_LAT_SCALE', 0.5))
+        : 1;
+      const shiftDesired = jumpMode ? shiftDesiredRaw * latScale : shiftDesiredRaw;
       const hipLatDelta: Record<'l' | 'r', number> = { l: 0, r: 0 };
       for (const sd of ['l', 'r'] as const) {
         const i0 = body.dofByName(`hip_${sd}`, 0);
