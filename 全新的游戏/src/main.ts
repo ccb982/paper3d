@@ -618,37 +618,24 @@ async function boot() {
   // ---- 3. 加载资产 ----
   protagonistAsset = await loadFtxCached('/characters/protagonist/维维美.ftx3.gz', { baseFormat: 'u8' });
 
-  try {
-    bulletAsset = await loadAssetCached('/fx/bullets/维什戴尔子弹.scene.zip', { baseFormat: 'u8' });
-  } catch {
-    bulletAsset = await loadFtxCached('/fx/bullets/维什戴尔子弹.ftx3.gz', { baseFormat: 'u8' });
-  }
+  bulletAsset = await loadAssetCached('/fx/bullets/维什戴尔子弹.scene.zip', { baseFormat: 'u8' });
   // ★ 常规子弹动态图标：统一走 DynamicIconAnimator（VAT + 流体离屏 + 循环）
   registerDynamicIcon('bullet_default', bulletAsset);
 
   enemyAsset = await loadAssetCached('/characters/enemies/普瑞赛斯.scene.zip', { baseFormat: 'u8' });
   registerDynamicIcon('priestess', enemyAsset); // ★ 6★ 普瑞赛斯图标（卡池/遗物面板）
 
-  // ---- ★ 可露希尔的无人机（特效包优先；回退纯纹理包） ----
-  try {
-    droneAsset = await loadAssetCached('/fx/可露希尔的无人机.scene.zip', { baseFormat: 'u8' });
-  } catch {
-    droneAsset = await loadFtxCached('/fx/可露希尔的无人机.ftx3.gz', { baseFormat: 'u8' });
-  }
+  // ---- ★ 可露希尔的无人机（正式特效包） ----
+  droneAsset = await loadAssetCached('/fx/可露希尔的无人机.scene.zip', { baseFormat: 'u8' });
   // ★ 预热无人机动态图标（主渲染器离屏烘焙；背包/加工台从 this 取动画帧）
   getDroneIconAnimator().warm(droneAsset);
 
-  // ---- ★ 祖宗素材（站桩友军）：特效包优先 → 纯纹理包 → 无人机素材占位 ----
-  //   路径约定：public/fx/祖宗.scene.zip（或 .ftx3.gz）；素材到位只放文件即可
+  // ---- ★ 祖宗素材（站桩友军）：正式特效包不可读时仅用已加载素材占位 ----
   try {
     sentinelAsset = await loadAssetCached('/fx/祖宗.scene.zip', { baseFormat: 'u8' });
   } catch {
-    try {
-      sentinelAsset = await loadFtxCached('/fx/祖宗.ftx3.gz', { baseFormat: 'u8' });
-    } catch {
-      console.warn('[boot] 祖宗素材缺失，暂用无人机素材占位（放入 public/fx/祖宗.scene.zip 或 .ftx3.gz 即生效）');
-      sentinelAsset = droneAsset;
-    }
+    console.warn('[boot] 祖宗素材加载失败，暂用无人机素材占位');
+    sentinelAsset = droneAsset;
   }
   // ★ 祖宗图标路径：注册资产图标源（背包/加工台/友军列表统一由此合成贴图）
   if (sentinelAsset) registerAssetIconSource('zuzong', sentinelAsset);

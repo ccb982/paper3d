@@ -141,7 +141,6 @@ import {
   createFireballAsset, FIREBALL_BASE_WIDTH,
 } from '../services/fx/SolidBulletAsset';
 import { CharacterFxManager } from '../services/fx/CharacterFxManager';
-import { createShipFireProbe } from '../services/debug/ShipFireProbe';
 import { SceneFireHazards } from '../services/combat/SceneFireHazards';
 import { SpellWallPool, SPELL_WALL } from '../services/fx/SpellWallPool';
 import { BomberBursts } from '../services/combat/BomberBursts';
@@ -324,7 +323,6 @@ export class WorldMode implements IGameMode {
   private shipDestroyed = false;
   /** 舰船状态 HUD 刷新节拍（0.1s） */
   private shipStatusAccum = 0;
-  private readonly shipFireProbe=createShipFireProbe();
   private readonly landingFire=new ShipLandingPresentation();
   private readonly fireHazards=new SceneFireHazards();
   private readonly spellWalls=new SpellWallPool();
@@ -2254,7 +2252,6 @@ export class WorldMode implements IGameMode {
     }
     this.landingFire.update(dt,renderManager.fxRuntime,this.vis);
     this.spellWalls.present(renderManager.fxRuntime,this.vis,this.scene);
-    this.shipFireProbe?.update(renderManager.fxRuntime,this.ship);
     renderManager.fxRuntime?.update(dt,this.camera??undefined,this.vis,this.phase==='explore');
     const _t6 = performance.now();
 
@@ -2502,7 +2499,6 @@ export class WorldMode implements IGameMode {
     healthBarBatch.dispose();
 
     // ---- 特效实例清场（池与 GPU 资源留在运行时，跨局复用） ----
-    this.shipFireProbe?.clear();
     renderManager.fxRuntime?.resetTransient();
 
     // ---- ★ 入水表现系统：跨局清理 + 涉水轨必停（否则水声会跟着你进基地） ----

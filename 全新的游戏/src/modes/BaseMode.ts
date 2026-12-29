@@ -42,7 +42,6 @@ import { EventSystem } from '../systems/events/EventSystem';
 import { getPlatformAdapter } from '../platform';
 import { CharacterFxManager } from '../services/fx/CharacterFxManager';
 import { renderManager } from '../services/render/RenderManager';
-import { createShipFireProbe } from '../services/debug/ShipFireProbe';
 
 /**
  * ★ 出击提示音（点击「开始行动」/「开始突袭」后播放）
@@ -88,7 +87,6 @@ export class BaseMode implements IGameMode {
   private roomFx: RoomPostFx | null = null;
   private departure: DepartureSequence | null = null;
   private departing = false;
-  private readonly shipFireProbe=createShipFireProbe();
   /** ★ 出击槽变动订阅（基地内换装：装备贴片/无人机即时刷新） */
   private deploymentUnsub: (() => void) | null = null;
 
@@ -229,7 +227,6 @@ export class BaseMode implements IGameMode {
     this.departure=null;
     this.departing=false;
     (globalThis as { setSettingsSuppressed?: (v:boolean)=>void }).setSettingsSuppressed?.(false);
-    this.shipFireProbe?.clear();
     renderManager.fxRuntime?.resetTransient();
     // ⓪ 退订出击槽变动
     this.deploymentUnsub?.();
@@ -289,7 +286,6 @@ export class BaseMode implements IGameMode {
       this.mainButtons?.setCareMessages(collectedCare(this.session?.gacha??{}).map(line=>line.text));
     }
     this.mainButtons?.updateCare(dt,!this.isUiBlocking());
-    this.shipFireProbe?.updateBase(renderManager.fxRuntime);
     renderManager.fxRuntime?.update(dt,this.camera??undefined);
     // ★ 死亡特效图集：每帧烘 1~2 帧（跨帧增量，不卡基地）
     CharacterFxManager.bakeClipStep();

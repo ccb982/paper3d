@@ -145,7 +145,7 @@ export class EntityManager {
    *   判据源唯一：`services/visibility.ts` 的 Visibility（真 3D 视锥，含 y）。
    *   ★ 为什么不用 RasterMap 空间索引：
    *     旧路径 = 「相机视锥投到地面的 2D 梯形」→ 实测误杀约 46% 屏幕内地面点
-   *     （src/__probe_vis.ts）⇒ 近处敌人被判出视锥。
+   *     （历史离线视锥测试）⇒ 近处敌人被判出视锥。
    *     实体总数有界（L3 上限 128 + 友军 + 子弹 ≈ 200）⇒ 线性判定更快更准，
    *     也不必扫 7.8 万格子。空间索引保留给玩法查询（querySphere/queryRay）。
    */
