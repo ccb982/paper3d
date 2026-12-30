@@ -13,6 +13,7 @@ import { addWorldMoment, solveSingleLegSupport } from './singleLegSupport';
 import { SingleLegUpperBody, type UpperBodyBalance } from './singleLegUpperBody';
 import { canReleaseRear, forwardStep, initialLanes, legPhases, type LegPhases, type StepLanes, type StepPhase } from './alternatingStep';
 import { computeWalkStage2 } from './walkStage2';
+import { armRolesOf, wholeStage0, wholeWeight, type CarryArmRoles } from '../servo/wholeBody';
 import { FastWalkEngine } from './fastWalkEngine';
 import type { WalkTurnOptions } from '../walkServo/turnPlanner';
 import type { StepPlan } from '../walkServo/walkStepPlan';
@@ -181,6 +182,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
   private fastEngine: FastWalkEngine | null = null;
   private last: SingleLegState | null = null;
   private readonly armOverrides = new Set<number>();
+  private armRoles: CarryArmRoles = { l: 'free', r: 'free' };
 
   constructor(n: number) {
     this.ff = new Float64Array(n);
@@ -324,7 +326,9 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
   }
 
   step(ctx: LowerBodyContext, walking = false): LowerBodyOutput {
-    const { world: w, dt, stage0: st } = ctx;
+    const { world: w, dt } = ctx;
+    this.armRoles = armRolesOf(ctx.stage0);
+    const st = ctx.stage0 ? wholeStage0(ctx.stage0) : undefined;
     if ((this.walkTargetSpeed > 0 || this.alignMode || this.turn !== null) && this.appMode && this.side !== null) {
       if (!this.fastEngine) this.fastEngine = new FastWalkEngine(w, this.side, this.walkTargetSpeed, this.stage2Enabled, this.walkMaxSteps, this.alignMode ? this.alignPlan : null, this.turn);
       const r = this.fastEngine.step(ctx);
@@ -350,7 +354,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     const pelvisAngles = worldAngles(pq), chestAngles = worldAngles(chest.rotation());
     const sf = st?.feet[side === 'l' ? 0 : 1];
     const wf = st?.feet[sideSwing === 'l' ? 0 : 1];
-    const weight = w.sk.massTotal * 9.81;
+    const weight = ctx.stage0 ? wholeWeight(w, ctx.stage0) : w.sk.massTotal * 9.81;
     if (!st || !sf || !wf) return this.finish('no-entry-support');
     const fast = this.walkTargetSpeed > 0;
     const startupFast = fast && this.stepMode === 'first';
@@ -950,12 +954,13 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
   }
 
   private tryStartRepeat(ctx: LowerBodyContext, support: SingleLegSide): boolean {
-    const { world: w, stage0: st } = ctx;
-    if (!st) return false;
+    const { world: w } = ctx;
+    if (!ctx.stage0) return false;
+    const st = wholeStage0(ctx.stage0);
     const swing: SingleLegSide = support === 'l' ? 'r' : 'l';
     const sf = st.feet[support === 'l' ? 0 : 1];
     const wf = st.feet[swing === 'l' ? 0 : 1];
-    const weight = w.sk.massTotal * 9.81;
+    const weight = wholeWeight(w, ctx.stage0);
     const fastHandoff = this.walkTargetSpeed > 0;
     const speedOk = fastHandoff
       ? Math.abs(st.comVZ) < 0.18 && Math.abs(st.comVY) < 0.18
@@ -1018,6 +1023,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
 
   private poseArms(w: World, q: Float64Array, blend: number): void {
     for (const side of ['l', 'r'] as const) {
+      if (this.armRoles[side] === 'hold') continue;
       for (const [key, axis, goal, kp, kd] of [
         ['elbow', 2, 0.24, 28, 1.8], ['elbow', 1, 0, 12, 0.5],
         ['shoulder', 0, side === 'l' ? 0.24 : -0.24, 30, 2.1],

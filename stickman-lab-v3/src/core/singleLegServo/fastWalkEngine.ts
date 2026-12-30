@@ -19,6 +19,8 @@ import type { StepKind, StepPlan } from '../walkServo/walkStepPlan';
 import { planCruiseStep } from '../walkServo/stepPlanner';
 import { planCruiseFoothold, planStopFoothold, predictCruiseTouchdown, type FootholdPlanResult, type StopFootholdResult } from '../walkServo/footholdPlanner';
 import { WalkMomentumController, type MomentumLevel, type WalkMomentumOutput } from '../walkServo/walkMomentum';
+import { armRolesOf, wholeStage0, wholeWeight, type CarryArmRoles } from '../servo/wholeBody';
+import { guardPose } from '../combat/handPoses';
 import {
   initTurnGeometryForWalk, resolveTurnOptions, turnLegHeading, turnPlanSteps, turnStepCount, turnYawAtStep,
   type TurnGeometry, type WalkTurnOptions,
@@ -199,6 +201,7 @@ export class FastWalkEngine {
   private turnBoundary: TurnCycleBoundary | null = null;
   private lastMomentum: WalkMomentumOutput | null = null;
   private readonly armOverrides = new Set<number>();
+  private armRoles: CarryArmRoles = { l: 'free', r: 'free' };
   /** 横向 COM 参考的唯一相位源（prep 用 Hermite；行走用该相位钳在 π 的半周期正弦）。 */
   private latOmega = Math.PI / 0.915;
   private latAmp = 0.13;
@@ -213,6 +216,7 @@ export class FastWalkEngine {
   private readonly maxSteps: number;
   private frontFootSide: SingleLegSide | null = null;
   private stopRequested = false;
+  private carryTurnStop = false;
   private slipStop = false;
   private slipStopReason = '';
   private slipGoodT = 0;
@@ -292,20 +296,22 @@ export class FastWalkEngine {
     };
   }
 
-  requestStop(): void { if (!this.stopRequested) this.debugStopCause = this.debugStopCause || 'requestStop'; this.stopRequested = true; }
+  requestStop(): void { if (!this.stopRequested) this.debugStopCause = this.debugStopCause || 'requestStop'; this.stopRequested = true; if (this.turnMode && this.w.heldLoad) this.carryTurnStop = true; }
   requestStepPlan(plan: StepPlan | null): void { this.explicitPlan = plan; }
   requestStopWithAlign(align: boolean): void {
     if (!align) { this.requestStop(); return; }
     this.debugStopCause = 'requestStopAlign';
     this.stopRequested = true;
     this.stopBiasActive = true;
+    if (this.turnMode && this.w.heldLoad) this.carryTurnStop = true;
     // 停止落点由本步规划器按捕获点/可达范围求解；锁定后沿用原落点并从支撑侧制动。
   }
 
   private init(ctx: LowerBodyContext): boolean {
-    const st = ctx.stage0;
-    if (!st) return false;
+    if (!ctx.stage0) return false;
     const { world: w } = ctx;
+    this.armRoles = armRolesOf(ctx.stage0);
+    const st = wholeStage0(ctx.stage0);
     const b = w.body;
     const sf = st.feet[this.stance === 'l' ? 0 : 1];
     const wf = st.feet[this.swing === 'l' ? 0 : 1];
@@ -396,6 +402,7 @@ export class FastWalkEngine {
     this.ready = true;
     this.holdRiseStableT = 0;
     this.standHandoffReady = false;
+    this.carryTurnStop = false;
     this.t = 0;
     this.mode = 'prep';
     this.modeT = 0;
@@ -744,13 +751,27 @@ export class FastWalkEngine {
   private applyArmMomentum(mm: WalkMomentumOutput | null): void {
     if (!mm) return;
     for (const side of ['l', 'r'] as const) {
+      if (this.armRoles[side] === 'hold') continue;
       const armPitch = side === 'l' ? mm.armPitchL : mm.armPitchR;
-      for (const [key, axis, goal, kp, kd] of [
+      const carryFree = this.w.heldLoad !== null;
+      const gp = carryFree ? guardPose(side) : null;
+      const goals: Array<[string, number, number, number, number]> = gp ? [
+        ['shoulder', 0, gp.shoulder0, 60, 8],
+        ['shoulder', 1, gp.shoulder1, 60, 8],
+        ['shoulder', 2, gp.shoulder2 + armPitch, 60, 8],
+        ['elbow', 0, gp.elbow0, 45, 6],
+        ['elbow', 1, gp.elbow1, 45, 6],
+        ['elbow', 2, gp.elbow2, 45, 6],
+        ['wrist', 0, gp.wrist0, 40, 5],
+        ['wrist', 1, gp.wrist1, 40, 5],
+        ['wrist', 2, gp.wrist2, 40, 5],
+      ] : [
         ['elbow', 2, 0.24, 28, 1.8], ['elbow', 1, 0, 12, 0.5],
         ['shoulder', 0, side === 'l' ? 0.24 : -0.24, 30, 2.1],
         ['shoulder', 2, -0.035 + armPitch, 32, 2.6],
         ['shoulder', 1, 0, 10, 0.4],
-      ] as const) {
+      ];
+      for (const [key, axis, goal, kp, kd] of goals) {
         const dof = this.w.body.dofByName(key + '_' + side, axis);
         if (dof < 0) continue;
         this.armOverrides.add(dof);
@@ -808,8 +829,11 @@ export class FastWalkEngine {
   }
 
   step(ctx: LowerBodyContext): EngineOutput {
-    const { world: w, dt, stage0: st } = ctx;
-    if (!st) return { out: this.lastOut, state: this.publishState(st as NonNullable<typeof st>, null) };
+    const { world: w, dt } = ctx;
+    const rawSt = ctx.stage0;
+    if (!rawSt) return { out: this.lastOut, state: this.publishState(rawSt as NonNullable<typeof rawSt>, null) };
+    this.armRoles = armRolesOf(rawSt);
+    const st = wholeStage0(rawSt);
     const b = w.body;
     if (!this.ready && !this.init(ctx)) {
       const s2 = buildStandStage2(w, null, 0, dt, false, 0.45);
@@ -818,7 +842,7 @@ export class FastWalkEngine {
       this.lastOut = out;
       return { out, state: this.publishState(st, out) };
     }
-    const weight = w.sk.massTotal * G;
+    const weight = wholeWeight(w, rawSt);
     const part = (key: string) => b.bodies[b.indexByKey.get(key)!]!;
     const pelvis = part('torso');
     const p = pelvis.translation();
@@ -826,6 +850,7 @@ export class FastWalkEngine {
     const hip: V3 = [p.x, p.y, p.z];
     const pelvisAngles = worldAngles(pq);
     const omega = pelvis.angvel();
+    const carryStop = this.turnMode && this.carryTurnStop && this.mode !== 'swing';
     // 转向时所有躯干 roll/pitch 平衡控制（髋 FF、Stage2、脊柱、双支撑倾倒判据）都在
     // “当前朝向”局部系里计算：worldAngles 的 roll/pitch 轴是固定世界 x/z，转身后
     // 会混入 yaw 分量，把矢状面/冠状面控制算错。
@@ -1180,7 +1205,7 @@ export class FastWalkEngine {
     }
     // 原地转向周期：位置/XCoM/CoP 参考改由周期时间线驱动（左右共用镜像规划）。
     // 旧 resolveTurnGaitReference 只保留 yaw 波形（psi/qYaw），其 double COM 目标不再使用。
-    const turnCycleMode = this.turnMode && (this.turnGeom?.opt.mode === 'in-place' || this.turnGeom?.opt.mode === 'arc');
+    const turnCycleMode = this.turnMode && !carryStop && (this.turnGeom?.opt.mode === 'in-place' || this.turnGeom?.opt.mode === 'arc');
     let turnCycleSample: ReturnType<TurnCycleTimeline['sample']> | null = null;
     if (turnCycleMode) {
       if (this.mode === 'swing' && this.turnSwingCycle) {
@@ -1246,7 +1271,22 @@ export class FastWalkEngine {
         };
       }
     }
-    if (this.turnMode && this.turnGeom) {
+    if (carryStop && turnRef) {
+      const curRel = wrapPi(pelvisAngles[1] - this.pelvisYaw0);
+      turnRef = {
+        ...turnRef,
+        pos: { x: st.comX, z: st.comZ },
+        vel: { x: 0, z: 0 },
+        acc: { x: 0, z: 0 },
+        psi: curRel,
+        psiD: 0,
+        psiDD: 0,
+        qYaw: pelvisAngles[1],
+      };
+      this.turnSwingCycle = null;
+      this.turnLoadCycle = null;
+    }
+    if (this.turnMode && !carryStop && this.turnGeom) {
       const cyc = this.turnCycleCtl.update({
         dt,
         engineMode: this.mode,
@@ -1269,7 +1309,7 @@ export class FastWalkEngine {
         feedback: cyc.feedback,
       };
     }
-    const turnPath = this.turnMode && turnRef !== null && this.mode !== 'prep' && this.mode !== 'hold' && envNum('SQC_FAST_TURN_PATH', 1) !== 0;
+    const turnPath = this.turnMode && !carryStop && turnRef !== null && this.mode !== 'prep' && this.mode !== 'hold' && envNum('SQC_FAST_TURN_PATH', 1) !== 0;
     const turnPlanHeading = turnRef ? turnRef.psi : 0;
     const turnActualHeading = this.turnMode && turnRef
       ? turnRef.psi + Math.atan2(
@@ -1277,7 +1317,7 @@ export class FastWalkEngine {
         Math.cos(pelvisAngles[1] - (this.pelvisYaw0 + turnRef.psi)),
       )
       : 0;
-    const inPlaceDouble = this.turnMode && (this.turnGeom?.opt.mode === 'in-place' || this.turnGeom?.opt.mode === 'arc') && this.mode === 'double';
+    const inPlaceDouble = this.turnMode && !carryStop && (this.turnGeom?.opt.mode === 'in-place' || this.turnGeom?.opt.mode === 'arc') && this.mode === 'double';
     // 原地周期双支撑 load：腿 IK 跟实测骨盆/旋转（两只脚钉在锚点，避免把轻载新脚拖离地/拖走），
     // 重心转移由时间线 XCoM 误差 → 双腿髋 roll/pitch 姿态前馈 + CoP 力共同完成。
     let inPlaceDoublePos = turnCycleMode ? hip : this.ikPos;
@@ -1591,7 +1631,7 @@ export class FastWalkEngine {
       let footholdDbg: FootholdDebug | null = null;
       let targetXPlan: number;
       let targetZPlan: number;
-      if (this.turnMode && this.turnGeom) {
+      if (this.turnMode && !carryStop && this.turnGeom) {
         let cycleTgt: { x: number; z: number; yaw: number } | undefined = undefined;
         if (this.turnSwingCycle) {
           cycleTgt = this.turnSwingCycle.target;
@@ -1988,6 +2028,8 @@ export class FastWalkEngine {
       vRef: vp.v, aRef: vp.a,
       comZ, comVZ, latZ: latRef.z, latVz: latRef.vz, latAz: latRef.az,
       momentum: st.momentum, capability: st.capability, weight,
+      armFree: { l: this.armRoles.l === 'free', r: this.armRoles.r === 'free' },
+      yawInertia: st.whole?.yawInertia,
       stopRequested: stopIntent,
       pelvisYaw: pelvisAngles[1],
       pelvisYawRef: this.turnMode && turnRef
@@ -2388,7 +2430,7 @@ export class FastWalkEngine {
     const cw = chestWorldOmega;
     const pitchTarget = -2.5 * DEG;
     if (!this.upperRef) this.upperRef = new SingleLegUpperBody(w);
-    const upperBody = this.upperRef.balance(w, envNum('SQC_FAST_UPPER_FORWARD', 0.5), 1);
+    const upperBody = this.upperRef.balance(w, envNum('SQC_FAST_UPPER_FORWARD', 0.5), 1, pelvisAngles[1], !!st.whole);
     const stopUpper = this.stopRequested || this.mode === 'hold';
     const upperGain = envNum('SQC_FAST_UPPER_GAIN', 1.0)
       * (stopUpper ? envNum('SQC_FAST_STOP_UPPER_GAIN', 1.8) : 1.0);
@@ -2431,18 +2473,19 @@ export class FastWalkEngine {
       const xcomHX = xcomH.x, xcomHZ = xcomH.z;
       const azrComM = holdAzrPoly.length >= 3 ? azrMargin({ x: st.comX, z: st.comZ }, holdAzrPoly) : centerErr <= 0.03 ? 0 : -1;
       const azrXcomM = holdAzrPoly.length >= 3 ? azrMargin({ x: xcomHX, z: xcomHZ }, holdAzrPoly) : 0;
+      const turnHold = this.turnMode && !carryStop;
       const centerLimit = this.slipStop ? 0.08
-        : this.turnMode ? envNum('SQC_FAST_TURN_READY_CENTER', 0.03)
+        : turnHold ? envNum('SQC_FAST_TURN_READY_CENTER', 0.03)
           : this.stopRequested ? envNum('SQC_FAST_STOP_READY_CENTER', 0.035) : envNum('SQC_FAST_STAND_READY_CENTER', 0.015);
       const speedLimit = this.slipStop ? 0.45
-        : this.turnMode ? envNum('SQC_FAST_TURN_READY_SPEED', 0.05)
+        : turnHold ? envNum('SQC_FAST_TURN_READY_SPEED', 0.05)
           : this.stopRequested ? envNum('SQC_FAST_STOP_READY_SPEED', 0.04) : envNum('SQC_FAST_STAND_READY_SPEED', 0.06);
       // 转向 hold 交回 Stand 前先把 COM 收到双脚中点附近（不能只判“在 AZR 内”：
       // 重心停在后脚边缘时 Stand 从偏载站姿起步会侧/后漂倒）。
-      const centerOk = this.turnMode
+      const centerOk = turnHold
         ? centerErr <= centerLimit && azrComM >= 0
         : centerErr <= centerLimit;
-      const turnReadyOk = !this.turnMode
+      const turnReadyOk = !turnHold
         || (azrXcomM >= 0
           && Math.abs(omega.y) <= envNum('SQC_FAST_TURN_READY_YAW_RATE', 0.15)
           && sf.gripState !== 'lost' && wf.gripState !== 'lost');
@@ -2453,7 +2496,7 @@ export class FastWalkEngine {
         && Math.abs(pelvisLocalAngles[0]) < (stopGate ? 0.30 : 0.20) && Math.abs(pelvisLocalAngles[2]) < (stopGate ? 0.30 : 0.20)
         && centerOk && turnReadyOk;
       this.holdRiseStableT = standUpOk ? this.holdRiseStableT + dt : 0;
-      if (this.turnMode) {
+      if (turnHold) {
         (globalThis as { __SQC_FAST_TURN_HOLD?: unknown }).__SQC_FAST_TURN_HOLD = {
           t: +this.t.toFixed(3), centerErr: +centerErr.toFixed(3), azrComM: +azrComM.toFixed(3), azrXcomM: +azrXcomM.toFixed(3),
           omegaY: +omega.y.toFixed(3), roll: +pelvisLocalAngles[0]!.toFixed(3), pitch: +pelvisLocalAngles[2]!.toFixed(3),
@@ -2462,7 +2505,7 @@ export class FastWalkEngine {
           centerOk, turnReadyOk, standUpOk, holdT: +this.holdRiseStableT.toFixed(3),
         };
       }
-      const readyT = this.turnMode ? envNum('SQC_FAST_TURN_READY_T', 0.35) : envNum('SQC_FAST_STAND_READY_T', 0.15);
+      const readyT = turnHold ? envNum('SQC_FAST_TURN_READY_T', 0.35) : envNum('SQC_FAST_STAND_READY_T', 0.15);
       if (this.holdRiseStableT >= readyT) {
         if (!this.standHandoffReady) this.releaseArms();
         this.standHandoffReady = true;
@@ -2670,7 +2713,7 @@ export class FastWalkEngine {
   ): SingleLegState {
     const sf = st.feet[frameStance === 'l' ? 0 : 1]!;
     const wf = st.feet[frameSwing === 'l' ? 0 : 1]!;
-    const weight = extra?.weight ?? this.w.sk.massTotal * G;
+    const weight = extra?.weight ?? wholeWeight(this.w, st);
     const state = {
       phase: this.standHandoffReady ? 'done' : this.phase, active: !this.standHandoffReady, stanceSide: frameStance, swingSide: frameSwing,
       phaseT: this.phaseT, shiftU: 0, liftU: this.mode === 'swing' ? extra?.swingU ?? 0 : 0,

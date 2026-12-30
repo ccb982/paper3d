@@ -1342,6 +1342,7 @@ export class WorldMode implements IGameMode {
     // ★ 路由：敌方弹按 `bulletSkin` 选池（箭 / 法球）；其余（玩家/友军）→ 玩家池
     this.aiCtx.attack = (opts) => {
       if (opts.type === 'aoe' && opts.camp === 'enemy') {
+        if(opts.bomber)this.chunks.vegetation.blast(opts);
         renderManager.fxRuntime?.spawn({ kind: 'explosion', x: opts.x, y: opts.y, z: opts.z, radius: opts.radius });
         // ★ 近处爆炸：全屏橙白闪（随距离衰减）
         const pp = this.player.position;
@@ -2131,6 +2132,7 @@ export class WorldMode implements IGameMode {
         height: this.player.position.y - jumpOff,
         jump: jumpOff,
       }, this.player.controller.isMoving);
+      this.disasters?.shake(this.camera);
     }
     // ★ 死亡等待复活 / 航行操船期间隐藏本体（复活/停靠后自动恢复）
     this.player.visible = !this.cameraCtrl.isFirstPerson && !this.player.dead && this.phase === 'explore';
@@ -2193,6 +2195,8 @@ export class WorldMode implements IGameMode {
         e.kills = L.kills; e.recalled = L.recalled; e.eliteDeployed = L.eliteDeployed;
       }
     }
+    // Advance existing fires first. Newly crossed impacts already carry their elapsed time.
+    if(this.phase==='explore')this.chunks.vegetation.update(dt,this.landingFire.fires,this.spellWalls,renderManager.fxRuntime,this.vis);
     if (this.phase==='explore' && !this.returning && !this.shipDestroyed)
       this.disasters?.update(dt,this.vis);
     if (this.session && !this.shipDestroyed && isShipDestroyed(this.session)) {
@@ -3920,7 +3924,7 @@ export class WorldMode implements IGameMode {
    *  · 株级冷却 → 不抽干（auto 接触每帧触发 / 快枪多弹都只按株节流）
    *  · 次数达 cap → 标记已采 + 重贴（株消失）；背包满 → 不消耗株 */
   private harvestCollectible(c: DecorPropInstance, auto = false): void {
-    if (!this.itemManager || !this.worldUIManager) return;
+    if (c.unavailable || !this.itemManager || !this.worldUIManager) return;
     const drop = collectibleDropOf(c.key);
     if (!drop) return;
     const cap = collectibleCapOf(c.key);

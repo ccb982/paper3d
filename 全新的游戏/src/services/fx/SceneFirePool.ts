@@ -12,6 +12,9 @@ export class SceneFirePool{
   private nextSeed=1;
   private day:number|null=null;
   private burning=0;
+  // Only changes to the logical footprint affect stationary vegetation.
+  private revision=0;
+  get heatRevision(){return this.revision;}
   get burningCount(){return this.burning;}
   /** Day-scoped transient world state. Fire records are deliberately never serialized. */
   beginDay(day:number){if(this.day!==day){this.clear();this.day=day;}}
@@ -23,7 +26,7 @@ export class SceneFirePool{
     const key=Math.floor(x/CELL)+','+Math.floor(z/CELL);
     const f=this.free.pop()??{} as Fire;
     Object.assign(f,{x,y:groundY,z,scale,seed,age:Math.max(0,initialAge),fade:-1,from:1,strength:0,key,handle:null});
-    this.live.add(f);this.burning++;let bucket=this.grid.get(key);if(!bucket)this.grid.set(key,bucket=new Set());bucket.add(f);return true;
+    this.live.add(f);this.burning++;this.revision++;let bucket=this.grid.get(key);if(!bucket)this.grid.set(key,bucket=new Set());bucket.add(f);return true;
   }
   // Contact with a virtual projectile is a non-solid environmental trigger only.
   // No damage, steering, projectile physics, targeting or terrain changes here.
@@ -46,7 +49,7 @@ export class SceneFirePool{
     if(!best)return false;
     this.extinguish(best);return true;
   }
-  private extinguish(f:Fire){if(f.fade>=0)return;f.fade=0;f.from=f.strength;this.burning--;}
+  private extinguish(f:Fire){if(f.fade>=0)return;f.fade=0;f.from=f.strength;this.burning--;this.revision++;}
   /** Gameplay query only: feet/actor position inside a flame volume. No camera or GPU data. */
   /** Close to a flame without requiring direct contact with the damage volume. */
   warms(x:number,y:number,z:number):boolean{
@@ -91,6 +94,6 @@ export class SceneFirePool{
     }
   }
   private releaseVisual(f:Fire){f.handle?.dispose();f.handle=null;}
-  private retire(f:Fire){if(f.fade<0)this.burning--;this.releaseVisual(f);this.live.delete(f);const b=this.grid.get(f.key);b?.delete(f);if(!b?.size)this.grid.delete(f.key);this.free.push(f);}
+  private retire(f:Fire){if(f.fade<0){this.burning--;this.revision++;}this.releaseVisual(f);this.live.delete(f);const b=this.grid.get(f.key);b?.delete(f);if(!b?.size)this.grid.delete(f.key);this.free.push(f);}
   clear(){for(const f of this.live)this.retire(f);}
 }

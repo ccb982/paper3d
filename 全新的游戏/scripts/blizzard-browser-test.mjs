@@ -47,7 +47,7 @@ try{
     const canvas=[...document.querySelectorAll('canvas')].sort((a,b)=>b.width*b.height-a.width*a.height)[0];
     canvas.classList.add('capture-world');
   });
-  await p.addStyleTag({content:'body * {visibility:hidden!important} canvas.capture-world,.blizzard-meter,.blizzard-meter * {visibility:visible!important}'});
+  await p.addStyleTag({content:'body * {visibility:hidden!important} canvas.capture-world,.blizzard-meter,.blizzard-meter *,.blizzard-frost,.blizzard-frost * {visibility:visible!important}'});
   console.log('land',await p.evaluate(()=>{
     const m=window.__ppMode(),e=m.disasters,d=e.director;
     if(d.plan?.kind!=='blizzard')throw Error('expected a blizzard on day one');

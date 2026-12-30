@@ -60,7 +60,16 @@ try{
       cam.lookAt(x,y,z);cam.updateMatrixWorld();
     };
     window.aim(a.x,a.y+4,a.z,-32,7,15);
-    window.go=age=>advance(Math.max(0,age-d.age),m.vis);
+    // Fast-forward both world systems in the same order used by WorldMode.
+    // Rendering still ticks between samples, but cannot age a fire a second time.
+    const vegetation=m.chunks.vegetation,step=vegetation.update.bind(vegetation);
+    let updateArgs;
+    vegetation.update=(_, ...args)=>{updateArgs=args;step(0,...args);};
+    window.go=age=>{
+      const dt=Math.max(0,age-d.age);
+      if(updateArgs)step(dt,...updateArgs);
+      advance(dt,m.vis);
+    };
     window.minHeight=()=>{
       const mesh=m.chunks.terrainVisuals.get(4096*8192+4096).top;
       mesh.updateWorldMatrix(true,false);
@@ -74,9 +83,26 @@ try{
       }
       return min;
     };
+    // Deferred crater jobs may retain the old cards for several frames. A
+    // recorded loss must already be reflected in every visible batch slot.
+    function staleCards(){
+      let count=0;
+      m.scene.traverse(mesh=>{
+        if(!mesh.isInstancedMesh||!mesh.name.startsWith('plantBatch:'))return;
+        const a=mesh.instanceMatrix.array,c=mesh.geometry.getAttribute('aCondition').array;
+        for(let i=0;i<mesh.count;i++){
+          if(!a[i*16+5]||c[i*2+1]===255)continue;
+          if(m.raster.plantDamage.damage({x:a[i*16+12],z:a[i*16+14]})===1)count++;
+        }
+      });
+      return count;
+    }
     window.state=()=>({
+      staleCards:staleCards(),
       age:d.age,count:d.impacted,visible:e.view?.plume.mesh.geometry.instanceCount,
       low:e.view?.slots.some(b=>b.low.visible),high:e.view?.slots.some(b=>b.high.visible),
+      lost:[...m.raster.plantDamage.lost],
+      burning:[...m.raster.plantDamage.burning.keys()],
       holes:d.strikes.map(s=>m.raster.levelAtWorld(Math.floor(s.x),Math.floor(s.z))),
       event:m.session.story.events['disaster:meteor'],hp:m.session.ship.hp,
       time:document.querySelector('.combat-clock-countdown')?.textContent,
@@ -89,6 +115,7 @@ try{
     await p.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
     const state=await p.evaluate(()=>window.state());
     console.log(name,state);
+    assert.equal(state.staleCards,0,name+' still draws a consumed plant');
     await p.screenshot({path:'.dbg/meteor-'+(mobile?'mobile-':'')+name+'.png'});
     return state;
   };
@@ -104,6 +131,7 @@ try{
     window.aim(s.x,s.y+5,s.z,-32,4,14);window.go(s.at+.88);
   });
   assert.equal(strike.count,1);assert.ok(strike.holes[0]>0);
+  assert.ok(strike.lost.length>0&&strike.burning.length>0);
   const far=await snap('far',()=>{
     const s=window.__ppMode().disasters.director.strikes[1];
     window.aim(s.x,s.y+18,s.z,-82,8,14);window.go(s.at-.42);
@@ -127,11 +155,13 @@ try{
   });
   assert.equal(clear.visible,undefined);
   assert.deepEqual(clear.holes,ash.holes);
+  assert.ok([...strike.lost,...strike.burning].every(cell=>clear.lost.includes(cell)));
+  assert.ok(strike.burning.every(cell=>!clear.burning.includes(cell)));
   await p.evaluate(()=>window.__ppSetHour(18));
   await p.waitForFunction(()=>document.querySelector('.combat-clock-countdown')?.textContent.includes('距天亮'),{timeout:30000});
   const night=await p.$eval('.combat-clock-countdown',el=>el.textContent);
   assert.match(night,/距天亮 (24:|25:00)/);
   console.log('50 pulls',morning,night);
   assert.deepEqual(errors,[]);
-  console.log('PASS meteor rendering, low LOD, persistent pits, clearing sky');
+  console.log('PASS meteor rendering, low LOD, persistent pits, scorched foliage, clearing sky');
 }finally{await browser?.close();server.httpServer.close()}

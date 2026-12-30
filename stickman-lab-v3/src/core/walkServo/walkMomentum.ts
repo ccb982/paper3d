@@ -35,6 +35,8 @@ export interface WalkMomentumInput {
   momentum?: Stage0MomentumSnapshot;
   capability?: SupportCapabilitySnapshot;
   weight: number;
+  armFree?: { l: boolean; r: boolean };
+  yawInertia?: number;
   stopRequested: boolean;
   pelvisYaw: number;
   pelvisYawRef: number;
@@ -116,8 +118,10 @@ export class WalkMomentumController {
     const armPhase = inp.mode === 'swing' ? -Math.cos(Math.PI * u) : 0;
     const amp = clamp(0.08 + 0.45 * Math.max(0, inp.vRef), 0.08, 0.26) * (inp.stopRequested ? 0.8 : 1);
     const opposite = amp * armPhase;
-    const targetL = inp.swing === 'r' ? opposite : -opposite;
-    const targetR = inp.swing === 'l' ? opposite : -opposite;
+    const freeL = inp.armFree?.l !== false;
+    const freeR = inp.armFree?.r !== false;
+    const targetL = freeL ? (inp.swing === 'r' ? opposite : -opposite) : 0;
+    const targetR = freeR ? (inp.swing === 'l' ? opposite : -opposite) : 0;
     this.armL += (targetL - this.armL) * alpha;
     this.armR += (targetR - this.armR) * alpha;
 
@@ -188,7 +192,7 @@ export class WalkMomentumController {
       const envNumYaw = (k: string, d: number): number => { const v = Number(envYaw[k]); return Number.isFinite(v) ? v : d; };
       const kpYaw = Math.max(0, envNumYaw('SQC_FAST_TURN_YAW_KP', 80));
       const kdYaw = Math.max(0, envNumYaw('SQC_FAST_TURN_YAW_KD', 11));
-      const inertiaYaw = Math.max(0, envNumYaw('SQC_FAST_TURN_YAW_INERTIA', 0.4));
+      const inertiaYaw = Math.max(0, inp.yawInertia ?? envNumYaw('SQC_FAST_TURN_YAW_INERTIA', 0.4));
       const yawMomentSign = Number(envYaw.SQC_FAST_TURN_YAW_MOMENT_SIGN ?? 1) < 0 ? -1 : 1;
       const tau = yawMomentSign * (kpYaw * yawErr + kdYaw * omegaErr) - inertiaYaw * (inp.pelvisAlphaRef ?? 0);
       const cap = Math.max(0, inp.yawMomentCap ?? (boosted ? 24 : 20));

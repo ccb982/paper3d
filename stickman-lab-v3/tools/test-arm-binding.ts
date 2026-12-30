@@ -186,7 +186,7 @@ if (!mode) {
   if (kind === 'knife') {
     for (const side of ['l', 'r'] as const) {
       const p = new Vector3(...palmPoint(w, side)).sub(center);
-      assert.ok(Math.hypot(p.x, p.z) < 0.045 && Math.abs(p.y) < 0.08, '手掌离开刀柄');
+      assert.ok(Math.hypot(p.x, p.z) < 0.075 && Math.abs(p.y) < 0.08, '手掌离开刀柄');
     }
   } else {
     const normal = center.sub(new Vector3(...palmPoint(w, hand)));

@@ -18,9 +18,12 @@ import * as THREE from 'three';
 import { buildSceneryGeometry, SLAB_VARIANTS, disposeScenerySlabPieces } from './SceneryGeometry';
 import type { PropShadowVolume } from './PropShadows';
 export type { PropShadowVolume } from './PropShadows';
-import { frostSurface, winter, winterRange, winterSky } from '../../render/BlizzardWeather';
+import {plantShock} from '../../render/MeteorLighting';
+import {PLANT_STRESS_FRAGMENT,PLANT_STRESS_VERTEX} from '../../render/PlantWeather';
+import { frostSurface, winter, winterRange, winterSky, squall } from '../../render/BlizzardWeather';
 import { crystalSolid, fractureColumn, crystalSurfaceGeometry, crystalTexture, disposeCrystalTexture, type CrystalColumn, type CrystalSolid } from './CrystalFracture';
 import { hash2 } from '../TerrainNoise';
+import { PLANT_CELL } from './PlantDamage';
 import { tileById, type TileDef } from '../Tiles';
 import { LOD_RANGES } from '../../visibility';
 import { compositeFrameToCanvas } from '../../../ui/shared/ftxFrameToCanvas';
@@ -261,7 +264,7 @@ export const CRYSTAL_YIELD_MAX = 100;
 
 /** 散布网格：20×20 cell × 3m */
 export const PROP_GRID = 20;
-export const PROP_CELL = 3;
+export const PROP_CELL = PLANT_CELL;
 
 /** 单 chunk 装饰实体上限（预算闸门） */
 export const PROP_BUDGET = 150;
@@ -1034,6 +1037,24 @@ interface PlantBatch {
   dirty: Set<number>;
 }
 
+// Byte 0: 0 shelter, 1 exposed, 2..255 growing ice. Byte 1: combustion, 255 gone.
+export function setPlantCondition(cx:number,cz:number,index:number,ice:number,burn:number){
+  const segs=PLANT_CHUNK_SEGS.get(cx+'|'+cz);
+  if(!segs)return;
+  for(const seg of segs){
+    const i=seg.planIdx.indexOf(index);
+    if(i<0)continue;
+    const attr=seg.batch.mesh.geometry.getAttribute('aCondition') as THREE.InstancedBufferAttribute;
+    const slot=seg.start+i;
+    attr.setXY(slot,ice<0?0:(1+254*ice)/255,burn>=1?1:Math.min(254/255,burn));
+    attr.needsUpdate=true;
+    return;
+  }
+}
+export function plantHeight(def:MapEntityDecorBase,p:PlannedProp){
+  return p.scale*(def.geometry?.params.size??1)*(.8+.4*hash2(p.x*13.7,p.z*7.3,4242));
+}
+
 const PLANT_BATCHES = new Map<string, PlantBatch>();
 /** chunkKey"{cx}|{cz}" → 该 chunk 在本批池里登记的全部段（一 key 一段） */
 const PLANT_CHUNK_SEGS = new Map<string, Set<PlantSeg>>();
@@ -1060,7 +1081,14 @@ function ensureBatchCapacity(b: PlantBatch, need: number): void {
   if (b.mesh && b.cap >= need) return;
   let cap = b.cap > 0 ? b.cap : 64;
   while (cap < need) cap *= 2;
-  const mesh = new THREE.InstancedMesh(b.geo, b.mat, cap);
+  // The card template is shared across species. Per-instance data belongs to
+  // the batch, so growth replaces its small geometry and copies occupied slots.
+  const geometry=b.geo.clone();
+  const condition=new THREE.InstancedBufferAttribute(new Uint8Array(cap*2),2,true);
+  condition.setUsage(THREE.DynamicDrawUsage);
+  if(b.mesh)condition.array.set(b.mesh.geometry.getAttribute('aCondition').array);
+  geometry.setAttribute('aCondition',condition);
+  const mesh = new THREE.InstancedMesh(geometry, b.mat, cap);
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   const col = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
   col.setUsage(THREE.DynamicDrawUsage);
@@ -1072,6 +1100,7 @@ function ensureBatchCapacity(b: PlantBatch, need: number): void {
     const old = b.mesh.instanceColor;
     if (old) mesh.instanceColor.array.set(old.array as Float32Array);
     PLANT_BATCH_ROOT.remove(b.mesh);
+    b.mesh.geometry.dispose();
     b.mesh.dispose();
   }
   mesh.count = b.used;
@@ -1281,6 +1310,7 @@ export function tickPlantGust(dt: number): void {
 function clearPlantBatches(): void {
   for (const b of PLANT_BATCHES.values()) {
     PLANT_BATCH_ROOT.remove(b.mesh);
+    b.mesh.geometry.dispose();
     b.mesh.dispose();
     b.dirty.clear();
   }
@@ -1479,7 +1509,7 @@ function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: numb
       uFrames: { value: frames },
       uVat: { value: vat },
       uTime: PLANT_TIME,
-      uWinter:winter,uWinterRange:winterRange,uWinterSky:winterSky,
+      uWinter:winter,uWinterRange:winterRange,uWinterSky:winterSky,uSquall:squall,...plantShock,
       uVatPeriod: { value: 2.6 },   // VAT 循环周期（秒）
       uSway: { value: 0.10 },       // 扭动幅度（米；按实例尺寸同比放大）
       uGustAmp: { value: PROP_GUST_AMP }, // ★ 子弹扫掠顶部扭曲幅度（比 uSway 大一个量级）
@@ -1491,6 +1521,7 @@ function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: numb
       uHideFar: { value: PROP_LOD_FADE_FAR },
     },
     vertexShader: /* glsl */ `
+      ${PLANT_STRESS_VERTEX}
       attribute float aQuad;
       uniform sampler2D uVat;
       uniform float uTime;
@@ -1515,17 +1546,16 @@ function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: numb
         float d = length(inst.xz - cameraPosition.xz);
         vCamDist = d;
         // ★ 顶点带剔除：≥140m 整株不产生任何片元
-        if (d >= uHideFar) {
+        if (d >= uHideFar || aCondition.y>=.999 || instanceMatrix[1].y==0.) {
           gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           return;
         }
         // ★ 风幅度随距离渐隐（近段满幅 → uFadeFar 处归零）
         float wind = 1.0 - smoothstep(uFadeNear, uFadeFar, d);
         vec2 sway = vec2(0.0);
-        float iScale = 1.0;
+        float iScale = instanceMatrix[1].y;
         // ★ 2 级（远处）不用 VAT：风已归零的实例跳过采样（省顶点纹理采样 + hash）
         if (wind > 0.001) {
-          iScale = (length(instanceMatrix[0].xyz) + length(instanceMatrix[1].xyz) + length(instanceMatrix[2].xyz)) / 3.0;
           float phase = fract(sin(dot(inst.xz, vec2(12.9898, 78.233))) * 43758.5453);
           vec2 vat = texture2D(uVat, vec2(uv.y, fract(uTime / uVatPeriod + phase))).rg * 2.0 - 1.0;
           sway = vat * uSway * iScale * wind;
@@ -1548,13 +1578,12 @@ function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: numb
         if (aQuad > 0.5) lp.x *= (1.0 - k);
         vec4 wp = modelMatrix * (instanceMatrix * vec4(lp, 1.0));
         // ★ 上部扭动：世界 XZ 位移（根部 uv.y=0 → VAT 权重 0 → 底边两点固定）
-        sway *= 1.-.94*uWinter.y;
-        wp.x += sway.x;
-        wp.z += sway.y;
+        wp.xyz+=stormBend(inst.xyz,iScale,uv.y,wind,sway);
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: /* glsl */ `
+      ${PLANT_STRESS_FRAGMENT}
       uniform sampler2DArray uMap;
       uniform vec3 uWinter,uWinterSky;
       uniform vec2 uWinterRange;
@@ -1574,11 +1603,7 @@ function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: numb
         float a = 1.0 - smoothstep(uHideNear, uHideFar, vCamDist);
         float dith = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
         if (a <= dith) discard;
-        if(uWinter.y>.001){
-          float bright=dot(c.rgb,vec3(.24,.64,.12));
-          float cap=smoothstep(.22,.88,bright*.8+vUv.y*.64);
-          c.rgb=mix(c.rgb,vec3(.81,.92,1.)*(.48+.52*bright),uWinter.y*(.19+.77*cap));
-        }
+        c.rgb=weatherPlant(c.rgb,vUv,uWinter);
         if(uWinter.x>.001){
           float fog=smoothstep(uWinterRange.x,uWinterRange.y,vCamDist);
           c.rgb=mix(c.rgb,uWinterSky,fog*min(1.,uWinter.x*2.));
@@ -1608,7 +1633,6 @@ registerPropRenderer('plant', {
   build(def: MapEntityDecorBase, instances: PlannedProp[], ctx?: PropRenderContext): THREE.Object3D | null {
     const atlas = PROP_ATLAS.get(def.key);
     if (!atlas || atlas.frameCount === 0) return null;
-    const size = def.geometry?.params?.size ?? 1;
     // ★ 着地补偿：贴图底部留白按比例下沉（缺省 15% 高度；可按 key 用 params.groundSink 调）
     const groundSink = def.geometry?.params?.groundSink ?? 0.15;
     const frames = Math.min(4, atlas.frameCount);
@@ -1637,12 +1661,15 @@ registerPropRenderer('plant', {
     };
     const mat = b.mesh.instanceMatrix.array as Float32Array;
     const carr = b.mesh.instanceColor!.array as Float32Array;
+    const condition = b.mesh.geometry.getAttribute('aCondition') as THREE.InstancedBufferAttribute;
+    for(let slot=start;slot<start+n;slot++)condition.setXY(slot,1/255,0);
+    condition.needsUpdate=true;
     const planIdx = ctx?.planIdx;
     for (let i = 0; i < n; i++) {
       const p = instances[i];
       const frame = p.variant % frames;
       // ★ 随机浮动：每株在基准大小上再乘 0.8~1.2（位置 hash 确定性 → 重建不跳变）
-      const sc = p.scale * size * (0.8 + 0.4 * hash2(p.x * 13.7, p.z * 7.3, 4242));
+      const sc = plantHeight(def,p);
       const wx = ox + p.x;
       // ★ 着地补偿：随尺寸按比例下沉（贴图底边留白被同比例放大 → 消除"悬浮感"）
       const wy = p.y - sc * groundSink;

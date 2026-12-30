@@ -26,7 +26,7 @@ import { ReassembleRuntime } from './core/reassembleRuntime';
 import type { LimbEntity } from './core/combat/limbEntities';
 import { ARM_BODY_KEYS, restVisualQuatOf, invQuatOf } from './core/skeleton';
 import { SummonRuntime, type SummonKind } from './core/summonRuntime';
-import { applyHandPose, BOMB_RADIUS, propAnchor } from './core/combat/handPoses';
+import { applyHandPose, BOMB_RADIUS, palmPoint, propAnchor } from './core/combat/handPoses';
 import { resetJumpHome } from './core/squatStance';
 import { supportCleanReset } from './core/servo/supportClean';
 import { resetRescueState } from './core/servo/rescue';
@@ -729,6 +729,14 @@ async function boot(): Promise<void> {
   const tmpArmorQuat = new THREE.Quaternion();
 
   const tmpPropPos = new THREE.Vector3();
+  const tmpPropDir = new THREE.Vector3();
+  const tmpPropRadial = new THREE.Vector3();
+  const tmpPropNormal = new THREE.Vector3();
+  const tmpPropZ = new THREE.Vector3();
+  const tmpPropX = new THREE.Vector3();
+  const tmpPropMatrix = new THREE.Matrix4();
+  const tmpPropQuat = new THREE.Quaternion();
+  const tmpPropUp = new THREE.Vector3(0, 1, 0);
   const makePropMesh = (kind: SummonKind): THREE.Group => {
     const g = new THREE.Group();
     const add = (geo: THREE.BufferGeometry, color: number, pos: [number, number, number], rot?: [number, number, number]): THREE.Mesh => {
@@ -784,17 +792,52 @@ async function boot(): Promise<void> {
       const s = u * u * (3 - 2 * u);
       g.position.y = -0.45 + (g.position.y + 0.45) * s;
     }
+    if (heldProp.kind === 'knife') {
+      const pl = palmPoint(sim, 'l'), pr = palmPoint(sim, 'r');
+      tmpPropDir.set(pl[0] - pr[0], pl[1] - pr[1], pl[2] - pr[2]);
+      const ri = sim.body.indexByKey.get('palm_r')!;
+      const rq = sim.body.bodies[ri]!.rotation();
+      tmpPropQuat.set(rq.x, rq.y, rq.z, rq.w);
+      tmpPropNormal.set(1, 0, 0).applyQuaternion(tmpPropQuat);
+      tmpPropDir.addScaledVector(tmpPropNormal, -tmpPropDir.dot(tmpPropNormal));
+      const tp = sim.body.torso().translation();
+      tmpPropRadial.set(g.position.x - tp.x, 0, g.position.z - tp.z);
+      if (tmpPropRadial.lengthSq() < 1e-6) tmpPropRadial.set(1, 0, 0);
+      tmpPropRadial.normalize();
+      if (tmpPropDir.lengthSq() < 1e-6) tmpPropDir.copy(tmpPropRadial);
+      else tmpPropDir.normalize();
+      if (tmpPropDir.dot(tmpPropRadial) < 0) tmpPropDir.negate();
+      tmpPropDir.addScaledVector(tmpPropRadial, 0.25).normalize();
+      if (tmpPropDir.y > 0.72) { tmpPropDir.y = 0.72; tmpPropDir.normalize(); }
+      tmpPropZ.copy(tmpPropUp).addScaledVector(tmpPropDir, -tmpPropDir.y);
+      if (tmpPropZ.lengthSq() < 1e-5) tmpPropZ.set(0, 0, 1).addScaledVector(tmpPropDir, -tmpPropDir.z);
+      tmpPropZ.normalize();
+      tmpPropX.crossVectors(tmpPropDir, tmpPropZ).normalize();
+      tmpPropZ.crossVectors(tmpPropX, tmpPropDir).normalize();
+      tmpPropMatrix.makeBasis(tmpPropX, tmpPropDir, tmpPropZ);
+      g.quaternion.setFromRotationMatrix(tmpPropMatrix);
+    } else {
+      g.quaternion.identity();
+    }
   };
   const maintainHeldProp = (): void => {
     if (!heldProp) return;
     const p = heldProp;
-    for (const sd of ['l', 'r'] as const) {
-      applyHandPose(control.manual, p.kind, p.hand, sd, p.kind === 'knife' || sd === p.hand ? 'hold' : 'guard');
+    const walking = control.walkActive || control.singleLegActive;
+    if (p.kind === 'knife') {
+      for (const sd of ['l', 'r'] as const) applyHandPose(control.manual, p.kind, p.hand, sd, 'hold');
+    } else {
+      applyHandPose(control.manual, p.kind, p.hand, p.hand, 'hold');
+      if (!walking) applyHandPose(control.manual, p.kind, p.hand, p.hand === 'l' ? 'r' : 'l', 'guard');
     }
     // 物理负载使用当前刚体的掌心，显示滤波只作用于网格。
     tmpPropPos.set(...propAnchor(sim, p.kind, p.hand));
     const massEnv = Number(p.kind === 'knife' ? (__ENV.SQC_KNIFE_MASS ?? 1.2) : (__ENV.SQC_BOMB_MASS ?? 6.0));
-    sim.heldLoad = { mass: Number.isFinite(massEnv) ? Math.max(0, massEnv) : 0, x: tmpPropPos.x, y: tmpPropPos.y, z: tmpPropPos.z };
+    sim.heldLoad = {
+      mass: Number.isFinite(massEnv) ? Math.max(0, massEnv) : 0,
+      x: tmpPropPos.x, y: tmpPropPos.y, z: tmpPropPos.z,
+      kind: p.kind, hand: p.hand,
+    };
   };
 
   // ── 动作按钮 → 动作层（独立系统）──
@@ -1061,7 +1104,12 @@ async function boot(): Promise<void> {
     if (name === 'reassemble') { startReassembleRequest(btn, false); return; }
     if (dashRt && name !== 'dash') { console.log('[DASH] busy'); return; }
     if (dashEnded && name !== 'reset') { if (name === 'dash') console.log('[DASH] ended - press reset'); return; }
-    if (heldProp) { clearHeldProp(); control.manual.clear(); }
+    const CARRY_ACTIONS = new Set([
+      'slsR', 'slsL', 'walk', 'walkcycle', 'walkcycleL', 'walkapp', 'walkstop',
+      'standTurnL', 'standTurnR', 'turnInL', 'turnInR', 'turnArcL', 'turnArcR',
+    ]);
+    const carryingAction = !!heldProp && CARRY_ACTIONS.has(name);
+    if (heldProp && !carryingAction) { clearHeldProp(); control.manual.clear(); }
     if (name !== 'jump' && name !== 'dash') resetJumpHome(sim);
     if (name === 'jump' && (squatRt || jumpAwaitStand)) {
       if (squatRt) {
@@ -1137,6 +1185,15 @@ async function boot(): Promise<void> {
         appDisturbance.stop();
         if (control.walkActive) control.cancelWalk();
         if (control.singleLegActive) control.cancelSingleLeg();
+        if (heldProp) {
+          const ccw = name === 'standTurnL';
+          const ok = startTurn('in-place', ccw ? 'ccw' : 'cw', {
+            targetYaw: (ccw ? -40 : 40) * Math.PI / 180,
+            stance: heldProp.kind === 'bomb' ? heldProp.hand : undefined,
+          });
+          setActive(ok ? btn : null);
+          break;
+        }
         const ok = control.startStandTurn({
           hipYaw: (name === 'standTurnL' ? 40 : -40) * Math.PI / 180,
           duration: 2.0,
@@ -1153,7 +1210,10 @@ async function boot(): Promise<void> {
         appDisturbance.stop();
         const arc = name.startsWith('turnArc');
         const dir = name.endsWith('L') ? 'ccw' as const : 'cw' as const;
-        const ok = startTurn(arc ? 'arc' : 'in-place', dir);
+        const carryStance = arc && heldProp?.kind === 'bomb'
+          ? (heldProp.hand === 'l' ? 'r' : 'l')
+          : undefined;
+        const ok = startTurn(arc ? 'arc' : 'in-place', dir, carryStance ? { stance: carryStance } : undefined);
         setActive(ok ? btn : null);
         break;
       }
@@ -1347,6 +1407,7 @@ async function boot(): Promise<void> {
         break;
       }
     }
+    if (carryingAction && heldProp) maintainHeldProp();
   }
   for (const b of buttons) {
     b.addEventListener('click', () => { void act(b.dataset.act ?? '', b); });
@@ -1763,7 +1824,17 @@ ${jointDump().join('\n')}`;
     viewer.syncShowcase(sim, dt);
     syncPropMesh();
     (globalThis as { __SQC_HELD_PROP?: unknown }).__SQC_HELD_PROP = heldProp
-      ? { kind: heldProp.kind, hand: heldProp.hand, visible: heldProp.group.visible, pos: [+heldProp.group.position.x.toFixed(3), +heldProp.group.position.y.toFixed(3), +heldProp.group.position.z.toFixed(3)], load: sim.heldLoad ? +sim.heldLoad.mass.toFixed(2) : 0 }
+      ? { kind: heldProp.kind, hand: heldProp.hand, visible: heldProp.group.visible, pos: [+heldProp.group.position.x.toFixed(3), +heldProp.group.position.y.toFixed(3), +heldProp.group.position.z.toFixed(3)], dir: heldProp.kind === 'knife' && heldProp.group.visible ? tmpPropDir.toArray().map((v) => +v.toFixed(3)) : null, load: sim.heldLoad ? +sim.heldLoad.mass.toFixed(2) : 0 }
+      : null;
+    (globalThis as { __SQC_CARRY_STATE?: unknown }).__SQC_CARRY_STATE = heldProp
+      ? {
+          kind: heldProp.kind,
+          hand: heldProp.hand,
+          walking: control.walkActive,
+          singleLeg: control.singleLegActive,
+          action: control.actions.status.id || null,
+          load: sim.heldLoad ? +sim.heldLoad.mass.toFixed(2) : 0,
+        }
       : null;
     viewer.render();
     updateHud(now);

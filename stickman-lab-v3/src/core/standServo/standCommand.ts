@@ -141,6 +141,12 @@ export class StandServoCommand implements LowerBodyCommand {
     }
     this.elapsed += dt;
     const st0 = ctx.stage0 ?? (globalThis as { __SQC_STAGE0?: Stage0State }).__SQC_STAGE0;
+    const whole = st0?.whole;
+    const comXNow = whole ? whole.com.x : Number(st0?.comX) || 0;
+    const comYNow = whole ? whole.com.y : Number(st0?.comY) || 0;
+    const comZNow = whole ? whole.com.z : Number(st0?.comZ) || 0;
+    const comVXNow = whole ? whole.comVel.x : Number(st0?.comVX) || 0;
+    const comVZNow = whole ? whole.comVel.z : Number(st0?.comVZ) || 0;
     const stance = readStanceFrame(ctx.world);
     const staggered = stance.staggered;
 
@@ -159,8 +165,8 @@ export class StandServoCommand implements LowerBodyCommand {
     if (this.handoffBalance && st0) {
       const fx0 = staggered ? this.stanceCenterX : 0.5 * (Number(st0.feet[0]?.footX ?? 0) + Number(st0.feet[1]?.footX ?? 0));
       const fz0 = staggered ? this.stanceCenterZ : 0.5 * (Number(st0.feet[0]?.footZ ?? 0) + Number(st0.feet[1]?.footZ ?? 0));
-      const err = Math.hypot(Number(st0.comX) - fx0, Number(st0.comZ) - fz0);
-      const vel = Math.hypot(Number(st0.comVX) || 0, Number(st0.comVZ) || 0);
+      const err = Math.hypot(comXNow - fx0, comZNow - fz0);
+      const vel = Math.hypot(comVXNow, comVZNow);
       const settled = this.elapsed >= 0.5 && err <= 0.015 && vel <= 0.05;
       this.handoffSettledT = settled ? this.handoffSettledT + dt : 0;
       if (this.handoffSettledT >= 0.25 && !staggered) { this.handoffBalance = false; this.handoffFromWalk = false; }
@@ -186,12 +192,12 @@ export class StandServoCommand implements LowerBodyCommand {
       if (!target && this.handoffBalance) {
         const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
         const kp = Math.max(0, Number(env.SQC_STAND_HANDOFF_KP ?? 3.0) || 0);
-        const h = Math.max(0.55, Number(st0.comY) || 0.94);
+        const h = Math.max(0.55, comYNow || 0.94);
         const om = Math.sqrt(9.81 / h);
         const fx = staggered ? this.stanceCenterX : 0.5 * (Number(st0.feet[0]?.footX ?? 0) + Number(st0.feet[1]?.footX ?? 0));
         const fz = staggered ? this.stanceCenterZ : 0.5 * (Number(st0.feet[0]?.footZ ?? 0) + Number(st0.feet[1]?.footZ ?? 0));
-        const cx = Number(st0.comX) || 0, cz = Number(st0.comZ) || 0;
-        const cvx = Number(st0.comVX) || 0, cvz = Number(st0.comVZ) || 0;
+        const cx = comXNow, cz = comZNow;
+        const cvx = comVXNow, cvz = comVZNow;
         if (this.handoffFromWalk) {
           // 行走→站立：在捕获点目标上加入适度速度阻尼（kv 可调），避免步行末速在站立
           // 首秒内把 COM 横向甩出 5cm，同时不像满 DCM 那样把 CoP 目标推到支撑边缘饱和。
@@ -240,8 +246,8 @@ export class StandServoCommand implements LowerBodyCommand {
           this.turnBaseAnkleRoll[k] = ar >= 0 ? bodyNow.dofs[ar]!.angle : 0;
           this.turnBaseFootRoll[k] = Number(st0.feet[k]?.footWorldRoll ?? 0) || 0;
         }
-        this.turnBaseComZ = Number(st0.comZ ?? 0) || 0;
-        this.turnBaseComX = Number(st0.comX ?? 0) || 0;
+        this.turnBaseComZ = comZNow;
+        this.turnBaseComX = comXNow;
         const tbi = bodyNow.indexByKey.get('torso');
         this.turnBaseTorsoYaw = tbi !== undefined ? worldAngles(bodyNow.bodies[tbi]!.rotation())[1] : 0;
         this.turnBaseReady = true;
@@ -254,14 +260,14 @@ export class StandServoCommand implements LowerBodyCommand {
         const lx = Math.sin(this.turnBaseTorsoYaw), lz = Math.cos(this.turnBaseTorsoYaw);
         const shift = this.turnComShiftLeft * sm;
         const tx = this.turnBaseComX + lx * shift, tz = this.turnBaseComZ + lz * shift;
-        const comX = Number(st0.comX ?? 0) || 0, comZ = Number(st0.comZ ?? 0) || 0;
+        const comX = comXNow, comZ = comZNow;
         const errLeft = (tx - comX) * lx + (tz - comZ) * lz;
         deltaRoll = Math.max(-0.095, Math.min(0.095, 2.0 * shift + 1.0 * errLeft));
       } else if (Math.abs(this.turnComShiftZ) > 1e-9) {
         // 站立换重基元：COM 侧向闭环 -> 双侧髋 roll 命令（限幅在稳定区 ±4.6°），
         // 踝 roll 仍只做平贴限位补偿；PD 由现有执行器完成。
         const targetZ = this.turnBaseComZ + this.turnComShiftZ * sm;
-        const comZ = Number(st0.comZ ?? 0) || 0;
+        const comZ = comZNow;
         // 前馈近似逆增益 + COM 误差反馈；限幅在站立换重稳定区（约 ±5.4° 髋 roll）。
         deltaRoll = Math.max(-0.095, Math.min(0.095, 2.0 * this.turnComShiftZ * sm + 1.0 * (targetZ - comZ)));
       }

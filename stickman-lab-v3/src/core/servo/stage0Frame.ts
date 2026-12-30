@@ -1,6 +1,7 @@
 import type { World } from '../world';
 import type { Stage0State } from './pipelineTypes';
 import { buildStage0, type Stage0Ctl } from './stage0';
+import { computeWholeBody } from './wholeBody';
 
 const _last = new WeakMap<World, { clock: number; state: Stage0State }>();
 
@@ -12,6 +13,8 @@ export function updateStage0(w: World, ctl: Stage0Ctl): Stage0State {
     return hit.state;
   }
   const st = buildStage0(w, ctl);
+  const whole = computeWholeBody(w, st);
+  if (whole) st.whole = whole;
   _last.set(w, { clock: w.clock, state: st });
   (globalThis as { __SQC_STAGE0?: unknown }).__SQC_STAGE0 = st;
   return st;

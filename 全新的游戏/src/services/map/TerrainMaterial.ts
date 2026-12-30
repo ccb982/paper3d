@@ -26,7 +26,8 @@
 // ============================================================
 
 import * as THREE from 'three';
-import { winter } from '../render/BlizzardWeather';
+import { winter,squall } from '../render/BlizzardWeather';
+import {METEOR_GLSL,meteorUniforms} from '../render/MeteorLighting';
 import { TERRAIN_RAW_POSITIONS } from '../../platform/RuntimeBudget';
 import { terrainSurfaceUniform, TERRAIN_SURFACE_GLSL } from './TerrainSurface';
 import { SURFACE_LAYERS, materialFnIndex, TERRAIN_QUIET, FRACTURE } from './TerrainSurfaceCatalog';
@@ -611,6 +612,7 @@ const FRAGMENT_MAIN = /* glsl */ `
         uniform vec2 uSunSide;
         uniform float uSunDay;
         uniform vec3 uWinter;
+        uniform vec4 uSquall;
         uniform vec3 uAmbientColor;
         uniform vec3 uSunColor;
         varying vec2 vUv;
@@ -744,13 +746,19 @@ const FRAGMENT_MAIN = /* glsl */ `
           }
 
           if (uWinter.y > .001) {
-            float drift = .68*vnoise2(vWorld*vec2(.16,.37)) + .32*vnoise2(vWorld*vec2(.55,1.7));
+            vec2 downwind=vec2(dot(vWorld,vec2(.925,.38)),dot(vWorld,vec2(-.38,.925)));
+            float drift=.68*vnoise2(downwind*vec2(.11,.48))+.32*vnoise2(downwind*vec2(.38,1.7));
+            if(uSquall.z>.03&&distCam<50.){
+              float sweep=vnoise2(downwind*vec2(.21,1.1)-vec2(uSquall.x*2.42,0.));
+              drift+=.32*uSquall.z*(sweep-.5)*(1.-smoothstep(20.,50.,distCam));
+            }
             float cover = smoothstep(.05,.73, uWinter.y + .76*(drift-.5));
             cover *= smoothstep(.0,.36,uWinter.y)*smoothstep(.1,.82,Nw.y);
             float ambientSnow = (.19+.81*uSunDay)*(.45+.25*lm.g+.17*lm.r+.21*drift);
             vec3 snow = mix(vec3(.40,.57,.78),vec3(.90,.96,1.),drift)*ambientSnow;
             lit = mix(lit,snow,cover*.89);
           }
+          if(uSiteCount>0||uBolide.w>.001)lit=illuminateImpact(lit,vWp,Nw);
           gl_FragColor = vec4(lit, 1.0);
           #include <tonemapping_fragment>   // ★ 与全局 ACES 管线对齐（缺了会偏色）
           #include <colorspace_fragment>
@@ -812,7 +820,7 @@ export class TerrainMaterial extends THREE.ShaderMaterial {
     super({
       defines:{...(table.texture?{TERRAIN_TABLE_TEXTURE:1}:{}),...(TERRAIN_RAW_POSITIONS?{TERRAIN_RAW_POSITION:1}:{})},
       uniforms: Object.assign(THREE.UniformsUtils.clone(THREE.UniformsLib.fog), {
-        uWinter:winter,
+        uWinter:winter,uSquall:squall,...meteorUniforms,
         uSurfaces: terrainSurfaceUniform(),
         uAlbedo: { value: albedo },
         uLightmap: { value: lightmap },
@@ -866,7 +874,7 @@ export class TerrainMaterial extends THREE.ShaderMaterial {
           #include <fog_vertex>
         }
       `,
-      fragmentShader: MATERIAL_GLSL + PATCH_DECOR_GLSL + FRAGMENT_MAIN,
+      fragmentShader: MATERIAL_GLSL + PATCH_DECOR_GLSL + METEOR_GLSL + FRAGMENT_MAIN,
       fog: true, // ★ 场景有 THREE.Fog——必须参与雾，否则远端地形浮在背景外
     });
     // ★ 必须 false：vertexColors=true 时 three 会注入 `attribute vec3 color`（USE_COLOR），
@@ -1036,6 +1044,7 @@ const WALL_FRAG = /* glsl */ `
       float rim = .42+.10*sin(vWpos.x*1.7+vWpos.z*2.9+vWpos.y*.24);
       lit = mix(lit,vec3(.33,.53,.75)*(.17+.83*uSunDay),rim*uWinter.y);
     }
+    if(!isWaterWall&&(uSiteCount>0||uBolide.w>.001))lit=illuminateImpact(lit,vWpos,Nw);
     gl_FragColor = vec4(lit, 1.0);
     #include <tonemapping_fragment>   // ★ 与全局 ACES 管线对齐（顶面同款）
     #include <colorspace_fragment>
@@ -1053,7 +1062,7 @@ export class WallMaterial extends THREE.ShaderMaterial {
   ) {
     const table=materialBindings(cfg);
     const u = Object.assign(THREE.UniformsUtils.clone(THREE.UniformsLib.fog), {
-      uWinter:winter,
+      uWinter:winter,uSquall:squall,...meteorUniforms,
       uSurfaces: terrainSurfaceUniform(),
       uAlbedo: { value: albedo },
       uLightmap: { value: lightmap },
@@ -1071,7 +1080,7 @@ export class WallMaterial extends THREE.ShaderMaterial {
       defines:{...(table.texture?{TERRAIN_TABLE_TEXTURE:1}:{}),...(TERRAIN_RAW_POSITIONS?{TERRAIN_RAW_POSITION:1}:{})},
       uniforms: u,
       vertexShader: WALL_VERT(useVertexColor),
-      fragmentShader: MATERIAL_GLSL + PATCH_DECOR_GLSL + WALL_FRAG,
+      fragmentShader: MATERIAL_GLSL + PATCH_DECOR_GLSL + METEOR_GLSL + WALL_FRAG,
       fog: true,
     });
     this.releaseTable=table.release;

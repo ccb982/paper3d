@@ -19,6 +19,7 @@ import { tileById, type TileDef } from "./Tiles";
 import { generateChunk, type ChunkData, CHUNK_SIZE, BLOCK_SIZE, BLOCKS_PER_SIDE } from "./ChunkGenerator";
 import { connectedLandform } from "./LandformAccess";
 import { caveRoofHitBudget } from "./CaveDurability";
+import { PlantDamage } from "./decor/PlantDamage";
 // ★ CPU 内存探针（HUD「CPU」行）：地形数据 + 各类缓存的自计字节
 import { deepBytes, registerMemProbe } from "./MemProbe";
 import {
@@ -128,6 +129,8 @@ export class RasterMap {
    *  clearAll（换天/世界重建）清空。序号 = planChunkProps 输出数组下标
    *  （确定性重算 → 卸载重载后同一株仍是同一下标）。 */
   private harvestedStore = new Map<number, Set<number>>();
+  /** 仅供当日地块卸载、重建时回读，永不进入地图存档。 */
+  readonly plantDamage=new PlantDamage();
   /** ★ 采集次数（2026-09-14 采集上限）：chunkKey → 装饰序号 → 已采收次数。
    *  与 harvestedStore 同生命周期；次数达株 cap 时由 ChunkManager 标记已采消失。 */
   private propHarvestCounts = new Map<number, Map<number, number>>();
@@ -326,6 +329,7 @@ export class RasterMap {
     this.roofDamage.clear();
     this.mapRecords.clear();       // ★ 地形记录随世界重建清空
     this.harvestedStore.clear();   // ★ 采集物已采状态随世界重建清空
+    this.plantDamage.clear();
     this.propHarvestCounts.clear();// ★ 采集次数随世界重建清空（与已采标识同生命周期）
     this.crystalCollected.clear(); // ★ 晶体已采量随世界重建清空（每天重置 → 晶体可再生）
     this.pendingLoads.length = 0;
@@ -462,6 +466,7 @@ export class RasterMap {
    */
   beginDay(day: number): void {
     if (day === this.dayStamp) return;
+    this.plantDamage.clear();
     this.dayStamp = day;
     this.crystalCollected.clear();
   }

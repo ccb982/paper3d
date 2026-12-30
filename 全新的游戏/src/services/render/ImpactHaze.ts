@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { winter } from './BlizzardWeather';
+import { winter,squall } from './BlizzardWeather';
 import type { SkyGradient,SunSample } from './SunCycle';
 
 /** Temporary atmospheric optics. Never change solar time, battle progress or moon phase. */
@@ -14,7 +14,7 @@ export class ImpactHaze {
   }
 
   sun(raw:SunSample):SunSample {
-    const a=this.strength,wind=winter.value.x;
+    const a=this.strength,wind=Math.max(winter.value.x,squall.value.y*.83);
     if(!a&&!wind)return raw;
     const s=this.light;
     s.dir=raw.dir;
@@ -32,12 +32,12 @@ export class ImpactHaze {
   }
 
   sky(raw:SkyGradient,daylight:number):SkyGradient {
-    const wind=winter.value.x;
+    const wind=Math.max(winter.value.x,squall.value.y*.83);
     if(!this.strength&&!wind)return raw;
     const s=this.gradient;
     if(wind){
-      s.horizon=this.blend(raw.horizon,this.blend(0x283a55,0xb2cadc,daylight),wind);
-      s.zenith=this.blend(raw.zenith,this.blend(0x172438,0x728ba2,daylight),wind);
+      s.horizon=this.blend(raw.horizon,this.blend(0x283a55,0x93b2ca,daylight),wind);
+      s.zenith=this.blend(raw.zenith,this.blend(0x172438,0x354b65,daylight),wind);
       s.ground=this.blend(raw.ground,s.horizon,wind);
       return s;
     }

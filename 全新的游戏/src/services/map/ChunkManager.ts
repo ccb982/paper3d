@@ -72,13 +72,14 @@ import {
 import { planChunkDecals, type PlannedDecal } from './decor/TileDecalBase';
 import { packPropVolumes } from './decor/PropShadows';
 import {
-  planChunkProps, buildPropLayer, computePropVolumes, mapDecorByKey,
+  plantHeight, planChunkProps, buildPropLayer, computePropVolumes, mapDecorByKey,
   CRYSTAL_YIELD_MIN, CRYSTAL_YIELD_MAX,
   crystalBreakPiece, crystalMaterial, crystalGeometryFor, crystalRemovedCount, forEachCrystalWorldTip, slabLocalKey,
   type ChunkGroundHost, type PlannedProp,
 } from './decor/MapEntityDecorBase';
 // ★ 采集物植被（side-effect 注册：草丛/花丛/浆果丛/小树）
 import { isCollectibleKey } from './decor/CollectibleProps';
+import { PlantEnvironment } from './decor/PlantEnvironment';
 import { caveUndersideY, buildCaveCaps, disposeCaveCapShared } from './decor/CaveCap';
 import { disposeTileLabelCache } from './debug/TileLabels';
 import { buildPlatformAprons, type ApronPhysics } from './decor/PlatformApron';
@@ -236,6 +237,7 @@ export interface DecorPlan {
 /** ★ 运行时装饰实体索引条目（权威=实际存在于场景的装饰物；含无碰撞采集物，
  *  与 propRegistry 同步登记/销毁；index = 本 chunk 装饰计划数组下标，采集用） */
 export interface DecorPropInstance {
+  unavailable?:boolean; frost?:number; burn?:number;
   key: string;
   cx: number;
   cz: number;
@@ -309,6 +311,7 @@ export class ChunkManager {
   /** 装饰物碰撞体 id（key → entity.id[]；随 chunk 生灭） */
   private propBodies = new Map<number, number[]>();
   /** ★ 装饰实体运行时索引（key → 实例[]；与 propBodies 同生命周期，命中解析只在真实存在物上判定） */
+  readonly vegetation:PlantEnvironment;
   private propRegistry = new Map<number, DecorPropInstance[]>();
   /** ★ 石围裙地面刚体 id（key → entity.id；trimesh，与地形同管线，随 chunk 生灭） */
   private apronBodies = new Map<number, number>();
@@ -727,6 +730,7 @@ export class ChunkManager {
   ) {
     this.scene = scene;
     this.raster = raster;
+    this.vegetation=new PlantEnvironment(scene,raster,this.propRegistry);
     this.host = host;
     this.onChunkActivated = opts?.onChunkActivated;
     // ★ 测试地图：整个世界只有出生 chunk(0,0)，每块地块挂名字标牌
@@ -1667,6 +1671,7 @@ export class ChunkManager {
 
   /** 完整清理（模式退出调用）：队列/在途作废 → 刚体 → 视觉 → 烘焙缓存 */
   dispose(): void {
+    this.vegetation.dispose();
     this.flushBulletImpactBatch();
     this.queue.length = 0;        // ★ 清空构建队列
     this.queuedKeys.clear();
@@ -3194,7 +3199,7 @@ const key2 = chunkKeyOf(cx, cz);
     entry.sharedTop=this.reconcileSharedFine(group,entry.sharedTop,topG.sharedFine,entry.top.material as THREE.Material,bounds?.top);
     if(entry.wall)entry.sharedWall=this.reconcileSharedFine(group,entry.sharedWall,wallG.sharedFine,entry.wall.material as THREE.Material,bounds?.wall);
     // ④ 装饰：按脏区模式处理（none=保留 / props=只拆道具层 / full=拆整层）
-    //   ★★ full 传 detachVisual=false（2026-11-15）：只清刚体/索引，**视觉层留在 group 里**
+    //   ★★ 全量重挂前只清碰撞相关索引。旧视觉层和无碰撞植被保持同步。
     //   —— 补挂（drainDecorJobs full 段）本身就是"先建新层 → 再拆旧层"的无缝替换；
     //   在这里提前拆会让整块装饰（所有植被）空档 1~N 帧 = 用户看到的"消失一下再出现"。
     if (decorMode === 'full') this.teardownDecorOnly(key, group, false);
@@ -3762,7 +3767,7 @@ const key2 = chunkKeyOf(cx, cz);
    *    那条路径拆完视觉到 `drainDecorJobs` 补挂之间隔着「DECOR_PER_FRAME=1 +
    *    耗时冷却 + assembleQueue 非空时整帧不补挂」三重节流 ⇒ 整块装饰（全部植被）
    *    空档 1~N 帧 ⇒ 用户看到"消失一下又出现"。
-   *    false = 只清**物理刚体与查询索引**（挖坑后旧体必须换），视觉留给补挂环节
+   *    false = 只清物理刚体及其查询索引，植被保留到补挂环节
    *    `removeDecorLayers` 做"先建新层 → 再拆旧层"（同帧无缝，与 resnapProps 同款）。 */
   private teardownDecorOnly(key: number, group: THREE.Group, detachVisual = true): void {
     const ccx = Math.floor(key / 8192) - 4096;
@@ -3777,13 +3782,8 @@ const key2 = chunkKeyOf(cx, cz);
       // 视觉已拆 → 引用同步作废（补挂时 buildDecorLayer 会重设）
       this.propLayers.delete(key);
     }
-    unregisterPlantGustChunk(ccx, ccz); // ★ 子弹扫掠扭曲条目随道具层拆除（防残留引用）
-    const oldProps = this.propBodies.get(key);
-    if (oldProps) {
-      for (const id of oldProps) this.host.destroyGround(id);
-      this.propBodies.delete(key);
-    }
-    this.propRegistry.delete(key);
+    if(detachVisual)unregisterPlantGustChunk(ccx,ccz);
+    this.teardownPropsOnly(key,!detachVisual);
     const oldApron = this.apronBodies.get(key);
     if (oldApron !== undefined) {
       this.host.destroyGround(oldApron);
@@ -3842,23 +3842,17 @@ const key2 = chunkKeyOf(cx, cz);
     });
   }
 
-  /** ★ 只拆道具层的**索引与碰撞**（围裙/台座/地形/水不动 —— §17.11）
-   *  ★★ 2026-11-15「植被被打后整 chunk 闪」修正：**不再在这里摘除/释放道具层视觉**。
-   *    本函数原先把 `propLayers` 里的旧层 `remove + disposeVisual`，
-   *    而紧跟着的 `resnapProps` 走的是"先摘旧层（**不 dispose**）→ 建新层 → 再释放旧视觉"
-   *    的无缝路径（见其 2026-11-14 修复注释）——旧层被这里提前释放后，那条路径拿不到
-   *    `oldWrap`，等于退化成"先销毁材质/纹理再重建"⇒ 植被/贴图闪一下（打一株抖一次）。
-   *    ⇒ 视觉层的拆除/释放统一交给 `resnapProps`；这里只清**索引与碰撞体**。 */
-  private teardownPropsOnly(key: number): void {
-    const ccx = Math.floor(key / 8192) - 4096;
-    const ccz = (key % 8192) - 4096;
-    unregisterPlantGustChunk(ccx, ccz); // ★ 子弹扫掠扭曲条目随道具层拆除（防残留引用）
+  /** 地形重建可能分帧完成。旧植物仍在全局实例批内，须继续接收燃烧、冻结和爆炸。
+   *  只剔除有碰撞的资源。植被索引和批段在新层就绪时由 resnapProps 或整块补挂替换。 */
+  private teardownPropsOnly(key:number,keepPlants=true):void {
     const oldProps = this.propBodies.get(key);
     if (oldProps) {
       for (const id of oldProps) this.host.destroyGround(id);
       this.propBodies.delete(key);
     }
-    this.propRegistry.delete(key);
+    const plants=keepPlants&&this.propRegistry.get(key)?.filter(p=>isCollectibleKey(p.key));
+    if(plants&&plants.length)this.propRegistry.set(key,plants);
+    else this.propRegistry.delete(key);
   }
 
   /** 晶体剩余几何与尖端查询使用相同的累计采集进度，不缩放原件。 */
@@ -4187,6 +4181,7 @@ const key2 = chunkKeyOf(cx, cz);
         const list = this.propRegistry.get(chunkKeyOf(baseCx + dx, baseCz + dz));
         if (!list) continue;
         for (const p of list) {
+          if(p.burn===1)continue;
           if (key && p.key !== key) continue; // ★ 指定类型过滤（挖矿索敌用）
           const ddx = p.x - x;
           const ddz = p.z - z;
@@ -5033,7 +5028,7 @@ const key2 = chunkKeyOf(cx, cz);
       if(def.placement.scenery)continue;
       // ★ 全量登记（无碰撞用名义半径/高度；查询只看水平距离）
       const r = def.physics?.type==='cuboid' ? def.physics.radius * p.scale : 0.6;
-      const h = def.physics?.type==='cuboid' ? def.physics.height * p.scale : 1.0;
+      const h = def.physics?.type==='cuboid' ? def.physics.height * p.scale : plantHeight(def,p);
       instances.push({
         key: p.propKey, cx, cz,
         x: cx * CHUNK_SIZE + p.x,
@@ -5041,59 +5036,19 @@ const key2 = chunkKeyOf(cx, cz);
         z: cz * CHUNK_SIZE + p.z,
         r, h, index: i,
       });
+      this.vegetation.attach(instances[instances.length-1]);
     }
     if (ids.length > 0) this.propBodies.set(key, ids);
     if (instances.length > 0) this.propRegistry.set(key, instances);
+    else this.propRegistry.delete(key);
   }
 
-  /** ★ 采集物就近查询（含 chunk/序号；E 键采集判定用）——只认采集物 key，
-   *  过滤已采；权威索引 = propRegistry（本 chunk + 8 邻环）。 */
-  queryCollectibleNear(x: number, z: number, r: number): DecorPropInstance | null {
-    if (this.boss4D || this.propRegistry.size === 0) return null;
-    const baseCx = Math.floor(x / CHUNK_SIZE);
-    const baseCz = Math.floor(z / CHUNK_SIZE);
-    const r2 = r * r;
-    let best: DecorPropInstance | null = null;
-    let bestD2 = Infinity;
-    for (let dz = -1; dz <= 1; dz++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        const list = this.propRegistry.get(chunkKeyOf(baseCx + dx, baseCz + dz));
-        if (!list) continue;
-        for (const p of list) {
-          if (!isCollectibleKey(p.key)) continue;
-          const ddx = p.x - x;
-          const ddz = p.z - z;
-          const d2 = ddx * ddx + ddz * ddz;
-          if (d2 <= r2 && d2 < bestD2) {
-            bestD2 = d2;
-            best = p;
-          }
-        }
-      }
-    }
-    return best;
+  /** Contact, projectiles and footsteps share the same live resource filter. */
+  queryCollectibleNear(x:number,z:number,r:number):DecorPropInstance|null{
+    return this.boss4D?null:this.vegetation.nearest(x,z,r);
   }
-
-  /** ★ 采集物扫掠回调（子弹 gust 用）：r 内全部采集物逐个回调（不含四维空间）。
-   *  权威索引 = propRegistry（与 queryCollectibleNear 同一套，本 chunk + 8 邻环）；
-   *  供 WorldMode 角色子弹扫掠触发植被顶部扭曲，不另建检测体系。 */
-  forEachCollectibleNear(x: number, z: number, r: number, cb: (p: DecorPropInstance) => void): void {
-    if (this.boss4D || this.propRegistry.size === 0) return;
-    const baseCx = Math.floor(x / CHUNK_SIZE);
-    const baseCz = Math.floor(z / CHUNK_SIZE);
-    const r2 = r * r;
-    for (let dz = -1; dz <= 1; dz++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        const list = this.propRegistry.get(chunkKeyOf(baseCx + dx, baseCz + dz));
-        if (!list) continue;
-        for (const p of list) {
-          if (!isCollectibleKey(p.key)) continue; // ★ 与采集同目录（含 key 过滤）
-          const ddx = p.x - x;
-          const ddz = p.z - z;
-          if (ddx * ddx + ddz * ddz <= r2) cb(p);
-        }
-      }
-    }
+  forEachCollectibleNear(x:number,z:number,r:number,cb:(p:DecorPropInstance)=>void):void{
+    if(!this.boss4D)this.vegetation.harvestable(x,z,r,cb);
   }
 
   /** ★ 挖浮空洞顶（2026-09-14）：命中岩板的 4m 块 → 按岩层厚度累计穿透，击穿才重建该 chunk 岩板

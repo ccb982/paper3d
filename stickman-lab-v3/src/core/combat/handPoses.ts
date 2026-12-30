@@ -57,8 +57,8 @@ export function holdPose(side: Side, kind: Kind = 'knife'): ArmPose {
       : pose([-0.25, -0.27, 0.48], [0, -0.19, 1.46], [-0.22, -0.03, -0.21]);
   }
   return side === 'l'
-    ? pose([0.05, 0.65, 1.16], [-0.15, 0.78, 1.13], [0.47, 0.49, -0.60])
-    : pose([-0.11, -0.63, 0.88], [0.22, -0.78, 1.15], [-0.30, -0.54, -0.50]);
+    ? pose([0.195, 0.722, 1.149], [-0.372, 0.946, 0.857], [0.458, 0.583, -0.644])
+    : pose([-0.077, -0.678, 0.723], [0.450, -0.943, 1.482], [-0.232, -0.703, -0.790]);
 }
 
 /** 躯干前倾下探时，肘部仍在体侧，避免两手随胸腔转到身后。 */
@@ -113,9 +113,9 @@ export function applyArmPose(
   manual.setAngle(`elbow_${side}`, 0, pose.elbow0, 220, 25);
   manual.setAngle(`elbow_${side}`, 1, pose.elbow1, 220, 25);
   manual.setAngle(`elbow_${side}`, 2, pose.elbow2, 220, 25);
-  manual.setAngle(`wrist_${side}`, 0, pose.wrist0, 90, 10);
-  manual.setAngle(`wrist_${side}`, 1, pose.wrist1, 90, 10);
-  manual.setAngle(`wrist_${side}`, 2, pose.wrist2, 90, 10);
+  manual.setAngle(`wrist_${side}`, 0, pose.wrist0, 140, 14);
+  manual.setAngle(`wrist_${side}`, 1, pose.wrist1, 140, 14);
+  manual.setAngle(`wrist_${side}`, 2, pose.wrist2, 140, 14);
 }
 
 export function applyHandPose(

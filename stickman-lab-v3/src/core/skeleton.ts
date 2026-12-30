@@ -2120,9 +2120,9 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
       parentLocal: dP,
       childLocal: dC,
       restRad: quatToRotVec(quatRel(qP, qC)),
-      minRad: [-90 * DEG, -175 * DEG, -90 * DEG],
-      maxRad: [90 * DEG, 175 * DEG, 90 * DEG],
-      maxTorque: [22, 22, 22],
+      minRad: [-105 * DEG, -180 * DEG, -105 * DEG],
+      maxRad: [105 * DEG, 180 * DEG, 105 * DEG],
+      maxTorque: [38, 38, 38],
     });
   }
 

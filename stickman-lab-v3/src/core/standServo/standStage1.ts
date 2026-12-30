@@ -109,13 +109,16 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
   const tau = new Float64Array(n);
   const body = w.body;
   const hl = w.heldLoad;
-  const payloadM = hl ? Math.max(0, hl.mass) : 0;
+  const whole = st.whole;
+  const payloadM = whole ? whole.payloadMass : (hl ? Math.max(0, hl.mass) : 0);
   const bodyM = w.sk.massTotal;
-  const totalM = bodyM + payloadM;
+  const totalM = whole ? whole.totalMass : bodyM + payloadM;
   const mg = Math.max(1, totalM * 9.81);
   const pShare = totalM > 0 ? payloadM / totalM : 0;
-  const effComX = st.comX * (1 - pShare) + (hl ? hl.x : st.comX) * pShare;
-  const effComZ = st.comZ * (1 - pShare) + (hl ? hl.z : st.comZ) * pShare;
+  const effComX = whole ? whole.com.x : st.comX * (1 - pShare) + (hl ? hl.x : st.comX) * pShare;
+  const effComZ = whole ? whole.com.z : st.comZ * (1 - pShare) + (hl ? hl.z : st.comZ) * pShare;
+  const effComVX = whole ? whole.comVel.x : st.comVX;
+  const effComVZ = whole ? whole.comVel.z : st.comVZ;
   const feet = st.feet;
   const activeL = !!feet[0]?.contact && feet[0].state !== 'airborne';
   const activeR = !!feet[1]?.contact && feet[1].state !== 'airborne';
@@ -143,8 +146,8 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
   }
 
   const omega = Math.sqrt(9.81 / Math.max(0.3, st.comY));
-  const dcmX = effComX + (Number(st.comVX) || 0) / omega;
-  const dcmZ = effComZ + (Number(st.comVZ) || 0) / omega;
+  const dcmX = effComX + (Number(effComVX) || 0) / omega;
+  const dcmZ = effComZ + (Number(effComVZ) || 0) / omega;
 
   const rL = footRange(feet[0]);
   const rR = footRange(feet[1]);

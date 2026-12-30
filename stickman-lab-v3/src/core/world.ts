@@ -31,6 +31,8 @@ export interface HeldLoad {
   x: number;
   y: number;
   z: number;
+  kind?: 'knife' | 'bomb';
+  hand?: 'l' | 'r';
 }
 
 export interface WorldOptions {

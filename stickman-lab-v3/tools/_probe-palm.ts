@@ -1,0 +1,12 @@
+import './_boot';
+import { World } from '../src/core/world';
+import { ControlModule } from '../src/core/control';
+import { applyHandPose } from '../src/core/combat/handPoses';
+const w = new World();
+const ctl = new ControlModule(w, { postureTone: 8 });
+ctl.actions.idleEnabled = false; w.controller = ctl; w.reset();
+for (const s of ['l','r'] as const) applyHandPose(ctl.manual,'knife','r',s,'hold');
+for(let i=0;i<300;i++) w.advance(1);
+const t0=Date.now();
+for(let i=0;i<500;i++) w.advance(1);
+console.log('500 advance ms', Date.now()-t0);

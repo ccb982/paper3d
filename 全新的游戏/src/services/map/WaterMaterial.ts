@@ -498,10 +498,24 @@ const WATER_FRAG = /* glsl */ `
     if(uWinter.z>.001){
       vec2 sheet = vWorld.xz;
       float frost = vnoise(sheet*.61)*.55 + vnoise(sheet*2.5)*.17 + .28*(1.-smoothstep(.0,.50,vDeep));
-      vec2 shard = sheet*.62 + vnoise(sheet*.37)*1.75;
-      vec3 seams = abs(fract(vec3(shard,shard.x-.66*shard.y))-.5);
-      float vein = 1.-smoothstep(.002,.018,min(seams.z,min(seams.x,seams.y)));
-      vec3 ice = mix(vec3(.11,.32,.53),vec3(.80,.93,1.),frost+.34*vein);
+      // Cracks follow irregular plates anchored to the lake bed, even while waves recede.
+      vec2 q = sheet*.38 + .095*vec2(vnoise(sheet*1.47),vnoise(sheet*1.73-13.));
+      vec2 cell = floor(q), f = fract(q);
+      float nearD = 8., secondD = 8.;
+      for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
+        vec2 b = vec2(float(i),float(j));
+        vec2 seed = vec2(hash12(cell+b),hash12(cell+b+vec2(93.,19.)));
+        vec2 delta = b+.14+.72*seed-f;
+        float d = dot(delta,delta);
+        secondD = min(secondD,max(nearD,d));
+        nearD = min(nearD,d);
+      }
+      float gap = secondD-nearD;
+      float aa = min(.075,.5*fwidth(gap));
+      float vein = (1.-smoothstep(.002,.014+aa,gap))*(.014/(.014+aa));
+      float ridge = (1.-smoothstep(.0,.12,gap))*(.38+.62*frost);
+      vec3 ice = mix(vec3(.052,.195,.334),vec3(.62,.84,.95),frost);
+      ice += vec3(.54,.73,.8)*vein - vec3(.03,.073,.09)*ridge;
       float w = smoothstep(.04,.82,uWinter.z);
       col = mix(col,ice*(.21+.79*uSunDay),w);
       alpha = mix(alpha,.97,w);

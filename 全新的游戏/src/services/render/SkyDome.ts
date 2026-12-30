@@ -13,7 +13,8 @@
 // ============================================================
 
 import * as THREE from 'three';
-import { winter } from './BlizzardWeather';
+import {bolideLight} from './MeteorLighting';
+import { winter, squall, winterNoise } from './BlizzardWeather';
 import { MOON_PROBE, moonProbe, probeMoonFlush } from '../debug/RuntimeProbe';
 import type { MoonSample, SkyGradient, SunSample } from './SunCycle';
 import type { MoonView } from '../../fx';
@@ -46,7 +47,8 @@ const SKY_FRAG = /* glsl */ `
   varying vec3 vWorldDir;
   uniform vec3 uHorizonColor;
   uniform vec3 uZenithColor;
-  uniform sampler2D uAshNoise;
+  uniform sampler2D uAshNoise,uStormNoise;
+  uniform vec4 uSquall,uBolide;
   uniform vec2 uAsh; // opacity, elapsed seconds
   uniform sampler2D uCloudPrevTex;
   uniform sampler2D uCloudCurTex;
@@ -95,6 +97,20 @@ const SKY_FRAG = /* glsl */ `
     cloudCol = mix(vec3(1.0), cloudCol, clamp(cloudSample.g * 3.0, 0.0, 1.0));
     cloudCol *= 0.75 + 0.5 * hz;
     col = mix(col, cloudCol, clamp(cloudDensity, 0.0, 1.0));
+    // Thick, low, wind-sheared cloud ceiling. The leading edge advances
+    // during the warning and dissolves into the matching horizon fog.
+    if(uSquall.y>.001&&v>0.){
+      vec2 uv=dir.xz/(.22+v)*.26;
+      vec2 drift=vec2(.925,.38)*uSquall.x*.035;
+      vec3 swell=texture2D(uStormNoise,uv-drift).rgb;
+      vec3 mist=texture2D(uStormNoise,uv*2.2-1.7*drift+swell.rg*.12).rgb;
+      float n=dot(swell,vec3(.40,.22,.1))+dot(mist,vec3(.17,.08,.03))+.1*cloudSample.a;
+      float shelf=smoothstep(.55,.87,n+.54*uSquall.y+.18*v-.09*dot(dir.xz,vec2(.925,.38)));
+      vec3 deck=mix(vec3(.37,.53,.72),vec3(.028,.067,.132),smoothstep(.19,.76,n+v*.16));
+      deck*=.23+.77*uCloudDay;
+      deck+=vec3(.23,.32,.39)*uSquall.w*(1.-hz);
+      col=mix(col,deck,shelf*smoothstep(.0,.21,v)*min(1.,2.2*uSquall.y));
+    }
     // 上层烟幕随高空风推移。先出现碎片状积灰，最后遮住天顶，地平线仍与场景雾色连续。
     if (uAsh.x > .001 && v > 0.0) {
       vec2 p = dir.xz / (max(dir.y,0.0)+.34) * .38;
@@ -108,6 +124,10 @@ const SKY_FRAG = /* glsl */ `
       col = mix(col,ash,veil*smoothstep(.0,.24,v)*min(1.0,2.2*uAsh.x));
     }
 
+    if(uBolide.w>.001){
+      float lobe=clamp(dot(dir,normalize(uBolide.xyz-cameraPosition)),0.,1.);
+      col+=vec3(1.3,.32,.042)*uBolide.w*(.09+.84*pow(lobe,6.)+2.*pow(lobe,64.));
+    }
     // 地平线下方（v<0）保持地平线色，避免穹顶底缘与地面之间出现空洞感
     gl_FragColor = vec4(col, 1.0);
     // ★ 输出色彩空间：必须与 clearColor 走同一转换管线，
@@ -289,6 +309,7 @@ export class SkyDome {
       uniforms: {
         uHorizonColor: { value: new THREE.Color(0x87ceeb) },
         uZenithColor: { value: new THREE.Color(0x4a90d9) },
+        uSquall:squall,uStormNoise:winterNoise,uBolide:bolideLight,
         uAsh: {value:new THREE.Vector2()},
         uAshNoise: {value:this.emptyCloudTex},
         uCloudPrevTex: { value: this.emptyCloudTex },

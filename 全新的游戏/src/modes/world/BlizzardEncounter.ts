@@ -20,7 +20,7 @@ export class BlizzardEncounter {
   private solid=false;
   private warnedThaw=false;
   constructor(private world:DisasterWorld){
-    this.view=new BlizzardView(world.scene);
+    this.view=new BlizzardView(world.scene,world.raster,world.chunks.vegetation);
   }
   private level=(bx:number,bz:number)=>this.world.chunks.water.blockLevelOf(worldBlockKey(bx,bz));
   private enemy(uid:number){
@@ -67,8 +67,13 @@ export class BlizzardEncounter {
     }
   }
   update(age:number,vis:Visibility|null){
-    if(age<BLIZZARD.warning)return;
     const w=this.world,weather=blizzardAt(age);
+    w.chunks.vegetation.setCold(weather.ice,true);
+    if(age<BLIZZARD.warning){
+      const p=w.player.position;
+      this.view.update(age,weather,w.raster.underRoof(p.x,p.y,p.z),vis,w.player,w.ship,this.affected,w.swarm);
+      return;
+    }
     w.swarm.coldByUid=this.enemies;
     // Sample on the same clock as the weather, including skipped frames.
     const target=Math.floor(age/BLIZZARD.sample);
@@ -87,6 +92,7 @@ export class BlizzardEncounter {
   }
   shelter(){
     this.view.hide();
+    this.world.chunks.vegetation.setCold(0);
     const w=this.world;
     if(w.raster.iceLevel===this.level)w.raster.iceLevel=undefined;
     if(w.swarm.coldByUid===this.enemies)w.swarm.coldByUid=undefined;

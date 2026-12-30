@@ -29,6 +29,8 @@ export class SpellWallPool {
   private active=0;
   private readonly flights=new Set<SpellCastVisual>();
   private castPresentation:SpellCastPresentation|null=null;
+  private revision=0;
+  get heatRevision(){return this.revision;}
   get flightCount(){return this.flights.size;}
   get castReady(){return this.castPresentation?.ready??false;}
   preloadPresentation(fx:FxRuntime|null,scene:THREE.Scene|null){
@@ -76,7 +78,7 @@ export class SpellWallPool {
     for(let cx=Math.floor((x-r)/CELL);cx<=Math.floor((x+r)/CELL);cx++)for(let cz=Math.floor((z-r)/CELL);cz<=Math.floor((z+r)/CELL);cz++){
       const key=cx+','+cz;let bucket=this.grid.get(key);if(!bucket)this.grid.set(key,bucket=new Set());bucket.add(w);w.keys.push(key);
     }
-    this.live.add(w);if(!cast)this.active++;return true;
+    this.live.add(w);if(!cast){this.active++;this.revision++;}return true;
   }
   // Two gameplay strips, not a physics barrier. Shared by both enemy LOD carriers.
   contains(x:number,y:number,z:number):boolean{
@@ -100,10 +102,10 @@ export class SpellWallPool {
       const pending=w.age<0,was=w.age<SPELL_WALL.lifetime;w.age+=delta;
       if(pending&&w.cast){
         sampleCastVisual(w.cast,1+w.age/w.cast.arc.duration);
-        if(w.age>=0){this.active++;this.flights.delete(w.cast);}
+        if(w.age>=0){this.active++;this.revision++;this.flights.delete(w.cast);}
       }
       if(was&&w.age>=SPELL_WALL.lifetime){
-        this.active--;
+        this.active--;this.revision++;
         // Logical ownership transfers at 30s exactly once; the remaining spell
         // leases are presentation-only and fade while ordinary fire fades in.
         for(const p of w.nodes)ordinary.ignite(p.x,p.y,p.z,FLAME_SCALE,p.seed);
@@ -138,7 +140,7 @@ export class SpellWallPool {
   }
   private release(p:Node){p.handle?.dispose();p.handle=null;}
   private retire(w:Wall){
-    if(w.age>=0&&w.age<SPELL_WALL.lifetime)this.active--;
+    if(w.age>=0&&w.age<SPELL_WALL.lifetime){this.active--;this.revision++;}
     if(w.cast){cancelCastVisual(w.cast);this.flights.delete(w.cast);w.cast=null;}
     for(const p of w.nodes)this.release(p);
     for(const key of w.keys){const bucket=this.grid.get(key);bucket?.delete(w);if(!bucket?.size)this.grid.delete(key);}

@@ -1,5 +1,6 @@
 import type { Stage0FootState, Stage0State } from '../servo/pipelineTypes';
 import type { World } from '../world';
+import { wholeWeight } from '../servo/wholeBody';
 import { clamp, cross, dot, mix, type LandingFoot, type LegIndices, type V3 } from './singleLegFootPath';
 
 interface SupportRequest {
@@ -55,7 +56,7 @@ export function solveSingleLegSupport(
   w: World, st: Stage0State, req: SupportRequest, ff: Float64Array,
 ): SingleLegSupport {
   const { stance, swing, stanceRef, swingRef, hip, hipRef, hipAngle, hipOmega, blend } = req;
-  const weight = w.sk.massTotal * 9.81;
+  const weight = wholeWeight(w, st);
   ff.fill(0);
   w.body.gravityComp(ff, -9.81);
   const singleX = st.comX + 1.6 * (hip[0] - hipRef.x) + 0.72 * (st.comVX - hipRef.vx);

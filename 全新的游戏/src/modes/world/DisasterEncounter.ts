@@ -62,6 +62,7 @@ export class DisasterEncounter {
     const s={...planned,y:this.ground(planned.x,planned.z)};
     planned.y=s.y;
     w.chunks.digMeteorCrater(s.x,s.z,s.radius);
+    w.chunks.vegetation.blast(s,true,d.age-s.at);
     const damage=resolveMeteorImpact(s,w.session,w.ship,w.entities,w.swarm);
     if(d.impacted===1){
       const events=w.session.story.events;
@@ -73,10 +74,9 @@ export class DisasterEncounter {
     }
     const dist=this.vis?.distance(s.x,s.z)??Infinity;
     if(dist<METEOR_NEAR){
-      if(this.vis?.intersectsSphere(s.x,s.y,s.z,s.radius*2))
-        renderManager.fxRuntime?.spawn({kind:'explosion',x:s.x,y:s.y+1,z:s.z,radius:s.radius});
-      playSfx('bulletGround',500);
-      if(dist<44)w.flash(.29*(1-dist/44));
+      // The dedicated plume owns this blast. No extra generic weapon effect.
+      playSfx('shipLand',500,.72);
+      if(dist<53)w.flash(.37*(1-dist/53));
     }
   };
   update(dt:number,vis:Visibility|null){
@@ -97,10 +97,28 @@ export class DisasterEncounter {
     }
     if(this.blizzard){this.blizzard.update(d.age,vis);return;}
     if(!this.view)return;
-    if(vis)this.view.update(d,vis);
-    renderManager.setImpactHaze(ashDensity(d.smokeAge),d.smokeAge,this.view.plume.noise);
+    if(vis)this.view.update(d,vis,this.world.raster.underRoof(vis.camX,vis.camY,vis.camZ));
+    const lead=Math.min(1,d.age/9)*.35*Math.max(0,1-d.smokeAge/18);
+    renderManager.setImpactHaze(Math.max(lead,ashDensity(d.smokeAge)),d.smokeAge,this.view.plume.noise);
   }
-  shelter(){this.blizzard?.shelter();}
+  /** Add only after normal camera placement, before the common visibility snapshot. */
+  shake(camera:{position:{x:number;y:number;z:number}}){
+    const d=this.director;
+    if(!this.view||!d.impacted)return;
+    const s=d.strikes[d.impacted-1],p=camera.position;
+    const distance=Math.hypot(s.x-p.x,s.y-p.y,s.z-p.z);
+    const t=d.age-s.at-distance/90;
+    if(t<0||t>1.6||distance>68)return;
+    const k=.24*(1-distance/68)*Math.exp(-t*3.5);
+    p.y+=k*Math.sin(t*39);
+    p.x+=k*.6*Math.sin(t*47);
+    p.z+=k*.42*Math.sin(t*57);
+  }
+  shelter(){
+    this.blizzard?.shelter();
+    this.view?.hide();
+    renderManager.setImpactHaze();
+  }
   dispose(){
     this.blizzard?.dispose();
     this.blizzard=undefined;
