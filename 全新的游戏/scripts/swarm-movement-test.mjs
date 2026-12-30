@@ -9,7 +9,8 @@ import {KIND} from './src/systems/swarm/TerrainSemantics';
 import {RasterMap} from './src/services/map/RasterMap';
 import {landformForChunk} from './src/services/map/WorldLandforms';
 import {SunCycle} from './src/services/render/SunCycle';
-import {daylightSeconds} from './src/core/DayLength';
+import {CYCLE_SECONDS,FINAL_WAVE,assaultIntervalSeconds} from './src/core/DayLength';
+import {raidGroupLimit} from './src/systems/swarm/engine/ExplorationPressure';
 import {PassTable} from './src/systems/swarm/nav/PassTable';
 import {ENEMY_ROSTER as roster} from './src/config/enemyRoster';
 import {DEFAULT_DIFFICULTY} from './src/systems/difficulty/profile';
@@ -30,7 +31,7 @@ import {l2ExecuteDirective} from './src/systems/swarm/tiers/L2';
 import {CharacterCore} from './src/entity/base/CharacterCore';
 import {AgentPool} from './src/systems/swarm/AgentPool';
 
-const seed=+(process.argv[2]||4242), seconds=+(process.argv[3]||600);
+const seed=+(process.argv[2]||4242), seconds=+(process.argv[3]||1800);
 const assault=process.argv.includes('--assault'), stress=process.argv.includes('--stress');
 const draws=process.argv.find(a=>a.startsWith('--pulls='))?.split('=')[1];
 const solar=draws===undefined?null:new SunCycle();
@@ -127,7 +128,7 @@ for(let i=1; i<=seconds/dt; i++){
   if(i%20===0){
     if(assaultAt<0){
       const active=[...swarm.squads.all()].filter(sq=>wire.bridge.writer.store.get(sq.id)?.order.mission==='harass');
-      assert.ok(active.length<=1);
+      assert.ok(active.length<=Math.max(raidGroupLimit(swarm.data.lastT01),raidGroupLimit(Math.max(0,swarm.data.lastT01-1/CYCLE_SECONDS))),JSON.stringify({now,active:active.length,limit:raidGroupLimit(swarm.data.lastT01)}));
       for(const sq of swarm.squads.all()){
         const m=wire.bridge.writer.store.get(sq.id)?.order.mission;
         if(m==='explore-guard')harassment.guards.add(sq.id);
@@ -235,7 +236,7 @@ console.log(JSON.stringify({seed,seconds,slices,assaultAt,harassment:{...harassm
   astar:swarm.feasDbg,nav:swarm.navDbg,orders:wire.bridge.writer.dbg.issued}));
 assert.equal(maxOutside,0);
 if(seed===4242&&seconds>=600&&!assault&&!stress&&draws===undefined&&!summit){
-  assert.ok(harassment.teams.size>=2&&harassment.firstAttack>0&&harassment.firstAttack<assaultAt);
+  assert.ok(harassment.teams.size>=2&&harassment.firstAttack>0&&(assaultAt<0||harassment.firstAttack<assaultAt));
   assert.ok(harassment.guards.size>0&&harassment.patrols.size>0);
 }
 if(summit){
@@ -245,10 +246,9 @@ if(summit){
     assert.equal(ground.ever10,ground.total);
     assert.ok(finished.length>0 && finished.every(c=>c.length>800 && c.start<=.5));
   }
-  if(solar && !assault && seconds>=daylightSeconds(Number(draws))){
-    const light=daylightSeconds(Number(draws));
-    assert.ok(assaultAt>light*.6 && assaultAt<light*.9);
-    assert.ok(finished.some(c=>c.finish<light),'no assault unit climbed before night');
+  if(solar && !assault && seconds>=FINAL_WAVE*assaultIntervalSeconds(Number(draws))){
+    const final=FINAL_WAVE*assaultIntervalSeconds(Number(draws));
+    assert.ok(assaultAt>=final && assaultAt<final+1);
   }
   console.log(JSON.stringify({pattern:summit.ascent,finished:finished.length,total:entrants.length,
     first:Math.min(...finished.map(c=>c.finish)),last:Math.max(...finished.map(c=>c.finish)),
@@ -267,7 +267,7 @@ if(seconds===180 && [4242,4244,4245].includes(seed) && stress && assault && useC
   assert.equal(shooters.hold,shooters.count);
   assert.equal(failures.length,0);
 }
-if(seconds===600 && [4242,4244,4245].includes(seed) && !assault && !stress){
+if(seconds===CYCLE_SECONDS && [4242,4244,4245].includes(seed) && !assault && !stress){
   assert.ok(firstMelee>0 && assaultAt>0);
   assert.ok(near>p.count/2);
   assert.ok(swarm.feasDbg.calls<5000);

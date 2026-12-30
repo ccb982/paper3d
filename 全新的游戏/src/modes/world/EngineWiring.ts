@@ -43,6 +43,7 @@ export interface EngineWiringHost {
   /** 主攻随机种子（可复现） */
   seed?: number;
   explorationSites?(now:number):readonly ExplorationSite[];
+  boss?():boolean;
 }
 
 export interface EngineWiring {
@@ -157,6 +158,7 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
   // ---------- LiveView → EngineBridge ----------
   bridge = new EngineBridge({
     player: () => host.player(),
+    boss:()=>host.boss?.()??false,
     ship: () => host.ship(),
     squads: () => {
       const out: LiveSquad[] = [];

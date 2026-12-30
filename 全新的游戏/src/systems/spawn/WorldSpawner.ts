@@ -299,7 +299,7 @@ export class WorldSpawner implements SwarmTierPort {
     });
     this.deps.difficulty = profile;
     // ★ 日兵力计划（用户定 2026-09-26）：总数 = 难度画像的 dailyTotal；上限由指挥器按
-    //   releaseAt(t01) 每拍放开（早间少、第一波大增兵、总攻全军投放）。
+    //   五分钟波次每拍核对（早间少、第一波大增兵、总攻全军投放）。
     //   同一天重刷（遗物/数值变动）不清零进度；换日/首次 → 重算。
     if (this.plannedDay !== profile.day || this.deps.swarm.ledger.total <= 0) {
       this.plannedDay = profile.day;

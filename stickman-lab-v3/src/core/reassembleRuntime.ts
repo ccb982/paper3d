@@ -211,7 +211,7 @@ export class ReassembleRuntime {
       rb.setLinvel({ x: kraft(a.x - p.x, v.x), y: v.y, z: kraft(a.z - p.z, v.z) }, true);
       const aw = rb.angvel();
       const ey = Math.atan2(Math.sin(a.yaw - this.footYaw(w, side)), Math.cos(a.yaw - this.footYaw(w, side)));
-      const wy = Math.max(-2.5, Math.min(2.5, 35 * ey - 8 * aw.y));
+      const wy = Math.max(-2.5, Math.min(2.5, -35 * ey + 8 * aw.y));
       rb.setAngvel({ x: aw.x, y: wy, z: aw.z }, true);
     }
   }

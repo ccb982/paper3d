@@ -28,6 +28,7 @@ export interface CommanderWiringDeps {
   surfaceAt: (x: number, z: number) => number;
   /** 玩家位置（生成点距离门控） */
   playerPos: () => { x: number; z: number };
+  actorPos?:()=>{x:number;z:number;y?:number};
   /** ★ 兵力闸门（账本 canSpawn；用户定 2026-09-30：HUD 的敌人总数/上限必须真的调控生成） */
   canSpawn?: () => boolean;
 }
@@ -71,6 +72,7 @@ export function wireCommanderPorts(d: CommanderWiringDeps): void {
   // 施工兵也可带盾。普通近战补员不能绕过工程队的分区、在途和编制上限。
   const combatDefs = d.mobDefs.filter(m => !m.canBuild);
   const pickAcc: { [k: string]: number } = {};
+  let preferActor=true;
   const spawnMobPort = (x: number, z: number, role: UnitRole, elite = false, near = false) => {
     // ★ 兵力闸门（唯一判据 = SwarmLedger.canSpawn）：**配额 total**（累计消耗，击杀不返还）
     //   与**上限 releaseCap**（并发在场，随事态增大）两个变量同时卡
@@ -95,6 +97,29 @@ export function wireCommanderPorts(d: CommanderWiringDeps): void {
       }
     }
     if (!def) return false;
+    // Later reinforcement beats prioritize vacancies near the separated player
+    // while leaving alternating allocations to the existing ship deployment.
+    // Same roster, physical spawn validation and daily ledger; no new quota.
+    const actor=d.actorPos?.(),ledger=d.data.system.ledger;
+    if(actor && d.data.lastT01>=EARLY_DEPLOYMENT_END &&
+       Math.hypot(actor.x-p.x,actor.z-p.z)>35 && preferActor){
+      let nearby=0;
+      for(const squad of d.data.system.squads.all()){
+        const m=squad.members.get(squad.leaderUid);
+        if(m&&Math.hypot(m.x-actor.x,m.z-actor.z)<60)nearby+=squad.members.size;
+      }
+      if(nearby<Math.max(2,Math.min(10,Math.ceil(ledger.releaseCap*.35)))){
+        const table=d.data.passTable;
+        const base=ledger.committed*2.39996323;
+        // Spawn outside close combat and only along real reachable ground.
+        for(const r of [45,55,65])for(let i=0;i<8;i++){
+          const ang=base+i*Math.PI/4,qx=actor.x+Math.cos(ang)*r,qz=actor.z+Math.sin(ang)*r;
+          const qy=d.raster.surfaceHeightAt(qx,qz);
+          if(!def.isAir&&(!table.canStand(qx,qz)||!table.reachableLayer(qx,qz,qy,actor.x,actor.z,actor.y)))continue;
+          if(d.spawner.spawnSingle(def,qx,qy,qz)){preferActor=false;return true;}
+        }
+      }
+    }
     // Scatter scouts in a wider neighborhood, then fall back to the known anchor.
     // deploymentPoint still verifies the resulting ring/terrain route.
     const dispersed = d.data.battlePosture !== 'assault' && d.data.lastT01 <= EARLY_DEPLOYMENT_END;
@@ -103,7 +128,7 @@ export function wireCommanderPorts(d: CommanderWiringDeps): void {
       const r = dispersed ? (i === 5 ? 0 : 8 + Math.random() * 10) : (i === 0 ? 0 : 2 + Math.random() * 6);
       const qx = sx + Math.cos(a) * r;
       const qz = sz + Math.sin(a) * r;
-      if (deploy(def, qx, qz)) return true;
+      if (deploy(def, qx, qz)){preferActor=true;return true;}
     }
     return false;
   };

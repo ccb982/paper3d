@@ -1,84 +1,36 @@
 // ============================================================
-// PostureFn —— 连续态势函数（M2；《RTS架构.md》§2/§3.5）
+// PostureFn —— 五分钟波次态势函数（M2；《RTS架构.md》§2/§3.5）
 // ============================================================
 // p = clamp(schedule(t) + provocation, 0, 1)
-//   schedule：单日节律（时间主导：0.45 第一波 / 0.80 总攻）
+//   schedule：单日节律（时间主导：默认5/10/15分钟，抽数压缩至10分钟总攻）
 //   provocation：挑衅累加（击杀/被击/工事被拆）→ 指数衰减，上限 +0.35
 // 迟滞：上升快、回落慢；总攻进入后锁定，仅 withdraw 安全阀可打断。
-// 已接线（M2）：data/SwarmData.tick 读太阳钟（世界 6:00=0 / 18:00=1）+ 挑衅采样；
-// 节奏口径 = 从落地起算、黄昏到 1（落地即黄昏 → 直接满节奏）。
+// 已接线（M2）：data/SwarmData.tick 读太阳钟（日出=0 / 次日日出=1）+ 挑衅采样；
+// 节奏口径 = 日出起算的标准化波次时间轴。
 // ============================================================
 
 import type { BattlePosture } from './Posture';
-import { SUNRISE, SUNSET } from '../../core/DayLength';
+import { ASSAULT_INTERVAL_SECONDS,CYCLE_SECONDS,FINAL_WAVE,waveIndexAt } from '../../core/DayLength';
 
-/** 单日节律锚点 [dayProgress, schedule]（分段线性） */
-const SCHEDULE_ANCHORS: ReadonlyArray<readonly [number, number]> = [
-  [0.00, 0.00],
-  [0.10, 0.10],
-  [0.30, 0.25],
-  [0.45, 0.45],   // 第一波
-  [0.65, 0.60],
-  [0.80, 0.90],   // 总攻
-  [1.00, 1.00],
-];
-
-/** ★ 兵力放行曲线（输入 = **事态函数 p**，用户定 2026-09-26）：早间只放少量（扎根），
- *  随后补满基数，第一波大举增兵，总攻满编。与四管理器补兵间隔同源——改事态函数即同时改两者。 */
-const RELEASE_ANCHORS: ReadonlyArray<readonly [number, number]> = [
-  [0.00, 0.20],
-  [0.30, 0.50],
-  [0.45, 0.75],   // 第一波
-  [0.65, 0.95],
-  [0.80, 1.00],   // 总攻：满编
-  [1.00, 1.00],
-];
-
-/** ★ 白昼窗口（与 SunCycle 的 SUNRISE/SUNSET 对齐）：白天 6:00~18:00 */
-export const DAWN_HOUR = SUNRISE;
-export const DUSK_HOUR = SUNSET;
-
-/** 太阳小时 → 当日进度 0~1（6:00=0，18:00=1；夜晚钳到端点）——本体 WorldMode 消费 */
-export function dayT01FromHour(hour: number): number {
-  const h = (hour - DAWN_HOUR) / (DUSK_HOUR - DAWN_HOUR);
-  return h < 0 || h > 1 ? 1 : h;
+/** 0–5min 探索；默认5/10/15min 三波，最后 40% 为总攻预备兵。 */
+const WAVE_PRESSURE = [.12,.34,.59,1] as const;
+const WAVE_CUMULATIVE = [.08,.28,.60,1] as const;
+export const ASSAULT_RESERVE_EARLIEST = FINAL_WAVE * ASSAULT_INTERVAL_SECONDS / CYCLE_SECONDS;
+export const EARLY_DEPLOYMENT_END = ASSAULT_INTERVAL_SECONDS / CYCLE_SECONDS;
+export function scheduleAt(dayT01:number):number {
+  return WAVE_PRESSURE[waveIndexAt(dayT01)]!;
 }
 
-/** 锚点分段线性采样 */
-function sampleAnchors(anchors: ReadonlyArray<readonly [number, number]>, v: number): number {
-  const t = clamp01(v);
-  let a = anchors[0];
-  for (const b of anchors) {
-    if (t <= b[0]) {
-      const span = b[0] - a[0];
-      const k = span > 0 ? (t - a[0]) / span : 0;
-      return a[1] + (b[1] - a[1]) * k;
-    }
-    a = b;
-  }
-  return 1;
-}
-
-export function scheduleAt(dayT01: number): number {
-  return sampleAnchors(SCHEDULE_ANCHORS, dayT01);
-}
-
-/** ★ 兵力放行比例 0~1（指挥器每拍写入账本 releaseCap） */
-export function releaseAt(dayT01: number): number {
-  return sampleAnchors(RELEASE_ANCHORS, dayT01);
-}
-
-/** Normal army allocation is controlled by elapsed daylight, not by kills/provocation.
- * Early scouting never spends more than 1/4; reserve at least 1/3 for the final assault.
- * A provoked early assault does not prematurely open the last reinforcement reserve. */
-export const ASSAULT_RESERVE_EARLIEST = 0.65;
-export const EARLY_DEPLOYMENT_END = 0.45;
-export function committedLimitAt(total: number, elapsedDay: number, finalReleased: boolean): number {
-  if (total <= 0) return 0;
-  if (finalReleased) return Math.floor(total);
-  const progress = clamp01((elapsedDay - EARLY_DEPLOYMENT_END) / (0.75 - EARLY_DEPLOYMENT_END));
-  const limit = 0.25 + (2 / 3 - 0.25) * progress;
-  return Math.floor(total * limit + 1e-9);
+/** 挑衅只改变行动紧张度；不能提前消耗下一波的日兵力编制。 */
+export function committedLimitAt(total:number,elapsedDay:number,finalReleased:boolean):number {
+  if(total<=0)return 0;
+  if(finalReleased)return Math.floor(total);
+  const wave=Math.min(FINAL_WAVE-1,waveIndexAt(elapsedDay));
+  const upper=Math.floor(total*WAVE_CUMULATIVE[wave]+1e-9);
+  if(wave!==0)return upper;
+  // 小股敌人分散逐步出现，速杀也留下一些骚扰兵力。
+  const initial=Math.min(upper,Math.max(1,Math.floor(upper*.6)));
+  return initial+Math.floor((upper-initial)*clamp01(elapsedDay/(EARLY_DEPLOYMENT_END*.9))+1e-9);
 }
 
 /** 姿态阈值（由 p 映射；assault 后锁定） */
@@ -153,7 +105,7 @@ export class PostureFn {
     this.prov *= Math.exp(-dt / PROV_TAU);   // 回落慢
 
     const schedule = scheduleAt(dayT01);
-    const p = clamp01(schedule + this.prov);
+    const p = Math.min(dayT01<EARLY_DEPLOYMENT_END?.27:dayT01<ASSAULT_RESERVE_EARLIEST?.79:1,clamp01(schedule + this.prov));
     const hold = now - this.since;
 
     let next = this.posture;

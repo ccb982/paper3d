@@ -56,7 +56,7 @@ export function solveSingleLegSupport(
   w: World, st: Stage0State, req: SupportRequest, ff: Float64Array,
 ): SingleLegSupport {
   const { stance, swing, stanceRef, swingRef, hip, hipRef, hipAngle, hipOmega, blend } = req;
-  const weight = wholeWeight(w, st);
+  const weight = st.whole ? wholeWeight(w, st) : w.sk.massTotal * 9.81;
   ff.fill(0);
   w.body.gravityComp(ff, -9.81);
   const singleX = st.comX + 1.6 * (hip[0] - hipRef.x) + 0.72 * (st.comVX - hipRef.vx);

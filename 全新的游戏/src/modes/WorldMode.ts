@@ -1,3 +1,4 @@
+import {waveIndexAt} from '../core/DayLength';
 // ============================================================
 // WorldMode —— 大世界模式（完全自包含）
 // ============================================================
@@ -967,7 +968,7 @@ export class WorldMode implements IGameMode {
     );
     // ★ 蜂群回调（一次性绑定，避免每帧闭包分配）
     // ★ 命令器端口（造掩体/挖壕/地形脏/生成口）——新接线
-    wireCommanderPorts({ data: this.swarm.data, spawner: this.spawner, raster: this.raster, mobDefs: this.mobDefs, entities: this.entities, scene: this.scene!, chunks: this.chunks, surfaceAt: (x, z) => this.deploySurfaceAt(x, z, 0), playerPos: () => ({ x: this.ship.position.x, z: this.ship.position.z }), canSpawn: () => this.swarm.ledger.canSpawn() });
+    wireCommanderPorts({ data: this.swarm.data, spawner: this.spawner, raster: this.raster, mobDefs: this.mobDefs, entities: this.entities, scene: this.scene!, chunks: this.chunks, surfaceAt: (x, z) => this.deploySurfaceAt(x, z, 0), playerPos: () => ({ x: this.ship.position.x, z: this.ship.position.z }), actorPos:()=>({...this.player.position}), canSpawn: () => this.swarm.ledger.canSpawn() });
     // ★ 新引擎装配：LiveView → EngineBridge → 队长核 + 战术侧
     const guardSites=new ExplorationGuardSites(ctx.session,this.raster);
     this.engineWire = installEngineWiring({
@@ -978,6 +979,7 @@ export class WorldMode implements IGameMode {
       ship: () => ({...this.ship.position}),
       surfaceAt: (x, z) => this.deploySurfaceAt(x, z, 0),
       explorationSites: now=>this.bossRun?[]:guardSites.scan(now,this.ship.position),
+      boss:()=>this.bossRun,
     });
     // ★ 工事懒物化（rts 同口径）：buildCover 走 CoverLazy（近物化/远记数据）
     this.coverLazy = new CoverLazy((x, z, v, face) => {
@@ -1887,7 +1889,7 @@ export class WorldMode implements IGameMode {
       hooks.shipX = this.ship.position.x; hooks.shipZ = this.ship.position.z;hooks.shipY=this.ship.position.y;hooks.shipAimY=this.ship.hitAnchorY();
       hooks.camForwardX = camF.x; hooks.camForwardZ = camF.z;
       hooks.entityCount = this.enemies.length;
-      // 普通战斗按落地至日落的剩余白昼推进。飞行和 HUD 共用同一个太阳钟。
+      // 普通战斗按日出起算的全天五分钟波次推进，飞行和 HUD 共用太阳钟。
       // ★ Boss 局（用户定 2026-09-30）：**去掉事态函数**——dayT01=1 → p=1 总攻锁定、
       //   环收为一点、满额放行：落地即无脑冲家（普通局才走落地曲线）。
       hooks.dayT01 = this.bossRun ? 1 : renderManager.expeditionProgress;
@@ -1932,6 +1934,7 @@ export class WorldMode implements IGameMode {
           contactS: this.contactSimS,
           assaultS: this.assaultSimS,
           boss: this.bossRun,
+          wave:waveIndexAt(this.swarm.data.lastT01),
         });
       }
       // ★ 自爆危急提醒（边框红晙）
@@ -1939,7 +1942,7 @@ export class WorldMode implements IGameMode {
       entityPerf.swarmEntities = this.enemies.length;
       // ★ 代理命中已并入 CombatSystem.updateGroundHits（与地形同段真实轨迹），此处不再单跑
       // ---- ★ 攻势播报（M3.5：节奏唯一来源 = PostureFn；这里只把姿态变化播给 UI） ----
-      this.swarmDirector.announce(this.swarm.data.battlePosture, this.swarm.data.postureP);
+      this.swarmDirector.announce(this.swarm.data.lastT01,this.bossRun,renderManager.waveIntervalSeconds);
       // ---- ★ 远距实体降格（0.25s 一拍）：实体超出 DEMOTE_RADIUS → 回代理池，
       //   代理的远距回收由 SwarmSystem 统一处理。节拍与实现都在 WorldSpawner ----
       const _tDm = performance.now();

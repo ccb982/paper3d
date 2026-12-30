@@ -1,7 +1,7 @@
 // ============================================================
 // SunCycle —— 昼夜时间模型（纯计算，无副作用）
 // ============================================================
-// 局内连续推进。每轮昼夜 45 分钟，按出击时的实际累计抽数分配日照和夜晚。
+// 局内连续推进。每轮昼夜 30 分钟，按出击时的实际累计抽数分配日照和夜晚。
 // ★ 归 RenderManager 持有协调，实体不直接访问本类——查询走 renderManager.querySun()。
 // 消费者：
 //   - GameLights.follow      → 太阳/月亮位置/颜色/强度
@@ -16,7 +16,7 @@
 //   - 天空渐变色：天顶/地平线/地面三色，随时间插值
 // ============================================================
 
-import { CYCLE_SECONDS, SUNRISE, SUNSET, daylightSeconds, secondsFromDawn, hourFromDawn } from '../../core/DayLength';
+import { CYCLE_SECONDS, SUNRISE, SUNSET, daylightSeconds, assaultIntervalSeconds, ASSAULT_INTERVAL_SECONDS, secondsFromDawn, hourFromDawn } from '../../core/DayLength';
 
 export interface SunSample {
   /** 太阳方向（单位向量，指向太阳） */
@@ -110,6 +110,7 @@ const NIGHT_SUN   = 0x8fa3cc;    // 夜晚冷蓝（夜晚太阳不可见时的�
 export class SunCycle {
   private hour = START_HOUR;
   private daylight = daylightSeconds(0);
+  private assaultInterval=assaultIntervalSeconds(0);
   private elapsed = 0;
   private carry = 0;
   private _dayCount = 0;   // 累计天数（用于月相）
@@ -127,7 +128,7 @@ export class SunCycle {
   /** 重置到指定时刻（每次出击进入世界时调用） */
   reset(hour: number = START_HOUR, totalPulls?: number, day?: number): void {
     // 仅调时（调试面板）保留本次出击的抽数与日序。
-    if (totalPulls !== undefined) this.daylight = daylightSeconds(totalPulls);
+    if (totalPulls !== undefined){this.daylight=daylightSeconds(totalPulls);this.assaultInterval=assaultIntervalSeconds(totalPulls);}
     if (day !== undefined) this._dayCount = Math.max(0,day-1);
     this.elapsed = secondsFromDawn(hour,this.daylight);
     this.carry = 0;
@@ -152,8 +153,12 @@ export class SunCycle {
   }
 
   get current(): SunSample { return this.sample; }
-  /** 一次出击的日程到夜间封顶，跨午夜不会重新发放同一天的波次。 */
-  get expeditionProgress(): number { return Math.min(1, this.elapsed / this.daylight); }
+  /** 战斗日程以默认五分钟为标准化单位。抽数只压缩波次实际间隔，
+   *  太阳与整日时长不变；跨日不重新放兵。 */
+  get expeditionProgress(): number { return Math.min(1,this.elapsed/CYCLE_SECONDS*ASSAULT_INTERVAL_SECONDS/this.assaultInterval); }
+  get waveIntervalSeconds():number{return this.assaultInterval;}
+  /** 天灾保留原白昼进度触发口径。 */
+  get daylightProgress(): number { return Math.min(1, this.elapsed / this.daylight); }
   get secondsToChange(): number {
     const t=this.elapsed % CYCLE_SECONDS;
     return (t<this.daylight ? this.daylight : CYCLE_SECONDS)-t;

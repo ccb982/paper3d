@@ -230,6 +230,8 @@ class RenderManager {
   }
 
   get expeditionProgress(): number { return this.sunCycle.expeditionProgress; }
+  get daylightProgress(): number { return this.sunCycle.daylightProgress; }
+  get waveIntervalSeconds():number{return this.sunCycle.waveIntervalSeconds;}
 
   /** ★ 顿帧（CombatDirector 调用）：全局时间缩放到 scale 并自动恢复。
    *  并发请求取"损失时间"更大者（连续命中不会叠成幻灯片）。 */

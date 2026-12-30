@@ -45,7 +45,7 @@ export class SwarmLedger {
   removed = 0;
   /** 当天是否已正常补入精英。成功后记一次，仍由 noteSpawn 扣人头。 */
   eliteDeployed = false;
-  /** ★ M2：日节律放行上限（指挥器每拍按 releaseAt(t01) 写入；早间只放少量，波峰放宽） */
+  /** ★ M2：日节律放行上限（指挥器每拍按五分钟波次写入；早间只放少量，波峰放宽） */
   releaseCap = 0;
   /** Cumulative daily allocation opened by the elapsed-day/assault gate.
    * Kills don't refund it; recycling does, exactly like committed. */
@@ -76,7 +76,7 @@ export class SwarmLedger {
    *  · **配额 total**（当日总量；HUD"击杀/上限"显示；**累计消耗 committed** 卡：
    *    击杀**不返还**；回收/清场 recalled/removed **归还编制**）；
    *  · **上限 releaseCap**（并发在场上限；**不展示**；随事态函数 p 增大 → 由指挥器写入
-   *    `ceil(total × releaseAt(p))`；在场上限只卡 alive，不消耗配额）。
+   *    按当波累计编制限额；在场上限只卡 alive，不消耗配额）。
    *  累计部署还受阶段 committedCap 控制：击杀后仍不能消费尚未开放的总攻预备队。 */
   canSpawn(): boolean {
     if (this.total <= 0) return true;

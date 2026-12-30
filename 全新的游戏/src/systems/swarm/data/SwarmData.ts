@@ -16,7 +16,8 @@ import { ShipHighland } from '../tactics/SectorBuilder';
 import type { SwarmSystem } from '../SwarmSystem';
 import { analyzeLandingTerrain, analyzeScanBody, scanBegin, scanStep, scanTake, type DefensePlan, type ScanBuild } from '../LandingTerrain';
 import type { BattlePosture } from '../Posture';
-import { PostureFn } from '../PostureFn';
+import { PostureFn,EARLY_DEPLOYMENT_END } from '../PostureFn';
+import { CYCLE_SECONDS } from '../../../core/DayLength';
 import { TerrainSemantics, L1_R, R_MAX } from '../TerrainSemantics';
 import { type TacticalCtx, scoreFor, scoreTileAt } from '../engine/UnitScoring';
 import { rangedGarrisonSpot, type GarrisonQuery, type GarrisonSite } from '../engine/RangedManager';
@@ -98,11 +99,10 @@ export class SwarmData {
   private viewPZ = 0;
   postureSchedule = 0;
   postureProvocation = 0;
-  /** 没有世界太阳钟输入的独立演练使用原有 600 秒测试日程。 */
+  /** 没有世界太阳钟输入的独立演练使用相同的30分钟日程。 */
   private rhythmT = 0;
-  /** 太阳钟口径：落地时的当日进度（节奏从落地起算 → t01 在黄昏到达 1；<0 = 待定） */
-  private t01Base = -1;
-  private static readonly DAY_RHYTHM_S = 600;
+  /** 太阳钟缺失时的全天时长 */
+  private static readonly DAY_RHYTHM_S = CYCLE_SECONDS;
   /** 挑衅采样：最近命中戳（防重复计）+ 击杀差分 */
   private readonly hitSeen = new Map<number, number>();
   private lastKills = 0;
@@ -111,9 +111,8 @@ export class SwarmData {
   /** ★ 最近一次归一化当日进度（时间轴 UI 读） */
   lastT01 = 0;
 
-  /** ★ 时间轴拖动（调试/演示）：**绝对**设置当日进度（绕过相对归一 t01Base），事态/命令随之重算 */
+  /** ★ 时间轴拖动（调试/演示）：**绝对**设置当日进度，事态/命令随之重算 */
   scrubDay(v: number): void {
-    this.t01Base = 0;
     this.debugDayT01 = Math.max(0, Math.min(1, v));
     // ★ 自由快进/倒退（用户定）：拖动即**重算姿态状态**（解总攻锁/清挑衅/闸门归零）→ 事态/环可反向
     this.postureFn.reset(this.lastNowS);
@@ -123,7 +122,6 @@ export class SwarmData {
   /** ★ 恢复实时时钟（清拖动覆盖） */
   followRealtime(): void {
     this.debugDayT01 = -1;
-    this.t01Base = -1;
     this.postureFn.reset(this.lastNowS);
     this.planning.resetClock();   // ★ 恢复实时即重算事态环（下一拍）
   }
@@ -142,7 +140,7 @@ export class SwarmData {
   private postureEpoch = 0;
   /** 最近一拍实秒（scrub/恢复实时重置姿态用） */
   private lastNowS = 0;
-  /** ★ 原始当日进度（hooks.dayT01；第一波 ≥0.45 起停止新增施工——队长层派件读） */
+  /** ★ 原始当日进度（hooks.dayT01；第一波起停止新增施工——队长层派件读） */
   private lastDayRaw = -1;
 
   /** 最近一次大队决策（调试/测试读取） */
@@ -316,9 +314,8 @@ export class SwarmData {
     // ★ 换登陆点 = 重新部署：取消上一落点排队的兵力，本落点重新起一个大队
     //   （舰船会不断移动换登陆点；每次落地都要有自己的防御布置）
     this.planning.resetPush();   // ★ 前推里程复位（换落点）
-    // ★ 单日节律复位（§3.5）：日程从落地重新走，挑衅采样清零（波次标记在引擎，t01 回退自动复位）
+    // ★ 单日节律复位（§3.5）：只复位无太阳钟的演练时钟，实际战斗仍保持日出绝对进度
     this.rhythmT = 0;
-    this.t01Base = -1;
     this.hitSeen.clear();
     setSteerTable(null);
     this.lastKills = this.swarm.ledger.kills;
@@ -340,7 +337,7 @@ export class SwarmData {
   get cmdLogRingClamps(): number { return this.planning.clamps; }
 
   /** ★ 每帧：事态/环/地形表/工事数据/生成队列（数据面 tick）
-   *  @param dayT01 当日进度 0~1（太阳钟：6:00=0 / 18:00=1；<0 = 无输入 → 内部兜底钟） */
+   *  @param dayT01 当日进度 0~1（太阳钟：日出=0 / 次日日出=1；<0 = 无输入 → 内部兜底钟） */
   /** ★ 事态闸门（调试/探针读：frontP 单调推进、minD 允许离舰半径） */
   get frontGate(): { frontP: number; minD: number } {
     return { frontP: this.frontP, minD: this.planning.ring().minD };
@@ -383,17 +380,9 @@ export class SwarmData {
     // ★ 态势函数（M2）：p = clamp(schedule(t) + provocation)
     //   日程 = 太阳钟（无输入 → 落地起算兜底钟）；挑衅 = 被击 + 击杀（衰减在 PostureFn 内）
     this.rhythmT += dt;
-    // ★ 节奏口径：从落地起算 → 黄昏（18:00）到达 1；落地即黄昏/夜晚 → 直接进入总攻节奏
+    // ★ 节奏口径：日出起算 → 30分钟到达1，换着陆点不重排波次节奏
     const dRaw = this.debugDayT01 >= 0 ? this.debugDayT01 : dayT01;
-    let t01: number;
-    if (dRaw >= 0) {
-      if (this.t01Base < 0) this.t01Base = dRaw;
-      t01 = (1 - this.t01Base) < 0.08
-        ? 1
-        : Math.min(1, Math.max(0, (dRaw - this.t01Base) / (1 - this.t01Base)));
-    } else {
-      t01 = Math.min(1, this.rhythmT / SwarmData.DAY_RHYTHM_S);
-    }
+    const t01 = dRaw>=0 ? Math.min(1,Math.max(0,dRaw)) : Math.min(1,this.rhythmT/SwarmData.DAY_RHYTHM_S);
     this.lastT01 = t01;
     // ★ 距离系数时间增益（用户定 2026-09-25）：t01=0 → ×1；t01=1 → ×(1+24)=×25（碾压地形）
     this.distGain = 1 + 24 * Math.max(0, Math.min(1, t01));
@@ -410,7 +399,7 @@ export class SwarmData {
       ? this.swarm.ledger.alive / this.aliveAtPosture : 1;
     const st = this.postureFn.update(dt, t01, aliveRatio, now);
     this.postureP = st.p;
-    if (this.planning.stage === 'S1' && st.p >= 0.45) this.planning.stage = 'S2';
+    if (this.planning.stage === 'S1' && t01 >= EARLY_DEPLOYMENT_END) this.planning.stage = 'S2';
     this.frontP = st.frontP;
     this.postureSchedule = st.schedule;
     this.postureProvocation = st.provocation;
@@ -424,7 +413,7 @@ export class SwarmData {
     // ★ 地块评分表重建（换落点/态势变化才全量重算；掩体/挖掘走局部重算）
     if (this.lastShipX !== shipX || this.lastShipZ !== shipZ) this.approach.clear();
     // 白昼巡逻部署保持在外部探索地带；总攻时才收束兵力环。
-    this.planning.tick(dt, this.battlePosture==='assault'?this.postureP:Math.min(st.schedule,.38), shipX, shipZ);
+    this.planning.tick(dt, this.battlePosture==='assault'?this.postureP:Math.min(Math.max(st.schedule,.30),.38), shipX, shipZ);
     const plan = this.planning.defensePlan;
     if (plan) {
       const raster = RasterMap.current;
@@ -818,7 +807,6 @@ export class SwarmData {
     this.battlePosture = 'fortify';
     this.aliveAtPosture = 0;
     this.rhythmT = 0;
-    this.t01Base = -1;
     this.debugDayT01 = -1;
     this.hitSeen.clear();
     this.postureP = 0;

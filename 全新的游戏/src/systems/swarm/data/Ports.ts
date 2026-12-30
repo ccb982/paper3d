@@ -74,7 +74,9 @@ export function makeCombatCreationPort(h: PortHost): CreationPort {
         const physical = {...deps, sectorOf: () => -1};
         const count = (sec: number) => (['melee','ranged','flyer','engineer'] as const)
           .reduce((n,role) => n + aliveRoleInSectorFn(physical, role, sec), 0);
-        return spreadOrder.map(sec => ({sec,n:count(sec)})).sort((a,b) => a.n-b.n).map(v => v.sec);
+        const offset=h.system.ledger.committed%spreadOrder.length;
+        const rotated=spreadOrder.slice(offset).concat(spreadOrder.slice(0,offset));
+        return rotated.map(sec => ({sec,n:count(sec)})).sort((a,b) => a.n-b.n).map(v => v.sec);
       }
       const m = h.mainSectors, rest: number[] = [];
       for (let i = 0; i < SECTOR_COUNT; i++) if (!m.includes(i)) rest.push(i);

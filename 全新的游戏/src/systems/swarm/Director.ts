@@ -2,13 +2,15 @@
 // Director —— 攻势播报器（M3.5 收敛：旧"日节律/波次/预算"已删）
 // ============================================================
 // 节奏唯一来源 = PostureFn（schedule + provocation）；
-// 本模块只做 UI 播报：大队姿态 mass → 预警、assault → 开战、回落 → 清除。
+// 本模块只做 UI 播报：每个实际波次边界、提前30秒预警、开战提示。
 // （旧实现里的刷怪订单/预算/计划全部删除；兵力由账本 releaseCap + 指挥器释放。）
 // ============================================================
 
 // （本模块不再依赖难度画像：旧 setThreat 是空实现，已随架构收敛删除 —— 难度画像由 WorldSpawner/WorldMode 直接读）
 
 /** 攻击意图（代理索敌偏好；255 = 无意图，维持"游走 + 仇恨圈"旧观感） */
+
+import {ASSAULT_INTERVAL_SECONDS,FINAL_WAVE,waveIndexAt,waveAgeSeconds} from '../../core/DayLength';
 
 export type DirectorPhase = 'calm' | 'warning' | 'assault' | 'lull';
 
@@ -26,37 +28,33 @@ export interface DirectorHooks {
 export class Director {
   phase: DirectorPhase = 'calm';
   private hooks: DirectorHooks | undefined;
-  private warned = false;
-  private assaulted = false;
+  private announcedWave=0;
+  private lastWarning=-1;
 
-  /** 新的一天：复位播报状态 */
   beginDay(hooks?: DirectorHooks): void {
-    this.hooks = hooks;
-    this.phase = 'calm';
-    this.warned = false;
-    this.assaulted = false;
+    this.hooks=hooks;this.phase='calm';this.announcedWave=0;this.lastWarning=-1;
     hooks?.onClear?.();
   }
 
-  /** ★ 每帧（WorldMode explore 调用）：用大队姿态驱动播报（幂等，只在跨越时触发） */
-  announce(posture: string, p = 0): void {
-    const h = this.hooks;
-    if (!h) return;
-    if (!this.warned && (posture === 'mass' || p >= 0.55)) {
-      this.warned = true;
-      this.phase = 'warning';
-      h.onWarning?.(0, '玩家');
+  /** 战斗日程发令来自 EngineBridge；这里只播报每一波，Boss 仍落地即总攻。 */
+  announce(progress:number,boss=false,interval=ASSAULT_INTERVAL_SECONDS):void {
+    const h=this.hooks;if(!h)return;
+    const wave=boss?FINAL_WAVE:waveIndexAt(progress);
+    const age=boss?0:waveAgeSeconds(progress,interval);
+    const label=(n:number)=>n===FINAL_WAVE?'角色 / 舰船 · 最终总攻':'角色 / 舰船 · 第'+n+'波攻势';
+    if(wave<this.announcedWave){this.announcedWave=wave;this.phase='calm';this.lastWarning=-1;h.onClear?.();}
+    if(wave>this.announcedWave){
+      this.announcedWave=wave;this.lastWarning=-1;
+      this.phase='assault';h.onAssault?.(label(wave));
+      return;
     }
-    if (!this.assaulted && (posture === 'assault' || p >= 0.8)) {
-      this.assaulted = true;
-      this.phase = 'assault';
-      h.onAssault?.('玩家');
-    }
-    if (this.assaulted && (posture === 'patrol' || posture === 'fortify')) {
-      this.assaulted = false;
-      this.warned = false;
-      this.phase = 'lull';
-      h.onClear?.();
+    if(boss)return;
+    if(this.phase==='assault'&&age>=15){this.phase='lull';h.onClear?.();}
+    if(wave<FINAL_WAVE){
+      const left=Math.ceil(interval-age);
+      if(left<=30&&left>0&&left!==this.lastWarning){
+        this.lastWarning=left;this.phase='warning';h.onWarning?.(left,label(wave+1));
+      }
     }
   }
 }

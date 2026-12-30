@@ -1,9 +1,10 @@
 // 白昼探索压力：只产任务数据，实际发令仍由 EngineBridge / OrderWriter 完成。
 import type { LiveSquad } from './EngineBridge';
-import type { Pt } from '../CoverGeom';
+import type { Pt } from './Positions';
+import {waveIndexAt,waveAgeSeconds,FINAL_WAVE} from '../../../core/DayLength';
 
 export type ExplorationSite = Pt & { id:string; kind:'chest'|'relay' };
-export type ExplorationMission = 'explore-patrol'|'explore-guard'|'harass';
+export type ExplorationMission = 'explore-patrol'|'explore-guard'|'explore-pursuit'|'harass';
 export type ExplorationOrder = Pt & { mission:ExplorationMission; hold:boolean };
 type Lease = { point:Pt; origin:Pt; until:number; site?:string; serial:number };
 const dist=(a:Pt,b:Pt)=>Math.hypot(a.x-b.x,a.z-b.z);
@@ -11,58 +12,111 @@ const polar=(p:Pt,a:number,r:number)=>({x:p.x+Math.cos(a)*r,z:p.z+Math.sin(a)*r}
 export const HARASS_INTERVAL=65;
 export const HARASS_HOLD=18;
 
-/** Distribute the early quarter over daylight so instant kills cannot spend all future raids.
- * The existing cumulative cap remains the hard upper bound. */
-export function explorationReleaseCap(total:number,t01:number,upper:number):number {
-  const early=Math.floor(total/4);
-  if(t01>=.45)return upper;
-  const first=Math.max(1,Math.floor(early*.6));
-  const staged=first+Math.floor((early-first)*Math.max(0,t01)/.45+1e-9);
-  return Math.min(upper,staged);
+/** 每波前段（默认两分钟，随波次压缩）是集中袭击窗口，其余时间维持小队间隔骚扰。 */
+export function raidGroupLimit(progress:number):number {
+  const wave=waveIndexAt(progress);
+  return wave>0&&wave<FINAL_WAVE&&waveAgeSeconds(progress)<120 ? wave+1 : 1;
+}
+
+/** 角色和舰船共用编制。开局一组从远处追来，后续按波次留出角色组，
+ *  可用队伍至少两组时总是留一组给舰船，最后总攻也不放弃角色。 */
+export function pursuitGroupLimit(count:number,progress:number,separation:number):number {
+  if(count<=0)return 0;
+  const wave=waveIndexAt(progress);
+  if(wave===0||separation<24)return 1;
+  return Math.min(Math.max(1,count-1),Math.max(1,Math.ceil(count*.4)),wave+1);
+}
+
+export class PlayerPressure {
+  private orders=new Map<number,{point:Pt,anchor:Pt,until:number}>();
+  private failed=new Map<number,number>();
+  reset(){this.orders.clear();this.failed.clear();}
+  update(now:number,squads:readonly LiveSquad[],player:Pt,ship:Pt,progress:number,
+    pointFor:(s:LiveSquad,target:Pt)=>Pt|null):Map<number,ExplorationOrder>{
+    const out=new Map<number,ExplorationOrder>();
+    const live=new Map(squads.map(s=>[s.id,s]));
+    const limit=pursuitGroupLimit(squads.length,progress,dist(player,ship));
+    const ordered=[...squads].sort((a,b)=>Number(!this.orders.has(a.id))-Number(!this.orders.has(b.id))+ (dist(a,player)-dist(b,player))*.01);
+    let scans=4;
+    for(const s of ordered){
+      if(out.size>=limit||s.alive<=0||(s.hpRatio??1)<.2)continue;
+      let r=this.orders.get(s.id);
+      const stale=!r||dist(r.anchor,player)>4||Math.abs((r.anchor.y??0)-(player.y??0))>1.5||now>=r.until;
+      if(stale){
+        if((this.failed.get(s.id)??0)>now)continue;
+        if(scans<=0){
+          // Keep the last valid movement order during the staggered scan; never
+          // bounce a pursuit back to patrol just because the per-tick cap was hit.
+          if(r&&dist(r.anchor,player)<12)out.set(s.id,{...r.point,mission:'explore-pursuit',hold:dist(s,r.point)<1.2});
+          continue;
+        }
+        scans--;
+        const p=pointFor(s,player);
+        if(!p){this.orders.delete(s.id);this.failed.set(s.id,now+3);continue;}
+        r={point:p,anchor:{...player},until:now+3};this.orders.set(s.id,r);
+      }
+      if(r)out.set(s.id,{...r.point,mission:'explore-pursuit',hold:dist(s,r.point)<1.2});
+    }
+    for(const id of this.orders.keys())if(!out.has(id))this.orders.delete(id);
+    for(const id of this.failed.keys())if(!live.has(id))this.failed.delete(id);
+    return out;
+  }
 }
 
 export class ExplorationPressure {
   private plans=new Map<number,Lease>();
-  private raid?:{id:number;point:Pt;arrived?:number;ship:Pt};
+  private raids=new Map<number,{id:number;point:Pt;arrived?:number;ship:Pt}>();
+  private lastWave=-1;
   private nextRaid=0;
   private previousRaid?:number;
   private started=false;
-  reset(){this.plans.clear();this.raid=undefined;this.nextRaid=0;this.previousRaid=undefined;this.started=false;}
+  reset(){this.plans.clear();this.raids.clear();this.lastWave=-1;this.nextRaid=0;this.previousRaid=undefined;this.started=false;}
 
   /** No player position enters this controller. Only world sites, independent squads and ship. */
   update(now:number, squads:readonly LiveSquad[], ship:Pt, sites:readonly ExplorationSite[],
     reach:(id:number,pts:readonly Pt[])=>boolean[], shipPoint:(s:LiveSquad)=>Pt|null,
-    coverScore?:(p:Pt)=>number):Map<number,ExplorationOrder>{
+    coverScore?:(p:Pt)=>number,progress=0):Map<number,ExplorationOrder>{
     const out=new Map<number,ExplorationOrder>();
     const live=new Map(squads.map(s=>[s.id,s]));
     for(const id of this.plans.keys())if(!live.has(id))this.plans.delete(id);
+    const wave=waveIndexAt(progress),groupLimit=raidGroupLimit(progress);
     if(!this.started){this.started=true;this.nextRaid=now+15;}
-    if(this.raid){
-      const r=this.raid,s=live.get(r.id);
+    if(wave!==this.lastWave){
+      if(wave>0)this.nextRaid=now; // 五分钟边界立刻发令；新兵到齐后补满袭击组。
+      this.lastWave=wave;
+    }
+    for(const [id,r] of this.raids){
+      const s=live.get(id);
       if(!s || dist(r.ship,ship)>12 || (r.arrived!==undefined&&now-r.arrived>=HARASS_HOLD) ||
         (s.stillS??0)>25 && dist(s,r.point)>5){
-        this.previousRaid=r.id;this.raid=undefined;
-        this.nextRaid=Math.max(this.nextRaid,now+15);
+        this.previousRaid=id;this.raids.delete(id);
+        if(groupLimit===1)this.nextRaid=Math.max(this.nextRaid,now+15);
       }else if(dist(s,r.point)<=((s.range??0)>10?3:1.2) && r.arrived===undefined)r.arrived=now;
     }
-    // Reserve one small raid group before assigning any new guards or patrols.
-    if(!this.raid && now>=this.nextRaid){
-      const candidates=squads.filter(s=>s.alive>0&&(s.hpRatio??1)>.25).sort((a,b)=>
+    // 攻势窗口结束，剩余小队回巡逻，保留第一支继续施压。
+    if(this.raids.size>groupLimit){
+      let keep=groupLimit;
+      for(const id of this.raids.keys())if(keep--<=0)this.raids.delete(id);
+    }
+    if(this.raids.size<groupLimit && now>=this.nextRaid){
+      const candidates=squads.filter(s=>!this.raids.has(s.id)&&s.alive>0&&(s.hpRatio??1)>.25).sort((a,b)=>
         (a.id===this.previousRaid?90:0)-(b.id===this.previousRaid?90:0)
-        +(a.alive-b.alive)*12+((a.range??0)>10?-40:0)-((b.range??0)>10?-40:0)
+        +(groupLimit>1?b.alive-a.alive:a.alive-b.alive)*12+((a.range??0)>10?-40:0)-((b.range??0)>10?-40:0)
         +dist(a,ship)-dist(b,ship));
-      for(const s of candidates.slice(0,4)){
+      let sent=0;
+      for(const s of candidates.slice(0,groupLimit*4)){
+        if(this.raids.size>=groupLimit)break;
         const p=shipPoint(s);
         if(!p)continue;
-        this.raid={id:s.id,point:p,ship:{...ship}};
-        this.nextRaid=now+HARASS_INTERVAL;
+        this.raids.set(s.id,{id:s.id,point:p,ship:{...ship}});sent++;
         const old=this.plans.get(s.id);
         this.plans.set(s.id,{origin:old?.origin??{x:s.x,z:s.z},point:{x:s.x,z:s.z},until:now,serial:old?.serial??0});
-        break;
       }
-      if(!this.raid && candidates.length)this.nextRaid=now+3;
+      if(groupLimit>1)this.nextRaid=now+5;
+      else if(sent)this.nextRaid=now+HARASS_INTERVAL;
+      else if(candidates.length)this.nextRaid=now+3;
     }
-    if(this.raid)out.set(this.raid.id,{...this.raid.point,mission:'harass',hold:this.raid.arrived!==undefined});
+    for(const r of this.raids.values())out.set(r.id,{...r.point,mission:'harass',hold:r.arrived!==undefined});
 
     const known=new Map(sites.map(s=>[s.id,s]));
     const used=new Set<string>();
@@ -71,7 +125,7 @@ export class ExplorationPressure {
       if(p.site && !known.has(p.site)){p.site=undefined;p.until=now;}
       if(p.site)used.add(p.site);
     }
-    const limit=Math.floor((squads.length-(this.raid?1:0))/3);
+    const limit=Math.floor((squads.length-this.raids.size)/3);
     for(const squad of squads){
       if(out.has(squad.id))continue;
       let p=this.plans.get(squad.id);

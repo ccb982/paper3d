@@ -67,7 +67,7 @@ export interface SwarmHooks {
   /** 当前 L3 实体数（升格上限判定） */
   entityCount: number;
   areaMovementScale?: (x:number,y:number,z:number)=>number;
-  dayT01?: number;   // ★ M2 当日进度 0~1（太阳钟 6:00=0/18:00=1；缺省 → 引擎落地兜底钟）
+  dayT01?: number;   // ★ M2 当日进度 0~1（太阳钟 日出=0/次日日出=1；缺省 → 引擎落地兜底钟）
   /** ★ E4a：L3 实体只读列表（编队 steer 消费；模式层给 EntityManager 的敌人数组） */
   activeUnits?: () => readonly SwarmCarrier[];
   /** ★ 逐兵种战术表（名册 `EnemySpec.tactics`；模式层按 mobIndex 提供） */
@@ -550,8 +550,10 @@ export class SwarmSystem {
       // ★ 就近（扑玩家/扑舰由距离决定；攻击意图通道已删——运动语义只看命令+巡逻/驻守）
       const squad=this.squads.squadOf(p.swarmUid[i]);
       const range=Math.max(p.aggro[i],p.meleeRange[i]+2.5);
-      const harass=!!squad&&this.missionOf(squad.id)==='harass'&&dS2<=range*range;
-      tk = harass || dS2<dP2 ? AGENT_TARGET_SHIP : AGENT_TARGET_PLAYER;
+      const mission=squad?this.missionOf(squad.id):undefined;
+      const harass=mission==='harass'&&dS2<=range*range;
+      const pursue=mission==='explore-pursuit'&&dP2<=range*range;
+      tk = !pursue&&(harass || dS2<dP2) ? AGENT_TARGET_SHIP : AGENT_TARGET_PLAYER;
       gx = tk === AGENT_TARGET_PLAYER ? hooks.playerX : hooks.shipX;
       gz = tk === AGENT_TARGET_PLAYER ? hooks.playerZ : hooks.shipZ;
       gy=(tk===AGENT_TARGET_PLAYER?hooks.playerY:hooks.shipY)??py;

@@ -1,7 +1,7 @@
 // 局内十二小时制时钟：时间来自 SunCycle，敌情来自已有战场状态。
 // 原事态进度仍由战场模拟驱动；显示层不再画百分比进度条。
 // WorldMode 每 0.25 秒更新一次，不建立独立计时器或渲染循环。
-import { SUNRISE, SUNSET } from '../../core/DayLength';
+import { SUNRISE, SUNSET,FINAL_WAVE } from '../../core/DayLength';
 import type {AllySupport} from '../../systems/ally/AllyProgression';
 
 export interface DayClockState {
@@ -14,6 +14,7 @@ export interface DayClockState {
   contactS: number;
   assaultS: number;
   boss: boolean;
+  wave?: number;
 }
 
 const POSTURE_CN: Record<string, string> = {
@@ -68,6 +69,7 @@ export class DayClockHud {
   private lastAssault = -2;
   private lastPosture = '';
   private lastBoss = false;
+  private lastWave = -1;
   private threatText = '';
   private threatColor = '#f0f0f0';
 
@@ -154,7 +156,7 @@ export class DayClockHud {
       posture === 'withdraw' ? 'withdraw' : 'normal';
     this.root.dataset.state = state;
     this.postureText.textContent = cleared ? '敌军已肃清' :
-      this.lastBoss ? '首领战 · 总攻' : posture ? `敌军${POSTURE_CN[posture] ?? '行动中'}` : '战场待命';
+      this.lastBoss ? '首领战 · 总攻' : this.lastWave===FINAL_WAVE ? '最终总攻' : this.lastWave>0 ? `第${this.lastWave}波攻势` : this.lastWave===0 ? '探索 · 小队骚扰' : posture ? `敌军${POSTURE_CN[posture] ?? '行动中'}` : '战场待命';
     this.tierText.textContent = cleared ? '' : this.threatText.replace(/^敌军攻势：/, '攻势  ');
     this.tierText.style.color = this.threatColor;
     this.tierText.style.display = this.tierText.textContent ? 'block' : 'none';
@@ -191,7 +193,8 @@ export class DayClockHud {
       if (s.assaultS >= 0) parts.push(`总攻 +${elapsed(s.assaultS)}`);
       this.timeEvents.textContent = parts.join(' · ');
     }
-    if (s.posture !== this.lastPosture || s.boss !== this.lastBoss) {
+    if (s.posture !== this.lastPosture || s.boss !== this.lastBoss || (s.wave??-1)!==this.lastWave) {
+      this.lastWave=s.wave??-1;
       this.lastPosture = s.posture;
       this.lastBoss = s.boss;
       this.refreshStatus();

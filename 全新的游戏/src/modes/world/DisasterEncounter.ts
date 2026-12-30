@@ -115,7 +115,7 @@ export class DisasterEncounter {
     if(d.finished)return;
     this.vis=vis;
     const before=d.age;
-    d.advance(dt,renderManager.expeditionProgress,this.site,this.warn,this.impact);
+    d.advance(dt,renderManager.daylightProgress,this.site,this.warn,this.impact);
     if(this.blizzard && before<BLIZZARD.warning && d.age>=BLIZZARD.warning){
       const s=this.world.session, events=s.story.events;
       events[BLIZZARD_EVENT]={lastDay:s.meta.day,count:1+(events[BLIZZARD_EVENT]?.count??0)};

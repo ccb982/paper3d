@@ -15,7 +15,7 @@ import { RangedManager } from './RangedManager';
 import { FlyerManager } from './FlyerManager';
 import { EngineerManager, type EngineerPort, type EngineerPost } from './EngineerManager';
 import { OrderWriter, SquadOrderStore } from './OrderWriter';
-import { releaseAt, committedLimitAt, ASSAULT_RESERVE_EARLIEST } from '../PostureFn';
+import { committedLimitAt, ASSAULT_RESERVE_EARLIEST,EARLY_DEPLOYMENT_END } from '../PostureFn';
 import type { Pt } from '../CoverGeom';
 import { Protect } from './Protect';
 import { rangedStep, type RangedSpot } from './RangedDeploy';
@@ -23,7 +23,7 @@ import type { GarrisonSite } from './RangedManager';
 import { AttackQueues,queueDistance } from './AttackQueues';
 import { TimerManager } from './TimerManager';
 import { EngineCore } from './EngineCore';
-import { ExplorationPressure, explorationReleaseCap, type ExplorationSite } from './ExplorationPressure';
+import { ExplorationPressure, PlayerPressure, type ExplorationSite } from './ExplorationPressure';
 
 export interface LiveSquad {
   raid?: { x: number; z: number };
@@ -53,6 +53,7 @@ export interface LiveSquad {
 
 export interface LiveView {
   player(): { x: number; z: number;y?:number } | null;
+  boss?():boolean;
   ship(): { x: number; z: number;y?:number } | null;
   squads(): LiveSquad[];
   /** 下发回调（实机：队长核 accept；影子模式不调） */
@@ -173,6 +174,7 @@ export class EngineBridge {
   private readonly core: EngineCore;
   private readonly formation: FormationMovement;
   private readonly exploration=new ExplorationPressure();
+  private readonly playerPressure=new PlayerPressure();
 
   constructor(private readonly live: LiveView) {
     this.formation = new FormationMovement(live);
@@ -332,6 +334,25 @@ export class EngineBridge {
     const q=pts.find((p,i)=>ok[i]&&(u.role==='flyer'||y===undefined||Math.abs((this.live.groundHeight?.(p.x,p.z,ship.y)??y)-y)<3));
     return q??this.shipSidePoint(u.id,ship.x,ship.z,now,u,u.role==='flyer',u.singleton,ship.y);
   }
+  /** 玩家追踪只取本队实际可达站位，超出地形窗时先向玩家方向推进一段。 */
+  private pursuitPoint(u:LiveSquad,player:Pt&{y?:number}):(Pt&{y?:number})|null {
+    const distance=Math.max(.9,Math.min(16,(u.range??2)*.65));
+    const base=Math.atan2(u.z-player.z,u.x-player.x);
+    const pts:(Pt&{y?:number})[]=[];
+    for(const r of [distance,Math.max(2,distance*.6),Math.max(4,distance)])for(const turn of [0,.65,-.65,1.4,-1.4,Math.PI]){
+      const x=player.x+Math.cos(base+turn)*r,z=player.z+Math.sin(base+turn)*r;
+      pts.push({x,z,y:u.role==='flyer'?player.y:this.live.groundHeight?.(x,z,player.y)});
+    }
+    const d=Math.hypot(player.x-u.x,player.z-u.z);
+    if(d>20)for(const len of [45,24,12])for(const turn of [0,.6,-.6]){
+      const a=base+Math.PI+turn,k=Math.min(d-3,len);
+      const x=u.x+Math.cos(a)*k,z=u.z+Math.sin(a)*k;
+      pts.push({x,z,y:this.live.groundHeight?.(x,z,u.y)});
+    }
+    const valid=this.reachAny(u.id,pts);
+    return pts.find((p,i)=>valid[i]&&Number.isFinite(p.x+p.z)&&
+      (u.role==='flyer'||p.y===undefined||Number.isFinite(p.y)))??null;
+  }
   private shipSidePoint(squadId: number, sx: number, sz: number, now: number, sp: { x: number; z: number }, air: boolean, wide = false,shipY?:number): { x: number; z: number;y?:number } | null {
     const cached = this.assaultSpot.get(squadId);
     if (cached && now - cached.at < 2 && (this.live.canReach?.(squadId, cached.x, cached.z,cached.y) ?? true)) {
@@ -460,19 +481,17 @@ export class EngineBridge {
     if (!p) return;
     this.protect.refresh(this.pos.squadOf, p.x, p.z);
     const t01 = this.live.t01?.() ?? 0;
-    if (t01 < this.lastT01 - 0.2) { this.wave1Sent = false; this.finalSent = false; this.exploration.reset(); }
+    if (t01 < this.lastT01 - 0.2) { this.wave1Sent = false; this.finalSent = false; this.exploration.reset(); this.playerPressure.reset(); }
     this.lastT01 = t01;
     const total = this.live.ledgerTotal?.() ?? 0;
-    const p01 = Math.max(0, Math.min(1, this.live.posture?.() ?? 0));
-    if (!this.wave1Sent && p01 >= 0.45) { this.wave1Sent = true; this.dbg.last = 'wave1'; }
+    if (!this.wave1Sent && t01 >= EARLY_DEPLOYMENT_END) { this.wave1Sent = true; this.dbg.last = 'wave1'; }
     // Release the remaining third only during final assault and after early daylight.
     // Once legitimately released, withdrawal doesn't put that reserve back into storage.
     if (!this.finalSent && this.live.assault?.() && t01 >= ASSAULT_RESERVE_EARLIEST) {
       this.finalSent = true; this.dbg.last = 'final';
     }
-    const upper = committedLimitAt(total, t01, this.finalSent);
-    const committedCap = this.finalSent ? upper : explorationReleaseCap(total,t01,upper);
-    this.live.setReleaseCap?.(Math.min(committedCap, Math.ceil(total * releaseAt(p01))), committedCap);
+    const committedCap=committedLimitAt(total,t01,this.finalSent);
+    this.live.setReleaseCap?.(committedCap,committedCap);
   }
 
   /** 管理器只编成/补兵（架构第 9 条；ctx = 只读输入） */
@@ -514,14 +533,17 @@ export class EngineBridge {
     // 阵地扫描单独分摊。没有合适位置时短暂负缓存，避免整张防区反复扫。
     let scans = 3;
     this.formation.sync(live,assault);
-    // Pre-assault movement is exploration pressure, never formation chase toward player.
-    const tactical = assault ? this.tacticalPlan(now,live) : new Map();
-    const patrols = assault ? new Map() : this.exploration.update(now,
-      [...live.values()].filter(u=>u.role!=='engineer'&&!u.raid&&this.writer.store.get(u.id)?.order.source!=='player'),
+    const combat=[...live.values()].filter(u=>u.role!=='engineer'&&!u.raid&&
+      (assault||this.writer.store.get(u.id)?.order.source!=='player'));
+    const pursuits=this.live.boss?.()?new Map():this.playerPressure.update(now,combat,this.pos.player()??ship,ship,this.lastT01,
+      (u,p)=>this.pursuitPoint(u,p));
+    const shipCombat=combat.filter(u=>!pursuits.has(u.id));
+    const tactical = assault ? this.tacticalPlan(now,new Map([...live].filter(([id])=>!pursuits.has(id)))) : new Map();
+    const patrols = assault ? new Map() : this.exploration.update(now,shipCombat,
       ship,this.live.explorationSites?.(now)??[],
       (id,pts)=>this.reachAny(id,pts),
       u=>this.harassPoint(u,ship,now),
-      q=>Math.min(4,this.live.coversNear?.(q.x,q.z,7)?.length??0));
+      q=>Math.min(4,this.live.coversNear?.(q.x,q.z,7)?.length??0),this.lastT01);
     if(assault)this.exploration.reset();
     for (const id of tactical.keys()) {
       this.formation.release(id);
@@ -558,7 +580,7 @@ export class EngineBridge {
 
       const unit = live.get(rec.id);
       if (!unit) continue;
-      const exploration=patrols.get(rec.id);
+      const exploration=pursuits.get(rec.id)??patrols.get(rec.id);
       if(exploration){
         this.formation.release(rec.id);this.plan.delete(rec.id);this.rangedSpots.delete(rec.id);
         if(this.send(rec.id,exploration.hold?'hold':'march',exploration,now,
@@ -949,7 +971,7 @@ export class EngineBridge {
       source: 'engine',
       target: { x: target.x, z: target.z,...(target.y===undefined?{}:{y:target.y}) },
       state,
-      threat: opt?.mission==='harass' ? this.pos.ship()??target : opt?.mission?.startsWith('explore-') ? undefined : { x: this.pos.player()?.x ?? target.x, z: this.pos.player()?.z ?? target.z },
+      threat: opt?.mission==='harass' ? this.pos.ship()??target : opt?.mission==='explore-pursuit' ? this.pos.player()??target : opt?.mission?.startsWith('explore-') ? undefined : { x: this.pos.player()?.x ?? target.x, z: this.pos.player()?.z ?? target.z },
       seq: 0,
       ttl: 0,
       mission: opt?.mission,
