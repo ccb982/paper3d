@@ -1063,7 +1063,8 @@ export class FastWalkEngine {
       this.phase = u < 0.62 ? 'lift' : u < 0.93 ? 'single' : 'land';
     } else if (this.mode === 'double') {
       this.unloadT += dt;
-      if (this.stopRequested) {
+      const carryTurnSettle = !!st.whole && this.turnMode && this.stopRequested;
+      if (this.stopRequested && !carryTurnSettle) {
         // Braking continues below with both feet planted; hold only after the
         // body has actually stopped (checked after this frame's commands).
         this.phase = 'settle';
@@ -1155,22 +1156,26 @@ export class FastWalkEngine {
           : envNum('SQC_FAST_DOUBLE_STABLE_T', 0.025);
         if (this.modeT >= minDouble && this.doubleGoodT >= stableT) {
           if (!wf.contact) this.unloadContactLost++;
-          // 周期闭合完成：从本拍实测双脚重规划下一周期摆动落点/支撑脚 XCoM 参考。
-        if (this.turnMode && (this.turnGeom?.opt.mode === 'in-place' || this.turnGeom?.opt.mode === 'arc')) this.beginTurnSwingCycle(st, pelvisAngles[1]);
-          this.swingStartT = this.t;
-          this.swingStart = [wf.footX, wf.footY, wf.footZ];
-          this.swingTarget = null;
-          this.mode = 'swing';
-          this.modeT = 0;
-          this.swingActive = true;
-          this.alignLandingStep = false;
-          this.currentPlanKind = 'cruise';
-          this.lastFoothold = null;
-          this.correctedStepId = this.completedSteps;
-          this.turnDoubleStart = null;
-          this.doublePhase = null;
-          this.doubleGoodT = 0;
-          this.setPhase('lift');
+          if (carryTurnSettle) {
+            this.enterHold();
+          } else {
+            // 周期闭合完成：从本拍实测双脚重规划下一周期摆动落点/支撑脚 XCoM 参考。
+            if (this.turnMode && (this.turnGeom?.opt.mode === 'in-place' || this.turnGeom?.opt.mode === 'arc')) this.beginTurnSwingCycle(st, pelvisAngles[1]);
+            this.swingStartT = this.t;
+            this.swingStart = [wf.footX, wf.footY, wf.footZ];
+            this.swingTarget = null;
+            this.mode = 'swing';
+            this.modeT = 0;
+            this.swingActive = true;
+            this.alignLandingStep = false;
+            this.currentPlanKind = 'cruise';
+            this.lastFoothold = null;
+            this.correctedStepId = this.completedSteps;
+            this.turnDoubleStart = null;
+            this.doublePhase = null;
+            this.doubleGoodT = 0;
+            this.setPhase('lift');
+          }
         }
       }
     } else if (this.mode === 'hold') {
