@@ -657,7 +657,7 @@ export class FastWalkEngine {
         ? clamp(envNum('SQC_FAST_TURN_END_TOE_PENULT_FRAC', 1), 0, 1)
         : 1;
       swingTargetYaw = endPhase
-        ? finalYaw + toeSign * endToe * endFrac
+        ? (st.whole ? this.footYawRef[this.swing] + geom.opt.headingDelta : finalYaw + toeSign * endToe * endFrac)
         : bodyYaw + direction * stepYaw + toeSign * toeOutMag;
       const desiredW = clamp(envNum('SQC_FAST_TURN_CYCLE_WIDTH', 0.26), 0.16, 0.34);
       const measW = Math.hypot(st.feet[0]!.footX - st.feet[1]!.footX, st.feet[0]!.footZ - st.feet[1]!.footZ);
@@ -667,6 +667,9 @@ export class FastWalkEngine {
         this.turnWidthCmd = clamp(this.turnWidthCmd + (desiredW - measW) * wGain, 0.14, 0.36);
       }
       targetWidth = this.turnWidthCmd;
+      if (st.whole && geom.stepCount > geom.yawStepCount && this.completedSteps >= geom.yawStepCount) {
+        targetWidth = 2 * geom.slotHalfWidth0;
+      }
     }
     const loadTime = Math.max(0.3, envNum('SQC_FAST_TURN_LOAD_T', 0.9));
     const feet: readonly [Stage0FootState, Stage0FootState] = [st.feet[0]!, st.feet[1]!];

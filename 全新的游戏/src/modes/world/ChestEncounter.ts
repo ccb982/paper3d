@@ -1,4 +1,5 @@
 import type { Scene } from 'three';
+import type {EntityManager} from '../../entity/EntityManager';
 import type { GameSession } from '../../core/Session';
 import { SaveSystem } from '../../core/SaveSystem';
 import type { Player } from '../../entity/player/Player';
@@ -14,9 +15,9 @@ export class ChestEncounter {
   private view:WorldChestView;
   private nearby?:WorldChest;
   private enabled=false;
-  constructor(scene:Scene,private session:GameSession,map:RasterMap,private items:ItemManager,
+  constructor(scene:Scene,private session:GameSession,map:RasterMap,private items:ItemManager,em:EntityManager,
     private player:Player,private notify:(text:string)=>void,private onGrant?:(g:DialogueGrant)=>void) {
-    this.field=new ChestField(session,map);this.view=new WorldChestView(scene);
+    this.field=new ChestField(session,map);this.view=new WorldChestView(scene,em);
   }
   get nodes(){ return this.enabled?this.field.nodes:undefined; }
   get prompt(){

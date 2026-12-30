@@ -49,6 +49,7 @@ export function registerDynamicIcon(itemId: string, asset: Asset | FtxAsset, fra
 // here (the registry must not import the relic configuration at runtime).
 const STATIC_IMAGE_ICON_SOURCES: Record<string, string> = {
   ama10_hair: '/ui/ama10_hair.svg',
+  floor_slab: '/ui/floor_slab.svg',
 };
 
 const staticImageCanvases = new Map<string, { canvas: HTMLCanvasElement; ready: Promise<HTMLCanvasElement> }>();

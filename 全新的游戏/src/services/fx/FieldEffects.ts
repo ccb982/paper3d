@@ -98,6 +98,7 @@ export class FieldEffects {
     if(equipFx.includes(id))this.attach(id,p,id==='yuandeng'?.18:.92,1.02);
   }
   deploy(id:string,p:FxPoint){
+    if(id==='floor_slab')id='tumu_laojie';
     if(id!=='merge'&&!deployFx.includes(id))return;
     const onGround=id==='cover'||id==='tumu_laojie'||id==='zuzong';
     this.play('field-'+id,p,onGround?.17:id==='kaltsit_drone'?0:.48,id==='merge'?1.45:1);

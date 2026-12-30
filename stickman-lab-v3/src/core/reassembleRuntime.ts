@@ -49,6 +49,8 @@ export class ReassembleRuntime {
   private settleT = 0;
   private prevExternalHook: World['externalStepHook'] = null;
   private groundT = 0;
+  private footAnchors: { l: { x: number; z: number; yaw: number }; r: { x: number; z: number; yaw: number } } | null = null;
+  private footHook: ((w: World, dt: number) => void) | null = null;
 
   constructor(
     private readonly world: World,
@@ -67,13 +69,18 @@ export class ReassembleRuntime {
   private saveEnv(): void {
     const env = envStore();
     if (!env) return;
-    for (const k of ['SQD_T', 'SQC_SQD_HOLD_P', 'SQC_SQD_NO_SUPPORT', 'SQC_AUTO_RISE_ENABLE', 'SQC_AUTO_RISE_T', 'SQC_JUMP_MODE']) {
+    for (const k of [
+      'SQD_T', 'SQC_SQD_HOLD_P', 'SQC_SQD_NO_SUPPORT', 'SQC_AUTO_RISE_ENABLE', 'SQC_AUTO_RISE_T', 'SQC_JUMP_MODE',
+      'SQC_HIP_IN_RANDOM', 'SQC_HIP_IN_TARGET',
+    ]) {
       this.envSaved[k] = env[k];
     }
     env.SQD_T = String(this.descentT);
     env.SQC_SQD_HOLD_P = String(this.crouchP);
     env.SQC_AUTO_RISE_ENABLE = '0';
     env.SQC_JUMP_MODE = '0';
+    env.SQC_HIP_IN_RANDOM = '0';
+    env.SQC_HIP_IN_TARGET = '0';
     delete env.SQC_AUTO_RISE_T;
   }
 
@@ -148,6 +155,8 @@ export class ReassembleRuntime {
     captureStandHome(w);
     w.drive.captureRest();
     this.zeroBodies();
+    this.captureFootAnchors();
+    this.installFootHook();
     // resetToDefaultStand 会删除环境变量和 __SQC_* 全局；在其后重新设置本次蹲姿环境。
     const env = envStore();
     if (env) {
@@ -156,6 +165,8 @@ export class ReassembleRuntime {
       env.SQC_SQD_NO_SUPPORT = '0';
       env.SQC_AUTO_RISE_ENABLE = '0';
       env.SQC_JUMP_MODE = '0';
+      env.SQC_HIP_IN_RANDOM = '0';
+      env.SQC_HIP_IN_TARGET = '0';
       delete env.SQC_AUTO_RISE_T;
     }
     (globalThis as { __SQC_HIDE_CHARACTER__?: unknown }).__SQC_HIDE_CHARACTER__ = 1;
@@ -168,6 +179,46 @@ export class ReassembleRuntime {
     this.elapsed = 0;
     this.finished = false;
     this.publish();
+  }
+
+  private footYaw(w: World, side: 'l' | 'r'): number {
+    const i = w.body.indexByKey.get('foot_' + side);
+    if (i === undefined) return 0;
+    const q = w.body.bodies[i]!.rotation();
+    return Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x));
+  }
+
+  private captureFootAnchors(): void {
+    const w = this.world;
+    const anchor = (side: 'l' | 'r') => {
+      const i = w.body.indexByKey.get('foot_' + side);
+      const p = i === undefined ? { x: 0, z: 0 } : w.body.bodies[i]!.translation();
+      return { x: p.x, z: p.z, yaw: this.footYaw(w, side) };
+    };
+    this.footAnchors = { l: anchor('l'), r: anchor('r') };
+  }
+
+  private holdFeet(w: World): void {
+    if (!this.footAnchors) return;
+    for (const side of ['l', 'r'] as const) {
+      const i = w.body.indexByKey.get('foot_' + side);
+      if (i === undefined) continue;
+      const rb = w.body.bodies[i]!;
+      const a = this.footAnchors[side];
+      const p = rb.translation();
+      const v = rb.linvel();
+      const kraft = (e: number, vel: number): number => Math.max(-1.2, Math.min(1.2, 55 * e - 12 * vel));
+      rb.setLinvel({ x: kraft(a.x - p.x, v.x), y: v.y, z: kraft(a.z - p.z, v.z) }, true);
+      const aw = rb.angvel();
+      const ey = Math.atan2(Math.sin(a.yaw - this.footYaw(w, side)), Math.cos(a.yaw - this.footYaw(w, side)));
+      const wy = Math.max(-2.5, Math.min(2.5, 35 * ey - 8 * aw.y));
+      rb.setAngvel({ x: aw.x, y: wy, z: aw.z }, true);
+    }
+  }
+
+  private installFootHook(): void {
+    if (!this.footHook) this.footHook = (w: World) => this.holdFeet(w);
+    this.world.externalStepHook = this.footHook;
   }
 
   private readyForRise(): boolean {

@@ -1107,7 +1107,7 @@ async function boot(): Promise<void> {
       'slsR', 'slsL', 'walk', 'walkcycle', 'walkcycleL', 'walkapp', 'walkstop',
       'standTurnL', 'standTurnR', 'turnInL', 'turnInR', 'turnArcL', 'turnArcR',
     ]);
-    const carryingAction = !!heldProp && CARRY_ACTIONS.has(name);
+    const carryingAction = !!heldProp && heldProp.kind === 'knife' && CARRY_ACTIONS.has(name);
     if (heldProp && !carryingAction) { clearHeldProp(); control.manual.clear(); }
     if (name !== 'jump' && name !== 'dash') resetJumpHome(sim);
     if (name === 'jump' && (squatRt || jumpAwaitStand)) {

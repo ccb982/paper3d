@@ -42,7 +42,7 @@ function fund({items}) {
 const basics=fixture();const b=basics.s;
 for(const id of ['raw_rock','wood','flower','sugar','berry','herb','iron_grain','device'])basics.items.addItem('ship',id,100);
 b.production.quota=0;
-for(const id of ['tumu_laojie','sugar','gummy_honey_candy','frostnova_spicy_candy'])assert.equal(basics.craft.inspect(id).locked,false,id);
+for(const id of ['tumu_laojie','floor_slab','sugar','gummy_honey_candy','frostnova_spicy_candy'])assert.equal(basics.craft.inspect(id).locked,false,id);
 for(const id of ['tumu_laojie','sugar'])assert.equal(basics.craft.craft(id,'player','player'),true,id);
 assert.equal(b.production.quota,0);
 assert.equal(basics.craft.craft('gummy_honey_candy','player','player'),false);
@@ -436,7 +436,7 @@ assert.equal(new Set(migration.ship.techTree).size,migration.ship.techTree.lengt
 assert.deepEqual({...migration.ship,techTree:undefined,techTreeVersion:undefined},pre);
 assert.deepEqual(migration.production,ledger);
 assert.ok(['research_l1','research_l2','research_l3','research_l4','research_l5'].every(id=>migration.ship.techTree.includes(id)));
-const research=fixture(), expected=[['sugar','tumu_laojie','gummy_honey_candy','frostnova_spicy_candy'],['kaltsit_drone','shu_jie_xx'],['hair_dryer','yuandeng','ifrit_residual_flame'],['washing_machine','yusheng_mengmengxiang','monster_cat'],[],[]];
+const research=fixture(), expected=[['sugar','tumu_laojie','floor_slab','gummy_honey_candy','frostnova_spicy_candy'],['kaltsit_drone','shu_jie_xx'],['hair_dryer','yuandeng','ifrit_residual_flame'],['washing_machine','yusheng_mengmengxiang','monster_cat'],[],[]];
 const route=shipTechBranch('制造研发');
 assert.equal(route.length,5);
 for(let level=0;level<=5;level++){

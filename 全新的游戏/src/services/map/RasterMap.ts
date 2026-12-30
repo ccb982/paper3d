@@ -30,7 +30,7 @@ import {
   type BlockSource,
 } from "./Refinements";
 import { envelopeLevelAt, PATCH_DEPTH } from "./FaceBuild";
-import {physicalSurfaceTopAt} from "../physics/StaticObstacleRegistry";
+import {physicalSurfaceTopAt,slabCeilingAt} from "../physics/StaticObstacleRegistry";
 import { planPlatformAprons, apronBandHeightAt, type ApronEdge } from "./decor/PlatformApron";
 import { planCementPlinths, cementPlinthHeightAt, type CementPlinthTile } from "./decor/CementPlinth";
 
@@ -767,6 +767,7 @@ export class RasterMap {
   iceLevel?: (bx:number,bz:number)=>number|undefined;
 
   underRoof(x:number,y:number,z:number):boolean {
+    if(Number.isFinite(slabCeilingAt(x,z,y+.01)))return true;
     const cx=Math.floor(x/CHUNK_SIZE),cz=Math.floor(z/CHUNK_SIZE);
     const cap=this.getChunkData(cx,cz)?.caveCap;
     if(!cap)return false;

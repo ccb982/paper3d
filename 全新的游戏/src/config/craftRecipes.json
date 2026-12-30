@@ -241,6 +241,26 @@
       },
       "station": "ship",
       "sort": 260
+    },
+    {
+      "id": "floor_slab",
+      "name": "顶板",
+      "inputs": [
+        {
+          "itemId": "raw_rock",
+          "count": 1
+        },
+        {
+          "itemId": "wood",
+          "count": 1
+        }
+      ],
+      "output": {
+        "itemId": "floor_slab",
+        "count": 1
+      },
+      "station": "ship",
+      "sort": 261
     }
   ]
 }

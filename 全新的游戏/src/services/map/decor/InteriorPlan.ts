@@ -10,6 +10,7 @@ export interface InteriorTile {
   x: number; z: number; floor: number; height: number;
   col: number; row: number; style: number;
   walls: WallBay[];
+  hallAxes?: { back: number; upper: number };
 }
 export interface BuildingPlan {
   reserved: Uint8Array;
@@ -72,8 +73,16 @@ export function planBuildingTile(plan: BuildingPlan | undefined, cells: readonly
   } else if (greatHall(c)) {
     t.kind = 'hall';
     // 三格宽中殿，后墙是折返楼梯的立面。入口和楼梯起点始终敞开。
-    t.col = Number(greatHall(at(-1,0))) - Number(greatHall(at(1,0)));
-    t.row = 1 + Number(greatHall(at(0,-1))) - Number(greatHall(at(0,1)));
+    const x = Number(greatHall(at(-1,0))) - Number(greatHall(at(1,0)));
+    const z = Number(greatHall(at(0,-1))) - Number(greatHall(at(0,1)));
+    // 地标有八种旋转/镜像。从中殿中心向外两格找折返段和最高平台，
+    // 分别确定王座后墙、上层楼梯侧墙。镜像时两轴的手性也一起反转。
+    const axis = (step: number) => sides.findIndex(([dx,dz]) => at(2*dx-x,2*dz-z)?.stair===step);
+    const back=axis(5), upper=axis(9);
+    if (back<0 || upper<0) return plan;
+    t.hallAxes={back,upper};
+    t.col = x*sides[upper][0] + z*sides[upper][1];
+    t.row = 1 - x*sides[back][0] - z*sides[back][1];
   } else {
     t.kind = c.stair ? 'stair' : door(c) ? 'entry' : 'gate';
     for (let face=0; face<4; face++) {

@@ -79,7 +79,7 @@ import {
 } from './decor/MapEntityDecorBase';
 // ★ 采集物植被（side-effect 注册：草丛/花丛/浆果丛/小树）
 import { isCollectibleKey } from './decor/CollectibleProps';
-import { assembleInterior } from './decor/InteriorDecor';
+import { assembleCeiling, assembleInterior } from './decor/InteriorDecor';
 import { disposeInteriorShared } from './decor/InteriorAtlas';
 import type { FurnitureBody } from './decor/InteriorBatch';
 import { PlantEnvironment } from './decor/PlantEnvironment';
@@ -5086,6 +5086,10 @@ const key2 = chunkKeyOf(cx, cz);
     // 岩顶顶点为 chunk 角坐标，直接挂在 chunk 根下时保持原来的 -30m 对齐。
     roof.mesh.position.set(-CHUNK_SIZE/2,0,-CHUNK_SIZE/2);
     roof.mesh.userData.decorKind='terrainStructure';
+    if(cd.building?.tiles.length){
+      const ceiling=assembleCeiling(cd).finish('building-ceiling');
+      if(ceiling)roof.mesh.add(ceiling);
+    }
     this.inflateDecorCull(roof.mesh);
     group.add(roof.mesh);
     this.caveMeshes.set(key,roof.mesh as THREE.Mesh);

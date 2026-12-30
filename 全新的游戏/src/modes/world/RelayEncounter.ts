@@ -1,4 +1,5 @@
 import type { Scene } from 'three';
+import type {EntityManager} from '../../entity/EntityManager';
 import type { GameSession } from '../../core/Session';
 import { SaveSystem } from '../../core/SaveSystem';
 import { RelayBeacons } from '../../entity/RelayBeacons';
@@ -23,10 +24,10 @@ export class RelayEncounter {
   private enabled = false;
   private worker?:DroneAlly;
 
-  constructor(scene: Scene, session: GameSession, map: RasterMap, spawner: WorldSpawner,
+  constructor(scene: Scene, session: GameSession, map: RasterMap, spawner: WorldSpawner, em:EntityManager,
     private player: Player, notify: (message: string) => void,
     private allies:()=>readonly AllyBase[]=()=>[]) {
-    this.beacons = new RelayBeacons(scene);
+    this.beacons = new RelayBeacons(scene,em);
     this.field = new RelayField(session,map);
     this.job = new RelayRepair(session, {
       wave: (p,i,plan) => this.field.raid(p,i,(id,x,z,target) => spawner.spawnRaider(id,x,z,target),plan),

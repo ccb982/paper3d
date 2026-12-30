@@ -7,7 +7,7 @@
   "allySupportRadiusGrowth": {"仓储扩容":4,"航行补给":4,"舰船增伤":2},
   "researchBranch": "制造研发",
   "legacyResearchTier": {"foundry": 1, "drone_workshop": 1, "assembly": 2, "field_workshop": 2, "equipment_mid": 3, "training_lab": 3, "stimulant_lab": 3, "medical_mid": 3, "foundry_mid": 3, "precision_foundry": 4, "advanced_sync": 5},
-  "defaultRecipes": ["sugar", "tumu_laojie", "gummy_honey_candy", "frostnova_spicy_candy"],
+  "defaultRecipes": ["sugar", "tumu_laojie", "floor_slab", "gummy_honey_candy", "frostnova_spicy_candy"],
   "allySupportTechPerRelayGrowth": {
     "舰体结构": {"health": 0.001, "defense": 0.001, "recovery": 0.0012},
     "舰体防护": {"health": 0.001, "defense": 0.001, "recovery": 0.0012},

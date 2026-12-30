@@ -8,6 +8,7 @@
 // ============================================================
 
 import * as THREE from 'three';
+import {buildSize,type BuildKind} from '../../config/coverGeometry';
 import {type DeployItemArc,sampleDeployArc} from './DeployItemArc';
 import type {FxRuntime} from '../../fx';
 import {prepareWorldTransparentMaterial} from '../render/WorldWaterClip';
@@ -56,6 +57,11 @@ export class DeployPreview {
   private readonly rectEdge: THREE.LineSegments;
   private readonly arcLine:THREE.Points<THREE.BufferGeometry,THREE.PointsMaterial>;
   private readonly arcPoint=new THREE.Vector3();
+  private readonly ghost=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial({
+    transparent:true,depthWrite:false,opacity:.19,toneMapped:false,side:THREE.DoubleSide,
+  }));
+  private readonly outline=new THREE.LineSegments(new THREE.EdgesGeometry(this.ghost.geometry),
+    new THREE.LineBasicMaterial({transparent:true,opacity:.95,depthWrite:false,toneMapped:false}));
 
   constructor(scene: THREE.Scene,fx?:FxRuntime|null) {
     // 祖宗：蓝圈
@@ -81,13 +87,17 @@ export class DeployPreview {
     prepareWorldTransparentMaterial(dotMaterial);
     this.arcLine=new THREE.Points(route,dotMaterial);
     this.arcLine.frustumCulled=false;this.arcLine.name='DeployItemArcPreview';
-    scene.add(this.circleGroup,this.rectGroup,this.arcLine);
+    this.ghost.name='building-preview';
+    this.ghost.renderOrder=19;this.outline.renderOrder=20;
+    this.ghost.add(this.outline);
+    scene.add(this.circleGroup,this.rectGroup,this.arcLine,this.ghost);
     this.hide();
     fx?.preparePresentation(pass=>pass.draw([this.arcLine]));
   }
 
   /** 祖宗落点：圆形（半径 r） */
   showCircle(x: number, y: number, z: number, r = 1.6, color = 0x8fdcff): void {
+    this.ghost.visible=false;
     this.circleGroup.visible = true;
     this.rectGroup.visible = false;
     this.circleGroup.position.set(x, y, z);
@@ -98,6 +108,7 @@ export class DeployPreview {
   /** 城墙/墙落点：矩形足迹（宽 w × 厚 l，随 heading 旋转；color 区分变体） */
   showRect(x: number, y: number, z: number, w: number, l: number, heading: number, color = 0xffffff): void {
     this.circleGroup.visible = false;
+    this.ghost.visible=false;
     this.rectGroup.visible = true;
     this.rectGroup.position.set(x, y, z);
     this.rectGroup.rotation.y = heading;
@@ -107,6 +118,16 @@ export class DeployPreview {
     (this.rectEdge.material as THREE.LineBasicMaterial).color.setHex(color);
   }
 
+  showBuilding(kind:BuildKind,position:{x:number;y:number;z:number},heading:number,color:number){
+    this.hide();
+    const size=buildSize[kind];
+    this.ghost.visible=true;
+    this.ghost.position.set(position.x,position.y+size.h/2,position.z);
+    this.ghost.scale.set(size.w+.012,size.h+.012,size.d+.012);
+    this.ghost.rotation.y=heading;
+    this.ghost.material.color.setHex(color);this.outline.material.color.setHex(color);
+  }
+
   showArc(arc:DeployItemArc,color=0xffdfb0){
     const a=this.arcLine.geometry.getAttribute('position') as THREE.BufferAttribute;
     for(let i=0;i<25;i++){sampleDeployArc(arc,i/24,this.arcPoint);a.setXYZ(i,this.arcPoint.x,this.arcPoint.y,this.arcPoint.z);}
@@ -114,12 +135,15 @@ export class DeployPreview {
   }
   hideArc(){this.arcLine.visible=false;}
   hide(): void {
+    this.ghost.visible=false;
     this.hideArc();
     this.circleGroup.visible = false;
     this.rectGroup.visible = false;
   }
 
   dispose(): void {
+    this.ghost.removeFromParent();this.ghost.geometry.dispose();this.ghost.material.dispose();
+    this.outline.geometry.dispose();this.outline.material.dispose();
     this.arcLine.removeFromParent();this.arcLine.geometry.dispose();this.arcLine.material.map?.dispose();this.arcLine.material.dispose();
     for (const g of [this.circleGroup, this.rectGroup]) {
       g.traverse((o) => {

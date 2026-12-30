@@ -1,7 +1,7 @@
 // ============================================================
 // CoverEntity —— 城墙 / 墙（StructureEntity 子类；《敌人管线设计.md》§1.3 L2 工件）
 // ============================================================
-// 形态：高 3m / 宽 4m / 厚 0.8m；灰砖。城墙 = 正面竖向射击孔（宽 0.5 / 高 1.0~1.5）+ 光环；墙 = 实心。
+// 形态：墙高 4.5m / 宽 4m / 厚 0.8m，顶板 4m × 4m × 0.32m。城墙 = 正面竖向射击孔（宽 0.5 / 高 1.0~1.5）+ 光环；墙 = 实心。
 // 碰撞：复合长方体 = 下段 + 上段 + 左右立柱 —— 只有穿过孔带才能命中后方
 //       （复用 BodyOptions.extraColliders，与舰船分段同一套基建）。
 // 建造：buildProgress 0→1 插值长高（渲染器消费）；施工期可被打断（玩法层控制）。
@@ -11,6 +11,7 @@
 // ============================================================
 
 import type * as THREE from 'three';
+import { buildSize, type CoverVariant } from '../config/coverGeometry';
 import { StructureEntity, type StructureOptions } from './StructureEntity';
 import type { EntityManager } from './EntityManager';
 import { addStaticObstacleRect, removeStaticObstacle } from '../services/physics/StaticObstacleRegistry';
@@ -48,25 +49,27 @@ export interface CoverOptions {
   /** 成型时长（秒；0 = 立即成型） */
   buildTime?: number;
   /** ★ 变体：cover = 带射击孔掩体（默认）；wall = 实心墙「土木老姐」（无孔、可攀） */
-  variant?: 'cover' | 'wall';
+  variant?: CoverVariant;
+  /** 已对接的构件保留世界高度，避免逐帧重新吸到脚下地形。 */
+  anchored?: boolean;
   /** ★ 海报（2026-09-19 用户定调：**玩家造的有海报，敌人造的没有**；缺省 true） */
   poster?: boolean;
 }
 
-/** ★ 城墙光环结算（每帧；数量个位数 → O(n²) 可忽略）：
+/** ★ 城墙光环结算（每帧只遍历实际光环来源）：
  *  ★ **只作用于玩家墙**（敌人掩体不吃玩家城墙光环，也不提供光环）。
  *  来源 = 玩家城墙（variant 'cover'）；目标 = 玩家墙（含自身/彼此）。
  *  可叠加：范围内每座城墙各贡献一份；离开范围自动回落基础值。 */
 export function updateWallAuras(playerMaxHp: number, dt: number): void {
-  const all: CoverEntity[] = [];
-  for (const c of _coverRegistry) all.push(c);
+  // 房屋可以包含大量墙和顶板，只有带光环的城墙需要作为来源遍历。
+  const sources: CoverEntity[] = [];
+  for (const c of _coverRegistry) if(c.owner==='player'&&c.variant==='cover')sources.push(c);
   const perHp = Math.round(playerMaxHp * WALL_AURA_HP_RATIO);
   const r2 = WALL_AURA_R * WALL_AURA_R;
-  for (const w of all) {
+  for (const w of _coverRegistry) {
     if (w.owner !== 'player') continue;   // ★ 敌人掩体不参与玩家墙光环
     let bh = 0, bd = 0, heal = 0;
-    for (const src of all) {
-      if (src.owner !== 'player' || src.variant !== 'cover') continue;
+    for (const src of sources) {
       const dx = src.position.x - w.position.x;
       const dz = src.position.z - w.position.z;
       if (dx * dx + dz * dz > r2) continue;
@@ -83,7 +86,7 @@ export function updateWallAuras(playerMaxHp: number, dt: number): void {
 export function snapshotCovers(owner?: 'player' | 'enemy'): import('../core/WorldStateCache').WallRec[] {
   const out: import('../core/WorldStateCache').WallRec[] = [];
   for (const c of _coverRegistry) {
-    if (owner !== undefined && c.owner !== owner) continue;
+    if (c.variant==='slab' || (owner !== undefined && c.owner !== owner)) continue;
     const p = c.position;
     out.push({
       x: p.x, y: p.y, z: p.z,
@@ -103,7 +106,7 @@ export function ownCoverBlocksFrom(x: number, z: number, dx: number, dz: number,
   const nx = dx / dl, nz = dz / dl;
   for (const c of gridRect(x, z, x + nx * dl, z + nz * dl)) {
     if (c.owner !== owner) continue;
-    if (c.variant === 'wall') continue;
+    if (c.variant !== 'cover') continue;
     const rx = c.position.x - x, rz = c.position.z - z;
     const dist = Math.hypot(rx, rz);
     if ((rx * nx + rz * nz) / (dist || 1) < 0.5) continue;
@@ -202,6 +205,7 @@ export function viaCoverEnd(c: CoverSite, from: GroundPoint, to: GroundPoint,
 export function coverBlocksLine(ax: number, az: number, bx: number, bz: number): boolean {
   for (const c of gridRect(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz))) {
     const p = c.position;
+    if (c.variant==='slab') continue;
     const fwdX = c.fwdX, fwdZ = c.fwdZ;   // 厚轴（缓存）
     const rgtX = c.rgtX, rgtZ = c.rgtZ;   // 宽轴
     const rel = (x: number, z: number): { u: number; v: number } => ({
@@ -256,7 +260,7 @@ export function forEachCover(cb: (c: CoverEntity) => void): void {
 // ============================================================
 const GRID_CELL = 8;
 /** 足迹保守半径（旋转矩形外接圆 + 余量） */
-const COVER_R_FOOT = Math.hypot(COVER_W / 2, COVER_T / 2) + 0.25;
+const COVER_R_FOOT = Math.hypot(COVER_W / 2, COVER_W / 2) + 0.25;
 const _coverGrid = new Map<number, CoverEntity[]>();
 const _scratchCovers = new Set<CoverEntity>();
 const gkey = (gx: number, gz: number): number => gx * 65537 + gz;
@@ -295,12 +299,21 @@ function gridRect(x0: number, z0: number, x1: number, z1: number): Set<CoverEnti
   return _scratchCovers;
 }
 
+/** 投送和拆除只查射线附近的格子，不遍历全图工事。 */
+export function nearbyCovers(x0:number,z0:number,x1:number,z1:number,out:CoverEntity[]):void {
+  out.length=0;
+  for(const c of gridRect(Math.min(x0,x1),Math.min(z0,z1),Math.max(x0,x1),Math.max(z0,z1))){
+    if(c.lifeState==='active'&&c.hp>0)out.push(c);
+  }
+}
+
 export class CoverEntity extends StructureEntity {
   override get mapPlacementType():string|null{return 'wall';}
-  protected override mapPlacementDetails():Record<string,unknown>|null{return this.owner==='player'?{variant:this.variant,heading:this.heading,baseMaxHp:this.baseMaxHp}:null;}
+  protected override mapPlacementDetails():Record<string,unknown>|null{return this.owner==='player'?{variant:this.variant,heading:this.heading,baseMaxHp:this.baseMaxHp,...(this.anchored?{anchored:true}:{})}:null;}
   readonly owner: 'player' | 'enemy';
   /** ★ 变体（城墙 = 带射击孔+光环；墙 = 实心） */
-  readonly variant: 'cover' | 'wall';
+  readonly variant: CoverVariant;
+  private readonly anchored: boolean;
   /** 是否带射击孔（wall = false：整面实心） */
   private readonly hasSlit: boolean;
   private readonly buildTime: number;
@@ -321,7 +334,9 @@ export class CoverEntity extends StructureEntity {
   private readonly poster: boolean;
 
   constructor(em: EntityManager, scene: THREE.Scene, opts: CoverOptions) {
-    const wallVar = (opts.variant ?? 'cover') === 'wall';
+    const slab=opts.variant==='slab';
+    const wallVar=opts.variant==='wall'||slab;
+    const size=slab?buildSize.slab:buildSize.wall;
     // ★ 三个道具（用户定 2026-09-29）：
     //   ① 玩家城墙（cover,player）：实心（视觉开孔）——挡子弹（含背面）；
     //   ② 玩家墙（wall,player）：实心——始终挡子弹；
@@ -363,8 +378,9 @@ export class CoverEntity extends StructureEntity {
       : {
           type: 'fixed',
           options: {
-            shape: { type: 'cuboid', hx: COVER_W / 2, hy: COVER_H / 2, hz: COVER_T / 2 },
-            shapeOffset: { x: 0, y: COVER_H / 2, z: 0 },
+            shape: { type: 'cuboid', hx: size.w / 2, hy: size.h / 2, hz: size.d / 2 },
+            shapeOffset: { x: 0, y: size.h / 2, z: 0 },
+            rotation: { x:0, y:Math.sin((opts.heading??0)/2), z:0, w:Math.cos((opts.heading??0)/2) },
             collisionGroups: groups,
           },
         };
@@ -379,7 +395,8 @@ export class CoverEntity extends StructureEntity {
     this.owner = opts.owner ?? 'enemy';
     this.variant = opts.variant ?? 'cover';
     this.poster = opts.poster !== false;
-    this.hasSlit = this.variant !== 'wall';
+    this.hasSlit = this.variant === 'cover';
+    this.anchored = slab || opts.anchored===true;
     this.heading = opts.heading ?? 0;
     this.fwdX = Math.sin(this.heading); this.fwdZ = Math.cos(this.heading);
     this.rgtX = this.fwdZ; this.rgtZ = -this.fwdX;
@@ -397,15 +414,15 @@ export class CoverEntity extends StructureEntity {
     // ★ 血条（双方可见；跟随墙顶）
     this.attachEffect('health', new HealthBar(scene, this, {
       width: 1.2,
-      offsetY: COVER_H + 0.4,
+      offsetY: size.h + 0.4,
       color: this.owner === 'player' ? FRIENDLY_HEALTH_COLOR : 0xff3333,
     }));
     // ★ 角色阻挡（所有 CharacterBase 的 separateFromStatics 消费）：
     //   半宽/半厚/半高；yaw = 墙朝向；walkableTop=true（顶面可站/可攀）
     this.blockId = -(this.entity.id * 16 + 1);
     addStaticObstacleRect(
-      this.blockId, opts.x, opts.y + COVER_H / 2, opts.z,
-      COVER_W / 2, COVER_T / 2, COVER_H / 2, this.heading, true, true,
+      this.blockId, opts.x, opts.y + size.h / 2, opts.z,
+      size.w / 2, size.d / 2, size.h / 2, this.heading, true, !slab, slab, true, slab,
     );
     _coverRegistry.add(this);
     gridInsert(this);
@@ -432,6 +449,7 @@ export class CoverEntity extends StructureEntity {
   protected createRenderer(scene: THREE.Scene): CoverRenderer {
     // ★ 海报口径（2026-09-19 用户定调）：**玩家造的有海报，敌人造的没有**。
     //   城墙 = 不许笑的脸；墙 = 土木老姐的脸（资产在 public/fx/）
+    if(this.variant==='slab')return new CoverRenderer(scene,false,null,true);
     const iconUrl = this.hasSlit
       ? '/characters/protagonist/不许笑.ftx3.gz'   // 城墙：不许笑（资产在 protagonist）
       : '/fx/土木老姐.ftx3.gz';                    // 墙：土木老姐
@@ -445,6 +463,7 @@ export class CoverEntity extends StructureEntity {
       this.buildProgress = Math.min(1, this.buildTime > 0 ? this.buildElapsed / this.buildTime : 1);
       (this.renderer as CoverRenderer | null)?.setBuildProgress(this.buildProgress);
     }
+    if(this.anchored)return;
     // ★ 支撑面跟随（插值）：地形 / 洞顶 / 装饰实体 / 下方墙顶（排除自身）；
     //   变化超过阈值才同步刚体/阻挡索引
     const p = this.entity.position;

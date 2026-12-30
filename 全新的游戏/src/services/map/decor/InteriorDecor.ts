@@ -53,18 +53,21 @@ function throne(b:InteriorBatch) {
 
 function keep(b:InteriorBatch,t:InteriorTile,floorIntact:boolean) {
   const {col,row,height:h,x,z,floor}=t;
+  const {back,upper}=t.hallAxes!;
+  const handedness = upper===(back+1)%4 ? 1 : -1;
   if(!col && floorIntact){
-    b.frame(x,floor,z);
+    b.frame(x,floor,z,back);
     b.top(0,.023,0,3.23,4,'runner');
     for(const k of [-1,1])b.top(k*1.632,.021,0,.031,4,'plain',gold);
   }
   if(row===0){
-    b.frame(x,floor,z,0,2);
+    b.frame(x,floor,z,back,2);
     // 贴在楼梯的竖直立面上。净高依次为 6、8、10 米，避开坡道边缘。
     const trim=col<0?4.16:col>0?8.08:6.058;
     b.box(0,.274,.113,4,.54,.223,dark,'stone');
     b.box(0,.563,.147,4,.076,.281,gold,'plain');
     b.box(0,trim,.156,4,.19,.312,stone,'stone');
+    if(floorIntact)b.top(0,.018,.643,3.59,2.14,'shade');
     if(col===0) {
       if(floorIntact)throne(b);
       standard(b,4.671,2.42,2.21);
@@ -72,14 +75,14 @@ function keep(b:InteriorBatch,t:InteriorTile,floorIntact:boolean) {
       if(floorIntact)bookcase(b);
       standard(b,col<0?3.205:5.132,2.016,col<0?1.387:4.864,true);
     }
-    for(const k of [-1,1])lantern(b,k*1.617,1.962,.357,1.58);
+    if(!col)for(const k of [-1,1])lantern(b,k*1.598,1.962,.357,1.73);
   }
   if(col>0 || (col<0 && row===2)){
-    b.frame(x,floor,z,col>0?1:3,2);
+    b.frame(x,floor,z,col>0?upper:(upper+2)%4,2);
     b.box(0,.241,.151,4,.472,.294,dark,'stone');
     b.box(0,.52,.178,4,.114,.345,ivory,'stone');
     standard(b,6.421,1.988,6.751,row===1);
-    pier(b,row===2?col*1.317:-1.433,h);
+    pier(b,(row===2?col*1.317:-1.433)*handedness,h);
   }
 }
 
@@ -112,6 +115,42 @@ function intact(cd:ChunkData,t:InteriorTile) {
     if(cd.levels[z*60+x]>=2)return false;
   }
   return true;
+}
+
+/** 梁、灯和天花板同生共灭。直接挂在砖顶下，击穿一格只移除这一格的吊件。 */
+export function assembleCeiling(cd:ChunkData) {
+  const b=new InteriorBatch();
+  for(const t of cd.building?.tiles??[]){
+    if(!Number.isFinite(cd.caveCap?.[t.index]))continue;
+    const hall=t.kind==='hall';
+    if(!hall && t.kind!=='home' && t.kind!=='entry')continue;
+    b.frame(t.x,t.floor+t.height,t.z,t.hallAxes?.back??0);
+    const depth=hall ? .33 : .147;
+    const wood=hall?0x4f4540:0x815238;
+    b.box(0,-depth/2,-1.91,4,depth,.18,wood);
+    b.box(-1.91,-depth/2,0,.18,depth,4,wood);
+    if(t.kind==='entry'||t.col||t.row!==(hall?1:0))continue;
+    b.box(0,-.084,0,.662,.168,.662,dark);
+    b.box(0,-.177,0,.451,.048,.451,gold,'plain');
+    if(!hall){
+      b.box(0,-.268,0,.057,.151,.057,dark,'plain');
+      b.vessel(0,-.563,0,[[0,.163],[.192,.228],[.265,.106]],[0xffe1a1,gold,dark]);
+      b.box(0,-.581,0,.311,.044,.311,gold,'plain');
+    }else{
+      // 八角吊灯，中心净高超过七米；不向楼梯或上层露台伸出。
+      b.box(0,-1.911,0,.104,3.56,.104,dark,'plain');
+      b.vessel(0,-3.984,0,[[0,.39],[.191,1.262],[.397,1.262],[.434,1.29]],
+        [gold,dark,gold,0x7d5839]);
+      b.box(0,-4.01,0,.52,.125,.52,gold,'plain');
+      for(let i=0;i<8;i++){
+        const x=Math.cos(i*Math.PI/4)*1.277,z=Math.sin(i*Math.PI/4)*1.277;
+        b.box(x,-3.687,z,.237,.164,.237,gold,'plain');
+        b.box(x,-3.421,z,.166,.394,.166,0xffe7a7,'plain');
+        b.box(x,-3.21,z,.213,.064,.213,dark,'plain');
+      }
+    }
+  }
+  return b;
 }
 
 export function assembleInterior(cd:ChunkData) {

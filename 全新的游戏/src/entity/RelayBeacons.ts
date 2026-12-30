@@ -1,6 +1,14 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { RelayNode } from '../systems/world/RelayRepair';
+import type {EntityManager} from './EntityManager';
+import {FixedSiteBody,type SiteBox} from './FixedSiteBody';
+
+// The pedestal and antenna housing are solid. The animated floating signal is not.
+const RELAY_BOXES:readonly SiteBox[]=[
+  {x:0,y:.16,z:0,hx:.98,hy:.33,hz:.98}, // octagonal foot, top .49
+  {x:0,y:1.825,z:0,hx:.62,hy:1.335,hz:.62}, // column and antenna, top 3.16
+];
 
 /** 所有信标复用一套外壳和灯带。交互锚点在地面，信号菱形在天线顶部。 */
 function shell(): THREE.BufferGeometry {
@@ -43,7 +51,7 @@ export class RelayBeacons {
   private live = new THREE.MeshBasicMaterial({color:0xeef9ff});
   private groups = new Map<string, ReturnType<RelayBeacons['create']>>();
   private t = 0;
-  constructor(private scene: THREE.Scene) {}
+  constructor(private scene: THREE.Scene,private em:EntityManager) {}
   private create() {
     const group = new THREE.Group();
     const band = new THREE.Mesh(this.lamp, this.amber);
@@ -52,19 +60,20 @@ export class RelayBeacons {
     const edge = new THREE.Mesh(this.edge, this.amber);
     group.add(new THREE.Mesh(this.body,this.alloy),band,gem,edge);
     this.scene.add(group);
-    return { group, band, gem, edge };
+    return { group, band, gem, edge, solid:new FixedSiteBody(this.em) };
   }
   update(nodes: readonly RelayNode[], working: RelayNode | undefined, dt: number) {
     this.t += dt;
     for (const [id, v] of this.groups) {
       if (nodes.some(n=>n.id === id)) continue;
-      v.group.removeFromParent();
+      v.solid.clear();v.group.removeFromParent();
       this.groups.delete(id);
     }
     for (const n of nodes) {
       let v = this.groups.get(n.id);
       if (!v) { v = this.create(); this.groups.set(n.id,v); }
       v.group.position.set(n.x,n.y,n.z);
+      v.solid.sync(n.x,n.y,n.z,0,RELAY_BOXES);
       v.band.material = v.edge.material = v.gem.material = n.online ? this.mint : n === working ? this.live : this.amber;
       v.gem.position.y = v.edge.position.y = 4.33 + Math.sin(this.t*2)*.12;
       v.gem.rotation.y = this.t * (working===n ? 3 : .7);

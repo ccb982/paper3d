@@ -28,7 +28,14 @@ try{
    for(let j=0;j<4;j++)for(let i=0;i<4;i++)r.ensureData(rx*4+i,rz*4+j);
    const boxes=[];
    for(let j=0;j<2;j++)for(let i=0;i<2;i++){const c=locateChest(r,r.worldSeed,rx*2+i,rz*2+j);if(c)boxes.push(c);}
-   const c=boxes.find(x=>x.kind==='ordinary')??boxes[0];if(!c)throw Error('no castle chest');
+   const box=boxes.find(x=>x.kind==='ordinary')??boxes[0];if(!box)throw Error('no castle chest');
+   // A closed chest is itself a support. Probe the empty floor in the same
+   // room separately so the two height layers are tested without moving loot.
+   const c=[[4,0],[-4,0],[0,4],[0,-4]].map(([dx,dz])=>({...box,x:box.x+dx,z:box.z+dz})).find(p=>{
+     const cell=a.sample(Math.floor(p.x/4),Math.floor(p.z/4));
+     return cell.chest&&cell.surface==='timber'&&!boxes.some(b=>b.x===p.x&&b.z===p.z);
+   });
+   if(!c)throw Error('missing unoccupied room tile');
    const x=a.centerX*4+2,z=a.centerZ*4+2;
    const halls=[],stairs=[];
    for(let bz=rz*60;bz<rz*60+60;bz++)for(let bx=rx*60;bx<rx*60+60;bx++){
@@ -41,7 +48,7 @@ try{
    m.camBlend=null;m.takeoff=false;m.landing=null;m.finishDock();
    m.cameraCtrl.update=()=>{};
    m.disasters?.dispose();m.disasters=undefined;
-   window.castle={c,x,z,boxes,hall,halls,stairs};
+   window.castle={c,box,x,z,boxes,hall,halls,stairs};
    if(m.scene.fog){m.scene.fog.near=250;m.scene.fog.far=450;} // Test-only overview visibility.
    window.aimCastle=()=>{m.camera.position.set(x+102,104,z+105);m.camera.lookAt(x,0,z);m.camera.updateMatrixWorld(true);};
    window.aimCastle();
@@ -55,6 +62,11 @@ try{
    const {allySystem}=await import('/src/systems/ally/AllySystem.ts');
    const p=m.player,top=r.surfaceHeightAtFor(c.x,c.z,Infinity),floor=r.surfaceHeightAt(c.x,c.z);
    const ray=(x,y,z)=>({origin:{x,y,z},dir:{x:0,y:-1,z:0}});
+   const box=window.castle.box;
+   const lid=r.placementHeightAt(box.x,box.z,box.y+1.2);
+   const lidAim=m.deployAimPoint(5,ray(box.x,box.y+2,box.z));
+   assertClose(lidAim.y,lid);
+   function assertClose(a,b){if(Math.abs(a-b)>.003)throw Error('chest surface '+[a,b]);}
    const above=m.deployAimPoint(30,ray(c.x,top+10,c.z));
    const inside=m.deployAimPoint(30,ray(c.x,floor+2,c.z));
    if(above.y!==top||inside.y!==floor)throw Error('wrong layer '+JSON.stringify({above,inside,top,floor}));

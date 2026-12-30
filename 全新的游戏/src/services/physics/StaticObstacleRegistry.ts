@@ -9,6 +9,7 @@
 // ============================================================
 
 import {COVER_H} from '../../config/coverGeometry';
+import {pushOutOBB, segmentOBBHit} from './Collision';
 import {EDGE_CLIFF_BAND} from '../map/Refinements';   // ★ 攀爬上限单源 = 掩体高
 
 export interface StaticObstacle {
@@ -30,6 +31,8 @@ export interface StaticObstacle {
   placeableTop?:boolean;
   /** Low fixed decoration is a real step surface, not a wall to climb. */
   stepSurface?: boolean;
+  /** 玩家顶板下表面也提供遮蔽与顶头判定。 */
+  roof?: boolean;
   enabled?:boolean;
   /** Dynamic settled support is queried for standing only, never a blocking wall. */
   supportOnly?:boolean;
@@ -61,10 +64,10 @@ export function addStaticObstacle(id: number, x: number, y: number, z: number, r
 export function addStaticObstacleRect(
   id: number, x: number, y: number, z: number,
   hw: number, hl: number, hy: number, yaw: number,
-  walkableTop = true, wall = false, stepSurface=false, placeableTop=true,
+  walkableTop = true, wall = false, stepSurface=false, placeableTop=true, roof=false,
 ): void {
   const br = Math.hypot(hw, hl);
-  insert({ id, x, y, z, r: Math.max(hw, hl), hy, q: 0, hw, hl, yaw, walkableTop, wall, stepSurface, placeableTop, br });
+  insert({ id, x, y, z, r: Math.max(hw, hl), hy, q: 0, hw, hl, yaw, walkableTop, wall, stepSurface, placeableTop, roof, br });
 }
 
 function insert(o: StaticObstacle): void {
@@ -123,6 +126,77 @@ export function queryStaticObstaclesInto(
   }
 }
 
+/** 在角色所在层上方找最低的玩家顶板，站在板上不会被本层遮蔽。 */
+export function slabCeilingAt(x:number,z:number,aboveY:number):number{
+  const bucket=buckets.get(bucketKey(Math.floor(x/CELL),Math.floor(z/CELL)));
+  let y=Infinity;
+  if(bucket)for(const o of bucket){
+    if(!o.roof||o.enabled===false||o.y-o.hy<aboveY-1e-5||o.y-o.hy>=y)continue;
+    const dx=x-o.x,dz=z-o.z,c=Math.cos(o.yaw!),s=Math.sin(o.yaw!);
+    if(Math.abs(dx*c-dz*s)<=o.hw! && Math.abs(dx*s+dz*c)<=o.hl!)y=o.y-o.hy;
+  }
+  return y;
+}
+
+/** Feet intersecting a real slab must be resolved upward, not pushed sideways.
+ * Only the foot layer counts: head contact underneath remains a ceiling collision. */
+export function slabFootSupportAt(x:number,z:number,footY:number):number|null{
+  const bucket=buckets.get(bucketKey(Math.floor(x/CELL),Math.floor(z/CELL)));
+  let top=-Infinity;
+  if(bucket)for(const o of bucket){
+    if(!o.roof||!o.walkableTop||o.enabled===false||o.hw===undefined||o.hl===undefined)continue;
+    const y=o.y+o.hy;
+    if(footY<o.y-o.hy-.035||footY>=y||y<=top)continue;
+    const dx=x-o.x,dz=z-o.z,c=Math.cos(o.yaw??0),s=Math.sin(o.yaw??0);
+    if(Math.abs(dx*c-dz*s)<=o.hw+1e-5&&Math.abs(dx*s+dz*c)<=o.hl+1e-5)top=y;
+  }
+  return Number.isFinite(top)?top:null;
+}
+
+/** A deliberate jump toward an exposed slab edge can use the normal cover climb.
+ * Do not climb from within its footprint (a jump under a ceiling must remain below).
+ * Rise is measured from the actual takeoff floor, not the thin slab's underside. */
+const mantleBuf:StaticObstacle[]=[];
+export function slabMantleAt(x:number,z:number,footY:number,takeoffY:number,
+  dx:number,dz:number,radius:number,bodyHeight:number):{x:number,z:number,top:number}|null{
+  queryStaticObstaclesInto(x,z,radius+1.25,mantleBuf);
+  let best:{x:number,z:number,top:number}|null=null,score=Infinity;
+  for(const o of mantleBuf){
+    if(!o.roof||!o.walkableTop||o.hw===undefined||o.hl===undefined)continue;
+    const top=o.y+o.hy,rise=top-takeoffY;
+    if(rise<=EDGE_CLIFF_BAND||rise>COVER_CLIMB_MAX||top<=footY+.08)continue;
+    const c=Math.cos(o.yaw??0),s=Math.sin(o.yaw??0);
+    const u=(x-o.x)*c-(z-o.z)*s,v=(x-o.x)*s+(z-o.z)*c;
+    const eu=Math.max(-o.hw,Math.min(o.hw,u)),ev=Math.max(-o.hl,Math.min(o.hl,v));
+    const ou=u-eu,ov=v-ev,d=Math.hypot(ou,ov);
+    // Exterior only, normal jump has a generous but local edge-contact window.
+    if(d<radius*.75||d>radius+.36||-(dx*(ou*c+ov*s)+dz*(-ou*s+ov*c))/d<.45)continue;
+    const margin=radius+.12;
+    const lu=Math.max(-o.hw+margin,Math.min(o.hw-margin,eu));
+    const lv=Math.max(-o.hl+margin,Math.min(o.hl-margin,ev));
+    const tx=o.x+lu*c+lv*s,tz=o.z-lu*s+lv*c;
+    // Both the vertical rise outside the edge and the short traverse above it
+    // must have headroom; a nearby higher floor or wall must not be phased through.
+    let blocked=false;
+    for(const other of mantleBuf){
+      if(other===o||other.y+other.hy<=footY+.04)continue;
+      const base=other.y-other.hy,otherTop=other.y+other.hy;
+      const hw=other.hw??other.r,hl=other.hl??other.r,yaw=other.yaw??0;
+      if(base<top+bodyHeight && pushOutOBB(x,z,radius,other.x,other.z,hw,hl,yaw)){
+        blocked=true;break;
+      }
+      if(otherTop>top+.04&&base<top+bodyHeight &&
+        segmentOBBHit(x,z,tx,tz,other.x,other.z,hw+radius,hl+radius,yaw)!==null){
+        blocked=true;break;
+      }
+    }
+    if(blocked)continue;
+    const cost=d+rise*.025;
+    if(cost<score){score=cost;best={x:tx,z:tz,top};}
+  }
+  return best;
+}
+
 /** Park/unpark shares the body lifecycle; no invisible support remains in the spatial index. */
 export function setStaticObstacleEnabled(id:number,enabled:boolean):void{
   const o=live.get(id);if(o)o.enabled=enabled;
@@ -177,6 +251,7 @@ export function obstacleBlocksCharacter(o: StaticObstacle, footY: number, halfH:
   const baseY = o.y - o.hy;
   const centerY = footY + halfH;
   if(o.stepSurface&&footY>=topY-EDGE_CLIFF_BAND-1e-6)return false; // ordinary low step, no horizontal push
+  if(o.roof)return Math.min(topY,footY+halfH*2)-Math.max(baseY,footY)>.025;
   if (o.walkableTop) {
     if (footY >= topY - 0.1) return false;    // 站在/跳在顶面 → 不推
     // ★ 墙：按**身体高度区间**判重叠（2026-11-28 打坑实测）——

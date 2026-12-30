@@ -31,7 +31,7 @@ function loadIconTexture(url: string, onReady: (tex: THREE.CanvasTexture) => voi
     .catch((err) => console.warn(`[CoverRenderer] 背面图标载入失败: ${url}`, err));
 }
 
-import { COVER_W, COVER_H, COVER_T, COVER_SLIT_W, COVER_SLIT_Y0, COVER_SLIT_Y1 } from '../../config/coverGeometry';
+import { SLAB_H, COVER_W, COVER_H, COVER_T, COVER_SLIT_W, COVER_SLIT_Y0, COVER_SLIT_Y1 } from '../../config/coverGeometry';
 export { COVER_W, COVER_H, COVER_T, COVER_SLIT_W, COVER_SLIT_Y0, COVER_SLIT_Y1 } from '../../config/coverGeometry';
 
 /** 程序化灰砖贴图（模块级缓存；所有掩体/掩体弹共享） */
@@ -95,6 +95,18 @@ export function coverBrickTexture(): THREE.CanvasTexture {  if (_brickTex) retur
 // ============================================================
 let _slitGeo: THREE.BufferGeometry | null = null;
 let _solidGeo: THREE.BufferGeometry | null = null;
+let slabGeometry: THREE.BufferGeometry | undefined;
+function floorGeometry(): THREE.BufferGeometry {
+  if(slabGeometry)return slabGeometry;
+  const g=new THREE.BoxGeometry(COVER_W,SLAB_H,COVER_W).translate(0,SLAB_H/2,0);
+  const {normal,uv}=g.attributes;
+  for(let i=0;i<uv.count;i++){
+    // 立面沿用墙砖实际尺度，顶面和底面均有完整石砖铺装。
+    uv.setXY(i,uv.getX(i),uv.getY(i)*(normal.getY(i) ? COVER_W : SLAB_H)/COVER_H);
+  }
+  slabGeometry=g;
+  return g;
+}
 
 /** 按盒体清单合并成一份几何（position/normal/uv + index；BoxGeometry 24 顶点/36 索引） */
 function buildCoverGeometry(slit: boolean): THREE.BufferGeometry {
@@ -246,15 +258,15 @@ export class CoverRenderer extends FxRendererBase {
 
   /** @param slit 是否带射击孔（false = 实心墙「墙」）
    *  @param iconUrl 背面道具图标（城墙 = 不许笑 / 墙 = 土木老姐；null = 不放） */
-  constructor(scene: THREE.Scene, slit = true, iconUrl: string | null = null) {
+  constructor(scene: THREE.Scene, slit = true, iconUrl: string | null = null, private readonly slab=false) {
     super();
     const g = new THREE.Group();
     this.group = g;
     this.mesh = g as unknown as THREE.Mesh;
     scene.add(g);
     // ★ 盒体：4 个盒子已在构建期合并成共享几何 + 共享砖材质 ⇒ 1 次绘制（原 4 次）
-    const body = new THREE.Mesh(coverGeometry(slit), coverBrickMaterial());
-    body.name = slit ? 'cover:slit' : 'cover:solid';
+    const body = new THREE.Mesh(slab ? floorGeometry() : coverGeometry(slit), coverBrickMaterial());
+    body.name = slab ? 'cover:slab' : slit ? 'cover:slit' : 'cover:solid';
     g.add(body);
     // ★ 道具图标海报（2026-09-19 二次定调：放**正面 +Z，给敌人看**）
     //   ★ 2026-12-13：改为**实例批**（单向贴片、不需要排序）⇒ 全部掩体共用 2 次绘制
@@ -320,6 +332,7 @@ export class CoverRenderer extends FxRendererBase {
    *     按全尺寸给（宁可多画，勿提前消失）。
    */
   override visBounds(): { centerH: number; radius: number } {
+    if(this.slab)return {centerH:SLAB_H/2,radius:Math.hypot(COVER_W/2,COVER_W/2,SLAB_H/2)};
     const h = COVER_H;
     const halfW = Math.max(COVER_W / 2, COVER_T / 2);
     return { centerH: h / 2, radius: Math.max(halfW, h / 2) * 1.1 };

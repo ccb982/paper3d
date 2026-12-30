@@ -10,8 +10,8 @@ export function registerWorldPlacementFactories(entities:EntityManager,scene:THR
   const registry=entities.mapPlacements;
   registry.registerFactory('wall',r=>{
     const variant=r.data.variant,heading=r.data.heading,baseHp=r.data.baseMaxHp;
-    if(variant!=='wall'&&variant!=='cover')return null;
-    const wall=new CoverEntity(entities,scene,{x:r.x,y:r.y,z:r.z,owner:'player',variant,heading:typeof heading==='number'&&Number.isFinite(heading)?heading:0,hp:typeof baseHp==='number'&&Number.isFinite(baseHp)&&baseHp>0?baseHp:r.maxHp??r.hp,buildTime:0});
+    if(variant!=='wall'&&variant!=='cover'&&variant!=='slab')return null;
+    const wall=new CoverEntity(entities,scene,{x:r.x,y:r.y,z:r.z,owner:'player',variant,anchored:r.data.anchored===true,heading:typeof heading==='number'&&Number.isFinite(heading)?heading:0,hp:typeof baseHp==='number'&&Number.isFinite(baseHp)&&baseHp>0?baseHp:r.maxHp??r.hp,buildTime:0});
     playerCovers.push(wall);return wall;
   });
   registry.registerFactory('sentinel',r=>spawnSentinelAt(r.x,r.z,r.y-.5,true));

@@ -1,9 +1,17 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { WorldChest } from '../systems/world/WorldChests';
+import type {EntityManager} from './EntityManager';
+import {FixedSiteBody,type SiteBox} from './FixedSiteBody';
+
+// All offsets are chest-local (incl. deterministic yaw). Open lid stands behind
+// the case; the old closed lid must not leave an invisible standing surface.
+const CASE:SiteBox={x:0,y:.35,z:0,hx:.875,hy:.33,hz:.51};
+const CLOSED:readonly SiteBox[]=[CASE,{x:0,y:.78375,z:0,hx:.89,hy:.10375,hz:.515}];
+const OPEN:readonly SiteBox[]=[CASE,{x:0,y:1.19,z:-.65,hx:.89,hy:.51,hz:.15}];
 
 /** Shared small industrial supply case, hinged lid and illuminated access panel.
- * Opened cases remain in world but lose their beacon; no active physics or new shader. */
+ * Both opened and closed cases own fixed colliders; animated marker stays nonphysical. */
 export class WorldChestView {
   private parts:THREE.BufferGeometry[]=[];
   private mat=new THREE.MeshStandardMaterial({vertexColors:true, roughness:.62, metalness:.27});
@@ -16,7 +24,7 @@ export class WorldChestView {
   private t=0;
   private body:THREE.BufferGeometry;
   private lid:THREE.BufferGeometry;
-  constructor(private scene:THREE.Scene) {
+  constructor(private scene:THREE.Scene,private em:EntityManager) {
     this.body=this.make(false); this.lid=this.make(true);
   }
   private make(lid:boolean) {
@@ -56,16 +64,18 @@ export class WorldChestView {
     group.add(new THREE.Mesh(this.body,this.mat),hinge,indicator,gem);
     group.rotation.y=((n.rx*11+n.rz*17)%8)*Math.PI/4;
     this.scene.add(group);
-    return {group,hinge,indicator,gem};
+    return {group,hinge,indicator,gem,solid:new FixedSiteBody(this.em)};
   }
   update(nodes:readonly WorldChest[],dt:number) {
     this.t+=dt;
-    for(const [id,v] of this.groups)if(!nodes.some(n=>n.id===id)){v.group.removeFromParent();this.groups.delete(id);}
+    for(const [id,v] of this.groups)if(!nodes.some(n=>n.id===id)){v.solid.clear();v.group.removeFromParent();this.groups.delete(id);}
     for(const n of nodes){
       let v=this.groups.get(n.id);
       if(!v){v=this.create(n);v.hinge.rotation.x=n.opened?-1.65:0;this.groups.set(n.id,v);}
       v.group.position.set(n.x,n.y,n.z);
       v.hinge.rotation.x=THREE.MathUtils.damp(v.hinge.rotation.x,n.opened?-1.65:0,8,dt);
+      // Open-state collision changes once, rather than rebuilding in the animation loop.
+      v.solid.sync(n.x,n.y,n.z,v.group.rotation.y,n.opened?OPEN:CLOSED);
       v.indicator.material=n.opened?this.off:n.kind==='kaltsit'?this.secure:this.lamp;
       v.gem.visible=!n.opened;v.gem.position.y=1.55+Math.sin(this.t*2)*.09;v.gem.rotation.y=this.t;
     }

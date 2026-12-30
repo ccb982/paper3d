@@ -536,7 +536,7 @@
       "id": "tumu_laojie",
       "name": "墙",
       "type": "ammo",
-      "description": "发射后落点生成一面实心墙（无射击孔）：可攀爬、可被双方打烂",
+      "description": "实心墙，可攀爬、可被双方破坏。瞄准墙端接长，墙顶叠高，R 切换转角。X 两次确认拆除，返还 1 份固原岩。",
       "maxStack": 999,
       "color": {
         "h": 0.08,
@@ -557,6 +557,34 @@
         {
           "type": "summon_cover",
           "variant": "wall"
+        }
+      ]
+    },
+    {
+      "id": "floor_slab",
+      "name": "顶板",
+      "type": "ammo",
+      "description": "可铺成地板或天花板。瞄准墙面选择高度，瞄准板边连续铺设。V 切换悬空，X 两次确认拆除，返还 1 份木料。",
+      "maxStack": 999,
+      "color": {
+        "h": 0.57,
+        "s": 0.24,
+        "l": 0.64
+      },
+      "world": {
+        "shape": {
+          "type": "cuboid",
+          "hx": 0.3,
+          "hy": 0.06,
+          "hz": 0.3
+        },
+        "scale": 0.6,
+        "pickupRadius": 1.5
+      },
+      "effects": [
+        {
+          "type": "summon_cover",
+          "variant": "slab"
         }
       ]
     },

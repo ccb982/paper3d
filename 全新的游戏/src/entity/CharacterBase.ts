@@ -23,7 +23,7 @@ import { entityPerf } from "./EntityPerf";
 import { SHORE_CLIMB_MAX } from "./TerrainAssist";
 import { CharacterCore, canShift, unbuyGroundY, type TerrainProbe  } from "./base/CharacterCore";
 import { createRasterProbe } from "./base/RasterProbe";
-import { queryStaticObstaclesInto, obstacleBlocksCharacter, physicalSurfaceTopAt, type StaticObstacle, COVER_CLIMB_MAX, COVER_CLIMB_PIT_MAX } from "../services/physics/StaticObstacleRegistry";
+import { queryStaticObstaclesInto, obstacleBlocksCharacter, physicalSurfaceTopAt, slabCeilingAt, slabMantleAt, slabFootSupportAt, type StaticObstacle, COVER_CLIMB_MAX, COVER_CLIMB_PIT_MAX } from "../services/physics/StaticObstacleRegistry";
 
 /** ★ 静态障碍查询复用缓冲（零分配；单帧内各角色顺序使用） */
 const _obstacleBuf: StaticObstacle[] = [];
@@ -96,6 +96,7 @@ export abstract class CharacterBase extends EntityBase {
   /** ★ 过掩体优化：翻越后冷却（毫秒；防来回翻） */
   private static readonly CLIMB_CD_MS = 1200;
   private climbT = -1;
+  private climbToSlab = false;
   /** ★ 寻路明确标注"要爬坡"（用户定 2026-09-24；EnemyBase 由 steer 写入） */
   /** ★ 重写 P1：推进/爬坡/立面/贴地统一走 CharacterCore（L2/L3 同内核） */
   private readonly core = new CharacterCore();
@@ -180,6 +181,19 @@ export abstract class CharacterBase extends EntityBase {
     const prevY=this.entity.position.y;
     if(!this.wasAirborne&&this.controller.isAirborne())this.airborneStandY=prevY;
     const vol = shapeExtents(this.collisionVolume.shape);
+    // Space / touch jump plus movement toward an exposed roof edge. Unlike
+    // wall vaulting, a slab climb ends ON the near edge, not beyond the far side.
+    if(this.entity.kind==='player' && this.wallJumpAssistOn && this.canClimbCovers &&
+      !this.climbAnyTerrain && !this.cold?.frozen && input?.held.jump &&
+      Math.hypot(dir.x,dir.y)>.1 && performance.now()>=this.climbCdUntil){
+      const target=slabMantleAt(prevX,prevZ,prevY,
+        this.controller.isAirborne()?this.airborneStandY:prevY,dir.x,dir.y,
+        Math.max(vol.hx,vol.hz),vol.hy*2);
+      if(target && (RasterMap.current?.standingHeightAt(target.x,target.z,target.top,.015)??target.top)<=target.top+.04){
+        this.beginClimb({top:target.top,ix:0,iz:0},target);
+        return;
+      }
+    }
     const step = this.core.step(
       {
         x: prevX, y: this.entity.position.y, z: prevZ, dt,
@@ -214,6 +228,12 @@ export abstract class CharacterBase extends EntityBase {
       //   落地交给 WorldMode 落回贴地。横向位移已在上面按分量做了垂直壁受阻检查，
       //   因此跳跃无法朝壁方向推进（不穿模、不会横向切入壁腹被 clamp 抬升）。
       p.y = this.airborneStandY + this.controller.getHeightOffset();
+      // 运动学角色不靠刚体解算顶头，限制本次上升，避免接触薄板后被水平推出房间。
+      if(p.y>prevY && this.collisionVolume){
+        const height=shapeExtents(this.collisionVolume.shape).hy*2;
+        const ceiling=slabCeilingAt(p.x,p.z,prevY+height-.02);
+        p.y=Math.min(p.y,Math.max(prevY,ceiling-height));
+      }
       if(this.controller.isDescending()){
         const raised=physicalSurfaceTopAt(p.x,p.z,prevY,.015,.015);
         if(raised!==null&&prevY>=raised-.015&&p.y<=raised){
@@ -336,6 +356,16 @@ export abstract class CharacterBase extends EntityBase {
     const me = shapeExtents(vol.shape);
     if (me.hx <= 0 || me.hz <= 0) return;
     const p = this.entity.position;
+    // Resolve a foot embedded in a thin floor vertically before side separation.
+    // The shared index requires actual slab footprint / foot-height overlap,
+    // so jumping into the underside from below cannot teleport through a ceiling.
+    const slabTop=slabFootSupportAt(p.x,p.z,p.y);
+    if(slabTop!==null){
+      p.y=slabTop;
+      this.airborneStandY=slabTop;
+      this.controller.landOnSupport();
+      this.wasAirborne=false;
+    }
     this.climbCand = null;   // ★ 每帧重置攀爬候选（接触期间由下面的推出分支写入）
     queryStaticObstaclesInto(p.x, p.z, me.hx + 0.4, _obstacleBuf);
     /** ★ 附近多面墙同时贴着时只吸附**最近的那一座**（2026-11-28）；否则循环里后遍历的墙
@@ -404,15 +434,16 @@ export abstract class CharacterBase extends EntityBase {
   }
 
   /** ★ 开始攀爬（目标 = 沿"朝墙内"方向前进一个身位 + 顶面高度） */
-  private beginClimb(cand: { top: number; ix: number; iz: number; ext?: number }): void {
+  private beginClimb(cand: { top: number; ix: number; iz: number; ext?: number }, slabTarget?: {x:number;z:number}): void {
     const p = this.entity.position;
     const vol = this.collisionVolume;
     const me = vol ? shapeExtents(vol.shape) : { hx: 0.3, hy: 1, hz: 0.3 };
     // ★ 越到对面：基础 reach + 掩体沿逼近方向全厚（2×半投影）+ 余量（用户定 2026-09-27）
     const reach = Math.max(0.5, Math.max(me.hx, me.hz) + 0.35) + 2 * (cand.ext ?? 0) + 0.4;
     this.climbFromX = p.x; this.climbFromY = p.y; this.climbFromZ = p.z;
-    this.climbToX = p.x + cand.ix * reach;
-    this.climbToZ = p.z + cand.iz * reach;
+    this.climbToSlab = !!slabTarget;
+    this.climbToX = slabTarget?.x ?? p.x + cand.ix * reach;
+    this.climbToZ = slabTarget?.z ?? p.z + cand.iz * reach;
     this.climbToY = cand.top + 0.02;
     this.climbT = 0;
     this.climbContactT = 0;
@@ -425,7 +456,8 @@ export abstract class CharacterBase extends EntityBase {
   private stepClimb(dt: number): void {
     this.climbT += dt;
     const k = Math.min(1, this.climbT / CharacterBase.CLIMB_TIME);
-    const ex = k * k * (3 - 2 * k);
+    const kx = this.climbToSlab ? Math.max(0,(k-.6)/.4) : k;
+    const ex = kx * kx * (3 - 2 * kx);
     const ky = Math.min(1, k / 0.6);
     const ey = ky * ky * (3 - 2 * ky);
     const p = this.entity.position;
@@ -435,7 +467,10 @@ export abstract class CharacterBase extends EntityBase {
     if (k >= 1) {
       p.y = this.climbToY;
       this.climbT = -1;
-      this.controller.onFloor = true;
+      this.controller.landOnSupport();
+      this.airborneStandY = p.y;
+      this.wasAirborne = false;
+      this.climbToSlab = false;
       this.climbCdUntil = performance.now() + CharacterBase.CLIMB_CD_MS;   // 过掩体：翻完冷却
     }
   }

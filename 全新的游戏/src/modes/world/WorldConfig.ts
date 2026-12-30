@@ -37,7 +37,7 @@ export const BULLET_LOCK_TURN = 4.0;     // 每秒最大转向角（弧度/秒�
 export const CROSSHAIR_CONVERGE_DIST = 200;
 /** ★ 可发射弹药 itemId（背包中有该类型即可在弹药栏切换；开火消耗 1） */
 export const FIREABLE_AMMO = new Set<string>([
-  'zuzong', 'cover', 'tumu_laojie',
+  'zuzong', 'cover', 'tumu_laojie', 'floor_slab',
   // ★ 炮台道具（2026-12-14）：放置型弹药，开火键 = 在准星落点放下炮台
   'hair_dryer', 'washing_machine', 'ifrit_residual_flame',
 ]);

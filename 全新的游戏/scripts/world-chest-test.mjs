@@ -88,7 +88,7 @@ assert.equal(openChest(full,new ItemManager(full),{...a,opened:false},a,save),'f
 full.outOfRun.owned[CHEST_KEY]=1;assert.equal(openChest(full,new ItemManager(full),{...b,opened:false},b,save),'full');assert.equal(full.outOfRun.owned[CHEST_KEY],1);assert.equal(full.story.events[b.id],undefined);assert.equal(full.outOfRun.owned[mainB[0].itemId],undefined);
 // Actual encounter object, actual rendering groups, interaction prompt, authorization, dialogue and lid.
 const game=createNewSession(seed),player={position:b,dead:false,controlLocked:false},scene=new THREE.Scene(),msgs=[],grants=[];
-const encounter=new ChestEncounter(scene,game,ground,new ItemManager(game),player,m=>msgs.push(m),g=>grants.push(g));
+const encounter=new ChestEncounter(scene,game,ground,new ItemManager(game),{physics:null},player,m=>msgs.push(m),g=>grants.push(g));
 encounter.scan(1,true);assert.match(encounter.prompt,/凯尔希遗留物资箱/);assert.equal(encounter.interact(),true);
 assert.match(msgs.at(-1),/权限不足.*维维美：老女人/);assert.equal(game.story.events[b.id],undefined);
 game.outOfRun.owned[CHEST_KEY]=1;assert.equal(encounter.interact(),true);

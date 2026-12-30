@@ -76,9 +76,9 @@ export class InteriorBatch {
     }
   }
 
-  finish() {
+  finish(name='building-interior') {
     const layer=new THREE.Group();
-    layer.name='building-interior';
+    layer.name=name;
     for(const key of ['solid','soft'] as const){
       const b=this[key];
       if(!b.index.length)continue;

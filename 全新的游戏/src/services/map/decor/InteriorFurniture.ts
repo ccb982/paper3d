@@ -141,7 +141,7 @@ export function homeWall(b:Batch,kind:Furnishing,h:number,whole:boolean) {
   b.box(0,.251,.088,4,.053,.174,edge);
   b.box(0,h-.19,.145,4,.292,.278,dark);
   b.box(0,h-.352,.132,4,.055,.252,oak);
-  b.box(1.795,h/2,.125,.253,h,.24,oak);
+  b.box(1.795,(h-.217)/2,.125,.253,h-.217,.24,oak);
   for(const y of [.34,h-.515])b.box(1.795,y,.147,.29,.097,.294,iron,'plain');
   if(kind==='lamp'){
     b.panel(0,1.614,.038,.881,1.823,'drape');
@@ -151,7 +151,7 @@ export function homeWall(b:Batch,kind:Furnishing,h:number,whole:boolean) {
     framed(b,0,1.783,.065,2.002,1.283);
   }else if(whole){
     b.top(0,.014,.51,3.45,1.97,'shade');
-    b.panel(0,1.082,.018,3.64,3.01,'shade');
+    b.panel(0,.632,.018,3.56,2.137,'shade');
     if(kind==='bed')bed(b);
     if(kind==='bookcase')bookcase(b);
     if(kind==='hearth')hearth(b);

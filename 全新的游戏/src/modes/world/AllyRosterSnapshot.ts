@@ -2,6 +2,7 @@ import type { EntityBase } from '../../entity/EntityBase';
 import { AllyBase } from '../../entity/ally/AllyBase';
 import { GroundStationaryAlly } from '../../entity/ally/GroundStationaryAlly';
 import { TurretAlly, TURRET_CONFIG } from '../../entity/turret/TurretAlly';
+import { buildItem } from '../../config/coverGeometry';
 import { CoverEntity } from '../../entity/CoverEntity';
 import type { MapPlacementRegistry } from '../../entity/MapPlacementRegistry';
 import { queryFinalStats } from '../../services/combat/FinalStats';
@@ -34,7 +35,7 @@ export function buildAllyRoster(allies: readonly AllyBase[], placements: MapPlac
   // Registry is also the authority for persistent placements; no new world scan or duplicate turret entry.
   placements.forEachActive(d=>{
     if(d instanceof AllyBase) appendAlly(d);
-    else if(d instanceof CoverEntity&&d.owner==='player') append(d,d.variant==='wall'?'tumu_laojie':'cover','placed');
+    else if(d instanceof CoverEntity&&d.owner==='player') append(d,buildItem(d.variant),'placed');
   });
   for(const r of pending){
     if(r.type!=='sentinel'&&r.type!=='turret')continue;

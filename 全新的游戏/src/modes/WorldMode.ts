@@ -33,6 +33,9 @@ import {
   type WorldStateData,
 } from '../core/WorldStateCache';
 import { coverBrickTexture, COVER_W, COVER_T } from '../services/render/CoverRenderer';
+import { BuildingTool, buildingArc } from './world/BuildingTool';
+import type { BuildPose } from './world/BuildingPlacement';
+import { buildItem, buildKind, type CoverVariant } from '../config/coverGeometry';
 import { DeployPreview } from '../services/fx/DeployPreview';
 import {DEPLOY_ITEM_RADIUS,clampDeployPoint,makeDeployArc} from '../services/fx/DeployItemArc';
 import { stepFluidShared } from '../services/fx/FluidShared';
@@ -557,7 +560,8 @@ export class WorldMode implements IGameMode {
     /** ★ 弹种：sentinel = 祖宗弹；cover = 掩体/墙弹（不结算命中，落地生成） */
     kind: 'sentinel' | 'cover';
     /** ★ 掩体弹变体：cover = 带孔掩体；wall = 实心墙（土木老姐） */
-    variant: 'cover' | 'wall';
+    variant: CoverVariant;
+    building?: BuildPose;
     /** ★ 落地朝向（掩体弹：墙法线 = 发射方向） */
     heading: number;
     /** ★ 掩体/墙弹的**预定落点**（预览点 = 实际落点；飞行仅视觉） */
@@ -594,6 +598,7 @@ export class WorldMode implements IGameMode {
   private combatSystem!: CombatSystem;
   /** ★ 投送落点预览（祖宗/掩体弹药选中时显示） */
   private deployPreview: DeployPreview | null = null;
+  private buildingTool?: BuildingTool;
   /** ★ 世界状态缓存（同种子不重建）：进入时读到的待恢复数据（地形在 chunk 生成前灌入） */
   private pendingWorldState: WorldStateData | null = null;
   private pendingPlacedObjects:MapPlacementRecord[]=[];
@@ -865,6 +870,15 @@ export class WorldMode implements IGameMode {
     this.itemManager = new ItemManager(ctx.session);
     // ★ 注入效果执行用户：消耗品 buff 作用于玩家实体的效果队列
     this.itemManager.setEffectUser(this.player);
+    this.buildingTool=new BuildingTool(this.raster,this.itemManager,text=>{
+      const p=this.player.position;
+      this.showFloatingAt(p.x,p.y+2,p.z,text,'pickup');
+    },part=>{
+      const i=this.playerCovers.indexOf(part);
+      if(i>=0)this.playerCovers.splice(i,1);
+      this.saveWorldStateNow();
+      if(this.session)SaveSystem.save(this.session);
+    });
     if(renderManager.fxRuntime){
       this.fieldFx=new FieldEffects(renderManager.fxRuntime,this.scene,()=>this.phase==='explore');
       this.supportZoneFx=new SupportZoneEffects(renderManager.fxRuntime,()=>{
@@ -1076,9 +1090,9 @@ export class WorldMode implements IGameMode {
       this.pendingWorldState?.explored ?? null,
     );
     this.worldUIManager.setContextInteraction(manual=>{if(this.binding instanceof TouchBinding)this.binding.requestInteract(manual);});
-    if (!this.bossRun) this.relay = new RelayEncounter(ctx.scene, ctx.session, this.raster, this.spawner,
+    if (!this.bossRun) this.relay = new RelayEncounter(ctx.scene, ctx.session, this.raster, this.spawner, this.entities,
       this.player, text => this.worldUIManager.showNotice(text, 5),()=>this.drones);
-    if (!this.bossRun) this.chests = new ChestEncounter(ctx.scene, ctx.session, this.raster, this.itemManager,
+    if (!this.bossRun) this.chests = new ChestEncounter(ctx.scene, ctx.session, this.raster, this.itemManager, this.entities,
       this.player, text => this.worldUIManager.showNotice(text, 9),g=>this.onDialogueGrant(g));
     if (!this.bossRun) this.disasters = new DisasterEncounter({
       session:ctx.session, scene:ctx.scene, player:this.player, ship:this.ship, entities:this.entities,
@@ -1520,7 +1534,7 @@ export class WorldMode implements IGameMode {
     });
     // ★ 城墙/墙部署：使用「城墙 / 墙」→ 沿准星发射投送弹，落点生成
     this.coverSummonUnsub = eventBus.on('cover_summon', (payload) => {
-      this.launchCoverProjectile(payload.variant === 'wall' ? 'wall' : 'cover');
+      this.launchCoverProjectile(payload.variant ?? 'cover');
     });
     // ★ 出击槽池变动（装备/友军增删换）：2026-09-14 修复"舰内换装不刷新"
     this.deploymentUnsub = eventBus.on('deployment_changed', ({itemId}) => {
@@ -2478,6 +2492,7 @@ export class WorldMode implements IGameMode {
     this.playerCovers = [];
     this.sentinelTex?.dispose();
     this.sentinelTex = null;
+    this.buildingTool?.dispose();this.buildingTool=undefined;
     this.deployPreview?.dispose();
     this.deployPreview = null;
     this.droneAsset = null;
@@ -2633,6 +2648,12 @@ export class WorldMode implements IGameMode {
         }
         return;
       }
+      const kind=buildKind(this.selectedQuickItem);
+      if(kind){
+        // 确定合法落点且锁定投送记录之后才扣道具，红色预览不会消耗库存。
+        if(this.launchCoverProjectile(kind))this.itemManager.removeItem('player',this.selectedQuickItem,1);
+        return;
+      }
       this.itemManager.removeItem('player', this.selectedQuickItem, 1);
       if (this.selectedQuickItem === 'zuzong') {
         this.launchSentinelProjectile();
@@ -2640,10 +2661,6 @@ export class WorldMode implements IGameMode {
       }
       if (this.selectedQuickItem === 'cover') {
         this.launchCoverProjectile('cover');
-        return;
-      }
-      if (this.selectedQuickItem === 'tumu_laojie') {
-        this.launchCoverProjectile('wall');
         return;
       }
       // ★ 炮台道具（洗衣机 / 吹风机）：开火键 = 在准星落点放置炮台
@@ -3020,13 +3037,19 @@ export class WorldMode implements IGameMode {
     const dp = this.deployPreview;
     if (!dp) return;
     const q = this.selectedQuickItem;
-    const isTurret = q === 'hair_dryer' || q === 'washing_machine';
-    const isDeploy = q === 'zuzong' || q === 'cover' || q === 'tumu_laojie' || isTurret || q===SPELL_WALL.itemId;
-    if (this.phase !== 'explore' || this.relay?.locksPlayer || this.player.cold?.frozen || !isDeploy || this.player.dead || this.player.controlLocked
-      || !this.itemManager?.hasItem('player', q, 1)) {
-      dp.hide();
-      return;
+    const tool=this.buildingTool;
+    if(this.phase!=='explore'||this.player.dead||this.player.controlLocked||this.player.cold?.frozen||
+       this.relay?.locksPlayer||this.shipDestroyed||this.returning||this.dialogue?.isActive||isMiniGameRunning()||
+       isDeveloperPanelOpen()||this.worldUIManager?.hasModalOpen||this.worldUIManager?.isRelayHelpOpen||
+       this.worldUIManager?.isMapPanelOpen||this.worldUIManager?.isAllyRosterOpen){
+      tool?.hide();dp.hide();return;
     }
+    if(tool&&(buildKind(q)||this.playerCovers.length)){
+      if(tool.update(dp,this.cameraRay(),this.player.position,q))return;
+    }else tool?.hide();
+    const isTurret = q === 'hair_dryer' || q === 'washing_machine';
+    const isDeploy = q === 'zuzong' || q === 'cover' || isTurret || q===SPELL_WALL.itemId;
+    if(!isDeploy || !this.itemManager?.hasItem('player',q,1)){dp.hide();return;}
     dp.hideArc();
     const plan=isTurret?null:this.throwItemPlan();
     const aim=plan?.aim??this.deployAimPoint();
@@ -3047,48 +3070,45 @@ export class WorldMode implements IGameMode {
       dp.showCircle(aim.x, gy, aim.z, 1.4);
       return;
     }
-    // 掩体 / 实心墙：足迹矩形（宽 × 厚），朝向 = 玩家 → 落点方向（墙法线）
     const p = this.player.position;
-    const wall = q === 'tumu_laojie';
-    dp.showRect(aim.x, gy, aim.z, COVER_W, COVER_T,
-      Math.atan2(aim.x - p.x, aim.z - p.z), wall ? 0xffcc66 : 0xffffff);
-    if(plan)dp.showArc(plan.arc,wall?0xffcc66:0xffffff);
+    dp.showRect(aim.x,gy,aim.z,COVER_W,COVER_T,Math.atan2(aim.x-p.x,aim.z-p.z));
+    if(plan)dp.showArc(plan.arc,0xffffff);
   }
 
-  /** ★ 城墙/墙弹（遗物「死仇时代的恨意」/ 道具「城墙」「墙」）：像祖宗弹一样从枪口沿准星发射；
-   *  不结算命中（直接飞过敌人），落地生成玩家掩体（朝向 = 发射方向）。 */
-  private launchCoverProjectile(variant: 'cover' | 'wall' = 'cover'): void {
-    if (!this.player || !this.scene) return;
-    const p = this.player.position;
-    const {aim,arc}=this.throwItemPlan();
+  private launchCoverProjectile(variant:CoverVariant='cover'):boolean {
+    if (!this.player || !this.scene) return false;
+    const p=this.player.position;
+    const building=variant==='cover'?undefined:this.buildingTool?.launch(this.cameraRay(),p,variant);
+    if(variant!=='cover'&&!building)return false;
+    const {aim,arc}=building?{aim:building.position,arc:buildingArc(p,building)}:this.throwItemPlan();
     this.sentinelShots.push({
       proj: SentinelProjectile.forDeployment(this.scene,coverBrickTexture(),arc),
       spawnOnLand: false,
       damage: -1,
       source: this.player,
       kind: 'cover',
-      variant,
-      // 朝向 = 玩家 → 落点（墙法线背对玩家）
-      heading: Math.atan2(aim.x - p.x, aim.z - p.z),
-      targetX: aim.x, targetZ: aim.z,
+      variant,building,
+      heading:building?.heading??Math.atan2(aim.x-p.x,aim.z-p.z),
+      targetX:aim.x,targetZ:aim.z,
     });
+    return true;
   }
 
-  /** ★ 玩家城墙/墙落成（含上限：超出先拆最早的一面） */
   private playerCovers: CoverEntity[] = [];
-  private spawnCoverAt(x: number, z: number, heading: number, variant: 'cover' | 'wall',surfaceY:number): void {
+  private spawnCoverAt(x:number,z:number,heading:number,variant:CoverVariant,surfaceY:number,building?:BuildPose):void {
+    if(building)this.buildingTool?.flying.delete(building);
     if (!this.scene) return;
-    // ★ 放置面 = 地形 / 墙顶 取最高（允许墙上加墙、允许穿模；飞船不参与判定）
-    const y = this.deploySurfaceAt(x,z,surfaceY);
+    // 锚点包含墙面连续标高和悬空投送，不能再以地面查询覆盖高度。
+    const y = building?.position.y ?? this.deploySurfaceAt(x,z,surfaceY);
     // ★ 血量口径（2026-12-01 用户定调）：基础血量 + 主角生命上限 × 比例
     //   （player 尚未创建时按 0 计 → 只取基础值）
     const playerMaxHp = this.player ? queryFinalStats(this.player).maxHp : 0;
     const cover = new CoverEntity(this.entities, this.scene, {
-      x, y, z, heading, owner: 'player', buildTime: COVER_DEPLOY_BUILD_TIME, variant,
-      hp: deployableHp(variant === 'wall' ? 'wall' : 'cover', playerMaxHp),
+      x, y, z, heading, owner: 'player', buildTime: COVER_DEPLOY_BUILD_TIME, variant, anchored:building?.anchor,
+      hp: deployableHp(variant === 'cover' ? 'cover' : 'wall', playerMaxHp),
     });
     this.playerCovers.push(cover);   // ★ 不设上限（用户定 2026-09-29）：永不挤掉旧墙
-    this.fieldFx?.deploy(variant==='wall'?'tumu_laojie':'cover',{x,y,z});
+    this.fieldFx?.deploy(buildItem(variant),{x,y,z});
   }
 
   /** 祖宗弹纹理（懒建缓存：祖宗素材第 0 帧合成） */
@@ -3120,7 +3140,7 @@ export class WorldMode implements IGameMode {
         if (land) {
           this.sentinelShots.splice(i, 1);
           shot.dispose();
-          this.spawnCoverAt(rec.targetX, rec.targetZ, rec.heading, rec.variant,shot.sprite.position.y-.18);
+          this.spawnCoverAt(rec.targetX, rec.targetZ, rec.heading, rec.variant,shot.sprite.position.y-.18,rec.building);
         }
         continue;
       }
@@ -4116,7 +4136,7 @@ export class WorldMode implements IGameMode {
     if (next !== 'explore') { this.relay?.leave(); this.chests?.leave(); }
     this.crystalFall.reset();
     this.phase = next;
-    if (next !== 'explore') this.deployPreview?.hide();
+    if (next !== 'explore') { this.deployPreview?.hide(); this.buildingTool?.hide(); }
     const env: 'ship' | 'world' = next === 'interior' ? 'ship' : 'world';
     if (env !== this.envKind) {
       this.envKind = env;
