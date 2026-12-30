@@ -159,22 +159,14 @@
       792.0,
       622.5
     ],
-    "shoulder_l": [
-      479.0,
-      703.5
-    ],
-    "shoulder_r": [
-      1086.0,
-      703.5
-    ],
-    "elbow_l": [
-      416.9,
-      1107.0
-    ],
-    "elbow_r": [
-      1148.1,
-      1107.0
-    ],
+    "shoulder_l": [471, 760],
+    "shoulder_r": [1094, 760],
+    "elbow_l": [398, 1134],
+    "elbow_r": [1167, 1134],
+    "wrist_l": [219, 1430],
+    "wrist_r": [1333, 1440],
+    "fingertip_l": [77, 1690],
+    "fingertip_r": [1475, 1694],
     "hip_l": [
       587.5,
       1574.5
@@ -202,10 +194,12 @@
   },
   "margin": {
     "neck": 99,
-    "shoulder_l": 25,
+    "shoulder_l": 39,
     "shoulder_r": 25,
-    "elbow_l": 32,
-    "elbow_r": 18,
+    "elbow_l": 55,
+    "elbow_r": 31,
+    "wrist_l": 48,
+    "wrist_r": 51,
     "hip_l": 25,
     "hip_r": 25,
     "knee_l": 20,
@@ -233,5 +227,5 @@
       "slopeDeg": 0.82
     }
   },
-  "anchorsNote": "foot_l/foot_r = 踝锚点：y 取 paw.yWide（靴子顶端，实测 2792），x 取 paw.centerX（实测靴心）。2026-10-01 加踝关节时加入。"
+  "anchorsNote": "肩肘选躯干、袖片和卷边实际重叠区，腕取拇指根之前最窄截面，指端沿中指。foot_l/foot_r = 踝锚点：y 取 paw.yWide（靴子顶端，实测 2792），x 取 paw.centerX（实测靴心）。2026-10-01 加踝关节时加入。"
 }

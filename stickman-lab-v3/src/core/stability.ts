@@ -869,7 +869,8 @@ export class StabilityWarner {
       if (d.engineMotor) continue;
       if (squatOwner && isSquatOwnedDofName(d.name)) continue;  // 蹲起专属命令层独占 PD
       if (this.manual.hasAngle(d.dofIndex)) continue;          // 直控接管
-      if (String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).ARM_OFF ?? '0') === '1' && /^(shoulder|elbow)/.test(d.name)) continue;   // ★ 手臂控制全关（被动测试）
+      const isArm = /^(shoulder|elbow|wrist)_/.test(d.name);
+      if (isArm && String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).ARM_OFF ?? '0') === '1') continue;
       if (skip?.has(d.dofIndex)) continue;                     // 动作层/保护程序接管
       if (this.drive.pairCTarget[d.dofIndex]! > 0) continue;   // 肌肉对声明的轴让位
       if (this.manual.isPinned(d.name, d.axis) && Math.abs(this.drive.ffOf(d.dofIndex)) > 1) continue;   // 主动发力接管
@@ -893,14 +894,14 @@ export class StabilityWarner {
       const part = /^(hip|knee|foot|ankle)/.test(d.name) ? 'leg'
         : /^spine/.test(d.name) ? 'spine'
         : /^neck/.test(d.name) ? 'neck'
-        : /^(shoulder|elbow)/.test(d.name) ? 'arm' : 'arm';
+        : 'arm';
       const dampTbl = (baseParams() as unknown as { damp?: Record<string, { tensionK: number; dampBand: number }> }).damp;
       const dk = dampTbl?.[part] ?? { tensionK: 1, dampBand: 4 };
       let kdBase = dk.tensionK * this.world.body.jointInertia(d.dofIndex) * 2 * dk.dampBand;
       // ★ 2026-10-16 用户："阻尼其实是要分部位"——部位×轴系数（矢状轴：脊柱=轴0、肢体=轴2；其余=侧向/扭转）
       {
         const envO2 = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
-        const part = /^(hip|knee|foot|ankle)_/.test(d.name) ? 'LEG' : /^spine/.test(d.name) ? 'SPINE' : /^neck/.test(d.name) ? 'NECK' : /^(shoulder|elbow)/.test(d.name) ? 'ARM' : 'OTHER';
+        const part = /^(hip|knee|foot|ankle)_/.test(d.name) ? 'LEG' : /^spine/.test(d.name) ? 'SPINE' : /^neck/.test(d.name) ? 'NECK' : isArm ? 'ARM' : 'OTHER';
         const isSag = /^(hip|knee|foot|ankle)_/.test(d.name) ? d.axis === 2 : d.axis === 0;
         const mul = Number(envO2[`TENSION_KD_${part}_${isSag ? 'SAG' : 'LAT'}`] ?? (isSag ? 1.5 : (part === 'SPINE' || part === 'LEG' ? 0.5 : 1.0)));   // ★ 2026-10-16 标定：脊柱/腿侧向 1.0→0.5（臂/颈保持 1.0）
 
@@ -912,7 +913,9 @@ export class StabilityWarner {
       // ★ P8：蹲姿腿/脊柱的阻尼让位给 pair 的 kd（避免双重阻尼）
       if (outward && kdT > 0 && d.vel !== 0 && !(baseState() === 'squat' && /^(hip|knee|foot|ankle|spine)/.test(d.name))) {
         // ★《唯一阻尼》：ow 公式集中在 kernel.dampTorque（原式：outward ? -kdT·vel : 0）
-        const owV = dampTorque({ part: 'other', vel: d.vel, velPrev: d.vel, tauMax: d.tauMax ?? 200, inertiaLow: d.inertiaLow, velMax: 0, inertia: d.inertia, dev: devT, outward, dt: this.world.dt, b: 0, kd: NaN, tgt: NaN, acted: true, srsK: 0, kdBase: Math.max(0, kdT - Math.abs(devT) * 280) }).ow;
+        // 腕和肘的转动惯量小。内核会再加 |dev|×280，须在相加之后保证阻尼不超出惯量上限。
+        const dev = isArm ? Math.min(Math.abs(devT), kdT / 280) : devT;
+        const owV = dampTorque({ part: 'other', vel: d.vel, velPrev: d.vel, tauMax: d.tauMax ?? 200, inertiaLow: d.inertiaLow, velMax: 0, inertia: d.inertia, dev, outward, dt: this.world.dt, b: 0, kd: NaN, tgt: NaN, acted: true, srsK: 0, kdBase: Math.max(0, kdT - Math.abs(dev) * 280) }).ow;
         if (Math.abs(owV) > 0.5) propose({ dof: d.dofIndex, kind: 'torque', pri: PRI.servo, tau: owV, src: 'tension' });
       }
       this.drive.setAngle(d.dofIndex, d.angle, 0);   // ★ 架构定稿：张力=纯单向阻尼（弹簧职责归回正力）

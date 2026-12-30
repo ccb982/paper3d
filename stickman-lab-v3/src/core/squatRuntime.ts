@@ -1,3 +1,4 @@
+import { ARM_BODY_KEYS } from './skeleton';
 import type { World } from './world';
 import type { ControlModule } from './control';
 import { captureSquatCourt, type CourtState } from './court';
@@ -26,7 +27,7 @@ function saveArmPose(w: World): ArmSnap[] {
   const c = chest.translation();
   const qc = qOf(chest.rotation());
   const out: ArmSnap[] = [];
-  for (const key of ['arm_l', 'arm_r', 'hand_l', 'hand_r']) {
+  for (const key of ARM_BODY_KEYS) {
     const bi = w.body.indexByKey.get(key);
     if (bi === undefined) continue;
     const rb = w.body.bodies[bi]!;

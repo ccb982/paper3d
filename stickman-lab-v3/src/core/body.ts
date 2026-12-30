@@ -819,6 +819,14 @@ export class Body implements BodyRuntime {
         d.inertia = 1 / (1 / Math.max(eps, iChild) + 1 / Math.max(eps, iParent));
         const childIdx = this.jointBodies[d.joint * 2 + 1]!;
         d.inertiaLow = Math.max(eps, this.axisInertiaAbout(this.bodies[childIdx]!, ax, an[0]!, an[1]!, an[2]!));
+        if (/^(elbow|wrist)_/.test(d.name)) {
+          // 球铰两端都会转，且自旋时不能把质心到关节的平移惯量当成阻尼余量。
+          // 以两端最小主惯量的折合值给显式更新取保守下界。
+          const a = b1.principalInertia(), b = b2.principalInertia();
+          const ia = Math.max(eps, Math.min(a.x, a.y, a.z));
+          const ib = Math.max(eps, Math.min(b.x, b.y, b.z));
+          d.inertiaLow = ia * ib / (ia + ib);
+        }
       }
     }
     // ★★★ 2026-10-18 蹲姿纯几何读数（用户：'赶紧重做'——rotvec深姿势分裂的根治）：
@@ -930,7 +938,7 @@ export class Body implements BodyRuntime {
       if (d.engineMotor) { out[d.dofIndex] = 0; continue; }
       // ★★★ 2026-10-18 用户（'基础力别持续写手臂了/手臂的动作很多很复杂'）：
       //   手臂**不做基础力（gcomp）**——姿势由姿态弹簧主动控制；留给动作层复杂动作
-      if (/^(shoulder|elbow)/.test(d.name)) { out[d.dofIndex] = 0; continue; }
+      if (/^(shoulder|elbow|wrist)/.test(d.name)) { out[d.dofIndex] = 0; continue; }
 
       const u = d.axisWorld, a = d.anchorWorld;
       const legM = /^(hip|knee|foot|ankle)_/.test(d.name) ? d.name.match(/_([lr])$/) : null;

@@ -9,6 +9,7 @@
  *  净效果：胸廓前倾 ≈7°，头 ≈3° 前倾——自然站姿侧影。
  *  TR_CURVE 整体缩放（默认 1；0=关）。reset 后调用（World.reset 已接）。
  */
+import { ARM_BODY_KEYS } from './skeleton';
 import type { Body } from './body';
 
 type V3 = { x: number; y: number; z: number };
@@ -67,9 +68,9 @@ function rotChain(body: Body, jn: string, ang: number, chain: readonly string[])
   if (String(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).SCU_NOSYNC ?? '0') !== '1') body.updateDofState();   // 刷新下游 dof 锚点/轴（下一步旋转用）
 }
 
-const UPPER = ['spine2', 'spine3', 'spine4', 'head', 'arm_l', 'arm_r', 'hand_l', 'hand_r'] as const;
-const UPPER2 = ['spine3', 'spine4', 'head', 'arm_l', 'arm_r', 'hand_l', 'hand_r'] as const;
-const UPPER3 = ['spine4', 'head', 'arm_l', 'arm_r', 'hand_l', 'hand_r'] as const;
+const UPPER = ['spine2', 'spine3', 'spine4', 'head', ...ARM_BODY_KEYS] as const;
+const UPPER2 = ['spine3', 'spine4', 'head', ...ARM_BODY_KEYS] as const;
+const UPPER3 = ['spine4', 'head', ...ARM_BODY_KEYS] as const;
 
 /** 脊柱 S 形（在 reset 后调用；分度值见文件头）
  *  ★ 2026-10-16 用户："我一直要 s 形状的脊柱——只是想让上身不要再默认前倾，上身默认竖直（也别后倾）"

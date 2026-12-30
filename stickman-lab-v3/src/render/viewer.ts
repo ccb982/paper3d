@@ -1,5 +1,5 @@
 // ============================================================
-// viewer —— Three.js 3D 视图：把 10 个海猫组件当成"护甲板"贴在 10 个刚体上
+// viewer —— 由刚体驱动原画组件。袖山跟随胸腔，手掌与前臂共用连续网格。
 // ============================================================
 // ★★ 视觉方案（用户定调）：3D 真骨架 + 每个环节正面贴一张组件当护甲板 + 骨架本身隐藏。
 //   · 骨架（胶囊/脚掌盒的线框）默认**不渲染** —— 只有打开「显示关节」才出现，
@@ -33,10 +33,11 @@
 //     ⇒ 每帧 pos = w0·(T_s0 + R_s0·loc0) + w1·(T_s1 + R_s1·loc1)，直接写世界坐标。
 //   ★ 因此蒙皮 mesh 必须 frustumCulled = false（顶点每帧变，包围球失效）。
 //
-// 整代视图（ghost）：population 个个体各画 9 条骨架线，合成一个 LineSegments，
+// 整代视图（ghost）：每个体按当前关节数画骨架线，合成一个 LineSegments，
 //   每帧只改一个 Float32Array —— 比渲染几百块贴图便宜两个数量级。
 
 import * as THREE from 'three';
+import { ArmFrames, ArmSurface } from './armSurface';
 import { META } from '../core/partsMeta';
 import { invQuatOf, restVisualQuatOf, type JointDef, type Skeleton, type Vec3 } from '../core/skeleton';
 import type { World } from '../core/world';
@@ -454,6 +455,7 @@ export function groupPlates(sk: Skeleton): {
 /** 一块护甲板的渲染槽位 —— ★ 槽位数 = 组件数，不是刚体数 */
 interface PlateSlot {
   mesh: THREE.Mesh;
+  arm?: ArmSurface;
   /** 驱动刚体下标：单片板 1 个，蒙皮板 K 个 */
   drivers: number[];
   /** 是否属于小腿/脚/足底，供“只看下盘”模式使用 */
@@ -500,11 +502,13 @@ export class Viewer {
    * 视觉上仍是**一块板**（单 mesh + 单贴图 + 蒙皮），所以槽位数 = 组件数，不是刚体数。
    */
   private readonly plates: PlateSlot[] = [];
+  readonly armFrames: ArmFrames;
+  private readonly chestSkin?: SkinGroup;
   /** 每个刚体的物理线框（胶囊 + 脚掌盒），与 bodies 一一对应 */
   private readonly boneGroups: THREE.Group[] = [];
   private readonly ghost: THREE.LineSegments;
   private readonly ghostPos: Float32Array;
-  private readonly ghostSegPer = 9;
+  private readonly ghostSegPer: number;
   private readonly jointDots: THREE.Points;
   private readonly jointPos: Float32Array;
   private readonly canvas: HTMLCanvasElement;
@@ -529,6 +533,8 @@ export class Viewer {
 
   /** 关掉护甲板，只看物理（排查穿模/关节问题时用） */
   showTextures = true;
+  /** 双手握柄程度，由持物动作给出，0 为原图的摊掌姿态。 */
+  grip = 0;
   /** 显示整代骨架 */
   showGhost = false;
   /** ★ 显示**骨架本体**（胶囊线框）—— 默认关，符合"把火柴人隐藏"的定调 */
@@ -548,6 +554,7 @@ export class Viewer {
 
   constructor(canvas: HTMLCanvasElement, sk: Skeleton, population: number, opt: ViewerOptions = {}) {
     this.canvas = canvas;
+    this.armFrames = new ArmFrames(sk);
     const assetBase = opt.assetBase ?? '';
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
@@ -612,8 +619,8 @@ export class Viewer {
     const groups = groupPlates(sk);
     const loader = new THREE.TextureLoader();
     const maxAniso = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
-    const loadTex = (file: string): THREE.Texture => {
-      const tex = loader.load(assetBase + file);
+    const loadTex = (file: string, arm?: ArmSurface): THREE.Texture => {
+      const tex = loader.load(assetBase + file, arm ? loaded => arm.bindImage(loaded.image) : undefined);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.magFilter = THREE.LinearFilter;
       tex.minFilter = THREE.LinearMipmapLinearFilter;
@@ -624,20 +631,15 @@ export class Viewer {
 
     for (const i of groups.plain) {
       const b = sk.bodies[i];
-      // ★★ `plateHidden` 的刚体**不建板**。
-      //   脚掌刚体（`foot_l/foot_r`，仅 `ankleEnabled` 时存在）借的是**小腿那张贴图**
-      //   （`part` 相同，物理上脚掌 collider 在踝以下），画出来就是**第二只脚**
-      //   （用户 2026-10-04：「有了踝关节现在纹理变成两个脚了」）。
-      //   脚掌的正确画法需要**把小腿贴图横向裁一刀**，目前没做 ⇒ 先不画。
-      //   ⚠ 这个标志此前**只声明、只赋值，从没被读过** ⇒ 是一枚死标志
-      //     （与 `Ragdoll` 的 `jointGain` 同类）。
+      // 手掌与足弓参与蒙皮，单独建板会覆盖共用网格。
       if (b.plateHidden) continue;
       // ★★ `plateUv`：这块板只画贴图的**一个子区域**（脚掌 = 从小腿贴图里裁出靴子）。
       //   不裁的话只有两个坏结果：脚随踝转动时**消失**，或者**画出两只脚**
       //   （因为脚掌刚体借的是小腿那张贴图）。
       //   实现：贴图 set + UV 变换（THREE 的 uv 原点在左下，与素材坐标相反 ⇒ y 已翻转）。
       const uv = b.plateUv;
-      let tex = loadTex(b.part.file);
+      const arm = /^(arm|hand)_[lr]$/.test(b.key) ? new ArmSurface(sk, i) : undefined;
+      let tex = loadTex(b.part.file, arm);
       if (uv) {
         tex = tex.clone();
         tex.needsUpdate = true;
@@ -648,13 +650,22 @@ export class Viewer {
       const w = b.part.bw * sk.px2m;
       const h = b.part.bh * sk.px2m * (uv ? uv.height : 1);
       const mat = new THREE.MeshBasicMaterial({
-        map: tex, transparent: true, depthTest: false, depthWrite: false,
-        // ★ DoubleSide：相机绕到背面时板子不能凭空消失
-        side: THREE.DoubleSide,
+        map: tex, transparent: true, depthTest: true, depthWrite: !!arm,
+        // 腕部弯曲后前后面会重叠。透明区域不能遮住掌心、刀柄或另一只手。
+        alphaTest: arm ? 0.4 : 0,
+        side: arm ? THREE.FrontSide : THREE.DoubleSide,
       });
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+      let material: THREE.MeshBasicMaterial | THREE.MeshBasicMaterial[] = mat;
+      if (arm?.hasWrist) {
+        const back = mat.clone();
+        back.map = loadTex(b.part.file.replace(/\.webp$/, '_back.webp'));
+        material = [mat, back];
+      }
+      const mesh = new THREE.Mesh(arm?.geometry ?? new THREE.PlaneGeometry(w, h), material);
+      if (arm) mesh.frustumCulled = false;
       this.plates.push({
-        mesh, drivers: [i], lower: /^(shin|foot|arch|mfoot)_/.test(b.key), skin: null, sortPos: new THREE.Vector3(),
+        mesh, arm, drivers: arm?.cuff ? [i, arm.otherIndex, arm.cuff.index] : arm ? [i, arm.otherIndex] : [i],
+        lower: /^(shin|foot|arch|mfoot)_/.test(b.key), skin: null, sortPos: new THREE.Vector3(),
         // ★ 视觉补偿只含**倾角**（= 素材画法）；偏航是主动纠正的站姿，贴图必须跟着转，
         //   否则脚掌 collider 已经内收、看到的靴子还是外八（用户："外八，脚尖向外啊"）。
         qRestInv: (() => {
@@ -710,6 +721,7 @@ export class Viewer {
     if (groups.skinned.length > 0) {
       const tex = loadTex(sk.bodies[groups.skinned[0]].part.file);
       const g = this.buildSkinGroup(sk, groups.skinned, tex);
+      this.chestSkin = g;
       this.plates.push({
         mesh: g.mesh, drivers: g.b.segBody, lower: false, skin: g, sortPos: g.sortPos,
         qYaw90: new THREE.Quaternion(),
@@ -719,9 +731,10 @@ export class Viewer {
       this.scene.add(g.mesh);
     }
 
-    // ★ 自检：组件数 = 板数。躯干折叠成一块后仍然成立（否则说明某块板和别的合并/漏掉了）
-    if (this.plates.length !== META.parts.length) {
-      console.warn(`[viewer] 护甲板数 ${this.plates.length} ≠ 素材组件数 ${META.parts.length}`);
+    // 一张手部图对应一个网格。鞋靴从小腿图独立裁出，单独计数。
+    const expected = META.parts.length + sk.bodies.filter(b => b.key.startsWith('foot_') && b.plateUv).length;
+    if (this.plates.length !== expected) {
+      console.warn(`[viewer] 护甲板数 ${this.plates.length} ≠ 预期 ${expected}`);
     }
 
     this.depths = new Float64Array(this.plates.length);
@@ -759,6 +772,7 @@ export class Viewer {
     }
 
     // ---- 整代骨架线 ----
+    this.ghostSegPer = sk.joints.length;
     this.ghostPos = new Float32Array(population * this.ghostSegPer * 2 * 3);
     const gGeo = new THREE.BufferGeometry();
     gGeo.setAttribute('position', new THREE.BufferAttribute(this.ghostPos, 3));
@@ -847,7 +861,7 @@ export class Viewer {
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
 
     const mat = new THREE.MeshBasicMaterial({
-      map: tex, transparent: true, depthTest: false, depthWrite: false,
+      map: tex, transparent: true, depthTest: true, depthWrite: false,
       side: THREE.DoubleSide,
     });
     const mesh = new THREE.Mesh(geo, mat);
@@ -1161,23 +1175,32 @@ export class Viewer {
     line('检测层不写执行器；回正由 PD 负责。', PY + 208, '#9fb4c8');
   }
 
+  /** 分解重组时继续使用同一张带腕关节的网格。材质与几何体仍归 Viewer 所有。 */
+  armMesh(index: number): THREE.Mesh | undefined {
+    return this.plates.find(slot => slot.arm && slot.drivers[0] === index)?.mesh;
+  }
+
   syncShowcase(doll: World, dt = 1 / 60): void {
     this.showDt = dt;   // ★ §2.211 供 skin 平滑用
     this.drawHud(doll);
     this.updateCamera(doll, dt);
+    const showAlpha = 1 - Math.exp(-dt / 0.03);
+    if (this.chestSkin) this.syncSkin(this.chestSkin, doll);
+    this.armFrames.sync(doll, showAlpha, this.chestSkin);
 
     for (const slot of this.plates) {
       slot.mesh.visible = this.showTextures;
       if (slot.skin) {
-        this.syncSkin(slot.skin, doll);
+        if (slot.skin !== this.chestSkin) this.syncSkin(slot.skin, doll);
         // 排序代表点取中间那段（整块板的深度差异远小于它与别的板的差异）
         const mid = doll.bodies[slot.drivers[(slot.drivers.length - 1) >> 1]].translation();
         slot.sortPos.set(mid.x, mid.y, mid.z);
         continue;
       }
+      const frame = slot.arm && this.armFrames.bones[slot.drivers[0]];
       const body = doll.bodies[slot.drivers[0]];
-      const t = body.translation();
-      const q = body.rotation();
+      const t = frame?.p ?? body.translation();
+      const q = frame?.q ?? body.rotation();
       // ★★★ 贴图位姿 = 位置跟**刚体完整朝向**，朝向只跟**相对静姿态的增量**
       //   （用户定调："纹理别动，调整关节的倾斜度"）
       //   · 位置：offset 存的是"静姿态下把板心摆到素材位置"的局部偏移（骨架里已按 restTilt⁻¹ 折算），
@@ -1211,13 +1234,19 @@ export class Viewer {
       // ★ §2.208 渲染去混叠（用户："网页版也在抖，物理探针却平滑"）：
       //   物理 240Hz 的微小波纹被显示器 60Hz 采样 → 混叠成视觉抖动。
       //   位姿低通（τ≈30ms）：抹掉亚 Nyquist 波纹、保留真实运动。摆动脚"抖"即此幻影。
-      const showAlpha = 1 - Math.exp(-dt / 0.03);
+      const blend = frame ? 1 : showAlpha;
       this.tmpV.x += t.x; this.tmpV.y += t.y; this.tmpV.z += t.z;   // tmpV 此时=最终位置
-      slot.mesh.position.lerp(this.tmpV, showAlpha);
+      slot.mesh.position.lerp(this.tmpV, blend);
       // ★ 板子的世界朝向 = 增量朝向 ⊗ 板子固定朝向（先 qFix 后 qRel）
       this.tmpQ.copy(this.qRel).multiply(this.qFix).multiply(slot.qYaw90);
-      slot.mesh.quaternion.slerp(this.tmpQ, showAlpha);
+      slot.mesh.quaternion.slerp(this.tmpQ, blend);
       slot.sortPos.set(t.x, t.y, t.z);
+      if (slot.arm) {
+        const other = this.armFrames.bones[slot.arm.otherIndex]!;
+        const forearm = slot.arm.cuff ? this.armFrames.bones[slot.arm.cuff.index]!.q : undefined;
+        slot.arm.sync(q, other.q, 1, this.grip, forearm);
+        if (slot.arm.hasWrist) slot.sortPos.lerp(other.p, 0.5);
+      }
     }
 
     // ---- 深度排序（远 → 近）----
@@ -1307,9 +1336,11 @@ export class Viewer {
       if (m instanceof THREE.Material) m.dispose();
     }
     for (const p of this.plates) {
-      const m = p.mesh.material as THREE.MeshBasicMaterial;
-      m.map?.dispose();
-      m.dispose();
+      const materials = p.mesh.material;
+      for (const m of Array.isArray(materials) ? materials : [materials]) {
+        if (m instanceof THREE.MeshBasicMaterial) m.map?.dispose();
+        m.dispose();
+      }
       p.mesh.geometry.dispose();
     }
     this.renderer.dispose();

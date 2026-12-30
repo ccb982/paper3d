@@ -1,3 +1,6 @@
+import { rotVecByQuat, type Vec3 } from '../skeleton';
+import type { World } from '../world';
+
 export interface ArmPose {
   shoulder0: number;
   shoulder1: number;
@@ -12,51 +15,68 @@ export interface ArmPose {
 
 export type ArmPoseName = 'reach' | 'hold' | 'guard';
 
-const mirror = (side: 'l' | 'r', v: number): number => (side === 'l' ? v : -v);
+type Side = 'l' | 'r';
+type Kind = 'knife' | 'bomb';
+type Axis3 = [number, number, number];
 
-/** 蹲下低位伸手（双手靠拢到身前偏下） */
-export function reachPose(side: 'l' | 'r'): ArmPose {
+// 掌骨局部 +Y 指向腕，+X 垂直掌面。掌心在腕至指尖约 36% 处。
+export const BOMB_RADIUS = 0.115;
+export const PALM_CENTER_FRACTION = 0.36;
+export function palmPoint(world: World, side: Side, clearance = 0): Vec3 {
+  const index = world.body.indexByKey.get(`palm_${side}`)!;
+  const palm = world.bodies[index]!;
+  const p = palm.translation(), q = palm.rotation();
+  const dy = world.sk.bodies[index]!.length * (0.5 - PALM_CENTER_FRACTION);
+  const offset = rotVecByQuat([q.x, q.y, q.z, q.w], [clearance, dy, 0]);
+  return [p.x + offset[0], p.y + offset[1], p.z + offset[2]];
+}
+
+/** 网格和负载共享同一个握持点。球心沿掌面法线抬高一个半径。 */
+export function propAnchor(world: World, kind: Kind, hand: Side): Vec3 {
+  if (kind === 'bomb') return palmPoint(world, hand, BOMB_RADIUS);
+  const l = palmPoint(world, 'l'), r = palmPoint(world, 'r');
+  return [(l[0] + r[0]) / 2, (l[1] + r[1]) / 2, (l[2] + r[2]) / 2];
+}
+
+export function pose(shoulder: Axis3, elbow: Axis3, wrist: Axis3): ArmPose {
   return {
-    shoulder0: mirror(side, 0.36),
-    shoulder1: 0,
-    shoulder2: 0.55,
-    elbow0: 0,
-    elbow1: 0,
-    elbow2: 0.45,
-    wrist0: 0,
-    wrist1: 0,
-    wrist2: 0.35,
+    shoulder0: shoulder[0], shoulder1: shoulder[1], shoulder2: shoulder[2],
+    elbow0: elbow[0], elbow1: elbow[1], elbow2: elbow[2],
+    wrist0: wrist[0], wrist1: wrist[1], wrist2: wrist[2],
   };
 }
 
-/** 站立双手/单手前举持物（手在胸前、左右各 ~9cm） */
-export function holdPose(side: 'l' | 'r'): ArmPose {
-  return {
-    shoulder0: mirror(side, 0.60),
-    shoulder1: mirror(side, 0.35),
-    shoulder2: 1.25,
-    elbow0: 0,
-    elbow1: -0.35,
-    elbow2: 0.55,
-    wrist0: 0,
-    wrist1: -0.40,
-    wrist2: 0.15,
-  };
+export const relaxedPose = pose([0, 0, 0], [0, 0, 0], [0, 0, 0]);
+
+// 父关节局部旋转向量，单位 rad。左右素材的静倾角不同，目标按腕心到掌心的位置分别求解。
+// 刀柄竖直，左手在上，右手在下。球形道具由单手向上托住。
+export function holdPose(side: Side, kind: Kind = 'knife'): ArmPose {
+  if (kind === 'bomb') {
+    return side === 'l'
+      ? pose([0.26, 0.29, 0.48], [0, 0.21, 1.45], [0.19, 0.04, -0.21])
+      : pose([-0.25, -0.27, 0.48], [0, -0.19, 1.46], [-0.22, -0.03, -0.21]);
+  }
+  return side === 'l'
+    ? pose([0.05, 0.65, 1.16], [-0.15, 0.78, 1.13], [0.47, 0.49, -0.60])
+    : pose([-0.11, -0.63, 0.88], [0.22, -0.78, 1.15], [-0.30, -0.54, -0.50]);
 }
 
-/** 非持物手：屈肘内收的灵活戒备位（不锁死） */
-export function guardPose(side: 'l' | 'r'): ArmPose {
-  return {
-    shoulder0: mirror(side, 0.45),
-    shoulder1: mirror(side, 0.15),
-    shoulder2: 0.90,
-    elbow0: 0,
-    elbow1: -0.25,
-    elbow2: 0.50,
-    wrist0: 0,
-    wrist1: -0.20,
-    wrist2: 0.25,
-  };
+/** 躯干前倾下探时，肘部仍在体侧，避免两手随胸腔转到身后。 */
+export function reachPose(side: Side, kind: Kind = 'knife'): ArmPose {
+  if (kind === 'bomb') {
+    return side === 'l'
+      ? pose([0.23, 0.28, 0.72], [0.09, 0.20, 1.31], [0.27, 0.03, -0.17])
+      : pose([-0.23, -0.26, 0.72], [-0.09, -0.19, 1.32], [-0.30, -0.02, -0.18]);
+  }
+  return side === 'l'
+    ? pose([0.09, 0.62, 0.75], [-0.30, 0.88, 1.20], [0.21, 0.61, -0.31])
+    : pose([-0.06, -0.65, 0.94], [-0.01, -0.77, 0.64], [0.15, -0.60, -0.11]);
+}
+
+export function guardPose(side: Side): ArmPose {
+  return side === 'l'
+    ? pose([0.15, 0.38, 0.12], [-0.30, 0.53, 1.52], [0.48, 0.24, -0.18])
+    : pose([-0.14, -0.36, 0.12], [0.30, -0.51, 1.55], [-0.51, -0.24, -0.20]);
 }
 
 export function mixPose(a: ArmPose, b: ArmPose, u: number): ArmPose {
@@ -98,7 +118,7 @@ export function applyHandPose(
   name: ArmPoseName,
 ): void {
   if (name === 'hold') {
-    applyArmPose(manual, side, kind === 'knife' || side === hand ? holdPose(side) : guardPose(side));
+    applyArmPose(manual, side, kind === 'knife' || side === hand ? holdPose(side, kind) : guardPose(side));
     return;
   }
   if (name === 'guard') {
@@ -107,5 +127,5 @@ export function applyHandPose(
   }
   // reach: 刀双手低位伸；炸弹只有持物手低位伸，另一手在灵活戒备位
   if (kind === 'bomb' && side !== hand) applyArmPose(manual, side, guardPose(side));
-  else applyArmPose(manual, side, reachPose(side));
+  else applyArmPose(manual, side, reachPose(side, kind));
 }

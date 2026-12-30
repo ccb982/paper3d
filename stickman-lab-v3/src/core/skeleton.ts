@@ -61,6 +61,9 @@ import { META, LIMB_AXES, PART_BY_KEY, type JointMeta, type PartMeta } from './p
 
 /** 三轴量（X / Y / Z），语义见文件头的轴约定 */
 export type Vec3 = readonly [number, number, number];
+
+/** 从肩部整体搬移或保存姿态时，手掌也必须和前臂一起变换。 */
+export const ARM_BODY_KEYS = ['arm_l', 'arm_r', 'hand_l', 'hand_r', 'palm_l', 'palm_r'] as const;
 /** 四元数 (x, y, z, w) */
 export type Vec4 = readonly [number, number, number, number];
 
@@ -830,11 +833,7 @@ export interface BodyDef {
    * 所以要把这段偏移存下来，渲染时 `mesh.position = bodyPos + q·plateOffset`。
    */
   plateOffset: Vec3;
-  /**
-   * ★ 渲染层跳过这块贴图板（2026-10-01 踝关节）。
-   *   脚掌是独立刚体，但它**没有自己的贴图** —— 脚还在小腿那张 PNG 里，
-   *   靠渲染层对脚部区域做 UV 扭曲来表现踝的转动。
-   */
+  /** 手掌、足弓等只驱动共用网格的刚体，不再画一份相同贴图。 */
   plateHidden?: boolean;
   /**
    * ★ 贴图的**子区域**（UV 归一化，`x/y` 左下原点，THREE 的 uv 约定）。
@@ -1063,8 +1062,7 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
    *     ⚠ 代码里绝不能出现绕 Z 的肢体倾角 —— 那才会让侧视图歪。
    *   · 唯一的例外是**小腿**：用户定调"从膝关节到脚尖"要走直线（素材小腿外撇 5~6°，
    *     照搬就是"脚尖朝外侧"），所以小腿骨强制铅垂。
-   *   · 骨必须**逐段**跟各自纹理的方向（上臂 5°、前臂+手 31°），不能合并成一根直骨：
-   *     用户"为什么手臂和纹理侧面方向不一致"就是在指这个。
+   *   · 上臂、前臂、手掌按肩、肘、腕、指端逐段定向，静止时保持原图方向。
    *   ★ 倾角只影响骨骼/碰撞体；渲染端 `restVisualQuatOf` 完全补偿 ⇒ 贴图逐像素不动。
    */
   const restTiltOf = (key: string, leg: boolean): number => {
@@ -1148,21 +1146,29 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
     );
     // ★ 肢体刚体中心 = **实测中轴的中点**（不是 bbox 中心）：
     //   锥形肢体的 bbox 中心偏离中轴（上下宽度不等），胶囊躺上去就会偏。
+    // 袖片在肩、肘都留有重叠。只用两轴之间的长度建上臂，避免屈肘后胶囊伸出袖口。
+    const side = spec.key === 'arm_l' ? 'l' : spec.key === 'arm_r' ? 'r' : null;
+    const upper = side ? {
+      proxTip: LIMB_AXES.anchors[`shoulder_${side}`]!,
+      distTip: LIMB_AXES.anchors[`elbow_${side}`]!,
+    } : null;
     const ax = LIMB_AXES.axes[spec.key];
-    // ★★ 倾斜肢体的胶囊长度改用**实测中轴长度**，不是 bbox 高度。
-    //   前臂+手贴图斜 31°：bbox 高只有 0.395 m，而沿骨轴的真实长度 0.407 m ——
-    //   用 bbox 高做胶囊，肘锚点（在前臂近端）就顶出胶囊 10.9mm（verify-core 报）。
-    //   骨轴长度才是"这根骨头有多长"的正确度量，碰撞体必须按它来。
+    // 斜向肢体应量沿轴的长度，按包围盒高度量会低估骨长。
     let length = boxLen;
     let halfHeight = boxHalf;
-    if (ax && TILTED.has(spec.key)) {
+    let tilt = restTiltOf(spec.key, !!spec.leg);
+    if (upper) {
+      const dx = upper.distTip[0] - upper.proxTip[0], dy = upper.distTip[1] - upper.proxTip[1];
+      length = Math.hypot(dx, dy) * px2m;
+      halfHeight = Math.max(1e-3, length / 2 - radius);
+      tilt = Math.atan2(dx, dy);
+    } else if (ax && TILTED.has(spec.key)) {
       // ★ PIVOT_PAD：铰链枢轴在**关节**上，解剖上略微在肢体轮廓之外
       //   （肘锚点距前臂骨轴中点 205mm，骨轴半长只有 203mm）。给每端留 15mm，
       //   否则 verify-core 的"锚点不越出胶囊"会差 2mm 判失败。
       length = Math.max(boxLen, ax.lenPx * px2m) + 2 * PIVOT_PAD;
       halfHeight = Math.max(1e-3, length / 2 - radius);
     }
-    const tilt = restTiltOf(spec.key, !!spec.leg);
     const yaw = restYawOf(spec.key);
     // 物理静姿态 = 倾角 + 偏航（骨骼真的这么摆）
     const qRestInv = invQuatOf(restQuatOf(tilt, yaw));
@@ -1185,9 +1191,10 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
     if (CENTER_C && (spec.key === 'head' || spec.key === 'neck' || spec.key === 'torso')) {
       centerZ = 0;
     }
-    if (ax && TILTED.has(spec.key)) {
-      const midY = (ax.proxTip[1] + ax.distTip[1]) / 2;
-      const midX = (ax.proxTip[0] + ax.distTip[0]) / 2;
+    const axis = upper ?? ax;
+    if (axis && TILTED.has(spec.key)) {
+      const midY = (axis.proxTip[1] + axis.distTip[1]) / 2;
+      const midX = (axis.proxTip[0] + axis.distTip[0]) / 2;
       centerY = mapY(midY);
       centerZ = mapZ(midX, !!spec.leg);
     }
@@ -1900,75 +1907,42 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
       leg: !!spec.leg,
     });
   }
-  // ══════════════════════════════════════════════════════════════
-  // ★ 手臂全自由度：手部（hand_* 前臂+手贴图）在腕处拆成前臂 + 手两个刚体，
-  //   之间加 3 轴腕关节 wrist_l/r；肘解除 revolute 锁定，恢复 3 轴。
-  // ══════════════════════════════════════════════════════════════
+  // 两张手部原图均斜跨肘、腕、掌。锚点按原画布标定，不能用包围框高度切 UV。
+  // 保留 hand_* 的序号和质量分配。palm_* 参与物理，和前臂共用一张连续蒙皮。
   const wristSplits: Array<{ side: 'l' | 'r'; parentKey: string; childKey: string; wx: number; wy: number; wz: number }> = [];
-  {
-    const WRIST_FRAC = 0.70; // 从近端(肘)到腕的骨轴比例
-    for (const side of ['l', 'r'] as const) {
-      const key = `hand_${side}`;
-      const pb = bodies.find((b) => b.key === key);
-      if (!pb) continue;
-      const p0 = { cx: pb.cx, cy: pb.cy, cz: pb.cz };
-      const L = pb.length;
-      const tilt = pb.restTiltRad, yaw = pb.restYawRad;
-      const q = restQuatOf(tilt, yaw);
-      const f = WRIST_FRAC;
-      const yF = (0.5 - f * 0.5) * L;
-      const yH = (-f * 0.5) * L;
-      const yW = (0.5 - f) * L;
-      const lenF = f * L, lenH = (1 - f) * L;
-      const dF = rotVecByQuat(q, [0, yF, 0]);
-      const dH = rotVecByQuat(q, [0, yH, 0]);
-      const dW = rotVecByQuat(q, [0, yW, 0]);
-      const totalM = pb.mass;
-      const massF = totalM * 0.65, massH = totalM * 0.35;
-      const rad = pb.radius;
-      const mkCap = (mass: number, len: number): ColliderDef => {
-        const ir = 0.32 * len;
-        return {
-          shape: 'capsule', halfHeight: Math.max(1e-3, len * 0.5 - rad), radius: rad,
-          hx: 0, hy: 0, hz: 0, offsetY: 0, offsetZ: 0,
-          mass, comY: 0, inertiaZ: mass * ir * ir, inertiaXY: mass * ir * ir * 0.5,
-        };
+  for (const side of ['l', 'r'] as const) {
+    const fore = bodies.find((b) => b.key === `hand_${side}`)!;
+    const { part, mass: totalMass } = fore;
+    const elbow = LIMB_AXES.anchors[`elbow_${side}`]!;
+    const wrist = LIMB_AXES.anchors[`wrist_${side}`]!;
+    const tip = LIMB_AXES.anchors[`fingertip_${side}`]!;
+    const segment = (a: [number, number], b: [number, number], widthPx: number, fraction: number) => {
+      const dy = mapY(a[1]) - mapY(b[1]);
+      const dz = mapZ(a[0], false) - mapZ(b[0], false);
+      const tilt = Math.atan2(dz, dy);
+      const cy = mapY(a[1]) - dy / 2, cz = mapZ(a[0], false) - dz / 2;
+      // 横截面宽度取自肢体本身，不让斜向手臂的整图宽度撑大掌部碰撞体。
+      const { length, radius, halfHeight } = capsuleFromBox(widthPx * px2m, Math.hypot(dy, dz), cfg.limbRadiusScale);
+      const mass = totalMass * fraction;
+      const inertiaZ = mass * (0.32 * length) ** 2;
+      const collider: ColliderDef = {
+        shape: 'capsule', halfHeight, radius, hx: 0, hy: 0, hz: 0, offsetY: 0, offsetZ: 0,
+        mass, comY: 0, inertiaZ, inertiaXY: inertiaZ * 0.5,
       };
-      const origOffset = pb.plateOffset;
-      const part = pb.part;
-      // 前臂：保留原 key hand_*（肘关节 child 不变）
-      pb.cx = p0.cx + dF[0]; pb.cy = p0.cy + dF[1]; pb.cz = p0.cz + dF[2];
-      pb.length = lenF;
-      pb.halfHeight = Math.max(1e-3, lenF * 0.5 - rad);
-      pb.mass = massF;
-      pb.colliders = [mkCap(massF, lenF)];
-      pb.plateOffset = [origOffset[0], origOffset[1] - yF, origOffset[2]];
-      pb.plateUv = { x: 0, y: 1 - f, width: 1, height: f };
-      // 手：新刚体 palm_*，贴图取前臂图的下段
-      const handKey = side === 'l' ? 'palm_l' : 'palm_r';
-      const handBody: BodyDef = {
-        ...pb,
-        key: handKey,
-        label: side === 'l' ? '左手' : '右手',
-        cx: p0.cx + dH[0], cy: p0.cy + dH[1], cz: p0.cz + dH[2],
-        restTiltRad: tilt,
-        restYawRad: yaw,
-        length: lenH,
-        halfHeight: Math.max(1e-3, lenH * 0.5 - rad),
-        mass: massH,
-        colliders: [mkCap(massH, lenH)],
-        plateOffset: [origOffset[0], origOffset[1] - yH, origOffset[2]],
-        plateUv: { x: 0, y: 0, width: 1, height: 1 - f },
-        leg: false,
-      };
-      delete (handBody as { texSlice?: unknown }).texSlice;
-      handBody.part = part;
-      bodies.push(handBody);
-      wristSplits.push({
-        side, parentKey: pb.key, childKey: handKey,
-        wx: p0.cx + dW[0], wy: p0.cy + dW[1], wz: p0.cz + dW[2],
-      });
-    }
+      const plateOffset = rotVecByQuat(invQuatOf(restVisualQuatOf(tilt)),
+        [0, mapY(part.cy) - cy, mapZ(part.cx, false) - cz]);
+      return { cy, cz, restTiltRad: tilt, length, radius, halfHeight, mass, colliders: [collider], plateOffset };
+    };
+    Object.assign(fore, segment(elbow, wrist, 164, 0.65));
+    const palm: BodyDef = {
+      ...fore, ...segment(wrist, tip, 128, 0.35),
+      key: `palm_${side}`, label: side === 'l' ? '左手' : '右手', plateHidden: true,
+    };
+    bodies.push(palm);
+    wristSplits.push({
+      side, parentKey: fore.key, childKey: palm.key,
+      wx: 0, wy: mapY(wrist[1]), wz: mapZ(wrist[0], false),
+    });
   }
 
   const byKey = new Map(bodies.map((b) => [b.key, b]));
@@ -2102,12 +2076,7 @@ export function buildSkeleton(cfg: SkeletonConfig = DEFAULT_CONFIG): Skeleton {
       //     ① 屈伸限位 [−145°, +2°] 交给**求解器**（与踝同机制，稳）；
       //     ② 侧向/扭转两轴**被引擎锁死** ⇒ 那两类超限从根上消失。
       //   （人体膝本来就是**铰链**；`LEGACY_KNEE_BALL=1` 可回退 ball 对照。）
-      // ★★★★★ 2026-10-17 **肘也照膝做**（用户：「人的手肘是能正常对折的」）：
-      //   肘是球铰时靠 swing-twist 分解读数（body.ts updateDofState）——大折叠角
-      //   下分解翻转（实测：肘 123° 时读数跳 49°→−42°，控制器对假读数发饱和
-      //   力矩 → 手臂乱甩）。改成 revolute（只放开屈伸 Z）：
-      //     ① 读数 = 有符号角（连续，永不翻转）；② 引擎限位 [0°, 145°]；
-      //     ③ 侧向/扭转两轴锁死（人体肘本来就是铰链）。
+      // 肩、肘、腕保留三个旋转自由度，限位在局部旋转向量上生效。
       revoluteAxis: (isAnkle || isKnee) ? ([0, 0, 1] as const) : undefined,
       // ★★ 髋**外展轴**用独立倍率（不动全局 `TORQUE_AXIS_FACTOR`，否则
       //   颈/肩/肘的外展轴会跟着变粗 —— 那三个的次要轴是**刻意压小**的，

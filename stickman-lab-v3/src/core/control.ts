@@ -535,6 +535,7 @@ export class ControlModule {
       setD(`foot_${side}`, footLinDamp, footAngDamp);
       setD(`arm_${side}`, 1, 1.5);
       setD(`hand_${side}`, 0.8, 1.2);
+      setD(`palm_${side}`, 0.8, 1.2);
     }
     for (const key of ['torso','head'] as const) {
       const bi = this.world.body.indexByKey.get(key);

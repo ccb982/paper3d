@@ -24,9 +24,9 @@ import { createDashWall, type DashWall } from './core/dashWall';
 import { createDashBullet, type DashBullet } from './core/dashBullet';
 import { ReassembleRuntime } from './core/reassembleRuntime';
 import type { LimbEntity } from './core/combat/limbEntities';
-import { restVisualQuatOf, invQuatOf } from './core/skeleton';
+import { ARM_BODY_KEYS, restVisualQuatOf, invQuatOf } from './core/skeleton';
 import { SummonRuntime, type SummonKind } from './core/summonRuntime';
-import { applyHandPose } from './core/combat/handPoses';
+import { applyHandPose, BOMB_RADIUS, propAnchor } from './core/combat/handPoses';
 import { resetJumpHome } from './core/squatStance';
 import { supportCleanReset } from './core/servo/supportClean';
 import { resetRescueState } from './core/servo/rescue';
@@ -112,7 +112,7 @@ async function boot(): Promise<void> {
   let upperGravityZero = false;
   const setUpperGravityZero = (on: boolean): void => {
     upperGravityZero = on;
-    const keys = ['torso', 'spine1', 'spine2', 'spine3', 'spine4', 'neck', 'head', 'arm_l', 'arm_r', 'hand_l', 'hand_r'];
+    const keys = ['torso', 'spine1', 'spine2', 'spine3', 'spine4', 'neck', 'head', ...ARM_BODY_KEYS];
     for (const k of keys) {
       const i = sim.body.indexByKey.get(k);
       if (i !== undefined) sim.body.bodies[i]!.setGravityScale(on ? 0 : 1, true);
@@ -639,6 +639,7 @@ async function boot(): Promise<void> {
   const clearArmorFragments = (): void => {
     for (const f of armorFragments) {
       viewer.scene.remove(f.mesh);
+      if (viewer.armMesh(f.entity.primaryBodyDefIndex)) continue;
       f.mesh.geometry.dispose();
       const mat = f.mesh.material as THREE.MeshBasicMaterial;
       mat.map?.dispose();
@@ -654,21 +655,28 @@ async function boot(): Promise<void> {
     const tmpQ = new THREE.Quaternion();
     sim.limbs.entities.forEach((e, idx) => {
       const def = sim.sk.bodies[e.primaryBodyDefIndex];
-      const part = def.part;
-      const tex = armorTexLoader.load(part.file);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      let texUse = tex;
-      const uv = def.plateUv;
-      if (uv) {
-        texUse = tex.clone();
-        texUse.needsUpdate = true;
-        texUse.repeat.set(uv.width, uv.height);
-        texUse.offset.set(uv.x, uv.y);
+      // 手臂碎片保留同一套腕蒙皮。只复制场景节点，复用原网格和材质。
+      const arm = viewer.armMesh(e.primaryBodyDefIndex);
+      let mesh: THREE.Mesh;
+      if (arm) {
+        mesh = arm.clone(false);
+      } else {
+        const part = def.part;
+        const tex = armorTexLoader.load(part.file);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        let texUse = tex;
+        const uv = def.plateUv;
+        if (uv) {
+          texUse = tex.clone();
+          texUse.needsUpdate = true;
+          texUse.repeat.set(uv.width, uv.height);
+          texUse.offset.set(uv.x, uv.y);
+        }
+        const w = part.bw * sim.sk.px2m;
+        const h = part.bh * sim.sk.px2m * (uv ? uv.height : 1);
+        const mat = new THREE.MeshBasicMaterial({ map: texUse, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+        mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
       }
-      const w = part.bw * sim.sk.px2m;
-      const h = part.bh * sim.sk.px2m * (uv ? uv.height : 1);
-      const mat = new THREE.MeshBasicMaterial({ map: texUse, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
       mesh.renderOrder = 500 + idx;
       entityVisualPose(e, tmpPos, tmpQ);
       const snapPos = tmpPos.clone();
@@ -721,31 +729,6 @@ async function boot(): Promise<void> {
   const tmpArmorQuat = new THREE.Quaternion();
 
   const tmpPropPos = new THREE.Vector3();
-  const tmpPropHandL = new THREE.Vector3();
-  const tmpPropHandR = new THREE.Vector3();
-  const tmpPropTorsoQ = new THREE.Quaternion();
-  const handWorldPos = (side: 'l' | 'r', out: THREE.Vector3): THREE.Vector3 => {
-    const i = sim.body.indexByKey.get(`hand_${side}`);
-    if (i === undefined) return out.set(0, 0, 0);
-    const t = sim.body.bodies[i]!.translation();
-    return out.set(t.x, t.y, t.z);
-  };
-  const propAnchorPos = (out: THREE.Vector3): THREE.Vector3 => {
-    const p = heldProp;
-    if (!p) return out.set(0, 0, 0);
-    handWorldPos('l', tmpPropHandL);
-    handWorldPos('r', tmpPropHandR);
-    if (p.kind === 'knife') out.addVectors(tmpPropHandL, tmpPropHandR).multiplyScalar(0.5);
-    else out.copy(p.hand === 'l' ? tmpPropHandL : tmpPropHandR);
-    const ti = sim.body.indexByKey.get('torso');
-    if (ti !== undefined) {
-      const q = sim.body.bodies[ti]!.rotation();
-      tmpPropTorsoQ.set(q.x, q.y, q.z, q.w);
-      const off = new THREE.Vector3(p.kind === 'knife' ? 0.02 : 0.05, p.kind === 'knife' ? -0.01 : -0.03, 0).applyQuaternion(tmpPropTorsoQ);
-      out.add(off);
-    }
-    return out;
-  };
   const makePropMesh = (kind: SummonKind): THREE.Group => {
     const g = new THREE.Group();
     const add = (geo: THREE.BufferGeometry, color: number, pos: [number, number, number], rot?: [number, number, number]): THREE.Mesh => {
@@ -763,7 +746,7 @@ async function boot(): Promise<void> {
       add(new THREE.SphereGeometry(0.027, 8, 6), 0xc9a24a, [0, -0.085, 0]);
     } else {
       const bodyMat = new THREE.MeshBasicMaterial({ color: 0x22262c });
-      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.115, 18, 14), bodyMat);
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(BOMB_RADIUS, 18, 14), bodyMat);
       g.add(ball);
       const hiMat = new THREE.MeshBasicMaterial({ color: 0x3a4048 });
       const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.038, 0.045, 10), hiMat);
@@ -790,22 +773,17 @@ async function boot(): Promise<void> {
     });
     heldProp = null;
   };
-  const updateSummonProp = (): void => {
-    if (!heldProp || !summonRt) return;
+  const syncPropMesh = (): void => {
+    if (!heldProp) return;
     const g = heldProp.group;
-    if (summonRt.phase === 'crouch') { g.visible = false; return; }
-    propAnchorPos(tmpPropPos);
-    if (summonRt.phase === 'conjure') {
+    g.visible = summonRt?.phase !== 'crouch';
+    if (!g.visible) return;
+    viewer.armFrames.propAnchor(sim, heldProp.kind, heldProp.hand, g.position);
+    if (summonRt?.phase === 'conjure') {
       const u = Math.max(0, Math.min(1, summonRt.phaseT / summonRt.conjureT));
       const s = u * u * (3 - 2 * u);
-      g.visible = true;
-      g.position.set(tmpPropPos.x, -0.45 + (tmpPropPos.y + 0.45) * s, tmpPropPos.z);
-      g.rotation.set(0, 0, 0);
-      return;
+      g.position.y = -0.45 + (g.position.y + 0.45) * s;
     }
-    g.visible = true;
-    g.position.copy(tmpPropPos);
-    g.rotation.set(0, 0, 0);
   };
   const maintainHeldProp = (): void => {
     if (!heldProp) return;
@@ -813,10 +791,8 @@ async function boot(): Promise<void> {
     for (const sd of ['l', 'r'] as const) {
       applyHandPose(control.manual, p.kind, p.hand, sd, p.kind === 'knife' || sd === p.hand ? 'hold' : 'guard');
     }
-    propAnchorPos(tmpPropPos);
-    p.group.visible = true;
-    p.group.position.copy(tmpPropPos);
-    p.group.rotation.set(0, 0, 0);
+    // 物理负载使用当前刚体的掌心，显示滤波只作用于网格。
+    tmpPropPos.set(...propAnchor(sim, p.kind, p.hand));
     const massEnv = Number(p.kind === 'knife' ? (__ENV.SQC_KNIFE_MASS ?? 1.2) : (__ENV.SQC_BOMB_MASS ?? 6.0));
     sim.heldLoad = { mass: Number.isFinite(massEnv) ? Math.max(0, massEnv) : 0, x: tmpPropPos.x, y: tmpPropPos.y, z: tmpPropPos.z };
   };
@@ -1760,11 +1736,7 @@ ${jointDump().join('\n')}`;
       }
     }
     checkAutoReassemble(Math.min(0.1, dt));
-    if (summonRt) updateSummonProp();
-    else maintainHeldProp();
-    (globalThis as { __SQC_HELD_PROP?: unknown }).__SQC_HELD_PROP = heldProp
-      ? { kind: heldProp.kind, hand: heldProp.hand, visible: heldProp.group.visible, pos: [+heldProp.group.position.x.toFixed(3), +heldProp.group.position.y.toFixed(3), +heldProp.group.position.z.toFixed(3)], load: sim.heldLoad ? +sim.heldLoad.mass.toFixed(2) : 0 }
-      : null;
+    if (!summonRt) maintainHeldProp();
     drawIkOverlay();
     drawMagnetOverlay();
     updateArmorFragments();
@@ -1777,7 +1749,14 @@ ${jointDump().join('\n')}`;
       dashBulletMesh.position.set(bp.x, bp.y, bp.z);
       if (dashBulletAt >= 0 && sim.clock - dashBulletAt > 1.2 && !dashEnded) clearDashBullet();
     }
+    const gripping = heldProp?.kind === 'knife' && summonRt?.phase !== 'crouch';
+    viewer.grip = !gripping || summonRt?.phase === 'conjure' ? 0
+      : summonRt?.phase === 'grab' ? Math.min(1, summonRt.phaseT / summonRt.grabT) : 1;
     viewer.syncShowcase(sim, dt);
+    syncPropMesh();
+    (globalThis as { __SQC_HELD_PROP?: unknown }).__SQC_HELD_PROP = heldProp
+      ? { kind: heldProp.kind, hand: heldProp.hand, visible: heldProp.group.visible, pos: [+heldProp.group.position.x.toFixed(3), +heldProp.group.position.y.toFixed(3), +heldProp.group.position.z.toFixed(3)], load: sim.heldLoad ? +sim.heldLoad.mass.toFixed(2) : 0 }
+      : null;
     viewer.render();
     updateHud(now);
     requestAnimationFrame(frame);

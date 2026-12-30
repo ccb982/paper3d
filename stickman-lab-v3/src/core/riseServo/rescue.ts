@@ -7,6 +7,7 @@
  * - 方向标定：`SAG_SIGN`/`LAT_SIGN`（±各标一次）；增益/死区/帽/权重 env 可扫。
  * - 状态：module 级上帧值算速率；单腿期外调用无害（误差≈0→输出≈0）。
  */
+import { ARM_BODY_KEYS } from '../skeleton';
 import type { ServoRefs } from './supportReg';
 
 const ENV = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
@@ -100,7 +101,7 @@ export function freezeUpperStep(
     // ★ §2.672b 用户："胳膊也不要动"——冻结集合含臂链（arm=上臂、hand=前臂）
     // ★ §2.678b 探针选项 FREEZE_SKIP_TORSO=1：不钉骨盆（torso）——只冻骨盆以上，腿链正常控骨盆（录"上身自己的控制"数据用）
     const _skipTorso = (((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).FREEZE_SKIP_TORSO === '1');
-    for (const key of ['spine1', 'spine2', 'spine3', 'spine4', 'torso', 'arm_l', 'arm_r', 'hand_l', 'hand_r']) {
+    for (const key of ['spine1', 'spine2', 'spine3', 'spine4', 'torso', ...ARM_BODY_KEYS]) {
       if (_skipTorso && key === 'torso') continue;   // ★ §2.678 补 spine4（最上段原缺→只被伺服吊着微振 vel3.26→力矩伪迹±146）
       const idx = body.indexByKey.get(key);
       if (idx === undefined) continue;

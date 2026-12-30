@@ -57,7 +57,8 @@ export class ActionSystem {
   play(id: ActionId): void {
     (globalThis as { __SQC_SQUAT_DOWN?: boolean }).__SQC_SQUAT_DOWN = false;
     this.world.body.setFootMassScale(1);
-    this.runner.stop();
+    if (this.status.id === 'idle') this.runner.cancel();
+    else this.runner.stop();
     this.frames = null;
     this.script = null;
     this.playing = false;
@@ -98,7 +99,9 @@ export class ActionSystem {
 
   /** ★ 手动空闲动作（用户）：按名播放单个空闲部位动作（网页按钮） */
   playPart(name: string): void {
-    this.runner.stop();
+    // 换手势时先执行原动作的 end，释放它接管的肩、肘、腕。
+    if (this.status.id === 'idle') this.runner.cancel();
+    else this.runner.stop();
     this.frames = null;
     this.script = null;
     this.playing = false;

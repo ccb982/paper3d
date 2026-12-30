@@ -13,6 +13,7 @@
  */
 
 import type { Keyframe } from './manual';
+import { applyArmPose, pose, type ArmPose } from './combat/handPoses';
 import type { Phase, PhaseCtx } from './program';
 import { propose, PRI } from './proposalBus';
 import { squatDynamicSupport } from './servo/squatGravity';
@@ -358,43 +359,16 @@ function headMotion(): PartMotion {
   };
 }
 
-/** 单臂：摆臂（肩轴2）/屈肘（肘轴2，屈=负）/收展（肩轴0；负=往身体收） */
-function armMotion(side: 'l' | 'r'): PartMotion {
-  const dur = JT(R2(1.5, 3.0)), tIn = JT(R2(0.4, 0.8)), tOut = JT(R2(0.4, 0.8));
-  // ★ 2026-10-17 标定口（用户：'晃臂加参数消伺服'）：W1=摆幅 WB=屈肘 WA=内收
-  const envW = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
-  const W1 = Number(envW.W1 ?? NaN), WB = Number(envW.WB ?? NaN), WA = Number(envW.WA ?? NaN);
-  const doSwing = Number.isFinite(W1) || Math.random() < 0.6, doBend = Number.isFinite(WB) || Math.random() < 0.5, doAd = Number.isFinite(WA) || Math.random() < 0.4;
-  const aSwing = Number.isFinite(W1) ? W1 : JV(R2(0.30, 0.60)), aBend = Number.isFinite(WB) ? WB : JV(R2(0.40, 0.90)), aAd = Number.isFinite(WA) ? WA : JV(R2(0.10, 0.20));   // ★ 用户：'明显点'（原0.10-0.30/0.20-0.55/0.04-0.10）
-  const sS = SGN(), sA = SGN();
-  return {
-    dur,
-    update(ctx, t) {
-      // ★ §2.442 用户：微动=静止专用；有命令就暂停（身体在动/单腿/任何动作激活）
-      {
-        const vs = Math.abs(ctx.sensors.comVel[2] ?? 0) + Math.abs(ctx.sensors.comVel[0] ?? 0);
-        if (vs > 0.25 || ctx.bal.drive.legReflex.side !== null) return;
-      }
-      const e = envOf(t, tIn, tOut, dur);
-      // ★ 2026-10-16 用户："手臂动作只要力矩正确、不影响平衡，就直接屏蔽预测层"
-      (globalThis as { __PRED_OFF_RT?: boolean }).__PRED_OFF_RT = true;
-      // ★ 标记接管（消伺服：supportClean.arm / 张力层 见 hasAngle 让位）
-      if (doSwing) { propose({ dof: ctx.body.dofByName(`shoulder_${side}`, 2), kind: 'angle', pri: PRI.action, rad: sS * aSwing * e, kp: armKp(ctx, `shoulder_${side}`, 2), kd: 40, src: 'actions' }); ctx.bal.manual.setAngle(`shoulder_${side}`, 2, sS * aSwing * e); }
-      if (doBend) { propose({ dof: ctx.body.dofByName(`elbow_${side}`, 2), kind: 'angle', pri: PRI.action, rad: aBend * e, kp: armKp(ctx, `elbow_${side}`, 2), kd: 10, src: 'actions' }); ctx.bal.manual.setAngle(`elbow_${side}`, 2, aBend * e); }   // ★ 屈肘=正（限位修正后）
-      if (doAd) {
-        // 手动角度会盖掉姿势基线的内收偏置（armInward）→ 并进目标
-        const base = -ctx.bal.opt.armInward;
-        propose({ dof: ctx.body.dofByName(`shoulder_${side}`, 0), kind: 'angle', pri: PRI.action, rad: base + sA * -aAd * e, kp: armKp(ctx, `shoulder_${side}`, 0), kd: 12, src: 'actions' });
-        ctx.bal.manual.setAngle(`shoulder_${side}`, 0, base + sA * -aAd * e);
-      }
-    },
-    end(ctx) {
-      (globalThis as { __PRED_OFF_RT?: boolean }).__PRED_OFF_RT = false;
-      ctx.bal.manual.clearAngle(`shoulder_${side}`, 2);
-      ctx.bal.manual.clearAngle(`elbow_${side}`, 2);
-      ctx.bal.manual.clearAngle(`shoulder_${side}`, 0);
-    },
-  };
+/** 晃臂以垂臂为基准，屈肘时同时稳定前臂的旋转和腕部。 */
+function armMotion(side: Side): PartMotion {
+  const v = armEnv();
+  const swing = Number(v.W1 ?? (Math.random() < 0.6 ? JV(R2(0.30, 0.60)) : 0));
+  const bend = Number(v.WB ?? (Math.random() < 0.5 || !swing ? JV(R2(0.40, 0.90)) : 0));
+  const ad = Number(v.WA ?? (Math.random() < 0.4 ? JV(R2(0.10, 0.20)) : 0));
+  const target = pose([SGN() * ad, 0, SGN() * swing], [0, 0, bend], [0, 0, 0]);
+  return gestureMotion({ [side]: target }, {
+    dur: R2(1.7, 3), tIn: R2(0.55, 0.8), tOut: R2(0.55, 0.8), relative: true, stillOnly: true,
+  });
 }
 
 /** 躯干：转腰（脊柱轴1）/侧屈（轴0），分配到 spine1..3 */
@@ -525,135 +499,135 @@ function kneeMotion(): PartMotion {
   };
 }
 
-/** 大动作手势：给定完整姿势轨线（[关节,轴,目标角]）+ 同步的腰/胯配合（twist/lean） */
-type PoseEntry = [string, number, number];
-/** ★ 2026-10-16 手臂动作 kp 修复：kp=τmax/lim（满量程偏差刚好出 τmax，不顶格不乱甩） */
-function armKp(ctx: PhaseCtx, n: string, ax: number): number {
-  const di = ctx.body.dofByName(n, ax);
-  if (di < 0) return 50;
-  const d = ctx.body.dofs[di]!;
-  // ★ 2026-10-17 用户：手臂乱甩——kp=300 对轻质手臂轴过刚（能量泵入→肘甩出限位）；
-  //   ARM_KP_OVR 扫稳定值（0=用默认）
-  const ovr = Number(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).ARM_KP_OVR ?? 0);
-  if (ovr > 0) return ovr;
-  return Math.max(d.tauMax / Math.max(Math.abs(d.min), Math.abs(d.max), 0.3), 300);
+type Side = 'l' | 'r';
+type GestureOptions = {
+  dur: number; tIn: number; tOut: number;
+  relative?: boolean;
+  stillOnly?: boolean;
+  lean?: number; twist?: number; hipTw?: number;
+  neck?: [number, number];
+};
+
+function armEnv(): Record<string, string | undefined> {
+  return (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
 }
 
-function gestureMotion(pose: PoseEntry[], torso: { twist?: number; lean?: number; hipTw?: number }, tm?: { dur: number; tIn: number; tOut: number }): PartMotion {
-  // ★ 2026-10-17 用户：所有动作加随机微扰（每轴±5% + 时序±12%）
-  const jp: PoseEntry[] = pose.map(([n2, ax2, v2]) => [n2, ax2, JV(v2, 0.10)]);   // ★ 用户：摸头/摸脸别爆炸——目标值只±10%（时序仍±50%）
-  const jTorso = {
-    twist: torso.twist !== undefined ? JV(torso.twist) : undefined,
-    lean: torso.lean !== undefined ? JV(torso.lean) : undefined,
-    hipTw: torso.hipTw !== undefined ? JV(torso.hipTw) : undefined,
+/** 每条参与的手臂由完整的三组旋转向量接管。起点取实测姿态，退场回垂臂位。
+ * 同一手势共用时间缩放，避免逐轴随机偏差把掌心推离接触点。 */
+function gestureMotion(arms: Partial<Record<Side, ArmPose>>, opt: GestureOptions): PartMotion {
+  const tempo = JT(1, 0.12);
+  const dur = opt.dur * tempo, tIn = opt.tIn * tempo, tOut = opt.tOut * tempo;
+  const env = armEnv();
+  const channels: Array<{
+    joint: string; axis: number; target: number; kp: number; kd: number;
+    dof: number; initial: number; neutral: number; stamp: number;
+  }> = [];
+  const register = (joint: string, axis: number, target: number, kp = 300, kd = 40): void => {
+    channels.push({ joint, axis, target, kp: Number(env.ARM_KP_OVR) || kp, kd: Number(env.ARM_KD_OVR) || kd,
+      dof: -1, initial: 0, neutral: 0, stamp: -1 });
   };
-  const dur = JT(tm?.dur ?? R2(2.2, 3.6)), tIn = JT(tm?.tIn ?? R2(0.7, 1.1)), tOut = JT(tm?.tOut ?? R2(0.7, 1.1));
-  const segs = ['spine1', 'spine2', 'spine3'] as const;
+  for (const side of ['l', 'r'] as const) {
+    const target = arms[side];
+    if (target) applyArmPose({ setAngle: register }, side, target);
+  }
+  if (opt.neck) {
+    register('neck', 0, opt.neck[0]);
+    register('neck', 2, opt.neck[1]);
+  }
   return {
     dur,
     update(ctx, t) {
-      // ★ §2.442 用户：微动=静止专用；有命令就暂停（身体在动/单腿/任何动作激活）
-      {
-        const vs = Math.abs(ctx.sensors.comVel[2] ?? 0) + Math.abs(ctx.sensors.comVel[0] ?? 0);
-        if (vs > 0.25 || ctx.bal.drive.legReflex.side !== null) return;
-      }
+      if (opt.stillOnly && (Math.abs(ctx.sensors.comVel[2]) + Math.abs(ctx.sensors.comVel[0]) > 0.25 ||
+        ctx.bal.drive.legReflex.side !== null)) return;
       const e = envOf(t, tIn, tOut, dur);
-      (globalThis as { __PRED_OFF_RT?: boolean }).__PRED_OFF_RT = true;   // 手臂手势期间屏蔽预测层
-      const kdG = Number(((globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {}).ARM_KD_OVR ?? 40);
-      for (const [n, ax, a] of jp) { propose({ dof: ctx.body.dofByName(n, ax), kind: 'angle', pri: PRI.action, rad: a * e, kp: armKp(ctx, n, ax), kd: kdG, src: 'actions' }); ctx.bal.manual.setAngle(n, ax, a * e); }   // ★ 声明接管（伺服让位）
-      // ★ 手臂与腰同步发力：腰/胯的配套扭转与侧倾（同一包络）
-      if (jTorso.twist) for (const sg of segs) propose({ dof: ctx.body.dofByName(sg, 1), kind: 'angle', pri: PRI.action, rad: jTorso.twist * e, kp: armKp(ctx, sg, 1), kd: 12, src: 'actions' });
-      if (jTorso.lean) for (const sg of segs) propose({ dof: ctx.body.dofByName(sg, 0), kind: 'angle', pri: PRI.action, rad: jTorso.lean * e, kp: armKp(ctx, sg, 0), kd: 12, src: 'actions' });
-      if (jTorso.hipTw) for (const sd of ['l', 'r'] as const) propose({ dof: ctx.body.dofByName(`hip_${sd}`, 1), kind: 'angle', pri: PRI.action, rad: jTorso.hipTw * e, kp: 120, kd: 15, src: 'actions' });
+      const manual = ctx.bal.manual;
+      for (const ch of channels) {
+        if (ch.dof < 0) {
+          ch.dof = ctx.body.dofByName(ch.joint, ch.axis);
+          if (ch.dof < 0) continue;
+          ch.initial = ctx.body.dofs[ch.dof]!.angle;
+          // 素材的静止图双臂向外张开，直垂时要抵消各段静倾角。
+          ch.neutral = -ctx.body.sk.joints.find(j => j.name === ch.joint)!.restRad[ch.axis]!;
+          if (opt.relative) ch.target += ch.neutral;
+        }
+        const start = t < tIn ? ch.initial : ch.neutral;
+        const rad = start + (ch.target - start) * e;
+        manual.setAngle(ch.joint, ch.axis, rad, ch.kp, ch.kd);
+        ch.stamp = manual.angleStampOf(ch.dof);
+      }
+      for (const sg of ['spine1', 'spine2', 'spine3']) {
+        if (opt.twist) propose({ dof: ctx.body.dofByName(sg, 1), kind: 'angle', pri: PRI.action, rad: opt.twist * e, kp: 300, kd: 12, src: 'actions' });
+        if (opt.lean) propose({ dof: ctx.body.dofByName(sg, 0), kind: 'angle', pri: PRI.action, rad: opt.lean * e, kp: 300, kd: 12, src: 'actions' });
+      }
+      if (opt.hipTw) for (const sd of ['l', 'r']) propose({ dof: ctx.body.dofByName(`hip_${sd}`, 1), kind: 'angle', pri: PRI.action, rad: opt.hipTw * e, kp: 120, kd: 15, src: 'actions' });
     },
     end(ctx) {
-      for (const [n, ax] of jp) ctx.bal.manual.clearAngle(n, ax);
-      for (const sg of segs) { ctx.bal.manual.clearAngle(sg, 1); ctx.bal.manual.clearAngle(sg, 0); }
-      for (const sd of ['l', 'r'] as const) ctx.bal.manual.clearAngle(`hip_${sd}`, 1);
+      const manual = ctx.bal.manual;
+      for (const ch of channels) {
+        if (ch.dof >= 0 && manual.angleStampOf(ch.dof) === ch.stamp) manual.clearAngle(ch.joint, ch.axis);
+      }
     },
   };
 }
 
-/** 随机挑一个大动作手势（数值是初调档，可据画面微调；无 IK 用姿势组合近似）；传名可指定 */
+// 用实际骨长拟合掌心、掌面法线、指尖方向和肘位。左右前臂的静倾角不同。
+// 旋转向量相对父骨，镜像时反转轴 0、1，保留屈伸轴 2 的符号。
 function gesturePart(force?: string): PartMotion {
   const pick = force ?? (Math.random() < 0.30 ? '叉腰' : Math.random() < 0.60 ? '抱胸' : Math.random() < 0.80 ? '摸头' : '摸脸');
-  // ★ 2026-10-17 标定口（用户：姿势全不对——用真实通道逐个标定）
-  const env2 = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
-  const G0 = Number(env2.G0 ?? NaN), G2 = Number(env2.G2 ?? NaN), GE = Number(env2.GE ?? NaN);
-  const P = (d: number, i: number): number => i === 0 && Number.isFinite(G0) ? G0 : i === 1 && Number.isFinite(G2) ? G2 : i === 2 && Number.isFinite(GE) ? GE : d;
+  const v = armEnv();
+  const timing = { dur: R2(2.8, 3.6), tIn: 1.05, tOut: 1.05, stillOnly: true };
   if (pick === '叉腰') {
-    // 叉腰：双臂外展微后 + 深屈肘（手到腰侧），腰胯轻微侧移配合
-    // ★ 2026-10-17 反解叉腰（用户标注）：目标=大臂外展46°下垂+肘铰链朝"下-内"
-    //   解出肩三轴 rotvec = [0.481, -1.237, -0.621] + 肘 1.211 → 手到腰侧(4,107,-28)✓
-    const GLx = Number(env2.GLx ?? -0.481), GLy = Number(env2.GLy ?? 1.237), GLz = Number(env2.GLz ?? -0.621);
-    const poseX: Array<[string, number, number]> = [
-      ['shoulder_l', 0, GLx], ['shoulder_l', 1, GLy], ['shoulder_l', 2, GLz], ['elbow_l', 2, 1.211],
-      ['shoulder_r', 0, P(0.481, 0)], ['shoulder_r', 2, P(-0.621, 1)], ['elbow_r', 2, P(1.211, 2)],
-    ];
-    { const G1 = Number(env2.G1 ?? -1.237); if (Number.isFinite(G1)) poseX.push(['shoulder_r', 1, G1]); }
-    return gestureMotion(poseX, { lean: 0.05 * SGN(), hipTw: 0.06 * SGN() });
+    return gestureMotion({
+      l: pose([Number(v.GLx ?? -0.544), Number(v.GLy ?? 0.868), Number(v.GLz ?? -0.715)],
+        [-0.039, 0.881, 1.945], [-0.308, 0.468, -0.89]),
+      r: pose([Number(v.G0 ?? 0.552), Number(v.G1 ?? -0.849), Number(v.G2 ?? -0.705)],
+        [0.027, -0.835, Number(v.GE ?? 1.971)], [0.267, -0.457, -0.897]),
+    }, { ...timing, lean: 0.012 * SGN(), hipTw: 0.025 * SGN() });
   }
   if (pick === '抱胸') {
-    // 双手交叉抱胸：双肩内收前摆 + 深屈肘，左右微错开使前臂交叠；上身略转
-    // ★ 2026-10-17 反解抱胸（用户：'肘部折的不够'）：目标=肘在体侧前(6,118,-14)+手横过胸前(3,106,7)
-    //   → 肩三轴 rotvec=[-0.133,-1.937,0.215] + 肘 2.269rad(130°深折)
-    const B1 = Number(env2.B1 ?? -1.4);   // ★ 标定：-1.4 手前移到 (11,114,6)（用户：'矢状面往前一些'）
-    return gestureMotion([
-      ['shoulder_l', 0, 0.133], ['shoulder_l', 1, -B1], ['shoulder_l', 2, 0.215], ['elbow_l', 2, Number(env2.BE ?? 1.2)],
-      ['shoulder_r', 0, -0.133], ['shoulder_r', 1, B1], ['shoulder_r', 2, 0.215], ['elbow_r', 2, Number(env2.BE ?? 1.2)],
-    ], { twist: 0.08 * SGN() });
+    // 左上右下，前臂在胸前分层交叉。
+    return gestureMotion({
+      l: pose([-0.086, -Number(v.B1 ?? -1.203), 0.691], [0.429, 0.443, Number(v.BE ?? 1.664)], [0.211, 0.585, 0.069]),
+      r: pose([0.117, Number(v.B1 ?? -1.442), 0.519], [-0.383, -0.665, Number(v.BE ?? 1.497)], [0.13, -0.669, -0.052]),
+    }, { ...timing, twist: 0.025 * SGN() });
   }
-  if (pick === '摸头') {
-    // 摸头：右臂上抬内收 + 深屈肘，头向手侧微倾
-    // ★ 稳定版回退（分段版实测：扭转相甩到前方+结尾摔倒）
-    const T0 = Number(env2.T0 ?? 2.0), T1 = Number(env2.T1 ?? 0.8), T2 = Number(env2.T2 ?? 0.5), TE = Number(env2.TE ?? 2.2);   // ★ 向前版（用户：'别向后了'）：手(9,156,-28)   // ★ 手到脑后 (-5,163,-27)——自旋1.6(92°=人体自然肱骨内旋，少拧)
-    const N2 = Number(env2.N2 ?? -0.3);
-    // ★ 2026-10-17 用户：随机左右手 + 小概率双手（镜像=(-x,+y,-z)）
-    // ★ 回退右手专用（用户：'左手摸头乱转/摸脸成摸背'——左臂大抬肩控制不稳，需单独修；SIDE=l 可强制测试）
-    const sideH = String(env2.SIDE ?? '') === 'l' ? 'l' : String(env2.SIDE ?? '') === 'r' ? 'r' : (Math.random() < 0.5 ? 'r' : 'l');
-    const bothH = Math.random() < 0.15;   // ★ 双手 15%（用户：左手别关）
-    const p0 = P(T0, 0), p1 = T1, p2 = P(T2, 1), pe = P(TE, 2);
-    const L1 = Number(env2.L1 ?? -0.8), L2 = Number(env2.L2 ?? 0.5), L0 = Number(env2.L0 ?? -2.0);   // ★ 左臂向前版
-    const poseH: Array<[string, number, number]> = sideH === 'r'
-      ? [['shoulder_r', 0, p0], ['shoulder_r', 1, p1], ['shoulder_r', 2, p2], ['elbow_r', 2, pe]]
-      : [['shoulder_l', 0, L0], ['shoulder_l', 1, L1], ['shoulder_l', 2, L2], ['elbow_l', 2, Number(env2.LE ?? 1.2)]];
-    if (bothH) poseH.push(['shoulder_r', 0, p0], ['shoulder_r', 1, p1], ['shoulder_r', 2, p2], ['elbow_r', 2, pe], ['shoulder_l', 0, -p0], ['shoulder_l', 1, -p1], ['shoulder_l', 2, -p2], ['elbow_l', 2, pe]);
-    poseH.push(['neck', 0, -0.12 * (sideH === 'r' ? 1 : -1)], ['neck', 2, N2]);
-    return gestureMotion(poseH, { lean: 0.07 }, { dur: 5.2, tIn: 2.0, tOut: 1.6 });
-  }
-  // 摸下巴/脸：右臂前上抬 + 屈肘（手近下巴），头微低
-  const T0 = Number(env2.T0 ?? 1.0), T1 = Number(env2.T1 ?? 0.3), T2 = Number(env2.T2 ?? 1.8), TE = Number(env2.TE ?? 2.4);   // ★ 标定：手到(9,157,-16) 脸侧
-  // ★ 用户：随机左右手 + 小概率双手（镜像=(-x,+y,-z)）
-  const sideF = String(env2.SIDE ?? '') === 'l' ? 'l' : String(env2.SIDE ?? '') === 'r' ? 'r' : (Math.random() < 0.5 ? 'r' : 'l');
-  const bothF = Math.random() < 0.15;   // ★ 双手 15%
-  const q0 = P(T0, 0), q1 = T1, q2 = P(T2, 1), qe = P(TE, 2);
-  const F1 = Number(env2.F1 ?? -1.3), F2 = Number(env2.F2 ?? 0.9), F0 = Number(env2.F0 ?? -2.0);   // ★ 左臂最终：手L到(0,158,27) 脸高（z=27 为左臂可达极限——轴不对称）
-  const poseF: Array<[string, number, number]> = sideF === 'r'
-    ? [['shoulder_r', 0, q0], ['shoulder_r', 1, q1], ['shoulder_r', 2, q2], ['elbow_r', 2, qe]]
-    : [['shoulder_l', 0, F0], ['shoulder_l', 1, F1], ['shoulder_l', 2, F2], ['elbow_l', 2, Number(env2.FE ?? 1.761)]];
-  if (bothF) poseF.push(['shoulder_r', 0, q0], ['shoulder_r', 1, q1], ['shoulder_r', 2, q2], ['elbow_r', 2, qe], ['shoulder_l', 0, -q0], ['shoulder_l', 1, -q1], ['shoulder_l', 2, -q2], ['elbow_l', 2, qe]);
-  poseF.push(['neck', 2, 0.10]);
-  return gestureMotion(poseF, { twist: -0.05 * SGN() }, { dur: 4.8, tIn: 1.8, tOut: 1.5 });   // ★ 慢速
+  const head = pick === '摸头';
+  const side = v.SIDE === 'l' || v.SIDE === 'r' ? v.SIDE : Math.random() < 0.5 ? 'r' : 'l';
+  const both = v.SIDE === 'both' || (!v.SIDE && Math.random() < 0.15);
+  // 双手摸头时接触点稍向外分开，留出两边指尖的宽度。
+  const l = !head
+    ? pose([0.427, 0.439, 1.433], [0.032, 0.964, 2.313], [0.266, 0.906, -0.698])
+    : both
+      ? pose([-1.473, -0.072, 1.811], [0.17, 0.075, 1.567], [0.097, 0.249, 0.097])
+      : pose([-1.578, 0.023, 1.907], [0.209, -0.03, 1.35], [0.138, 0.17, 0.354]);
+  const r = !head
+    ? pose([-0.442, -0.417, 1.43], [-0.038, -0.922, 2.337], [-0.313, -0.883, -0.723])
+    : both
+      ? pose([1.444, 0.086, 1.842], [-0.158, -0.072, 1.565], [-0.15, -0.245, 0.09])
+      : pose([1.544, -0.012, 1.94], [-0.191, 0.023, 1.346], [-0.191, -0.173, 0.348]);
+  // 保留命令行标定口。
+  const prefix = head ? 'L' : 'F';
+  l.shoulder0 = Number(v[prefix + '0'] ?? l.shoulder0);
+  l.shoulder1 = Number(v[prefix + '1'] ?? l.shoulder1);
+  l.shoulder2 = Number(v[prefix + '2'] ?? l.shoulder2);
+  l.elbow2 = Number(v[prefix + 'E'] ?? l.elbow2);
+  r.shoulder0 = Number(v.G0 ?? v.T0 ?? r.shoulder0);
+  r.shoulder1 = Number(v.T1 ?? r.shoulder1);
+  r.shoulder2 = Number(v.G2 ?? v.T2 ?? r.shoulder2);
+  r.elbow2 = Number(v.GE ?? v.TE ?? r.elbow2);
+  const arms = both ? { l, r } : side === 'l' ? { l } : { r };
+  return gestureMotion(arms, head
+    ? { dur: 5.2, tIn: 2, tOut: 1.6, stillOnly: true, neck: [both ? 0 : side === 'l' ? 0.022 : -0.022, Number(v.N2 ?? -0.025)] }
+    : { dur: 4.8, tIn: 1.8, tOut: 1.5, stillOnly: true, neck: [0, -0.035], twist: -0.018 * SGN() });
 }
 
-/** ★ 用户：举手（肩大幅前屈测试——验证肩球铰大角度读数是否翻转） */
 function raiseMotion(): PartMotion {
-  const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
-  const rad = Number(env.ARM_RAD ?? 1.4);
-  const sideR = String(env.SIDE ?? 'r') === 'l' ? 'l' : 'r';   // ★ SIDE=l 左手抬手
-  const sgnR = sideR === 'r' ? 1 : -1;
-  const dur = JT(5.0), tIn = JT(1.5), tOut = JT(1.0);
-  return {
-    dur,
-    update(ctx, t) {
-      const e = envOf(t, tIn, tOut, dur);
-      const d0 = ctx.body.dofByName(`shoulder_${sideR}`, 0);
-      const d2 = ctx.body.dofByName(`shoulder_${sideR}`, 2);
-      if (d0 >= 0) { propose({ dof: d0, kind: 'angle', pri: PRI.action, rad: sgnR * rad * e, kp: armKp(ctx, `shoulder_${sideR}`, 0), kd: 40, src: 'actions' }); ctx.bal.manual.setAngle(`shoulder_${sideR}`, 0, sgnR * rad * e); }
-      if (d2 >= 0) { propose({ dof: d2, kind: 'angle', pri: PRI.action, rad: sgnR * 0.3 * e, kp: armKp(ctx, `shoulder_${sideR}`, 2), kd: 40, src: 'actions' }); ctx.bal.manual.setAngle(`shoulder_${sideR}`, 2, sgnR * 0.3 * e); }
-    },
-    end(ctx) { ctx.bal.manual.clearAngle(`shoulder_${sideR}`, 0); ctx.bal.manual.clearAngle(`shoulder_${sideR}`, 2); },
-  };
+  const env = armEnv();
+  const side = env.SIDE === 'l' ? 'l' : 'r';
+  const rad = Number(env.ARM_RAD ?? 150 * Math.PI / 180);
+  const s = side === 'l' ? 1 : -1;
+  const target = pose([-s * rad, 0, 0.16], [0, 0, 0.1], [0, 0, 0]);
+  return gestureMotion({ [side]: target }, { dur: 5, tIn: 1.5, tOut: 1.3, relative: true });
 }
 
 /** ★ 2026-10-17 用户（'鞠躬和蹬地没写进新动作层——以前遗留的'）：重写为 PartMotion */
@@ -757,47 +731,20 @@ export function jitterScript(script: ActionScript): ActionScript {
   };
 }
 
-/** ★ 用户：防御姿势（双手护头前方——由摸脸矢状解改）：手在脸前抬起护住 */
 function guardMotion(): PartMotion {
-  const dur = JT(4.0), tIn = JT(1.2), tOut = JT(1.2);
-  return {
-    dur,
-    update(ctx, t) {
-      const e = envOf(t, tIn, tOut, dur);
-      const pr = (n: string, ax: number, v: number): void => {
-        const di = ctx.body.dofByName(n, ax); if (di < 0) return;
-        propose({ dof: di, kind: 'angle', pri: PRI.action, rad: v * e, kp: armKp(ctx, n, ax), kd: 40, src: 'actions' });
-        ctx.bal.manual.setAngle(n, ax, v * e);
-      };
-      // 右臂矢状（摸脸解）：手护在脸前
-      pr('shoulder_r', 0, 0.056); pr('shoulder_r', 1, -0.185); pr('shoulder_r', 2, 1.3); pr('elbow_r', 2, 2.421);
-      // 左臂矢状
-      pr('shoulder_l', 0, -0.029); pr('shoulder_l', 1, 0.152); pr('shoulder_l', 2, 1.068); pr('elbow_l', 2, 2.422);
-    },
-    end(ctx) {
-      for (const [n, ax] of [['shoulder_r', 0], ['shoulder_r', 1], ['shoulder_r', 2], ['elbow_r', 2], ['shoulder_l', 0], ['shoulder_l', 1], ['shoulder_l', 2], ['elbow_l', 2]] as Array<[string, number]>) ctx.bal.manual.clearAngle(n, ax);
-    },
-  };
+  return gestureMotion({
+    l: pose([0.043, 0.277, 1.096], [0.17, 0.659, 1.934], [-0.216, 0.544, -0.146]),
+    r: pose([-0.058, -0.252, 1.1], [-0.167, -0.633, 1.948], [0.163, -0.537, -0.16]),
+  }, { dur: 4, tIn: 1.2, tOut: 1.2 });
 }
 
-/** ★ 用户：手臂对折（肘折叠到肩）——最小测试动作；只要这个正常，其他动作就能行 */
 function foldMotion(): PartMotion {
-  const env = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
-  const kp = Number(env.ARM_KP_OVR ?? 40), kd = Number(env.ARM_KD_OVR ?? 12);
+  const env = armEnv();
+  const side = env.SIDE === 'l' ? 'l' : 'r';
+  const s = side === 'l' ? 1 : -1;
   const rad = Number(env.ARM_RAD ?? 2.4);
-  const side = String(env.SIDE ?? 'r') === 'l' ? 'l' : 'r';   // ★ SIDE=l 左手对折
-  const dur = JT(5.0), tIn = JT(1.5), tOut = JT(1.0);
-  return {
-    dur,
-    update(ctx, t) {
-      const e = envOf(t, tIn, tOut, dur);
-      const di = ctx.body.dofByName(`elbow_${side}`, 2);
-      if (di < 0) return;
-      propose({ dof: di, kind: 'angle', pri: PRI.action, rad: rad * e, kp, kd, src: 'actions' });
-      ctx.bal.manual.setAngle(`elbow_${side}`, 2, rad * e);
-    },
-    end(ctx) { ctx.bal.manual.clearAngle(`elbow_${side}`, 2); },
-  };
+  const target = pose([s * 0.175, s * 0.088, -0.202], [-s * 0.319, s * 0.447, rad], [-s * 0.164, -s * 0.283, 0.618]);
+  return gestureMotion({ [side]: target }, { dur: 5, tIn: 1.5, tOut: 1.3 });
 }
 
 /** ★ 手动空闲动作（用户）：按名播放单个部位动作（网页按钮用） */

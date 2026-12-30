@@ -222,6 +222,8 @@ export class LateralSense {
     { label: 'arm_r', key: 'arm_r', parent: 'spine4', thZ: 0.02, thV: 0.12, thRoll: 0, roll: false },
     { label: 'hand_l', key: 'hand_l', parent: 'arm_l', thZ: 0.03, thV: 0.15, thRoll: 0, roll: false },
     { label: 'hand_r', key: 'hand_r', parent: 'arm_r', thZ: 0.03, thV: 0.15, thRoll: 0, roll: false },
+    { label: 'palm_l', key: 'palm_l', parent: 'hand_l', thZ: 0.03, thV: 0.15, thRoll: 0, roll: false },
+    { label: 'palm_r', key: 'palm_r', parent: 'hand_r', thZ: 0.03, thV: 0.15, thRoll: 0, roll: false },
     { label: 'trunk', key: 'spine4', parent: 'torso', thZ: 0.008, thV: 0.06, thRoll: 1 / 57.3, roll: true },
     { label: 'pelvis', key: 'torso', parent: '', thZ: 0.008, thV: 0.06, thRoll: 1 / 57.3, roll: true },
     { label: 'head', key: 'head', parent: 'spine4', thZ: 0.01, thV: 0.08, thRoll: 1.5 / 57.3, roll: true },

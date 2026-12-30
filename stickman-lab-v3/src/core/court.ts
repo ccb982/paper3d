@@ -8,6 +8,7 @@
  *
  *  用法：act('法庭') → courtSetup(sim, control)；物理循环每步 courtStep(sim, control, st)。
  */
+import { ARM_BODY_KEYS } from './skeleton';
 import type { World } from './world';
 import type { ControlModule } from './control';
 import { captureSupportPose, swingColumnReset, setLiftDone } from './servo/supportReg';
@@ -269,7 +270,7 @@ export function squatCourtSetup(w: World, ctl: ControlModule, settle = 2.0): Cou
   const ankA = Number(e2.SQC_A ?? 0.48);   // ★ 法庭目标：脚掌转平/着地（0.45 会脚后跟抬起）
   const hipA = Number(e2.SQC_H ?? 0.0);
   const leanA = Number(e2.SQC_L ?? -0.378);   // ★ 随正常蹲下标准缩放
-  const upper = ['torso', 'spine1', 'spine2', 'spine3', 'spine4', 'neck', 'head', 'arm_l', 'arm_r', 'hand_l', 'hand_r'];
+  const upper = ['torso', 'spine1', 'spine2', 'spine3', 'spine4', 'neck', 'head', ...ARM_BODY_KEYS];
   // ★ 绝对命令（用户）：记下站立时双脚原始变换——静置期每帧钉住（防解算器拽飞）
   const feet0 = new Map<string, { p: { x: number; y: number; z: number }; q: { x: number; y: number; z: number; w: number } }>();
   for (const key of ['foot_l', 'foot_r', 'arch_l', 'arch_r', 'mfoot_l', 'mfoot_r']) {
@@ -298,7 +299,7 @@ export function squatCourtSetup(w: World, ctl: ControlModule, settle = 2.0): Cou
       }
     }
     const rotA = axisAngleQ(axisA, -ankA);   // 负=小腿往前倾
-    const chainA = ['shin_l', 'shin_r', 'thigh_l', 'thigh_r', 'torso', 'spine1', 'spine2', 'spine3', 'spine4', 'neck', 'head', 'arm_l', 'arm_r', 'hand_l', 'hand_r'];
+    const chainA = ['shin_l', 'shin_r', 'thigh_l', 'thigh_r', 'torso', 'spine1', 'spine2', 'spine3', 'spine4', 'neck', 'head', ...ARM_BODY_KEYS];
     const setA = new Set(chainA.map((k) => body.indexByKey.get(k)).filter((i) => i !== undefined));
     for (const key of chainA) {
       const bi = body.indexByKey.get(key);
@@ -327,7 +328,7 @@ export function squatCourtSetup(w: World, ctl: ControlModule, settle = 2.0): Cou
     const kR = body.dofs[body.dofByName('knee_r', 2)]!.anchorWorld;
     const mid: V3 = { x: (kL[0]! + kR[0]!) / 2, y: (kL[1]! + kR[1]!) / 2, z: (kL[2]! + kR[2]!) / 2 };
     const rot = axisAngleQ({ x: 0, y: 0, z: 1 }, kneeA);   // 绕世界横轴（双膝连线）
-    const chain = ['thigh_l', 'thigh_r', 'torso', 'spine1', 'spine2', 'spine3', 'spine4', 'neck', 'head', 'arm_l', 'arm_r', 'hand_l', 'hand_r'];
+    const chain = ['thigh_l', 'thigh_r', 'torso', 'spine1', 'spine2', 'spine3', 'spine4', 'neck', 'head', ...ARM_BODY_KEYS];
     const chainSet = new Set(chain.map((k) => body.indexByKey.get(k)).filter((i) => i !== undefined));
     for (const key of chain) {
       const bi = body.indexByKey.get(key);
@@ -392,11 +393,11 @@ export function squatCourtSetup(w: World, ctl: ControlModule, settle = 2.0): Cou
   {
     const armA = Number(e2.SQC_ARM ?? 0.45);    // ★ 随正常蹲下标准缩放
     for (const sd of ['l', 'r'] as const) {
-      rotChain(`shoulder_${sd}`, 2, armA, [`arm_${sd}`, `hand_${sd}`]);
+      rotChain(`shoulder_${sd}`, 2, armA, [`arm_${sd}`, `hand_${sd}`, `palm_${sd}`]);
     }
   }
   // ③ 脊柱前倾（逐段——每段带动其上段）
-  const spineChain = ['spine2', 'spine3', 'spine4', 'neck', 'head', 'arm_l', 'arm_r', 'hand_l', 'hand_r'];
+  const spineChain = ['spine2', 'spine3', 'spine4', 'neck', 'head', ...ARM_BODY_KEYS];
   rotChain('spine1', 2, leanA, spineChain);
   rotChain('spine2', 2, leanA, spineChain.slice(1));
   rotChain('spine3', 2, leanA, spineChain.slice(2));

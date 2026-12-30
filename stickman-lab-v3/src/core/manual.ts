@@ -15,6 +15,7 @@
 
 import type { Body } from './body';
 import type { Drive } from './drive';
+import { JOINT_MAX_SPEED } from './skeleton';
 
 /** 一帧：时刻 t（秒）+ 角度目标表 + 力矩表（都可选） */
 export interface Keyframe {
@@ -40,6 +41,7 @@ export class ManualControl {
    */
   defaultStiffnessFrac = 0.5;
   private readonly angle: Float64Array;
+  private readonly armRef: Float64Array;
   private readonly kp: Float64Array;
   private readonly kd: Float64Array;
   private readonly torque: Float64Array;
@@ -64,6 +66,7 @@ export class ManualControl {
   ) {
     const n = body.dofs.length;
     this.angle = new Float64Array(n).fill(Number.NaN);
+    this.armRef = new Float64Array(n).fill(Number.NaN);
     this.kp = new Float64Array(n);
     this.kd = new Float64Array(n);
     this.torque = new Float64Array(n);
@@ -89,6 +92,7 @@ export class ManualControl {
     const i = this.body.dofByName(joint, axis);
     if (i >= 0) {
       this.angle[i] = Number.NaN;
+      this.armRef[i] = Number.NaN;
       this.kp[i] = 0;
       this.kd[i] = 0;
       this.takeover.delete(i);
@@ -131,6 +135,7 @@ export class ManualControl {
 
   clear(): void {
     this.angle.fill(Number.NaN);
+    this.armRef.fill(Number.NaN);
     this.kp.fill(0);
     this.kd.fill(0);
     this.torque.fill(0);
@@ -197,13 +202,21 @@ export class ManualControl {
     }
     // 角度目标写进 Drive 的阻抗通道（NaN = 不写）
     for (let i = 0; i < this.angle.length; i++) {
-      const a = this.angle[i]!;
-      if (Number.isNaN(a)) continue;
+      let a = this.angle[i]!;
+      if (Number.isNaN(a)) { this.armRef[i] = Number.NaN; continue; }
+      // 直接切手势也从当前关节姿态接管，给 PD 连续目标，避免一帧把腕扭到另一侧。
+      const joint = this.body.dofs[i]!;
+      if (/^(shoulder|elbow|wrist)_/.test(joint.name)) {
+        const prev = Number.isNaN(this.armRef[i]) ? joint.angle : this.armRef[i]!;
+        // 三轴同时变化时，合成目标角速度仍受关节速度上限约束。
+        const step = JOINT_MAX_SPEED * dt / Math.sqrt(3);
+        const goal = Math.min(joint.max, Math.max(joint.min, a));
+        a = this.armRef[i] = prev + Math.max(-step, Math.min(step, goal - prev));
+      }
       let kp = this.kp[i]!;
       if (!(kp > 0)) {
-        const d = this.body.dofs[i]!;
-        const lim = Math.max(Math.abs(d.min), Math.abs(d.max), 0.3);
-        kp = this.defaultStiffnessFrac * 0.5 * d.tauMax / lim;
+        const lim = Math.max(Math.abs(joint.min), Math.abs(joint.max), 0.3);
+        kp = this.defaultStiffnessFrac * 0.5 * joint.tauMax / lim;
       }
       this.drive.setAngle(i, a, kp, this.kd[i]! > 0 ? this.kd[i]! : undefined);
     }

@@ -14,6 +14,7 @@
  */
 
 import type { Skeleton } from './skeleton';
+import { qConj, qFromRotVec, qMul, qToRotVec } from './quat';
 import { baseState, baseParams, baseAng } from './servo/baseTable';
 import { dampTorque } from './servo/kernel';
 import type { Body, Dof } from './body';
@@ -111,6 +112,9 @@ export class Drive {
   readonly actuator: Actuator;
   /** 位置目标（rad，相对静姿态；NaN = 无命令） */
   private readonly target: Float64Array;
+  private readonly armTriples: [number, number, number][] = [];
+  private readonly armError: Float64Array;
+  private readonly rotationError = new Float64Array(3);
   /** 逐自由度伺服增益（N·m/rad、N·m·s/rad） */
   private readonly kp: Float64Array;
   private readonly kd: Float64Array;
@@ -174,6 +178,13 @@ export class Drive {
     this.actuator = new Actuator(body.dofs, this.opt);
     const n = body.dofs.length;
     this.target = new Float64Array(n).fill(Number.NaN);
+    this.armError = new Float64Array(n);
+    if (body.opt.sphericalMode === 'native') {
+      for (const j of sk.joints) {
+        if (!/^(shoulder|elbow|wrist)_/.test(j.name) || j.revoluteAxis) continue;
+        this.armTriples.push([body.dofOf(j.index, 0), body.dofOf(j.index, 1), body.dofOf(j.index, 2)]);
+      }
+    }
     this.kp = new Float64Array(n);
     this.kd = new Float64Array(n);
     this.ff = new Float64Array(n);
@@ -348,6 +359,19 @@ export class Drive {
     s.passive = 0; s.active = 0; s.servo = 0; s.ff = 0; s.damp = 0; s.limitHits = 0; s.conflicts = 0;
 
     const dofs = this.body.dofs;
+    // 三轴共同接管时，角度是旋转向量。大幅屈肘叠加旋腕时，逐分量相减会产生横向力矩。
+    // 与 Body 的父骨局部角速度同系，取目标相对当前姿态的最短旋转。单轴命令仍按原轴执行。
+    this.armError.fill(NaN);
+    for (const [x, y, z] of this.armTriples) {
+      if (!(this.kp[x]! > 0 && this.kp[y]! > 0 && this.kp[z]! > 0)) continue;
+      if (!Number.isFinite(this.target[x]! + this.target[y]! + this.target[z]!)) continue;
+      const goal = qFromRotVec(this.target[x]!, this.target[y]!, this.target[z]!);
+      const now = qFromRotVec(dofs[x]!.angle, dofs[y]!.angle, dofs[z]!.angle);
+      qToRotVec(qMul(goal, qConj(now)), this.rotationError);
+      this.armError[x] = this.rotationError[0]!;
+      this.armError[y] = this.rotationError[1]!;
+      this.armError[z] = this.rotationError[2]!;
+    }
     const lowerPdOwned = (dd: { name: string }): boolean => /^(hip|knee|foot)_/.test(dd.name);
     const envV = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
     const vecAnkle = baseState() === 'squat' && String(envV.SQC_ANKLE_VEC ?? '1') !== '0';
@@ -445,7 +469,8 @@ export class Drive {
       }
       const tgt = this.target[i]!;
       if (!Number.isNaN(tgt)) {
-        const ts = this.kp[i]! * (tgt - d.angle);
+        const error = this.armError[i]!;
+        const ts = this.kp[i]! * (Number.isNaN(error) ? tgt - d.angle : error);
         tex += ts;
         bd.servo = ts;
         s.servo += Math.abs(ts);
@@ -514,15 +539,18 @@ export class Drive {
       //   对轻轴会高估 ⇒ 超出上限 ⇒ ~76Hz 极限环（实测全身 Σ|ω|≈133）。
       //   按**下界惯量**（inertiaLow）封顶，保证永不越界。
       // ★ §2.151 细颤根治：阻尼已吃低通速度(τ15ms≫dt)——时间常数换稳定，Bmax 放宽 0.8→3.0
-      const Bmax = 0.8 * Math.max(1e-9, d.inertiaLow) / dt;   // ★ §2.154 足类放宽3×也破稳→统一 0.8（240Hz显式阻尼系数有硬上限）
+      // 串联球铰用两端的瞬时相对角速度，避免隔拍反向阻尼。
+      const distalArm = /^(elbow|wrist)_/.test(d.name);
+      const armServo = distalArm || d.name.startsWith('shoulder_');
+      const Bmax = (distalArm ? 0.6 : armServo ? 0.4 : 0.8) * Math.max(1e-9, d.inertiaLow) / dt;
       // 下盘 B_reflex 归 PD/反射；执行器 B_joint 只保留 actuator + exec default。
       const B_reflexExec = lowerPdOwned(d) ? 0 : B_reflex;
       const B_joint = Math.min(B_actuator + B_reflexExec + B_execDefault, Bmax);
       // ★《唯一阻尼》：td 公式集中在 kernel.dampTorque；B_joint 已含全部来源/Bmax，原样传入
       const tdV = dampTorque({
-        part: 'other', vel: d.vel, velPrev: this.velPrev[i] ?? d.vel,
+        part: 'other', vel: d.vel, velPrev: armServo ? d.vel : this.velPrev[i] ?? d.vel,
         tauMax: d.tauMax ?? 200, inertiaLow: d.inertiaLow, velMax: d.velMax ?? 0,
-        inertia: d.inertia, dev: 0, outward: false, dt,
+        inertia: armServo ? d.inertiaLow * 0.25 : d.inertia, dev: 0, outward: false, dt,
         b: B_joint, kd: 0, tgt: NaN, acted: true, srsK: 0, kdBase: 0,
       }).td;
       this.velPrev[i] = d.vel;
@@ -572,7 +600,8 @@ export class Drive {
       {
         // ★★★ 2026-10-21：蹲姿无 tex——只有基础力提案(ff)+唯一阻尼(td)
         const squatServoOn = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_SQUAT_SERVO ?? '1') !== '0';
-        let out = baseState() === 'squat' ? bd.ff + bd.act + (squatServoOn ? bd.servo : 0) + td : tex + bd.servo + td;   // 蹲姿：基础力(ff)+肌肉对(act)+唯一阻尼(td)
+        // 站立时 tex 已含目标角力矩。手臂只叠加一次，避免对轻掌重复施力并绕过 tCap。
+        let out = baseState() === 'squat' ? bd.ff + bd.act + (squatServoOn ? bd.servo : 0) + td : tex + (armServo ? 0 : bd.servo) + td;
         if (chAllow) {
           out = 0;
           if (chAllow.has('ff')) out += bd.ff;

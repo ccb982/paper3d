@@ -5,7 +5,7 @@ import { supportCleanReset } from './servo/supportClean';
 import { resetRescueState } from './servo/rescue';
 import { captureStandHome } from './standServo/standRighting';
 import {
-  applyArmPose, applyHandPose, guardPose, holdPose, mixPose, reachPose,
+  applyArmPose, applyHandPose, guardPose, holdPose, mixPose, reachPose, relaxedPose,
 } from './combat/handPoses';
 
 const envStore = (): Record<string, string> | undefined =>
@@ -93,20 +93,21 @@ export class SummonRuntime {
 
   private startSidePose(side: 'l' | 'r') {
     if (this.kind === 'bomb' && side !== this.hand) return guardPose(side);
-    return reachPose(side);
+    return reachPose(side, this.kind);
   }
 
   private applyArms(): void {
     const m = this.control.manual;
     if (this.phase === 'crouch' || this.phase === 'conjure' || this.phase === 'grab') {
-      for (const sd of ['l', 'r'] as const) applyHandPose(m, this.kind, this.hand, sd, 'reach');
+      const u = smooth(this.elapsed / Math.max(0.2, this.descentT * 0.75));
+      for (const sd of ['l', 'r'] as const) applyArmPose(m, sd, mixPose(relaxedPose, this.startSidePose(sd), u));
       return;
     }
     if (this.phase === 'rise') {
       const u = smooth(this.riseElapsed / Math.max(0.2, this.riseDur * 0.55));
       for (const sd of ['l', 'r'] as const) {
         const start = this.startSidePose(sd);
-        const end = this.finalSideKind(sd) === 'hold' ? holdPose(sd) : guardPose(sd);
+        const end = this.finalSideKind(sd) === 'hold' ? holdPose(sd, this.kind) : guardPose(sd);
         applyArmPose(m, sd, mixPose(start, end, u));
       }
       return;
@@ -176,7 +177,6 @@ export class SummonRuntime {
     }
     this.squat = new SquatRuntime(w, ctl, { skipPreAlign: true });
     this.squat.start();
-    this.applyArms();
     this.phase = 'crouch';
     this.phaseT = 0;
     this.elapsed = 0;
@@ -184,6 +184,7 @@ export class SummonRuntime {
     this.riseElapsed = 0;
     this.settleT = 0;
     this.groundT = 0;
+    this.applyArms();
     this.publish();
   }
 

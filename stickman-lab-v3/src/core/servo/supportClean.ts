@@ -78,6 +78,8 @@ const ARM_AXES: Array<[string, number]> = [
   ['shoulder_r', 0], ['shoulder_r', 1], ['shoulder_r', 2],
   ['elbow_l', 0], ['elbow_l', 1], ['elbow_l', 2],
   ['elbow_r', 0], ['elbow_r', 1], ['elbow_r', 2],
+  ['wrist_l', 0], ['wrist_l', 1], ['wrist_l', 2],
+  ['wrist_r', 0], ['wrist_r', 1], ['wrist_r', 2],
 ];
 
 const AXES: Array<[string, number]> = [
@@ -281,7 +283,7 @@ export function supportClean(ctx: ServoRefs, side: 'l' | 'r'): void {
       //   `SC_SQUAT_TRUNK=1` 可一键回到旧行为（对账用）。
       if (!SC_SQUAT_TRUNK && /^(spine|neck)/.test(jn)) continue;
       // 蹲姿上身只允许脊柱支撑；手臂/肩不参与主动平衡，避免反作用噪声
-      if (/^(shoulder|elbow)/.test(jn)) continue;
+      if (/^(shoulder|elbow|wrist)/.test(jn)) continue;
       const keyA2 = `${jn}:${ax}`;
       if (!_ref.has(keyA2)) _ref.set(keyA2, d.angle);
       const wA = Number(baseParams().corrW ?? 3);

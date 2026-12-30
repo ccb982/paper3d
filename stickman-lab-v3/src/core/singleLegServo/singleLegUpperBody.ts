@@ -21,7 +21,7 @@ export class SingleLegUpperBody {
   constructor(w: World) {
     this.pelvisIndex = w.body.indexByKey.get('torso')!;
     this.indices = w.sk.bodies.flatMap((part, i) =>
-      /^(head|spine\d+|arm_[lr]|hand_[lr])$/.test(part.key) ? [i] : []);
+      /^(head|spine\d+|arm_[lr]|hand_[lr]|palm_[lr])$/.test(part.key) ? [i] : []);
     this.neutral = this.sample(w).relative;
   }
 

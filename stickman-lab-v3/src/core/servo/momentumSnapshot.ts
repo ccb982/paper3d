@@ -31,7 +31,7 @@ interface RateState {
   rate: { x: number; y: number; z: number };
 }
 
-const UPPER_SEGMENT = /^(head|spine\d+|arm_[lr]|hand_[lr])$/;
+const UPPER_SEGMENT = /^(head|spine\d+|arm_[lr]|hand_[lr]|palm_[lr])$/;
 const rateByWorld = new WeakMap<World, RateState>();
 
 export function resetMomentumSnapshot(w: World): void {
