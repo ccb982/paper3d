@@ -363,7 +363,8 @@ export class VisitorModelRenderer extends FxRendererBase implements VisitorBodyL
   private speed = 0;
   private yawOffset: number;
   private faceTex: THREE.Texture | null = null;
-  private ownMaterials: THREE.Material[] = [];
+  private ownMaterials: THREE.MeshToonMaterial[] = [];
+  private readonly tint = new THREE.Color();
   private ownGeometries: THREE.BufferGeometry[] = [];
   private disposed = false;
 
@@ -396,7 +397,7 @@ export class VisitorModelRenderer extends FxRendererBase implements VisitorBodyL
     model.position.y = -box.min.y * k;
     model.updateMatrixWorld(true);
     // 材质：克隆 + 卡通化（先共享底图；换脸时换成每实例合成贴图）
-    const tint = style.tint !== undefined ? new THREE.Color(style.tint) : null;
+    if (style.tint !== undefined) this.tint.set(style.tint);
     const grad = getVisitorToonGradient();
     model.traverse((o: THREE.Object3D) => {
       const m = o as THREE.Mesh;
@@ -407,7 +408,7 @@ export class VisitorModelRenderer extends FxRendererBase implements VisitorBodyL
         gradientMap: grad,
         side: THREE.DoubleSide,
       });
-      if (tint) toon.color.copy(tint);
+      toon.color.copy(this.tint);
       m.material = toon;
       m.frustumCulled = false; // 蒙皮包围盒随动画变化，关裁剪防闪
       this.ownMaterials.push(toon);
@@ -685,6 +686,14 @@ export class VisitorModelRenderer extends FxRendererBase implements VisitorBodyL
 
   setYaw(rad: number): void {
     this.root.rotation.y = rad + this.yawOffset;
+  }
+
+  setDialogueLight(level?:number): void {
+    // 昏暗处也能看清面部。只调当前访客的实例材质，离开对话即复原。
+    for (const mat of this.ownMaterials) {
+      mat.color.copy(this.tint).multiplyScalar(level==null ? 1 : level*1.3);
+      mat.emissive.setScalar(level==null ? 0 : level*.015);
+    }
   }
 
   override setFlip(): void {

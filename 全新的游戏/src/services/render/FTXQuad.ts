@@ -57,6 +57,7 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform float uTime;
   uniform float uDistortEnabled;
   uniform float uFadeAlpha;
+  uniform float uDialogueLight;
   uniform float uDistortAmplitude;
   uniform float uDistortFrequency;
   uniform float uDistortSpeed;
@@ -150,13 +151,13 @@ const FRAGMENT_SHADER = /* glsl */ `
     if(uFilteredLevel>0.5){
       vec4 col=texture2D(uFilteredColor,texUV,uFilteredLevel-1.0);
       if(col.a<0.5)discard;
-      gl_FragColor=vec4(col.rgb,col.a*uFadeAlpha);
+      gl_FragColor=vec4(col.rgb*uDialogueLight,col.a*uFadeAlpha);
       return;
     }
     vec4 base = texture2D(uBaseTexture, texUV);
     if (base.a < 0.5) discard;
     vec4 res = texture2D(uResidual, texUV);
-    gl_FragColor = vec4(ftxCompositeRgb(base, res.rgb, 0.5, 0.5), base.a * uFadeAlpha);
+    gl_FragColor = vec4(ftxCompositeRgb(base, res.rgb, 0.5, 0.5)*uDialogueLight, base.a * uFadeAlpha);
   }
 `;
 
@@ -256,6 +257,7 @@ export class FTXQuad extends FxRendererBase {
         uTime: { value: 0 },
         uDistortEnabled: { value: 0 },
         uFadeAlpha: { value: 1 },
+        uDialogueLight: { value: 1 },
         uDistortAmplitude: { value: 0.06 },
         uDistortFrequency: { value: 5.0 },
         uDistortSpeed: { value: 1.2 },
@@ -355,6 +357,8 @@ export class FTXQuad extends FxRendererBase {
   setTurbulance(mix: number): void {
     this.material.uniforms.uDistortTurbulance.value = Math.max(0, Math.min(1, mix));
   }
+
+  setDialogueLight(level=1): void { this.material.uniforms.uDialogueLight.value = level; }
 
   /** ★ 渐隐透明度（0~1；LOD 远距离 → 半透明"看不清"） */
   setFadeAlpha(a: number): void {

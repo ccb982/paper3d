@@ -216,6 +216,8 @@ export function physicalSurfaceTopAt(x:number,z:number,footY:number,stepRise=EDG
   let highest=-Infinity;
   for(const o of bucket){
     if(!o.walkableTop||o.enabled===false||o.id===excludeEntityId||(placementOnly&&o.placeableTop===false))continue;
+    // 顶板比贴地容差薄，仰视射线抵达板底前仍属于下层。
+    if(placementOnly&&o.roof&&footY<o.y-o.hy-1e-6)continue;
     let top:number|null=null;
     const dx=x-o.x,dz=z-o.z;
     if(o.heightAt){

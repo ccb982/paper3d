@@ -229,6 +229,10 @@ export class VisitorNpcBase extends CharacterBase {
     return this.def.dialogueOnApproach ?? this.def.dialogue;
   }
 
+  get dialogueView(): VisitorBodyLike | FTXQuad | null {
+    return this.bodyRenderer ?? (this.renderer instanceof FTXQuad ? this.renderer : null);
+  }
+
   /** 舰内对话树 */
   get visitDialogue(): string {
     return this.def.dialogue;

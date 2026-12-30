@@ -1,28 +1,31 @@
 import type { MiniGame, MiniGameHost } from '../MiniGameTypes';
 import type { ItemIconRegistry } from '../../services/item/ItemIconRegistry';
 import { PAYMENT_MATERIALS, PrintingOrder, type PrintingOutcome } from './PrintingOrder';
-import { PrintingWheel } from './PrintingWheel';
+import { PrintingWheel, TAU } from './PrintingWheel';
+import { PrintingDial } from './PrintingDial';
 import './printing.css';
 
 type Stage = 'choose'|'quantity'|'materials'|'price'|'quote'|'broken';
 type Sector = {label:string; value: number|string[]};
-const TAU = 2*Math.PI;
 
 export class PrintingGame implements MiniGame {
   readonly id='purui_printing';
   readonly title='普瑞印刷 / 临时印刷委托';
-  readonly hint='印多少、用什么材料、多少钱，都由转盘决定。';
+  readonly hint='沿盘缘拖动，松手滑行。停稳前可再拨、反拨或按住刹车。';
   private root!: HTMLElement;
   private host!: MiniGameHost;
   private canvas!: HTMLCanvasElement;
-  private ctx!: CanvasRenderingContext2D;
+  private dial!: PrintingDial;
   private info!: HTMLElement;
-  private spin!: HTMLButtonElement;
+  private reading=this.el('div','printing-reading');
+  private motion=this.el('span','printing-motion');
+  private value=this.el('strong','printing-value');
   private pay!: HTMLButtonElement;
   private leave!: HTMLButtonElement;
   private status!: HTMLElement;
   private wear!: HTMLElement;
   private wearText!: HTMLElement;
+  private speed=this.el('span','printing-speed');
   private choices!: HTMLElement;
   private box!: HTMLElement;
   private progress!: HTMLElement;
@@ -34,10 +37,9 @@ export class PrintingGame implements MiniGame {
   private insufficient=false;
   private raf=0;
   private stamp=0;
-  private lastSector=-1;
-  private peg=0;
   private disposed=false;
-  private pointer: {id:number; angle:number; change:number; at:number}|null=null;
+  private pointer: {id:number; angle:number|null; at:number}|null=null;
+  private key='';
   constructor(private order: PrintingOrder,private icons?: ItemIconRegistry|null) {}
   private name(id:string):string {return this.order.items.getItemConfig(id)?.name??id;}
   private el<K extends keyof HTMLElementTagNameMap>(tag:K, cls:string, text=''):HTMLElementTagNameMap[K] {
@@ -53,18 +55,21 @@ export class PrintingGame implements MiniGame {
     const machine=this.el('div','printing-machine');
     const bezel=this.el('div','printing-wheel-bezel');
     this.canvas=this.el('canvas','printing-wheel');
-    this.canvas.width=600;this.canvas.height=600;
-    this.canvas.setAttribute('aria-label','可拖动拨转的印刷转盘');
-    this.ctx=this.canvas.getContext('2d')!;
+    this.canvas.setAttribute('aria-label','手动印刷转盘，可拖动或按住左右方向键');
+    this.canvas.tabIndex=0;
+    this.dial=new PrintingDial(this.canvas);
     bezel.append(this.canvas);
-    this.wearText=this.el('div','printing-wear-text','轴承 完好');
+    this.wearText=this.el('span','printing-wear-text');
+    const gauges=this.el('div','printing-gauges');
+    gauges.append(this.speed,this.wearText);
     const track=this.el('div','printing-wear-track');
     this.wear=this.el('div','printing-wear-fill');track.append(this.wear);
-    this.spin=this.el('button','printing-spin','拨动转盘');
-    this.spin.type='button';this.spin.addEventListener('click',()=>this.kick());
-    machine.append(bezel,this.wearText,track,this.spin);
+    this.reading.append(this.motion,this.value);
+    machine.append(bezel);
     this.info=this.el('div','printing-info');
-    this.box.append(machine,this.info);
+    const readout=this.el('div','printing-readout');
+    readout.append(this.reading,this.info,gauges,track);
+    this.box.append(machine,readout);
     const actions=this.el('div','printing-actions');
     this.pay=this.el('button','printing-pay','支付材料');
     this.pay.type='button';this.pay.onclick=()=>this.purchase();
@@ -77,6 +82,10 @@ export class PrintingGame implements MiniGame {
     this.canvas.addEventListener('pointermove',this.pointerMove);
     this.canvas.addEventListener('pointerup',this.pointerUp);
     this.canvas.addEventListener('pointercancel',this.pointerCancel);
+    this.canvas.addEventListener('lostpointercapture',this.pointerCancel);
+    window.addEventListener('keydown',this.keyDown,true);
+    window.addEventListener('keyup',this.keyUp,true);
+    window.addEventListener('blur',this.releaseInput);
     this.showChoose();
   }
   private showChoose():void {
@@ -112,8 +121,9 @@ export class PrintingGame implements MiniGame {
   private setWheel(stage:Stage,sectors:Sector[],label:string):void {
     this.stage=stage;this.sectors=sectors;
     this.status.textContent=label;
-    this.spin.disabled=false;this.spin.textContent='拨动转盘';
-    this.pay.hidden=true;this.lastSector=-1;
+    this.wheel.prepare(sectors.length);
+    this.dial.setFace(sectors.map(s=>s.label),stage==='materials');
+    this.pay.hidden=true;
     this.renderInfo();this.draw();
   }
   private materialSectors():Sector[] {
@@ -134,7 +144,7 @@ export class PrintingGame implements MiniGame {
     const result=this.sectors[this.wheel.sector(this.sectors.length)]?.value;
     if(this.stage==='quantity'&&typeof result==='number'){
       this.order.quantity=result;
-      this.setWheel('materials',this.materialSectors(),'第二步 · 随机支付材料');
+      this.setWheel('materials',this.materialSectors(),'第二步 · 支付材料');
     }else if(this.stage==='materials'&&Array.isArray(result)){
       this.materials=result;this.priceIndex=0;this.nextPrice();
     }else if(this.stage==='price'&&typeof result==='number'){
@@ -147,15 +157,14 @@ export class PrintingGame implements MiniGame {
   private showQuote():void {
     this.stage='quote';
     if(!this.order.itemId||!this.order.canPrint(this.order.itemId)){
-      this.insufficient=false;this.pay.hidden=true;this.spin.disabled=true;
+      this.insufficient=false;this.pay.hidden=true;
       this.status.textContent='原件已经不在手上，无法继续印刷。';
       this.leave.textContent='告辞';this.renderInfo();this.draw();return;
     }
     this.insufficient=!this.order.canPay;
     this.status.textContent=this.insufficient?'材料不够。普瑞印刷看着你，等你作决定。':'报价已锁定，可以支付材料。';
     this.pay.hidden=false;this.pay.disabled=this.insufficient;
-    this.spin.disabled=!this.insufficient;
-    this.spin.textContent=this.insufficient?'再拨一下':'报价已锁定';
+    this.wheel.prepare(this.sectors.length,this.insufficient);
     this.leave.textContent=this.insufficient?'买不起，告辞':'不买了';
     this.renderInfo();this.draw();
   }
@@ -197,101 +206,124 @@ export class PrintingGame implements MiniGame {
       this.pay.disabled=true;
     }
   }
-  private kick(strength=12,direction=1):void {
-    if(this.disposed||this.stage==='choose'||this.stage==='broken')return;
-    if(this.stage==='quote'){
-      if(!this.insufficient)return;
-      this.wheel.impulse(strength*direction);
-      if(this.wheel.broken){
-        this.stage='broken';this.spin.disabled=true;this.leave.disabled=true;this.pay.disabled=true;
-        this.status.textContent='咔嚓！转轴断了……';
-        this.spin.textContent='转盘损坏';
-      }
-      this.animate();return;
-    }
-    if(this.wheel.start(Math.random,Math.max(3,Math.min(6,Math.round(strength/5)+2)),direction)){
-      this.spin.disabled=true;this.animate();
-    }
+  private get canTurn():boolean {
+    return !this.disposed && this.stage!=='choose' && this.stage!=='broken' &&
+      (this.stage!=='quote' || this.insufficient);
   }
   private animate():void {
-    if(this.raf)return;
+    if(this.raf || this.disposed)return;
     this.stamp=performance.now();
     this.raf=requestAnimationFrame(this.frame);
   }
+  private advanceTime(now:number):void {
+    if(now<=this.stamp)return;
+    this.wheel.step(Math.min(.25,(now-this.stamp)/1000));
+    this.stamp=now;
+  }
   private frame=(now:number):void=>{
-    this.raf=0;if(this.disposed)return;
-    const dt=Math.min(.05,Math.max(0,(now-this.stamp)/1000));this.stamp=now;
-    this.wheel.step(dt);
-    const sector=this.wheel.sector(this.sectors.length);
-    if(sector!==this.lastSector){this.lastSector=sector;this.peg=0.42*Math.sign(this.wheel.velocity||1);}
-    this.peg*=Math.exp(-dt*15);
+    this.raf=0;
+    if(this.disposed)return;
+    this.advanceTime(now);
+    if(this.wheel.broken && this.stage!=='broken'){
+      this.stage='broken';
+      this.releaseInput();
+      this.leave.disabled=this.pay.disabled=true;
+      this.status.textContent='咔嚓！转轴断了……';
+    }
     this.draw();
-    if(this.wheel.moving){this.raf=requestAnimationFrame(this.frame);return;}
-    this.peg=0;this.draw();
+    if(this.wheel.active){this.raf=requestAnimationFrame(this.frame);return;}
+    if(!this.wheel.settled)return;
     if(this.stage==='broken'){this.finish(this.order.breakWheel());return;}
     if(this.stage!=='quote')this.landed();
   };
-  private pointerAngle(e:PointerEvent):number{
+
+  private point(e:PointerEvent) {
     const r=this.canvas.getBoundingClientRect();
-    return Math.atan2(e.clientY-r.top-r.height/2,e.clientX-r.left-r.width/2);
+    const x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2;
+    return {angle:Math.atan2(y,x),radius:Math.hypot(x,y)/(r.width*.44)};
   }
   private pointerDown=(e:PointerEvent):void=>{
-    if(this.stage==='choose'||this.stage==='broken'||(this.stage==='quote'&&!this.insufficient)||this.pointer)return;
-    e.preventDefault();this.canvas.setPointerCapture(e.pointerId);
-    this.pointer={id:e.pointerId,angle:this.pointerAngle(e),change:0,at:performance.now()};
+    if(!this.canTurn || this.pointer || this.key || e.button!==0)return;
+    const p=this.point(e);
+    if(p.radius<.17 || p.radius>1.07)return;
+    e.preventDefault();
+    if(this.raf)this.advanceTime(e.timeStamp);
+    if(!this.wheel.grab())return;
+    this.pointer={id:e.pointerId,angle:p.angle,at:e.timeStamp};
+    this.canvas.setPointerCapture(e.pointerId);
+    this.animate();
   };
+  private sample(e:PointerEvent):void {
+    const hand=this.pointer;
+    if(!hand || hand.id!==e.pointerId || this.wheel.broken)return;
+    this.advanceTime(e.timeStamp);
+    const p=this.point(e);
+    // 穿过轴心时角度不连续。重新接触轮缘再建立参照，不能凭空多转半圈。
+    if(p.radius<.14){hand.angle=null;hand.at=e.timeStamp;return;}
+    if(hand.angle!=null) {
+      const d=p.angle-hand.angle;
+      const delta=Math.atan2(Math.sin(d),Math.cos(d));
+      if(Math.abs(delta)<.0001)return;
+      this.wheel.drag(delta,(e.timeStamp-hand.at)/1000,p.radius);
+    }
+    hand.angle=p.angle;hand.at=e.timeStamp;
+  }
   private pointerMove=(e:PointerEvent):void=>{
-    if(!this.pointer||this.pointer.id!==e.pointerId)return;
-    const angle=this.pointerAngle(e);
-    const delta=Math.atan2(Math.sin(angle-this.pointer.angle),Math.cos(angle-this.pointer.angle));
-    this.pointer.angle=angle;this.pointer.change+=delta;
-    if(this.stage==='quote'&&this.insufficient&&Math.abs(delta)>.04)this.kick(Math.min(20,Math.abs(delta)*34),Math.sign(delta));
+    if(this.pointer?.id!==e.pointerId)return;
+    const samples=e.getCoalescedEvents?.();
+    if(samples?.length)for(const s of samples)this.sample(s);
+    else this.sample(e);
   };
   private pointerUp=(e:PointerEvent):void=>{
-    if(!this.pointer||this.pointer.id!==e.pointerId)return;
-    const p=this.pointer;this.pointer=null;
-    if(this.canvas.hasPointerCapture(e.pointerId))this.canvas.releasePointerCapture(e.pointerId);
-    // A drag transfers angular momentum; a tap delivers a standard impulse.
-    const speed=Math.abs(p.change)/Math.max(.05,(performance.now()-p.at)/1000);
-    this.kick(Math.max(12,Math.min(30,12+speed*2)),Math.sign(p.change)||1);
+    if(this.pointer?.id!==e.pointerId)return;
+    this.sample(e);
+    this.releaseInput();
   };
-  private pointerCancel=():void=>{this.pointer=null;};
+  private pointerCancel=(e:PointerEvent):void=>{
+    if(this.pointer?.id===e.pointerId)this.releaseInput();
+  };
+  private keyDown=(e:KeyboardEvent):void=>{
+    if(!this.canTurn || this.pointer || e.altKey || e.metaKey || e.ctrlKey ||
+      (e.code!=='ArrowRight' && e.code!=='ArrowLeft'))return;
+    e.preventDefault();e.stopPropagation();
+    if(e.repeat)return;
+    if(this.raf)this.advanceTime(e.timeStamp);
+    this.key=e.code;
+    this.wheel.turn(e.code==='ArrowRight'?1:-1);
+    this.animate();
+  };
+  private keyUp=(e:KeyboardEvent):void=>{
+    if(this.key && this.key===e.code){
+      this.advanceTime(e.timeStamp);
+      this.releaseInput();
+    }
+  };
+  private releaseInput=():void=>{
+    const id=this.pointer?.id;
+    this.pointer=null;
+    this.key='';
+    this.wheel.release();
+    this.wheel.turn(0);
+    if(id!=null && this.canvas.hasPointerCapture(id))this.canvas.releasePointerCapture(id);
+  };
+
   private draw():void {
-    const c=this.ctx, w=this.canvas.width, r=w*.42, cx=w/2,cy=w/2;
-    c.clearRect(0,0,w,w);
-    c.save();c.translate(cx,cy);
-    const a=this.wheel.angle,n=this.sectors.length;
-    if(!n){c.restore();return;}
-    c.shadowColor='#0c111a66';c.shadowBlur=20;c.beginPath();c.arc(0,0,r+11,0,TAU);c.fillStyle='#13191e';c.fill();c.shadowBlur=0;
-    c.save();c.rotate(a);
-    const slice=TAU/n;
-    for(let i=0;i<n;i++){
-      const start=-Math.PI/2+i*slice-slice/2;
-      c.beginPath();c.moveTo(0,0);c.arc(0,0,r,start,start+slice);c.closePath();
-      c.fillStyle=i%2===0?'#edf0ed':'#29343b';c.fill();c.strokeStyle='#7c8b8b';c.lineWidth=2;c.stroke();
-      const mid=start+slice/2;
-      c.save();c.rotate(mid);c.translate(r*.67,0);c.rotate(Math.PI/2);
-      c.fillStyle=i%2===0?'#252d33':'#f1f3ef';c.textAlign='center';c.textBaseline='middle';
-      const labels=this.sectors[i].label.split(' / ');
-      c.font='bold '+(labels.length>1?24:this.stage==='materials'?28:49)+'px Microsoft YaHei, sans-serif';
-      labels.forEach((label,j)=>c.fillText(label,0,(j-(labels.length-1)/2)*27,r*.58));c.restore();
-      const pegAngle=start;c.beginPath();c.arc(Math.cos(pegAngle)*(r-5),Math.sin(pegAngle)*(r-5),5,0,TAU);c.fillStyle='#cfb889';c.fill();
-    }
-    c.beginPath();c.arc(0,0,r+3,0,TAU);c.strokeStyle='#e0e2dd';c.lineWidth=6;c.stroke();
-    c.beginPath();c.arc(0,0,47,0,TAU);c.fillStyle='#151b21';c.fill();c.strokeStyle='#c1c7c6';c.lineWidth=5;c.stroke();
-    c.beginPath();c.arc(0,0,28,0,TAU);c.fillStyle=this.wheel.broken?'#ad543e':'#8d9a9e';c.fill();
-    c.lineWidth=4;c.strokeStyle='#343c42';c.beginPath();c.moveTo(-20,0);c.lineTo(20,0);c.stroke();
-    if(this.wheel.broken){
-      c.strokeStyle='#a93124';c.lineWidth=8;c.beginPath();c.moveTo(0,0);c.lineTo(-45,37);c.lineTo(-25,84);c.lineTo(-96,176);c.lineTo(-80,239);c.stroke();
-      c.beginPath();c.moveTo(0,0);c.lineTo(64,-32);c.lineTo(102,-102);c.lineTo(175,-170);c.stroke();
-    }
-    c.restore();
-    // stationary sprung pointer; peg deflection responds to wheel passage.
-    c.save();c.translate(0,-r-27);c.rotate(this.peg);
-    c.beginPath();c.moveTo(-16,-8);c.lineTo(16,-8);c.lineTo(0,43);c.closePath();c.fillStyle='#d9a756';c.fill();c.strokeStyle='#38302a';c.lineWidth=4;c.stroke();c.restore();c.restore();
-    this.wear.style.width=this.wheel.wear+'%';
-    this.wearText.textContent=this.wheel.broken?'轴承 已损坏':this.wheel.wear>0?'轴承损耗 '+Math.floor(this.wheel.wear)+'%':'轴承 完好';
-    this.wearText.classList.toggle('printing-short',this.wheel.wear>50);
+    const wheel=this.wheel;
+    this.dial.draw(wheel);
+    const state=wheel.broken?'转轴断裂':this.stage==='quote'?'报价锁定':
+      this.pointer?'手动控盘':this.key?'施力中':wheel.moving?'惯性滑行':wheel.engaged?'等待停稳':'拖动盘缘';
+    const label=wheel.broken?'损坏':this.stage==='quote'?(this.insufficient?'材料不足':'待支付'):
+      this.sectors[wheel.sector()].label;
+    if(this.motion.textContent!==state)this.motion.textContent=state;
+    if(this.value.textContent!==label)this.value.textContent=label;
+    const rpm=Math.round(wheel.velocity*60/TAU);
+    const speed=(rpm>0?'顺时针  ':rpm<0?'逆时针  ':'')+Math.abs(rpm)+' 转/分';
+    if(this.speed.textContent!==speed)this.speed.textContent=speed;
+    this.canvas.style.cursor=this.pointer?'grabbing':this.canTurn?'grab':'default';
+    this.wear.style.width=wheel.wear+'%';
+    const wear=wheel.broken?'轴承已损坏':wheel.wear>0?'轴承损耗 '+Math.floor(wheel.wear)+'%':'轴承完好';
+    if(this.wearText.textContent!==wear)this.wearText.textContent=wear;
+    this.wearText.classList.toggle('printing-short',wheel.wear>50);
   }
   private finish(outcome:PrintingOutcome):void {
     this.order.end(outcome);this.host.finish(this.order.paid*33,outcome);
@@ -300,8 +332,11 @@ export class PrintingGame implements MiniGame {
     this.disposed=true;
     if(this.raf)cancelAnimationFrame(this.raf);
     this.raf=0;
-    if(this.pointer&&this.canvas.hasPointerCapture(this.pointer.id))this.canvas.releasePointerCapture(this.pointer.id);
-    this.pointer=null;
+    this.releaseInput();
+    this.canvas.removeEventListener('lostpointercapture',this.pointerCancel);
+    window.removeEventListener('keydown',this.keyDown,true);
+    window.removeEventListener('keyup',this.keyUp,true);
+    window.removeEventListener('blur',this.releaseInput);
     this.canvas.removeEventListener('pointerdown',this.pointerDown);
     this.canvas.removeEventListener('pointermove',this.pointerMove);
     this.canvas.removeEventListener('pointerup',this.pointerUp);

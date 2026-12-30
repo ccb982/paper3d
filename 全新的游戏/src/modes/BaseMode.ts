@@ -317,7 +317,10 @@ export class BaseMode implements IGameMode {
     this.baseScene.setEventStations(fixed.map((f) => ({
       x: f.x, z: f.z, rx: 2.4, rz: 2.0,
       label: this.eventSystem.label(f.event),
-      cb: () => { this.dialogue.start(f.event.dialogue, { eventId: f.event.id }); },
+      cb: () => {
+        if(this.dialogue.start(f.event.dialogue, {eventId:f.event.id}))
+          this.baseScene?.focusDialogue(this.dialogue,f.x,f.z);
+      },
     })));
     this.baseScene.setEventNpcs(fixed.map((f) => ({ x: f.x, z: f.z, assetUrl: f.event.npc.portrait })));
   }
@@ -330,7 +333,8 @@ export class BaseMode implements IGameMode {
       this.renderer.render(this.scene, this.camera);
       this.roomFx?.render(this.renderer);
       // 主页面按钮覆盖层（不清除背景；autoClear 配对在组件内部）
-      this.mainButtons?.render(this.renderer);
+      if (this.dialogue?.isActive) this.mainButtons?.hide();
+      else this.mainButtons?.render(this.renderer);
     }
   }
 

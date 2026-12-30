@@ -1,345 +1,306 @@
-// ============================================================
-// DialogueView.ts —— 对话 UI（立绘 + 说话人 + 文本 + 分支选项）
-// ============================================================
-// 非模态覆盖层（底部对话框），基地/战斗共用：
-//   · 无选项：点击面板或按 空格/回车/E 推进
-//   · 有选项：点击选项按钮（或按 1~9）
-//   · 立绘：FTX（优先"前"帧，缺省第 0 帧）CPU 合成 → dataURL（按 URL 缓存，加载中占位）
-//     —— 与访客身体脸部取帧口径一致；画布按 contain 填满头像框（小纹理自动放大）
-//   · ★ 点头像框 = UV 扭曲彩蛋：以点击点为圆心的径向涟漪 + 横向抖动，0.85s 衰减
-//     （逐像素反向采样：经典 UV warp；不冒泡推进对话）
-// 打开期间吞掉键盘事件（capture），避免与行走/开火抢键；世界输入另由
-// 模式层按 DialogueSystem.isActive 屏蔽。
-// ============================================================
+// 实景对白。人物、光照和镜头由场景驱动，DOM 只负责字幕和阅读操作。
+import type { DialogueViewHandlers, DialogueViewLike, DialogueViewState } from '../../systems/dialogue/DialogueTypes';
+import './dialogue.css';
 
-import { compositeFrameToDataURL } from './ftxFrameToCanvas';
-import { loadFtxCached } from '../../services/fx/AssetCache';
-import type {
-  DialogueViewHandlers,
-  DialogueViewLike,
-  DialogueViewState,
-} from '../../systems/dialogue/DialogueTypes';
+type Sheet = 'history' | 'settings' | 'skip';
+const preferences = { speed: 1, wait: 1, size: 1 };
 
-const portraitDataUrlCache = new Map<string, string>();
-/** 头像画布内部分辨率（= 头像框 CSS 尺寸） */
-const PORTRAIT_W = 132;
-const PORTRAIT_H = 168;
-/** UV 扭曲时长（秒）与振幅参数 */
-const DISTORT_SECONDS = 0.85;
-const DISTORT_AMP = 5.5;
-const DISTORT_WOBBLE = 1.4;
+// 控件直接用线条绘制，避免引入图片、字体和图标库。
+const toolbar = `
+  <div class="dv-tools">
+    <button data-do="settings" aria-label="对话设置" title="对话设置">
+      <svg viewBox="0 0 48 48" fill="currentColor">
+        <path fill-rule="evenodd" d="M19 3h6l1 5 4 2 5-3 4 4-3 5 2 4 5 1v6l-6 1-2 3h-6v10l-3 1-1 4h-6l-1-6-4-2-5 3-4-5 3-5-2-4-5-1v-6l5-1 2-4-3-5 4-4 5 3 4-1zm3 12a8 8 0 1 0 0 16 8 8 0 1 0 0-16"/>
+        <path d="M31 33h15v2H31zm0 5h15v2H31zm0 5h15v2H31z"/>
+      </svg>
+    </button>
+    <button data-do="history" aria-label="对话记录" title="对话记录">
+      <svg viewBox="0 0 48 48" fill="currentColor">
+        <path fill="none" stroke="currentColor" stroke-width="3.1" d="M6 24a18 18 0 0 1 33-10M42 24a18 18 0 0 1-33 10"/>
+        <path d="M0 21h12l-6 8zm36 6h12l-6-8z"/><text x="24" y="28" text-anchor="middle" font-size="11" font-family="Arial" font-weight="bold">LOG</text>
+      </svg>
+    </button>
+    <button data-do="hide" aria-label="隐藏界面" title="隐藏界面">
+      <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="3.2">
+        <path d="M31 12C20 9 10 14 2 24q9 11 20 12m7-1q9-2 17-11-4-6-9-9M35 3 19 44"/>
+        <path d="M28 20a6 6 0 1 0-5 10" stroke-width="5"/>
+      </svg>
+    </button>
+    <button data-do="auto" aria-pressed="false">自动 <span>OFF</span></button>
+    <button data-do="skip">跳过 <i></i></button>
+  </div>`;
 
 export class DialogueView implements DialogueViewLike {
-  private root: HTMLDivElement;
-  private portraitBox: HTMLDivElement;
-  private portraitCanvas: HTMLCanvasElement;
-  private portraitCtx: CanvasRenderingContext2D;
-  private speakerEl: HTMLDivElement;
-  private textEl: HTMLDivElement;
-  private choicesEl: HTMLDivElement;
-  private hintEl: HTMLDivElement;
+  private readonly root = document.createElement('div');
+  private readonly speaker = document.createElement('div');
+  private readonly line = document.createElement('div');
+  private readonly typed = document.createTextNode('');
+  private readonly rest = document.createElement('span');
+  private readonly choices = document.createElement('div');
+  private readonly overlay = document.createElement('div');
+  private readonly autoButton: HTMLButtonElement;
+  private readonly skipButton: HTMLButtonElement;
   private handlers: DialogueViewHandlers | null = null;
-  private open_ = false;
-  /** 当前立绘 URL（异步加载完成后仅当仍匹配才写入） */
-  private portraitUrl: string | null = null;
-  /** ★ 已发起加载的立绘 URL（防重复请求；不用 img.src 判定——空 src 会解析成页面 URL） */
-  private loadingPortraitUrl: string | null = null;
-  /** 当前头像位图（UV 扭曲的采样源；切换立绘时替换） */
-  private portraitImg: HTMLImageElement | null = null;
-  /** 一次性的源/目标像素缓冲与方向场（点击时构建） */
-  private srcData: ImageData | null = null;
-  private dstData: ImageData | null = null;
-  private distortField: {
-    rx: Float32Array; ry: Float32Array; dist: Float32Array; fall: Float32Array;
-  } | null = null;
-  private distortStart = 0;
-  private distortRaf = 0;
+  private state?: DialogueViewState;
+  private log: {name:string; text:string; reply?:boolean}[] = [];
+  private sheet?: Sheet;
+  private auto = false;
+  private timer = 0;
+  private chars: string[] = [];
+  private shown = 0;
+  private savedFocus: HTMLElement | null = null;
 
   constructor(parent: HTMLElement = document.body) {
-    this.root = document.createElement('div');
-    this.root.style.cssText = [
-      'position:fixed', 'left:50%', 'bottom:36px', 'transform:translateX(-50%)',
-      'width:min(880px,92vw)', 'min-height:150px',
-      'display:none', 'gap:18px', 'padding:16px 20px', 'box-sizing:border-box',
-      'background:rgba(255,255,255,0.97)', 'border:1px solid #c4c4c8',
-      'border-left:3px solid #313131', 'border-radius:0',
-      'box-shadow:0 10px 38px rgba(0,0,0,0.35)',
-      'color:#313131', 'font:15px/1.7 "Microsoft YaHei",sans-serif',
-      'z-index:280', 'pointer-events:auto', 'cursor:pointer', 'user-select:none',
-    ].join(';');
-
-    // 立绘框
-    this.portraitBox = document.createElement('div');
-    this.portraitBox.style.cssText = [
-      'flex:0 0 132px', 'width:132px', 'height:168px', 'align-self:flex-end',
-      'background:#f2f2f3', 'border:1px solid #c4c4c8',
-      'border-radius:0', 'overflow:hidden', 'display:flex',
-      'align-items:flex-end', 'justify-content:center',
-    ].join(';');
-    // ★ 头像 = 画布（含 UV 扭曲彩蛋：点头像框触发径向涟漪）
-    this.portraitCanvas = document.createElement('canvas');
-    this.portraitCanvas.width = PORTRAIT_W;
-    this.portraitCanvas.height = PORTRAIT_H;
-    this.portraitCanvas.style.cssText = 'width:100%;height:100%;display:block;';
-    this.portraitBox.appendChild(this.portraitCanvas);
-    this.portraitCtx = this.portraitCanvas.getContext('2d')!;
-    // 点头像框 → UV 扭曲（stopPropagation：别顺手把对话推进了）
-    this.portraitBox.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.pulseDistort(e.clientX, e.clientY);
-    });
-
-    // 右侧文本列
-    const col = document.createElement('div');
-    col.style.cssText = 'flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:6px;';
-    this.speakerEl = document.createElement('div');
-    this.speakerEl.style.cssText = 'font-size:15px;font-weight:bold;color:#313131;letter-spacing:4px;'
-      + 'padding-bottom:6px;border-bottom:1px solid #c4c4c8;';
-    this.textEl = document.createElement('div');
-    this.textEl.style.cssText = 'min-height:54px;white-space:pre-wrap;color:#313131;';
-    this.choicesEl = document.createElement('div');
-    this.choicesEl.style.cssText = 'display:flex;flex-direction:column;gap:6px;margin-top:2px;';
-    this.hintEl = document.createElement('div');
-    this.hintEl.textContent = '点击继续 ▸';
-    this.hintEl.style.cssText = 'align-self:flex-end;font-size:12px;color:#5f5f66;letter-spacing:2px;';
-    col.append(this.speakerEl, this.textEl, this.choicesEl, this.hintEl);
-    this.root.append(this.portraitBox, col);
-
-    // 点击面板（非选项）推进
-    this.root.addEventListener('click', () => {
-      if (this.choicesEl.childElementCount === 0) this.handlers?.onAdvance();
-    });
-    parent.appendChild(this.root);
+    const root = this.root;
+    root.className = 'dialogue-view';
+    root.hidden = true;
+    root.tabIndex = -1;
+    root.setAttribute('role','dialog');
+    root.setAttribute('aria-modal','true');
+    root.setAttribute('aria-label','剧情对话');
+    root.innerHTML = '<div class="dv-frame">' + toolbar + '</div>';
+    this.autoButton = root.querySelector('[data-do=auto]')!;
+    this.skipButton = root.querySelector('[data-do=skip]')!;
+    this.speaker.className = 'dv-speaker';
+    this.line.className = 'dv-line';
+    this.rest.className = 'dv-rest';
+    this.line.append(this.typed, this.rest);
+    const caption = document.createElement('div');
+    caption.className = 'dv-caption';
+    caption.append(this.speaker, this.line);
+    this.choices.className = 'dv-choices';
+    this.overlay.className = 'dv-overlay';
+    this.overlay.hidden = true;
+    caption.append(this.choices);
+    root.firstElementChild!.append(caption);
+    root.append(this.overlay);
+    for (const event of ['pointerdown','pointerup','mousedown','mouseup','touchstart','touchend','dblclick','wheel']) {
+      root.addEventListener(event, e => e.stopPropagation());
+    }
+    root.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); });
+    root.addEventListener('click', this.click);
+    parent.append(root);
   }
 
-  get isOpen(): boolean {
-    return this.open_;
-  }
+  get isOpen(): boolean { return !!this.handlers; }
+  private get hiddenUI(): boolean { return this.root.classList.contains('dv-clean'); }
 
   open(handlers: DialogueViewHandlers): void {
+    if (this.isOpen) this.close();
     this.handlers = handlers;
-    this.open_ = true;
-    this.root.style.display = 'flex';
-    window.addEventListener('keydown', this.onKeyDown, true);
+    this.savedFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    this.root.hidden = false;
+    document.body.classList.add('dialogue-live');
+    this.root.focus({preventScroll:true});
+    this.setAuto(false);
+    window.addEventListener('keydown',this.key,true);
+    document.addEventListener('visibilitychange',this.schedule);
   }
 
   render(state: DialogueViewState): void {
-    this.speakerEl.textContent = state.speaker;
-    this.textEl.textContent = state.text;
-    this.hintEl.style.display = state.continueHint ? 'block' : 'none';
-
-    // 立绘（缓存 dataURL；加载完成前占位）
-    if (state.portrait !== this.portraitUrl) {
-      this.portraitUrl = state.portrait ?? null;
-      this.loadingPortraitUrl = null;
-      this.clearPortrait();
-    }
-    if (state.portrait) {
-      const url = state.portrait;
-      const cached = portraitDataUrlCache.get(url);
-      if (cached) {
-        this.setPortrait(cached);
-      } else if (this.loadingPortraitUrl !== url) {
-        this.loadingPortraitUrl = url;
-        void loadFtxCached(url)
-          .then((asset) => {
-            // ★ 与访客脸部同一取帧口径：优先"前"帧，缺省 0
-            const frame = asset.resolveFrame('前') ?? 0;
-            const dataUrl = compositeFrameToDataURL(asset, frame);
-            portraitDataUrlCache.set(url, dataUrl);
-            if (this.portraitUrl === url) this.setPortrait(dataUrl);
-          })
-          .catch((err) => console.warn('[对话] 立绘加载失败:', url, err));
-      }
-    }
-
-    // 选项
-    this.choicesEl.innerHTML = '';
-    state.choices.forEach((c, i) => {
+    this.state = state;
+    this.log.push({name:state.speaker, text:state.text});
+    this.speaker.textContent = state.speaker;
+    this.line.setAttribute('aria-label',state.text);
+    this.root.dataset.size = String(preferences.size);
+    this.chars = Array.from(state.text);
+    this.shown = preferences.speed === 2 ? this.chars.length : Math.min(1,this.chars.length);
+    this.choices.replaceChildren();
+    for (const [i,choice] of state.choices.entries()) {
       const btn = document.createElement('button');
-      btn.textContent = c.label;
-      btn.style.cssText = [
-        'text-align:left', 'padding:7px 14px', 'cursor:pointer',
-        'font:14px "Microsoft YaHei",sans-serif', 'color:#313131',
-        'background:#f9f9f9', 'border:1px solid #c4c4c8',
-        'border-radius:0', 'letter-spacing:1px',
-      ].join(';');
-      btn.addEventListener('mouseenter', () => {
-        btn.style.background = '#313131';
-        btn.style.color = '#f9f9f9';
-        btn.style.borderColor = '#313131';
-      });
-      btn.addEventListener('mouseleave', () => {
-        btn.style.background = '#f9f9f9';
-        btn.style.color = '#313131';
-        btn.style.borderColor = '#c4c4c8';
-      });
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.handlers?.onChoose(i);
-      });
-      this.choicesEl.appendChild(btn);
-    });
-  }
-
-  // ============================================================
-  // 头像（画布）+ ★ UV 扭曲彩蛋
-  // ============================================================
-
-  /** 立绘 dataURL → 位图 → 像素缓冲（contain 填满头像框，与 object-fit:contain 同口径） */
-  private setPortrait(dataUrl: string): void {
-    const img = new Image();
-    this.portraitImg = img;
-    img.onload = () => {
-      if (this.portraitImg !== img) return; // 已切换立绘 → 丢弃
-      this.buildPortraitSource(img);
-    };
-    img.src = dataUrl;
-  }
-
-  private buildPortraitSource(img: HTMLImageElement): void {
-    const W = PORTRAIT_W;
-    const H = PORTRAIT_H;
-    const src = document.createElement('canvas');
-    src.width = W;
-    src.height = H;
-    const sctx = src.getContext('2d')!;
-    const k = Math.min(W / Math.max(1, img.width), H / Math.max(1, img.height));
-    const w = img.width * k;
-    const h = img.height * k;
-    sctx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
-    this.srcData = sctx.getImageData(0, 0, W, H);
-    this.dstData = this.portraitCtx.createImageData(W, H);
-    this.drawCleanPortrait();
-  }
-
-  private clearPortrait(): void {
-    this.cancelDistort();
-    this.portraitImg = null;
-    this.srcData = null;
-    this.dstData = null;
-    this.distortField = null;
-    this.portraitCtx.clearRect(0, 0, PORTRAIT_W, PORTRAIT_H);
-  }
-
-  private drawCleanPortrait(): void {
-    if (this.srcData) this.portraitCtx.putImageData(this.srcData, 0, 0);
-  }
-
-  private cancelDistort(): void {
-    if (this.distortRaf) cancelAnimationFrame(this.distortRaf);
-    this.distortRaf = 0;
-  }
-
-  /** ★ 点击头像 → 以点击点为圆心的 UV 涟漪（径向推挤 + 横向抖动，0.85s 衰减） */
-  private pulseDistort(clientX: number, clientY: number): void {
-    if (!this.srcData) return;
-    const rect = this.portraitCanvas.getBoundingClientRect();
-    const cx = ((clientX - rect.left) / Math.max(1, rect.width)) * PORTRAIT_W;
-    const cy = ((clientY - rect.top) / Math.max(1, rect.height)) * PORTRAIT_H;
-    const W = PORTRAIT_W;
-    const H = PORTRAIT_H;
-    const n = W * H;
-    const rx = new Float32Array(n);
-    const ry = new Float32Array(n);
-    const dist = new Float32Array(n);
-    const fall = new Float32Array(n);
-    for (let y = 0; y < H; y++) {
-      for (let x = 0; x < W; x++) {
-        const i = y * W + x;
-        const dx = x + 0.5 - cx;
-        const dy = y + 0.5 - cy;
-        const d = Math.hypot(dx, dy) || 1;
-        rx[i] = dx / d;
-        ry[i] = dy / d;
-        dist[i] = d;
-        fall[i] = Math.exp(-d * 0.03); // 离点击点越远越弱
-      }
+      btn.dataset.choice = String(i);
+      const key = document.createElement('small');
+      key.textContent = String(i+1);
+      btn.append(key, choice.label);
+      this.choices.append(btn);
     }
-    this.distortField = { rx, ry, dist, fall };
-    this.distortStart = performance.now();
-    this.cancelDistort();
-    this.distortRaf = requestAnimationFrame(this.distortTick);
+    this.skipButton.disabled = !!state.choices.length || !this.handlers?.onSkip;
+    this.paint();
+    this.schedule();
   }
 
-  /** UV 扭曲帧：逐像素反向采样（经典 UV warp；alpha 0 = 采样越界） */
-  private distortTick = (): void => {
-    const f = this.distortField;
-    const src = this.srcData;
-    const dst = this.dstData;
-    if (!f || !src || !dst) {
-      this.distortRaf = 0;
+  // 未显示部分仍占据排版宽度，标点避头尾、多行换行不会让字幕逐字跳动。
+  private paint() {
+    this.typed.data = this.chars.slice(0,this.shown).join('');
+    this.rest.textContent = this.chars.slice(this.shown).join('');
+    this.choices.hidden = this.shown < this.chars.length || !this.choices.childElementCount;
+  }
+
+  private schedule = () => {
+    clearTimeout(this.timer);
+    if (!this.handlers || !this.state || this.sheet || this.hiddenUI || document.hidden) return;
+    if (this.shown < this.chars.length) {
+      const start=performance.now(), interval=preferences.speed === 0 ? 65 : 33;
+      this.timer = window.setTimeout(() => {
+        // 低帧率下按真实经过的时间补字，避免一次长帧只出现一个字。
+        const count=Math.max(1,Math.round((performance.now()-start)/interval));
+        this.shown=Math.min(this.chars.length,this.shown+count);
+        this.paint();
+        this.schedule();
+      }, interval);
+    } else if (this.auto && !this.state.choices.length) {
+      const ms = [850,1650,2900][preferences.wait] + Math.min(4600,this.chars.length*48);
+      this.timer = window.setTimeout(() => this.handlers?.onAdvance(),ms);
+    }
+  };
+
+  private advance() {
+    if (this.shown < this.chars.length) {
+      this.shown = this.chars.length;
+      this.paint();
+      this.schedule();
+    } else if (!this.state?.choices.length) this.handlers?.onAdvance();
+  }
+
+  private choose(i: number) {
+    const item = this.state?.choices[i];
+    if (!item) return;
+    this.log.push({name:'选择', text:item.label, reply:true});
+    this.root.focus({preventScroll:true});
+    this.handlers?.onChoose(i);
+  }
+
+  private setAuto(v:boolean) {
+    this.auto = v;
+    this.autoButton.setAttribute('aria-pressed',String(v));
+    this.autoButton.querySelector('span')!.textContent = v ? 'ON' : 'OFF';
+    this.schedule();
+  }
+
+  private toggleUI() {
+    this.root.classList.toggle('dv-clean');
+    this.root.focus({preventScroll:true});
+    this.schedule();
+  }
+
+  private panel(which?: Sheet) {
+    this.sheet = which;
+    this.overlay.replaceChildren();
+    this.overlay.hidden = !which;
+    this.root.firstElementChild!.toggleAttribute('inert',!!which);
+    this.root.focus({preventScroll:true});
+    this.schedule();
+    if (!which) return;
+    const panel = document.createElement('section');
+    panel.className = 'dv-sheet dv-'+which;
+    const title = {settings:'对话设置', history:'对话记录', skip:'跳过剧情'}[which];
+    panel.innerHTML = '<header>'+title+'<button data-do="back" aria-label="关闭">×</button></header>';
+    this.overlay.append(panel);
+    if (which === 'history') {
+      const scroll = document.createElement('div');
+      scroll.className = 'dv-scroll';
+      scroll.tabIndex = 0;
+      for (const entry of this.log) {
+        const row = document.createElement('div');
+        const name = document.createElement('b');
+        name.textContent = entry.name;
+        if (entry.reply) row.className='dv-reply';
+        row.append(name,entry.text);
+        scroll.append(row);
+      }
+      panel.append(scroll);
+      scroll.scrollTop = scroll.scrollHeight;
+    } else if (which === 'skip') {
+      panel.insertAdjacentHTML('beforeend','<p>跳过后续对白？遇到选项时会停下。</p><footer><button data-do="back">取消</button><button data-do="confirm">确认跳过</button></footer>');
+    } else {
+      const setting = (key:keyof typeof preferences,label:string,options:string[]) => {
+        const row = document.createElement('div');
+        row.className = 'dv-setting';
+        row.append(label);
+        options.forEach((option,i) => {
+          const b = document.createElement('button');
+          b.textContent = option;
+          b.setAttribute('aria-pressed',String(preferences[key]===i));
+          b.onclick = () => {
+            preferences[key]=i;
+            for (const el of row.children) el.setAttribute('aria-pressed',String(el===b));
+            this.root.dataset.size=String(preferences.size);
+            if (preferences.speed===2) { this.shown=this.chars.length; this.paint(); }
+          };
+          row.append(b);
+        });
+        panel.append(row);
+      };
+      setting('speed','文字速度',['慢','标准','瞬显']);
+      setting('wait','自动间隔',['短','标准','长']);
+      setting('size','字幕大小',['小','标准','大']);
+    }
+  }
+
+  private click = (e: MouseEvent) => {
+    e.stopPropagation();
+    if (!this.handlers) return;
+    if (this.hiddenUI) { this.toggleUI(); return; }
+    const b = (e.target as Element).closest('button');
+    const action = b?.dataset.do;
+    if (this.sheet) {
+      if (action==='confirm' && this.sheet==='skip') {
+        this.panel();
+        this.handlers.onSkip?.();
+        if (this.isOpen && this.state?.choices.length) this.advance();
+      } else if (e.target===this.overlay || action==='back') this.panel();
       return;
     }
-    const t = (performance.now() - this.distortStart) / 1000;
-    if (t >= DISTORT_SECONDS) {
-      this.distortRaf = 0;
-      this.drawCleanPortrait();
+    if (b) {
+      if(e.detail>0)this.root.focus({preventScroll:true});
+      if (b.dataset.choice!=null) this.choose(Number(b.dataset.choice));
+      else if (action==='auto') this.setAuto(!this.auto);
+      else if (action==='hide') this.toggleUI();
+      else if (action==='history' || action==='settings' || action==='skip') this.panel(action);
       return;
     }
-    const decay = 1 - t / DISTORT_SECONDS;
-    const amp = DISTORT_AMP * decay;
-    const wob = DISTORT_WOBBLE * decay;
-    const W = PORTRAIT_W;
-    const H = PORTRAIT_H;
-    const s = src.data;
-    const d = dst.data;
-    const n = W * H;
-    for (let i = 0; i < n; i++) {
-      const x = i % W;
-      const y = (i / W) | 0;
-      const w = Math.sin(f.dist[i] * 0.32 - t * 17) * amp * f.fall[i];
-      const sx = Math.round(x + f.rx[i] * w + Math.sin(y * 0.09 + t * 21) * wob);
-      const sy = Math.round(y + f.ry[i] * w);
-      const o = i * 4;
-      if (sx < 0 || sy < 0 || sx >= W || sy >= H) {
-        d[o + 3] = 0;
-        continue;
-      }
-      const j = (sy * W + sx) * 4;
-      d[o] = s[j];
-      d[o + 1] = s[j + 1];
-      d[o + 2] = s[j + 2];
-      d[o + 3] = s[j + 3];
+    if (!this.choices.contains(e.target as Node)) this.advance();
+  };
+
+  private key = (e:KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    e.stopImmediatePropagation();
+    const k = e.key.toLowerCase();
+    if (k==='tab') {
+      e.preventDefault();
+      const controls=Array.from(this.root.querySelectorAll<HTMLElement>('button:enabled, [tabindex="0"]'))
+        .filter(el=>!el.closest('[inert]') && el.getClientRects().length);
+      const idx=controls.indexOf(document.activeElement as HTMLElement);
+      controls[(idx+(e.shiftKey?-1:1)+controls.length)%controls.length]?.focus();
+      return;
     }
-    this.portraitCtx.putImageData(dst, 0, 0);
-    this.distortRaf = requestAnimationFrame(this.distortTick);
+    if (e.repeat) return;
+    if (this.hiddenUI) { e.preventDefault(); this.toggleUI(); return; }
+    if ((k==='enter'||k===' ') && e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible')) return;
+    if (this.sheet) {
+      if (k==='escape') this.panel();
+      return;
+    }
+    e.preventDefault();
+    if (k===' '||k==='enter'||k==='e') this.advance();
+    else if (/^[1-9]$/.test(k)) this.choose(Number(k)-1);
+    else if (k==='h') this.toggleUI();
+    else if (k==='l') this.panel('history');
+    else if (k==='escape') this.panel('settings');
   };
 
   close(): void {
-    if (!this.open_) return;
-    this.open_ = false;
+    if (!this.isOpen) return;
+    clearTimeout(this.timer);
     this.handlers = null;
-    this.root.style.display = 'none';
-    this.choicesEl.innerHTML = '';
-    this.cancelDistort();
-    this.drawCleanPortrait();
-    window.removeEventListener('keydown', this.onKeyDown, true);
+    this.state = undefined;
+    this.sheet = undefined;
+    this.log.length=0;
+    this.choices.replaceChildren();
+    this.overlay.replaceChildren();
+    this.overlay.hidden=true;
+    this.root.firstElementChild!.removeAttribute('inert');
+    this.root.classList.remove('dv-clean');
+    this.root.hidden=true;
+    document.body.classList.remove('dialogue-live');
+    window.removeEventListener('keydown',this.key,true);
+    document.removeEventListener('visibilitychange',this.schedule);
+    if (this.savedFocus?.isConnected) this.savedFocus.focus({preventScroll:true});
+    this.savedFocus=null;
   }
 
   dispose(): void {
     this.close();
     this.root.remove();
   }
-
-  /** 键盘：空格/回车/E 推进；1~9 选项（capture 阶段吞事件，防漏给游戏输入） */
-  private onKeyDown = (e: KeyboardEvent): void => {
-    if (!this.open_) return;
-    const k = e.key.toLowerCase();
-    const choiceCount = this.choicesEl.childElementCount;
-    if (/^[1-9]$/.test(k) && choiceCount > 0) {
-      const idx = Number(k) - 1;
-      if (idx < choiceCount) {
-        e.preventDefault();
-        e.stopPropagation();
-        this.handlers?.onChoose(idx);
-      }
-      return;
-    }
-    if (k === ' ' || k === 'enter' || k === 'e') {
-      e.preventDefault();
-      e.stopPropagation();
-      if (choiceCount === 0) this.handlers?.onAdvance();
-    }
-  };
 }

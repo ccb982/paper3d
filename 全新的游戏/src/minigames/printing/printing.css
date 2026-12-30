@@ -1,33 +1,73 @@
-
-.printing-game{color:#232b31;display:flex;flex-direction:column;gap:12px;max-height:70vh;overflow:auto;scrollbar-width:thin}
+/* 只调整印刷委托的宿主尺寸，校队及召唤沿用原样。 */
+[data-mini-game="purui_printing"]>div{width:min(780px,94vw)!important;max-height:94vh!important}
+.printing-game{color:#232b31;display:flex;flex-direction:column;gap:10px;max-height:calc(94vh - 106px);overflow:auto;scrollbar-width:thin}
+.printing-game *{box-sizing:border-box}
 .printing-game [hidden]{display:none!important}
-.printing-progress{font-size:12px;font-weight:800;letter-spacing:.12em;border-left:4px solid #b99458;background:#ecece6;padding:6px 9px}
-.printing-status{min-height:2em;font-size:15px;font-weight:650;letter-spacing:.02em}
-.printing-empty{grid-column:1/-1;padding:25px 12px;text-align:center;color:#6c756e;background:#ecefe8;border:1px dashed #b6c0b7;border-radius:4px}
-.printing-catalog{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;max-height:320px;overflow:auto;padding:2px}
-.printing-item{min-width:0;display:flex;align-items:center;gap:7px;text-align:left;font:inherit;font-size:13px;font-weight:650;cursor:pointer;color:#262d30;background:#fff;border:1px solid #343b3c;border-radius:5px;padding:6px;box-shadow:0 2px 0 #c0c3bf}
-.printing-item:hover{background:#e8eae4;border-color:#b38b48}
+.printing-progress{font-size:12px;font-weight:700;letter-spacing:.07em;border-left:4px solid #b99458;background:#ecece6;padding:5px 10px}
+.printing-status{font-size:16px;font-weight:700;letter-spacing:.02em}
+.printing-empty{grid-column:1/-1;padding:25px 12px;text-align:center;color:#6c756e;background:#ecefe8;border:1px dashed #b6c0b7}
+.printing-catalog{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;overflow:auto;padding:2px}
+.printing-item{min-width:0;display:flex;align-items:center;gap:7px;text-align:left;font:inherit;font-size:13px;font-weight:650;cursor:pointer;color:#262d30;background:#fff;border:1px solid #343b3c;padding:6px}
+.printing-item:hover{background:#eceee7;border-color:#b38b48}
 .printing-item-icon{width:36px;height:36px;object-fit:contain;flex-shrink:0}
 .printing-item-name{overflow-wrap:anywhere}
-.printing-workbench{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start;gap:15px}
-.printing-machine{min-width:0;display:flex;flex-direction:column;gap:7px;align-items:stretch}
-.printing-wheel-bezel{width:min(100%,272px,36vh);align-self:center;background:linear-gradient(145deg,#c9cfce,#fafbf8 48%,#a4acab);border:1px solid #30383b;border-radius:9px;box-shadow:inset 0 0 0 2px #f5f5f1,0 3px 0 #a0a6a4;overflow:hidden}
-.printing-wheel{display:block;width:100%;height:auto;touch-action:none;cursor:grab}
-.printing-wheel:active{cursor:grabbing}
-.printing-wear-text{font-size:11px;letter-spacing:.08em;color:#6c756e;font-weight:650}
-.printing-wear-track{height:5px;background:#c8cdca;border-radius:3px;overflow:hidden}
+.printing-workbench{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(0,1fr);gap:14px;min-height:0}
+.printing-machine{min-width:0;display:grid;place-items:center;position:relative;overflow:hidden;
+  background:radial-gradient(circle at 45% 26%,#576263,#2b343a 70%,#1a2229);
+  border:1px solid #0f1921;box-shadow:inset 0 1px #ffffff52,inset 0 -3px #0b1115}
+.printing-machine::before,.printing-machine::after{content:"";position:absolute;inset:9px auto auto 9px;
+  width:22px;height:4px;transform:skewX(-25deg);background:repeating-linear-gradient(90deg,#e1b575 0 4px,transparent 4px 7px);pointer-events:none}
+.printing-machine::after{inset:auto 9px 9px auto}
+.printing-wheel-bezel{width:min(100%,390px,calc(94vh - 240px));min-width:168px;aspect-ratio:1}
+.printing-wheel{display:block;width:100%;height:auto;touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+.printing-wheel:focus-visible{outline:2px solid #ecc274;outline-offset:-2px}
+.printing-readout{display:flex;flex-direction:column;min-width:0}
+.printing-reading{display:flex;align-items:center;gap:5px;justify-content:space-between;background:#202932;color:#e4e9e9;padding:11px 14px;border-bottom:3px solid #d9aa5b}
+.printing-motion,.printing-label,.printing-gauges{font-size:12px;letter-spacing:.08em}
+.printing-motion{flex:none}
+.printing-value{font:700 21px/1.45 "Microsoft YaHei",sans-serif;color:#ffd595;text-align:right;font-variant-numeric:tabular-nums}
+.printing-info{background:#f0f1ec;padding:14px;flex:1}
+.printing-label,.printing-gauges{color:#606864}
+.printing-gauges{display:flex;align-items:center;justify-content:space-between;margin-top:6px;font-variant-numeric:tabular-nums}
+.printing-wear-track{height:5px;background:#c8cdca;overflow:hidden;flex-shrink:0}
 .printing-wear-fill{height:100%;background:#b36048;width:0}
-.printing-info{background:#f0f1ec;border:1px solid #c9cfca;border-top:3px solid #293238;border-radius:4px;padding:12px;min-height:180px}
-.printing-label{font-size:11px;color:#68716f;letter-spacing:.12em}
-.printing-order-title{font-size:16px;font-weight:800;line-height:1.35;margin-top:4px}
-.printing-quantity{font-size:26px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.5}
+.printing-order-title{font-size:18px;font-weight:800;line-height:1.35;margin-top:4px}
+.printing-quantity{font-size:23px;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.6}
 .printing-price-row{display:grid;grid-template-columns:1fr auto;border-top:1px solid #c7ccc6;padding:7px 0;align-items:center;gap:2px 8px}
-.printing-price-row b{font-size:13px}.printing-price-row small{grid-row:2;color:#6b7370}.printing-price-row span{grid-column:2;grid-row:1/3;font-variant-numeric:tabular-nums;font-weight:700}
+.printing-price-row b{font-size:14px}.printing-price-row small{grid-row:2;color:#6b7370}.printing-price-row span{grid-column:2;grid-row:1/3;font-variant-numeric:tabular-nums;font-weight:700}
 .printing-short{color:#a43d2e!important}.printing-enough{color:#375e46}
-.printing-warning{font-size:12px;color:#996342;border-top:1px dashed #bca58b;padding-top:8px}
-.printing-actions{position:sticky;bottom:0;z-index:1;background:#f9f9f9;display:flex;gap:10px;justify-content:flex-end;border-top:1px solid #c8ceca;padding:9px 2px 2px}
-.printing-spin,.printing-pay,.printing-leave{cursor:pointer;font:inherit;font-size:13px;font-weight:750;border-radius:4px;border:1px solid #354047;padding:8px 15px;color:#f9faf6;background:#29343a;box-shadow:0 2px 0 #172026}
-.printing-pay{color:#242c30;background:#e5c994}.printing-leave{color:#354047;background:#f5f7f0;box-shadow:0 2px 0 #aaaead}
-.printing-spin:active,.printing-pay:active,.printing-leave:active{transform:translateY(1px);box-shadow:none}
+.printing-warning{font-size:12px;color:#855326;border-top:1px dashed #bca58b;padding-top:8px}
+.printing-actions{position:sticky;bottom:0;z-index:1;background:#f9f9f9;display:flex;gap:10px;justify-content:flex-end;border-top:1px solid #c8ceca;padding:9px 0 0}
+.printing-pay,.printing-leave{cursor:pointer;font:inherit;font-size:14px;font-weight:750;border:1px solid #354047;padding:7px 20px;color:#242c30;background:#e5c994}
+.printing-leave{color:#354047;background:#f5f7f0}
+.printing-pay:active,.printing-leave:active{transform:translateY(1px)}
 .printing-game button:disabled{cursor:not-allowed;opacity:.46}
-@media(max-width:560px){.printing-catalog{grid-template-columns:repeat(2,minmax(0,1fr))}.printing-workbench{gap:8px}.printing-info{padding:8px}.printing-item-icon{width:28px;height:28px}}
+@media(max-height:555px){
+  [data-mini-game="purui_printing"]>div{max-height:98vh!important}
+  [data-mini-game="purui_printing"]>div>div:first-child{padding:3px 10px!important}
+  [data-mini-game="purui_printing"]>div>div:last-child{padding:6px 10px!important}
+  .printing-game{display:grid;grid-template-columns:auto 1fr;grid-template-rows:auto minmax(0,1fr) auto;max-height:calc(98vh - 72px);gap:5px 10px;line-height:1.25}
+  .printing-status{grid-area:1/1/2/2;font-size:13px;align-self:center}
+  .printing-progress{grid-area:1/2/2/3;justify-self:end;white-space:nowrap;font-size:10px;padding:3px 6px}
+  .printing-workbench,.printing-catalog{grid-area:2/1/3/3}
+  .printing-workbench{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+  .printing-wheel-bezel{width:min(100%,calc(98vh - 137px));min-width:0}
+  .printing-info{padding:6px 10px;overflow:auto}
+  .printing-label{display:none}
+  .printing-reading{padding:3px 10px}
+  .printing-value{font-size:16px}
+  .printing-order-title,.printing-quantity{font-size:14px;display:inline-block;margin:2px 8px 5px 0}
+  .printing-gauges{font-size:10px;margin:3px 0}
+  .printing-price-row{padding:4px 0;font-size:12px}
+  .printing-price-row b,.printing-warning{font-size:12px}
+  .printing-actions{grid-area:3/1/4/3;padding-top:4px}
+  .printing-pay,.printing-leave{padding:6px 14px;font-size:13px}
+}
+@media(max-width:560px){
+  .printing-catalog{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .printing-workbench{gap:8px;grid-template-columns:1fr;overflow:auto}
+  .printing-wheel-bezel{width:min(100%,35vh)}
+  .printing-readout{min-height:max-content}
+  .printing-info{padding:8px}
+  .printing-item-icon{width:28px;height:28px}
+}

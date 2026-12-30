@@ -79,6 +79,10 @@ export class DialogueSystem {
     return this.tree !== null;
   }
 
+  get speaker(): string {
+    return this.currentNode()?.speaker ?? this.tree?.speaker ?? '';
+  }
+
   /** 开始一段对话（treeId 不存在时告警并返回 false） */
   start(treeId: string, opts?: { eventId?: string }): boolean {
     if (this.tree) this.close();
@@ -91,6 +95,7 @@ export class DialogueSystem {
     this.eventId = opts?.eventId ?? null;
     this.view.open({
       onAdvance: () => this.advance(),
+      onSkip: () => this.skip(),
       onChoose: (i) => this.choose(i),
     });
     this.enter(tree.start);
@@ -108,6 +113,20 @@ export class DialogueSystem {
     else this.finish();
   }
 
+  /** 复用正常的节点结算和结束回调。不替玩家选择，也不跨入回调新开的剧情。 */
+  private skip(): void {
+    const tree = this.tree;
+    const visited = new Set<string>();
+    while (tree && this.tree === tree && this._nodeId) {
+      const node = this.currentNode();
+      if (!node || this.visibleChoices(node).length || visited.has(this._nodeId)) break;
+      visited.add(this._nodeId);
+      if (node.next && visited.has(node.next)) break;
+      if (!node.next) { this.finish(); break; }
+      this.enter(node.next);
+    }
+  }
+
   /** 选择分支（index = 可见选项序号） */
   choose(index: number): void {
     const node = this.currentNode();
@@ -123,6 +142,7 @@ export class DialogueSystem {
   close(): void {
     if (!this.tree) return;
     this.tree = null;
+    this._nodeId = null;
     this.eventId = null;
     this.view.close();
     this.onClose?.();

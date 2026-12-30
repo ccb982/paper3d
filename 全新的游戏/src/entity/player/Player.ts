@@ -78,6 +78,8 @@ export class Player extends CharacterBase {
   }
 
 
+  get dialogueView(): FTXQuad | null { return this.renderer as FTXQuad | null; }
+
   /** 攻击（消费式按键由模式层转发） */
   attack(): void {
     this.controller.attack();

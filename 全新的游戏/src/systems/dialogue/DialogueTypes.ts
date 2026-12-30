@@ -87,7 +87,7 @@ export function evalStoryCond(cond: StoryCond | undefined, session: GameSession)
 /** 一屏对话的渲染状态 */
 export interface DialogueViewState {
   speaker: string;
-  /** 立绘 URL（FTX；缺省 = 占位头像） */
+  /** 角色资源引用。实景对话直接使用场上的模型或贴片。 */
   portrait?: string;
   text: string;
   /** 分支选项（空 = 点击继续/结束） */
@@ -99,6 +99,8 @@ export interface DialogueViewState {
 export interface DialogueViewHandlers {
   /** 无选项时点击/按键：推进或结束 */
   onAdvance: () => void;
+  /** 沿当前路线推进，只到下一个可见选择。 */
+  onSkip?: () => void;
   /** 选项点击（index 为可见选项序号） */
   onChoose: (index: number) => void;
 }

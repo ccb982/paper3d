@@ -43,6 +43,8 @@ export class WalkServoCommand implements LowerBodyCommand {
   private app = false;
   private alignMode = false;
   private turn: WalkTurnOptions | null = null;
+  private carryWhole = false;
+  private pendingStop: { align: boolean; fromSteps: number; waitNextStep: boolean } | null = null;
   private readonly handoff = new WalkStandHandoff();
 
   constructor(private readonly steps: StepEngine) {}
@@ -53,6 +55,8 @@ export class WalkServoCommand implements LowerBodyCommand {
     this.cycle = this.stopping = this.finished = false;
     this.alignMode = false;
     this.turn = null;
+    this.carryWhole = false;
+    this.pendingStop = null;
     this.handoff.reset();
     this.initialCount = 0;
     delete debug.__SQC_WALK_STATE;
@@ -92,17 +96,47 @@ export class WalkServoCommand implements LowerBodyCommand {
   static planStopAlignment(inp: StopAlignInput): StepPlan | null { return planStopAlignment(inp); }
   static planTurnStep(inp: Parameters<typeof planTurnStep>[0]): StepPlan { return planTurnStep(inp); }
 
-  requestStop(opts: { align?: boolean } = {}): void {
-    const align = opts.align !== false;
+  private issueStop(align: boolean): void {
+    this.pendingStop = null;
     this.stopping = true;
     this.handoff.requestStop(Math.max(0, (this.steps.state()?.completedSteps ?? 0) - this.initialCount));
     if (align) this.steps.requestStopAlign(true);
     else this.steps.cancelPending();
   }
 
+  requestStop(opts: { align?: boolean } = {}): void {
+    const align = opts.align !== false;
+    // 持物直行停在双支撑 settle：此时重心常已越过双脚可捕获范围，立即原地锁死会前倒。
+    // 保留用户停止意图，先让当前行走照常换到下一摆脚，进入摆动相位再派发停止（落点按停步捕获规划）。
+    const st0 = this.steps.state();
+    const ph0 = st0?.phase;
+    if (this.carryWhole && !this.turn && ph0 && ph0 !== 'prepare' && ph0 !== 'hold') {
+      this.pendingStop = {
+        align,
+        fromSteps: st0?.completedSteps ?? 0,
+        waitNextStep: ph0 !== 'settle',
+      };
+      return;
+    }
+    this.issueStop(align);
+  }
+
   step(ctx: LowerBodyContext): LowerBodyOutput {
+    if (this.pendingStop) {
+      const sNow = this.steps.state();
+      const ph = sNow?.phase;
+      const stepsNow = sNow?.completedSteps ?? 0;
+      const p = this.pendingStop;
+      const ready = !!ph && (ph === 'hold'
+        || (ph === 'lift' && (!p.waitNextStep || stepsNow > p.fromSteps)));
+      if (ready) {
+        this.pendingStop = null;
+        this.issueStop(p.align);
+      }
+    }
     const out = this.steps.step(ctx, true);
     const carry = !!ctx.stage0?.whole;
+    this.carryWhole = carry;
     const s = this.steps.state();
     if (!s) return out;
     const count = (s.completedSteps ?? 0) - this.initialCount;

@@ -65,6 +65,7 @@ try{
     const top=r.standingHeightAt(x,z+2.4,3.44),bottom=r.standingHeightAt(x,z+2.4,0);
     check(close(top,3.44)&&close(bottom,0),'walking heights '+top+' '+bottom);
     check(close(r.placementHeightAt(x,z+2.4,3.44),top)&&close(slabCeilingAt(x,z+2.4,1),3.12),'support');
+    check(close(r.placementHeightAt(x,z+2.4,3),bottom),'slab top leaked through underside');
     check(r.underRoof(x,0,z+2.4)&&!r.underRoof(x,3.44,z+2.4),'shelter');
     const key=code=>window.dispatchEvent(new KeyboardEvent('keydown',{code}));
     aim(-5,3,8,-5,3,0);m.updateDeployPreview();key('KeyV');m.updateDeployPreview();
@@ -79,6 +80,11 @@ try{
     const restored=m.playerCovers.find(e=>e.variant==='slab'&&e.lifeState==='active'&&close(e.position.x,x));
     for(let i=0;i<40;i++)restored.onUpdate(.1);
     check(close(restored.position.y,3.12),'floating height lost on restore');
+    select('default');aim(0,5,2.4,0,0,2.4);m.updateDeployPreview();
+    key('KeyX');m.updateDeployPreview();
+    check(m.buildingTool.confirm===restored,'cannot select restored slab from above');
+    aim(-7,2,7,-7,2,1);m.updateDeployPreview();
+    check(!m.buildingTool.confirm,'aiming away did not cancel dismantling');
     const remove=(item,material)=>{
       select('default');m.updateDeployPreview();
       const n=im.countTotal(material),len=registry.snapshot().length;
@@ -87,7 +93,7 @@ try{
       document.getElementById('build-x').click();m.updateDeployPreview();
       check(im.countTotal(material)===n+1&&registry.snapshot().length===len-1,'refund '+item);
     };
-    aim(0,5,2.4,0,0,2.4);remove(slab,'wood');
+    aim(0,1,2.4,0,4,2.4);remove(slab,'wood');
     check(!dismantle(restored,im)&&!r.underRoof(x,0,z+2.4),'repeated refund or phantom surface');
     aim(0,2,7,0,2,0);remove(wall,'raw_rock');
     check(!m.playerCovers.some(e=>e.lifeState==='active'&&e.variant==='wall'&&close(e.position.x,x)),'wall still exists');

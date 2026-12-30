@@ -174,6 +174,9 @@ import type { WorldUIState } from '../core/WorldUIState';
 import { RELIC_ITEM_CONFIG } from '../config/relics';
 import { relicGrantsFor, dispatchRelicEvent, relicTimedFor } from '../core/RelicEffects';
 import { DialogueView } from '../ui/shared/DialogueView';
+import { DialogueCamera } from '../services/camera/DialogueCamera';
+import { queryStaticObstaclesInto, type StaticObstacle } from '../services/physics/StaticObstacleRegistry';
+import { pushOutOBB } from '../services/physics/Collision';
 import { DialogueSystem, type DialogueGrant } from '../systems/dialogue/DialogueSystem';
 import { EventSystem } from '../systems/events/EventSystem';
 import { loadFtxCached } from '../services/fx/AssetCache';
@@ -396,6 +399,8 @@ export class WorldMode implements IGameMode {
   private eventSystem!: EventSystem;
   private dialogue!: DialogueSystem;
   private dialogueView: DialogueView | null = null;
+  private readonly talkShot = new DialogueCamera();
+  private readonly talkObstacles: StaticObstacle[] = [];
   /** 探索期事件 NPC（走到近处 E 对话；走远回收） */
   private npcs: NpcEntity[] = [];
   /** 当前就近可交互 NPC（每帧判定；提示/E 键用） */
@@ -1166,8 +1171,15 @@ export class WorldMode implements IGameMode {
       onGrant: (g) => this.onDialogueGrant(g),
       // ★ 鼠标解锁（用户定 2026-10-27）：进对话**立即**释放指针锁定，对话期间
       //   点到对话框以外的画布也不再重新锁定；关闭后交回每帧轮询决定是否恢复。
-      onOpen: () => this.binding?.setLockSuspended(true),
-      onClose: () => this.binding?.setLockSuspended(false),
+      onOpen: () => {
+        this.binding?.setLockSuspended(true);
+        if(this.phase==='explore')this.worldUIManager.setCombatHudVisible(false);
+      },
+      onClose: () => {
+        this.talkShot.end();
+        this.binding?.setLockSuspended(this.phase==='interior');
+        if(this.phase==='explore')this.worldUIManager.setCombatHudVisible(true);
+      },
       onEnd: (eventId) => {
         if (eventId) {
           this.eventSystem.complete(eventId);
@@ -1612,7 +1624,7 @@ export class WorldMode implements IGameMode {
     const _tpWorld = performance.now();
     worldPerf.pre = _tpWorld - _t0;
     // ★ 大地图打开：鼠标用于拖拽/缩放 → 丢弃视角与缩放输入（防镜头跟着转/拉）
-    if (this.worldUIManager.isMapPanelOpen || this.worldUIManager.isAllyRosterOpen) {
+    if (this.dialogue?.isActive || this.worldUIManager.isMapPanelOpen || this.worldUIManager.isAllyRosterOpen) {
       look.x = 0;
       look.y = 0;
       zoom = 0;
@@ -1735,7 +1747,7 @@ export class WorldMode implements IGameMode {
     //   ★ 补小游戏这一项（2026-10-27）：舰船外做校队检测时鼠标仍被藏着 ——
     //     那时对话已结束(talking=false)、没开面板(hasModalOpen=false)、phase 仍 explore，
     //     三个条件全不成立就漏了；舰内因 interior 恰好躲过，所以只有舰船外复现。
-    const uiOpen = developerOpen || relayHelpOpen || this.worldUIManager.hasModalOpen || talking
+    const uiOpen = developerOpen || relayHelpOpen || this.worldUIManager.hasModalOpen || this.dialogue.isActive
       || isMiniGameRunning() || this.phase === 'interior';
     this.binding.setPhase(this.phase);
     this.binding.setLockSuspended(uiOpen);
@@ -1995,7 +2007,7 @@ export class WorldMode implements IGameMode {
 
     // ---- 实体管线驱动 ----
     const _e1 = performance.now();
-    if (this.phase === 'explore' && handsFree && attackPressed && !this.player.dead) this.player.attack();
+    if (this.phase === 'explore' && handsFree && attackPressed && !this.player.dead && !this.dialogue.isActive) this.player.attack();
     if (this.phase === 'sail') {
       // ★ 航行期：实体管线全免（AI/物理/动画/渲染同步都不跑）——只推进舰船
       //   降落进近：位置/姿态由 landingStep 驱动（stepFlight 跳过）
@@ -2170,8 +2182,18 @@ export class WorldMode implements IGameMode {
       }, this.player.controller.isMoving);
       this.disasters?.shake(this.camera);
     }
-    // ★ 死亡等待复活 / 航行操船期间隐藏本体（复活/停靠后自动恢复）
-    this.player.visible = !this.cameraCtrl.isFirstPerson && !this.player.dead && this.phase === 'explore';
+    // 在统一可见性判定之前定稿实景镜头，第一人称进入交谈也能看到维维美。
+    const closeUp=this.phase==='explore' && this.dialogue.isActive && !this.player.dead;
+    if (closeUp) {
+      const v=this.pendingVisitor;
+      const guest=v??this.pendingNpc;
+      this.talkShot.frame(this.camera,dt,
+        {position:this.player.position,height:2,view:this.player.dialogueView},
+        guest ? {position:guest.position,view:guest.dialogueView,
+          height:v?.def.model?.height??(v?.def.body?3.2:2)} : undefined,
+        this.dialogue.speaker==='维维美',this.talkBlocked);
+    } else this.talkShot.end();
+    this.player.visible = (closeUp || !this.cameraCtrl.isFirstPerson) && !this.player.dead && this.phase === 'explore';
 
     // ★★ 可见性判据 · 重建（2026-11-07 架构重构）：相机定稿后重建一份，
     //   供本帧的 cull → present → render 使用（**同一份快照**）。
@@ -2196,7 +2218,7 @@ export class WorldMode implements IGameMode {
     // ---- 玩家发射（★ 默认攻击走原路径：不消耗弹药；弹药出池留待后续弹药武器接入） ----
     //    ★ 基础间隔 0.9s（2026-09-10 用户定调）× 攻速修正（装备/遗物 attackSpeed 点数）
     this.bulletCooldown -= dt;
-    if (this.phase === 'explore' && handsFree && !this.player.dead && !talking
+    if (this.phase === 'explore' && handsFree && !this.player.dead && !this.dialogue.isActive
       && !this.worldUIManager.isMapPanelOpen && !this.worldUIManager.isAllyRosterOpen // ★ 地图上拖拽/点击不触发开火
       && this.bulletCooldown <= 0 && (input.held.attack || attackPressed)) {
       this.bulletCooldown = PLAYER_ATTACK_INTERVAL * 100 / (100 + queryFinalStats(this.player).attackSpeed);
@@ -2392,13 +2414,14 @@ export class WorldMode implements IGameMode {
       return;
     }
     // ★ 地形光照视锥裁剪：只喂视野锥内 chunk 的昼夜 uniform（视锥外冻结，进视野即刷新）
-    const fw = this.cameraCtrl.getFrame().forward;
+    const fw = this.dialogue.isActive ? this.camera.getWorldDirection(new THREE.Vector3()) : this.cameraCtrl.getFrame().forward;
     this.chunks.markLightVisibility(this.camera.position.x, this.camera.position.z, fw.x, fw.z);
     // ★ 涟漪事件的视锥剔除（先视锥裁剪再 LOD）：视野外的涟漪不占 6 个 uniform 槽
     sharedWaterMaterial.setViewCamera(this.camera);
     // ★ 光照锚定玩家（update 后、渲染前，位置已是本帧最终值）
     if (this.player) renderManager.follow(this.player.position);
     this.entities.renderAll(this.camera);
+    if(this.dialogue.isActive)this.talkShot.pose(this.camera, this.player.anim?.source.resolveFrame('前0')??0);
     // ★ 蜂群代理批量渲染（实例矩阵同步；每帧一次，与实体渲染同帧）
     //   ★ 传相机 + 玩家焦点：视野半径内的代理同时实例化画头顶血条
     //   ★ 传 vis：代理与实体共用同一份可见性判据（2026-11-07 架构重构）
@@ -3855,6 +3878,16 @@ export class WorldMode implements IGameMode {
     }
   }
 
+  private talkBlocked = (x:number,y:number,z:number):boolean => {
+    if(this.raster.surfaceHeightAtFor(x,z,y)>y-.1)return true;
+    queryStaticObstaclesInto(x,z,.15,this.talkObstacles);
+    for(const o of this.talkObstacles) {
+      if(Math.abs(o.y-y)>o.hy+.12)continue;
+      if(pushOutOBB(x,z,.15,o.x,o.z,o.hw??o.r,o.hl??o.r,o.yaw??0))return true;
+    }
+    return false;
+  };
+
   /** ★ 开始与事件 NPC 对话（探索期；锁玩家操作，结束回调恢复） */
   private startNpcDialogue(npc: NpcEntity): void {
     if (!this.dialogue) return;
@@ -4005,6 +4038,7 @@ export class WorldMode implements IGameMode {
       label: this.eventSystem.label(f.event),
       cb: () => {
         if (this.dialogue.start(f.event.dialogue, { eventId: f.event.id })) {
+          interior.focusDialogue(this.dialogue,f.x,f.z);
           this.player.controlLocked = true;
           eventBus.emit('dialogue', { id: f.event.dialogue });
         }
@@ -4014,6 +4048,7 @@ export class WorldMode implements IGameMode {
     // ★ 已到舰访客：固定站位（按到舰顺序分配）；F 交谈 → 谈完离舰（onEnd 收尾）。
     //   有程序化身体的走 3D 身体（脸=各自纹理）；没有的退回贴片立绘。
     const bodies: {
+      id: string;
       x: number; z: number;
       asset?: FrameAssetSource | null;
       style?: VisitorBodyStyle;
@@ -4026,12 +4061,14 @@ export class WorldMode implements IGameMode {
       const style = v.def.body;
       const model = v.def.model;
       const hasBody = !!style || !!model;
+      const index = hasBody ? bodyIdx : undefined;
       stations.push({
         x: a.x, z: a.z, rx: 2.4, rz: 2.0,
         label: '交谈',
-        followBodyIndex: hasBody ? bodyIdx : undefined,
+        followBodyIndex: index,
         cb: () => {
           if (this.dialogue!.start(v.visitDialogue)) {
+            interior.focusDialogue(this.dialogue,a.x,a.z,index);
             this.pendingVisitor = v;
             this.player.controlLocked = true;
             eventBus.emit('dialogue', { id: v.visitDialogue });
@@ -4039,7 +4076,7 @@ export class WorldMode implements IGameMode {
         },
       });
       if (hasBody) {
-        bodies.push({ x: a.x, z: a.z, asset: v.anim?.source ?? null, style, model });
+        bodies.push({ id:v.def.id, x: a.x, z: a.z, asset: v.anim?.source ?? null, style, model });
         bodyIdx++;
       } else {
         quads.push({ x: a.x, z: a.z, assetUrl: v.def.assetUrl });

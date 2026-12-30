@@ -12,6 +12,8 @@
 import * as THREE from 'three';
 import { TouchBinding, isTouchDevice } from '../../platform/input/TouchBinding';
 import { FTXQuad } from '../../services/render/FTXQuad';
+import { DialogueCamera } from '../../services/camera/DialogueCamera';
+import type { DialogueSystem } from '../../systems/dialogue/DialogueSystem';
 import { DroneCompositeRender } from '../../services/render/DroneCompositeRender';
 import { FrameAnimatorBase } from '../../services/fx/FrameAnimatorBase';
 import type { CharacterFxAssetSource, FrameAssetSource } from '../../services/fx/AssetSource';
@@ -210,10 +212,19 @@ export class BaseScene {
   private stations: BaseStation[] = [];
   private activeStation: BaseStation | null = null;
   /** ★ 事件 NPC 立绘（固定位贴片；setEventNpcs 全量替换） */
-  private npcQuads: FTXQuad[] = [];
+  private npcQuads: {x:number; z:number; quad:FTXQuad}[] = [];
+  private readonly shot = new DialogueCamera();
+  private conversation?: { source:DialogueSystem; x:number; z:number; index?:number };
+
+  /** 记录发起交谈的实际站位。交互提示随后会清空，小游戏返回仍可接续对话。 */
+  focusDialogue(source:DialogueSystem, x:number, z:number, index?:number) {
+    this.conversation={source,x,z,index};
+  }
   /** ★ 访客程序化身体（舰内：圆润 Q 版小人 + 脸部纹理；setEventBodies 全量替换）。
    *  在家附近自动游荡（走 → 停 → 再走），停下时面向维维美 + 待机小动作。 */
   private eventBodies: {
+    id?: string;
+    height: number;
     body: VisitorBodyLike;
     x: number; z: number;
     homeX: number; homeZ: number;
@@ -382,6 +393,10 @@ export class BaseScene {
 
   /** ★ 事件站点（对话/事件模块注入；与加工站合并） */
   setEventStations(list: BaseStation[]): void {
+    if(!this.conversation?.source.isActive) {
+      this.shot.end();
+      this.conversation=undefined;
+    }
     this.eventStations = list;
     this.rebuildStations();
   }
@@ -389,7 +404,7 @@ export class BaseScene {
   /** ★ 事件 NPC 立绘（固定位；与站点同源注入。assetUrl 为空 = 不绘制贴片） */
   setEventNpcs(list: { x: number; z: number; assetUrl?: string }[]): void {
     const token = ++this.npcLoadToken;
-    for (const q of this.npcQuads) q.dispose();
+    for (const q of this.npcQuads) q.quad.dispose();
     this.npcQuads = [];
     for (const npc of list) {
       if (!npc.assetUrl) continue;
@@ -401,7 +416,7 @@ export class BaseScene {
           q.setAnchorBottom(true);
           q.setPosition(npc.x, 0, npc.z);
           q.render({ frameIndex: 0 });
-          this.npcQuads.push(q);
+          this.npcQuads.push({x:npc.x,z:npc.z,quad:q});
         })
         .catch((err) => console.warn('[事件] NPC 立绘加载失败:', npc.assetUrl, err));
     }
@@ -410,15 +425,23 @@ export class BaseScene {
   /** ★ 访客程序化身体 / GLB 模型（舰内；与事件 NPC 立绘并存）。
    *  资产已在上层加载好 → 同步创建；在家附近自动游荡（见 update）。 */
   setEventBodies(list: {
+    id?: string;
     x: number; z: number;
     asset?: FrameAssetSource | null;
     style?: VisitorBodyStyle;
     model?: VisitorModelStyle;
   }[]): void {
-    for (const b of this.eventBodies) b.body.dispose();
+    // 有一名访客离舰时，其他人的模型、动画相位和漫步目的地保持不变。
+    const previous = new Set(this.eventBodies);
     this.eventBodies = [];
     for (const e of list) {
       if (!e.model && !e.style) continue;
+      const existing=e.id && Array.from(previous).find(b=>b.id===e.id);
+      if(existing) {
+        previous.delete(existing);
+        this.eventBodies.push(existing);
+        continue;
+      }
       const body: VisitorBodyLike = e.model
         ? new VisitorModelRenderer(this.sceneRef, e.model, e.asset ?? null)
         : new VisitorBodyRenderer(this.sceneRef, e.asset ?? null, e.style);
@@ -426,6 +449,8 @@ export class BaseScene {
       body.setLocomotion(false, 0);
       body.update(0);
       this.eventBodies.push({
+        id:e.id,
+        height:e.model?.height ?? (e.style?.height??1.8)*(e.style?.scale??1.8),
         body,
         x: e.x, z: e.z,
         homeX: e.x, homeZ: e.z,
@@ -435,6 +460,7 @@ export class BaseScene {
         timer: 0.8 + Math.random() * 2.4, // 入场先站一会儿再开始走
       });
     }
+    for(const b of previous)b.body.dispose();
   }
 
   /** 事件站点在前，保留靠近访客时的对话入口。 */
@@ -569,13 +595,14 @@ export class BaseScene {
     this.vehicleRide?.update(dt, this.camera ?? undefined);
     // ★ 事件 NPC 立绘：面向相机
     if (this.camera) {
-      for (const q of this.npcQuads) q.setBillboard(this.camera);
+      for (const q of this.npcQuads) q.quad.setBillboard(this.camera);
     }
-    // ★ 访客身体：舰内自动走动（家附近 3~8m 游荡；停下面向维维美 + 待机小动作；
-    //   对话/面板打开（uiBlocking）时原地冻结，别在交谈中走开）
-    const bodiesFrozen = this.uiBlocking?.() ?? false;
+    // 读对白时只有正在交谈的访客停下。背包、制造等模态界面保留原有暂停语义。
+    const talk=this.conversation?.source.isActive ? this.conversation : undefined;
+    const modal=!talk && this.isUiBlocked();
     for (let i = 0; i < this.eventBodies.length; i++) {
       const b = this.eventBodies[i];
+      const bodiesFrozen=modal || i===talk?.index;
       if (!bodiesFrozen) {
         b.timer -= dt;
         if (b.walking) {
@@ -674,6 +701,20 @@ export class BaseScene {
     }
     const cam = this.camera;
     if (!cam) return;
+    if(talk) {
+      const actor=talk.index!=null ? this.eventBodies[talk.index] : undefined;
+      const quad=actor ? null : this.npcQuads.find(q=>q.x===talk.x && q.z===talk.z)?.quad;
+      this.shot.frame(cam,dt,
+        {position:{x:this.charPos.x,y:this.feetY,z:this.charPos.z},height:2.4,view:this.quad},
+        {position:{x:actor?.x??talk.x,y:0,z:actor?.z??talk.z},height:actor?.height??2.4,view:actor?.body??quad??null},
+        talk.source.speaker==='维维美', (x,y,z)=>
+          this.solids.some(s=>x>s.minX-.15 && x<s.maxX+.15 && z>s.minZ-.15 && z<s.maxZ+.15 &&
+            y>s.minY-.15 && y<s.maxY+.15) ||
+          this.eventBodies.some(b=>b!==actor && y<b.height && (x-b.x)**2+(z-b.z)**2<.7), true);
+      this.shot.pose(cam);
+      return;
+    }
+    this.shot.end();
     this.camDist += (this.camDistTarget - this.camDist) * Math.min(1, dt * 6);
     camFollowSnap(_tmpTarget, this.charPos, this.camDist);
     const k = 1 - Math.exp(-dt * 5);
@@ -683,6 +724,7 @@ export class BaseScene {
   }
 
   dispose(): void {
+    this.shot.end();
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('wheel', this.onWheel);
@@ -699,7 +741,7 @@ export class BaseScene {
     this.equip = null;
     this.vehicleRide?.dispose();
     this.vehicleRide = null;
-    for (const q of this.npcQuads) q.dispose();
+    for (const q of this.npcQuads) q.quad.dispose();
     this.npcQuads = [];
     for (const b of this.eventBodies) b.body.dispose();
     this.eventBodies = [];

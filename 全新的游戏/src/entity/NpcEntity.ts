@@ -32,6 +32,7 @@ export class NpcEntity extends EntityBase {
   readonly displayName: string;
   readonly dialogueTree: string;
   readonly eventId: string | null;
+  get dialogueView(): FTXQuad | null { return this.renderer as FTXQuad | null; }
   /** 交互半径（E 触发对话） */
   interactRadius = 3.2;
 

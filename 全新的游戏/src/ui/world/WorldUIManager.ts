@@ -1007,6 +1007,7 @@ export class WorldUIManager extends BaseInteractionUI {
   private ensurePickupStack(): HTMLDivElement {
     if (this.pickupStack) return this.pickupStack;
     const stack = document.createElement('div');
+    stack.className = 'combat-pickups';
     stack.style.cssText = [
       'position:fixed', 'top:8.97%', 'right:0.16%', 'width:20.3%',
       'z-index:70', 'display:flex', 'flex-direction:column', 'gap:8px',

@@ -37,6 +37,7 @@ export class MiniGameOverlay {
 
     // ---- 遮罩 ----
     this.root = document.createElement('div');
+    this.root.dataset.miniGame = this.game.id;
     this.root.style.cssText = [
       'position:fixed', 'inset:0', 'z-index:300',
       'display:flex', 'align-items:center', 'justify-content:center',

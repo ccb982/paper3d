@@ -430,7 +430,8 @@ export class FastWalkEngine {
     this.latOmega = Math.PI / this.T;
     this.stepInterval = envNum('SQC_FAST_INTERVAL_INIT', 0.82);
     this.prevConfirmT = 0;
-    const off = this.alignMode ? 0 : envNum('SQC_FAST_PREP_FOOT_OFFSET', 0.008);
+    const off = this.alignMode ? 0
+      : (this.turnMode && this.turnInput?.mode === 'arc' && !!st.whole ? -0.02 : envNum('SQC_FAST_PREP_FOOT_OFFSET', 0.008));
     this.prepZ0 = st.comZ;
     // Move the pelvis target over the initial stance foot so the measured DCM
     // genuinely enters that footprint before the swing starts.
