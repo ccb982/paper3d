@@ -99,7 +99,7 @@ try{
     }
     window.state=()=>({
       staleCards:staleCards(),
-      age:d.age,count:d.impacted,visible:e.view?.plume.mesh.geometry.instanceCount,
+      age:d.age,count:d.impacted,visible:e.view?.studioLeaseCount,
       low:e.view?.slots.some(b=>b.low.visible),high:e.view?.slots.some(b=>b.high.visible),
       lost:[...m.raster.plantDamage.lost],
       burning:[...m.raster.plantDamage.burning.keys()],

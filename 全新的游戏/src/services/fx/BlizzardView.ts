@@ -6,6 +6,7 @@ import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
 import type { SwarmSystem } from '../../systems/swarm/SwarmSystem';
 import type { blizzardAt, ColdState } from '../../systems/world/Blizzard';
 import {BlowingSnow,iceRim} from './BlowingSnow';
+import type {FxRuntime} from '../../fx';
 import {hash2} from '../map/TerrainNoise';
 import type {RasterMap} from '../map/RasterMap';
 import type {PlantEnvironment} from '../map/decor/PlantEnvironment';
@@ -109,7 +110,7 @@ function iceField(){
 
 export class BlizzardView {
   private readonly snow=snowField();
-  private readonly drifts=new BlowingSnow();
+  private readonly drifts:BlowingSnow;
   private readonly ice=iceField();
   private readonly dummy=new THREE.Object3D();
   private readonly fog?:THREE.Fog;
@@ -119,7 +120,8 @@ export class BlizzardView {
   private readonly bar=document.createElement('div');
   private readonly label=document.createElement('span');
   private readonly frost=document.createElement('div');
-  constructor(scene:THREE.Scene,private map:RasterMap,private plants:PlantEnvironment){
+  constructor(scene:THREE.Scene,private map:RasterMap,private plants:PlantEnvironment,fx:FxRuntime|null){
+    this.drifts=new BlowingSnow(fx);
     this.fog=scene.fog instanceof THREE.Fog?scene.fog:undefined;
     this.near=this.fog?.near??80;
     this.far=this.fog?.far??200;
@@ -133,7 +135,7 @@ export class BlizzardView {
     document.body.append(this.frost,this.meter);
     this.ice.visible=this.snow.visible=false;
     this.frost.hidden=this.meter.hidden=true;
-    scene.add(this.ice,this.snow,this.drifts.mesh);
+    scene.add(this.ice,this.snow);
   }
   private shard(x:number,y:number,z:number,r:number,h:number,yaw:number,lean:number){
     if(this.ice.count>=this.ice.instanceMatrix.count)return;
@@ -170,7 +172,7 @@ export class BlizzardView {
     this.meter.hidden=!c||(!c.exposure&&wind<.25);
     this.frost.hidden=!c||c.exposure<.18;
     if(!c)return;
-    const caption=c.frozen?'❄ 冰封  '+c.remaining.toFixed(1)+' 秒':c.sheltered?'❄ 避寒中':'❄ 寒气  '+Math.floor(c.exposure*100)+'%';
+    const caption=c.frozen?'❄ 冰封 '+c.remaining.toFixed(1)+' 秒 · '+c.freezeCount+' 层':c.sheltered?'❄ 回暖中 · '+c.freezeCount+' 层':'❄ 寒气 '+Math.floor(c.exposure*100)+'% · 减速 '+Math.round((1-c.speed)*100)+'% · '+c.freezeCount+' 层';
     if(this.label.textContent!==caption){
       this.label.textContent=caption;
       this.bar.style.transform='scaleX('+c.exposure+')';

@@ -6,3 +6,10 @@ body:has(> .relay-repair, .world-map-open) #performance-hud {visibility:hidden}
 }
 @media(max-width:1200px) {.relay-repair {left:65%;bottom:13%;width:min(315px,46vw)}}
 @media(max-width:670px) {.relay-repair {left:50%;bottom:10px;width:80vw;font-size:12px}}
+
+/* Two choices reuse the normal interaction prompt and its real touch button. */
+.board-prompt-pair{position:fixed;z-index:65;bottom:16%;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:5px;align-items:center;pointer-events:none;width:max-content;max-width:92vw}
+.board-prompt-pair[hidden]{display:none!important}
+.board-prompt-pair .ui-interact-prompt{position:static;transform:none;max-width:100%;white-space:normal}
+.touch-mode .board-prompt-pair{bottom:77px;max-width:calc(100vw - 250px)}
+@media(orientation:portrait){.touch-mode .board-prompt-pair{bottom:calc(var(--safe-b) + 190px);max-width:92vw}}

@@ -19,6 +19,7 @@ type Wall=Pick<SpellWallPool,'heatRevision'|'count'|'contains'>;
  * scatter pass, camera-dependent simulation or decoration rebuild on state changes. */
 export class PlantEnvironment{
   private readonly effects:PlantAftermath;
+  private observedReset:number;
   private cold=0;
   private storm=false;
   private fireRevision=0;
@@ -31,6 +32,7 @@ export class PlantEnvironment{
   private vis:Visibility|null=null;
   constructor(scene:Scene,private raster:RasterMap,private registry:Map<number,Plant[]>){
     this.effects=new PlantAftermath(scene);
+    this.observedReset=raster.plantDamage.resetRevision;
   }
   private sample(p:Plant,resolve:boolean,present=false){
     const {x,y,z}=p,damage=this.raster.plantDamage;
@@ -94,11 +96,26 @@ export class PlantEnvironment{
     if(!Number.isFinite(dt)||dt<0)return;
     this.fx=fx;this.vis=vis;this.fires=fires;this.walls=walls;
     const damage=this.raster.plantDamage;
+    const reset=this.observedReset!==damage.resetRevision;
+    if(reset){this.observedReset=damage.resetRevision;this.effects.dispose();this.dirty=true;}
     const active=damage.hasFlames;
-    damage.advance(dt);
+    damage.advance(dt,source=>{
+      // Query only the existing chunk registry near this one source; no
+      // global scan, no added SceneFirePool damage volumes or camera gating.
+      this.visit(source.root.x,source.root.z,source.radius,p=>{
+        if(damage.igniteFrom(source,p)){
+          this.sample(p,false);
+          this.dirty=true;
+        }
+      });
+    });
+    // Map/day resets also invalidate any still-loaded plant attributes. Sample
+    // after advancing the clock so new ignition timing matches a normal tick.
+    if(reset)for(const list of this.registry.values())for(const p of list)if(isCollectibleKey(p.key))this.sample(p,damage.hasDamage);
     this.effects.step(dt,vis);
     // Flames and spell strips do not move after landing. Rescan intact plants
-    // only when the logical heat footprint changes, even during a long fire.
+    // only when the logical heat footprint changes. Plant-to-plant spread is
+    // event-driven above and uses the original burn state.
     const changed=this.fireRevision!==fires.heatRevision||this.wallRevision!==walls.heatRevision;
     this.elapsed+=dt;
     if(this.dirty||(active&&!damage.hasFlames)||(this.elapsed>=.2&&(active||changed)))this.refresh(changed);

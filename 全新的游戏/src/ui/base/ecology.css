@@ -45,3 +45,5 @@
   .ecology[open] {width:min(350px,86vw);max-height:min(360px,72dvh)}
   .ecology svg {display:none}
 }
+
+.ecology .relay-guide-benefits {padding:2px 0 6px;border-bottom:1px solid #395568;}

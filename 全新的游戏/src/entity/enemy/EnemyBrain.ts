@@ -7,7 +7,7 @@
 
 import type { AIConfig } from '../../systems/ai/aiconfig';
 import { ENEMY_ENGAGE_FLOOR } from '../../systems/ai/aiconfig';
-import type { BehaviorContext } from '../../systems/ai/behaviors';
+import {targetAttackDistance,type BehaviorContext,type TargetCandidate} from '../../systems/ai/behaviors';
 import type { EnemyBase } from '../EnemyBase';
 import {
   MOVE_ATOMS, atomDirection, AtomExecutor, runDirective, fireProfile,
@@ -114,13 +114,12 @@ export class EnemyBrain {
 
   /** ★ 本地目标解析：候选列表（祖宗/舰船/玩家/友军）中第一个在保底射程内的 → `ctx.target` 兜底。
    *  ★ 不依赖状态机是否评估过 seePlayer（patrol minStay 期间 ctx.target 可能为空）。 */
-  private resolveLocalTarget(entity: EnemyBase, ctx: BehaviorContext): { x: number; z: number } | null {
+  private resolveLocalTarget(entity: EnemyBase, ctx: BehaviorContext): TargetCandidate | null {
     const cands = ctx.targetCandidates?.(entity);
     if (cands && cands.length > 0) {
       const r2 = this.fbRange * this.fbRange;
       for (const c of cands) {
-        const d2 = (c.x - entity.position.x) ** 2 + (c.z - entity.position.z) ** 2;
-        if (d2 <= r2) return c;
+        if (targetAttackDistance(entity,c)**2 <= r2) return c;
       }
     }
     return ctx.target;
@@ -136,7 +135,7 @@ export class EnemyBrain {
     if (entity.aiStateMachine?.currentState === 'attack') return; // 状态机在打 → 让位（防双开火）
     const t = this.resolveLocalTarget(entity, ctx);
     if (!t) return;
-    const d = Math.hypot(t.x - entity.position.x, t.z - entity.position.z);
+    const d = targetAttackDistance(entity,t);
     if (d > this.fbRange) return;
     // ★ 远距 = 掩护性零星散射（慢 + 大散布）；近距（<20m）= 疯狂精准（统一节拍表）
     const prof = fireProfile(d);
@@ -160,7 +159,7 @@ export class EnemyBrain {
     if (this.fbKind === 'melee') {
       ctx.attack({
         type: 'melee',
-        source: entity,
+        source: entity,targetActor:t.actor,
         x: entity.position.x,
         y: entity.position.y + 1.0,
         z: entity.position.z,
@@ -174,7 +173,7 @@ export class EnemyBrain {
     const ox = entity.position.x;
     const oy = entity.hitAnchorY() + this.fbMuzzle;
     const oz = entity.position.z;
-    const ty = (ctx.focusY ?? entity.hitAnchorY()) + this.fbAim;
+    const ty = (t.aimY ?? t.y ?? ctx.focusY ?? entity.hitAnchorY()) + this.fbAim;
     let dx = t.x - ox, dy = ty - oy, dz = t.z - oz;
     const len = Math.hypot(dx, dy, dz) || 1;
     dx /= len; dy /= len; dz /= len;
@@ -212,7 +211,7 @@ export class EnemyBrain {
       return;
     }
     const t = this.resolveLocalTarget(entity, ctx);
-    const dist = t ? Math.hypot(t.x - entity.position.x, t.z - entity.position.z) : 0;
+    const dist = t ? targetAttackDistance(entity,t) : 0;
     const range = this.fbRange > 0 ? this.fbRange : (entity.attackType === 'ranged' ? 12 : 2.2);
     // ★ 统一决策内核（与代理同一份：指令×命令×角色×情境 → 两层掷 → 原子/开火）
     runDirective(this.atoms, entity.swarmUid, now, dk, entity.orderKind,

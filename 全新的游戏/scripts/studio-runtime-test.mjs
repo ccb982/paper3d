@@ -38,10 +38,20 @@ assert.throws(()=>legacy.installStudioPackage({...data,manifest:{...data.manifes
 }}),/undeclared field-forms/);
 legacy.installStudioPackage(previous);
 assert.deepEqual(legacy.studioGroups.map(g=>g.id),previous.manifest.groupIds);
+for(const id of ['disaster-meteor-entry','disaster-meteor-impact','disaster-meteor-plume','disaster-meteor-poison','disaster-blizzard-drift']){
+  const h=legacy.spawn({kind:'studio',groupId:id,x:0,y:0,z:0,sustain:id!=='disaster-meteor-impact',elapsed:.3});
+  assert.ok(h.active,id+' legacy catalog fallback');h.setAngle?.(45);h.dispose();
+}
 assert.throws(()=>legacy.installStudioPackage({...data,manifest:{...data.manifest,
   runtimeAbi:previous.manifest.runtimeAbi,coreHash:previous.manifest.coreHash,requiredFeatures:previous.manifest.requiredFeatures,
 }}),/undeclared dawn-burst/);
 legacy.dispose();
+const fireCloud=data.project.units.find(u=>u.id==='fire-cloud-smoke');
+const oldSmoke=data.project.units.find(u=>u.id==='smoke');
+assert.deepEqual(fireCloud.look,{...oldSmoke.look,color:'#b0a69e',count:8,width:.63,shape:.68,opacity:.88,power:1.25,smokeDensity:2.4,smokeRise:2.6});
+assert.equal(data.project.groups.find(g=>g.id==='volume-fire-demo').tracks.find(t=>t.unit==='fire-cloud-smoke').unit,fireCloud.id);
+for(const g of data.project.groups.filter(g=>g.id.startsWith('disaster-')))for(const t of g.tracks.filter(t=>t.unit==='fire-cloud-smoke'))assert.ok(Object.keys(t.overrides).every(k=>k==='color'),g.id);
+const toxic=data.project.groups.find(g=>g.id==='disaster-meteor-poison');assert.ok(toxic.tracks.every(t=>t.unit===fireCloud.id&&/^#[0-9a-f]{6}$/i.test(t.overrides.color)));
 const scene=new THREE.Scene(),runtime=new FxRuntime({scene});
 const groups=runtime.studioGroups;
 assert.deepEqual(groups.map(g=>g.id),data.manifest.groupIds);

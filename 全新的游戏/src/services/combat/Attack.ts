@@ -8,6 +8,8 @@
 // AI 行为/玩家技能只发意图（ctx.attack / executeAttack），不碰实现细节。
 
 import type { EntityBase } from '../../entity/EntityBase';
+import type {ShipEntity} from '../../entity/ShipEntity';
+import {blastTouchesShip} from '../../entity/ship/hullShape';
 import type { EntityManager } from '../../entity/EntityManager';
 import { applyDamage } from './DamagePipeline';
 import { sameTeam } from './teams';
@@ -28,6 +30,8 @@ export type AttackOptions =
       onResolved?:(target:EntityBase)=>void;
       /** Optional single actor for a fictional game hit; other melee area effects are unchanged. */
       onlyActor?:EntityBase;
+      /** A targeted ship may overlap the swing while its center lies outside the 2D entity query. */
+      targetActor?:EntityBase;
       /** 挥击中心（世界 xyz） */
       x: number;
       y: number;
@@ -92,10 +96,14 @@ export function executeAttack(
     case 'melee': {
       // 范围瞬时判定（RasterMap 分块查询）→ 敌对目标 → 伤害管线
       const targets = em.querySphere(opts.x, opts.z, opts.range);
+      const ship=opts.targetActor;
+      if(ship?.entity.kind==='ship'&&!targets.includes(ship))targets.push(ship);
       for (const t of targets) {
         if(opts.onlyActor&&t!==opts.onlyActor)continue;
         if (t === opts.source || sameTeam(t.camp, opts.camp)) continue; // ★ 友军过滤（唯一真源）
-        if (Math.abs(t.position.y - opts.y) > 2) continue; // 高度过滤（不同层）
+        if(t.entity.kind==='ship'){
+          if(!blastTouchesShip({x:opts.x,y:opts.y,z:opts.z,radius:opts.range},t.position,(t as ShipEntity).headingValue))continue;
+        }else if (Math.abs(t.position.y - opts.y) > 2) continue; // 高度过滤（不同层）
         // ★ 墙挡近战（2026-09-19）：挥击中心 → 目标 的线段被城墙/墙截断 → 打不到
         if (meleeWallBlocked(opts.x, opts.y, opts.z, t.position.x, t.position.y + 1, t.position.z)) continue;
         // ★ 近战 = "AI 基础伤害 + 攻方攻击力"：显式开启叠加（事件由 applyDamage 统一发）

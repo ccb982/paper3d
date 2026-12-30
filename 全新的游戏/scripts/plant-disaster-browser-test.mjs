@@ -8,7 +8,7 @@ import puppeteer from 'puppeteer-core';
 const server=await createServer({
   cacheDir:'node_modules/.vite-plant-test',server:{host:'127.0.0.1',port:5791,open:false,hmr:false,watch:null},
   plugins:[{name:'plant-test',configureServer(s){
-    s.middlewares.use('/weather-check',(_,res)=>{res.setHeader('Content-Type','text/html');res.end('<body style="margin:0"></body>');});
+    s.middlewares.use('/weather-check',(_,res)=>{res.setHeader('Content-Type','text/html');res.end('<link rel="icon" href="data:,"><body style="margin:0"></body>');});
   }}],
 });
 let browser;
@@ -19,7 +19,7 @@ try{
   for(const mobile of [false,true]){
     const page=await browser.newPage(),errors=[];
     page.on('pageerror',e=>errors.push(e.message));
-    page.on('console',m=>{if(m.type()==='error')errors.push(m.text().slice(0,1300));});
+    page.on('console',m=>{if(m.type()==='error')errors.push((m.location().url+' '+m.text()).slice(0,1300));});
     await page.setViewport({width:800,height:450,hasTouch:mobile});
     await page.goto(server.resolvedUrls.local[0]+'weather-check?touch='+Number(mobile));
     const initial=await page.evaluate(async()=>{
@@ -61,7 +61,7 @@ try{
         return layer;
       };
       let layer=make();
-      const snow=new BlizzardView(scene,map,veg);
+      const snow=new BlizzardView(scene,map,veg,fx);
       const vis=buildVisibility(camera);
       const frame=dt=>{
         veg.update(dt,fires,{count:0,heatRevision:0},fx,vis);
@@ -80,7 +80,7 @@ try{
       window.shelter=()=>{
         const age=68,weather=blizzardAt(age);
         snow.update(age,weather,true,vis,player,ship,new Set(),{pool:{count:0}});
-        return !snow.snow.visible&&!snow.drifts.mesh.visible;
+        return !snow.snow.visible&&!snow.drifts.visible;
       };
       window.snow=age=>{
         const weather=blizzardAt(age);
@@ -119,17 +119,24 @@ try{
         chunks.teardownDecorOnly(chunkKeyOf(0,0),layer,false);
       };
       window.redraw=frame;
-      window.nextDay=()=>{
+      window.nextDay=(day=2)=>{
         if('plantDamage' in map.exportPersistState())throw Error('plant state leaked into world save');
-        map.beginDay(2);
+        map.beginDay(day);
         return window.rebuild();
       };
+      window.chain=()=>{
+        fires.ignite(plans[0].x,0,plans[0].z);
+        const first=frame(.25);fires.clear();
+        const second=frame(1.21);
+        const third=frame(1.21);
+        const lit=frame(.8);return {first,second,third,lit,logicalFires:fires.burningCount};
+      };
       window.shower=()=>{
-        const meteor=new MeteorView(scene,()=>0);
+        const meteor=new MeteorView(scene,()=>0,fx);
         const strikes=[{x:8,y:0,z:-12,dx:53,dz:12,rise:105,radius:9,at:9}];
         for(const age of [8.6,9.58,11.2,33]){
           meteor.update({age,strikes,smokeAge:Math.max(0,age-9)},vis);
-          renderer.render(scene,camera);
+          fx.update(.16,camera,vis,true);renderer.render(scene,camera);
         }
         meteor.dispose();veg.dispose();
         return !scene.getObjectByName('disaster:meteor')&&!scene.getObjectByName('vegetation:splinters');
@@ -159,6 +166,14 @@ try{
     assert.ok(ember[0][1]>rebuilt[0][1]&&ember[0][1]<255);
     assert.equal((await snap('char',()=>window.redraw(17)))[0][1],255);
     assert.deepEqual((await page.evaluate(()=>window.nextDay())).state,initial.state);
+    const chain=await page.evaluate(()=>window.chain());
+    console.log('Chain shared flame counts',chain.first.fireCount,chain.second.fireCount,chain.third.fireCount);
+    assert.ok(chain.first.state[0][1]>0);assert.equal(chain.first.state[1][1],0);
+    assert.ok(chain.second.state[1][1]>0&&chain.second.state[2][1]>0);assert.equal(chain.second.state[3][1],0);
+    assert.ok(chain.third.state.every(p=>p[1]>0));assert.equal(chain.logicalFires,0);
+    assert.ok(chain.third.fireCount>=3);assert.equal(chain.lit.fireCount,4);
+    await page.screenshot({path:'.dbg/vegetation-chain-'+(mobile?'touch':'desktop')+'.png'});
+    const reset=await page.evaluate(()=>window.nextDay(3));assert.deepEqual(reset.state,initial.state);assert.equal(reset.fireCount,0);
     assert.equal(await page.evaluate(()=>window.shower()),true);
     assert.deepEqual(errors,[]);
     console.log('PASS',mobile?'touch':'desktop','plant buffer growth, wind, shelter, frost, blast, burning through pending rebuilds, day reset and meteor shaders');

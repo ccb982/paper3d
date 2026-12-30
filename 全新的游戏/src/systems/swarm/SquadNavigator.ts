@@ -13,7 +13,7 @@ export interface NavStep {
   dx: number; dz: number;
   goal: ViaPt;
 }
-type MemberRoute = { path: ViaPt[]; at: number; gx: number; gz: number; idx: number; force: boolean };
+type MemberRoute = { path: ViaPt[]; at: number; gx: number; gz: number; gy?:number; idx: number; force: boolean };
 const COVER_STOP_R = 0.12; // 射击孔两侧立柱只有 0.5m 宽，最后一段对准立柱。
 const STOP_R = 0.6; // 与实体的 0.55m 停步线留出余量
 /** ★ 路线覆盖门（用户定 2026-09-27）：路线=命令执行队列的一部分——未执行 ≥80% 不得覆盖
@@ -129,13 +129,13 @@ export class SquadNavigator {
   memberRouteInfo(uid: number): number { return this.memberRoutes.get(uid)?.path.length ?? -1; }
 
   /** 路径校验和物理落脚共用同一张表，推挤也不能把单位挤进坑。 */
-  validStep(x: number, z: number, tx: number, tz: number, force = false): boolean {
-    return !!this.table?.ready && canSegment(this.table, x, z, tx, tz, force).ok;
+  validStep(x: number, z: number, tx: number, tz: number, force = false,y?:number,layer?:ViaPt['layer']): boolean {
+    return !!this.table?.ready && canSegment(this.table.layerForLeg?.(x,z,y,tx,tz,layer)??this.table, x, z, tx, tz, force).ok;
   }
 
   /** 单向落差只允许按路线主动下去。分离推挤不得越过回不来的边。 */
-  validLanding(x: number, z: number, tx: number, tz: number, next?: ViaPt, settling = false): boolean {
-    const t = this.table;
+  validLanding(x: number, z: number, tx: number, tz: number, next?: ViaPt, settling = false,y?:number): boolean {
+    const t = this.table?.layerForLeg?.(x,z,y,tx,tz,next?.layer)??this.table;
     if (!t?.ready) return false;
     const step = canSegment(t,x,z,tx,tz);
     if (!step.ok) return false;
@@ -149,22 +149,23 @@ export class SquadNavigator {
     return !!next && t.reachable(tx,tz,next.x,next.z);
   }
 
-  private advance(path: readonly ViaPt[], i: number, x: number, z: number, force: boolean): number {
+  private advance(path: readonly ViaPt[], i: number, x: number, z: number, force: boolean,y?:number): number {
     i = Math.max(0, Math.min(i, path.length - 1));
     while (i < path.length - 1) {
       const a = path[i], b = path[i + 1];
       if (Math.hypot(a.x - x, a.z - z) > (a.climb ? 0.9 : 1.8)) break;
+      if(a.layer!==b.layer&&a.layer&&b.layer&&(Math.hypot(a.x-x,a.z-z)>.6||Math.abs((a.y??y??0)-(y??0))>.7))break;
       // 内拐角必须先走到能看见下一段的位置。强爬不用于剪角。
-      if (!this.validStep(x, z, b.x, b.z) && !(force && this.validStep(x, z, b.x, b.z, true))) break;
+      if (!this.validStep(x, z, b.x, b.z,false,y,b.layer) && !(force && this.validStep(x, z, b.x, b.z, true,y,b.layer))) break;
       i++;
     }
     return i;
   }
 
-  routeCursor(st: SquadOrderState | null, x: number, z: number): ViaPt | null {
+  routeCursor(st: SquadOrderState | null, x: number, z: number,y?:number): ViaPt | null {
     const path = st?.corridor;
     if (!st || !path?.length || !this.table?.ready) return null;
-    const i = this.advance(path, st.followIdx ?? 0, x, z, !!st.forcedLeg);
+    const i = this.advance(path, st.followIdx ?? 0, x, z, !!st.forcedLeg,y);
     st.followIdx = st.tgtIdx = i;
     const q = path[i];
     const cred = q.climbPt ?? path[i + 1]?.climbPt;
@@ -196,7 +197,7 @@ export class SquadNavigator {
   }
 
   /** 空中直航。地面只消费校验后的当前路段，偏出走廊交回队长核重接。 */
-  movement(uid: number, air: boolean, x: number, z: number, squad: Squad, st: SquadOrderState, now: number): NavStep | null {
+  movement(uid: number, air: boolean, x: number, z: number, squad: Squad, st: SquadOrderState, now: number,y?:number): NavStep | null {
     if (now < st.notBefore || (st.until > 0 && now > st.until)) return null;
     const lead = squad.members.get(squad.leaderUid);
     if (!lead || !st.order.target) return null;
@@ -228,12 +229,12 @@ export class SquadNavigator {
       const formed = !seats?.length && st.execState === 'hold' && st.order.mission === 'garrison' &&
         Math.hypot(lead.x-anchor.x,lead.z-anchor.z) <= NAV.STUCK_R;
       const goal = formed ? anchor : lead;
-      return this.approachCover(st,x,z,this.memberStep(uid,x,z,goal.x,goal.z,now,st));
+      return this.approachCover(st,x,z,this.memberStep(uid,x,z,goal.x,goal.z,now,st,y,goal.y));
     }
     if (st.routeLeader !== uid) return null;
-    const q = this.routeCursor(st, x, z);
+    const q = this.routeCursor(st, x, z,y);
     if (!q) return null;
-    if (!this.validStep(x, z, q.x, q.z, st.forcedLeg)) {
+    if (!this.validStep(x, z, q.x, q.z, st.forcedLeg,y,q.layer)) {
       this.forceRepath(squad.id);
       return null;
     }
@@ -244,8 +245,9 @@ export class SquadNavigator {
   }
 
   /** 近距先验证短线。掉队后独立缓存接回队长的路线，不挪用队长游标或旧爬坡凭证。 */
-  memberStep(uid: number, x: number, z: number, lx: number, lz: number, now: number, st?: SquadOrderState | null): NavStep | null {
-    const d = Math.hypot(lx - x, lz - z);
+  memberStep(uid: number, x: number, z: number, lx: number, lz: number, now: number, st?: SquadOrderState | null,y?:number,ly?:number): NavStep | null {
+    const d = Math.hypot(lx - x, lz - z,(ly??y??0)-(y??ly??0));
+    const layered=!!(this.table?.upperAt?.(x,z,y)||this.table?.upperAt?.(lx,lz,ly));
     if (!this.table?.ready || d <= MEMBER_ARRIVE_R) {
       this.dropMemberRoute(uid);
       return null;
@@ -276,7 +278,7 @@ export class SquadNavigator {
         return this.toward(x, z, w.escape, STOP_R);
       }
     }
-    if (d <= 10) {
+    if (d <= 10&&!layered) {
       const seg = canSegment(this.table, x, z, lx, lz);
       if (seg.ok && !seg.climb) {
         this.memberRoutes.delete(uid);
@@ -284,18 +286,18 @@ export class SquadNavigator {
       }
     }
     let memo = this.memberRoutes.get(uid);
-    if (!memo || now - memo.at >= MEMBER_ROUTE_S || Math.hypot(lx - memo.gx, lz - memo.gz) > MEMBER_ROUTE_MOVE) {
+    if (!memo || now - memo.at >= MEMBER_ROUTE_S || Math.hypot(lx - memo.gx, lz - memo.gz,(ly??0)-(memo.gy??ly??0)) > MEMBER_ROUTE_MOVE) {
       if (this.take(now, true)) {
-        const route = this.solve(x, z, lx, lz, st?.squadId, d <= NAV.LONG_PATH_DIST, true);
-        memo = { ...route, at: now, gx: lx, gz: lz, idx: 0 };
+        const route = this.solve(x, z, lx, lz, st?.squadId, d <= NAV.LONG_PATH_DIST, true,y,ly);
+        memo = { ...route, at: now, gx: lx, gz: lz,gy:ly, idx: 0 };
         this.memberRoutes.set(uid, memo);
       }
     }
     if (!memo?.path.length) return null;
     const path = memo.path;
-    const i = memo.idx = this.advance(path, memo.idx, x, z, memo.force);
+    const i = memo.idx = this.advance(path, memo.idx, x, z, memo.force,y);
     const q = path[i];
-    if (!this.validStep(x, z, q.x, q.z, memo.force)) {
+    if (!this.validStep(x, z, q.x, q.z, memo.force,y,q.layer)) {
       this.memberRoutes.delete(uid);
       return null;
     }
@@ -326,7 +328,30 @@ export class SquadNavigator {
   private readonly _from = { x: 0, z: 0 };
 
   /** 短路一次产出所有合法段。仅显式任务、近岗和掉队允许尝试强爬，禁区仍不可进。 */
-  private solve(x: number, z: number, gx: number, gz: number, id: number | undefined, canForce: boolean, member = false) {
+  /** Same A* and slope credentials on each layer, joined only at the actual staircase landing. */
+  private layeredPath(x:number,z:number,y:number|undefined,gx:number,gz:number,gy:number|undefined):ViaPt[]|null{
+    const t=this.table;if(!t?.upperAt)return null;
+    const a=t.upperAt(x,z,y),b=t.upperAt(gx,gz,gy);
+    if(gy!==undefined&&gy>=14.4&&!b&&!t.reachableLayer(x,z,y,gx,gz,gy))return [];
+    if(!a&&!b)return null;
+    const path:ViaPt[]=[];
+    const append=(table:PassTable,sx:number,sz:number,tx:number,tz:number,layer:'floor'|'roof')=>{
+      const finder=table===t?this.feas:new FeasibilityPath();
+      if(table!==t)finder.setTable(table);
+      const pts:ViaPt[]=[];
+      if(finder.find(sx,sz,tx,tz,pts)!=='ok')return false;
+      for(const p of pts)path.push({...p,y:table.heightAt(p.x,p.z),layer});
+      return true;
+    };
+    if(a&&a===b)return append(a.table,x,z,gx,gz,'roof')?path:[];
+    if(a&&!append(a.table,x,z,a.portal.x,a.portal.z,'roof'))return [];
+    if(!append(t,a?.portal.x??x,a?.portal.z??z,b?.portal.x??gx,b?.portal.z??gz,'floor'))return [];
+    if(b&&!append(b.table,b.portal.x,b.portal.z,gx,gz,'roof'))return [];
+    return path;
+  }
+  private solve(x: number, z: number, gx: number, gz: number, id: number | undefined, canForce: boolean, member = false,y?:number,gy?:number) {
+    const layered=this.layeredPath(x,z,y,gx,gz,gy);
+    if(layered!==null)return {path:layered,force:false};
     const path: ViaPt[] = [];
     const d = Math.hypot(gx - x, gz - z);
     const t = this.table;
@@ -385,15 +410,15 @@ export class SquadNavigator {
       st.followIdx = st.tgtIdx = undefined;
       return;
     }
-    const { x, z } = lead;
-    const d = Math.hypot(tgt.x - x, tgt.z - z);
-    const moved = Math.hypot(tgt.x - st.pathGoalX, tgt.z - st.pathGoalZ);
+    const { x, z,y } = lead;
+    const d = Math.hypot(tgt.x - x, tgt.z - z,(tgt.y??y??0)-(y??tgt.y??0));
+    const moved = Math.hypot(tgt.x - st.pathGoalX, tgt.z - st.pathGoalZ,(tgt.y??0)-(st.pathGoalY??tgt.y??0));
     const path = st.corridor;
     const changed = st.routeLeader !== squad.leaderUid;
     const forced = this.repath.has(squad.id) || changed;
     const tail = path?.[path.length - 1];
     const stop = st.coverSlots?.length ? COVER_STOP_R : STOP_R;
-    const ended = tail && Math.hypot(tail.x - x, tail.z - z) <= (st.escape ? STOP_R : stop);
+    const ended = tail && Math.hypot(tail.x - x, tail.z - z,(tail.y??y??0)-(y??tail.y??0)) <= (st.escape ? STOP_R : stop);
     const working = st.order.mission === 'build' && d <= ENGINEER_WORK_R;
     // 已在件位停步范围内时，即使被挤到格边另一侧也不需要跨边，施工计时仍归工兵管理器。
     if (d <= stop && (working || this.validStep(x, z, tgt.x, tgt.z))) {
@@ -436,14 +461,14 @@ export class SquadNavigator {
     }
     const canForce = st.order.mission === 'force' ||
       (st.execState === 'hold' && d <= 6 && !coverBlocksLine(x, z, tgt.x, tgt.z));
-    const route = detour ? { path: [detour], force: false } : this.solve(x, z, tgt.x, tgt.z, squad.id, canForce);
+    const route = detour ? { path: [detour], force: false } : this.solve(x, z, tgt.x, tgt.z, squad.id, canForce,false,y,tgt.y);
     st.escape = !!detour;
     st.forcedLeg = route.force;
     st.corridor = route.path.length ? route.path : undefined;
     st.routeLeader = squad.leaderUid;
     st.climbCred = undefined;
     st.followIdx = st.tgtIdx = st.corridor ? 0 : undefined;
-    st.pathGoalX = tgt.x; st.pathGoalZ = tgt.z;
+    st.pathGoalX = tgt.x; st.pathGoalZ = tgt.z;st.pathGoalY=tgt.y;
     st.pathFromX = this._from.x = x; st.pathFromZ = this._from.z = z;
     st.costStamp = this.stampFn?.() ?? 0;
     st.pathAt = st.stallAt = now; st.stallD = d;
@@ -483,7 +508,7 @@ export class SquadNavigator {
       }
       for (const u of members) {
         const pos = u.position;
-        const step = this.forOrder(state).movement(u.swarmUid, u.isAir, pos.x, pos.z, squad, state, now);
+        const step = this.forOrder(state).movement(u.swarmUid, u.isAir, pos.x, pos.z, squad, state, now,pos.y);
         let rank = 0;
         for (const uid of squad.members.keys()) if (uid < u.swarmUid) rank++;
         u.formSlot = rank;
@@ -491,13 +516,13 @@ export class SquadNavigator {
         // 驻守/等待也提交零向量，消掉上一拍的运动意图，开火交给原有自主逻辑。
         const x = q?.x ?? pos.x, z = q?.z ?? pos.z;
         if (u.moveTarget) {
-          u.moveTarget.x = x; u.moveTarget.y = 0; u.moveTarget.z = z; u.moveTarget.climb = q?.climb;
-        } else u.moveTarget = { x, y: 0, z, climb: q?.climb };
+          u.moveTarget.x = x; u.moveTarget.y = q?.y??pos.y; u.moveTarget.z = z; u.moveTarget.climb = q?.climb;
+        } else u.moveTarget = { x, y: q?.y??pos.y, z, climb: q?.climb };
         u.controlSource = 'swarm';
         u.applySteer({
           dirX: step?.dx ?? 0, dirZ: step?.dz ?? 0, speed: u.moveSpeed > 0 ? u.moveSpeed : 2.5,
           stopRadius: state.coverSlots?.length ? COVER_STOP_R : state.order.mission === 'breach' ? 0.3 : undefined,
-          source: 'formation', targetX: x, targetY: 0, targetZ: z,
+          source: 'formation', targetX: x, targetY: q?.y??pos.y, targetZ: z,
           climb: q?.climb, climbPt: q?.climbPt,
         });
       }

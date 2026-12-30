@@ -6,7 +6,7 @@
 
 // 六区兄弟 = 六种基础合成材料（开荒种子用）
 import { SIX_BROTHER_MATERIAL_IDS } from '../config/sixBrothers';
-import { initialProduction, type Production } from './Production';
+import { newRunProduction, type Production } from './Production';
 import { relicEffectRegistry, eachOwnedRelic, type RelicEffectConfig, type RelicStatAccumulator } from './RelicEffects';
 
 // ============================================================
@@ -451,7 +451,7 @@ export function createNewSession(seedOverride?: number): GameSession {
       position: { x: 50.6, z: 101.6 },
       techTree: [], techTreeVersion: SHIP_TECH_VERSION, turrets: [],
     },
-    production: initialProduction(1),
+    production: newRunProduction(),
     gacha: { pityCounter: 0, totalPulls: 0, bossPity: 0, tenPulls: 0 },
     dayProgress: { hasDepartedToday: false },
     // ★ 开局自带遗物：魔王的黑冠 + 祖宗发射器（维什戴尔的信物）；其余靠卡池抽取

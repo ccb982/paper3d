@@ -27,7 +27,7 @@ export interface SquadOrder {
   /** 复合命令（引擎）/ 原子能力（队长自令） */
   kind: CompositeKind | SquadMode;
   source: OrderSource;
-  target: { x: number; z: number };
+  target: { x: number; z: number; y?:number };
   /** 保护锚（仅 protect 用；铁律 G5：锚只属于保护令） */
   anchor?: { x: number; z: number };
   /** ★ 威胁点 P（仅 protect/garrison 用；引擎单源提供，队长据此算阻挡/掩体站位） */

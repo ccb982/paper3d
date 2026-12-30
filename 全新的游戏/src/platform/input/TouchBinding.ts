@@ -244,9 +244,9 @@ export class TouchBinding extends InputBinding {
     b.setAttribute('aria-label',prompt?name+' '+prompt.action+' '+prompt.name:name);
   }
   /** Context HUD and generic touch key fill the same edge-triggered input. */
-  requestInteract():void{
+  requestInteract(manual=false):void{
     if(this.suspended)return;
-    this.state.pressed.interact=true;this.state.pressed.useItem=true;
+    this.state.pressed.interact=true;this.state.pressed.useItem=true;this.state.pressed.manualInteract=manual;
   }
   setPointerLock(_locked:boolean):void{} // A touch drag replaces pointer lock.
   setLockSuspended(suspended:boolean):void{if(this.suspended===suspended)return;this.suspended=suspended;this.root.hidden=suspended;if(suspended)this.clear();}

@@ -63,8 +63,8 @@ try{
       cam.lookAt(p.x,p.y+1,p.z);cam.updateMatrixWorld();
     };
     const p=m.player.position,s=m.ship.position;
-    m.spawnTurret('dryer',p.x-2,p.z-3);
-    m.spawnSentinelAt(p.x-3,p.z+4);
+    m.spawnTurret('dryer',p.x-2,p.z-3,m.raster.placementHeightAt(p.x-2,p.z-3,p.y));
+    m.spawnSentinelAt(p.x-3,p.z+4,m.raster.placementHeightAt(p.x-3,p.z+4,p.y));
     m.spawnDroneNearPlayer();
     window.canFire=()=>{
       let called=false;

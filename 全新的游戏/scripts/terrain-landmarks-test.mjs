@@ -97,14 +97,14 @@ for(let seed=417;seed<1230;seed+=101)for(let rx=-7;rx<=7;rx++)for(let rz=-7;rz<=
  for(let dz=0;dz<2;dz++)for(let dx=0;dx<2;dx++){
    const c=locateChest(raster,seed,rx*2+dx,rz*2+dz);
    if(!c)continue;
-   assert.ok(k in boxes,'chest in ordinary terrain '+k);
+   if(!(k in boxes)){const house=region.sample(Math.floor(c.x/4),Math.floor(c.z/4));assert.ok(house.chest&&house.roofMaterial==='brick','chest outside house '+k);}
    assert.equal(chestSiteHeight(raster,c.x,c.z),c.y);
    assert.equal(c.id,'world_chest:'+c.rx+','+c.rz);
    assert.deepEqual(locateChest(raster,seed,c.rx,c.rz),c);
    if(k==='cave'){assert.ok(c.y<=-4);assert.ok(raster.surfaceHeightAtFor(c.x,c.z,Infinity)-c.y>10);}
    if(k==='abyss')assert.ok(c.y<-34);
    if(k==='gorge')assert.ok(c.y<=-6);
-   found.push(c);boxes[k]++;total++;if(c.kind==='kaltsit')secure++;
+   found.push(c);if(k in boxes)boxes[k]++;total++;if(c.kind==='kaltsit')secure++;
  }
  if(k in boxes)assert.ok(found.length>0,k+' lacks chest area '+[seed,rx,rz]);
  if(k==='cave'&&realMeshes<3){

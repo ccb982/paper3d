@@ -79,6 +79,9 @@ import {
 } from './decor/MapEntityDecorBase';
 // ★ 采集物植被（side-effect 注册：草丛/花丛/浆果丛/小树）
 import { isCollectibleKey } from './decor/CollectibleProps';
+import { assembleInterior } from './decor/InteriorDecor';
+import { disposeInteriorShared } from './decor/InteriorAtlas';
+import type { FurnitureBody } from './decor/InteriorBatch';
 import { PlantEnvironment } from './decor/PlantEnvironment';
 import { caveUndersideY, buildCaveCaps, disposeCaveCapShared } from './decor/CaveCap';
 import { disposeTileLabelCache } from './debug/TileLabels';
@@ -228,6 +231,7 @@ export interface DecorPlan {
   decals: PlannedDecal[];
   props: PlannedProp[];
   slabProps?:PlannedProp[];
+  furniture?:FurnitureBody[];
   /** 装饰物阴影体积（世界坐标，按 PropShadows 的 SHADOW_STRIDE 打包，随快照进 Worker） */
   propVolumes: Float32Array;
 }
@@ -1742,6 +1746,7 @@ export class ChunkManager {
     clearWallMaterialRegistry();   // ★ 侧壁材质注册表清空（材质已由 disposeVisual 释放）
     disposePropRenderers(); // ★ 装饰共享几何/材质统一释放（chunk 重建不释放）
     resetPlantGust(); // ★ 子弹扫掠扭曲状态全清（脏条目/引用防残留）
+    disposeInteriorShared();
     disposeCementPlinthShared(); // ★ 台座共享几何/材质统一释放（模块级单例）
     disposeTileLabelCache(); // ★ 测试地图标牌纹理/材质统一释放（共享缓存唯一 dispose 点）
     // ★ 烘焙贴图缓存**不随 dispose 清**（2026-11-14 用户定调「跨天复用精细渲染 chunk」）：
@@ -2872,6 +2877,7 @@ export class ChunkManager {
     const base = {
       seed: this.raster.worldSeed, cx, cz,
       groupKey: chunkData.groupKey, blockTypes: chunkData.blockTypes,
+      reserved: chunkData.building?.reserved,
     };
     const decals = planChunkDecals(base);
     const props = planChunkProps({
@@ -3883,17 +3889,6 @@ const key2 = chunkKeyOf(cx, cz);
       ...p,
       y: this.raster.surfaceHeightAt(cx * CHUNK_SIZE + p.x, cz * CHUNK_SIZE + p.z) - (p.sink ?? 0),
     }));
-    // ★ 已采采集物 / 已采空晶体不重挂（序号过滤；resnap 保留原数组顺序 → 下标仍对得上）
-    const needFilter = this.raster.hasHarvestedAt(cx, cz) || this.raster.hasCrystalCollectedAt(cx, cz);
-    const visibleProps = needFilter
-      ? props.filter((_, i) => !this.isPropGone(cx, cz, i))
-      : props;
-    // ★ 子弹扫掠：把"渲染实例 → 计划序号"对齐信息随层给渲染器（propRegistry 索引驱动）
-    const planIdx: number[] = [];
-    for (let i = 0; i < props.length; i++) {
-      if (this.isPropGone(cx, cz, i)) continue;
-      planIdx.push(i);
-    }
     // ★ 2026-11-14 修「打一下整个 chunk 的装饰/植被都闪」：
     //   本函数原来只 `group.add(新道具层)`、从不摘旧的（teardownPropsOnly 无调用点），
     //   于是每挖一次就在同一 group 里叠一层 → 整块装饰/植被重叠闪烁。
@@ -3901,20 +3896,16 @@ const key2 = chunkKeyOf(cx, cz);
     const oldWrap = this.propLayers.get(key) ?? null;
     if (oldWrap) oldWrap.parent?.remove(oldWrap);
     unregisterPlantGustChunk(cx, cz);   // 必须在 buildPropLayer 之前（build 内会重新注册）
-    if (visibleProps.length > 0) {
-      const propLayer = buildPropLayer(visibleProps, {
-        cx, cz, originX: cx * CHUNK_SIZE, originZ: cz * CHUNK_SIZE,
-        planIdx, removedOf: this.crystalRemovedOf(cx, cz),
-      });
-      if (propLayer) {
-        this.inflateDecorCull(propLayer); // ★ 预防性放大剔除范围（同首建口径）
-        const wrap = new THREE.Group();
-        wrap.position.set(-CHUNK_SIZE / 2, 0, -CHUNK_SIZE / 2);
-        (wrap.userData as { decorKind?: string }).decorKind = 'decor';
-        wrap.add(propLayer);
-        group.add(wrap);
-        this.propLayers.set(key, wrap);
-      }
+    cached.props = props;
+    const propLayer = this.buildDressedProps(cx, cz, cached);
+    if (propLayer) {
+      this.inflateDecorCull(propLayer);
+      const wrap = new THREE.Group();
+      wrap.position.set(-CHUNK_SIZE / 2, 0, -CHUNK_SIZE / 2);
+      wrap.userData.decorKind = 'decor';
+      wrap.add(propLayer);
+      group.add(wrap);
+      this.propLayers.set(key, wrap);
     }
     // ★ 旧层释放：若这次没建新层（全采完 / buildPropLayer 返回 null），
     //   `propLayers` 必须一起清掉 —— 否则它会指向已 dispose 的对象，
@@ -3923,8 +3914,7 @@ const key2 = chunkKeyOf(cx, cz);
       this.disposeVisual(oldWrap);
       if (this.propLayers.get(key) === oldWrap) this.propLayers.delete(key);
     }
-    this.createDecorColliders(cx, cz, { ...cached, props });
-    cached.props = props;
+    this.createDecorColliders(cx, cz, cached);
     cached.slabProps=undefined;
   }
 
@@ -3956,6 +3946,11 @@ const key2 = chunkKeyOf(cx, cz);
     // 邻块联动已降级（整块无 platform）：脏区带精确登记过 → 只重贴一次道具
     if (dd.cells.size === 0) return dd.props ? 'props' : 'none';
     if (this.dirtyTouchesPlatform(cx, cz, dd.cells)) return 'full'; // 围裙/台座可能受影响
+    const building = this.raster.getChunkData(cx, cz)?.building;
+    if (building?.tiles.length) for (const i of dd.cells) {
+      const tile = Math.floor(i / (CHUNK_SIZE * BLOCK_SIZE)) * BLOCKS_PER_SIDE + Math.floor((i % CHUNK_SIZE) / BLOCK_SIZE);
+      if (building.reserved[tile]) return 'props';
+    }
     // 道具足迹 ±6m 与脏区相交 → 仅重贴道具（余量覆盖层过渡 W=0.5m/层 × 深挖）
     for (const p of plan.props) {
       const x0 = Math.max(0, Math.floor(p.x) - 6);
@@ -4263,7 +4258,7 @@ const key2 = chunkKeyOf(cx, cz);
       const lbz = bz - cz * BLOCKS_PER_SIDE;
       const cap = cd.caveCap[lbz * BLOCKS_PER_SIDE + lbx];
       const ceiling=cd.caveCeil?.[lbz*BLOCKS_PER_SIDE+lbx];
-      if (Number.isFinite(cap) && y >= caveUndersideY(cap,x,z,this.raster.worldSeed,ceiling)-.6 && y <= cap + .6) capHit = true;
+      if (Number.isFinite(cap) && y >= caveUndersideY(cap,x,z,this.raster.worldSeed,ceiling,cd.roofMaterial?.[lbz*BLOCKS_PER_SIDE+lbx])- .6 && y <= cap + .6) capHit = true;
     }
     let water: ImpactReport['water'] = capHit ? 'none' : role === 'liquid' ? 'hit' : 'none';
     if (water === 'none') {
@@ -4934,32 +4929,36 @@ const key2 = chunkKeyOf(cx, cz);
    * 调用方挂进 chunk group 后必须调用 createDecorColliders 与
    * createStructuralGround（都在 replaceChunk 之后）。
    */
+  /** 首建和局部重贴共用一条路径。家具不占用资源序号，空的野外道具层也能装配房间。 */
+  private buildDressedProps(cx: number, cz: number, decor: DecorPlan): THREE.Object3D | null {
+    const planIdx: number[] = [];
+    const visible: PlannedProp[] = [];
+    for (let i = 0; i < decor.props.length; i++) {
+      if (this.isPropGone(cx, cz, i)) continue;
+      planIdx.push(i);
+      visible.push(decor.props[i]);
+    }
+    const layer = visible.length ? buildPropLayer(visible, {
+      cx, cz, originX: cx * CHUNK_SIZE, originZ: cz * CHUNK_SIZE,
+      planIdx, removedOf: this.crystalRemovedOf(cx, cz),
+    }) : null;
+    const cd = this.raster.getChunkData(cx, cz);
+    if (!cd?.building?.tiles.length) return layer;
+    const batch = assembleInterior(cd);
+    decor.furniture = batch.bodies;
+    const interior = batch.finish();
+    if (layer && interior) layer.add(interior);
+    return layer ?? interior;
+  }
+
   private buildDecorLayer(
     cx: number, cz: number, decor: DecorPlan,
   ): { layer: THREE.Object3D; apronPhysics: ApronPhysics | null; plinthPhysics: CementPlinthPhysics | null } | null {
     const parts: THREE.Object3D[] = [];
     let apronPhysics: ApronPhysics | null = null;
     let plinthPhysics: CementPlinthPhysics | null = null;
-    let propLayer: THREE.Object3D | null = null;
-    // ★ 已采采集物 / 已采空晶体不渲染（序号过滤；无记录时零开销零分配）
-    const needFilter = this.raster.hasHarvestedAt(cx, cz) || this.raster.hasCrystalCollectedAt(cx, cz);
-    const visibleProps = needFilter
-      ? decor.props.filter((_, i) => !this.isPropGone(cx, cz, i))
-      : decor.props;
-    // ★ 子弹扫掠：把"渲染实例 → 计划序号"对齐信息随层给渲染器（propRegistry 索引驱动）
-    const planIdx: number[] = [];
-    for (let i = 0; i < decor.props.length; i++) {
-      if (this.isPropGone(cx, cz, i)) continue;
-      planIdx.push(i);
-    }
-    if (visibleProps.length > 0) {
-      propLayer = buildPropLayer(visibleProps, {
-        cx, cz, originX: cx * CHUNK_SIZE, originZ: cz * CHUNK_SIZE,
-        planIdx, removedOf: this.crystalRemovedOf(cx, cz),
-      });
-      if (propLayer) parts.push(propLayer);
-      else console.warn(`[ChunkManager][装饰] chunk(${cx},${cz}) 有 ${visibleProps.length} 个装饰物但 buildPropLayer 返回 null（渲染器未注册？）`);
-    }
+    const propLayer = this.buildDressedProps(cx, cz, decor);
+    if (propLayer) parts.push(propLayer);
     // ★ 水泥台座（cement_platform 专属结构件，35% 高台块）：4×4 整格正置、
     //   顶面进 surfaceHeightAt 叠加层（站得上去）；采样用 base 防自反馈。
     const cd = this.raster.getChunkData(cx, cz);
@@ -5038,6 +5037,11 @@ const key2 = chunkKeyOf(cx, cz);
       });
       this.vegetation.attach(instances[instances.length-1]);
     }
+    if (decor.furniture) for (const b of decor.furniture) {
+      const id = this.host.createPropBody?.(cx * CHUNK_SIZE + b.x, b.y, cz * CHUNK_SIZE + b.z,
+        b.width / 2, b.height, { hz: b.depth / 2, yaw: 0 });
+      if (id != null) ids.push(id);
+    }
     if (ids.length > 0) this.propBodies.set(key, ids);
     if (instances.length > 0) this.propRegistry.set(key, instances);
     else this.propRegistry.delete(key);
@@ -5077,7 +5081,7 @@ const key2 = chunkKeyOf(cx, cz);
     if(body!==undefined){this.host.destroyGround(body);this.caveBodies.delete(key);}
     if(!cd?.caveCap)return;
     const mat=this.terrainVisuals.get(key)?.top.material;
-    const roof=buildCaveCaps(cx,cz,this.raster.worldSeed,cd.caveCap,Array.isArray(mat)?mat[0]:mat,cd.caveCeil);
+    const roof=buildCaveCaps(cx,cz,this.raster.worldSeed,cd.caveCap,Array.isArray(mat)?mat[0]:mat,cd.caveCeil,cd.roofMaterial);
     if(!roof)return;
     // 岩顶顶点为 chunk 角坐标，直接挂在 chunk 根下时保持原来的 -30m 对齐。
     roof.mesh.position.set(-CHUNK_SIZE/2,0,-CHUNK_SIZE/2);

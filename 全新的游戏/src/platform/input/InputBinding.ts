@@ -79,6 +79,8 @@ export abstract class InputBinding {
     return v;
   }
 
+  consumeManualInteract():boolean{const v=!!this.state.pressed.manualInteract;this.state.pressed.manualInteract=false;return v;}
+
   /** ★ 消费世界地图键（Q；用户定 2026-09-30：M→Q） */
   consumeMap(): boolean {
     const v = this.state.pressed.map;

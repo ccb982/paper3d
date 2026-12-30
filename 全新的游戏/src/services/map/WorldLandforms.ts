@@ -3,18 +3,19 @@ import { field325Corner, seedHas325 } from './TerrainPresets';
 import { pickLandform, riverColumn } from './LandformDistribution';
 import { summitCell, summitPattern, SUMMIT_FOOT } from './SummitTrail';
 import { caveCell } from './LandformCave';
+import { scatteredHousePlan,houseCell } from './ScatteredHouses';
 import { EXTRA_LANDFORM_NAMES, extraLandformCell, isExtraLandform } from './ExtraLandforms';
 
 /** 一格为一个 4m 地块。区块只负责切片，噪声、山脊和通路都用世界格坐标。 */
 export const REGION_CHUNKS = 4;
 export const LANDFORM_NAMES = {
-  gorge: '裂谷长廊', massif: '雪线群峰', mesa: '双隘台地', ruins: '断垣旧城', river: '蜿蜒河谷',
+  gorge: '裂谷长廊', massif: '雪线群峰', mesa: '双隘台地', ruins: '石堡村落', river: '蜿蜒河谷',
   ...EXTRA_LANDFORM_NAMES, cave: '深岩洞窟',
 } as const;
 export type Landform = keyof typeof LANDFORM_NAMES;
 export type Surface = 'lowland' | 'gravel' | 'sand' | 'shale' | 'strata' | 'rock' | 'ice' |
-  'trail' | 'frost' | 'moss' | 'wall' | 'paving' | 'timber' | 'turf' | 'water' | 'mudbank' | 'caveFloor' | 'caveRock';
-export interface Cell { height: number; surface: Surface; cap?:number; ceiling?:number; chest?:number; exterior?:boolean }
+  'trail' | 'frost' | 'moss' | 'wall' | 'paving' | 'timber' | 'turf' | 'water' | 'mudbank' | 'caveFloor' | 'caveRock' | 'castleBrick';
+export interface Cell { height: number; surface: Surface; cap?:number; ceiling?:number; roofMaterial?:'brick'; stair?:number; chest?:number; exterior?:boolean }
 
 const clamp = (t: number) => Math.max(0, Math.min(1, t));
 function smooth(t: number): number {
@@ -96,10 +97,6 @@ function reservedRoute(kind: Landform, u: number, v: number,
     // 12m 主门、4m 后门；从区域外沿纵坡一直连到台内。
     if (b >= 6 && Math.abs(u - gate) <= (v > 0 ? 1 : 0))
       return stone(Math.max(0, 7.5 - Math.max(0, b - 8) * .5), 'paving');
-  } else if (kind === 'ruins') {
-    // 北门大路和西侧入城路贯通到中央广场；门外也不会长出阻路随机丘。
-    if ((v >= 0 && Math.abs(u) <= 1) || (u <= 0 && Math.abs(v) <= 1))
-      return stone(0, 'paving');
   }
   return undefined;
 }
@@ -144,45 +141,62 @@ function mesa(u: number, v: number, salt: number, warp: number, detail: number):
   return stone(deck, r > 10 ? 'moss' : 'turf');
 }
 
-function city(u: number, v: number, salt: number, detail: number, compact: boolean): Cell {
-  const a = Math.abs(u), b = Math.abs(v);
-  const w = compact ? 12 : 15 + salt % 4, l = compact ? 12 : 14 + ((salt >>> 4) % 4);
-  const ruin = hash2(u, v, salt);
-  const gate = (a <= 1 && v > 0) || (b <= 1 && u < 0);
-  // 主门的双塔仍完整，两侧以不同残高连接外墙。正中三格通行。
-  if (v >= l - 1 && v <= l + 1 && a >= 2 && a <= 4)
-    return stone(10 + (u < 0 ? 5 : 1) + (a === 3 || v === l ? 0 : 2), 'wall');
-  // 城垣保留残高变化，开放两座城门。最低一层也高于可直接迈上的台阶。
-  if (Math.abs(a - w) <= 1 && Math.abs(b - l) <= 1) {
-    const intact = hash2(Math.sign(u), Math.sign(v), salt) > .28;
-    return stone((intact ? 17 : 6) + (a === w || b === l ? 0 : 3) + ruin, intact ? 'wall' : 'moss');
+export function castleCell(u:number,v:number,salt:number,detail:number,compact:boolean):Cell {
+  const a=Math.abs(u),b=Math.abs(v);
+  const w=compact?12:15+salt%4,l=compact?12:14+((salt>>>4)%4);
+  const wallTop=10,gateBottom=5.5,brick='castleBrick' as const;
+  const north=v>0&&a<=1,west=u<0&&b<=1,road=north||west;
+  const roof=(floor:number,cap:number,ceiling:number,surface:Surface='paving',chest=false):Cell=>
+    ({height:floor,surface,cap,ceiling,roofMaterial:'brick',...(chest?{chest:1}:{})});
+  // 8m thick outer ring, exactly two 12m portals. The wall walk stays continuous
+  // above each gate: solid masonry cap, traversable ground underneath.
+  const ring=(a>=w-1&&a<=w&&b<=l)||(b>=l-1&&b<=l&&a<=w);
+  if(ring&&road)return roof(0,wallTop,gateBottom);
+  // Four corner towers and the paired gatehouses use the same stone finish.
+  if(Math.abs(a-w)<=1&&Math.abs(b-l)<=1)return stone(15,brick);
+  if((v>=l-2&&v<=l+1&&a>=2&&a<=3)||(u<=-w+2&&u>=-w-1&&b>=2&&b<=3))
+    return stone(13,brick);
+  if(ring){
+    const outer=a===w||b===l,along=a>=w-1?v:u;
+    return stone(wallTop+(outer&&Math.abs(along)%2===0?1.5:0),brick);
   }
-  if ((a === w && b < l || b === l && a < w) && !gate) {
-    const breach = u > 0 && Math.abs(v - 4) <= 2;
-    const base = v < 0 && a <= 6 ? 3 : 0;
-    return stone(base + (breach || ruin <= .13 ? 2 : 4 + 2 * detail + (a + b) % 2), 'moss');
+  // Exterior road is marked outside so automatic ramps cannot invent another gate.
+  if(a>w||b>l)return road?{height:0,surface:'paving',exterior:true}:
+    {height:0,surface:a<=w+2&&b<=l+2?'gravel':'lowland',exterior:true};
+  if(road)return stone(0,'paving');
+  // Four village buildings on the courtyard sides. Each has one inward-facing
+  // door, open interior on ground level, and a physically solid demountable roof.
+  const houseX=w-5,houseZ=Math.min(l-5,8);
+  // The keep dominates the southern skyline without occupying the landing
+  // courtyard. Four attached towers, one vaulted entrance, a real great hall
+  // and crenellated upper terrace all use the existing masonry/roof data.
+  const keepV=v+houseZ;
+  if(a<=3&&Math.abs(keepV)<=2){
+    // U-shaped internal stair; start at the ground floor next to the entrance,
+    // rise through the hall, then emerge through the upper landing/roof opening.
+    const stairs=[[-2,1],[-2,0],[-2,-1],[-1,-1],[0,-1],[1,-1],[2,-1],[2,0],[2,1]];
+    const step=stairs.findIndex(([x,z])=>x===u&&z===keepV);
+    if(step>=0){
+      const h=Math.min(15,step*2);
+      return {...(h<=8?roof(h,15,11.5,brick):stone(h,brick)),stair:step+1};
+    }
+    if(a===3&&Math.abs(keepV)===2)return stone(20,brick);
+    const entrance=keepV===2&&a<=1;
+    if((a===3||Math.abs(keepV)===2)&&!entrance){
+      const battlement=(Math.abs(keepV)===2?a:Math.abs(keepV))%2===0;
+      return stone(15+(battlement?1.5:0),brick);
+    }
+    return roof(0,15,11.5,'paving');
   }
-  if (a > w || b > l) {
-    if (a <= 1 && v > l) return stone(0, 'paving');
-    return {height:0,surface:a<=w+2 && b<=l+2 ? 'gravel' : 'lowland',exterior:true};
+  const du=a-houseX,dv=b-houseZ;
+  if(Math.abs(du)<=2&&Math.abs(dv)<=2){
+    const door=du===-2&&dv===0;
+    if((Math.abs(du)===2||Math.abs(dv)===2)&&!door)return stone(6,brick);
+    return roof(0,6,3.5,'timber',Math.abs(du)<=1&&Math.abs(dv)<=1);
   }
-  // 高殿正阶与侧廊，朝中央广场的一对断柱列。
-  if (a <= 6 && v < -3) {
-    const h = Math.min(3, (-3 - v) * .5);
-    if ((a === 6 || v === -l + 2) && a > 1 && ruin > .16) return stone(h + 9 + 4 * detail, 'wall');
-    return stone(h, a <= 2 ? 'paving' : 'timber');
-  }
-  if (a === 3 && v >= 1 && v < l - 1 && v % 3 === 1 && ruin > .1)
-    return stone(ruin < .36 ? 1 : 6 + 3 * detail, 'wall');
-  // 东西厢房独立抽取毁坏程度。门朝中轴，直行路线和侧路都可进院。
-  const x = a - (w - 5), y = (v + 24) % 8 - 4;
-  if (Math.abs(x) <= 3 && Math.abs(y) <= 3 && b < l - 2 && a > 6) {
-    const decay = hash2(Math.sign(u), Math.floor((v + 24) / 8), salt);
-    if ((Math.abs(x) === 3 || Math.abs(y) === 3) && !(x === -3 && y === 0) && ruin > decay * .7)
-      return stone(1 + (1 - decay) * 5 + ruin, decay > .55 ? 'moss' : 'wall');
-    return stone(0, decay < .5 ? 'timber' : 'turf');
-  }
-  return stone(0, a < 3 || b < 2 || detail < .15 ? 'paving' : 'turf');
+  // Inner court is open, level and unobstructed. Streets connect all four
+  // houses to the court; decoration never claims the two main approaches.
+  return stone(0,a<=4||b<=2||Math.abs(b-houseZ)<=1||detail<-.55?'paving':'turf');
 }
 
 /** 不依赖加载顺序、渲染器或角色。无地标区返回 null，交回原预设管线。 */
@@ -235,7 +249,7 @@ export function landformForChunk(seed: number, cx: number, cz: number, side: num
     if (isExtraLandform(kind)) return extraLandformCell(kind, u, v, salt, edge, warp, erosion, detail);
     const c = kind === 'gorge' ? canyon(u,v,salt,warp,erosion,detail,gorge!,hasRiver,floor,edge)
       : kind === 'mesa' ? mesa(u,v,salt,warp,detail)
-      : kind === 'river' ? floodplain(stream!,warp,erosion,detail,floor) : city(u,v,salt,detail,!!special325);
+      : kind === 'river' ? floodplain(stream!,warp,erosion,detail,floor) : castleCell(u,v,salt,detail,!!special325);
     // 边缘回落，区界可绕行。低地叠加缓丘和风化露岩，避开人工路与主谷。
     if (c.surface === 'lowland') {
       const relief = smooth((Math.hypot(u,v) - 16) / 7) * Math.max(0, 1.5 + 3 * warp + 1.4 * erosion + .5 * detail);
@@ -249,6 +263,11 @@ export function landformForChunk(seed: number, cx: number, cz: number, side: num
       c.surface = kind === 'gorge' ? 'sand' : 'lowland';
     return c;
   }
+  const homes=scatteredHousePlan(seed,rx,rz,span,kind,sampleTerrain,(x,z)=>{
+    if(!special325)return false;
+    const x0=special325.cx*side,z0=special325.cz*side;
+    return x>=x0-3&&x<x0+side+3&&z>=z0-3&&z<z0+side+3;
+  });
   function sample(x:number,z:number):Cell{
     // 325只占外围角块，地貌骨架和河道仍按整区域连续生成；边沿自然过渡到平地。
     if(special325 && kind!=='massif'){
@@ -261,10 +280,10 @@ export function landformForChunk(seed: number, cx: number, cz: number, side: num
         if(c.surface!=='water'&&c.cap===undefined)return stone(c.height*smooth((d-1)/3),c.surface);
       }
     }
+    for(const home of homes){const c=houseCell(home,x,z);if(c)return c;}
     const c=sampleTerrain(x,z);
     const a=Math.abs(x-centerX),b=Math.abs(z-centerZ);
     // 宝箱候选是生成期地标语义，不由运行时随机把平地当遗迹。
-    if(kind==='ruins'&&a<=12&&b<=12&&['paving','turf','timber'].includes(c.surface))c.chest=1;
     if(kind==='gorge'&&c.height<=-6&&a<=18&&b<=20&&['gravel','sand'].includes(c.surface))c.chest=1;
     if(kind==='abyss'&&c.height<=-35&&a<=12&&b<=12)c.chest=1;
     return c;

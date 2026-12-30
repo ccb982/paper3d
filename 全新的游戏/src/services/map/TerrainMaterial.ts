@@ -160,7 +160,8 @@ export interface TileRenderConfig {
  * on mobile / constrained GPUs. Same material functions, geometry and colors. */
 let useMaterialTableTexture = false;
 export function configureTerrainMaterialStorage(maxFragmentUniforms:number, mobile:boolean):void {
-  useMaterialTableTexture = mobile || maxFragmentUniforms < 768;
+  // The shared ground-scorch table adds 80 fragment uniform vectors.
+  useMaterialTableTexture = mobile || maxFragmentUniforms < 896;
 }
 const TABLE_COLUMNS=9;
 export function packTerrainMaterialTable(cfg?:TileRenderConfig):Float32Array {
@@ -758,7 +759,7 @@ const FRAGMENT_MAIN = /* glsl */ `
             vec3 snow = mix(vec3(.40,.57,.78),vec3(.90,.96,1.),drift)*ambientSnow;
             lit = mix(lit,snow,cover*.89);
           }
-          if(uSiteCount>0||uBolide.w>.001)lit=illuminateImpact(lit,vWp,Nw);
+          if(uSiteCount>0||uScorchCount>0||uBolide.w>.001)lit=illuminateImpact(lit,vWp,Nw);
           gl_FragColor = vec4(lit, 1.0);
           #include <tonemapping_fragment>   // ★ 与全局 ACES 管线对齐（缺了会偏色）
           #include <colorspace_fragment>
@@ -776,15 +777,17 @@ const CAVE_ROOF_FRAG = /* glsl */ `
   uniform vec3 uSunColor;
   varying vec3 vWp;
   varying vec3 vColor;
+  varying float vRoofMaterial;
   #include <common>
   #include <fog_pars_fragment>
   void main() {
+    int roofId=int(floor(vRoofMaterial+.5));
     vec3 Nw=normalize(cross(dFdx(vWp),dFdy(vWp)));
     // 竖直截面按法线主轴选取 zy 或 xy，避免斜面法线变化导致整块纹理跳动。
     vec2 p=abs(Nw.y)>.65?vWp.xz:vec2(abs(Nw.x)>abs(Nw.z)?vWp.z:vWp.x,vWp.y);
     vec2 field=shadeField(p);
-    SurfaceSample detail=terrainSurface(p,23,length(cameraPosition-vWp));
-    vec3 base=surfaceColor(oklchShade(p,23,field), detail);
+    SurfaceSample detail=terrainSurface(p,roofId,length(cameraPosition-vWp));
+    vec3 base=surfaceColor(oklchShade(p,roofId,field), detail);
     vec3 N=surfaceNormal(Nw,detail.slope,abs(Nw.y)>.65);
     float ao=mix(1.0,smoothstep(-.30,.30,field.x),${TERRAIN_QUIET.pseudoAo});
     float top=smoothstep(.25,.85,Nw.y), bottom=smoothstep(.25,.85,-Nw.y);
@@ -888,7 +891,7 @@ export class TerrainMaterial extends THREE.ShaderMaterial {
    * it owns only its shader material. The chunk remains the owner of all baked textures. */
   makeCaveRoofMaterial(): THREE.ShaderMaterial {
     const m=new THREE.ShaderMaterial({
-      defines:{...this.defines},uniforms:this.uniforms,vertexShader:this.vertexShader,
+      defines:{...this.defines},uniforms:this.uniforms,vertexShader:'attribute float aRoofMaterial; varying float vRoofMaterial;\n'+this.vertexShader.replace('void main() {','void main() { vRoofMaterial=aRoofMaterial;'),
       fragmentShader:MATERIAL_GLSL+CAVE_ROOF_FRAG,fog:true,
     });
     m.name='cave-rock-surface';
@@ -1044,7 +1047,7 @@ const WALL_FRAG = /* glsl */ `
       float rim = .42+.10*sin(vWpos.x*1.7+vWpos.z*2.9+vWpos.y*.24);
       lit = mix(lit,vec3(.33,.53,.75)*(.17+.83*uSunDay),rim*uWinter.y);
     }
-    if(!isWaterWall&&(uSiteCount>0||uBolide.w>.001))lit=illuminateImpact(lit,vWpos,Nw);
+    if(!isWaterWall&&(uSiteCount>0||uScorchCount>0||uBolide.w>.001))lit=illuminateImpact(lit,vWpos,Nw);
     gl_FragColor = vec4(lit, 1.0);
     #include <tonemapping_fragment>   // ★ 与全局 ACES 管线对齐（顶面同款）
     #include <colorspace_fragment>

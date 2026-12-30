@@ -18,6 +18,7 @@ import { TERRAIN_RAW_POSITIONS } from '../../../platform/RuntimeBudget';
 import { BLOCKS_PER_SIDE, CHUNK_SIZE } from '../ChunkGenerator';
 import { vnoise } from '../TerrainNoise';
 import { TerrainMaterial } from '../TerrainMaterial';
+import {TILE_CAVE_PLATFORM,TILE_CASTLE_BRICK} from '../Tiles';
 import { toU8, toU16, POS_XZ_OFF, POS_XZ_SPAN, POS_Y_OFF, POS_Y_SPAN } from '../FaceBuild';
 
 /** 岩板基础厚度（米；洞内净高 = cap - floor - 本值 ± 起伏） */
@@ -43,7 +44,8 @@ export function disposeCaveCapShared(): void {
 }
 
 /** 洞顶底面高度（1m 网格插值：同一世界坐标恒同值 → 跨块连续） */
-export function caveUndersideY(capY: number, wx: number, wz: number, seed: number, ceiling?:number): number {
+export function caveUndersideY(capY: number, wx: number, wz: number, seed: number, ceiling?:number,materialId=TILE_CAVE_PLATFORM.id): number {
+  if(materialId===TILE_CASTLE_BRICK.id)return ceiling!==undefined&&Number.isFinite(ceiling)?Math.min(capY-CAP_MIN_THICK,ceiling):capY-CAVE_CAP_THICK;
   const n = (vnoise(wx * 0.32, wz * 0.32, seed + 777) - 0.5) * 2 * CAP_UND_AMP;
   return ceiling!==undefined&&Number.isFinite(ceiling) ? Math.min(capY-CAP_MIN_THICK,ceiling-n) : capY - Math.max(CAP_MIN_THICK, CAVE_CAP_THICK + n);
 }
@@ -60,6 +62,7 @@ export function buildCaveCaps(
   caveCap: Float32Array | undefined,
   terrainMaterial?: THREE.Material | null,
   caveCeil?:Float32Array,
+  roofMaterial?:Uint8Array,
 ): { mesh: THREE.Object3D; physics: CaveCapPhysics } | null {
   if (!caveCap) return null;
   const HALF = CHUNK_SIZE / 2;
@@ -69,12 +72,13 @@ export function buildCaveCaps(
   const pos: number[] = [];
   const col: number[] = [];
   const uv: number[] = [];
+  const roofIds:number[]=[];let materialId=TILE_CAVE_PLATFORM.id;
   let any = false;
 
   const pushV = (x: number, y: number, z: number, c: [number, number, number], u: number, v: number): void => {
     pos.push(x - HALF, y, z - HALF); // 物理/网格基准：块心相对（网格稍后 +HALF 回到角坐标）
     col.push(c[0], c[1], c[2]);
-    uv.push(u, v);
+    uv.push(u, v);roofIds.push(materialId);
   };
   const quad = (
     a: [number, number, number], b: [number, number, number], c: [number, number, number], d: [number, number, number],
@@ -96,15 +100,16 @@ export function buildCaveCaps(
       const bx = lx >> 2, bz = lz >> 2;
       const capY = caveCap[bz * BLOCKS_PER_SIDE + bx];
       const ceil=caveCeil?.[bz*BLOCKS_PER_SIDE+bx];
+      materialId=roofMaterial?.[bz*BLOCKS_PER_SIDE+bx]||TILE_CAVE_PLATFORM.id;
       if (!Number.isFinite(capY)) continue;
       any = true;
       const u0=lx/CHUNK_SIZE,v0=lz/CHUNK_SIZE;
       const u1=(lx+1)/CHUNK_SIZE,v1=(lz+1)/CHUNK_SIZE;
       const yT = capY;
-      const u00 = caveUndersideY(capY, cx * CHUNK_SIZE + lx, cz * CHUNK_SIZE + lz, seed,ceil);
-      const u10 = caveUndersideY(capY, cx * CHUNK_SIZE + lx + 1, cz * CHUNK_SIZE + lz, seed,ceil);
-      const u11 = caveUndersideY(capY, cx * CHUNK_SIZE + lx + 1, cz * CHUNK_SIZE + lz + 1, seed,ceil);
-      const u01 = caveUndersideY(capY, cx * CHUNK_SIZE + lx, cz * CHUNK_SIZE + lz + 1, seed,ceil);
+      const u00 = caveUndersideY(capY, cx * CHUNK_SIZE + lx, cz * CHUNK_SIZE + lz, seed,ceil,materialId);
+      const u10 = caveUndersideY(capY, cx * CHUNK_SIZE + lx + 1, cz * CHUNK_SIZE + lz, seed,ceil,materialId);
+      const u11 = caveUndersideY(capY, cx * CHUNK_SIZE + lx + 1, cz * CHUNK_SIZE + lz + 1, seed,ceil,materialId);
+      const u01 = caveUndersideY(capY, cx * CHUNK_SIZE + lx, cz * CHUNK_SIZE + lz + 1, seed,ceil,materialId);
       const T00: [number, number, number] = [lx, yT, lz];
       const T10: [number, number, number] = [lx + 1, yT, lz];
       const T11: [number, number, number] = [lx + 1, yT, lz + 1];
@@ -122,8 +127,8 @@ export function buildCaveCaps(
           if(Number.isFinite(nt)){
             if(!caveCeil)return;
             // 相邻厚岩层净高不同，补真正的断面而不是留下天花板裂缝。
-            const na=caveUndersideY(nt,cx*CHUNK_SIZE+aB[0],cz*CHUNK_SIZE+aB[2],seed,nc);
-            const nb=caveUndersideY(nt,cx*CHUNK_SIZE+bB[0],cz*CHUNK_SIZE+bB[2],seed,nc);
+            const na=caveUndersideY(nt,cx*CHUNK_SIZE+aB[0],cz*CHUNK_SIZE+aB[2],seed,nc,roofMaterial?.[ni]||TILE_CAVE_PLATFORM.id);
+            const nb=caveUndersideY(nt,cx*CHUNK_SIZE+bB[0],cz*CHUNK_SIZE+bB[2],seed,nc,roofMaterial?.[ni]||TILE_CAVE_PLATFORM.id);
             if(na>aB[1]+.001||nb>bB[1]+.001){
               aT=[aB[0],Math.max(na,aB[1]),aB[2]];bT=[bB[0],Math.max(nb,bB[1]),bB[2]];
             }else return;
@@ -188,6 +193,7 @@ export function buildCaveCaps(
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col8, 4, true));
   geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uv), 2));
+  geo.setAttribute('aRoofMaterial',new THREE.BufferAttribute(new Uint8Array(roofIds),1));
   geo.setIndex(new THREE.BufferAttribute(indices, 1));
   // ★ 视锥裁剪使用 CPU 局部米制包围体；GPU 的地形 decPos 才会将 normalized
   // U16 position 解码回米制。computeBoundingSphere() 直接读 position 会得到

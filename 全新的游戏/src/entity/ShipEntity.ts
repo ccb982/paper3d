@@ -188,7 +188,7 @@ export class ShipEntity extends EntityBase {
       const id = -(this.entity.id * 16 + k + 1); // 负 id：与实体/地面/装饰 id 不冲突
       addStaticObstacleRect(
         id, p.x + f.x * s.cz, p.y + s.cy, p.z + f.z * s.cz,
-        s.hw, s.hz, s.hy, this.heading,
+        s.hw, s.hz, s.hy, this.heading, true, false, false, false,
       );
       this.hullBlockIds.push(id);
     }

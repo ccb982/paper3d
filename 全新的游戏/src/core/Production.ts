@@ -37,6 +37,10 @@ export function nextRelayQuotaBonus(p:Production,day:number):number {
 export function dailyRelayQuota(p: Production): number {
   return cfg.dailyBase + p.relays.reduce((sum,id)=>sum+relayQuotaBonus(p,id),0);
 }
+/** Startup stock is issued once by the new-run constructor; save migration is not a new run. */
+export function newRunProduction():Production {
+  return {quota:cfg.initialQuota,issued:cfg.initialQuota,settledDay:1,relays:[]};
+}
 export function initialProduction(day: number, old?: Partial<Production> & {weapon?: unknown; utility?: unknown}): Production {
   const valid = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) >= 0;
   const relays = Array.isArray(old?.relays)
@@ -50,7 +54,7 @@ export function initialProduction(day: number, old?: Partial<Production> & {weap
     if(r&&valid(r.day)&&r.day>=1&&r.day<=day&&valid(r.quota)&&r.quota>=cfg.perRelay&&r.quota<=cfg.maxPerRelay)
       relayRewards[key]={day:r.day,quota:r.quota};
   }
-  // 新局与早期仅有功能配额的旧档从当天开始。新余额优先，重复读档不重复合并。
+  // 早期仅有功能配额的旧档从当天开始。新余额优先，重复读档不重复合并。
   const hasBalance = valid(old?.quota) || valid(old?.weapon);
   const quota = valid(old?.quota) ? old.quota : Math.min(Number.MAX_SAFE_INTEGER,
     (valid(old?.weapon) ? old.weapon : cfg.dailyBase) + (valid(old?.utility) ? old.utility : 0));

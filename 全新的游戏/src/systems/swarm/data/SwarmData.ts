@@ -566,16 +566,16 @@ export class SwarmData {
   /** 旧部署维护（engineeringTick）已删除（用户定 2026-09-25）：战斗队由新引擎发令、工兵由 EngineerManager。 */
 
   /** ★ 坡面方位（表标注；上坡函数用）：weld+climb 位 → 轴向法线 + 边中点 */
-  canStep(x: number, z: number, dx: number, dz: number): boolean {
-    return this.passTable.canStep(x, z, dx, dz);
+  canStep(x: number, z: number, dx: number, dz: number,y?:number): boolean {
+    return this.passTable.layerForLeg(x,z,y,x+dx*4,z+dz*4).canStep(x, z, dx, dz);
   }
 
-  canTraverse(x: number, z: number, tx: number, tz: number): boolean {
-    return canSegment(this.passTable, x, z, tx, tz).ok;
+  canTraverse(x: number, z: number, tx: number, tz: number,y?:number): boolean {
+    return canSegment(this.passTable.layerForLeg(x,z,y,tx,tz), x, z, tx, tz).ok;
   }
 
-  climbRunAt(x: number, z: number, dx = 0, dz = 0): { x: number; z: number; ux: number; uz: number; width: number; rise: number; lx: number; lz: number } | null {
-    return this.passTable.climbRunAt(x, z, dx, dz);
+  climbRunAt(x: number, z: number, dx = 0, dz = 0,y?:number): { x: number; z: number; ux: number; uz: number; width: number; rise: number; lx: number; lz: number } | null {
+    return this.passTable.layerForLeg(x,z,y,x+dx*4,z+dz*4).climbRunAt(x, z, dx, dz);
   }
 
 

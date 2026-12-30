@@ -604,6 +604,14 @@ export const TILE_CAVE_PLATFORM = new TileDef(
   [],
 );
 
+/** 城堡砌石：与高台同一物理语义，供城墙、房屋及二层顶板共享。 */
+export const TILE_CASTLE_BRICK = new TileDef(
+  24, "castle_brick", "城堡砌石", "platform",
+  {baseHsl:{h:.095,s:.065,l:.51},jitter:{h:.003,s:.012,l:.019},
+   depression:false,borderLine:false,material:{fnId:"brick",params:{brickJitter:.032,groutWidth:.045}}},
+  TILE_PLATFORM.physics, [],
+);
+
 // ============================================================
 // 注册表
 // ============================================================
@@ -630,6 +638,7 @@ for (const t of [
   TILE_CEMENT_PLATFORM,
   TILE_CAVE_FLOOR,
   TILE_CAVE_PLATFORM,
+  TILE_CASTLE_BRICK,
 ]) {
   if (REGISTRY.has(t.id)) throw new Error(`[Tiles] 地块 id 冲突: ${t.id}`);
   REGISTRY.set(t.id, t);

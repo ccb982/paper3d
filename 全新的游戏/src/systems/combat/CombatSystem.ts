@@ -55,7 +55,7 @@ export interface CombatSystemDeps {
   allBulletPools: BulletManager[];
   chunks: ChunkManager;
   /** 友军弹落地生成站桩友军（WorldMode.spawnSentinelAt） */
-  spawnSentinelAt(x: number, z: number): void;
+  spawnSentinelAt(x: number, z: number, surfaceY:number): void;
   /** 静态命中掉落结算（WorldMode.spawnItemDrops） */
   spawnItemDrops(impact: ImpactReport): void;
   /** 命中点附近水面波动（WaterFx.agitateNear）★ fromPlayer=false ⇒ 敌人涟漪有上限 */
@@ -133,7 +133,7 @@ export class CombatSystem {
     if (self.allyOnHit) {
       self.deactivate();
       self.recycle?.();
-      this.deps.spawnSentinelAt(point.x, point.z);
+      this.deps.spawnSentinelAt(point.x, point.z, point.y);
       return;
     }
     if (other) {

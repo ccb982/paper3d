@@ -20,6 +20,7 @@ import type { PropShadowVolume } from './PropShadows';
 export type { PropShadowVolume } from './PropShadows';
 import {plantShock} from '../../render/MeteorLighting';
 import {PLANT_STRESS_FRAGMENT,PLANT_STRESS_VERTEX} from '../../render/PlantWeather';
+import {poisonAtmosphere,poisonFogRange,poisonFogColor} from '../../render/PoisonAtmosphere';
 import { frostSurface, winter, winterRange, winterSky, squall } from '../../render/BlizzardWeather';
 import { crystalSolid, fractureColumn, crystalSurfaceGeometry, crystalTexture, disposeCrystalTexture, type CrystalColumn, type CrystalSolid } from './CrystalFracture';
 import { hash2 } from '../TerrainNoise';
@@ -290,6 +291,7 @@ export interface PlannedProp {
 }
 
 export interface PropPlanContext {
+  reserved?: Uint8Array;
   seed: number;
   cx: number;
   cz: number;
@@ -367,6 +369,8 @@ export function planChunkProps(ctx: PropPlanContext): PlannedProp[] {
       const jx = wx + (hash2(gxc, gyc, ctx.seed + 9603) - 0.5) * PROP_CELL * 0.6;
       const jz = wz + (hash2(gxc, gyc, ctx.seed + 9604) - 0.5) * PROP_CELL * 0.6;
 
+      // 抖动后可能从相邻地块跨进室内，按最终落点排除，阴影和采集索引也不创建。
+      if (ctx.reserved?.[Math.floor((jz-ctx.cz*60)/4)*15+Math.floor((jx-ctx.cx*60)/4)]) continue;
       if (slopeOf(ctx, jx, jz) > PROP_MAX_SLOPE) continue;
 
        let etotal = 0;
@@ -414,6 +418,7 @@ const sink = pick.placement.sinkRange
 function appendScenery(ctx:PropPlanContext,defs:MapEntityDecorBase[],out:PlannedProp[]):void{
   const candidates:{score:number;prop:PlannedProp}[]=[];
   for(let z=0;z<15;z++)for(let x=0;x<15;x++){
+    if(ctx.reserved?.[z*15+x])continue;
     const tile=tileById(ctx.blockTypes[z*15+x]);
     const eligible=defs.filter(d=>d.placement.tiles?.includes(tile.key)&&d.placement.hostRole.includes(tile.genRole as PropHostRole));
     if(!eligible.length)continue;
@@ -1509,7 +1514,7 @@ function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: numb
       uFrames: { value: frames },
       uVat: { value: vat },
       uTime: PLANT_TIME,
-      uWinter:winter,uWinterRange:winterRange,uWinterSky:winterSky,uSquall:squall,...plantShock,
+      uWinter:winter,uWinterRange:winterRange,uWinterSky:winterSky,uSquall:squall,uPoisonAtmosphere:poisonAtmosphere,uPoisonFogRange:poisonFogRange,uPoisonFogColor:poisonFogColor,...plantShock,
       uVatPeriod: { value: 2.6 },   // VAT 循环周期（秒）
       uSway: { value: 0.10 },       // 扭动幅度（米；按实例尺寸同比放大）
       uGustAmp: { value: PROP_GUST_AMP }, // ★ 子弹扫掠顶部扭曲幅度（比 uSway 大一个量级）
@@ -1586,7 +1591,9 @@ function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: numb
       ${PLANT_STRESS_FRAGMENT}
       uniform sampler2DArray uMap;
       uniform vec3 uWinter,uWinterSky;
-      uniform vec2 uWinterRange;
+      uniform vec2 uWinterRange,uPoisonFogRange;
+      uniform float uPoisonAtmosphere;
+      uniform vec3 uPoisonFogColor;
       uniform float uFrames;
       uniform float uHideNear;
       uniform float uHideFar;
@@ -1608,6 +1615,7 @@ function getPlantMaterial(key: string, tex: THREE.DataArrayTexture, frames: numb
           float fog=smoothstep(uWinterRange.x,uWinterRange.y,vCamDist);
           c.rgb=mix(c.rgb,uWinterSky,fog*min(1.,uWinter.x*2.));
         }
+        if(uPoisonAtmosphere>.001)c.rgb=mix(c.rgb,uPoisonFogColor,smoothstep(uPoisonFogRange.x,uPoisonFogRange.y,vCamDist));
         gl_FragColor = vec4(c.rgb, 1.0);
       }
     `,

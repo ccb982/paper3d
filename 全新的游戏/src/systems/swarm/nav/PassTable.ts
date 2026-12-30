@@ -41,7 +41,7 @@ const CLIMB_LAND = 1.5;   // ★ 用户定：上坡点在坡面前 **2m**（再�
 /** ★ 爬坡位判定阈值（米，净升）：坡面（weld）净升超过此值 → 标"必须程序化爬坡" */
 const CLIMB_MARK_RISE = EDGE_CLIFF_BAND;
 import { BLOCK_SIZE, BLOCKS_PER_SIDE } from '../../../services/map/ChunkGenerator';
-import { REGION_CHUNKS } from '../../../services/map/WorldLandforms';
+import { REGION_CHUNKS,landformForChunk } from '../../../services/map/WorldLandforms';
 
 const CELL = 4;
 /** 格↔块换算（CELL = BLOCK_SIZE = 4 → 1:1 对齐） */
@@ -98,6 +98,70 @@ export class PassTable {
   // 舰船在洞山上方着陆时，仅该区域的主战场取岩顶。洞内事件仍用独立的洞底表。
   private roofZone?: { x:number; z:number; span:number };
   private roofs = new Uint8Array(0);
+  private stairs=new Uint8Array(0);
+  private sourceRaster:RasterMap|null=null;
+  private roofOverride?:{x:number;z:number;span:number;minY:number};
+  private readonly upperViews=new Map<string,{table:PassTable;portal:{x:number;y:number;z:number};below:{x:number;z:number};stamp:number}|null>();
+  /** Sparse secondary view only for a real authored keep. Ordinary maps still use the existing single grid. */
+  private upperViewFor(x:number,z:number){
+    const r=this.sourceRaster;
+    if(this.roofOverride||!r||r.terrainVersion!==2)return null;
+    const size=BLOCK_SIZE*BLOCKS_PER_SIDE,cx=Math.floor(x/size),cz=Math.floor(z/size);
+    const cd=r.getChunkData(cx,cz);
+    if(!cd?.landform||cd.presetKey!=='ruins')return null;
+    const rx=Math.floor(cx/REGION_CHUNKS),rz=Math.floor(cz/REGION_CHUNKS),key=rx+','+rz;
+    let view=this.upperViews.get(key);
+    if(view===undefined){
+      const plan=landformForChunk(r.worldSeed,cx,cz,BLOCKS_PER_SIDE);
+      let portal:{x:number;y:number;z:number}|undefined,below:{x:number;z:number}|undefined;
+      if(plan?.kind==='ruins')for(let bz=rz*60;bz<rz*60+60;bz++)for(let bx=rx*60;bx<rx*60+60;bx++){
+        const c=plan.sample(bx,bz);
+        if(c.stair===9)portal={x:bx*4+2,y:c.height,z:bz*4+2};
+        if(c.stair===8)below={x:bx*4+2,z:bz*4+2};
+      }
+      if(portal&&below){
+        const table=new PassTable();
+        table.roofOverride={x:portal.x-20,z:portal.z-20,span:40,minY:portal.y-.6};
+        table.build(r,portal.x,portal.z,20);
+        view={table,portal,below,stamp:-1};
+      }else view=null;
+      this.upperViews.set(key,view);
+    }
+    if(!view)return null;
+    const p=view.portal;
+    let stamp=0;
+    for(let cx=Math.floor((p.x-20)/size);cx<=Math.floor((p.x+20)/size);cx++)
+      for(let cz=Math.floor((p.z-20)/size);cz<=Math.floor((p.z+20)/size);cz++)stamp+=r.roofBreachCount(cx,cz);
+    if(view.stamp!==stamp){if(view.stamp>=0)view.table.build(r,p.x,p.z,20);view.stamp=stamp;}
+    return view;
+  }
+  upperAt(x:number,z:number,y:number|undefined){
+    if(y===undefined||y<14.4)return null;
+    const view=this.upperViewFor(x,z),r=this.sourceRaster;if(!view||!r)return null;
+    const h=view.table.heightAt(x,z);
+    // Check live support too: breached roofs are never navigable even if a static plan is cached.
+    const live=r.surfaceHeightAtFor(x,z,y);
+    return view.table.canStand(x,z)&&h>=view.portal.y-.6&&y>=h-.6&&Math.abs(live-h)<1.5?view:null;
+  }
+  layerAt(x:number,z:number,y?:number):PassTable{return this.upperAt(x,z,y)?.table??this;}
+  /** The only layer exchange is the physical top stair. */
+  layerForLeg(x:number,z:number,y:number|undefined,tx:number,tz:number,layer?:'floor'|'roof'):PassTable{
+    if(layer==='floor')return this;
+    const upper=this.upperAt(x,z,y)??(layer==='roof'?this.upperViewFor(tx,tz):null);
+    if(!upper)return this;
+    const p=upper.portal,b=upper.below;
+    if(layer!=='roof'&&Math.floor(x/4)===Math.floor(p.x/4)&&Math.floor(z/4)===Math.floor(p.z/4)&&
+      Math.floor(tx/4)===Math.floor(b.x/4)&&Math.floor(tz/4)===Math.floor(b.z/4))return this;
+    return upper.table;
+  }
+  reachableLayer(sx:number,sz:number,sy:number|undefined,gx:number,gz:number,gy:number|undefined):boolean{
+    const a=this.upperAt(sx,sz,sy),b=this.upperAt(gx,gz,gy);
+    if(gy!==undefined&&gy>=14.4&&!b&&Math.abs(this.heightAt(gx,gz)-gy)>1.5&&this.upperViewFor(gx,gz))return false;
+    if(a&&a===b)return a.table.reachable(sx,sz,gx,gz);
+    if(a&&!a.table.reachable(sx,sz,a.portal.x,a.portal.z))return false;
+    if(b&&!b.table.reachable(b.portal.x,b.portal.z,gx,gz))return false;
+    return this.reachable(a?.portal.x??sx,a?.portal.z??sz,b?.portal.x??gx,b?.portal.z??gz);
+  }
 
   /** 建表（同步一次跑完；切工事/挖掘不重建） */
   build(raster: RasterMap, cx: number, cz: number, r: number, docked = false): void {
@@ -108,6 +172,7 @@ export class PassTable {
   /** ★ 分片：开始（分配/复位；随后 stepBuild 逐行推进） */
   beginBuild(raster: RasterMap, cx: number, cz: number, r: number, docked = false): void {
     this.bT0 = performance.now();
+    this.sourceRaster=raster;this.upperViews.clear();
     this.gen++;
     this.exits.clear(); this.drops.length = 0; this.reached.clear(); this.reachStart = -1;
     // ★ 格对齐块格（4m=块）：格心即块心 → 高度/角色/裁决与地形表 1:1（用户定 2026-09-24）
@@ -117,10 +182,11 @@ export class PassTable {
     const n = this.side * this.side;
     const size=BLOCK_SIZE*BLOCKS_PER_SIDE, span=size*REGION_CHUNKS;
     const dock = docked && raster.getChunkData(Math.floor(cx/size),Math.floor(cz/size));
-    this.roofZone = dock && dock.landform && dock.presetKey==='cave'
+    this.roofZone = this.roofOverride??(dock && dock.landform && dock.presetKey==='cave'
       && raster.surfaceHeightAtFor(cx,cz,Infinity)>0
-      ? {x: Math.floor(cx/span)*span,z: Math.floor(cz/span)*span,span} : undefined;
+      ? {x: Math.floor(cx/span)*span,z: Math.floor(cz/span)*span,span} : undefined);
     this.roofs = new Uint8Array(this.roofZone ? n : 0);
+    this.stairs=new Uint8Array(n);
     if (this.can.length !== n * 4) {
       this.can = new Uint8Array(n * 4);
       this.drop = new Float32Array(n * 4);
@@ -160,15 +226,19 @@ export class PassTable {
           const wx = this.ox + ix * CELL + CELL / 2;
           const wz = this.oz + iz * CELL + CELL / 2;
           let hh = sampler.heightAt(raster, wx, wz);
+          const cx=Math.floor(wx/(BLOCK_SIZE*BLOCKS_PER_SIDE)),cz=Math.floor(wz/(BLOCK_SIZE*BLOCKS_PER_SIDE));
+          const cd=raster.getChunkData(cx,cz);
+          if(cd?.stairOrder)
+            this.stairs[i]=cd.stairOrder[(Math.floor(wz/BLOCK_SIZE)-cz*BLOCKS_PER_SIDE)*BLOCKS_PER_SIDE+Math.floor(wx/BLOCK_SIZE)-cx*BLOCKS_PER_SIDE];
           const roof=this.roofZone;
           if (roof && wx>=roof.x && wz>=roof.z && wx<roof.x+roof.span && wz<roof.z+roof.span) {
             const top=raster.surfaceHeightAtFor(wx,wz,Infinity);
-            if (top>hh) { this.roofs[i]=1; hh=top; }
+            if (top>hh && (!this.roofOverride||top>=this.roofOverride.minY)) { this.roofs[i]=1; hh=top; }
           }
           this.h[i] = hh;
           this.region[i] = i;
           const role = sampler.roleAt(raster, wx, wz);
-          this.lethal[i] = role === 'pit' && hh < DANGER.PIT_H ? 1 : 0;
+          this.lethal[i] = (role === 'pit' && hh < DANGER.PIT_H)||(this.roofOverride&&hh<this.roofOverride.minY) ? 1 : 0;
           if (role === 'liquid') this.water[i] = 1;
         }
       }
@@ -244,6 +314,11 @@ export class PassTable {
       if (Math.abs(net)<=EDGE_CLIFF_BAND) return [true,true,net,0,false,false,false];
       return [false,false,net,1,false,false,false];
     }
+    // Stair side walls are not navigation portals. In the lower layer only
+    // consecutive authored landings connect, with the first step joined to its hall.
+    const sa=this.stairs[i],sb=this.stairs[j];
+    if(!this.roofOverride&&(sa>1||sb>1)&&!(sa&&sb&&Math.abs(sa-sb)===1))
+      return [false,false,net,1,false,false,false];
     // ★ 地形表裁决（与渲染同源）：4m 格 = 4m 块，直接问该块边
     const bx = Math.floor(this.ox / BLOCK_SIZE) + ix * BLOCKS_PER_CELL;
     const bz = Math.floor(this.oz / BLOCK_SIZE) + iz * BLOCKS_PER_CELL;
@@ -255,6 +330,7 @@ export class PassTable {
     if (ruling === 'weld') {
       return [true, true, net, 0, net > CLIMB_MARK_RISE, -net > CLIMB_MARK_RISE, true];
     }
+
     // 台座、围裙会使格心高差小于墙边高差。只在可能享受台阶豁免的非平硬边
     // 补采边中点两侧，避开按格心缓存的 sampler；运行时仍然只查表。
     let rise = net;
@@ -477,8 +553,8 @@ export class PassTable {
   }
 
   clear(): void {
-    this.roofZone=undefined;
-    this.roofs=new Uint8Array(0);
+    this.roofZone=undefined;this.sourceRaster=null;this.upperViews.clear();
+    this.roofs=new Uint8Array(0);this.stairs=new Uint8Array(0);
     this.ready = false;
     this.side = 0;
     this.region = new Int32Array(0); this.lethal = new Uint8Array(0);

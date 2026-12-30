@@ -37,6 +37,7 @@ interface MemberInfo {
   maxHp: number;
   x: number;
   z: number;
+  y?:number;
   /** 最后目击玩家时间（秒；0 = 无情报；步骤 9 通信接线填值） */
   lastSeenAt: number;
 }
@@ -164,10 +165,10 @@ export class SquadTable {
   }
 
   /** 成员信息低频同步（hp/位置/目击；选举与评级用） */
-  syncMember(uid: number, hp: number, maxHp: number, x: number, z: number, lastSeenAt: number): void {
+  syncMember(uid: number, hp: number, maxHp: number, x: number, z: number, lastSeenAt: number,y?:number): void {
     const m = this.squadOf(uid)?.members.get(uid);
     if (!m) return;
-    m.hp = hp; m.maxHp = maxHp; m.x = x; m.z = z;
+    m.hp = hp; m.maxHp = maxHp; m.x = x; m.z = z; if(y!==undefined)m.y=y;
     if (lastSeenAt > m.lastSeenAt) m.lastSeenAt = lastSeenAt;
   }
 

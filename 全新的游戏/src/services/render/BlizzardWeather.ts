@@ -1,8 +1,7 @@
-import { Color, Mesh, MeshStandardMaterial, Vector2, Vector3, Vector4, type Object3D, type Texture } from 'three';
+import { Color, Mesh, MeshStandardMaterial, Vector2, Vector3, Vector4, type Object3D } from 'three';
 
 /** Shared by the sky, terrain and both water passes. x = wind, y = snow cover, z = ice. */
 // seconds, storm deck, directional gust, whiteout pulse (all visual only).
-export const winterNoise={value:null as Texture|null};
 export const squall={value:new Vector4()};
 export const winter = { value:new Vector3() };
 export const winterRange = { value:new Vector2(80,200) };

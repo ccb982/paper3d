@@ -135,8 +135,10 @@ for (let rz=-4;rz<=24;rz++) for(let rx=-5;rx<=22;rx++) {
   }
   if(kind==='ruins'){
     assert.ok(top>=12 && reaches(center),'plaza '+tag);
-    const stairs=materials.findIndex((m,i)=>m==='paving'&&heights[i]===3);
-    assert.ok(stairs>=0 && reaches(stairs),'hall '+tag);
+    const house=materials.findIndex((m,i)=>m==='timber'&&region.sample(Math.floor(xAt(i)/4),Math.floor(zAt(i)/4)).chest);
+    assert.ok(house>=0 && reaches(house),'castle house '+tag);
+    const c=region.sample(Math.floor(xAt(house)/4),Math.floor(zAt(house)/4));
+    assert.equal(c.roofMaterial,'brick');assert.ok(c.cap>c.ceiling&&c.ceiling-c.height>=3);
   }
   if(kind==='gorge'){
     assert.ok(top>=18,tag);
@@ -161,7 +163,7 @@ for (let rz=-4;rz<=24;rz++) for(let rx=-5;rx<=22;rx++) {
     const n=locateRelay(raster,seed,rx*2+dx,rz*2+dz);
     const c=locateChest(raster,seed,rx*2+dx,rz*2+dz);
     assert.ok(n && (!c||Math.hypot(c.x-n.x,c.z-n.z)>=6),'site '+tag);
-    if(!['ruins','gorge','abyss','cave'].includes(kind))assert.equal(c,null,'unexpected chest '+tag);
+    if(c&&!['ruins','gorge','abyss','cave'].includes(kind)){const house=region.sample(Math.floor(c.x/4),Math.floor(c.z/4));assert.ok(house.chest&&house.roofMaterial==='brick','unexpected outdoor chest '+tag);}
     for(const p of [n,c].filter(Boolean)){
       assert.ok(table.reachable(xAt(foot),zAt(foot),p.x,p.z),'isolated site '+tag+' '+JSON.stringify(p));
       sites++;

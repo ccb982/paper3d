@@ -26,6 +26,11 @@
 .touch-mode .combat-minimap-key{display:none!important;}
 .touch-mode .combat-day-clock{top:var(--safe-t)!important;left:calc(var(--safe-l) + var(--mobile-map-dock))!important;width:var(--mobile-clock-size)!important;padding:4px 5px;gap:2px;font-size:9px;}
 .touch-mode .combat-clock-header{gap:3px;}.touch-mode .combat-clock-copy{gap:2px;}.touch-mode .combat-clock-main-time{font-size:18px;}.touch-mode .combat-clock-dial{width:24px;height:24px;}.touch-mode .combat-clock-meta,.touch-mode .combat-clock-caption,.touch-mode .combat-clock-countdown{font-size:8.5px;letter-spacing:0;}.touch-mode .combat-clock-meta{gap:3px;}.touch-mode .combat-clock-status{gap:2px;padding-top:3px;}.touch-mode .combat-clock-status-row{gap:4px;}.touch-mode .combat-clock-status-dot{width:4px;height:4px;}.touch-mode .combat-clock-status strong{font-size:10px;}.touch-mode .combat-clock-tier{font-size:9px;padding-left:8px;}.touch-mode .combat-clock-history{display:none;}
+.touch-mode .combat-relay-support{padding:4px 5px;gap:2px;}
+.touch-mode .combat-relay-title,.touch-mode .combat-relay-title strong{font-size:9px;}
+.touch-mode .combat-relay-values{gap:3px;}
+.touch-mode .combat-relay-metric{gap:2px;font-size:8.5px;}
+.touch-mode .combat-relay-metric b{font-size:11px;}
 /* Center the FTX status strip on the viewport, not in the remaining side space. */
 .touch-mode .combat-enemy-kill-hud{--mobile-status-width:min(245px,43vw,max(172px,calc(100vw - 2 * (var(--safe-l) + var(--mobile-map-dock) + var(--mobile-clock-size) + 8px))));left:50%!important;right:auto!important;top:var(--safe-t)!important;width:var(--mobile-status-width)!important;max-width:43vw!important;height:calc(var(--mobile-status-width)*.1056)!important;transform:translateX(-50%)!important;}
 /* Keep the repair progress centered above the bottom ammo/gesture controls. */
@@ -36,7 +41,7 @@
   .touch-mode .relay-repair{width:min(315px,80vw);bottom:calc(var(--safe-b) + 185px);}
 }
 .touch-mode .combat-player-hud{top:calc(var(--safe-t) + var(--mobile-map-size) + 7px)!important;left:var(--safe-l)!important;width:72px!important;font-size:10px;}.touch-mode .combat-player-value{font-size:11px;}.touch-mode .combat-player-header{gap:3px;margin-bottom:3px;}.touch-mode .combat-player-label{font-size:10px;}.touch-mode .combat-player-buff{font-size:10px;white-space:normal;}
-.touch-mode .combat-ally-watch{top:calc(var(--safe-t) + 88px)!important;left:calc(var(--safe-l) + var(--mobile-map-dock))!important;gap:0;width:auto;}.touch-mode .combat-ally-grid,.touch-mode .combat-ally-open{display:none!important;}.touch-mode .combat-ally-count{font-size:10px;}
+.touch-mode .combat-ally-watch{top:calc(var(--safe-t) + 145px)!important;left:calc(var(--safe-l) + var(--mobile-map-dock))!important;gap:0;width:auto;}.touch-mode .combat-ally-grid,.touch-mode .combat-ally-open{display:none!important;}.touch-mode .combat-ally-count{font-size:10px;}
 .touch-mode .combat-alert-stack{top:calc(var(--safe-t) + 44px)!important;left:50%!important;width:min(190px,28vw);}.touch-mode .combat-alert{font-size:11px;padding:3px 6px;}
 .touch-mode .combat-ammo-panel{left:50%!important;bottom:var(--safe-b)!important;transform:translateX(-50%);max-width:calc(100vw - 270px)!important;gap:0!important;}
 .touch-mode .combat-ammo-title,.touch-mode .combat-ammo-guide{display:none!important;}
@@ -70,7 +75,7 @@
 .touch-mode .world-map-open{max-height:90dvh;overflow:auto;width:min(95vw,calc(150dvh - 75px))!important;padding:5px!important;gap:4px!important;}
 @media(orientation:landscape) and (max-width:540px){
   .touch-mode .combat-day-clock{top:calc(var(--safe-t) + 32px)!important;}
-  .touch-mode .combat-ally-watch{top:calc(var(--safe-t) + 120px)!important;}
+  .touch-mode .combat-ally-watch{top:calc(var(--safe-t) + 177px)!important;}
 }
 @media(orientation:portrait){.touch-mode .combat-day-clock{left:calc(var(--safe-l) + var(--mobile-map-dock))!important;}.touch-mode .touch-menu{top:calc(var(--safe-t) + 170px);max-width:160px}.touch-mode .combat-enemy-kill-hud{top:calc(var(--safe-t) + 134px)!important;}.touch-mode .combat-ammo-panel{bottom:calc(var(--safe-b) + 125px)!important;max-width:94vw!important;}.touch-mode .combat-ammo-cell{width:46px;}.touch-mode .combat-alert-stack{top:235px!important;width:75vw;}.touch-mode .ui-interact-prompt{bottom:calc(var(--safe-b) + 190px);max-width:92vw;}.touch-mode .ak-inventory-stats{flex-basis:115px!important;}.touch-mode .ally-roster-body{grid-template-columns:1fr;overflow:auto;}.touch-mode .ally-roster-left,.touch-mode .ally-roster-detail,.touch-mode .ally-roster-right{min-height:160px;}}
 
@@ -191,3 +196,10 @@
 .touch-mode .craft-qty-materials :is(canvas,img){width:18px!important;height:18px!important;}
 .touch-mode .craft-qty-materials span{font-size:10px!important;line-height:1.2;}
 .touch-mode .craft-qty-status{font-size:10px!important;line-height:1.25!important;max-height:12%;overflow-y:auto;touch-action:pan-y;}
+
+.touch-mode .combat-relay-help-dock{padding-left:4px;}
+.touch-mode .combat-relay-help-button{width:25px;height:25px;font-size:16px;}
+.touch-mode .combat-relay-help-key{display:none;}
+.touch-mode .combat-relay-help{font-size:11px;line-height:1.45;padding:8px 10px;}
+.touch-mode .combat-relay-help-title{font-size:13px;}
+.touch-mode .combat-relay-help p{margin:6px 0;}

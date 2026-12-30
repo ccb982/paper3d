@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import {createServer} from 'vite';
+import puppeteer from 'puppeteer-core';
+import {existsSync,mkdirSync} from 'node:fs';
+const chrome=[process.env.BROWSER_PATH,process.env.CHROME_PATH,'C:/Program Files/Google/Chrome/Application/chrome.exe'].find(p=>p&&existsSync(p));
+assert.ok(chrome);
+const fixture={name:'relay-guide-fixture',configureServer(server){server.middlewares.use('/relay-guide-fixture',(_req,res)=>{
+  res.setHeader('Content-Type','text/html;charset=utf-8');
+  res.end('!DOCTYPE html!<html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{background:#bbb;margin:0}.fixture-clock{position:fixed;left:200px;top:8px;width:168px;height:160px}.touch-mode .fixture-clock{left:85px;width:106px;height:81px}</style><link rel="stylesheet" href="/src/ui/shared/ui-styles.css"><link rel="stylesheet" href="/src/platform/input/touch.css"></head><body><div class="fixture-clock"></div><script type="module">import {RelaySupportHud} from "/src/services/ui/RelaySupportHud.ts";import {shipAllySupport} from "/src/systems/ally/AllyProgression.ts";window.hud=new RelaySupportHud(document.querySelector(".fixture-clock"));window.hud.setVisible(true);window.hud.update(30,shipAllySupport(["research_l1","research_l2","research_l3","research_l4","research_l5"],30));</script></body></html>'.replace('!DOCTYPE html!','<!DOCTYPE html>'));
+});}};
+const server=await createServer({plugins:[fixture],cacheDir:'node_modules/.vite-relay-guide-component',server:{host:'127.0.0.1',port:5501,strictPort:true,hmr:false,watch:null}});
+let browser;
+try{
+ await server.listen();mkdirSync('.dbg',{recursive:true});
+ browser=await puppeteer.launch({executablePath:chrome,headless:true,args:['--disable-gpu']});
+ const btn='.combat-relay-help-button',help='.combat-relay-help',desktop=await browser.newPage();
+ desktop.on('pageerror',e=>console.error('desktop',e));desktop.on('console',m=>{if(m.type()==='error')console.error(m.text());});
+ await desktop.setViewport({width:1280,height:720});
+ await desktop.goto('http://127.0.0.1:5501/relay-guide-fixture');
+ await desktop.waitForFunction(()=>!!window.hud);
+ await desktop.hover(btn);await desktop.waitForFunction(()=>window.hud.helpOpen);
+ assert.equal(await desktop.$eval('.combat-relay-support',e=>getComputedStyle(e).zIndex),'100');
+ assert.ok(await desktop.$eval(help,e=>e.textContent.includes('制造更多装备')&&e.textContent.includes('攻击 55%')&&e.textContent.includes('5 / 15 / 30')));
+ await desktop.mouse.move(700,250);await desktop.waitForFunction(()=>window.hud.helpOpen);
+ await desktop.mouse.move(1100,700);await desktop.waitForFunction(()=>!window.hud.helpOpen);
+ await desktop.keyboard.press('KeyH');await desktop.waitForFunction(()=>window.hud.helpOpen);
+ await desktop.screenshot({path:'.dbg/relay-guide-component-desktop.png'});
+ await desktop.keyboard.press('Escape');await desktop.waitForFunction(()=>!window.hud.helpOpen);
+ await desktop.close();
+ const mobile=await browser.newPage();
+ await mobile.setViewport({width:844,height:390,hasTouch:true,isMobile:true});
+ await mobile.goto('http://127.0.0.1:5501/relay-guide-fixture');
+ await mobile.waitForFunction(()=>!!window.hud);
+ await mobile.evaluate(()=>document.documentElement.classList.add('touch-mode'));
+ await mobile.tap(btn);await mobile.waitForFunction(()=>window.hud.helpOpen);
+ const rect=await mobile.$eval(help,e=>{const r=e.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,scrollHeight:e.scrollHeight,clientHeight:e.clientHeight};});
+ assert.ok(rect.left>=0&&rect.top>=0&&rect.right<=844&&rect.bottom<=390&&rect.scrollHeight>rect.clientHeight,JSON.stringify(rect));
+ await mobile.screenshot({path:'.dbg/relay-guide-component-mobile.png'});
+ await mobile.tap('.combat-relay-help-title button');await mobile.waitForFunction(()=>!window.hud.helpOpen);
+ await mobile.tap(btn);await mobile.waitForFunction(()=>window.hud.helpOpen);
+ await mobile.evaluate(()=>window.hud.setVisible(false));assert.equal(await mobile.$eval(help,e=>e.hidden),true);
+ console.log('PASS real browser hover, hover-to-guide, H/Escape, touch open/close, scrolling and hide',rect);
+}finally{await browser?.close();await server.close();}

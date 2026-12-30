@@ -25,6 +25,7 @@ import { AllyHud } from '../../services/ui/AllyHud';
 import { AllyRosterPanel } from './AllyRosterPanel';
 import { EnemyKillHud } from '../../services/ui/EnemyKillHud';
 import { DayClockHud, type DayClockState } from '../../services/ui/DayClockHud';
+import {RelaySupportHud} from '../../services/ui/RelaySupportHud';
 import { RasterMap } from '../../services/map/RasterMap';
 import { renderDialogBubble } from '../components/DialogBubble';
 import { createButton } from '../components/Button';
@@ -102,8 +103,8 @@ export class WorldUIManager extends BaseInteractionUI {
   private allyHud: AllyHud;
   private allyRoster: AllyRosterPanel | null = null;
   private interactPrompt: HTMLDivElement|HTMLButtonElement;
-  private onContextInteract:(()=>void)|null=null;
-  setContextInteraction(action:()=>void):void{this.onContextInteract=action;}
+  private onContextInteract:((manual?:boolean)=>void)|null=null;
+  setContextInteraction(action:(manual?:boolean)=>void):void{this.onContextInteract=action;}
   private readonly floatingPool: HTMLDivElement[] = [];
   private static readonly FLOAT_LIMIT = 64;
   private floatingTexts: {
@@ -162,6 +163,8 @@ export class WorldUIManager extends BaseInteractionUI {
   private enemyKillHud = new EnemyKillHud();
   /** ★ 每日进度条（顶部）+ 计时/接敌/总攻时刻（右上角）；用户定 2026-09-30 */
   private dayClock = new DayClockHud();
+  private relaySupportHud=new RelaySupportHud(this.dayClock.element,()=>!this.hasModalOpen);
+  get isRelayHelpOpen():boolean{return this.relaySupportHud.helpOpen;}
   /** 舰船受击报警及共同通知栏（各通道独立时长） */
   private shipAlertEl: HTMLDivElement | null = null;
   private alertStack: HTMLDivElement | null = null;
@@ -185,6 +188,8 @@ export class WorldUIManager extends BaseInteractionUI {
   private lastEnemyGroupWarnText = '';
   /** ★ 进舰提示（靠近舰船按 E） */
   private boardPromptEl: (HTMLDivElement|HTMLButtonElement)|null = null;
+  private boardPromptAlt:(HTMLDivElement|HTMLButtonElement)|null=null;
+  private boardPromptPair:HTMLDivElement|null=null;
   /** ★ 战斗 HUD 显隐（航行操船期隐藏：血条/准星/快捷栏/友军列表） */
   private combatHudVisible = true;
 
@@ -288,6 +293,7 @@ export class WorldUIManager extends BaseInteractionUI {
     }
     // ★ 航行操船期：战斗 HUD（血条/快捷栏/友军列表）不绘制也不更新
     if (this.combatHudVisible) {
+      if(ctx.allySupport)this.relaySupportHud.update(ctx.connectedRelays??0,ctx.allySupport);
       this.hud.update(ctx.playerStats.hp, ctx.playerStats.maxHp, dt);
       this.hud.updateEffects(ctx.playerEffects);
       this.ammoPanel.update(ctx.quickSlots);
@@ -810,9 +816,11 @@ export class WorldUIManager extends BaseInteractionUI {
   }
 
   /** ★ 交互提示（靠近舰船/事件 NPC 按 E；探索期显示，其余隐藏；文案由调用方给） */
-  setBoardPrompt(visible: boolean, text = '进入舰船'): void {
+  setBoardPrompt(visible: boolean, text = '进入舰船',alternate=''): void {
     if (!visible) {
       if (this.boardPromptEl) this.boardPromptEl.style.display = 'none';
+      if(this.boardPromptAlt)this.boardPromptAlt.style.display='none';
+      if(this.boardPromptPair)this.boardPromptPair.hidden=true;
       return;
     }
     if (!this.boardPromptEl) {
@@ -828,6 +836,20 @@ export class WorldUIManager extends BaseInteractionUI {
       this.boardPromptEl.innerHTML = promptHTML('F', text);
     }
     this.boardPromptEl.style.display = 'inline-flex';
+    if(alternate){
+      if(!this.boardPromptPair){
+        const pair=this.boardPromptPair=document.createElement('div');pair.className='board-prompt-pair';
+        const alt=this.boardPromptAlt=createInteractionPrompt(()=>{if(!this.hasModalOpen)this.onContextInteract?.(true);});
+        alt.className='ui-interact-prompt';alt.dataset.relayManual='true';
+        document.body.append(pair);pair.append(this.boardPromptEl,alt);
+      }else if(this.boardPromptEl.parentElement!==this.boardPromptPair){this.boardPromptPair.prepend(this.boardPromptEl);}
+      const alt=this.boardPromptAlt!;
+      if(alt.dataset.label!==alternate){alt.dataset.label=alternate;alt.innerHTML=promptHTML('Shift+F',alternate);}
+      this.boardPromptPair.hidden=false;alt.style.display='inline-flex';
+    }else if(this.boardPromptPair){
+      if(this.boardPromptEl.parentElement===this.boardPromptPair)document.body.append(this.boardPromptEl);
+      this.boardPromptPair.hidden=true;this.boardPromptAlt!.style.display='none';
+    }
   }
 
   /** ★ 舰船被摧毁面板（真结局触发；按钮"复活"回调，暂不删档） */
@@ -1271,7 +1293,7 @@ export class WorldUIManager extends BaseInteractionUI {
     this.allyHud.setVisible(v);
     if(!v && this.isAllyRosterOpen) this.closePanel('ally-roster');
     this.crosshair.setVisible(v);
-    this.dayClock.setVisible(v);   // ★ 每日进度条/计时随战斗 HUD 显隐（舰内/航行收起）
+    this.dayClock.setVisible(v);this.relaySupportHud.setVisible(v);   // ★ 每日进度条/计时随战斗 HUD 显隐（舰内/航行收起）
   }
 
   /** ★ 世界时钟 HUD（WorldMode 每 0.25s 推）：每日进度条 + 计时 + 接敌/总攻时刻 */
@@ -1468,6 +1490,7 @@ export class WorldUIManager extends BaseInteractionUI {
     this.sailAltVal = null;
     // ★ 顶部状态条（敌人数量 / 舰船生命）跨局防残留
     this.enemyKillHud.dispose();
+    this.relaySupportHud.dispose();
     this.dayClock.dispose();
     // ★ 舰船受击报警 DOM（横幅 + 红晕）跨局防残留
     this.shipAlertEl?.remove();
@@ -1491,6 +1514,7 @@ export class WorldUIManager extends BaseInteractionUI {
     this.noticeTimer = 0;
     this.boardPromptEl?.remove();
     this.boardPromptEl = null;
+    this.boardPromptPair?.remove();this.boardPromptPair=null;this.boardPromptAlt=null;
     this.respawnEl?.remove();
     this.respawnEl = null;
     this.interactPrompt.remove();

@@ -1,0 +1,24 @@
+{
+  "id": "fire-cloud-smoke",
+  "name": "流云烟尘 · 火焰云烟",
+  "kind": "smoke",
+  "look": {
+    "color": "#b0a69e",
+    "power": 1.25,
+    "opacity": 0.88,
+    "warp": 0,
+    "cloud": 0.85,
+    "shape": 0.68,
+    "width": 0.63,
+    "count": 8,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "normal",
+    "liveFtx": true,
+    "smokeDensity": 2.4,
+    "smokeRise": 2.6
+  },
+  "group": "unitgroup-smoke"
+}

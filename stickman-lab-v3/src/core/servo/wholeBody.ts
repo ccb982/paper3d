@@ -75,7 +75,7 @@ export function carryKinematics(w: World): CarryKinematics | null {
 
 function armRoles(kind: 'knife' | 'bomb', hand: 'l' | 'r'): CarryArmRoles {
   if (kind === 'knife') return { l: 'hold', r: 'hold' };
-  return hand === 'l' ? { l: 'hold', r: 'free' } : { l: 'free', r: 'hold' };
+  return { l: 'hold', r: 'hold' };
 }
 
 /** 把人体 + 手中物件视为一个整体系统，生成行走/转身控制层统一消费的有效状态。 */

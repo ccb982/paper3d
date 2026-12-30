@@ -29,12 +29,13 @@ export interface SquadOrderState {
   /** 路径求解时的目标点（位移 > RETARGET_DIST → 重算） */
   pathGoalX: number;
   pathGoalZ: number;
+  pathGoalY?:number;
   /** 最近一次求解时刻（秒；超时刷新） */
   pathAt: number;
   /** 最近一次求解失败时刻（秒；失败冷却） */
   pathFailedAt: number;
   /** 寻路轨走廊（覆盖式；命令对象只读） */
-  corridor?: { x: number; z: number; climb?: boolean; climbPt?: { x: number; z: number; ux: number; uz: number; rise?: number; lx?: number; lz?: number; w?: number } }[];
+  corridor?: { x: number; z: number; y?:number;layer?:'floor'|'roof'; climb?: boolean; climbPt?: { x: number; z: number; ux: number; uz: number; rise?: number; lx?: number; lz?: number; w?: number } }[];
   /** ★ 爬坡凭证（用户定 2026-09-26）：**挂在寻路上**——发路线时发放；
    *  直到"到达目标点并且下一个寻路接上"才回收（新路线替换/清空时更新）。 */
   climbCred?: { x: number; z: number; ux: number; uz: number; rise?: number; lx?: number; lz?: number; w?: number };
@@ -100,7 +101,7 @@ export function stateFromOrder(squadId: number, order: SquadOrder, prev: SquadOr
   const sameKind = prev?.order.kind === o.kind && prev?.execState === order.state
     && prev?.order.mission === o.mission && prev.source === order.source;
   const near = !!prev?.order.target && !!o.target
-    && Math.hypot(prev.order.target!.x - o.target.x, prev.order.target!.z - o.target.z) <= 1;
+    && Math.hypot(prev.order.target!.x - o.target.x, prev.order.target!.z - o.target.z,(prev.order.target!.y??0)-(o.target.y??0)) <= 1;
   const st: SquadOrderState = {
     squadId,
     order: o,
@@ -112,7 +113,7 @@ export function stateFromOrder(squadId: number, order: SquadOrder, prev: SquadOr
   };
   if (prev && sameKind && near) {
     st.pathGoalX = prev.pathGoalX;
-    st.pathGoalZ = prev.pathGoalZ;
+    st.pathGoalZ = prev.pathGoalZ;st.pathGoalY=prev.pathGoalY;
     st.pathAt = prev.pathAt;
     st.pathFailedAt = prev.pathFailedAt;
     st.corridor = prev.corridor;

@@ -28,11 +28,11 @@ interface CoarseChunkData {
 }
 
 /** 航行远景只展示从天空可见的上层岩顶。绝不修改真实洞底数据。 */
-export function coarseTerrainSnapshot(d:ChunkDataLite&{caveCap?:Float32Array}):ChunkDataLite {
+export function coarseTerrainSnapshot(d:ChunkDataLite&{caveCap?:Float32Array;roofMaterial?:Uint8Array}):ChunkDataLite {
   const heights=new Float32Array(d.heights),blockTypes=new Uint8Array(d.blockTypes);
   if(d.caveCap)for(let i=0;i<d.caveCap.length;i++){
     const h=d.caveCap[i];if(!Number.isFinite(h))continue;
-    blockTypes[i]=TILE_CAVE_PLATFORM.id;
+    blockTypes[i]=d.roofMaterial?.[i]||TILE_CAVE_PLATFORM.id;
     const x=(i%BLOCKS_PER_SIDE)*BLOCK_SIZE,z=Math.floor(i/BLOCKS_PER_SIDE)*BLOCK_SIZE;
     for(let j=0;j<BLOCK_SIZE;j++)heights.fill(h,(z+j)*CHUNK_SIZE+x,(z+j)*CHUNK_SIZE+x+BLOCK_SIZE);
   }

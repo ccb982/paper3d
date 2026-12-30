@@ -4,7 +4,7 @@ import { dailyRelayQuota } from '../../core/Production';
 import { eventBus } from '../../core/EventBus';
 import type { ItemManager } from '../inventory/ItemManager';
 import config from '../../config/shipTech.json';
-import {shipAllySupport} from '../ally/AllyProgression';
+import {sessionAllySupport,shipAllySupportProgression} from '../ally/AllyProgression';
 import recipes from '../../config/craftRecipes.json';
 
 export interface TechNode {
@@ -97,7 +97,8 @@ export class ShipTech {
   get installed(): readonly string[] { return this.session.ship.techTree; }
   get balance(): number { return this.session.production.quota; }
   get relays(): number { return this.session.production.relays.length; }
-  get support() { return shipAllySupport(this.installed); }
+  get support() { return sessionAllySupport(this.session); }
+  get supportProgression() { return shipAllySupportProgression(this.installed,this.relays); }
   get stats() {
     const { ship, inventories } = this.session;
     return {

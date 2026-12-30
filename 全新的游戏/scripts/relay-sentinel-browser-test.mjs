@@ -22,7 +22,7 @@ try{
    m.relay.nearby=node;
    if(!m.relay.interact()||!m.relay.busy)throw Error('Real repair start failed');
    const uidSet=new Set(m.swarm.raidMembers());
-   const s=m.spawnSentinelAt(node.x,node.z);if(!s)throw Error('No sentinel asset');
+   const s=m.spawnSentinelAt(node.x,node.z,node.y);if(!s)throw Error('No sentinel asset');
    const records=[];
    const old=m.combatSystem.deps.showAgentDamage;
    m.combatSystem.deps.showAgentDamage=(x,y,z,damage)=>{records.push({x,y,z,damage});old(x,y,z,damage);};

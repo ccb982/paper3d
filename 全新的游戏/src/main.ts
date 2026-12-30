@@ -57,6 +57,8 @@ import {
   ENEMY_ROSTER, enemyAssetUrl, type EnemyAssetEntry,
 } from './config/enemyRoster';
 import { createSettingsUI, type SettingsUi } from './ui/components/SettingsPanel';
+import {createDeveloperPanel,type DeveloperUi} from './ui/components/DeveloperPanel';
+import {developerEnabled} from './services/debug/DeveloperCommands';
 import { playBgm } from './services/audio/Bgm';
 import { stopLoopSfx } from './services/audio/Sfx';
 
@@ -774,10 +776,19 @@ async function boot() {
   }
   // ★ 设置面板（左上角白齿轮）：性能面板开关 + 删档
   applyHudVisible(hudVisible);
+  developerUi=createDeveloperPanel({
+    canOpen:()=>currentMode instanceof BaseMode||currentMode instanceof WorldMode ? currentMode.canOpenDeveloper():false,
+    grant:(kind,id,count)=>currentMode instanceof BaseMode||currentMode instanceof WorldMode?currentMode.developerGrant(kind,id,count):{ok:false,message:'游戏尚未就绪'},
+    canDisaster:()=>currentMode instanceof WorldMode&&currentMode.canDeveloperDisaster(),
+    disaster:kind=>currentMode instanceof WorldMode?currentMode.developerDisaster(kind):{ok:false,message:'请先出击落地'},
+  });
   settingsUi = createSettingsUI({
     isHudVisible: () => hudVisible,
     setHudVisible: applyHudVisible,
     getSeed: () => currentSession?.meta.seed ?? null,
+    isDeveloperEnabled:developerEnabled,
+    setDeveloperEnabled:v=>developerUi?.setEnabled(v),
+    openDeveloper:()=>developerUi?.open(),
   });
   // 控制台逃生口：setHudVisible(true/false) / toggleSettings()
   (globalThis as { setHudVisible?: (v: boolean) => void }).setHudVisible = applyHudVisible;
@@ -1228,6 +1239,7 @@ function enterBaseMode(
   renderer: THREE.WebGLRenderer,
 ): void {
   // 1. 如果有旧模式，彻底清理
+  developerUi?.setAvailable(false);
   currentMode?.exit();
   currentMode = null;
   settingsAllowed = true;       // ★ 仅基地模式提供设置入口（左上角齿轮）
@@ -1257,6 +1269,7 @@ function enterBaseMode(
     return;
   }
   currentMode = base;
+  developerUi?.setAvailable(true);
   currentEnv = 'ship';
   renderManager.setEnvironment('ship');
   // ★ BGM：基地曲（曲目表 src/config/bgm.ts；同曲重复调用不会重头播放）
@@ -1283,6 +1296,7 @@ async function enterWorldMode(
   enteringWorld=false;
   if(currentSession){const p=dailySpawnPoint(currentSession.meta.seed,day);mapPrewarm?.warmSpawn(p.x,p.z,true,false);mapPrewarm?.cancelSpawnJob();}
   // 1. 清理旧模式
+  developerUi?.setAvailable(false);
   currentMode?.exit();
   currentMode = null;
   settingsAllowed = false;      // ★ 世界模式不提供设置入口（左上角小地图占用）
@@ -1338,6 +1352,7 @@ async function enterWorldMode(
     return; // 进图失败：错误上屏（不再留下"空世界 + 冻结 HUD"的无提示状态）
   }
   currentMode = world;
+  developerUi?.setAvailable(true);
   currentEnv = 'world';
   renderManager.setEnvironment('world');
   // ★ BGM：这里**不下发**曲目 —— 世界模式自己按阶段切曲（在舰船上播 / 下机出去静音），
@@ -1398,6 +1413,7 @@ window.addEventListener('unhandledrejection', (e) => {
 
 /** boot 内创建；enterBaseMode/enterWorldMode 调 setVisible 切换入口显隐 */
 let settingsUi: SettingsUi | null = null;
+let developerUi:DeveloperUi|null=null;
 /** 模式级允许（只有基地 true） */
 let settingsAllowed = false;
 /** 页面级压制（加工台等全屏页打开 → 齿轮隐藏，让出左上角给返回键） */

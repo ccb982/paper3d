@@ -19,6 +19,11 @@ const cd=map.getChunkData(cx,cz),indexes=[...cd.caveCap.keys()].filter(i=>Number
 assert.ok(indexes.length>1,'real thick cave');
 const [i,j]=indexes;
 const cap=cd.caveCap[i],budget=caveRoofHitBudget(cap,cd.caveCeil[i]);
+const wx=cx*60+(i%15)*4+2,wz=cz*60+Math.floor(i/15)*4+2;
+const floor=map.surfaceHeightAt(wx,wz);
+assert.equal(map.placementHeightAt(wx,wz,cap),cap,'natural cave roof is a placement layer');
+assert.equal(map.placementHeightAt(wx,wz,floor),floor,'natural cave floor stays distinct');
+
 assert.ok(budget>=40,'thick rock does not break like a tile');assert.equal(caveRoofHitBudget(10),MIN_CAVE_ROOF_HITS);
 for(let hit=1;hit<budget;hit++){assert.equal(map.damageRoof(cx,cz,i),false);assert.equal(cd.caveCap[i],cap);}
 assert.ok(Number.isFinite(cd.caveCap[j]));
@@ -35,14 +40,14 @@ assert.deepEqual(fresh.exportPersistState().roofDamage,[]);
 assert.deepEqual(fresh.exportPersistState().meteorBreaches,[[key,[i]]]);
 assert.equal(fresh.breachRoof(cx,cz,j),true,'meteor breaches still immediate');
 const reload=new RasterMap(seed);reload.importPersistState(fresh.exportPersistState());reload.ensureData(cx,cz);
-assert.ok(Number.isNaN(reload.getChunkData(cx,cz).caveCap[i]));assert.ok(Number.isNaN(reload.getChunkData(cx,cz).caveCap[j]));
+assert.ok(Number.isNaN(reload.getChunkData(cx,cz).caveCap[i]));assert.equal(reload.placementHeightAt(wx,wz,cap),reload.surfaceHeightAt(wx,wz),'destroyed roof no longer supports placement');assert.ok(Number.isNaN(reload.getChunkData(cx,cz).caveCap[j]));
 const old=new RasterMap(seed);old.importPersistState({levels:[],meteorBreaches:[[key,[j]]]});old.ensureData(cx,cz);
 assert.ok(Number.isNaN(old.getChunkData(cx,cz).caveCap[j]));assert.ok(Number.isFinite(old.getChunkData(cx,cz).caveCap[i]));
 const tex=new THREE.Texture(),parent=new TerrainMaterial(tex,tex,tex,undefined,true);
 const roof=buildCaveCaps(cx,cz,seed,cd.caveCap,parent,cd.caveCeil);
 const mat=roof.mesh.material;
 assert.equal(mat.name,'cave-rock-surface');assert.equal(mat.uniforms,parent.uniforms);
-assert.match(mat.fragmentShader,/oklchShade\(p,23,field\)/);
+assert.match(mat.fragmentShader,/oklchShade\(p,roofId,field\)/);
 assert.match(mat.fragmentShader,/abs\(Nw.y\)>.65\?vWp.xz:vec2/);
 assert.ok(!mat.fragmentShader.split('void main()').at(-1).includes('texture2D(uAlbedo'));
 assert.ok(roof.mesh.geometry.attributes.uv.array.every(x=>x>=0&&x<=1));assert.equal(TILE_CAVE_PLATFORM.visual.streaks,undefined);

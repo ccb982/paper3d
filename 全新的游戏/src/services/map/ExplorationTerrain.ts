@@ -16,7 +16,11 @@ export function landHeight(map: ExplorationGround, x: number, z: number): number
     const height = map.siteHeightAt(x,z);
     return height === undefined || Number.isFinite(height) ? height : null;
   }
-  if (!map.getChunkData(Math.floor(x / CHUNK_SIZE), Math.floor(z / CHUNK_SIZE))) return undefined;
+  const cx=Math.floor(x/CHUNK_SIZE),cz=Math.floor(z/CHUNK_SIZE),chunk=map.getChunkData(cx,cz);
+  if(!chunk)return undefined;
+  const i=(Math.floor(z/BLOCK_SIZE)-cz*BLOCKS_PER_SIDE)*BLOCKS_PER_SIDE+Math.floor(x/BLOCK_SIZE)-cx*BLOCKS_PER_SIDE;
+  // A relay should not replace a home's chest or make the resident room a siege site.
+  if(chunk.roofMaterial?.[i])return null;
   const tile = map.tileDefAt(x,z);
   if (tile.genRole !== 'ground' || tile.physics?.lethal || !map.isWalkable(x,z) ||
       map.canApproach?.(x,z,true) === false) return null;

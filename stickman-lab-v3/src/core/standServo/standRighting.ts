@@ -371,7 +371,6 @@ function solve3(A: number[][], b: number[]): number[] {
 }
 
 export function getStandRightingAnkle(w: World): { rec: number; ex: number; ez: number; align: boolean } | null {
-  if (w.heldLoad) return null;
   const st = stateByWorld.get(w);
   if (!st) return null;
   const rec = smooth(st.blend);
@@ -395,7 +394,6 @@ export function applyStandRighting(
   ready: boolean,
   opts?: { skipHip?: boolean; skipSym?: boolean },
 ): void {
-  if (w.heldLoad) return;
   const home = homeByWorld.get(w);
   if (!home) return;
   let state = stateByWorld.get(w);

@@ -20,7 +20,7 @@ import type { Pt } from '../CoverGeom';
 import { Protect } from './Protect';
 import { rangedStep, type RangedSpot } from './RangedDeploy';
 import type { GarrisonSite } from './RangedManager';
-import { AttackQueues } from './AttackQueues';
+import { AttackQueues,queueDistance } from './AttackQueues';
 import { TimerManager } from './TimerManager';
 import { EngineCore } from './EngineCore';
 import { ExplorationPressure, explorationReleaseCap, type ExplorationSite } from './ExplorationPressure';
@@ -32,6 +32,7 @@ export interface LiveSquad {
   role: MobRole;
   x: number;
   z: number;
+  y?:number;
   alive: number;
   doctrine?: EngineTactics;
   suicide?: boolean;
@@ -51,16 +52,16 @@ export interface LiveSquad {
 }
 
 export interface LiveView {
-  player(): { x: number; z: number } | null;
-  ship(): { x: number; z: number } | null;
+  player(): { x: number; z: number;y?:number } | null;
+  ship(): { x: number; z: number;y?:number } | null;
   squads(): LiveSquad[];
   /** 下发回调（实机：队长核 accept；影子模式不调） */
   cancel?(squadId: number): void;
   emit?(squadId: number, order: SquadOrder, now: number): void;
   /** 全体敌方单位（含代理）——攻击队列/统一计时；缺省 → 不跑 */
-  enemies?(): { uid: number; x: number; z: number }[];
+  enemies?(): { uid: number; x: number; z: number;y?:number }[];
   /** 可攻击单位（排除工兵） */
-  attackables?(): { uid: number; x: number; z: number; range?: number }[];
+  attackables?(): { uid: number; x: number; z: number;y?:number; range?: number }[];
   /** 工兵数据/落地端口（活源目标） */
   engineer?(): EngineerPort | null;
   /** 创建端口（四管理器共用） */
@@ -71,7 +72,7 @@ export interface LiveView {
   assault?(): boolean;
   /** 硬通行（总攻目标吸附用） */
   blockedAt?(x: number, z: number): boolean;
-  groundHeight?(x: number, z: number): number;
+  groundHeight?(x: number, z: number,y?:number): number;
   scoreAt?(id: number, x: number, z: number): number | null;
   openAt?(x: number,z: number): number;
   /** ★ 附近已建掩体（账本；常驻驻守门用——有"更靠舰"的掩体才驻守，否则先随前进循环走） */
@@ -94,11 +95,11 @@ export interface LiveView {
   /** ★ 保护队放宽逃逸阈值：真跟到被保护对象旁才放宽；缺省 = 全局 STUCK.BBOX_R */
   stuckR?(uid: number): number | undefined;
   /** ★ 发令门：该目标从该队出发真的可达吗（只认可达点，不然接令后必站桩；缺省=不校验）。 */
-  canReach?(squadId: number, x: number, z: number): boolean;
+  canReach?(squadId: number, x: number, z: number,y?:number): boolean;
   /** ★ 批量可达（用户定 2026-12-14）：一个起点 × 多个候选点 → 一次 BFS 铺开，
    *  逐点 O(1)。选点热循环（舰旁/游荡/前进）本该整批问，逐点 A* 会顶出秒级卡顿。
    *  缺省 → 回落 canReach 逐点问。 */
-  canReachBatch?(squadId: number, pts: readonly { x: number; z: number }[]): boolean[];
+  canReachBatch?(squadId: number, pts: readonly { x: number; z: number;y?:number }[]): boolean[];
   /** 计时销毁/卡死回收落地 */
   retire?(uid: number, why: string): boolean;
   /** 归一当日进度 0~1 */
@@ -272,9 +273,9 @@ export class EngineBridge {
 
   private perceive(now: number): void {
     const p = this.live.player();
-    if (p) this.pos.setPlayer(p.x, p.z);
+    if (p) this.pos.setPlayer(p.x, p.z,p.y);
     const s = this.live.ship();
-    if (s) this.pos.setShip(s.x, s.z);
+    if (s) this.pos.setShip(s.x, s.z,s.y);
     this.poolAgentUids.clear();
     for (const a of this.live.agents?.() ?? []) this.poolAgentUids.add(a.uid);
     // 阵亡清册：不在世的旧记录即删
@@ -283,7 +284,7 @@ export class EngineBridge {
     for (const rec of [...this.squads.all()]) if (!liveIds.has(rec.id)) this.squads.remove(rec.id);
     for (const sq of visible) {
       if (!this.squads.get(sq.id)) this.squads.register(sq.id, sq.role, sq.alive, now);
-      this.pos.setSquad(sq.id, sq.x, sq.z);
+      this.pos.setSquad(sq.id, sq.x, sq.z,sq.y);
       this.squads.report(
         { squadId: sq.id, x: sq.x, z: sq.z, alive: sq.alive,
           atom: (sq.atom ?? 'act') as never, phase: (sq.phase ?? 'executing') as never,
@@ -298,9 +299,9 @@ export class EngineBridge {
     if (now - this.lastSlow >= 1) {
       this.lastSlow = now;
       const p = this.pos.player();
-      if (p) this.queues.setOwner('player', p.x, p.z);
+      if (p) this.queues.setOwner('player', p.x, p.z,p.y);
       const sh = this.pos.ship();
-      if (sh) this.queues.setOwner('ship', sh.x, sh.z);
+      if (sh) this.queues.setOwner('ship', sh.x, sh.z,sh.y);
       const attack = this.live.attackables?.() ?? this.live.enemies?.() ?? [];
       const attackByUid=new Map(attack.map(e=>[e.uid,e]));
       this.queues.update(attack, (uid) => this.canFire(uid, attackByUid), this.timers);
@@ -314,42 +315,43 @@ export class EngineBridge {
   }
 
   /** ★ 舰旁可站点：以舰为中心 8 向 ≤40m 圆环 → 离舰最近 ∧ 本队真可达（发令门）的可站点；缓存 2s 复检。 */
-  private readonly assaultSpot = new Map<number, { x: number; z: number; at: number; air: boolean }>();
+  private readonly assaultSpot = new Map<number, { x: number; z: number;y?:number; at: number; air: boolean }>();
   /** 负缓存（找不到可达点的时刻；2s 内不重扫——扫描含 BFS，防每拍重算） */
   private readonly assaultNoSpot = new Map<number, number>();
 
   /** 白天骚扰选能开火的舰旁站位；远程无需走到船脚下。 */
-  private harassPoint(u:LiveSquad,ship:Pt,now:number):Pt|null {
+  private harassPoint(u:LiveSquad,ship:Pt&{y?:number},now:number):(Pt&{y?:number})|null {
     const range=u.range??2;
     const radius=Math.max(.85,range*.72),base=Math.atan2(u.z-ship.z,u.x-ship.x);
-    const pts:Pt[]=[];
+    const pts:(Pt&{y?:number})[]=[];
     for(const r of [radius,radius*.75])for(const turn of [0,.45,-.45,.9,-.9,1.7,-1.7,Math.PI])
       pts.push({x:ship.x+Math.cos(base+turn)*r,z:ship.z+Math.sin(base+turn)*r});
+    const y=this.live.groundHeight?.(ship.x,ship.z,ship.y);
+    for(const p of pts)if(u.role!=='flyer'&&ship.y!==undefined)p.y=this.live.groundHeight?.(p.x,p.z,ship.y);
     const ok=this.reachAny(u.id,pts);
-    const y=this.live.groundHeight?.(ship.x,ship.z);
-    const q=pts.find((p,i)=>ok[i]&&(u.role==='flyer'||y===undefined||Math.abs((this.live.groundHeight?.(p.x,p.z)??y)-y)<3));
-    return q??this.shipSidePoint(u.id,ship.x,ship.z,now,u,u.role==='flyer',u.singleton);
+    const q=pts.find((p,i)=>ok[i]&&(u.role==='flyer'||y===undefined||Math.abs((this.live.groundHeight?.(p.x,p.z,ship.y)??y)-y)<3));
+    return q??this.shipSidePoint(u.id,ship.x,ship.z,now,u,u.role==='flyer',u.singleton,ship.y);
   }
-  private shipSidePoint(squadId: number, sx: number, sz: number, now: number, sp: { x: number; z: number }, air: boolean, wide = false): { x: number; z: number } | null {
+  private shipSidePoint(squadId: number, sx: number, sz: number, now: number, sp: { x: number; z: number }, air: boolean, wide = false,shipY?:number): { x: number; z: number;y?:number } | null {
     const cached = this.assaultSpot.get(squadId);
-    if (cached && now - cached.at < 2 && (this.live.canReach?.(squadId, cached.x, cached.z) ?? true)) {
-      return { x: cached.x, z: cached.z };
+    if (cached && now - cached.at < 2 && (this.live.canReach?.(squadId, cached.x, cached.z,cached.y) ?? true)) {
+      return { x: cached.x, z: cached.z,y:cached.y };
     }
     const noAt = this.assaultNoSpot.get(squadId);
     if (noAt !== undefined && now - noAt < 2) return null;
     // 仍取最近可达圈。新到近战分占较空的方向，同样空闲时优先本队来向。既有落点不随友队挪动。
     const offset = Math.round(Math.atan2(sp.z - sz, sp.x - sx) * 4 / Math.PI);
-    const floor = air ? undefined : this.live.groundHeight?.(sx,sz);
-    const cands: { x: number; z: number }[] = [];
+    const floor = air ? undefined : this.live.groundHeight?.(sx,sz,shipY);
+    const cands: { x: number; z: number;y?:number }[] = [];
     for (let r = 2; r <= 40; r += 2) {
       cands.length = 0;
       if (cached && Math.abs(Math.hypot(cached.x - sx, cached.z - sz) - r) < 0.01 &&
-          (air || !this.live.blockedAt?.(cached.x, cached.z))) cands.push({ x: cached.x, z: cached.z });
+          (air || !this.live.blockedAt?.(cached.x, cached.z))) cands.push({ x: cached.x, z: cached.z,y:cached.y });
       for (const k of [0, 1, -1, 2, -2, 3, -3, 4]) {
         const a = ((offset + k + 8) % 8) * Math.PI / 4;
         const x = sx + Math.cos(a) * r, z = sz + Math.sin(a) * r;
         if (!air && this.live.blockedAt?.(x, z)) continue;
-        cands.push({ x, z });
+        cands.push({ x, z,y:!air&&shipY!==undefined?this.live.groundHeight?.(x,z,shipY):undefined });
       }
       const ok = this.reachAny(squadId, cands);
       let i = ok.indexOf(true);
@@ -361,7 +363,7 @@ export class EngineBridge {
           let count = 0;
           // 崖边停船时，优先走到舰船所在层，不能把正下方相隔数十米的谷底当作已接敌。
           if (floor !== undefined) {
-            const dh = Math.abs((this.live.groundHeight?.(cands[j].x,cands[j].z) ?? floor)-floor);
+            const dh = Math.abs((this.live.groundHeight?.(cands[j].x,cands[j].z,shipY) ?? floor)-floor);
             if (dh>1) count += 10+dh;
           }
           for (const [id,p] of this.assaultSpot) {
@@ -383,9 +385,9 @@ export class EngineBridge {
   }
 
   /** ★ 批量可达（缺省 → 逐点 canReach；都没有 → 全放行） */
-  private reachAny(squadId: number, pts: readonly { x: number; z: number }[]): boolean[] {
+  private reachAny(squadId: number, pts: readonly { x: number; z: number;y?:number }[]): boolean[] {
     if (this.live.canReachBatch) return this.live.canReachBatch(squadId, pts);
-    return pts.map((c) => (this.live.canReach ? this.live.canReach(squadId, c.x, c.z) : true));
+    return pts.map((c) => (this.live.canReach ? this.live.canReach(squadId, c.x, c.z,c.y) : true));
   }
 
   /** 下一段推进点：朝舰 PLAN_ADV 米（不越带缘）；可行性由队长核长/短寻路负责。 */
@@ -443,13 +445,13 @@ export class EngineBridge {
   }
 
   /** 开火检验（射程；单位自身射程优先） */
-  private canFire(uid: number, ents: ReadonlyMap<number,{uid:number;x:number;z:number;range?:number}>): boolean {
+  private canFire(uid: number, ents: ReadonlyMap<number,{uid:number;x:number;z:number;y?:number;range?:number}>): boolean {
     const e=ents.get(uid);
     if (!e) return false;
     const p = this.pos.player();
     const s = this.pos.ship();
-    const dp = p ? Math.hypot(e.x - p.x, e.z - p.z) : Infinity;
-    const ds = s ? Math.hypot(e.x - s.x, e.z - s.z) : Infinity;
+    const dp = p ? queueDistance(e,p) : Infinity;
+    const ds = s ? queueDistance(e,s) : Infinity;
     return Math.min(dp, ds) <= (e.range ?? this.fireRange);
   }
 
@@ -495,7 +497,7 @@ export class EngineBridge {
     // snapshots so the reserved harassing force can receive its order immediately.
     for(const u of live.values())if(!this.squads.get(u.id)){
       this.squads.register(u.id,u.role,u.alive,now);
-      this.pos.setSquad(u.id,u.x,u.z);
+      this.pos.setSquad(u.id,u.x,u.z,u.y);
     }
     for (const cache of [this.plan, this.rangedSpots, this.rangedRetry, this.assaultSpot, this.assaultNoSpot]) {
       for (const id of cache.keys()) if (!live.has(id)) cache.delete(id);
@@ -639,19 +641,19 @@ export class EngineBridge {
             {kind:near ? 'defend' : 'march',mission:'breach',force:true})) issued++;
           continue;
         }
-        const at = this.shipSidePoint(rec.id, ship.x, ship.z, now, sp, rec.role === 'flyer',unit.singleton);
+        const at = this.shipSidePoint(rec.id, ship.x, ship.z, now, sp, rec.role === 'flyer',unit.singleton,ship.y);
         if (at) {
           // ★ 到点转驻守：近战/飞天到点后改发 hold（判官豁免；开火独立）。
-          const arrived = Math.hypot(at.x - sp.x, at.z - sp.z) <= EngineBridge.HOLD_R;
+          const arrived = Math.hypot(at.x - sp.x, at.z - sp.z,(at.y??sp.y??0)-(sp.y??at.y??0)) <= EngineBridge.HOLD_R;
           // 已转驻守的队长会主动到掩体背面，避让或换掩体越过 8m 时不能反复切回总攻。
           if (cur?.order.source === 'engine' && cur.order.state === 'hold' &&
-              Math.hypot(cur.order.target.x - at.x, cur.order.target.z - at.z) <= 1) continue;
+              Math.hypot(cur.order.target.x - at.x, cur.order.target.z - at.z,(cur.order.target.y??0)-(at.y??0)) <= 1) continue;
           if (arrived) {
             if (this.send(rec.id, 'hold', at, now, { kind: 'defend', force: true })) issued++;
             continue;
           }
           const same = cur?.order.source === 'engine' && cur.order.state === 'assault' && cur.order.kind === 'patrol'
-            && Math.hypot(cur.order.target.x - at.x, cur.order.target.z - at.z) <= 1;
+            && Math.hypot(cur.order.target.x - at.x, cur.order.target.z - at.z,(cur.order.target.y??0)-(at.y??0)) <= 1;
           if (!same) {
             if (this.send(rec.id, 'assault', at, now, { kind: 'patrol', force: true })) issued++;
           }
@@ -929,23 +931,23 @@ export class EngineBridge {
   private send(
     id: number,
     state: NonNullable<SquadOrder['state']>,
-    target: { x: number; z: number },
+    target: { x: number; z: number;y?:number },
     now: number,
     opt?: { kind?: SquadOrder['kind']; mission?: string; force?: boolean; noLock?: boolean },
   ): boolean {
     // ★ §0.3 防区锁（2026-09-30）：非总攻 → 引擎令目标夹进该队扇区（环带外的兵不受锁）
     // 工兵的工位由 EngineerManager 按实际坐标认领，不能按队长当前分区二次夹取。
     // 保护载荷是被保护人的真实位置，防区锁施加在队长解出的拦截点上。
-    if (!opt?.noLock && state !== 'protect') target = this.movementCandidate(id, target.x, target.z);
+    if (!opt?.noLock && state !== 'protect') { const q=this.movementCandidate(id,target.x,target.z);target={...q,...(target.y===undefined?{}:{y:this.live.groundHeight?.(q.x,q.z,target.y)??target.y})}; }
     // 比较的是最终下发的坐标。战线收缩时，未夹取的计划点可能每拍都不同。
     const active = this.writer.store.get(id)?.order;
     if (active?.source === 'engine' && active.kind === (opt?.kind ?? 'act') && active.state === state &&
-        active.mission === opt?.mission && Math.hypot(active.target.x - target.x, active.target.z - target.z) <= 1 &&
+        active.mission === opt?.mission && Math.hypot(active.target.x - target.x, active.target.z - target.z,(active.target.y??0)-(target.y??0)) <= 1 &&
         state !== 'protect') return false;
     const order: SquadOrder = {
       kind: opt?.kind ?? 'act',
       source: 'engine',
-      target: { x: target.x, z: target.z },
+      target: { x: target.x, z: target.z,...(target.y===undefined?{}:{y:target.y}) },
       state,
       threat: opt?.mission==='harass' ? this.pos.ship()??target : opt?.mission?.startsWith('explore-') ? undefined : { x: this.pos.player()?.x ?? target.x, z: this.pos.player()?.z ?? target.z },
       seq: 0,

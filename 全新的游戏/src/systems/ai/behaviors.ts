@@ -5,12 +5,18 @@
 // 加新行为 = 写函数 + 注册，敌人配置直接引用。
 
 import type { EnemyBase } from '../../entity/EnemyBase';
+import type {EntityBase} from '../../entity/EntityBase';
+import type {ShipEntity} from '../../entity/ShipEntity';
+import {shipHullDistance} from '../../entity/ship/hullShape';
 import type { AttackOptions } from '../../services/combat/Attack';
 
 /** ★ 候选目标：坐标 + 自身有效索敌半径（缺省 = 通用视野半径） */
 export interface TargetCandidate {
   x: number;
+  y?:number;
   z: number;
+  aimY?:number;
+  actor?:EntityBase;
   /** 该候选自身的有效索敌半径（米）；如祖宗嘲讽半径。缺省用条件传入的 radius（见 seePlayer / retarget） */
   radius?: number;
 }
@@ -21,9 +27,9 @@ export interface BehaviorContext {
   /** 累计时间（秒，行为节奏用） */
   time: number;
   /** 索敌目标（世界 x/z） */
-  target: { x: number; z: number } | null;
+  target: TargetCandidate | null;
   /** 索敌回调（camp → 目标位置；WorldMode 注入：敌人找玩家） */
-  findTarget: (camp: string) => { x: number; z: number } | null;
+  findTarget: (camp: string) => TargetCandidate | null;
   /** ★ 候选目标（按优先级从高到低；城墙 > 祖宗 > 墙/玩家/舰船 > 无人机）。
    *  条件按序取第一个"在有效半径内"的候选；未提供时回退 findTarget。 */
   targetCandidates?: (entity: EnemyBase) => TargetCandidate[];
@@ -36,6 +42,22 @@ export interface BehaviorContext {
   focusY?: number;
   /** Transient game-area status modifier; never changes base stats. */
   areaMovementScale?: (x:number,y:number,z:number)=>number;
+}
+
+/** Use actual world position/anchor of the selected game actor, not the player focus. */
+export function refreshEnemyTarget(t:TargetCandidate):TargetCandidate|null{
+  const a=t.actor;if(!a)return t;if(a.dead||a.hp<=0||a.lifeState!=='active'||a.tierStashed)return null;
+  const p=a.position;t.x=p.x;t.y=p.y;t.z=p.z;t.aimY=a.hitAnchorY();return t;
+}
+export function targetDistance(p:{x:number;y:number;z:number},t:TargetCandidate):number{
+  return Math.hypot(t.x-p.x,(t.y??p.y)-p.y,t.z-p.z);
+}
+export function targetAttackDistance(entity:EnemyBase,t:TargetCandidate):number{
+  const p=entity.position;
+  if(entity.attackType==='ranged'||entity.attackType==='bombard')return Math.hypot(t.x-p.x,(t.aimY??t.y??p.y)-entity.hitAnchorY(),t.z-p.z);
+  if(t.actor?.entity.kind==='ship')return shipHullDistance({x:p.x,y:p.y+1,z:p.z},t.actor.position,(t.actor as ShipEntity).headingValue);
+  if(t.y!==undefined&&Math.abs(t.y-(p.y+1))>2)return Infinity;
+  return Math.hypot(t.x-p.x,t.z-p.z);
 }
 
 export type BehaviorFn = (entity: EnemyBase, ctx: BehaviorContext, params: Record<string, string | number>) => void;
@@ -127,10 +149,10 @@ registerBehavior('meleeSwing', (entity, ctx, params) => {
     entity.aiAttackTimer = duration;
     entity.aiSwingDone = false;
     // ★ 挥击瞬间：发出近战攻击意图（以自身为挥击中心，范围内目标才命中）
-    if (ctx.target) {
+    if (ctx.target && targetAttackDistance(entity,ctx.target)<=range) {
       ctx.attack({
         type: 'melee',
-        source: entity,
+        source: entity,targetActor:ctx.target.actor,
         x: entity.position.x,
         y: entity.position.y + 1.0,
         z: entity.position.z,
@@ -199,7 +221,7 @@ registerBehavior('rangedShot', (entity, ctx, params) => {
   const bulletSkin = pstr(params, 'skin', 'arrow');
   if (entity.fireHold) return;   // ★ 执行层：本段禁火（开火揗为假）
   const t0 = ctx.target;
-  const dist0 = t0 ? Math.hypot(t0.x - entity.position.x, t0.z - entity.position.z) : 0;
+  const dist0 = t0 ? targetAttackDistance(entity,t0) : 0;
   // ★ 远距 = 掩护性零星散射（慢 + 大散布）；近距（<20m）= 疯狂精准射击
   const near = dist0 > 0 && dist0 < 20;
   const dur = near ? duration * 0.55 : duration * 1.6;
@@ -212,7 +234,7 @@ registerBehavior('rangedShot', (entity, ctx, params) => {
       const ox = entity.position.x;
       const oy = entity.hitAnchorY() + muzzleHeight;
       const oz = entity.position.z;
-      const ty = (ctx.focusY ?? entity.hitAnchorY()) + aimHeight;
+      const ty = (t.aimY ?? t.y ?? ctx.focusY ?? entity.hitAnchorY()) + aimHeight;
       let dx = t.x - ox, dy = ty - oy, dz = t.z - oz;
       const len = Math.hypot(dx, dy, dz) || 1;
       dx /= len; dy /= len; dz /= len;

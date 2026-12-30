@@ -1099,6 +1099,14 @@
 .combat-clock-status-dot {height:6px;width:6px;border-radius:1px;background:var(--clock-status);flex:none;}
 .combat-clock-status strong {font-size:14px;line-height:1.2;font-weight:700;}
 .combat-clock-tier {font-size:12px;font-weight:600;padding-left:12px;}
+/* Independent network HUD aligned beneath map-side chronometer, with its own visual identity. */
+.combat-relay-support {position:fixed;z-index:60;display:grid;gap:4px;box-sizing:border-box;width:168px;padding:7px 10px;border:1px solid #bda46580;border-left:2px solid #d5ba7a;border-radius:4px;background:#16191ce8;box-shadow:0 1px 3px #0005;pointer-events:none;color:#e8ca88;font:600 12px/1.25 "Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;}
+.combat-relay-support[hidden]{display:none!important;}
+.combat-relay-title {display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:11px;color:#d7c599;white-space:nowrap;}
+.combat-relay-title strong {font-size:12px;color:#f1d38e;font-weight:700;}
+.combat-relay-values {display:flex;justify-content:space-between;gap:5px;}
+.combat-relay-metric {display:flex;align-items:baseline;gap:4px;white-space:nowrap;color:#c6cacf;font-size:11px;}
+.combat-relay-metric b {color:#f2dc9d;font:700 15px/1.1 "Bahnschrift","Segoe UI",sans-serif;}
 .combat-clock-history {
   border-top:1px solid #ffffff22;padding-top:4px;
   color:#bec5ca;font:500 11px/1.5 "Microsoft YaHei",sans-serif;
@@ -1217,3 +1225,17 @@ body:has(.ally-roster-page) .combat-enemy-kill-hud {visibility:hidden;}
  .ally-roster-stat{padding:3px 2px;gap:0;}
  .ally-roster-stat b{font-size:15px;}
 }
+
+/* Standalone relay-question badge. Only the badge/guide take pointer input. */
+.combat-relay-help-dock{position:absolute;left:100%;top:0;pointer-events:auto;display:grid;justify-items:center;gap:1px;padding-left:5px;}
+.combat-relay-help-button{display:grid;place-items:center;width:26px;height:26px;padding:0;border:1px solid #d5ba7a;border-radius:50%;background:#16191cf2;color:#f1d38e;font:700 17px/1 "Segoe UI",sans-serif;cursor:help;touch-action:manipulation;}
+.combat-relay-help-button:hover,.combat-relay-help-button:focus-visible,.combat-relay-help-button[aria-expanded=true]{background:#d5ba7a;color:#16191c;outline:none;}
+.combat-relay-help-key{color:#d7c599;font:600 10px/1 "Segoe UI",sans-serif;text-shadow:0 1px 2px #000;}
+.combat-relay-help{position:fixed;box-sizing:border-box;z-index:1;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;border:1px solid #a78f59;border-radius:6px;background:#191d21fa;box-shadow:0 4px 18px #0009;padding:11px 14px;color:#d5d8d9;font:400 13px/1.55 "Microsoft YaHei",sans-serif;scrollbar-width:thin;pointer-events:auto;}
+.combat-relay-support.help-open{z-index:100;}
+.combat-relay-help[hidden]{display:none!important;}
+.combat-relay-help-title{display:flex;align-items:center;justify-content:space-between;color:#f1d38e;font-size:16px;margin-bottom:5px;}
+.combat-relay-help-title button{padding:0 5px;border:0;background:transparent;font-size:22px;line-height:1;color:#e5d8b7;cursor:pointer;}
+.combat-relay-help p{margin:8px 0;}
+.combat-relay-help b{color:#f1d38e;font-weight:700;}
+.combat-relay-help-current{border-bottom:1px solid #bda46550;padding-bottom:3px;}

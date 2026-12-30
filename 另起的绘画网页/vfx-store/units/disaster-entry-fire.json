@@ -1,0 +1,24 @@
+{
+  "id": "disaster-entry-fire",
+  "name": "天灾 · 再入高温尾焰",
+  "kind": "volume-flame",
+  "look": {
+    "color": "#ff640d",
+    "power": 1.65,
+    "opacity": 0.96,
+    "warp": 0,
+    "cloud": 0.92,
+    "shape": 0.94,
+    "width": 0.84,
+    "count": 12,
+    "texture": "",
+    "stencil": "",
+    "invert": false,
+    "tint": 0.5,
+    "blend": "add",
+    "liveFtx": true,
+    "fractal": 0.72,
+    "fractalScale": 0.52
+  },
+  "group": "unitgroup-volume-flame"
+}

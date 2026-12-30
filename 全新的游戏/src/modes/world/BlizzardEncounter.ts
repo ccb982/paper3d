@@ -4,9 +4,11 @@ import type { EntityBase } from '../../entity/EntityBase';
 import { AllyBase } from '../../entity/ally/AllyBase';
 import { GroundStationaryAlly } from '../../entity/ally/GroundStationaryAlly';
 import { BlizzardView } from '../../services/fx/BlizzardView';
+import {renderManager} from '../../services/render/RenderManager';
 import { hash2 } from '../../services/map/TerrainNoise';
 import { worldBlockKey } from '../../services/map/WaterSurface';
 import type { Visibility } from '../../services/visibility';
+import { applyDamage } from '../../services/combat/DamagePipeline';
 import { BLIZZARD, blizzardAt, ColdState } from '../../systems/world/Blizzard';
 import type { DisasterWorld } from './DisasterEncounter';
 
@@ -20,7 +22,7 @@ export class BlizzardEncounter {
   private solid=false;
   private warnedThaw=false;
   constructor(private world:DisasterWorld){
-    this.view=new BlizzardView(world.scene,world.raster,world.chunks.vegetation);
+    this.view=new BlizzardView(world.scene,world.raster,world.chunks.vegetation,renderManager.fxRuntime);
   }
   private level=(bx:number,bz:number)=>this.world.chunks.water.blockLevelOf(worldBlockKey(bx,bz));
   private enemy(uid:number){
@@ -32,7 +34,7 @@ export class BlizzardEncounter {
     return c;
   }
   private chill(c:ColdState,wind:number,x:number,y:number,z:number){
-    c.step(BLIZZARD.sample,wind,this.world.raster.underRoof(x,y,z)||this.world.fires.warms(x,y,z));
+    return c.step(BLIZZARD.sample,wind,this.world.raster.underRoof(x,y,z)||this.world.fires.warms(x,y,z)||this.world.spellWalls.warms(x,y,z));
   }
   private inactive(e:EntityBase){
     return e.lifeState!=='active'||e.tierStashed||e.dead||e.hp<=0
@@ -59,11 +61,14 @@ export class BlizzardEncounter {
           new ColdState(stationary?'stationary':'unit',hash2(Math.floor(x*8),Math.floor(z*8),w.session.meta.seed));
       }
       this.affected.add(e);
-      this.chill(e.cold,wind,x,y,z);
+      const loss=this.chill(e.cold,wind,x,y,z);
+      if(loss>0)applyDamage(e.maxHp*loss,null,e,{type:'frostbite',ignoreDefense:true});
     }
     const p=w.swarm.pool;
     for(let i=0;i<p.count;i++){
-      if(w.swarm.agentAlive(i))this.chill(this.enemy(p.swarmUid[i]),wind,p.x[i],p.y[i],p.z[i]);
+      if(!w.swarm.agentAlive(i))continue;
+      const loss=this.chill(this.enemy(p.swarmUid[i]),wind,p.x[i],p.y[i],p.z[i]);
+      if(loss>0)w.swarm.damageAgent(i,p.maxHp[i]*loss,true);
     }
   }
   update(age:number,vis:Visibility|null){

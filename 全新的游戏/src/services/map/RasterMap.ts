@@ -102,6 +102,9 @@ export class RasterMap {
     return false;
   }
 
+  /** Local monotone stamp from the existing persisted roof breach ledger. */
+  roofBreachCount(cx:number,cz:number):number{return this.meteorBreaches.get(chunkKeyOf(cx,cz))?.size??0;}
+
   /** Meteor holes in the upper surface survive streaming, just like ground craters. */
   breachRoof(cx:number,cz:number,index:number):boolean {
     const key=chunkKeyOf(cx,cz);
@@ -610,6 +613,14 @@ export class RasterMap {
    * Terrain generation/meshing/excavation deliberately continue to use terrain-only height. */
   standingHeightAt(x:number,z:number,footY:number,stepRise=EDGE_CLIFF_BAND,excludeEntityId?:number):number{
     const terrain=this.surfaceHeightAtFor(x,z,footY),physical=physicalSurfaceTopAt(x,z,footY,stepRise,1.6,excludeEntityId);
+    return physical===null?terrain:Math.max(terrain,physical);
+  }
+
+  /** Permanent placement uses the same terrain and physical support index,
+   * with a layer reference and the explicit exclusion of moving ship decks. */
+  placementHeightAt(x:number,z:number,referenceY:number,excludeEntityId?:number):number{
+    const terrain=this.surfaceHeightAtFor(x,z,referenceY);
+    const physical=physicalSurfaceTopAt(x,z,referenceY,.6,.6,excludeEntityId,true);
     return physical===null?terrain:Math.max(terrain,physical);
   }
 

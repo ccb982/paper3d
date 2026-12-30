@@ -80,6 +80,11 @@ export class EntityManager {
     return this.raster.standingHeightAt(x,z,y,undefined,excludeEntityId);
   }
 
+  /** Permanent placement surface; same support index, no ship deck. */
+  placementHeightAt(x:number,z:number,y:number,excludeEntityId?:number):number{
+    return this.raster.placementHeightAt(x,z,y,excludeEntityId);
+  }
+
   /** 创建实体（带物理则自动注册刚体；★ userData = entity.id 注入碰撞体） */
   create(opts: EntityCreateOptions): Entity {
     const id = this.nextId++;

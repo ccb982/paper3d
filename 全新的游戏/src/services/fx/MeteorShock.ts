@@ -3,55 +3,6 @@ import {MOBILE_RUNTIME} from '../../platform/RuntimeBudget';
 import {hash2} from '../map/TerrainNoise';
 import type {MeteorStrike} from '../../systems/world/DisasterDirector';
 
-/** The plasma sheath is aligned with the flight tangent. The opaque core
- * occludes it. The head expands into a bow wave and tears into filaments. */
-export function plasmaSheath(noise:THREE.Texture){
-  const g=new THREE.PlaneGeometry(2,2);
-  const m=new THREE.ShaderMaterial({
-    transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,
-    uniforms:{uNoise:{value:noise},uAge:{value:0},uAxis:{value:new THREE.Vector3()}},
-    vertexShader:`
-      uniform vec3 uAxis;
-      varying vec2 vLocal;
-      void main(){
-        vec3 axis=normalize(mat3(viewMatrix)*uAxis);
-        vec4 p=modelViewMatrix*vec4(0.,0.,0.,1.);
-        float size=length(modelMatrix[0].xyz);
-        vec2 side=normalize(vec2(axis.y,-axis.x)+vec2(.0001,0.));
-        float t=mix(-2.8,12.,uv.y);
-        float lateral=position.x*(3.1+max(0.,t)*.23);
-        p.xyz+=(axis*t+vec3(side*lateral,0.))*size;
-        vLocal=vec2(lateral,t);
-        gl_Position=projectionMatrix*p;
-      }`,
-    fragmentShader:`
-      uniform sampler2D uNoise;
-      uniform float uAge;
-      varying vec2 vLocal;
-      void main(){
-        float t=vLocal.y, x=vLocal.x, trail=max(0.,t)/12.;
-        vec2 uv=vec2(x*.24,t*.047-uAge*1.23);
-        vec3 n=texture2D(uNoise,uv).rgb;
-        float warp=dot(n-.5,vec3(.53,.23,.14));
-        vec3 grit=texture2D(uNoise,uv*vec2(2.6,1.7)+warp*.19).rgb;
-        float f=dot(grit,vec3(.46,.23,.12))+.19*n.r;
-        float r=length(vec2(x,min(t,0.)))+warp*(.35+trail*3.2);
-        float skin=exp(-5.6*abs(r-1.04-trail*.8));
-        float haze=exp(-1.6*max(0.,r-.82));
-        float flow=smoothstep(.18,.86,f+.36-.52*trail);
-        float flame=(1.-smoothstep(.12,1.,trail))*smoothstep(-2.8,-1.,t);
-        float body=(.46*skin+.72*haze)*flow;
-        vec3 hot=mix(vec3(1.,.12,.012),vec3(1.,.92,.56),smoothstep(.33,1.05,body+skin*.31));
-        gl_FragColor=vec4(hot,flame*(body+skin*.36+haze*.13));
-      }`,
-  });
-  m.forceSinglePass=true;
-  const mesh=new THREE.Mesh(g,m);
-  mesh.name='meteor:bow-shock';
-  mesh.frustumCulled=false;mesh.renderOrder=8;mesh.visible=false;
-  return mesh;
-}
-
 /** One instanced strip draw: three-dimensional parabolas with a short history.
  * The same geometry sheds sparks in the wake on the way down. */
 function ejecta(count:number){
@@ -170,21 +121,11 @@ function fragments(){
 export class MeteorShock{
   readonly sparks=ejecta(MOBILE_RUNTIME?84:216);
   readonly rocks=fragments();
-  readonly sheath:ReturnType<typeof plasmaSheath>;
   private readonly d=new THREE.Object3D();
   private readonly color=new THREE.Color();
-  constructor(group:THREE.Group,noise:THREE.Texture){
-    this.sheath=plasmaSheath(noise);
-    group.add(this.sparks,this.rocks,this.sheath);
-  }
-  hide(){this.sheath.visible=this.sparks.visible=this.rocks.visible=false;}
+  constructor(group:THREE.Group){group.add(this.sparks,this.rocks);}
+  hide(){this.sparks.visible=this.rocks.visible=false;}
   fly(p:THREE.Vector3,axis:THREE.Vector3,r:number,left:number,close:boolean){
-    const mesh=this.sheath;
-    mesh.visible=true;
-    mesh.position.copy(p);
-    mesh.scale.setScalar(r);
-    mesh.material.uniforms.uAge.value=-left;
-    mesh.material.uniforms.uAxis.value.copy(axis);
     if(close){
       this.sparks.visible=true;
       this.sparks.position.copy(p);
@@ -220,7 +161,7 @@ export class MeteorShock{
     if(mesh.visible)mesh.instanceMatrix.needsUpdate=mesh.instanceColor!.needsUpdate=true;
   }
   dispose(){
-    for(const o of [this.sparks,this.rocks,this.sheath]){
+    for(const o of [this.sparks,this.rocks]){
       o.geometry.dispose();o.material.dispose();o.removeFromParent();
     }
     this.rocks.dispose();

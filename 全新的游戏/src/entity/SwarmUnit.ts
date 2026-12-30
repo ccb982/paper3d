@@ -103,7 +103,7 @@ export type SquadIntent = 'attack' | 'hold' | 'guard' | 'build' | 'patrol' | 'wi
 export interface TacticalOrder {
   kind: SquadOrderKind;
   path?: { x: number; z: number }[];
-  target?: { x: number; z: number; r?: number };
+  target?: { x: number; z: number; y?:number; r?: number };
   formation?: 'column' | 'line' | 'loose' | 'wings';
   startAfter?: number;
   signal?: number;

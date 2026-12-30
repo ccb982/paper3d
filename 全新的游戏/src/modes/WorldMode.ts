@@ -13,6 +13,8 @@ import * as THREE from 'three';
 import type { IGameMode, IGameModeContext } from '../core/IGameMode';
 import type { GameSession } from '../core/Session';
 import { SaveSystem } from '../core/SaveSystem';
+import { grantDeveloperReward,developerEnabled,isDeveloperPanelOpen,type DeveloperKind,type DeveloperDisaster,type DeveloperResult } from '../services/debug/DeveloperCommands';
+import {createInputActions} from '../platform/input/InputActions';
 import { RelayEncounter } from './world/RelayEncounter';
 import { ChestEncounter } from './world/ChestEncounter';
 import { DisasterEncounter } from './world/DisasterEncounter';
@@ -25,7 +27,7 @@ import type { Asset } from '../vendor/player';
 import type { FluidEffect } from '../vendor/player/fluid/FluidEffect';
 import { compositeFrameToCanvas } from '../services/item/BasicMaterialsIcons';
 import { SentinelProjectile } from '../services/fx/SentinelProjectile';
-import { CoverEntity, COVER_DEPLOY_BUILD_TIME, coverTopAt, updateWallAuras, snapshotCovers, ownCoverBlocksFrom, coverCount, forEachCover } from '../entity/CoverEntity';
+import { CoverEntity, COVER_DEPLOY_BUILD_TIME, updateWallAuras, snapshotCovers, ownCoverBlocksFrom, coverCount, forEachCover } from '../entity/CoverEntity';
 import {
   loadWorldState, saveWorldState, pruneWorldStates,
   type WorldStateData,
@@ -40,13 +42,14 @@ import type { EntityBase } from '../entity/EntityBase';
 import { Player } from '../entity/player/Player';
 import { PlayerPipeline } from '../systems/player/PlayerPipeline';
 import { ShipEntity } from '../entity/ShipEntity';
+import {shipHullDistance} from '../entity/ship/hullShape';
 import { resolveShipDockSpawn } from '../services/ship/DockResolver';
 import { applyShipDamage, damageShip, isShipDestroyed, reviveShip } from '../systems/ship/ShipState';
 import travelConfig from '../config/travel.json';
 import { EnemyBase } from '../entity/EnemyBase';
 import { AllyBase, type AllyWorldPort, type AllyBeamShot } from '../entity/ally/AllyBase';
 import { buildAllyRoster } from './world/AllyRosterSnapshot';
-import {resolveAllyDamage,shipAllySupport,resolveAllyAura,allySupportStrength,RELAY_SUPPORT_RADIUS} from '../systems/ally/AllyProgression';
+import {resolveAllyDamage,sessionAllySupport,resolveAllyAura,allySupportStrength,RELAY_SUPPORT_RADIUS} from '../systems/ally/AllyProgression';
 import { DroneAlly } from '../entity/ally/DroneAlly';
 import { SentinelAlly } from '../entity/ally/SentinelAlly';
 import { TurretAlly, TURRET_CONFIG, TURRET_MERGED_HP_SCALE, type TurretKind } from '../entity/turret/TurretAlly';
@@ -128,7 +131,7 @@ import { type DifficultyProfile } from '../systems/difficulty';
 // ★ 击杀统计 + 每日敌人总数（2026-09-20 重做）：**蜂群引擎直管**（SwarmSystem.ledger）
 //   口径：total = 引擎 beginDay 预计算并冻结；spawned/kills/recalled 三计数只增；
 //   Session.dayProgress.enemies 只是存档镜像（WorldMode 每 0.1s 回写，换日清）。
-import { AGENT_TARGET_SENTINEL, AGENT_TARGET_SHIP, AGENT_TIER_FAR, AIR_ALTITUDE_DEFAULT, AIR_BOB_AMP, AIR_BOB_RATE, type AgentSnapshot } from '../systems/swarm/AgentPool';
+import { AGENT_TIER_FAR, AIR_ALTITUDE_DEFAULT, AIR_BOB_AMP, AIR_BOB_RATE, type AgentSnapshot } from '../systems/swarm/AgentPool';
 import { entityPerf } from '../entity/EntityPerf';
 import { NpcEntity } from '../entity/NpcEntity';
 import { VisitorNpcBase } from '../entity/VisitorNpc';
@@ -664,7 +667,7 @@ export class WorldMode implements IGameMode {
 
     // ---- ★ 创建私有输入绑定 ----
     const inputCanvas = ctx.renderer.domElement;
-    this.binding = isTouchDevice() ? new TouchBinding({mode:'world',canvas:inputCanvas,onCameraSettings:()=>{if(!this.worldUIManager||this.worldUIManager.hasModalOpen||this.player.dead||this.relay?.busy)return;this.worldUIManager.openCameraSettings();this.binding?.setLockSuspended(true);}}) : new DesktopBinding(window,inputCanvas);
+    this.binding = isTouchDevice() ? new TouchBinding({mode:'world',canvas:inputCanvas,onCameraSettings:()=>{if(!this.worldUIManager||this.worldUIManager.hasModalOpen||this.player.dead||this.relay?.locksPlayer)return;this.worldUIManager.openCameraSettings();this.binding?.setLockSuspended(true);}}) : new DesktopBinding(window,inputCanvas);
 
     // ---- ★ 统一空间层（初始 3×3 chunk，玩家驱动扩张） ----
     // ★ 当天地图种子 = 主种子 × 天数（同局同天恒同图；换天/换局换图）
@@ -867,7 +870,7 @@ export class WorldMode implements IGameMode {
       this.supportZoneFx=new SupportZoneEffects(renderManager.fxRuntime,()=>{
         if(this.phase!=='explore'||!this.session||this.bossRun)return null;
         const centers:SupportZone[]=[];
-        if(this.ship&&!this.shipDestroyed&&!isShipDestroyed(this.session))centers.push({id:'ship',position:this.ship.position,radius:shipAllySupport(this.session.ship.techTree).radius});
+        if(this.ship&&!this.shipDestroyed&&!isShipDestroyed(this.session))centers.push({id:'ship',position:this.ship.position,radius:sessionAllySupport(this.session).radius});
         for(const n of this.relay?.nodes??[])if(n.online)centers.push({id:n.id,position:n,radius:RELAY_SUPPORT_RADIUS});
         return centers;
       },(x,z,y)=>this.raster.surfaceHeightAtFor(x,z,y));
@@ -957,8 +960,8 @@ export class WorldMode implements IGameMode {
       swarm: this.swarm, spawner: this.spawner, raster: this.raster, scene: this.scene!,
       entities: this.entities, chunks: this.chunks,
       enemies: () => this.enemies, mobDefs: () => this.mobDefs,
-      player: () => ({ x: this.player.position.x, z: this.player.position.z }),
-      ship: () => ({ x: this.ship.position.x, z: this.ship.position.z }),
+      player: () => ({...this.player.position}),
+      ship: () => ({...this.ship.position}),
       surfaceAt: (x, z) => this.deploySurfaceAt(x, z, 0),
       explorationSites: now=>this.bossRun?[]:guardSites.scan(now,this.ship.position),
     });
@@ -1010,11 +1013,7 @@ export class WorldMode implements IGameMode {
     this.swarmHooks.onDirective = (uid, order, directive, until) =>
       this.spawner.applyOrderToEntity(uid, order, directive, until);
     // ★ 远程代理射击（真弹道；箭/法球按 skin 选池；源用 AGENT_SOURCE 与代理近战同口径）
-    this.swarmHooks.onAgentRanged = (tk, dmg, x, z, tx, tz, skin, speed, life, spread) => {
-      const oy = this.raster.surfaceHeightAt(x, z) + 1.0;
-      const aimY = tk === AGENT_TARGET_SENTINEL ? 1.2
-        : tk === AGENT_TARGET_SHIP ? this.ship.position.y + 2
-        : this.player.hitAnchorY();
+    this.swarmHooks.onAgentRanged = (_tk, dmg, x, z, tx, tz, skin, speed, life, spread,oy,aimY) => {
       let dx = tx - x, dy = aimY - oy, dz = tz - z;
       const len = Math.hypot(dx, dy, dz) || 1;
       dx /= len; dy /= len; dz /= len;
@@ -1033,8 +1032,9 @@ export class WorldMode implements IGameMode {
         bulletSkin: skin === 1 ? 'fireball' : 'arrow',
       });
     };
-    this.swarmHooks.melee = (tk, dmg, x, z) => this.spawner.agentMelee(tk, dmg, x, z);
-    this.swarmHooks.nearestTaunt = (x, z) => this.spawner.nearestTauntSentinel(x, z);
+    this.swarmHooks.melee = (tk,dmg,x,z,y,range) => this.spawner.agentMelee(tk,dmg,x,z,y,range);
+    this.swarmHooks.shipMeleeDistance=(x,y,z)=>shipHullDistance({x,y,z},this.ship.position,this.ship.headingValue);
+    this.swarmHooks.nearestTaunt = (x,z,y) => this.spawner.nearestTauntSentinel(x,z,y);
     this.swarmHooks.onAgentKilled = (mobIndex, x, y, z) => this.onAgentKilled(mobIndex, x, y, z);
     this.swarmHooks.onAgentDetonated = (x,y,z,power) => this.bomberBursts.enqueue('fuse',x,y,z,power);
     // ★ 代理真离场（击杀/回收；升格换载体不触发）→ 对象仓同 uid 冻结副本已成孤儿：立即回收
@@ -1075,14 +1075,14 @@ export class WorldMode implements IGameMode {
       ctx.session, this.itemManager, this.interactionManager, this.raster, spawn,
       this.pendingWorldState?.explored ?? null,
     );
-    this.worldUIManager.setContextInteraction(()=>{if(this.binding instanceof TouchBinding)this.binding.requestInteract();});
+    this.worldUIManager.setContextInteraction(manual=>{if(this.binding instanceof TouchBinding)this.binding.requestInteract(manual);});
     if (!this.bossRun) this.relay = new RelayEncounter(ctx.scene, ctx.session, this.raster, this.spawner,
-      this.player, text => this.worldUIManager.showNotice(text, 5));
+      this.player, text => this.worldUIManager.showNotice(text, 5),()=>this.drones);
     if (!this.bossRun) this.chests = new ChestEncounter(ctx.scene, ctx.session, this.raster, this.itemManager,
       this.player, text => this.worldUIManager.showNotice(text, 9),g=>this.onDialogueGrant(g));
     if (!this.bossRun) this.disasters = new DisasterEncounter({
       session:ctx.session, scene:ctx.scene, player:this.player, ship:this.ship, entities:this.entities,
-      swarm:this.swarm, raster:this.raster, chunks:this.chunks, fires:this.landingFire.fires,
+      swarm:this.swarm, raster:this.raster, chunks:this.chunks, fires:this.landingFire.fires, spellWalls:this.spellWalls,
       notice:(text,seconds)=>this.worldUIManager.showNotice(text,seconds),
       flash:strength=>this.worldUIManager.flashExplosion(strength), saveWorld:()=>this.saveWorldStateNow(),
     });
@@ -1326,7 +1326,7 @@ export class WorldMode implements IGameMode {
       allBulletPools: [this.bullets, this.enemyBullets, this.enemyBolts, this.turretBullets],
       onSceneContact: (from,to) => { this.landingFire.fires.touch(from,to); },
       chunks: this.chunks,
-      spawnSentinelAt: (x, z) => this.spawnSentinelAt(x, z),
+      spawnSentinelAt: (x, z, y) => this.spawnSentinelAt(x, z, y),
       spawnItemDrops: (impact) => this.spawnItemDrops(impact),
       agitateWaterNear: (x, z, fromPlayer) => this.waterFx.agitateNear(x, z, 0.6, fromPlayer),
       showAgentDamage: (x, y, z, dmg) => this.showFloatingAt(x, y, z, String(dmg), 'normal'),
@@ -1545,7 +1545,7 @@ export class WorldMode implements IGameMode {
     });
     // ★ 世界状态缓存：恢复墙 / 召唤友军（出击槽友军由 syncSlotAllies 自然重建）
     if(this.scene)registerWorldPlacementFactories(this.entities,this.scene,this.playerCovers,
-      (x,z,dormant)=>this.spawnSentinelAt(x,z,dormant),(kind,x,z)=>this.spawnTurret(kind,x,z));
+      (x,z,y,dormant)=>this.spawnSentinelAt(x,z,y,dormant),(kind,x,z,y)=>this.spawnTurret(kind,x,z,y));
     if (this.pendingWorldState) {
       this.restoreWorldState(this.pendingWorldState);
       this.pendingWorldState = null;
@@ -1555,6 +1555,18 @@ export class WorldMode implements IGameMode {
     window.addEventListener('beforeunload', this.worldStateUnload);
   }
 
+  canOpenDeveloper():boolean{return !!this.session&&!this.returning&&!this.shipDestroyed&&!this.worldUIManager?.hasModalOpen&&!this.dialogue?.isActive&&!isMiniGameRunning();}
+  canDeveloperDisaster():boolean{return this.phase==='explore'&&!this.returning&&!this.shipDestroyed&&!this.player?.dead&&!!this.disasters;}
+  developerGrant(kind:DeveloperKind,id:string,count:number):DeveloperResult {
+    if(!this.session||this.returning||this.shipDestroyed)return {ok:false,message:'当前无法添加'};
+    return grantDeveloperReward(this.session,this.itemManager,kind,id,count,g=>this.onDialogueGrant(g));
+  }
+  developerDisaster(kind:DeveloperDisaster):DeveloperResult {
+    if(!developerEnabled()||!this.canDeveloperDisaster())return {ok:false,message:'仅普通战场落地后可召唤天灾'};
+    if(kind==='stop')return this.disasters!.stopActive()
+      ?{ok:true,message:'已结束本次天灾'}:{ok:false,message:'当前没有进行中的天灾'};
+    return this.disasters!.force(kind)?{ok:true,message:'天灾已启动，请返回战场观察'}:{ok:false,message:'已有天灾正在进行，可先点击「结束天灾」'};
+  }
   /** 每帧驱动（自包含：输入 → 物理 → 相机 → 实体 → AI） */
   update(dt: number): void {
     if(this.returnSequence){
@@ -1566,6 +1578,9 @@ export class WorldMode implements IGameMode {
     const _t0 = performance.now();
     this.binding.update();
     const input = this.binding.input;
+    const developerOpen=isDeveloperPanelOpen();
+    const relayHelpOpen=this.worldUIManager.isRelayHelpOpen;
+    if(developerOpen||relayHelpOpen)Object.assign(input,createInputActions());
     const attackPressed = this.binding.consumeAttack();
     const look = this.binding.consumeLook();
     let zoom = this.binding.consumeZoom();
@@ -1599,8 +1614,8 @@ export class WorldMode implements IGameMode {
     const talking = this.dialogue?.isActive ?? false;
     // ★ 小游戏（校队检测 alignment_trial 等）运行中：鼠标归小游戏、世界输入不消费
     const miniGameRunning = isMiniGameRunning();
-    const repairing = this.relay?.busy;
-    const uiLocked = inInterior || talking || miniGameRunning || repairing || !!this.player.cold?.frozen;
+    const repairing = this.relay?.locksPlayer;
+    const uiLocked = developerOpen || relayHelpOpen || inInterior || talking || miniGameRunning || repairing || !!this.player.cold?.frozen;
     if (this.phase === 'explore' && !this.shipDestroyed) {
       this.relay?.scan(dt, this.ship.position, !uiLocked && !this.worldUIManager.hasModalOpen);
       this.chests?.scan(dt, !uiLocked && !this.worldUIManager.hasModalOpen);
@@ -1661,9 +1676,10 @@ export class WorldMode implements IGameMode {
     }
     // ★ 按 F：就近 NPC / 途中访客对话 / 进舰内（仅降落后；飞行中不进）
     //   沿触发（**不能 held**：舱内 F 出舱后，若仍 held 会当帧再次进舱 → "按 F 又进舰船里"）
+    const manualRepair=this.binding.consumeManualInteract();
     if (this.binding.consumeInteract() && this.phase === 'explore' && !this.player.dead &&
-        (!this.player.cold?.frozen || repairing) &&
-        !this.shipDestroyed && !talking && !miniGameRunning && !this.worldUIManager.hasModalOpen && !this.relay?.interact() && !this.chests?.interact()) {
+        (!this.player.cold?.frozen || this.relay?.busy) &&
+        !this.shipDestroyed && !talking && !miniGameRunning && !this.worldUIManager.hasModalOpen && !this.relay?.interact(manualRepair) && !this.chests?.interact()) {
       // ★ 炮台收回优先（2026-12-14）：站在炮台旁按 F = 收回背包（不误触进舰）
       const p1 = this.player.position;
       const nearTurret = this.nearestTurret(p1.x, p1.z, TURRET_RECALL_R);
@@ -1682,8 +1698,8 @@ export class WorldMode implements IGameMode {
       // ★ 炮台收回提示（仅探索期；每帧查找代价极小 —— 炮台数量个位数）
       const recallable = this.phase === 'explore' && !this.player.dead
         ? this.nearestTurret(p0.x, p0.z, TURRET_RECALL_R) : null;
-      if (talking || miniGameRunning || this.relay?.busy || this.worldUIManager.hasModalOpen) this.worldUIManager.setBoardPrompt(false);
-      else if (this.relay?.prompt) this.worldUIManager.setBoardPrompt(true, this.relay.prompt);
+      if (relayHelpOpen || talking || miniGameRunning || this.relay?.busy || this.worldUIManager.hasModalOpen) this.worldUIManager.setBoardPrompt(false);
+      else if (this.relay?.prompt) this.worldUIManager.setBoardPrompt(true,this.relay.prompt,this.relay.manualPrompt);
       else if (this.chests?.prompt) this.worldUIManager.setBoardPrompt(true, this.chests.prompt);
       else if (recallable) this.worldUIManager.setBoardPrompt(true, `收回${TURRET_CONFIG[recallable.kind].name}`);
       else if (this.nearbyNpc) this.worldUIManager.setBoardPrompt(true, `与${this.nearbyNpc.displayName}交谈`);
@@ -1702,7 +1718,7 @@ export class WorldMode implements IGameMode {
     //   ★ 补小游戏这一项（2026-10-27）：舰船外做校队检测时鼠标仍被藏着 ——
     //     那时对话已结束(talking=false)、没开面板(hasModalOpen=false)、phase 仍 explore，
     //     三个条件全不成立就漏了；舰内因 interior 恰好躲过，所以只有舰船外复现。
-    const uiOpen = this.worldUIManager.hasModalOpen || talking
+    const uiOpen = developerOpen || relayHelpOpen || this.worldUIManager.hasModalOpen || talking
       || isMiniGameRunning() || this.phase === 'interior';
     this.binding.setPhase(this.phase);
     this.binding.setLockSuspended(uiOpen);
@@ -1777,6 +1793,8 @@ export class WorldMode implements IGameMode {
     // ★ 远层代理（35m 外敌人）：小地图/大地图与实体同口径播报（≤90m）
     uic.swarm = this.swarm.pool;
     uic.relays = this.relay?.nodes;
+    uic.connectedRelays = this.session?.production.relays.length??0;
+    uic.allySupport = sessionAllySupport(this.session);
     uic.chests = this.chests?.nodes;
     uic.playerStats.hp = this.player.hp;
     uic.playerStats.maxHp = queryFinalStats(this.player).maxHp;
@@ -1835,7 +1853,7 @@ export class WorldMode implements IGameMode {
     // AI 上下文
     this.aiCtx.dt = dt;
     this.aiCtx.time += dt;
-    this.aiCtx.findTarget = () => ({ x: pp.x, z: pp.y });
+    this.aiCtx.findTarget = () => ({ x: pp.x, y:this.player.position.y,z: pp.y,aimY:this.player.hitAnchorY(),actor:this.player });
     this.aiCtx.focusX = pp.x;
     this.aiCtx.focusZ = pp.y;
     // ★ 焦点瞄准高度 = 玩家受击锚点（贴片 65% 胸口）——远程弹道纵向瞄准用
@@ -1851,8 +1869,8 @@ export class WorldMode implements IGameMode {
       // ---- ★ 蜂群（《敌人管线设计.md》）：远层代理升/降格 + 降频决策/移动 ----
       const camF = this.cameraCtrl.getFrame().forward;
       const hooks = this.swarmHooks;
-      hooks.playerX = pp.x; hooks.playerZ = pp.y;
-      hooks.shipX = this.ship.position.x; hooks.shipZ = this.ship.position.z;
+      hooks.playerX = pp.x; hooks.playerZ = pp.y;hooks.playerY=this.player.position.y;hooks.playerAimY=this.player.hitAnchorY();
+      hooks.shipX = this.ship.position.x; hooks.shipZ = this.ship.position.z;hooks.shipY=this.ship.position.y;hooks.shipAimY=this.ship.hitAnchorY();
       hooks.camForwardX = camF.x; hooks.camForwardZ = camF.z;
       hooks.entityCount = this.enemies.length;
       // 普通战斗按落地至日落的剩余白昼推进。飞行和 HUD 共用同一个太阳钟。
@@ -1929,7 +1947,7 @@ export class WorldMode implements IGameMode {
     //   先于实体管线，保证本帧 syncRender 使用新位置。
     const _e0 = performance.now();
     // One input-frame snapshot for both companion focus and the later player action.
-    const handsFree = !repairing && !this.relay?.busy && !this.player.cold?.frozen;
+    const handsFree = !repairing && !this.relay?.locksPlayer && !this.player.cold?.frozen;
     this.playerAim.beginFrame(this.camera,this.vis,this.phase==='explore'&&!this.player.dead&&!uiLocked&&handsFree&&!this.worldUIManager.isMapPanelOpen);
     if (this.drones.length > 0) {
       // ★ 祖宗共享流体：每帧只步进一次（有存活祖宗时），且 30Hz 节流省 GPU
@@ -2311,7 +2329,7 @@ export class WorldMode implements IGameMode {
     // 所有物理步及游戏地形接触均完成后统一提交；同帧所有来源共用一个地形批次。
     this.chunks.flushBulletImpactBatch();
     this.relay?.finishFrame(dt, this.phase === 'explore' && !this.shipDestroyed && !this.returning
-      && !talking && !miniGameRunning && !this.worldUIManager.hasModalOpen && (this.session?.ship.hp ?? 0) > 0);
+      && (!this.relay?.locksPlayer||(!talking&&!miniGameRunning&&!this.worldUIManager.hasModalOpen)) && (this.session?.ship.hp ?? 0) > 0);
 
     // ★ 性能细分落账（每帧覆写；main.ts HUD 读取）
     const _t7 = performance.now();
@@ -2592,7 +2610,7 @@ export class WorldMode implements IGameMode {
   private cameraRay(){return gameCameraRay(this.camera!);}
 
   private firePlayerBullet(): void {
-    if (this.relay?.busy || this.player.cold?.frozen) return;
+    if (this.relay?.locksPlayer || this.player.cold?.frozen) return;
     // ★ 弹药槽里的消耗品：攻击键 = 使用（回血/增益等；用户定 2026-12-14）
     if (this.selectedQuickItem !== 'default' && this.itemManager) {
       const arch = this.itemManager.getArchetype(this.selectedQuickItem);
@@ -2609,7 +2627,7 @@ export class WorldMode implements IGameMode {
         this.spellWalls.preloadPresentation(renderManager.fxRuntime,this.scene);
         if(!this.spellWalls.castReady)return; // Don't consume the item before its visible icon is loaded.
         const {aim,arc}=this.throwItemPlan(),p=this.player.position;
-        if(this.spellWalls.cast(arc.from,aim,Math.atan2(aim.x-p.x,aim.z-p.z),(x,z)=>this.deploySurfaceAt(x,z,aim.y+1))){
+        if(this.spellWalls.cast(arc.from,aim,Math.atan2(aim.x-p.x,aim.z-p.z),(x,z)=>this.deploySurfaceAt(x,z,aim.y),queryFinalStats(this.player).attackPower)){
           this.itemManager.removeItem('player',SPELL_WALL.itemId,1);
           this.fieldFx?.deploy(SPELL_WALL.itemId,arc.from);
         }
@@ -2750,12 +2768,12 @@ export class WorldMode implements IGameMode {
   }
 
   /** ★ 在指定落点生成祖宗（站桩友军）：每个祖宗都是独立实体，可多个并存（列表按落地顺序追加） */
-  private spawnSentinelAt(x: number, z: number, dormant = false): SentinelAlly|null {
+  private spawnSentinelAt(x: number, z: number, surfaceY:number, dormant = false): SentinelAlly|null {
     if (!this.scene || !this.player) return null;
     const asset = this.sentinelAsset ?? this.droneAsset;
     if (!asset) return null;
     // ★ 与主角同尺寸（主角 applyRenderScale(2.0)）；中心锚点 → 半身高贴身摆放（可调）
-    const py = this.raster.surfaceHeightAt(x, z) + 0.5;
+    const py = this.deploySurfaceAt(x,z,surfaceY) + 0.5;
     const s = new SentinelAlly(this.entities, this.scene, asset, { x, y: py, z, scale: 2.0 });
     s.slotIndex = -1;
     s.itemId = 'zuzong';
@@ -2801,19 +2819,19 @@ export class WorldMode implements IGameMode {
       return;
     }
     const aim = this.deployAimPoint();
-    const t = this.spawnTurret(kind, aim.x, aim.z);
+    const t = this.spawnTurret(kind, aim.x, aim.z, aim.y);
     if (!t) return;
     // ★ 自动合体：附近另一种单炮台
     const otherKind: Exclude<TurretKind, 'merged'> = kind === 'dryer' ? 'washer' : 'dryer';
-    const other = this.findSingleTurret(otherKind, aim.x, aim.z, TURRET_MERGE_R);
+    const other = this.findSingleTurret(otherKind, aim.x, aim.z, t.position.y, TURRET_MERGE_R);
     if (other) this.mergeTurrets(t, other);
     else this.fieldFx?.deploy(kind==='dryer'?'hair_dryer':'washing_machine',t.position);
   }
 
   /** 生成炮台实体（返回 null = 场景/素材缺失） */
-  private spawnTurret(kind: TurretKind, x: number, z: number): TurretAlly | null {
+  private spawnTurret(kind: TurretKind, x: number, z: number, surfaceY:number): TurretAlly | null {
     if (!this.scene || !this.player || !this.turretAsset) return null;
-    const gy = this.raster.surfaceHeightAt(x, z) + 0.5;
+    const gy = this.deploySurfaceAt(x,z,surfaceY) + 0.5;
     const t = new TurretAlly(this.entities, this.scene, this.turretAsset, { x, y: gy, z, kind });
     t.stationaryBaseY = gy;
     t.owner = this.player;   // ★ 伤害按主人实时攻击力现算（与友军同口径）
@@ -2830,11 +2848,11 @@ export class WorldMode implements IGameMode {
   }
 
   /** 半径内最近的指定形态单炮台（存活） */
-  private findSingleTurret(kind: Exclude<TurretKind, 'merged'>, x: number, z: number, r: number): TurretAlly | null {
+  private findSingleTurret(kind: Exclude<TurretKind, 'merged'>, x: number, z: number, y:number, r: number): TurretAlly | null {
     let best: TurretAlly | null = null;
     let bestD2 = r * r;
     for (const a of allySystem.allies) {
-      if (!(a instanceof TurretAlly) || a.kind !== kind || a.hp <= 0) continue;
+      if (!(a instanceof TurretAlly) || a.kind !== kind || a.hp <= 0 || Math.abs(a.position.y-y)>1.5) continue;
       const dx = a.position.x - x, dz = a.position.z - z;
       const d2 = dx * dx + dz * dz;
       if (d2 < bestD2) { bestD2 = d2; best = a; }
@@ -2846,11 +2864,12 @@ export class WorldMode implements IGameMode {
   private mergeTurrets(a: TurretAlly, b: TurretAlly): void {
     const mx = (a.position.x + b.position.x) / 2;
     const mz = (a.position.z + b.position.z) / 2;
+    const my = (a.position.y + b.position.y) / 2-.5;
     allySystem.remove(a);
     a.retire('despawned');
     allySystem.remove(b);
     b.retire('despawned');
-    const m = this.spawnTurret('merged', mx, mz);
+    const m = this.spawnTurret('merged', mx, mz,my);
     if (!m) return;
     this.fieldFx?.deploy('merge',m.position);
     this.showFloatingAt(mx, m.position.y + 2.6, mz, '炮台组装完成', 'heal');
@@ -2950,10 +2969,7 @@ export class WorldMode implements IGameMode {
    *  ★ 2026-12-01 用户：**飞船不参与放置判定** —— 在飞船下方/附近放置时，
    *    不再把舰船甲板当成放置面（否则落点会吸到船上）。 */
   private deploySurfaceAt(x: number, z: number, y: number): number {
-    let h = this.raster.surfaceHeightAtFor(x, z, y);
-    const wallTop = coverTopAt(x, z);
-    if (wallTop !== null && wallTop > h) h = wallTop;
-    return h;
+    return this.raster.placementHeightAt(x,z,y);
   }
 
   /** Shared bounded game placement + authored visual arc for all three thrown items. */
@@ -2961,7 +2977,7 @@ export class WorldMode implements IGameMode {
     const p=this.player.position,ray=this.cameraRay();
     const cameraOffset=Math.hypot(ray.origin.x-p.x,ray.origin.z-p.z);
     const selected=this.deployAimPoint(Math.min(CROSSHAIR_CONVERGE_DIST,DEPLOY_ITEM_RADIUS+cameraOffset),ray);
-    const aim=clampDeployPoint(p,selected,(x,z)=>this.deploySurfaceAt(x,z,p.y+1));
+    const aim=clampDeployPoint(p,selected,(x,z)=>this.deploySurfaceAt(x,z,selected.y));
     const dx=aim.x-p.x,dz=aim.z-p.z,d=Math.hypot(dx,dz),offset=Math.min(1.05,d*.25);
     const from={x:p.x+(d?dx/d*offset:0),y:p.y+1.25,z:p.z+(d?dz/d*offset:0)};
     const arc=makeDeployArc(from,{x:aim.x,y:aim.y+.18,z:aim.z});
@@ -2972,7 +2988,8 @@ export class WorldMode implements IGameMode {
    *  —— 不锁敌人/代理、不做范围判定；预览与实际落点共用本函数（预览 = 实际）。
    *  放置面包含墙顶 → 允许"墙上加墙"。 */
   private deployAimPoint(maxD=CROSSHAIR_CONVERGE_DIST,ray=this.cameraRay()): { x: number; y: number; z: number } {
-    const step = 1.5;
+    // A downward probe must not step through the .6m roof layer selection band.
+    const step = .45;
     let prevT = 0;
     for (let t = step; t <= maxD; t += step) {
       const x = ray.origin.x + ray.dir.x * t;
@@ -2989,13 +3006,13 @@ export class WorldMode implements IGameMode {
         }
         const x2 = ray.origin.x + ray.dir.x * hi;
         const z2 = ray.origin.z + ray.dir.z * hi;
-        return { x: x2, y: this.deploySurfaceAt(x2, z2, ray.origin.y), z: z2 };
+        return { x: x2, y: this.deploySurfaceAt(x2, z2, ray.origin.y+ray.dir.y*hi), z: z2 };
       }
       prevT = t;
     }
     const x = ray.origin.x + ray.dir.x * maxD;
     const z = ray.origin.z + ray.dir.z * maxD;
-    return { x, y: this.deploySurfaceAt(x, z, ray.origin.y), z };
+    return { x, y: this.deploySurfaceAt(x, z, ray.origin.y+ray.dir.y*maxD), z };
   }
 
   /** ★ 投送落点预览：选中「祖宗 / 掩体 / 炮台」时在准星落点显示投放圈/足迹（其余情况隐藏） */
@@ -3005,7 +3022,7 @@ export class WorldMode implements IGameMode {
     const q = this.selectedQuickItem;
     const isTurret = q === 'hair_dryer' || q === 'washing_machine';
     const isDeploy = q === 'zuzong' || q === 'cover' || q === 'tumu_laojie' || isTurret || q===SPELL_WALL.itemId;
-    if (this.phase !== 'explore' || this.relay?.busy || this.player.cold?.frozen || !isDeploy || this.player.dead || this.player.controlLocked
+    if (this.phase !== 'explore' || this.relay?.locksPlayer || this.player.cold?.frozen || !isDeploy || this.player.dead || this.player.controlLocked
       || !this.itemManager?.hasItem('player', q, 1)) {
       dp.hide();
       return;
@@ -3059,10 +3076,10 @@ export class WorldMode implements IGameMode {
 
   /** ★ 玩家城墙/墙落成（含上限：超出先拆最早的一面） */
   private playerCovers: CoverEntity[] = [];
-  private spawnCoverAt(x: number, z: number, heading: number, variant: 'cover' | 'wall' = 'cover'): void {
+  private spawnCoverAt(x: number, z: number, heading: number, variant: 'cover' | 'wall',surfaceY:number): void {
     if (!this.scene) return;
     // ★ 放置面 = 地形 / 墙顶 取最高（允许墙上加墙、允许穿模；飞船不参与判定）
-    const y = this.deploySurfaceAt(x, z, this.raster.surfaceHeightAt(x, z) + 1);
+    const y = this.deploySurfaceAt(x,z,surfaceY);
     // ★ 血量口径（2026-12-01 用户定调）：基础血量 + 主角生命上限 × 比例
     //   （player 尚未创建时按 0 计 → 只取基础值）
     const playerMaxHp = this.player ? queryFinalStats(this.player).maxHp : 0;
@@ -3103,7 +3120,7 @@ export class WorldMode implements IGameMode {
         if (land) {
           this.sentinelShots.splice(i, 1);
           shot.dispose();
-          this.spawnCoverAt(rec.targetX, rec.targetZ, rec.heading, rec.variant);
+          this.spawnCoverAt(rec.targetX, rec.targetZ, rec.heading, rec.variant,shot.sprite.position.y-.18);
         }
         continue;
       }
@@ -3121,7 +3138,7 @@ export class WorldMode implements IGameMode {
         this.sentinelShots.splice(i, 1);
         const p = shot.sprite.position;
         shot.dispose();
-        if (rec.spawnOnLand) this.spawnSentinelAt(p.x,p.z);
+        if (rec.spawnOnLand) this.spawnSentinelAt(p.x,p.z,p.y-(land ? .18 : 0));
       }
     }
   }
@@ -3159,23 +3176,9 @@ export class WorldMode implements IGameMode {
     return null;
   }
 
-  /** ★★ 敌人索敌候选的**活对象槽**（6 个：城墙 / 祖宗 / 墙 / 玩家 / 舰船 / 友军；复用零分配）。
-   *
-   *  ★★ 不变量：这里返回的候选**必须是"每帧原地更新 x/z 的活对象"**。
-   *   `conditions.seePlayer` 把候选对象**引用**直接写进 `ctx.target`，而 seePlayer
-   *   **只挂在 patrol 上**（chase/attack 期间不重跑索敌）。于是：
-   *
-   *     · 候选是活对象 → ctx.target 自动跟着目标跑，弹道/追击/脱战判定全部正确；
-   *     · 候选若是坐标拷贝（`{ x: p.x, z: p.z }`）→ ctx.target 退化成
-   *       **"看见那一刻的坐标快照"**，inRange / outOfRange / loseTarget 全按快照判定。
-   *       首当其冲的是**远程兵**：它的 `attackFinished → chase`（持续开火设计）
-   *       → 永不回 patrol → 永不重跑 seePlayer → **永久锁死在旧坐标上朝空气射击**
-   *       （2026-09-18 实测：玩家跑到 38m 外，弹道与真实方向夹角 157.7°，且不会脱战）。
-   *       近战兵只是"侥幸"能靠 `attackFinished → patrol` 重新索敌，同样在追鬼影。
-   *
-   *  ⚠️ 改这里请保持"活对象"语义；别再写 `{ x: …, z: … }`。
-   *  （slots[0] 城墙 / slots[1] 祖宗 带 radius = 嘲讽半径；其余 radius 必须为 undefined ——
-   *    `retarget` 用 `c.radius === undefined` 区分"普通目标"与"吸仇恨目标"。）
+  /** 敌人索敌候选的六个复用槽。
+   * 候选携带实际 actor 引用与 XYZ，选择时复制槽数据，之后由每个敌人独立刷新活目标。
+   * 城墙和祖宗带 radius 表示嘲讽，其余槽为普通目标。
    */
   private readonly candSlots: TargetCandidate[] = [
     { x: 0, z: 0, radius: COVER_TAUNT_RADIUS },    // 0 城墙（最高优先·吸仇恨）
@@ -3200,7 +3203,7 @@ export class WorldMode implements IGameMode {
    *  ① 城墙（TAUNT 半径内）② 祖宗（TAUNT 半径内）
    *  ③ 墙 / 玩家 / 舰船（同优先级，按距离近→远）④ 无人机（最低）
    *  条件侧按序取第一个"在该敌视野半径内"的候选 → 实现攻击优先级队列
-   *  ★★ 返回的是**活对象**（引用），见 candSlots 的不变量说明。 */
+   *  返回复用槽；选中的 actor 由各敌人独立保留，禁止跨敌共享选中目标。 */
   private enemyTargetCandidates(enemy: EnemyBase): TargetCandidate[] {
     const h = this.candHost;
     h.covers = this.playerCovers;
@@ -3302,7 +3305,7 @@ export class WorldMode implements IGameMode {
   /** ★ 选格（点击 / 数字键 1-6；0 = 基础子弹）。
    *  点当前已选中的槽 = 取消选中（回基础子弹），因为基础子弹不占栏。 */
   private selectQuickSlot(index: number): void {
-    if (this.relay?.busy || this.player.cold?.frozen) return;
+    if (this.relay?.locksPlayer || this.player.cold?.frozen) return;
     if (index <= 0 || index > this.quickSlots.length) {
       this.selectedSlot = 0;
       this.selectedQuickItem = 'default';
@@ -4238,7 +4241,7 @@ export class WorldMode implements IGameMode {
       renderer: this.renderer,
     });
     interior.setupCamera(this.camera);
-    interior.setUiBlocking(() => this.dialogue?.isActive || isMiniGameRunning()
+    interior.setUiBlocking(() => isDeveloperPanelOpen() || this.dialogue?.isActive || isMiniGameRunning()
       || (this.worldUIManager?.hasModalOpen ?? false)
       || (this.craftingOverlay?.isOpen() ?? false));       // ★ 加工台打开时也要收提示（2026-09-16 修）
     } catch (err) {
@@ -4488,14 +4491,14 @@ export class WorldMode implements IGameMode {
     const ship=this.phase==='explore'&&this.ship&&!this.shipDestroyed&&this.session&&!isShipDestroyed(this.session)?this.ship.position:null;
     const attack=this.player?queryFinalStats(this.player).attackPower:0;
     const installed=this.session?.ship.techTree??[];
-    const support=shipAllySupport(installed);
+    const support=sessionAllySupport(this.session);
     const relays=this.phase==='explore'?this.relay?.supportCenters(from.position,RELAY_SUPPORT_RADIUS):undefined;
     return resolveAllyDamage(from.damageProfileId,attack,installed,from.position,ship,support,relays);
   }
   private allySupportAura(from:AllyBase){
     if(!this.player)return null;
     const installed=this.session?.ship.techTree??[];
-    const support=shipAllySupport(installed);
+    const support=sessionAllySupport(this.session);
     const ship=this.phase==='explore'&&this.ship&&!this.shipDestroyed&&this.session&&!isShipDestroyed(this.session)?this.ship.position:null;
     const relays=this.phase==='explore'?this.relay?.supportCenters(from.position,RELAY_SUPPORT_RADIUS):undefined;
     const strength=allySupportStrength(support,from.position,ship,relays);

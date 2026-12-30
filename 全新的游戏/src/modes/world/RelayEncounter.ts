@@ -3,6 +3,8 @@ import type { GameSession } from '../../core/Session';
 import { SaveSystem } from '../../core/SaveSystem';
 import { RelayBeacons } from '../../entity/RelayBeacons';
 import type { Player } from '../../entity/player/Player';
+import {DroneAlly} from '../../entity/ally/DroneAlly';
+import type {AllyBase} from '../../entity/ally/AllyBase';
 import type { RasterMap } from '../../services/map/RasterMap';
 import type { WorldSpawner } from '../../systems/spawn/WorldSpawner';
 import { RelayField } from '../../systems/world/RelayField';
@@ -19,9 +21,11 @@ export class RelayEncounter {
   readonly idle = createInputActions();
   private nearby?: RelayNode;
   private enabled = false;
+  private worker?:DroneAlly;
 
   constructor(scene: Scene, session: GameSession, map: RasterMap, spawner: WorldSpawner,
-    private player: Player, notify: (message: string) => void) {
+    private player: Player, notify: (message: string) => void,
+    private allies:()=>readonly AllyBase[]=()=>[]) {
     this.beacons = new RelayBeacons(scene);
     this.field = new RelayField(session,map);
     this.job = new RelayRepair(session, {
@@ -33,11 +37,26 @@ export class RelayEncounter {
     });
   }
   get busy() { return this.job.busy; }
+  get locksPlayer() { return this.job.locksPlayer; }
+  private nearestDrone(node:RelayNode):DroneAlly|undefined {
+    let best:DroneAlly|undefined,dist=RELAY.droneRange;
+    for(const a of this.allies()){
+      if(!(a instanceof DroneAlly)||!a.canRepairRelay)continue;
+      const d=Math.hypot(a.position.x-node.x,a.position.y-node.y,a.position.z-node.z);
+      if(d<=dist){best=a;dist=d;}
+    }
+    return best;
+  }
+  private releaseWorker(){this.worker?.endRelayRepair();this.worker=undefined;}
   supportCenters(from:{x:number;z:number},radius:number){return this.field.supportCenters(from,radius);}
   get nodes() { return this.enabled ? this.field.nodes : undefined; }
   get prompt() {
-    return this.nearby && !this.busy ? '维修中继节点 · 明日起 +' + this.job.nextYield + ' 配额/日 · ' + RELAY.seconds + ' 秒停火 · 预计 ' + this.job.nextEnemyCount + ' 敌军' : '';
+    if(!this.nearby||this.busy)return '';
+    const drone=!!this.nearestDrone(this.nearby);
+    return (drone?'派遣无人机维修':'维修中继节点')+' · 明日起 +'+this.job.nextYield+' 配额/日 · '+
+      (drone?RELAY.droneSeconds+' 秒，可战斗':RELAY.seconds+' 秒停火')+' · 预计 '+this.job.nextEnemyCount+' 敌军';
   }
+  get manualPrompt(){return this.nearby&&!this.busy&&this.nearestDrone(this.nearby)?'亲自维修 · '+RELAY.seconds+' 秒停火':'';}
   scan(dt: number, ship: {x: number; z: number}, interactive: boolean) {
     this.enabled = true;
     const p = this.player.position;
@@ -46,21 +65,30 @@ export class RelayEncounter {
       ? this.field.nodes.find(n=>!n.online && RelayRepair.inRange(n,p)) : undefined;
     this.beacons.update(this.field.nodes,this.job.current,dt);
   }
-  interact(): boolean {
-    if (this.busy) { this.job.abort(); this.progress.hide(); return true; }
+  interact(manual=false): boolean {
+    if (this.busy) { this.job.abort();this.releaseWorker();this.progress.hide();return true; }
     if (!this.nearby) return false;
-    this.job.start(this.nearby,this.player.position);
+    const drone=manual?undefined:this.nearestDrone(this.nearby);
+    if(drone?.beginRelayRepair(this.nearby)){
+      this.worker=drone;
+      if(!this.job.start(this.nearby,this.player.position,'drone'))this.releaseWorker();
+    }else this.job.start(this.nearby,this.player.position);
     this.progress.update(this.job);
     return true;
   }
   finishFrame(dt: number, available: boolean) {
     if (!this.busy) return;
-    this.job.advance(dt,this.player.position,available && !this.player.dead && !this.player.controlLocked &&
-      this.field.nodes.includes(this.job.current!));
+    const node=this.job.current!;
+    const droneJob=this.job.worker==='drone';
+    if(droneJob&&(!this.worker||!this.allies().includes(this.worker)||!this.worker.assignedRelay(node))){
+      this.job.abort('维修无人机已失效，进度已清零');
+    }else this.job.advance(dt,this.player.position,available&&!this.player.dead&&
+      (droneJob||!this.player.controlLocked)&&this.field.nodes.includes(node),!droneJob||!!this.worker?.readyAtRelay(node));
+    if(!this.job.busy)this.releaseWorker();
     this.progress.update(this.job);
   }
   leave() {
-    this.job.abort('');
+    this.job.abort('');this.releaseWorker();
     this.enabled = false;
     this.nearby = undefined;
     this.beacons.update([],undefined,0);

@@ -38,7 +38,8 @@ export type ItemSource =
   | 'recall'        // 战场收回（炮台等可收放道具原位返还）
   | 'gacha'         // 抽卡产出
   | 'chest'         // 探索宝箱：道具直接入玩家背包，材料仍执行公共规则
-  | 'craft';        // 合成产出
+  | 'craft'        // 合成产出
+  | 'developer';   // 手动调试：与正常材料入库共用规则
 
 /** ★ 标准落层表（唯一真源）：获得方式 → 尝试顺序
  *  材料统一走公共路径 ship→player→base（基地只在舰船模式可达），不受来源覆盖。
@@ -55,6 +56,7 @@ export const GRANT_POLICY: Record<ItemSource, 'auto' | readonly InventoryLayer[]
   gacha: 'auto',
   chest: ['player'],
   craft: ['player'],
+  developer: ['player','ship'],
 };
 
 /** ★ 获得物品结果（落账层 + 成败，供上层播报） */
@@ -334,6 +336,7 @@ export class ItemManager {
   /** 材料入库唯一真源。舰船模式显式注入基地访问权，战场默认不可用。 */
   private grantLayers(itemId: string, source: ItemSource): readonly InventoryLayer[] {
     if (this.isMaterial(itemId)) return this.storageAccess.baseAvailable ? ['ship', 'player', 'base'] : ['ship', 'player'];
+    if (source==='developer' && this.storageAccess.baseAvailable) return ['player','ship','base'];
     const policy = GRANT_POLICY[source];
     return policy === 'auto'
       ? (this.prefersShipStorage(itemId) ? ['ship', 'player', 'base'] : ['player', 'ship', 'base'])

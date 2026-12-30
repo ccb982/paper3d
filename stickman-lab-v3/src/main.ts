@@ -823,12 +823,11 @@ async function boot(): Promise<void> {
   const maintainHeldProp = (): void => {
     if (!heldProp) return;
     const p = heldProp;
-    const walking = control.walkActive || control.singleLegActive;
     if (p.kind === 'knife') {
       for (const sd of ['l', 'r'] as const) applyHandPose(control.manual, p.kind, p.hand, sd, 'hold');
     } else {
       applyHandPose(control.manual, p.kind, p.hand, p.hand, 'hold');
-      if (!walking) applyHandPose(control.manual, p.kind, p.hand, p.hand === 'l' ? 'r' : 'l', 'guard');
+      applyHandPose(control.manual, p.kind, p.hand, p.hand === 'l' ? 'r' : 'l', 'guard');
     }
     // 物理负载使用当前刚体的掌心，显示滤波只作用于网格。
     tmpPropPos.set(...propAnchor(sim, p.kind, p.hand));
@@ -1738,6 +1737,7 @@ ${jointDump().join('\n')}`;
     if (stepRemain > 0) {
       const k = Math.min(stepRemain, MAX_STEPS);
       for (let i = 0; i < k; i++) {
+        if (heldProp && !summonRt) maintainHeldProp();
         if (posePreview) { const rb = sim.body.root(); rb.setLinvel({ x: 0, y: 0, z: 0 }, true); rb.setAngvel({ x: 0, y: 0, z: 0 }, true); }
         if (DRIVE_OFF) sim.driveEnabled = false;
         if (summonRt) {
@@ -1770,6 +1770,7 @@ ${jointDump().join('\n')}`;
       let n = 0;
       while (acc >= DT && n < MAX_STEPS) {
         acc -= DT; n++;
+        if (heldProp && !summonRt) maintainHeldProp();
         if (DRIVE_OFF) sim.driveEnabled = false;
         if (summonRt) {
           summonRt.step();

@@ -100,7 +100,7 @@ export const TERRAIN_SURFACE_GLSL = /* glsl */ `
     vec2 pixel=max(abs(dx)+abs(dy),vec2(.0001));
     if(stone){
       // 先按砌法定位整板，再从图层内抽选一块并镜像。板缝不会被扰动或穿过负坐标错位。
-      vec2 size=vec2(4.,brick?2.:4.);
+      vec2 size=id==24?vec2(1.0,.5):vec2(4.,brick?2.:4.);
       vec2 cell=w/size;
       if(brick) cell.x+=.5*mod(floor(cell.y),2.);
       vec2 local=(fract(cell)-.5)*size;
@@ -110,7 +110,7 @@ export const TERRAIN_SURFACE_GLSL = /* glsl */ `
       vec2 face=floor(fract(h*vec2(1.,13.))*(8./size));
       vec2 flip=2.*step(.5,fract(h*vec2(7.,41.)))-1.;
       p=(face+.5)*size+flip*local;
-      if(brick)p.x-=2.*mod(face.y,2.);
+      if(brick)p.x-=size.x*.5*mod(face.y,2.);
       J=mat2(flip.x,0.,0.,flip.y);
       dx*=flip;dy*=flip;
     }else if(wood){

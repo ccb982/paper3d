@@ -14,7 +14,8 @@
 
 import * as THREE from 'three';
 import {bolideLight} from './MeteorLighting';
-import { winter, squall, winterNoise } from './BlizzardWeather';
+import { winter, squall } from './BlizzardWeather';
+import { CLOUD_DENSITY_GLSL } from '../fx/cloudNoise';
 import { MOON_PROBE, moonProbe, probeMoonFlush } from '../debug/RuntimeProbe';
 import type { MoonSample, SkyGradient, SunSample } from './SunCycle';
 import type { MoonView } from '../../fx';
@@ -47,7 +48,6 @@ const SKY_FRAG = /* glsl */ `
   varying vec3 vWorldDir;
   uniform vec3 uHorizonColor;
   uniform vec3 uZenithColor;
-  uniform sampler2D uAshNoise,uStormNoise;
   uniform vec4 uSquall,uBolide;
   uniform vec2 uAsh; // opacity, elapsed seconds
   uniform sampler2D uCloudPrevTex;
@@ -63,6 +63,7 @@ const SKY_FRAG = /* glsl */ `
     return hsl.z + hsl.y * (rgb - 0.5) * (1.0 - abs(2.0 * hsl.z - 1.0));
   }
 
+  ${CLOUD_DENSITY_GLSL}
   void main() {
     vec3 dir = normalize(vWorldDir);
     // 竖直渐变：用 world dir 的 y（世界竖直分量）在 地平线色 ↔ 天顶色 间混合
@@ -102,11 +103,11 @@ const SKY_FRAG = /* glsl */ `
     if(uSquall.y>.001&&v>0.){
       vec2 uv=dir.xz/(.22+v)*.26;
       vec2 drift=vec2(.925,.38)*uSquall.x*.035;
-      vec3 swell=texture2D(uStormNoise,uv-drift).rgb;
-      vec3 mist=texture2D(uStormNoise,uv*2.2-1.7*drift+swell.rg*.12).rgb;
-      float n=dot(swell,vec3(.40,.22,.1))+dot(mist,vec3(.17,.08,.03))+.1*cloudSample.a;
-      float shelf=smoothstep(.55,.87,n+.54*uSquall.y+.18*v-.09*dot(dir.xz,vec2(.925,.38)));
-      vec3 deck=mix(vec3(.37,.53,.72),vec3(.028,.067,.132),smoothstep(.19,.76,n+v*.16));
+      float swell=sharedCloudDensity(uCloudCurTex,uCloudPrevTex,uCloudBlend,uv-drift);
+      float mist=sharedCloudDensity(uCloudCurTex,uCloudPrevTex,uCloudBlend,uv*2.2-1.7*drift+vec2(swell*.12));
+      float n=clamp(.65*swell+.22*mist+.13*cloudSample.a,0.,1.);
+      float shelf=smoothstep(.06,.72,n+.20*uSquall.y+.12*v-.06*dot(dir.xz,vec2(.925,.38)));
+      vec3 deck=mix(vec3(.56,.68,.80),vec3(.16,.25,.37),smoothstep(.10,.80,n+v*.10));
       deck*=.23+.77*uCloudDay;
       deck+=vec3(.23,.32,.39)*uSquall.w*(1.-hz);
       col=mix(col,deck,shelf*smoothstep(.0,.21,v)*min(1.,2.2*uSquall.y));
@@ -115,11 +116,11 @@ const SKY_FRAG = /* glsl */ `
     if (uAsh.x > .001 && v > 0.0) {
       vec2 p = dir.xz / (max(dir.y,0.0)+.34) * .38;
       vec2 wind = vec2(-.0031,.0013)*uAsh.y;
-      vec3 billow = texture2D(uAshNoise,p+wind).rgb;
-      vec3 grain = texture2D(uAshNoise,p*2.36+wind*1.8+billow.gb*.092).rgb;
-      float n = dot(billow,vec3(.40,.21,.10)) + dot(grain,vec3(.16,.09,.04));
-      float veil = smoothstep(.69,.96,n+uAsh.x*.77+hz*.09);
-      vec3 ash = mix(vec3(.072,.044,.035),vec3(.008,.008,.012),smoothstep(.22,.71,n+hz*.08));
+      float billow=sharedCloudDensity(uCloudCurTex,uCloudPrevTex,uCloudBlend,p+wind);
+      float grain=sharedCloudDensity(uCloudCurTex,uCloudPrevTex,uCloudBlend,p*2.36+wind*1.8+vec2(billow*.092));
+      float n=clamp(.68*billow+.25*grain+.07*cloudSample.a,0.,1.);
+      float veil = .24*uAsh.x+.76*smoothstep(.06,.78,n+.12*uAsh.x);
+      vec3 ash = mix(vec3(.21,.185,.17),vec3(.03,.029,.032),smoothstep(.06,.86,n+hz*.06));
       ash *= .24+.76*uCloudDay;
       col = mix(col,ash,veil*smoothstep(.0,.24,v)*min(1.0,2.2*uAsh.x));
     }
@@ -309,9 +310,8 @@ export class SkyDome {
       uniforms: {
         uHorizonColor: { value: new THREE.Color(0x87ceeb) },
         uZenithColor: { value: new THREE.Color(0x4a90d9) },
-        uSquall:squall,uStormNoise:winterNoise,uBolide:bolideLight,
+        uSquall:squall,uBolide:bolideLight,
         uAsh: {value:new THREE.Vector2()},
-        uAshNoise: {value:this.emptyCloudTex},
         uCloudPrevTex: { value: this.emptyCloudTex },
         uCloudCurTex: { value: this.emptyCloudTex },
         uCloudBlend: { value: 1 },
@@ -448,9 +448,8 @@ export class SkyDome {
     );
   }
 
-  setImpactHaze(strength:number,seconds:number,noise?:THREE.Texture):void {
+  setImpactHaze(strength:number,seconds:number):void {
     this.skyMat.uniforms.uAsh.value.set(strength,seconds);
-    this.skyMat.uniforms.uAshNoise.value=noise??this.emptyCloudTex;
   }
 
   /** 飞行期关闭穹顶云，改由世界空间云层表现。 */

@@ -24,6 +24,9 @@ const rates={
 };
 export class ColdState {
   exposure=0;
+  freezeCount=0;
+  private warmTime=0;
+  private wind=0;
   remaining=0;
   sheltered=false;
   private recovery=0;
@@ -34,20 +37,32 @@ export class ColdState {
     this.hold=rates[kind].hold;
   }
   get frozen(){return this.remaining>0;}
-  get speed(){return this.frozen?0:1-.44*this.exposure;}
-  step(dt:number,wind:number,sheltered:boolean){
+  get speed(){return this.frozen?0:this.sheltered?1:Math.max(.25,1-.20*this.wind-.55*this.exposure-.035*this.freezeCount*Math.max(this.wind,this.exposure));}
+  get freezeDamageRatio(){return Math.min(.15,.035+.025*Math.max(0,this.freezeCount-1));}
+  /** Returns the fraction of max HP lost only on a new freeze, never every sample. */
+  step(dt:number,wind:number,sheltered:boolean):number{
     this.sheltered=sheltered;
+    this.wind=wind;
+    if(sheltered){
+      this.warmTime+=dt;
+      if(this.warmTime>=5-1e-8){this.freezeCount=Math.max(0,this.freezeCount-1);this.warmTime=0;}
+    }else this.warmTime=0;
     if(this.frozen){
       this.remaining=Math.max(0,this.remaining-dt*(sheltered?4:1));
       if(!this.frozen){this.exposure=.1;this.recovery=3;}
-      return;
+      return 0;
     }
     this.recovery=Math.max(0,this.recovery-dt);
     if(sheltered||wind<.25||this.recovery>0){
       this.exposure=Math.max(0,this.exposure-dt*(sheltered?.36:.16));
-      return;
+      return 0;
     }
     this.exposure=Math.min(1,this.exposure+dt*wind/this.seconds);
-    if(this.exposure===1)this.remaining=this.hold;
+    if(this.exposure===1){
+      this.freezeCount=Math.min(8,this.freezeCount+1);
+      this.remaining=Math.min(12,this.hold+1.6*(this.freezeCount-1));
+      return this.freezeDamageRatio;
+    }
+    return 0;
   }
 }

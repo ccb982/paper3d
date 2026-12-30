@@ -22,6 +22,11 @@ function connectLandings(cells: Cell[], side: number, reserveOnly: boolean) {
   }
   function edge(i: number, j: number, dir: 0|2) {
     const a=cells[i], b=cells[j], rise=Math.abs(a.height-b.height);
+    // Authored internal stairs connect consecutive landings even below a roof.
+    // Their source heights drive the same render mesh, physics and navigation.
+    if(a.stair&&b.stair&&Math.abs(a.stair-b.stair)===1){
+      merge(i,j);links[i]|=1<<dir;links[j]|=1<<(dir^1);return;
+    }
     if (rise<=.5) {
       merge(i,j);
       return;
@@ -30,6 +35,7 @@ function connectLandings(cells: Cell[], side: number, reserveOnly: boolean) {
       (buckets[0] ??= []).push(i*4+dir);
       return;
     }
+    if(a.stair||b.stair)return; // no secondary ramp through the hall walls
     // 洞内岩柱直通岩顶。不能在洞室内焊一条从洞底贯穿天花板的坡。
     if (a.cap!==undefined || b.cap!==undefined) return;
     // 城墙、塔楼从内院登上。城外缓丘不能在城垣上额外开门。

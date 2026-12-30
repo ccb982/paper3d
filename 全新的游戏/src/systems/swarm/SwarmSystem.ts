@@ -56,9 +56,11 @@ export interface SwarmHooks {
   /** 玩家位置（分层基准 / 索敌） */
   playerX: number;
   playerZ: number;
+  playerY?:number;playerAimY?:number;
   /** 舰船位置（第二目标） */
   shipX: number;
   shipZ: number;
+  shipY?:number;shipAimY?:number;shipMeleeDistance?:(x:number,y:number,z:number)=>number;
   /** 相机画面深处方向（贴图前后帧判定） */
   camForwardX: number;
   camForwardZ: number;
@@ -73,7 +75,7 @@ export interface SwarmHooks {
   /** ★ 步骤 8：升降格 / 回收唯一桥接（管线 P4）；模式层实现（WorldSpawner） */
   tierPort?: SwarmTierPort;
   /** 代理近战结算（targetKind：0=玩家 / 1=舰船 / 2=祖宗；x/z = 代理位置——祖宗结算定位用） */
-  melee: (targetKind: number, dmg: number, x: number, z: number) => void;
+  melee: (targetKind: number, dmg: number, x: number, z: number,y:number,range:number) => void;
   /** ★ 升格可见性钩子（2026-09-25 用户定："玩家视野内变实体"）：给了就用它判升格；
    *  未给 → 回退原口径（离焦点 playerX/Z < L3_RADIUS）。降格由模式层 tickDemote 判。 */
   inView?: (x: number, y: number, z: number) => boolean;
@@ -81,7 +83,7 @@ export interface SwarmHooks {
   camX?: number;
   camZ?: number;
   /** ★ 祖宗嘲讽：查询 (x,z) 嘲讽圈内最近的祖宗位置（null = 圈外；返回对象会被复用） */
-  nearestTaunt?: (x: number, z: number) => { x: number; z: number } | null;
+  nearestTaunt?: (x: number, z: number,y:number) => { x: number; z: number;y?:number;aimY?:number } | null;
   /** 代理被击杀（掉落/遗物击杀统计由模式层结算） */
   onAgentKilled?: (mobIndex: number, x: number, y: number, z: number) => void;
   onAgentDetonated?: (x: number, y: number, z: number, attackPower: number) => void;
@@ -96,7 +98,7 @@ export interface SwarmHooks {
   /** ★ 远程代理射击（真弹道；skin 0=箭/1=法球；spread=散布弧度） */
   onAgentRanged?: (
     targetKind: number, dmg: number, x: number, z: number,
-    tx: number, tz: number, skin: number, speed: number, life: number, spread: number,
+    tx: number, tz: number, skin: number, speed: number, life: number, spread: number,originY:number,targetY:number,
   ) => void;
 }
 
@@ -221,7 +223,7 @@ export class SwarmSystem {
     );
     this.pool.squadId[i] = squad.id;
     this.pool.battalionId[i] = squad.battalionId;
-    this.squads.syncMember(data.uid, this.pool.hp[i], this.pool.maxHp[i], data.x, data.z, 0);
+    this.squads.syncMember(data.uid, this.pool.hp[i], this.pool.maxHp[i], data.x, data.z, 0,this.pool.y[i]);
     this.syncLeaderFlags(squad.id);
     return i;
   }
@@ -297,7 +299,7 @@ export class SwarmSystem {
         : this.squads.assign(uid, role, this.pool.x[i], this.pool.z[i], this.pool.mobIndex[i], this.pool.suicide[i] === 1, this.pool.singleton[i] === 1, this.pool.canBuild[i] === 1));
     this.pool.squadId[i] = squad.id;
     this.pool.battalionId[i] = squad.battalionId;
-    this.squads.syncMember(uid, this.pool.hp[i], this.pool.maxHp[i], this.pool.x[i], this.pool.z[i], this.pool.lastSeenAt[i]);
+    this.squads.syncMember(uid, this.pool.hp[i], this.pool.maxHp[i], this.pool.x[i], this.pool.z[i], this.pool.lastSeenAt[i],this.pool.y[i]);
     this.syncLeaderFlags(squad.id);
     return true;
   }
@@ -464,7 +466,7 @@ export class SwarmSystem {
         p.moveAcc[i] = 0;
         driveAgent(this.driveHost, i, step*(cold?.speed??1), now);
         // 队长核每次重接路线用实际落脚点。普通成员仍在帧末 4Hz 汇总。
-        if (p.isLeader[i]) this.squads.syncMember(p.swarmUid[i], p.hp[i], p.maxHp[i], p.x[i], p.z[i], p.lastSeenAt[i]);
+        if (p.isLeader[i]) this.squads.syncMember(p.swarmUid[i], p.hp[i], p.maxHp[i], p.x[i], p.z[i], p.lastSeenAt[i],p.y[i]);
       }
     }
     // ★ 池成员位置回写（用户定 2026-09-27；0.25s 拍）：**队长位置=载体真值**——
@@ -476,7 +478,7 @@ export class SwarmSystem {
       const p0 = this.pool;
       for (let i = 0; i < p0.count; i++) {
         if (p0.isLeader[i]) continue;
-        this.squads.syncMember(p0.swarmUid[i], p0.hp[i], p0.maxHp[i], p0.x[i], p0.z[i], p0.lastSeenAt[i]);
+        this.squads.syncMember(p0.swarmUid[i], p0.hp[i], p0.maxHp[i], p0.x[i], p0.z[i], p0.lastSeenAt[i],p0.y[i]);
       }
     }
     const t2 = _te ? performance.now() : 0;
@@ -530,19 +532,20 @@ export class SwarmSystem {
   // ============================================================
   private think(i: number, hooks: SwarmHooks, now: number,elapsed?:number): void {
     const p = this.pool;
-    const px = p.x[i], pz = p.z[i];
+    const px = p.x[i], py=p.y[i],pz = p.z[i];
     const dpx = hooks.playerX - px, dpz = hooks.playerZ - pz;
     const dsx = hooks.shipX - px, dsz = hooks.shipZ - pz;
-    const dP2 = dpx * dpx + dpz * dpz;
-    const dS2 = dsx * dsx + dsz * dsz;
+    const dP2 = dpx * dpx + dpz * dpz+((hooks.playerY??py)-py)**2;
+    const shipHullD=hooks.shipMeleeDistance?.(px,py+1,pz);
+    const dS2 = shipHullD!==undefined?shipHullD**2:dsx*dsx+dsz*dsz+((hooks.shipY??py)-py)**2;
     // ★ 祖宗嘲讽最优先（吸仇恨）：嘲讽圈内强制换目标，无视就近
-    const taunt = hooks.nearestTaunt?.(px, pz) ?? null;
+    const taunt = hooks.nearestTaunt?.(px, pz,py) ?? null;
     let tk: number;
-    let gx: number, gz: number;
+    let gx: number, gz: number,gy:number,aimY:number;
     if (taunt) {
       tk = AGENT_TARGET_SENTINEL;
       gx = taunt.x;
-      gz = taunt.z;
+      gz = taunt.z;gy=taunt.y??py;aimY=taunt.aimY??gy+1;
     } else {
       // ★ 就近（扑玩家/扑舰由距离决定；攻击意图通道已删——运动语义只看命令+巡逻/驻守）
       const squad=this.squads.squadOf(p.swarmUid[i]);
@@ -551,10 +554,13 @@ export class SwarmSystem {
       tk = harass || dS2<dP2 ? AGENT_TARGET_SHIP : AGENT_TARGET_PLAYER;
       gx = tk === AGENT_TARGET_PLAYER ? hooks.playerX : hooks.shipX;
       gz = tk === AGENT_TARGET_PLAYER ? hooks.playerZ : hooks.shipZ;
+      gy=(tk===AGENT_TARGET_PLAYER?hooks.playerY:hooks.shipY)??py;
+      aimY=(tk===AGENT_TARGET_PLAYER?hooks.playerAimY:hooks.shipAimY)??gy+1;
     }
     p.targetKind[i] = tk;
     const tx = gx - px, tz = gz - pz;
-    const d = Math.hypot(tx, tz);
+    const d = tk===AGENT_TARGET_SHIP&&shipHullD!==undefined?shipHullD:Math.hypot(tx,gy-py,tz);
+    const fireDistance=p.ranged[i]===1?Math.hypot(tx,aimY-(py+1),tz):tk===AGENT_TARGET_SHIP&&shipHullD!==undefined?shipHullD:Math.abs(gy-(py+1))>2?Infinity:Math.hypot(tx,tz);
     const tick=elapsed??1/SWARM.THINK_HZ[p.tier[i]];
 
     // ---- ★ 执行层（§5.13）：指令活跃 → 原子掷（移动五选一 + 开火二元，正交） ----
@@ -566,7 +572,7 @@ export class SwarmSystem {
       // ★ 统一决策内核（与 L3 实体同一份：指令×命令×角色×情境 → 两层掷）
       runDirective(this.atoms, p.swarmUid[i], now, dk, orderFromCode(p.orderKind[i]),
         roleBucket(roleFromCode(p.role[i])), p.directiveSeq[i], {
-          dist: d, range: fireRange,
+          dist: fireDistance, range: fireRange,
           hpRatio: p.maxHp[i] > 0 ? p.hp[i] / p.maxHp[i] : 1,
           flash: p.flash[i], hasTarget: d > 1e-3, firePolicy: p.directiveFire[i],
         }, _run);
@@ -605,7 +611,7 @@ export class SwarmSystem {
       }
     }
 
-    if (chasing && d >= 1e-4) {
+    if (chasing) {
       if (aware) this.flow.paintAlert(px, pz, SWARM.ALERT_PAINT_RADIUS, now, SWARM.ALERT_SECONDS);
       // ★ 感知上报（逻辑单位）：接敌中持续刷新最后目击（小队评级/选举/威胁数用）
       if (aware || d <= p.aggro[i]) {
@@ -616,7 +622,7 @@ export class SwarmSystem {
       // 目标点：近距占攻击槽（环形包围），远距走流场
       // 进射程：令牌攻击（同目标同时挥击上限）
       const fireRange = p.meleeRange[i] + (p.ranged[i] === 1 ? 2.5 : SWARM.MELEE_PAD);
-      if (d <= fireRange) {
+      if (fireDistance <= fireRange) {
         // ★ 攻击令牌只约束**近战**挥击可读性；远程走独立冷却（否则大团压上时
         //   3 个令牌被近战占满 → 远程全程哑火：用户实测"远程不射箭"）
         const needToken = p.ranged[i] === 0;
@@ -628,7 +634,7 @@ export class SwarmSystem {
             return;
           }
           // ★ 远距 = 掩护性零星散射（慢 + 大散布）；近距（<20m）= 疯狂精准（统一节拍表）
-          const prof = fireProfile(d);
+          const prof = fireProfile(fireDistance);
           p.attackCd[i] = prof.cd;
           if (needToken) {
             p.hasToken[i] = 1;
@@ -640,10 +646,10 @@ export class SwarmSystem {
             // ★ 远程代理：真弹道（箭/法球）；散布随距离（远散近准）
             hooks.onAgentRanged?.(
               tk, p.meleeDamage[i] + p.attackPower[i], px, pz, gx, gz,
-              p.skin[i], p.shotSpeed[i], p.shotLife[i], prof.spread,
+              p.skin[i], p.shotSpeed[i], p.shotLife[i], prof.spread,py+1,aimY,
             );
           } else {
-            hooks.melee(tk, p.meleeDamage[i] + p.attackPower[i], px, pz);
+            hooks.melee(tk, p.meleeDamage[i] + p.attackPower[i], px, pz,py+1,fireRange);
           }
           this.flow.paintAlert(px, pz, SWARM.ALERT_PAINT_RADIUS_ATTACK, now, SWARM.ALERT_SECONDS);
         }
@@ -900,8 +906,8 @@ export class SwarmSystem {
   }
 
   /** ★ 步骤 9：实体成员同步（模式层 0.25s 节拍喂入；实体不在池内，池侧同步覆盖不到） */
-  syncMember(uid: number, hp: number, maxHp: number, x: number, z: number, lastSeenAt: number): void {
-    this.squads.syncMember(uid, hp, maxHp, x, z, lastSeenAt);
+  syncMember(uid: number, hp: number, maxHp: number, x: number, z: number, lastSeenAt: number,y?:number): void {
+    this.squads.syncMember(uid, hp, maxHp, x, z, lastSeenAt,y);
   }
 
   /** ★ 步骤 9：实体阵亡/销毁 → 小队注销（全灭上报；单人只下调评分） */
@@ -940,23 +946,23 @@ export class SwarmSystem {
   isAirUnit(uid: number): boolean { return this.unitAir.get(uid) === true; }
 
   /** 取件门与巡逻腿共用有向连通表，空中单元直航。 */
-  reachFrom(id: number, x: number, z: number): boolean {
+  reachFrom(id: number, x: number, z: number,y?:number): boolean {
     const sq = this.squads.get(id);
     const lead = sq?.members.get(sq.leaderUid);
     if (!sq || !lead) return false;
-    return this.isAirUnit(sq.leaderUid) || this.reachable(lead.x, lead.z, x, z);
+    return this.isAirUnit(sq.leaderUid) || this.data.passTable.reachableLayer(lead.x,lead.z,lead.y,x,z,y);
   }
 
   /** ★ 批量可达（用户定 2026-12-14）：一个队长起点 × 多个候选终点 → **一次 BFS 铺开**
    *  再逐点 O(1) 取结果。发令门选点（舰旁/游荡/前进）原来是逐点 A*，不可达时还要扫完
    *  整个连通域，单拍数百次全表搜索会把引擎拍顶到数秒。 */
-  reachBatchFrom(id: number, pts: readonly { x: number; z: number }[]): boolean[] {
+  reachBatchFrom(id: number, pts: readonly { x: number; z: number;y?:number }[]): boolean[] {
     const out: boolean[] = [];
     const sq = this.squads.get(id);
     const lead = sq?.members.get(sq.leaderUid);
     if (!sq || !lead) { for (let i = 0; i < pts.length; i++) out.push(false); return out; }
     if (this.isAirUnit(sq.leaderUid)) return pts.map(() => true);
-    this.nav.feas.reachBatch(lead.x, lead.z, pts, out);
+    for(const p of pts)out.push(this.data.passTable.reachableLayer(lead.x,lead.z,lead.y,p.x,p.z,p.y));
     return out;
   }
 
@@ -997,7 +1003,7 @@ export class SwarmSystem {
   }
 
   leaderTarget(state: SquadOrderState, x: number, z: number) {
-    return this.nav.forOrder(state).routeCursor(state, x, z) ?? state.order.target ?? null;
+    return this.nav.forOrder(state).routeCursor(state, x, z,this.squads.get(state.squadId)?.members.get(this.squads.get(state.squadId)!.leaderUid)?.y) ?? state.order.target ?? null;
   }
 
   ensurePathFor(state: SquadOrderState, squad: Squad, now: number): void {

@@ -136,7 +136,9 @@
     "fault",
     "chips",
     "petals",
-    "bubbles"
+    "bubbles",
+    "disaster-entry-fire",
+    "fire-cloud-smoke"
   ],
   "groups": [
     {
@@ -673,7 +675,7 @@
       "tracks": [
         {
           "id": "4dc36b38-ad1d-4be6-bd9d-78a35fa45079",
-          "unit": "smoke",
+          "unit": "fire-cloud-smoke",
           "start": 0.08,
           "life": 2.12,
           "scale": 0.82,
@@ -681,16 +683,7 @@
           "x": 0,
           "y": -0.73,
           "muted": false,
-          "overrides": {
-            "color": "#b0a69e",
-            "count": 8,
-            "width": 0.63,
-            "shape": 0.68,
-            "opacity": 0.88,
-            "power": 1.25,
-            "smokeDensity": 2.4,
-            "smokeRise": 2.6
-          }
+          "overrides": {}
         },
         {
           "id": "1bf327c8-101d-4d4a-a716-a9b664366628",
@@ -3000,6 +2993,283 @@
             "cloud": 0.94,
             "warp": 0,
             "blend": "add"
+          }
+        }
+      ]
+    },
+    {
+      "id": "disaster-meteor-entry",
+      "name": "天灾 · 陨石再入尾焰",
+      "tracks": [
+        {
+          "id": "meteor-entry-smoke",
+          "unit": "fire-cloud-smoke",
+          "start": 0,
+          "life": 2.6,
+          "scale": 0.57,
+          "angle": 0,
+          "x": 0,
+          "y": 0.12,
+          "muted": false,
+          "overrides": {
+            "color": "#8c7972"
+          }
+        },
+        {
+          "id": "meteor-entry-hot",
+          "unit": "disaster-entry-fire",
+          "start": 0,
+          "life": 2.6,
+          "scale": 0.7,
+          "angle": 0,
+          "x": 0,
+          "y": 0.06,
+          "muted": false,
+          "overrides": {}
+        }
+      ]
+    },
+    {
+      "id": "disaster-meteor-impact",
+      "name": "天灾 · 地面撞击爆炸",
+      "tracks": [
+        {
+          "id": "meteor-impact-core",
+          "unit": "disaster-entry-fire",
+          "start": 0,
+          "life": 1.3,
+          "scale": 0.529,
+          "angle": 0,
+          "x": 0.0,
+          "y": 0.144,
+          "muted": false,
+          "overrides": {
+            "color": "#ff7822",
+            "power": 1.55,
+            "opacity": 0.98,
+            "cloud": 1,
+            "fractal": 0.85,
+            "fractalScale": 0.45,
+            "shape": 0.93,
+            "width": 0.94
+          }
+        },
+        {
+          "id": "meteor-impact-west",
+          "unit": "flame",
+          "start": 0.04,
+          "life": 1.15,
+          "scale": 0.454,
+          "angle": 69,
+          "x": -0.304,
+          "y": 0.064,
+          "muted": false,
+          "overrides": {
+            "color": "#ff8f23",
+            "power": 1.6,
+            "opacity": 0.9,
+            "cloud": 0.92,
+            "fractal": 0.76,
+            "shape": 0.9,
+            "width": 0.93
+          }
+        },
+        {
+          "id": "meteor-impact-east",
+          "unit": "flame",
+          "start": 0.03,
+          "life": 1.45,
+          "scale": 0.504,
+          "angle": -64,
+          "x": 0.288,
+          "y": 0.08,
+          "muted": false,
+          "overrides": {
+            "color": "#ff4d14",
+            "power": 1.5,
+            "opacity": 0.9,
+            "cloud": 0.98,
+            "fractal": 0.8,
+            "shape": 0.9,
+            "width": 0.93
+          }
+        },
+        {
+          "id": "meteor-impact-glow",
+          "unit": "beam-impact",
+          "start": 0,
+          "life": 0.22,
+          "scale": 0.598,
+          "angle": 0,
+          "x": 0.0,
+          "y": 0.144,
+          "muted": false,
+          "overrides": {
+            "color": "#ffcb76",
+            "opacity": 0.9,
+            "power": 1.9,
+            "shape": 0.96,
+            "width": 0.95,
+            "cloud": 0.48,
+            "fractal": 0.65
+          }
+        },
+        {
+          "id": "meteor-impact-smoke",
+          "unit": "fire-cloud-smoke",
+          "start": 0.13,
+          "life": 2.6,
+          "scale": 0.52,
+          "angle": 0,
+          "x": 0.0,
+          "y": 0.1,
+          "muted": false,
+          "overrides": {
+            "color": "#8c7972"
+          }
+        }
+      ]
+    },
+    {
+      "id": "disaster-meteor-plume",
+      "name": "天灾 · 持续高空黑烟",
+      "tracks": [
+        {
+          "id": "meteor-plume-bottom",
+          "unit": "fire-cloud-smoke",
+          "start": 0,
+          "life": 7.2,
+          "scale": 0.46,
+          "angle": -12,
+          "x": -0.31,
+          "y": 0.0,
+          "muted": false,
+          "overrides": {
+            "color": "#625d59"
+          }
+        },
+        {
+          "id": "meteor-plume-diffuse",
+          "unit": "fire-cloud-smoke",
+          "start": 0,
+          "life": 8.6,
+          "scale": 0.5,
+          "angle": 13,
+          "x": 0.27,
+          "y": 0.1,
+          "muted": false,
+          "overrides": {
+            "color": "#7b736b"
+          }
+        },
+        {
+          "id": "meteor-plume-middle",
+          "unit": "fire-cloud-smoke",
+          "start": 0,
+          "life": 7.9,
+          "scale": 0.47,
+          "angle": -6,
+          "x": 0.01,
+          "y": 0.38,
+          "muted": false,
+          "overrides": {
+            "color": "#6c6560"
+          }
+        },
+        {
+          "id": "meteor-plume-edge",
+          "unit": "fire-cloud-smoke",
+          "start": 0,
+          "life": 6.8,
+          "scale": 0.4,
+          "angle": 18,
+          "x": 0.49,
+          "y": 0.22,
+          "muted": false,
+          "overrides": {
+            "color": "#8b8078"
+          }
+        }
+      ]
+    },
+    {
+      "id": "disaster-blizzard-drift",
+      "name": "天灾 · 地面暴风雪雾",
+      "tracks": [
+        {
+          "id": "snow-drift-wide",
+          "unit": "fire-cloud-smoke",
+          "start": 0,
+          "life": 4.5,
+          "scale": 0.55,
+          "angle": -87,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#e0e9ed"
+          }
+        },
+        {
+          "id": "snow-drift-secondary",
+          "unit": "fire-cloud-smoke",
+          "start": 0,
+          "life": 5.4,
+          "scale": 0.47,
+          "angle": -65,
+          "x": -0.12,
+          "y": 0.08,
+          "muted": false,
+          "overrides": {
+            "color": "#d4e0e7"
+          }
+        },
+        {
+          "id": "snow-drift-edge",
+          "unit": "fire-cloud-smoke",
+          "start": 0,
+          "life": 5.2,
+          "scale": 0.43,
+          "angle": -100,
+          "x": 0.16,
+          "y": -0.07,
+          "muted": false,
+          "overrides": {
+            "color": "#dbe7ed"
+          }
+        }
+      ]
+    },
+    {
+      "id": "disaster-meteor-poison",
+      "name": "天灾 · 紫色扩散毒雾",
+      "tracks": [
+        {
+          "id": "meteor-poison-core",
+          "unit": "fire-cloud-smoke",
+          "start": 0,
+          "life": 8.1,
+          "scale": 0.68,
+          "angle": -56,
+          "x": -0.16,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#a066dc"
+          }
+        },
+        {
+          "id": "meteor-poison-west",
+          "unit": "fire-cloud-smoke",
+          "start": 0,
+          "life": 7.4,
+          "scale": 0.58,
+          "angle": 63,
+          "x": 0.18,
+          "y": 0.12,
+          "muted": false,
+          "overrides": {
+            "color": "#8d4ec6"
           }
         }
       ]

@@ -6,7 +6,7 @@ const source = String.raw`
 import assert from 'node:assert/strict';
 import { createNewSession } from './src/core/Session';
 import {connectRelay,quotaCost,dailyRelayQuota} from './src/core/Production';
-import {shipAllySupport,resolveAllyDamage,allySupportMultiplier,allySupportStrength,resolveAllyAura,RELAY_SUPPORT_RADIUS} from './src/systems/ally/AllyProgression';
+import {shipAllySupport,shipAllySupportProgression,sessionAllySupport,resolveAllyDamage,allySupportMultiplier,allySupportStrength,resolveAllyAura,RELAY_SUPPORT_RADIUS} from './src/systems/ally/AllyProgression';
 import { SaveSystem } from './src/core/SaveSystem';
 import { eventBus } from './src/core/EventBus';
 import { ShipTech, SHIP_TECH, SHIP_TECH_BRANCHES, shipTechBranch, settleShipDay } from './src/systems/ship/ShipTech';
@@ -89,7 +89,7 @@ assert.equal(craft.craft('cover','player','player'), false);
 assert.equal(craft.canCraft('yuandeng','player'), false);
 assert.equal(tech.install('research_l1').ok, true);
 assert.equal(items.countTotal('cover'), 1);
-assert.equal(tech.balance, 4);
+assert.equal(tech.balance, 12);
 assert.equal(tech.install('research_l2').ok, false);
 assert.equal(tech.inspect(SHIP_TECH.find(n=>n.id==='research_l2')).relayLocked,true);
 assert.equal(items.countTotal('yuandeng'), 0);
@@ -132,10 +132,23 @@ assert.equal(craft.inspect('washing_machine').perBatch,2);
 assert.equal(craft.inspect('washing_machine').locked,false);
 assert.equal(tech.install('research_l5').ok,false); // cannot skip L4
 const at={x:0,z:0},far={x:100,z:0},ids=s.ship.techTree;
-const support=shipAllySupport(ids);
+const support=shipAllySupport(ids,s.production.relays.length);
 assert.ok(support.radius>35&&support.bonus>.1&&support.health>.1&&support.recovery>.25);
-const initialSupport=shipAllySupport([]);
+const initialSupport=shipAllySupport([],0);
 assert.equal(initialSupport.bonus,.1);assert.equal(initialSupport.health,.1);
+assert.equal(initialSupport.defense,.1);
+const network=createNewSession(159);
+const beforeGrowth=sessionAllySupport(network);
+assert.equal(connectRelay(network,'1,1',()=>false),false);assert.equal(sessionAllySupport(network),beforeGrowth);
+assert.equal(connectRelay(network,'1,1',()=>true),true);
+assert.equal(connectRelay(network,'1,1',()=>true),false);
+const afterGrowth=sessionAllySupport(network);assert.ok(Math.abs(afterGrowth.bonus-.105)<1e-9);
+assert.ok(Math.abs(afterGrowth.health-.105)<1e-9);
+network.ship.techTree.push('research_l1');
+assert.ok(Math.abs(sessionAllySupport(network).bonus-.107)<1e-9);
+assert.ok(Math.abs(sessionAllySupport(network).health-.105)<1e-9);
+assert.equal(sessionAllySupport(structuredClone(network)).bonus,sessionAllySupport(network).bonus);
+const hundred=shipAllySupportProgression(['research_l1'],100);assert.ok(Math.abs(hundred.support.bonus-.8)<1e-9);
 const stats={hp:500,maxHp:500,attackPower:100,defense:2,attackSpeed:1,damageReduction:0,hpRegen:0,critRate:0,critMult:1.5,dodgeRate:0,blockRate:0,blockMult:.5};
 const initialDamage=resolveAllyDamage('kaltsit_drone',100,[],far,at);
 for(const [ship,relays] of [[at,[]],[null,[at]],[at,[at]]]){
@@ -144,11 +157,12 @@ for(const [ship,relays] of [[at,[]],[null,[at]],[at,[at]]]){
  assert.equal(resolveAllyAura(initialSupport,strength,stats).maxHp,50);
 }
 assert.equal(resolveAllyAura(initialSupport,allySupportStrength(initialSupport,far,at,[at]),stats),null);
-assert.equal(shipAllySupport(['research_l1']).bonus,.2);
-assert.ok(Math.abs(shipAllySupport(['keel']).health-.15)<1e-9);
-assert.equal(shipAllySupport(['cargo']).radius,39);
+assert.equal(shipAllySupport(['research_l1'],0).bonus,.1);
+assert.ok(Math.abs(shipAllySupport(['research_l1'],30).bonus-.31)<1e-9);
+assert.ok(Math.abs(shipAllySupport(['keel'],30).health-.28)<1e-9);
+assert.equal(shipAllySupport(['cargo'],0).radius,39);
 assert.equal(RELAY_SUPPORT_RADIUS,10);
-for(const profile of [initialSupport,support,shipAllySupport(['cargo'])]){
+for(const profile of [initialSupport,support,shipAllySupport(['cargo'],30)]){
  assert.equal(allySupportStrength(profile,{x:7,z:0},null,[at]),1);
  assert.ok(Math.abs(allySupportStrength(profile,{x:8.5,z:0},null,[at])-.5)<1e-9);
  assert.equal(allySupportStrength(profile,{x:10,z:0},null,[at]),0);
@@ -158,12 +172,12 @@ for(const profile of [initialSupport,support,shipAllySupport(['cargo'])]){
  assert.equal(allySupportStrength(profile,at,{x:20,z:0},[{x:8.5,z:0}]),1);
  assert.equal(allySupportStrength(profile,at,at,[at]),1);
 }
-assert.ok(shipAllySupport(['keel']).defense>.25);
-assert.ok(shipAllySupport(['foundry']).bonus>.1);
-assert.ok(shipAllySupport(['training_lab']).recovery>.25); // retired paid credit
-assert.ok(shipAllySupport(['keel']).recovery>.25);
-assert.equal(shipAllySupport(['keel','training_lab']).recovery,shipAllySupport(['training_lab']).recovery);
-assert.ok(shipAllySupport(['support_link']).bonus>.1); // paid legacy credit preserved
+assert.ok(shipAllySupport(['keel'],30).defense>.25);
+assert.ok(shipAllySupport(['foundry'],30).bonus>.25);
+assert.ok(shipAllySupport(['training_lab'],30).recovery>.25); // retired paid credit
+assert.ok(shipAllySupport(['keel'],30).recovery>.25);
+assert.ok(Math.abs(shipAllySupport(['keel','training_lab'],30).recovery-shipAllySupport(['training_lab'],30).recovery)<1e-9);
+assert.ok(shipAllySupport(['support_link'],30).bonus>.25); // paid legacy credit preserved
 for(const id of ['kaltsit_drone','zuzong','turret_washer','turret_dryer']){
  assert.equal(resolveAllyDamage(id,10,ids,far,at),resolveAllyDamage(id,10000,ids,far,at));
  assert.ok(resolveAllyDamage(id,10,ids,at,at)>resolveAllyDamage(id,10,ids,far,at));
@@ -189,7 +203,7 @@ assert.equal(applyShipDamage(s,400),42);
 assert.equal(s.ship.hp,1158);
 settleShipDay(s);
 assert.equal(s.ship.shield,0);
-assert.equal(tech.balance,4);
+assert.equal(tech.balance,12);
 s.ship.fuel = 1;
 reviveShip(s);
 assert.equal(s.ship.fuel,90);

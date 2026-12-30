@@ -47,6 +47,7 @@ export interface SquadDrivePorts {
   leaderTarget(state: SquadOrderState, squad: Squad, lx: number, lz: number, now: number): { x: number; z: number; climb?: boolean } | null;
   /** 事态环夹取（队长目标/指令目标同门） */
   canReach?(id: number, x: number, z: number): boolean;
+  upperTarget?(x:number,z:number,y?:number):boolean;
   movementGoal?(id: number, x: number, z: number, exact?: boolean): { x: number; z: number };
   mobTactics(mobIndex: number): MobTactics | null;
   /** 开火闩锁（引擎）：false → 软禁火（fire=hold） */
@@ -126,7 +127,7 @@ export class SquadCore {
     if (!o) return;
     if (this.pending) {
       const liveLead = squad.members.get(squad.leaderUid);
-      if (liveLead) this.d0 = Math.hypot(o.target.x - liveLead.x, o.target.z - liveLead.z);
+      if (liveLead) this.d0 = Math.hypot(o.target.x - liveLead.x, o.target.z - liveLead.z,(o.target.y??liveLead.y??0)-(liveLead.y??o.target.y??0));
       this.state = stateFromOrder(this.id, o, this.state, now, 0);   // ★ 无 TTL
       this.pending = null;
       this.patrolAnchor = null;
@@ -163,7 +164,7 @@ export class SquadCore {
         this.patrolLeg = -this.patrolLeg;
       }
       st.order.target = { x: pg.x, z: pg.z };
-    } else if (label === 'hold' && this.role !== 'flyer' && !o.mission?.startsWith('explore-') && o.mission !== 'harass') {
+    } else if (label === 'hold' && this.role !== 'flyer' && !o.mission?.startsWith('explore-') && o.mission !== 'harass' && !port.upperTarget?.(engT.x,engT.z,engT.y) && !(engT.y!==undefined&&lead?.y!==undefined&&Math.abs(engT.y-lead.y)>2)) {
       // ★★ 驻守 = 队长状态（用户定 2026-09-29）：**不钉死一点**——自主掩体循环：
       //   藏（更靠舰掩体背舰侧）→ 毁（掩体没了）→ 撤（更安全的掩体/背舰脱离）→ 过段时间再进。
       //   引擎给坐标（> 搜索半径 → 先到坐标；≤ → 就地起循环）；只给驻守（目标≈自身）→ 立起循环。
@@ -188,11 +189,11 @@ export class SquadCore {
           st.coverWall = this.hold.cover;
         }
       } else {
-        st.order.target = { x: engT.x, z: engT.z };   // 先到引擎坐标（锚），进场再循环
+        st.order.target = { ...engT };   // 先到引擎坐标（锚），进场再循环
       }
     } else {
       // 行军/保护/总攻：目标 = 引擎令目标（载荷）
-      st.order.target = { x: engT.x, z: engT.z };
+      st.order.target = { ...engT };
     }
     // ---- 不停调用长/短寻路（唯一方向来源） ----
     // 先解释标签、确定本腿终点，再向导航申请一条路线。不可将中途绕障点投影回环上。

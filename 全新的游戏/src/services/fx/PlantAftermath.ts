@@ -8,7 +8,6 @@ import type {Visibility} from '../visibility';
 type Burst={x:number;y:number;z:number;age:number;direction:number;size:number;ice:boolean;tree:boolean;seed:number};
 type Flame={handle:FxStudioHandle;seen:boolean};
 const CAP=MOBILE_RUNTIME?80:240;
-const LIMIT=MOBILE_RUNTIME?8:20;
 
 /** Short lived splinters share a single draw. Burning crowns borrow studio flames,
  * never registering a second damage volume at the same location. */
@@ -65,13 +64,13 @@ export class PlantAftermath {
   }
   /** Called on environment samples. The studio player owns per-frame orientation and LOD. */
   fire(p:PlantRoot,size:number,burn:number,fx:FxRuntime|null,vis:Visibility|null){
-    if(!fx||!vis||vis.distance(p.x,p.z)>56||!vis.intersectsSphere(p.x,p.y+size*.5,p.z,size))return;
+    if(!fx||!vis)return; // SharedFirePool owns instance visibility/LOD and capacity.
     const id=plantCell(p.x,p.z),scale=Math.min(2.75,.55*size+.22);
     let f=this.flames.get(id);
     const y=p.y+.6*scale+size*.32*(1-burn);
     if(!f?.handle.active){
-      if(!f&&this.flames.size>=LIMIT)return;
       const handle=fx.spawn({kind:'studio',groupId:'volume-fire-demo',x:p.x,y,z:p.z,scale,space:'upright',seed:id>>>0,sustain:true});
+      if(!handle.active)return;
       this.flames.set(id,f={handle,seen:true});
     }
     f.seen=true;

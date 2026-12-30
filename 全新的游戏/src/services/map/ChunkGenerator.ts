@@ -25,6 +25,7 @@
 import { TILE_FLAT_SAND, tileById, tileByKey, type TileDef } from './Tiles';
 import { pickChunkGroup, drawTileForRole, drawGroundDecorTile, type GroupDef } from './TileGroups';
 import { hash2, vnoise } from './TerrainNoise';
+import { planBuildingTile, type BuildingPlan } from './decor/InteriorPlan';
 import { landformForChunk, REGION_CHUNKS, RIVER_DATUM } from './WorldLandforms';
 import { routePlan } from './LandformRoutes';
 import { is325Chunk } from './TerrainPresets';
@@ -115,6 +116,12 @@ export interface ChunkData {
   caveCap?: Float32Array;
   /** 岩顶下表面；旧版缺省为薄岩板。 */
   caveCeil?:Float32Array;
+  /** Per roof tile material ID; absent or zero means the natural rock finish. */
+  roofMaterial?:Uint8Array;
+  /** 原始建筑占地与室内墙位，独立于可击穿的顶板。 */
+  building?: BuildingPlan;
+  /** Authored internal staircase order; navigation consumes the same plan as rendered ramps. */
+  stairOrder?:Uint8Array;
   /** 生成期地标宝箱候选（逐4m格）；非候选格不刷箱。 */
   chestSites?:Uint8Array;
 }
@@ -487,15 +494,17 @@ export function generateChunk(seed: number, chunkX: number, chunkZ: number, vers
     const span = REGION_CHUNKS * BLOCKS_PER_SIDE;
     const rx=Math.floor(chunkX/REGION_CHUNKS), rz=Math.floor(chunkZ/REGION_CHUNKS);
     const plan=routePlan(seed,rx,rz,span,region);
+    let building: BuildingPlan | undefined;
     let ramps: Uint8Array | undefined;
     const ids = new Uint8Array(BLOCKS_PER_SIDE ** 2);
     const heights = new Float32Array(ids.length);
-    let caps:Float32Array|undefined,ceils:Float32Array|undefined,sites:Uint8Array|undefined;
+    let caps:Float32Array|undefined,ceils:Float32Array|undefined,sites:Uint8Array|undefined,roofMaterial:Uint8Array|undefined,stairs:Uint8Array|undefined;
     for (let i = 0; i < ids.length; i++) {
       const x = chunkX * BLOCKS_PER_SIDE + i % BLOCKS_PER_SIDE;
       const z = chunkZ * BLOCKS_PER_SIDE + Math.floor(i / BLOCKS_PER_SIDE);
       const index=(z-rz*span)*span+x-rx*span;
       const cell = plan.cells[index];
+      building = planBuildingTile(building,plan.cells,span,index,i,BLOCKS_PER_SIDE,x,z,seed);
       if (plan.links[index]) (ramps ??= new Uint8Array(ids.length))[i]=plan.links[index];
       ids[i] = landformTile(cell.surface, seed, x, z).id;
       heights[i] = cell.height;
@@ -503,7 +512,9 @@ export function generateChunk(seed: number, chunkX: number, chunkZ: number, vers
         caps??=new Float32Array(ids.length).fill(NaN);
         ceils??=new Float32Array(ids.length).fill(NaN);
         caps[i]=cell.cap;ceils[i]=cell.ceiling!;
+        if(cell.roofMaterial==='brick')(roofMaterial??=new Uint8Array(ids.length))[i]=landformTile('castleBrick',seed,x,z).id;
       }
+      if(cell.stair)(stairs??=new Uint8Array(ids.length))[i]=cell.stair;
       if(cell.chest){sites??=new Uint8Array(ids.length);sites[i]=1;}
     }
     const data = toChunkData(ids, heights, chunkX, chunkZ, landformGroup(region.kind), region.kind,caps);
@@ -511,6 +522,9 @@ export function generateChunk(seed: number, chunkX: number, chunkZ: number, vers
     if (ramps) data.rampDirs=ramps;
     if(region.hasRiver)data.waterDatum=RIVER_DATUM;
     if(ceils)data.caveCeil=ceils;
+    if(roofMaterial)data.roofMaterial=roofMaterial;
+    if(building)data.building=building;
+    if(stairs)data.stairOrder=stairs;
     if(sites)data.chestSites=sites;
     return data;
   }

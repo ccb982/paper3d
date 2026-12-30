@@ -22,7 +22,25 @@ const ATTACK_CD = 1.2;      // 挥击冷却（秒）
 export class DroneAlly extends AirAlly {
   protected override readonly beamVisualOptions=DRONE_BEAM_VISUAL;
   /** 当前 AI 状态（调试/表现可读） */
-  aiState: 'follow' | 'approach' | 'attack' | 'return' = 'follow';
+  aiState: 'follow' | 'approach' | 'attack' | 'return' | 'repair' = 'follow';
+  private repairNode?:{x:number;y:number;z:number};
+  private repairFacing=1;
+  get repairOperational():boolean {return !this.dead&&this.hp>0&&this.lifeState==='active'&&!this.tierStashed&&!this.cold?.frozen;}
+  get canRepairRelay():boolean {return this.itemId==='kaltsit_drone'&&this.repairOperational&&!this.repairNode;}
+  beginRelayRepair(node:{x:number;y:number;z:number}):boolean {
+    if(!this.canRepairRelay)return false;
+    this.repairNode=node;this.repairFacing=this.position.x<node.x?-1:1;
+    this.target=null;this.agentIdx=-1;this.aiState='repair';
+    return true;
+  }
+  assignedRelay(node:{x:number;y:number;z:number}):boolean{return this.repairNode===node&&this.repairOperational;}
+  readyAtRelay(node:{x:number;y:number;z:number}):boolean {
+    return this.assignedRelay(node)&&Math.hypot(this.position.x-node.x-this.repairFacing*1.5,this.position.z-node.z)<.8&&Math.abs(this.position.y-node.y-2.8)<.8;
+  }
+  endRelayRepair():void {
+    if(!this.repairNode)return;
+    this.repairNode=undefined;this.target=null;this.agentIdx=-1;this.aiState='return';this.relockTimer=0;
+  }
 
   protected override targetAlive(t:EntityBase|null):boolean {
     return !!t&&t.entity.kind==='enemy'&&t.lifeState==='active'&&!t.dead&&!t.tierStashed&&super.targetAlive(t);
@@ -36,6 +54,12 @@ export class DroneAlly extends AirAlly {
 
   protected think(dt: number): void {
     const p=this.entity.position;
+    if(this.repairNode){
+      const n=this.repairNode;
+      this.aiState='repair';
+      this.moveTo(dt,n.x+this.repairFacing*1.5,n.y+2.8,n.z,6);
+      return; // work assignment is exclusive; no attack or formation override
+    }
     const distPlayer=Math.hypot(p.x-this.playerPos.x,p.z-this.playerPos.z);
     // The fictional companion retains its player's formation position in every state.
     this.moveTo(dt,this.followTarget.x,this.followTarget.y,this.followTarget.z,6);

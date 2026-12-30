@@ -4,7 +4,7 @@ const code=String.raw`
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {PlantEnvironment} from './src/services/map/decor/PlantEnvironment';
-import {plantCell} from './src/services/map/decor/PlantDamage';
+import {PlantDamage,plantCell,PLANT_SPREAD_DELAY} from './src/services/map/decor/PlantDamage';
 import {SceneFirePool} from './src/services/fx/SceneFirePool';
 import {RasterMap,chunkKeyOf} from './src/services/map/RasterMap';
 import {saveWorldState,loadWorldState} from './src/core/WorldStateCache';
@@ -14,7 +14,7 @@ import {updateImpactLights,meteorUniforms,bolideLight,plantShock} from './src/se
 const map=new RasterMap(745),scene=new THREE.Scene(),reg=new Map();
 map.beginDay(1);
 const veg=new PlantEnvironment(scene,map,reg),fires=new SceneFirePool();
-const walls={count:0,heatRevision:0,contains:(x,y,z)=>x===35};
+const walls={count:0,heatRevision:0,contains:(x,y,z)=>x===135};
 const step=(t)=>veg.update(t,fires,walls,null,null);
 const add=(key,x,z=0,y=0,index=0)=>{
   const cx=Math.floor(x/60),cz=Math.floor(z/60),id=chunkKeyOf(cx,cz);
@@ -75,24 +75,24 @@ assert.equal(map.plantDamage.damage(berry),before);
 assert.equal(map.plantDamage.damage(tree),1);
 step(12);
 assert.equal(resnap.burn,1);
-const exposed=add('young_tree',18,0),warm=add('flower_bloom',24,0),covered=add('herb_grass',39,0);
-map.underRoof=(x,y,z)=>x===39;
-fires.ignite(28,0,0);
+const exposed=add('young_tree',118,0),warm=add('flower_bloom',124,0),covered=add('herb_grass',139,0);
+map.underRoof=(x,y,z)=>x===139;
+fires.ignite(128,0,0);
 veg.setCold(1);
 assert.equal(exposed.frost,1);
 assert.equal(warm.frost,-1);assert.equal(covered.frost,-1);
-assert.equal(veg.nearest(18,0,1),null);
-assert.equal(veg.nearest(24,0,1),warm);
-assert.equal(veg.nearest(39,0,1),covered);
+assert.equal(veg.nearest(118,0,1),null);
+assert.equal(veg.nearest(124,0,1),warm);
+assert.equal(veg.nearest(139,0,1),covered);
 veg.setCold(0);
-assert.equal(veg.nearest(18,0,1),exposed);
+assert.equal(veg.nearest(118,0,1),exposed);
 veg.setCold(1);
-veg.blast({x:18,y:20,z:0,radius:3.2});
+veg.blast({x:118,y:20,z:0,radius:3.2});
 assert.equal(exposed.burn,0);
-veg.blast({x:18,y:1,z:0,radius:3.2});
+veg.blast({x:118,y:1,z:0,radius:3.2});
 assert.equal(exposed.burn,1);
-veg.setCold(0);assert.equal(veg.nearest(18,0,1),null);
-const direct=add('berry_bush',28),wall=add('flower_bloom',35);
+veg.setCold(0);assert.equal(veg.nearest(118,0,1),null);
+const direct=add('berry_bush',128),wall=add('flower_bloom',135);
 walls.count=1;walls.heatRevision++;
 step(.25);
 assert.ok(direct.burn>0&&wall.burn>0);
@@ -102,7 +102,7 @@ const original=fires.touchActor.bind(fires);
 fires.touchActor=(...args)=>{polls++;return original(...args);};
 step(.25);
 assert.equal(polls,0); // A static fire does not force repeated scans of intact plants.
-fires.ignite(39,0,0);
+fires.ignite(139,0,0);
 step(.25);
 assert.ok(polls>0&&covered.burn>0);
 fires.clear();walls.count=0;walls.heatRevision++;
@@ -119,6 +119,57 @@ assert.equal(veg.nearest(-3,-1,1),fresh);
 assert.equal(map.plantDamage.damage(fresh),0);
 veg.dispose();
 assert.equal(scene.children.length,0);
+// Chain: a single ordinary fire ignites one plant, then two hops cross a
+// chunk seam even after the original fire has gone away. Higher strata and
+// unrelated resources do not ignite. The logical state is camera-independent.
+const chainMap=new RasterMap(745),chainReg=new Map(),chainVeg=new PlantEnvironment(scene,chainMap,chainReg),chainFire=new SceneFirePool();
+chainMap.beginDay(1);
+const wallNone={count:0,heatRevision:0,contains:()=>false};
+const chainStep=t=>chainVeg.update(t,chainFire,wallNone,null,null);
+const addChain=(key,x,z=0,y=0)=>{
+  const cx=Math.floor(x/60),cz=Math.floor(z/60),id=chunkKeyOf(cx,cz);
+  const p={key,x,y,z,cx,cz,index:(chainReg.get(id)?.length??0),h:1.4,r:.6};
+  if(!chainReg.has(id))chainReg.set(id,[]);chainReg.get(id).push(p);chainVeg.attach(p);return p;
+};
+const a=addChain('berry_bush',59),b=addChain('berry_bush',63),c=addChain('herb_grass',67);
+const high=addChain('young_tree',63,3.5,5),distant=addChain('flower_bloom',81),mineral=addChain('depleted_crystal',64,3);
+chainFire.ignite(59,0,0);chainStep(.25);chainFire.clear();
+assert.ok(a.burn>0&&a.burn<1);assert.equal(b.burn,0);assert.equal(c.burn,0);
+chainStep(PLANT_SPREAD_DELAY-.15);assert.equal(b.burn,0);
+chainStep(.16);assert.ok(b.burn>0);assert.equal(c.burn,0);
+chainStep(PLANT_SPREAD_DELAY);assert.ok(c.burn>0);assert.equal(high.burn,0);assert.equal(distant.burn,0);assert.equal(mineral.burn,undefined);
+assert.equal(chainFire.burningCount,0); // no new damage-trigger entities or duplicate FX.
+chainStep(20);
+assert.equal(a.burn,1);assert.equal(b.burn,1);assert.equal(c.burn,1);
+// Late arriving terrain uses the same burn history, not its streaming time.
+const lateNeighbour=addChain('berry_bush',71);
+assert.equal(lateNeighbour.burn,1);
+const lateNext=addChain('flower_bloom',75);
+assert.equal(lateNext.burn,1);
+assert.equal(high.burn,0);assert.equal(distant.burn,0);
+// A plant physically destroyed before its scheduled pulse is no longer fuel.
+const cancelled=addChain('young_tree',150),cancelTarget=addChain('flower_bloom',154);
+chainMap.plantDamage.ignite(cancelled);chainStep(.25);chainMap.plantDamage.shatter(cancelled);chainStep(PLANT_SPREAD_DELAY+.1);
+assert.equal(chainMap.plantDamage.damage(cancelTarget),0);
+// A large frame still processes chronologically due pulses and burn-outs.
+const jumpA=addChain('berry_bush',180),jumpB=addChain('berry_bush',184),jumpC=addChain('flower_bloom',188);
+chainFire.ignite(180,0,0);chainStep(.25);chainFire.clear();chainStep(20);
+for(const p of [jumpA,jumpB,jumpC])assert.equal(chainMap.plantDamage.damage(p),1);
+chainMap.beginDay(2);assert.equal(chainMap.plantDamage.hasDamage,false);
+assert.equal(chainMap.plantDamage.damage(a),0);
+// A special fire wall is an equivalent initial source. No extra fire entity.
+const wallA=addChain('berry_bush',240),wallB=addChain('herb_grass',244);
+wallNone.count=1;wallNone.heatRevision++;wallNone.contains=(x,y,z)=>x===240;
+chainStep(.25);assert.ok(wallA.burn>0);assert.equal(wallB.burn,0);
+wallNone.count=0;wallNone.heatRevision++;chainStep(PLANT_SPREAD_DELAY+.01);
+assert.ok(wallB.burn>0);assert.equal(chainFire.burningCount,0);
+// Mass ignition cannot dispatch unbounded pulses in a single frame.
+const stress=new PlantDamage();for(let i=0;i<60;i++)stress.ignite({key:'young_tree',x:i*10,y:0,z:0});
+let dispatched=0;stress.advance(2,()=>dispatched++);assert.equal(dispatched,24);
+stress.advance(0,()=>dispatched++);assert.equal(dispatched,48);
+stress.advance(0,()=>dispatched++);assert.equal(dispatched,60);
+chainVeg.dispose();assert.equal(scene.children.length,0);
+console.log('PASS delayed plant-to-plant fire, chunk seam, burn-out, late streaming, height gate, extinguished source and large frame');
 updateImpactLights({age:1,strikes:[{...hit,at:.9}]},{distance:()=>4});
 assert.equal(meteorUniforms.uSiteCount.value,1);assert.ok(bolideLight.value.w>0);assert.ok(plantShock.uBlastAge.value>=0);
 updateImpactLights();

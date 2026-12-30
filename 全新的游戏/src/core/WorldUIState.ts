@@ -6,9 +6,13 @@
 
 import type { EntityBase } from '../entity/EntityBase';
 import type { QuickSlotView } from '../services/ui/QuickSlotPanel';
+import type {AllySupport} from '../systems/ally/AllyProgression';
 
 export interface WorldUIState {
   relays?: readonly { x: number; z: number; online: boolean }[];
+  /** Global successful repairs, not just the nearby loaded map nodes. */
+  connectedRelays?:number;
+  allySupport?:AllySupport;
   chests?: readonly import('../systems/world/WorldChests').WorldChest[];
   /** 玩家世界坐标（小地图用） */
   playerPosition: { x: number; z: number };

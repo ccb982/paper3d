@@ -43,7 +43,7 @@ try{
  await install('research_l4');await install('research_l5');assert.match((await read()).text,/本级道具待设计/);
  await page.click('[data-tree="航行补给"]');await install('tanks_mid');await install('tanks3');
  const research=await page.evaluate(()=>{const m=window.__ppMode(),s=m.session;return {tree:s.ship.techTree,relays:s.production.relays.length,quota:s.production.quota,issued:s.production.issued,attack:s.player.attackPower,ui:document.querySelector('.st-support-stat').innerText};});
- assert.ok(research.tree.includes('research_l5')&&research.relays===30&&research.quota===research.issued+4&&research.attack===10);assert.match(research.ui,/51m/);
+ assert.ok(research.tree.includes('research_l5')&&research.relays===30&&research.quota===research.issued+4&&research.attack===10);assert.match(research.ui,/51m/);assert.match(research.ui,/55%/);
  console.log('Actual technology UI',research);
  await page.evaluate(()=>{window.__ppMode().techOverlay.dispose();window.__ppEnterWorld();});
  await page.waitForFunction(()=>!!window.__ppMode?.()?.ship,{timeout:120000});
@@ -54,7 +54,7 @@ try{
   const x=ship.x+5,z=ship.z;
   for(const dx of [0,100])r.ensureData(Math.floor((x+dx)/60),Math.floor(z/60));
   m.spawnDroneNearPlayer();const drone=m.drones.at(-1);
-  const turret=m.spawnTurret('dryer',x,z),merged=m.spawnTurret('merged',x,z);
+  const surface=r.placementHeightAt(x,z,ship.y),turret=m.spawnTurret('dryer',x,z,surface),merged=m.spawnTurret('merged',x,z,surface);
   if(!turret||!merged||!drone)throw Error('assets not loaded');
   const set=(a,dx)=>{a.position.x=ship.x+dx;a.position.z=ship.z;};
   set(drone,5);const near=[drone.attackDamage(),turret.attackDamage(),merged.attackDamage()];
@@ -62,13 +62,16 @@ try{
   m.player.attackPower=1000;
   const scaled=[drone.attackDamage(),turret.attackDamage(),merged.attackDamage()];
   set(drone,5);m.shipDestroyed=true;const disabled=drone.attackDamage();m.shipDestroyed=false;
+  const {connectRelay}=await import('/src/core/Production.ts');
+  if(!connectRelay(m.session,'998,998',()=>true))throw Error('test relay failed to connect');
+  const afterRepair=drone.attackDamage();
   // Verify the same values appear in the full ally list for actual entities.
   const {buildAllyRoster}=await import('/src/modes/world/AllyRosterSnapshot.ts');
   const roster=buildAllyRoster(m.drones,m.entities.mapPlacements,m.pendingPlacedObjects);
-  return {near,far,scaled,disabled,roster:roster.map(a=>[a.itemId,a.stats?.attackPower])};
+  return {near,far,scaled,disabled,afterRepair,roster:roster.map(a=>[a.itemId,a.stats?.attackPower])};
  });
  console.log('Real game allies',game);
- assert.deepEqual(game.near,[72,66,125]);assert.deepEqual(game.far,[12,6,65]);assert.deepEqual(game.scaled,[12,6,650]);assert.equal(game.disabled,12);
- assert.ok(game.roster.some(([id,d])=>id==='kaltsit_drone'&&d===612));assert.deepEqual(errors,[]);
+ assert.deepEqual(game.near,[67,61,120]);assert.deepEqual(game.far,[12,6,65]);assert.deepEqual(game.scaled,[12,6,650]);assert.equal(game.disabled,12);
+ assert.equal(game.afterRepair,577);assert.ok(game.roster.some(([id,d])=>id==='kaltsit_drone'&&d===577));assert.deepEqual(errors,[]);
 }finally{await browser?.close();await server.close();}
 

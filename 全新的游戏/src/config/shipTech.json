@@ -2,18 +2,20 @@
   "quotaPerDay": 2,
   "relayThresholdsByTier": [0, 5, 15, 30, 30],
   "relaySupportRadius": 10,
-  "allySupportBase": {"radius": 35, "bonus": 0.1, "coreFraction": 0.7, "health": 0.1, "defense": 0.25, "tempo": 0.25, "recovery": 0.25, "critical": 0.25, "avoidance": 0.25},
+  "allySupportBase": {"radius": 35, "bonus": 0.1, "coreFraction": 0.7, "health": 0.1, "defense": 0.1, "tempo": 0.1, "recovery": 0.1, "critical": 0.1, "avoidance": 0.1},
+  "allySupportPerRelay": {"bonus": 0.005, "health": 0.005, "defense": 0.005, "tempo": 0.005, "recovery": 0.005, "critical": 0.005, "avoidance": 0.005},
+  "allySupportRadiusGrowth": {"仓储扩容":4,"航行补给":4,"舰船增伤":2},
   "researchBranch": "制造研发",
   "legacyResearchTier": {"foundry": 1, "drone_workshop": 1, "assembly": 2, "field_workshop": 2, "equipment_mid": 3, "training_lab": 3, "stimulant_lab": 3, "medical_mid": 3, "foundry_mid": 3, "precision_foundry": 4, "advanced_sync": 5},
   "defaultRecipes": ["sugar", "tumu_laojie", "gummy_honey_candy", "frostnova_spicy_candy"],
-  "allySupportGrowth": {
-    "舰体结构": {"health": 0.05, "defense": 0.05, "recovery": 0.06},
-    "舰体防护": {"health": 0.05, "defense": 0.05, "recovery": 0.06},
-    "仓储扩容": {"radius": 4, "tempo": 0.05, "avoidance": 0.05},
-    "航行补给": {"radius": 4, "tempo": 0.05, "avoidance": 0.05},
-    "制造研发": {"bonus": 0.1, "critical": 0.05},
-    "生物培养": {"health": 0.04, "recovery": 0.12},
-    "舰船增伤": {"bonus": 0.1, "radius": 2}
+  "allySupportTechPerRelayGrowth": {
+    "舰体结构": {"health": 0.001, "defense": 0.001, "recovery": 0.0012},
+    "舰体防护": {"health": 0.001, "defense": 0.001, "recovery": 0.0012},
+    "仓储扩容": {"tempo": 0.001, "avoidance": 0.001},
+    "航行补给": {"tempo": 0.001, "avoidance": 0.001},
+    "制造研发": {"bonus": 0.002, "critical": 0.001},
+    "生物培养": {"health": 0.0008, "recovery": 0.0024},
+    "舰船增伤": {"bonus": 0.002}
   },
   "nodes": [
     {

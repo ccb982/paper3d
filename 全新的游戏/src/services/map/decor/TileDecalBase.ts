@@ -299,6 +299,7 @@ export interface PlannedDecal {
 
 /** 规划上下文（保持纯函数可测） */
 export interface DecalPlanContext {
+  reserved?: Uint8Array;
   seed: number;
   cx: number;
   cz: number;
@@ -318,6 +319,7 @@ export function planChunkDecals(ctx: DecalPlanContext): PlannedDecal[] {
   if(!defs.length)return out;
   // Use real tile coordinates. No decals straddling unrelated materials or tile edges.
   for(let z=0;z<15&&out.length<DECAL_BUDGET;z++)for(let x=0;x<15&&out.length<DECAL_BUDGET;x++){
+    if(ctx.reserved?.[z*15+x])continue;
     const tile=tileById(ctx.blockTypes[z*15+x]);
     const eligible=defs.filter(d=>(!d.placement.tiles?.length||d.placement.tiles.includes(tile.key))&&d.placement.hostRole.includes(tile.genRole as DecalHostRole));
     const gx=ctx.cx*15+x,gz=ctx.cz*15+z;

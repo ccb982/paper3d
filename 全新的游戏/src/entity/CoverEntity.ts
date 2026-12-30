@@ -16,7 +16,6 @@ import type { EntityManager } from './EntityManager';
 import { addStaticObstacleRect, removeStaticObstacle } from '../services/physics/StaticObstacleRegistry';
 import { HealthBar, FRIENDLY_HEALTH_COLOR } from '../services/fx/HealthBar';
 import { GROUP_WALL, GROUP_COVER_PLAYER, GROUP_COVER_SOLID } from '../services/physics/PhysicsWorld';
-import { RasterMap } from '../services/map/RasterMap';
 import {
   CoverRenderer,
   COVER_W, COVER_H, COVER_T, COVER_SLIT_W, COVER_SLIT_Y0, COVER_SLIT_Y1,
@@ -77,21 +76,6 @@ export function updateWallAuras(playerMaxHp: number, dt: number): void {
     }
     w.applyAura(bh, bd, heal, dt);
   }
-}
-
-/** ★ 支撑面（墙上叠墙用）：排除自身，只认"脚下或略高"（≤ belowY+0.6）的墙顶 */
-export function coverSupportAt(
-  x: number, z: number, belowY: number, exclude: CoverEntity,
-): number | null {
-  let best: number | null = null;
-  for (const c of gridPoint(x, z)) {
-    if (c === exclude) continue;
-    const top = c.topAt(x, z);
-    if (top === null) continue;
-    if (top > belowY + 0.6) continue;
-    if (best === null || top > best) best = top;
-  }
-  return best;
 }
 
 /** ★ 世界状态持久化：导出墙记录（WorldStateCache 用）。
@@ -274,7 +258,6 @@ const GRID_CELL = 8;
 /** 足迹保守半径（旋转矩形外接圆 + 余量） */
 const COVER_R_FOOT = Math.hypot(COVER_W / 2, COVER_T / 2) + 0.25;
 const _coverGrid = new Map<number, CoverEntity[]>();
-const _emptyCovers: readonly CoverEntity[] = [];
 const _scratchCovers = new Set<CoverEntity>();
 const gkey = (gx: number, gz: number): number => gx * 65537 + gz;
 function gridSpan(c: CoverEntity, fn: (gx: number, gz: number) => void): void {
@@ -300,9 +283,6 @@ function gridRemove(c: CoverEntity): void {
     if (arr.length === 0) _coverGrid.delete(k);
   });
 }
-function gridPoint(x: number, z: number): readonly CoverEntity[] {
-  return _coverGrid.get(gkey(Math.floor(x / GRID_CELL), Math.floor(z / GRID_CELL))) ?? _emptyCovers;
-}
 /** 矩形范围去重收集（线段/半径查询用；scratch 单线程复用） */
 function gridRect(x0: number, z0: number, x1: number, z1: number): Set<CoverEntity> {
   _scratchCovers.clear();
@@ -313,18 +293,6 @@ function gridRect(x0: number, z0: number, x1: number, z1: number): Set<CoverEnti
     if (arr) for (const c of arr) _scratchCovers.add(c);
   }
   return _scratchCovers;
-}
-
-/** ★ 掩体顶面高度（世界 Y；不在任何掩体足迹内 → null）——供角色贴地/落顶 */
-export function coverTopAt(x: number, z: number): number | null {
-  const arr = gridPoint(x, z);
-  if (arr.length === 0) return null;
-  let best: number | null = null;
-  for (const c of arr) {
-    const top = c.topAt(x, z);
-    if (top !== null && (best === null || top > best)) best = top;
-  }
-  return best;
 }
 
 export class CoverEntity extends StructureEntity {
@@ -454,16 +422,6 @@ export class CoverEntity extends StructureEntity {
     }
   }
 
-  /** ★ 顶面高度（世界 Y；点在墙足迹内才返回）——角色落顶/攀爬目标 */
-  topAt(x: number, z: number): number | null {
-    const p = this.entity.position;
-    const dx = x - p.x, dz = z - p.z;
-    const lz = dx * this.fwdX + dz * this.fwdZ;   // 厚度轴
-    const lx = dx * this.rgtX + dz * this.rgtZ;   // 宽度轴
-    if (Math.abs(lx) > COVER_W / 2 || Math.abs(lz) > COVER_T / 2) return null;
-    return p.y + COVER_H;
-  }
-
   override dispose(): void {
     _coverRegistry.delete(this);
     gridRemove(this);
@@ -487,12 +445,10 @@ export class CoverEntity extends StructureEntity {
       this.buildProgress = Math.min(1, this.buildTime > 0 ? this.buildElapsed / this.buildTime : 1);
       (this.renderer as CoverRenderer | null)?.setBuildProgress(this.buildProgress);
     }
-    // ★ 支撑面跟随（插值）：地形 / **下方墙顶**（墙上叠墙时不被地形拽下去）；
+    // ★ 支撑面跟随（插值）：地形 / 洞顶 / 装饰实体 / 下方墙顶（排除自身）；
     //   变化超过阈值才同步刚体/阻挡索引
     const p = this.entity.position;
-    let gy = RasterMap.current?.surfaceHeightAt(p.x, p.z) ?? p.y;
-    const support = coverSupportAt(p.x, p.z, p.y, this);
-    if (support !== null && support > gy) gy = support;
+    const gy = this.em.placementHeightAt(p.x,p.z,p.y,this.blockId);
     const dy = gy - p.y;
     if (Math.abs(dy) > 1e-3) {
       p.y += dy * Math.min(1, dt * 4);

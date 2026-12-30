@@ -69,6 +69,8 @@ export interface FxStudioSpec {
   readonly space?:'billboard'|'ground'|'upright';
   readonly quality?:'mobile'|'full';
   readonly seed?:number;
+  /** Start in the authored timeline after a skipped world tick. */
+  readonly elapsed?:number;
   /** 由游戏每帧推进的弹道，拖尾从当前速度和向下的重力加速度回溯。 */
   readonly trajectory?: Readonly<{age:number;vx:number;vy:number;vz:number;gravity:number}>;
   /** World-only height binding; only for a single authored ground field ring.
@@ -82,6 +84,8 @@ export interface FxStudioHandle extends FxHandle {
   setPosition(x:number,y:number,z:number):void;
   /** Instance-only intensity (0..1); no shader recompilation. */
   setStrength(strength:number):void;
+  /** Rescale a generic Studio lease in place without restarting its animation. */
+  setScale?(scale:number,verticalRatio?:number,worldExtent?:number):void;
   /** Optional orientation for shared procedural billboards (degrees). */
   setAngle?(angle:number):void;
 }

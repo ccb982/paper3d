@@ -10,18 +10,20 @@ import type {SceneFirePool} from './SceneFirePool';
 import type {EnemyBase} from '../../entity/EnemyBase';
 import type {SwarmSystem} from '../../systems/swarm/SwarmSystem';
 import {applyDamage} from '../combat/DamagePipeline';
+import {GroundScorchStripPool} from '../render/GroundScorch';
 
 export const SPELL_WALL=Object.freeze({
   itemId:'ifrit_residual_flame',width:15,depth:6,lifetime:30,
-  slow:.65,tickDamage:6,tickSeconds:.5,fade:.55,rows:2,segments:6,
+  slow:.65,attackRatio:.6,tickSeconds:.5,fade:.55,rows:2,segments:6,
 });
 const MAX_WALLS=16,CELL=16,STEP=SPELL_WALL.width/SPELL_WALL.segments;
 const ROW_OFFSET=SPELL_WALL.depth*.25,ROW_HALF=1.1,FLAME_SCALE=2.65;
 type Node={x:number;y:number;z:number;seed:number;handle:FxStudioHandle|null;strength:number};
-type Wall={x:number;z:number;cos:number;sin:number;age:number;nodes:Node[];keys:string[];cast:SpellCastVisual|null};
+type Wall={x:number;z:number;cos:number;sin:number;age:number;damage:number;nodes:Node[];keys:string[];cast:SpellCastVisual|null};
 const smooth=(v:number)=>{const a=Math.max(0,Math.min(1,v));return a*a*(3-2*a);};
 export class SpellWallPool {
   private readonly live=new Set<Wall>();
+  private readonly scorch=new GroundScorchStripPool();
   private readonly free:Wall[]=[];
   private readonly grid=new Map<string,Set<Wall>>();
   private clock=0;
@@ -56,17 +58,17 @@ export class SpellWallPool {
   get count(){return this.live.size;}
   get canPlace(){return this.live.size<MAX_WALLS;}
   get visualCount(){let n=0;for(const w of this.live)for(const p of w.nodes)if(p.handle?.visible??p.handle?.active)n++;return n;}
-  cast(from:FxPoint,to:FxPoint,heading:number,height:(x:number,z:number)=>number):boolean{
+  cast(from:FxPoint,to:FxPoint,heading:number,height:(x:number,z:number)=>number,attackPower=10):boolean{
     if(![from.x,from.y,from.z,to.x,to.y,to.z].every(Number.isFinite)||Math.hypot(to.x-from.x,to.z-from.z)>DEPLOY_ITEM_RADIUS+1e-5)return false;
     const c=makeCastVisual(from,{x:to.x,y:to.y+.18,z:to.z},this.nextSeed++);
-    if(!this.spawn(to.x,to.z,heading,height,c))return false;
+    if(!this.spawn(to.x,to.z,heading,height,c,attackPower))return false;
     sampleCastVisual(c,0);this.flights.add(c);return true;
   }
-  spawn(x:number,z:number,heading:number,height:(x:number,z:number)=>number,cast:SpellCastVisual|null=null):boolean{
-    if(!this.canPlace||![x,z,heading].every(Number.isFinite))return false;
+  spawn(x:number,z:number,heading:number,height:(x:number,z:number)=>number,cast:SpellCastVisual|null=null,attackPower=10):boolean{
+    if(!this.canPlace||![x,z,heading,attackPower].every(Number.isFinite))return false;
     const cos=Math.cos(heading),sin=Math.sin(heading);
-    const w=this.free.pop()??{x:0,z:0,cos:0,sin:0,age:0,cast:null,keys:[],nodes:Array.from({length:SPELL_WALL.rows*SPELL_WALL.segments},()=>({x:0,y:0,z:0,seed:0,handle:null,strength:0}))};
-    Object.assign(w,{x,z,cos,sin,age:cast?-cast.arc.duration:0,cast});
+    const w=this.free.pop()??{x:0,z:0,cos:0,sin:0,age:0,damage:0,cast:null,keys:[],nodes:Array.from({length:SPELL_WALL.rows*SPELL_WALL.segments},()=>({x:0,y:0,z:0,seed:0,handle:null,strength:0}))};
+    Object.assign(w,{x,z,cos,sin,age:cast?-cast.arc.duration:0,damage:Math.max(1,Math.round(attackPower*SPELL_WALL.attackRatio)),cast});
     for(let row=0;row<SPELL_WALL.rows;row++)for(let col=0;col<SPELL_WALL.segments;col++){
       const along=(col+.5-SPELL_WALL.segments*.5)*STEP,side=(row===0?-1:1)*ROW_OFFSET;
       const px=x+along*cos+side*sin,pz=z-along*sin+side*cos;
@@ -78,31 +80,52 @@ export class SpellWallPool {
     for(let cx=Math.floor((x-r)/CELL);cx<=Math.floor((x+r)/CELL);cx++)for(let cz=Math.floor((z-r)/CELL);cz<=Math.floor((z+r)/CELL);cz++){
       const key=cx+','+cz;let bucket=this.grid.get(key);if(!bucket)this.grid.set(key,bucket=new Set());bucket.add(w);w.keys.push(key);
     }
-    this.live.add(w);if(!cast){this.active++;this.revision++;}return true;
+    this.live.add(w);if(!cast){this.active++;this.revision++;this.igniteScorch(w);}return true;
+  }
+  private igniteScorch(w:Wall){
+    this.scorch.ignite(w.x,w.z,w.cos,w.sin,(SPELL_WALL.segments-1)*STEP*.5,ROW_OFFSET,ROW_HALF,w.nodes,w.age);
   }
   // Two gameplay strips, not a physics barrier. Shared by both enemy LOD carriers.
-  contains(x:number,y:number,z:number):boolean{
-    if(!this.active||![x,y,z].every(Number.isFinite))return false;
-    const bucket=this.grid.get(Math.floor(x/CELL)+','+Math.floor(z/CELL));if(!bucket)return false;
+  contains(x:number,y:number,z:number):boolean{return this.damageAt(x,y,z,true)>0;}
+  /** Snapshot final player ATK at throw time. Overlapping walls preserve the
+   * old one-hit-per-tick rule, using the strongest active wall. */
+  damageAt(x:number,y:number,z:number,any=false):number{
+    if(!this.active||![x,y,z].every(Number.isFinite))return 0;
+    const bucket=this.grid.get(Math.floor(x/CELL)+','+Math.floor(z/CELL));if(!bucket)return 0;
+    let damage=0;
     for(const w of bucket){
       if(w.age<0||w.age>=SPELL_WALL.lifetime)continue;
       const dx=x-w.x,dz=z-w.z,along=dx*w.cos-dz*w.sin,side=dx*w.sin+dz*w.cos;
       if(Math.abs(along)>SPELL_WALL.width*.5||Math.abs(Math.abs(side)-ROW_OFFSET)>ROW_HALF)continue;
       const col=Math.max(0,Math.min(SPELL_WALL.segments-1,Math.floor((along+SPELL_WALL.width*.5)/STEP)));
       const p=w.nodes[(side<0?0:SPELL_WALL.segments)+col];
-      if(y>=p.y-.5&&y<=p.y+FLAME_SCALE*1.8)return true;
+      if(y>=p.y-.5&&y<=p.y+FLAME_SCALE*1.8){if(any)return w.damage;damage=Math.max(damage,w.damage);}
     }
+    return damage;
+  }
+  // Special flames warm nearby actors without requiring damage contact.
+  warms(x:number,y:number,z:number):boolean{
+    if(!this.active||![x,y,z].every(Number.isFinite))return false;
+    for(let cx=Math.floor((x-6)/CELL);cx<=Math.floor((x+6)/CELL);cx++)
+      for(let cz=Math.floor((z-6)/CELL);cz<=Math.floor((z+6)/CELL);cz++){
+        const bucket=this.grid.get(cx+','+cz);if(!bucket)continue;
+        for(const w of bucket){
+          if(w.age<0||w.age>=SPELL_WALL.lifetime)continue;
+          if(w.nodes.some(p=>Math.abs(y-p.y)<4&&(x-p.x)**2+(z-p.z)**2<36))return true;
+        }
+      }
     return false;
   }
   speedScale=(x:number,y:number,z:number)=>this.contains(x,y,z)?SPELL_WALL.slow:1;
   // Clocks are independent of rendering and the standard fire extinguish mechanic.
   advance(dt:number,ordinary:SceneFirePool){
     const delta=Math.max(0,Number.isFinite(dt)?dt:0);
+    this.scorch.advance(delta);
     for(const w of this.live){
       const pending=w.age<0,was=w.age<SPELL_WALL.lifetime;w.age+=delta;
       if(pending&&w.cast){
         sampleCastVisual(w.cast,1+w.age/w.cast.arc.duration);
-        if(w.age>=0){this.active++;this.revision++;this.flights.delete(w.cast);}
+        if(w.age>=0){this.active++;this.revision++;this.flights.delete(w.cast);this.igniteScorch(w);}
       }
       if(was&&w.age>=SPELL_WALL.lifetime){
         this.active--;this.revision++;
@@ -121,11 +144,16 @@ export class SpellWallPool {
     for(const e of enemies){
       if(e.camp!=='enemy'||e.dead||e.hp<=0||e.tierStashed||e.lifeState!=='active')continue;
       const p=e.position;
-      if(this.contains(p.x,p.y,p.z))applyDamage(SPELL_WALL.tickDamage,null,e,{type:'spell_fire',ignoreDefense:true});
+      const damage=this.damageAt(p.x,p.y,p.z);
+      if(damage)applyDamage(damage,null,e,{type:'spell_fire',ignoreDefense:true});
     }
-    for(let i=0;i<swarm.count;i++)if(swarm.agentAlive(i)&&this.contains(swarm.agentX(i),swarm.agentY(i),swarm.agentZ(i)))swarm.damageAgent(i,SPELL_WALL.tickDamage,true);
+    for(let i=0;i<swarm.count;i++)if(swarm.agentAlive(i)){
+      const damage=this.damageAt(swarm.agentX(i),swarm.agentY(i),swarm.agentZ(i));
+      if(damage)swarm.damageAgent(i,damage,true);
+    }
   }
   present(fx:FxRuntime|null,view:Visibility|null,scene?:THREE.Scene|null){
+    this.scorch.present(view);
     if(fx&&scene&&this.live.size)this.preloadPresentation(fx,scene);
     for(const w of this.live){
       if(w.cast)this.castPresentation?.present(w.cast,view);
@@ -146,6 +174,6 @@ export class SpellWallPool {
     for(const key of w.keys){const bucket=this.grid.get(key);bucket?.delete(w);if(!bucket?.size)this.grid.delete(key);}
     w.keys.length=0;this.live.delete(w);this.free.push(w);
   }
-  clear(){for(const w of this.live)this.retire(w);this.clock=0;this.marker?.hide();this.castPresentation?.hide();}
+  clear(){for(const w of this.live)this.retire(w);this.scorch.clear();this.clock=0;this.marker?.hide();this.castPresentation?.hide();}
   dispose(){this.clear();this.detachMarker?.();this.detachMarker=null;this.marker?.dispose();this.marker=null;this.castPresentation?.dispose();this.castPresentation=null;}
 }

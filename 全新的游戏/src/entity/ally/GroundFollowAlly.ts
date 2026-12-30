@@ -10,7 +10,6 @@
 // ============================================================
 
 import { AllyBase } from './AllyBase';
-import { RasterMap } from '../../services/map/RasterMap';
 
 export abstract class GroundFollowAlly extends AllyBase {
   /** 跟随停止距离（米）：进入该距离内不移动 */
@@ -28,6 +27,6 @@ export abstract class GroundFollowAlly extends AllyBase {
     p.x += (dx / d) * step;
     p.z += (dz / d) * step;
     // 贴地（骨架版：表面高度直接落位；正式接入时改走运动层规则）
-    p.y = RasterMap.current?.surfaceHeightAtFor(p.x, p.z, p.y) ?? p.y;
+    p.y = this.em.supportHeightAt(p.x,p.z,p.y,this.entity.id);
   }
 }

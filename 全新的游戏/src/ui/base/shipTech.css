@@ -103,6 +103,8 @@ body:has(> .ship-tech, > #crafting-overlay[data-open]) #performance-hud {visibil
 .ship-tech .st-support-values {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 13px}
 .ship-tech .st-support-values div {display:flex;flex-direction:column;gap:2px}
 .ship-tech .st-support-values span {font-size:12px;color:#abb9bd}
+.ship-tech .st-support-values small {display:block;color:#d0b16a;font-size:.82em}
+.ship-tech .st-support-breakdown {max-height:min(70dvh,440px);overflow-y:auto}
 .ship-tech .st-support-values strong {font:700 20px "Bahnschrift",sans-serif;color:#f6efdb}
 .ship-tech .st-support-breakdown p {margin:10px 0 0;color:#a6b4b9;font-size:11px}
 

@@ -48,13 +48,20 @@ export function hullSegmentAt(
 /** Test the blast sphere against the union of hull segments, with a single damage result. */
 export function blastTouchesShip(impact:{x:number;y:number;z:number;radius:number},
   ship:{x:number;y:number;z:number},heading:number):boolean {
+  return shipHullDistance(impact,ship,heading)<=impact.radius;
+}
+
+/** Distance from the fictional world point to the actual compound hull, including its height. */
+export function shipHullDistance(point:{x:number;y:number;z:number},ship:{x:number;y:number;z:number},heading:number):number{
   const fx=Math.sin(heading),fz=Math.cos(heading);
-  const x=impact.x-ship.x,z=impact.z-ship.z;
+  const x=point.x-ship.x,z=point.z-ship.z;
   const lx=x*fz-z*fx,lz=x*fx+z*fz;
-  return SHIP_HULL_SEGMENTS.some(s=>{
+  let best=Infinity;
+  for(const s of SHIP_HULL_SEGMENTS){
     const dx=Math.max(0,Math.abs(lx)-s.hw);
-    const dy=Math.max(0,Math.abs(impact.y-ship.y-s.cy)-s.hy);
+    const dy=Math.max(0,Math.abs(point.y-ship.y-s.cy)-s.hy);
     const dz=Math.max(0,Math.abs(lz-s.cz)-s.hz);
-    return dx*dx+dy*dy+dz*dz<=impact.radius*impact.radius;
-  });
+    best=Math.min(best,dx*dx+dy*dy+dz*dz);
+  }
+  return Math.sqrt(best);
 }

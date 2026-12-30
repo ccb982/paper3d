@@ -5,7 +5,7 @@ import { BLIZZARD, BLIZZARD_EVENT } from './Blizzard';
 export const METEOR = {
   chance: .4, warning: 9, flight: 4.2, near: 72,
   smokeRise: 22, smokeClear: 100, smokeEnd: 160,
-  damage: 40,
+  damage: 40, scorchSeconds:42, poisonSeconds:118, poisonRadius:8, poisonHeight:6,
 } as const;
 export const METEOR_EVENT = 'disaster:meteor';
 type Position = {x:number; y:number; z:number};
@@ -65,6 +65,43 @@ export function meteorDamage(s:MeteorStrike,x:number,y:number,z:number){
   const d=Math.hypot(x-s.x,y-s.y,z-s.z)/s.radius;
   return d>=1?0:Math.round(METEOR.damage*(1-d*d));
 }
+/** Authored game-effect envelope. The same parameters drive the fog lease and
+ * the damage field; no separate visual timer or grid solver. */
+export function meteorPoisonProfile(t:number){
+  if(t<=0||t>=METEOR.poisonSeconds)return {radius:0,density:0};
+  const growth=smooth(t/44),fade=smooth((t-76)/(METEOR.poisonSeconds-76));
+  return {radius:(.36+(METEOR.poisonRadius-.36)*growth)*(1-.65*fade),
+    density:smooth((t-3.5)/21)*(1-fade)};
+}
+export function meteorPoisonDensityAt(s:MeteorStrike,t:number,x:number,z:number,fog=meteorPoisonProfile(t)):number{
+  if(fog.density<=0||fog.radius<=0)return 0;
+  const ratio=Math.hypot(x-s.x,z-s.z)/(s.radius*fog.radius);
+  return fog.density*(1-smooth((ratio-.54)/.46));
+}
+export function poisonTickDamage(maxHp:number,density:number){
+  return density>=.08?Math.max(1,maxHp*.03*density):0;
+}
+/** Local post-impact hazard, independent of rendering and camera. Ground is sampled
+ * after excavation; roof/floor strata and airborne targets are gated separately. */
+export function meteorHazards(strikes:readonly MeteorStrike[],age:number,x:number,y:number,z:number,ground:(x:number,z:number)=>number){
+  let scorch=false,poisonDensity=0,foot:number|undefined;
+  for(const s of strikes){
+    const t=age-s.at;
+    if(t<0||t>=METEOR.poisonSeconds)continue;
+    const d=Math.hypot(x-s.x,z-s.z)/s.radius;
+    const fog=meteorPoisonProfile(t);
+    if(d>Math.max(t<METEOR.scorchSeconds?1.15:0,fog.radius))continue;
+    foot??=ground(x,z);
+    const h=y-foot;
+    if(h<-.65||h>METEOR.poisonHeight)continue;
+    if(t<METEOR.scorchSeconds&&d<=1.15&&h<=.85)scorch=true;
+    if(fog.radius>0&&d<fog.radius){
+      const vertical=1-smooth((h-3)/(METEOR.poisonHeight-3));
+      poisonDensity=Math.max(poisonDensity,meteorPoisonDensityAt(s,t,x,z,fog)*vertical);
+    }
+  }
+  return {scorch,poison:poisonDensity>=.08,poisonDensity};
+}
 function smooth(t:number){
   const a=Math.max(0,Math.min(1,t));
   return a*a*(3-2*a);
@@ -75,7 +112,8 @@ export function ashDensity(age:number) {
 
 /** A world-owned simulation. Missed frames still commit every crossed strike exactly once. */
 export class DisasterDirector {
-  readonly plan;
+  plan:ReturnType<typeof dailyDisaster>;
+  private forcedSequence=0;
   strikes:MeteorStrike[]=[];
   age=0;
   active=false;
@@ -85,6 +123,15 @@ export class DisasterDirector {
   constructor(private seed:number,private day:number,alreadyHit:boolean){
     this.plan=alreadyHit?null:dailyDisaster(seed,day);
     this.finished=!this.plan;
+  }
+  /** Debug invokes the same warning/flight/impact pipeline, replacing only a pending or finished event. */
+  force(kind:'meteor'|'blizzard',site:()=>DisasterSite,warn:()=>void):boolean {
+    if(this.active&&!this.finished)return false;
+    const salt=++this.forcedSequence*17389;
+    this.plan=kind==='meteor'?{kind,id:METEOR_EVENT+':'+this.day,start:0,count:5+Math.floor(hash2(this.day,2,this.seed+salt)*3)}:{kind,id:BLIZZARD_EVENT+':'+this.day,start:0};
+    this.age=0;this.impacted=0;this.waiting=0;this.finished=false;this.active=true;
+    this.strikes=kind==='meteor'?meteorSites(this.seed+salt,this.day,this.plan.kind==='meteor'?this.plan.count:5,site()):[];
+    warn();return true;
   }
   get smokeAge(){return this.impacted ? this.age-this.strikes[0].at : 0;}
   advance(dt:number, progress:number, site:()=>DisasterSite, warn:()=>void, impact:(s:MeteorStrike)=>void){

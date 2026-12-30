@@ -64,7 +64,7 @@ export class DesktopBinding extends InputBinding {
         if (e.code === 'Tab') this.state.pressed.inventory = true;   // ★ 背包（I→Tab）
         if (e.code === 'KeyG' && !e.ctrlKey && !e.metaKey && !e.altKey) this.state.pressed.allyRoster = true;
         if (e.code === 'KeyQ') this.state.pressed.map = true;        // ★ 世界地图（Q；小地图常显无需开关）
-        if (e.code === 'KeyF') { this.state.pressed.useItem = true; this.state.pressed.interact = true; }   // ★ F = 交互 + 停靠
+        if (e.code === 'KeyF') { this.state.pressed.useItem = true; this.state.pressed.interact = true; this.state.pressed.manualInteract=e.shiftKey; }   // ★ F = 交互 + 停靠
         if (e.code === 'Space') this.state.pressed.jump = true;
         // ★ 弹药槽直选（用户定 2026-12-14）：数字键 1-6
         if (e.code >= 'Digit1' && e.code <= 'Digit6') {

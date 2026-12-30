@@ -17,6 +17,7 @@
 
 import type { IGameMode, IGameModeContext } from '../core/IGameMode';
 import { SaveSystem } from '../core/SaveSystem';
+import { grantDeveloperReward,isDeveloperPanelOpen,type DeveloperKind,type DeveloperResult } from '../services/debug/DeveloperCommands';
 import { eventBus } from '../core/EventBus';
 import { ItemManager } from '../systems/inventory/ItemManager';
 import { CraftingManager } from '../systems/inventory/CraftingManager';
@@ -292,7 +293,13 @@ export class BaseMode implements IGameMode {
   }
 
   /** 是否有 UI 遮挡（模态面板 / 抽卡 / 加工台 / 全屏背包页 / 对话） */
+  canOpenDeveloper():boolean{return !!this.session&&!this.isUiBlocking();}
+  developerGrant(kind:DeveloperKind,id:string,count:number):DeveloperResult {
+    if(!this.session||this.departing)return {ok:false,message:'当前无法添加'};
+    return grantDeveloperReward(this.session,this.itemManager,kind,id,count);
+  }
   private isUiBlocking(): boolean {
+    if(isDeveloperPanelOpen())return true;
     if(this.departing)return true;
     if (this.techOverlay?.isOpen || this.ecology?.isOpen) return true;
     if (this.uiManager?.hasModalOpen) return true;

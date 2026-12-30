@@ -20,10 +20,10 @@ export interface SteerTable {
   blockedAt?(x: number, z: number): boolean;
   heightAt?(x: number, z: number): number;
   /** ★ 上坡点（表预处理；可爬坡边的连续段中心、坡面前 1m） */
-  climbRunAt?(x: number, z: number, dx: number, dz: number): { x: number; z: number; ux: number; uz: number; width: number; rise: number; lx: number; lz: number } | null;
+  climbRunAt?(x: number, z: number, dx: number, dz: number,y?:number): { x: number; z: number; ux: number; uz: number; width: number; rise: number; lx: number; lz: number } | null;
   /** ★ 可行性表查询（实体层硬墙斥力用；生产 = PassTable.canStep） */
-  canStep?(x: number, z: number, dx: number, dz: number): boolean;
-  canTraverse?(x: number, z: number, tx: number, tz: number): boolean;
+  canStep?(x: number, z: number, dx: number, dz: number,y?:number): boolean;
+  canTraverse?(x: number, z: number, tx: number, tz: number,y?:number): boolean;
 }
 
 /** ★ 全局表桥（模式/引擎侧调用 setSteerTable；实体不依赖 systems，靠这个拿表分） */

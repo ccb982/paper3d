@@ -19,6 +19,8 @@ export interface ViaPt {
   x: number;
   z: number;
   climb?: boolean;
+  y?:number;
+  layer?:'floor'|'roof';
   /** ★ 凭证自带的上坡点（爬坡执行与此点比对；与朝向无关） */
   climbPt?: { x: number; z: number; ux: number; uz: number; rise?: number; lx?: number; lz?: number; w?: number };
 }

@@ -68,7 +68,7 @@ export class OrderWriter {
         const sameSig =
           cur.order.kind === order.kind && cur.order.state === order.state && cur.order.source === order.source &&
           (cur.order.mission ?? '') === (order.mission ?? '') &&
-          Math.hypot(cur.order.target.x - order.target.x, cur.order.target.z - order.target.z) <= 1;
+          Math.hypot(cur.order.target.x - order.target.x, cur.order.target.z - order.target.z,(cur.order.target.y??0)-(order.target.y??0)) <= 1;
         if (sameSig) { this.dbg.kept++; return false; }
         const canSwitch =
           cur.progress >= ORDER_STABLE.PROGRESS || cur.stillS >= ORDER_STABLE.STUCK_S;

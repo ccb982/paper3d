@@ -41,8 +41,8 @@ export function createRasterProbe(hintY: () => number): TerrainProbe {
     isWeldEdge: (x, z, dx, dz) => weldAt(x, z, dx, dz),
     /** ★ 顶层地表（脱埋用；直读顶层，不做 y 感知选层） */
     topAt: (x, z) => RasterMap.current?.surfaceHeightAt(x, z) ?? NaN,
-    climbPoint: (x, z, dx, dz) => getSteerTable()?.climbRunAt?.(x, z, dx, dz) ?? null,
-    canTraverse: (x, z, tx, tz) => getSteerTable()?.canTraverse?.(x, z, tx, tz) ?? true,
-    canStep: (x, z, dx, dz) => getSteerTable()?.canStep?.(x, z, dx, dz) ?? true,
+    climbPoint: (x, z, dx, dz) => getSteerTable()?.climbRunAt?.(x, z, dx, dz,hintY()) ?? null,
+    canTraverse: (x, z, tx, tz) => getSteerTable()?.canTraverse?.(x, z, tx, tz,hintY()) ?? true,
+    canStep: (x, z, dx, dz) => getSteerTable()?.canStep?.(x, z, dx, dz,hintY()) ?? true,
   };
 }

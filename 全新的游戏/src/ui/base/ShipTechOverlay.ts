@@ -4,7 +4,7 @@ import type { ItemIconRegistry } from '../../services/item/ItemIconRegistry';
 import { createBackButton } from '../components/BackButton';
 import { ShipTechPreview } from './ShipTechPreview';
 import {quotaCost} from '../../core/Production';
-import {shipAllySupport,RELAY_SUPPORT_RADIUS} from '../../systems/ally/AllyProgression';
+import {shipAllySupportProgression,RELAY_SUPPORT_RADIUS} from '../../systems/ally/AllyProgression';
 import './shipTech.css';
 
 const glyphs: Record<string, string> = {
@@ -222,14 +222,16 @@ export class ShipTechOverlay {
   }
 
   private updateSupportDisplay():void {
-    const support=this.tech.support, pct=(n:number)=>Math.round(n*100)+'%';
+    const {support,perRelay,repairedRelays}=this.tech.supportProgression, pct=(n:number)=>Number((n*100).toFixed(2))+'%';
     const root=this.root.querySelector('.st-support-stat')!;
     root.querySelector('summary')!.innerHTML=`<span class="st-support-label">${icon('support_link')}据点增幅</span><b>舰${support.radius}m · 点${RELAY_SUPPORT_RADIUS}m</b><i></i><b>攻 ${pct(support.bonus)}</b><span class="st-support-arrow">▾</span>`;
-    const values:[string,string][]=[
-      ['舰船半径',support.radius+'m'],['节点半径',RELAY_SUPPORT_RADIUS+'m'],['攻击继承',pct(support.bonus)],['生命继承',pct(support.health)],['防御 / 减伤 / 格挡继承',pct(support.defense)],
-      ['攻速继承',pct(support.tempo)],['回血继承',pct(support.recovery)],['暴击继承',pct(support.critical)],['闪避继承',pct(support.avoidance)]
+    const row=(name:string,key:keyof typeof perRelay):[string,string,string]=>[name,pct(support[key]),'每节点 +'+pct(perRelay[key])];
+    const values:[string,string,string?][]=[
+      ['舰船半径',support.radius+'m'],['节点半径',RELAY_SUPPORT_RADIUS+'m'],
+      row('攻击继承','bonus'),row('生命继承','health'),row('防御 / 减伤 / 格挡继承','defense'),
+      row('攻速继承','tempo'),row('回血继承','recovery'),row('暴击继承','critical'),row('闪避继承','avoidance')
     ];
-    root.querySelector('.st-support-breakdown')!.innerHTML=`<div class="st-support-breakdown-head">舰船 / 修复节点</div><div class="st-support-values">${values.map(([name,value])=>`<div><span>${name}</span><strong>${value}</strong></div>`).join('')}</div><p>继承玩家当前属性，节点半径固定，重叠取最高增幅，不重复叠加。</p>`;
+    root.querySelector('.st-support-breakdown')!.innerHTML=`<div class="st-support-breakdown-head">已接入 ${repairedRelays} 个节点 · 全网共用增幅</div><div class="st-support-values">${values.map(([name,value,rate])=>`<div title="${rate??''}"><span>${name}${rate?`<small>${rate}</small>`:' '}</span><strong>${value}</strong></div>`).join('')}</div><p>10% 基础继承 + 修复节点数 × 单节点增幅；科技提升单节点系数。舰船与节点覆盖重叠不叠加。</p>`;
   }
 
   private showModel(): void {
@@ -251,7 +253,7 @@ export class ShipTechOverlay {
       cell('护盾', stats.shield, Math.max(0, (e.shield ?? 0) - stats.shield)),
       cell('仓储格数', stats.cargo, state.cargoSlots),
       cell('燃油容量', stats.fuelMax, e.fuelMax),
-      `<div>舰船支援<b>${this.tech.support.radius}m · 攻${Math.round(this.tech.support.bonus*100)}%</b></div>`,
+      `<div>舰船支援<b>${this.tech.support.radius}m · 攻${Number((this.tech.support.bonus*100).toFixed(2))}%</b></div>`,
 
     ].join('');
   }
@@ -267,12 +269,15 @@ export class ShipTechOverlay {
     if(e.fuelMax)benefits.push(['燃油容量','+'+e.fuelMax]);
     if(e.cargoRows)benefits.push(['仓储格数','+'+state.cargoSlots+' 格']);
     if(state.quotaGain)benefits.push(['每日制造配额','+'+state.quotaGain]);
-    const prevSupport=shipAllySupport(this.tech.installed.filter(id=>id!==node.id));
-    const nextSupport=shipAllySupport([...new Set([...this.tech.installed,node.id])]);
+    const prev=shipAllySupportProgression(this.tech.installed.filter(id=>id!==node.id),this.tech.relays);
+    const next=shipAllySupportProgression([...new Set([...this.tech.installed,node.id])],this.tech.relays);
+    const prevSupport=prev.support,nextSupport=next.support;
     const supportNames={radius:'舰船支援半径',bonus:'继承攻击',health:'继承生命',defense:'继承防御等',tempo:'继承攻速',recovery:'继承回血',critical:'继承暴击',avoidance:'继承闪避'} as const;
     for(const key of Object.keys(supportNames) as (keyof typeof supportNames)[]){
       const delta=nextSupport[key]-prevSupport[key];
-      if(delta>1e-6)benefits.push([supportNames[key],'+'+(key==='radius'?delta+'m':Math.round(delta*100)+'%')]);
+      if(key==='radius'){if(delta>1e-6)benefits.push([supportNames[key],'+'+delta+'m']);continue;}
+      const growth=next.perRelay[key]-prev.perRelay[key];
+      if(growth>1e-6)benefits.push(['每节点·'+supportNames[key],'+'+Number((growth*100).toFixed(2))+'%']);
     }
     if(e.allyScaling)benefits.push(['提丰·莱伊终末共鸣','比例伤害解锁']);
     article.innerHTML = `<div class="st-info">

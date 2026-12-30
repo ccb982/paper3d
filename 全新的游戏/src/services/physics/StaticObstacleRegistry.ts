@@ -26,6 +26,8 @@ export interface StaticObstacle {
   yaw?: number;
   /** ★ 顶面可站（船体）：脚底 ≥ 顶面-0.1 时不再推挤（站/跳在顶上不推） */
   walkableTop?: boolean;
+  /** Moving ship decks are standable, but cannot receive permanent placements. */
+  placeableTop?:boolean;
   /** Low fixed decoration is a real step surface, not a wall to climb. */
   stepSurface?: boolean;
   enabled?:boolean;
@@ -59,10 +61,10 @@ export function addStaticObstacle(id: number, x: number, y: number, z: number, r
 export function addStaticObstacleRect(
   id: number, x: number, y: number, z: number,
   hw: number, hl: number, hy: number, yaw: number,
-  walkableTop = true, wall = false, stepSurface=false,
+  walkableTop = true, wall = false, stepSurface=false, placeableTop=true,
 ): void {
   const br = Math.hypot(hw, hl);
-  insert({ id, x, y, z, r: Math.max(hw, hl), hy, q: 0, hw, hl, yaw, walkableTop, wall, stepSurface, br });
+  insert({ id, x, y, z, r: Math.max(hw, hl), hy, q: 0, hw, hl, yaw, walkableTop, wall, stepSurface, placeableTop, br });
 }
 
 function insert(o: StaticObstacle): void {
@@ -134,12 +136,12 @@ export function addSettledSurface(id:number,x:number,y:number,z:number,r:number,
 /** Physical support surfaces, independent of the terrain heightfield.
  * Fixed boxes/compound envelopes use their indexed footprint; settled dynamic
  * hulls use their own collision shape. A platform is never selected through a tall wall. */
-export function physicalSurfaceTopAt(x:number,z:number,footY:number,stepRise=EDGE_CLIFF_BAND,platformRise=1.6,excludeEntityId?:number):number|null{
+export function physicalSurfaceTopAt(x:number,z:number,footY:number,stepRise=EDGE_CLIFF_BAND,platformRise=1.6,excludeEntityId?:number,placementOnly=false):number|null{
   const bucket=buckets.get(bucketKey(Math.floor(x/CELL),Math.floor(z/CELL)));
   if(!bucket)return null;
   let highest=-Infinity;
   for(const o of bucket){
-    if(!o.walkableTop||o.enabled===false||o.id===excludeEntityId)continue;
+    if(!o.walkableTop||o.enabled===false||o.id===excludeEntityId||(placementOnly&&o.placeableTop===false))continue;
     let top:number|null=null;
     const dx=x-o.x,dz=z-o.z;
     if(o.heightAt){

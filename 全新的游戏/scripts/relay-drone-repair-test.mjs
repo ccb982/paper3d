@@ -1,0 +1,32 @@
+
+import {build} from 'esbuild';
+const code=String.raw`
+import assert from 'node:assert/strict';
+import {createNewSession} from './src/core/Session';
+import {RelayRepair,RELAY} from './src/systems/world/RelayRepair';
+import {dailyRelayQuota} from './src/core/Production';
+const s=createNewSession(777),n={id:'1,2',x:100,y:5,z:100,online:false},p={x:100,y:5,z:101};
+const waves=[],notes=[];let saves=0,clears=0;
+const job=new RelayRepair(s,{wave:(center,i,plan)=>{waves.push({center,i,plan});return true;},save:()=>{saves++;return true;},notify:t=>notes.push(t),clearEnemies:()=>clears++});
+assert.ok(job.start(n,p,'drone'));assert.equal(job.duration,40);assert.equal(job.locksPlayer,false);
+for(let i=0;i<20;i++)job.advance(.25,p,true,false);
+assert.equal(job.elapsed,0);assert.equal(waves.length,0);
+const movable={x:n.x+19.5,y:n.y,z:n.z};
+for(let i=0;i<159;i++)job.advance(.25,movable,true,true);
+assert.ok(job.busy);assert.equal(job.elapsed,39.75);assert.equal(waves.length,3);
+assert.equal(waves[0].center.x,n.x);assert.equal(saves,0);
+job.advance(.25,{...movable,y:n.y+5},true);
+assert.equal(job.busy,false);assert.equal(saves,0);assert.equal(n.online,false);assert.equal(s.production.relays.length,0);assert.equal(clears,1);
+assert.match(notes.at(-1),/离开无人机维修范围/);
+assert.ok(job.start(n,p,'drone'));job.advance(.25,p,true,true);job.advance(.25,p,false);
+assert.equal(job.busy,false);assert.equal(saves,0);assert.equal(clears,2);
+assert.ok(job.start(n,p,'drone'));
+for(let i=0;i<160;i++)job.advance(.25,movable,true,true);
+assert.equal(job.busy,false);assert.ok(n.online);assert.deepEqual(s.production.relays,[n.id]);assert.equal(saves,1);assert.equal(clears,3);assert.equal(dailyRelayQuota(s.production),RELAY?3:0);
+assert.equal(job.start(n,p,'drone'),false);assert.match(notes.at(-1),/全网据点攻击继承/);
+const n2={...n,id:'1,3',online:false};assert.ok(job.start(n2,p));assert.equal(job.locksPlayer,true);assert.equal(job.duration,24);
+job.advance(.25,movable,true);assert.equal(job.busy,false);
+console.log('PASS drone repair: approach pause, 40s exact, 20m 3D, failure cleanup, single settlement, shared quota, original 24s manual');
+`;
+const result=await build({stdin:{contents:code,resolveDir:process.cwd(),loader:'ts'},loader:{'.wasm':'empty'},define:{'import.meta.env.DEV':'false'},bundle:true,platform:'node',format:'esm',write:false});
+await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].contents).toString('base64'));

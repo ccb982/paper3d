@@ -37,8 +37,8 @@ export interface EngineWiringHost {
   chunks: ChunkManager | null;
   enemies: () => EnemyBase[];
   mobDefs: () => MobDef[];
-  player(): { x: number; z: number };
-  ship(): { x: number; z: number };
+  player(): { x: number; y?:number;z: number };
+  ship(): { x: number; y?:number;z: number };
   surfaceAt(x: number, z: number): number;
   /** 主攻随机种子（可复现） */
   seed?: number;
@@ -132,6 +132,7 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
       coversNear: (x,z,r) => swarm.data.coverSitesNear(x,z,r),
       shelter: (c, threat, slot) => swarm.data.shelters(c, threat, slot),
       guardSlot,
+      upperTarget:(x,z,y)=>!!swarm.data.passTable.upperAt(x,z,y),
       canReach: (id, x, z) => swarm.reachFrom(id, x, z),
       protectNext: (id, x, z, ax, az, r, leg) => {
         const p = swarm.patrolNext(x, z, ax, az, r, leg);
@@ -170,7 +171,7 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
         for (const m of sq.members.values()) { sh += m.hp; sm += m.maxHp; }
         const cv = cores.viewOf(sq.id);
         out.push({
-          id: sq.id, leaderUid: sq.leaderUid, role, x: lx, z: lz,
+          id: sq.id, leaderUid: sq.leaderUid, role, x: lx, z: lz,y:lead?.y,
             raid: swarm.raidTarget(sq.leaderUid),
           doctrine: def?.tactics?.engine, suicide: sq.suicide, singleton: sq.singleton, elite: def?.elite,
           speed: def && statsOf(def).speed, range: def && statsOf(def).range,
@@ -191,7 +192,7 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
     attackables: () => {
       const eng = new Set<number>();
       for (const sq of swarm.squads.all()) if (sq.builders) for (const uid of sq.members.keys()) eng.add(uid);
-      const out: { uid: number; x: number; z: number; range?: number }[] = [];
+      const out: { uid: number; x: number; z: number;y:number; range?: number }[] = [];
       const rCache = new Map<number, number>();
       const rangeOf = (mi: number): number => {
         let r = rCache.get(mi);
@@ -204,12 +205,12 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
         const sq = swarm.squads.squadOf(e.swarmUid);
         const mi = sq?.mobKind ?? -1;
         const ranged = mi >= 0 && host.mobDefs()[mi]?.role === 'ranged';
-        out.push({ uid: e.swarmUid, x: e.position.x, z: e.position.z, range: ranged ? rangeOf(mi) : undefined });
+        out.push({ uid: e.swarmUid, x: e.position.x, y:e.position.y,z: e.position.z, range: ranged ? rangeOf(mi) : undefined });
       }
       const pool = swarm.pool;
       for (let i = 0; i < pool.count; i++) {
         if (eng.has(pool.swarmUid[i])) continue;
-        out.push({ uid: pool.swarmUid[i], x: pool.x[i], z: pool.z[i], range: pool.ranged[i] === 1 ? pool.meleeRange[i] : undefined });
+        out.push({ uid: pool.swarmUid[i], x: pool.x[i], y:pool.y[i],z: pool.z[i], range: pool.ranged[i] === 1 ? pool.meleeRange[i] : undefined });
       }
       return out;
     },
@@ -227,7 +228,7 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
     sectorLock: (id, x, z) => swarm.data.sectorLockTarget(id, x, z),
     flyerSpot: (id, x, z) => swarm.data.flyerSupportPoint(id, x, z),
     blockedAt: (x, z) => raster.tileDefAt(x, z).genRole === 'pit',
-    groundHeight: (x,z) => swarm.data.deploymentHeight(x,z),
+    groundHeight: (x,z,y) => y===undefined?swarm.data.deploymentHeight(x,z):raster.surfaceHeightAtFor(x,z,y),
     scoreAt: (id, x, z) => swarm.data.scoreForSquad(id, x, z),
     openAt: (x,z) => {
       // 大体型优先选周围留有一格余量的落脚点，硬通行仍由队长导航验证。
@@ -238,7 +239,7 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
       }
       return n;
     },
-    canReach: (id, x, z) => swarm.reachFrom(id, x, z),
+    canReach: (id, x, z,y) => swarm.reachFrom(id, x, z,y),
     // ★ 批量可达（治"engine 卡数秒"）：一个队长起点 × 多候选 → 一次 BFS 铺开
     canReachBatch: (id, pts) => swarm.reachBatchFrom(id, pts),
     coversNear: (x,z,r) => swarm.data.coverSitesNear(x,z,r),
@@ -355,7 +356,7 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
   const tacticalTick = (): void => {
     const swd = swarm.data;
     const ship = host.ship();
-    const shipY = raster.surfaceHeightAt(ship.x, ship.z);
+    const shipY = raster.surfaceHeightAtFor(ship.x,ship.z,ship.y??raster.surfaceHeightAt(ship.x,ship.z));
     if (planSeen !== swd.defensePlan) {
       planSeen = swd.defensePlan;
       sectors.clear();

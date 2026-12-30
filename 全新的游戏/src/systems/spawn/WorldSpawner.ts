@@ -28,6 +28,7 @@ import type { EntityBase } from '../../entity/EntityBase';
 import { Player } from '../../entity/player/Player';
 import type { UnitRole, UnitAttackType, MobTactics } from '../../entity/SwarmUnit';
 import { ShipEntity } from '../../entity/ShipEntity';
+import {blastTouchesShip} from '../../entity/ship/hullShape';
 import { EnemyBase } from '../../entity/EnemyBase';
 import type { SwarmTierPort } from '../swarm/SwarmTierPort';
 import { fireCode, roleFromCode, type TacticalOrder, type UnitDirective } from '../../entity/SwarmUnit';
@@ -184,7 +185,7 @@ export class WorldSpawner implements SwarmTierPort {
 
   /** 已完成波次的 chunk（避免重复铺；换局由 reset() 清空） */
   /** 祖宗嘲讽查询的复用对象（零分配） */
-  private _tauntScratch = { x: 0, z: 0 };
+  private _tauntScratch = { x: 0, y:0,z: 0,aimY:0 };
   /** ★ 「今日敌军已全部投入」是否已播报（每局一次；reset 清） */
   private forceExhaustedShown = false;
   /** 判定延迟计时（进图后 1.5s 再判，避开落地动画） */
@@ -416,7 +417,7 @@ export class WorldSpawner implements SwarmTierPort {
       const e = this.deps.enemies[i];
       // ★ 步骤 9：实体成员状态喂给小队表（0.25s 节拍；评级/选举/目击用）
       if (e.swarmUid > 0) {
-        this.deps.swarm.syncMember(e.swarmUid, e.hp, e.maxHp, e.position.x, e.position.z, e.lastSeenAt);
+        this.deps.swarm.syncMember(e.swarmUid, e.hp, e.maxHp, e.position.x, e.position.z, e.lastSeenAt,e.position.y);
       }
       if (vis) {
         // ★ 交火圈内（≤ L3_RADIUS）不看视锥：敌人在身后 / 视野外但仍在射程内时，
@@ -559,13 +560,13 @@ export class WorldSpawner implements SwarmTierPort {
   }
 
   /** ★ 代理近战结算（伤害管线同源；source = 代理占位源，数值全由 dmg 给出） */
-  agentMelee(targetKind: number, dmg: number, x: number, z: number): void {
+  agentMelee(targetKind: number, dmg: number, x: number, z: number,y:number,range:number): void {
     // ★ 祖宗：代理思考侧已在贴身距离判定 → 取近旁存活祖宗（取最近者兜底 3m）
     if (targetKind === AGENT_TARGET_SENTINEL) {
       let best: AllyBase | null = null;
       let bestD2 = 3 * 3;
       for (const d of this.deps.drones) {
-        if (!d.stationary || d.hp <= 0) continue;
+        if (!d.stationary || d.hp <= 0 || Math.abs(d.position.y-y)>2) continue;
         const dx = d.position.x - x, dz = d.position.z - z;
         const d2 = dx * dx + dz * dz;
         if (d2 <= bestD2) { bestD2 = d2; best = d; }
@@ -579,27 +580,28 @@ export class WorldSpawner implements SwarmTierPort {
     const s = this.deps.session;
     if (!s) return;
     if (targetKind === AGENT_TARGET_SHIP) {
-      if (!isShipDestroyed(s)) damageShip(s, dmg);
+      if (!isShipDestroyed(s)&&blastTouchesShip({x,y,z,radius:range},this.deps.ship.position,this.deps.ship.headingValue)) damageShip(s, dmg);
       return;
     }
-    if (!this.deps.player.dead) applyDamage(dmg, AGENT_SOURCE, this.deps.player, {
+    if (!this.deps.player.dead && Math.abs(this.deps.player.position.y-y)<=2) applyDamage(dmg, AGENT_SOURCE, this.deps.player, {
       hitPoint: { x, y: this.deps.player.hitAnchorY(), z },
     });
   }
 
   /** ★ 祖宗嘲讽查询（蜂群代理）：(x,z) 嘲讽圈内最近存活祖宗；对象复用零分配 */
-  nearestTauntSentinel(x: number, z: number): { x: number; z: number } | null {
+  nearestTauntSentinel(x: number, z: number,y:number): { x: number; y:number;z: number;aimY:number } | null {
     let best: AllyBase | null = null;
     let bestD2 = SENTINEL_TAUNT_RADIUS * SENTINEL_TAUNT_RADIUS;
     for (const d of this.deps.drones) {
       if (!d.stationary || d.hp <= 0) continue;
       const dx = d.position.x - x, dz = d.position.z - z;
-      const d2 = dx * dx + dz * dz;
+      const d2 = dx * dx + dz * dz+(d.position.y-y)**2;
       if (d2 <= bestD2) { bestD2 = d2; best = d; }
     }
     if (!best) return null;
     this._tauntScratch.x = best.position.x;
     this._tauntScratch.z = best.position.z;
+    this._tauntScratch.y=best.position.y;this._tauntScratch.aimY=best.hitAnchorY();
     return this._tauntScratch;
   }
 

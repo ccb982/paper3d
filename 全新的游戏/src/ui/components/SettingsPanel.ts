@@ -50,6 +50,9 @@ export interface SettingsDeps {
   setHudVisible: (v: boolean) => void;
   /** ★ 当前存档主种子（无存档 = null；设置面板显示/复制用） */
   getSeed: () => number | null;
+  isDeveloperEnabled:()=>boolean;
+  setDeveloperEnabled:(v:boolean)=>void;
+  openDeveloper:()=>void;
 }
 
 export function createSettingsUI(deps: SettingsDeps): SettingsUi {
@@ -162,6 +165,14 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
     perfBtn.style.borderColor = on ? '#313131' : '#c4c4c8';
   }
 
+  const devSlot=mkRow('开发者模式','调试物品、配额与天灾。关闭面板不会停用模式；战场 Shift+F8 可重新启用。');
+  const devWrap=document.createElement('div');devWrap.style.cssText='display:flex;flex-direction:column;gap:5px';
+  const devToggle=createButton({label:'启用模式',size:'sm',style:'secondary',onClick:()=>{deps.setDeveloperEnabled(!deps.isDeveloperEnabled());syncDeveloper();}});
+  devToggle.id='developer-toggle';
+  const devOpen=createButton({label:'打开面板',size:'sm',onClick:()=>{setOpen(false);deps.openDeveloper();}});devOpen.id='developer-open';
+  devWrap.append(devToggle,devOpen);devSlot.append(devWrap);
+  function syncDeveloper(){const on=deps.isDeveloperEnabled();devToggle.textContent=on?'停用模式':'启用模式';devToggle.setAttribute('aria-pressed',String(on));devOpen.hidden=!on;}
+
   // ---- 行 2：地图种子（显示 + 复制；2026-09-19） ----
   const seedSlot = mkRow('地图种子', '同一存档同一天地图固定（主种子 × 天数）；换天/换局换图。可复制分享。');
   const seedWrap = document.createElement('div');
@@ -249,7 +260,7 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
     gear.style.background = v ? 'rgba(20,20,20,0.85)' : 'rgba(0,0,0,0.45)';
     gear.style.transform = 'none';
     gear.title = v ? '关闭设置' : '设置';
-    if (v) { setGuide(false); sensitivityControls.refresh(); syncPerf(); syncSeed(); resetArm(); }
+    if (v) { setGuide(false); sensitivityControls.refresh(); syncPerf(); syncSeed(); syncDeveloper(); resetArm(); }
     else if (guideOpen) setGuide(false);
   }
 
@@ -265,7 +276,7 @@ export function createSettingsUI(deps: SettingsDeps): SettingsUi {
     e.stopPropagation();
   }, true);
 
-  syncPerf();
+  syncPerf();syncDeveloper();
   return {
     setVisible: (v: boolean) => {
       gear.style.display = v ? 'flex' : 'none';

@@ -30,7 +30,7 @@ import { EnemyPresentation } from './enemy/EnemyPresentation';
 import type { CharacterFxAssetSource } from '../services/fx/AssetSource';
 import { FTXQuad } from '../services/render/FTXQuad';
 import { AIStateMachine } from '../systems/ai/AIStateMachine';
-import type { BehaviorContext } from '../systems/ai/behaviors';
+import {refreshEnemyTarget,type BehaviorContext,type TargetCandidate} from '../systems/ai/behaviors';
 import { aiSystem } from '../systems/ai/AISystem';
 import type { AIConfig } from '../systems/ai/aiconfig';
 import { HealthBar } from '../services/fx/HealthBar';
@@ -357,6 +357,7 @@ export class EnemyBase extends CharacterBase implements SwarmCarrier {
 
   // ---- AI 状态（behaviors/conditions 访问） ----
   aiStateMachine: AIStateMachine | null = null;
+  private aiTarget:TargetCandidate|null=null;
   aiTurnTimer = 0;
   aiAttackTimer = 0;
   /** ★ 本次挥击是否已播完（attackFinished 条件用） */
@@ -499,6 +500,8 @@ export class EnemyBase extends CharacterBase implements SwarmCarrier {
       const r = this.aiActiveRadius;
       if (dx * dx + dz * dz > r * r) return;
     }
+    // The context is reused by AISystem; a selected actor belongs to this enemy only.
+    ctx.target=this.aiTarget?refreshEnemyTarget(this.aiTarget):null;
     this.aiStateMachine?.update(this, ctx);
     // ★ E5：执行层（原子覆盖）+ 保底攻击（EnemyBrain；纯搬运）
     this.brain.tick(this, dt, ctx);
@@ -512,6 +515,7 @@ export class EnemyBase extends CharacterBase implements SwarmCarrier {
       this.lastSeenZ = t.z;
       this.lastSeenAt = performance.now() / 1000;
     }
+    this.aiTarget=ctx.target;ctx.target=null;
   }
 
   /** ★ E5：施加眩晕（祖宗激光命中）——转发 EnemyBrain */

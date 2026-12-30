@@ -29,7 +29,10 @@ let record;
 globalThis.localStorage = { getItem:()=>record, setItem:(k,v)=>{record=v;} };
 const session = createNewSession(777);
 const ledger = session.production;
-assert.equal(ledger.quota,quota.dailyBase);
+assert.equal(ledger.quota,quota.initialQuota);assert.equal(ledger.issued,quota.initialQuota);
+settleShipDay(session);assert.equal(ledger.quota,quota.initialQuota);
+SaveSystem.save(session);assert.equal(SaveSystem.load().production.quota,quota.initialQuota);
+ledger.quota=quota.dailyBase; // isolate the existing small-balance transaction tests
 const item = new ItemManager(session,{baseAvailable:true});
 const craft = new CraftingManager(session,item,next=>SaveSystem.save(next));
 const printer = new PrintingOrder(session,item);
@@ -130,6 +133,10 @@ assert.ok(!("weapon" in legacy.production)&&!("utility" in legacy.production));
 assert.equal(legacy.production.settledDay,90);
 
 // 同一天阶梯增产，并永久按每节点记录；失败与同日读档不能绕开。
+const startup=createNewSession(157);
+assert.equal(startup.production.quota,10);assert.equal(startup.production.issued,10);startup.production.quota=0;
+SaveSystem.save(startup);const resumed=SaveSystem.load();settleShipDay(resumed);assert.equal(resumed.production.quota,0);
+resumed.meta.day=2;settleShipDay(resumed);settleShipDay(resumed);assert.equal(resumed.production.quota,quota.dailyBase);
 const stepped=createNewSession(999);
 const beforeIssue=stepped.production.quota;
 for(const [i,value] of [1,2,3,3,3].entries()){

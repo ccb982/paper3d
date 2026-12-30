@@ -68,8 +68,19 @@ export class SingleLegUpperBody {
   }
 
   balance(w: World, forward: number, blend: number, headingYaw = 0, headingLocal = false): UpperBodyBalance {
-    const sample = this.sample(w);
     const ck = carryKinematics(w);
+    if (!ck) {
+      const sample = this.sample(w);
+      const target = { x: this.neutral[0] + this.neutral[1] * Math.tan(6 * DEG) * forward, z: 0 };
+      const [x, , z] = sample.relative, [vx, , vz] = sample.relativeVelocity;
+      // 前倾绕世界 Z 轴为负，向左移重绕世界 X 轴为正。
+      return {
+        ...sample, target,
+        rollMoment: blend * clamp(520 * (target.z - z) - 62 * vz, -24, 24),
+        pitchMoment: blend * clamp(-520 * (target.x - x) + 62 * vx, -24, 24),
+      };
+    }
+    const sample = this.sample(w);
     const c = Math.cos(headingYaw), sn = Math.sin(headingYaw);
     const relX = headingLocal ? c * sample.relative[0] - sn * sample.relative[2] : sample.relative[0];
     const relZ = headingLocal ? sn * sample.relative[0] + c * sample.relative[2] : sample.relative[2];
@@ -77,7 +88,6 @@ export class SingleLegUpperBody {
     const velZ = headingLocal ? sn * sample.relativeVelocity[0] + c * sample.relativeVelocity[2] : sample.relativeVelocity[2];
     const baseNeutral = headingLocal ? this.neutralLocal : this.neutral;
     const target = { x: baseNeutral[0] + baseNeutral[1] * Math.tan(6 * DEG) * forward, z: 0 };
-    // 前倾绕世界 Z 轴为负，向左移重绕世界 X 轴为正。
     const rollLocal = blend * clamp(520 * (target.z - relZ) - 62 * velZ, -24, 24);
     const pitchLocal = blend * clamp(-520 * (target.x - relX) + 62 * velX, -24, 24);
     let worldRoll = rollLocal, worldPitch = pitchLocal;
@@ -85,18 +95,13 @@ export class SingleLegUpperBody {
       worldRoll = c * rollLocal + sn * pitchLocal;
       worldPitch = -sn * rollLocal + c * pitchLocal;
     }
-    let feedX = 0, feedZ = 0;
-    if (ck) {
-      const pelvis = w.body.bodies[this.pelvisIndex]!.translation();
-      const rx = ck.position.x - pelvis.x, rz = ck.position.z - pelvis.z;
-      const fy = -ck.mass * 9.81;
-      feedX = rz * fy;
-      feedZ = -rx * fy;
-    }
+    const pelvis = w.body.bodies[this.pelvisIndex]!.translation();
+    const rx = ck.position.x - pelvis.x, rz = ck.position.z - pelvis.z;
+    const fy = -ck.mass * 9.81;
     return {
       ...sample, target,
-      rollMoment: worldRoll + feedX,
-      pitchMoment: worldPitch + feedZ,
+      rollMoment: worldRoll + rz * fy,
+      pitchMoment: worldPitch - rx * fy,
     };
   }
 }

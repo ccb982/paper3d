@@ -192,9 +192,11 @@ export class WalkMomentumController {
       const envNumYaw = (k: string, d: number): number => { const v = Number(envYaw[k]); return Number.isFinite(v) ? v : d; };
       const kpYaw = Math.max(0, envNumYaw('SQC_FAST_TURN_YAW_KP', 80));
       const kdYaw = Math.max(0, envNumYaw('SQC_FAST_TURN_YAW_KD', 11));
-      const inertiaYaw = Math.max(0, inp.yawInertia ?? envNumYaw('SQC_FAST_TURN_YAW_INERTIA', 0.4));
+      const inertiaRef = Math.max(0.05, envNumYaw('SQC_FAST_TURN_YAW_INERTIA', 0.4));
+      const inertiaYaw = Math.max(0, inp.yawInertia ?? inertiaRef);
+      const inertiaScale = inertiaYaw / inertiaRef;
       const yawMomentSign = Number(envYaw.SQC_FAST_TURN_YAW_MOMENT_SIGN ?? 1) < 0 ? -1 : 1;
-      const tau = yawMomentSign * (kpYaw * yawErr + kdYaw * omegaErr) - inertiaYaw * (inp.pelvisAlphaRef ?? 0);
+      const tau = yawMomentSign * inertiaScale * (kpYaw * yawErr + kdYaw * omegaErr) - inertiaYaw * (inp.pelvisAlphaRef ?? 0);
       const cap = Math.max(0, inp.yawMomentCap ?? (boosted ? 24 : 20));
       groundYawMoment = clamp(tau * (0.55 + 0.45 * gate), -cap, cap);
       // 仅用于诊断回读：世界 yaw 力矩与接触 yaw 通道反号。

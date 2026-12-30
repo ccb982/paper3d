@@ -19,8 +19,9 @@ import { SunCycle, type SunSample, type MoonSample, type SkyGradient } from './S
 import { gameLights, LIGHT_TUNING } from './GameLights';
 import { SkyDome } from './SkyDome';
 import { ImpactHaze } from './ImpactHaze';
+import {withPoisonAtmosphere} from './PoisonAtmosphere';
 import { CloudSolver } from './CloudSolver';
-import { setCloudNoiseTexture } from '../fx/cloudNoise';
+import { setCloudNoiseSource,getCloudNoiseFrame,syncCloudMaterialUniforms } from '../fx/cloudNoise';
 import { updateTerrainLighting, updateWallMaterialsLighting as updateWallLighting } from '../map/TerrainMaterial';
 import { sharedWaterMaterial } from '../map/WaterMaterial';
 import { WaterDepthCompositor } from './WaterDepthCompositor';
@@ -50,9 +51,9 @@ class RenderManager {
   private skyDome = new SkyDome();
   private readonly haze = new ImpactHaze();
 
-  setImpactHaze(strength=0,seconds=0,noise?:THREE.Texture):void {
+  setImpactHaze(strength=0,seconds=0):void {
     this.haze.strength=THREE.MathUtils.clamp(strength,0,1);
-    this.skyDome.setImpactHaze(this.haze.strength,seconds,noise);
+    this.skyDome.setImpactHaze(this.haze.strength,seconds);
   }
   /** ★ renderer 引用（离屏细节法线图每帧渲染用） */
   private renderer: THREE.WebGLRenderer | null = null;
@@ -61,8 +62,10 @@ class RenderManager {
   private cloudSolvers: CloudSolver[] = [];
   /** Outdoor scene composition is centralized; offscreen and interior passes are untouched. */
   renderWorld(scene:THREE.Scene,camera:THREE.Camera):void {
-    if(this.waterDepth)this.waterDepth.render(scene,camera);
-    else this.renderer?.render(scene,camera);
+    withPoisonAtmosphere(scene,()=>{
+      if(this.waterDepth)this.waterDepth.render(scene,camera);
+      else this.renderer?.render(scene,camera);
+    });
   }
 
   /** ★ 游戏内唯一特效播放器（src/fx）：爆炸/月亮统一从这里调度 */
@@ -88,16 +91,13 @@ class RenderManager {
     gameLights.setup(scene);
     this.skyDome.attach(scene);
     this.skyDome.setMoonEffectRenderer(renderer);
-    if (!this.fx) this.fx = new FxRuntime({scene,renderer,studioViewportHeight:()=>renderer.domElement.height,studioCloud:()=>{
-      const cloud=this.cloudSolvers[0];
-      return {current:cloud?.getCurrentTexture()??null,previous:cloud?.getPrevTexture()??null,blend:cloud?.getBlend()??1};
-    }});
+    setCloudNoiseSource(()=>{const cloud=this.cloudSolvers[0];return {current:cloud?.getCurrentTexture()??null,previous:cloud?.getPrevTexture()??null,blend:cloud?.getBlend()??1};});
+    if (!this.fx) this.fx = new FxRuntime({scene,renderer,studioViewportHeight:()=>renderer.domElement.height,studioCloud:getCloudNoiseFrame});
     if (this.cloudSolvers.length === 0) {
       // ★ 地面只建最低层；航行（setCloudFlight(true)）才懒创建另外两层，
       //   落地后释放 → 地面战斗少占 ~17MB 显存。
       this.cloudSolvers.push(new CloudSolver(renderer));
-      // ★ 最底层云图作为特效的可选噪声源（只读；特效只加一次采样）
-      setCloudNoiseTexture(this.cloudSolvers[0]?.getDensityTexture() ?? null);
+      // Lowest layer is the single source, not a new texture.
     }
   }
 
@@ -216,6 +216,7 @@ class RenderManager {
         s.update(dt * ts);
       }
     }
+    syncCloudMaterialUniforms();
   }
 
   /** 缩放后的帧时间（模式层用这个驱动一切更新） */

@@ -50,11 +50,25 @@ const player=new ColdState('player');
 for(let i=0;i<1100;i++)player.step(.1,1,true);
 assert.equal(player.speed,1);
 for(let i=0;i<140;i++)player.step(.1,1,false);
-assert.ok(player.speed>.5&&player.speed<.8);
+assert.ok(player.speed>=.25&&player.speed<.5);
 for(let i=0;i<34;i++)player.step(.1,1,false);
 assert.ok(player.frozen);
 for(let i=0;i<8;i++)player.step(.1,1,true);
 assert.ok(!player.frozen);
+const chain=new ColdState('player'),freezes=[];
+for(let i=0;i<1500;i++){
+ const loss=chain.step(.1,1,false);
+ if(loss)freezes.push({loss,duration:chain.remaining});
+}
+assert.ok(freezes.length>=4);
+for(let i=1;i<4;i++){assert.ok(freezes[i].loss>freezes[i-1].loss);assert.ok(freezes[i].duration>freezes[i-1].duration);}
+assert.ok(freezes.every(s=>s.loss<=.15&&s.duration<=12));
+const count=chain.freezeCount;
+for(let i=0;i<51;i++)chain.step(.1,1,true);
+assert.equal(chain.freezeCount,count-1);
+assert.ok(!chain.frozen&&chain.speed===1);
+for(let i=0;i<450;i++)chain.step(.1,1,true);
+assert.equal(chain.freezeCount,0);
 const fire=new SceneFirePool();
 fire.ignite(15,2,1);
 assert.ok(fire.warms(19,2,1));

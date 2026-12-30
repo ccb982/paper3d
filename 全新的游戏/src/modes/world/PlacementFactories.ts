@@ -5,8 +5,8 @@ import type {SentinelAlly} from '../../entity/ally/SentinelAlly';
 import type {TurretAlly,TurretKind} from '../../entity/turret/TurretAlly';
 /** 只登记常驻物的创建工厂；新增类型不改 WorldPersistence、WorldStateCache 或自动保存。 */
 export function registerWorldPlacementFactories(entities:EntityManager,scene:THREE.Scene,playerCovers:CoverEntity[],
-  spawnSentinelAt:(x:number,z:number,dormant?:boolean)=>SentinelAlly|null,
-  spawnTurret:(kind:TurretKind,x:number,z:number)=>TurretAlly|null):void{
+  spawnSentinelAt:(x:number,z:number,surfaceY:number,dormant?:boolean)=>SentinelAlly|null,
+  spawnTurret:(kind:TurretKind,x:number,z:number,surfaceY:number)=>TurretAlly|null):void{
   const registry=entities.mapPlacements;
   registry.registerFactory('wall',r=>{
     const variant=r.data.variant,heading=r.data.heading,baseHp=r.data.baseMaxHp;
@@ -14,6 +14,6 @@ export function registerWorldPlacementFactories(entities:EntityManager,scene:THR
     const wall=new CoverEntity(entities,scene,{x:r.x,y:r.y,z:r.z,owner:'player',variant,heading:typeof heading==='number'&&Number.isFinite(heading)?heading:0,hp:typeof baseHp==='number'&&Number.isFinite(baseHp)&&baseHp>0?baseHp:r.maxHp??r.hp,buildTime:0});
     playerCovers.push(wall);return wall;
   });
-  registry.registerFactory('sentinel',r=>spawnSentinelAt(r.x,r.z,true));
-  registry.registerFactory('turret',r=>{const kind=r.data.variant;return kind==='dryer'||kind==='washer'||kind==='merged'?spawnTurret(kind,r.x,r.z):null;});
+  registry.registerFactory('sentinel',r=>spawnSentinelAt(r.x,r.z,r.y-.5,true));
+  registry.registerFactory('turret',r=>{const kind=r.data.variant;return kind==='dryer'||kind==='washer'||kind==='merged'?spawnTurret(kind,r.x,r.z,r.y-.5):null;});
 }

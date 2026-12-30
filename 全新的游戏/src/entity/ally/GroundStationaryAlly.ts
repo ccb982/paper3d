@@ -7,7 +7,6 @@
 
 import type * as THREE from 'three';
 import { AllyBase } from './AllyBase';
-import { RasterMap } from '../../services/map/RasterMap';
 
 export abstract class GroundStationaryAlly extends AllyBase {
   /** 站桩标记（WorldMode 共享流体步进判定等复用） */
@@ -52,9 +51,9 @@ export abstract class GroundStationaryAlly extends AllyBase {
     super.updateAI(dt, camera);
   }
 
-  /** ★ 站桩固定高度（不上下摆动；随地形抬升但不低于放置基准） */
+  /** Track the same support layer used on placement; drop only when that support disappears. */
   protected holdStationY(p: { x: number; y: number; z: number }): void {
-    const gy = RasterMap.current?.surfaceHeightAtFor(p.x, p.z, p.y) ?? 0; // 洞顶不穿模
-    p.y = Math.max(gy + 0.5, this.stationaryBaseY);
+    const gy = this.em.placementHeightAt(p.x,p.z,p.y-.5,this.entity.id);
+    p.y = this.stationaryBaseY = gy+.5;
   }
 }

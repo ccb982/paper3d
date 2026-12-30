@@ -1,4 +1,5 @@
 {
+  "initialQuota": 10,
   "dailyBase": 2,
   "perRelay": 1,
   "maxPerRelay": 3,
@@ -17,6 +18,8 @@
     "detection": 155,
     "interaction": 3.5,
     "seconds": 24,
+    "droneSeconds": 40,
+    "droneRange": 20,
     "waves": [
       { "at": 0, "count": 2, "enemy": "rock_bug" },
       { "at": 8, "count": 2, "enemy": "rock_bug" },

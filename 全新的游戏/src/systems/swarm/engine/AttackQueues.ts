@@ -15,6 +15,7 @@ export interface QueueEntity {
   uid: number;
   x: number;
   z: number;
+  y?:number;
 }
 
 /** 闩锁存储（TimerManager 实现；本文件只置/撤） */
@@ -27,6 +28,12 @@ interface Owner {
   kind: QueueOwner;
   x: number;
   z: number;
+  y?:number;
+}
+
+/** Spatial queue and permit use the same 3D distance, with legacy planar data tolerated. */
+export function queueDistance(a:{x:number;y?:number;z:number},b:{x:number;y?:number;z:number}):number{
+  return Math.hypot(a.x-b.x,a.y!==undefined&&b.y!==undefined?a.y-b.y:0,a.z-b.z);
 }
 
 export class AttackQueues {
@@ -37,14 +44,14 @@ export class AttackQueues {
   readonly dbg = { queues: 0, members: 0, moved: 0, allowed: 0, revoked: 0, last: '' };
 
   /** 设置/更新队列圆心（玩家/舰船；后续可加祖宗/友军） */
-  setOwner(kind: QueueOwner, x: number, z: number): void {
+  setOwner(kind: QueueOwner, x: number, z: number,y?:number): void {
     const cur = this.owners.find((o) => o.kind === kind);
     if (cur) {
       cur.x = x;
-      cur.z = z;
+      cur.z = z;cur.y=y;
       return;
     }
-    this.owners.push({ kind, x, z });
+    this.owners.push({ kind, x, z,y });
     this.members.set(kind, []);
     this.dbg.queues = this.owners.length;
   }
@@ -63,7 +70,7 @@ export class AttackQueues {
       let best: QueueOwner | null = null;
       let bd = Infinity;
       for (const o of this.owners) {
-        const d = Math.hypot(e.x - o.x, e.z - o.z);
+        const d = queueDistance(e,o);
         if (d < bd) {
           bd = d;
           best = o.kind;

@@ -33,6 +33,8 @@ export interface InputActions {
   pressed: {
     attack: boolean;
     interact: boolean;
+    /** One alternate interaction (Shift+F or the second contextual touch button). */
+    manualInteract?:boolean;
     jump: boolean;
     inventory: boolean;
     /** ★ F：交互 + 航行期停靠（用户定 2026-09-30：交互/停靠都放 F） */

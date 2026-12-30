@@ -270,11 +270,6 @@ export class CloudSolver {
     this.wakeActive = false;
   }
 
-  /** ★ 云密度纹理（alpha = 遮盖度）：供特效做可选噪声源，只读不改 */
-  getDensityTexture(): THREE.Texture {
-    return this.curTex;
-  }
-
   /** 把当前合成帧（cur）拷入 prevRT 冻结（供 crossfade 起点） */
   private freezePrev(): void {
     this.copyMat.uniforms.uTex.value = this.curTex;

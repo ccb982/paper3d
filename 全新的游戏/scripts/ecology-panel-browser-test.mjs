@@ -26,6 +26,7 @@ try{
   return {panel:rect(q('.ecology')),header:rect(q('.ecology header')),footer:rect(q('.ecology footer')),action:rect(q('.ecology footer button')),section:rect(sec),overflow:getComputedStyle(sec).overflowY,scroll:sec.scrollHeight,client:sec.clientHeight,text:sec.textContent};
  });
  let desktop=await read();assert.ok(desktop.panel.w>=600);
+ assert.ok(desktop.text.includes('据点支援')&&desktop.text.includes('5 / 15 / 30')&&desktop.text.includes('攻击 12%')&&desktop.text.includes('永久增产'));
  for(const [w,h] of [[844,390],[667,375],[780,360],[390,844]]){
   await page.setViewport({width:w,height:h});await new Promise(r=>setTimeout(r,200));
   const s=await read();

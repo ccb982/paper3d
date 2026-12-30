@@ -2,6 +2,7 @@
 // 原事态进度仍由战场模拟驱动；显示层不再画百分比进度条。
 // WorldMode 每 0.25 秒更新一次，不建立独立计时器或渲染循环。
 import { SUNRISE, SUNSET } from '../../core/DayLength';
+import type {AllySupport} from '../../systems/ally/AllyProgression';
 
 export interface DayClockState {
   p: number;
@@ -134,6 +135,8 @@ export class DayClockHud {
   setVisible(v: boolean): void {
     this.root.style.display = v ? 'flex' : 'none';
   }
+
+  get element():HTMLElement{return this.root;}
 
   /** Existing threat classification from WorldSpawner; no duplicate UI layer. */
   setThreatLabel(text: string, color = '#ffcf9a'): void {

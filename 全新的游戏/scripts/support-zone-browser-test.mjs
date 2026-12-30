@@ -33,7 +33,7 @@ try{
    const cloud=new THREE.DataTexture(cloudData,64,64);cloud.needsUpdate=true;cloud.minFilter=THREE.LinearFilter;cloud.magFilter=THREE.LinearFilter;
    const fx=new FxRuntime({scene,renderer,studioViewportHeight:()=>640,studioCloud:()=>({current:cloud,previous:cloud,blend:1})});
    let tech=[],active=true,centers=[{id:'ship',position:{x:-25,y:height(-25,0),z:0}},{id:'relay',position:{x:44,y:height(44,-8),z:-8}}],queries=0;
-   const zones=new SupportZoneEffects(fx,()=>active?centers.map(c=>({...c,radius:c.id==="ship"?shipAllySupport(tech).radius:RELAY_SUPPORT_RADIUS})):null,(x,z)=>{queries++;return height(x,z)});
+   const zones=new SupportZoneEffects(fx,()=>active?centers.map(c=>({...c,radius:c.id==="ship"?shipAllySupport(tech,0).radius:RELAY_SUPPORT_RADIUS})):null,(x,z)=>{queries++;return height(x,z)});
    const gl=renderer.getContext();const get=()=>{renderer.render(scene,camera);const p=new Uint8Array(1000*640*4);gl.readPixels(0,0,1000,640,gl.RGBA,gl.UNSIGNED_BYTE,p);return p};
    const base=get();fx.update(.3,camera);fx.update(.3,camera);const pixels=get();
    let changed=0;for(let i=0;i<pixels.length;i+=4)if(pixels[i]-base[i]>7)changed++;

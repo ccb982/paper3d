@@ -438,6 +438,7 @@ export class VisitorNpcBase extends CharacterBase {
       this.hazardSafeDir = null;
       this.hazardTurnTimer = 0;
     }
+    speed*=this.cold?.speed??1;
     this.controller.moveToward(nx, nz, dt, speed);
     if (this.bodyRenderer) {
       // 程序化身体：朝向 = 移动方向；步态交给自己（含频率/关节/起伏）
