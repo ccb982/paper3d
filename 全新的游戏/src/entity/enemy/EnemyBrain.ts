@@ -1,3 +1,4 @@
+import {engagementRadius,attackFrequencyScale} from '../../systems/swarm/PostureFn';
 // ============================================================
 // EnemyBrain —— 敌人行为器（E5 组合件；纯搬运，行为零变化）
 // ============================================================
@@ -117,12 +118,13 @@ export class EnemyBrain {
   private resolveLocalTarget(entity: EnemyBase, ctx: BehaviorContext): TargetCandidate | null {
     const cands = ctx.targetCandidates?.(entity);
     if (cands && cands.length > 0) {
-      const r2 = this.fbRange * this.fbRange;
       for (const c of cands) {
-        if (targetAttackDistance(entity,c)**2 <= r2) return c;
+        const r=c.radius!==undefined?this.fbRange:engagementRadius(this.fbRange,ctx.attackDesire?.(entity)??1);
+        if (targetAttackDistance(entity,c)<=r) return c;
       }
     }
-    return ctx.target;
+    const t=ctx.target;
+    return t&&targetAttackDistance(entity,t)<=(t.radius!==undefined?this.fbRange:engagementRadius(this.fbRange,ctx.attackDesire?.(entity)??1))?t:null;
   }
 
   /** ★ 保底攻击：本段开火掷为真（fireHold=false）+ 状态机未在 attack → 目标在射程内直接开火。
@@ -139,7 +141,7 @@ export class EnemyBrain {
     if (d > this.fbRange) return;
     // ★ 远距 = 掩护性零星散射（慢 + 大散布）；近距（<20m）= 疯狂精准（统一节拍表）
     const prof = fireProfile(d);
-    this.fbCd = prof.cd;
+    this.fbCd = prof.cd/attackFrequencyScale(t.radius!==undefined?1:(ctx.attackDesire?.(entity)??1));
     if (this.fbKind === 'suicide') {
       // ★ 自爆保底：范围爆炸 + 自身死亡（与 selfDestruct 行为同口径）
       ctx.attack({

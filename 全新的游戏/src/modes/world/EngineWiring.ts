@@ -13,7 +13,7 @@ import type { EntityManager } from '../../entity/EntityManager';
 import type { EnemyBase } from '../../entity/EnemyBase';
 import type { RasterMap } from '../../services/map/RasterMap';
 import type { ChunkManager } from '../../services/map/ChunkManager';
-import type { MobDef, WorldSpawner } from '../../systems/spawn/WorldSpawner';
+import {type MobDef, WorldSpawner} from '../../systems/spawn/WorldSpawner';
 import type { SwarmSystem } from '../../systems/swarm/SwarmSystem';
 import { AUTONOMY, SWARM } from '../../systems/swarm/SwarmConfig';
 import { simNow } from '../../services/SimClock';
@@ -219,6 +219,7 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
     engineer: () => swarm.data.engineerPort(guardSlot),
     creation: () => swarm.data.combatCreationPort(),
     posture: () => swarm.data.postureP,
+    attackDesire:uid=>swarm.attackDesireFor(uid),
     assault: () => swarm.data.battlePosture === 'assault',
     ascentTarget: id => swarm.data.ascentTarget(id),
     explorationSites: now => host.explorationSites?.(now)??[],
@@ -276,6 +277,11 @@ export function installEngineWiring(host: EngineWiringHost): EngineWiring {
     },
     t01: () => swarm.data.lastT01,
     ledgerTotal: () => swarm.ledger.total,
+    burstRemaining:()=>Math.max(0,Math.min(swarm.ledger.remaining,WorldSpawner.MAX_ALIVE-host.enemies().length-swarm.count)),
+    reinforcementSituation:()=>{
+      const l=swarm.ledger;
+      return {committed:l.committed,alive:l.alive};
+    },
     setReleaseCap: (cap: number, committedCap: number) => swarm.ledger.setReleaseLimits(cap, committedCap),
     exemptOf: (uid: number) => {
       const sq = swarm.squads.squadOf(uid);

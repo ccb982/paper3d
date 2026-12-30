@@ -103,6 +103,15 @@ export function makeCombatCreationPort(h: PortHost): CreationPort {
       const s = h.ship();
       return { x: s.x + Math.cos(mid) * 50, z: s.z + Math.sin(mid) * 50 };   // ★ 距舰 50m
     },
+    burstAnchor:(sec,opening)=>{
+      if(!h.system.data.passTable.ready)return null;
+      const ship=h.ship(),a=sectorMid(sec)+(Math.random()-.5)*Math.PI/5;
+      const ring=h.system.data.ring;
+      const lo=opening?Math.max(48,ring.minD+1):35;
+      const hi=opening?Math.max(lo,Math.min(115,ring.maxD-1)):50;
+      const r=lo+(hi-lo)*Math.random();
+      return {x:ship.x+Math.cos(a)*r,z:ship.z+Math.sin(a)*r};
+    },
     anchorOf: (sec) => h.sectorAnchorOf?.(sec) ?? null,
     spawn: (role, x, z) => h.spawnRole(role, x, z),
   };

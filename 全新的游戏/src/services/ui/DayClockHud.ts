@@ -156,7 +156,7 @@ export class DayClockHud {
       posture === 'withdraw' ? 'withdraw' : 'normal';
     this.root.dataset.state = state;
     this.postureText.textContent = cleared ? '敌军已肃清' :
-      this.lastBoss ? '首领战 · 总攻' : this.lastWave===FINAL_WAVE ? '最终总攻' : this.lastWave>0 ? `第${this.lastWave}波攻势` : this.lastWave===0 ? '探索 · 小队骚扰' : posture ? `敌军${POSTURE_CN[posture] ?? '行动中'}` : '战场待命';
+      this.lastBoss ? '首领战 · 总攻' : this.lastWave===FINAL_WAVE ? '最终总攻' : this.lastWave>0 ? `第${this.lastWave}波攻势` : this.lastWave===0 ? '探索 · 环舰巡逻' : posture ? `敌军${POSTURE_CN[posture] ?? '行动中'}` : '战场待命';
     this.tierText.textContent = cleared ? '' : this.threatText.replace(/^敌军攻势：/, '攻势  ');
     this.tierText.style.color = this.threatColor;
     this.tierText.style.display = this.tierText.textContent ? 'block' : 'none';

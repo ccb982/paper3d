@@ -15,15 +15,16 @@ import { RangedManager } from './RangedManager';
 import { FlyerManager } from './FlyerManager';
 import { EngineerManager, type EngineerPort, type EngineerPost } from './EngineerManager';
 import { OrderWriter, SquadOrderStore } from './OrderWriter';
-import { committedLimitAt, ASSAULT_RESERVE_EARLIEST,EARLY_DEPLOYMENT_END } from '../PostureFn';
+import { committedLimitAt, ASSAULT_RESERVE_EARLIEST,EARLY_DEPLOYMENT_END,activeForceLimitAt,AdaptiveReinforcement,attackDesireAt,engagementRadius,type ReinforcementSituation } from '../PostureFn';
 import type { Pt } from '../CoverGeom';
+import {waveIndexAt,FINAL_WAVE,ASSAULT_INTERVAL_SECONDS,CYCLE_SECONDS} from '../../../core/DayLength';
 import { Protect } from './Protect';
 import { rangedStep, type RangedSpot } from './RangedDeploy';
 import type { GarrisonSite } from './RangedManager';
 import { AttackQueues,queueDistance } from './AttackQueues';
 import { TimerManager } from './TimerManager';
 import { EngineCore } from './EngineCore';
-import { ExplorationPressure, PlayerPressure, type ExplorationSite } from './ExplorationPressure';
+import { ExplorationPressure, PlayerPressure, OpeningPatrol, type ExplorationSite } from './ExplorationPressure';
 
 export interface LiveSquad {
   raid?: { x: number; z: number };
@@ -69,6 +70,7 @@ export interface LiveView {
   creation?: () => import('./SquadCreation').CreationPort | null;
   /** 事态进度（补兵节拍变量） */
   posture?(): number;
+  attackDesire?(uid:number):number;
   /** 总攻 */
   assault?(): boolean;
   /** 硬通行（总攻目标吸附用） */
@@ -109,6 +111,8 @@ export interface LiveView {
   explorationSites?(now:number): readonly ExplorationSite[];
   /** 兵力计划总数（账本） */
   ledgerTotal?(): number;
+  burstRemaining?():number;
+  reinforcementSituation?():ReinforcementSituation|undefined;
   /** 写兵力放行上限（账本闸门真源仍在账本） */
   setReleaseCap?(cap: number, committedCap: number): void;
 }
@@ -175,6 +179,13 @@ export class EngineBridge {
   private readonly formation: FormationMovement;
   private readonly exploration=new ExplorationPressure();
   private readonly playerPressure=new PlayerPressure();
+  private readonly openingPatrol=new OpeningPatrol();
+  private burstCursor=0;
+  private readonly adaptiveReinforcement=new AdaptiveReinforcement();
+  private allocationWave=-1;
+  private carryCap=0;
+  private scheduledCap=0;
+  private activeCap=0;
 
   constructor(private readonly live: LiveView) {
     this.formation = new FormationMovement(live);
@@ -324,7 +335,7 @@ export class EngineBridge {
   /** 白天骚扰选能开火的舰旁站位；远程无需走到船脚下。 */
   private harassPoint(u:LiveSquad,ship:Pt&{y?:number},now:number):(Pt&{y?:number})|null {
     const range=u.range??2;
-    const radius=Math.max(.85,range*.72),base=Math.atan2(u.z-ship.z,u.x-ship.x);
+    const radius=Math.max(.85,Math.min(24,engagementRadius(range,attackDesireAt(this.lastT01))*.75)),base=Math.atan2(u.z-ship.z,u.x-ship.x);
     const pts:(Pt&{y?:number})[]=[];
     for(const r of [radius,radius*.75])for(const turn of [0,.45,-.45,.9,-.9,1.7,-1.7,Math.PI])
       pts.push({x:ship.x+Math.cos(base+turn)*r,z:ship.z+Math.sin(base+turn)*r});
@@ -473,7 +484,7 @@ export class EngineBridge {
     const s = this.pos.ship();
     const dp = p ? queueDistance(e,p) : Infinity;
     const ds = s ? queueDistance(e,s) : Infinity;
-    return Math.min(dp, ds) <= (e.range ?? this.fireRange);
+    return Math.min(dp,ds)<=engagementRadius(e.range??this.fireRange,this.live.attackDesire?.(uid)??1);
   }
 
   private situation(_now: number): void {
@@ -481,7 +492,7 @@ export class EngineBridge {
     if (!p) return;
     this.protect.refresh(this.pos.squadOf, p.x, p.z);
     const t01 = this.live.t01?.() ?? 0;
-    if (t01 < this.lastT01 - 0.2) { this.wave1Sent = false; this.finalSent = false; this.exploration.reset(); this.playerPressure.reset(); }
+    if (t01 < this.lastT01 - 0.2) { this.wave1Sent = false; this.finalSent = false; this.exploration.reset(); this.playerPressure.reset(); this.openingPatrol.reset(); this.adaptiveReinforcement.reset(); this.allocationWave=-1;this.carryCap=0; }
     this.lastT01 = t01;
     const total = this.live.ledgerTotal?.() ?? 0;
     if (!this.wave1Sent && t01 >= EARLY_DEPLOYMENT_END) { this.wave1Sent = true; this.dbg.last = 'wave1'; }
@@ -490,8 +501,34 @@ export class EngineBridge {
     if (!this.finalSent && this.live.assault?.() && t01 >= ASSAULT_RESERVE_EARLIEST) {
       this.finalSent = true; this.dbg.last = 'final';
     }
-    const committedCap=committedLimitAt(total,t01,this.finalSent);
-    this.live.setReleaseCap?.(committedCap,committedCap);
+    const baseCap=committedLimitAt(total,t01,this.finalSent);
+    const committedCap=this.finalSent||this.live.boss?.()?baseCap:this.adaptiveReinforcement.limit(total,t01,baseCap,_now,this.live.reinforcementSituation?.());
+    const wave=waveIndexAt(t01);
+    if(wave!==this.allocationWave){
+      this.allocationWave=wave;
+      // A late landing or a forward time jump also catches up all previous tranches.
+      if(wave>0&&wave<FINAL_WAVE)this.carryCap=committedLimitAt(total,(wave-.01)*ASSAULT_INTERVAL_SECONDS/CYCLE_SECONDS,false);
+      else this.carryCap=0;
+    }
+    this.scheduledCap=committedCap;
+    this.activeCap=wave===0||this.live.boss?.()?committedCap:activeForceLimitAt(total,t01,this.finalSent);
+    this.live.setReleaseCap?.(this.activeCap,committedCap);
+  }
+
+  /** 25% 开局、33% 总攻的同一拍投放：保留兵种管理器创建口与原账本。
+   * 地形/在场上限不足时停下，下拍补剩余，不绕过物理或并发上限。 */
+  private burstDeploy(opening:boolean):void {
+    const port=this.live.creation?.();
+    const remaining=this.live.burstRemaining;
+    if(!port||!remaining||(this.live.ledgerTotal?.()??0)<=0)return;
+    const roles=[this.melee,this.ranged,this.melee,this.flyer,this.melee,this.ranged,this.melee,this.melee];
+    const budget=Math.min(200,remaining());
+    let failed=0;
+    for(let i=0;i<budget+roles.length&&remaining()>0&&failed<roles.length;i++){
+      const role=roles[this.burstCursor++%roles.length];
+      if(role.creation.burstOne(port,opening))failed=0;
+      else failed++;
+    }
   }
 
   /** 管理器只编成/补兵（架构第 9 条；ctx = 只读输入） */
@@ -502,10 +539,30 @@ export class EngineBridge {
     this.ranged.sync();
     this.flyer.sync();
     this.engineer.sync();
+    const opening=!this.live.boss?.()&&!this.finalSent&&this.lastT01<EARLY_DEPLOYMENT_END;
+    if(opening || (this.finalSent&&!this.live.boss?.())){
+      this.burstDeploy(opening);
+      // The opening quarter is a roaming combat force, not new construction.
+      if(opening)return;
+    }
+    if(!opening&&!this.finalSent&&!this.live.boss?.()&&this.carryCap>0){
+      const current=this.live.reinforcementSituation?.();
+      if(!current||current.committed<this.carryCap){
+        // Temporarily cap the same atomic generation path to the OLD tranche,
+        // so a pack cannot consume the current tranche during settlement.
+        this.live.setReleaseCap?.(this.activeCap,this.carryCap);
+        this.burstDeploy(false);
+        this.live.setReleaseCap?.(this.activeCap,this.scheduledCap);
+      }
+      if((this.live.reinforcementSituation?.()?.committed??0)>=this.carryCap)this.carryCap=0;
+    }
     this.melee.assign(ctx);
     this.ranged.assign(ctx);
     this.flyer.assign(ctx);
     this.engineer.assign(ctx);
+    // 如果常规编队/补员没有填满已授权的在场缺口，仍通过相同创建口补齐。
+    // 不等待编队间隔，也不消费未来阶段额度。
+    if(!opening&&!this.finalSent&&!this.live.boss?.())this.burstDeploy(false);
   }
 
   /** ★ 发令（唯一出口）：每队一个标签 + 载荷；段切换强制、稳态同签名去重（不打断执行腿）。 */
@@ -535,11 +592,12 @@ export class EngineBridge {
     this.formation.sync(live,assault);
     const combat=[...live.values()].filter(u=>u.role!=='engineer'&&!u.raid&&
       (assault||this.writer.store.get(u.id)?.order.source!=='player'));
-    const pursuits=this.live.boss?.()?new Map():this.playerPressure.update(now,combat,this.pos.player()??ship,ship,this.lastT01,
+    const opening=!this.live.boss?.()&&!assault&&this.lastT01<EARLY_DEPLOYMENT_END;
+    const pursuits=opening||this.live.boss?.()?new Map():this.playerPressure.update(now,combat,this.pos.player()??ship,ship,this.lastT01,
       (u,p)=>this.pursuitPoint(u,p));
     const shipCombat=combat.filter(u=>!pursuits.has(u.id));
     const tactical = assault ? this.tacticalPlan(now,new Map([...live].filter(([id])=>!pursuits.has(id)))) : new Map();
-    const patrols = assault ? new Map() : this.exploration.update(now,shipCombat,
+    const patrols = opening ? this.openingPatrol.update(now,shipCombat,ship,(id,pts)=>this.reachAny(id,pts)) : assault ? new Map() : this.exploration.update(now,shipCombat,
       ship,this.live.explorationSites?.(now)??[],
       (id,pts)=>this.reachAny(id,pts),
       u=>this.harassPoint(u,ship,now),
@@ -971,7 +1029,7 @@ export class EngineBridge {
       source: 'engine',
       target: { x: target.x, z: target.z,...(target.y===undefined?{}:{y:target.y}) },
       state,
-      threat: opt?.mission==='harass' ? this.pos.ship()??target : opt?.mission==='explore-pursuit' ? this.pos.player()??target : opt?.mission?.startsWith('explore-') ? undefined : { x: this.pos.player()?.x ?? target.x, z: this.pos.player()?.z ?? target.z },
+      threat: (opt?.mission==='harass'||opt?.mission==='explore-advance') ? this.pos.ship()??target : opt?.mission==='explore-pursuit' ? this.pos.player()??target : opt?.mission?.startsWith('explore-') ? undefined : { x: this.pos.player()?.x ?? target.x, z: this.pos.player()?.z ?? target.z },
       seq: 0,
       ttl: 0,
       mission: opt?.mission,

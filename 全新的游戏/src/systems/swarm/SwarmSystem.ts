@@ -49,6 +49,7 @@ import type { FrameAssetSource } from '../../services/fx/AssetSource';
 import { DANGER } from './SwarmDanger';
 import type { PassTable } from './nav/PassTable';
 import {SWARM, AUTONOMY } from './SwarmConfig';
+import {attackDesireAt,engagementRadius,attackFrequencyScale} from './PostureFn';
 
 export { SWARM, AUTONOMY } from './SwarmConfig';
 
@@ -551,7 +552,7 @@ export class SwarmSystem {
       const squad=this.squads.squadOf(p.swarmUid[i]);
       const range=Math.max(p.aggro[i],p.meleeRange[i]+2.5);
       const mission=squad?this.missionOf(squad.id):undefined;
-      const harass=mission==='harass'&&dS2<=range*range;
+      const harass=(mission==='harass'||mission==='explore-advance')&&dS2<=range*range;
       const pursue=mission==='explore-pursuit'&&dP2<=range*range;
       tk = !pursue&&(harass || dS2<dP2) ? AGENT_TARGET_SHIP : AGENT_TARGET_PLAYER;
       gx = tk === AGENT_TARGET_PLAYER ? hooks.playerX : hooks.shipX;
@@ -562,6 +563,7 @@ export class SwarmSystem {
     p.targetKind[i] = tk;
     const tx = gx - px, tz = gz - pz;
     const d = tk===AGENT_TARGET_SHIP&&shipHullD!==undefined?shipHullD:Math.hypot(tx,gy-py,tz);
+    const desire=taunt?1:this.attackDesireFor(p.swarmUid[i]);
     const fireDistance=p.ranged[i]===1?Math.hypot(tx,aimY-(py+1),tz):tk===AGENT_TARGET_SHIP&&shipHullD!==undefined?shipHullD:Math.abs(gy-(py+1))>2?Infinity:Math.hypot(tx,tz);
     const tick=elapsed??1/SWARM.THINK_HZ[p.tier[i]];
 
@@ -570,7 +572,7 @@ export class SwarmSystem {
     const directiveActive = dk !== 'none' && (p.directiveUntil[i] === 0 || now < p.directiveUntil[i]);
     if (directiveActive) {
       // ★ 远程射击判定半径：射程 + 2.5m 余量（"小于 50m 就要开始射击"）
-      const fireRange = p.meleeRange[i] + (p.ranged[i] === 1 ? 2.5 : SWARM.MELEE_PAD);
+      const fireRange = engagementRadius(p.meleeRange[i] + (p.ranged[i] === 1 ? 2.5 : SWARM.MELEE_PAD),desire);
       // ★ 统一决策内核（与 L3 实体同一份：指令×命令×角色×情境 → 两层掷）
       runDirective(this.atoms, p.swarmUid[i], now, dk, orderFromCode(p.orderKind[i]),
         roleBucket(roleFromCode(p.role[i])), p.directiveSeq[i], {
@@ -600,7 +602,7 @@ export class SwarmSystem {
     const taunted = taunt !== null;
     // ★ 无命令自主交战（保底）：无指令时用保底半径（不依赖各兵种短视野）
     const engageR = dk === 'none' ? SWARM.AUTONOMY_ENGAGE_R : 0;
-    const chasing = taunted || d <= Math.max(p.aggro[i], engageR) || aware;
+    const chasing = taunted || d <= engagementRadius(Math.max(p.aggro[i], engageR),desire) || aware;
 
     // ---- 攻击冷却 / 令牌释放 ----
     p.attackCd[i] -= tick;
@@ -616,14 +618,14 @@ export class SwarmSystem {
     if (chasing) {
       if (aware) this.flow.paintAlert(px, pz, SWARM.ALERT_PAINT_RADIUS, now, SWARM.ALERT_SECONDS);
       // ★ 感知上报（逻辑单位）：接敌中持续刷新最后目击（小队评级/选举/威胁数用）
-      if (aware || d <= p.aggro[i]) {
+      if (aware || d <= engagementRadius(p.aggro[i],desire)) {
         p.lastSeenX[i] = gx;
         p.lastSeenZ[i] = gz;
         p.lastSeenAt[i] = now;
       }
       // 目标点：近距占攻击槽（环形包围），远距走流场
       // 进射程：令牌攻击（同目标同时挥击上限）
-      const fireRange = p.meleeRange[i] + (p.ranged[i] === 1 ? 2.5 : SWARM.MELEE_PAD);
+      const fireRange = engagementRadius(p.meleeRange[i] + (p.ranged[i] === 1 ? 2.5 : SWARM.MELEE_PAD),desire);
       if (fireDistance <= fireRange) {
         // ★ 攻击令牌只约束**近战**挥击可读性；远程走独立冷却（否则大团压上时
         //   3 个令牌被近战占满 → 远程全程哑火：用户实测"远程不射箭"）
@@ -637,7 +639,7 @@ export class SwarmSystem {
           }
           // ★ 远距 = 掩护性零星散射（慢 + 大散布）；近距（<20m）= 疯狂精准（统一节拍表）
           const prof = fireProfile(fireDistance);
-          p.attackCd[i] = prof.cd;
+          p.attackCd[i] = prof.cd/attackFrequencyScale(desire);
           if (needToken) {
             p.hasToken[i] = 1;
             p.tokenTarget[i] = tk;
@@ -1049,6 +1051,12 @@ export class SwarmSystem {
     return this.squadStateOf?.(id)?.order.kind ?? null;
   }
 
+  attackDesireFor(uid:number):number {
+    if(uid<=0||this.raidTargets.has(uid))return 1;
+    const squad=this.squads.squadOf(uid);
+    if(squad&&this.recentHits.has(squad.id))return 1;
+    return attackDesireAt(this.data.lastT01);
+  }
   missionOf(id:number):string|null {return this.squadStateOf?.(id)?.order.mission??null;}
 
   /** ★ main 接线：队注销（清队长核 + 引擎 store） */

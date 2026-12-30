@@ -2,9 +2,10 @@
 import type { LiveSquad } from './EngineBridge';
 import type { Pt } from './Positions';
 import {waveIndexAt,waveAgeSeconds,FINAL_WAVE} from '../../../core/DayLength';
+import {attackDesireAt} from '../PostureFn';
 
 export type ExplorationSite = Pt & { id:string; kind:'chest'|'relay' };
-export type ExplorationMission = 'explore-patrol'|'explore-guard'|'explore-pursuit'|'harass';
+export type ExplorationMission = 'explore-patrol'|'explore-guard'|'explore-pursuit'|'explore-advance'|'harass';
 export type ExplorationOrder = Pt & { mission:ExplorationMission; hold:boolean };
 type Lease = { point:Pt; origin:Pt; until:number; site?:string; serial:number };
 const dist=(a:Pt,b:Pt)=>Math.hypot(a.x-b.x,a.z-b.z);
@@ -15,16 +16,67 @@ export const HARASS_HOLD=18;
 /** 每波前段（默认两分钟，随波次压缩）是集中袭击窗口，其余时间维持小队间隔骚扰。 */
 export function raidGroupLimit(progress:number):number {
   const wave=waveIndexAt(progress);
-  return wave>0&&wave<FINAL_WAVE&&waveAgeSeconds(progress)<120 ? wave+1 : 1;
+  return wave===0?0:wave<FINAL_WAVE&&waveAgeSeconds(progress)<120 ? wave+1 : 1;
 }
 
-/** 角色和舰船共用编制。开局一组从远处追来，后续按波次留出角色组，
+/** 角色和舰船共用编制。开局环舰巡逻，后续按波次留出角色组，
  *  可用队伍至少两组时总是留一组给舰船，最后总攻也不放弃角色。 */
 export function pursuitGroupLimit(count:number,progress:number,separation:number):number {
   if(count<=0)return 0;
   const wave=waveIndexAt(progress);
-  if(wave===0||separation<24)return 1;
+  if(wave===0)return 0;
+  if(separation<24)return 1;
   return Math.min(Math.max(1,count-1),Math.max(1,Math.ceil(count*.4)),wave+1);
+}
+
+/** 开局巡逻只分配现役队伍，保留日编制给后面的波次。
+ * 每次队伍消失/舰船换位，重新按等角度环分摊；最近且可达的队伍补空位。 */
+export class OpeningPatrol {
+  private slots=new Map<number,{angle:number,point:Pt,until:number,leg:number}>();
+  private signature='';
+  private ship?:Pt;
+  reset(){this.slots.clear();this.signature='';this.ship=undefined;}
+  update(now:number,squads:readonly LiveSquad[],ship:Pt,
+    reach:(id:number,pts:readonly Pt[])=>boolean[]):Map<number,ExplorationOrder>{
+    const out=new Map<number,ExplorationOrder>();
+    const sorted=[...squads].filter(s=>s.alive>0).sort((a,b)=>a.id-b.id);
+    const signature=sorted.map(s=>s.id).join(',');
+    const changed=signature!==this.signature||!this.ship||dist(ship,this.ship)>8;
+    const points=(angle:number,leg:number):Pt[]=>{
+      const radii=leg%2===0?[65,85,100,48]:[88,62,105,48];
+      const sign=leg%2===0?1:-1,angles=[angle+sign*.09,angle,angle-sign*.20,angle+sign*.35,angle-sign*.35];
+      return radii.flatMap(r=>angles.map(a=>polar(ship,a,r)));
+    };
+    if(changed){
+      this.signature=signature;this.ship={...ship};this.slots.clear();
+      const remaining=[...sorted];
+      for(let index=0;index<sorted.length;index++){
+        const angle=Math.PI/8+index*Math.PI*2/sorted.length;
+        const pts=points(angle,index%2),anchor=pts[0];
+        remaining.sort((a,b)=>dist(a,anchor)-dist(b,anchor));
+        let found=-1,point:Pt|undefined;
+        for(let j=0;j<Math.min(6,remaining.length);j++){
+          const ok=reach(remaining[j].id,pts);
+          const k=ok.findIndex(Boolean);
+          if(k>=0){found=j;point=pts[k];break;}
+        }
+        if(found<0){found=0;point={x:remaining[0].x,z:remaining[0].z,y:remaining[0].y};}
+        const s=remaining.splice(found,1)[0];
+        this.slots.set(s.id,{angle,point:point!,leg:index%2,until:now+20});
+      }
+    }
+    for(const s of sorted){
+      const slot=this.slots.get(s.id);if(!slot)continue;
+      if(!changed&&(now>=slot.until||(dist(s,slot.point)<2.5&&slot.until-now<15&&slot.until-now>5))){
+        const pts=points(slot.angle,slot.leg+1),ok=reach(s.id,pts);
+        const next=pts.find((p,i)=>ok[i]&&dist(s,p)>7);
+        if(next){slot.point=next;slot.leg++;}
+        slot.until=now+(next?20:5);
+      }
+      out.set(s.id,{...slot.point,mission:'explore-patrol',hold:dist(s,slot.point)<2.5});
+    }
+    return out;
+  }
 }
 
 export class PlayerPressure {
@@ -65,12 +117,13 @@ export class PlayerPressure {
 
 export class ExplorationPressure {
   private plans=new Map<number,Lease>();
+  private staging=new Map<number,{point:Pt;ship:Pt;radius:number;until:number}>();
   private raids=new Map<number,{id:number;point:Pt;arrived?:number;ship:Pt}>();
   private lastWave=-1;
   private nextRaid=0;
   private previousRaid?:number;
   private started=false;
-  reset(){this.plans.clear();this.raids.clear();this.lastWave=-1;this.nextRaid=0;this.previousRaid=undefined;this.started=false;}
+  reset(){this.plans.clear();this.staging.clear();this.raids.clear();this.lastWave=-1;this.nextRaid=0;this.previousRaid=undefined;this.started=false;}
 
   /** No player position enters this controller. Only world sites, independent squads and ship. */
   update(now:number, squads:readonly LiveSquad[], ship:Pt, sites:readonly ExplorationSite[],
@@ -118,6 +171,27 @@ export class ExplorationPressure {
     }
     for(const r of this.raids.values())out.set(r.id,{...r.point,mission:'harass',hold:r.arrived!==undefined});
 
+    // 第一波开始，全体非追击/袭舰战斗队向舰外围集结，不再留在远处原地巡逻。
+    // 集结环随攻击欲望不断收缩；仍使用原有可达性和命令出口。
+    if(wave>0){
+      const desire=attackDesireAt(progress);
+      for(const id of this.staging.keys())if(!live.has(id))this.staging.delete(id);
+      for(const squad of squads){
+        if(out.has(squad.id))continue;
+        const r=Math.max(12+(1-desire)*52,Math.min(35,(squad.range??2)*.65));
+        let plan=this.staging.get(squad.id);
+        if(!plan||Math.abs(plan.radius-r)>5||dist(plan.ship,ship)>8||now>=plan.until){
+          const a=Math.atan2(squad.z-ship.z,squad.x-ship.x),pts:Pt[]=[];
+          for(const rad of [r,r+8,r+16])for(const turn of [0,.45,-.45,.9,-.9,1.6,-1.6,Math.PI])pts.push(polar(ship,a+turn,rad));
+          const ok=reach(squad.id,pts);
+          const point=pts.find((_,i)=>ok[i])??plan?.point??{x:squad.x,y:squad.y,z:squad.z};
+          plan={point,ship:{...ship},radius:r,until:now+8+squad.id%4};
+          this.staging.set(squad.id,plan);
+        }
+        out.set(squad.id,{...plan.point,mission:'explore-advance',hold:dist(squad,plan.point)<=3});
+      }
+      return out;
+    }
     const known=new Map(sites.map(s=>[s.id,s]));
     const used=new Set<string>();
     for(const [id,p] of this.plans){

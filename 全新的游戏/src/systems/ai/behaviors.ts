@@ -8,6 +8,7 @@ import type { EnemyBase } from '../../entity/EnemyBase';
 import type {EntityBase} from '../../entity/EntityBase';
 import type {ShipEntity} from '../../entity/ShipEntity';
 import {shipHullDistance} from '../../entity/ship/hullShape';
+import {attackFrequencyScale} from '../swarm/PostureFn';
 import type { AttackOptions } from '../../services/combat/Attack';
 
 /** ★ 候选目标：坐标 + 自身有效索敌半径（缺省 = 通用视野半径） */
@@ -33,6 +34,7 @@ export interface BehaviorContext {
   /** ★ 候选目标（按优先级从高到低；城墙 > 祖宗 > 墙/玩家/舰船 > 无人机）。
    *  条件按序取第一个"在有效半径内"的候选；未提供时回退 findTarget。 */
   targetCandidates?: (entity: EnemyBase) => TargetCandidate[];
+  attackDesire?:(entity:EnemyBase)=>number;
   /** ★ 攻击意图入口（模式层注入 = executeAttack——近战/远程/范围统一分派） */
   attack: (opts: AttackOptions) => void;
   /** ★ 玩家世界坐标（AI 距离分级/波次生成用） */
@@ -140,7 +142,7 @@ registerBehavior('moveToTarget', (entity, ctx, params) => {
 /** 近战攻击：一次性挥击（计时播完 → attackFinished 条件退出，不再循环）；
  *   ★ 挥击 = 攻击意图（type:'melee'）→ 执行器做范围判定 → 伤害管线 */
 registerBehavior('meleeSwing', (entity, ctx, params) => {
-  const duration = pnum(params, 'duration', 0.6);
+  const duration = pnum(params, 'duration', 0.6)/attackFrequencyScale(ctx.attackDesire?.(entity)??1);
   const range = pnum(params, 'range', 1.8);
   const damage = pnum(params, 'damage', 8);
   if (entity.fireHold) return;   // ★ 执行层：本段禁火（开火掷为假）
@@ -210,7 +212,7 @@ registerBehavior('selfDestruct', (entity, ctx, params) => {
 });
 
 registerBehavior('rangedShot', (entity, ctx, params) => {
-  const duration = pnum(params, 'duration', 0.8);
+  const duration = pnum(params, 'duration', 0.8)/attackFrequencyScale(ctx.attackDesire?.(entity)??1);
   const damage = pnum(params, 'damage', 8);
   const speed = pnum(params, 'speed', 26);
   const lifetime = pnum(params, 'lifetime', 2.4);

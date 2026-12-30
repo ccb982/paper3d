@@ -17,6 +17,8 @@ export interface CreationPort {
   sectorOrder?(): readonly number[];
   /** Scouting: one request per sector per beat, no concentrated fill or overflow. */
   dispersed?(): boolean;
+  /** 开局/总攻一次性投放的可达锚点候选。 */
+  burstAnchor?(sec:number,opening:boolean):{x:number;z:number}|null;
   /** ★ §0.3 溢出锚点（用户定 2026-09-30）：防区满足后 → 到处放小队、无约束（放置点随机）；
    *  null/未接 = 不放溢出。 */
   overflowAnchor?(role: MobRole): { x: number; z: number } | null;
@@ -44,6 +46,7 @@ const BURST = 3;
 
 export class SquadCreation {
   private readonly grace = new Map<number, number>();
+  private burstCursor=0;
   /** 累计生成（探针） */
   spawned = 0;
 
@@ -53,6 +56,19 @@ export class SquadCreation {
     /** 每防区目标**人数**（按占比配置；补到满编） */
     private readonly unitTarget: number,
   ) {}
+
+  /** 同一个兵种创建口的批量调用，不走常规每秒补兵冷却。
+   *  生成失败不计编制，轮换扇区避免整批塞在一个出生点。 */
+  burstOne(port:CreationPort,opening:boolean):boolean {
+    const order=port.sectorOrder?.()??port.mainSectors();
+    if(!order.length)return false;
+    for(let i=0;i<order.length;i++){
+      const sec=order[this.burstCursor++%order.length];
+      const p=port.burstAnchor?.(sec,opening)??(opening?port.anchorOf(sec):port.assaultAnchor?.(sec)??port.anchorOf(sec));
+      if(p&&port.spawn(this.role,p.x,p.z)){this.spawned++;return true;}
+    }
+    return false;
+  }
 
   /** 每拍检查全部对应防区：缺就补、有就不放
    *  @param every 补兵间隔（秒；**策略在兵种管理器**，此处只执行） */

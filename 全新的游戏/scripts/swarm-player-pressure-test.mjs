@@ -76,7 +76,7 @@ for(let i=1;i<=11000;i++){
  assert.ok(swarm.ledger.committed<=committedLimitAt(total,swarm.data.lastT01,false));
 }
 console.log('Player/ship pressure',JSON.stringify({initial,player,firstPursuit,firstPlayerNear,firstShipNear,counts,near,afterMove,orders:closeOrders.size,hits,committed:swarm.ledger.committed}));
-assert.ok(firstPursuit>=0&&firstPursuit<300);
+assert.ok(firstPursuit>=300&&firstPursuit<302);
 assert.ok(counts.pursuit>0&&counts.harass>0&&near.player>0&&near.ship>0&&near.both>0);
 assert.ok(afterMove&&closeOrders.size>=2);
 wire.dispose();swarm.dispose();

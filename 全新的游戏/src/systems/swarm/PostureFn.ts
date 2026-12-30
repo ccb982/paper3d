@@ -12,25 +12,70 @@
 import type { BattlePosture } from './Posture';
 import { ASSAULT_INTERVAL_SECONDS,CYCLE_SECONDS,FINAL_WAVE,waveIndexAt } from '../../core/DayLength';
 
-/** 0–5min 探索；默认5/10/15min 三波，最后 40% 为总攻预备兵。 */
-const WAVE_PRESSURE = [.12,.34,.59,1] as const;
-const WAVE_CUMULATIVE = [.08,.28,.60,1] as const;
+/** 0–5min 探索；默认5/10/15min 三波，最后 33% 为总攻预备兵。 */
+
+const WAVE_CUMULATIVE = [.25,.43,.67,1] as const;
 export const ASSAULT_RESERVE_EARLIEST = FINAL_WAVE * ASSAULT_INTERVAL_SECONDS / CYCLE_SECONDS;
 export const EARLY_DEPLOYMENT_END = ASSAULT_INTERVAL_SECONDS / CYCLE_SECONDS;
 export function scheduleAt(dayT01:number):number {
-  return WAVE_PRESSURE[waveIndexAt(dayT01)]!;
+  if(dayT01<EARLY_DEPLOYMENT_END)return .12;
+  if(dayT01>=ASSAULT_RESERVE_EARLIEST)return 1;
+  return .30+.48*clamp01((dayT01-EARLY_DEPLOYMENT_END)/(ASSAULT_RESERVE_EARLIEST-EARLY_DEPLOYMENT_END));
 }
+
+/** 开局低欲望，第一波后持续上升，到总攻恢复名册完整战斗能力。 */
+export function attackDesireAt(progress:number):number{
+  return .15+.85*clamp01((progress-EARLY_DEPLOYMENT_END)/(ASSAULT_RESERVE_EARLIEST-EARLY_DEPLOYMENT_END));
+}
+export function engagementRadius(range:number,desire:number):number{
+  return Math.min(range,Math.max(2.5,range*(.35+.65*clamp01(desire))));
+}
+export function attackFrequencyScale(desire:number):number{return .35+.65*clamp01(desire);}
 
 /** 挑衅只改变行动紧张度；不能提前消耗下一波的日兵力编制。 */
 export function committedLimitAt(total:number,elapsedDay:number,finalReleased:boolean):number {
   if(total<=0)return 0;
   if(finalReleased)return Math.floor(total);
   const wave=Math.min(FINAL_WAVE-1,waveIndexAt(elapsedDay));
-  const upper=Math.floor(total*WAVE_CUMULATIVE[wave]+1e-9);
-  if(wave!==0)return upper;
-  // 小股敌人分散逐步出现，速杀也留下一些骚扰兵力。
-  const initial=Math.min(upper,Math.max(1,Math.floor(upper*.6)));
-  return initial+Math.floor((upper-initial)*clamp01(elapsedDay/(EARLY_DEPLOYMENT_END*.9))+1e-9);
+  // Opening quarter is available immediately; the final third is never
+  // released by kills or provocation.
+  return Math.floor(total*WAVE_CUMULATIVE[wave]+1e-9);
+}
+
+/** 在场目标独立于累计编制额度：随波次进程连续升高。 */
+export function activeForceLimitAt(total:number,progress:number,finalReleased:boolean):number {
+  if(total<=0)return 0;
+  if(finalReleased)return Math.floor(total);
+  // 常规在场目标独立于四段编制比例，从开局20%涨到总攻前40%。
+  // 开局25%整批、总攻全放是引擎明确的特殊投放段。
+  const ratio=.20+.20*clamp01(progress/ASSAULT_RESERVE_EARLIEST);
+  return Math.floor(total*ratio+1e-9);
+}
+
+export interface ReinforcementSituation {
+  committed:number;alive:number;
+}
+
+/** 阶段编制是上限，不是每个波次直接解锁的刷怪数。
+ * 开局/总攻整批；中间按实际在场人数缺口授权。
+ * 上阶段余量在切档时放行，仍受当时在场阈值限制。 */
+export class AdaptiveReinforcement {
+  private unlocked=0;
+  private wave=-1;
+  reset(){this.unlocked=0;this.wave=-1;}
+  limit(total:number,progress:number,base:number,_now:number,s?:ReinforcementSituation):number {
+    const wave=waveIndexAt(progress);
+    if(total<=0||wave===0||wave===FINAL_WAVE)return base;
+    const previous=Math.floor(total*WAVE_CUMULATIVE[wave-1]+1e-9);
+    if(wave!==this.wave){this.wave=wave;this.unlocked=previous;}
+    // 清场也是普通缺口（alive=0），没有独立的放行分支。
+    const target=activeForceLimitAt(total,progress,false);
+    // 已阵亡/不可回收的编制计入累计消耗，而不是当前存活。
+    // 例如已消耗35、存活25、目标30，只再放5，不返还10个损耗。
+    const needed=s?s.committed+Math.max(0,target-s.alive):previous;
+    this.unlocked=Math.min(base,Math.max(previous,this.unlocked,needed,s?.committed??0));
+    return this.unlocked;
+  }
 }
 
 /** 姿态阈值（由 p 映射；assault 后锁定） */

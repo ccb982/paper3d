@@ -123,11 +123,28 @@ export function wireCommanderPorts(d: CommanderWiringDeps): void {
     // Scatter scouts in a wider neighborhood, then fall back to the known anchor.
     // deploymentPoint still verifies the resulting ring/terrain route.
     const dispersed = d.data.battlePosture !== 'assault' && d.data.lastT01 <= EARLY_DEPLOYMENT_END;
+    // 常规补员与清场补员共享近场生成策略：旧远端锚点先尝试舰旁可达站位。
+    // 保留原远端锚点作为地形不允许时的兜底；不影响累计编制。
+    if(near && !dispersed && Math.hypot(sx-p.x,sz-p.z)>65){
+      const base=Math.atan2(sz-p.z,sx-p.x);
+      for(let i=0;i<8;i++){
+        const a=base+i*Math.PI/4,r=35+Math.random()*15;
+        const qx=p.x+Math.cos(a)*r,qz=p.z+Math.sin(a)*r;
+        if(!def.isAir&&(!d.data.passTable.canStand(qx,qz)||!d.data.canAdvanceFrom(qx,qz)))continue;
+        if(d.spawner.spawnSingle(def,qx,d.raster.surfaceHeightAt(qx,qz),qz)){preferActor=true;return true;}
+      }
+    }
     for (let i = 0; i < 6; i++) {
       const a = Math.random() * Math.PI * 2;
       const r = dispersed ? (i === 5 ? 0 : 8 + Math.random() * 10) : (i === 0 ? 0 : 2 + Math.random() * 6);
       const qx = sx + Math.cos(a) * r;
       const qz = sz + Math.sin(a) * r;
+      // 已进入攻势的舰旁补员：合法近场点不再被旧事态环带外推。
+      // 同一 spawnSingle 校验地表、并发、账本；地面需有可行通路。
+      const dist=Math.hypot(qx-p.x,qz-p.z);
+      if(near && !dispersed && dist>=30 && dist<=65 &&
+         (def.isAir || (d.data.passTable.canStand(qx,qz)&&d.data.canAdvanceFrom(qx,qz))) &&
+         d.spawner.spawnSingle(def,qx,d.raster.surfaceHeightAt(qx,qz),qz)){preferActor=true;return true;}
       if (deploy(def, qx, qz)){preferActor=true;return true;}
     }
     return false;

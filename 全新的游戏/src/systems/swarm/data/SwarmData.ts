@@ -305,7 +305,7 @@ export class SwarmData {
     this.shipHighland.clear();
     this.approach.clear();
     this.refreshMask = true;
-    this.planning.tick(0, 0, shipX ?? cx, shipZ ?? cz);
+    this.planning.tick(0, .38, shipX ?? cx, shipZ ?? cz);
     this.approachSpawn=highlandDeployment(RasterMap.current,this.passTable,shipX??cx,shipZ??cz);
     this.scoreStamp++;          // ★ 评分表触发戳（换落点重算）
     this.tacticCtx = null;
@@ -413,7 +413,7 @@ export class SwarmData {
     // ★ 地块评分表重建（换落点/态势变化才全量重算；掩体/挖掘走局部重算）
     if (this.lastShipX !== shipX || this.lastShipZ !== shipZ) this.approach.clear();
     // 白昼巡逻部署保持在外部探索地带；总攻时才收束兵力环。
-    this.planning.tick(dt, this.battlePosture==='assault'?this.postureP:Math.min(Math.max(st.schedule,.30),.38), shipX, shipZ);
+    this.planning.tick(dt, this.battlePosture==='assault'?this.postureP:.38, shipX, shipZ);
     const plan = this.planning.defensePlan;
     if (plan) {
       const raster = RasterMap.current;

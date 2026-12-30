@@ -1389,6 +1389,7 @@ export class WorldMode implements IGameMode {
     };
     // ★ 敌人索敌优先级队列：祖宗（吸仇恨）＞ 玩家 ＞ 一般友军（无人机）
     this.aiCtx.targetCandidates = (e) => this.enemyTargetCandidates(e);
+    this.aiCtx.attackDesire=(e)=>this.bossRun?1:this.swarm.attackDesireFor(e.swarmUid);
 
     // ---- ★ 战斗道具播放：装备贴片（挂主角 mesh） ----
     this.combatItems = new CombatItemController(
@@ -3235,7 +3236,7 @@ export class WorldMode implements IGameMode {
     h.player = this.player;
     h.explore = this.phase === 'explore';
     const squad=this.swarm.squads.squadOf(enemy.swarmUid);
-    h.preferShip=!!squad&&this.swarm.missionOf(squad.id)==='harass';
+    h.preferShip=!!squad&&['harass','explore-advance'].includes(this.swarm.missionOf(squad.id)??'');
     return buildEnemyTargetCandidates(this.candOut, this.candSlots, enemy, h);
   }
 

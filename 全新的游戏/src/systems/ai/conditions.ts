@@ -5,6 +5,7 @@
 
 import type { EnemyBase } from '../../entity/EnemyBase';
 import { ENEMY_ENGAGE_FLOOR } from './aiconfig';
+import {engagementRadius} from '../swarm/PostureFn';
 import { pnum, pstr,targetDistance,targetAttackDistance } from './behaviors';
 import type { BehaviorContext,TargetCandidate } from './behaviors';
 
@@ -36,11 +37,12 @@ registerCondition('seePlayer', (entity, ctx, params) => {
   const cands = ctx.targetCandidates?.(entity);
   if (cands && cands.length > 0) {
     for (const c of cands) {
-      const r = Math.max(c.radius ?? radius, floor);
+      const r = c.radius!==undefined?Math.max(c.radius,floor):engagementRadius(Math.max(radius,floor),ctx.attackDesire?.(entity)??1);
       if (targetDistance(ep,c)<=r) { t={...c}; break; }
     }
   } else {
-    const r2 = radius * radius;
+    const r=engagementRadius(radius,ctx.attackDesire?.(entity)??1);
+    const r2 = r*r;
     const camps = pstr(params, 'camp', 'player').split(',');
     for (const c of camps) {
       t = ctx.findTarget(c);
@@ -82,7 +84,7 @@ registerCondition('inRange', (_entity, ctx, params) => {
   const radius = pnum(params, 'radius', 1.5);
   const t = ctx.target;
   if (!t) return false;
-  return targetAttackDistance(_entity,t) <= radius;
+  return targetAttackDistance(_entity,t) <= (t.radius!==undefined?radius:engagementRadius(radius,ctx.attackDesire?.(_entity)??1));
 });
 
 /** 目标超出攻击距离（脱战回追） */
@@ -90,7 +92,7 @@ registerCondition('outOfRange', (_entity, ctx, params) => {
   const radius = pnum(params, 'radius', 2);
   const t = ctx.target;
   if (!t) return true;
-  return targetAttackDistance(_entity,t) > radius;
+  return targetAttackDistance(_entity,t) > (t.radius!==undefined?radius:engagementRadius(radius,ctx.attackDesire?.(_entity)??1));
 });
 
 /** ★ 挥击播完（一次性攻击结束 → 回游走） */
