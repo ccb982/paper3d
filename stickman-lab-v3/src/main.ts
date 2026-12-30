@@ -1749,9 +1749,17 @@ ${jointDump().join('\n')}`;
       dashBulletMesh.position.set(bp.x, bp.y, bp.z);
       if (dashBulletAt >= 0 && sim.clock - dashBulletAt > 1.2 && !dashEnded) clearDashBullet();
     }
-    const gripping = heldProp?.kind === 'knife' && summonRt?.phase !== 'crouch';
-    viewer.grip = !gripping || summonRt?.phase === 'conjure' ? 0
-      : summonRt?.phase === 'grab' ? Math.min(1, summonRt.phaseT / summonRt.grabT) : 1;
+    {
+      let grip = 0;
+      if (dashRt) grip = 1;
+      else if (armorRt) grip = armorRt.phase === 'scatter' || armorRt.phase === 'converge' || armorRt.phase === 'show' ? 1 : 0;
+      else if (summonRt) {
+        if (summonRt.phase === 'crouch') grip = 1;
+        else if (summonRt.phase === 'conjure') grip = 0;
+        else if (heldProp?.kind === 'knife') grip = summonRt.phase === 'grab' ? Math.min(1, summonRt.phaseT / summonRt.grabT) : 1;
+      } else if (heldProp?.kind === 'knife') grip = 1;
+      viewer.grip = grip;
+    }
     viewer.syncShowcase(sim, dt);
     syncPropMesh();
     (globalThis as { __SQC_HELD_PROP?: unknown }).__SQC_HELD_PROP = heldProp

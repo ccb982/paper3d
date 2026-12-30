@@ -4,6 +4,7 @@ import type { ControlModule } from './control';
 import { SquatRuntime } from './squatRuntime';
 import { supportCleanReset } from './servo/supportClean';
 import { resetRescueState } from './servo/rescue';
+import { applyArmPose, crouchFistPose } from './combat/handPoses';
 
 const envStore = (): Record<string, string> | undefined =>
   (globalThis as { process?: { env?: Record<string, string> } }).process?.env;
@@ -138,18 +139,10 @@ export class DashRuntime {
     this.publish();
   }
 
-  /** 双臂向前平伸固定：肩前屈、微内收，肘伸直。 */
+  /** 蹲姿伺服：双手掌心向下攥拳（含升空/虚空飞行段）。 */
   private applyArms(): void {
     const m = this.control.manual;
-    for (const sd of ['l', 'r'] as const) {
-      const sgn = sd === 'l' ? 1 : -1;
-      m.setAngle(`shoulder_${sd}`, 0, 0.42 * sgn, 120, 10);
-      m.setAngle(`shoulder_${sd}`, 1, 0, 120, 10);
-      m.setAngle(`shoulder_${sd}`, 2, 1.68, 120, 10);
-      m.setAngle(`elbow_${sd}`, 0, 0, 80, 8);
-      m.setAngle(`elbow_${sd}`, 1, 0, 80, 8);
-      m.setAngle(`elbow_${sd}`, 2, 0, 80, 8);
-    }
+    for (const sd of ['l', 'r'] as const) applyArmPose(m, sd, crouchFistPose(sd));
   }
 
   private comSnapshot(): { x: number; y: number; z: number; vx: number; vy: number; vz: number } {

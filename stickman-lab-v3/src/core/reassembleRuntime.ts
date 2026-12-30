@@ -4,9 +4,15 @@ import { SquatRuntime } from './squatRuntime';
 import { supportCleanReset } from './servo/supportClean';
 import { resetRescueState } from './servo/rescue';
 import { captureStandHome } from './standServo/standRighting';
+import { applyArmPose, crouchFistPose, mixPose, relaxedPose } from './combat/handPoses';
 
 const envStore = (): Record<string, string> | undefined =>
   (globalThis as { process?: { env?: Record<string, string> } }).process?.env;
+
+const smooth = (u: number): number => {
+  const x = Math.max(0, Math.min(1, u));
+  return x * x * (3 - 2 * x);
+};
 
 export type ReassemblePhase = 'scatter' | 'converge' | 'show' | 'rise' | 'settle' | 'done';
 
@@ -82,18 +88,15 @@ export class ReassembleRuntime {
 
   private applyArms(): void {
     const m = this.control.manual;
-    for (const sd of ['l', 'r'] as const) {
-      const sgn = sd === 'l' ? 1 : -1;
-      m.setAngle(`shoulder_${sd}`, 0, 0.42 * sgn, 120, 10);
-      m.setAngle(`shoulder_${sd}`, 1, 0, 120, 10);
-      m.setAngle(`shoulder_${sd}`, 2, 1.68, 120, 10);
-      m.setAngle(`elbow_${sd}`, 0, 0, 80, 8);
-      m.setAngle(`elbow_${sd}`, 1, 0, 80, 8);
-      m.setAngle(`elbow_${sd}`, 2, 0, 80, 8);
+    if (this.phase === 'scatter' || this.phase === 'converge' || this.phase === 'show') {
+      for (const sd of ['l', 'r'] as const) applyArmPose(m, sd, crouchFistPose(sd));
+      return;
     }
+    const u = this.phase === 'rise' ? smooth(Math.min(1, this.riseT / 0.55)) : 1;
+    for (const sd of ['l', 'r'] as const) applyArmPose(m, sd, mixPose(crouchFistPose(sd), relaxedPose, u));
   }
 
-  private allRbs(): Array<{ setLinvel(v: { x: number; y: number; z: number }, w: boolean): void; setAngvel(v: { x: number; y: number; z: number }, w: boolean): void; resetForces(w: boolean): void; resetTorques(w: boolean): void; setGravityScale(s: number, w: boolean): void; translation(): { x: number; y: number; z: number }; setTranslation(v: { x: number; y: number; z: number }, w: boolean): void }> {
+  private allRbs(): Array<{ setLinvel(v: { x: number; y: number; z: number }, w: boolean): void; setAngvel(v: { x: number; y: number; z: number }, w: boolean): void; resetForces(w: boolean): void; resetTorques(w: boolean): void; translation(): { x: number; y: number; z: number }; setTranslation(v: { x: number; y: number; z: number }, w: boolean): void }> {
     const b = this.world.body as unknown as { allBodies?: Array<ReturnType<ReassembleRuntime['allRbs']>[number]>; bodies: Array<ReturnType<ReassembleRuntime['allRbs']>[number]> };
     return b.allBodies ?? b.bodies;
   }

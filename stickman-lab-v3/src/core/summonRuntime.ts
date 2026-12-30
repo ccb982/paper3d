@@ -5,7 +5,7 @@ import { supportCleanReset } from './servo/supportClean';
 import { resetRescueState } from './servo/rescue';
 import { captureStandHome } from './standServo/standRighting';
 import {
-  applyArmPose, applyHandPose, guardPose, holdPose, mixPose, reachPose, relaxedPose,
+  applyArmPose, applyHandPose, crouchFistPose, guardPose, holdPose, mixPose, reachPose, relaxedPose,
 } from './combat/handPoses';
 
 const envStore = (): Record<string, string> | undefined =>
@@ -98,9 +98,18 @@ export class SummonRuntime {
 
   private applyArms(): void {
     const m = this.control.manual;
-    if (this.phase === 'crouch' || this.phase === 'conjure' || this.phase === 'grab') {
+    if (this.phase === 'crouch') {
       const u = smooth(this.elapsed / Math.max(0.2, this.descentT * 0.75));
-      for (const sd of ['l', 'r'] as const) applyArmPose(m, sd, mixPose(relaxedPose, this.startSidePose(sd), u));
+      for (const sd of ['l', 'r'] as const) applyArmPose(m, sd, mixPose(relaxedPose, crouchFistPose(sd), u));
+      return;
+    }
+    if (this.phase === 'conjure') {
+      const u = smooth(Math.min(1, this.phaseT / Math.max(0.2, this.conjureT * 0.35)));
+      for (const sd of ['l', 'r'] as const) applyArmPose(m, sd, mixPose(crouchFistPose(sd), this.startSidePose(sd), u));
+      return;
+    }
+    if (this.phase === 'grab') {
+      for (const sd of ['l', 'r'] as const) applyArmPose(m, sd, this.startSidePose(sd));
       return;
     }
     if (this.phase === 'rise') {

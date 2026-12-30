@@ -73,6 +73,14 @@ export function reachPose(side: Side, kind: Kind = 'knife'): ArmPose {
     : pose([-0.06, -0.65, 0.94], [-0.01, -0.77, 0.64], [0.15, -0.60, -0.11]);
 }
 
+/** 蹲姿伺服：掌心向下、攥拳（腕关节旋到掌面朝地；指区由 viewer.grip=1 卷成拳）。 */
+export function crouchFistPose(side: Side): ArmPose {
+  const base = reachPose(side, 'knife');
+  return side === 'l'
+    ? { ...base, wrist0: 0.47, wrist1: 1.92, wrist2: -1.55 }
+    : { ...base, wrist0: 0.25, wrist1: -1.92, wrist2: -1.27 };
+}
+
 export function guardPose(side: Side): ArmPose {
   return side === 'l'
     ? pose([0.15, 0.38, 0.12], [-0.30, 0.53, 1.52], [0.48, 0.24, -0.18])
