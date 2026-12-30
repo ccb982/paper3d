@@ -208,6 +208,7 @@ async function boot(): Promise<void> {
   let summonRt: SummonRuntime | null = null;
   type HeldProp = { kind: SummonKind; hand: 'l' | 'r'; group: THREE.Group };
   let heldProp: HeldProp | null = null;
+  let bombAim = 0;
   type SquatReqName = 'squat' | 'squatdown' | 'jump';
   let pendingSquat: SquatReqName | null = null;
   let pendingSquatBtn: HTMLButtonElement | null = null;
@@ -770,6 +771,10 @@ async function boot(): Promise<void> {
   };
   const clearHeldProp = (): void => {
     sim.heldLoad = null;
+    if (bombAim !== 0) {
+      bombAim = 0;
+      for (const sg of ['spine1', 'spine2', 'spine3'] as const) control.manual.clearAngle(sg, 1);
+    }
     if (!heldProp) return;
     viewer.scene.remove(heldProp.group);
     heldProp.group.traverse((o) => {
@@ -828,6 +833,9 @@ async function boot(): Promise<void> {
     } else {
       applyHandPose(control.manual, p.kind, p.hand, p.hand, 'hold');
       applyHandPose(control.manual, p.kind, p.hand, p.hand === 'l' ? 'r' : 'l', 'guard');
+      for (const sg of ['spine1', 'spine2', 'spine3'] as const) {
+        control.manual.setAngle(sg, 1, bombAim / 3, 140, 12);
+      }
     }
     // 物理负载使用当前刚体的掌心，显示滤波只作用于网格。
     tmpPropPos.set(...propAnchor(sim, p.kind, p.hand));
@@ -1107,6 +1115,18 @@ async function boot(): Promise<void> {
       'slsR', 'slsL', 'walk', 'walkcycle', 'walkcycleL', 'walkapp', 'walkstop',
       'standTurnL', 'standTurnR', 'turnInL', 'turnInR', 'turnArcL', 'turnArcR',
     ]);
+    const bombAimAct = name === 'aimL' ? -1 : name === 'aimR' ? 1 : name === 'aimC' ? 0 : null;
+    if (bombAimAct !== null) {
+      if (!heldProp || heldProp.kind !== 'bomb') return;
+      bombAim = name === 'aimC' ? 0 : Math.max(-0.72, Math.min(0.72, bombAim + bombAimAct * 0.18));
+      maintainHeldProp();
+      return;
+    }
+    if (heldProp?.kind === 'bomb' && (name === 'standTurnL' || name === 'standTurnR')) {
+      bombAim = Math.max(-0.72, Math.min(0.72, bombAim + (name === 'standTurnL' ? -1 : 1) * 0.18));
+      maintainHeldProp();
+      return;
+    }
     const carryingAction = !!heldProp && heldProp.kind === 'knife' && CARRY_ACTIONS.has(name);
     if (heldProp && !carryingAction) { clearHeldProp(); control.manual.clear(); }
     if (name !== 'jump' && name !== 'dash') resetJumpHome(sim);

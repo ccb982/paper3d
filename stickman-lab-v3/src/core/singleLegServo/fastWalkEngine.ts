@@ -874,7 +874,7 @@ export class FastWalkEngine {
     const hip: V3 = [p.x, p.y, p.z];
     const pelvisAngles = worldAngles(pq);
     const omega = pelvis.angvel();
-    const carryStop = this.turnMode && this.carryTurnStop && this.mode !== 'swing';
+    const carryStop = this.turnMode && this.carryTurnStop && (this.mode === 'prep' || this.mode === 'hold');
     // 转向时所有躯干 roll/pitch 平衡控制（髋 FF、Stage2、脊柱、双支撑倾倒判据）都在
     // “当前朝向”局部系里计算：worldAngles 的 roll/pitch 轴是固定世界 x/z，转身后
     // 会混入 yaw 分量，把矢状面/冠状面控制算错。

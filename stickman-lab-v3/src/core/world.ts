@@ -150,6 +150,7 @@ export class World {
 
   reset(): void {
     this.heldLoad = null;
+    this.setCarryWristFlex(false);
     resetStandRighting(this);
     this.body.reset();
     this.executor.pairBank.clear();
@@ -177,6 +178,31 @@ export class World {
    */
   /** 只应用某个状态的关节限位/τmax/velMax；不改 baseTable 状态。
    *  动作层蹲下时提前放宽膝/髋行程，但不提前切伺服状态。 */
+  private carryWristFlex = false;
+
+  /** 持物时临时放宽并加强双腕自由度；空手时恢复骨架快照原值，空手路径不变。 */
+  setCarryWristFlex(on: boolean): void {
+    if (this.carryWristFlex === on) return;
+    this.carryWristFlex = on;
+    const DEGR = Math.PI / 180;
+    for (const side of ['l', 'r'] as const) {
+      const idx = (axis: number): number => this.body.dofByName(`wrist_${side}`, axis);
+      for (const [axis, lim] of [[0, 105], [1, 180], [2, 105]] as const) {
+        const i = idx(axis);
+        if (i < 0) continue;
+        const d = this.body.dofs[i]!;
+        if (on) {
+          d.min = -lim * DEGR;
+          d.max = lim * DEGR;
+          d.tauMax = 38;
+        } else {
+          const o = this.dofLimits0.get(d.dofIndex);
+          if (o) { d.min = o.min; d.max = o.max; d.tauMax = o.tauMax; }
+        }
+      }
+    }
+  }
+
   applyJointLimits(state: string): void {
     const DEGW = Math.PI / 180;
     if (this.dofLimits0.size === 0) {

@@ -500,6 +500,7 @@ export class ControlModule {
     applyWobblingMass(this.world);
     sampleAccObserver(this.world);
     sampleJointEkf(this.world);
+    this.world.setCarryWristFlex(!!this.world.heldLoad);
     // 手持重物：把重量按实际作用点施加到躯干；Stage0 生成人+物合系统快照，行走/转身/站立共用。
     {
       const hl = this.world.heldLoad;
