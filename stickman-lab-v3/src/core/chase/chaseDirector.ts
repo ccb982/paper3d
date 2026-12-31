@@ -5,7 +5,7 @@ import {
   type ChaseReason, type ChaseCapabilities, type TargetSnapshot,
 } from './chaseTypes';
 import { TargetTracker, predictTarget } from './chasePredictor';
-import { planChaseRoute, type ChaseRoute } from './chasePlanner';
+import { planChaseRoute, type ChaseRoute, type MovePriority } from './chasePlanner';
 
 const wrapPi = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 const dist2 = (ax: number, az: number, bx: number, bz: number): number => Math.hypot(ax - bx, az - bz);
@@ -22,6 +22,7 @@ export interface ChaseDirectorSnapshot {
   predicted: { x: number; z: number; lead: number } | null;
   route: ChaseRoute | null;
   routeIndex: number;
+  priority: MovePriority | null;
   committed: boolean;
   attackHold: boolean;
   replanCount: number;
@@ -48,6 +49,7 @@ export class ChaseDirector {
   private lastPredicted: { x: number; z: number; lead: number } | null = null;
   private lastDecision: ChaseDecision | null = null;
   private forceReplan = false;
+  private lastPriority: MovePriority | null = null;
 
   constructor(terrain: RouteTerrain, cfg: Partial<ChaseConfig> = {}) {
     this.terrain = terrain;
@@ -64,7 +66,7 @@ export class ChaseDirector {
     this.route = null; this.routeIndex = 0; this.current = null; this.currentDecision = null;
     this.committed = null; this.attackHold = false; this.replanAge = 0; this.forceReplan = false;
     this.stuckTimer = 0; this.stuckCount = 0; this.replanCount = 0; this.actionId = 0;
-    this.lastTarget = null; this.lastPredicted = null; this.lastDecision = null;
+    this.lastTarget = null; this.lastPredicted = null; this.lastDecision = null; this.lastPriority = null;
   }
 
   /** 执行器完成/中断当前动作后调用；下一次 update 会从当前位置重新评估/规划。 */
@@ -77,8 +79,9 @@ export class ChaseDirector {
       if (this.routeIndex >= this.route.actions.length) this.route = null;
     }
     this.current = null; this.currentDecision = null; this.committed = null;
-    this.replanAge = this.cfg.replanInterval; // 动作边界/落地后强制重新评估
-    this.forceReplan = true;
+    // 路径还有后续动作就继续按规划走；整条路径走完才重新仲裁/规划。
+    if (this.route) { this.forceReplan = false; this.replanAge = 0; }
+    else { this.replanAge = this.cfg.replanInterval; this.forceReplan = true; }
     this.stuckTimer = 0;
   }
 
@@ -104,6 +107,14 @@ export class ChaseDirector {
     };
     this.currentDecision = dec; this.lastDecision = dec;
     return dec;
+  }
+
+  /** 先定优先级（跳 > 冲 > 走 > 绕行），再交给规划器实现具体路径。 */
+  private selectMovePriority(dist: number, directBlocked: boolean, caps: ChaseCapabilities): MovePriority {
+    if (directBlocked) return caps.canJump ? 'jump' : 'detour';
+    if (caps.canJump && dist > this.cfg.farJumpDist) return 'jump';
+    if (caps.canDash && dist >= this.cfg.dashMin) return 'dash';
+    return 'walk';
   }
 
   update(dt: number, input: ChaseInput): ChaseDecision {
@@ -196,6 +207,25 @@ export class ChaseDirector {
     const shift = dist2(tracked.x, tracked.z, this.plannedTargetX, this.plannedTargetZ);
     const routeHasActions = !!this.route && this.routeIndex < this.route.actions.length;
 
+    // 角色执行路径规划的下一步：不重新仲裁/规划，按 route.actions[routeIndex] 顺序走完。
+    if (routeHasActions && !this.current && !this.forceReplan) {
+      const route = this.route!;
+      const next = route.actions[this.routeIndex]!;
+      this.current = next;
+      const committed = next.kind !== 'walk';
+      if (committed) {
+        const limit = next.kind === 'jump'
+          ? 1.0 + next.distance / Math.max(1, cfg.predictJumpSpeed) + 0.9
+          : 0.5 + next.distance / Math.max(1, cfg.predictDashSpeed) + 0.5;
+        this.committed = { kind: 'route', elapsed: 0, limit };
+      }
+      const dec = this.makeDecision(next.kind, next.reason, next, { committed, predicted, dist, deltaH });
+      dec.actionIndex = this.routeIndex; dec.actionCount = route.actions.length;
+      this.lastDecision = dec;
+      if (!committed) this.updateStuck(safeDt, robot);
+      return dec;
+    }
+
     if (routeHasActions && this.current && this.current.kind === 'walk' && !this.forceReplan) {
       const due = this.replanAge >= cfg.replanInterval || shift > cfg.targetShift;
       if (!due) {
@@ -208,8 +238,14 @@ export class ChaseDirector {
       }
     }
 
+    // 先优先级，再定路径：优先仲裁不受具体绕行路线影响；规划器只实现已选优先级。
+    const robotP = { x: robot.x, y: robotG, z: robot.z };
+    const goalP = { x: predicted.x, y: this.terrain.heightAt(predicted.x, predicted.z), z: predicted.z };
+    const directBlocked = this.terrain.segmentBlocked(robotP, goalP).blocked;
+    const priority = this.selectMovePriority(dist, directBlocked, caps);
+    this.lastPriority = priority;
     // 重新规划：从当前位置出发，目标是预测拦截点（不是旧路径起点）
-    const plan = planChaseRoute(this.terrain, { x: robot.x, z: robot.z }, predicted, tracked, cfg, capsLite);
+    const plan = planChaseRoute(this.terrain, { x: robot.x, z: robot.z }, predicted, tracked, cfg, capsLite, priority);
     this.replanCount++;
     this.replanAge = 0; this.forceReplan = false;
     this.plannedTargetX = tracked.x; this.plannedTargetZ = tracked.z;
@@ -225,20 +261,7 @@ export class ChaseDirector {
     }
 
     const action = plan.actions[0]!;
-    // 跳跃前转向由决策层统一产出（Pilot 不再自行决定转向），转完下一拍重新规划跳跃。
-    if (action.kind === 'jump' && caps.canTurn) {
-      const jyawErr = wrapPi(Math.atan2(-(action.to.z - robot.z), action.to.x - robot.x) - robot.yaw);
-      if (Math.abs(jyawErr) > 0.18) {
-        const turnAction: ChaseAction = {
-          kind: 'turn', from: { x: robot.x, y: robot.y, z: robot.z }, to: { x: robot.x, y: robot.y, z: robot.z },
-          distance: 0, reason: 'JUMP_ALIGN', turnDelta: jyawErr,
-        };
-        this.route = null; this.routeIndex = 0; this.current = turnAction;
-        this.committed = { kind: 'turn', elapsed: 0, limit: Math.max(0.3, Math.abs(jyawErr) / Math.max(0.1, cfg.turnRate) + 0.35) };
-        const dec = this.makeDecision('turn', 'JUMP_ALIGN', turnAction, { committed: true, predicted, dist, deltaH });
-        return dec;
-      }
-    }
+    // 斜跳/空中转身由跳跃执行原语完成；不再先原地转再跳，避免起跳蹲姿阶段方向漂移。
     this.current = action;
     const committed = action.kind !== 'walk';
     if (committed) {
@@ -276,6 +299,7 @@ export class ChaseDirector {
       predicted: this.lastPredicted,
       route: this.route,
       routeIndex: this.routeIndex,
+      priority: this.lastPriority,
       committed: !!this.committed,
       attackHold: this.attackHold,
       replanCount: this.replanCount,

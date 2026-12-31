@@ -59,9 +59,17 @@ export class HaimaoPilot {
       this.turnActionId = -1;
     }
     if (this.moveStarted && !busy) {
+      const nearGoal = dec?.type === 'walk' && dec.action
+        ? Math.hypot(dec.action.to.x - robot.x, dec.action.to.z - robot.z) <= 0.35
+        : true;
+      const sameWalk = !this.jumpAction && dec?.type === 'walk' && dec.actionId === this.moveActionId;
       this.walks++; this.moveStarted = false; this.jumpAction = false; this.stopRequested = false;
-      if (dec && dec.actionId === this.moveActionId) dir.completeAction();
-      this.moveActionId = -1;
+      if (sameWalk && !nearGoal) {
+        // 单步完成但整条 walk 路径未到终点：只清步状态，下一步继续沿同一路径动作走。
+      } else {
+        if (dec && dec.actionId === this.moveActionId) dir.completeAction();
+        this.moveActionId = -1;
+      }
     }
 
     if (this.turnStarted) { this.mode = 'turn'; this.detail = '执行转身周期'; return this.getState(); }
@@ -70,8 +78,13 @@ export class HaimaoPilot {
       if (!dec || dec.type !== 'walk') {
         host.stopWalk(); this.moveStarted = false; this.mode = 'wait_stop'; this.detail = '停步'; return this.getState();
       }
-      if (!this.stopRequested && host.stepsDone() - this.walkBaseSteps >= 1) {
-        host.stopWalk(); this.stopRequested = true; this.mode = 'wait_stop'; this.detail = '一步完成→停步'; return this.getState();
+      const a = dec.action;
+      if (a) {
+        const goalDist = Math.hypot(a.to.x - robot.x, a.to.z - robot.z);
+        const yawErr = wrapPi(Math.atan2(-(a.to.z - robot.z), a.to.x - robot.x) - robot.yaw);
+        if (goalDist <= 0.35 || Math.abs(yawErr) > 1.2) {
+          host.stopWalk(); this.stopRequested = true; this.mode = 'wait_stop'; this.detail = goalDist <= 0.35 ? '到达路径点→停步' : '路径转向→停步'; return this.getState();
+        }
       }
       this.mode = 'walk'; this.detail = '执行真实行走'; return this.getState();
     }

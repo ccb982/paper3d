@@ -31,37 +31,37 @@ const flat = new FlatTerrain();
 
 // ---- planner priorities ----
 {
-  const r = planChaseRoute(flat, { x: 0, z: 0 }, { x: 18, z: 0 }, T(18), cfg, caps);
+  const r = planChaseRoute(flat, { x: 0, z: 0 }, { x: 18, z: 0 }, T(18), cfg, caps, 'jump');
   ok('far 18m clear -> first jump JUMP_FAR to stand-off + follow dash', r.actions[0]?.kind === 'jump' && r.actions[0]?.reason === 'JUMP_FAR' && r.actions[0]?.squats === 2 && r.actions[0]?.distance === 12.5 && r.actions[1]?.kind === 'dash' && r.actions[1]?.distance === 5.5, r.actions);
 }
 {
-  const r = planChaseRoute(flat, { x: 0, z: 0 }, { x: 5, z: 0 }, T(5), cfg, caps);
+  const r = planChaseRoute(flat, { x: 0, z: 0 }, { x: 5, z: 0 }, T(5), cfg, caps, 'dash');
   ok('mid 5m clear -> DASH_MID', r.actions.length === 1 && r.actions[0]?.kind === 'dash' && r.actions[0]?.reason === 'DASH_MID', r.actions);
 }
 {
-  const r = planChaseRoute(flat, { x: 0, z: 0 }, { x: 1.5, z: 0 }, T(1.5), cfg, caps);
+  const r = planChaseRoute(flat, { x: 0, z: 0 }, { x: 1.5, z: 0 }, T(1.5), cfg, caps, 'walk');
   ok('near 1.5m -> WALK_NEAR', r.actions.length === 1 && r.actions[0]?.kind === 'walk' && r.actions[0]?.reason === 'WALK_NEAR', r.actions);
 }
 {
   const plat = new FlatTerrain({ x0: 1.5, x1: 4.5, h: 1.5 });
-  const r = planChaseRoute(plat, { x: 0, z: 0 }, { x: 3, z: 0 }, T(3), cfg, caps);
+  const r = planChaseRoute(plat, { x: 0, z: 0 }, { x: 3, z: 0 }, T(3), cfg, caps, 'jump');
   ok('3m with +1.5m platform -> JUMP_HEIGHT_UP landing on top', r.actions[0]?.kind === 'jump' && r.actions[0]?.reason === 'JUMP_HEIGHT_UP' && r.actions[0]?.squats === 2 && Math.abs(r.actions[0]!.to.y - 1.5) < 1e-6, r.actions);
 }
 {
   const plat = new FlatTerrain({ x0: 1.5, x1: 4.5, h: 1.5 });
-  const r = planChaseRoute(plat, { x: 0, z: 0 }, { x: 3, z: 0 }, T(3), cfg, { canJump: false, canDash: true });
+  const r = planChaseRoute(plat, { x: 0, z: 0 }, { x: 3, z: 0 }, T(3), cfg, { canJump: false, canDash: true }, 'detour');
   ok('blocked + canJump=false -> DETOUR walk or explicit reject', r.rejectReason === 'blocked_no_route' || (r.actions.length > 0 && r.actions.every(a => a.kind === 'walk') && r.actions[0]?.reason === 'DETOUR'), { actions: r.actions, reject: r.rejectReason });
 }
 {
-  const r = planChaseRoute(flat, { x: 0, z: 0 }, { x: 18, z: 0 }, T(18), cfg, { canJump: false, canDash: true });
+  const r = planChaseRoute(flat, { x: 0, z: 0 }, { x: 18, z: 0 }, T(18), cfg, { canJump: false, canDash: true }, 'dash');
   ok('far clear + canJump=false -> fallback DASH', r.actions[0]?.kind === 'dash', r.actions);
 }
 {
-  const r = planChaseRoute(flat, { x: 0, z: 0 }, { x: 8.2, z: 0 }, T(8.2), cfg, caps);
+  const r = planChaseRoute(flat, { x: 0, z: 0 }, { x: 8.2, z: 0 }, T(8.2), cfg, caps, 'jump');
   ok('just over far threshold 8.2m -> JUMP_FAR', r.actions[0]?.reason === 'JUMP_FAR', r.actions);
 }
 {
-  const r = planChaseRoute(flat, { x: 0, z: 0 }, { x: 0.2, z: 0 }, T(0.2), cfg, caps);
+  const r = planChaseRoute(flat, { x: 0, z: 0 }, { x: 0.2, z: 0 }, T(0.2), cfg, caps, 'walk');
   ok('inside stopDist -> no move', r.actions.length === 0, r.actions);
 }
 
@@ -115,7 +115,7 @@ const allCaps = (reach = 1.05) => ({ canAttack: true, canJump: true, canDash: tr
   ok('commit protected while target moves', protectedOk, { id, rc });
   d.completeAction();
   const after = d.update(0.016, { dt: 0.016, robot: robot(0, 0, 0), target: T(18, 2.5, 0, 5), caps: allCaps(1.05) });
-  ok('after jump complete replans and predicts moving target (z>0)', (after.type === 'jump' || (after.type === 'turn' && after.reason === 'JUMP_ALIGN')) && d.getSnapshot().replanCount > rc && after.predicted.z > 0, { after, snap: d.getSnapshot() });
+  ok('after jump complete follows planned route next action and predicts moving target (z>0)', after.type !== 'hold' && after.type !== 'recover' && after.predicted.z > 0, { after, snap: d.getSnapshot() });
 }
 {
   const d = new ChaseDirector(flat, cfg);
@@ -168,7 +168,7 @@ const allCaps = (reach = 1.05) => ({ canAttack: true, canJump: true, canDash: tr
   const d = new ChaseDirector(t, { ...cfg, attackHysteresis: 0.35 });
   const dec = d.update(0.016, { dt: 0.016, robot: robot(0, 0, 0), target: { x: best.x, z: best.z, groundY: best.h, vx: 0, vz: 0, speed: 0, alive: true }, caps: allCaps(1.0) });
   ok('scaled ChunkTerrain: high target first faces it (JUMP_ALIGN) or jumps with 2 squats', (dec.type === 'jump' && dec.action?.squats === 2) || (dec.type === 'turn' && dec.reason === 'JUMP_ALIGN'), { best, dec });
-  const far = planChaseRoute(t, { x: 0, z: 0 }, { x: 12, z: 0 }, T(12), cfg, caps);
+  const far = planChaseRoute(t, { x: 0, z: 0 }, { x: 12, z: 0 }, T(12), cfg, caps, 'jump');
   ok('scaled ChunkTerrain: 12m across chunks -> first action jump', far.actions[0]?.kind === 'jump' && far.actions[0]?.squats === 2, far.actions);
 }
 

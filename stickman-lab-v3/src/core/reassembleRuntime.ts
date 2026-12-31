@@ -3,7 +3,7 @@ import type { ControlModule } from './control';
 import { SquatRuntime } from './squatRuntime';
 import { supportCleanReset } from './servo/supportClean';
 import { resetRescueState } from './servo/rescue';
-import { captureStandHome } from './standServo/standRighting';
+import { captureStandHome, resetStandRighting } from './standServo/standRighting';
 import { applyArmPose, crouchFistPose, mixPose, relaxedPose } from './combat/handPoses';
 
 const envStore = (): Record<string, string> | undefined =>
@@ -19,6 +19,8 @@ export type ReassemblePhase = 'scatter' | 'converge' | 'show' | 'rise' | 'settle
 export interface ReassembleOptions {
   targetX: number;
   targetZ: number;
+  /** 重组后的初始朝向（面向玩家方位） */
+  yaw?: number;
   crouchP?: number;
   descentT?: number;
   scatterT?: number;
@@ -41,6 +43,7 @@ export class ReassembleRuntime {
   readonly showDur: number;
   readonly targetX: number;
   readonly targetZ: number;
+  readonly targetYaw: number;
   private readonly crouchP: number;
   private readonly descentT: number;
   private squat: SquatRuntime | null = null;
@@ -59,6 +62,7 @@ export class ReassembleRuntime {
   ) {
     this.targetX = opts.targetX;
     this.targetZ = opts.targetZ;
+    this.targetYaw = opts.yaw ?? 0;
     this.crouchP = Math.max(0.2, Math.min(0.85, opts.crouchP ?? 0.8));
     this.descentT = Math.max(0.3, opts.descentT ?? 0.9);
     this.scatterDur = Math.max(0.2, opts.scatterT ?? 0.55);
@@ -137,6 +141,23 @@ export class ReassembleRuntime {
     w.reset();
     w.body.setFootMassScale(1);
     this.zeroBodies();
+    // 1.5) 按玩家方位在隐藏骨架初始朝向基础上整体绕竖直轴旋转（重组后直接面向玩家）。
+    if (Math.abs(this.targetYaw) > 1e-6) {
+      const com = new Float64Array(3); w.body.com(com);
+      const c = Math.cos(this.targetYaw), sn = Math.sin(this.targetYaw);
+      const qs = Math.sin(this.targetYaw / 2), qc = Math.cos(this.targetYaw / 2);
+      for (const rb of w.body.allBodies) {
+        const p = rb.translation();
+        const dx = p.x - com[0]!, dz = p.z - com[2]!;
+        rb.setTranslation({ x: com[0]! + dx * c + dz * sn, y: p.y, z: com[2]! - dx * sn + dz * c }, true);
+        const q = rb.rotation();
+        rb.setRotation({ x: qc * q.x + qs * q.z, y: qc * q.y + qs * q.w, z: qc * q.z - qs * q.x, w: qc * q.w - qs * q.y }, true);
+      }
+      resetStandRighting(w);
+      captureStandHome(w);
+      w.drive.captureRest();
+      this.zeroBodies();
+    }
     // 2) 只横向平移到落点，保持地面高度/站立姿态；重新捕获站姿 home。
     const c0 = new Float64Array(3);
     w.body.com(c0);
