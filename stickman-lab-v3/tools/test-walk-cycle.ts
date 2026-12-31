@@ -310,7 +310,28 @@ for (const r of WALK_CYCLE_TABLE) {
   support.gripState = 'stable';
   near(sample().soleScale, (row.sole.maxGain + 1) / 2);
   support.gripState = 'slipping';
+  // 持续打滑时，纠偏范围从 22 mm 渐增到 34 mm，实际余量与交接门不变。
+  setMargin(row.captureMargin);
+  for (let i = 0; i < 6; ++i) near(sample().soleScale, 1);
+  for (let i = 1; i <= 4; ++i) {
+    const s = sample();
+    near(s.soleScale, 1 + (row.sole.maxGain - 1) * i / 4);
+    near(s.handoff.xcomStanceMargin!, row.captureMargin);
+    assert.equal(s.handoff.ready, false);
+  }
+  setMargin(row.captureMargin + row.sole.marginRamp / 2);
+  near(sample().soleScale, (row.sole.maxGain + 1) / 2);
+  setMargin(row.captureMargin + row.sole.marginRamp);
+  near(sample().soleScale, 1);
+  // 旧脚重新接触应清除累计值。缺帧也要重新观察。
   setMargin(row.captureMargin - row.sole.marginRamp);
+  old.contact = true;
+  near(sample().soleScale, 1);
+  old.contact = false;
+  for (let i = 0; i < 4; ++i) near(sample().soleScale, 1);
+  near(sample().soleScale, row.sole.maxGain);
+  time += .05;
+  for (let i = 0; i < 4; ++i) near(sample().soleScale, 1);
   for (let i = 0; i < 100; ++i) {
     const s = sample();
     near(s.soleScale, row.sole.maxGain);

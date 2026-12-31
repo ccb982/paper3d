@@ -39,6 +39,28 @@
         user-select: text;
         cursor: text;
       }
+      /* 行走检验时把单步读数留在左上角，完整调试数据仍可展开和复制。 */
+      body.walk-check #actions { width: clamp(184px, 23vw, 300px); }
+      body.walk-check #actions :is(.title, [data-act=freeArcToggle], [data-act=walkstop]) { order: -1; }
+      body.walk-check #actions .seed-row [data-act=terrainSeedRandom] { grid-column: 1 / -1; }
+      body.walk-check .hint { display: none; }
+      body.walk-check #playback { left: 12px; transform: none; }
+      @media (max-width: 900px), (max-height: 580px) {
+        body.walk-check:has(#hud.compact) .balance-hud { display: none; }
+        body.walk-check #playback { gap: 4px; padding: 6px; }
+        body.walk-check #playback button { padding: 6px; }
+      }
+      body.walk-check #hud {
+        top: 56px;
+        max-width: calc(100vw - clamp(184px, 23vw, 300px) - 36px);
+        max-height: calc(100vh - 134px);
+        overflow: auto;
+      }
+      body.walk-check #hud.compact { width: min(336px, 40vw); white-space: pre-wrap; line-height: 1.75; }
+      body.walk-check #hud.compact #hud-details { display: none; }
+      #walk-summary { font-variant-numeric: tabular-nums; }
+      #walk-summary::first-line { font-weight: 700; }
+      #walk-summary:not(:empty) { display: block; }
       #actions {
         right: 12px; top: 12px;
         padding: 10px;
@@ -123,7 +145,7 @@
   </head>
   <body>
     <canvas id="view"></canvas>
-    <div class="panel" id="hud">初始化…</div>
+    <div class="panel" id="hud"><span id="walk-summary"></span><span id="hud-details">初始化…</span></div>
     <div class="panel" id="boot">初始化…</div>
     <div class="panel" id="actions">
       <div class="title">动作（执行层直控）</div>
@@ -196,6 +218,7 @@
     <div id="hud-tools">
       <button id="hud-toggle" title="隐藏/显示左上角 HUD，避免挡住角色">隐藏HUD</button>
       <button id="hud-copy">复制HUD</button>
+      <button id="walk-details" aria-controls="hud-details" aria-expanded="false" hidden>完整数据</button>
     </div>
     <div class="panel" id="playback">
       <button id="pb-slow">0.1×</button>

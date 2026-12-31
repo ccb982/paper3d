@@ -20,7 +20,7 @@ import { azrMargin } from '../src/core/walkServo/supportCommand';
 import { xcomPoint } from '../src/core/walkServo/predictCom';
 
 const g = globalThis as any;
-const [path = 'random', seedArg = '1', stopArg = '', initial = '32', gap = '32'] = g.__PROBE_ARGS as string[];
+const [path = 'random', seedArg = '1', stopArg = '', initial = '32', gap = '32'] = (g.__PROBE_ARGS ?? process.argv.slice(2)) as string[];
 const stop = stopArg === 'none' ? '' : stopArg;
 const seed = Number(seedArg);
 const row = lookupArcSegment(0.25)!;

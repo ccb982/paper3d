@@ -58,8 +58,10 @@ export interface ArcSegmentTuning {
   /** 换重时，承重脚踝的平贴反馈。角度 rad，力矩 N·m。 */
   sole: Readonly<{
     load: number; loadRamp: number; tilt: number; ramp: number; kp: number; kd: number; limit: number;
-    /** 反复打滑累计时长（s）、支撑余量渐变区间（m）和贴地增益上限。 */
-    slipTime: number; marginRamp: number; maxGain: number;
+    /** 打滑累计到 slipTime 后按余量纠偏。达到 persistentSlip 后再用 slipTime 逐渐提前介入。 */
+    slipTime: number; persistentSlip: number;
+    /** 支撑余量渐变区间（m）和贴地增益上限。 */
+    marginRamp: number; maxGain: number;
   }>;
   /** 探针验收通过才置 true。 */
   stable: boolean;
@@ -114,7 +116,7 @@ export const ARC_SEGMENT_TABLE: readonly ArcSegmentTuning[] = Object.freeze([
     }),
     sole: Object.freeze({
       load: 0.25, loadRamp: 0.55, tilt: 0.07, ramp: 0.06, kp: 380, kd: 2, limit: 55,
-      slipTime: 0.04, marginRamp: 0.012, maxGain: 2.5,
+      slipTime: 0.04, persistentSlip: 0.12, marginRamp: 0.012, maxGain: 2.5,
     }),
     stable: true,
   }),

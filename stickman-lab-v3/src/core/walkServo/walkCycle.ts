@@ -206,9 +206,14 @@ export class WalkCycle {
     } else if (reasons.includes('grip-lost')) {
       contact.slipTime += frame.duration;
     }
+    // 打滑持续时，最多把介入边界向脚心移一个渐变区间，给脚掌留出恢复抓地的时间。
+    // 只调整反馈时机，不改变实测支撑余量和允许抬脚的条件。
+    const { slipTime, persistentSlip, marginRamp } = row.sole;
+    const sustained = clamp((contact.slipTime - persistentSlip) / slipTime, 0, 1);
+    const trigger = row.captureMargin + sustained * marginRamp;
     const margin = handoff.xcomStanceMargin;
-    const risk = margin !== null && contact.slipTime > row.sole.slipTime
-      ? clamp((row.captureMargin - margin) / row.sole.marginRamp, 0, 1) : 0;
+    const risk = margin !== null && contact.slipTime > slipTime
+      ? clamp((trigger - margin) / marginRamp, 0, 1) : 0;
     const soleScale = 1 + (row.sole.maxGain - 1) * risk;
     contact.stableTime = reasons.length ? 0 : contact.stableTime + frame.duration;
     if (!reasons.length && (time - contact.time < row.minDoubleTime || contact.stableTime < row.handoffTime)) {

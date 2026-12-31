@@ -54,7 +54,9 @@ try {
       travel += (x.x - position.x) * Math.cos(x.yaw) - (x.z - position.z) * Math.sin(x.yaw);
       position = x;
     };
+    const summaryText = () => document.querySelector('#walk-summary').textContent;
     let lastMode, preps = 0, swings = 0, low = 2, t0 = sim.clock;
+    let sawTransfer = false;
     check(initial.continuous && !g.__CHASE_API.state().enabled, '启动模式错误');
     while (state().batch < batches) {
       const x = state(), mode = g.__SQC_FAST_WALK?.mode;
@@ -80,6 +82,10 @@ try {
         const { contacts, cycles } = g.__SQC_TURN_CYCLE;
         check(g.__SQC_WALK_STATE.stepCount === rows.length && cycles === rows.length
           && (contacts === cycles || contacts === cycles + 1), '触地数与闭合数混用');
+        if (contacts > cycles && !sawTransfer) {
+          check(summaryText().includes('已落地') && summaryText().includes(`累计 ${cycles} 步`), '接重期间面板提前记步');
+          sawTransfer = true;
+        }
       }
       await next();
     }
@@ -96,7 +102,25 @@ try {
     click('#pb-pause');
     await next();
     const paused = sim.clock, targetX = g.__SQC_TERRAIN.roamer.x;
-    for (let i = 0; i < 6; i++) await next();
+    const visible = selector => document.querySelector(selector).getBoundingClientRect().height > 0;
+    const summary = summaryText();
+    check(sawTransfer, '未观察到接重阶段');
+    check(visible('#walk-summary') && !visible('#hud-details') && visible('#walk-details')
+      && summary.includes(`第 ${batches + 1} 批`) && summary.includes(`种子 ${initial.seed}`)
+      && summary.includes(`已闭合 0/${state().planSteps} 步`) && summary.includes(`累计 ${count} 步`)
+      && summary.includes('支撑余量'), '随机行走摘要与闭合数不符');
+    click('#walk-details');
+    await next();
+    check(visible('#hud-details') && document.querySelector('#hud-details').textContent.includes('动作: 行走'), '完整行走数据');
+    click('#hud-toggle');
+    await next();
+    check(!visible('#hud') && !visible('#walk-details'), '未隐藏行走面板');
+    click('#hud-toggle');
+    await next();
+    check(visible('#hud-details') && visible('#walk-details'), '未恢复完整数据');
+    click('#walk-details');
+    await next();
+    check(visible('#walk-summary') && !visible('#hud-details'), '未恢复精简数据');
     check(sim.clock === paused && targetX === g.__SQC_TERRAIN.roamer.x && state().totalCompleted === count, '暂停漂移');
     check(!g.__FREE_ARC_API.step(1), '忙碌时抢占');
     click('#pb-norm');
@@ -109,12 +133,17 @@ try {
     check(!state().enabled && !state().active && !state().failure && stopped.totalCompleted === count + 1
       && g.__SQC_TURN_CYCLE.last?.stopped && g.__SQC_WALK_RESULT?.steps === stopped.totalCompleted
       && state().y > .86 && g.__SQC_WALK_RESULT?.status === 'completed', '停步或站立异常');
+    check(!visible('#walk-details') && visible('#hud-details') && !document.body.classList.contains('walk-check'),
+      '停步后未恢复常规面板');
     // 同一个世界中从真实站姿再次起步，检查停步没有留下旧批次、错误步数或无法接重的脚位。
     const delta = -Math.sign(g.__SQC_TURN_CYCLE.last.stepYaw);
     check(g.__FREE_ARC_API.step(delta), '站稳后无法再起步');
     const restart = state();
     check(restart.active && !restart.continuous && restart.id !== initial.id
       && restart.totalCompleted === 0 && restart.planSteps === 4, '新命令沿用了上个周期');
+    await next();
+    check(visible('#walk-summary') && summaryText().includes('手动行走')
+      && summaryText().includes('等待首步闭合'), '手动行走沿用了上条命令的残差');
     await wait(() => !state().busy, 22);
     const resumed = state();
     const resting = sim.clock;

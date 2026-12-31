@@ -575,6 +575,7 @@ export class Viewer {
       if (host) {
         if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
         this.hud = document.createElement('canvas');
+        this.hud.className = 'balance-hud';
         const hs = this.hud.style;
         hs.position = 'absolute'; hs.left = '0'; hs.top = '0'; hs.width = '100%'; hs.height = '100%'; hs.pointerEvents = 'none';
         host.appendChild(this.hud);

@@ -12,7 +12,7 @@ import { mkdirSync, existsSync } from 'node:fs';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 
-export async function buildAndRun(entryTs, argList = []) {
+export async function buildProbe(entryTs) {
   const outDir = join(root, '.tmp');
   mkdirSync(outDir, { recursive: true });
   const outfile = join(outDir, basename(entryTs).replace(/\.ts$/, '.bundle.mjs'));
@@ -53,6 +53,11 @@ export async function buildAndRun(entryTs, argList = []) {
   });
 
   if (!existsSync(outfile)) throw new Error(`[run] 打包产物缺失: ${outfile}`);
+  return outfile;
+}
+
+export async function buildAndRun(entryTs, argList = []) {
+  const outfile = await buildProbe(entryTs);
   globalThis.__PROBE_ARGS = argList;
   await import(pathToFileURL(outfile).href);
 }

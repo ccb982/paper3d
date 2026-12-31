@@ -45,6 +45,7 @@ import { ChaseDirector } from './core/chase/chaseDirector';
 import { HaimaoPilot } from './core/chase/haimaoPilot';
 import { cycleWalk, lookupArcSegment } from './core/walkServo/arcSegmentTable';
 import type { WalkCycleResult } from './core/walkServo/walkCycle';
+import type { WalkState } from './core/walkServo/walkCommand';
 import { randomWalkStream, singleArcCheck, type WalkCheck } from './walkCheck';
 import { seededRandom } from './seededRandom';
 import type { ChaseDecision, ChaseCapabilities } from './core/chase/chaseTypes';
@@ -3005,6 +3006,12 @@ async function boot(): Promise<void> {
     hud.style.display = hide ? 'none' : '';
     if (toggle) toggle.textContent = hide ? '显示HUD' : '隐藏HUD';
   });
+  const walkDetails = pbBtn('walk-details');
+  walkDetails?.addEventListener('click', () => {
+    const expanded = !hud?.classList.toggle('compact');
+    walkDetails.textContent = expanded ? '精简数据' : '完整数据';
+    walkDetails.setAttribute('aria-expanded', String(expanded));
+  });
   pbBtn('hud-copy')?.addEventListener('click', () => {
     const btn = pbBtn('hud-copy');
     const text = `URL: ${location.href}
@@ -3240,6 +3247,50 @@ ${jointDump().join('\n')}`;
   }
 
   const hud = document.getElementById('hud');
+  const hudDetails = document.getElementById('hud-details');
+  const walkSummary = document.getElementById('walk-summary');
+  hud?.classList.add('compact');
+  const phases: Record<string, string> = {
+    prepare: '准备', shift: '移重', lift: '抬脚', single: '单支撑', land: '落脚', settle: '确认承重', hold: '保持', return: '回中',
+  };
+  // 接重阶段只解释本拍的交接结果，页面不按读数另判一次。
+  const loadMessages: Record<string, string> = {
+    contact: '等待接触', 'not-loaded': '等待承重', 'load-share': '等待移重',
+    'lost-support': '等待支撑', 'no-support-polygon': '等待足底接触', 'grip-lost': '等待抓地',
+    'com-outside-azr': '等待重心回稳', 'xcom-outside-azr': '等待重心回稳',
+    'com-outside-next-stance': '等待重心移入', 'xcom-outside-next-stance': '等待重心移入',
+    'com-speed': '等待减速', 'body-tilt': '等待身体回正', 'feet-tilt': '等待脚掌放平', settling: '确认稳定',
+  };
+  function updateWalkSummary(): void {
+    if (!walkSummary || !walkDetails) return;
+    const checking = ownsWalk('free') && !chaseEnabled && !!freePlan;
+    document.body.classList.toggle('walk-check', checking);
+    walkDetails.hidden = !checking || hud?.style.display === 'none';
+    if (!checking || !freePlan) {
+      if (walkSummary.textContent) walkSummary.textContent = '';
+      return;
+    }
+    const { __SQC_WALK_STATE: ws, __SQC_TURN_CYCLE: cycle } = globalThis as {
+      __SQC_WALK_STATE?: WalkState; __SQC_TURN_CYCLE?: { last?: WalkCycleResult; reasons?: string[] };
+    };
+    const total = control.walkStepsDone;
+    const done = total - (freeStream?.start ?? 0);
+    const last = total > 0 ? cycle?.last : null;
+    const stepYaw = freePlan.segmentAt(done)?.stepYaw ?? 0;
+    const direction = stepYaw < 0 ? '左转' : stepYaw > 0 ? '右转' : '直行';
+    const side = ws?.stanceSide === 'l' ? '左脚' : '右脚';
+    const settling = ws?.phase === 'settle' || ws?.phase === 'hold';
+    const phase = settling && (ws.stopping || last?.stopped) ? '停步回中'
+      : ws?.phase === 'settle' ? `${side}已落地 · ${loadMessages[cycle?.reasons?.[0] ?? ''] ?? '确认承重'}`
+      : (ws?.stanceSide ? side + '支撑 · ' : '') + (phases[ws?.phase ?? ''] ?? '准备');
+    const title = freeStream ? `随机行走 · 第 ${freeStream.batch + 1} 批 · 种子 ${checkSeed}` : '手动行走';
+    const detail = last
+      ? `上一步落脚偏差 ${Math.round(last.landingError * 1000)} mm · 朝向误差 ${(last.yawError * 180 / Math.PI).toFixed(1)}°\n`
+        + `支撑余量 ${Math.round(last.xcomMargin * 1000)} mm · 换重 ${last.loadTime.toFixed(2)} s`
+      : '等待首步闭合';
+    walkSummary.textContent = `${title}\n已闭合 ${done}/${freePlan.input.count} 步 · 累计 ${total} 步\n`
+      + `${direction} · ${phase}\n${detail}\n`;
+  }
   let fpsN = 0, fpsShown = 0, fpsT = 0;
   function updateHud(now: number): void {
     fpsN++;
@@ -3247,12 +3298,13 @@ ${jointDump().join('\n')}`;
       fpsShown = Math.round((fpsN * 1000) / (now - fpsT));
       fpsN = 0; fpsT = now;
     }
-    if (!hud) return;
+    if (!hud || !hudDetails) return;
+    updateWalkSummary();
     const t = sim.torso().translation();
     const weight = sim.sk.massTotal * 9.81;
     const fz = (sim.body.footNormalForce('l', DT) + sim.body.footNormalForce('r', DT)) / weight * 100;
     const st = control.actions.status;
-    const actName = st.id ? `${st.id}  t=${st.t.toFixed(1)}s${st.active ? '' : '（完）'}` : baseState() === 'squat' ? '蹲姿（空闲）' : '站定';
+    const actName = control.walkActive ? '行走' : st.id ? `${st.id}  t=${st.t.toFixed(1)}s${st.active ? '' : '（完）'}` : baseState() === 'squat' ? '蹲姿（空闲）' : '站定';
     const prop = control.lastProposal;
     const sup = prop?.support;
     const est = prop?.est;
@@ -3322,7 +3374,7 @@ ${jointDump().join('\n')}`;
       dampOne('hip_r', 0, 'hR0'), dampOne('knee_r', 2, 'kR2'), dampOne('foot_r', 0, 'fR0'),
     ].join(' ');
     const seedLabel = currentSeed === null ? '--' : `${currentSeed}${fixedSeed !== null ? '（URL固定）' : ''}`;
-    hud.textContent =
+    hudDetails.textContent =
       `种子: ${seedLabel}
 ` +
       `FPS ${fpsShown}\n` +
@@ -3344,9 +3396,6 @@ ${jointDump().join('\n')}`;
           };
           return `单腿站立 · ${outcomes[String(sls.result)] ?? '已结束'}\n`;
         }
-        const phases: Record<string, string> = {
-          prepare: '准备', shift: '移重', lift: '抬脚', single: '单支撑', land: '落脚', settle: '确认承重', hold: '保持', return: '回中',
-        };
         const posture = sls.phase === 'single' ? (sls.legal ? ' · 姿态合格' : ' · 姿态越界') : '';
         const recovery = sls.emergencyLand ? ' · 应急落脚' : '';
         const next = sls.pendingSupport ?? sls.frontFootSide;
@@ -3379,13 +3428,7 @@ ${jointDump().join('\n')}`;
       })() +
       (() => {
         if (!control.walkActive) return '';
-        if (ownsWalk('free') && freePlan) {
-          const last = (globalThis as { __SQC_TURN_CYCLE?: { last?: WalkCycleResult } }).__SQC_TURN_CYCLE?.last;
-          const done = control.walkStepsDone - (freeStream?.start ?? 0);
-          const mode = freeStream ? `随机行走 · 种子 ${checkSeed} · 第 ${freeStream.batch + 1} 批` : '手动行走';
-          const residual = last ? ` · 上一步落脚偏差 ${Math.round(last.landingError * 1000)} mm · 朝向误差 ${(last.yawError * 180 / Math.PI).toFixed(1)}° · 支撑余量 ${Math.round(last.xcomMargin * 1000)} mm` : '';
-          return `${mode} · 已闭合 ${done}/${freePlan.input.count} 步${residual}\n`;
-        }
+        if (ownsWalk('free')) return '';
         const tr = (globalThis as unknown as { __SQC_FAST_TURN?: { mode?: string; phase?: string; completed?: number; psi?: number; targetYaw?: number; feetTarget?: { x: number; z: number } | null } }).__SQC_FAST_TURN;
         if (!tr || tr.psi === undefined) return '';
         const torsoYaw = worldAngles(sim.torso().rotation())[1] * 180 / Math.PI;
@@ -3394,7 +3437,7 @@ ${jointDump().join('\n')}`;
         return `转向 · 已完成 ${control.walkStepsDone} 步 · ${String(tr.mode)}/${String(tr.phase)} · 计划 ${psi.toFixed(1)}° / 躯干 ${torsoYaw.toFixed(1)}°${tgt}
 `;
       })() +
-      `动作: ${actName}   伺服: ${baseState()}${court ? ' · 法庭' : ''}   起立路径: ${
+      `动作: ${actName}   伺服: ${control.walkActive ? 'walk' : baseState()}${court ? ' · 法庭' : ''}   起立路径: ${
         (globalThis as { __SQC_USE_STAGE1?: { use?: number } }).__SQC_USE_STAGE1?.use === 1
           ? 'RiseCommand/Stage1B'
           : (globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD ? 'RiseCommand' : 'SquatRuntime/servo'
