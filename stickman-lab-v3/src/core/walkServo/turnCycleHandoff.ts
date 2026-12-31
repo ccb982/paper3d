@@ -2,7 +2,7 @@
  * 行走命令层 · 转向周期交接（Cycle Handoff）
  *
  * 周期边界不是“yaw/位置容差过了就算”，而是 Stage0 公共支撑事实：
- *   - 双脚真实接触且 Stage0 判 loaded/非 lost；
+ *   - 新支撑脚真实接触、已承重且未打滑，旧脚允许卸载；
  *   - COM 与 XCoM 都落在双脚公共 AZR 内（可支撑、可捕获）；
  *   - 交接后下一周期全部从实测双脚重新初始化（中点/宽度/角色互换），
  *     不再沿用初始 center0、累计槽位或落地锚点；左右转仅 direction 符号不同。
@@ -19,7 +19,7 @@ export interface TurnCycleHandoffInput {
   /** 当前支撑脚/摆动脚（周期结束前角色）。 */
   stance: SingleLegSide;
   swing: SingleLegSide;
-  /** 下一周期转向方向与目标 yaw 增量（仅作诊断/交接确认）。 */
+  /** 兼容原地转向调用。交接仅消费本拍支撑事实，不读取后续步。 */
   direction: 1 | -1;
   nextStepYaw: number;
   /** 新支撑脚 CWC/支撑范围内的安全内缩（m，缺省 0）。 */
@@ -41,8 +41,6 @@ export interface TurnCycleHandoffResult {
   xcomAzrMargin: number;
   xcom: { x: number; z: number };
 }
-
-const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
 export function evaluateTurnCycleHandoff(inp: TurnCycleHandoffInput): TurnCycleHandoffResult {
   const [fl, fr] = inp.feet;
@@ -90,7 +88,6 @@ export function evaluateTurnCycleHandoff(inp: TurnCycleHandoffInput): TurnCycleH
     if (!inNew({ x: inp.com.x, z: inp.com.z })) reasons.push('com-outside-next-stance');
     if (!inNew(xcom)) reasons.push('xcom-outside-next-stance');
   }
-  void oldFoot;
   const center = { x: 0.5 * (fl.footX + fr.footX), z: 0.5 * (fl.footZ + fr.footZ) };
   const width = Math.hypot(fl.footX - fr.footX, fl.footZ - fr.footZ);
   // 下一周期角色互换：当前摆动脚落地成为新支撑脚

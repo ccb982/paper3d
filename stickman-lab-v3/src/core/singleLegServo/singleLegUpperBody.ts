@@ -69,17 +69,6 @@ export class SingleLegUpperBody {
 
   balance(w: World, forward: number, blend: number, headingYaw = 0, headingLocal = false): UpperBodyBalance {
     const ck = carryKinematics(w);
-    if (!ck) {
-      const sample = this.sample(w);
-      const target = { x: this.neutral[0] + this.neutral[1] * Math.tan(6 * DEG) * forward, z: 0 };
-      const [x, , z] = sample.relative, [vx, , vz] = sample.relativeVelocity;
-      // 前倾绕世界 Z 轴为负，向左移重绕世界 X 轴为正。
-      return {
-        ...sample, target,
-        rollMoment: blend * clamp(520 * (target.z - z) - 62 * vz, -24, 24),
-        pitchMoment: blend * clamp(-520 * (target.x - x) + 62 * vx, -24, 24),
-      };
-    }
     const sample = this.sample(w);
     const c = Math.cos(headingYaw), sn = Math.sin(headingYaw);
     const relX = headingLocal ? c * sample.relative[0] - sn * sample.relative[2] : sample.relative[0];
@@ -95,6 +84,7 @@ export class SingleLegUpperBody {
       worldRoll = c * rollLocal + sn * pitchLocal;
       worldPitch = -sn * rollLocal + c * pitchLocal;
     }
+    if (!ck) return { ...sample, target, rollMoment: worldRoll, pitchMoment: worldPitch };
     const pelvis = w.body.bodies[this.pelvisIndex]!.translation();
     const rx = ck.position.x - pelvis.x, rz = ck.position.z - pelvis.z;
     const fy = -ck.mass * 9.81;

@@ -48,6 +48,7 @@ export class StandServoCommand implements LowerBodyCommand {
   private handoffSettledT = 0;
   /** walk→stand 交接用完整 DCM 阻尼目标；其他交接保持旧增益。 */
   private handoffFromWalk = false;
+  private cycleStance = false;
   // 站立平衡下的髋/踝转向基元（固定双脚，命令层只写 qRef/kp/kd，PD 出力）
   private turnActive = false;
   private turnT = 0;
@@ -77,10 +78,11 @@ export class StandServoCommand implements LowerBodyCommand {
   }
 
   /** Walk→stand handoff: capture last hold pose and feasible CoP/load share. */
-  beginHandoff(cop?: { copX: number; copZ: number; shareL?: number; shareR?: number } | null, fromWalk = false): void {
+  beginHandoff(cop?: { copX: number; copZ: number; shareL?: number; shareR?: number } | null, source: 'step' | 'walk' | 'cycle' = 'step'): void {
     this.holdEntryPose = true;
     this.handoffBalance = true;
-    this.handoffFromWalk = fromWalk;
+    this.handoffFromWalk = source !== 'step';
+    this.cycleStance = source === 'cycle';
     this.handoffSettledT = 0;
     (globalThis as { __SQC_STAND_HANDOFF_MODE?: unknown }).__SQC_STAND_HANDOFF_MODE = 1;
     this.handoffSupport = cop && Number.isFinite(cop.copX + cop.copZ) ? { ...cop } : null;
@@ -120,6 +122,7 @@ export class StandServoCommand implements LowerBodyCommand {
     this.stanceCenterZ = 0;
     this.handoffBalance = false;
     this.handoffFromWalk = false;
+    this.cycleStance = false;
     this.handoffSettledT = 0;
     this.handoffSupport = null;
     (globalThis as { __SQC_STAND_HANDOFF_MODE?: unknown }).__SQC_STAND_HANDOFF_MODE = 0;
@@ -221,7 +224,7 @@ export class StandServoCommand implements LowerBodyCommand {
         target = { copX: q.x, copZ: q.z };
       }
       if (standGeo) publishStandMargins(ctx.world, st0, standGeo, target ? { x: target.copX, z: target.copZ } : null);
-      const s1 = solveStandStage1(ctx.world, st0, dt, target ? { copX: target.copX, copZ: target.copZ } : undefined);
+      const s1 = solveStandStage1(ctx.world, st0, dt, { ...target, cycleStance: this.cycleStance });
       this.ff.set(s1.tau);
       support = s1.support;
       if (ctx.upperOnly) {

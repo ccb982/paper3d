@@ -37,6 +37,9 @@ export class WalkServoCommand implements LowerBodyCommand {
   private cycle = false;
   private stopping = false;
   private initialCount = 0;
+  private confirmedCount = 0;
+  private observedPhase: SingleLegState['phase'] | null = null;
+  private outcome: Readonly<WalkResult> | null = null;
   private finished = false;
   private targetSpeed = 0;
   private stage2 = false;
@@ -50,8 +53,11 @@ export class WalkServoCommand implements LowerBodyCommand {
   constructor(private readonly steps: StepEngine) {}
 
   get complete(): boolean { return this.finished; }
+  get usesCycleTable(): boolean { return !!this.turn?.cycles; }
   /** 本轮已完成的步数（相对 start 时）。 */
-  get stepsDone(): number { return Math.max(0, (this.steps.state()?.completedSteps ?? 0) - this.initialCount); }
+  get stepsDone(): number { return this.confirmedCount; }
+  get phase(): SingleLegState['phase'] | null { return this.observedPhase; }
+  get result() { return this.outcome; }
 
   reset(): void {
     this.cycle = this.stopping = this.finished = false;
@@ -61,6 +67,9 @@ export class WalkServoCommand implements LowerBodyCommand {
     this.pendingStop = null;
     this.handoff.reset();
     this.initialCount = 0;
+    this.confirmedCount = 0;
+    this.observedPhase = null;
+    this.outcome = null;
     delete debug.__SQC_WALK_STATE;
     delete debug.__SQC_WALK_RESULT;
     delete debug.__SQC_WALK_FEET;
@@ -142,6 +151,8 @@ export class WalkServoCommand implements LowerBodyCommand {
     const s = this.steps.state();
     if (!s) return out;
     const count = (s.completedSteps ?? 0) - this.initialCount;
+    this.confirmedCount = s.closedCycles ?? Math.max(0, count);
+    this.observedPhase = s.phase;
     const held = s.phase === 'hold';
     if (s.slipStop && !this.stopping) {
       // 有效脚滑：立即停止行走，取消未执行步，当前摆动脚安全落地后进入双支撑/站立交接。
@@ -152,10 +163,11 @@ export class WalkServoCommand implements LowerBodyCommand {
         t: +(ctx.world.clock).toFixed(3), reason: s.slipStopReason ?? 'slip', completed: count,
       };
     }
-    const finalDelegate = out.delegate
+    const finalDelegate = !!out.delegate
       && out.kp !== undefined && out.kd !== undefined
-      && (this.handoff.state.maxSteps > 0 || !!s.slipStop);
-    const failed = (out.delegate && !finalDelegate) || (held && s.result !== 'held-step');
+      && (this.usesCycleTable || this.handoff.state.maxSteps > 0 || !!s.slipStop);
+    const failed = (out.delegate && !finalDelegate) || (held && s.result !== 'held-step')
+      || (finalDelegate && (s.result === 'no-weight-transfer' || s.result === 'unavailable-gait'));
     const handoff = this.handoff.observe(count, s.phase ?? '', failed);
     if (handoff.stopWalk && !this.stopping) {
       this.stopping = true;
@@ -172,10 +184,11 @@ export class WalkServoCommand implements LowerBodyCommand {
     if (finalDelegate || failed || earlyHoldFinish) {
       this.finished = true;
       this.steps.cancelPending();
-      decision = s.slipStop ? 'slip-stop' : finalDelegate ? 'standing' : failed ? s.result ?? 'lost-support' : 'double-support';
+      decision = s.slipStop ? 'slip-stop' : failed ? s.result ?? 'lost-support' : finalDelegate ? 'standing' : 'double-support';
       if (failed) this.handoff.fail(); else this.handoff.finishHold();
       (globalThis as { __SQC_WALK_HANDOFF?: unknown }).__SQC_WALK_HANDOFF = this.handoff.state;
-      debug.__SQC_WALK_RESULT = { status: failed ? 'failed' : 'completed', reason: decision, steps: count };
+      this.outcome = Object.freeze({ status: failed ? 'failed' : 'completed', reason: decision, steps: this.confirmedCount });
+      debug.__SQC_WALK_RESULT = this.outcome;
     } else if (held && this.cycle && !turnMode && !(carry && this.stopping) && s.frontFootSide && !this.steps.pendingSide) {
       this.steps.requestStep(s.frontFootSide);
       decision = 'next-' + s.frontFootSide;

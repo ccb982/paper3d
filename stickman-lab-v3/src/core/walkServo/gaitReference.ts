@@ -134,6 +134,12 @@ export function resolveTurnGaitReference(inp: TurnGaitReferenceInput): TurnGaitR
   const { psi, psiD, psiDD } = yaw;
   let comI = inp.comI;
 
+  if (geom.cycle && inp.com) {
+    // 查表只锁定本周期航向。平移由实际支撑脚上的 XCoM 参考提供，不能套用整段圆心。
+    return { ref: { psi, psiD, psiDD, qYaw: geom.pelvisYaw0 + psi,
+      pos: P2(inp.com), vel: { x: 0, z: 0 }, acc: { x: 0, z: 0 } }, comI };
+  }
+
   if (opt.mode === 'in-place') {
     const innerMargin = Math.max(0.005, envNum('SQC_FAST_TURN_INNER_MARGIN', 0.02));
     let P: GaitReference2D = P2(geom.center0);
@@ -236,7 +242,7 @@ export function resolveTurnGaitReference(inp: TurnGaitReferenceInput): TurnGaitR
   const P: GaitReference2D = { x: geom.circle.x + rrel.x, z: geom.circle.z + rrel.z };
   const Ppath: GaitReference2D = Rp(psi, rel);
   const PpathDD: GaitReference2D = { x: -rrel.x, z: -rrel.z };
-  const l0: GaitReference2D = { x: 0, z: 1 };
+  const l0: GaitReference2D = { x: Math.sin(geom.pelvisYaw0), z: Math.cos(geom.pelvisYaw0) };
   const l = R(psi, l0);
   const lp = Rp(psi, l0);
   const lpp = { x: -l.x, z: -l.z };

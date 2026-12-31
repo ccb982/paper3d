@@ -43,7 +43,9 @@ import { RoamingPlayer } from './core/movement/roamingPlayer';
 import { RoamingPlayerView } from './render/roamingPlayerView';
 import { ChaseDirector } from './core/chase/chaseDirector';
 import { HaimaoPilot } from './core/chase/haimaoPilot';
-import { lookupArcSegment } from './core/walkServo/arcSegmentTable';
+import { cycleWalk, lookupArcSegment } from './core/walkServo/arcSegmentTable';
+import { randomWalkStream, singleArcCheck, type WalkCheck } from './walkCheck';
+import { seededRandom } from './seededRandom';
 import type { ChaseDecision, ChaseCapabilities } from './core/chase/chaseTypes';
 import type { TargetSnapshot } from './core/chase/chaseTypes';
 
@@ -86,13 +88,7 @@ async function boot(): Promise<void> {
   const fixedSeed = seedQ !== null && Number.isFinite(Number(seedQ)) ? Math.trunc(Number(seedQ)) : null;
   let currentSeed: number | null = fixedSeed;
   const setSeededRandom = (seed: number): void => {
-    let sa = (seed * 100 + 1) >>> 0;
-    Math.random = () => {
-      sa = (sa + 0x6d2b79f5) >>> 0;
-      let t = Math.imul(sa ^ (sa >>> 15), 1 | sa);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
+    Math.random = seededRandom(seed);
     currentSeed = seed;
     (globalThis as { __SQC_WEB_SEED?: number }).__SQC_WEB_SEED = seed;
   };
@@ -166,7 +162,7 @@ async function boot(): Promise<void> {
     control.actions.idleEnabled = false;
     return control.startWalk(side === 'l' ? 'l' : 'r');
   };
-  (globalThis as { __SQC_STOP_WALK?: unknown }).__SQC_STOP_WALK = (): void => control.stopWalk();
+  (globalThis as { __SQC_STOP_WALK?: unknown }).__SQC_STOP_WALK = stopWalking;
   (globalThis as { __SQC_STAND_TURN?: unknown }).__SQC_STAND_TURN = (
     hipYawDeg = 40, duration = 2.0, ankleYawShare = 0.15, ankleRollComp = 0.5,
   ): boolean => {
@@ -1311,7 +1307,7 @@ async function boot(): Promise<void> {
       }
       case 'walkstop': {
         appDisturbance.stop();
-        control.stopWalk();
+        stopWalking();
         setActive(null);
         break;
       }
@@ -1525,6 +1521,15 @@ async function boot(): Promise<void> {
         sim.controller = control;
         sim.driveEnabled = true;
         sim.reset();
+        walking = freePlan = freeStream = null;
+        freeCompleted = freeArcNextAt = terrainClock = 0;
+        freeFailure = null;
+        checkRandom = seededRandom(checkSeed);
+        clearFreeArcVisual();
+        haimaoPilot.forceIdle();
+        pilotState = haimaoPilot.getState();
+        chaseDirector.reset();
+        chaseAwaitStand = chaseEnabled;
         setUpperGravityZero(false);
         control.warner.setComTarget(0, 0);
         setActive(btn);
@@ -1825,17 +1830,73 @@ async function boot(): Promise<void> {
   viewer.scene.add(roamView.group);
   let roamEnabled = true;
   let chaseEnabled = false;
-  let freeArcSteps = 0;
-  let freeArcSign = 1;
-  let freeArcDelta = 0;
-  let freeArcPlanSteps = 0;
-  let freeArcInFlight = false;
-  let freeArcRemain = 0;
-  let freeArcPlan: Array<{ dir: 1 | -1; steps: number }> = [];
-  let freeArcPlanIndex = 0;
-  let freeArcNextAt = 0;
+  // 路线只是测试输入。单独的随机序列使渲染、战斗和角色随机数消耗不影响复现。
+  const checkSeed = fixedSeed ?? nextRandomSeed();
+  let checkRandom = seededRandom(checkSeed);
   let freeArcEnabled = true;
-  let lastWalkStance: 'l' | 'r' | null = null;
+  let freeArcNextAt = 0;
+  let terrainClock = sim.clock;
+  let chaseAwaitStand = false;
+  const walkRow = lookupArcSegment(0.25);
+  let walking: { id: number; owner: 'free' | 'chase' } | null = null;
+  let freePlan: WalkCheck | null = null;
+  let freeStream: ReturnType<typeof randomWalkStream> | null = null;
+  let freeCompleted = 0;
+  let freeFailure: string | null = null;
+
+  function ownsWalk(owner: 'free' | 'chase'): boolean {
+    return walking?.owner === owner && walking.id === control.walkId && control.walkActive;
+  }
+  function startWalkCheck(source: WalkCheck | ReturnType<typeof randomWalkStream>): boolean {
+    if (!walkRow || chaseEnabled || robotMoveReadyReason()) return false;
+    const check = 'current' in source ? source.current : source;
+    const initialSide = check.segments[0]!.stepYaw < 0 ? 'l' : 'r';
+    if (!control.startWalk(initialSide, true, {
+      targetSpeed: walkRow.targetSpeed, stage2: true, app: true, turn: cycleWalk(source.input, walkRow),
+    })) return false;
+    walking = { id: control.walkId, owner: 'free' };
+    freeStream = 'current' in source ? source : null;
+    freePlan = check;
+    freeCompleted = 0;
+    freeFailure = null;
+    drawFreeArcPath(check, walkRow.stepLength);
+    return true;
+  }
+  // 物理步结束时处理交接。暂停没有物理步，快进和单帧运行也不会跳过交接。
+  function tickWalkCheck(): void {
+    if (walking?.owner === 'free' && walking.id === control.walkId) {
+      freeCompleted = control.walkStepsDone;
+      if (walkRow && freeStream && freePlan !== freeStream.current) {
+        freePlan = freeStream.current;
+        if (!chaseEnabled) drawFreeArcPath(freePlan, walkRow.stepLength);
+      }
+      if (control.walkActive) return;
+      const result = control.walkResult;
+      if (result?.status === 'failed' || result?.reason === 'slip-stop') {
+        freeFailure = result.reason;
+        setFreeArcEnabled(false);
+      }
+      const gap = Number(__ENV.SQC_FREE_ARC_GAP ?? 0.02);
+      freeArcNextAt = sim.clock + (Number.isFinite(gap) ? Math.max(0, gap) : 0.02);
+    }
+    if (walking && !ownsWalk(walking.owner)) walking = null;
+    if (chaseEnabled || !freeArcEnabled || !walkRow || sim.clock < freeArcNextAt || robotMoveReadyReason()) return;
+    if (!startWalkCheck(randomWalkStream(walkRow, checkRandom))) freeArcNextAt = sim.clock + 0.2;
+  }
+  function setFreeArcEnabled(on: boolean): boolean {
+    freeArcEnabled = on;
+    if (!on && ownsWalk('free')) control.stopWalk();
+    freeArcNextAt = 0;
+    const button = buttons.find(b => b.dataset.act === 'freeArcToggle');
+    if (button) button.textContent = '随机行走：' + (on ? '开' : '关');
+    return freeArcEnabled;
+  }
+  function stopWalking(): void {
+    const manual = control.walkActive && !ownsWalk('free') && !ownsWalk('chase');
+    setFreeArcEnabled(false);
+    if (chaseEnabled) setChaseEnabled(false);
+    if (manual) control.stopWalk();
+  }
   const chaseDirector = new ChaseDirector(terrainMap, {
     worldScale: terrainMap.worldScale, stepHeight: terrainMap.stepHeight,
   });
@@ -1854,35 +1915,16 @@ async function boot(): Promise<void> {
       const hipYaw = Math.max(-0.45, Math.min(0.45, -deltaYaw));
       return control.startStandTurn({ hipYaw, duration: 0.45, ankleYawShare: 0.15, ankleRollComp: 0.5 });
     },
-    // 唯一行走入口：所有行走都走同一原语，带 headingDelta（0=直行，非0=弧线）；不再分直走/弧线两套命令。
     startWalk: (deltaYaw: number): boolean => {
-      control.actions.abort(); control.actions.idleEnabled = false;
-      // 只允许步态表里验收通过的弧段；所有需求先按最大弧段量化，再查表取该弧段的标定参数。
-      const ARC_SEG = 0.25;
-      const row = lookupArcSegment(ARC_SEG);
-      if (!row) return false;
-      const rawSegs = Math.abs(deltaYaw) / row.absDelta;
-      let segs = Math.round(rawSegs);
-      if (segs === 0 && Math.abs(deltaYaw) > row.absDelta * 0.5) segs = 1;
-      segs = Math.max(-row.maxSegments, Math.min(row.maxSegments, Math.sign(deltaYaw) * segs));
-      const delta = segs * row.absDelta;
-      const initStance: 'l' | 'r' = delta < 0 ? 'l' : 'r';
-      if (delta !== 0) {
-        __ENV.SQC_FAST_PREP_TIME = String(row.prepTime);
-        __ENV.SQC_FAST_PREP_MIN = String(row.prepMin);
-        __ENV.SQC_FAST_TURN_ARC_SWING_T = String(row.swingTime);
-        __ENV.SQC_FAST_DS = String(row.ds);
-        __ENV.SQC_FAST_TURN_LOAD_T = String(row.loadTime);
-        __ENV.SQC_FAST_TURN_ARC_HANDOFF_SPEED = String(row.handoffSpeed);
-      }
-      return control.startWalk(initStance, true, {
-        targetSpeed: row.targetSpeed, stage2: true, app: true,
-        maxSteps: delta === 0 ? 60 : undefined,
-        turn: delta === 0 ? null : {
-          mode: 'arc', headingDelta: delta, radius: row.radius,
-          forwardSpeed: row.forwardSpeed, maxStepYaw: row.absDelta,
-        },
+      if (!walkRow || !Number.isFinite(deltaYaw)) return false;
+      // 保留追击宿主原有的弧度量化与直行上限，不在行走层推算后续步。
+      const n = Math.min(walkRow.maxSegments, Math.round(Math.abs(deltaYaw) / walkRow.absDelta));
+      const turn = n ? cycleWalk({ count: n, readYaw: () => Math.sign(deltaYaw) * walkRow.absDelta }, walkRow) : null;
+      const ok = control.startWalk(turn && deltaYaw < 0 ? 'l' : 'r', true, {
+        app: true, stage2: true, targetSpeed: walkRow.targetSpeed, turn, maxSteps: n || 60,
       });
+      if (ok) walking = { id: control.walkId, owner: 'chase' };
+      return ok;
     },
     startJumpAction: (to: { x: number; z: number }, arcHeight: number): boolean => {
       if (squatRt || jumpFlight) return false;
@@ -1986,110 +2028,87 @@ async function boot(): Promise<void> {
       return true;
     },
     stepsDone: (): number => control.walkStepsDone,
-    stopWalk: (): void => { control.stopWalk(); },
-    cancelWalk: (): void => { if (control.walkActive) control.cancelWalk(); if (control.singleLegActive) control.cancelSingleLeg(); },
+    stopWalk: (): void => { if (ownsWalk('chase')) control.stopWalk(); },
+    cancelWalk: (): void => { if (ownsWalk('chase')) control.stopWalk(); },
   };
   const chaseOverlay = new THREE.Group();
   chaseOverlay.name = 'chase-algorithm-overlay';
   viewer.scene.add(chaseOverlay);
 
-  // 随机弧度行走可视化：紫色=本步规划弧线，青色=实际走过的轨迹采样。
+  // 紫色为按净步距估计的路线中心，青色为实测重心轨迹。两条线复用缓冲区。
   const freeArcOverlay = new THREE.Group();
   freeArcOverlay.name = 'free-arc-overlay';
   viewer.scene.add(freeArcOverlay);
-  let freeArcPreviewLine: THREE.Line | null = null;
-  let freeArcTrailLine: THREE.Line | null = null;
+  const trailCapacity = 600;
   const freeArcTrailPts: THREE.Vector3[] = [];
-  let freeArcLastSampleX = NaN, freeArcLastSampleZ = NaN;
-  const freeArcInfo = { delta: 0, stepDelta: 0, remainSteps: 0, planSteps: 0, planPoints: 0, trailCount: 0, active: false };
+  function arcLine(color: number, order: number) {
+    const line = new THREE.Line(new THREE.BufferGeometry(),
+      new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95, depthTest: false }));
+    line.renderOrder = order;
+    line.frustumCulled = false;
+    line.visible = false;
+    freeArcOverlay.add(line);
+    return line;
+  }
+  const preview = arcLine(0xd946ff, 29);
+  const trail = arcLine(0x2ee6ff, 28);
+  const trailPosition = new THREE.BufferAttribute(new Float32Array(trailCapacity * 3), 3);
+  trail.geometry.setAttribute('position', trailPosition);
   function clearFreeArcVisual(): void {
-    if (freeArcPreviewLine) { freeArcOverlay.remove(freeArcPreviewLine); freeArcPreviewLine.geometry.dispose(); freeArcPreviewLine = null; }
-    if (freeArcTrailLine) { freeArcOverlay.remove(freeArcTrailLine); freeArcTrailLine.geometry.dispose(); freeArcTrailLine = null; }
-    freeArcTrailPts.length = 0; freeArcLastSampleX = NaN; freeArcLastSampleZ = NaN; freeArcInfo.planPoints = 0; freeArcInfo.trailCount = 0;
+    preview.visible = trail.visible = false;
+    freeArcTrailPts.length = 0;
+    trail.geometry.setDrawRange(0, 0);
   }
-  function drawFreeArcPreview(p: { x: number; z: number }, startYaw: number, delta: number): void {
-    if (freeArcPreviewLine) { freeArcOverlay.remove(freeArcPreviewLine); freeArcPreviewLine.geometry.dispose(); freeArcPreviewLine = null; }
-    freeArcInfo.delta = delta;
-    const radius = 0.85, n = Math.max(24, Math.ceil(Math.abs(delta) * 36)), len = Math.abs(delta) * radius, ds = len / n;
-    let x = p.x, z = p.z, yaw = startYaw;
-    const pts: THREE.Vector3[] = [];
-    const y0 = terrainMap.heightAt(x, z) + 0.08;
-    pts.push(new THREE.Vector3(x, y0, z));
-    for (let i = 0; i < n; i++) {
-      yaw += delta / n;
-      x += Math.cos(yaw) * ds; z -= Math.sin(yaw) * ds;
-      pts.push(new THREE.Vector3(x, terrainMap.heightAt(x, z) + 0.08, z));
-    }
-    const geo = new THREE.BufferGeometry().setFromPoints(pts);
-    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xd946ff, transparent: true, opacity: 0.95, depthTest: false }));
-    line.renderOrder = 29; freeArcOverlay.add(line); freeArcPreviewLine = line; freeArcInfo.planPoints = pts.length;
-  }
-  function drawFreeArcPath(ptsIn: Array<{ x: number; z: number }>): void {
-    if (freeArcPreviewLine) { freeArcOverlay.remove(freeArcPreviewLine); freeArcPreviewLine.geometry.dispose(); freeArcPreviewLine = null; }
-    const pts = ptsIn.map(p => new THREE.Vector3(p.x, terrainMap.heightAt(p.x, p.z) + 0.08, p.z));
-    The: {
-      if (pts.length < 2) break The;
-      const geo = new THREE.BufferGeometry().setFromPoints(pts);
-      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xd946ff, transparent: true, opacity: 0.95, depthTest: false }));
-      line.renderOrder = 29; freeArcOverlay.add(line); freeArcPreviewLine = line; freeArcInfo.planPoints = pts.length;
-    }
-  }
-  function buildRandomArcRoute(startX: number, startZ: number, yaw0: number): Array<{ x: number; z: number }> {
-    const chunks: Array<{ dir: 1 | -1; steps: number }> = [];
-    const nChunks = 7 + Math.floor(Math.random() * 3);
-    for (let i = 0; i < nChunks; i++) {
-      const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
-      const steps = 3 + Math.floor(Math.random() * 3);
-      chunks.push({ dir, steps });
-    }
-    freeArcPlan = chunks; freeArcPlanIndex = 0;
-    const pts: Array<{ x: number; z: number }> = [{ x: startX, z: startZ }];
-    let x = startX, z = startZ, yaw = yaw0;
-    const r = 0.85, d = 0.25;
-    for (const ch of chunks) {
-      for (let s = 0; s < ch.steps; s++) {
-        const dd = ch.dir * d;
-        const sub = 4, ds = Math.abs(dd) * r / sub;
-        for (let k = 0; k < sub; k++) {
-          const h = yaw + dd * ((k + 0.5) / sub);
-          x += Math.cos(h) * ds; z -= Math.sin(h) * ds;
-          pts.push({ x, z });
-        }
-        yaw += dd;
-      }
-    }
-    return pts;
+  function drawFreeArcPath(plan: WalkCheck, length: number): void {
+    clearFreeArcVisual();
+    const points = plan.preview(combatRobotPos(), combatYaw(), length)
+      .map(p => new THREE.Vector3(p.x, terrainMap.heightAt(p.x, p.z) + 0.08, p.z));
+    preview.geometry.dispose();
+    preview.geometry = new THREE.BufferGeometry().setFromPoints(points);
+    preview.visible = true;
+    updateFreeArcTrail();
   }
   function updateFreeArcTrail(): void {
     const p = combatRobotPos();
-    if (!Number.isNaN(freeArcLastSampleX) && Math.hypot(p.x - freeArcLastSampleX, p.z - freeArcLastSampleZ) < 0.035) return;
-    freeArcLastSampleX = p.x; freeArcLastSampleZ = p.z;
-    freeArcTrailPts.push(new THREE.Vector3(p.x, terrainMap.heightAt(p.x, p.z) + 0.06, p.z));
-    if (freeArcTrailPts.length > 600) freeArcTrailPts.shift();
-    if (freeArcTrailLine) { freeArcOverlay.remove(freeArcTrailLine); freeArcTrailLine.geometry.dispose(); }
-    const geo = new THREE.BufferGeometry().setFromPoints(freeArcTrailPts);
-    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0x2ee6ff, transparent: true, opacity: 0.95, depthTest: false }));
-    line.renderOrder = 28; freeArcOverlay.add(line); freeArcTrailLine = line; freeArcInfo.trailCount = freeArcTrailPts.length;
+    const last = freeArcTrailPts[freeArcTrailPts.length - 1];
+    if (last && Math.hypot(p.x - last.x, p.z - last.z) < 0.035) return;
+    if (freeArcTrailPts.length === trailCapacity) {
+      freeArcTrailPts.shift();
+      trailPosition.array.copyWithin(0, 3);
+    }
+    const y = terrainMap.heightAt(p.x, p.z) + 0.06;
+    trailPosition.setXYZ(freeArcTrailPts.length, p.x, y, p.z);
+    trailPosition.needsUpdate = true;
+    freeArcTrailPts.push(new THREE.Vector3(p.x, y, p.z));
+    trail.geometry.setDrawRange(0, freeArcTrailPts.length);
+    trail.visible = true;
   }
   (globalThis as { __FREE_ARC_API?: unknown }).__FREE_ARC_API = {
-    enable: (on: boolean): boolean => {
-      freeArcEnabled = !!on;
-      if (!on) { if (control.walkActive) control.cancelWalk(); if (control.singleLegActive) control.cancelSingleLeg(); freeArcNextAt = 0; }
-      return freeArcEnabled;
-    },
-    step: (delta: number): boolean => {
-      const ok = pilotHost.startWalk(delta);
-      if (ok) drawFreeArcPreview(combatRobotPos(), combatYaw(), delta);
-      return ok;
-    },
+    enable: (on: boolean) => setFreeArcEnabled(!!on),
+    step: (delta: number): boolean => !!walkRow && Number.isFinite(delta)
+      && startWalkCheck(singleArcCheck(delta, walkRow)),
   };
-  (globalThis as { __FREE_ARC_STATE?: unknown }).__FREE_ARC_STATE = () => ({
-    delta: +freeArcInfo.delta.toFixed(3), stepDelta: +freeArcInfo.stepDelta.toFixed(3), remainSteps: freeArcSteps, planSteps: freeArcInfo.planSteps, planPoints: freeArcInfo.planPoints,
-    trailCount: freeArcTrailPts.length, active: control.walkActive || control.singleLegActive || control.standTurnBusy,
-    x: +combatRobotPos().x.toFixed(3), y: +combatRobotPos().y.toFixed(3), z: +combatRobotPos().z.toFixed(3),
-    yaw: +combatYaw().toFixed(3), cmd: (globalThis as { __SQC_CMD_PD?: { cmd?: string } }).__SQC_CMD_PD?.cmd ?? null,
-    trail: freeArcTrailPts.slice(-30).map(v => [+v.x.toFixed(2), +v.z.toFixed(2)]),
-  });
+  (globalThis as { __FREE_ARC_STATE?: unknown }).__FREE_ARC_STATE = () => {
+    const p = combatRobotPos();
+    const active = ownsWalk('free');
+    const totalCompleted = active ? control.walkStepsDone : freeCompleted;
+    const completed = totalCompleted - (freeStream?.start ?? 0);
+    const seg = freePlan?.segmentAt(completed);
+    const planSteps = freePlan?.input.count ?? 0;
+    return {
+      seed: checkSeed, enabled: freeArcEnabled, active, busy: control.walkActive || control.singleLegActive || control.standTurnBusy,
+      id: active ? control.walkId : null, phase: active ? control.walkPhase : null,
+      batch: freeStream?.batch ?? 0, totalCompleted, continuous: !!freeStream, failure: freeFailure,
+      delta: freePlan?.headingDelta ?? 0, stepDelta: seg?.stepYaw ?? 0,
+      completed, planSteps, remainSteps: active ? Math.max(0, planSteps - completed) : 0,
+      segment: seg?.index ?? 0, segments: freePlan?.segments.length ?? 0, segmentSteps: seg?.steps ?? 0,
+      segmentRemaining: active && seg ? Math.max(0, seg.start + seg.steps - completed) : 0,
+      planPoints: preview.visible ? preview.geometry.getAttribute('position').count : 0,
+      x: +p.x.toFixed(3), y: +p.y.toFixed(3), z: +p.z.toFixed(3), yaw: +combatYaw().toFixed(3),
+      cmd: (globalThis as { __SQC_CMD_PD?: { cmd?: string } }).__SQC_CMD_PD?.cmd ?? null,
+      trailCount: freeArcTrailPts.length, trail: freeArcTrailPts.slice(-30).map(v => [+v.x.toFixed(2), +v.z.toFixed(2)]),
+    };
+  };
   const chaseLockRing = new THREE.Mesh(
     new THREE.RingGeometry(0.42, 0.52, 36),
     new THREE.MeshBasicMaterial({ color: 0xff7a1a, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthTest: false }),
@@ -2252,7 +2271,7 @@ async function boot(): Promise<void> {
     state: () => ({ enabled: chaseEnabled, decision: chaseDirector.getSnapshot().decision, snapshot: chaseDirector.getSnapshot(), target: roamer.getState(), pilot: pilotState, config: chaseDirector.cfg }),
     enable: (on: boolean) => setChaseEnabled(!!on),
     toggle: () => setChaseEnabled(!chaseEnabled),
-    reset: () => { chaseDirector.reset(); clearChaseOverlay(); lastChaseDrawKey = ''; lastAttackReqId = -1; return chaseDirector.getSnapshot(); },
+    reset: () => { haimaoPilot.cancel(pilotHost); pilotState = haimaoPilot.getState(); chaseDirector.reset(); clearChaseOverlay(); lastChaseDrawKey = ''; lastAttackReqId = -1; return chaseDirector.getSnapshot(); },
   };
   (globalThis as { __CHASE_API?: unknown }).__CHASE_API = chaseApi;
   function terrainReseed(nextSeed?: number): number {
@@ -2346,7 +2365,10 @@ async function boot(): Promise<void> {
     return roamEnabled;
   }
   function setChaseEnabled(on: boolean): boolean {
+    if (chaseEnabled === on) return on;
     chaseEnabled = on;
+    chaseAwaitStand = on;
+    if (on && ownsWalk('free')) control.stopWalk();
     const btn = buttons.find(b => b.dataset.act === 'chaseToggle') ?? null;
     if (btn) { btn.textContent = `追击算法：${chaseEnabled ? '开' : '关'}`; btn.classList.toggle('active', chaseEnabled); }
     if (on) clearFreeArcVisual();
@@ -2379,6 +2401,7 @@ async function boot(): Promise<void> {
   }
   /** 行走衔接安全门：不要求 1s 站立静置，只要真正回到 stand/双脚已落稳即可接下一步。 */
   function robotMoveReadyReason(): string | null {
+    if (pendingSquat || jumpAwaitStand || pendingJumpAfterCurrent || queuedJumpAt >= 0 || jumpFlight) return 'queued_action';
     if (baseState() !== 'stand') return `stand:${baseState()}`;
     if (control.walkActive || control.singleLegActive || control.standTurnBusy) return 'lower_busy';
     if (summonRt) return 'summon'; if (armorRt) return 'armor'; if (dashRt) return 'dash'; if (squatRt) return 'squat';
@@ -2454,6 +2477,7 @@ async function boot(): Promise<void> {
   function terrainRunAction(name: string): boolean {
     if (name === 'roamToggle') { setRoamEnabled(!roamEnabled); return true; }
     if (name === 'chaseToggle') { setChaseEnabled(!chaseEnabled); return true; }
+    if (name === 'freeArcToggle') { setFreeArcEnabled(!freeArcEnabled); return true; }
     if (name === 'terrainReseed') {
       const input = document.getElementById('terrain-seed') as HTMLInputElement | null;
       const n = Number(input?.value ?? terrainSeed);
@@ -2484,53 +2508,23 @@ async function boot(): Promise<void> {
     }
     return false;
   }
-  function terrainUpdateFrame(dt: number): void {
+  function terrainUpdateFrame(): void {
     const c = terrainCharacterQuery();
     terrainView.update(c.x, c.z);
     terrainView.setOverviewMode(viewer.isOverview());
     const cs = terrainView.stats();
-    const rdt = Math.min(0.05, Math.max(0, dt));
+    const rdt = Math.max(0, sim.clock - terrainClock);
+    terrainClock = sim.clock;
 
     // 橙色巡游玩家（目标，属于被缩放世界；相对 Boss 是正常人体型）
-    roamer.update(rdt);
+    if (rdt > 0) roamer.update(rdt);
     const roam = roamer.getState();
     roamView.sync(roam, rdt);
 
-    // 海猫追击算法（决策层，不写关节/不瞬移；真实执行层待接）
-    let chaseDec: ChaseDecision | null = null;
-    // 追击关闭时：海猫不待机，自动沿随机弧度的连续行走测试弧线步态（每 4~7 步换一次曲率方向/大小）。
-    if (!chaseEnabled && freeArcEnabled) {
-      const busyLower = control.walkActive || control.singleLegActive || control.standTurnBusy
-        || !!squatRt || !!armorRt || !!dashRt || !!summonRt;
-      if (!busyLower && freeArcInFlight) {
-        freeArcInFlight = false; freeArcRemain = 0;
-        freeArcNextAt = sim.clock + Math.max(0.04, Number(__ENV.SQC_FREE_ARC_GAP ?? '0.02') || 0.10);
-      }
-      if (!busyLower && !freeArcInFlight && robotMoveReadyReason() === null && sim.clock >= freeArcNextAt) {
-        // 随机路线 = 多个不同方向/长度的小弧段组合（不是一段纯圆弧）；每段作为一条连续小弧命令执行。
-        if (freeArcPlanIndex >= freeArcPlan.length) {
-          const p0 = combatRobotPos();
-          drawFreeArcPath(buildRandomArcRoute(p0.x, p0.z, combatYaw()));
-        }
-        if (freeArcPlanIndex < freeArcPlan.length) {
-          const ch = freeArcPlan[freeArcPlanIndex++]!;
-          const ARC_SEG = 0.25;
-          const totalAngle = ch.dir * ARC_SEG * ch.steps;
-          freeArcDelta = totalAngle; freeArcSign = ch.dir; freeArcInfo.delta = totalAngle;
-          freeArcRemain = ch.steps; freeArcSteps = ch.steps; freeArcPlanSteps = ch.steps;
-          freeArcInfo.stepDelta = ch.dir * ARC_SEG; freeArcInfo.planSteps = ch.steps;
-          if (pilotHost.startWalk(totalAngle)) {
-            freeArcInFlight = true;
-          } else {
-            freeArcPlanIndex--;
-            freeArcNextAt = sim.clock + 0.20;
-          }
-        }
-      }
-      updateFreeArcTrail();
-      freeArcInfo.remainSteps = freeArcInFlight ? freeArcRemain : 0; freeArcInfo.active = control.walkActive;
-    }
-    if (chaseEnabled) {
+    let chaseDec: ChaseDecision | null = chaseEnabled ? chaseDirector.getSnapshot().decision : null;
+    if (rdt > 0 && preview.visible && ownsWalk('free')) updateFreeArcTrail();
+    if (rdt > 0 && chaseAwaitStand && !robotMoveReadyReason()) chaseAwaitStand = false;
+    if (rdt > 0 && chaseEnabled && !chaseAwaitStand) {
       const target: TargetSnapshot = { x: roam.x, z: roam.z, groundY: roam.groundY, vx: roam.vx, vz: roam.vz, speed: roam.speed, alive: true };
       const rp = combatRobotPos(); const ryaw = combatYaw();
       const reach = heldProp ? (heldProp.kind === 'knife' ? 1.55 : 80) : 1.05;
@@ -2559,7 +2553,7 @@ async function boot(): Promise<void> {
         lastAttackReqId = chaseDec.actionId;
         lastChaseAttackAt = sim.clock;
       }
-    } else {
+    } else if (!chaseEnabled || chaseAwaitStand) {
       chaseLockRing.visible = false;
     }
 
@@ -3159,6 +3153,7 @@ ${jointDump().join('\n')}`;
           if (court) squatFrame(sim, control, court);
         }
         (globalThis as { __SQC_COURT_STATE?: { exists: boolean; released: boolean } }).__SQC_COURT_STATE = { exists: !!court, released: !!court?.released };
+        tickWalkCheck();
         probeStep();
       }
       stepRemain -= k;
@@ -3192,12 +3187,13 @@ ${jointDump().join('\n')}`;
           if (court) squatFrame(sim, control, court);
         }
         (globalThis as { __SQC_COURT_STATE?: { exists: boolean; released: boolean } }).__SQC_COURT_STATE = { exists: !!court, released: !!court?.released };
+        tickWalkCheck();
         probeStep();
       }
     }
     checkAutoReassemble(Math.min(0.1, dt));
     combatUpdateFrame(dt);
-    terrainUpdateFrame(dt);
+    terrainUpdateFrame();
     if (!summonRt) maintainHeldProp();
     drawIkOverlay();
     drawMagnetOverlay();

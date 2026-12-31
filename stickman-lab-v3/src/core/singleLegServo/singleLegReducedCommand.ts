@@ -21,7 +21,7 @@ import type { StepPlan } from '../walkServo/walkStepPlan';
 type Phase = StepPhase;
 export type StepMode = 'first' | 'repeat';
 export type StepRequestStatus = 'started' | 'queued' | 'duplicate' | 'rejected';
-type Result = 'held-step' | 'standing' | 'no-entry-support' | 'no-weight-transfer' | 'illegal-posture' | 'lost-support'
+type Result = 'unavailable-gait' | 'held-step' | 'standing' | 'no-entry-support' | 'no-weight-transfer' | 'illegal-posture' | 'lost-support'
   | 'no-touchdown' | 'unstable-landing' | 'recovered-step';
 
 export interface SingleLegState {
@@ -58,6 +58,8 @@ export interface SingleLegState {
   upperBody?: UpperBodyBalance;
   stepMode?: StepMode;
   completedSteps?: number;
+  /** 走表时，触地后需完成接重才算闭合。 */
+  closedCycles?: number;
   pendingSupport?: SingleLegSide | null;
   frontFootSide?: SingleLegSide | null;
   stepWidth?: number;
@@ -180,6 +182,7 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
   private walkStage2: ReturnType<typeof computeWalkStage2> | null = null;
   private planted: PlantedStep | null = null;
   private fastEngine: FastWalkEngine | null = null;
+  private stopBeforeStart: boolean | null = null;
   private last: SingleLegState | null = null;
   private readonly armOverrides = new Set<number>();
   private armRoles: CarryArmRoles = { l: 'free', r: 'free' };
@@ -228,6 +231,10 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     this.landingStart = this.landingTarget = null;
     this.planted = null;
     this.fastEngine = null;
+    this.stopBeforeStart = null;
+    this.walkTargetSpeed = this.walkMaxSteps = 0;
+    this.stage2Enabled = this.appMode = false;
+    this.walkStage2 = null;
     this.alignMode = false;
     this.alignPlan = null;
     this.turn = null;
@@ -243,6 +250,10 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
 
   /** Product/app gait request. Base buttons leave targetSpeed 0 and keep legacy timing. */
   setWalkOptions(opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number; align?: boolean; plan?: StepPlan | null; turn?: WalkTurnOptions | null }): void {
+    const debug = globalThis as { __SQC_FAST_WALK?: unknown; __SQC_TURN_CYCLE?: unknown; __SQC_FAST_PREP?: unknown };
+    delete debug.__SQC_FAST_WALK;
+    delete debug.__SQC_TURN_CYCLE;
+    delete debug.__SQC_FAST_PREP;
     const v = Number(opts?.targetSpeed ?? 0);
     this.walkTargetSpeed = Number.isFinite(v) && v > 0 ? v : 0;
     this.stage2Enabled = !!opts?.stage2;
@@ -298,9 +309,13 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
 
   get pendingSide(): SingleLegSide | null { return this.pendingSupport; }
 
-  cancelPending(): void { this.pendingSupport = null; this.fastEngine?.requestStop(); }
+  cancelPending(): void { this.requestStopAlign(false); }
   requestStepPlan(plan: StepPlan | null): void { this.fastEngine?.requestStepPlan(plan); }
-  requestStopAlign(align: boolean): void { this.pendingSupport = null; this.fastEngine?.requestStopWithAlign(align); }
+  requestStopAlign(align: boolean): void {
+    this.pendingSupport = null;
+    if (this.fastEngine) this.fastEngine.requestStopWithAlign(align);
+    else if (this.appMode) this.stopBeforeStart = this.stopBeforeStart || align;
+  }
 
   private setPhase(phase: Phase): void {
     this.phase = phase;
@@ -330,7 +345,11 @@ export class SingleLegReducedCommand implements LowerBodyCommand {
     this.armRoles = armRolesOf(ctx.stage0);
     const st = ctx.stage0 ? wholeStage0(ctx.stage0) : undefined;
     if ((this.walkTargetSpeed > 0 || this.alignMode || this.turn !== null) && this.appMode && this.side !== null) {
-      if (!this.fastEngine) this.fastEngine = new FastWalkEngine(w, this.side, this.walkTargetSpeed, this.stage2Enabled, this.walkMaxSteps, this.alignMode ? this.alignPlan : null, this.turn);
+      if (!this.fastEngine) {
+        this.fastEngine = new FastWalkEngine(w, this.side, this.walkTargetSpeed, this.stage2Enabled, this.walkMaxSteps, this.alignMode ? this.alignPlan : null, this.turn);
+        if (this.stopBeforeStart !== null) this.fastEngine.requestStopWithAlign(this.stopBeforeStart);
+        this.stopBeforeStart = null;
+      }
       const r = this.fastEngine.step(ctx);
       this.publish(r.state);
       return r.out;

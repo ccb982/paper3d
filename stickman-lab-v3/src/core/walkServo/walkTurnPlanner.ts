@@ -112,9 +112,9 @@ export function planArcFootstepFromStance(inp: {
 }): StepPlan {
   const geom = inp.geom;
   const opt = geom.opt;
-  const dirSign = Math.sign(opt.headingDelta) || 1;
   const k = inp.completedSteps + 1;
-  const stepYaw = Math.abs(turnYawAtStep(geom, k) - turnYawAtStep(geom, k - 1));
+  const stepYaw = turnYawAtStep(geom, k) - turnYawAtStep(geom, k - 1);
+  const dirSign = Math.sign(stepYaw);
   const w = Math.max(0.14, Math.min(0.36, inp.width));
   const half = 0.5 * w;
   const R = Math.max(0.2, opt.radius);
@@ -122,9 +122,9 @@ export function planArcFootstepFromStance(inp: {
   const sStance = stanceSide === 'l' ? 1 : -1;
   const sSwing = inp.side === 'l' ? 1 : -1;
   const psiPrev = inp.stanceFoot.yaw - geom.footYawRef[stanceSide];
-  const psiNew = psiPrev + dirSign * stepYaw;
-  const lPrev = { x: Math.sin(psiPrev), z: Math.cos(psiPrev) };
-  const lNew = { x: Math.sin(psiNew), z: Math.cos(psiNew) };
+  const psiNew = psiPrev + stepYaw;
+  const lPrev = { x: Math.sin(geom.pelvisYaw0 + psiPrev), z: Math.cos(geom.pelvisYaw0 + psiPrev) };
+  const lNew = { x: Math.sin(geom.pelvisYaw0 + psiNew), z: Math.cos(geom.pelvisYaw0 + psiNew) };
   // 实测支撑脚 → 其落地时的路径点 P_prev → 圆心 C（在转向内侧）→ 新路径点 P_new。
   const pPrev = {
     x: inp.stanceFoot.x - sStance * half * lPrev.x,
@@ -134,9 +134,10 @@ export function planArcFootstepFromStance(inp: {
     x: pPrev.x - dirSign * R * lPrev.x,
     z: pPrev.z - dirSign * R * lPrev.z,
   };
+  const straight = dirSign === 0 ? R * opt.maxStepYaw : 0;
   const pNew = {
-    x: center.x + dirSign * R * lNew.x,
-    z: center.z + dirSign * R * lNew.z,
+    x: center.x + dirSign * R * lNew.x + straight * lNew.z,
+    z: center.z + dirSign * R * lNew.z - straight * lNew.x,
   };
   const targetX = pNew.x + sSwing * half * lNew.x;
   const targetZ = pNew.z + sSwing * half * lNew.z;
@@ -172,10 +173,10 @@ export function planArcCycleFootstep(input: {
   width: number;
 }): { x: number; z: number } {
   const geom = input.geom;
-  const dirSign = Math.sign(geom.opt.headingDelta) || 1;
   const k = input.completedSteps + 1;
-  const psiStart = turnYawAtStep(geom, k - 1);
-  const psiEnd = turnYawAtStep(geom, k);
+  const psiStart = geom.pelvisYaw0 + turnYawAtStep(geom, k - 1);
+  const psiEnd = geom.pelvisYaw0 + turnYawAtStep(geom, k);
+  const dirSign = Math.sign(psiEnd - psiStart);
   const w = Math.max(0.14, Math.min(0.36, input.width));
   const half = 0.5 * w;
   const R = Math.max(0.2, geom.opt.radius);
@@ -193,9 +194,10 @@ export function planArcCycleFootstep(input: {
     x: pStart.x - dirSign * R * lStart.x,
     z: pStart.z - dirSign * R * lStart.z,
   };
+  const straight = dirSign === 0 ? R * geom.opt.maxStepYaw : 0;
   const pEnd = {
-    x: center.x + dirSign * R * lEnd.x,
-    z: center.z + dirSign * R * lEnd.z,
+    x: center.x + dirSign * R * lEnd.x + straight * lEnd.z,
+    z: center.z + dirSign * R * lEnd.z - straight * lEnd.x,
   };
   return { x: pEnd.x + sSwing * half * lEnd.x, z: pEnd.z + sSwing * half * lEnd.z };
 }

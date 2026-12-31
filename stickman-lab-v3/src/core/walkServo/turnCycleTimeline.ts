@@ -124,6 +124,66 @@ const insetBounds = (b: Bounds2D, m: number): Bounds2D => {
 const insideMargin = (p: { x: number; z: number }, b: Bounds2D): number =>
   Math.min(p.x - b.minX, b.maxX - p.x, p.z - b.minZ, b.maxZ - p.z);
 
+// 五次 Hermite：p(0)=0, p'(0)=m0, p''(0)=0, p(1)=dLen, p'(1)=0, p''(1)=0。
+// m0=0 退化为标准 smoothstep；非零 m0 让参考以实测初速起步、平滑收敛到新支撑脚脚心。
+const hermite = (u: number, d: number, m0: number): { p: number; dp: number } => {
+  const c3 = 10 * d - 6 * m0, c4 = 8 * m0 - 15 * d, c5 = 6 * d - 3 * m0;
+  const u2 = u * u;
+  return {
+    p: m0 * u + c3 * u2 * u + c4 * u2 * u2 + c5 * u2 * u2 * u,
+    dp: m0 + 3 * c3 * u2 + 4 * c4 * u2 * u + 5 * c5 * u2 * u2,
+  };
+};
+
+// 在归一化相位上展开两条基函数。实测步距与初速决定权重，承重期间无需重新生成整步。
+const loadProfile = Array.from({ length: 73 }, (_, i) => ({
+  dist: hermite(i / 72, 1, 0), velocity: hermite(i / 72, 0, 1),
+}));
+const loadDurations: number[] = [];
+for (let t = 0.1; t <= 3.0 + 1e-9; t += 0.05) loadDurations.push(t);
+
+/** 用本次接触的凸包与实测初速选取换重时长。所有 CoP 样本共线，凸包内只需检验两个极值。 */
+export function loadReference(
+  loadStart: { x: number; z: number }, loadEnd: { x: number; z: number },
+  com: PlanarState, omega: number, azrPoly: Array<{ x: number; z: number }>, margin: number,
+  velocityGain = 1,
+) {
+  const dVec = { x: loadEnd.x - loadStart.x, z: loadEnd.z - loadStart.z };
+  const dLen = Math.hypot(dVec.x, dVec.z);
+  const ux = dLen > 1e-9 ? dVec.x / dLen : 0;
+  const uz = dLen > 1e-9 ? dVec.z / dLen : 0;
+  // load 起点 XCoM 速度（用实测 COM 速度近似 xcomDot = v + a/ω ≈ v）。
+  // 只沿两端连线保留初速分量。侧向初速仍需由反馈处理，起点 CoP 也要检查可行性。
+  const v0g = Math.max(0, velocityGain);
+  const v0d = dLen > 1e-9
+    ? clamp(((com.vx ?? 0) * ux + (com.vz ?? 0) * uz) * v0g, -0.5, 0.5)
+    : 0;
+  const feasible = (duration: number): boolean => {
+    if (dLen < 1e-4) return true;
+    if (azrPoly.length < 3) return false;
+    const m0 = v0d * duration;
+    let min = Infinity, max = -Infinity;
+    for (const { dist, velocity } of loadProfile) {
+      const cop = dLen * dist.p + m0 * velocity.p - (dLen * dist.dp + m0 * velocity.dp) / (omega * duration);
+      min = Math.min(min, cop);
+      max = Math.max(max, cop);
+    }
+    const inside = (a: number) => azrMargin({ x: loadStart.x + ux * a, z: loadStart.z + uz * a }, azrPoly) >= margin - 1e-6;
+    return inside(min) && inside(max);
+  };
+  return {
+    minLoadTime: dLen < 1e-4 ? 0.05 : loadDurations.find(feasible) ?? 3,
+    feasible,
+    sample(u: number, duration: number) {
+      const h = hermite(u, dLen, v0d * duration);
+      return {
+        xcomRef: { x: loadStart.x + ux * h.p, z: loadStart.z + uz * h.p },
+        xcomVelRef: { x: ux * h.dp / duration, z: uz * h.dp / duration },
+      };
+    },
+  };
+}
+
 /** 规划一个原地转向周期时间线（纯函数，无 env/无状态）。 */
 export function planTurnCycleTimeline(inp: TurnCycleTimelineInput): TurnCycleTimeline {
   const [fl, fr] = inp.feet;
@@ -200,50 +260,10 @@ export function planTurnCycleTimeline(inp: TurnCycleTimelineInput): TurnCycleTim
   const omega = lipmOmega(inp.comY);
   const xcom0 = xcomPoint(inp.com, inp.comY);
   const loadStart = inp.loadFromMeasuredXcom ? xcom0 : stanceCenter;
-  const dVec = { x: loadEnd.x - loadStart.x, z: loadEnd.z - loadStart.z };
-  const dLen = Math.hypot(dVec.x, dVec.z);
-  const ux = dLen > 1e-9 ? dVec.x / dLen : 0;
-  const uz = dLen > 1e-9 ? dVec.z / dLen : 0;
-  // load 起点 XCoM 速度（用实测 COM 速度近似 xcomDot = v + a/ω ≈ v）。
-  // 默认 =1：参考以实测初速起步（起点 CoP=COM，落在旧支撑上，天然可行），
-  // 避免终点减速段参考为 0 速而实际仍有高速 → 冲过新脚脚心、Stand 交接倒退。
-  const v0g = Math.max(0, inp.loadInitialXcomVelGain ?? 1.0);
-  const v0d = inp.loadFromMeasuredXcom && dLen > 1e-9
-    ? clamp(((inp.com.vx ?? 0) * ux + (inp.com.vz ?? 0) * uz) * v0g, -0.5, 0.5)
-    : 0;
-  // 五次 Hermite：p(0)=0, p'(0)=m0, p''(0)=0, p(1)=dLen, p'(1)=0, p''(1)=0。
-  // m0=0 退化为标准 smoothstep；非零 m0 让参考以实测初速起步、平滑收敛到新支撑脚脚心。
-  const hermite = (u: number, d: number, m0: number): { p: number; dp: number } => {
-    const c3 = 10 * d - 6 * m0, c4 = 8 * m0 - 15 * d, c5 = 6 * d - 3 * m0;
-    const u2 = u * u;
-    return {
-      p: m0 * u + c3 * u2 * u + c4 * u2 * u2 + c5 * u2 * u2 * u,
-      dp: m0 + 3 * c3 * u2 + 4 * c4 * u2 * u + 5 * c5 * u2 * u2,
-    };
-  };
-  const loadCopAt = (T: number, u: number): { x: number; z: number } => {
-    const t = Math.max(0.05, T);
-    const h = hermite(u, dLen, v0d * t);
-    const a = h.p - h.dp / (omega * t);
-    return { x: loadStart.x + ux * a, z: loadStart.z + uz * a };
-  };
-  const loadFeasibleAt = (T: number): boolean => {
-    if (dLen < 1e-4) return true;
-    if (azrPoly.length < 3) return false;
-    const n = 72;
-    for (let i = 0; i <= n; i++) {
-      if (azrMargin(loadCopAt(T, i / n), azrPoly) < effMargin - 1e-6) return false;
-    }
-    return true;
-  };
-  let minLoadTime = 0.05;
-  if (dLen >= 1e-4) {
-    minLoadTime = 3.0;
-    for (let T = 0.10; T <= 3.0 + 1e-9; T += 0.05) {
-      if (loadFeasibleAt(T)) { minLoadTime = T; break; }
-    }
-  }
-  const loadFeasible = dLen < 1e-4 || loadFeasibleAt(tLoad);
+  const load = loadReference(loadStart, loadEnd, inp.com, omega, azrPoly, effMargin,
+    inp.loadFromMeasuredXcom ? inp.loadInitialXcomVelGain : 0);
+  const minLoadTime = load.minLoadTime;
+  const loadFeasible = load.feasible(tLoad);
 
   const phases: [TimelinePhase, TimelinePhase, TimelinePhase] = [
     { phase: 'transfer', t0: 0, t1: tTransfer, supportSide: inp.stance, xcomGoal: stanceCenter },
@@ -270,9 +290,9 @@ export function planTurnCycleTimeline(inp: TurnCycleTimelineInput): TurnCycleTim
       xi = { x: stanceCenter.x, z: stanceCenter.z };
     } else {
       const durL = Math.max(0.05, dur);
-      const h = hermite(phaseU, dLen, v0d * durL);
-      xi = { x: loadStart.x + ux * h.p, z: loadStart.z + uz * h.p };
-      dxi = { x: ux * h.dp / durL, z: uz * h.dp / durL };
+      const ref = load.sample(phaseU, durL);
+      xi = ref.xcomRef;
+      dxi = ref.xcomVelRef;
     }
     const rawCop = { x: xi.x - dxi.x / omega, z: xi.z - dxi.z / omega };
     const copRef = ph.phase === 'load'

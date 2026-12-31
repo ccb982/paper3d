@@ -3,6 +3,8 @@ import type { Stage0State } from '../servo/pipelineTypes';
 import { solveStaticLegTorques, solveStaticLegTorques3D } from '../servo/legInverseDynamics';
 import { getStandRightingAnkle } from './standRighting';
 import { worldAngles } from '../singleLegServo/singleLegFootPath';
+import { allocateTwoFootCop } from '../walkServo/supportCommand';
+import { solveWalkStage1 } from '../walkServo/walkStage1';
 
 export type StandSupportMode = 'both' | 'l' | 'r' | 'none';
 
@@ -99,6 +101,7 @@ const footRange = (
  * the single FinalPD/Executor output consumes these torques as feedforward.
  */
 export interface StandStage1SupportTarget {
+  cycleStance?: boolean;
   copX?: number;
   copZ?: number;
   fz?: number;
@@ -239,9 +242,20 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
   let footCopZ: [number, number] = [feet[0]?.footZ ?? 0, feet[1]?.footZ ?? 0];
 
   const floorFrac = clamp(Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAND_V2_FOOT_FLOOR_FRAC ?? 0.20)), 0, 0.45);
+  const cycleSupport = supportTarget?.cycleStance && activeL && activeR;
   if (activeL && activeR) {
     const minShare = clamp(floorFrac, 0.05, 0.45);
-    if (usePolyTarget) {
+    if (cycleSupport) {
+      // 错步停下时，脚掌与世界轴的夹角可以任意。延续 hold 的双脚分配与三轴接触力矩。
+      const alloc = allocateTwoFootCop({
+        target: { x: copX, z: copZ }, poly1: polyL, poly2: polyR,
+        share2Min: 0.15, share2Max: 0.85, iterate: true,
+      });
+      fzL = mg * alloc.share1;
+      fzR = mg * alloc.share2;
+      footCopX = [alloc.cop1.x, alloc.cop2.x];
+      footCopZ = [alloc.cop1.z, alloc.cop2.z];
+    } else if (usePolyTarget) {
       const target: P2 = { x: copX, z: copZ };
       const pL = projectPoly(target, polyL);
       const pR = projectPoly(target, polyR);
@@ -364,8 +378,18 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
     }
     if (!id.feasible) { feasible = false; reason = `leg-infeasible-${side}`; }
   };
-  if (activeL) applyLeg('l', fzL, footCopX[0], footCopZ[0]);
-  if (activeR) applyLeg('r', fzR, footCopX[1], footCopZ[1]);
+  if (cycleSupport) {
+    const contact = solveWalkStage1({ w, st, targets: [
+      { side: 'l', fz: fzL, copX: footCopX[0], copZ: footCopZ[0] },
+      { side: 'r', fz: fzR, copX: footCopX[1], copZ: footCopZ[1] },
+    ] });
+    for (let i = 0; i < n; i++) tau[i] += contact.tau[i];
+    feasible = contact.feasible;
+    reason = contact.reason;
+  } else {
+    if (activeL) applyLeg('l', fzL, footCopX[0], footCopZ[0]);
+    if (activeR) applyLeg('r', fzR, footCopX[1], footCopZ[1]);
+  }
 
   const out: StandStage1Output = {
     tau,

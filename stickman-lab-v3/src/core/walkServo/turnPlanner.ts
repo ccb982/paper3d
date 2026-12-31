@@ -1,5 +1,6 @@
 import type { SingleLegSide } from '../singleLegServo/singleLegPosture';
 import type { StepPlan } from './walkStepPlan';
+import type { WalkCycleInput } from './arcSegmentTable';
 import {
   PLANTED_YAW_CAPABILITY, TURN_YAW_AUTHORITY_DEFAULT, resolveYawAuthority, splitRelativeYaw,
   type TurnYawAuthority,
@@ -20,6 +21,8 @@ export function resolveTurnYawAuthority(part?: Partial<TurnYawAuthority>): TurnY
 
 export interface WalkTurnOptions {
   mode: 'in-place' | 'arc';
+  /** 逐周期外部输入。执行层只在周期边界读取一次。 */
+  cycles?: WalkCycleInput;
   /** 世界 yaw 总增量（rad）：CCW/左转 < 0，CW/右转 > 0。 */
   headingDelta: number;
   /** arc 半径（m，正数）。 */
@@ -40,7 +43,7 @@ export interface WalkTurnOptions {
   yawAuthority?: Partial<TurnYawAuthority>;
 }
 
-export type ResolvedTurnOptions = Required<WalkTurnOptions>;
+export type ResolvedTurnOptions = Required<Omit<WalkTurnOptions, 'cycles'>>;
 
 export interface PlanarPoint2 {
   x: number;
@@ -87,6 +90,7 @@ export function resolveTurnOptions(turn: WalkTurnOptions): ResolvedTurnOptions {
 
 /** 转身总步数 = ceil(|headingDelta| / maxStepYaw)。 */
 export function turnStepCount(turn: WalkTurnOptions): number {
+  if (turn.mode === 'arc' && turn.cycles) return turn.cycles.count ?? 0; // WalkStepMarkers 约定 0 为无上限
   const o = resolveTurnOptions(turn);
   if (Math.abs(o.headingDelta) < 1e-6) return 1;
   return Math.max(1, Math.ceil(Math.abs(o.headingDelta) / o.maxStepYaw - 1e-9));
@@ -111,6 +115,8 @@ export function turnPlanSteps(turn: WalkTurnOptions): number {
 }
 
 export interface TurnGeometry {
+  /** 当前周期已经锁定的起止角，几何层不持有后续输入。 */
+  cycle?: { index: number; startYaw: number; endYaw: number };
   opt: ResolvedTurnOptions;
   stepCount: number;
   /** 真正分配 yaw 增量的步数（<= stepCount；余下收尾步 yaw 保持不变，用于落回默认外八站姿）。 */
@@ -144,7 +150,7 @@ export function initTurnGeometry(input: {
   pelvisYaw0: number;
 }): TurnGeometry {
   const opt = resolveTurnOptions(input.turn);
-  const stepCount = turnStepCount(opt);
+  const stepCount = turnStepCount(input.turn);
   const center0 = {
     x: 0.5 * (input.footL.x + input.footR.x),
     z: 0.5 * (input.footL.z + input.footR.z),
@@ -152,7 +158,8 @@ export function initTurnGeometry(input: {
   const sign = Math.sign(opt.headingDelta) || 1;
   // yaw 正方向把 +x 转向 -z（右侧）；圆心在转向内侧：右转（+）→ -z，左转（-）→ +z。
   const circle = opt.mode === 'arc'
-    ? { x: center0.x, z: center0.z - sign * opt.radius }
+    ? { x: center0.x - sign * opt.radius * Math.sin(input.pelvisYaw0),
+        z: center0.z - sign * opt.radius * Math.cos(input.pelvisYaw0) }
     : { ...center0 };
   const slots = {
     l: { x: input.footL.x - center0.x, z: input.footL.z - center0.z },
@@ -248,6 +255,10 @@ export function turnLegHeading(input: {
 
 /** 第 k 步落地时的累计 yaw 增量（k=1..stepCount，最后一步精确到 headingDelta）。 */
 export function turnYawAtStep(geom: TurnGeometry, k: number): number {
+  if (geom.cycle) {
+    const { index, startYaw, endYaw } = geom.cycle;
+    return startYaw + (endYaw - startYaw) * clamp(k - index, 0, 1);
+  }
   const n = Math.max(1, Number.isFinite(geom.yawStepCount) && geom.yawStepCount > 0 ? geom.yawStepCount : geom.stepCount);
   return geom.opt.headingDelta * clamp(k / n, 0, 1);
 }
@@ -336,7 +347,7 @@ export function turnYawDoubleLead(geom: TurnGeometry, k: number, u: number, dur:
 
 /** 完成 k 步后的静态 yaw 目标。 */
 export function turnYawHold(geom: TurnGeometry, k: number): TurnYawSample {
-  const kk = clamp(k, 0, geom.stepCount);
+  const kk = geom.cycle ? k : clamp(k, 0, geom.stepCount);
   return { psi: turnYawAtStep(geom, kk), psiD: 0, psiDD: 0 };
 }
 

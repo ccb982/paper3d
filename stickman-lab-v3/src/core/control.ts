@@ -109,6 +109,7 @@ export class ControlModule {
   private singleLegOn = false;
   private readonly walkCommand: WalkServoCommand;
   private walkOn = false;
+  private walkSequence = 0;
   private walkHandoffStand = false;
   private readonly bounce: BounceServo;
   private prevSquatDownMode = false;
@@ -196,7 +197,7 @@ export class ControlModule {
     }
     this.restoreDefaultStand();
     (globalThis as { __SQC_STAND_HANDOFF_MODE?: unknown }).__SQC_STAND_HANDOFF_MODE = 1;
-    this.standCommand.beginHandoff(snap, true);
+    this.standCommand.beginHandoff(snap, 'walk');
   }
 
   /** 外部一次性重组/复位用：清空动作/手动接管并回到干净的站立状态。 */
@@ -292,8 +293,11 @@ export class ControlModule {
   get walkActive(): boolean {
     return this.walkOn;
   }
-  /** 当前行走命令已完成的步数（每走一步由执行层请求停步时使用）。 */
+  /** 只有成功接单才换编号，旧请求不能停掉下一条行走。 */
+  get walkId(): number { return this.walkSequence; }
   get walkStepsDone(): number { return this.walkCommand.stepsDone; }
+  get walkResult() { return this.walkCommand.result; }
+  get walkPhase(): string | null { return this.walkOn ? this.walkCommand.phase : null; }
 
   startWalk(stanceSide: 'l' | 'r' = 'r', cycle = false, opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number; align?: boolean; plan?: import('./walkServo/walkStepPlan').StepPlan | null; turn?: import('./walkServo/turnPlanner').WalkTurnOptions | null }): boolean {
     if (baseState() !== 'stand' || this.walkOn) return false;
@@ -316,6 +320,7 @@ export class ControlModule {
     if (!this.singleLegOn) resetStandRighting(this.world);
     this.singleLegOn = false;
     this.walkOn = true;
+    this.walkSequence++;
     this.lowerCommand = this.walkCommand;
     return true;
   }
@@ -677,7 +682,8 @@ export class ControlModule {
           if (finalHandoff) {
             const snap = (globalThis as { __SQC_STAND_HANDOFF_SNAPSHOT?: { copX?: number; copZ?: number; shareL?: number; shareR?: number } }).__SQC_STAND_HANDOFF_SNAPSHOT;
             this.standCommand.beginHandoff(snap && Number.isFinite(snap.copX!) && Number.isFinite(snap.copZ!)
-              ? { copX: snap.copX!, copZ: snap.copZ!, shareL: snap.shareL, shareR: snap.shareR } : null, true);
+              ? { copX: snap.copX!, copZ: snap.copZ!, shareL: snap.shareL, shareR: snap.shareR } : null,
+              this.walkCommand.usesCycleTable ? 'cycle' : 'walk');
             this.walkHandoffStand = true;
             delete (globalThis as { __SQC_WALK_FINAL_HANDOFF?: unknown }).__SQC_WALK_FINAL_HANDOFF;
           }
