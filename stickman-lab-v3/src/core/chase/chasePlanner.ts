@@ -157,11 +157,13 @@ export function planChaseRoute(
     return { ...base, rejectReason: 'blocked_no_route' };
   }
 
-  // 直线畅通：远距跳优先 → 跳到离目标 jumpStandOff 的合适距离 → 后续冲刺/步行/攻击。
-  if (dist > cfg.farJumpDist && caps.canJump) {
+  // 直线畅通：优先级 JUMP > DASH > WALK。
+  // 远距，或 DASH 执行器不可用时（中距也先跳），都优先跳到离目标合适距离的落点。
+  if ((dist > cfg.farJumpDist || (!caps.canDash && dist > 1.8)) && caps.canJump) {
     const ux = (goalP.x - startP.x) / dist, uz = (goalP.z - startP.z) / dist;
     let landing: ChasePoint | null = null;
-    const offs = [cfg.jumpStandOff, cfg.jumpStandOff * 0.7, cfg.jumpStandOff * 1.3, 0];
+    const adapt = Math.max(1.5, Math.min(cfg.jumpStandOff, dist - 1.8));
+    const offs = [adapt, cfg.jumpStandOff, cfg.jumpStandOff * 0.7, cfg.jumpStandOff * 1.3, 0];
     for (const off of offs) {
       const jl = Math.max(0, dist - off);
       if (jl < 0.5) continue;

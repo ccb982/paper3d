@@ -15,7 +15,7 @@ export interface PilotHost {
   /** 当前行走动作已完成步数（用于单步后立即请求停步）。 */
   stepsDone(): number;
   startAirMove(kind: 'jump' | 'dash', to: { x: number; z: number }, arcHeight: number, duration: number): boolean;
-  startJumpAction(to: { x: number; z: number }): boolean;
+  startJumpAction(to: { x: number; z: number }, arcHeight: number): boolean;
   /** 弧线行走一步：边走边转（每步转向 ≤ 单步上限，由底层 arc turn 周期完成）。 */
   startWalkArc(deltaYaw: number): boolean;
   stopWalk(): void;
@@ -179,7 +179,7 @@ export class HaimaoPilot {
       const dur = Math.max(0.22, Math.min(0.70, distGoal / 10 + 0.18));
       const arc = 0.22;
       // 跳跃必须走角色已有的完整跳跃动作（下蹲→腾空→落地→起立）；不再用平移冒充跳跃。
-      ok = dec.type === 'jump' ? host.startJumpAction(action.to) : host.startAirMove('dash', airTo, arc, dur);
+      ok = dec.type === 'jump' ? host.startJumpAction(action.to, Math.max(1.4, action.arcHeight ?? 1.4)) : host.startAirMove('dash', airTo, arc, dur);
       if (ok) {
         this.walkStarted = true; this.walkActionId = dec.actionId;
         if (dec.type === 'jump') {

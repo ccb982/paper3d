@@ -207,7 +207,12 @@ async function boot(): Promise<void> {
   (globalThis as { __SQC_MAIN_READY?: unknown }).__SQC_MAIN_READY = { t: performance.now(), reset: true };
   let court: CourtState | null = null;
   let squatRt: SquatRuntime | null = null;
-  let chaseJump: { tx: number; tz: number; squatsLeft: number; jumpStarted: boolean; nextAt: number; prevHook: ((w: World, dt: number) => void) | null; phase: string; t: number; dur: number; sx: number; sz: number; sxCur: number; szCur: number; done: boolean; } | null = null;
+  let chaseJump: { tx: number; tz: number; arcH: number; gravity: number[]; started: boolean; prevHook: ((w: World, dt: number) => void) | null; sx: number; sz: number; sxCur: number; szCur: number; t: number; dur: number; done: boolean; landingSquat?: boolean; landingStarted?: boolean; nextAt?: number; } | null = null;
+  function restoreChaseJumpGravity(): void {
+    if (!chaseJump) return;
+    const bodies = sim.body.allBodies;
+    for (let i = 0; i < bodies.length; i++) bodies[i]!.setGravityScale(chaseJump.gravity[i] ?? 1, true);
+  }
   let dashRt: DashRuntime | null = null;
   let dashWall: DashWall | null = null;
   let dashWallMesh: THREE.Group | null = null;
@@ -985,7 +990,19 @@ async function boot(): Promise<void> {
   };
   const finishSquatRequest = (): void => {
     const wasJump = activeSquatName === 'jump';
-    if (chaseJump && wasJump) { sim.externalStepHook = chaseJump.prevHook ?? null; chaseJump = null; }
+    if (chaseJump) {
+      if (wasJump) {
+        if (chaseJump.done && !chaseJump.landingSquat) {
+          // 主跳跃落地已完成：强制补一段完整落地蹲起（蹲下→起立），完成后才释放动作。
+          chaseJump.landingSquat = true; chaseJump.nextAt = sim.clock + 0.15;
+        } else {
+          sim.externalStepHook = chaseJump.prevHook ?? null; restoreChaseJumpGravity(); chaseJump = null;
+        }
+      } else if (chaseJump.landingStarted) {
+        // 落地蹲起已完成：释放整个 jump 动作。
+        sim.externalStepHook = chaseJump.prevHook ?? null; restoreChaseJumpGravity(); chaseJump = null;
+      }
+    }
     activeSquatName = null;
     squatRt = null;
     restoreSqdT();
@@ -1838,30 +1855,59 @@ async function boot(): Promise<void> {
         turn: { mode: 'arc', headingDelta: deltaYaw, radius: 0.85, forwardSpeed: speed, maxStepYaw: 0.30 },
       });
     },
-    startJumpAction: (to: { x: number; z: number }): boolean => {
-      // 一次完整跳跃 = 真实 jump 动作：起跳前蹲下→蹬伸腾空→到位置落地→落地蹲起→起立。
-      // 不再自己前置两次蹲起，也不做瞬时平移落地补位；只在真实 air 阶段叠加水平速度。
+    startJumpAction: (to: { x: number; z: number }, arcHeight: number): boolean => {
+      // 完整跳跃：真实 startSquatRequest('jump') 负责起跳蹲起、起跳、落地蹲起/起立；
+      // 腾空阶段关重力+零速度（离地位移过程不受力），并沿高抛抛物线（sin 弧）平移到落点。
       if (squatRt || chaseJump) return false;
       const p = combatRobotPos();
-      const dx = to.x - p.x, dz = to.z - p.z;
-      const dist = Math.hypot(dx, dz);
       const prev = sim.externalStepHook;
-      chaseJump = { tx: to.x, tz: to.z, squatsLeft: 0, jumpStarted: true, nextAt: 0, prevHook: prev, phase: '', t: 0, dur: 0.38, sx: p.x, sz: p.z, sxCur: p.x, szCur: p.z, done: false };
+      const arcHPhys = Math.max(1.4, Math.min(4.0, arcHeight || 1.6)); const durPhys = 2 * Math.sqrt(2 * arcHPhys / 9.81); chaseJump = { tx: to.x, tz: to.z, arcH: arcHPhys, gravity: [], started: false, prevHook: prev, sx: p.x, sz: p.z, sxCur: p.x, szCur: p.z, t: 0, dur: durPhys, done: false };
+      // 每次追击跳都重置 jump home 到当前位置：否则第二次跳跃仍用第一次的旧 home，重心被拉走起不来。
+      resetJumpHome(sim);
       startSquatRequest('jump', jumpButton ?? squatButton!);
       if (!squatRt) { chaseJump = null; return false; }
-      const vx = dist > 0.05 ? dx / 0.38 : 0, vz = dist > 0.05 ? dz / 0.38 : 0;
+      let lastArcY = 0;
+      // 空中转身：腾空阶段允许整体绕竖直轴转向落点方向
+      const startYaw = combatYaw();
+      const wantYaw = Math.atan2(-(to.z - p.z), to.x - p.x);
+      const yawDelta = Math.atan2(Math.sin(wantYaw - startYaw), Math.cos(wantYaw - startYaw));
+      let lastRot = 0;
+      const up = new THREE.Vector3(0, 1, 0), qRot = new THREE.Quaternion(), vTmp = new THREE.Vector3(), cTmp = new THREE.Vector3();
       sim.externalStepHook = (w, dt) => {
         prev?.(w, dt);
         if (!chaseJump) return;
         const js = (globalThis as { __SQC_JUMP_STATE?: { phase?: string } }).__SQC_JUMP_STATE;
-        if (js?.phase !== 'air') return;
-        const remX = chaseJump.tx - chaseJump.sxCur, remZ = chaseJump.tz - chaseJump.szCur;
-        const rem = Math.hypot(remX, remZ);
-        if (rem < 0.02) return;
-        const step = Math.min(rem, Math.hypot(vx, vz) * dt);
-        const sx = rem > 1e-6 ? (remX / rem) * step : 0, sz = rem > 1e-6 ? (remZ / rem) * step : 0;
-        chaseJump.sxCur += sx; chaseJump.szCur += sz;
-        for (const rb of w.body.allBodies) { const q = rb.translation(); rb.setTranslation({ x: q.x + sx, y: q.y, z: q.z + sz }, true); }
+        if (js?.phase !== 'air' || chaseJump.done) return;
+        const bodies = w.body.allBodies;
+        if (!chaseJump.started) {
+          chaseJump.started = true;
+          chaseJump.gravity = bodies.map(b => b.gravityScale());
+          for (const b of bodies) { b.setGravityScale(0, true); b.setLinvel({ x: 0, y: 0, z: 0 }, true); b.setAngvel({ x: 0, y: 0, z: 0 }, true); }
+        }
+        chaseJump.t += dt;
+        const u = Math.min(1, chaseJump.t / chaseJump.dur);
+        const nx = chaseJump.sx + (chaseJump.tx - chaseJump.sx) * u;
+        const nz = chaseJump.sz + (chaseJump.tz - chaseJump.sz) * u;
+        // 真实抛体：y = 4*u*(1-u)*H，飞行时间 T=2*sqrt(2H/g)，水平速度=水平距离/T。
+        const arcY = 4 * u * (1 - u) * chaseJump.arcH;
+        const sx = nx - chaseJump.sxCur, sz = nz - chaseJump.szCur, sy = arcY - lastArcY;
+        chaseJump.sxCur = nx; chaseJump.szCur = nz; lastArcY = arcY;
+        // 空中转身：围绕当前 COM 整体旋转（角速度按飞行时间均匀分配）
+        const rotNow = yawDelta * u;
+        const dRot = rotNow - lastRot; lastRot = rotNow;
+        if (Math.abs(dRot) > 1e-5) {
+          const com = new Float64Array(3); w.body.com(com);
+          cTmp.set(com[0]!, com[1]!, com[2]!);
+          qRot.setFromAxisAngle(up, dRot);
+          for (const b of bodies) {
+            const q = b.translation(); vTmp.set(q.x - cTmp.x, q.y - cTmp.y, q.z - cTmp.z).applyQuaternion(qRot);
+            b.setTranslation({ x: cTmp.x + vTmp.x, y: cTmp.y + vTmp.y, z: cTmp.z + vTmp.z }, true);
+            const bq = b.rotation(); const nq = new THREE.Quaternion(bq.x, bq.y, bq.z, bq.w).premultiply(qRot);
+            b.setRotation({ x: nq.x, y: nq.y, z: nq.z, w: nq.w }, true);
+          }
+        }
+        for (const b of bodies) { const q = b.translation(); b.setTranslation({ x: q.x + sx, y: q.y + sy, z: q.z + sz }, true); b.setLinvel({ x: 0, y: 0, z: 0 }, true); b.setAngvel({ x: 0, y: 0, z: 0 }, true); }
+        if (u >= 1) { chaseJump.done = true; restoreChaseJumpGravity(); for (const b of bodies) { b.setLinvel({ x: 0, y: 0, z: 0 }, true); b.setAngvel({ x: 0, y: 0, z: 0 }, true); } w.body.updateDofState(); }
       };
       return true;
     },
@@ -1954,7 +2000,7 @@ async function boot(): Promise<void> {
         for (let i = 0; i <= n; i++) {
           const u = i / n;
           const x = a.from.x + (a.to.x - a.from.x) * u, z = a.from.z + (a.to.z - a.from.z) * u;
-          const y = Math.max(terrainMap.heightAt(x, z) + 0.1, a.from.y + (a.to.y - a.from.y) * u + Math.sin(Math.PI * u) * arc);
+          const y = Math.max(terrainMap.heightAt(x, z) + 0.1, a.from.y + (a.to.y - a.from.y) * u + 4 * u * (1 - u) * arc);
           push(x, y + 0.12, z);
         }
       } else {
@@ -2184,7 +2230,7 @@ async function boot(): Promise<void> {
       for (let i = 0; i <= 28; i++) {
         const u = i / 28;
         const x = a.from.x + (a.to.x - a.from.x) * u, z = a.from.z + (a.to.z - a.from.z) * u;
-        const y = Math.max(terrainMap.heightAt(x, z) + 0.03, a.from.y + (a.to.y - a.from.y) * u + Math.sin(Math.PI * u) * arc);
+        const y = Math.max(terrainMap.heightAt(x, z) + 0.03, a.from.y + (a.to.y - a.from.y) * u + 4 * u * (1 - u) * arc);
         pts.push(x, y, z);
       }
     } else {
@@ -2265,6 +2311,10 @@ async function boot(): Promise<void> {
     return false;
   }
   function terrainUpdateFrame(dt: number): void {
+    if (chaseJump?.landingSquat && !chaseJump.landingStarted && !squatRt && sim.clock >= (chaseJump.nextAt ?? 0)) {
+      chaseJump.landingStarted = true;
+      startSquatRequest('squat', squatButton ?? jumpButton!);
+    }
     const c = terrainCharacterQuery();
     terrainView.update(c.x, c.z);
     terrainView.setOverviewMode(viewer.isOverview());
