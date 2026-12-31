@@ -1111,6 +1111,7 @@ async function boot(): Promise<void> {
     if (name === 'reassemble') { startReassembleRequest(btn, false); return; }
     if (dashRt && name !== 'dash') { console.log('[DASH] busy'); return; }
     if (dashEnded && name !== 'reset') { if (name === 'dash') console.log('[DASH] ended - press reset'); return; }
+    if (squatRt && name !== 'jump' && name !== 'reset') { console.log('[SQUAT] busy'); return; }
     const CARRY_ACTIONS = new Set([
       'slsR', 'slsL', 'walk', 'walkcycle', 'walkcycleL', 'walkapp', 'walkstop',
       'standTurnL', 'standTurnR', 'turnInL', 'turnInR', 'turnArcL', 'turnArcR',
@@ -1125,6 +1126,12 @@ async function boot(): Promise<void> {
     if (heldProp?.kind === 'bomb' && (name === 'standTurnL' || name === 'standTurnR')) {
       bombAim = Math.max(-0.72, Math.min(0.72, bombAim + (name === 'standTurnL' ? -1 : 1) * 0.18));
       maintainHeldProp();
+      return;
+    }
+    const startsWalk = name === 'walkapp' || name === 'walkcycle' || name === 'walkcycleL'
+      || name === 'turnInL' || name === 'turnInR' || name === 'turnArcL' || name === 'turnArcR';
+    if (startsWalk && (control.walkActive || control.singleLegActive || control.standTurnActive)) {
+      console.log('[WALK] busy lower-body motion');
       return;
     }
     const carryingAction = !!heldProp && heldProp.kind === 'knife' && CARRY_ACTIONS.has(name);
@@ -1154,12 +1161,26 @@ async function boot(): Promise<void> {
     if (name !== 'court' && name !== 'writerdbg') court = null;
     const stepping = ['slsR', 'slsL', 'walk', 'walkcycle', 'walkcycleL', 'walkapp', 'walkstop', 'turnInL', 'turnInR', 'turnArcL', 'turnArcR'].includes(name);
     if (name !== 'walkapp') appDisturbance.stop();
+    if (isSquatReq && control.standTurnActive) {
+      console.log('[SQUAT] busy stand turn');
+      return;
+    }
     if (isSquatReq && (control.walkActive || control.singleLegActive)) {
       if (control.walkActive) control.stopWalk();
       pendingSquat = name as SquatReqName;
       pendingSquatBtn = btn;
       pendingSquatReadyT = -1;
       setActive(btn);
+      return;
+    }
+    const needsStand = name === 'bow' || name === 'push' || name.startsWith('g:')
+      || name === 'standTurnL' || name === 'standTurnR';
+    if (needsStand && (control.walkActive || control.singleLegActive || control.standTurnActive)) {
+      console.log('[ACTION] busy lower-body motion');
+      return;
+    }
+    if ((name === 'slsR' || name === 'slsL') && control.standTurnActive) {
+      console.log('[ACTION] busy stand turn');
       return;
     }
     if (!stepping && control.singleLegActive) control.cancelSingleLeg();

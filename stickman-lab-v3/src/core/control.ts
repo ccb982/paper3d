@@ -336,6 +336,10 @@ export class ControlModule {
     this.standCommand.stopTurn();
   }
 
+  get standTurnActive(): boolean {
+    return this.standCommand.turnRunning;
+  }
+
   /** 仅供重置或其他动作强制接管。正常停步由当前摆动脚完成接重。 */
   cancelWalk(): void {
     if (!this.walkOn && this.lowerCommand !== this.walkCommand) return;

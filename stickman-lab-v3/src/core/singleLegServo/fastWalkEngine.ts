@@ -2611,7 +2611,7 @@ export class FastWalkEngine {
       }
       const loaded = softTurnTransfer
         ? turnSettleOk
-        : sf.contact && wf.contact && wf.footTilt < 12 * DEG && shareNew >= confirmShare;
+        : wf.contact && wf.footTilt < 12 * DEG && shareNew >= confirmShare && (!st.whole || sf.contact);
       if (loaded) {
         this.transferGoodT += dt;
         this.transferLostT = 0;

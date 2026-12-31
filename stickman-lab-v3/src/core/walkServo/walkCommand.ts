@@ -110,7 +110,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     // 保留用户停止意图，先让当前行走照常换到下一摆脚，进入摆动相位再派发停止（落点按停步捕获规划）。
     const st0 = this.steps.state();
     const ph0 = st0?.phase;
-    if (this.carryWhole && !this.turn && ph0 && ph0 !== 'prepare' && ph0 !== 'hold') {
+    if (!this.turn && ph0 && ph0 !== 'prepare' && ph0 !== 'hold') {
       this.pendingStop = {
         align,
         fromSteps: st0?.completedSteps ?? 0,

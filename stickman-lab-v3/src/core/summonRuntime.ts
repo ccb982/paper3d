@@ -50,6 +50,9 @@ export class SummonRuntime {
   readonly holdT: number;
   private squat: SquatRuntime | null = null;
   private readonly envSaved: Record<string, string | undefined> = {};
+  private prevExternalHook: World['externalStepHook'] = null;
+  private footAnchors: { l: { x: number; z: number; yaw: number }; r: { x: number; z: number; yaw: number } } | null = null;
+  private footHook: ((w: World) => void) | null = null;
   private riseElapsed = 0;
   private settleT = 0;
   private groundT = 0;
@@ -139,6 +142,51 @@ export class SummonRuntime {
     for (const rb of this.world.body.bodies) rb.setGravityScale(1, true);
   }
 
+  private footYaw(w: World, side: 'l' | 'r'): number {
+    const i = w.body.indexByKey.get('foot_' + side);
+    if (i === undefined) return 0;
+    const q = w.body.bodies[i]!.rotation();
+    return Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x));
+  }
+
+  private captureFootAnchors(): void {
+    const w = this.world;
+    const anchor = (side: 'l' | 'r') => {
+      const i = w.body.indexByKey.get('foot_' + side);
+      const p = i === undefined ? { x: 0, z: 0 } : w.body.bodies[i]!.translation();
+      return { x: p.x, z: p.z, yaw: this.footYaw(w, side) };
+    };
+    this.footAnchors = { l: anchor('l'), r: anchor('r') };
+  }
+
+  private holdFeet(w: World): void {
+    if (!this.footAnchors) return;
+    for (const side of ['l', 'r'] as const) {
+      const i = w.body.indexByKey.get('foot_' + side);
+      if (i === undefined) continue;
+      const rb = w.body.bodies[i]!;
+      const a = this.footAnchors[side];
+      const p = rb.translation();
+      const v = rb.linvel();
+      const kraft = (e: number, vel: number): number => Math.max(-1.2, Math.min(1.2, 55 * e - 12 * vel));
+      rb.setLinvel({ x: kraft(a.x - p.x, v.x), y: v.y, z: kraft(a.z - p.z, v.z) }, true);
+      const aw = rb.angvel();
+      const ey = Math.atan2(Math.sin(a.yaw - this.footYaw(w, side)), Math.cos(a.yaw - this.footYaw(w, side)));
+      const wy = Math.max(-2.5, Math.min(2.5, -35 * ey + 8 * aw.y));
+      rb.setAngvel({ x: aw.x, y: wy, z: aw.z }, true);
+    }
+  }
+
+  private installFootHook(): void {
+    this.prevExternalHook = this.world.externalStepHook;
+    if (!this.footHook) this.footHook = (w: World) => this.holdFeet(w);
+    this.world.externalStepHook = this.footHook;
+  }
+
+  private restoreFootHook(): void {
+    this.world.externalStepHook = this.prevExternalHook;
+  }
+
   start(): void {
     this.saveEnv();
     const w = this.world;
@@ -175,6 +223,8 @@ export class SummonRuntime {
     w.drive.captureRest();
     this.zeroBodies();
     w.body.setFootMassScale(1);
+    this.captureFootAnchors();
+    this.installFootHook();
     const env = envStore();
     if (env) {
       env.SQD_T = String(this.descentT);
@@ -269,6 +319,7 @@ export class SummonRuntime {
         this.restoreEnv();
         delete (globalThis as { __SQC_AUTO_RISE?: unknown }).__SQC_AUTO_RISE;
         delete (globalThis as { __SQC_RISE_ACTIVE?: unknown }).__SQC_RISE_ACTIVE;
+        this.restoreFootHook();
         this.finished = true;
         this.phase = 'done';
         this.publish();
@@ -280,6 +331,7 @@ export class SummonRuntime {
 
   dispose(): void {
     this.restoreEnv();
+    this.restoreFootHook();
   }
 
   private publish(): void {
