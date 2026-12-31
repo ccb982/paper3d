@@ -40,24 +40,24 @@ export const ATTACK_SPECS: Record<AttackKind, AttackSpec> = {
   swordSlash: {
     kind: 'swordSlash', label: '持剑挥砍', weapon: 'knife',
     minRange: 0, maxRange: 1.55, areaRadius: 1.0, damage: 26,
-    windup: 0.2, duration: 0.44, cooldown: 0.45,
+    windup: 0.27, duration: 0.66, cooldown: 0.5,
   },
   swordWave: {
     kind: 'swordWave', label: '剑气斩击', weapon: 'knife',
     minRange: 1.15, maxRange: 24.0, areaRadius: 0.78, damage: 22,
-    windup: 0.24, duration: 0.48, cooldown: 0.7,
+    windup: 0.26, duration: 0.52, cooldown: 0.7,
     projectileSpeed: 18.0, projectileDuration: 1.6,
   },
   bombThrow: {
     kind: 'bombThrow', label: '投掷炸弹', weapon: 'bomb',
     minRange: 0.2, maxRange: 24.0, areaRadius: 1.55, damage: 48,
-    windup: 0.28, duration: 0.55, cooldown: 1.0,
+    windup: 0.36, duration: 0.78, cooldown: 1.0,
     projectileSpeed: 8.0, bombRadius: 1.55,
   },
   dashImpact: {
     kind: 'dashImpact', label: '冲刺撞击', weapon: 'any',
     minRange: 2.5, maxRange: 12.0, areaRadius: 1.1, damage: 32,
-    windup: 0.2, duration: 0.42, cooldown: 1.15,
+    windup: 0.22, duration: 0.46, cooldown: 1.15,
   },
 };
 

@@ -29,7 +29,7 @@ import { SummonRuntime, type SummonKind } from './core/summonRuntime';
 import { applyHandPose, applyArmPose, BOMB_RADIUS, palmPoint, propAnchor, guardPose, holdPose, reachPose, relaxedPose, mixPose, pose, type ArmPose } from './core/combat/handPoses';
 import { ATTACK_SPECS, CombatArena, type AttackKind, type AttackSpec, type CombatWeapon } from './core/combat/combatArena';
 import { CombatDirector } from './core/combat/combatDirector';
-import { combatArmPoses } from './core/combat/combatArmPoses';
+import { combatArmPoses, combatTorsoPose } from './core/combat/combatArmPoses';
 import { resetJumpHome } from './core/squatStance';
 import { supportCleanReset } from './core/servo/supportClean';
 import { resetRescueState } from './core/servo/rescue';
@@ -213,6 +213,8 @@ async function boot(): Promise<void> {
   let heldProp: HeldProp | null = null;
   let bombAim = 0;
   let combatArmOverride: { l: ArmPose | null; r: ArmPose | null } | null = null;
+  let combatTorsoOverride: { twist: number; pitch: number } | null = null;
+  let combatAttackHand: 'l' | 'r' = 'r';
   let combatArena: CombatArena | null = null;
   let combatDirector: CombatDirector | null = null;
   let combatAttackAnim: { kind: AttackKind; spec: AttackSpec; t: number; aim: { x: number; z: number }; origin: { x: number; z: number; yaw: number }; targetId: number } | null = null;
@@ -860,6 +862,13 @@ async function boot(): Promise<void> {
       if (cov.l) applyArmPose(control.manual, 'l', cov.l);
       if (cov.r) applyArmPose(control.manual, 'r', cov.r);
     }
+    const tov = combatTorsoOverride as { twist: number; pitch: number } | null;
+    if (tov) {
+      for (const sg of ['spine1', 'spine2', 'spine3'] as const) {
+        control.manual.setAngle(sg, 1, tov.twist / 3, 260, 22);
+        control.manual.setAngle(sg, 2, tov.pitch / 3, 180, 16);
+      }
+    }
     // 物理负载使用当前刚体的掌心，显示滤波只作用于网格。
     tmpPropPos.set(...propAnchor(sim, p.kind, p.hand));
     const massEnv = Number(p.kind === 'knife' ? (__ENV.SQC_KNIFE_MASS ?? 1.2) : (__ENV.SQC_BOMB_MASS ?? 6.0));
@@ -1497,7 +1506,8 @@ async function boot(): Promise<void> {
   const combatColors = [0xff5a3c, 0xffb020, 0x36c5f0, 0xd95bff];
   const combatTargetVisuals = new Map<number, { group: THREE.Group; mat: THREE.MeshBasicMaterial; radius: number; color: number }>();
   const combatProjectileVisuals = new Map<number, THREE.Mesh>();
-  const combatFxList: Array<{ obj: THREE.Object3D; mat: THREE.Material & { opacity: number; transparent: boolean }; age: number; life: number; grow: number; fade: number; spin?: number }> = [];
+  const combatFxList: Array<{ obj: THREE.Object3D; mat: THREE.Material & { opacity: number; transparent: boolean }; age: number; life: number; grow: number; fade: number; spin?: number; delay?: number; vel?: THREE.Vector3; baseOpacity?: number }> = [];
+  const combatBombTrailAt = new Map<number, number>();
   let combatPredictMarker: THREE.Mesh | null = null;
   let combatWasAttacking = false;
   let combatLastHpText = '';
@@ -1536,22 +1546,43 @@ async function boot(): Promise<void> {
     combatFxList.push({ obj: mesh, mat, age: 0, life, grow: 1.35, fade: 1 });
   }
 
-  function combatFxSphere(x: number, y: number, z: number, color: number, radius: number, life = 0.4, grow = 2.0): void {
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending });
+  function combatFxSphere(x: number, y: number, z: number, color: number, radius: number, life = 0.4, grow = 2.0, opacity = 0.55, delay = 0, vel?: THREE.Vector3): void {
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending });
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 16, 10), mat);
     mesh.position.set(x, y, z);
+    mesh.visible = delay <= 0;
     viewer.scene.add(mesh);
-    combatFxList.push({ obj: mesh, mat, age: 0, life, grow, fade: 1 });
+    combatFxList.push({ obj: mesh, mat, age: 0, life, grow, fade: 1, delay, vel, baseOpacity: opacity });
   }
 
+  /** 挥砍：竖直/斜向大弧光 + 残影层 + 火星；朝角色面向方向展开。 */
   function combatFxArc(origin: { x: number; z: number }, yaw: number, radius: number, color: number): void {
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
-    const mesh = new THREE.Mesh(new THREE.RingGeometry(radius * 0.55, radius, 28, 1, -0.9, 1.8), mat);
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.rotation.z = -(yaw); // approximate sweep orientation
-    mesh.position.set(origin.x + Math.cos(yaw) * radius * 0.35, 0.08, origin.z - Math.sin(yaw) * radius * 0.35);
-    viewer.scene.add(mesh);
-    combatFxList.push({ obj: mesh, mat, age: 0, life: 0.32, grow: 1.25, fade: 1 });
+    const fx = origin.x + Math.cos(yaw) * 0.56;
+    const fz = origin.z - Math.sin(yaw) * 0.56;
+    const layers: Array<{ inner: number; outer: number; color: number; opacity: number; delay: number; sweep: number; tilt: number; grow: number; life: number }> = [
+      { inner: radius * 0.5, outer: radius * 1.06, color, opacity: 0.55, delay: 0, sweep: 2.15, tilt: 0.78, grow: 1.38, life: 0.38 },
+      { inner: radius * 0.68, outer: radius * 1.02, color: 0xffffff, opacity: 0.9, delay: 0.025, sweep: 2.05, tilt: 0.86, grow: 1.3, life: 0.3 },
+      { inner: radius * 0.82, outer: radius * 0.98, color: 0xeaffff, opacity: 0.95, delay: 0.05, sweep: 1.9, tilt: 0.94, grow: 1.22, life: 0.22 },
+    ];
+    for (const L of layers) {
+      const mat = new THREE.MeshBasicMaterial({ color: L.color, transparent: true, opacity: L.opacity, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+      const mesh = new THREE.Mesh(new THREE.RingGeometry(L.inner, L.outer, 40, 1, -0.95, L.sweep), mat);
+      mesh.position.set(fx, 1.02, fz);
+      mesh.rotation.order = 'YXZ';
+      mesh.rotation.y = yaw;
+      mesh.rotation.z = L.tilt;
+      mesh.visible = L.delay <= 0;
+      viewer.scene.add(mesh);
+      combatFxList.push({ obj: mesh, mat, age: 0, life: L.life, grow: L.grow, fade: 1, delay: L.delay, baseOpacity: L.opacity });
+    }
+    for (let k = 0; k < 6; k++) {
+      const a = 0.55 + k * 0.28;
+      const rr = radius * (0.72 + 0.08 * (k % 3));
+      const px = origin.x + Math.cos(yaw) * (0.5 + Math.cos(a) * rr);
+      const pz = origin.z - Math.sin(yaw) * (0.5 + Math.cos(a) * rr) - Math.sin(yaw) * 0;
+      const py = 1.02 + Math.sin(a) * rr * 0.8;
+      combatFxSphere(px, py, pz, k % 2 ? 0xffffff : color, 0.035, 0.22, 0.7, 0.85, 0.05 + k * 0.012);
+    }
   }
 
   function combatFxDash(from: { x: number; z: number }, to: { x: number; z: number }): void {
@@ -1599,8 +1630,18 @@ async function boot(): Promise<void> {
       const rad = ev.radius ?? 0.6;
       combatFxRing(ev.x ?? 0, ev.z ?? 0, color, rad, kind === 'bombThrow' ? 0.55 : 0.34);
       if (kind === 'bombThrow') {
-        combatFxSphere(ev.x ?? 0, 0.35, ev.z ?? 0, 0xff7b2e, 0.35, 0.5, 2.8);
-        combatFxSphere(ev.x ?? 0, 0.45, ev.z ?? 0, 0xffd166, 0.22, 0.36, 2.2);
+        const ex = ev.x ?? 0, ez = ev.z ?? 0;
+        combatFxSphere(ex, 0.38, ez, 0xff5a1f, 0.42, 0.55, 3.0, 0.65);
+        combatFxSphere(ex, 0.42, ez, 0xffb347, 0.3, 0.42, 2.6, 0.75);
+        combatFxSphere(ex, 0.5, ez, 0xfff3b0, 0.2, 0.28, 2.0, 0.9);
+        combatFxRing(ex, ez, 0xffd166, rad * 0.8, 0.46, 0.08);
+        combatFxRing(ex, ez, 0xff7b2e, rad, 0.62, 0.05);
+        for (let k = 0; k < 10; k++) {
+          const a = (k / 10) * Math.PI * 2 + 0.3;
+          const speed = 1.1 + (k % 3) * 0.45;
+          const v = new THREE.Vector3(Math.cos(a) * speed, 0.9 + (k % 4) * 0.35, Math.sin(a) * speed);
+          combatFxSphere(ex, 0.25, ez, k % 2 ? 0xffd166 : 0xff7b2e, 0.055, 0.5, 0.35, 0.95, 0.02, v);
+        }
       }
     }
   }
@@ -1635,6 +1676,7 @@ async function boot(): Promise<void> {
     stopApproach: (): void => { if (control.walkActive) control.stopWalk(); combatApproachActive = false; setActive(null); },
     onAttackStart: (kind: AttackKind, spec: AttackSpec, aim: { x: number; z: number }): void => {
       const o = combatRobotPos();
+      if (heldProp?.kind === 'bomb') combatAttackHand = heldProp.hand;
       combatAttackAnim = { kind, spec, t: 0, aim: { x: aim.x, z: aim.z }, origin: { x: o.x, z: o.z, yaw: combatYaw() }, targetId: 0 };
     },
     onAttackRelease: (kind: AttackKind, spec: AttackSpec, aim: { x: number; z: number }): void => {
@@ -1698,8 +1740,10 @@ async function boot(): Promise<void> {
   function combatClearAll(): void {
     if (!combatArena) return;
     if (combatDirector) { combatDirector.setAuto(false); combatDirector.reset(); }
-    combatArmOverride = null; combatAttackAnim = null; combatWasAttacking = false;
+    combatArmOverride = null; combatTorsoOverride = null; combatAttackAnim = null; combatWasAttacking = false;
+    for (const sg of ['spine1', 'spine2', 'spine3'] as const) { control.manual.clearAngle(sg, 1); control.manual.clearAngle(sg, 2); }
     if (!heldProp) control.manual.clear();
+    combatBombTrailAt.clear();
     combatArena.clearTargets();
     for (const [, v] of combatTargetVisuals) viewer.scene.remove(v.group);
     combatTargetVisuals.clear();
@@ -1714,14 +1758,25 @@ async function boot(): Promise<void> {
     combatDirector.update(simDt);
     const active = combatDirector.active;
     if (active) {
-      const poses = combatArmPoses(active.kind, active.t, active.spec);
+      const poses = combatArmPoses(active.kind, active.t, active.spec, combatAttackHand);
+      const torso = combatTorsoPose(active.kind, active.t, active.spec);
       combatArmOverride = { l: poses.l, r: poses.r };
+      combatTorsoOverride = torso;
       applyArmPose(control.manual, 'l', poses.l);
       applyArmPose(control.manual, 'r', poses.r);
+      for (const sg of ['spine1', 'spine2', 'spine3'] as const) {
+        control.manual.setAngle(sg, 1, torso.twist / 3, 260, 22);
+        control.manual.setAngle(sg, 2, torso.pitch / 3, 180, 16);
+      }
       combatWasAttacking = true;
     } else if (combatWasAttacking) {
       combatWasAttacking = false;
       combatArmOverride = null;
+      combatTorsoOverride = null;
+      for (const sg of ['spine1', 'spine2', 'spine3'] as const) {
+        control.manual.clearAngle(sg, 1);
+        control.manual.clearAngle(sg, 2);
+      }
       if (!heldProp) control.manual.clear();
     }
 
@@ -1752,8 +1807,15 @@ async function boot(): Promise<void> {
       const mesh = combatProjectileVisuals.get(p.id)!;
       mesh.visible = true;
       mesh.position.set(p.x, p.y, p.z);
-      if (p.kind === 'bomb') mesh.rotation.set(p.spin, p.spin * 0.6, p.spin * 0.3);
-      else mesh.lookAt(p.tx, 0.95, p.tz);
+      if (p.kind === 'bomb') {
+        mesh.rotation.set(p.spin, p.spin * 0.6, p.spin * 0.3);
+        const lastTrail = combatBombTrailAt.get(p.id) ?? -99;
+        if (p.t - lastTrail > 0.048) {
+          combatBombTrailAt.set(p.id, p.t);
+          combatFxSphere(p.x, p.y, p.z, 0xffb347, 0.085, 0.24, 0.45, 0.7);
+          combatFxSphere(p.x, p.y, p.z, 0xff6b2b, 0.13, 0.3, 0.35, 0.35);
+        }
+      } else mesh.lookAt(p.tx, 0.95, p.tz);
       if (p.trail.length > 1) {
         const last = p.trail[p.trail.length - 1]!;
         mesh.scale.setScalar(1 + 0.2 * Math.sin(p.t * 40));
@@ -1761,16 +1823,21 @@ async function boot(): Promise<void> {
       }
     }
     for (const [id, mesh] of [...combatProjectileVisuals.entries()]) {
-      if (!liveProj.has(id)) { viewer.scene.remove(mesh); combatProjectileVisuals.delete(id); }
+      if (!liveProj.has(id)) { viewer.scene.remove(mesh); combatProjectileVisuals.delete(id); combatBombTrailAt.delete(id); }
     }
     // 命中/爆炸特效
     for (let i = combatFxList.length - 1; i >= 0; i--) {
       const fx = combatFxList[i]!;
+      const delay = fx.delay ?? 0;
+      if (fx.age + simDt < delay) { fx.age += simDt; fx.obj.visible = false; continue; }
+      if (!fx.obj.visible) fx.obj.visible = true;
       fx.age += simDt;
-      const u = Math.min(1, fx.age / Math.max(0.01, fx.life));
+      const tLive = fx.age - delay;
+      const u = Math.min(1, tLive / Math.max(0.01, fx.life));
+      if (fx.vel) fx.obj.position.addScaledVector(fx.vel, simDt);
       const sc = 1 + (fx.grow - 1) * u;
       fx.obj.scale.setScalar(sc);
-      fx.mat.opacity = Math.max(0, (1 - u) * 0.85);
+      fx.mat.opacity = Math.max(0, (1 - u * u) * (fx.baseOpacity ?? 0.75));
       if (fx.spin) fx.obj.rotation.y += fx.spin * simDt;
       if (u >= 1) { viewer.scene.remove(fx.obj); combatFxList.splice(i, 1); }
     }
