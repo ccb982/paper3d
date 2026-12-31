@@ -1512,6 +1512,10 @@ async function boot(): Promise<void> {
   let combatPredictMarker: THREE.Mesh | null = null;
   let combatChargeBeam: THREE.Mesh | null = null;
   let combatChargeLastPulse = -99;
+  let combatLowerIdleAt = -99;
+  let combatAimTwist = 0;
+  let combatAimTarget = 0;
+  let combatTorsoWasApplied = false;
   let combatWasAttacking = false;
   let combatLastHpText = '';
   let combatLastLogAt = 0;
@@ -1675,11 +1679,13 @@ async function boot(): Promise<void> {
     consumeBomb: (): void => { if (heldProp?.kind === 'bomb') clearHeldProp(); },
     canAct: (): boolean => baseState() === 'stand' && !dashEnded
       && !control.walkActive && !control.singleLegActive && !control.standTurnBusy
-      && !summonRt && !armorRt && !dashRt && !squatRt,
-    isTurning: (): boolean => control.standTurnBusy,
+      && !summonRt && !armorRt && !dashRt && !squatRt
+      && ((globalThis as { __SQC_STAND_V2_ACTIVE?: number }).__SQC_STAND_V2_ACTIVE ?? 0) === 1
+      && (combatLowerIdleAt < 0 || sim.clock - combatLowerIdleAt >= 1.0),
+    isTurning: (): boolean => control.standTurnBusy || control.walkActive,
     turnTo: (deltaYaw: number): void => {
       control.actions.abort(); control.actions.idleEnabled = false;
-      control.startStandTurn({ hipYaw: -deltaYaw, duration: 0.34, ankleYawShare: 0.15, ankleRollComp: 0.5 });
+      control.startStandTurn({ hipYaw: Math.max(-0.6, Math.min(0.6, -deltaYaw)), duration: 0.34, ankleYawShare: 0.15, ankleRollComp: 0.5 });
     },
     isApproaching: (): boolean => combatApproachActive && control.walkActive,
     startApproach: (): void => {
@@ -1698,10 +1704,13 @@ async function boot(): Promise<void> {
       const o = combatRobotPos(); const yaw = combatYaw();
       if (kind === 'punch' || kind === 'elbow' || kind === 'swordSlash') {
         const col = kind === 'swordSlash' ? 0x8ff4ff : kind === 'elbow' ? 0xffb020 : 0xffe08a;
-        combatFxArc({ x: o.x, z: o.z }, yaw, spec.areaRadius, col);
+        combatFxArc({ x: o.x, z: o.z }, yaw, Math.min(1.45, spec.areaRadius), col);
         combatFxSphere(aim.x, 0.9, aim.z, col, 0.12, 0.2, 2.0);
+        combatFxRing(aim.x, aim.z, col, spec.areaRadius, 0.4, 0.035);
+        combatFxRing(aim.x, aim.z, 0xffffff, spec.areaRadius * 0.96, 0.28, 0.04);
       } else if (kind === 'dashImpact') {
         combatFxDash({ x: o.x, z: o.z }, aim);
+        combatFxRing(aim.x, aim.z, 0x54e6ff, spec.areaRadius, 0.42, 0.035);
       } else if (kind === 'swordWave') {
         combatFxArc({ x: o.x, z: o.z }, yaw, 1.38, 0x66efff);
         combatFxRing(o.x, o.z, 0x8ff4ff, 0.75, 0.42, 0.05);
@@ -1762,7 +1771,8 @@ async function boot(): Promise<void> {
     if (!combatArena) return;
     if (combatDirector) { combatDirector.setAuto(false); combatDirector.reset(); }
     combatArmOverride = null; combatTorsoOverride = null; combatAttackAnim = null; combatWasAttacking = false;
-    for (const sg of ['spine1', 'spine2', 'spine3'] as const) { control.manual.clearAngle(sg, 1); control.manual.clearAngle(sg, 2); }
+    combatAimTwist = 0; combatAimTarget = 0; combatTorsoWasApplied = false;
+    control.setCombatTorsoTwist(0);
     if (!heldProp) control.manual.clear();
     combatBombTrailAt.clear();
     combatArena.clearTargets();
@@ -1779,30 +1789,28 @@ async function boot(): Promise<void> {
   function combatUpdateFrame(dt: number): void {
     if (!combatArena || !combatDirector) return;
     const simDt = Math.min(0.1, Math.max(0, dt));
+    const lowerNow = control.walkActive || control.singleLegActive || control.standTurnBusy
+      || !!summonRt || !!armorRt || !!dashRt || !!squatRt;
+    if (lowerNow) combatLowerIdleAt = sim.clock;
+    combatAimTwist = 0; combatAimTarget = 0;
     combatDirector.update(simDt);
     const active = combatDirector.active;
+    let attackTwist = 0;
     if (active) {
       const poses = combatArmPoses(active.kind, active.t, active.spec, combatAttackHand);
-      const torso = combatTorsoPose(active.kind, active.t, active.spec);
+      attackTwist = combatTorsoPose(active.kind, active.t, active.spec).twist;
       combatArmOverride = { l: poses.l, r: poses.r };
-      combatTorsoOverride = torso;
       applyArmPose(control.manual, 'l', poses.l);
       applyArmPose(control.manual, 'r', poses.r);
-      for (const sg of ['spine1', 'spine2', 'spine3'] as const) {
-        control.manual.setAngle(sg, 1, torso.twist / 3, 260, 22);
-        control.manual.setAngle(sg, 2, torso.pitch / 3, 180, 16);
-      }
       combatWasAttacking = true;
     } else if (combatWasAttacking) {
       combatWasAttacking = false;
       combatArmOverride = null;
-      combatTorsoOverride = null;
-      for (const sg of ['spine1', 'spine2', 'spine3'] as const) {
-        control.manual.clearAngle(sg, 1);
-        control.manual.clearAngle(sg, 2);
-      }
       if (!heldProp) control.manual.clear();
     }
+    // 挥砍/投弹蓄力时把转腰量叠加给站立伺服 qRef（kp/kd 与右正反馈不停），不覆盖脊柱。
+    combatTorsoOverride = null;
+    control.setCombatTorsoTwist(attackTwist);
 
     // 蓄力剑气：光束锁定预瞄点 + 蓄能火星/光环；释放瞬间转成挥砍弧光与月牙剑气。
     const charging = !!active && active.kind === 'swordWave' && !active.released;

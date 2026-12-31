@@ -100,6 +100,7 @@ export class ControlModule {
   readonly prediction: PredictionLayer;
   /** 下盘命令层：状态切换只换这个实例；PD 执行层不换。 */
   lowerCommand: LowerBodyCommand;
+  private combatTorsoTwist = 0;
   private readonly squatDownCommand: SquatDownCommand;
   private readonly riseV2Command: RiseCommandV2;
   private readonly squatCommand: SquatCommand;
@@ -334,6 +335,11 @@ export class ControlModule {
 
   stopStandTurn(): void {
     this.standCommand.stopTurn();
+  }
+
+  /** 战斗层叠加的转腰量：只加在站立伺服的脊柱 yaw 目标上，不覆盖右正/支撑反馈。 */
+  setCombatTorsoTwist(rad: number): void {
+    this.combatTorsoTwist = Number.isFinite(rad) ? rad : 0;
   }
 
   get standTurnActive(): boolean {
@@ -629,6 +635,17 @@ export class ControlModule {
       const stage0Now = stage0ThisTick;
       (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE = lowerV2Owned ? 1 : 0;
       const out = cmd.step({ world: this.world, sensors: this.sensors, dt, upperOnly, setComTarget: (x, z) => this.warner.setComTarget(x, z), supportClean: (side) => supportClean({ sensors: this.sensors, bal: this.warner, body: this.world.body, world: this.world }, side), stage0: stage0Now });
+      if (out.qRef && Math.abs(this.combatTorsoTwist) > 1e-4 && (standV2Owned || riseV2Owned)) {
+        const add = this.combatTorsoTwist / 3;
+        for (const sg of ['spine1', 'spine2', 'spine3'] as const) {
+          const di = this.world.body.dofByName(sg, 1);
+          if (di >= 0) {
+            out.qRef[di] = (out.qRef[di] ?? 0) + add;
+            if (out.kp) out.kp[di] = Math.max(out.kp[di] ?? 0, 650);
+            if (out.kd) out.kd[di] = Math.max(out.kd[di] ?? 0, 38);
+          }
+        }
+      }
       if (out.delegate) {
         (globalThis as { __V3_LOWER_CMD?: boolean }).__V3_LOWER_CMD = false;
         if (singleLegOwned) {

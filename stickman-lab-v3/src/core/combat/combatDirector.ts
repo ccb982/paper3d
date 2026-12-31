@@ -48,7 +48,7 @@ export interface CombatDirectorState {
   balls: Array<{ id: number; x: number; z: number; vx: number; vz: number; hp: number; maxHp: number; alive: boolean; dist: number }>;
 }
 
-const FACE_TOL = 0.35;
+const FACE_TOL = 0.65;
 const wrapPi = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 
 export class CombatDirector {

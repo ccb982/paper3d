@@ -29,34 +29,34 @@ export interface AttackSpec {
 export const ATTACK_SPECS: Record<AttackKind, AttackSpec> = {
   punch: {
     kind: 'punch', label: '空手直拳', weapon: 'none',
-    minRange: 0, maxRange: 1.05, areaRadius: 0.62, damage: 12,
+    minRange: 0, maxRange: 1.05, areaRadius: 5.0, damage: 12,
     windup: 0.16, duration: 0.36, cooldown: 0.34,
   },
   elbow: {
     kind: 'elbow', label: '空手肘击', weapon: 'none',
-    minRange: 0, maxRange: 0.92, areaRadius: 0.6, damage: 18,
+    minRange: 0, maxRange: 0.92, areaRadius: 5.0, damage: 18,
     windup: 0.15, duration: 0.38, cooldown: 0.42,
   },
   swordSlash: {
     kind: 'swordSlash', label: '持剑挥砍', weapon: 'knife',
-    minRange: 0, maxRange: 1.55, areaRadius: 1.0, damage: 26,
-    windup: 0.27, duration: 0.66, cooldown: 0.5,
+    minRange: 0, maxRange: 1.55, areaRadius: 5.0, damage: 26,
+    windup: 0.42, duration: 0.86, cooldown: 0.5,
   },
   swordWave: {
     kind: 'swordWave', label: '蓄力剑气斩', weapon: 'knife',
     minRange: 1.15, maxRange: 80.0, areaRadius: 0.95, damage: 22,
-    windup: 2.4, duration: 3.2, cooldown: 1.8,
+    windup: 2.4, duration: 3.4, cooldown: 1.8,
     projectileSpeed: 30.0, projectileDuration: 4.0,
   },
   bombThrow: {
     kind: 'bombThrow', label: '投掷炸弹', weapon: 'bomb',
-    minRange: 0.2, maxRange: 24.0, areaRadius: 1.55, damage: 48,
-    windup: 0.36, duration: 0.78, cooldown: 1.0,
-    projectileSpeed: 8.0, bombRadius: 1.55,
+    minRange: 0.2, maxRange: 80.0, areaRadius: 1.55, damage: 48,
+    windup: 0.62, duration: 1.16, cooldown: 1.0,
+    projectileSpeed: 14.0, bombRadius: 1.55,
   },
   dashImpact: {
     kind: 'dashImpact', label: '冲刺撞击', weapon: 'any',
-    minRange: 2.5, maxRange: 12.0, areaRadius: 1.1, damage: 32,
+    minRange: 2.5, maxRange: 12.0, areaRadius: 5.0, damage: 32,
     windup: 0.22, duration: 0.46, cooldown: 1.15,
   },
 };
@@ -119,7 +119,7 @@ export interface CombatArenaOptions {
   rng?: () => number;
 }
 
-const DEFAULT_BOUNDS: CombatBounds = { minX: 0.85, maxX: 80.0, minZ: -0.58, maxZ: 0.58 };
+const DEFAULT_BOUNDS: CombatBounds = { minX: 0.85, maxX: 80.0, minZ: -0.42, maxZ: 0.42 };
 const TAU = Math.PI * 2;
 const clamp = (v: number, a: number, b: number): number => Math.max(a, Math.min(b, v));
 
@@ -286,7 +286,7 @@ export class CombatArena {
     }
     if (kind === 'bombThrow') {
       const d = Math.hypot(ball.x - origin.x, ball.z - origin.z);
-      const flight = clamp(0.55 + d / (spec.projectileSpeed ?? 8), 0.6, 3.2);
+      const flight = clamp(0.55 + d / (spec.projectileSpeed ?? 14), 0.6, 6.0);
       const lead = spec.windup + flight;
       const p = this.predict(ball, lead);
       return { x: p.x, z: p.z, t: lead };
@@ -339,12 +339,12 @@ export class CombatArena {
   spawnBomb(origin: { x: number; y: number; z: number }, landing: { x: number; z: number }): CombatProjectile {
     const spec = ATTACK_SPECS.bombThrow;
     const dist = Math.hypot(landing.x - origin.x, landing.z - origin.z);
-    const duration = clamp(0.55 + dist / (spec.projectileSpeed ?? 8), 0.6, 3.2);
+    const duration = clamp(0.55 + dist / (spec.projectileSpeed ?? 14), 0.6, 6.0);
     const p: CombatProjectile = {
       id: this.nextProjId++, kind: 'bomb', x: origin.x, y: origin.y, z: origin.z,
       sx: origin.x, sy: origin.y, sz: origin.z, tx: landing.x, ty: 0.16, tz: landing.z,
       t: 0, duration, radius: 0.15, areaRadius: spec.bombRadius ?? spec.areaRadius, damage: spec.damage,
-      alive: true, arcHeight: clamp(0.45 + dist * 0.16, 0.5, 2.6), spin: 0, trail: [],
+      alive: true, arcHeight: clamp(0.45 + dist * 0.16, 0.5, 3.6), spin: 0, trail: [],
     };
     this.projectiles.push(p);
     this.events.push({ type: 'projectile', projectile: p });
