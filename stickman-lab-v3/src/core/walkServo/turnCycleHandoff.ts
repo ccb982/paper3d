@@ -5,12 +5,12 @@
  *   - 新支撑脚真实接触、已承重且未打滑，旧脚允许卸载；
  *   - COM 与 XCoM 都落在双脚公共 AZR 内（可支撑、可捕获）；
  *   - 交接后下一周期全部从实测双脚重新初始化（中点/宽度/角色互换），
- *     不再沿用初始 center0、累计槽位或落地锚点；左右转仅 direction 符号不同。
+ *     交接不需要转向方向和后续步输入。
  */
 import type { Stage0FootState } from '../servo/pipelineTypes';
 import type { SingleLegSide } from '../singleLegServo/singleLegPosture';
 import { azrMargin, buildAllowableZmpRegion } from './supportCommand';
-import { predictCom } from './predictCom';
+import { xcomPoint } from './predictCom';
 
 export interface TurnCycleHandoffInput {
   feet: readonly [Stage0FootState, Stage0FootState];
@@ -19,9 +19,6 @@ export interface TurnCycleHandoffInput {
   /** 当前支撑脚/摆动脚（周期结束前角色）。 */
   stance: SingleLegSide;
   swing: SingleLegSide;
-  /** 兼容原地转向调用。交接仅消费本拍支撑事实，不读取后续步。 */
-  direction: 1 | -1;
-  nextStepYaw: number;
   /** 新支撑脚 CWC/支撑范围内的安全内缩（m，缺省 0）。 */
   margin?: number;
   /** 交接时新支撑脚最小载荷份额（缺省 0.52，与直行双支撑 stanceMinFrac 同口径）。 */
@@ -39,6 +36,8 @@ export interface TurnCycleHandoffResult {
   nextWidth: number;
   azrMargin: number;
   xcomAzrMargin: number;
+  /** 外推重心到新脚实测支撑区边缘的距离。缺少足底多边形时为 null。 */
+  xcomStanceMargin: number | null;
   xcom: { x: number; z: number };
 }
 
@@ -54,14 +53,17 @@ export function evaluateTurnCycleHandoff(inp: TurnCycleHandoffInput): TurnCycleH
   if (newFoot.state !== 'loaded') reasons.push('not-loaded');
   if (newFoot.gripLevel === 'lost' || newFoot.gripState === 'lost' || newFoot.gripState === 'slipping') reasons.push('grip-lost');
   // 与直行双支撑一致：新支撑脚已接过主要载荷（旧脚已基本卸重）才允许抬旧脚。
-  const fzN = Number(newFoot.fz), fzO = Number(oldFoot.fz);
+  const fzN = newFoot.fz, fzO = oldFoot.fz;
   if (Number.isFinite(fzN) && Number.isFinite(fzO) && fzN + fzO > 1) {
     const shareMin = Math.max(0.5, Math.min(0.9, inp.loadShareMin ?? 0.52));
-    if (fzN / (fzN + fzO) < shareMin) reasons.push('load-share');
+    if (fzN <= 0 || fzO < 0 || fzN / (fzN + fzO) < shareMin) reasons.push('load-share');
+  } else if (inp.loadShareMin !== undefined) {
+    // 查表步有明确的载荷要求，缺少有效的力读数时不能交接。
+    reasons.push('load-share');
   }
 
   const azr = buildAllowableZmpRegion(inp.feet, 0);
-  const xcom = predictCom({ com: inp.com, comY: inp.comY }).xcom;
+  const xcom = xcomPoint(inp.com, inp.comY);
   const comM = azr.length >= 3 ? azrMargin({ x: inp.com.x, z: inp.com.z }, azr) : -1;
   const xcomM = azr.length >= 3 ? azrMargin(xcom, azr) : -1;
   if (comM < 0) reasons.push('com-outside-azr');
@@ -72,12 +74,12 @@ export function evaluateTurnCycleHandoff(inp: TurnCycleHandoffInput): TurnCycleH
   // 等于要求在双支撑里完成 100% 侧向移重，窄脚宽下 CoP 权限不够会卡死/前倒。
   const ns = newFoot;
   const m = Math.max(0, inp.margin ?? 0);
-  const hull = Array.isArray(ns.supportPolygon) && ns.supportPolygon.length >= 3
-    ? ns.supportPolygon.map((q) => ({ x: q.x, z: q.z }))
-    : null;
-  if (hull) {
-    if (azrMargin({ x: inp.com.x, z: inp.com.z }, hull) < m) reasons.push('com-outside-next-stance');
-    if (azrMargin(xcom, hull) < m) reasons.push('xcom-outside-next-stance');
+  const hull = ns.supportPolygon;
+  let xcomStanceMargin: number | null = null;
+  if (hull?.length >= 3) {
+    xcomStanceMargin = azrMargin(xcom, hull);
+    if (azrMargin(inp.com, hull) < m) reasons.push('com-outside-next-stance');
+    if (xcomStanceMargin < m) reasons.push('xcom-outside-next-stance');
   } else {
     const bounds = {
       minX: ns.supportMinX + m, maxX: ns.supportMaxX - m,
@@ -102,6 +104,7 @@ export function evaluateTurnCycleHandoff(inp: TurnCycleHandoffInput): TurnCycleH
     nextWidth: width,
     azrMargin: comM,
     xcomAzrMargin: xcomM,
+    xcomStanceMargin,
     xcom,
   };
 }

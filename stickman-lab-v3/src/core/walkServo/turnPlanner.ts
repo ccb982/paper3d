@@ -43,7 +43,9 @@ export interface WalkTurnOptions {
   yawAuthority?: Partial<TurnYawAuthority>;
 }
 
-export type ResolvedTurnOptions = Required<Omit<WalkTurnOptions, 'cycles'>>;
+export type ResolvedTurnOptions = Required<Omit<WalkTurnOptions, 'cycles' | 'yawAuthority'>> & {
+  yawAuthority: TurnYawAuthority;
+};
 
 export interface PlanarPoint2 {
   x: number;

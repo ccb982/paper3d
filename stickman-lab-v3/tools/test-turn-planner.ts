@@ -353,10 +353,12 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
     gripLevel: 'ok', ...extra,
   }) as never;
   const feet = [foot('l', 0, 0.16), foot('r', 0, -0.16)] as never;
-  const base = { feet, com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, stance: 'r' as const, swing: 'l' as const, direction: 1 as const, nextStepYaw: 0.4 };
+  const base = { feet, com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, stance: 'r' as const, swing: 'l' as const };
   const ok = evaluateTurnCycleHandoff(base);
   check(ok.ready && ok.nextStance === 'l' && ok.nextSwing === 'r', '周期交接按 Stage0 loaded/AZR 判定并互换角色');
   check(near(ok.nextCenter.x, 0, 1e-9) && near(ok.nextCenter.z, 0, 1e-9) && near(ok.nextWidth, 0.32, 1e-9), '交接后用实测双脚重建下一周期中点/宽度');
+  const zero = evaluateTurnCycleHandoff({ ...base, feet: [foot('l', 0, 0.16, { fz: 0 }), foot('r', 0, -0.16, { fz: 600 })] });
+  check(!zero.ready && zero.reasons.includes('load-share'), '新脚实测载荷为零时不得交接');
   const air = evaluateTurnCycleHandoff({ ...base, feet: [foot('l', 0, 0.16, { contact: false, state: 'airborne' }), foot('r', 0, -0.16)] as never });
   check(!air.ready && air.reasons.includes('contact'), '无真实接触不得交接周期');
   const lost = evaluateTurnCycleHandoff({ ...base, feet: [foot('l', 0, 0.16, { gripLevel: 'lost' }), foot('r', 0, -0.16)] as never });
@@ -426,10 +428,12 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
     gripLevel: 'ok', ...extra,
   }) as never;
   const ctl = new TurnCycleCoordinator('r');
-  const out = ctl.update({
-    dt: 0.01, engineMode: 'double', feet: [foot('l', 0, 0.16), foot('r', 0, -0.16)] as never,
+  const measuredHandoff = evaluateTurnCycleHandoff({
+    feet: [foot('l', 0, 0.16), foot('r', 0, -0.16)],
     com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, stance: 'r', swing: 'l',
-    direction: 1, nextStepYaw: 0.4, stopRequested: false,
+  });
+  const out = ctl.update({
+    engineMode: 'double', closedSteps: 0, stance: 'r', swing: 'l', measuredHandoff, stopRequested: false,
     stage1Residual: { copX: 0.01, copZ: 0, fz: 0 },
   });
   check(out.handoff.ready && out.feedback.saturated && out.feedback.copBiasX < 0, '协调器同时输出 handoff 与 Stage1 修正');
@@ -496,7 +500,7 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   check(near(b0.xcom.x, 0, 1e-9) && near(b0.xcom.z, 0.16, 1e-9), '边界携带预测 XCoM');
   const closed = closeTurnCycle({
     feet, com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, bodyYaw: 0,
-    stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4,
+    stance: 'r', swing: 'l',
   });
   check(closed.closed && closed.boundary !== null, 'Stage0 支撑/捕获满足时周期闭合');
   check(closed.boundary!.stance === 'l' && closed.boundary!.swing === 'r', '闭合边界角色互换');
@@ -504,18 +508,18 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   const notClosed = closeTurnCycle({
     feet: [foot('l', 0, 0.16, { state: 'airborne', contact: false }), foot('r', 0, -0.16)] as never,
     com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, bodyYaw: 0,
-    stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4,
+    stance: 'r', swing: 'l',
   });
   check(!notClosed.closed && notClosed.boundary === null, '未闭合时不产生下一周期边界');
   // 用闭合边界直接重开下一周期：脚位/朝向/宽度与实测一致，不依赖上一周期 center0
   const cw1 = closeTurnCycle({
     feet, com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, bodyYaw: 0,
-    stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4,
+    stance: 'r', swing: 'l',
   }).boundary!;
   const feet2 = [foot('l', 0.08, 0.12), foot('r', 0, -0.16)] as never;
   const cw2 = closeTurnCycle({
     feet: feet2, com: { x: 0, z: -0.16, vx: 0, vz: 0 }, comY: 0.93, bodyYaw: cw1.bodyYaw,
-    stance: cw1.stance, swing: cw1.swing, direction: 1, nextStepYaw: 0.4,
+    stance: cw1.stance, swing: cw1.swing,
   }).boundary!;
   check(cw2.stance === 'r' && cw2.swing === 'l', '第二周期从第一周期闭合边界的角色重开');
   check(near(cw2.center.x, 0.04, 1e-9) && near(cw2.center.z, -0.02, 1e-9), '第二周期中心取第二组实测双脚');
@@ -532,23 +536,23 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   const feet = [foot('l', 0, 0.16), foot('r', 0, -0.16)] as never;
   const slow = closeTurnCycle({
     feet, com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, bodyYaw: 0,
-    stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4, yawRate: 0,
+    stance: 'r', swing: 'l', yawRate: 0,
   });
   check(slow.closed, '中间周期：COM/XCoM 进新脚 CWC 且静止时闭合');
   const fast = closeTurnCycle({
     feet, com: { x: 0, z: 0.16, vx: 0.5, vz: 0 }, comY: 0.93, bodyYaw: 0,
-    stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4, yawRate: 0,
+    stance: 'r', swing: 'l', yawRate: 0,
   });
   check(!fast.closed, '中间周期：COM 速度未收敛不闭合');
   const spinning = closeTurnCycle({
     feet, com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, bodyYaw: 0,
-    stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4, yawRate: 0.8,
+    stance: 'r', swing: 'l', yawRate: 0.8,
   });
   check(!spinning.closed, '中间周期：yawRate 未收敛不闭合');
   const finalFeet = [foot('l', 0, 0.16), foot('r', 0, -0.16, { state: 'loaded' })] as never;
   const finalClose = closeTurnCycle({
     feet: finalFeet, com: { x: 0, z: 0, vx: 0, vz: 0 }, comY: 0.93, bodyYaw: 0,
-    stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4, finalStop: true,
+    stance: 'r', swing: 'l', finalStop: true,
   });
   check(finalClose.closed, '最终停止周期：双脚 loaded 且 COM/XCoM 在 AZR 即可闭合（不要求单脚 CWC）');
 }
@@ -583,7 +587,7 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   const feet = [foot('l', 0, 0.16, 620, 'touchdown'), foot('r', 0, -0.16, 80)] as never;
   const p = planTurnLoadSettle({
     feet, stance: 'r', swing: 'l', com: { x: 0, z: -0.16, vx: 0, vz: 0 }, comY: 0.93,
-    bodyYaw: 0, direction: 1, nextStepYaw: 0.4,
+    bodyYaw: 0,
   });
   check(near(p.actualNewShare, 80 / 700, 1e-6), 'LoadSettle 计算实测新脚载荷份额');
   check(p.desiredNewShare > p.actualNewShare, '新脚未达计划份额时要求继续增载');
@@ -591,7 +595,7 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   const p2 = planTurnLoadSettle({
     feet: [foot('l', 0, 0.16, 200), foot('r', 0, -0.16, 500)] as never,
     stance: 'r', swing: 'l', com: { x: 0, z: -0.16, vx: 0, vz: 0 }, comY: 0.93,
-    bodyYaw: 0, direction: 1, nextStepYaw: 0.4,
+    bodyYaw: 0,
   });
   check(p2.actualNewShare > p.actualNewShare && p2.closure.closed, '新脚升载且 COM/XCoM 在新脚 CWC 时闭合');
   const m = mirrorTimelineInput({
@@ -663,17 +667,17 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   }) as never;
   const unloadedOld = evaluateTurnCycleHandoff({
     feet: [foot('l', 0, 0.16, { fz: 620 }), foot('r', 0, -0.16, { fz: 40, state: 'touchdown' })] as never,
-    com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4,
+    com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, stance: 'r', swing: 'l',
   });
   check(unloadedOld.ready, '旧脚已卸重(touchdown) 不阻塞交接：新支撑脚 loaded 且 COM/XCoM 在其 CWC 即可');
   const oldAirborne = evaluateTurnCycleHandoff({
     feet: [foot('l', 0, 0.16, { fz: 700 }), foot('r', 0, -0.16, { fz: 0, contact: false, state: 'airborne' })] as never,
-    com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4,
+    com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, stance: 'r', swing: 'l',
   });
   check(oldAirborne.ready, '旧脚卸重到 contact=false 也不阻塞交接');
   const newNotLoaded = evaluateTurnCycleHandoff({
     feet: [foot('l', 0, 0.16, { fz: 60, state: 'touchdown' }), foot('r', 0, -0.16)] as never,
-    com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4,
+    com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, stance: 'r', swing: 'l',
   });
   check(!newNotLoaded.ready && newNotLoaded.reasons.includes('not-loaded'), '新支撑脚未 loaded 不得交接');
 }
@@ -739,7 +743,7 @@ const near = (a: number, b: number, tol: number): boolean => Math.abs(a - b) <= 
   check(near(sEnd.xcomRef.x, 0.04, 1e-9) && near(sEnd.xcomRef.z, 0.18, 1e-9), 'load 终点=实测新脚脚心');
   const lowShare = evaluateTurnCycleHandoff({
     feet: [foot('l', 0, 0.16, { fz: 80 }), foot('r', 0, -0.16, { fz: 620, state: 'touchdown' })] as never,
-    com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, stance: 'r', swing: 'l', direction: 1, nextStepYaw: 0.4,
+    com: { x: 0, z: 0.16, vx: 0, vz: 0 }, comY: 0.93, stance: 'r', swing: 'l',
   });
   check(!lowShare.ready && lowShare.reasons.includes('load-share'), '新脚承重不足 52% 不得交接');
 }

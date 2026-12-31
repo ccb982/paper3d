@@ -88,7 +88,6 @@ export function planMirroredTurnCycle(inp: RightTurnCycleInput): RightTurnCycleP
     const loadSettle = planTurnLoadSettle({
       feet: inp.feet, stance: role.stance, swing: role.swing,
       com: inp.com, comY: inp.comY, bodyYaw: inp.bodyYaw,
-      direction: inp.direction, nextStepYaw: Math.abs(inp.stepYaw),
       captureMargin: inp.captureMargin,
     });
     return { role, timeline, loadSettle };
@@ -97,7 +96,6 @@ export function planMirroredTurnCycle(inp: RightTurnCycleInput): RightTurnCycleP
   const loadSettle = planTurnLoadSettle({
     feet: inp.feet, stance: role.stance, swing: role.swing,
     com: inp.com, comY: inp.comY, bodyYaw: inp.bodyYaw,
-    direction: inp.direction, nextStepYaw: Math.abs(inp.stepYaw),
     captureMargin: inp.captureMargin,
   });
   return { role, timeline, loadSettle };

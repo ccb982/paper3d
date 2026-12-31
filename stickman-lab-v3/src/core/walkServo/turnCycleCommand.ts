@@ -1,15 +1,14 @@
 /**
- * 行走命令层 · 原地转向周期协调器（状态机 + handoff + Stage1 residual 闭环）
+ * 行走命令层 · 周期状态回读与 Stage1 残差反馈
  *
- * 只做命令层决策，不写力矩/不改 PD：
+ * 不推进物理相位，不重新判定交接。
  * - 相位与闭合次数跟随引擎。实测交接结果只在双支撑接重时有效；
  * - `turnCycleHandoff` 按 Stage0 的实际支撑区、载荷和抓地判交接；
  * - Stage1 `residual/maxReachableCop` 转为下一拍的命令层修正（CoP 目标拉回可达域，
  *   并按残差给出 throttle），让“裁剪”成为闭环信号而不是 debug。
  */
-import type { Stage0FootState } from '../servo/pipelineTypes';
 import type { SingleLegSide } from '../singleLegServo/singleLegPosture';
-import { evaluateTurnCycleHandoff, type TurnCycleHandoffResult } from './turnCycleHandoff';
+import type { TurnCycleHandoffResult } from './turnCycleHandoff';
 import { type TurnCycleState, type TurnCycleStepResult, initTurnCycleState } from './turnCycleState';
 
 export interface Stage1Residual {
@@ -19,17 +18,11 @@ export interface Stage1Residual {
 }
 
 export interface TurnCycleCoordinatorInput {
-  dt: number;
   engineMode: 'prep' | 'swing' | 'transfer' | 'double' | 'hold';
   /** 由执行器提交的累计闭合数，双支撑持续多拍也只记一次。 */
   closedSteps: number;
-  feet: readonly [Stage0FootState, Stage0FootState];
-  com: { x: number; z: number; vx?: number; vz?: number };
-  comY: number;
   stance: SingleLegSide;
   swing: SingleLegSide;
-  direction: 1 | -1;
-  nextStepYaw: number;
   stopRequested: boolean;
   /** 复用本拍执行器实际采用的交接判据，包括表项中的速度和载荷阈值。 */
   measuredHandoff?: TurnCycleHandoffResult;
@@ -95,22 +88,14 @@ export class TurnCycleCoordinator {
   private evaluateEmptyHandoff(stance: SingleLegSide): TurnCycleHandoffResult {
     return {
       ready: false, reasons: [], nextStance: stance === 'l' ? 'r' : 'l', nextSwing: stance,
-      nextCenter: { x: 0, z: 0 }, nextWidth: 0, azrMargin: -1, xcomAzrMargin: -1, xcom: { x: 0, z: 0 },
+      nextCenter: { x: 0, z: 0 }, nextWidth: 0, azrMargin: -1, xcomAzrMargin: -1,
+      xcomStanceMargin: null, xcom: { x: 0, z: 0 },
     };
   }
 
   update(inp: TurnCycleCoordinatorInput): TurnCycleCoordinatorOutput {
-    const handoff = inp.engineMode !== 'double' || inp.stopRequested
-      ? this.evaluateEmptyHandoff(inp.stance)
-      : inp.measuredHandoff ?? evaluateTurnCycleHandoff({
-      feet: inp.feet,
-      com: inp.com,
-      comY: inp.comY,
-      stance: inp.stance,
-      swing: inp.swing,
-      direction: inp.direction,
-      nextStepYaw: inp.nextStepYaw,
-    });
+    const handoff = inp.engineMode === 'double' && !inp.stopRequested && inp.measuredHandoff
+      ? inp.measuredHandoff : this.evaluateEmptyHandoff(inp.stance);
     // 引擎已管理接触事件，协调器只投影实际相位。不能把每拍 double 当作新触地。
     const phase: TurnCycleState['phase'] = inp.engineMode === 'hold' ? 'done'
       : inp.engineMode === 'double' ? (handoff.ready ? 'handoff' : 'load-settle')

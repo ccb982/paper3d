@@ -1,6 +1,7 @@
 import type { LowerBodyCommand, LowerBodyContext, LowerBodyOutput } from '../command/lowerBody';
 import type { SingleLegReducedCommand, SingleLegState } from '../singleLegServo/singleLegReducedCommand';
 import type { SingleLegSide } from '../singleLegServo/singleLegPosture';
+import { worldAngles } from '../singleLegServo/singleLegFootPath';
 import type { Stage0FootState } from '../servo/pipelineTypes';
 import { WalkStandHandoff } from './walkStandHandoff';
 import type { StepPlan } from './walkStepPlan';
@@ -194,7 +195,7 @@ export class WalkServoCommand implements LowerBodyCommand {
       decision = 'next-' + s.frontFootSide;
     }
     debug.__SQC_WALK_STATE = {
-      ...s, active: !this.finished, stepCount: count, cycle: this.cycle,
+      ...s, active: !this.finished, stepCount: this.confirmedCount, cycle: this.cycle,
       pendingSupport: this.steps.pendingSide, stopping: this.stopping,
       targetSpeed: this.targetSpeed, stage2: this.stage2, app: this.app,
       turn: this.turn ? { mode: this.turn.mode, headingDelta: this.turn.headingDelta, radius: this.turn.radius ?? null } : null,
@@ -208,10 +209,12 @@ export class WalkServoCommand implements LowerBodyCommand {
       const l = foot(feet[0]!), r = foot(feet[1]!);
       const actual = s.swingSide === 'l' ? l : r;
       const target = s.landingTarget ?? s.swingTarget;
+      const yaw = this.usesCycleTable ? worldAngles(ctx.world.body.torso().rotation())[1] : 0;
+      const dx = l.x - r.x, dz = l.z - r.z;
       debug.__SQC_WALK_FEET = {
         l, r, stance: s.stanceSide, phase: s.phase, landStatus: s.result ?? s.support, actual, target,
         err: target && { x: actual.x - target.x, y: actual.y - target.y, z: actual.z - target.z },
-        spacing: { step: Math.abs(l.x - r.x), width: l.z - r.z },
+        spacing: { step: Math.abs(dx * Math.cos(yaw) - dz * Math.sin(yaw)), width: dx * Math.sin(yaw) + dz * Math.cos(yaw) },
       };
     }
     return out;

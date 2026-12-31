@@ -1,5 +1,6 @@
 import type { SingleLegSide } from '../singleLegServo/singleLegPosture';
 import type { WalkTurnOptions } from './turnPlanner';
+import type { TouchGateSpec } from './stepGate';
 
 // 只标定单步。左右镜像行由同一个基准生成，查不到的转角不能擅自替换。
 export interface ArcSegmentTuning {
@@ -46,6 +47,20 @@ export interface ArcSegmentTuning {
   handoffMargin: number;
   handoffShare: number;
   handoffTime: number;
+  /** 接重与停步边界。时间 s，角度 rad，速度 m/s，余量 m。 */
+  minDoubleTime: number;
+  maxBodyTilt: number;
+  maxFootTilt: number;
+  stopMargin: number;
+  stopSpeed: number;
+  /** 本步落脚的容差与持续确认时间。必须实触地。 */
+  touch: Readonly<TouchGateSpec & { hold: number }>;
+  /** 换重时，承重脚踝的平贴反馈。角度 rad，力矩 N·m。 */
+  sole: Readonly<{
+    load: number; loadRamp: number; tilt: number; ramp: number; kp: number; kd: number; limit: number;
+    /** 反复打滑累计时长（s）、支撑余量渐变区间（m）和贴地增益上限。 */
+    slipTime: number; marginRamp: number; maxGain: number;
+  }>;
   /** 探针验收通过才置 true。 */
   stable: boolean;
 }
@@ -63,14 +78,14 @@ export const ARC_SEGMENT_TABLE: readonly ArcSegmentTuning[] = Object.freeze([
     targetSpeed: 0.2,
     forwardSpeed: 0.24,
     radius: 0.85,
-    stepLength: 0.10,
+    stepLength: 0.117,
     maxSegments: 6,
     width: 0.235,
     toeOut: 25 * Math.PI / 180,
-    leadScale: 0.52,
+    leadScale: 0.61,
     leadGain: 1,
     minLead: 0.03,
-    maxLead: 0.14,
+    maxLead: 0.16,
     swingShift: 0.07,
     clearance: 0.055,
     yawCorrection: 0.15,
@@ -88,6 +103,19 @@ export const ARC_SEGMENT_TABLE: readonly ArcSegmentTuning[] = Object.freeze([
     handoffMargin: 0,
     handoffShare: 0.52,
     handoffTime: 0.025,
+    minDoubleTime: 0.06,
+    maxBodyTilt: 0.35,
+    maxFootTilt: 0.35,
+    stopMargin: 0.004,
+    stopSpeed: 0.28,
+    touch: Object.freeze({
+      xErrMax: 0.06, zErrMax: 0.08, heightMax: 0.012, minU: 0.80, tiltDeg: 18,
+      slipMax: 0.08, yawMax: 0.22, requireYaw: true, allowNoContact: false, hold: 0.08,
+    }),
+    sole: Object.freeze({
+      load: 0.25, loadRamp: 0.55, tilt: 0.07, ramp: 0.06, kp: 380, kd: 2, limit: 55,
+      slipTime: 0.04, marginRamp: 0.012, maxGain: 2.5,
+    }),
     stable: true,
   }),
 ]);

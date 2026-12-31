@@ -1,18 +1,18 @@
 /**
  * 行走命令层 · 转向周期闭合边界（Cycle Closure）
  *
- * 一个周期必须从实测双支撑边界开始、并回到可重新开始的实测双支撑边界：
+ * 周期从实测支撑状态开始，换重后以本拍脚位和重心交接。
  *   boundary(C0) --plan/execute--> boundary(C1) --plan/execute--> boundary(C2) ...
  *
- * 闭合条件不是“累计步数/初始槽位/锚点”，而是 Stage0 公共事实：
- *   双脚 contact + loaded、无 grip lost；COM 与 XCoM 在双脚公共 AZR；
- *   COM/XCoM 在下一周期支撑脚（当前摆动脚）的 CWC/支撑范围内；
+ * 闭合条件取自 Stage0 的实测支撑状态。
+ *   继续迈步时，新脚已接重、未打滑，允许旧脚卸载。停步时两脚都必须承重。
+ *   COM/XCoM 在公共 AZR 内，继续迈步时还要进入新脚支撑区。
  *   下一周期的 stance/swing/中心/宽度/朝向全部从实测双脚重建，周期内状态清零。
  */
 import type { Stage0FootState } from '../servo/pipelineTypes';
 import type { SingleLegSide } from '../singleLegServo/singleLegPosture';
 import { evaluateTurnCycleHandoff, type TurnCycleHandoffResult } from './turnCycleHandoff';
-import { predictCom } from './predictCom';
+import { xcomPoint } from './predictCom';
 
 export interface TurnCycleBoundary {
   /** 下一周期开始时的支撑脚/摆动脚（角色已互换）。 */
@@ -27,7 +27,7 @@ export interface TurnCycleBoundary {
   comY: number;
   /** 当前 XCoM（capture point）。 */
   xcom: { x: number; z: number };
-  /** 实测双脚快照（只读；下一周期 planner 直接消费）。 */
+  /** 当前物理帧实测双脚，只读。 */
   feet: readonly [Stage0FootState, Stage0FootState];
 }
 
@@ -39,8 +39,6 @@ export interface TurnCycleClosureInput {
   /** 当前周期结束前的角色（handoff 会互换）。 */
   stance: SingleLegSide;
   swing: SingleLegSide;
-  direction: 1 | -1;
-  nextStepYaw: number;
   /** 最终停止周期：闭合在双脚 AZR，不要求 COM 进入下一支撑脚 CWC。 */
   finalStop?: boolean;
   /** 中间周期闭合时 COM 速度上限（m/s，缺省 0.18）。 */
@@ -84,7 +82,7 @@ export function makeTurnCycleBoundary(inp: {
     bodyYaw: inp.bodyYaw,
     com,
     comY: inp.comY,
-    xcom: predictCom({ com, comY: inp.comY }).xcom,
+    xcom: xcomPoint(com, inp.comY),
     feet: inp.feet,
   };
 }
@@ -97,8 +95,6 @@ export function closeTurnCycle(inp: TurnCycleClosureInput): TurnCycleClosureResu
     comY: inp.comY,
     stance: inp.stance,
     swing: inp.swing,
-    direction: inp.direction,
-    nextStepYaw: inp.nextStepYaw,
     margin: Math.max(0, inp.captureMargin ?? 0.015),
   });
   const speed = Math.hypot(inp.com.vx ?? 0, inp.com.vz ?? 0);
@@ -155,8 +151,6 @@ export function planTurnDoubleClosure(inp: {
   stance: SingleLegSide;
   /** 引擎当前摆动脚（旧支撑脚）。 */
   swing: SingleLegSide;
-  direction: 1 | -1;
-  nextStepYaw: number;
   finalStop: boolean;
   captureMargin?: number;
   speedTol?: number;
@@ -192,8 +186,6 @@ export function planTurnDoubleClosure(inp: {
     // 闭合契约输入为“旧支撑脚/新落地脚”。
     stance: inp.swing,
     swing: inp.stance,
-    direction: inp.direction,
-    nextStepYaw: inp.nextStepYaw,
     finalStop: inp.finalStop,
     captureMargin: margin,
     speedTol: inp.speedTol,

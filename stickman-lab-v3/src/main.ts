@@ -44,6 +44,7 @@ import { RoamingPlayerView } from './render/roamingPlayerView';
 import { ChaseDirector } from './core/chase/chaseDirector';
 import { HaimaoPilot } from './core/chase/haimaoPilot';
 import { cycleWalk, lookupArcSegment } from './core/walkServo/arcSegmentTable';
+import type { WalkCycleResult } from './core/walkServo/walkCycle';
 import { randomWalkStream, singleArcCheck, type WalkCheck } from './walkCheck';
 import { seededRandom } from './seededRandom';
 import type { ChaseDecision, ChaseCapabilities } from './core/chase/chaseTypes';
@@ -3335,6 +3336,7 @@ ${jointDump().join('\n')}`;
             'recovered-step': '已应急落脚并恢复双支撑',
             'no-entry-support': '起姿缺少稳定双支撑',
             'no-weight-transfer': '未完成移重',
+            'unavailable-gait': '没有匹配的步态表项',
             'illegal-posture': '单支撑姿态未通过',
             'lost-support': '支撑脚失去接触',
             'no-touchdown': '落脚未稳定接地',
@@ -3350,7 +3352,8 @@ ${jointDump().join('\n')}`;
         const next = sls.pendingSupport ?? sls.frontFootSide;
         const nextText = next && (sls.pendingSupport || sls.phase === 'hold')
           ? ` · ${sls.pendingSupport ? '已预约' : '下一步'}${next === 'l' ? '左' : '右'}支撑` : '';
-        return `交替支撑 · 已完成 ${n('completedSteps')} 步 · ${phases[String(sls.phase)] ?? '-'}${posture}${recovery}${nextText} · 脚位偏差 ${(1000 * n('horizontalError')).toFixed(1)} mm · 脚掌倾角 ${(n('swingTilt') * 180 / Math.PI).toFixed(1)}° · 髋位移 ${(1000 * n('hipDrift')).toFixed(1)} mm · 落脚承重 ${(100 * n('swingLoad')).toFixed(0)}%\n`;
+        const done = n('closedCycles', n('completedSteps'));
+        return `交替支撑 · 已完成 ${done} 步 · ${phases[String(sls.phase)] ?? '-'}${posture}${recovery}${nextText} · 脚位偏差 ${(1000 * n('horizontalError')).toFixed(1)} mm · 脚掌倾角 ${(n('swingTilt') * 180 / Math.PI).toFixed(1)}° · 髋位移 ${(1000 * n('hipDrift')).toFixed(1)} mm · 落脚承重 ${(100 * n('swingLoad')).toFixed(0)}%\n`;
       })() +
       (() => {
         if (!control.walkActive) return '';
@@ -3376,12 +3379,19 @@ ${jointDump().join('\n')}`;
       })() +
       (() => {
         if (!control.walkActive) return '';
+        if (ownsWalk('free') && freePlan) {
+          const last = (globalThis as { __SQC_TURN_CYCLE?: { last?: WalkCycleResult } }).__SQC_TURN_CYCLE?.last;
+          const done = control.walkStepsDone - (freeStream?.start ?? 0);
+          const mode = freeStream ? `随机行走 · 种子 ${checkSeed} · 第 ${freeStream.batch + 1} 批` : '手动行走';
+          const residual = last ? ` · 上一步落脚偏差 ${Math.round(last.landingError * 1000)} mm · 朝向误差 ${(last.yawError * 180 / Math.PI).toFixed(1)}° · 支撑余量 ${Math.round(last.xcomMargin * 1000)} mm` : '';
+          return `${mode} · 已闭合 ${done}/${freePlan.input.count} 步${residual}\n`;
+        }
         const tr = (globalThis as unknown as { __SQC_FAST_TURN?: { mode?: string; phase?: string; completed?: number; psi?: number; targetYaw?: number; feetTarget?: { x: number; z: number } | null } }).__SQC_FAST_TURN;
         if (!tr || tr.psi === undefined) return '';
         const torsoYaw = worldAngles(sim.torso().rotation())[1] * 180 / Math.PI;
         const psi = Number(tr.psi) * 180 / Math.PI;
         const tgt = tr.feetTarget ? ` 落点(${tr.feetTarget.x.toFixed(2)},${tr.feetTarget.z.toFixed(2)})` : '';
-        return `转向 · 已完成 ${tr.completed ?? 0} 步 · ${String(tr.mode)}/${String(tr.phase)} · 计划 ${psi.toFixed(1)}° / 躯干 ${torsoYaw.toFixed(1)}°${tgt}
+        return `转向 · 已完成 ${control.walkStepsDone} 步 · ${String(tr.mode)}/${String(tr.phase)} · 计划 ${psi.toFixed(1)}° / 躯干 ${torsoYaw.toFixed(1)}°${tgt}
 `;
       })() +
       `动作: ${actName}   伺服: ${baseState()}${court ? ' · 法庭' : ''}   起立路径: ${

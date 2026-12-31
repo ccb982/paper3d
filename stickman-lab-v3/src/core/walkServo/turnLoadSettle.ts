@@ -15,8 +15,6 @@ export interface TurnLoadSettleInput {
   com: { x: number; z: number; vx?: number; vz?: number };
   comY: number;
   bodyYaw: number;
-  direction: 1 | -1;
-  nextStepYaw: number;
   /** 计划新脚载荷份额（0~1，默认 0.65）；实际 share 会向该值收敛。 */
   targetNewShare?: number;
   captureMargin?: number;
@@ -61,8 +59,6 @@ export function planTurnLoadSettle(inp: TurnLoadSettleInput): TurnLoadSettlePlan
     bodyYaw: inp.bodyYaw,
     stance: inp.swing,
     swing: inp.stance,
-    direction: inp.direction,
-    nextStepYaw: inp.nextStepYaw,
     finalStop: false,
     captureMargin: inp.captureMargin ?? 0.012,
   });

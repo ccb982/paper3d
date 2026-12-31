@@ -237,6 +237,7 @@ export interface TouchGateSpec {
   xErrMax: number;
   zErrMax: number;
   radialErrMax?: number;
+  heightMax?: number;
   minU: number;
   tiltDeg: number;
   slipMax: number;
@@ -285,14 +286,16 @@ export function resolveTouchSpec(kind: StepKind, isTurnPlan: boolean, alignMode:
   };
 }
 
-export function evaluateTouchdownGate(inp: TouchGateInput): TouchGateOutput {
-  const spec = resolveTouchSpec(inp.kind, inp.isTurnPlan, inp.alignMode, inp.alignLandingStep);
+export function evaluateTouchdownGate(
+  inp: TouchGateInput,
+  spec: Readonly<TouchGateSpec> = resolveTouchSpec(inp.kind, inp.isTurnPlan, inp.alignMode, inp.alignLandingStep),
+): TouchGateOutput {
   const xErr = Math.abs(inp.footX - inp.targetX);
   const zErr = Math.abs(inp.footZ - inp.targetZ);
   let passed: boolean;
   if (spec.radialErrMax !== undefined) passed = Math.hypot(xErr, zErr) <= spec.radialErrMax;
   else passed = xErr <= spec.xErrMax && zErr <= spec.zErrMax;
-  const heightOk = inp.footY <= inp.groundY + envNum('SQC_FAST_TOUCH_Y', 0.012);
+  const heightOk = inp.footY <= inp.groundY + (spec.heightMax ?? envNum('SQC_FAST_TOUCH_Y', 0.012));
   const tiltOk = inp.footTilt <= spec.tiltDeg * DEG;
   const slipOk = inp.slipSpeed <= spec.slipMax;
   const touchYawErr = Math.abs(Math.atan2(Math.sin(inp.actualFootYaw - inp.targetFootYaw), Math.cos(inp.actualFootYaw - inp.targetFootYaw)));

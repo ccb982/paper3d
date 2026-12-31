@@ -1,8 +1,10 @@
 // node tools/run.mjs _probe-walk-path -4,-4 1
 // 数字为带符号的弧线步数，s5 直行五步。逗号分隔命令，+ 分隔同一命令内的路段。
 // node tools/run.mjs _probe-walk-path random 3009
+// node tools/run.mjs _probe-walk-path random+random 1 none web   # 合并两批再停步
 // node tools/run.mjs _probe-walk-path random,random 1
-// 第三个参数可选 immediate/prep/swing/double/落脚次数，之后为起步和再次起步前等待的物理帧数。
+// 第三个参数可选 immediate/prep/swing/double/unloaded/落脚次数，之后为起步和再次起步前等待的物理帧数。
+// unloaded 在旧脚卸载、新脚尚未通过交接门时请求停止。
 // node tools/run.mjs _probe-walk-path random 1 none web   # 复现页面初始化及首帧发令
 // node tools/run.mjs _probe-walk-path 2+invalid 1         # 表中不存在该步，应该安全停住并报错
 import './_boot';
@@ -42,19 +44,20 @@ const pose = () => {
 };
 const busy = () => control.walkActive || control.singleLegActive || control.standTurnBusy;
 const random = seededRandom(seed);
-const commands = path.split(',').map(p => p === 'random'
-  ? randomWalkCheck(row, random).segments.map(s => s.steps * Math.sign(s.stepYaw)).join('+') : p);
+const commands = path.split(',').map(command => command.split('+').map(p => p === 'random'
+  ? randomWalkCheck(row, random).segments.map(s => s.steps * Math.sign(s.stepYaw)).join('+') : p).join('+'));
 const spec = commands.join(',');
 const results = [];
 let passed = true;
 for (const [index, command] of commands.entries()) {
   for (let i = 0; i < Number(index ? gap : initial === 'web' ? 1 : initial); ++i) w.advance(1);
-  const parts = command.split('+').map(str => str === 'invalid' ? { steps: 1, stepYaw: .123 } : ({
+  const tokens = command.split('+');
+  const parts = tokens.map(str => str === 'invalid' ? { steps: 1, stepYaw: .123 } : ({
     steps: Math.abs(Number(str.replace(/^s/, ''))),
     stepYaw: str.startsWith('s') ? 0 : Math.sign(Number(str)) * row.absDelta,
   }));
   const count = parts.reduce((s, p) => s + p.steps, 0);
-  const invalid = parts.findIndex(p => p.stepYaw === .123);
+  const invalid = tokens.indexOf('invalid');
   const expectFailure = invalid >= 0 && !stop;
   const expected = expectFailure ? parts.slice(0, invalid).reduce((s, p) => s + p.steps, 0) : count;
   const start = pose();
@@ -85,9 +88,11 @@ for (const [index, command] of commands.entries()) {
     if (!s) continue;
     const last: WalkCycleResult | undefined = g.__SQC_TURN_CYCLE?.last;
     if (last && last.index === cycles.length) cycles.push(last);
-    if (control.walkId !== id || control.walkStepsDone !== cycles.length
+    if (control.walkId !== id || control.walkStepsDone !== cycles.length || g.__SQC_WALK_STATE?.stepCount !== cycles.length
         || g.__SQC_TURN_CYCLE?.cycles !== cycles.length || reads.length > cycles.length + 1) fault ||= 'cycle-order';
-    if (s.completed < completed || s.completed > completed + 1) fault ||= 'count';
+    if (s.completed < completed || s.completed > completed + 1
+        || g.__SQC_TURN_CYCLE.contacts !== s.completed || s.completed < cycles.length
+        || s.completed > cycles.length + 1) fault ||= 'count';
     completed = s.completed;
     if (lastMode !== s.mode) {
       if (lastMode) phases.push([lastMode, r(w.clock - lastTime)]);
@@ -100,21 +105,28 @@ for (const [index, command] of commands.entries()) {
         const f = st.feet[s.stance === 'l' ? 0 : 1];
         const xc = xcomPoint({ x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ }, st.comY);
         const margin = azrMargin(xc, f.supportPolygon);
-        if (!f.contact || !(margin > 0) || !f.fz) fault ||= 'unsafe-lift';
+        if (!f.contact || !(margin > 0) || !f.fz || f.gripLevel === 'lost'
+            || f.gripState === 'lost' || f.gripState === 'slipping') fault ||= 'unsafe-lift';
+        if (completed > 0 && (last?.index !== completed - 1 || !s.gate?.handoffReady
+            || Math.abs(last.xcomMargin - margin) > 1e-8)) fault ||= 'handoff-margin';
         const yaw = worldAngles(torso.rotation())[1];
         travel += (xyz[0]! - px) * Math.cos(yaw) - (xyz[2]! - pz) * Math.sin(yaw);
         px = xyz[0]!; pz = xyz[2]!;
         lifts.push([completed + 1, s.stance, r(margin), r(yaw), ...pose().slice(0, 3)]);
       }
     }
-    if (!stopped && stop && (stop === s.mode || (Number(stop) > 0 && completed >= Number(stop)))) {
+    const unloading = stop === 'unloaded' && s.mode === 'double' && !s.stop.requested
+      && !g.__SQC_STAGE0.feet[s.swing === 'l' ? 0 : 1].contact && !s.gate?.handoffReady;
+    if (!stopped && stop && (stop === s.mode || unloading || (Number(stop) > 0 && completed >= Number(stop)))) {
       control.stopWalk(); stopped = true;
     }
   }
   phases.push([lastMode, r(w.clock - lastTime)]);
   const end = pose(), elapsed = r(w.clock - t0);
   travel += (end[0] - px) * Math.cos(end[3]) - (end[2] - pz) * Math.sin(end[3]);
-  const goal = start[3] + parts.reduce((v, p) => v + p.steps * p.stepYaw, 0);
+  const goal = start[3] + (stop || expectFailure
+    ? cycles.reduce((sum, cycle) => sum + cycle.stepYaw, 0)
+    : check.headingDelta);
   const yawError = r(Math.atan2(Math.sin(end[3] - goal), Math.cos(end[3] - goal)));
   if (busy()) fault ||= 'timeout';
   const result = control.walkResult;
@@ -141,12 +153,12 @@ for (const [index, command] of commands.entries()) {
     }
   }
   results.push({ command, id, count, completed, preps, holds, start, end, minY: r(minY), elapsed, travel: r(travel),
-    speed: r(travel / elapsed), previewError: stop ? null : r(Math.hypot(pathEnd.x - end[0], pathEnd.z - end[2])),
+    speed: r(travel / elapsed), previewError: stop || expectFailure ? null : r(Math.hypot(pathEnd.x - end[0], pathEnd.z - end[2])),
     afterStand: pose(), minMargin: cycles.length ? r(Math.min(...cycles.map(c => c.xcomMargin))) : null,
-    yawError, fault, lift0: lifts[0], closed: cycles.length, maxLandingError: r(Math.max(0, ...cycles.map(c => c.landingError))),
+    yawError, fault, result, lift0: lifts[0], closed: cycles.length, maxLandingError: r(Math.max(0, ...cycles.map(c => c.landingError))),
     maxYawError: r(Math.max(0, ...cycles.map(c => Math.abs(c.yawError)))),
     ...(fault || process.env.DETAIL ? { phases, lifts, reads, cycles, prep: g.__SQC_FAST_PREP,
-      gate: g.__SQC_FAST_WALK?.gate, state: g.__SQC_WALK_RESULT, hold: g.__SQC_FAST_TURN_HOLD } : {}) });
+      gate: g.__SQC_FAST_WALK?.gate, hold: g.__SQC_FAST_TURN_HOLD } : {}) });
   if (fault) { passed = false; break; }
 }
 console.log(JSON.stringify({ spec, seed, stop, passed, results }));
