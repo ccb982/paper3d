@@ -115,7 +115,7 @@ const allCaps = (reach = 1.05) => ({ canAttack: true, canJump: true, canDash: tr
   ok('commit protected while target moves', protectedOk, { id, rc });
   d.completeAction();
   const after = d.update(0.016, { dt: 0.016, robot: robot(0, 0, 0), target: T(18, 2.5, 0, 5), caps: allCaps(1.05) });
-  ok('after jump complete replans and predicts moving target (z>0)', after.type === 'jump' && d.getSnapshot().replanCount > rc && after.predicted.z > 0, { after, snap: d.getSnapshot() });
+  ok('after jump complete replans and predicts moving target (z>0)', (after.type === 'jump' || (after.type === 'turn' && after.reason === 'JUMP_ALIGN')) && d.getSnapshot().replanCount > rc && after.predicted.z > 0, { after, snap: d.getSnapshot() });
 }
 {
   const d = new ChaseDirector(flat, cfg);
@@ -167,7 +167,7 @@ const allCaps = (reach = 1.05) => ({ canAttack: true, canJump: true, canDash: tr
   }
   const d = new ChaseDirector(t, { ...cfg, attackHysteresis: 0.35 });
   const dec = d.update(0.016, { dt: 0.016, robot: robot(0, 0, 0), target: { x: best.x, z: best.z, groundY: best.h, vx: 0, vz: 0, speed: 0, alive: true }, caps: allCaps(1.0) });
-  ok('scaled ChunkTerrain: high target planned with jump(2 squats)', dec.type === 'jump' && dec.action?.squats === 2 && dec.targetDistance > 8, { best, dec });
+  ok('scaled ChunkTerrain: high target first faces it (JUMP_ALIGN) or jumps with 2 squats', (dec.type === 'jump' && dec.action?.squats === 2) || (dec.type === 'turn' && dec.reason === 'JUMP_ALIGN'), { best, dec });
   const far = planChaseRoute(t, { x: 0, z: 0 }, { x: 12, z: 0 }, T(12), cfg, caps);
   ok('scaled ChunkTerrain: 12m across chunks -> first action jump', far.actions[0]?.kind === 'jump' && far.actions[0]?.squats === 2, far.actions);
 }

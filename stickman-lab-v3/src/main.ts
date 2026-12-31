@@ -41,7 +41,7 @@ import { planRoute, type MoveAction, type RouteOptions, type RoutePlan } from '.
 import { buildChunkTerrainView } from './render/terrainChunkView';
 import { RoamingPlayer } from './core/movement/roamingPlayer';
 import { RoamingPlayerView } from './render/roamingPlayerView';
-import { ChaseDirector } from './core/chase/chaseDirector';
+import { ActionDirector } from './core/chase/actionDirector';
 import { HaimaoPilot } from './core/chase/haimaoPilot';
 import type { ChaseDecision, ChaseCapabilities } from './core/chase/chaseTypes';
 import type { TargetSnapshot } from './core/chase/chaseTypes';
@@ -207,12 +207,6 @@ async function boot(): Promise<void> {
   (globalThis as { __SQC_MAIN_READY?: unknown }).__SQC_MAIN_READY = { t: performance.now(), reset: true };
   let court: CourtState | null = null;
   let squatRt: SquatRuntime | null = null;
-  let chaseJump: { tx: number; tz: number; arcH: number; gravity: number[]; started: boolean; prevHook: ((w: World, dt: number) => void) | null; sx: number; sz: number; sxCur: number; szCur: number; t: number; dur: number; done: boolean; landingSquat?: boolean; landingStarted?: boolean; nextAt?: number; } | null = null;
-  function restoreChaseJumpGravity(): void {
-    if (!chaseJump) return;
-    const bodies = sim.body.allBodies;
-    for (let i = 0; i < bodies.length; i++) bodies[i]!.setGravityScale(chaseJump.gravity[i] ?? 1, true);
-  }
   let dashRt: DashRuntime | null = null;
   let dashWall: DashWall | null = null;
   let dashWallMesh: THREE.Group | null = null;
@@ -990,25 +984,6 @@ async function boot(): Promise<void> {
   };
   const finishSquatRequest = (): void => {
     const wasJump = activeSquatName === 'jump';
-    if (chaseJump) {
-      if (wasJump) {
-        if (chaseJump.done && !chaseJump.landingSquat) {
-          // 主跳跃落地已完成：强制补一段完整落地蹲起（蹲下→起立），完成后才释放动作。
-          chaseJump.landingSquat = true; chaseJump.nextAt = sim.clock + 0.15;
-        } else {
-          sim.externalStepHook = chaseJump.prevHook ?? null; restoreChaseJumpGravity(); chaseJump = null;
-        }
-      } else if (chaseJump.landingStarted) {
-        // 落地蹲起已完成：释放整个 jump 动作。
-        sim.externalStepHook = chaseJump.prevHook ?? null; restoreChaseJumpGravity(); chaseJump = null;
-      }
-    }
-    activeSquatName = null;
-    squatRt = null;
-    restoreSqdT();
-    __ENV.SQC_JUMP_MODE = '0';
-    if (squatButton?.classList.contains('active') || jumpButton?.classList.contains('active')) setActive(null);
-    jumpAwaitStand = wasJump;
     if (pendingJumpAfterCurrent) {
       pendingJumpAfterCurrent = false;
       queuedJumpAt = sim.clock + 0.35;
@@ -1814,7 +1789,7 @@ async function boot(): Promise<void> {
   viewer.scene.add(roamView.group);
   let roamEnabled = true;
   let chaseEnabled = true;
-  const chaseDirector = new ChaseDirector(terrainMap, {
+  const chaseDirector = new ActionDirector(terrainMap, {
     worldScale: terrainMap.worldScale, stepHeight: terrainMap.stepHeight,
   });
   const haimaoPilot = new HaimaoPilot();
@@ -1823,7 +1798,7 @@ async function boot(): Promise<void> {
     robot: () => { const p = combatRobotPos(); return { x: p.x, z: p.z, yaw: combatYaw() }; },
     target: () => { const t = roamer.getState(); return { x: t.x, z: t.z }; },
     safetyReason: () => robotMoveReadyReason(),
-    isWalkActive: () => control.walkActive || control.standTurnBusy || !!squatRt || !!chaseJump,
+    isWalkActive: () => control.walkActive || control.standTurnBusy || !!squatRt,
     startTurn: (deltaYaw: number): boolean => {
       // 近身对准 = 站立转身基元：一个周期（0.34s）的髋/踝转身，而不是整段多周期迈步转。
       // 实测 startStandTurn(hipYaw=-0.6) → world yaw 约 +0.62（符号相反）；hipYaw 限幅沿用战斗层 ±0.6。
@@ -1855,63 +1830,12 @@ async function boot(): Promise<void> {
         turn: { mode: 'arc', headingDelta: deltaYaw, radius: 0.85, forwardSpeed: speed, maxStepYaw: 0.30 },
       });
     },
-    startJumpAction: (to: { x: number; z: number }, arcHeight: number): boolean => {
-      // 完整跳跃：真实 startSquatRequest('jump') 负责起跳蹲起、起跳、落地蹲起/起立；
-      // 腾空阶段关重力+零速度（离地位移过程不受力），并沿高抛抛物线（sin 弧）平移到落点。
-      if (squatRt || chaseJump) return false;
-      const p = combatRobotPos();
-      const prev = sim.externalStepHook;
-      const arcHPhys = Math.max(1.4, Math.min(4.0, arcHeight || 1.6)); const durPhys = 2 * Math.sqrt(2 * arcHPhys / 9.81); chaseJump = { tx: to.x, tz: to.z, arcH: arcHPhys, gravity: [], started: false, prevHook: prev, sx: p.x, sz: p.z, sxCur: p.x, szCur: p.z, t: 0, dur: durPhys, done: false };
-      // 每次追击跳都重置 jump home 到当前位置：否则第二次跳跃仍用第一次的旧 home，重心被拉走起不来。
+    startJumpAction: (_to: { x: number; z: number }, _arcHeight: number): boolean => {
+      if (squatRt) return false;
       resetJumpHome(sim);
       startSquatRequest('jump', jumpButton ?? squatButton!);
-      if (!squatRt) { chaseJump = null; return false; }
-      let lastArcY = 0;
-      // 空中转身：腾空阶段允许整体绕竖直轴转向落点方向
-      const startYaw = combatYaw();
-      const wantYaw = Math.atan2(-(to.z - p.z), to.x - p.x);
-      const yawDelta = Math.atan2(Math.sin(wantYaw - startYaw), Math.cos(wantYaw - startYaw));
-      let lastRot = 0;
-      const up = new THREE.Vector3(0, 1, 0), qRot = new THREE.Quaternion(), vTmp = new THREE.Vector3(), cTmp = new THREE.Vector3();
-      sim.externalStepHook = (w, dt) => {
-        prev?.(w, dt);
-        if (!chaseJump) return;
-        const js = (globalThis as { __SQC_JUMP_STATE?: { phase?: string } }).__SQC_JUMP_STATE;
-        if (js?.phase !== 'air' || chaseJump.done) return;
-        const bodies = w.body.allBodies;
-        if (!chaseJump.started) {
-          chaseJump.started = true;
-          chaseJump.gravity = bodies.map(b => b.gravityScale());
-          for (const b of bodies) { b.setGravityScale(0, true); b.setLinvel({ x: 0, y: 0, z: 0 }, true); b.setAngvel({ x: 0, y: 0, z: 0 }, true); }
-        }
-        chaseJump.t += dt;
-        const u = Math.min(1, chaseJump.t / chaseJump.dur);
-        const nx = chaseJump.sx + (chaseJump.tx - chaseJump.sx) * u;
-        const nz = chaseJump.sz + (chaseJump.tz - chaseJump.sz) * u;
-        // 真实抛体：y = 4*u*(1-u)*H，飞行时间 T=2*sqrt(2H/g)，水平速度=水平距离/T。
-        const arcY = 4 * u * (1 - u) * chaseJump.arcH;
-        const sx = nx - chaseJump.sxCur, sz = nz - chaseJump.szCur, sy = arcY - lastArcY;
-        chaseJump.sxCur = nx; chaseJump.szCur = nz; lastArcY = arcY;
-        // 空中转身：围绕当前 COM 整体旋转（角速度按飞行时间均匀分配）
-        const rotNow = yawDelta * u;
-        const dRot = rotNow - lastRot; lastRot = rotNow;
-        if (Math.abs(dRot) > 1e-5) {
-          const com = new Float64Array(3); w.body.com(com);
-          cTmp.set(com[0]!, com[1]!, com[2]!);
-          qRot.setFromAxisAngle(up, dRot);
-          for (const b of bodies) {
-            const q = b.translation(); vTmp.set(q.x - cTmp.x, q.y - cTmp.y, q.z - cTmp.z).applyQuaternion(qRot);
-            b.setTranslation({ x: cTmp.x + vTmp.x, y: cTmp.y + vTmp.y, z: cTmp.z + vTmp.z }, true);
-            const bq = b.rotation(); const nq = new THREE.Quaternion(bq.x, bq.y, bq.z, bq.w).premultiply(qRot);
-            b.setRotation({ x: nq.x, y: nq.y, z: nq.z, w: nq.w }, true);
-          }
-        }
-        for (const b of bodies) { const q = b.translation(); b.setTranslation({ x: q.x + sx, y: q.y + sy, z: q.z + sz }, true); b.setLinvel({ x: 0, y: 0, z: 0 }, true); b.setAngvel({ x: 0, y: 0, z: 0 }, true); }
-        if (u >= 1) { chaseJump.done = true; restoreChaseJumpGravity(); for (const b of bodies) { b.setLinvel({ x: 0, y: 0, z: 0 }, true); b.setAngvel({ x: 0, y: 0, z: 0 }, true); } w.body.updateDofState(); }
-      };
       return true;
     },
-    startAirMove: (_kind: 'jump' | 'dash', _to: { x: number; z: number }, _arcHeight: number, _duration: number): boolean => false, // 假位移已彻底移除；接真实 DashRuntime 后再启用
     stopWalk: (): void => { control.stopWalk(); },
   };
   const chaseOverlay = new THREE.Group();
@@ -2176,7 +2100,7 @@ async function boot(): Promise<void> {
     chaseEnabled = on;
     const btn = buttons.find(b => b.dataset.act === 'chaseToggle') ?? null;
     if (btn) { btn.textContent = `追击算法：${chaseEnabled ? '开' : '关'}`; btn.classList.toggle('active', chaseEnabled); }
-    if (!chaseEnabled) { if (chaseJump) { sim.externalStepHook = chaseJump.prevHook ?? null; chaseJump = null; } haimaoPilot.cancel(pilotHost); pilotState = haimaoPilot.getState(); chaseDirector.abortAction(); chaseLockRing.visible = false; clearChaseOverlay(); lastChaseActionId = -1; lastChaseDrawKey = ''; lastAttackReqId = -1; lastChaseAttackAt = -99; }
+    if (!chaseEnabled) { haimaoPilot.cancel(pilotHost); pilotState = haimaoPilot.getState(); chaseDirector.abortAction(); chaseLockRing.visible = false; clearChaseOverlay(); lastChaseActionId = -1; lastChaseDrawKey = ''; lastAttackReqId = -1; lastChaseAttackAt = -99; }
     else if (combatDirector?.auto) {
       // 统一行动模块开启时关闭 CombatDirector 自主选招，只接受 ActionDirector 的攻击命令。
       combatDirector.setAuto(false);
@@ -2311,10 +2235,6 @@ async function boot(): Promise<void> {
     return false;
   }
   function terrainUpdateFrame(dt: number): void {
-    if (chaseJump?.landingSquat && !chaseJump.landingStarted && !squatRt && sim.clock >= (chaseJump.nextAt ?? 0)) {
-      chaseJump.landingStarted = true;
-      startSquatRequest('squat', squatButton ?? jumpButton!);
-    }
     const c = terrainCharacterQuery();
     terrainView.update(c.x, c.z);
     terrainView.setOverviewMode(viewer.isOverview());
@@ -2333,10 +2253,11 @@ async function boot(): Promise<void> {
       const rp = combatRobotPos(); const ryaw = combatYaw();
       const reach = heldProp ? (heldProp.kind === 'knife' ? 1.55 : 80) : 1.05;
       const caps: ChaseCapabilities = { canAttack: true, canJump: true, canDash: false, canTurn: true, weaponReach: reach }; // 真实 DashRuntime 未接前不产生 DASH 决策，避免假滑行
-      chaseDec = chaseDirector.update(rdt, {
+      const cmd = chaseDirector.update(rdt, {
         dt: rdt, target, caps,
         robot: { x: rp.x, z: rp.z, y: rp.y, yaw: ryaw, notReadyReason: robotDirectorSafetyReason(), canStartAttack: true },
       });
+      chaseDec = cmd.decision;
       drawChaseOverlay(chaseDec, roam);
       // 同步战斗层外部目标 + 在 ChaseDirector 给出 ATTACK 时向真实 CombatDirector 下单
       const tid = ensureRoamCombatTarget();

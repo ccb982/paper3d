@@ -225,6 +225,20 @@ export class ChaseDirector {
     }
 
     const action = plan.actions[0]!;
+    // 跳跃前转向由决策层统一产出（Pilot 不再自行决定转向），转完下一拍重新规划跳跃。
+    if (action.kind === 'jump' && caps.canTurn) {
+      const jyawErr = wrapPi(Math.atan2(-(action.to.z - robot.z), action.to.x - robot.x) - robot.yaw);
+      if (Math.abs(jyawErr) > 0.18) {
+        const turnAction: ChaseAction = {
+          kind: 'turn', from: { x: robot.x, y: robot.y, z: robot.z }, to: { x: robot.x, y: robot.y, z: robot.z },
+          distance: 0, reason: 'JUMP_ALIGN', turnDelta: jyawErr,
+        };
+        this.route = null; this.routeIndex = 0; this.current = turnAction;
+        this.committed = { kind: 'turn', elapsed: 0, limit: Math.max(0.3, Math.abs(jyawErr) / Math.max(0.1, cfg.turnRate) + 0.35) };
+        const dec = this.makeDecision('turn', 'JUMP_ALIGN', turnAction, { committed: true, predicted, dist, deltaH });
+        return dec;
+      }
+    }
     this.current = action;
     const committed = action.kind !== 'walk';
     if (committed) {

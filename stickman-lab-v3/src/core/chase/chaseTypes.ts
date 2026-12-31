@@ -63,7 +63,7 @@ export const DEFAULT_CHASE_CONFIG: ChaseConfig = {
 export type ChaseActionKind = 'walk' | 'dash' | 'jump' | 'turn' | 'attack';
 export type ChaseReason =
   | 'ATTACK' | 'ATTACK_ALIGN' | 'JUMP_HEIGHT_UP' | 'JUMP_HEIGHT_DOWN' | 'JUMP_FAR'
-  | 'DASH_MID' | 'WALK_NEAR' | 'DETOUR' | 'HOLD' | 'RECOVER' | 'TURN_ALIGN';
+  | 'DASH_MID' | 'WALK_NEAR' | 'DETOUR' | 'HOLD' | 'RECOVER' | 'TURN_ALIGN' | 'JUMP_ALIGN';
 
 export interface ChasePoint { x: number; y: number; z: number; }
 
