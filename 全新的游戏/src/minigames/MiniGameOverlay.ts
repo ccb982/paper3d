@@ -38,6 +38,16 @@ export class MiniGameOverlay {
     // ---- 遮罩 ----
     this.root = document.createElement('div');
     this.root.dataset.miniGame = this.game.id;
+    if (this.game.fullscreen) {
+      this.panel = this.content = this.root;
+      this.root.setAttribute('role','dialog');
+      this.root.setAttribute('aria-modal','true');
+      this.root.setAttribute('aria-label',this.game.title);
+      this.root.style.cssText='position:fixed;inset:0;z-index:1000;overflow:hidden;isolation:isolate';
+      document.body.appendChild(this.root);
+      window.addEventListener('keydown', this.onKeyDown, true);
+      return;
+    }
     this.root.style.cssText = [
       'position:fixed', 'inset:0', 'z-index:300',
       'display:flex', 'align-items:center', 'justify-content:center',

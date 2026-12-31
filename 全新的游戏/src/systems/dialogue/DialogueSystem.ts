@@ -43,7 +43,7 @@ export interface DialogueSystemOptions {
   itemManager: ItemManager;
   view: DialogueViewLike;
   /** 对话结束回调（参数 = start 时传入的 eventId；主动关闭不触发） */
-  onEnd?: (eventId: string | null) => void;
+  onEnd?: (eventId: string | null, action?: DialogueChoiceDef['action']) => void;
   /** ★ 奖励到手回调（每件物资/遗物各触发一次；UI 用它弹提示） */
   onGrant?: (grant: DialogueGrant) => void;
   /** ★ 对话打开回调（面板已渲染；上层据此主动释放鼠标 / 屏蔽世界输入） */
@@ -56,7 +56,7 @@ export class DialogueSystem {
   private readonly session: GameSession;
   private readonly itemManager: ItemManager;
   private readonly view: DialogueViewLike;
-  private readonly onEnd?: (eventId: string | null) => void;
+  private readonly onEnd?: DialogueSystemOptions['onEnd'];
   private readonly onGrant?: (grant: DialogueGrant) => void;
   private readonly onOpen?: () => void;
   private readonly onClose?: () => void;
@@ -135,7 +135,7 @@ export class DialogueSystem {
     if (!choice) return;
     this.applyEffects(choice.effects);
     if (choice.next) this.enter(choice.next);
-    else this.finish();
+    else this.finish(choice.action);
   }
 
   /** 主动关闭（模式退出等；不触发 onEnd 落账） */
@@ -182,14 +182,14 @@ export class DialogueSystem {
     });
   }
 
-  private finish(): void {
+  private finish(action?: DialogueChoiceDef['action']): void {
     const eventId = this.eventId;
     this.tree = null;
     this._nodeId = null;
     this.eventId = null;
     this.view.close();
     this.onClose?.();
-    this.onEnd?.(eventId);
+    this.onEnd?.(eventId,action);
   }
 
   /** 效果结算（物资入玩家背包 / 遗物永久生效 / 写标记 / 治疗） */

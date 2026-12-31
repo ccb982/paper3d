@@ -28,6 +28,7 @@ import type { FtxAsset } from '../../vendor/player/FtxAsset';
 
 /** ★ 访客身体外观/步态参数（每名访客一份；不填用默认值） */
 export interface VisitorBodyStyle {
+  shape?: 'rabbit';
   /** 身高（米；缺省 1.8） */
   height?: number;
   /** 整体尺寸倍率（缺省 1.8） */

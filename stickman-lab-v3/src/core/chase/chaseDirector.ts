@@ -158,11 +158,10 @@ export class ChaseDirector {
       const dx = tracked.x - robot.x, dz = tracked.z - robot.z;
       // 世界约定：+X 朝前，绕 Y 正方向把 +X 转向 -Z；desiredYaw = atan2(-dz, dx)
       const desiredYaw = Math.atan2(-dz, dx);
-      const yawErr = wrapPi(desiredYaw - robot.yaw);
-      // 先走/先动（含跳、冲）：目标还在移动且当前没对准时，不原地转身，先交给移动动作；
-      // 只有目标基本停住（或已经对准）才做近身转向/攻击对准。
-      const targetStill = tracked.speed <= 0.3;
-      if (Math.abs(yawErr) > cfg.faceTol && caps.canTurn && targetStill) {
+      // 已经贴在一起（距离≈0）不要求朝向，直接攻击，避免 0 向量导致原地转圈。
+      const yawErr = dist < 0.25 ? 0 : wrapPi(desiredYaw - robot.yaw);
+      // 攻击是移动模块之下的子动作：进入攻击距离后先停下→转身对准→攻击（不再因为目标在移动而跳过）。
+      if (Math.abs(yawErr) > cfg.faceTol && caps.canTurn) {
         this.attackHold = true;
         const action: ChaseAction = {
           kind: 'turn', from: { x: robot.x, y: robot.y, z: robot.z }, to: { x: robot.x, y: robot.y, z: robot.z },

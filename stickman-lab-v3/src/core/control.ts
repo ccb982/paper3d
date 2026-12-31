@@ -292,6 +292,8 @@ export class ControlModule {
   get walkActive(): boolean {
     return this.walkOn;
   }
+  /** 当前行走命令已完成的步数（每走一步由执行层请求停步时使用）。 */
+  get walkStepsDone(): number { return this.walkCommand.stepsDone; }
 
   startWalk(stanceSide: 'l' | 'r' = 'r', cycle = false, opts?: { targetSpeed?: number; stage2?: boolean; app?: boolean; maxSteps?: number; align?: boolean; plan?: import('./walkServo/walkStepPlan').StepPlan | null; turn?: import('./walkServo/turnPlanner').WalkTurnOptions | null }): boolean {
     if (baseState() !== 'stand' || this.walkOn) return false;

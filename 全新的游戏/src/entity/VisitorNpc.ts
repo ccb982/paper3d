@@ -24,8 +24,9 @@ import type { CharacterAnimMap } from '../systems/player/CharacterController';
 import type { CameraFrame } from '../services/camera/CameraController';
 import { FTXQuad } from '../services/render/FTXQuad';
 import type { FxRendererBase } from '../services/render/FxRendererBase';
-import { VisitorBodyRenderer, type VisitorBodyStyle } from '../services/render/VisitorBodyRenderer';
-import { VisitorModelRenderer, type VisitorModelStyle } from '../services/render/VisitorModelRenderer';
+import type { VisitorBodyStyle } from '../services/render/VisitorBodyRenderer';
+import { createVisitorBody } from '../services/render/createVisitorBody';
+import type { VisitorModelStyle } from '../services/render/VisitorModelRenderer';
 import type { VisitorBodyLike } from '../services/render/VisitorBodyLike';
 import { sameTeam } from '../services/combat/teams';
 import { RasterMap } from '../services/map/RasterMap';
@@ -267,13 +268,8 @@ export class VisitorNpcBase extends CharacterBase {
 
   /** ★ 渲染器：GLB 模型（def.model）/ 程序化身体（def.body）/ FTXQuad billboard 贴片 */
   protected createRenderer(scene: THREE.Scene): FxRendererBase | null {
-    if (this.def.model) {
-      const body = new VisitorModelRenderer(scene, this.def.model, this.anim?.source ?? null);
-      this.bodyRenderer = body;
-      return body;
-    }
-    if (this.def.body) {
-      const body = new VisitorBodyRenderer(scene, this.anim?.source ?? null, this.def.body);
+    if (this.def.model || this.def.body) {
+      const body = createVisitorBody(scene, this.anim?.source ?? null, this.def.body, this.def.model);
       this.bodyRenderer = body;
       return body;
     }

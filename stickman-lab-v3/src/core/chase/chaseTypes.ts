@@ -26,6 +26,8 @@ export interface ChaseConfig {
   stuckDist: number;
   maxCommitTime: number;
   maxJumpArc: number;
+  /** 远距跳落点与目标保留的距离（给后续冲刺/步行留出空间）。 */
+  jumpStandOff: number;
   /** 预测拦截提前量用的模式速度（世界米/秒） */
   predictJumpSpeed: number;
   predictDashSpeed: number;
@@ -52,6 +54,7 @@ export const DEFAULT_CHASE_CONFIG: ChaseConfig = {
   stuckDist: 0.15,
   maxCommitTime: 10,
   maxJumpArc: 12,
+  jumpStandOff: 5.5,
   predictJumpSpeed: 12,
   predictDashSpeed: 9,
   predictWalkSpeed: 1.2,

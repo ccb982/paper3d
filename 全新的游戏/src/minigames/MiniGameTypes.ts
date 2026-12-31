@@ -37,6 +37,8 @@ export interface MiniGame {
   readonly title: string;
   /** 面板副标题/玩法提示（可选） */
   readonly hint?: string;
+  /** 由游戏自行绘制全屏内容和退出按钮，仍由外壳接管 Esc 与清理。 */
+  readonly fullscreen?: boolean;
   /**
    * 挂载：把 DOM 加进 root，开始自己的循环。
    * ★ 必须能在 dispose 里**完整撤销**在这里做的一切（rAF/定时器/监听）。

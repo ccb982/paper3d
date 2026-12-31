@@ -21,8 +21,9 @@ import { EquipmentLayer } from '../../systems/itemPlayback/EquipmentLayer';
 import { VehicleRide } from '../../systems/itemPlayback/VehicleRide';
 import type { ItemManager } from '../../systems/inventory/ItemManager';
 import { loadFtxCached } from '../../services/fx/AssetCache';
-import { VisitorBodyRenderer, type VisitorBodyStyle } from '../../services/render/VisitorBodyRenderer';
-import { VisitorModelRenderer, type VisitorModelStyle } from '../../services/render/VisitorModelRenderer';
+import type { VisitorBodyStyle } from '../../services/render/VisitorBodyRenderer';
+import type { VisitorModelStyle } from '../../services/render/VisitorModelRenderer';
+import { createVisitorBody } from '../../services/render/createVisitorBody';
 import type { VisitorBodyLike } from '../../services/render/VisitorBodyLike';
 import baseRooms from '../../config/baseRooms.json';
 // ★ 2026-09-16：房间不再用 Box+MeshStandardMaterial 硬搭，改由
@@ -477,9 +478,7 @@ export class BaseScene {
         this.eventBodies.push(existing);
         continue;
       }
-      const body: VisitorBodyLike = e.model
-        ? new VisitorModelRenderer(this.sceneRef, e.model, e.asset ?? null)
-        : new VisitorBodyRenderer(this.sceneRef, e.asset ?? null, e.style);
+      const body = createVisitorBody(this.sceneRef, e.asset ?? null, e.style, e.model);
       body.setPosition(e.x, 0, e.z);
       body.setLocomotion(false, 0);
       body.update(0);

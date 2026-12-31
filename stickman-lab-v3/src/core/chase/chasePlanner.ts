@@ -117,10 +117,22 @@ export function planChaseRoute(
     if (caps.canJump) {
       // 远距受阻：直接跳过障碍到预测点；近距：先找可站越障落点再收尾。
       let landing: ChasePoint | null = null;
-      if (dist > cfg.farJumpDist) {
+      // 优先选“越过障碍后再留 jumpStandOff 给冲刺/走”的落点；不稳定则回落终点/越障点。
+      const ux = (goalP.x - startP.x) / Math.max(1e-6, dist), uz = (goalP.z - startP.z) / Math.max(1e-6, dist);
+      for (const off of [cfg.jumpStandOff, cfg.jumpStandOff * 0.7, cfg.jumpStandOff * 1.3]) {
+        const jl = dist - off;
+        if (jl < 0.6) continue;
+        const p = gp(terrain, startP.x + ux * jl, startP.z + uz * jl);
+        if (terrain.segmentBlocked(p, goalP).blocked) continue;
+        if (terrain.kindAt(p.x, p.z) === 'cliff') continue;
+        if (!landingOk(terrain, p, startP, goalP, cfg).ok) continue;
+        landing = p; break;
+      }
+      if (!landing && dist > cfg.farJumpDist) {
         const chk = landingOk(terrain, goalP, startP, goalP, cfg);
         if (chk.ok) landing = goalP;
-      } else {
+      }
+      if (!landing) {
         landing = findObstacleLanding(terrain, startP, goalP, cfg);
         if (!landing) {
           const chk = landingOk(terrain, goalP, startP, goalP, cfg);
@@ -145,11 +157,21 @@ export function planChaseRoute(
     return { ...base, rejectReason: 'blocked_no_route' };
   }
 
-  // 直线畅通：远距跳优先 → 中距冲刺 → 近距步行。
+  // 直线畅通：远距跳优先 → 跳到离目标 jumpStandOff 的合适距离 → 后续冲刺/步行/攻击。
   if (dist > cfg.farJumpDist && caps.canJump) {
-    const chk = landingOk(terrain, goalP, startP, goalP, cfg);
-    if (chk.ok) {
-      return { ...base, actions: [mkJump(terrain, startP, goalP, cfg, 'JUMP_FAR')] };
+    const ux = (goalP.x - startP.x) / dist, uz = (goalP.z - startP.z) / dist;
+    let landing: ChasePoint | null = null;
+    const offs = [cfg.jumpStandOff, cfg.jumpStandOff * 0.7, cfg.jumpStandOff * 1.3, 0];
+    for (const off of offs) {
+      const jl = Math.max(0, dist - off);
+      if (jl < 0.5) continue;
+      const p = gp(terrain, startP.x + ux * jl, startP.z + uz * jl);
+      if (landingOk(terrain, p, startP, goalP, cfg).ok) { landing = p; break; }
+    }
+    if (landing) {
+      const actions: ChaseAction[] = [mkJump(terrain, startP, landing, cfg, 'JUMP_FAR')];
+      if (hyp(landing, goalP) > 0.05) appendClear(actions, terrain, landing, goalP, cfg, caps);
+      return { ...base, actions };
     }
   }
   const actions: ChaseAction[] = [];

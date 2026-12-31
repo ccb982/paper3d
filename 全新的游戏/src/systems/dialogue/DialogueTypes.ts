@@ -33,6 +33,8 @@ export type DialogueEffectDef =
 
 export interface DialogueChoiceDef {
   text: string;
+  /** 结束对话时直接转交给模式。瞬时意图不写入存档。 */
+  action?: 'rabbit_dps' | 'stay';
   /** 跳转节点；缺省 = 结束对话 */
   next?: string;
   /** 选项可见/可选条件 */

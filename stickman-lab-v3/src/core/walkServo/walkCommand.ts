@@ -50,6 +50,8 @@ export class WalkServoCommand implements LowerBodyCommand {
   constructor(private readonly steps: StepEngine) {}
 
   get complete(): boolean { return this.finished; }
+  /** 本轮已完成的步数（相对 start 时）。 */
+  get stepsDone(): number { return Math.max(0, (this.steps.state()?.completedSteps ?? 0) - this.initialCount); }
 
   reset(): void {
     this.cycle = this.stopping = this.finished = false;

@@ -207,6 +207,7 @@ async function boot(): Promise<void> {
   (globalThis as { __SQC_MAIN_READY?: unknown }).__SQC_MAIN_READY = { t: performance.now(), reset: true };
   let court: CourtState | null = null;
   let squatRt: SquatRuntime | null = null;
+  let chaseJump: { tx: number; tz: number; squatsLeft: number; jumpStarted: boolean; nextAt: number; prevHook: ((w: World, dt: number) => void) | null; phase: string; t: number; dur: number; sx: number; sz: number; sxCur: number; szCur: number; done: boolean; } | null = null;
   let dashRt: DashRuntime | null = null;
   let dashWall: DashWall | null = null;
   let dashWallMesh: THREE.Group | null = null;
@@ -984,6 +985,7 @@ async function boot(): Promise<void> {
   };
   const finishSquatRequest = (): void => {
     const wasJump = activeSquatName === 'jump';
+    if (chaseJump && wasJump) { sim.externalStepHook = chaseJump.prevHook ?? null; chaseJump = null; }
     activeSquatName = null;
     squatRt = null;
     restoreSqdT();
@@ -1782,6 +1784,7 @@ async function boot(): Promise<void> {
   viewer.setGroundGridVisible(false);
   // 橙色巡游玩家 = 唯一追击目标（按 worldScale 缩小，属于世界）；不再有任何假海猫模型。
   const roamBounds = () => {
+    // 恢复橙色巡游玩家在整片已加载 3×3 chunk 内到处跑。
     const p = combatRobotPos();
     const cs = terrainMap.chunksAround(p.x, p.z, 1);
     let minCx = Infinity, maxCx = -Infinity, minCz = Infinity, maxCz = -Infinity;
@@ -1802,8 +1805,8 @@ async function boot(): Promise<void> {
     cell: terrainMap.cell,
     robot: () => { const p = combatRobotPos(); return { x: p.x, z: p.z, yaw: combatYaw() }; },
     target: () => { const t = roamer.getState(); return { x: t.x, z: t.z }; },
-    safetyReason: () => robotPilotReadyReason(),
-    isWalkActive: () => control.walkActive || control.standTurnBusy,
+    safetyReason: () => robotMoveReadyReason(),
+    isWalkActive: () => control.walkActive || control.standTurnBusy || !!squatRt || !!chaseJump,
     startTurn: (deltaYaw: number): boolean => {
       // 近身对准 = 站立转身基元：一个周期（0.34s）的髋/踝转身，而不是整段多周期迈步转。
       // 实测 startStandTurn(hipYaw=-0.6) → world yaw 约 +0.62（符号相反）；hipYaw 限幅沿用战斗层 ±0.6。
@@ -1813,9 +1816,13 @@ async function boot(): Promise<void> {
       return control.startStandTurn({ hipYaw, duration: 0.45, ankleYawShare: 0.15, ankleRollComp: 0.5 });
     },
     startWalkForward: (): boolean => {
+      // 单步行走：每次只走一步就停，下一步由 ChaseDirector 重新决策/重新对准；不再用 20 步连续走。
       control.actions.abort(); control.actions.idleEnabled = false;
+      // 用稳定的 app 连续引擎起步，pilot 在完成第 1 步后立刻 stopWalk()（walkstop 式对齐停步），
+      // 比 cycle=false/maxSteps=1 的硬停稳定得多（实测硬停会在单步后摔倒）。
       return control.startWalk('r', true, { targetSpeed: 0.20, stage2: true, app: true, maxSteps: 20 });
     },
+    stepsDone: (): number => control.walkStepsDone,
     startWalkArc: (deltaYaw: number): boolean => {
       control.actions.abort(); control.actions.idleEnabled = false;
       // 弧线走（walking turn）的初始支撑脚与原地转向相反：先摆外侧脚，身体/COM 才会向弧内侧走。
@@ -1824,11 +1831,41 @@ async function boot(): Promise<void> {
       // 之前沿用了原地转向的支撑脚（CCW→r / CW→l），会出现“身体向左转、COM 向右漂”的反向转弯。
       const initStance = deltaYaw < 0 ? 'l' as const : 'r' as const;
       const speed = 0.25;
+      // 弧线也只走一个周期（单步）：headingDelta ≤ 单周期上限，maxStepYaw 足够大保证 turnStepCount=1；
+      // cycle=false + maxSteps=1 保证这一步结束就停，下一步重新决策方向。
       return control.startWalk(initStance, true, {
         targetSpeed: speed, stage2: true, app: true,
         turn: { mode: 'arc', headingDelta: deltaYaw, radius: 0.85, forwardSpeed: speed, maxStepYaw: 0.30 },
       });
     },
+    startJumpAction: (to: { x: number; z: number }): boolean => {
+      // 一次完整跳跃 = 真实 jump 动作：起跳前蹲下→蹬伸腾空→到位置落地→落地蹲起→起立。
+      // 不再自己前置两次蹲起，也不做瞬时平移落地补位；只在真实 air 阶段叠加水平速度。
+      if (squatRt || chaseJump) return false;
+      const p = combatRobotPos();
+      const dx = to.x - p.x, dz = to.z - p.z;
+      const dist = Math.hypot(dx, dz);
+      const prev = sim.externalStepHook;
+      chaseJump = { tx: to.x, tz: to.z, squatsLeft: 0, jumpStarted: true, nextAt: 0, prevHook: prev, phase: '', t: 0, dur: 0.38, sx: p.x, sz: p.z, sxCur: p.x, szCur: p.z, done: false };
+      startSquatRequest('jump', jumpButton ?? squatButton!);
+      if (!squatRt) { chaseJump = null; return false; }
+      const vx = dist > 0.05 ? dx / 0.38 : 0, vz = dist > 0.05 ? dz / 0.38 : 0;
+      sim.externalStepHook = (w, dt) => {
+        prev?.(w, dt);
+        if (!chaseJump) return;
+        const js = (globalThis as { __SQC_JUMP_STATE?: { phase?: string } }).__SQC_JUMP_STATE;
+        if (js?.phase !== 'air') return;
+        const remX = chaseJump.tx - chaseJump.sxCur, remZ = chaseJump.tz - chaseJump.szCur;
+        const rem = Math.hypot(remX, remZ);
+        if (rem < 0.02) return;
+        const step = Math.min(rem, Math.hypot(vx, vz) * dt);
+        const sx = rem > 1e-6 ? (remX / rem) * step : 0, sz = rem > 1e-6 ? (remZ / rem) * step : 0;
+        chaseJump.sxCur += sx; chaseJump.szCur += sz;
+        for (const rb of w.body.allBodies) { const q = rb.translation(); rb.setTranslation({ x: q.x + sx, y: q.y, z: q.z + sz }, true); }
+      };
+      return true;
+    },
+    startAirMove: (_kind: 'jump' | 'dash', _to: { x: number; z: number }, _arcHeight: number, _duration: number): boolean => false, // 假位移已彻底移除；接真实 DashRuntime 后再启用
     stopWalk: (): void => { control.stopWalk(); },
   };
   const chaseOverlay = new THREE.Group();
@@ -1846,6 +1883,7 @@ async function boot(): Promise<void> {
   let lastChaseDrawKey = '';
   let lastAttackReqId = -1;
   let roamCombatTargetId = -1;
+  let lastChaseAttackAt = -99;
   let pilotState = haimaoPilot.getState();
   /** 橙色巡游玩家在战斗层的移动目标适配：每帧同步位置/速度，不显示球靶网格。 */
   function ensureRoamCombatTarget(): number {
@@ -2092,7 +2130,13 @@ async function boot(): Promise<void> {
     chaseEnabled = on;
     const btn = buttons.find(b => b.dataset.act === 'chaseToggle') ?? null;
     if (btn) { btn.textContent = `追击算法：${chaseEnabled ? '开' : '关'}`; btn.classList.toggle('active', chaseEnabled); }
-    if (!chaseEnabled) { haimaoPilot.cancel(pilotHost); pilotState = haimaoPilot.getState(); chaseDirector.abortAction(); chaseLockRing.visible = false; clearChaseOverlay(); lastChaseActionId = -1; lastChaseDrawKey = ''; lastAttackReqId = -1; }
+    if (!chaseEnabled) { if (chaseJump) { sim.externalStepHook = chaseJump.prevHook ?? null; chaseJump = null; } haimaoPilot.cancel(pilotHost); pilotState = haimaoPilot.getState(); chaseDirector.abortAction(); chaseLockRing.visible = false; clearChaseOverlay(); lastChaseActionId = -1; lastChaseDrawKey = ''; lastAttackReqId = -1; lastChaseAttackAt = -99; }
+    else if (combatDirector?.auto) {
+      // 统一行动模块开启时关闭 CombatDirector 自主选招，只接受 ActionDirector 的攻击命令。
+      combatDirector.setAuto(false);
+      const cb = buttons.find(b => b.dataset.act === 'combatAuto') ?? null;
+      if (cb) { cb.textContent = '自动战斗（攻击/移动）：关'; cb.classList.remove('active'); }
+    }
     return chaseEnabled;
   }
   function clearChaseOverlay(): void {
@@ -2113,12 +2157,18 @@ async function boot(): Promise<void> {
     if (combatLowerIdleAt >= 0 && sim.clock - combatLowerIdleAt < 1.0) return 'stand_settling';
     return null;
   }
+  /** 行走衔接安全门：不要求 1s 站立静置，只要真正回到 stand/双脚已落稳即可接下一步。 */
+  function robotMoveReadyReason(): string | null {
+    if (baseState() !== 'stand') return `stand:${baseState()}`;
+    if (control.walkActive || control.singleLegActive || control.standTurnBusy) return 'lower_busy';
+    if (summonRt) return 'summon'; if (armorRt) return 'armor'; if (dashRt) return 'dash'; if (squatRt) return 'squat';
+    if (((globalThis as { __SQC_STAND_V2_ACTIVE?: number }).__SQC_STAND_V2_ACTIVE ?? 0) !== 1) return 'stand_v2_inactive';
+    return null;
+  }
   /** 执行层安全门：Director 只感知外部异常（倒地/重组/召唤/冲刺/蹲起），不把自己的物理走/转当异常。 */
   function robotDirectorSafetyReason(): string | null {
-    if (summonRt) return 'summon'; if (armorRt) return 'armor'; if (dashRt) return 'dash'; if (squatRt) return 'squat';
-    if (dashEnded) return 'dash_ended';
-    const bs = baseState();
-    if (bs !== 'stand' && bs !== 'walk') return `state:${bs}`;
+    // 所有动作（跳/冲/走/蹲起/攻击）都是执行层自己主动发出的命令，不能把 squatRt/dashRt 当外部异常。
+    // 这里只保留真正的物理失败：倒地/重心过低。
     const p = combatRobotPos();
     if (p.y < 0.35) return 'fallen';
     return null;
@@ -2180,6 +2230,7 @@ async function boot(): Promise<void> {
     }
     void target;
   }
+
   function terrainRunAction(name: string): boolean {
     if (name === 'roamToggle') { setRoamEnabled(!roamEnabled); return true; }
     if (name === 'chaseToggle') { setChaseEnabled(!chaseEnabled); return true; }
@@ -2231,7 +2282,7 @@ async function boot(): Promise<void> {
       const target: TargetSnapshot = { x: roam.x, z: roam.z, groundY: roam.groundY, vx: roam.vx, vz: roam.vz, speed: roam.speed, alive: true };
       const rp = combatRobotPos(); const ryaw = combatYaw();
       const reach = heldProp ? (heldProp.kind === 'knife' ? 1.55 : 80) : 1.05;
-      const caps: ChaseCapabilities = { canAttack: true, canJump: true, canDash: true, canTurn: true, weaponReach: reach };
+      const caps: ChaseCapabilities = { canAttack: true, canJump: true, canDash: false, canTurn: true, weaponReach: reach }; // 真实 DashRuntime 未接前不产生 DASH 决策，避免假滑行
       chaseDec = chaseDirector.update(rdt, {
         dt: rdt, target, caps,
         robot: { x: rp.x, z: rp.z, y: rp.y, yaw: ryaw, notReadyReason: robotDirectorSafetyReason(), canStartAttack: true },
@@ -2250,9 +2301,11 @@ async function boot(): Promise<void> {
       // 避免排队攻击在海猫还在走路或转向时延迟误触发。
       const pilotIdle = !pilotState.startedTurn && !pilotState.startedWalk && !control.walkActive && !control.standTurnBusy;
       if (chaseDec.type === 'attack' && chaseDec.actionId !== lastAttackReqId && combatDirector && !combatDirector.active
-        && pilotIdle && robotPilotReadyReason() === null) {
+        && pilotIdle && robotPilotReadyReason() === null
+        && sim.clock - lastChaseAttackAt >= 1.5) {
         combatDirector.requestAttackOn(tid);
         lastAttackReqId = chaseDec.actionId;
+        lastChaseAttackAt = sim.clock;
       }
     } else {
       chaseLockRing.visible = false;

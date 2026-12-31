@@ -225,8 +225,16 @@
     "visitor_tutou": {
       "speaker": "兔头",
       "portrait": "/characters/protagonist/兔头.ftx3.gz",
-      "start": "n1",
+      "start": "invite",
       "nodes": {
+        "invite": {
+          "text": "博士，要测测你的 DPS 吗？我来当靶子。先说好，我可不会站着不动！打倒了我也能翻个跟头再起来。",
+          "choices": [
+            { "text": "开始 DPS 检测", "action": "rabbit_dps" },
+            { "text": "先聊点别的。", "next": "n1" },
+            { "text": "等会儿再测。", "action": "stay" }
+          ]
+        },
         "n1": {
           "text": "别、别盯着我的头看！……好吧，我承认，还挺可爱的。",
           "choices": [

@@ -36,6 +36,7 @@ export class RoamingPlayer {
     this.terrain = terrain;
     this.boundsProvider = boundsProvider;
     this.rng = opts.rng ?? Math.random;
+    // 橙色玩家速度按海猫真实步速缩放（世界再缩放×0.12），否则海猫永远追不上、只能看到直线走。
     this.speedScale = Math.max(0.1, terrain.worldScale);
     this.x = opts.x ?? terrain.cell * 1.5;
     this.z = opts.z ?? terrain.cell * 1.5;

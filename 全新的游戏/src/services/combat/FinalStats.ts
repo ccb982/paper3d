@@ -22,3 +22,12 @@ export type FinalStats = Pick<
 export function queryFinalStats(e: EntityBase): FinalStats {
   return e;
 }
+
+/** 普通弹与检测场共享的命中时攻击力、攻速换算。 */
+export function projectilePower(stats:Pick<FinalStats,'attackPower'>,formula:{min:number;ratio:number}):number {
+  return Math.max(formula.min,Math.round(stats.attackPower*formula.ratio));
+}
+
+export function attackInterval(stats:Pick<FinalStats,'attackSpeed'>,baseSeconds:number):number {
+  return baseSeconds*100/(100+stats.attackSpeed);
+}

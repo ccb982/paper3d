@@ -1,0 +1,57 @@
+<!doctype html><html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>兔头 · DPS 检测预览</title><link rel="icon" href="data:,">
+<style>body{margin:0;overflow:hidden;background:white}#talk{position:fixed;left:50%;bottom:9%;transform:translateX(-50%);padding:.6em 2em;color:white;background:#20232a;font:600 16px sans-serif;border:none;cursor:pointer}</style>
+</head><body><canvas></canvas><button id="talk">与兔头交谈</button><script type="module">
+import * as THREE from 'three';
+import {createNewSession} from './src/core/Session.ts';
+import {SaveSystem} from './src/core/SaveSystem.ts';
+import {ItemManager} from './src/systems/inventory/ItemManager.ts';
+import {DialogueSystem} from './src/systems/dialogue/DialogueSystem.ts';
+import {DialogueView} from './src/ui/shared/DialogueView.ts';
+import {VISITORS} from './src/config/visitors.ts';
+import {loadFtxCached} from './src/services/fx/AssetCache.ts';
+import {createVisitorBody} from './src/services/render/createVisitorBody.ts';
+import {closeMiniGame} from './src/minigames/index.ts';
+import {RabbitTrial} from './src/minigames/rabbit/RabbitTrial.ts';
+
+// 独立预览只使用内存样本，不能覆盖同源游戏的存档。
+SaveSystem.save=()=>{};
+const session=createNewSession(7),itemManager=new ItemManager(session);
+const canvas=document.querySelector('canvas'),talk=document.getElementById('talk');
+const params=new URLSearchParams(location.search),manual=params.has('manual');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true,preserveDrawingBuffer:manual});
+renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.08;
+const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(32,1,.1,50);
+const lamp=new THREE.DirectionalLight(0xfff8f3,2.1);lamp.position.set(4,8,5);
+scene.background=new THREE.Color(0xd7e2ec);scene.add(lamp,new THREE.HemisphereLight(0xffffff,0xa7b3c0,1.75));
+const def=VISITORS.find(v=>v.id==='tutou'),asset=await loadFtxCached(def.assetUrl);
+const body=createVisitorBody(scene,asset,def.body,def.model);
+function resize(){
+  renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));renderer.setSize(innerWidth,innerHeight);
+  camera.aspect=innerWidth/innerHeight;camera.position.set(0,2.1,7.9);camera.lookAt(0,1.32,0);camera.updateProjectionMatrix();
+}
+resize();addEventListener('resize',resize);
+const stats={attackPower:session.player.attackPower,attackSpeed:0};
+let game=null;
+function draw(dt=0){
+  if(game){game.update(dt);game.render()}
+  else {body.update(dt);renderer.render(scene,camera)}
+}
+function restore(){game=null;talk.hidden=false;draw()}
+const dialogue=new DialogueSystem({session,itemManager,view:new DialogueView(document.body),
+  onEnd:(_,action)=>{
+    if(action==='rabbit_dps'){
+      game=RabbitTrial.open(renderer,asset,()=>stats,restore);
+      draw();
+    }else restore();
+  }});
+talk.onclick=()=>{talk.hidden=true;dialogue.start(def.dialogue)};
+window.rabbitCheck={dialogue,body,renderer,canvas,stats,session,get game(){return game},draw,closeMiniGame};
+draw();
+if(!manual){
+  let last=performance.now();
+  renderer.setAnimationLoop(now=>{draw(Math.min(.1,(now-last)/1000));last=now});
+}
+addEventListener('pagehide',e=>{if(!e.persisted){renderer.setAnimationLoop(null);closeMiniGame();body.dispose();renderer.dispose()}});
+</script></body></html>

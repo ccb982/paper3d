@@ -140,9 +140,7 @@ import { entityPerf } from '../entity/EntityPerf';
 import { NpcEntity } from '../entity/NpcEntity';
 import { VisitorNpcBase } from '../entity/VisitorNpc';
 import { VisitorManager } from '../systems/visitors/VisitorManager';
-import type { VisitorBodyStyle } from '../services/render/VisitorBodyRenderer';
-import type { VisitorModelStyle } from '../services/render/VisitorModelRenderer';
-import type { FrameAssetSource } from '../services/fx/AssetSource';
+import { interiorVisitors } from '../systems/visitors/InteriorVisitors';
 import {
   createSolidBulletAsset, createArrowAsset, ARROW_BASE_WIDTH,
   createFireballAsset, FIREBALL_BASE_WIDTH,
@@ -165,7 +163,7 @@ import { applyDamage } from '../services/combat/DamagePipeline';
 import { scatterDir } from '../services/combat/Scatter';
 import { applyHeal } from '../services/combat/Healing';
 import { effectSystem } from '../services/combat/EffectSystem';
-import { queryFinalStats } from '../services/combat/FinalStats';
+import { attackInterval, queryFinalStats } from '../services/combat/FinalStats';
 import { deployableHp } from '../config/deployableHp';
 import { eventBus } from '../core/EventBus';
 import { computeRelicModifiers, dailySpawnPoint } from '../core/Session';
@@ -195,6 +193,7 @@ import { ZcSummonGame } from '../minigames/zc/ZcSummonGame';
 import { ZcSummonOrder, ZC_ASSET } from '../minigames/zc/ZcSummonOrder';
 import { isZcSummonField } from '../minigames/zc/ZcSummonLocation';
 import { tryStartPrintingFromFlags } from '../minigames/printing/startPrinting';
+import { RabbitTrial } from '../minigames/rabbit/RabbitTrial';
 import { WorldSpawner, type SpawnDeps, type MobDef, SENTINEL_TAUNT_RADIUS, COVER_TAUNT_RADIUS, AGENT_SOURCE } from '../systems/spawn/WorldSpawner';
 
 // ★ 复活倒计时阶梯 / 血量保底已下沉 systems/player/PlayerPipeline.ts（架构 §7）
@@ -424,12 +423,9 @@ export class WorldMode implements IGameMode {
   private nearbyVisitor: VisitorNpcBase | null = null;
   /** 正在对话的访客（结束统一收尾：途中续行 / 舰内离舰） */
   private pendingVisitor: VisitorNpcBase | null = null;
+  private rabbitTrial: RabbitTrial | null = null;
   /** 本次出击天数（访客按天生成） */
   private curDay = 1;
-  /** ★ 舰内访客站位（房间本地坐标；按到舰顺序分配） */
-  private static readonly VISITOR_ANCHORS = [
-    { x: -7, z: 3 }, { x: 7, z: 3 }, { x: -7, z: -2 }, { x: 7, z: -2 }, { x: 0, z: 6 },
-  ];
   private protagonistAssetRef: FtxAsset | null = null;
   /** ★ Boss 战（抽到普瑞赛斯 → 四维空间；击败 = 通关） */
   private bossRun = false;
@@ -1183,7 +1179,7 @@ export class WorldMode implements IGameMode {
         this.binding?.setLockSuspended(this.phase==='interior');
         if(this.phase==='explore')this.worldUIManager.setCombatHudVisible(true);
       },
-      onEnd: (eventId) => {
+      onEnd: (eventId,action) => {
         if (eventId) {
           this.eventSystem.complete(eventId);
           SaveSystem.save(ctx.session);
@@ -1208,6 +1204,16 @@ export class WorldMode implements IGameMode {
         if (this.pendingVisitor) {
           const v = this.pendingVisitor;
           this.pendingVisitor = null;
+          if (v.def.id==='tutou' && (action==='stay'||action==='rabbit_dps')) {
+            // 暂缓或测完仍可交谈。只把原图和只读战斗属性交给独立检测场。
+            v.setPaused(false);
+            if (action==='rabbit_dps' && this.renderer && v.anim?.source) {
+              const trial = RabbitTrial.open(this.renderer, v.anim.source,
+                () => queryFinalStats(this.player), () => this.setRabbitTrial(null));
+              if (trial) this.setRabbitTrial(trial);
+            }
+            return;
+          }
           if (v.visitPhase === 'approaching' && !v.def.leaveAfterDialogue) {
             v.setPaused(false);
           } else {
@@ -1601,6 +1607,7 @@ export class WorldMode implements IGameMode {
   }
   /** 每帧驱动（自包含：输入 → 物理 → 相机 → 实体 → AI） */
   update(dt: number): void {
+    if(this.rabbitTrial){this.rabbitTrial.update(dt);return;}
     if(this.returnSequence){
       if(this.returnSequence.update(dt))this.finishReturnSequence();
       return;
@@ -2193,7 +2200,7 @@ export class WorldMode implements IGameMode {
       this.talkShot.frame(this.camera,dt,
         {position:this.player.position,height:2,view:this.player.dialogueView},
         guest ? {position:guest.position,view:guest.dialogueView,
-          height:v?.def.model?.height??(v?.def.body?3.2:2)} : undefined,
+          height:v?.def.model?.height??v?.def.body?.height??(v?.def.body?3.2:2)} : undefined,
         this.dialogue.speaker==='维维美',this.talkBlocked);
     } else this.talkShot.end();
     this.player.visible = (closeUp || !this.cameraCtrl.isFirstPerson) && !this.player.dead && this.phase === 'explore';
@@ -2224,7 +2231,7 @@ export class WorldMode implements IGameMode {
     if (this.phase === 'explore' && handsFree && !this.player.dead && !this.dialogue.isActive
       && !this.worldUIManager.isMapPanelOpen && !this.worldUIManager.isAllyRosterOpen // ★ 地图上拖拽/点击不触发开火
       && this.bulletCooldown <= 0 && (input.held.attack || attackPressed)) {
-      this.bulletCooldown = PLAYER_ATTACK_INTERVAL * 100 / (100 + queryFinalStats(this.player).attackSpeed);
+      this.bulletCooldown = attackInterval(queryFinalStats(this.player),PLAYER_ATTACK_INTERVAL);
       this.firePlayerBullet();
     }
 
@@ -2405,6 +2412,7 @@ export class WorldMode implements IGameMode {
 
   /** 渲染：实体管线 + 场景 */
   render(): void {
+    if(this.rabbitTrial){this.rabbitTrial.render();return;}
     if(this.returnSequence && this.renderer){this.returnSequence.render(this.renderer);return;}
     if (!this.scene || !this.camera || !this.renderer) return;
     // ★ 防御：任何离屏 pass（流体/月亮/云/子弹特效）若遗留 FBO，主场景渲染会与
@@ -2461,6 +2469,7 @@ export class WorldMode implements IGameMode {
     }
     // ---- 小游戏（若正在跑：强制关闭，别把 DOM 面板留在基地界面上） ----
     closeMiniGame();
+    if(this.rabbitTrial){this.rabbitTrial=null;renderManager.setClockPaused(false);}
     // ---- 舰内房间（若在舱内退出：释放房间场景/交互站/加工台） ----
     this.craftingOverlay?.dispose();
     this.craftingOverlay = null;
@@ -3927,6 +3936,18 @@ export class WorldMode implements IGameMode {
     eventBus.emit('dialogue', { id: v.approachDialogue });
   }
 
+  /** 交接共享画布期间暂停世界。回舱时保留舱内的鼠标和昼夜规则。 */
+  private setRabbitTrial(trial: RabbitTrial | null): void {
+    this.rabbitTrial = trial;
+    const blocked = !!trial || this.phase === 'interior';
+    if (this.binding) {
+      Object.assign(this.binding.input, createInputActions());
+      this.binding.setLockSuspended(blocked);
+    }
+    this.player.controlLocked = blocked;
+    renderManager.setClockPaused(blocked || this.shipDestroyed);
+  }
+
   /**
    * ★ 获得物品播报（唯一出口）：击杀掉落 / 采集 / 周期补给 都走这里。
    *   · 成功 → 右上角「获得物品」+ 背包图标闪；
@@ -4064,46 +4085,16 @@ export class WorldMode implements IGameMode {
       },
     })));
     const quads = fixed.map((f) => ({ x: f.x, z: f.z, assetUrl: f.event.npc.portrait }));
-    // ★ 已到舰访客：固定站位（按到舰顺序分配）；F 交谈 → 谈完离舰（onEnd 收尾）。
-    //   有程序化身体的走 3D 身体（脸=各自纹理）；没有的退回贴片立绘。
-    const bodies: {
-      id: string;
-      x: number; z: number;
-      asset?: FrameAssetSource | null;
-      style?: VisitorBodyStyle;
-      model?: VisitorModelStyle;
-    }[] = [];
-    const insiders = this.visitorManager?.insiders ?? [];
-    let bodyIdx = 0; // 身体索引（仅身体型访客递增；交互站跟随它走动）
-    insiders.forEach((v, i) => {
-      const a = WorldMode.VISITOR_ANCHORS[i % WorldMode.VISITOR_ANCHORS.length];
-      const style = v.def.body;
-      const model = v.def.model;
-      const hasBody = !!style || !!model;
-      const index = hasBody ? bodyIdx : undefined;
-      stations.push({
-        x: a.x, z: a.z, rx: 2.4, rz: 2.0,
-        label: '交谈',
-        followBodyIndex: index,
-        cb: () => {
-          if (this.dialogue!.start(v.visitDialogue)) {
-            interior.focusDialogue(this.dialogue,a.x,a.z,index);
-            this.pendingVisitor = v;
-            this.player.controlLocked = true;
-            eventBus.emit('dialogue', { id: v.visitDialogue });
-          }
-        },
-      });
-      if (hasBody) {
-        bodies.push({ id:v.def.id, x: a.x, z: a.z, asset: v.anim?.source ?? null, style, model });
-        bodyIdx++;
-      } else {
-        quads.push({ x: a.x, z: a.z, assetUrl: v.def.assetUrl });
-      }
+    const guests = interiorVisitors(this.visitorManager?.insiders ?? [], (v, x, z, index) => {
+      if (!this.dialogue.start(v.visitDialogue)) return;
+      interior.focusDialogue(this.dialogue, x, z, index);
+      this.pendingVisitor = v;
+      this.player.controlLocked = true;
+      eventBus.emit('dialogue', { id: v.visitDialogue });
     });
-    interior.setEventStations(stations);
-    interior.setEventNpcs(quads);
-    interior.setEventBodies(bodies);
+    interior.setEventStations([...stations, ...guests.stations]);
+    interior.setEventNpcs([...quads, ...guests.quads]);
+    interior.setEventBodies(guests.bodies);
     interior.setStationPads(pads); // ★ 功能站地面光圈（玩家看得见走到哪能按键）
   }
 

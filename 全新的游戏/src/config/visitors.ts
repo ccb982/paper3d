@@ -4,9 +4,9 @@
 // 设计（2026-09-15 用户定）：
 //   · 每天落地时全部访客在舰船附近出现，走进舰内；
 //   · 身体 = 现成 GLB 模型（Quaternius "Cube Guy"，CC0，334KB）——
-//     **7 名访客共用同一模型**（public/models/visitors/visitor_cubeguy.glb），
+//     人形访客共用同一模型（public/models/visitors/visitor_cubeguy.glb），
 //     模型自带 idle/walk/run 骨骼动画，贴图为 32×32 内嵌 Atlas（自包含，无外部依赖）。
-//   · 程序化 Q 版身体（VisitorBodyStyle）仍保留为可选后备（def.body）。
+//   · 兔头使用独立的程序化身体，舰外、舰内与检测场共用 RabbitBody 和原始头贴。
 //
 // ★ 换模型记录（2026-09-16 用户定：Cube Guy「更自然一些」）：
 //   原模型 Kenney "Mini Characters 1" 换为 Quaternius "Cube Guy"。
@@ -109,7 +109,7 @@ export const VISITORS: VisitorDef[] = [
     assetUrl: '/characters/protagonist/兔头.ftx3.gz',
     dialogue: 'visitor_tutou',
     moveSpeed: 3.4,
-    model: { ...VISITOR_MODEL, height: 2.9 },
+    body: { shape: 'rabbit', height: 2.9, scale: 1 },
   },
   {
     id: 'jiaofu',

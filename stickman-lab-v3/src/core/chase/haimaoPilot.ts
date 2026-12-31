@@ -12,11 +12,15 @@ export interface PilotHost {
   isWalkActive(): boolean;
   startTurn(deltaYaw: number): boolean;
   startWalkForward(): boolean;
+  /** 当前行走动作已完成步数（用于单步后立即请求停步）。 */
+  stepsDone(): number;
+  startAirMove(kind: 'jump' | 'dash', to: { x: number; z: number }, arcHeight: number, duration: number): boolean;
+  startJumpAction(to: { x: number; z: number }): boolean;
   /** 弧线行走一步：边走边转（每步转向 ≤ 单步上限，由底层 arc turn 周期完成）。 */
   startWalkArc(deltaYaw: number): boolean;
   stopWalk(): void;
 }
-export type PilotMode = 'idle' | 'wait_ready' | 'turn' | 'walk' | 'walk_fallback' | 'wait_stop' | 'attack_wait' | 'blocked_manual';
+export type PilotMode = 'idle' | 'wait_ready' | 'turn' | 'walk' | 'walk_fallback' | 'wait_stop' | 'attack_wait' | 'blocked_manual' | 'air_jump' | 'air_dash';
 export interface PilotState {
   mode: PilotMode; detail: string; startedTurn: boolean; startedWalk: boolean;
   moveStartedId: number; startedWalkId: number; turns: number; walks: number;
@@ -31,6 +35,11 @@ export class HaimaoPilot {
   private mode: PilotMode = 'idle'; private detail = '';
   private lastYawErr = 0;
   private arcWalking = false;
+  private walkBaseSteps = 0;
+  private walkStopRequested = false;
+  private airMove = false;
+  private airKind: 'jump' | 'dash' = 'jump';
+  private jumpAction = false;
 
   getState(): PilotState {
     return {
@@ -40,7 +49,7 @@ export class HaimaoPilot {
   }
 
   cancel(host: PilotHost): void {
-    if (this.turnStarted || this.walkStarted) host.stopWalk();
+    if (this.turnStarted || (this.walkStarted && !this.jumpAction)) host.stopWalk();
     this.turnStarted = false; this.walkStarted = false; this.fallbackWalk = false;
     this.turnActionId = -1; this.walkActionId = -1; this.mode = 'idle'; this.detail = 'cancel';
   }
@@ -59,24 +68,39 @@ export class HaimaoPilot {
       this.turnActionId = -1;
     }
     if (this.walkStarted && !busy) {
-      this.walks++; this.walkStarted = false; this.fallbackWalk = false; this.arcWalking = false;
+      this.walks++; this.walkStarted = false; this.fallbackWalk = false; this.arcWalking = false; this.walkStopRequested = false; this.airMove = false; const wasJump = this.jumpAction; this.jumpAction = false;
       if (dec && dec.actionId === this.walkActionId) dir.completeAction();
       this.walkActionId = -1;
     }
 
     if (this.turnStarted) { this.mode = 'turn'; this.detail = '物理原地转向中'; return this.getState(); }
     if (this.walkStarted) {
+      if (this.jumpAction) {
+        this.mode = 'air_jump'; this.detail = '完整跳跃：起跳蹲起→腾空→落地蹲起→起立';
+        return this.getState();
+      }
+      if (this.airMove) {
+        this.mode = this.airKind === 'jump' ? 'air_jump' : 'air_dash';
+        this.detail = this.airKind === 'jump' ? '真实刚体跳跃位移中（直线逼近）' : '真实刚体冲刺位移中';
+        return this.getState();
+      }
       // 走的过程中若追不上/方向偏差大 → 先停步，下一拍重新对齐
       if (!dec || dec.type === 'attack' || dec.type === 'hold' || dec.type === 'recover' || dec.type === 'turn') {
         host.stopWalk(); this.walkStarted = false; this.mode = 'wait_stop'; this.detail = `停止行走→${dec?.type ?? 'none'}`;
         return this.getState();
       }
-      // 先走：行走阶段不因航向偏差停步/原地转向；转向/对准留到近身攻击阶段再处理。
+      // 连续行走中：弧线动作（2 周期）走完再接着下一段；直走时若目标偏到侧面则停步转弧线。
       const goal = dec.action?.to;
       if (goal) {
         const dx = goal.x - robot.x, dz = goal.z - robot.z;
         const distGoal = Math.hypot(dx, dz);
-        this.lastYawErr = wrapPi(Math.atan2(-dz, dx) - robot.yaw);
+        const yawErr = wrapPi(Math.atan2(-dz, dx) - robot.yaw);
+        this.lastYawErr = yawErr;
+        if (!this.arcWalking && Math.abs(yawErr) > 0.30 && distGoal > Math.max(0.5, host.cell * 0.5)) {
+          host.stopWalk(); this.walkStarted = false;
+          this.mode = 'wait_stop'; this.detail = `直走偏航(${yawErr.toFixed(2)})→停步转弧线`;
+          return this.getState();
+        }
         if (distGoal < Math.max(0.35, host.cell * 0.4)) {
           host.stopWalk(); this.walkStarted = false;
           if (dec.actionId === this.walkActionId) dir.completeAction();
@@ -85,8 +109,9 @@ export class HaimaoPilot {
         }
       }
       this.mode = this.fallbackWalk ? 'walk_fallback' : 'walk';
-      this.detail = (this.arcWalking ? '弧线行走中（每一步继续按目标转弯）' : '直走中')
-        + (this.fallbackWalk ? '·跳/冲待接' : '');
+      const prio = dec.type === 'jump' ? '①跳·直线逼近' : dec.type === 'dash' ? '②冲刺·可拐弯' : '③行走';
+      this.detail = `${prio}：${this.arcWalking ? '弧线转弯行走中（连续周期）' : '直走中'}`
+        + (this.fallbackWalk ? '（真实跳/冲待接）' : '');
       return this.getState();
     }
 
@@ -124,9 +149,56 @@ export class HaimaoPilot {
     const goalYaw = Math.atan2(-dzg, dxg);
     const yawErr = wrapPi(goalYaw - robot.yaw);
     this.lastYawErr = yawErr;
-    const ONE_STEP_ARC = 0.25; // 单步弧线转向增量上限（rad），每完成一步下一步继续按新方位修正
+    // 一次弧线动作最多转 0.5rad（底层拆成 2 个连续转向周期，步与步之间不停下）；
+    // 完成后立即按新目标方位再算下一次弧线，实现“每一步继续转弯”的连续弯行。
+    // 探针：半径 0.85 / 速度 0.25 时 ±0.4~0.6rad 左右都稳定，右转 >0.8rad 会失稳，故上限取 0.5。
+    // 弧线一次最多转 0.5rad（底层 2 个连续转向周期，不停顿）；完成后按新方位接着转下一段。
+    const ONE_STEP_ARC = 0.5;
     let ok: boolean;
-    if (Math.abs(yawErr) > 0.06) {
+    const distGoal = Math.hypot(goal.x - robot.x, goal.z - robot.z);
+    // 跳之前先转身面向目标（单周期站立转身，最多转 ±0.45rad；不够下一拍继续转）。
+    if (dec.type === 'jump') {
+      const jyawErr = wrapPi(Math.atan2(-(goal.z - robot.z), goal.x - robot.x) - robot.yaw);
+      if (Math.abs(jyawErr) > 0.18) {
+        const okTurn = host.startTurn(jyawErr);
+        if (okTurn) {
+          this.turnStarted = true; this.turnActionId = dec.actionId;
+          this.mode = 'turn'; this.detail = `跳跃前先转身 Δ=${jyawErr.toFixed(2)}rad`;
+        } else { this.mode = 'wait_ready'; this.detail = '跳跃前转向启动被拒'; }
+        return this.getState();
+      }
+    }
+    if ((dec.type === 'jump' || dec.type === 'dash') && distGoal > 0.12) {
+      // 冲刺不落在玩家身上：停在攻击距离前一点（约 1.35m），落地后步行靠近再打。
+      let airTo: { x: number; y: number; z: number } = goal;
+      if (dec.type === 'dash' && distGoal > 2.2) {
+        const stopShort = 1.35;
+        const k = (distGoal - stopShort) / distGoal;
+        airTo = { x: robot.x + (goal.x - robot.x) * k, y: goal.y, z: robot.z + (goal.z - robot.z) * k };
+      }
+      const dur = Math.max(0.22, Math.min(0.70, distGoal / 10 + 0.18));
+      const arc = 0.22;
+      // 跳跃必须走角色已有的完整跳跃动作（下蹲→腾空→落地→起立）；不再用平移冒充跳跃。
+      ok = dec.type === 'jump' ? host.startJumpAction(action.to) : host.startAirMove('dash', airTo, arc, dur);
+      if (ok) {
+        this.walkStarted = true; this.walkActionId = dec.actionId;
+        if (dec.type === 'jump') {
+          this.jumpAction = true; this.airMove = false;
+          this.mode = 'air_jump'; this.detail = '完整跳跃动作（真实下蹲-腾空-落地-起立）';
+        } else {
+          this.jumpAction = false; this.airMove = true; this.airKind = 'dash';
+          this.mode = 'air_dash'; this.detail = `冲刺→(${airTo.x.toFixed(1)},${airTo.z.toFixed(1)})`;
+        }
+        this.arcWalking = false; this.fallbackWalk = false;
+        return this.getState();
+      }
+    }
+    if (dec.type === 'jump' || dec.type === 'dash') {
+      // 严格优先级：执行器拒绝时回报等待，禁止私自改成行走/别的动作。
+      this.mode = 'wait_ready'; this.detail = `${dec.type} 执行器未就绪，等待下一拍`;
+      return this.getState();
+    } else if (Math.abs(yawErr) > 0.06) {
+      // 优先级③：行走 = 直线之间穿插弧线转弯。
       const delta = Math.max(-ONE_STEP_ARC, Math.min(ONE_STEP_ARC, yawErr));
       ok = host.startWalkArc(delta);
       this.arcWalking = ok;
@@ -136,12 +208,12 @@ export class HaimaoPilot {
     }
     if (ok) {
       this.walkStarted = true; this.walkActionId = dec.actionId;
-      this.fallbackWalk = dec.type === 'jump' || dec.type === 'dash';
-      this.mode = this.fallbackWalk ? 'walk_fallback' : 'walk';
-      const movingTurn = Math.abs(yawErr) > 0.06;
-      this.detail = movingTurn
-        ? `弧线走一步(Δ=${yawErr.toFixed(2)}→${Math.max(-ONE_STEP_ARC, Math.min(ONE_STEP_ARC, yawErr)).toFixed(2)}rad)`
-        : (this.fallbackWalk ? `${dec.type} 执行器未接，改真实步行` : '直走（已对准）');
+      this.walkBaseSteps = host.stepsDone(); this.walkStopRequested = false;
+      this.fallbackWalk = false;
+      this.mode = 'walk';
+      this.detail = this.arcWalking
+        ? `③行走·弧线转弯中(Δ→${Math.max(-ONE_STEP_ARC, Math.min(ONE_STEP_ARC, yawErr)).toFixed(2)}rad)`
+        : '③行走·直走（已对准）';
     } else {
       this.mode = 'wait_ready'; this.detail = 'walk 启动被拒';
     }

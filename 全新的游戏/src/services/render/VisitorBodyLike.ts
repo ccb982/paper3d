@@ -1,9 +1,10 @@
 // ============================================================
 // VisitorBodyLike —— 访客身体渲染器统一接口
 // ============================================================
-// 两套实现共用（实体层 / 舰内 BaseScene 只依赖本接口）：
+// 实体层 / 舰内 BaseScene 只依赖本接口：
+//   · RabbitBody —— 可跳跃、翻身的兔头访客
 //   · VisitorBodyRenderer —— 程序化 Q 版小人（球头/豆身/胶囊四肢）
-//   · VisitorModelRenderer —— 现成 GLB 模型（Kenney Mini Characters，骨骼动画）
+//   · VisitorModelRenderer —— 现成 GLB 模型（骨骼动画）
 
 export interface VisitorBodyLike {
   /** 世界位置（脚底锚点） */

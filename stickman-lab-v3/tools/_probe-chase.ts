@@ -32,7 +32,7 @@ const flat = new FlatTerrain();
 // ---- planner priorities ----
 {
   const r = planChaseRoute(flat, { x: 0, z: 0 }, { x: 18, z: 0 }, T(18), cfg, caps);
-  ok('far 18m clear -> first jump JUMP_FAR + 2 squats', r.actions[0]?.kind === 'jump' && r.actions[0]?.reason === 'JUMP_FAR' && r.actions[0]?.squats === 2 && r.actions[0]?.distance === 18, r.actions);
+  ok('far 18m clear -> first jump JUMP_FAR to stand-off + follow dash', r.actions[0]?.kind === 'jump' && r.actions[0]?.reason === 'JUMP_FAR' && r.actions[0]?.squats === 2 && r.actions[0]?.distance === 12.5 && r.actions[1]?.kind === 'dash' && r.actions[1]?.distance === 5.5, r.actions);
 }
 {
   const r = planChaseRoute(flat, { x: 0, z: 0 }, { x: 5, z: 0 }, T(5), cfg, caps);

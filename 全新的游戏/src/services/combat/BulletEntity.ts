@@ -9,7 +9,7 @@ import { EntityBase, type EntityHitPoint, type RetireReason } from '../../entity
 import type { EntityManager } from '../../entity/EntityManager';
 import { sameTeam } from './teams';
 import { GROUP_WALL, GROUP_COVER_PLAYER } from '../physics/PhysicsWorld';
-import { queryFinalStats } from './FinalStats';
+import { projectilePower, queryFinalStats } from './FinalStats';
 import type { FrameAssetSource } from '../fx/AssetSource';
 import type { ShadowFrameSource } from '../render/SilhouetteShadow';
 import type { EntityKind } from '../../entity/Entity';
@@ -293,7 +293,7 @@ export class BulletEntity extends EntityBase {
   damageAtHit(): number {
     const f = this.attackFormula;
     if (f && this.owner) {
-      return Math.max(f.min, Math.round(queryFinalStats(this.owner).attackPower * f.ratio));
+      return projectilePower(queryFinalStats(this.owner),f);
     }
     return this.damage;
   }
