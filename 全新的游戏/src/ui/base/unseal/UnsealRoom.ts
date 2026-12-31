@@ -25,13 +25,7 @@ function deck(){
     }
     c.restore();
     c.translate(1024,954);c.scale(.78,.78);
-    c.fillStyle='#101113cb';c.fill(new Path2D('M0 -312L268 99L0 279L-268 99Z'));
-    c.fillStyle='#f6f8fa';c.strokeStyle='#f6f8fa';c.lineWidth=4;
-    c.stroke(new Path2D('M-247 64L0 -313L247 64M-277 92H-201M201 92H277M-267 138H-154M154 138H267'));
-    c.fill(new Path2D('M-71 -140L-60 -224H-33L-32 -198H-15V-224H15V-198H32L33 -224H60L71 -140L46 -126L84 11L142 42H-142L-84 11L-46 -126Z'));
-    c.fill(new Path2D('M-154 139L0 282L154 139L134 131L0 246L-134 131ZM-99 128L0 214L99 128L70 131L0 186L-70 131Z'));
-    c.fillStyle='#17181b';c.fill(new Path2D('M-86 40L-49 13L-19 -93L-29 25L-12 40ZM-55 -140L-27 -158H33L54 -140Z'));
-    c.fillStyle='#fff';c.font='51px "Times New Roman", serif';c.textAlign='center';c.fillText('RHODES ISLAND',0,97,384);
+    paintInsignia(c);
     let seed=601;
     const rand=()=>(seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296;
     for(let i=0;i<5600;i++){
@@ -40,6 +34,17 @@ function deck(){
       c.fillRect(x,y,rand()*3,rand()*2);
     }
   });
+}
+
+/** 甲板、档案封面和内页共用同一枚印记，原点在徽记中心。 */
+export function paintInsignia(c:CanvasRenderingContext2D) {
+    c.fillStyle='#101113cb';c.fill(new Path2D('M0 -312L268 99L0 279L-268 99Z'));
+    c.fillStyle='#f6f8fa';c.strokeStyle='#f6f8fa';c.lineWidth=4;
+    c.stroke(new Path2D('M-247 64L0 -313L247 64M-277 92H-201M201 92H277M-267 138H-154M154 138H267'));
+    c.fill(new Path2D('M-71 -140L-60 -224H-33L-32 -198H-15V-224H15V-198H32L33 -224H60L71 -140L46 -126L84 11L142 42H-142L-84 11L-46 -126Z'));
+    c.fill(new Path2D('M-154 139L0 282L154 139L134 131L0 246L-134 131ZM-99 128L0 214L99 128L70 131L0 186L-70 131Z'));
+    c.fillStyle='#17181b';c.fill(new Path2D('M-86 40L-49 13L-19 -93L-29 25L-12 40ZM-55 -140L-27 -158H33L54 -140Z'));
+    c.fillStyle='#fff';c.font='51px "Times New Roman", serif';c.textAlign='center';c.fillText('RHODES ISLAND',0,97,384);
 }
 
 export class UnsealRoom {

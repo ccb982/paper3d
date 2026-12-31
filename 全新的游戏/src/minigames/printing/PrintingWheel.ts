@@ -9,6 +9,26 @@ export const PIN_R=237, PIVOT=275, TONGUE=55, PIN_SIZE=7;
 const RELEASE_AT=Math.acos((PIVOT**2+PIN_R**2-(TONGUE+PIN_SIZE)**2)/(2*PIVOT*PIN_R));
 const SPRING=3600, DAMPING=38, INERTIA_RATIO=.0007;
 const SETTLE_TIME=.36;
+const LIMIT=38;
+const INITIAL_RATE=.8, ACCELERATION=.125, RAMP_TIME=16;
+
+/** 发力条以单程为单位，整单共用一个时钟。积分扫速后才取相位，变速时游标不会跳。 */
+export class PrintingPower {
+  private time=0;
+  get rateMultiplier() {
+    return 1+Math.min(this.time,RAMP_TIME)*ACCELERATION/INITIAL_RATE;
+  }
+  get value() {
+    // 单程开始约 1.25 秒，16 秒后约 0.36 秒。转向处稍缓，便于踩准高点。
+    const ramp=Math.min(RAMP_TIME,this.time);
+    const phase=INITIAL_RATE*this.time+ACCELERATION*ramp*(this.time-ramp/2);
+    const t=1-Math.abs(phase%2-1);
+    return t*(.55+.45*t*(3-2*t));
+  }
+  step(seconds:number) {
+    if(seconds>0 && Number.isFinite(seconds))this.time+=seconds;
+  }
+}
 
 export class PrintingWheel {
   angle=0;
@@ -24,12 +44,12 @@ export class PrintingWheel {
   private sinceMove=0;
   private inputTravel=0;
   private quiet=0;
-  private drive=0;
+  private pushed=false;
   private overload=false;
 
-  get held(){return this.gripping || this.drive!==0;}
+  get held(){return this.gripping;}
   get moving(){return Math.abs(this.velocity)>.0001 || Math.abs(this.pointerSpeed)>.06;}
-  get engaged(){return this.inputTravel>.035;}
+  get engaged(){return this.pushed || this.inputTravel>.035;}
   get restProgress(){return this.held || !this.engaged ? 0 : Math.min(1,this.quiet/SETTLE_TIME);}
   get settled(){return this.restProgress===1;}
   get active(){return this.held || this.moving || (this.engaged && !this.settled);}
@@ -39,7 +59,7 @@ export class PrintingWheel {
     this.count=count;
     this.overload=overload;
     this.inputTravel=this.quiet=this.remainder=0;
-    this.drive=0;
+    this.pushed=false;
     this.gripping=false;
   }
 
@@ -56,7 +76,7 @@ export class PrintingWheel {
     if(!this.gripping || this.broken || !Number.isFinite(delta) || !delta)return;
     const dt=clamp(seconds,.003,.12);
     const arm=clamp(radius,.15,1);
-    const speed=clamp(delta/dt,-38,38);
+    const speed=clamp(delta/dt,-LIMIT,LIMIT);
     const gain=1-Math.exp(-dt*(12+32*arm*arm));
     this.velocity+=(speed-this.velocity)*gain;
     this.sinceMove=0;
@@ -79,11 +99,16 @@ export class PrintingWheel {
     this.gripping=false;
   }
 
-  /** 左右键提供持续手动力矩，松开后与鼠标、触屏共用同一套惯性。 */
-  turn(direction:-1|0|1):void {
-    if(this.broken || this.gripping)return;
-    this.drive=direction;
-    if(direction)this.quiet=0;
+  /** 单次沿轮缘施加切向冲量。反向冲量先抵消已有角动量，不指定目标角度。
+   * 以转动惯量为单位，低档轻推，高档甩出；限速后多余的冲量仍由转轴承受。 */
+  strike(direction:-1|1,power:number):boolean {
+    if(this.broken || this.held || !Number.isFinite(power))return false;
+    const impulse=2.4+22*clamp(power,0,1)**1.4;
+    this.velocity=clamp(this.velocity+direction*impulse,-LIMIT,LIMIT);
+    this.pushed=true;
+    this.quiet=0;
+    this.stress(impulse*.18);
+    return true;
   }
 
   /** 只有报价锁定、材料不足时继续强行转动才会损坏轴承。按做功累计，不依赖事件频率。 */
@@ -93,7 +118,6 @@ export class PrintingWheel {
     if(this.wear>=100) {
       this.broken=true;
       this.gripping=false;
-      this.drive=0;
       this.velocity*=.38;
       this.contact=0;
       this.quiet=0;
@@ -142,17 +166,13 @@ export class PrintingWheel {
       }
       // 库仑摩擦、轴承粘滞阻力和风阻。静摩擦钳住零速，防止数值震荡。
       const v=this.velocity;
-      const torque=reaction+this.drive*23-v*(.24+.021*Math.abs(v));
-      const predicted=clamp(v+torque*STEP,-38,38);
+      const torque=reaction-v*(.24+.021*Math.abs(v));
+      const predicted=clamp(v+torque*STEP,-LIMIT,LIMIT);
       const friction=(this.broken?24:1.8)*STEP;
       this.velocity=Math.sign(predicted)*Math.max(0,Math.abs(predicted)-friction);
       const delta=(v+this.velocity)*STEP*.5;
       this.angle=mod(this.angle+delta,TAU);
-      if(this.drive) {
-        this.inputTravel+=Math.abs(delta);
-        this.stress(Math.abs(delta));
-      }
-      if(this.drive || this.moving)this.quiet=0;
+      if(this.moving)this.quiet=0;
       else this.quiet+=STEP;
     }
   }

@@ -109,6 +109,7 @@ export class StandServoCommand implements LowerBodyCommand {
   }
 
   get turnRunning(): boolean { return this.turnActive; }
+  get turnBusy(): boolean { return this.turnActive && this.turnT < this.turnDuration; }
 
   reset(): void {
     this.turnActive = false;

@@ -4,7 +4,7 @@ import { build } from 'esbuild';
 
 const {outputFiles}=await build({entryPoints:['src/minigames/printing/PrintingWheel.ts'],
   platform:'node',format:'esm',bundle:true,write:false});
-const {PrintingWheel,TAU}=await import('data:text/javascript;base64,'+
+const {PrintingWheel,PrintingPower,TAU}=await import('data:text/javascript;base64,'+
   Buffer.from(outputFiles[0].contents).toString('base64'));
 
 function flick(w,velocity) {
@@ -72,13 +72,58 @@ assert.equal(drop(.56),0);
 assert.equal(drop(.8),5);
 for(let i=0;i<600;i++)drop(TAU*(i+.5)/600);
 
+// 发力条的上下行程随时间缩短，达到上限后稳定。相同的输入时间与帧率无关。
+const meter=new PrintingPower();
+const peaks=[];
+let prev=meter.value,ascending=true;
+for(let frame=1;frame<=120*21;frame++){
+  meter.step(1/120);
+  assert.ok(meter.value>=0 && meter.value<=1);
+  if(ascending && meter.value<prev)peaks.push((frame-1)/120);
+  ascending=meter.value>=prev;
+  prev=meter.value;
+}
+assert.ok(peaks[0]>1 && peaks[0]<1.25);
+assert.ok(peaks[5]-peaks[4]<peaks[1]-peaks[0]);
+assert.ok(Math.abs(peaks.at(-1)-peaks.at(-2)-2/2.8)<.01);
+function timed(hz) {
+  const m=new PrintingPower(), disk=new PrintingWheel();
+  for(let frame=0;frame<2*hz;frame++) {
+    m.step(1/hz);
+    disk.step(1/hz);
+    if([.7,1,1.5].includes((frame+1)/hz))disk.strike(frame+1===hz?-1:1,m.value);
+  }
+  disk.step(6);
+  assert.ok(disk.settled);
+  return disk.angle;
+}
+for(const hz of [30,120])assert.ok(Math.abs(timed(hz)-timed(60))<1e-6);
+const disk=new PrintingWheel();
+assert.ok(disk.strike(1,.25));
+const weak=disk.velocity;
+disk.strike(1,.25);
+assert.equal(disk.velocity,weak*2);
+disk.strike(-1,1);
+assert.ok(disk.velocity<0);
+disk.grab();
+assert.ok(!disk.strike(1,1));
+disk.step(1);disk.release();disk.step(.3);
+assert.ok(disk.restProgress>.7 && !disk.settled);
+disk.strike(1,.7);
+assert.equal(disk.restProgress,0);
+assert.ok(disk.velocity>weak);
+for(const level of [0,.05,.3,.6,.9,1]){
+  const d=new PrintingWheel(); d.strike(-1,level); d.step(6);
+  assert.ok(d.settled && !d.broken);
+}
 // 普通旋转不损坏转盘。报价锁定、材料不足时，继续高速施力才会过载。
-w.turn(1);
-w.step(8);
+for(let i=0;i<12;i++){w.strike(1,1);w.step(.12);}
 assert.ok(!w.broken && w.wear===0);
-w.turn(0);w.step(6);
+w.step(6);
 w.prepare(6,true);
-w.turn(-1);
+for(let i=0;i<3;i++){w.strike(-1,.1);w.step(3);}
+assert.equal(w.wear,0);
+for(let i=0;i<12;i++){w.strike(-1,1);w.step(.12);}
 w.step(8);
-assert.ok(w.broken && w.wear===100 && w.settled && !w.grab());
-console.log('PASS 30/60/120 Hz, re-grab, reverse, brake, pin rebound, 600 releases and overload');
+assert.ok(w.broken && w.wear===100 && w.settled && !w.grab() && !w.strike(1,1));
+console.log('PASS meter acceleration, timed impulses, 30/60/120 Hz, re-grab, reverse, brake, 600 releases and overload');

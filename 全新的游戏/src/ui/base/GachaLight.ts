@@ -1,4 +1,12 @@
 export type GachaResultKind = 'care' | 'inRun' | 'outRun' | 'boss';
+export interface GachaResultEntry {
+  kind: GachaResultKind;
+  id: string;
+  name: string;
+  rarity: number;
+  description: string;
+  isNew: boolean;
+}
 export type OpeningLight = 'white' | 'purple' | 'gold' | 'rainbow';
 
 export const lightColors = {

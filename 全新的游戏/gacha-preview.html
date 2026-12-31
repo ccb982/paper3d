@@ -4,11 +4,11 @@
 <title>物资交接 · 布料演算预览</title><link rel="icon" href="data:,">
 <style>
 *{box-sizing:border-box}body{margin:0;background:#081019;color:#dfebee;font:14px system-ui,sans-serif;overflow:hidden}
-main,canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+main,main>canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 nav{position:absolute;z-index:185;left:clamp(16px,3.4vw,58px);bottom:5vh;display:flex;gap:7px;align-items:center}
 nav button,nav select,aside button{padding:9px 12px;font:inherit;background:#111f27ed;border:1px solid #78949d66;color:#d8e8ec;border-radius:2px;cursor:pointer}
 nav button[aria-pressed=true]{background:#ffb66b;color:#101719}
-main:has(.supply-opening[data-phase="reveal"]) + nav:not(:hover,:focus-within){opacity:0}
+main:has(.supply-opening:is([data-phase="reveal"],[data-phase="result"])) + nav{visibility:hidden}
 button:hover{border-color:#fd9959;color:white}
 aside{position:absolute;inset:0;z-index:190;display:grid;place-content:center;text-align:center;background:#030a13b3;backdrop-filter:blur(14px)}
 aside[hidden]{display:none}aside b{font-size:26px;letter-spacing:.2em}aside p{color:#afc6d0;letter-spacing:.1em}aside button{margin:15px auto;border-color:#e59157;padding:12px 40px}
@@ -26,13 +26,16 @@ aside[hidden]{display:none}aside b{font-size:26px;letter-spacing:.2em}aside p{co
   <option value="3">3★ 关爱 · 白色</option>
 </select>
 <button id="count">单抽</button>
-<button id="slow" aria-pressed="false" title="只在拉链完全打开后慢放">冲击环 ¼ 速</button>
+<button id="slow" aria-pressed="false" title="只在拉链完全打开后慢放">开包 ¼ 速</button>
 <button id="reset">重置</button>
 </nav>
 <aside hidden><b>交接完成</b><p>演算预览 · 不写入存档</p><button id="again">再次预览</button></aside>
 <script type="module">
 import * as THREE from 'three';
 import {SupplyOpening} from './src/ui/base/unseal/SupplyOpening.ts';
+import items from './src/config/items.json';
+import {RELIC_ITEM_CONFIG} from './src/config/relics.ts';
+import {priestessCare} from './src/core/PriestessCare.ts';
 const gl=new THREE.WebGLRenderer({canvas:document.querySelector('canvas'),antialias:true});
 function resize(){gl.setPixelRatio(Math.min(devicePixelRatio,1.6));gl.setSize(innerWidth,innerHeight,false)}
 resize();addEventListener('resize',resize);
@@ -44,6 +47,13 @@ const starsParam=params.get('stars');
 if([...pick.options].some(option=>option.value===starsParam))pick.value=starsParam;
 slow.ariaPressed=String(params.has('slow'));
 slow.onclick=()=>{slow.ariaPressed=String(slow.ariaPressed!=='true')};
+function sample(rarity){
+  const kind=['care','inRun','outRun','boss'][rarity-3];
+  const id=[priestessCare.lines[0].id,'gummy_honey_candy','black_crown','priestess'][rarity-3];
+  const cfg=kind==='care'?{name:priestessCare.name,description:priestessCare.lines[0].text}
+    :kind==='inRun'?items.items.find(item=>item.id===id):RELIC_ITEM_CONFIG[id];
+  return {id,kind,rarity,name:cfg.name,description:cfg.description,isNew:kind!=='inRun'};
+}
 function reset(){
   show.stop();end.hidden=true;
   const stars=Number(pick.value);
@@ -53,7 +63,7 @@ function reset(){
     if(stars>=5)rarities[4]=4;
     if(stars===6)rarities[7]=5;
   }
-  show.start({rarities},()=>{end.hidden=false;document.querySelector('#again').focus()});
+  show.start({rarities,single:rarities.length===1?sample(stars):undefined},()=>{end.hidden=false;document.querySelector('#again').focus()});
 }
 document.querySelector('#reset').onclick=reset;document.querySelector('#again').onclick=reset;
 pick.onchange=reset;count.onclick=()=>{count.textContent=count.textContent==='单抽'?'十连':'单抽';reset()};

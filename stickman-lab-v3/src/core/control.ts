@@ -340,6 +340,10 @@ export class ControlModule {
     return this.standCommand.turnRunning;
   }
 
+  get standTurnBusy(): boolean {
+    return this.standCommand.turnBusy;
+  }
+
   /** 仅供重置或其他动作强制接管。正常停步由当前摆动脚完成接重。 */
   cancelWalk(): void {
     if (!this.walkOn && this.lowerCommand !== this.walkCommand) return;

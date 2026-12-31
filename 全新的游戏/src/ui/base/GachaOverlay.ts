@@ -26,7 +26,7 @@ import { FTX_COMPOSITE_GLSL } from '../../vendor/player/core/ftxGlsl';
 import { warmupMinimap } from '../../services/ui/MinimapWarmup';
 import { FluidEffect } from '../../vendor/player/fluid/FluidEffect';
 import type { SupplyOpening } from './unseal/SupplyOpening';
-import { lightColors, rarityLight, type GachaResultKind } from './GachaLight';
+import { lightColors, rarityLight, type GachaResultEntry } from './GachaLight';
 import { registerBaseAsset } from '../../services/fx/baseAssetScope';
 import { loadAssetCached, loadFtxCached } from '../../services/fx/AssetCache';
 import type { PhysicsConfig } from '../../vendor/player/core/types';
@@ -110,21 +110,6 @@ const HSL_FRAG_CHAR = `
     gl_FragColor = vec4(ftxCompositeRgb(base, res.rgb, 0.5, 0.5), base.a * uAlpha);
   }
 `;
-
-/**
- * ★ 抽卡结果归属分类（决定结果卡挂什么牌子 + 图标查哪张表）：
- *   - 'inRun' 物资：进背包
- *   - 'outRun' 遗物：永久生效、进遗物面板、重置遗物保底
- *   - 'boss'  BOSS（普瑞赛斯）：唯一的 6★，牌子是「BOSS」不是「遗物」
- */
-interface GachaResultEntry {
-  kind: GachaResultKind;
-  id: string;
-  name: string;
-  rarity: number;
-  description: string;
-  isNew: boolean;
-}
 
 export class GachaOverlay {
   private root: HTMLDivElement;
@@ -409,16 +394,7 @@ export class GachaOverlay {
     ].join('');
     this.root.appendChild(this.resultOverlay);
     this.resultList = this.resultOverlay.querySelector('#gacha-result-list')!;
-    this.resultOverlay.querySelector('#gacha-close-result')!.addEventListener('click', () => {
-      this.resultOverlay.style.display = 'none';
-      this.root.style.removeProperty('--gacha-layer');
-      // ★ 2026-09-15：抽卡按钮已在点击抽卡时换成行动按钮，这里只关结果弹窗；
-      //   若素材缺失导致没换成行动按钮，则退回旧行为（关闭即出击），避免卡死。
-      if (!this._departMode) {
-        this.hide();
-        this.onDepart?.();
-      }
-    });
+    this.resultOverlay.querySelector('#gacha-close-result')!.addEventListener('click', () => this.closeResult());
 
     // 画布点击
     this.canvas.addEventListener('pointerdown', (e) => this.handleCanvasClick(e));
@@ -1436,7 +1412,17 @@ export class GachaOverlay {
     void this.playOpening(results);
   }
 
-  /** 结算和存档已完成。开包页只接收每张卡的星级。 */
+  private closeResult(): void {
+    this.resultOverlay.style.display = 'none';
+    this.root.style.removeProperty('--gacha-layer');
+    // 行动按钮素材缺失时沿用原来的出击兜底。
+    if (!this._departMode) {
+      this.hide();
+      this.onDepart?.();
+    }
+  }
+
+  /** 演出只读已结算的快照。展示、跳过、回退都不再抽取或入账。 */
   private async playOpening(results: GachaResultEntry[]): Promise<void> {
     this.pendingDraw = results;
     this.isPointerDown = false;
@@ -1449,16 +1435,20 @@ export class GachaOverlay {
         if (this.pendingDraw !== results || !this.isOpen()) return;
         this.opening = new SupplyOpening(this.renderer, this.root);
       }
-      this.opening.start({ rarities: results.map(r => r.rarity) }, this.finishOpening);
+      const r = results[0];
+      const single = results.length === 1 ? { ...r, iconFrame: this.resultFrame(r) } : undefined;
+      this.opening.start({ rarities: results.map(entry => entry.rarity), single }, this.finishOpening);
     } catch (error) {
       if (this.pendingDraw === results) this.skipFailedOpening(error);
     }
   }
 
-  private finishOpening = (): void => {
+  private finishOpening = (acknowledged = false): void => {
     const results = this.pendingDraw;
     this.pendingDraw = null;
-    if (results && this.isOpen()) this.showResult(results);
+    if (!results || !this.isOpen()) return;
+    if (acknowledged) this.closeResult();
+    else this.showResult(results);
   };
 
   private skipFailedOpening(error: unknown): void {
@@ -1519,7 +1509,13 @@ export class GachaOverlay {
     this.resultOverlay.querySelector<HTMLButtonElement>('#gacha-close-result')?.focus({ preventScroll: true });
   }
 
-/** ★ 结果卡片图标：与背包/加工台同一条绘制管线（局外 FTX 纹理、局内物品色块/无人机动态播放） */
+  private resultFrame(r: GachaResultEntry): number {
+    return r.kind === 'outRun'
+      ? RELIC_ITEM_CONFIG[r.id]?.iconFrame?.(this.session.outOfRun?.owned?.[r.id] ?? 0) ?? 0
+      : 0;
+  }
+
+  /** ★ 结果卡片图标：与背包/加工台同一条绘制管线（局外 FTX 纹理、局内物品色块/无人机动态播放） */
   private makeResultIcon(r: GachaResultEntry): HTMLElement {
     const box = document.createElement('div');
     const borderColor = lightColors[rarityLight(r.rarity)][0];
@@ -1537,11 +1533,7 @@ export class GachaOverlay {
       box.setAttribute('aria-hidden','true');
       return box;
     }
-    const isOutRun = r.kind !== 'inRun';
-    const owned = isOutRun ? (this.session.outOfRun?.owned?.[r.id] ?? 0) : 0;
-    const cfg = isOutRun ? RELIC_ITEM_CONFIG[r.id] : undefined;
-    const frame = cfg?.iconFrame ? cfg.iconFrame(owned) : 0;
-    const el = this.iconRegistry.createIconElement(r.id, frame);
+    const el = this.iconRegistry.createIconElement(r.id, this.resultFrame(r));
     el.style.width = '100%';
     el.style.height = '100%';
     el.style.objectFit = 'contain';

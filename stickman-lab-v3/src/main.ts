@@ -26,7 +26,10 @@ import { ReassembleRuntime } from './core/reassembleRuntime';
 import type { LimbEntity } from './core/combat/limbEntities';
 import { ARM_BODY_KEYS, restVisualQuatOf, invQuatOf } from './core/skeleton';
 import { SummonRuntime, type SummonKind } from './core/summonRuntime';
-import { applyHandPose, BOMB_RADIUS, palmPoint, propAnchor } from './core/combat/handPoses';
+import { applyHandPose, applyArmPose, BOMB_RADIUS, palmPoint, propAnchor, guardPose, holdPose, reachPose, relaxedPose, mixPose, pose, type ArmPose } from './core/combat/handPoses';
+import { ATTACK_SPECS, CombatArena, type AttackKind, type AttackSpec, type CombatWeapon } from './core/combat/combatArena';
+import { CombatDirector } from './core/combat/combatDirector';
+import { combatArmPoses } from './core/combat/combatArmPoses';
 import { resetJumpHome } from './core/squatStance';
 import { supportCleanReset } from './core/servo/supportClean';
 import { resetRescueState } from './core/servo/rescue';
@@ -209,6 +212,21 @@ async function boot(): Promise<void> {
   type HeldProp = { kind: SummonKind; hand: 'l' | 'r'; group: THREE.Group };
   let heldProp: HeldProp | null = null;
   let bombAim = 0;
+  let combatArmOverride: { l: ArmPose | null; r: ArmPose | null } | null = null;
+  let combatArena: CombatArena | null = null;
+  let combatDirector: CombatDirector | null = null;
+  let combatAttackAnim: { kind: AttackKind; spec: AttackSpec; t: number; aim: { x: number; z: number }; origin: { x: number; z: number; yaw: number }; targetId: number } | null = null;
+  let combatFx: Array<{ mesh: THREE.Mesh | THREE.Line; age: number; life: number; kind: 'ring' | 'slash' | 'explosion' | 'dash' | 'hit'; grow: number; fade: number; baseScale?: number }> = [];
+  let combatTargetMeshes = new Map<number, THREE.Group>();
+  let combatProjectileMeshes = new Map<number, THREE.Mesh>();
+  let combatPredictRing: THREE.Mesh | null = null;
+  let combatAutoBtn: HTMLButtonElement | null = null;
+  let combatHudLine = '';
+  let combatLastAt = 0;
+  let combatApproachActive = false;
+  let combatApproachBtn: HTMLButtonElement | null = null;
+  let combatTurnTarget = 0;
+  let combatTurnStartedAt = -1;
   type SquatReqName = 'squat' | 'squatdown' | 'jump';
   let pendingSquat: SquatReqName | null = null;
   let pendingSquatBtn: HTMLButtonElement | null = null;
@@ -837,6 +855,11 @@ async function boot(): Promise<void> {
         control.manual.setAngle(sg, 1, bombAim / 3, 140, 12);
       }
     }
+    const cov = combatArmOverride as { l: ArmPose | null; r: ArmPose | null } | null;
+    if (cov) {
+      if (cov.l) applyArmPose(control.manual, 'l', cov.l);
+      if (cov.r) applyArmPose(control.manual, 'r', cov.r);
+    }
     // 物理负载使用当前刚体的掌心，显示滤波只作用于网格。
     tmpPropPos.set(...propAnchor(sim, p.kind, p.hand));
     const massEnv = Number(p.kind === 'knife' ? (__ENV.SQC_KNIFE_MASS ?? 1.2) : (__ENV.SQC_BOMB_MASS ?? 6.0));
@@ -1106,6 +1129,18 @@ async function boot(): Promise<void> {
   async function act(name: string, btn: HTMLButtonElement): Promise<void> {
     if (name === 'knife' || name === 'bomb') { startSummonRequest(name, btn); return; }
     if (name === 'bullet') { fireDashBullet(); return; }
+    if (name === 'combatAuto') { combatToggleAuto(btn); return; }
+    if (name === 'combatAttack') { combatRequestManualAttack(); return; }
+    if (name === 'combatBall') { if (combatArena) { const b = combatArena.spawnBall(); combatSpawnBallVisual(b); } return; }
+    if (name === 'combatBall10' || name === 'combatBall20') {
+      if (combatArena) {
+        const x = name === 'combatBall10' ? 10 : 20;
+        const b = combatArena.spawnBall({ x, z: (Math.random() - 0.5) * 0.9 });
+        combatSpawnBallVisual(b);
+      }
+      return;
+    }
+    if (name === 'combatClear') { combatClearAll(); return; }
     if (summonRt && name !== 'reset') { console.log('[SUMMON] busy'); return; }
     if (armorRt && name !== 'reset') { console.log('[REASSEMBLE] busy'); return; }
     if (name === 'reassemble') { startReassembleRequest(btn, false); return; }
@@ -1130,7 +1165,7 @@ async function boot(): Promise<void> {
     }
     const startsWalk = name === 'walkapp' || name === 'walkcycle' || name === 'walkcycleL'
       || name === 'turnInL' || name === 'turnInR' || name === 'turnArcL' || name === 'turnArcR';
-    if (startsWalk && (control.walkActive || control.singleLegActive || control.standTurnActive)) {
+    if (startsWalk && (control.walkActive || control.singleLegActive || control.standTurnBusy)) {
       console.log('[WALK] busy lower-body motion');
       return;
     }
@@ -1161,7 +1196,7 @@ async function boot(): Promise<void> {
     if (name !== 'court' && name !== 'writerdbg') court = null;
     const stepping = ['slsR', 'slsL', 'walk', 'walkcycle', 'walkcycleL', 'walkapp', 'walkstop', 'turnInL', 'turnInR', 'turnArcL', 'turnArcR'].includes(name);
     if (name !== 'walkapp') appDisturbance.stop();
-    if (isSquatReq && control.standTurnActive) {
+    if (isSquatReq && control.standTurnBusy) {
       console.log('[SQUAT] busy stand turn');
       return;
     }
@@ -1175,11 +1210,11 @@ async function boot(): Promise<void> {
     }
     const needsStand = name === 'bow' || name === 'push' || name.startsWith('g:')
       || name === 'standTurnL' || name === 'standTurnR';
-    if (needsStand && (control.walkActive || control.singleLegActive || control.standTurnActive)) {
+    if (needsStand && (control.walkActive || control.singleLegActive || control.standTurnBusy)) {
       console.log('[ACTION] busy lower-body motion');
       return;
     }
-    if ((name === 'slsR' || name === 'slsL') && control.standTurnActive) {
+    if ((name === 'slsR' || name === 'slsL') && control.standTurnBusy) {
       console.log('[ACTION] busy stand turn');
       return;
     }
@@ -1449,6 +1484,335 @@ async function boot(): Promise<void> {
     }
     if (carryingAction && heldProp) maintainHeldProp();
   }
+  // ── 战斗靶场（攻击 / 移动两类动作）──────────────────────────────
+  function combatWrap(a: number): number { return Math.atan2(Math.sin(a), Math.cos(a)); }
+  function combatYaw(): number {
+    const ti = sim.body.indexByKey.get('torso');
+    return ti === undefined ? 0 : worldAngles(sim.body.bodies[ti]!.rotation())[1];
+  }
+  function combatRobotPos(): { x: number; y: number; z: number } {
+    const c = new Float64Array(3); sim.body.com(c);
+    return { x: c[0]!, y: c[1]!, z: c[2]! };
+  }
+  const combatColors = [0xff5a3c, 0xffb020, 0x36c5f0, 0xd95bff];
+  const combatTargetVisuals = new Map<number, { group: THREE.Group; mat: THREE.MeshBasicMaterial; radius: number; color: number }>();
+  const combatProjectileVisuals = new Map<number, THREE.Mesh>();
+  const combatFxList: Array<{ obj: THREE.Object3D; mat: THREE.Material & { opacity: number; transparent: boolean }; age: number; life: number; grow: number; fade: number; spin?: number }> = [];
+  let combatPredictMarker: THREE.Mesh | null = null;
+  let combatWasAttacking = false;
+  let combatLastHpText = '';
+  let combatLastLogAt = 0;
+
+  function combatSpawnBallVisual(ball: { id: number; color: number; radius: number }): void {
+    if (combatTargetVisuals.has(ball.id)) return;
+    const g = new THREE.Group();
+    const color = combatColors[ball.id % combatColors.length] ?? 0xff5a3c;
+    const mat = new THREE.MeshBasicMaterial({ color });
+    const body = new THREE.Mesh(new THREE.SphereGeometry(ball.radius, 20, 14), mat);
+    g.add(body);
+    const band = new THREE.Mesh(
+      new THREE.TorusGeometry(ball.radius * 1.02, ball.radius * 0.08, 6, 24),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75 }),
+    );
+    band.rotation.x = Math.PI / 2;
+    g.add(band);
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(ball.radius * 1.1, ball.radius * 1.25, 20),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.45, side: THREE.DoubleSide }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = -ball.radius + 0.12;
+    g.add(ring);
+    viewer.scene.add(g);
+    combatTargetVisuals.set(ball.id, { group: g, mat, radius: ball.radius, color });
+  }
+
+  function combatFxRing(x: number, z: number, color: number, radius: number, life = 0.35, y = 0.04): void {
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false });
+    const mesh = new THREE.Mesh(new THREE.RingGeometry(radius * 0.78, radius, 32), mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(x, y, z);
+    viewer.scene.add(mesh);
+    combatFxList.push({ obj: mesh, mat, age: 0, life, grow: 1.35, fade: 1 });
+  }
+
+  function combatFxSphere(x: number, y: number, z: number, color: number, radius: number, life = 0.4, grow = 2.0): void {
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending });
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(radius, 16, 10), mat);
+    mesh.position.set(x, y, z);
+    viewer.scene.add(mesh);
+    combatFxList.push({ obj: mesh, mat, age: 0, life, grow, fade: 1 });
+  }
+
+  function combatFxArc(origin: { x: number; z: number }, yaw: number, radius: number, color: number): void {
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+    const mesh = new THREE.Mesh(new THREE.RingGeometry(radius * 0.55, radius, 28, 1, -0.9, 1.8), mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.rotation.z = -(yaw); // approximate sweep orientation
+    mesh.position.set(origin.x + Math.cos(yaw) * radius * 0.35, 0.08, origin.z - Math.sin(yaw) * radius * 0.35);
+    viewer.scene.add(mesh);
+    combatFxList.push({ obj: mesh, mat, age: 0, life: 0.32, grow: 1.25, fade: 1 });
+  }
+
+  function combatFxDash(from: { x: number; z: number }, to: { x: number; z: number }): void {
+    const dx = to.x - from.x, dz = to.z - from.z;
+    const len = Math.hypot(dx, dz) || 0.1;
+    const midX = (from.x + to.x) / 2, midZ = (from.z + to.z) / 2;
+    const mat = new THREE.MeshBasicMaterial({ color: 0x54e6ff, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending });
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.3, len, 8, 1, true), mat);
+    mesh.position.set(midX, 0.55, midZ);
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(dx / len, 0, dz / len));
+    viewer.scene.add(mesh);
+    combatFxList.push({ obj: mesh, mat, age: 0, life: 0.28, grow: 1.0, fade: 1.5 });
+    combatFxRing(to.x, to.z, 0x54e6ff, 1.0, 0.32);
+    combatFxSphere(midX, 0.6, midZ, 0x8ff4ff, 0.45, 0.24, 1.6);
+  }
+
+  function combatSpawnProjectileVisual(p: { id: number; kind: 'swordWave' | 'bomb' }): void {
+    if (combatProjectileVisuals.has(p.id)) return;
+    const mat = new THREE.MeshBasicMaterial({ color: p.kind === 'swordWave' ? 0x66efff : 0x2b2b33 });
+    const mesh = new THREE.Mesh(
+      p.kind === 'swordWave'
+        ? new THREE.SphereGeometry(0.17, 14, 10)
+        : new THREE.SphereGeometry(0.15, 14, 10),
+      mat,
+    );
+    if (p.kind === 'swordWave') {
+      const halo = new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 8), new THREE.MeshBasicMaterial({ color: 0xc9fbff, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending }));
+      mesh.add(halo);
+    }
+    viewer.scene.add(mesh);
+    combatProjectileVisuals.set(p.id, mesh);
+  }
+
+  function combatHandleEvent(ev: { type: string; hit?: { kind: string; targetId: number; x: number; z: number; damage: number; hp: number; maxHp: number; killed: boolean }; targetId?: number; x?: number; z?: number; radius?: number; by?: string; kind?: string }): void {
+    if (ev.type === 'hit' && ev.hit) {
+      const h = ev.hit;
+      combatFxRing(h.x, h.z, 0xffd166, Math.max(0.32, 0.22 + h.damage * 0.008), 0.26);
+      combatFxSphere(h.x, 0.25, h.z, 0xfff0b0, 0.12, 0.18, 2.4);
+      combatLastHpText = `最近命中: ${h.kind} -${h.damage} → 靶${h.targetId} HP ${h.hp}/${h.maxHp}${h.killed ? '（击杀）' : ''}`;
+    } else if (ev.type === 'kill' && ev.x !== undefined && ev.z !== undefined) {
+      combatFxRing(ev.x, ev.z, 0xffffff, 0.7, 0.45);
+    } else if (ev.type === 'explode') {
+      const kind = ev.kind ?? 'punch';
+      const color = kind === 'swordWave' ? 0x66efff : kind === 'bombThrow' ? 0xff8a3c : kind === 'dashImpact' ? 0x54e6ff : kind === 'swordSlash' ? 0xffd166 : 0xfff0b0;
+      const rad = ev.radius ?? 0.6;
+      combatFxRing(ev.x ?? 0, ev.z ?? 0, color, rad, kind === 'bombThrow' ? 0.55 : 0.34);
+      if (kind === 'bombThrow') {
+        combatFxSphere(ev.x ?? 0, 0.35, ev.z ?? 0, 0xff7b2e, 0.35, 0.5, 2.8);
+        combatFxSphere(ev.x ?? 0, 0.45, ev.z ?? 0, 0xffd166, 0.22, 0.36, 2.2);
+      }
+    }
+  }
+
+  const combatWalkBtn = document.querySelector<HTMLButtonElement>('[data-act="walkapp"]');
+  combatArena = new CombatArena({ autoRespawn: true });
+  const combatHost = {
+    getPose: () => { const p = combatRobotPos(); return { x: p.x, z: p.z, yaw: combatYaw() }; },
+    getHand: (kind: 'knife' | 'bomb' | 'none') => {
+      if (kind === 'knife' && heldProp?.kind === 'knife') { const a = propAnchor(sim, 'knife', 'r'); return { x: a[0], y: a[1], z: a[2] }; }
+      if (kind === 'bomb' && heldProp?.kind === 'bomb') { const a = propAnchor(sim, 'bomb', heldProp.hand); return { x: a[0], y: a[1], z: a[2] }; }
+      const p = palmPoint(sim, 'r');
+      return { x: p[0], y: p[1], z: p[2] };
+    },
+    getWeapon: (): CombatWeapon => heldProp ? (heldProp.kind === 'knife' ? 'knife' : 'bomb') : 'none',
+    consumeBomb: (): void => { if (heldProp?.kind === 'bomb') clearHeldProp(); },
+    canAct: (): boolean => baseState() === 'stand' && !dashEnded
+      && !control.walkActive && !control.singleLegActive && !control.standTurnBusy
+      && !summonRt && !armorRt && !dashRt && !squatRt,
+    isTurning: (): boolean => control.standTurnBusy,
+    turnTo: (deltaYaw: number): void => {
+      control.actions.abort(); control.actions.idleEnabled = false;
+      control.startStandTurn({ hipYaw: -deltaYaw, duration: 0.34, ankleYawShare: 0.15, ankleRollComp: 0.5 });
+    },
+    isApproaching: (): boolean => combatApproachActive && control.walkActive,
+    startApproach: (): void => {
+      if (control.walkActive) return;
+      control.actions.abort(); control.actions.idleEnabled = false;
+      const ok = control.startWalk('r', true, { targetSpeed: 0.2, stage2: true, app: true, maxSteps: 20 });
+      if (ok) { combatApproachActive = true; setActive(combatWalkBtn); }
+    },
+    stopApproach: (): void => { if (control.walkActive) control.stopWalk(); combatApproachActive = false; setActive(null); },
+    onAttackStart: (kind: AttackKind, spec: AttackSpec, aim: { x: number; z: number }): void => {
+      const o = combatRobotPos();
+      combatAttackAnim = { kind, spec, t: 0, aim: { x: aim.x, z: aim.z }, origin: { x: o.x, z: o.z, yaw: combatYaw() }, targetId: 0 };
+    },
+    onAttackRelease: (kind: AttackKind, spec: AttackSpec, aim: { x: number; z: number }): void => {
+      const o = combatRobotPos(); const yaw = combatYaw();
+      if (kind === 'punch' || kind === 'elbow' || kind === 'swordSlash') {
+        const col = kind === 'swordSlash' ? 0x8ff4ff : kind === 'elbow' ? 0xffb020 : 0xffe08a;
+        combatFxArc({ x: o.x, z: o.z }, yaw, spec.areaRadius, col);
+        combatFxSphere(aim.x, 0.9, aim.z, col, 0.12, 0.2, 2.0);
+      } else if (kind === 'dashImpact') {
+        combatFxDash({ x: o.x, z: o.z }, aim);
+      } else if (kind === 'swordWave') {
+        combatFxRing(o.x + Math.cos(yaw) * 0.4, o.z - Math.sin(yaw) * 0.4, 0x66efff, 0.42, 0.25, 0.9);
+      }
+    },
+    onAttackEnd: (): void => { combatAttackAnim = null; if (!heldProp) control.manual.clear(); },
+    onCombatEvent: combatHandleEvent,
+  };
+  combatDirector = new CombatDirector(combatHost, combatArena);
+  combatDirector.arena.spawnBall();
+  for (const b of combatArena.targets) combatSpawnBallVisual(b);
+
+  const predGeo = new THREE.RingGeometry(0.12, 0.17, 24);
+  const predMat = new THREE.MeshBasicMaterial({ color: 0x54e6ff, transparent: true, opacity: 0.65, side: THREE.DoubleSide, depthWrite: false });
+  combatPredictMarker = new THREE.Mesh(predGeo, predMat);
+  combatPredictMarker.rotation.x = -Math.PI / 2;
+  combatPredictMarker.position.y = 0.035;
+  combatPredictMarker.visible = false;
+  viewer.scene.add(combatPredictMarker);
+
+  (globalThis as { __COMBAT_API?: unknown }).__COMBAT_API = {
+    spawn: (
+      x: number, z: number, opts?: { hp?: number; vx?: number; vz?: number; moving?: boolean },
+    ): number => {
+      if (!combatArena) return -1;
+      const b = combatArena.spawnBall({ x, z, hp: opts?.hp ?? 100 });
+      b.vx = opts?.vx ?? 0;
+      b.vz = opts?.vz ?? 0;
+      if (!opts?.moving) { b.wanderT = 1e9; b.frozen = true; }
+      combatSpawnBallVisual(b);
+      return b.id;
+    },
+    clear: (): void => combatClearAll(),
+    get: (): unknown => (globalThis as { __SQC_COMBAT?: unknown }).__SQC_COMBAT ?? null,
+  };
+
+  function combatToggleAuto(btn: HTMLButtonElement | null): void {
+    if (!combatDirector) return;
+    const next = !combatDirector.auto;
+    control.actions.abort(); control.actions.idleEnabled = false;
+    if (!next) { if (combatApproachActive) combatHost.stopApproach(); }
+    combatDirector.setAuto(next);
+    if (btn) btn.textContent = `自动战斗（攻击/移动）：${next ? '开' : '关'}`;
+    setActive(next ? btn : null);
+  }
+  function combatRequestManualAttack(): void {
+    if (!combatDirector) return;
+    if (combatApproachActive) combatHost.stopApproach();
+    control.actions.abort(); control.actions.idleEnabled = false;
+    combatDirector.requestAttack();
+  }
+  function combatClearAll(): void {
+    if (!combatArena) return;
+    if (combatDirector) { combatDirector.setAuto(false); combatDirector.reset(); }
+    combatArmOverride = null; combatAttackAnim = null; combatWasAttacking = false;
+    if (!heldProp) control.manual.clear();
+    combatArena.clearTargets();
+    for (const [, v] of combatTargetVisuals) viewer.scene.remove(v.group);
+    combatTargetVisuals.clear();
+    for (const [, m] of combatProjectileVisuals) viewer.scene.remove(m);
+    combatProjectileVisuals.clear();
+    if (combatPredictMarker) combatPredictMarker.visible = false;
+  }
+
+  function combatUpdateFrame(dt: number): void {
+    if (!combatArena || !combatDirector) return;
+    const simDt = Math.min(0.1, Math.max(0, dt));
+    combatDirector.update(simDt);
+    const active = combatDirector.active;
+    if (active) {
+      const poses = combatArmPoses(active.kind, active.t, active.spec);
+      combatArmOverride = { l: poses.l, r: poses.r };
+      applyArmPose(control.manual, 'l', poses.l);
+      applyArmPose(control.manual, 'r', poses.r);
+      combatWasAttacking = true;
+    } else if (combatWasAttacking) {
+      combatWasAttacking = false;
+      combatArmOverride = null;
+      if (!heldProp) control.manual.clear();
+    }
+
+    // 靶球网格同步
+    for (const ball of combatArena.targets) {
+      let v = combatTargetVisuals.get(ball.id);
+      if (!v) { combatSpawnBallVisual(ball); v = combatTargetVisuals.get(ball.id)!; }
+      v.group.visible = ball.alive;
+      if (ball.alive) {
+        v.group.position.set(ball.x, ball.y + 0.06 * Math.abs(Math.sin(ball.spawnT * 5 + ball.id)), ball.z);
+        const s = 1 + 0.06 * Math.sin(ball.spawnT * 7 + ball.id) + ball.hitFlash * 0.32;
+        v.group.scale.setScalar(s);
+        v.group.rotation.y += simDt * 1.7;
+        v.mat.color.setHex(ball.hitFlash > 0.08 ? 0xffffff : (combatColors[ball.id % combatColors.length] ?? 0xff5a3c));
+      }
+    }
+    for (const [id, v] of [...combatTargetVisuals.entries()]) {
+      if (!combatArena.targets.some(t => t.id === id)) {
+        viewer.scene.remove(v.group); combatTargetVisuals.delete(id);
+      }
+    }
+    // 投射物网格同步
+    const liveProj = new Set<number>();
+    for (const p of combatArena.projectiles) {
+      if (!p.alive) continue;
+      liveProj.add(p.id);
+      combatSpawnProjectileVisual(p);
+      const mesh = combatProjectileVisuals.get(p.id)!;
+      mesh.visible = true;
+      mesh.position.set(p.x, p.y, p.z);
+      if (p.kind === 'bomb') mesh.rotation.set(p.spin, p.spin * 0.6, p.spin * 0.3);
+      else mesh.lookAt(p.tx, 0.95, p.tz);
+      if (p.trail.length > 1) {
+        const last = p.trail[p.trail.length - 1]!;
+        mesh.scale.setScalar(1 + 0.2 * Math.sin(p.t * 40));
+        if (mesh.position.y < last.y) mesh.position.y = last.y;
+      }
+    }
+    for (const [id, mesh] of [...combatProjectileVisuals.entries()]) {
+      if (!liveProj.has(id)) { viewer.scene.remove(mesh); combatProjectileVisuals.delete(id); }
+    }
+    // 命中/爆炸特效
+    for (let i = combatFxList.length - 1; i >= 0; i--) {
+      const fx = combatFxList[i]!;
+      fx.age += simDt;
+      const u = Math.min(1, fx.age / Math.max(0.01, fx.life));
+      const sc = 1 + (fx.grow - 1) * u;
+      fx.obj.scale.setScalar(sc);
+      fx.mat.opacity = Math.max(0, (1 - u) * 0.85);
+      if (fx.spin) fx.obj.rotation.y += fx.spin * simDt;
+      if (u >= 1) { viewer.scene.remove(fx.obj); combatFxList.splice(i, 1); }
+    }
+    if (combatPredictMarker) {
+      const origin = combatDirector.snapshot().originX !== undefined ? { x: combatHost.getPose().x, z: combatHost.getPose().z } : { x: 0, z: 0 };
+      const ball = combatArena.nearestAlive(origin);
+      const showPred = !!ball && (combatDirector.auto || combatDirector.actionType !== 'idle');
+      combatPredictMarker.visible = showPred;
+      if (ball && showPred) {
+        const originPose = combatHost.getPose();
+        const lead = combatDirector.active ? (combatDirector.active.aim ? combatDirector.active.predictedT : 0.25) : 0.35;
+        const p = combatArena.predict(ball, lead);
+        combatPredictMarker.position.set(p.x, 0.04, p.z);
+        const m = combatPredictMarker.material as THREE.MeshBasicMaterial;
+        m.color.setHex(combatDirector.actionType === 'attack' ? 0xffd166 : 0x54e6ff);
+        void originPose;
+      }
+    }
+    const snap = combatDirector.snapshot();
+    (globalThis as { __SQC_COMBAT?: unknown }).__SQC_COMBAT = {
+      ...snap,
+      predictRingVisible: !!combatPredictMarker?.visible,
+      projectiles: combatArena.projectiles.filter(p => p.alive).map(p => ({ id: p.id, kind: p.kind, x: +p.x.toFixed(3), y: +p.y.toFixed(3), z: +p.z.toFixed(3) })),
+      fxCount: combatFxList.length,
+      lastHitText: combatLastHpText,
+    };
+    const s2 = combatDirector;
+    const targetText = snap.balls.filter(b => b.alive).map(b => `靶${b.id} HP ${b.hp}/${b.maxHp} 距${b.dist.toFixed(2)}m`).join(' | ') || '无靶';
+    const activeText = s2.active ? `${s2.active.spec.label} t=${s2.active.t.toFixed(2)}/${s2.active.spec.duration.toFixed(2)}` : planLabel(snap.plan);
+    const actionLabel = snap.actionType === 'attack' ? '攻击' : snap.actionType === 'move' ? '移动' : '待机';
+    combatHudLine = `战斗 · 动作=${actionLabel} 计划=${activeText} 武器=${snap.weapon === 'none' ? '空手' : snap.weapon === 'knife' ? '剑' : '炸弹'} 转向误差=${(snap.facingErr * 57.3).toFixed(0)}°\n`
+      + `靶: ${targetText}\n`
+      + (combatLastHpText ? `${combatLastHpText}\n` : '')
+      + (snap.lastEvent ? `最近: ${snap.lastEvent}\n` : '');
+  }
+  function planLabel(plan: string): string {
+    if (plan === 'approach') return '移动·面向等待（移动层未接）';
+    if (plan === 'turn') return '移动·转向预瞄';
+    if (plan === 'idle') return '待机';
+    return ATTACK_SPECS[plan as AttackKind]?.label ?? plan;
+  }
+
   for (const b of buttons) {
     b.addEventListener('click', () => { void act(b.dataset.act ?? '', b); });
   }
@@ -1839,6 +2203,7 @@ ${jointDump().join('\n')}`;
       }
     }
     checkAutoReassemble(Math.min(0.1, dt));
+    combatUpdateFrame(dt);
     if (!summonRt) maintainHeldProp();
     drawIkOverlay();
     drawMagnetOverlay();
@@ -2056,7 +2421,7 @@ ${jointDump().join('\n')}`;
       `方矩前后: ${dirRow(2)}\n` +
       `救援[前=${lastRescueDbg.sagD.toFixed(2)} 左=${lastRescueDbg.latRollD.toFixed(2)}] 上身力=${upperOff() ? '关' : '开'} 刚体=${rigidUpperOn() ? '开' : '关'}\n` +
       `重力=${GRAV_OFF ? 'off' : 'on'}  驱动=${DRIVE_OFF ? 'off' : 'on'}
-` + shankHudLine() + hipHudLine() + sag16HudLine();
+` + shankHudLine() + hipHudLine() + sag16HudLine() + combatHudLine;
   }
 
   setStatus('就绪');
