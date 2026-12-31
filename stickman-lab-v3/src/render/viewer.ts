@@ -550,6 +550,10 @@ export class Viewer {
   camAz = DEFAULT_AZ;
   camEl = DEFAULT_EL;
   camDist = DEFAULT_DIST;
+  private overview = false;
+  private overviewX = 6;
+  private overviewZ = 2;
+  private overviewY = 1.2;
   private readonly target = new THREE.Vector3(0, 1.0, 0);
 
   constructor(canvas: HTMLCanvasElement, sk: Skeleton, population: number, opt: ViewerOptions = {}) {
@@ -572,7 +576,7 @@ export class Viewer {
       }
     }
 
-    this.camera = new THREE.PerspectiveCamera(38, 1, 0.05, 200);
+    this.camera = new THREE.PerspectiveCamera(38, 1, 0.05, 800);
     this.camera.position.set(4, 1.6, 2);
     this.camera.lookAt(this.target);
 
@@ -606,7 +610,9 @@ export class Viewer {
     }
 
     // ---- 地面 + 三维距离网格 ----
-    this.scene.add(this.buildGround());
+    this.groundG = this.buildGround();
+    this.groundG.name = 'viewer-ground-grid';
+    this.scene.add(this.groundG);
     // ★ 方向标：地面箭头 + 文字，标清 `+Z = 左` / `−Z = 右`（见 AXIS_CONVENTION）
     this.axisG = this.buildAxisMarkers();
     this.axisG.visible = opt.showAxisMarkers ?? true;
@@ -935,6 +941,7 @@ export class Viewer {
   /** 三维地面网格：沿 X 的行走刻度 + 沿 Z 的侧向刻度 */
   /** 方向标图层（可整体开关） */
   private readonly axisG: THREE.Group;
+  private groundG: THREE.Object3D | null = null;
 
   /**
    * ★ 3D 方向标：地面上的箭头 + 文字标签。
@@ -1032,6 +1039,8 @@ export class Viewer {
 
   /** 切换 3D 方向标（UI 按钮用） */
   setAxisMarkers(on: boolean): void { this.axisG.visible = on; }
+  /** 显示/隐藏旧的平面网格（接入真实地形后由贴地网格替代） */
+  setGroundGridVisible(on: boolean): void { if (this.groundG) this.groundG.visible = on; }
 
   private buildGround(): THREE.Object3D {
     const g = new THREE.Group();
@@ -1089,18 +1098,37 @@ export class Viewer {
   /** 拖拽转视角（弧度增量） */
   orbit(dAz: number, dEl: number): void {
     this.camAz += dAz;
-    this.camEl = Math.max(-0.25, Math.min(1.25, this.camEl + dEl));
+    this.camEl = Math.max(-0.25, Math.min(1.32, this.camEl + dEl));
   }
 
   /** 滚轮缩放 */
   zoom(factor: number): void {
-    this.camDist = Math.max(1.6, Math.min(16, this.camDist * factor));
+    this.camDist = Math.max(1.6, Math.min(280, this.camDist * factor));
   }
 
   resetView(): void {
     this.camAz = DEFAULT_AZ;
     this.camEl = DEFAULT_EL;
     this.camDist = DEFAULT_DIST;
+  }
+
+  /** 地形总览视角：拉远升高看多个 60m chunk（3×3 粗地块世界 + 类型标签）。 */
+  focusOverview(cx = 30, cz = 30, dist = 235, az = 0.62, el = 1.05): void {
+    this.followShowcase = false;
+    this.overview = true;
+    this.overviewX = cx; this.overviewZ = cz; this.overviewY = 1.2;
+    this.camAz = az; this.camEl = Math.min(1.32, el); this.camDist = Math.min(260, Math.max(6, dist));
+  }
+
+  isOverview(): boolean { return this.overview; }
+  /** 总览模式隐藏叠加在 WebGL 上的 2D 调试 HUD（保留场景与相机）。 */
+  setUiHudVisible(on: boolean): void { if (this.hud) this.hud.style.display = on ? '' : 'none'; }
+
+  /** 回到跟随角色的默认展示视角。 */
+  followCharacter(): void {
+    this.overview = false;
+    this.followShowcase = true;
+    this.resetView();
   }
 
   /**
@@ -1112,11 +1140,12 @@ export class Viewer {
   private updateCamera(doll: World, dt: number): void {
     const t = doll.torso().translation();
     const k = 1 - Math.exp(-dt / Math.max(1e-3, this.followTau));
-    const wantX = this.followShowcase ? t.x : 0;
-    const wantZ = this.followShowcase ? t.z : 0;
+    const wantX = this.overview ? this.overviewX : (this.followShowcase ? t.x : 0);
+    const wantZ = this.overview ? this.overviewZ : (this.followShowcase ? t.z : 0);
+    const wantY = this.overview ? this.overviewY : (t.y * 0.9 + 0.25);
     this.target.x += (wantX - this.target.x) * k;
     this.target.z += (wantZ - this.target.z) * k;
-    this.target.y += (t.y * 0.9 + 0.25 - this.target.y) * k;
+    this.target.y += (wantY - this.target.y) * k;
 
     const ce = Math.cos(this.camEl);
     this.camDir.set(

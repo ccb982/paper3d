@@ -35,10 +35,18 @@ import { supportCleanReset } from './core/servo/supportClean';
 import { resetRescueState } from './core/servo/rescue';
 import { WalkDisturbanceDirector } from './core/walkServo/walkDisturbance';
 import { worldAngles } from './core/singleLegServo/singleLegFootPath';
+import { ChunkTerrain, CHUNK_PRESETS } from './core/terrain/terrainChunks';
+import { TILES } from './core/terrain/tileDefs';
+import { planRoute, type MoveAction, type RouteOptions, type RoutePlan } from './core/movement/routePlanner';
+import { buildChunkTerrainView } from './render/terrainChunkView';
 
 const q = new URLSearchParams(location.search);
 const GRAV_OFF = q.get('grav') === 'off';
 const DRIVE_OFF = q.get('drive') === 'off';
+// 地形种子独立于角色随机种子：?terrainSeed=N（兼容 ?tseed=N），缺省 3009。
+const terrainSeedQ = q.get('terrainSeed') ?? q.get('tseed');
+const TERRAIN_SEED_EXPLICIT = terrainSeedQ !== null && terrainSeedQ.trim() !== '' && Number.isFinite(Number(terrainSeedQ));
+const TERRAIN_SEED_INIT = TERRAIN_SEED_EXPLICIT ? Math.floor(Number(terrainSeedQ)) : Math.floor(Math.random() * 1_000_000_000);
 
 // ★ 2026-10-16 浏览器 env shim（用户："无变化啊"——网页是浏览器，process.env 不存在，
 //   之前所有 TR_*/SC_*/TENSION_* 环境变量在网页全部无效、一直用代码默认值！）
@@ -1150,6 +1158,8 @@ async function boot(): Promise<void> {
       return;
     }
     if (name === 'combatClear') { combatClearAll(); return; }
+    if (name === 'combatClear') { combatClearAll(); return; }
+    if (terrainRunAction(name)) return;
     if (summonRt && name !== 'reset') { console.log('[SUMMON] busy'); return; }
     if (armorRt && name !== 'reset') { console.log('[REASSEMBLE] busy'); return; }
     if (name === 'reassemble') { startReassembleRequest(btn, false); return; }
@@ -1752,6 +1762,268 @@ async function boot(): Promise<void> {
     get: (): unknown => (globalThis as { __SQC_COMBAT?: unknown }).__SQC_COMBAT ?? null,
   };
 
+  // ── 地形查询/路线规划（移动收敛 L1/L2，尚未接物理驱动器）──────────
+  let terrainSeed = TERRAIN_SEED_INIT;
+  let terrainMap = new ChunkTerrain({ seed: terrainSeed });
+  let terrainView = buildChunkTerrainView(terrainMap, { radius: 1 });
+  terrainView.update(0, 0);
+  viewer.scene.add(terrainView.group);
+  viewer.setGroundGridVisible(false);
+  const terrainOverlay = new THREE.Group();
+  terrainOverlay.name = 'terrain-route';
+  viewer.scene.add(terrainOverlay);
+  let terrainLastPlan: RoutePlan | null = null;
+  let terrainHudLine = '';
+
+  function terrainCharacterQuery() {
+    const c = combatRobotPos();
+    const pose = terrainMap.characterPose(c.x, c.z, c.y);
+    const t = pose.tile;
+    return {
+      x: +pose.x.toFixed(3), z: +pose.z.toFixed(3),
+      comY: +c.y.toFixed(3),
+      groundH: +pose.groundH.toFixed(3),
+      clearance: +pose.clearance.toFixed(3),
+      kind: pose.kind, slope: +pose.slope.toFixed(3),
+      yaw: +combatYaw().toFixed(3),
+      chunk: { cx: t.chunkX, cz: t.chunkZ },
+      tile: { tx: t.tx, tz: t.tz, key: t.def.key, label: t.def.label, height: +t.height.toFixed(2) },
+    };
+  }
+  function terrainOcclusion(target: { x: number; z: number; y?: number }) {
+    const c = combatRobotPos();
+    const gh = terrainMap.heightAt(c.x, c.z);
+    const from = { x: c.x, y: gh + 1.55, z: c.z };
+    const to = { x: target.x, y: terrainMap.heightAt(target.x, target.z) + (target.y ?? 1.1), z: target.z };
+    return terrainMap.lineOfSight(from, to, 0.12);
+  }
+  function terrainClearRoute(): void {
+    terrainLastPlan = null;
+    for (const o of [...terrainOverlay.children]) {
+      terrainOverlay.remove(o);
+      if (o instanceof THREE.Mesh || o instanceof THREE.Line) {
+        o.geometry.dispose();
+        const m = o.material as THREE.Material | THREE.Material[];
+        if (Array.isArray(m)) m.forEach(x => x.dispose()); else m.dispose();
+      }
+    }
+  }
+  function terrainDrawRoute(route: RoutePlan): void {
+    terrainClearRoute();
+    terrainLastPlan = route;
+    const pts: THREE.Vector3[] = [];
+    const kindColor: Record<MoveAction['kind'], number> = { walk: 0x66ff9c, dash: 0x54c8ff, jump: 0xffc857 };
+    const push = (x: number, y: number, z: number): void => { pts.push(new THREE.Vector3(x, y, z)); };
+    for (const a of route.actions) {
+      if (a.kind === 'jump') {
+        const n = 28;
+        let arc = 2.2;
+        for (let i = 1; i < n; i++) {
+          const u = i / n;
+          const x = a.from.x + (a.to.x - a.from.x) * u, z = a.from.z + (a.to.z - a.from.z) * u;
+          const need = (terrainMap.heightAt(x, z) + 0.28 - (a.from.y + (a.to.y - a.from.y) * u)) / Math.max(0.05, Math.sin(Math.PI * u));
+          arc = Math.max(arc, need);
+        }
+        for (let i = 0; i <= n; i++) {
+          const u = i / n;
+          const x = a.from.x + (a.to.x - a.from.x) * u, z = a.from.z + (a.to.z - a.from.z) * u;
+          const y = Math.max(terrainMap.heightAt(x, z) + 0.1, a.from.y + (a.to.y - a.from.y) * u + Math.sin(Math.PI * u) * arc);
+          push(x, y + 0.12, z);
+        }
+      } else {
+        const n = Math.max(2, Math.ceil(a.distance / 0.6));
+        for (let i = 0; i <= n; i++) {
+          const u = i / n;
+          const x = a.from.x + (a.to.x - a.from.x) * u, z = a.from.z + (a.to.z - a.from.z) * u;
+          push(x, terrainMap.heightAt(x, z) + (a.kind === 'dash' ? 0.2 : 0.1), z);
+        }
+      }
+      const mk = new THREE.Mesh(new THREE.SphereGeometry(a.kind === 'jump' ? 0.18 : 0.14, 14, 10), new THREE.MeshBasicMaterial({ color: kindColor[a.kind] }));
+      mk.position.set(a.to.x, terrainMap.heightAt(a.to.x, a.to.z) + 0.22, a.to.z);
+      terrainOverlay.add(mk);
+    }
+    if (pts.length >= 2) {
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.95, depthTest: false }));
+      line.renderOrder = 20;
+      terrainOverlay.add(line);
+    }
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.38, 28), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: 0.8, depthTest: false }));
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(route.goal.x, terrainMap.heightAt(route.goal.x, route.goal.z) + 0.14, route.goal.z);
+    ring.renderOrder = 21;
+    terrainOverlay.add(ring);
+  }
+  function terrainPlanTo(gx: number, gz: number, opts: RouteOptions = {}): RoutePlan {
+    const c = combatRobotPos();
+    const route = planRoute(terrainMap, { x: c.x, z: c.z }, { x: gx, z: gz }, opts);
+    terrainDrawRoute(route);
+    return route;
+  }
+
+  const terrainApi = {
+    map: terrainMap,
+    rule: { stepHeight: terrainMap.stepHeight, higherUsesJump: true, lowerAutoHeight: true },
+    view: terrainView,
+    seed: () => terrainSeed,
+    params: () => terrainMap.params,
+    presets: () => CHUNK_PRESETS,
+    setVisible: (on: boolean) => { terrainView.group.visible = on; viewer.setGroundGridVisible(!on); },
+    sample: (x: number, z: number) => terrainMap.sample(x, z),
+    tileAt: (x: number, z: number) => {
+      const t = terrainMap.tileAt(x, z);
+      return { tx: t.tx, tz: t.tz, chunkX: t.chunkX, chunkZ: t.chunkZ, height: t.height, key: t.def.key, label: t.def.label, kind: t.def.kind, groupKey: t.group.key };
+    },
+    chunkAt: (cx: number, cz: number) => {
+      const c = terrainMap.chunkAt(cx, cz);
+      return { cx, cz, presetKey: c.presetKey, presetLabel: c.presetLabel, groupKey: c.groupKey, groupLabel: c.group.label, group: c.group, heights: Array.from(c.heights), blockTypes: Array.from(c.blockTypes) };
+    },
+    chunks: () => terrainView.stats(),
+    character: () => terrainCharacterQuery(),
+    occlusion: (target: { x: number; z: number; y?: number }) => terrainOcclusion(target),
+    los: (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }, clearance?: number) => terrainMap.lineOfSight(a, b, clearance),
+    blocked: (ax: number, az: number, bx: number, bz: number) => terrainMap.segmentBlocked({ x: ax, z: az }, { x: bx, z: bz }),
+    plan: (gx: number, gz: number, opts?: RouteOptions) => terrainPlanTo(gx, gz, opts),
+    planFrom: (sx: number, sz: number, gx: number, gz: number, opts?: RouteOptions) => {
+      const route = planRoute(terrainMap, { x: sx, z: sz }, { x: gx, z: gz }, opts);
+      terrainDrawRoute(route);
+      return route;
+    },
+    lastRoute: () => terrainLastPlan,
+    clear: () => terrainClearRoute(),
+    reseed: (seed?: number): number => terrainReseed(seed),
+  };
+  (globalThis as { __TERRAIN_API?: unknown }).__TERRAIN_API = terrainApi;
+  (globalThis as { __SQC_TERRAIN_SEED?: number }).__SQC_TERRAIN_SEED = terrainSeed;
+
+  function terrainReseed(nextSeed?: number): number {
+    let s = nextSeed === undefined ? terrainSeed : Math.floor(Number(nextSeed));
+    if (!Number.isFinite(s)) s = terrainSeed;
+    s = Math.abs(s) % 2147483647;
+    const visible = terrainView.group.visible;
+    terrainView.dispose();
+    terrainSeed = s;
+    terrainMap = new ChunkTerrain({ seed: terrainSeed });
+    terrainView = buildChunkTerrainView(terrainMap, { radius: 1 });
+    viewer.scene.add(terrainView.group);
+    terrainView.group.visible = visible;
+    if (visible) viewer.setGroundGridVisible(false);
+    terrainView.update(0, 0);
+    terrainClearRoute();
+    terrainApi.map = terrainMap;
+    terrainApi.view = terrainView;
+    const input = document.getElementById('terrain-seed') as HTMLInputElement | null;
+    if (input) input.value = String(terrainSeed);
+    (globalThis as { __SQC_TERRAIN_SEED?: number }).__SQC_TERRAIN_SEED = terrainSeed;
+    try {
+      const u = new URL(location.href);
+      u.searchParams.set('terrainSeed', String(terrainSeed));
+      history.replaceState(null, '', u);
+    } catch { /* file:// 等场景忽略 URL 同步 */ }
+    return terrainSeed;
+  }
+  {
+    const input = document.getElementById('terrain-seed') as HTMLInputElement | null;
+    if (input) {
+      input.value = String(terrainSeed);
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') terrainReseed(Number(input.value)); });
+    }
+    if (!TERRAIN_SEED_EXPLICIT) {
+      try {
+        const u = new URL(location.href);
+        u.searchParams.set('terrainSeed', String(terrainSeed));
+        history.replaceState(null, '', u);
+      } catch { /* ignore */ }
+    }
+  }
+  /** 最近高地块（>0.5m 台阶/高原/遗迹墙/岩柱）中心，作为“跳上去”规划目标。 */
+  function terrainHighTarget(): { x: number; z: number } {
+    const c = combatRobotPos();
+    let best: { x: number; z: number; score: number } | null = null;
+    for (const cc of terrainMap.chunksAround(c.x, c.z, 1)) {
+      const ch = terrainMap.chunkAt(cc.cx, cc.cz);
+      for (let lz = 1; lz <= 13; lz++) for (let lx = 1; lx <= 13; lx++) {
+        const h = ch.heights[lz * 15 + lx]!;
+        if (h < 1.1) continue;
+        const x = cc.cx * 60 + lx * 4 + 2, z = cc.cz * 60 + lz * 4 + 2;
+        const d = Math.hypot(x - c.x, z - c.z);
+        if (d < 9) continue;
+        const score = d - h * 4;
+        if (!best || score < best.score) best = { x, z, score };
+      }
+    }
+    return best ? { x: best.x, z: best.z } : { x: c.x + 24, z: c.z };
+  }
+  /** 最近特殊 chunk 内的低处可走落点（供禁跳绕行演示）。 */
+  function terrainGroundTarget(): { x: number; z: number } {
+    const c = combatRobotPos();
+    let best: { x: number; z: number; score: number } | null = null;
+    for (const cc of terrainMap.chunksAround(c.x, c.z, 1)) {
+      const ch = terrainMap.chunkAt(cc.cx, cc.cz);
+      if (ch.presetKey === 'plain') continue;
+      for (let lz = 1; lz <= 13; lz++) for (let lx = 1; lx <= 13; lx++) {
+        const i = lz * 15 + lx;
+        const h = ch.heights[i]!;
+        const def = TILES[ch.blockTypes[i]!];
+        if (!def || !def.walkable || h < -0.5 || h > 0.5) continue;
+        const x = cc.cx * 60 + lx * 4 + 2, z = cc.cz * 60 + lz * 4 + 2;
+        const d = Math.hypot(x - c.x, z - c.z);
+        if (d < 12) continue;
+        const score = d + (ch.presetKey === 'corridor' ? -8 : 0);
+        if (!best || score < best.score) best = { x, z, score };
+      }
+    }
+    return best ? { x: best.x, z: best.z } : terrainHighTarget();
+  }
+  function terrainRunAction(name: string): boolean {
+    if (name === 'terrainReseed') {
+      const input = document.getElementById('terrain-seed') as HTMLInputElement | null;
+      const n = Number(input?.value ?? terrainSeed);
+      terrainReseed(Number.isFinite(n) ? n : undefined);
+      return true;
+    }
+    if (name === 'terrainSeedRandom') { terrainReseed(Math.floor(Math.random() * 1_000_000_000)); return true; }
+    if (name === 'terrainFlat') { terrainPlanTo(-40, 0); return true; }
+    if (name === 'terrainRidge') { const t = terrainHighTarget(); terrainPlanTo(t.x, t.z); return true; }
+    if (name === 'terrainDetour') { const t = terrainGroundTarget(); terrainPlanTo(t.x, t.z, { jumpAllowed: false }); return true; }
+    if (name === 'terrainClear') { terrainClearRoute(); return true; }
+    if (name === 'terrainOverview') {
+      terrainView.setOverviewMode(true);
+      viewer.focusOverview();
+      viewer.setUiHudVisible(false);
+      document.body.classList.add('terrain-overview');
+      const ex = document.getElementById('overview-exit');
+      if (ex) ex.textContent = `退出总览 · 回到角色视角（seed=${terrainSeed}）`;
+      return true;
+    }
+    if (name === 'terrainFollow') {
+      terrainView.setOverviewMode(false);
+      viewer.followCharacter();
+      viewer.setUiHudVisible(true);
+      document.body.classList.remove('terrain-overview');
+      return true;
+    }
+    return false;
+  }
+  function terrainUpdateFrame(): void {
+    const c = terrainCharacterQuery();
+    terrainView.update(c.x, c.z);
+    terrainView.setOverviewMode(viewer.isOverview());
+    const cs = terrainView.stats();
+    const route = terrainLastPlan;
+    let routeText = '路线=无';
+    if (route) {
+      const seq = route.actions.map(a => a.kind === 'walk' ? '走' : a.kind === 'dash' ? '冲' : '跳(2蹲)').join('→') || '原地';
+      routeText = `路线=${seq} 跳=${route.usedJump ? 1 : 0} 冲=${route.usedDash ? 1 : 0} 绕=${route.detour ? 1 : 0} 遮挡=${route.occluded ? 1 : 0}`;
+    }
+    const types = [...new Set(cs.chunks.map(ch => ch.presetLabel))].join('/');
+    terrainHudLine = `地形[seed=${terrainSeed} chunk60m/地块4m 高差>${terrainMap.stepHeight}m跳/≤${terrainMap.stepHeight}m走自动抬升]: 角色(${c.x.toFixed(2)},${c.z.toFixed(2)}) 块(${c.chunk.cx},${c.chunk.cz}) 地块(${c.tile.tx},${c.tile.tz} ${c.tile.label} h=${c.tile.height.toFixed(2)}) 重心高=${c.comY.toFixed(2)} 离地=${c.clearance.toFixed(2)} yaw=${(c.yaw * 57.3).toFixed(1)}°\nChunk场景[seed=${terrainSeed}]: 中心(${cs.center[0]},${cs.center[1]}) 已载${cs.loaded}块 类型=[${types}] 数据缓存${cs.cachedData} 顶点${cs.totalVerts} 三角${cs.totalTris} | ${routeText}\n`;
+    (globalThis as { __SQC_TERRAIN?: unknown }).__SQC_TERRAIN = { seed: terrainSeed, seedParams: terrainMap.params, character: c, chunkScene: cs, route: route ? {
+      usedJump: route.usedJump, usedDash: route.usedDash, usedWalk: route.actions.some(a => a.kind === 'walk'),
+      directBlocked: route.directBlocked, detour: route.detour, occluded: route.occluded,
+      actions: route.actions.map(a => ({ kind: a.kind, distance: +a.distance.toFixed(2), squats: a.squats ?? 0, followTerrain: a.followTerrain ?? false, to: { x: +a.to.x.toFixed(2), y: +a.to.y.toFixed(2), z: +a.to.z.toFixed(2) } })),
+    } : null };
+  }
   function combatToggleAuto(btn: HTMLButtonElement | null): void {
     if (!combatDirector) return;
     const next = !combatDirector.auto;
@@ -1956,6 +2228,7 @@ async function boot(): Promise<void> {
   for (const b of buttons) {
     b.addEventListener('click', () => { void act(b.dataset.act ?? '', b); });
   }
+  document.getElementById('overview-exit')?.addEventListener('click', () => { terrainRunAction('terrainFollow'); });
 
   // ── 渲染 + 物理循环 ──
   let last = performance.now();
@@ -2157,6 +2430,14 @@ async function boot(): Promise<void> {
     } else done();
   };
   pbBtn('pb-export')?.addEventListener('click', exportFrame);
+  document.getElementById('hud-toggle')?.addEventListener('click', () => {
+    const hud = document.getElementById('hud');
+    const toggle = document.getElementById('hud-toggle');
+    if (!hud) return;
+    const hide = hud.style.display !== 'none';
+    hud.style.display = hide ? 'none' : '';
+    if (toggle) toggle.textContent = hide ? '显示HUD' : '隐藏HUD';
+  });
   pbBtn('hud-copy')?.addEventListener('click', () => {
     const btn = pbBtn('hud-copy');
     const text = `URL: ${location.href}
@@ -2344,6 +2625,7 @@ ${jointDump().join('\n')}`;
     }
     checkAutoReassemble(Math.min(0.1, dt));
     combatUpdateFrame(dt);
+    terrainUpdateFrame();
     if (!summonRt) maintainHeldProp();
     drawIkOverlay();
     drawMagnetOverlay();
@@ -2561,7 +2843,7 @@ ${jointDump().join('\n')}`;
       `方矩前后: ${dirRow(2)}\n` +
       `救援[前=${lastRescueDbg.sagD.toFixed(2)} 左=${lastRescueDbg.latRollD.toFixed(2)}] 上身力=${upperOff() ? '关' : '开'} 刚体=${rigidUpperOn() ? '开' : '关'}\n` +
       `重力=${GRAV_OFF ? 'off' : 'on'}  驱动=${DRIVE_OFF ? 'off' : 'on'}
-` + shankHudLine() + hipHudLine() + sag16HudLine() + combatHudLine;
+` + shankHudLine() + hipHudLine() + sag16HudLine() + combatHudLine + terrainHudLine;
   }
 
   setStatus('就绪');
