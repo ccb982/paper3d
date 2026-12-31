@@ -1826,7 +1826,11 @@ async function boot(): Promise<void> {
   let chaseEnabled = false;
   let freeArcSteps = 0;
   let freeArcSign = 1;
+  let freeArcDelta = 0;
+  let freeArcPlanSteps = 0;
   let freeArcNextAt = 0;
+  let freeArcEnabled = true;
+  let lastWalkStance: 'l' | 'r' | null = null;
   const chaseDirector = new ChaseDirector(terrainMap, {
     worldScale: terrainMap.worldScale, stepHeight: terrainMap.stepHeight,
   });
@@ -1849,7 +1853,7 @@ async function boot(): Promise<void> {
     startWalk: (deltaYaw: number): boolean => {
       control.actions.abort(); control.actions.idleEnabled = false;
       const delta = Math.abs(deltaYaw) > 0.03 ? deltaYaw : 0;
-      const initStance = delta < 0 ? 'l' as const : 'r' as const;
+      const initStance: 'l' | 'r' = delta < 0 ? 'l' : 'r';
       const speed = 0.24;
       return control.startWalk(initStance, true, {
         targetSpeed: 0.20, stage2: true, app: true,
@@ -1965,6 +1969,68 @@ async function boot(): Promise<void> {
   const chaseOverlay = new THREE.Group();
   chaseOverlay.name = 'chase-algorithm-overlay';
   viewer.scene.add(chaseOverlay);
+
+  // 随机弧度行走可视化：紫色=本步规划弧线，青色=实际走过的轨迹采样。
+  const freeArcOverlay = new THREE.Group();
+  freeArcOverlay.name = 'free-arc-overlay';
+  viewer.scene.add(freeArcOverlay);
+  let freeArcPreviewLine: THREE.Line | null = null;
+  let freeArcTrailLine: THREE.Line | null = null;
+  const freeArcTrailPts: THREE.Vector3[] = [];
+  let freeArcLastSampleX = NaN, freeArcLastSampleZ = NaN;
+  const freeArcInfo = { delta: 0, stepDelta: 0, remainSteps: 0, planSteps: 0, planPoints: 0, trailCount: 0, active: false };
+  function clearFreeArcVisual(): void {
+    if (freeArcPreviewLine) { freeArcOverlay.remove(freeArcPreviewLine); freeArcPreviewLine.geometry.dispose(); freeArcPreviewLine = null; }
+    if (freeArcTrailLine) { freeArcOverlay.remove(freeArcTrailLine); freeArcTrailLine.geometry.dispose(); freeArcTrailLine = null; }
+    freeArcTrailPts.length = 0; freeArcLastSampleX = NaN; freeArcLastSampleZ = NaN; freeArcInfo.planPoints = 0; freeArcInfo.trailCount = 0;
+  }
+  function drawFreeArcPreview(p: { x: number; z: number }, startYaw: number, delta: number): void {
+    if (freeArcPreviewLine) { freeArcOverlay.remove(freeArcPreviewLine); freeArcPreviewLine.geometry.dispose(); freeArcPreviewLine = null; }
+    freeArcInfo.delta = delta;
+    const radius = 0.85, n = Math.max(24, Math.ceil(Math.abs(delta) * 36)), len = Math.abs(delta) * radius, ds = len / n;
+    let x = p.x, z = p.z, yaw = startYaw;
+    const pts: THREE.Vector3[] = [];
+    const y0 = terrainMap.heightAt(x, z) + 0.08;
+    pts.push(new THREE.Vector3(x, y0, z));
+    for (let i = 0; i < n; i++) {
+      yaw += delta / n;
+      x += Math.cos(yaw) * ds; z -= Math.sin(yaw) * ds;
+      pts.push(new THREE.Vector3(x, terrainMap.heightAt(x, z) + 0.08, z));
+    }
+    const geo = new THREE.BufferGeometry().setFromPoints(pts);
+    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xd946ff, transparent: true, opacity: 0.95, depthTest: false }));
+    line.renderOrder = 29; freeArcOverlay.add(line); freeArcPreviewLine = line; freeArcInfo.planPoints = pts.length;
+  }
+  function updateFreeArcTrail(): void {
+    const p = combatRobotPos();
+    if (!Number.isNaN(freeArcLastSampleX) && Math.hypot(p.x - freeArcLastSampleX, p.z - freeArcLastSampleZ) < 0.035) return;
+    freeArcLastSampleX = p.x; freeArcLastSampleZ = p.z;
+    freeArcTrailPts.push(new THREE.Vector3(p.x, terrainMap.heightAt(p.x, p.z) + 0.06, p.z));
+    if (freeArcTrailPts.length > 600) freeArcTrailPts.shift();
+    if (freeArcTrailLine) { freeArcOverlay.remove(freeArcTrailLine); freeArcTrailLine.geometry.dispose(); }
+    const geo = new THREE.BufferGeometry().setFromPoints(freeArcTrailPts);
+    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0x2ee6ff, transparent: true, opacity: 0.95, depthTest: false }));
+    line.renderOrder = 28; freeArcOverlay.add(line); freeArcTrailLine = line; freeArcInfo.trailCount = freeArcTrailPts.length;
+  }
+  (globalThis as { __FREE_ARC_API?: unknown }).__FREE_ARC_API = {
+    enable: (on: boolean): boolean => {
+      freeArcEnabled = !!on;
+      if (!on) { if (control.walkActive) control.cancelWalk(); if (control.singleLegActive) control.cancelSingleLeg(); freeArcNextAt = 0; }
+      return freeArcEnabled;
+    },
+    step: (delta: number): boolean => {
+      const ok = pilotHost.startWalk(delta);
+      if (ok) drawFreeArcPreview(combatRobotPos(), combatYaw(), delta);
+      return ok;
+    },
+  };
+  (globalThis as { __FREE_ARC_STATE?: unknown }).__FREE_ARC_STATE = () => ({
+    delta: +freeArcInfo.delta.toFixed(3), stepDelta: +freeArcInfo.stepDelta.toFixed(3), remainSteps: freeArcSteps, planSteps: freeArcInfo.planSteps, planPoints: freeArcInfo.planPoints,
+    trailCount: freeArcTrailPts.length, active: control.walkActive || control.singleLegActive || control.standTurnBusy,
+    x: +combatRobotPos().x.toFixed(3), y: +combatRobotPos().y.toFixed(3), z: +combatRobotPos().z.toFixed(3),
+    yaw: +combatYaw().toFixed(3), cmd: (globalThis as { __SQC_CMD_PD?: { cmd?: string } }).__SQC_CMD_PD?.cmd ?? null,
+    trail: freeArcTrailPts.slice(-30).map(v => [+v.x.toFixed(2), +v.z.toFixed(2)]),
+  });
   const chaseLockRing = new THREE.Mesh(
     new THREE.RingGeometry(0.42, 0.52, 36),
     new THREE.MeshBasicMaterial({ color: 0xff7a1a, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthTest: false }),
@@ -2224,6 +2290,7 @@ async function boot(): Promise<void> {
     chaseEnabled = on;
     const btn = buttons.find(b => b.dataset.act === 'chaseToggle') ?? null;
     if (btn) { btn.textContent = `追击算法：${chaseEnabled ? '开' : '关'}`; btn.classList.toggle('active', chaseEnabled); }
+    if (on) clearFreeArcVisual();
     if (!chaseEnabled) { haimaoPilot.cancel(pilotHost); pilotState = haimaoPilot.getState(); chaseDirector.abortAction(); chaseLockRing.visible = false; clearChaseOverlay(); lastChaseActionId = -1; lastChaseDrawKey = ''; lastAttackReqId = -1; lastChaseAttackAt = -99; }
     else if (combatDirector?.auto) {
       // 追击模块开启时关闭 CombatDirector 自主选招，只接受 ChaseDirector 的攻击命令。
@@ -2373,22 +2440,30 @@ async function boot(): Promise<void> {
     // 海猫追击算法（决策层，不写关节/不瞬移；真实执行层待接）
     let chaseDec: ChaseDecision | null = null;
     // 追击关闭时：海猫不待机，自动沿随机弧度的连续行走测试弧线步态（每 4~7 步换一次曲率方向/大小）。
-    if (!chaseEnabled) {
+    if (!chaseEnabled && freeArcEnabled) {
       const busyLower = control.walkActive || control.singleLegActive || control.standTurnBusy
         || !!squatRt || !!armorRt || !!dashRt || !!summonRt;
       if (!busyLower && robotMoveReadyReason() === null && sim.clock >= freeArcNextAt) {
         if (freeArcSteps <= 0) {
-          freeArcSteps = 4 + Math.floor(Math.random() * 4);
+          // 一段很长的连续弧线：每步小弧度，连续 10~18 步保持同一曲率，提前画出整段大弧。
+          freeArcSteps = 10 + Math.floor(Math.random() * 9);
+          freeArcPlanSteps = freeArcSteps;
           freeArcSign = Math.random() < 0.5 ? -1 : 1;
+          freeArcDelta = freeArcSign * (0.18 + Math.random() * 0.14);
+          drawFreeArcPreview(combatRobotPos(), combatYaw(), freeArcDelta * freeArcSteps);
+          freeArcInfo.stepDelta = freeArcDelta;
+          freeArcInfo.planSteps = freeArcPlanSteps;
         }
-        const mag = 0.16 + Math.random() * 0.30;
-        if (pilotHost.startWalk(freeArcSign * mag)) {
+        const delta = freeArcDelta;
+        if (pilotHost.startWalk(delta)) {
           freeArcSteps--;
           freeArcNextAt = sim.clock + 0.05;
         } else {
           freeArcNextAt = sim.clock + 0.25;
         }
       }
+      updateFreeArcTrail();
+      freeArcInfo.remainSteps = freeArcSteps; freeArcInfo.active = control.walkActive;
     }
     if (chaseEnabled) {
       const target: TargetSnapshot = { x: roam.x, z: roam.z, groundY: roam.groundY, vx: roam.vx, vz: roam.vz, speed: roam.speed, alive: true };
