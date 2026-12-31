@@ -43,6 +43,7 @@ import { RoamingPlayer } from './core/movement/roamingPlayer';
 import { RoamingPlayerView } from './render/roamingPlayerView';
 import { ChaseDirector } from './core/chase/chaseDirector';
 import { HaimaoPilot } from './core/chase/haimaoPilot';
+import { lookupArcSegment } from './core/walkServo/arcSegmentTable';
 import type { ChaseDecision, ChaseCapabilities } from './core/chase/chaseTypes';
 import type { TargetSnapshot } from './core/chase/chaseTypes';
 
@@ -1828,6 +1829,10 @@ async function boot(): Promise<void> {
   let freeArcSign = 1;
   let freeArcDelta = 0;
   let freeArcPlanSteps = 0;
+  let freeArcInFlight = false;
+  let freeArcRemain = 0;
+  let freeArcPlan: Array<{ dir: 1 | -1; steps: number }> = [];
+  let freeArcPlanIndex = 0;
   let freeArcNextAt = 0;
   let freeArcEnabled = true;
   let lastWalkStance: 'l' | 'r' | null = null;
@@ -1852,13 +1857,31 @@ async function boot(): Promise<void> {
     // 唯一行走入口：所有行走都走同一原语，带 headingDelta（0=直行，非0=弧线）；不再分直走/弧线两套命令。
     startWalk: (deltaYaw: number): boolean => {
       control.actions.abort(); control.actions.idleEnabled = false;
-      const delta = Math.abs(deltaYaw) > 0.03 ? deltaYaw : 0;
+      // 只允许步态表里验收通过的弧段；所有需求先按最大弧段量化，再查表取该弧段的标定参数。
+      const ARC_SEG = 0.25;
+      const row = lookupArcSegment(ARC_SEG);
+      if (!row) return false;
+      const rawSegs = Math.abs(deltaYaw) / row.absDelta;
+      let segs = Math.round(rawSegs);
+      if (segs === 0 && Math.abs(deltaYaw) > row.absDelta * 0.5) segs = 1;
+      segs = Math.max(-row.maxSegments, Math.min(row.maxSegments, Math.sign(deltaYaw) * segs));
+      const delta = segs * row.absDelta;
       const initStance: 'l' | 'r' = delta < 0 ? 'l' : 'r';
-      const speed = 0.24;
+      if (delta !== 0) {
+        __ENV.SQC_FAST_PREP_TIME = String(row.prepTime);
+        __ENV.SQC_FAST_PREP_MIN = String(row.prepMin);
+        __ENV.SQC_FAST_TURN_ARC_SWING_T = String(row.swingTime);
+        __ENV.SQC_FAST_DS = String(row.ds);
+        __ENV.SQC_FAST_TURN_LOAD_T = String(row.loadTime);
+        __ENV.SQC_FAST_TURN_ARC_HANDOFF_SPEED = String(row.handoffSpeed);
+      }
       return control.startWalk(initStance, true, {
-        targetSpeed: 0.20, stage2: true, app: true,
-        maxSteps: delta === 0 ? 60 : 1,
-        turn: delta === 0 ? null : { mode: 'arc', headingDelta: delta, radius: 0.85, forwardSpeed: speed, maxStepYaw: 0.30 },
+        targetSpeed: row.targetSpeed, stage2: true, app: true,
+        maxSteps: delta === 0 ? 60 : undefined,
+        turn: delta === 0 ? null : {
+          mode: 'arc', headingDelta: delta, radius: row.radius,
+          forwardSpeed: row.forwardSpeed, maxStepYaw: row.absDelta,
+        },
       });
     },
     startJumpAction: (to: { x: number; z: number }, arcHeight: number): boolean => {
@@ -2000,6 +2023,42 @@ async function boot(): Promise<void> {
     const geo = new THREE.BufferGeometry().setFromPoints(pts);
     const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xd946ff, transparent: true, opacity: 0.95, depthTest: false }));
     line.renderOrder = 29; freeArcOverlay.add(line); freeArcPreviewLine = line; freeArcInfo.planPoints = pts.length;
+  }
+  function drawFreeArcPath(ptsIn: Array<{ x: number; z: number }>): void {
+    if (freeArcPreviewLine) { freeArcOverlay.remove(freeArcPreviewLine); freeArcPreviewLine.geometry.dispose(); freeArcPreviewLine = null; }
+    const pts = ptsIn.map(p => new THREE.Vector3(p.x, terrainMap.heightAt(p.x, p.z) + 0.08, p.z));
+    The: {
+      if (pts.length < 2) break The;
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xd946ff, transparent: true, opacity: 0.95, depthTest: false }));
+      line.renderOrder = 29; freeArcOverlay.add(line); freeArcPreviewLine = line; freeArcInfo.planPoints = pts.length;
+    }
+  }
+  function buildRandomArcRoute(startX: number, startZ: number, yaw0: number): Array<{ x: number; z: number }> {
+    const chunks: Array<{ dir: 1 | -1; steps: number }> = [];
+    const nChunks = 7 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < nChunks; i++) {
+      const dir: 1 | -1 = Math.random() < 0.5 ? 1 : -1;
+      const steps = 3 + Math.floor(Math.random() * 3);
+      chunks.push({ dir, steps });
+    }
+    freeArcPlan = chunks; freeArcPlanIndex = 0;
+    const pts: Array<{ x: number; z: number }> = [{ x: startX, z: startZ }];
+    let x = startX, z = startZ, yaw = yaw0;
+    const r = 0.85, d = 0.25;
+    for (const ch of chunks) {
+      for (let s = 0; s < ch.steps; s++) {
+        const dd = ch.dir * d;
+        const sub = 4, ds = Math.abs(dd) * r / sub;
+        for (let k = 0; k < sub; k++) {
+          const h = yaw + dd * ((k + 0.5) / sub);
+          x += Math.cos(h) * ds; z -= Math.sin(h) * ds;
+          pts.push({ x, z });
+        }
+        yaw += dd;
+      }
+    }
+    return pts;
   }
   function updateFreeArcTrail(): void {
     const p = combatRobotPos();
@@ -2443,27 +2502,33 @@ async function boot(): Promise<void> {
     if (!chaseEnabled && freeArcEnabled) {
       const busyLower = control.walkActive || control.singleLegActive || control.standTurnBusy
         || !!squatRt || !!armorRt || !!dashRt || !!summonRt;
-      if (!busyLower && robotMoveReadyReason() === null && sim.clock >= freeArcNextAt) {
-        if (freeArcSteps <= 0) {
-          // 一段很长的连续弧线：每步小弧度，连续 10~18 步保持同一曲率，提前画出整段大弧。
-          freeArcSteps = 10 + Math.floor(Math.random() * 9);
-          freeArcPlanSteps = freeArcSteps;
-          freeArcSign = Math.random() < 0.5 ? -1 : 1;
-          freeArcDelta = freeArcSign * (0.18 + Math.random() * 0.14);
-          drawFreeArcPreview(combatRobotPos(), combatYaw(), freeArcDelta * freeArcSteps);
-          freeArcInfo.stepDelta = freeArcDelta;
-          freeArcInfo.planSteps = freeArcPlanSteps;
+      if (!busyLower && freeArcInFlight) {
+        freeArcInFlight = false; freeArcRemain = 0;
+        freeArcNextAt = sim.clock + Math.max(0.04, Number(__ENV.SQC_FREE_ARC_GAP ?? '0.02') || 0.10);
+      }
+      if (!busyLower && !freeArcInFlight && robotMoveReadyReason() === null && sim.clock >= freeArcNextAt) {
+        // 随机路线 = 多个不同方向/长度的小弧段组合（不是一段纯圆弧）；每段作为一条连续小弧命令执行。
+        if (freeArcPlanIndex >= freeArcPlan.length) {
+          const p0 = combatRobotPos();
+          drawFreeArcPath(buildRandomArcRoute(p0.x, p0.z, combatYaw()));
         }
-        const delta = freeArcDelta;
-        if (pilotHost.startWalk(delta)) {
-          freeArcSteps--;
-          freeArcNextAt = sim.clock + 0.05;
-        } else {
-          freeArcNextAt = sim.clock + 0.25;
+        if (freeArcPlanIndex < freeArcPlan.length) {
+          const ch = freeArcPlan[freeArcPlanIndex++]!;
+          const ARC_SEG = 0.25;
+          const totalAngle = ch.dir * ARC_SEG * ch.steps;
+          freeArcDelta = totalAngle; freeArcSign = ch.dir; freeArcInfo.delta = totalAngle;
+          freeArcRemain = ch.steps; freeArcSteps = ch.steps; freeArcPlanSteps = ch.steps;
+          freeArcInfo.stepDelta = ch.dir * ARC_SEG; freeArcInfo.planSteps = ch.steps;
+          if (pilotHost.startWalk(totalAngle)) {
+            freeArcInFlight = true;
+          } else {
+            freeArcPlanIndex--;
+            freeArcNextAt = sim.clock + 0.20;
+          }
         }
       }
       updateFreeArcTrail();
-      freeArcInfo.remainSteps = freeArcSteps; freeArcInfo.active = control.walkActive;
+      freeArcInfo.remainSteps = freeArcInFlight ? freeArcRemain : 0; freeArcInfo.active = control.walkActive;
     }
     if (chaseEnabled) {
       const target: TargetSnapshot = { x: roam.x, z: roam.z, groundY: roam.groundY, vx: roam.vx, vz: roam.vz, speed: roam.speed, alive: true };
