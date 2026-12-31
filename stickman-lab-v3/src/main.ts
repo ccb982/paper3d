@@ -1823,7 +1823,10 @@ async function boot(): Promise<void> {
   const roamView = new RoamingPlayerView({ modelScale: terrainMap.worldScale });
   viewer.scene.add(roamView.group);
   let roamEnabled = true;
-  let chaseEnabled = true;
+  let chaseEnabled = false;
+  let freeArcSteps = 0;
+  let freeArcSign = 1;
+  let freeArcNextAt = 0;
   const chaseDirector = new ChaseDirector(terrainMap, {
     worldScale: terrainMap.worldScale, stepHeight: terrainMap.stepHeight,
   });
@@ -1833,7 +1836,7 @@ async function boot(): Promise<void> {
     robot: () => { const p = combatRobotPos(); return { x: p.x, z: p.z, yaw: combatYaw() }; },
     target: () => { const t = roamer.getState(); return { x: t.x, z: t.z }; },
     safetyReason: () => robotMoveReadyReason(),
-    isWalkActive: () => control.walkActive || control.standTurnBusy || !!squatRt,
+    isWalkActive: () => control.walkActive || control.singleLegActive || control.standTurnBusy || !!squatRt,
     startTurn: (deltaYaw: number): boolean => {
       // 近身对准 = 站立转身基元：一个周期（0.34s）的髋/踝转身，而不是整段多周期迈步转。
       // 实测 startStandTurn(hipYaw=-0.6) → world yaw 约 +0.62（符号相反）；hipYaw 限幅沿用战斗层 ±0.6。
@@ -1842,27 +1845,16 @@ async function boot(): Promise<void> {
       const hipYaw = Math.max(-0.45, Math.min(0.45, -deltaYaw));
       return control.startStandTurn({ hipYaw, duration: 0.45, ankleYawShare: 0.15, ankleRollComp: 0.5 });
     },
-    startWalkForward: (): boolean => {
-      // 单步行走：每次只走一步就停，下一步由 ChaseDirector 重新决策/重新对准；不再用 20 步连续走。
+    // 唯一行走入口：所有行走都走同一原语，带 headingDelta（0=直行，非0=弧线）；不再分直走/弧线两套命令。
+    startWalk: (deltaYaw: number): boolean => {
       control.actions.abort(); control.actions.idleEnabled = false;
-      // 用稳定的 app 连续引擎起步，pilot 在完成第 1 步后立刻 stopWalk()（walkstop 式对齐停步），
-      // 比 cycle=false/maxSteps=1 的硬停稳定得多（实测硬停会在单步后摔倒）。
-      return control.startWalk('r', true, { targetSpeed: 0.20, stage2: true, app: true, maxSteps: 60 });
-    },
-    stepsDone: (): number => control.walkStepsDone,
-    startWalkArc: (deltaYaw: number): boolean => {
-      control.actions.abort(); control.actions.idleEnabled = false;
-      // 弧线走（walking turn）的初始支撑脚与原地转向相反：先摆外侧脚，身体/COM 才会向弧内侧走。
-      // 探针实测（radius 0.85 / forward 0.25）：
-      //   CCW 左转向左：Δ-0.25 时 COM.z +0.04 / yaw -0.22；CW 右转向右：COM.z -0.05 / yaw +0.23。
-      // 之前沿用了原地转向的支撑脚（CCW→r / CW→l），会出现“身体向左转、COM 向右漂”的反向转弯。
-      const initStance = deltaYaw < 0 ? 'l' as const : 'r' as const;
-      const speed = 0.25;
-      // 弧线也只走一个周期（单步）：headingDelta ≤ 单周期上限，maxStepYaw 足够大保证 turnStepCount=1；
-      // cycle=false + maxSteps=1 保证这一步结束就停，下一步重新决策方向。
+      const delta = Math.abs(deltaYaw) > 0.03 ? deltaYaw : 0;
+      const initStance = delta < 0 ? 'l' as const : 'r' as const;
+      const speed = 0.24;
       return control.startWalk(initStance, true, {
-        targetSpeed: speed, stage2: true, app: true,
-        turn: { mode: 'arc', headingDelta: deltaYaw, radius: 0.85, forwardSpeed: speed, maxStepYaw: 0.30 },
+        targetSpeed: 0.20, stage2: true, app: true,
+        maxSteps: delta === 0 ? 60 : 1,
+        turn: delta === 0 ? null : { mode: 'arc', headingDelta: delta, radius: 0.85, forwardSpeed: speed, maxStepYaw: 0.30 },
       });
     },
     startJumpAction: (to: { x: number; z: number }, arcHeight: number): boolean => {
@@ -1966,7 +1958,9 @@ async function boot(): Promise<void> {
       sim.externalStepHook = hook;
       return true;
     },
+    stepsDone: (): number => control.walkStepsDone,
     stopWalk: (): void => { control.stopWalk(); },
+    cancelWalk: (): void => { if (control.walkActive) control.cancelWalk(); if (control.singleLegActive) control.cancelSingleLeg(); },
   };
   const chaseOverlay = new THREE.Group();
   chaseOverlay.name = 'chase-algorithm-overlay';
@@ -2378,6 +2372,24 @@ async function boot(): Promise<void> {
 
     // 海猫追击算法（决策层，不写关节/不瞬移；真实执行层待接）
     let chaseDec: ChaseDecision | null = null;
+    // 追击关闭时：海猫不待机，自动沿随机弧度的连续行走测试弧线步态（每 4~7 步换一次曲率方向/大小）。
+    if (!chaseEnabled) {
+      const busyLower = control.walkActive || control.singleLegActive || control.standTurnBusy
+        || !!squatRt || !!armorRt || !!dashRt || !!summonRt;
+      if (!busyLower && robotMoveReadyReason() === null && sim.clock >= freeArcNextAt) {
+        if (freeArcSteps <= 0) {
+          freeArcSteps = 4 + Math.floor(Math.random() * 4);
+          freeArcSign = Math.random() < 0.5 ? -1 : 1;
+        }
+        const mag = 0.16 + Math.random() * 0.30;
+        if (pilotHost.startWalk(freeArcSign * mag)) {
+          freeArcSteps--;
+          freeArcNextAt = sim.clock + 0.05;
+        } else {
+          freeArcNextAt = sim.clock + 0.25;
+        }
+      }
+    }
     if (chaseEnabled) {
       const target: TargetSnapshot = { x: roam.x, z: roam.z, groundY: roam.groundY, vx: roam.vx, vz: roam.vz, speed: roam.speed, alive: true };
       const rp = combatRobotPos(); const ryaw = combatYaw();

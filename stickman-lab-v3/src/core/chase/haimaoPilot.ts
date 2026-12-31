@@ -8,11 +8,11 @@ export interface PilotHost {
   safetyReason(): string | null;
   isWalkActive(): boolean;
   startTurn(deltaYaw: number): boolean;
-  startWalkForward(): boolean;
-  startWalkArc(deltaYaw: number): boolean;
+  startWalk(deltaYaw: number): boolean;
   startJumpAction(to: { x: number; z: number }, arcHeight: number): boolean;
   stepsDone(): number;
   stopWalk(): void;
+  cancelWalk(): void;
 }
 export type PilotMode = 'idle' | 'wait_ready' | 'turn' | 'walk' | 'air_jump' | 'wait_stop' | 'attack_wait' | 'blocked_manual';
 export interface PilotState {
@@ -25,7 +25,7 @@ const ARC_STEP = 0.5;
 export class HaimaoPilot {
   private turnStarted = false; private turnActionId = -1;
   private moveStarted = false; private moveActionId = -1; private jumpAction = false;
-  private walkBaseSteps = 0; private stopRequested = false;
+  private walkBaseSteps = 0; private stopRequested = false; private walkTurning = false;
   private turns = 0; private walks = 0;
   private mode: PilotMode = 'idle'; private detail = '';
 
@@ -38,12 +38,13 @@ export class HaimaoPilot {
 
   forceIdle(): void {
     this.turnStarted = false; this.moveStarted = false; this.jumpAction = false;
-    this.stopRequested = false; this.turnActionId = -1; this.moveActionId = -1;
+    this.stopRequested = false; this.walkTurning = false; this.turnActionId = -1; this.moveActionId = -1;
     this.mode = 'idle'; this.detail = 'clean';
   }
 
   cancel(host: PilotHost): void {
     if (this.turnStarted || (this.moveStarted && !this.jumpAction)) host.stopWalk();
+    host.cancelWalk();
     this.forceIdle(); this.detail = 'cancel';
   }
 
@@ -63,7 +64,7 @@ export class HaimaoPilot {
         ? Math.hypot(dec.action.to.x - robot.x, dec.action.to.z - robot.z) <= 0.35
         : true;
       const sameWalk = !this.jumpAction && dec?.type === 'walk' && dec.actionId === this.moveActionId;
-      this.walks++; this.moveStarted = false; this.jumpAction = false; this.stopRequested = false;
+      this.walks++; this.moveStarted = false; this.jumpAction = false; this.stopRequested = false; this.walkTurning = false;
       if (sameWalk && !nearGoal) {
         // 单步完成但整条 walk 路径未到终点：只清步状态，下一步继续沿同一路径动作走。
       } else {
@@ -82,8 +83,8 @@ export class HaimaoPilot {
       if (a) {
         const goalDist = Math.hypot(a.to.x - robot.x, a.to.z - robot.z);
         const yawErr = wrapPi(Math.atan2(-(a.to.z - robot.z), a.to.x - robot.x) - robot.yaw);
-        if (goalDist <= 0.35 || Math.abs(yawErr) > 1.2) {
-          host.stopWalk(); this.stopRequested = true; this.mode = 'wait_stop'; this.detail = goalDist <= 0.35 ? '到达路径点→停步' : '路径转向→停步'; return this.getState();
+        if (goalDist <= 0.30) {
+          host.stopWalk(); this.stopRequested = true; this.mode = 'wait_stop'; this.detail = '到达快照路径点→停步'; return this.getState();
         }
       }
       this.mode = 'walk'; this.detail = '执行真实行走'; return this.getState();
@@ -111,11 +112,13 @@ export class HaimaoPilot {
     if (dec.type === 'dash') { this.mode = 'wait_ready'; this.detail = 'DASH 等待真实 DashRuntime'; return this.getState(); }
     if (dec.type === 'walk') {
       const yawErr = wrapPi(Math.atan2(-(action.to.z - robot.z), action.to.x - robot.x) - robot.yaw);
-      const ok = Math.abs(yawErr) > 0.06 ? host.startWalkArc(Math.max(-ARC_STEP, Math.min(ARC_STEP, yawErr))) : host.startWalkForward();
+      // 唯一行走原语：弧线是常态，直线只是 headingDelta=0 的特例；不再分直走/弧走两套调用。
+      const turn = Math.max(-ARC_STEP, Math.min(ARC_STEP, yawErr));
+      const ok = host.startWalk(Math.abs(turn) > 0.03 ? turn : 0);
       if (!ok) { this.mode = 'wait_ready'; this.detail = '行走启动被拒'; return this.getState(); }
       this.moveStarted = true; this.jumpAction = false; this.moveActionId = dec.actionId;
       this.walkBaseSteps = host.stepsDone(); this.stopRequested = false;
-      this.mode = 'walk'; this.detail = Math.abs(yawErr) > 0.06 ? '执行弧线行走一步' : '执行直走一步';
+      this.mode = 'walk'; this.detail = '执行弧度行走';
       return this.getState();
     }
     this.mode = 'idle'; this.detail = '未知命令'; return this.getState();

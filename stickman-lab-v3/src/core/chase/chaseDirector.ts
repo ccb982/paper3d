@@ -211,6 +211,18 @@ export class ChaseDirector {
     if (routeHasActions && !this.current && !this.forceReplan) {
       const route = this.route!;
       const next = route.actions[this.routeIndex]!;
+      if (next.kind === 'walk' && caps.canTurn) {
+        const wy = wrapPi(Math.atan2(-(next.to.z - robot.z), next.to.x - robot.x) - robot.yaw);
+        if (Math.abs(wy) > 0.35) {
+          const turnAction: ChaseAction = {
+            kind: 'turn', from: { x: robot.x, y: robot.y, z: robot.z }, to: { x: robot.x, y: robot.y, z: robot.z },
+            distance: 0, reason: 'WALK_ALIGN', turnDelta: wy,
+          };
+          this.current = turnAction;
+          this.committed = { kind: 'turn', elapsed: 0, limit: Math.max(0.3, Math.abs(wy) / Math.max(0.1, cfg.turnRate) + 0.35) };
+          return this.makeDecision('turn', 'WALK_ALIGN', turnAction, { committed: true, predicted, dist, deltaH });
+        }
+      }
       this.current = next;
       const committed = next.kind !== 'walk';
       if (committed) {
@@ -226,16 +238,12 @@ export class ChaseDirector {
       return dec;
     }
 
-    if (routeHasActions && this.current && this.current.kind === 'walk' && !this.forceReplan) {
-      const due = this.replanAge >= cfg.replanInterval || shift > cfg.targetShift;
-      if (!due) {
-        const dec = this.currentDecision!;
-        dec.predicted = predicted; dec.targetDistance = dist; dec.deltaH = deltaH;
-        dec.replanCount = this.replanCount; dec.stuckCount = this.stuckCount;
-        this.lastDecision = dec;
-        this.updateStuck(safeDt, robot);
-        return dec;
-      }
+    // 行动执行期间只用动作开始时冻结的目标快照：即使玩家在走，也不逐帧改朝向/目标；
+    // 走完整条路径动作（到位/停步）或卡死/优先级打断后，才重新取一次快照并规划。
+    if (routeHasActions && this.current && this.currentDecision && !this.forceReplan) {
+      const snapDec = this.currentDecision;
+      this.updateStuck(safeDt, robot);
+      if (!this.forceReplan) return snapDec;
     }
 
     // 先优先级，再定路径：优先仲裁不受具体绕行路线影响；规划器只实现已选优先级。
@@ -261,7 +269,19 @@ export class ChaseDirector {
     }
 
     const action = plan.actions[0]!;
-    // 斜跳/空中转身由跳跃执行原语完成；不再先原地转再跳，避免起跳蹲姿阶段方向漂移。
+    // 大角度先用原地转向对齐；剩余小角度由带弧度的行走原语边走边修（直行只是 Δ≈0 特例）。
+    if (action.kind === 'walk' && caps.canTurn) {
+      const wy = wrapPi(Math.atan2(-(action.to.z - robot.z), action.to.x - robot.x) - robot.yaw);
+      if (Math.abs(wy) > 0.35) {
+        const turnAction: ChaseAction = {
+          kind: 'turn', from: { x: robot.x, y: robot.y, z: robot.z }, to: { x: robot.x, y: robot.y, z: robot.z },
+          distance: 0, reason: 'WALK_ALIGN', turnDelta: wy,
+        };
+        this.route = null; this.routeIndex = 0; this.current = turnAction;
+        this.committed = { kind: 'turn', elapsed: 0, limit: Math.max(0.3, Math.abs(wy) / Math.max(0.1, cfg.turnRate) + 0.35) };
+        return this.makeDecision('turn', 'WALK_ALIGN', turnAction, { committed: true, predicted, dist, deltaH });
+      }
+    }
     this.current = action;
     const committed = action.kind !== 'walk';
     if (committed) {
