@@ -39,7 +39,7 @@ export const CROSSHAIR_CONVERGE_DIST = 200;
 export const FIREABLE_AMMO = new Set<string>([
   'zuzong', 'cover', 'tumu_laojie', 'floor_slab',
   // ★ 炮台道具（2026-12-14）：放置型弹药，开火键 = 在准星落点放下炮台
-  'hair_dryer', 'washing_machine', 'ifrit_residual_flame',
+  'hair_dryer', 'washing_machine', 'ifrit_residual_flame', 'potato',
 ]);
 // ---- ★ 炮台（洗衣机 / 吹风机）+ 合体（2026-12-14 用户定调） ----
 /** 两种单炮台落点间距 ≤ 该值 → 自动组装成合体炮台（米） */

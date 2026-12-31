@@ -20,6 +20,7 @@ import { SaveSystem } from '../core/SaveSystem';
 import { grantDeveloperReward,isDeveloperPanelOpen,type DeveloperKind,type DeveloperResult } from '../services/debug/DeveloperCommands';
 import { eventBus } from '../core/EventBus';
 import { ItemManager } from '../systems/inventory/ItemManager';
+import {potatoReady,harvestPotato} from '../systems/inventory/GardenHarvest';
 import { CraftingManager } from '../systems/inventory/CraftingManager';
 import { ShipTech } from '../systems/ship/ShipTech';
 import { ShipTechOverlay } from '../ui/base/ShipTechOverlay';
@@ -161,6 +162,7 @@ export class BaseMode implements IGameMode {
     this.baseScene.onRoomStation('control', '舰船科技', () => this.techOverlay?.show());
     this.ecology = new EcologyPanel(ctx.session, () => this.uiManager.openCrafting('ship'));
     this.baseScene.onRoomStation('hydroponics', '生态舱 · 制造配额', () => this.ecology?.show());
+    if(potatoReady(ctx.session))this.baseScene.showGardenPotato(()=>harvestPotato(ctx.session,this.itemManager,s=>SaveSystem.save(s)));
     // ★ UI 遮挡：抽卡页/加工台/背包等任何覆盖层打开时，不绘制加工站提示且 F 不响应
     this.baseScene.setUiBlocking(() => this.isUiBlocking());
     this.baseScene.setUiPointerBlocking((x,y)=>this.mainButtons?.isButtonAt(x,y)??false);

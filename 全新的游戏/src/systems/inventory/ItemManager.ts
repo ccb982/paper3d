@@ -38,6 +38,7 @@ export type ItemSource =
   | 'recall'        // 战场收回（炮台等可收放道具原位返还）
   | 'gacha'         // 抽卡产出
   | 'chest'         // 探索宝箱：道具直接入玩家背包，材料仍执行公共规则
+  | 'garden'       // 每日自然长成的菜园道具
   | 'craft'        // 合成产出
   | 'developer';   // 手动调试：与正常材料入库共用规则
 
@@ -56,6 +57,7 @@ export const GRANT_POLICY: Record<ItemSource, 'auto' | readonly InventoryLayer[]
   gacha: 'auto',
   chest: ['player'],
   craft: ['player'],
+  garden: ['player'],
   developer: ['player','ship'],
 };
 

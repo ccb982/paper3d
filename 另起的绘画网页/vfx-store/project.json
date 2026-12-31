@@ -3273,6 +3273,96 @@
           }
         }
       ]
+    },
+    {
+      "id": "potato-vortex",
+      "name": "土豆 · 黑红漩涡",
+      "tracks": [
+        {
+          "id": "potato-dark-core",
+          "unit": "smoke",
+          "start": 0,
+          "life": 6,
+          "scale": 0.66,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#19090c",
+            "opacity": 0.92,
+            "shape": 0.35,
+            "width": 0.91,
+            "cloud": 0.94,
+            "fractal": 0.7,
+            "count": 3,
+            "blend": "normal"
+          }
+        },
+        {
+          "id": "potato-outer",
+          "unit": "ring",
+          "start": 0,
+          "life": 6,
+          "scale": 1,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "ringMotion": "field",
+            "color": "#a91d29",
+            "opacity": 0.65,
+            "shape": 1,
+            "width": 0.96,
+            "cloud": 0.92,
+            "fractal": 0.62,
+            "blend": "normal"
+          }
+        },
+        {
+          "id": "potato-arm-0",
+          "unit": "helix",
+          "start": 0,
+          "life": 6,
+          "scale": 0.71,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#a91b27",
+            "power": 1.45,
+            "opacity": 0.78,
+            "shape": 0.82,
+            "width": 0.93,
+            "cloud": 0.78,
+            "fractal": 0.65,
+            "blend": "add"
+          }
+        },
+        {
+          "id": "potato-arm-1",
+          "unit": "helix",
+          "start": 0,
+          "life": 6,
+          "scale": 0.71,
+          "angle": 180,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#a91b27",
+            "power": 1.45,
+            "opacity": 0.78,
+            "shape": 0.82,
+            "width": 0.93,
+            "cloud": 0.78,
+            "fractal": 0.65,
+            "blend": "add"
+          }
+        }
+      ]
     }
   ]
 }

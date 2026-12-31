@@ -81,6 +81,7 @@ function getStaticImageIcon(itemId: string): { canvas: HTMLCanvasElement; ready:
   return entry;
 }
 const FTX_ICON_SOURCES: Record<string, string> = {
+  potato: '/fx/土豆.ftx3.gz',
   monster_cat: '/fx/魔爪小猫.ftx3.gz',
   ifrit_residual_flame: '/fx/小火龙的残焰.ftx3.gz',
   shu_jie_xx: '/fx/黍姐的XX.ftx3.gz',

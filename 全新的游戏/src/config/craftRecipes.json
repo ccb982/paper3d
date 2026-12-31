@@ -1,5 +1,6 @@
 {
-  "nonManufacturable": ["cover"],
+  "nonManufacturable": [
+    "potato","cover"],
   "recipes": [
     {
       "id": "monster_cat",

@@ -74,6 +74,8 @@ export interface BallTarget {
   spawnT: number;
   color: number;
   frozen?: boolean;
+  /** 外部移动目标（橙色巡游玩家）：不走 arena 边界反射/随机漫步；主线程每帧同步位置速度。 */
+  external?: boolean;
 }
 
 export interface CombatProjectile {
@@ -176,6 +178,18 @@ export class CombatArena {
     return ball;
   }
 
+  /** 注册外部移动目标（橙色玩家）：占一个靶位，位置/速度由主线程每帧同步。 */
+  spawnExternalTarget(opts: { x: number; z: number; hp?: number; radius?: number }): BallTarget {
+    const hp = opts.hp ?? 100;
+    const ball: BallTarget = {
+      id: this.nextId++, x: opts.x, z: opts.z, y: this.groundY, vx: 0, vz: 0,
+      radius: opts.radius ?? 0.16, hp, maxHp: hp, alive: true, respawnT: 0,
+      wanderT: 1e9, hitFlash: 0, spawnT: this.time, color: 0xff7a1a, frozen: true, external: true,
+    };
+    this.targets.push(ball);
+    return ball;
+  }
+
   private respawnBall(b: BallTarget): void {
     b.alive = true;
     b.x = clamp(this.rand(1.2, 3.0), this.bounds.minX + 0.05, this.bounds.maxX - 0.05);
@@ -188,6 +202,8 @@ export class CombatArena {
 
   /** 当前速度 + 墙面反射的位移预测（用于所有攻击预瞄）。 */
   predict(ball: BallTarget, lead: number): { x: number; z: number } {
+    // 外部移动目标：线性预测，不受球靶场边界反射约束
+    if (ball.external) return { x: ball.x + ball.vx * Math.max(0, lead), z: ball.z + ball.vz * Math.max(0, lead) };
     let x = ball.x, z = ball.z, vx = ball.vx, vz = ball.vz;
     let left = Math.max(0, lead);
     const b = this.bounds;

@@ -4,8 +4,8 @@
     "formatVersion": 1,
     "runtimeAbi": 6,
     "coreHash": "7fc0b80a948b2b0806a27baed1c0945bb90d9445780acc422d0470b52c008875",
-    "revision": "8e96fc511f1fa6c894e28b6e163f22e3814fdc102e116837b3a94f21745ca254",
-    "projectChecksum": "5f29b798",
+    "revision": "21f61e7920ddf9bb01d53849b959e6d02fba30a1f7f1de69de453f5895344c79",
+    "projectChecksum": "167d6054",
     "requiredFeatures": [
       "procedural-groups",
       "shared-cloud",
@@ -66,7 +66,8 @@
       "disaster-meteor-impact",
       "disaster-meteor-plume",
       "disaster-blizzard-drift",
-      "disaster-meteor-poison"
+      "disaster-meteor-poison",
+      "potato-vortex"
     ]
   },
   "project": {
@@ -3883,6 +3884,96 @@
             "muted": false,
             "overrides": {
               "color": "#8d4ec6"
+            }
+          }
+        ]
+      },
+      {
+        "id": "potato-vortex",
+        "name": "土豆 · 黑红漩涡",
+        "tracks": [
+          {
+            "id": "potato-dark-core",
+            "unit": "smoke",
+            "start": 0,
+            "life": 6,
+            "scale": 0.66,
+            "angle": 0,
+            "x": 0,
+            "y": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#19090c",
+              "opacity": 0.92,
+              "shape": 0.35,
+              "width": 0.91,
+              "cloud": 0.94,
+              "fractal": 0.7,
+              "count": 3,
+              "blend": "normal"
+            }
+          },
+          {
+            "id": "potato-outer",
+            "unit": "ring",
+            "start": 0,
+            "life": 6,
+            "scale": 1,
+            "angle": 0,
+            "x": 0,
+            "y": 0,
+            "muted": false,
+            "overrides": {
+              "ringMotion": "field",
+              "color": "#a91d29",
+              "opacity": 0.65,
+              "shape": 1,
+              "width": 0.96,
+              "cloud": 0.92,
+              "fractal": 0.62,
+              "blend": "normal"
+            }
+          },
+          {
+            "id": "potato-arm-0",
+            "unit": "helix",
+            "start": 0,
+            "life": 6,
+            "scale": 0.71,
+            "angle": 0,
+            "x": 0,
+            "y": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#a91b27",
+              "power": 1.45,
+              "opacity": 0.78,
+              "shape": 0.82,
+              "width": 0.93,
+              "cloud": 0.78,
+              "fractal": 0.65,
+              "blend": "add"
+            }
+          },
+          {
+            "id": "potato-arm-1",
+            "unit": "helix",
+            "start": 0,
+            "life": 6,
+            "scale": 0.71,
+            "angle": 180,
+            "x": 0,
+            "y": 0,
+            "muted": false,
+            "overrides": {
+              "color": "#a91b27",
+              "power": 1.45,
+              "opacity": 0.78,
+              "shape": 0.82,
+              "width": 0.93,
+              "cloud": 0.78,
+              "fractal": 0.65,
+              "blend": "add"
             }
           }
         ]

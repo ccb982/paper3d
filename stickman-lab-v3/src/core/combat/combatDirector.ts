@@ -63,6 +63,8 @@ export class CombatDirector {
   facingErr = 0;
   targetId: number | null = null;
   private queuedAttack = false;
+  private queuedTargetId: number | null = null;
+  private targetedRequest = false;
   private approachStopping = false;
   private lastDecisionAt = 0;
 
@@ -78,6 +80,15 @@ export class CombatDirector {
 
   requestAttack(): void {
     this.queuedAttack = true;
+    this.queuedTargetId = null;
+    this.targetedRequest = false;
+  }
+
+  /** 追击层指定目标请求攻击（橙色巡游玩家）；不触发 host.startApproach 移动。 */
+  requestAttackOn(targetId: number): void {
+    this.queuedAttack = true;
+    this.queuedTargetId = targetId;
+    this.targetedRequest = true;
   }
 
   reset(): void {
@@ -85,6 +96,8 @@ export class CombatDirector {
     this.active = null;
     this.cooldown = 0;
     this.queuedAttack = false;
+    this.queuedTargetId = null;
+    this.targetedRequest = false;
     this.actionType = 'idle';
     this.plan = 'idle';
     this.facingErr = 0;
@@ -132,6 +145,7 @@ export class CombatDirector {
     this.arena.update(dt);
     const step = Math.max(0, dt);
     if (this.cooldown > 0) this.cooldown = Math.max(0, this.cooldown - step);
+    const targeted = this.targetedRequest;
 
     if (this.active) {
       this.actionType = 'attack';
@@ -185,10 +199,13 @@ export class CombatDirector {
       return;
     }
     const origin = this.host.getPose();
-    const ball = this.arena.nearestAlive(origin);
+    const ball = this.queuedTargetId != null
+      ? this.arena.targets.find(t => t.id === this.queuedTargetId && t.alive) ?? null
+      : this.arena.nearestAlive(origin);
     this.targetId = ball ? ball.id : null;
     if (!ball) {
       if (this.host.isApproaching()) this.host.stopApproach();
+      if (targeted) { this.queuedAttack = false; this.queuedTargetId = null; this.targetedRequest = false; }
       this.actionType = 'idle';
       return;
     }
@@ -200,6 +217,12 @@ export class CombatDirector {
 
     if (plan === 'approach') {
       // 空手超出近战范围：战斗层只负责面向目标，贴近交给移动层。
+      if (targeted) {
+        // 追击层指定目标：距离变化导致出窗时不接管移动，交回 ChaseDirector。
+        this.queuedAttack = false; this.queuedTargetId = null; this.targetedRequest = false;
+        this.plan = 'approach'; this.actionType = 'move';
+        return;
+      }
       this.plan = 'approach';
       this.actionType = 'move';
       this.queuedAttack = false;
@@ -229,6 +252,8 @@ export class CombatDirector {
     this.actionType = 'attack';
     this.plan = spec.kind;
     this.queuedAttack = false;
+    this.queuedTargetId = null;
+    this.targetedRequest = false;
     this.host.onAttackStart(spec.kind, spec, aim);
     this.lastEvent = `发动 ${spec.label}（预瞄 ${aim.x.toFixed(2)}, ${aim.z.toFixed(2)}，提前 ${aim.t.toFixed(2)}s）`;
   }

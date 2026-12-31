@@ -4,7 +4,7 @@ import {vertexShader} from '../../studio-v6/preview/studioShader';
 // 0 = authored one-shot, 1..2 = continuous fire with independently fading intensity.
 export const runtimeVertexShader=vertexShader
   .replace('float k=1.-square(1.-t);',`bool sustained=!uFtx&&aPowerWarp.z>=1.;
-    if(sustained&&uKind==10)t=.5;
+    if(sustained&&(uKind==10||uKind==16))t=.5;
     if(sustained&&uKind==1&&aRig2.w>.5)t=fract(max(0.,uClock-aTime.x)/max(.001,aTime.y-aTime.x));
     float k=1.-square(1.-t);`)
   .replace('vColor=aColor;',`vColor=aColor;

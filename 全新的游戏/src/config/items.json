@@ -1,6 +1,27 @@
 {
   "items": [
     {
+      "id": "potato",
+      "name": "土豆",
+      "type": "ammo",
+      "description": "生态舱菜园每日自然长出一颗。投掷种下后120秒成熟，形成半径6米的黑红漩涡；每0.5秒造成投掷时玩家攻击力50%的伤害，使敌人减速45%，持续至当天行动结束。不受据点增幅限制，不可制造或印刷。",
+      "maxStack": 99,
+      "color": {
+        "h": 0.1,
+        "s": 0.65,
+        "l": 0.55
+      },
+      "world": {
+        "shape": {
+          "type": "ball",
+          "radius": 0.2
+        },
+        "scale": 0.5,
+        "pickupRadius": 1.5
+      },
+      "effects": []
+    },
+    {
       "id": "monster_cat",
       "name": "魔爪小猫",
       "type": "consumable",

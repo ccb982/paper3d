@@ -150,6 +150,7 @@ import {
 import { CharacterFxManager } from '../services/fx/CharacterFxManager';
 import { SceneFireHazards } from '../services/combat/SceneFireHazards';
 import { SpellWallPool, SPELL_WALL } from '../services/fx/SpellWallPool';
+import {PotatoFieldPool,POTATO} from '../services/fx/PotatoFieldPool';
 import { BomberBursts } from '../services/combat/BomberBursts';
 import { CrystalFallContact } from '../services/combat/CrystalFallContact';
 import { SceneryPhysics } from '../services/map/decor/SceneryPhysics';
@@ -336,6 +337,7 @@ export class WorldMode implements IGameMode {
   private readonly landingFire=new ShipLandingPresentation();
   private readonly fireHazards=new SceneFireHazards();
   private readonly spellWalls=new SpellWallPool();
+  private readonly potatoFields=new PotatoFieldPool();
   private readonly bomberBursts=new BomberBursts();
   private readonly fireSurface=(x:number,z:number,y:number)=>this.deploySurfaceAt(x,z,y);
   private readonly crystalFall=new CrystalFallContact();
@@ -355,7 +357,7 @@ export class WorldMode implements IGameMode {
     entityCount: 0,
     dayT01: 0,
     melee: () => {},
-    areaMovementScale: this.spellWalls.speedScale,
+    areaMovementScale: (x,y,z)=>Math.min(this.spellWalls.speedScale(x,y,z),this.potatoFields.speedScale(x,y,z)),
   };
 
   /** ★ 杂兵配置条目（由 enemyAssets 按 id 查 config/enemyRoster.ts 装配；生成时按权重随机取一条） */
@@ -521,7 +523,7 @@ export class WorldMode implements IGameMode {
   // （chunk 流式构建已下沉 services/map/ChunkManager；材质为每 chunk 独立 Canvas 外观）
   private aiCtx: BehaviorContext = {
     dt: 0, time: 0, target: null,
-    areaMovementScale: this.spellWalls.speedScale,
+    areaMovementScale: (x,y,z)=>Math.min(this.spellWalls.speedScale(x,y,z),this.potatoFields.speedScale(x,y,z)),
     findTarget: () => null,
     attack: () => undefined,
   };
@@ -668,8 +670,9 @@ export class WorldMode implements IGameMode {
     this.renderer = ctx.renderer;
     this.session = ctx.session;
     // Landing and environmental fires belong exclusively to this sortie/day.
-    this.landingFire.beginDay(ctx.day);this.fireHazards.reset();this.spellWalls.clear();this.crystalFall.reset();
+    this.landingFire.beginDay(ctx.day);this.fireHazards.reset();this.spellWalls.clear();this.potatoFields.clear();this.crystalFall.reset();
     this.spellWalls.preloadPresentation(renderManager.fxRuntime,this.scene);
+    this.potatoFields.preloadPresentation(renderManager.fxRuntime,this.scene);
     this.bomberBursts.clear();
     this.onReturn = ctx.onReturn ?? null;
 
@@ -1891,7 +1894,7 @@ export class WorldMode implements IGameMode {
 
     // ---- AI / 波次：仅探索阶段（航行期不刷怪、不打船） ----
     if (this.phase === 'explore') {
-      this.spellWalls.advance(dt,this.landingFire.fires);
+      this.spellWalls.advance(dt,this.landingFire.fires);this.potatoFields.advance(dt);
       const _tAiEnt = performance.now();
       aiSystem.updateAll(dt, this.aiCtx);
       worldPerf.aiEntMs = performance.now() - _tAiEnt;
@@ -2305,10 +2308,11 @@ export class WorldMode implements IGameMode {
     if(this.phase==='explore'){
       this.bomberBursts.update(dt,this.aiCtx.attack,this.swarm,this.fireSurface,this.landingFire.fires,renderManager.fxRuntime);
       this.fireHazards.update(dt,this.landingFire.fires,this.player,this.entities,this.swarm);
-      this.spellWalls.tickDamage(dt,this.enemies,this.swarm);
+      this.spellWalls.tickDamage(dt,this.enemies,this.swarm);this.potatoFields.tickDamage(dt,this.enemies,this.swarm);
     }
     this.landingFire.update(dt,renderManager.fxRuntime,this.vis);
     this.spellWalls.present(renderManager.fxRuntime,this.vis,this.scene);
+    this.potatoFields.present(renderManager.fxRuntime,this.vis,this.scene);
     renderManager.fxRuntime?.update(dt,this.camera??undefined,this.vis,this.phase==='explore');
     const _t6 = performance.now();
 
@@ -2448,7 +2452,7 @@ export class WorldMode implements IGameMode {
     this.returnSequence=null;
     this.returning=false;
     this.bomberBursts.clear();
-    this.landingFire.clear();this.spellWalls.dispose();
+    this.landingFire.clear();this.spellWalls.dispose();this.potatoFields.dispose();
     // ★ 世界状态缓存：退出前落盘（同种子下次进入不重建）
     this.saveWorldStateNow();
     if (this.worldStateUnload) {
@@ -2665,6 +2669,15 @@ export class WorldMode implements IGameMode {
     // ★ 选中特殊弹药：消耗 1 并发射该弹药（打空/无库存自动回普通弹药）
     if (this.selectedQuickItem !== 'default' && FIREABLE_AMMO.has(this.selectedQuickItem)
       && this.itemManager?.hasItem('player', this.selectedQuickItem, 1)) {
+      if(this.selectedQuickItem===POTATO.itemId){
+        this.potatoFields.preloadPresentation(renderManager.fxRuntime,this.scene);
+        if(!this.potatoFields.castReady)return;
+        const {aim,arc}=this.throwItemPlan();
+        if(this.potatoFields.cast(arc.from,aim,queryFinalStats(this.player).attackPower)){
+          this.itemManager.removeItem('player',POTATO.itemId,1);
+        }
+        return;
+      }
       if (this.selectedQuickItem === SPELL_WALL.itemId) {
         this.spellWalls.preloadPresentation(renderManager.fxRuntime,this.scene);
         if(!this.spellWalls.castReady)return; // Don't consume the item before its visible icon is loaded.
@@ -3075,7 +3088,7 @@ export class WorldMode implements IGameMode {
       if(tool.update(dp,this.cameraRay(),this.player.position,q))return;
     }else tool?.hide();
     const isTurret = q === 'hair_dryer' || q === 'washing_machine';
-    const isDeploy = q === 'zuzong' || q === 'cover' || isTurret || q===SPELL_WALL.itemId;
+    const isDeploy = q === 'zuzong' || q === 'cover' || isTurret || q===SPELL_WALL.itemId || q===POTATO.itemId;
     if(!isDeploy || !this.itemManager?.hasItem('player',q,1)){dp.hide();return;}
     dp.hideArc();
     const plan=isTurret?null:this.throwItemPlan();
@@ -3085,6 +3098,12 @@ export class WorldMode implements IGameMode {
       dp.showArc(plan.arc,0x8fdcff);return;
     }
     const gy = aim.y + 0.06;
+    if(q===POTATO.itemId){
+      if(!this.potatoFields.canPlace){dp.hide();return;}
+      dp.showCircle(aim.x,gy,aim.z,POTATO.radius);
+      if(plan)dp.showArc(plan.arc,0xc9334e);
+      return;
+    }
     if(q===SPELL_WALL.itemId){
       const p=this.player.position;
       if(!this.spellWalls.canPlace){dp.hide();return;}
@@ -4390,7 +4409,7 @@ export class WorldMode implements IGameMode {
     if(this.returning || !this.onReturn)return;
     this.returning=true;
     this.bomberBursts.clear();
-    this.landingFire.clear();this.spellWalls.clear();
+    this.landingFire.clear();this.spellWalls.clear();this.potatoFields.clear();
     try{this.returnSequence=new DepartureSequence(null,'return',this.session?.ship?.techTree);}
     catch(err){console.warn('[WorldMode] 返航镜头不可用',err);this.finishReturnSequence();}
   }

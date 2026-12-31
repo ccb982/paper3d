@@ -39,6 +39,12 @@ import { ChunkTerrain, CHUNK_PRESETS, WATER_LEVEL } from './core/terrain/terrain
 import { TILES } from './core/terrain/tileDefs';
 import { planRoute, type MoveAction, type RouteOptions, type RoutePlan } from './core/movement/routePlanner';
 import { buildChunkTerrainView } from './render/terrainChunkView';
+import { RoamingPlayer } from './core/movement/roamingPlayer';
+import { RoamingPlayerView } from './render/roamingPlayerView';
+import { ChaseDirector } from './core/chase/chaseDirector';
+import { HaimaoPilot } from './core/chase/haimaoPilot';
+import type { ChaseDecision, ChaseCapabilities } from './core/chase/chaseTypes';
+import type { TargetSnapshot } from './core/chase/chaseTypes';
 
 const q = new URLSearchParams(location.search);
 const GRAV_OFF = q.get('grav') === 'off';
@@ -1774,6 +1780,75 @@ async function boot(): Promise<void> {
   terrainView.update(0, 0);
   viewer.scene.add(terrainView.group);
   viewer.setGroundGridVisible(false);
+  // 橙色巡游玩家 = 唯一追击目标（按 worldScale 缩小，属于世界）；不再有任何假海猫模型。
+  const roamBounds = () => {
+    const p = combatRobotPos();
+    const cs = terrainMap.chunksAround(p.x, p.z, 1);
+    let minCx = Infinity, maxCx = -Infinity, minCz = Infinity, maxCz = -Infinity;
+    for (const c of cs) { minCx = Math.min(minCx, c.cx); maxCx = Math.max(maxCx, c.cx); minCz = Math.min(minCz, c.cz); maxCz = Math.max(maxCz, c.cz); }
+    const size = terrainMap.chunkSize, m = size * 0.1;
+    return { minX: minCx * size + m, maxX: (maxCx + 1) * size - m, minZ: minCz * size + m, maxZ: (maxCz + 1) * size - m };
+  };
+  const roamer = new RoamingPlayer(terrainMap, roamBounds, { x: terrainMap.cell * 0.5, z: terrainMap.cell * 0.5 });
+  const roamView = new RoamingPlayerView({ modelScale: terrainMap.worldScale });
+  viewer.scene.add(roamView.group);
+  let roamEnabled = true;
+  let chaseEnabled = true;
+  const chaseDirector = new ChaseDirector(terrainMap, {
+    worldScale: terrainMap.worldScale, stepHeight: terrainMap.stepHeight,
+  });
+  const haimaoPilot = new HaimaoPilot();
+  const pilotHost = {
+    cell: terrainMap.cell,
+    robot: () => { const p = combatRobotPos(); return { x: p.x, z: p.z, yaw: combatYaw() }; },
+    target: () => { const t = roamer.getState(); return { x: t.x, z: t.z }; },
+    safetyReason: () => robotPilotReadyReason(),
+    isWalkActive: () => control.walkActive,
+    startTurn: (deltaYaw: number): boolean => {
+      // 不再借用 360° 测试动作（turnIn/turnArc）。只把“当前需要转的方位增量”交给
+      // 行走命令的 turn 周期实现：内部每个周期独立闭合、可重复到任意角度；完整一圈仅在测试按钮里用。
+      const dir = deltaYaw < 0 ? 'ccw' as const : 'cw' as const;
+      // FastWalkEngine 的 side 是初始支撑脚：CCW 首摆左脚 → 右支撑 r；CW 首摆右脚 → 左支撑 l。
+      control.actions.abort(); control.actions.idleEnabled = false;
+      const initStance = dir === 'ccw' ? 'r' as const : 'l' as const;
+      return control.startWalk(initStance, true, {
+        targetSpeed: 0, stage2: true, app: true,
+        turn: { mode: 'in-place', headingDelta: deltaYaw },
+      });
+    },
+    startWalkForward: (): boolean => {
+      control.actions.abort(); control.actions.idleEnabled = false;
+      return control.startWalk('r', true, { targetSpeed: 0.20, stage2: true, app: true, maxSteps: 20 });
+    },
+    stopWalk: (): void => { control.stopWalk(); },
+  };
+  const chaseOverlay = new THREE.Group();
+  chaseOverlay.name = 'chase-algorithm-overlay';
+  viewer.scene.add(chaseOverlay);
+  const chaseLockRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.42, 0.52, 36),
+    new THREE.MeshBasicMaterial({ color: 0xff7a1a, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthTest: false }),
+  );
+  chaseLockRing.rotation.x = -Math.PI / 2;
+  chaseLockRing.renderOrder = 26;
+  chaseLockRing.visible = false;
+  viewer.scene.add(chaseLockRing);
+  let lastChaseActionId = -1;
+  let lastChaseDrawKey = '';
+  let lastAttackReqId = -1;
+  let roamCombatTargetId = -1;
+  let pilotState = haimaoPilot.getState();
+  /** 橙色巡游玩家在战斗层的移动目标适配：每帧同步位置/速度，不显示球靶网格。 */
+  function ensureRoamCombatTarget(): number {
+    if (!combatArena) return -1;
+    let t = combatArena.targets.find(x => x.external);
+    if (!t) {
+      t = combatArena.spawnExternalTarget({ x: roamer.x, z: roamer.z, hp: 100, radius: 0.16 });
+    }
+    roamCombatTargetId = t.id;
+    return t.id;
+  }
+  ensureRoamCombatTarget();
   const terrainOverlay = new THREE.Group();
   terrainOverlay.name = 'terrain-route';
   viewer.scene.add(terrainOverlay);
@@ -1899,6 +1974,21 @@ async function boot(): Promise<void> {
     reseed: (seed?: number): number => terrainReseed(seed),
   };
   (globalThis as { __TERRAIN_API?: unknown }).__TERRAIN_API = terrainApi;
+  const roamApi = {
+    state: () => roamer.getState(),
+    enable: (on: boolean) => setRoamEnabled(!!on),
+    toggle: () => setRoamEnabled(!roamEnabled),
+    goTo: (x: number, z: number) => { const r = roamer.goTo(x, z); return r ? { actions: r.actions.map(a => ({ kind: a.kind, distance: +a.distance.toFixed(2), squats: a.squats ?? 0 })) } : null; },
+    teleport: (x: number, z: number) => { roamer.teleport(x, z); return roamer.getState(); },
+  };
+  (globalThis as { __ROAM_API?: unknown }).__ROAM_API = roamApi;
+  const chaseApi = {
+    state: () => ({ enabled: chaseEnabled, decision: chaseDirector.getSnapshot().decision, snapshot: chaseDirector.getSnapshot(), target: roamer.getState(), pilot: pilotState, config: chaseDirector.cfg }),
+    enable: (on: boolean) => setChaseEnabled(!!on),
+    toggle: () => setChaseEnabled(!chaseEnabled),
+    reset: () => { chaseDirector.reset(); clearChaseOverlay(); lastChaseDrawKey = ''; lastAttackReqId = -1; return chaseDirector.getSnapshot(); },
+  };
+  (globalThis as { __CHASE_API?: unknown }).__CHASE_API = chaseApi;
   function terrainReseed(nextSeed?: number): number {
     let s = nextSeed === undefined ? terrainSeed : Math.floor(Number(nextSeed));
     if (!Number.isFinite(s)) s = terrainSeed;
@@ -1906,7 +1996,12 @@ async function boot(): Promise<void> {
     const visible = terrainView.group.visible;
     terrainView.dispose();
     terrainSeed = s;
+    haimaoPilot.cancel(pilotHost);
     terrainMap = new ChunkTerrain({ seed: terrainSeed, worldScale: TERRAIN_WORLD_SCALE });
+    roamer.setTerrain(terrainMap);
+    chaseDirector.setTerrain(terrainMap);
+    lastChaseActionId = -1;
+    lastChaseDrawKey = '';
     terrainView = buildChunkTerrainView(terrainMap, { radius: 1 });
     viewer.scene.add(terrainView.group);
     terrainView.group.visible = visible;
@@ -1978,7 +2073,107 @@ async function boot(): Promise<void> {
     }
     return best ? { x: best.x, z: best.z } : terrainHighTarget();
   }
+  function setRoamEnabled(on: boolean): boolean {
+    roamEnabled = roamer.setEnabled(on);
+    const btn = buttons.find(b => b.dataset.act === 'roamToggle') ?? null;
+    if (btn) { btn.textContent = `巡游玩家：${roamEnabled ? '开' : '关'}`; btn.classList.toggle('active', roamEnabled); }
+    return roamEnabled;
+  }
+  function setChaseEnabled(on: boolean): boolean {
+    chaseEnabled = on;
+    const btn = buttons.find(b => b.dataset.act === 'chaseToggle') ?? null;
+    if (btn) { btn.textContent = `追击算法：${chaseEnabled ? '开' : '关'}`; btn.classList.toggle('active', chaseEnabled); }
+    if (!chaseEnabled) { haimaoPilot.cancel(pilotHost); pilotState = haimaoPilot.getState(); chaseDirector.abortAction(); chaseLockRing.visible = false; clearChaseOverlay(); lastChaseActionId = -1; lastChaseDrawKey = ''; lastAttackReqId = -1; }
+    return chaseEnabled;
+  }
+  function clearChaseOverlay(): void {
+    for (const o of [...chaseOverlay.children]) {
+      chaseOverlay.remove(o);
+      if (o instanceof THREE.Mesh || o instanceof THREE.Line) {
+        o.geometry.dispose();
+        const m = o.material as THREE.Material | THREE.Material[];
+        if (Array.isArray(m)) m.forEach(x => x.dispose()); else m.dispose();
+      }
+    }
+  }
+  function robotPilotReadyReason(): string | null {
+    if (baseState() !== 'stand') return `stand:${baseState()}`;
+    if (control.walkActive || control.singleLegActive || control.standTurnBusy) return 'lower_busy';
+    if (summonRt) return 'summon'; if (armorRt) return 'armor'; if (dashRt) return 'dash'; if (squatRt) return 'squat';
+    if (((globalThis as { __SQC_STAND_V2_ACTIVE?: number }).__SQC_STAND_V2_ACTIVE ?? 0) !== 1) return 'stand_v2_inactive';
+    if (combatLowerIdleAt >= 0 && sim.clock - combatLowerIdleAt < 1.0) return 'stand_settling';
+    return null;
+  }
+  /** 执行层安全门：Director 只感知外部异常（倒地/重组/召唤/冲刺/蹲起），不把自己的物理走/转当异常。 */
+  function robotDirectorSafetyReason(): string | null {
+    if (summonRt) return 'summon'; if (armorRt) return 'armor'; if (dashRt) return 'dash'; if (squatRt) return 'squat';
+    if (dashEnded) return 'dash_ended';
+    const bs = baseState();
+    if (bs !== 'stand' && bs !== 'walk') return `state:${bs}`;
+    const p = combatRobotPos();
+    if (p.y < 0.35) return 'fallen';
+    return null;
+  }
+  function terrainHudRosColor(kind: string): number {
+    return kind === 'jump' ? 0xffb020 : kind === 'dash' ? 0x38bdf8 : kind === 'walk' ? 0x4ade80 : kind === 'attack' ? 0xff4d4f : 0xfde047;
+  }
+  function drawChaseAction(a: { kind: string; from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number }; distance: number; arcHeight?: number }): void {
+    const col = terrainHudRosColor(a.kind);
+    const pts: number[] = [];
+    if (a.kind === 'jump') {
+      const arc = Math.max(0.2, a.arcHeight ?? 0.8);
+      for (let i = 0; i <= 28; i++) {
+        const u = i / 28;
+        const x = a.from.x + (a.to.x - a.from.x) * u, z = a.from.z + (a.to.z - a.from.z) * u;
+        const y = Math.max(terrainMap.heightAt(x, z) + 0.03, a.from.y + (a.to.y - a.from.y) * u + Math.sin(Math.PI * u) * arc);
+        pts.push(x, y, z);
+      }
+    } else {
+      const n = Math.max(2, Math.ceil(a.distance / Math.max(0.25, terrainMap.cell * 0.5)));
+      for (let i = 0; i <= n; i++) {
+        const u = i / n;
+        const x = a.from.x + (a.to.x - a.from.x) * u, z = a.from.z + (a.to.z - a.from.z) * u;
+        pts.push(x, terrainMap.heightAt(x, z) + 0.04, z);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: 0.95, depthTest: false }));
+    line.renderOrder = 23; chaseOverlay.add(line);
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(a.kind === 'jump' ? 0.11 : 0.08, 12, 8), new THREE.MeshBasicMaterial({ color: col }));
+    dot.position.set(a.to.x, terrainMap.heightAt(a.to.x, a.to.z) + 0.1, a.to.z);
+    chaseOverlay.add(dot);
+  }
+  function drawChaseOverlay(dec: ChaseDecision, target: ReturnType<typeof roamer.getState>): void {
+    const key = `${dec.actionId}:${dec.type}:${dec.reason}:${dec.actionIndex}:${dec.actionCount}`;
+    if (key === lastChaseDrawKey) return;
+    lastChaseDrawKey = key; lastChaseActionId = dec.actionId;
+    clearChaseOverlay();
+    const snap = chaseDirector.getSnapshot();
+    if (snap.route && snap.route.actions.length && dec.type !== 'attack' && dec.type !== 'turn') {
+      let count = 0;
+      for (let i = snap.routeIndex; i < snap.route.actions.length && count < 4; i++, count++) {
+        const a = snap.route.actions[i]!;
+        drawChaseAction({ kind: a.kind, from: a.from, to: a.to, distance: a.distance, arcHeight: a.arcHeight });
+      }
+    } else if (dec.action) {
+      if (dec.action.kind === 'attack' && dec.aim) drawChaseAction({ kind: 'attack', from: dec.action.from, to: { x: dec.aim.x, y: dec.action.from.y, z: dec.aim.z }, distance: dec.targetDistance });
+      else if (dec.action.kind !== 'turn') drawChaseAction({ kind: dec.action.kind, from: dec.action.from, to: dec.action.to, distance: dec.action.distance, arcHeight: dec.action.arcHeight });
+    }
+    if (dec.type === 'turn' && dec.action?.turnDelta) {
+      const from = combatRobotPos(); const r = 0.7;
+      const a0 = -dec.action.turnDelta;
+      const pts: number[] = [];
+      for (let i = 0; i <= 16; i++) { const a = a0 * (i / 16); pts.push(from.x + Math.cos(a) * r, terrainMap.heightAt(from.x, from.z) + 0.06, from.z + Math.sin(a) * r); }
+      const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.95, depthTest: false }));
+      line.renderOrder = 23; chaseOverlay.add(line);
+    }
+    void target;
+  }
   function terrainRunAction(name: string): boolean {
+    if (name === 'roamToggle') { setRoamEnabled(!roamEnabled); return true; }
+    if (name === 'chaseToggle') { setChaseEnabled(!chaseEnabled); return true; }
     if (name === 'terrainReseed') {
       const input = document.getElementById('terrain-seed') as HTMLInputElement | null;
       const n = Number(input?.value ?? terrainSeed);
@@ -2014,6 +2209,46 @@ async function boot(): Promise<void> {
     terrainView.update(c.x, c.z);
     terrainView.setOverviewMode(viewer.isOverview());
     const cs = terrainView.stats();
+    const rdt = Math.min(0.05, Math.max(0, dt));
+
+    // 橙色巡游玩家（目标，属于被缩放世界；相对 Boss 是正常人体型）
+    roamer.update(rdt);
+    const roam = roamer.getState();
+    roamView.sync(roam, rdt);
+
+    // 海猫追击算法（决策层，不写关节/不瞬移；真实执行层待接）
+    let chaseDec: ChaseDecision | null = null;
+    if (chaseEnabled) {
+      const target: TargetSnapshot = { x: roam.x, z: roam.z, groundY: roam.groundY, vx: roam.vx, vz: roam.vz, speed: roam.speed, alive: true };
+      const rp = combatRobotPos(); const ryaw = combatYaw();
+      const reach = heldProp ? (heldProp.kind === 'knife' ? 1.55 : 80) : 1.05;
+      const caps: ChaseCapabilities = { canAttack: true, canJump: true, canDash: true, canTurn: true, weaponReach: reach };
+      chaseDec = chaseDirector.update(rdt, {
+        dt: rdt, target, caps,
+        robot: { x: rp.x, z: rp.z, y: rp.y, yaw: ryaw, notReadyReason: robotDirectorSafetyReason(), canStartAttack: true },
+      });
+      drawChaseOverlay(chaseDec, roam);
+      // 同步战斗层外部目标 + 在 ChaseDirector 给出 ATTACK 时向真实 CombatDirector 下单
+      const tid = ensureRoamCombatTarget();
+      const ct = combatArena?.targets.find(t => t.id === tid);
+      if (ct) { ct.x = roam.x; ct.z = roam.z; ct.vx = roam.vx; ct.vz = roam.vz; }
+      chaseLockRing.visible = true;
+      chaseLockRing.position.set(roam.x, roam.groundY + 0.04, roam.z);
+      const pulse = terrainMap.worldScale * (1 + (chaseDec.type === 'attack' ? 0.1 * Math.sin(sim.clock * 9) : 0));
+      chaseLockRing.scale.setScalar(pulse);
+      pilotState = haimaoPilot.update(rdt, chaseDec, chaseDirector, pilotHost);
+      // 只有执行层已停步/转完并恢复站稳后，才把 ATTACK 交给真实 CombatDirector；
+      // 避免排队攻击在海猫还在走路或转向时延迟误触发。
+      const pilotIdle = !pilotState.startedTurn && !pilotState.startedWalk && !control.walkActive;
+      if (chaseDec.type === 'attack' && chaseDec.actionId !== lastAttackReqId && combatDirector && !combatDirector.active
+        && pilotIdle && robotPilotReadyReason() === null) {
+        combatDirector.requestAttackOn(tid);
+        lastAttackReqId = chaseDec.actionId;
+      }
+    } else {
+      chaseLockRing.visible = false;
+    }
+
     const route = terrainLastPlan;
     let routeText = '路线=无';
     if (route) {
@@ -2021,12 +2256,26 @@ async function boot(): Promise<void> {
       routeText = `路线=${seq} 跳=${route.usedJump ? 1 : 0} 冲=${route.usedDash ? 1 : 0} 绕=${route.detour ? 1 : 0} 遮挡=${route.occluded ? 1 : 0}`;
     }
     const types = [...new Set(cs.chunks.map(ch => ch.presetLabel))].join('/');
-    terrainHudLine = `地形[seed=${terrainSeed} 世界÷${(1 / terrainMap.worldScale).toFixed(2)} chunk${terrainMap.chunkSize.toFixed(1)}m/地块${terrainMap.cell.toFixed(2)}m 高差>${terrainMap.stepHeight}m跳/≤${terrainMap.stepHeight}m走自动抬升]: 角色(${c.x.toFixed(2)},${c.z.toFixed(2)}) 块(${c.chunk.cx},${c.chunk.cz}) 地块(${c.tile.tx},${c.tile.tz} ${c.tile.label} h=${c.tile.height.toFixed(2)}) 重心高=${c.comY.toFixed(2)} 离地=${c.clearance.toFixed(2)} yaw=${(c.yaw * 57.3).toFixed(1)}°\nChunk场景[seed=${terrainSeed}]: 中心(${cs.center[0]},${cs.center[1]}) 已载${cs.loaded}块 类型=[${types}] 数据缓存${cs.cachedData} 顶点${cs.totalVerts} 三角${cs.totalTris} | ${routeText}\n`;
-    (globalThis as { __SQC_TERRAIN?: unknown }).__SQC_TERRAIN = { seed: terrainSeed, seedParams: terrainMap.params, character: c, chunkScene: cs, route: route ? {
-      usedJump: route.usedJump, usedDash: route.usedDash, usedWalk: route.actions.some(a => a.kind === 'walk'),
-      directBlocked: route.directBlocked, detour: route.detour, occluded: route.occluded,
-      actions: route.actions.map(a => ({ kind: a.kind, distance: +a.distance.toFixed(2), squats: a.squats ?? 0, followTerrain: a.followTerrain ?? false, to: { x: +a.to.x.toFixed(2), y: +a.to.y.toFixed(2), z: +a.to.z.toFixed(2) } })),
-    } : null };
+    let hud = `地形[seed=${terrainSeed} 世界÷${(1 / terrainMap.worldScale).toFixed(2)} chunk${terrainMap.chunkSize.toFixed(1)}m/地块${terrainMap.cell.toFixed(2)}m 高差>${terrainMap.stepHeight}m跳/≤${terrainMap.stepHeight}m走自动抬升]: 角色(${c.x.toFixed(2)},${c.z.toFixed(2)}) 块(${c.chunk.cx},${c.chunk.cz}) 地块(${c.tile.tx},${c.tile.tz} ${c.tile.label} h=${c.tile.height.toFixed(2)}) 重心高=${c.comY.toFixed(2)} 离地=${c.clearance.toFixed(2)} yaw=${(c.yaw * 57.3).toFixed(1)}°\n`;
+    hud += `Chunk场景[seed=${terrainSeed}]: 中心(${cs.center[0]},${cs.center[1]}) 已载${cs.loaded}块 类型=[${types}] 数据缓存${cs.cachedData} 顶点${cs.totalVerts} 三角${cs.totalTris} | ${routeText}\n`;
+    const roamKind = roam.kind === 'squat' ? `蹲起(${roam.squatNeed}蹲)` : roam.kind === 'idle' ? '待机' : roam.kind === 'walk' ? '走' : roam.kind === 'dash' ? '冲' : '腾空';
+    hud += `橙色巡游玩家[${roamEnabled ? '开' : '关'}·正常体型÷${(1 / terrainMap.worldScale).toFixed(2)}]: 位(${roam.x.toFixed(2)},${roam.z.toFixed(2)}) 地面=${roam.groundY.toFixed(2)} 速度=(${roam.vx.toFixed(1)},${roam.vz.toFixed(1)}) 动作=${roamKind} 路线=${roam.routeActions.join('→') || '无'} 完成=${roam.completedRoutes}\n`;
+    const snap = chaseDirector.getSnapshot();
+    if (chaseDec) {
+      const routeSeq = (snap.route?.actions ?? []).slice(snap.routeIndex).map(a => a.kind === 'jump' ? `跳(${a.squats ?? 2}蹲)` : a.kind === 'dash' ? '冲' : a.kind === 'walk' ? '走' : a.kind).join('→') || '无';
+      hud += `海猫追击[开]: 决策=${chaseDec.type}/${chaseDec.reason} d=${chaseDec.targetDistance.toFixed(2)}m Δh=${chaseDec.deltaH.toFixed(2)}m 预测=(${chaseDec.predicted.x.toFixed(1)},${chaseDec.predicted.z.toFixed(1)}) lead=${chaseDec.predicted.lead.toFixed(2)}s 承诺=${chaseDec.committed ? 1 : 0} 重规划=${chaseDec.replanCount} 卡死=${chaseDec.stuckCount} 路线=${routeSeq}\n`;
+    } else hud += '海猫追击[关]\n';
+    hud += `执行层: 模式=${pilotState.mode} ${pilotState.detail} 物理走=${control.walkActive ? 1 : 0} 完成转/走=${pilotState.turns}/${pilotState.walks}` + String.fromCharCode(10);
+    terrainHudLine = hud;
+    (globalThis as { __SQC_TERRAIN?: unknown }).__SQC_TERRAIN = {
+      seed: terrainSeed, seedParams: terrainMap.params, character: c, chunkScene: cs,
+      roamer: roam, chase: chaseDec ? { enabled: chaseEnabled, decision: chaseDec, snapshot: snap } : { enabled: false }, pilot: pilotState,
+      route: route ? {
+        usedJump: route.usedJump, usedDash: route.usedDash, usedWalk: route.actions.some(a => a.kind === 'walk'),
+        directBlocked: route.directBlocked, detour: route.detour, occluded: route.occluded,
+        actions: route.actions.map(a => ({ kind: a.kind, distance: +a.distance.toFixed(2), squats: a.squats ?? 0, followTerrain: a.followTerrain ?? false, to: { x: +a.to.x.toFixed(2), y: +a.to.y.toFixed(2), z: +a.to.z.toFixed(2) } })),
+      } : null,
+    };
   }
   function combatToggleAuto(btn: HTMLButtonElement | null): void {
     if (!combatDirector) return;
@@ -2124,8 +2373,13 @@ async function boot(): Promise<void> {
       }
     }
 
-    // 靶球网格同步
+    // 靶球网格同步（外部移动目标=橙色玩家，已有自己的模型，不画球）
     for (const ball of combatArena.targets) {
+      if (ball.external) {
+        const ev = combatTargetVisuals.get(ball.id);
+        if (ev) { viewer.scene.remove(ev.group); combatTargetVisuals.delete(ball.id); }
+        continue;
+      }
       let v = combatTargetVisuals.get(ball.id);
       if (!v) { combatSpawnBallVisual(ball); v = combatTargetVisuals.get(ball.id)!; }
       v.group.visible = ball.alive;

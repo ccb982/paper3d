@@ -14,6 +14,7 @@ export type SpellCastVisual={
   isActive:boolean;phase:number;from:Point;to:Point;position:Point;velocity:Point;arc:DeployItemArc;
   seed:number;tail:FxStudioHandle|null;burst:FxStudioHandle|null;landed:boolean;shown:boolean;
   smokeScale:number;smokeOpacity:number;smokeDensity:number;
+  planted?:boolean;
 };
 export function makeCastVisual(from:FxPoint,to:FxPoint,seed:number):SpellCastVisual{
   return {isActive:true,phase:0,from:{...from},to:{...to},position:{...from},velocity:{x:0,y:0,z:0},arc:makeDeployArc(from,to),
@@ -37,10 +38,10 @@ export class SpellCastPresentation{
   private readonly detachSmoke:()=>void;
   get ready(){return !!this.texture;}
   get visibleCount(){return this.active.size;}
-  constructor(private scene:THREE.Scene,private fx:FxRuntime,private sources:()=>Iterable<SpellCastVisual>){
+  constructor(private scene:THREE.Scene,private fx:FxRuntime,private sources:()=>Iterable<SpellCastVisual>,private itemId='ifrit_residual_flame',private plain=false){
     this.detachDraw=fx.registerWorldPresentation((_dt,_camera,frame)=>this.account(frame));
-    this.detachSmoke=fx.registerSmokeTrail(sources);
-    loadStaticFtxIconCanvas('ifrit_residual_flame').then(canvas=>{
+    this.detachSmoke=plain?()=>{}:fx.registerSmokeTrail(sources);
+    loadStaticFtxIconCanvas(itemId).then(canvas=>{
       if(this.dead||!canvas)return;
       const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
       this.aspect=canvas.width/canvas.height;this.texture=texture;
@@ -48,12 +49,12 @@ export class SpellCastPresentation{
       // Register the real pooled sprite as soon as the shared FTX decode is ready.
       const sprite=this.newIcon();this.free.push(sprite);
       this.fx.preparePresentation(pass=>{sprite.position.set(0,0,0);sprite.scale.set(ICON_HEIGHT*this.aspect,ICON_HEIGHT,1);pass.draw([sprite]);sprite.visible=false;});
-    }).catch(err=>console.warn('[fx] ifrit flight icon unavailable',err));
+    }).catch(err=>console.warn('[fx] flight icon unavailable',itemId,err));
   }
   private newIcon(){
     const material=new THREE.SpriteMaterial({map:this.texture,color:0xffffff,transparent:true,depthTest:true,depthWrite:false,alphaTest:.01,toneMapped:false});
     prepareWorldTransparentMaterial(material);
-    const sprite=new THREE.Sprite(material);sprite.name='IfritCastIcon';sprite.visible=false;this.sprites.push(sprite);this.scene.add(sprite);return sprite;
+    const sprite=new THREE.Sprite(material);sprite.name=this.plain?'PotatoCastIcon':'IfritCastIcon';sprite.visible=false;this.sprites.push(sprite);this.scene.add(sprite);return sprite;
   }
   private icon(c:SpellCastVisual){
     if(!this.texture)return;
@@ -70,7 +71,8 @@ export class SpellCastPresentation{
     // ancestral/wall item sprites. No dependency on the ancillary FX callback.
     sprite.position.set(c.position.x,c.position.y,c.position.z);
     sprite.scale.set(ICON_HEIGHT*this.aspect,ICON_HEIGHT,1);
-    sprite.material.rotation=-Math.PI*.66+c.phase*Math.PI*2;
+    if(this.plain&&c.planted){sprite.scale.set(.85*this.aspect,.85,1);sprite.material.rotation=0;}
+    else sprite.material.rotation=-Math.PI*.66+c.phase*Math.PI*2;
     sprite.visible=true;
   }
   private releaseIcon(c:SpellCastVisual){
@@ -78,6 +80,7 @@ export class SpellCastPresentation{
     this.active.delete(c);sprite.visible=false;this.free.push(sprite);
   }
   present(c:SpellCastVisual,view:Visibility|null){
+    if(this.plain){if(c.isActive||c.planted)this.icon(c);else this.releaseIcon(c);return;}
     if(c.landed){
       this.releaseIcon(c);
       if(!c.shown){
@@ -101,7 +104,7 @@ export class SpellCastPresentation{
   private account(frame:FxFrame){
     let count=0,coverage=0;
     for(const [c,s] of this.active){
-      if(!c.isActive){this.releaseIcon(c);continue;}
+      if(!c.isActive&&!c.planted){this.releaseIcon(c);continue;}
       const p=s.position;if(!frame.visible(p.x,p.y,p.z,ICON_HEIGHT))continue;
       count++;coverage+=frame.area(frame.pixels(p.x,p.y,p.z,ICON_HEIGHT));
     }
