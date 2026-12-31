@@ -137,6 +137,16 @@ export class CombatDirector {
       this.actionType = 'attack';
       const a = this.active;
       a.t += step;
+      if (a.kind === 'swordWave' && !a.released) {
+        const ball = this.arena.targets.find(t => t.id === a.targetId && t.alive);
+        if (ball) {
+          const origin = this.host.getPose();
+          const remaining = Math.max(0, a.spec.windup - a.t);
+          const aim = this.arena.aimSwordWave(origin, ball, remaining, a.spec.projectileSpeed ?? 30);
+          a.aim = { x: aim.x, z: aim.z };
+          a.predictedT = aim.t;
+        }
+      }
       if (!a.released && a.t >= a.spec.windup) {
         a.released = true;
         const origin = this.host.getPose();

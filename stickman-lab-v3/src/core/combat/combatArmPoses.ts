@@ -39,8 +39,13 @@ export function combatTorsoPose(kind: AttackKind, t: number, spec: AttackSpec): 
     return { twist: 0.24 * ext, pitch: 0.08 * ext };
   }
   if (kind === 'swordWave') {
-    const thrust = smooth(clamp01(t / wind)) * (1 - smooth(clamp01((t - (dur - 0.12)) / 0.12)));
-    return { twist: 0.1 * thrust, pitch: 0.16 * thrust };
+    const coil = smooth(clamp01(t / (wind * 0.72)));
+    const cut = smooth(clamp01((t - (wind - 0.02)) / 0.16));
+    const recover = smooth(clamp01((t - (dur - 0.34)) / 0.34));
+    return {
+      twist: (0.72 * coil - 1.28 * cut) * (1 - recover),
+      pitch: (-0.08 * coil + 0.24 * cut) * (1 - recover),
+    };
   }
   const push = smooth(clamp01(t / wind)) * (1 - smooth(clamp01((t - (dur - 0.14)) / 0.14)));
   return { twist: 0.15 * push, pitch: 0.24 * push };
@@ -84,15 +89,25 @@ export function combatArmPoses(kind: AttackKind, t: number, spec: AttackSpec, ha
     return { l: mixPose(lOut, lHold, settle), r: mixPose(rOut, rHold, settle) };
   }
   if (kind === 'swordWave') {
-    const thrust = smooth(clamp01((t - (wind - 0.05)) / 0.1)) * (1 - smooth(clamp01((t - (dur - 0.14)) / 0.14)));
-    const pull = smooth(clamp01(t / (wind * 0.7)));
     const lHold = holdPose('l', 'knife'), rHold = holdPose('r', 'knife');
-    const lPull = shifted(lHold, { shoulder2: 0.35, elbow2: 0.45 });
-    const rPull = shifted(rHold, { shoulder2: 0.35, elbow2: 0.45 });
-    return {
-      l: mixPose(mixPose(lHold, lPull, pull), reachPose('l', 'knife'), 0.95 * thrust),
-      r: mixPose(mixPose(rHold, rPull, pull), reachPose('r', 'knife'), 0.95 * thrust),
-    };
+    // 数秒蓄力：双手举剑过肩、剑身颤动蓄光；释放：与斩击同款大弧斜劈 + 随挥。
+    const lHigh = shifted(lHold, { shoulder0: 0.55, shoulder1: 1.05, shoulder2: 0.95, elbow0: -0.45, elbow1: 0.4, elbow2: 0.5 });
+    const rHigh = shifted(rHold, { shoulder0: 0.45, shoulder1: 1.0, shoulder2: 1.0, elbow0: 0.5, elbow1: 0.3, elbow2: 0.55 });
+    const tremble = Math.sin(t * 22) * 0.035;
+    const lCharge = shifted(lHigh, { shoulder1: tremble, shoulder2: -tremble });
+    const rCharge = shifted(rHigh, { shoulder1: -tremble, shoulder2: tremble });
+    const lSlash = shifted(lHold, { shoulder0: -0.6, shoulder1: -0.95, shoulder2: -0.65, elbow0: -0.25, elbow1: -0.3, elbow2: 0.9 });
+    const rSlash = shifted(rHold, { shoulder0: -0.65, shoulder1: -1.05, shoulder2: -0.75, elbow0: -0.3, elbow1: -0.35, elbow2: 0.95 });
+    const lFollow = shifted(lSlash, { shoulder2: -0.4, elbow0: 0.3, elbow2: 0.4 });
+    const rFollow = shifted(rSlash, { shoulder2: -0.45, elbow0: 0.35, elbow2: 0.45 });
+    const coil = smooth(clamp01(t / (wind * 0.72)));
+    const cut = smooth(clamp01((t - (wind - 0.04)) / 0.15));
+    const settle = smooth(clamp01((t - (dur - 0.36)) / 0.36));
+    const lUp = mixPose(mixPose(lHold, lHigh, coil), lCharge, coil * (1 - cut));
+    const rUp = mixPose(mixPose(rHold, rHigh, coil), rCharge, coil * (1 - cut));
+    const lOut = mixPose(mixPose(lUp, lSlash, cut), lFollow, smooth(clamp01((t - (wind + 0.12)) / 0.16)));
+    const rOut = mixPose(mixPose(rUp, rSlash, cut), rFollow, smooth(clamp01((t - (wind + 0.12)) / 0.16)));
+    return { l: mixPose(lOut, lHold, settle), r: mixPose(rOut, rHold, settle) };
   }
   if (kind === 'bombThrow') {
     const other: 'l' | 'r' = hand === 'l' ? 'r' : 'l';

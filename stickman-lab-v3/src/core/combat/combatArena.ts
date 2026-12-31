@@ -43,10 +43,10 @@ export const ATTACK_SPECS: Record<AttackKind, AttackSpec> = {
     windup: 0.27, duration: 0.66, cooldown: 0.5,
   },
   swordWave: {
-    kind: 'swordWave', label: '剑气斩击', weapon: 'knife',
-    minRange: 1.15, maxRange: 24.0, areaRadius: 0.78, damage: 22,
-    windup: 0.26, duration: 0.52, cooldown: 0.7,
-    projectileSpeed: 18.0, projectileDuration: 1.6,
+    kind: 'swordWave', label: '蓄力剑气斩', weapon: 'knife',
+    minRange: 1.15, maxRange: 80.0, areaRadius: 0.95, damage: 22,
+    windup: 2.4, duration: 3.2, cooldown: 1.8,
+    projectileSpeed: 30.0, projectileDuration: 4.0,
   },
   bombThrow: {
     kind: 'bombThrow', label: '投掷炸弹', weapon: 'bomb',
@@ -119,7 +119,7 @@ export interface CombatArenaOptions {
   rng?: () => number;
 }
 
-const DEFAULT_BOUNDS: CombatBounds = { minX: 0.85, maxX: 24.0, minZ: -0.58, maxZ: 0.58 };
+const DEFAULT_BOUNDS: CombatBounds = { minX: 0.85, maxX: 80.0, minZ: -0.58, maxZ: 0.58 };
 const TAU = Math.PI * 2;
 const clamp = (v: number, a: number, b: number): number => Math.max(a, Math.min(b, v));
 
@@ -255,12 +255,34 @@ export class CombatArena {
     return 'approach';
   }
 
+  /**
+   * 蓄力剑气预瞄：以当前球速/边界反射为模型，求 releaseDelay 秒后发射的拦截点。
+   * releaseDelay = 剩余蓄力时间；返回的 t 为从当前到命中的总提前量。
+   */
+  aimSwordWave(origin: { x: number; z: number }, ball: BallTarget, releaseDelay: number, speed: number): { x: number; z: number; t: number } {
+    const delay = Math.max(0, releaseDelay);
+    let best: { x: number; z: number; t: number } | null = null;
+    for (let tf = 0.04; tf <= 6.0; tf += 0.02) {
+      const p = this.predict(ball, delay + tf);
+      if (Math.hypot(p.x - origin.x, p.z - origin.z) <= speed * tf) {
+        best = { x: p.x, z: p.z, t: delay + tf };
+        break;
+      }
+    }
+    if (!best) {
+      const tf = Math.max(0.1, Math.hypot(ball.x - origin.x, ball.z - origin.z) / speed);
+      const p = this.predict(ball, delay + tf);
+      best = { x: p.x, z: p.z, t: delay + tf };
+    }
+    return best;
+  }
+
   /** 预瞄：根据当前目标速度与墙面反射，预测攻击命中时的目标位置。 */
   aimFor(kind: AttackKind, origin: { x: number; z: number }, ball: BallTarget): { x: number; z: number; t: number } {
     const spec = ATTACK_SPECS[kind];
     if (kind === 'swordWave') {
-      const hit = this.intercept(origin, ball, spec.projectileSpeed ?? 9);
-      return { x: hit.x, z: hit.z, t: hit.t };
+      // 蓄力若干秒后再飞出：预瞄点按「剩余蓄力 + 弹道飞行」后的目标位移计算。
+      return this.aimSwordWave(origin, ball, spec.windup, spec.projectileSpeed ?? 30);
     }
     if (kind === 'bombThrow') {
       const d = Math.hypot(ball.x - origin.x, ball.z - origin.z);
@@ -302,7 +324,7 @@ export class CombatArena {
     const spec = ATTACK_SPECS.swordWave;
     const speed = spec.projectileSpeed ?? 9;
     const dist = Math.max(0.2, Math.hypot(aim.x - origin.x, aim.z - origin.z));
-    const duration = clamp(dist / speed, 0.12, 2.2);
+    const duration = clamp(dist / speed, 0.12, 4.2);
     const p: CombatProjectile = {
       id: this.nextProjId++, kind: 'swordWave', x: origin.x, y: origin.y, z: origin.z,
       sx: origin.x, sy: origin.y, sz: origin.z, tx: aim.x, ty: 0.95, tz: aim.z,

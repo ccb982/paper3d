@@ -1141,9 +1141,9 @@ async function boot(): Promise<void> {
     if (name === 'combatAuto') { combatToggleAuto(btn); return; }
     if (name === 'combatAttack') { combatRequestManualAttack(); return; }
     if (name === 'combatBall') { if (combatArena) { const b = combatArena.spawnBall(); combatSpawnBallVisual(b); } return; }
-    if (name === 'combatBall10' || name === 'combatBall20') {
+    if (name === 'combatBall10' || name === 'combatBall20' || name === 'combatBall40') {
       if (combatArena) {
-        const x = name === 'combatBall10' ? 10 : 20;
+        const x = name === 'combatBall10' ? 10 : name === 'combatBall20' ? 20 : 40;
         const b = combatArena.spawnBall({ x, z: (Math.random() - 0.5) * 0.9 });
         combatSpawnBallVisual(b);
       }
@@ -1505,10 +1505,13 @@ async function boot(): Promise<void> {
   }
   const combatColors = [0xff5a3c, 0xffb020, 0x36c5f0, 0xd95bff];
   const combatTargetVisuals = new Map<number, { group: THREE.Group; mat: THREE.MeshBasicMaterial; radius: number; color: number }>();
-  const combatProjectileVisuals = new Map<number, THREE.Mesh>();
+  const combatProjectileVisuals = new Map<number, THREE.Object3D>();
+  const combatWaveTrailAt = new Map<number, number>();
   const combatFxList: Array<{ obj: THREE.Object3D; mat: THREE.Material & { opacity: number; transparent: boolean }; age: number; life: number; grow: number; fade: number; spin?: number; delay?: number; vel?: THREE.Vector3; baseOpacity?: number }> = [];
   const combatBombTrailAt = new Map<number, number>();
   let combatPredictMarker: THREE.Mesh | null = null;
+  let combatChargeBeam: THREE.Mesh | null = null;
+  let combatChargeLastPulse = -99;
   let combatWasAttacking = false;
   let combatLastHpText = '';
   let combatLastLogAt = 0;
@@ -1601,17 +1604,29 @@ async function boot(): Promise<void> {
 
   function combatSpawnProjectileVisual(p: { id: number; kind: 'swordWave' | 'bomb' }): void {
     if (combatProjectileVisuals.has(p.id)) return;
-    const mat = new THREE.MeshBasicMaterial({ color: p.kind === 'swordWave' ? 0x66efff : 0x2b2b33 });
-    const mesh = new THREE.Mesh(
-      p.kind === 'swordWave'
-        ? new THREE.SphereGeometry(0.17, 14, 10)
-        : new THREE.SphereGeometry(0.15, 14, 10),
-      mat,
-    );
     if (p.kind === 'swordWave') {
-      const halo = new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 8), new THREE.MeshBasicMaterial({ color: 0xc9fbff, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending }));
-      mesh.add(halo);
+      const g = new THREE.Group();
+      const outer = new THREE.Mesh(
+        new THREE.RingGeometry(0.26, 0.66, 36, 1, -0.95, 1.9),
+        new THREE.MeshBasicMaterial({ color: 0x4fe8ff, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }),
+      );
+      const mid = new THREE.Mesh(
+        new THREE.RingGeometry(0.38, 0.58, 32, 1, -0.88, 1.76),
+        new THREE.MeshBasicMaterial({ color: 0xbffaff, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }),
+      );
+      const core = new THREE.Mesh(
+        new THREE.RingGeometry(0.49, 0.56, 28, 1, -0.75, 1.5),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }),
+      );
+      g.add(outer, mid, core);
+      const halo = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 8), new THREE.MeshBasicMaterial({ color: 0x8ff4ff, transparent: true, opacity: 0.25, depthWrite: false, blending: THREE.AdditiveBlending }));
+      g.add(halo);
+      viewer.scene.add(g);
+      combatProjectileVisuals.set(p.id, g);
+      return;
     }
+    const mat = new THREE.MeshBasicMaterial({ color: 0x2b2b33 });
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.15, 14, 10), mat);
     viewer.scene.add(mesh);
     combatProjectileVisuals.set(p.id, mesh);
   }
@@ -1688,7 +1703,9 @@ async function boot(): Promise<void> {
       } else if (kind === 'dashImpact') {
         combatFxDash({ x: o.x, z: o.z }, aim);
       } else if (kind === 'swordWave') {
-        combatFxRing(o.x + Math.cos(yaw) * 0.4, o.z - Math.sin(yaw) * 0.4, 0x66efff, 0.42, 0.25, 0.9);
+        combatFxArc({ x: o.x, z: o.z }, yaw, 1.38, 0x66efff);
+        combatFxRing(o.x, o.z, 0x8ff4ff, 0.75, 0.42, 0.05);
+        combatFxSphere(o.x + Math.cos(yaw) * 0.65, 1.02, o.z - Math.sin(yaw) * 0.65, 0xc9fbff, 0.22, 0.28, 2.4, 0.8);
       }
     },
     onAttackEnd: (): void => { combatAttackAnim = null; if (!heldProp) control.manual.clear(); },
@@ -1705,6 +1722,10 @@ async function boot(): Promise<void> {
   combatPredictMarker.position.y = 0.035;
   combatPredictMarker.visible = false;
   viewer.scene.add(combatPredictMarker);
+  const chargeBeamMat = new THREE.MeshBasicMaterial({ color: 0x7ff4ff, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending });
+  combatChargeBeam = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 8, 1, true), chargeBeamMat);
+  combatChargeBeam.visible = false;
+  viewer.scene.add(combatChargeBeam);
 
   (globalThis as { __COMBAT_API?: unknown }).__COMBAT_API = {
     spawn: (
@@ -1750,6 +1771,9 @@ async function boot(): Promise<void> {
     for (const [, m] of combatProjectileVisuals) viewer.scene.remove(m);
     combatProjectileVisuals.clear();
     if (combatPredictMarker) combatPredictMarker.visible = false;
+    if (combatChargeBeam) combatChargeBeam.visible = false;
+    combatChargeLastPulse = -99;
+    combatWaveTrailAt.clear();
   }
 
   function combatUpdateFrame(dt: number): void {
@@ -1778,6 +1802,42 @@ async function boot(): Promise<void> {
         control.manual.clearAngle(sg, 2);
       }
       if (!heldProp) control.manual.clear();
+    }
+
+    // 蓄力剑气：光束锁定预瞄点 + 蓄能火星/光环；释放瞬间转成挥砍弧光与月牙剑气。
+    const charging = !!active && active.kind === 'swordWave' && !active.released;
+    if (combatChargeBeam) {
+      if (charging && active) {
+        const u = Math.min(1, active.t / Math.max(0.01, active.spec.windup));
+        const hand = combatHost.getHand('knife');
+        const aim = { x: active.aim.x, y: 0.96, z: active.aim.z };
+        const dx = aim.x - hand.x, dy = aim.y - hand.y, dz = aim.z - hand.z;
+        const len = Math.hypot(dx, dy, dz) || 0.1;
+        const mid = new THREE.Vector3((hand.x + aim.x) / 2, (hand.y + aim.y) / 2, (hand.z + aim.z) / 2);
+        const dir = new THREE.Vector3(dx / len, dy / len, dz / len);
+        combatChargeBeam.position.copy(mid);
+        combatChargeBeam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+        const rad = 0.012 + 0.024 * u + 0.006 * Math.sin(sim.clock * 34);
+        combatChargeBeam.scale.set(rad, len, rad);
+        const m = combatChargeBeam.material as THREE.MeshBasicMaterial;
+        m.opacity = 0.2 + 0.65 * u + 0.12 * Math.sin(sim.clock * 28);
+        combatChargeBeam.visible = true;
+        if (sim.clock - combatChargeLastPulse > Math.max(0.065, 0.15 - 0.09 * u)) {
+          combatChargeLastPulse = sim.clock;
+          const o = combatRobotPos();
+          combatFxSphere(hand.x, hand.y, hand.z, 0xbffaff, 0.06 + 0.14 * u, 0.3, 1.8, 0.55 + 0.4 * u);
+          combatFxSphere(hand.x, hand.y, hand.z, 0x4fe8ff, 0.12 + 0.22 * u, 0.35, 1.5, 0.3 + 0.25 * u);
+          combatFxRing(o.x, o.z, 0x54e6ff, 0.5 + 0.7 * u, 0.32, 0.045);
+          combatFxRing(aim.x, aim.z, 0x8ff4ff, 0.32 + 0.2 * u, 0.34, 0.05);
+          for (let k = 0; k < 3; k++) {
+            const a = sim.clock * 7.5 + k * 2.1;
+            const rr = 0.26 + 0.3 * u;
+            combatFxSphere(hand.x + Math.cos(a) * rr, hand.y + Math.sin(a * 1.3) * rr * 0.6, hand.z + Math.sin(a) * rr, 0xd8fdff, 0.035 + 0.03 * u, 0.24, 0.5, 0.85);
+          }
+        }
+      } else {
+        combatChargeBeam.visible = false;
+      }
     }
 
     // 靶球网格同步
@@ -1815,15 +1875,20 @@ async function boot(): Promise<void> {
           combatFxSphere(p.x, p.y, p.z, 0xffb347, 0.085, 0.24, 0.45, 0.7);
           combatFxSphere(p.x, p.y, p.z, 0xff6b2b, 0.13, 0.3, 0.35, 0.35);
         }
-      } else mesh.lookAt(p.tx, 0.95, p.tz);
-      if (p.trail.length > 1) {
-        const last = p.trail[p.trail.length - 1]!;
-        mesh.scale.setScalar(1 + 0.2 * Math.sin(p.t * 40));
-        if (mesh.position.y < last.y) mesh.position.y = last.y;
+      } else {
+        mesh.lookAt(p.tx, 0.95, p.tz);
+        const u = Math.min(1, p.t / Math.max(0.05, p.duration));
+        mesh.scale.setScalar(0.9 + 0.35 * Math.sin(u * Math.PI * 0.9) + 0.06 * Math.sin(p.t * 32));
+        const lastTrail = combatWaveTrailAt.get(p.id) ?? -99;
+        if (p.t - lastTrail > 0.038) {
+          combatWaveTrailAt.set(p.id, p.t);
+          combatFxSphere(p.x + (Math.random() - 0.5) * 0.18, p.y + (Math.random() - 0.5) * 0.22, p.z + (Math.random() - 0.5) * 0.18, 0x8ff4ff, 0.11, 0.26, 0.35, 0.55);
+          combatFxSphere(p.x, p.y, p.z, 0x3bd7ee, 0.17, 0.22, 0.3, 0.3);
+        }
       }
     }
     for (const [id, mesh] of [...combatProjectileVisuals.entries()]) {
-      if (!liveProj.has(id)) { viewer.scene.remove(mesh); combatProjectileVisuals.delete(id); combatBombTrailAt.delete(id); }
+      if (!liveProj.has(id)) { viewer.scene.remove(mesh); combatProjectileVisuals.delete(id); combatBombTrailAt.delete(id); combatWaveTrailAt.delete(id); }
     }
     // 命中/爆炸特效
     for (let i = combatFxList.length - 1; i >= 0; i--) {
