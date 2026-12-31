@@ -35,7 +35,7 @@ import { supportCleanReset } from './core/servo/supportClean';
 import { resetRescueState } from './core/servo/rescue';
 import { WalkDisturbanceDirector } from './core/walkServo/walkDisturbance';
 import { worldAngles } from './core/singleLegServo/singleLegFootPath';
-import { ChunkTerrain, CHUNK_PRESETS } from './core/terrain/terrainChunks';
+import { ChunkTerrain, CHUNK_PRESETS, WATER_LEVEL } from './core/terrain/terrainChunks';
 import { TILES } from './core/terrain/tileDefs';
 import { planRoute, type MoveAction, type RouteOptions, type RoutePlan } from './core/movement/routePlanner';
 import { buildChunkTerrainView } from './render/terrainChunkView';
@@ -45,6 +45,11 @@ const GRAV_OFF = q.get('grav') === 'off';
 const DRIVE_OFF = q.get('drive') === 'off';
 // 地形种子独立于角色随机种子：?terrainSeed=N（兼容 ?tseed=N），缺省 3009。
 const terrainSeedQ = q.get('terrainSeed') ?? q.get('tseed');
+// 海猫本体保持原样（1.8m / 70kg / 原伺服与力矩）；对他而言“世界等比缩小 3 倍”。
+// 世界缩放因子统一进地形/导航/渲染坐标系：chunk 60→20m、地块 4→1.333m、高度与距离同步 ×1/3。
+const HAIMAO_WORLD_SCALE = 1 / 3;
+const terrainScaleQ = Number(q.get('worldScale'));
+const TERRAIN_WORLD_SCALE = Number.isFinite(terrainScaleQ) && terrainScaleQ > 0.02 ? terrainScaleQ : HAIMAO_WORLD_SCALE;
 const TERRAIN_SEED_EXPLICIT = terrainSeedQ !== null && terrainSeedQ.trim() !== '' && Number.isFinite(Number(terrainSeedQ));
 const TERRAIN_SEED_INIT = TERRAIN_SEED_EXPLICIT ? Math.floor(Number(terrainSeedQ)) : Math.floor(Math.random() * 1_000_000_000);
 
@@ -1764,7 +1769,7 @@ async function boot(): Promise<void> {
 
   // ── 地形查询/路线规划（移动收敛 L1/L2，尚未接物理驱动器）──────────
   let terrainSeed = TERRAIN_SEED_INIT;
-  let terrainMap = new ChunkTerrain({ seed: terrainSeed });
+  let terrainMap = new ChunkTerrain({ seed: terrainSeed, worldScale: TERRAIN_WORLD_SCALE });
   let terrainView = buildChunkTerrainView(terrainMap, { radius: 1 });
   terrainView.update(0, 0);
   viewer.scene.add(terrainView.group);
@@ -1863,7 +1868,7 @@ async function boot(): Promise<void> {
 
   const terrainApi = {
     map: terrainMap,
-    rule: { stepHeight: terrainMap.stepHeight, higherUsesJump: true, lowerAutoHeight: true },
+    rule: { stepHeight: terrainMap.stepHeight, higherUsesJump: true, lowerAutoHeight: true, waterLevel: terrainMap.waterLevel, worldScale: terrainMap.worldScale, chunkSize: terrainMap.chunkSize, cell: terrainMap.cell },
     view: terrainView,
     seed: () => terrainSeed,
     params: () => terrainMap.params,
@@ -1894,8 +1899,6 @@ async function boot(): Promise<void> {
     reseed: (seed?: number): number => terrainReseed(seed),
   };
   (globalThis as { __TERRAIN_API?: unknown }).__TERRAIN_API = terrainApi;
-  (globalThis as { __SQC_TERRAIN_SEED?: number }).__SQC_TERRAIN_SEED = terrainSeed;
-
   function terrainReseed(nextSeed?: number): number {
     let s = nextSeed === undefined ? terrainSeed : Math.floor(Number(nextSeed));
     if (!Number.isFinite(s)) s = terrainSeed;
@@ -1903,7 +1906,7 @@ async function boot(): Promise<void> {
     const visible = terrainView.group.visible;
     terrainView.dispose();
     terrainSeed = s;
-    terrainMap = new ChunkTerrain({ seed: terrainSeed });
+    terrainMap = new ChunkTerrain({ seed: terrainSeed, worldScale: TERRAIN_WORLD_SCALE });
     terrainView = buildChunkTerrainView(terrainMap, { radius: 1 });
     viewer.scene.add(terrainView.group);
     terrainView.group.visible = visible;
@@ -1945,10 +1948,10 @@ async function boot(): Promise<void> {
       for (let lz = 1; lz <= 13; lz++) for (let lx = 1; lx <= 13; lx++) {
         const h = ch.heights[lz * 15 + lx]!;
         if (h < 1.1) continue;
-        const x = cc.cx * 60 + lx * 4 + 2, z = cc.cz * 60 + lz * 4 + 2;
+        const x = (cc.cx * 15 + lx + 0.5) * terrainMap.cell, z = (cc.cz * 15 + lz + 0.5) * terrainMap.cell;
         const d = Math.hypot(x - c.x, z - c.z);
-        if (d < 9) continue;
-        const score = d - h * 4;
+        if (d < 1.5) continue;
+        const score = d - Math.max(0, h) * 2;
         if (!best || score < best.score) best = { x, z, score };
       }
     }
@@ -1966,9 +1969,9 @@ async function boot(): Promise<void> {
         const h = ch.heights[i]!;
         const def = TILES[ch.blockTypes[i]!];
         if (!def || !def.walkable || h < -0.5 || h > 0.5) continue;
-        const x = cc.cx * 60 + lx * 4 + 2, z = cc.cz * 60 + lz * 4 + 2;
+        const x = (cc.cx * 15 + lx + 0.5) * terrainMap.cell, z = (cc.cz * 15 + lz + 0.5) * terrainMap.cell;
         const d = Math.hypot(x - c.x, z - c.z);
-        if (d < 12) continue;
+        if (d < 2.5) continue;
         const score = d + (ch.presetKey === 'corridor' ? -8 : 0);
         if (!best || score < best.score) best = { x, z, score };
       }
@@ -1983,13 +1986,14 @@ async function boot(): Promise<void> {
       return true;
     }
     if (name === 'terrainSeedRandom') { terrainReseed(Math.floor(Math.random() * 1_000_000_000)); return true; }
-    if (name === 'terrainFlat') { terrainPlanTo(-40, 0); return true; }
+    if (name === 'terrainFlat') { terrainPlanTo(-18, 0); return true; }
     if (name === 'terrainRidge') { const t = terrainHighTarget(); terrainPlanTo(t.x, t.z); return true; }
     if (name === 'terrainDetour') { const t = terrainGroundTarget(); terrainPlanTo(t.x, t.z, { jumpAllowed: false }); return true; }
     if (name === 'terrainClear') { terrainClearRoute(); return true; }
     if (name === 'terrainOverview') {
       terrainView.setOverviewMode(true);
-      viewer.focusOverview();
+      const ow = terrainMap.worldScale;
+      viewer.focusOverview(30 * ow, 30 * ow, Math.max(6, 235 * ow), 0.62, 1.05);
       viewer.setUiHudVisible(false);
       document.body.classList.add('terrain-overview');
       const ex = document.getElementById('overview-exit');
@@ -2005,7 +2009,7 @@ async function boot(): Promise<void> {
     }
     return false;
   }
-  function terrainUpdateFrame(): void {
+  function terrainUpdateFrame(dt: number): void {
     const c = terrainCharacterQuery();
     terrainView.update(c.x, c.z);
     terrainView.setOverviewMode(viewer.isOverview());
@@ -2017,7 +2021,7 @@ async function boot(): Promise<void> {
       routeText = `路线=${seq} 跳=${route.usedJump ? 1 : 0} 冲=${route.usedDash ? 1 : 0} 绕=${route.detour ? 1 : 0} 遮挡=${route.occluded ? 1 : 0}`;
     }
     const types = [...new Set(cs.chunks.map(ch => ch.presetLabel))].join('/');
-    terrainHudLine = `地形[seed=${terrainSeed} chunk60m/地块4m 高差>${terrainMap.stepHeight}m跳/≤${terrainMap.stepHeight}m走自动抬升]: 角色(${c.x.toFixed(2)},${c.z.toFixed(2)}) 块(${c.chunk.cx},${c.chunk.cz}) 地块(${c.tile.tx},${c.tile.tz} ${c.tile.label} h=${c.tile.height.toFixed(2)}) 重心高=${c.comY.toFixed(2)} 离地=${c.clearance.toFixed(2)} yaw=${(c.yaw * 57.3).toFixed(1)}°\nChunk场景[seed=${terrainSeed}]: 中心(${cs.center[0]},${cs.center[1]}) 已载${cs.loaded}块 类型=[${types}] 数据缓存${cs.cachedData} 顶点${cs.totalVerts} 三角${cs.totalTris} | ${routeText}\n`;
+    terrainHudLine = `地形[seed=${terrainSeed} 世界÷${(1 / terrainMap.worldScale).toFixed(2)} chunk${terrainMap.chunkSize.toFixed(1)}m/地块${terrainMap.cell.toFixed(2)}m 高差>${terrainMap.stepHeight}m跳/≤${terrainMap.stepHeight}m走自动抬升]: 角色(${c.x.toFixed(2)},${c.z.toFixed(2)}) 块(${c.chunk.cx},${c.chunk.cz}) 地块(${c.tile.tx},${c.tile.tz} ${c.tile.label} h=${c.tile.height.toFixed(2)}) 重心高=${c.comY.toFixed(2)} 离地=${c.clearance.toFixed(2)} yaw=${(c.yaw * 57.3).toFixed(1)}°\nChunk场景[seed=${terrainSeed}]: 中心(${cs.center[0]},${cs.center[1]}) 已载${cs.loaded}块 类型=[${types}] 数据缓存${cs.cachedData} 顶点${cs.totalVerts} 三角${cs.totalTris} | ${routeText}\n`;
     (globalThis as { __SQC_TERRAIN?: unknown }).__SQC_TERRAIN = { seed: terrainSeed, seedParams: terrainMap.params, character: c, chunkScene: cs, route: route ? {
       usedJump: route.usedJump, usedDash: route.usedDash, usedWalk: route.actions.some(a => a.kind === 'walk'),
       directBlocked: route.directBlocked, detour: route.detour, occluded: route.occluded,
@@ -2625,7 +2629,7 @@ ${jointDump().join('\n')}`;
     }
     checkAutoReassemble(Math.min(0.1, dt));
     combatUpdateFrame(dt);
-    terrainUpdateFrame();
+    terrainUpdateFrame(dt);
     if (!summonRt) maintainHeldProp();
     drawIkOverlay();
     drawMagnetOverlay();

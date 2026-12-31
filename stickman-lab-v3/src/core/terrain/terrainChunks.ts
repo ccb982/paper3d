@@ -13,12 +13,12 @@ import {
   TILE_FLAT_SAND, pickGroup, tileLookRgb, type CoarseGroupDef, type CoarseTileDef,
 } from './tileDefs';
 import {
-  CHUNK_PRESETS, presetForChunk, generateChunkTiles, presetByKey,
+  CHUNK_PRESETS, presetForChunk, generateChunkTiles, presetByKey, WATER_LEVEL,
   type ChunkPresetDef, type ChunkPresetKey,
 } from './chunkPresets';
 
 export { CHUNK_SIZE, BLOCK_SIZE, BLOCKS_PER_SIDE, TILES_PER_CHUNK, TILES, TILES_BY_KEY };
-export { CHUNK_PRESETS, presetForChunk, presetByKey, type ChunkPresetDef, type ChunkPresetKey };
+export { CHUNK_PRESETS, presetForChunk, presetByKey, WATER_LEVEL, type ChunkPresetDef, type ChunkPresetKey };
 
 export interface CoarseChunk {
   cx: number;
@@ -40,10 +40,11 @@ export interface TerrainSeedParams { seed: number; }
 export function seedParams(seed: number): TerrainSeedParams { return { seed }; }
 
 /** 确定性生成一个粗地块 chunk（纯函数；换 seed/坐标结果固定）。 */
-export function generateCoarseChunk(seed: number, cx: number, cz: number): CoarseChunk {
+export function generateCoarseChunk(seed: number, cx: number, cz: number, worldScale = 1): CoarseChunk {
   const group = pickGroup(seed, cx, cz);
   const preset = presetForChunk(seed, cx, cz);
   const { heights, blockTypes, salt } = generateChunkTiles(seed, cx, cz, group, preset);
+  if (worldScale !== 1) for (let i = 0; i < heights.length; i++) heights[i] = heights[i]! * worldScale;
   return { cx, cz, groupKey: group.key, group, presetKey: preset.key, presetLabel: preset.label, preset, salt, heights, blockTypes };
 }
 
@@ -65,35 +66,42 @@ export interface ChunkSample {
 
 export class ChunkTerrain {
   readonly seed: number;
-  readonly cell = BLOCK_SIZE;
-  readonly chunkSize = CHUNK_SIZE;
+  /** 世界缩放：几何（chunk/地块/高度）统一 ×worldScale；海猫本体与 0.5m 规则保持真实米制。 */
+  readonly worldScale: number;
+  readonly cell: number;
+  readonly chunkSize: number;
   readonly tilesPerSide = BLOCKS_PER_SIDE;
   readonly stepHeight: number;
+  readonly waterLevel: number;
   readonly params: TerrainSeedParams;
   private readonly chunks = new Map<string, CoarseChunk>();
 
-  constructor(opts: { seed?: number; stepHeight?: number } = {}) {
+  constructor(opts: { seed?: number; stepHeight?: number; worldScale?: number } = {}) {
     this.seed = Math.floor(opts.seed ?? 3009);
+    this.worldScale = Math.max(0.05, opts.worldScale ?? 1);
+    this.cell = BLOCK_SIZE * this.worldScale;
+    this.chunkSize = CHUNK_SIZE * this.worldScale;
     this.stepHeight = opts.stepHeight ?? 0.5;
+    this.waterLevel = WATER_LEVEL * this.worldScale;
     this.params = seedParams(this.seed);
   }
 
   chunkCoordAt(x: number, z: number): { cx: number; cz: number } {
-    return { cx: Math.floor(x / CHUNK_SIZE), cz: Math.floor(z / CHUNK_SIZE) };
+    return { cx: Math.floor(x / this.chunkSize), cz: Math.floor(z / this.chunkSize) };
   }
 
   chunkAt(cx: number, cz: number): CoarseChunk {
     const key = `${cx},${cz}`;
     let c = this.chunks.get(key);
     if (!c) {
-      c = generateCoarseChunk(this.seed, cx, cz);
+      c = generateCoarseChunk(this.seed, cx, cz, this.worldScale);
       this.chunks.set(key, c);
     }
     return c;
   }
 
   tileAt(x: number, z: number): TileHit {
-    const tx = Math.floor(x / BLOCK_SIZE), tz = Math.floor(z / BLOCK_SIZE);
+    const tx = Math.floor(x / this.cell), tz = Math.floor(z / this.cell);
     const cx = Math.floor(tx / BLOCKS_PER_SIDE), cz = Math.floor(tz / BLOCKS_PER_SIDE);
     const lx = tx - cx * BLOCKS_PER_SIDE, lz = tz - cz * BLOCKS_PER_SIDE;
     const index = lz * BLOCKS_PER_SIDE + lx;
@@ -101,7 +109,7 @@ export class ChunkTerrain {
     const def = TILES[chunk.blockTypes[index]!] ?? TILE_FLAT_SAND;
     return {
       tx, tz, lx, lz, chunkX: cx, chunkZ: cz, index,
-      x: tx * BLOCK_SIZE, z: tz * BLOCK_SIZE,
+      x: tx * this.cell, z: tz * this.cell,
       height: chunk.heights[index]!, def, group: chunk.group, chunk,
     };
   }
@@ -112,7 +120,7 @@ export class ChunkTerrain {
 
   /** 粗块顶面绝对平整，梯度只作坡度读数；地形结构 kind 取地块自身类型。 */
   slopeAt(x: number, z: number): number {
-    const e = BLOCK_SIZE;
+    const e = this.cell;
     const gx = (this.heightAt(x + e, z) - this.heightAt(x - e, z)) / (2 * e);
     const gz = (this.heightAt(x, z + e) - this.heightAt(x, z - e)) / (2 * e);
     return Math.hypot(gx, gz);
@@ -131,7 +139,7 @@ export class ChunkTerrain {
     const dx = b.x - a.x, dz = b.z - a.z, dy = b.y - a.y;
     const dist = Math.hypot(dx, dz);
     if (dist < 1e-4) return { visible: true };
-    const n = Math.max(2, Math.ceil(dist / 0.2));
+    const n = Math.max(2, Math.ceil(dist / Math.max(0.02, 0.2 * this.worldScale)));
     for (let i = 1; i < n; i++) {
       const u = i / n;
       const x = a.x + dx * u, z = a.z + dz * u, y = a.y + dy * u;
@@ -146,7 +154,7 @@ export class ChunkTerrain {
   } {
     const dist = Math.hypot(b.x - a.x, b.z - a.z);
     if (dist < 1e-4) return { blocked: false, needJump: false, maxRise: 0, maxDrop: 0 };
-    const n = Math.max(1, Math.ceil(dist / 0.25));
+    const n = Math.max(1, Math.ceil(dist / Math.max(0.02, 0.25 * this.worldScale)));
     let prev = this.heightAt(a.x, a.z);
     let maxRise = 0, maxDrop = 0;
     for (let i = 1; i <= n; i++) {

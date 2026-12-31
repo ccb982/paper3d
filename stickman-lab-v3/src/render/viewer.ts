@@ -550,6 +550,8 @@ export class Viewer {
   camAz = DEFAULT_AZ;
   camEl = DEFAULT_EL;
   camDist = DEFAULT_DIST;
+  /** 默认跟随距离按骨架身高缩放（海猫 3× → 镜头也拉远 3×）。 */
+  private readonly baseDist: number;
   private overview = false;
   private overviewX = 6;
   private overviewZ = 2;
@@ -558,6 +560,9 @@ export class Viewer {
 
   constructor(canvas: HTMLCanvasElement, sk: Skeleton, population: number, opt: ViewerOptions = {}) {
     this.canvas = canvas;
+    this.baseDist = DEFAULT_DIST * Math.max(0.5, sk.totalHeight / 1.8);
+    this.camDist = this.baseDist;
+    this.target.set(0, Math.max(1.0, sk.totalHeight * 0.55), 0);
     this.armFrames = new ArmFrames(sk);
     const assetBase = opt.assetBase ?? '';
 
@@ -1109,7 +1114,7 @@ export class Viewer {
   resetView(): void {
     this.camAz = DEFAULT_AZ;
     this.camEl = DEFAULT_EL;
-    this.camDist = DEFAULT_DIST;
+    this.camDist = this.baseDist;
   }
 
   /** 地形总览视角：拉远升高看多个 60m chunk（3×3 粗地块世界 + 类型标签）。 */

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { ChunkTerrain, CoarseChunk } from '../core/terrain/terrainChunks';
-import { BLOCK_SIZE, BLOCKS_PER_SIDE } from '../core/terrain/tileDefs';
+import { BLOCK_SIZE, BLOCKS_PER_SIDE, TILES } from '../core/terrain/tileDefs';
+import { WATER_LEVEL } from '../core/terrain/chunkPresets';
 
 export interface ChunkMeshResult {
   mesh: THREE.Mesh;
@@ -30,10 +31,11 @@ export function buildChunkMesh(terrain: ChunkTerrain, chunk: CoarseChunk, materi
       const idx = lz * BLOCKS_PER_SIDE + lx;
       const tx = chunk.cx * BLOCKS_PER_SIDE + lx;
       const tz = chunk.cz * BLOCKS_PER_SIDE + lz;
-      const def = terrain.tileAt(tx * BLOCK_SIZE + 1, tz * BLOCK_SIZE + 1).def;
+      const cell = terrain.cell;
+      const def = terrain.tileAt(tx * cell + cell * 0.5, tz * cell + cell * 0.5).def;
       const h = chunk.heights[idx]!;
-      const x0 = tx * BLOCK_SIZE, x1 = x0 + BLOCK_SIZE;
-      const z0 = tz * BLOCK_SIZE, z1 = z0 + BLOCK_SIZE;
+      const x0 = tx * cell, x1 = x0 + cell;
+      const z0 = tz * cell, z1 = z0 + cell;
       const rgb = terrain.tileColor(def, chunk.group, tx, tz);
       const [tr, tg, tb] = lin(rgb[0], rgb[1], rgb[2]);
       // 顶面（法线 +Y）
@@ -41,10 +43,11 @@ export function buildChunkMesh(terrain: ChunkTerrain, chunk: CoarseChunk, materi
       put(x0, h, z0, tr, tg, tb); put(x1, h, z1, tr, tg, tb); put(x1, h, z0, tr, tg, tb);
 
       // 四邻地块（跨 chunk 也从同一地形数据取，保证侧壁无缝）
-      const nX0 = terrain.tileAt(x0 - 1, z0 + 1).height;
-      const nX1 = terrain.tileAt(x1 + 1, z0 + 1).height;
-      const nZ0 = terrain.tileAt(x0 + 1, z0 - 1).height;
-      const nZ1 = terrain.tileAt(x0 + 1, z1 + 1).height;
+      const eps = cell * 0.25;
+      const nX0 = terrain.tileAt(x0 - eps, z0 + cell * 0.5).height;
+      const nX1 = terrain.tileAt(x1 + eps, z0 + cell * 0.5).height;
+      const nZ0 = terrain.tileAt(x0 + cell * 0.5, z0 - eps).height;
+      const nZ1 = terrain.tileAt(x0 + cell * 0.5, z1 + eps).height;
       // -Z 面（z=z0）：外法线 -Z；顺序 A(x0,nh,z0) B(x0,h,z0) C(x1,h,z0) D(x1,nh,z0)
       if (h > nZ0 + 0.005) {
         const t = lin(rgb[0] * 0.8, rgb[1] * 0.8, rgb[2] * 0.8), b = lin(rgb[0] * 0.5, rgb[1] * 0.5, rgb[2] * 0.5);
@@ -78,4 +81,27 @@ export function buildChunkMesh(terrain: ChunkTerrain, chunk: CoarseChunk, materi
   const mesh = new THREE.Mesh(geo, material);
   mesh.name = `chunk-mesh:${chunk.cx},${chunk.cz}`;
   return { mesh, verts: pos.length / 3, tris: pos.length / 9, minY, maxY };
+}
+
+/** 全局水平面（y=0）：所有顶面低于水平面的地块（湖盆/坑原/大峡谷）都被同一水面覆盖。 */
+export function buildChunkWater(terrain: ChunkTerrain, chunk: CoarseChunk): THREE.BufferGeometry | null {
+  const pos: number[] = [];
+  for (let lz = 0; lz < BLOCKS_PER_SIDE; lz++) {
+    for (let lx = 0; lx < BLOCKS_PER_SIDE; lx++) {
+      const idx = lz * BLOCKS_PER_SIDE + lx;
+      if (chunk.heights[idx]! >= terrain.waterLevel - 0.02 * terrain.worldScale) continue;
+      // 只给液体地块盖水平面（湖盆/峡谷底/水洼）；普通低洼干地不变成满屏浅水。
+      if (TILES[chunk.blockTypes[idx]!]?.key !== 'water') continue;
+      const tx = chunk.cx * BLOCKS_PER_SIDE + lx, tz = chunk.cz * BLOCKS_PER_SIDE + lz;
+      const cell = terrain.cell;
+      const x0 = tx * cell, x1 = x0 + cell, z0 = tz * cell, z1 = z0 + cell;
+      const y = terrain.waterLevel;
+      pos.push(x0, y, z0, x1, y, z1, x0, y, z1, x0, y, z0, x1, y, z0, x1, y, z1);
+    }
+  }
+  if (!pos.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  void terrain;
+  return geo;
 }

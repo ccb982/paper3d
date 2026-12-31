@@ -14,7 +14,7 @@
  */
 
 import RAPIER from '@dimforge/rapier3d';
-import { buildSkeleton, DEFAULT_CONFIG, type Skeleton } from './skeleton';
+import { buildSkeleton, DEFAULT_CONFIG, type Skeleton, type SkeletonConfig } from './skeleton';
 import { Body, DEFAULT_BODY_OPTIONS, type BodyOptions } from './body';
 import { setBaseState, baseJoints, BASE_TABLE } from './servo/baseTable';
 import { supportCleanReset } from './servo/supportClean';
@@ -40,6 +40,8 @@ export interface WorldOptions {
   gravityY: number;
   body: BodyOptions;
   drive: DriveOptions;
+  /** 骨架覆盖（海猫放大时用于 height/腿长/裁剪等；缺省=标准 1.8m 骨架）。 */
+  skeleton?: Partial<SkeletonConfig>;
 }
 
 export const DEFAULT_WORLD_OPTIONS: WorldOptions = {
@@ -47,6 +49,7 @@ export const DEFAULT_WORLD_OPTIONS: WorldOptions = {
   gravityY: -9.81,
   body: { ...DEFAULT_BODY_OPTIONS },
   drive: { ...DEFAULT_DRIVE_OPTIONS },
+  skeleton: {},
 };
 
 export class World {
@@ -83,9 +86,10 @@ export class World {
       ...opt,
       body: { ...DEFAULT_WORLD_OPTIONS.body, ...(opt.body ?? {}) },
       drive: { ...DEFAULT_WORLD_OPTIONS.drive, ...(opt.drive ?? {}) },
+      skeleton: { ...(DEFAULT_WORLD_OPTIONS.skeleton ?? {}), ...(opt.skeleton ?? {}) },
     };
     this.dt = 1 / this.opt.physicsHz;
-    this.sk = buildSkeleton(DEFAULT_CONFIG);
+    this.sk = buildSkeleton({ ...DEFAULT_CONFIG, ...(this.opt.skeleton ?? {}) });
 
     const w = new RAPIER.World({ x: 0, y: this.opt.gravityY, z: 0 });
     w.timestep = this.dt;

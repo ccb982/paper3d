@@ -8,19 +8,23 @@ import {
   TILE_WATER, TILE_PIT, type CoarseGroupDef, type CoarseTileDef,
 } from './tileDefs';
 
-export type ChunkPresetKey = 'plain' | 'highland' | 'ridge' | 'lake' | 'ruins' | 'pitfield' | 'corridor' | 'crags' | 'terrace';
+export type ChunkPresetKey = 'plain' | 'highland' | 'peak' | 'canyon' | 'ridge' | 'lake' | 'ruins' | 'pitfield' | 'corridor' | 'crags' | 'terrace';
+/** 全局水平面高度：所有低于 0m 的洼地/湖盆/峡谷底都会被水面覆盖（对齐《全新的游戏》水位 0 口径）。 */
+export const WATER_LEVEL = 0;
 export interface ChunkPresetDef { key: ChunkPresetKey; label: string; weight: number; }
 
 export const CHUNK_PRESETS: ChunkPresetDef[] = [
   { key: 'plain', label: '平原', weight: 1.0 },
-  { key: 'highland', label: '高原', weight: 1.5 },
-  { key: 'ridge', label: '陡脊', weight: 1.3 },
-  { key: 'lake', label: '湖盆', weight: 1.4 },
-  { key: 'ruins', label: '遗迹', weight: 1.2 },
-  { key: 'pitfield', label: '坑原', weight: 1.0 },
-  { key: 'corridor', label: '峡道', weight: 1.1 },
-  { key: 'crags', label: '岩林', weight: 1.1 },
-  { key: 'terrace', label: '梯田', weight: 1.3 },
+  { key: 'highland', label: '高原', weight: 1.4 },
+  { key: 'peak', label: '山峰', weight: 1.2 },
+  { key: 'canyon', label: '大峡谷', weight: 1.3 },
+  { key: 'ridge', label: '陡脊', weight: 1.0 },
+  { key: 'lake', label: '湖盆', weight: 1.2 },
+  { key: 'ruins', label: '遗迹', weight: 1.0 },
+  { key: 'pitfield', label: '坑原', weight: 0.9 },
+  { key: 'corridor', label: '峡道', weight: 0.9 },
+  { key: 'crags', label: '岩林', weight: 1.0 },
+  { key: 'terrace', label: '梯田', weight: 1.1 },
 ];
 const PRESET_BY_KEY: Record<string, ChunkPresetDef> = Object.fromEntries(CHUNK_PRESETS.map(p => [p.key, p]));
 
@@ -72,13 +76,13 @@ function buildHighland(c: BuildCtx): void {
   const ccz = 6.2 + h01(c.cz, c.cx, c.salt, 12) * 2.6;
   const rx = 4.2 + h01(c.cx + 3, c.cz, c.salt, 13) * 1.8;
   const rz = 4.0 + h01(c.cx, c.cz + 3, c.salt, 14) * 1.8;
-  const base = 1.8 + h01(c.cx + 7, c.cz + 1, c.salt, 15) * 0.9;
+  const base = 8.5 + h01(c.cx + 7, c.cz + 1, c.salt, 15) * 2.5;
   for (let lz = 1; lz <= 13; lz++) for (let lx = 1; lx <= 13; lx++) {
     const d2 = Math.pow((lx - ccx) / rx, 2) + Math.pow((lz - ccz) / rz, 2);
     const wob = (vnoise(lx * 0.42, lz * 0.42, c.salt + 16) - 0.5) * 0.42;
     if (d2 + wob < 1) {
       const h = base + (d2 < 0.26 ? 0.75 : 0);
-      if (d2 < 0.07 && h01(lx, lz, c.salt, 17) < 0.45) c.set(lx, lz, -0.8, TILE_WATER);
+      if (d2 < 0.07 && h01(lx, lz, c.salt, 17) < 0.45) c.set(lx, lz, base - 0.8, TILE_WATER);
       else c.set(lx, lz, h, c.platform);
     }
   }
@@ -106,7 +110,7 @@ function buildLake(c: BuildCtx): void {
   const ccz = 6.2 + h01(c.cz, c.cx, c.salt, 32) * 2.6;
   const rx = 4.2 + h01(c.cx + 4, c.cz, c.salt, 33) * 2.0;
   const rz = 3.8 + h01(c.cx, c.cz + 4, c.salt, 34) * 1.9;
-  const depth = 1.0 + h01(c.cx + 6, c.cz + 2, c.salt, 35) * 0.9;
+  const depth = 1.5 + h01(c.cx + 6, c.cz + 2, c.salt, 35) * 1.8;
   const hasIsland = h01(c.cx + 8, c.cz + 5, c.salt, 36) < 0.5;
   const ix = ccx + (h01(c.cx, c.cz + 9, c.salt, 37) - 0.5) * 2.4;
   const iz = ccz + (h01(c.cx + 9, c.cz, c.salt, 38) - 0.5) * 2.4;
@@ -145,7 +149,7 @@ function buildPitfield(c: BuildCtx): void {
       const pz = 2.2 + h01(c.cz + 11, k, c.salt, 73 + k) * 9.6;
       const r = 1.25 + h01(k + 3, c.cx + c.cz, c.salt, 83) * 1.15;
       if (Math.hypot(lx - px, lz - pz) < r) {
-        c.set(lx, lz, -(1.1 + h01(k, lx + lz, c.salt, 84) * 0.9), k % 2 ? TILE_PIT : TILE_WATER);
+        c.set(lx, lz, -(1.6 + h01(k, lx + lz, c.salt, 84) * 1.8), k % 2 ? TILE_PIT : TILE_WATER);
         done = true;
       }
     }
@@ -154,7 +158,7 @@ function buildPitfield(c: BuildCtx): void {
       const pz = 2.2 + h01(c.cx + 13, k + 7, c.salt, 99 + k) * 9.6;
       const r = 0.95 + h01(k + 11, c.cx, c.salt, 107) * 0.8;
       if (Math.hypot(lx - px, lz - pz) < r) {
-        c.set(lx, lz, 1.5 + h01(k, lx, c.salt, 108) * 0.8, c.platform);
+        c.set(lx, lz, 2.0 + h01(k, lx, c.salt, 108) * 1.4, c.platform);
         done = true;
       }
     }
@@ -213,6 +217,74 @@ function buildTerrace(c: BuildCtx): void {
   }
 }
 
+/** 山峰：参考 TerrainPresets.peak —— 主峰 11~19m + 副峰，0.25m 台阶，山脚可绕/可跳。 */
+function buildPeak(c: BuildCtx): void {
+  const px = 5.5 + h01(c.cx, c.cz, c.salt, 201) * 4.0;
+  const pz = 5.5 + h01(c.cz, c.cx, c.salt, 202) * 4.0;
+  const R = 5.2 + h01(c.cx + 1, c.cz, c.salt, 203) * 2.4;
+  const H = 11.0 + h01(c.cx, c.cz + 1, c.salt, 204) * 8.0;
+  const hasSub = h01(c.cx + 3, c.cz + 4, c.salt, 205) < 0.65;
+  const sx = 4.0 + h01(c.cx + 5, c.cz, c.salt, 206) * 8.0;
+  const sz = 4.0 + h01(c.cz + 5, c.cx, c.salt, 207) * 8.0;
+  const SR = 2.8 + h01(c.cx + 7, c.cz, c.salt, 208) * 1.8;
+  for (let lz = 1; lz <= 13; lz++) for (let lx = 1; lx <= 13; lx++) {
+    let h = 0;
+    const wob = (vnoise(lx * 0.45, lz * 0.45, c.salt + 209) - 0.5) * 1.6;
+    const t1 = 1 - (Math.hypot(lx - px, lz - pz) + wob) / R;
+    if (t1 > 0) h = Math.max(h, H * Math.pow(t1, 1.35));
+    if (hasSub) {
+      const t2 = 1 - (Math.hypot(lx - sx, lz - sz) + wob * 0.7) / SR;
+      if (t2 > 0) h = Math.max(h, H * 0.58 * Math.pow(t2, 1.4));
+    }
+    if (h > 0.12) {
+      const hq = Math.round(h * 4) / 4;
+      if (hq > 0.5) c.set(lx, lz, hq, hq > 4 ? TILE_ROCK : c.platform);
+      else c.set(lx, lz, hq, c.platform);
+    }
+  }
+}
+
+/** 大峡谷：参考 TerrainPresets.canyon（加深版）—— 高缘 + 蜿蜒深谷（谷底低于水平面 0m） + 一侧台阶、一侧陡壁。 */
+function buildCanyon(c: BuildCtx): void {
+  const alongX = h01(c.cx, c.cz, c.salt, 221) < 0.5;
+  const halfW = 1.25 + h01(c.cx, c.cz, c.salt, 222) * 0.9;
+  const rimH = 3.2 + h01(c.cx + 2, c.cz, c.salt, 223) * 2.2;
+  const floorH = -(2.4 + h01(c.cx, c.cz + 2, c.salt, 224) * 2.2);
+  const bank = 4.0 + h01(c.cx + 4, c.cz, c.salt, 225) * 1.2;
+  const basePos = 5.2 + h01(c.cx + 6, c.cz, c.salt, 226) * 4.2;
+  const ph = h01(c.cx + 8, c.cz + 1, c.salt, 227) * 6.28;
+  const floorDef = TILE_WATER;
+  for (let lz = 1; lz <= 13; lz++) for (let lx = 1; lx <= 13; lx++) {
+    const along = alongX ? lx : lz;
+    const cross = alongX ? lz : lx;
+    const center = basePos + Math.sin(along * 0.46 + ph) * 1.5;
+    const signed = cross - center;
+    const dist = Math.abs(signed);
+    // 峡谷外：高原缘顶；靠近块边的外圈留 1 格过渡到共享通路。
+    if (dist > halfW + bank) {
+      const rimWob = h01(lx, lz, c.salt, 228) < 0.2 ? -0.5 : 0;
+      c.set(lx, lz, rimH + rimWob, c.platform);
+      continue;
+    }
+    if (dist <= halfW) {
+      // 谷底低于水平面（y=0），由真实水面覆盖；偶有更深潭。
+      const pool = h01(lx, lz, c.salt, 229) < 0.22 ? -0.45 : 0;
+      c.set(lx, lz, floorH + pool, floorDef);
+      continue;
+    }
+    const edge = (dist - halfW) / bank; // 0=谷底边缘 1=缘顶
+    if (signed > 0) {
+      // 一侧：陡壁（高差 >0.5 需要跳跃）
+      c.set(lx, lz, rimH, TILE_ROCK);
+    } else {
+      // 另一侧：逐级台阶，每级 ≤0.5m 可自动抬升走上去
+      const raw = floorH + (rimH - floorH) * Math.min(1, edge);
+      const stepped = Math.round(raw * 2) / 2;
+      c.set(lx, lz, stepped, stepped > 0.5 ? c.platform : TILE_ROCK);
+    }
+  }
+}
+
 /** 生成单个 chunk 的粗地块高度/类型数组（纯函数）。 */
 export function generateChunkTiles(
   seed: number, cx: number, cz: number, group: CoarseGroupDef, preset: ChunkPresetDef,
@@ -245,6 +317,8 @@ export function generateChunkTiles(
   };
   switch (preset.key) {
     case 'highland': buildHighland(ctx); break;
+    case 'peak': buildPeak(ctx); break;
+    case 'canyon': buildCanyon(ctx); break;
     case 'ridge': buildRidge(ctx); break;
     case 'lake': buildLake(ctx); break;
     case 'ruins': buildRuins(ctx); break;
