@@ -15,7 +15,7 @@ import type { EnemyAssetEntry } from '../../config/enemyRoster';
 export const DRONE_ITEM = 'kaltsit_drone';
 // ---- ★ 载具（逻各斯的圆凳）：移速 / 爬坡 / 过坑 ----
 /** 主角基础移速（m/s）；装备移速加成（VehicleRide.moveSpeedMul）在此之上乘算 */
-export const PLAYER_MOVE_SPEED = 5.0;
+export const PLAYER_MOVE_SPEED = 7.5;
 /** 过坑：贴地桥接采样半径（米）——脚下取邻域最高面，骑过坑洞不沉底 */
 export const VEHICLE_BRIDGE_RADIUS = 1.6;
 /** 爬坡上行速度（m/s；普通角色 7.5） */

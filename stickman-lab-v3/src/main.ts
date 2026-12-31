@@ -1789,7 +1789,7 @@ async function boot(): Promise<void> {
     const size = terrainMap.chunkSize, m = size * 0.1;
     return { minX: minCx * size + m, maxX: (maxCx + 1) * size - m, minZ: minCz * size + m, maxZ: (maxCz + 1) * size - m };
   };
-  const roamer = new RoamingPlayer(terrainMap, roamBounds, { x: terrainMap.cell * 0.5, z: terrainMap.cell * 0.5 });
+  const roamer = new RoamingPlayer(terrainMap, roamBounds, { x: terrainMap.cell * 4, z: 0 });
   const roamView = new RoamingPlayerView({ modelScale: terrainMap.worldScale });
   viewer.scene.add(roamView.group);
   let roamEnabled = true;
@@ -1803,22 +1803,31 @@ async function boot(): Promise<void> {
     robot: () => { const p = combatRobotPos(); return { x: p.x, z: p.z, yaw: combatYaw() }; },
     target: () => { const t = roamer.getState(); return { x: t.x, z: t.z }; },
     safetyReason: () => robotPilotReadyReason(),
-    isWalkActive: () => control.walkActive,
+    isWalkActive: () => control.walkActive || control.standTurnBusy,
     startTurn: (deltaYaw: number): boolean => {
-      // 不再借用 360° 测试动作（turnIn/turnArc）。只把“当前需要转的方位增量”交给
-      // 行走命令的 turn 周期实现：内部每个周期独立闭合、可重复到任意角度；完整一圈仅在测试按钮里用。
-      const dir = deltaYaw < 0 ? 'ccw' as const : 'cw' as const;
-      // FastWalkEngine 的 side 是初始支撑脚：CCW 首摆左脚 → 右支撑 r；CW 首摆右脚 → 左支撑 l。
+      // 近身对准 = 站立转身基元：一个周期（0.34s）的髋/踝转身，而不是整段多周期迈步转。
+      // 实测 startStandTurn(hipYaw=-0.6) → world yaw 约 +0.62（符号相反）；hipYaw 限幅沿用战斗层 ±0.6。
+      // 一个周期后由 Director 重新评估角度，不够再转下一个周期（完整一圈只是测试）。
       control.actions.abort(); control.actions.idleEnabled = false;
-      const initStance = dir === 'ccw' ? 'r' as const : 'l' as const;
-      return control.startWalk(initStance, true, {
-        targetSpeed: 0, stage2: true, app: true,
-        turn: { mode: 'in-place', headingDelta: deltaYaw },
-      });
+      const hipYaw = Math.max(-0.45, Math.min(0.45, -deltaYaw));
+      return control.startStandTurn({ hipYaw, duration: 0.45, ankleYawShare: 0.15, ankleRollComp: 0.5 });
     },
     startWalkForward: (): boolean => {
       control.actions.abort(); control.actions.idleEnabled = false;
       return control.startWalk('r', true, { targetSpeed: 0.20, stage2: true, app: true, maxSteps: 20 });
+    },
+    startWalkArc: (deltaYaw: number): boolean => {
+      control.actions.abort(); control.actions.idleEnabled = false;
+      // 弧线走（walking turn）的初始支撑脚与原地转向相反：先摆外侧脚，身体/COM 才会向弧内侧走。
+      // 探针实测（radius 0.85 / forward 0.25）：
+      //   CCW 左转向左：Δ-0.25 时 COM.z +0.04 / yaw -0.22；CW 右转向右：COM.z -0.05 / yaw +0.23。
+      // 之前沿用了原地转向的支撑脚（CCW→r / CW→l），会出现“身体向左转、COM 向右漂”的反向转弯。
+      const initStance = deltaYaw < 0 ? 'l' as const : 'r' as const;
+      const speed = 0.25;
+      return control.startWalk(initStance, true, {
+        targetSpeed: speed, stage2: true, app: true,
+        turn: { mode: 'arc', headingDelta: deltaYaw, radius: 0.85, forwardSpeed: speed, maxStepYaw: 0.30 },
+      });
     },
     stopWalk: (): void => { control.stopWalk(); },
   };
@@ -2239,7 +2248,7 @@ async function boot(): Promise<void> {
       pilotState = haimaoPilot.update(rdt, chaseDec, chaseDirector, pilotHost);
       // 只有执行层已停步/转完并恢复站稳后，才把 ATTACK 交给真实 CombatDirector；
       // 避免排队攻击在海猫还在走路或转向时延迟误触发。
-      const pilotIdle = !pilotState.startedTurn && !pilotState.startedWalk && !control.walkActive;
+      const pilotIdle = !pilotState.startedTurn && !pilotState.startedWalk && !control.walkActive && !control.standTurnBusy;
       if (chaseDec.type === 'attack' && chaseDec.actionId !== lastAttackReqId && combatDirector && !combatDirector.active
         && pilotIdle && robotPilotReadyReason() === null) {
         combatDirector.requestAttackOn(tid);

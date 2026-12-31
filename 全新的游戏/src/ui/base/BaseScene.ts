@@ -158,7 +158,7 @@ export class BaseScene {
   private roomPhys: RoomPhysics | null = null;
   private relicProps: BaseRelicProps | null = null;
   private garden: GardenRoom | null = null;
-  private gardenPotato: FTXQuad|null=null;
+  private readonly gardenPotatoes:{quad:FTXQuad;x:number;z:number}[]=[];
   private gardenPotatoToken=0;
   private irrigationButton:THREE.Mesh|null=null;
   private flood:HallFlood|null=null;
@@ -394,24 +394,36 @@ export class BaseScene {
   }
 
   /** A real crop at the front bed, with the same F/click prompt dispatch as other stations. */
-  showGardenPotato(harvest:()=>boolean):void{
+  showGardenPotato(count:number,harvest:()=>boolean):void{
     const center=this.roomCenters.get('hydroponics');
-    if(center===undefined||!this.garden)return;
-    const x=center-5.8,z=4.25,token=++this.gardenPotatoToken;
-    this.roomStations.set('garden-potato',{x,z,rx:2.2,rz:2.2,label:'采摘土豆',cb:()=>{
+    if(center===undefined||!this.garden||count<=0)return;
+    this.clearGardenPotatoes();
+    const x=center-5.8,z=4.25,token=this.gardenPotatoToken;
+    this.roomStations.set('garden-potato',{x,z,rx:2.2,rz:2.2,label:count===1?'采摘土豆':`采摘土豆 ×${count}`,cb:()=>{
       if(!harvest())return;
-      ++this.gardenPotatoToken;
-      this.gardenPotato?.dispose();this.gardenPotato=null;
+      this.clearGardenPotatoes();
       this.roomStations.delete('garden-potato');this.rebuildStations();
     }});
     this.rebuildStations();
     void loadFtxCached('/fx/土豆.ftx3.gz').then(asset=>{
       if(token!==this.gardenPotatoToken||!this.garden)return;
-      const q=new FTXQuad(this.sceneRef,asset);
-      q.setScaleKeepAspect(.72);q.setAnchorBottom(true);
-      q.setPosition(x,(this.garden.height(x-center,z)??.98)-.06,z);
-      q.render({frameIndex:0});this.gardenPotato=q;
+      // Each crop has its own position in the bed; cap only the display,
+      // NEVER the actual accumulated daily harvest.
+      const columns=[0,-.88,.88,-1.76];
+      for(let k=0;k<Math.min(12,count);k++){
+        const px=x+columns[k%4],pz=z+.9*Math.floor(k/4);
+        const q=new FTXQuad(this.sceneRef,asset);
+        q.setScaleKeepAspect(.72);q.setAnchorBottom(true);
+        q.setPosition(px,(this.garden.height(px-center,pz)??.98)-.06,pz);
+        q.render({frameIndex:0});this.gardenPotatoes.push({quad:q,x:px,z:pz});
+      }
     }).catch(err=>console.warn('[garden] potato FTX',err));
+  }
+
+  private clearGardenPotatoes():void{
+    ++this.gardenPotatoToken;
+    for(const crop of this.gardenPotatoes)crop.quad.dispose();
+    this.gardenPotatoes.length=0;
   }
 
   /** ★ 事件站点（对话/事件模块注入；与加工站合并） */
@@ -780,7 +792,7 @@ export class BaseScene {
     this.relicProps = null;
     this.roomPhys?.dispose();
     this.roomPhys = null;
-    ++this.gardenPotatoToken;this.gardenPotato?.dispose();this.gardenPotato=null;
+    this.clearGardenPotatoes();
     this.garden = null;this.irrigationButton=null;
     this.floodView?.dispose();this.floodView=null;this.flood=null;
     this.mudFootprints?.dispose();this.mudFootprints=null;
@@ -1494,9 +1506,9 @@ export class BaseScene {
     if(this.nearIrrigationConsole())best=this.roomStations.get('irrigation-console')??best;
     const crop=this.roomStations.get('garden-potato');
     if(crop&&Math.abs(lx-crop.x)<=crop.rx&&Math.abs(lz-crop.z)<=crop.rz)best=crop;
-    if(crop&&this.gardenPotato&&this.garden){
+    if(crop&&this.garden&&this.gardenPotatoes.length){
       const center=this.roomCenters.get('hydroponics')!;
-      this.gardenPotato.setPosition(crop.x,(this.garden.height(crop.x-center,crop.z)??.98)-.06,crop.z);
+      for(const plant of this.gardenPotatoes)plant.quad.setPosition(plant.x,(this.garden.height(plant.x-center,plant.z)??.98)-.06,plant.z);
     }
     this.activeStation = best;
     const prompts=this.relicProps?.handPrompts(lx,this.feetY,lz);

@@ -13,6 +13,9 @@ import { VehicleRide } from '../../systems/itemPlayback/VehicleRide';
 import { createInputActions, type InputActions } from '../../platform/input/InputActions';
 import type { CameraFrame } from '../../services/camera/CameraController';
 
+/** 世界角色显示尺寸（宽度）；仅表现，物理碰撞体独立。 */
+export const PLAYER_SPRITE_WIDTH = 2.4;
+
 export class Player extends CharacterBase {
   /** ★ 载具乘骑（逻各斯的圆凳）：姿态/贴片/移速乘数都在此（装备 stats.vehicle 驱动） */
   readonly vehicleRide: VehicleRide;
@@ -40,11 +43,11 @@ export class Player extends CharacterBase {
       { x: 0, y: 0, w: b.w, h: b.h },
     );
     // ★ 按纹理宽高比缩放（角色站立比例）
-    // ★ 贴片宽 1.0（与碰撞胶囊 1.0 直径对齐）→ 2.0（2026-09-06 用户：纹理大小增大一倍；
-    //   仅视觉放大，碰撞体仍为 1.0 胶囊）
-    this.applyRenderScale(2.0);
-    // ★ 载具乘骑（逻各斯的圆凳；基准尺寸 = 贴片世界宽 2.0）
-    this.vehicleRide = new VehicleRide(scene, this.renderer as FTXQuad, 2.0);
+    // ★ 贴片宽由 2.0 提至 2.4（2026-12-31，大地图跑图辨识度）；
+    //   仅视觉放大，原角色碰撞体不变。
+    this.applyRenderScale(PLAYER_SPRITE_WIDTH);
+    // ★ 载具乘骑与角色采用同一视觉基准，避免换装后恢复旧比例。
+    this.vehicleRide = new VehicleRide(scene, this.renderer as FTXQuad, PLAYER_SPRITE_WIDTH);
   }
 
   /** ★ 是否在乘骑载具（爬坡/过坑读取；状态唯一真源在 VehicleRide） */

@@ -842,7 +842,7 @@ export class WorldMode implements IGameMode {
           walk: { 前: ['前0', '前1'], 后: ['后0', '后1', '后2'] },
           attack: { 前: ['前0', '前1'], 后: ['后0', '后1', '后2'] },
         },
-        fps: { idle: 2, walk: 6, attack: 8 },
+        fps: { idle: 2, walk: 8, attack: 8 },
       },
       moveSpeed: PLAYER_MOVE_SPEED,
       facing: '后',
