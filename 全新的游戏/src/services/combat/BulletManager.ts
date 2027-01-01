@@ -286,6 +286,14 @@ export class BulletManager {
   }
 
   /** ★ 遍历激活子弹（蜂群代理命中判定用；不暴露内部集合） */
+  /** 回收在途弹丸，不触发命中或爆炸，也不销毁池资源。 */
+  recallAll(): void {
+    for (const b of this.activeBullets) {
+      b.deactivate();
+      b.recycle?.();
+    }
+  }
+
   forEachActive(cb: (b: BulletEntity) => void): void {
     for (const b of this.activeBullets) cb(b);
   }

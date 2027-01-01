@@ -193,7 +193,7 @@ import { ZcSummonGame } from '../minigames/zc/ZcSummonGame';
 import { ZcSummonOrder, ZC_ASSET } from '../minigames/zc/ZcSummonOrder';
 import { isZcSummonField } from '../minigames/zc/ZcSummonLocation';
 import { tryStartPrintingFromFlags } from '../minigames/printing/startPrinting';
-import { RabbitTrial } from '../minigames/rabbit/RabbitTrial';
+import { startBattlefieldSpace, type BattlefieldSpaceSessionHandle, type SpaceResult } from '../minigames/spaces';
 import { WorldSpawner, type SpawnDeps, type MobDef, SENTINEL_TAUNT_RADIUS, COVER_TAUNT_RADIUS, AGENT_SOURCE } from '../systems/spawn/WorldSpawner';
 
 // ★ 复活倒计时阶梯 / 血量保底已下沉 systems/player/PlayerPipeline.ts（架构 §7）
@@ -423,7 +423,7 @@ export class WorldMode implements IGameMode {
   private nearbyVisitor: VisitorNpcBase | null = null;
   /** 正在对话的访客（结束统一收尾：途中续行 / 舰内离舰） */
   private pendingVisitor: VisitorNpcBase | null = null;
-  private rabbitTrial: RabbitTrial | null = null;
+  private activeSpace: BattlefieldSpaceSessionHandle | null = null;
   /** 本次出击天数（访客按天生成） */
   private curDay = 1;
   private protagonistAssetRef: FtxAsset | null = null;
@@ -1192,6 +1192,12 @@ export class WorldMode implements IGameMode {
           return;
         }
         if (this.tryStartMiniGameFromFlags(ctx.session)) return;
+        // 通用支线空间入口：对话/事件以 action='space:<id>' 直接进入任意已注册战场子空间。
+        const requestedSpace = action === 'rabbit_dps' ? 'rabbit_field'
+          : (typeof action === 'string' && action.startsWith('space:') ? action.slice(6) : null);
+        if (requestedSpace && !this.pendingVisitor) {
+          if (this.openBattlefieldSpace(requestedSpace, null)) return;
+        }
         if (this.phase === 'explore') this.player.controlLocked = false;
         // 事件完成 → 消耗该 NPC；舰内则刷新固定位（once/冷却生效）
         if (this.pendingNpc) {
@@ -1204,14 +1210,17 @@ export class WorldMode implements IGameMode {
         if (this.pendingVisitor) {
           const v = this.pendingVisitor;
           this.pendingVisitor = null;
-          if (v.def.id==='tutou' && (action==='stay'||action==='rabbit_dps')) {
-            // 暂缓或测完仍可交谈。只把原图和只读战斗属性交给独立检测场。
+          // 对话点名的战场子空间：rabbit_dps = 兔头检测场；space:<id> = 任意已注册支线空间。
+          const spaceId = action === 'rabbit_dps' ? 'rabbit_field'
+            : (typeof action === 'string' && action.startsWith('space:') ? action.slice(6) : null);
+          if (spaceId) {
             v.setPaused(false);
-            if (action==='rabbit_dps' && this.renderer && v.anim?.source) {
-              const trial = RabbitTrial.open(this.renderer, v.anim.source,
-                () => queryFinalStats(this.player), () => this.setRabbitTrial(null));
-              if (trial) this.setRabbitTrial(trial);
-            }
+            const asset = v.def.id === 'tutou' ? v.anim?.source ?? null : null;
+            if (this.openBattlefieldSpace(spaceId, asset)) return;
+          }
+          if (v.def.id==='tutou' && action==='stay') {
+            // 暂缓仍可交谈。
+            v.setPaused(false);
             return;
           }
           if (v.visitPhase === 'approaching' && !v.def.leaveAfterDialogue) {
@@ -1607,7 +1616,7 @@ export class WorldMode implements IGameMode {
   }
   /** 每帧驱动（自包含：输入 → 物理 → 相机 → 实体 → AI） */
   update(dt: number): void {
-    if(this.rabbitTrial){this.rabbitTrial.update(dt);return;}
+    if(this.activeSpace){this.activeSpace.update(dt);return;}
     if(this.returnSequence){
       if(this.returnSequence.update(dt))this.finishReturnSequence();
       return;
@@ -2412,7 +2421,7 @@ export class WorldMode implements IGameMode {
 
   /** 渲染：实体管线 + 场景 */
   render(): void {
-    if(this.rabbitTrial){this.rabbitTrial.render();return;}
+    if(this.activeSpace){this.activeSpace.render();return;}
     if(this.returnSequence && this.renderer){this.returnSequence.render(this.renderer);return;}
     if (!this.scene || !this.camera || !this.renderer) return;
     // ★ 防御：任何离屏 pass（流体/月亮/云/子弹特效）若遗留 FBO，主场景渲染会与
@@ -2469,7 +2478,7 @@ export class WorldMode implements IGameMode {
     }
     // ---- 小游戏（若正在跑：强制关闭，别把 DOM 面板留在基地界面上） ----
     closeMiniGame();
-    if(this.rabbitTrial){this.rabbitTrial=null;renderManager.setClockPaused(false);}
+    if(this.activeSpace){this.activeSpace.dispose();this.activeSpace=null;renderManager.setClockPaused(false);}
     // ---- 舰内房间（若在舱内退出：释放房间场景/交互站/加工台） ----
     this.craftingOverlay?.dispose();
     this.craftingOverlay = null;
@@ -3936,10 +3945,37 @@ export class WorldMode implements IGameMode {
     eventBus.emit('dialogue', { id: v.approachDialogue });
   }
 
+  /** 进入一个战场子空间（对话/支线统一入口）：共享主画布并暂停大世界。 */
+  private openBattlefieldSpace(spaceId: string, asset: import('../services/fx/AssetSource').FrameAssetSource | null): boolean {
+    if (!this.renderer || !this.session || !this.player) return false;
+    const session = startBattlefieldSpace(spaceId, {
+      renderer: this.renderer,
+      stats: () => queryFinalStats(this.player),
+      session: this.session,
+      asset,
+      onClose: (result) => this.onBattlefieldSpaceClosed(spaceId, result),
+    }, this.renderer);
+    if (!session) return false;
+    this.setActiveSpace(session);
+    return true;
+  }
+
+  private onBattlefieldSpaceClosed(spaceId: string, result: SpaceResult): void {
+    this.setActiveSpace(null);
+    if (result.outcome === 'win' && result.reward && this.session && this.itemManager) {
+      const grant = this.itemManager.grantItem(result.reward.itemId, result.reward.count, 'npc');
+      this.onDialogueGrant({ kind: 'item', id: result.reward.itemId, count: result.reward.count, success: grant.ok });
+      // 记录已通过：后续支线/重复检测可按 flag 判断。
+      this.session.story.flags[`${spaceId}_cleared`] = 1;
+      SaveSystem.save(this.session);
+    }
+  }
+
   /** 交接共享画布期间暂停世界。回舱时保留舱内的鼠标和昼夜规则。 */
-  private setRabbitTrial(trial: RabbitTrial | null): void {
-    this.rabbitTrial = trial;
-    const blocked = !!trial || this.phase === 'interior';
+  private setActiveSpace(space: BattlefieldSpaceSessionHandle | null): void {
+    if (this.activeSpace && this.activeSpace !== space) this.activeSpace.dispose();
+    this.activeSpace = space;
+    const blocked = !!space || this.phase === 'interior';
     if (this.binding) {
       Object.assign(this.binding.input, createInputActions());
       this.binding.setLockSuspended(blocked);

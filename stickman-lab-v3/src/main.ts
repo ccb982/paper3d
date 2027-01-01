@@ -1901,8 +1901,9 @@ async function boot(): Promise<void> {
     onCombatEvent: combatHandleEvent,
   };
   combatDirector = new CombatDirector(combatHost, combatArena);
-  combatDirector.arena.spawnBall();
-  for (const b of combatArena.targets) combatSpawnBallVisual(b);
+  let chaseEnabled = q.get('chase') !== '0';
+  // 默认追击只生成巡游玩家。训练球会在近处游走，容易被误认为被海猫忽略的目标。
+  if (!chaseEnabled) combatSpawnBallVisual(combatArena.spawnBall());
 
   const predGeo = new THREE.RingGeometry(0.12, 0.17, 24);
   const predMat = new THREE.MeshBasicMaterial({ color: 0x54e6ff, transparent: true, opacity: 0.65, side: THREE.DoubleSide, depthWrite: false });
@@ -1974,7 +1975,6 @@ async function boot(): Promise<void> {
   const roamView = new RoamingPlayerView({ modelScale: terrainMap.worldScale });
   viewer.scene.add(roamView.group);
   let roamEnabled = true;
-  let chaseEnabled = q.get('chase') !== '0';
   // 路线只是测试输入。单独的随机序列使渲染、战斗和角色随机数消耗不影响复现。
   let checkRandom = seededRandom(checkSeed);
   let freeArcEnabled = !chaseEnabled;
@@ -2081,6 +2081,7 @@ async function boot(): Promise<void> {
         caps: { canAttack: !!target?.alive, canJump: !follow && cooldowns.ready('jump', sim.clock), canHop: cooldowns.ready('hop', sim.clock),
           canDash: !follow && cooldowns.ready('dash', sim.clock), canTurn: true, weaponReach: weapon === 'bomb' ? 0 : spec.maxRange,
           ranged: { preferred: nextRanged, ready, weapon, walking: control.walkActive,
+            walkSteps: control.walkActive ? control.walkStepsDone : 0,
             followingWave: follow && (swinging || wavesWithSword > 0),
             advanceBeforeEquip: d <= chaseDirector.cfg.playerRange &&
               ((weapon === 'none' && stepsAfterBomb !== null && stepsAfterBomb < chaseDirector.cfg.advanceBeforeEquip)
@@ -2423,6 +2424,7 @@ async function boot(): Promise<void> {
   (globalThis as { __ROAM_API?: unknown }).__ROAM_API = roamApi;
   const chaseApi = {
     state: () => ({ enabled: chaseEnabled, clock: sim.clock, seed: checkSeed, terrainSeed,
+      walkPhase: control.walkPhase, released: !!combatDirector?.active?.released,
       playerHp: combatArena?.targets.find(b => b.id === roamCombatTargetId)?.hp,
       discarded: discarded.length, weapon: combatHost.getWeapon(), summonPhase: summonRt?.phase ?? null, taking: summonRt?.kind ?? null,
       playerVisible: roamView.group.visible, pathSegments: chasePath.segments, canPlayerFire: shotWindow().canFire, torsoHp: sim.limbs.get('torso')?.hp,
@@ -3375,7 +3377,16 @@ ${jointDump().join('\n')}`;
     const attacking = combatDirector?.active;
     if (attacking) {
       const left = attacking.spec.windup - attacking.t;
-      phase = (control.walkActive ? '行走 · ' : '') + attacking.spec.label + (left > 0 ? ' ' + remaining(left) : ' · 收招');
+      phase = attacking.spec.label + (attacking.released
+        ? attacking.kind === 'bombThrow' ? ' · 已投出' : ' · 收招'
+        : ' ' + remaining(left));
+    }
+    // 追击中上身与脚步同时工作，显示下肢的实际相位。只有完成承重交接才计步。
+    if (control.walkActive) {
+      const stage = control.walkPhase;
+      const step = pilotState.mode === 'wait_stop' ? '收脚回中'
+        : stage === 'prepare' ? '起步移重' : stage === 'settle' ? '换重' : phases[stage ?? ''] ?? '准备';
+      phase = (attacking ? phase : heldProp?.kind === 'knife' ? '持剑' : '空手') + ' · ' + step;
     }
     const hp = player ? player.hp + '/' + player.maxHp : '—';
     const shooting = shotWindow();
@@ -3388,7 +3399,7 @@ ${jointDump().join('\n')}`;
     return [
       '海猫追击   ' + sim.clock.toFixed(1) + 's    玩家 ' + hp,
       '距离 ' + shooting.distance.toFixed(1) + 'm   射程  海猫 ' + HAIMAO_RANGE + 'm / 玩家 ' + range + 'm',
-      phase + '   已走 ' + pilotState.walks + ' 步',
+      phase + '   本轮 ' + pilotState.walks + ' 步',
       '冲刺 ' + remaining(cd.dash) + '   大跳 ' + remaining(cd.jump) + '   小跳 ' + remaining(cd.hop),
       '远冲 >' + chaseDirector.cfg.farDashDist + 'm   大跳 >' + chaseDirector.cfg.farJumpDist + 'm   近冲 2.5–8m',
       dashRt instanceof DashAttack
@@ -3396,6 +3407,7 @@ ${jointDump().join('\n')}`;
         : '待执行   ' + (queued.join(' → ') || '—') + (i >= 0 ? ' …' : ''),
       '黄线 当前步   青线 后续路线   粉虚线 瞄准',
       '躯干护甲 ' + (shooting.torso?.hp ?? 0) + (goal ? '    拦截点 (' + goal.x.toFixed(1) + ', ' + goal.z.toFixed(1) + ')' : ''),
+      '种子   巡游 ' + checkSeed + '   地形 ' + terrainSeed,
     ].join('\n') + '\n';
   }
 

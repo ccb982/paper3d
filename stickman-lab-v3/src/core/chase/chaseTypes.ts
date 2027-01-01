@@ -33,6 +33,8 @@ export const DEFAULT_CHASE_CONFIG = {
   swordFollowSteps: 2,
   /** 走得通时，投完弹或刚拿剑先向下一次射击位置推进，避免站在原地反复取物。 */
   advanceBeforeEquip: 4,
+  /** 远处有掩体，空手连续接近这么多步后可停步投弹。即将小跳仍先过障。 */
+  approachSteps: 12,
   hopApproach: 1.6,
   hopWhileSwinging: 0.75,
   dashMin: 2.5,
@@ -112,7 +114,7 @@ export interface ChaseCapabilities {
   weaponReach: number;
   ranged?: {
     preferred: RangedKind; ready: boolean; weapon: CombatWeapon;
-    walking?: boolean; followingWave?: boolean; advanceBeforeEquip?: boolean;
+    walking?: boolean; walkSteps?: number; followingWave?: boolean; advanceBeforeEquip?: boolean;
   };
   attackDuration?: number;
   attackLead?: number;

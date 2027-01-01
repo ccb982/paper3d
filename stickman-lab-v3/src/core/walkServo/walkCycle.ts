@@ -153,11 +153,13 @@ export class WalkCycle {
       goal.z += inset * dz;
     } else if (!preparing && !stopping) {
       // 把接重参考放在新脚内侧，减小每步来回横摆。交接仍检验实测支撑区。
-      // 持物从并脚宽站起步时缺少连续步动量，第一步主动多送一段，避免停在新脚内缘外。
-      const { forward } = row.loadInset;
-      const lateral = carrying && c.index === 0 ? row.loadInset.carryFirst : row.loadInset.lateral;
+      // 投弹后手中已空，但实际落脚仍可能很宽。首步若持物或实测步宽偏大，
+      // 就向新脚多送重，避免参考本身停在脚掌内缘外。后续步保持原有节奏。
+      const { forward, wideWidth, wideFirst } = row.loadInset;
       const dx = start.center.x - foot.footX, dz = start.center.z - foot.footZ;
       const fx = Math.cos(start.bodyYaw), fz = -Math.sin(start.bodyYaw);
+      const width = 2 * Math.abs(-dx * fz + dz * fx);
+      const lateral = c.index === 0 && (carrying || width > wideWidth) ? wideFirst : row.loadInset.lateral;
       const adjust = (dx * fx + dz * fz) * (forward - lateral);
       goal.x += lateral * dx;
       goal.z += lateral * dz;
@@ -170,7 +172,10 @@ export class WalkCycle {
     const tuning = preparing || stopping ? row.startStop : row;
     const minTime = preparing ? row.prepTime : stopping ? row.startStop.minStopTime : row.loadTime;
     const loadTime = clamp(ref.minLoadTime * tuning.loadScale, minTime, tuning.maxLoadTime);
-    return { loadTime, stopping, sample: (t: number) => ref.sample(clamp(t / loadTime, 0, 1), loadTime) };
+    // 持物时重新起步会同时转腰挥剑。提前跟踪整条换重曲线，未到位就送重，
+    // 外推重心跑到参考前面就收力。只用于首步准备，落脚后恢复连续步的响应。
+    const trackingGain = preparing && c.restart && carrying && !stopping ? row.startStop.carryRestartGain : undefined;
+    return { loadTime, stopping, trackingGain, sample: (t: number) => ref.sample(clamp(t / loadTime, 0, 1), loadTime) };
   }
 
   /** 用本步锁定的落点和表内容差逐拍验收。首次确认后才允许引擎交换脚的角色。 */

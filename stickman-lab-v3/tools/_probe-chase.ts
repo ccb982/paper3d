@@ -62,6 +62,22 @@ assert.equal(flat.stepHeight, 0.6);
     caps: { canAttack: false, canTurn: true, canHop: true, canDash: false, canJump: false, weaponReach: 1.55 } }, map);
   assert.ok(a?.kind==='walk' && a.stepYaw===-0.25 && !needsJump(map,robot,a.to));
 }
+// 斜切窄台阶，身体进入 8 cm 层但双脚尚未一起站上，下一层距实测支撑面 67 cm。
+// 提前起跳，不能到边缘再以为能直走，随后无路可走又反复取弹。
+{
+  const map = new ChunkTerrain({ seed: 827628348, worldScale: 1/3 });
+  const robot = { x: 2.84, z: 5.0, y: 0, yaw: -0.97 };
+  const goal = pointAt(map, 21.92, 30.77);
+  const target = { ...goal, groundY: goal.y, vx: .41, vz: .27, speed: .5 };
+  const c = caps();
+  c.ranged!.advanceBeforeEquip = true;
+  const action = first({ robot, target, caps: c }, map);
+  assert.ok(action?.kind === 'hop' && action.distance <= cfg.hopMax && action.to.y > map.stepHeight);
+  const level = pointAt(map, robot.x, robot.z);
+  const next = pointAt(map, 3.3, 5.8);
+  assert.ok(needsJump(map, robot, next));
+  assert.ok(!needsJump(map, level, next), '双脚都站上中间层以后，相邻小台阶照常走');
+}
 for (const height of [0.59, 0.6, 0.61, 1.2]) {
   const map = terrain(height);
   const i = input(2.4, map);
@@ -431,6 +447,19 @@ console.log('PASS 冲刺、远跳、技能冷却、卡死重组与时间倍率')
   assert.equal(first(following,wall)?.kind,'walk');
   following.caps.ranged!.walking = following.caps.ranged!.ready = true;
   assert.equal(first(following,wall)?.kind,'walk');
+  following.caps.ranged!.walkSteps = cfg.approachSteps;
+  const pressure = first(following,wall);
+  assert.ok(pressure?.kind === 'equip' && pressure.weapon === 'bomb', '远墙不能无限期压住投弹');
+  assert.equal(first(following,nearWall)?.kind,'walk', '即将小跳先走完接近路线');
+  // 玩家在另一侧高台，已经开始接近的空手走步不能被重复取弹打断。
+  const after = input(14,flat,'none');
+  after.caps.ranged!.advanceBeforeEquip = true;
+  assert.equal(first(after)?.kind,'walk');
+  after.caps.ranged!.advanceBeforeEquip = false;
+  assert.equal(first(after)?.kind,'equip');
+  const distant = input(35,wall,'knife');
+  distant.caps.ranged!.walking = true;
+  assert.equal(first(distant,wall)?.kind,'equip','远墙挡住剑气时保留抛射');
   const protectedZone = first(weaponsOnly(cfg.playerRange+0.2, 'knife'));
   assert.ok(protectedZone?.kind === 'attack' && protectedZone.ranged === 'swordWave');
 }

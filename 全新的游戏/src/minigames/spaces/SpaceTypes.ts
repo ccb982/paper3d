@@ -1,0 +1,67 @@
+// ============================================================
+// SpaceTypes.ts —— 战场子空间契约（框架只依赖此接口）
+// ============================================================
+// 子空间 = 一座可独立进入/退出的战斗空间：自己拥有场景、相机、玩家、NPC/敌人、
+// HUD 与结算，但由宿主（WorldMode / 对话 / 支线）统一挂载、暂停世界、回收资源。
+// 后续支线空间只需注册一个新的 SpaceDefinition，不改 WorldMode。
+
+import type * as THREE from 'three';
+import type { GameSession } from '../../core/Session';
+import type { FrameAssetSource } from '../../services/fx/AssetSource';
+import type { TrialStats } from '../rabbit/TrialScore';
+
+export type SpaceOutcome = 'win' | 'lose' | 'exit';
+
+export interface SpaceReward {
+  itemId: string;
+  count: number;
+}
+
+export interface SpaceResult {
+  score: number;
+  detail?: string;
+  outcome: SpaceOutcome;
+  /** 仅 outcome==='win' 且空间定义配置了 reward 时带出。 */
+  reward?: SpaceReward;
+}
+
+/** 宿主句柄：由会话层注入给空间实例。finish/cancel 幂等。 */
+export interface SpaceHost {
+  /** 正常结算并离开空间。 */
+  finish(score: number, detail?: string, outcome?: Exclude<SpaceOutcome, 'exit'>): void;
+  /** 主动退出（不结算）。 */
+  cancel(): void;
+}
+
+/** 如何进入空间（由调用方/支线给出） */
+export interface SpaceOpenOptions {
+  renderer: THREE.WebGLRenderer;
+  stats: () => TrialStats;
+  session?: GameSession | null;
+  /** 兔头等 NPC 的头贴素材（缺省时用程序化外观）。 */
+  asset?: FrameAssetSource | null;
+  /** 空间结束（正常结算或退出）后回调，宿主据此恢复世界。 */
+  onClose?: (result: SpaceResult) => void;
+}
+
+/** 可运行的空间实例（由 WorldMode 逐帧 update/render） */
+export interface BattlefieldSpace {
+  readonly id: string;
+  readonly title: string;
+  readonly hint?: string;
+  mount(root: HTMLElement, host: SpaceHost, opts: SpaceOpenOptions): void;
+  update(dt: number): void;
+  render(): void;
+  dispose(): void;
+}
+
+export type BattlefieldSpaceFactory = (opts: SpaceOpenOptions) => BattlefieldSpace;
+
+export interface SpaceDefinition {
+  id: string;
+  title: string;
+  hint?: string;
+  /** 通关奖励（任意调用方/支线都按此处统一发放）。 */
+  reward?: SpaceReward;
+  factory: BattlefieldSpaceFactory;
+}

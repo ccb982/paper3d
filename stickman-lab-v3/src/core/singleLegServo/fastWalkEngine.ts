@@ -243,7 +243,7 @@ export class FastWalkEngine {
   /** 弧线周期摆动落点名义基准（供摆中捕获修正每拍叠加，不改变名义弧几何）。 */
   private turnArcBase: { x: number; z: number } | null = null;
   /** 原地转向周期：落地后按实测双脚重规划的 load 相位时间线。 */
-  private turnLoadCycle: { sample: CycleSampler; loadTime: number; stopping: boolean } | null = null;
+  private turnLoadCycle: { sample: CycleSampler; loadTime: number; stopping: boolean; trackingGain?: number } | null = null;
   /** load 双支撑髋姿态前馈积分（消除重心收拢的稳态残差）。 */
   private turnComIntegral = { x: 0, z: 0 };
   /** 周期目标步宽命令（随实测脚间距闭环修正：落脚系统性短差 → 指令相应加大）。 */
@@ -1580,7 +1580,7 @@ export class FastWalkEngine {
     let turnCycleCop: { x: number; z: number } | null = null;
     if (turnCycleSample) {
       const xiMeas = xcomPoint({ x: comX, z: comZ, vx: comVX, vz: comVZ }, comY);
-      const kdcC = Math.max(0, envNum('SQC_FAST_TURN_CYCLE_DCM_K', kDcm));
+      const kdcC = this.turnLoadCycle?.trackingGain ?? Math.max(0, envNum('SQC_FAST_TURN_CYCLE_DCM_K', kDcm));
       const ex = turnCycleSample.xcomRef.x - xiMeas.x;
       const ez = turnCycleSample.xcomRef.z - xiMeas.z;
       const xidX = turnCycleSample.xcomVelRef.x + kdcC * wp * ex;
@@ -2320,6 +2320,7 @@ export class FastWalkEngine {
             * (this.turnInput?.mode === 'arc' ? 1 - smooth(clamp(this.modeT / this.prepEnd, 0, 1)) : 1);
           share2Min = minShare; share2Max = 1 - minShare;
         }
+        if (transfer) share2Max = Math.min(share2Max, 1 - transfer.minShare);
         const alloc = allocateTwoFootCop({
           target: { x: tx, z: tz }, poly1: c1.poly, poly2: c2.poly,
           centers: this.cycle && (this.mode === 'hold' || (this.mode === 'double' && this.stopRequested)
@@ -2407,8 +2408,12 @@ export class FastWalkEngine {
       const activeSupport = this.mode === 'prep' && this.turnInput?.cycles?.preload && !this.stopRequested
         || this.mode === 'swing' && !this.stopRequested
         || this.mode === 'double' && (!this.stopRequested || !wf.contact);
-      const driveGain = activeSupport ? 1 : transfer?.gain ?? 0;
-      const drive = gait && driveGain ? { gain: gait.supportGain * driveGain, cop: totalCop } : undefined;
+      // 收脚时本步已闭合，仍用上一步的停步参数。双脚按同一总压力中心回中，
+      // 由实际偏移和速度决定方向和制动，防止只剩竖直分力后停在偏载平衡点。
+      const hold = this.mode === 'hold' && sf.contact && wf.contact ? this.cycle?.startStop : undefined;
+      const driveGain = hold ? hold.holdGain * smooth(clamp(this.modeT / hold.holdRamp, 0, 1))
+        : (gait?.supportGain ?? 0) * (activeSupport ? 1 : transfer?.gain ?? 0);
+      const drive = driveGain > 0 ? { gain: driveGain, cop: totalCop } : undefined;
       const targets = wrenches.filter((q) => q.share > 1e-5).map((q) => {
         let ankleGain = Math.max(0, envNum('SQC_FAST_STANCE_ANKLE_FF_GAIN', 1.0));
         const lowGain = Math.max(0, envNum('SQC_FAST_STANCE_ANKLE_FF_LOW_GAIN', 1.0));
@@ -2651,7 +2656,7 @@ export class FastWalkEngine {
         && Math.abs(pelvisLocalAngles[0]) < (stopGate ? 0.30 : 0.20) && Math.abs(pelvisLocalAngles[2]) < (stopGate ? 0.30 : 0.20)
         && centerOk && turnReadyOk;
       this.holdRiseStableT = standUpOk ? this.holdRiseStableT + dt : 0;
-      if (turnHold) {
+      if (this.turnMode) {
         (globalThis as { __SQC_FAST_TURN_HOLD?: unknown }).__SQC_FAST_TURN_HOLD = {
           t: +this.t.toFixed(3), centerErr: +centerErr.toFixed(3), azrComM: +azrComM.toFixed(3), azrXcomM: +azrXcomM.toFixed(3),
           omegaY: +omega.y.toFixed(3), roll: +pelvisLocalAngles[0]!.toFixed(3), pitch: +pelvisLocalAngles[2]!.toFixed(3),

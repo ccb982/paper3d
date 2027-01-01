@@ -34,7 +34,11 @@ export class CharacterController {
   readonly anim: FrameAnimatorBase;
   private animMap: CharacterAnimMap;
   /** 移动速度（世界单位/秒；速度驱动用） */
-  moveSpeed: number;
+  private baseMoveSpeed = 0;
+  /** 场地移速倍率。属性重算只写基础速度，离开场地恢复为 1。 */
+  fieldSpeedFactor = 1;
+  get moveSpeed(): number { return this.baseMoveSpeed * this.fieldSpeedFactor; }
+  set moveSpeed(speed: number) { this.baseMoveSpeed = speed; }
   private currentState: 'idle' | 'walk' | 'attack' = 'idle';
 
   /** ★ 期望移动方向（世界系 x/z，已归一化；0 = 静止）——速度驱动/朝向判定用 */

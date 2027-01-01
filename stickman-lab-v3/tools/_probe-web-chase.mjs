@@ -1,4 +1,4 @@
-// npm run build && node tools/_probe-web-chase.mjs [range walk sword pursuit hop routeHop wall bomb low dash farDash dodge jump reset stuck random flash]
+// npm run build && node tools/_probe-web-chase.mjs [range walk sword pursuit advance transfer hop routeHop wall bomb low dash farDash dodge jump reset stuck random flash]
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import puppeteer from 'puppeteer-core';
@@ -10,20 +10,22 @@ const chrome = process.env.WEB_CHROME || [
 ].find(p => existsSync(p));
 if (!chrome) throw Error('请设置 WEB_CHROME');
 const server = process.env.WEB_URL ? null : await preview({ preview: { host: '127.0.0.1', port: 5390, open: false }, logLevel: 'error' });
-const targets = { range: [100, 0], walk: [-14, 0], sword: [14, 4], pursuit: null,
+const targets = { range: [100, 0], walk: [-14, 0], sword: [14, 4], pursuit: null, advance: null, transfer: null,
   hop: [2.3, 0], routeHop: [14, 0], wall: [14, 0], bomb: [14, 0], low: [14, 0], dash: [5, 0],
   dodge: [5, 0], farDash: [22, 0], jump: [55, 0], flash: [55, 0], reset: [-6, 0], stuck: [14, 0], random: null };
 let browser;
 try {
   const url = new URL(process.env.WEB_URL ?? server.resolvedUrls.local[0]);
-  url.searchParams.set('terrainSeed', '3009');
   browser = await puppeteer.launch({ executablePath: chrome, headless: true, protocolTimeout: 600000,
     defaultViewport: { width: 800, height: 600 },
     args: ['--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows',
       '--disable-renderer-backgrounding', '--enable-unsafe-swiftshader'] });
   for (const kind of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(targets)) {
     if (!(kind in targets)) throw Error(kind);
-    url.searchParams.set('seed', kind === 'pursuit' ? '1' : process.env.CHASE_SEED ?? '3009');
+    const [seed, terrain] = kind === 'advance' ? [53001, 827628348] : kind === 'transfer' ? [78019, 89787]
+      : [kind === 'pursuit' ? 1 : process.env.CHASE_SEED ?? 3009, 3009];
+    url.searchParams.set('terrainSeed', String(terrain));
+    url.searchParams.set('seed', String(seed));
     const errors = [];
     const page = await browser.newPage();
     page.on('pageerror', e => errors.push(e.message));
@@ -37,13 +39,14 @@ try {
           if (window.__CHASE_API && window.requestAnimationFrame === before) {
             window.requestAnimationFrame = original;
             // 另外保留旧版玩家出生在四格外的实战回放，覆盖撞击重组、肘击和反向起步。
-            if (kind === 'pursuit' || kind === 'random') window.__ROAM_API.teleport(window.__TERRAIN_API.map.cell * 4, 0);
+            if (kind === 'pursuit' || kind === 'random' || kind === 'transfer') window.__ROAM_API.teleport(window.__TERRAIN_API.map.cell * 4, 0);
             if (target) {
               const terrain = window.__TERRAIN_API.map;
               for (let i = -16; i < 170; i++) for (let j = -4; j <= 4; j++) {
                 const tile = terrain.tileAt((i + 0.5) * terrain.cell, (j + 0.5) * terrain.cell);
                 tile.chunk.heights[tile.index] = i < 1 ? 0 : kind === 'hop' ? 0.61 : kind === 'low' ? 0.6
-                  : kind === 'routeHop' && i === 2 ? 0.8 : kind === 'wall' && i === 2 || kind === 'bomb' && i === 6 ? 2 : 0;
+                  : kind === 'routeHop' && i === 2 ? 0.8
+                  : (kind === 'wall' && i === 2 || kind === 'bomb' && i === 6) ? 2 : 0;
               }
               window.__ROAM_API.enable(false);
               window.__ROAM_API.teleport(...target);
@@ -148,6 +151,65 @@ try {
           await until(() => state().pilot.walks >= steps+8 && pos().x < -0.35, 14);
           check(state().torsoHp === h-10 && !re() && Math.cos(pos().yaw)<-0.9, '取剑重置了朝向、站位或血量');
           return { steps: state().pilot.walks, turnSteps: state().pilot.turnSteps, lateral, facing, torsoHp: h-10 };
+        }
+        if (kind === 'transfer') {
+          // 旧出生点，空手投出后从宽站迈步，转身收脚接取剑。曾分别卡在首步接重和停步回中。
+          let thrown = null, bare = 0, armed = 0, last = 0, centered = false, force = 0, moved = 0;
+          await until(() => {
+            const s = state();
+            check(!s.snapshot.failures && (!re() || re().finished || re().cause === 'impact'),
+              '重心交接失败 ' + JSON.stringify([s.pilot, s.walkPhase, s.watchdog]));
+            if (!thrown && s.attack === 'bombThrow' && s.released) {
+              check(s.weapon === 'none', '投出后仍在持弹');
+              thrown = { t: clock(), x: pos().x, z: pos().z };
+            }
+            if (thrown && s.pilot.walks > last) {
+              if (s.weapon === 'knife') armed += s.pilot.walks - last;
+              else {
+                bare += s.pilot.walks - last;
+                moved = Math.hypot(pos().x - thrown.x, pos().z - thrown.z);
+              }
+            }
+            last = s.pilot.walks;
+            const stage = g.__SQC_WALK_STAGE1;
+            if (bare && s.walkPhase === 'hold' && stage?.mode === 'hold') {
+              for (const foot of stage.perFoot) force = Math.max(force, Math.hypot(foot.fx, foot.fzLat));
+            }
+            if (bare && s.taking === 'knife') centered = true;
+            return centered && armed >= 4 && s.wavesWithSword > 0;
+          }, 44);
+          check(bare >= 4 && moved > .25 && force > 1 && clock() - thrown.t < 19,
+            '投弹后未完成主动回中和再起步 ' + JSON.stringify({ bare, moved, force, thrown }));
+          return { bare, armed, moved, force, resume: clock() - thrown.t };
+        }
+        if (kind === 'advance') {
+          // 使用页面的实际出生点和巡游路线。这里曾在第 14 步投弹后卡在双支撑准备。
+          check(initial.type === 'walk' && initial.action.stepYaw, '开场应走弧线接敌');
+          let bare = 0, armed = 0, total = 0, first = null, release = null, lastStep = 0;
+          const track = () => {
+            const s = state();
+            check(s.snapshot.failures === 0 && !re(), '动作失败或意外重组 ' + s.pilot.detail);
+            if (s.pilot.walks > total) {
+              const n = s.pilot.walks - total;
+              if (s.weapon === 'knife') armed += n; else bare += n;
+              first ??= clock();
+              total += n;
+              lastStep = clock();
+            }
+            if (s.decision.type !== 'walk') lastStep = clock();
+            check(clock() - lastStep < 3.3, '本步未完成换重 ' + JSON.stringify([s.pilot, s.watchdog]));
+            if (s.weapon === 'bomb') check(s.attack === 'bombThrow', '取弹结束后仍未起手');
+            if (!release && g.__SQC_COMBAT?.projectiles.some(p => p.kind === 'bomb')) {
+              check(s.weapon === 'none', '投出后仍在持弹');
+              release = { t: clock(), x: pos().x, z: pos().z, steps: total };
+            }
+            return release && total >= release.steps + 4;
+          };
+          await until(track, 32);
+          const d = Math.hypot(pos().x - release.x, pos().z - release.z);
+          check(first < 3 && armed >= 4 && bare >= 6 && d > 0.25 && clock() - release.t < 5.5,
+            '持剑或投弹后没有连续走步 ' + JSON.stringify({first, bare, armed, d, release}));
+          return {first, bare, armed, d, afterThrow: clock() - release.t};
         }
         if (kind === 'sword' || kind === 'pursuit') {
           // 斜向起步与实战大转弯后重新拔剑。检查真实闭步和位移，不能只看队列里的 walk。

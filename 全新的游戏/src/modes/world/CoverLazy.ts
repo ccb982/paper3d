@@ -21,6 +21,8 @@ export class CoverLazy {
 
   constructor(private readonly build: (x: number, z: number, v: CoverLazyVariant, face?: { x: number; z: number }) => void) {}
 
+  clear(): void { this.pending.length = 0; }
+
   get pendingCount(): number {
     return this.pending.length;
   }

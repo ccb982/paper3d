@@ -80,7 +80,19 @@ class RenderManager {
   /** ★ 昼夜时钟冻结（2026-09-18）：舰内等"世界已停"的室内场景用。
    *  只停太阳/昼夜，不动 scaledDt —— 房间行走、UI 动画照常用真实 dt。
    *  接线方负责成对开合（WorldMode：进舱 true / 出舱 + 每次 enter 复位 false）。 */
-  private clockPaused = false;
+  private phasePaused = false;
+  private clockHolds = 0;
+  private get clockPaused(): boolean { return this.phasePaused || this.clockHolds > 0; }
+
+  /** 独立事件可锁住太阳，释放时不改变室内、结算等场景原有的暂停状态。 */
+  holdClock(): () => void {
+    this.clockHolds++;
+    let held = true;
+    return () => {
+      if (held) this.clockHolds--;
+      held = false;
+    };
+  }
 
   /** boot 装配光照（main.ts 调一次；幂等）
    *  renderer 用于构造 GPU 云朵求解器；scene 挂天空穹顶
@@ -191,7 +203,7 @@ class RenderManager {
 
   /** ★ 昼夜时钟冻结开关（室内场景：世界逻辑已停，太阳也不该偷偷走） */
   setClockPaused(v: boolean): void {
-    this.clockPaused = v;
+    this.phasePaused = v;
   }
 
   update(dt: number): void {

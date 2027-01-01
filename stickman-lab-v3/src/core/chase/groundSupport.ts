@@ -4,6 +4,7 @@ import type { ChasePoint } from './chaseTypes';
 type XZ = Pick<ChasePoint, 'x' | 'z'>;
 type SupportFoot = { contact: boolean; fz: number; supportPolygon: readonly XZ[] };
 const EPS = 1e-6;
+const STANCE_RADIUS = 0.28;
 export const distance = (a: XZ, b: XZ) => Math.hypot(b.x - a.x, b.z - a.z);
 export const heading = (a: XZ, b: XZ) => Math.atan2(a.z - b.z, b.x - a.x);
 export const wrapYaw = (yaw: number) => Math.atan2(Math.sin(yaw), Math.cos(yaw));
@@ -13,7 +14,7 @@ export const pointAt = (terrain: RouteTerrain, x: number, z: number): ChasePoint
   ({ x, z, y: groundAt(terrain, x, z) });
 
 /** 落点必须有容纳两只脚的平顶。岩石的顶面与其他地块遵循同一个高度规则。 */
-export function canStand(terrain: RouteTerrain, p: ChasePoint, radius = 0.28): boolean {
+export function canStand(terrain: RouteTerrain, p: ChasePoint, radius = STANCE_RADIUS): boolean {
   if (!Number.isFinite(p.y)) return false;
   for (const dx of [-radius, 0, radius]) for (const dz of [-radius, 0, radius]) {
     if (Math.abs(groundAt(terrain, p.x + dx, p.z + dz) - p.y) > EPS) return false;
@@ -42,11 +43,17 @@ export function recoveryPoint(terrain: RouteTerrain, pos: XZ, height: number): C
 export function needsJump(terrain: RouteTerrain, a: ChasePoint, b: ChasePoint): boolean {
   const d = distance(a, b);
   const scale = 0.17 / Math.max(1e-6, d);
+  // 斜跨两级台阶时，脚下仍可能是更低的一层。双脚站上中间层之前，近处高差
+  // 必须从实测支撑层算。仅检查一个站距，不把远处多级可走台阶累加成高墙。
+  const between = Math.abs(groundAt(terrain, a.x, a.z) - a.y) > EPS;
+  const near = Math.min(1, 2 * STANCE_RADIUS / Math.max(1e-6, d));
   const dx = (b.z - a.z) * scale, dz = (a.x - b.x) * scale;
   for (const side of [0, 1, -1]) {
     const x = side * dx, z = side * dz;
     const start = { x: a.x + x, z: a.z + z };
     const end = { x: b.x + x, z: b.z + z };
+    if (between && Math.abs(groundAt(terrain, start.x + (b.x - a.x) * near, start.z + (b.z - a.z) * near) - a.y)
+      > terrain.stepHeight + EPS) return true;
     if (terrain.segmentBlocked(start, end).blocked
       || Math.abs(groundAt(terrain, start.x, start.z) - a.y) > terrain.stepHeight + EPS
       || Math.abs(groundAt(terrain, end.x, end.z) - b.y) > terrain.stepHeight + EPS) return true;

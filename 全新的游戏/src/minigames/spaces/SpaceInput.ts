@@ -1,0 +1,85 @@
+// ============================================================
+// SpaceInput.ts —— 子空间内玩家输入（WASD + 鼠标视角 + 左键射击）
+// ============================================================
+// 独立于大世界 DesktopBinding：子空间运行期间大世界输入挂起，
+// 这里直接服务子空间，dispose 时释放监听和指针锁定。
+
+export class SpaceInput {
+  private readonly keys = new Set<string>();
+  private lookX = 0;
+  private lookY = 0;
+  attackHeld = false;
+  private readonly disposers: Array<() => void> = [];
+
+  constructor(private readonly canvas: HTMLCanvasElement) {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.code === 'Tab') e.preventDefault();
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+        e.preventDefault();
+      }
+      this.keys.add(e.code);
+    };
+    const onKeyUp = (e: KeyboardEvent): void => { this.keys.delete(e.code); };
+    const onMouseMove = (e: MouseEvent): void => {
+      this.lookX += e.movementX || 0;
+      this.lookY += e.movementY || 0;
+    };
+    const onMouseDown = (e: MouseEvent): void => {
+      if (e.button === 0) this.attackHeld = true;
+    };
+    const onMouseUp = (e: MouseEvent): void => {
+      if (e.button === 0) this.attackHeld = false;
+    };
+    const onBlur = (): void => {
+      this.keys.clear();
+      this.attackHeld = false;
+      this.lookX = 0;
+      this.lookY = 0;
+    };
+    const onContextMenu = (e: MouseEvent): void => e.preventDefault();
+    const onClick = (): void => {
+      if (document.pointerLockElement === this.canvas) return;
+      const p = (this.canvas.requestPointerLock as unknown as (() => Promise<void>) | undefined)?.();
+      p?.catch?.(() => {});
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mouseup', onMouseUp);
+    window.addEventListener('blur', onBlur);
+    document.addEventListener('contextmenu', onContextMenu);
+    this.canvas.addEventListener('click', onClick);
+
+    this.disposers.push(
+      () => window.removeEventListener('keydown', onKeyDown, true),
+      () => window.removeEventListener('keyup', onKeyUp, true),
+      () => window.removeEventListener('mousemove', onMouseMove),
+      () => window.removeEventListener('mousedown', onMouseDown),
+      () => window.removeEventListener('mouseup', onMouseUp),
+      () => window.removeEventListener('blur', onBlur),
+      () => document.removeEventListener('contextmenu', onContextMenu),
+      () => this.canvas.removeEventListener('click', onClick),
+    );
+  }
+
+  isDown(code: string): boolean {
+    return this.keys.has(code);
+  }
+
+  consumeLook(): { x: number; y: number } {
+    const out = { x: this.lookX, y: this.lookY };
+    this.lookX = 0;
+    this.lookY = 0;
+    return out;
+  }
+
+  dispose(): void {
+    for (const d of this.disposers) d();
+    this.disposers.length = 0;
+    this.keys.clear();
+    this.attackHeld = false;
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+  }
+}

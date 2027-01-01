@@ -12,7 +12,7 @@ import { randomWalkCheck, randomWalkStream, singleArcCheck, walkCheck, walkPace 
 import { seededRandom } from '../src/seededRandom';
 import { loadReference } from '../src/core/walkServo/turnCycleTimeline';
 import { allocateTwoFootCop, azrMargin } from '../src/core/walkServo/supportCommand';
-import { soleMoment, walkSupportForce } from '../src/core/walkServo/walkStage1';
+import { soleMoment, transferDrive, walkSupportForce } from '../src/core/walkServo/walkStage1';
 import { evaluateTurnCycleHandoff } from '../src/core/walkServo/turnCycleHandoff';
 import { evaluateTouchdownGate } from '../src/core/walkServo/stepGate';
 import { observePosture, swingMotion, turnRadius } from './_walk-posture';
@@ -142,10 +142,10 @@ function foot(side: Side, x: number, z: number) {
   return { side, footX: x, footZ: z, footY: 0, slipSpeed: 0, contact: true, state: 'loaded', fz: 600, footTilt: 0, gripState: 'stable', supportPolygon,
     supportMinX: x - .08, supportMaxX: x + .08, supportMinZ: z - .05, supportMaxZ: z + .05 } as Stage0FootState;
 }
-const boundary = (stance: Side, yaw: number, x: number, z: number) => makeTurnCycleBoundary({
+const boundary = (stance: Side, yaw: number, x: number, z: number, width = .25) => makeTurnCycleBoundary({
   stance, swing: stance === 'l' ? 'r' : 'l', bodyYaw: yaw, com: { x, z }, comY: .94,
-  feet: [{ ...foot('l', x, z + (stance === 'l' ? 0 : .25)), fz: stance === 'l' ? 600 : 100 },
-    { ...foot('r', x, z - (stance === 'r' ? 0 : .25)), fz: stance === 'r' ? 600 : 100 }],
+  feet: [{ ...foot('l', x, z + (stance === 'l' ? 0 : width)), fz: stance === 'l' ? 600 : 100 },
+    { ...foot('r', x, z - (stance === 'r' ? 0 : width)), fz: stance === 'r' ? 600 : 100 }],
 });
 const touchFrames = Math.ceil(row.touch.hold / .01);
 const settleFrames = Math.ceil(row.handoffTime / .01);
@@ -174,6 +174,9 @@ function settle(c: WalkCycle, end: ReturnType<typeof boundary>, time: number, ya
   assert.ok(Math.abs(start.center.z * row.restartInset) > row.startStop.restartMax);
   near(prep.sample(prep.loadTime).xcomRef.z, -row.startStop.restartMax);
   const loadedPrep = c.load(start, false, true)!;
+  assert.equal(prep.trackingGain, undefined);
+  assert.equal(loadedPrep.trackingGain, row.startStop.carryRestartGain);
+  assert.equal(c.load(start, true, true)!.trackingGain, undefined);
   near(loadedPrep.sample(loadedPrep.loadTime).xcomRef.z, -row.startStop.carryRestartMax);
   assert.ok(row.startStop.carryRestartMax > row.startStop.restartMax);
   const first = c.swing(start, 0, 0)!;
@@ -184,6 +187,7 @@ function settle(c: WalkCycle, end: ReturnType<typeof boundary>, time: number, ya
   const end = boundary('r', first.endYaw, first.target.x, first.target.z);
   land(c, end.feet[1], first.target.yaw, 1);
   const load = c.load(end, false)!;
+  assert.equal(c.load(end, false, true)!.trackingGain, undefined);
   const goal = load.sample(load.loadTime).xcomRef;
   near(goal.x, first.target.x + row.restartInset * (end.center.x - first.target.x));
   near(goal.z, first.target.z + row.restartInset * (end.center.z - first.target.z));
@@ -333,7 +337,7 @@ for (const r of WALK_CYCLE_TABLE) {
   near(late.xcomRef.z, cmd.target.z * r.swingShift);
   near(Math.hypot(late.xcomVelRef.x, late.xcomVelRef.z), 0);
   assert.ok(!c.open(1, other));
-  const end = boundary(other, r.stepYaw - .01, cmd.target.x + .003, cmd.target.z + .004);
+  const end = boundary(other, r.stepYaw - .01, cmd.target.x + .003, cmd.target.z + .004, r.width);
   assert.equal(c.load(end, false), null);
   assert.equal(tick(c, end, 1.5), null);
   assert.ok(Object.isFrozen(cmd.target));
@@ -364,8 +368,12 @@ for (const r of WALK_CYCLE_TABLE) {
   near(local(goal).z, local(end.center).z * r.loadInset.lateral);
   const loaded = c.load(end, false, true)!;
   const carryGoal = local(loaded.sample(loaded.loadTime).xcomRef);
-  near(carryGoal.z, local(end.center).z * r.loadInset.carryFirst);
+  near(carryGoal.z, local(end.center).z * r.loadInset.wideFirst);
   near(carryGoal.x, local(goal).x);
+  const wide = boundary(other, end.bodyYaw, support.footX, support.footZ, .26);
+  assert.ok(2 * Math.abs(local(wide.center).z) > r.loadInset.wideWidth);
+  const afterThrow = c.load(wide, false)!;
+  near(local(afterThrow.sample(afterThrow.loadTime).xcomRef).z, local(wide.center).z * r.loadInset.wideFirst);
   assert.ok(Math.abs(carryGoal.z) < Math.abs(local(goal).z));
   assert.deepEqual(read, [0]);
   const load = c.load(end, true);
@@ -504,6 +512,33 @@ for (const yaw of [0, .5, -1.2, Math.PI]) {
   const edge = allocateTwoFootCop({ ...base, target: point(.7, .3) });
   near(edge.share2, base.share2Max);
   assert.ok(azrMargin(edge.cop1, base.poly1) >= -1e-8 && azrMargin(edge.cop2, base.poly2) >= -1e-8);
+}
+
+// 同一重心位置，若已有足够入脚速度就停止加力。越过脚心则反向制动。
+for (const yaw of [0, Math.PI / 2, -2.1, Math.PI]) {
+  const r = lookup('r', 0)!;
+  const target = foot('r', 0, 0);
+  target.supportPolygon = target.supportPolygon.map(p => rotYaw(yaw, p));
+  const p = rotYaw(yaw, { x: 0, z: -.07 });
+  const v = rotYaw(yaw, { x: 0, z: .22 });
+  const com = { comX: p.x, comZ: p.z, comVX: 0, comVZ: 0, comY: .96 };
+  const t = r.transfer.ramp;
+  const force = transferDrive(com, target, 100, t, r)!;
+  const expected = rotYaw(yaw, { x: 0, z: -r.transfer.maxCop });
+  near(force.x, expected.x);
+  near(force.z, expected.z);
+  near(transferDrive(com, target, 100, t / 2, r)!.z, force.z * .5);
+  const arriving = transferDrive({ ...com, comVX: v.x, comVZ: v.z }, { ...target, fz: 100 }, 600, t, r)!;
+  near(Math.hypot(arriving.x, arriving.z), 0);
+  assert.ok(arriving.minShare > r.handoffShare);
+  const brake = transferDrive({ ...com, comVX: 2 * v.x, comVZ: 2 * v.z }, target, 100, t, r)!;
+  assert.ok(brake.x * v.x + brake.z * v.z > 0);
+  assert.equal(transferDrive(com, target, 100, 0, r), null);
+  assert.equal(transferDrive(com, { ...target, contact: false }, 100, t, r), null);
+  assert.equal(transferDrive({ ...com, comVX: NaN }, target, 100, t, r), null);
+  assert.equal(transferDrive(com, { ...target, footX: NaN }, 100, t, r), null);
+  assert.equal(transferDrive(com, { ...target, fz: -1 }, 100, t, r), null);
+  assert.equal(transferDrive(com, target, 100, Infinity, r), null);
 }
 
 // Stage1 在摆动和换重时按法向载荷分配水平力，转身后两轴同步旋转，离地时不推。

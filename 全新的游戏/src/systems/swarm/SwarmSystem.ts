@@ -207,9 +207,12 @@ export class SwarmSystem {
     return this.pool.count;
   }
 
+  /** 独占战场时所有生成途径都关闭，包含事件增援和强制部署。 */
+  deploymentPaused = false;
+
   /** 生成代理（唯一生成口；账本 spawned 在此 +1）@param force 调试绕过配额闸门 */
   spawn(data: AgentSpawnData, force = false, raid?: { x: number; z: number }): number {
-    if (!raid && !force && !this.ledger.canSpawn()) return -1;
+    if (this.deploymentPaused || (!raid && !force && !this.ledger.canSpawn())) return -1;
     if (!data.uid || data.uid <= 0) data.uid = this.nextUid++;
     const i = this.pool.push(data);
     if (i < 0) return i;
@@ -232,6 +235,7 @@ export class SwarmSystem {
   /** 降格：实体 → 代理（模式层回收实体时调用；返回 false = 池满未入池——
    *  ★ 调用方必须保持实体在场（勿收纳/勿摘除），下拍重试；否则单位凭空消失。 */
   demote(snap: AgentSnapshot): boolean {
+    if (this.deploymentPaused) return false;
     const uid = snap.uid && snap.uid > 0 ? snap.uid : this.nextUid++;
     const i = this.pool.push({
       mobIndex: snap.mobIndex,

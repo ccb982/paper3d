@@ -16,7 +16,7 @@ export interface ArcSegmentTuning {
   /** 换重参考的上限。只限制参考，不超时放行。 */
   maxLoadTime: number;
   /** 连续步接重时，从新脚心朝两脚中点内收的比例，分身体前向和侧向。 */
-  loadInset: Readonly<{ forward: number; lateral: number; carryFirst: number }>;
+  loadInset: Readonly<{ forward: number; lateral: number; wideFirst: number; wideWidth: number }>;
   /** 换重末段用实测支撑余量控制送重。压力中心修正量以米为单位。 */
   transfer: Readonly<{ ramp: number; reserve: number; maxCop: number; extraTime: number }>;
   /** 两脚接触时，给新落地脚预留的最小目标载荷份额。 */
@@ -24,7 +24,11 @@ export interface ArcSegmentTuning {
   /** 错步重启的内收上限（m）。手中负载额外预留制动行程，只作用于首步准备。 */
   startStop: Readonly<{
     loadScale: number; minStopTime: number; maxLoadTime: number; holdKp: number;
+    /** 闭步后双脚主动回中的水平力增益和渐入时间（秒）。 */
+    holdGain: number; holdRamp: number;
     restartMax: number; carryRestartMax: number; carryRestartInset: number;
+    /** 持物错步重启时，按外推重心对本拍参考的偏差调整压力中心。 */
+    carryRestartGain: number;
   }>;
   /** 错步重启的准备和第一步接重，从承重脚向双脚中点内收的比例。 */
   restartInset: number;
@@ -98,12 +102,12 @@ export const ARC_SEGMENT_TABLE: readonly ArcSegmentTuning[] = Object.freeze([
     ds: 0.15,
     loadTime: 0.20,
     maxLoadTime: 0.32,
-    loadInset: Object.freeze({ forward: 0, lateral: 0.41, carryFirst: 0.25 }),
+    loadInset: Object.freeze({ forward: 0, lateral: 0.41, wideFirst: 0.25, wideWidth: 0.24 }),
     transfer: Object.freeze({ ramp: 0.46, reserve: 0.02, maxCop: 0.048, extraTime: 0.16 }),
     landingShare: 0.16,
     startStop: Object.freeze({
-      loadScale: 1.25, minStopTime: 0.5, maxLoadTime: 1.85, holdKp: 28,
-      restartMax: 0.025, carryRestartMax: 0.033, carryRestartInset: 0.34,
+      loadScale: 1.25, minStopTime: 0.5, maxLoadTime: 1.85, holdKp: 28, holdGain: 1, holdRamp: 0.23,
+      restartMax: 0.025, carryRestartMax: 0.033, carryRestartInset: 0.34, carryRestartGain: 3.2,
     }),
     restartInset: 0.25,
     swingGains: Object.freeze({ kp: 2, kd: 2.25 }),

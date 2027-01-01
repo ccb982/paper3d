@@ -46,28 +46,34 @@ export interface WalkSupportDrive {
 }
 
 /** 换重参考结束时，实测脚位和法向力可能已偏离规划。按外推重心在脚掌内的
- * 余量提前收力，速度越快，越早停止送重。只修正压力中心，不代替接触、抓地和闭步判定。
+ * 余量提前收力，速度越快，越早停止送重。只修正压力中心和分载，不代替接触、抓地和闭步判定。
  */
 export function transferDrive(
   st: Pick<Stage0State, 'comX' | 'comZ' | 'comY' | 'comVX' | 'comVZ'>,
   foot: Pick<Stage0FootState, 'contact' | 'fz' | 'footX' | 'footZ' | 'supportPolygon'>,
   oldForce: number, elapsed: number, row: WalkCycleRow,
 ) {
-  if (elapsed <= 0 || !foot.contact || foot.supportPolygon.length < 3) return null;
+  if (elapsed <= 0 || !foot.contact || foot.supportPolygon.length < 3 || foot.fz < 0
+    || ![elapsed, st.comX, st.comZ, st.comVX, st.comVZ, st.comY, foot.footX, foot.footZ, foot.fz, oldForce]
+      .every(Number.isFinite)) return null;
   const { ramp, reserve, maxCop } = row.transfer;
   const xi = xcomPoint({ x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ }, st.comY);
   const dx = foot.footX - xi.x, dz = foot.footZ - xi.z;
   const distance = Math.hypot(dx, dz);
   const margin = azrMargin(xi, foot.supportPolygon);
+  if (!Number.isFinite(margin)) return null;
   const fraction = foot.fz / Math.max(1, foot.fz + Math.max(0, oldForce));
   const need = clamp((reserve - margin) / reserve, 0, 1);
   const u = clamp(elapsed / ramp, 0, 1);
   const gain = u * u * (3 - 2 * u);
   const pressure = gain * need * Math.min(maxCop, distance);
-  if (!(pressure > 0)) return null;
+  // 外推重心已进入新脚后，若法向载荷仍偏小，逐渐把支撑份额交给新脚。
+  const deficit = Math.max(0, row.handoffShare - fraction);
+  const minShare = gain * (1 - need) * (row.handoffShare + 0.5 * deficit);
+  if (!(pressure > 0 || minShare > 0)) return null;
   // CoP 放在重心后方获得向前的地面反力，保留双脚分配器与单脚摩擦圆的最终限幅。
-  const scale = pressure / distance;
-  return { x: -dx * scale, z: -dz * scale, fraction, margin, gain };
+  const scale = pressure / Math.max(1e-6, distance);
+  return { x: -dx * scale, z: -dz * scale, fraction, margin, gain, minShare };
 }
 
 /** 沿总 CoP 指向重心的方向施加支撑反力。水平分量随该脚法向载荷变化，按摩擦圆限幅。 */

@@ -12,8 +12,7 @@ import {DialogueView} from './src/ui/shared/DialogueView.ts';
 import {VISITORS} from './src/config/visitors.ts';
 import {loadFtxCached} from './src/services/fx/AssetCache.ts';
 import {createVisitorBody} from './src/services/render/createVisitorBody.ts';
-import {closeMiniGame} from './src/minigames/index.ts';
-import {RabbitTrial} from './src/minigames/rabbit/RabbitTrial.ts';
+import {startBattlefieldSpace} from './src/minigames/spaces/index.ts';
 
 // 独立预览只使用内存样本，不能覆盖同源游戏的存档。
 SaveSystem.save=()=>{};
@@ -38,20 +37,20 @@ function draw(dt=0){
   if(game){game.update(dt);game.render()}
   else {body.update(dt);renderer.render(scene,camera)}
 }
-function restore(){game=null;talk.hidden=false;draw()}
+function restore(result){game=null;if(result?.outcome==='win'&&result.reward){const g=itemManager.grantItem(result.reward.itemId,result.reward.count,'npc');console.log('[rabbit-check] reward',result.reward,g.ok)}talk.hidden=false;draw()}
 const dialogue=new DialogueSystem({session,itemManager,view:new DialogueView(document.body),
   onEnd:(_,action)=>{
     if(action==='rabbit_dps'){
-      game=RabbitTrial.open(renderer,asset,()=>stats,restore);
-      draw();
+      game=startBattlefieldSpace('rabbit_field',{renderer,stats:()=>stats,session,asset,onClose:(result)=>restore(result)},renderer);
+      if(game) draw();
     }else restore();
   }});
 talk.onclick=()=>{talk.hidden=true;dialogue.start(def.dialogue)};
-window.rabbitCheck={dialogue,body,renderer,canvas,stats,session,get game(){return game},draw,closeMiniGame};
+window.rabbitCheck={dialogue,body,renderer,canvas,stats,session,itemManager,get game(){return game},draw};
 draw();
 if(!manual){
   let last=performance.now();
   renderer.setAnimationLoop(now=>{draw(Math.min(.1,(now-last)/1000));last=now});
 }
-addEventListener('pagehide',e=>{if(!e.persisted){renderer.setAnimationLoop(null);closeMiniGame();body.dispose();renderer.dispose()}});
+addEventListener('pagehide',e=>{if(!e.persisted){renderer.setAnimationLoop(null);game?.dispose();body.dispose();renderer.dispose()}});
 </script></body></html>

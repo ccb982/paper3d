@@ -132,10 +132,10 @@ export function planChaseRoute(
     walk(destination, false);
     if (actions.length) return actions;
   }
-  // 近墙先走过去跨障。空手已在接近时保持步行；持剑走到远墙前仍可换弹压制。
+  // 近墙保持走跳衔接。远处的墙不能让空手追击一直压住投弹，优先走完一段再出手。
+  const approaching = ranged?.walking && ranged.weapon === 'none' && (ranged.walkSteps ?? 0) < cfg.approachSteps;
   if (!throwing && blocked && goal.ranged === 'bombThrow' && caps.canHop
-    && (!ranged?.ready || ranged.followingWave || (ranged.walking && ranged.weapon === 'none')
-      || obstacleAhead(terrain, start, player, cfg.hopMax))) {
+    && (!ranged?.ready || ranged.followingWave || approaching || obstacleAhead(terrain, start, player, cfg.hopMax))) {
     walk(destination, false);
     if (hopped || actions.length && (caps.ranged?.walking || !caps.ranged?.ready)) return actions;
     // 预览里没有可达的起跳点，保留抛射这个选择。
