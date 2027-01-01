@@ -141,7 +141,7 @@ export class BulletRenderer {
   constructor(
     scene: THREE.Scene,
     capacity: number,
-    opts: BulletRendererOptions,
+    private readonly opts: BulletRendererOptions,
   ) {
     this.capacity = capacity;
     this.size = { width: opts.width, height: opts.height };
@@ -198,6 +198,16 @@ export class BulletRenderer {
     this.matrices.fill(0);
     this.mesh.instanceMatrix.array.set(this.matrices);
     this.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** A different scene owns its own instance matrices/material, but borrows the
+   * same baked texture, dimensions and authored UV transforms. */
+  forkScene(scene:THREE.Scene,capacity:number):BulletRenderer{
+    const sibling=new BulletRenderer(scene,capacity,this.opts);
+    for(const key of Object.keys(this.material.uniforms)){
+      if(sibling.material.uniforms[key])sibling.material.uniforms[key].value=this.material.uniforms[key].value;
+    }
+    return sibling;
   }
 
   /** ★ 设置采样纹理（离屏烘焙结果；null = 不渲染） */

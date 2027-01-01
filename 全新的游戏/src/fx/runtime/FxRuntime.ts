@@ -131,6 +131,13 @@ export class FxRuntime {
     this.renderer=opts.renderer;
   }
 
+  /** Independent scene pools borrowing the exact installed editor definitions and cloud source. */
+  forkScene(scene:THREE.Scene,renderer:THREE.WebGLRenderer):FxRuntime{
+    const fx=new FxRuntime({scene,renderer,studioCloud:this.studioCloud,studioViewportHeight:()=>renderer.domElement.height});
+    fx.preparedStudio=this.ensureStudio().definitionSnapshot;
+    return fx;
+  }
+
   /** 光束：返回的句柄可每帧刷新端点（目标移动） */
   spawn(spec: FxBeamSpec): FxBeamHandle;
   /** 击中特效：句柄实现 EntityEffect 契约（update/render/dispose），dispose = 归还池 */

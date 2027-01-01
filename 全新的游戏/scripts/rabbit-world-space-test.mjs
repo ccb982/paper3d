@@ -54,6 +54,19 @@ try{
     return {px:inst.playerPos.x,pz:inst.playerPos.z,x0,z0,rx:inst.actor.x,rz:inst.actor.z,rabbitInScene:!!inst.actor.body.root.parent};
   });
   assert.ok(Math.hypot(sim.px-sim.x0,sim.pz-sim.z0)>0.5&&sim.rabbitInScene,JSON.stringify(sim));
+  // Actual isolated player effects must use the same baked bullet texture and authored group.
+  const fxCheck=await page.evaluate(async()=>{
+    const m=window.__ppMode(),inst=m.activeSpace.instance,f=inst.combatFx,{renderManager}=await import('/src/services/render/RenderManager.ts');
+    const from=inst.playerPos.clone().addScalar(0),to=inst.camera.position.clone().addScaledVector(inst.camera.getWorldDirection(inst.playerPos.clone()),8);
+    from.y+=1.1;
+    f.fire(from,to,true);
+    const active=!!f.runtime.studio?.slots.some(s=>s.active&&s.definition?.id==='field-hit-player');
+    f.update(1/60,inst.camera);
+    return {width:inst.halfX*2,depth:inst.halfZ*2,sharedTexture:f.projectileTexture===m.bullets.visual.getTexture(),
+      scoped:f.runtime!==renderManager.fxRuntime,active,count:f.firedCount,impacts:f.impactCount};
+  });
+  console.log('Rabbit arena shared effects',fxCheck);
+  assert.ok(fxCheck.width===60&&fxCheck.depth===44&&fxCheck.sharedTexture&&fxCheck.scoped&&fxCheck.active&&fxCheck.count>0&&fxCheck.impacts>0,JSON.stringify(fxCheck));
   // 强制达标并点击结算，核对奖励进入背包 + flag
   const reward=await page.evaluate(async()=>{
     const m=window.__ppMode(),inst=m.activeSpace.instance;

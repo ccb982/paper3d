@@ -28,6 +28,8 @@ const RABBIT_THEME = {
 class RabbitFieldSpace extends ArenaSpaceBase {
   readonly id = 'rabbit_field';
   readonly title = '兔头 · 实战检测场';
+  protected override readonly halfX=30;
+  protected override readonly halfZ=22;
 
   private actor!: RabbitArenaActor;
   private roundEnded = false;
@@ -49,6 +51,16 @@ class RabbitFieldSpace extends ArenaSpaceBase {
     super(opts, RABBIT_THEME, 'WASD 移动 · 鼠标瞄准 · 左键射击 · 空格跳跃 · 靠近中心准星命中');
   }
 
+  protected override buildObstacles():void{
+    super.buildObstacles();
+    // Extra outer cover clusters, open center and broad routes between the sides.
+    for(const x of [-22,22]){
+      this.addBox(x,-12,3.4,2.2,2.4,0x3b4d61,true);
+      this.addBox(x,11,3.4,1.8,2.4,0x304459,true);
+    }
+    this.addBox(-12,-16,4.2,1.05,.8,0x52677b);
+    this.addBox(12,16,4.2,1.05,.8,0x52677b);
+  }
   protected createTargets(): ArenaTarget[] {
     this.actor = new RabbitArenaActor(this.scene, this.opts.asset ?? null, 0, -7, this.halfX, this.halfZ);
     return [this.actor];

@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import type { BattlefieldSpace, SpaceHost, SpaceOpenOptions } from './SpaceTypes';
 import { SpaceInput } from './SpaceInput';
 import {SpacePlayerView} from './SpacePlayerView';
+import {SpaceCombatEffects} from './SpaceCombatEffects';
 import {CameraController} from '../../services/camera/CameraController';
 import {getLookSensitivityMultiplier} from '../../platform/input/CameraPreferences';
 import {PLAYER_MOVE_SPEED} from '../../modes/world/WorldConfig';
@@ -41,12 +42,6 @@ export interface ArenaTarget {
 
 interface ArenaCollider {
   minX: number; maxX: number; minZ: number; maxZ: number; height: number;
-}
-
-interface Tracer {
-  line: THREE.Line;
-  age: number;
-  life: number;
 }
 
 interface FloatText {
@@ -131,7 +126,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
   protected mounted = false;
 
   protected readonly raycaster = new THREE.Raycaster();
-  private readonly tracers: Tracer[] = [];
+  protected combatFx:SpaceCombatEffects|null=null;
   private readonly floats: FloatText[] = [];
   private crosshair:HTMLDivElement|null=null;
   private vignette:HTMLDivElement|null=null;
@@ -177,6 +172,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     this.cameraLastPosition.copy(this.playerPos);
 
     this.buildEnvironment();
+    this.combatFx=new SpaceCombatEffects(this.scene,opts);
     this.buildPlayerAvatar();
     if(opts.protagonistAsset){
       this.playerView=new SpacePlayerView(this.scene,opts.protagonistAsset,opts.session);
@@ -251,7 +247,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
       try { t.dispose(); } catch (err) { console.warn('[子空间] target dispose:', err); }
     }
     this.targets = [];
-    this.clearTracers();
+    this.combatFx?.dispose();this.combatFx=null;
     this.clearFloats();
     this.hudEl?.remove();
     const seenGeo = new Set<THREE.BufferGeometry>();
@@ -400,7 +396,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     g.fillStyle = '#5fd8ff22'; g.fillRect(0, size * 0.47, size, size * 0.06);
     const tex = new THREE.CanvasTexture(c);
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(5, 4);
+    tex.repeat.set(5*this.halfX/18,4*this.halfZ/14);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
     return tex;
@@ -594,15 +590,13 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
       const knockable = bestTarget.canKnock();
       const res = this.score.hit(stats, knockable);
       bestTarget.onHit(res.amount, res.knock, bestHit.point, dir);
-      this.spawnTracer(muzzle, bestHit.point, 0xffe07a);
-      this.spawnImpact(bestHit.point, 0xffe07a);
+      this.combatFx?.fire(muzzle,bestHit.point,true);
       this.setCrosshairHit();
       this.addFloat(`${res.amount}${res.knock ? ' 击倒' : ''}`, bestHit.point, res.knock ? 'knock' : '');
       this.onTargetHit(bestTarget, res, bestHit.point);
     } else {
       const end = origin.clone().addScaledVector(dir, solidDist);
-      this.spawnTracer(muzzle, end, 0x8fdfff);
-      if (solidDist < 69) this.spawnImpact(end, 0x9fc7e8);
+      this.combatFx?.fire(muzzle,end,solidDist<69);
     }
     this.recoil = 1;
   }
@@ -756,48 +750,8 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     };
   }
 
-  private clearTracers(): void {
-    for (const t of this.tracers) {
-      this.scene.remove(t.line);
-      t.line.geometry.dispose();
-      (t.line.material as THREE.Material).dispose();
-    }
-    this.tracers.length = 0;
-  }
-
-  protected spawnTracer(from: THREE.Vector3, to: THREE.Vector3, color: number): void {
-    const geo = new THREE.BufferGeometry().setFromPoints([from.clone(), to.clone()]);
-    const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95, depthWrite: false });
-    const line = new THREE.Line(geo, mat);
-    line.frustumCulled = false;
-    this.scene.add(line);
-    this.tracers.push({ line, age: 0, life: 0.085 });
-  }
-
-  protected spawnImpact(point: THREE.Vector3, color: number): void {
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.08, 0.2, 16),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }),
-    );
-    ring.position.copy(point);
-    ring.lookAt(this.camera.position);
-    this.scene.add(ring);
-    this.tracers.push({ line: ring as unknown as THREE.Line, age: 0, life: 0.14 });
-  }
-
-  private updateFx(dt: number): void {
-    for (let i = this.tracers.length - 1; i >= 0; i--) {
-      const t = this.tracers[i]!;
-      t.age += dt;
-      const mat = t.line.material as THREE.Material & { opacity?: number };
-      if (mat.opacity !== undefined) mat.opacity = Math.max(0, 0.95 * (1 - t.age / t.life));
-      if (t.age >= t.life) {
-        this.scene.remove(t.line);
-        t.line.geometry.dispose();
-        (t.line.material as THREE.Material).dispose();
-        this.tracers.splice(i, 1);
-      }
-    }
+  private updateFx(dt:number):void {
+    this.combatFx?.update(dt,this.camera);
     if (this.hitCrossT > 0) {
       this.hitCrossT -= dt;
       if (this.hitCrossT <= 0) this.crosshair?.classList.remove('hit');

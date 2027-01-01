@@ -4094,6 +4094,10 @@ export class WorldMode implements IGameMode {
     const session = startBattlefieldSpace(spaceId, {
       renderer: this.renderer,
       binding:this.binding,
+      fxSource:renderManager.fxRuntime&&this.bullets?{
+        runtime:scene=>renderManager.fxRuntime!.forkScene(scene,this.renderer!),
+        projectiles:(scene,capacity)=>this.bullets.forkPresentation(scene,capacity),
+      }:undefined,
       stats: () => queryFinalStats(this.player),
       session: this.session,
       asset,

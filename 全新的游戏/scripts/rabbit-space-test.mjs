@@ -27,6 +27,7 @@ try{
   await page.click('[data-choice="0"]');
   await page.waitForSelector('.bf-shell');
   assert.equal(await page.evaluate(()=>document.querySelector('.bf-shell')?.dataset.space),'rabbit_field');
+  await page.waitForFunction(()=>window.rabbitCheck.game?.instance.combatFx?.ready);
   const info=await page.evaluate(()=>{
     const h=window.rabbitCheck.game, inst=h.instance, c=window.rabbitCheck.canvas;
     return {
@@ -36,10 +37,11 @@ try{
       protagonist:!!inst.protagonistSprite,
       hasControls:document.querySelector('.bf-bottom-right')?.textContent.includes('WASD'),
       rabbitX:inst.actor.x, rabbitZ:inst.actor.z,
-      playerZ:inst.playerPos.z, targetDamage:document.querySelector('[data-k="target"]')?.textContent,
+      width:inst.halfX*2,depth:inst.halfZ*2,bulletReady:inst.combatFx.ready,playerZ:inst.playerPos.z, targetDamage:document.querySelector('[data-k="target"]')?.textContent,
     };
   });
   assert.ok(info.canvasInShell&&info.hasHud&&info.hasControls&&info.protagonist,JSON.stringify(info));
+  assert.equal(info.width,60);assert.equal(info.depth,44);assert.ok(info.bulletReady);
   assert.ok(info.title?.includes('实战检测场')&&info.targetDamage?.includes('640'),JSON.stringify(info));
   // 手动推进器
   const tick=(n)=>page.evaluate((n)=>{
@@ -82,9 +84,9 @@ try{
       h.update(1/60);
     }
     window.dispatchEvent(new MouseEvent('mouseup',{button:0,bubbles:true}));
-    return {hits:inst.score.hits,shots:inst.score.shots,total:inst.score.total,falls:inst.score.falls};
+    return {hits:inst.score.hits,shots:inst.score.shots,total:inst.score.total,falls:inst.score.falls,fxShots:inst.combatFx.firedCount,fxHits:inst.combatFx.impactCount};
   });
-  assert.ok(shot.hits>0&&shot.total>0,JSON.stringify(shot));
+  assert.ok(shot.hits>0&&shot.total>0&&shot.fxShots===shot.shots&&shot.fxHits>=shot.hits,JSON.stringify(shot));
   // 兔头很轻：击倒时会被打飞（位移 + 离地）
   const fly=await page.evaluate(()=>{
     const inst=window.rabbitCheck.game.instance,a=inst.actor;

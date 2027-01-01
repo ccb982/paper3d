@@ -10,6 +10,8 @@ import type { GameSession } from '../../core/Session';
 import type { FrameAssetSource } from '../../services/fx/AssetSource';
 import type { TrialStats } from '../rabbit/TrialScore';
 import type {InputBinding} from '../../platform/input/InputBinding';
+import type {FxRuntime} from '../../fx';
+import type {BulletInstanceSource} from '../../services/render/BulletRenderer';
 
 export type SpaceOutcome = 'win' | 'lose' | 'exit';
 
@@ -71,10 +73,21 @@ export interface SpaceEnemyDef {
   scale: number;
 }
 
+export interface SpaceProjectilePresentation {
+  readonly texture?:THREE.Texture|null;
+  sync(dt:number,sources:ArrayLike<BulletInstanceSource>,camera:THREE.Camera):void;
+  dispose():void;
+}
+export interface SpaceFxSource {
+  runtime(scene:THREE.Scene):FxRuntime;
+  projectiles(scene:THREE.Scene,capacity:number):SpaceProjectilePresentation;
+}
 export interface SpaceOpenOptions {
   renderer: THREE.WebGLRenderer;
   /** The single live world input binding; standalone previews own an equivalent binding. */
   binding?:InputBinding|null;
+  /** The existing authored world effects and bullet art, scoped to this scene. */
+  fxSource?:SpaceFxSource;
   stats: () => TrialStats;
   session?: GameSession | null;
   /** 兔头等 NPC 的头贴素材（缺省时用程序化外观）。 */

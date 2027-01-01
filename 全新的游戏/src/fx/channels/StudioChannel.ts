@@ -43,6 +43,8 @@ export class StudioChannel implements FxChannel {
   private readonly fires:SharedFirePool;
   private arcs?:BallisticTrails;
   constructor(private scene:THREE.Scene,private cloudFrame?:()=>StudioCloudFrame,private viewportHeight:()=>number=()=>720,renderer?:THREE.WebGLRenderer,prepared?:PreparedStudio){const data=prepared??prepareBuiltinStudio();this.catalog=data.groups;this.fallbackBeam=this.catalog.get('drone-beam');this.fallbackSentinel=this.catalog.get('sentinel-beam');this.builtinBlast=this.catalog.get('bomber-explosion');this.builtinEmbers=this.catalog.get('bomber-embers');this.builtinSupport=this.catalog.get('support-zone');this.builtinDisasters=new Map([...this.catalog].filter(([id])=>id.startsWith('disaster-')||id==='potato-vortex'));this.spellFire=data.spell;this.smokeLook=data.smoke;this.merged=new StudioMergedBatches(scene,this.cloud); this.fires=new SharedFirePool(scene,this.cloud,renderer);}
+  /** Immutable definitions can be shared across local scene runtimes; live slots never are. */
+  get definitionSnapshot():PreparedStudio{return {groups:new Map(this.catalog),spell:this.spellFire,smoke:this.smokeLook};}
   get groups(){return Array.from(this.catalog.values(),g=>({
     id:g.id,name:g.name,duration:g.duration,
     // A fixed 320 ms probe misses short muzzle flashes. Sample inside an actual track.

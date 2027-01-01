@@ -12,7 +12,7 @@ import { BulletEntity, type BulletEntityOptions, type BulletHitPayload } from '.
 
 export type { BulletHitPayload };
 import { BulletVisual } from './BulletVisual';
-import { BulletRenderer } from '../render/BulletRenderer';
+import { BulletRenderer,type BulletInstanceSource } from '../render/BulletRenderer';
 import { makeSilhouetteCanvas } from '../render/SilhouetteShadow';
 import type { EntityManager } from '../../entity/EntityManager';
 import type { EntityBase } from '../../entity/EntityBase';
@@ -238,6 +238,20 @@ export class BulletManager {
     b.activate(full);
     this.shots?.fired(b,full);
     return b;
+  }
+
+  /** Pause the world simulation while a local scene drives the exact same bullet
+   * artwork/visual bake. Do not create a second asset or dispose the world texture. */
+  forkPresentation(scene:THREE.Scene,capacity:number){
+    const renderer=this.renderer.forkScene(scene,capacity);
+    return {
+      texture:this.visual?.getTexture()??null,
+      sync:(dt:number,sources:ArrayLike<BulletInstanceSource>,camera:THREE.Camera)=>{
+        for(let i=0;i<sources.length;i++)if(sources[i]?.isActive){this.visual?.step(dt);break;}
+        renderer.sync(sources,camera);
+      },
+      dispose:()=>renderer.dispose(),
+    };
   }
 
   /** ★ 每帧驱动：离屏视觉 step（流体+烘焙）→ 渲染器同步实例变换（需相机算滚转） */
