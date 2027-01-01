@@ -53,7 +53,7 @@ export function aimRaycast(em: EntityManager, opts: AimOptions): AimHit | null {
   const candidates = em.queryRay({ x: o.x, z: o.z }, { x: d.x, z: d.z }, maxDist);
   for (const b of candidates) {
     if (b === opts.exclude) continue;
-    if (!filter(b)) continue;
+    if (!filter(b) || b.articulated) continue;
     const cv = b.collisionVolume;
     if (!cv) continue;
     // 球近似（公共规则库：按碰撞体类型估半径，保守不漏判）
@@ -78,7 +78,8 @@ export function aimRaycast(em: EntityManager, opts: AimOptions): AimHit | null {
       const dWall = Math.hypot(wallHit.point.x - o.x, wallHit.point.y - o.y, wallHit.point.z - o.z);
       if (dWall < bestT) {
         // 墙/其他实体挡在目标前 → 落点 = 遮挡物
-        return { point: wallHit.point, target: null, distance: dWall };
+        const actor=em.baseOf(wallHit.handle);
+        return { point: wallHit.point, target: actor?.articulated&&filter(actor)?actor:null, distance: dWall };
       }
     }
     return { point: bestPoint, target: bestTarget, distance: bestT };
@@ -92,7 +93,8 @@ export function aimRaycast(em: EntityManager, opts: AimOptions): AimHit | null {
   // ★ 落点过近（射线起点在碰撞体内 → rapier 返回 TOI≈0）→ 视为无命中，
   //   由调用方走备用瞄准（相机射线远处落点），避免子弹朝自己/脚下打
   if (dist < 0.5) return null;
-  return { point: hit.point, target: null, distance: dist };
+  const actor=em.baseOf(hit.handle);
+  return { point: hit.point, target: actor?.articulated&&filter(actor)?actor:null, distance: dist };
 }
 
 /** ★ 物理射线（忽略子弹/友军/城墙实体）：命中 skip 实体 → 从命中点稍前继续投，最多 6 次。

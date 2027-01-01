@@ -9,7 +9,7 @@ import type { WorldSpawner } from '../../systems/spawn/WorldSpawner';
 import type { SwarmSystem } from '../../systems/swarm/SwarmSystem';
 import type { BulletManager } from '../../services/combat/BulletManager';
 import type { WorldUIManager } from '../../ui/world/WorldUIManager';
-import type { Frame, Point } from '@haimao/contract';
+import { METRES_PER_GAME_UNIT as unit, type Frame, type Point } from '@haimao/contract';
 import type { HaimaoView } from './presentation';
 import { renderManager } from '../../services/render/RenderManager';
 import { resolveDockSpawn } from '../../services/ship/DockResolver';
@@ -32,6 +32,7 @@ interface WorldPorts {
   ui: WorldUIManager;
   enemyShots: BulletManager[];
   difficulty(): DifficultyProfile|null;
+  frameEntrance(at:Point,height:number):()=>void;
   clearPending(): void;
   resumeDay(): void;
 }
@@ -45,6 +46,7 @@ export class NightEncounter {
   private adapter?: SceneAdapter;
   private view?: HaimaoView;
   private releaseClock?: () => void;
+  private releaseFraming?: () => void;
   private lastFrame?: Frame;
   private retries = 0;
   private pendingError?: unknown;
@@ -85,7 +87,9 @@ export class NightEncounter {
     const p = player.position, len = Math.hypot(forward.x,forward.z);
     const dx = len>.01 ? forward.x/len : 1, dz = len>.01 ? forward.z/len : 0;
     const spawn = resolveDockSpawn(raster,p.x+dx*18,p.z+dz*18);
+    this.releaseFraming=this.ports.frameEntrance(spawn,1.8/unit);
     const actor = new HaimaoEntity(entities,spawn,this.ports.difficulty(),player);
+    actor.onWound=(bone,point)=>this.view?.wound(bone,point);
     this.targets.push(actor);
     this.retries = 0;
     ui.showNotice('海猫降临 · 时间静止，击败海猫后可起飞或返航',6);
@@ -130,8 +134,12 @@ export class NightEncounter {
       const adapter = this.adapter!;
       // 画面未就绪前不允许隐形攻击。舱内、子空间暂停时不推进也不补帧。
       if (this.worker && this.view && dt>0) {
-        const f = this.worker.update(dt,t=>adapter.read(t,actor.position,player.position,ship.position,
-          forward,!player.dead && player.hp>0,ship.hp>0));
+        const f = this.worker.update(dt,t=>{
+          const request=adapter.read(t,actor.position,player.position,ship.position,forward,!player.dead && player.hp>0,ship.hp>0);
+          // 仅在线程真正接单时取出，忙碌期间的击打不会因覆盖世界快照而丢失。
+          request.impulses=actor.takeImpulses();
+          return request;
+        });
         if (f) this.consume(f,actor,adapter);
       }
       const d = Math.hypot(actor.position.x-player.position.x,actor.position.z-player.position.z);
@@ -155,11 +163,7 @@ export class NightEncounter {
     const p=adapter.world(f.pose.center);
     if (!Number.isFinite(p.x+p.y+p.z) || !f.pose.bones.every(Number.isFinite)) throw Error('骨架坐标无效');
     this.lastFrame=f;
-    actor.position.x=p.x;
-    actor.position.z=p.z;
-    // 受击体跟随实际腾空高度，深蹲时不能沉入地面。
-    actor.position.y=Math.max(adapter.world({x:0,y:f.pose.baseY,z:0}).y,p.y-2.85);
-    if (!actor.visible) actor.setReady(true);
+    actor.syncPose(f,adapter);
     for (const s of f.signals) {
       if (s.type==='hit') {
         const target = this.ports[s.target];
@@ -183,6 +187,8 @@ export class NightEncounter {
   private stop() {
     this.releaseClock?.();
     this.releaseClock=undefined;
+    this.releaseFraming?.();
+    this.releaseFraming=undefined;
     this.ports.player.controller.fieldSpeedFactor=1;
     this.worker?.dispose();
     this.worker=undefined;
@@ -193,6 +199,7 @@ export class NightEncounter {
     this.view=undefined;
     const actor=this.targets.pop();
     // 真击杀由 EntityBase.onDeath 在事件返回后完成。
+    if(actor)actor.onWound=undefined;
     if (actor && actor.hp>0) actor.retire('recycled');
   }
 

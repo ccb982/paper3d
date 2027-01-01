@@ -3,8 +3,10 @@ import {
   buildSkeleton, restVisualQuatOf, invQuatOf, ArmFrames, ArmSurface,
   buildFootBinding, buildSkinBinding, groupPlates, skinPositions, makePropMesh, type SkinBinding
 } from '@haimao/paper';
-import {METRES_PER_GAME_UNIT as unit, type Pose} from '@haimao/contract';
-import {loadColorTextureCached} from '../../services/fx/AssetCache';
+import {METRES_PER_GAME_UNIT as unit, type Pose, type Point} from '@haimao/contract';
+import {loadFtxCached} from '../../services/fx/AssetCache';
+import type {FtxAsset} from '../../vendor/player/FtxAsset';
+import {PlateDye, woundAt} from './plateDye';
 import {createBlobShadowMaterial} from '../../services/render/RoomSurfaceMaterial';
 import type { SceneAdapter } from './sceneAdapter';
 
@@ -12,6 +14,7 @@ type UV = {x:number;y:number;width:number;height:number};
 type Skin = {binding:SkinBinding; pos:Float32Array; t:Float64Array; r:Float64Array};
 type Plate = {
   mesh:THREE.Mesh;
+  layers:PlateDye[];
   index:number;
   offset:THREE.Vector3;
   rest:THREE.Quaternion;
@@ -23,24 +26,21 @@ type Plate = {
 const sk=buildSkeleton();
 const groups=groupPlates(sk);
 const front = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),Math.PI/2);
-const backOf = (file:string) => file.replace(/\.webp$/,'_back.webp');
 function crop(geometry:THREE.BufferGeometry,uv?:UV) {
   if (!uv) return;
   const attr=geometry.getAttribute('uv');
   for (let i=0;i<attr.count;i++) attr.setXY(i,uv.x+attr.getX(i)*uv.width,uv.y+attr.getY(i)*uv.height);
 }
 
-export async function paperTextures() {
-  const files=new Set(sk.bodies.filter(b=>!b.plateHidden).map(b=>b.part.file));
-  for (const file of [...files]) if (/hand_[lr]\.webp$/.test(file)) files.add(backOf(file));
-  return new Map(await Promise.all([...files].map(async file=>
-    [file,await loadColorTextureCached('/boss/haimao/'+file.split('/').pop())] as const)));
+export function paperTextures() {
+  return loadFtxCached('/boss/haimao/haimao.ftx3.gz',{baseFormat:'u8'});
 }
 
 /** 主场景纸片。共享绑定、足弓、手掌和握物几何，仅消费姿态缓冲区。 */
 export class PaperModel {
   readonly root=new THREE.Group();
   private plates:Plate[]=[];
+  private layers=new Map<string,PlateDye>();
   private hands=new ArmFrames(sk);
   private bones=sk.bodies.map(()=>{
     const p=new THREE.Vector3(), q=new THREE.Quaternion();
@@ -56,7 +56,7 @@ export class PaperModel {
   private q=new THREE.Quaternion();
   private initialized=false;
 
-  constructor(adapter:SceneAdapter, private readonly textures:Map<string,THREE.Texture>) {
+  constructor(adapter:SceneAdapter, private readonly textures:FtxAsset) {
     this.root.name='海猫';
     this.root.visible=false;
     this.root.position.set(adapter.origin.x,0,adapter.origin.z);
@@ -74,15 +74,19 @@ export class PaperModel {
   private addPlate(i:number,binding?:SkinBinding) {
     const b=sk.bodies[i], uv=b.plateUv, file=b.part.file;
     const arm=/^(arm|hand)_[lr]$/.test(b.key)?new ArmSurface(sk,i):undefined;
-    const mat=(name:string)=>new THREE.MeshBasicMaterial({
-      map:this.textures.get(name),transparent:true,alphaTest:arm?.hasWrist ? .4 : .18,
-      depthWrite:true,side:arm?THREE.FrontSide:THREE.DoubleSide,
+    const name=file.split('/').pop()!.replace(/\.webp$/,'');
+    const layers=(arm?.hasWrist?[name,name+'_back']:[name]).map(key=>{
+      let layer=this.layers.get(key);
+      if(!layer)this.layers.set(key,layer=new PlateDye(this.textures,key));
+      return layer;
     });
     const geometry=binding ? new THREE.PlaneGeometry(binding.w,binding.H,binding.cols,binding.rows)
       : arm?.geometry ?? new THREE.PlaneGeometry(b.part.bw*sk.px2m,b.part.bh*sk.px2m*(uv?.height ?? 1));
-    arm?.bindImage(this.textures.get(file)!.image);
+    const {data,width,height}=layers[0].pixels;
+    arm?.bindPixels(data,width,height);
     crop(geometry,uv);
-    const mesh=new THREE.Mesh(geometry,arm?.hasWrist?[mat(file),mat(backOf(file))]:mat(file));
+    const materials=layers.map(layer=>layer.material(!arm));
+    const mesh=new THREE.Mesh(geometry,materials.length>1?materials:materials[0]);
     mesh.name=b.key;
     mesh.frustumCulled=!binding&&!arm;
     mesh.renderOrder=b.part.z;
@@ -91,7 +95,7 @@ export class PaperModel {
     const rest=new THREE.Quaternion(...invQuatOf(restVisualQuatOf(b.restTiltRad))).multiply(front);
     const angle=i*2.39996;
     const scatter=new THREE.Vector3(Math.cos(angle),.5+.25*Math.sin(i),Math.sin(angle));
-    const plate:Plate={mesh,index:i,offset,rest,arm,scatter};
+    const plate:Plate={mesh,index:i,offset,rest,arm,scatter,layers};
     if(binding) {
       const pos=new Float32Array(binding.vCount*3);
       geometry.setAttribute('position',new THREE.BufferAttribute(pos,3).setUsage(THREE.DynamicDrawUsage));
@@ -116,7 +120,14 @@ export class PaperModel {
     skinPositions(b,t,r,pos);
   }
 
+  wound(bone:number,point:Point) {
+    const plate=this.plates.find(p=>p.index===bone||p.skin?.binding.segBody.includes(bone)||
+      (p.arm?.hasWrist&&p.arm.otherIndex===bone));
+    if(plate)woundAt(plate.mesh,point,plate.layers);
+  }
+
   update(pose:Pose,dt:number,groundY:number) {
+    for(const layer of this.layers.values())layer.update(dt);
     this.root.visible=true;
     const a=this.initialized ? 1-Math.exp(-dt/.025) : 1;
     this.initialized=true;
@@ -169,6 +180,8 @@ export class PaperModel {
 
   dispose() {
     this.root.removeFromParent();
+    for(const layer of this.layers.values())layer.dispose();
+    this.layers.clear();
     this.root.traverse(node=>{
       if(node instanceof THREE.Mesh) {
         node.geometry.dispose();

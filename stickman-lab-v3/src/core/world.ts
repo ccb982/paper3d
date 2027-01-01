@@ -85,6 +85,8 @@ export class World {
   externalStepHook: ((world: World, dt: number) => void) | null = null;
   /** 已由动作层接管的腾空不触发被动跌落反射。 */
   controlledFlight = false;
+  /** 悬浮时刚体为运动学，由姿势控制器积分外部动量。落地即注销。 */
+  hoverImpulse?: (bone:number, localPoint:import('./quat').Vec3, impulse:import('./quat').Vec3)=>void;
 
   constructor(opt: Partial<WorldOptions> = {}) {
     this.opt = {

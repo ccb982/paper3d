@@ -33,6 +33,13 @@ function mix(a: Quat, b: Quat, u: number): Quat {
 
 type Transform = { p: Vec3; q: Quat };
 
+function relax({p,v}:{p:Vec3;v:Vec3}, dt:number, frequency:number, limit:number) {
+  for(const k of ['x','y','z'] as const) {
+    v[k]-=(frequency*frequency*p[k]+1.5*frequency*v[k])*dt;
+    p[k]=Math.max(-limit,Math.min(limit,p[k]+dt*v[k]));
+  }
+}
+
 /** 悬浮技的骨架。离地时由招式接管真实刚体，按关节锚点做正向运动学。
  * 足底净空和身体屈伸分开算，压低髋部不会把脚插进地面。结束时交回动力学。
  */
@@ -45,6 +52,8 @@ export class HoverPose {
   private readonly driveEnabled: boolean;
   private readonly foot: number;
   private released = false;
+  private recoil?: {p:Vec3;v:Vec3};
+  private readonly angular = new Map<number,{p:Vec3;v:Vec3}>();
 
   constructor(private readonly world: World, private readonly control: ControlModule, yaw: number) {
     const { body, sk } = world;
@@ -78,6 +87,20 @@ export class HoverPose {
     collect(body.indexByKey.get('torso')!);
     this.types = body.allBodies.map(rb => rb.bodyType());
     world.controlledFlight = true;
+    world.hoverImpulse = (i,at,j) => {
+      // 航线由技能控制，有限刚度的悬浮推力吸收净冲量，关节吸收偏心力矩。
+      const {v} = this.recoil ??= {p:{...zero},v:{...zero}};
+      v.x+=j.x/sk.massTotal; v.y+=j.y/sk.massTotal; v.z+=j.z/sk.massTotal;
+      const rb=body.bodies[i]!, local=rotate(qConj(rb.rotation()),j);
+      const joint=this.links.find(link=>link.child===i)?.b??this.parts[i]!.center;
+      const dx=at.x-joint.x,dy=at.y-joint.y,dz=at.z-joint.z;
+      const moment=Math.max(.025,this.parts[i]!.mass*(dx*dx+dy*dy+dz*dz+.01));
+      let kick=this.angular.get(i);
+      if (!kick) this.angular.set(i,kick={p:{...zero},v:{...zero}});
+      kick.v.x+=(dy*local.z-dz*local.y)/moment;
+      kick.v.y+=(dz*local.x-dx*local.z)/moment;
+      kick.v.z+=(dx*local.y-dy*local.x)/moment;
+    };
     world.controller = null;
     world.driveEnabled = false;
     for (const rb of body.allBodies) rb.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
@@ -125,6 +148,12 @@ export class HoverPose {
       }
       this.pose[i]!.q = entry < 1 ? mix(part.entry, target, entry*entry*(3-2*entry)) : target;
     }
+    if(this.recoil) relax(this.recoil, this.world.dt, 10, .12);
+    for(const [i,kick] of this.angular) {
+      relax(kick, this.world.dt, 16, .24);
+      const {x,y,z}=kick.p,theta=Math.hypot(x,y,z);
+      if(theta>1e-6) this.pose[i]!.q=qMul(this.pose[i]!.q,qAxisAngle(x/theta,y/theta,z/theta,theta));
+    }
     this.pose[body.indexByKey.get('torso')!]!.p = zero;
     for (const { parent, child, a, b, mids } of this.links) {
       const p = this.pose[parent]!, c = this.pose[child]!;
@@ -165,7 +194,8 @@ export class HoverPose {
     body.allBodies.forEach((rb, i) => {
       const { p, q } = this.pose[i]!;
       const r = rotate(yaw, { x: p.x - ox, y: p.y, z: p.z - oz });
-      rb.setNextKinematicTranslation({ x: m.x + r.x, y: y + r.y, z: m.z + r.z });
+      const dp=this.recoil?.p??zero;
+      rb.setNextKinematicTranslation({ x: m.x + r.x + dp.x, y: y + r.y + Math.max(-m.lift,dp.y), z: m.z + r.z + dp.z });
       rb.setNextKinematicRotation(qMul(yaw, q));
     });
     this.world.advance(1);
@@ -191,6 +221,7 @@ export class HoverPose {
       rb.resetTorques(true);
     });
     w.controlledFlight = false;
+    w.hoverImpulse = undefined;
     w.driveEnabled = this.driveEnabled;
     w.controller = this.controller;
     w.body.updateDofState();

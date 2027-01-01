@@ -25,6 +25,7 @@ import { ActionWatchdog } from '../core/chase/actionWatchdog';
 import { TerrainWindow } from './terrain';
 import { METRES_PER_GAME_UNIT as unit, HAIMAO_RANGE_M, PLAYER_RANGE_M, type CombatSignal, type Frame, type Observation, type Request, type Target } from './contract';
 import { readPose } from './pose';
+import { hitParts, ImpactSolver } from './impulses';
 
 /**
  * 海猫战斗实例。与实验室共用骨架、伺服、追击队列和招式。
@@ -60,6 +61,8 @@ export function createHaimao(initial: Request) {
   let {sim, control, context} = createBody();
   resetActor(sim, control, {targetX: 0, targetZ: 0, yaw: heading(origin, initial.player)});
   const dt = sim.dt;
+  const impacts = new ImpactSolver();
+  let sendRig = true;
   const pilot = new HaimaoPilot();
   const director = new ChaseDirector(terrain, {
     worldScale: unit, stepHeight: terrain.stepHeight, hopMax: 5 * unit,
@@ -273,6 +276,7 @@ export function createHaimao(initial: Request) {
     summon?.dispose(); dash?.dispose(); jump?.dispose(); recovery?.dispose();
     summon = dash = jump = recovery = null;
     drop();
+    impacts.clear();
     combat.reset();
     director.reset();
     pilot.reset();
@@ -311,6 +315,7 @@ export function createHaimao(initial: Request) {
   }
   function tick() {
     const before = sim.clock;
+    impacts.step(sim,summon?.frame?.yaw??0);
     driveUpperBody();
     if (summon) {
       summon.step();
@@ -371,6 +376,9 @@ export function createHaimao(initial: Request) {
   return {
     advance(req: Request): Frame {
       observed = req;
+      const rig = sendRig ? hitParts(sim) : undefined;
+      sendRig = false;
+      if (!recovery && req.impulses) impacts.add(sim,req.impulses);
       terrain.patch(req.near,req.far);
       observe(player,req.player); observe(ship,req.ship);
       target = player.alive ? player : ship;
@@ -381,7 +389,7 @@ export function createHaimao(initial: Request) {
       const events = signals;
       signals = [];
       return {
-        time:sim.clock,steps,target:targetName(target.id),
+        rig,time:sim.clock,steps,target:targetName(target.id),
         motion:recovery?.phase ?? dash?.motion.phase ?? jump?.action.kind ?? (summon ? 'equip' : pilot.getState().mode),
         attack:combat.active?.kind ?? null,
         pose:readPose(sim,center(),yaw(),support.y,held,summon,dash,recovery),

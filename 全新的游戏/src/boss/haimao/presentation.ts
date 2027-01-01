@@ -1,7 +1,7 @@
 import type { Scene,Camera } from 'three';
 import type { FxBeamHandle,FxStudioHandle } from '../../fx';
 import { renderManager } from '../../services/render/RenderManager';
-import { PLAYER_RANGE_M, type Frame,type CombatSignal } from '@haimao/contract';
+import { PLAYER_RANGE_M, type Frame,type Point,type CombatSignal } from '@haimao/contract';
 import type { HaimaoEntity } from './haimaoEntity';
 import type { SceneAdapter } from './sceneAdapter';
 import { PaperModel, paperTextures } from './paperModel';
@@ -85,6 +85,10 @@ export class HaimaoView {
       else this.shots.set(shot.id,fx.spawn({kind:'studio',groupId:shot.kind==='bomb'?'bomber-embers':'lunar',
         ...at, scale:shot.kind==='bomb'?.65:1.3,angle:Math.atan2(shot.vz,shot.vx)*180/Math.PI}));
     }
+  }
+
+  wound(bone:number,point:Point) {
+    this.model.wound(bone,point);
   }
 
   event(s:CombatSignal) {

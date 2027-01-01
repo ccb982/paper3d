@@ -459,7 +459,7 @@ export class WorldMode implements IGameMode {
   private vis: Visibility | null = null;
   /** Shared, read-only game selection for the player and all companion consumers. */
   readonly playerAim=new PlayerAim(()=>({entities:this.entities,swarm:this.swarm,player:this.player,
-    entityByUid:uid=>this.night?.actor?.swarmUid===uid ? this.night.actor : this.spawner.entityByUid(uid),
+    entityByUid:uid=>this.spawner.entityByUid(uid),
     terrainAt:(x,z)=>this.raster.getChunkData(Math.floor(x/CHUNK_SIZE),Math.floor(z/CHUNK_SIZE))?this.raster.baseSurfaceHeightAt(x,z):null,
     skipPhysics:e=>e.camp==='player'||e.camp==='ally'||e instanceof CoverEntity,
   }));
@@ -1375,6 +1375,7 @@ export class WorldMode implements IGameMode {
       scene:this.scene, camera:this.camera, entities:this.entities, player:this.player, ship:this.ship,
       raster:this.raster, swarm:this.swarm, spawner:this.spawner, ui:this.worldUIManager,
       enemyShots:[this.enemyBullets,this.enemyBolts], difficulty:()=>this.difficulty,
+      frameEntrance:(at,height)=>this.cameraCtrl.frameSubject(this.player.position,at,height),
       clearPending:()=>{ this.bomberBursts.clear(); this.coverLazy?.clear(); this.playerAim.clear(); },
       resumeDay:()=>this.planDefence(this.ship.position),
     });
@@ -2822,7 +2823,7 @@ export class WorldMode implements IGameMode {
       speed: PLAYER_BULLET_SPEED, camp: 'player', lifetime: PLAYER_BULLET_LIFETIME,
       attackFormula: { min: PLAYER_BULLET_MIN_DAMAGE, ratio: PLAYER_BULLET_ATK_RATIO },
       // Only a HUD-locked game entity uses the enlarged contact window.
-      ...(lock ? {targetX: aim.x, targetY: aim.y, targetZ: aim.z} : {}),
+      ...(lock && !lock.entity?.articulated ? {targetX: aim.x, targetY: aim.y, targetZ: aim.z} : {}),
       lockUid: lock?.uid ?? 0, weakAimUid:weakUid,weakAimTime:weakTime,
       // ★ 城墙背面豁免玩家弹（用户定 2026-09-29）
       ignoreOwnCovers: !ownCoverBlocksFrom(this.player.position.x, this.player.position.z, dx, dz, 'player'),

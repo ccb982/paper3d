@@ -70,7 +70,8 @@ export function resolveTargetLock(
   if (hit && hit.target) {
     const e = hit.target;
     const y = e.aimAnchorY();
-    best = {
+    // 分段骨架保留准星所指的真实落点，不能自动把瞄腿的子弹扳回胸口。
+    best = e.articulated ? {entity:e,uid:0,...hit.point,distance:hit.distance} : {
       entity:e,
       uid: (e as unknown as { swarmUid?: number }).swarmUid ?? 0,
       x: e.position.x, y, z: e.position.z,

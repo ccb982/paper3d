@@ -10,8 +10,15 @@
 
 import type * as THREE from 'three';
 import type { FluidEffect } from '../../vendor/player/fluid/FluidEffect';
-import type { FrameAnimatorBase } from './FrameAnimatorBase';
+import type { FrameAssetSource } from './AssetSource';
 import { CharacterFxManager } from './CharacterFxManager';
+
+/** 既支持动画播放器，也支持固定在某个骨架部位的单帧。 */
+interface DyeFrame {
+  readonly source: FrameAssetSource;
+  readonly state: { readonly frameIndex: number };
+}
+
 
 /** ★★ 全局并发上限（2026-11-13）：最多同时几个角色持有受击染料。
  *  为什么必须限：每个染料 = 一个独立 FluidEffect（composite RT + 多张场纹理 + 30 步/s 解算）。
@@ -98,14 +105,14 @@ export class CharacterHitDye {
   private active = false;
   /** ★ 注入掩码来源：当前帧的 base 纹理（其 alpha = 形状存在度）。
    *  透明区不注入 ⇒ 染料永远进不了纹理的透明边角。 */
-  private animRef: FrameAnimatorBase | null = null;
+  private animRef: DyeFrame | null = null;
   private alphaMask: THREE.Texture | null = null;
 
   /** ★ 受击：注入 FTX 残差染料（在命中点局部染色；已有则重置计时重新注入）。
    *  @param anim 动画源（取当前帧 + 资产能力）
    *  @param viewLod 当前 LOD（仅 0 档启用；远程省算、不干扰远焦）
    *  @param at 命中点（贴片 bbox 局部归一化 0~1） */
-  spawn(anim: FrameAnimatorBase | null, viewLod: number, at: { x: number; y: number }): void {
+  spawn(anim: DyeFrame | null, viewLod: number, at: { x: number; y: number }): void {
     if (!this.enabled || viewLod !== 0) return;
     const renderer = CharacterFxManager.renderer;
     const source = anim?.source as unknown as {

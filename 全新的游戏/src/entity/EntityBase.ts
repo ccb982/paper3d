@@ -79,6 +79,10 @@ export abstract class EntityBase {
   camp = 'neutral';
   /** 特殊目标的可攻击条件。锁定与实际命中共用，普通实体默认不附加限制。 */
   canBeHitBy?(source: EntityBase | null): boolean;
+  /** 可受力实体统一入口。精确部位碰撞由物理体处理，不使用整人球形替代。 */
+  receiveImpact?(impact:import('../services/physics/BodyImpact').BodyImpact): void;
+  footContacts?():readonly import('../services/physics/BodyImpact').FootContact[];
+  readonly articulated?: boolean;
   /** ★ 位置（世界 x/y/z；空间索引/查询统一入口） */
   get position(): { x: number; y: number; z: number } {
     return this.entity.position;

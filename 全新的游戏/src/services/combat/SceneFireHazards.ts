@@ -6,6 +6,7 @@ import type {SwarmSystem} from '../../systems/swarm/SwarmSystem';
 import {CharacterBase} from '../../entity/CharacterBase';
 import {AllyBase} from '../../entity/ally/AllyBase';
 import {applyDamage} from './DamagePipeline';
+import {fireImpact} from '../physics/BodyImpact';
 // Balance values in one place. No attacker/attack stats, no dodge or crit, ward still applies.
 export const SCENE_FIRE_DAMAGE=Object.freeze({playerContact:10,tickDamage:5,tickSeconds:.5});
 const alive=(e:EntityBase)=>e.hp>0&&!e.dead&&!e.tierStashed&&e.lifeState==='active';
@@ -29,7 +30,19 @@ export class SceneFireHazards{
     // Dialogue-only static entities, bullets, props and the ship are not combat characters.
     entities.fillBasesInto(this.actors);
     for(const e of this.actors){
-      if(e===player||!alive(e)||(!(e instanceof CharacterBase)&&!(e instanceof AllyBase)))continue;
+      if(e===player||!alive(e))continue;
+      if(e.footContacts && e.receiveImpact) {
+        let hottest=0;
+        for(const foot of e.footContacts()) {
+          const n=fires.touchActor(foot.x,foot.y,foot.z);
+          if(n) e.receiveImpact(fireImpact(foot,n));
+          hottest=Math.max(hottest,n);
+        }
+        // 两只脚踩同一团火只扣一次血，受力仍按左右脚分别结算。
+        if(hottest)applyDamage(hottest*SCENE_FIRE_DAMAGE.tickDamage,null,e,{type:'fire',ignoreDefense:true});
+        continue;
+      }
+      if(!(e instanceof CharacterBase)&&!(e instanceof AllyBase))continue;
       const p=e.position,n=fires.touchActor(p.x,p.y,p.z);
       if(n)applyDamage(n*SCENE_FIRE_DAMAGE.tickDamage,null,e,{type:'fire',ignoreDefense:true});
     }

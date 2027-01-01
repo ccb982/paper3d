@@ -119,6 +119,8 @@ export class BulletEntity extends EntityBase {
     offsetY: 0,
   };
   private lifetime = 0;
+  // 同一枚弹擦过相邻分段可能在同一物理步产生多次开始接触。
+  private partHitUntil = Infinity;
   private damage = 0;
   /** ★ 攻击公式（命中时按 owner 实时最终攻击力现算；null = 固定伤害） */
   private attackFormula: { min: number; ratio: number } | null = null;
@@ -236,6 +238,7 @@ export class BulletEntity extends EntityBase {
     // ★ 池化复用：清掉上一发残留的状态（否则首帧就被误判为「物理层已命中」）
     this.hitStaticByPhysics = false;
     this.hitEntityByPhysics = false;
+    this.partHitUntil = Infinity;
     this.prevPhysPos = { x: opts.x, y: opts.y, z: opts.z };
     this.prevGroundH = null; // ★ 池化复用：上一发的地表高度提示作废
     this.em.register(this);
@@ -343,7 +346,11 @@ export class BulletEntity extends EntityBase {
     if (!started) return;
     // ★ 静态命中标记（供数据层扫掠去重；other===null 即静态世界）
     if (other === null) this.hitStaticByPhysics = true;
-    if (other && sameTeam(other.camp, this.camp)) return; // ★ 友军过滤（唯一真源：player/ally 互免）
+    if (other && sameTeam(other.camp, this.camp)) return;
+    if (other?.articulated) {
+      if (this.lifetime>this.partHitUntil) return;
+      this.partHitUntil=this.lifetime-.09;
+    } // ★ 友军过滤（唯一真源：player/ally 互免）
     // ★ 本帧已**物理命中实体**（供数据层兜底命中让位：子弹命中后是弹开、不是消失，
     //   同一帧的轨迹段仍穿过该实体 ⇒ 不让位会对同一目标结算两次伤害）
     if (other) this.hitEntityByPhysics = true;

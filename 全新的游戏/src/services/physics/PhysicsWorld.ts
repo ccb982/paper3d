@@ -225,6 +225,22 @@ export class PhysicsWorld {
     return this.registerBody(body);
   }
 
+  /** 单个实体的分段受击体。初始占位形状被替换，所有分段随父刚体一起回收。 */
+  bindKinematicParts(id:number,shapes:readonly ColliderShape[]) {
+    const body=this.getBody(id);
+    if(!body?.isKinematic() || !shapes.length)throw Error('无效的运动学骨架');
+    while(body.numColliders()) this.world.removeCollider(body.collider(0),true);
+    const parts=shapes.map(shape=>{
+      const c=this.attachCollider(body,shape);
+      c.setActiveCollisionTypes(RAPIER.ActiveCollisionTypes.DEFAULT | RAPIER.ActiveCollisionTypes.KINEMATIC_KINEMATIC);
+      return c;
+    });
+    return (index:number,offset:{x:number;y:number;z:number},rotation:Quat)=>{
+      parts[index].setTranslationWrtParent(offset);
+      parts[index].setRotationWrtParent(rotation);
+    };
+  }
+
   /** ★ 运动学位置驱动（step 前调用；rapier 自动计算对 dynamic 的推挤） */
   setKinematicPosition(id: number, x: number, y: number, z: number): void {
     const body = this.getBody(id);
@@ -509,6 +525,11 @@ export class PhysicsWorld {
             if(d<best&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z)){best=d;point={x:p.x,y:p.y,z:p.z};}
           }
         });
+      }
+      // 运动学角色之间没有求解器冲量，仍需实际接触点来传递相对运动。
+      if(started && !point && col1.parent()?.isKinematic() && col2.parent()?.isKinematic()){
+        const c=col1.contactCollider(col2,.025);
+        if(c)point={x:c.point1.x,y:c.point1.y,z:c.point1.z};
       }
       events.push({
         point,

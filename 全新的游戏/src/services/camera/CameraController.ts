@@ -272,6 +272,21 @@ export class CameraController {
   }
 
   /** 重置视角（模式切换/新场景时调用） */
+  /** 巨型角色首次出现时取景一次，之后不跟踪、不干涉玩家转向和缩放。 */
+  frameSubject(player:THREE.Vector3Like,subject:THREE.Vector3Like,height:number):()=>void {
+    const oldPitch=this.targetPitch,oldDistance=this.distance;
+    const distance=this.isFirstPerson?oldDistance:Math.max(oldDistance,Math.min(this.distanceMax,height*.64));
+    const cameraY=player.y+this.characterHeight*(this.isFirstPerson?.9:1.2)+CAM_RAISE;
+    const pitch=-Math.atan2(subject.y+height*.62-cameraY,
+      Math.max(1,Math.hypot(subject.x-player.x,subject.z-player.z)+distance));
+    this.distance=distance;
+    this.pitch=this.targetPitch=pitch;
+    return ()=>{
+      if(this.distance===distance)this.distance=oldDistance;
+      if(this.targetPitch===pitch)this.pitch=this.targetPitch=oldPitch;
+    };
+  }
+
   reset(yaw = 0, pitch = 0.12): void {
     this.pendingLookX=0;this.pendingLookY=0;
     this.targetYaw = yaw;

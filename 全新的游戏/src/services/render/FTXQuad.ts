@@ -161,6 +161,71 @@ const FRAGMENT_SHADER = /* glsl */ `
   }
 `;
 
+/** 纸片角色、分段蒙皮和普通四边形共用同一套 FTX 合成与受击染色。 */
+export function createFtxMaterial(frameSize=new THREE.Vector2(1,1),bbox=new THREE.Vector4(0,0,1,1)) {
+  return new THREE.ShaderMaterial({
+    vertexShader: VERTEX_SHADER,
+    fragmentShader: FRAGMENT_SHADER,
+    uniforms: {
+      uBaseTexture: { value: null as unknown as THREE.Texture },
+      uResidual: { value: null as unknown as THREE.Texture },
+      uFilteredColor: {value:null as unknown as THREE.Texture},
+      uFilteredLevel:{value:0},
+      uFluidTex: { value: null as unknown as THREE.Texture },
+      uUseFluid: { value: 0 },
+      /** ★ 魂体模式：流体 alpha 裁到基础色轮廓（祖宗等；默认 0） */
+      uFluidClip: { value: 0 },
+      /** ★ 染料混入系数（受击染料渐入渐出；默认 1 = 原行为） */
+      uFluidMix: { value: 1 },
+      uFrameSize: { value: frameSize },
+      uBbox: { value: bbox },
+      uTime: { value: 0 },
+      uDistortEnabled: { value: 0 },
+      uFadeAlpha: { value: 1 },
+      uDialogueLight: { value: 1 },
+      uDistortAmplitude: { value: 0.06 },
+      uDistortFrequency: { value: 5.0 },
+      uDistortSpeed: { value: 1.2 },
+      uDistortRotation: { value: 0 },
+      uDistortTurbulance: { value: 0 },
+    },
+    transparent: true,
+    // ★ 角色贴片写深度（2026-09-07）：水面（透明 pass renderOrder=10）要正确
+    //   遮挡——水线上角色盖水、水线下水盖角色——必须以角色像素为深度依据。
+    //   原 depthWrite=false 会让水面按"地形深度"测试 → 水整片盖住角色。
+    depthWrite: true,
+    // ★ depthTest 开启：贴片读深度缓冲 → 被地形（高台/墙）挡住的实体
+    //   自动被深度裁剪（地形先渲染写深度，透明贴片后渲染读深度）
+    depthTest: true,
+    // ★ 深度轻微拉近：贴片与高台立面接近平行/贴边时防 z-fighting 闪动
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -2,
+  });
+}
+
+export function updateFtxMaterial(material:THREE.ShaderMaterial,source:FrameAssetSource,frameIndex:number,
+  fluidTexture?:THREE.Texture|null,fluidMix=1,lodLevel=0) {
+  const pair = source.getFramePair(frameIndex);
+  if (!pair) return;
+  const u = material.uniforms;
+  u.uBaseTexture.value = pair.base;
+  u.uResidual.value = pair.residual;
+  const low=MOBILE_RUNTIME&&lodLevel>0&&!fluidTexture?filteredFtxFrame(pair.base,pair.residual):null;
+  u.uFilteredColor.value=low;
+  u.uFilteredLevel.value=low?lodLevel:0;
+  u.uTime.value = performance.now() / 1000;
+  if (fluidTexture) {
+    u.uFluidTex.value = fluidTexture;
+    u.uUseFluid.value = 1;
+    // ★ 渐入渐出（0 = 纯基础色 → 1 = 纯染料结果）
+    u.uFluidMix.value = fluidMix;
+  } else {
+    u.uUseFluid.value = 0;
+    u.uFluidTex.value = null;
+  }
+}
+
 export class FTXQuad extends FxRendererBase {
   protected material: THREE.ShaderMaterial;
   private _frameSize = new THREE.Vector2(512, 512);
@@ -238,46 +303,7 @@ export class FTXQuad extends FxRendererBase {
     private source: FrameAssetSource,
   ) {
     super();
-    this.material = new THREE.ShaderMaterial({
-      vertexShader: VERTEX_SHADER,
-      fragmentShader: FRAGMENT_SHADER,
-      uniforms: {
-        uBaseTexture: { value: null as unknown as THREE.Texture },
-        uResidual: { value: null as unknown as THREE.Texture },
-        uFilteredColor: {value:null as unknown as THREE.Texture},
-        uFilteredLevel:{value:0},
-        uFluidTex: { value: null as unknown as THREE.Texture },
-        uUseFluid: { value: 0 },
-        /** ★ 魂体模式：流体 alpha 裁到基础色轮廓（祖宗等；默认 0） */
-        uFluidClip: { value: 0 },
-        /** ★ 染料混入系数（受击染料渐入渐出；默认 1 = 原行为） */
-        uFluidMix: { value: 1 },
-        uFrameSize: { value: this._frameSize },
-        uBbox: { value: this._bbox },
-        uTime: { value: 0 },
-        uDistortEnabled: { value: 0 },
-        uFadeAlpha: { value: 1 },
-        uDialogueLight: { value: 1 },
-        uDistortAmplitude: { value: 0.06 },
-        uDistortFrequency: { value: 5.0 },
-        uDistortSpeed: { value: 1.2 },
-        uDistortRotation: { value: 0 },
-        uDistortTurbulance: { value: 0 },
-      },
-      transparent: true,
-      // ★ 角色贴片写深度（2026-09-07）：水面（透明 pass renderOrder=10）要正确
-      //   遮挡——水线上角色盖水、水线下水盖角色——必须以角色像素为深度依据。
-      //   原 depthWrite=false 会让水面按"地形深度"测试 → 水整片盖住角色。
-      depthWrite: true,
-      // ★ depthTest 开启：贴片读深度缓冲 → 被地形（高台/墙）挡住的实体
-      //   自动被深度裁剪（地形先渲染写深度，透明贴片后渲染读深度）
-      depthTest: true,
-      // ★ 深度轻微拉近：贴片与高台立面接近平行/贴边时防 z-fighting 闪动
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -2,
-    });
-    // ★ 几何体共享（模块级常量）；材质仍逐实例（uniform 逐实例：帧纹理/渐隐/扭曲）
+    this.material = createFtxMaterial(this._frameSize,this._bbox);
     this.mesh = new THREE.Mesh(sharedQuadGeometry(), this.material);
     this.geometryShared = true;
     this.mesh.position.set(0, 0, 0);
@@ -298,23 +324,7 @@ export class FTXQuad extends FxRendererBase {
     fluidTexture?: THREE.Texture | null,
     fluidMix = 1,
   ): void {
-    const pair = this.source.getFramePair(state.frameIndex);
-    if (!pair) return;
-    const u = this.material.uniforms;
-    u.uBaseTexture.value = pair.base;
-    u.uResidual.value = pair.residual;
-    const low=MOBILE_RUNTIME&&this.lodLevel>0&&!fluidTexture?filteredFtxFrame(pair.base,pair.residual):null;
-    u.uFilteredColor.value=low;
-    u.uFilteredLevel.value=low?this.lodLevel:0;
-    u.uTime.value = performance.now() / 1000;
-    if (fluidTexture) {
-      u.uFluidTex.value = fluidTexture;
-      u.uUseFluid.value = 1;
-      // ★ 渐入渐出（0 = 纯基础色 → 1 = 纯染料结果）
-      u.uFluidMix.value = fluidMix;
-    } else {
-      u.uUseFluid.value = 0;
-    }
+    updateFtxMaterial(this.material,this.source,state.frameIndex,fluidTexture,fluidMix,this.lodLevel);
   }
 
   /**

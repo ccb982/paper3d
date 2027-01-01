@@ -11,6 +11,7 @@
 import type { BulletEntity, BulletHitPayload } from '../../services/combat/BulletEntity';
 import type { BulletManager } from '../../services/combat/BulletManager';
 import { applyDamage } from '../../services/combat/DamagePipeline';
+import { bulletImpact } from '../../services/physics/BodyImpact';
 import type { PhysicsWorld } from '../../services/physics/PhysicsWorld';
 import type { ChunkManager, ImpactReport } from '../../services/map/ChunkManager';
 import { playSfx } from '../../services/audio/Sfx';
@@ -94,7 +95,10 @@ export class CombatSystem {
     const burst = (typeof target === 'number' || liveEnemy(target)) && b.takeDawnBurst();
     b.hitFx?.(typeof target === 'number' ? null : target, point, burst);
     if (typeof target === 'number') this.damageAgent(target, base);
-    else applyDamage(base, b, target, { hitPoint: point });
+    else {
+      const result=applyDamage(base,b,target,{hitPoint:point});
+      if(target.receiveImpact && result.final>0 && !target.dead) target.receiveImpact(bulletImpact(b,point,base));
+    }
     if (!burst) return;
 
     // 直接命中者也吃一次爆炸。大型敌人的接触点可能离脚底超过 3 米。
@@ -227,7 +231,7 @@ export class CombatSystem {
       let bestT = Infinity;
       for (let i = 0; i < list.length; i++) {
         const e = list[i];
-        if (!e.visible || e.dead) continue;
+        if (!e.visible || e.dead || e.articulated) continue;
         if (vis && !vis.renderable(e.position.x, e.position.y + 1.0, e.position.z)) continue;
         const cv = e.collisionVolume as unknown as {
           shape?: { hx?: number; hy?: number; hz?: number };

@@ -11,25 +11,8 @@
 // ★ base 纹理格式（u8 / f32）决定解码结果，必须进 key，否则两种格式互相污染。
 // ============================================================
 
-import { SRGBColorSpace, TextureLoader, type Texture } from 'three';
 import { Asset, type LoadOptions } from '../../vendor/player';
 import { FtxAsset, type FtxLoadOptions } from '../../vendor/player/FtxAsset';
-
-/** 普通彩色贴图共享同一份 GPU 资源。只在 image 就绪后返回，裁图由网格 UV 完成。 */
-const colorTextures = new Map<string,Promise<Texture>>();
-export function loadColorTextureCached(url: string): Promise<Texture> {
-  const key = normalizeUrl(url);
-  let ready = colorTextures.get(key);
-  if (!ready) {
-    ready = new TextureLoader().loadAsync(key).then(texture => {
-      texture.colorSpace = SRGBColorSpace;
-      return texture;
-    });
-    colorTextures.set(key,ready);
-    ready.catch(() => colorTextures.delete(key));
-  }
-  return ready;
-}
 
 /** FTX 纹理包缓存（key = URL + baseFormat） */
 const ftxCache = new Map<string, Promise<FtxAsset>>();
