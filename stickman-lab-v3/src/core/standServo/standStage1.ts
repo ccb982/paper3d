@@ -249,6 +249,7 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
       // 错步停下时，脚掌与世界轴的夹角可以任意。延续 hold 的双脚分配与三轴接触力矩。
       const alloc = allocateTwoFootCop({
         target: { x: copX, z: copZ }, poly1: polyL, poly2: polyR,
+        centers: [{ x: feet[0].footX, z: feet[0].footZ }, { x: feet[1].footX, z: feet[1].footZ }],
         share2Min: 0.15, share2Max: 0.85, iterate: true,
       });
       fzL = mg * alloc.share1;

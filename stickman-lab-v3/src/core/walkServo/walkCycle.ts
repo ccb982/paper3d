@@ -19,21 +19,6 @@ export function leadingFoot(feet: TurnCycleBoundary['feet'], yaw: number): Singl
   return Math.abs(lead) <= 0.025 ? null : lead > 0 ? 'l' : 'r';
 }
 
-/** 换重的平贴反馈。沿脚底法线 × 竖直方向回正，随实测载荷和倾角渐入。 */
-export function soleMoment(foot: Stage0FootState, weight: number, tuning: WalkCycleRow['sole'], scale = 1) {
-  const { load, loadRamp, tilt, ramp, kp, kd, limit } = tuning;
-  if (!foot.contact || !Number.isFinite(foot.fz) || !(weight > 0 && foot.fz > weight * load && foot.footTilt > tilt)) return null;
-  const [nx, , nz] = foot.soleNormalWorld;
-  const [wx, , wz] = foot.footAngularVelocity;
-  const gain = Math.min(1, (foot.footTilt - tilt) / ramp);
-  const k = kp * gain, d = kd * gain;
-  const share = Math.min(1, (foot.fz / weight - load) / loadRamp) * scale;
-  const x = share * (-k * nz - d * wx), z = share * (k * nx - d * wz);
-  if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
-  const cap = limit / Math.max(limit, Math.hypot(x, z));
-  return { x: x * cap, z: z * cap };
-}
-
 export interface WalkCycleResult {
   index: number;
   stance: SingleLegSide;
@@ -44,6 +29,8 @@ export interface WalkCycleResult {
   yawError: number;
   xcomMargin: number;
   endSpeed: number;
+  /** 从抬脚到交接，实测重心位移在交接时身体前向上的投影（m）。 */
+  forwardTravel: number;
   stopped: boolean;
 }
 
@@ -54,7 +41,7 @@ function observe(window: { observedAt: number; stableTime: number }, time: numbe
   window.observedAt = time;
   const gap = elapsed > dt + 1e-8;
   if (gap) window.stableTime = 0;
-  return { gap, duration: elapsed + 1e-8 < dt ? elapsed : dt };
+  return elapsed + 1e-8 < dt ? elapsed : dt;
 }
 
 /** 单次落脚的表项与测量值。只有真实触地且接重完成，才能读取新的输入。 */
@@ -62,13 +49,16 @@ export class WalkCycle {
   private current: {
     index: number;
     row: WalkCycleRow;
+    restart: boolean;
     startYaw: number;
     endYaw: number;
     swingAt: number;
+    startX: number;
+    startZ: number;
     target: Readonly<{ x: number; z: number; yaw: number }> | null;
     observedAt: number;
     stableTime: number;
-    contact: { time: number; error: number; observedAt: number; stableTime: number; slipTime: number } | null;
+    contact: { time: number; error: number; observedAt: number; stableTime: number } | null;
   } | null = null;
   private unavailable = false;
   private result: Readonly<WalkCycleResult> | null = null;
@@ -80,7 +70,7 @@ export class WalkCycle {
   get index() { return this.current?.index; }
   get closedCount() { return (this.last?.index ?? -1) + 1; }
 
-  open(index: number, stance: SingleLegSide): boolean {
+  open(index: number, stance: SingleLegSide, staggeredStart = false): boolean {
     if (this.current) return this.current.index === index && this.current.row.stance === stance;
     if (this.unavailable || index !== this.closedCount || this.last?.stopped || stance === this.last?.stance) return false;
     if (this.input.count !== null && index >= this.input.count) return false;
@@ -90,7 +80,7 @@ export class WalkCycle {
       return false;
     }
     this.current = {
-      index, row, startYaw: 0, endYaw: 0, swingAt: 0, target: null,
+      index, row, restart: index === 0 && staggeredStart, startYaw: 0, endYaw: 0, swingAt: 0, startX: 0, startZ: 0, target: null,
       observedAt: 0, stableTime: 0, contact: null,
     };
     return true;
@@ -107,6 +97,8 @@ export class WalkCycle {
     c.startYaw = heading - yaw0;
     c.endYaw = c.startYaw + row.stepYaw;
     c.swingAt = c.observedAt = time;
+    c.startX = start.com.x;
+    c.startZ = start.com.z;
     const end = heading + row.stepYaw;
     const fx = Math.cos(end), fz = -Math.sin(end);
     const ahead = (start.xcom.x - support.footX) * fx + (start.xcom.z - support.footZ) * fz;
@@ -122,9 +114,10 @@ export class WalkCycle {
     const dz = (c.target.z - z) * row.swingShift;
     const sample = (t: number) => {
       const u = clamp(t / row.swingTime, 0, 1);
-      const speed = t <= row.swingTime ? 2 * u / row.swingTime : 0;
+      // 连续步从抬脚起就向落点送重。
+      const speed = t <= row.swingTime ? 1 / row.swingTime : 0;
       return {
-        xcomRef: { x: x + dx * u * u, z: z + dz * u * u },
+        xcomRef: { x: x + dx * u, z: z + dz * u },
         xcomVelRef: { x: dx * speed, z: dz * speed },
       };
     };
@@ -141,18 +134,30 @@ export class WalkCycle {
     const c = this.current;
     // 起步时向当前支撑脚接重。摆动开始后必须已确认对侧脚落地。
     if (!c || (c.target ? !c.contact || c.row.stance === start.stance : c.row.stance !== start.stance)) return null;
-    // 错步重启时重心和脚下分力都按准备时长过渡，避免提前卸掉另一只脚。
-    return WalkCycle.loadFromRow(c.row, start, stopping, c.target ? c.row.loadTime : c.row.prepTime);
-  }
-
-  /** 下一个输入不在表中时，用刚闭合的表项安全回中，不再开步。 */
-  static loadFromRow(row: WalkCycleRow, start: TurnCycleBoundary, stopping: boolean, minTime = row.loadTime) {
+    const { row } = c;
+    const preparing = !c.target;
     const foot = start.feet[start.stance === 'l' ? 0 : 1];
-    const goal = stopping ? start.center : { x: foot.footX, z: foot.footZ };
+    const goal = stopping ? { ...start.center } : { x: foot.footX, z: foot.footZ };
+    if (preparing && c.restart && !stopping) {
+      goal.x += row.restartInset * (start.center.x - foot.footX);
+      goal.z += row.restartInset * (start.center.z - foot.footZ);
+    } else if (!preparing && !stopping) {
+      // 把接重参考放在新脚内侧，减小每步来回横摆。交接仍检验实测支撑区。
+      const { lateral, forward } = row.loadInset;
+      const dx = start.center.x - foot.footX, dz = start.center.z - foot.footZ;
+      const fx = Math.cos(start.bodyYaw), fz = -Math.sin(start.bodyYaw);
+      const adjust = (dx * fx + dz * fz) * (forward - lateral);
+      goal.x += lateral * dx;
+      goal.z += lateral * dz;
+      goal.x += fx * adjust;
+      goal.z += fz * adjust;
+    }
     const region = convexHullXZ(start.feet.flatMap(f => f.supportPolygon));
     const ref = loadReference(start.xcom, goal, start.com, lipmOmega(start.comY), region, row.captureMargin);
-    // 初速朝外时无限延长轨迹会放大反向位移。参考饱和后由实测位置、速度和载荷决定能否交接。
-    const loadTime = clamp(ref.minLoadTime * row.loadScale, minTime, row.maxLoadTime);
+    // 起步、停步的换重参考独立于连续步，实际交接仍取决于本拍的载荷、抓地与支撑区。
+    const tuning = preparing || stopping ? row.startStop : row;
+    const minTime = preparing ? row.prepTime : stopping ? row.startStop.minStopTime : row.loadTime;
+    const loadTime = clamp(ref.minLoadTime * tuning.loadScale, minTime, tuning.maxLoadTime);
     return { loadTime, stopping, sample: (t: number) => ref.sample(clamp(t / loadTime, 0, 1), loadTime) };
   }
 
@@ -160,8 +165,8 @@ export class WalkCycle {
   touchdown(foot: Stage0FootState, actualFootYaw: number, groundY: number, time: number, dt: number): boolean {
     const c = this.current;
     if (!c?.target || c.contact || c.row.stance === foot.side) return false;
-    const frame = observe(c, time, dt);
-    if (!frame) return false;
+    const duration = observe(c, time, dt);
+    if (duration === null) return false;
     const gate = evaluateTouchdownGate({
       kind: 'turn', isTurnPlan: true, alignMode: false, alignLandingStep: false,
       swingU: (time - c.swingAt) / c.row.swingTime,
@@ -169,10 +174,10 @@ export class WalkCycle {
       targetX: c.target.x, targetZ: c.target.z, actualFootYaw, targetFootYaw: c.target.yaw,
       footTilt: foot.footTilt, slipSpeed: foot.slipSpeed, contact: foot.contact,
     }, c.row.touch);
-    c.stableTime = gate.touchBase ? c.stableTime + frame.duration : 0;
+    c.stableTime = gate.touchBase ? c.stableTime + duration : 0;
     if (!gate.touchBase || c.stableTime < c.row.touch.hold) return false;
     c.contact = {
-      time, observedAt: time, stableTime: 0, slipTime: 0, error: Math.hypot(gate.xErr, gate.zErr),
+      time, observedAt: time, stableTime: 0, error: Math.hypot(gate.xErr, gate.zErr),
     };
     return true;
   }
@@ -183,13 +188,13 @@ export class WalkCycle {
     const c = this.current;
     if (!c?.contact || end.stance === c.row.stance || end.swing !== c.row.stance) return null;
     const { row, contact } = c;
-    const frame = observe(contact, time, dt);
-    if (!frame) return null;
+    const duration = observe(contact, time, dt);
+    if (duration === null) return null;
     const foot = end.feet[end.stance === 'l' ? 0 : 1];
     const old = end.feet[end.swing === 'l' ? 0 : 1];
     const handoff = evaluateTurnCycleHandoff({
       feet: end.feet, com: end.com, comY: end.comY, stance: end.swing, swing: end.stance,
-      margin: row.handoffMargin, loadShareMin: row.handoffShare,
+      margin: row.handoffMargin, loadShareMin: row.handoffShare, dynamic: true,
     });
     const speed = Math.hypot(end.com.vx, end.com.vz);
     const reasons = handoff.reasons;
@@ -197,31 +202,15 @@ export class WalkCycle {
     if (!old.contact && !(foot.contact && foot.fz >= row.handoffShare * pose.weight)) reasons.push('lost-support');
     if (!(Math.max(Math.abs(pose.roll), Math.abs(pose.pitch)) < row.maxBodyTilt)) reasons.push('body-tilt');
     if (!(foot.footTilt < row.maxFootTilt && (!old.contact || old.footTilt < row.maxFootTilt))) reasons.push('feet-tilt');
-    if (handoff.xcomStanceMargin === null) reasons.push('no-support-polygon');
-    if (frame.gap) contact.slipTime = 0;
-    // 旧脚卸载后，新脚反复打滑且外推重心逼近脚底边缘时，逐渐加强平贴反馈。
-    // 余量恢复即回到常规增益。力矩上限和交接门保持不变。
-    if (old.contact || !foot.contact || !(foot.fz >= row.handoffShare * pose.weight && speed <= row.handoffSpeed)) {
-      contact.slipTime = 0;
-    } else if (reasons.includes('grip-lost')) {
-      contact.slipTime += frame.duration;
-    }
-    // 打滑持续时，最多把介入边界向脚心移一个渐变区间，给脚掌留出恢复抓地的时间。
-    // 只调整反馈时机，不改变实测支撑余量和允许抬脚的条件。
-    const { slipTime, persistentSlip, marginRamp } = row.sole;
-    const sustained = clamp((contact.slipTime - persistentSlip) / slipTime, 0, 1);
-    const trigger = row.captureMargin + sustained * marginRamp;
     const margin = handoff.xcomStanceMargin;
-    const risk = margin !== null && contact.slipTime > slipTime
-      ? clamp((trigger - margin) / marginRamp, 0, 1) : 0;
-    const soleScale = 1 + (row.sole.maxGain - 1) * risk;
-    contact.stableTime = reasons.length ? 0 : contact.stableTime + frame.duration;
+    if (margin === null) reasons.push('no-support-polygon');
+    contact.stableTime = reasons.length ? 0 : contact.stableTime + duration;
     if (!reasons.length && (time - contact.time < row.minDoubleTime || contact.stableTime < row.handoffTime)) {
       reasons.push('settling');
     }
     handoff.ready = reasons.length === 0;
     if (handoff.ready && margin !== null) this.finish(end, yaw0, time, false, margin);
-    return { handoff, stableTime: contact.stableTime, speed, soleScale };
+    return { handoff, stableTime: contact.stableTime, speed };
   }
 
   /** 停步不用抬旧脚，只在双脚接住重心后收尾。 */
@@ -251,6 +240,7 @@ export class WalkCycle {
       landingError: c.contact.error, yawError: wrap(yaw0 + c.endYaw - end.bodyYaw),
       xcomMargin,
       endSpeed: Math.hypot(end.com.vx, end.com.vz), stopped,
+      forwardTravel: (end.com.x - c.startX) * Math.cos(end.bodyYaw) - (end.com.z - c.startZ) * Math.sin(end.bodyYaw),
     });
     this.current = null;
     return this.result;

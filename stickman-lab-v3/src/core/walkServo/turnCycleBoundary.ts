@@ -6,7 +6,7 @@
  *
  * 闭合条件取自 Stage0 的实测支撑状态。
  *   继续迈步时，新脚已接重、未打滑，允许旧脚卸载。停步时两脚都必须承重。
- *   COM/XCoM 在公共 AZR 内，继续迈步时还要进入新脚支撑区。
+ *   静态闭合检查 COM/XCoM。查表连续步另由 WalkCycle 按 XCoM 和实测载荷交接。
  *   下一周期的 stance/swing/中心/宽度/朝向全部从实测双脚重建，周期内状态清零。
  */
 import type { Stage0FootState } from '../servo/pipelineTypes';

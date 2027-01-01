@@ -16,6 +16,7 @@ import { computeWalkStage2 } from './walkStage2';
 import { armRolesOf, wholeStage0, wholeWeight, type CarryArmRoles } from '../servo/wholeBody';
 import { FastWalkEngine } from './fastWalkEngine';
 import type { WalkTurnOptions } from '../walkServo/turnPlanner';
+import type { WalkCycleResult } from '../walkServo/walkCycle';
 import type { StepPlan } from '../walkServo/walkStepPlan';
 
 type Phase = StepPhase;
@@ -60,6 +61,7 @@ export interface SingleLegState {
   completedSteps?: number;
   /** 走表时，触地后需完成接重才算闭合。 */
   closedCycles?: number;
+  lastCycle?: Readonly<WalkCycleResult>;
   pendingSupport?: SingleLegSide | null;
   frontFootSide?: SingleLegSide | null;
   stepWidth?: number;

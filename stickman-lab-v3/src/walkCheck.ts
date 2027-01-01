@@ -1,5 +1,22 @@
 // 页面验收输入。只生成指定长度的测试序列和画线采样，不参与追击或物理控制。
 import type { ArcSegmentTuning, WalkCycleInput } from './core/walkServo/arcSegmentTable';
+import type { WalkCycleResult } from './core/walkServo/walkCycle';
+
+/** 只统计已闭合周期，按实测时间加权，不把横向换重或预览线长度算进前进路程。 */
+export function walkPace(cycles: readonly WalkCycleResult[]) {
+  let seconds = 0, travel = 0;
+  for (const c of cycles) {
+    seconds += c.swingTime + c.loadTime;
+    travel += c.forwardTravel;
+  }
+  const steps = cycles.length;
+  return {
+    steps, seconds, travel,
+    cadence: seconds > 0 ? 60 * steps / seconds : 0,
+    stepLength: steps ? travel / steps : 0,
+    speed: seconds > 0 ? travel / seconds : 0,
+  };
+}
 
 export interface CheckSegment { steps: number; stepYaw: number }
 export function walkCheck(parts: readonly CheckSegment[]) {

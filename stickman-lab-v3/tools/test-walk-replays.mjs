@@ -23,7 +23,7 @@ if (process.argv.includes('--all')) {
   );
 }
 
-const probe = await buildProbe('_probe-walk-path.ts');
+const probe = await buildProbe('_probe-walk-path.ts', 'test-walk-replays');
 const run = promisify(execFile);
 let next = 0, passed = 0;
 async function replay() {
@@ -48,7 +48,7 @@ async function replay() {
       passed++;
       const metrics = report.stop || report.results.length > 1 ? ''
         : last.result.status === 'failed' ? last.result.reason
-        : `前进 ${last.speed.toFixed(4)} m/s  最小支撑余量 ${(last.minMargin * 1000).toFixed(1)} mm`;
+        : `步频 ${last.cadence.toFixed(1)} 步/分  前进 ${last.speed.toFixed(4)} m/s  最小支撑余量 ${(last.minMargin * 1000).toFixed(1)} mm`;
       console.log('PASS', label, '闭合', steps, '步', metrics);
     }
   }

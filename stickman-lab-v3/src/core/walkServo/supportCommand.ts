@@ -51,6 +51,8 @@ export interface TwoFootCopInput {
   /** 两脚支撑多边形（顺序与结果 c1/c2 一致）。 */
   poly1: readonly P2[];
   poly2: readonly P2[];
+  /** 两脚的实测中心。回中时优先调载荷，避免在两脚内侧边缘互相施压。 */
+  centers?: readonly [P2, P2];
   /** 第二脚 share 的允许范围（单/双支撑阶段门控后的结果）。 */
   share2Min: number;
   share2Max: number;
@@ -70,10 +72,22 @@ export interface TwoFootCopResult {
  * 先投影目标到两脚多边形、按投影参数求 share，再（可选）在固定 share 下迭代修正两脚 CoP。
  */
 export function allocateTwoFootCop(inp: TwoFootCopInput): TwoFootCopResult {
-  const a0 = projectToPolygonXZ(inp.target, inp.poly1);
-  const b0 = projectToPolygonXZ(inp.target, inp.poly2);
   const lo = clamp(Math.min(inp.share2Min, inp.share2Max), 0, 1);
   const hi = clamp(Math.max(inp.share2Min, inp.share2Max), 0, 1);
+  let target1 = inp.target, target2 = inp.target;
+  if (inp.centers) {
+    // 沿脚心连线的分量用载荷比例实现，剩下的偏移由两脚共同承担。
+    // 投影和下方的交替求解仍服从各脚支撑区与载荷上下限。
+    const [a, b] = inp.centers;
+    const vx = b.x - a.x, vz = b.z - a.z;
+    const dx = inp.target.x - a.x, dz = inp.target.z - a.z;
+    const vv = vx * vx + vz * vz;
+    const t = clamp(vv > 1e-10 ? (dx * vx + dz * vz) / vv : .5, lo, hi);
+    target1 = { x: a.x + dx - vx * t, z: a.z + dz - vz * t };
+    target2 = { x: b.x + dx - vx * t, z: b.z + dz - vz * t };
+  }
+  const a0 = projectToPolygonXZ(target1, inp.poly1);
+  const b0 = projectToPolygonXZ(target2, inp.poly2);
   let share2 = 0.5;
   const vx0 = b0.x - a0.x, vz0 = b0.z - a0.z;
   const vv0 = vx0 * vx0 + vz0 * vz0;

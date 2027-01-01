@@ -31,7 +31,7 @@ import {
 import { evaluateDoubleSupportGate, evaluateTouchdownGate } from '../walkServo/stepGate';
 import { TurnCycleCoordinator } from '../walkServo/turnCycleCommand';
 import { closeTurnCycle, makeTurnCycleBoundary, type TurnCycleBoundary } from '../walkServo/turnCycleBoundary';
-import { leadingFoot, soleMoment, WalkCycle } from '../walkServo/walkCycle';
+import { leadingFoot, WalkCycle } from '../walkServo/walkCycle';
 import { evaluateTurnCycleHandoff, type TurnCycleHandoffResult } from '../walkServo/turnCycleHandoff';
 import type { TurnCycleTimeline } from '../walkServo/turnCycleTimeline';
 import { planMirroredTurnCycle } from '../walkServo/turnRightTurnExecutor';
@@ -43,7 +43,7 @@ import {
   type GaitReference, type GaitTrackingGains,
 } from '../walkServo/gaitReference';
 import { allocateTwoFootCop, azrMargin, buildAllowableZmpRegion, estimateFootLocalHalfExtents, swingComCompensation } from '../walkServo/supportCommand';
-import { solveWalkStage1 } from '../walkServo/walkStage1';
+import { soleMoment, solveWalkStage1 } from '../walkServo/walkStage1';
 import { propose, PRI } from '../proposalBus';
 
 const envNum = (k: string, d: number): number => {
@@ -426,7 +426,7 @@ export class FastWalkEngine {
     this.modeT = 0;
     this.phase = 'prepare';
     this.phaseT = 0;
-    if (!this.stopRequested && this.cycle) this.openCycle();
+    if (!this.stopRequested && this.cycle) this.openCycle(!!front);
     this.prepEnd = this.alignMode
       ? Math.max(0.45, envNum('SQC_ALIGN_PREP_TIME', 0.9))
       : Math.max(0.25, this.cycle?.row?.prepTime ?? envNum('SQC_FAST_PREP_TIME', 1.4));
@@ -603,9 +603,9 @@ export class FastWalkEngine {
     return false;
   }
 
-  private openCycle(): boolean {
+  private openCycle(staggeredStart = false): boolean {
     if (!this.cycle) return true;
-    if (!this.cycle.open(this.completedSteps, this.stance)) return this.failCycle();
+    if (!this.cycle.open(this.completedSteps, this.stance, staggeredStart)) return this.failCycle();
     const row = this.cycle.row!;
     this.S = row.swingTime;
     this.D = row.ds;
@@ -782,7 +782,7 @@ export class FastWalkEngine {
     return true;
   }
 
-  /** load 周期规划：落地后从实测双脚重新生成 load 参考（终点=实际新支撑脚脚心）。 */
+  /** 落地后根据实测双脚和重心重新生成换重参考。 */
   private beginTurnLoadCycle(st: NonNullable<LowerBodyContext['stage0']>, yawNow: number): void {
     const geom = this.turnGeom;
     if (!geom) return;
@@ -919,6 +919,11 @@ export class FastWalkEngine {
         if (j === 2 && this.prevAnkleQ) this.prevAnkleQ[di] = q;
         s2.qRef[di] = q;
         let kpG = r[0], kdG = r[1];
+        // 快步的髋膝要在触地前完成制动。只调摆腿，支撑腿和脚踝沿用各自控制。
+        if (kind === 'swing' && j < 2 && this.cycle?.row) {
+          kpG *= this.cycle.row.swingGains.kp;
+          kdG *= this.cycle.row.swingGains.kd;
+        }
         if (this.turnMode && ax === 1) {
           const yg = Math.max(1, envNum('SQC_FAST_TURN_YAW_GAIN', 1));
           kpG *= yg; kdG *= yg;
@@ -1079,7 +1084,6 @@ export class FastWalkEngine {
 
     let gait = this.cycle?.row;
     let measuredHandoff: TurnCycleHandoffResult | undefined;
-    let soleScale = 1;
     if (this.mode === 'prep' && stepMark.first) {
       const arcPrep = this.turnInput?.mode === 'arc';
       const xi = xcomPoint({ x: st.comX, z: st.comZ, vx: st.comVX, vz: st.comVZ }, st.comY);
@@ -1146,9 +1150,8 @@ export class FastWalkEngine {
         });
         if (measured) {
           measuredHandoff = measured.handoff;
-          soleScale = measured.soleScale;
           this.gateDebug = {
-            stable: measuredHandoff.ready, handoffReady: measuredHandoff.ready, reasons: measuredHandoff.reasons, soleScale,
+            stable: measuredHandoff.ready, handoffReady: measuredHandoff.ready, reasons: measuredHandoff.reasons,
             loadDone: !!this.turnLoadCycle && this.modeT >= this.turnLoadCycle.loadTime,
             azrMargin: measuredHandoff.xcomAzrMargin, xcomStanceMargin: measuredHandoff.xcomStanceMargin,
             comSpeed: measured.speed, speedOk: measured.speed <= gait.handoffSpeed,
@@ -1162,8 +1165,9 @@ export class FastWalkEngine {
               this.startSwing(st, pelvisAngles[1], wf);
             } else {
               this.turnComIntegral = { x: 0, z: 0 };
-              this.turnLoadCycle = WalkCycle.loadFromRow(gait, boundary, true);
-              this.modeT = 0;
+              // 上一周期已经由新脚接住。缺表时用现有双脚锚点回中，不能再按换重初速推一次。
+              this.turnLoadCycle = null;
+              this.enterHold();
             }
           }
         }
@@ -2277,7 +2281,8 @@ export class FastWalkEngine {
         let share2Min = 0, share2Max = 1;
         if (this.mode === 'transfer' || this.mode === 'double') {
           share2Min = this.stopRequested ? 0.15 : 0.0;
-          share2Max = this.stopRequested ? 0.85 : 0.98;
+          // 触地即分配部分载荷，避免新脚在压力中心转移前再度离地。
+          share2Max = this.stopRequested ? 0.85 : gait ? 1 - gait.landingShare : 0.98;
         } else if (this.mode === 'hold') {
           const m = envNum('SQC_FAST_HOLD_MIN_SHARE', 0.15);
           share2Min = m; share2Max = 1 - m;
@@ -2289,6 +2294,9 @@ export class FastWalkEngine {
         }
         const alloc = allocateTwoFootCop({
           target: { x: tx, z: tz }, poly1: c1.poly, poly2: c2.poly,
+          centers: this.cycle && (this.mode === 'hold' || (this.mode === 'double' && this.stopRequested)
+            || (this.mode === 'prep' && this.turnLoadCycle))
+            ? [{ x: c1.f.footX, z: c1.f.footZ }, { x: c2.f.footX, z: c2.f.footZ }] : undefined,
           share2Min, share2Max, iterate: this.turnMode,
         });
         list = [
@@ -2366,6 +2374,10 @@ export class FastWalkEngine {
     }
     const stage1On = envNum('SQC_FAST_WALK_STAGE1', 1) !== 0;
     if (stage1On) {
+      // 换重中途收到停步时，旧脚可能已卸载。先由新脚维持水平支撑，待旧脚重新接触再按双脚回中。
+      const activeSupport = this.mode === 'swing' && !this.stopRequested
+        || this.mode === 'double' && (!this.stopRequested || !wf.contact);
+      const drive = gait && activeSupport ? { gain: gait.supportGain, cop: totalCop } : undefined;
       const targets = wrenches.filter((q) => q.share > 1e-5).map((q) => {
         let ankleGain = Math.max(0, envNum('SQC_FAST_STANCE_ANKLE_FF_GAIN', 1.0));
         const lowGain = Math.max(0, envNum('SQC_FAST_STANCE_ANKLE_FF_LOW_GAIN', 1.0));
@@ -2378,13 +2390,14 @@ export class FastWalkEngine {
           side: q.side,
           fz: q.share * weight * fyScale,
           copX: q.cop.x, copZ: q.cop.z,
-          fx: q.share * reactionX,
-          fzLat: q.share * reactionZ * fyScale,
+          // 查表连续步由 Stage1 按本拍法向力求两轴水平分量。其余模式沿用原来的力指令。
+          fx: drive ? undefined : q.share * reactionX,
+          fzLat: drive ? undefined : q.share * reactionZ * fyScale,
           contactYaw: q.share * contactYaw,
           ankleGain,
         };
       });
-      const s1 = solveWalkStage1({ w, st, targets, yawAware: this.turnMode });
+      const s1 = solveWalkStage1({ w, st, targets, drive, yawAware: this.turnMode });
       for (let i = 0; i < this.ff.length; i++) this.ff[i]! += s1.tau[i]!;
       for (const q of wrenches) {
         if (q.share <= 1e-5) continue;
@@ -2531,7 +2544,7 @@ export class FastWalkEngine {
     }
     // 只修正接重中的支撑脚，沿用同一条踝力矩输出。
     if (gait && !this.stopRequested && (this.mode === 'prep' || this.mode === 'double')) {
-      const moment = soleMoment(sf, weight, gait.sole, soleScale);
+      const moment = soleMoment(sf, weight, gait.sole);
       if (moment) addWorldMoment(w, this.ff, stanceLegJoints[2], [moment.x, 0, moment.z]);
     }
 
@@ -2745,7 +2758,7 @@ export class FastWalkEngine {
       if (confirmed.stopNow) { this.debugStopCause = 'stepMarkerStopNow'; this.stopRequested = true; }
       this.stance = candidate;
       this.swing = old;
-      // 原地转向：落地后立即从实测双脚/COM 重规划 load 相位（终点=实际新支撑脚脚心）。
+      // 落地后立即从实测双脚和重心重新生成接重相位。
       if (this.turnMode && (this.turnGeom?.opt.mode === 'in-place' || this.turnGeom?.opt.mode === 'arc')) this.beginTurnLoadCycle(st, pelvisAngles[1]);
       this.mode = 'double';
       this.doublePhase = 'correct';
@@ -2839,7 +2852,7 @@ export class FastWalkEngine {
       landingTarget: extra ? { x: extra.swingTargetX, y: extra.swingTargetY, z: extra.swingTargetZ, yaw: 0 } : undefined,
       landingError: extra ? Math.hypot(wf.footX - extra.swingTargetX, wf.footZ - extra.swingTargetZ) : undefined,
       stepMode: this.cycle?.closedCount === 0 ? 'first' : 'repeat', completedSteps: this.completedSteps,
-      closedCycles: this.cycle?.closedCount, pendingSupport: null,
+      closedCycles: this.cycle?.closedCount, lastCycle: this.cycle?.last ?? undefined, pendingSupport: null,
       slipStop: this.slipStop, slipStopReason: this.slipStopReason || undefined,
       frontFootSide: this.frontFootSide, stepWidth: this.cycle?.row?.width ?? this.lanes.l - this.lanes.r,
       singleBlend: extra?.wrenches.length === 1 ? 1 : 0, carryWeight: 0,

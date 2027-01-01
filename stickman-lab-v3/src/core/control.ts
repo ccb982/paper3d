@@ -296,6 +296,7 @@ export class ControlModule {
   /** 只有成功接单才换编号，旧请求不能停掉下一条行走。 */
   get walkId(): number { return this.walkSequence; }
   get walkStepsDone(): number { return this.walkCommand.stepsDone; }
+  get walkLastCycle() { return this.walkCommand.lastCycle; }
   get walkResult() { return this.walkCommand.result; }
   get walkPhase(): string | null { return this.walkOn ? this.walkCommand.phase : null; }
 

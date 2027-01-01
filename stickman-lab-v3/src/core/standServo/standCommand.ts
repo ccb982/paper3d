@@ -154,12 +154,11 @@ export class StandServoCommand implements LowerBodyCommand {
     const stance = readStanceFrame(ctx.world);
     const staggered = stance.staggered;
 
-    // Staggered stance: COM target is the actual support-hull centroid; keep
-    // active balance feedback and never hold a stale walk CoP target.
+    // 查表步延续停步时的双脚中点，防止脚掌滚动改变接触凸包后又把支撑目标拉偏。
     const standGeo = st0 ? standSupportGeometry(st0) : null;
     if (staggered && st0 && standGeo) {
-      this.stanceCenterX = standGeo.centroid.x;
-      this.stanceCenterZ = standGeo.centroid.z;
+      this.stanceCenterX = this.cycleStance ? (st0.feet[0].footX + st0.feet[1].footX) * .5 : standGeo.centroid.x;
+      this.stanceCenterZ = this.cycleStance ? (st0.feet[0].footZ + st0.feet[1].footZ) * .5 : standGeo.centroid.z;
       this.handoffBalance = true;
       this.handoffSupport = null;
       ctx.setComTarget?.(this.stanceCenterX, this.stanceCenterZ);
@@ -195,7 +194,9 @@ export class StandServoCommand implements LowerBodyCommand {
       this.handoffSupport = null;
       if (!target && this.handoffBalance) {
         const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
-        const kp = Math.max(0, Number(env.SQC_STAND_HANDOFF_KP ?? 3.0) || 0);
+        // 短步停下时两脚在前向重叠，过大的回中增益会把压力中心推至后缘。
+        // 查表步交回站立后让 Stage1 先吸收剩余速度，再缓和回中。
+        const kp = Math.max(0, Number(env.SQC_STAND_HANDOFF_KP ?? (this.cycleStance ? 1 : 3)) || 0);
         const h = Math.max(0.55, comYNow || 0.94);
         const om = Math.sqrt(9.81 / h);
         const fx = staggered ? this.stanceCenterX : 0.5 * (Number(st0.feet[0]?.footX ?? 0) + Number(st0.feet[1]?.footX ?? 0));
@@ -206,7 +207,7 @@ export class StandServoCommand implements LowerBodyCommand {
           // 行走→站立：在捕获点目标上加入适度速度阻尼（kv 可调），避免步行末速在站立
           // 首秒内把 COM 横向甩出 5cm，同时不像满 DCM 那样把 CoP 目标推到支撑边缘饱和。
           const envH = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
-          const kv = Math.max(0, Number(envH.SQC_STAND_WALK_HANDOFF_KV ?? 1.5) || 0);
+          const kv = Math.max(0, Number(envH.SQC_STAND_WALK_HANDOFF_KV ?? (this.cycleStance ? 2 : 1.5)) || 0);
           const damp = (1 + kv) / om;
           target = {
             copX: cx + damp * cvx + kp * (cx - fx),

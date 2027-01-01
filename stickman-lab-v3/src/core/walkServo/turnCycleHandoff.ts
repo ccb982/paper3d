@@ -3,7 +3,7 @@
  *
  * 周期边界不是“yaw/位置容差过了就算”，而是 Stage0 公共支撑事实：
  *   - 新支撑脚真实接触、已承重且未打滑，旧脚允许卸载；
- *   - COM 与 XCoM 都落在双脚公共 AZR 内（可支撑、可捕获）；
+ *   - XCoM 进入公共 AZR 和新脚支撑区。静态交接还要求 COM 同时进入；
  *   - 交接后下一周期全部从实测双脚重新初始化（中点/宽度/角色互换），
  *     交接不需要转向方向和后续步输入。
  */
@@ -23,6 +23,8 @@ export interface TurnCycleHandoffInput {
   margin?: number;
   /** 交接时新支撑脚最小载荷份额（缺省 0.52，与直行双支撑 stanceMinFrac 同口径）。 */
   loadShareMin?: number;
+  /** 连续步可带速交接，外推重心必须已可由新脚接住。原地转向沿用静态交接。 */
+  dynamic?: boolean;
 }
 
 export interface TurnCycleHandoffResult {
@@ -66,19 +68,16 @@ export function evaluateTurnCycleHandoff(inp: TurnCycleHandoffInput): TurnCycleH
   const xcom = xcomPoint(inp.com, inp.comY);
   const comM = azr.length >= 3 ? azrMargin({ x: inp.com.x, z: inp.com.z }, azr) : -1;
   const xcomM = azr.length >= 3 ? azrMargin(xcom, azr) : -1;
-  if (comM < 0) reasons.push('com-outside-azr');
+  if (!inp.dynamic && comM < 0) reasons.push('com-outside-azr');
   if (xcomM < 0) reasons.push('xcom-outside-azr');
-  // 周期边界取“行走式双支撑换重”：新脚已承重 >52%，COM/XCoM 在双脚 AZR 且进入新脚实际支撑区
-  // （接触多边形/支撑 AABB，而非更窄的 CWC）。把 COM 完全收进新脚脚心由下一周期 swing 的
-  // XCoM 参考（支撑脚脚心）+ 单支撑控制完成（与直行换侧相同）；若在这里要求 CWC 单支撑捕获，
-  // 等于要求在双支撑里完成 100% 侧向移重，窄脚宽下 CoP 权限不够会卡死/前倒。
+  // 连续步允许当前重心仍在两脚之间，下一拍由新脚支撑。未放宽外推重心边界。
   const ns = newFoot;
   const m = Math.max(0, inp.margin ?? 0);
   const hull = ns.supportPolygon;
   let xcomStanceMargin: number | null = null;
   if (hull?.length >= 3) {
     xcomStanceMargin = azrMargin(xcom, hull);
-    if (azrMargin(inp.com, hull) < m) reasons.push('com-outside-next-stance');
+    if (!inp.dynamic && azrMargin(inp.com, hull) < m) reasons.push('com-outside-next-stance');
     if (xcomStanceMargin < m) reasons.push('xcom-outside-next-stance');
   } else {
     const bounds = {
@@ -87,7 +86,7 @@ export function evaluateTurnCycleHandoff(inp: TurnCycleHandoffInput): TurnCycleH
     };
     const inNew = (p: { x: number; z: number }): boolean =>
       p.x >= bounds.minX && p.x <= bounds.maxX && p.z >= bounds.minZ && p.z <= bounds.maxZ;
-    if (!inNew({ x: inp.com.x, z: inp.com.z })) reasons.push('com-outside-next-stance');
+    if (!inp.dynamic && !inNew({ x: inp.com.x, z: inp.com.z })) reasons.push('com-outside-next-stance');
     if (!inNew(xcom)) reasons.push('xcom-outside-next-stance');
   }
   const center = { x: 0.5 * (fl.footX + fr.footX), z: 0.5 * (fl.footZ + fr.footZ) };

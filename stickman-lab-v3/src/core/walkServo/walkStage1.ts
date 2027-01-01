@@ -9,7 +9,8 @@
  *   × 不写 qRef/kp/kd、不改姿态、不直接写最终力矩（最终仍 PD + ff）
  */
 import type { World } from '../world';
-import type { Stage0State } from '../servo/pipelineTypes';
+import type { WalkCycleRow } from './arcSegmentTable';
+import type { Stage0FootState, Stage0State } from '../servo/pipelineTypes';
 import { addWorldMoment } from '../singleLegServo/singleLegSupport';
 import { buildAllowableZmpRegion, azrMargin } from './supportCommand';
 
@@ -32,11 +33,54 @@ export interface WalkStage1Input {
   w: World;
   st: Stage0State;
   targets: WalkStage1FootTarget[];
+  /** 连续行走的支撑方向。使用双脚分配完成后的总压力中心，避免换重时两脚对拉。 */
+  drive?: WalkSupportDrive;
   /** 转向/任意朝向时可开启 heading-local 矢状面（当前仅保留接口，三轴力矩映射天然世界系）。 */
   yawAware?: boolean;
 }
 
+export interface WalkSupportDrive {
+  cop: Readonly<{ x: number; z: number }>;
+  gain: number;
+}
+
+/** 沿总 CoP 指向重心的方向施加支撑反力。水平分量随该脚法向载荷变化，按摩擦圆限幅。 */
+export function walkSupportForce(
+  com: Pick<Stage0State, 'comX' | 'comY' | 'comZ'>,
+  drive: WalkSupportDrive,
+  fz: number, contact: boolean, mu: number,
+) {
+  if (!contact || !(fz > 0 && mu > 0 && drive.gain > 0)) return { fx: 0, fzLat: 0 };
+  const h = Math.max(0.55, com.comY);
+  const fx = fz * (drive.gain * (com.comX - drive.cop.x) / h);
+  const fzLat = fz * (drive.gain * (com.comZ - drive.cop.z) / h);
+  const force = Math.hypot(fx, fzLat);
+  if (!Number.isFinite(force)) return { fx: 0, fzLat: 0 };
+  const limit = fz * mu;
+  if (force <= limit) return { fx, fzLat };
+  const scale = limit / force;
+  return { fx: fx * scale, fzLat: fzLat * scale };
+}
+
+/** 换重的平贴反馈。沿脚底法线 × 竖直方向回正，随实测载荷和倾角渐入。 */
+export function soleMoment(foot: Stage0FootState, weight: number, tuning: WalkCycleRow['sole']) {
+  const { load, loadRamp, tilt, ramp, kp, kd, limit } = tuning;
+  if (!foot.contact || !Number.isFinite(foot.fz) || !(weight > 0 && foot.fz > weight * load && foot.footTilt > tilt)) return null;
+  const [nx, , nz] = foot.soleNormalWorld;
+  const [wx, , wz] = foot.footAngularVelocity;
+  const gain = Math.min(1, (foot.footTilt - tilt) / ramp);
+  const k = kp * gain, d = kd * gain;
+  const share = Math.min(1, (foot.fz / weight - load) / loadRamp);
+  const x = share * (-k * nz - d * wx), z = share * (k * nx - d * wz);
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+  const cap = limit / Math.max(limit, Math.hypot(x, z));
+  return { x: x * cap, z: z * cap };
+}
+
 export interface WalkStage1FootResult {
+  /** 进入支撑力矩解算的水平反力（N，世界系 X/Z）。 */
+  fx: number;
+  fzLat: number;
   side: 'l' | 'r';
   fz: number;
   copX: number;
@@ -210,7 +254,11 @@ export function solveWalkStage1(inp: WalkStage1Input): WalkStage1Output {
     azrWeight += fzClamped;
     azrCopX += fzClamped * clip.x;
     azrCopZ += fzClamped * clip.z;
+    const { fx, fzLat } = inp.drive
+      ? walkSupportForce(st, inp.drive, fzClamped, contactOk, foot?.cwc?.mu ?? 0)
+      : { fx: t.fx ?? 0, fzLat: t.fzLat ?? 0 };
     perFoot.push({
+      fx, fzLat,
       side: t.side, fz: fzClamped, copX: t.copX, copZ: t.copZ,
       copClippedX: clip.x, copClippedZ: clip.z, clipped: clip.clipped || fzClipped,
       copMarginX: clip.marginX, copMarginZ: clip.marginZ,
@@ -230,10 +278,8 @@ export function solveWalkStage1(inp: WalkStage1Input): WalkStage1Output {
       slipMax = Math.max(slipMax, Number(foot.slipSpeed ?? 0) || 0);
     }
 
-    // 接触 wrench：竖向力在 clipped CoP，加命令层水平力/接触 yaw 矩。
+    // 竖向力、水平支撑反力和接触偏航矩共用同一条三轴映射。
     const wfz = fzClamped;
-    const fx = t.fx ?? 0;
-    const fzLat = t.fzLat ?? 0;
     const yawM = t.contactYaw ?? 0;
     const ankleGain = Math.max(0, t.ankleGain ?? 1);
     const legs: Array<{ axes: [number, number, number]; gain: number }> = [

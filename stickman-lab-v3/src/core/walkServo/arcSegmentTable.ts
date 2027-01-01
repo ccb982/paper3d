@@ -15,7 +15,19 @@ export interface ArcSegmentTuning {
   loadTime: number;
   /** 换重参考的上限。只限制参考，不超时放行。 */
   maxLoadTime: number;
-  /** 弧线换重允许的 COM 残余速度。 */
+  /** 连续步接重时，从新脚心朝两脚中点内收的比例，分身体前向和侧向。 */
+  loadInset: Readonly<{ forward: number; lateral: number }>;
+  /** 两脚接触时，给新落地脚预留的最小目标载荷份额。 */
+  landingShare: number;
+  /** 起步与停步的换重时长独立于连续步。 */
+  startStop: Readonly<{ loadScale: number; minStopTime: number; maxLoadTime: number }>;
+  /** 错步重启只调整起步换重目标，避免横向冲出承重脚。 */
+  restartInset: number;
+  /** 短时摆腿的髋、膝角度跟踪和阻尼倍率。 */
+  swingGains: Readonly<{ kp: number; kd: number }>;
+  /** Stage1 水平支撑增益。1 表示沿总压力中心到重心的连线施力。 */
+  supportGain: number;
+  /** 带速交接的重心水平速度上限。 */
   handoffSpeed: number;
   targetSpeed: number;
   forwardSpeed: number;
@@ -58,10 +70,6 @@ export interface ArcSegmentTuning {
   /** 换重时，承重脚踝的平贴反馈。角度 rad，力矩 N·m。 */
   sole: Readonly<{
     load: number; loadRamp: number; tilt: number; ramp: number; kp: number; kd: number; limit: number;
-    /** 打滑累计到 slipTime 后按余量纠偏。达到 persistentSlip 后再用 slipTime 逐渐提前介入。 */
-    slipTime: number; persistentSlip: number;
-    /** 支撑余量渐变区间（m）和贴地增益上限。 */
-    marginRamp: number; maxGain: number;
   }>;
   /** 探针验收通过才置 true。 */
   stable: boolean;
@@ -72,51 +80,56 @@ export const ARC_SEGMENT_TABLE: readonly ArcSegmentTuning[] = Object.freeze([
     absDelta: 0.25,
     prepTime: 1.4,
     prepMin: 1.4,
-    swingTime: 0.66,
+    swingTime: 0.32,
     ds: 0.15,
-    loadTime: 0.5,
-    maxLoadTime: 1.85,
-    handoffSpeed: 0.18,
+    loadTime: 0.20,
+    maxLoadTime: 0.32,
+    loadInset: Object.freeze({ forward: 0.10, lateral: 0.36 }),
+    landingShare: 0.16,
+    startStop: Object.freeze({ loadScale: 1.25, minStopTime: 0.5, maxLoadTime: 1.85 }),
+    restartInset: 0.25,
+    swingGains: Object.freeze({ kp: 2, kd: 2.25 }),
+    supportGain: 1,
+    handoffSpeed: 0.66,
     targetSpeed: 0.2,
     forwardSpeed: 0.24,
     radius: 0.85,
-    stepLength: 0.117,
+    stepLength: 0.11,
     maxSegments: 6,
-    width: 0.235,
-    toeOut: 25 * Math.PI / 180,
-    leadScale: 0.61,
-    leadGain: 1,
+    width: 0.16,
+    toeOut: 0.21,
+    leadScale: 0.52,
+    leadGain: 0.32,
     minLead: 0.03,
-    maxLead: 0.16,
-    swingShift: 0.07,
-    clearance: 0.055,
+    maxLead: 0.122,
+    swingShift: 0.55,
+    clearance: 0.035,
     yawCorrection: 0.15,
     prepMargin: 0.008,
     prepShare: 0.5,
     prepSpeed: 0.09,
     prepHold: 0.05,
     prepTimeout: 4,
-    singleHipGain: 1.5,
+    singleHipGain: 0.7,
     loadHipGain: 2,
     loadHipDamping: 0.25,
     hipLimit: 0.09,
-    captureMargin: 0.022,
-    loadScale: 1.25,
+    captureMargin: 0.016,
+    loadScale: 0.55,
     handoffMargin: 0,
     handoffShare: 0.52,
-    handoffTime: 0.025,
+    handoffTime: 0.012,
     minDoubleTime: 0.06,
     maxBodyTilt: 0.35,
     maxFootTilt: 0.35,
     stopMargin: 0.004,
     stopSpeed: 0.28,
     touch: Object.freeze({
-      xErrMax: 0.06, zErrMax: 0.08, heightMax: 0.012, minU: 0.80, tiltDeg: 18,
-      slipMax: 0.08, yawMax: 0.22, requireYaw: true, allowNoContact: false, hold: 0.08,
+      xErrMax: 0.08, zErrMax: 0.08, radialErrMax: 0.08, heightMax: 0.012, minU: 0.80, tiltDeg: 18,
+      slipMax: 0.17, yawMax: 0.22, requireYaw: true, allowNoContact: false, hold: 0.018,
     }),
     sole: Object.freeze({
       load: 0.25, loadRamp: 0.55, tilt: 0.07, ramp: 0.06, kp: 380, kd: 2, limit: 55,
-      slipTime: 0.04, persistentSlip: 0.12, marginRamp: 0.012, maxGain: 2.5,
     }),
     stable: true,
   }),

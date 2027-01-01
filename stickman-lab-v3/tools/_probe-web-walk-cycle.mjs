@@ -96,6 +96,15 @@ try {
     check(rows.every((r, i) => r.index === i && r.stance !== rows[i - 1]?.stance && !r.stopped
       && r.stepYaw === commands[i] && r.swingTime > 0 && r.loadTime > 0
       && r.landingError <= .10 && Math.abs(r.yawError) <= .22 && r.xcomMargin >= 0), '闭合残差异常');
+    const window = rows.slice(-10);
+    const seconds = window.reduce((t, c) => t + c.swingTime + c.loadTime, 0);
+    const recentSpeed = window.reduce((d, c) => d + c.forwardTravel, 0) / seconds;
+    const recentLength = recentSpeed * seconds / window.length;
+    const stepLength = rows.reduce((d, c) => d + c.forwardTravel, 0) / count;
+    const cadence = 60 * count / rows.reduce((t, c) => t + c.swingTime + c.loadTime, 0);
+    check(Math.abs(state().pace.cadence - 600 / seconds) < 1e-8, '最近十步步频累计错误');
+    check(state().pace.steps === 10 && Math.abs(state().pace.speed - recentSpeed) < 1e-8, '最近十步速度累计错误');
+    check(Math.abs(state().pace.stepLength - recentLength) < 1e-8, '最近十步步距累计错误');
     const elapsed = sim.clock - t0;
     advance(state());
     check(travel > .04 * count, '前向位移不足');
@@ -108,7 +117,8 @@ try {
     check(visible('#walk-summary') && !visible('#hud-details') && visible('#walk-details')
       && summary.includes(`第 ${batches + 1} 批`) && summary.includes(`种子 ${initial.seed}`)
       && summary.includes(`已闭合 0/${state().planSteps} 步`) && summary.includes(`累计 ${count} 步`)
-      && summary.includes('支撑余量'), '随机行走摘要与闭合数不符');
+      && summary.includes('支撑余量') && summary.includes(`近10步 · ${Math.round(600 / seconds)} 步/分`)
+      && summary.includes(`${Math.round(100 * recentLength)} cm/步 · ${recentSpeed.toFixed(2)} m/s`), '随机行走摘要与闭合数不符');
     click('#walk-details');
     await next();
     check(visible('#hud-details') && document.querySelector('#hud-details').textContent.includes('动作: 行走'), '完整行走数据');
@@ -150,7 +160,7 @@ try {
     await wait(() => sim.clock >= resting + 3, 4);
     check(!resumed.failure && resumed.totalCompleted === 4 && g.__SQC_TURN_CYCLE.last?.stopped
       && g.__SQC_WALK_RESULT?.status === 'completed' && !state().busy && state().y > .86, '再次起步后停步异常');
-    return { plans, count, elapsed, travel, speed: travel / elapsed, low, preps, swings, stopped: stopped.totalCompleted,
+    return { plans, count, elapsed, travel, cadence, stepLength, speed: travel / elapsed, low, preps, swings, stopped: stopped.totalCompleted,
       restarted: resumed.totalCompleted,
       minMargin: Math.min(...rows.map(s => s.xcomMargin)),
       maxLandingError: Math.max(...rows.map(s => s.landingError)),

@@ -39,6 +39,7 @@ export class WalkServoCommand implements LowerBodyCommand {
   private stopping = false;
   private initialCount = 0;
   private confirmedCount = 0;
+  private closedCycle: SingleLegState['lastCycle'];
   private observedPhase: SingleLegState['phase'] | null = null;
   private outcome: Readonly<WalkResult> | null = null;
   private finished = false;
@@ -57,6 +58,7 @@ export class WalkServoCommand implements LowerBodyCommand {
   get usesCycleTable(): boolean { return !!this.turn?.cycles; }
   /** 本轮已完成的步数（相对 start 时）。 */
   get stepsDone(): number { return this.confirmedCount; }
+  get lastCycle() { return this.closedCycle; }
   get phase(): SingleLegState['phase'] | null { return this.observedPhase; }
   get result() { return this.outcome; }
 
@@ -69,6 +71,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     this.handoff.reset();
     this.initialCount = 0;
     this.confirmedCount = 0;
+    this.closedCycle = undefined;
     this.observedPhase = null;
     this.outcome = null;
     delete debug.__SQC_WALK_STATE;
@@ -153,6 +156,7 @@ export class WalkServoCommand implements LowerBodyCommand {
     if (!s) return out;
     const count = (s.completedSteps ?? 0) - this.initialCount;
     this.confirmedCount = s.closedCycles ?? Math.max(0, count);
+    this.closedCycle = s.lastCycle;
     this.observedPhase = s.phase;
     const held = s.phase === 'hold';
     if (s.slipStop && !this.stopping) {

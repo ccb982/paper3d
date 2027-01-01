@@ -12,10 +12,11 @@ import { mkdirSync, existsSync } from 'node:fs';
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 
-export async function buildProbe(entryTs) {
+export async function buildProbe(entryTs, name = basename(entryTs, '.ts')) {
   const outDir = join(root, '.tmp');
   mkdirSync(outDir, { recursive: true });
-  const outfile = join(outDir, basename(entryTs).replace(/\.ts$/, '.bundle.mjs'));
+  // 长批次与单次回放分开打包，避免调试时替换了批次后半段的程序。
+  const outfile = join(outDir, basename(name) + '.bundle.mjs');
 
   let esbuild;
   try {

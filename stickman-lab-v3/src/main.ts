@@ -46,7 +46,7 @@ import { HaimaoPilot } from './core/chase/haimaoPilot';
 import { cycleWalk, lookupArcSegment } from './core/walkServo/arcSegmentTable';
 import type { WalkCycleResult } from './core/walkServo/walkCycle';
 import type { WalkState } from './core/walkServo/walkCommand';
-import { randomWalkStream, singleArcCheck, type WalkCheck } from './walkCheck';
+import { randomWalkStream, singleArcCheck, walkPace, type WalkCheck } from './walkCheck';
 import { seededRandom } from './seededRandom';
 import type { ChaseDecision, ChaseCapabilities } from './core/chase/chaseTypes';
 import type { TargetSnapshot } from './core/chase/chaseTypes';
@@ -1525,6 +1525,8 @@ async function boot(): Promise<void> {
         sim.reset();
         walking = freePlan = freeStream = null;
         freeCompleted = freeArcNextAt = terrainClock = 0;
+        recentCycles.length = 0;
+        pace = walkPace(recentCycles);
         freeFailure = null;
         checkRandom = seededRandom(checkSeed);
         clearFreeArcVisual();
@@ -1844,6 +1846,8 @@ async function boot(): Promise<void> {
   let freePlan: WalkCheck | null = null;
   let freeStream: ReturnType<typeof randomWalkStream> | null = null;
   let freeCompleted = 0;
+  const recentCycles: WalkCycleResult[] = [];
+  let pace = walkPace(recentCycles);
   let freeFailure: string | null = null;
 
   function ownsWalk(owner: 'free' | 'chase'): boolean {
@@ -1860,6 +1864,8 @@ async function boot(): Promise<void> {
     freeStream = 'current' in source ? source : null;
     freePlan = check;
     freeCompleted = 0;
+    recentCycles.length = 0;
+    pace = walkPace(recentCycles);
     freeFailure = null;
     drawFreeArcPath(check, walkRow.stepLength);
     return true;
@@ -1867,6 +1873,14 @@ async function boot(): Promise<void> {
   // 物理步结束时处理交接。暂停没有物理步，快进和单帧运行也不会跳过交接。
   function tickWalkCheck(): void {
     if (walking?.owner === 'free' && walking.id === control.walkId) {
+      if (control.walkStepsDone > freeCompleted) {
+        const last = control.walkLastCycle;
+        if (last && last.index + 1 === control.walkStepsDone && !last.stopped) {
+          recentCycles.push(last);
+          if (recentCycles.length > 10) recentCycles.shift();
+          pace = walkPace(recentCycles);
+        }
+      }
       freeCompleted = control.walkStepsDone;
       if (walkRow && freeStream && freePlan !== freeStream.current) {
         freePlan = freeStream.current;
@@ -2100,7 +2114,7 @@ async function boot(): Promise<void> {
     return {
       seed: checkSeed, enabled: freeArcEnabled, active, busy: control.walkActive || control.singleLegActive || control.standTurnBusy,
       id: active ? control.walkId : null, phase: active ? control.walkPhase : null,
-      batch: freeStream?.batch ?? 0, totalCompleted, continuous: !!freeStream, failure: freeFailure,
+      batch: freeStream?.batch ?? 0, totalCompleted, pace: { ...pace }, continuous: !!freeStream, failure: freeFailure,
       delta: freePlan?.headingDelta ?? 0, stepDelta: seg?.stepYaw ?? 0,
       completed, planSteps, remainSteps: active ? Math.max(0, planSteps - completed) : 0,
       segment: seg?.index ?? 0, segments: freePlan?.segments.length ?? 0, segmentSteps: seg?.steps ?? 0,
@@ -3271,11 +3285,11 @@ ${jointDump().join('\n')}`;
       return;
     }
     const { __SQC_WALK_STATE: ws, __SQC_TURN_CYCLE: cycle } = globalThis as {
-      __SQC_WALK_STATE?: WalkState; __SQC_TURN_CYCLE?: { last?: WalkCycleResult; reasons?: string[] };
+      __SQC_WALK_STATE?: WalkState; __SQC_TURN_CYCLE?: { reasons?: string[] };
     };
     const total = control.walkStepsDone;
     const done = total - (freeStream?.start ?? 0);
-    const last = total > 0 ? cycle?.last : null;
+    const last = control.walkLastCycle;
     const stepYaw = freePlan.segmentAt(done)?.stepYaw ?? 0;
     const direction = stepYaw < 0 ? '左转' : stepYaw > 0 ? '右转' : '直行';
     const side = ws?.stanceSide === 'l' ? '左脚' : '右脚';
@@ -3284,12 +3298,15 @@ ${jointDump().join('\n')}`;
       : ws?.phase === 'settle' ? `${side}已落地 · ${loadMessages[cycle?.reasons?.[0] ?? ''] ?? '确认承重'}`
       : (ws?.stanceSide ? side + '支撑 · ' : '') + (phases[ws?.phase ?? ''] ?? '准备');
     const title = freeStream ? `随机行走 · 第 ${freeStream.batch + 1} 批 · 种子 ${checkSeed}` : '手动行走';
+    const rhythm = pace.steps
+      ? `近${pace.steps}步 · ${Math.round(pace.cadence)} 步/分 · ${Math.round(pace.stepLength * 100)} cm/步 · ${pace.speed.toFixed(2)} m/s`
+      : '等待首步闭合';
     const detail = last
       ? `上一步落脚偏差 ${Math.round(last.landingError * 1000)} mm · 朝向误差 ${(last.yawError * 180 / Math.PI).toFixed(1)}°\n`
         + `支撑余量 ${Math.round(last.xcomMargin * 1000)} mm · 换重 ${last.loadTime.toFixed(2)} s`
-      : '等待首步闭合';
+      : '';
     walkSummary.textContent = `${title}\n已闭合 ${done}/${freePlan.input.count} 步 · 累计 ${total} 步\n`
-      + `${direction} · ${phase}\n${detail}\n`;
+      + `${direction} · ${phase}\n${rhythm}\n${detail}\n`;
   }
   let fpsN = 0, fpsShown = 0, fpsT = 0;
   function updateHud(now: number): void {
