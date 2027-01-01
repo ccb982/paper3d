@@ -30,7 +30,7 @@ import { applyHandPose, applyArmPose, BOMB_RADIUS, palmPoint, propAnchor, guardP
 import { ATTACK_SPECS, CombatArena, type AttackKind, type AttackSpec, type CombatWeapon } from './core/combat/combatArena';
 import { CombatDirector } from './core/combat/combatDirector';
 import { combatArmPoses, combatTorsoPose } from './core/combat/combatArmPoses';
-import { resetJumpHome, readSquatStanceFrame } from './core/squatStance';
+import { resetJumpHome } from './core/squatStance';
 import { supportCleanReset } from './core/servo/supportClean';
 import { resetRescueState } from './core/servo/rescue';
 import { WalkDisturbanceDirector } from './core/walkServo/walkDisturbance';
@@ -52,8 +52,11 @@ import type { ChaseAction, ChaseDecision, ChaseInput } from './core/chase/chaseT
 import type { PilotHost } from './core/chase/haimaoPilot';
 import type { Stage0State } from './core/servo/pipelineTypes';
 import { standingReady } from './core/standServo/standingReady';
-import { GroundSupport, canStand, pointAt, groundAt, recoveryPoint } from './core/chase/groundSupport';
+import { GroundSupport, canStand, needsJump, pointAt, groundAt, recoveryPoint } from './core/chase/groundSupport';
 import { Flight } from './core/chase/flight';
+import { DashAttack } from './core/chase/dashAttack';
+import { SkillCooldowns } from './core/chase/skills';
+import { FrameClock } from './frameClock';
 import { jumpPoint } from './core/chase/chasePlanner';
 
 const q = new URLSearchParams(location.search);
@@ -213,24 +216,13 @@ async function boot(): Promise<void> {
   let squatRt: SquatRuntime | null = null;
 
   const support = new GroundSupport();
-  let jumpFlight: {
-    motion: Flight | null;
-    previous: World['externalStepHook'];
-    hook: World['externalStepHook'];
-    fixedFeet: Record<string, string | undefined>;
-  } | null = null;
-
+  const cooldowns = new SkillCooldowns();
+  let jumpFlight: Flight | null = null;
   function clearJumpFlight(): void {
-    if (!jumpFlight) return;
-    const { motion, hook, previous, fixedFeet } = jumpFlight;
-    motion?.dispose();
-    if (sim.externalStepHook === hook) sim.externalStepHook = previous;
-    for (const [k, v] of Object.entries(fixedFeet)) {
-      if (v === undefined) delete __ENV[k]; else __ENV[k] = v;
-    }
+    jumpFlight?.dispose();
     jumpFlight = null;
   }
-  let dashRt: DashRuntime | null = null;
+  let dashRt: DashRuntime | DashAttack | null = null;
   let dashWall: DashWall | null = null;
   let dashWallMesh: THREE.Group | null = null;
   let dashBullet: DashBullet | null = null;
@@ -664,7 +656,7 @@ async function boot(): Promise<void> {
     }
   };
   const clearDashBullet = (): void => {
-    dashRt?.setBullet(null);
+    if (dashRt instanceof DashRuntime) dashRt.setBullet(null);
     if (dashBullet) { dashBullet.remove(); dashBullet = null; }
     if (dashBulletMesh) {
       viewer.actor.remove(dashBulletMesh);
@@ -1015,7 +1007,6 @@ async function boot(): Promise<void> {
   };
   const finishSquatRequest = (): void => {
     const wasJump = activeSquatName === 'jump';
-    if (jumpFlight) clearJumpFlight();
     activeSquatName = null;
     squatRt = null;
     restoreSqdT();
@@ -1065,7 +1056,7 @@ async function boot(): Promise<void> {
   };
   const finishDashRequest = (): void => {
     if (!dashRt) return;
-    const directed = dashRt.directed;
+    const directed = dashRt instanceof DashAttack;
     const impact = dashRt.end === 'impact';
     dashRt.dispose();
     dashRt = null;
@@ -1080,7 +1071,7 @@ async function boot(): Promise<void> {
     if (dashButton) dashButton.textContent = '冲刺（已结束，点复位重来）';
   };
   const fireDashBullet = (): void => {
-    if (!dashRt) { console.log('[DASH] bullet only during dash'); return; }
+    if (!(dashRt instanceof DashRuntime)) { console.log('[DASH] bullet only during manual demo'); return; }
     clearDashBullet();
     const bi = sim.body.indexByKey.get('spine3') ?? sim.body.indexByKey.get('torso');
     if (bi === undefined) return;
@@ -1109,7 +1100,7 @@ async function boot(): Promise<void> {
     setActive(null);
   };
   const startSummonRequest = (kind: SummonKind, btn: HTMLButtonElement): void => {
-    if (summonRt || armorRt || dashRt || squatRt) { console.log('[SUMMON] busy'); return; }
+    if (summonRt || armorRt || dashRt || squatRt || jumpFlight) { console.log('[SUMMON] busy'); return; }
     const c0 = new Float64Array(3);
     sim.body.com(c0);
     if (sim.controller !== control || c0[1]! < 0.82) { console.log('[SUMMON] need standing'); return; }
@@ -1245,9 +1236,9 @@ async function boot(): Promise<void> {
       return;
     }
     if (name === 'combatClear') { combatClearAll(); return; }
-    if (name === 'combatClear') { combatClearAll(); return; }
     if (terrainRunAction(name)) return;
     if (name === 'reassemble') { startReassembleRequest(btn, 'manual'); return; }
+    if (jumpFlight && name !== 'reset') return;
     if (summonRt && name !== 'reset') { console.log('[SUMMON] busy'); return; }
     if (armorRt && name !== 'reset') { console.log('[REASSEMBLE] busy'); return; }
     if (dashRt && name !== 'dash' && name !== 'reset') { console.log('[DASH] busy'); return; }
@@ -1562,6 +1553,7 @@ async function boot(): Promise<void> {
         clearArmorFragments();
         viewer.showTextures = true;
         resetActorActions();
+        cooldowns.reset();
         control.resetToDefaultStand();
         support.reset(terrainMap, combatRobotPos());
         resetRoamer();
@@ -1770,7 +1762,7 @@ async function boot(): Promise<void> {
     consumeBomb: (): void => { if (heldProp?.kind === 'bomb') clearHeldProp(); },
     canAct: (): boolean => baseState() === 'stand' && !dashEnded
       && !control.walkActive && !control.singleLegActive && !control.standTurnBusy
-      && !summonRt && !armorRt && !dashRt && !squatRt
+      && !summonRt && !armorRt && !dashRt && !squatRt && !jumpFlight
       && ((globalThis as { __SQC_STAND_V2_ACTIVE?: number }).__SQC_STAND_V2_ACTIVE ?? 0) === 1
       && (chaseEnabled || combatLowerIdleAt < 0 || sim.clock - combatLowerIdleAt >= 1.0),
     isTurning: (): boolean => control.standTurnBusy || control.walkActive,
@@ -1969,8 +1961,9 @@ async function boot(): Promise<void> {
       const p = combatRobotPos();
       const spec = !heldProp ? ATTACK_SPECS.punch : heldProp.kind === 'knife' ? ATTACK_SPECS.swordSlash : ATTACK_SPECS.bombThrow;
       return {
-        target: { x: t.x, z: t.z, groundY: t.y, vx: t.vx, vz: t.vz, speed: t.speed, alive: !!target?.alive },
-        caps: { canAttack: true, canJump: true, canDash: true, canTurn: true, weaponReach: spec.maxRange,
+        target: { x: t.x, z: t.z, groundY: t.groundY, vx: t.vx, vz: t.vz, speed: t.speed, alive: !!target?.alive },
+        caps: { canAttack: true, canJump: cooldowns.ready('jump', sim.clock), canHop: cooldowns.ready('hop', sim.clock),
+          canDash: cooldowns.ready('dash', sim.clock), canTurn: true, weaponReach: spec.maxRange,
           attackDuration: spec.duration, attackLead: spec.windup },
         robot: { x: p.x, z: p.z, y: support.standingY, yaw: combatYaw(), notReadyReason: robotDirectorSafetyReason(),
           canStartAttack: !!combatDirector && combatDirector.cooldown <= 0 },
@@ -1978,11 +1971,10 @@ async function boot(): Promise<void> {
     },
     readyReason: () => robotMoveReadyReason(),
     busy: () => control.walkActive || control.singleLegActive || control.standTurnBusy || !!squatRt || !!dashRt
-      || !!armorRt || !!summonRt || jumpAwaitStand || !!combatDirector?.active,
-    startTurn: deltaYaw => {
-      control.actions.abort();
-      control.actions.idleEnabled = false;
-      return control.startStandTurn({ hipYaw: -deltaYaw, duration: 0.45, ankleYawShare: 0.15, ankleRollComp: 0.5 });
+      || !!armorRt || !!summonRt || !!jumpFlight || jumpAwaitStand || !!combatDirector?.active,
+    startTurn: action => {
+      jumpFlight = new Flight(sim, control, action, support);
+      return true;
     },
     startWalk: (firstYaw, handoff) => {
       if (!walkRow) return false;
@@ -2005,52 +1997,21 @@ async function boot(): Promise<void> {
     },
     stopWalk: () => { if (ownsWalk('chase')) control.stopWalk(); },
     startJump: action => {
-      if (squatRt || jumpFlight || !jumpButton) return false;
-      const p = combatRobotPos(), to = action.to;
-      const arc = action.arcHeight!;
-      const duration = Math.max(2 * Math.sqrt(2 * arc / 9.81), action.distance / chaseDirector.cfg.predictJumpSpeed);
-      const previous = sim.externalStepHook;
-      const fixedFeet: Record<string, string | undefined> = {};
-      // 起跳前锁住落地脚位。追击队列刷新不影响本次朝向、弧高或落点。
-      const frame = readSquatStanceFrame(sim);
-      const delta = action.endYaw - combatYaw();
-      const c = Math.cos(delta), s = Math.sin(delta);
-      for (const [side, foot] of [['L', frame.footL], ['R', frame.footR]] as const) {
-        const dx = foot.x - p.x, dz = foot.z - p.z;
-        const x = 'SQC_JUMP_FIX_' + side + 'X', z = 'SQC_JUMP_FIX_' + side + 'Z';
-        fixedFeet[x] = __ENV[x]; fixedFeet[z] = __ENV[z];
-        __ENV[x] = (to.x + dx*c + dz*s).toFixed(5);
-        __ENV[z] = (to.z - dx*s + dz*c).toFixed(5);
-      }
-      const hook = (w: World, dt: number) => {
-        previous?.(w, dt);
-        const js = (globalThis as { __SQC_JUMP_STATE?: { phase: string } }).__SQC_JUMP_STATE;
-        if (js?.phase !== 'air' || !jumpFlight) return;
-        jumpFlight.motion ??= new Flight(w, action, duration, arc);
-        const u = jumpFlight.motion.step(dt);
-        support.flight(to.y, u);
-        if (u >= 1) {
-          support.land();
-          clearJumpFlight();
-        }
-      };
-      resetJumpHome(sim);
-      startSquatRequest('jump', jumpButton);
-      jumpFlight = { motion: null, previous, hook, fixedFeet };
-      sim.externalStepHook = hook;
+      if (squatRt || jumpFlight || dashRt || !cooldowns.start(action.kind, sim.clock)) return false;
+      jumpFlight = new Flight(sim, control, action, support);
       return true;
     },
-    startDash: move => {
-      if (dashRt || squatRt || jumpFlight) return false;
-      resetJumpHome(sim);
-      dashRt = new DashRuntime(sim, control, {
-        move, speed: chaseDirector.cfg.predictDashSpeed, crouchP: 0.40, descentT: chaseDirector.cfg.dashWindup,
-        onTravel: p => {
+    startDash: () => {
+      if (dashRt || squatRt || jumpFlight || !cooldowns.start('dash', sim.clock)) return false;
+      dashRt = new DashAttack(sim, control, {
+        player: () => combatArena?.targets.find(t => t.id === roamCombatTargetId && t.alive) ?? null,
+        clear: (p, next) => !needsJump(terrainMap, { x: p.x, z: p.z, y: support.standingY },
+          pointAt(terrainMap, next.x, next.z)),
+        travel: (p, attacking) => {
           const tile = pointAt(terrainMap, p.x, p.z);
-          if (Math.abs(tile.y - support.standingY) <= terrainMap.stepHeight + 1e-6 && canStand(terrainMap, tile)) {
-            support.reset(terrainMap, p);
-          }
-          return !!combatArena?.resolveDashContact(roamCombatTargetId,
+          if (tile.y !== support.standingY && Math.abs(tile.y - support.standingY) <= terrainMap.stepHeight + 1e-6
+            && canStand(terrainMap, tile)) support.reset(terrainMap, p);
+          return attacking && !!combatArena?.resolveDashContact(roamCombatTargetId,
             { x: p.x, y: support.y, z: p.z }, terrainMap.stepHeight);
         },
       });
@@ -2295,7 +2256,7 @@ async function boot(): Promise<void> {
   };
   (globalThis as { __ROAM_API?: unknown }).__ROAM_API = roamApi;
   const chaseApi = {
-    state: () => ({ enabled: chaseEnabled, decision: chaseDirector.getSnapshot().decision, snapshot: chaseDirector.getSnapshot(), target: roamer.getState(), pilot: pilotState, config: chaseDirector.cfg }),
+    state: () => ({ enabled: chaseEnabled, clock: sim.clock, cooldowns: cooldowns.remaining(sim.clock), decision: chaseDirector.getSnapshot().decision, snapshot: chaseDirector.getSnapshot(), target: roamer.getState(), pilot: pilotState, config: chaseDirector.cfg }),
     enable: (on: boolean) => setChaseEnabled(!!on),
     toggle: () => setChaseEnabled(!chaseEnabled),
     reset: () => { haimaoPilot.cancel(pilotHost); pilotState = haimaoPilot.getState(); chaseDirector.reset(); clearChaseOverlay(); lastChaseDrawKey = ''; return chaseDirector.getSnapshot(); },
@@ -2450,9 +2411,10 @@ async function boot(): Promise<void> {
     return kind === 'jump' ? 0xffb020 : kind === 'dash' ? 0x38bdf8 : kind === 'walk' ? 0x4ade80 : kind === 'attack' ? 0xff4d4f : 0xfde047;
   }
   function drawChaseAction(a: ChaseAction, active = true): void {
+    if (a.kind === 'dash') return;
     const col = terrainHudRosColor(a.kind);
     const pts: number[] = [];
-    if (a.kind === 'jump') {
+    if (a.kind === 'jump' || a.kind === 'hop') {
       const arc = Math.max(0.2, a.arcHeight ?? 0.8);
       for (let i = 0; i <= 28; i++) {
         const u = i / 28;
@@ -2495,7 +2457,7 @@ async function boot(): Promise<void> {
       marker.renderOrder = 24;
       chaseOverlay.add(marker);
     }
-    if (dec.type === 'turn' && dec.action?.turnDelta) {
+    if (dec.action?.kind === 'turn') {
       const from = combatRobotPos(); const r = 0.7;
       const a0 = -dec.action.turnDelta;
       const pts: number[] = [];
@@ -2656,7 +2618,7 @@ async function boot(): Promise<void> {
     if (!combatArena || !combatDirector) return;
     const simDt = Math.min(0.1, Math.max(0, dt));
     const lowerNow = control.walkActive || control.singleLegActive || control.standTurnBusy
-      || !!summonRt || !!armorRt || !!dashRt || !!squatRt;
+      || !!summonRt || !!armorRt || !!dashRt || !!squatRt || !!jumpFlight;
     if (lowerNow) combatLowerIdleAt = sim.clock;
     combatAimTwist = 0; combatAimTarget = 0;
     const active = combatDirector.active;
@@ -2830,8 +2792,7 @@ async function boot(): Promise<void> {
 
   // ── 渲染 + 物理循环 ──
   let last = performance.now();
-  let acc = 0;
-  const MAX_STEPS = 32;   // 低帧率也保持实时（8 步在 30fps 下=半速慢动作）
+  const frameClock = new FrameClock(DT, 32);
   // ★ §2.250 帧控（用户：慢速/暂停/单帧逐帧查）
   let timeScale = 1;    // 0=暂停
   let stepRemain = 0;   // 单帧剩余物理帧数
@@ -2968,7 +2929,7 @@ async function boot(): Promise<void> {
   };
   const pbBtn = (id: string): HTMLButtonElement | null => document.getElementById(id) as HTMLButtonElement | null;
   const setSpeed = (v: number): void => {
-    timeScale = v; stepRemain = 0;
+    timeScale = v; stepRemain = 0; frameClock.reset();
     for (const [id, val] of [['pb-slow', 0.1], ['pb-half', 0.5], ['pb-norm', 1], ['pb-pause', 0]] as const) {
       pbBtn(id)?.classList.toggle('active', v === val);
     }
@@ -3000,7 +2961,6 @@ async function boot(): Promise<void> {
   (globalThis as { __jointDump?: () => string[] }).__jointDump = jointDump;
 
   // ★ §2.253 导出本帧（用户：复制此刻关节数据和 CoP）
-  let physFrames = 0;
   const exportFrame = (): void => {
     const body = sim.body as unknown as {
       dofs: Array<{ dofIndex: number; name: string; axis: number; angle: number; vel: number; tauMax: number }>;
@@ -3009,7 +2969,7 @@ async function boot(): Promise<void> {
     const drv = (ctl.drive ?? (sim as unknown as { drive?: unknown }).drive) as { lastBreakdown?: Array<Record<string, number>> } | undefined;
     const s = ctl.sensors;
     const L: string[] = [];
-    L.push(`# 帧导出  physFrame=${physFrames}  t=${(physFrames * DT).toFixed(4)}s`);
+    L.push(`# 帧导出  physFrame=${sim.steps}  t=${sim.clock.toFixed(4)}s`);
     if (s) {
       const mm = (v: number): string => (v * 1000).toFixed(1);
       L.push(`CoM_mm: x=${mm(s.com[0]!)} y=${mm(s.com[1]!)} z=${mm(s.com[2]!)}`);
@@ -3131,7 +3091,7 @@ ${jointDump().join('\n')}`;
     gFrame.__SQC_LAST_FRAME_AT = now;
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (!squatRt && !dashRt && !armorRt && !summonRt) {
+    if (!squatRt && !dashRt && !armorRt && !summonRt && !jumpFlight) {
       const pdCmd = (globalThis as { __SQC_CMD_PD?: { cmd?: string } }).__SQC_CMD_PD?.cmd;
       const riseStale = !!(globalThis as { __SQC_RISE_CMD?: unknown }).__SQC_RISE_CMD
         || !!(globalThis as { __SQC_JUMP_STATE?: unknown }).__SQC_JUMP_STATE;
@@ -3146,7 +3106,7 @@ ${jointDump().join('\n')}`;
         }
       }
     }
-    if (pendingSquat && !squatRt && !dashRt && !armorRt && !summonRt) {
+    if (pendingSquat && !squatRt && !dashRt && !armorRt && !summonRt && !jumpFlight) {
       const busy = control.walkActive || control.singleLegActive;
       if (!busy && baseState() === 'stand') {
         if (pendingSquatReadyT < 0) pendingSquatReadyT = sim.clock;
@@ -3164,72 +3124,44 @@ ${jointDump().join('\n')}`;
       sim.body as unknown as { indexByKey: Map<string, number>; bodies: Array<unknown>; dofByName(j: string, a: number): number },
       control.warner.manual as unknown as { setAngle(j: string, a: number, r: number, kp?: number, kd?: number): void; pin(j: string, a: number, v: boolean): void; clearAngle(j: string, a: number): void },
     );
-    if (stepRemain > 0) {
-      const k = Math.min(stepRemain, MAX_STEPS);
-      for (let i = 0; i < k; i++) {
-        if (heldProp && !summonRt) maintainHeldProp();
-        if (posePreview) { const rb = sim.body.root(); rb.setLinvel({ x: 0, y: 0, z: 0 }, true); rb.setAngvel({ x: 0, y: 0, z: 0 }, true); }
-        if (DRIVE_OFF) sim.driveEnabled = false;
-        if (summonRt) {
-          summonRt.step();
-          if (summonRt.finished) finishSummonRequest();
-        } else if (armorRt) {
-          armorRt.step();
-          if (armorRt.finished) finishReassembleRequest();
-        } else if (dashRt) {
-          dashRt.step();
-          if (dashRt.finished) finishDashRequest();
-        } else if (squatRt) {
-          squatRt.step();
-          court = squatRt.court;
-          if (squatRt.finished) finishSquatRequest();
-        } else {
-          if (sim.controller && (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE !== 1) {
-            supportClean(stepCtx, 'r'); supportClean(stepCtx, 'l');
-          }
-          sim.advance(1); physFrames++;
-          if (court) squatFrame(sim, control, court);
+    // 正常播放、慢放和单帧共用同一入口。每拍只交给当前动作一次。
+    const steps = stepRemain > 0 ? Math.min(stepRemain, frameClock.maxSteps) : frameClock.steps(dt, timeScale);
+    if (stepRemain > 0) stepRemain -= steps;
+    for (let i = 0; i < steps; i++) {
+      if (heldProp && !summonRt) maintainHeldProp();
+      if (DRIVE_OFF) sim.driveEnabled = false;
+      if (summonRt) {
+        summonRt.step();
+        if (summonRt.finished) finishSummonRequest();
+      } else if (armorRt) {
+        armorRt.step();
+        if (armorRt.finished) finishReassembleRequest();
+      } else if (dashRt) {
+        dashRt.step();
+        if (dashRt.finished) finishDashRequest();
+      } else if (jumpFlight) {
+        jumpFlight.step();
+        if (jumpFlight.finished) clearJumpFlight();
+      } else if (squatRt) {
+        squatRt.step();
+        court = squatRt.court;
+        if (squatRt.finished) finishSquatRequest();
+      } else {
+        if (sim.controller && (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE !== 1) {
+          supportClean(stepCtx, 'r'); supportClean(stepCtx, 'l');
         }
-        (globalThis as { __SQC_COURT_STATE?: { exists: boolean; released: boolean } }).__SQC_COURT_STATE = { exists: !!court, released: !!court?.released };
-        tickWalkCheck();
-        tickGame();
-        probeStep();
-      }
-      stepRemain -= k;
-      acc = 0;
-    } else if (timeScale > 0) {
-      acc += dt * timeScale;
-      let n = 0;
-      while (acc >= DT && n < MAX_STEPS) {
-        acc -= DT; n++;
-        if (heldProp && !summonRt) maintainHeldProp();
-        if (DRIVE_OFF) sim.driveEnabled = false;
-        if (summonRt) {
-          summonRt.step();
-          if (summonRt.finished) finishSummonRequest();
-        } else if (armorRt) {
-          armorRt.step();
-          if (armorRt.finished) finishReassembleRequest();
-        } else if (dashRt) {
-          dashRt.step();
-          if (dashRt.finished) finishDashRequest();
-        } else if (squatRt) {
-          squatRt.step();
-          court = squatRt.court;
-          if (squatRt.finished) finishSquatRequest();
-        } else {
-          if (sim.controller && (globalThis as { __SQC_STAND_V2_ACTIVE?: unknown }).__SQC_STAND_V2_ACTIVE !== 1) {
-            supportClean(stepCtx, 'r'); supportClean(stepCtx, 'l');
-          }
-          if (posePreview) { const rb = sim.body.root(); rb.setLinvel({ x: 0, y: 0, z: 0 }, true); rb.setAngvel({ x: 0, y: 0, z: 0 }, true); }
-          sim.advance(1); physFrames++;
-          if (court) squatFrame(sim, control, court);
+        if (posePreview) {
+          const rb = sim.body.root();
+          rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
+          rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
         }
-        (globalThis as { __SQC_COURT_STATE?: { exists: boolean; released: boolean } }).__SQC_COURT_STATE = { exists: !!court, released: !!court?.released };
-        tickWalkCheck();
-        tickGame();
-        probeStep();
+        sim.advance(1);
+        if (court) squatFrame(sim, control, court);
       }
+      (globalThis as { __SQC_COURT_STATE?: { exists: boolean; released: boolean } }).__SQC_COURT_STATE = { exists: !!court, released: !!court?.released };
+      tickWalkCheck();
+      tickGame();
+      probeStep();
     }
     combatUpdateFrame(Math.max(0, sim.clock - terrainClock));
     terrainUpdateFrame();
@@ -3248,7 +3180,7 @@ ${jointDump().join('\n')}`;
     }
     {
       let grip = 0;
-      if (dashRt) grip = 1;
+      if (dashRt) grip = dashRt instanceof DashAttack ? Math.min(1.38, dashRt.motion.load * 1.75) : 1;
       else if (armorRt) grip = 0;
       else if (summonRt) {
         if (summonRt.phase === 'crouch') grip = 1;

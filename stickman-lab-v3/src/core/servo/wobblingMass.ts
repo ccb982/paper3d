@@ -24,7 +24,14 @@ const num = (k: string, d: number): number => {
   return Number.isFinite(v) ? v : d;
 };
 
+/** 摆动质量记录世界坐标。横移整副骨架时旧位置不能继续当弹簧锚点。 */
+export function resetWobblingMass(w: World): void {
+  _state.delete(w);
+  delete (globalThis as { __WOBBLE?: unknown }).__WOBBLE;
+}
+
 export function applyWobblingMass(w: World): void {
+  if (w.controlledFlight) return;
   if (num('SQC_WOBBLE_ON', 1) !== 1) return;
   const zeta = Math.max(0, num('SQC_WOBBLE_ZETA', 0.2));
   const hz = Math.max(0.1, num('SQC_WOBBLE_HZ', 16));

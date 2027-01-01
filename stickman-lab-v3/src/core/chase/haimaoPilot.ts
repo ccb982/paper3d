@@ -1,15 +1,15 @@
-import type { ChaseAction, ChaseActionKind, ChaseDecision, ChaseInput } from './chaseTypes';
+import type { AttackAction, JumpAction, TurnAction, ChaseActionKind, ChaseDecision, ChaseInput } from './chaseTypes';
 import type { ChaseDirector } from './chaseDirector';
 
 export interface PilotHost {
   input(): ChaseInput;
   readyReason(): string | null;
   busy(): boolean;
-  startTurn(deltaYaw: number): boolean;
+  startTurn(action: TurnAction): boolean;
   startWalk(firstYaw: number, handoff: () => number | null): boolean;
-  startJump(action: ChaseAction): boolean;
-  startDash(action: ChaseAction): boolean;
-  startAttack(action: ChaseAction): boolean;
+  startJump(action: JumpAction): boolean;
+  startDash(): boolean;
+  startAttack(action: AttackAction): boolean;
   stopWalk(): void;
 }
 
@@ -49,14 +49,14 @@ export class HaimaoPilot {
     if (this.running?.type !== 'walk' || !dir.completeAction(this.running.actionId)) return null;
     this.walks++;
     this.running = null;
-    const next = dir.update(0, host.input());
-    if (next.type !== 'walk') {
+    const next = dir.update(0, host.input(), 'walk');
+    if (next.action?.kind !== 'walk') {
       this.mode = 'wait_stop';
       this.detail = '双脚收稳后交接';
       return null;
     }
     this.running = next;
-    return next.action!.stepYaw!;
+    return next.action.stepYaw;
   }
 
   update(dt: number, dir: ChaseDirector, host: PilotHost): ChaseDecision {
@@ -81,10 +81,11 @@ export class HaimaoPilot {
     if (!a) { this.forceIdle(); return dec; }
     let started: boolean;
     switch (a.kind) {
-      case 'walk': started = host.startWalk(a.stepYaw!, () => this.handoff(dir, host)); break;
-      case 'turn': started = host.startTurn(a.turnDelta!); break;
+      case 'walk': started = host.startWalk(a.stepYaw, () => this.handoff(dir, host)); break;
+      case 'turn': started = host.startTurn(a); break;
+      case 'hop':
       case 'jump': started = host.startJump(a); break;
-      case 'dash': started = host.startDash(a); break;
+      case 'dash': started = host.startDash(); break;
       case 'attack': started = host.startAttack(a); break;
     }
     if (started) {

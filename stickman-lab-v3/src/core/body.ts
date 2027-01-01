@@ -905,9 +905,16 @@ export class Body implements BodyRuntime {
   /** 全身质心（质量加权，用真实 worldCom） */
   com(out: Float64Array): void {
     let m = 0, x = 0, y = 0, z = 0;
+    // Rapier 的运动学刚体不刷新 worldCom 缓存。悬浮期间用真实位姿变换局部质心。
+    const local = this.torso().isKinematic() ? new Float64Array(3) : null;
     for (const b of this.bodies) {
       const bm = b.mass();
-      const c = b.worldCom();
+      const c = local ? b.translation() : b.worldCom();
+      if (local) {
+        const p = b.localCom();
+        qRotateVec(b.rotation(), p.x, p.y, p.z, local);
+        c.x += local[0]!; c.y += local[1]!; c.z += local[2]!;
+      }
       m += bm; x += bm * c.x; y += bm * c.y; z += bm * c.z;
     }
     out[0] = x / m; out[1] = y / m; out[2] = z / m;

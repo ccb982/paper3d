@@ -1,4 +1,5 @@
 import type { RouteTerrain } from '../movement/routePlanner';
+import { dashEta, dashInRange, jumpTiming } from './skills';
 import type { ChaseCapabilities, ChaseConfig, ChasePoint, Intercept, TargetSnapshot } from './chaseTypes';
 import { canStand, distance, groundAt, needsJump, pointAt } from './groundSupport';
 
@@ -36,8 +37,11 @@ export function inReach(terrain: RouteTerrain, from: ChasePoint, target: TargetS
 function arrival(d: number, blocked: boolean, cfg: ChaseConfig, caps: ChaseCapabilities): number {
   if (d < cfg.stopDist && !blocked) return 0;
   // 粗估抵达窗口，只用于比较位置。实际动作与顺序由路线规划层确定。
-  if (caps.canJump && (blocked || d > cfg.farJumpDist)) return 3.2 + d / cfg.predictJumpSpeed;
-  if (caps.canDash && d >= cfg.dashMin) return cfg.dashWindup + Math.max(0.36, d / cfg.predictDashSpeed) * 0.85;
+  if (!blocked && dashInRange(d, cfg, caps)) return dashEta(d);
+  if (caps.canHop && (blocked || d >= cfg.dashMin) && (d <= cfg.hopMax || !caps.canJump || d <= cfg.farJumpDist)) {
+    return jumpTiming('hop', Math.min(d, cfg.hopMax), 0.58).total;
+  }
+  if (caps.canJump && d > cfg.hopMax && (blocked || d > cfg.farJumpDist)) return jumpTiming('jump', d, 1.4).total;
   return d / cfg.predictWalkSpeed;
 }
 
@@ -56,6 +60,10 @@ export function chooseIntercept(
     return { ...pointAt(terrain, aim.x, aim.z), lead, eta: wait, score: 1, attackNow: true };
   }
 
+  // 冲刺可从平地接近玩家，拦截评分不要求在玩家脚下停稳。
+  const currentDistance = distance(origin, target);
+  const directDash = dashInRange(currentDistance, cfg, caps)
+    && !needsJump(terrain, origin, { x: target.x, z: target.z, y: target.groundY });
   const reach = Math.min(1.55, Math.max(0.4, caps.weaponReach));
   const moving = target.speed > 0.08;
   const fx = moving ? target.vx / target.speed : 1, fz = moving ? target.vz / target.speed : 0;
@@ -63,10 +71,10 @@ export function chooseIntercept(
   let best: Intercept | null = null;
   const consider = (x: number, z: number, lead: number) => {
     const p = pointAt(terrain, x, z);
-    if (!canStand(terrain, p)) return;
+    if (!directDash && !canStand(terrain, p)) return;
     const d = distance(p, origin);
     const blocked = needsJump(terrain, origin, p);
-    const eta = wait + arrival(d, blocked, cfg, caps);
+    const eta = wait + (directDash ? dashEta(currentDistance) : arrival(d, blocked, cfg, caps));
     const t = Math.min(horizon, eta);
     const center = position(t);
     // 在途时间越长，玩家变向的不确定性越大；独立给左右两条逃逸线计分。
@@ -94,7 +102,7 @@ export function chooseIntercept(
       consider(x - fz * 0.45, z + fx * 0.45, t);
       consider(x + fz * 0.45, z - fx * 0.45, t);
     }
-    if (!canStand(terrain, pointAt(terrain, x, z))) {
+    if (!directDash && !canStand(terrain, pointAt(terrain, x, z))) {
       const interior = (v: number) => {
         const edge = Math.floor(v / terrain.cell) * terrain.cell;
         return Math.max(edge + 0.31, Math.min(edge + terrain.cell - 0.31, v));

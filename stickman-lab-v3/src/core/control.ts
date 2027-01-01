@@ -17,7 +17,7 @@ import { StabilityWarner, type StabilityProposal } from './stability';
 import { FootPad } from './footPad';
 import { relToWorldXZ } from './feetFrame';
 import { FootAnkleModule } from './servo/footAnkleModule';
-import { applyWobblingMass } from './servo/wobblingMass';
+import { applyWobblingMass, resetWobblingMass } from './servo/wobblingMass';
 import { sampleAccObserver } from './servo/accObserver';
 import { sampleJointEkf } from './servo/jointEkf';
 import { KneeGuard } from './servo/kneeGuard';
@@ -333,10 +333,6 @@ export class ControlModule {
     if (this.walkOn) this.walkCommand.requestStop();
   }
 
-  setDashDepth(depth: number): void {
-    this.standCommand.dashDepth = Math.max(0, Math.min(0.55, depth));
-  }
-
   /** 站立平衡下的髋/踝转向基元（固定双脚；命令层写 PD 目标，执行器 PD 出力）。 */
   startStandTurn(opts: StandTurnOptions = {}): boolean {
     if (baseState() !== 'stand' || this.walkOn || this.singleLegOn) return false;
@@ -412,6 +408,7 @@ export class ControlModule {
     this.squatDownCommand.reset();
     this.riseV2Command.reset();
     this.kneeGuard.reset();
+    resetWobblingMass(this.world);
     this.bounce.reset();
     delete (globalThis as { __SQC_BOUNCE_ACTIVE?: unknown }).__SQC_BOUNCE_ACTIVE;
     delete (globalThis as { __SQC_FORCE_STAND?: unknown }).__SQC_FORCE_STAND;

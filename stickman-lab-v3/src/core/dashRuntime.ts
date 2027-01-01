@@ -1,13 +1,10 @@
 import type { Collider } from '@dimforge/rapier3d';
 import type { World } from './world';
-import type { ChaseAction } from './chase/chaseTypes';
-import { Flight } from './chase/flight';
 import type { ControlModule } from './control';
 import { SquatRuntime } from './squatRuntime';
 import { supportCleanReset } from './servo/supportClean';
-import { standingReady } from './standServo/standingReady';
 import { resetRescueState } from './servo/rescue';
-import { applyArmPose, crouchFistPose, mixPose, relaxedPose } from './combat/handPoses';
+import { applyArmPose, crouchFistPose } from './combat/handPoses';
 
 const envStore = (): Record<string, string> | undefined =>
   (globalThis as { process?: { env?: Record<string, string> } }).process?.env;
@@ -27,24 +24,19 @@ export interface DashWallTarget {
   readonly collider: Collider;
 }
 
-export type DashRuntimeOptions = ({ wall: DashWallTarget; move?: never } | {
-  move: ChaseAction; speed: number; wall?: never;
-  /** 每个物理步检查真实接触。返回命中则此步结束技能，宿主随后安全重建骨架。 */
-  onTravel: (position: { x: number; z: number }) => boolean;
-}) & {
+export interface DashRuntimeOptions {
+  wall: DashWallTarget;
   /** 蹲姿稳定保持时间（秒）；验收要求 3s+。 */
   holdS?: number;
   crouchP?: number;
   descentT?: number;
 }
 
-/** 蹲姿冲刺。手动撞墙演示在碰撞后结束，追击按指定方向减速落地并恢复站姿。 */
+/** 仅供手动撞墙与子弹实验。游戏追击使用 chase/dashAttack。
+ * 冲刺：蹲姿伺服保持 → 蹲姿整体虚空平移飞行 → 撞墙 / 中弹 / 受力 / 超时结束（结束交给物理倒地）。 */
 export class DashRuntime {
   private readonly squat: SquatRuntime;
-  private phase: 'face' | 'crouch' | 'hold' | 'charge' | 'dash' | 'land' | 'ended' = 'crouch';
-  private flight: Flight | null = null;
-  private settled = 0;
-  private landingTime = 0;
+  private phase: 'crouch' | 'hold' | 'dash' | 'ended' = 'crouch';
   private elapsed = 0;
   private holdStableT = 0;
   private reachT = 0;
@@ -88,8 +80,8 @@ export class DashRuntime {
     private readonly opts: DashRuntimeOptions,
   ) {
     this.holdTarget = Math.max(0.5, opts.holdS ?? 3.2);
-    this.crouchP = Math.max(0.1, Math.min(0.85, opts.crouchP ?? envNum('SQC_DASH_CROUCH_P', 0.8)));
-    this.descentT = Math.max(0.15, opts.descentT ?? 1.0);
+    this.crouchP = Math.max(0.2, Math.min(0.85, opts.crouchP ?? envNum('SQC_DASH_CROUCH_P', 0.8)));
+    this.descentT = Math.max(0.3, opts.descentT ?? 1.0);
     this.dashSpeed = Math.max(0.2, envNum('SQC_DASH_SPEED', 5.0));
     this.hoverH = Math.max(0, envNum('SQC_DASH_HOVER_H', 0.35));
     this.liftStartT = Math.max(0, envNum('SQC_DASH_LIFT_START', 0.25));
@@ -103,8 +95,7 @@ export class DashRuntime {
 
   get finished(): boolean { return this.finishedFlag; }
   get end(): string | null { return this.endReason; }
-  get wall(): DashWallTarget | undefined { return this.opts.wall; }
-  get directed(): boolean { return !!this.opts.move; }
+  get wall(): DashWallTarget { return this.opts.wall; }
   get startX(): number { return this.startComX; }
 
   setBullet(collider: Collider | null, dir?: { x: number; y: number; z: number }): void {
@@ -136,20 +127,14 @@ export class DashRuntime {
   }
 
   start(): void {
-    if (!this.directed) this.saveEnv();
+    this.saveEnv();
     supportCleanReset();
     resetRescueState();
     this.control.actions.abort();
     this.control.actions.idleEnabled = false;
     this.control.manual.clear();
-    if (this.directed) {
-      this.control.stopStandTurn();
-      this.flight = Flight.pivot(this.world, this.opts.move!.endYaw, this.descentT * 0.26);
-      if (this.flight) this.phase = 'face';
-    } else {
-      this.squat.start();
-      this.applyArms();
-    }
+    this.squat.start();
+    this.applyArms();
     this.world.controller = this.control;
     this.world.driveEnabled = true;
     this.publish();
@@ -175,7 +160,6 @@ export class DashRuntime {
 
   private wallContact(): boolean {
     let hit = false;
-    if (!this.opts.wall) return false;
     this.world.world.contactPairsWith(this.opts.wall.collider, (other) => {
       const par = other.parent();
       if (par && par.isDynamic()) hit = true;
@@ -366,9 +350,6 @@ export class DashRuntime {
 
   /** main 在结束/复位时调用：确保环境/物理状态/钩子恢复，避免残留。 */
   dispose(): void {
-    if (this.directed) this.control.setDashDepth(0);
-    this.flight?.dispose();
-    this.flight = null;
     if (this.inFlight) this.restorePhysicsAfterFlight();
     this.restoreEnv();
     this.control.manual.clear();
@@ -379,13 +360,11 @@ export class DashRuntime {
     (globalThis as { __SQC_DASH_STATE?: unknown }).__SQC_DASH_STATE = {
       phase: this.phase,
       t: +this.elapsed.toFixed(2),
-      windup: this.directed ? this.descentT : undefined,
       holdS: +this.holdStableT.toFixed(2),
       holdTarget: this.holdTarget,
       crouchP: this.crouchP,
       dashT: +this.dashT.toFixed(2),
-      dashV: this.directed ? this.flight?.speed ?? 0 : +this.dashOffsetX(this.dashT).v.toFixed(2),
-      vz: +s.vz.toFixed(2),
+      dashV: +this.dashOffsetX(this.dashT).v.toFixed(2),
       rampT: this.dashRampT,
       holdT: +this.holdT.toFixed(2),
       liftActive: this.liftActive ? 1 : 0,
@@ -394,9 +373,7 @@ export class DashRuntime {
       vx: +s.vx.toFixed(2),
       vy: +s.vy.toFixed(2),
       xRel: +(s.x - this.x0).toFixed(3),
-      wallFaceX: this.opts.wall?.faceX ?? null,
-      z: +s.z.toFixed(3),
-      directed: this.directed,
+      wallFaceX: +this.opts.wall.faceX.toFixed(3),
       wallHit: this.wallHit ? 1 : 0,
       bulletHit: this.bulletHit ? 1 : 0,
       maxV: +this.lastMaxV.toFixed(2),
@@ -407,68 +384,9 @@ export class DashRuntime {
     };
   }
 
-  private stepDirected(): void {
-    if (!this.opts.move) return;
-    const w = this.world, dt = w.dt;
-    const move = this.opts.move;
-    const uPrep = Math.min(1, this.elapsed / this.descentT);
-    const load = this.phase === 'land' ? 1 - smooth(this.landingTime / 0.45)
-      : smooth((uPrep - 0.26) / 0.50);
-    this.control.setDashDepth(this.crouchP * load);
-    for (const sd of ['l', 'r'] as const) {
-      applyArmPose(this.control.manual, sd, mixPose(relaxedPose, crouchFistPose(sd), load));
-    }
-    if (this.phase === 'face') {
-      const u = this.flight!.step(dt);
-      w.advance(1);
-      if (u >= 1) {
-        this.flight!.dispose();
-        this.flight = null;
-        this.phase = 'crouch';
-      }
-    } else if (this.phase === 'crouch' || this.phase === 'charge') {
-      w.advance(1);
-      if (load >= 1) this.phase = 'charge';
-      if (this.elapsed >= this.descentT && this.feetLoaded()) {
-        this.phase = 'dash';
-        this.flight = new Flight(w, move, Math.max(0.36, move.distance / this.opts.speed), 0.14);
-      }
-    } else if (this.phase === 'dash') {
-      this.dashT += dt;
-      const u = this.flight!.step(dt);
-      w.advance(1);
-      if (this.opts.onTravel(this.comSnapshot())) {
-        this.finishedFlag = true;
-        this.phase = 'ended';
-        this.endReason = 'impact';
-      } else if (u >= 1) {
-        this.flight!.dispose();
-        this.flight = null;
-        this.phase = 'land';
-      }
-    } else if (this.phase === 'land') {
-      w.advance(1);
-      this.landingTime += dt;
-      this.settled = load === 0 && standingReady(w, this.control) ? this.settled + dt : 0;
-      if (this.settled >= 0.08) {
-        this.finishedFlag = true;
-        this.phase = 'ended';
-        this.endReason = 'arrived';
-      }
-    }
-    // 执行层确认实际倒地才报告失败，不按预计耗时切换动作。
-    if (this.comSnapshot().y < 0.38) this.endDash('fall');
-    this.publish();
-  }
-
   /** 每个物理步调用一次（内部自行 advance / squat.step）。 */
   step(): void {
     if (this.finishedFlag) return;
-    if (this.directed) {
-      this.elapsed += this.world.dt;
-      this.stepDirected();
-      return;
-    }
     this.applyArms();
     this.elapsed += this.world.dt;
 
