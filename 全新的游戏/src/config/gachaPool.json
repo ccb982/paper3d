@@ -100,6 +100,11 @@
       "id": "grudge_hatred",
       "rarity": 5,
       "weight": 72
+    },
+    {
+      "id": "morton",
+      "rarity": 5,
+      "weight": 72
     }
   ]
 }

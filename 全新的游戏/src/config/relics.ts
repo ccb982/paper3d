@@ -138,6 +138,15 @@ export const RELIC_ITEM_CONFIG: Record<string, RelicItemConfig> = {
     effects: [],
   },
 
+  morton: {
+    id: 'morton',
+    name: '莫尔顿',
+    rarity: 5,
+    texture: '/fx/莫尔顿.ftx3.gz',
+    description: '击败敌人后原地生成一个不断旋转的莫尔顿，每1.2秒以玩家攻击力的35%攻击12m内敌人。玩家或敌人命中它时立刻引发5m魔法爆裂，造成玩家攻击力160%的法术伤害，仅伤害敌人。每多获得一件，两种伤害提高25%。佩戴兔头时生成的莫尔顿也会戴上兔头，每件兔头使爆裂伤害额外提高50%。',
+    effects: [{ type: 'kill_summon', summon: 'morton' }],
+  },
+
   // 新增遗物只需在这里加配置（效果类型在 RelicEffects 注册表），代码零改动
 };
 

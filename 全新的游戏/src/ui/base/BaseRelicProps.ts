@@ -6,6 +6,11 @@ import { loadStaticFtxIconCanvas } from '../../services/item/ItemIconRegistry';
 import type { RoomPhysics } from '../../services/physics/RoomPhysics';
 import { HairStrand, type HairEnvironment } from '../../services/physics/HairStrand';
 import { HairStrandView } from '../../services/render/HairStrandView';
+import {createMortonMaskLayer,MORTON_SPIN_RAD_PER_SECOND,applyMortonSpin} from '../../systems/itemPlayback/MortonAppearance';
+import type {EquipmentLayer} from '../../systems/itemPlayback/EquipmentLayer';
+import {RABBIT_MASK_ID} from '../../services/render/FtxRegion';
+const MORTON_ID='morton';
+type MortonAppearance={visual:THREE.Mesh;front:EquipmentLayer;back:EquipmentLayer;equipped:boolean;phase:number};
 const HAIR_ID='ama10_hair';
 const CELL = 256;
 const PAD = 8;
@@ -48,10 +53,30 @@ export class BaseRelicProps {
   private readonly instances=new Map<string,THREE.Mesh[]>();
   private readonly wanted=new Map<string,number>();
   private readonly hair=new Map<THREE.Mesh,HairStrandView>();
+  private readonly mortons=new Map<THREE.Mesh,MortonAppearance>();
+  private mortonArt={width:WORLD_SIZE,height:WORLD_SIZE,centerY:0};
+  /** Only rotates the sprite, leaving the Rapier body and hand simulation alone.
+   * Both faces of the double-sided relic display the same UV-cropped mask. */
+  updateMorton(dt:number,equipped:boolean):void{
+    for(const m of this.mortons.values()){
+      m.phase=(m.phase+dt*MORTON_SPIN_RAD_PER_SECOND)%(2*Math.PI);
+      applyMortonSpin(m.visual,m.phase);
+      if(m.equipped!==equipped){
+        m.equipped=equipped;
+        const ids=equipped?[RABBIT_MASK_ID]:[];
+        void m.front.apply(ids);void m.back.apply(ids);
+      }
+      m.front.update(0);m.back.update(0);
+    }
+  }
+  private disposeMorton(body:THREE.Mesh):void{
+    const m=this.mortons.get(body);
+    if(m){m.front.dispose();m.back.dispose();this.mortons.delete(body);}
+  }
   get hasHair(){return this.hair.size>0;}
   stepHair(dt:number,env:HairEnvironment){for(const h of this.hair.values()){h.strand.step(dt,env);h.refresh();}}
   private readonly ids=Object.values(RELIC_ITEM_CONFIG).filter(d=>d.kind!=='boss' && !!d.texture).map(d=>d.id);
-  constructor(private readonly root: THREE.Group, private readonly physics: RoomPhysics, private readonly storageX: number) {
+  constructor(private readonly root: THREE.Group, private readonly physics: RoomPhysics, private readonly storageX: number,private readonly scene:THREE.Scene) {
     this.instances.set(HAIR_ID,[]);
     this.ready=this.build().catch(err=>console.warn('[BaseRelicProps] 装饰载入失败',err));
   }
@@ -144,6 +169,7 @@ export class BaseRelicProps {
       const icon=valid[i];const x=(i%cols)*CELL,y=Math.floor(i/cols)*CELL;
       const scale=(CELL-PAD*2)/Math.max(icon.w,icon.h);
       const w=icon.w*scale,h=icon.h*scale;
+      if(icon.id===MORTON_ID)this.mortonArt={width:WORLD_SIZE*w/CELL,height:WORLD_SIZE*h/CELL,centerY:WORLD_SIZE*(PAD+h/2-CELL/2)/CELL};
       // Identical square sprite + identical body; original aspect ratio, bottom aligned.
       ctx.drawImage(icon.canvas,icon.x,icon.y,icon.w,icon.h,x+(CELL-w)/2,y+CELL-PAD-h,w,h);
       const geo=new THREE.PlaneGeometry(WORLD_SIZE,WORLD_SIZE);
@@ -173,6 +199,13 @@ export class BaseRelicProps {
     const visual=new THREE.Mesh(geo,this.material);
     visual.userData.noSolid=true;
     body.add(visual);
+    if(id===MORTON_ID){
+      visual.name='morton:spinning-visual';
+      const rear=new THREE.Group();rear.name='morton:rear-face';rear.rotation.y=Math.PI;visual.add(rear);
+      const {width,height,centerY}=this.mortonArt;
+      this.mortons.set(body,{visual,front:createMortonMaskLayer(this.scene,visual,width,height,centerY),
+        back:createMortonMaskLayer(this.scene,rear,width,height,centerY,true),equipped:false,phase:0});
+    }
     body.name='base-relic-prop:'+id;
     body.userData.baseRelicProp=true;
     body.userData.roomAirborne=true; // opt into environmental air forces, same real rigid body
@@ -208,6 +241,7 @@ export class BaseRelicProps {
         const hair=this.hair.get(body);
         if(hair){hair.dispose();this.hair.delete(body);}
         else if(!this.physics.removeStandaloneFurniture(body))break;
+        this.disposeMorton(body);
         if(body===this.held.left)this.held.left=null;
         if(body===this.held.right)this.held.right=null;
         list.pop();
@@ -218,6 +252,7 @@ export class BaseRelicProps {
   dispose(): void {
     this.alive=false;
     for(const list of this.instances.values())for(const body of list){const hair=this.hair.get(body);if(hair)hair.dispose();else this.physics.removeStandaloneFurniture(body);}
+    for(const body of this.mortons.keys())this.disposeMorton(body);
     this.hair.clear();
     this.instances.clear();
     this.held.left=this.held.right=null;

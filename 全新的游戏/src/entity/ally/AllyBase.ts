@@ -162,6 +162,7 @@ export abstract class AllyBase extends EntityBase {
       kind: 'decoration',
       x: opts.x, y: opts.y, z: opts.z,
       asset,
+      physics: opts.physics,
       animInitial: opts.animInitial,
     });
     this.sceneRef = scene;

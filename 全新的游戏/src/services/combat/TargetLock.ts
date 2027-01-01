@@ -59,7 +59,7 @@ export function resolveTargetLock(
     //   L3→L2 只是 visible=false，实体仍留在 EntityManager 里（位置冻结）；
     //   只按 camp/kind 过滤会把**看不见的 L2 实体**锁进来 ⇒ 子弹追着冻结坐标飞，
     //   从可见代理身上穿过去。必须排除 !visible。
-    filter: (e) => e.camp === 'enemy' && e.entity.kind === 'enemy' && e.visible
+    filter: (e) => ((e.camp === 'enemy' && e.entity.kind === 'enemy') || e.playerTargetable === true) && e.visible
       && !e.dead && e.hp > 0 && !e.tierStashed && e.lifeState === 'active'
       && e.canBeHitBy?.(exclude) !== false
       && (!vis || vis.renderable(e.position.x, e.position.y + 1.0, e.position.z)),

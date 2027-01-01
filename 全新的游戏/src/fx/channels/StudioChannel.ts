@@ -167,7 +167,7 @@ export class StudioChannel implements FxChannel {
     const no=():FxBeamHandle=>({kind:'beam',active:false,setEndpoints(){},dispose(){}});
     if(!validBeamVisual(spec))return no();
     const sentinel=spec.groupId==='sentinel-beam';
-    const installed=this.catalog.get(sentinel?'sentinel-beam':'drone-beam');
+    const installed=this.catalog.get(spec.groupId??'drone-beam');
     const compatible=(g:StudioGroup|undefined):g is StudioGroup=>!!g&&g.duration>0&&(sentinel
       ?g.rows.every(r=>isBeamKind(r.kind)||((r.kind==='ring'||r.kind==='spark'||r.kind==='smoke')&&r.look.blend==='add'))&&g.rows.some(r=>r.kind==='beam-core')
       :g.rows.every(r=>isBeamKind(r.kind))&&BEAM_PARTS.every(k=>g.rows.some(r=>r.kind===k)));

@@ -71,6 +71,8 @@ export interface RelicEventPayload {
   crit?: boolean;
   blocked?: boolean;
   dodged?: boolean;
+  /** Mode-owned dispatch; no world entity dependency in the relic registry. */
+  summon?: (kind:string, copies:number)=>void;
 }
 
 /** 无返回值的时点钩子名 */
@@ -285,5 +287,11 @@ relicEffectRegistry.set('regen', {
     const perCopy = (cfg.perCopy as number | undefined) ?? 0;
     const total = base + perCopy * Math.max(0, ctx.count - 1);
     if (total > 0) ctx.acc.bonusRegen += total;
+  },
+});
+
+relicEffectRegistry.set('kill_summon', {
+  onKill(ctx,cfg,ev) {
+    if(typeof cfg.summon==='string')ev.summon?.(cfg.summon,ctx.count);
   },
 });

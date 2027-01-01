@@ -99,6 +99,7 @@ export class EquipmentLayer {
     private host: THREE.Object3D,
     private getFacing: () => '前' | '后',
     private getFrameName:()=>string=()=>'',
+    private resolveVisual:(itemId:string)=>EquipVisual|null=getEquipVisual,
   ) {}
 
   /** ★ 按当前角色朝向刷新各挂载件的显隐（front↔'前' / back↔'后'） */
@@ -116,7 +117,7 @@ export class EquipmentLayer {
       const wanted = new Map<string, EquipVisual>();
       for (const id of items) {
         if (!id) continue;
-        const visual = getEquipVisual(id);
+        const visual = this.resolveVisual(id);
         if (visual) wanted.set(id, visual);
       }
       // 卸载已移除的

@@ -97,6 +97,7 @@ const FTX_ICON_SOURCES: Record<string, string> = {
   gravel_love: '/fx/砾小姐的爱.ftx3.gz',
   zuzong_launcher: '/fx/祖宗发射器.ftx3.gz',
   kaltsit_coat: '/fx/衣服.ftx3.gz',
+  morton: '/fx/莫尔顿.ftx3.gz',
   // ★ 喜羊羊（2026-09-16）：闪灵的遗物
   xiyangyang: '/fx/喜羊羊.ftx3.gz',
   // ★ 死仇时代的恨意（2026-09-19）：不许笑的脸（复用访客立绘资产）

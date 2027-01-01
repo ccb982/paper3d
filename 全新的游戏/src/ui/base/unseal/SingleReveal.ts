@@ -14,7 +14,7 @@ export const rewardKinds={
 const secondsPerStar=.112;
 const subtitles:Record<string,string>={
   black_crown:'Black Crown',gravel_love:"Gravel's Love",zuzong_launcher:'Launcher',
-  kaltsit_coat:"Kal’tsit's Coat",xiyangyang:'Xiyangyang',grudge_hatred:'Grudge',
+  morton:'Morton',kaltsit_coat:"Kal’tsit's Coat",xiyangyang:'Xiyangyang',grudge_hatred:'Grudge',
   ifrit_residual_flame:"Ifrit's Ember",gummy_honey_candy:"Gummy's Honey Candy",
   frostnova_spicy_candy:"FrostNova's Spicy Candy",kaltsit_drone:"Closure's Drone",
   hair_dryer:'Hair Dryer',washing_machine:'Washing Machine',yuandeng:"Logos' Stool",

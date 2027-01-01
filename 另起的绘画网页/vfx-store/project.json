@@ -3363,6 +3363,271 @@
           }
         }
       ]
+    },
+    {
+      "id": "morton-magic-burst",
+      "name": "莫尔顿 · 青蓝魔力爆裂",
+      "tracks": [
+        {
+          "id": "morton-flash",
+          "unit": "beam-impact",
+          "start": 0,
+          "life": 0.16,
+          "scale": 0.5,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#e7ffff",
+            "power": 1.8,
+            "opacity": 0.95,
+            "width": 0.87,
+            "shape": 0.93,
+            "cloud": 0.42
+          }
+        },
+        {
+          "id": "morton-wave",
+          "unit": "ring",
+          "start": 0,
+          "life": 0.64,
+          "scale": 1.0,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#6de9f3",
+            "power": 1.25,
+            "opacity": 0.86,
+            "width": 0.29,
+            "shape": 0.85,
+            "cloud": 0.68,
+            "fractal": 0.52
+          }
+        },
+        {
+          "id": "morton-wave-outer",
+          "unit": "ring",
+          "start": 0.64,
+          "life": 0.78,
+          "scale": 1.1,
+          "angle": 15,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#9a80ff",
+            "power": 0.9,
+            "opacity": 0.58,
+            "width": 0.19,
+            "shape": 0.8,
+            "cloud": 0.75,
+            "fractal": 0.48
+          }
+        },
+        {
+          "id": "morton-star",
+          "unit": "spark",
+          "start": 0.015,
+          "life": 0.94,
+          "scale": 0.92,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#bdfaff",
+            "count": 32,
+            "power": 1.45,
+            "width": 0.47,
+            "shape": 0.98,
+            "cloud": 0.26
+          }
+        },
+        {
+          "id": "morton-arc-a",
+          "unit": "ribbon",
+          "start": 0.04,
+          "life": 0.6,
+          "scale": 0.78,
+          "angle": 35,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#59c2fd",
+            "power": 1.2,
+            "opacity": 0.75,
+            "width": 0.46,
+            "shape": 0.85,
+            "cloud": 0.75
+          }
+        }
+      ]
+    },
+    {
+      "id": "morton-magic-hit",
+      "name": "莫尔顿 · 魔力命中",
+      "tracks": [
+        {
+          "id": "morton-hit-flash",
+          "unit": "beam-impact",
+          "start": 0,
+          "life": 0.12,
+          "scale": 0.6,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#c9ffff",
+            "power": 1.2,
+            "opacity": 0.8,
+            "width": 0.72,
+            "shape": 0.9
+          }
+        },
+        {
+          "id": "morton-hit-stars",
+          "unit": "spark",
+          "start": 0,
+          "life": 0.38,
+          "scale": 0.76,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#77d5eb",
+            "count": 10,
+            "power": 0.9,
+            "shape": 0.9,
+            "width": 0.5
+          }
+        },
+        {
+          "id": "morton-hit-ring",
+          "unit": "ring",
+          "start": 0,
+          "life": 0.38,
+          "scale": 0.9,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#9c83ff",
+            "power": 0.85,
+            "opacity": 0.62,
+            "width": 0.24,
+            "shape": 0.8
+          }
+        }
+      ]
+    },
+    {
+      "id": "morton-magic-beam",
+      "name": "莫尔顿 · 青蓝魔力脉冲",
+      "tracks": [
+        {
+          "id": "morton-magic-beam-0",
+          "unit": "beam-emitter",
+          "start": 0,
+          "life": 0.26,
+          "scale": 0.84,
+          "angle": -14.000000000000002,
+          "x": -0.9702957262759965,
+          "y": 0.24192189559966773,
+          "muted": false,
+          "overrides": {
+            "color": "#a1ffff",
+            "opacity": 0.78,
+            "power": 1.15,
+            "cloud": 0.68
+          }
+        },
+        {
+          "id": "morton-magic-beam-1",
+          "unit": "beam-core",
+          "start": 0,
+          "life": 0.26,
+          "scale": 0.84,
+          "angle": -14.000000000000002,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "beamLength": 2.380952380952381,
+            "color": "#9df5ff",
+            "opacity": 0.78,
+            "power": 1.15,
+            "cloud": 0.68
+          }
+        },
+        {
+          "id": "morton-magic-beam-2",
+          "unit": "beam-flow",
+          "start": 0,
+          "life": 0.26,
+          "scale": 0.84,
+          "angle": -14.000000000000002,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "beamLength": 2.380952380952381,
+            "color": "#9b8aff",
+            "opacity": 0.78,
+            "power": 1.15,
+            "cloud": 0.68
+          }
+        },
+        {
+          "id": "morton-magic-beam-3",
+          "unit": "beam-impact",
+          "start": 0,
+          "life": 0.26,
+          "scale": 0.84,
+          "angle": -14.000000000000002,
+          "x": 0.9702957262759965,
+          "y": -0.24192189559966773,
+          "muted": false,
+          "overrides": {
+            "color": "#d0ffff",
+            "opacity": 0.78,
+            "power": 1.15,
+            "cloud": 0.68
+          }
+        }
+      ]
+    },
+    {
+      "id": "morton-ground-wave",
+      "name": "莫尔顿 · 地面魔力冲击",
+      "tracks": [
+        {
+          "id": "morton-ground-ring",
+          "unit": "ring",
+          "start": 0,
+          "life": 0.72,
+          "scale": 1,
+          "angle": 0,
+          "x": 0,
+          "y": 0,
+          "muted": false,
+          "overrides": {
+            "color": "#70e8f1",
+            "shape": 0.85,
+            "width": 0.28,
+            "power": 1.15,
+            "opacity": 0.72,
+            "cloud": 0.86,
+            "fractal": 0.55
+          }
+        }
+      ]
     }
   ]
 }

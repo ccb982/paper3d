@@ -37,7 +37,7 @@ export interface FxPickupGlowSpec {
 export interface FxBeamSpec {
   readonly kind: 'beam';
   /** Optional released visual preset; omitted keeps the existing drone presentation. */
-  readonly groupId?: 'drone-beam'|'sentinel-beam';
+  readonly groupId?: 'drone-beam'|'sentinel-beam'|'morton-magic-beam';
   readonly start: FxPoint;
   readonly end: FxPoint;
   /** 生命时长（秒，默认 0.55） */

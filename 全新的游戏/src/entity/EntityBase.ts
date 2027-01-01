@@ -79,6 +79,8 @@ export abstract class EntityBase {
   camp = 'neutral';
   /** 特殊目标的可攻击条件。锁定与实际命中共用，普通实体默认不附加限制。 */
   canBeHitBy?(source: EntityBase | null): boolean;
+  /** Explicit special target (e.g. a neutral destructible relic summon). */
+  readonly playerTargetable?: boolean;
   /** 可受力实体统一入口。精确部位碰撞由物理体处理，不使用整人球形替代。 */
   receiveImpact?(impact:import('../services/physics/BodyImpact').BodyImpact): void;
   footContacts?():readonly import('../services/physics/BodyImpact').FootContact[];

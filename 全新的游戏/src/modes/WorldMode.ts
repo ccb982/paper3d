@@ -179,6 +179,8 @@ import { pushOutOBB } from '../services/physics/Collision';
 import { DialogueSystem, type DialogueGrant } from '../systems/dialogue/DialogueSystem';
 import { EventSystem } from '../systems/events/EventSystem';
 import { loadFtxCached } from '../services/fx/AssetCache';
+import { MortonSystem } from '../systems/ally/MortonSystem';
+import {RABBIT_MASK_ID} from '../services/render/FtxRegion';
 import { hash2 } from '../services/map/TerrainNoise';
 import { sharedWaterMaterial } from '../services/map/WaterMaterial';
 import { CombatDirector } from '../services/combat/CombatDirector';
@@ -340,6 +342,7 @@ export class WorldMode implements IGameMode {
   private readonly fireHazards=new SceneFireHazards();
   private readonly spellWalls=new SpellWallPool();
   private readonly potatoFields=new PotatoFieldPool();
+  private readonly mortons=new MortonSystem();
   private readonly bomberBursts=new BomberBursts();
   private readonly fireSurface=(x:number,z:number,y:number)=>this.deploySurfaceAt(x,z,y);
   private readonly crystalFall=new CrystalFallContact();
@@ -675,7 +678,8 @@ export class WorldMode implements IGameMode {
     this.renderer = ctx.renderer;
     this.session = ctx.session;
     // Landing and environmental fires belong exclusively to this sortie/day.
-    this.landingFire.beginDay(ctx.day);this.fireHazards.reset();this.spellWalls.clear();this.potatoFields.clear();this.crystalFall.reset();
+    this.landingFire.beginDay(ctx.day);this.fireHazards.reset();this.spellWalls.clear();this.potatoFields.clear();this.mortons.clear();this.crystalFall.reset();
+    if(ctx.session.outOfRun?.owned?.morton>0)this.mortons.preload();
     this.spellWalls.preloadPresentation(renderManager.fxRuntime,this.scene);
     this.potatoFields.preloadPresentation(renderManager.fxRuntime,this.scene);
     this.bomberBursts.clear();
@@ -1555,8 +1559,8 @@ export class WorldMode implements IGameMode {
       this.swarm.onEntityKilled(enemy.swarmUid);
       if (raider) return;
       // ★ 遗物击杀时机管线（脏标记：击杀类属性遗物统一在本帧重算）
-      if (this.session) {
-        dispatchRelicEvent(this.session, RELIC_ITEM_CONFIG, 'onKill', {});
+      if (this.session && enemy.camp==='enemy') {
+        this.dispatchEnemyKillRelics(enemy.position);
         this.statsDirty = true;
       }
     });
@@ -2400,6 +2404,7 @@ export class WorldMode implements IGameMode {
       this.bomberBursts.update(dt,this.aiCtx.attack,this.swarm,this.fireSurface,this.landingFire.fires,renderManager.fxRuntime);
       this.fireHazards.update(dt,this.landingFire.fires,this.player,this.entities,this.swarm);
       this.spellWalls.tickDamage(dt,this.combatants,this.swarm);this.potatoFields.tickDamage(dt,this.combatants,this.swarm);
+      this.mortons.update(this.entities,this.scene,this.player,this.swarm,renderManager.fxRuntime);
     }
     this.landingFire.update(dt,renderManager.fxRuntime,this.vis);
     this.spellWalls.present(renderManager.fxRuntime,this.vis,this.scene);
@@ -2546,7 +2551,7 @@ export class WorldMode implements IGameMode {
     this.returnSequence=null;
     this.returning=false;
     this.bomberBursts.clear();
-    this.landingFire.clear();this.spellWalls.dispose();this.potatoFields.dispose();
+    this.landingFire.clear();this.spellWalls.dispose();this.potatoFields.dispose();this.mortons.clear();
     // ★ 世界状态缓存：退出前落盘（同种子下次进入不重建）
     this.saveWorldStateNow();
     if (this.worldStateUnload) {
@@ -2856,13 +2861,20 @@ export class WorldMode implements IGameMode {
     }
   }
 
+  private dispatchEnemyKillRelics(point:{x:number;y:number;z:number}):void {
+    if(!this.session)return;
+    dispatchRelicEvent(this.session,RELIC_ITEM_CONFIG,'onKill',{summon:(kind,copies)=>{
+      if(kind==='morton')this.mortons.enqueue(point,copies,this.session?.player.slots?.filter(id=>id===RABBIT_MASK_ID).length??0);
+    }});
+  }
+
   /** ★ P2：代理被子弹击杀（掉落 + 遗物击杀统计，与实体击杀同口径） */
   private onAgentKilled(mobIndex: number, x: number, y: number, z: number): void {
     const def = this.mobDefs[mobIndex];
     if (def?.suicide) this.bomberBursts.enqueue('destroyed',x,y,z,def.attackPower);
     if (def) this.rollDropsFromDef(def,{x,y:y+.65,z});
     if (this.session) {
-      dispatchRelicEvent(this.session, RELIC_ITEM_CONFIG, 'onKill', {});
+      this.dispatchEnemyKillRelics({x,y,z});
       this.statsDirty = true;
     }
     // ★ P4：同伴阵亡 → 附近代理狂暴（短时加速，冲上来拼命）
@@ -4695,7 +4707,7 @@ export class WorldMode implements IGameMode {
     if(this.departureLocked || this.returning || !this.onReturn)return;
     this.returning=true;
     this.bomberBursts.clear();
-    this.landingFire.clear();this.spellWalls.clear();this.potatoFields.clear();
+    this.landingFire.clear();this.spellWalls.clear();this.potatoFields.clear();this.mortons.clear();
     try{this.returnSequence=new DepartureSequence(null,'return',this.session?.ship?.techTree);}
     catch(err){console.warn('[WorldMode] 返航镜头不可用',err);this.finishReturnSequence();}
   }

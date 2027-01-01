@@ -36,6 +36,7 @@ import {
   type AddFn, type DecorMats, type RegisterAnim, type RegisterClick, type RegisterKinetic,
 } from './RoomDecor';
 import { BaseRelicProps, RELIC_PROP_SIZE, type RelicHand, type RelicHandPrompt } from './BaseRelicProps';
+import {RABBIT_MASK_ID} from '../../services/render/FtxRegion';
 import { decorateEngineering, decorateHydroponics, ENGINEERING_FANS } from './BaseFacilities';
 import type { GardenRoom } from '../../services/render/GardenRoom';
 import { HallFlood } from '../../services/physics/HallFlood';
@@ -612,6 +613,7 @@ export class BaseScene {
     this.roomPhys?.step(dt, this.t, this.solids);
     this.updateInput(dt);
     this.followCarriedRelic();
+    this.relicProps?.updateMorton(dt,this.itemManagerRef?.getSlots().includes(RABBIT_MASK_ID)??false);
     this.updateFloodAndMud(dt);
     this.updateHairStrands(dt);
     if (this.anim && this.quad) {
@@ -956,7 +958,7 @@ export class BaseScene {
     // Decorative replicas, no Session/ItemManager/state write and no WorldMode registration.
     const storage = defs.findIndex(d => d.id === 'storage');
     if (storage >= 0 && this.roomPhys) {
-      this.relicProps = new BaseRelicProps(this.root, this.roomPhys, this.bays[storage]);
+      this.relicProps = new BaseRelicProps(this.root, this.roomPhys, this.bays[storage],this.sceneRef);
     }
   }
 
