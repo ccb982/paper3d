@@ -32,6 +32,7 @@ import { evaluateDoubleSupportGate, evaluateTouchdownGate } from '../walkServo/s
 import { TurnCycleCoordinator } from '../walkServo/turnCycleCommand';
 import { closeTurnCycle, makeTurnCycleBoundary, type TurnCycleBoundary } from '../walkServo/turnCycleBoundary';
 import { leadingFoot, WalkCycle } from '../walkServo/walkCycle';
+import { loadResponse, swingProfile } from '../walkServo/walkProfile';
 import { evaluateTurnCycleHandoff, type TurnCycleHandoffResult } from '../walkServo/turnCycleHandoff';
 import type { TurnCycleTimeline } from '../walkServo/turnCycleTimeline';
 import { planMirroredTurnCycle } from '../walkServo/turnRightTurnExecutor';
@@ -1426,6 +1427,8 @@ export class FastWalkEngine {
     const inPlaceDouble = (this.mode === 'prep' && !!this.turnLoadCycle) || this.turnMode && !carryStop && (this.turnGeom?.opt.mode === 'in-place' || this.turnGeom?.opt.mode === 'arc') && this.mode === 'double';
     // 原地周期双支撑 load：腿 IK 跟实测骨盆/旋转（两只脚钉在锚点，避免把轻载新脚拖离地/拖走），
     // 重心转移由时间线 XCoM 误差 → 双腿髋 roll/pitch 姿态前馈 + CoP 力共同完成。
+    const loading = gait && this.mode === 'double' && !this.stopRequested && this.turnLoadCycle
+      ? loadResponse(this.modeT, gait) : null;
     let inPlaceDoublePos = turnCycleMode ? hip : this.ikPos;
     let inPlaceDoubleQ = turnCycleMode ? pq : this.ikQ;
     let inPlaceDoubleHeading = turnPlanHeading;
@@ -1934,12 +1937,18 @@ export class FastWalkEngine {
       this.swingTargetYaw = yawTargetWorld;
       const clear = planNow?.clearance ?? clearance;
       const landY = planNow?.targetY ?? this.groundY;
-      const bump = Math.pow(Math.sin(Math.PI * swingU), 2);
-      swingTargetY = landY + clear * bump - envNum('SQC_FAST_LAND_PRE', 0.002) * smooth(clamp((swingU - 0.75) / 0.25, 0, 1));
-      if (uRaw > 1) swingTargetY = landY - envNum('SQC_FAST_LAND_PUSH', 0.006);
+      const profile = gait ? swingProfile(uRaw, gait) : null;
+      const bump = profile?.lift ?? Math.pow(Math.sin(Math.PI * swingU), 2);
+      const pre = envNum('SQC_FAST_LAND_PRE', 0.002);
+      swingTargetY = landY + clear * bump - pre * smooth((swingU - 0.75) / 0.25);
+      if (uRaw > 1) {
+        const push = envNum('SQC_FAST_LAND_PUSH', 0.006);
+        swingTargetY = landY - (profile ? mix(pre, push, profile.press) : push);
+      }
       const x0 = this.swingStart[0], z0 = this.swingStart[2];
-      const sx = mix(x0, swingTargetX, smooth(swingU));
-      const sz = mix(z0, swingTargetZ, smooth(swingU));
+      const reach = profile?.reach ?? smooth(swingU);
+      const sx = mix(x0, swingTargetX, reach);
+      const sz = mix(z0, swingTargetZ, reach);
       // 摆动期脚朝向从起摆实测 yaw 平滑转到本步目标 yaw；目标 yaw 累计可能超过 ±π，
       // 必须按相对起摆脚的最短有符号差 wrap，否则 180°/360° 处会绕一整圈甩脚。
       const swingYawDelta = Math.atan2(
@@ -2005,6 +2014,7 @@ export class FastWalkEngine {
         ? anchorStance.path.solve(
             inPlaceDoublePos, inPlaceDoubleQ, anchorStance.foot.y, stanceFixX, stanceFixZ,
             this.turnSolveHeading(frameStance, anchorStance.foot.yaw, worldAngles(inPlaceDoubleQ)[1]),
+            loading?.reserve,
           )
         : anchorStance.path.solve(
             this.ikPos, this.ikQ, anchorStance.foot.y, stanceFixX, stanceFixZ,
@@ -2131,6 +2141,7 @@ export class FastWalkEngine {
       mode: this.mode,
       stance: frameStance, swing: frameSwing,
       swingU: this.mode === 'swing' ? swingU : 0,
+      cycleArms: w.heldLoad ? undefined : gait?.arms,
       vRef: vp.v, aRef: vp.a,
       comZ, comVZ, latZ: latRef.z, latVz: latRef.vz, latAz: latRef.az,
       momentum: st.momentum, capability: st.capability, weight,
@@ -2282,7 +2293,7 @@ export class FastWalkEngine {
         if (this.mode === 'transfer' || this.mode === 'double') {
           share2Min = this.stopRequested ? 0.15 : 0.0;
           // 触地即分配部分载荷，避免新脚在压力中心转移前再度离地。
-          share2Max = this.stopRequested ? 0.85 : gait ? 1 - gait.landingShare : 0.98;
+          share2Max = this.stopRequested ? 0.85 : gait ? 1 - (loading?.minShare ?? gait.landingShare) : 0.98;
         } else if (this.mode === 'hold') {
           const m = envNum('SQC_FAST_HOLD_MIN_SHARE', 0.15);
           share2Min = m; share2Max = 1 - m;

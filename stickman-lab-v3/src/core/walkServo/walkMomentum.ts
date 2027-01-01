@@ -1,3 +1,4 @@
+import type { WalkCycleRow } from './arcSegmentTable';
 import type { Stage0MomentumSnapshot } from '../servo/momentumSnapshot';
 import type { SupportCapabilitySnapshot } from '../servo/supportCapability';
 import type { SingleLegSide } from '../singleLegServo/singleLegPosture';
@@ -25,6 +26,8 @@ export interface WalkMomentumInput {
   stance: SingleLegSide;
   swing: SingleLegSide;
   swingU: number;
+  /** 查表行走的空手摆臂，换重时保留对侧相位。 */
+  cycleArms?: WalkCycleRow['arms'];
   vRef: number;
   aRef: number;
   comZ: number;
@@ -66,6 +69,17 @@ export interface WalkMomentumOutput {
   armPhase: number;
   capabilityGate: number;
   angularNorm: number;
+}
+
+/** 确认触地后引擎交换左右角色，故接重的负相位延续刚才摆动末端的正相位。
+ * 中段前置发力，肩关节靠惯性摆到端点。迟触地时不开始下一次摆动。
+ */
+export function cycleArmPhase(mode: WalkMomentumInput['mode'], u: number, stopping: boolean, arms: WalkCycleRow['arms']) {
+  const phase = Math.PI * clamp(u, 0, 1);
+  const carry = stopping ? 0 : arms.carry;
+  if (mode === 'double') return -carry;
+  if (mode !== 'swing') return 0;
+  return (1 - arms.carry) * Math.sin(phase) ** 2 - carry * Math.cos(phase);
 }
 
 const ZERO = (): { x: number; y: number; z: number } => ({ x: 0, y: 0, z: 0 });
@@ -115,15 +129,17 @@ export class WalkMomentumController {
 
     // 摆臂：摆动腿向前时对侧手臂前摆（肩轴 2 正=前屈）。
     const u = clamp(inp.swingU, 0, 1);
-    const armPhase = inp.mode === 'swing' ? -Math.cos(Math.PI * u) : 0;
+    const armPhase = inp.cycleArms ? cycleArmPhase(inp.mode, u, inp.stopRequested, inp.cycleArms)
+      : inp.mode === 'swing' ? -Math.cos(Math.PI * u) : 0;
     const amp = clamp(0.08 + 0.45 * Math.max(0, inp.vRef), 0.08, 0.26) * (inp.stopRequested ? 0.8 : 1);
-    const opposite = amp * armPhase;
+    const opposite = amp * armPhase * (inp.cycleArms?.gain ?? 1);
     const freeL = inp.armFree?.l !== false;
     const freeR = inp.armFree?.r !== false;
     const targetL = freeL ? (inp.swing === 'r' ? opposite : -opposite) : 0;
     const targetR = freeR ? (inp.swing === 'l' ? opposite : -opposite) : 0;
-    this.armL += (targetL - this.armL) * alpha;
-    this.armR += (targetR - this.armR) * alpha;
+    const armAlpha = inp.cycleArms ? 1 - Math.exp(-dt / inp.cycleArms.response) : alpha;
+    this.armL += (targetL - this.armL) * armAlpha;
+    this.armR += (targetR - this.armR) * armAlpha;
 
     // 躯干扭转：骨盆 yaw 相对目标朝向偏离时，用胸段反向扭转提供内部反作用。
     // 转向时误差相对计划 yaw（实际-计划），阻尼相对计划 yaw 角速度。

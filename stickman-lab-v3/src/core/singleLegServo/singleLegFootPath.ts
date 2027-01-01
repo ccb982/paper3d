@@ -109,7 +109,8 @@ export class SingleLegFootPath {
     return { x: x / n, y: y / n, z: z / n, w: w / n };
   }
 
-  solve(pelvis: V3, rotation: Quat, footY: number, correctionX = 0, correctionZ = 0, headingOverride?: number): {
+  solve(pelvis: V3, rotation: Quat, footY: number, correctionX = 0, correctionZ = 0, headingOverride?: number,
+        extensionReserve = 0): {
     angles: LegAngles;
     reachError: number;
   } {
@@ -121,7 +122,9 @@ export class SingleLegFootPath {
     const pFoot: V3 = [this.foot.x + correctionX, footY, this.foot.z + correctionZ];
     const line = sub(add(pFoot, this.rotate(qFoot, this.ankleChild)), hip);
     const distance = Math.hypot(...line);
-    const reach = clamp(distance, Math.abs(this.l1 - this.l2) + 0.001, this.l1 + this.l2 - 0.0001);
+    // 仅限制接近伸直的腿。膝盖已经弯曲时不继续下压，也不逐帧扣减实测髋高。
+    const maxReach = this.l1 + this.l2 - 0.0001 - Math.max(0, extensionReserve);
+    const reach = clamp(distance, Math.abs(this.l1 - this.l2) + 0.001, maxReach);
     const along = (this.l1 ** 2 - this.l2 ** 2 + reach ** 2) / (2 * reach);
     const radius = Math.sqrt(Math.max(0, this.l1 ** 2 - along ** 2));
     const axis = unit(line);

@@ -6,6 +6,7 @@ import { evaluateTurnCycleHandoff } from './turnCycleHandoff';
 import { evaluateTouchdownGate } from './stepGate';
 import type { TurnCycleBoundary } from './turnCycleBoundary';
 import { loadReference } from './turnCycleTimeline';
+import { supportProgress } from './walkProfile';
 import { lipmOmega } from './predictCom';
 import type { StepPlan } from './walkStepPlan';
 
@@ -113,9 +114,7 @@ export class WalkCycle {
     const dx = (c.target.x - x) * row.swingShift;
     const dz = (c.target.z - z) * row.swingShift;
     const sample = (t: number) => {
-      const u = clamp(t / row.swingTime, 0, 1);
-      // 连续步从抬脚起就向落点送重。
-      const speed = t <= row.swingTime ? 1 / row.swingTime : 0;
+      const { position: u, speed } = supportProgress(t, row);
       return {
         xcomRef: { x: x + dx * u, z: z + dz * u },
         xcomVelRef: { x: dx * speed, z: dz * speed },
@@ -138,7 +137,9 @@ export class WalkCycle {
     const preparing = !c.target;
     const foot = start.feet[start.stance === 'l' ? 0 : 1];
     const goal = stopping ? { ...start.center } : { x: foot.footX, z: foot.footZ };
-    if (preparing && c.restart && !stopping) {
+    // 错步重启时前后脚距离较大，首步还没有连续步的侧向动量。准备与第一次接重
+    // 都把目标放在承重脚附近。第一步闭合后自动恢复连续步的侧向内收。
+    if (c.restart && !stopping) {
       goal.x += row.restartInset * (start.center.x - foot.footX);
       goal.z += row.restartInset * (start.center.z - foot.footZ);
     } else if (!preparing && !stopping) {

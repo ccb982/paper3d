@@ -21,10 +21,16 @@ export interface ArcSegmentTuning {
   landingShare: number;
   /** 起步与停步的换重时长独立于连续步。 */
   startStop: Readonly<{ loadScale: number; minStopTime: number; maxLoadTime: number }>;
-  /** 错步重启只调整起步换重目标，避免横向冲出承重脚。 */
+  /** 错步重启的准备和第一步接重，从承重脚向双脚中点内收的比例。 */
   restartInset: number;
   /** 短时摆腿的髋、膝角度跟踪和阻尼倍率。 */
   swingGains: Readonly<{ kp: number; kd: number }>;
+  /** 抬脚提前、水平前伸延后、支撑起落各占摆动的比例，迟触地时的下压时间（s）。 */
+  swingProfile: Readonly<{ liftLead: number; reachLag: number; driveRamp: number; pressTime: number }>;
+  /** 接重时新支撑腿保留的屈膝行程（m）和新脚追加的最小承重份额，共用一段时间（s）。 */
+  loadResponse: Readonly<{ reserve: number; preload: number; time: number }>;
+  /** 空手摆臂的交接余量、幅度倍率与肩目标响应时间（s）。 */
+  arms: Readonly<{ carry: number; gain: number; response: number }>;
   /** Stage1 水平支撑增益。1 表示沿总压力中心到重心的连线施力。 */
   supportGain: number;
   /** 带速交接的重心水平速度上限。 */
@@ -84,17 +90,20 @@ export const ARC_SEGMENT_TABLE: readonly ArcSegmentTuning[] = Object.freeze([
     ds: 0.15,
     loadTime: 0.20,
     maxLoadTime: 0.32,
-    loadInset: Object.freeze({ forward: 0.10, lateral: 0.36 }),
+    loadInset: Object.freeze({ forward: 0, lateral: 0.55 }),
     landingShare: 0.16,
     startStop: Object.freeze({ loadScale: 1.25, minStopTime: 0.5, maxLoadTime: 1.85 }),
     restartInset: 0.25,
     swingGains: Object.freeze({ kp: 2, kd: 2.25 }),
+    swingProfile: Object.freeze({ liftLead: 0.4, reachLag: 0.15, driveRamp: 0.08, pressTime: 0.04 }),
+    loadResponse: Object.freeze({ reserve: 0.008, preload: 0.18, time: 0.28 }),
+    arms: Object.freeze({ carry: 0.35, gain: 1.55, response: 0.06 }),
     supportGain: 1,
     handoffSpeed: 0.66,
     targetSpeed: 0.2,
     forwardSpeed: 0.24,
     radius: 0.85,
-    stepLength: 0.11,
+    stepLength: 0.102,
     maxSegments: 6,
     width: 0.16,
     toeOut: 0.21,
@@ -103,7 +112,7 @@ export const ARC_SEGMENT_TABLE: readonly ArcSegmentTuning[] = Object.freeze([
     minLead: 0.03,
     maxLead: 0.122,
     swingShift: 0.55,
-    clearance: 0.035,
+    clearance: 0.045,
     yawCorrection: 0.15,
     prepMargin: 0.008,
     prepShare: 0.5,

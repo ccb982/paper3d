@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import type { Stage0FootState } from '../src/core/servo/pipelineTypes';
 import { cycleWalk, lookupArcSegment, lookupWalkCycle, WALK_CYCLE_TABLE } from '../src/core/walkServo/arcSegmentTable';
+import { loadResponse, supportProgress, swingProfile } from '../src/core/walkServo/walkProfile';
+import { cycleArmPhase } from '../src/core/walkServo/walkMomentum';
 import { leadingFoot, WalkCycle } from '../src/core/walkServo/walkCycle';
 import { makeTurnCycleBoundary } from '../src/core/walkServo/turnCycleBoundary';
 import { TurnCycleCoordinator } from '../src/core/walkServo/turnCycleCommand';
@@ -13,7 +15,7 @@ import { allocateTwoFootCop, azrMargin } from '../src/core/walkServo/supportComm
 import { soleMoment, walkSupportForce } from '../src/core/walkServo/walkStage1';
 import { evaluateTurnCycleHandoff } from '../src/core/walkServo/turnCycleHandoff';
 import { evaluateTouchdownGate } from '../src/core/walkServo/stepGate';
-import { observePosture, turnRadius } from './_walk-posture';
+import { observePosture, swingMotion, turnRadius } from './_walk-posture';
 
 // 参考圆平移和反向都不影响实测半径。共线停步样本不应给出虚构的极大半径。
 const circle = Array.from({ length: 21 }, (_, i) => ({
@@ -28,10 +30,10 @@ assert.equal(turnRadius(circle.map(p => ({ x: p.x, z: 2 * p.x }))), undefined);
 for (const yaw of [0, Math.PI / 2, -2.7]) {
   const dofs: { anchorWorld: Float64Array }[] = [];
   const keys = (['l', 'r'] as const).flatMap(side =>
-    ['hip', 'knee', 'foot', 'shoulder'].map(joint => joint + '_' + side));
+    ['hip', 'knee', 'foot', 'shoulder', 'wrist'].map(joint => joint + '_' + side));
   for (const _ of keys) dofs.push({ anchorWorld: new Float64Array(3) });
   const body = { dofs, dofByName: (name: string) => keys.indexOf(name), com: (p: Float64Array) => p.fill(0) };
-  const obs = observePosture({ body } as unknown as Parameters<typeof observePosture>[0], 8, false);
+  const obs = observePosture({ body, dt: 1 / 30 } as unknown as Parameters<typeof observePosture>[0], 8, false);
   const cycles = Array.from({ length: 8 }, (_, index) => ({
     index, stance: index % 2 ? 'l' as const : 'r' as const, stepYaw: 0, swingTime: .35, loadTime: .25,
     landingError: 0, yawError: 0, xcomMargin: .01, endSpeed: .2, stopped: false, forwardTravel: .3,
@@ -44,12 +46,15 @@ for (const yaw of [0, Math.PI / 2, -2.7]) {
         dofs[keys.indexOf(joint + '_' + side)].anchorWorld.set([p.x, height, p.z]);
       };
       set('shoulder', 0, 1.4);
+      set('wrist', (side === landed ? -1 : 1) * .06, .9);
       set('hip', 0, .9);
       set('knee', 0, .5);
       set('foot', .32 * (index - Number(side !== landed)), .1);
     }
-    obs.sample(index, yaw, 1, false, 0, landed);
-    obs.sample(index, yaw, 2, true, 0, landed);
+    const f = { footX: 0, footY: 0, footZ: 0, contact: true, fz: 350 };
+    const v = rotYaw(yaw, { x: .02, z: .035 });
+    obs.sample(index, yaw, { feet: [f, { ...f, contact: false }], comVX: 0, comVZ: 0 }, false, 0, stance);
+    obs.sample(index, yaw, { feet: [f, f], comVX: v.x, comVZ: v.z }, true, 0, landed);
   }
   const posture = obs.finish(cycles)!;
   assert.equal(posture.steps, 4);
@@ -59,12 +64,47 @@ for (const yaw of [0, Math.PI / 2, -2.7]) {
   assert.equal(posture.netCm, 30);
   assert.equal(posture.strideCm, 64);
   assert.equal(posture.widthCm, 12);
+  assert.equal(posture.armRangeCm, 12);
+  assert.equal(posture.armLeadCm, 6);
+  assert.equal(posture.kneeLoaded, posture.kneeOnLoad);
+  assert.equal(posture.comPushAccel, .6);
+  assert.equal(posture.comBrakeAccel, .6);
+  assert.equal(posture.motionSteps, 0);
   assert.equal(posture.turnRadiusM, undefined);
 }
 
 const row = lookupArcSegment(0.25)!;
 const lookup = (side: 'l' | 'r', yaw: number) => lookupWalkCycle(side, yaw, row.forwardSpeed, row.radius);
 const near = (a: number, b: number, tolerance = 1e-8) => assert.ok(Math.abs(a - b) <= tolerance, a + ' ≠ ' + b);
+// 旋转后的同一摆脚，触地前仍有 0.3 m/s，触地确认已经静止。
+for (const yaw of [0, Math.PI / 2, -2.7]) {
+  const feet = [0, 1, 4, 9, 12, 13, 12, 11, 11].map((x, i) => {
+    const p = rotYaw(yaw, { x: .01 * x + 5, z: 2 });
+    return { footX: p.x, footZ: p.z, footY: i === 3 ? .035 : 0, contact: i === 0 || i >= 7 };
+  });
+  const a = swingMotion(feet, yaw, 1 / 30)!;
+  near(a.swingPeak, 1.5);
+  near(a.pushAccel, 18);
+  near(a.brakeAccel, 18);
+  near(a.pullbackCm, 2);
+  near(a.approachSpeed, .3);
+  near(a.preContactDropPct, 80);
+  near(a.peakToContactMs, 150);
+  // 一直匀速，到接触时才被地面挡住。碰撞后的制动不能算作触地前减速。
+  const suddenStop = feet.map((f, i) => ({ ...f, footX: Math.min(i, 6), footZ: 0 }));
+  near(swingMotion(suddenStop, yaw, 1 / 30)!.preContactDropPct, 0);
+  near(a.reverseSpeed, .3);
+  assert.equal(swingMotion(feet.map(f => ({ ...f, contact: false })), yaw, 1 / 30), null);
+}
+// 换脚时 swing 侧也交换，手臂在世界中的目标保持连续。停下时双臂回中。
+const armPhase = (mode: Parameters<typeof cycleArmPhase>[0], u: number, stop = false) => cycleArmPhase(mode, u, stop, row.arms);
+near(armPhase('swing', 1), -armPhase('double', 0));
+near(armPhase('double', 1), armPhase('swing', 0));
+near(armPhase('swing', 2), armPhase('swing', 1));
+assert.ok(armPhase('swing', .6) > armPhase('swing', 1));
+near(armPhase('double', 0, true), 0);
+near(armPhase('hold', 1), 0);
+
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const input = walkCheck([{ steps: 4, stepYaw: -0.25 }, { steps: 4, stepYaw: 0.25 }]);
 assert.equal(input.headingDelta, 0);
@@ -124,7 +164,7 @@ function settle(c: WalkCycle, end: ReturnType<typeof boundary>, time: number, ya
   return c.last!;
 }
 
-// 静止错步只调整起步时的移重目标，迈步沿用同一张表，也不提前读第二步。
+// 错步准备和首次接重都沿用重启目标，只有第一步闭合后才恢复连续步。
 {
   const reads: number[] = [];
   const c = new WalkCycle({ count: 2, readYaw(i) { reads.push(i); return i ? .25 : -.25; } }, row.forwardSpeed, row.radius);
@@ -139,6 +179,11 @@ function settle(c: WalkCycle, end: ReturnType<typeof boundary>, time: number, ya
   assert.deepEqual(reads, [0]);
   const end = boundary('r', first.endYaw, first.target.x, first.target.z);
   land(c, end.feet[1], first.target.yaw, 1);
+  const load = c.load(end, false)!;
+  const goal = load.sample(load.loadTime).xcomRef;
+  near(goal.x, first.target.x + row.restartInset * (end.center.x - first.target.x));
+  near(goal.z, first.target.z + row.restartInset * (end.center.z - first.target.z));
+  assert.deepEqual(reads, [0]);
   settle(c, end, 2);
   assert.ok(c.open(1, 'r', true));
   assert.equal(c.row, lookup('r', .25));
@@ -218,7 +263,40 @@ for (const r of WALK_CYCLE_TABLE) {
   assert.ok(r.foot.forward > 0);
   assert.ok(Object.isFrozen(r) && Object.isFrozen(r.foot));
   assert.ok(Object.isFrozen(r.loadInset) && Object.isFrozen(r.swingGains));
+  assert.ok(Object.isFrozen(r.swingProfile) && Object.isFrozen(r.loadResponse) && Object.isFrozen(r.arms));
   assert.ok(r.landingShare > 0 && r.landingShare < r.handoffShare);
+  const { driveRamp, liftLead, reachLag, pressTime } = r.swingProfile;
+  assert.ok(driveRamp > 0 && driveRamp <= .5 && pressTime > 0);
+  assert.ok(liftLead > 0 && liftLead < 1 && reachLag > 0 && reachLag < 1);
+  // 先屈膝再前送、过时不反向。速度积分和曲线位置一致，包括两处匀速接点。
+  const h = 1e-6;
+  let previousReach = 0;
+  for (let i = 0; i <= 100; ++i) {
+    const u = i / 100, p = swingProfile(u, r);
+    assert.ok(p.reach >= previousReach && p.reach <= 1 && p.lift >= 0 && p.lift <= 1);
+    previousReach = p.reach;
+  }
+  assert.ok(swingProfile(.4, r).lift > swingProfile(.5, r).lift);
+  assert.ok(swingProfile(.5, r).reach < .5);
+  near(swingProfile(1, r).press, 0);
+  near(swingProfile(1 + .5 * pressTime / r.swingTime, r).press, .5);
+  near(swingProfile(2, r).reach, 1);
+  near(swingProfile(2, r).lift, 0);
+  near(swingProfile(2, r).press, 1);
+  for (const u of [0, driveRamp / 2, driveRamp, .5, 1 - driveRamp, 1 - driveRamp / 2, 1]) {
+    const t = u * r.swingTime;
+    const derivative = (supportProgress(t + h, r).position - supportProgress(t - h, r).position) / (2 * h);
+    const ref = supportProgress(t, r);
+    near(derivative, ref.speed, 1e-6);
+    near(ref.position + supportProgress(r.swingTime - t, r).position, 1);
+  }
+  const response = loadResponse(r.loadResponse.time / 2, r);
+  near(response.reserve, r.loadResponse.reserve);
+  assert.ok(response.reserve > 0 && response.minShare > r.landingShare && response.minShare < r.handoffShare);
+  for (const t of [0, r.loadResponse.time, 3]) {
+    near(loadResponse(t, r).reserve, 0);
+    near(loadResponse(t, r).minShare, r.landingShare);
+  }
   assert.ok(r.loadTime > 0 && r.loadTime <= r.maxLoadTime);
   const read: number[] = [];
   const source = { count: 2, readYaw(index: number) { read.push(index); return index ? -r.stepYaw : r.stepYaw; } };
@@ -239,7 +317,11 @@ for (const r of WALK_CYCLE_TABLE) {
   // 超过名义摆动时长，参考应保持在当前脚附近，速度归零，不能自动换重。
   const mid = cmd.sample(r.swingTime / 2);
   near(mid.xcomRef.x, cmd.target.x * r.swingShift / 2);
-  near(mid.xcomVelRef.z, cmd.target.z * r.swingShift / r.swingTime);
+  near(mid.xcomVelRef.z, cmd.target.z * r.swingShift / (r.swingTime * (1 - driveRamp)));
+  for (const t of [0, r.swingTime]) {
+    const v = cmd.sample(t).xcomVelRef;
+    near(Math.hypot(v.x, v.z), 0);
+  }
   const late = cmd.sample(r.swingTime + 1);
   near(late.xcomRef.x, cmd.target.x * r.swingShift);
   near(late.xcomRef.z, cmd.target.z * r.swingShift);

@@ -11,6 +11,7 @@
 // WALK_POSTURE=1 另测关节姿势。pace22、s24、-24、24 各采样中间 20 步。
 import './_boot';
 import './_env-web';
+import { loadResponse } from '../src/core/walkServo/walkProfile';
 import { observePosture } from './_walk-posture';
 import { World } from '../src/core/world';
 import { ControlModule } from '../src/core/control';
@@ -88,13 +89,14 @@ for (const [index, command] of commands.entries()) {
   if (!accepted) throw new Error('Rejected walk ' + command);
   const id = control.walkId;
   let minY = 2, completed = 0, lastMode = '', lastTime = t0, preps = 0, holds = 0;
-  let stopped = false, fault = '', travel = 0;
+  let stopLiftCount: number | null = null;
+  let fault = '', travel = 0;
   let px = start[0], pz = start[2];
   const phases: unknown[] = [], lifts: unknown[] = [];
   const cycles: WalkCycleResult[] = [];
   const posture = process.env.WALK_POSTURE === '1' ? observePosture(w, count, !!stream) : null;
   let peakForce = 0;
-  if (stop === 'immediate') { control.stopWalk(); stopped = true; }
+  if (stop === 'immediate') { control.stopWalk(); stopLiftCount = 0; }
   while (busy() && w.clock - t0 < count * 3.8 + 9) {
     w.advance(1);
     w.body.com(xyz);
@@ -106,8 +108,7 @@ for (const [index, command] of commands.entries()) {
     if (last && last.index === cycles.length) cycles.push(last);
     // 确认落地后首次公布触地数时，刚落地的脚已经切换为新支撑脚。
     if (posture && !fault) {
-      const [l, r] = g.__SQC_STAGE0.feet;
-      posture.sample(cycles.length, worldAngles(torso.rotation())[1], +l.contact + +r.contact,
+      posture.sample(cycles.length, worldAngles(torso.rotation())[1], g.__SQC_STAGE0,
         s.completed > completed, yaws[cycles.length]!, s.stance);
     }
     if (control.walkLastCycle?.index !== last?.index || control.walkId !== id || control.walkStepsDone !== cycles.length || g.__SQC_WALK_STATE?.stepCount !== cycles.length
@@ -148,15 +149,21 @@ for (const [index, command] of commands.entries()) {
         if (!(force <= foot.fz * sensed.cwc.mu + 1e-6) || (!sensed.contact && force > 0)) fault ||= 'support-force';
         peakForce = Math.max(peakForce, force);
       }
-      if (s.mode === 'double' && g.__SQC_STAGE0.feet.every((f: { contact: boolean }) => f.contact)
-          && !(total > 0 && landing / total >= row.landingShare - 1e-6)) fault ||= 'landing-share';
+      if (s.mode === 'double' && g.__SQC_STAGE0.feet.every((f: { contact: boolean }) => f.contact)) {
+        const t = s.gate?.modeT;
+        if (!(Number.isFinite(t) && total > 0 && landing / total >= loadResponse(t, row).minShare - 1e-6)) {
+          fault ||= 'landing-share';
+        }
+      }
       if (fault || cycles.length >= count) break;
       if (holds || w.clock - lastTime > (s.mode === 'prep' ? 5 : 3.5)) { fault = 'stuck'; break; }
     }
     const unloading = stop === 'unloaded' && s.mode === 'double' && !s.stop.requested
       && !g.__SQC_STAGE0.feet[s.swing === 'l' ? 0 : 1].contact && !s.gate?.handoffReady;
-    if (!stopped && stop && (stop === s.mode || unloading || (Number(stop) > 0 && completed >= Number(stop)))) {
-      control.stopWalk(); stopped = true;
+    if (stopLiftCount === null && stop && (stop === s.mode || unloading || (Number(stop) > 0 && completed >= Number(stop)))) {
+      // 旧脚首次卸载可能在第二步才出现。以发令当拍已抬脚数为准，禁止停步后再多迈一步。
+      stopLiftCount = lifts.length;
+      control.stopWalk();
     }
   }
   phases.push([lastMode, r(w.clock - lastTime)]);
@@ -202,7 +209,7 @@ for (const [index, command] of commands.entries()) {
   if (!stop && !expectFailure && travel < 0.04 * count) fault ||= 'progress';
   if (!stop && (completed !== expected || (expected > 0 && preps !== 1) || holds !== 1)) fault ||= 'incomplete';
   if (!stop && !expectFailure && Math.abs(yawError) > 0.16) fault ||= 'yaw';
-  if (stop && (!stopped || completed !== lifts.length || reads.length !== (stop === 'immediate' ? 0 : Math.max(1, completed))
+  if (stop && (stopLiftCount !== lifts.length || completed !== lifts.length || reads.length !== (stop === 'immediate' ? 0 : Math.max(1, completed))
       || ((stop === 'immediate' || stop === 'prep') && lifts.length))) fault ||= 'stop';
   if (!fault && index === commands.length - 1) {
     for (let i = 0; i < Math.round(4 / w.dt); i++) {
@@ -211,7 +218,7 @@ for (const [index, command] of commands.entries()) {
       if (!(xyz[1]! > 0.85)) { fault = 'stand'; break; }
     }
   }
-  results.push({ command, id, count, completed, preps, holds, start, end, minY: r(minY), elapsed, travel: r(travel),
+  results.push({ command, id, count, completed, preps, holds, ...(stop ? { stopLiftCount } : {}), start, end, minY: r(minY), elapsed, travel: r(travel),
     posture: posture?.finish(cycles),
     cadence: r(walkPace(cycles.filter(c => !c.stopped)).cadence),
     speed: r(travel / elapsed), previewError: stop || expectFailure ? null : r(Math.hypot(pathEnd.x - end[0], pathEnd.z - end[2])),
