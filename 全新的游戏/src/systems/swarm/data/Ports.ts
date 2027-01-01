@@ -41,6 +41,7 @@ export interface PortHost {
   spawnRole(role: MobRole, x: number, z: number): boolean;
   spawnBuilderAt(x: number, z: number): boolean;
   onShipPlateau(x: number, z: number): boolean;
+  engineerProtectedGround?(x:number,z:number):boolean;
   fortifyNeed(x: number, z: number): number | null;
   markTerrainDirty(x: number, z: number, r: number): void;
   /** ★★ 仅工事表标脏（造掩体用；不挖地形 → 不做深度场窗扫） */
@@ -119,7 +120,7 @@ export function makeCombatCreationPort(h: PortHost): CreationPort {
 
 /** ★ 工兵端口（EngineerManager 消费；数据 = 分区/需求/环带/可达 + 施工落地） */
 export function makeEngineerPort(h: PortHost, guardSlot?: (id: number, anchor: Pt, q: Pt) => boolean): EngineerPort {
-  const needAt = (x: number, z: number): number | null => (h.onShipPlateau(x, z) ? null : h.fortifyNeed(x, z));
+  const needAt = (x: number, z: number): number | null => ((h.engineerProtectedGround?.(x,z) ?? h.onShipPlateau(x,z)) ? null : h.fortifyNeed(x,z));
   return {
     band: () => { const b = h.band(); return { rLo: b.rLo, rHi: b.rHi }; },
     ship: () => h.ship(),
@@ -171,6 +172,7 @@ export function makeEngineerPort(h: PortHost, guardSlot?: (id: number, anchor: P
       return counts;
     }),
     cover: (x, z, v, face) => { h.fortify.recordBuilt(x, z, 'cover'); h.buildCover?.(x, z, v, face); },
+    availableSpawns: () => h.system.ledger.remaining,
     requestSpawn: (role, x, z) => role === 'builder' && h.spawnBuilderAt(x, z),
     posture: () => h.postureP,
     mainSectors: () => h.mainSectors,

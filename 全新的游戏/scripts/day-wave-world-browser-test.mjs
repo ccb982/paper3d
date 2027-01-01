@@ -27,7 +27,7 @@ try{
     // Invoke the real world update, including swarm, engine, Director and UI.
     m.update(.26);m.update(.26);
     const root=document.querySelector('.combat-day-clock');
-    actual.push({pulls,wave,sec,posture:m.swarm.data.battlePosture,cap:m.swarm.ledger.committedCap,committed:m.swarm.ledger.committed,alive:m.swarm.ledger.alive,activeCap:m.swarm.ledger.releaseCap,hour:renderManager.clock.hour,
+    actual.push({engineers:[...m.swarm.squads.all()].filter(s=>s.builders).map(s=>s.members.size),pulls,wave,sec,posture:m.swarm.data.battlePosture,cap:m.swarm.ledger.committedCap,committed:m.swarm.ledger.committed,alive:m.swarm.ledger.alive,activeCap:m.swarm.ledger.releaseCap,hour:renderManager.clock.hour,
       label:root.querySelector('.combat-clock-status-row strong').textContent,progress:renderManager.expeditionProgress});
   }
   }
@@ -50,7 +50,10 @@ try{
     }
   }
   if(n===3)assert.equal(row.committed,summary.total);
-  if(n===0&&row.pulls===0)assert.equal(row.committed,Math.floor(summary.total*.25));
+  if(n===0&&row.pulls===0){
+    assert.equal(row.committed,Math.floor(summary.total*.25));
+    assert.deepEqual(row.engineers,[3]);
+  }
   assert.ok(row.label.includes(n===0?'探索':n===3?'最终总攻':'第'+n+'波攻势'));
  }
  assert.deepEqual(errors,[]);

@@ -129,12 +129,22 @@ export interface EngineerPort {
   markBuiltOnly?(x: number, z: number): void;
   /** ★ 补兵：在 (x,z) 附近请求生成施工兵；true = 已受理 */
   requestSpawn(role: 'builder', x: number, z: number): boolean;
+  availableSpawns?():number;
   /** ★ 事态进度 0~1（补队节拍驱动；可选：未接 = 0） */
   posture?(): number;
   /** ★ 主攻扇区（优先投工兵；可选：未接 = 全区） */
   mainSectors?(): readonly number[];
   /** ★ 预热门：8 区任务数据全扫描完成后才建/派（可选；未接 = 已就绪） */
   sectorsScanned?(): boolean;
+}
+
+/** 编制目标只由当下兵力和受压程度决定；不返还伤亡，不额外开放波次额度。 */
+export function engineerSquadTarget(opening:boolean, final:boolean, alive:number, cap:number,
+  combatAlive:number, pressured:number):number {
+  if (final) return 0;
+  if (opening) return 1;
+  if (cap<=0 || alive<cap*.75 || combatAlive<6 || pressured>combatAlive*.35) return 0;
+  return combatAlive>=15 && cap>=24 ? 3 : 2;
 }
 
 const P = ENGINEER_POLICY;
@@ -436,8 +446,31 @@ export class EngineerManager extends RoleManager {
     return best;
   }
 
+  private pickFieldWall(port:EngineerPort,id:number,from:Pt,zone:number,threat:Pt,anchor?:Pt):WorkOrder|null {
+    if(!port.canCover)return null;
+    const ship=port.ship();
+    const choices: {p:Pt;score:number}[]=[];
+    const add=(p:Pt)=>{
+      if(sector(p,ship)!==zone || distance(p,from)>45 || distance(p,ship)<10) return;
+      const need=port.needAt(p.x,p.z);
+      if(need===null) return;
+      choices.push({p,score:need-distance(p,from)*.15});
+    };
+    if(anchor)add(anchor);
+    for(const r of [4,8,12,20])for(let i=0;i<8;i++){
+      const a=i*Math.PI/4;const q=port.projectSite?.(from.x+Math.cos(a)*r,from.z+Math.sin(a)*r)
+        ?? {x:from.x+Math.cos(a)*r,z:from.z+Math.sin(a)*r};
+      add(q);
+    }
+    for(const {p} of choices.sort((a,b)=>b.score-a.score).slice(0,12)){
+      const wall:EngineerPiece={...p,face:threat,tactic:'cover'};
+      if(this.goodWall(port,id,wall,threat))return this.order(wall,zone,from);
+    }
+    return null;
+  }
+
   private choose(port: EngineerPort, id: number, from: Pt, posts: readonly EngineerPost[], threat: Pt,
-    anchors: Map<number, Pt>): WorkOrder | null {
+    anchors: Map<number, Pt>, independent = false): WorkOrder | null {
     const ward = this.pickWard(port,id,from,posts,threat);
     if (ward) return ward;
     const zone = this.zoneOf.get(id);
@@ -453,12 +486,19 @@ export class EngineerManager extends RoleManager {
           }
         }
       }
-      if (!port.noNewBuild() && (this.sinceCover.get(id) ?? P.TRENCH_PER_COVER) >= P.TRENCH_PER_COVER) {
+      if ((!port.noNewBuild() || independent) && (this.sinceCover.get(id) ?? P.TRENCH_PER_COVER) >= P.TRENCH_PER_COVER) {
         const tactic = this.pickTactic(port,id,from,zone,threat);
         if (tactic) return tactic;
+        if(independent){
+          const wall=this.pickFieldWall(port,id,from,zone,threat,anchors.get(zone));
+          if(wall)return wall;
+        }
       }
     }
-    return this.pickTrench(port,id,from,zone,threat,posts,anchors.get(zone));
+    const trench=this.pickTrench(port,id,from,zone,threat,posts,anchors.get(zone));
+    if(trench)return trench;
+    // 周围没有可行壕位时，不因软配比永久停工。
+    return independent&&this.room(port,zone,id)?this.pickFieldWall(port,id,from,zone,threat,anchors.get(zone)):null;
   }
 
   /** 待命不值得横穿玩家身边。已在危险区时允许沿远离玩家的方向离开。 */
@@ -614,11 +654,13 @@ export class EngineerManager extends RoleManager {
     return true;
   }
 
-  assign(ctx: RoleCtx): number {
+  assign(ctx: RoleCtx, target: number = P.SQUAD_QUOTA): number {
     const source = this.portOf();
     this.targets.clear();
     if (!source) { this.dbg.assigned = 0; return 0; }
     const port = { ...source };
+    // 战况允许就继续开独立工事，危险时仍保留旧的支援工单。
+    const independent = target > 0 && !port.assault();
     const { now } = ctx, ship = port.ship(), threat = port.playerOf?.() ?? ship;
     const dt = this.lastNow >= 0 ? Math.max(0,Math.min(1,now-this.lastNow)) : 0;
     this.lastNow = now;
@@ -695,8 +737,9 @@ export class EngineerManager extends RoleManager {
           const rank = (sec: number) => Math.cos(sectorMid(sec)-angle) + (this.zoneSpawnGrace.has(sec) ? 0.15 : 0);
           const free = workZones.filter(s => !this.zoneTaken.has(s)).sort((a,b) => rank(b)-rank(a));
           if (free.length) this.setZone(id,free[0]);
+          else if (independent && !this.zoneTaken.has(sector(from,ship))) this.setZone(id,sector(from,ship));
         }
-        const job = this.choose(port,id,from,posts,threat,anchors);
+        const job = this.choose(port,id,from,posts,threat,anchors,independent);
         if (!job) {
           if (!this.noSpotSince.has(id)) this.noSpotSince.set(id,now);
           this.stage(port,id,from,posts,threat);
@@ -722,40 +765,62 @@ export class EngineerManager extends RoleManager {
       this.targets.set(id,{ x:q.x, z:q.z });
     }
     this.lastAssault = assault;
-    this.replenish(port,now,ids.length,workZones,anchors);
+    this.replenish(port,now,ids,workZones,anchors,ctx,target);
     this.dbg.assigned = this.targets.size;
     Object.assign(this.fortDbg, { squads:ids.length, spots:this.spots.size, working,
       staging:this.staging.size, idle:ids.length-this.targets.size, built:this.built.size, sectorCovers:this.counts.join(',') });
     return this.targets.size;
   }
 
-  private replenish(port: EngineerPort, now: number, active: number, zones: number[], anchors: Map<number,Pt>): void {
-    const quota = Math.min(P.SQUAD_QUOTA,zones.length);
-    if (active >= quota) return;
+  private replenish(port: EngineerPort, now: number, ids: number[], zones: number[],
+    anchors: Map<number,Pt>, ctx: RoleCtx, quota: number): void {
+    if (quota<=0 || (port.availableSpawns?.()??1)<=0) return;
+    const ship=port.ship(), band=port.band();
     const p = Math.max(0,Math.min(1,port.posture?.() ?? 0));
     const every = P.REPLENISH_SLOW_S + (P.REPLENISH_FAST_S-P.REPLENISH_SLOW_S)*p;
     const main = port.mainSectors?.() ?? [];
-    zones.sort((a,b) => Number(main.includes(b))-Number(main.includes(a)));
     for (const [sec,until] of this.zoneSpawnGrace) {
-      if (until > now) active++;
-      else this.zoneSpawnGrace.delete(sec);
+      if (until<=now || this.zoneTaken.has(sec)) this.zoneSpawnGrace.delete(sec);
     }
-    for (const sec of zones) {
-      if (active >= quota) break;
-      if (this.zoneTaken.has(sec) || this.zoneSpawnGrace.has(sec) || (this.spawnAt.get(sec) ?? 0)>now) continue;
-      const anchor = anchors.get(sec);
-      if (!anchor) continue;
+    // 优先补充残缺的工程队；分配仍通过原有同兵种就近并队与出生校验。
+    for(const id of ids){
+      const from=ctx.pos.squad(id), count=port.aliveOfSquad(id);
+      if(!from || count>=BUILDER_SQUAD_MAX || count<=0)continue;
+      const sec=sector(from,ship);
+      if((this.spawnAt.get(sec)??0)>now)continue;
       this.spawnAt.set(sec,now+every);
-      let n = 0;
-      for (let k=0;k<BUILDER_SQUAD_MAX;k++) {
-        if (!port.requestSpawn('builder',anchor.x+(k-1)*1.5,anchor.z)) break;
+      let n=0;
+      for(let k=count;k<BUILDER_SQUAD_MAX;k++){
+        if(!port.requestSpawn('builder',from.x+(k-1)*1.5,from.z))break;
+        n++;this.fortDbg.spawned++;
+      }
+      if(n)return;
+    }
+    if(ids.length>=quota)return;
+    // 不等待八区全部扫描才投首队；已扫描的优先，其余以施工环合法站位兜底。
+    const sectors=[...new Set([...zones,...anchors.keys(),...Array.from({length:FORTIFY_SECTORS},(_,i)=>i)])];
+    sectors.sort((a,b)=>Number(anchors.has(b))-Number(anchors.has(a))+
+      .5*(Number(main.includes(b))-Number(main.includes(a))));
+    for(const sec of sectors){
+      if(this.zoneTaken.has(sec)||this.zoneSpawnGrace.has(sec)||(this.spawnAt.get(sec)??0)>now)continue;
+      // 避免补到已有残队旁边，导致多个编制被合并成同一队。
+      if(ids.some(id=>{const q=ctx.pos.squad(id);return q&&sector(q,ship)===sec;}))continue;
+      const r=Math.max(35,Math.min(100,(band.rLo+band.rHi)*.5));
+      const a=sectorMid(sec), fallback={x:ship.x+Math.cos(a)*r,z:ship.z+Math.sin(a)*r};
+      const anchor=anchors.get(sec)??fallback;
+      this.spawnAt.set(sec,now+every);
+      let n=0;
+      for(let k=0;k<BUILDER_SQUAD_MAX;k++){
+        if(!port.requestSpawn('builder',anchor.x+(k-1)*1.5,anchor.z))break;
         n++;
       }
-      if (n) {
-        this.fortDbg.spawned += n;
+      if(n){
+        this.fortDbg.spawned+=n;
         this.zoneSpawnGrace.set(sec,now+25);
-        active++;
+        // 一拍最多增建一队，后续跟随真实编制及局势补员。
+        return;
       }
+      if((port.availableSpawns?.()??1)<=0)return;
     }
   }
 

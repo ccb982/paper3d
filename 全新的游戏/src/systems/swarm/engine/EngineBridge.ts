@@ -13,7 +13,7 @@ import { SquadManager } from './SquadManager';
 import { MeleeManager } from './MeleeManager';
 import { RangedManager } from './RangedManager';
 import { FlyerManager } from './FlyerManager';
-import { EngineerManager, type EngineerPort, type EngineerPost } from './EngineerManager';
+import { EngineerManager, engineerSquadTarget, type EngineerPort, type EngineerPost } from './EngineerManager';
 import { OrderWriter, SquadOrderStore } from './OrderWriter';
 import { committedLimitAt, ASSAULT_RESERVE_EARLIEST,EARLY_DEPLOYMENT_END,activeForceLimitAt,AdaptiveReinforcement,attackDesireAt,engagementRadius,type ReinforcementSituation } from '../PostureFn';
 import type { Pt } from '../CoverGeom';
@@ -540,9 +540,18 @@ export class EngineBridge {
     this.flyer.sync();
     this.engineer.sync();
     const opening=!this.live.boss?.()&&!this.finalSent&&this.lastT01<EARLY_DEPLOYMENT_END;
+    // 工兵与战斗兵共享本阶段兵力账本，但安全时先预留工程编制。
+    // 开局先投一队，再由巡逻战斗兵填满25%；总攻不再补工程队。
+    const squads=this.live.squads();
+    const combat=squads.filter(s=>s.role!=='engineer'&&!s.raid&&s.alive>0);
+    const combatAlive=combat.reduce((n,s)=>n+s.alive,0);
+    const pressured=combat.reduce((n,s)=>n+((this.live.underAttack?.(s.id)||(s.hpRatio??1)<.65)?s.alive:0),0);
+    const situation=this.live.reinforcementSituation?.();
+    const target=engineerSquadTarget(opening,this.finalSent||this.live.boss?.()===true,
+      situation?.alive??0,this.activeCap,combatAlive,pressured);
+    this.engineer.assign(ctx,target);
     if(opening || (this.finalSent&&!this.live.boss?.())){
       this.burstDeploy(opening);
-      // The opening quarter is a roaming combat force, not new construction.
       if(opening)return;
     }
     if(!opening&&!this.finalSent&&!this.live.boss?.()&&this.carryCap>0){
@@ -559,7 +568,6 @@ export class EngineBridge {
     this.melee.assign(ctx);
     this.ranged.assign(ctx);
     this.flyer.assign(ctx);
-    this.engineer.assign(ctx);
     // 如果常规编队/补员没有填满已授权的在场缺口，仍通过相同创建口补齐。
     // 不等待编队间隔，也不消费未来阶段额度。
     if(!opening&&!this.finalSent&&!this.live.boss?.())this.burstDeploy(false);

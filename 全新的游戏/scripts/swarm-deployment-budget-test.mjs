@@ -123,13 +123,20 @@ const wire=installEngineWiring({swarm,spawner,raster,scene,entities,chunks:null,
 swarm.data.planDefense(ship.x+160,ship.z,220,0,ship.x,ship.z);
 const hooks={playerX:player.x,playerZ:player.z,shipX:ship.x,shipZ:ship.z,camForwardX:1,camForwardZ:0,dayT01:-1,
  entityCount:0,inView:()=>false,activeUnits:()=>[],onAgentKilled:()=>{},melee:()=>{},onAgentRanged:()=>{},onAgentDetonated:()=>{}};
-const observed=new Set(),sectors=new Set(),cells=new Set(),ledger=swarm.ledger,pool=swarm.pool;
+const observed=new Set(),openingBuilders=new Set(),lateBuilders=new Set(),sectors=new Set(),cells=new Set(),ledger=swarm.ledger,pool=swarm.pool;
 let earlyPeak=0,earlyInitial=0,preFinalPeak=0,finalAt=0,finalStart=0,peakAlive=0,openingFullAt=-1,finalFullAt=-1;
 const peakByWave=Array(FINAL_WAVE+1).fill(0);
 const raids=new Set();let damagedPeak=0,healthyEarlyPeak=0,carryAt=-1,firstWavePeak=0,firstWaveFullAt=-1,secondWaveFullAt=-1,firstWaveDistances=[];
 for(let i=1;i<=36000;i++){
  now=i*.05;setSimNow(now);swarm.update(.05,hooks);wire.tick(.05);
  const t=swarm.data.lastT01,wave=waveIndexAt(t);
+ for(let j=0;j<pool.count;j++){
+  const uid=pool.swarmUid[j];
+  if(roster[pool.mobIndex[j]]?.canBuild){
+   if(wave===0)openingBuilders.add(uid);
+   else if(!openingBuilders.has(uid))lateBuilders.add(uid);
+  }
+ }
  peakByWave[wave]=Math.max(peakByWave[wave],ledger.committed);
  if(t<.04)earlyInitial=Math.max(earlyInitial,ledger.committed);
  if(wave===0&&ledger.committed===25&&openingFullAt<0)openingFullAt=now;
@@ -162,6 +169,8 @@ for(let i=1;i<=36000;i++){
  if(finalAt&&ledger.kills===total)break;
 }
 assert.equal(earlyPeak,25);assert.equal(earlyInitial,25);
+assert.equal(openingBuilders.size,3,'开局必须有一支满编工兵队');
+if(!carryOnly)assert.equal(lateBuilders.size,0,'清场后优先补战斗兵，不补工兵');
 if(!carryOnly){assert.ok(firstWaveFullAt>=300&&firstWaveFullAt<301,JSON.stringify({firstWaveFullAt}));assert.ok(secondWaveFullAt>=600&&secondWaveFullAt<601,JSON.stringify({secondWaveFullAt}));}
 if(useAdaptive)assert.equal(damagedPeak,43);
 if(!carryOnly)assert.ok(firstWaveDistances.filter(d=>d<=65).length>=Math.ceil((43-25)*.75),JSON.stringify(firstWaveDistances));

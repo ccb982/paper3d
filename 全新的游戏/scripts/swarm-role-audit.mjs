@@ -53,8 +53,8 @@ const scene=new Scene(), camera={}, entities=new EntityManager(null,raster), ene
 CoverEntity.prototype.createRenderer=()=>null;
 const swarm=new SwarmSystem(), data=swarm.data;
 const spawner=new WorldSpawner({scene,camera,entities,enemies,mobDefs:roster,swarm,raster,
-  ship:{position:ship},player:{position:player},difficulty:DEFAULT_DIFFICULTY,enemyDefs:new Map(),drones:[]});
-swarm.ledger.beginDay(DEFAULT_DIFFICULTY);
+  ship:{position:ship},player:{position:player},difficulty:process.argv.includes('--engineer-large')?{...DEFAULT_DIFFICULTY,dailyTotal:150}:DEFAULT_DIFFICULTY,enemyDefs:new Map(),drones:[]});
+swarm.ledger.beginDay(process.argv.includes('--engineer-large')?{...DEFAULT_DIFFICULTY,dailyTotal:150}:DEFAULT_DIFFICULTY);
 
 // 保留 digRectBatch → applyDigGroups → RasterMap.digCells → onTerrainDig，跳过渲染分块更新。
 const chunks=Object.assign(Object.create(ChunkManager.prototype),{
@@ -80,6 +80,7 @@ const pool=swarm.pool, bridge=wire.bridge, eng=bridge.engineer, cores=globalThis
 const records=[], digStarts=[], digs=[], digCosts=[], selection={}, attempts={}, used=new Set(), fuse=[];
 const mob=roster.map(def=>({id:def.id,seen:0,teams:new Set(),orders:{},actions:0,
   workTicks:0,holdPeak:0,shielded:0,dug:0,final:0,close:0}));
+let openingEngineerCount=0,openingEngineerMembers=0;
 let job=null, wardAttempts=0, overCap=0, assaultAt=-1, maxBuilders=0, losses=0;
 const dropped={wrongSector:0,sameAsPrevious:0,occupied:0,tactical:0,started:0,other:0};
 const seenDrops=new Map();
@@ -399,6 +400,10 @@ for(let i=1;i<=seconds/dt;i++){
     if(shielded)m.shielded++;
   }
   maxBuilders=Math.max(maxBuilders,builders);
+  if(now===1){
+    openingEngineerCount=builders;
+    openingEngineerMembers=[...swarm.squads.all()].filter(s=>s.builders).reduce((n,s)=>n+s.members.size,0);
+  }
 }
 const walls=records.filter(w=>w.live), guards=records.filter(w=>w.type==='ward');
 const kinds={};
@@ -496,6 +501,16 @@ if(process.argv.includes('--check')){
     assert.ok(terrain.holdRanged>0);
   }
   assert.equal(result.dropped.wrongSector,0);
+}
+if(process.argv.includes('--engineer-formation')){
+  assert.equal(openingEngineerCount,1);
+  assert.equal(openingEngineerMembers,3);
+  assert.ok(records.some(r=>r.time<300 && r.live),'开局真实场景没有工事');
+  assert.ok(maxBuilders>=(process.argv.includes('--engineer-large')?3:2) && maxBuilders<=3);
+  assert.equal(result.walls.overCap,0);
+  assert.equal(result.walls.water,0);
+  assert.equal(result.walls.otherSector,0);
+  console.log('PASS engineer formation',JSON.stringify({openingEngineerCount,openingEngineerMembers,maxBuilders,covers:records.length,trenches:digStarts.length}));
 }
 if(process.argv.includes('--details')){result.digDetails=digStarts;result.siteLog=siteLog;}
 if(process.argv.includes('--details'))result.details=records.map(w=>({...w,ever:[...w.ever],held:[...w.held]}));

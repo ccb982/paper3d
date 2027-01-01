@@ -5,7 +5,7 @@ import { Buffer } from 'node:buffer';
 
 const code=String.raw`
 import assert from 'node:assert/strict';
-import { EngineerManager, ENGINEER_POLICY } from './src/systems/swarm/engine/EngineerManager';
+import { EngineerManager, ENGINEER_POLICY, engineerSquadTarget } from './src/systems/swarm/engine/EngineerManager';
 import { engineerTerrain, wardPieces, trenchSeat } from './src/systems/swarm/data/EngineerTerrain';
 import { rangedGarrisonSpot } from './src/systems/swarm/engine/RangedManager';
 import { FortifyPlanner } from './src/systems/swarm/FortifyPlanner';
@@ -175,6 +175,13 @@ for(const reason of ['quota','retreat','relocate','water','unreachable','destroy
   assert.equal(eng.safeStage({x:42,z:0},{x:0,z:42},ship),true);
   assert.equal(eng.safeStage({x:5,z:0},{x:30,z:0},ship),true);
 }
+// 编制策略：开局一队，安全期2—3队；在场亏空、交战或总攻时战斗兵优先。
+assert.equal(engineerSquadTarget(true,false,0,14,0,0),1);
+assert.equal(engineerSquadTarget(false,false,16,16,11,0),2);
+assert.equal(engineerSquadTarget(false,false,27,27,21,2),3);
+assert.equal(engineerSquadTarget(false,false,10,25,9,0),0);
+assert.equal(engineerSquadTarget(false,false,27,27,21,9),0);
+assert.equal(engineerSquadTarget(false,true,50,50,40,0),0);
 console.log('Engineer checks passed');
 `;
 const out=await build({stdin:{contents:code,resolveDir:process.cwd(),loader:'ts'},loader:{'.wasm':'empty'},

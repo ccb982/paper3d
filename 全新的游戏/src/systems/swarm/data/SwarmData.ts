@@ -303,6 +303,7 @@ export class SwarmData {
   private applyPlan(plan: DefensePlan, cx: number, cz: number, radius: number, now: number, shipX?: number, shipZ?: number): DefensePlan | null {
     this.planning.setPlan(plan);
     this.shipHighland.clear();
+    this.engineerPlateauKey = '';
     this.approach.clear();
     this.refreshMask = true;
     this.planning.tick(0, .38, shipX ?? cx, shipZ ?? cz);
@@ -490,6 +491,28 @@ export class SwarmData {
     const shipY = this.deploymentHeight(this.lastShipX, this.lastShipZ);
     return this.shipHighland.contains(this.lastShipX, this.lastShipZ, shipY, x, z,
       (px, pz) => this.deploymentHeight(px, pz));   // ★ 连通高原整片排除（用户定 2026-09-27②）
+  }
+
+  /** 工兵仅排除真正具有地势优势的舰船高原，不把整片连通平原当作禁建区。
+   *  舰位和高度不变时只算一次，防区原有高地口径不变。 */
+  private engineerPlateauKey = '';
+  private engineerElevated = false;
+  engineerProtectedGround(x:number,z:number):boolean {
+    const sx=this.lastShipX,sz=this.lastShipZ;
+    if(Math.hypot(x-sx,z-sz)<24)return true;
+    const sy=this.deploymentHeight(sx,sz), key=sx+','+sz+','+sy;
+    if(this.engineerPlateauKey!==key){
+      this.engineerPlateauKey=key;this.engineerElevated=false;
+      for(const r of [30,60,90]){
+        let lower=0;
+        for(let i=0;i<16;i++){
+          const a=i*Math.PI/8,h=this.deploymentHeight(sx+Math.cos(a)*r,sz+Math.sin(a)*r);
+          if(Number.isFinite(h)&&h<=sy-2)lower++;
+        }
+        if(lower>=4){this.engineerElevated=true;break;}
+      }
+    }
+    return this.engineerElevated&&this.onShipPlateau(x,z);
   }
 
   /** ★ 与主角相连高原缓存（工兵建造点门；用户定 2026-09-27） */
@@ -818,6 +841,7 @@ export class SwarmData {
     this.approachSpawn=undefined;
     this.semantics.clear();
     this.shipHighland.clear();
+    this.engineerPlateauKey = '';
     this.approach.clear();
     setSteerTable(null);
     this.fortify.clear();

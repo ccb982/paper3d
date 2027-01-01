@@ -54,6 +54,7 @@ export function trenchSeat(r: RasterMap, p: Pt, threat: Pt): boolean {
 
 export function engineerTerrain(h: PortHost, guardSlot?: (id: number, anchor: Pt, q: Pt) => boolean) {
   const data = h.system.data;
+  const protectedGround=(x:number,z:number)=>h.engineerProtectedGround?.(x,z)??h.onShipPlateau(x,z);
   const dry = (x: number, z: number) => !data.isWaterAt(x,z) && data.passTable.canStand(x,z);
   const useful = (c: CoverSite, threat: Pt, post?: EngineerPost) => {
     const slots = coveredSlots(c, threat, {
@@ -77,7 +78,7 @@ export function engineerTerrain(h: PortHost, guardSlot?: (id: number, anchor: Pt
       const r = RasterMap.current;
       if (!r || !p.face || !dry(p.x,p.z) || dist(p,h.ship()) < 10) return false;
       // 连通高原不算筑防区。总攻时保留原有随队掩护特例，只能服务已接到驻守令的射手。
-      if ((!post || h.battlePosture !== 'assault') && h.onShipPlateau(p.x,p.z)) return false;
+      if ((!post || h.battlePosture !== 'assault') && protectedGround(p.x,p.z)) return false;
       const heading = Math.atan2(p.face.x-p.x, p.face.z-p.z);
       const y = r.surfaceHeightAtFor(p.x,p.z,0);
       // 墙两端必须有地基，避免跨水、悬空以及立在已挖开的壕沟上。
@@ -90,7 +91,7 @@ export function engineerTerrain(h: PortHost, guardSlot?: (id: number, anchor: Pt
     },
     canDig: (x: number, z: number, layers = 0) => {
       const r = RasterMap.current;
-      if (!r || !dry(x,z) || h.onShipPlateau(x,z) || r.surfaceHeightAt(x,z)-PATCH_DEPTH < FLOOR_MIN) return false;
+      if (!r || !dry(x,z) || protectedGround(x,z) || r.surfaceHeightAt(x,z)-PATCH_DEPTH < FLOOR_MIN) return false;
       // 与 CommanderWiring 的 7×7 栅格对齐。开工时检查整片，续挖时不把自己的上一层误判为冲突。
       const cx = Math.floor(x)+0.5, cz = Math.floor(z)+0.5;
       for (let dx=-3; dx<=3; dx++) for (let dz=-3; dz<=3; dz++) {
