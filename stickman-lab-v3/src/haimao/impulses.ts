@@ -24,6 +24,11 @@ export function hitParts(sim: World): HitPart[] {
 type Pulse = BodyImpulse & {left:number};
 const SINGLE_IMPULSE_LIMIT=64; // 海猫游戏手感上限，原骨架质量不变
 const BATCH_IMPULSE_LIMIT=80; // 同批累积仍有限，避免并发命中瞬间炸飞
+// Game-only proximity tuning; full gain within 5 m, fades smoothly to normal at 15 m.
+export function proximityImpactGain(distanceM:number) {
+  const t=Math.max(0,Math.min(1,(15-distanceM)/10));
+  return 1+.30*t*t*(3-2*t);
+}
 const finite=(v:Point)=>Number.isFinite(v.x)&&Number.isFinite(v.y)&&Number.isFinite(v.z);
 
 /** 一次外力在固定的短接触时间内释放，积分不随主游戏帧率改变。 */
@@ -34,7 +39,7 @@ export class ImpactSolver {
   private lastHit=-Infinity;
   clear() { this.pulses.length=0; this.pressure=0; this.lastHit=-Infinity; }
 
-  add(sim:World, hits:readonly BodyImpulse[], stance:'both'|'l'|'r'|'none'='both') {
+  add(sim:World, hits:readonly BodyImpulse[], stance:'both'|'l'|'r'|'none'='both', proximity=1) {
     // 仅海猫战斗的韧性；按仿真时钟恢复，未命中时不积累。
     this.pressure=Math.max(0,this.pressure-Math.max(0,sim.clock-this.lastHit)*.55);
     this.lastHit=sim.clock;
@@ -53,14 +58,17 @@ export class ImpactSolver {
       // 站稳/换脚时抗冲击，真正单支撑时开放更强反馈。
       // 同一串弹击逐渐加大实际冲量；绝不强制倒地或改 PD。
       const gain=bullet ? (single ? Math.min(1,.28+.23*this.pressure+(weak ? .77 : 0)) : .17) : (single ? .36 : .15);
-      const actual=Math.min(cap,len*gain);
+      // Keep two-foot support substantially more resistant even at point-blank range.
+      const close=bullet&&Number.isFinite(proximity)?Math.max(1,Math.min(1.3,proximity)):1;
+      const capGain=single?close:1+(close-1)*.4;
+      const actual=Math.min(cap*capGain,len*gain*close);
       if (bullet) this.pressure=Math.min(4,this.pressure+Math.min(1,len/45));
       const scale=actual/len/n;
       sum+=actual;
       this.pulses.push({bone,localPoint,left:n,impulse:{x:impulse.x*scale,y:impulse.y*scale,z:impulse.z*scale}});
     }
     // 线程繁忙时多帧命中会合并到一包。等比限制同批冲量，保留各受击部位和相对方向。
-    const batchLimit=stance==='l'||stance==='r'?BATCH_IMPULSE_LIMIT:18;
+    const batchLimit=stance==='l'||stance==='r'?BATCH_IMPULSE_LIMIT*proximity:18*(1+(proximity-1)*.4);
     if (sum>batchLimit) for (let i=first;i<this.pulses.length;i++) {
       const j=this.pulses[i]!.impulse;
       j.x*=batchLimit/sum; j.y*=batchLimit/sum; j.z*=batchLimit/sum;

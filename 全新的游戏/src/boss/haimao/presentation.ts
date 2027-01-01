@@ -9,7 +9,7 @@ import './night.css';
 
 const moves:Record<string,string> = {
   crouch:'冲刺蓄力', charge:'冲刺蓄力', approach:'掠空', aim:'冲撞预警', strike:'冲撞',
-  equip:'取武器', jump:'大跳', hop:'小跳', scatter:'重组', converge:'重组',
+  equip:'取武器', jump:'大跳', hop:'小跳', scatter:'重组', converge:'重组', down:'倒地',
   walk:'追击', wait_ready:'调整姿势',wait_stop:'收步',idle:'寻找路线',stand:'站稳',cooldown:'收招',
   brake:'减速',settle:'落地',knife:'取剑',bomb:'取弹',
   swordWave:'剑气', bombThrow:'投弹', punch:'直拳', elbow:'肘击', swordSlash:'挥砍',

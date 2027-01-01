@@ -105,7 +105,7 @@ try {
     if(!panel)for(const pool of [m.enemyBullets,m.enemyBolts])pool.spawn({x:p.x,y:p.y+1,z:p.z+3,dirX:1,dirY:0,dirZ:0,speed:4,camp:'enemy',damage:10});
     const counts=()=>[m.enemies.length,m.swarm.pool.count,m.enemyBullets.activeCount,m.enemyBolts.activeCount];
     const day=counts();
-    if(!panel)window.__ppSetHour(18);
+    if(!panel)window.__ppSetHour(20);
     m.update(.01);
     const n=m.night;
     window.__nightTest={m,n,spawn,counts,base:m.player.controller.moveSpeed,actor:n.actor};
@@ -256,7 +256,7 @@ try {
   await shot('battle');
   assert.ok(combat.afterHp<combat.hp&&combat.actions.includes('swordWave'));
   assert.ok(combat.alive&&combat.visible&&combat.night.every(v=>!v)&&combat.steps>0&&combat.simTime>=resume.initial+12);
-  if(!production)assert.ok(combat.paused&&combat.hour===combat.after&&combat.hour>=18&&combat.hour<18.01);
+  if(!production)assert.ok(combat.paused&&combat.hour===combat.after&&combat.hour>=20-1e-8&&combat.hour<20.01);
   const revival=await page.evaluate(async()=>{
     const {m,n,actor}=window.__nightTest;
     const update=m.update.bind(m);
@@ -305,7 +305,7 @@ try {
     window.__ppSetHour(6);
     m.update(.05);
     const dawn=!n.exclusive&&!m.swarm.deploymentPaused&&m.swarm.spawn({...spawn},true)>=0;
-    window.__ppSetHour(18);
+    window.__ppSetHour(20);
     m.update(.05);
     const next=n.active&&!!n.actor&&n.actor!==actor&&m.departureLocked&&counts().every(v=>!v);
     n.actor?.onTakeDamage(1e6,m.player);
@@ -324,7 +324,7 @@ try {
       m.takeoff=false;m.landing=null;m.camBlend=null;
       window.__ppSetHour(6);m.update(.05);
       const reset=!n.exclusive&&!m.swarm.deploymentPaused;
-      window.__ppSetHour(19);m.update(.05);
+      window.__ppSetHour(20);m.update(.05);
       const flying=m.phase==='sail'&&!n.active;
       m.finishDock();
       const landed=m.phase==='explore'&&n.active&&m.departureLocked&&m.swarm.deploymentPaused;

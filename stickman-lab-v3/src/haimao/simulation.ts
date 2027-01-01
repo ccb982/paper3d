@@ -25,7 +25,7 @@ import { ActionWatchdog } from '../core/chase/actionWatchdog';
 import { TerrainWindow } from './terrain';
 import { METRES_PER_GAME_UNIT as unit, HAIMAO_RANGE_M, PLAYER_RANGE_M, type CombatSignal, type Frame, type Observation, type Request, type Target } from './contract';
 import { readPose } from './pose';
-import { hitParts, ImpactSolver } from './impulses';
+import { hitParts, ImpactSolver, proximityImpactGain } from './impulses';
 
 /**
  * 海猫战斗实例。与实验室共用骨架、伺服、追击队列和招式。
@@ -47,7 +47,7 @@ export function createHaimao(initial: Request) {
   const support = new GroundSupport();
   const origin = {x: 0, z: 0};
   support.reset(terrain, origin);
-  const floor = (x: number, z: number) => terrain.heightAt(x, z);
+  const floor = (x:number,z:number,referenceY?:number) => referenceY===undefined?terrain.heightAt(x,z):terrain.heightAtFor(x,z,referenceY);
   const createBody = () => {
     resetBaseTable();
     const sim = new World({headless:true});
@@ -98,6 +98,8 @@ export function createHaimao(initial: Request) {
   let attackHand: 'l' | 'r' = 'r';
   let waves = 0, swordSteps = 0, atWaveEnd = 0, afterBomb: number | null = null;
   let waitForStand = true, meleeEnd = -99, fallen = 0, steps = 0;
+  const DOWN_SECONDS = 10;
+  let downUntil: number | null = null;
   const com = new Float64Array(3);
   function center() {
     sim.body.com(com);
@@ -111,7 +113,7 @@ export function createHaimao(initial: Request) {
     return wrapYaw(worldAngles(sim.body.torso().rotation())[1] + (summon?.frame?.yaw ?? 0));
   }
   function readyReason() {
-    if (jump || summon || recovery || dash) return 'action';
+    if (downUntil !== null || jump || summon || recovery || dash) return 'action';
     if (control.walkActive || control.singleLegActive || control.standTurnBusy) return 'lower_busy';
     if (baseState() !== 'stand' || globals.__SQC_STAND_V2_ACTIVE !== 1) return 'stand';
     return null;
@@ -198,7 +200,7 @@ export function createHaimao(initial: Request) {
         const y = targetId === player.id ? player.y : ship.y;
         signals.push({type:'hit', target:targetName(targetId), kind, damage, at:{x,y,z}});
       } else if (e.type === 'explode') {
-        signals.push({type:'explode', kind:e.kind, radius:e.radius, at:pointAt(terrain, e.x, e.z)});
+        signals.push({type:'explode', kind:e.kind, radius:e.radius, at:{x:e.x,z:e.z,y:e.y??terrain.heightAtFor(e.x,e.z,target.y)}});
       }
     }
   };
@@ -218,7 +220,7 @@ export function createHaimao(initial: Request) {
         ready && !swinging && (!waves || swordSteps - atWaveEnd >= cfg.swordFollowSteps) &&
         Math.abs(wrapYaw(heading(p,target) - yaw())) > cfg.faceTol;
       return {
-        target:{x,z,vx,vz,groundY:floor(x,z),aimHeight:target.height!*.52,speed:Math.hypot(vx,vz),alive:target.alive},
+        target:{x,z,vx,vz,groundY:terrain.heightAtFor(x,z,target.y),aimHeight:target.height!*.52,speed:Math.hypot(vx,vz),alive:target.alive},
         caps:{
           canAttack:target.alive, canJump:!follow && cooldowns.ready('jump',sim.clock),
           canHop:cooldowns.ready('hop',sim.clock), canDash:!follow && cooldowns.ready('dash',sim.clock),
@@ -288,13 +290,26 @@ export function createHaimao(initial: Request) {
           }
           return attacking && target === victim && !!arena.resolveDashContact(victim.id, {x:p.x,y:support.y,z:p.z},terrain.stepHeight);
         }
-      });
+      },true);
       dash.start();
       return true;
     },
     startEquip:a => equip(a.weapon),
     startAttack:a => combat.tryStartAttackOn(target.id, a.to, a.lead, a.ranged)
   };
+
+  // Retain the live ragdoll and all collision parts throughout the damage window.
+  function enterDown() {
+    summon?.dispose(); dash?.dispose(); jump?.dispose();
+    summon = dash = jump = null;
+    combat.reset();
+    drop();
+    director.reset(); pilot.reset(); watchdog.reset();
+    sim.controller = null;
+    sim.driveEnabled = false;
+    waitForStand = true;
+    downUntil = sim.clock + DOWN_SECONDS;
+  }
 
   function reassemble(cause:'stuck'|'fall'|'impact') {
     const at = recoveryPoint(terrain,center(),support.standingY), initialYaw = yaw();
@@ -308,6 +323,7 @@ export function createHaimao(initial: Request) {
     pilot.reset();
     watchdog.reset();
     swordSteps = waves = atWaveEnd = fallen = 0;
+    downUntil = null;
     afterBomb = null;
     attackHand = 'r';
     meleeEnd = -99;
@@ -330,7 +346,7 @@ export function createHaimao(initial: Request) {
     if (recovery) return check(recovery,recovery.phase);
     if (dash) {
       const m = dash.motion;
-      return check(dash,m.phase === 'approach' ? String(Math.floor(m.travelled / 5)) : m.phase);
+      return check(dash,m.phase === 'approach' ? 'approach/'+Math.floor(m.time) : m.phase);
     }
     if (jump) return check(jump,jump.phase);
     if (combat.active) return check(combat.active,combat.active.released ? 'release' : 'windup');
@@ -346,6 +362,14 @@ export function createHaimao(initial: Request) {
   function tick() {
     const before = sim.clock;
     impacts.step(sim,summon?.frame?.yaw??0);
+    if (downUntil !== null) {
+      // Physics and already released projectiles continue. No AI, attacks or watchdog recovery.
+      sim.advance(1);
+      combat.update(dt);
+      support.advance(dt);
+      if (sim.clock + 1e-8 >= downUntil) reassemble('fall');
+      return;
+    }
     driveUpperBody();
     if (summon) {
       summon.step();
@@ -369,8 +393,7 @@ export function createHaimao(initial: Request) {
       }
       sim.advance(1);
     }
-    if (stalled(sim.clock > before)) reassemble('stuck');
-    if (sim.clock <= before) return;
+    if (sim.clock <= before) { if (stalled(false)) reassemble('stuck'); return; }
     if (!recovery && !sim.controlledFlight) {
       sim.body.com(com);
       // 身体已落到接近地面时，立即终止还在执行的上身招式。保留实际跌倒/重组，
@@ -380,11 +403,14 @@ export function createHaimao(initial: Request) {
       const down = sim.controller === null ? com[1]! < .46 && Math.hypot(v.x,v.y,v.z) < 2.2
         : com[1]! < .38 && Math.hypot(v.x,v.y,v.z) < 1.5;
       fallen = down ? fallen + dt : 0;
-      if (fallen >= 1.8) reassemble('fall');
+      if (fallen >= .15) { enterDown(); return; }
     } else fallen = 0;
+    if (fallen === 0 && stalled(true)) reassemble('stuck');
+    terrain.setReference(support.standingY);
     support.advance(dt);
     const feet = globals.__SQC_STAGE0?.feet;
     if (feet && !jump && !recovery && !dash && !summon) support.follow(terrain,center(),feet);
+    terrain.setReference(support.standingY);
     combat.update(dt);
     if (waitForStand && !readyReason() && standingReady(sim,control)) waitForStand = false;
     if (!waitForStand) pilot.update(dt,director,host);
@@ -400,6 +426,7 @@ export function createHaimao(initial: Request) {
     const a = combat.active;
     if (a && a.targetId === target.id && !a.released && (a.kind === 'swordWave' || a.kind === 'bombThrow')) {
       const to = pointAt(terrain,a.aim.x,a.aim.z);
+      to.y=terrain.heightAtFor(to.x,to.z,target.y);
       if(a.kind==='swordWave')to.y=Math.max(to.y,target.y)+target.height!*.52;
       else to.y+=.16*director.cfg.projectileScale;
       return {kind:a.kind,from:attacks.getHand(a.kind === 'swordWave' ? 'knife' : 'bomb'),to};
@@ -420,7 +447,9 @@ export function createHaimao(initial: Request) {
         const stance=walking&&load>80
           ? left!.fz/load>.82?'l':right!.fz/load>.82?'r':'both'
           : 'both';
-        impacts.add(sim,req.impulses,stance);
+        const p=center();
+        const distance=req.player.available?Math.hypot(req.player.x-p.x,req.player.y-support.y,req.player.z-p.z)/unit:Infinity;
+        impacts.add(sim,req.impulses,downUntil!==null?'none':stance,proximityImpactGain(distance));
       }
       terrain.patch(req.near,req.far);
       observe(player,req.player); observe(ship,req.ship);
@@ -439,10 +468,10 @@ export function createHaimao(initial: Request) {
       signals = [];
       return {
         rig,time:sim.clock,steps,target:targetName(target.id),
-        stage:recovery?.phase??dash?.motion.phase??jump?.phase??summon?.kind??
+        stage:(downUntil!==null?'down':null)??recovery?.phase??dash?.motion.phase??jump?.phase??summon?.kind??
           (combat.active?(combat.active.released?'recover':'windup'):
            control.walkActive?'walk':waitForStand?'stand':combat.cooldown>0?'cooldown':pilot.getState().mode),
-        motion:recovery?.phase ?? dash?.motion.phase ?? jump?.action.kind ?? (summon ? 'equip' : pilot.getState().mode),
+        motion:(downUntil!==null?'down':null) ?? recovery?.phase ?? dash?.motion.phase ?? jump?.action.kind ?? (summon ? 'equip' : pilot.getState().mode),
         attack:combat.active?.kind ?? null,
         pose:readPose(sim,center(),yaw(),support.y,held,summon,dash,recovery),
         warning:warning(),

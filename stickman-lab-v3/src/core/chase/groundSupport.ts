@@ -16,8 +16,10 @@ export const pointAt = (terrain: RouteTerrain, x: number, z: number): ChasePoint
 /** 落点必须有容纳两只脚的平顶。岩石的顶面与其他地块遵循同一个高度规则。 */
 export function canStand(terrain: RouteTerrain, p: ChasePoint, radius = STANCE_RADIUS): boolean {
   if (!Number.isFinite(p.y)) return false;
+  const tolerance=terrain.supportTolerance??EPS;
   for (const dx of [-radius, 0, radius]) for (const dz of [-radius, 0, radius]) {
-    if (Math.abs(groundAt(terrain, p.x + dx, p.z + dz) - p.y) > EPS) return false;
+    const x=p.x+dx,z=p.z+dz,h=groundAt(terrain,x,z);
+    if (Math.abs(h-p.y)>tolerance||terrain.volumeClear&&!terrain.volumeClear(x,z,h,h+1.8)) return false;
   }
   return true;
 }
@@ -64,11 +66,12 @@ export function needsJump(terrain: RouteTerrain, a: ChasePoint, b: ChasePoint): 
 /** 局部伺服地板始终是 y=0。这里维护它在游戏世界的高度，供角色、战斗和相机共用。 */
 export class GroundSupport {
   private height = 0;
+  private followY:number|null=null;
   private airborneY: number | null = null;
   private lift: { delta: number; elapsed: number; duration: number } | null = null;
 
   get y(): number {
-    const base = this.airborneY ?? this.height;
+    const base = this.airborneY ?? this.followY ?? this.height;
     if (!this.lift) return base;
     const u = this.lift.elapsed / this.lift.duration;
     return base - this.lift.delta * (1 - u * u * (3 - 2 * u));
@@ -78,6 +81,7 @@ export class GroundSupport {
   reset(terrain: RouteTerrain, pos: XZ): void {
     this.height = groundAt(terrain, pos.x, pos.z);
     this.airborneY = null;
+    this.followY=null;
     this.lift = null;
   }
 
@@ -85,17 +89,24 @@ export class GroundSupport {
   changeLevel(height: number, duration = 0.24): void {
     if (this.airborneY !== null || height === this.height || !Number.isFinite(height) || !(duration > 0)) return;
     this.lift = { delta: height - this.y, elapsed: 0, duration };
+    this.followY=null;
     this.height = height;
   }
 
   advance(dt: number): void {
-    if (!this.lift || !(dt > 0)) return;
+    if (!(dt>0))return;
+    if(this.followY!==null){
+      this.followY+=(this.height-this.followY)*(1-Math.exp(-dt/.08));
+      if(Math.abs(this.followY-this.height)<1e-5)this.followY=null;
+    }
+    if (!this.lift) return;
     this.lift.elapsed += dt;
     if (this.lift.elapsed + 1e-8 >= this.lift.duration) this.lift = null;
   }
 
   /** 腾空时只插值底面，抛物线的离地部分由物理骨架负责。 */
   flight(landingY: number, u: number): void {
+    this.followY=null;
     this.airborneY = this.height + (landingY - this.height) * u;
   }
 
@@ -107,13 +118,22 @@ export class GroundSupport {
   follow(terrain: RouteTerrain, pos: XZ, feet: readonly SupportFoot[]): void {
     if (this.airborneY !== null || feet.length !== 2) return;
     const h = groundAt(terrain, pos.x, pos.z);
-    if (!Number.isFinite(h) || h === this.height || Math.abs(h - this.height) > terrain.stepHeight + EPS) return;
+    if (!Number.isFinite(h)||h===this.height)return;
+    const delta=h-this.height;
+    // 仅真实地形适配启用：爬不上高墙仍拒绝；顶板消失、双脚都越过崖边则必须释放旧地板。
+    const lostFloor=terrain.supportTolerance!==undefined&&delta< -terrain.stepHeight-EPS;
+    if(Math.abs(delta)>terrain.stepHeight+EPS&&!lostFloor)return;
     for (const foot of feet) {
       if (!foot.contact || foot.fz <= 0 || foot.supportPolygon.length < 3) return;
       for (const p of foot.supportPolygon) {
-        if (Math.abs(groundAt(terrain, p.x, p.z) - h) > EPS) return;
+        if (Math.abs(groundAt(terrain, p.x, p.z) - h) > (terrain.supportTolerance??EPS)) return;
       }
     }
-    this.changeLevel(h);
+    if(lostFloor){
+      this.changeLevel(h,Math.max(.24,Math.sqrt(-2*delta/9.81)));
+    }else if(terrain.supportTolerance!==undefined){
+      // 连续坡面每步都在变化，不能每一拍重启升降缓动，造成永远追不上地面。
+      this.followY=this.y;this.lift=null;this.height=h;
+    }else this.changeLevel(h);
   }
 }

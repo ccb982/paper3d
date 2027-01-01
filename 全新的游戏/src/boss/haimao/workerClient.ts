@@ -5,6 +5,7 @@ export class HaimaoWorker {
   private worker = new Worker(new URL('./haimao.worker.ts',import.meta.url),{type:'module'});
   private busy = false;
   private elapsed = 0;
+  private observationElapsed = 0;
   private waiting = 0;
   private output?: Frame;
   private error?: string;
@@ -19,8 +20,9 @@ export class HaimaoWorker {
     this.worker.onerror = e => { this.error = e.message || '物理线程启动失败'; };
     this.worker.onmessageerror = () => { this.error = '无法接收海猫的姿态'; };
   }
-  update(dt:number, sample:(dt:number)=>Request):Frame | undefined {
+  update(dt:number, sample:(dt:number,observationDt:number)=>Request):Frame | undefined {
     if (this.error) throw Error(this.error);
+    this.observationElapsed += Math.max(0,dt);
     this.elapsed = Math.min(.15,this.elapsed + Math.max(0,dt));
     if (this.busy) {
       this.waiting += dt;
@@ -31,11 +33,15 @@ export class HaimaoWorker {
     this.output = undefined;
     if (ready) this.started = true;
     if (!this.started || this.elapsed >= 1/60 - 1e-8) {
-      const req = sample(this.started ? Math.min(.1,this.elapsed) : 0);
+      const req = sample(this.started ? Math.min(.1,this.elapsed) : 0,this.observationElapsed);
+      this.observationElapsed = 0;
       this.elapsed = this.started ? this.elapsed - req.dt : 0;
       const transfers = [];
-      if (req.near) transfers.push(req.near.values.buffer);
-      if (req.far) transfers.push(req.far.values.buffer);
+      for(const patch of [req.near,req.far])if(patch){
+        transfers.push(patch.values.buffer);
+        if(patch.roof)transfers.push(patch.roof.buffer);
+        if(patch.ceiling)transfers.push(patch.ceiling.buffer);
+      }
       this.busy = true;
       this.waiting = 0;
       this.worker.postMessage(req,transfers);

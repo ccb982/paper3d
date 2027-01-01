@@ -71,7 +71,7 @@ export function projectileTime(kind: RangedKind, distance: number, scale = 1): n
 }
 
 type Position = { x: number; y: number; z: number };
-type Surface = (x: number, z: number) => number;
+type Surface = (x: number, z: number, referenceY?:number) => number;
 export function bombArc(from: Position, to: Position, ground?: Surface, clearance = .16): number {
   const distance = Math.hypot(to.x - from.x, to.z - from.z);
   let h = Math.max(0.5, Math.min(3.6, 0.45 + distance * 0.16));
@@ -142,7 +142,7 @@ export type CombatEvent =
   | { type: 'respawn'; targetId: number; x: number; z: number }
   | { type: 'hit'; hit: CombatHit }
   | { type: 'kill'; targetId: number; x: number; z: number; by: AttackKind | 'swordWave' | 'bombThrow' }
-  | { type: 'explode'; kind: AttackKind | 'swordWave' | 'bombThrow'; x: number; z: number; radius: number }
+  | { type: 'explode'; kind: AttackKind | 'swordWave' | 'bombThrow'; x: number; z: number; y?:number; radius: number }
   | { type: 'projectile'; projectile: CombatProjectile };
 
 export interface CombatArenaOptions {
@@ -407,8 +407,8 @@ export class CombatArena {
   spawnSwordWave(origin: Position, aim: { x: number; z: number }, target?: ShotTarget): CombatProjectile {
     const spec = ATTACK_SPECS.swordWave;
     const duration = projectileTime('swordWave', Math.hypot(aim.x - origin.x, aim.z - origin.z), this.projectileScale);
-    const ground = target ? this.groundAt?.(aim.x, aim.z) ?? 0 : 0;
     const victim=target && this.targets.find(t=>t.id===target.id);
+    const ground = target ? this.groundAt?.(aim.x, aim.z, victim?.y) ?? 0 : 0;
     const aimY=victim?.height ? Math.max(ground,victim.y)+victim.height*.52 : ground+.95;
     const p: CombatProjectile = {
       id: this.nextProjId++, kind: 'swordWave', x: origin.x, y: origin.y, z: origin.z,
@@ -425,7 +425,8 @@ export class CombatArena {
     const spec = ATTACK_SPECS.bombThrow;
     const dist = Math.hypot(landing.x - origin.x, landing.z - origin.z);
     const duration = projectileTime('bombThrow', dist, this.projectileScale);
-    const ground = target ? this.groundAt : undefined;
+    const victim=target && this.targets.find(t=>t.id===target.id);
+    const ground = target&&this.groundAt ? (x:number,z:number)=>this.groundAt!(x,z,victim?.y) : undefined;
     const ty = (ground?.(landing.x, landing.z) ?? 0) + 0.16 * this.projectileScale;
     const p: CombatProjectile = {
       id: this.nextProjId++, kind: 'bomb', x: origin.x, y: origin.y, z: origin.z,
@@ -496,10 +497,10 @@ export class CombatArena {
         p.spin += step * 9;
         p.trail.push({ x: p.x, y: p.y, z: p.z, t: p.t });
         if (p.trail.length > 14) p.trail.shift();
-        if (u >= 1 || (p.target && this.groundAt && p.y <= this.groundAt(p.x, p.z))) {
+        if (u >= 1 || (p.target && this.groundAt && p.y <= this.groundAt(p.x, p.z,p.y))) {
           p.alive = false;
           this.resolveArea('bombThrow', p.x, p.z, p.areaRadius, p.damage, p.target, p.y);
-          this.events.push({ type: 'explode', kind: 'bombThrow', x: p.x, z: p.z, radius: p.areaRadius });
+          this.events.push({ type: 'explode', kind: 'bombThrow', x: p.x, z: p.z, y:p.y, radius: p.areaRadius });
         }
         continue;
       }
@@ -507,9 +508,9 @@ export class CombatArena {
       p.x = p.sx + (p.tx - p.sx) * u;
       p.z = p.sz + (p.tz - p.sz) * u;
       p.y = p.sy + (p.ty - p.sy) * u;
-      if (p.target && this.groundAt && p.y <= this.groundAt(p.x, p.z)) {
+      if (p.target && this.groundAt && p.y <= this.groundAt(p.x, p.z,p.y)) {
         p.alive = false;
-        this.events.push({ type: 'explode', kind: 'swordWave', x: p.x, z: p.z, radius: p.radius });
+        this.events.push({ type: 'explode', kind: 'swordWave', x: p.x, z: p.z, y:p.y, radius: p.radius });
         continue;
       }
       p.trail.push({ x: prevX, y: p.y, z: prevZ, t: p.t });
@@ -523,7 +524,7 @@ export class CombatArena {
         p.alive = false;
         const cx = hitBall ? hitBall.x : p.tx, cz = hitBall ? hitBall.z : p.tz;
         this.resolveArea('swordWave', cx, cz, p.areaRadius, p.damage, p.target, p.y);
-        this.events.push({ type: 'explode', kind: 'swordWave', x: cx, z: cz, radius: p.areaRadius });
+        this.events.push({ type: 'explode', kind: 'swordWave', x: cx, z: cz, y:p.y, radius: p.areaRadius });
       }
     }
     for (let i = this.projectiles.length - 1; i >= 0; i--) {

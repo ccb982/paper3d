@@ -105,7 +105,7 @@ export class NightEncounter {
     this.view = undefined;
     this.lastFrame = undefined;
     if (actor.visible) actor.setReady(false);
-    this.adapter = new SceneAdapter({...actor.position},(x,z,y)=>raster.surfaceHeightAtFor(x,z,y));
+    this.adapter = SceneAdapter.forRaster({...actor.position},raster);
     const adapter = this.adapter;
     this.worker = new HaimaoWorker();
     void import('./presentation').then(m=>m.HaimaoView.create(scene,adapter)).then(view=>{
@@ -136,8 +136,8 @@ export class NightEncounter {
       const adapter = this.adapter!;
       // 画面未就绪前不允许隐形攻击。舱内、子空间暂停时不推进也不补帧。
       if (this.worker && this.view && dt>0) {
-        const f = this.worker.update(dt,t=>{
-          const request=adapter.read(t,actor.position,player.position,ship.position,forward,this.priorityTarget==='player',ship.hp>0);
+        const f = this.worker.update(dt,(t,observationDt)=>{
+          const request=adapter.read(t,actor.position,player.position,ship.position,forward,this.priorityTarget==='player',ship.hp>0,observationDt);
           // 仅在线程真正接单时取出，忙碌期间的击打不会因覆盖世界快照而丢失。
           request.impulses=actor.takeImpulses();
           return request;

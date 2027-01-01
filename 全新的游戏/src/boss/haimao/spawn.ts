@@ -10,12 +10,14 @@ const DEBUG_DISTANCE=42;
 const DEBUG_MIN=36;
 const DEBUG_MAX=PLAYER_RANGE_M-3;
 
-export function resolveHaimaoSpawn(raster:RasterMap,p:XZ,forward:XZ,debug=false):DockSpawn {
+export function resolveHaimaoSpawn(raster:RasterMap,p:XZ & Partial<Pick<Point,'y'>>,forward:XZ,debug=false):DockSpawn {
   const len=Math.hypot(forward.x,forward.z);
   const dx=len>.01?forward.x/len:1,dz=len>.01?forward.z/len:0;
   const distance=debug?DEBUG_DISTANCE:18;
   const x=p.x+dx*distance,z=p.z+dz*distance;
-  if(!debug)return resolveDockSpawn(raster,x,z);
+  const height=(x:number,z:number)=>Number.isFinite(p.y)?raster.surfaceHeightAtFor(x,z,p.y!):raster.surfaceHeightAt(x,z);
+  const layered=(s:DockSpawn):DockSpawn=>({...s,y:height(s.x,s.z)});
+  if(!debug)return layered(resolveDockSpawn(raster,x,z));
 
   // 先在玩家前方的安全环带选可达位置，避免停靠点的 24m 吸附半径将首领拉回贴脸。
   const allowed=(x:number,z:number)=>{
@@ -28,13 +30,13 @@ export function resolveHaimaoSpawn(raster:RasterMap,p:XZ,forward:XZ,debug=false)
       const rx=dx*c-dz*s,rz=dx*s+dz*c;
       for(const r of [DEBUG_DISTANCE,40,44,38,46,DEBUG_MIN]){
         const px=p.x+rx*r,pz=p.z+rz*r;
-        if(allowed(px,pz))return {x:px,z:pz,y:raster.surfaceHeightAt(px,pz),nudged:i!==0||r!==DEBUG_DISTANCE};
+        if(allowed(px,pz))return {x:px,z:pz,y:height(px,pz),nudged:i!==0||r!==DEBUG_DISTANCE};
       }
     }
   }
   // 极端地形没有可达环带时使用原安全解析，但不接受把出生点拉回到玩家身边。
   const safe=resolveDockSpawn(raster,x,z);
   const d=Math.hypot(safe.x-p.x,safe.z-p.z);
-  if(d>=DEBUG_MIN&&d<=DEBUG_MAX)return safe;
-  return {x,z,y:raster.surfaceHeightAt(x,z),nudged:false};
+  if(d>=DEBUG_MIN&&d<=DEBUG_MAX)return layered(safe);
+  return {x,z,y:height(x,z),nudged:false};
 }

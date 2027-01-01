@@ -37,12 +37,13 @@ export function rangedIntercept(terrain: RouteTerrain, origin: ChasePoint, targe
   const dx = target.x + target.vx * lead - origin.x, dz = target.z + target.vz * lead - origin.z;
   const scale = Math.min(1, limit / Math.max(1e-6, Math.hypot(dx, dz)));
   const aim = pointAt(terrain, origin.x + dx * scale, origin.z + dz * scale);
+  if(terrain.heightAtFor)aim.y=terrain.heightAtFor(aim.x,aim.z,target.groundY);
   const from = { ...origin, y: origin.y + 1.2 };
   if (kind === 'swordWave') {
     const height=target.aimHeight??.95;
     if (!terrain.lineOfSight(from, { ...aim, y: aim.y + height }, Math.min(.12,height*.5)).visible) return null;
   // 取弹前检查净空。取到手后玩家若绕入掩体，照常投出，由弹道层在首次碰地时引爆。
-  } else if (!bombInHand && bombArc(from, { ...aim, y: aim.y + 0.16 * cfg.projectileScale }, (x, z) => groundAt(terrain, x, z), .16 * cfg.projectileScale) > MAX_BOMB_ARC) return null;
+  } else if (!bombInHand && bombArc(from, { ...aim, y: aim.y + 0.16 * cfg.projectileScale }, (x,z)=>terrain.heightAtFor?.(x,z,target.groundY)??groundAt(terrain,x,z), .16 * cfg.projectileScale) > MAX_BOMB_ARC) return null;
   return { ...aim, lead, eta: lead, score: 1 / (1 + 0.05 * lead), attackNow: true, ranged: kind };
 }
 

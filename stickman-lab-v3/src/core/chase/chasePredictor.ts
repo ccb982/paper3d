@@ -136,7 +136,8 @@ export function chooseIntercept(
     if (!directDash && !canStand(terrain, pointAt(terrain, x, z))) {
       const interior = (v: number) => {
         const edge = Math.floor(v / terrain.cell) * terrain.cell;
-        return Math.max(edge + 0.31, Math.min(edge + terrain.cell - 0.31, v));
+        const inset=Math.min(.31,terrain.cell*.45);
+        return Math.max(edge + inset, Math.min(edge + terrain.cell - inset, v));
       };
       consider(interior(x), interior(z), t);
       for (const dx of [-0.35, 0, 0.35]) for (const dz of [-0.35, 0, 0.35]) {

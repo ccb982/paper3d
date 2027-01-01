@@ -2,6 +2,7 @@ import {build} from 'esbuild';
 const code = String.raw`
 import assert from 'node:assert/strict';
 import { SunCycle } from './src/services/render/SunCycle';
+import { NightRules, HAIMAO_START_HOUR } from './src/boss/haimao/nightRules';
 import { CYCLE_SECONDS, daylightSeconds, waveIndexAt,FINAL_WAVE,assaultIntervalSeconds } from './src/core/DayLength';
 import { clock12 } from './src/services/ui/DayClockHud';
 import {computeDifficulty} from './src/systems/difficulty/profile';
@@ -62,6 +63,25 @@ for(const pulls of [0,25,50]){
     assert.equal(waveIndexAt(s.expeditionProgress),n);
   }
   s.update(900);assert.equal(waveIndexAt(s.expeditionProgress),FINAL_WAVE);
+}
+// 海猫首领的触发时间独立于日落；所有抽数档在20:00锁钟前月亮已完全升起。
+for(const pulls of [0,1,25,49,50,100]){
+  const s=new SunCycle(),n=new NightRules();s.reset(18,pulls,1);
+  assert.equal(n.update(s.current.hour),null);
+  near(s.moon.visibility,0);
+  s.reset(19.999,pulls,1);
+  assert.equal(n.update(s.current.hour),null);
+  s.reset(HAIMAO_START_HOUR,pulls,1);
+  near(s.current.hour,20);
+  assert.equal(n.update(s.current.hour),'enter');
+  near(s.moon.visibility,1);
+  near(s.current.daylight,0);
+  assert.ok(s.moon.elevationDeg>10 && s.moon.dir.y>1/6 && s.moon.intensityScale>0);
+  n.defeat();
+  assert.equal(n.update(0),null);
+  assert.equal(n.update(6),'leave');
+  assert.equal(n.update(19.5),null);
+  assert.equal(n.update(20),'enter');
 }
 const difficulty=n=>computeDifficulty({day:1,totalPulls:n,totalTenPulls:0,refHp:100,refAtk:10,refDef:0});
 const early=difficulty(0),late=difficulty(50);

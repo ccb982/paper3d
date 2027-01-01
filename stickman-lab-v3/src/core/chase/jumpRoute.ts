@@ -24,6 +24,14 @@ export function jumpArc(terrain: RouteTerrain, a: ChasePoint, b: ChasePoint, kin
       arc = Math.max(arc, (h - p.y) / r + 0.24);
     }
   }
+  if(terrain.volumeClear){
+    for(let i=1;i<n;i++){
+      const p=jumpPoint(a,b,arc,i/n);
+      for(const side of [0,1,-1]){
+        if(!terrain.volumeClear(p.x+side*dx,p.z+side*dz,p.y,p.y+1.8))return Infinity;
+      }
+    }
+  }
   return arc;
 }
 

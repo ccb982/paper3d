@@ -196,7 +196,7 @@ import { tryStartPrintingFromFlags } from '../minigames/printing/startPrinting';
 import { startBattlefieldSpace, type BattlefieldSpaceSessionHandle, type SpaceResult, type SpacePlayerSystems } from '../minigames/spaces';
 import { VOXEL_BLOCK_ITEM_IDS } from '../minigames/spaces/voxel/VoxelNetherSpace';
 import { NightEncounter } from '../boss/haimao/nightEncounter';
-import { isNight } from '../boss/haimao/nightRules';
+import { HAIMAO_START_HOUR, isNight } from '../boss/haimao/nightRules';
 import { WorldSpawner, type SpawnDeps, type MobDef, SENTINEL_TAUNT_RADIUS, COVER_TAUNT_RADIUS, AGENT_SOURCE } from '../systems/spawn/WorldSpawner';
 
 // ★ 复活倒计时阶梯 / 血量保底已下沉 systems/player/PlayerPipeline.ts（架构 §7）
@@ -1639,7 +1639,7 @@ export class WorldMode implements IGameMode {
     this.night!.update(0,this.cameraCtrl.getFrame().forward);
     const dock = this.phase==='sail';
     if (boss==='haimao') {
-      renderManager.resetDay(18);
+      renderManager.resetDay(HAIMAO_START_HOUR);
       if (dock) this.finishDock(true);
       else this.night!.update(0,this.cameraCtrl.getFrame().forward,true);
     } else {

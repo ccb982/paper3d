@@ -14,7 +14,11 @@ export type SceneSample = {
 };
 export type HeightPatch = {
   x: number; z: number; size: number; spacing: number;
+  /** 低层高度；第二层的顶面和底面仅在存在盖板时为有限值。 */
   values: Float32Array;
+  roof?: Float32Array;
+  ceiling?: Float32Array;
+  referenceY?: number;
 };
 /** 局部作用点绑定骨骼，冲量仍沿场景轴。跨线程有一帧延迟时也不会打到另一侧。 */
 export interface BodyImpulse {

@@ -48,7 +48,10 @@ export class DashMotion {
   private brakePitch = 0;
   private brakeDuration: number = DASH.brake;
 
-  constructor(origin: XZ, yaw: number) {
+  private tracked: DashPlayer | null = null;
+  private lastObservation: XZ | null = null;
+
+  constructor(origin: XZ, yaw: number, private readonly gameTracking=false) {
     this.x = origin.x;
     this.z = origin.z;
     this.yaw = yaw;
@@ -107,6 +110,21 @@ export class DashMotion {
     floor: (p: XZ) => number, baseY: number): void {
     this.elapsed += dt;
     this.time += dt;
+    // The game sends snapshots rather than an observation every physics substep.
+    // Buffer normal snapshot jumps and follow them smoothly. Large teleports still cancel.
+    if (this.gameTracking && target && (this.phase==='crouch'||this.phase==='charge'||this.phase==='approach')) {
+      if (this.lastObservation && distance(this.lastObservation,target)>1.8) target=null;
+      else {
+        this.lastObservation={x:target.x,z:target.z};
+        if (!this.tracked) this.tracked={...target};
+        const p=this.tracked, d=distance(p,target);
+        const f=d>1e-8?Math.min(1,5*dt/d):1;
+        p.x+=(target.x-p.x)*f; p.z+=(target.z-p.z)*f;
+        p.y+=(target.y-p.y)*Math.min(1,dt*12);
+        p.vx=target.vx; p.vz=target.vz; p.viewX=target.viewX; p.viewZ=target.viewZ;
+        target=p;
+      }
+    }
     if (!target && this.phase !== 'strike' && this.phase !== 'brake' && this.phase !== 'settle' && this.phase !== 'ended') {
       this.enter('brake');
     }
@@ -119,17 +137,17 @@ export class DashMotion {
       this.load = smooth(u) ** 0.65;
       this.lift = DASH.hover * this.load ** 2;
       if (this.elapsed >= DASH.crouch && this.phase === 'crouch') this.enter('charge');
-      if (this.elapsed >= DASH.windup && Math.abs(error) < 0.09) {
+      if (this.elapsed >= DASH.windup && Math.abs(error) < (this.gameTracking?.20:.09)) {
         this.curve = new DashFlyover(this, target, baseY + this.lift);
         this.enter('approach');
-      } else if (this.elapsed >= DASH.windup + 0.6) this.enter('brake');
+      } else if (this.elapsed >= DASH.windup + (this.gameTracking?2:.6)) this.enter('brake');
       return;
     }
 
     if (this.phase === 'approach' && target) {
       const curve = this.curve!;
       const p = curve.sample(this.time, dt, target, floor);
-      if (!p || this.time > curve.duration + FLY.descent + 1.8) {
+      if (!p || this.time > curve.duration + FLY.descent + (this.gameTracking?4:1.8)) {
         this.enter('brake');
         return;
       }
@@ -147,10 +165,10 @@ export class DashMotion {
       const error = this.turn(headingTo, dt);
       const d = distance(this, target);
       const dot = (this.x - target.x) * target.viewX + (this.z - target.z) * target.viewZ;
-      const front = dot >= Math.cos(DASH.viewAngle) * d;
-      const close = Math.abs(d - DASH.standOff) < 0.35;
+      const front = dot >= Math.cos(this.gameTracking?Math.PI/4:DASH.viewAngle) * d;
+      const close = Math.abs(d - DASH.standOff) < (this.gameTracking?.65:.35);
       // 正面亮招期间仍跟随玩家。必须连续在视野中、无遮挡、有最后一撞的直线通路。
-      const visible = p.descent >= 1 && front && close && Math.abs(error) < 0.12
+      const visible = p.descent >= 1 && front && close && Math.abs(error) < (this.gameTracking?.25:.12)
         && this.lift < 0.4 && clear(this, target) && canSee(this, target);
       this.visibleTime = visible ? this.visibleTime + dt : 0;
       if (visible) this.stage = 'show';

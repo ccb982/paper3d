@@ -23,7 +23,7 @@ const smoothstep = (a: number, b: number, x: number): number => {
 export class TerrainMap {
   readonly seed: number;
   readonly extent: number;
-  readonly cell = TERRAIN_CELL;
+  readonly cell:number = TERRAIN_CELL;
   readonly stepHeight: number;
   private readonly queryStep: number;
 

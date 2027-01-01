@@ -23,10 +23,10 @@ export class DashAttack {
   private stableTime = 0;
   end: 'impact' | 'miss' | 'fall' | null = null;
 
-  constructor(private readonly world: World, private readonly control: ControlModule, private readonly host: DashHost) {
+  constructor(private readonly world: World, private readonly control: ControlModule, private readonly host: DashHost, gameTracking=false) {
     const com = new Float64Array(3);
     world.body.com(com);
-    this.motion = new DashMotion({ x: com[0]!, z: com[2]! }, worldAngles(world.torso().rotation())[1]);
+    this.motion = new DashMotion({ x: com[0]!, z: com[2]! }, worldAngles(world.torso().rotation())[1],gameTracking);
   }
 
   get finished(): boolean { return this.end !== null; }
