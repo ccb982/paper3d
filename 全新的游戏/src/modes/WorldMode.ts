@@ -1445,6 +1445,7 @@ export class WorldMode implements IGameMode {
       this.player.rendererMesh
         ?? (() => { const o = new THREE.Object3D(); this.scene!.add(o); return o; })(),
       () => this.player.facing,
+      () => this.player.controller.anim.currentFrameName(),
     );
     this.combatItems.syncLoadout();
 
@@ -4116,9 +4117,18 @@ export class WorldMode implements IGameMode {
       this.selectedSlot = 0; this.selectedQuickItem = 'default'; this.statsDirty = true;
       SaveSystem.save(this.session);
     }
-    if (result.outcome === 'win' && result.reward && this.session && this.itemManager) {
-      const grant = this.itemManager.grantItem(result.reward.itemId, result.reward.count, 'npc');
-      this.onDialogueGrant({ kind: 'item', id: result.reward.itemId, count: result.reward.count, success: grant.ok });
+    if (result.outcome === 'win' && (result.reward||result.bonusReward) && this.session && this.itemManager) {
+      // 稀有首通道具优先结算；背包没有空间时不记已领取，下一次仍可获得。
+      if(result.bonusReward&&!this.session.story.flags[spaceId+'_bonus_claimed']){
+        const {itemId,count}=result.bonusReward;
+        const grant=this.itemManager.grantItem(itemId,count,'npc');
+        if(grant.ok)this.session.story.flags[spaceId+'_bonus_claimed']=1;
+        this.onDialogueGrant({kind:'item',id:itemId,count,success:grant.ok});
+      }
+      if(result.reward){
+        const grant = this.itemManager.grantItem(result.reward.itemId, result.reward.count, 'npc');
+        this.onDialogueGrant({ kind: 'item', id: result.reward.itemId, count: result.reward.count, success: grant.ok });
+      }
       // 记录已通过：后续支线/重复检测可按 flag 判断。
       this.session.story.flags[`${spaceId}_cleared`] = 1;
       SaveSystem.save(this.session);

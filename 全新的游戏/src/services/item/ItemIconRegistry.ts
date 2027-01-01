@@ -8,6 +8,7 @@
 
 import { ItemManager } from '../../systems/inventory/ItemManager';
 import { SLAB_ICON_URL } from '../../config/coverGeometry';
+import {clipFtxIcon,RABBIT_HEAD_ASSET,RABBIT_HEAD_REGION,RABBIT_MASK_ID} from '../render/FtxRegion';
 import { loadSixBrotherIcons, compositeFrameToCanvas } from './BasicMaterialsIcons';
 import { loadGatherIcons } from './GatherIcons';
 import { getDroneIconAnimator, DroneIconAnimator } from './DroneIcon';
@@ -82,6 +83,7 @@ function getStaticImageIcon(itemId: string): { canvas: HTMLCanvasElement; ready:
 }
 const FTX_ICON_SOURCES: Record<string, string> = {
   floor_slab: SLAB_ICON_URL,
+  [RABBIT_MASK_ID]:RABBIT_HEAD_ASSET,
   potato: '/fx/土豆.ftx3.gz',
   monster_cat: '/fx/魔爪小猫.ftx3.gz',
   ifrit_residual_flame: '/fx/小火龙的残焰.ftx3.gz',
@@ -146,12 +148,17 @@ function loadSharedFtxIcons(): Promise<Map<string, FtxAsset>> {
   return sharedFtxIconsPromise;
 }
 
+function itemFtxIcon(itemId:string,asset:FtxAsset,frame:number):HTMLCanvasElement {
+  const c=compositeFrameToCanvas(asset,frame);
+  return itemId===RABBIT_MASK_ID?clipFtxIcon(c,RABBIT_HEAD_REGION):c;
+}
+
 /** Non-inventory display customers may bake a real static icon without fallback,
  *  using the same canonical source table and shared decoded FTX asset. */
 export async function loadStaticFtxIconCanvas(itemId: string, frameIndex = 0): Promise<HTMLCanvasElement | null> {
   const url = FTX_ICON_SOURCES[itemId];
   if (!url) return null;
-  return compositeFrameToCanvas(await loadFtxCached(url), FTX_ICON_DEFAULT_FRAME[itemId] ?? frameIndex);
+  return itemFtxIcon(itemId,await loadFtxCached(url),FTX_ICON_DEFAULT_FRAME[itemId]??frameIndex);
 }
 
 /** Canonical static icon canvas for callers that need decoded pixels, including SVG. */
@@ -249,7 +256,7 @@ export class ItemIconRegistry {
       let canvas = this.ftxFrameCache.get(key);
       if (!canvas) {
         try {
-          canvas = compositeFrameToCanvas(asset, fi);
+          canvas = itemFtxIcon(itemId,asset,fi);
           this.ftxFrameCache.set(key, canvas);
         } catch (e) {
           console.warn(`[ItemIconRegistry] ${itemId} 帧 ${fi} 渲染失败，回退色块:`, e);

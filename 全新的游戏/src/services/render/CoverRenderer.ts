@@ -36,8 +36,8 @@ export { COVER_W, COVER_H, COVER_T, COVER_SLIT_W, COVER_SLIT_Y0, COVER_SLIT_Y1 }
 /** 程序化灰砖贴图（模块级缓存；所有掩体/掩体弹共享） */
 let _brickTex: THREE.CanvasTexture | null = null;
 export function coverBrickTexture(): THREE.CanvasTexture {  if (_brickTex) return _brickTex;
-  // PC 和手机统一真实 128²，避免手机在此基础上二次降采样。
-  const S = 128;
+  // PC 和手机均使用原版 256²，所有墙共享一张。
+  const S = 256;
   const c = document.createElement('canvas');
   c.width = c.height = S;
   const ctx = c.getContext('2d');
@@ -51,23 +51,23 @@ export function coverBrickTexture(): THREE.CanvasTexture {  if (_brickTex) retur
     for (let r = 0; r < rows; r++) {
       const off = (r % 2) * (S / 8);
       for (let x = -S / 8; x < S; x += S / 4) {
-        const bx = x + off + 1;
-        const by = r * bh + 1;
-        const bw = S / 4 - 2;
-        const bhh = bh - 2;
+        const bx = x + off + 2;
+        const by = r * bh + 2;
+        const bw = S / 4 - 4;
+        const bhh = bh - 4;
         const shade = 128 + Math.floor(Math.random() * 26);
         ctx.fillStyle = `rgb(${shade},${shade + 3},${shade + 7})`;
         ctx.fillRect(bx, by, bw, bhh);
         // 砖面噪点（旧化）
         ctx.fillStyle = 'rgba(60,62,66,0.16)';
         for (let k = 0; k < (MOBILE_RUNTIME?0:10); k++) {
-          ctx.fillRect(bx + Math.random() * bw, by + Math.random() * bhh, 1, 1);
+          ctx.fillRect(bx + Math.random() * bw, by + Math.random() * bhh, 2, 2);
         }
       }
     }
     // 勾缝线
     ctx.strokeStyle = 'rgba(52,55,60,0.55)';
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 2;
     for (let r = 0; r <= rows; r++) {
       ctx.beginPath();
       ctx.moveTo(0, r * bh);

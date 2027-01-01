@@ -20,13 +20,15 @@ import { renderManager } from '../../services/render/RenderManager';
 import { RasterMap } from '../../services/map/RasterMap';
 import { levelForDistance } from '../../services/visibility';
 import itemsConfig from '../../config/items.json';
+import {ftxRegion,type FtxRegion} from '../../services/render/FtxRegion';
 
-export type EquipSlot = 'weapon' | 'armor' | 'headgear';
-export const EQUIP_SLOTS: EquipSlot[] = ['weapon', 'armor', 'headgear'];
+export type EquipSlot = 'weapon' | 'armor' | 'headgear' | 'face';
+export const EQUIP_SLOTS: EquipSlot[] = ['weapon', 'armor', 'headgear', 'face'];
 
 export interface EquipVisual {
   slot: EquipSlot;
   asset: string;
+  region: FtxRegion | null;
   /** ★ 角色朝向限定：front=仅角色"前"（脸朝相机）时显示；back=仅"后"时显示。
    *   同时决定前后层深度：front 叠在角色之上（offsetZ 推向相机侧），
    *   back 位于角色后（负向 local Z，被角色深度遮挡，如背包/披风）。 */
@@ -43,7 +45,7 @@ export interface EquipVisual {
 const equipVisuals = new Map<string, EquipVisual>();
 for (const raw of (itemsConfig as { items: Array<Record<string, unknown>> }).items) {
   const combat = raw.combat as
-    | { kind?: string; slot?: string; asset?: string; facing?: 'front' | 'back'; offsetX?: number; offsetY?: number; offsetZ?: number; scale?: number; rotateZ?: number }
+    | { kind?: string; slot?: string; asset?: string; region?:string; facing?: 'front' | 'back'; offsetX?: number; offsetY?: number; offsetZ?: number; scale?: number; rotateZ?: number }
     | undefined;
   if (combat?.kind === 'equip' && typeof raw.id === 'string' && combat.asset) {
     const slot = (combat.slot ?? 'weapon') as EquipSlot;
@@ -51,6 +53,7 @@ for (const raw of (itemsConfig as { items: Array<Record<string, unknown>> }).ite
     equipVisuals.set(raw.id, {
       slot,
       asset: combat.asset,
+      region: ftxRegion(combat.region),
       facing: combat.facing ?? 'front',
       offsetX: combat.offsetX ?? 0,
       offsetY: combat.offsetY ?? 0,
@@ -88,12 +91,14 @@ export class EquipmentLayer {
   /** ★ 串行加载链：apply 并发调用排成一队，避免同一资产重复加载 */
   private chain: Promise<void> = Promise.resolve();
   /** ★ 已应用朝向缓存（仅在变化时刷显隐，避免每帧遍历） */
+  private disposed=false;
   private lastFacing: '前' | '后' | null = null;
 
   constructor(
     private scene: THREE.Scene,
     private host: THREE.Object3D,
     private getFacing: () => '前' | '后',
+    private getFrameName:()=>string=()=>'',
   ) {}
 
   /** ★ 按当前角色朝向刷新各挂载件的显隐（front↔'前' / back↔'后'） */
@@ -107,6 +112,7 @@ export class EquipmentLayer {
   /** ★ 按出击槽池同步装备贴片（全量叠加）：diff 出新增挂载、移除卸载，未变则跳过 */
   apply(items: string[]): Promise<void> {
     this.chain = this.chain.then(async () => {
+      if(this.disposed)return;
       const wanted = new Map<string, EquipVisual>();
       for (const id of items) {
         if (!id) continue;
@@ -138,6 +144,7 @@ export class EquipmentLayer {
 
   private async mount(itemId: string, visual: EquipVisual, depthIndex = 0): Promise<void> {
     const asset = await loadFtxCached(visual.asset);
+    if(this.disposed)return;
     const quad = new FTXQuad(this.scene, asset);
     // ★ 子贴片：移除出 scene 根，挂到主角 mesh（继承 billboard/翻转/变换）
     const mesh = (quad as unknown as { mesh: THREE.Mesh }).mesh;
@@ -150,7 +157,10 @@ export class EquipmentLayer {
     if (frame0) {
       quad.setFrameMapping({ width: frame0.w, height: frame0.h }, { x: 0, y: 0, w: frame0.w, h: frame0.h });
     }
+    if(visual.region)quad.setRegion(visual.region);
     quad.setScaleKeepAspect(visual.scale);
+    mesh.name='equipment:'+itemId;
+    if(visual.region)mesh.renderOrder=this.host.renderOrder+1;
     // ★ 平面内自旋（"横过来"）：绕贴片法线（局部 Z，画面前方向）旋转，
     //   继承父贴片 billboard 朝向 → 旋转始终发生在相机面内。
     mesh.rotation.z = visual.rotateZ;
@@ -188,7 +198,7 @@ export class EquipmentLayer {
   private updateShadow(m: MountedEquip, frameIndex: number, camera?: THREE.Camera): void {
     const ms = m.quad as unknown as { mesh?: THREE.Mesh | null };
     const mesh = ms.mesh;
-    if (!mesh) return;
+    if (!mesh || m.visual.region) return; // 面具贴在脸上，不能用未裁剪原图投出身体/文字的影子
     const pair = m.asset.getFramePair(frameIndex);
     const img = pair?.base?.image as unknown as
       | { data?: Float32Array | Uint8Array; width: number; height: number }
@@ -261,6 +271,12 @@ export class EquipmentLayer {
       m.t += dt;
       const idx = Math.floor(m.t * m.fps) % m.frameCount;
       m.quad.render({ frameIndex: idx });
+      if(m.visual.slot==='face'){
+        // 前1 相对前0 的脸部偏移来自原 256px 主角帧；跟随翻转和乘骑父节点。
+        const step=this.getFrameName()==='前1';
+        const mesh=m.quad.meshObject;
+        if(mesh){mesh.position.x=m.visual.offsetX+(step?3/256:0);mesh.position.y=m.visual.offsetY-(step?4/256:0);}
+      }
       this.updateShadow(m, idx, camera);
     }
     const facing = this.getFacing();
@@ -271,6 +287,7 @@ export class EquipmentLayer {
   }
 
   dispose(): void {
+    this.disposed=true;
     for (const m of this.mounted.values()) {
       m.shadow?.dispose();
       m.quad.dispose();

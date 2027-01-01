@@ -14,6 +14,7 @@ import type { FrameAssetSource } from '../fx/AssetSource';
 import { FTX_COMPOSITE_GLSL } from '../../vendor/player/core/ftxGlsl';
 import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
 import {filteredFtxFrame} from './MobileFtxLod';
+import {createFtxRegionGeometry,type FtxRegion} from './FtxRegion';
 
 /** 姿态临时对象（避免每帧分配） */
 const _rollQ = new THREE.Quaternion();
@@ -414,6 +415,17 @@ export class FTXQuad extends FxRendererBase {
     this._bbox.set(bbox.x, bbox.y, bbox.w, bbox.h);
     this._texAspect = frameSize.height / frameSize.width;
     this.material.uniforms.uFrameSize.value.needsUpdate = true;
+  }
+
+  /** 仅当前贴片裁剪几何，UV 继续使用共享的原始 base/residual 纹理。 */
+  setRegion(region:FtxRegion):void {
+    if(!this.mesh)return;
+    if(!this.geometryShared)this.mesh.geometry.dispose();
+    this.mesh.geometry=createFtxRegionGeometry(region);
+    this.geometryShared=false;
+    this.setFrameMapping({width:region.sourceWidth,height:region.sourceHeight},
+      {x:0,y:0,w:region.sourceWidth,h:region.sourceHeight});
+    this._texAspect=region.height/region.width;
   }
 
   /** ★ 魂体模式：流体 alpha 裁到基础色轮廓（祖宗等；默认关——受击染料需可溢出体外） */

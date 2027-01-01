@@ -65,6 +65,7 @@ export function openBattlefieldSpace(
     if (settled) return;
     settled = true;
     if (result.outcome === 'win' && def.reward) result.reward = { ...def.reward };
+    if(result.outcome==='win'&&def.bonusReward&&!opts.session?.story.flags[def.id+'_bonus_claimed'])result.bonusReward={...def.bonusReward};
     session.dispose();
     opts.onClose?.(result);
   };

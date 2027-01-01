@@ -350,7 +350,7 @@ export class BaseScene {
       const slots = this.currentSlots();
       const hostMesh = (this.quad as unknown as { mesh?: THREE.Mesh | null }).mesh ?? null;
       if (hostMesh) {
-        this.equip = new EquipmentLayer(scene, hostMesh, () => '前');
+        this.equip = new EquipmentLayer(scene, hostMesh, () => '前',()=>this.anim?.currentFrameName()??'');
         void this.equip.apply(slots);
         // ★ 载具乘骑（逻各斯的圆凳）：基地内与游戏内同一套表现
         this.vehicleRide = new VehicleRide(scene, this.quad, 2.4);

@@ -59,18 +59,45 @@ try{
     const m=window.__ppMode(),inst=m.activeSpace.instance;
     const count=()=>{let n=0;for(const layer of ['base','ship','player'])for(const row of (m.session.inventories[layer]??[]))for(const c of (row??[]))if(c?.itemId==='gummy_honey_candy')n+=c.stackSize;return n;};
     const before=count();
+    const maskCount=()=>{let n=0;for(const layer of ['base','ship','player'])for(const row of m.session.inventories[layer]??[])for(const c of row??[])if(c?.itemId==='rabbit_mask')n+=c.stackSize;return n;};
+    const beforeMask=maskCount();
     inst.score.total=640;inst.score.hits=12;inst.score.shots=20;inst.score.falls=2;inst.score.elapsed=30;
     m.update(1/60);
     const result=!!document.querySelector('.bf-result');
     document.querySelector('.bf-result button').click();
     await new Promise(r=>setTimeout(r,50));
     const {renderManager}=await import('/src/services/render/RenderManager.ts');
-    return {before,after:count(),result,space:!!m.activeSpace,shell:!!document.querySelector('.bf-shell'),
+    return {before,after:count(),beforeMask,afterMask:maskCount(),maskClaim:m.session.story.flags.rabbit_field_bonus_claimed===1,result,space:!!m.activeSpace,shell:!!document.querySelector('.bf-shell'),
       paused:renderManager.clockPaused,locked:m.player.controlLocked,
       canvasBody:m.renderer.domElement.parentElement===document.body,
       flag:m.session.story.flags.rabbit_field_cleared===1};
   });
-  assert.ok(reward.result&&reward.after===reward.before+1&&!reward.space&&!reward.shell&&!reward.paused&&!reward.locked&&reward.canvasBody&&reward.flag,JSON.stringify(reward));
+  assert.ok(reward.result&&reward.afterMask===reward.beforeMask+1&&reward.maskClaim&&reward.after===reward.before+1&&!reward.space&&!reward.shell&&!reward.paused&&!reward.locked&&reward.canvasBody&&reward.flag,JSON.stringify(reward));
+  const equip=await page.evaluate(async()=>{
+    const m=window.__ppMode(),im=m.itemManager;
+    let loc;
+    for(const layer of ['player','ship','base'])for(const [r,row] of m.session.inventories[layer].entries())for(const [c,it] of row.entries())if(it?.itemId==='rabbit_mask')loc={layer,r,c};
+    if(!loc)throw Error('reward mask missing');
+    const before=im.getEquipmentStats();const result=im.equipToFirstFreeSlot(loc.layer,loc.r,loc.c);
+    await m.combatItems.syncLoadout();m.combatItems.update(0);
+    const after=im.getEquipmentStats();const mesh=m.player.rendererMesh.getObjectByName('equipment:rabbit_mask');
+    const secondGrant=im.grantItem('rabbit_mask',1,'npc');
+    const secondLoc=im.getItems(secondGrant.layer).find(it=>it.itemId==='rabbit_mask');
+    const second=im.useItem(secondGrant.layer,secondLoc.row,secondLoc.col);
+    await m.combatItems.syncLoadout();m.combatItems.update(0);
+    const stacked=im.getEquipmentStats();
+    const copies=im.getSlots().filter(id=>id==='rabbit_mask').length;
+    const visualCopies=m.player.rendererMesh.children.filter(x=>x.name==='equipment:rabbit_mask').length;
+    const idx=im.getSlots().indexOf('rabbit_mask');
+    const removed=im.removeFromSlot(idx);await m.combatItems.syncLoadout();
+    const remaining=im.getEquipmentStats();
+    const stillVisible=!!m.player.rendererMesh.getObjectByName('equipment:rabbit_mask');
+    const removedSecond=im.removeFromSlot(im.getSlots().indexOf('rabbit_mask'));
+    await m.combatItems.syncLoadout();const end=im.getEquipmentStats();
+    return {ok:result.success,attack:after.attackPct-before.attackPct,speed:after.attackSpeed-before.attackSpeed,crit:after.critRate-before.critRate,defense:after.defense-before.defense,mounted:!!mesh?.geometry.index,removed,removedSecond,second:second.success,copies,visualCopies,stackAttack:stacked.attackPct-before.attackPct,stackSpeed:stacked.attackSpeed-before.attackSpeed,remainingAttack:remaining.attackPct-before.attackPct,stillVisible,restored:end.attackPct===before.attackPct&&end.attackSpeed===before.attackSpeed,gone:!m.player.rendererMesh.getObjectByName('equipment:rabbit_mask')};
+  });
+  assert.deepEqual(equip,{ok:true,attack:2,speed:100,crit:.25,defense:15,mounted:true,removed:true,removedSecond:true,second:true,copies:2,visualCopies:1,stackAttack:4,stackSpeed:200,remainingAttack:2,stillVisible:true,restored:true,gone:true});
+  console.log('PASS actual reward, inventory equip, stats and removal',equip);
   assert.deepEqual(errors,[]);
   console.log('PASS WorldMode 兔头战场：对话进入/暂停世界/画布交接/玩家移动/兔头活动/达标奖励与恢复',{enter,sim,reward});
 }finally{

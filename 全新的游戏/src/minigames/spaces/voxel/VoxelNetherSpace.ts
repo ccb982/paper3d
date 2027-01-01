@@ -5,6 +5,7 @@
 // 返回：方块世界内走到紫色地狱传送门自动离开；大世界对应位置也有传送门进入。
 
 import * as THREE from 'three';
+import {SpaceFaceMask} from '../SpaceFaceMask';
 import { ArenaSpaceBase, type ArenaTarget } from '../ArenaSpaceBase';
 import type { SpaceHost, SpaceOpenOptions, SpaceEnemyDef } from '../SpaceTypes';
 import { VoxelEnemyActor, type VoxelEnemyWorld } from './VoxelEnemyActor';
@@ -86,6 +87,7 @@ class VoxelNetherSpace extends ArenaSpaceBase {
   private exitPortalCenter = new THREE.Vector3(0, 5.5, -9.5);
   private exiting = false;
   private protagonistSprite: THREE.Mesh | null = null;
+  private faceMask:SpaceFaceMask|null=null;
   private protagonistTexDispose: (() => void) | null = null;
   private protagonistHeight = 2.3;
   private shadowSprite: THREE.Mesh | null = null;
@@ -285,10 +287,12 @@ class VoxelNetherSpace extends ArenaSpaceBase {
       const w = h * (canvas.width / Math.max(1, canvas.height));
       this.protagonistHeight = h;
       const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.08, side: THREE.DoubleSide, toneMapped: false });
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1,1), mat);
       mesh.renderOrder = 6;
       this.scene.add(mesh);
+      mesh.scale.set(w,h,1);
       this.protagonistSprite = mesh;
+      this.faceMask=new SpaceFaceMask(this.scene,mesh,this.opts.session);
       this.protagonistTexDispose = () => { tex.dispose(); mat.dispose(); mesh.geometry.dispose(); };
       root.visible = false;
       this.shadowSprite = new THREE.Mesh(
@@ -644,6 +648,7 @@ class VoxelNetherSpace extends ArenaSpaceBase {
     if (this.protagonistSprite) {
       this.protagonistSprite.position.set(this.playerPos.x, this.playerPos.y + this.protagonistHeight * 0.5, this.playerPos.z);
       this.protagonistSprite.quaternion.copy(this.camera.quaternion);
+      this.faceMask?.update(dt,this.camera);
       if (this.shadowSprite) {
         this.shadowSprite.position.set(this.playerPos.x, this.playerPos.y + 0.035, this.playerPos.z);
         this.shadowSprite.visible = true;
@@ -661,6 +666,7 @@ class VoxelNetherSpace extends ArenaSpaceBase {
   override dispose(): void {
     this.protagonistTexDispose?.();
     this.protagonistTexDispose = null;
+    this.faceMask?.dispose();this.faceMask=null;
     this.protagonistSprite?.removeFromParent();
     this.protagonistSprite = null;
     this.shadowSprite?.removeFromParent();

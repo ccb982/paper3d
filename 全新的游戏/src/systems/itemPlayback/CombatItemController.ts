@@ -19,8 +19,9 @@ export class CombatItemController {
     scene: THREE.Scene,
     host: THREE.Object3D,
     getFacing: () => '前' | '后',
+    getFrameName?:()=>string,
   ) {
-    this.equipment = new EquipmentLayer(scene, host, getFacing);
+    this.equipment = new EquipmentLayer(scene, host, getFacing,getFrameName);
   }
 
   /** 每帧驱动（装备贴片帧动画 + 贴地影子） */

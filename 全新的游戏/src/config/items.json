@@ -1,6 +1,52 @@
 {
   "items": [
     {
+      "id": "rabbit_mask",
+      "name": "兔头",
+      "type": "equip",
+      "description": "兔头实战检测首次达标赠送的面具。佩戴时攻击力+200%、攻击速度+100、暴击率+25%、防御+15。多件佩戴时属性叠加，外观只显示一张面具；卸下后相应加成消失。不可制造或印刷。",
+      "maxStack": 1,
+      "stats": {
+        "attackPct": 2,
+        "attackSpeed": 100,
+        "critRate": 0.25,
+        "defense": 15
+      },
+      "combat": {
+        "kind": "equip",
+        "slot": "face",
+        "asset": "/characters/protagonist/兔头.ftx3.gz",
+        "region": "rabbitHead",
+        "facing": "front",
+        "offsetX": 0.085,
+        "offsetY": 0.002,
+        "offsetZ": 0.055,
+        "scale": 0.56,
+        "rotateZ": 0
+      },
+      "color": {
+        "h": 0.08,
+        "s": 0.18,
+        "l": 0.92
+      },
+      "world": {
+        "shape": {
+          "type": "cuboid",
+          "hx": 0.18,
+          "hy": 0.16,
+          "hz": 0.06
+        },
+        "scale": 0.4,
+        "pickupRadius": 1.5
+      },
+      "effects": [
+        {
+          "type": "equip",
+          "slot": "face"
+        }
+      ]
+    },
+    {
       "id": "potato",
       "name": "土豆",
       "type": "ammo",

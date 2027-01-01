@@ -23,6 +23,8 @@ export interface SpaceResult {
   outcome: SpaceOutcome;
   /** 仅 outcome==='win' 且空间定义配置了 reward 时带出。 */
   reward?: SpaceReward;
+  /** 单次领取的额外达标奖励（成功入背包后才记账）。 */
+  bonusReward?: SpaceReward;
 }
 
 /** 宿主句柄：由会话层注入给空间实例。finish/cancel 幂等。 */
@@ -97,5 +99,7 @@ export interface SpaceDefinition {
   hint?: string;
   /** 通关奖励（任意调用方/支线都按此处统一发放）。 */
   reward?: SpaceReward;
+  /** 单次领取的额外达标奖励（成功入背包后才记账）。 */
+  bonusReward?: SpaceReward;
   factory: BattlefieldSpaceFactory;
 }

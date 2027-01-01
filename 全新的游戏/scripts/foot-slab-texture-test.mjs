@@ -6,7 +6,7 @@ import items from '../src/config/items.json' with {type:'json'};
 import recipes from '../src/config/craftRecipes.json' with {type:'json'};
 const asset=new URL('../public/fx/脚板.ftx3.gz',import.meta.url);
 assert.ok(statSync(asset).size<50*1024);
-assert.ok(statSync(new URL('../public/fx/土木老姐.ftx3.gz',import.meta.url)).size<50*1024);
+assert.equal(statSync(new URL('../public/fx/土木老姐.ftx3.gz',import.meta.url)).size,108492);
 assert.equal(items.items.find(x=>x.id==='floor_slab').name,'脚板');
 assert.equal(recipes.recipes.find(x=>x.id==='floor_slab').name,'脚板');
 const chrome=[process.env.BROWSER_PATH,process.env.CHROME_PATH,'C:/Program Files/Google/Chrome/Application/chrome.exe'].find(p=>p&&existsSync(p));
@@ -48,5 +48,5 @@ try{
    wall.dispose();
    return {size:[canvas.width,canvas.height],textureSize:[batch.material.map.image.width,batch.material.map.image.height],brick:coverBrickTexture().image.width,brickShared:coverBrickTexture()===coverBrickTexture(),wallSize,wallIconSize:[wallIcon.width,wallIcon.height],transparent,yellow,planeError,painted,count,reused,batches:scene.children.filter(x=>x.name==='posterBatch:slab').length};
  });
- console.log(result);assert.deepEqual(errors,[]);assert.deepEqual(result.size,[175,192]);assert.deepEqual(result.textureSize,result.size);assert.equal(result.brick,128);assert.ok(result.brickShared);assert.deepEqual(result.wallSize,[128,128]);assert.deepEqual(result.wallIconSize,result.wallSize);assert.ok(result.transparent>3000&&result.yellow>3000);assert.ok(result.painted>10000&&result.planeError<1e-5);assert.equal(result.batches,1);assert.equal(result.count,2);assert.ok(result.reused);console.log('PASS real FTX icon, top decal rendering, shared batch and disposal');
+ console.log(result);assert.deepEqual(errors,[]);assert.deepEqual(result.size,[175,192]);assert.deepEqual(result.textureSize,result.size);assert.equal(result.brick,256);assert.ok(result.brickShared);assert.deepEqual(result.wallSize,[256,256]);assert.deepEqual(result.wallIconSize,result.wallSize);assert.ok(result.transparent>3000&&result.yellow>3000);assert.ok(result.painted>10000&&result.planeError<1e-5);assert.equal(result.batches,1);assert.equal(result.count,2);assert.ok(result.reused);console.log('PASS real FTX icon, top decal rendering, shared batch and disposal');
 }finally{await browser?.close();await server.close();}

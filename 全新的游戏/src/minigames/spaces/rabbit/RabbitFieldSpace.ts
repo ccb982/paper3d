@@ -5,6 +5,7 @@
 // NPC 兔头也自由跳跃、绕行、冲撞；累计伤害/击倒达到目标或时间耗尽结算。
 
 import * as THREE from 'three';
+import {SpaceFaceMask} from '../SpaceFaceMask';
 import { ArenaSpaceBase, type ArenaTarget } from '../ArenaSpaceBase';
 import type { SpaceHost, SpaceOpenOptions } from '../SpaceTypes';
 import { RabbitArenaActor } from './RabbitArenaActor';
@@ -33,6 +34,7 @@ class RabbitFieldSpace extends ArenaSpaceBase {
 
   private actor!: RabbitArenaActor;
   private protagonistSprite: THREE.Mesh | null = null;
+  private faceMask:SpaceFaceMask|null=null;
   private protagonistShadow: THREE.Mesh | null = null;
   private protagonistDispose: (() => void) | null = null;
   private protagonistHeight = 2.35;
@@ -68,10 +70,12 @@ class RabbitFieldSpace extends ArenaSpaceBase {
       const w = h * (canvas.width / Math.max(1, canvas.height));
       this.protagonistHeight = h;
       const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.08, side: THREE.DoubleSide, toneMapped: false });
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1,1), mat);
       mesh.renderOrder = 6;
       this.scene.add(mesh);
+      mesh.scale.set(w,h,1);
       this.protagonistSprite = mesh;
+      this.faceMask=new SpaceFaceMask(this.scene,mesh,this.opts.session);
       this.protagonistDispose = () => { tex.dispose(); mat.dispose(); mesh.geometry.dispose(); };
       root.visible = false;
       const shadow = new THREE.Mesh(
@@ -91,6 +95,7 @@ class RabbitFieldSpace extends ArenaSpaceBase {
     if (this.protagonistSprite) {
       this.protagonistSprite.position.set(this.playerPos.x, this.playerPos.y + this.protagonistHeight * 0.5, this.playerPos.z);
       this.protagonistSprite.quaternion.copy(this.camera.quaternion);
+      this.faceMask?.update(dt,this.camera);
       if (this.protagonistShadow) {
         this.protagonistShadow.position.set(this.playerPos.x, this.playerPos.y + 0.035, this.playerPos.z);
         this.protagonistShadow.visible = true;
@@ -101,6 +106,7 @@ class RabbitFieldSpace extends ArenaSpaceBase {
   override dispose(): void {
     this.protagonistDispose?.();
     this.protagonistDispose = null;
+    this.faceMask?.dispose();this.faceMask=null;
     this.protagonistSprite?.removeFromParent();
     this.protagonistSprite = null;
     this.protagonistShadow?.removeFromParent();
@@ -111,6 +117,10 @@ class RabbitFieldSpace extends ArenaSpaceBase {
   protected createTargets(): ArenaTarget[] {
     this.actor = new RabbitArenaActor(this.scene, this.opts.asset ?? null, 0, -7, this.halfX, this.halfZ);
     return [this.actor];
+  }
+
+  private get rewardLabel():string {
+    return this.opts.session?.story.flags.rabbit_field_bonus_claimed?'古米的蜂蜜糖 ×1':'兔头 ×1（首次）及古米的蜂蜜糖 ×1';
   }
 
   protected buildHudPanels(hud: HTMLElement): void {
@@ -124,7 +134,7 @@ class RabbitFieldSpace extends ArenaSpaceBase {
       <div class="bf-kv" style="margin-top:6px"><span>平均 DPS · 近3秒</span><b data-k="dps">0.0 · 0.0</b></div>
       <div class="bf-kv"><span>命中 / 发射</span><b data-k="hits">0 / 0</b></div>
       <div class="bf-kv"><span>检测剩余</span><b data-k="time">${TIME_LIMIT.toFixed(1)}s</b></div>
-      <div class="bf-kv"><span>达标奖励</span><b>古米的蜂蜜糖 ×1</b></div>
+      <div class="bf-kv"><span>达标奖励</span><b>${this.rewardLabel}</b></div>
     `;
     hud.appendChild(targetPanel);
 
@@ -199,7 +209,7 @@ class RabbitFieldSpace extends ArenaSpaceBase {
           <div class="bf-kv"><span>命中 / 发射</span><b>${this.score.hits} / ${this.score.shots}</b></div>
           <div class="bf-kv"><span>击倒次数</span><b>${this.score.falls}</b></div>
           <div class="bf-kv"><span>用时</span><b>${this.score.elapsed.toFixed(1)}s</b></div>
-          ${outcome === 'win' ? '<div class="bf-kv"><span>获得道具</span><b>古米的蜂蜜糖 ×1</b></div>' : ''}
+          ${outcome === 'win' ? `<div class="bf-kv"><span>获得道具</span><b>${this.rewardLabel}</b></div>` : ''}
         </div>
         <button type="button">离开检测场</button>
       </div>`;
