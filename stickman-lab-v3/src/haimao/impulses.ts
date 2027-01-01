@@ -22,6 +22,8 @@ export function hitParts(sim: World): HitPart[] {
 }
 
 type Pulse = BodyImpulse & {left:number};
+const SINGLE_IMPULSE_LIMIT=72; // 70 kg 原骨架，约 1.03 m/s 的全身自由速度增量
+const BATCH_IMPULSE_LIMIT=144; // 允许两次重击同拍发生，仍防止线程积压失控
 const finite=(v:Point)=>Number.isFinite(v.x)&&Number.isFinite(v.y)&&Number.isFinite(v.z);
 
 /** 一次外力在固定的短接触时间内释放，积分不随主游戏帧率改变。 */
@@ -31,13 +33,21 @@ export class ImpactSolver {
   clear() { this.pulses.length=0; }
 
   add(sim:World, hits:readonly BodyImpulse[]) {
-    const n=Math.max(1,Math.round(.032/sim.dt));
+    const n=Math.max(1,Math.round(.018/sim.dt));
+    const first=this.pulses.length;
+    let sum=0;
     for (const {bone,localPoint,impulse} of hits) {
       if (!Number.isInteger(bone)||!sim.bodies[bone]||!finite(localPoint)||!finite(impulse)) continue;
       const len=Math.hypot(impulse.x,impulse.y,impulse.z);
       if (len<1e-7 || Math.hypot(localPoint.x,localPoint.y,localPoint.z)>.4) continue;
-      const scale=Math.min(1,24/len)/n;
+      const scale=Math.min(1,SINGLE_IMPULSE_LIMIT/len)/n;
+      sum+=Math.min(SINGLE_IMPULSE_LIMIT,len);
       this.pulses.push({bone,localPoint,left:n,impulse:{x:impulse.x*scale,y:impulse.y*scale,z:impulse.z*scale}});
+    }
+    // 线程繁忙时多帧命中会合并到一包。等比限制同批冲量，保留各受击部位和相对方向。
+    if (sum>BATCH_IMPULSE_LIMIT) for (let i=first;i<this.pulses.length;i++) {
+      const j=this.pulses[i]!.impulse;
+      j.x*=BATCH_IMPULSE_LIMIT/sum; j.y*=BATCH_IMPULSE_LIMIT/sum; j.z*=BATCH_IMPULSE_LIMIT/sum;
     }
   }
 

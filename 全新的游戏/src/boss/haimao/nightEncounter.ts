@@ -9,7 +9,7 @@ import type { WorldSpawner } from '../../systems/spawn/WorldSpawner';
 import type { SwarmSystem } from '../../systems/swarm/SwarmSystem';
 import type { BulletManager } from '../../services/combat/BulletManager';
 import type { WorldUIManager } from '../../ui/world/WorldUIManager';
-import { METRES_PER_GAME_UNIT as unit, type Frame, type Point } from '@haimao/contract';
+import { METRES_PER_GAME_UNIT as unit, type Frame, type Point, type Target } from '@haimao/contract';
 import type { HaimaoView } from './presentation';
 import { renderManager } from '../../services/render/RenderManager';
 import { resolveDockSpawn } from '../../services/ship/DockResolver';
@@ -61,6 +61,10 @@ export class NightEncounter {
   get active() { return this.rules.active; }
   get exclusive() { return this.rules.exclusive; }
   get actor() { return this.targets[0]; }
+  private get priorityTarget(): Target {
+    const p=this.ports.player;
+    return !p.dead && p.hp>0 ? 'player' : 'ship';
+  }
   get clockLabel() { return this.active ? 'battle' : this.exclusive ? 'cleared' : undefined; }
 
   combatants<T extends EntityBase>(regular:readonly T[]):readonly EntityBase[] {
@@ -135,7 +139,7 @@ export class NightEncounter {
       // 画面未就绪前不允许隐形攻击。舱内、子空间暂停时不推进也不补帧。
       if (this.worker && this.view && dt>0) {
         const f = this.worker.update(dt,t=>{
-          const request=adapter.read(t,actor.position,player.position,ship.position,forward,!player.dead && player.hp>0,ship.hp>0);
+          const request=adapter.read(t,actor.position,player.position,ship.position,forward,this.priorityTarget==='player',ship.hp>0);
           // 仅在线程真正接单时取出，忙碌期间的击打不会因覆盖世界快照而丢失。
           request.impulses=actor.takeImpulses();
           return request;
@@ -145,7 +149,10 @@ export class NightEncounter {
       const d = Math.hypot(actor.position.x-player.position.x,actor.position.z-player.position.z);
       const speed = speedFactor(d);
       player.controller.fieldSpeedFactor = speed;
-      this.view?.update(dt,camera,this.lastFrame,actor,d,speed);
+      // 主游戏立即显示复活后的锁定对象，旧线程帧不能把血条文字切回舰船。
+      const focus=this.priorityTarget;
+      const range=focus==='player'?d:Math.hypot(actor.position.x-ship.position.x,actor.position.z-ship.position.z);
+      this.view?.update(dt,camera,this.lastFrame,actor,focus,range,speed);
     } catch (error) {
       this.pendingError = undefined;
       console.error('[海猫] 战斗模块异常',error);
@@ -167,6 +174,8 @@ export class NightEncounter {
     for (const s of f.signals) {
       if (s.type==='hit') {
         const target = this.ports[s.target];
+        // 即便上一个物理包滞后到复活之后，也不能结算已失去资格的舰船命中。
+        if (s.target!==this.priorityTarget) continue;
         if (!target.dead && target.hp>0) {
           applyDamage(s.damage*actor.attackMultiplier,actor,target,
             {type:'haimao_'+s.kind,hitPoint:{...target.position,y:target.hitAnchorY()}});

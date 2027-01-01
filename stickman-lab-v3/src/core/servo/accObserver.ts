@@ -29,13 +29,11 @@ export interface AccObserverOut {
   confidence: number;
 }
 
-export function sampleAccObserver(w: World): AccObserverOut {
-  const raw = sampleMotionAcceleration(w);
+function filterJoints(w: World, raw: ReturnType<typeof sampleMotionAcceleration>, rBase: number) {
   let m = _state.get(w);
   if (!m) { m = new Map(); _state.set(w, m); }
   const qdd = new Float64Array(raw.dofAcc.length);
   const qProc = Math.max(1e-6, num('SQC_ACC_OBS_Q', 50));
-  const rBase = Math.max(1e-3, num('SQC_ACC_OBS_R', 400));
   for (let i = 0; i < qdd.length; i++) {
     const z = raw.dofAcc[i]!;
     let s = m.get(i);
@@ -49,6 +47,27 @@ export function sampleAccObserver(w: World): AccObserverOut {
     qdd[i] = s.x;
   }
 
+  return qdd;
+}
+
+function legAcceleration(w: World, qdd: Float64Array) {
+  return {
+    qddHip: qdd[w.body.dofByName('hip_l', 2)] ?? 0,
+    qddKnee: qdd[w.body.dofByName('knee_l', 2)] ?? 0,
+    qddAnkle: qdd[w.body.dofByName('foot_l', 2)] ?? 0,
+  };
+}
+
+/** 无头仿真保留驱动器实际读取的三个通道，滤波和采样时序与实验室一致。 */
+export function sampleDriveAcceleration(w: World): void {
+  const qdd = filterJoints(w, sampleMotionAcceleration(w), Math.max(1e-3, num('SQC_ACC_OBS_R', 400)));
+  (globalThis as { __ACC_OBS?: Record<string, number> }).__ACC_OBS = legAcceleration(w, qdd);
+}
+
+export function sampleAccObserver(w: World): AccObserverOut {
+  const raw = sampleMotionAcceleration(w);
+  const rBase = Math.max(1e-3, num('SQC_ACC_OBS_R', 400));
+  const qdd = filterJoints(w, raw, rBase);
   const comAcc = new Float64Array(3);
   const contacts = w.body.allContactSamples(w.dt);
   const contactOk = contacts.length > 0;
@@ -106,9 +125,7 @@ export function sampleAccObserver(w: World): AccObserverOut {
     return o;
   })();
   (globalThis as { __ACC_OBS?: Record<string, number> }).__ACC_OBS = {
-    qddHip: qdd[w.body.dofByName('hip_l', 2)] ?? 0,
-    qddKnee: qdd[w.body.dofByName('knee_l', 2)] ?? 0,
-    qddAnkle: qdd[w.body.dofByName('foot_l', 2)] ?? 0,
+    ...legAcceleration(w, qdd),
     comAccX: comAcc[0]!, comAccY: comAcc[1]!, comAccZ: comAcc[2]!,
     baseAccX: baseAcc[0]!, baseAccY: baseAcc[1]!, baseAccZ: baseAcc[2]!, confidence: out.confidence,
   };

@@ -24,7 +24,7 @@ export class TargetTracker {
     const vx = velocity(obs.vx, prev?.vx ?? 0, obs.x - (prev?.x ?? obs.x));
     const vz = velocity(obs.vz, prev?.vz ?? 0, obs.z - (prev?.z ?? obs.z));
     return this.last = Object.freeze({
-      x: obs.x, z: obs.z, groundY: obs.groundY, vx, vz, speed: Math.hypot(vx, vz), alive: true,
+      x: obs.x, z: obs.z, groundY: obs.groundY, aimHeight:obs.aimHeight, vx, vz, speed: Math.hypot(vx, vz), alive: true,
     });
   }
 }
@@ -57,10 +57,21 @@ export function chooseIntercept(
   const position = (t: number) => ({ x: target.x + target.vx * t, z: target.z + target.vz * t });
   // 已经拿到手的炸弹优先投出，避免取弹过程中玩家靠近就把它换掉。
   if (caps.canAttack && caps.ranged?.weapon === 'bomb') {
-    const throwNow = rangedIntercept(terrain, origin, target, 'bombThrow', wait, true, cfg.attackRange);
+    const throwNow = rangedIntercept(terrain, origin, target, 'bombThrow', wait, true, cfg);
     if (throwNow) return throwNow;
   }
   const now = inReach(terrain, origin, target, caps);
+  // 虽已能打中玩家，有通路时仍主动缩短距离；不改武器本身的真实触及与命中距离。
+  const closeDistance = distance(origin, target);
+  if (now && closeDistance > cfg.meleeWalkDistance
+      && !needsJump(terrain, origin, {x:target.x,z:target.z,y:target.groundY})) {
+    // 剑气可在步行中直接出手。进入原挥砍射程时也不中止压进过程中的远程攻击。
+    if (caps.ranged?.weapon === 'knife' && caps.ranged.ready) {
+      const shot = rangedIntercept(terrain,origin,target,'swordWave',wait,false,cfg);
+      if (shot) return shot;
+    }
+    return { ...pointAt(terrain,target.x,target.z), lead:0, eta:closeDistance/cfg.predictWalkSpeed, score:0.95, reposition:true };
+  }
   if (now && wait * target.speed < 0.15) {
     const lead = Math.min(cfg.maxLead, wait + (caps.attackLead ?? cfg.attackLead));
     const aim = position(lead);
@@ -77,8 +88,8 @@ export function chooseIntercept(
     const preferred = caps.ranged.preferred;
     const needsWeapon = caps.ranged.weapon !== (preferred === 'swordWave' ? 'knife' : 'bomb');
     if (caps.ranged.ready || needsWeapon) {
-      const shot = rangedIntercept(terrain, origin, target, preferred, wait, false, cfg.attackRange)
-        ?? rangedIntercept(terrain, origin, target, preferred === 'swordWave' ? 'bombThrow' : 'swordWave', wait, false, cfg.attackRange);
+      const shot = rangedIntercept(terrain, origin, target, preferred, wait, false, cfg)
+        ?? rangedIntercept(terrain, origin, target, preferred === 'swordWave' ? 'bombThrow' : 'swordWave', wait, false, cfg);
       if (shot && (caps.ranged.ready || (shot.ranged === 'swordWave' ? 'knife' : 'bomb') !== caps.ranged.weapon)) return shot;
     }
     const position = firingPosition(terrain, origin, target, cfg, caps.canHop);
@@ -132,6 +143,11 @@ export function chooseIntercept(
         if (dx || dz) consider(x + dx, z + dz, t);
       }
     }
+  }
+  // 角色脚下可能很窄，海猫只需向其靠近到射程内。每个实际落点仍须通过地面检查。
+  if (!best && currentDistance > cfg.attackRange && caps.ranged) {
+    return { ...pointAt(terrain,target.x,target.z), lead:0, eta:currentDistance/cfg.predictWalkSpeed,
+      score:0, reposition:true };
   }
   return best;
 }

@@ -72,9 +72,8 @@ export class PaperModel {
   }
 
   private addPlate(i:number,binding?:SkinBinding) {
-    const b=sk.bodies[i], uv=b.plateUv, file=b.part.file;
+    const b=sk.bodies[i], uv=b.plateUv, name=b.part.key;
     const arm=/^(arm|hand)_[lr]$/.test(b.key)?new ArmSurface(sk,i):undefined;
-    const name=file.split('/').pop()!.replace(/\.webp$/,'');
     const layers=(arm?.hasWrist?[name,name+'_back']:[name]).map(key=>{
       let layer=this.layers.get(key);
       if(!layer)this.layers.set(key,layer=new PlateDye(this.textures,key));

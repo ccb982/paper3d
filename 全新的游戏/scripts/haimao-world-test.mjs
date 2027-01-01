@@ -1,6 +1,6 @@
 // 用临时浏览器档从基地进入真实大世界，走和游戏相同的受击、时钟、航行流程。
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import puppeteer from 'puppeteer-core';
 import { createServer, preview } from 'vite';
@@ -10,6 +10,13 @@ const panel = process.argv.includes('--panel');
 const nightFirst = process.argv.includes('--night-first');
 const screenshots = process.argv.includes('--screenshots');
 if (screenshots) mkdirSync('.tmp',{recursive:true});
+if (production) {
+  assert.deepEqual(readdirSync('dist/boss/haimao'), ['haimao.ftx3.gz']);
+  for (const name of readdirSync('dist/assets').filter(f=>f.endsWith('.js'))) {
+    const script=readFileSync(join('dist/assets',name),'utf8');
+    assert.ok(!/parts\/[\w-]+\.webp|海猫_抠图/i.test(script),'脚本残留实验室素材路径 '+name);
+  }
+}
 const executablePath=[process.env.BROWSER_PATH,process.env.CHROME_PATH,
   join(process.env.LOCALAPPDATA??'','Google/Chrome/Application/chrome.exe'),
   'C:/Program Files/Google/Chrome/Application/chrome.exe','/usr/bin/google-chrome','/usr/bin/chromium'].find(p=>p&&existsSync(p));
@@ -23,6 +30,9 @@ try {
   browser=await puppeteer.launch({executablePath,headless:true,
     protocolTimeout:300000,args:['--disable-breakpad','--enable-gpu','--enable-unsafe-swiftshader','--disable-background-timer-throttling']});
   const page=await browser.newPage(),errors=[];
+  page.on('request',r=>{
+    if (/\/(?:boss\/haimao|parts)\/[^?]*\.webp(?:\?|$)/i.test(r.url())) errors.push('请求了旧贴图 '+r.url());
+  });
   page.on('pageerror',e=>{errors.push(e.message); console.error('page',e.stack);});
   page.on('console',m=>{
     if(/^\[boot\]|^\[shader\]|^\[fx\]/.test(m.text()))console.log(m.text().slice(0,100));
@@ -211,6 +221,8 @@ try {
         original(.075);
         const f=n.lastFrame;
         if(!f)break;
+        if(!m.player.dead && (f.target!=='player'||f.signals.some(s=>s.type==='hit' && s.target!=='player')))
+          throw Error('玩家存活时锁定或击中了舰船');
         actions.add(f.attack??f.motion);
         if(f.signals.length)events.push([+f.time.toFixed(2),...f.signals.map(s=>s.type+' '+(s.kind??s.cause)+' '+(s.target??''))]);
       }
@@ -249,7 +261,11 @@ try {
       m.playerPipeline.update(6);
       const player=await target('player');
       const ok=!m.player.dead&&m.departureLocked&&!m.tryBoardShip()&&n.actor===actor;
-      return {first,ship,waiting,player,ok};
+      const focus=n.view.detail.textContent.includes('锁定玩家');
+      // 模拟复活时一帧在途的旧命中，主世界也必须拒绝。
+      const before=m.ship.hp;
+      n.consume({...n.lastFrame,signals:[{type:'hit',target:'ship',kind:'swordWave',damage:20,at:n.lastFrame.pose.center}]},actor,n.adapter);
+      return {first,ship,waiting,player,ok,focus,protectedShip:before===m.ship.hp};
     } finally {m.update=update;}
   });
   console.log('死亡复活',revival);

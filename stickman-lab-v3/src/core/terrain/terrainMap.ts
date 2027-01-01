@@ -11,6 +11,7 @@ export interface TerrainMapOptions {
   seed?: number; extent?: number;
   /** 高差阈值：> stepHeight 的地块需要跳跃；≤ stepHeight 当平地行走，高度自动抬升。 */
   stepHeight?: number;
+  queryStep?: number;
 }
 
 const clamp = (v: number, a: number, b: number): number => Math.max(a, Math.min(b, v));
@@ -24,11 +25,13 @@ export class TerrainMap {
   readonly extent: number;
   readonly cell = TERRAIN_CELL;
   readonly stepHeight: number;
+  private readonly queryStep: number;
 
   constructor(opts: TerrainMapOptions = {}) {
     this.seed = opts.seed ?? 3009;
     this.extent = opts.extent ?? 96;
     this.stepHeight = opts.stepHeight ?? WALKABLE_STEP_HEIGHT;
+    this.queryStep = opts.queryStep && opts.queryStep > 0 ? opts.queryStep : Infinity;
   }
 
   /** 解析高度场：原点平地 → 起伏丘陵 → 陡脊(x≈11) → 缓坡高原(21,12) → 急岩(-9,11) → 洼地(17,-10)。 */
@@ -78,7 +81,7 @@ export class TerrainMap {
     const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
     const dist = Math.hypot(dx, dz);
     if (dist < 1e-4) return { visible: true };
-    const n = Math.max(2, Math.ceil(dist / 0.4));
+    const n = Math.max(2, Math.ceil(dist / Math.min(0.4, this.queryStep)));
     for (let i = 1; i < n; i++) {
       const u = i / n;
       const x = a.x + dx * u, z = a.z + dz * u, y = a.y + dy * u;
@@ -97,7 +100,7 @@ export class TerrainMap {
   } {
     const dist = Math.hypot(b.x - a.x, b.z - a.z);
     if (dist < 1e-4) return { blocked: false, needJump: false, maxRise: 0, maxDrop: 0 };
-    const n = Math.max(1, Math.ceil(dist / 0.25));
+    const n = Math.max(1, Math.ceil(dist / Math.min(0.25, this.queryStep)));
     let prev = this.heightAt(a.x, a.z);
     let maxRise = 0, maxDrop = 0;
     for (let i = 1; i <= n; i++) {

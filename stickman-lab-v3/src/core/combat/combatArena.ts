@@ -64,15 +64,15 @@ export const ATTACK_SPECS: Record<AttackKind, AttackSpec> = {
 };
 
 /** 预瞄与实际飞行共用时间，避免百米外沿仍按旧靶场的 3 秒估计。 */
-export function projectileTime(kind: RangedKind, distance: number): number {
-  const speed = ATTACK_SPECS[kind].projectileSpeed!;
+export function projectileTime(kind: RangedKind, distance: number, scale = 1): number {
+  const speed = ATTACK_SPECS[kind].projectileSpeed! * scale;
   return kind === 'swordWave' ? Math.max(0.12, distance / speed)
     : Math.max(0.6, Math.min(6, 0.55 + distance / speed));
 }
 
 type Position = { x: number; y: number; z: number };
 type Surface = (x: number, z: number) => number;
-export function bombArc(from: Position, to: Position, ground?: Surface): number {
+export function bombArc(from: Position, to: Position, ground?: Surface, clearance = .16): number {
   const distance = Math.hypot(to.x - from.x, to.z - from.z);
   let h = Math.max(0.5, Math.min(3.6, 0.45 + distance * 0.16));
   if (!ground) return h;
@@ -81,7 +81,7 @@ export function bombArc(from: Position, to: Position, ground?: Surface): number 
     const u = i / samples;
     const surface = ground(from.x + u * (to.x - from.x), from.z + u * (to.z - from.z));
     const base = from.y + (to.y - from.y) * u;
-    h = Math.max(h, (surface + 0.16 - base) / (4 * u * (1 - u)));
+    h = Math.max(h, (surface + clearance - base) / (4 * u * (1 - u)));
   }
   return h;
 }
@@ -104,6 +104,8 @@ export interface BallTarget {
   frozen?: boolean;
   /** 外部移动目标（橙色巡游玩家）：不走 arena 边界反射/随机漫步；主线程每帧同步位置速度。 */
   external?: boolean;
+  /** 外部目标并不与巨型骨架等比例缩放。 */
+  height?: number;
 }
 
 export interface CombatProjectile {
@@ -152,6 +154,8 @@ export interface CombatArenaOptions {
   groundAt?: Surface;
   /** 主游戏地图单位与物理世界缩放不同时，起手与命中必须共享同一个射程。 */
   rangedLimit?: number;
+  /** 投射物的速度和伤害半径独立于骨架倍率。 */
+  projectileScale?: number;
 }
 
 const DEFAULT_BOUNDS: CombatBounds = { minX: 0.85, maxX: 80.0, minZ: -0.42, maxZ: 0.42 };
@@ -169,6 +173,7 @@ export class CombatArena {
   time = 0;
   private readonly groundAt?: Surface;
   private readonly rangedLimit: number;
+  private readonly projectileScale: number;
   rangeOf(kind: AttackKind): number {
     return kind === 'swordWave' || kind === 'bombThrow'
       ? Math.min(this.rangedLimit,ATTACK_SPECS[kind].maxRange) : ATTACK_SPECS[kind].maxRange;
@@ -185,6 +190,7 @@ export class CombatArena {
     this.rng = opts.rng ?? Math.random;
     this.groundAt = opts.groundAt;
     this.rangedLimit = opts.rangedLimit ?? HAIMAO_RANGE;
+    this.projectileScale = opts.projectileScale ?? 1;
   }
 
   aliveTargets(): BallTarget[] { return this.targets.filter(t => t.alive); }
@@ -319,6 +325,7 @@ export class CombatArena {
    */
   aimSwordWave(origin: { x: number; z: number }, ball: BallTarget, releaseDelay: number, speed: number): { x: number; z: number; t: number } {
     const delay = Math.max(0, releaseDelay);
+    speed *= this.projectileScale;
     let best: { x: number; z: number; t: number } | null = null;
     for (let tf = 0.04; tf <= 6.0; tf += 0.02) {
       const p = this.predict(ball, delay + tf);
@@ -344,7 +351,7 @@ export class CombatArena {
     }
     if (kind === 'bombThrow') {
       const d = Math.hypot(ball.x - origin.x, ball.z - origin.z);
-      const flight = projectileTime(kind, d);
+      const flight = projectileTime(kind, d, this.projectileScale);
       const lead = spec.windup + flight;
       const p = this.predict(ball, lead);
       return { x: p.x, z: p.z, t: lead };
@@ -391,7 +398,7 @@ export class CombatArena {
       if (target && (b.id !== target.id ||
         Math.hypot(b.x - target.origin.x, b.z - target.origin.z) > this.rangeOf(by) + 1e-6)) continue;
       if (Math.hypot(b.x - x, b.z - z) > radius + b.radius) continue;
-      if (target && hitY !== undefined && (b.y > hitY + radius || b.y + 1.8 < hitY - radius)) continue;
+      if (target && hitY !== undefined && (b.y > hitY + radius || b.y + (b.height ?? 1.8) < hitY - radius)) continue;
       hits.push(this.damageTarget(b, by, damage));
     }
     return hits;
@@ -399,12 +406,14 @@ export class CombatArena {
 
   spawnSwordWave(origin: Position, aim: { x: number; z: number }, target?: ShotTarget): CombatProjectile {
     const spec = ATTACK_SPECS.swordWave;
-    const duration = projectileTime('swordWave', Math.hypot(aim.x - origin.x, aim.z - origin.z));
+    const duration = projectileTime('swordWave', Math.hypot(aim.x - origin.x, aim.z - origin.z), this.projectileScale);
     const ground = target ? this.groundAt?.(aim.x, aim.z) ?? 0 : 0;
+    const victim=target && this.targets.find(t=>t.id===target.id);
+    const aimY=victim?.height ? Math.max(ground,victim.y)+victim.height*.52 : ground+.95;
     const p: CombatProjectile = {
       id: this.nextProjId++, kind: 'swordWave', x: origin.x, y: origin.y, z: origin.z,
-      sx: origin.x, sy: origin.y, sz: origin.z, tx: aim.x, ty: ground + 0.95, tz: aim.z, target,
-      t: 0, duration, radius: 0.26, areaRadius: spec.areaRadius, damage: spec.damage,
+      sx: origin.x, sy: origin.y, sz: origin.z, tx: aim.x, ty: aimY, tz: aim.z, target,
+      t: 0, duration, radius: 0.26 * this.projectileScale, areaRadius: spec.areaRadius * this.projectileScale, damage: spec.damage,
       alive: true, arcHeight: 0, spin: 0, trail: [],
     };
     this.projectiles.push(p);
@@ -415,14 +424,14 @@ export class CombatArena {
   spawnBomb(origin: Position, landing: { x: number; z: number }, target?: ShotTarget): CombatProjectile {
     const spec = ATTACK_SPECS.bombThrow;
     const dist = Math.hypot(landing.x - origin.x, landing.z - origin.z);
-    const duration = projectileTime('bombThrow', dist);
+    const duration = projectileTime('bombThrow', dist, this.projectileScale);
     const ground = target ? this.groundAt : undefined;
-    const ty = (ground?.(landing.x, landing.z) ?? 0) + 0.16;
+    const ty = (ground?.(landing.x, landing.z) ?? 0) + 0.16 * this.projectileScale;
     const p: CombatProjectile = {
       id: this.nextProjId++, kind: 'bomb', x: origin.x, y: origin.y, z: origin.z,
       sx: origin.x, sy: origin.y, sz: origin.z, tx: landing.x, ty, tz: landing.z, target,
-      t: 0, duration, radius: 0.15, areaRadius: spec.bombRadius ?? spec.areaRadius, damage: spec.damage,
-      alive: true, arcHeight: Math.min(MAX_BOMB_ARC, bombArc(origin, { ...landing, y: ty }, ground)), spin: 0, trail: [],
+      t: 0, duration, radius: 0.15 * this.projectileScale, areaRadius: (spec.bombRadius ?? spec.areaRadius) * this.projectileScale, damage: spec.damage,
+      alive: true, arcHeight: Math.min(MAX_BOMB_ARC, bombArc(origin, { ...landing, y: ty }, ground, .16 * this.projectileScale)), spin: 0, trail: [],
     };
     this.projectiles.push(p);
     this.events.push({ type: 'projectile', projectile: p });
@@ -436,6 +445,8 @@ export class CombatArena {
     for (const t of this.targets) {
       t.hitFlash = Math.max(0, t.hitFlash - step * 4.5);
       if (!t.alive) {
+        // 外部角色的死亡、复活及当前是否可被选中，完全由宿主管理。
+        if (t.external && !this.autoRespawn) continue;
         if (Number.isFinite(t.respawnT)) {
           t.respawnT -= step;
           if (t.respawnT <= 0) this.respawnBall(t);
@@ -505,7 +516,7 @@ export class CombatArena {
       if (p.trail.length > 12) p.trail.shift();
       let hitBall: BallTarget | null = null;
       for (const t of this.targets) {
-        if (!t.alive || (p.target && (p.target.id !== t.id || t.y > p.y + p.radius || t.y + 1.8 < p.y - p.radius))) continue;
+        if (!t.alive || (p.target && (p.target.id !== t.id || t.y > p.y + p.radius || t.y + (t.height ?? 1.8) < p.y - p.radius))) continue;
         if (Math.hypot(t.x - p.x, t.z - p.z) <= t.radius + p.radius) { hitBall = t; break; }
       }
       if (hitBall || u >= 1) {

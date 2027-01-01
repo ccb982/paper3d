@@ -1,6 +1,6 @@
 .night-haimao {
   position:fixed; z-index:89; left:50%; transform:translateX(-50%); top:62px;
-  width:clamp(280px,32vw,460px); box-sizing:border-box; pointer-events:none; user-select:none;
+  width:clamp(410px,36vw,540px); box-sizing:border-box; pointer-events:none; user-select:none;
   display:grid; grid-template-columns:auto 1fr auto; align-items:baseline; gap:4px 12px;
   padding:6px 12px 10px; background:linear-gradient(90deg,transparent,#101627e0 9%,#101627e0 91%,transparent);
   color:#e7f2ff; font:600 12px/1.35 "Microsoft YaHei",sans-serif; font-variant-numeric:tabular-nums;
@@ -12,5 +12,9 @@
 .night-haimao i {display:block; height:100%; transform-origin:left; background:linear-gradient(90deg,#d43d50,#ff9775);}
 .night-haimao[hidden],body:has(.ally-roster-page) .night-haimao {display:none;}
 @media (max-width:970px),(max-height:590px) {
-  .night-haimao {top:unset; bottom:14%; width:min(80vw,320px); font-size:11px; gap:3px 6px;}
+  .night-haimao {top:unset; bottom:14%; width:min(96vw,410px); font-size:11px; gap:3px 6px;}
+}
+@media (max-width:385px) {
+  .night-haimao {grid-template-columns:auto 1fr;}
+  .night-haimao span:last-of-type{grid-column:1/-1;text-align:center;}
 }

@@ -12,7 +12,7 @@ const server=await createServer({cacheDir:'node_modules/.vite-haimao-impacts',
   plugins:[{name:'impact-test',configureServer(s){
     s.middlewares.use('/impact-test',(_req,res)=>{
       res.setHeader('content-type','text/html');
-      res.end('<body style="margin:0"></body>');
+      res.end('<!doctype html><link rel="icon" href="data:,"><body style="margin:0"></body>');
     });
   },resolveId(id){if(id==='/test-three.js')return id;},
   load(id){if(id==='/test-three.js')return "export * from 'three'";}}],
@@ -25,6 +25,7 @@ try{
     args:['--disable-breakpad','--enable-unsafe-swiftshader','--disable-background-timer-throttling']});
   const page=await browser.newPage(),errors=[];
   page.on('console',m=>{if(m.type()==='error')errors.push(m.text()); if(m.type()!=='debug')console.log(m.text().slice(0,320));});
+  page.on('response',r=>{if(r.status()>=400)console.error(r.status(),r.url());});
   page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack);});
   await page.setViewport({width:720,height:840});
   await page.goto('http://127.0.0.1:5597/impact-test');
@@ -129,6 +130,12 @@ try{
     const result={before:hp-before,burned,kinds:inbound.map(e=>e.kind),feet:[left,right]};
     const f2=await ask(.1);
     result.applied=packets.at(-1).map(p=>rig.find(b=>b.bone===p.bone).key);
+    // Compare the original scene impact with the actual packet consumed by the physics worker.
+    result.gains=packets.at(-1).map((p,i)=>{
+      const original=inbound[i].impulse, j=p.impulse;
+      const k=(j.x*original.x+j.y*original.y+j.z*original.z)/(original.x**2+original.y**2+original.z**2);
+      return +(9*k).toFixed(6);
+    });
     await ask(.1);
     result.empty=packets.at(-1).length===0;
     result.finite=f2.pose.bones.every(Number.isFinite);
@@ -151,6 +158,7 @@ try{
   assert.deepEqual(contact.kinds,['bullet','bullet','bullet','fire','character']);
   assert.deepEqual(contact.applied.slice(0,4),['head','spine3','shin_l','foot_l']);
   assert.ok(['foot_r','shin_r'].includes(contact.applied[4]));
+  assert.deepEqual(contact.gains,[16,16,16,6,10]);
   assert.ok(contact.finite&&contact.step>.099&&contact.empty&&contact.removed===17);
   console.log('PASS 分段弹击、FTX 染料、单脚火焰、角色碰撞、物理交接及回收');
 } finally {await browser?.close();await server.close();}

@@ -37,7 +37,8 @@ export type Request = SceneSample & {
 };
 export type CombatSignal =
   | { type: 'hit'; target: Target; kind: AttackKind; damage: number; at: Point }
-  | { type: 'release' | 'explode'; kind: AttackKind; at: Point }
+  | { type: 'release'; kind: AttackKind; at: Point }
+  | { type: 'explode'; kind: AttackKind; at: Point; radius: number }
   | { type: 'reassemble'; cause: 'stuck' | 'fall' | 'impact'; at: Point };
 
 export interface Pose {
@@ -57,6 +58,8 @@ export interface Frame {
   motion: string;
   attack: AttackKind | null;
   target: Target;
+  /** 收招和等待重心稳定时也显示当前动作原因。 */
+  stage: string;
   pose: Pose;
   warning: { from: Point; to: Point; kind: 'dash' | 'jump' | 'swordWave' | 'bombThrow' } | null;
   projectiles: (Point & {id: number; kind: 'swordWave' | 'bomb'; vx: number; vz: number})[];

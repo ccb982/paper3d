@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig, normalizePath, type Plugin } from 'vite';
 import { fileURLToPath } from 'node:url';
 import wasm from 'vite-plugin-wasm';
 import topLevelAwait from 'vite-plugin-top-level-await';
@@ -8,6 +8,29 @@ const gamePort = 5199;
 // 只暴露海猫的模块入口。Rapier 和 Three 由游戏提供，开发时也只解析一份。
 const lab = fileURLToPath(new URL('../stickman-lab-v3/',import.meta.url));
 
+// 物理和纸片共用实验室的骨架几何。主游戏按部件 key 读取 FTX，
+// 不分发实验室的原图路径、生成工具信息或原图字节数。
+function haimaoGeometry(): Plugin {
+  const data = normalizePath(lab + 'src/data/');
+  return {
+    name: 'haimao-geometry',
+    enforce: 'pre',
+    transform(source, id) {
+      const path = normalizePath(id.split('?')[0]);
+      if (path !== data + 'parts.json' && path !== data + 'limbAxes.json') return;
+      const geometry = JSON.parse(source);
+      delete geometry.source;
+      delete geometry.generator;
+      delete geometry.bytesTotal;
+      for (const part of geometry.parts ?? []) {
+        delete part.file;
+        delete part.bytes;
+      }
+      return {code: JSON.stringify(geometry), map: null};
+    },
+  };
+}
+
 export default defineConfig({
   // ★★ 独立缓存目录（2026-11-14）：默认是 `node_modules/.vite`，
   //   而 `架构重置` 下还有别的项目（stickman-lab 等）共用同一份依赖缓存。
@@ -16,7 +39,7 @@ export default defineConfig({
   //   `TypeError: Failed to fetch`（图标/按钮/抽卡覆盖层全挂，看起来像代码崩了）。
   //   设成项目内独立目录后，两个实例互不干扰。
   cacheDir: '.vite-game',
-  plugins: [wasm(), topLevelAwait(), gameDevPort(gamePort)],
+  plugins: [haimaoGeometry(), wasm(), topLevelAwait(), gameDevPort(gamePort)],
   resolve: {
     alias: {
       '@haimao': lab+'src/haimao',
@@ -25,7 +48,7 @@ export default defineConfig({
     dedupe: ['three', '@dimforge/rapier3d'],
   },
   optimizeDeps:{include:['quadprog']},
-  worker: {format:'es',plugins:()=>[wasm(),topLevelAwait()]},
+  worker: {format:'es',plugins:()=>[haimaoGeometry(),wasm(),topLevelAwait()]},
   server: {
     fs: { allow: ['.', lab+'src', lab+'node_modules/quadprog'] },
     // 优先使用原存档所在的 5199。显式传入其他端口时尊重命令行选项。

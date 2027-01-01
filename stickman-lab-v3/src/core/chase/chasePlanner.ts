@@ -85,7 +85,7 @@ export function planChaseRoute(
     return true;
   };
   const walk = (to: ChasePoint, detour: boolean) => {
-    const stop = !detour && caps.canAttack ? Math.min(0.84, caps.weaponReach * 0.82) : cfg.stopDist;
+    const stop = !detour && caps.canAttack ? Math.min(0.84, cfg.meleeWalkDistance, caps.weaponReach * 0.82) : cfg.stopDist;
     if (distance(from, to) <= stop) return true;
     if (!align(to, goal.ranged === 'swordWave')) return false;
     const blocked = !detour && !hopped && caps.canHop && needsJump(terrain, from, to);

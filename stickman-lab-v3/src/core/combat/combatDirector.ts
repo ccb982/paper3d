@@ -21,6 +21,8 @@ export interface CombatHost {
   onAttackRelease(kind: AttackKind, spec: AttackSpec, aim: { x: number; z: number }, origin: { x: number; y: number; z: number }): void;
   onAttackEnd(kind: AttackKind): void;
   onCombatEvent?(ev: CombatEvent): void;
+  /** 在前摇内由招式本身跟踪当前主目标，出手后不再更改弹道。 */
+  trackWindup?(attack:ActiveAttack):void;
 }
 
 export interface ActiveAttack {
@@ -162,6 +164,7 @@ export class CombatDirector {
       this.actionType = 'attack';
       const a = this.active;
       a.t += step;
+      if (!a.released) this.host.trackWindup?.(a);
       if (a.kind === 'swordWave' && !a.released && !a.locked) {
         const ball = this.arena.targets.find(t => t.id === a.targetId && t.alive);
         if (ball) {

@@ -1435,9 +1435,8 @@ export class GachaOverlay {
         if (this.pendingDraw !== results || !this.isOpen()) return;
         this.opening = new SupplyOpening(this.renderer, this.root);
       }
-      const r = results[0];
-      const single = results.length === 1 ? { ...r, iconFrame: this.resultFrame(r) } : undefined;
-      this.opening.start({ rarities: results.map(entry => entry.rarity), single }, this.finishOpening);
+      const rewards = results.map(entry => ({ ...entry, iconFrame: this.resultFrame(entry) }));
+      this.opening.start(rewards, this.finishOpening);
     } catch (error) {
       if (this.pendingDraw === results) this.skipFailedOpening(error);
     }

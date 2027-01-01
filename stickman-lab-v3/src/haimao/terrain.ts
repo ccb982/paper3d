@@ -14,7 +14,7 @@ function sample(p: HeightPatch, x: number, z: number, clamp: boolean) {
 export class TerrainWindow extends TerrainMap {
   private near?: HeightPatch;
   private far?: HeightPatch;
-  constructor() { super({stepHeight: 0.6 * unit}); }
+  constructor() { super({stepHeight: 0.6 * unit, queryStep: 0.5 * unit}); }
   patch(near?: HeightPatch, far?: HeightPatch) {
     if (near) this.near = near;
     if (far) this.far = far;

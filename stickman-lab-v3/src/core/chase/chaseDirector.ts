@@ -43,6 +43,14 @@ export class ChaseDirector {
 
   setTerrain(terrain: RouteTerrain): void { this.terrain = terrain; this.reset(); }
 
+  /** 切换角色只丢弃尚未领取的旧计划。已取出的动作仍走自己的交接。 */
+  changeTarget(): void {
+    this.tracker.reset();
+    this.pending=[];
+    this.target=this.plannedTarget=this.goal=null;
+    this.age=Infinity;
+  }
+
   reset(): void {
     this.tracker.reset();
     this.pending = [];
@@ -80,11 +88,24 @@ export class ChaseDirector {
     const caps = a?.kind === 'equip' && input.caps.ranged
       ? { ...input.caps, ranged: { ...input.caps.ranged, weapon: a.weapon } } : input.caps;
     this.plannedTarget = target;
-    const goal = chooseIntercept(this.terrain, origin, target, this.cfg, caps, wait);
+    let goal = chooseIntercept(this.terrain, origin, target, this.cfg, caps, wait);
+    let route = goal ? planChaseRoute(this.terrain,origin,goal,this.cfg,caps,target) : [];
+    // 玩家在窄台阶、脚下或转身受阻：走不出第一步时仍能向实际目标抛射。
+    // 已在手上的炸弹必须先发出去，不能再为接近目标反复取物。
+    if (!route.length && caps.canAttack && caps.ranged?.ready && distance(origin,target)<=this.cfg.attackRange) {
+      const shot=rangedIntercept(this.terrain,origin,target,'bombThrow',wait,caps.ranged.weapon==='bomb',this.cfg);
+      if(shot) {
+        goal=shot;
+        route=planChaseRoute(this.terrain,origin,shot,this.cfg,{
+          ...caps,canHop:false,canDash:false,canJump:false,
+          ranged:{...caps.ranged,advanceBeforeEquip:false}
+        },target);
+      }
+    }
     this.goal = goal && Object.freeze(goal);
     const version = ++this.version;
-    this.pending = goal ? planChaseRoute(this.terrain, origin, goal, this.cfg, caps, target)
-      .reverse().map(action => Object.freeze({ version, goal, action: lock(action) })) : [];
+    const planGoal=goal;
+    this.pending = planGoal ? route.reverse().map(action=>Object.freeze({version,goal:planGoal,action:lock(action)})) : [];
     this.age = Number.isFinite(this.age) ? Math.max(0, this.age - this.cfg.replanInterval) % this.cfg.replanInterval : 0;
   }
 
@@ -94,7 +115,7 @@ export class ChaseDirector {
     if (action.ranged) {
       if (!caps.canAttack || !caps.ranged?.ready ||
         caps.ranged.weapon !== (action.ranged === 'swordWave' ? 'knife' : 'bomb')) return false;
-      const aim = rangedIntercept(this.terrain, robot, target, action.ranged, 0, caps.ranged.weapon === 'bomb', this.cfg.attackRange);
+      const aim = rangedIntercept(this.terrain, robot, target, action.ranged, 0, caps.ranged.weapon === 'bomb', this.cfg);
       return !!aim && distance(aim, action.to) <= 0.16 && Math.abs(aim.y - action.to.y) < 0.1;
     }
     return inReach(this.terrain, robot, target, caps)

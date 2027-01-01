@@ -45,25 +45,26 @@ const slow=document.querySelector('#slow'),opening=document.querySelector('.supp
 const params=new URLSearchParams(location.search);
 const starsParam=params.get('stars');
 if([...pick.options].some(option=>option.value===starsParam))pick.value=starsParam;
+if(params.get('count')==='10')count.textContent='十连';
 slow.ariaPressed=String(params.has('slow'));
 slow.onclick=()=>{slow.ariaPressed=String(slow.ariaPressed!=='true')};
-function sample(rarity){
+function sample(rarity,index=0){
   const kind=['care','inRun','outRun','boss'][rarity-3];
-  const id=[priestessCare.lines[0].id,'gummy_honey_candy','black_crown','priestess'][rarity-3];
-  const cfg=kind==='care'?{name:priestessCare.name,description:priestessCare.lines[0].text}
+  const line=priestessCare.lines[index%priestessCare.lines.length];
+  const supplies=['gummy_honey_candy','yuandeng','hair_dryer','ifrit_residual_flame','washing_machine',
+    'kaltsit_drone','frostnova_spicy_candy','yusheng_mengmengxiang','shu_jie_xx','gummy_honey_candy'];
+  const id=[line.id,supplies[index],'black_crown','priestess'][rarity-3];
+  const cfg=kind==='care'?{name:priestessCare.name,description:line.text}
     :kind==='inRun'?items.items.find(item=>item.id===id):RELIC_ITEM_CONFIG[id];
   return {id,kind,rarity,name:cfg.name,description:cfg.description,isNew:kind!=='inRun'};
 }
 function reset(){
   show.stop();end.hidden=true;
   const stars=Number(pick.value);
-  const rarities=[stars];
-  if(count.textContent==='十连'){
-    rarities.push(...Array(9).fill(3));
-    if(stars>=5)rarities[4]=4;
-    if(stars===6)rarities[7]=5;
-  }
-  show.start({rarities,single:rarities.length===1?sample(stars):undefined},()=>{end.hidden=false;document.querySelector('#again').focus()});
+  const rarities=count.textContent==='十连'
+    ?[4,3,3,4,3,4,4,3,stars===6?5:4,stars].map(n=>Math.min(n,stars))
+    :[stars];
+  show.start(rarities.map(sample),()=>{end.hidden=false;document.querySelector('#again').focus()});
 }
 document.querySelector('#reset').onclick=reset;document.querySelector('#again').onclick=reset;
 pick.onchange=reset;count.onclick=()=>{count.textContent=count.textContent==='单抽'?'十连':'单抽';reset()};

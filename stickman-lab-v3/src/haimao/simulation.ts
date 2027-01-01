@@ -10,7 +10,7 @@ import { worldAngles } from '../core/singleLegServo/singleLegFootPath';
 import { ReassembleRuntime, resetActor } from '../core/reassembleRuntime';
 import { SummonRuntime, type SummonKind } from '../core/summonRuntime';
 import { applyHandPose, applyArmPose, palmPoint, propAnchor } from '../core/combat/handPoses';
-import { ATTACK_SPECS, CombatArena, type BallTarget, type CombatWeapon } from '../core/combat/combatArena';
+import { ATTACK_SPECS, CombatArena, projectileTime, type BallTarget, type CombatWeapon } from '../core/combat/combatArena';
 import { CombatDirector, type CombatHost } from '../core/combat/combatDirector';
 import { combatArmPoses, combatTorsoPose } from '../core/combat/combatArmPoses';
 import { ChaseDirector } from '../core/chase/chaseDirector';
@@ -59,23 +59,30 @@ export function createHaimao(initial: Request) {
     return { sim, control, context: {sensors: control.sensors, bal: control.warner, body: sim.body, world: sim} };
   };
   let {sim, control, context} = createBody();
-  resetActor(sim, control, {targetX: 0, targetZ: 0, yaw: heading(origin, initial.player)});
+  resetActor(sim, control, {targetX: 0, targetZ: 0, yaw: heading(origin, initial.player.available ? initial.player : initial.ship)});
   const dt = sim.dt;
   const impacts = new ImpactSolver();
   let sendRig = true;
   const pilot = new HaimaoPilot();
   const director = new ChaseDirector(terrain, {
     worldScale: unit, stepHeight: terrain.stepHeight, hopMax: 5 * unit,
+    // 人物放大三倍后，投射物保留原来的地图速度和爆炸范围。
+    projectileScale: 3 * unit, aimLockTime: .24,
     farJumpDist: 50 * unit, farDashDist: 20 * unit, jumpMax: 36 * unit, jumpStandOff: 24 * unit,
     attackRange: HAIMAO_RANGE_M * unit, playerRange: PLAYER_RANGE_M * unit, dashMax: 8 * unit, dashMin: 2.5 * unit,
+    // 视觉放大后，原本 1.55m 的挥砍触及达 13.95 地图米。主动靠近到约 6m，避免大半时间原地挥刀。
+    meleeWalkDistance: 6 * unit, advanceBeforeEquip: 4, swordFollowSteps: 4,
   });
   const watchdog = new ActionWatchdog();
   const cooldowns = new SkillCooldowns();
   const walkRow = lookupArcSegment(0.25);
-  const arena = new CombatArena({groundAt: floor, autoRespawn: false, rangedLimit: director.cfg.attackRange});
+  const arena = new CombatArena({groundAt: floor, autoRespawn: false, rangedLimit: director.cfg.attackRange,
+    projectileScale: director.cfg.projectileScale});
   // 主游戏拥有血量、死亡与复活。这里仅保留两枚从外部驱动的碰撞目标。
-  const player = arena.spawnExternalTarget({ ...origin, hp: Infinity, radius: 0.16 });
-  const ship = arena.spawnExternalTarget({ ...origin, hp: Infinity, radius: 1.25 });
+  const player = arena.spawnExternalTarget({ ...origin, hp: Infinity, radius: .48*unit });
+  const ship = arena.spawnExternalTarget({ ...origin, hp: Infinity, radius: 3.75*unit });
+  player.height=2*unit;
+  ship.height=5*unit;
   let observed = initial;
   let target = player;
   const targetName = (id: number): Target => id === player.id ? 'player' : 'ship';
@@ -152,6 +159,21 @@ export function createHaimao(initial: Request) {
     },
     getWeapon: (): CombatWeapon => summon ? 'none' : held?.kind ?? 'none',
     consumeBomb: drop,
+    trackWindup(a) {
+      // 换人只刷新待执行队列。已经起手的攻击保留原目标与最后瞄点，失去目标时自然挥空。
+      if (!target.alive || a.targetId !== target.id || (a.kind !== 'swordWave' && a.kind !== 'bombThrow')) return;
+      const left = a.spec.windup - a.t;
+      if (left < director.cfg.aimLockTime) return;
+      const p=center(),dist=Math.hypot(p.x-target.x,p.z-target.z);
+      const lead=Math.max(0,left)+projectileTime(a.kind,dist,director.cfg.projectileScale);
+      const x=target.x+target.vx*lead-p.x,z=target.z+target.vz*lead-p.z;
+      const scale=Math.min(1,director.cfg.attackRange/Math.max(1e-6,Math.hypot(x,z)));
+      // 玩家从身边绕到背后时，剑气不能从手上反向射出。
+      if (a.kind === 'swordWave' && Math.abs(wrapYaw(Math.atan2(-z,x) - yaw())) > Math.PI / 2) return;
+      a.aim={x:p.x+x*scale,z:p.z+z*scale};
+      a.origin={...p,yaw:yaw()};
+      a.predictedT=lead;
+    },
     canAct: () => !readyReason(),
     canFireWalking: () => control.walkActive && !control.standTurnBusy && !summon && !dash && !recovery && !jump,
     isTurning: () => control.walkActive || control.standTurnBusy,
@@ -176,7 +198,7 @@ export function createHaimao(initial: Request) {
         const y = targetId === player.id ? player.y : ship.y;
         signals.push({type:'hit', target:targetName(targetId), kind, damage, at:{x,y,z}});
       } else if (e.type === 'explode') {
-        signals.push({type:'explode', kind:e.kind, at:pointAt(terrain, e.x, e.z)});
+        signals.push({type:'explode', kind:e.kind, radius:e.radius, at:pointAt(terrain, e.x, e.z)});
       }
     }
   };
@@ -191,24 +213,28 @@ export function createHaimao(initial: Request) {
       const spec = weapon === 'knife' ? ATTACK_SPECS.swordSlash : ATTACK_SPECS.punch;
       const ready = !combat.active && combat.cooldown <= 0;
       const {x,z,vx,vz} = target;
+      // 快速绕身时，转弯追不上玩家就用可侧投的炸弹，避免无限走圈。
+      const circling = control.walkActive && control.walkStepsDone >= cfg.advanceBeforeEquip &&
+        ready && !swinging && (!waves || swordSteps - atWaveEnd >= cfg.swordFollowSteps) &&
+        Math.abs(wrapYaw(heading(p,target) - yaw())) > cfg.faceTol;
       return {
-        target:{x,z,vx,vz,groundY:floor(x,z),speed:Math.hypot(vx,vz),alive:target.alive},
+        target:{x,z,vx,vz,groundY:floor(x,z),aimHeight:target.height!*.52,speed:Math.hypot(vx,vz),alive:target.alive},
         caps:{
           canAttack:target.alive, canJump:!follow && cooldowns.ready('jump',sim.clock),
           canHop:cooldowns.ready('hop',sim.clock), canDash:!follow && cooldowns.ready('dash',sim.clock),
           canTurn:true, weaponReach:weapon === 'bomb' ? 0 : spec.maxRange,
           ranged:{
-            preferred:follow ? 'swordWave' : preferredRanged(weapon,waves,swordSteps,d,cfg),
+            preferred:circling ? 'bombThrow' : follow ? 'swordWave' : preferredRanged(weapon,waves,swordSteps,d,cfg),
             ready,weapon,walking:control.walkActive,walkSteps:control.walkActive ? control.walkStepsDone : 0,
             followingWave:follow && (swinging || waves > 0),
             advanceBeforeEquip:d <= cfg.playerRange &&
-              ((weapon === 'none' && afterBomb !== null && afterBomb < cfg.advanceBeforeEquip)
+              ((weapon === 'none' && (steps < cfg.advanceBeforeEquip || afterBomb !== null && afterBomb < cfg.advanceBeforeEquip))
               || (weapon === 'knife' && !waves && swordSteps < cfg.advanceBeforeEquip))
           },
           attackDuration:spec.duration, attackLead:spec.windup
         },
         robot:{x:p.x, z:p.z, y:support.standingY, yaw:yaw(), canStartAttack:ready,
-          notReadyReason:recovery ? 'reassemble' : p.y < .38 ? 'fallen' : null}
+          notReadyReason:recovery ? 'reassemble' : p.y < .46 ? 'fallen' : null}
       };
     },
     readyReason,
@@ -242,17 +268,17 @@ export function createHaimao(initial: Request) {
     startDash() {
       if (dash || jump || !cooldowns.start('dash',sim.clock)) return false;
       drop();
-      // 冲刺锁定发起时的目标身份，航线和最后的瞄准由技能内部实时采样。
+      // 起手及飞越期由技能读取实时目标。最后冲击方向一经预警仍不再改变。
       const victim = target;
       dash = new DashAttack(sim,control,{
         player:() => {
-          if (!victim.alive) return null;
-          const {x,y,z,vx,vz} = victim;
-          const face = victim === player ? observed.player : {viewX:1,viewZ:0};
+          if (!victim.alive || target !== victim) return null;
+          const {x,y,z,vx,vz} = target;
+          const face = target === player ? observed.player : {viewX:1,viewZ:0};
           return {x,y,z,vx,vz,viewX:face.viewX,viewZ:face.viewZ};
         },
         floor:p => floor(p.x,p.z), baseY:() => support.y,
-        canSee:(boss,t) => terrain.lineOfSight({...t,y:victim.y + 1.57*unit},{...boss,y:support.y + .85},.04).visible,
+        canSee:(boss,t) => terrain.lineOfSight({...t,y:target.y + 1.57*unit},{...boss,y:support.y + .85},.04).visible,
         clear:(p,q) => !needsJump(terrain,pointAt(terrain,p.x,p.z),pointAt(terrain,q.x,q.z)),
         travel:(p,attacking) => {
           const tile = pointAt(terrain,p.x,p.z);
@@ -260,7 +286,7 @@ export function createHaimao(initial: Request) {
             && (!attacking || Math.abs(tile.y - support.standingY) <= terrain.stepHeight + 1e-6)) {
             support.changeLevel(tile.y,.16);
           }
-          return attacking && !!arena.resolveDashContact(victim.id, {x:p.x,y:support.y,z:p.z},terrain.stepHeight);
+          return attacking && target === victim && !!arena.resolveDashContact(victim.id, {x:p.x,y:support.y,z:p.z},terrain.stepHeight);
         }
       });
       dash.start();
@@ -307,11 +333,15 @@ export function createHaimao(initial: Request) {
       return check(dash,m.phase === 'approach' ? String(Math.floor(m.travelled / 5)) : m.phase);
     }
     if (jump) return check(jump,jump.phase);
-    if (control.walkActive) return check('walk/' + control.walkId + '/' + control.walkStepsDone,control.walkPhase ?? 'start');
     if (combat.active) return check(combat.active,combat.active.released ? 'release' : 'windup');
     if (summon) return check(summon,summon.phase);
+    // 起步失败会创建新的行走命令并重走准备阶段。只有真正交接一步才重置这五秒。
+    // 正常挥剑、投弹、起跳和重组由上面的招式进度负责。
     const mode = pilot.getState().mode;
-    return check(waitForStand || mode === 'wait_ready' || mode === 'wait_stop' ? 'ready' : null);
+    const pursuing = waitForStand || control.walkActive || mode === 'walk' ||
+      mode === 'wait_ready' || mode === 'wait_stop' ||
+      (mode === 'idle' && target.alive && combat.cooldown <= 0);
+    return check(pursuing ? 'pursue/' + steps : null);
   }
   function tick() {
     const before = sim.clock;
@@ -343,6 +373,9 @@ export function createHaimao(initial: Request) {
     if (sim.clock <= before) return;
     if (!recovery && !sim.controlledFlight) {
       sim.body.com(com);
+      // 身体已落到接近地面时，立即终止还在执行的上身招式。保留实际跌倒/重组，
+      // 已发射的投射物继续由 arena 推进，不强行改任何骨骼姿态或血量。
+      if (combat.active && com[1]! < .46) combat.reset();
       const v = sim.body.torso().linvel();
       const down = sim.controller === null ? com[1]! < .46 && Math.hypot(v.x,v.y,v.z) < 2.2
         : com[1]! < .38 && Math.hypot(v.x,v.y,v.z) < 1.5;
@@ -365,9 +398,10 @@ export function createHaimao(initial: Request) {
     }
     if (jump && jump.phase !== 'settle') return {kind:'jump',from,to:jump.action.to};
     const a = combat.active;
-    if (a && !a.released && (a.kind === 'swordWave' || a.kind === 'bombThrow')) {
+    if (a && a.targetId === target.id && !a.released && (a.kind === 'swordWave' || a.kind === 'bombThrow')) {
       const to = pointAt(terrain,a.aim.x,a.aim.z);
-      to.y += a.kind === 'swordWave' ? .95 : .06;
+      if(a.kind==='swordWave')to.y=Math.max(to.y,target.y)+target.height!*.52;
+      else to.y+=.16*director.cfg.projectileScale;
       return {kind:a.kind,from:attacks.getHand(a.kind === 'swordWave' ? 'knife' : 'bomb'),to};
     }
     return null;
@@ -381,7 +415,13 @@ export function createHaimao(initial: Request) {
       if (!recovery && req.impulses) impacts.add(sim,req.impulses);
       terrain.patch(req.near,req.far);
       observe(player,req.player); observe(ship,req.ship);
-      target = player.alive ? player : ship;
+      // 排他锁定。玩家存活时，船即使更近或挡在中间也不是合法攻击目标。
+      ship.alive=ship.alive&&!player.alive;
+      const current=player.alive?player:ship;
+      if(target!==current) {
+        target=current;
+        director.changeTarget();
+      }
       if (Number.isFinite(req.dt) && req.dt > 0) remainder += req.dt;
       const count = Math.floor((remainder + 1e-10) / dt);
       remainder -= count*dt;
@@ -390,6 +430,9 @@ export function createHaimao(initial: Request) {
       signals = [];
       return {
         rig,time:sim.clock,steps,target:targetName(target.id),
+        stage:recovery?.phase??dash?.motion.phase??jump?.phase??summon?.kind??
+          (combat.active?(combat.active.released?'recover':'windup'):
+           control.walkActive?'walk':waitForStand?'stand':combat.cooldown>0?'cooldown':pilot.getState().mode),
         motion:recovery?.phase ?? dash?.motion.phase ?? jump?.action.kind ?? (summon ? 'equip' : pilot.getState().mode),
         attack:combat.active?.kind ?? null,
         pose:readPose(sim,center(),yaw(),support.y,held,summon,dash,recovery),

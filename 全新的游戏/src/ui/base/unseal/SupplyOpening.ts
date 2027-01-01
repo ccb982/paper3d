@@ -5,14 +5,14 @@ import { PackMesh } from './PackMesh';
 import { COLS, SIDES, at } from './PackCloth';
 import { UnsealRoom } from './UnsealRoom';
 import { Dossier, DOSSIER_END } from './Dossier';
-import { SingleReveal } from './SingleReveal';
+import { prepareEntries, SingleReveal } from './SingleReveal';
+import { TenReveal } from './TenReveal';
 import type { SingleReward } from './RewardArt';
 import './unseal.css';
 
 type Gesture={id:number;mode:'zip'|'grab'|'turn';x:number;y:number;startX:number;startY:number;yaw:number;
   index:number;point:THREE.Vector3;offset:number};
 type Phase='off'|'landing'|'ready'|'opening'|'reveal'|'result';
-export type SupplyDraw={rarities:readonly number[];single?:SingleReward};
 const V=()=>new THREE.Vector3();
 const clamp=THREE.MathUtils.clamp;
 const smooth=(s:number)=>THREE.MathUtils.smoothstep(s,0,1);
@@ -51,7 +51,7 @@ export class SupplyOpening {
   private startProgress=0;
   private done:((acknowledged:boolean)=>void)|null=null;
   private dossier?:Dossier;
-  private single?:SingleReveal;
+  private result?:SingleReveal|TenReveal;
   private readonly skip:HTMLButtonElement;
   private yaw=baseYaw;
   private tilt=0;
@@ -83,7 +83,7 @@ export class SupplyOpening {
     this.progress=ui.querySelector('.so-meter i')!;
     const opts={signal:this.listeners.signal};
     this.skip=ui.querySelector('.so-skip')!;
-    this.skip.addEventListener('click',()=>this.finish(),opts);
+    this.skip.addEventListener('click',()=>this.finish(true),opts);
     ui.addEventListener('click',e=>{
       if(this.phase==='result'&&e.target===ui)this.finish();
     },opts);
@@ -97,11 +97,12 @@ export class SupplyOpening {
     window.addEventListener('keydown',this.key,{...opts,capture:true});
     parent.appendChild(ui);
   }
-  start(draw:SupplyDraw,done:(acknowledged:boolean)=>void){
+  start(rewards:readonly SingleReward[],done:(acknowledged:boolean)=>void){
     if(this.disposed||this.active)return;
+    if(!rewards.length)throw new Error('开包缺少结算结果');
     this.done=done;
     this.wasFocused=document.activeElement instanceof HTMLElement?document.activeElement:null;
-    const light=openingLight(draw.rarities);
+    const light=openingLight(rewards.map(r=>r.rarity));
     this.pack.cloth.reset();this.pack.setLight(light);
     this.room.setLight(light);
     this.elapsed=this.phaseTime=0;this.yaw=baseYaw;this.tilt=-.075;this.tiltSpeed=0;
@@ -110,14 +111,16 @@ export class SupplyOpening {
     this.trail.isActive=false;
     this.lastImpact=-1;
     this.phase='landing';
-    if(draw.single&&draw.rarities.length===1){
-      if(!this.dossier){
-        this.dossier=new Dossier();
-        this.room.scene.add(this.dossier.root);
-      }
-      this.single=new SingleReveal(draw.single,image=>this.dossier!.stamp(image));
-      this.surface.append(this.single.el);
+    if(!this.dossier){
+      this.dossier=new Dossier();
+      this.room.scene.add(this.dossier.root);
     }
+    this.dossier.prepare(rewards.length);
+    const entries=prepareEntries(rewards);
+    const stamp=(image:HTMLCanvasElement|null)=>this.dossier!.stamp(image);
+    this.result=entries.length===1?new SingleReveal(entries[0],stamp):new TenReveal(entries,stamp);
+    this.surface.append(this.result.el);
+    this.skip.setAttribute('aria-label',entries.length===1?'跳过开包':'跳过演出，查看十连结果');
     this.surface.hidden=false;
     this.surface.dataset.light=light;
     this.surface.style.setProperty('--seal-light',light==='rainbow'?'#fff':lightColors[light][0]);
@@ -128,14 +131,17 @@ export class SupplyOpening {
   private key=(e:KeyboardEvent)=>{
     if(!this.active)return;
     if(e.key==='Tab'){
-      const skip=this.skip;
-      const auto=!this.action.disabled&&(document.activeElement===skip||
-        (document.activeElement===this.surface&&e.shiftKey));
-      e.preventDefault();(auto?this.action:skip).focus();return;
+      const buttons=[...this.surface.querySelectorAll<HTMLButtonElement>('button:enabled')];
+      const i=buttons.indexOf(document.activeElement as HTMLButtonElement);
+      const next=e.shiftKey?(i<=0?buttons.length-1:i-1):(i+1)%buttons.length;
+      e.preventDefault();buttons[next].focus({preventScroll:true});return;
     }
-    if(e.repeat)return;
+    if(e.repeat){
+      if(e.key==='Escape'||e.code==='Space'||e.key==='Enter')e.preventDefault();
+      return;
+    }
     if(e.key==='Escape'){
-      e.preventDefault();e.stopPropagation();this.finish();
+      e.preventDefault();e.stopPropagation();this.finish(true);
     }else if((e.code==='Space'||e.key==='Enter')&&!(e.target instanceof HTMLButtonElement)){
       e.preventDefault();e.stopPropagation();
       if(this.phase==='result')this.finish();
@@ -149,21 +155,25 @@ export class SupplyOpening {
     this.phase='opening';this.phaseTime=0;
     this.action.disabled=true;
   }
-  finish(){
+  finish(skip=false){
     if(!this.active)return;
-    // 单抽跳过只到最终画面。第二次确认才通知外层，不能在同一事件中穿透。
-    if(this.single&&!this.single.ready){
+    const result=this.result!;
+    // 跳过只到结算画面。十连点空白翻页，SKIP 直接看十张，不再向外层请求一次结算。
+    if(!result.ready){
       this.cancel();this.action.disabled=true;
-      this.phaseTime=6;
-      this.showSingle();
+      if(result instanceof TenReveal){
+        if(skip)result.summary(this.phaseTime);
+        else result.advance(this.phaseTime);
+      }else this.phaseTime=6;
+      this.showResult();
       return;
     }
+    if(result instanceof TenReveal&&!result.canClose(this.phaseTime))return;
     const done=this.done;
-    const acknowledged=!!this.single;
-    this.stop();done?.(acknowledged);
+    this.stop();done?.(true);
   }
-  private showSingle(){
-    const single=this.single!;
+  private showResult(){
+    const result=this.result!;
     if(this.phase!=='result'){
       this.phase='result';
       this.surface.dataset.phase='result';
@@ -172,17 +182,17 @@ export class SupplyOpening {
       this.dossier!.root.visible=false;
       this.trail.isActive=false;
     }
-    single.render(this.phaseTime);
-    if(single.ready&&!this.surface.hasAttribute('data-ack')){
+    result.render(this.phaseTime);
+    if(result.ready&&!this.surface.hasAttribute('data-ack')){
       this.surface.setAttribute('data-ack','');
-      this.skip.setAttribute('aria-label','确认单抽结果');
+      this.skip.setAttribute('aria-label',result instanceof TenReveal?'确认十连结果':'确认单抽结果');
       this.skip.focus({preventScroll:true});
     }
   }
   stop(){
     if(!this.active)return;
     this.cancel();this.phase='off';this.done=null;
-    this.single?.dispose();this.single=undefined;
+    this.result?.dispose();this.result=undefined;
     if(this.dossier)this.dossier.root.visible=false;
     this.surface.removeAttribute('data-ack');
     this.surface.style.removeProperty('--cut');
@@ -296,13 +306,10 @@ export class SupplyOpening {
       pack.cloth.setZip(this.startProgress+smooth(t)*(1-this.startProgress));
       if(t>=1){this.phase='reveal';this.phaseTime=0;pack.cloth.impulse(0,.68,0)}
     }
-    if(this.phase==='result'){this.showSingle();return}
-    if(this.phase==='reveal'){
-      if(this.single&&this.phaseTime>=DOSSIER_END){
-        this.phaseTime-=DOSSIER_END;
-        this.showSingle();return;
-      }
-      if(!this.single&&this.phaseTime>=1.12){this.finish();return}
+    if(this.phase==='result'){this.showResult();return}
+    if(this.phase==='reveal'&&this.phaseTime>=DOSSIER_END){
+      this.phaseTime-=DOSSIER_END;
+      this.showResult();return;
     }
     for(let left=Math.min(dt,this.elapsed-dropDelay);left>1e-7;left-=1/90)this.bodyStep(Math.min(1/90,left));
     const opening=pack.cloth.progress;
@@ -324,7 +331,7 @@ export class SupplyOpening {
     pack.cloth.seamPoint(.5,this.worldOrigin);
     pack.root.localToWorld(this.worldOrigin);
     room.reveal(reveal,this.elapsed,this.worldOrigin);
-    if(this.single&&this.phase==='reveal'){
+    if(this.phase==='reveal'){
       this.dossier!.update(reveal,room.camera,this.worldOrigin);
       this.surface.style.setProperty('--cut',String(smooth((reveal-DOSSIER_END+.14)/.14)));
     }
@@ -337,7 +344,6 @@ export class SupplyOpening {
     this.progress.style.transform='scaleX('+opening+')';
     const message=opening>0?'继续向左拉开':'向左拉开拉链';
     if(this.guide.textContent!==message)this.guide.textContent=message;
-    this.surface.style.setProperty('--flash',this.single?'0':String(smooth((reveal-.84)/.26)));
   }
   dispose(){
     if(this.disposed)return;

@@ -5,6 +5,7 @@ export interface TargetSnapshot {
   x: number; z: number; groundY: number;
   vx: number; vz: number; speed: number;
   alive?: boolean;
+  aimHeight?: number;
 }
 
 export interface ChasePoint { x: number; y: number; z: number }
@@ -20,6 +21,9 @@ export interface Intercept extends ChasePoint {
 
 export const DEFAULT_CHASE_CONFIG = {
   worldScale: 1,
+  projectileScale: 1,
+  /** 前摇中持续跟踪，调度时仅预瞄最后的锁定窗口。实验室默认起手即锁定。 */
+  aimLockTime: Infinity,
   stepHeight: WALKABLE_STEP_HEIGHT,
   farJumpDist: 50,
   farDashDist: 20,
@@ -44,6 +48,8 @@ export const DEFAULT_CHASE_CONFIG = {
   replanInterval: 1,
   maxLead: 4,
   stopDist: 0.12,
+  /** 游戏侧可要求有路时主动接近，再进入近战；实验室保留原来的攻击距离策略。 */
+  meleeWalkDistance: Infinity,
   attackLead: 0.16,
   attackDuration: 0.38,
   maxJumpArc: 4,

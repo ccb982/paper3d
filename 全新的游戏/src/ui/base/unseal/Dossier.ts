@@ -85,11 +85,13 @@ function leaf(canvas:HTMLCanvasElement){
   return new THREE.Mesh(new THREE.BoxGeometry(ratio,1,.007),[edge,edge,edge,edge,face,face]);
 }
 
-/** 档案和内页是真实场景中的两层薄片。初段由布面遮挡，出包后沿相机轴靠近。 */
+/** 档案从真实布面后飞出。十连的内页共享一份纸张网格和印刷纹理。 */
 export class Dossier {
   readonly root=new THREE.Group();
   private readonly folder=leaf(cover());
   private readonly page=leaf(record());
+  private readonly stack:ReturnType<typeof leaf>[]=[];
+  private count=1;
   private readonly origin=new THREE.Vector3();
 
   constructor(){
@@ -97,6 +99,38 @@ export class Dossier {
     // 夹背也盖住登记表，翻转经过相机前不会先露出倒置的内页。
     this.page.material[5]=this.folder.material[4];
     this.root.add(this.folder,this.page);
+  }
+
+  prepare(count:number){
+    this.count=count;
+    while(this.stack.length<count-1){
+      const copy=this.page.clone();
+      this.stack.push(copy);
+      this.root.add(copy);
+    }
+    this.stack.forEach(p=>p.visible=false);
+    this.page.scale.setScalar(1);
+  }
+
+  // 封套左滑时后九张留在原处。只有最前面一张掠过镜头。
+  private spread(t:number,aspect:number){
+    const {folder,page}=this;
+    const open=ease(t,2.84,3.16),fan=1-(1-ease(t,3.14,3.61))**3;
+    const off=ease(t,3.81,4.13);
+    const zoom=ease(t,4.34,4.95)**2;
+    const width=Math.min(1,aspect/1.88);
+    const x=.125*open;
+    folder.position.set(-.105*open-(aspect+.85)*off,.019*open-.1*off,.025+.11*off);
+    folder.rotation.z=.102*open+.11*off;
+    for(let i=1;i<this.count;i++){
+      const copy=this.stack[i-1],f=i/(this.count-1);
+      copy.visible=fan>0;
+      copy.position.set(x+width*f*.744*fan,(.008+.029*Math.sin(i*4.3))*fan,-.011*i);
+      copy.rotation.z=(.105*Math.sin(i*2.92)-.038)*fan;
+    }
+    page.position.set(x-.08*zoom,.008*fan-.51*zoom,1.83*zoom);
+    page.rotation.z=-.073*fan+.069*zoom;
+    page.scale.setScalar(1+1.36*zoom);
   }
 
   stamp(image:HTMLCanvasElement|null){
@@ -119,26 +153,28 @@ export class Dossier {
     if(!root.visible)return;
     const fly=ease(t,.32,1.24),settle=ease(t,1.28,2.23);
     const crack=ease(t,2.8,3.24),pull=ease(t,3.34,3.83),slide=ease(t,3.78,4.18);
-    const zoom=Math.pow(ease(t,4.22,4.93),2.25);
+    const multi=this.count>1;
+    const zoom=multi?0:Math.pow(ease(t,4.22,4.93),2.25);
     const p=camera.worldToLocal(this.origin.copy(seam));
     const d=THREE.MathUtils.lerp(-p.z,3.8,fly)-.33*settle-2.95*zoom;
     const frame=2*d*Math.tan(THREE.MathUtils.degToRad(camera.fov*.5));
     const bob=Math.sin(t*4.8)*.008;
-    const x=-.09*fly*(1-settle)-.035*settle+.035*slide;
+    const x=-.09*fly*(1-settle)-.035*settle+(multi?-.056*settle:.035*slide);
     const y=.14*fly*(1-settle)+.024*settle+bob-.30*zoom;
     root.position.set(p.x*(1-fly)+frame*x,p.y*(1-fly)+frame*y,-d);
     camera.localToWorld(root.position);
     root.quaternion.copy(camera.quaternion);
-    root.rotateZ(.18*(1-fly)+.093*Math.sin((t-1.38)*5.3)*Math.exp(-Math.max(0,t-1.4)*2)-.03*pull+.045*slide);
+    root.rotateZ(.18*(1-fly)+.093*Math.sin((t-1.38)*5.3)*Math.exp(-Math.max(0,t-1.4)*2)+(multi?0:-.03*pull+.045*slide));
     root.rotateY(.48*Math.sin(fly*Math.PI)+.09*Math.sin(6*t)*(1-settle));
     root.rotateX(-3.64*(1-ease(t,.34,1.17))+.12*Math.sin(6*t)*(1-settle));
     const fit=Math.min(1,camera.aspect/.95);
     root.scale.setScalar(frame*(.16+.43*fly+.146*settle+.09*Math.sin(Math.PI*fly))*fit/(1-.89*zoom));
+    folder.material[4].color.setScalar(.85+.15*Math.sin(fly*8.7));
+    if(multi){this.spread(t,camera.aspect);return}
     // 内页先露边，再反向抽出。封套脱手后滑出取景范围。
     folder.position.set(-.081*crack-.123*pull-(camera.aspect+.84)*slide,.023*crack-.15*slide,.025+.24*slide);
     folder.rotation.z=.094*crack+.11*slide;
     page.position.set(.03*crack+.105*pull-.135*slide,0,0);
     page.rotation.z=-.122*pull+.112*slide;
-    folder.material[4].color.setScalar(.85+.15*Math.sin(fly*8.7));
   }
 }

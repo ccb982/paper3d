@@ -7,6 +7,11 @@ import type { SceneAdapter } from './sceneAdapter';
 type Part=HitPart & {p:Vector3;q:Quaternion};
 const clamp=(v:number,half:number)=>Math.max(-half,Math.min(half,v));
 const MAX_IMPACTS=32;
+/** 游戏冲量的手感增益，仅作用于海猫的接入边界；不改骨架质量、PD 或伤害。
+ * 9:1 尺度转换仍保留，物理线程仍统一限制单次/同批冲量。 */
+export const HAIMAO_IMPACT_GAIN:Readonly<Record<BodyImpact['kind'],number>> = Object.freeze({
+  bullet:16, character:10, fire:6,
+});
 
 /** 主场景只做碰撞检测。冲量绑定到当时命中的骨骼，交给下一包观测带走一次。 */
 export class HaimaoBody {
@@ -84,7 +89,8 @@ export class HaimaoBody {
     if(!contact)return;
     const {x,y,z}=hit.impulse;
     if(!Number.isFinite(x+y+z))return;
-    const impulse={x:x*unit,y:y*unit,z:z*unit};
+    const gain=unit*HAIMAO_IMPACT_GAIN[hit.kind];
+    const impulse={x:x*gain,y:y*gain,z:z*gain};
     // 防止大批重叠弹、持续帧阻塞一次性堆出无界动量。
     if(this.pending.length<MAX_IMPACTS)this.pending.push({...contact,impulse});
   }

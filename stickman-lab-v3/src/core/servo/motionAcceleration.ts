@@ -46,8 +46,9 @@ function copyBodies(w: World, lin: Float64Array, ang: Float64Array): void {
   for (let i = 0; i < n; i++) {
     const b = w.body.allBodies[i]!;
     const v = b.linvel();
-    const a = b.angvel();
     lin[i * 3] = v.x; lin[i * 3 + 1] = v.y; lin[i * 3 + 2] = v.z;
+    if (w.opt.headless) continue;
+    const a = b.angvel();
     ang[i * 3] = a.x; ang[i * 3 + 1] = a.y; ang[i * 3 + 2] = a.z;
   }
 }
@@ -61,7 +62,9 @@ export function sampleMotionAcceleration(w: World): MotionAcceleration {
   const nb = w.body.allBodies.length;
   const dofVel = alloc(nd);
   const lin = alloc(nb * 3);
-  const ang = alloc(nb * 3);
+  // 游戏只消费关节加速度与质心加速度，不读取实验室的角速度曲线和接触力图。
+  const diagnostics = !w.opt.headless;
+  const ang = alloc(diagnostics ? nb * 3 : 0);
   copyDofs(w, dofVel);
   copyBodies(w, lin, ang);
 
@@ -69,7 +72,7 @@ export function sampleMotionAcceleration(w: World): MotionAcceleration {
   const dt = first ? w.dt : Math.max(1e-5, w.clock - s.prev!.t);
   const dofAcc = alloc(nd);
   const bodyLinAcc = alloc(nb * 3);
-  const bodyAngAcc = alloc(nb * 3);
+  const bodyAngAcc = alloc(ang.length);
   const comAcc = alloc(3);
   const contactForce = alloc(3);
   const contactAcc = alloc(3);
@@ -79,7 +82,7 @@ export function sampleMotionAcceleration(w: World): MotionAcceleration {
     for (let i = 0; i < nd; i++) dofAcc[i] = (dofVel[i]! - p.dofVel[i]!) / dt;
     for (let i = 0; i < nb * 3; i++) {
       bodyLinAcc[i] = (lin[i]! - p.lin[i]!) / dt;
-      bodyAngAcc[i] = (ang[i]! - p.ang[i]!) / dt;
+      if (diagnostics) bodyAngAcc[i] = (ang[i]! - p.ang[i]!) / dt;
     }
     let mt = 0;
     for (let i = 0; i < nb; i++) {
@@ -92,23 +95,22 @@ export function sampleMotionAcceleration(w: World): MotionAcceleration {
     }
     if (mt > 0) { comAcc[0]! /= mt; comAcc[1]! /= mt; comAcc[2]! /= mt; }
 
-    let mass = 0;
-    for (const b of w.body.allBodies) mass += b.mass();
-    for (const c of w.body.allContactSamples(w.dt)) {
-      contactForce[0]! += c.fx;
-      contactForce[1]! += c.fy;
-      contactForce[2]! += c.fz;
-    }
-    if (mass > 0) {
-      contactAcc[0] = contactForce[0]! / mass;
-      contactAcc[1] = contactForce[1]! / mass - 9.81;
-      contactAcc[2] = contactForce[2]! / mass;
+    if (diagnostics && mt > 0) {
+      for (const c of w.body.allContactSamples(w.dt)) {
+        contactForce[0]! += c.fx;
+        contactForce[1]! += c.fy;
+        contactForce[2]! += c.fz;
+      }
+      contactAcc[0] = contactForce[0]! / mt;
+      contactAcc[1] = contactForce[1]! / mt - 9.81;
+      contactAcc[2] = contactForce[2]! / mt;
     }
   }
 
   const out: MotionAcceleration = { t: w.clock, dt, valid, dofAcc, bodyLinAcc, bodyAngAcc, comAcc, contactForce, contactAcc };
   s.prev = { t: w.clock, dofVel, lin, ang };
   s.out = out;
+  if (!diagnostics) return out;
 
   const g = globalThis as { __MOTION_ACC?: Record<string, unknown> };
   const pick = (n: string, a: number): number => {

@@ -18,7 +18,7 @@ import { FootPad } from './footPad';
 import { relToWorldXZ } from './feetFrame';
 import { FootAnkleModule } from './servo/footAnkleModule';
 import { applyWobblingMass, resetWobblingMass } from './servo/wobblingMass';
-import { sampleAccObserver } from './servo/accObserver';
+import { sampleAccObserver, sampleDriveAcceleration } from './servo/accObserver';
 import { sampleJointEkf } from './servo/jointEkf';
 import { KneeGuard } from './servo/kneeGuard';
 import { ActionSystem } from './actionSystem';
@@ -524,8 +524,11 @@ export class ControlModule {
     // ① 感知
     this.sensors.update(dt);
     applyWobblingMass(this.world);
-    sampleAccObserver(this.world);
-    if (!this.world.opt.headless) sampleJointEkf(this.world);
+    if (this.world.opt.headless) sampleDriveAcceleration(this.world);
+    else {
+      sampleAccObserver(this.world);
+      sampleJointEkf(this.world);
+    }
     this.world.setCarryWristFlex(!!this.world.heldLoad);
     // 手持重物：把重量按实际作用点施加到躯干；Stage0 生成人+物合系统快照，行走/转身/站立共用。
     {

@@ -5,7 +5,7 @@ import { loadRewardArt, loadStar, sheet, type SingleReward } from './RewardArt';
 import './singleReveal.css';
 
 const ease=MathUtils.smoothstep;
-const kinds={
+export const rewardKinds={
   care:['关爱','LETTER','M3 7H29V25H3ZM3 7L16 18 29 7'],
   inRun:['道具','SUPPLY','M3 9L16 3 29 9V23L16 30 3 23ZM3 9L16 16 29 9M16 16V30M10 6L23 13V18'],
   outRun:['遗物','RELIC','M3 12L10 4H22L29 12 16 29ZM3 12H29M10 4L16 29 22 4'],
@@ -20,6 +20,31 @@ const subtitles:Record<string,string>={
   hair_dryer:'Hair Dryer',washing_machine:'Washing Machine',yuandeng:"Logos' Stool",
   shu_jie_xx:"Shu's Armor",yusheng_mengmengxiang:'Yusheng',
 };
+
+export function rewardName(r:SingleReward){return r.kind==='boss'?'普瑞塞斯':r.name}
+
+export interface RevealEntry {
+  reward:SingleReward;
+  image:Promise<HTMLCanvasElement|null>;
+  star:Promise<HTMLCanvasElement|null>;
+}
+
+/** 每包只解一次星星、信封和重复道具。缩略图只读画布，逐张揭晓时才挂载原图。 */
+export function prepareEntries(rewards:readonly SingleReward[]):RevealEntry[]{
+  const images=new Map<string,RevealEntry['image']>();
+  const star=loadStar().catch(e=>{console.warn('[开包] 星级纹理未加载',e);return null});
+  return rewards.map(reward=>{
+    const key=reward.kind==='care'?'letter':reward.id+':'+(reward.iconFrame??0);
+    let image=images.get(key);
+    if(!image){
+      image=reward.kind==='care'?Promise.resolve(letter()):loadRewardArt(reward).catch(e=>{
+        console.warn('[开包] 奖励图像未加载',e);return null;
+      });
+      images.set(key,image);
+    }
+    return {reward,image,star};
+  });
+}
 
 /** 包口镜头结束后直接接管结果展示。使用开包页外部时钟，跳过时可直接求终态。 */
 export class SingleReveal {
@@ -36,11 +61,11 @@ export class SingleReveal {
   private alive=true;
   ready=false;
 
-  constructor(private reward:SingleReward,stamp:(image:HTMLCanvasElement|null)=>void){
-    const r=reward,root=this.el;
-    const [type,tag,path]=kinds[r.kind];
+  constructor(private entry:RevealEntry,stamp?:(image:HTMLCanvasElement|null)=>void,private quick=false){
+    const r=entry.reward,root=this.el;
+    const [type,tag,path]=rewardKinds[r.kind];
     const colors=lightColors[rarityLight(r.rarity)];
-    const name=r.kind==='boss'?'普瑞塞斯':r.name;
+    const name=rewardName(r);
     const title=r.kind==='boss'?'PRIESTESS':r.kind==='care'?'FROM PRIESTESS':(subtitles[r.id]??tag).toUpperCase();
     this.flashAt=1.46+(r.rarity-3)*secondsPerStar;
     root.className='sr-stage';root.hidden=true;root.dataset.kind=r.kind;
@@ -85,20 +110,18 @@ export class SingleReveal {
     });
     // 先放占位图形。快速跳过、解码失败也能读到已入账的完整文字。
     this.art.append(root.querySelector('svg')!.cloneNode(true));
-    const mount=(image:HTMLCanvasElement|null)=>{
+    stamp?.(null);
+    entry.image.then(image=>{
       if(!this.alive||!image)return;
-      this.art.replaceChildren(image);stamp(image);
-    };
-    stamp(null);
-    if(r.kind==='care')mount(letter());
-    else loadRewardArt(r).then(mount).catch(e=>console.warn('[开包] 奖励图像未加载',e));
-    loadStar().then(source=>{
-      if(!this.alive)return;
+      this.art.replaceChildren(image);stamp?.(image);
+    });
+    entry.star.then(source=>{
+      if(!this.alive||!source)return;
       for(const star of this.stars){
         const c=sheet(source.width,source.height);
         c.drawImage(source,0,0);star.replaceChildren(c.canvas);
       }
-    }).catch(e=>console.warn('[开包] 星级纹理未加载',e));
+    });
   }
 
   private particles(t:number,burst:number){
@@ -124,27 +147,30 @@ export class SingleReveal {
     root.hidden=false;
     const flash=this.flashAt;
     const color=flash+.47;
-    const appear=ease(t,color-.08,color+.49);
-    const bloom=ease(t,flash-.08,flash+.35)*(1-ease(t,color+.045,color+.65));
-    const rise=ease(t,0,.45);
+    // 十连换页时保留极短的逆光剪影，避免每一张都重复整段白闪。
+    const appear=this.quick?ease(t,.035,.12):ease(t,color-.08,color+.49);
+    const bloom=this.quick?0:ease(t,flash-.08,flash+.35)*(1-ease(t,color+.045,color+.65));
+    const rise=ease(t,0,this.quick ? .105 : .45);
     s.setProperty('--rise',String(rise));
     s.setProperty('--color',String(appear));
     s.setProperty('--light',String(this.reduced?0:bloom));
-    s.setProperty('--glint',String(this.reduced?0:Math.max(0,1-Math.abs(t-color-.44)/.64)));
-    s.setProperty('--pull',String(this.reduced?1:1.06-.06*rise+.12*(1-ease(t,color,color+1.1))*appear));
+    s.setProperty('--glint',String(this.reduced||this.quick?0:Math.max(0,1-Math.abs(t-color-.44)/.64)));
+    const pull=this.quick ? .065*(1-ease(t,0,.55)) : .12*(1-ease(t,color,color+1.1))*appear;
+    s.setProperty('--pull',String(this.reduced?1:1.06-.06*rise+pull));
     this.stars.forEach((star,i)=>{
-      const a=t-.55-i*secondsPerStar;
+      const a=this.quick?t+.3:t-.55-i*secondsPerStar;
       const pop=ease(a,0,.115),settle=ease(a,.10,.31);
       star.style.opacity=String(pop);
       star.style.transform='scale('+(this.reduced?1:1+.69*(1-settle))+')';
       star.style.setProperty('--spark',String(pop*(1-settle)));
     });
-    const text=this.reward.description;
-    const count=Math.floor(text.length*ease(t,color+.38,color+.38+Math.min(1.6,text.length*.043)));
+    const text=this.entry.reward.description;
+    const at=this.quick ? .14 : color+.38;
+    const count=Math.floor(text.length*ease(t,at,at+Math.min(1.6,text.length*.043)));
     if(this.printed!==count){
       this.printed=count;this.caption.textContent=text.slice(0,count);
     }
-    this.ready=count===text.length&&t>color+.75;
+    this.ready=count===text.length&&t>at+.37;
     root.classList.toggle('sr-settled',this.ready);
   }
 
