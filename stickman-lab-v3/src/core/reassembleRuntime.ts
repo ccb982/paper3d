@@ -11,7 +11,7 @@ export interface ReassembleOptions {
   targetX: number;
   targetZ: number;
   yaw?: number;
-  cause?: 'manual' | 'fall' | 'impact';
+  cause?: 'manual' | 'fall' | 'impact' | 'stuck';
   scatterT?: number;
   convergeT?: number;
 }

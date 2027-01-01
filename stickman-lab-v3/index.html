@@ -44,6 +44,9 @@
       body.walk-check #actions :is(.title, [data-act=freeArcToggle], [data-act=walkstop]) { order: -1; }
       body.walk-check #actions .seed-row [data-act=terrainSeedRandom] { grid-column: 1 / -1; }
       body.walk-check .hint { display: none; }
+      body.chasing #actions :is(.title, [data-act=chaseToggle], [data-act=roamToggle], [data-act=reassemble]) { order: -2; }
+      body.chasing #hud.compact { width: min(312px, 35vw); }
+      body.chasing #walk-summary { font-size: 12px; }
       body.walk-check #playback { left: 12px; transform: none; }
       @media (max-width: 900px), (max-height: 580px) {
         body.walk-check:has(#hud.compact) .balance-hud { display: none; }

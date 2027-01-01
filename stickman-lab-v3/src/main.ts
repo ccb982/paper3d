@@ -22,7 +22,7 @@ import { SquatRuntime } from './core/squatRuntime';
 import { DashRuntime } from './core/dashRuntime';
 import { createDashWall, type DashWall } from './core/dashWall';
 import { createDashBullet, type DashBullet } from './core/dashBullet';
-import { ReassembleRuntime } from './core/reassembleRuntime';
+import { ReassembleRuntime, type ReassembleOptions } from './core/reassembleRuntime';
 import type { LimbEntity } from './core/combat/limbEntities';
 import { ARM_BODY_KEYS, restVisualQuatOf, invQuatOf } from './core/skeleton';
 import { SummonRuntime, type SummonKind } from './core/summonRuntime';
@@ -56,7 +56,10 @@ import { GroundSupport, canStand, needsJump, pointAt, groundAt, recoveryPoint } 
 import { Flight } from './core/chase/flight';
 import { DashAttack } from './core/chase/dashAttack';
 import { SkillCooldowns } from './core/chase/skills';
+import { DASH } from './core/chase/dashMotion';
+import { ChaseWarning } from './render/chaseWarning';
 import { FrameClock } from './frameClock';
+import { ActionWatchdog } from './core/chase/actionWatchdog';
 import { jumpPoint } from './core/chase/chasePlanner';
 
 const q = new URLSearchParams(location.search);
@@ -217,6 +220,7 @@ async function boot(): Promise<void> {
 
   const support = new GroundSupport();
   const cooldowns = new SkillCooldowns();
+  const watchdog = new ActionWatchdog();
   let jumpFlight: Flight | null = null;
   function clearJumpFlight(): void {
     jumpFlight?.dispose();
@@ -1175,6 +1179,7 @@ async function boot(): Promise<void> {
     pace = walkPace(recentCycles);
     freeFailure = null;
     clearFreeArcVisual();
+    watchdog.reset();
     haimaoPilot.reset();
     pilotState = haimaoPilot.getState();
     chaseDirector.reset();
@@ -1186,8 +1191,13 @@ async function boot(): Promise<void> {
     if (dashButton) dashButton.textContent = '冲刺（蹲姿保持→蹲姿虚空飞行→撞墙/子弹/倒地结束）';
   }
 
-  const startReassembleRequest = (btn: HTMLButtonElement | null, cause: 'manual' | 'fall' | 'impact'): void => {
-    if (armorRt) return;
+  const startReassembleRequest = (btn: HTMLButtonElement | null, cause: NonNullable<ReassembleOptions['cause']>): void => {
+    if (armorRt) {
+      if (cause !== 'stuck') return;
+      armorRt.dispose();
+      armorRt = null;
+      clearArmorFragments();
+    }
     const p = combatRobotPos();
     const at = recoveryPoint(terrainMap, p, support.standingY);
     const player = roamer.getState();
@@ -1203,6 +1213,35 @@ async function boot(): Promise<void> {
     armorRt.start();
     setActive(btn);
   };
+  function checkActionProgress(advanced: boolean): void {
+    if (String(__ENV.SQC_AUTO_REASSEMBLE ?? '1') === '0') { watchdog.reset(); return; }
+    const observe = (owner: object | string | null, label = '', stage = '') => {
+      if (watchdog.update(DT, owner, label, stage)) {
+        console.warn('[REASSEMBLE] 动作停滞 5s', label, stage);
+        startReassembleRequest(reassembleButton, 'stuck');
+      }
+    };
+    // 每次真正消费一个物理拍后调用。即使执行器漏掉 advance，也能退出，暂停时不计时。
+    if (!advanced) return observe('clock', '物理时钟');
+    if (armorRt) return observe(armorRt, '重组', armorRt.phase);
+    if (dashRt instanceof DashAttack) return observe(dashRt, '冲刺', dashRt.motion.phase);
+    if (jumpFlight) return observe(jumpFlight, actionNames[jumpFlight.action.kind], jumpFlight.phase);
+    if (control.walkActive) return observe('walk/' + control.walkId + '/' + control.walkStepsDone, '行走');
+    if (combatDirector?.active) return observe(combatDirector.active, '攻击', combatDirector.active.released ? '收招' : '起手');
+    if (summonRt) return observe(summonRt, '召唤', summonRt.phase);
+    const debug = globalThis as { __SQC_DASH_STATE?: { phase?: string }; __SQC_JUMP_STATE?: { phase?: string } };
+    if (dashRt) return observe(dashRt, '演示冲刺', debug.__SQC_DASH_STATE?.phase);
+    if (squatRt && activeSquatName !== 'squatdown') {
+      return observe(squatRt, '蹲起', debug.__SQC_JUMP_STATE?.phase ?? (squatRt.handoffT < 0 ? '下蹲' : '起立'));
+    }
+    if (jumpAwaitStand || pendingSquat || queuedJumpAt >= 0) return observe('handoff', '等待交接');
+    if (control.standTurnBusy) return observe('turn', '转身');
+    if (chaseEnabled && !squatRt && (chaseAwaitStand || pilotState.mode === 'wait_ready' || pilotState.mode === 'wait_stop')) {
+      return observe('ready', '等待站稳');
+    }
+    observe(null);
+  }
+
   const checkAutoReassemble = (dt: number): void => {
     if (String(__ENV.SQC_AUTO_REASSEMBLE ?? '1') === '0') { fallDownT = 0; return; }
     if (armorRt || sim.controlledFlight) { fallDownT = 0; return; }
@@ -2021,6 +2060,7 @@ async function boot(): Promise<void> {
     startAttack: a => combatDirector?.tryStartAttackOn(roamCombatTargetId, a.to,
       heldProp?.kind === 'bomb' ? ATTACK_SPECS.bombThrow.windup : heldProp ? ATTACK_SPECS.swordSlash.windup : ATTACK_SPECS.punch.windup) ?? false,
   };
+  const warning = new ChaseWarning(viewer.scene);
   const chaseOverlay = new THREE.Group();
   chaseOverlay.name = 'chase-algorithm-overlay';
   viewer.scene.add(chaseOverlay);
@@ -2256,7 +2296,7 @@ async function boot(): Promise<void> {
   };
   (globalThis as { __ROAM_API?: unknown }).__ROAM_API = roamApi;
   const chaseApi = {
-    state: () => ({ enabled: chaseEnabled, clock: sim.clock, cooldowns: cooldowns.remaining(sim.clock), decision: chaseDirector.getSnapshot().decision, snapshot: chaseDirector.getSnapshot(), target: roamer.getState(), pilot: pilotState, config: chaseDirector.cfg }),
+    state: () => ({ enabled: chaseEnabled, clock: sim.clock, cooldowns: cooldowns.remaining(sim.clock), watchdog: watchdog.state, decision: chaseDirector.getSnapshot().decision, snapshot: chaseDirector.getSnapshot(), target: roamer.getState(), pilot: pilotState, config: chaseDirector.cfg }),
     enable: (on: boolean) => setChaseEnabled(!!on),
     toggle: () => setChaseEnabled(!chaseEnabled),
     reset: () => { haimaoPilot.cancel(pilotHost); pilotState = haimaoPilot.getState(); chaseDirector.reset(); clearChaseOverlay(); lastChaseDrawKey = ''; return chaseDirector.getSnapshot(); },
@@ -2408,7 +2448,7 @@ async function boot(): Promise<void> {
     return null;
   }
   function terrainHudRosColor(kind: string): number {
-    return kind === 'jump' ? 0xffb020 : kind === 'dash' ? 0x38bdf8 : kind === 'walk' ? 0x4ade80 : kind === 'attack' ? 0xff4d4f : 0xfde047;
+    return kind === 'jump' ? 0xffb020 : kind === 'hop' ? 0xff9234 : kind === 'walk' ? 0x4ade80 : kind === 'attack' ? 0xff4d4f : 0xfde047;
   }
   function drawChaseAction(a: ChaseAction, active = true): void {
     if (a.kind === 'dash') return;
@@ -2444,12 +2484,14 @@ async function boot(): Promise<void> {
     if (key === lastChaseDrawKey) return;
     lastChaseDrawKey = key;
     clearChaseOverlay();
+    // 冲刺的黄环和红色攻击范围完全由技能驱动。不要把下轮预测线画成当前落点。
+    if (dec.type === 'dash') return;
     if (dec.action && dec.type !== 'turn') drawChaseAction(dec.action);
     for (const order of snap.pending) {
       if (order.action.kind !== 'turn') drawChaseAction(order.action, false);
     }
     const goal = snap.predicted;
-    if (goal) {
+    if (goal && snap.pending[snap.pending.length - 1]?.action.kind !== 'dash') {
       const marker = new THREE.Mesh(new THREE.RingGeometry(0.27, 0.34, 32),
         new THREE.MeshBasicMaterial({ color: 0xec4899, side: THREE.DoubleSide, depthTest: false }));
       marker.rotation.x = -Math.PI / 2;
@@ -2461,7 +2503,7 @@ async function boot(): Promise<void> {
       const from = combatRobotPos(); const r = 0.7;
       const a0 = -dec.action.turnDelta;
       const pts: number[] = [];
-      for (let i = 0; i <= 16; i++) { const a = a0 * (i / 16); pts.push(from.x + Math.cos(a) * r, terrainMap.heightAt(from.x, from.z) + 0.06, from.z + Math.sin(a) * r); }
+      for (let i = 0; i <= 16; i++) { const a = -dec.action.endYaw - a0 * (1 - i / 16); pts.push(from.x + Math.cos(a) * r, terrainMap.heightAt(from.x, from.z) + 0.06, from.z + Math.sin(a) * r); }
       const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
       const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.95, depthTest: false }));
       line.renderOrder = 23; chaseOverlay.add(line);
@@ -2507,6 +2549,7 @@ async function boot(): Promise<void> {
   function tickGame(): void {
     const dt = sim.clock - gameClock;
     gameClock = sim.clock;
+    checkActionProgress(dt > 0);
     if (dt <= 0) return;
     checkAutoReassemble(dt);
     const st = (globalThis as { __SQC_STAGE0?: Stage0State }).__SQC_STAGE0;
@@ -2530,6 +2573,7 @@ async function boot(): Promise<void> {
 
   function terrainUpdateFrame(): void {
     viewer.actor.position.y = support.y;
+    warning.update(dashRt instanceof DashAttack ? dashRt.motion : null, jumpFlight, support.standingY);
     const c = terrainCharacterQuery();
     terrainView.update(c.x, c.z);
     terrainView.setOverviewMode(viewer.isOverview());
@@ -3224,11 +3268,53 @@ ${jointDump().join('\n')}`;
     'com-outside-next-stance': '等待重心移入', 'xcom-outside-next-stance': '等待重心移入',
     'com-speed': '等待减速', 'body-tilt': '等待身体回正', 'feet-tilt': '等待脚掌放平', settling: '确认稳定',
   };
+  const actionNames = {
+    jump: '大跳', hop: '小跳', dash: '冲刺', turn: '转身', attack: '攻击', walk: '走一步',
+    hold: '等待', recover: '恢复',
+  };
+  function chaseSummary(): string {
+    const snap = chaseDirector.getSnapshot();
+    const player = combatArena?.targets.find(b => b.id === roamCombatTargetId);
+    const cd = cooldowns.remaining(sim.clock);
+    const remaining = (s: number) => s > 0 ? (Math.ceil(s * 10) / 10).toFixed(1) + 's' : '就绪';
+    const queued = snap.pending.slice(-3).reverse().map(o => actionNames[o.action.kind]).join(' → ');
+    let phase = snap.decision ? actionNames[snap.decision.type] : '准备';
+    if (armorRt) phase = (armorRt.opts.cause === 'stuck' ? '卡死重组' : '重组') + (armorRt.phase === 'scatter' ? ' · 散开' : ' · 汇合');
+    if (dashRt instanceof DashAttack) {
+      const m = dashRt.motion;
+      const label = { crouch: '悬浮深蹲', charge: '蓄力', approach: '贴地接近', aim: '锁定', strike: '冲撞',
+        brake: '刹停', settle: '收招', ended: '结束' }[m.phase];
+      const wait = m.phase === 'aim' ? DASH.aim - m.time : DASH.windup - m.elapsed;
+      phase = '冲刺 · ' + label + (wait > 0 ? ' ' + remaining(wait) : '');
+    }
+    if (jumpFlight && jumpFlight.action.kind !== 'turn') {
+      const { action, elapsed, timing, phase: stage } = jumpFlight;
+      const label = { crouch: '下蹲', charge: '蓄力', launch: '蹬地', air: '腾空',
+        land: '缓冲', settle: '站稳', done: '结束' }[stage];
+      phase = actionNames[action.kind] + ' · ' + label
+        + (elapsed < timing.windup ? ' ' + remaining(timing.windup - elapsed) : '');
+    }
+    const hp = player ? player.hp + '/' + player.maxHp : '—';
+    const goal = snap.predicted;
+    return [
+      '海猫追击   ' + sim.clock.toFixed(1) + 's    玩家 ' + hp,
+      phase,
+      '冲刺 ' + remaining(cd.dash) + '   大跳 ' + remaining(cd.jump) + '   小跳 ' + remaining(cd.hop),
+      '待执行   ' + (queued || '—') + (snap.pending.length > 3 ? ' …' : ''),
+      goal ? '拦截点   (' + goal.x.toFixed(1) + ', ' + goal.z.toFixed(1) + ')' : '',
+    ].join('\n') + '\n';
+  }
+
   function updateWalkSummary(): void {
     if (!walkSummary || !walkDetails) return;
     const checking = ownsWalk('free') && !chaseEnabled && !!freePlan;
-    document.body.classList.toggle('walk-check', checking);
-    walkDetails.hidden = !checking || hud?.style.display === 'none';
+    document.body.classList.toggle('walk-check', checking || chaseEnabled);
+    document.body.classList.toggle('chasing', chaseEnabled);
+    walkDetails.hidden = !(checking || chaseEnabled) || hud?.style.display === 'none';
+    if (chaseEnabled) {
+      walkSummary.textContent = chaseSummary();
+      return;
+    }
     if (!checking || !freePlan) {
       if (walkSummary.textContent) walkSummary.textContent = '';
       return;
