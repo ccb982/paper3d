@@ -50,6 +50,8 @@ export interface DialogueSystemOptions {
   onOpen?: () => void;
   /** ★ 对话关闭回调（自然结束 finish 与主动 close **都会**触发，与 onEnd 区分） */
   onClose?: () => void;
+  /** 真实进入新台词时触发一次。 */
+  onLine?: (speaker: string) => void;
 }
 
 export class DialogueSystem {
@@ -60,6 +62,7 @@ export class DialogueSystem {
   private readonly onGrant?: (grant: DialogueGrant) => void;
   private readonly onOpen?: () => void;
   private readonly onClose?: () => void;
+  private readonly onLine?: (speaker: string) => void;
 
   private tree: DialogueTreeDef | null = null;
   private eventId: string | null = null;
@@ -72,6 +75,7 @@ export class DialogueSystem {
     this.onGrant = opts.onGrant;
     this.onOpen = opts.onOpen;
     this.onClose = opts.onClose;
+    this.onLine = opts.onLine;
   }
 
   /** 是否有对话进行中 */
@@ -180,6 +184,7 @@ export class DialogueSystem {
       choices: choices.map((c) => ({ label: c.text })),
       continueHint: choices.length === 0,
     });
+    this.onLine?.(node.speaker ?? tree.speaker ?? "???");
   }
 
   private finish(action?: DialogueChoiceDef['action']): void {

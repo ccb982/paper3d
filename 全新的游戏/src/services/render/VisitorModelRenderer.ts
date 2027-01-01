@@ -40,6 +40,9 @@ export interface VisitorModelStyle {
   yawOffset?: number;
   /** 脸纹理取第几帧（缺省：优先"前"帧，否则 0） */
   faceFrame?: number;
+  /** 可选的对话表情帧：同一 FTX 资产、同一模型图集，新台词时概率切换脸部 UV。 */
+  dialogueFaceFrames?: readonly [string, string];
+  dialogueFaceChance?: number;
   /** 是否换脸（缺省 true）；false = 用模型自带调色板脸 */
   swapFace?: boolean;
 
@@ -363,6 +366,10 @@ export class VisitorModelRenderer extends FxRendererBase implements VisitorBodyL
   private speed = 0;
   private yawOffset: number;
   private faceTex: THREE.Texture | null = null;
+  private dialogueTalking = false;
+  private expressionFrame = 0;
+  private readonly expressionChance: number;
+  private expressionUv: { attr: THREE.BufferAttribute; indices: number[]; baseU: number[]; stride: number } | null = null;
   private ownMaterials: THREE.MeshToonMaterial[] = [];
   private readonly tint = new THREE.Color();
   private ownGeometries: THREE.BufferGeometry[] = [];
@@ -371,6 +378,7 @@ export class VisitorModelRenderer extends FxRendererBase implements VisitorBodyL
   constructor(scene: THREE.Scene, style: VisitorModelStyle, faceAsset: FrameAssetSource | null) {
     super();
     this.yawOffset = style.yawOffset ?? 0;
+    this.expressionChance = style.dialogueFaceFrames ? Math.max(0,Math.min(1,style.dialogueFaceChance ?? .5)) : 0;
     scene.add(this.root);
     void this.setup(style, faceAsset);
   }
@@ -451,9 +459,13 @@ export class VisitorModelRenderer extends FxRendererBase implements VisitorBodyL
     const a = asset as unknown as { getFtxFrame?: (i: number) => unknown };
     if (typeof a.getFtxFrame !== 'function') return;
     let face: HTMLCanvasElement;
+    let otherFace: HTMLCanvasElement | null = null;
     try {
-      const idx = asset.resolveFrame('前') ?? faceFrame ?? 0;
+      const frames = style.dialogueFaceFrames;
+      const idx = (frames ? asset.resolveFrame(frames[0]) : undefined) ?? asset.resolveFrame('前') ?? faceFrame ?? 0;
       face = compositeFrameToCanvas(asset as unknown as FtxAsset, idx);
+      const other = frames ? asset.resolveFrame(frames[1]) : undefined;
+      if (other != null && other !== idx) otherFace = compositeFrameToCanvas(asset as unknown as FtxAsset, other);
     } catch (e) {
       console.warn('[VisitorModel] 脸纹理合成失败:', e);
       return;
@@ -491,6 +503,15 @@ export class VisitorModelRenderer extends FxRendererBase implements VisitorBodyL
     const dw = imgW * s;
     const dh = imgH * s;
     ctx.drawImage(face, x0 + (rectW - dw) / 2, y0 + (rectH - dh) / 2, dw, dh);
+    // Cube Guy's bottom row is unused by the original palette. Both faces fit side by side.
+    const stride = .5;
+    if (otherFace && FR.u1 + stride <= 1 && FR.u1 <= FR.u0 + stride) {
+      const ox = x0 + stride * S;
+      ctx.fillRect(ox, y0, rectW, rectH);
+      const k = Math.min(rectW / otherFace.width, rectH / otherFace.height);
+      const w = otherFace.width * k, h = otherFace.height * k;
+      ctx.drawImage(otherFace, ox + (rectW-w)/2, y0 + (rectH-h)/2, w, h);
+    } else otherFace = null;
     // 贴图（glTF 约定 flipY=false：v=0 = 图顶）
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -507,7 +528,7 @@ export class VisitorModelRenderer extends FxRendererBase implements VisitorBodyL
     }
     // ★ 换脸落点：'plate' = 把前脸片几何**真正压平** + 重映射 UV + 删眼睛浮雕
     //   （这是 2026-09-16 收敛后的唯一策略；'flatten'/'remap' 已删除，见类型注释）
-    this.flattenFacePlate(model, style, FR);
+    this.flattenFacePlate(model, style, FR, otherFace ? stride : 0);
   }
 
   /**
@@ -534,6 +555,7 @@ export class VisitorModelRenderer extends FxRendererBase implements VisitorBodyL
     model: THREE.Object3D,
     style: VisitorModelStyle,
     FR: { u0: number; u1: number; v0: number; v1: number },
+    expressionStride = 0,
   ): void {
     const head = findHeadMesh(model, style.headMeshName);
     if (!head) {
@@ -660,6 +682,10 @@ export class VisitorModelRenderer extends FxRendererBase implements VisitorBodyL
       }
     }
 
+    if (expressionStride > 0) {
+      this.expressionUv = { attr: uv, indices: plate, baseU: plate.map(i=>uv.getX(i)), stride: expressionStride };
+      this.applyExpressionUv();
+    }
     pos.needsUpdate = true;
     nrm.needsUpdate = true;
     uv.needsUpdate = true;
@@ -728,6 +754,33 @@ export class VisitorModelRenderer extends FxRendererBase implements VisitorBodyL
     this.current = next;
   }
 
+  /** 对话开始/结束均幂等，闲置恢复默认表情。只更新脸片 UV，不重新上传纹理。 */
+  setDialogueTalking(active: boolean): void {
+    if (this.dialogueTalking === active) return;
+    this.dialogueTalking = active;
+    this.setExpressionFrame(0);
+  }
+
+  /** 只由真实的新台词事件调用，单句内保持表情。 */
+  advanceDialogueExpression(): void {
+    if (this.dialogueTalking && this.expressionChance > 0 && Math.random() < this.expressionChance) {
+      this.setExpressionFrame(1-this.expressionFrame);
+    }
+  }
+
+  private setExpressionFrame(frame: number): void {
+    if (frame === this.expressionFrame) return;
+    this.expressionFrame = frame;
+    this.applyExpressionUv();
+  }
+
+  private applyExpressionUv(): void {
+    const e = this.expressionUv;
+    if (!e) return;
+    e.indices.forEach((i,k)=>e.attr.setX(i,e.baseU[k]+this.expressionFrame*e.stride));
+    e.attr.needsUpdate = true;
+  }
+
   update(dt: number): void {
     this.mixer?.update(dt);
   }
@@ -744,5 +797,6 @@ export class VisitorModelRenderer extends FxRendererBase implements VisitorBodyL
     this.ownGeometries.length = 0;
     this.faceTex?.dispose();
     this.faceTex = null;
+    this.expressionUv = null;
   }
 }

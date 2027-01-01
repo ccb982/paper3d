@@ -136,6 +136,14 @@ export const VISITORS: VisitorDef[] = [
     model: { ...VISITOR_MODEL, height: 3.3 },
   },
   {
+    id: 'minshu',
+    name: '岷叔',
+    assetUrl: '/characters/protagonist/岷叔.ftx3.gz',
+    dialogue: 'visitor_minshu',
+    moveSpeed: 3.0,
+    model: { ...VISITOR_MODEL, height: 3.2, dialogueFaceFrames: ['惊讶', '大笑'], dialogueFaceChance: .5 },
+  },
+  {
     id: 'puruiyinshua',
     name: '普瑞印刷',
     assetUrl: '/characters/protagonist/普瑞印刷.ftx3.gz',

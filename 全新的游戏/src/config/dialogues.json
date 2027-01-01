@@ -222,6 +222,16 @@
         }
       }
     },
+    "visitor_minshu": {
+      "speaker": "岷叔",
+      "portrait": "/characters/protagonist/岷叔.ftx3.gz",
+      "start": "n1",
+      "nodes": {
+        "n1": { "text": "这么强？！", "next": "n2" },
+        "n2": { "text": "这么弱？？？", "next": "n3" },
+        "n3": { "text": "哈哈哈，开个玩笑。下次再来看你！", "end": true }
+      }
+    },
     "visitor_tutou": {
       "speaker": "兔头",
       "portrait": "/characters/protagonist/兔头.ftx3.gz",

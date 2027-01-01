@@ -258,8 +258,17 @@ export class VisitorNpcBase extends CharacterBase {
   }
 
   /** ★ 途中交谈：暂停/恢复行进（停下说话；结束后继续走向舰船） */
+  setDialogueTalking(active: boolean): void {
+    this.bodyRenderer?.setDialogueTalking?.(active);
+  }
+
+  advanceDialogueExpression(): void {
+    this.bodyRenderer?.advanceDialogueExpression?.();
+  }
+
   setPaused(v: boolean): void {
     this.paused = v;
+    this.setDialogueTalking(v);
     if (v) {
       this.stopMove();
       this.playVisitorAnim(false);

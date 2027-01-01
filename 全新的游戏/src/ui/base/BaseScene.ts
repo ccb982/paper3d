@@ -223,6 +223,15 @@ export class BaseScene {
   /** 记录发起交谈的实际站位。交互提示随后会清空，小游戏返回仍可接续对话。 */
   focusDialogue(source:DialogueSystem, x:number, z:number, index?:number) {
     this.conversation={source,x,z,index};
+    if(index!=null) this.eventBodies[index]?.body.setDialogueTalking?.(true);
+  }
+  advanceDialogueExpression(): void {
+    const index=this.conversation?.index;
+    if(index!=null && this.conversation?.source.isActive) this.eventBodies[index]?.body.advanceDialogueExpression?.();
+  }
+  endDialogueExpression(): void {
+    const index=this.conversation?.index;
+    if(index!=null) this.eventBodies[index]?.body.setDialogueTalking?.(false);
   }
   /** ★ 访客程序化身体（舰内：圆润 Q 版小人 + 脸部纹理；setEventBodies 全量替换）。
    *  在家附近自动游荡（走 → 停 → 再走），停下时面向维维美 + 待机小动作。 */
@@ -703,6 +712,7 @@ export class BaseScene {
         const fdz = this.charPos.z - b.z;
         if (Math.hypot(fdx, fdz) > 0.3) b.body.setYaw(Math.atan2(fdx, fdz));
       }
+      b.body.setDialogueTalking?.(i === talk?.index);
       b.body.update(dt);
       // ★ 交互站跟随（交谈的触发位置跟着 NPC 走）；地面光圈同步跟
       for (const st of this.stations) {

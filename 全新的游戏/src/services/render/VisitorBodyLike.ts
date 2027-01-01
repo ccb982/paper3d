@@ -12,6 +12,8 @@ export interface VisitorBodyLike {
   /** 朝向（弧度；+Z 为正面） */
   setYaw(rad: number): void;
   setDialogueLight?(level?:number): void;
+  setDialogueTalking?(active: boolean): void;
+  advanceDialogueExpression?(): void;
   /** 行进状态（speed = 世界单位/秒；0 = 待机） */
   setLocomotion(moving: boolean, speed: number): void;
   /** 每帧驱动（步态 / 骨骼动画混合） */

@@ -1179,7 +1179,15 @@ export class WorldMode implements IGameMode {
         this.binding?.setLockSuspended(true);
         if(this.phase==='explore')this.worldUIManager.setCombatHudVisible(false);
       },
+      onLine: (speaker) => {
+        const v=this.pendingVisitor;
+        if (!v || speaker!==v.def.name) return;
+        if (this.phase==='interior') this.shipInterior?.advanceDialogueExpression();
+        else v.advanceDialogueExpression();
+      },
       onClose: () => {
+        this.shipInterior?.endDialogueExpression();
+        this.pendingVisitor?.setDialogueTalking(false);
         this.talkShot.end();
         this.binding?.setLockSuspended(this.phase==='interior');
         if(this.phase==='explore')this.worldUIManager.setCombatHudVisible(true);
