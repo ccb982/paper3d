@@ -98,7 +98,7 @@ export class CombatDirector {
     if (d < spec.minRange || d > spec.maxRange + 1e-6
       || (ranged && Math.hypot(aim.x - origin.x, aim.z - origin.z) > spec.maxRange + 1e-6)) return false;
     const yaw = Math.atan2(origin.z - aim.z, aim.x - origin.x);
-    if (d >= 0.25 && Math.abs(wrapPi(yaw - origin.yaw)) > FACE_TOL) return false;
+    if (kind !== 'bombThrow' && d >= 0.25 && Math.abs(wrapPi(yaw - origin.yaw)) > FACE_TOL) return false;
     this.startAttack(ATTACK_SPECS[kind], origin, target, { ...aim, t: lead }, true);
     return true;
   }

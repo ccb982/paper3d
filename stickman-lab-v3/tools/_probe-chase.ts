@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { ChaseDirector } from '../src/core/chase/chaseDirector';
 import { HaimaoPilot, type PilotHost } from '../src/core/chase/haimaoPilot';
 import { DEFAULT_CHASE_CONFIG as cfg, type ChaseCapabilities, type ChaseInput } from '../src/core/chase/chaseTypes';
-import { preferredRanged, rangedIntercept } from '../src/core/chase/ranged';
+import { keepSwordMoving, preferredRanged, rangedIntercept } from '../src/core/chase/ranged';
 import { GroundSupport, needsJump, pointAt } from '../src/core/chase/groundSupport';
 import { DashMotion, DASH } from '../src/core/chase/dashMotion';
 import { SkillCooldowns, dashEta } from '../src/core/chase/skills';
@@ -42,6 +42,11 @@ const weaponsOnly = (x: number, weapon: CombatWeapon = 'none', ready = true) => 
 const first = (i: ChaseInput, map = flat) => new ChaseDirector(map).update(0, i).action;
 const close = (x: number, y: number, margin = 1e-6) => assert.ok(Math.abs(x-y) < margin, x + ' vs ' + y);
 
+assert.ok(keepSwordMoving('knife',0,false,0,100,cfg));
+assert.ok(keepSwordMoving('knife',4,true,5,14,cfg));
+assert.ok(keepSwordMoving('knife',4,false,1,14,cfg));
+assert.ok(!keepSwordMoving('knife',4,false,2,14,cfg));
+assert.ok(!keepSwordMoving('knife',0,false,0,110,cfg));
 assert.equal(preferredRanged('knife', 2, 8, 12, cfg), 'swordWave');
 assert.equal(preferredRanged('knife', 5, cfg.swordWalkSteps-1, 14, cfg), 'swordWave');
 assert.equal(preferredRanged('knife', 4, cfg.swordWalkSteps, 14, cfg), 'bombThrow');
@@ -227,6 +232,16 @@ console.log('PASS 台阶边界、双脚承重、登台与跨障');
   pilot.update(0.1,dir,host);
   assert.equal(history.at(-1),'bomb');
   assert.equal(first(input(4,flat,'bomb'))?.kind,'attack');
+  for (const d of [0, -0.05, -4, -14, -25, -80, -100]) {
+    const back = first(input(d,flat,'bomb'));
+    assert.ok(back?.kind==='attack' && back.ranged==='bombThrow' && back.to.x===d,'已持弹应直接向脚下或背后投掷');
+  }
+  const ahead = terrain(0.9, 1, 2);
+  const i2 = input(14, ahead, 'knife', false);
+  i2.caps.ranged!.followingWave = i2.caps.ranged!.walking = true;
+  assert.equal(first(i2, ahead)?.kind, 'walk','挥剑途中还有安全落脚空间');
+  i2.robot.x=0.4;
+  assert.equal(first(i2, ahead)?.kind, 'hop','真正走近台阶仍要跨过去');
 }
 console.log('PASS 每秒更新、执行中锁定、取物交接、逐步取队尾');
 {
@@ -420,6 +435,20 @@ console.log('PASS 冲刺、远跳、技能冷却、卡死重组与时间倍率')
   assert.ok(protectedZone?.kind === 'attack' && protectedZone.ranged === 'swordWave');
 }
 {
+  const arena = new CombatArena({autoRespawn:true, groundAt: () => 0});
+  const player = arena.spawnExternalTarget({x:4,z:0});
+  const ball = arena.spawnBall({x:4,z:0});
+  player.vx = 0.5;
+  arena.resolveArea('swordWave',4,0,1,100);
+  assert.ok(player.alive && !ball.alive && player.hp===0);
+  assert.equal(arena.events.filter(e=>e.type==='kill').length,1);
+  arena.update(0.6);
+  assert.ok(player.alive && player.hp===0 && player.vx===0.5 && !ball.alive);
+  arena.update(0.6);
+  assert.equal(player.hp,100);
+  assert.ok(player.alive && player.x===4 && player.vx===0.5 && ball.alive);
+}
+{
   const arena = new CombatArena({autoRespawn:false, groundAt: () => 0});
   const other = arena.spawnBall({x:1.2,z:0});
   other.frozen = true;
@@ -477,5 +506,14 @@ console.log('PASS 冲刺、远跳、技能冷却、卡死重组与时间倍率')
   p.x = 5;
   assert.equal(arena.resolveDashContact(p.id, {x:4,y:0,z:0},0.6),null);
   assert.equal(arena.resolveDashContact(p.id, {x:4.5,y:0,z:0},0.6)?.damage,32);
+  p.alive=true; p.hp=100; p.x=-14;
+  assert.ok(!fire('swordWave'),'剑气仍需面朝玩家');
+  weapon='bomb';
+  assert.ok(fire('bombThrow'),'背后抛射不应被近战朝向限制');
+  advance(0.7);
+  assert.equal(bombs,2);
+  assert.ok(arena.projectiles.some(a=>a.kind==='bomb' && a.tx===-14));
+  advance(2);
+  assert.equal(p.hp,52);
 }
 console.log('PASS 取武器约束、移动预瞄、遮挡、百米伤害、炸弹消耗与冲刺接触');

@@ -56,8 +56,8 @@ export function chooseIntercept(
 ): Intercept | null {
   const position = (t: number) => ({ x: target.x + target.vx * t, z: target.z + target.vz * t });
   // 已经拿到手的炸弹优先投出，避免取弹过程中玩家靠近就把它换掉。
-  if (caps.canAttack && caps.ranged?.weapon === 'bomb' && caps.ranged.ready) {
-    const throwNow = rangedIntercept(terrain, origin, target, 'bombThrow', wait);
+  if (caps.canAttack && caps.ranged?.weapon === 'bomb') {
+    const throwNow = rangedIntercept(terrain, origin, target, 'bombThrow', wait, true);
     if (throwNow) return throwNow;
   }
   const now = inReach(terrain, origin, target, caps);

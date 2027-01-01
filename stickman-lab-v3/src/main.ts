@@ -52,11 +52,11 @@ import type { ChaseInput } from './core/chase/chaseTypes';
 import type { PilotHost } from './core/chase/haimaoPilot';
 import type { Stage0State } from './core/servo/pipelineTypes';
 import { standingReady } from './core/standServo/standingReady';
-import { GroundSupport, canStand, needsJump, pointAt, groundAt, recoveryPoint } from './core/chase/groundSupport';
+import { GroundSupport, canStand, needsJump, pointAt, groundAt, recoveryPoint, heading, wrapYaw } from './core/chase/groundSupport';
 import { Flight } from './core/chase/flight';
 import { DashAttack } from './core/chase/dashAttack';
 import { SkillCooldowns } from './core/chase/skills';
-import { preferredRanged } from './core/chase/ranged';
+import { keepSwordMoving, preferredRanged } from './core/chase/ranged';
 import { DASH } from './core/chase/dashMotion';
 import { ChaseWarning } from './render/chaseWarning';
 import { FrameClock } from './frameClock';
@@ -66,7 +66,7 @@ import { ChasePath } from './render/chasePath';
 const q = new URLSearchParams(location.search);
 const GRAV_OFF = q.get('grav') === 'off';
 const DRIVE_OFF = q.get('drive') === 'off';
-// 地形种子独立于角色随机种子：?terrainSeed=N（兼容 ?tseed=N），缺省 3009。
+// 地形与巡游种子独立。未指定 terrainSeed（兼容 tseed）时每局随机生成地形。
 const terrainSeedQ = q.get('terrainSeed') ?? q.get('tseed');
 // 海猫本体保持原样（1.8m / 70kg / 原伺服与力矩）；对他而言“世界等比缩小 3 倍”。
 // 世界缩放因子统一进地形/导航/渲染坐标系：chunk 60→20m、地块 4→1.333m、高度与距离同步 ×1/3。
@@ -255,6 +255,8 @@ async function boot(): Promise<void> {
   let combatAttackHand: 'l' | 'r' = 'r';
   let wavesWithSword = 0;
   let stepsWithSword = 0;
+  let stepsAtWaveEnd = 0;
+  let stepsAfterBomb: number | null = null;
   let combatArena: CombatArena | null = null;
   let combatDirector: CombatDirector | null = null;
   let combatHudLine = '';
@@ -1142,7 +1144,8 @@ async function boot(): Promise<void> {
     sim.body.com(c0);
     if (sim.controller !== control || c0[1]! < 0.82) return false;
     discardHeldProp();
-    wavesWithSword = stepsWithSword = 0;
+    wavesWithSword = stepsWithSword = stepsAtWaveEnd = 0;
+    stepsAfterBomb = null;
     pendingJumpAfterCurrent = false;
     queuedJumpAt = -1;
     jumpAwaitStand = false;
@@ -1204,11 +1207,12 @@ async function boot(): Promise<void> {
     if (upperGravityZero) setUpperGravityZero(false);
     combatDirector?.reset();
     combatApproachActive = false;
-    combatLowerIdleAt = combatChargeLastPulse = -99;
+    meleeEnd = combatLowerIdleAt = combatChargeLastPulse = -99;
     bombAim = 0;
     combatAttackHand = 'r';
     nextRanged = 'swordWave';
-    wavesWithSword = stepsWithSword = 0;
+    wavesWithSword = stepsWithSword = stepsAtWaveEnd = 0;
+    stepsAfterBomb = null;
     if (combatChargeBeam) combatChargeBeam.visible = false;
     if (combatPredictMarker) combatPredictMarker.visible = false;
     walking = freePlan = freeStream = null;
@@ -1265,7 +1269,9 @@ async function boot(): Promise<void> {
       return observe(dashRt, '冲刺', m.phase === 'approach' ? '接近/' + Math.floor(m.travelled / 5) : m.phase);
     }
     if (jumpFlight) return observe(jumpFlight, actionNames[jumpFlight.action.kind], jumpFlight.phase);
-    if (control.walkActive) return observe('walk/' + control.walkId + '/' + control.walkStepsDone, '行走');
+    // 同步挥剑时，下肢按真实准备、摆腿、触地、接重推进。上身收招不能掩盖停住的脚。
+    if (control.walkActive) return observe('walk/' + control.walkId + '/' + control.walkStepsDone,
+      '行走', control.walkPhase ?? 'start');
     if (combatDirector?.active) return observe(combatDirector.active, '攻击', combatDirector.active.released ? '收招' : '起手');
     if (summonRt) return observe(summonRt, '召唤', summonRt.phase);
     const debug = globalThis as { __SQC_DASH_STATE?: { phase?: string }; __SQC_JUMP_STATE?: { phase?: string } };
@@ -1679,6 +1685,7 @@ async function boot(): Promise<void> {
   let combatChargeBeam: THREE.Mesh | null = null;
   let combatChargeLastPulse = -99;
   let combatLowerIdleAt = -99;
+  let meleeEnd = -99;
   let combatLastHpText = '';
 
   function combatSpawnBallVisual(ball: { id: number; color: number; radius: number }): void {
@@ -1883,7 +1890,10 @@ async function boot(): Promise<void> {
         combatFxSphere(o.x + Math.cos(yaw) * 0.65, support.y + 1.02, o.z - Math.sin(yaw) * 0.65, 0xc9fbff, 0.22, 0.28, 2.4, 0.8);
       }
     },
-    onAttackEnd: (): void => {
+    onAttackEnd: (kind: AttackKind): void => {
+      if (kind === 'swordWave') stepsAtWaveEnd = stepsWithSword;
+      if (kind === 'bombThrow') stepsAfterBomb = 0;
+      if (kind === 'elbow' || kind === 'punch' || kind === 'swordSlash') meleeEnd = sim.clock;
       sim.combatArmsActive = false;
       control.setCombatTorsoTwist(0);
       if (!heldProp) control.manual.clear();
@@ -1941,13 +1951,22 @@ async function boot(): Promise<void> {
   };
   const checkSeed = fixedSeed ?? nextRandomSeed();
   let roamRandom = seededRandom(checkSeed);
+  // 实验场从侧前方的步行距离接敌，避免每局都以近冲、自毁、重组开场。
+  // 出生后不干预巡游路线与技能派发。玩家主动靠近仍可触发近冲。
+  function playerSpawn() {
+    const origin = pointAt(terrainMap, 0, 0);
+    const candidates = [1, -1].flatMap(sign => [3.5, 0, -3.5].map(x => pointAt(terrainMap, x, sign * 11.5)));
+    const safe = candidates.filter(p => canStand(terrainMap, p));
+    return safe.find(p => !needsJump(terrainMap, origin, p)) ?? safe[0] ?? candidates[0]!;
+  }
   const roamer = new RoamingPlayer(terrainMap, roamBounds, {
-    x: terrainMap.cell * 4, z: 0, rng: () => roamRandom(),
+    ...playerSpawn(), rng: () => roamRandom(),
     speedFactor: Number(q.get('playerSpeed') ?? 0.5),
   });
   function resetRoamer(): void {
     roamRandom = seededRandom(checkSeed);
-    roamer.teleport(terrainMap.cell * 4, 0);
+    const spawn = playerSpawn();
+    roamer.teleport(spawn.x, spawn.z);
     const target = combatArena?.targets.find(t => t.external);
     if (target) { target.hp = target.maxHp; target.alive = true; target.respawnT = 0; }
   }
@@ -2050,20 +2069,28 @@ async function boot(): Promise<void> {
       const target = combatArena?.targets.find(b => b.id === roamCombatTargetId);
       const p = combatRobotPos();
       const weapon = combatHost.getWeapon();
-      nextRanged = preferredRanged(weapon, wavesWithSword, stepsWithSword, Math.hypot(p.x - t.x, p.z - t.z), chaseDirector.cfg);
+      const d = Math.hypot(p.x - t.x, p.z - t.z);
+      const swinging = combatDirector?.active?.kind === 'swordWave';
+      const follow = keepSwordMoving(weapon, wavesWithSword, swinging, stepsWithSword - stepsAtWaveEnd, d, chaseDirector.cfg);
+      nextRanged = follow ? 'swordWave' : preferredRanged(weapon, wavesWithSword, stepsWithSword, d, chaseDirector.cfg);
       const spec = weapon === 'knife' ? ATTACK_SPECS.swordSlash : ATTACK_SPECS.punch;
       const ready = !!combatDirector && !combatDirector.active && combatDirector.cooldown <= 0;
       return {
-        target: { x: t.x, z: t.z, groundY: t.groundY, vx: t.vx, vz: t.vz, speed: t.speed, alive: !!target?.alive },
-        caps: { canAttack: true, canJump: cooldowns.ready('jump', sim.clock), canHop: cooldowns.ready('hop', sim.clock),
-          canDash: cooldowns.ready('dash', sim.clock), canTurn: true, weaponReach: weapon === 'bomb' ? 0 : spec.maxRange,
-          ranged: { preferred: nextRanged, ready, weapon, walking: control.walkActive },
+        // 追击从巡游实体直接读位置。血量和受击状态只影响战斗结算，不影响观测与走步。
+        target: { x: t.x, z: t.z, groundY: t.groundY, vx: t.vx, vz: t.vz, speed: t.speed },
+        caps: { canAttack: !!target?.alive, canJump: !follow && cooldowns.ready('jump', sim.clock), canHop: cooldowns.ready('hop', sim.clock),
+          canDash: !follow && cooldowns.ready('dash', sim.clock), canTurn: true, weaponReach: weapon === 'bomb' ? 0 : spec.maxRange,
+          ranged: { preferred: nextRanged, ready, weapon, walking: control.walkActive,
+            followingWave: follow && (swinging || wavesWithSword > 0),
+            advanceBeforeEquip: d <= chaseDirector.cfg.playerRange &&
+              ((weapon === 'none' && stepsAfterBomb !== null && stepsAfterBomb < chaseDirector.cfg.advanceBeforeEquip)
+                || (weapon === 'knife' && !wavesWithSword && stepsWithSword < chaseDirector.cfg.advanceBeforeEquip)) },
           attackDuration: spec.duration, attackLead: spec.windup },
         robot: { x: p.x, z: p.z, y: support.standingY, yaw: combatYaw(), notReadyReason: robotDirectorSafetyReason(),
           canStartAttack: ready },
       };
     },
-    readyReason: () => robotMoveReadyReason(),
+    readyReason: robotMoveReadyReason,
     busy: () => control.walkActive || control.singleLegActive || control.standTurnBusy || !!squatRt || !!dashRt
       || !!armorRt || !!summonRt || !!jumpFlight || jumpAwaitStand || !!combatDirector?.active,
     startWalk: (firstYaw, handoff) => {
@@ -2071,16 +2098,22 @@ async function boot(): Promise<void> {
       let stepYaw = firstYaw;
       const turn = cycleWalk({
         count: null,
+        // 贴身挥击刚收招时躯干还有旋转余势，首步以当前两脚和重心为起点主动换重。
+        preload: sim.clock - meleeEnd < walkRow.prepTime,
         readYaw: () => stepYaw,
         onHandoff: () => {
           if (heldProp?.kind === 'knife') stepsWithSword++;
+          else if (stepsAfterBomb !== null) stepsAfterBomb++;
           const next = handoff();
           if (next === null) return false;
           stepYaw = next;
           return true;
         },
       }, walkRow);
-      const ok = control.startWalk(firstYaw < 0 ? 'l' : 'r', true, {
+      // 持剑及投弹后的宽站姿先用发力侧承重。若脚位前后错开，执行器会优先用实测前脚。
+      const stance = heldProp?.kind === 'knife' ? heldProp.hand : stepsAfterBomb === 0 ? combatAttackHand
+        : firstYaw < 0 ? 'l' : 'r';
+      const ok = control.startWalk(stance, true, {
         app: true, stage2: true, targetSpeed: walkRow.targetSpeed, turn,
       });
       if (ok) walking = { id: control.walkId, owner: 'chase' };
@@ -2099,9 +2132,8 @@ async function boot(): Promise<void> {
       discardHeldProp();
       dashRt = new DashAttack(sim, control, {
         player: () => {
-          const t = combatArena?.targets.find(t => t.id === roamCombatTargetId && t.alive);
-          if (!t) return null;
-          return { x: t.x, y: t.y, z: t.z, vx: t.vx, vz: t.vz, viewX: Math.sin(roamer.facing), viewZ: Math.cos(roamer.facing) };
+          const t = roamer.getState();
+          return { x: t.x, y: t.y, z: t.z, vx: t.vx, vz: t.vz, viewX: Math.sin(t.facing), viewZ: Math.cos(t.facing) };
         },
         floor: p => groundAt(terrainMap, p.x, p.z),
         baseY: () => support.y,
@@ -2390,10 +2422,10 @@ async function boot(): Promise<void> {
   };
   (globalThis as { __ROAM_API?: unknown }).__ROAM_API = roamApi;
   const chaseApi = {
-    state: () => ({ enabled: chaseEnabled, clock: sim.clock,
+    state: () => ({ enabled: chaseEnabled, clock: sim.clock, seed: checkSeed, terrainSeed,
       playerHp: combatArena?.targets.find(b => b.id === roamCombatTargetId)?.hp,
       discarded: discarded.length, weapon: combatHost.getWeapon(), summonPhase: summonRt?.phase ?? null, taking: summonRt?.kind ?? null,
-      pathSegments: chasePath.segments, canPlayerFire: shotWindow().canFire, torsoHp: sim.limbs.get('torso')?.hp,
+      playerVisible: roamView.group.visible, pathSegments: chasePath.segments, canPlayerFire: shotWindow().canFire, torsoHp: sim.limbs.get('torso')?.hp,
       attack: combatDirector?.active?.kind ?? null, nextRanged, stepsWithSword, wavesWithSword, attackRange: HAIMAO_RANGE, cooldowns: cooldowns.remaining(sim.clock), watchdog: watchdog.state, decision: chaseDirector.getSnapshot().decision, snapshot: chaseDirector.getSnapshot(), target: roamer.getState(), pilot: pilotState, config: chaseDirector.cfg }),
     enable: (on: boolean) => setChaseEnabled(!!on),
     toggle: () => setChaseEnabled(!chaseEnabled),
@@ -2585,7 +2617,7 @@ async function boot(): Promise<void> {
     if (st?.feet && !jumpFlight && !armorRt && !dashRt && !summonRt) support.follow(terrainMap, combatRobotPos(), st.feet);
     const targetId = ensureRoamCombatTarget();
     const target = combatArena?.targets.find(t => t.id === targetId);
-    if (target?.alive) roamer.update(dt);
+    roamer.update(dt);
     const t = roamer.getState();
     if (target) {
       target.x = t.x; target.y = t.y; target.z = t.z;
@@ -2612,18 +2644,16 @@ async function boot(): Promise<void> {
     terrainClock = sim.clock;
 
     // 橙色巡游玩家（目标，属于被缩放世界；相对 Boss 是正常人体型）
-    const alive = !!combatArena?.targets.find(t => t.id === roamCombatTargetId)?.alive;
     const roam = roamer.getState();
-    if (alive && dashRt instanceof DashAttack) {
+    if (dashRt instanceof DashAttack) {
       const t = Math.max(0, Math.min(1, (dashRt.motion.elapsed - DASH.crouch) / 1.1));
       viewer.actionFocus = { x: roam.x, y: roam.y + terrainMap.worldScale, z: roam.z, blend: t * t * (3 - 2 * t) };
     } else viewer.actionFocus = null;
     roamView.sync(roam, rdt);
-    roamView.group.visible = alive;
     const snap = chaseDirector.getSnapshot();
     const chaseDec = chaseEnabled ? snap.decision : null;
     if (rdt > 0 && preview.visible && ownsWalk('free')) updateFreeArcTrail();
-    chaseLockRing.visible = !!chaseDec && alive;
+    chaseLockRing.visible = !!chaseDec;
     if (chaseDec) {
       const active = combatDirector?.active;
       chasePath.update(terrainMap, snap, { x: c.x, y: support.y, z: c.z }, active && !active.released ? active.aim : undefined);
@@ -2695,11 +2725,12 @@ async function boot(): Promise<void> {
     const active = combatDirector?.active;
     if (!active) return;
     sim.combatArmsActive = true;
-    const poses = combatArmPoses(active.kind, active.t, active.spec, combatAttackHand);
+    const aimYaw = active.kind === 'bombThrow' ? wrapYaw(heading(active.origin, active.aim) - active.origin.yaw) : 0;
+    const poses = combatArmPoses(active.kind, active.t, active.spec, combatAttackHand, aimYaw);
     applyArmPose(control.manual, 'l', poses.l);
     applyArmPose(control.manual, 'r', poses.r);
     // 行走伺服保留腰部的平衡控制，站定投弹可以借腰发力。
-    control.setCombatTorsoTwist(control.walkActive ? 0 : combatTorsoPose(active.kind, active.t, active.spec).twist);
+    control.setCombatTorsoTwist(control.walkActive ? 0 : combatTorsoPose(active.kind, active.t, active.spec, aimYaw).twist);
   }
 
   function combatUpdateFrame(dt: number): void {

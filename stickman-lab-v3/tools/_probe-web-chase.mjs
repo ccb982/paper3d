@@ -1,4 +1,4 @@
-// npm run build && node tools/_probe-web-chase.mjs [range walk hop routeHop low dash farDash dodge jump reset stuck random flash]
+// npm run build && node tools/_probe-web-chase.mjs [range walk sword pursuit hop routeHop wall bomb low dash farDash dodge jump reset stuck random flash]
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import puppeteer from 'puppeteer-core';
@@ -10,12 +10,12 @@ const chrome = process.env.WEB_CHROME || [
 ].find(p => existsSync(p));
 if (!chrome) throw Error('请设置 WEB_CHROME');
 const server = process.env.WEB_URL ? null : await preview({ preview: { host: '127.0.0.1', port: 5390, open: false }, logLevel: 'error' });
-const targets = { range: [100, 0], walk: [-14, 0], hop: [2.3, 0], routeHop: [14, 0], low: [14, 0], dash: [5, 0],
+const targets = { range: [100, 0], walk: [-14, 0], sword: [14, 4], pursuit: null,
+  hop: [2.3, 0], routeHop: [14, 0], wall: [14, 0], bomb: [14, 0], low: [14, 0], dash: [5, 0],
   dodge: [5, 0], farDash: [22, 0], jump: [55, 0], flash: [55, 0], reset: [-6, 0], stuck: [14, 0], random: null };
 let browser;
 try {
   const url = new URL(process.env.WEB_URL ?? server.resolvedUrls.local[0]);
-  url.searchParams.set('seed', process.env.CHASE_SEED ?? '3009');
   url.searchParams.set('terrainSeed', '3009');
   browser = await puppeteer.launch({ executablePath: chrome, headless: true, protocolTimeout: 600000,
     defaultViewport: { width: 800, height: 600 },
@@ -23,6 +23,7 @@ try {
       '--disable-renderer-backgrounding', '--enable-unsafe-swiftshader'] });
   for (const kind of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(targets)) {
     if (!(kind in targets)) throw Error(kind);
+    url.searchParams.set('seed', kind === 'pursuit' ? '1' : process.env.CHASE_SEED ?? '3009');
     const errors = [];
     const page = await browser.newPage();
     page.on('pageerror', e => errors.push(e.message));
@@ -35,12 +36,14 @@ try {
         const before = fn => original(now => {
           if (window.__CHASE_API && window.requestAnimationFrame === before) {
             window.requestAnimationFrame = original;
+            // 另外保留旧版玩家出生在四格外的实战回放，覆盖撞击重组、肘击和反向起步。
+            if (kind === 'pursuit' || kind === 'random') window.__ROAM_API.teleport(window.__TERRAIN_API.map.cell * 4, 0);
             if (target) {
               const terrain = window.__TERRAIN_API.map;
               for (let i = -16; i < 170; i++) for (let j = -4; j <= 4; j++) {
                 const tile = terrain.tileAt((i + 0.5) * terrain.cell, (j + 0.5) * terrain.cell);
                 tile.chunk.heights[tile.index] = i < 1 ? 0 : kind === 'hop' ? 0.61 : kind === 'low' ? 0.6
-                  : kind === 'routeHop' && i === 2 ? 0.8 : 0;
+                  : kind === 'routeHop' && i === 2 ? 0.8 : kind === 'wall' && i === 2 || kind === 'bomb' && i === 6 ? 2 : 0;
               }
               window.__ROAM_API.enable(false);
               window.__ROAM_API.teleport(...target);
@@ -146,6 +149,74 @@ try {
           check(state().torsoHp === h-10 && !re() && Math.cos(pos().yaw)<-0.9, '取剑重置了朝向、站位或血量');
           return { steps: state().pilot.walks, turnSteps: state().pilot.turnSteps, lateral, facing, torsoHp: h-10 };
         }
+        if (kind === 'sword' || kind === 'pursuit') {
+          // 斜向起步与实战大转弯后重新拔剑。检查真实闭步和位移，不能只看队列里的 walk。
+          await until(()=>state().attack==='swordWave',kind==='sword'?6:26);
+          const start = pos(), startTime = clock(), initialSteps = state().pilot.walks;
+          const shots = [];
+          let firstStep = null;
+          const advancing = () => {
+            const s = state();
+            check(s.weapon==='knife' && s.decision.type==='walk' && s.snapshot.failures===0
+              && (!re() || re().finished && re().cause==='impact'),
+              '持剑行走中断 '+JSON.stringify([s.pilot, s.watchdog, s.snapshot.failures, re()?.cause]));
+            if (firstStep===null && s.pilot.walks>initialSteps) firstStep=clock()-startTime;
+          };
+          for (let i=0;i<(kind==='sword'?3:1);i++) {
+            await until(()=>{ advancing(); return state().attack==='swordWave'; }, 3);
+            const before = state().pilot.walks;
+            await until(()=>{ advancing(); return !state().attack; }, 4);
+            const end = state().pilot.walks;
+            check(end-before>=2, '挥剑期间没有连续走步');
+            const from = pos(), t = clock();
+            await until(()=>{ advancing(); return state().pilot.walks>=end+2; }, 1.8);
+            const advance = Math.hypot(pos().x-from.x,pos().z-from.z);
+            check(advance>=0.10 && !state().attack,'收招后没有继续往前走 '+advance);
+            shots.push({ during:end-before, after:state().pilot.walks-end, time:clock()-t, advance });
+          }
+          if (kind==='pursuit') {
+            // 移动玩家走到高台后需要允许小跳。起跳前和落地后仍要持剑走，目标不可丢失。
+            await until(()=>{
+              check(state().playerVisible && state().snapshot.target && state().snapshot.predicted
+                && state().snapshot.failures===0 && (re()?.finished || !re()) && state().weapon==='knife',
+                '移动目标追击失效 '+JSON.stringify([re()?.cause,state().snapshot.failures,state().weapon]));
+              return state().pilot.walks-initialSteps>=19 && state().pilot.mode==='walk' && state().playerHp<100;
+            },20);
+          }
+          const steps=state().pilot.walks-initialSteps, travel=Math.hypot(pos().x-start.x,pos().z-start.z);
+          check(firstStep!==null && firstStep<2.6 && steps>=19 && travel>1.5, '首步或净位移不足 '+JSON.stringify({firstStep,steps,travel}));
+          return {firstStep,steps,travel,shots};
+        }
+        if (kind === 'bomb') {
+          check(initial.type==='equip' && initial.action.weapon==='bomb','远墙未先取弹');
+          await until(()=>state().summonPhase==='grab',4);
+          g.__ROAM_API.teleport(-14,0);
+          await until(()=>state().weapon==='bomb',3);
+          const t=clock();
+          await until(()=>state().attack==='bombThrow',0.15);
+          check(state().decision.action.to.x< -13 && state().pilot.walks===0,'没有按取弹后的玩家位置起手');
+          await until(()=>g.__SQC_COMBAT?.projectiles.some(p=>p.kind==='bomb'),1);
+          const release=clock()-t;
+          check(release>0.54 && release<0.73 && state().weapon==='none' && !g.__SQC_HELD_PROP && !state().discarded,
+            '没有把手中炸弹交给弹道层 '+release);
+          await until(()=>g.__SQC_COMBAT.projectiles.some(p=>p.kind==='bomb' && p.x< -6),1);
+          await until(()=>hp()===52,1.5);
+          check(!re() && !g.__SQC_COMBAT.projectiles.some(p=>p.kind==='bomb'), '炸弹未引爆或重组');
+          const from=pos();
+          await until(()=>state().pilot.walks>=3, 5);
+          const travel=Math.hypot(pos().x-from.x,pos().z-from.z);
+          check(travel>0.15 && !re() && state().snapshot.failures===0, '投出后没有空手走步');
+          return { release, hp:hp(), aimX:-14, steps: state().pilot.walks, travel };
+        }
+        if (kind === 'wall') {
+          check(initial.type==='walk' && state().snapshot.pending.some(o=>o.action.kind==='hop'), '高墙前必须预排走近和跨障');
+          await until(()=>state().decision?.type==='hop',15);
+          const steps=state().pilot.walks, {to}=state().decision.action;
+          check(steps>=5 && to.x>g.__TERRAIN_API.map.cell*3 && to.y===0, '未跨过挡剑气的高墙');
+          await until(()=>state().attack==='swordWave' && state().pilot.walks>=steps+2,12);
+          check(!re() && pos().x>to.x,'落地没有继续持剑进攻');
+          return { steps, to, resumed:state().pilot.walks };
+        }
         if (kind === 'routeHop') {
           const cell = g.__TERRAIN_API.map.cell;
           const path = state().snapshot.pending.map(o=>o.action.kind).reverse();
@@ -200,6 +271,7 @@ try {
           let lastId = kind === 'range' ? state().decision.actionId : -1, prev = null, throws = 0, discarded = false, lines = 0, carry = false;
           let lastWalks = 0, closed = 0, waves = 0, firedInMotion = 0, liftAt = null;
           let damage = 0, ranged = 0, lastRe = null, liftStarted = null;
+          let zero = null, trackedSteps = 0, trackedDistance = 0;
           const errors = [];
           const startedAt = performance.now(), startClock = clock();
           while (true) {
@@ -248,6 +320,15 @@ try {
             }
             prev = a?.kind;
             if (a?.kind === 'bombThrow' && a.released) check(s.weapon === 'none' && !g.__SQC_HELD_PROP,'投出后仍持有炸弹');
+            if (s.playerHp === 0) {
+              check(s.playerVisible && (re() && !re().finished || s.snapshot.target && s.snapshot.predicted),
+                '血量归零导致玩家或目标位置消失');
+              if (!zero && s.weapon==='knife' && order?.type==='walk') zero={x:s.target.x,z:s.target.z,closed};
+              if (zero) {
+                trackedSteps=Math.max(trackedSteps,closed-zero.closed);
+                trackedDistance=Math.max(trackedDistance, Math.hypot(s.target.x-zero.x,s.target.z-zero.z));
+              }
+            } else zero=null;
             if (s.playerHp !== health.at(-1)) {
               const loss = health.at(-1)-s.playerHp;
               if (loss > 0) {
@@ -274,6 +355,7 @@ try {
           check(lines > 2 && closed >= 5 && firedInMotion && carry,'未画出路线或未持剑走步');
           if (kind === 'random') {
             check(closed >= 40 && firedInMotion >= 4, '实战连续走步不足 '+JSON.stringify({closed, firedInMotion, attacks, uses}));
+            check(trackedSteps>0 && trackedDistance>0.25, '玩家受击期间没有继续移动和闭步');
             check(waves >= 2 && throws > 0 && ranged > damage/2,'主要伤害来源异常 '+ranged+'/'+damage);
           } else if (kind === 'low') {
             check(!uses.jump.length && !uses.hop.length && !uses.dash.length, '低台阶滥用技能');
@@ -287,7 +369,7 @@ try {
             check(stages.slice(0,3).every(seq => seq.filter(x => x !== 'brace').join() === 'crouch,conjure,grab,rise,settle'), '取物阶段缺失 '+JSON.stringify(stages));
             check(health.slice(0,5).join() === '100,78,56,8,0','百米伤害未生效 '+health);
           }
-          return { equips, attacks, health, closed, lines, firedInMotion, uses, liftAt, ranged, damage };
+          return { equips, attacks, health, closed, lines, firedInMotion, uses, liftAt, ranged, damage, trackedSteps, trackedDistance };
         }
         check(initial.type === 'dash' && !('to' in initial.action), '冲刺仍有规划落点');
         if (kind === 'reset') {

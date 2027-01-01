@@ -52,7 +52,7 @@ export const ATTACK_SPECS: Record<AttackKind, AttackSpec> = {
   },
   bombThrow: {
     kind: 'bombThrow', label: '投掷炸弹', weapon: 'bomb',
-    minRange: 0.2, maxRange: HAIMAO_RANGE, areaRadius: 1.55, damage: 48,
+    minRange: 0, maxRange: HAIMAO_RANGE, areaRadius: 1.55, damage: 48,
     windup: 0.62, duration: 1.16, cooldown: 1.0,
     projectileSpeed: 14.0, bombRadius: 1.55,
   },
@@ -290,9 +290,8 @@ export class CombatArena {
   selectAttack(weapon: CombatWeapon, dist: number): AttackPlan {
     const dash = ATTACK_SPECS.dashImpact;
     if (weapon === 'bomb') {
-      if (dist >= ATTACK_SPECS.bombThrow.minRange && dist <= ATTACK_SPECS.bombThrow.maxRange) return 'bombThrow';
-      if (dist >= dash.minRange && dist <= dash.maxRange) return 'dashImpact';
-      return dist < ATTACK_SPECS.bombThrow.minRange ? 'punch' : 'approach';
+      // 玩家贴到脚下也要将手里的炸弹投出，不能改成空手拳击。
+      return dist <= ATTACK_SPECS.bombThrow.maxRange ? 'bombThrow' : 'approach';
     }
     if (weapon === 'knife') {
       if (dist <= ATTACK_SPECS.swordSlash.maxRange) return 'swordSlash';
@@ -360,7 +359,10 @@ export class CombatArena {
     const dmg = Math.round(damage);
     b.hp = Math.max(0, b.hp - dmg);
     b.hitFlash = 1;
-    const killed = b.hp <= 0;
+    // 巡游玩家由场景驱动。实验场只循环血条，不能让球靶的死亡流程移除目标或清空速度。
+    const refill = b.external && this.autoRespawn;
+    const killed = b.hp <= 0 && !refill;
+    if (refill && b.hp <= 0 && b.respawnT <= 0) b.respawnT = this.respawnDelay;
     const hit: CombatHit = {
       kind: by, targetId: b.id, x: b.x, z: b.z, damage: dmg, hp: b.hp, maxHp: b.maxHp, killed,
     };
@@ -431,6 +433,10 @@ export class CombatArena {
           if (t.respawnT <= 0) this.respawnBall(t);
         }
         continue;
+      }
+      if (t.external && this.autoRespawn && t.hp <= 0) {
+        t.respawnT = Math.max(0, t.respawnT - step);
+        if (!t.respawnT) t.hp = t.maxHp;
       }
       if (t.frozen) {
         if (!t.external) t.y = this.groundY;

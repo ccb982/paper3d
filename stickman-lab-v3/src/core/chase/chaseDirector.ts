@@ -5,7 +5,7 @@ import { chooseIntercept, inReach, TargetTracker } from './chasePredictor';
 import { rangedIntercept } from './ranged';
 import { dashInRange } from './skills';
 import { planChaseRoute } from './chasePlanner';
-import { jumpArc } from './jumpRoute';
+import { jumpArc, obstacleAhead } from './jumpRoute';
 import { canStand, distance, heading, needsJump, wrapYaw } from './groundSupport';
 
 function lock(action: ChaseAction): ChaseAction {
@@ -89,11 +89,12 @@ export class ChaseDirector {
   }
 
   private canStrike(action: AttackAction, { robot, caps }: ChaseInput, target: TargetSnapshot): boolean {
-    if (distance(robot, target) >= 0.25 && Math.abs(wrapYaw(heading(robot, action.to) - robot.yaw)) > this.cfg.faceTol) return false;
+    if (action.ranged !== 'bombThrow' && distance(robot, target) >= 0.25
+      && Math.abs(wrapYaw(heading(robot, action.to) - robot.yaw)) > this.cfg.faceTol) return false;
     if (action.ranged) {
       if (!caps.canAttack || !caps.ranged?.ready ||
         caps.ranged.weapon !== (action.ranged === 'swordWave' ? 'knife' : 'bomb')) return false;
-      const aim = rangedIntercept(this.terrain, robot, target, action.ranged);
+      const aim = rangedIntercept(this.terrain, robot, target, action.ranged, 0, caps.ranged.weapon === 'bomb');
       return !!aim && distance(aim, action.to) <= 0.16 && Math.abs(aim.y - action.to.y) < 0.1;
     }
     return inReach(this.terrain, robot, target, caps)
@@ -119,6 +120,8 @@ export class ChaseDirector {
         if (!canStand(this.terrain, action.to)) return false;
         if (action.kind === 'hop') {
           if (!caps.canHop || d > this.cfg.hopMax + 1e-6 || !needsJump(this.terrain, robot, action.to)) return false;
+          if (caps.ranged?.followingWave && !obstacleAhead(this.terrain, robot, { ...target, y: target.groundY },
+            this.cfg.hopWhileSwinging)) return false;
           // 玩家在本步收脚期间已换位，或高差改变，必须用最新观测重新选起跳点和落点。
           if (!this.plannedTarget || distance(this.plannedTarget, target) > 0.3
             || Math.abs(this.plannedTarget.groundY - target.groundY) > this.terrain.stepHeight + 1e-6) return false;

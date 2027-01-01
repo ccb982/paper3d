@@ -16,7 +16,9 @@ export interface ArcSegmentTuning {
   /** 换重参考的上限。只限制参考，不超时放行。 */
   maxLoadTime: number;
   /** 连续步接重时，从新脚心朝两脚中点内收的比例，分身体前向和侧向。 */
-  loadInset: Readonly<{ forward: number; lateral: number }>;
+  loadInset: Readonly<{ forward: number; lateral: number; carryFirst: number }>;
+  /** 换重末段用实测支撑余量控制送重。压力中心修正量以米为单位。 */
+  transfer: Readonly<{ ramp: number; reserve: number; maxCop: number; extraTime: number }>;
   /** 两脚接触时，给新落地脚预留的最小目标载荷份额。 */
   landingShare: number;
   /** 错步重启的内收上限（m）。手中负载额外预留制动行程，只作用于首步准备。 */
@@ -96,7 +98,8 @@ export const ARC_SEGMENT_TABLE: readonly ArcSegmentTuning[] = Object.freeze([
     ds: 0.15,
     loadTime: 0.20,
     maxLoadTime: 0.32,
-    loadInset: Object.freeze({ forward: 0, lateral: 0.41 }),
+    loadInset: Object.freeze({ forward: 0, lateral: 0.41, carryFirst: 0.25 }),
+    transfer: Object.freeze({ ramp: 0.46, reserve: 0.02, maxCop: 0.048, extraTime: 0.16 }),
     landingShare: 0.16,
     startStop: Object.freeze({
       loadScale: 1.25, minStopTime: 0.5, maxLoadTime: 1.85, holdKp: 28,
@@ -171,6 +174,8 @@ export interface WalkCycleInput {
   /** null 表示持续输入，直到收到停步。有限步数只用于终止命令。 */
   readonly count: number | null;
   readonly readYaw: (index: number) => number;
+  /** 接有余势的动作时，按实测双支撑状态规划首步换重，并从准备期启用水平支撑。 */
+  readonly preload?: boolean;
   /** 真实换重闭合后才调用。返回 false 时收稳双脚，不再读下一步。 */
   readonly onHandoff?: (closedCount: number) => boolean;
 }

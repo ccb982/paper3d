@@ -362,6 +362,11 @@ for (const r of WALK_CYCLE_TABLE) {
     rotYaw(-end.bodyYaw, { x: p.x - support.footX, z: p.z - support.footZ });
   near(local(goal).x, local(end.center).x * r.loadInset.forward);
   near(local(goal).z, local(end.center).z * r.loadInset.lateral);
+  const loaded = c.load(end, false, true)!;
+  const carryGoal = local(loaded.sample(loaded.loadTime).xcomRef);
+  near(carryGoal.z, local(end.center).z * r.loadInset.carryFirst);
+  near(carryGoal.x, local(goal).x);
+  assert.ok(Math.abs(carryGoal.z) < Math.abs(local(goal).z));
   assert.deepEqual(read, [0]);
   const load = c.load(end, true);
   assert.ok(load);

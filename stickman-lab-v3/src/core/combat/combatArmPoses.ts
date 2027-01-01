@@ -13,7 +13,7 @@ function shifted(base: ArmPose, d: Partial<Record<keyof ArmPose, number>>): ArmP
 }
 
 /** 躯干配合：转腰(axis1) + 俯仰/侧倾(axis2)，单位 rad，按脊柱三段均分。 */
-export function combatTorsoPose(kind: AttackKind, t: number, spec: AttackSpec): { twist: number; pitch: number } {
+export function combatTorsoPose(kind: AttackKind, t: number, spec: AttackSpec, aimYaw = 0): { twist: number; pitch: number } {
   const wind = Math.max(0.01, spec.windup);
   const dur = Math.max(wind + 0.05, spec.duration);
   if (kind === 'swordSlash') {
@@ -30,7 +30,8 @@ export function combatTorsoPose(kind: AttackKind, t: number, spec: AttackSpec): 
     const whip = smooth(clamp01((t - (wind - 0.03)) / 0.24));
     const recover = smooth(clamp01((t - (dur - 0.28)) / 0.28));
     return {
-      twist: (0.64 * coil - 0.96 * whip) * (1 - recover),
+      twist: ((0.64 * coil - 0.96 * whip) * (1 - 0.65 * clamp01(Math.abs(aimYaw)))
+        + Math.max(-0.5, Math.min(0.5, aimYaw * 0.55)) * coil) * (1 - recover),
       pitch: (-0.08 * coil + 0.26 * whip) * (1 - recover),
     };
   }
@@ -53,7 +54,7 @@ export function combatTorsoPose(kind: AttackKind, t: number, spec: AttackSpec): 
 }
 
 /** 攻击动作的手臂目标：动作大、有蓄力与随挥；躯干配合见 combatTorsoPose。 */
-export function combatArmPoses(kind: AttackKind, t: number, spec: AttackSpec, hand: 'l' | 'r' = 'r'): { l: ArmPose; r: ArmPose } {
+export function combatArmPoses(kind: AttackKind, t: number, spec: AttackSpec, hand: 'l' | 'r' = 'r', aimYaw = 0): { l: ArmPose; r: ArmPose } {
   const wind = Math.max(0.01, spec.windup);
   const dur = Math.max(wind + 0.05, spec.duration);
   if (kind === 'punch') {
@@ -117,8 +118,13 @@ export function combatArmPoses(kind: AttackKind, t: number, spec: AttackSpec, ha
     const neutral = holdPose(other, 'bomb');
     const guardOther = guardPose(other);
     // 蓄力：投弹手举过头顶向后引，另一手前指瞄准；挥出：过肩前甩；随挥：手臂下压。
-    const windup = pose([-s * 0.92, s * 0.32, 1.72], [s * 0.28, -s * 0.38, 1.05], [-s * 0.32, s * 0.02, -0.22]);
-    const release = shifted(reachPose(hand, 'bomb'), { shoulder2: 0.55, elbow2: 0.15 });
+    // 目标在背后时改为过肩后抛，手沿投掷方向随挥，双脚始终留在原处。
+    const side = Math.sin(aimYaw);
+    const back = Math.max(0, -Math.cos(aimYaw));
+    const windup = pose([-s * 0.92, s * 0.32 + side * 0.24, 1.72 + 0.42 * back],
+      [s * 0.28, -s * 0.38, 1.05], [-s * 0.32, s * 0.02, -0.22]);
+    const reach = shifted(reachPose(hand, 'bomb'), { shoulder1: side * 0.42, shoulder2: 0.55, elbow2: 0.15 });
+    const release = mixPose(reach, shifted(windup, { shoulder2: 0.42, elbow2: -0.68 }), back);
     const follow = shifted(release, { shoulder0: -s * 0.25, shoulder2: -0.65, elbow2: 0.65 });
     const coil = smooth(clamp01(t / (wind * 0.82)));
     const whip = smooth(clamp01((t - (wind - 0.03)) / 0.24));

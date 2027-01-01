@@ -76,6 +76,8 @@ export function planChaseRoute(
   let hopped = false;
   const hop = () => {
     if (hopped || !caps.canHop || actions.length >= 64) return false;
+    // 剑气仍在挥动或刚收招时，朝障碍再走近一些，避免提前收脚等上身结束。
+    if (caps.ranged?.followingWave && !obstacleAhead(terrain, from, destination, cfg.hopWhileSwinging)) return false;
     const action = obstacleHop(terrain, from, destination, cfg);
     if (!action) return false;
     push(action);
@@ -123,9 +125,16 @@ export function planChaseRoute(
     walk(destination, false);
     return actions;
   }
-  // 剑气被墙挡住时，近墙直接走过去跨障。远墙可先投弹，收招后的走步不要反复被取弹打断。
+  // 取物或投完后先走出一段。没有安全步时保留原本可出的招，不在墙前等步数。
+  const ranged = caps.ranged;
+  if (ranged?.advanceBeforeEquip && goal.ranged
+    && ranged.weapon !== (goal.ranged === 'swordWave' ? 'knife' : 'bomb')) {
+    walk(destination, false);
+    if (actions.length) return actions;
+  }
+  // 近墙先走过去跨障。空手已在接近时保持步行；持剑走到远墙前仍可换弹压制。
   if (!throwing && blocked && goal.ranged === 'bombThrow' && caps.canHop
-    && (caps.ranged?.walking || !caps.ranged?.ready || caps.ranged.weapon === 'knife'
+    && (!ranged?.ready || ranged.followingWave || (ranged.walking && ranged.weapon === 'none')
       || obstacleAhead(terrain, start, player, cfg.hopMax))) {
     walk(destination, false);
     if (hopped || actions.length && (caps.ranged?.walking || !caps.ranged?.ready)) return actions;
@@ -135,8 +144,8 @@ export function planChaseRoute(
     yaw = start.yaw;
   }
   if (goal.attackNow) {
-    if (goal.ranged) {
-      if (!align(goal, true)) return actions;
+    if (goal.ranged && !throwing) {
+      if (goal.ranged === 'swordWave' && !align(goal, true)) return actions;
       const weapon = goal.ranged === 'swordWave' ? 'knife' : 'bomb';
       if (caps.ranged?.weapon !== weapon) {
         push({ kind: 'equip', weapon, from, to: from, distance: 0, endYaw: yaw, duration: 3.85, reason: 'EQUIP' });
@@ -151,7 +160,9 @@ export function planChaseRoute(
       if (first?.kind === 'walk') first.wave = wave;
       else actions.splice(index, 0, wave);
     } else {
-      attack();
+      // 已拿出的炸弹可以向侧后方过肩投出。不能抱着炸弹走一圈才肯投。
+      if (goal.ranged === 'bombThrow') actions.push(strike());
+      else attack();
       if (goal.ranged === 'bombThrow' && blocked) walk(destination, false);
     }
     return actions;

@@ -29,7 +29,12 @@ export const DEFAULT_CHASE_CONFIG = {
   playerRange: 50,
   /** 处于玩家射程内且剑气通畅时，先持剑连续压进，再考虑停下来换弹。 */
   swordWalkSteps: 32,
+  /** 剑气收招后至少再完成两步，之后才主动换武器或发起大位移。 */
+  swordFollowSteps: 2,
+  /** 走得通时，投完弹或刚拿剑先向下一次射击位置推进，避免站在原地反复取物。 */
+  advanceBeforeEquip: 4,
   hopApproach: 1.6,
+  hopWhileSwinging: 0.75,
   dashMin: 2.5,
   hopMax: 5,
   dashMax: 8,
@@ -105,7 +110,10 @@ export interface ChaseCapabilities {
   canTurn: boolean;
   /** 近战触及距离。远程招式另按各自的射程、弹速和地形判断。 */
   weaponReach: number;
-  ranged?: { preferred: RangedKind; ready: boolean; weapon: CombatWeapon; walking?: boolean };
+  ranged?: {
+    preferred: RangedKind; ready: boolean; weapon: CombatWeapon;
+    walking?: boolean; followingWave?: boolean; advanceBeforeEquip?: boolean;
+  };
   attackDuration?: number;
   attackLead?: number;
 }

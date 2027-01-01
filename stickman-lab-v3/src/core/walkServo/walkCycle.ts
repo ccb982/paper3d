@@ -153,7 +153,9 @@ export class WalkCycle {
       goal.z += inset * dz;
     } else if (!preparing && !stopping) {
       // 把接重参考放在新脚内侧，减小每步来回横摆。交接仍检验实测支撑区。
-      const { lateral, forward } = row.loadInset;
+      // 持物从并脚宽站起步时缺少连续步动量，第一步主动多送一段，避免停在新脚内缘外。
+      const { forward } = row.loadInset;
+      const lateral = carrying && c.index === 0 ? row.loadInset.carryFirst : row.loadInset.lateral;
       const dx = start.center.x - foot.footX, dz = start.center.z - foot.footZ;
       const fx = Math.cos(start.bodyYaw), fz = -Math.sin(start.bodyYaw);
       const adjust = (dx * fx + dz * fz) * (forward - lateral);

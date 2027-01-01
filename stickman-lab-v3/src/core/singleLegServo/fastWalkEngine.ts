@@ -44,7 +44,7 @@ import {
   type GaitReference, type GaitTrackingGains,
 } from '../walkServo/gaitReference';
 import { allocateTwoFootCop, azrMargin, buildAllowableZmpRegion, estimateFootLocalHalfExtents, swingComCompensation } from '../walkServo/supportCommand';
-import { soleMoment, solveWalkStage1 } from '../walkServo/walkStage1';
+import { soleMoment, solveWalkStage1, transferDrive } from '../walkServo/walkStage1';
 import { propose, PRI } from '../proposalBus';
 
 const envNum = (k: string, d: number): number => {
@@ -486,7 +486,7 @@ export class FastWalkEngine {
     this.swingDrop = 0;
     this.turnWidthCmd = clamp(envNum('SQC_FAST_TURN_CYCLE_WIDTH', 0.26), 0.16, 0.34);
     // 双脚前后错开或偏载时，先用实测双支撑接重，避免按默认站姿拽斜脚掌。
-    if (this.cycle?.row && !this.stopRequested && (front || Math.max(sf.footTilt, wf.footTilt) > 0.04)) {
+    if (this.cycle?.row && !this.stopRequested && (this.turnInput?.cycles?.preload || front || Math.max(sf.footTilt, wf.footTilt) > 0.04)) {
       // 错步停稳时的骨盆倾斜不应成为整条新命令的中立角。IK 从实测姿态过渡到直立。
       this.pelvisQ0 = qFromRotVec(0, yaw, 0);
       // 当前物理平面为 y=0。倾斜会把脚踝抬高，后续落地目标按平贴时的踝高封顶。
@@ -2190,6 +2190,15 @@ export class FastWalkEngine {
       pX += this.turnCycleCtl.feedback.copBiasX;
       pZ += this.turnCycleCtl.feedback.copBiasZ;
     }
+    // 本步的双支撑反馈一直有效到实际接住重量。宽站起步和后续闭步共用压力分配。
+    const loadingFoot = this.mode === 'prep' || this.mode === 'double';
+    const transfer = gait && loadingFoot && !this.stopRequested
+      ? transferDrive(st, sf, wf.fz, this.modeT - (this.mode === 'prep' ? this.prepEnd
+        : this.turnLoadCycle?.loadTime ?? gait.loadTime) - gait.transfer.extraTime, gait) : null;
+    if (transfer) {
+      pX += transfer.x;
+      pZ += transfer.z;
+    }
     const basePX = pX, basePZ = pZ;
     // Allocate total CoP over actual contacts through their real support polygon.
     const envPoly = (globalThis as { process?: { env?: Record<string, string> } }).process?.env ?? {};
@@ -2342,6 +2351,7 @@ export class FastWalkEngine {
     if (this.turnMode) {
       (globalThis as { __SQC_FAST_TURN_COP?: unknown }).__SQC_FAST_TURN_COP = {
         t: +this.t.toFixed(3), mode: this.mode, completed: this.completedSteps,
+        transfer,
         pDes: [+pX.toFixed(3), +pZ.toFixed(3)], cop: [+totalCop.x.toFixed(3), +totalCop.z.toFixed(3)],
         w: wrenches.map((q) => ({
           s: q.side, sh: +q.share.toFixed(3), cop: [+q.cop.x.toFixed(3), +q.cop.z.toFixed(3)],
@@ -2394,9 +2404,11 @@ export class FastWalkEngine {
     const stage1On = envNum('SQC_FAST_WALK_STAGE1', 1) !== 0;
     if (stage1On) {
       // 换重中途收到停步时，旧脚可能已卸载。先由新脚维持水平支撑，待旧脚重新接触再按双脚回中。
-      const activeSupport = this.mode === 'swing' && !this.stopRequested
+      const activeSupport = this.mode === 'prep' && this.turnInput?.cycles?.preload && !this.stopRequested
+        || this.mode === 'swing' && !this.stopRequested
         || this.mode === 'double' && (!this.stopRequested || !wf.contact);
-      const drive = gait && activeSupport ? { gain: gait.supportGain, cop: totalCop } : undefined;
+      const driveGain = activeSupport ? 1 : transfer?.gain ?? 0;
+      const drive = gait && driveGain ? { gain: gait.supportGain * driveGain, cop: totalCop } : undefined;
       const targets = wrenches.filter((q) => q.share > 1e-5).map((q) => {
         let ankleGain = Math.max(0, envNum('SQC_FAST_STANCE_ANKLE_FF_GAIN', 1.0));
         const lowGain = Math.max(0, envNum('SQC_FAST_STANCE_ANKLE_FF_LOW_GAIN', 1.0));

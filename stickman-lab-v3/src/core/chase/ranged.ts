@@ -3,6 +3,13 @@ import type { RouteTerrain } from '../movement/routePlanner';
 import type { ChaseConfig, ChasePoint, Intercept, TargetSnapshot } from './chaseTypes';
 import { distance, groundAt, needsJump, pointAt } from './groundSupport';
 
+/** 刚拔剑要先出手，挥剑和收招后的走步继续占用下肢。只在射程内推迟主动换招，越障仍可小跳。 */
+export function keepSwordMoving(weapon: CombatWeapon, waves: number, swinging: boolean, stepsAfterWave: number,
+  d: number, cfg: ChaseConfig): boolean {
+  return weapon === 'knife' && d >= ATTACK_SPECS.swordWave.minRange && d <= cfg.attackRange
+    && (waves === 0 || swinging || stepsAfterWave < cfg.swordFollowSteps);
+}
+
 /** 仅决定两种远程招式都可用时的偏好。剑气被遮挡时仍可直接用抛射。
  * 进入玩家射程后要边打边走，距离安全时可以停下来多用炸弹。
  */
@@ -15,7 +22,7 @@ export function preferredRanged(weapon: CombatWeapon, waves: number, steps: numb
 
 /** 只根据已观测的速度迭代求解前摇 + 飞行时间。起手前可重算，出手后不再追踪。 */
 export function rangedIntercept(terrain: RouteTerrain, origin: ChasePoint, target: TargetSnapshot,
-  kind: RangedKind, wait = 0): Intercept | null {
+  kind: RangedKind, wait = 0, bombInHand = false): Intercept | null {
   const spec = ATTACK_SPECS[kind], d = distance(origin, target);
   if (d < spec.minRange || d > spec.maxRange + 1e-6) return null;
   const delay = wait + spec.windup;
@@ -32,7 +39,8 @@ export function rangedIntercept(terrain: RouteTerrain, origin: ChasePoint, targe
   const from = { ...origin, y: origin.y + 1.2 };
   if (kind === 'swordWave') {
     if (!terrain.lineOfSight(from, { ...aim, y: aim.y + 0.95 }, 0.12).visible) return null;
-  } else if (bombArc(from, { ...aim, y: aim.y + 0.16 }, (x, z) => groundAt(terrain, x, z)) > MAX_BOMB_ARC) return null;
+  // 取弹前检查净空。取到手后玩家若绕入掩体，照常投出，由弹道层在首次碰地时引爆。
+  } else if (!bombInHand && bombArc(from, { ...aim, y: aim.y + 0.16 }, (x, z) => groundAt(terrain, x, z)) > MAX_BOMB_ARC) return null;
   return { ...aim, lead, eta: lead, score: 1 / (1 + 0.05 * lead), attackNow: true, ranged: kind };
 }
 
