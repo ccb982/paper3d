@@ -15,7 +15,7 @@ export const pointAt = (terrain: RouteTerrain, x: number, z: number): ChasePoint
 
 /** 落点必须有容纳两只脚的平顶。岩石的顶面与其他地块遵循同一个高度规则。 */
 export function canStand(terrain: RouteTerrain, p: ChasePoint, radius = STANCE_RADIUS): boolean {
-  if (!Number.isFinite(p.y)) return false;
+  if (!Number.isFinite(p.y)||terrain.wallClear&&!terrain.wallClear(p.x,p.z,p.y)) return false;
   const tolerance=terrain.supportTolerance??EPS;
   for (const dx of [-radius, 0, radius]) for (const dz of [-radius, 0, radius]) {
     const x=p.x+dx,z=p.z+dz,h=groundAt(terrain,x,z);

@@ -245,7 +245,7 @@
     },
     {
       "id": "floor_slab",
-      "name": "顶板",
+      "name": "脚板",
       "inputs": [
         {
           "itemId": "raw_rock",

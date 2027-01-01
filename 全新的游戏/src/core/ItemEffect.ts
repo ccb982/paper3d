@@ -129,7 +129,7 @@ effectRegistry.set('summon_cover', (_params, ctx) => {
   // ★ 部署「城墙 / 墙」：广播事件（variant 区分带孔城墙 / 实心墙）
   const variant = _params.variant === 'slab' ? 'slab' : _params.variant === 'wall' ? 'wall' : 'cover';
   eventBus.emit('cover_summon', { variant });
-  return { success: true, message: variant === 'slab' ? '已部署顶板' : variant === 'wall' ? '已部署墙' : '已部署城墙' };
+  return { success: true, message: variant === 'slab' ? '已部署脚板' : variant === 'wall' ? '已部署墙' : '已部署城墙' };
 });
 
 /**

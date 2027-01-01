@@ -16,7 +16,7 @@ import { combatArmPoses, combatTorsoPose } from '../core/combat/combatArmPoses';
 import { ChaseDirector } from '../core/chase/chaseDirector';
 import { HaimaoPilot, type PilotHost } from '../core/chase/haimaoPilot';
 import { cycleWalk, lookupArcSegment } from '../core/walkServo/arcSegmentTable';
-import { GroundSupport, canStand, needsJump, pointAt, recoveryPoint, heading, wrapYaw } from '../core/chase/groundSupport';
+import { GroundSupport, canStand, needsJump, pointAt, heading, wrapYaw } from '../core/chase/groundSupport';
 import { Flight } from '../core/chase/flight';
 import { DashAttack } from '../core/chase/dashAttack';
 import { SkillCooldowns } from '../core/chase/skills';
@@ -59,7 +59,10 @@ export function createHaimao(initial: Request) {
     return { sim, control, context: {sensors: control.sensors, bal: control.warner, body: sim.body, world: sim} };
   };
   let {sim, control, context} = createBody();
-  resetActor(sim, control, {targetX: 0, targetZ: 0, yaw: heading(origin, initial.player.available ? initial.player : initial.ship)});
+  let lastSafe=terrain.nearestSafe(0,0,support.standingY)??terrain.nearestSafe(0,0,support.standingY,12);
+  if(!lastSafe)throw Error('No safe Haimao spawn clear of sidewalls');
+  if(lastSafe)support.reset(terrain,lastSafe);
+  resetActor(sim, control, {targetX:lastSafe?.x??0,targetZ:lastSafe?.z??0, yaw: heading(origin, initial.player.available ? initial.player : initial.ship)});
   const dt = sim.dt;
   const impacts = new ImpactSolver();
   let sendRig = true;
@@ -279,7 +282,7 @@ export function createHaimao(initial: Request) {
           const face = target === player ? observed.player : {viewX:1,viewZ:0};
           return {x,y,z,vx,vz,viewX:face.viewX,viewZ:face.viewZ};
         },
-        floor:p => floor(p.x,p.z), baseY:() => support.y,
+        floor:p => terrain.bodyFloor(p.x,p.z,support.standingY), baseY:() => support.y,
         canSee:(boss,t) => terrain.lineOfSight({...t,y:target.y + 1.57*unit},{...boss,y:support.y + .85},.04).visible,
         clear:(p,q) => !needsJump(terrain,pointAt(terrain,p.x,p.z),pointAt(terrain,q.x,q.z)),
         travel:(p,attacking) => {
@@ -312,7 +315,11 @@ export function createHaimao(initial: Request) {
   }
 
   function reassemble(cause:'stuck'|'fall'|'impact') {
-    const at = recoveryPoint(terrain,center(),support.standingY), initialYaw = yaw();
+    const p=center(), at=terrain.nearestSafe(p.x,p.z,support.standingY)
+      ??(lastSafe&&terrain.wallClear(lastSafe.x,lastSafe.z,lastSafe.y)?lastSafe:null)
+      ??terrain.nearestSafe(p.x,p.z,support.standingY,12), initialYaw = yaw();
+    if(!at)throw Error('No safe Haimao recovery clear of sidewalls');
+    lastSafe=at;
     signals.push({type:'reassemble',cause,at});
     summon?.dispose(); dash?.dispose(); jump?.dispose(); recovery?.dispose();
     summon = dash = jump = recovery = null;
@@ -359,12 +366,28 @@ export function createHaimao(initial: Request) {
       (mode === 'idle' && target.alive && combat.cooldown <= 0);
     return check(pursuing ? 'pursue/' + steps : null);
   }
+  function constrainDown() {
+    const p=center();
+    if(terrain.wallClear(p.x,p.z,support.standingY))return;
+    const at=terrain.nearestSafe(p.x,p.z,support.standingY)
+      ??(lastSafe&&terrain.wallClear(lastSafe.x,lastSafe.z,lastSafe.y)?lastSafe:null)
+      ??terrain.nearestSafe(p.x,p.z,support.standingY,12);
+    if(!at)throw Error('No safe Haimao ragdoll position clear of sidewalls');
+    const dx=at.x-p.x,dz=at.z-p.z;
+    for(const rb of sim.body.allBodies){
+      const q=rb.translation(),v=rb.linvel();
+      rb.setTranslation({x:q.x+dx,y:q.y,z:q.z+dz},true);
+      rb.setLinvel({x:0,y:v.y,z:0},true);
+    }
+    support.reset(terrain,at);lastSafe=at;
+  }
   function tick() {
     const before = sim.clock;
     impacts.step(sim,summon?.frame?.yaw??0);
     if (downUntil !== null) {
       // Physics and already released projectiles continue. No AI, attacks or watchdog recovery.
       sim.advance(1);
+      constrainDown();
       combat.update(dt);
       support.advance(dt);
       if (sim.clock + 1e-8 >= downUntil) reassemble('fall');
@@ -395,6 +418,13 @@ export function createHaimao(initial: Request) {
     }
     if (sim.clock <= before) { if (stalled(false)) reassemble('stuck'); return; }
     if (!recovery && !sim.controlledFlight) {
+      const p=center();
+      // Actual gait/impact drift is authoritative. Replan from a safe standing point rather
+      // than relying solely on the predicted footstep or falling through the terrain proxy.
+      if(!terrain.wallClear(p.x,p.z,support.standingY)){
+        reassemble('stuck');return;
+      }
+      lastSafe={x:p.x,z:p.z,y:support.standingY};
       sim.body.com(com);
       // 身体已落到接近地面时，立即终止还在执行的上身招式。保留实际跌倒/重组，
       // 已发射的投射物继续由 arena 推进，不强行改任何骨骼姿态或血量。
@@ -405,6 +435,11 @@ export function createHaimao(initial: Request) {
       fallen = down ? fallen + dt : 0;
       if (fallen >= .15) { enterDown(); return; }
     } else fallen = 0;
+    // A newly opened wall or unsafe low flight is checked before publishing the pose.
+    if(!recovery&&sim.controlledFlight&&(jump?.phase==='air'||dash?.motion.phase==='approach'||dash?.motion.phase==='strike')){
+      const p=center(),bottom=support.y+Math.max(0,p.y-.94);
+      if(!terrain.bodyVolumeClear(p.x,p.z,bottom,bottom+1.8)){reassemble('stuck');return;}
+    }
     if (fallen === 0 && stalled(true)) reassemble('stuck');
     terrain.setReference(support.standingY);
     support.advance(dt);

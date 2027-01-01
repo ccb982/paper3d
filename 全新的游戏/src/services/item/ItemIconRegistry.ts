@@ -7,6 +7,7 @@
 // ============================================================
 
 import { ItemManager } from '../../systems/inventory/ItemManager';
+import { SLAB_ICON_URL } from '../../config/coverGeometry';
 import { loadSixBrotherIcons, compositeFrameToCanvas } from './BasicMaterialsIcons';
 import { loadGatherIcons } from './GatherIcons';
 import { getDroneIconAnimator, DroneIconAnimator } from './DroneIcon';
@@ -49,7 +50,6 @@ export function registerDynamicIcon(itemId: string, asset: Asset | FtxAsset, fra
 // here (the registry must not import the relic configuration at runtime).
 const STATIC_IMAGE_ICON_SOURCES: Record<string, string> = {
   ama10_hair: '/ui/ama10_hair.svg',
-  floor_slab: '/ui/floor_slab.svg',
 };
 
 const staticImageCanvases = new Map<string, { canvas: HTMLCanvasElement; ready: Promise<HTMLCanvasElement> }>();
@@ -81,6 +81,7 @@ function getStaticImageIcon(itemId: string): { canvas: HTMLCanvasElement; ready:
   return entry;
 }
 const FTX_ICON_SOURCES: Record<string, string> = {
+  floor_slab: SLAB_ICON_URL,
   potato: '/fx/土豆.ftx3.gz',
   monster_cat: '/fx/魔爪小猫.ftx3.gz',
   ifrit_residual_flame: '/fx/小火龙的残焰.ftx3.gz',

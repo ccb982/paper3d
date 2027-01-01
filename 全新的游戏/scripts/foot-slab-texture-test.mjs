@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import {createServer} from 'vite';
+import puppeteer from 'puppeteer-core';
+import {existsSync,statSync} from 'node:fs';
+import items from '../src/config/items.json' with {type:'json'};
+import recipes from '../src/config/craftRecipes.json' with {type:'json'};
+const asset=new URL('../public/fx/脚板.ftx3.gz',import.meta.url);
+assert.ok(statSync(asset).size<50*1024);
+assert.ok(statSync(new URL('../public/fx/土木老姐.ftx3.gz',import.meta.url)).size<50*1024);
+assert.equal(items.items.find(x=>x.id==='floor_slab').name,'脚板');
+assert.equal(recipes.recipes.find(x=>x.id==='floor_slab').name,'脚板');
+const chrome=[process.env.BROWSER_PATH,process.env.CHROME_PATH,'C:/Program Files/Google/Chrome/Application/chrome.exe'].find(p=>p&&existsSync(p));
+assert.ok(chrome);
+const server=await createServer({cacheDir:'node_modules/.vite-foot-slab-test',server:{host:'127.0.0.1',port:5565,strictPort:true,open:false,hmr:false,watch:null},plugins:[{name:'foot-slab-test',configureServer(s){s.middlewares.use('/__foot_slab_test',(_q,res)=>{res.setHeader('Content-Type','text/html');res.end('<!doctype html><html><body></body></html>');});}}]});
+let browser;
+try{
+ await server.listen();
+ browser=await puppeteer.launch({executablePath:chrome,headless:true,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader'],protocolTimeout:120000});
+ const page=await browser.newPage();const errors=[];page.on('pageerror',err=>errors.push(err.message));
+ await page.goto('http://127.0.0.1:5565/__foot_slab_test?touch='+ (process.env.TEST_TOUCH==='1'?'1':'0'));
+ const result=await page.evaluate(async()=>{
+   const THREE=await import('/node_modules/three/build/three.module.js');
+   const {CoverRenderer,coverBrickTexture}=await import('/src/services/render/CoverRenderer.ts');
+   const {SLAB_ICON_URL,SLAB_H}=await import('/src/config/coverGeometry.ts');
+   const {loadStaticItemIconCanvas}=await import('/src/services/item/ItemIconRegistry.ts');
+   const scene=new THREE.Scene();scene.background=new THREE.Color(0x303030);scene.add(new THREE.AmbientLight(0xffffff,2));
+   const a=new CoverRenderer(scene,false,SLAB_ICON_URL,true);a.setPosition(0,0,0);
+   const b=new CoverRenderer(scene,false,SLAB_ICON_URL,true);b.setPosition(6,0,0);
+   const batch=scene.getObjectByName('posterBatch:slab');
+   for(let i=0;i<200&&!batch.material.map;i++)await new Promise(r=>setTimeout(r,20));
+   if(!batch.material.map)throw Error('FTX poster missing');
+   const canvas=await loadStaticItemIconCanvas('floor_slab');
+   const d=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+   let transparent=0,yellow=0;for(let i=0;i<d.length;i+=4){if(!d[i+3])transparent++;if(d[i+3]>127&&d[i]>180&&d[i+1]>120&&d[i+2]<120)yellow++;}
+   const norm=batch.geometry.attributes.normal;const pos=batch.geometry.attributes.position;
+   let planeError=0;for(let i=0;i<pos.count;i++)planeError=Math.max(planeError,Math.abs(pos.getY(i)-SLAB_H-.012),Math.abs(norm.getY(i)-1));
+   const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});renderer.setSize(400,400);document.body.append(renderer.domElement);
+   const cam=new THREE.OrthographicCamera(-2.5,2.5,2.5,-2.5,.1,60);cam.position.set(0,10,0);cam.up.set(0,0,-1);cam.lookAt(0,0,0);
+   renderer.render(scene,cam);const pixels=new Uint8Array(400*400*4);const gl=renderer.getContext();gl.readPixels(0,0,400,400,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+   let painted=0;for(let i=0;i<pixels.length;i+=4)if(pixels[i]>180&&pixels[i+1]>120&&pixels[i+2]<120)painted++;
+   const count=batch.count;a.dispose();const c=new CoverRenderer(scene,false,SLAB_ICON_URL,true);c.setPosition(12,0,0);const reused=batch.count===count;
+   b.dispose();c.dispose();renderer.dispose();
+   const wall=new CoverRenderer(scene,false,'/fx/土木老姐.ftx3.gz');wall.setPosition(20,0,0);
+   const wallBatch=scene.getObjectByName('posterBatch:solid');
+   for(let i=0;i<200&&!wallBatch.material.map;i++)await new Promise(r=>setTimeout(r,20));
+   const wallIcon=await loadStaticItemIconCanvas('tumu_laojie');
+   const wallSize=[wallBatch.material.map.image.width,wallBatch.material.map.image.height];
+   wall.dispose();
+   return {size:[canvas.width,canvas.height],textureSize:[batch.material.map.image.width,batch.material.map.image.height],brick:coverBrickTexture().image.width,brickShared:coverBrickTexture()===coverBrickTexture(),wallSize,wallIconSize:[wallIcon.width,wallIcon.height],transparent,yellow,planeError,painted,count,reused,batches:scene.children.filter(x=>x.name==='posterBatch:slab').length};
+ });
+ console.log(result);assert.deepEqual(errors,[]);assert.deepEqual(result.size,[175,192]);assert.deepEqual(result.textureSize,result.size);assert.equal(result.brick,128);assert.ok(result.brickShared);assert.deepEqual(result.wallSize,[128,128]);assert.deepEqual(result.wallIconSize,result.wallSize);assert.ok(result.transparent>3000&&result.yellow>3000);assert.ok(result.painted>10000&&result.planeError<1e-5);assert.equal(result.batches,1);assert.equal(result.count,2);assert.ok(result.reused);console.log('PASS real FTX icon, top decal rendering, shared batch and disposal');
+}finally{await browser?.close();await server.close();}

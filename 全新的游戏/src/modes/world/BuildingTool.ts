@@ -74,7 +74,7 @@ export class BuildingTool {
         this.confirm=undefined;
         if(dismantle(target,this.items)){
           this.removed(target);
-          this.notify(target.variant==='wall'?'拆除墙 · 固原岩 +1':'拆除顶板 · 木料 +1');
+          this.notify(target.variant==='wall'?'拆除墙 · 固原岩 +1':'拆除脚板 · 木料 +1');
         }else this.notify('材料仓和背包空间不足，未拆除');
         this.controls.hide();dp.hide();return true;
       }
@@ -84,7 +84,7 @@ export class BuildingTool {
     let detail=plan?.error??(pose?pose.label+'  ·  '+pose.position.y.toFixed(2)+' m':'');
     if(this.confirm)detail=this.confirm.variant==='wall'?'返还 1 固原岩':'返还 1 木料';
     this.controls.update(kind,detail,this.alternate,this.floating,
-      target?(target.variant==='wall'?'墙':'顶板'):'',!!this.confirm,!!plan?.error);
+      target?(target.variant==='wall'?'墙':'脚板'):'',!!this.confirm,!!plan?.error);
     if(this.confirm){
       const t=this.confirm;
       dp.showBuilding(t.variant==='wall'?'wall':'slab',t.position,t.heading,0xff6948);

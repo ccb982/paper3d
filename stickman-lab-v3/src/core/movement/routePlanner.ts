@@ -8,6 +8,8 @@ export interface RouteTerrain {
   /** 特定实景高度场可提供站立容差及浮空板净空；实验室解析地形默认不变。 */
   readonly supportTolerance?:number;
   volumeClear?(x:number,z:number,bottom:number,top:number):boolean;
+  wallClear?(x:number,z:number,y:number):boolean;
+  bodyVolumeClear?(x:number,z:number,bottom:number,top:number):boolean;
   heightAtFor?(x:number,z:number,y:number):number;
   heightAt(x: number, z: number): number;
   kindAt(x: number, z: number): TerrainKind;

@@ -166,6 +166,6 @@ export function queryBuilding(q:BuildQuery):{hit?:BuildHit;plan?:BuildPlan}{
   if(![p.x,p.y,p.z,pose.heading].every(Number.isFinite) || Math.hypot(p.x-player.x,p.z-player.z)>DEPLOY_ITEM_RADIUS+.001
     || Math.abs(p.y-player.y)>DEPLOY_ITEM_RADIUS)error='超出建造范围';
   else if(parts.some(other=>overlaps(placed,other)))error='位置已占用';
-  else if(kind==='slab' && q.terrain(p.x,p.z,p.y)>p.y+.05)error='顶板埋入地形';
+  else if(kind==='slab' && q.terrain(p.x,p.z,p.y)>p.y+.05)error='脚板埋入地形';
   return {hit:visible,plan:{pose,error}};
 }

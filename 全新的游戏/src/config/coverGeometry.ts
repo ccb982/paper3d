@@ -4,6 +4,8 @@ export const COVER_H = 4.5;   // ★ 拉高（用户定 2026-09-29）：高过�
 export const COVER_T = 0.8;
 /** 顶板长宽与普通墙同模数，厚度低于角色可踏台阶。 */
 export const SLAB_H = 0.32;
+/** 脚板背包图标和世界顶面贴花共用同一份 FTX。 */
+export const SLAB_ICON_URL = '/fx/脚板.ftx3.gz';
 export type BuildKind = 'wall' | 'slab';
 export type CoverVariant = 'cover' | BuildKind;
 export const buildSize = {

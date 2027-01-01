@@ -1,4 +1,5 @@
 import { TerrainMap, type TerrainPoint } from '../core/terrain/terrainMap';
+import { HAIMAO_WALL_CLEARANCE, scanWallClear } from './wallClearance';
 import { METRES_PER_GAME_UNIT as unit, type HeightPatch } from './contract';
 
 function index(p:HeightPatch,x:number,z:number,clamp:boolean) {
@@ -15,9 +16,12 @@ export class TerrainWindow extends TerrainMap {
   private near?:HeightPatch;
   private far?:HeightPatch;
   private reference=0;
+  private wallCache=new Map<string,boolean>();
+  private envelopeCache=new Map<string,{ground:number; roofs:{roof:number;ceiling:number}[]}>();
   constructor(){super({stepHeight:.6*unit,queryStep:.5*unit});}
   patch(near?:HeightPatch,far?:HeightPatch){
     if(!this.near&&!this.far)this.reference=near?.referenceY??far?.referenceY??0;
+    if(near||far){this.wallCache.clear();this.envelopeCache.clear();}
     if(near)this.near=near;
     if(far)this.far=far;
   }
@@ -39,13 +43,82 @@ export class TerrainWindow extends TerrainMap {
     const {ground,roof,ceiling}=this.layers(x,z);
     return bottom>=ground-1e-6&&(!Number.isFinite(roof)||bottom>=roof-1e-6||top<=ceiling+1e-6);
   }
+  /** Near and far windows use different sample spacing. Cache conservative cell-centre queries;
+   * physics and path planning share the same 5m exclusion, refreshed on terrain patches. */
+  private clearanceCell(x:number,z:number) {
+    const n=this.near&&index(this.near,x,z,false);
+    const p=n!==undefined?this.near:this.far;
+    if(!p)return;
+    const ix=Math.floor((x-p.x)/p.spacing),iz=Math.floor((z-p.z)/p.spacing);
+    return {x:p.x+(ix+.5)*p.spacing,z:p.z+(iz+.5)*p.spacing,spacing:p.spacing,
+      key:(p===this.near?'n':'f')+'/'+ix+'/'+iz};
+  }
+  wallClear(x:number,z:number,y:number,extra=0) {
+    const c=this.clearanceCell(x,z);
+    if(!c)return true;
+    const key=c.key+'/'+y+'/'+extra;
+    const old=this.wallCache.get(key);if(old!==undefined)return old;
+    const clear=scanWallClear(c.x,c.z,HAIMAO_WALL_CLEARANCE+extra+c.spacing*Math.SQRT1_2,c.spacing,this.stepHeight,
+      (px,pz)=>this.heightAtFor(px,pz,y));
+    this.wallCache.set(key,clear);
+    return clear;
+  }
+  /** Cache a geometric envelope per sampled cell, independent of changing airborne altitude. */
+  private envelope(x:number,z:number){
+    const c=this.clearanceCell(x,z);if(!c)return;
+    const old=this.envelopeCache.get(c.key);if(old)return old;
+    const r=HAIMAO_WALL_CLEARANCE+c.spacing*Math.SQRT2,n=Math.ceil(r/c.spacing);
+    let ground=-Infinity;
+    const roofs=new Map<string,{roof:number;ceiling:number}>();
+    for(let j=-n;j<=n;j++)for(let i=-n;i<=n;i++){
+      if((i*i+j*j)*c.spacing*c.spacing>r*r)continue;
+      const h=this.layers(c.x+i*c.spacing,c.z+j*c.spacing);
+      ground=Math.max(ground,h.ground);
+      if(Number.isFinite(h.roof))roofs.set(h.roof+'/'+h.ceiling,{roof:h.roof,ceiling:h.ceiling});
+    }
+    const result={ground,roofs:[...roofs.values()]};
+    this.envelopeCache.set(c.key,result);return result;
+  }
+  /** Greatest support floor within the footprint; do not overwrite projectile height queries. */
+  bodyFloor(x:number,z:number,y:number){
+    const e=this.envelope(x,z);if(!e)return this.heightAtFor(x,z,y);
+    let h=e.ground;
+    for(const roof of e.roofs)if(y>=roof.roof-.6*unit)h=Math.max(h,roof.roof);
+    return h;
+  }
+  bodyVolumeClear(x:number,z:number,bottom:number,top:number){
+    const e=this.envelope(x,z);if(!e)return this.volumeClear(x,z,bottom,top);
+    if(e.ground>bottom+this.stepHeight)return false;
+    for(const {roof,ceiling} of e.roofs){
+      if(bottom<roof-1e-6&&top>ceiling+1e-6)return false;
+    }
+    return true;
+  }
+  nearestSafe(x:number,z:number,y:number,max=6){
+    const check=(px:number,pz:number)=>{
+      if((this.near||this.far)&&!(this.near&&index(this.near,px,pz,false)!==undefined)&&
+        !(this.far&&index(this.far,px,pz,false)!==undefined))return null;
+      const h=this.heightAtFor(px,pz,y);
+      return this.wallClear(px,pz,h)&&this.volumeClear(px,pz,h,h+1.8)?{x:px,z:pz,y:h}:null;
+    };
+    let fallback=check(x,z);
+    if(fallback&&Math.abs(fallback.y-y)<=this.stepHeight)return fallback;
+    for(let r=.25;r<=max;r+=.25)for(let i=0;i<24;i++){
+      const a=i*Math.PI/12,p=check(x+r*Math.cos(a),z+r*Math.sin(a));
+      if(p&&Math.abs(p.y-y)<=this.stepHeight)return p;
+      fallback??=p;
+    }
+    return fallback;
+  }
   override segmentBlocked(a:{x:number;z:number},b:{x:number;z:number}){
     const base=super.segmentBlocked(a,b);
     if(base.blocked)return base;
     const n=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.z-a.z)/(.5*unit)));
+    // Reserve a little stopping room for the real gait, but allow retreat from the margin.
+    const margin=this.wallClear(a.x,a.z,this.heightAt(a.x,a.z),unit)?unit:0;
     for(let i=1;i<=n;i++){
       const t=i/n,x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t,h=this.heightAt(x,z);
-      if(!this.volumeClear(x,z,h,h+1.8))
+      if(!this.wallClear(x,z,h,margin)||!this.volumeClear(x,z,h,h+1.8))
         return {...base,blocked:true,needJump:true,at:{x,z,h},blockedDir:'up' as const};
     }
     return base;

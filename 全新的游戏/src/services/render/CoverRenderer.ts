@@ -10,7 +10,6 @@
 import * as THREE from 'three';
 import { frostSurface } from './BlizzardWeather';
 import { MOBILE_RUNTIME } from '../../platform/RuntimeBudget';
-import {filterStaticMaterialCanvas} from './StaticMaterialTexture';
 import { FxRendererBase } from './FxRendererBase';
 import { loadFtxCached } from '../fx/AssetCache';
 import { compositeFrameToCanvas } from '../item/BasicMaterialsIcons';
@@ -37,7 +36,8 @@ export { COVER_W, COVER_H, COVER_T, COVER_SLIT_W, COVER_SLIT_Y0, COVER_SLIT_Y1 }
 /** 程序化灰砖贴图（模块级缓存；所有掩体/掩体弹共享） */
 let _brickTex: THREE.CanvasTexture | null = null;
 export function coverBrickTexture(): THREE.CanvasTexture {  if (_brickTex) return _brickTex;
-  const S = 256;
+  // PC 和手机统一真实 128²，避免手机在此基础上二次降采样。
+  const S = 128;
   const c = document.createElement('canvas');
   c.width = c.height = S;
   const ctx = c.getContext('2d');
@@ -51,23 +51,23 @@ export function coverBrickTexture(): THREE.CanvasTexture {  if (_brickTex) retur
     for (let r = 0; r < rows; r++) {
       const off = (r % 2) * (S / 8);
       for (let x = -S / 8; x < S; x += S / 4) {
-        const bx = x + off + 2;
-        const by = r * bh + 2;
-        const bw = S / 4 - 4;
-        const bhh = bh - 4;
+        const bx = x + off + 1;
+        const by = r * bh + 1;
+        const bw = S / 4 - 2;
+        const bhh = bh - 2;
         const shade = 128 + Math.floor(Math.random() * 26);
         ctx.fillStyle = `rgb(${shade},${shade + 3},${shade + 7})`;
         ctx.fillRect(bx, by, bw, bhh);
         // 砖面噪点（旧化）
         ctx.fillStyle = 'rgba(60,62,66,0.16)';
         for (let k = 0; k < (MOBILE_RUNTIME?0:10); k++) {
-          ctx.fillRect(bx + Math.random() * bw, by + Math.random() * bhh, 2, 2);
+          ctx.fillRect(bx + Math.random() * bw, by + Math.random() * bhh, 1, 1);
         }
       }
     }
     // 勾缝线
     ctx.strokeStyle = 'rgba(52,55,60,0.55)';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1;
     for (let r = 0; r <= rows; r++) {
       ctx.beginPath();
       ctx.moveTo(0, r * bh);
@@ -75,7 +75,7 @@ export function coverBrickTexture(): THREE.CanvasTexture {  if (_brickTex) retur
       ctx.stroke();
     }
   }
-  const tex = new THREE.CanvasTexture(filterStaticMaterialCanvas(c));
+  const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(2, 1);
@@ -191,18 +191,22 @@ interface PosterBatch {
   free: number[];
 }
 
-const POSTER_BATCH: Record<'slit' | 'solid', PosterBatch | null> = { slit: null, solid: null };
+type PosterKind = 'slit' | 'solid' | 'slab';
+const POSTER_BATCH: Record<PosterKind, PosterBatch | null> = { slit: null, solid: null, slab: null };
 
-function posterBatch(slit: boolean, iconUrl: string, scene: THREE.Scene): PosterBatch {
-  const kind = slit ? 'slit' : 'solid';
+function posterBatch(kind: PosterKind, iconUrl: string, scene: THREE.Scene): PosterBatch {
   const hit = POSTER_BATCH[kind];
   if (hit) {
     if (hit.mesh.parent !== scene) scene.add(hit.mesh); // 换场景（重开模式）：挂回去
     return hit;
   }
-  const size = slit ? 3.2 : 3.8;
+  const size = kind === 'slit' ? 3.2 : kind === 'slab' ? COVER_W * .9 : 3.8;
+  // 脚板为朝上的单张贴花：保持原图比例、不平铺，且仍走共享实例批。
   const geo = new THREE.PlaneGeometry(size, size);
-  geo.translate(0, 2.2, COVER_T / 2 + 0.02);
+  if (kind === 'slab') {
+    geo.rotateX(-Math.PI / 2);
+    geo.translate(0, SLAB_H + .012, 0);
+  } else geo.translate(0, 2.2, COVER_T / 2 + 0.02);
   const mat = new THREE.MeshBasicMaterial({
     transparent: true, opacity: 0, depthWrite: false, side: THREE.FrontSide,
   });
@@ -215,6 +219,11 @@ function posterBatch(slit: boolean, iconUrl: string, scene: THREE.Scene): Poster
   mesh.name = `posterBatch:${kind}`;
   scene.add(mesh);
   loadIconTexture(iconUrl, (tex) => {
+    if (kind === 'slab') {
+      const aspect = tex.image.width / tex.image.height;
+      // 贴花按原图长宽比缩进板面，替换资产时无需修改几何常量。
+      geo.scale(Math.min(1, aspect), 1, Math.min(1, 1 / aspect));
+    }
     mat.map = tex;
     mat.opacity = 0.96; // 载入完成才显形（未就绪时不出现白方块）
     mat.needsUpdate = true;
@@ -271,7 +280,7 @@ export class CoverRenderer extends FxRendererBase {
     // ★ 道具图标海报（2026-09-19 二次定调：放**正面 +Z，给敌人看**）
     //   ★ 2026-12-13：改为**实例批**（单向贴片、不需要排序）⇒ 全部掩体共用 2 次绘制
     if (iconUrl) {
-      const pb = posterBatch(slit, iconUrl, scene);
+      const pb = posterBatch(slab ? 'slab' : slit ? 'slit' : 'solid', iconUrl, scene);
       this.posterBatch = pb;
       this.posterSlot = allocPoster(pb);
       this.syncPoster(true);

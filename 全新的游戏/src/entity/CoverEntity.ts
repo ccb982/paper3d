@@ -11,7 +11,7 @@
 // ============================================================
 
 import type * as THREE from 'three';
-import { buildSize, type CoverVariant } from '../config/coverGeometry';
+import { SLAB_ICON_URL, buildSize, type CoverVariant } from '../config/coverGeometry';
 import { StructureEntity, type StructureOptions } from './StructureEntity';
 import type { EntityManager } from './EntityManager';
 import { addStaticObstacleRect, removeStaticObstacle } from '../services/physics/StaticObstacleRegistry';
@@ -449,7 +449,7 @@ export class CoverEntity extends StructureEntity {
   protected createRenderer(scene: THREE.Scene): CoverRenderer {
     // ★ 海报口径（2026-09-19 用户定调）：**玩家造的有海报，敌人造的没有**。
     //   城墙 = 不许笑的脸；墙 = 土木老姐的脸（资产在 public/fx/）
-    if(this.variant==='slab')return new CoverRenderer(scene,false,null,true);
+    if(this.variant==='slab')return new CoverRenderer(scene,false,this.poster ? SLAB_ICON_URL : null,true);
     const iconUrl = this.hasSlit
       ? '/characters/protagonist/不许笑.ftx3.gz'   // 城墙：不许笑（资产在 protagonist）
       : '/fx/土木老姐.ftx3.gz';                    // 墙：土木老姐
