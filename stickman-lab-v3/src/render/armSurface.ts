@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import type { BodyDef, Skeleton } from '../core/skeleton';
-import type { World } from '../core/world';
+interface ArmRig {
+  sk: Skeleton;
+  body: { indexByKey: Map<string, number> };
+  bodies: readonly { translation(): THREE.Vector3Like; rotation(): THREE.QuaternionLike }[];
+}
 import { BOMB_RADIUS, PALM_CENTER_FRACTION } from '../core/combat/handPoses';
 
 const fix = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
@@ -27,7 +31,7 @@ export class ArmFrames {
     }
   }
 
-  sync(world: World, alpha: number, chest?: { b: { segBody: number[] }; segT: Float64Array; qS?: Float64Array }): void {
+  sync(world: ArmRig, alpha: number, chest?: { b: { segBody: number[] }; segT: Float64Array; qS?: Float64Array }): void {
     // 与躯干蒙皮共享同一帧的肩座，避免站起和侧倾时肩部跳动。
     if (chest?.qS) {
       for (let i = 0; i < chest.b.segBody.length; i++) {
@@ -50,14 +54,14 @@ export class ArmFrames {
 
   private readonly rotation = new THREE.Quaternion();
 
-  private palm(world: World, side: 'l' | 'r', clearance: number, out: THREE.Vector3): THREE.Vector3 {
+  private palm(world: ArmRig, side: 'l' | 'r', clearance: number, out: THREE.Vector3): THREE.Vector3 {
     const i = world.body.indexByKey.get(`palm_${side}`)!;
     const { p, q } = this.bones[i]!;
     const dy = world.sk.bodies[i]!.length * (0.5 - PALM_CENTER_FRACTION);
     return out.set(clearance, dy, 0).applyQuaternion(q).add(p);
   }
 
-  propAnchor(world: World, kind: 'knife' | 'bomb', hand: 'l' | 'r', out: THREE.Vector3): THREE.Vector3 {
+  propAnchor(world: ArmRig, kind: 'knife' | 'bomb', hand: 'l' | 'r', out: THREE.Vector3): THREE.Vector3 {
     if (kind === 'bomb') return this.palm(world, hand, BOMB_RADIUS, out);
     return this.palm(world, 'l', 0, out).lerp(this.palm(world, 'r', 0, this.tmp), 0.5);
   }

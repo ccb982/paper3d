@@ -1,9 +1,12 @@
 import { defineConfig } from 'vite';
+import { fileURLToPath } from 'node:url';
 import wasm from 'vite-plugin-wasm';
 import topLevelAwait from 'vite-plugin-top-level-await';
 import { gameDevPort } from './scripts/game-dev-port.mjs';
 
 const gamePort = 5199;
+// 只暴露海猫的模块入口。Rapier 和 Three 由游戏提供，开发时也只解析一份。
+const lab = fileURLToPath(new URL('../stickman-lab-v3/',import.meta.url));
 
 export default defineConfig({
   // ★★ 独立缓存目录（2026-11-14）：默认是 `node_modules/.vite`，
@@ -14,7 +17,13 @@ export default defineConfig({
   //   设成项目内独立目录后，两个实例互不干扰。
   cacheDir: '.vite-game',
   plugins: [wasm(), topLevelAwait(), gameDevPort(gamePort)],
+  resolve: {
+    alias: {'@haimao': fileURLToPath(new URL('../stickman-lab-v3/src/haimao',import.meta.url))},
+    dedupe: ['three', '@dimforge/rapier3d'],
+  },
+  worker: {format:'es',plugins:()=>[wasm(),topLevelAwait()]},
   server: {
+    fs: { allow: ['.', lab+'src', lab+'node_modules/quadprog'] },
     // 优先使用原存档所在的 5199。显式传入其他端口时尊重命令行选项。
     port: gamePort,
     open: true,

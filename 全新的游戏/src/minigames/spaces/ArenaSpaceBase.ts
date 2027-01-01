@@ -117,7 +117,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
   protected ended = false;
   protected mounted = false;
 
-  private readonly raycaster = new THREE.Raycaster();
+  protected readonly raycaster = new THREE.Raycaster();
   private readonly tracers: Tracer[] = [];
   private readonly floats: FloatText[] = [];
   private crosshair!: HTMLDivElement;
@@ -250,7 +250,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
   }
 
   // ---------- 场景 ----------
-  private buildLights(): void {
+  protected buildLights(): void {
     const hemi = new THREE.HemisphereLight(0xd9ecff, 0x26384d, 1.35);
     this.scene.add(hemi);
     const sun = new THREE.DirectionalLight(this.theme.sun, 1.8);
@@ -266,7 +266,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     }
   }
 
-  private buildArena(): void {
+  protected buildArena(): void {
     const w = this.halfX * 2, d = this.halfZ * 2;
     // 地面
     const tex = this.makeFloorTexture();
@@ -370,7 +370,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
   }
 
   // ---------- 玩家 ----------
-  private buildPlayerAvatar(): void {
+  protected buildPlayerAvatar(): void {
     const root = new THREE.Group();
     root.name = 'arena-player';
     const suit = new THREE.MeshStandardMaterial({ color: 0x25364b, roughness: 0.62, metalness: 0.35 });
@@ -429,7 +429,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     this.playerRoot = root;
   }
 
-  private updatePlayer(dt: number): void {
+  protected updatePlayer(dt: number): void {
     const look = this.input.consumeLook();
     this.yaw += look.x * 0.00235;
     this.pitch = clamp(this.pitch + look.y * 0.0019, -0.18, 0.72);
@@ -466,7 +466,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     });
   }
 
-  private updateCamera(_dt: number): void {
+  protected updateCamera(_dt: number): void {
     const cp = Math.cos(this.pitch);
     const f = this.tmpV.set(Math.sin(this.yaw) * cp, -Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
     this.tmpTarget.set(this.playerPos.x, this.playerPos.y + 1.42, this.playerPos.z);
@@ -480,7 +480,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     this.camera.updateMatrixWorld();
   }
 
-  private updateCombat(dt: number): void {
+  protected updateCombat(dt: number): void {
     this.score.step(dt);
     if (this.ended) return;
     if (this.input.attackHeld && this.score.ready) {
@@ -489,7 +489,21 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     }
   }
 
-  private castPlayerShot(stats: TrialStats): void {
+  /** 从当前准星射线找出最近的可命中目标（子空间可复用，用于把普通子弹与方块挖掘分流）。 */
+  protected findShotTarget(solidDist: number): { target: ArenaTarget; hit: ArenaHit } | null {
+    let bestTarget: ArenaTarget | null = null;
+    let bestHit: ArenaHit | null = null;
+    for (const target of this.targets) {
+      if (!target.active) continue;
+      const hit = target.hitTest(this.raycaster, solidDist);
+      if (hit && hit.distance < solidDist && (!bestHit || hit.distance < bestHit.distance)) {
+        bestHit = hit; bestTarget = target;
+      }
+    }
+    return bestTarget && bestHit ? { target: bestTarget, hit: bestHit } : null;
+  }
+
+  protected castPlayerShot(stats: TrialStats): void {
     this.camera.getWorldDirection(this.tmpV);
     const origin = this.tmpV2.copy(this.camera.position);
     const dir = this.tmpV.clone().normalize();
@@ -502,15 +516,9 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
       if (t !== null && t < solidDist) solidDist = t;
     }
 
-    let bestTarget: ArenaTarget | null = null;
-    let bestHit: ArenaHit | null = null;
-    for (const target of this.targets) {
-      if (!target.active) continue;
-      const hit = target.hitTest(this.raycaster, solidDist);
-      if (hit && hit.distance < solidDist && (!bestHit || hit.distance < bestHit.distance)) {
-        bestHit = hit; bestTarget = target;
-      }
-    }
+    const found = this.findShotTarget(solidDist);
+    const bestTarget = found?.target ?? null;
+    const bestHit = found?.hit ?? null;
 
     const muzzle = this.playerMuzzle.getWorldPosition(new THREE.Vector3());
     if (bestTarget && bestHit) {
@@ -530,7 +538,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     this.recoil = 1;
   }
 
-  private rayArenaDistance(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): number {
+  protected rayArenaDistance(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): number {
     let best = maxDist;
     // 地面
     if (dir.y < -1e-5) {
@@ -550,7 +558,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     return best;
   }
 
-  private rayBoxDistance(origin: THREE.Vector3, dir: THREE.Vector3, c: ArenaCollider): number | null {
+  protected rayBoxDistance(origin: THREE.Vector3, dir: THREE.Vector3, c: ArenaCollider): number | null {
     let tmin = 0, tmax = Infinity;
     const axes: Array<[number, number, number, number]> = [
       [origin.x, dir.x, c.minX, c.maxX],
@@ -633,12 +641,12 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     root.appendChild(hud);
   }
 
-  private setCrosshairHit(): void {
+  protected setCrosshairHit(): void {
     this.crosshair.classList.add('hit');
     this.hitCrossT = 0.12;
   }
 
-  private addFloat(text: string, world: THREE.Vector3, cls: string): void {
+  protected addFloat(text: string, world: THREE.Vector3, cls: string): void {
     const el = document.createElement('div');
     el.className = `bf-float ${cls}`;
     el.textContent = text;
@@ -669,7 +677,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     this.tracers.length = 0;
   }
 
-  private spawnTracer(from: THREE.Vector3, to: THREE.Vector3, color: number): void {
+  protected spawnTracer(from: THREE.Vector3, to: THREE.Vector3, color: number): void {
     const geo = new THREE.BufferGeometry().setFromPoints([from.clone(), to.clone()]);
     const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95, depthWrite: false });
     const line = new THREE.Line(geo, mat);
@@ -678,7 +686,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     this.tracers.push({ line, age: 0, life: 0.085 });
   }
 
-  private spawnImpact(point: THREE.Vector3, color: number): void {
+  protected spawnImpact(point: THREE.Vector3, color: number): void {
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.08, 0.2, 16),
       new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false }),

@@ -1,9 +1,9 @@
 import {
-  toTrianglesDrawMode
-} from "./chunk-EKXCBNB3.js";
-import {
   clone
 } from "./chunk-FUCKTJGN.js";
+import {
+  toTrianglesDrawMode
+} from "./chunk-EKXCBNB3.js";
 import {
   AnimationClip,
   Bone,

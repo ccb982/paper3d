@@ -94,7 +94,7 @@ export class ChaseDirector {
     if (action.ranged) {
       if (!caps.canAttack || !caps.ranged?.ready ||
         caps.ranged.weapon !== (action.ranged === 'swordWave' ? 'knife' : 'bomb')) return false;
-      const aim = rangedIntercept(this.terrain, robot, target, action.ranged, 0, caps.ranged.weapon === 'bomb');
+      const aim = rangedIntercept(this.terrain, robot, target, action.ranged, 0, caps.ranged.weapon === 'bomb', this.cfg.attackRange);
       return !!aim && distance(aim, action.to) <= 0.16 && Math.abs(aim.y - action.to.y) < 0.1;
     }
     return inReach(this.terrain, robot, target, caps)

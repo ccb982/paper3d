@@ -9,6 +9,7 @@ export class SpaceInput {
   private lookX = 0;
   private lookY = 0;
   attackHeld = false;
+  private rightQueued = false;
   private readonly disposers: Array<() => void> = [];
 
   constructor(private readonly canvas: HTMLCanvasElement) {
@@ -26,6 +27,7 @@ export class SpaceInput {
     };
     const onMouseDown = (e: MouseEvent): void => {
       if (e.button === 0) this.attackHeld = true;
+      if (e.button === 2) this.rightQueued = true;
     };
     const onMouseUp = (e: MouseEvent): void => {
       if (e.button === 0) this.attackHeld = false;
@@ -33,6 +35,7 @@ export class SpaceInput {
     const onBlur = (): void => {
       this.keys.clear();
       this.attackHeld = false;
+      this.rightQueued = false;
       this.lookX = 0;
       this.lookY = 0;
     };
@@ -66,6 +69,12 @@ export class SpaceInput {
 
   isDown(code: string): boolean {
     return this.keys.has(code);
+  }
+
+  consumeRightClick(): boolean {
+    const v = this.rightQueued;
+    this.rightQueued = false;
+    return v;
   }
 
   consumeLook(): { x: number; y: number } {
