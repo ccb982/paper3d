@@ -221,7 +221,8 @@ export class Body implements BodyRuntime {
   private createGround(): void {
     const rb = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, 0, 0));
     this.world.createCollider(
-      RAPIER.ColliderDesc.cuboid(60, 0.5, 12)
+      // 追击跨越多个区块，旧演示地板在 |z|=12m 处结束。
+      RAPIER.ColliderDesc.cuboid(1024, 0.5, 1024)
         .setTranslation(0, -0.5, 0)
         .setFriction(this.opt.groundFriction)
         .setCollisionGroups(GROUPS_GROUND),

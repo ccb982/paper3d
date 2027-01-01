@@ -84,7 +84,7 @@ export class BounceServo {
   }
 
   update(w: World, sensors: Sensors, dt: number): 'none' | 'enter' | 'handoff' | 'release' {
-    if ((globalThis as { __SQC_JUMP_ACTIVE?: unknown }).__SQC_JUMP_ACTIVE === 1) return 'none';
+    if (w.controlledFlight || (globalThis as { __SQC_JUMP_ACTIVE?: unknown }).__SQC_JUMP_ACTIVE === 1) return 'none';
     const body = w.body;
     const mg = Math.max(1, w.sk.massTotal * 9.81);
     const st0 = getStage0IfCurrent(w);

@@ -1,0 +1,91 @@
+import type { RouteTerrain } from '../movement/routePlanner';
+import type { ChasePoint } from './chaseTypes';
+
+type XZ = Pick<ChasePoint, 'x' | 'z'>;
+type SupportFoot = { contact: boolean; fz: number; supportPolygon: readonly XZ[] };
+const EPS = 1e-6;
+export const distance = (a: XZ, b: XZ) => Math.hypot(b.x - a.x, b.z - a.z);
+export const heading = (a: XZ, b: XZ) => Math.atan2(a.z - b.z, b.x - a.x);
+export const wrapYaw = (yaw: number) => Math.atan2(Math.sin(yaw), Math.cos(yaw));
+export const groundAt = (terrain: RouteTerrain, x: number, z: number) =>
+  Math.max(terrain.waterLevel ?? -Infinity, terrain.heightAt(x, z));
+export const pointAt = (terrain: RouteTerrain, x: number, z: number): ChasePoint =>
+  ({ x, z, y: groundAt(terrain, x, z) });
+
+/** 落点必须有容纳两只脚的平顶。岩石的顶面与其他地块遵循同一个高度规则。 */
+export function canStand(terrain: RouteTerrain, p: ChasePoint, radius = 0.28): boolean {
+  if (!Number.isFinite(p.y)) return false;
+  for (const dx of [-radius, 0, radius]) for (const dz of [-radius, 0, radius]) {
+    if (Math.abs(groundAt(terrain, p.x + dx, p.z + dz) - p.y) > EPS) return false;
+  }
+  return true;
+}
+
+/** 重组时不因身体越过台阶边缘就被送上高台。优先找原支撑层上最近的平坦点。 */
+export function recoveryPoint(terrain: RouteTerrain, pos: XZ, height: number): ChasePoint {
+  const origin = pointAt(terrain, pos.x, pos.z);
+  if (canStand(terrain, origin) && Math.abs(origin.y - height) < EPS) return origin;
+  let fallback = canStand(terrain, origin) ? origin : null;
+  for (let ring = 1; ring <= 12; ring++) {
+    for (let i = 0; i < 16; i++) {
+      const angle = i * Math.PI / 8;
+      const p = pointAt(terrain, pos.x + Math.cos(angle) * ring * 0.1, pos.z + Math.sin(angle) * ring * 0.1);
+      if (!canStand(terrain, p)) continue;
+      if (Math.abs(p.y - height) < EPS) return p;
+      fallback ??= p;
+    }
+  }
+  return fallback ?? origin;
+}
+
+/** 检查路径及身体两侧，不能因为两个端点等高就穿过高台或斜切拐角。 */
+export function needsJump(terrain: RouteTerrain, a: ChasePoint, b: ChasePoint): boolean {
+  const d = distance(a, b);
+  const scale = 0.17 / Math.max(1e-6, d);
+  const dx = (b.z - a.z) * scale, dz = (a.x - b.x) * scale;
+  for (const side of [0, 1, -1]) {
+    const x = side * dx, z = side * dz;
+    const start = { x: a.x + x, z: a.z + z };
+    const end = { x: b.x + x, z: b.z + z };
+    if (terrain.segmentBlocked(start, end).blocked
+      || Math.abs(groundAt(terrain, start.x, start.z) - a.y) > terrain.stepHeight + EPS
+      || Math.abs(groundAt(terrain, end.x, end.z) - b.y) > terrain.stepHeight + EPS) return true;
+  }
+  return false;
+}
+
+/** 局部伺服地板始终是 y=0。这里维护它在游戏世界的高度，供角色、战斗和相机共用。 */
+export class GroundSupport {
+  private height = 0;
+  private airborneY: number | null = null;
+  get y(): number { return this.airborneY ?? this.height; }
+  get standingY(): number { return this.height; }
+
+  reset(terrain: RouteTerrain, pos: XZ): void {
+    this.height = groundAt(terrain, pos.x, pos.z);
+    this.airborneY = null;
+  }
+
+  /** 腾空时只插值底面，抛物线的离地部分由物理骨架负责。 */
+  flight(landingY: number, u: number): void {
+    this.airborneY = this.height + (landingY - this.height) * u;
+  }
+
+  land(): void {
+    if (this.airborneY !== null) this.height = this.airborneY;
+    this.airborneY = null;
+  }
+
+  follow(terrain: RouteTerrain, pos: XZ, feet: readonly SupportFoot[]): void {
+    if (this.airborneY !== null || feet.length !== 2) return;
+    const h = groundAt(terrain, pos.x, pos.z);
+    if (!Number.isFinite(h) || h === this.height || Math.abs(h - this.height) > terrain.stepHeight + EPS) return;
+    for (const foot of feet) {
+      if (!foot.contact || foot.fz <= 0 || foot.supportPolygon.length < 3) return;
+      for (const p of foot.supportPolygon) {
+        if (Math.abs(groundAt(terrain, p.x, p.z) - h) > EPS) return;
+      }
+    }
+    this.height = h;
+  }
+}

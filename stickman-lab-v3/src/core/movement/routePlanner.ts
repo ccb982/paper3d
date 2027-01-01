@@ -4,6 +4,7 @@ import type { TerrainKind, TerrainPoint } from '../terrain/terrainMap';
 export interface RouteTerrain {
   readonly cell: number;
   readonly stepHeight: number;
+  readonly waterLevel?: number;
   heightAt(x: number, z: number): number;
   kindAt(x: number, z: number): TerrainKind;
   lineOfSight(a: TerrainPoint, b: TerrainPoint, clearance?: number): { visible: boolean; hit?: TerrainPoint };

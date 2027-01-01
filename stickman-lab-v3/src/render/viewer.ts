@@ -496,6 +496,8 @@ export class Viewer {
 
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
+  /** 角色的物理地板为局部 y=0。跟随世界支撑面移动骨架和持物。 */
+  readonly actor = new THREE.Group();
   readonly camera: THREE.PerspectiveCamera;
   /**
    * 护甲板槽位。★ 不是"与 skeleton.bodies 一一对应"：躯干被切成 K 段**物理刚体**，
@@ -618,7 +620,7 @@ export class Viewer {
     // ---- 地面 + 三维距离网格 ----
     this.groundG = this.buildGround();
     this.groundG.name = 'viewer-ground-grid';
-    this.scene.add(this.groundG);
+    this.scene.add(this.groundG, this.actor);
     // ★ 方向标：地面箭头 + 文字，标清 `+Z = 左` / `−Z = 右`（见 AXIS_CONVENTION）
     this.axisG = this.buildAxisMarkers();
     this.axisG.visible = opt.showAxisMarkers ?? true;
@@ -707,7 +709,7 @@ export class Viewer {
             )
           : new THREE.Quaternion(),
       });
-      this.scene.add(mesh);
+      this.actor.add(mesh);
     }
 
     // ★★ 柔性足：脚掌 = `foot_*` 与 `arch_*` 的两骨蒙皮组。
@@ -727,7 +729,7 @@ export class Viewer {
         qYaw90: new THREE.Quaternion(),
         qRestInv: new THREE.Quaternion(),
       });
-      this.scene.add(g.mesh);
+      this.actor.add(g.mesh);
     }
 
     if (groups.skinned.length > 0) {
@@ -740,7 +742,7 @@ export class Viewer {
         // 躯干不设静倾角（脊柱 LBS 蒙皮要求各段同朝向）
         qRestInv: new THREE.Quaternion(),
       });
-      this.scene.add(g.mesh);
+      this.actor.add(g.mesh);
     }
 
     // 一张手部图对应一个网格。鞋靴从小腿图独立裁出，单独计数。
@@ -780,7 +782,7 @@ export class Viewer {
       }
       g.visible = false;
       this.boneGroups.push(g);
-      this.scene.add(g);
+      this.actor.add(g);
     }
 
     // ---- 整代骨架线 ----
@@ -798,7 +800,7 @@ export class Viewer {
     this.ghost.renderOrder = 5;
     this.ghost.frustumCulled = false;
     this.ghost.visible = false;
-    this.scene.add(this.ghost);
+    this.actor.add(this.ghost);
 
     // ---- 关节锚点 ----
     this.jointPos = new Float32Array(sk.joints.length * 3);
@@ -814,7 +816,7 @@ export class Viewer {
     this.jointDots.renderOrder = 90;
     this.jointDots.frustumCulled = false;
     this.jointDots.visible = false;
-    this.scene.add(this.jointDots);
+    this.actor.add(this.jointDots);
 
     this.resize();
 
@@ -1148,7 +1150,7 @@ export class Viewer {
     const k = 1 - Math.exp(-dt / Math.max(1e-3, this.followTau));
     const wantX = this.overview ? this.overviewX : (this.followShowcase ? t.x : 0);
     const wantZ = this.overview ? this.overviewZ : (this.followShowcase ? t.z : 0);
-    const wantY = this.overview ? this.overviewY : (t.y * 0.9 + 0.25);
+    const wantY = this.overview ? this.overviewY : (t.y * 0.9 + 0.25 + this.actor.position.y);
     this.target.x += (wantX - this.target.x) * k;
     this.target.z += (wantZ - this.target.z) * k;
     this.target.y += (wantY - this.target.y) * k;

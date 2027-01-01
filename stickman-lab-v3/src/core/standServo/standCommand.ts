@@ -1,5 +1,6 @@
 import type { LowerBodyCommand, LowerBodyContext, LowerBodyOutput } from '../command/lowerBody';
 import type { Stage0State } from '../servo/pipelineTypes';
+import { samplePPath } from '../command/squatCommon';
 import { solveStandStage1 } from './standStage1';
 import { standSupportGeometry, projectPolyMargin, publishStandMargins } from '../standMargin';
 import { buildStandStage2 } from './standStage2';
@@ -33,6 +34,8 @@ export interface StandTurnOptions {
 
 export class StandServoCommand implements LowerBodyCommand {
   readonly id = 'stand' as const;
+  /** 短促蓄力只给出蹲深，仍由站立的接触支撑和关节控制执行。 */
+  dashDepth = 0;
   private entryQ: Float64Array | null = null;
   private elapsed = 0;
   private readonly tauGravity: Float64Array;
@@ -114,6 +117,7 @@ export class StandServoCommand implements LowerBodyCommand {
   get turnBusy(): boolean { return this.turnActive && this.turnT < this.turnDuration; }
 
   reset(): void {
+    this.dashDepth = 0;
     this.turnActive = false;
     this.turnT = 0;
     this.turnBaseReady = false;
@@ -225,7 +229,7 @@ export class StandServoCommand implements LowerBodyCommand {
         target = { copX: q.x, copZ: q.z };
       }
       if (standGeo) publishStandMargins(ctx.world, st0, standGeo, target ? { x: target.copX, z: target.copZ } : null);
-      const s1 = solveStandStage1(ctx.world, st0, dt, { ...target, cycleStance: this.cycleStance });
+      const s1 = solveStandStage1(ctx.world, st0, dt, { ...target, cycleStance: this.cycleStance || this.dashDepth > 0 });
       this.ff.set(s1.tau);
       support = s1.support;
       if (ctx.upperOnly) {
@@ -238,6 +242,24 @@ export class StandServoCommand implements LowerBodyCommand {
       body.gravityComp(this.tauGravity, -9.81);
     }
 
+    if (this.dashDepth > 0) {
+      const pose = samplePPath(this.dashDepth);
+      const bend = (key: string, angle: number, kp: number, kd: number) => {
+        const i = body.dofByName(key, 2);
+        if (i < 0) return;
+        this.qRef[i] = angle;
+        this.kp[i] = kp;
+        this.kd[i] = kd;
+      };
+      for (const sd of ['l', 'r']) {
+        bend('hip_' + sd, pose.hip, 340, 12);
+        bend('knee_' + sd, pose.knee, 550, 14);
+        bend('foot_' + sd, pose.ankle, 300, 8);
+      }
+      bend('spine1', pose.sp1, 140, 10);
+      bend('spine2', pose.sp2, 140, 10);
+      bend('spine3', pose.sp3, 140, 10);
+    }
     if (this.turnActive && st0) {
       this.turnT += dt;
       const bodyNow = ctx.world.body;

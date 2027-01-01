@@ -15,6 +15,7 @@ export interface LegIdTarget {
   copX: number;
   copZ: number;
   footY: number;
+  forward?: { fwdX: number; fwdZ: number };
 }
 
 export interface LegIdBoundary {
@@ -72,14 +73,15 @@ function staticJointTorque(w: World, side: 'l' | 'r', jointName: string, t: LegI
   const axis = axisOf(w, jointName);
   const anchor = anchorOf(w, jointName);
   if (ji < 0 || !axis || !anchor) return 0;
+  // 竖直支撑产生的屈伸力矩沿角色侧轴，fx 表示沿角色前向的力。
+  const { fwdX, fwdZ } = t.forward ?? { fwdX: 1, fwdZ: 0 };
+  const arm = (x: number, z: number) => (x - anchor[0]!) * fwdX + (z - anchor[2]!) * fwdZ;
+  const lateral = (x: number, z: number) => z * fwdX - x * fwdZ;
   let mzG = 0;
   for (const bi of w.body.subtree[ji] ?? []) {
     const rb = w.body.bodies[bi]!;
     const p = rb.worldCom();
-    const rx = p.x - anchor[0]!;
-    const ry = p.y - anchor[1]!;
-    // gravity: F=(0,-mg,0), Mz = rx*Fy - ry*Fx
-    mzG += rx * (-rb.mass() * 9.81);
+    mzG += arm(p.x, p.z) * (-rb.mass() * 9.81);
   }
   // target contact force: distribute over actual contact points when available
   let mzC = 0;
@@ -92,10 +94,10 @@ function staticJointTorque(w: World, side: 'l' | 'r', jointName: string, t: LegI
       const wgt = sw > 1e-9 ? Math.max(0, c.weight ?? 1) : 1 / contacts.length;
       const fy = (sw > 1e-9 ? wgt * inv : t.fz / contacts.length);
       const fx = (sw > 1e-9 ? wgt * invFx : t.fx / contacts.length);
-      mzC += (c.x - anchor[0]!) * fy - (c.y - anchor[1]!) * fx;
+      mzC += arm(c.x, c.z) * fy - (c.y - anchor[1]!) * fx;
     }
   } else {
-    const cx = t.copX - anchor[0]!;
+    const cx = arm(t.copX, t.copZ);
     const cy = t.footY - anchor[1]!;
     mzC = cx * t.fz - cy * t.fx;
   }
@@ -103,31 +105,32 @@ function staticJointTorque(w: World, side: 'l' | 'r', jointName: string, t: LegI
   // 上/下边界压力：只加力矩项，不重复加已经包含在目标接触力里的合力。
   if (jointName === `hip_${side}`) {
     const mh = b.hipMoment ?? { x: 0, y: 0, z: 0 };
-    mzB += mh.z;
+    mzB += lateral(mh.x, mh.z);
     if (b.kneeForce) {
       const k = anchorOf(w, `knee_${side}`);
-      if (k) mzB += (k[0]! - anchor[0]!) * b.kneeForce.y - (k[1]! - anchor[1]!) * b.kneeForce.x;
+      if (k) mzB += arm(k[0]!, k[2]!) * b.kneeForce.y
+        - (k[1]! - anchor[1]!) * (b.kneeForce.x * fwdX + b.kneeForce.z * fwdZ);
     }
   } else if (jointName === `knee_${side}`) {
     const mk = b.kneeMoment ?? { x: 0, y: 0, z: 0 };
-    mzB += mk.z;
+    mzB += lateral(mk.x, mk.z);
   }
   const mz = mzG + mzC + mzB;
-  // only sagittal z-axis component; measured convention matches fullInverseDynamics
-  const tau = mz * axis[2]!;
+  const projection = lateral(axis[0]!, axis[2]!);
+  const tau = mz * projection;
   if (dbg) {
-    dbg[`${jointName}Grav`] = mzG * axis[2]! * sgnFor(jointName);
-    dbg[`${jointName}Contact`] = mzC * axis[2]! * sgnFor(jointName);
-    dbg[`${jointName}Boundary`] = mzB * axis[2]! * sgnFor(jointName);
+    dbg[`${jointName}Grav`] = mzG * projection * sgnFor(jointName);
+    dbg[`${jointName}Contact`] = mzC * projection * sgnFor(jointName);
+    dbg[`${jointName}Boundary`] = mzB * projection * sgnFor(jointName);
     dbg[`${jointName}Tau`] = tau * sgnFor(jointName);
   }
   return tau * sgnFor(jointName);
 }
 
-export function solveStaticLegTorques(w: World, side: 'l' | 'r', fc: FootSensorReading, fzTarget: number, boundary: LegIdBoundary = {}, dynamic: LegIdDynamic = {}, contacts: LegContactPoint[] = [], fxTarget = 0): LegIdTorque {
+export function solveStaticLegTorques(w: World, side: 'l' | 'r', fc: FootSensorReading, fzTarget: number, boundary: LegIdBoundary = {}, dynamic: LegIdDynamic = {}, contacts: LegContactPoint[] = [], fxTarget = 0, forward?: LegIdTarget['forward']): LegIdTorque {
   const fz = Math.max(0, fzTarget);
   const fx = fxTarget;
-  const t: LegIdTarget = { side, fz, fx, copX: fc.copX, copZ: fc.copZ, footY: fc.footY };
+  const t: LegIdTarget = { side, fz, fx, forward, copX: fc.copX, copZ: fc.copZ, footY: fc.footY };
   const dbg: Record<string, number> = { fz, copX: fc.copX, hipX: 0 };
   const hip = staticJointTorque(w, side, `hip_${side}`, t, boundary, dbg, contacts);
   const knee = staticJointTorque(w, side, `knee_${side}`, t, boundary, dbg, contacts);

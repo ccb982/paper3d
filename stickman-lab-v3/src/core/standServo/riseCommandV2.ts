@@ -490,7 +490,22 @@ export class RiseCommandV2 implements LowerBodyCommand {
       const g = new Float64Array(bodyN), sb = new Float64Array(bodyN);
       computeSquatSupport(body, g, sb, this.tauGravity);
       const mg = Math.max(1, ctx.world.sk.massTotal * 9.81);
-      if (st0?.feet && st0.feet.length >= 2) {
+      if (st0?.feet?.[0]?.contact && st0.feet[1]?.contact && (!jumpMode || this.jumpPhase !== 'launch') && !jumpAirPhase) {
+        // 双脚着地后用真实支撑多边形和三轴接触力矩，提前制动，避免起立至顶仍带横向速度。
+        const kp = num('RISE_KP_TEST', 0.7), kv = num('RISE_KV_TEST', 1.5);
+        const targetX = mid.x + fwdX * k.comX, targetZ = mid.z + fwdZ * k.comX;
+        const com = ctx.sensors.com;
+        const balance = solveStandStage1(ctx.world, st0, dt, {
+          cycleStance: true,
+          copX: com[0]! + kv * cvx / omegaC + kp * (com[0]! - targetX),
+          copZ: com[2]! + kv * cvz / omegaC + kp * (com[2]! - targetZ),
+        });
+        const blend = num('RISE_BLEND_TEST', 1);
+        for (let i = 0; i < bodyN; i++) {
+          if (!/^(hip|knee|foot)_/.test(body.dofs[i]!.name)) continue;
+          this.tauGravity[i] = (1 - blend) * this.tauGravity[i]! + blend * balance.tau[i]!;
+        }
+      } else if (st0?.feet && st0.feet.length >= 2) {
         // 左右腿分别按实际 COM 投影分配竖直载荷，脚 CoP 限制在各自支撑内；不再双腿同力。
         const pL = stFrame.footL, pR = stFrame.footR;
         const lx = pR.x - pL.x, lz = pR.z - pL.z, ll = lx * lx + lz * lz;
@@ -509,7 +524,7 @@ export class RiseCommandV2 implements LowerBodyCommand {
           const maxZf = Math.min(f.supportMaxZ - 0.008, Number.isFinite(f.cwc?.copMaxZ) ? f.cwc.copMaxZ : Infinity);
           const copX = clamp(com[0]!, minXf, maxXf);
           const copZ = clamp(com[2]!, minZf, maxZf);
-          const id = solveStaticLegTorques(ctx.world, sd, { ...f.sensor, copX, copZ }, fzT, {}, {}, [], 0);
+          const id = solveStaticLegTorques(ctx.world, sd, { ...f.sensor, copX, copZ }, fzT, {}, {}, [], 0, stFrame);
           const setT = (nm: string, v: number): void => { const i = body.dofByName(nm, 2); if (i >= 0) this.tauGravity[i] = v; };
           setT(`hip_${sd}`, id.hip); setT(`knee_${sd}`, id.knee); setT(`foot_${sd}`, id.ankle);
         }

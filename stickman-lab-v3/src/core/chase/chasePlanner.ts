@@ -1,170 +1,139 @@
-// 追击路径规划器：只负责把 ChaseDirector 已选定的优先级实现为具体路线，不再自行决定优先级。
 import { planRoute, type RouteTerrain } from '../movement/routePlanner';
-import type { ChaseAction, ChaseConfig, ChasePoint, ChaseReason } from './chaseTypes';
+import { lookupArcSegment } from '../walkServo/arcSegmentTable';
+import { canStand, distance, groundAt, heading, needsJump, pointAt, wrapYaw } from './groundSupport';
+import type { ChaseAction, ChaseCapabilities, ChaseConfig, ChasePoint, ChaseRobotState, Intercept } from './chaseTypes';
 
-export interface ChaseCapsLite { canJump: boolean; canDash: boolean; }
-export type MovePriority = 'jump' | 'dash' | 'walk' | 'detour';
+const gait = lookupArcSegment(0.25)!;
+const clamp = (x: number, limit: number) => Math.max(-limit, Math.min(x, limit));
 
-export interface ChaseRoute {
-  actions: ChaseAction[];
-  directBlocked: boolean;
-  occluded: boolean;
-  distance: number;
-  deltaH: number;
-  rejectReason?: string;
+/** 起跳、落地阶段先留出竖直净空。规划、预览和执行共用同一条曲线。 */
+export function jumpPoint(a: ChasePoint, b: ChasePoint, arc: number, u: number): ChasePoint {
+  const s = u * u * (3 - 2 * u);
+  return { x: a.x + (b.x - a.x) * s, z: a.z + (b.z - a.z) * s,
+    y: a.y + (b.y - a.y) * u + 4 * u * (1 - u) * arc };
 }
 
-export interface ChasePlanResult extends ChaseRoute {
-  goal: ChasePoint;
-}
-
-const hyp = (a: { x: number; z: number }, b: { x: number; z: number }): number => Math.hypot(a.x - b.x, a.z - b.z);
-const wrapPi = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
-const gp = (terrain: RouteTerrain, x: number, z: number): ChasePoint => ({ x, y: terrain.heightAt(x, z), z });
-
-function jumpArcNeed(terrain: RouteTerrain, a: ChasePoint, b: ChasePoint): number {
-  let arc = 0.4;
-  const n = 32;
+export function jumpArc(terrain: RouteTerrain, a: ChasePoint, b: ChasePoint): number {
+  const d = distance(a, b);
+  const n = Math.max(32, Math.ceil(d / Math.min(0.08, terrain.cell * 0.1)));
+  let arc = 1.4;
   for (let i = 1; i < n; i++) {
     const u = i / n;
-    const x = a.x + (b.x - a.x) * u, z = a.z + (b.z - a.z) * u;
-    const baseY = a.y + (b.y - a.y) * u;
-    const need = (terrain.heightAt(x, z) + 0.35 - baseY) / Math.max(0.08, Math.sin(Math.PI * u));
-    arc = Math.max(arc, need);
+    const p = jumpPoint(a, b, 0, u);
+    const r = 4 * u * (1 - u);
+    const dx = (a.z - b.z) * 0.17 / Math.max(0.01, d), dz = (b.x - a.x) * 0.17 / Math.max(0.01, d);
+    for (const side of [0, 1, -1]) {
+      const h = groundAt(terrain, p.x + side * dx, p.z + side * dz);
+      arc = Math.max(arc, (h - p.y) / r + 0.24);
+    }
   }
   return arc;
 }
 
-function mkJump(terrain: RouteTerrain, a: ChasePoint, b: ChasePoint, cfg: ChaseConfig, reason: ChaseReason): ChaseAction {
-  return { kind: 'jump', from: a, to: b, distance: hyp(a, b), reason, squats: cfg.jumpSquats, followTerrain: false, arcHeight: jumpArcNeed(terrain, a, b) };
-}
-
-function landingOk(terrain: RouteTerrain, landing: ChasePoint, start: ChasePoint, goal: ChasePoint, cfg: ChaseConfig): { ok: boolean; arc: number; why?: string } {
-  if (!Number.isFinite(landing.y)) return { ok: false, arc: 0, why: 'no_ground' };
-  const atGoal = hyp(landing, goal) < 0.05;
-  if (!atGoal && terrain.kindAt(landing.x, landing.z) === 'cliff') return { ok: false, arc: 0, why: 'cliff_landing' };
-  const arc = jumpArcNeed(terrain, start, landing);
-  if (arc > cfg.maxJumpArc) return { ok: false, arc, why: 'jump_too_high' };
-  return { ok: true, arc };
-}
-
-function findObstacleLanding(terrain: RouteTerrain, start: ChasePoint, goal: ChasePoint, cfg: ChaseConfig): ChasePoint | null {
-  for (let u = 0.12; u < 0.985; u += 0.015) {
-    const x = start.x + (goal.x - start.x) * u, z = start.z + (goal.z - start.z) * u;
-    if (terrain.kindAt(x, z) === 'cliff') continue;
-    const p = gp(terrain, x, z);
-    if (terrain.segmentBlocked(p, goal).blocked) continue;
-    if (landingOk(terrain, p, start, goal, cfg).ok) return p;
+/** 远跳为冲刺留出距离。若收尾仍隔着台阶，优先把落点移到障碍之后。 */
+function jumpLanding(terrain: RouteTerrain, start: ChasePoint, goal: ChasePoint, cfg: ChaseConfig, reserveDash: boolean) {
+  const dist = distance(start, goal);
+  if (dist < 1e-5) return null;
+  const stops = reserveDash ? [cfg.jumpStandOff, cfg.jumpStandOff * 0.7, cfg.dashMin] : [];
+  stops.push(0);
+  // 直接飞越所需净空不足时，先找沿途能站稳的平台，下一段继续检查高差。
+  for (let off = 0.4; off < dist - 0.4; off += 0.35) stops.push(off);
+  for (const off of stops) {
+    if (off >= dist) continue;
+    const u = off / dist;
+    const to = pointAt(terrain, goal.x + (start.x - goal.x) * u, goal.z + (start.z - goal.z) * u);
+    if (!canStand(terrain, to)) continue;
+    if (reserveDash && off >= cfg.dashMin && needsJump(terrain, to, goal) && stops.indexOf(off) < 3) continue;
+    const arcHeight = jumpArc(terrain, start, to);
+    if (arcHeight <= cfg.maxJumpArc) return { to, arcHeight };
   }
   return null;
 }
 
-/** 跳后剩余路程的后续动作（跳 > 冲 > 走），仅用于跳跃路线已成立后的收尾。 */
-function appendAfterJump(actions: ChaseAction[], terrain: RouteTerrain, from: ChasePoint, goal: ChasePoint, cfg: ChaseConfig, caps: ChaseCapsLite): void {
-  const d = hyp(from, goal);
-  if (d <= Math.max(0.05, cfg.stopDist)) return;
-  if (d > cfg.farJumpDist && caps.canJump && landingOk(terrain, goal, from, goal, cfg).ok) {
-    actions.push(mkJump(terrain, from, goal, cfg, 'JUMP_FAR'));
-    return;
-  }
-  if (d >= cfg.dashMin && caps.canDash) {
-    actions.push({ kind: 'dash', from, to: goal, distance: d, reason: 'DASH_MID', followTerrain: true });
-    return;
-  }
-  actions.push({ kind: 'walk', from, to: goal, distance: d, reason: 'WALK_NEAR', followTerrain: true });
-}
-
-function detourRoute(terrain: RouteTerrain, start: ChasePoint, goalPos: { x: number; z: number }, base: Omit<ChasePlanResult, 'actions'>): ChasePlanResult {
-  const detour = planRoute(terrain, { x: start.x, z: start.z }, goalPos, { jumpAllowed: false, dashAllowed: false });
-  if (detour.actions.length > 0) {
-    const actions: ChaseAction[] = detour.actions.map(a => ({
-      kind: 'walk', from: { x: a.from.x, y: a.from.y, z: a.from.z }, to: { x: a.to.x, y: a.to.y, z: a.to.z },
-      distance: a.distance, reason: 'DETOUR', followTerrain: true,
-    }));
-    return { ...base, goal: base.goal, actions };
-  }
-  return { ...base, goal: base.goal, actions: [], rejectReason: 'blocked_no_route' };
-}
-
-function planClearJump(terrain: RouteTerrain, start: ChasePoint, goal: ChasePoint, dist: number, cfg: ChaseConfig, caps: ChaseCapsLite): ChaseAction[] | null {
-  const ux = (goal.x - start.x) / dist, uz = (goal.z - start.z) / dist;
-  const adapt = Math.max(1.5, Math.min(cfg.jumpStandOff, dist - 1.8));
-  const offs = [adapt, cfg.jumpStandOff, cfg.jumpStandOff * 0.7, cfg.jumpStandOff * 1.3, 0];
-  for (const off of offs) {
-    const jl = Math.max(0, dist - off);
-    if (jl < 0.5) continue;
-    const p = gp(terrain, start.x + ux * jl, start.z + uz * jl);
-    if (landingOk(terrain, p, start, goal, cfg).ok) {
-      const actions: ChaseAction[] = [mkJump(terrain, start, p, cfg, 'JUMP_FAR')];
-      appendAfterJump(actions, terrain, p, goal, cfg, caps);
-      return actions;
-    }
-  }
-  return null;
-}
-
-function planBlockedJump(terrain: RouteTerrain, start: ChasePoint, goal: ChasePoint, dist: number, deltaH: number, cfg: ChaseConfig, caps: ChaseCapsLite): ChaseAction[] | null {
-  const reason: ChaseReason = deltaH < 0 ? 'JUMP_HEIGHT_DOWN' : 'JUMP_HEIGHT_UP';
-  let landing: ChasePoint | null = null;
-  const ux = (goal.x - start.x) / Math.max(1e-6, dist), uz = (goal.z - start.z) / Math.max(1e-6, dist);
-  for (const off of [cfg.jumpStandOff, cfg.jumpStandOff * 0.7, cfg.jumpStandOff * 1.3]) {
-    const jl = dist - off;
-    if (jl < 0.6) continue;
-    const p = gp(terrain, start.x + ux * jl, start.z + uz * jl);
-    if (terrain.segmentBlocked(p, goal).blocked) continue;
-    if (terrain.kindAt(p.x, p.z) === 'cliff') continue;
-    if (!landingOk(terrain, p, start, goal, cfg).ok) continue;
-    landing = p; break;
-  }
-  if (!landing && dist > cfg.farJumpDist && landingOk(terrain, goal, start, goal, cfg).ok) landing = goal;
-  if (!landing) {
-    landing = findObstacleLanding(terrain, start, goal, cfg);
-    if (!landing && landingOk(terrain, goal, start, goal, cfg).ok) landing = goal;
-  }
-  if (!landing) return null;
-  const actions: ChaseAction[] = [mkJump(terrain, start, landing, cfg, reason)];
-  if (hyp(landing, goal) > 0.05) appendAfterJump(actions, terrain, landing, goal, cfg, caps);
-  return actions;
-}
-
+/** 输入必须是已经选定的拦截点。按执行顺序生成动作，队列方向只在 Director 中转换。
+ * 直行也是单步查表。每个 walk 只有一个转角，绝不跨步骤锁定玩家。
+ */
 export function planChaseRoute(
-  terrain: RouteTerrain,
-  start: { x: number; z: number },
-  goalPos: { x: number; z: number },
-  target: { x: number; z: number },
-  cfg: ChaseConfig,
-  caps: ChaseCapsLite,
-  priority: MovePriority,
-): ChasePlanResult {
-  const startP = gp(terrain, start.x, start.z);
-  const goalP = gp(terrain, goalPos.x, goalPos.z);
-  const dist = hyp(startP, goalP);
-  const deltaH = goalP.y - startP.y;
-  const direct = terrain.segmentBlocked(startP, goalP);
-  const directBlocked = direct.blocked;
-  const occluded = !terrain.lineOfSight(
-    { x: startP.x, y: Math.max(startP.y + 1.4, 0.8), z: startP.z },
-    { x: goalP.x, y: Math.max(goalP.y + 0.9, 0.5), z: goalP.z }, 0.12,
-  ).visible;
-  const base = { directBlocked, occluded, distance: dist, deltaH, goal: goalP, actions: [] as ChaseAction[] };
-  if (dist <= Math.max(0.05, cfg.stopDist)) return { ...base, rejectReason: 'in_stop_dist' };
-  void target;
+  terrain: RouteTerrain, start: ChaseRobotState, goal: Intercept, cfg: ChaseConfig, caps: ChaseCapabilities,
+): ChaseAction[] {
+  const actions: ChaseAction[] = [];
+  let from: ChasePoint = { x: start.x, y: start.y, z: start.z };
+  let yaw = start.yaw;
+  const push = (action: ChaseAction) => {
+    actions.push(action);
+    from = action.to;
+    yaw = action.endYaw;
+  };
+  const align = (to: ChasePoint, attack: boolean) => {
+    if (distance(from, to) < (attack ? 0.25 : 0.01)) return;
+    const tol = attack ? cfg.faceTol : 0.35;
+    let delta = wrapYaw(heading(from, to) - yaw);
+    while (caps.canTurn && Math.abs(delta) > tol && actions.length < 64) {
+      const turnDelta = clamp(delta, cfg.turnStep);
+      push({ kind: 'turn', reason: attack ? 'ATTACK_ALIGN' : 'WALK_ALIGN', from, to: from,
+        turnDelta, distance: 0, endYaw: wrapYaw(yaw + turnDelta), duration: 0.45 });
+      delta = wrapYaw(heading(from, to) - yaw);
+    }
+  };
+  const attack = () => {
+    if (!caps.canAttack) return;
+    align(goal, true);
+    push({ kind: 'attack', reason: 'ATTACK', from, to: goal, distance: distance(from, goal),
+      endYaw: yaw, duration: caps.attackDuration ?? cfg.attackDuration });
+  };
+  if (goal.attackNow) { attack(); return actions; }
 
-  // 优先级已由 ChaseDirector 决定；这里只按选定优先级规划对应路径。
-  if (priority === 'detour') return detourRoute(terrain, startP, goalPos, base);
+  const walk = (to: ChasePoint, detour: boolean) => {
+    const stop = !detour && caps.canAttack ? Math.min(0.84, caps.weaponReach * 0.82) : cfg.stopDist;
+    align(to, false);
+    while (distance(from, to) > stop && actions.length < 64) {
+      const delta = wrapYaw(heading(from, to) - yaw);
+      const stepYaw = clamp(Math.round(delta / gait.absDelta), 1) * gait.absDelta;
+      const mid = yaw + stepYaw * 0.5;
+      const p = pointAt(terrain, from.x + Math.cos(mid) * gait.stepLength, from.z - Math.sin(mid) * gait.stepLength);
+      if (needsJump(terrain, from, p) || distance(p, to) >= distance(from, to)) return false;
+      push({ kind: 'walk', from, to: p, stepYaw, endYaw: wrapYaw(yaw + stepYaw), distance: gait.stepLength,
+        duration: gait.stepLength / cfg.predictWalkSpeed, followTerrain: true, reason: detour ? 'DETOUR' : 'WALK_NEAR' });
+    }
+    return distance(from, to) <= stop;
+  };
 
-  if (priority === 'jump' && caps.canJump) {
-    const actions = directBlocked
-      ? planBlockedJump(terrain, startP, goalP, dist, deltaH, cfg, caps)
-      : planClearJump(terrain, startP, goalP, dist, cfg, caps);
-    if (actions) return { ...base, actions };
+  while (actions.length < 64) {
+    const d = distance(from, goal);
+    const blocked = needsJump(terrain, from, goal);
+    if (!blocked && d <= cfg.stopDist) break;
+    // 高差优先于距离。即使同一格边界就在攻击距离内也不能平移穿上去。
+    if (caps.canJump && (blocked || d > cfg.farJumpDist)) {
+      const landing = jumpLanding(terrain, from, goal, cfg, caps.canDash && d > cfg.farJumpDist);
+      if (landing) {
+        const { to, arcHeight } = landing;
+        push({ kind: 'jump', from, to, distance: distance(from, to), endYaw: heading(from, to),
+          reason: blocked ? (to.y < from.y ? 'JUMP_HEIGHT_DOWN' : 'JUMP_HEIGHT_UP') : 'JUMP_FAR',
+          duration: 3.2 + Math.max(2 * Math.sqrt(2 * arcHeight / 9.81), distance(from, to) / cfg.predictJumpSpeed),
+          arcHeight, followTerrain: false });
+        continue;
+      }
+    }
+    if (blocked) {
+      const detour = planRoute(terrain, from, goal, { jumpAllowed: false, dashAllowed: false });
+      if (!detour.actions.length) return actions;
+      for (const segment of detour.actions) if (!walk(segment.to, true)) return actions;
+      break;
+    }
+    if (caps.canDash && d >= cfg.dashMin) {
+      const len = Math.min(cfg.dashMax, d);
+      const to = pointAt(terrain, from.x + (goal.x - from.x) * len / d, from.z + (goal.z - from.z) * len / d);
+      if (canStand(terrain, to) && !needsJump(terrain, from, to)) {
+        push({ kind: 'dash', from, to, endYaw: heading(from, to), distance: len, reason: 'DASH_MID',
+          followTerrain: true, duration: cfg.dashWindup + Math.max(0.36, len / cfg.predictDashSpeed) + 0.4 });
+        // 冲撞本身就是攻击。命中立刻重组，冲空由下一轮按实测落点再规划。
+        return actions;
+      }
+    }
+    if (!walk(goal, false)) return actions;
+    break;
   }
-
-  if (directBlocked) return detourRoute(terrain, startP, goalPos, base);
-
-  if ((priority === 'dash' || priority === 'jump') && caps.canDash && dist >= cfg.dashMin) {
-    return { ...base, actions: [{ kind: 'dash', from: startP, to: goalP, distance: dist, reason: 'DASH_MID', followTerrain: true }] };
-  }
-
-  return { ...base, actions: [{ kind: 'walk', from: startP, to: goalP, distance: dist, reason: 'WALK_NEAR', followTerrain: true }] };
+  // 攻击是末端候选，实际取出前还会用当时的距离、朝向、冷却等重新验收。
+  if (distance(from, goal) <= caps.weaponReach && Math.abs(goal.y - from.y) <= terrain.stepHeight + 1e-6) attack();
+  return actions;
 }

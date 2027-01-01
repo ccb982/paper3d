@@ -160,6 +160,8 @@ export interface WalkCycleInput {
   /** null 表示持续输入，直到收到停步。有限步数只用于终止命令。 */
   readonly count: number | null;
   readonly readYaw: (index: number) => number;
+  /** 真实换重闭合后才调用。返回 false 时收稳双脚，不再读下一步。 */
+  readonly onHandoff?: (closedCount: number) => boolean;
 }
 
 export function cycleWalk(input: WalkCycleInput, row: ArcSegmentTuning): WalkTurnOptions {

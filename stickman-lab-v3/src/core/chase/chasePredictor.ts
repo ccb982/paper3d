@@ -1,43 +1,109 @@
-import type { ChaseConfig, TargetSnapshot } from './chaseTypes';
+import type { RouteTerrain } from '../movement/routePlanner';
+import type { ChaseCapabilities, ChaseConfig, ChasePoint, Intercept, TargetSnapshot } from './chaseTypes';
+import { canStand, distance, groundAt, needsJump, pointAt } from './groundSupport';
 
-export interface TargetObs { x: number; z: number; groundY: number; vx: number; vz: number; alive?: boolean; }
-
-/** 目标速度低通滤波：直接消费观测速度 + 位置变化兜底，减少瞬时抖动。 */
+/** 只接收本拍可见的玩家位置、速度与存活状态。瞬移和重生不能被估算成高速奔跑。 */
 export class TargetTracker {
-  x = 0; z = 0; groundY = 0; vx = 0; vz = 0;
-  private init = false;
-  private lastX = 0; private lastZ = 0;
+  private last: TargetSnapshot | null = null;
 
-  reset(): void { this.init = false; this.vx = 0; this.vz = 0; }
+  reset(): void { this.last = null; }
 
-  update(obs: TargetObs | null, dt: number, tau = 0.12): TargetSnapshot | null {
-    if (!obs || obs.alive === false) return null;
-    if (!this.init) {
-      this.init = true; this.x = obs.x; this.z = obs.z; this.groundY = obs.groundY;
-      this.vx = obs.vx; this.vz = obs.vz; this.lastX = obs.x; this.lastZ = obs.z;
-    } else {
-      const alpha = 1 - Math.exp(-Math.max(0, dt) / Math.max(0.02, tau));
-      const fdx = dt > 1e-4 ? (obs.x - this.lastX) / dt : obs.vx;
-      const fdz = dt > 1e-4 ? (obs.z - this.lastZ) / dt : obs.vz;
-      const rawVx = Number.isFinite(obs.vx) && Math.hypot(obs.vx, obs.vz) > 0.01 ? obs.vx : fdx;
-      const rawVz = Number.isFinite(obs.vz) && Math.hypot(obs.vx, obs.vz) > 0.01 ? obs.vz : fdz;
-      this.vx += (rawVx - this.vx) * alpha;
-      this.vz += (rawVz - this.vz) * alpha;
-      this.x = obs.x; this.z = obs.z; this.groundY = obs.groundY;
-      this.lastX = obs.x; this.lastZ = obs.z;
+  update(obs: TargetSnapshot | null, dt: number): TargetSnapshot | null {
+    if (!obs || obs.alive === false || ![obs.x, obs.z, obs.groundY].every(Number.isFinite)) {
+      this.reset();
+      return null;
     }
-    return { x: this.x, z: this.z, groundY: this.groundY, vx: this.vx, vz: this.vz, speed: Math.hypot(this.vx, this.vz), alive: true };
+    const prev = this.last;
+    const fresh = !prev || distance(prev, obs) > Math.max(0.8, dt * (prev.speed + 10));
+    const measured = Number.isFinite(obs.vx) && Number.isFinite(obs.vz);
+    const alpha = fresh ? 1 : 1 - Math.exp(-dt / 0.10);
+    const velocity = (v: number, old: number, dx: number) =>
+      old + alpha * ((measured ? v : fresh || !dt ? 0 : dx / dt) - old);
+    const vx = velocity(obs.vx, prev?.vx ?? 0, obs.x - (prev?.x ?? obs.x));
+    const vz = velocity(obs.vz, prev?.vz ?? 0, obs.z - (prev?.z ?? obs.z));
+    return this.last = Object.freeze({
+      x: obs.x, z: obs.z, groundY: obs.groundY, vx, vz, speed: Math.hypot(vx, vz), alive: true,
+    });
   }
 }
 
-/** 移动目标拦截点：lead = clamp((d - stopDist)/vClose, 0, maxLead)。 */
-export function predictTarget(
-  target: TargetSnapshot,
-  dist: number,
-  closingSpeed: number,
-  cfg: Pick<ChaseConfig, 'stopDist' | 'maxLead'>,
-): { x: number; z: number; lead: number } {
-  const sp = Math.max(0.05, closingSpeed);
-  const lead = Math.max(0, Math.min(cfg.maxLead, (dist - cfg.stopDist) / sp));
-  return { x: target.x + target.vx * lead, z: target.z + target.vz * lead, lead };
+export function inReach(terrain: RouteTerrain, from: ChasePoint, target: TargetSnapshot, caps: ChaseCapabilities): boolean {
+  if (!caps.canAttack || distance(from, target) > caps.weaponReach) return false;
+  if (caps.weaponReach < 2 && Math.abs(from.y - target.groundY) > terrain.stepHeight + 1e-6) return false;
+  return terrain.lineOfSight({ ...from, y: from.y + 1.2 }, { ...target, y: target.groundY + 0.65 }, 0.05).visible;
+}
+
+function arrival(d: number, blocked: boolean, cfg: ChaseConfig, caps: ChaseCapabilities): number {
+  if (d < cfg.stopDist && !blocked) return 0;
+  // 粗估抵达窗口，只用于比较位置。实际动作与顺序由路线规划层确定。
+  if (caps.canJump && (blocked || d > cfg.farJumpDist)) return 3.2 + d / cfg.predictJumpSpeed;
+  if (caps.canDash && d >= cfg.dashMin) return cfg.dashWindup + Math.max(0.36, d / cfg.predictDashSpeed) * 0.85;
+  return d / cfg.predictWalkSpeed;
+}
+
+/** 玩家随时可能换向。分别估计继续前进、停下、左右改道的近身覆盖率。
+ * 先选位置，不生成动作，不查看玩家未走的路线。wait 是当前一招预计剩余的时间。
+ */
+export function chooseIntercept(
+  terrain: RouteTerrain, origin: ChasePoint, target: TargetSnapshot,
+  cfg: ChaseConfig, caps: ChaseCapabilities, wait = 0,
+): Intercept | null {
+  const position = (t: number) => ({ x: target.x + target.vx * t, z: target.z + target.vz * t });
+  const now = inReach(terrain, origin, target, caps);
+  if (now && wait * target.speed < 0.15) {
+    const lead = Math.min(cfg.maxLead, wait + (caps.attackLead ?? cfg.attackLead));
+    const aim = position(lead);
+    return { ...pointAt(terrain, aim.x, aim.z), lead, eta: wait, score: 1, attackNow: true };
+  }
+
+  const reach = Math.min(1.55, Math.max(0.4, caps.weaponReach));
+  const moving = target.speed > 0.08;
+  const fx = moving ? target.vx / target.speed : 1, fz = moving ? target.vz / target.speed : 0;
+  const horizon = moving ? Math.min(cfg.maxLead, 14 / target.speed) : 0;
+  let best: Intercept | null = null;
+  const consider = (x: number, z: number, lead: number) => {
+    const p = pointAt(terrain, x, z);
+    if (!canStand(terrain, p)) return;
+    const d = distance(p, origin);
+    const blocked = needsJump(terrain, origin, p);
+    const eta = wait + arrival(d, blocked, cfg, caps);
+    const t = Math.min(horizon, eta);
+    const center = position(t);
+    // 在途时间越长，玩家变向的不确定性越大；独立给左右两条逃逸线计分。
+    const spread = Math.min(2 * reach, target.speed * t * 0.45);
+    const straight = Math.max(0.42, 1 - 0.13 * t);
+    const cover = (ax: number, az: number) => {
+      const r = Math.hypot(x - ax, z - az);
+      const sameLevel = Math.abs(p.y - groundAt(terrain, ax, az)) <= terrain.stepHeight + 1e-6;
+      return (sameLevel ? 1 : 0.1) / (1 + (r / reach) ** 2);
+    };
+    const coverage = straight * cover(center.x, center.z) + (1 - straight) * (
+      0.4 * cover(target.x, target.z)
+      + 0.3 * cover(center.x - fz * spread, center.z + fx * spread)
+      + 0.3 * cover(center.x + fz * spread, center.z - fx * spread));
+    const score = coverage / (1 + 0.055 * eta) * (blocked && !caps.canJump ? 0.15 : 1);
+    if (!best || score > best.score) best = { ...p, lead, eta, score };
+  };
+  // 在预测线上和它的两侧、地块内侧找可站点，避免把拦截点定在高台棱边。
+  const samples = Math.ceil(horizon / 0.2);
+  for (let i = 0; i <= samples; i++) {
+    const t = samples ? horizon * i / samples : 0;
+    const { x, z } = position(t);
+    consider(x, z, t);
+    if (moving) {
+      consider(x - fz * 0.45, z + fx * 0.45, t);
+      consider(x + fz * 0.45, z - fx * 0.45, t);
+    }
+    if (!canStand(terrain, pointAt(terrain, x, z))) {
+      const interior = (v: number) => {
+        const edge = Math.floor(v / terrain.cell) * terrain.cell;
+        return Math.max(edge + 0.31, Math.min(edge + terrain.cell - 0.31, v));
+      };
+      consider(interior(x), interior(z), t);
+      for (const dx of [-0.35, 0, 0.35]) for (const dz of [-0.35, 0, 0.35]) {
+        if (dx || dz) consider(x + dx, z + dz, t);
+      }
+    }
+  }
+  return best;
 }

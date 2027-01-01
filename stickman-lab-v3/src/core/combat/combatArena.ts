@@ -56,7 +56,7 @@ export const ATTACK_SPECS: Record<AttackKind, AttackSpec> = {
   },
   dashImpact: {
     kind: 'dashImpact', label: '冲刺撞击', weapon: 'any',
-    minRange: 2.5, maxRange: 12.0, areaRadius: 5.0, damage: 32,
+    minRange: 2.5, maxRange: 12.0, areaRadius: 0.46, damage: 32,
     windup: 0.22, duration: 0.46, cooldown: 1.15,
   },
 };
@@ -192,10 +192,12 @@ export class CombatArena {
 
   private respawnBall(b: BallTarget): void {
     b.alive = true;
-    b.x = clamp(this.rand(1.2, 3.0), this.bounds.minX + 0.05, this.bounds.maxX - 0.05);
-    b.z = clamp(this.rand(this.bounds.minZ * 0.65, this.bounds.maxZ * 0.65), this.bounds.minZ + 0.05, this.bounds.maxZ - 0.05);
-    const v = this.randomVelocity();
-    b.vx = v.vx; b.vz = v.vz; b.wanderT = v.wanderT;
+    if (!b.external) {
+      b.x = clamp(this.rand(1.2, 3.0), this.bounds.minX + 0.05, this.bounds.maxX - 0.05);
+      b.z = clamp(this.rand(this.bounds.minZ * 0.65, this.bounds.maxZ * 0.65), this.bounds.minZ + 0.05, this.bounds.maxZ - 0.05);
+      const v = this.randomVelocity();
+      b.vx = v.vx; b.vz = v.vz; b.wanderT = v.wanderT;
+    }
     b.hp = b.maxHp; b.respawnT = 0; b.hitFlash = 0; b.spawnT = this.time;
     this.events.push({ type: 'respawn', targetId: b.id, x: b.x, z: b.z });
   }
@@ -312,26 +314,39 @@ export class CombatArena {
     return { x: p.x, z: p.z, t: lead };
   }
 
+  /** 冲刺自带撞击。只在身体实际接触活目标时扣血，由执行器据此立即裂解。 */
+  resolveDashContact(targetId: number, at: { x: number; y: number; z: number }, stepHeight: number): CombatHit | null {
+    const b = this.targets.find(b => b.id === targetId && b.alive);
+    const spec = ATTACK_SPECS.dashImpact;
+    if (!b || Math.abs(at.y - b.y) > stepHeight + 1e-6
+      || Math.hypot(at.x - b.x, at.z - b.z) > spec.areaRadius + b.radius) return null;
+    return this.damageTarget(b, 'dashImpact', spec.damage);
+  }
+
+  private damageTarget(b: BallTarget, by: AttackKind, damage: number): CombatHit {
+    const dmg = Math.round(damage);
+    b.hp = Math.max(0, b.hp - dmg);
+    b.hitFlash = 1;
+    const killed = b.hp <= 0;
+    const hit: CombatHit = {
+      kind: by, targetId: b.id, x: b.x, z: b.z, damage: dmg, hp: b.hp, maxHp: b.maxHp, killed,
+    };
+    this.events.push({ type: 'hit', hit });
+    if (killed) {
+      b.alive = false;
+      b.respawnT = this.autoRespawn ? this.respawnDelay : Infinity;
+      this.events.push({ type: 'kill', targetId: b.id, x: b.x, z: b.z, by });
+    }
+    return hit;
+  }
+
   /** 范围伤害；中心由调用方根据预瞄/投射物落点提供。 */
   resolveArea(by: AttackKind | 'swordWave' | 'bombThrow', x: number, z: number, radius: number, damage: number): CombatHit[] {
     const hits: CombatHit[] = [];
     for (const b of this.targets) {
       if (!b.alive) continue;
       if (Math.hypot(b.x - x, b.z - z) > radius + b.radius) continue;
-      const dmg = Math.round(damage);
-      b.hp = Math.max(0, b.hp - dmg);
-      b.hitFlash = 1;
-      const killed = b.hp <= 0;
-      const hit: CombatHit = {
-        kind: by, targetId: b.id, x: b.x, z: b.z, damage: dmg, hp: b.hp, maxHp: b.maxHp, killed,
-      };
-      hits.push(hit);
-      this.events.push({ type: 'hit', hit });
-      if (killed) {
-        b.alive = false;
-        b.respawnT = this.autoRespawn ? this.respawnDelay : Infinity;
-        this.events.push({ type: 'kill', targetId: b.id, x: b.x, z: b.z, by });
-      }
+      hits.push(this.damageTarget(b, by, damage));
     }
     return hits;
   }
@@ -381,7 +396,7 @@ export class CombatArena {
         continue;
       }
       if (t.frozen) {
-        t.y = this.groundY;
+        if (!t.external) t.y = this.groundY;
         t.spawnT += step;
         continue;
       }

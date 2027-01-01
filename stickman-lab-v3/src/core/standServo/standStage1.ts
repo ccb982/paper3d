@@ -1,6 +1,6 @@
 import type { World } from '../world';
 import type { Stage0State } from '../servo/pipelineTypes';
-import { solveStaticLegTorques, solveStaticLegTorques3D } from '../servo/legInverseDynamics';
+import { solveStaticLegTorques } from '../servo/legInverseDynamics';
 import { getStandRightingAnkle } from './standRighting';
 import { worldAngles } from '../singleLegServo/singleLegFootPath';
 import { allocateTwoFootCop } from '../walkServo/supportCommand';
@@ -242,7 +242,8 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
   let footCopZ: [number, number] = [feet[0]?.footZ ?? 0, feet[1]?.footZ ?? 0];
 
   const floorFrac = clamp(Math.abs(Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAND_V2_FOOT_FLOOR_FRAC ?? 0.20)), 0, 0.45);
-  const cycleSupport = supportTarget?.cycleStance && activeL && activeR;
+  const rotated = Math.abs(worldAngles(body.torso().rotation())[1]) > 0.08;
+  const cycleSupport = (supportTarget?.cycleStance || rotated) && activeL && activeR;
   if (activeL && activeR) {
     const minShare = clamp(floorFrac, 0.05, 0.45);
     if (cycleSupport) {
@@ -309,23 +310,20 @@ export function solveStandStage1(w: World, st: Stage0State, _dt: number, support
 
   let feasible = true;
   let reason = 'ok';
-  // 站立平衡的矢状面默认沿世界 +x；原地转身后身体朝向 yaw 可能任意，必须把“前/侧向”转到
-  // 当前躯干朝向，否则 180° 时矢状面力矩方向反号（StandCommand 接手后直接后倒）。
+  // 起立、重组和行走都可能以任意朝向交接，屈伸力臂应跟随躯干。
   const envStand = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
   const yawAware = String(envStand.SQC_STAND_V2_YAW_AWARE ?? '1') !== '0';
   const torsoBi = body.indexByKey.get('torso');
   const headingYaw = torsoBi !== undefined ? worldAngles(body.bodies[torsoBi]!.rotation())[1] : 0;
-  const headingYawWrapped = Math.atan2(Math.sin(headingYaw), Math.cos(headingYaw));
-  const yawAwareMin = Math.max(0, Number(envStand.SQC_STAND_V2_YAW_AWARE_MIN ?? 2.2) || 2.2);
-  const headingFrame = yawAware && Math.abs(headingYawWrapped) > yawAwareMin;
+  const yawAwareMin = Math.max(0, Number(envStand.SQC_STAND_V2_YAW_AWARE_MIN ?? 0.08));
+  const headingFrame = yawAware && Math.abs(headingYaw) > yawAwareMin;
+  const forward = headingFrame ? { fwdX: Math.cos(headingYaw), fwdZ: -Math.sin(headingYaw) } : undefined;
   const applyLeg = (side: 'l' | 'r', fz: number, copFootX: number, copFootZ: number): void => {
     if (fz <= 0) return;
     const idx = side === 'l' ? 0 : 1;
     const foot = feet[idx]!;
     const fc = { ...foot.sensor, copX: copFootX, copZ: copFootZ };
-    const id = headingFrame
-      ? solveStaticLegTorques3D(w, side, fc, fz, {}, {}, [], 0)
-      : solveStaticLegTorques(w, side, fc, fz, {}, {}, [], 0);
+    const id = solveStaticLegTorques(w, side, fc, fz, {}, {}, [], 0, forward);
     const legIdOn = String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAND_V2_LEG_ID ?? '1') !== '0';
     const legIdSign = Number((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.SQC_STAND_V2_LEG_ID_SIGN ?? 1) < 0 ? -1 : 1;
     if (!legIdOn) return;

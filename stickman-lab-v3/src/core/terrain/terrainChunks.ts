@@ -154,19 +154,29 @@ export class ChunkTerrain {
   } {
     const dist = Math.hypot(b.x - a.x, b.z - a.z);
     if (dist < 1e-4) return { blocked: false, needJump: false, maxRise: 0, maxDrop: 0 };
-    const n = Math.max(1, Math.ceil(dist / Math.max(0.02, 0.25 * this.worldScale)));
-    let prev = this.heightAt(a.x, a.z);
+    // 准确枚举线段跨过的网格边界，斜穿格角的短区间也要检查。水面以下以水面通行。
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const cuts = [0, 1];
+    const collect = (start: number, end: number) => {
+      const first = Math.floor(Math.min(start, end) / this.cell) + 1;
+      const last = Math.ceil(Math.max(start, end) / this.cell);
+      for (let k = first; k < last; k++) cuts.push((k * this.cell - start) / (end - start));
+    };
+    collect(a.x, b.x); collect(a.z, b.z);
+    cuts.sort((u, v) => u - v);
+    let prev = Math.max(this.waterLevel, this.heightAt(a.x, a.z));
     let maxRise = 0, maxDrop = 0;
-    for (let i = 1; i <= n; i++) {
-      const u = i / n;
-      const x = a.x + (b.x - a.x) * u, z = a.z + (b.z - a.z) * u;
-      const h = this.heightAt(x, z);
+    for (let i = 1; i <= cuts.length; i++) {
+      if (i < cuts.length && cuts[i]! - cuts[i - 1]! < 1e-10) continue;
+      const u = i === cuts.length ? 1 : (cuts[i]! + cuts[i - 1]!) / 2;
+      const x = a.x + dx * u, z = a.z + dz * u;
+      const h = Math.max(this.waterLevel, this.heightAt(x, z));
       const rise = h - prev;
       maxRise = Math.max(maxRise, rise); maxDrop = Math.max(maxDrop, -rise);
-      if (rise > this.stepHeight + 1e-4) {
+      if (rise > this.stepHeight + 1e-6) {
         return { blocked: true, needJump: true, maxRise, maxDrop, at: { x, z, h }, blockedDir: 'up' };
       }
-      if (-rise > this.stepHeight + 1e-4) {
+      if (-rise > this.stepHeight + 1e-6) {
         return { blocked: true, needJump: true, maxRise, maxDrop, at: { x, z, h }, blockedDir: 'down' };
       }
       prev = h;

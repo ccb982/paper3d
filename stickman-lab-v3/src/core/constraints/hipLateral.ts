@@ -7,17 +7,13 @@ const num = (k: string, d: number): number => {
   return Number.isFinite(v) ? v : d;
 };
 
-/**
- * 髋/骨盆侧向移动限位。
- * - 只在 squat 状态工作；
- * - 捕获进入 squat 时的骨盆横向 z；
- * - 超过 ±range 时在 project 里硬夹回，并把 z 速度清零（强制钉死）；
- * - 当前默认开启（SQC_HIP_LATERAL=1）；=0 可做 A/B。
- */
+/** 锁定下蹲入口时角色的侧轴。主动腾空释放锚点，落地后以新的朝向和位置重新捕获。 */
 export class HipLateralConstraint {
   readonly id = 'hip-lateral';
   readonly priority = 20;
   private ref = 0;
+  private lateralX = 0;
+  private lateralZ = 1;
   private init = false;
 
   reset(): void {
@@ -27,32 +23,37 @@ export class HipLateralConstraint {
 
   step(w: World, _sensors: Sensors, _dt: number): void {
     const active = baseState() === 'squat' || (globalThis as { __SQC_SQUAT_DOWN?: boolean }).__SQC_SQUAT_DOWN === true;
-    if (num('SQC_HIP_LATERAL', 1) !== 1 || !active) {
+    if (w.controlledFlight || num('SQC_HIP_LATERAL', 1) !== 1 || !active) {
       this.reset();
       return;
     }
     if (this.init) return;
     const ti = w.body.indexByKey.get('torso');
     if (ti === undefined) return;
-    this.ref = w.body.bodies[ti]!.translation().z;
+    const rb = w.body.bodies[ti]!;
+    const q = rb.rotation(), p = rb.translation();
+    const yaw = Math.atan2(2 * (q.w*q.y - q.x*q.z), 1 - 2 * (q.y*q.y + q.z*q.z));
+    this.lateralX = Math.sin(yaw);
+    this.lateralZ = Math.cos(yaw);
+    this.ref = p.x * this.lateralX + p.z * this.lateralZ;
     this.init = true;
   }
 
   project(w: World): void {
     const active = baseState() === 'squat' || (globalThis as { __SQC_SQUAT_DOWN?: boolean }).__SQC_SQUAT_DOWN === true;
-    if (!this.init || !active) return;
+    if (w.controlledFlight || !this.init || !active) return;
     const ti = w.body.indexByKey.get('torso');
     if (ti === undefined) return;
     const rb = w.body.bodies[ti]!;
     const p = rb.translation();
     const down = (globalThis as { __SQC_SQUAT_DOWN?: boolean }).__SQC_SQUAT_DOWN === true;
     const range = Math.abs(down ? num('SQC_HIP_LATERAL_DOWN_RANGE', 0.003) : num('SQC_HIP_LATERAL_RANGE', 0.04));
-    const lo = this.ref - range;
-    const hi = this.ref + range;
-    const z = Math.max(lo, Math.min(hi, p.z));
-    if (z === p.z) return;
-    rb.setTranslation({ x: p.x, y: p.y, z }, true);
-    const v = rb.linvel();
-    rb.setLinvel({ x: v.x, y: v.y, z: 0 }, true);
+    const lx = this.lateralX, lz = this.lateralZ;
+    const offset = p.x * lx + p.z * lz - this.ref;
+    const correction = Math.max(-range, Math.min(range, offset)) - offset;
+    if (correction === 0) return;
+    rb.setTranslation({ x: p.x + correction * lx, y: p.y, z: p.z + correction * lz }, true);
+    const v = rb.linvel(), lateral = v.x * lx + v.z * lz;
+    rb.setLinvel({ x: v.x - lateral * lx, y: v.y, z: v.z - lateral * lz }, true);
   }
 }

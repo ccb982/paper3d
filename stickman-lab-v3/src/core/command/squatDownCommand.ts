@@ -1,6 +1,7 @@
 import type { LowerBodyCommand, LowerBodyContext, LowerBodyOutput } from './lowerBody';
 // pose helper is used by the command layer; support remains separate.
 import { samplePPath, axialBaselines, foot1AxialTarget, footMidX, footMidZ } from './squatCommon';
+import { solveStandStage1 } from '../standServo/standStage1';
 import { computeSquatSupport } from './squatSupport';
 import { ankleLocalTarget } from '../servo/ankleLocal';
 import { captureSquatStanceIntent, getSquatStanceIntent, readSquatStanceFrame } from '../squatStance';
@@ -91,7 +92,8 @@ export class SquatDownCommand implements LowerBodyCommand {
     }
     const stanceIntent = getSquatStanceIntent(ctx.world);
     const adaptive = !!stanceIntent?.asymmetric;
-    const stance = adaptive ? readSquatStanceFrame(ctx.world) : null;
+    const frame = readSquatStanceFrame(ctx.world);
+    const stance = adaptive ? frame : null;
 
     for (let i = 0; i < n; i++) {
       const d = body.dofs[i]!;
@@ -115,39 +117,22 @@ export class SquatDownCommand implements LowerBodyCommand {
       if (i >= 0) this.ff[i] = this.ff[i]! + v;
     };
 
-    // 路径 comX 是相对当前双足中线的偏移，不能当作世界 x=0。
-    let targetX: number;
-    let targetZ: number;
-    let comErr: number;
-    let ankleTgt: number;
-    if (stance) {
-      const mid = { x: 0.5 * (stance.footL.x + stance.footR.x), z: 0.5 * (stance.footL.z + stance.footR.z) };
-      targetX = mid.x + stance.fwdX * k.comX;
-      targetZ = mid.z + stance.fwdZ * k.comX;
-      const dx = ctx.sensors.com[0]! - mid.x, dz = ctx.sensors.com[2]! - mid.z;
-      const comFwd = dx * stance.fwdX + dz * stance.fwdZ;
-      const velFwd = ctx.sensors.comVel[0]! * stance.fwdX + ctx.sensors.comVel[2]! * stance.fwdZ;
-      comErr = k.comX - comFwd;
-      ankleTgt = ankleLocalTarget({ p, comX: comFwd, comVX: velFwd, comY: ctx.sensors.com[1]!, targetX: k.comX });
-    } else {
-      // 跳跃蹲下：COM 对准双脚中点正上方，左右腿同路径对称屈伸，不带入口姿态/不对称修正。
-      targetX = footMidX(body) + k.comX;
-      targetZ = footMidZ(body);
-      comErr = targetX - ctx.sensors.com[0]!;
-      ankleTgt = ankleLocalTarget({ p, comX: ctx.sensors.com[0]!, comVX: ctx.sensors.comVel[0]!, comY: ctx.sensors.com[1]!, targetX });
-    }
+    // 对称与错步站姿都用骨盆前向。路径 comX 只表示相对双足中线的前后偏移。
+    const { fwdX, fwdZ } = frame;
+    const fmx = footMidX(body), fmz = footMidZ(body);
+    const targetX = fmx + fwdX * k.comX, targetZ = fmz + fwdZ * k.comX;
+    const cdx = ctx.sensors.com[0]! - fmx, cdz = ctx.sensors.com[2]! - fmz;
+    const comFwdUse = cdx * fwdX + cdz * fwdZ;
+    const velFwdUse = ctx.sensors.comVel[0]! * fwdX + ctx.sensors.comVel[2]! * fwdZ;
+    const comErr = k.comX - comFwdUse;
+    const ankleTgt = ankleLocalTarget({ p, comX: comFwdUse, comVX: velFwdUse, comY: ctx.sensors.com[1]!, targetX: k.comX });
     const hipCorr = Math.max(-num('HIP_COM_MAX', 0.15), Math.min(num('HIP_COM_MAX', 0.15), -num('HIP_COM_K', 0) * comErr));
     const kneeCorr = Math.max(-num('KNEE_COM_MAX', 0.15), Math.min(num('KNEE_COM_MAX', 0.15), -num('KNEE_COM_K', 0) * comErr));
 
     // 命令层主动上身内收：以当前双脚中线为站姿坐标，按 CoM/XCoM 误差向支撑中心
     // 折叠脊柱（前后+侧向）；不再依赖反射 lean 层写脊柱。
-    const fwdX = stance ? stance.fwdX : 1, fwdZ = stance ? stance.fwdZ : 0;
     const latX = -fwdZ, latZ = fwdX;
-    const fmx = footMidX(body), fmz = footMidZ(body);
-    const cdx = ctx.sensors.com[0]! - fmx, cdz = ctx.sensors.com[2]! - fmz;
-    const comFwdUse = cdx * fwdX + cdz * fwdZ;
     const comLatUse = cdx * latX + cdz * latZ;
-    const velFwdUse = ctx.sensors.comVel[0]! * fwdX + ctx.sensors.comVel[2]! * fwdZ;
     const velLatUse = ctx.sensors.comVel[0]! * latX + ctx.sensors.comVel[2]! * latZ;
     const omegaC = Math.sqrt(9.81 / Math.max(0.3, ctx.sensors.com[1] ?? 0.8));
     const sagErrUse = k.comX - (comFwdUse + velFwdUse / omegaC);
@@ -255,6 +240,20 @@ export class SquatDownCommand implements LowerBodyCommand {
         this.kp[i] = hip0Axis ? 150 : d.name.startsWith('knee') ? 800 : 300;
         this.kd[i] = (hip0Axis ? 0.05 : 0.02) * Math.max(10, d.tauMax);
         if (d.name.startsWith('hip')) this.ff[i] = 0;
+      }
+    }
+    if (!ctx.world.controlledFlight && st0f.feet[0]?.contact && st0f.feet[1]?.contact) {
+      const { com, comVel } = ctx.sensors;
+      const kp = num('DOWN_KP_TEST', 0.7), kv = num('DOWN_KV_TEST', 1.5);
+      const balance = solveStandStage1(ctx.world, st0f, ctx.dt, {
+        cycleStance: true,
+        copX: com[0]! + kv * comVel[0]! / omegaC + kp * (com[0]! - targetX),
+        copZ: com[2]! + kv * comVel[2]! / omegaC + kp * (com[2]! - targetZ),
+      });
+      const mix = num('DOWN_BLEND_TEST', 1);
+      for (let i = 0; i < n; i++) {
+        if (!/^(hip|knee|foot)_/.test(body.dofs[i]!.name)) continue;
+        this.tauGravity[i] = (1 - mix) * this.tauGravity[i]! + mix * balance.tau[i]!;
       }
     }
     // 被动刚度并入同一个 PD：foot2/knee2 加 KpPas/Bpas，不新增写手。

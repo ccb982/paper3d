@@ -202,6 +202,9 @@ export class ControlModule {
 
   /** 外部一次性重组/复位用：清空动作/手动接管并回到干净的站立状态。 */
   resetToDefaultStand(): void {
+    this.prevSquatDownMode = this.prevSquatRiseMode = this.prevSquatMode = false;
+    this.combatTorsoTwist = this.riseBlend = 0;
+    delete (globalThis as { __SQC_STAND_HANDOFF_MODE?: unknown }).__SQC_STAND_HANDOFF_MODE;
     this.actions.abort();
     this.manual.clear();
     this.restoreDefaultStand();
@@ -244,7 +247,7 @@ export class ControlModule {
     ]);
     for (const k of Object.keys(g)) {
       if (!/^__(SQC|SQR)_/.test(k)) continue;
-      if (keep.has(k)) continue;
+      if (keep.has(k) || typeof g[k] === 'function') continue;
       delete g[k];
     }
   }
@@ -328,6 +331,10 @@ export class ControlModule {
 
   stopWalk(): void {
     if (this.walkOn) this.walkCommand.requestStop();
+  }
+
+  setDashDepth(depth: number): void {
+    this.standCommand.dashDepth = Math.max(0, Math.min(0.55, depth));
   }
 
   /** 站立平衡下的髋/踝转向基元（固定双脚；命令层写 PD 目标，执行器 PD 出力）。 */

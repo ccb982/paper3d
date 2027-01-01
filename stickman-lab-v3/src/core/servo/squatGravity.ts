@@ -11,7 +11,7 @@
  *   τ_j = −[ Σ子树 m·g·(x−x_j) + N·(CoP−x_j) ]
  *   · 与 squat 伺服 captureSquatBase 同式（子树重力 + 竖直 GRF，CoP=CoM 钳位）；
  *   · 每帧按**当前姿势**算，不依赖目标姿势固定表；
- *   · 用 mapMomentToAxes 把世界系纯矢状 Mz 分解回真实三轴：
+ *   · 用 mapMomentToAxes 把角色矢状面的力矩 分解回真实三轴：
  *     轴 0/1 只抵消离轴分量，防止脊柱 S 形把支撑力矩漏成扭转/侧翻。
  *
  * 依据：Winter 1995（GRF/CoP）、Horak & Nashner 1986（踝策略）、
@@ -57,16 +57,23 @@ export function squatDynamicSupport(body: Body, out: Float64Array, opt: SquatSup
   const lx = Math.abs(opt.copXLimit ?? 0.12), lz = Math.abs(opt.copZLimit ?? 0.06);
   const cl = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
   const buf = new Float64Array(body.dofs.length);
-  staticBalance(body, buf, {
-    l: { N: W * 0.5, copX: cl(comX, fl.x - lx, fl.x + lx), copZ: cl(comZ, fl.z - lz, fl.z + lz) },
-    r: { N: W * 0.5, copX: cl(comX, fr.x - lx, fr.x + lx), copZ: cl(comZ, fr.z - lz, fr.z + lz) },
-  });
+  // 将足底支撑范围和屈伸力矩都放在骨盆的前向/侧向坐标系中。
+  const q = body.torso().rotation();
+  const yaw = Math.atan2(2 * (q.w * q.y - q.x * q.z), 1 - 2 * (q.y * q.y + q.z * q.z));
+  const fx = Math.cos(yaw), fz = -Math.sin(yaw);
+  const contact = (p: { x: number; z: number }) => {
+    const dx = comX - p.x, dz = comZ - p.z;
+    const fore = cl(dx * fx + dz * fz, -lx, lx);
+    const side = cl(-dx * fz + dz * fx, -lz, lz);
+    return { N: W * 0.5, copX: p.x + fx * fore - fz * side, copZ: p.z + fz * fore + fx * side };
+  };
+  staticBalance(body, buf, { l: contact(fl), r: contact(fr) });
   const scale = opt.scale ?? 1;
   const groups = ['hip_l', 'hip_r', 'knee_l', 'knee_r', 'spine1', 'spine2', 'spine3', 'neck', 'shoulder_l', 'shoulder_r', 'elbow_l', 'elbow_r'];
   for (const name of groups) {
     const idx: number[] = [];
     const axes: AdapterAxis[] = [];
-    let Mz = 0;
+    let moment = 0;
     let ok = true;
     for (const ax of [0, 1, 2] as const) {
       const i = body.dofByName(name, ax);
@@ -74,10 +81,10 @@ export function squatDynamicSupport(body: Body, out: Float64Array, opt: SquatSup
       const d = body.dofs[i]!;
       idx.push(i);
       axes.push({ u: [d.axisWorld[0]!, d.axisWorld[1]!, d.axisWorld[2]!], tauMax: d.tauMax > 0 ? d.tauMax : 200, available: !d.preRing });
-      Mz += (buf[i] ?? 0) * d.axisWorld[2]!;
+      moment += (buf[i] ?? 0) * (fx * d.axisWorld[2]! - fz * d.axisWorld[0]!);
     }
     if (!ok) continue;
-    const map = mapMomentToAxes([0, 0, Mz * scale], axes, 1e-4);
+    const map = mapMomentToAxes([-fz * moment * scale, 0, fx * moment * scale], axes, 1e-4);
     for (let k = 0; k < 3; k++) out[idx[k]!] = map.tau[k] ?? 0;
   }
 }

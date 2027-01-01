@@ -79,6 +79,8 @@ export class World {
   /** Test/application external force hook, applied after joint commands and before physics.
    *  It is intentionally outside the controller: controllers only see the physical result. */
   externalStepHook: ((world: World, dt: number) => void) | null = null;
+  /** 已由动作层接管的腾空不触发被动跌落反射。 */
+  controlledFlight = false;
 
   constructor(opt: Partial<WorldOptions> = {}) {
     this.opt = {
@@ -153,6 +155,7 @@ export class World {
   }
 
   reset(): void {
+    this.controlledFlight = false;
     this.heldLoad = null;
     this.setCarryWristFlex(false);
     resetStandRighting(this);

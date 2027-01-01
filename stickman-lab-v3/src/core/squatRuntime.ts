@@ -162,7 +162,7 @@ export class SquatRuntime {
       ]);
       for (const k of Object.keys(g2)) {
         if (!/^__(SQC|SQR)_/.test(k)) continue;
-        if (keep.has(k)) continue;
+        if (keep.has(k) || typeof g2[k] === 'function') continue;
         delete g2[k];
       }
     }

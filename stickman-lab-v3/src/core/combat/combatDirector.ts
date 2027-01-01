@@ -31,6 +31,7 @@ export interface ActiveAttack {
   origin: { x: number; z: number; yaw: number };
   targetId: number;
   predictedT: number;
+  locked?: boolean;
 }
 
 export interface CombatDirectorState {
@@ -63,8 +64,6 @@ export class CombatDirector {
   facingErr = 0;
   targetId: number | null = null;
   private queuedAttack = false;
-  private queuedTargetId: number | null = null;
-  private targetedRequest = false;
   private approachStopping = false;
   private lastDecisionAt = 0;
 
@@ -80,15 +79,21 @@ export class CombatDirector {
 
   requestAttack(): void {
     this.queuedAttack = true;
-    this.queuedTargetId = null;
-    this.targetedRequest = false;
   }
 
-  /** 追击层指定目标请求攻击（橙色巡游玩家）；不触发 host.startApproach 移动。 */
-  requestAttackOn(targetId: number): void {
-    this.queuedAttack = true;
-    this.queuedTargetId = targetId;
-    this.targetedRequest = true;
+  /** 追击只有一个队列。同步接受或拒绝这一招，战斗层不再二次排队、追踪瞄点或自行转身。 */
+  tryStartAttackOn(targetId: number, aim: { x: number; z: number }, lead: number): boolean {
+    if (this.active || this.cooldown > 0 || !this.host.canAct() || this.host.isTurning()) return false;
+    const target = this.arena.targets.find(t => t.id === targetId && t.alive);
+    if (!target) return false;
+    const origin = this.host.getPose();
+    const d = Math.hypot(target.x - origin.x, target.z - origin.z);
+    const kind = this.arena.selectAttack(this.host.getWeapon(), d);
+    if (kind === 'approach' || kind === 'dashImpact') return false;
+    const yaw = Math.atan2(origin.z - aim.z, aim.x - origin.x);
+    if (d >= 0.25 && Math.abs(wrapPi(yaw - origin.yaw)) > FACE_TOL) return false;
+    this.startAttack(ATTACK_SPECS[kind], origin, target, { ...aim, t: lead }, true);
+    return true;
   }
 
   reset(): void {
@@ -96,8 +101,6 @@ export class CombatDirector {
     this.active = null;
     this.cooldown = 0;
     this.queuedAttack = false;
-    this.queuedTargetId = null;
-    this.targetedRequest = false;
     this.actionType = 'idle';
     this.plan = 'idle';
     this.facingErr = 0;
@@ -145,13 +148,13 @@ export class CombatDirector {
     this.arena.update(dt);
     const step = Math.max(0, dt);
     if (this.cooldown > 0) this.cooldown = Math.max(0, this.cooldown - step);
-    const targeted = this.targetedRequest;
+
 
     if (this.active) {
       this.actionType = 'attack';
       const a = this.active;
       a.t += step;
-      if (a.kind === 'swordWave' && !a.released) {
+      if (a.kind === 'swordWave' && !a.released && !a.locked) {
         const ball = this.arena.targets.find(t => t.id === a.targetId && t.alive);
         if (ball) {
           const origin = this.host.getPose();
@@ -199,13 +202,10 @@ export class CombatDirector {
       return;
     }
     const origin = this.host.getPose();
-    const ball = this.queuedTargetId != null
-      ? this.arena.targets.find(t => t.id === this.queuedTargetId && t.alive) ?? null
-      : this.arena.nearestAlive(origin);
+    const ball = this.arena.nearestAlive(origin);
     this.targetId = ball ? ball.id : null;
     if (!ball) {
       if (this.host.isApproaching()) this.host.stopApproach();
-      if (targeted) { this.queuedAttack = false; this.queuedTargetId = null; this.targetedRequest = false; }
       this.actionType = 'idle';
       return;
     }
@@ -217,12 +217,6 @@ export class CombatDirector {
 
     if (plan === 'approach') {
       // 空手超出近战范围：战斗层只负责面向目标，贴近交给移动层。
-      if (targeted) {
-        // 追击层指定目标：距离变化导致出窗时不接管移动，交回 ChaseDirector。
-        this.queuedAttack = false; this.queuedTargetId = null; this.targetedRequest = false;
-        this.plan = 'approach'; this.actionType = 'move';
-        return;
-      }
       this.plan = 'approach';
       this.actionType = 'move';
       this.queuedAttack = false;
@@ -243,17 +237,20 @@ export class CombatDirector {
     if (this.cooldown > 0) { this.actionType = 'idle'; return; }
     if (this.host.isTurning()) return;
 
-    const spec = ATTACK_SPECS[plan as AttackKind];
+    this.startAttack(ATTACK_SPECS[plan], origin, ball, aim, false);
+  }
+
+  private startAttack(spec: AttackSpec, origin: { x: number; z: number; yaw: number }, ball: BallTarget,
+                      aim: { x: number; z: number; t: number }, locked: boolean): void {
+    this.targetId = ball.id;
     this.active = {
       kind: spec.kind, spec, t: 0, released: false,
       aim: { x: aim.x, z: aim.z }, origin: { x: origin.x, z: origin.z, yaw: origin.yaw },
-      targetId: ball.id, predictedT: aim.t,
+      targetId: ball.id, predictedT: aim.t, locked,
     };
     this.actionType = 'attack';
     this.plan = spec.kind;
     this.queuedAttack = false;
-    this.queuedTargetId = null;
-    this.targetedRequest = false;
     this.host.onAttackStart(spec.kind, spec, aim);
     this.lastEvent = `发动 ${spec.label}（预瞄 ${aim.x.toFixed(2)}, ${aim.z.toFixed(2)}，提前 ${aim.t.toFixed(2)}s）`;
   }

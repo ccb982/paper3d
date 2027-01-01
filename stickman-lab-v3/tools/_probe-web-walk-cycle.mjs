@@ -19,6 +19,7 @@ try {
   const url = new URL(process.env.WEB_URL ?? server.resolvedUrls.local[0]);
   url.searchParams.set('seed', String(seed));
   url.searchParams.set('terrainSeed', '3009');
+  url.searchParams.set('chase', '0');
   const errors = [];
   browser = await puppeteer.launch({
     executablePath: chrome, headless: true, protocolTimeout: 600000 * batches,

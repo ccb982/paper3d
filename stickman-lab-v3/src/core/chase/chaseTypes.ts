@@ -1,71 +1,44 @@
-// 海猫追击 · 公共类型与默认配置（见 docs/海猫追击-架构设计.md §4）
 export interface TargetSnapshot {
   x: number; z: number; groundY: number;
   vx: number; vz: number; speed: number;
   alive?: boolean;
 }
 
-export interface ChaseConfig {
-  worldScale: number;
-  stepHeight: number;
-  /** 远距阈值：> 此值优先跳跃（世界米，默认 8m） */
-  farJumpDist: number;
-  dashMin: number;
-  dashMax: number;
-  attackHysteresis: number;
-  faceTol: number;
-  replanInterval: number;
-  targetShift: number;
-  jumpSquats: number;
-  maxLead: number;
-  stopDist: number;
-  attackLead: number;
-  attackDuration: number;
-  turnRate: number;
-  stuckTime: number;
-  stuckDist: number;
-  maxCommitTime: number;
-  maxJumpArc: number;
-  /** 远距跳落点与目标保留的距离（给后续冲刺/步行留出空间）。 */
-  jumpStandOff: number;
-  /** 预测拦截提前量用的模式速度（世界米/秒） */
-  predictJumpSpeed: number;
-  predictDashSpeed: number;
-  predictWalkSpeed: number;
+export interface ChasePoint { x: number; y: number; z: number }
+export interface Intercept extends ChasePoint {
+  /** 预测提前量、预计抵达时间（秒）和所选位置的相对威胁值。 */
+  lead: number;
+  eta: number;
+  score: number;
+  attackNow?: boolean;
 }
 
-export const DEFAULT_CHASE_CONFIG: ChaseConfig = {
+export const DEFAULT_CHASE_CONFIG = {
   worldScale: 1,
   stepHeight: 0.5,
-  farJumpDist: 8.0,
-  dashMin: 2.5,
-  dashMax: 8.0,
-  attackHysteresis: 0.35,
+  farJumpDist: 8,
+  dashMin: 1.05,
+  dashWindup: 1.30,
+  dashMax: 8,
   faceTol: 0.65,
-  replanInterval: 0.22,
-  targetShift: 1.6,
-  jumpSquats: 2,
-  maxLead: 0.55,
-  stopDist: 0.35,
-  attackLead: 0.22,
-  attackDuration: 0.45,
-  turnRate: 2.4,
-  stuckTime: 1.5,
-  stuckDist: 0.15,
-  maxCommitTime: 10,
-  maxJumpArc: 12,
+  turnStep: 0.45,
+  replanInterval: 1,
+  maxLead: 4,
+  stopDist: 0.12,
+  attackLead: 0.16,
+  attackDuration: 0.38,
+  maxJumpArc: 4,
   jumpStandOff: 5.5,
   predictJumpSpeed: 12,
   predictDashSpeed: 9,
-  predictWalkSpeed: 1.2,
+  predictWalkSpeed: 0.187,
 };
+export type ChaseConfig = typeof DEFAULT_CHASE_CONFIG;
 
 export type ChaseActionKind = 'walk' | 'dash' | 'jump' | 'turn' | 'attack';
 export type ChaseReason =
   | 'ATTACK' | 'ATTACK_ALIGN' | 'JUMP_HEIGHT_UP' | 'JUMP_HEIGHT_DOWN' | 'JUMP_FAR'
-  | 'DASH_MID' | 'WALK_NEAR' | 'DETOUR' | 'HOLD' | 'RECOVER' | 'TURN_ALIGN' | 'JUMP_ALIGN' | 'WALK_ALIGN';
-
-export interface ChasePoint { x: number; y: number; z: number; }
+  | 'DASH_MID' | 'WALK_NEAR' | 'DETOUR' | 'HOLD' | 'RECOVER' | 'WALK_ALIGN';
 
 export interface ChaseAction {
   kind: ChaseActionKind;
@@ -73,14 +46,21 @@ export interface ChaseAction {
   to: ChasePoint;
   distance: number;
   reason: ChaseReason;
-  /** 跳跃前置蹲起次数（固定 2，少一次都不允许起跳） */
-  squats?: number;
-  /** 走/冲刺：|Δh|≤0.5m 随地形自动抬升 */
   followTerrain?: boolean;
-  /** 跳跃抛物线所需净空高度（预览/执行参考） */
   arcHeight?: number;
-  /** 转向动作：需要的有符号 yaw 增量（rad） */
   turnDelta?: number;
+  /** 已由路线规划层量化。执行器与每个步态周期均不再查询玩家。 */
+  stepYaw?: number;
+  endYaw: number;
+  /** 只用于后续拦截估计，绝不能据此释放动作。 */
+  duration: number;
+}
+
+/** 同一次规划的动作共享同一个不可变的拦截点。队尾最先执行。 */
+export interface ChaseOrder {
+  readonly version: number;
+  readonly goal: Intercept;
+  readonly action: ChaseAction;
 }
 
 export interface ChaseDecision {
@@ -88,23 +68,18 @@ export interface ChaseDecision {
   reason: ChaseReason;
   action?: ChaseAction;
   aim?: { x: number; z: number };
-  predicted: { x: number; z: number; lead: number };
+  predicted: Intercept | null;
   targetDistance: number;
   deltaH: number;
   committed: boolean;
   actionId: number;
-  actionIndex: number;
-  actionCount: number;
   replanCount: number;
-  stuckCount: number;
 }
 
-export interface ChaseRobotState {
-  x: number; z: number; y: number;
+export interface ChaseRobotState extends ChasePoint {
   yaw: number;
-  /** 非空=安全门拒绝原因：倒地/重组/召唤/下盘未稳等 */
+  /** y 为实际支撑高度，和局部物理重心高度无关。 */
   notReadyReason?: string | null;
-  /** 目标（橙色玩家）是否处于可攻击状态 */
   canStartAttack?: boolean;
 }
 
@@ -115,10 +90,10 @@ export interface ChaseCapabilities {
   canTurn: boolean;
   weaponReach: number;
   attackDuration?: number;
+  attackLead?: number;
 }
 
 export interface ChaseInput {
-  dt: number;
   robot: ChaseRobotState;
   target: TargetSnapshot | null;
   caps: ChaseCapabilities;

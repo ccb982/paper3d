@@ -1160,13 +1160,15 @@ export class FastWalkEngine {
             tiltS: sf.footTilt / DEG, tiltW: wf.footTilt / DEG, doubleGoodT: measured.stableTime, modeT: this.modeT,
           };
           if (measuredHandoff.ready) {
-            if (this.openCycle()) {
+            const next = this.turnInput?.cycles?.onHandoff?.(this.cycle.closedCount) ?? true;
+            if (!next) this.requestStop();
+            if (next && this.openCycle()) {
               if (!wf.contact) this.unloadContactLost++;
               gait = this.cycle.row;
               this.startSwing(st, pelvisAngles[1], wf);
             } else {
               this.turnComIntegral = { x: 0, z: 0 };
-              // 上一周期已经由新脚接住。缺表时用现有双脚锚点回中，不能再按换重初速推一次。
+              // 上一步已被新脚接住。命令结束或缺表都用双脚锚点回中，避免再次施加换重初速。
               this.turnLoadCycle = null;
               this.enterHold();
             }

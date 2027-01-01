@@ -133,6 +133,28 @@ export function captureStandHome(w: World): void {
   });
 }
 
+/** 移动标准站姿的参考系，保留原有站姿和手臂基准。不能把腾空的蹲姿捕获成站姿。 */
+export function relocateStandHome(w: World, x: number, z: number, yaw: number): void {
+  const home = homeByWorld.get(w);
+  if (!home) return;
+  const delta = yaw - home.frameYaw;
+  const sn = Math.sin(delta), cs = Math.cos(delta);
+  const rot = { x: 0, y: Math.sin(delta / 2), z: 0, w: Math.cos(delta / 2) };
+  for (const part of [home.pelvis, home.chest, home.head, home.feet.l, home.feet.r]) {
+    if (!part) continue;
+    const dx = part.p[0] - home.com[0], dz = part.p[2] - home.com[2];
+    part.p[0] = x + cs * dx + sn * dz;
+    part.p[2] = z - sn * dx + cs * dz;
+    part.q = qMul(rot, part.q);
+    part.yaw = yawOf(part.q);
+    Object.assign(part, tiltOf(part.q));
+  }
+  home.com[0] = x;
+  home.com[2] = z;
+  home.frameYaw = yaw;
+  resetStandRighting(w);
+}
+
 export function getStandArmHomeTargets(w: World): ArmHomeTarget[] | null {
   return homeByWorld.get(w)?.arms ?? null;
 }
