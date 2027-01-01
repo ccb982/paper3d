@@ -5,12 +5,9 @@
 // NPC 兔头也自由跳跃、绕行、冲撞；累计伤害/击倒达到目标或时间耗尽结算。
 
 import * as THREE from 'three';
-import {SpaceFaceMask} from '../SpaceFaceMask';
 import { ArenaSpaceBase, type ArenaTarget } from '../ArenaSpaceBase';
 import type { SpaceHost, SpaceOpenOptions } from '../SpaceTypes';
 import { RabbitArenaActor } from './RabbitArenaActor';
-import { compositeFrameToCanvas } from '../../../fx/tex/ftxComposite';
-import type { FtxAsset } from '../../../vendor/player/FtxAsset';
 
 const TARGET_DAMAGE = 640;
 const TIME_LIMIT = 75;
@@ -33,11 +30,6 @@ class RabbitFieldSpace extends ArenaSpaceBase {
   readonly title = '兔头 · 实战检测场';
 
   private actor!: RabbitArenaActor;
-  private protagonistSprite: THREE.Mesh | null = null;
-  private faceMask:SpaceFaceMask|null=null;
-  private protagonistShadow: THREE.Mesh | null = null;
-  private protagonistDispose: (() => void) | null = null;
-  private protagonistHeight = 2.35;
   private roundEnded = false;
   private resultShown = false;
 
@@ -54,64 +46,7 @@ class RabbitFieldSpace extends ArenaSpaceBase {
   private statusText!: HTMLElement;
 
   constructor(opts: SpaceOpenOptions) {
-    super(opts, RABBIT_THEME, 'WASD 移动 · 鼠标瞄准 · 左键射击 · Shift 冲刺 · 靠近中心准星命中');
-  }
-
-  protected override decoratePlayer(root: THREE.Group): void {
-    // 兔头 DPS 检测场沿用正常主角（维维美）素材立绘，只是场景换成战场空间。
-    const asset = this.opts.protagonistAsset ?? null;
-    if (!asset) return;
-    try {
-      const canvas = compositeFrameToCanvas(asset as unknown as FtxAsset, 0, { alpha: 'continuous' });
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.minFilter = THREE.LinearFilter;
-      const h = 2.35;
-      const w = h * (canvas.width / Math.max(1, canvas.height));
-      this.protagonistHeight = h;
-      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.08, side: THREE.DoubleSide, toneMapped: false });
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1,1), mat);
-      mesh.renderOrder = 6;
-      this.scene.add(mesh);
-      mesh.scale.set(w,h,1);
-      this.protagonistSprite = mesh;
-      this.faceMask=new SpaceFaceMask(this.scene,mesh,this.opts.session);
-      this.protagonistDispose = () => { tex.dispose(); mat.dispose(); mesh.geometry.dispose(); };
-      root.visible = false;
-      const shadow = new THREE.Mesh(
-        new THREE.CircleGeometry(0.55, 20),
-        new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.38, depthWrite: false }),
-      );
-      shadow.rotation.x = -Math.PI / 2;
-      this.scene.add(shadow);
-      this.protagonistShadow = shadow;
-    } catch (err) {
-      console.warn('[兔头战场] 主角素材贴图失败，使用占位角色', err);
-    }
-  }
-
-  override update(dt: number): void {
-    super.update(dt);
-    if (this.protagonistSprite) {
-      this.protagonistSprite.position.set(this.playerPos.x, this.playerPos.y + this.protagonistHeight * 0.5, this.playerPos.z);
-      this.protagonistSprite.quaternion.copy(this.camera.quaternion);
-      this.faceMask?.update(dt,this.camera);
-      if (this.protagonistShadow) {
-        this.protagonistShadow.position.set(this.playerPos.x, this.playerPos.y + 0.035, this.playerPos.z);
-        this.protagonistShadow.visible = true;
-      }
-    }
-  }
-
-  override dispose(): void {
-    this.protagonistDispose?.();
-    this.protagonistDispose = null;
-    this.faceMask?.dispose();this.faceMask=null;
-    this.protagonistSprite?.removeFromParent();
-    this.protagonistSprite = null;
-    this.protagonistShadow?.removeFromParent();
-    this.protagonistShadow = null;
-    super.dispose();
+    super(opts, RABBIT_THEME, 'WASD 移动 · 鼠标瞄准 · 左键射击 · 空格跳跃 · 靠近中心准星命中');
   }
 
   protected createTargets(): ArenaTarget[] {
@@ -146,12 +81,12 @@ class RabbitFieldSpace extends ArenaSpaceBase {
       <div class="bf-bar-track"><div class="bf-bar-fill" data-k="hpfill" style="width:100%"></div></div>
       <div class="bf-kv" style="margin-top:6px"><span>状态</span><b data-k="status">战斗中</b></div>
     `;
-    hud.appendChild(playerPanel);
+    if(!this.opts.systems?.presentHud)hud.appendChild(playerPanel);
 
     const help = document.createElement('div');
     help.className = 'bf-bottom-right';
-    help.innerHTML = 'WASD 自由移动 · 鼠标转动视角/瞄准<br>左键射击 · Shift 冲刺<br>兔头会自由跳跃/绕行/冲撞，累计伤害达标或撑到检测结束';
-    hud.appendChild(help);
+    help.innerHTML = 'WASD 自由移动 · 鼠标转动视角/瞄准<br>左键射击 · 空格跳跃<br>兔头会自由跳跃/绕行/冲撞，累计伤害达标或撑到检测结束';
+    if(!this.opts.systems?.presentHud)hud.appendChild(help);
 
     const q = <T extends HTMLElement>(root: HTMLElement, k: string): T =>
       root.querySelector<T>(`[data-k="${k}"]`)!;

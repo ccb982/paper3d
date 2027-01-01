@@ -39,6 +39,7 @@ try {
   const enter = await page.evaluate(() => {
     const m = window.__ppMode();
     m.player.position.x = m.netherPortal.x; m.player.position.z = m.netherPortal.z;
+    window.__spaceHudNodes={hp:document.querySelector('.combat-player-hud'),ammo:document.querySelector('.combat-ammo-panel'),cross:m.worldUIManager.crosshair.el,binding:m.binding};
     const ok = m.tryEnterNetherPortal();
     const shell = document.querySelector('.bf-shell'), inst = m.activeSpace?.instance;
     return {
@@ -46,6 +47,11 @@ try {
       locked: m.player.controlLocked, canvasInShell: m.renderer.domElement.parentElement === shell,
       activeSpace: m.activeSpace?.id,
       protagonistSprite: !!inst?.protagonistSprite,
+      sameBinding:inst.input.binding===window.__spaceHudNodes.binding,
+      sameHud:window.__spaceHudNodes.hp===document.querySelector('.combat-player-hud')&&window.__spaceHudNodes.ammo===document.querySelector('.combat-ammo-panel')&&window.__spaceHudNodes.cross===m.worldUIManager.crosshair.el,
+      visibleHud:getComputedStyle(window.__spaceHudNodes.hp).display!=='none'&&getComputedStyle(window.__spaceHudNodes.ammo).display!=='none',
+      oneHud:document.querySelectorAll('.combat-player-hud').length===1&&document.querySelectorAll('.combat-ammo-panel').length===1&&!document.querySelector('.bf-quickbar')&&!document.querySelector('.bf-crosshair'),
+      canvasPoint:document.elementFromPoint(innerWidth/2,innerHeight/2)===m.renderer.domElement,
       enemyNames: (inst?.enemyActors ?? []).map((e) => e.name),
       enemyWithMap: (inst?.enemyActors ?? []).filter((e) => !!e.spriteMat?.map).length,
     };
@@ -53,6 +59,26 @@ try {
   assert.ok(enter.ok && enter.shell && enter.spaceId === 'voxel_nether' && enter.locked && enter.canvasInShell && enter.protagSprite !== false, JSON.stringify(enter));
   assert.ok(enter.protagonistSprite, '应使用主角立绘：' + JSON.stringify(enter));
   assert.ok(enter.enemyNames.length >= 2 && enter.enemyWithMap >= 2, '旧敌军名册素材应带贴图：' + JSON.stringify(enter));
+  assert.ok(enter.sameBinding&&enter.sameHud&&enter.visibleHud&&enter.oneHud&&enter.canvasPoint,JSON.stringify(enter));
+  // Real shared binding and camera, Tab is the existing inventory; local player never blocks the aiming ray.
+  const controls=await page.evaluate(async()=>{
+    const m=window.__ppMode(),inst=m.activeSpace.instance, {CameraController}=await import('/src/services/camera/CameraController.ts');
+    const yaw=inst.yaw;window.dispatchEvent(new MouseEvent('mousemove',{movementX:150,movementY:35,bubbles:true}));
+    m.update(1/60);const rotated=Math.abs(inst.yaw-yaw)>.1;
+    const press=code=>{window.dispatchEvent(new KeyboardEvent('keydown',{code,bubbles:true}));m.update(1/60);window.dispatchEvent(new KeyboardEvent('keyup',{code,bubbles:true}));};
+    press('Tab');const open=m.worldUIManager.isInventoryOpen,p=inst.playerPos.clone();
+    window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyW',bubbles:true}));for(let i=0;i<20;i++)m.update(1/60);window.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyW',bubbles:true}));
+    const stationary=inst.playerPos.distanceTo(p)<.01;press('Tab');const closed=!m.worldUIManager.isInventoryOpen;
+    const y0=inst.playerPos.y;
+    window.dispatchEvent(new KeyboardEvent('keydown',{code:'Space',bubbles:true}));for(let i=0;i<14;i++)m.update(1/60);window.dispatchEvent(new KeyboardEvent('keyup',{code:'Space',bubbles:true}));
+    const jump=inst.playerPos.y-y0>.25&&inst.playerView.controller.isAirborne();
+    inst.pitch=.9;m.update(1/60);
+    // Same FTX view's own collision check decides whether to hide the obstructing sprite.
+    const mesh=inst.protagonistSprite;const eye=inst.playerView.ray;
+    const clear=!mesh.visible||eye.intersectObject(mesh,false).length===0;
+    return {rotated,open,stationary,closed,clear,jump,camera:inst.cameraCtrl instanceof CameraController};
+  });
+  console.log('Shared controls',controls);assert.ok(Object.values(controls).every(Boolean),JSON.stringify(controls));
   // 驱动几帧 + 走到返回传送门
   const exit = await page.evaluate(() => {
     const m = window.__ppMode(), inst = m.activeSpace.instance;

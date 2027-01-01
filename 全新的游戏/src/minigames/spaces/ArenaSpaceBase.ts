@@ -9,6 +9,10 @@
 import * as THREE from 'three';
 import type { BattlefieldSpace, SpaceHost, SpaceOpenOptions } from './SpaceTypes';
 import { SpaceInput } from './SpaceInput';
+import {SpacePlayerView} from './SpacePlayerView';
+import {CameraController} from '../../services/camera/CameraController';
+import {getLookSensitivityMultiplier} from '../../platform/input/CameraPreferences';
+import {PLAYER_MOVE_SPEED} from '../../modes/world/WorldConfig';
 import { TrialScore, type TrialStats } from '../rabbit/TrialScore';
 
 export interface ArenaHit {
@@ -104,8 +108,14 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
   protected readonly playerVel = new THREE.Vector3();
   protected playerHp = 100;
   protected playerMaxHp = 100;
-  protected yaw = 0;
-  protected pitch = 0.16;
+  protected cameraCtrl!:CameraController;
+  protected get yaw(){return -(this.cameraCtrl?.angles.yaw??0);}
+  protected set yaw(v:number){this.cameraCtrl?.reset(-v,this.pitch);}
+  protected get pitch(){return this.cameraCtrl?.angles.pitch??.16;}
+  protected set pitch(v:number){this.cameraCtrl?.reset(-this.yaw,v);}
+  private readonly cameraLastPosition=new THREE.Vector3();
+  private playerView:SpacePlayerView|null=null;
+  get protagonistSprite(){return this.playerView?.mesh??null;}
   protected walkPhase = 0;
   protected recoil = 0;
   protected hurtT = 0;
@@ -115,7 +125,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
   protected colliders: ArenaCollider[] = [];
   protected time = 0;
   protected ended = false;
-  private cameraZoom = 1;
+  private frameZoom=0;
   private quickBarEl: HTMLDivElement | null = null;
   private quickSlotEls: HTMLDivElement[] = [];
   protected mounted = false;
@@ -123,8 +133,8 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
   protected readonly raycaster = new THREE.Raycaster();
   private readonly tracers: Tracer[] = [];
   private readonly floats: FloatText[] = [];
-  private crosshair!: HTMLDivElement;
-  private vignette!: HTMLDivElement;
+  private crosshair:HTMLDivElement|null=null;
+  private vignette:HTMLDivElement|null=null;
   private hitCrossT = 0;
   private disposeResize: (() => void) | null = null;
   private readonly tmpV = new THREE.Vector3();
@@ -147,7 +157,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
   protected onPlayerDefeated(): void { this.endWithHost(0, '主角倒地', 'lose'); }
   protected buildObstacles(): void { this.buildDefaultObstacles(); }
   protected buildEnvironment(): void { this.buildLights(); this.buildArena(); }
-  protected decoratePlayer(_root: THREE.Group): void {}
+  protected onPreviewSwitch(_delta:number):void {}
   protected groundHeightAt(_x: number, _z: number): number { return 0; }
 
   // ---------- 生命周期 ----------
@@ -161,14 +171,20 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     this.scene.fog = new THREE.Fog(this.theme.fog, 20, 58);
 
     this.camera = new THREE.PerspectiveCamera(56, window.innerWidth / Math.max(1, window.innerHeight), 0.1, 140);
-    this.camera.position.set(0, 3.2, 15);
+    this.cameraCtrl=new CameraController(this.camera);
+    this.cameraCtrl.characterHeight=2;
+    this.cameraCtrl.reset(0,.16);this.cameraCtrl.snapTo(this.playerPos.x,this.playerPos.y,this.playerPos.z);
+    this.cameraLastPosition.copy(this.playerPos);
 
     this.buildEnvironment();
     this.buildPlayerAvatar();
-    this.decoratePlayer(this.playerRoot);
+    if(opts.protagonistAsset){
+      this.playerView=new SpacePlayerView(this.scene,opts.protagonistAsset,opts.session);
+      this.playerRoot.visible=false;
+    }
     this.buildHud(root);
 
-    this.input = new SpaceInput(this.renderer.domElement);
+    this.input = new SpaceInput(this.renderer.domElement,opts.binding);
     this.resize();
     const onResize = (): void => this.resize();
     window.addEventListener('resize', onResize);
@@ -184,15 +200,21 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
   update(dt: number): void {
     if (!this.mounted) return;
     const step = clamp(dt, 0, 0.05);
+    this.input.beginFrame();
     this.handlePlayerSystems();
-    if (this.opts.systems?.isInventoryOpen()) {
+    if (this.opts.systems?.isModalOpen?.()||this.opts.systems?.isInventoryOpen()) {
+      this.input.setBlocked(true);
       // 背包面板打开：暂停子空间战斗/移动输入（面板由主世界 UI 接管）。
-      this.updateQuickBar();
+      this.updateQuickBar(step);
       return;
     }
+    this.input.setBlocked(this.ended);
+    if(this.ended){this.updateQuickBar(step);return;}
     this.time += step;
     this.updatePlayer(step);
     this.updateCamera(step);
+    this.playerView?.update(step,this.playerPos,this.camera,this.cameraCtrl.isFirstPerson);
+    if(!this.playerView)this.playerRoot.visible=!this.cameraCtrl.isFirstPerson;
     this.updateCombat(step);
     const ctx: ArenaActorContext = {
       playerPos: this.playerPos,
@@ -209,7 +231,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     this.updateFx(step);
     if (!this.ended) this.updateObjective(step);
     this.updateHud(step);
-    this.updateQuickBar();
+    this.updateQuickBar(step);
   }
 
   render(): void {
@@ -224,6 +246,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     this.disposeResize?.();
     this.disposeResize = null;
     this.input?.dispose();
+    this.playerView?.dispose();this.playerView=null;
     for (const t of this.targets) {
       try { t.dispose(); } catch (err) { console.warn('[子空间] target dispose:', err); }
     }
@@ -257,23 +280,19 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
 
   /** 复用主游戏键位：Tab 背包、1-6 快捷道具、F 使用选中道具、滚轮切道具、Alt+滚轮缩放镜头。 */
   private handlePlayerSystems(): void {
-    const sys = this.opts.systems;
-    if (sys && this.input.consumeKey('Tab')) {
-      const open = sys.toggleInventory();
-      if (open && document.pointerLockElement) document.exitPointerLock();
-    }
-    const zw = this.input.consumeZoomWheel();
-    if (zw !== 0) this.cameraZoom = clamp(this.cameraZoom * (zw > 0 ? 0.92 : 1.08), 0.65, 1.6);
-    if (!sys || sys.isInventoryOpen()) return;
-    if (this.input.consumeKey('KeyF')) sys.useSelectedItem();
-    for (let k = 1; k <= 6; k++) {
-      if (this.input.consumeKey(`Digit${k}`)) sys.selectQuickSlot(k);
-    }
-    const wheel = this.input.consumeWheel();
-    if (wheel !== 0) sys.cycleQuickItem(wheel > 0 ? 1 : -1);
+    const sys=this.opts.systems;
+    if(this.input.consumeInventory()&&sys)sys.toggleInventory();
+    this.frameZoom=this.input.consumeZoomWheel();
+    if(sys?.isInventoryOpen()||sys?.isModalOpen?.())return;
+    this.input.consumeUse(); // F belongs to scenario interactions, not consumable firing.
+    const slot=this.input.consumeQuickSlot();
+    if(slot&&sys)sys.selectQuickSlot(slot);
+    const wheel=this.input.consumeWheel();
+    if(wheel){if(sys)sys.cycleQuickItem(wheel>0?1:-1);else this.onPreviewSwitch(wheel>0?1:-1);}
   }
 
-  private updateQuickBar(): void {
+  private updateQuickBar(dt=0): void {
+    this.opts.systems?.presentHud?.(this.playerHp,this.playerMaxHp,dt);
     const sys = this.opts.systems;
     if (!sys || !this.quickBarEl) return;
     const slots = sys.getQuickSlots();
@@ -420,6 +439,12 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
   protected buildPlayerAvatar(): void {
     const root = new THREE.Group();
     root.name = 'arena-player';
+    // Live spaces always have the original FTX avatar; the logical muzzle does
+    // not need a second mannequin/weapon mesh. Only an asset-less preview uses a fallback.
+    if(this.opts.protagonistAsset){
+      const muzzle=new THREE.Object3D();muzzle.position.set(.36,1.26,-1.49);root.add(muzzle);
+      root.position.copy(this.playerPos);this.scene.add(root);this.playerRoot=root;this.playerMuzzle=muzzle;return;
+    }
     const suit = new THREE.MeshStandardMaterial({ color: 0x25364b, roughness: 0.62, metalness: 0.35 });
     const armor = new THREE.MeshStandardMaterial({ color: 0xd7e2ee, roughness: 0.5, metalness: 0.25 });
     const accent = new THREE.MeshStandardMaterial({ color: 0x3fd4ff, emissive: 0x1e9fc9, emissiveIntensity: 0.85, roughness: 0.35 });
@@ -477,22 +502,17 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
   }
 
   protected updatePlayer(dt: number): void {
-    const look = this.input.consumeLook();
-    this.yaw += look.x * 0.00235;
-    this.pitch = clamp(this.pitch + look.y * 0.0019, -0.28, 1.15);
-
-    const fwd = (this.input.isDown('KeyW') || this.input.isDown('ArrowUp') ? 1 : 0)
-      - (this.input.isDown('KeyS') || this.input.isDown('ArrowDown') ? 1 : 0);
-    const strafe = (this.input.isDown('KeyD') || this.input.isDown('ArrowRight') ? 1 : 0)
-      - (this.input.isDown('KeyA') || this.input.isDown('ArrowLeft') ? 1 : 0);
-    const fx = Math.sin(this.yaw), fz = -Math.cos(this.yaw);
-    const rx = Math.cos(this.yaw), rz = Math.sin(this.yaw);
-    let mx = fx * fwd + rx * strafe;
-    let mz = fz * fwd + rz * strafe;
-    const mLen = Math.hypot(mx, mz);
-    if (mLen > 1e-5) { mx /= mLen; mz /= mLen; }
-    const sprint = this.input.isDown('ShiftLeft') || this.input.isDown('ShiftRight');
-    const speed = sprint ? 7.6 : 5.2;
+    const look=this.input.consumeLook();
+    this.cameraCtrl.lookSensitivityMultiplier=getLookSensitivityMultiplier(this.input.touch?'touch':'mouse');
+    this.cameraCtrl.addLook(look.x,look.y,this.input.touch);
+    const {forward,right}=this.cameraCtrl.getFrame(),axis=this.input.moveAxis;
+    let mx=forward.x*(-axis.y)+right.x*axis.x,mz=forward.z*(-axis.y)+right.z*axis.x;
+    const mLen=Math.hypot(mx,mz);if(mLen>1){mx/=mLen;mz/=mLen;}
+    const speed=this.opts.systems?.moveSpeed?.()??PLAYER_MOVE_SPEED;
+    if(this.playerView){
+      const dir=this.playerView.control(dt,this.input.binding.input,this.cameraCtrl.getFrame(),speed);
+      mx=dir.x;mz=dir.y;
+    }
     const damp = 1 - Math.exp(-dt * 14);
     this.playerVel.x += (mx * speed - this.playerVel.x) * damp;
     this.playerVel.z += (mz * speed - this.playerVel.z) * damp;
@@ -501,7 +521,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     this.resolveCircle(this.playerPos, 0.46);
     this.playerPos.x = clamp(this.playerPos.x, -this.halfX + 0.7, this.halfX - 0.7);
     this.playerPos.z = clamp(this.playerPos.z, -this.halfZ + 0.7, this.halfZ - 0.7);
-    this.playerPos.y = this.groundHeightAt(this.playerPos.x, this.playerPos.z);
+    this.playerPos.y = this.groundHeightAt(this.playerPos.x, this.playerPos.z)+(this.playerView?.jumpHeight??0);
 
     const speedNow = Math.hypot(this.playerVel.x, this.playerVel.z);
     this.walkPhase += dt * (speedNow > 0.2 ? 3.6 + speedNow * 1.1 : 0);
@@ -514,24 +534,24 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     });
   }
 
-  protected updateCamera(_dt: number): void {
-    const cp = Math.cos(this.pitch);
-    const f = this.tmpV.set(Math.sin(this.yaw) * cp, -Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
-    this.tmpTarget.set(this.playerPos.x, this.playerPos.y + 1.42, this.playerPos.z);
-    const dist = 4.7 / this.cameraZoom;
-    this.camera.position.set(
-      this.tmpTarget.x - f.x * dist + Math.cos(this.yaw) * 0.72,
-      Math.max(0.55, this.tmpTarget.y - f.y * dist),
-      this.tmpTarget.z - f.z * dist + Math.sin(this.yaw) * 0.72,
-    );
-    const look = this.tmpV2.copy(this.tmpTarget).addScaledVector(f, 5);
-    this.camera.lookAt(look);
+  protected updateCamera(dt:number):void{
+    if(this.cameraLastPosition.distanceToSquared(this.playerPos)>25)this.cameraCtrl.snapTo(this.playerPos.x,this.playerPos.y,this.playerPos.z);
+    this.cameraLastPosition.copy(this.playerPos);
+    this.cameraCtrl.update(dt,{x:0,y:0},this.frameZoom,{x:this.playerPos.x,y:0,z:this.playerPos.z,height:this.playerPos.y-(this.playerView?.jumpHeight??0),jump:this.playerView?.jumpHeight??0},Math.hypot(this.playerVel.x,this.playerVel.z)>.2);
+    this.frameZoom=0;
     this.camera.updateMatrixWorld();
   }
 
+  protected tryUseSelectedConsumable():boolean{
+    const sys=this.opts.systems;
+    if(!this.input.attackHeld||!sys?.isSelectedConsumable?.())return false;
+    if(this.input.attackPressed)sys.useSelectedItem();return true;
+  }
   protected updateCombat(dt: number): void {
     this.score.step(dt);
     if (this.ended) return;
+    if(this.input.consumePlace())this.opts.systems?.cancelQuickSlot?.();
+    if(this.tryUseSelectedConsumable())return;
     if (this.input.attackHeld && this.score.ready) {
       const stats = this.stats();
       if (this.score.fire(stats)) this.castPlayerShot(stats);
@@ -631,7 +651,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     if (this.ended) return;
     this.playerHp = Math.max(0, this.playerHp - amount);
     this.hurtT = 0.32;
-    this.vignette.classList.add('on');
+    this.vignette?.classList.add('on');
     const dx = this.playerPos.x - fromX, dz = this.playerPos.z - fromZ;
     const len = Math.hypot(dx, dz) || 1;
     this.playerVel.x += dx / len * 3.2;
@@ -681,13 +701,15 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
   private buildHud(root: HTMLElement): void {
     const hud = document.createElement('div');
     hud.className = 'bf-hud';
-    const cross = document.createElement('div'); cross.className = 'bf-crosshair'; hud.appendChild(cross);
-    const vig = document.createElement('div'); vig.className = 'bf-hit-vignette'; hud.appendChild(vig);
-    this.crosshair = cross;
-    this.vignette = vig;
+    // Diagnostics only; real game uses its already mounted widgets.
+    if(!this.opts.systems?.presentHud){
+      const cross=document.createElement('div');cross.className='bf-crosshair';hud.appendChild(cross);
+      const vig=document.createElement('div');vig.className='bf-hit-vignette';hud.appendChild(vig);
+      this.crosshair=cross;this.vignette=vig;
+    }
     this.hudEl = hud;
     this.buildHudPanels(hud);
-    if (this.opts.systems) {
+    if (this.opts.systems&&!this.opts.systems.presentHud) {
       const bar = document.createElement('div');
       bar.className = 'bf-quickbar';
       for (let i = 0; i < 6; i++) {
@@ -704,11 +726,15 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
   }
 
   protected setCrosshairHit(): void {
-    this.crosshair.classList.add('hit');
+    this.crosshair?.classList.add('hit');
     this.hitCrossT = 0.12;
   }
 
   protected addFloat(text: string, world: THREE.Vector3, cls: string): void {
+    if(this.opts.systems?.floatingText){
+      const p=world.clone().project(this.camera);
+      this.opts.systems.floatingText((p.x+1)*innerWidth/2,(1-p.y)*innerHeight/2,text,cls);return;
+    }
     const el = document.createElement('div');
     el.className = `bf-float ${cls}`;
     el.textContent = text;
@@ -774,11 +800,11 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     }
     if (this.hitCrossT > 0) {
       this.hitCrossT -= dt;
-      if (this.hitCrossT <= 0) this.crosshair.classList.remove('hit');
+      if (this.hitCrossT <= 0) this.crosshair?.classList.remove('hit');
     }
     if (this.hurtT > 0) {
       this.hurtT -= dt;
-      if (this.hurtT <= 0) this.vignette.classList.remove('on');
+      if (this.hurtT <= 0) this.vignette?.classList.remove('on');
     }
     for (let i = this.floats.length - 1; i >= 0; i--) {
       const f = this.floats[i]!;

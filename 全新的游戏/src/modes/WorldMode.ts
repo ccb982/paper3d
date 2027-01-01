@@ -43,7 +43,7 @@ import { stepFluidShared } from '../services/fx/FluidShared';
 import { CharacterBase } from '../entity/CharacterBase';
 import { EntityManager } from '../entity/EntityManager';
 import type { EntityBase } from '../entity/EntityBase';
-import { Player } from '../entity/player/Player';
+import { Player , PLAYER_ANIM_MAP } from '../entity/player/Player';
 import { PlayerPipeline } from '../systems/player/PlayerPipeline';
 import { ShipEntity } from '../entity/ShipEntity';
 import {shipHullDistance} from '../entity/ship/hullShape';
@@ -195,8 +195,7 @@ import { ZcSummonGame } from '../minigames/zc/ZcSummonGame';
 import { ZcSummonOrder, ZC_ASSET } from '../minigames/zc/ZcSummonOrder';
 import { isZcSummonField } from '../minigames/zc/ZcSummonLocation';
 import { tryStartPrintingFromFlags } from '../minigames/printing/startPrinting';
-import { startBattlefieldSpace, type BattlefieldSpaceSessionHandle, type SpaceResult, type SpacePlayerSystems } from '../minigames/spaces';
-import { VOXEL_BLOCK_ITEM_IDS } from '../minigames/spaces/voxel/VoxelNetherSpace';
+import { startBattlefieldSpace, type BattlefieldSpaceSessionHandle, type SpaceResult, type SpacePlayerSystems, getSpace } from '../minigames/spaces';
 import { NightEncounter } from '../boss/haimao/nightEncounter';
 import { HAIMAO_START_HOUR, isNight } from '../boss/haimao/nightRules';
 import { WorldSpawner, type SpawnDeps, type MobDef, SENTINEL_TAUNT_RADIUS, COVER_TAUNT_RADIUS, AGENT_SOURCE } from '../systems/spawn/WorldSpawner';
@@ -845,14 +844,7 @@ export class WorldMode implements IGameMode {
     this.protagonistAssetRef = ctx.protagonistAsset ?? null;
     this.player = new Player(this.entities, this.scene, ctx.protagonistAsset, {
       x: spawn.x, y: 0, z: spawn.z,
-      animMap: {
-        states: {
-          idle: { 前: ['前0', '前1'], 后: ['后0', '后1', '后2'] },
-          walk: { 前: ['前0', '前1'], 后: ['后0', '后1', '后2'] },
-          attack: { 前: ['前0', '前1'], 后: ['后0', '后1', '后2'] },
-        },
-        fps: { idle: 2, walk: 8, attack: 8 },
-      },
+      animMap: PLAYER_ANIM_MAP,
       moveSpeed: PLAYER_MOVE_SPEED,
       facing: '后',
     });
@@ -1669,7 +1661,7 @@ export class WorldMode implements IGameMode {
     if(!developerEnabled()) return {ok:false,message:'开发者模式未开启'};
     if(this.activeSpace) return {ok:false,message:'已在子空间中，请先退出当前空间'};
     if(!this.canDeveloperSpace()) return {ok:false,message:'当前状态无法进入子空间（需已落地且无对话/小游戏）'};
-    if(spaceId!=='rabbit_field' && spaceId!=='voxel_nether') return {ok:false,message:`未注册的调试空间：${spaceId}`};
+    if(!getSpace(spaceId)) return {ok:false,message:`未注册的调试空间：${spaceId}`};
     // 兔头战场没有访客素材时也能进入（使用程序化身体）；方块下界自动使用主角与旧敌军素材。
     const asset = null;
     if(this.openBattlefieldSpace(spaceId, asset)) return {ok:true,message:`已进入 ${spaceId}`};
@@ -4054,15 +4046,22 @@ export class WorldMode implements IGameMode {
         return !!this.worldUIManager?.isInventoryOpen;
       },
       isInventoryOpen: () => !!this.worldUIManager?.isInventoryOpen,
+      isModalOpen:()=>!!this.worldUIManager?.hasModalOpen||isDeveloperPanelOpen(),
+      presentHud:(hp,maxHp,dt)=>this.worldUIManager?.updateSubspaceHud(hp,maxHp,dt,this.buildQuickSlots(),this.player.effects),
+      floatingText:(x,y,text,kind)=>this.worldUIManager?.showFloatingText(x,y,text,kind==='hurt'?'hurt':kind==='knock'?'crit':'normal'),
+      moveSpeed:()=>PLAYER_MOVE_SPEED*this.player.moveSpeedMul,
       getQuickSlots: () => this.buildQuickSlots().map((s) => ({
         id: s.id, name: s.name, count: s.count, selected: s.selected, key: s.key,
       })),
       selectQuickSlot: (index: number) => this.selectQuickSlot(index),
       cycleQuickItem: (dir: number) => this.cycleQuickItem(dir),
+      cancelQuickSlot:()=>this.selectQuickSlot(0),
+      isSelectedConsumable:()=>this.itemManager?.getArchetype(this.selectedQuickItem)?.type==='consumable',
       useSelectedItem: () => {
         const id = this.selectedSlot > 0 ? (this.quickSlots[this.selectedSlot - 1] ?? null) : null;
         if (!id) return false;
-        return this.useConsumableById(id);
+        if(this.itemManager?.getArchetype(id)?.type!=='consumable')return false;
+        const used=this.useConsumableById(id);if(used)this.refreshPlayerStats();return used;
       },
       getSelectedItemId: () => this.selectedSlot > 0 ? (this.quickSlots[this.selectedSlot - 1] ?? null) : null,
       getItemCount: (itemId: string) => {
@@ -4087,15 +4086,14 @@ export class WorldMode implements IGameMode {
   /** 进入一个战场子空间（对话/支线统一入口）：共享主画布并暂停大世界。 */
   private openBattlefieldSpace(spaceId: string, asset: import('../services/fx/AssetSource').FrameAssetSource | null): boolean {
     if (!this.renderer || !this.session || !this.player) return false;
-    const enemies = spaceId === 'voxel_nether'
-      ? this.mobDefs.map((d) => ({
+    const enemies = this.mobDefs.map((d) => ({
         id: d.id, name: d.name, asset: d.asset, hp: d.hp, attackPower: d.attackPower,
         attackType: (d.attackType === 'ranged' ? 'ranged' : 'melee') as 'melee' | 'ranged',
         scale: d.scale,
-      }))
-      : undefined;
+      }));
     const session = startBattlefieldSpace(spaceId, {
       renderer: this.renderer,
+      binding:this.binding,
       stats: () => queryFinalStats(this.player),
       session: this.session,
       asset,
@@ -4111,11 +4109,12 @@ export class WorldMode implements IGameMode {
 
   private onBattlefieldSpaceClosed(spaceId: string, result: SpaceResult): void {
     this.setActiveSpace(null);
-    if (spaceId === 'voxel_nether' && this.session && this.itemManager) {
+    const temporaryIds=getSpace(spaceId)?.temporaryItemIds??[];
+    if (temporaryIds.length && this.session && this.itemManager) {
       // 方块道具只属于方块下界子空间：离开即从所有背包/快捷栏清除，带回主世界就没了。
       // 逐物品精确清除（同层多种方块分别扣数量）
       for (const layer of ['player', 'ship', 'base'] as const) {
-        for (const id of VOXEL_BLOCK_ITEM_IDS) {
+        for (const id of temporaryIds) {
           const n = this.itemManager.getItems(layer).filter(it => it.itemId === id).reduce((a, b) => a + b.stackSize, 0);
           if (n > 0) this.itemManager.removeItem(layer, id, n);
         }
@@ -4123,9 +4122,9 @@ export class WorldMode implements IGameMode {
       const slots = this.itemManager.getAmmoSlots();
       for (let i = 0; i < slots.length; i++) {
         const sid = slots[i];
-        if (sid && VOXEL_BLOCK_ITEM_IDS.includes(sid)) { slots[i] = null; this.itemManager.unmarkAmmoKnown(sid); }
+        if (sid && temporaryIds.includes(sid)) { slots[i] = null; this.itemManager.unmarkAmmoKnown(sid); }
       }
-      for (const id of VOXEL_BLOCK_ITEM_IDS) this.itemManager.unmarkAmmoKnown(id);
+      for (const id of temporaryIds) this.itemManager.unmarkAmmoKnown(id);
       this.selectedSlot = 0; this.selectedQuickItem = 'default'; this.statsDirty = true;
       SaveSystem.save(this.session);
     }
@@ -4241,9 +4240,11 @@ export class WorldMode implements IGameMode {
     const blocked = !!space || this.phase === 'interior';
     if (this.binding) {
       Object.assign(this.binding.input, createInputActions());
-      this.binding.setLockSuspended(blocked);
+      this.binding.resetActions();
+      this.binding.setLockSuspended(!space&&blocked);
     }
     this.player.controlLocked = blocked;
+    this.worldUIManager?.setSubspaceHud(!!space);
     renderManager.setClockPaused(blocked || this.shipDestroyed);
   }
 

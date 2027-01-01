@@ -1,4 +1,5 @@
 import { createButton } from './Button';
+import {listSpaces,getSpace} from '../../minigames/spaces';
 import { developerEnabled, developerOptions, isDeveloperPanelOpen, setDeveloperEnabled, setDeveloperPanelOpen, type DeveloperKind, type DeveloperBoss, type DeveloperDisaster, type DeveloperResult } from '../../services/debug/DeveloperCommands';
 
 interface DeveloperDeps {
@@ -58,10 +59,11 @@ export function createDeveloperPanel(deps:DeveloperDeps):DeveloperUi {
   const bossHint=document.createElement('small');bossHint.style.lineHeight='1.5';
   const spaceHeading=document.createElement('strong');spaceHeading.textContent='战场子空间';
   const spaceRow=document.createElement('div');spaceRow.style.cssText='display:flex;flex-wrap:wrap;gap:8px';
-  const rabbitSpace=createButton({label:'进入兔头战场',style:'secondary',onClick:()=>enterSpace('rabbit_field')});rabbitSpace.id='developer-space-rabbit';
-  const voxelSpace=createButton({label:'进入方块下界',style:'secondary',onClick:()=>enterSpace('voxel_nether')});voxelSpace.id='developer-space-voxel';
-  spaceRow.append(rabbitSpace,voxelSpace);
-  const spaceHint=document.createElement('small');spaceHint.textContent='直接通过调试面板进入两个战场子空间（不改变大世界位置与存档）。';
+  const spaceButtons=listSpaces().map(id=>{
+    const button=createButton({label:'进入'+(getSpace(id)?.title??id),style:'secondary',onClick:()=>enterSpace(id)});
+    button.id='developer-space-'+id;spaceRow.append(button);return button;
+  });
+  const spaceHint=document.createElement('small');spaceHint.textContent='直接通过调试面板进入已注册战场子空间（不改变大世界位置）。';
   const status=document.createElement('div');status.id='developer-status';status.setAttribute('role','status');status.style.cssText='min-height:18px;color:#285a3a;font-size:13px';
   const returnButton=createButton({label:'返回游戏（F8）',style:'primary',size:'sm',onClick:()=>close()});
   returnButton.id='developer-return';
@@ -95,7 +97,7 @@ export function createDeveloperPanel(deps:DeveloperDeps):DeveloperUi {
     if(!available||!developerEnabled()||!deps.canOpen()||isDeveloperPanelOpen())return;
     setDeveloperPanelOpen(true);mask.style.display='grid';status.textContent='';
     meteor.disabled=blizzard.disabled=stop.disabled=!deps.canDisaster();
-    rabbitSpace.disabled=voxelSpace.disabled=!deps.canSpace();
+    for(const button of spaceButtons)button.disabled=!deps.canSpace();
     priestess.disabled=haimao.disabled=!deps.canBoss();
     bossHint.textContent=haimao.disabled?'当前无法切换首领。请先结束战斗、转场或子空间。'
       :'直接落地开战，不授予通关标记。海猫在场时不能起飞或返航。';

@@ -5,7 +5,6 @@
 // 返回：方块世界内走到紫色地狱传送门自动离开；大世界对应位置也有传送门进入。
 
 import * as THREE from 'three';
-import {SpaceFaceMask} from '../SpaceFaceMask';
 import { ArenaSpaceBase, type ArenaTarget } from '../ArenaSpaceBase';
 import type { SpaceHost, SpaceOpenOptions, SpaceEnemyDef } from '../SpaceTypes';
 import { VoxelEnemyActor, type VoxelEnemyWorld } from './VoxelEnemyActor';
@@ -86,11 +85,6 @@ class VoxelNetherSpace extends ArenaSpaceBase {
   private enemyActors: VoxelEnemyActor[] = [];
   private exitPortalCenter = new THREE.Vector3(0, 5.5, -9.5);
   private exiting = false;
-  private protagonistSprite: THREE.Mesh | null = null;
-  private faceMask:SpaceFaceMask|null=null;
-  private protagonistTexDispose: (() => void) | null = null;
-  private protagonistHeight = 2.3;
-  private shadowSprite: THREE.Mesh | null = null;
 
   private hudMined!: HTMLElement;
   private hudPlaced!: HTMLElement;
@@ -272,37 +266,6 @@ class VoxelNetherSpace extends ArenaSpaceBase {
     for (const [id, mesh] of this.blockMeshes) {
       mesh.count = countMap.get(id) ?? 0;
       mesh.instanceMatrix.needsUpdate = true;
-    }
-  }
-
-  protected override decoratePlayer(root: THREE.Group): void {
-    const asset = this.opts.protagonistAsset ?? null;
-    if (!asset) return;
-    try {
-      const canvas = compositeFrameToCanvas(asset as unknown as FtxAsset, 0, { alpha: 'continuous' });
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.minFilter = THREE.LinearFilter;
-      const h = 2.35;
-      const w = h * (canvas.width / Math.max(1, canvas.height));
-      this.protagonistHeight = h;
-      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, alphaTest: 0.08, side: THREE.DoubleSide, toneMapped: false });
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1,1), mat);
-      mesh.renderOrder = 6;
-      this.scene.add(mesh);
-      mesh.scale.set(w,h,1);
-      this.protagonistSprite = mesh;
-      this.faceMask=new SpaceFaceMask(this.scene,mesh,this.opts.session);
-      this.protagonistTexDispose = () => { tex.dispose(); mat.dispose(); mesh.geometry.dispose(); };
-      root.visible = false;
-      this.shadowSprite = new THREE.Mesh(
-        new THREE.CircleGeometry(0.55, 20),
-        new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.4, depthWrite: false }),
-      );
-      this.shadowSprite.rotation.x = -Math.PI / 2;
-      this.scene.add(this.shadowSprite);
-    } catch (err) {
-      console.warn('[方块空间] 主角素材贴图失败，使用占位角色', err);
     }
   }
 
@@ -587,8 +550,8 @@ class VoxelNetherSpace extends ArenaSpaceBase {
     // 统一用屏幕中心准星（相机射线）；第三人称相机在身后，方块交互距离扩到 10.5 以覆盖 5m 身位+6m 手长
     const blockHit = this.traceBlock(origin, dir, 10.5);
     this.updateHighlight(blockHit);
-    if (this.input.consumePlace()) this.placeBlock(blockHit);
-    if (this.exiting) return;
+    if(this.input.consumePlace()){if(this.selectedBlockAmmo()!=null)this.placeBlock(blockHit);else this.opts.systems?.cancelQuickSlot?.();}
+    if (this.exiting||this.tryUseSelectedConsumable()) return;
 
     const enemy = this.pickEnemy();
     const enemyCloser = enemy && (!blockHit || enemy.dist < blockHit.dist);
@@ -639,21 +602,9 @@ class VoxelNetherSpace extends ArenaSpaceBase {
     this.playerRoot.position.set(0, this.playerPos.y, 10);
   }
 
-  override update(dt: number): void {
-    if (!this.opts.systems) {
-      if (this.input.consumeKey('BracketLeft')) this.selected = (this.selected + HOTBAR.length - 1) % HOTBAR.length;
-      if (this.input.consumeKey('BracketRight')) this.selected = (this.selected + 1) % HOTBAR.length;
-    }
+  protected override onPreviewSwitch(dir:number):void{this.selected=(this.selected+HOTBAR.length+dir)%HOTBAR.length;}
+  override update(dt:number):void{
     super.update(dt);
-    if (this.protagonistSprite) {
-      this.protagonistSprite.position.set(this.playerPos.x, this.playerPos.y + this.protagonistHeight * 0.5, this.playerPos.z);
-      this.protagonistSprite.quaternion.copy(this.camera.quaternion);
-      this.faceMask?.update(dt,this.camera);
-      if (this.shadowSprite) {
-        this.shadowSprite.position.set(this.playerPos.x, this.playerPos.y + 0.035, this.playerPos.z);
-        this.shadowSprite.visible = true;
-      }
-    }
     if (!this.exiting) {
       const pd = Math.hypot(this.playerPos.x - this.exitPortalCenter.x, this.playerPos.z - this.exitPortalCenter.z);
       if (pd < 1.15 && Math.abs(this.playerPos.y - (this.exitPortalCenter.y - 1.45)) < 2.2) {
@@ -663,16 +614,7 @@ class VoxelNetherSpace extends ArenaSpaceBase {
     }
   }
 
-  override dispose(): void {
-    this.protagonistTexDispose?.();
-    this.protagonistTexDispose = null;
-    this.faceMask?.dispose();this.faceMask=null;
-    this.protagonistSprite?.removeFromParent();
-    this.protagonistSprite = null;
-    this.shadowSprite?.removeFromParent();
-    this.shadowSprite = null;
-    super.dispose();
-  }
+
 }
 
 export function createVoxelNetherSpace(opts: SpaceOpenOptions): VoxelNetherSpace {

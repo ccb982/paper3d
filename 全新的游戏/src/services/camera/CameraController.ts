@@ -286,6 +286,9 @@ export class CameraController {
     };
   }
 
+  /** Current controller angles for isolated scene handoff and replay/preview. */
+  get angles(){return {yaw:this.yaw,pitch:this.pitch};}
+
   /** 重置视角（模式切换/新场景时调用） */
   reset(yaw = 0, pitch = 0.12): void {
     this.pendingLookX=0;this.pendingLookY=0;

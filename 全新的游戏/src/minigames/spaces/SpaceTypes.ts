@@ -9,6 +9,7 @@ import type * as THREE from 'three';
 import type { GameSession } from '../../core/Session';
 import type { FrameAssetSource } from '../../services/fx/AssetSource';
 import type { TrialStats } from '../rabbit/TrialScore';
+import type {InputBinding} from '../../platform/input/InputBinding';
 
 export type SpaceOutcome = 'win' | 'lose' | 'exit';
 
@@ -44,10 +45,16 @@ export interface SpaceQuickSlotView {
 export interface SpacePlayerSystems {
   toggleInventory(): boolean;
   isInventoryOpen(): boolean;
+  isModalOpen?():boolean;
+  presentHud?(hp:number,maxHp:number,dt:number):void;
+  floatingText?(x:number,y:number,text:string,kind:string):void;
+  moveSpeed?():number;
   getQuickSlots(): SpaceQuickSlotView[];
   selectQuickSlot(index: number): void;
   cycleQuickItem(dir: number): void;
   useSelectedItem(): boolean;
+  isSelectedConsumable?():boolean;
+  cancelQuickSlot?():void;
   getSelectedItemId(): string | null;
   getItemCount(itemId: string): number;
   grantItem(itemId: string, count: number): boolean;
@@ -66,6 +73,8 @@ export interface SpaceEnemyDef {
 
 export interface SpaceOpenOptions {
   renderer: THREE.WebGLRenderer;
+  /** The single live world input binding; standalone previews own an equivalent binding. */
+  binding?:InputBinding|null;
   stats: () => TrialStats;
   session?: GameSession | null;
   /** 兔头等 NPC 的头贴素材（缺省时用程序化外观）。 */
@@ -101,5 +110,7 @@ export interface SpaceDefinition {
   reward?: SpaceReward;
   /** 单次领取的额外达标奖励（成功入背包后才记账）。 */
   bonusReward?: SpaceReward;
+  /** Items scoped to this scene, removed on exit by the host, never by scene code. */
+  temporaryItemIds?:readonly string[];
   factory: BattlefieldSpaceFactory;
 }

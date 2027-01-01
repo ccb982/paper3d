@@ -24,6 +24,7 @@ export function openBattlefieldSpace(
   const root = document.createElement('div');
   root.className = 'bf-shell';
   root.dataset.space = def.id;
+  if(opts.systems?.presentHud)root.dataset.hosted='true';
 
   const canvas = rendererCanvas;
   const previousParent = canvas.parentNode;
@@ -46,7 +47,7 @@ export function openBattlefieldSpace(
   root.appendChild(bar);
 
   const content = document.createElement('div');
-  content.style.cssText = 'position:absolute;inset:0;';
+  content.style.cssText = 'position:absolute;inset:0;pointer-events:none;';
   root.appendChild(content);
 
   const instance = def.factory(opts);
@@ -79,6 +80,7 @@ export function openBattlefieldSpace(
     if (e.key === 'Escape' && !settled) {
       e.preventDefault();
       e.stopPropagation();
+      if(opts.systems?.isInventoryOpen()){opts.systems.toggleInventory();return;}
       host.cancel();
     }
   };

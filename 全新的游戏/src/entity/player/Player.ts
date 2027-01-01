@@ -12,9 +12,15 @@ import { FTXQuad } from '../../services/render/FTXQuad';
 import { VehicleRide } from '../../systems/itemPlayback/VehicleRide';
 import { createInputActions, type InputActions } from '../../platform/input/InputActions';
 import type { CameraFrame } from '../../services/camera/CameraController';
+import type {CharacterAnimMap} from '../../systems/player/CharacterController';
 
 /** 世界角色显示尺寸（宽度）；仅表现，物理碰撞体独立。 */
 export const PLAYER_SPRITE_WIDTH = 2.4;
+/** Avatar animation configuration is shared by actual world and isolated combat scenes. */
+export const PLAYER_ANIM_MAP:CharacterAnimMap={
+  states:{idle:{前:['前0','前1'],后:['后0','后1','后2']},walk:{前:['前0','前1'],后:['后0','后1','后2']},attack:{前:['前0','前1'],后:['后0','后1','后2']}},
+  fps:{idle:2,walk:8,attack:8},
+};
 
 export class Player extends CharacterBase {
   /** ★ 载具乘骑（逻各斯的圆凳）：姿态/贴片/移速乘数都在此（装备 stats.vehicle 驱动） */

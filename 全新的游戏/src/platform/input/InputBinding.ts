@@ -9,6 +9,7 @@ export abstract class InputBinding {
   abstract forceUnlock(): void;
   abstract dispose(): void;
   setPhase(_phase: string): void {}
+  resetActions():void { Object.assign(this.state,createInputActions()); }
   /** 消费视角增量（返回并清零 lookAxis） */
   consumeLook(): { x: number; y: number } {
     const v = { ...this.state.lookAxis };

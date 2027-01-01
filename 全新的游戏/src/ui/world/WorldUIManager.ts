@@ -317,6 +317,9 @@ export class WorldUIManager extends BaseInteractionUI {
       this.interactPrompt.style.display = 'none';
     }
 
+    this.tickFloatingTexts(dt);
+  }
+  private tickFloatingTexts(dt:number):void{
     // Active float count is bounded; only transform/opacity are changed per frame.
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
       const ft = this.floatingTexts[i];
@@ -1278,6 +1281,30 @@ export class WorldUIManager extends BaseInteractionUI {
   openDialogue(npcId: string, text: string): void {
     const bubble = renderDialogBubble({ speaker: npcId, text, autoCloseMs: 3000 });
     this.widgets.add(bubble);
+  }
+
+  private spaceHudRestore:{minimap:boolean;combat:boolean}|null=null;
+  /** Scene-only presentation: keep the ORIGINAL HP, ammo, crosshair, inventory and floating text widgets. */
+  setSubspaceHud(active:boolean):void{
+    if(active){
+      if(this.spaceHudRestore)return;
+      this.spaceHudRestore={minimap:this.minimapVisible,combat:this.combatHudVisible};
+      this.setMinimapVisible(false);this.setCombatHudVisible(true);
+      this.allyHud.setVisible(false);this.dayClock.setVisible(false);this.relaySupportHud.setVisible(false);
+      this.setShipStatusVisible(false);this.interactPrompt.style.display='none';
+      this.hud.setVisible(false);this.hud.setVisible(true);
+    }else if(this.spaceHudRestore){
+      const s=this.spaceHudRestore;this.spaceHudRestore=null;
+      this.setMinimapVisible(s.minimap);this.setCombatHudVisible(s.combat);
+      this.allyHud.setVisible(s.combat);this.dayClock.setVisible(s.combat);this.relaySupportHud.setVisible(s.combat);
+      this.setShipStatusVisible(s.combat);
+      this.hud.setVisible(false);this.hud.setVisible(s.combat);
+    }
+  }
+  updateSubspaceHud(hp:number,maxHp:number,dt:number,slots:WorldUIState['quickSlots'],effects:WorldUIState['playerEffects']):void{
+    this.hud.update(hp,maxHp,dt);this.hud.updateEffects(effects);this.ammoPanel.update(slots);
+    if(this.isInventoryOpen)this.characterStatsPanel.updateHp(hp,maxHp);
+    this.tickFloatingTexts(dt);
   }
 
   /** 准星显隐 */

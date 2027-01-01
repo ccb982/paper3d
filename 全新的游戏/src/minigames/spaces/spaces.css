@@ -1,4 +1,4 @@
-.bf-shell{position:fixed;inset:0;z-index:200;background:#070b12;overflow:hidden;color:#eaf2ff;font-family:"Microsoft YaHei",system-ui,sans-serif;user-select:none}
+.bf-shell{position:fixed;inset:0;z-index:1;background:#070b12;overflow:hidden;color:#eaf2ff;font-family:"Microsoft YaHei",system-ui,sans-serif;user-select:none}
 .bf-shell>canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
 .bf-bar{position:absolute;left:0;right:0;top:0;height:46px;display:flex;align-items:center;gap:14px;padding:0 16px;z-index:12;pointer-events:none;background:linear-gradient(180deg,#050910d9,#05091000)}
 .bf-bar .bf-title{font-weight:700;letter-spacing:2px;font-size:16px}
@@ -45,3 +45,7 @@
 .bf-qslot b{font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bf-qslot small{color:#8fb3d6;font-size:10px}
 .bf-qslot i{position:absolute;right:6px;top:3px;font-style:normal;color:#ffe58a}
+
+.bf-shell[data-hosted="true"] .bf-top-left{left:auto;right:16px;top:58px;width:min(264px,42vw)}
+.bf-shell[data-hosted="true"] .bf-bottom-left,.bf-shell[data-hosted="true"] .bf-bottom-right{display:none}
+.bf-shell[data-hosted="true"] .bf-hint{display:none}

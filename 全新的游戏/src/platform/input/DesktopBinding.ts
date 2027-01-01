@@ -40,17 +40,20 @@ export class DesktopBinding extends InputBinding {
     //   锁定后鼠标无限移动（movementX/Y），视角可 360° 旋转
     if (this.lockEl) {
       // ★ 挂起期间点击画布也不加锁（否则对话中点到面板外 → 鼠标又消失）
-      this.lockEl.addEventListener('click', () => {
-        if (!this.lockSuspended) this.requestLock();
-      });
+      const lockEl=this.lockEl;
+      const onClick=()=>{if(!this.lockSuspended)this.requestLock();};
+      lockEl.addEventListener('click',onClick);
+      this.disposers.push(()=>lockEl.removeEventListener('click',onClick));
     }
-    document.addEventListener('pointerlockchange', () => {
+    const onPointerLockChange=()=>{
       const locked = document.pointerLockElement === (this.lockEl ?? null);
       this.isLocked = locked;
       // ★ 锁定/重锁后的第一条 movement 不可信（光标从屏幕某点弹回锁定原点会产生
       //   几千 px 的假增量）→ 吞掉它，避免一帧把视角甩到天上
       if (locked) this.swallowLockMove = true;
-    });
+    };
+    document.addEventListener('pointerlockchange',onPointerLockChange);
+    this.disposers.push(()=>document.removeEventListener('pointerlockchange',onPointerLockChange));
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Tab') e.preventDefault();   // ★ Tab = 背包（不许浏览器切焦点）
@@ -226,6 +229,8 @@ export class DesktopBinding extends InputBinding {
       document.exitPointerLock();
     }
   }
+
+  override resetActions():void{super.resetActions();this.keyState.clear();this.leftDown=false;this.hasMouse=false;}
 
   /** 每帧读取前调用：从按键状态聚合移动轴向 + 重置消费式按键 + 读取 lookAxis 增量 */
   update(): void {
