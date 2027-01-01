@@ -5,7 +5,6 @@ import { rewardKinds, rewardName, SingleReveal, type RevealEntry } from './Singl
 import './tenReveal.css';
 
 const ease=MathUtils.smoothstep;
-const two=(n:number)=>String(n).padStart(2,'0');
 
 /** 舞台后方的灯箱和地面反光单独画一次，十道稀有度光束与各自的纸卡对齐。 */
 function stageLights(){
@@ -43,7 +42,6 @@ function stageLights(){
 /** 十连和单抽共用揭晓镜头。全程只保留当前一张的大图与粒子层。 */
 export class TenReveal {
   readonly el=document.createElement('div');
-  private readonly counter=document.createElement('div');
   private readonly reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
   private current?:SingleReveal;
   private index=0;
@@ -55,8 +53,6 @@ export class TenReveal {
   constructor(private entries:RevealEntry[],stamp:(image:HTMLCanvasElement|null)=>void){
     this.el.className='tr-stage';
     this.el.hidden=true;
-    this.counter.className='tr-counter';
-    this.counter.setAttribute('aria-live','polite');
     this.showCard(stamp);
   }
 
@@ -64,8 +60,8 @@ export class TenReveal {
     const entry=this.entries[this.index];
     const quick=this.index>0&&entry.reward.rarity<6;
     this.current=new SingleReveal(entry,stamp,quick);
-    this.counter.textContent=two(this.index+1)+' / '+two(this.entries.length);
-    this.el.replaceChildren(this.current.el,this.counter);
+    this.current.el.querySelector('.sr-next')?.remove();
+    this.el.replaceChildren(this.current.el);
   }
 
   advance(t:number){
@@ -80,18 +76,18 @@ export class TenReveal {
     this.showCard();
   }
 
-  private strip(entry:RevealEntry,i:number,details:HTMLElement){
+  private strip(entry:RevealEntry,i:number){
     const r=entry.reward,light=rarityLight(r.rarity),colors=lightColors[light];
     const [type,,path]=rewardKinds[r.kind];
     const name=rewardName(r);
-    const btn=document.createElement('button');
-    btn.type='button';btn.className='tr-card';
+    const btn=document.createElement('div');
+    btn.className='tr-card';
     btn.dataset.kind=r.kind;btn.dataset.light=light;
     btn.style.setProperty('--tint',colors[0]);
     btn.style.setProperty('--beam',colors.length>1?'linear-gradient(100deg,'+colors.join(',')+')':colors[0]);
     btn.style.setProperty('--offset',String((i%2?-1:1)*[17,16,14,16,11,16,7,10,15,6][i]));
     btn.setAttribute('aria-label',`第${i+1}抽，${r.rarity}星${type}，${name}，${r.description}`);
-    btn.setAttribute('aria-pressed','false');
+    btn.setAttribute('role','img');
     const glyph=`<svg viewBox="0 0 32 32" aria-hidden="true"><path d="${path}" fill="none" stroke="currentColor" stroke-width="2.3"/></svg>`;
     btn.innerHTML=`
       <span class="tr-beam"></span>
@@ -119,17 +115,6 @@ export class TenReveal {
       c.drawImage(image,0,0,c.canvas.width,c.canvas.height);
       btn.querySelector('.tr-art')!.replaceChildren(c.canvas);
     });
-    btn.onclick=()=>{
-      const prev=this.el.querySelector('[aria-pressed=true]');
-      prev?.setAttribute('aria-pressed','false');
-      const select=prev!==btn;
-      btn.setAttribute('aria-pressed',String(select));
-      details.hidden=!select;
-      if(!select)return;
-      const title=document.createElement('strong');
-      title.textContent=two(i+1)+'　'+name;
-      details.replaceChildren(title,document.createTextNode(r.description));
-    };
     return btn;
   }
 
@@ -139,12 +124,9 @@ export class TenReveal {
     this.ready=true;this.since=t;
     const root=this.el;
     root.classList.add('tr-summary');
-    root.innerHTML=`<div class="tr-lights"></div><div class="tr-row"></div>
-      <div class="tr-detail" aria-live="polite" hidden></div>
-      <div class="tr-hint">点击卡片查看详情　·　点击空白继续</div>`;
-    const details=root.querySelector<HTMLElement>('.tr-detail')!;
+    root.innerHTML=`<div class="tr-lights"></div><div class="tr-row"></div>`;
     root.querySelector('.tr-lights')!.append(stageLights());
-    root.querySelector('.tr-row')!.append(...this.entries.map((entry,i)=>this.strip(entry,i,details)));
+    root.querySelector('.tr-row')!.append(...this.entries.map((entry,i)=>this.strip(entry,i)));
   }
 
   canClose(t:number){return t-this.since>=.38}
@@ -159,7 +141,6 @@ export class TenReveal {
     s.setProperty('--travel',String((1-ease(age,0,.62))**2));
     s.setProperty('--charge',String(ease(age,.77,1.66)));
     s.setProperty('--shine',String(ease(age,.84,1.21)*(1-ease(age,1.22,1.74))));
-    s.setProperty('--hint',String(ease(age,1.55,2)));
     this.settled=age>=2;
   }
 

@@ -69,6 +69,7 @@ try{
     step(1.35);
     for(const [i,r] of draws.entries()){
       check(opening.result.index===i,'漏卡或重复');
+      check(!query('.tr-counter')&&!query('.sr-next'),'十连进度或继续提示仍显示');
       if(i%2===0)opening.surface.click();
       else step(2);
       check(query('.sr-dialogue').textContent===r.description,'逐张文案不符');
@@ -80,12 +81,15 @@ try{
     query('.so-skip').click();
     check(opening.active,'最后一次翻页穿透到关闭');
     step(2.1);
+    check(!query('.tr-detail')&&!query('.tr-hint'),'结算详情或提示仍然存在');
+    const confirm=query('.so-skip');
     for(const [i,card] of cards.entries()){
-      card.click();
-      check(query('.tr-detail').textContent.endsWith(draws[i].description),'详情顺序错误');
-      check(card.dataset.kind===draws[i].kind,'品类不符');
+      const box=card.getBoundingClientRect();
+      check(card.tagName==='DIV'&&card.dataset.kind===draws[i].kind,'品类或交互不符');
+      check(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)===confirm,'卡片未穿透到确认层');
     }
-    query('.so-skip').click();
+    const box=cards[4].getBoundingClientRect();
+    document.elementFromPoint(box.x+box.width/2,box.y+box.height/2).click();
     check(!game.pendingDraw&&!opening.active&&game._departMode,'未回到出击态');
     check(game.resultOverlay.style.display==='none','重复弹出旧结算');
     game.doGacha(10);
@@ -93,6 +97,11 @@ try{
     await game.playOpening(draws);
     query('.so-skip').click();
     check(query('.tr-summary')&&game.pendingDraw,'跳过直接关闭了十连');
+    step(.5);
+    document.elementFromPoint(5,5).click();
+    check(!game.pendingDraw&&!opening.active,'空白位置未关闭');
+    await game.playOpening(draws);
+    query('.so-skip').click();
     game.hide();
     check(!game.pendingDraw&&!query('.tr-stage'),'中途离开未清理');
     game.show(()=>{});cancelAnimationFrame(game.frame);
@@ -107,7 +116,7 @@ try{
   });
   assert.deepEqual(result,[10,1,1]);
   assert.deepEqual(errors,[]);
-  console.log('unseal: ten-pull button, fan, 10 reveals, details, one settlement, skip, cleanup and single passed');
+  console.log('unseal: ten-pull button, fan, 10 reveals, any-click summary, one settlement, skip, cleanup and single passed');
 }finally{
   await browser?.close();await server.close();
 }
