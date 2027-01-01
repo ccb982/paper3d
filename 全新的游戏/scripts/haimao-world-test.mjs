@@ -23,20 +23,33 @@ try {
   const page=await browser.newPage(),errors=[];
   page.on('pageerror',e=>{errors.push(e.message); console.error('page',e.stack);});
   page.on('console',m=>{
+    if(/^\[boot\]|^\[shader\]|^\[fx\]/.test(m.text()))console.log(m.text().slice(0,100));
     if (m.type()==='error'||m.text().includes('[海猫]')) { console.error(m.text().slice(0,480)); errors.push(m.text().slice(0,190)); }
     if (m.type()==='warn'&&/image data|shader|texture|worker/i.test(m.text()))console.log(m.text().slice(0,230));
   });
   page.on('response',r=>{if(r.status()>=400)console.error(r.status(),r.url());});
-  const shot=async n=>{ if(screenshots)await page.screenshot({path:'.tmp/haimao-'+n+'.png'}); };
-  await page.setViewport({width:1280,height:720});
+  const shot=async n=>{
+    if (!screenshots) return;
+    await page.evaluate(()=>window.__drawTestFrame?.());
+    await page.screenshot({path:'.tmp/haimao-'+n+'.png'});
+  };
+  await page.setViewport(screenshots?{width:1280,height:720}:{width:800,height:450});
   await page.goto('http://127.0.0.1:5598/?perf=1&seed=777',{waitUntil:'domcontentloaded',timeout:90000});
   await page.waitForFunction(()=>!!window.__ppMode?.()?.baseScene,{timeout:120000});
   console.log('基地就绪');
-  await page.evaluate(()=>window.__ppEnterWorld());
-  await page.waitForFunction(()=>!!window.__ppMode?.()?.visitorManager&&!!window.__ppMode?.()?.relay,{timeout:120000});
+  await page.evaluate(()=>{
+    // 软件 WebGL 下按需绘图，保留原场景、数据和完整战斗更新。
+    window.__ppMode().render=()=>{};
+    window.__PP_FPS_HUD=false;
+    window.__PP_COORD_HUD=false;
+    window.__ppEnterWorld();
+  });
+  await page.waitForFunction(()=>!!window.__ppMode?.()?.visitorManager&&!!window.__ppMode?.()?.relay,{timeout:300000,polling:100});
   console.log('世界就绪');
   const field=await page.evaluate(()=>{
     const m=window.__ppMode();
+    window.__drawTestFrame=m.render.bind(m);
+    m.render=()=>{};
     m.takeoff=false;m.landing=null;m.camBlend=null;m.finishDock();
     const p=m.player.position;
     const spawn={mobIndex:0,x:p.x+24,y:p.y,z:p.z+24,hp:50,maxHp:50,defense:0,attackPower:10,speed:3,

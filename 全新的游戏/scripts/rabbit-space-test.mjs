@@ -33,12 +33,13 @@ try{
       canvasInShell:c.parentElement?.classList.contains('bf-shell'),
       title:document.querySelector('.bf-title')?.textContent,
       hasHud:!!document.querySelector('.bf-hud'),
+      protagonist:!!inst.protagonistSprite,
       hasControls:document.querySelector('.bf-bottom-right')?.textContent.includes('WASD'),
       rabbitX:inst.actor.x, rabbitZ:inst.actor.z,
       playerZ:inst.playerPos.z, targetDamage:document.querySelector('[data-k="target"]')?.textContent,
     };
   });
-  assert.ok(info.canvasInShell&&info.hasHud&&info.hasControls,JSON.stringify(info));
+  assert.ok(info.canvasInShell&&info.hasHud&&info.hasControls&&info.protagonist,JSON.stringify(info));
   assert.ok(info.title?.includes('实战检测场')&&info.targetDamage?.includes('640'),JSON.stringify(info));
   // 手动推进器
   const tick=(n)=>page.evaluate((n)=>{

@@ -152,14 +152,18 @@ export class World {
       this.body.stepFootMass(this.dt);
       this.executor.beginStep();
       if (onStep) onStep(i, this.dt);
+      if (this.opt.headless) this.body.contactFrame(this.dt);
       if (this.controller) this.controller.step(this.dt);
+      if (this.opt.headless) this.body.contactFrame(0);
       if (this.driveEnabled) this.drive.step(this.dt);
       this.executor.applyAll(this.dt);
       this.externalStepHook?.(this, this.dt);
       this.world.step();
       if (this.controller) this.controller.project?.(this.dt);
+      if (this.opt.headless) this.body.contactFrame(this.dt);
       this.perception.update(this.dt);
-      this.lateral.update(this.dt);
+      if (this.opt.headless) this.body.contactFrame(0);
+      else this.lateral.update(this.dt);
       this.steps++;
       this.clock += this.dt;
     }

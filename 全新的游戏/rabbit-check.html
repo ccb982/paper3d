@@ -25,6 +25,7 @@ const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(32,1,.1,50);
 const lamp=new THREE.DirectionalLight(0xfff8f3,2.1);lamp.position.set(4,8,5);
 scene.background=new THREE.Color(0xd7e2ec);scene.add(lamp,new THREE.HemisphereLight(0xffffff,0xa7b3c0,1.75));
 const def=VISITORS.find(v=>v.id==='tutou'),asset=await loadFtxCached(def.assetUrl);
+const protagonistAsset=await loadFtxCached('/characters/protagonist/维维美.ftx3.gz',{baseFormat:'u8'});
 const body=createVisitorBody(scene,asset,def.body,def.model);
 function resize(){
   renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));renderer.setSize(innerWidth,innerHeight);
@@ -41,7 +42,7 @@ function restore(result){game=null;if(result?.outcome==='win'&&result.reward){co
 const dialogue=new DialogueSystem({session,itemManager,view:new DialogueView(document.body),
   onEnd:(_,action)=>{
     if(action==='rabbit_dps'){
-      game=startBattlefieldSpace('rabbit_field',{renderer,stats:()=>stats,session,asset,onClose:(result)=>restore(result)},renderer);
+      game=startBattlefieldSpace('rabbit_field',{renderer,stats:()=>stats,session,asset,protagonistAsset,onClose:(result)=>restore(result)},renderer);
       if(game) draw();
     }else restore();
   }});

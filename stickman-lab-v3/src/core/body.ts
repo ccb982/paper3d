@@ -162,6 +162,9 @@ interface BodyRuntime {
   subtree: number[][];
 }
 
+type ContactSample = { x:number;y:number;z:number; vx:number;vy:number;vz:number; fx:number;fy:number;fz:number; nx:number;ny:number;nz:number; jn:number; jt:number; friction:number; solverContacts:number; colliderFriction:number };
+type FootReading = { samples: ContactSample[]; normal: number; x: number; z: number; weight: number };
+
 export class Body implements BodyRuntime {
   readonly sk: Skeleton;
   readonly opt: BodyOptions;
@@ -1181,36 +1184,68 @@ export class Body implements BodyRuntime {
     return out;
   }
 
+  // 限于同一次只读感知或控制阶段。驱动、引擎推进和换姿势前均释放，
+  // 保证重新定位与施力后绝不读到上一拍的接触坐标或速度。
+  private contactDt = 0;
+  private readonly contacts: {l?:FootReading;r?:FootReading} = {};
+  contactFrame(dt: number): void {
+    this.contactDt = dt;
+    this.contacts.l = this.contacts.r = undefined;
+  }
+
+  private readFoot(side: 'l'|'r', dt: number): FootReading {
+    const prev = this.contacts[side];
+    if (prev) return prev;
+    const frame: FootReading = {samples:[], normal:0, x:0, z:0, weight:0};
+    this.collectFootContacts(side,dt,frame);
+    this.contacts[side] = frame;
+    return frame;
+  }
+
   /** 逐接触点采样（世界坐标）。 */
-  footContactSamples(side: 'l' | 'r', dt: number): Array<{ x:number;y:number;z:number; vx:number;vy:number;vz:number; fx:number;fy:number;fz:number; nx:number;ny:number;nz:number; jn:number; jt:number; friction:number; solverContacts:number; colliderFriction:number }> {
-    const out: Array<{ x:number;y:number;z:number; vx:number;vy:number;vz:number; fx:number;fy:number;fz:number; nx:number;ny:number;nz:number; jn:number; jt:number; friction:number; solverContacts:number; colliderFriction:number }> = [];
+  footContactSamples(side: 'l'|'r', dt: number): ContactSample[] {
+    return this.contactDt === dt ? this.readFoot(side,dt).samples : this.collectFootContacts(side,dt);
+  }
+
+  private collectFootContacts(side: 'l'|'r', dt: number, frame?: FootReading): ContactSample[] {
+    const out = frame?.samples ?? [];
     const keys = [`foot_${side}`, `arch_${side}`, `mfoot_${side}`];
     for (const key of keys) {
       const bi = this.indexByKey.get(key); if (bi === undefined) continue;
       for (const col of this.collidersByBody[bi] ?? []) {
         this.world.contactPairsWith(col, (other) => {
           this.world.contactPair(col, other, (m, flipped) => {
-            const n = m.normal();
-            for (let i = 0; i < m.numContacts(); i++) {
+            const count = m.numContacts();
+            if (!count) return;
+            const n = m.normal(), ny = Math.abs(n.y), sign = Math.sign(n.y);
+            const c = col.translation(), q = col.rotation(), rb = this.bodies[bi]!;
+            const bv = rb.linvel(), bw = rb.angvel(), bp = rb.translation();
+            const solverContacts = m.numSolverContacts(), colliderFriction = col.friction();
+            for (let i = 0; i < count; i++) {
+              const imp = m.contactImpulse(i);
+              if (frame && ny >= .5) frame.normal += imp * sign * ny;
               const lp = flipped ? m.localContactPoint2(i) : m.localContactPoint1(i); if (!lp) continue;
-              const c = col.translation(); const q = col.rotation();
+              if (frame && ny >= .5 && imp > 1e-12) {
+                qRotateVec(q, lp.x,lp.y,lp.z,this.copWorldBuf);
+                const w = imp * sign;
+                frame.x += (c.x + this.copWorldBuf[0]!) * w;
+                frame.z += (c.z + this.copWorldBuf[2]!) * w;
+                frame.weight += w;
+              }
               const tx=2*(q.y*lp.z-q.z*lp.y), ty=2*(q.z*lp.x-q.x*lp.z), tz=2*(q.x*lp.y-q.y*lp.x);
               const wx=c.x+lp.x+q.w*tx+(q.y*tz-q.z*ty);
               const wy=c.y+lp.y+q.w*ty+(q.z*tx-q.x*tz);
               const wz=c.z+lp.z+q.w*tz+(q.x*ty-q.y*tx);
-              const jnRaw=m.contactImpulse(i)/dt, jtRaw=Math.hypot(m.contactTangentImpulseX(i),m.contactTangentImpulseY(i))/dt;
+              const jnRaw=imp/dt, jtRaw=Math.hypot(m.contactTangentImpulseX(i),m.contactTangentImpulseY(i))/dt;
               const jn=Number.isFinite(jnRaw)?jnRaw:0, jt=Number.isFinite(jtRaw)?jtRaw:0;
               let fxi=n.x*jn, fyi=n.y*jn, fzi=n.z*jn;
               if (jt>1e-9) { const vt=m.solverContactTangentVelocity(i); const vn=Math.hypot(vt.x,vt.y,vt.z); if (vn>1e-9) { fxi-=vt.x/vn*jt; fyi-=vt.y/vn*jt; fzi-=vt.z/vn*jt; } }
-              const solverContacts = m.numSolverContacts();
               const friction = i < solverContacts ? m.solverContactFriction(i) : 0;
-              const rbV = this.bodies[bi]!;
-              const bv = rbV.linvel(), bw = rbV.angvel(), bp = rbV.translation();
               const rpx = wx - bp.x, rpy = wy - bp.y, rpz = wz - bp.z;
               const vpx = bv.x + bw.y * rpz - bw.z * rpy;
               const vpy = bv.y + bw.z * rpx - bw.x * rpz;
               const vpz = bv.z + bw.x * rpy - bw.y * rpx;
-              out.push({x:wx,y:wy,z:wz,vx:vpx,vy:vpy,vz:vpz,fx:fxi,fy:fyi,fz:fzi,nx:n.x,ny:n.y,nz:n.z,jn,jt,friction,solverContacts,colliderFriction:col.friction()});
+              out.push({x:wx,y:wy,z:wz,vx:vpx,vy:vpy,vz:vpz,fx:fxi,fy:fyi,fz:fzi,nx:n.x,ny:n.y,nz:n.z,jn,jt,friction,solverContacts,colliderFriction});
             }
           });
         });
@@ -1337,6 +1372,7 @@ export class Body implements BodyRuntime {
   }
 
   footNormalForce(side: 'l' | 'r', dt: number): number {
+    if (dt === this.contactDt) return this.readFoot(side,dt).normal / dt;
     const keys = [`foot_${side}`, `arch_${side}`, `mfoot_${side}`];
     let f = 0;
     for (const key of keys) {
@@ -1384,6 +1420,12 @@ export class Body implements BodyRuntime {
   }
 
   footCoP(side: 'l' | 'r', dt: number, out: Float64Array): boolean {
+    if (dt === this.contactDt) {
+      const {x,z,weight} = this.readFoot(side,dt);
+      if (Math.abs(weight) < 1e-9) { out[0] = out[1] = out[2] = 0; return false; }
+      out[0] = x / weight; out[1] = z / weight; out[2] = Math.abs(weight) / dt;
+      return true;
+    }
     const keys = [`foot_${side}`, `arch_${side}`, `mfoot_${side}`];
     let sx = 0, sz = 0, si = 0;
     const w3 = this.copWorldBuf;
