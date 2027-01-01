@@ -258,7 +258,7 @@ class RenderManager {
 
   /** 进入战场时设定抽数、日序，单独调时保留两者。 */
   resetDay(hour?: number, totalPulls?: number, day?: number): void {
-    this.sunCycle.reset(hour,totalPulls,day);
+    if (this.clockHolds === 0) this.sunCycle.reset(hour,totalPulls,day);
   }
 
   /** 渲染前锚定光照到跟随目标（WorldMode.render 调用；位置已是本帧最终值） */

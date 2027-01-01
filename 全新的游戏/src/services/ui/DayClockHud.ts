@@ -14,6 +14,7 @@ export interface DayClockState {
   contactS: number;
   assaultS: number;
   boss: boolean;
+  night?: 'battle' | 'cleared';
   wave?: number;
 }
 
@@ -69,6 +70,7 @@ export class DayClockHud {
   private lastAssault = -2;
   private lastPosture = '';
   private lastBoss = false;
+  private lastNight?: DayClockState['night'];
   private lastWave = -1;
   private threatText = '';
   private threatColor = '#f0f0f0';
@@ -149,6 +151,13 @@ export class DayClockHud {
   }
 
   private refreshStatus(): void {
+    if (this.lastNight) {
+      const active=this.lastNight==='battle';
+      this.root.dataset.state=active?'assault':'cleared';
+      this.postureText.textContent=active?'首领战 · 海猫':'海猫已击败';
+      this.tierText.style.display='none';
+      return;
+    }
     const cleared = this.threatText.includes('已肃清');
     const posture = this.lastPosture;
     const state = cleared ? 'cleared' : this.lastBoss || posture === 'assault' ? 'assault' :
@@ -165,7 +174,7 @@ export class DayClockHud {
   update(s: DayClockState): void {
     const now = clock12(s.hour);
     const next = s.hour>=SUNRISE && s.hour<SUNSET ? '距天黑' : '距天亮';
-    const countdown = next+' '+elapsed(Math.ceil(s.secondsToChange));
+    const countdown = s.night==='battle' ? '时间静止' : next+' '+elapsed(Math.ceil(s.secondsToChange));
     if (this.countdown.textContent!==countdown) this.countdown.textContent=countdown;
     if (now.minuteOfDay !== this.lastMinute) {
       this.lastMinute = now.minuteOfDay;
@@ -193,10 +202,11 @@ export class DayClockHud {
       if (s.assaultS >= 0) parts.push(`总攻 +${elapsed(s.assaultS)}`);
       this.timeEvents.textContent = parts.join(' · ');
     }
-    if (s.posture !== this.lastPosture || s.boss !== this.lastBoss || (s.wave??-1)!==this.lastWave) {
+    if (s.night !== this.lastNight || s.posture !== this.lastPosture || s.boss !== this.lastBoss || (s.wave??-1)!==this.lastWave) {
       this.lastWave=s.wave??-1;
       this.lastPosture = s.posture;
       this.lastBoss = s.boss;
+      this.lastNight = s.night;
       this.refreshStatus();
     }
   }

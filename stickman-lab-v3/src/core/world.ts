@@ -36,6 +36,8 @@ export interface HeldLoad {
 }
 
 export interface WorldOptions {
+  /** 正式战斗不需要实验场的观测面板及悬浮期间的落地传感采样。 */
+  headless?: boolean;
   physicsHz: number;
   gravityY: number;
   body: BodyOptions;
@@ -139,6 +141,13 @@ export class World {
   /** 推进 n 个物理步。onStep 在 Drive 之前调用，可直接 addTorque。 */
   advance(n: number, onStep?: (step: number, dt: number) => void): void {
     for (let i = 0; i < n; i++) {
+      // 悬浮技能逐个指定全部刚体的运动学目标。此阶段没有驱动器或接触反馈。
+      if (this.opt.headless && this.controlledFlight && !this.controller && !this.driveEnabled && !this.externalStepHook && !onStep) {
+        this.world.step();
+        this.steps++;
+        this.clock += this.dt;
+        continue;
+      }
       this.body.updateDofState();
       this.body.stepFootMass(this.dt);
       this.executor.beginStep();

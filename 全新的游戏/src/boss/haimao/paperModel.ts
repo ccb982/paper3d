@@ -1,0 +1,171 @@
+import * as THREE from 'three';
+import {
+  buildSkeleton, restVisualQuatOf, invQuatOf, ArmFrames, ArmSurface,
+  buildFootBinding, buildSkinBinding, groupPlates, skinPositions, makePropMesh, type SkinBinding
+} from '@haimao/paper';
+import {METRES_PER_GAME_UNIT as unit, type Pose} from '@haimao/contract';
+import {loadColorTextureCached} from '../../services/fx/AssetCache';
+import type { SceneAdapter } from './sceneAdapter';
+
+type UV = {x:number;y:number;width:number;height:number};
+type Skin = {binding:SkinBinding; pos:Float32Array; t:Float64Array; r:Float64Array};
+type Plate = {
+  mesh:THREE.Mesh;
+  index:number;
+  offset:THREE.Vector3;
+  rest:THREE.Quaternion;
+  scatter:THREE.Vector3;
+  skin?:Skin;
+  arm?:ArmSurface;
+};
+
+const sk=buildSkeleton();
+const groups=groupPlates(sk);
+const front = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),Math.PI/2);
+const backOf = (file:string) => file.replace(/\.webp$/,'_back.webp');
+function crop(geometry:THREE.BufferGeometry,uv?:UV) {
+  if (!uv) return;
+  const attr=geometry.getAttribute('uv');
+  for (let i=0;i<attr.count;i++) attr.setXY(i,uv.x+attr.getX(i)*uv.width,uv.y+attr.getY(i)*uv.height);
+}
+
+export async function paperTextures() {
+  const files=new Set(sk.bodies.filter(b=>!b.plateHidden).map(b=>b.part.file));
+  for (const file of [...files]) if (/hand_[lr]\.webp$/.test(file)) files.add(backOf(file));
+  return new Map(await Promise.all([...files].map(async file=>
+    [file,await loadColorTextureCached('/boss/haimao/'+file.split('/').pop())] as const)));
+}
+
+/** 主场景纸片。共享绑定、足弓、手掌和握物几何，仅消费姿态缓冲区。 */
+export class PaperModel {
+  readonly root=new THREE.Group();
+  private plates:Plate[]=[];
+  private hands=new ArmFrames(sk);
+  private bones=sk.bodies.map(()=>{
+    const p=new THREE.Vector3(), q=new THREE.Quaternion();
+    return {p,q,translation:()=>p,rotation:()=>q};
+  });
+  private rig={sk,bodies:this.bones,body:{indexByKey:new Map(sk.bodies.map((b,i)=>[b.key,i]))}};
+  private sword=makePropMesh('knife');
+  private bomb=makePropMesh('bomb');
+  private matrix=new THREE.Matrix4();
+  private v=new THREE.Vector3();
+  private dir=new THREE.Vector3();
+  private q=new THREE.Quaternion();
+  private initialized=false;
+
+  constructor(adapter:SceneAdapter, private readonly textures:Map<string,THREE.Texture>) {
+    this.root.name='海猫';
+    this.root.visible=false;
+    this.root.position.set(adapter.origin.x,0,adapter.origin.z);
+    this.root.scale.setScalar(1/unit);
+    for(const i of groups.plain) if(!sk.bodies[i].plateHidden) this.addPlate(i);
+    for(const fp of groups.feet) {
+      this.addPlate(fp.foot,buildFootBinding(sk,fp.foot,fp.arch,fp.joint,fp.ax0,fp.ax1,16,6));
+    }
+    if(groups.skinned.length) this.addPlate(groups.skinned[0],buildSkinBinding(sk,groups.skinned));
+    this.root.add(this.sword,this.bomb);
+  }
+
+  private addPlate(i:number,binding?:SkinBinding) {
+    const b=sk.bodies[i], uv=b.plateUv, file=b.part.file;
+    const arm=/^(arm|hand)_[lr]$/.test(b.key)?new ArmSurface(sk,i):undefined;
+    const mat=(name:string)=>new THREE.MeshBasicMaterial({
+      map:this.textures.get(name),transparent:true,alphaTest:arm?.hasWrist ? .4 : .18,
+      depthWrite:true,side:arm?THREE.FrontSide:THREE.DoubleSide,
+    });
+    const geometry=binding ? new THREE.PlaneGeometry(binding.w,binding.H,binding.cols,binding.rows)
+      : arm?.geometry ?? new THREE.PlaneGeometry(b.part.bw*sk.px2m,b.part.bh*sk.px2m*(uv?.height ?? 1));
+    arm?.bindImage(this.textures.get(file)!.image);
+    crop(geometry,uv);
+    const mesh=new THREE.Mesh(geometry,arm?.hasWrist?[mat(file),mat(backOf(file))]:mat(file));
+    mesh.name=b.key;
+    mesh.frustumCulled=!binding&&!arm;
+    mesh.renderOrder=b.part.z;
+    const offset=new THREE.Vector3(...b.plateOffset);
+    if(uv) offset.y+=b.part.bh*sk.px2m*(uv.y+uv.height/2-.5);
+    const rest=new THREE.Quaternion(...invQuatOf(restVisualQuatOf(b.restTiltRad))).multiply(front);
+    const angle=i*2.39996;
+    const scatter=new THREE.Vector3(Math.cos(angle),.5+.25*Math.sin(i),Math.sin(angle));
+    const plate:Plate={mesh,index:i,offset,rest,arm,scatter};
+    if(binding) {
+      const pos=new Float32Array(binding.vCount*3);
+      geometry.setAttribute('position',new THREE.BufferAttribute(pos,3).setUsage(THREE.DynamicDrawUsage));
+      plate.skin={binding,pos,t:new Float64Array(binding.segBody.length*3),r:new Float64Array(binding.segBody.length*9)};
+    }
+    this.plates.push(plate);
+    this.root.add(mesh);
+  }
+
+  private skin(s:Skin) {
+    const {binding:b,pos,t,r}=s;
+    for(let i=0;i<b.segBody.length;i++) {
+      const bone=this.bones[b.segBody[i]];
+      bone.p.toArray(t,i*3);
+      const e=this.matrix.makeRotationFromQuaternion(bone.q).elements;
+      for(let a=0;a<3;a++) for(let c=0;c<3;c++) r[i*9+a*3+c]=e[c*4+a];
+    }
+    if(b.anchorSeg!==undefined && b.anchorLocal) {
+      const bone=this.bones[b.segBody[b.anchorSeg]];
+      this.v.fromArray(b.anchorLocal).applyQuaternion(bone.q).add(bone.p).toArray(t,(b.anchorSeg+1)*3);
+    }
+    skinPositions(b,t,r,pos);
+  }
+
+  update(pose:Pose,dt:number) {
+    this.root.visible=true;
+    const a=this.initialized ? 1-Math.exp(-dt/.025) : 1;
+    this.initialized=true;
+    for(let i=0;i<this.bones.length;i++) {
+      const b=this.bones[i];
+      b.p.lerp(this.v.fromArray(pose.bones,i*7),a);
+      b.q.slerp(this.q.fromArray(pose.bones,i*7+3).normalize(),a);
+    }
+    this.hands.sync(this.rig,1);
+    const scatter=pose.scatter*pose.scatter*(3-2*pose.scatter);
+    for(const plate of this.plates) {
+      const {mesh,index,arm,skin}=plate;
+      if(skin) {
+        this.skin(skin);
+        mesh.geometry.getAttribute('position').needsUpdate=true;
+        mesh.position.set(0,0,0);
+      } else {
+        const {p,q}=arm?this.hands.bones[index]:this.bones[index];
+        mesh.position.copy(plate.offset).applyQuaternion(q).add(p);
+        mesh.quaternion.copy(q).multiply(plate.rest);
+        if(arm) arm.sync(q,this.hands.bones[arm.otherIndex].q,1,pose.grip,arm.cuff?this.hands.bones[arm.cuff.index].q:undefined);
+      }
+      if(scatter>0) mesh.position.addScaledVector(plate.scatter,scatter*1.35);
+    }
+    this.sword.visible=pose.prop?.kind==='knife';
+    this.bomb.visible=pose.prop?.kind==='bomb';
+    if(pose.prop) {
+      const {kind,hand,reveal}=pose.prop;
+      const prop=kind==='knife'?this.sword:this.bomb;
+      this.hands.propAnchor(this.rig,kind,hand,prop.position);
+      if(reveal<1) prop.position.y=THREE.MathUtils.lerp(pose.baseY-.45,prop.position.y,reveal*reveal*(3-2*reveal));
+      if(kind==='knife') {
+        const hands=this.hands.bones, index=this.rig.body.indexByKey;
+        const left=hands[index.get('palm_l')!], right=hands[index.get('palm_r')!];
+        this.dir.subVectors(left.p,right.p);
+        const normal=this.v.set(1,0,0).applyQuaternion(right.q);
+        this.dir.addScaledVector(normal,-this.dir.dot(normal)).normalize();
+        const radial=this.v.subVectors(prop.position,this.bones[index.get('torso')!].p);
+        radial.y=0; radial.normalize();
+        if(this.dir.dot(radial)<0) this.dir.negate();
+        this.dir.addScaledVector(radial,.25).normalize();
+        prop.quaternion.setFromUnitVectors(this.v.set(0,1,0),this.dir);
+      }
+    }
+  }
+
+  dispose() {
+    this.root.removeFromParent();
+    this.root.traverse(node=>{
+      if(node instanceof THREE.Mesh) {
+        node.geometry.dispose();
+        for(const m of Array.isArray(node.material)?node.material:[node.material]) m.dispose();
+      }
+    });
+  }
+}

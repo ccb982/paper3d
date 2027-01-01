@@ -71,7 +71,7 @@ import {
   Vector3,
   VectorKeyframeTrack
 } from "./chunk-QHAHHW45.js";
-import "./chunk-PZ5AY32C.js";
+import "./chunk-HKJ2B2AA.js";
 
 // node_modules/three/examples/jsm/loaders/GLTFLoader.js
 var GLTFLoader = class extends Loader {

@@ -87,8 +87,8 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
   protected readonly opts: SpaceOpenOptions;
   protected readonly stats: () => TrialStats;
   protected readonly theme: ArenaTheme;
-  protected readonly halfX = 18;
-  protected readonly halfZ = 14;
+  protected readonly halfX: number = 18;
+  protected readonly halfZ: number = 14;
   protected readonly wallHeight = 4.6;
 
   protected scene!: THREE.Scene;
@@ -143,6 +143,9 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
   protected onTargetHit(_target: ArenaTarget, _result: { amount: number; knock: boolean }, _point: THREE.Vector3): void {}
   protected onPlayerDefeated(): void { this.endWithHost(0, '主角倒地', 'lose'); }
   protected buildObstacles(): void { this.buildDefaultObstacles(); }
+  protected buildEnvironment(): void { this.buildLights(); this.buildArena(); }
+  protected decoratePlayer(_root: THREE.Group): void {}
+  protected groundHeightAt(_x: number, _z: number): number { return 0; }
 
   // ---------- 生命周期 ----------
   mount(root: HTMLElement, host: SpaceHost, opts: SpaceOpenOptions): void {
@@ -157,9 +160,9 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     this.camera = new THREE.PerspectiveCamera(56, window.innerWidth / Math.max(1, window.innerHeight), 0.1, 140);
     this.camera.position.set(0, 3.2, 15);
 
-    this.buildLights();
-    this.buildArena();
+    this.buildEnvironment();
     this.buildPlayerAvatar();
+    this.decoratePlayer(this.playerRoot);
     this.buildHud(root);
 
     this.input = new SpaceInput(this.renderer.domElement);
@@ -432,7 +435,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
   protected updatePlayer(dt: number): void {
     const look = this.input.consumeLook();
     this.yaw += look.x * 0.00235;
-    this.pitch = clamp(this.pitch + look.y * 0.0019, -0.18, 0.72);
+    this.pitch = clamp(this.pitch + look.y * 0.0019, -0.28, 1.15);
 
     const fwd = (this.input.isDown('KeyW') || this.input.isDown('ArrowUp') ? 1 : 0)
       - (this.input.isDown('KeyS') || this.input.isDown('ArrowDown') ? 1 : 0);
@@ -454,11 +457,12 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     this.resolveCircle(this.playerPos, 0.46);
     this.playerPos.x = clamp(this.playerPos.x, -this.halfX + 0.7, this.halfX - 0.7);
     this.playerPos.z = clamp(this.playerPos.z, -this.halfZ + 0.7, this.halfZ - 0.7);
+    this.playerPos.y = this.groundHeightAt(this.playerPos.x, this.playerPos.z);
 
     const speedNow = Math.hypot(this.playerVel.x, this.playerVel.z);
     this.walkPhase += dt * (speedNow > 0.2 ? 3.6 + speedNow * 1.1 : 0);
     this.recoil = Math.max(0, this.recoil - dt * 8);
-    this.playerRoot.position.set(this.playerPos.x, Math.abs(Math.sin(this.walkPhase)) * 0.035, this.playerPos.z);
+    this.playerRoot.position.set(this.playerPos.x, this.playerPos.y + Math.abs(Math.sin(this.walkPhase)) * 0.035, this.playerPos.z);
     this.playerRoot.rotation.y = -this.yaw;
     this.playerRoot.rotation.x = -this.pitch * 0.18 + this.recoil * 0.05;
     this.playerRoot.children.forEach((child, idx) => {

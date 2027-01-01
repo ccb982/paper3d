@@ -84,7 +84,7 @@ export function sampleAccObserver(w: World): AccObserverOut {
   let lm = _limbLp.get(w); if (!lm) { lm = new Map(); _limbLp.set(w, lm); }
   const limb = new Map<string, { lin: Float64Array; ang: Float64Array }>();
   const la = 1 - Math.exp(-w.dt / Math.max(0.003, num('SQC_LIMB_ACC_LP', 0.05)));
-  for (const key of LIMBS) {
+  if (!w.opt.headless) for (const key of LIMBS) {
     const bi = w.body.indexByKey.get(key); if (bi === undefined) continue;
     let st = lm.get(key); if (!st) { st = { lin: new Float64Array(3), ang: new Float64Array(3), p: new Float64Array(6).fill(50) }; lm.set(key, st); }
     for (let i=0;i<3;i++) {
@@ -96,7 +96,7 @@ export function sampleAccObserver(w: World): AccObserverOut {
   const comErr = Math.hypot(comAcc[0]!-raw.comAcc[0]!, comAcc[1]!-raw.comAcc[1]!, comAcc[2]!-raw.comAcc[2]!);
   const confidence = contactOk ? Math.max(0, Math.min(1, 1 - comErr / 5)) : 0.3;
   const out: AccObserverOut = { qdd, comAcc, baseAcc, limb, confidence };
-  (globalThis as { __LIMB_ACC?: Record<string, number> }).__LIMB_ACC = (() => {
+  if (!w.opt.headless) (globalThis as { __LIMB_ACC?: Record<string, number> }).__LIMB_ACC = (() => {
     const o: Record<string, number> = {};
     for (const key of ['thigh_l','shin_l','foot_l','torso'] as const) {
       const v = limb.get(key); if (!v) continue;

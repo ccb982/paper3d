@@ -64,7 +64,7 @@ import {
   __wbindgen_throw,
   version
 } from "./chunk-N7L3NDBU.js";
-import "./chunk-PZ5AY32C.js";
+import "./chunk-HKJ2B2AA.js";
 export {
   RawBroadPhase,
   RawCCDSolver,

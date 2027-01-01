@@ -1,0 +1,29 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>方块下界 · 子空间预览</title><link rel="icon" href="data:,">
+<style>body{margin:0;overflow:hidden;background:#150b1b}</style></head><body>
+<canvas></canvas><script type="module">
+import * as THREE from 'three';
+import {startBattlefieldSpace} from './src/minigames/spaces/index.ts';
+import {loadFtxCached} from './src/services/fx/AssetCache.ts';
+import {ENEMY_ROSTER} from './src/config/enemyRoster.ts';
+const params=new URLSearchParams(location.search),manual=params.has('manual');
+const canvas=document.querySelector('canvas');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true,preserveDrawingBuffer:true});
+renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.08;
+const stats={attackPower:40,attackSpeed:0};
+let ended=null;
+const protagonistAsset=await loadFtxCached('/characters/protagonist/维维美.ftx3.gz',{baseFormat:'u8'});
+const enemies=[];
+for(const spec of ENEMY_ROSTER.slice(0,4)){
+  try{
+    const asset=await loadFtxCached('/characters/enemies/'+encodeURIComponent(spec.file),{baseFormat:'u8'});
+    enemies.push({id:spec.id,name:spec.name,asset,hp:spec.hp,attackPower:spec.attackPower,attackType:spec.attackType==='ranged'?'ranged':'melee',scale:spec.scale});
+  }catch(e){console.warn('enemy asset fail',spec.id,e)}
+}
+const game=startBattlefieldSpace('voxel_nether',{renderer,stats:()=>stats,protagonistAsset,enemies,onClose:(r)=>{ended=r;}},renderer);
+let last=performance.now();
+function draw(dt=0){try{game?.update(dt);game?.render();}catch(e){console.error(e);}}
+window.voxelCheck={game,renderer,canvas,stats,protagonistAsset,enemies,get ended(){return ended},draw};
+if(!manual)renderer.setAnimationLoop(now=>{draw(Math.min(.05,(now-last)/1000));last=now;});
+addEventListener('pagehide',()=>{renderer.setAnimationLoop(null);game?.dispose();renderer.dispose();});
+</script></body></html>

@@ -734,6 +734,7 @@ export class Body implements BodyRuntime {
    */
   updateDofState(): void {
     this.inertiaTick++;
+    if ((this.inertiaTick & 3) === 0) this.captureInertia();
     // ── ① 原生球铰：swing-twist 分解（Baerlocher & Boulic 2001）──
     const st = this.stTmp;
     for (let ji = 0; ji < this.sk.joints.length; ji++) {
@@ -813,13 +814,13 @@ export class Body implements BodyRuntime {
         for (let k = 0; k < sub.length; k++) this.subStamp[sub[k]!] = this.subGen;
         let iChild = 0, iParent = 0;
         for (let bi = 0; bi < this.bodies.length; bi++) {
-          const v = this.axisInertiaAbout(this.bodies[bi]!, ax, an[0]!, an[1]!, an[2]!);
+          const v = this.axisInertiaAbout(bi, ax, an[0]!, an[1]!, an[2]!);
           if (this.subStamp[bi] === this.subGen) iChild += v; else iParent += v;
         }
         const eps = 1e-9;
         d.inertia = 1 / (1 / Math.max(eps, iChild) + 1 / Math.max(eps, iParent));
         const childIdx = this.jointBodies[d.joint * 2 + 1]!;
-        d.inertiaLow = Math.max(eps, this.axisInertiaAbout(this.bodies[childIdx]!, ax, an[0]!, an[1]!, an[2]!));
+        d.inertiaLow = Math.max(eps, this.axisInertiaAbout(childIdx, ax, an[0]!, an[1]!, an[2]!));
         if (/^(elbow|wrist)_/.test(d.name)) {
           // 球铰两端都会转，且自旋时不能把质心到关节的平移惯量当成阻尼余量。
           // 以两端最小主惯量的折合值给显式更新取保守下界。
@@ -882,23 +883,34 @@ export class Body implements BodyRuntime {
     }
   }
 
-  /** 刚体绕"过 anchor、方向 u"的轴的转动惯量（主惯量投影 + 平行轴） */
-  private readonly eTmp = new Float64Array(3);
-  private axisInertiaAbout(rb: RAPIER.RigidBody, u: Float64Array, ax: number, ay: number, az: number): number {
-    const I = rb.principalInertia();
-    const qb = qOf(rb.rotation());
-    const qp = qOf(rb.principalInertiaLocalFrame());
-    const qw = qMul(qb, qp);
-    const e = this.eTmp;
-    let proj = 0;
-    qRotateVec(qw, 1, 0, 0, e); proj += I.x * (e[0]! * u[0]! + e[1]! * u[1]! + e[2]! * u[2]!) ** 2;
-    qRotateVec(qw, 0, 1, 0, e); proj += I.y * (e[0]! * u[0]! + e[1]! * u[1]! + e[2]! * u[2]!) ** 2;
-    qRotateVec(qw, 0, 0, 1, e); proj += I.z * (e[0]! * u[0]! + e[1]! * u[1]! + e[2]! * u[2]!) ** 2;
-    const com = rb.worldCom();
-    const rx = com.x - ax, ry = com.y - ay, rz = com.z - az;
-    const along = rx * u[0]! + ry * u[1]! + rz * u[2]!;
-    const d2 = rx * rx + ry * ry + rz * rz - along * along;
-    return proj + rb.mass() * Math.max(0, d2);
+  /** 当前采样步每个刚体只读一次 Rapier。不同 DOF 只更换轴线和锚点。
+   *  [质心 xyz,质量,三个主惯量,三条主轴的世界坐标]。与原来的投影运算次序相同。 */
+  private inertias = new Float64Array(0);
+  private readonly inertiaAxis = new Float64Array(3);
+  private captureInertia(): void {
+    if (this.inertias.length !== this.bodies.length * 16) this.inertias = new Float64Array(this.bodies.length * 16);
+    const data = this.inertias, axis = this.inertiaAxis;
+    for (let i = 0; i < this.bodies.length; i++) {
+      const rb = this.bodies[i]!, k = i*16;
+      const p = rb.worldCom(), I = rb.principalInertia();
+      const q = qMul(qOf(rb.rotation()), qOf(rb.principalInertiaLocalFrame()));
+      data[k] = p.x; data[k+1] = p.y; data[k+2] = p.z; data[k+3] = rb.mass();
+      data[k+4] = I.x; data[k+5] = I.y; data[k+6] = I.z;
+      qRotateVec(q, 1, 0, 0, axis); data.set(axis,k+7);
+      qRotateVec(q, 0, 1, 0, axis); data.set(axis,k+10);
+      qRotateVec(q, 0, 0, 1, axis); data.set(axis,k+13);
+    }
+  }
+
+  private axisInertiaAbout(i: number, u: Float64Array, ax: number, ay: number, az: number): number {
+    const a = this.inertias, k = i*16, x = u[0]!, y = u[1]!, z = u[2]!;
+    const proj = a[k+4]! * (a[k+7]!*x + a[k+8]!*y + a[k+9]!*z) ** 2
+      + a[k+5]! * (a[k+10]!*x + a[k+11]!*y + a[k+12]!*z) ** 2
+      + a[k+6]! * (a[k+13]!*x + a[k+14]!*y + a[k+15]!*z) ** 2;
+    const rx = a[k]! - ax, ry = a[k+1]! - ay, rz = a[k+2]! - az;
+    const along = rx*x + ry*y + rz*z;
+    const d2 = rx*rx + ry*ry + rz*rz - along*along;
+    return proj + a[k+3]! * Math.max(0,d2);
   }
 
   // ────────────────────────────────────────────────────────────────

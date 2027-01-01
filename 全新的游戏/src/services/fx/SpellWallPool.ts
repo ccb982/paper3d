@@ -7,7 +7,7 @@ import type {Visibility} from '../visibility';
 import type * as THREE from 'three';
 import {SpellWallMarker} from './SpellWallMarker';
 import type {SceneFirePool} from './SceneFirePool';
-import type {EnemyBase} from '../../entity/EnemyBase';
+import type {EntityBase} from '../../entity/EntityBase';
 import type {SwarmSystem} from '../../systems/swarm/SwarmSystem';
 import {applyDamage} from '../combat/DamagePipeline';
 import {GroundScorchStripPool} from '../render/GroundScorch';
@@ -136,7 +136,7 @@ export class SpellWallPool {
       if(w.age>=SPELL_WALL.lifetime+SPELL_WALL.fade)this.retire(w);
     }
   }
-  tickDamage(dt:number,enemies:readonly EnemyBase[],swarm:SwarmSystem){
+  tickDamage(dt:number,enemies:readonly EntityBase[],swarm:SwarmSystem){
     if(!this.active){this.clock=0;return;}
     this.clock+=Math.max(0,Number.isFinite(dt)?dt:0);
     if(this.clock+1e-8<SPELL_WALL.tickSeconds)return;

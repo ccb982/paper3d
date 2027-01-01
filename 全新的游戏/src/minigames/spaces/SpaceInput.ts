@@ -9,6 +9,7 @@ export class SpaceInput {
   private lookX = 0;
   private lookY = 0;
   attackHeld = false;
+  private placePressed = false;
   private rightQueued = false;
   private readonly disposers: Array<() => void> = [];
 
@@ -27,7 +28,7 @@ export class SpaceInput {
     };
     const onMouseDown = (e: MouseEvent): void => {
       if (e.button === 0) this.attackHeld = true;
-      if (e.button === 2) this.rightQueued = true;
+      if (e.button === 2) { this.rightQueued = true; this.placePressed = true; }
     };
     const onMouseUp = (e: MouseEvent): void => {
       if (e.button === 0) this.attackHeld = false;
@@ -71,6 +72,12 @@ export class SpaceInput {
     return this.keys.has(code);
   }
 
+  consumePlace(): boolean {
+    const v = this.placePressed;
+    this.placePressed = false;
+    return v;
+  }
+
   consumeRightClick(): boolean {
     const v = this.rightQueued;
     this.rightQueued = false;
@@ -89,6 +96,7 @@ export class SpaceInput {
     this.disposers.length = 0;
     this.keys.clear();
     this.attackHeld = false;
+    this.placePressed = false;
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
   }
 }

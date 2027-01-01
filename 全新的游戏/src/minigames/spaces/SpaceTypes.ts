@@ -34,12 +34,26 @@ export interface SpaceHost {
 }
 
 /** 如何进入空间（由调用方/支线给出） */
+export interface SpaceEnemyDef {
+  id: string;
+  name: string;
+  asset: FrameAssetSource | null;
+  hp: number;
+  attackPower: number;
+  attackType: 'melee' | 'ranged';
+  scale: number;
+}
+
 export interface SpaceOpenOptions {
   renderer: THREE.WebGLRenderer;
   stats: () => TrialStats;
   session?: GameSession | null;
   /** 兔头等 NPC 的头贴素材（缺省时用程序化外观）。 */
   asset?: FrameAssetSource | null;
+  /** 主角贴图素材（方块空间等需要显示原主角时传入）。 */
+  protagonistAsset?: FrameAssetSource | null;
+  /** 旧敌军名册素材/数值（供方块空间复用旧敌人表现与逻辑）。 */
+  enemies?: SpaceEnemyDef[];
   /** 空间结束（正常结算或退出）后回调，宿主据此恢复世界。 */
   onClose?: (result: SpaceResult) => void;
 }

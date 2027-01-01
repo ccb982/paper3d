@@ -14,7 +14,7 @@ import {
   toTrianglesDrawMode
 } from "./chunk-EKXCBNB3.js";
 import "./chunk-QHAHHW45.js";
-import "./chunk-PZ5AY32C.js";
+import "./chunk-HKJ2B2AA.js";
 export {
   computeMikkTSpaceTangents,
   computeMorphedAttributes,

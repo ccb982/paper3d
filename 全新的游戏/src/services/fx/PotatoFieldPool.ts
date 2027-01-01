@@ -1,7 +1,7 @@
 import type * as THREE from 'three';
 import type {FxPoint,FxRuntime,FxStudioHandle} from '../../fx';
 import type {Visibility} from '../visibility';
-import type {EnemyBase} from '../../entity/EnemyBase';
+import type {EntityBase} from '../../entity/EntityBase';
 import type {SwarmSystem} from '../../systems/swarm/SwarmSystem';
 import {applyDamage} from '../combat/DamagePipeline';
 import {DEPLOY_ITEM_RADIUS} from './DeployItemArc';
@@ -51,7 +51,7 @@ export class PotatoFieldPool{
     return damage;
   }
   speedScale=(x:number,y:number,z:number)=>this.damageAt(x,y,z)>0?POTATO.slow:1;
-  tickDamage(dt:number,enemies:readonly EnemyBase[],swarm:SwarmSystem){
+  tickDamage(dt:number,enemies:readonly EntityBase[],swarm:SwarmSystem){
     if(!this.plants.some(p=>p.age>=POTATO.growSeconds)){this.clock=0;return;}
     this.clock+=Math.max(0,Number.isFinite(dt)?dt:0);
     if(this.clock+1e-8<POTATO.tickSeconds)return;

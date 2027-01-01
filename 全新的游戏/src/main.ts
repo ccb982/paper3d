@@ -781,6 +781,8 @@ async function boot() {
     grant:(kind,id,count)=>currentMode instanceof BaseMode||currentMode instanceof WorldMode?currentMode.developerGrant(kind,id,count):{ok:false,message:'游戏尚未就绪'},
     canDisaster:()=>currentMode instanceof WorldMode&&currentMode.canDeveloperDisaster(),
     disaster:kind=>currentMode instanceof WorldMode?currentMode.developerDisaster(kind):{ok:false,message:'请先出击落地'},
+    canSpace:()=>currentMode instanceof WorldMode&&currentMode.canDeveloperSpace(),
+    enterSpace:spaceId=>currentMode instanceof WorldMode?currentMode.developerEnterSpace(spaceId):{ok:false,message:'请先进入战场模式'},
   });
   settingsUi = createSettingsUI({
     isHudVisible: () => hudVisible,
@@ -1239,6 +1241,7 @@ function enterBaseMode(
   renderer: THREE.WebGLRenderer,
 ): void {
   // 1. 如果有旧模式，彻底清理
+  if (currentMode instanceof WorldMode && currentMode.departureLocked) return;
   developerUi?.setAvailable(false);
   currentMode?.exit();
   currentMode = null;
@@ -1285,7 +1288,7 @@ async function enterWorldMode(
   renderer: THREE.WebGLRenderer,
   day: number,
 ): Promise<void> {
-  if(enteringWorld)return;
+  if (enteringWorld || (currentMode instanceof WorldMode && currentMode.departureLocked)) return;
   enteringWorld=true;
   if(!worldReady){
     const wait=document.createElement('div');wait.id='world-preload-wait';wait.textContent='正在准备战场资源…';wait.style.cssText='position:fixed;inset:0;z-index:1200;display:grid;place-items:center;background:#080c14c0;color:#fff;font:600 18px sans-serif;pointer-events:auto';document.body.append(wait);
@@ -1321,6 +1324,7 @@ async function enterWorldMode(
     // ★ 注入地图预创建层持有的地形数据层（一局一份，整局复用）
     raster: mapPrewarm?.raster,
     onReturn: () => {
+      if (currentMode !== world || world.departureLocked) return;
       // 返回时：★ 行囊（弹药背包）保持原样——不转移祖宗，随存档原样落盘
       //   → 遗物"返回/天数"时机管线 → 推进天数 → BaseMode（内部 SaveSystem.save）
       if (currentSession) {

@@ -194,6 +194,7 @@ import { ZcSummonOrder, ZC_ASSET } from '../minigames/zc/ZcSummonOrder';
 import { isZcSummonField } from '../minigames/zc/ZcSummonLocation';
 import { tryStartPrintingFromFlags } from '../minigames/printing/startPrinting';
 import { startBattlefieldSpace, type BattlefieldSpaceSessionHandle, type SpaceResult } from '../minigames/spaces';
+import { NightEncounter } from '../boss/haimao/nightEncounter';
 import { WorldSpawner, type SpawnDeps, type MobDef, SENTINEL_TAUNT_RADIUS, COVER_TAUNT_RADIUS, AGENT_SOURCE } from '../systems/spawn/WorldSpawner';
 
 // ★ 复活倒计时阶梯 / 血量保底已下沉 systems/player/PlayerPipeline.ts（架构 §7）
@@ -424,11 +425,16 @@ export class WorldMode implements IGameMode {
   /** 正在对话的访客（结束统一收尾：途中续行 / 舰内离舰） */
   private pendingVisitor: VisitorNpcBase | null = null;
   private activeSpace: BattlefieldSpaceSessionHandle | null = null;
+  /** 大世界中的下界传送门（进入方块世界子空间；由 finishDock 在停靠点旁生成）。 */
+  private netherPortal: { group: THREE.Group; x: number; y: number; z: number; mat: THREE.MeshBasicMaterial; light: THREE.PointLight } | null = null;
   /** 本次出击天数（访客按天生成） */
   private curDay = 1;
   private protagonistAssetRef: FtxAsset | null = null;
   /** ★ Boss 战（抽到普瑞赛斯 → 四维空间；击败 = 通关） */
   private bossRun = false;
+  private night?: NightEncounter;
+  get departureLocked():boolean { return !!this.night?.active; }
+  private get combatants():readonly EntityBase[] { return this.night?.combatants(this.enemies) ?? this.enemies; }
   private bossEntity: EnemyBase | null = null;
   private bossAsset: FtxAsset | Asset | null = null;
   /** ★ 压测：?enemies=N 开局在玩家周围铺 N 只代理（P0 度量；0 = 关） */
@@ -450,7 +456,7 @@ export class WorldMode implements IGameMode {
   private vis: Visibility | null = null;
   /** Shared, read-only game selection for the player and all companion consumers. */
   readonly playerAim=new PlayerAim(()=>({entities:this.entities,swarm:this.swarm,player:this.player,
-    entityByUid:uid=>this.spawner.entityByUid(uid),
+    entityByUid:uid=>this.night?.actor?.swarmUid===uid ? this.night.actor : this.spawner.entityByUid(uid),
     terrainAt:(x,z)=>this.raster.getChunkData(Math.floor(x/CHUNK_SIZE),Math.floor(z/CHUNK_SIZE))?this.raster.baseSurfaceHeightAt(x,z):null,
     skipPhysics:e=>e.camp==='player'||e.camp==='ally'||e instanceof CoverEntity,
   }));
@@ -579,7 +585,7 @@ export class WorldMode implements IGameMode {
   /** ★ 祖宗流体步进蓄积（30Hz 节流：半速求解不可感，省 GPU 合成开销） */
   private sentinelFluidAccum = 0;
   /** ★ 治疗转伤害 proc 命中候选缓冲（复用防每帧分配） */
-  private _healProcTargets: EnemyBase[] = [];
+  private _healProcTargets: EntityBase[] = [];
   /** ★ 玩家专属每帧管线（效果队列/属性刷新/复活倒计时；《实体架构.md》§7） */
   private playerPipeline!: PlayerPipeline;
   /** ★ 遗物属性脏标记（死亡/击杀等事件可能改变遗物结算；每帧最多重算一次） */
@@ -1362,10 +1368,17 @@ export class WorldMode implements IGameMode {
     enterProgramNames = (this.renderer!.info.programs ?? []).map((p) => p.name);
 
     // ★ 命中解析层（P5）：子弹命中/代理命中的唯一结算入口（掉落/友军/水面由本类注入）
+    if (!this.bossRun) this.night = new NightEncounter({
+      scene:this.scene, camera:this.camera, entities:this.entities, player:this.player, ship:this.ship,
+      raster:this.raster, swarm:this.swarm, spawner:this.spawner, ui:this.worldUIManager,
+      enemyShots:[this.enemyBullets,this.enemyBolts], difficulty:()=>this.difficulty,
+      clearPending:()=>{ this.bomberBursts.clear(); this.coverLazy?.clear(); this.playerAim.clear(); },
+      resumeDay:()=>this.planDefence(this.ship.position),
+    });
     this.combatSystem = new CombatSystem({
       physics: this.physics,
       swarm: this.swarm,
-      enemies: () => this.enemies,   // ★ LOD 兜底：可见但刚体未启用的实体
+      enemies: () => this.combatants,   // ★ LOD 兜底：可见但刚体未启用的实体
       vis: () => this.vis,           // ★ 统一可见性（锁定/命中/批量渲染同源）
       bullets: this.bullets,
       // ★ 全部子弹池（地形兜底扫掠用；玩家/友军/敌方弹走同一条判据）
@@ -1516,6 +1529,7 @@ export class WorldMode implements IGameMode {
         this.showFloatingAt(drone.position.x, drone.position.y, drone.position.z, label, 'crit');
         return; // 不参与杂兵掉落结算
       }
+      if (this.night?.killed(payload.target)) return;
       const enemy = payload.target as EnemyBase;
       if (enemy.suicide) {
         const {x,y,z}=enemy.position;
@@ -1603,6 +1617,20 @@ export class WorldMode implements IGameMode {
   }
 
   canOpenDeveloper():boolean{return !!this.session&&!this.returning&&!this.shipDestroyed&&!this.worldUIManager?.hasModalOpen&&!this.dialogue?.isActive&&!isMiniGameRunning();}
+  canDeveloperSpace():boolean{
+    return developerEnabled() && !this.activeSpace && !!this.session && !!this.renderer && !!this.player
+      && !this.dialogue?.isActive && !isMiniGameRunning() && !this.player.dead && (this.phase==='explore' || this.phase==='interior');
+  }
+  developerEnterSpace(spaceId:string):DeveloperResult{
+    if(!developerEnabled()) return {ok:false,message:'开发者模式未开启'};
+    if(this.activeSpace) return {ok:false,message:'已在子空间中，请先退出当前空间'};
+    if(!this.canDeveloperSpace()) return {ok:false,message:'当前状态无法进入子空间（需已落地且无对话/小游戏）'};
+    if(spaceId!=='rabbit_field' && spaceId!=='voxel_nether') return {ok:false,message:`未注册的调试空间：${spaceId}`};
+    // 兔头战场没有访客素材时也能进入（使用程序化身体）；方块下界自动使用主角与旧敌军素材。
+    const asset = null;
+    if(this.openBattlefieldSpace(spaceId, asset)) return {ok:true,message:`已进入 ${spaceId}`};
+    return {ok:false,message:'子空间打开失败'};
+  }
   canDeveloperDisaster():boolean{return this.phase==='explore'&&!this.returning&&!this.shipDestroyed&&!this.player?.dead&&!!this.disasters;}
   developerGrant(kind:DeveloperKind,id:string,count:number):DeveloperResult {
     if(!this.session||this.returning||this.shipDestroyed)return {ok:false,message:'当前无法添加'};
@@ -1623,8 +1651,10 @@ export class WorldMode implements IGameMode {
     }
     if (!this.binding || !this.physics || !this.scene || !this.camera || !this.renderer) return;
 
+    if (this.phase==='explore' && !this.shipDestroyed) this.night?.update(dt,this.cameraCtrl.getFrame().forward);
     const _t0 = performance.now();
     this.binding.update();
+    this.updateNetherPortal();
     const input = this.binding.input;
     const developerOpen=isDeveloperPanelOpen();
     const relayHelpOpen=this.worldUIManager.isRelayHelpOpen;
@@ -1731,7 +1761,8 @@ export class WorldMode implements IGameMode {
       // ★ 炮台收回优先（2026-12-14）：站在炮台旁按 F = 收回背包（不误触进舰）
       const p1 = this.player.position;
       const nearTurret = this.nearestTurret(p1.x, p1.z, TURRET_RECALL_R);
-      if (nearTurret) this.recallTurret(nearTurret);
+      if (this.tryEnterNetherPortal()) { /* 已进入方块世界子空间 */ }
+      else if (nearTurret) this.recallTurret(nearTurret);
       else if (this.nearbyNpc) this.startNpcDialogue(this.nearbyNpc);
       else if (this.nearbyVisitor) this.startVisitorDialogue(this.nearbyVisitor);
       else if (!this.enterShipInterior() && this.canSummonZcHere()) this.startZcSummon();
@@ -1746,9 +1777,11 @@ export class WorldMode implements IGameMode {
       // ★ 炮台收回提示（仅探索期；每帧查找代价极小 —— 炮台数量个位数）
       const recallable = this.phase === 'explore' && !this.player.dead
         ? this.nearestTurret(p0.x, p0.z, TURRET_RECALL_R) : null;
+      const nearPortal = this.phase === 'explore' && !this.player.dead && this.isNearNetherPortal(p0.x, p0.z);
       if (relayHelpOpen || talking || miniGameRunning || this.relay?.busy || this.worldUIManager.hasModalOpen) this.worldUIManager.setBoardPrompt(false);
       else if (this.relay?.prompt) this.worldUIManager.setBoardPrompt(true,this.relay.prompt,this.relay.manualPrompt);
       else if (this.chests?.prompt) this.worldUIManager.setBoardPrompt(true, this.chests.prompt);
+      else if (nearPortal) this.worldUIManager.setBoardPrompt(true, '进入下界传送门（方块世界）');
       else if (recallable) this.worldUIManager.setBoardPrompt(true, `收回${TURRET_CONFIG[recallable.kind].name}`);
       else if (this.nearbyNpc) this.worldUIManager.setBoardPrompt(true, `与${this.nearbyNpc.displayName}交谈`);
       else if (this.nearbyVisitor) this.worldUIManager.setBoardPrompt(true, `与${this.nearbyVisitor.displayName}交谈`);
@@ -1912,7 +1945,7 @@ export class WorldMode implements IGameMode {
     if (this.phase === 'explore') {
       this.spellWalls.advance(dt,this.landingFire.fires);this.potatoFields.advance(dt);
       const _tAiEnt = performance.now();
-      aiSystem.updateAll(dt, this.aiCtx);
+      if (!this.night?.exclusive) aiSystem.updateAll(dt, this.aiCtx);
       worldPerf.aiEntMs = performance.now() - _tAiEnt;
       // ---- ★ 蜂群（《敌人管线设计.md》）：远层代理升/降格 + 降频决策/移动 ----
       const camF = this.cameraCtrl.getFrame().forward;
@@ -1927,10 +1960,10 @@ export class WorldMode implements IGameMode {
       hooks.dayT01 = this.bossRun ? 1 : renderManager.expeditionProgress;
       this.simT += dt; setSimNow(this.simT);   // ★ 模拟时钟单源（蜂群全部玩法计时读它）
       const _tSw = performance.now();
-      this.swarm.update(dt, hooks);
+      if (!this.night?.exclusive) this.swarm.update(dt, hooks);
       worldPerf.swarmMs = performance.now() - _tSw;
       const _tEn = performance.now();
-      this.engineWire?.tick(dt);   // ★ P2：引擎拍 + 队长核 + 战术侧
+      if (!this.night?.exclusive) this.engineWire?.tick(dt);   // ★ P2：引擎拍 + 队长核 + 战术侧
       worldPerf.engineMs = performance.now() - _tEn;
       // ---- ★ 世界时钟 HUD（每日进度条 + 计时/接敌/总攻；0.25s 拍）----
       this.clockAccum += dt;
@@ -1966,6 +1999,7 @@ export class WorldMode implements IGameMode {
           contactS: this.contactSimS,
           assaultS: this.assaultSimS,
           boss: this.bossRun,
+          night:this.night?.clockLabel,
           wave:waveIndexAt(this.swarm.data.lastT01),
         });
       }
@@ -1974,20 +2008,20 @@ export class WorldMode implements IGameMode {
       entityPerf.swarmEntities = this.enemies.length;
       // ★ 代理命中已并入 CombatSystem.updateGroundHits（与地形同段真实轨迹），此处不再单跑
       // ---- ★ 攻势播报（M3.5：节奏唯一来源 = PostureFn；这里只把姿态变化播给 UI） ----
-      this.swarmDirector.announce(this.swarm.data.lastT01,this.bossRun,renderManager.waveIntervalSeconds);
+      if (!this.night?.exclusive) this.swarmDirector.announce(this.swarm.data.lastT01,this.bossRun,renderManager.waveIntervalSeconds);
       // ---- ★ 远距实体降格（0.25s 一拍）：实体超出 DEMOTE_RADIUS → 回代理池，
       //   代理的远距回收由 SwarmSystem 统一处理。节拍与实现都在 WorldSpawner ----
       const _tDm = performance.now();
-      this.spawner.tickDemote(dt, pp.x, pp.y, this.vis ?? undefined);
+      if (!this.night?.exclusive) this.spawner.tickDemote(dt, pp.x, pp.y, this.vis ?? undefined);
       worldPerf.demoteMs = performance.now() - _tDm;
       // ---- ★ 兵力计划耗尽 → 一次性提示（否则"野外一只敌人都没有"看着就是 bug） ----
-      this.spawner.notifyForceExhausted(dt);
+      if (!this.night?.exclusive) this.spawner.notifyForceExhausted(dt);
     }
     // ---- ★ 统一特效运行时推进（**全阶段**：拾取粒子/爆炸播到一半切舱不该冻住） ----
 
     // ---- ★ 舰船遇围警示（无条件下方执行）：只要舰船活着就一直盯着，
     //   跟"大规模进攻"节奏无关（详见 updateShipGroupWarning）----
-    this.spawner.updateShipGroupWarning(dt);
+    if (!this.night?.exclusive) this.spawner.updateShipGroupWarning(dt);
     const _t4 = performance.now();
 
     // --------------------------------------------------
@@ -2324,7 +2358,7 @@ export class WorldMode implements IGameMode {
     if(this.phase==='explore'){
       this.bomberBursts.update(dt,this.aiCtx.attack,this.swarm,this.fireSurface,this.landingFire.fires,renderManager.fxRuntime);
       this.fireHazards.update(dt,this.landingFire.fires,this.player,this.entities,this.swarm);
-      this.spellWalls.tickDamage(dt,this.enemies,this.swarm);this.potatoFields.tickDamage(dt,this.enemies,this.swarm);
+      this.spellWalls.tickDamage(dt,this.combatants,this.swarm);this.potatoFields.tickDamage(dt,this.combatants,this.swarm);
     }
     this.landingFire.update(dt,renderManager.fxRuntime,this.vis);
     this.spellWalls.present(renderManager.fxRuntime,this.vis,this.scene);
@@ -2459,6 +2493,8 @@ export class WorldMode implements IGameMode {
 
   /** 退出模式：完整清理所有私有资源 */
   exit(): void {
+    this.night?.dispose();
+    this.night=undefined;
     this.disasters?.dispose();
     this.disasters=undefined;
     this.relay?.dispose();
@@ -2479,6 +2515,7 @@ export class WorldMode implements IGameMode {
     // ---- 小游戏（若正在跑：强制关闭，别把 DOM 面板留在基地界面上） ----
     closeMiniGame();
     if(this.activeSpace){this.activeSpace.dispose();this.activeSpace=null;renderManager.setClockPaused(false);}
+    this.removeNetherPortal();
     // ---- 舰内房间（若在舱内退出：释放房间场景/交互站/加工台） ----
     this.craftingOverlay?.dispose();
     this.craftingOverlay = null;
@@ -3248,9 +3285,9 @@ export class WorldMode implements IGameMode {
   }
 
   /** 祖宗弹命中检测（球心 ≈ 弹体中心；半径 1.0m，含高度带） */
-  private sentinelShotHitEnemy(shot: SentinelProjectile): EnemyBase | null {
+  private sentinelShotHitEnemy(shot: SentinelProjectile): EntityBase | null {
     const p = shot.sprite.position;
-    for (const e of this.enemies) {
+    for (const e of this.combatants) {
       if (e.hp <= 0) continue;
       const dx = e.position.x - p.x;
       const dy = (e.position.y + 0.9) - p.y;
@@ -3496,7 +3533,7 @@ export class WorldMode implements IGameMode {
     const px = p.position.x, pz = p.position.z;
     const targets = this._healProcTargets;
     targets.length = 0;
-    for (const e of this.enemies) {
+    for (const e of this.combatants) {
       if (e.hp <= 0) continue;
       const dx = e.position.x - px;
       const dz = e.position.z - pz;
@@ -3764,28 +3801,7 @@ export class WorldMode implements IGameMode {
     const cur = this.ship.position;
     const sp = L ? {x:L.toX,z:L.toZ} : resolveShipDockSpawn(this.raster,cur.x,cur.z,this.ship.headingValue);
     this.setPhase('explore');     // ★ 落地停稳 = 人下机到地面（露天环境 + 恢复昼夜）
-    // ★ S0 勘察 + 战术布置：每次落地重做（舰船换登陆点）；展开轴=扫描走廊（掩体朝舰船，战壕脚底下）
-    // ★ 完整移植（rts 同口径）：**敌方登陆点**在距舰 ~160m 的可行方向 → planDefense(落点)；
-    //   事态环/防区/工事带都以**走廊**展开（不贴脸），PassTable 舰心窗罩住 舰↔落点 走廊。
-    const _tPlan = performance.now();
-    const landing = this.pickEnemyLanding(sp);
-    worldPerf.pickMs = performance.now() - _tPlan;
-    const tableR = Math.min(240, Math.max(144, Math.hypot(landing.x - sp.x, landing.z - sp.z) + 60));
-    const P = this.planPrepKey;
-    this.planPrepKey = null;
-    const same = P !== null
-      && Math.hypot(P.x - sp.x, P.z - sp.z) < 1.0
-      && Math.hypot(P.lx - landing.x, P.lz - landing.z) < 1.0
-      && Math.abs(P.r - tableR) < 0.5;
-    if (same) {
-      this.swarm.data.commitPlan(performance.now() / 1000);   // ★ 预计算就绪：只提交（几毫秒）
-    } else {
-      this.swarm.data.abortPlan();
-      this.swarm.data.planDefense(landing.x, landing.z, tableR, performance.now() / 1000, sp.x, sp.z);
-    }
-    worldPerf.planMs = performance.now() - _tPlan;
-    worldPerf.planAnalyzeMs = this.swarm.data.planPerf.analyze;
-    worldPerf.planPassMs = this.swarm.data.planPerf.pass;
+    this.planDefence(sp);
     // ★ 世界时钟 HUD：落地起算计时 + 事件戳复位（接敌/总攻）
     this.dockSimS = this.simT;
     this.contactSimS = -1;
@@ -3818,12 +3834,40 @@ export class WorldMode implements IGameMode {
     this.syncSlotAllies(true);                     // ★ 停靠后：友军出队（与出击槽全量同步）
     this.activateNearbyMapPlacements();           // 停靠位置或下机点靠近：才恢复历史放置物
     this.showFloatingAt(exit.x, exit.y + 1.6, exit.z, emergency ? '紧急停靠' : '已停靠', 'heal');
+    this.placeNetherPortal(exit.x, exit.z);
     // 兜底：若镜头调度意外缺失（无相机/被取消），直接就位并交还控制
     if (!this.camBlend) {
       this.cameraCtrl.snapTo(exit.x, exit.y, exit.z);
       p.controlLocked = false;
     }
+    // 在夜间停靠时，落地的这一帧就关闭航行终端和敌军投放。
+    this.night?.update(0,this.cameraCtrl.getFrame().forward);
     worldPerf.dockMs = performance.now() - _tDock;
+  }
+
+  private planDefence(sp:{x:number;z:number}):void {
+    // ★ S0 勘察 + 战术布置：每次落地重做（舰船换登陆点）；展开轴=扫描走廊（掩体朝舰船，战壕脚底下）
+    // ★ 完整移植（rts 同口径）：**敌方登陆点**在距舰 ~160m 的可行方向 → planDefense(落点)；
+    //   事态环/防区/工事带都以**走廊**展开（不贴脸），PassTable 舰心窗罩住 舰↔落点 走廊。
+    const _tPlan = performance.now();
+    const landing = this.pickEnemyLanding(sp);
+    worldPerf.pickMs = performance.now() - _tPlan;
+    const tableR = Math.min(240, Math.max(144, Math.hypot(landing.x - sp.x, landing.z - sp.z) + 60));
+    const P = this.planPrepKey;
+    this.planPrepKey = null;
+    const same = P !== null
+      && Math.hypot(P.x - sp.x, P.z - sp.z) < 1.0
+      && Math.hypot(P.lx - landing.x, P.lz - landing.z) < 1.0
+      && Math.abs(P.r - tableR) < 0.5;
+    if (same) {
+      this.swarm.data.commitPlan(performance.now() / 1000);   // ★ 预计算就绪：只提交（几毫秒）
+    } else {
+      this.swarm.data.abortPlan();
+      this.swarm.data.planDefense(landing.x, landing.z, tableR, performance.now() / 1000, sp.x, sp.z);
+    }
+    worldPerf.planMs = performance.now() - _tPlan;
+    worldPerf.planAnalyzeMs = this.swarm.data.planPerf.analyze;
+    worldPerf.planPassMs = this.swarm.data.planPerf.pass;
   }
 
   // ============================================================
@@ -3948,11 +3992,20 @@ export class WorldMode implements IGameMode {
   /** 进入一个战场子空间（对话/支线统一入口）：共享主画布并暂停大世界。 */
   private openBattlefieldSpace(spaceId: string, asset: import('../services/fx/AssetSource').FrameAssetSource | null): boolean {
     if (!this.renderer || !this.session || !this.player) return false;
+    const enemies = spaceId === 'voxel_nether'
+      ? this.mobDefs.map((d) => ({
+        id: d.id, name: d.name, asset: d.asset, hp: d.hp, attackPower: d.attackPower,
+        attackType: (d.attackType === 'ranged' ? 'ranged' : 'melee') as 'melee' | 'ranged',
+        scale: d.scale,
+      }))
+      : undefined;
     const session = startBattlefieldSpace(spaceId, {
       renderer: this.renderer,
       stats: () => queryFinalStats(this.player),
       session: this.session,
       asset,
+      protagonistAsset: this.protagonistAssetRef,
+      enemies,
       onClose: (result) => this.onBattlefieldSpaceClosed(spaceId, result),
     }, this.renderer);
     if (!session) return false;
@@ -3971,10 +4024,97 @@ export class WorldMode implements IGameMode {
     }
   }
 
+  // ============================================================
+  // 下界传送门（进入方块世界子空间）
+  // ============================================================
+  private placeNetherPortal(px: number, pz: number): void {
+    this.removeNetherPortal();
+    if (!this.scene || !this.raster) return;
+    const offsets: Array<[number, number]> = [[-5, 0], [5, 0], [0, 5], [0, -5], [-5, -4], [5, 4], [-6, 3], [6, -3]];
+    let chosen: { x: number; z: number; y: number } | null = null;
+    for (const [ox, oz] of offsets) {
+      const x = px + ox, z = pz + oz;
+      const y = this.raster.surfaceHeightAt(x, z);
+      if (!Number.isFinite(y) || y < -1.2) continue;
+      if (this.raster.tileDefAt(x, z).genRole === 'liquid') continue;
+      chosen = { x, y, z };
+      break;
+    }
+    if (!chosen) chosen = { x: px - 4, z: pz, y: this.raster.surfaceHeightAt(px - 4, pz) };
+    const group = new THREE.Group();
+    group.name = 'nether-portal';
+    const obsidianMat = new THREE.MeshStandardMaterial({ color: 0x1a0f2b, roughness: 0.4, metalness: 0.35, emissive: 0x160526, emissiveIntensity: 0.8 });
+    const addBar = (w: number, h: number, x: number, y: number, z: number): void => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.5), obsidianMat);
+      m.position.set(x, y, z);
+      group.add(m);
+    };
+    // 黑曜石框：4 宽 × 5 高（内空 2×3）
+    addBar(0.5, 5.0, -1.5, 2.5, 0);
+    addBar(0.5, 5.0, 1.5, 2.5, 0);
+    addBar(2.5, 0.5, 0, 4.75, 0);
+    addBar(2.5, 0.5, 0, 0.25, 0);
+    const mat = new THREE.MeshBasicMaterial({ color: 0xb24dff, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
+    const plane = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 3.9), mat);
+    plane.position.set(0, 2.5, 0);
+    group.add(plane);
+    // 内侧竖纹
+    for (let i = -1; i <= 1; i++) {
+      const stripe = new THREE.Mesh(new THREE.PlaneGeometry(0.08, 3.8), new THREE.MeshBasicMaterial({ color: 0xe6b3ff, transparent: true, opacity: 0.75, depthWrite: false, toneMapped: false }));
+      stripe.position.set(i * 0.75, 2.5, 0.02);
+      group.add(stripe);
+    }
+    const light = new THREE.PointLight(0xa64dff, 18, 12, 2);
+    light.position.set(0, 2.4, 0);
+    group.add(light);
+    // 朝向出生点方向，保证下机就能看到
+    group.position.set(chosen.x, chosen.y, chosen.z);
+    group.lookAt(px, chosen.y, pz);
+    this.scene.add(group);
+    this.netherPortal = { group, x: chosen.x, y: chosen.y, z: chosen.z, mat, light };
+  }
+
+  private removeNetherPortal(): void {
+    const p = this.netherPortal;
+    if (!p) return;
+    p.group.removeFromParent();
+    p.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+      const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
+      else mat?.dispose();
+    });
+    this.netherPortal = null;
+  }
+
+  private updateNetherPortal(): void {
+    const p = this.netherPortal;
+    if (!p) return;
+    const t = performance.now() / 1000;
+    p.mat.opacity = 0.58 + 0.22 * (0.5 + 0.5 * Math.sin(t * 3.4));
+    p.light.intensity = 14 + 8 * (0.5 + 0.5 * Math.sin(t * 3.4 + 1.2));
+  }
+
+  private isNearNetherPortal(x: number, z: number): boolean {
+    const p = this.netherPortal;
+    if (!p) return false;
+    return (x - p.x) ** 2 + (z - p.z) ** 2 <= 2.6 * 2.6;
+  }
+
+  private tryEnterNetherPortal(): boolean {
+    const p = this.netherPortal;
+    if (!p) return false;
+    const pl = this.player.position;
+    if ((pl.x - p.x) ** 2 + (pl.z - p.z) ** 2 > 2.6 * 2.6) return false;
+    return this.openBattlefieldSpace('voxel_nether', null);
+  }
+
   /** 交接共享画布期间暂停世界。回舱时保留舱内的鼠标和昼夜规则。 */
   private setActiveSpace(space: BattlefieldSpaceSessionHandle | null): void {
     if (this.activeSpace && this.activeSpace !== space) this.activeSpace.dispose();
     this.activeSpace = space;
+    this.night?.setHidden(!!space || this.phase==='interior');
     const blocked = !!space || this.phase === 'interior';
     if (this.binding) {
       Object.assign(this.binding.input, createInputActions());
@@ -4223,6 +4363,7 @@ export class WorldMode implements IGameMode {
     if (next !== 'explore') { this.relay?.leave(); this.chests?.leave(); }
     this.crystalFall.reset();
     this.phase = next;
+    this.night?.setHidden(next!=='explore');
     if (next !== 'explore') { this.deployPreview?.hide(); this.buildingTool?.hide(); }
     const env: 'ship' | 'world' = next === 'interior' ? 'ship' : 'world';
     if (env !== this.envKind) {
@@ -4397,10 +4538,11 @@ export class WorldMode implements IGameMode {
     const content = document.createElement('div');
     content.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:16px;padding:22px 36px;color:#eaf6ff;text-align:center;';
     const title = document.createElement('div');
-    title.textContent = '航行模式已就绪';
+    const locked=this.departureLocked;
+    title.textContent = locked ? '航行终端已锁定' : '航行模式已就绪';
     title.style.cssText = 'font-size:19px;font-weight:bold;color:#ffc98a;letter-spacing:2px;';
     const sub = document.createElement('div');
-    sub.textContent = '舰船已加注完毕，请选择接下来的行动。';
+    sub.textContent = locked ? '请先击败海猫。战斗期间无法起飞或返回罗德岛号。' : '舰船已加注完毕，请选择接下来的行动。';
     sub.style.cssText = 'color:#a8c4e0;font-size:14px;line-height:1.7;';
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;gap:14px;flex-wrap:wrap;justify-content:center;';
@@ -4408,6 +4550,7 @@ export class WorldMode implements IGameMode {
     const takeoff = createButton({
       label: '起飞', style: 'primary', size: 'lg',
       onClick: () => {
+        if (this.departureLocked) return;
         this.worldUIManager?.closePanel('interior-nav');
         this.exitShipInterior();
         this.tryBoardShip();
@@ -4421,6 +4564,10 @@ export class WorldMode implements IGameMode {
       },
     });
     // ★ 不提供"取消"：面板自带关闭（右上角 / ESC），用户定调去掉这个按钮
+    if (locked) {
+      takeoff.disabled=back.disabled=true;
+      row.style.opacity='.45';
+    }
     row.append(takeoff, back);
     content.append(title, sub, row);
     this.worldUIManager?.openPanel({
@@ -4433,7 +4580,7 @@ export class WorldMode implements IGameMode {
 
   /** Both ordinary return and existing story completion use the same visual transition. */
   private beginReturnSequence(): void {
-    if(this.returning || !this.onReturn)return;
+    if(this.departureLocked || this.returning || !this.onReturn)return;
     this.returning=true;
     this.bomberBursts.clear();
     this.landingFire.clear();this.spellWalls.clear();this.potatoFields.clear();
@@ -4451,6 +4598,7 @@ export class WorldMode implements IGameMode {
 
   /** ★ 返回罗德岛号确认面板（舰内按钮触发；确认后才出舱返航） */
   private openReturnConfirm(): void {
+    if (this.departureLocked) return;
     const content = document.createElement('div');
     content.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:14px;padding:22px 36px;color:#eaf6ff;font-size:14px;text-align:center;';
     const title = document.createElement('div');
@@ -4468,6 +4616,7 @@ export class WorldMode implements IGameMode {
     const confirm = createButton({
       label: '确认返航', style: 'danger', size: 'md',
       onClick: () => {
+        if (this.departureLocked) return;
         this.worldUIManager?.closePanel('interior-return');
         this.exitShipInterior();
         this.beginReturnSequence();
@@ -4525,6 +4674,7 @@ export class WorldMode implements IGameMode {
   /** ★ 登船起飞（探索期靠近舰船按 F；2026-09-12 用户定调：舰船当实体载具）：
    *  收起友军 → 回航行阶段（起飞爬升段 + 追尾相机 + 航行极简帧），可继续飞行。 */
   private tryBoardShip(): boolean {
+    if (this.departureLocked) return false;
     if (!this.ship || !this.session || this.camBlend) return false;
     const p = this.player.position;
     const s = this.ship.position;

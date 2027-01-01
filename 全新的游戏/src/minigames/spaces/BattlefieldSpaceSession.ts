@@ -119,7 +119,7 @@ export function openBattlefieldSpace(
   try {
     instance.mount(content, host, opts);
   } catch (err) {
-    console.warn('[子空间] mount 失败:', err);
+    console.warn('[子空间] mount 失败:', err instanceof Error ? err.stack : err);
     session.dispose();
     opts.onClose?.({ score: 0, outcome: 'exit', detail: '空间初始化失败' });
     return null;

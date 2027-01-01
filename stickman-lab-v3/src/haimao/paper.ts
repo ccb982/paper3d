@@ -3,3 +3,4 @@ export { buildSkeleton, restVisualQuatOf, invQuatOf, type Skeleton } from '../co
 export { buildFootBinding, buildSkinBinding, groupPlates, skinPositions, type SkinBinding } from '../render/paperSkin';
 export { ArmFrames, ArmSurface } from '../render/armSurface';
 export { BOMB_RADIUS } from '../core/combat/handPoses';
+export { makePropMesh } from '../render/propMesh';

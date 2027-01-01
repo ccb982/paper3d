@@ -49,7 +49,7 @@ export function createHaimao(initial: Request) {
   const floor = (x: number, z: number) => terrain.heightAt(x, z);
   const createBody = () => {
     resetBaseTable();
-    const sim = new World();
+    const sim = new World({headless:true});
     const control = new ControlModule(sim, {postureTone: 8});
     control.actions.idleEnabled = false;
     sim.controller = control;

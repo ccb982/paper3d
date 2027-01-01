@@ -18,9 +18,13 @@ export default defineConfig({
   cacheDir: '.vite-game',
   plugins: [wasm(), topLevelAwait(), gameDevPort(gamePort)],
   resolve: {
-    alias: {'@haimao': fileURLToPath(new URL('../stickman-lab-v3/src/haimao',import.meta.url))},
+    alias: {
+      '@haimao': lab+'src/haimao',
+      quadprog: lab+'node_modules/quadprog/index.js',
+    },
     dedupe: ['three', '@dimforge/rapier3d'],
   },
+  optimizeDeps:{include:['quadprog']},
   worker: {format:'es',plugins:()=>[wasm(),topLevelAwait()]},
   server: {
     fs: { allow: ['.', lab+'src', lab+'node_modules/quadprog'] },

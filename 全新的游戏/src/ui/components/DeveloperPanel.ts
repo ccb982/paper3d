@@ -6,6 +6,8 @@ interface DeveloperDeps {
   grant:(kind:DeveloperKind,id:string,count:number)=>DeveloperResult;
   disaster:(kind:DeveloperDisaster)=>DeveloperResult;
   canDisaster:()=>boolean;
+  canSpace:()=>boolean;
+  enterSpace:(spaceId:string)=>DeveloperResult;
 }
 export interface DeveloperUi { setAvailable(v:boolean):void; setEnabled(v:boolean):void; open():void; close():void; }
 
@@ -45,15 +47,26 @@ export function createDeveloperPanel(deps:DeveloperDeps):DeveloperUi {
   const stop=createButton({label:'结束天灾',style:'secondary',onClick:()=>report(deps.disaster('stop'))});stop.id='developer-stop';
   row.append(meteor,blizzard,stop);
   const weatherHint=document.createElement('small');weatherHint.textContent='落地后可用。结束天灾会停止后续伤害，已造成的破坏保留。';
+  const spaceHeading=document.createElement('strong');spaceHeading.textContent='战场子空间';
+  const spaceRow=document.createElement('div');spaceRow.style.cssText='display:flex;flex-wrap:wrap;gap:8px';
+  const rabbitSpace=createButton({label:'进入兔头战场',style:'secondary',onClick:()=>enterSpace('rabbit_field')});rabbitSpace.id='developer-space-rabbit';
+  const voxelSpace=createButton({label:'进入方块下界',style:'secondary',onClick:()=>enterSpace('voxel_nether')});voxelSpace.id='developer-space-voxel';
+  spaceRow.append(rabbitSpace,voxelSpace);
+  const spaceHint=document.createElement('small');spaceHint.textContent='直接通过调试面板进入两个战场子空间（不改变大世界位置与存档）。';
   const status=document.createElement('div');status.id='developer-status';status.setAttribute('role','status');status.style.cssText='min-height:18px;color:#285a3a;font-size:13px';
   const returnButton=createButton({label:'返回游戏（F8）',style:'primary',size:'sm',onClick:()=>close()});
   returnButton.id='developer-return';
   const footer=document.createElement('div');footer.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap';
   const modeState=document.createElement('small');modeState.textContent='开发者模式已开启 · 返回游戏不影响下次打开';modeState.style.color='#285a3a';
   footer.append(modeState,returnButton);
-  card.append(header,hint,grid,heading,row,weatherHint,status,footer);mask.append(card);
+  card.append(header,hint,grid,heading,row,weatherHint,spaceHeading,spaceRow,spaceHint,status,footer);mask.append(card);
   document.body.append(launcher,mask);
   function report(r:DeveloperResult){status.textContent=r.message;status.style.color=r.ok?'#285a3a':'#b52e31';}
+  function enterSpace(id:string){
+    const r=deps.enterSpace(id);
+    if(!r.ok){report(r);return;}
+    close();
+  }
   function refreshList(){
     const before=entry.value,q=search.value.trim().toLowerCase();
     entry.replaceChildren();
@@ -68,6 +81,7 @@ export function createDeveloperPanel(deps:DeveloperDeps):DeveloperUi {
     if(!available||!developerEnabled()||!deps.canOpen()||isDeveloperPanelOpen())return;
     setDeveloperPanelOpen(true);mask.style.display='grid';status.textContent='';
     meteor.disabled=blizzard.disabled=stop.disabled=!deps.canDisaster();
+    rabbitSpace.disabled=voxelSpace.disabled=!deps.canSpace();
     refreshList();
     if(document.pointerLockElement)document.exitPointerLock();
   }
