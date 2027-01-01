@@ -61,6 +61,7 @@ export function resolveTargetLock(
     //   从可见代理身上穿过去。必须排除 !visible。
     filter: (e) => e.camp === 'enemy' && e.entity.kind === 'enemy' && e.visible
       && !e.dead && e.hp > 0 && !e.tierStashed && e.lifeState === 'active'
+      && e.canBeHitBy?.(exclude) !== false
       && (!vis || vis.renderable(e.position.x, e.position.y + 1.0, e.position.z)),
     skipPhysics,actorMargin,actorRadiusCap,
   });

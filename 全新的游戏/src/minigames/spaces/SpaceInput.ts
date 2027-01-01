@@ -6,6 +6,9 @@
 
 export class SpaceInput {
   private readonly keys = new Set<string>();
+  private readonly pressed = new Set<string>();
+  private wheelY = 0;
+  private zoomWheelY = 0;
   private lookX = 0;
   private lookY = 0;
   attackHeld = false;
@@ -19,9 +22,15 @@ export class SpaceInput {
       if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
         e.preventDefault();
       }
+      if (!e.repeat) this.pressed.add(e.code);
       this.keys.add(e.code);
     };
     const onKeyUp = (e: KeyboardEvent): void => { this.keys.delete(e.code); };
+    const onWheel = (e: WheelEvent): void => {
+      e.preventDefault();
+      if (e.altKey) this.zoomWheelY += e.deltaY;
+      else this.wheelY += e.deltaY;
+    };
     const onMouseMove = (e: MouseEvent): void => {
       this.lookX += e.movementX || 0;
       this.lookY += e.movementY || 0;
@@ -35,6 +44,8 @@ export class SpaceInput {
     };
     const onBlur = (): void => {
       this.keys.clear();
+      this.pressed.clear();
+      this.wheelY = 0; this.zoomWheelY = 0;
       this.attackHeld = false;
       this.rightQueued = false;
       this.lookX = 0;
@@ -53,6 +64,7 @@ export class SpaceInput {
     window.addEventListener('mousedown', onMouseDown);
     window.addEventListener('mouseup', onMouseUp);
     window.addEventListener('blur', onBlur);
+    this.canvas.addEventListener('wheel', onWheel, { passive: false });
     document.addEventListener('contextmenu', onContextMenu);
     this.canvas.addEventListener('click', onClick);
 
@@ -63,9 +75,24 @@ export class SpaceInput {
       () => window.removeEventListener('mousedown', onMouseDown),
       () => window.removeEventListener('mouseup', onMouseUp),
       () => window.removeEventListener('blur', onBlur),
+      () => this.canvas.removeEventListener('wheel', onWheel),
       () => document.removeEventListener('contextmenu', onContextMenu),
       () => this.canvas.removeEventListener('click', onClick),
     );
+  }
+
+  consumeKey(code: string): boolean {
+    const v = this.pressed.has(code);
+    this.pressed.delete(code);
+    return v;
+  }
+
+  consumeWheel(): number {
+    const v = this.wheelY; this.wheelY = 0; return v;
+  }
+
+  consumeZoomWheel(): number {
+    const v = this.zoomWheelY; this.zoomWheelY = 0; return v;
   }
 
   isDown(code: string): boolean {

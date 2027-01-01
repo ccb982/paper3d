@@ -122,6 +122,9 @@ export function resolveDamage(
   target: EntityBase,
   opts: DamageOptions = {},
 ): DamageResult {
+  if (target.canBeHitBy?.(source) === false) {
+    return {final:0,crit:false,dodged:false,blocked:true};
+  }
   const ctx: DamageContext = {
     base,
     source,

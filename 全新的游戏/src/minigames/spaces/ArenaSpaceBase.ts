@@ -115,6 +115,9 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
   protected colliders: ArenaCollider[] = [];
   protected time = 0;
   protected ended = false;
+  private cameraZoom = 1;
+  private quickBarEl: HTMLDivElement | null = null;
+  private quickSlotEls: HTMLDivElement[] = [];
   protected mounted = false;
 
   protected readonly raycaster = new THREE.Raycaster();
@@ -181,6 +184,12 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
   update(dt: number): void {
     if (!this.mounted) return;
     const step = clamp(dt, 0, 0.05);
+    this.handlePlayerSystems();
+    if (this.opts.systems?.isInventoryOpen()) {
+      // 背包面板打开：暂停子空间战斗/移动输入（面板由主世界 UI 接管）。
+      this.updateQuickBar();
+      return;
+    }
     this.time += step;
     this.updatePlayer(step);
     this.updateCamera(step);
@@ -200,6 +209,7 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     this.updateFx(step);
     if (!this.ended) this.updateObjective(step);
     this.updateHud(step);
+    this.updateQuickBar();
   }
 
   render(): void {
@@ -243,6 +253,40 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     this.scene?.clear();
     // 恢复共享 renderer 到窗口尺寸，供原世界继续渲染。
     this.renderer?.setSize(window.innerWidth, window.innerHeight, false);
+  }
+
+  /** 复用主游戏键位：Tab 背包、1-6 快捷道具、F 使用选中道具、滚轮切道具、Alt+滚轮缩放镜头。 */
+  private handlePlayerSystems(): void {
+    const sys = this.opts.systems;
+    if (sys && this.input.consumeKey('Tab')) {
+      const open = sys.toggleInventory();
+      if (open && document.pointerLockElement) document.exitPointerLock();
+    }
+    const zw = this.input.consumeZoomWheel();
+    if (zw !== 0) this.cameraZoom = clamp(this.cameraZoom * (zw > 0 ? 0.92 : 1.08), 0.65, 1.6);
+    if (!sys || sys.isInventoryOpen()) return;
+    if (this.input.consumeKey('KeyF')) sys.useSelectedItem();
+    for (let k = 1; k <= 6; k++) {
+      if (this.input.consumeKey(`Digit${k}`)) sys.selectQuickSlot(k);
+    }
+    const wheel = this.input.consumeWheel();
+    if (wheel !== 0) sys.cycleQuickItem(wheel > 0 ? 1 : -1);
+  }
+
+  private updateQuickBar(): void {
+    const sys = this.opts.systems;
+    if (!sys || !this.quickBarEl) return;
+    const slots = sys.getQuickSlots();
+    for (let i = 0; i < this.quickSlotEls.length; i++) {
+      const el = this.quickSlotEls[i]!;
+      const v = slots[i];
+      el.classList.toggle('selected', !!v?.selected);
+      el.classList.toggle('empty', !v || !v.id || v.count <= 0);
+      const name = el.querySelector('b');
+      const cnt = el.querySelector('i');
+      if (name) name.textContent = v && v.id ? v.name : '空';
+      if (cnt) cnt.textContent = v && v.id ? `×${v.count}` : '';
+    }
   }
 
   protected resize(): void {
@@ -474,10 +518,11 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     const cp = Math.cos(this.pitch);
     const f = this.tmpV.set(Math.sin(this.yaw) * cp, -Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
     this.tmpTarget.set(this.playerPos.x, this.playerPos.y + 1.42, this.playerPos.z);
+    const dist = 4.7 / this.cameraZoom;
     this.camera.position.set(
-      this.tmpTarget.x - f.x * 4.7 + Math.cos(this.yaw) * 0.72,
-      Math.max(0.55, this.tmpTarget.y - f.y * 4.7),
-      this.tmpTarget.z - f.z * 4.7 + Math.sin(this.yaw) * 0.72,
+      this.tmpTarget.x - f.x * dist + Math.cos(this.yaw) * 0.72,
+      Math.max(0.55, this.tmpTarget.y - f.y * dist),
+      this.tmpTarget.z - f.z * dist + Math.sin(this.yaw) * 0.72,
     );
     const look = this.tmpV2.copy(this.tmpTarget).addScaledVector(f, 5);
     this.camera.lookAt(look);
@@ -642,6 +687,19 @@ export abstract class ArenaSpaceBase implements BattlefieldSpace {
     this.vignette = vig;
     this.hudEl = hud;
     this.buildHudPanels(hud);
+    if (this.opts.systems) {
+      const bar = document.createElement('div');
+      bar.className = 'bf-quickbar';
+      for (let i = 0; i < 6; i++) {
+        const slot = document.createElement('div');
+        slot.className = 'bf-qslot empty';
+        slot.innerHTML = `<small>${i + 1}</small><b>空</b><i></i>`;
+        bar.appendChild(slot);
+        this.quickSlotEls.push(slot);
+      }
+      hud.appendChild(bar);
+      this.quickBarEl = bar;
+    }
     root.appendChild(hud);
   }
 

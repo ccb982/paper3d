@@ -18,15 +18,18 @@ export class NightRules {
   get exclusive() { return this.phase !== 'day'; }
   get state() { return this.phase; }
 
+  updateDaylight(hour:number) {
+    if (isNight(hour) || this.phase !== 'cleared') return false;
+    this.phase = 'day';
+    return true;
+  }
+
   update(hour:number): 'enter' | 'leave' | null {
     if (isNight(hour) && !this.exclusive) {
       this.phase = 'battle';
       return 'enter';
     }
-    if (!isNight(hour) && this.phase === 'cleared') {
-      this.phase = 'day';
-      return 'leave';
-    }
+    if (this.updateDaylight(hour)) return 'leave';
     return null;
   }
 

@@ -58,7 +58,7 @@ import {
 } from './config/enemyRoster';
 import { createSettingsUI, type SettingsUi } from './ui/components/SettingsPanel';
 import {createDeveloperPanel,type DeveloperUi} from './ui/components/DeveloperPanel';
-import {developerEnabled} from './services/debug/DeveloperCommands';
+import {developerEnabled,type DeveloperBoss} from './services/debug/DeveloperCommands';
 import { playBgm } from './services/audio/Bgm';
 import { stopLoopSfx } from './services/audio/Sfx';
 
@@ -781,6 +781,15 @@ async function boot() {
     grant:(kind,id,count)=>currentMode instanceof BaseMode||currentMode instanceof WorldMode?currentMode.developerGrant(kind,id,count):{ok:false,message:'游戏尚未就绪'},
     canDisaster:()=>currentMode instanceof WorldMode&&currentMode.canDeveloperDisaster(),
     disaster:kind=>currentMode instanceof WorldMode?currentMode.developerDisaster(kind):{ok:false,message:'请先出击落地'},
+    canBoss:()=>!enteringWorld && !!currentSession && (currentMode instanceof BaseMode ||
+      (currentMode instanceof WorldMode && currentMode.canDeveloperBoss())),
+    enterBoss:boss=>{
+      if(!developerEnabled()||!currentSession||enteringWorld)return {ok:false,message:'暂时无法进入首领战'};
+      if(currentMode instanceof WorldMode)return currentMode.developerBoss(boss);
+      if(!(currentMode instanceof BaseMode))return {ok:false,message:'请在基地或普通战场中使用'};
+      void enterWorldMode(scene,camera,renderer,currentSession.meta.day,boss);
+      return {ok:true,message:'正在准备首领战'};
+    },
     canSpace:()=>currentMode instanceof WorldMode&&currentMode.canDeveloperSpace(),
     enterSpace:spaceId=>currentMode instanceof WorldMode?currentMode.developerEnterSpace(spaceId):{ok:false,message:'请先进入战场模式'},
   });
@@ -1287,6 +1296,7 @@ async function enterWorldMode(
   camera: THREE.PerspectiveCamera,
   renderer: THREE.WebGLRenderer,
   day: number,
+  developerBoss?: DeveloperBoss,
 ): Promise<void> {
   if (enteringWorld || (currentMode instanceof WorldMode && currentMode.departureLocked)) return;
   enteringWorld=true;
@@ -1320,7 +1330,7 @@ async function enterWorldMode(
     sentinelAsset: sentinelAsset ?? undefined,
     turretAsset: turretAsset ?? undefined,
     plantAssets,
-    debug: { testChunk, enemyStress },
+    debug: { testChunk, enemyStress, boss:developerBoss },
     // ★ 注入地图预创建层持有的地形数据层（一局一份，整局复用）
     raster: mapPrewarm?.raster,
     onReturn: () => {

@@ -1,7 +1,7 @@
 import type { Scene,Camera } from 'three';
 import type { FxBeamHandle,FxStudioHandle } from '../../fx';
 import { renderManager } from '../../services/render/RenderManager';
-import type { Frame,CombatSignal } from '@haimao/contract';
+import { PLAYER_RANGE_M, type Frame,type CombatSignal } from '@haimao/contract';
 import type { HaimaoEntity } from './haimaoEntity';
 import type { SceneAdapter } from './sceneAdapter';
 import { PaperModel, paperTextures } from './paperModel';
@@ -54,11 +54,11 @@ export class HaimaoView {
     const state=f?(moves[f.attack??f.motion]??'追击'):'入场';
     const label=state+'  ·  '+Math.ceil(actor.hp)+' / '+actor.maxHp;
     if(this.status.textContent!==label) this.status.textContent=label;
-    const detail=Math.round(d)+' m  ·  移速 '+Math.round(speed*100)+'%';
+    const detail=Math.ceil(d)+' m  ·  移速 '+Math.round(speed*100)+'%'+(d>PLAYER_RANGE_M?'  ·  射程外':'');
     if(this.detail.textContent!==detail) this.detail.textContent=detail;
     this.detail.dataset.slow=String(speed<1);
     if(!f || !this.visible)return;
-    this.model.update(f.pose,dt);
+    this.model.update(f.pose,dt,this.adapter.groundY(actor.position));
     if(f===this.latest)return;
     this.latest=f;
     const fx=renderManager.fxRuntime;

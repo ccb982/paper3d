@@ -126,36 +126,8 @@ export class Perception {
       this.prevComVel[i] = this.comVel[i]!;
     }
 
-    const hLin = [0, 0, 0];
-    const hAng = [0, 0, 0];
-    for (const rb of body.allBodies) {
-      const m = rb.mass();
-      if (m <= 0) continue;
-      const c = rb.worldCom();
-      const v = rb.linvel();
-      const w = rb.angvel();
-      hLin[0] += m * v.x; hLin[1] += m * v.y; hLin[2] += m * v.z;
-      const I = rb.principalInertia();
-      const qw = qMul(qOf(rb.rotation()), rb.principalInertiaLocalFrame());
-      qRotateVec(qw, 1, 0, 0, this.ex);
-      qRotateVec(qw, 0, 1, 0, this.ey);
-      qRotateVec(qw, 0, 0, 1, this.ez);
-      const dx = this.ex[0]! * w.x + this.ex[1]! * w.y + this.ex[2]! * w.z;
-      const dy = this.ey[0]! * w.x + this.ey[1]! * w.y + this.ey[2]! * w.z;
-      const dz = this.ez[0]! * w.x + this.ez[1]! * w.y + this.ez[2]! * w.z;
-      hAng[0] += I.x * dx * this.ex[0]! + I.y * dy * this.ey[0]! + I.z * dz * this.ez[0]!;
-      hAng[1] += I.x * dx * this.ex[1]! + I.y * dy * this.ey[1]! + I.z * dz * this.ez[1]!;
-      hAng[2] += I.x * dx * this.ex[2]! + I.y * dy * this.ey[2]! + I.z * dz * this.ez[2]!;
-      const rx = c.x - this.com[0]!;
-      const ry = c.y - this.com[1]!;
-      const rz = c.z - this.com[2]!;
-      const px = m * v.x, py = m * v.y, pz = m * v.z;
-      hAng[0] += ry * pz - rz * py;
-      hAng[1] += rz * px - rx * pz;
-      hAng[2] += rx * py - ry * px;
-    }
-    this.hG[0] = hLin[0]; this.hG[1] = hLin[1]; this.hG[2] = hLin[2];
-    this.hG[3] = hAng[0]; this.hG[4] = hAng[1]; this.hG[5] = hAng[2];
+    // 质心和足底测量仍供闭环控制使用。全身角动量与扰动面板仅在实验场采样。
+    if (!this.world.opt.headless) this.measureMomentum();
 
     this.groundF.fill(0);
     this.groundM.fill(0);
@@ -210,6 +182,7 @@ export class Perception {
     const r = this.feet[1]!.contact;
     this.support = l && r ? 'both' : l ? 'l' : r ? 'r' : 'none';
 
+    if (this.world.opt.headless) return;
     if (!this.initialized) {
       this.prevH.set(this.hG);
       this.dHat.fill(0);
@@ -261,6 +234,40 @@ export class Perception {
     const dMag = Math.hypot(this.dHat[0]!, this.dHat[2]!);
     const noiseFrac = dMag / Math.max(1, fzSum);
     this.confidence = clamp(0.55 * contactFrac + 0.45 * (1 - clamp(noiseFrac / 0.5, 0, 1)), 0, 1);
+  }
+
+  private measureMomentum() {
+    const body = this.world.body;
+    const hLin = [0, 0, 0];
+    const hAng = [0, 0, 0];
+    for (const rb of body.allBodies) {
+      const m = rb.mass();
+      if (m <= 0) continue;
+      const c = rb.worldCom();
+      const v = rb.linvel();
+      const w = rb.angvel();
+      hLin[0] += m * v.x; hLin[1] += m * v.y; hLin[2] += m * v.z;
+      const I = rb.principalInertia();
+      const qw = qMul(qOf(rb.rotation()), rb.principalInertiaLocalFrame());
+      qRotateVec(qw, 1, 0, 0, this.ex);
+      qRotateVec(qw, 0, 1, 0, this.ey);
+      qRotateVec(qw, 0, 0, 1, this.ez);
+      const dx = this.ex[0]! * w.x + this.ex[1]! * w.y + this.ex[2]! * w.z;
+      const dy = this.ey[0]! * w.x + this.ey[1]! * w.y + this.ey[2]! * w.z;
+      const dz = this.ez[0]! * w.x + this.ez[1]! * w.y + this.ez[2]! * w.z;
+      hAng[0] += I.x * dx * this.ex[0]! + I.y * dy * this.ey[0]! + I.z * dz * this.ez[0]!;
+      hAng[1] += I.x * dx * this.ex[1]! + I.y * dy * this.ey[1]! + I.z * dz * this.ez[1]!;
+      hAng[2] += I.x * dx * this.ex[2]! + I.y * dy * this.ey[2]! + I.z * dz * this.ez[2]!;
+      const rx = c.x - this.com[0]!;
+      const ry = c.y - this.com[1]!;
+      const rz = c.z - this.com[2]!;
+      const px = m * v.x, py = m * v.y, pz = m * v.z;
+      hAng[0] += ry * pz - rz * py;
+      hAng[1] += rz * px - rx * pz;
+      hAng[2] += rx * py - ry * px;
+    }
+    this.hG[0] = hLin[0]; this.hG[1] = hLin[1]; this.hG[2] = hLin[2];
+    this.hG[3] = hAng[0]; this.hG[4] = hAng[1]; this.hG[5] = hAng[2];
   }
 
   private updateTtb(f: FootPerception, rb: { translation(): { x: number; y: number; z: number } } | null): void {

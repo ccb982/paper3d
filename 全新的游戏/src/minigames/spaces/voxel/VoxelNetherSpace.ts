@@ -38,6 +38,21 @@ const BLOCK_INFOS: BlockInfo[] = [
   { id: BLOCK.PORTAL, name: '地狱传送门', color: '#9b4dff', texture: g => { const gr = g.createLinearGradient(0, 0, 16, 16); gr.addColorStop(0, '#7a2dff'); gr.addColorStop(0.5, '#d36bff'); gr.addColorStop(1, '#5a1fd6'); g.fillStyle = gr; g.fillRect(0, 0, 16, 16); for (let i = 0; i < 18; i++) { g.fillStyle = '#f3d6ff88'; g.fillRect((i * 5) % 16, (i * 7) % 16, 2, 2); } } },
 ];
 
+const BLOCK_ITEM_ID: Record<number, string> = {
+  [BLOCK.GRASS]: 'voxel_grass',
+  [BLOCK.DIRT]: 'voxel_dirt',
+  [BLOCK.STONE]: 'voxel_stone',
+  [BLOCK.LOG]: 'voxel_log',
+  [BLOCK.LEAVES]: 'voxel_leaves',
+  [BLOCK.PLANKS]: 'voxel_planks',
+  [BLOCK.NETHERRACK]: 'voxel_netherrack',
+  [BLOCK.GLOWSTONE]: 'voxel_glowstone',
+};
+export const VOXEL_BLOCK_ITEM_IDS: readonly string[] = Object.values(BLOCK_ITEM_ID);
+const ITEM_BLOCK_ID: Record<string, number> = Object.fromEntries(
+  Object.entries(BLOCK_ITEM_ID).map(([blockId, itemId]) => [itemId, Number(blockId)]),
+);
+
 const HOTBAR: BlockId[] = [
   BLOCK.GRASS, BLOCK.DIRT, BLOCK.STONE, BLOCK.LOG, BLOCK.LEAVES,
   BLOCK.PLANKS, BLOCK.NETHERRACK, BLOCK.OBSIDIAN, BLOCK.GLOWSTONE,
@@ -79,7 +94,7 @@ class VoxelNetherSpace extends ArenaSpaceBase {
   private hudPlaced!: HTMLElement;
   private hudEnemies!: HTMLElement;
   private hudPortal!: HTMLElement;
-  private hotbarRoot!: HTMLDivElement;
+  private hotbarRoot: HTMLDivElement | null = null;
   private hotbarSlots: HTMLDivElement[] = [];
 
   constructor(opts: SpaceOpenOptions) {
@@ -386,6 +401,45 @@ class VoxelNetherSpace extends ArenaSpaceBase {
     return actors;
   }
 
+  // ---------- 方块弹药 <-> 背包（有主世界系统时走 ItemManager，独立预览用本地计数） ----------
+  private blockItemCount(id: number): number {
+    const sys = this.opts.systems;
+    if (sys) {
+      const itemId = BLOCK_ITEM_ID[id];
+      return itemId ? sys.getItemCount(itemId) : 0;
+    }
+    return this.counts[id] ?? 0;
+  }
+  private giveBlockItem(id: number, count: number): boolean {
+    const sys = this.opts.systems;
+    if (sys) {
+      const itemId = BLOCK_ITEM_ID[id];
+      if (!itemId) return false;
+      return sys.grantItem(itemId, count);
+    }
+    this.counts[id] = (this.counts[id] ?? 0) + count;
+    return true;
+  }
+  private takeBlockItem(id: number): boolean {
+    const sys = this.opts.systems;
+    if (sys) {
+      const itemId = BLOCK_ITEM_ID[id];
+      if (!itemId) return false;
+      return sys.removeItem(itemId, 1);
+    }
+    if ((this.counts[id] ?? 0) <= 0) return false;
+    this.counts[id] = (this.counts[id] ?? 1) - 1;
+    return true;
+  }
+  private selectedBlockAmmo(): number | null {
+    const sys = this.opts.systems;
+    if (sys) {
+      const itemId = sys.getSelectedItemId();
+      return itemId ? (ITEM_BLOCK_ID[itemId] ?? null) : null;
+    }
+    return HOTBAR[this.selected] ?? null;
+  }
+
   // ---------- HUD ----------
   protected buildHudPanels(hud: HTMLElement): void {
     const info = document.createElement('div');
@@ -400,8 +454,16 @@ class VoxelNetherSpace extends ArenaSpaceBase {
     hud.appendChild(info);
     const help = document.createElement('div');
     help.className = 'bf-bottom-right';
-    help.innerHTML = 'WASD 移动 · 鼠标视角 · Shift 冲刺<br>左键：挖方块 / 瞄准敌人射击<br>右键：放置当前方块 · 1-9 选方块<br>走进紫色地狱传送门返回主世界';
+    help.innerHTML = this.opts.systems
+      ? 'WASD 移动 · 空格跳跃 · 鼠标视角 · Shift 冲刺 · Alt+滚轮缩放<br>左键：挖方块（进背包/快捷栏） / 瞄准敌人射击 · 右键：放置选中方块弹药<br>1-6 选快捷栏方块/道具 · 滚轮切换 · Tab 背包 · F 使用选中道具<br>走进紫色地狱传送门返回主世界'
+      : 'WASD 移动 · 空格跳跃 · 鼠标视角 · Shift 冲刺<br>左键：挖方块 / 瞄准敌人射击 · 右键：放置当前方块<br>[ ] 选方块<br>走进紫色地狱传送门返回主世界';
     hud.appendChild(help);
+    if (this.opts.systems) {
+      // 方块作为特殊弹药存进行囊/快捷栏，由主世界快捷栏统一显示与 1~6 选择。
+      const q = (k: string): HTMLElement => info.querySelector<HTMLElement>(`[data-k="${k}"]`)!;
+      this.hudMined = q('mined'); this.hudPlaced = q('placed'); this.hudEnemies = q('enemies'); this.hudPortal = q('portal');
+      return;
+    }
     const hotbar = document.createElement('div');
     hotbar.className = 'vf-hotbar';
     for (let i = 0; i < HOTBAR.length; i++) {
@@ -431,14 +493,16 @@ class VoxelNetherSpace extends ArenaSpaceBase {
     this.hudEnemies.textContent = `${dead} / ${this.enemyActors.length}`;
     const pd = Math.hypot(this.playerPos.x - this.exitPortalCenter.x, this.playerPos.z - this.exitPortalCenter.z);
     this.hudPortal.textContent = `${pd.toFixed(1)}m`;
-    for (let i = 0; i < HOTBAR.length; i++) {
-      const slot = this.hotbarSlots[i]!;
-      const id = HOTBAR[i]!;
-      slot.classList.toggle('selected', i === this.selected);
-      const cnt = slot.querySelector<HTMLElement>('.vf-count');
-      const n = this.counts[id] ?? 0;
-      if (cnt) cnt.textContent = String(n);
-      slot.classList.toggle('empty', n <= 0);
+    if (this.hotbarRoot) {
+      for (let i = 0; i < HOTBAR.length; i++) {
+        const slot = this.hotbarSlots[i]!;
+        const id = HOTBAR[i]!;
+        slot.classList.toggle('selected', i === this.selected);
+        const cnt = slot.querySelector<HTMLElement>('.vf-count');
+        const n = this.counts[id] ?? 0;
+        if (cnt) cnt.textContent = String(n);
+        slot.classList.toggle('empty', n <= 0);
+      }
     }
   }
 
@@ -515,9 +579,6 @@ class VoxelNetherSpace extends ArenaSpaceBase {
     this.score.step(dt);
     this.mineCooldown = Math.max(0, this.mineCooldown - dt);
     if (this.ended) return;
-    for (let k = 1; k <= 9; k++) {
-      if (this.input.isDown(`Digit${k}`)) this.selected = k - 1;
-    }
     const { origin, dir } = this.cameraRay();
     // 统一用屏幕中心准星（相机射线）；第三人称相机在身后，方块交互距离扩到 10.5 以覆盖 5m 身位+6m 手长
     const blockHit = this.traceBlock(origin, dir, 10.5);
@@ -539,9 +600,9 @@ class VoxelNetherSpace extends ArenaSpaceBase {
   }
 
   private mineBlock(hit: VoxelHit): void {
-    if (hit.id === BLOCK.PORTAL || !SOLID[hit.id]) return;
+    if (hit.id === BLOCK.PORTAL || hit.id === BLOCK.OBSIDIAN || !SOLID[hit.id]) return;
+    if (!this.giveBlockItem(hit.id, 1)) return;
     this.setBlock(hit.ix, hit.iy, hit.iz, BLOCK.AIR);
-    this.counts[hit.id] = (this.counts[hit.id] ?? 0) + 1;
     this.mined++;
     this.rebuildBlockMeshes();
   }
@@ -551,15 +612,15 @@ class VoxelNetherSpace extends ArenaSpaceBase {
     const px = hit.ix + hit.nx, py = hit.iy + hit.ny, pz = hit.iz + hit.nz;
     if (!this.inBounds(px, py, pz)) return;
     if (this.getBlock(px, py, pz) !== BLOCK.AIR) return;
-    const id = HOTBAR[this.selected];
-    if (id === undefined) return;
-    if ((this.counts[id] ?? 0) <= 0) return;
+    const id = this.selectedBlockAmmo();
+    if (id === null || id === undefined) return;
+    if (this.blockItemCount(id) <= 0) return;
     // 不允许把方块放到玩家身体里
     const wx = px - HALF_X + 0.5, wz = pz - HALF_Z + 0.5;
     if (Math.abs(wx - this.playerPos.x) < 0.9 && Math.abs(wz - this.playerPos.z) < 0.9
       && py >= Math.floor(this.playerPos.y) && py <= Math.floor(this.playerPos.y + 1.8)) return;
+    if (!this.takeBlockItem(id)) return;
     this.setBlock(px, py, pz, id);
-    this.counts[id] = (this.counts[id] ?? 1) - 1;
     this.placed++;
     this.rebuildBlockMeshes();
   }
@@ -575,6 +636,10 @@ class VoxelNetherSpace extends ArenaSpaceBase {
   }
 
   override update(dt: number): void {
+    if (!this.opts.systems) {
+      if (this.input.consumeKey('BracketLeft')) this.selected = (this.selected + HOTBAR.length - 1) % HOTBAR.length;
+      if (this.input.consumeKey('BracketRight')) this.selected = (this.selected + 1) % HOTBAR.length;
+    }
     super.update(dt);
     if (this.protagonistSprite) {
       this.protagonistSprite.position.set(this.playerPos.x, this.playerPos.y + this.protagonistHeight * 0.5, this.playerPos.z);

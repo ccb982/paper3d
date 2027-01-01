@@ -23,7 +23,7 @@ import { SkillCooldowns } from '../core/chase/skills';
 import { keepSwordMoving, preferredRanged } from '../core/chase/ranged';
 import { ActionWatchdog } from '../core/chase/actionWatchdog';
 import { TerrainWindow } from './terrain';
-import { METRES_PER_GAME_UNIT as unit, type CombatSignal, type Frame, type Observation, type Request, type Target } from './contract';
+import { METRES_PER_GAME_UNIT as unit, HAIMAO_RANGE_M, PLAYER_RANGE_M, type CombatSignal, type Frame, type Observation, type Request, type Target } from './contract';
 import { readPose } from './pose';
 
 /**
@@ -64,12 +64,12 @@ export function createHaimao(initial: Request) {
   const director = new ChaseDirector(terrain, {
     worldScale: unit, stepHeight: terrain.stepHeight, hopMax: 5 * unit,
     farJumpDist: 50 * unit, farDashDist: 20 * unit, jumpMax: 36 * unit, jumpStandOff: 24 * unit,
-    attackRange: 100 * unit, playerRange: 50 * unit, dashMax: 8 * unit, dashMin: 2.5 * unit,
+    attackRange: HAIMAO_RANGE_M * unit, playerRange: PLAYER_RANGE_M * unit, dashMax: 8 * unit, dashMin: 2.5 * unit,
   });
   const watchdog = new ActionWatchdog();
   const cooldowns = new SkillCooldowns();
   const walkRow = lookupArcSegment(0.25);
-  const arena = new CombatArena({groundAt: floor, autoRespawn: false});
+  const arena = new CombatArena({groundAt: floor, autoRespawn: false, rangedLimit: director.cfg.attackRange});
   // 主游戏拥有血量、死亡与复活。这里仅保留两枚从外部驱动的碰撞目标。
   const player = arena.spawnExternalTarget({ ...origin, hp: Infinity, radius: 0.16 });
   const ship = arena.spawnExternalTarget({ ...origin, hp: Infinity, radius: 1.25 });

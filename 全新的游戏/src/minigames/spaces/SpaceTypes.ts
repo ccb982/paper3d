@@ -34,6 +34,24 @@ export interface SpaceHost {
 }
 
 /** 如何进入空间（由调用方/支线给出） */
+export interface SpaceQuickSlotView {
+  id: string; name: string; count: number; selected: boolean; key: string;
+}
+
+/** 宿主玩家系统桥：子空间复用大世界的背包、快捷栏道具与背包面板等。 */
+export interface SpacePlayerSystems {
+  toggleInventory(): boolean;
+  isInventoryOpen(): boolean;
+  getQuickSlots(): SpaceQuickSlotView[];
+  selectQuickSlot(index: number): void;
+  cycleQuickItem(dir: number): void;
+  useSelectedItem(): boolean;
+  getSelectedItemId(): string | null;
+  getItemCount(itemId: string): number;
+  grantItem(itemId: string, count: number): boolean;
+  removeItem(itemId: string, count: number): boolean;
+}
+
 export interface SpaceEnemyDef {
   id: string;
   name: string;
@@ -54,6 +72,8 @@ export interface SpaceOpenOptions {
   protagonistAsset?: FrameAssetSource | null;
   /** 旧敌军名册素材/数值（供方块空间复用旧敌人表现与逻辑）。 */
   enemies?: SpaceEnemyDef[];
+  /** 宿主正常玩法的按键/背包/快捷栏系统（存在时子空间沿用主游戏操作）。 */
+  systems?: SpacePlayerSystems;
   /** 空间结束（正常结算或退出）后回调，宿主据此恢复世界。 */
   onClose?: (result: SpaceResult) => void;
 }

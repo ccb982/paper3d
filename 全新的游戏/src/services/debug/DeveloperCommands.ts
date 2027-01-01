@@ -6,6 +6,7 @@ import items from '../../config/items.json';
 import { RELIC_ITEM_CONFIG } from '../../config/relics';
 
 export type DeveloperKind = 'item' | 'relic' | 'quota';
+export type DeveloperBoss = 'priestess' | 'haimao';
 export type DeveloperDisaster = 'meteor' | 'blizzard' | 'stop';
 export interface DeveloperOption { id:string; name:string; kind:DeveloperKind; type:string }
 export const developerOptions:readonly DeveloperOption[] = [

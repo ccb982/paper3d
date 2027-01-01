@@ -77,6 +77,8 @@ export abstract class EntityBase {
   readonly entity: Entity;
   /** ★ 阵营标签（player/ally/enemy/neutral；碰撞过滤/伤害判定用，架构 4.3） */
   camp = 'neutral';
+  /** 特殊目标的可攻击条件。锁定与实际命中共用，普通实体默认不附加限制。 */
+  canBeHitBy?(source: EntityBase | null): boolean;
   /** ★ 位置（世界 x/y/z；空间索引/查询统一入口） */
   get position(): { x: number; y: number; z: number } {
     return this.entity.position;

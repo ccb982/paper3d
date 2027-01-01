@@ -6,6 +6,8 @@ import puppeteer from 'puppeteer-core';
 import { createServer, preview } from 'vite';
 
 const production = process.argv.includes('--dist');
+const panel = process.argv.includes('--panel');
+const nightFirst = process.argv.includes('--night-first');
 const screenshots = process.argv.includes('--screenshots');
 if (screenshots) mkdirSync('.tmp',{recursive:true});
 const executablePath=[process.env.BROWSER_PATH,process.env.CHROME_PATH,
@@ -19,13 +21,13 @@ let browser;
 try {
   if(!production) await server.listen();
   browser=await puppeteer.launch({executablePath,headless:true,
-    args:['--disable-breakpad','--enable-unsafe-swiftshader']});
+    protocolTimeout:300000,args:['--disable-breakpad','--enable-gpu','--enable-unsafe-swiftshader','--disable-background-timer-throttling']});
   const page=await browser.newPage(),errors=[];
   page.on('pageerror',e=>{errors.push(e.message); console.error('page',e.stack);});
   page.on('console',m=>{
     if(/^\[boot\]|^\[shader\]|^\[fx\]/.test(m.text()))console.log(m.text().slice(0,100));
     if (m.type()==='error'||m.text().includes('[海猫]')) { console.error(m.text().slice(0,480)); errors.push(m.text().slice(0,190)); }
-    if (m.type()==='warn'&&/image data|shader|texture|worker/i.test(m.text()))console.log(m.text().slice(0,230));
+    if (m.type()==='warn'&&/image data|shader|worker/i.test(m.text()))console.log(m.text().slice(0,230));
   });
   page.on('response',r=>{if(r.status()>=400)console.error(r.status(),r.url());});
   const shot=async n=>{
@@ -34,31 +36,64 @@ try {
     await page.screenshot({path:'.tmp/haimao-'+n+'.png'});
   };
   await page.setViewport(screenshots?{width:1280,height:720}:{width:800,height:450});
+  await page.evaluateOnNewDocument(()=>{window.__PP_HUD=false;});
   await page.goto('http://127.0.0.1:5598/?perf=1&seed=777',{waitUntil:'domcontentloaded',timeout:90000});
   await page.waitForFunction(()=>!!window.__ppMode?.()?.baseScene,{timeout:120000});
   console.log('基地就绪');
   await page.evaluate(()=>{
     // 软件 WebGL 下按需绘图，保留原场景、数据和完整战斗更新。
     window.__ppMode().render=()=>{};
-    window.__PP_FPS_HUD=false;
-    window.__PP_COORD_HUD=false;
-    window.__ppEnterWorld();
+    window.setHudVisible(false);
   });
+  const clickBoss=async id=>{
+    const button='#developer-boss-'+id;
+    assert.equal(await page.$eval(button,b=>b.disabled),false,button+' 不可用');
+    await page.click(button);
+    await page.waitForFunction(()=>getComputedStyle(document.querySelector('#developer-panel')).display==='none');
+  };
+  if(panel) {
+    await page.keyboard.down('Shift');await page.keyboard.press('F8');await page.keyboard.up('Shift');
+    await page.waitForFunction(()=>getComputedStyle(document.querySelector('#developer-panel')).display==='grid');
+    await shot('panel');
+    await clickBoss(nightFirst?'haimao':'priestess');
+  } else await page.evaluate(()=>window.__ppEnterWorld());
   await page.waitForFunction(()=>!!window.__ppMode?.()?.visitorManager&&!!window.__ppMode?.()?.relay,{timeout:300000,polling:100});
   console.log('世界就绪');
-  const field=await page.evaluate(()=>{
+  await page.evaluate(()=>{
     const m=window.__ppMode();
     window.__drawTestFrame=m.render.bind(m);
+    // 控制画面提交和仿真时序，避免在测试断言之间穿插真实帧。
     m.render=()=>{};
-    m.takeoff=false;m.landing=null;m.camBlend=null;m.finishDock();
+  });
+  if(panel&&!nightFirst) {
+    const priestess=await page.evaluate(()=>{
+      const m=window.__ppMode();
+      const p=m.bossEntity, night=m.night;
+      if(!p)throw Error('普瑞赛斯未生成，当前阶段 '+m.phase);
+      const old=m.session.meta.bossCleared,prior=m.session.outOfRun.owned.priestess;
+      const active=m.bossRun&&m.chunks.isBoss4D&&m.practicePriestess&&p.hp>0&&m.enemies.includes(p)&&!night?.active;
+      const locked=m.departureLocked;
+      const other=m.developerBoss('haimao');
+      p.onTakeDamage(p.hp,m.player);
+      return {active,locked,other:other.ok,normal:!m.bossEntity&&!m.bossRun&&!m.chunks.isBoss4D,
+        progress:old===m.session.meta.bossCleared&&prior===m.session.outOfRun.owned.priestess};
+    });
+    console.log('四维空间',priestess);
+    assert.deepEqual(priestess,{active:true,locked:false,other:false,normal:true,progress:true});
+    await page.keyboard.press('F8');
+    await clickBoss('haimao');
+  }
+  const field=await page.evaluate(panel=>{
+    const m=window.__ppMode();
+    if(!panel){m.takeoff=false;m.landing=null;m.camBlend=null;m.finishDock();}
     const p=m.player.position;
     const spawn={mobIndex:0,x:p.x+24,y:p.y,z:p.z+24,hp:50,maxHp:50,defense:0,attackPower:10,speed:3,
       meleeDamage:5,meleeRange:2,scale:1,tier:1,aggro:20,wanderSpeed:2};
-    m.swarm.spawn({...spawn},true);
-    for(const pool of [m.enemyBullets,m.enemyBolts])pool.spawn({x:p.x,y:p.y+1,z:p.z+3,dirX:1,dirY:0,dirZ:0,speed:4,camp:'enemy',damage:10});
+    if(!panel)m.swarm.spawn({...spawn},true);
+    if(!panel)for(const pool of [m.enemyBullets,m.enemyBolts])pool.spawn({x:p.x,y:p.y+1,z:p.z+3,dirX:1,dirY:0,dirZ:0,speed:4,camp:'enemy',damage:10});
     const counts=()=>[m.enemies.length,m.swarm.pool.count,m.enemyBullets.activeCount,m.enemyBolts.activeCount];
     const day=counts();
-    window.__ppSetHour(18);
+    if(!panel)window.__ppSetHour(18);
     m.update(.01);
     const n=m.night;
     window.__nightTest={m,n,spawn,counts,base:m.player.controller.moveSpeed,actor:n.actor};
@@ -66,10 +101,16 @@ try {
       respawn:m.swarm.spawn({...spawn},true),combatants:m.combatants.length,hp:n.actor?.hp,
       player:{...p},boss:{...n.actor?.position},ship:{...m.ship.position},pHp:m.player.hp,shipHp:m.ship.hp,
       control:m.player.controlLocked,forward:m.cameraCtrl.getFrame().forward};
-  });
+  },panel);
   console.log('进场',field);
-  assert.ok(field.day.slice(1).every(v=>v>0)&&field.night.every(v=>!v)&&field.active&&field.lock&&field.paused&&field.respawn===-1&&field.combatants===1&&!field.control);
+  assert.ok((panel||field.day.slice(1).every(v=>v>0))&&field.night.every(v=>!v)&&field.active&&field.lock&&field.paused&&field.respawn===-1&&field.combatants===1&&!field.control);
   await page.waitForFunction(()=>!!window.__nightTest.n.lastFrame||!window.__nightTest.n.active,{timeout:120000});
+  if(panel){
+    await page.keyboard.press('F8');
+    const blocked=await page.evaluate(()=>['haimao','priestess'].every(id=>document.getElementById('developer-boss-'+id).disabled));
+    assert.ok(blocked);
+    await page.keyboard.press('Escape');
+  }
   const speed=await page.evaluate(()=>{
     const {m,n,actor}=window.__nightTest;
     if(!n.active)throw Error('海猫加载失败');
@@ -127,16 +168,47 @@ try {
   });
   console.log('出舱',resume);
   assert.ok(resume.visible&&resume.locked&&resume.still&&resume.phase==='explore');
+  const firing=await page.evaluate(()=>{
+    const {m,actor}=window.__nightTest;
+    const p=m.player.position, a=actor.position;
+    const origin={x:p.x,y:p.y+1.1,z:p.z}, dx=a.x-p.x,dy=actor.aimAnchorY()-origin.y,dz=a.z-p.z;
+    const len=Math.hypot(dx,dy,dz);
+    m.playerAim.beginRay({origin,dir:{x:dx/len,y:dy/len,z:dz/len}},null);
+    const locked=m.playerAim.locked?.entity===actor;
+    const before=actor.hp;
+    m.selectedQuickItem='default';
+    m.firePlayerBullet();
+    const fired=m.bullets.activeCount;
+    for(let i=0;i<30&&actor.hp===before;i++)m.update(.025);
+    m.bullets.recallAll();
+    const hit=actor.hp<before;
+    // 同一枚玩家弹的游戏命中入口，在 50 m 两侧分别结算。
+    const saved={...p};
+    const edge=[50.01,50].map(d=>{
+      p.x=a.x+d;p.z=a.z;
+      const b=m.bullets.spawn({x:a.x,y:a.y+3,z:a.z,dirX:1,dirY:0,dirZ:0,speed:30,camp:'player',owner:m.player,damage:100});
+      const start=actor.hp;
+      m.combatSystem.resolveBulletHit({self:b,other:actor,point:{x:a.x,y:a.y+3,z:a.z},damage:100});
+      m.bullets.recallAll();
+      return start-actor.hp;
+    });
+    Object.assign(p,saved);
+    return {locked,before,hp:actor.hp,fired,hit,edge};
+  });
+  console.log('玩家实弹',firing);
+  assert.ok(firing.locked&&firing.fired&&firing.hit&&firing.edge[0]===0&&firing.edge[1]>0);
   const combat=await page.evaluate(async production=>{
     const {m,n,actor,counts}=window.__nightTest;
     const rm=production?null:(await import('/src/services/render/RenderManager.ts')).renderManager;
     const hour=rm?.clock.hour,hp=m.player.hp,actions=new Set(),events=[];
     const until=n.lastFrame.time+13;
+    const original=m.update.bind(m);
+    m.update=()=>{};
     const start=performance.now();
     while(n.active&&n.lastFrame.time<until&&performance.now()-start<80000) {
       if(!n.worker.busy) {
         if(rm)rm.update(.075);
-        m.update(.075);
+        original(.075);
         const f=n.lastFrame;
         if(!f)break;
         actions.add(f.attack??f.motion);
@@ -144,6 +216,7 @@ try {
       }
       await new Promise(r=>setTimeout(r,5));
     }
+    m.update=original;
     const f=n.lastFrame;
     return {hour,after:rm?.clock.hour,paused:rm?.clockPaused,simTime:f?.time,steps:f?.steps,
       position:{...actor.position},hp,afterHp:m.player.hp,actions:[...actions],events,night:counts(),
@@ -151,8 +224,36 @@ try {
   },production);
   console.log('战斗',combat);
   await shot('battle');
+  assert.ok(combat.afterHp<combat.hp&&combat.actions.includes('swordWave'));
   assert.ok(combat.alive&&combat.visible&&combat.night.every(v=>!v)&&combat.steps>0&&combat.simTime>=resume.initial+12);
   if(!production)assert.ok(combat.paused&&combat.hour===combat.after&&combat.hour>=18&&combat.hour<18.01);
+  const revival=await page.evaluate(async()=>{
+    const {m,n,actor}=window.__nightTest;
+    const update=m.update.bind(m);
+    m.update=()=>{};
+    try {
+      // 首次死亡倒计时为零，第二次有 5 秒可观察舰船接替。
+      m.player.onTakeDamage(1e6,actor);update(.05);
+      const first=!m.player.dead&&m.departureLocked;
+      m.player.onTakeDamage(1e6,actor);
+      const target=async name=>{
+        const start=performance.now();
+        while(n.lastFrame?.target!==name&&performance.now()-start<18000) {
+          if(!n.worker.busy)update(.05);
+          await new Promise(r=>setTimeout(r,5));
+        }
+        return n.lastFrame?.target===name;
+      };
+      const ship=await target('ship');
+      const waiting=m.player.dead&&m.departureLocked&&n.actor===actor;
+      m.playerPipeline.update(6);
+      const player=await target('player');
+      const ok=!m.player.dead&&m.departureLocked&&!m.tryBoardShip()&&n.actor===actor;
+      return {first,ship,waiting,player,ok};
+    } finally {m.update=update;}
+  });
+  console.log('死亡复活',revival);
+  assert.ok(Object.values(revival).every(Boolean));
   const end=await page.evaluate(async production=>{
     const {m,n,actor,counts,spawn}=window.__nightTest;
     const rm=production?null:(await import('/src/services/render/RenderManager.ts')).renderManager;
@@ -182,6 +283,43 @@ try {
   assert.ok(!end.killed.locked&&end.killed.dead&&end.killed.clean&&end.killed.speed===1&&end.killed.state==='cleared'&&
     end.killed.counts.every(v=>!v)&&end.killed.respawn===-1&&end.midnight&&end.dawn&&end.next&&end.takeoff);
   if(!production)assert.ok(!end.killed.paused&&end.resumed>combat.after);
+  if(panel&&nightFirst) {
+    // 在飞行中跨过日出并在下一夜着陆，不能继承上一晚的击杀状态。
+    const redock=await page.evaluate(()=>{
+      const m=window.__ppMode(),n=m.night;
+      m.takeoff=false;m.landing=null;m.camBlend=null;
+      window.__ppSetHour(6);m.update(.05);
+      const reset=!n.exclusive&&!m.swarm.deploymentPaused;
+      window.__ppSetHour(19);m.update(.05);
+      const flying=m.phase==='sail'&&!n.active;
+      m.finishDock();
+      const landed=m.phase==='explore'&&n.active&&m.departureLocked&&m.swarm.deploymentPaused;
+      n.actor?.onTakeDamage(1e6,m.player);
+      return {reset,flying,landed,unlocked:!m.departureLocked};
+    });
+    console.log('飞过黎明再入夜',redock);
+    assert.ok(Object.values(redock).every(Boolean));
+    await page.keyboard.press('F8');
+    await clickBoss('priestess');
+    const switched=await page.evaluate(()=>{
+      const m=window.__ppMode();
+      const active=m.bossRun&&m.chunks.isBoss4D&&!!m.bossEntity&&!m.night?.exclusive;
+      m.bossEntity?.onTakeDamage(1e6,m.player);
+      return active&&!m.bossRun&&!m.session.meta.bossCleared;
+    });
+    assert.ok(switched);
+  }
+  const returned=await page.evaluate(()=>{
+    const m=window.__ppMode(),session=m.session,day=session.meta.day,cleared=session.meta.bossCleared;
+    if(m.phase==='sail'){m.takeoff=false;m.landing=null;m.camBlend=null;m.finishDock();}
+    m.beginReturnSequence();
+    m.finishReturnSequence();
+    const base=window.__ppMode();
+    return {base:!!base?.baseScene,advanced:session.meta.day===day+1,
+      progress:session.meta.bossCleared===cleared,clean:!document.querySelector('.night-haimao')};
+  });
+  console.log('解锁后返航',returned);
+  assert.ok(Object.values(returned).every(Boolean));
   assert.deepEqual(errors,[]);
   console.log('PASS 海猫夜战、禁飞和返航、分段移速、跨夜恢复');
 } finally {

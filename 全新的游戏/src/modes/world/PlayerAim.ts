@@ -101,6 +101,7 @@ export class PlayerAim {
       const clear=()=>{if(hard)b.lockUid=0;else b.clearWeakAim();};
       const e=deps.entityByUid(uid);let p:SweepPoint,gameRadius=BULLET_HIT_RADIUS;
       if(e&&!e.dead&&e.hp>0&&!e.tierStashed){
+        if(e.canBeHitBy?.(deps.player)===false){clear();return;}
         if(!hard&&(!e.visible||e.lifeState!=='active'||e.entity.kind!=='enemy')){clear();return;}
         p={x:e.position.x,y:e.aimAnchorY(),z:e.position.z};
         if(e.collisionVolume)gameRadius=estimateRadius(e.collisionVolume.shape);

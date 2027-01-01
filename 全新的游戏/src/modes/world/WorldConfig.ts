@@ -92,6 +92,7 @@ export interface WorldModeEnterContext extends IGameModeContext {
   debug?: {
     testChunk?: boolean;
     enemyStress?: number;
+    boss?: import('../../services/debug/DeveloperCommands').DeveloperBoss;
   };
 }
 

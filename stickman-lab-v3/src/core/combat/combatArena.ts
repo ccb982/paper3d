@@ -150,6 +150,8 @@ export interface CombatArenaOptions {
   respawnT?: number;
   rng?: () => number;
   groundAt?: Surface;
+  /** 主游戏地图单位与物理世界缩放不同时，起手与命中必须共享同一个射程。 */
+  rangedLimit?: number;
 }
 
 const DEFAULT_BOUNDS: CombatBounds = { minX: 0.85, maxX: 80.0, minZ: -0.42, maxZ: 0.42 };
@@ -166,6 +168,11 @@ export class CombatArena {
   readonly events: CombatEvent[] = [];
   time = 0;
   private readonly groundAt?: Surface;
+  private readonly rangedLimit: number;
+  rangeOf(kind: AttackKind): number {
+    return kind === 'swordWave' || kind === 'bombThrow'
+      ? Math.min(this.rangedLimit,ATTACK_SPECS[kind].maxRange) : ATTACK_SPECS[kind].maxRange;
+  }
   private nextId = 1;
   private nextProjId = 1;
   private rng: () => number;
@@ -177,6 +184,7 @@ export class CombatArena {
     this.respawnDelay = opts.respawnT ?? 1.1;
     this.rng = opts.rng ?? Math.random;
     this.groundAt = opts.groundAt;
+    this.rangedLimit = opts.rangedLimit ?? HAIMAO_RANGE;
   }
 
   aliveTargets(): BallTarget[] { return this.targets.filter(t => t.alive); }
@@ -291,11 +299,11 @@ export class CombatArena {
     const dash = ATTACK_SPECS.dashImpact;
     if (weapon === 'bomb') {
       // 玩家贴到脚下也要将手里的炸弹投出，不能改成空手拳击。
-      return dist <= ATTACK_SPECS.bombThrow.maxRange ? 'bombThrow' : 'approach';
+      return dist <= this.rangeOf('bombThrow') ? 'bombThrow' : 'approach';
     }
     if (weapon === 'knife') {
       if (dist <= ATTACK_SPECS.swordSlash.maxRange) return 'swordSlash';
-      if (dist <= ATTACK_SPECS.swordWave.maxRange) return 'swordWave';
+      if (dist <= this.rangeOf('swordWave')) return 'swordWave';
       if (dist >= dash.minRange && dist <= dash.maxRange) return 'dashImpact';
       return 'approach';
     }
@@ -381,7 +389,7 @@ export class CombatArena {
     for (const b of this.targets) {
       if (!b.alive) continue;
       if (target && (b.id !== target.id ||
-        Math.hypot(b.x - target.origin.x, b.z - target.origin.z) > ATTACK_SPECS[by].maxRange + 1e-6)) continue;
+        Math.hypot(b.x - target.origin.x, b.z - target.origin.z) > this.rangeOf(by) + 1e-6)) continue;
       if (Math.hypot(b.x - x, b.z - z) > radius + b.radius) continue;
       if (target && hitY !== undefined && (b.y > hitY + radius || b.y + 1.8 < hitY - radius)) continue;
       hits.push(this.damageTarget(b, by, damage));

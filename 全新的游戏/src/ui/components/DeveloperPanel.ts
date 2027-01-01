@@ -1,11 +1,13 @@
 import { createButton } from './Button';
-import { developerEnabled, developerOptions, isDeveloperPanelOpen, setDeveloperEnabled, setDeveloperPanelOpen, type DeveloperKind, type DeveloperDisaster, type DeveloperResult } from '../../services/debug/DeveloperCommands';
+import { developerEnabled, developerOptions, isDeveloperPanelOpen, setDeveloperEnabled, setDeveloperPanelOpen, type DeveloperKind, type DeveloperBoss, type DeveloperDisaster, type DeveloperResult } from '../../services/debug/DeveloperCommands';
 
 interface DeveloperDeps {
   canOpen:()=>boolean;
   grant:(kind:DeveloperKind,id:string,count:number)=>DeveloperResult;
   disaster:(kind:DeveloperDisaster)=>DeveloperResult;
   canDisaster:()=>boolean;
+  canBoss:()=>boolean;
+  enterBoss:(boss:DeveloperBoss)=>DeveloperResult;
   canSpace:()=>boolean;
   enterSpace:(spaceId:string)=>DeveloperResult;
 }
@@ -47,6 +49,13 @@ export function createDeveloperPanel(deps:DeveloperDeps):DeveloperUi {
   const stop=createButton({label:'结束天灾',style:'secondary',onClick:()=>report(deps.disaster('stop'))});stop.id='developer-stop';
   row.append(meteor,blizzard,stop);
   const weatherHint=document.createElement('small');weatherHint.textContent='落地后可用。结束天灾会停止后续伤害，已造成的破坏保留。';
+  const bossHeading=document.createElement('strong');bossHeading.textContent='首领战调试';
+  const bossRow=document.createElement('div');bossRow.style.cssText=row.style.cssText;
+  const priestess=createButton({label:'普瑞赛斯 · 四维空间',style:'secondary',onClick:()=>enterBoss('priestess')});
+  const haimao=createButton({label:'海猫 · 夜战',style:'secondary',onClick:()=>enterBoss('haimao')});
+  priestess.id='developer-boss-priestess';haimao.id='developer-boss-haimao';
+  bossRow.append(priestess,haimao);
+  const bossHint=document.createElement('small');bossHint.style.lineHeight='1.5';
   const spaceHeading=document.createElement('strong');spaceHeading.textContent='战场子空间';
   const spaceRow=document.createElement('div');spaceRow.style.cssText='display:flex;flex-wrap:wrap;gap:8px';
   const rabbitSpace=createButton({label:'进入兔头战场',style:'secondary',onClick:()=>enterSpace('rabbit_field')});rabbitSpace.id='developer-space-rabbit';
@@ -59,9 +68,14 @@ export function createDeveloperPanel(deps:DeveloperDeps):DeveloperUi {
   const footer=document.createElement('div');footer.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap';
   const modeState=document.createElement('small');modeState.textContent='开发者模式已开启 · 返回游戏不影响下次打开';modeState.style.color='#285a3a';
   footer.append(modeState,returnButton);
-  card.append(header,hint,grid,heading,row,weatherHint,spaceHeading,spaceRow,spaceHint,status,footer);mask.append(card);
+  card.append(header,hint,grid,bossHeading,bossRow,bossHint,heading,row,weatherHint,spaceHeading,spaceRow,spaceHint,status,footer);mask.append(card);
   document.body.append(launcher,mask);
   function report(r:DeveloperResult){status.textContent=r.message;status.style.color=r.ok?'#285a3a':'#b52e31';}
+  function enterBoss(boss:DeveloperBoss) {
+    const r=deps.enterBoss(boss);
+    if (!r.ok) { report(r); return; }
+    close();
+  }
   function enterSpace(id:string){
     const r=deps.enterSpace(id);
     if(!r.ok){report(r);return;}
@@ -82,6 +96,9 @@ export function createDeveloperPanel(deps:DeveloperDeps):DeveloperUi {
     setDeveloperPanelOpen(true);mask.style.display='grid';status.textContent='';
     meteor.disabled=blizzard.disabled=stop.disabled=!deps.canDisaster();
     rabbitSpace.disabled=voxelSpace.disabled=!deps.canSpace();
+    priestess.disabled=haimao.disabled=!deps.canBoss();
+    bossHint.textContent=haimao.disabled?'当前无法切换首领。请先结束战斗、转场或子空间。'
+      :'直接落地开战，不授予通关标记。海猫在场时不能起飞或返航。';
     refreshList();
     if(document.pointerLockElement)document.exitPointerLock();
   }

@@ -2,6 +2,8 @@
 import type { AttackKind } from '../core/combat/combatArena';
 
 export const METRES_PER_GAME_UNIT = 1 / 3;
+export const PLAYER_RANGE_M = 50;
+export const HAIMAO_RANGE_M = 100;
 export type Point = { x: number; y: number; z: number };
 export type Target = 'player' | 'ship';
 export type Observation = Point & { vx: number; vz: number; available: boolean };

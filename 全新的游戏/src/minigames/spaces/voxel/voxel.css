@@ -1,4 +1,4 @@
-.vf-hotbar{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;gap:6px;z-index:14}
+.vf-hotbar{position:absolute;left:50%;bottom:78px;transform:translateX(-50%);display:flex;gap:6px;z-index:14}
 .vf-slot{position:relative;width:58px;height:68px;background:#120c18cc;border:2px solid #3a2c4b;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding-bottom:6px;box-sizing:border-box}
 .vf-slot.selected{border-color:#d59bff;box-shadow:0 0 12px #b24dff99;background:#241534ee}
 .vf-slot.empty{opacity:.45}

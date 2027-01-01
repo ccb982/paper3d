@@ -85,7 +85,7 @@ export class NightEncounter {
     const p = player.position, len = Math.hypot(forward.x,forward.z);
     const dx = len>.01 ? forward.x/len : 1, dz = len>.01 ? forward.z/len : 0;
     const spawn = resolveDockSpawn(raster,p.x+dx*18,p.z+dz*18);
-    const actor = new HaimaoEntity(entities,spawn,this.ports.difficulty());
+    const actor = new HaimaoEntity(entities,spawn,this.ports.difficulty(),player);
     this.targets.push(actor);
     this.retries = 0;
     ui.showNotice('海猫降临 · 时间静止，击败海猫后可起飞或返航',6);
@@ -98,6 +98,7 @@ export class NightEncounter {
     this.view?.dispose();
     this.view = undefined;
     this.lastFrame = undefined;
+    if (actor.visible) actor.setReady(false);
     this.adapter = new SceneAdapter({...actor.position},(x,z,y)=>raster.surfaceHeightAtFor(x,z,y));
     const adapter = this.adapter;
     this.worker = new HaimaoWorker();
@@ -105,6 +106,11 @@ export class NightEncounter {
       if (this.adapter!==adapter) view.dispose();
       else { this.view = view; view.setVisible(!this.hidden); }
     }).catch(error=>{ if (this.adapter===adapter) this.pendingError = error; });
+  }
+
+  // 击败后可在空中飞过黎明。下次落地时要按新的一夜计算。
+  sailing() {
+    if (this.rules.updateDaylight(renderManager.clock.hour)) this.ports.swarm.deploymentPaused=false;
   }
 
   update(dt:number,forward:XZ) {
@@ -153,6 +159,7 @@ export class NightEncounter {
     actor.position.z=p.z;
     // 受击体跟随实际腾空高度，深蹲时不能沉入地面。
     actor.position.y=Math.max(adapter.world({x:0,y:f.pose.baseY,z:0}).y,p.y-2.85);
+    if (!actor.visible) actor.setReady(true);
     for (const s of f.signals) {
       if (s.type==='hit') {
         const target = this.ports[s.target];

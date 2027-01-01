@@ -700,6 +700,190 @@
         "pickupRadius": 1.5
       },
       "effects": []
+    },
+    {
+      "id": "voxel_grass",
+      "name": "草方块",
+      "type": "ammo",
+      "description": "方块下界采集的特殊弹药类方块：在方块下界可作为草方块放置/堆叠，存入行囊与快捷栏。",
+      "maxStack": 999,
+      "color": {
+        "h": 0.27,
+        "s": 0.4,
+        "l": 0.45
+      },
+      "world": {
+        "shape": {
+          "type": "cuboid",
+          "hx": 0.25,
+          "hy": 0.25,
+          "hz": 0.25
+        },
+        "scale": 0.6,
+        "pickupRadius": 1.5
+      },
+      "effects": []
+    },
+    {
+      "id": "voxel_dirt",
+      "name": "泥土",
+      "type": "ammo",
+      "description": "方块下界采集的特殊弹药类方块：在方块下界可作为泥土放置/堆叠，存入行囊与快捷栏。",
+      "maxStack": 999,
+      "color": {
+        "h": 0.08,
+        "s": 0.35,
+        "l": 0.35
+      },
+      "world": {
+        "shape": {
+          "type": "cuboid",
+          "hx": 0.25,
+          "hy": 0.25,
+          "hz": 0.25
+        },
+        "scale": 0.6,
+        "pickupRadius": 1.5
+      },
+      "effects": []
+    },
+    {
+      "id": "voxel_stone",
+      "name": "石头",
+      "type": "ammo",
+      "description": "方块下界采集的特殊弹药类方块：在方块下界可作为石头放置/堆叠，存入行囊与快捷栏。",
+      "maxStack": 999,
+      "color": {
+        "h": 0.58,
+        "s": 0.06,
+        "l": 0.5
+      },
+      "world": {
+        "shape": {
+          "type": "cuboid",
+          "hx": 0.25,
+          "hy": 0.25,
+          "hz": 0.25
+        },
+        "scale": 0.6,
+        "pickupRadius": 1.5
+      },
+      "effects": []
+    },
+    {
+      "id": "voxel_log",
+      "name": "原木",
+      "type": "ammo",
+      "description": "方块下界采集的特殊弹药类方块：在方块下界可作为原木放置/堆叠，存入行囊与快捷栏。",
+      "maxStack": 999,
+      "color": {
+        "h": 0.09,
+        "s": 0.4,
+        "l": 0.32
+      },
+      "world": {
+        "shape": {
+          "type": "cuboid",
+          "hx": 0.25,
+          "hy": 0.25,
+          "hz": 0.25
+        },
+        "scale": 0.6,
+        "pickupRadius": 1.5
+      },
+      "effects": []
+    },
+    {
+      "id": "voxel_leaves",
+      "name": "树叶",
+      "type": "ammo",
+      "description": "方块下界采集的特殊弹药类方块：在方块下界可作为树叶放置/堆叠，存入行囊与快捷栏。",
+      "maxStack": 999,
+      "color": {
+        "h": 0.3,
+        "s": 0.4,
+        "l": 0.34
+      },
+      "world": {
+        "shape": {
+          "type": "cuboid",
+          "hx": 0.25,
+          "hy": 0.25,
+          "hz": 0.25
+        },
+        "scale": 0.6,
+        "pickupRadius": 1.5
+      },
+      "effects": []
+    },
+    {
+      "id": "voxel_planks",
+      "name": "木板",
+      "type": "ammo",
+      "description": "方块下界采集的特殊弹药类方块：在方块下界可作为木板放置/堆叠，存入行囊与快捷栏。",
+      "maxStack": 999,
+      "color": {
+        "h": 0.1,
+        "s": 0.4,
+        "l": 0.52
+      },
+      "world": {
+        "shape": {
+          "type": "cuboid",
+          "hx": 0.25,
+          "hy": 0.25,
+          "hz": 0.25
+        },
+        "scale": 0.6,
+        "pickupRadius": 1.5
+      },
+      "effects": []
+    },
+    {
+      "id": "voxel_netherrack",
+      "name": "下界岩",
+      "type": "ammo",
+      "description": "方块下界采集的特殊弹药类方块：在方块下界可作为下界岩放置/堆叠，存入行囊与快捷栏。",
+      "maxStack": 999,
+      "color": {
+        "h": 0.01,
+        "s": 0.42,
+        "l": 0.3
+      },
+      "world": {
+        "shape": {
+          "type": "cuboid",
+          "hx": 0.25,
+          "hy": 0.25,
+          "hz": 0.25
+        },
+        "scale": 0.6,
+        "pickupRadius": 1.5
+      },
+      "effects": []
+    },
+    {
+      "id": "voxel_glowstone",
+      "name": "荧石",
+      "type": "ammo",
+      "description": "方块下界采集的特殊弹药类方块：在方块下界可作为荧石放置/堆叠，存入行囊与快捷栏。",
+      "maxStack": 999,
+      "color": {
+        "h": 0.13,
+        "s": 0.72,
+        "l": 0.62
+      },
+      "world": {
+        "shape": {
+          "type": "cuboid",
+          "hx": 0.25,
+          "hy": 0.25,
+          "hz": 0.25
+        },
+        "scale": 0.6,
+        "pickupRadius": 1.5
+      },
+      "effects": []
     }
   ]
 }

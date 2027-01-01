@@ -5,6 +5,7 @@ import {
 } from '@haimao/paper';
 import {METRES_PER_GAME_UNIT as unit, type Pose} from '@haimao/contract';
 import {loadColorTextureCached} from '../../services/fx/AssetCache';
+import {createBlobShadowMaterial} from '../../services/render/RoomSurfaceMaterial';
 import type { SceneAdapter } from './sceneAdapter';
 
 type UV = {x:number;y:number;width:number;height:number};
@@ -46,6 +47,7 @@ export class PaperModel {
     return {p,q,translation:()=>p,rotation:()=>q};
   });
   private rig={sk,bodies:this.bones,body:{indexByKey:new Map(sk.bodies.map((b,i)=>[b.key,i]))}};
+  private contactShadow = new THREE.Mesh(new THREE.PlaneGeometry(1.05,.72),createBlobShadowMaterial(.5));
   private sword=makePropMesh('knife');
   private bomb=makePropMesh('bomb');
   private matrix=new THREE.Matrix4();
@@ -64,7 +66,9 @@ export class PaperModel {
       this.addPlate(fp.foot,buildFootBinding(sk,fp.foot,fp.arch,fp.joint,fp.ax0,fp.ax1,16,6));
     }
     if(groups.skinned.length) this.addPlate(groups.skinned[0],buildSkinBinding(sk,groups.skinned));
-    this.root.add(this.sword,this.bomb);
+    this.contactShadow.rotation.x=-Math.PI/2;
+    this.contactShadow.renderOrder=-1;
+    this.root.add(this.contactShadow,this.sword,this.bomb);
   }
 
   private addPlate(i:number,binding?:SkinBinding) {
@@ -112,7 +116,7 @@ export class PaperModel {
     skinPositions(b,t,r,pos);
   }
 
-  update(pose:Pose,dt:number) {
+  update(pose:Pose,dt:number,groundY:number) {
     this.root.visible=true;
     const a=this.initialized ? 1-Math.exp(-dt/.025) : 1;
     this.initialized=true;
@@ -123,6 +127,10 @@ export class PaperModel {
     }
     this.hands.sync(this.rig,1);
     const scatter=pose.scatter*pose.scatter*(3-2*pose.scatter);
+    const {x,y,z}=pose.center;
+    const floor=groundY*unit, lift=Math.max(0,y-floor-.95);
+    this.contactShadow.position.set(x,floor+.008,z);
+    this.contactShadow.material.uniforms.uOpacity.value=.55*(1-scatter)/(1+lift*1.6);
     for(const plate of this.plates) {
       const {mesh,index,arm,skin}=plate;
       if(skin) {

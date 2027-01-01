@@ -374,13 +374,14 @@ export class WorldSpawner implements SwarmTierPort {
   }
 
   /** ★ 击败普瑞赛斯：通关（四维空间结束；之后恢复常规出击） */
-  onBossDefeated(): void {
+  onBossDefeated(practice=false): void {
     if (!this.deps.session) return;
-    this.deps.session.meta.bossCleared = true;
+    if (!practice) this.deps.session.meta.bossCleared = true;
     this.deps.bossRun = false;
     this.deps.chunks.setStyle(false);
     this.deps.player.controller.requireRealLanding = this.deps.chunks.isBoss4D;
-    this.deps.worldUIManager?.showVictoryPanel(() => this.deps.returnToBase());
+    if (practice) this.deps.worldUIManager?.showNotice('普瑞赛斯已击败 · 调试结束，已恢复普通战场',5);
+    else this.deps.worldUIManager?.showVictoryPanel(() => this.deps.returnToBase());
   }
 
   /** ★ 随机取一条杂兵配置（按 weight 加权：原石虫权重大 → 成群出现）；

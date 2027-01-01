@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import type { IGameMode, IGameModeContext } from '../core/IGameMode';
 import type { GameSession } from '../core/Session';
 import { SaveSystem } from '../core/SaveSystem';
-import { grantDeveloperReward,developerEnabled,isDeveloperPanelOpen,type DeveloperKind,type DeveloperDisaster,type DeveloperResult } from '../services/debug/DeveloperCommands';
+import { grantDeveloperReward,developerEnabled,isDeveloperPanelOpen,type DeveloperKind,type DeveloperBoss,type DeveloperDisaster,type DeveloperResult } from '../services/debug/DeveloperCommands';
 import {createInputActions} from '../platform/input/InputActions';
 import { RelayEncounter } from './world/RelayEncounter';
 import { ChestEncounter } from './world/ChestEncounter';
@@ -193,8 +193,10 @@ import { ZcSummonGame } from '../minigames/zc/ZcSummonGame';
 import { ZcSummonOrder, ZC_ASSET } from '../minigames/zc/ZcSummonOrder';
 import { isZcSummonField } from '../minigames/zc/ZcSummonLocation';
 import { tryStartPrintingFromFlags } from '../minigames/printing/startPrinting';
-import { startBattlefieldSpace, type BattlefieldSpaceSessionHandle, type SpaceResult } from '../minigames/spaces';
+import { startBattlefieldSpace, type BattlefieldSpaceSessionHandle, type SpaceResult, type SpacePlayerSystems } from '../minigames/spaces';
+import { VOXEL_BLOCK_ITEM_IDS } from '../minigames/spaces/voxel/VoxelNetherSpace';
 import { NightEncounter } from '../boss/haimao/nightEncounter';
+import { isNight } from '../boss/haimao/nightRules';
 import { WorldSpawner, type SpawnDeps, type MobDef, SENTINEL_TAUNT_RADIUS, COVER_TAUNT_RADIUS, AGENT_SOURCE } from '../systems/spawn/WorldSpawner';
 
 // ★ 复活倒计时阶梯 / 血量保底已下沉 systems/player/PlayerPipeline.ts（架构 §7）
@@ -433,6 +435,7 @@ export class WorldMode implements IGameMode {
   /** ★ Boss 战（抽到普瑞赛斯 → 四维空间；击败 = 通关） */
   private bossRun = false;
   private night?: NightEncounter;
+  private practicePriestess = false;
   get departureLocked():boolean { return !!this.night?.active; }
   private get combatants():readonly EntityBase[] { return this.night?.combatants(this.enemies) ?? this.enemies; }
   private bossEntity: EnemyBase | null = null;
@@ -813,7 +816,7 @@ export class WorldMode implements IGameMode {
     }
 
     // ★ Boss 战判定（必须先于 bootstrap：直接按四维空间风格建图，避免整套重建）
-    this.bossRun = !!ctx.session.outOfRun?.owned?.['priestess'] && !ctx.session.meta?.bossCleared;
+    this.bossRun = !ctx.debug?.boss && !!ctx.session.outOfRun?.owned?.['priestess'] && !ctx.session.meta?.bossCleared;
     if (this.bossRun) this.chunks.setStyle(true);
     this.bossEntity = null;
 
@@ -1538,7 +1541,8 @@ export class WorldMode implements IGameMode {
       // ★ 击败普瑞赛斯 = 通关
       if (enemy === this.bossEntity) {
         this.bossEntity = null;
-        this.spawner.onBossDefeated();
+        this.spawner.onBossDefeated(this.practicePriestess);
+        this.practicePriestess = false;
       }
       const raider = this.swarm.raidTarget(enemy.swarmUid);
       if (!raider) this.rollEnemyDrops(enemy);
@@ -1614,9 +1618,43 @@ export class WorldMode implements IGameMode {
     // ★ 刷新页面也保住世界状态（exit 不一定被调用）
     this.worldStateUnload = () => this.saveWorldStateNow();
     window.addEventListener('beforeunload', this.worldStateUnload);
+    if (ctx.debug?.boss) this.developerBoss(ctx.debug.boss);
   }
 
   canOpenDeveloper():boolean{return !!this.session&&!this.returning&&!this.shipDestroyed&&!this.worldUIManager?.hasModalOpen&&!this.dialogue?.isActive&&!isMiniGameRunning();}
+  canDeveloperBoss():boolean {
+    return developerEnabled() && this.canOpenDeveloper() && !this.activeSpace && !this.bossRun &&
+      !this.departureLocked && !this.player?.dead && !this.landing && !this.takeoff && !this.camBlend &&
+      !this.relay?.locksPlayer && !!this.night;
+  }
+
+  developerBoss(boss:DeveloperBoss):DeveloperResult {
+    if (!this.canDeveloperBoss() || (boss!=='haimao' && boss!=='priestess'))
+      return {ok:false,message:'请先结束当前战斗、转场或子空间'};
+    if (boss==='priestess' && !this.bossAsset) return {ok:false,message:'普瑞赛斯资源尚未就绪'};
+    if (this.phase==='interior') this.exitShipInterior();
+    // 即使上次调试刚击败海猫，也允许原地再战。通过昼夜边沿重置当夜记录。
+    renderManager.resetDay(12);
+    this.night!.update(0,this.cameraCtrl.getFrame().forward);
+    const dock = this.phase==='sail';
+    if (boss==='haimao') {
+      renderManager.resetDay(18);
+      if (dock) this.finishDock();
+      else this.night!.update(0,this.cameraCtrl.getFrame().forward);
+    } else {
+      this.disasters?.stopActive();
+      this.practicePriestess = this.bossRun = true;
+      this.chunks.setStyle(true);
+      this.player.controller.requireRealLanding = true;
+      if (dock) this.finishDock();
+      else {
+        const p=this.player.position;
+        this.spawner.spawnBoss(p.x,p.z);
+      }
+    }
+    return {ok:true,message:'首领战已开始'};
+  }
+
   canDeveloperSpace():boolean{
     return developerEnabled() && !this.activeSpace && !!this.session && !!this.renderer && !!this.player
       && !this.dialogue?.isActive && !isMiniGameRunning() && !this.player.dead && (this.phase==='explore' || this.phase==='interior');
@@ -1651,7 +1689,8 @@ export class WorldMode implements IGameMode {
     }
     if (!this.binding || !this.physics || !this.scene || !this.camera || !this.renderer) return;
 
-    if (this.phase==='explore' && !this.shipDestroyed) this.night?.update(dt,this.cameraCtrl.getFrame().forward);
+    if (this.phase==='explore' && !this.shipDestroyed && !this.bossRun) this.night?.update(dt,this.cameraCtrl.getFrame().forward);
+    else if (this.phase==='sail' && this.night?.exclusive) this.night.sailing();
     const _t0 = performance.now();
     this.binding.update();
     this.updateNetherPortal();
@@ -3801,7 +3840,11 @@ export class WorldMode implements IGameMode {
     const cur = this.ship.position;
     const sp = L ? {x:L.toX,z:L.toZ} : resolveShipDockSpawn(this.raster,cur.x,cur.z,this.ship.headingValue);
     this.setPhase('explore');     // ★ 落地停稳 = 人下机到地面（露天环境 + 恢复昼夜）
-    this.planDefence(sp);
+    if (this.bossRun || !this.night || !isNight(renderManager.clock.hour)) this.planDefence(sp);
+    else {
+      this.planPrepKey = null;
+      this.swarm.data.abortPlan();
+    }
     // ★ 世界时钟 HUD：落地起算计时 + 事件戳复位（接敌/总攻）
     this.dockSimS = this.simT;
     this.contactSimS = -1;
@@ -3841,7 +3884,7 @@ export class WorldMode implements IGameMode {
       p.controlLocked = false;
     }
     // 在夜间停靠时，落地的这一帧就关闭航行终端和敌军投放。
-    this.night?.update(0,this.cameraCtrl.getFrame().forward);
+    if (!this.bossRun) this.night?.update(0,this.cameraCtrl.getFrame().forward);
     worldPerf.dockMs = performance.now() - _tDock;
   }
 
@@ -3989,6 +4032,44 @@ export class WorldMode implements IGameMode {
     eventBus.emit('dialogue', { id: v.approachDialogue });
   }
 
+  /** 子空间播放器系统桥：沿用主世界的背包、快捷栏道具与按键语义。 */
+  private createSpacePlayerSystems(): SpacePlayerSystems {
+    return {
+      toggleInventory: () => {
+        this.worldUIManager?.toggleInventory();
+        return !!this.worldUIManager?.isInventoryOpen;
+      },
+      isInventoryOpen: () => !!this.worldUIManager?.isInventoryOpen,
+      getQuickSlots: () => this.buildQuickSlots().map((s) => ({
+        id: s.id, name: s.name, count: s.count, selected: s.selected, key: s.key,
+      })),
+      selectQuickSlot: (index: number) => this.selectQuickSlot(index),
+      cycleQuickItem: (dir: number) => this.cycleQuickItem(dir),
+      useSelectedItem: () => {
+        const id = this.selectedSlot > 0 ? (this.quickSlots[this.selectedSlot - 1] ?? null) : null;
+        if (!id) return false;
+        return this.useConsumableById(id);
+      },
+      getSelectedItemId: () => this.selectedSlot > 0 ? (this.quickSlots[this.selectedSlot - 1] ?? null) : null,
+      getItemCount: (itemId: string) => {
+        if (!this.itemManager) return 0;
+        let n = 0;
+        for (const it of this.itemManager.getItems('player')) if (it.itemId === itemId) n += it.stackSize;
+        return n;
+      },
+      grantItem: (itemId: string, count: number) => {
+        if (!this.itemManager || count <= 0) return false;
+        const ok = this.itemManager.addItem('player', itemId, count);
+        if (ok) { this.statsDirty = true; this.worldUIManager?.flashItemAndRefresh(itemId); }
+        return ok;
+      },
+      removeItem: (itemId: string, count: number) => {
+        if (!this.itemManager || count <= 0) return false;
+        return this.itemManager.removeItem('player', itemId, count);
+      },
+    };
+  }
+
   /** 进入一个战场子空间（对话/支线统一入口）：共享主画布并暂停大世界。 */
   private openBattlefieldSpace(spaceId: string, asset: import('../services/fx/AssetSource').FrameAssetSource | null): boolean {
     if (!this.renderer || !this.session || !this.player) return false;
@@ -4006,6 +4087,7 @@ export class WorldMode implements IGameMode {
       asset,
       protagonistAsset: this.protagonistAssetRef,
       enemies,
+      systems: this.createSpacePlayerSystems(),
       onClose: (result) => this.onBattlefieldSpaceClosed(spaceId, result),
     }, this.renderer);
     if (!session) return false;
@@ -4015,6 +4097,24 @@ export class WorldMode implements IGameMode {
 
   private onBattlefieldSpaceClosed(spaceId: string, result: SpaceResult): void {
     this.setActiveSpace(null);
+    if (spaceId === 'voxel_nether' && this.session && this.itemManager) {
+      // 方块道具只属于方块下界子空间：离开即从所有背包/快捷栏清除，带回主世界就没了。
+      // 逐物品精确清除（同层多种方块分别扣数量）
+      for (const layer of ['player', 'ship', 'base'] as const) {
+        for (const id of VOXEL_BLOCK_ITEM_IDS) {
+          const n = this.itemManager.getItems(layer).filter(it => it.itemId === id).reduce((a, b) => a + b.stackSize, 0);
+          if (n > 0) this.itemManager.removeItem(layer, id, n);
+        }
+      }
+      const slots = this.itemManager.getAmmoSlots();
+      for (let i = 0; i < slots.length; i++) {
+        const sid = slots[i];
+        if (sid && VOXEL_BLOCK_ITEM_IDS.includes(sid)) { slots[i] = null; this.itemManager.unmarkAmmoKnown(sid); }
+      }
+      for (const id of VOXEL_BLOCK_ITEM_IDS) this.itemManager.unmarkAmmoKnown(id);
+      this.selectedSlot = 0; this.selectedQuickItem = 'default'; this.statsDirty = true;
+      SaveSystem.save(this.session);
+    }
     if (result.outcome === 'win' && result.reward && this.session && this.itemManager) {
       const grant = this.itemManager.grantItem(result.reward.itemId, result.reward.count, 'npc');
       this.onDialogueGrant({ kind: 'item', id: result.reward.itemId, count: result.reward.count, success: grant.ok });
@@ -4543,7 +4643,8 @@ export class WorldMode implements IGameMode {
     title.style.cssText = 'font-size:19px;font-weight:bold;color:#ffc98a;letter-spacing:2px;';
     const sub = document.createElement('div');
     sub.textContent = locked ? '请先击败海猫。战斗期间无法起飞或返回罗德岛号。' : '舰船已加注完毕，请选择接下来的行动。';
-    sub.style.cssText = 'color:#a8c4e0;font-size:14px;line-height:1.7;';
+    sub.style.cssText = 'color:#454b54;font-size:14px;line-height:1.7;';
+    title.style.color = locked ? '#a23529' : '#6a5018';
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;gap:14px;flex-wrap:wrap;justify-content:center;';
 

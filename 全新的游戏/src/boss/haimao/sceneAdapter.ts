@@ -14,6 +14,11 @@ export class SceneAdapter {
   private vz = 0;
   constructor(readonly origin: XZ, private readonly height: (x:number,z:number,y:number)=>number) {}
 
+  groundY(p:Point):number {
+    const y=this.height(p.x,p.z,p.y);
+    return Number.isFinite(y)?y:p.y;
+  }
+
   world(p:Point):Point {
     return {x:p.x/unit + this.origin.x, y:p.y/unit, z:p.z/unit + this.origin.z};
   }

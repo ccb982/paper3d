@@ -8,6 +8,7 @@ import { openBattlefieldSpace, type BattlefieldSpaceSessionHandle } from './Batt
 
 export type {
   SpaceDefinition, SpaceOpenOptions, SpaceResult, SpaceOutcome, SpaceHost, BattlefieldSpace,
+  SpacePlayerSystems, SpaceQuickSlotView, SpaceEnemyDef,
 } from './SpaceTypes';
 export { registerSpace, getSpace, listSpaces } from './SpaceRegistry';
 export type { BattlefieldSpaceSessionHandle } from './BattlefieldSpaceSession';
