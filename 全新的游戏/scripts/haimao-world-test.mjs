@@ -9,6 +9,8 @@ const production = process.argv.includes('--dist');
 const panel = process.argv.includes('--panel');
 const nightFirst = process.argv.includes('--night-first');
 const screenshots = process.argv.includes('--screenshots');
+const spawnOnly = process.argv.includes('--spawn-only');
+if(spawnOnly)assert.ok(panel&&nightFirst,'--spawn-only requires --panel --night-first');
 if (screenshots) mkdirSync('.tmp',{recursive:true});
 if (production) {
   assert.deepEqual(readdirSync('dist/boss/haimao'), ['haimao.ftx3.gz']);
@@ -114,6 +116,22 @@ try {
   },panel);
   console.log('进场',field);
   assert.ok((panel||field.day.slice(1).every(v=>v>0))&&field.night.every(v=>!v)&&field.active&&field.lock&&field.paused&&field.respawn===-1&&field.combatants===1&&!field.control);
+  if(panel){
+    const d=Math.hypot(field.boss.x-field.player.x,field.boss.z-field.player.z);
+    assert.ok(d>=35&&d<50,'调试首领出生距离 '+d);
+  }
+  if(spawnOnly){
+    await page.evaluate(()=>{const {m,n,actor}=window.__nightTest;actor.onTakeDamage(1e6,m.player);m.update(.01);});
+    await page.keyboard.press('F8');
+    await clickBoss('haimao');
+    const restart=await page.evaluate(()=>{
+      const m=window.__ppMode(),n=m.night,p=m.player.position,b=n.actor.position;
+      const d=Math.hypot(b.x-p.x,b.z-p.z);
+      return {d,phase:m.phase,active:n.active};
+    });
+    assert.ok(restart.d>=35&&restart.d<50&&restart.active&&restart.phase==='explore');
+    console.log('PASS developer panel initial landing and field respawn',restart);
+  }else{
   await page.waitForFunction(()=>!!window.__nightTest.n.lastFrame||!window.__nightTest.n.active,{timeout:120000});
   if(panel){
     await page.keyboard.press('F8');
@@ -189,7 +207,7 @@ try {
     m.selectedQuickItem='default';
     m.firePlayerBullet();
     const fired=m.bullets.activeCount;
-    for(let i=0;i<30&&actor.hp===before;i++)m.update(.025);
+    for(let i=0;i<60&&actor.hp===before;i++)m.update(.025);
     m.bullets.recallAll();
     const hit=actor.hp<before;
     // 同一枚玩家弹的游戏命中入口，在 50 m 两侧分别结算。
@@ -338,6 +356,7 @@ try {
   assert.ok(Object.values(returned).every(Boolean));
   assert.deepEqual(errors,[]);
   console.log('PASS 海猫夜战、禁飞和返航、分段移速、跨夜恢复');
+  }
 } finally {
   await browser?.close();
   if(production)await new Promise(r=>server.httpServer.close(r)); else await server.close();

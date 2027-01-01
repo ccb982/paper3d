@@ -1640,8 +1640,8 @@ export class WorldMode implements IGameMode {
     const dock = this.phase==='sail';
     if (boss==='haimao') {
       renderManager.resetDay(18);
-      if (dock) this.finishDock();
-      else this.night!.update(0,this.cameraCtrl.getFrame().forward);
+      if (dock) this.finishDock(true);
+      else this.night!.update(0,this.cameraCtrl.getFrame().forward,true);
     } else {
       this.disasters?.stopActive();
       this.practicePriestess = this.bossRun = true;
@@ -3831,7 +3831,7 @@ export class WorldMode implements IGameMode {
 
   /** ★ 触地收尾：舰船落位、角色在下机点接管、友军部署、恢复水面/云月。
    *  镜头调度已在 beginSettle 启动（与落稳同步结束），此处不再重建过渡。 */
-  private finishDock(): void {
+  private finishDock(debugHaimao=false): void {
     if (!this.session || !this.ship) return;
     const _tDock = performance.now();
     const emergency = this.landing?.emergency ?? false;
@@ -3885,7 +3885,7 @@ export class WorldMode implements IGameMode {
       p.controlLocked = false;
     }
     // 在夜间停靠时，落地的这一帧就关闭航行终端和敌军投放。
-    if (!this.bossRun) this.night?.update(0,this.cameraCtrl.getFrame().forward);
+    if (!this.bossRun) this.night?.update(0,this.cameraCtrl.getFrame().forward,debugHaimao);
     worldPerf.dockMs = performance.now() - _tDock;
   }
 

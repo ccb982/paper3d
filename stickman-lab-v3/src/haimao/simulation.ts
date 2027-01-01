@@ -412,7 +412,16 @@ export function createHaimao(initial: Request) {
       observed = req;
       const rig = sendRig ? hitParts(sim) : undefined;
       sendRig = false;
-      if (!recovery && req.impulses) impacts.add(sim,req.impulses);
+      if (!recovery && req.impulses) {
+        // 真正的承重由足底传感器判定；静止站立不走单支撑增益。
+        const [left,right]=control.sensors.feet;
+        const load=left!.fz+right!.fz;
+        const walking=control.walkActive||control.singleLegActive;
+        const stance=walking&&load>80
+          ? left!.fz/load>.82?'l':right!.fz/load>.82?'r':'both'
+          : 'both';
+        impacts.add(sim,req.impulses,stance);
+      }
       terrain.patch(req.near,req.far);
       observe(player,req.player); observe(ship,req.ship);
       // 排他锁定。玩家存活时，船即使更近或挡在中间也不是合法攻击目标。

@@ -19,6 +19,7 @@ export type HeightPatch = {
 /** 局部作用点绑定骨骼，冲量仍沿场景轴。跨线程有一帧延迟时也不会打到另一侧。 */
 export interface BodyImpulse {
   bone: number;
+  kind?: 'bullet' | 'character' | 'fire';
   localPoint: Point;
   impulse: Point;
 }

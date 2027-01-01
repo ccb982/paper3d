@@ -12,7 +12,7 @@ import type { WorldUIManager } from '../../ui/world/WorldUIManager';
 import { METRES_PER_GAME_UNIT as unit, type Frame, type Point, type Target } from '@haimao/contract';
 import type { HaimaoView } from './presentation';
 import { renderManager } from '../../services/render/RenderManager';
-import { resolveDockSpawn } from '../../services/ship/DockResolver';
+import { resolveHaimaoSpawn } from './spawn';
 import { applyDamage } from '../../services/combat/DamagePipeline';
 import { forEachCover } from '../../entity/CoverEntity';
 import { HaimaoEntity } from './haimaoEntity';
@@ -84,13 +84,11 @@ export class NightEncounter {
     ui.setThreatLabel('');
   }
 
-  private enter(forward:XZ) {
+  private enter(forward:XZ,debugSpawn:boolean) {
     this.releaseClock = renderManager.holdClock();
     this.clearField();
     const {raster,player,entities,ui} = this.ports;
-    const p = player.position, len = Math.hypot(forward.x,forward.z);
-    const dx = len>.01 ? forward.x/len : 1, dz = len>.01 ? forward.z/len : 0;
-    const spawn = resolveDockSpawn(raster,p.x+dx*18,p.z+dz*18);
+    const spawn = resolveHaimaoSpawn(raster,player.position,forward,debugSpawn);
     this.releaseFraming=this.ports.frameEntrance(spawn,1.8/unit);
     const actor = new HaimaoEntity(entities,spawn,this.ports.difficulty(),player);
     actor.onWound=(bone,point)=>this.view?.wound(bone,point);
@@ -121,7 +119,7 @@ export class NightEncounter {
     if (this.rules.updateDaylight(renderManager.clock.hour)) this.ports.swarm.deploymentPaused=false;
   }
 
-  update(dt:number,forward:XZ) {
+  update(dt:number,forward:XZ,debugSpawn=false) {
     const {player,ship,swarm,ui,camera} = this.ports;
     const edge = this.rules.update(renderManager.clock.hour);
     if (edge==='leave') {
@@ -131,7 +129,7 @@ export class NightEncounter {
       return;
     }
     try {
-      if (edge==='enter') this.enter(forward);
+      if (edge==='enter') this.enter(forward,debugSpawn);
       const actor = this.actor;
       if (!actor) return;
       if (this.pendingError) throw this.pendingError;

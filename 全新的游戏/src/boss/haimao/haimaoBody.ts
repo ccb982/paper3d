@@ -92,7 +92,7 @@ export class HaimaoBody {
     const gain=unit*HAIMAO_IMPACT_GAIN[hit.kind];
     const impulse={x:x*gain,y:y*gain,z:z*gain};
     // 防止大批重叠弹、持续帧阻塞一次性堆出无界动量。
-    if(this.pending.length<MAX_IMPACTS)this.pending.push({...contact,impulse});
+    if(this.pending.length<MAX_IMPACTS)this.pending.push({...contact,kind:hit.kind,impulse});
   }
   take():BodyImpulse[]|undefined {
     if(!this.pending.length)return;

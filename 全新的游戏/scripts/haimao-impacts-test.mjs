@@ -130,6 +130,7 @@ try{
     const result={before:hp-before,burned,kinds:inbound.map(e=>e.kind),feet:[left,right]};
     const f2=await ask(.1);
     result.applied=packets.at(-1).map(p=>rig.find(b=>b.bone===p.bone).key);
+    result.packetKinds=packets.at(-1).map(p=>p.kind);
     // Compare the original scene impact with the actual packet consumed by the physics worker.
     result.gains=packets.at(-1).map((p,i)=>{
       const original=inbound[i].impulse, j=p.impulse;
@@ -159,6 +160,7 @@ try{
   assert.deepEqual(contact.applied.slice(0,4),['head','spine3','shin_l','foot_l']);
   assert.ok(['foot_r','shin_r'].includes(contact.applied[4]));
   assert.deepEqual(contact.gains,[16,16,16,6,10]);
+  assert.deepEqual(contact.packetKinds,contact.kinds);
   assert.ok(contact.finite&&contact.step>.099&&contact.empty&&contact.removed===17);
   console.log('PASS 分段弹击、FTX 染料、单脚火焰、角色碰撞、物理交接及回收');
 } finally {await browser?.close();await server.close();}
